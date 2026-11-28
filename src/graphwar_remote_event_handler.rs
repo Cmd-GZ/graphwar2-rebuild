@@ -27,7 +27,7 @@
 //! | 原版函数 | 我方状态 | 说明 |
 //! |---|---|---|
 //! | `0x3dee00` `handle_client_remote_event` | **未落码（0 个函数体）** | 原版这一条就有 80 个 Location 锚、反编译约 2449 行：它是"客户端/服务端收到一条事件 → 落到对应 manager"的大分派体，体内还内联了大批别的模块的 setter |
-//! | `0x3e5910` `is_leader` | **未落码（0 个函数体）** | 见 §3 的指令级观测；语义仍缺 arm64 对照与调用点分析 |
+//! | `0x3e5910` `is_leader` | **已落码（T114）** | 见 §3 的逐条证据 + `impl GraphwarRemoteEventHandler::is_leader`（单测在 `mod leader_tests`）；语义 = **"连接 id 最小的那个玩家是 leader"** |
 //! | `0x3e2830` `handle_server_remote_event`（第三个别名函数） | 不搬 | 台账判 **`multi`**（主文件 88 锚 + 另 8 个模块各 1–5 锚，`docs/06` §74.5）⇒ `AGENTS.md` §4「边界无证据不猜不搬」，**只登记、不碰** |
 //!
 //! ⚠️ **T49 更正**：这段派发层的**语义**已经搬回本文件（§5）——`WireEvent` / `dispatch` /
@@ -60,13 +60,27 @@
 //! **观测**：形状是 `is_leader(u32) -> bool`（取第二个参数）；先 `get_module_wk` 拿一个
 //! `Rc` 对象（强计数 +0x10，`Rc` 溢出检查在 `0x7fff…`），再对 `+0x30`/`+0x48` 那对字段做
 //! **hashbrown** 查表（`pmovmskb`/`tzcnt` 是标准库 `HashMap` 的控制字节扫描），键是 4 字节。
-//! **推断**：传入的 u32 是 connection id / player id，答案是"这个连接是不是房主"。
-//! **缺的证据**：arm64 2.0.60 的同函数对照、`0x46d8c0` 到底是哪个单态化实例、调用点分析
-//! （谁判 leader）——这三样都没有 ⇒ **只记观测，不落码**。
+//!
+//! ## 3.1 T114 把三条缺口一次补齐（`docs/06` §161.5）
+//!
+//! | 缺口（本节旧文） | 补法 | 结论 | 档位 |
+//! |---|---|---|---|
+//! | 缺 arm64 对照 | 未 strip 版 `.symtab`：`0x3e995c` / 360 B，同名 `GraphwarRemoteEventHandler::is_leader`；逐指令与 x86 一一对应（含 `lsr #0x39` 的 h2 与 `csel ... lo` 的取小） | 两侧同形 | **观测** |
+//! | `0x46d8c0` 是哪个单态化 | `docs/02` §22.3 的 `wk` 列：`0x46d8c0` = `get_module_wk::<`**`GraphwarPlayerManager`**`>`（arm64 同列 `0x4a3c50`） | 查的是**玩家表** | **观测** |
+//! | 谁判 leader / 传入的是什么 | 表 = `player_id → connection_id`（`src/graphwar_player_manager.rs` 已复原：key = player_id、value = connection_id）；函数取的是桶的**第 2 个 u32**（x86 `0x3e59a8 mov ebp,[r8-4]`、arm64 `ldur w21,[x11,#-4]`）⇒ 比的是 **connection_id**；循环里 `cmovb`/`csel lo` 取**最小值** | 语义 = `items != 0 && min(connection_id) == 入参` | **观测** |
+//!
+//! 末尾两条指令是判决本体（x86 `0x3e5a20`–`0x3e5a2b`）：
+//! `test r14,r14 / setne cl`（表非空）∧ `cmp ebp,ebx / sete al`（最小值 == 入参）⇒ `and al,cl`。
+//! arm64 同一条以 `cmp x20,#0` + `ccmp w21,w19,#0,ne` + `cset w0,eq` 表达。
+//!
+//! ⇒ **leader = 连接 id 最小的那个玩家**（服务器给连接发号，房主拿最小号）。这与
+//! [`crate::graphwar_game_state_manager::Match::request_remove_player`] 里那段
+//! `min(connection_id)` 扫描**同一语义**（T111 落那条时把它记成"同源"，本轮把源头这条落了）。
 //!
 //! # 4. 公开路径
 //!
-//! 本文件**没有 `fn`**，因此没有需要 `pub use` 再导出的老路径；原 `src/events.rs` 里
+//! 本文件从 T114 起**有实现函数**（[`GraphwarRemoteEventHandler::is_leader`]，此前只有数据表）；
+//! `handle_client_remote_event` 仍是 0 个函数体。原 `src/events.rs` 里
 //! 属于本模块的只是"枚举 + 名字表"，那两样按 `panic::Location` 分别归
 //! `graphwar_event.rs`（留在 `events.rs`）与 `graphwar_event_handler.rs`（T30 同日切出）。
 
@@ -127,6 +141,58 @@ pub const FUNCTIONS: &[Func] = &[
         link: Link::Unique,
     },
 ];
+
+// ---------------------------------------------------------------------------
+// 4.5 已落码的实现函数（T114）
+// ---------------------------------------------------------------------------
+
+/// 原版 `GraphwarRemoteEventHandler` 这个类本身 = **8 字节**：只有一个
+/// `Weak<RefCell<GraphwarModuleContainer>>`（`is_leader` 把 `self` 直接当 `&Weak` 交给
+/// 弱句柄取值 —— x86 `0x3e591a call 0x46d8c0` 之前**没有**任何 `add rdi, offset`；
+/// arm64 `0x3e9970 bl 0x4a3c50` 同样直接传 `x0`）。
+///
+/// 我方没有模块容器 ⇒ 落成零大小类型，被查的 manager 由**入参**给出
+/// （与 T94 §140、T111 §159、T114 对 `GraphwarLevelGenerator` 的处理同款）。
+/// 尺寸差异是**架构差异**，已登记在 `docs/06` §161.5。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GraphwarRemoteEventHandler;
+
+impl GraphwarRemoteEventHandler {
+    /// 原版 `GraphwarRemoteEventHandler::is_leader`（**`0x3e5910`**，360 B）：
+    /// **这个连接是不是 leader（= 连接 id 最小的那个玩家）**。
+    ///
+    /// 逐条指令（x86 `0x3e5910`–`0x3e5a35`；arm64 `0x3e995c`–`0x3e9a90` 同形）：
+    ///
+    /// ```text
+    /// 0x3e5918  mov ebx, esi               ; 入参 = connection_id（留着最后比）
+    /// 0x3e591a  call 0x46d8c0              ; get_module_wk::<GraphwarPlayerManager>()（F1 单态）
+    /// 0x3e591f  test rax,rax / je panic    ; None ⇒ Option::unwrap panic（loc 135:103）
+    /// 0x3e594c  mov r14,[rax+0x48]         ; 表的 items 计数（data+0x30）
+    /// 0x3e5959  mov rdx,[rax+0x30]         ; hashbrown 控制字节块（data+0x18）
+    /// 0x3e5966  xor r9d,0xffff             ; 筛"占用"的控制字节
+    /// 0x3e59a8  mov ebp,[r8-4]             ; 槽的**第 2 个 u32** = connection_id（key 是 player_id）
+    /// 0x3e59dd  cmovb ebp,r8d              ; ★ 扫全表取**最小值**
+    /// 0x3e5a20  test r14,r14 / setne cl    ; 表非空
+    /// 0x3e5a26  cmp ebp,ebx / sete al      ; 最小值 == 入参
+    /// 0x3e5a2b  and al,cl                  ; ⇒ 返回值
+    /// ```
+    ///
+    /// ⇒ `items != 0 && min(table.values()) == connection_id`。
+    /// **表空 ⇒ 恒 `false`**（`setne cl` 为 0；arm64 那条 `ccmp ...,#0,ne` 在表空时
+    /// 把标志强制成"不等"）。
+    ///
+    /// 证据档：**观测**（arm64 同名符号 + `docs/02` §22.3 的 `wk` 列钉死被查的型 +
+    /// 桶偏移 `-4`/`+0x48`/`+0x30` + 末尾三条判决指令 + 表的 (key,value) 语义已在
+    /// `src/graphwar_player_manager.rs` 复原）。
+    ///
+    /// ⚠️ 顺序无关性：取最小值与遍历顺序无关 ⇒ 原版 `RandomState` 序**不影响**本函数结果
+    /// （这与本文件 §5 那些"顺序不可复现"的登记不同，这里可以逐值断言）。
+    pub fn is_leader(&self, players: &crate::graphwar_player_manager::GraphwarPlayerManager, connection_id: u32) -> bool {
+        // 0x3e59dd 的取小（`cmovb` ⇒ 无符号比）+ 0x3e5a20 的表非空判决。
+        // 表空时 `min()` = None ≠ Some(_) ⇒ false，与 `test r14,r14 / setne cl` 同结果。
+        players.players.values().copied().min() == Some(connection_id)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // 5. 派发层（T49：从 `src/_scaffold/net_events_class.rs` 搬回本模块）
@@ -748,4 +814,109 @@ fn set_graphics(
 ) -> bool {
     let Ok(id) = u32::try_from(entity_id) else { return false };
     bus.borrow().set_graphics(kind, id, name)
+}
+
+// ---------------------------------------------------------------------------
+// 6. 单测（T114）
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod leader_tests {
+    use super::*;
+    use crate::graphwar_player_manager::GraphwarPlayerManager;
+
+    /// 空表：**恒 false** —— 这是原版 `test r14,r14 / setne cl`（x86 `0x3e5a20`）那一条，
+    /// arm64 同一条是 `cmp x20,#0` + `ccmp w21,w19,#0,ne` + `cset w0,eq`。
+    #[test]
+    fn an_empty_player_table_has_no_leader() {
+        let mgr = GraphwarPlayerManager::new();
+        for conn in [0u32, 1, 7, u32::MAX] {
+            assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, conn), "conn = {conn}");
+        }
+    }
+
+    /// 单人局：那个人就是 leader（`cmovb` 的初值就是第一个命中的槽）。
+    #[test]
+    fn a_single_player_is_the_leader() {
+        let mut mgr = GraphwarPlayerManager::new();
+        let _ = mgr.add_player(233, 7042);
+        assert!(GraphwarRemoteEventHandler.is_leader(&mgr, 7042));
+        assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, 7041));
+        assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, 7043));
+        let _ = mgr.take_outbox();
+    }
+
+    /// 多人局：**只有连接 id 最小的那个是 leader**（`0x3e59dd cmovb` 的取小）。
+    ///
+    /// 注意入参是 **connection_id（表的 value）**，不是 player_id（表的 key）：
+    /// 桶里取的是第 2 个 u32（x86 `[r8-4]`），而表的 (key,value) 次序已在
+    /// `src/graphwar_player_manager.rs` 复原为 `(player_id, connection_id)`。
+    #[test]
+    fn only_the_smallest_connection_id_is_the_leader() {
+        let mut mgr = GraphwarPlayerManager::new();
+        let _ = mgr.add_player(233, 704); // player 233 → conn 704
+        mgr.add_player(11, 5);
+        mgr.add_player(7, 900);
+        let _ = mgr.take_outbox();
+        // 最小值 5 那条
+        assert!(GraphwarRemoteEventHandler.is_leader(&mgr, 5));
+        // 其它连接都不是（即使是别的玩家自己的 connection_id）
+        for conn in [704u32, 900, 4, 6, 901] {
+            assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, conn), "conn = {conn}");
+        }
+        // 反面对照：把 player_id 当入参也不行（704 是 conn 但也可能是别人的 player id 量级）
+        let _ = mgr.add_player(704, 3); // 现在最小 conn = 3
+        let _ = mgr.take_outbox();
+        assert!(GraphwarRemoteEventHandler.is_leader(&mgr, 3));
+        assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, 5), "被 3 顶掉了");
+        assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, 704), "704 是 player id 不是最小 conn");
+    }
+
+    /// 与 `Match::request_remove_player` 里那段 min 扫描**同一语义**（交叉对照）。
+    ///
+    /// T111 落 `0x475590` 时的注释写着"最小值 = leader"，但当时 `is_leader` 只有登记、
+    /// 没有函数体 ⇒ 那条只能算"同源推断"。本轮两条都在，可以真的对一次：
+    /// 同表同连接 id 下，`is_leader` 为真 ⟺ `request_remove_player` **不发**那条 72。
+    #[test]
+    fn agrees_with_request_remove_player_min_scan() {
+        use crate::events::Event;
+        use crate::game::Match;
+        use crate::graphwar_game_state_manager::ManagerBytes;
+        use crate::server::RoomState;
+        use crate::turnstate::GameState;
+
+        fn room(name: &str) -> RoomState {
+            RoomState {
+                room_name: name.into(),
+                game_state: "Setup".into(),
+                axis_mode: "XY".into(),
+                function_mode: "NormalFunction".into(),
+                turn_mode: "SequentialTurns".into(),
+                time_mode: "Timer1m".into(),
+            }
+        }
+        let mut mgr = GraphwarPlayerManager::new();
+        let _ = mgr.add_player(1, 10); // player 1 → conn 10
+        let _ = mgr.add_player(2, 20);
+        let _ = mgr.add_player(3, 30);
+        let _ = mgr.take_outbox();
+        let min_conn = *mgr.players.values().min().unwrap();
+        assert_eq!(min_conn, 10, "最小值 10 落在连接 10 上");
+
+        // leader 那一方：is_leader 真 ⇒ request_remove_player **不发** 72
+        assert!(GraphwarRemoteEventHandler.is_leader(&mgr, 10));
+        let mut m = Match::new(room("gw2"), vec![], vec![], (0, 0));
+        let mut bits = ManagerBytes::default();
+        let req = m.request_remove_player(&mut bits, GameState::Setup, &mgr, 1);
+        assert!(req.ban.is_none(), "leader 不该被踢");
+        assert_eq!(req.events, vec![Event::EntityRemoved], "但 14 照发（无条件）");
+
+        // 非 leader：is_leader 假 ⇒ request_remove_player 发 72 且载荷 = (自己的 conn, 最小 conn)
+        assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, 20));
+        let mut m2 = Match::new(room("gw2"), vec![], vec![], (0, 0));
+        let mut bits2 = ManagerBytes::default();
+        let req2 = m2.request_remove_player(&mut bits2, GameState::Setup, &mgr, 2);
+        assert_eq!(req2.ban, Some((20, 10)));
+        assert_eq!(req2.events, vec![Event::BanConnectionRequest, Event::EntityRemoved]);
+    }
 }
