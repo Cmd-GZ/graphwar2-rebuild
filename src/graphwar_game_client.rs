@@ -514,6 +514,135 @@ pub fn request_event(kind: RequestKind, arg: i32) -> RequestEvent {
 }
 
 // ---------------------------------------------------------------------------
+// 3.1 「信号闭包」那一族自己的函数边界（T119 落码；`connect_entry_buttons::{{closure}}`）
+// ---------------------------------------------------------------------------
+//
+// §3 只落了「16 个函数共同的那一行」（`request_event`），**函数边界本身**没落 ——
+// 于是三条（`0x4c5c00` / `0x4c5cb0` / `0x4c5d60`）在 `fixtures/function_coverage.tsv`
+// 里一直是 `register-only`（地址在注释/表里登记过，但没有贴到任何函数体）。
+// 这里把**三条闭包各自的函数体**写出来：它们比 §12.1 的 B 组多两件事 ——
+// **借客户端状态**（`[rbx+0x10]` 借标志 0→-1）与**取 `+0x1e0` 的事件队列**（`Option`，
+// 空就不发），最后才是 push。三条的指令形状逐条相同，只有 tag 立即数不同。
+//
+// 三条的父函数 `GraphwarSetupControl::connect_entry_buttons`（x86 `0x4c4c20`）我方已落
+// （`src/graphwar_setup_control.rs` 的 `connect_entry_buttons`），但闭包**不是**它的一部分：
+// LLVM 把三条闭包体各自发成独立 FDE（各 169 B），所以这里是三个独立 `fn`。
+
+/// 三个请求闭包共用的宿主接缝。
+///
+/// 原版闭包捕获两样：`self.0 = Rc<RefCell<客户端状态>>`（借标志在 `RcInner + 0x10`）、
+/// `self.1 = i32` 请求参数（`mov eax,dword ptr [rdi+8]`）。闭包体只做两件事：
+/// 借状态 → 从状态 `+0x1e0` 取事件队列（`Option`）→ push。
+///
+/// `request_queue()` 返回 `None` = 原版 `test r14,r14` + `je` 的返分支
+/// （客户端状态还没装上事件队列 ⇒ **一条事件都不发**，返回值 0）。
+pub trait RequestClosureEnv {
+    /// `mov r14,[rbx+0x1f8]`（= 客户端状态 `+0x1e0`）取到的事件队列。
+    fn request_queue(&mut self) -> Option<&mut dyn EventQueue>;
+    /// `mov eax,dword ptr [rdi+8]`：闭包捕获的 i32 参数。
+    fn request_arg(&self) -> i32;
+}
+
+/// `0x4c5c00` —— `add_soldier_request_event` 的**实例化 A**（信号闭包体）。
+///
+/// **FDE `0x4c5c00..0x4c5ca9`（`0xa9` = 169 B）**。`fixtures/name_to_addr.tsv` 里没有这个
+/// 地址（闭包体不进 arm64 `.symtab` 的方法名表），真名按父函数给：
+/// `graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}`，
+/// 三条闭包共用同一组父函数锚（`src/graphwar_setup_control.rs` 第 270 / 277 / 284 行，列 72）。
+///
+/// ```text
+/// 4c5c00  push r14 / push rbx / sub rsp,0x48
+/// 4c5c07  mov  rbx,[rdi]                 ; self.0 = 客户端状态 Rc
+/// 4c5c0a  cmp  qword ptr [rbx+0x10],0    ; 借标志
+/// 4c5c0f  jne  4c5c71                    ; ⇒ panic!("already borrowed") 臂
+/// 4c5c11  mov  qword ptr [rbx+0x10],-1   ; borrow_mut
+/// 4c5c19  mov  r14,[rbx+0x1f8]           ; 客户端状态 +0x1e0 = 事件队列（Option）
+/// 4c5c20  test r14,r14
+/// 4c5c23  je   4c5c63                    ; ⇒ 队列不在场：rax=0（返回 false），只做引用计数收尾
+/// 4c5c25  cmp  qword ptr [r14+0x10],0 ; jne 4c5c7e   ; 队列自己的借标志（第二次 borrow_mut）
+/// 4c5c2c  mov  eax,dword ptr [rdi+8]     ; self.1 = i32 参数
+/// 4c5c2f  mov  qword ptr [r14+0x10],-1   ; 队列 borrow_mut
+/// 4c5c3b  mov  dword ptr [rsp+8],eax     ; 记录 +0x08 = i32
+/// 4c5c3f  movabs rax,0x8000000000000010  ; ⇒ tag 16 = AddSoldierRequest
+/// 4c5c49  mov  qword ptr [rsp],rax       ; 记录 +0x00 = tag word
+/// 4c5c50  call qword ptr [rip+…] slot 0x9bac80 -> 0x3d3530   ; GraphwarEventQueue::add_event
+/// 4c5c56  inc  qword ptr [r14+0x10]      ; 归还队列 borrow_mut
+/// 4c5c5a  mov  rax,[rbx+0x10] ; inc rax  ; 归还状态 borrow_mut
+/// 4c5c65  mov  qword ptr [rbx+0x10],rax
+/// 4c5c70  ret                            ; 返回 true
+/// ```
+///
+/// 档位：**观测**（tag 立即数 / 两级借标志 / `+0x1e0` 队列偏移 / `add_event` 槽值全部逐条可指）。
+pub fn add_soldier_request_event_a<E>(env: &mut E) -> bool
+where
+    E: RequestClosureEnv + ?Sized,
+{
+    // 0x4c5c00 本函数起点；FDE 0x4c5c00..0x4c5ca9
+    let arg = env.request_arg(); // 0x4c5c2c mov eax,dword ptr [rdi+8]
+    let Some(queue) = env.request_queue() else {
+        // 0x4c5c20 test r14,r14 / 0x4c5c23 je ⇒ rax=0
+        return false;
+    };
+    queue.push(QueuedEvent {
+        // 0x4c5c3f movabs $0x8000000000000010 ⇒ 判别值 16
+        event: Event::AddSoldierRequest,
+        payload: EventPayload::Id(arg),
+    });
+    true
+}
+
+/// `0x4c5cb0` —— `remove_soldier_request_event` 的**实例化 A**（信号闭包体）。
+///
+/// **FDE `0x4c5cb0..0x4c5d59`（`0xa9` = 169 B）**，与 [`add_soldier_request_event_a`]
+/// 逐条同形（同一源闭包的另一处单态化），唯一差别是 tag 立即数：
+/// `0x4c5cef movabs $0x8000000000000011` ⇒ 判别值 **17** = `RemoveSoldierRequest`。
+/// 档位：**观测**。
+pub fn remove_soldier_request_event_a<E>(env: &mut E) -> bool
+where
+    E: RequestClosureEnv + ?Sized,
+{
+    // 0x4c5cb0 本函数起点；FDE 0x4c5cb0..0x4c5d59
+    let arg = env.request_arg(); // 0x4c5cdc mov eax,dword ptr [rdi+8]
+    let Some(queue) = env.request_queue() else {
+        // 0x4c5cd0 test r14,r14 / 0x4c5cd3 je ⇒ rax=0
+        return false;
+    };
+    queue.push(QueuedEvent {
+        // 0x4c5cef movabs $0x8000000000000011 ⇒ 判别值 17
+        event: Event::RemoveSoldierRequest,
+        payload: EventPayload::Id(arg),
+    });
+    true
+}
+
+/// `0x4c5d60` —— `remove_player_request_event` 的**实例化 A**（信号闭包体）。
+///
+/// **FDE `0x4c5d60..0x4c5e09`（`0xa9` = 169 B）**，同上两个逐条同形，
+/// tag 是 `0x4c5d9f movabs $0x800000000000000c` ⇒ 判别值 **12** = `RemovePlayerRequest`。
+///
+/// 三条闭包挂的是三个不同的按钮（`connect_entry_buttons` 里 3 次
+/// `Box::new(同一个源闭包)` 的三处单态化），`.rodata` 里对应的 `.data.rel.ro` 双槽
+/// 依次是 `0x95f030` / `0x95f070` / `0x95f0b0`（见 [`REQUEST_CONSTRUCTORS`]）。
+/// 档位：**观测**。
+pub fn remove_player_request_event_a<E>(env: &mut E) -> bool
+where
+    E: RequestClosureEnv + ?Sized,
+{
+    // 0x4c5d60 本函数起点；FDE 0x4c5d60..0x4c5e09
+    let arg = env.request_arg(); // 0x4c5d8c mov eax,dword ptr [rdi+8]
+    let Some(queue) = env.request_queue() else {
+        // 0x4c5d80 test r14,r14 / 0x4c5d83 je ⇒ rax=0
+        return false;
+    };
+    queue.push(QueuedEvent {
+        // 0x4c5d9f movabs $0x800000000000000c ⇒ 判别值 12
+        event: Event::RemovePlayerRequest,
+        payload: EventPayload::Id(arg),
+    });
+    true
+}
+
+// ---------------------------------------------------------------------------
 // 4. `add_bot_N` 的值（§4）
 // ---------------------------------------------------------------------------
 
@@ -2038,6 +2167,67 @@ mod f3_landing_tests {
         ];
         for (kind, got) in pairs {
             assert_eq!(got, kind.event(), "{kind:?}");
+        }
+    }
+
+    // -- 3.1 三条「信号闭包」自己的函数边界（A 组） --------------------------
+
+    /// 假闭包环境：`arg` 是 `self.1`，`queue` 是「客户端状态 `+0x1e0` 有没有装上队列」。
+    struct FakeClosureEnv {
+        arg: i32,
+        queue: Option<Recorder>,
+    }
+
+    impl RequestClosureEnv for FakeClosureEnv {
+        fn request_queue(&mut self) -> Option<&mut dyn EventQueue> {
+            match self.queue.as_mut() {
+                Some(q) => Some(q as &mut dyn EventQueue),
+                None => None,
+            }
+        }
+        fn request_arg(&self) -> i32 {
+            self.arg
+        }
+    }
+
+    /// 三条闭包的 tag 是**指令里的立即数**：`0x4c5c3f` / `0x4c5cef` / `0x4c5d9f` 的 `movabs`。
+    ///
+    /// 判别值 16 / 17 / 12 同时被 `docs/07` §3.3 的 tag 表与 `WIRE_SPEC` 两边钉住
+    /// （`AddSoldierRequest` / `RemoveSoldierRequest` / `RemovePlayerRequest`）。
+    #[test]
+    fn three_signal_closures_carry_the_immediate_tag_and_push_once() {
+        let cases: [(&str, fn(&mut FakeClosureEnv) -> bool, Event, u64); 3] = [
+            ("0x4c5c00", |e| add_soldier_request_event_a(e), Event::AddSoldierRequest, 0x10),
+            ("0x4c5cb0", |e| remove_soldier_request_event_a(e), Event::RemoveSoldierRequest, 0x11),
+            ("0x4c5d60", |e| remove_player_request_event_a(e), Event::RemovePlayerRequest, 0x0c),
+        ];
+        for (what, call, want_event, want_tag) in cases {
+            let mut env = FakeClosureEnv { arg: 0x1234_5678, queue: Some(Recorder::default()) };
+            assert!(call(&mut env), "{what} 有队列时返回 true（原版 eax=1）");
+            let queued = &env.queue.as_ref().unwrap().events;
+            assert_eq!(queued.len(), 1, "{what} 只 push 一条");
+            assert_eq!(queued[0].event, want_event, "{what}");
+            assert_eq!(queued[0].tag_word(), 0x8000_0000_0000_0000 | want_tag, "{what}");
+            // `mov eax,dword ptr [rdi+8]` → `mov dword ptr [rsp+8],eax`：参数原样进 +0x08
+            assert_eq!(queued[0].payload, EventPayload::Id(0x1234_5678), "{what}");
+        }
+    }
+
+    /// 队列不在场（客户端状态 `+0x1e0` 为空）⇒ **一条都不发**且返回 false。
+    ///
+    /// 对应 `0x4c5c20 test r14,r14` + `0x4c5c23 je 0x4c5c63`（另两条同形：
+    /// `0x4c5cd0`/`0x4c5cd3`、`0x4c5d80`/`0x4c5d83`）—— 那条支路里 `rax` 被 `xor eax,eax`
+    /// 置 0，随后只做引用计数收尾就 `ret`。
+    #[test]
+    fn three_signal_closures_push_nothing_without_a_queue() {
+        let cases: [(&str, fn(&mut FakeClosureEnv) -> bool); 3] = [
+            ("0x4c5c00", |e| add_soldier_request_event_a(e)),
+            ("0x4c5cb0", |e| remove_soldier_request_event_a(e)),
+            ("0x4c5d60", |e| remove_player_request_event_a(e)),
+        ];
+        for (what, call) in cases {
+            let mut env = FakeClosureEnv { arg: 3, queue: None };
+            assert!(!call(&mut env), "{what} 无队列时返回 false（原版 eax=0）");
         }
     }
 
