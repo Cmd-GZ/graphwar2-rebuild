@@ -1,0 +1,212 @@
+# f3_last16_plan.txt —— T128 预注册：F3「确证缺函数边界」**最后 16 条**的判据、优先级、计分口径
+#
+# 本文件**先于任何源码改动**提交（T128 的第一个 commit）。改动它 = 改预注册，必须在
+# docs/06 的新节里写"改了哪条、为什么改、改前改后读数"，不许静默放宽。
+#
+# 团队：gw2-rebuild   任务：task-121（T128）   分支：agent/f3-last16
+# 工作树：.agent-work/cg/wt-t128（**只在这棵树里动手**）
+# 上一轮接力点：docs/06 §171（T122，落 2 条、写下 16 条不落的理由）、§166（T119）、§162（T115）、§163（T114）
+
+===============================================================================
+§0 任务前提（本轮**先自己复算**，不抄任务书）
+===============================================================================
+
+0.1 清单复算（本人 2026-11-29 在本机跑，命令照抄可复跑）：
+
+    awk -F'\t' '$7=="F3" && ($8=="register-only"||$8=="named-miss"||$8=="parent-missing"){print $1"\t"$8"\t"$2}' fixtures/function_coverage.tsv
+    # ⇒ 16 行（register-only 12 / named-miss 2 / parent-missing 2）—— 与任务书一致
+
+0.2 基线读数（`.reference/venv/bin/python tools/function_coverage.py --stats`，**本机实测**）：
+
+    F1 346 (65.7%) / F2 70 / F3 111 / F4 0，分母 527
+    口径 A  含 na（527）       346 / 527 = 65.7 %
+    口径 B  剔 na（426）       346 / 426 = 81.2 %   <- 招牌
+    口径 B′ 只剔强 na（433）   346 / 433 = 79.9 %
+    口径 C  含 F2（426）       416 / 426 = 97.7 %   （虚高，不当进度）
+    M1_strict（同 impl 类型）  267 / 527 = 50.7 %
+    M1_1to1（1:1 边界上限）    276 / 527 = 52.4 %
+    口径 D_A（527+X=659）      346 / 659 = 52.5 %   （X=132）
+    F3 三组：①缺边界 16  ②判不了（hyb-miss/noname）36  ③na 59
+    n_na = 101（强 na 94）⇒ **口径 B 的分母 426 = 527 − 101**
+
+    ⚠️ `docs/06` §171.7 写的 B′ 分母 445 是 T127 之前的口径，**已作废**；本轮一律用 433。
+
+0.3 **任务前提的一处修正（本轮先说清）**：16 条里 **6 条已经判了 na**
+（`0x4e8f80`/`0x4e91d0`/`0x4e9380`/`0x4e9590` = `na:gdext-glue`；`0x522070`/`0x5238c0` = `na:std-mono`，
+T82 裁决、T122 §171.6 已用零调用点+正对照复核）。
+⇒ "缺边界 16" 必须报**两个数**（沿用 §171.1 的口径纪律）：
+    raw 16 → ?          （三子类合计）
+    可计分面 10 → ?     （剔掉 6 条 na；这 10 条才是"应该我们写、还没写"的）
+
+===============================================================================
+§1 16 条全量清单（每条：vaddr / 子类 / 真名 / FDE 范围 / 字节 / 锚点数）
+===============================================================================
+# FDE 一律本人 `tools/addr_probe.py fde <vaddr>` 实测（Ghidra 表对这批 16 条**全部无条目**）；
+# 锚点数 = `tools/addr_probe.py locs <vaddr>` 的 Location 条数；na 列取 fixtures/function_coverage.tsv 第 9 列。
+
+  #  vaddr      子类            字节   FDE 范围                   锚  na 判定           真名
+  1  0x44e8f0   parent-missing  2297  0x44e8f0..0x44f1e9        14  real-missing    GameServerData::subscribe_to_room_info_updates::{{closure}}
+  2  0x44f990   named-miss      1836  0x44f990..0x4500bc         1  real-missing    GraphwarGameServer::start
+  3  0x465a70   register-only   1836  0x465a70..0x46619c         9  real-missing    GraphwarLevelGenerator::place_entity
+  4  0x4661a0   parent-missing  2677  0x4661a0..0x466c15         5  real-missing    GraphwarLevelGenerator::generate_level::{{closure}}
+  5  0x467530   register-only   5399  0x467530..0x468a47         8  real-missing    GraphwarPathCalculator::calculate_paths
+  6  0x474490   named-miss      1396  0x474490..0x474a04         7  real-missing    GraphwarGameStateManager::setup_and_start_game
+  7  0x477140   register-only    711  0x477140..0x477407         7  real-missing    GraphwarGameStateManager::handle_new_connection_event
+  8  0x477540   register-only   1435  0x477540..0x477adb         7  real-missing    GraphwarGameStateManager::handle_connection_removed_event
+  9  0x4c1ae0   register-only    859  0x4c1ae0..0x4c1e3b         1  real-missing    GraphwarSetupControl::clear_state
+ 10  0x4e8f80   register-only    581  0x4e8f80..0x4e91c5         1  na:gdext-glue   graphwar_root_node::?::_
+ 11  0x4e91d0   register-only    426  0x4e91d0..0x4e937a         1  na:gdext-glue   axis_drawer::?::_
+ 12  0x4e9380   register-only    527  0x4e9380..0x4e958f         1  na:gdext-glue   graphwar_root_node::?::_
+ 13  0x4e9590   register-only    412  0x4e9590..0x4e972c         1  na:gdext-glue   graphwar_root_node::?::_
+ 14  0x51d080   register-only   6918  0x51d080..0x51eb86         4  real-missing    GraphwarFunctionEvolutionator::calculate_functions_old
+ 15  0x522070   register-only   1135  0x522070..0x5224e7         3  na:std-mono     —
+ 16  0x5238c0   register-only    856  0x5238c0..0x523c18         4  na:std-mono     —
+
+===============================================================================
+§2 「落了」的判据（**预注册，跑完不许改**）
+===============================================================================
+# 一条要算"落了"，下面 L1–L4 **全部**成立：
+
+L1  函数边界：在**原版模块文件**（`src/graphwar_<模块>.rs`，不是 `_scaffold/`）里有一个
+    **独立函数**，函数体第 1 行注释写 **vaddr + FDE 范围**，签名/接收者按原版（方法 → `impl <真类型>`
+    或本文件已登记的数据块类型）。
+L2  语义可读：函数体按**反汇编**写（控制流 + 常量 + 被调者逐个指到指令），
+    读不懂的格子**必须在注释里标"未知/推断"，并写清缺什么证据**；不许用"应该/大概"填。
+L3  机判命中：重跑 `tools/function_coverage.py` 后该行 `F3/*` → **F1/pinned**（pin ∈ {name, name-soft, addr}），
+    且**逐行 diff** 证明**其余 526 行一个档位都没动**（防 P2 假抬 / 防 R5b 误配）。
+L4  回归：`cargo test --offline` 全绿且条数只增不减（新增单测 ≥1 条/条），
+    既有断言一条没改；三轴 647/647/637 一位不动；`--check`（C1/C2/C3）与 `boundary_audit --check` OK。
+
+# 值级对拍（加分项，不是 L1–L4 的替代）：能隔离执行的叶函数用
+# `.reference/venv/bin/python tools/crossarch_emu.py`（X86 路）或 `analysis/gwemu.py` 直调真函数，
+# 与我方实现逐位比（f64 → to_bits）。**跑不成就在结论里写"没跑成 + 缺什么"**，不许写成跑过。
+# 值级对拍成功 ⇒ 档位从 `观测` 升 `逐位`（**这是唯一升档路径**）。
+
+===============================================================================
+§3 优先级（预注册；按"落地成本 / 证据完备度"排，不按体量）
+===============================================================================
+# 排序依据：T114/T115/T122 已给出的骨架或段表 + 本轮 §0.2 实测的缺格数。
+# **先做证据缺口最小的**：缺格 ≤3 的先做，体量 >2 KB 且缺格 ≥4 的排后面（做完即写结论）。
+
+P0（缺格 ≤3，证据最齐 —— 先做）
+  7  0x477140 handle_new_connection_event  711 B：T122 只欠 2 格
+      ① `data+0` 是什么 → 本轮已解决（见 §4-c）
+      ② `PlayerManager+0x30` 是什么 → 本轮已解决（见 §4-d）
+      ⇒ 3 个分支条件全部已有独立证据（`+0x120` = GameState、`+0x11e` = 房间锁）
+  8  0x477540 handle_connection_removed_event 1435 B：T111 记"删表项 + execute_results + 2 add_event"
+      本轮从反汇编补：`assert tag==6` / `id = event+0x20` / `get_module_wk::<PlayerManager>` /
+      `Vec<u32> retain` / `[+0x11c]` `[+0x120]` 两个状态位 / 另一个 `Vec<u32>`(+0x60 基)
+      ⇒ 先做"可读的那几段"，`execute_results` 之后的实参追溯若解不出就标未知（仍算 L1–L3 落）
+  6  0x474490 setup_and_start_game 1396 B：T114 §163.7 已给入口/出口 7 段
+      缺：④ 两遍 `get_team` 循环的块图；⑤→⑥ 的实参
+  9  0x4c1ae0 clear_state 859 B：T119 已定位 3 个槽（`+0x118`/`+0xc0`/`+0xe0`）+ 3 个前置判据
+      缺：`str@0x1c2a84` 长度 10 到底是什么（T119 读到 `upcast_ref`，判**不是**资源路径）
+
+P1（T115 已给段表，体量大但形状清楚）
+  5  0x467530 calculate_paths 5399 B：T115 5 段段表
+ 14  0x51d080 calculate_functions_old 6918 B：T115 段表；**与 t129 潜在撞文件**（见 §6）
+  3  0x465a70 place_entity 1836 B：T122 已读常量（`0x19f120`=23.0 / `0x19f7f0`=14.0 /
+      `0x19fbe8`=14.375 / `0x19f578`=2⁻⁵³）+ 坐标区间 + `cmp eax,0x64` = 100 轮上限；
+      缺 3 个未定名被调者（`0x3c2120` / `0x3c66a0` / slot `0x9bbed0`）
+
+P2（parent-missing 两条：先证父边界，再谈闭包）
+  1  0x44e8f0 subscribe_to_room_info_updates::{{closure}}：父函数 2297 B / 14 锚
+  4  0x4661a0 generate_level::{{closure}}：父函数 2677 B / 5 锚
+  2  0x44f990 start 1836 B：17 个被调者多为 alloc/dealloc plumbing（`0x527560`/`0x525530`/`0x525d40`）
+
+P3（6 条已判 na —— **只复核、不改台账**；本轮无权改 na）
+  10-13 `na:gdext-glue`（`_::__init::__inner_init` 宏族）
+  15-16 `na:std-mono`（`Rc<T,A>::new_cyclic_in` alloc 泛型实例）
+  ⇒ 结论预期是"维持 na"，但要**重跑两条独立读数**（零 call 调用点 + 槽 used-by=0；alloc 尺寸）
+  **并且做正对照**（用 `0x3d3530 add_event` 验扫描器有效）。
+
+===============================================================================
+§4 每条**开工前**必须写下的"已知格 / 未知格"（预注册；边做边补第三列）
+===============================================================================
+# 已知格 = 有独立证据（写点/读点/立即数/两构建交叉）；未知格 = 必须标未知。
+# ⚠️ 未知格减少是**结果**不是**承诺**：解不开就照实写，不许把推断写成已知。
+
+4-a 0x477140（7 已知 / 0 未知 —— 本轮开工前）
+    已知：
+      · `0x477156 cmp qword [rsi], 0x8000000000000005` ⇒ 只接 tag 5 `NewConnection`
+      · `0x477166 ebp = [rsi+8]` ⇒ 载荷 u32（= `connection_id`，`NewConnectionEvent.connection_id`）
+      · `[self+0x120]` = `GameState`（判别值 1 = `Setup`；写点 `set_state` `0x4780cc`）
+      · `[self+0x11e]` = 房间已锁（唯一写点 `set_lock` `0x477fa5`）
+      · `self+0xd8` = `Rc<RefCell<EventQueue>>`（`+0x10` borrow flag、`+0x18` 队列体；3 处调用点同形）
+      · `self+0xe0` = 模块容器的 weak 句柄（`0x46d8c0` = `get_module_wk`）
+      · tag 30 `GameStateInfo` 载荷 1 字节 = 枚举判别值（与 `set_state` `0x4780fe` 同形）
+    待本轮钉：见 §4-c/§4-d 两条"本轮已解决"。
+
+4-b 0x477540（T111 三条 + 本轮反汇编五条）
+    已知：`assert tag==6` / `id=[rsi+0x20]` / `get_module_wk::<PlayerManager>` / `retain` 掉
+      `+0x18` 基的 `Vec<u32>` 里那个 id / `[+0x11c]` 与 `[+0x120]` 两个状态位 / `+0x60` 基的另一条 `Vec<u32>`
+    未知：`execute_results` 之后那段的实参、两条 `add_event` 的载荷
+
+4-c **本轮已解决**：`data+0` = **游戏名 `String`**
+    `0x4772b6 call [0x9ba8f0] -> 0x91e260`（`(out, src)` 形态的 clone：读 `[src+0x10]` 当 len、
+    `[src+8]` 当 ptr、空串写 `dangling=1`），`rsi = rbx`（= self）⇒ 克隆的就是 `self+0` 的 24 字节；
+    紧接着 `0x4772d0 add r15,0x1d` ⇒ **tag 29 `GameNameInfo`**，其载荷字段线上名 = `game_name: String`
+    （`src/graphwar_event.rs` 的 `GameNameInfoEvent`）。⇒ `data+0` = **游戏名**（观测）。
+
+4-d **本轮已解决**：`PlayerManager+0x30` = 玩家表的 **items（表内条目数 = 玩家数）**
+    `get_module_wk` 返回 `Arc<RefCell<PlayerManager>>`：`[ptr]`=strong、`[ptr+0x10]`=RefCell borrow flag、
+    实例数据从 `[ptr+0x18]` 起 ⇒ 代码里的 `[r14+0x48]` = **数据 `+0x30`**；
+    `src/graphwar_player_manager.rs` §2 已逐位登记 `+0x18 ctrl / +0x20 bucket_mask /
+    +0x28 growth_left / +0x30 items` ⇒ **`+0x30` = items = 玩家数**。
+    `0x477253 cmp rcx, 0xa` ⇒ 闸门 = **满 10 人**，与 `graphwar_team_manager.rs:91/101`
+    （"房间上限 10 人"）与 `graphwar_team_manager.rs:139` D 行（"满 10 人之后新连接的落点：直接放弃，无事件"）
+    三方吻合。
+
+===============================================================================
+§5 计分与报告口径（**三个数分开报，不许只报好看的**）
+===============================================================================
+R1 机器码口径：F3 条数 111 → ?（= 527 分母内源码层缺边界/判不了/na 的总数）
+R2 缺边界：raw 16 → ?，其中**可计分面** 10 → ?
+R3 源码函数口径：A（/527）、**B 招牌（/426）**、B′（/433）、严格 M1_strict（/527）、
+   M1_1to1（/527）、D_A（/659）—— 六个都报改前/改后。
+R4 每条结论必须落成三元组之一：
+   ● 落了：vaddr | 真名 | 落点 `src/文件:行` | 证据档（逐位/观测）
+   ● 不落：vaddr | 真名 | **缺什么**（具体到"某个槽/某条通道/某个实参没钉住"）
+   ● 判不了：vaddr | 为什么判不了（缺哪条证据轴）
+   **不许留空**：16 条一条不漏。
+
+===============================================================================
+§6 红线 / 已知陷阱（全部真踩过，逐条设防）
+===============================================================================
+T1 **注释里写裸地址会让 P2 判据假抬**（T71/T94/T111/T118/T125 各踩一次）。
+   ⇒ 每落一处**立刻**重跑 `tools/function_coverage.py`（写盘版本）并 `diff` 生成物，
+   只允许目标行变化；出现别的行变化 ⇒ 回退重写（把裸地址改成 `0x` 前缀之外的写法或挪注释）。
+T2 `impl` 的构造函数**不能叫 `new`**（会把 `0x4ed670` 从 F2 假抬 F1；t122 的教训）。
+   ⇒ 本轮若需构造器，一律 `from_parts` / `of_*`。
+T3 两个工作树**共用 `CARGO_TARGET_DIR` 会让测试计数漂**。⇒ 本树用 `.cargo-target`，
+   `export CARGO_HOME=$PWD/.reference/cargo-home` + 单独一行 `export CARGO_TARGET_DIR=$PWD/.cargo-target`。
+T4 `src/game.rs` 是**禁区**（本轮无授权）。事件层只动 `src/graphwar_game_state_manager.rs`。
+T5 **撞文件就跳过并报告**：`src/graphwar_shot_calculator.rs` / `src/graphwar_path_calculator.rs` /
+   `src/graphwar_function_evolutionator.rs` 若 t129（`agent/shotsolver-rest`）已改，则本轮**不动**并在结论里写"跳过 + 原因"。
+   判定方法：开工前 `git -C .agent-work/cg/wt-t129 status --short -- src/` + `git log origin/agent/shotsolver-rest`。
+T6 不许动：`fixtures/na_ledger_full.tsv`、`fixtures/f3_triage.tsv`、`fixtures/boundary_audit.tsv`（预注册判据）、
+   门槛/护栏文件、`client/**`、`docs/guide/**`、`docs/00-status.md`、`docs/HANDOVER.md`、`README.md`、
+   `docs/coverage-matrix.*`（生成物只重跑）。
+T7 生成物（`fixtures/function_coverage.tsv` / `docs/coverage-matrix.tsv` / `docs/149-coverage-matrix.md`）
+   **只重跑、不手改**；`--check` 必须 OK。
+
+===============================================================================
+§7 门槛（每条落码后跑；退一个数就不 commit）
+===============================================================================
+  cargo test --offline                       1850 / 0 / 1 ignored
+  cargo test --offline --features gdext-bindings  2017 / 0 / 1 ignored
+  python3 tools/coverage_matrix.py --check   OK（COVERAGE_MATRIX_UPSTREAM=.reference/upstream，venv python）
+  python3 tools/check_doc_refs.py            rc=0
+  python3 tools/docsec.py check docs/06-verification.md   无重复号/无空心节（历史缺口只有 §43/§89）
+  .reference/venv/bin/python tools/function_coverage.py --check   C1/C2/C3 全 0（rc=0）
+  三轴（冻结快照 401 份 / 目录 403 条目）：fire 647 / batch 647 / batch_conv 637
+  python3 tools/boundary_audit.py --check    OK
+  git log -1 --pretty='%an <%ae>'            = `Cmd-GZ <newsupergodg@gmail.com>`
+
+===============================================================================
+§8 交付（每处单独 commit；最后追加 docs/06 新节）
+===============================================================================
+  ① 本文件（预注册）单独 commit —— **先于任何源码改动**
+  ② 每条落码单独 commit（源码 + 单测 + 生成物重跑）
+  ③ 每条不落/判不了写进 docs/06 新节（下一个空号）
+  ④ 最后 push `agent/f3-last16`
