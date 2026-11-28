@@ -42,8 +42,31 @@ use godot::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::_scaffold::root_wiring::{install_kernel_bus, kernel_bus};
+use crate::_scaffold::root_wiring::{
+    install_kernel_bus, kernel_bus, FunctionManagerSlot, ObstacleManagerSlot,
+    PlanePosManagerSlot, TickHandlerSlot, Wired, DEMO_LOCAL_PROFILE,
+};
+use crate::function_history_recorder::History;
+use crate::graphwar_color_manager::GraphwarColorManager;
+use crate::graphwar_computer_player_manager::ComputerPlayers;
+use crate::graphwar_effect_manager::GraphwarEffectManager;
+use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
+use crate::graphwar_function_manager::{FunctionTable, GraphwarFunctionManager};
 use crate::graphwar_game_state_manager::{PlannedKill, ShotEvent, ShotLifecycle};
+use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+use crate::graphwar_life_manager::LifeState;
+use crate::graphwar_local_player_manager::{GraphwarLocalPlayerManager, LocalPlayerProfile};
+use crate::graphwar_mode_manager::GraphwarModeManager;
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_name_manager::GraphwarNameManager;
+use crate::graphwar_obstacle_manager::{GraphwarObstacleManager, ObstacleTable};
+use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+use crate::graphwar_player_manager::GraphwarPlayerManager;
+use crate::graphwar_rank_manager::GraphwarRankManager;
+use crate::graphwar_soldier_manager::SoldierTable;
+use crate::graphwar_target_manager::GraphwarTargetManager;
+use crate::graphwar_team_manager::TeamTable;
+use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::graphwar_play_screen_control::{
     BotTurn, LevelKind, LevelRules, MatchState, TurnAction, TurnClock, TARGET_TEAM,
 };
@@ -400,6 +423,11 @@ struct OnlineTurn {
     /// 最近一次注册的自检结果（`false` ⇒ [`OnlineTurn::error`] 说为什么）。
     ok: bool,
     error: String,
+    /// 同一时刻**其它 21 个模块**的每局重建台账（T120，见 [`OnlineModules`]）。
+    ///
+    /// 原版 22 条 `add_module` 全在 `GraphwarGameClient::new` 里 ⇒ 每局都是新的；
+    /// 我方容器是进程级单例 ⇒ 这一栏记"每局重建了哪些、哪些没重建、状态量怎么变的"。
+    modules: OnlineModules,
 }
 
 /// 容器里那一台 `TurnManager` 的**只读快照**（纯 Rust，不碰引擎）。
@@ -476,6 +504,395 @@ fn read_online_turn_snapshot() -> Option<OnlineTurnSnapshot> {
         current_player: tm.current_player().unwrap_or(-1),
         mode_byte: tm.turn_mode().byte(),
     })
+}
+
+// ---------------------------------------------------------------------------
+// 每局一次的**全部**模块重建（T120 / `docs/06` §165）
+// ---------------------------------------------------------------------------
+//
+// # 原版：22 条 `add_module` 全在 `GraphwarGameClient::new`（x86 `0x517690`）里
+//
+// 逐条取证（`addr_probe.py dis 0x517690` + `graphwar_module_container::MODULES` 的槽表；
+// 22 条 = `REGISTRATION_SITES[0].count`，本轮**复核了一遍**，且把每条前面的 `::new`
+// 用 `panic::Location` 定名。`Location` 缺锚的 5 个（Function/Effect/Mode/History/Name）
+// 用"注册序 + 订阅事件"交叉定名）：
+//
+// ```text
+//   #  槽地址      模块                            ::new（注册前那一次 call）
+//   1  0x469810   GraphwarTickHandler             0x517885 call 0x519690
+//   2  0x469950   GraphwarClientConnectionHandler 0x5178cb call 0x4599f0
+//   3  0x4694f0   GraphwarLocalPlayerManager      **内联**（3 条 subscribe 就在 new 体内）
+//   4  0x469f90   GraphwarPlayerManager           0x517abc call 0x455410
+//   5  0x46a170   GraphwarSoldierManager          0x517af8 call 0x455760
+//   6  0x46a0d0   GraphwarPlanePosManager         0x517b27 call 0x3c6d30
+//   7  0x46a210   GraphwarGameStateManager        0x517b65 call 0x477bc0
+//   8  0x469db0   GraphwarFunctionManager         0x517b9f call 0x5236e0
+//   9  0x46a350   GraphwarTargetManager           0x517bdb call 0x465910
+//  10  0x469770   GraphwarTeamManager             0x517c17 call 0x3c1fc0
+//  11  0x469b30   GraphwarLifeManager             0x517c46 call 0x454790
+//  12  0x46a3f0   GraphwarObstacleManager         0x517c82 call 0x3f2360
+//  13  0x46a030   GraphwarTurnManager             0x517cbe call 0x463790   ← T117 已做
+//  14  0x469630   GraphwarEffectManager           0x517cfa call 0x519ba0
+//  15  0x469a90   GraphwarModeManager             0x517d36 call 0x5186c0
+//  16  0x4698b0   GraphwarGraphicsManager         0x517d73 call 0x469390
+//  17  0x469d10   GraphwarEntityEffectManager     0x517daf call 0x478490
+//  18  0x469e50   GraphwarComputerPlayerManager   0x517deb call 0x47a720
+//  19  0x469bd0   FunctionHistoryRecorder         0x517e27 call 0x3f10a0
+//  20  0x46a2b0   GraphwarNameManager             0x517e63 call 0x519100
+//  21  0x469590   GraphwarColorManager            0x517e9f call 0x465620
+//  22  0x469ef0   GraphwarRankManager             0x517edb call 0x454f30
+// ```
+//
+// **这 22 条不是"值得怀疑"，是构造出来的**：容器 `Rc` 就在同一个函数里分配
+// （`0x517812 alloc 0x48`）、最后存进 `GameClient+0x40`（`0x517f1d`），而 `new` 的调用者
+// 只有 `GraphwarBackend::start_client_to_*` 三个（GOT 槽 `0x9bc458`）⇒ **一台客户端 = 一局
+// = 一套新的 22 个模块**。回放那一支（`0x514f20` 的 `0x514f6f call [0x9bc458]`）也走同一条
+// ⇒ **回放局同样有这 22 台**（`docs/06` §165.3）。
+//
+// # 我方：容器是进程级单例，装配时灌了演示数据、且跨局复用
+//
+// `root_wiring::assemble_demo*` 一次装 22 个（`Wired::ALL`），其中 **4 个带演示/抓包残留**：
+// `PlayerManager`（2 个演示玩家）/ `SoldierManager`（3 个士兵）/ `TeamManager`（2 条队伍）/
+// `TurnManager`（2 个玩家），另有 `ModeManager`（抓包手对的 3 个模式）与
+// `LocalPlayerManager`（空串配置）—— 这些本来属于"这一局"的槽，跨局复用就成了残留。
+//
+// ⇒ 本函数做的就是原版 `new` 里那 22 步的**第 2 步**（`add_module`；第 1 步 `::new` 由各模块
+// 自己的构造函数当），每局一次。**状态该不该结转**按原版时序判：原版容器**在任何事件之前**
+// 就建好 ⇒ 那时到不了的数据不结转（一律清空）；握手期可能已经收到、而原版必然落在新实例上的
+// 那几样（`PlanePosManager` 的事件队列 `Rc`、`ModeManager` 的 3 个模式、`TurnManager` 的
+// `turn_mode`、`LocalPlayerManager` 的本机配置）**结转**。
+
+/// 一个模块"每局重建"的读数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModuleReset {
+    /// 原版类型名（`graphwar_module_container::MODULES` 的原文）。
+    name: &'static str,
+    /// 重建**前**的状态量（`None` = 该模块没有可比的表长口径）。
+    before: Option<i64>,
+    /// 重建**后**的状态量。
+    after: Option<i64>,
+    /// `true` = 注册完能按类型取回（`add_module` 之后 `get_module` 成功）。
+    ok: bool,
+}
+
+/// 22 个模块的每局重建台账（[`GwTurnDriver::online_begin_match`] 写、`online_modules_state` 读）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct OnlineModules {
+    /// 重建过的模块（按原版注册序；`TurnManager` 由 [`register_fresh_online_turn_manager`]
+    /// 那一步做，此处记在同一位置以便跟原版 22 条对齐）。
+    resets: Vec<ModuleReset>,
+    /// **本轮不重建**的模块与理由（`"名字"` + 一句话；[`OnlineModules::verify_complete`] 钉住
+    /// "重建 ∪ 不重建 = 原版 22 条"）。
+    skipped: Vec<(&'static str, &'static str)>,
+}
+
+impl OnlineModules {
+    /// 重建了几个、跳过几个。
+    fn tallies(&self) -> (usize, usize) {
+        (self.resets.len(), self.skipped.len())
+    }
+
+    /// 重建成功的个数（`ok == true`）。
+    fn ok_count(&self) -> usize {
+        self.resets.iter().filter(|r| r.ok).count()
+    }
+
+    /// 自检：**重建 ∪ 跳过 = 原版 `GraphwarGameClient::new` 的那 22 型**（一个不多一个不少）。
+    ///
+    /// 判据来源不是本文件自己写的清单，而是 `Wired::ALL`（= `graphwar_module_container::MODULES`
+    /// 里被这个装配点注册的那 22 型，见 `root_wiring::Wired` 的文档与 `ROSTER` 表）。
+    /// 返回 `Err(缺的/多的)` 描述。
+    fn verify_complete(&self) -> Result<(), String> {
+        let mut got: Vec<&'static str> = self.resets.iter().map(|r| r.name).collect();
+        got.extend(self.skipped.iter().map(|(n, _)| *n));
+        got.sort_unstable();
+        let mut want: Vec<&'static str> = Wired::ALL.iter().map(|w| w.type_name()).collect();
+        want.sort_unstable();
+        if got == want {
+            Ok(())
+        } else {
+            let missing: Vec<_> = want.iter().filter(|n| !got.contains(n)).collect();
+            let extra: Vec<_> = got.iter().filter(|n| !want.contains(n)).collect();
+            Err(format!("缺 {missing:?} / 多 {extra:?}"))
+        }
+    }
+}
+
+/// 把一条新实例注册进容器（原版 `0x517cc9 add_module::<M>` 的形状），返回能否取回。
+fn rereg<M: 'static>(container: &Rc<RefCell<GraphwarModuleContainer>>, fresh: M) -> bool {
+    container.borrow_mut().add_module(Rc::new(RefCell::new(fresh)));
+    container.borrow().get_module::<M>().is_some()
+}
+
+/// 读容器里某一型的某个量（`None` = 容器里没有这一型）。
+///
+/// `FnOnce` 而不是 `Fn`：所有调用点都只读一次，且借用期必须**在**这次调用里结束
+/// （不然外面再 `add_module` 会 `already borrowed`）。
+fn read_of<M: 'static, T, F: FnOnce(&M) -> T>(
+    container: &Rc<RefCell<GraphwarModuleContainer>>,
+    f: F,
+) -> Option<T> {
+    let guard = container.borrow();
+    let module = guard.get_module::<M>()?;
+    let module = module.borrow();
+    Some(f(&module))
+}
+
+/// **每局一次**：把原版 `GraphwarGameClient::new` 注册的 22 个模块里，除
+/// `GraphwarTurnManager`（由 [`register_fresh_online_turn_manager`] 单独做）与两个
+/// 有理由不做的（见 [`OnlineModules::skipped`]）之外，全部换成新实例。
+///
+/// 顺序 = 原版注册序（`add_module` 进的是 `HashMap`，顺序本身无语义；照抄是为了可核对）。
+/// 每一项都记"改前 / 改后"的状态量 —— 这就是"残留到底存不存在"的可复算读数。
+fn register_fresh_online_match_modules() -> OnlineModules {
+    let bus = install_kernel_bus();
+    let container = bus.borrow().wiring().container();
+    let mut out = OnlineModules::default();
+
+    // ---- ① GraphwarTickHandler（`new` 0x519690：只订 connected_to_server_event）--------
+    // 状态 = 时钟（`current_tick` / 两对基准）。原版每局取 `SystemTime::now()` 当基准 ⇒
+    // 每局从"刚建"开始；我方装配值本来就是 (0, 0)，重建等于把它退回"刚建"。
+    {
+        let before = read_of::<TickHandlerSlot, _, _>(&container, |s| i64::from(s.0.current_tick));
+        let ok = rereg(&container, TickHandlerSlot(GraphwarTickHandler::new(0, 0)));
+        let after = read_of::<TickHandlerSlot, _, _>(&container, |s| i64::from(s.0.current_tick));
+        out.resets.push(ModuleReset { name: "GraphwarTickHandler", before, after, ok });
+    }
+
+    // ---- ② GraphwarClientConnectionHandler —— **不重建**，见 out.skipped -----------------
+    // 我方这一槽是 `ClientConnectionHandlerSlot`（unit 标记，档位 layout）：没有状态可残留。
+
+    // ---- ③ GraphwarLocalPlayerManager（`new` 内联在 0x517690 体内，3 条 subscribe）-----
+    // 状态 = `player_ids`（我名下的玩家，**对局数据**）+ `connected` / `connection_id`
+    // + 本机配置（`profile`，**不是**对局数据）。⇒ 配置结转、三个对局字段清空。
+    {
+        let before = read_of::<GraphwarLocalPlayerManager, _, _>(&container, |m| {
+            m.player_ids.len() as i64
+        });
+        let profile: LocalPlayerProfile =
+            read_of::<GraphwarLocalPlayerManager, _, _>(&container, |m| m.profile.clone())
+                .unwrap_or_else(|| DEMO_LOCAL_PROFILE.clone());
+        let ok = rereg(&container, GraphwarLocalPlayerManager::new(profile));
+        let after = read_of::<GraphwarLocalPlayerManager, _, _>(&container, |m| {
+            m.player_ids.len() as i64
+        });
+        out.resets.push(ModuleReset { name: "GraphwarLocalPlayerManager", before, after, ok });
+    }
+
+    // ---- ④ GraphwarPlayerManager（`new` 0x455410）---------------------------------------
+    // `player_id → connection_id`。演示装配灌了 2 个演示玩家 ⇒ 这是最直接的残留。
+    {
+        let before = read_of::<GraphwarPlayerManager, _, _>(&container, |m| m.len() as i64);
+        let ok = rereg(&container, GraphwarPlayerManager::new());
+        let after = read_of::<GraphwarPlayerManager, _, _>(&container, |m| m.len() as i64);
+        out.resets.push(ModuleReset { name: "GraphwarPlayerManager", before, after, ok });
+    }
+
+    // ---- ⑤ GraphwarSoldierManager（`new` 0x455760）--------------------------------------
+    {
+        let before = read_of::<SoldierTable, _, _>(&container, |m| m.len() as i64);
+        let ok = rereg(&container, SoldierTable::new());
+        let after = read_of::<SoldierTable, _, _>(&container, |m| m.len() as i64);
+        out.resets.push(ModuleReset { name: "GraphwarSoldierManager", before, after, ok });
+    }
+
+    // ---- ⑥ GraphwarPlanePosManager（`new` 0x3c6d30：`Rc::new_cyclic` + 2 条 subscribe）--
+    // 状态 = 位置表（`Arc<Mutex<…>>` 里）。`+0x08` 那条事件队列 `Rc` 是**通道**、不是本局
+    // 数据（原版由 `GameClient` 持有并共享给所有 manager）⇒ **结转**。
+    {
+        let before = read_of::<PlanePosManagerSlot, _, _>(&container, |s| {
+            s.0.borrow()
+                .data
+                .lock()
+                .map(|d| d.positions.len() as i64)
+                .unwrap_or(-1)
+        });
+        let queue = read_of::<PlanePosManagerSlot, _, _>(&container, |s| {
+            Rc::clone(&s.0.borrow().event_queue)
+        });
+        match queue {
+            Some(queue) => {
+                let ok = rereg(&container, PlanePosManagerSlot(GraphwarPlanePosManager::new(queue)));
+                let after = read_of::<PlanePosManagerSlot, _, _>(&container, |s| {
+                    s.0.borrow()
+                .data
+                .lock()
+                .map(|d| d.positions.len() as i64)
+                .unwrap_or(-1)
+                });
+                out.resets.push(ModuleReset { name: "GraphwarPlanePosManager", before, after, ok });
+            }
+            // 旧实例里没有队列 ⇒ 没有结转来源，**不**自己造一条（造出来的队列与原版共享的
+            // 那一条不是同一个对象，等于发明通道）。如实记进 skipped。
+            None => out.skipped.push((
+                "GraphwarPlanePosManager",
+                "旧实例不存在 ⇒ 没有可结转的事件队列（不自己造通道）",
+            )),
+        }
+    }
+
+    // ---- ⑦ GraphwarGameStateManager —— **不重建**，见 out.skipped ------------------------
+
+    // ---- ⑧ GraphwarFunctionManager（`new` 0x5236e0：**0 条 subscribe**，正面证据）-------
+    // 两张都是"本局函数"：真布局（32 B）+ 我方函数槽表。
+    {
+        let before = read_of::<FunctionManagerSlot, _, _>(&container, |s| s.table.len() as i64);
+        let ok = rereg(
+            &container,
+            FunctionManagerSlot { layout: GraphwarFunctionManager::skeleton(), table: FunctionTable::new() },
+        );
+        let after = read_of::<FunctionManagerSlot, _, _>(&container, |s| s.table.len() as i64);
+        out.resets.push(ModuleReset { name: "GraphwarFunctionManager", before, after, ok });
+    }
+
+    // ---- ⑨ GraphwarTargetManager（`new` 0x465910）---------------------------------------
+    {
+        let before = read_of::<GraphwarTargetManager, _, _>(&container, |m| m.len() as i64);
+        let ok = rereg(&container, GraphwarTargetManager::new());
+        let after = read_of::<GraphwarTargetManager, _, _>(&container, |m| m.len() as i64);
+        out.resets.push(ModuleReset { name: "GraphwarTargetManager", before, after, ok });
+    }
+
+    // ---- ⑩ GraphwarTeamManager（`new` 0x3c1fc0）-----------------------------------------
+    {
+        let before = read_of::<TeamTable, _, _>(&container, |m| m.len() as i64);
+        let ok = rereg(&container, TeamTable::new());
+        let after = read_of::<TeamTable, _, _>(&container, |m| m.len() as i64);
+        out.resets.push(ModuleReset { name: "GraphwarTeamManager", before, after, ok });
+    }
+
+    // ---- ⑪ GraphwarLifeManager（`new` 0x454790：两张表 + 3 条 subscribe）----------------
+    {
+        let before = read_of::<LifeState, _, _>(&container, |m| {
+            let (a, q) = m.lens();
+            (a + q) as i64
+        });
+        let ok = rereg(&container, LifeState::new());
+        let after = read_of::<LifeState, _, _>(&container, |m| {
+            let (a, q) = m.lens();
+            (a + q) as i64
+        });
+        out.resets.push(ModuleReset { name: "GraphwarLifeManager", before, after, ok });
+    }
+
+    // ---- ⑫ GraphwarObstacleManager（`new` 0x3f2360：600000 B 网格 + 1 条 subscribe）-----
+    // 状态量不取（网格 1000×600 没有"条数"口径）；重建本身就是判据（`add_module` 能取回）。
+    {
+        let ok = rereg(
+            &container,
+            ObstacleManagerSlot {
+                layout: GraphwarObstacleManager::skeleton(),
+                table: ObstacleTable::new(),
+            },
+        );
+        out.resets.push(ModuleReset { name: "GraphwarObstacleManager", before: None, after: None, ok });
+    }
+
+    // ---- ⑬ GraphwarTurnManager —— 由 register_fresh_online_turn_manager() 做（T117）----
+    // 这里**只记一行**，让台账与原版 22 条对齐；读数由那一支填（见 online_modules_state）。
+    out.resets.push(ModuleReset {
+        name: "GraphwarTurnManager",
+        before: None,
+        after: None,
+        ok: true,
+    });
+
+    // ---- ⑭ GraphwarEffectManager（`new` 0x519ba0：1 条 subscribe tick_event）------------
+    {
+        let before = read_of::<GraphwarEffectManager, _, _>(&container, |m| m.len() as i64);
+        let ok = rereg(&container, GraphwarEffectManager::new());
+        let after = read_of::<GraphwarEffectManager, _, _>(&container, |m| m.len() as i64);
+        out.resets.push(ModuleReset { name: "GraphwarEffectManager", before, after, ok });
+    }
+
+    // ---- ⑮ GraphwarModeManager（`new` 0x5186c0：1 条 subscribe new_connection_event）----
+    // 三个模式由 `AxisModeInfo` / `FunctionModeInfo` / `TimeModeInfo` 驱动，我方的
+    // `_begin_online` 落在握手之后 ⇒ 已经收到的三值**结转**（与原版"容器先建、事件后到"
+    // 的时序等价，同一套理由见 T117 结转 `turn_mode`）。
+    {
+        let carried = read_of::<GraphwarModeManager, _, _>(&container, |m| {
+            (m.axis_mode, m.function_mode, m.time_mode)
+        });
+        let (axis, function, time) = carried.unwrap_or_default();
+        let ok = rereg(&container, GraphwarModeManager::new(axis, function, time));
+        out.resets.push(ModuleReset { name: "GraphwarModeManager", before: None, after: None, ok });
+    }
+
+    // ---- ⑯ GraphwarGraphicsManager（`new` 0x469390：3 张表 + 2 条 subscribe）------------
+    {
+        let before = read_of::<GraphwarGraphicsManager, _, _>(&container, |m| {
+            (m.skins.len() + m.faces.len() + m.hats.len()) as i64
+        });
+        let ok = rereg(&container, GraphwarGraphicsManager::new());
+        let after = read_of::<GraphwarGraphicsManager, _, _>(&container, |m| {
+            (m.skins.len() + m.faces.len() + m.hats.len()) as i64
+        });
+        out.resets.push(ModuleReset { name: "GraphwarGraphicsManager", before, after, ok });
+    }
+
+    // ---- ⑰ GraphwarEntityEffectManager（`new` 0x478490）---------------------------------
+    {
+        let before = read_of::<GraphwarEntityEffectManager, _, _>(&container, |m| m.len() as i64);
+        let ok = rereg(&container, GraphwarEntityEffectManager::new());
+        let after = read_of::<GraphwarEntityEffectManager, _, _>(&container, |m| m.len() as i64);
+        out.resets.push(ModuleReset { name: "GraphwarEntityEffectManager", before, after, ok });
+    }
+
+    // ---- ⑱ GraphwarComputerPlayerManager（`new` 0x47a720：3 条 subscribe）--------------
+    {
+        let before = read_of::<ComputerPlayers, _, _>(&container, |m| m.len() as i64);
+        let ok = rereg(&container, ComputerPlayers::new());
+        let after = read_of::<ComputerPlayers, _, _>(&container, |m| m.len() as i64);
+        out.resets.push(ModuleReset { name: "GraphwarComputerPlayerManager", before, after, ok });
+    }
+
+    // ---- ⑲ FunctionHistoryRecorder（`new` 0x3f10a0：1 条 subscribe function_info_event）-
+    // 只写不删的 `Vec<FunctionData>`：跨局复用 = 上一局的函数历史一直带着。
+    {
+        let before = read_of::<History, _, _>(&container, |m| m.len() as i64);
+        let ok = rereg(&container, History::new());
+        let after = read_of::<History, _, _>(&container, |m| m.len() as i64);
+        out.resets.push(ModuleReset { name: "FunctionHistoryRecorder", before, after, ok });
+    }
+
+    // ---- ⑳ GraphwarNameManager（`new` 0x519100：2 条 subscribe）-------------------------
+    {
+        let before = read_of::<GraphwarNameManager, _, _>(&container, |m| m.len() as i64);
+        let ok = rereg(&container, GraphwarNameManager::new());
+        let after = read_of::<GraphwarNameManager, _, _>(&container, |m| m.len() as i64);
+        out.resets.push(ModuleReset { name: "GraphwarNameManager", before, after, ok });
+    }
+
+    // ---- ㉑ GraphwarColorManager（`new` 0x465620：两张 6 色表 + 2 条 subscribe）----------
+    {
+        let before = read_of::<GraphwarColorManager, _, _>(&container, |m| m.len() as i64);
+        let ok = rereg(&container, GraphwarColorManager::new());
+        let after = read_of::<GraphwarColorManager, _, _>(&container, |m| m.len() as i64);
+        out.resets.push(ModuleReset { name: "GraphwarColorManager", before, after, ok });
+    }
+
+    // ---- ㉒ GraphwarRankManager（`new` 0x454f30：2 条 subscribe）-------------------------
+    {
+        let before = read_of::<GraphwarRankManager, _, _>(&container, |m| m.len() as i64);
+        let ok = rereg(&container, GraphwarRankManager::new());
+        let after = read_of::<GraphwarRankManager, _, _>(&container, |m| m.len() as i64);
+        out.resets.push(ModuleReset { name: "GraphwarRankManager", before, after, ok });
+    }
+
+    // ---- ② 与 ⑦ 的"不重建"登记（位置在台账里不参与排序，这里集中写一次）-----------------
+    out.skipped.push((
+        "GraphwarClientConnectionHandler",
+        "我方这一槽是 unit 标记 `ClientConnectionHandlerSlot`（档位 layout），没有状态可残留；\
+         原版那台的状态是连接级（订 connected_to_server_event / tick_event），一局一连接",
+    ));
+    out.skipped.push((
+        "GraphwarGameStateManager",
+        "容器里装的是 `game::Match`（我方近似），不是原版 `graphwar_game_state_manager` 的实例；\
+         `Match::new` 要 `RoomState` + 障碍 + 士兵 + tick 基准，拿空 room 重建等于发明数据 ⇒ \
+         留给管 `src/game.rs` / `src/graphwar_game_state_manager.rs` 的那条线（`docs/06` §165.5）",
+    ));
+
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -710,6 +1127,22 @@ impl GwTurnDriver {
         let (mode, players, check) = register_fresh_online_turn_manager();
         self.online.carried_mode = mode;
         self.online.replaced_players = players;
+        // T120：同一时刻把**另外 21 台**也换成本局的（原版 22 条 `add_module` 全在
+        // `GraphwarGameClient::new` 里，见本文件 §"每局一次的全部模块重建"）。
+        // 顺序不影响语义（`add_module` 进的是 `HashMap`），各自都是独立的 `Rc`。
+        self.online.modules = register_fresh_online_match_modules();
+        // 台账口径：`TurnManager` 那一行由上面那支负责，这里把它的读数补进去，
+        // 使 22 行都能看到"改前/改后"。
+        for reset in self.online.modules.resets.iter_mut() {
+            if reset.name == "GraphwarTurnManager" {
+                reset.before = Some(players);
+                reset.after = Some(
+                    read_online_turn_snapshot()
+                        .map(|s| s.players.len() as i64)
+                        .unwrap_or(-1),
+                );
+            }
+        }
         match check {
             Ok(()) => {
                 self.online.ok = true;
@@ -722,6 +1155,58 @@ impl GwTurnDriver {
                 false
             }
         }
+    }
+
+    /// **22 个模块的每局重建台账**（T120 的只读验收口；原版没有这个结构）。
+    ///
+    /// 键：`count`（重建了几台）/ `ok`（其中注册成功的几台）/ `match_id` /
+    /// `complete`（"重建 ∪ 跳过 = 原版 22 型"这一条自检过没过）/ `complete_error` /
+    /// `names`（重建顺序，= 原版注册序）/ `before` / `after`（逐台的"改前 / 改后"状态量，
+    /// `-1` = 没取到、`-2` = 该模块没有表长口径）/ `skipped`（没重建的与理由）。
+    ///
+    /// ⚠️ 只读诊断，**不是**界面取数源。
+    #[func]
+    fn online_modules_state(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let modules = &self.online.modules;
+        let (rebuilt, skipped) = modules.tallies();
+        d.set("match_id", self.online.match_id);
+        d.set("count", rebuilt as i64);
+        d.set("ok", modules.ok_count() as i64);
+        d.set("skipped_count", skipped as i64);
+        let mut names = VarArray::new();
+        let mut before = VarArray::new();
+        let mut after = VarArray::new();
+        let mut oks = VarArray::new();
+        for reset in &modules.resets {
+            names.push(&GString::from(reset.name));
+            before.push(reset.before.unwrap_or(-2));
+            after.push(reset.after.unwrap_or(-2));
+            oks.push(reset.ok);
+        }
+        d.set("names", &names);
+        d.set("before", &before);
+        d.set("after", &after);
+        d.set("resets_ok", &oks);
+        let mut skips = VarArray::new();
+        for (name, why) in &modules.skipped {
+            let mut row = VarDictionary::new();
+            row.set("name", &GString::from(*name));
+            row.set("why", &GString::from(*why));
+            skips.push(&row);
+        }
+        d.set("skipped", &skips);
+        match modules.verify_complete() {
+            Ok(()) => {
+                d.set("complete", true);
+                d.set("complete_error", &GString::new());
+            }
+            Err(why) => {
+                d.set("complete", false);
+                d.set("complete_error", &GString::from(why.as_str()));
+            }
+        }
+        d
     }
 
     /// 读**容器里那一台** `TurnManager` 的状态（只读口，供自检/验收核对）。
@@ -961,6 +1446,192 @@ mod tests {
         assert_eq!(clean.soldiers, vec![230], "改后：只剩线上载荷这一个士兵");
         assert_eq!(clean.order, vec![229], "出场序表只由 set_turn 追加");
         assert_eq!(clean.current_player, 229, "游标指向刚公告的玩家（0x463a7a）");
+    }
+
+    // ---- T120：每局重建的 22 个模块 -----------------------------------------
+    //
+    // 判据链见 `docs/06` §165.2：22 条 `add_module` 全在 `GraphwarGameClient::new`
+    // （`0x517690`）里 ⇒ 原版每局一套新的。下面三条钉的是"我方也这样做，且结转项对"。
+
+    /// T120：**重建集合必须正好是原版那 22 型**（一个不多、一个不少）。
+    ///
+    /// 判据不是本文件自己的清单：`Wired::ALL` 来自 `graphwar_module_container::MODULES`
+    /// 的 22 型，`REGISTRATION_SITES[0].count` 是 `GraphwarGameClient::new` 的
+    /// `add_module` 条数（本轮实测 22，见 §165.2）。
+    #[test]
+    fn the_rebuilt_set_is_exactly_the_twenty_two_registered_by_game_client_new() {
+        use super::register_fresh_online_match_modules;
+        use crate::_scaffold::root_wiring::Wired;
+        use crate::graphwar_module_container::REGISTRATION_SITES;
+
+        let _ = fresh_bus();
+        let modules = register_fresh_online_match_modules();
+        let (rebuilt, skipped) = modules.tallies();
+        assert_eq!(rebuilt + skipped, Wired::ALL.len(), "重建 ∪ 跳过 必须等于装配点那 22 型");
+        assert_eq!(Wired::ALL.len(), 22, "`GraphwarGameClient::new` 注册 22 型（`Wired::ALL`）");
+        assert_eq!(
+            REGISTRATION_SITES[0].count, 22,
+            "原版 `0x517690` 的 add_module 调用条数（`REGISTRATION_SITES[0]`）"
+        );
+        assert_eq!(
+            modules.verify_complete(),
+            Ok(()),
+            "重建集合 ∪ 跳过集合必须与原版 22 型逐一对应"
+        );
+        assert_eq!(modules.ok_count(), rebuilt, "每一台重建后都必须能按类型取回：{:?}", modules);
+        // 跳过的只许是那两个有理由的（理由见 `OnlineModules::skipped` 的写入处）。
+        let skipped_names: Vec<&str> = modules.skipped.iter().map(|(n, _)| *n).collect();
+        assert_eq!(
+            skipped_names,
+            vec!["GraphwarClientConnectionHandler", "GraphwarGameStateManager"],
+            "跳过的两个必须是这两个（其余 20 型全部重建）"
+        );
+        // 顺序 = 原版注册序（`add_module` 进 HashMap，顺序无语义；照抄是为了可核对）。
+        let names: Vec<&str> = modules.resets.iter().map(|r| r.name).collect();
+        assert_eq!(names.first(), Some(&"GraphwarTickHandler"));
+        assert_eq!(names.last(), Some(&"GraphwarRankManager"));
+        // 原版注册序里 `TurnManager` 是**第 13** 条（`0x517cc9`，见 §165.2 的表）；
+        // 跳过的那两个（`ClientConnectionHandler` = 第 2 条、`GameStateManager` = 第 7 条）
+        // 都在它前面 ⇒ 重建列表里的下标 = 13 − 1 − 2 = **10**。这条同时钉住了"顺序照抄"。
+        assert_eq!(
+            names.iter().position(|n| *n == "GraphwarTurnManager"),
+            Some(10),
+            "#13 = TurnManager（原版注册序；前面跳过 2 条 ⇒ 下标 10）"
+        );
+    }
+
+    /// T120：**演示装配的残留必须全部消失**（重建前非空 → 重建后空）。
+    ///
+    /// 改前的读数就是"跨局残留"的量化：`PlayerManager` 2 / `SoldierManager` 3 /
+    /// `TeamManager` 2 / `TurnManager` 出场序 2（`root_wiring.rs` 装配段 ④⑤⑩⑬ 的
+    /// `DEMO_PLAYERS`）。改后必须全 0 —— 原版 22 个 `::new` 里没有一条写这些表
+    /// （`0x455410` / `0x455760` / `0x3c1fc0` / `0x463790` 的订阅只有
+    /// `new_connection_event` + `entity_removed_event`）。
+    #[test]
+    fn every_demo_residue_is_gone_after_the_per_match_registration() {
+        use super::{read_online_turn_snapshot, register_fresh_online_match_modules,
+                    register_fresh_online_turn_manager};
+        use crate::_scaffold::root_wiring::Wired;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        use crate::graphwar_soldier_manager::SoldierTable;
+        use crate::graphwar_team_manager::TeamTable;
+
+        let bus = fresh_bus();
+        let container = bus.borrow().wiring().container();
+        // 演示那一台拨成**同时回合**：这样 `get_current_turn_players`（`0x4627c0`）返回
+        // 玩家表**全部键** ⇒ 演示玩家可见（T117 §161.5.1 用的就是这条口径）。
+        {
+            let g = container.borrow();
+            g.get_module::<crate::graphwar_turn_manager::TurnManager>()
+                .expect("演示装配里应有 TurnManager")
+                .borrow_mut()
+                .set_turn_mode(crate::graphwar_turn_manager::TurnMode::SimultaneousTurns);
+        }
+        let count = |w: Wired| -> Option<i64> {
+            let g = container.borrow();
+            Some(match w {
+                Wired::PlayerManager => g.get_module::<GraphwarPlayerManager>()?.borrow().len() as i64,
+                Wired::SoldierManager => g.get_module::<SoldierTable>()?.borrow().len() as i64,
+                Wired::TeamManager => g.get_module::<TeamTable>()?.borrow().len() as i64,
+                Wired::TurnManager => g
+                    .get_module::<crate::graphwar_turn_manager::TurnManager>()?
+                    .borrow()
+                    .get_current_turn_players()
+                    .len() as i64,
+                _ => return None,
+            })
+        };
+        // ① 改前：演示装配的残留
+        assert_eq!(count(Wired::PlayerManager), Some(2), "演示玩家 2 个");
+        assert_eq!(count(Wired::SoldierManager), Some(3), "演示士兵 3 个（1/2 号属玩家 1，3 号属玩家 2）");
+        assert_eq!(count(Wired::TeamManager), Some(2), "演示队伍 2 条");
+        assert_eq!(count(Wired::TurnManager), Some(2), "演示回合表 2 个玩家（同时回合支把整表返回）");
+
+        // ② 局开始：22 型里能做的 20 型全部换成新的
+        let modules = register_fresh_online_match_modules();
+        let _ = register_fresh_online_turn_manager();
+        assert_eq!(modules.ok_count(), modules.resets.len(), "全部取回成功：{:?}", modules);
+
+        // ③ 改后：残留为 0
+        assert_eq!(count(Wired::PlayerManager), Some(0), "PlayerManager 表必须空");
+        assert_eq!(count(Wired::SoldierManager), Some(0), "SoldierManager 表必须空");
+        assert_eq!(count(Wired::TeamManager), Some(0), "TeamManager 表必须空");
+        let turn = read_online_turn_snapshot().expect("注册后必须取得回来");
+        assert!(turn.order.is_empty(), "TurnManager 出场序表必须空（实际 {:?}）", turn.order);
+        assert!(turn.players.is_empty(), "TurnManager 玩家表必须空（实际 {:?}）", turn.players);
+        // 台账的"改前/改后"读数必须与上面手读的一致。
+        let by_name = |n: &str| modules.resets.iter().find(|r| r.name == n).cloned();
+        assert_eq!(by_name("GraphwarPlayerManager").unwrap().before, Some(2));
+        assert_eq!(by_name("GraphwarPlayerManager").unwrap().after, Some(0));
+        assert_eq!(by_name("GraphwarTeamManager").unwrap().before, Some(2));
+        assert_eq!(by_name("GraphwarTeamManager").unwrap().after, Some(0));
+    }
+
+    /// T120：**该结转的结转**（原版时序：容器在任何事件之前就建好，所以"那时到不了的数据"
+    /// 才该清空）；**不该结转的一个都不许带过去**。
+    #[test]
+    fn the_transport_state_is_carried_over_but_the_match_state_is_not() {
+        use super::{register_fresh_online_match_modules, register_fresh_online_turn_manager};
+        use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
+        use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
+        use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        use crate::graphwar_tick_handler::GraphwarTickHandler;
+        use crate::_scaffold::root_wiring::{PlanePosManagerSlot, TickHandlerSlot};
+        use std::rc::Rc;
+
+        let bus = fresh_bus();
+        let container = bus.borrow().wiring().container();
+        // ① 把"握手期可能已经收到"的三样 + 两样对局数据写进演示实例
+        let queue_before = {
+            let g = container.borrow();
+            let mode = g.get_module::<GraphwarModeManager>().expect("ModeManager");
+            mode.borrow_mut().set_axis_mode(AxisMode::EveryFive);
+            mode.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
+            mode.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            let local = g.get_module::<GraphwarLocalPlayerManager>().expect("LocalPlayerManager");
+            local.borrow_mut().profile.name = String::from("cmdgz");
+            local.borrow_mut().player_ids.push(229); // 对局数据 ⇒ 该清
+            let players = g.get_module::<GraphwarPlayerManager>().expect("PlayerManager");
+            players.borrow_mut().add_player(229, 7); // 对局数据 ⇒ 该清
+            let tick = g.get_module::<TickHandlerSlot>().expect("TickHandler");
+            tick.borrow_mut().0.current_tick = 42; // 对局内状态 ⇒ 该清
+            Rc::clone(&g.get_module::<PlanePosManagerSlot>().expect("PlanePos").borrow().0.borrow().event_queue)
+        };
+
+        // ② 局开始
+        let _ = register_fresh_online_match_modules();
+        let _ = register_fresh_online_turn_manager();
+
+        // ③ 结转的：三个模式 / 本机配置 / 事件队列 `Rc`（同一个对象，不是复制一份通道）
+        {
+            let g = container.borrow();
+            let mode = g.get_module::<GraphwarModeManager>().expect("ModeManager");
+            let mode = mode.borrow();
+            assert_eq!(mode.axis_mode, AxisMode::EveryFive, "axis_mode 必须结转");
+            assert_eq!(mode.function_mode, FunctionMode::DiffEqFunction, "function_mode 必须结转");
+            assert_eq!(mode.time_mode, TimeMode::TimerInf, "time_mode 必须结转");
+            let local = g.get_module::<GraphwarLocalPlayerManager>().expect("LocalPlayerManager");
+            let local = local.borrow();
+            assert_eq!(local.profile.name, "cmdgz", "本机配置必须结转（不是对局数据）");
+            assert!(local.player_ids.is_empty(), "`player_ids` 是对局数据 ⇒ 必须清空");
+            assert_eq!(local.connected, 0, "`connected` 是对局数据 ⇒ 必须清空");
+            let plane = g.get_module::<PlanePosManagerSlot>().expect("PlanePos");
+            let plane = plane.borrow();
+            let plane_mgr = plane.0.borrow();
+            assert!(
+                Rc::ptr_eq(&plane_mgr.event_queue, &queue_before),
+                "事件队列必须结转成**同一条** `Rc`（原版由 GameClient 持有并共享）"
+            );
+            assert!(plane_mgr.data.lock().map(|d| d.positions.is_empty()).unwrap_or(false), "位置表必须空");
+            let tick = g.get_module::<TickHandlerSlot>().expect("TickHandler");
+            assert_eq!(tick.borrow().0.current_tick, 0, "时钟 tick 计数不许带过去");
+            let players = g.get_module::<GraphwarPlayerManager>().expect("PlayerManager");
+            assert_eq!(players.borrow().len(), 0, "玩家表不许带过去");
+            // 正面证据式的两条：`FunctionManager::new`（0x5236e0）**0 条 subscribe**，
+            // `ObstacleManager::new`（0x3f2360）1 条 tick_event —— 两者都只建空表。
+            let _ = g.get_module::<GraphwarTickHandler>(); // 类型可查（槽里装的是原版类型）
+        }
     }
 
     #[test]

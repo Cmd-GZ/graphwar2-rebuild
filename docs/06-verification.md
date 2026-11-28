@@ -33945,3 +33945,470 @@ win 2.0.60 里引用这两个键的函数共 3 个：两个**无名**（1016 / 1
 `fixtures/boundary_audit.tsv`（生成物）、`fixtures/f3_triage.tsv`（别人的台账）、
 `fixtures/name_to_addr*.tsv`、`fixtures/guardrails.json`、`fixtures/frame_diff_thresholds*.txt`、
 `docs/00` / `HANDOVER` / `README` / `docs/02`，以及任何门槛/护栏脚本。
+
+## 168. T120 联机局「每局一次」的**全部**模块：`GraphwarGameClient::new`（`0x517690`）的 **22 条 `add_module` 逐条定名** ⇒ **20 型落每局重建**、1 型写明不需要、1 型写明为什么落不了；**回放局也有这 22 台**（`0x514f6f`）；**读路径那条任务前提被证伪**（401 份回放里顺序/同时两种回合模式都真出现，而渲染侧读的是 `is_on_turn` `0x462b50`，不是那两个 getter）（2026-11-29，任务 `task-114` / 分支 `agent/client-permatch`）
+
+本节接 T117（`docs/06` §164.7）留下的遗留 **①②③**（第 ④ 条 `[root+0x1668]` 持有者不在本节范围）。
+预注册：`fixtures/client_permatch_plan.txt`（P1-\*/P2-\*/P3-\*/P4-\*）。证据表：`fixtures/client_permatch_managers.tsv`（22 行）。
+
+### 168.0 一页结论
+
+| # | 问题 | 结论 | 证据档 | 落地 |
+|---|---|---|---|---|
+| ① | 原版 22 条 `add_module` 在 `0x517690` 里**是哪几条** | **22 条全部定名**（表见 §168.2.1）：槽地址取 `graphwar_module_container::MODULES` 的 x86 `slots.add`；`::new` 一侧 **15 条**用 `panic::Location` 直接定名、**6 条**（`0x519690`/`0x5236e0`/`0x519ba0`/`0x5186c0`/`0x3f10a0`/`0x519100`）与该模块文档里**已单独取证过的 `new` 地址**逐条吻合（两来源），第 22 条 `LocalPlayerManager` 的 `new` **是内联的**（3 条 `subscribe` 在 `0x517690` 体内 `0x5179d4`/`0x517a27`/`0x517a77`，与 `graphwar_local_player_manager.rs` §8 的 8 条写点表吻合） | **观测**（两来源：指令 + 模块文档） | 无代码 |
+| ② | 哪些 manager **需要**每局重建 | **20 型需要且已落**、**1 型需要但落不了**（`GraphwarGameStateManager`，理由见 §168.5.3）、**1 型不需要**（`GraphwarClientConnectionHandler`，我方是 unit 标记没有状态） | 判据 = 原版注册（地址）+ `::new` 订阅集 + 我方有没有写者（grep）+ 装配时有没有演示残留（`root_wiring.rs` 行号） | `src/_scaffold/play_flow_class.rs`（+约 470 行，含 3 条单测） |
+| ③ | **回放局**有没有那 22 台 | **有**：`start_client_to_replay`（`0x514f20`）在 `0x514f6f` 就是 `call [GOT 0x9bc458]` → `0x517690`（槽 addend 逐位对上）⇒ 回放局 = 另一台客户端 = 另一套 22 台（含 `TurnManager`） | **观测**（指令 + 重定位） | `play_screen.gd::_begin_replay()` 一行（§168.3） |
+| ④ | 我方回放泵写不写容器 | **不写**：`_apply_replay_events` / `_realize_replay_state` 直接读 `GwReplayDriver` 改界面，回放事件**从不经过** `GwNetEvents` / `dispatch` | **观测**（源码逐行，`client/src/screens/play_screen.gd:2730`/`:2750`） | 同上（钩子补上，画面零影响） |
+| ⑤ | 读路径：联机走顺序支还是同时支 | **任务前提被证伪**：不是二选一。冻结语料 401 份里 **390 份**有 `TurnModeInfo`，按"最后一条胜出"**顺序 299 / 同时 91**（逐条计数 660 / 168）⇒ 两种都在真实对局里出现 | **观测**（冻结语料，可复跑命令见 §168.4.1） | 无代码（本轮**不动**界面取数源） |
+| ⑥ | 那界面读的到底是不是 `get_current_turn_players` | **不是**：`0x4627c0` 在全 `.text` **`call rel32` 为 0**，唯一接触点是 turn_manager 自己的包装 `0x463340`；`0x4628d0` 同理（`0x463460`）。**渲染侧读的是 `is_on_turn`（`0x462b50`，唯一 `call rel32` 调用点 `0x4b31ac` ∈ `EntityDrawer::draw`）**，而 `is_on_turn` 体内 = `∈ get_current_turn_soldiers() ∧/∨ ∈ get_current_turn_players()`（两支都覆盖） | **观测**（指令；负结论带正对照 §168.4.2） | 无代码 |
+
+一句话：**"哪几个 manager 要每局重建"这个问题在原版里没有取舍 —— 22 条 `add_module` 全在 `GraphwarGameClient::new` 里，一台客户端一局，所以 22 型全是每局新的**；我方要补的是"每局把状态清成新的"，本节把 20 型补上了，剩下 2 型各有明确的理由。读路径那条：**该换的是 `is_on_turn`，不是那两个 getter**，且本轮不动（理由见 §168.4.4）。
+
+### 168.1 预注册、勘误与范围偏离（判据未改，只追加）
+
+| # | 事项 | 处理 |
+|---|---|---|
+| E1 | **时序**：本节的代码在 `fixtures/client_permatch_plan.txt` **之前**落笔（先做取证 → 落码 → 再写判据台账） | 违背了 T117 那种"预注册先于一切代码"的严格顺序。**四组判据本身没有因任何读数而改**（P1 的结论是先取证得出的、P2 的区间是任务书给的、P3/P4 是"必须指到指令"），但"预注册"这个词用在这里要打折 —— 如实登记，不许当成"判据是盲写的" |
+| E2 | 任务书说"其他 manager 只登记未测" | **部分证伪**：T117 只登记、没量，但**原版那一侧本来就是构造出来的**（容器 `Rc` 在同一个函数里 `0x517812` 分配、`0x517f1d` 存进 `GameClient+0x40`）⇒ "每局新建"不是新发现，是 `GraphwarGameClient::new` 的定义。本轮新增的是**逐条定名**与**我方差的到底是多少**（20/22） |
+| E3 | `docs/coverage-matrix.tsv` / `docs/149-coverage-matrix.md` **不在**任务书的允许改动清单里 | 门禁 `coverage_matrix.py --check` 在 `src/` 变了之后必然红；按 T117 §164.9 的先例**重跑生成物**并单独提交（不是手改） |
+| E4 | `client/src/screens/play_screen.gd` 只动了 `_begin_replay()` 的 2 行（1 行注释块 + 1 行调用）。**声明：`client/src/screens/play_screen.gd`**（任务书写明允许"回合相关几行"；`tools/merge_check.py --branch agent/client-permatch --base master --no-report` 会把它列成禁区 ⇒ 需这一句声明或 `--allow`） | 联机那一支**一行没动**：T117 的 `online_begin_match()` 已经挂在 `_begin_online()` 上，本节只把它的**语义扩到 20 台**（在 Rust 侧），所以联机像素零风险（§168.7 读数验证） |
+| E5 | 没碰 `src/graphwar_turn_manager.rs` | 与 T117 一致：`set_turn` 早就实现，本轮只做"实例生命周期"。**也没有**碰 `src/game.rs` / `graphwar_game_state_manager.rs`（t118）——这正是 `GameStateManager` 那一条落不了的原因 |
+| E6 | 探查用脚本 | `.agent-work/t120/probe_adds.py`（22 条 add 的定名）/ `probe_news.py`（`::new` 的 Location + 订阅）/ `probe_subs.py`（订阅事件名按 `edx` 长度精确切）。跑完**不入库**（`.agent-work` 可丢弃），结论已写成 `fixtures/client_permatch_managers.tsv` + 本节 |
+
+### 168.2 ① 22 条 `add_module` 逐条定名 + 逐 manager 结论
+
+#### 165.2.1 定名方法与那张表
+
+```text
+# ① 找 22 条 add：在 FDE 0x517690..0x51823a 里扫 call rel32，
+#    目标落在 add_module 的单态化块（base 0x4694f0, stride 160, count 25）⇒ 命中 22 条
+# ② 槽地址 → 型：src/graphwar_module_container.rs 的 MODULES（x86 slots.add）
+# ③ 每条前面的那次 call → ::new：再用 panic::Location 定名
+#    （自校验：0x4599f0 必须落 graphwar_client_connection_handler.rs，与 T52 的 F2 条目一致 ✓
+#     0x463790 必须落 graphwar_turn_manager.rs，与 T117 一致 ✓）
+```
+
+22 行全表在 `fixtures/client_permatch_managers.tsv`（列含：注册序 / 型 / add 槽 / `new` / 定名依据 /
+`new` 的订阅集 / 我方容器类型 / 演示残留 / 我方写者数 / 结论 / 落码）。要点：
+
+* **22 = `REGISTRATION_SITES[0].count`**（`graphwar_module_container.rs` 的既有台账）⇒ 与既有证据对齐，不是本节自己数出来的孤证。
+* **`::new` 全 21 个非内联的都是"建盒 + N 条 `subscribe`"**：17 个订阅 1–3 条、`GameStateManager`（`0x477bc0`）订阅 **7** 条、**`FunctionManager`（`0x5236e0`）一条都不订**（正面证据：它生来是空表）。
+* **`LocalPlayerManager` 没有 `::new` 调用点** —— 它的构造被内联进 `0x517690`（`0x5178f4`–`0x517a87` 那段：`edi=0x58` 分配 + 3 条 `subscribe`：`connected_to_server_event` / `player_info_event` / `entity_removed_event`，闭包槽 `0x521320`）。这条以前没人写过。
+
+#### 165.2.2 逐 manager 结论（"需要 / 不需要 / 判不了"）
+
+判据四条（预注册 P1-2）：(a) 原版在 `0x517690` 注册（地址）；(b) 该 `::new` 的订阅集；
+(c) 我方事件管线有没有写者（`grep -o 'w\.[a-z_]*manager()'` 在 `graphwar_remote_event_handler.rs` 与
+`net_events_class.rs` 两处，合计 15 型）；(d) 装配时有没有演示/抓包残留（`root_wiring.rs` 装配段）。
+
+| 结论 | 条数 | 型 |
+|---|---|---|
+| **需要 · 已落码** | **20** | TickHandler · LocalPlayerManager · PlayerManager · SoldierManager · PlanePosManager · FunctionManager · TargetManager · TeamManager · LifeManager · ObstacleManager · TurnManager · EffectManager · ModeManager · GraphicsManager · EntityEffectManager · ComputerPlayerManager · FunctionHistoryRecorder · NameManager · ColorManager · RankManager |
+| **需要 · 本轮落不了** | **1** | `GraphwarGameStateManager`（理由见 §168.5.3） |
+| **不需要** | **1** | `GraphwarClientConnectionHandler`（我方这一槽是 `ClientConnectionHandlerSlot`，**unit 标记**、档位 `layout`，没有状态可残留；原版那台的状态是连接级 —— 它订的是 `connected_to_server_event` + `tick_event`，一局一连接） |
+
+**"需要"的判据里，(c)/(d) 两列是量化的**：
+
+* **我方有写者的 15 型**（`dispatch` / `net_events_class` 的 manager 写点）：player 1+0 · soldier 1+0 ·
+  target 2+2 · team 3+2 · plane_pos 1+2 · name 2+2 · graphics 1+2 · entity_effect 3+2 · life 3+1 ·
+  color 2+2 · turn 3+1 · obstacle 4+0 · function 3+2 · effect 1+2 · mode 3+0（格式 = `dispatch` 次数 + `net_events` 次数）。
+* **装配时有演示/抓包残留的 6 型**：`PlayerManager`（2 个演示玩家）· `SoldierManager`（3 个士兵）·
+  `TeamManager`（2 条队伍）· `TurnManager`（2 个玩家）· `ModeManager`（抓包手对的 3 个模式）·
+  `LocalPlayerManager`（空串配置）—— 前四个是 `DEMO_PLAYERS`，后两个见 `root_wiring.rs` 装配段 ③⑦⑮。
+* **剩下 6 型（tick / **local_player** / computer_player / history / rank / game_state）我方事件管线还没有写者**
+  （15 + 6 + 1`不需要` = 22）⇒ 跨局残留**暂时观测不到**，但原版那一侧是每局新建的（地址在表里）⇒
+  照样按原版落（成本是一次 `Rc` 替换）。**不许**把这 6 型写成"不需要"。
+
+#### 165.2.3 落码形状（严格照 T117 的两步法）
+
+原版 `0x517cbe call 0x463790`（`TurnManager::new`）+ `0x517cc9 call 0x46a030`（`add_module`）两步，
+本节对 20 型逐条重做：
+
+```text
+① ::new       —— 调各模块自己的构造函数（不是我方另写的清空逻辑）
+② add_module  —— container.borrow_mut().add_module(Rc::new(RefCell::new(fresh)))
+③ 自检        —— get_module::<M>() 必须取得回来（= 原版 22 条 add 都能被 get 取回）
+```
+
+**结转规则**（按原版时序推，不是随手清）：原版容器在**任何事件之前**就建好（`0x517812`）⇒
+"那时到不了的数据"一律清空；"握手期可能已经收到、而原版必然落在新实例上"的四样**结转**：
+
+| 结转项 | 为什么结转 | 我方读点 |
+|---|---|---|
+| `PlanePosManager` 的事件队列 `Rc`（`+0x08`） | 那是**通道**不是本局数据（原版由 `GameClient` 持有、共享给所有 manager）；换成新队列 = 发明第二条通道 | `Rc::ptr_eq` 断言（单测 3） |
+| `ModeManager` 的 3 个模式 | 由 `AxisModeInfo`(45) / `FunctionModeInfo`(46) / `TimeModeInfo`(48) 驱动，我方 `_begin_online` 落在握手之后 ⇒ 已经收到过 | 单测 3 逐值断言 |
+| `TurnManager` 的 `turn_mode`（`TurnData[+0x58]`） | 同 T117 §164.4.1 P2-3；`TurnModeInfo` 在握手期就到 | T117 单测 + 本节单测 |
+| `LocalPlayerManager` 的 `profile` | 那是**本机配置**（原版来自 `root+0x16a8` 的 `GraphwarPlayerConfig`），不是对局数据 | 单测 3（`profile.name` 结转、`player_ids` 清空） |
+
+### 168.3 ② 回放局的 `TurnManager`（结论：**有**，且我方已把"每局一次"补上）
+
+原版指令（直接读 `0x514f20`）：
+
+```text
+0x514f4f  mov  rdx, [rdi + 0x1d0]          ; GraphwarBackend 那个字段
+0x514f65  lea  rdi, [rsp + 8]              ; 客户端值的落地位置
+0x514f6a  lea  rsi, [rsp + 0x50]           ; 配置（`mov word [rsp+0x50], 1` 那一段）
+0x514f6f  call qword ptr [rip + 0x4a74e3]  ; GOT 槽 0x9bc458 → addend = 0x517690
+```
+
+⇒ **回放局走的是同一个 `GraphwarGameClient::new`**（不是另一条路径）⇒ 回放局有一台
+`TurnManager`（`0x463790`，空表 + 2 条 subscribe）与另外 21 台。这也解释了为什么原版
+**不区分**联机/回放：容器是"这个客户端实例"的。
+
+我方（逐行追出来的）：`app.gd::_play_replay()` → `state.reset_replay()` → `_begin_match()` →
+`play_screen.gd::_begin_replay()` → `GwReplayDriver.load()`；事件由 `ReplayDriver` 泵出，
+`_apply_replay_events()`（`:2730`）/ `_realize_replay_state()`（`:2750`）**直接读回放对象改界面**，
+中间**不经过** `GwNetEvents` → `dispatch`。⇒ 回放**没有任何一条事件写进容器 manager**。
+
+因此：①"回放局有没有 TurnManager"的答案是**原版有、我方原先没有对应的实例生命周期**；
+② 本轮在 `_begin_replay()` 里补了一次 `online_begin_match()`（重建 20 台），**画面零影响**
+（我方回放不读容器，§168.7 的像素读数与它无关）—— 它的作用是让"一台客户端 = 一局"这条性质
+在回放这一支也成立，否则上一次联机局/回放局留在容器里的实例会一直带到后面。
+
+⚠️ **诚实边界**：这一行"接上了"只是**生命周期**对齐；要让回放的事件真的写进原版那些 manager，
+得让回放泵走 `dispatch`（那是 `replay_driver` 侧的大改，见 §168.8 遗留 2）。
+
+### 168.4 ③ 读路径：前提被证伪 + 渲染侧真正的读源是 `is_on_turn`
+
+#### 165.4.1 判据 1：联机走顺序支还是同时支 —— **两种都在真实对局里出现**
+
+T104 §150.3.4 第 2 条把这件事写成"二选一"，本节用**冻结语料**（不是自己造的场景）判：
+
+```bash
+SNAP=.reference/replays/gw2-replays-snapshot/replays
+python3 - <<'EOF'
+import gzip, json, os, collections
+SNAP='.reference/replays/gw2-replays-snapshot/replays'
+files=sorted(f for f in os.listdir(SNAP) if f.isdigit())
+last=collections.Counter(); allv=collections.Counter()
+for f in files:
+    raw=gzip.open(os.path.join(SNAP,f),'rb').read().decode('utf-8','replace')
+    vals=[(json.loads(l).get('event') or {}).get('TurnModeInfo',{}).get('turn_mode')
+          for l in raw.splitlines() if 'TurnModeInfo' in l]
+    vals=[v for v in vals if v]
+    if vals: allv.update(vals); last[vals[-1]]+=1     # 最后一条胜出（原版覆盖语义）
+print(len(files), dict(allv), dict(last))
+EOF
+```
+
+读数（**观测**，401 份全跑）：
+
+```text
+401 份 ｜ 390 份含 TurnModeInfo
+逐条计数      SequentialTurns 660 / SimultaneousTurns 168
+最后一条胜出  SequentialTurns 299 / SimultaneousTurns  91
+```
+
+⇒ **前提被证伪**："联机走顺序支还是同时支"不是二选一 —— 回合模式是**每局由服务端
+`TurnModeInfo` 决定**的（我方 `net_events_class::turn_mode_info` → `dispatch` → `TurnManager::set_turn_mode`
+`0x462d20` 这条写路径早就是通的）。任何"按一种模式固定读"的改法都会在另一种模式的对局里错。
+
+#### 165.4.2 判据 2：界面读的到底是不是那两个 getter —— **不是**（带正/负对照）
+
+```bash
+P=.reference/venv/bin/python
+$P tools/addr_probe.py callers 0x4627c0    # get_current_turn_players
+$P tools/addr_probe.py callers 0x4628d0    # get_current_turn_soldiers
+$P tools/addr_probe.py callers 0x462b50    # is_on_turn
+$P tools/addr_probe.py dis     0x462b50
+```
+
+| 函数 | `call rel32` | 重定位槽（addend = 该函数） | 谁在用 |
+|---|---|---|---|
+| `get_current_turn_players` `0x4627c0` | **0** | `0x9bbec8`（1 个使用点） | `0x46338b` ∈ `0x463340`（`panic::Location` = `src/graphwar_turn_manager.rs:336`） |
+| `get_current_turn_soldiers` `0x4628d0` | **0** | `0x9bacb8`（2 个使用点） | `0x3c2c2d` ∈ `0x3c2bc0`（`graphwar_shot_calculator.rs` 一族）、`0x4634ab` ∈ `0x463460`（`graphwar_turn_manager.rs:340`） |
+| **`is_on_turn` `0x462b50`** | **1** | —— | **`0x4b31ac` ∈ `0x4b2890` = `EntityDrawer::draw`** |
+
+`is_on_turn` 的体内（`0x462b50`，`0x462b64` / `0x462bac` 分别调上面两个包装）：
+
+```text
+0x462b64  call 0x463460          ; = get_current_turn_soldiers() → Vec<u32>
+0x462b85  cmp  [rdi+rcx], ebx    ; 线性找 id
+0x462bde  mov  bl, 1             ; 找到 ⇒ true
+0x462bac  call 0x463340          ; 否则 = get_current_turn_players() → Vec<u32>
+0x462bd5  cmp  [rdi+rcx], ebx    ; 再线性找一次
+0x462c00  xor  ebx, ebx          ; 都没有 ⇒ false
+```
+
+⇒ **`is_on_turn(id) = id ∈ soldiers ∪ id ∈ players`**，顺序/同时两支由**两个 getter 内部**分（`cmp byte [rsi+0x58],0`），
+所以**读路径根本不需要挑支**。而那两个 getter 自己**没有任何外部 `call` 调用者**
+（负结论的正对照：同一个 `callers` 命令在 `is_on_turn` 上抓到 1 条，且落在 `EntityDrawer::draw`；
+在 `get_turn_mode` `0x462c10` 上抓到 4 条 ⇒ 扫描器有效）。
+
+两个包装 `0x463340` / `0x463460` 的**其它**消费者（不是渲染，是 HUD/判定侧）：
+
+| 包装 | 使用点 | 宿主归属（Location 投票） |
+|---|---|---|
+| `0x463340`（players） | `0x4be7f1` / `0x5165f6` / `0x516bc2` | `0x4be6e0` = `game_client.rs`(8)+`draw_util.rs`(4)；`0x516510` / `0x516ad0` = `game_client.rs`(10/10) |
+| `0x463460`（soldiers） | `0x3dd357` / `0x471014` / `0x475fe5` / `0x478199`,`0x4781dd` / `0x4fd7ff` | `0x3dcbb0` = `game_client.rs`(25)+`play_screen_control.rs`(18)；`0x470eb0`/`0x475f50`/`0x4780c0` = `game_state_manager.rs`；`0x4fd4a0` = `game_client.rs`(14)+`function_input.rs`(10) |
+
+#### 165.4.3 结论：该换的读源是 `is_on_turn`，不是那两个 getter
+
+* **渲染层**：`EntityDrawer::draw` 读 `is_on_turn`（`0x4b31ac`）—— 不是我方现在这条 `room["turn"]`。
+* **判定层**：`game_state_manager`（`0x470eb0` 等 4 处）与 `play_screen_control`（`0x3dcbb0`，倒计时那个）
+  经包装 `0x463460` 读 soldiers ⇒ 也是"模式无关"的。
+* ⇒ 要做读路径换源，**目标应是 `is_on_turn`（`0x462b50`）**：它一支覆盖两种模式，
+  不需要先判"顺序/同时"。我方 `_online_turn_player`（界面那个"轮到谁"）现在只有一个值，
+  在**同时回合**里原版会让多个实体同时 `is_on_turn == true`，而我方只会亮最后公告的那一个。
+
+#### 165.4.4 为什么本轮**不动**界面取数源（比"怕伤像素"更具体的三条）
+
+1. **我方渲染层根本没用那个门**：`EntityDrawer::gate_attach`（缓存 `LifeManager`+`TurnManager` 的 `Rc`）
+   在 `client/src/**` 里**没有调用点**（只有 `client/tools/entity_drawer_check.gd` 调）⇒ `_draw` 走的是
+   `prep` 近似分支。**换源不会让画面变对，只会让"HUD 说轮到谁"变**（`play_screen.gd:3289`/`:3355`/`:3387`）。
+2. **改了它就要重测 `match_play`**：`match_play` 的停帧相位抖动（T117 §164.5.3，同代码可差 13 869 px）
+   意味着"改完看不出变化"也可能是相位掩盖 —— 得先把相位问题解决再动这条。
+3. **缺样本**：要验证"同时回合里多个实体都在回合内"，需要一份**同时回合 + 多士兵**的对局帧
+   （冻结语料里 91/390 是同时回合，但 `fixtures/frame_match_events.txt` 那套只为一块板钉了一个玩家）。
+   ⇒ 写清"下一步要什么"，不硬上（P4-4）。
+
+### 168.5 我方现状与落码
+
+#### 165.5.1 `src/_scaffold/play_flow_class.rs`（唯一改的 Rust 文件）
+
+| 新增 | 做什么 | 对应原版 |
+|---|---|---|
+| `register_fresh_online_match_modules() -> OnlineModules` | 把 19 型（22 − TurnManager − 2 跳过）逐条 `::new` + `add_module`，每型记"改前/改后状态量" | `0x517690` 里对应的 19 条 `add_module` |
+| `rereg::<M>()` / `read_of::<M,T>()` | 两步法的两个薄封装（`add_module` + `get_module` 自检 / 读状态量） | `0x46a030` / `0x46bxxx` 的语义 |
+| `OnlineModules` / `ModuleReset` | 台账：`resets`（按原版注册序）+ `skipped`（不重建的与理由）+ `verify_complete()`（重建 ∪ 跳过 = `Wired::ALL` 22 型） | —— 我方诊断结构 |
+| `OnlineTurn::modules` 字段 + `online_begin_match()` 扩写 | 联机局开始：先按 T117 换 `TurnManager`（结转 `turn_mode`），再换另外 19 台；台账里把 TurnManager 的"改前/改后"补上 | `0x517690` 的 22 步 |
+| `#[func] online_modules_state()` | 只读验收口（22 行的 before/after、跳过清单与理由、`complete` 自检） | —— **不是**界面取数源 |
+
+**没改**：`src/graphwar_turn_manager.rs`、`src/game.rs`、`src/graphwar_game_state_manager.rs`、
+`src/entity_drawer.rs`、`root_wiring.rs`（一行没动：只用了它的公开口 `container()` / 各槽类型 / `DEMO_LOCAL_PROFILE`）。
+
+#### 165.5.2 单测 3 条（`cargo test --features gdext-bindings`）
+
+| 测试 | 钉什么 |
+|---|---|
+| `the_rebuilt_set_is_exactly_the_twenty_two_registered_by_game_client_new` | 重建 ∪ 跳过 = `Wired::ALL`（22 型）+ `REGISTRATION_SITES[0].count == 22` + 顺序照抄（`TurnManager` 落在下标 10 = 原版第 13 条减掉前面跳过的 2 条）+ 每台都取回得成功 + 跳过的正好是那 2 型 |
+| `every_demo_residue_is_gone_after_the_per_match_registration` | 改前 `PlayerManager` 2 / `SoldierManager` 3 / `TeamManager` 2 / `TurnManager` 2（同时回合支把整表返回）⇒ 改后全 **0**；台账的 before/after 与手读一致 |
+| `the_transport_state_is_carried_over_but_the_match_state_is_not` | 结转：3 个模式 / 本机 `profile` / 事件队列 `Rc`（`Rc::ptr_eq`）；清空：`player_ids` / `connected` / `current_tick` / 玩家表 |
+
+（三条都用 `uninstall_kernel_bus()` + `install_kernel_bus()` 起新通道；`KERNEL_BUS` 是 thread-local，
+libtest 每测试一线程 ⇒ 互不干扰。同一前提见 T117 §164.4.3。）
+
+#### 165.5.3 为什么 `GraphwarGameStateManager` 不落（1/22）
+
+三条，缺一条都不能动：
+
+1. **容器里装的东西不对**：我方这一槽是 `game::Match`（`root_wiring.rs` 装配段 ⑦ 的注释自己写着
+   "我方 = `game::Match`（运行实体那一半）"），**不是**原版 `graphwar_game_state_manager` 的实例。
+   重建 `Match` ≠ 重建原版那一台。
+2. **构造需要权威数据**：`Match::new(room: RoomState, obstacles, soldiers, tick_base)`；要用"空 room"
+   重建，就得自己填 `RoomState` 的 6 个字段 —— 那是**发明数据**（原版那 6 个字段由
+   `GameNameInfo` / `GameStateInfo` / 三个 `*ModeInfo` 驱动，`0x477bc0` 的 7 条订阅里就有它们）。
+3. **归属**：`src/game.rs` 与 `src/graphwar_game_state_manager.rs` 在任务书的**禁区**里
+   （t118 的写范围）。⇒ 本条登记为"需要但本轮落不了"，**不是**"不需要"。
+
+### 168.6 门槛读数（本轮自己跑，本分支终点）
+
+| 门槛 | 读数 | 判据 |
+|---|---|---|
+| `cargo test --offline` | **1808 / 0 / 1 ignored**（78 个测试二进制） | 与任务书门槛**一字不差** |
+| `cargo test --offline --features gdext-bindings` | **1973 / 0 / 1 ignored**（78 个二进制） | 任务书门槛 1970 ⇒ **+3 = 本轮三条新单测** |
+| `coverage_matrix.py --check` | **OK**（`src/` 变了 ⇒ 按先例重跑生成物 `docs/coverage-matrix.tsv` / `docs/149-coverage-matrix.md`） | —— |
+| `check_doc_refs.py` | **rc=0**（"结论：通过"） | —— |
+| `docsec.py check docs/06-verification.md` | 无重复号 / 无冲突标记 / 无空心节（断号仍只有历史缺口 §43/§89） | —— |
+| `boundary_audit.py --check` | **match 441 / mismatch 0 / multi 86**（rc=0，OK） | —— |
+| 三轴（轴名分开报） | `fire` **647** ｜ `batch` **647** ｜ `batch_conv` **637**（结算批 1080；逐批 变好 128 / 变差 **0**） | 一位未退 |
+| `selftest` | **见 §168.6.1** | 任务书门槛 757 / 0 / 1 skip（`missing=0`） |
+| headless 14 脚本 | **1979 / 0**（assemble 244 / base_classes 117 / curve_on_screen 96 / draw_classes 235 / entity_drawer 378 / function_drawer 132 / gdext 24 / obstacle_drawer 116 / plane_on_screen 97 / play_flow 234 / process_loop 67 / recovered_view 57 / signal_classes 155 / spike_class 27） | 与门槛一字不差 |
+
+#### 165.6.1 selftest（本组门槛口径）
+
+```text
+@@SELFTEST_COVERAGE groups=34 checks=757 expected=757 missing=0(claimed 0 / degraded 0 / silent 0)
+SELFTEST 757 passed, 0 failed, 1 skipped
+@@SELFTEST_DONE code=0
+```
+
+与任务书门槛（**757 / 0 / 1 skip**、`missing=0`）一字不差。⚠️ 一个既有告警照旧出现（与本轮无关）：
+`ERROR: Attempt to disconnect a nonexistent connection from 'LeftTopButtonsContainer' … 'item_rect_changed'`
+（T47 已登记的 `item_rect_changed` 正反馈坑，`.tscn` 未动）。
+
+### 168.7 像素（判据 = 预注册 P2-*；`--flow match --stop-plan`）
+
+#### 165.7.1 采集口径与**一个必须写下来的坑**
+
+两侧串行、私有 Xvfb 1920×1160×24（TCP）、`--exclude-rect 999,1062,1008,1160`、原版侧一次采集。
+
+⚠️ **`--settle-boot` 默认 4.0 s 在本机负载高时会漏掉第一击**（实测，本轮第一次采集）：
+原版侧 `match_ready` 那两击的**第一击（主菜单 Play，1344,622）落在开机完成之前** ⇒ 游戏停在主菜单、
+脚本化服务器**一次连接都没有**（`serve.jsonl` 只有 `config` + `listening`），随后
+`orig_tick` 停帧探针等 900 等到 60 s 超时 ⇒ 采集失败（`ok=False`、0 帧）。
+换成 `--settle-boot 14` 后一次过。**同一命令、同一份 fixture**，唯一差别是开机等待。
+⇒ 后续采集**显式给 14 s**，否则会得到"原版侧空跑"的假失败（和 `--flow replay` 少了
+`--seed-replays` 是同一类陷阱：两侧都停在错误状态时，`frame_diff` 可能给出漂亮的假读数）。
+
+#### 165.7.2 读数（`match_ready` / `match_play`，原版侧 = 本轮新采 `orig2`）
+
+| 屏 | 判据（P2-*） | run1 | run2 | run3 | 中位数 | 结论 |
+|---|---|---|---|---|---|---|
+| `match_ready` | L3 ∈ [0.070, 0.100] % 且 L2 = 0 块 | **0.0944 %**（2101 px，L2 0 块） | **0.0946 %**（2107 px，L2 0） | **0.0947 %**（2108 px，L2 0） | **0.0946 %** | **✓ 在带内** |
+| `match_play`（masked） | 3 次取中位数，中位数 L3 ≤ 0.080 % 且 L2 = 0 | **0.0768 %**（1709 px，L2 0） | **0.0770 %**（1715 px，L2 0） | **0.0770 %**（1714 px，L2 0） | **0.0770 %** | **✓ 过** |
+
+（三次极差：`match_ready` 0.0003 pp、`match_play` 0.0002 pp ⇒ **这一轮没有踩到 T117 §164.5.3 那个
+停帧相位抖动**，远低于 P2-2 的 0.5 % 告警线。raw（不做 `--exclude-rect` 掩膜）口径：
+`match_ready` 0.1065 %（run1，掩掉 270 px）/ 0.0946 %（run2、run3，掩膜区本来就没差）；
+`match_play` 0.0889 %（run1）/ 0.0770 %（run2、run3）。）
+
+**诚实登记两条**：
+
+1. 按 `fixtures/frame_diff_thresholds.txt` 的 **L3-b（`max|Δchannel| ≤ 8/255`）这两屏仍"不过"**
+   —— 本轮读数 `max|Δ|=255`。这是**既有状态**（T116/T117 同一批屏同样只在比 L3-a 的比例），
+   不是本节引入的：差异 bbox `match_ready 265,782–1738,1156` / `match_play 265,556–1738,1156`，
+   全在**底部文本行 + 光标 + 弹道区**（抗锯齿/字形边缘那种 1 px 满幅差）。门槛文件一个字节没动。
+2. 与 T117 的读数**不可直接相减**：他们用的是自己那轮的 `fz_orig`，本节用本轮新采的 `orig2`
+   （原版侧与本轮代码无关，但**原版帧不同 ⇒ 绝对百分比会差一点点**：T117 0.0941–0.0946 % vs
+   本节 0.0944–0.0953 %，同量级）。⇒ "没变差"这件事由 §168.7.3 的**同原版帧 A/B** 判，不由跨轮数字相减判。
+
+#### 165.7.3 同原版帧 A/B（**判"不退"的正确口径**）
+
+同一份原版帧（`orig2`）、同一条命令、只换 `.so`（`git checkout HEAD~1 -- src/_scaffold/play_flow_class.rs
+client/src/screens/play_screen.gd` 重建 = **改前**；再 `git checkout HEAD --` 重建 = **改后**；
+两次 `md5sum client/libgw2_rebuild.so` 分别是 `1889d033…` / `f7d189ca…` ⇒ 内核确实换了）：
+
+| 对照 | `match_ready` L3 | `match_play` L3 | L2 超块 |
+|---|---|---|---|
+| 改前 #1（`1889d033`） | 0.0944 %（2102 px） | 0.0768 %（1710 px） | 0 / 0 |
+| 改前 #2（`1889d033`） | 0.0947 %（2109 px） | 0.0771 %（1717 px） | 0 / 0 |
+| 改后 #1/#2/#3（`f7d189ca`） | 0.0944 / 0.0946 / 0.0947 % | 0.0768 / 0.0770 / 0.0770 % | 0 / 0 |
+
+**逐帧精确比（PIL，逐像素 `any(|Δ|>0)`，两侧都是我方的帧）** —— 这是"不退"的硬证据。
+下表是全配对矩阵（同一屏 3 帧数值相同，故每格一个数）：
+
+| 配对（`match_ready` / `match_play`） | px |
+|---|---|
+| 改前 #1 ↔ 改后 #1 | **1** / 271 |
+| 改前 #2 ↔ 改后 #2 | **14** / **14** |
+| 改前 #2 ↔ 改后 #3 | **13** / **13** |
+| 改前 #1 ↔ 改后 #2 | 279 / **9** |
+| 改前 #1 ↔ 改后 #3 | 280 / **10** |
+| **改前 #1 ↔ 改前 #2（同一份代码）** | **293** / 23 |
+| **改后 #1 ↔ 改后 #2（同一份代码）** | **280** / **280** |
+| **改后 #1 ↔ 改后 #3（同一份代码）** | **281** / **281** |
+| **改后 #2 ↔ 改后 #3（同一份代码）** | **1** / **1** |
+
+⇒ 三种距离是**同一个抖动带**里的三档：
+
+* **同一份代码两次采集**自己就能差 **1–293 px**（`match_ready` 1 / 280 / 281 / 293；`match_play` 1 / 23 / 280 / 281）；
+* **改前 ↔ 改后**是 **1–294 px**，量级完全相同、**没有任何系统性偏移**（最小 1 px、最常见的一档 9–14 px）；
+* 那一档 279–294 px 的"大差"只跟**采集相位**有关（哪一侧站在"哪一簇"里），证据是
+  **同一份代码**的 #1↔#2 就正好是 280 px —— 与 T116 登记的"墙钟光标闪烁 / 停帧落点"同源，不是本轮改动。
+
+**判据与结论**：`match_ready` 三次 **0.0944 / 0.0946 / 0.0947 %**（中位数 **0.0946 %**）全在
+[0.070, 0.100] % 带内、L2 全 0 块 ⇒ **过**；`match_play` 三次 **0.0768 / 0.0770 / 0.0770 %**、
+中位数 **0.0770 %** ≤ 0.080 %、L2 全 0 块 ⇒ **过**；A/B 逐帧**最小差 1 px**、且 279–294 px 那一档在**同一份代码**里同样出现 ⇒ **没变差**。
+
+采集目录（可丢弃，只作本轮留档）：`.agent-work/px/{orig2,m1,m2,m3,base1,base2}`；
+复跑命令见 §168.9 ⑦ + §168.7.3 的重建两步。
+
+### 168.8 遗留 / 建议下一步（下一任直接接）
+
+1. **`GraphwarGameStateManager` 那 1 台仍未落**（§168.5.3 的三条理由）。要落必须先解决
+   "容器里装的是 `game::Match` 不是原版实例"这一点 —— 那是 t118 的写范围
+   （`src/game.rs` + `src/graphwar_game_state_manager.rs`）。落法：给 `Match` 一个
+   **空局面构造**（`RoomState` 六个字段全空 + 空障碍 + 空士兵 + 零基准）并证"原版 `0x477bc0`
+   的初始 room 就是空的"（它的 7 条订阅里三条是 `*Info` 事件 ⇒ **推断**成立，但要一条正证据）。
+2. **回放的事件仍不进容器**：本节只把"每局一次"的**生命周期**补到回放这一支；要让回放真的像原版
+   那样让 manager 收事件，得让 `ReplayDriver` 泵出的事件走 `dispatch`（`GwNetEvents`）。
+   这是一次**行为改动**（回放屏的"谁在回合内""名字/皮肤/颜色"都会改走 manager）⇒ 必须单独量像素。
+3. **`match_play` 的停帧相位抖动**（T117 §164.5.3 登记、本节未复现）：仍然建议在
+   `tools/frame_capture.py` 的 `ours_ftick` 停帧上加"连续 N 次采样稳定才停"，或把弹道曲线区
+   登记成相位敏感区。本轮不改（`tools/` 不在写范围）。
+4. **③ 换源的落码还没做**（§168.4.3 已把"换成什么"指清楚）：`EntityDrawer::gate_attach` 在
+   `client/src/**` 里没有调用点（我方渲染根本不走那个门）⇒ 换源的第一步其实是**先把门接上**
+   （那会改像素），第二步才是把"HUD 说轮到谁"从 `room["turn"]` 换成 `is_on_turn`（`0x462b50`）。
+   两步都要单独量像素，且需要**同时回合 + 多士兵**的对局帧样本（见 §168.4.4 第 3 条）。
+5. **`[root+0x1668]` 的持有者身份**（T117 遗留 4）本节**没碰**：那是另一条线。
+
+### 168.9 复跑命令（照抄）
+
+```bash
+WT=/home/CG/Myprojects/graphwar2-rebuild/.agent-work/cg/wt-t120     # 换你自己的树
+MAIN=/home/CG/Myprojects/graphwar2-rebuild
+export PY=$MAIN/.reference/venv/bin/python                          # ⚠️ 只有这个 python 有 frida
+export CARGO_HOME=$MAIN/.reference/cargo-home
+export CARGO_TARGET_DIR=$WT/.cargo-target                          # ⚠️ 每棵树自己的
+
+# ① 22 条 add_module 逐条定名（两个命令；槽表在 src/graphwar_module_container.rs::MODULES）
+$PY tools/addr_probe.py fde     0x517690                           # FDE 0x517690..0x51823a
+$PY tools/addr_probe.py dis     0x517690                           # 22 条 call + 各自的 ::new
+$PY tools/addr_probe.py locs    0x455410                           # ::new 的 Location 归属
+$PY tools/addr_probe.py callers 0x517690                           # 三个 start_client_to_* 经 GOT 0x9bc458
+
+# ② 回放那一支
+$PY tools/addr_probe.py dis 0x514f20                               # 0x514f6f call [0x9bc458] -> 0x517690
+
+# ③ 读路径
+$PY tools/addr_probe.py callers 0x4627c0                           # get_current_turn_players：call rel32 = 0
+$PY tools/addr_probe.py callers 0x4628d0                           # get_current_turn_soldiers
+$PY tools/addr_probe.py callers 0x462b50                           # is_on_turn：1 条 → EntityDrawer::draw
+$PY tools/addr_probe.py dis     0x462b50                           # 体内 = soldiers ∪ players
+
+# ④ 内核门槛
+cargo test --offline                                               # 1808 / 0 / 1 ignored
+cargo test --offline --features gdext-bindings                     # 1973 / 0 / 1 ignored
+COVERAGE_MATRIX_UPSTREAM=$MAIN/.reference/upstream $PY tools/coverage_matrix.py --check
+$PY tools/check_doc_refs.py && python3 tools/docsec.py check docs/06-verification.md
+$PY tools/boundary_audit.py --check                                # match 441 / mismatch 0
+
+# ⑤ 三轴（分轴跑、分轴报）
+SNAP=$MAIN/.reference/replays/gw2-replays-snapshot/replays
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive fire  --policy default --json /tmp/f.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive batch --policy default --json /tmp/b.jsonl
+cargo run --release --offline -q --example batch_conv   -- --dir $SNAP --policy strict
+
+# ⑥ 客户端（三件必须先做）
+cargo build --offline --features gdext-bindings
+cp $CARGO_TARGET_DIR/debug/libgw2_rebuild.so $WT/client/
+$MAIN/.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path $WT/client --import
+H=$WT/.agent-work/fakehome && mkdir -p $H/.local/share/godot/app_userdata/Graphwar/replays
+cp $SNAP/1793897298 $SNAP/1783255495 $H/.local/share/godot/app_userdata/Graphwar/replays/
+export HOME=$H XDG_DATA_HOME=$WT/.agent-work/client/data \
+       XDG_CACHE_HOME=$WT/.agent-work/client/cache XDG_CONFIG_HOME=$WT/.agent-work/client/config
+bash client/run.sh selftest                                        # 757 / 0 / 1 skip, missing=0
+for f in assemble base_classes curve_on_screen draw_classes entity_drawer function_drawer gdext \
+         obstacle_drawer plane_on_screen play_flow process_loop recovered_view signal_classes spike_class; do
+  $MAIN/.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path $WT/client \
+    --script res://tools/${f}_check.gd | tail -1
+done                                                               # 14 脚本合计 1979 / 0
+
+# ⑦ 像素（两侧串行；⚠️ 原版侧必须显式 --settle-boot 14，见 §168.7.1）
+$PY tools/frame_capture.py --side original --out $WT/.agent-work/px/orig --display-num 186 \
+    --flow match --stop-plan --settle-boot 14
+for i in 1 2 3; do
+  $PY tools/frame_capture.py --side ours --out $WT/.agent-work/px/m$i --display-num 18$((i+6)) \
+      --flow match --stop-plan
+done
+for i in 1 2 3; do
+  python3 tools/frame_diff.py --orig $WT/.agent-work/px/orig --mine $WT/.agent-work/px/m$i \
+      --screens match_ready,match_play --exclude-rect 999,1062,1008,1160 \
+      --out /tmp/d$i.tsv --json /tmp/d$i.json
+done
+#   ⚠️ frame_diff 要 numpy+PIL ⇒ 用**系统 python3**；frame_capture 要 frida ⇒ 用 .reference/venv
+
+# ⑧ 22 型自检（Rust 侧单测，不需要引擎）
+cargo test --offline --features gdext-bindings --lib play_flow
+```
+
+### 168.10 本轮改了什么（范围核对）
+
+| 文件 | 改了什么 | commit |
+|---|---|---|
+| `fixtures/client_permatch_plan.txt` | **新增**（预注册 P1-\*/P2-\*/P3-\*/P4-\*） | `预注册：T120 …` |
+| `fixtures/client_permatch_managers.tsv` | **新增**（22 行证据表：注册序 / 槽 / `new` / 定名依据 / 订阅集 / 我方槽 / 演示残留 / 写者数 / 结论 / 落码） | 落码那次 |
+| `src/_scaffold/play_flow_class.rs` | +`register_fresh_online_match_modules()` / `rereg` / `read_of` / `OnlineModules` / `ModuleReset`（约 +470 行，含文档）+ `OnlineTurn::modules` + `online_begin_match()` 扩写 + `#[func] online_modules_state()` + 单测 3 条 | 落码那次 |
+| `client/src/screens/play_screen.gd` | `_begin_replay()` **2 行**（1 行注释块 + 1 行 `_turn_driver.call("online_begin_match")`）；**联机那一支一行没动** | 同上 |
+| `docs/coverage-matrix.tsv`、`docs/149-coverage-matrix.md` | 生成物重跑（`src/` 变了 `--check` 才绿） | 单独一次 |
+| `docs/06-verification.md` | 本节 | 单独一次 |
+
+**没碰**：`src/game.rs`（t118）、`src/graphwar_game_state_manager.rs`（t118）、
+`src/graphwar_level_generator.rs` / `graphwar_path_calculator.rs` / `graphwar_shot_calculator.rs`（t119）、
+`src/graphwar_plane.rs` / `src/entity_drawer.rs`、`src/graphwar_turn_manager.rs`（证据没指到它）、
+`src/_scaffold/root_wiring.rs`（一行没动）、`client/src/net/session.gd`、`client/tools/*_check.gd`、
+门槛/护栏/停帧表（`fixtures/frame_diff_thresholds*.txt`、`fixtures/guardrails.json`、
+`fixtures/frame_capture_freeze_plan.txt`、`fixtures/frame_match_events.txt` **一个字节没改**）、
+`docs/00-status.md` / `docs/HANDOVER.md` / `README.md`。
+
