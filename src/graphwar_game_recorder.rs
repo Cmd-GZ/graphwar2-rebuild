@@ -381,20 +381,100 @@ impl GraphwarGameRecorder {
             // 原版构造期一直持着 `borrow_mut`（RcInner `+0x10` = -1），最后 `inc` 释放。
             let mut me = this.borrow_mut();
             me.self_weak = Rc::downgrade(&this);
-            for name in SUBSCRIPTIONS {
-                // 原版这里是 `subscribe_to_event(name, Box::new(同一个闭包))`；
-                // 我方 handler 目前只登记名字（模块文档 §5）。
-                event_handler.subscribe_to_event(name);
-            }
+            // 原版这里是 `subscribe_to_events(...)`，它被内联进本函数（32 次 `call
+            // subscribe_to_event` 的指令就在本函数体内，`0x3d569a`）。
+            // 我方 handler 目前只登记名字（模块文档 §5）。
+            Self::subscribe_to_events(event_handler);
         }
         this
+    }
+
+    /// `GraphwarGameRecorder::subscribe_to_events` —— **父函数**（T119 落码）。
+    ///
+    /// arm64 `.symtab` 里 `subscribe_to_events` 与 `subscribe_to_events::{{closure}}`
+    /// **各是一个符号**（`fixtures/sym_match.tsv` 第 234 行：
+    /// `subscribe_to_events::{{closure}}` arm64 `0x3d7b54` / 744 B → x86 **`0x3d4fa0`**，`unique`），
+    /// 但**只有闭包有独立 FDE**：32 次 `call subscribe_to_event` 落在 `new` 的体内
+    /// （`0x3d569a` ×32，见本文档 §2），说明 LLVM 把父函数**内联**进了 `new`
+    /// ⇒ **父函数的边界不可从 `.eh_frame` 证**（标「推断」）。源码层的对应物就是
+    /// 「把**同一个**闭包登记到 32 个事件名上」这件事，这里给它一个具名位置，
+    /// `new` 改为调用它（行为不变：仍是 32 次登记、顺序仍是 `SUBSCRIPTIONS`）。
+    ///
+    /// 返回登记成功的条数（`subscribe_to_event` 对未命中 72 条派发表的名字返回 `false`）。
+    pub fn subscribe_to_events(event_handler: &mut GraphwarEventHandler) -> usize {
+        // 0x3d569a call subscribe_to_event ×32（`new` 体内；内联 ⇒ 本函数**无 FDE**）
+        let mut n = 0;
+        for name in SUBSCRIPTIONS {
+            if event_handler.subscribe_to_event(name) {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// **闭包体** —— `GraphwarGameRecorder::subscribe_to_events::{{closure}}`。
+    ///
+    /// **FDE `0x3d4fa0..0x3d5258`（`0x2b8` = 696 B）**；arm64 对应 `0x3d7b54` / 744 B
+    /// （`fixtures/sym_match.tsv` 的 `unique` 配对）。这是 32 个 `Box` 里装的**同一个**闭包类型
+    /// （符号表里只有一个 hash），所以 32 条订阅共用这一个函数边界。
+    ///
+    /// ```text
+    /// 3d4fb1  mov  rbx,[rdi]                  ; self.0 = self_weak（Weak）
+    /// 3d4fb4  cmp  rbx,-1 ; je 3d518d          ; Weak::new() 的 -1 哨兵 ⇒ 直接 return false
+    /// 3d4fbe  mov  rax,[rbx+8] ; inc rax       ; Weak → Rc 的 strong 计数 +1（upgrade）
+    /// 3d4fc8  mov  [rbx+8],rax
+    /// 3d4fd7  mov  rcx,[rbx] ; test rcx,rcx    ; weak 计数
+    /// 3d4fd7  je 3d5189                        ; 计数归零 ⇒ upgrade 失败，return false
+    /// 3d4ff4  cmp  qword ptr [rbx+0x10],0      ; 句柄自身 RefCell 的借标志
+    /// 3d4ff9  jne 3d51b3                       ; ⇒ panic_already_mutably_borrowed
+    /// 3d5002  mov  qword ptr [rbx+0x10],-1     ; borrow_mut
+    /// 3d500a  lea  rdi,[rbx+0x40]              ; = 结构体 +0x28 = module_container（Weak）
+    /// 3d500e  call 0x46d040                    ; get_module_wk::<GraphwarTickHandler>
+    /// 3d5016  test rax,rax ; je 3d51c2         ; ⇒ 容器里没有 tick_handler：一条都不录，return false
+    /// 3d5038  mov  r13d,dword ptr [r14+0x58]   ; = TickHandler 值 +0x40 = current_tick（u32）
+    /// 3d5041  call 0x3e8a60                    ; EventInfo{event:clone, tick} 落位
+    /// 3d5090  mov  r13,[rbx+0x28]              ; events.len()
+    /// 3d5094  cmp  r13,[rbx+0x18] ; jne        ; == events.cap() ⇒ 走 0x460ec0 扩容
+    /// 3d50xx  memcpy 到 events.ptr + len*0x50  ; 元素步长 0x50 = EVENT_INFO_STRIDE
+    /// 3d510a  cmp  byte ptr [rbx+0x48],6       ; last_state == EndingGame ?
+    /// 3d519f  …                                ; 状态机（6 → 上升沿落盘；1 且上一个是 6 → 清缓冲）
+    /// 3d5155  inc  qword ptr [rbx+0x10]        ; 归还 borrow_mut
+    /// ```
+    ///
+    /// 档位：**观测**（哨兵/借标志/`+0x40` 容器/`+0x58` tick/步长 0x50/状态机三支逐条可指）。
+    /// 返回值 = 这一次是否触发了落盘（`last_state` 从 ≠6 变成 6 的那一沿）。
+    pub fn record_at_module_tick(this: &Weak<RefCell<Self>>, event: Event, body: &str) -> bool {
+        // 0x3d4fa0 本函数起点；FDE 0x3d4fa0..0x3d5258
+        // 0x3d4fb4 cmp rbx,-1 / 0x3d4fd7 test rcx,rcx ⇒ upgrade 的两个失败臂都 return false
+        let Some(me) = this.upgrade() else {
+            return false;
+        };
+        // 0x3d4ff9 jne panic / 0x3d5002 -1 ⇒ borrow_mut（独占借用，末尾 0x3d5155 inc 归还）
+        let mut guard = me.borrow_mut();
+        // 0x3d500e call 0x46d040 get_module_wk → 0x3d5016 je：容器里没有 tick_handler 就一条都不录
+        let Some(tick) = Self::module_tick(&guard.module_container) else {
+            return false;
+        };
+        guard.record(tick, event, body)
+    }
+
+    /// `0x3d500a`–`0x3d5038` 那 5 条指令：从模块容器里取**当前 tick**。
+    ///
+    /// `lea rdi,[rbx+0x40]`（= 结构体 `+0x28` 的 `module_container`）→ `get_module_wk`
+    /// → `mov r13d,dword ptr [r14+0x58]`（= `GraphwarTickHandler` 值 `+0x40` = `current_tick`）。
+    fn module_tick(container: &Weak<RefCell<GraphwarModuleContainer>>) -> Option<u32> {
+        let wk = GraphwarModuleContainer::get_module_wk::<crate::graphwar_tick_handler::GraphwarTickHandler>(
+            container,
+        )?; // 0x3d500e call 0x46d040
+        let rc = wk.upgrade()?; // 0x3d502e cmp [r14+0x10],0x7fff…ffff ; jae
+        let tick = rc.borrow().current_tick; // 0x3d5038 mov r13d,dword ptr [r14+0x58]
+        Some(tick)
     }
 
     /// **本 crate 自造入口**（原版没有无参构造）：自带的空队列 + 两个悬空 `Weak`。
     ///
     /// 单测 / 独立使用走这里；要和真值一致的对象走 [`GraphwarGameRecorder::new`]。
-    pub fn detached() -> Self {
-        Self {
+    pub fn detached() -> Self {        Self {
             events: Vec::new(),
             self_weak: Weak::new(),
             event_queue: Rc::new(RefCell::new(GraphwarEventQueue::new())),
@@ -510,13 +590,18 @@ impl GraphwarGameRecorder {
 }
 
 fn parse_state(body: &str) -> u8 {
-    // body 形如 `{"game_state":3}`；容错：取最后一个 ':' 后的数字。
-    let digits: String = body
-        .chars()
-        .rev()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    digits.chars().rev().collect::<String>().parse().unwrap_or(0)
+    // body 形如 `{"game_state":3}`；容错：取**最后一个 ':' 之后**的数字。
+    //
+    // T119 修：旧实现只取**结尾**的数字，于是 `{"game_state":6}`（结尾是 `}`）恒解析成 0 ——
+    // 与它自己的注释（"取最后一个 ':' 后的数字"）不符，`record(... GameStateInfo, json)`
+    // 这条路径因此永远不触发状态机。改成按注释实现（`record_game_state` 那条路径不受影响，
+    // 它直接把 u8 交给 `on_game_state`）。
+    let tail = match body.rfind(':') {
+        Some(i) => &body[i + 1..],
+        None => body,
+    };
+    let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().unwrap_or(0)
 }
 
 /// 布局 / 语义 **pin 单测**：把 `docs/06` §132 那套逐位结论钉在编译期可见的形状上。
@@ -656,5 +741,94 @@ mod layout_pins {
         assert_eq!(shared.save_game().len(), 1);
         assert_eq!(shared.save_game_text(), shared.events()[0].to_json_line() + "\n");
         assert_eq!(r.len(), 1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// T119：`subscribe_to_events`（父）+ 它那个闭包体（`0x4c5c00` 那一族的 recorder 版）
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod subscriber_boundary_tests {
+    use super::*;
+    use crate::graphwar_tick_handler::GraphwarTickHandler;
+    use std::cell::RefCell;
+    use std::rc::{Rc, Weak};
+
+    /// 32 条订阅名**全部**能在派发表（72 条）里命中 ⇒ `subscribe_to_events` 返回 32。
+    ///
+    /// 真值来源：`new` 里 32 次 `call subscribe_to_event`（`0x3d569a` ×32，模块文档 §2）
+    /// 且 `SUBSCRIPTIONS` 那 32 个名字来自 `.rodata` 字面量（§3 的表）。
+    #[test]
+    fn subscribe_to_events_registers_all_32_names() {
+        let mut h = GraphwarEventHandler::new();
+        assert_eq!(GraphwarGameRecorder::subscribe_to_events(&mut h), SUBSCRIPTIONS.len());
+        for name in SUBSCRIPTIONS {
+            assert_eq!(h.subscriber_count(name), 1, "{name} 没订上");
+        }
+    }
+
+    /// 闭包体：`self_weak` 是 `Weak::new()` 的 `-1` 哨兵 ⇒ **一次都不录**、返回 false。
+    ///
+    /// 真值来源：`0x3d4fb4 cmp rbx,-1` + `0x3d4fb8 je 0x3d518d`（两条 `Weak::upgrade` 失败臂里
+    /// 的第一条；第二条是 `0x3d4fd7 test rcx,rcx` + `je 0x3d5189`，同一语义）。
+    #[test]
+    fn closure_records_nothing_for_the_dangling_weak_sentinel() {
+        let weak: Weak<RefCell<GraphwarGameRecorder>> = Weak::new();
+        assert!(!GraphwarGameRecorder::record_at_module_tick(&weak, Event::TurnInfo, "{}"));
+    }
+
+    /// 容器里**没有** `GraphwarTickHandler` ⇒ 一条都不录（`0x3d5016 test rax,rax` + `je 0x3d51c2`）。
+    #[test]
+    fn closure_records_nothing_without_a_tick_handler() {
+        let rc = GraphwarGameRecorder::new(
+            &mut GraphwarEventHandler::new(),
+            Rc::new(RefCell::new(GraphwarEventQueue::new())),
+            Weak::new(), // 容器本身悬空 ⇒ get_module_wk 的 upgrade 就失败
+        );
+        let weak = Rc::downgrade(&rc);
+        assert!(!GraphwarGameRecorder::record_at_module_tick(&weak, Event::TurnInfo, "{}"));
+        assert_eq!(rc.borrow().len(), 0);
+    }
+
+    /// 正常路径：tick 来自**模块里的 tick_handler**（`0x3d5038 mov r13d,[r14+0x58]`），
+    /// 不是调用方传进来的 ⇒ 录下来的 `tick` 必须等于 handler 里那个值。
+    #[test]
+    fn closure_takes_the_tick_from_the_module_container() {
+        let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        let mut tick = GraphwarTickHandler::new(0, 0);
+        tick.current_tick = 0x2a; // 42
+        container
+            .borrow_mut()
+            .add_module(Rc::new(RefCell::new(tick)));
+        let rc = GraphwarGameRecorder::new(
+            &mut GraphwarEventHandler::new(),
+            Rc::new(RefCell::new(GraphwarEventQueue::new())),
+            Rc::downgrade(&container),
+        );
+        let weak = Rc::downgrade(&rc);
+        assert!(!GraphwarGameRecorder::record_at_module_tick(&weak, Event::TurnInfo, "{}"));
+        assert_eq!(rc.borrow().len(), 1);
+        assert_eq!(rc.borrow().events()[0].tick, 0x2a, "tick 必须是模块里那个");
+    }
+
+    /// 状态机上升沿：`EndingGame`(6) 第一次到 ⇒ 触发落盘；连续第二次 ⇒ 不再落盘。
+    ///
+    /// 真值来源：`0x3d510a cmp byte [rbx+0x48],6` 之后的两支（`last_state` 初值 8 = 哨兵）。
+    #[test]
+    fn closure_fires_save_game_on_the_ending_game_edge_only() {
+        let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        let mut tick = GraphwarTickHandler::new(0, 0);
+        tick.current_tick = 7;
+        container.borrow_mut().add_module(Rc::new(RefCell::new(tick)));
+        let rc = GraphwarGameRecorder::new(
+            &mut GraphwarEventHandler::new(),
+            Rc::new(RefCell::new(GraphwarEventQueue::new())),
+            Rc::downgrade(&container),
+        );
+        let weak = Rc::downgrade(&rc);
+        let body = format!("{{\"game_state\":{STATE_ENDING_GAME}}}");
+        assert!(GraphwarGameRecorder::record_at_module_tick(&weak, Event::GameStateInfo, &body));
+        assert!(!GraphwarGameRecorder::record_at_module_tick(&weak, Event::GameStateInfo, &body));
+        assert_eq!(rc.borrow().last_state(), STATE_ENDING_GAME);
     }
 }
