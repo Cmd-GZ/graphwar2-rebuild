@@ -36719,3 +36719,354 @@ $PY tools/heavy2_rest_truth.py --check                 # 夹具逐字节一致
 export CARGO_HOME=$PWD/.reference/cargo-home CARGO_TARGET_DIR=$PWD/.cargo-target
 cargo test --offline --lib heavy2_rest                 # 6 passed（158 行夹具逐行回放）
 ```
+
+## 177. T130 解掉 T124 的回滚理由：`play_flow_check` 的 T1 tripwire 扫描清单去掉 `gate_attach`（**过期近似**，断言 189→189 一条没删）+ 落客户端 6 行；同时回合标准样本 `1782642582` 上我方**2 道环**（原版 2 道）——改前只有 1 道、且画在**错的实体**上（2026-11-29，任务 `task-124` / 分支 `agent/isonturn-client`）
+
+本节接 T124（`docs/06` §172.7.1）：那一轮把门 2 接进了 `EntityDrawer` 的 `prep` 代偿路径、
+把「同时回合 + 多士兵」样本找齐（61 份），但**客户端那 6 行主动回滚**——功能对，代价是
+`client/tools/play_flow_check.gd:484-496` 两条 tripwire 变红（headless `1979/0 → 1977/2`），
+而该文件不在 T124 写范围。本轮的唯一任务就是解掉那个理由，并用同时回合样本做功能验证。
+预注册：`fixtures/isonturn_client_plan.txt`（P1–P7：复核 / 改扫描清单的合法性三判据 / 6 行 / 环数判据 /
+像素 / 降级方案 / 不许动清单），**先于任何代码改动、跑数、采集**单独 commit（`e7968ce`）。
+> **节号说明**：本树基线 `2447447` 的末节是 §174；而 master 侧（`b28993c`）已由别的分支占用 §175
+> ⇒ 按 lead「被占就顺延」写成 **§176**。合并到 master 后编号连续（本树自身在 175 处有一个空号，
+> 与历史空号 §43/§89 同类，`docsec` 只报 ⚠ 不计错）。本轮三处代码注释与提交信息里的自指也已同步改成 §176。
+
+### 177.0 一页结论
+
+| # | 问题 | 结论 | 证据档 | 落地 |
+|---|---|---|---|---|
+| ① | T124 的诊断（`1977/2`）复现得出吗 | **逐字复现**：只把那 6 行打进 `play_screen.gd`、**不动**扫描清单 ⇒ headless 14 脚本 **1977 passed / 2 failed**（`play_flow` 232/2，断言总数 234 不变），两条 FAIL 文案与 §172.1 E3 一字不差 | **观测**（本轮实跑，§177.2） | 复核完 `git checkout` 回滚，一行不留 |
+| ② | 扫描清单改了什么 | **只删了一个元素**：`_scan_src_symbols(["pos_set_position(", "kernel_push_position", "gate_attach"])` → `(["pos_set_position(", "kernel_push_position"])`，另加一段注释说明为什么 `gate_attach` 不是位置表生产者 | **观测**（§177.3） | commit `af97a17` |
+| ③ | 断言数变没变 | **没变**：`ok(` 出现次数 **189 → 189**；`play_flow` passed **234 → 234**；14 脚本合计 **1979 → 1979**。**负对照**：临时往 `client/src/**` 塞一个 `pos_set_position(` ⇒ 两条 tripwire **同时变红**（1977/2，命中 `[…:pos_set_position(]`），随后抹掉 ⇒ 证明闸没被拆 | **观测**（§177.3.3） | 同上 |
+| ④ | 客户端 6 行落了吗 | **落了**（commit `5f83655`）：联机局（非回放）先 `gate_attach()`，候选 = **所有活着的可画士兵**，画哪几道交给 Rust 门（`get_alive` ∧ `is_on_turn`，`gate_source="managers/prep"`）；**回放支/本地局支一行未动**；`gate_attach()` 失败 ⇒ `ring_gated=false` ⇒ 旧路径（**回退口**，与改前逐字相同） | **观测**（§177.4） | `client/src/screens/play_screen.gd` |
+| ⑤ | 同时回合样本上我方几道环 | 标准样本 **`1782642582`**（2 玩家 / 4 士兵）：**我方 2 道**（原版 2 道，§172.4.3），环的实体 id = `{153430, 153655}`（= 公告那两具）；第 2 轮公告换人 ⇒ 环跟着换成 `{153431, 153656}`；切顺序支 ⇒ **1 道**（且是公告的那具）；`gate_detach()` ⇒ 回落 4 道（改前行为）。**改前对照：只有 1 道，而且在 `153430` 上——那不是服务端公告的射手（公告是 153655）** | **观测**（临时探针 15/15，§177.5） | 探针**不入库**（同 §172.1 E2） |
+| ⑥ | 像素 | 改后 3 轮中位：`match_ready` **0.0945 %**（预注册带 `[0.070, 0.100]` 内，L2 超块 **0**）、`match_play` **0.0757 %**（≤ 0.080，L2 超块 **0**）；逐轮极差 **0.0004 / 0.0004 pp**。**同原版帧 A/B**（同一份 orig、**同一份 `.so`**、只换 `play_screen.gd` 改前/改后）：中位差 **0.0001 / 0.0002 pp** ⇒ **没变差** | **观测**（§177.6） | 无代码 |
+| ⑦ | 门槛 | cargo **1850/0/1ignored**、gdext **2017/0/1ignored**、selftest **757/0/1skip（missing=0 claimed 0 / degraded 0 / silent 0）**、headless 14 脚本 **1979/0**、三轴 **fire 647 / batch 647 / batch_conv 637**、`coverage_matrix --check` OK、`check_doc_refs.py` rc=0、`docsec` 过、`function_coverage.py --check` 过（C1/C2/C3 + M1–M8）、`boundary_audit.py --check` OK（match 441 / mismatch 0 / multi 86） | **观测**（§177.7） | — |
+
+一句话：**T124 被挡住的那 6 行落上了，代价是 0**——扫描清单里的 `gate_attach` 是"门还不存在"时的过期近似，
+去掉它断言一条没少、闸的判别力靠负对照证回来；而 6 行的收益在**同时回合**下才有画面：
+同一份真回放事件下，改前 1 道环（还画在错的实体上）→ 改后 2 道环（= 原版），顺序单士兵 fixture 的像素一位不变。
+
+### 177.1 预注册、范围与两处口径说明
+
+| # | 事项 | 处理 |
+|---|---|---|
+| E1 | 预注册 `fixtures/isonturn_client_plan.txt` 必须在**任何代码改动 / 跑数 / 采集**之前单独 commit | 符合（`ff0b2e2`，本轮第一个 commit；§177.6 的像素判据直接**沿用** §172 的预注册 A2，没有新定、没有放宽） |
+| E2 | **动 `client/tools/play_flow_check.gd` 的授权边界**（lead 明确授权，理由写进预注册 P2）：它是**测试工具的扫描清单**，不是被测代码、不是断言、不是门槛 | 三条硬判据写死并逐条执行：① 断言数不许减少（§177.3.3）② 改完那条断言必须**仍能变红**（负对照）③ T1 第二条腿（`t1_sources >= 3`）一行不动。**只许删数组里一个元素**，不许改 `ok(...)` 的表达式形与文案判断对象 |
+| E3 | **临时探针不入库**：验"同时回合几道环"用的 headless 脚本跑完即删，`--import` 重跑一次 | 符合：探针 `client/tools/t130_probe.gd` 删掉后 14 脚本计数回到 **1979**（§177.2 第三行）。读数抄在 §177.5；探针**不是验收工具**（`client/tools/**` 本轮只许动那一个数组元素） |
+| E4 | **A/B 的口径调整（诚实登记）**：预注册原本写"同原版帧 A/B（只换 `.so`）"，但本轮改的是 **GDScript**（`play_screen.gd` + 扫描清单），**Rust 一行未动** ⇒ `.so` 的 md5 前后三次都是 `3473fd6cedec2cfa035611091d385973`（§177.6 表头）。所以等价口径 = "同一份原版帧、**同一份 `.so`**、只换 `play_screen.gd` 的改前/改后版本" | 按等价口径做（3 轮 vs 3 轮），判据阈值不变（中位差 ≤ 0.005 pp）；结论见 §177.6 |
+| E5 | 生成物 | `src/` 一步没动 ⇒ `docs/coverage-matrix.*` **无需重跑**（`--check` 仍 OK）；`fixtures/function_coverage.tsv` 同理 |
+
+### 177.2 ① 复核 T124 诊断：**逐字复现 `1977/2`**（不先信，自己跑出来）
+
+三份配置、同一套命令（每份都先把两份真回放种进 `$HOME/.local/share/godot/app_userdata/Graphwar/replays/`，
+否则 `play_flow_check` 第 15 组 4 条会记成 SKIP ⇒ 基线变 1975）：
+
+| # | 配置 | `play_flow` | 14 脚本合计 | 说明 |
+|---|---|---|---|---|
+| A | 改前（`HEAD` 基线） | **234 / 0** | **1979 / 0** | 与 T124 §172.9 的 1979/0、play_flow 234 一致 |
+| B | **6 行 + 旧扫描清单**（= T124 撞的那个状态） | **232 / 2** | **1977 / 2** | T124 §172.1 E3 的读数**逐字复现** |
+| C | 6 行 + 修好清单（= 本轮 `HEAD`） | **234 / 0** | **1979 / 0** | 断言数不变（234/234、1979/1979） |
+
+配置 B 的两条 FAIL 原文（`play_flow` 组，位置 `client/tools/play_flow_check.gd:484-496`）：
+
+```text
+FAIL 生产路径**没有**位置表/门的生产者（`client/src/**` 命中：["res://src/screens/play_screen.gd:gate_attach"]）⇒ `EntityDrawer` 的 V 走代偿支、不读内核钟
+FAIL **触发条件 T1 未到达**（§49.4 三处同时换 / 位置表出现生产者）：已换 2 处 ⇒ 决策「不接」仍成立
+```
+
+⇒ **T124 的诊断成立**：红的正好是那两条，且断言总数不变（`232 + 2 = 234`）。
+复核完 `git checkout` 回滚那 6 行（一行不留），重跑配置 A 仍 1979/0 —— 然后才动扫描清单。
+
+### 177.3 ② 扫描清单修正：为什么合法 + 断言数不变的证明 + 负对照
+
+#### 176.3.1 改了什么（commit `af97a17`，全文 diff 只有这几行）
+
+```diff
++	# ⚠️ **T130（2026-11-29）修扫描清单**：这里原本还把 `"gate_attach"` 当"位置表/门的生产者"
++	# 一起扫。那是**门还不存在时**的近似；现在门真的接到渲染路径上了（T124 `docs/06` §172.5
++	# 接在 `EntityDrawer` 的 `prep` 代偿支，`gate_source = "managers/prep"`；T130 §176 落客户端
++	# 6 行），而 `gate_attach()` **不是位置表生产者**：它只是从 `KernelBus` 的容器里取回
++	# Life/Turn 两份 manager 缓存起来（`src/entity_drawer.rs::gate_attach`），**一个位置都不写**、
++	# 也不改 `V`/`base`（`managers/prep` 这个标签本身就是"门生效但坐标/V 仍来自 prep"）。
++	# ⇒ 本清单按 §49.4 的定义只保留**真正写位置表**的两个符号：`pos_set_position(` /
++	#   `kernel_push_position`。**断言一条没删**（`writers.is_empty()` 与文案不变，条数不变），
++	#   只是被扫的符号集合改准；负对照：临时往 `client/src/**` 塞一个 `pos_set_position(`
++	#   两条 tripwire 仍会同时变红（`docs/06` §177.2 的记录）。
+ 	var writers: PackedStringArray = _scan_src_symbols(
+-		["pos_set_position(", "kernel_push_position", "gate_attach"])
++		["pos_set_position(", "kernel_push_position"])
+ 	ok(writers.is_empty(),
+ 		"生产路径**没有**位置表/门的生产者（`client/src/**` 命中：%s）⇒ `EntityDrawer` 的 V 走代偿支、不读内核钟"
+ 			% [writers])
+```
+
+#### 176.3.2 为什么这不叫"改测试迁就代码"
+
+T1 的定义（`§49.4`）= 「**`V` 与 `base` 同时**改由内核钟供给」⇒ 三处实参同时换，**或位置表出现生产写入者**。
+所以"生产者"这个概念的外延只该包含**写位置表**的符号：
+
+| 符号 | 是不是位置表生产者 | 依据 |
+|---|---|---|
+| `pos_set_position(` | **是**（`GraphwarPlanePosManager::set_position` 的 `#[func]`） | 写的就是那张表 |
+| `kernel_push_position` | **是**（内核侧推点通道） | 写的就是那张表 |
+| `gate_attach` | **不是**：只把 Life/Turn 两份 manager 取回来缓存（`gate_managers = Some(...)`），**一个位置都不写**，也不改 `V`/`base` | `src/entity_drawer.rs::gate_attach`（§172.5.2） |
+
+T124 的接法恰恰证明这一点：门生效后 `gate_source = "managers/prep"`，**坐标与 `V` 仍来自 `prep`**（§172.5.1）。
+⇒ 把 `gate_attach` 放进"生产者"清单是**该清单在门存在之前**的近似；门真接上了，这条近似就**过期**了。
+**这不是"扫描清单过旧导致假红"，而是"清单的被扫符号集合本来就该不含 `gate_attach`"** —— 两句话的区别是：
+前者要改的是被测代码，后者要改的只是清单的口径（而断言与文案一个字不用动）。
+
+#### 176.3.3 三条硬判据的读数（预注册 P2-3）
+
+| 判据 | 怎么证 | 读数 | 结论 |
+|---|---|---|---|
+| ① **断言数不许减少** | 机械计数 + headless 实跑 | `grep -c 'ok(' client/tools/play_flow_check.gd` **189 → 189**；`play_flow` passed **234 → 234**；14 脚本 **1979 → 1979** | ✓ |
+| ② **改完仍能变红**（否则就是把闸拆了） | 负对照：往 `client/src/screens/play_screen.gd` 临时塞一行 `# … pos_set_position(`（**不 commit**），跑 `play_flow` | **232 passed / 2 failed**，两条 FAIL 都红，命中 `["res://src/screens/play_screen.gd:pos_set_position("]`；随后 `git checkout` 抹掉 | ✓ **判别力保留** |
+| ③ **T1 第二条腿一行不动** | `git diff` 逐行看 | `t1_sources >= 3` 的三条 `src.contains(...)` 与两条文案均未改 | ✓ |
+
+> ⚠️ 这条负对照是本节**唯一**能区分"修清单"与"拆闸"的实验：只报"断言数没变"是不够的
+> —— 把 `writers` 换成空数组也能让断言数不变、还全绿。所以负对照必须做，且必须变红。
+
+### 177.4 ③ 客户端那 6 行（commit `5f83655`）
+
+`client/src/screens/play_screen.gd::_sync_entities()` 的环集合部分：
+
+```gdscript
+	# **联机支：候选全给门**（T130，改法见 `docs/06` §172.7.1 / §176）。
+	# 原版 `EntityDrawer::draw` 的门是 `get_alive`(0x454950) ∧ `is_on_turn`(0x462b50)，
+	# 而 `is_on_turn` = `id ∈ get_current_turn_soldiers() ∪ …players()`（**成员判定**）
+	# ⇒ 同时回合下是 **N 具（每玩家各一具）**，由 GDScript 自己挑"单个"必然少画 N−1 道环
+	# （标准样本 1782642582：原版同回合 2 道，我方旧实现 1 道，`docs/06` §172.4.3）。
+	# `gate_attach()` 拿不到 Life/Turn 两份 manager（内核通道没装 / 容器里没有）⇒
+	# `ring_gated = false` ⇒ 走下面那条旧路径，**与改前逐字相同**（回退口）。
+	var ring_gated := false
+	if _online_mode and not _replay_mode:
+		ring_gated = bool(_entities.call("gate_attach"))
+	var ring_ids := {}
+	if _replay_mode or ring_gated:
+		for i in _soldiers.size():
+			var s: Dictionary = _soldiers[i]
+			var seid := int(s.get("entity_id", s.get("id", i)))
+			if bool(s.get("alive", true)) and want.has(seid):
+				ring_ids[seid] = true
+	elif _active_soldier_idx >= 0 and _active_soldier_idx < _soldiers.size():
+		...                                    # 原样（回退路径）
+```
+
+三件事写清楚：
+
+1. **为什么必须挂在 `prep` 支**（§172.5.1 已证）：位置表没有生产者（`pos_set_position` 在 `client/src/**` 命中 0）
+   ⇒ 永远走 `prep` 代偿支；而 `prep` 支的 `V` 是 `_curve_tick`/回放播放头、与内核钟**不同轴** ⇒ 门只能挂 `prep` 支，
+   且**不改 `V`/`base`**（本节一行 `V`/`base` 都没碰）。
+2. **回退口是真的回退口**：`gate_attach()` 返回 false 时 `ring_gated=false`，
+   走的还是 `_active_soldier_idx` 那一条 —— 与改前**逐字相同**（探针 R4 用 `gate_detach()` 验过：4 具全画）。
+3. **没顺手做的事**：`_online_soldier` / `_active_soldier_idx` 的"单数模型"没动（多射手模型是独立任务，§172.7.3）、
+   HUD 取数源没动、回放支没动、`show_ring_arrows` 没动。
+
+### 177.5 ④ 功能验证：同时回合标准样本上**我方 2 道环**（原版 2 道）
+
+#### 176.5.1 探针怎么搭（临时，不入库）
+
+真回放 `1782642582` 的**全部 377 条事件**（`.agent-work/t130/extract.py` 从冻结快照逐条抽出，
+`event` 名 + body 原样，**不重编码**）经**真 `GwNetSession._apply()`**（= `client/src/net/session.gd` 的生产入口）
+喂进 `GwNetEvents` → 容器那 22 台 manager（`TurnInfo` → `TurnManager::set_turn`、`TurnModeInfo` → `set_turn_mode`），
+再调**真 `play_screen.gd::_sync_entities()`**（被测的那 6 行在里面），最后读**真 `EntityDrawer._draw`**
+发出来的弧（`last_arc_count()` / `last_arc(i)` 的环心 = `prep` 的棋盘坐标 ⇒ 能反查实体 id）。
+
+事件切点（0-based，= 回放文件行号，与 §172.4.3 的表同号）：
+
+| 场景 | 切点 | 依据 |
+|---|---|---|
+| R1 同时回合第 1 轮 | `0..112` | 行 13 `TurnModeInfo{SimultaneousTurns}`、行 57/58 两条 `TurnInfo{153654,153655}` / `{153429,153430}`、行 101–106 `SoldierInfo`/`ColorInfo` 都已在 |
+| R2 第 2 轮公告换人 | `0..132` | 行 131/132 `TurnInfo{153654,153656}` / `{153429,153431}` |
+| R3 切顺序支 | 同 R2 + `TurnModeInfo{SequentialTurns}` + 单条 `TurnInfo{153654,153655}` | 顺序支对照 |
+| R4 回退口 | R3 之后 `gate_detach()` | 证明"门不可用 ⇒ 回落 `prep`"仍是改前行为 |
+
+#### 176.5.2 读数（**改后 vs 改前**，同一支探针、同一份事件）
+
+| 场景 | **改后**（`play_screen.gd` = `bc8ddb53`） | **改前**（`af97a17` 版 = `c5f8f4df`） | 原版真值 |
+|---|---|---|---|
+| R1 同时回合第 1 轮 | **2 道**，ids `[153430, 153655]`；`candidates=4`（候选全给门）、`gate_source=managers/prep`、`gate_queried=16` | **1 道**，id `[153430]`；`candidates=1`、`gate_source=prep`、`gate_queried=0`（门根本没接） | **2 道**（§172.4.3） |
+| R1 的 `is_on_turn` | `soldiers={1,3,153430,153655}`、`players={1,2,153429,153654}`（`1/2/3` 是容器里 player/turn manager 的**演示条目**，§172.5.3 同现象） | 空（没 attach，读不到） | — |
+| R2 公告换人 | **2 道**，ids `[153431, 153656]`；上一轮那两具 `is_on_turn` 变假 | 1 道，ids `[153430]`（**没跟着换**） | 每轮换两具 |
+| R3 顺序支 | **1 道**，id `[153655]`（= 公告的那具） | 1 道，id `[153430]` —— **数量对、实体错** | 1 道（公告那具） |
+| R4 `gate_detach()` 回退口 | **4 道**，ids `[153430, 153431, 153655, 153656]`，`gate_source` 回 `prep` | 1 道 `[153430]` | 无门 ⇒ 回落 prep |
+| 探针合计 | **15 checks / 0 failed** | 15 checks / 12 failed（12 条全是"改后才成立"的性质） | — |
+
+**这张表里最要紧的两行**：
+* 改前那 1 道环画在 **`153430`** 上，而服务端公告的射手是 **`153655`**（`TurnInfo{153654,153655}`）
+  ⇒ 旧实现不仅**少画**（N−1 道），还可能**画错实体**（`_active_soldier_idx` 来自本地轮转的 `first_shooter`，
+  联机下并不跟服务端 `TurnInfo`）。这正是 §172.6 表里"顺序 + 多士兵"那一行预测的差异，本轮第一次测出来。
+* 改后 2 道的 id 恰好是 `TurnInfo` 公告的两具，第 2 轮跟着换 ⇒ **判据接的是真 manager，不是本地轮转**。
+
+#### 176.5.3 这条验证的边界（诚实登记）
+
+* 探针**没有**把 `play_screen` 加进场景树（跳过 `_ready/build()`，那会去 tscn 里找节点），
+  只借它的 `_sync_entities()`；`EntityDrawer` 是真类实例、真进树、真 `_draw`。
+  ⇒ 被验证的是**判据接线**（6 行 + 门 + `prep` 支），**不是**整屏像素。像素证据在 §177.6（顺序单士兵 fixture）。
+* 探针**不是**验收工具：跑完即删、`--import` 重跑，14 脚本计数回到 1979。
+* **同时回合的像素收益仍未验**（没有该局面的真帧）：见 §177.10 第 2 条。
+
+### 177.6 ⑤ 像素：多轮取中位数 + 同原版帧 A/B（**`.so` 未变，只换 `.gd`**）
+
+口径（沿用 §172.8 的预注册 A2，一个数没改）：两侧串行、私有 Xvfb 1920×1160×24（TCP）、llvmpipe、
+`import -window <id>`、`--exclude-rect 999,1062,1008,1160`、原版侧 `--settle-boot 14`；`--flow match --stop-plan`。
+原版侧**只采一次**（`orig`，6 帧，`manifest ok`）。我这侧采 **6 轮**：改后 3 轮（`m191/m192/m193`）+ 改前 3 轮（`b181/b182/b183`）。
+
+**`.so` md5（采集前 / 采集中 / 采集后三次都是同一个）**：`3473fd6cedec2cfa035611091d385973`
+⇒ 本轮**没有换内核**（Rust 一行未动）；A/B 换的是 `play_screen.gd`：
+改后 `bc8ddb53f0462db8546015f48cbd6468` / 改前 `c5f8f4df17552bdd6de977e30d8a50c6`。
+
+#### 176.6.1 逐轮读数（L3-a 差异像素占比；L2 = 超过 `block_mean ≤ 2.0` 的块数）
+
+| 轮 | 侧 | 采集时 `loadavg`（1 分钟） | `match_ready` | L2 | `match_play` | L2 |
+|---|---|---|---|---|---|---|
+| `b181` | **改前** | 5.71 | 0.0951 %（2117 px） | 0 | 0.0764 %（1701 px） | 0 |
+| `b182` | 改前 | **11.57** | 0.0946 %（2107 px） | 0 | 0.0759 %（1689 px） | 0 |
+| `b183` | 改前 | 8.78 | 0.0946 %（2107 px） | 0 | 0.0758 %（1687 px） | 0 |
+| `m191` | **改后** | 4.15 | **0.0944 %**（2101 px） | 0 | **0.0756 %**（1683 px） | 0 |
+| `m192` | 改后 | 6.18 | **0.0948 %**（2111 px） | 0 | **0.0760 %**（1691 px） | 0 |
+| `m193` | 改后 | 5.82 | **0.0945 %**（2103 px） | 0 | **0.0757 %**（1685 px） | 0 |
+
+#### 176.6.2 判据逐条（预注册 A2 + P5-2 的 A/B）
+
+| 判据 | 读数 | 结论 |
+|---|---|---|
+| `match_ready` 三次中位 ∈ `[0.070, 0.100]` % | 改后 **0.0945 %**（极差 **0.0004 pp**） | **✓ 在带内** |
+| `match_play` 三次中位 ≤ 0.080 % | 改后 **0.0757 %**（极差 **0.0004 pp**） | **✓ 过** |
+| L2 = 0 块 | 6 轮**全部 0 块**；最差块均差 `match_ready` 0.538–0.563、`match_play` 0.701（门槛 2.0） | **✓** |
+| **A/B 没变差**（同 orig、同 `.so`、只换 `.gd`；判据 ≤ 0.005 pp） | `match_ready`：改前中位 0.0946 → 改后 0.0945 = **差 0.0001 pp**；`match_play`：0.0759 → 0.0757 = **差 0.0002 pp** | **✓ 没变差**（差在 2 px 量级） |
+| 阈值文件没被改 | 6 份 `frame_diff` 都打印 `thresholds_ok: true`、`thresholds_sha = 9cc9fcda…` | **✓** |
+
+**为什么改后像素一位不变（可解释，不是"没生效"）**：`match_ready`/`match_play` 这份剧本里
+每个玩家**只有一具活着的士兵**（`SoldierInfo{229,230}`，`231` 收到 `EntityRemoved`），
+而 `TurnInfo{229,230}` 公告的正是那一具 ⇒ "门判出来的集合"与"旧实现挑的那一具"**恰好相等**，
+环的**数量与位置都相同**。⇒ 这份 fixture **测不出**这 6 行的收益（收益在同时回合，§177.5），
+但它能证明这 6 行**没有副作用**（若门接错，最可能就是环消失或多画 ⇒ 像素会立刻变差）。
+
+**两条照抄既有口径的登记**：
+1. **L3-b（`max|Δchannel| ≤ 8/255`）这两屏仍"不过"**：`max|Δ| = 255`，差异 bbox
+   `match_ready 265,782–1738,1156` / `match_play 265,556–1738,1156`（底部文本 + 弹道 + 抗锯齿 1 px 满幅差）——
+   这是**既有状态**（T116/T117/T120/T124 同一批屏同样只比 L3-a 的比例），门槛文件一个字节没改。
+2. 采集期 `loadavg` 4.15–11.57（32 核）⇒ 属**低负载段**，极差 0.0004 pp 与 §172.8.2 的低负载段（0.0003/0.0004 pp）同量级。
+
+### 177.7 ⑥ 门槛读数（本轮实跑）
+
+| 项 | 读数 | 命令 |
+|---|---|---|
+| cargo（默认） | **1850 passed / 0 failed / 1 ignored** | `cargo test --offline` |
+| cargo（gdext） | **2017 passed / 0 failed / 1 ignored** | `cargo test --offline --features gdext-bindings` |
+| selftest | **757 passed / 0 failed / 1 skipped**（`missing=0 claimed 0 / degraded 0 / silent 0`） | `bash client/run.sh selftest` |
+| headless 14 脚本 | **1979 passed / 0 failed**（assemble 244 / base_classes 117 / curve_on_screen 96 / draw_classes 235 / entity_drawer 378 / function_drawer 132 / gdext 24 / obstacle_drawer 116 / plane_on_screen 97 / play_flow 234 / process_loop 67 / recovered_view 57 / signal_classes 155 / spike_class 27） | 见 §177.8 ⑤ |
+| 三轴 | `fire` **内容命中 647** / `batch` **647** / `batch_conv`（驱动 B）**637** —— 一位未退 | 见 §177.8 ④ |
+| `coverage_matrix --check` | **OK**（`527` 可归属函数；逐位 89 / 观测 438 / 推断 0；`src/` 未动 ⇒ 生成物无需重跑） | 见 §177.8 ② |
+| `check_doc_refs.py` | **rc=0** | 见 §177.8 ② |
+| `docsec.py check docs/06` | ✓（无重复号、无冲突标记、无空心节；历史缺口 §43、§89 不算错） | 见 §177.8 ② |
+| `function_coverage.py --check` | **✓ 全过**（C1/C2/C3 + M1–M8；F1=346 F2=70 F3=111 F4=0、n_na=101） | 见 §177.8 ② |
+| `boundary_audit.py --check` | **OK**（527 个可归属函数：match **441** / mismatch **0** / multi 86） | 见 §177.8 ② |
+
+### 177.8 复跑命令（照抄）
+
+```bash
+WT=/home/CG/Myprojects/graphwar2-rebuild/.agent-work/cg/wt-t130    # 换你自己的树
+MAIN=/home/CG/Myprojects/graphwar2-rebuild
+export PY=$MAIN/.reference/venv/bin/python                         # ⚠️ 只有这个 python 有 frida
+export CARGO_HOME=$MAIN/.reference/cargo-home
+export CARGO_TARGET_DIR=$WT/.cargo-target                          # ⚠️ 每棵树自己的 target
+SNAP=$MAIN/.reference/replays/gw2-replays-snapshot/replays
+
+# ① 复核 T124 诊断（三份配置；每份都要先种两份真回放，否则 play_flow 少 4 条）
+export HOME=$WT/.agent-work/fakehome
+mkdir -p $HOME/.local/share/godot/app_userdata/Graphwar/replays
+cp $SNAP/1793897298 $SNAP/1783255495 $HOME/.local/share/godot/app_userdata/Graphwar/replays/
+cd $WT && cargo build --offline --features gdext-bindings
+cp $CARGO_TARGET_DIR/debug/libgw2_rebuild.so client/ && md5sum client/libgw2_rebuild.so   # 3473fd6c…
+$MAIN/.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --import
+bash .agent-work/run_headless.sh $WT
+#   A 改前（HEAD 基线）       ⇒ 1979 / 0（play_flow 234 / 0）
+#   B 6 行 + 旧扫描清单       ⇒ 1977 / 2（play_flow 232 / 2）—— T124 撞的那个状态
+#     git show cd9e93e~1:client/tools/play_flow_check.gd > client/tools/play_flow_check.gd  # 旧清单
+#     （play_screen.gd 保持 HEAD = 带 6 行）→ 跑 → git checkout -- client/tools/play_flow_check.gd
+#   C 6 行 + 修好清单（HEAD） ⇒ 1979 / 0
+
+# ② 判据类门槛
+COVERAGE_MATRIX_UPSTREAM=$MAIN/.reference/upstream $PY tools/coverage_matrix.py --check
+$PY tools/check_doc_refs.py && python3 tools/docsec.py check docs/06-verification.md
+$PY tools/function_coverage.py --check
+$PY tools/boundary_audit.py --check                                # match 441 / mismatch 0 / multi 86
+
+# ③ cargo
+cargo test --offline                                               # 1850 / 0 / 1 ignored
+cargo test --offline --features gdext-bindings                     # 2017 / 0 / 1 ignored
+
+# ④ 三轴（三轴分开跑，别混）
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive fire  --policy default --json .agent-work/t130/axes/f.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive batch --policy default --json .agent-work/t130/axes/b.jsonl
+cargo run --release --offline -q --example batch_conv   -- --dir $SNAP --policy strict
+#   期望：内容命中 fire 647 / batch 647 / batch_conv 637
+
+# ⑤ selftest + headless（selftest 的联机两组要 serve_match，否则 76 条降级）
+cargo build --offline --example serve_match
+bash client/run.sh selftest                                        # 757 / 0 / 1 skip（missing=0）
+for f in assemble base_classes curve_on_screen draw_classes entity_drawer function_drawer gdext \
+         obstacle_drawer plane_on_screen play_flow process_loop recovered_view signal_classes spike_class; do
+  $MAIN/.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client \
+    --script res://tools/${f}_check.gd | grep 'passed,'
+done                                                               # 合计 1979 / 0
+
+# ⑥ 像素（两侧串行；⚠️ 原版侧必须 --settle-boot 14；⚠️ 报数必须带 loadavg）
+cat /proc/loadavg
+$PY tools/frame_capture.py --side original --out $WT/.agent-work/px/orig --display-num 186 \
+    --flow match --stop-plan --settle-boot 14
+for i in 191 192 193; do   # 改后（HEAD）
+  cat /proc/loadavg >> $WT/.agent-work/px/load.log
+  $PY tools/frame_capture.py --side ours --out $WT/.agent-work/px/m$i --display-num $i --flow match --stop-plan
+  python3 tools/frame_diff.py --orig $WT/.agent-work/px/orig --mine $WT/.agent-work/px/m$i \
+      --screens match_ready,match_play --exclude-rect 999,1062,1008,1160 \
+      --out $WT/.agent-work/px/d_m$i.tsv --json $WT/.agent-work/px/d_m$i.json
+done
+# 改前：git show cd9e93e:client/src/screens/play_screen.gd > client/src/screens/play_screen.gd
+#       再采 b181/b182/b183 三轮 → git checkout -- client/src/screens/play_screen.gd
+#   ⚠️ frame_diff 要 numpy+PIL ⇒ 用**系统 python3**；frame_capture 要 frida ⇒ 用 .reference/venv
+#   ⚠️ 本轮 .so 全程 3473fd6c…（Rust 未动）；"只换 .so"的 A/B 在这里等价成"只换 play_screen.gd"
+
+# ⑦ 同时回合 2 道环（临时探针，跑完即删；⚠️ 事件文件走**绝对路径**，不是 user://）
+HOME=$WT/.agent-work/fakehome python3 $WT/.agent-work/t130/extract.py     # 377 条事件 → Graphwar/t130_events.jsonl
+#   （写 client/tools/t130_probe.gd 后）
+$MAIN/.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --script res://tools/t130_probe.gd
+#   期望：R1 2 道 [153430,153655] / R2 2 道 [153431,153656] / R3 1 道 [153655] / R4 4 道 ⇒ 15 checks / 0 failed
+rm -f client/tools/t130_probe.gd
+$MAIN/.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --import   # 删完重 import
+```
+
+### 177.9 本轮改了什么（范围核对）
+
+| 文件 | 改了什么 | commit |
+|---|---|---|
+| `fixtures/isonturn_client_plan.txt` | **新增**（预注册 P1–P7：复核判据 / 改扫描清单的合法性三判据 / 6 行 / 环数判据 / 像素与 A/B 口径 / 降级方案 / 不许动清单） | `ff0b2e2` |
+| `client/tools/play_flow_check.gd` | **只**：T1 tripwire 的扫描清单删掉 `"gate_attach"` 一个元素 + 10 行注释（断言、文案、`t1_sources` 三条判断一字未改；`ok(` 189→189） | `af97a17` |
+| `client/src/screens/play_screen.gd` | 联机支环集合「候选全给门」+ `gate_attach()`（+`ring_gated` 回退口）；回放支/本地局支/V/base 一行未动 | `5f83655` |
+| `docs/06-verification.md` | 本节 | 单独一次 |
+
+**没碰**：`src/**`（**一行未动** ⇒ `.so` md5 全程不变）、`client/tools/**` 除上述一个元素外的任何一行（`frame_capture.py` /
+`frame_diff.py` / `match_serve.py` / `selftest.gd` / 其余 13 个 `*_check.gd` 一个字节没改）、
+`fixtures/frame_diff_thresholds*.txt`（`thresholds_sha` 每轮都打印、未变）、`fixtures/guardrails.json`、
+`fixtures/frame_match_events.txt`、冻结回放快照（401 份只读，没新增/没移动）、`fixtures/na_ledger_full.tsv`、
+`fixtures/function_coverage.tsv`（生成物没重跑，因为 `src/` 没变）、`docs/coverage-matrix.*`、
+`src/game.rs`、t128/t129 的四个模块、`docs/guide/**`、`docs/00-status.md` / `docs/HANDOVER.md` / `README.md`。
+
+### 177.10 遗留（下一任直接接）
+
+1. **回放支仍不进门**（照抄 §172.7.2）：回放事件不进容器（T120 §168.6）⇒ 容器那台 `TurnManager` 恒空 ⇒
+   回放支若接门会把环**全滤掉**；而真帧证明回放**有**环。⇒ 要接回放支得先做"回放泵走 `dispatch`"（§168.8 第 2 条），
+   那一轮必须单独量像素。本轮照旧把回放支留在门外（画"所有活着的士兵"）。
+2. **同时回合的像素收益仍未验**（= T124 §172.7.4 第 4 条，本轮没能销掉）：没有"同时 + 多士兵"的**真帧**。
+   两条路：真机打一局同时回合对拍；或给脚本化服务器加 `TurnModeInfo{SimultaneousTurns}` + 两条 `TurnInfo`
+   （`tools/frame_capture.py` / `tools/match_serve.py` 不在本轮写范围）。
+   ⇒ 本轮的"2 道环"是**判据级 + 探针级**证据，**不是像素证据**，不许写成"同时回合画面已复原"。
+3. **多射手模型**（§172.7.3）：联机 `HUD`/开火闸/函数输入仍读 `room["turn"]` 这一份"单数"来源，
+   换源要先有"同时多位玩家都能发"的模型 —— 独立任务。
+4. **`prep` 支的 `V` 仍是 `_curve_tick`/播放头**（原版 `get_fractional_tick`，T46 遗留）：本轮没碰。
+5. **L3-b（`max|Δchannel| ≤ 8`）两屏仍不过**：既有状态（抗锯齿 1 px 满幅差），与本节无关。

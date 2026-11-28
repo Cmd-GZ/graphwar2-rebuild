@@ -1585,8 +1585,18 @@ func _sync_entities() -> void:
 	# 画环。本样本只有 1 具士兵 ⇒ 与真帧一致；多士兵回放可能多画，**登记为遗留**（不是观测）。
 	# ⚠️ 环的键必须是**实体 id**（与 `want` 同一口径），不是士兵下标 —— 下标那条在
 	# 联机局是 0/1/2…，`want` 里根本没有那个键 ⇒ 环一个都画不出来（改前的现象）。
+	# **联机支：候选全给门**（T130，改法见 `docs/06` §172.7.1 / §176）。
+	# 原版 `EntityDrawer::draw` 的门是 `get_alive`(0x454950) ∧ `is_on_turn`(0x462b50)，
+	# 而 `is_on_turn` = `id ∈ get_current_turn_soldiers() ∪ …players()`（**成员判定**）
+	# ⇒ 同时回合下是 **N 具（每玩家各一具）**，由 GDScript 自己挑"单个"必然少画 N−1 道环
+	# （标准样本 1782642582：原版同回合 2 道，我方旧实现 1 道，`docs/06` §172.4.3）。
+	# `gate_attach()` 拿不到 Life/Turn 两份 manager（内核通道没装 / 容器里没有）⇒
+	# `ring_gated = false` ⇒ 走下面那条旧路径，**与改前逐字相同**（回退口）。
+	var ring_gated := false
+	if _online_mode and not _replay_mode:
+		ring_gated = bool(_entities.call("gate_attach"))
 	var ring_ids := {}
-	if _replay_mode:
+	if _replay_mode or ring_gated:
 		for i in _soldiers.size():
 			var s: Dictionary = _soldiers[i]
 			var seid := int(s.get("entity_id", s.get("id", i)))

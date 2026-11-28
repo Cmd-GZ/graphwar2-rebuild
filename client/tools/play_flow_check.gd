@@ -481,8 +481,18 @@ func _initialize() -> void:
 	# 不再由 `_curve_tick`（帧 delta 累加）当累计量。证据与前后读数见 `docs/06` §137。
 	ok(src.contains("\"drive_frame\", delta"),
 		"播放屏里**有** `drive_frame` 调用（决策已改判：接了，`docs/06` §137）")
+	# ⚠️ **T130（2026-11-29）修扫描清单**：这里原本还把 `"gate_attach"` 当"位置表/门的生产者"
+	# 一起扫。那是**门还不存在时**的近似；现在门真的接到渲染路径上了（T124 `docs/06` §172.5
+	# 接在 `EntityDrawer` 的 `prep` 代偿支，`gate_source = "managers/prep"`；T130 §176 落客户端
+	# 6 行），而 `gate_attach()` **不是位置表生产者**：它只是从 `KernelBus` 的容器里取回
+	# Life/Turn 两份 manager 缓存起来（`src/entity_drawer.rs::gate_attach`），**一个位置都不写**、
+	# 也不改 `V`/`base`（`managers/prep` 这个标签本身就是"门生效但坐标/V 仍来自 prep"）。
+	# ⇒ 本清单按 §49.4 的定义只保留**真正写位置表**的两个符号：`pos_set_position(` /
+	#   `kernel_push_position`。**断言一条没删**（`writers.is_empty()` 与文案不变，条数不变），
+	#   只是被扫的符号集合改准；负对照：临时往 `client/src/**` 塞一个 `pos_set_position(`
+	#   两条 tripwire 仍会同时变红（`docs/06` §176.3 的记录）。
 	var writers: PackedStringArray = _scan_src_symbols(
-		["pos_set_position(", "kernel_push_position", "gate_attach"])
+		["pos_set_position(", "kernel_push_position"])
 	ok(writers.is_empty(),
 		"生产路径**没有**位置表/门的生产者（`client/src/**` 命中：%s）⇒ `EntityDrawer` 的 V 走代偿支、不读内核钟"
 			% [writers])
