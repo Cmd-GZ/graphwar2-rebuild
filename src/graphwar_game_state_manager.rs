@@ -581,6 +581,127 @@ impl Match {
         vec![Event::GameNameInfo]
     }
 
+    /// 原版 `GraphwarGameStateManager::handle_new_connection_event`
+    /// （**`0x477140`**，FDE `0x477140..0x477407` = `0x2c7` = 711 字节，8 个 `panic::Location`）。
+    ///
+    /// 订阅 2 的处理器（`new` 里 `0x477ce8` 以 `edx=0x14` 订阅 `new_connection_event`）。
+    /// 真值这一个函数回答的是**"有新连接进来时，这个房间接不接、接的话先给它补什么"**。
+    ///
+    /// ## 全函数逐指令（`tools/addr_probe.py dis 0x477140`）
+    ///
+    /// ```text
+    /// 477156  lea rax,[r15+5]                 ; r15 = 0x8000000000000000 ⇒ tag word = …005
+    /// 47715a  cmp qword [rsi], rax / jne panic; ① 只接 tag 5 NewConnection（否则 debug assert）
+    /// 477166  mov ebp,[rsi+8]                 ; ② 载荷 u32 = connection_id
+    /// 477169  cmp byte [rdi+0x120], 1         ; ③ 闸门 A：GameState == 1 (Setup) ?
+    /// 477170  jne 0x4771bc                    ;    否 ⇒ 分支 ②（拒绝）
+    /// 477172  cmp byte [rbx+0x11e], 0         ; ④ 闸门 B：房间已锁 ?
+    /// 477179  je  0x477208                    ;    未锁 ⇒ 分支 ③（重播局面）
+    /// ---- 分支 ①（0x47717f..0x4771f7）：Setup ∧ 已锁 ⇒ 发 tag 6 ConnectionRemoved{cid}
+    /// 47717f  mov r14,[rbx+0xd8]              ;   发件箱 = Rc<RefCell<EventQueue>>
+    /// 477186  cmp qword [r14+0x10],0 / jne panic   ; RefCell::borrow_mut 的借用检查
+    /// 477191  mov qword [r14+0x10],-1         ;   borrow = 独占哨兵
+    /// 47719d  mov qword [rsp+0x18],r15        ;   载荷 +0x00 = 0x8000…0 = reason:None 哨兵
+    /// 4771a2  mov dword [rsp+0x30],ebp        ;   载荷 +0x18 = connection_id（event+0x20）
+    /// 4771a6  add r15,6 / mov [rsp+0x10],r15  ;   tag word = 0x8000…6 = 6 ConnectionRemoved
+    /// 4771b4  call [slot 0x9bac80]->0x3d3530  ;   add_event（1 处）
+    /// 4771f7  inc qword [r14+0x10]            ;   释放借用（borrow 回 0）
+    /// ---- 分支 ②（0x4771bc..0x4771f7）：状态 ≠ Setup ⇒ **与本分支 ① 逐字节同形**，也发 tag 6
+    /// ---- 分支 ③（0x477208..0x477317）：Setup ∧ 未锁 ⇒ 补局面
+    /// 477208  lea rdi,[rbx+0xe0] / call 0x46d8c0   ; get_module_wk::<GraphwarPlayerManager>
+    /// 477214  test rax,rax / je panic             ;   None ⇒ Option::unwrap panic
+    /// 47723e  mov rcx,[r14+0x48]                  ; ★ 数据 +0x30 = 玩家表 items（见下）
+    /// 477249  shr rdx,0x20 / jne panic            ;   items 的 u32 上界断言
+    /// 477253  cmp rcx,0xa / jae 0x477314          ; ★ **满 10 人 ⇒ 什么也不发、直接返回**
+    /// 47727e  mov byte [rsp+0x18],1               ;   载荷 = 1 字节枚举判别值
+    /// 477283  lea rax,[r15+0x1e] / mov [rsp+0x10],rax ; tag word = …01e = 30 GameStateInfo
+    /// 477294  call add_event                      ;   ③-a 发 GameStateInfo{1}
+    /// 4772b6  call [slot 0x9ba8f0]->0x91e260      ;   ③-b 克隆 self+0x00 的 String（24 B）
+    /// 4772d0  add r15,0x1d / mov [rsp+0x10],r15   ; tag word = …01d = 29 GameNameInfo
+    /// 4772e1  call add_event                      ;   ③-c 发 GameNameInfo{game_name}
+    /// 4772ec  mov r14,[rbx+0x28]                  ;   ③-d data+0x18 基的 Vec<u32> 的 len
+    /// 4772f0  cmp r14,[rbx+0x18] / jne / call 0x82fe80 ; len == cap ⇒ 扩容
+    /// 477304  mov [rax+r14*4],ebp                 ;   push connection_id
+    /// 47730b  mov [rbx+0x28],r14                  ;   写回 len
+    /// ```
+    ///
+    /// ## 三个"已知格"的出处（都不是推断）
+    ///
+    /// * **`data+0x120` = `GameState`**（判别值 `1` = `Setup`）：写点 `set_state`（`0x4780cc`
+    ///   `mov byte [rdi+0x120],bpl`）、读点 `request_axis_mode_change`（`0x4764b7 cmpb $0x1`）/
+    ///   `request_time_mode_change`（`0x4765f7`）/ `request_function_mode_change`（`0x477417`）/
+    ///   `handle_tick`（`0x470989 cmp byte [rbx+0x120],2`）；判别值序 = [`GameState::index`]。
+    /// * **`data+0x11e` = 房间已锁**：全 `.text` **唯一**写点 `set_lock`（`0x477fa5`），
+    ///   并发 tag 69 `LockInfo`（见 [`Match::set_lock`] 的文档）。
+    /// * **`data+0x00` = 游戏名 / 房间名 `String`**：同一个字段被 [`Match::set_name`]（`0x478010`）
+    ///   写、被本函数克隆进 tag 29 `GameNameInfo` 的载荷；`0x91e260` 是 `(out, src)` 形态的
+    ///   **缓冲 clone**（读 `[src+0x10]` 当 len、`[src+8]` 当 ptr、空串写 `dangling=1`）。
+    /// * **`PlayerManager+0x30` = 玩家表 items（表内条目数 = 玩家数）**：
+    ///   `0x46d8c0` 返回的是 `Arc<RefCell<PlayerManager>>`（`[ptr]` = strong、
+    ///   `[ptr+0x10]` = RefCell borrow flag、实例数据从 `[ptr+0x18]` 起），所以代码里的
+    ///   `[r14+0x48]` = **数据 `+0x30`**；而 `src/graphwar_player_manager.rs` §2 已把
+    ///   `+0x18 ctrl / +0x20 bucket_mask / +0x28 growth_left / +0x30 items` 逐位钉住
+    ///   ⇒ `+0x30` 就是 `HashMap<u32,u32>` 的 `items`。
+    ///   `cmp rcx,0xa` 的**10** 与 `graphwar_team_manager.rs` 的"房间上限 10 人"
+    ///   （`if player_count >= 10 { return None }`、`plVar7[9] < 10`）三方吻合。
+    ///
+    /// ## 语义（一句话）
+    ///
+    /// **只有在 `Setup` 态且房间没锁时才接纳新连接**：先给一条 `GameStateInfo{Setup}`、
+    /// 再把游戏名用 `GameNameInfo` 补上、最后把这个连接的 id 记账；**房间已锁或不在 `Setup` 态
+    /// 就替它发一条 `ConnectionRemoved`（= 踢掉）**；**已满 10 人就一条报文都不发**
+    /// （与 `graphwar_team_manager.rs` 的 D 行"D 满 10 人之后新连接的落点 = 直接放弃（无事件）"一致）。
+    ///
+    /// ## 我方落法 / 差异（照实记）
+    ///
+    /// * 接收者：原版是 `&mut self`（`GraphwarGameStateManager` 的实例数据），我方这一格的数据
+    ///   主体在 [`ManagerBytes`]（`Match` 里没有这些字段，见模块文档 §0 的切法）⇒ 由入参传；
+    ///   `GameState` 与玩家表同理（与本文件 [`Match::request_remove_player`] 等同一约定）。
+    /// * `add_event` ⇒ [`GsmEvents::publish`] + 返回值；载荷形状只落"哪一类"，与本文件 §3 口径一致。
+    /// * 记账那条 `Vec<u32>` = `ManagerBytes::players`（data `+0x18` 基：cap `+0x18` / ptr `+0x20` /
+    ///   len `+0x28`；`handle_chat_message` `0x473dbf` 读的就是这条）。
+    ///   ⚠️ 本函数往里推的是 `NewConnection` 载荷里的 **connection_id**，而 `handle_chat_message`
+    ///   把它当**玩家 entity id** 用 ⇒ **两条证据都指向"connection_id 与玩家 id 同一 id 空间"**
+    ///   （`src/graphwar_player_manager.rs` §5 已登记同一条未决），本条仍标**推断**。
+    /// * 证据档：**观测**（控制流/常量/被调者全部指到指令）。没有值级对拍：整函数依赖
+    ///   `Rc<RefCell<事件队列>>` + 模块容器 + 玩家表三样活状态，隔离执行跑不出可比输出
+    ///   （`tools/crossarch_emu.py` 的 X86 路要求函数自足）⇒ **本条不升"逐位"**，理由写在这里。
+    pub fn handle_new_connection_event(
+        &mut self,
+        bits: &mut ManagerBytes,
+        state: GameState,
+        players: &GraphwarPlayerManager,
+        connection_id: u32,
+    ) -> Vec<Event> {
+        let mut events = Vec::new();
+        // ③ 闸门 A（`0x477169`）：只有 Setup 态才可能接纳；否则落到分支 ②。
+        // ④ 闸门 B（`0x477172`）：Setup 里还要看房间锁位。
+        if state == GameState::Setup && !bits.lock {
+            // ---- 分支 ③（`0x477208`）：Setup ∧ 未锁 ⇒ 给新连接补局面 ----
+            // `0x477253 cmp rcx,0xa / jae` ⇒ **满 10 人一条都不发**（连踢都不踢）
+            if players.len() >= 10 {
+                return events;
+            }
+            // ③-a `0x477283`：tag 30 `GameStateInfo`，载荷 = 1 字节枚举判别值 = `Setup`
+            self.events.publish(Event::GameStateInfo);
+            events.push(Event::GameStateInfo);
+            // ③-b/③-c `0x4772b6`/`0x4772d0`：tag 29 `GameNameInfo`，载荷 = `data+0x00` 的克隆
+            self.events.publish(Event::GameNameInfo);
+            events.push(Event::GameNameInfo);
+            // ③-d `0x477304`：记账 —— data+0x18 基的 `Vec<u32>` 追一个 connection_id
+            bits.players.push(connection_id);
+        } else {
+            // ---- 分支 ①（`0x47717f`，Setup ∧ 已锁）与分支 ②（`0x4771bc`，非 Setup）----
+            // 两段的指令**逐字节同形**：都是"发一条 tag 6 `ConnectionRemoved{cid}`"。
+            // 载荷 +0x00 = `0x8000000000000000`（`reason: Option<String>` 的 None 哨兵，
+            // 与 `0x4592fb`/`0x459713` 两处 `disconnect`/`forward_event` 合成时同形）/
+            // 载荷 +0x18 = connection_id（消费者读 `event+0x20`）。
+            self.events.publish(Event::ConnectionRemoved);
+            events.push(Event::ConnectionRemoved);
+        }
+        events
+    }
+
     /// 原版 `GraphwarGameStateManager::request_axis_mode_change`（**`0x4764b0`**，`0x140` 字节）。
     ///
     /// ```text
@@ -2930,5 +3051,91 @@ mod f3_boundary_tests {
         assert_eq!(r, RemovePlayerRequest::default());
         assert!(b2.removed_entities.is_empty());
         assert!(m2.take_outbox().is_empty());
+    }
+
+    /// `handle_new_connection_event`（`0x477140`）的三条分支 + 10 人闸门。
+    ///
+    /// 期望值来源**全部是反汇编**，不是我方输出：
+    /// * `0x477283 lea rax,[r15+0x1e]`（r15 = `0x8000000000000000`）⇒ tag `0x1e` = 30 `GameStateInfo`；
+    /// * `0x4772d0 add r15,0x1d` ⇒ tag `0x1d` = 29 `GameNameInfo`；
+    /// * `0x4771a6 add r15,6` ⇒ tag `6` = `ConnectionRemoved`；
+    /// * `0x477253 cmp rcx,0xa / jae` ⇒ **`>= 10` 才跳过**，所以 9 人必须要发。
+    fn player_manager_with(n: u32) -> GraphwarPlayerManager {
+        let mut pm = GraphwarPlayerManager::new();
+        for i in 0..n {
+            pm.add_player(i, i);
+        }
+        assert_eq!(pm.len(), n as usize, "`+0x30` items 的对应物");
+        pm
+    }
+
+    /// 分支 ③：`Setup` ∧ 未锁 ∧ 不满 10 人 ⇒ 两条报文（先 30 后 29）+ 记账。
+    #[test]
+    fn new_connection_in_setup_unlocked_replays_state_then_name_then_books_it() {
+        let mut m = match_new();
+        let mut bits = ManagerBytes::default();
+        let pm = player_manager_with(3);
+        let r = m.handle_new_connection_event(&mut bits, GameState::Setup, &pm, 7);
+        // 顺序：③-a `GameStateInfo` → ③-c `GameNameInfo` → ③-d push（`0x47727e`/`0x4772e1`/`0x477304`）
+        assert_eq!(r, vec![Event::GameStateInfo, Event::GameNameInfo]);
+        assert_eq!(m.take_outbox(), vec![Event::GameStateInfo, Event::GameNameInfo]);
+        // ③-d：记账表 data+0x18 基，推的是事件载荷那个 u32
+        assert_eq!(bits.players, vec![7]);
+    }
+
+    /// 闸门 ④：`Setup` ∧ **已锁** ⇒ 分支 ①（`0x47717f`）= 踢掉，两条报文一条都不发。
+    #[test]
+    fn new_connection_in_setup_locked_is_rejected() {
+        let mut m = match_new();
+        let mut bits = ManagerBytes {
+            lock: true,
+            ..Default::default()
+        };
+        let pm = player_manager_with(0);
+        let r = m.handle_new_connection_event(&mut bits, GameState::Setup, &pm, 9);
+        assert_eq!(r, vec![Event::ConnectionRemoved]);
+        assert_eq!(m.take_outbox(), vec![Event::ConnectionRemoved]);
+        assert!(bits.players.is_empty(), "被拒绝的连接不记账");
+    }
+
+    /// 闸门 ③：**非 `Setup`** ⇒ 分支 ②（`0x4771bc`），与分支 ① 逐字节同形 ⇒ 同样只有一条 tag 6。
+    #[test]
+    fn new_connection_outside_setup_is_rejected_on_every_other_state() {
+        for st in [
+            GameState::Connecting,
+            GameState::WaitingForFunctions,
+            GameState::CalculatingResults,
+            GameState::SynchronizingResults,
+            GameState::ExecutingResults,
+            GameState::EndingGame,
+            GameState::Disconnected,
+        ] {
+            let mut m = match_new();
+            let mut bits = ManagerBytes::default();
+            let pm = player_manager_with(0);
+            let r = m.handle_new_connection_event(&mut bits, st, &pm, 1);
+            assert_eq!(r, vec![Event::ConnectionRemoved], "state = {st:?}");
+            assert!(bits.players.is_empty(), "state = {st:?}");
+        }
+    }
+
+    /// `0x477253 cmp rcx,0xa / jae 0x477314` ⇒ **满 10 人一条报文都不发**（连踢都不踢），
+    /// 而 9 人照发。这条同时是"10"这个常量的边界证据。
+    #[test]
+    fn new_connection_ten_player_cap_is_exclusive() {
+        let mut m = match_new();
+        let mut bits = ManagerBytes::default();
+        let pm9 = player_manager_with(9);
+        let r = m.handle_new_connection_event(&mut bits, GameState::Setup, &pm9, 2);
+        assert_eq!(r, vec![Event::GameStateInfo, Event::GameNameInfo], "9 人 < 10 ⇒ 仍接纳");
+        assert_eq!(bits.players, vec![2]);
+
+        let mut m2 = match_new();
+        let mut bits2 = ManagerBytes::default();
+        let pm10 = player_manager_with(10);
+        let r2 = m2.handle_new_connection_event(&mut bits2, GameState::Setup, &pm10, 3);
+        assert!(r2.is_empty(), "满 10 人 ⇒ 无事件（team_manager 的 D 行同口径）");
+        assert!(m2.take_outbox().is_empty());
+        assert!(bits2.players.is_empty());
     }
 }
