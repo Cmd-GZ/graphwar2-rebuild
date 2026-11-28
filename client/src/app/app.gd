@@ -595,6 +595,12 @@ func _on_net_disconnected(reason: String) -> void:
 	open_popup("DisconnectedPopUp")
 	if current_screen == "PlayScreen":
 		var play: Control = screens.get("PlayScreen")
+		# **断线**这条路：原版 `GraphwarRootNode::process` 只做 `GraphwarGameClient::disconnect()` +
+		# 写 `DisconnectedLabel` + 显示 `DisconnectedPopUp`，**不重算版式**；但它带来的两个可见
+		# 后果必须复现 —— 平面绘制闸门关掉（棋盘 3 px 黑框不再画）+ 顶栏 ∨ 保持原判据
+		# （`docs/06` §161.3）。所以先通知播放屏，再走我方自己的收摊（`end_match()`）。
+		if play != null and play.has_method("on_net_disconnected"):
+			play.call("on_net_disconnected")
 		if play != null and play.has_method("end_match"):
 			play.call("end_match")
 

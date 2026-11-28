@@ -657,13 +657,17 @@ func _set_replay_layout(on: bool) -> void:
 		_replay_right.size_flags_vertical = Control.SIZE_FILL
 	if _replay_bar != null:
 		_replay_bar.visible = false      # 原版没有这条（我方自造，永不显示）
-	# 回放模式下这两颗顶栏键是**禁用态**（观测：真帧上它们是灰面 `#383838` + 暗图标
-	# `#888888`，而另外两颗是绿面 `#1A3B2D` + 白图标 ⇒ 只有这两颗 disabled）。
-	# 语义也说得通（**推断**）：回放里没有聊天会话、也没有"附加按钮"可展开。
-	if _show_extra_button != null:
-		_show_extra_button.disabled = on
+	# 回放模式下 `ChatButton` 是**禁用态**（观测：真帧上它是灰面 `#383838` + 暗图标
+	# `#888888`，而另外几颗是绿面 `#1A3B2D` + 白图标 ⇒ 只有它 disabled）。
+	# 语义也说得通（**推断**）：回放里没有聊天会话。
 	if _chat_button != null:
 		_chat_button.disabled = on
+	# ⚠️ `ShowExtraButtons`(∨) **不在这里写死** —— 它的 `disabled` 只有**一条**判据，
+	# 见 [`_refresh_show_extra_button()`]。这里曾经是 `disabled = on`，退出回放版式时
+	# （`on = false`）就把它写成"启用"，是**我方自造**的第二个写者：断线路径
+	# `App._on_net_disconnected → end_match() → _set_replay_layout(false)` 正好走到它 ⇒
+	# ∨ 在断线那一刻由灰翻绿 = 12 552 px（`docs/06` §161.2，T100 §146.4.2 只取证未改）。
+	_refresh_show_extra_button()
 	if _timer_label != null and on:
 		_timer_label.text = ""             # 原版回放屏底部没有 00:00
 	if _input != null:
@@ -779,9 +783,39 @@ func _update_view_geometry() -> void:
 		_extra_pad.custom_minimum_size = Vector2(0, target_y if show else 0)
 		_extra_pad.visible = show
 	# `ShowExtraButtons` 的 disabled 是原版脚本自己算的（`ShowExtraButtons.gd::_on_size_changed`）：
-	# 竖直余量够（附加按钮区已自动展开）时这颗开关是灰的。判据同上。
-	if _show_extra_button != null:
-		_show_extra_button.disabled = show
+	# 竖直余量够（附加按钮区已自动展开）时这颗开关是灰的。判据同上（同一个刷新函数）。
+	_refresh_show_extra_button()
+
+## `ShowExtraButtons.disabled` 的**唯一**判据 = 原版 `ShowExtraButtons.gd::_on_size_changed()`
+## 的逐句复刻（`recovered-src/ShowExtraButtons.gd`，与本屏挂的 `client/src/views/ShowExtraButtons.gd`
+## 逐字节相同）：
+##
+## ```text
+## target_size = LeftTopButtonsContainer.size.y
+## extra_y     = PlaneContainer.size.y − PlaneContainer.size.x / 1.66667
+## disabled    = extra_y >= target_size
+## ```
+##
+## * 原版那个写者挂在 `PlaneContainer::item_rect_changed` 上；我方为了断开正反馈把原版脚本的
+##   那个处理器摘掉了（[`_isolate_extra_options_feedback`]），改由本屏在尺寸变化时调一次
+##   —— **判据一个字符不改**。`target_size` 按原版 `ExtraOptionsHBox.gd::update_child_sizes`
+##   给的 `screen.x*0.15/3` 取同一个量（本屏两个式子逐值相同，`docs/06` §94.6）。
+## * 真 `.so`（10 227 896 B）里 `ShowExtraButtons` 出现 **0** 次（正对照 `DisconnectedPopUp` 1 次）
+##   ⇒ 除这条判据外**没有任何**别的写者（`docs/06` §161.2.1）。
+## 什么时候调：① 本屏尺寸变化（[`_update_view_geometry`]）；② 进出回放版式（[`_set_replay_layout`]）；
+## ③ **断线**（[`on_net_disconnected`] —— 原版那条路上 `item_rect_changed` 不触发，所以原版是"不重算"，
+## 我方这里算出来的值与断线前**同值**，不会翻转）。
+##
+## 几何还没定下来时（进屏第一帧 `PlaneContainer.size` 还是 0）**保持当前态、不翻转**：
+## 原版脚本也是被 `item_rect_changed` 驱动的，它同样只在几何有效时才算。
+func _refresh_show_extra_button() -> void:
+	if _show_extra_button == null:
+		return
+	var pc := _plane_container.size if _plane_container != null else Vector2.ZERO
+	if pc.x <= 1.0 or pc.y <= 1.0:
+		return                              # 几何未知 ⇒ 保持当前态
+	var target_size := get_viewport_rect().size.x * 0.15 / 3.0
+	_show_extra_button.disabled = (pc.y - pc.x / BOARD_ASPECT) >= target_size
 
 # ---------------------------------------------------------------- 对局流程
 
@@ -791,6 +825,12 @@ func begin_match() -> void:
 	if app_node == null:
 		return
 	var st = app_node.state
+	# 平面的绘制闸门：**进对局 = `GraphwarGameClient` 在场**（原版 `0x4b614c test rbx,rbx` 的
+	# `rbx = [模块容器+0x1f8]`）。三条分支（回放/联机/本地局）此刻都有一台"这一刻的对局"在跑，
+	# 原版真帧上三种屏的棋盘框**都画了** ⇒ 一律置真。只有断线那条路会置假
+	# （[`on_net_disconnected`]，原版那格就是在那条路上变 0 的）。
+	if _plane != null:
+		_plane.set("game_client_present", true)
 	# 回放分支：`app.gd` 只做 `state.reset_replay(path)` + `begin_match()`（它不在本轮
 	# 可改范围里），所以分叉必须在这里。其余字段（玩家表）在回放里是空的 ——
 	# 真实局面由**回放自己的事件**给出（PlayerInfo/SoldierInfo/PosInfo/…）。
@@ -918,6 +958,24 @@ func end_match() -> void:
 	_clear_curve()
 	_reset_shot_state()
 	_online_teardown()
+
+## **断线**（对端没了）：原版 `GraphwarRootNode::process` 那条支路只做
+## `GraphwarGameClient::disconnect()`（`0x516370`）+ 写 `DisconnectedLabel` + 显示
+## `DisconnectedPopUp`，**不重算屏上版式**（`docs/06` §146.3.2）。它带来的两个可见后果：
+##
+## 1. 模块容器 `+0x1f8` 那格变 0 ⇒ `GraphwarPlane::draw` 的闸门关掉 ⇒ **棋盘 3 px 黑框不画**
+##    （跳过 `0x4b6155..0x4b6a69` = 框 + 整段喂点循环，逐位 + 动态读数见 `docs/06` §161.3）；
+##    白底仍在（`AxisDrawer` 是另一个节点）。
+## 2. `ShowExtraButtons`(∨) 的 `disabled` **不会被重算** ⇒ 保持断线前的"灰"（它唯一的写者
+##    `ShowExtraButtons.gd::_on_size_changed` 挂在 `item_rect_changed` 上，断线不触发 resize）。
+##
+## 我方 `end_match()` 还要做内部收摊（停时钟、放订阅），但**可见状态必须与原版这两条一致**：
+## 所以断线路径**先**把这个闸门关掉、并让 ∨ 走同一条版式判据（不做第二次拍平）。
+func on_net_disconnected() -> void:
+	if _plane != null:
+		_plane.set("game_client_present", false)
+		_plane.queue_redraw()       # 闸门变了要重画一次，否则画布上还留着上一帧的框
+	_refresh_show_extra_button()
 
 func _apply_layout_sizes() -> void:
 	apply_font_scale()
