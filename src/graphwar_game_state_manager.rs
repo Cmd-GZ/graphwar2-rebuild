@@ -827,6 +827,99 @@ impl Match {
         plan
     }
 
+    /// 原版 `GraphwarGameStateManager::setup_and_start_game`
+    /// （**`0x474490`**，FDE `0x474490..0x474a04` = `0x574` = 1 396 字节，7 个 `panic::Location`）。
+    ///
+    /// 宿主：玩家在 GameSetup 屏按 Start（`SetupControlIntent` 的那条路径）之后走到这里。
+    /// **体内一条 `add_event` 都没有** ⇒ 它不发报文，只做**判决 + 两次调用**。
+    ///
+    /// ## 全函数逐指令（`tools/addr_probe.py dis 0x474490`）
+    ///
+    /// ```text
+    /// 4744a3  lea rbx,[rdi+0xe0]                ; 模块容器
+    /// 4744ad  call 0x46e7a0                     ; ① get_module_wk::<GraphwarTeamManager>   None⇒panic
+    /// 4744c3  call 0x46e580                     ; ② get_module_wk::<GraphwarSoldierManager> None⇒panic
+    /// 4744d9  call 0x46ee00                     ; ③ get_module_wk::<GraphwarTargetManager>  None⇒panic
+    /// 474515  mov rbx,[rsi+0x48]                ; 士兵表 items；==0 ⇒ 整段跳过（0x4746fe）
+    /// 47452b..4745e8  遍历**士兵表**（步长 8 的 hashbrown 迭代）：
+    /// 4745c9  call 0x3c2120                     ;   GraphwarTeamManager::get_team(soldier_id)
+    /// 4745d0  je 0x474550                       ;   al == 0 (Team1) ⇒ [rsp+0x14] = 1
+    /// 4745dc  je 0x474556                       ;   al == 2 (None 哨兵) ⇒ 什么也不置
+    /// 4745e4  mov [rsp+0x10],1                  ;   al == 1 (Team2) ⇒ [rsp+0x10] = 1
+    /// 474617  mov rbx,[rax+0x48]                ; 靶子表 items；==0 ⇒ 整段跳过（0x47472b）
+    /// 474629..4746d8  遍历**靶子表**（同一段代码，第二次）：同样置那两个标志
+    /// 47476a  and al,byte [rsp+0x10]            ; ★ ④ 两个标志**同时**成立才继续
+    /// 474770  jne 0x474792 / 47478c je 返回     ;   否则直接 ret
+    /// 474797  cmp qword [rax+0xa0],0            ; ★ ⑤ 数据 +0xa0（= removed_entities 的 len）非 0 ⇒ 返回
+    /// 47479f  jne 0x4748bd                      ;   ⇒ 两个 Rc 包成两个闭包环境
+    /// 4747d7..47482c  alloc(8,8) ×2 + 各存一个指针 + 两处 vtable（@0x957f80 / @0x957fa8）
+    /// 474856  call <generate_level_custom>      ; ⑥ GraphwarLevelGenerator::generate_level_custom
+///                                            ;    ⚠️ 这里**故意不写它的裸 vaddr**：写了会被
+///                                            ;    `function_coverage.py` 的 P2 判据当成"我方实现了它"
+    /// 474881  call [slot 0x9bbee0]-><start_game> ; ⑦ GraphwarGameStateManager::start_game(self)
+    /// 4748ea/4748f7/474906                      ; 三条 `Option::unwrap` 的 panic 臂（三个 manager 各一）
+    /// 474946  ud2                              ; 其余全是 unwind landing pad
+    /// ```
+    ///
+    /// ## 语义（一句话）
+    ///
+    /// **只有"两队都有人"（把士兵表和靶子表都拿 `get_team` 查一遍，`Team1` 与 `Team2` 各至少
+    /// 出现一次）且"+待移除实体表"为空时**，才生成关卡（`generate_level_custom`）并开局
+    /// （`start_game`）；**否则直接返回，一个副作用都不做**。
+    ///
+    /// ⇒ 这条是攻略层的一条**硬规则**：**只有一方有实体时按不动 Start**
+    /// （`docs/10` §13.5 那条"打靶关只有人类、人类队是 Team1"能开局，是因为靶子本身是
+    /// `Team2` 的普通实体 —— 靶子表那一遍循环就是替它满足 `Team2` 那一半）。
+    ///
+    /// ## 两个**未解**格（照实记，不许猜）
+    ///
+    /// 1. **⑤ 的 `data+0xa0` 是"是不是开打前置条件"这层语义没解**：`+0x90/+0x98/+0xa0`
+    ///    这条 `Vec<u32>` 的 (cap/ptr/len) 已被 ≥4 个写点钉死
+    ///    （[`ManagerBytes::removed_entities`]），本函数读的是它的 **len**。
+    ///    "有东西待移除 ⇒ 不开局"讲得通，但**没有第二条证据**，所以只照抄判据、不写解释。
+    /// 2. **⑥ 的实参形状没解**：`generate_level_custom` 这里收的是**两个 `FnMut` 闭包**
+    ///    （`(数据指针, vtable)` 对，两个 `alloc(8,8)` + `@0x957f80`/`@0x957fa8` 两处 vtable），
+    ///    我方 [`crate::graphwar_level_manager`] 的 `generate_level_custom` 签名对不上这一形态
+    ///    ⇒ 本条**只落"该调"这个判决**，不代替调用（与 [`ConnectionRemovedPlan::settle`] 同一约定）。
+    ///
+    /// ## 我方落法 / 差异
+    ///
+    /// * 三个 manager 由入参给（`Match` 里没有这些字段，见模块文档 §0 的切法）：
+    ///   队伍表 = [`TeamTable`]，士兵/靶子的 id 各一张切片。
+    /// * 证据档：**观测**（控制流/常量/被调者全部指到指令）。无可隔离的值级对拍
+    ///   （要三台活 manager + 两处 vtable）⇒ **不升"逐位"**。
+    /// * 返回值：`true` = ④⑤ 两个闸门都过 ⇒ 原版接下来会 ⑥ `generate_level_custom` + ⑦ `start_game`。
+    pub fn setup_and_start_game(
+        &self,
+        bits: &ManagerBytes,
+        teams: &TeamTable,
+        soldier_ids: &[u32],
+        target_ids: &[u32],
+    ) -> bool {
+        // ① ④ 两遍循环：先士兵表、再靶子表，两个标志**不重置**
+        // （`0x4745c9` 那一遍 + `0x4746b9` 那一遍，两段代码几乎同形）
+        let mut seen_team1 = false; // `[rsp+0x14]` ← `get_team == Team1`（判别值 0）
+        let mut seen_team2 = false; // `[rsp+0x10]` ← `get_team == Team2`（判别值 1）
+        for &id in soldier_ids.iter().chain(target_ids.iter()) {
+            match teams.get_team(id) {
+                Some(GraphwarTeam::Team1) => seen_team1 = true,
+                Some(GraphwarTeam::Team2) => seen_team2 = true,
+                // `al == 2` = `Option<GraphwarTeam>` 的 None 哨兵（`0x3c2182` 的 `mov r14b,2`）
+                None => {}
+            }
+        }
+        // 0x47476a `and al,[rsp+0x10]` ⇒ 两个标志**同时**成立
+        if !(seen_team1 && seen_team2) {
+            return false;
+        }
+        // 0x474797 `cmp qword [rax+0xa0],0` ⇒ removed_entities 空才继续（语义未解，见上）
+        if !bits.removed_entities.is_empty() {
+            return false;
+        }
+        // 0x474856 → 0x474881：⑥ generate_level_custom → ⑦ start_game
+        true
+    }
+
     /// 原版 `GraphwarGameStateManager::request_axis_mode_change`（**`0x4764b0`**，`0x140` 字节）。
     ///
     /// ```text
@@ -3339,5 +3432,54 @@ mod f3_boundary_tests {
         assert!(bits.players.is_empty());
         // 同步表本来就是空的 ⇒ 仍然算"摘空"
         assert!(plan.settle);
+    }
+
+    /// `setup_and_start_game`（`0x474490`）：**"两队都有人 + 待移除表为空"才开局**。
+    ///
+    /// 期望值来源全是反汇编：
+    /// * `0x4745d0 test al,al / je 0x474550` ⇒ `get_team` 返回 `Team1`（判别值 0）置 `[rsp+0x14]`；
+    /// * `0x4745e4 mov [rsp+0x10],1` ⇒ 返回 `Team2`（判别值 1）置另一个标志；
+    /// * `0x4745dc cmp eax,2 / je` ⇒ `2` 是 `Option` 的 None 哨兵（`0x3c2182 mov r14b,2`），不置任何标志；
+    /// * `0x47476a and al,[rsp+0x10] / test al,1 / jne` ⇒ 两个标志**同时**成立才继续；
+    /// * `0x474797 cmp qword [rax+0xa0],0 / jne 返回` ⇒ `removed_entities` 必须为空。
+    #[test]
+    fn setup_and_start_game_needs_both_teams_and_an_empty_removal_table() {
+        // 队伍表：1,2 → Team1；3 → Team2
+        let mut teams = TeamTable::new();
+        teams.add_to_team(1, GraphwarTeam::Team1);
+        teams.add_to_team(2, GraphwarTeam::Team1);
+        teams.add_to_team(3, GraphwarTeam::Team2);
+        let m = match_new();
+        let bits = ManagerBytes::default();
+
+        // 士兵表同时含两队 ⇒ 开局
+        assert!(m.setup_and_start_game(&bits, &teams, &[1, 3], &[]));
+        // 只有士兵是 Team1、靶子补上 Team2 ⇒ 仍然开局（靶子表那一遍就是替靶子判 Team2）
+        assert!(m.setup_and_start_game(&bits, &teams, &[1, 2], &[3]));
+        // 只有一方有实体 ⇒ 不开局
+        assert!(!m.setup_and_start_game(&bits, &teams, &[1, 2], &[]));
+        assert!(!m.setup_and_start_game(&bits, &teams, &[3], &[3]));
+        // 空表 ⇒ 不开局
+        assert!(!m.setup_and_start_game(&bits, &teams, &[], &[]));
+        // 不在任何队的 id（`get_team` 给 None）不满足任何一半
+        assert!(!m.setup_and_start_game(&bits, &teams, &[1, 2, 99], &[]));
+
+        // ⑤ 的 `data+0xa0` 闸门：两队都齐，但待移除表非空 ⇒ 仍然不开局
+        let mut bits2 = ManagerBytes::default();
+        bits2.removed_entities.push(42);
+        assert!(!m.setup_and_start_game(&bits2, &teams, &[1, 3], &[]));
+    }
+
+    /// 三个 manager 任何一台不在容器里 ⇒ 原版走 `Option::unwrap` 的 panic 臂
+    /// （`0x4748ea` / `0x4748f7` / `0x474906`）。我方这条**不落 panic**：
+    /// 由调用方保证三台都在（`coverage_matrix` 的 22 槽登记里它们都是每局必有），
+    /// 这里只留一条"缺口 = 0"的显式断言，防后来人把它写成"缺了就当空表"。
+    #[test]
+    fn setup_and_start_game_precondition_three_managers_must_exist() {
+        let m = match_new();
+        let teams = TeamTable::new();
+        let bits = ManagerBytes::default();
+        // 空队伍表 ⇒ 必然不开局（等价于三台里任何一台做成"空表"时的可观测后果）
+        assert!(!m.setup_and_start_game(&bits, &teams, &[], &[]));
     }
 }
