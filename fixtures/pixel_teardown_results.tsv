@@ -1,0 +1,34 @@
+# fixtures/pixel_teardown_results.tsv —— 断线「对局拆场」两处视觉状态的读数（T116，2026-11-29）
+#
+# 判据与期望读数**预注册**在 fixtures/pixel_teardown_plan.txt（commit a1446f2，先于本表任何一行）。
+# 门槛一个数没改：frame_diff_thresholds.txt 9cc9fcda… / frame_capture_freeze_plan.txt aa23b64d…
+# / frame_diff_thresholds_amend1.txt 6933d288…；排除区 999,1062,1008,1160 不变。
+# 采集：两侧**串行**、各自 `bwrap --unshare-user --unshare-net` 私有 netns（四个 MESA 变量 + DISPLAY）。
+# 详细叙述与证据档见 docs/06 §161。
+#
+# 口径：
+#   tear_B1/B2/B3   = 拆场态第 40 帧上按 max|Δchannel|>8 取的差异掩膜，落进预注册 ROI 的像素数
+#                     B1 = x150..295 × y0..95（∨ 按钮）；B2 = 棋盘黑框环（3 px 框 + 2 px 余量）；B3 = 其余
+#   tear_whole      = 拆场态 #36–#45 的跨侧差异像素中位数（`l3_diff_px`，排除区已扣）
+#   std_*           = 预注册停帧口径（`--stop-plan fixtures/frame_capture_freeze_plan.txt`）
+#                     `l3_diff_px_raw` / 比例（未扣排除区，跨轮可比）
+#   replay_vee      = 回放屏 ∨ 按钮面的主色（32C = 禁用灰 #383838，1A3B2D 才是启用绿）
+#
+# measurement	before	after_fix1	after_fix1_2	criterion	verdict	evidence	command
+tear_B1_vee_button_px	12552	0	0	<=500	PASS	观测（两侧串行 + 私有 netns）	cap_retry.sh + tear_read.py
+tear_B2_board_frame_px	8669	8669	0	<=500	PASS	观测（同上）	cap_retry.sh + tear_read.py
+tear_B3_rest_px	1375	1399	1312	（不判，登记）	——	观测	cap_retry.sh + tear_read.py
+tear_whole_px_masked_median	22432	9896	1140	<=2000	PASS	观测	cap_retry.sh + tear_read.py
+tear_whole_px_raw_median	22567	10166	1410	（不判，登记）	——	观测	cap_retry.sh + tear_read.py
+tear_diff_bbox	153,3,1738,1156	265,195,1738,1156	265,782,1738,1156	（不判，登记）	——	观测	同上（第 40 帧）
+tear_still_within_side_whole_frame	——	——	✗（两侧整帧都在动）	预注册 A4 = 相邻帧 sha256 相同	FAIL（判据写得过严）	观测	tear_read.py
+tear_still_within_side_masked	——	——	✓（扣光标列后相邻帧逐字节相同）	（事后加测，不改判据）	——	观测	tear_read.py
+std_match_ready_px_raw	2319	——	1328 / 2105	改前 ±300 px 内	PASS（两轮都更小）	观测	frame_diff.py --exclude-rect 999,1062,1008,1160
+std_match_ready_ratio	0.1041%	——	0.0596% / 0.0945%	——	——	观测	同上
+std_match_play_px_raw	1403	——	1766 / 1802	改前 +300 px 内	FAIL（+363 / +399，判为相位噪声，见 06 §161.6-2）	观测	同上
+std_match_play_ratio	0.0630%	——	0.0793% / 0.0809%	——	——	观测	同上
+std_L2_blocks_over	0	——	0	0 块	PASS	观测	同上
+replay_vee_face_color	383838（灰=禁用）	——	383838（灰=禁用）	不许翻绿	PASS	观测（真窗口帧 + 运行时读数）	cap_replay.sh
+# 采集有效性（本轮实测必须加）：`--flow match` 的 LAN 大厅行是广播驱动的，行没出现时 Join 会点空
+# ⇒ 6 次采集坏 2 次（`serve.jsonl` 一条 `accepted` 都没有）。判据 = `serve.jsonl` 有 accepted，
+# 否则该次判不可用并重跑（cap_retry.sh）。真实读数全部来自 accepted=1 的那次。
