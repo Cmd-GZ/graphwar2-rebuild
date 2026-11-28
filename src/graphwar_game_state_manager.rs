@@ -449,6 +449,36 @@ pub struct ManagerBytes {
     /// `addr_probe dis`，没做全段 `0x90(%r..)` xref 扫描）⇒ **消费方未知**。
     /// 所以它只被如实记录，不参与任何判决。
     pub removed_entities: Vec<u32>,
+    /// 数据 **`+0x48`**（元素指针 `+0x50` / len `+0x58`）的 `Vec<u32>`：
+    /// **"已登记、还没开火的士兵 id"**（T114 落码时新增，见 `docs/06` §161）。
+    ///
+    /// 四条独立证据（`观测`）：
+    /// * `request_fire_function` 把 `&mut self+0x48` 交给 `Vec::retain`（`0x4754eb lea rdi,[rbx+0x48]`
+    ///   + `0x475514 call`），而 `Vec::retain` 的单态化体按 `+8` 取元素指针、按 `+0x10` 取 len
+    ///   ⇒ 该 Vec 的 (ptr, len) 在 `+0x50` / `+0x58`；
+    /// * 同一函数随后读 `0x475519 cmp qword [rbx+0x58], 0`（= **len == 0**）作闸门 ⇒ `+0x58` 是 len；
+    /// * `fire_functions`（`0x470eb0`，F1）**消费并清空**它（arm64 `str xzr,[x25,#0x58]`）。
+    ///   ⇒ 它装的就是"这一批要开火的士兵"，用完清空；
+    /// * 元素是**士兵 id**：retain 的谓词拿元素去查 `GraphwarSoldierManager` 那张
+    ///   `soldier_id → owner_id` 表的 key（`docs/06` §161.2 的指令清单）。
+    ///
+    /// ⚠️ **我方没有"登记"这一半的落点**：往这张表里 push 的代码在
+    /// `request_update_function`（`0x475f50`，F1）一族里，而我方把提交收集放在
+    /// `graphwar_game_server`（`src/game.rs:1135` 的横幅）。所以本字段在 `Match` 上由
+    /// **接线层填**（测试里手工填），本模块只负责"摘人 + 判空"。
+    pub pending_fire: Vec<u32>,
+    /// 数据 **`+0x11c`**：**本管理器是不是"权威侧"（server）**（T114 落码时新增，见 `docs/06` §161）。
+    ///
+    /// 证据链（`观测`，三段独立）：
+    /// * **唯一写点 = 构造器**：x86 `0x522d3e mov byte ptr [rbx+0x134], al`（对象口径；
+    ///   `data = 对象 + 0x18` ⇒ 数据口径 `+0x11c`），arm64 同位置 `strb w22,[x19,#0x134]`；
+    ///   全 `.text` 里**再没有**第二处写 `+0x11c`/对象 `+0x134` 的指令（两个架构都扫过）。
+    /// * **实参由两个 `new` 调用点给出**：`GraphwarGameClient::new` 传 **0**（`mov w3, wzr`）、
+    ///   `game_server_thread` 传 **1**（`mov w3, #1`）⇒ 值 = "我是不是服务端"。
+    /// * **6 个读点全是只有服务端才做的事**：`handle_tick` 的自到点开火 ×2、
+    ///   `request_fire_function` 的"全员到齐就开火"、`handle_chat_message` 的 `-skip` 计票、
+    ///   `handle_entity_removed_event` ×1、`handle_connection_removed_event` ×2（arm64 符号表口径）。
+    pub is_server: bool,
 }
 
 /// 轴档的**换档表**（`request_axis_mode_change`，`0x4764b0`）。
@@ -641,14 +671,18 @@ impl Match {
     /// `-skip` 时才开局**；战役关卡靠 `setup_and_start_game` 走自己那条路。
     ///
     /// ⚠️ **两处未定，写在这里不许当结论**：
-    /// ① 数据 `+0x11c` 那一位的语义（读点 6 处、写点身份未定，见 §140.6）；
+    /// ① 数据 `+0x11c` 那一位的语义 —— **T114 已结案：= `is_server`（权威侧）**，证据三条：
+    ///    唯一写点 = 构造器（`0x522d3e mov byte ptr [rbx+0x134], al`，对象口径；
+    ///    数据口径 `+0x11c`），实参由两个 `new` 调用点给出（`GraphwarGameClient::new`
+    ///    传 **0**、`game_server_thread` 传 **1**）；6 个读点全是只有服务端才做的事
+    ///    （自动开火 / `-skip` 计票 / 移除级联）。逐条见 `docs/06` §161.3；
     /// ② `setup_and_start_game` 本体尚未落码（见 §140.5 遗留 2）⇒ 本函数只返回判决，
     ///    不真的开局（§140.5 遗留 2）。
     pub fn handle_chat_message(
         &mut self,
         bits: &mut ManagerBytes,
         state: GameState,
-        armed: bool,
+        is_server: bool,
         entity_id: u32,
         message: &str,
     ) -> SkipVote {
@@ -657,8 +691,8 @@ impl Match {
         if message.len() != 5 || message != "-skip" {
             return SkipVote::Ignored;
         }
-        // ④ 本局"已武装"位（0x473d40）。
-        if !armed {
+        // ④ `is_server` 位（0x473d40 `cmpb $0x0,[rdi+0x11c]`）：**只有服务端**处理 -skip 计票。
+        if !is_server {
             return SkipVote::Ignored;
         }
         // ⑤ 投票（幂等：同一个 id 只记一次，0x473d70 的线性查表）。
@@ -912,6 +946,106 @@ impl Match {
         events.push(Event::EntityRemoved);
         RemovePlayerRequest { ban, events }
     }
+
+    /// 原版 `GraphwarGameStateManager::request_fire_function`（**`0x4754c0`**，`0xc5` = 197 B）。
+    ///
+    /// T111 §159 留下"只差两格语义"（`data+0x48` 的 Vec 与 `data+0x11c` 的字节）。
+    /// 本轮把两格都钉死（`docs/06` §161.1–§161.2），函数体逐指令如下：
+    ///
+    /// ```text
+    /// 0x4754c9  cmp byte [rdi+0x120], 2        ; ① 闸门：状态必须是 2 = WaitingForFunctions
+    /// 0x4754d0  jne 0x47553b                   ;    否则直接 ret（一个字节都不改）
+    /// 0x4754d5  add rdi, 0xe0 / 0x4754dc call 0x46e580
+    ///                                          ; ② get_module_wk::<GraphwarSoldierManager>
+    ///                                          ;    （单态的型由 docs/02 §22.3 的 wk 列钉死）
+    /// 0x4754e1  test rax,rax / je panic        ;    None ⇒ Option::unwrap panic（loc 655:111）
+    /// 0x4754eb  lea rdi, [rbx+0x48]            ; ③ ③-a 被 retain 的 Vec = data+0x48
+    /// 0x4754f6..0x47550a  闭包环境 = { &Gd<士兵管理器>, &player_id, &self+0xd8 }
+    /// 0x475514  call <Vec::retain 的单态化>     ;    谓词 = 士兵表[元素] == player_id
+    /// 0x475519  cmp qword [rbx+0x58], 0        ; ④ 表空了吗（len = +0x58）
+    /// 0x47551e  jne 0x475531                   ;    不空 ⇒ 后面都不做
+    /// 0x475520  cmp byte [rbx+0x11c], 0        ; ④-b 而且我是服务端（is_server，见 ManagerBytes）
+    /// 0x475527  je 0x475531                    ;    不是服务端 ⇒ 不在这里开火（客户端等报文）
+    /// 0x475529  mov rdi, rbx / 0x47552c call 0x470eb0
+    ///                                          ; ⑤ fire_functions（F1，我方 = Match::fire_functions）
+    /// ```
+    ///
+    /// **③ 的谓词逐条**（`Vec::retain` 的闭包被整个内联进单态化体，两个架构同形）：
+    ///
+    /// ```text
+    /// 元素 = 表[i]（4 字节步长 ⇒ Vec<u32>，元素是**士兵 id**）
+    /// 查士兵管理器的 hashbrown：先比桶的控制字节，再比桶的 key = 士兵 id
+    /// 命中之后再比桶的**第 2 个 u32**（= owner_id）与 player_id：
+    ///   相等 ⇒ 发一条事件、并且 **丢弃这个元素**（命中路径不写回）
+    ///   不相等 / 没命中 ⇒ 保留（写回：`str w8,[x24,x22,lsl#2]`）
+    /// 事件 = tag word 0x8000_0000_0000_0021 ⇒ 判别值 **33 = FunctionFire**，
+    ///        载荷 = 被摘掉的**士兵 id**（`docs/07` §3.3：`FunctionFire{ soldier_id: i64 }`）
+    /// ```
+    ///
+    /// ⇒ 语义 = **"这个玩家开火了：把他名下每个士兵从待开火表里摘掉，各播一条 `FunctionFire`；
+    /// 摘完表空了、而且我是服务端 ⇒ 立刻 `fire_functions()` 算这一批"**。
+    ///
+    /// 证据档：**逐位**（闸门立即数 `2`、len 偏移 `+0x58`、字节偏移 `+0x11c`、tag word
+    /// `…0021`、`lea rdi,[rbx+0x48]` 与闭包环境三元组的形状、`0x470eb0` 的被调者地址）
+    /// + **观测**（"命中即丢弃"由保留/丢弃两条路径的写回指令方向钉住；
+    /// `is_server` 的 0/1 由两个 `new` 调用点立即数钉住）。
+    ///
+    /// ⚠️ 两处**架构差异**（不是证据缺口，登记在此）：
+    /// * 原版 ② 的 `get_module_wk` 在这里变成入参 `soldiers: &SoldierTable`；
+    /// * 原版 ⑤ 的 `fire_functions()` **无入参**（它自己从函数表现取），我方
+    ///   [`Match::fire_functions`] 要 `shots`（收集阶段的产物，`src/game.rs` 的切法）
+    ///   ⇒ 本函数**不自己调**，只把 [`FireFunctionPlan::auto_fire`] 交回接线层
+    ///   （与 [`Match::set_player_num_soldiers`] 把"加兵"交回接线层同一手法）。
+    ///
+    /// ⚠️ 顺序差异：原版遍历的是 hashbrown（`RandomState`）序 ⇒ **不可复现**；
+    /// 我方按 `pending_fire` 的**现有顺序**（接线层填进来的顺序）走，事件顺序因此可能不同。
+    pub fn request_fire_function(
+        &mut self,
+        bits: &mut ManagerBytes,
+        state: GameState,
+        soldiers: &SoldierTable,
+        player_id: u32,
+    ) -> FireFunctionPlan {
+        // ① 闸门：`0x4754c9 cmpb $0x2`（`[+0x120]` 的判别值 = `turnstate::GameState::index()`）
+        if state != GameState::WaitingForFunctions {
+            return FireFunctionPlan::default();
+        }
+        // ③ retain：命中（= 这个士兵属于 player_id）⇒ 发 33 并**丢弃**；否则保留。
+        let mut fired = Vec::new();
+        let mut kept = Vec::with_capacity(bits.pending_fire.len());
+        for &soldier_id in &bits.pending_fire {
+            if soldiers.owner_of(soldier_id) == Some(player_id) {
+                fired.push(soldier_id);
+            } else {
+                kept.push(soldier_id);
+            }
+        }
+        bits.pending_fire = kept;
+        // ③ 的**每一条**命中都发一条 33（tag word 0x8000…0021，载荷 = 士兵 id）。
+        let events: Vec<Event> = fired.iter().map(|_| Event::FunctionFire).collect();
+        for e in &events {
+            self.events.publish(*e);
+        }
+        // ④ 表空 ∧ 服务端 ⇒ 原版在这里尾调 fire_functions
+        let auto_fire = bits.pending_fire.is_empty() && bits.is_server;
+        FireFunctionPlan { fired, auto_fire, events }
+    }
+}
+
+/// `request_fire_function`（`0x4754c0`）的判决 + 交回接线层的那一步。
+///
+/// 三个字段全部来自反汇编：`fired` = 被摘掉的士兵 id（顺序 = 我方表序，见函数文档的
+/// 顺序差异登记）；`auto_fire` = `0x475519`/`0x475520` 两个闸门同时成立 ⇒ 原版尾调
+/// `fire_functions`；`events` = 每条 ‖ 判别值 33（tag word `0x8000_0000_0000_0021`）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FireFunctionPlan {
+    /// 从待开火表里摘掉的士兵 id（每条对应一条 `FunctionFire`）。
+    pub fired: Vec<u32>,
+    /// 原版在这次调用末尾要不要 `fire_functions()`（= 表空 ∧ 服务端）。
+    /// 我方由接线层按这个布尔决定要不要调 [`Match::fire_functions`]（它要 `shots`）。
+    pub auto_fire: bool,
+    /// 发出去的报文判别值（**顺序 = `fired` 的顺序**，每条一个 33）。
+    pub events: Vec<Event>,
 }
 
 /// `set_player_num_soldiers`（`0x476320`）的判决 + 执行结果。
@@ -1926,7 +2060,7 @@ mod gap_f3_tests {
         assert_eq!(m.handle_chat_message(&mut bits, ready, true, 10, "-skip!"), SkipVote::Ignored);
         assert!(bits.skip_votes.is_empty(), "闸门没过 ⇒ 一票都不记");
 
-        // ② armed 位（+0x11c）为 0 ⇒ 不算
+        // ② is_server 位（+0x11c）为 0 ⇒ 不算（0x473d40 的闸门）
         assert_eq!(m.handle_chat_message(&mut bits, ready, false, 10, "-skip"), SkipVote::Ignored);
         assert!(bits.skip_votes.is_empty());
 
@@ -1971,6 +2105,83 @@ mod gap_f3_tests {
             short.handle_chat_message(&mut b4, ready, true, 10, "-skip"),
             SkipVote::Recorded
         );
+    }
+
+    /// `request_fire_function`（`0x4754c0`）：**闸门 2 → 摘掉该玩家的士兵 → 表空 ∧ 服务端就开火**。
+    ///
+    /// 期望值来源（逐条指到指令）：
+    /// * `0x4754c9 cmp byte [rdi+0x120], 2` + `jne 0x47553b` ⇒ 非 `WaitingForFunctions` 时
+    ///   **一个字节都不改、一条都不发**；
+    /// * `0x4754eb lea rdi,[rbx+0x48]` + `0x475514 call`（`Vec::retain` 的单态化）⇒ 只摘
+    ///   "士兵表[元素] == player_id"那些元素（谓词见函数文档），其余保留；
+    /// * tag word `0x8000_0000_0000_0021`（arm64 `mov x9,#0x21` + `movk x9,#0x8000,lsl#48`；
+    ///   x86 侧同一常量以 `0x7fff…ff + 0x22` 的形式出现）⇒ 每条命中发 1 条**判别值 33**；
+    /// * `0x475519 cmp qword [rbx+0x58], 0`（len）+ `0x475520 cmp byte [rbx+0x11c], 0`
+    ///   （is_server）⇒ `auto_fire = 表空 ∧ 服务端`。
+    #[test]
+    fn request_fire_function_drops_the_players_soldiers_and_fires_only_when_armed() {
+        // 判别值 33 本身来自 tag word（`Event::wire_tag` 是线上 tag，不是本函数自造）
+        assert_eq!(Event::FunctionFire.wire_tag(), 33);
+
+        // 士兵表：1,2 属玩家 10；3 属玩家 11；4 不在表里（owner_of == None）
+        let mut soldiers = SoldierTable::new();
+        soldiers.set_silent(1, 10);
+        soldiers.set_silent(2, 10);
+        soldiers.set_silent(3, 11);
+
+        let mut m = match_with("gw2");
+        let mut bits = ManagerBytes {
+            pending_fire: vec![1, 4, 2, 3],
+            is_server: true,
+            ..Default::default()
+        };
+        let ready = GameState::WaitingForFunctions;
+
+        // ① 闸门：不是 WaitingForFunctions ⇒ 什么都不改、什么都不发
+        for st in [GameState::Setup, GameState::CalculatingResults, GameState::EndingGame] {
+            let plan = m.request_fire_function(&mut bits, st, &soldiers, 10);
+            assert_eq!(plan, FireFunctionPlan::default(), "{st:?}");
+        }
+        assert_eq!(bits.pending_fire, vec![1, 4, 2, 3], "闸门没过 ⇒ 表一格不动");
+        assert_eq!(m.outbox_len(), 0);
+
+        // ② 正常路径：摘掉 1、2（玩家 10 的），留下 4（不在表里）与 3（玩家 11 的）。
+        //    顺序 = 我方表序（原版是 hashbrown 序，不可复现 —— 函数文档已登记）。
+        let plan = m.request_fire_function(&mut bits, ready, &soldiers, 10);
+        assert_eq!(plan.fired, vec![1, 2]);
+        assert_eq!(bits.pending_fire, vec![4, 3], "只摘命中的，其余保持原序");
+        assert_eq!(plan.events, vec![Event::FunctionFire, Event::FunctionFire]);
+        assert_eq!(m.take_outbox(), vec![Event::FunctionFire, Event::FunctionFire]);
+        assert!(!plan.auto_fire, "表不空（还剩 4、3）⇒ 不开火");
+
+        // ③ 表还非空时，即使是服务端也不开火（`0x475519` 那个闸门）
+        let plan = m.request_fire_function(&mut bits, ready, &soldiers, 11);
+        assert_eq!(plan.fired, vec![3]);
+        assert_eq!(bits.pending_fire, vec![4]);
+        assert!(!plan.auto_fire);
+
+        // ④ 玩家 11 再来一次没有可摘的（4 不在士兵表里）⇒ 表仍是 [4]，不开火
+        let plan = m.request_fire_function(&mut bits, ready, &soldiers, 11);
+        assert!(plan.fired.is_empty());
+        assert!(!plan.auto_fire);
+
+        // ⑤ 表空 + 服务端 ⇒ auto_fire（原版在这里尾调 fire_functions）
+        bits.pending_fire.clear();
+        let plan = m.request_fire_function(&mut bits, ready, &soldiers, 10);
+        assert!(plan.fired.is_empty() && plan.events.is_empty());
+        assert!(plan.auto_fire, "表空 ∧ is_server ⇒ 原版 `call fire_functions`");
+
+        // ⑥ 反面对照：同一局面把 is_server 换成 false ⇒ 不开火（客户端等服务器的报文）
+        bits.is_server = false;
+        assert!(!m.request_fire_function(&mut bits, ready, &soldiers, 10).auto_fire);
+
+        // ⑦ 反面对照：把 owner 改掉之后同一次调用不再摘任何人（谓词真的在查士兵表）
+        let mut other = SoldierTable::new();
+        other.set_silent(1, 99);
+        let mut bits2 = ManagerBytes { pending_fire: vec![1], is_server: true, ..Default::default() };
+        let plan = m.request_fire_function(&mut bits2, ready, &other, 10);
+        assert!(plan.fired.is_empty());
+        assert_eq!(bits2.pending_fire, vec![1]);
     }
 
     /// 换档表本身钉死（`0x02010003` / `0x0504030201` 两个立即数的**逐字节展开**）。
