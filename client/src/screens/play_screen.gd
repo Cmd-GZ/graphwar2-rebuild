@@ -390,6 +390,22 @@ var _online_ending := false
 ## 服务端广播过的生死（`LifeInfo`）：`{entity_id: alive}`。
 var _online_lives := {}
 
+## **联机局那一台 `TurnManager`** 的读核对计数（T117 / `docs/06` §161）。
+##
+## 写路径不经过本屏：`session.gd` 的 `TurnInfo` → `GwNetEvents.turn_info` →
+## `dispatch` → `turn_manager::set_turn`（原版 `0x3e313b get_module_wk` + `0x3e3170 set_turn`），
+## 宿主是**容器里的那一台**（由 `_begin_online()` 的 `online_begin_match()` 每局换新）。
+## 这里只做**读**核对：容器那一台的两个 getter（`get_current_turn_players` `0x4627c0` /
+## `get_current_turn_soldiers` `0x4628d0`）与线上载荷 `room["turn"]` 是否对得上。
+## **界面取数源仍是 `room["turn"]`**（T104 `docs/06` §150.3.4 的"只写不读"；换源要单独量像素）。
+var _online_turn_mismatches := 0
+## 最近一次核对读到的容器状态（诊断；`online_turn_probe()` 读它）。
+var _online_turn_last := {}
+## 已经为**哪一条连接**注册过那一台 `TurnManager`（`null` = 本局还没注册）。
+## 用连接身份而不是布尔：换一条连接 = 换一局 ⇒ 必须重新注册；同一条连接调两次 `begin_match()`
+## 只注册一次（第二次再注册会把已收到的 `TurnInfo` 抹掉）。
+var _online_turn_session: GwNetSession = null
+
 func _ready() -> void:
 	font_divisor = 30        # ButtonGrid.gd / FireContainer.gd / ExtraOptionsHBox.gd 都是 /30
 	super()
@@ -2956,6 +2972,21 @@ func replay_press_for_test(cmd: String) -> void:
 func _begin_online(app_node) -> void:
 	_online_mode = true
 	_online_subscribe(app_node.net.session if app_node.net != null else null)
+	# **联机局的那一台 `TurnManager`**（T117 / `docs/06` §161）：原版由
+	# `GraphwarGameClient::new`（x86 `0x517690`）注册（`0x517cbe new` + `0x517cc9
+	# add_module::<GraphwarTurnManager>`），而 `GameClient::new` 只被
+	# `GraphwarBackend::start_client_to_*` 调用（`0x514f20` / `0x515590` / `0x5159a0`）⇒ **一局一台**。
+	# 我方容器是进程级单例（装配时还灌了 2 个演示玩家）⇒ 每局开始把那一台换成一间空表；
+	# 之后服务端的 `TurnInfo` 由 `session.gd → GwNetEvents.turn_info → dispatch → set_turn`
+	# 写进来（原版 `0x3e313b get_module_wk` + `0x3e3170 set_turn` 的同一条路）。
+	# **只注册一次**：同一条连接上 `begin_match()` 会被调两次（见 `_online_subscribe` 的注释），
+	# 第二次再注册会把**已经收到的** `TurnInfo` 抹掉（新实例是空表）。
+	# 读路径**不换**：本屏仍以 `room["turn"]` 为准（`_online_turn_check()` 只做核对）。
+	if _online_turn_session != _online_session:
+		_turn_driver.online_begin_match()
+		_online_turn_session = _online_session
+		_online_turn_mismatches = 0
+		_online_turn_last = {}
 	var room := _online_room()
 	_my_player_id = int(_online_session.my_player_id) if _online_session != null else -1
 
@@ -3010,6 +3041,10 @@ func _online_teardown() -> void:
 	_online_lives.clear()
 	_online_effects.clear()
 	_online_ending = false
+	# 下一局要重新注册那一台 `TurnManager`（连接身份作废）。
+	_online_turn_session = null
+	_online_turn_mismatches = 0
+	_online_turn_last = {}
 
 ## 订阅会话的 `message_received`。**先断后连**，所以连着调多次也只会有一个订阅。
 func _online_subscribe(session: GwNetSession) -> void:
@@ -3196,6 +3231,9 @@ func _apply_online_turn(room: Dictionary) -> void:
 	_online_turn_player = int(turn.get("player_id", -1))
 	_online_soldier = int(turn.get("soldier_id", -1))
 	_active = int(_pid_index.get(_online_turn_player, 0))
+	# 读核对（**不改行为**）：容器里那一台的两个 getter 与线上载荷是否对得上
+	# （`docs/06` §161；T104 §150.3.4 的"只写不读"——界面取数源仍是 `room["turn"]`）。
+	_online_turn_check()
 	# 新回合 ⇒ 计时归零（`TurnClock::restart`；时长档位来自服务端 `TimeModeInfo`）。
 	_turn_clock.restart()
 	# 服务端已经记着的函数原文（`FunctionInfo.owner_id` = **soldier_id**，`docs/24` §4.5）
@@ -3207,6 +3245,41 @@ func _apply_online_turn(room: Dictionary) -> void:
 	_load_active_function()
 	_update_timer_label()
 	_refresh_function_list()
+
+## **读核对**（T117 / `docs/06` §161）：容器里那一台 `TurnManager` 的两个 getter
+## （`get_current_turn_players` `0x4627c0` / `get_current_turn_soldiers` `0x4628d0`）
+## 是否与**线上载荷**一致。只记账，**不改任何行为**（界面取数源仍是 `room["turn"]`）。
+##
+## 为什么不拿它当取数源：T104 `docs/06` §150.3.4 第 2 条 —— 原版读的是
+## `get_current_turn_players`（顺序支返回**单元素**、同时支返回玩家表**全部键**），
+## 而界面要的是"这一条公告的 (player, soldier)"；换源等于造第二个真相源，
+## 且要单独量像素。本轮只把"写进去的那一份"读出来核对。
+##
+## 判据：`player_id` 必须在 `players` 里；`soldier_id > 0` 时还必须在 `soldiers` 里
+## （`soldier_id == 0` 是**全场哨兵**，`set_turn` 对它走"删记录"分支 `0x463a8b` ⇒ 两个 getter 都空）。
+func _online_turn_check() -> void:
+	var st: Dictionary = _turn_driver.online_turn_state()
+	_online_turn_last = st
+	if not bool(st.get("found", false)):
+		return
+	var p := _online_turn_player
+	if p < 0:
+		return
+	var players: Array = st.get("players", [])
+	var soldiers: Array = st.get("soldiers", [])
+	var ok: bool = p in players
+	if ok and _online_soldier > 0:
+		ok = _online_soldier in soldiers
+	if not ok:
+		_online_turn_mismatches += 1
+
+## 联机局那一台 `TurnManager` 的诊断读数（自检/取证用；**不参与逻辑**）。
+## 键 = `GwTurnDriver.online_turn_state()` 的全部键 + 两个核对计数。
+func online_turn_probe() -> Dictionary:
+	var out: Dictionary = _online_turn_last.duplicate(true)
+	out["mismatches"] = _online_turn_mismatches
+	out["room_turn"] = {"player_id": _online_turn_player, "soldier_id": _online_soldier}
+	return out
 
 ## 这一发能不能由我来发。
 ##

@@ -39,12 +39,18 @@
 use godot::classes::RefCounted;
 use godot::prelude::*;
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::_scaffold::root_wiring::{install_kernel_bus, kernel_bus};
 use crate::graphwar_game_state_manager::{PlannedKill, ShotEvent, ShotLifecycle};
 use crate::graphwar_play_screen_control::{
     BotTurn, LevelKind, LevelRules, MatchState, TurnAction, TurnClock, TARGET_TEAM,
 };
 use crate::graphwar_shot_calculator::settle::{resolve_points_owned, Target};
-use crate::graphwar_turn_manager::{PlayerTurns, RoundCollection, SubmitResult, SOLDIER_ID_NONE};
+use crate::graphwar_turn_manager::{
+    PlayerTurns, RoundCollection, SubmitResult, TurnManager, TurnMode, SOLDIER_ID_NONE,
+};
 use crate::turnstate::{GameState, TurnEvent};
 
 /// 士兵下标 → `PlayerTurns` 内部 id 的偏移（见文件头"编号换算"）。
@@ -340,6 +346,139 @@ fn verdict_byte(v: &crate::graphwar_play_screen_control::Verdict) -> i64 {
 }
 
 // ---------------------------------------------------------------------------
+// 联机局的那一台 `GraphwarTurnManager`（T117 / `docs/06` §161）
+// ---------------------------------------------------------------------------
+//
+// # 原版这一台归谁管（判据链见 `docs/06` §161.2、预注册 `fixtures/client_flow2_plan.txt` P1-*）
+//
+// **不归播放屏管。** 它由 `GraphwarGameClient::new`（x86 **`0x517690`**）在"这台客户端被创建"
+// 时注册进模块容器：
+//
+// ```text
+// 0x517812  alloc 0x48                      ; Rc<RefCell<GraphwarModuleContainer>>（16+8+48 = 72）
+// 0x517cbe  call 0x463790                   ; GraphwarTurnManager::new（体内只有 2 条 subscribe）
+// 0x517cc9  call 0x46a030                   ; ModuleContainer::add_module::<GraphwarTurnManager>
+// 0x517f1d  mov  [r12+0x40], r15            ; 容器 Rc 存进 GameClient+0x40
+// ```
+//
+// `GraphwarGameClient::new` 的三个调用者全是 `GraphwarBackend::start_client_to_*`
+// （`0x514f20` 回放 / `0x515590` 本地服 / `0x5159a0` 远端服，经 GOT 槽 `0x9bc458`）
+// ⇒ **一台客户端一局**，容器里那一台 `TurnManager` 的生命周期就是这一局。
+//
+// `set_turn` 的宿主也正是"容器里的那一台"：`GraphwarRemoteEventHandler::handle_server_remote_event`
+// （x86 `0x3e2830`）的 `TurnInfo` 臂
+//
+// ```text
+// 0x3e313b  call 0x46ce20    ; get_module_wk::<GraphwarTurnManager>（None 就什么都不做）
+// 0x3e3164  mov  rdi, r15 / add rdi, 0x18   ; &RefCell 载荷 = &GraphwarTurnManager
+// 0x3e3170  call 0x4638f0    ; set_turn(player_id, soldier_id)
+// ```
+//
+// # 我方缺的到底是什么
+//
+// `dispatch`（`src/graphwar_remote_event_handler.rs`，T49 搬过去的）**早就**在 `TurnInfo` 上调
+// `w.turn_manager().borrow_mut().set_turn(...)` ⇒ 写路径是通的。缺的是**实例的生命周期**：
+// 我方容器是进程级单例（[`install_kernel_bus`]），装配时还灌了 2 个**演示玩家**
+// （`root_wiring.rs` 装配段 ⑬，`DEMO_PLAYERS` = 玩家 1 的士兵 `[1,2]` / 玩家 2 的士兵 `[3]`），
+// 而且跨局复用（`ensure_installed` 幂等）⇒ 线上 `TurnInfo` 写的是"演示 + 上一局"的那一台。
+//
+// 实测（改前，`--headless --script`，探针脚本见 `docs/06` §161.4）：`TurnModeInfo=SimultaneousTurns`
+// + `TurnInfo{229,230}` 之后 `get_current_turn_players()` = **`[1, 2, 229]`** ——
+// 同时回合支（`0x4627e9`–`0x462844`，返回玩家表**全部键**）把演示玩家 1/2 泄漏出来了。
+//
+// 本轮补的就是这一件事：**每局开始时把那一台换成一间空表**（重做 `0x517cbe` + `0x517cc9` 两步）。
+
+/// 联机局 `TurnManager` 的**注册台账**（本类自己记的诊断值，原版没有这个结构）。
+#[derive(Debug, Clone, Default)]
+struct OnlineTurn {
+    /// 已注册过几局（[`GwTurnDriver::online_begin_match`] 的调用序号；`0` = 还没注册过）。
+    match_id: i64,
+    /// 注册那一刻从**旧**实例读到的回合模式（结转进新实例，见 `online_begin_match` 文档）。
+    carried_mode: TurnMode,
+    /// 注册那一刻旧实例的"当前回合玩家表"条数（演示数据/上一局残留的量化，诊断用）。
+    replaced_players: i64,
+    /// 最近一次注册的自检结果（`false` ⇒ [`OnlineTurn::error`] 说为什么）。
+    ok: bool,
+    error: String,
+}
+
+/// 容器里那一台 `TurnManager` 的**只读快照**（纯 Rust，不碰引擎）。
+///
+/// 字段一一对应原版两个 getter 与两个诊断口：
+/// `players` = `get_current_turn_players`（`0x4627c0`）、`soldiers` = `get_current_turn_soldiers`
+/// （`0x4628d0`）、`order` = 出场序表（`TurnData[+0x8]/[+0x10]`）、`current_player` =
+/// `TurnData[+0x18]` 游标指向的那一格、`mode_byte` = `TurnData[+0x58]`（`0x462c10`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OnlineTurnSnapshot {
+    players: Vec<i64>,
+    soldiers: Vec<i64>,
+    order: Vec<i64>,
+    current_player: i64,
+    mode_byte: u8,
+}
+
+/// 把容器里那一台 `TurnManager` 换成一间空表，返回 `(结转的模式, 被换掉的玩家表条数, 自检)`。
+///
+/// 三步严格对应原版 `GraphwarGameClient::new` 的注册段：
+/// 读旧实例（只为结转 `turn_mode`）→ `TurnManager::new()`（`0x463790`，空表）→
+/// `add_module::<TurnManager>`（`0x46a030` 的语义）。
+///
+/// 自检（写回 [`OnlineTurn::ok`]）：注册完必须**取得回来**且**两个 getter 都空**；
+/// 否则说明这台实例不是"等着 `set_turn` 来填"的那种（原版 `new` 里也没有任何玩家数据）。
+fn register_fresh_online_turn_manager() -> (TurnMode, i64, Result<(), String>) {
+    let bus = install_kernel_bus();
+    let container = bus.borrow().wiring().container();
+    // ① 旧实例（演示装配 / 上一局）：只读模式与玩家条数，别的什么都不带过去。
+    let (mode, players) = {
+        let guard = container.borrow();
+        match guard.get_module::<TurnManager>() {
+            Some(tm) => {
+                let tm = tm.borrow();
+                (tm.turn_mode(), tm.get_current_turn_players().len() as i64)
+            }
+            None => (TurnMode::default(), 0),
+        }
+    };
+    // ② 新的空表（`TurnManager::new()` = `0x463790` 的语义：订 2 条事件、不写玩家表）。
+    let mut fresh = TurnManager::new();
+    fresh.set_turn_mode(mode);
+    // ③ 注册（`0x517cc9 add_module::<GraphwarTurnManager>`）。
+    container.borrow_mut().add_module(Rc::new(RefCell::new(fresh)));
+    // ④ 自检：取得回来 + 空表。
+    let check = {
+        let guard = container.borrow();
+        match guard.get_module::<TurnManager>() {
+            Some(tm) => {
+                let tm = tm.borrow();
+                if tm.turn_order().is_empty() && tm.get_current_turn_players().is_empty() {
+                    Ok(())
+                } else {
+                    Err(String::from("注册后的实例不是空表"))
+                }
+            }
+            None => Err(String::from("add_module 之后 get_module 取不回来")),
+        }
+    };
+    (mode, players, check)
+}
+
+/// 读容器里那一台 `TurnManager`（`None` = 容器没装 / 容器里没有这一型）。
+fn read_online_turn_snapshot() -> Option<OnlineTurnSnapshot> {
+    let bus = kernel_bus()?;
+    let container = bus.borrow().wiring().container();
+    let guard = container.borrow();
+    let tm = guard.get_module::<TurnManager>()?;
+    let tm = tm.borrow();
+    Some(OnlineTurnSnapshot {
+        players: tm.get_current_turn_players(),
+        soldiers: tm.get_current_turn_soldiers(),
+        order: tm.turn_order().to_vec(),
+        current_player: tm.current_player().unwrap_or(-1),
+        mode_byte: tm.turn_mode().byte(),
+    })
+}
+
+// ---------------------------------------------------------------------------
 // GwTurnDriver —— 回合射手轮转 + 同时回合收集（`client/src/game/turn_driver.gd` 的替身）
 // ---------------------------------------------------------------------------
 
@@ -372,12 +511,24 @@ pub struct GwTurnDriver {
     cursor: usize,
     /// 同时回合制的收集阶段（`docs/141` §1）。
     round: Option<RoundCollection<i64>>,
+    /// **联机局那一台 `TurnManager`** 的注册台账（T117；字段语义见 [`OnlineTurn`]）。
+    ///
+    /// 它不参与回合轮转（轮转看 `groups`/`cursor`），只记录"本局开始时把容器里那一台
+    /// 换成空表"这件事的结果，供 `online_turn_state()` 自检与 `docs/06` §161 的读数。
+    online: OnlineTurn,
 }
 
 #[godot_api]
 impl IRefCounted for GwTurnDriver {
     fn init(base: Base<RefCounted>) -> Self {
-        Self { base, groups: Vec::new(), players: Vec::new(), cursor: 0, round: None }
+        Self {
+            base,
+            groups: Vec::new(),
+            players: Vec::new(),
+            cursor: 0,
+            round: None,
+            online: OnlineTurn::default(),
+        }
     }
 }
 
@@ -533,6 +684,79 @@ impl GwTurnDriver {
         d
     }
 
+    // ---- 联机局的那一台 `TurnManager`（T117，`docs/06` §161）--------------------
+
+    /// **联机局开始**：把容器里那一台 `TurnManager` 换成一间**新的空表**。
+    ///
+    /// 原版这一台是 `GraphwarGameClient::new`（x86 **`0x517690`**）注册的
+    /// （`0x517cbe new` + `0x517cc9 add_module::<GraphwarTurnManager>`，容器存 `GameClient+0x40`
+    /// 的 `0x517f1d`），而 `GraphwarGameClient::new` 只被 `GraphwarBackend::start_client_to_*`
+    /// 三个函数调用（`0x514f20` / `0x515590` / `0x5159a0`，经 GOT 槽 `0x9bc458`）
+    /// ⇒ **一台客户端一局**。所以本方法应该在**联机局开始**时被调一次。
+    ///
+    /// 为什么我方必须显式做这一步：容器是进程级单例（[`install_kernel_bus`]），装配时灌了
+    /// 2 个演示玩家、且跨局复用 ⇒ 不重注册就会让线上 `TurnInfo` 写进"演示 + 上一局"那一台
+    /// （改前实测：同时回合支返回 `[1, 2, 229]`，见模块顶部注释）。
+    ///
+    /// **结转 `turn_mode`**：原版的容器在**任何事件之前**就建好（`GameClient::new`），
+    /// `TurnModeInfo` 必然落在新实例上；我方单例可能已经在握手期收过它 ⇒ 新实例继承旧实例的
+    /// 模式，等于"把时序排成原版那样"。玩家表 / 出场序表 / 游标**一律清空**
+    /// （原版 `new` 里本来就没有玩家数据，只有 2 条 `subscribe`）。
+    ///
+    /// 返回 `false` = 注册后的自检没过（取不回来 / 不是空表），原因见 `online_turn_state()` 的 `error`。
+    #[func]
+    fn online_begin_match(&mut self) -> bool {
+        self.online.match_id += 1;
+        let (mode, players, check) = register_fresh_online_turn_manager();
+        self.online.carried_mode = mode;
+        self.online.replaced_players = players;
+        match check {
+            Ok(()) => {
+                self.online.ok = true;
+                self.online.error.clear();
+                true
+            }
+            Err(why) => {
+                self.online.ok = false;
+                self.online.error = why;
+                false
+            }
+        }
+    }
+
+    /// 读**容器里那一台** `TurnManager` 的状态（只读口，供自检/验收核对）。
+    ///
+    /// 键：`installed`（容器装没装）/ `found`（容器里有没有这一型）/ `match_id` /
+    /// `carried_mode` / `replaced_players` / `ok` / `error` /
+    /// `players`（`get_current_turn_players` `0x4627c0`）/ `soldiers`（`0x4628d0`）/
+    /// `order`（出场序表）/ `current_player`（游标那一格）/ `mode`（`TurnData[+0x58]`）。
+    ///
+    /// ⚠️ 这是**读路径对等物**，**不是**界面取数源：播放屏仍以 `room["turn"]` 为准
+    /// （T104 `docs/06` §150.3.4 的"只写不读"建议；换源要单独量像素）。
+    #[func]
+    fn online_turn_state(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        d.set("match_id", self.online.match_id);
+        d.set("carried_mode", i64::from(self.online.carried_mode.byte()));
+        d.set("replaced_players", self.online.replaced_players);
+        d.set("ok", self.online.ok);
+        d.set("error", &GString::from(self.online.error.as_str()));
+        let Some(snap) = read_online_turn_snapshot() else {
+            // 区分"通道没装"与"容器里没有这一型"：两者都是拿不到，但原因不同。
+            d.set("installed", kernel_bus().is_some());
+            d.set("found", false);
+            return d;
+        };
+        d.set("installed", true);
+        d.set("found", true);
+        d.set("players", &int_array(&snap.players));
+        d.set("soldiers", &int_array(&snap.soldiers));
+        d.set("order", &int_array(&snap.order));
+        d.set("current_player", snap.current_player);
+        d.set("mode", i64::from(snap.mode_byte));
+        d
+    }
+
     // ---- 同时回合制的收集阶段（`RoundCollection`，`docs/141` §1）----------------
 
     /// 开一轮：`announced` = 本回合该交的玩家（公告顺序）。旧实现是
@@ -656,6 +880,88 @@ mod tests {
     //! 所以这里不测 `#[func]` 的搬运层，那部分由 `client/tools/play_flow_check.gd` 覆盖。
 
     use super::{parse_turn_event, SOLDIER_ID_SHIFT};
+
+    /// 装一条**新的**内核通道（每个测试一条，互不干扰；`KERNEL_BUS` 是 thread-local，
+    /// libtest 每个测试一个新线程 ⇒ 不会互相踩）。
+    fn fresh_bus() -> std::rc::Rc<std::cell::RefCell<crate::_scaffold::root_wiring::KernelBus>> {
+        crate::_scaffold::root_wiring::uninstall_kernel_bus();
+        crate::_scaffold::root_wiring::install_kernel_bus()
+    }
+
+    /// T117：**注册换掉的必须是一台空表**。
+    ///
+    /// 判据（`fixtures/client_flow2_plan.txt` P2-1）：
+    /// 原版 `GraphwarTurnManager::new`（`0x463790`）体内只有 2 条 `subscribe`，**不写玩家表**
+    /// ⇒ 新实例的 `turn_order` / `get_current_turn_players` / `get_current_turn_soldiers` 全空；
+    /// 我方演示装配灌了 2 个玩家（`root_wiring.rs` 装配段 ⑬）⇒ 注册前那两个 getter 非空。
+    /// `turn_mode` 按 P2-3 **结转**（原版时序：容器先建、`TurnModeInfo` 后到）。
+    #[test]
+    fn online_registration_replaces_the_demo_turn_manager_with_an_empty_one() {
+        use super::{read_online_turn_snapshot, register_fresh_online_turn_manager};
+        use crate::graphwar_turn_manager::{TurnManager, TurnMode};
+
+        let bus = fresh_bus();
+        // ① 演示装配：把模式拨到同时回合（这样 `players` 会返回**全部键**，污染可见）
+        {
+            let container = bus.borrow().wiring().container();
+            let tm = container.borrow().get_module::<TurnManager>().expect("演示装配里应有 TurnManager");
+            tm.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
+        }
+        let demo = read_online_turn_snapshot().expect("演示装配里应有 TurnManager");
+        assert_eq!(demo.players.len(), 2, "演示装配的 2 个玩家（实际 {:?}）", demo.players);
+        assert_eq!(demo.mode_byte, 1, "拨成同时回合后 mode 字节应为 1");
+
+        // ② 注册新的那一台
+        let (mode, replaced, check) = register_fresh_online_turn_manager();
+        assert_eq!(check, Ok(()), "注册后自检必须过（取得回来 + 空表）");
+        assert_eq!(i64::from(mode.byte()), 1, "turn_mode 必须结转（P2-3）");
+        assert_eq!(replaced, 2, "台账记的旧玩家表条数");
+
+        // ③ 新实例：三个口全空，模式仍同时回合
+        let fresh = read_online_turn_snapshot().expect("注册后必须取得回来");
+        assert!(fresh.players.is_empty(), "新实例的 players 必须空（实际 {:?}）", fresh.players);
+        assert!(fresh.soldiers.is_empty(), "新实例的 soldiers 必须空（实际 {:?}）", fresh.soldiers);
+        assert!(fresh.order.is_empty(), "新实例的出场序表必须空（实际 {:?}）", fresh.order);
+        assert_eq!(fresh.current_player, -1, "空表没有当前玩家");
+        assert_eq!(fresh.mode_byte, 1, "结转过来的模式（同时回合）");
+    }
+
+    /// T117：注册之后 `set_turn` 写到的是**容器里的那一台**，且同时回合支不再泄漏演示玩家。
+    ///
+    /// 判据（`fixtures/client_flow2_plan.txt` P3-1 / P3-2）：
+    /// 改前实测 = `players=[1, 2, 229]`（演示玩家 1/2 泄漏）、`soldiers=[1, 3, 230]`；
+    /// 改后 = `players=[229]`、`soldiers=[230]`、`order=[229]`、`current=229`。
+    /// 写入口走的是**容器**（= 原版 `0x3e313b get_module_wk` → `0x3e3170 set_turn` 的宿主），
+    /// 不是本类自己 new 的一份。
+    #[test]
+    fn set_turn_lands_in_the_container_instance_after_registration() {
+        use super::{read_online_turn_snapshot, register_fresh_online_turn_manager};
+        use crate::graphwar_turn_manager::{TurnManager, TurnMode};
+
+        let bus = fresh_bus();
+        {
+            let container = bus.borrow().wiring().container();
+            let tm = container.borrow().get_module::<TurnManager>().expect("演示装配里应有 TurnManager");
+            tm.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
+            // 改前形态：演示那一台收一条线上 `TurnInfo` ⇒ 同时回合支把 1/2 一起返回
+            tm.borrow_mut().set_turn(229, 230);
+        }
+        let polluted = read_online_turn_snapshot().expect("演示那一台");
+        assert_eq!(polluted.players, vec![1, 2, 229], "改前：演示玩家泄漏（P3-2 的改前读数）");
+
+        // 注册（局开始）⇒ 同一对载荷再走一次
+        let _ = register_fresh_online_turn_manager();
+        {
+            let container = bus.borrow().wiring().container();
+            let tm = container.borrow().get_module::<TurnManager>().expect("注册后的那一台");
+            tm.borrow_mut().set_turn(229, 230);
+        }
+        let clean = read_online_turn_snapshot().expect("注册后的那一台");
+        assert_eq!(clean.players, vec![229], "改后：只剩线上载荷这一个玩家（P3-2）");
+        assert_eq!(clean.soldiers, vec![230], "改后：只剩线上载荷这一个士兵");
+        assert_eq!(clean.order, vec![229], "出场序表只由 set_turn 追加");
+        assert_eq!(clean.current_player, 229, "游标指向刚公告的玩家（0x463a7a）");
+    }
 
     #[test]
     fn soldier_index_shift_avoids_the_sentinel() {
