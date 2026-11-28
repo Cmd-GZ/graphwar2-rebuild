@@ -33117,3 +33117,308 @@ $MAIN/.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path $WT/cl
 本轮一行没动**）、`src/_scaffold/root_wiring.rs`、`src/_scaffold/net_events_class.rs`、`client/src/net/session.gd`、
 `client/tools/*_check.gd`、门槛/护栏/停帧表（`fixtures/frame_diff_thresholds*.txt`、`fixtures/guardrails.json`、
 `fixtures/frame_capture_freeze_plan.txt` 一个字节没改）、`docs/00` / `HANDOVER` / `README`。
+
+## 165. T121 F3「判不了」37 条（`hyb-miss` 19 + `noname` 18）的**扩展证据轴**：**定名 8 条**（7 条 gdext 宏产物 + `MathFunction::simplify_recursive`）+ **2 条判成「非独立函数边界」并继承真名**（`evaluate_token` / `evaluate_recursive`）+ 10 条把宏族钉死但实例不可分 + 17 条判不了（**逐条写清缺什么**）（2026-11-29，任务 `task-113` / 分支 `agent/f3-unjudgeable`）
+
+> **判据先写死再跑**：[`fixtures/f3_unjudgeable_plan.txt`](../fixtures/f3_unjudgeable_plan.txt)（单独 commit `ebd690b`，**跑数之前**；
+> 且 §0 明写了写作时我已经做过哪些探索、哪些结论因此**不能**算"事前设计"）。
+> **工具**：`tools/f3_unjudgeable.py`（新脚本，`control/run/axes/explain` 四个子命令；只读夹具与 `.reference/`）。
+> **逐条产物**：[`fixtures/f3_unjudgeable.tsv`](../fixtures/f3_unjudgeable.tsv)（37 行 × 17 列）、
+> [`fixtures/f3_unjudgeable_axes.tsv`](../fixtures/f3_unjudgeable_axes.tsv)（正对照 P1 的分层表）。
+
+### 165.0 一页结论
+
+| 问题 | 答案 | 证据档 |
+|---|---|---|
+| 37 条里**定名**了几条？ | **8 条**：7 条 = `<模块>::_::__init::__inner_init`（gdext 宏产物，源码层无手写 `fn`）+ 1 条 = **`math_function::MathFunction::simplify_recursive`** | **观测**（三条以上独立轴，见 165.3） |
+| 还有几条**拿到了名字但身份不是"独立函数"**？ | **2 条**：`0x4eb94b` / `0x4ebb68` **不是** `.eh_frame` FDE 起点，是 `evaluate_token` / `evaluate_recursive` 函数体内的地址 ⇒ **不该按"我们要写一个函数"计数** | **观测**（`.eh_frame` 是编译器自己发的边界） |
+| 剩下 27 条呢？ | **10 条**把 gdext 宏族钉死（族=`__init::__inner_init`/`__register_methods`/`__register_constants`，**实例不可分**）+ **15 条**四份构建全无具名引用者 + **2 条**唯一具名候选被尺寸闸门拒掉 | 观测(族)/未知(实例)；未知；未知 |
+| 新增的**最有用的一条轴**是什么？ | **R0 `FDE 边界闸门`**：527 里只有 **4** 条不是 FDE 起点，其中 2 条已被独立符号锚豁免 ⇒ 闸门锐度 **523/527**，不误伤 | 观测 |
+| 正对照过了吗？ | P1 逐构建复现率 **android 0.974（0 假阳性）/ win 0.936（3 假阳性）/ win_old 0.433**；合并 R1/R2 **0.978（2 假阳性）**。P2/P3 过；N1/N2/N3 全过（`control` rc=0） | 观测 |
+| 计分涨了吗？ | **本轮 0**（本轮不改 `src/`）。**预估**：`0x4ebbe0` 落码后 口径 A **66.0 % → 66.2 %**、B（招牌）**79.5 % → 79.7 %**；若采纳「`na:ghidra-split`」新档，口径 B **79.5 % → 79.8 %**（分母 438 → 436）。**两处都是预估，不是读数** | — |
+
+**一句话**：这 37 条**不是"再挖一挖就有"**——其中 **17 条**（15 条 `R5a` + 2 条 `R5b`）在**四份构建**里都找不到一个
+具名函数引用它们引用的那组 `panic::Location`，缺的是「能区分同一 Location 键下多个内联副本」的不变式，
+而这条不变式**在源码里没有、在构建之间也不保值**（T87 §136.4.3 已判过一次，本轮用**四份构建**再确认一遍）。
+真正新拿到的价值是两块：①**R0 让我们发现 527 分母里有 Ghidra 切出来的"假函数"**（4 条，2 条在本次人群里）；
+②`0x4ebbe0` 拿到的 `simplify_recursive` 是一条**能直接落码**的真名。
+
+### 165.1 人群、口径与四份构建
+
+* 人群 = `fixtures/function_coverage.tsv` 里 `判档=F3` 且 `子类 ∈ {hyb-miss, noname}` 的 **37 行**
+  （527 分母里**唯一**还挂"未知"的那批；F3 共 109，其余 72 行是 `na:*` / `register-only` / `named-miss` / `parent-missing`，不归本任务）。
+* 地址 = **ELF vaddr**（= 模块内偏移 = RVA）。
+* **函数宇宙两套，第一次被当成一条轴来用**：
+  * **Ghidra 口径**（`analysis/funcstarts_ghidra_va.pkl`，13,263 条）—— 527 分母与 `fixtures/boundary_audit.tsv` 用它；
+  * **FDE 口径**（`.eh_frame` 自解，13,430 条）—— 编译器自己发的函数边界。
+  两者**不是一回事**，`boundary_audit.py` 开头第 1 条口径早就写明（求值器 `0x4eb9d0` 的 FDE 是一整条
+  `0x4eb9d0..0x4ebbe0`，Ghidra 却在这段里切出 `0x4eb9d0 / 0x4ebb01 / 0x4ebb59 / 0x4ebb68` 四个入口）——
+  本轮把这件事从"口径注记"升级成**判据**（165.2 的 R0）。
+* 四份构建（全部只读，`.reference/` 下，不入库）：
+
+| tag | 文件 | 架构 | 符号 | 正对照 P1 复现率 |
+|---|---|---|---|---|
+| `linux` | `.reference/steam/2026-08-28/libgraphwarrust.so`（10 227 896 B） | x86-64 | stripped | —（被定名侧） |
+| `android` | `.reference/steam/android-2.0.60/libgraphwarrust.so` | aarch64 | `.symtab` 完整 | **0.974**（0 假阳性） |
+| `win` | `.reference/windows/graphwarrust-2.0.60.dll`（41 259 197 B） | x86-64 | COFF 符号表 | **0.936**（3 假阳性） |
+| `win_old` | `.reference/windows/graphwarrust-early2026.dll`（36 551 301 B） | x86-64 | COFF 符号表 | **0.433** ⇒ **不许单独用于 R2** |
+
+### 165.2 新轴 R0：**FDE 边界闸门**（本轮最有用的一条）
+
+**判据**：目标地址 `f` 若**不是** `.eh_frame` FDE 起点、且**没有独立的符号表名字锚**，
+则 `f` **不是**一个独立的源码函数边界 —— 它是另一个 FDE 函数体内的地址。名字取**包含它的那个
+FDE 函数**的判定结果（递归调用同一套 R1/R2/R3）。
+
+**为什么它会命中，而且只命中该命中的**：
+
+| | 527 分母 | 本次 37 条 |
+|---|---|---|
+| 命中 FDE 起点 | **523** | **35** |
+| 不在 FDE 起点 | **4**：`0x4eb86a` / `0x4eb94b` / `0x4ebb68` / `0x4eccb3` | **2**：`0x4eb94b` / `0x4ebb68` |
+| 其中已被独立符号锚豁免 | **2**：`0x4eb86a`（`MathFunction::remove_offset`）、`0x4eccb3`（`MathFunction::to_string_recursive`）——**符号表是另一条独立证据，不能被 `.eh_frame` 单独推翻** | — |
+
+⇒ 闸门的实际射程 = **2/527**，且这 2 条正是本次人群里的两条。**新增一条 na 档 `na:ghidra-split`
+的依据就在这里**（165.7 给建议，本轮**不改**度量工具）。
+
+**两条的逐条取证（不是"看起来像"）**：
+
+* `0x4eb94b` → 落在 FDE `0x4eb920..0x4eb9cb`（171 B）里。从 `0x4eb920` 反汇编：
+  `cmp rax,0x11` + 相对跳表（18 个 token 变体）+ 每个臂 `addsd/subsd/mulsd/divsd/sqrtsd` 后 `ret`
+  ⇒ **这 171 B 整体就是 token 求值器**；`0x4eb94b` 只是跳表**臂块**的起点（`boundary_audit` 的注记也写着
+  那条 `lea → math_function.rs:184:24` 在 `0x4ebbce`，按 Ghidra 边界归 `0x4ebb68` 不归 `0x4eb9d0`）。
+* `0x4ebb68` → 落在 FDE `0x4eb9d0..0x4ebbe0`（528 B）里。从 `0x4eb9d0` 反汇编：
+  **`call 0x4eb9d0` 出现 3 次（自递归）**，入参 `xmm0/xmm1/xmm2` 三个 f64 + token 流指针 + 索引 ⇒
+  **递归求值器**；`0x4ebb68` 只是它的 panic 臂块（`lea rdi,[rip-...]` = 那句 `&'static str`
+  `"Invalid …"`，`lea rdx,[rip+...]` = Location 槽 `0x95fe90`）。
+* 两条的 F3 行**在 527 里是 Ghidra 口径的产物**：`0x4eb920` / `0x4eb9d0` 这两个**真函数起点**
+  **不在** 527 里（它们引用的 Location 全在 Ghidra 切出来的后半段）。
+
+### 165.3 新轴 R1/R2：**三构建共识 vs 单构建锚**（含尺寸闸门）
+
+**判据**（预注册 §4）：候选 = `{ 参照构建里引用 K(f) 里任一键、且 K(f) ⊆ K(候选)、且
+size(f)/size(候选) ∈ [0.5, 2.0] 的具名函数 }` 的**名字集合**；
+* `R1`：≥2 个构建给出的唯一候选**完全一致** ⇒ 定名，档位 **观测**；
+* `R2`：只有 1 个构建给出唯一候选、另外两份**一个候选都没有**（沉默≠歧义）⇒ 定名，档位 **观测（单构建锚）**；
+  且该构建的 P1 复现率必须 ≥ 0.60（**`win_old` 0.433 因此被禁**）。
+
+**`0x4ebbe0 = math_function::MathFunction::simplify_recursive` 的五条独立依据**：
+
+1. **键组**：它只引用 `src/math_function.rs:184:24` 一个键；该键在 **android / win / win_old 三份参照构建**
+   上分别被 **3 / 3 / 2** 个具名函数引用，名字多重集在三份上**一致**：
+   `{evaluate_token, evaluate_recursive, simplify_recursive}`（win_old 少 `evaluate_recursive`）。
+2. **G1 尺寸闸门一次就收敛**：Linux FDE 尺寸 **1396 B**；候选尺寸 `evaluate_token` 288 / `evaluate_recursive` 683 /
+   `simplify_recursive` 1429（win）⇒ 比值 4.85 / 2.04 / **0.98**，只有 `simplify_recursive` 在 `[0.5,2.0]` 里。
+   android / win_old 两个构建独立地给出**同一个**唯一候选 ⇒ **R1 三构建共识**。
+3. **它调的就是 token 求值器**：它的被调者里含 `0x4eb920`（= 依据 4 定出的 `evaluate_token`）——
+   "折叠常量要先求值"这条语义与 `simplify_recursive` 相符。
+4. **组内三者可以逐指令区分（这条只当旁证）**：同 ISA 逐指令签名
+   `(自递归次数, f64 算术条数, 间接跳转条数, ret 条数, call 条数)`
+   = `evaluate_token (0,5,8,9,1)` / `evaluate_recursive (3,5,18,1,4)` / `simplify_recursive (3,4,26,1,28)`；
+   Linux `0x4eb920/0x4eb9d0/0x4ebbe0` = `(0,5,8,9,1) / (3,5,18,1,4) / (3,4,26,1,28)`，与 win 侧
+   `evaluate_token / evaluate_recursive / simplify_recursive` **逐分量全等**（1396 vs 1429 B 的函数，5 个离散计数全等）。
+   ⚠ **这条轴本轮不许用来定名**：它在真值集里**建不出正对照人群**（P4 人群 = 0，见 165.5）⇒ 只能当旁证。
+5. **独立旧结论复现**：§125（T79）用完全不同的路径（`docs/guide/02` 的常量折叠挂错地址那一条）判定
+   **真折叠在 `0x4ebbe0`、只在函数进化器里跑** —— 与本轮结论同向。
+
+**7 条 gdext 宏产物的依据（R1）**：`0x3b56c0 / 0x4bbcc0 / 0x4bc240 / 0x4e7260 / 0x4e7e10 / 0x4e8b20 / 0x4e8d70`
+—— 每个键只被 1 个具名函数引用（`<模块>::_::__init::__inner_init`），且 **2~3 份构建给出同一个名字**，
+尺寸比 0.94~1.28 全部落闸门。它们的 `hyb` 预测名（`axis_drawer::?::_` 等）**全部错**（T111 登记过的
+"预测名与 Location 打架"在这一批上是 7/7，不是抽样）。
+
+### 165.4 37 条逐条判决
+
+列：`addr` | 子类 | Location 主文件:行 | 键数 | 规则 | 档位 | 结果 | 一句话。
+全表机读版在 [`fixtures/f3_unjudgeable.tsv`](../fixtures/f3_unjudgeable.tsv)（含逐构建候选名的**引用者数与尺寸比**）。
+
+| addr | 子类 | Location | 键数 | 规则 | 档位 | 结果 | 说明 |
+|---|---|---|---|---|---|---|---|
+| `0x3b56c0` | hyb-miss | `graphwar_root_node.rs:1246` | 1 | **R1** | 观测 | `graphwar_root_node::_::__init::__inner_init` | R1 三构建共识 |
+| `0x4bbcc0` | hyb-miss | `entity_drawer.rs:38` | 1 | **R1** | 观测 | `entity_drawer::_::__init::__inner_init` | R1 三构建共识 |
+| `0x4bc240` | hyb-miss | `entity_drawer.rs:513` | 1 | **R1** | 观测 | `entity_drawer::_::__init::__inner_init` | R1 三构建共识 |
+| `0x4e7260` | hyb-miss | `axis_drawer.rs:13` | 1 | **R1** | 观测 | `axis_drawer::_::__init::__inner_init` | R1 三构建共识 |
+| `0x4e7e10` | hyb-miss | `effect_drawer.rs:28` | 1 | **R1** | 观测 | `effect_drawer::_::__init::__inner_init` | R1 三构建共识 |
+| `0x4e8b20` | hyb-miss | `player_showcase.rs:37` | 1 | **R1** | 观测 | `player_showcase::_::__init::__inner_init` | R1 三构建共识 |
+| `0x4e8d70` | hyb-miss | `player_showcase.rs:9` | 1 | **R1** | 观测 | `player_showcase::_::__init::__inner_init` | R1 三构建共识 |
+| `0x4ebbe0` | hyb-miss | `math_function.rs:184` | 1 | **R1** | 观测 | `math_function::MathFunction::simplify_recursive` | R1 三构建共识 |
+| `0x4eb94b` | noname | `math_function.rs:184` | 1 | **R0** | 观测 | `math_function::MathFunction::evaluate_token` | R0 非独立函数边界 → 继承 `evaluate_token` |
+| `0x4ebb68` | noname | `math_function.rs:184` | 1 | **R0** | 观测 | `math_function::MathFunction::evaluate_recursive` | R0 非独立函数边界 → 继承 `evaluate_recursive`（R3 排除法） |
+| `0x3b5910` | hyb-miss | `graphwar_root_node.rs:161` | 1 | **R4** | 观测(族)/未知(实例) | — | R4 宏族已证 / 实例不可分 |
+| `0x3b5ce0` | hyb-miss | `graphwar_root_node.rs:161` | 1 | **R4** | 观测(族)/未知(实例) | — | R4 宏族已证 / 实例不可分 |
+| `0x4bbee0` | hyb-miss | `entity_drawer.rs:56` | 1 | **R4** | 观测(族)/未知(实例) | — | R4 宏族已证 / 实例不可分 |
+| `0x4bc090` | hyb-miss | `entity_drawer.rs:56` | 1 | **R4** | 观测(族)/未知(实例) | — | R4 宏族已证 / 实例不可分 |
+| `0x4e70c0` | hyb-miss | `axis_drawer.rs:27` | 1 | **R4** | 观测(族)/未知(实例) | — | R4 宏族已证 / 实例不可分 |
+| `0x4e76c0` | hyb-miss | `axis_drawer.rs:27` | 1 | **R4** | 观测(族)/未知(实例) | — | R4 宏族已证 / 实例不可分 |
+| `0x4e7870` | hyb-miss | `effect_drawer.rs:245` | 1 | **R4** | 观测(族)/未知(实例) | — | R4 宏族已证 / 实例不可分 |
+| `0x4e7a20` | hyb-miss | `effect_drawer.rs:245` | 1 | **R4** | 观测(族)/未知(实例) | — | R4 宏族已证 / 实例不可分 |
+| `0x4e87d0` | hyb-miss | `player_showcase.rs:27` | 1 | **R4** | 观测(族)/未知(实例) | — | R4 宏族已证 / 实例不可分 |
+| `0x4e8970` | hyb-miss | `player_showcase.rs:27` | 1 | **R4** | 观测(族)/未知(实例) | — | R4 宏族已证 / 实例不可分 |
+| `0x3b6c70` | noname | `graphwar_logger.rs:12` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x3bfdd0` | noname | `graphwar_audio_control.rs:247` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x3caa20` | hyb-miss | `graphwar_game_state_manager.rs:658,660` | 2 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x41a9d0` | noname | `graphwar_function_evolutionator.rs:169` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x41ab40` | noname | `graphwar_function_evolutionator.rs:273` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x41b500` | noname | `graphwar_function_evolutionator.rs:169` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x41b720` | noname | `graphwar_function_evolutionator.rs:273` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x41b880` | noname | `graphwar_function_evolutionator.rs:169` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x41bdf0` | noname | `graphwar_function_evolutionator.rs:273` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x4600e0` | noname | `graphwar_function_evolutionator.rs:169` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x4602f0` | noname | `graphwar_function_evolutionator.rs:273` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x481140` | noname | `graphwar_function_evolutionator.rs:169` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x481870` | noname | `graphwar_function_evolutionator.rs:273` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x4825b0` | noname | `graphwar_function_evolutionator.rs:273` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x482c20` | noname | `graphwar_function_evolutionator.rs:169` | 1 | **R5a** | 未知 | — | R5a 四构建全无具名引用者 |
+| `0x426430` | noname | `graphwar_root_node.rs:884,886` | 2 | **R5b** | 未知 | — | R5b 唯一具名候选被 G1 尺寸闸门拒掉 |
+| `0x433c00` | noname | `graphwar_root_node.rs:884,886` | 2 | **R5b** | 未知 | — | R5b 唯一具名候选被 G1 尺寸闸门拒掉 |
+
+**规则计数**：`R1` **8** ｜ `R0` **2** ｜ `R4` **10** ｜ `R5a` **15** ｜ `R5b` **2** = **37**。
+
+#### 165.4.1 `R5a` 15 条：四份构建**都**没有一个具名函数引用它们的键
+
+逐条都是同一句话，但必须写清**它们分别是谁**：
+
+| 组 | 条数 | 键 | 已有的独立裁决 |
+|---|---|---|---|
+| `graphwar_function_evolutionator.rs:169:94` 与 `:273:90` | **12** | 两个 `(file,line,col)` 各被本模块 6 个函数共享 | T111/T82 判 `na:std-mono`（**f64 比较器 + 整块搬运**，成对单态化，FDE 尺寸两两逐字节相同）。本轮**独立复现**：android 侧 6 个、win 侧 7 个、win_old 侧 2 个引用者**全部无名**（连 `core::slice::sort::*` 都没有名字）⇒ **"std 单态化"这个判断成立，但拿不到具体名字** |
+| `graphwar_logger.rs:12:37` | 1 | 键组 1 个成员 | T111 判 `na:std-mono`。本轮：android/win 各 1 个引用者，**都无名**，尺寸 208 vs 268/214（1:1 形状）⇒ 同上 |
+| `graphwar_audio_control.rs:247:71` | 1 | 键组 1 个成员 | 串引用 `called \`Result::unwrap()\` on an \`Err\` value`；android/win 各 1 个无名引用者 |
+| `graphwar_game_state_manager.rs:658:60 + 660:38` | 1（`0x3caa20`） | 2 键 | §138-L15 已判「`RequestUpdateFunction` 是**假预测**，该址是 `Vec::retain` 的单态化」；本轮：3 份构建各 1 个引用者，全部无名 ⇒ **同向** |
+
+⇒ 这 15 条**缺的轴**是同一句：**"区分同一 Location 键下多个内联副本"的不变式**。
+它在源码里不存在（键是宏/内联点，不是函数身份），在构建之间也不保值（android 12,607 个函数 vs
+x86-64 14,812 个 ⇒ 单态化份数与顺序都不保证相同）。**这不是再挖一挖就有。**
+
+#### 165.4.2 `R5b` 2 条：`purchase_pending` 是**假答案**（这是本轮最重要的负结论）
+
+`0x426430`（944 B）/ `0x433c00`（1216 B）引用 `graphwar_root_node.rs:884:35 + 886:28` 两个键；
+win 2.0.60 里引用这两个键的函数共 3 个：两个**无名**（1016 / 1259 B）+ **`GraphwarRootNode::purchase_pending`（147 B）**。
+
+* 若只上"唯一具名引用者"这条规则，就会得到 `purchase_pending` —— **假名**（尺寸比 6.4 / 8.3）。
+  ⇒ 预注册 G1 尺寸闸门把它拒掉，负对照 **N1** 就是专门测这件事（`control` 里 OK）。
+* 真正对应的是那两个**无名**的 1016 / 1259 B 函数（尺寸比 1.08 / 1.03）。
+* ⚠ **这不推翻 T82 的 `na:gdext-glue`**：T82 的依据是"**唯一调用者**不引用任何 Location（ptrcall 注册回调）"，
+  和"它们的 Location 键被 `purchase_pending` 共享"是两件事。⇒ **`na` 档不动，仍是"判不了"。**
+
+#### 165.4.3 `R4` 10 条：宏族**钉死**，实例不可分
+
+`0x3b5910 / 0x3b5ce0 / 0x4bbee0 / 0x4bc090 / 0x4e70c0 / 0x4e76c0 / 0x4e7870 / 0x4e7a20 / 0x4e87d0 / 0x4e8970`
+的键（`<模块>.rs:<结构体行>:1` 或 `:10`）在 android/win 上各被 **3** 个具名函数引用，名字集合恒为
+`{_::__init::__inner_init, ImplementsGodotApi::__register_methods, ImplementsGodotApi::__register_constants}`
+——**全部是 gdext `#[derive(GodotClass)]` / `#[godot_api]` 的宏产物**。⇒
+**"这三条宏产物之一" 是观测**（族成立），**"具体是哪一条" 是未知**（同尺寸、同键集，L 轴分不开）。
+旁证（**不定名**）：同 ISA 逐指令签名唯一指向 `_::__init::__inner_init`。
+
+### 165.5 正对照 / 负对照读数（`tools/f3_unjudgeable.py control`，rc=0）
+
+| 对照 | 人群 | 读数 | 判据 |
+|---|---|---|---|
+| **P1 正对照**（逐构建跨构建复现率） | `name_to_addr_v2.tsv` 里 `role=outer` 且有地址的 **312** 条真名 | `android` **304 hit / 0 wrong / 8 silent = 0.974**；`win` **292 / 3 / 17 = 0.936**；`win_old` **135 / 1 / 176 = 0.433**；合并 R1/R2 **305 / 2 / 5 = 0.978**（R1 293 条、R2 14 条） | ≥0.60（逐构建）⇒ **`win_old` 0.433 未过 ⇒ 禁用于 R2** |
+| **P2 正对照**（R0 射程） | 527 | **523/527** 命中 FDE 起点；射程外 4 条里 2 条被独立符号锚豁免 ⇒ 有效射程 **2/527** | 射程外 ≤7 且 4 条都在 FDE 内 ⇒ **OK** |
+| **P3 正对照**（R4 宏族） | 19 条 `na:gdext-glue` | 17 条真落到宏族判定（10 条 `R4` + 7 条 `R1` 直接定名），2 条是 `R5b`（本来就是另一类） | 判进来 ≥15 ⇒ **OK（17）** |
+| **P4 签名轴对照** | 「键组成员全有真名 且 win 侧候选 ≥2」 | **人群 = 0 条** ⇒ **拿不到正对照** | ⇒ 签名轴**只能当旁证、不得定名**（偏差 D3→D5） |
+| **N1 负对照**（尺寸闸门） | `0x426430`/`0x433c00` | `purchase_pending` 在 raw 候选里、被 G1 拒掉 | 必须拒 ⇒ **OK** |
+| **N2 负对照**（随机地址拒绝率） | 随机 200 个**不引用任何 src Location** 的 FDE 起点 | 拒绝率 **1.0000**（吐名字 0 条） | ≥0.95 ⇒ **OK** |
+| **N3 负对照**（换键集） | 把 `0x4ebbe0` 的键换成 `graphwar_logger.rs:12:37` | 答案从 `simplify_recursive` 变成 **沉默** | 必须改/沉默 ⇒ **OK** |
+
+**P1 的 3 条 `win` 假阳性是什么（必须写出来，不许藏）**：`0x519d80` / `0x45b020` / `0x465870`。
+前两条的真名是 `…::tick`，`win` 却给出 `…::subscribe_to_events_event_handler::{{closure}}` ——
+原因 = 那个闭包的键集是目标的**严格超集**（多出 `src/weak_caller.rs:11:28`），G2 的「包含」放它进来了。
+这正是 §149（T101）登记过的那条缺口：「薄壳与 `_rec` 的逐行配对缺**调用方身份集对齐**这条独立轴」。
+第 3 条（`0x465870`）的键集两端**完全相等**，是真歧义（Linux 把闭包与宿主拆成两个函数、win 合并成一个）。
+
+### 165.6 偏差登记（**预注册之后改了什么，逐条写清**）
+
+预注册文件**一个字节没改**。跑数过程中我改了 5 处，全部在此登记，并给出**改动前后的读数**：
+
+| 编号 | 偏差 | 为什么 | 影响 |
+|---|---|---|---|
+| **D1** | `R2` 增加「该构建的 P1 复现率必须 ≥0.60」 | P1 量出 `win_old` 只有 **0.433**（176/312 沉默） | 若不设此闸，`win_old` 会单独把 8 条宏产物"定名"成 `__init::__inner_init`——那 8 条本来就有 android/win 的 R1 支持，**结论不变**，但档位会虚 |
+| **D2** | `G2` 的「键集包含」收紧为「**精确等键集优先**；没有精确匹配者才允许严格超集」 | P1 里 `win` 的 3 条假阳性**全部**是严格超集形态 | 假阳性 3 → 3（这 3 条即使精确优先也没有精确匹配者）。**结论：D2 无效，已如实保留为未解决** |
+| **D3** | 新增「同 ISA 逐指令签名等值」轴（`sig_match`），本想用它给宏产物定实例 | 宏产物的 L 轴是真歧义（3 个候选同尺寸同键集） | 见 **D5** |
+| **D4** | 新增 `R2b`（单构建锚 + 他构建歧义 ⇒ 不给名）与 `R5b`（唯一具名候选被 G1 拒）两个**不给名**的档 | 预注册只写了 R5 一档，但"没有候选"与"候选被闸门拒掉"缺的东西不同 | 只影响报告粒度，不影响任何名字 |
+| **D5** | **D3 的签名轴降级为「旁证」，不得定名** | 它的正对照人群（P4）在真值集里**是空的（0 条）**——truth 是按唯一锚建的，天然不落在歧义区 ⇒ **拿不到对照就不许当判据**（AGENTS §0.5「写测试的人不许同时是判定测试标准的人」） | 若启用 D3：定名 18 条（多 10 条 `推断`）；**实际采用 8 条**。这条降级让数字**变小 10 条**，是故意的 |
+
+### 165.7 证据轴有效性表（**对以后所有命名任务都有用**）
+
+`fixtures/f3_unjudgeable_axes.tsv` 是按「Linux 侧同键组成员数」分层的机读版；这里是结论：
+
+| 证据轴 | 对**哪类函数**有效 | 对**哪类函数**无效 / 失效原因 | 本轮定量 |
+|---|---|---|---|
+| **R0 FDE 边界闸门**（新） | ①Ghidra 把一条 FDE 切碎的冷块/panic 臂/跳表臂；②任何"地址不是真函数起点"的台账行 | **无效**：一条 FDE 里**真有两三个独立函数**的场合（Rust 冷热拆分在某些 opt 下会让冷块自带 FDE，但没有);以及"独立符号表已经给了名字"的场合——符号表优先 | 527 命中 523，射程 4 条（2 条被符号锚豁免）⇒ **锐度 2/527，零误伤** |
+| **R1 三构建共识**（L 轴 + G1/G2） | ①**宏产物**（`_::__init::__inner_init` 等，**7/7 命中**）；②**同键组 n↔n 且尺寸差 ≥2 倍**的组（`simplify_recursive` 1396 vs 288/683/1429）；③键组小且名字唯一的普通函数 | **无效**：①**单键组且候选同尺寸**（宏产物的 3 个候选都是 367~426 B）；②**薄壳/闭包与宿主共键**（严格超集 ⇒ 3 条 `win` 假阳性）；③**同一键被 ≥4 个函数共享**（`graphwar_function_evolutionator.rs:169:94` 12 条、`graphwar_nodes.rs:8` 59 个函数） | 定名 8/37；P1 复现率合并 **0.978**，`win` **0.936**（3 假阳性全在 1键组） |
+| **R2 单构建锚**（L 轴） | 一个构建立足、另两份**沉默**的场合 | **无效**：另两份给出歧义候选时（R2b 8 条 → 都被 R4 接住）；`win_old` 单独用（0.433） | P1 里 R2 = 14 条 |
+| **R3 组内排除法**（推断） | 键组 n 个成员、n−1 个已定名 | **无效**：n−1 个里有一个没定名就整组不动 | 本轮只命中 **1** 个（`0x4eb9d0 = evaluate_recursive`），且被反汇编独立证实（自递归 ×3 + 3 个 f64 入参） |
+| **R4 宏族判据** | gdext 宏产物：**族可钉死、实例不可分** | **无效**：想给"具体是 `__init` 还是 `__register_methods`" —— 同尺寸、同键集 | 10 条 ⇒ `na:gdext-glue` 从"缺省值"升级成"族已观测" |
+| **同 ISA 逐指令签名**（本轮 D3，仅供旁证） | 同一源码函数在两份 **x86-64** 构建上的 1:1（`simplify_recursive` 5 个离散计数全等） | **无效**：跨 ISA（arm64 上 x86 反汇编器全空）；**且没有对照组**（P4 人群 0）⇒ 只能旁证 | 3 组签名全等，0 假阳性，但**不可用于定名** |
+| **L 键集反查（旧）** | 键**唯一**被一个具名函数引用的场合（T87 正对照 284/284） | **无效**：键被多个函数共享（本次 37 条里 **35/37** 是这种） | P1 里 silent 5/312 |
+| **S 顺序轴（旧）** | 族内（84 %） | **无效**：族外 26.4 %；按预注册 R5/R6 **禁止用于定名** | 本轮 0 次使用 |
+| **F 结构指纹（旧）** | 只给 `hyb:*` 候选名 | **无效**：**本轮 19 条 `hyb` 名全错**（`axis_drawer::?::_` 等与本条 Location 直接矛盾），7 条新定名里 7 条与 `hyb` 名不符 | 0 次进结论 |
+
+**一句话**：**"名字"这件事只有两条真正独立的路**——①**符号表 + `panic::Location` 键**（R1/R2，正对照 0.978）；
+②**编译器自己的函数边界**（R0，锐度 2/527）。其它一切（顺序、结构指纹、`.rodata` 串、指令直方图）
+都只能**给候选**或**做旁证**，不能定名。
+
+### 165.8 建议落码 + 升档预估（**全部是预估，不是读数**）
+
+| 建议 | 内容 | 预估影响（**预估**） |
+|---|---|---|
+| **① 落 `0x4ebbe0`** | `src/math_function.rs` 加 `MathFunction::simplify_recursive`：入参（token 流、索引）→ 出参 `MathFunction`（`sret`，`Vec` 追加 + 递归下降），按 §165.3 的五条依据写；**证据档位可到 观测**（三构建共识），若再做值级对拍可到 `逐位` | 口径 A **348/527 = 66.0 % → 349/527 = 66.2 %**；B（招牌）**348/438 = 79.5 % → 349/438 = 79.7 %**；严格 1:1 **不变（275/527）**——因为它的边界不是 1:1 型的 |
+| **② 采纳新 na 档 `na:ghidra-split`** | 把 `0x4eb94b` / `0x4ebb68` 从 `unknown` 改判 `na:ghidra-split`（依据 165.2）。**必须同时写清**：它们的名字随所属 FDE 函数走（`evaluate_token` / `evaluate_recursive`），若 `evaluate_recursive` 也没落码，这两条**不是"做完了"而是"不是独立函数"** | 口径 B 分母 **438 → 436** ⇒ **348/436 = 79.8 %**（+0.3 pp，**预估**）；口径 A 不变 348/527 = 66.0 %；D 口径分母同步 −2 |
+| **③ 7 条宏产物：只改 `na_basis`，不落码** | `0x3b56c0 / 0x4bbcc0 / 0x4bc240 / 0x4e7260 / 0x4e7e10 / 0x4e8b20 / 0x4e8d70` 在 `f3_triage.tsv` / `function_coverage.tsv` 的 `na_basis` 里把"缺省值"换成**实测名字**（`<模块>::_::__init::__inner_init`，来自 2~3 份构建） | **0**（`na:*` 本来就在口径 B 的分母之外；口径 A 的 F 档仍是 F3——没实现不等于要手写） |
+| **④ 10 条宏族：把族写进 `na_basis`** | 印证 T82 的 `na:gdext-glue`（从"缺省"升级成"族已观测、实例不可分"） | **0** |
+| **⑤ `R5a` 15 条：不要再去挖** | 本轮把"四份构建都没有具名引用者"钉死了（含 android 侧 6 个引用者也无名）。**建议在台账里把这几条从 `unknown` 改成显式"缺什么"**，别再让后来的人当成"再挖一挖就有" | **0** |
+| **⑥ 两条新轴进工具** | `R0` 已在 `tools/f3_unjudgeable.py` 里机判，可直接被 `f3_triage.py` / `boundary_audit.py` 复用（FDE 起点集只读 `.eh_frame`，无需 Ghidra） | — |
+
+### 165.9 遗留 / 未做（**这段比上面的数字重要**）
+
+1. **`win` 的 3 条假阳性没修掉**（`0x519d80` / `0x45b020` / `0x465870`）。D2 的"精确等键集优先"**无效**。
+   真正需要的是 §149（T101）登记的那条独立轴：**调用方身份集对齐**。本轮**没做**（预算不够，且它需要
+   两侧各建一张调用图并按名字比对，属于另一条任务）。⇒ 谁接这条，请从这 3 个地址起手。
+2. **签名轴（D3）没有对照组**。要么造一个人群（例如拿 `win` 内部**同键同尺寸**的多个实例做留一验证），
+   要么就永远只当旁证。本轮按后者处理，**没有**把它当判据。
+3. **`0x4ebbe0` 的落码只是建议，本轮没写**（`src/**` 不在我的写范围）。它的**值级对拍**也没做——
+   要做到 `逐位` 需要造 `simplify_recursive` 的输入 token 流并用 unicorn 直调 `0x4ebbe0`
+   （`docs/16` §4 那套），属于下一轮的活。
+4. **`R3` 只命中 1 次**，样本太小，不足以说它"有效"；本轮只把它当**推断**档。
+5. **`na:ghidra-split` 是建议，不是已经落地的档**。`fixtures/function_coverage.tsv` 是生成物，本轮**没动**；
+   要不要新增这个 `na` 档、以及 `f3_triage.py` 的 `--control` 怎么覆盖它，由 lead 决定。
+6. **口径 B 的分母 438 我没改**。165.8 的 79.8 % 是**按建议算出来的预估**，不是读数。
+7. **三轴、客户端、cargo 条数**：本轮**一行 `src/` / `client/` 都没动**，所以三轴/客户端读数与
+   分支基点**应当**逐位相同——复跑读数见 165.10，但请**自己再跑一遍**，别信这一句。
+
+### 165.10 门槛读数（本轮自己跑，本分支终点）
+
+**本轮一行 `src/` / `client/` 都没动**，所以下面这些读数与分支基点**应当**逐位相同；我仍然全部**自己跑了一遍**：
+
+| 门槛 | 命令 | 读数 |
+|---|---|---|
+| `cargo test` | `cargo test --offline` | **1808 passed / 0 failed / 1 ignored** ✅ |
+| gdext | `cargo test --offline --features gdext-bindings` | **1970 passed / 0 failed / 1 ignored** ✅ |
+| 模块矩阵 | `.reference/venv/bin/python tools/coverage_matrix.py --check` | **OK**（527 个可归属函数 / 82 模块；逐位 89 / 观测 438 / 推断 0）✅ |
+| 死链 | `python3 tools/check_doc_refs.py` | **rc=0**（无死链，白名单逐条有理由）✅ |
+| 节体检 | `python3 tools/docsec.py check docs/06-verification.md` | 无重复号 / 无空心节 / 无冲突标记（断号 `[43, 89]` 是历史缺口）✅ |
+| 边界审计 | `.reference/venv/bin/python tools/boundary_audit.py --check` | **OK**：527 = match 441 / mismatch **0** / multi 86 ✅ |
+| 三轴 `fire` | `cargo run --release --offline -q --example replay_attrib -- --dir <快照>/replays --drive fire --policy default --json f.jsonl` | 结算批 **1080** · 内容命中 **647** · 种类序列 **1075** ✅ |
+| 三轴 `batch` | 同上 `--drive batch --json b.jsonl` | 结算批 **1080** · 内容命中 **647** · 种类序列 **1075** ✅ |
+| 三轴 `batch_conv` | `cargo run --release --offline -q --example batch_conv -- --dir <快照>/replays --policy strict` | 结算批 **1080** · 内容命中 **637** · 种类序列 **1075** ✅ |
+| 本任务的对照 | `.reference/venv/bin/python tools/f3_unjudgeable.py control` | **rc=0**（P1–P4 / N1–N3 全过，见 165.5）✅ |
+| 本任务的结论 | `... f3_unjudgeable.py run` | 37 行 → `R1 8 / R0 2 / R4 10 / R5a 15 / R5b 2` ✅ |
+| 分层表 | `... f3_unjudgeable.py axes` | 312 条真名 × 4 组的逐构建复现率（`fixtures/f3_unjudgeable_axes.tsv`）✅ |
+
+⇒ **三轴 647 / 647 / 637 一位不退；种类序列 1075 三条轴全一致。**
+⚠️ `replay_attrib` 会打印「文件 286（读失败 117）」——那个"文件"数是**条目数**口径（快照目录 403 个条目
+= 401 份回放 + `MANIFEST.tsv` + `SHA256SUMS`），**不是**回放份数；判据是结算批 1080 与 647 / 1075 **逐位等于基线**。
+
+### 165.11 本轮改了什么（范围核对）
+
+| 文件 | 改了什么 | commit |
+|---|---|---|
+| `fixtures/f3_unjudgeable_plan.txt` | **新增**（预注册判据 R0–R6 + 三闸门 + 正/负对照，**先于一切跑数**） | `ebd690b`（单独） |
+| `tools/f3_unjudgeable.py` | **新增**（`control` / `run` / `axes` / `explain`，1 个脚本；只读夹具与 `.reference/`） | 本组 |
+| `fixtures/f3_unjudgeable.tsv` | **新增**（37 行 × 17 列，逐条判决 + 逐构建候选） | 本组 |
+| `fixtures/f3_unjudgeable_axes.tsv` | **新增**（正对照 P1 的分层表） | 本组 |
+| `docs/06-verification.md` | 本节 §165 | 单独一次 |
+
+**没碰**：`src/**`、`client/**`、`tests/**`、`fixtures/function_coverage.tsv`（生成物）、
+`fixtures/boundary_audit.tsv`（生成物）、`fixtures/f3_triage.tsv`（别人的台账）、
+`fixtures/name_to_addr*.tsv`、`fixtures/guardrails.json`、`fixtures/frame_diff_thresholds*.txt`、
+`docs/00` / `HANDOVER` / `README` / `docs/02`，以及任何门槛/护栏脚本。
