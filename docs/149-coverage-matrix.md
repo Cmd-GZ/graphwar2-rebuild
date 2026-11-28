@@ -5,14 +5,14 @@
 ## 0. 一句话总账
 
 ```
-原版可归属函数 527 个（Location 口径），分布在 82 个模块（scope=graphwar 66 + other 16；其中 64 个有同名 `graphwar_*.rs` 文件）；我们已实现 527 个函数，其中 逐位 89 / 观测 435 / 推断 3；未做 0；完全未知的模块 0 个（graphwar 里 0 个）；**没实现的模块 2 个**（`未做`/`未知`；这里的「未做 0」是**函数**条数，别混）；`sym_funcs` 合计 740（Android 符号表 FUNC，**另一条轴，不进上面的分母**）。
+原版可归属函数 527 个（Location 口径），分布在 82 个模块（scope=graphwar 66 + other 16；其中 64 个有同名 `graphwar_*.rs` 文件）；我们已实现 527 个函数，其中 逐位 89 / 观测 438 / 推断 0；未做 0；完全未知的模块 0 个（graphwar 里 0 个）；**没实现的模块 2 个**（`未做`/`未知`；这里的「未做 0」是**函数**条数，别混）；`sym_funcs` 合计 740（Android 符号表 FUNC，**另一条轴，不进上面的分母**）。
 ```
 
 拆成两个口径（下面的数字全部由脚本算出，重跑即复现）：
 
 | 口径 | 模块数 | 可归属函数 | 已实现 | 逐位 | 观测 | 推断 | 未做 | 未知模块 |
 |---|---|---|---|---|---|---|---|---|
-| 64 个有同名 `graphwar_*.rs` 文件的模块（`scope=graphwar` 共 66 个） | 66 | 431 | 431 | 81 | 347 | 3 | 0 | 0 |
+| 64 个有同名 `graphwar_*.rs` 文件的模块（`scope=graphwar` 共 66 个） | 66 | 431 | 431 | 81 | 350 | 0 | 0 | 0 |
 | 16 个 `scope=other` 的模块（16 个不带 `graphwar_` 前缀；带 `graphwar_` 前缀的已于 T112 全部归回 graphwar） | 16 | 96 | 96 | 8 | 88 | 0 | 0 | 0 |
 
 `weak_caller.rs` 在上表里算进 **scope=`other`** 那一档（39 个 `orig_funcs`，TSV 里单列一行）。**审计 2026-11-08 更正**：旧文写「40 个归属函数 …… **不计入**任何合计」，两处都不对——① 表值是 **39**（`docs/coverage-matrix.tsv` 的 `orig_funcs` 列，另 1 个符号查明是内联进 `GraphwarGameRecorder` 的方法，不是本模块的函数）；② 它**确实**计入 `other` 的 97 与总数的 527（430 + 97 = 527）。它也不是第三方依赖：`docs/02` §34 已按符号表判它是 crate 内模块（`graphwarrust::weak_caller`），只是文件名不带 `graphwar_` 前缀。
@@ -146,7 +146,7 @@
 | `graphwar_player_manager.rs` | 3 | 6 | `src/graphwar_player_manager.rs` | 19 | 观测 |
 | `graphwar_player_screen_control.rs` | 8 | 22 | `src/graphwar_player_screen_control.rs` | 58 | 观测 |
 | `graphwar_rank_manager.rs` | 4 | 4 | `src/graphwar_rank_manager.rs` | 17 | 观测 |
-| `graphwar_remote_event_handler.rs` | 3 | 171 | `src/graphwar_remote_event_handler.rs` | 19 | 推断 |
+| `graphwar_remote_event_handler.rs` | 3 | 171 | `src/graphwar_remote_event_handler.rs` | 19 | 观测 |
 | `graphwar_replay_control.rs` | 2 | 9 | `src/graphwar_replay_control.rs` | 6 | 观测 |
 | `graphwar_replay_player.rs` | 5 | 18 | `src/graphwar_replay_player.rs` | 87 | 观测 |
 | `graphwar_replay_reader.rs` | 0 | 0 | `src/graphwar_replay_reader.rs` | 12 | 观测 |

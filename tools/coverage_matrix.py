@@ -787,8 +787,11 @@ mod("graphwar_play_screen_control.rs", "graphwar", ("src/graphwar_play_screen_co
     "但控制器本体已落在 src/graphwar_play_screen_control.rs。旧行写「未做」与 src/lib.rs/文件头冲突 ⇒ 按代码更正")
 mod("graphwar_rank_manager.rs", "graphwar", ("src/graphwar_rank_manager.rs",), "观测",
     "4 函数。段位**只从远端事件进**（RemoteEventHandler::handle_{client,server}_remote_event 各一处 set_rank），模块内零换算；RankInfo(67) = 三个 dword（+8 标志 / +0xc 段位 / +0x10 player_id）；66 由 local_player_manager 发（推断）（docs/10 §14）")
-mod("graphwar_remote_event_handler.rs", "graphwar", ("src/graphwar_remote_event_handler.rs",), "推断",
-    "docs/110/96：远端事件名与判别值已解。**2026-11-26 T30 切出同名文件**：0x3dee00/0x3e5910 两条 panic::Location 全落本文件（fixtures/boundary_audit.tsv），故从 events.rs 的混装里拆出独立文件，文件里装 MODULE/SOURCE_FILE/2 条 Func 证据行 + is_leader 指令级观测。⚠ **两个函数体仍未落码（0 个 fn）** ⇒ 本行只记到 `推断`（`观测`/`逐位` 都要求'有 src/ 实现'，见本脚本文件头的 status 表）；缺的证据：arm64 2.0.60 对照、0x46d8c0 是哪个单态化实例、调用点分析（docs/06 §80 遗留 2）")
+mod("graphwar_remote_event_handler.rs", "graphwar", ("src/graphwar_remote_event_handler.rs",), "观测",
+    "docs/110/96：远端事件名与判别值已解。**2026-11-26 T30 切出同名文件**：0x3dee00/0x3e5910 两条 panic::Location 全落本文件（fixtures/boundary_audit.tsv）。"
+    "**2026-11-28 T114 升档 `推断 → 观测`**：原来写「两个函数体仍未落码（0 个 fn）」，该理由已被 T114 证伪 —— `is_leader`(0x3e5910) 已落码"
+    "（`impl GraphwarRemoteEventHandler::is_leader`，观测档），`handle_{client,server}_remote_event` 的落码情况见 docs/06 §161/§163；"
+    "**升的只是档位、判据一个字没动**（`观测` 要求'有 src/ 实现 + 能指到地址'，两条都满足）。仍缺的证据：arm64 2.0.60 对照、0x46d8c0 是哪个单态化实例、调用点分析（docs/06 §80 遗留 2）")
 mod("graphwar_replay_control.rs", "graphwar", ("src/graphwar_replay_control.rs",), "观测",
     "4：回放控制；时钟字段仍未解（docs/16 §32.7）")
 mod("graphwar_replay_player.rs", "graphwar", ("src/graphwar_replay_player.rs",), "观测",
