@@ -1,0 +1,191 @@
+# event_serde_body_plan.txt —— T126 预注册：`GraphwarEvent` 三个手写方法的**函数体**落码判据 + 落地方式 + 验收标准
+#
+# 任务：T126（任务板 `task-118`）
+# 工作树：.agent-work/cg/wt-t126   分支：agent/event-serde-body
+# 基点：`2d35bc6`（lead 解阻塞：Cargo.toml 引入 serde/serde_json/chrono）
+# 本文件**先提交、后落码**（判据/口径/验收在跑之前写死）；跑完只允许在 §9 追加勘误，
+# §1–§8 一字不改（沿用 T107 `fixtures/denom_serde_plan.txt` / T105 同款纪律）。
+#
+# 地址口径：本文件所有 `0x…` 一律 **Android 2.0.60 arm64 ELF vaddr**
+# （`.reference/steam/android-2.0.60/libgraphwarrust.so`，未 strip，sha256 见
+# `fixtures/denom_serde_evidence.tsv` 头）。**不要**与 Linux x86-64 那份换算。
+#
+# ============================================================================
+# §0 范围：三条机器码（全部是 `graphwar_event.rs` 的**固有方法**，不是 derive 展开体）
+# ============================================================================
+#   G1  0x4691a4  st_size  540   GraphwarEvent::deserialize
+#   G2  0x4693c0  st_size  188   GraphwarEvent::make_new_connection_request_event   （T107 已落码）
+#   G3  0x46947c  st_size  304   GraphwarEvent::serialize
+#   —— 对照（**不改、不重解**，只当"derive 展开体长什么样"的样板）——
+#   D1  0x4695ac  st_size 1704   _::_<impl Serialize   for GraphwarEvent>::serialize
+#   D2  0x469c54  st_size 5564   _::_<impl Deserialize for GraphwarEvent>::deserialize
+#
+# 这 5 条都**没有** `panic::Location` ⇒ 永远进不了 527 分母（T98 §147.3.3），
+# 属于 `fixtures/denom_outside.tsv` 的 `real-missing / denom:no-loc` 台账。
+# 本轮只落 G1/G3 的**函数体**并把 D1/D2 的语义用 `#[derive]` 表达出来。
+#
+# ============================================================================
+# §1 判据 A：函数体到底是什么 —— 「照抄」的判据是**体内调用的单态**，不是"看起来像"
+# ============================================================================
+# A1  **判据靠 callee 符号，不靠相似度**：`bl` 的目标 `.symtab` 真名就是源码里写的那句
+#     标准库调用（`serde_json::to_vec` 内联后只剩 `Vec::with_capacity(128)` 的 `__rust_alloc`
+#     与 `<Self as Serialize>::serialize`；`serde_json::from_str` 内联后只剩
+#     `serde_json::de::from_trait`）。凡"源码写了一句话、编译后变成 N 条指令"的，
+#     必须能逐条指到那句源码的**库实现**（要有库源码行号），不许拿"形态像"当证据。
+# A2  **返回值语义靠调用者反推**：函数自己只写 sret，签名（`Result` vs 裸值 vs `Option`）
+#     由 `callers`（arm64 全 `.text` 扫 `bl`）里**调用方怎么用**决定。G1 的调用者是
+#     `GraphwarStreamBuffer::read_event`（0x45c51c），G3 的调用者是
+#     `GraphwarStreamBuffer::write_event`（0x45c818）。
+# A3  **结构体名字与字段名/字段序靠 `serialize_struct` / `serialize_field` 的 `.rodata` 字符串**：
+#     `tools/wire_fields.py --json`（x86-64 侧，74/74 出全）+ arm64 侧 `adrp+add/ldr` 逐条复核。
+#     字段**类型**靠 `serialize_field` 的**单态地址**（同单态 = 同 Rust 类型）+
+#     arm64 `deserialize_struct` 侧的读取宽度（`strb`/`strh`/`str w`/`str x`/`str q`）。
+# A4  **判别值（tag word）靠立即数/`.rodata` 常量**：`0x196c60` = `{0x8000000000000004, 3}`。
+#     一个**普通 74 变体 derive 枚举**编译出来是 `0..=73` 的 1 字节判别值，
+#     不是 `0x8000000000000000 | i` ⇒ 原版枚举的判别值**必须来自源码**（显式判别值 /
+#     `#[repr(u64)]`）。**这一步本身要在本轮实测确认**（§4 的 V4）。
+# A5  **"该用 derive 的地方绝不手写"**：`_::_<impl Serialize/Deserialize for GraphwarEvent>`
+#     两条（D1/D2）的判据已在 T107 `fixtures/denom_serde_plan.txt` §1（P1–P6）钉死，
+#     本轮**沿用不改**，只把它们表达成 `#[derive(Serialize, Deserialize)]`。
+#
+# ============================================================================
+# §2 判据 B：G1 `deserialize`（0x4691a4，540 B）的控制流（逐指令读，本轮复核 T107 的结论）
+# ============================================================================
+#   0x4691bc  入参 (&[u8] ptr,len) 落栈 → `str::from_utf8(bytes)`
+#   0x4691c8  `ldr x8,[sp,#0x10]; cmp x8,#1; b.ne 0x469264`
+#             ⇒ x8 == 1 = `Err` ⇒ **UTF-8 失败臂**
+#   0x469264  （Ok）`ldp x8,x9,[sp,#0x18]` 取 `&str` → 0x469284 `bl serde_json::de::from_trait`
+#   0x469288  `ldr x8,[sp,#0x38]; cmp x8,x20; b.ne 0x469334`
+#             ⇒ x8 == `0x800000000000004a`（= 74 = 变体数，落 `0..=73` 之外）= `Err`
+#             ⇒ **JSON 失败臂**
+#   0x469334  （Ok）逐字拷 0x48 = 72 字节到 sret ⇒ `GraphwarEvent`
+#   两条失败臂的公共形状（**这四条要逐条对上库源码**）：
+#     `bl chrono::offset::utc::Utc::now`（0x4691dc / 0x469298）
+#     → `bl alloc::fmt::format::format_inner`（0x469204 / 0x4692c0）= `format!`
+#     → `bl std::io::stdio::_print`（0x46922c / 0x4692fc）= `print!`（**stdout，不是 eprintln**）
+#     → 返回值首字写 `0x800000000000004a`，**payload 区不写**（= ZST 错误类型 / `Option::None`
+#       的 niche 编码，见 §3 的 B5）
+#   外层串（`.rodata`）：`:1154` = 0x17c634（UTF-8 臂）、`:1149` = 0x18cc2c（JSON 臂）
+#   内层 `{}` 的实参**不是错误对象**（这是本轮要订正/确认的关键点）：
+#     UTF-8 臂 0x4691e0 `mov x8, sp` ⇒ 格式化的是**入参 byte slice**，fmt 函数 0x46d6d4 =
+#              `<&T as core::fmt::Debug>::fmt` ⇒ 那是 `{:?}` 打在 `&[u8]` 上
+#     JSON  臂 0x46929c `add x8, sp, #0x28` ⇒ 格式化的是**入参 &str**，fmt 函数 0x46d858 =
+#              `<&T as core::fmt::Display>::fmt` ⇒ 那是 `{}` 打在 `&str` 上
+#   ⇒ 两条臂打的都是**输入本身**，不是错误原因。这条要写进正文（T107 §155 只说了"内层串"）。
+#
+# ============================================================================
+# §3 判据 C：G3 `serialize`（0x46947c，304 B）的语义 + 签名
+# ============================================================================
+# B1  0x469494..0x4694a0 `mov w0,#0x80; mov w1,#0x1; bl __rust_alloc` = `Vec::with_capacity(128)`。
+#     `0x80` 这个字面量只能来自 `serde_json::to_vec` 体内那一行
+#     （`.reference/cargo-home/registry/src/…/serde_json-1.0.154/src/ser.rs:2213` `to_vec`：
+#     `let mut writer = Vec::with_capacity(128);`）⇒ **判据是库源码行号，不是"128 很像"**。
+# B2  0x4694c4 `bl 0x4695ac` = 调 `<GraphwarEvent as Serialize>::serialize`，x1 = &mut Serializer。
+# B3  成功：0x469550 把栈上 Vec 三字拷进 sret；失败：0x4694f8 里先 `drop_in_place` 掉
+#     `serde_json::Error` 再释放 128 字节缓冲，sret 首字写 `0x8000000000000000`。
+# B4  **签名 = `Result<Vec<u8>, serde_json::Error>`**，判据是 §2 的 A2 + 下面三条：
+#     ① sret 只 24 字节 = `Result<Vec<u8>, Box<ErrorImpl>>` 的 niche 编码（`Vec` 24 B）；
+#     ② sret 首字写 `i64::MIN` 是 **niche 取值**，本机同源码编出来是 `-1`（§4 的 V3 实测）
+#        ⇒ **不是源码常量，不许当成"原版写了个哨兵"**；
+#     ③ 失败臂 drop 的 40 字节堆对象 = `serde_json::error::ErrorImpl`
+#        （`code: ErrorCode` + `line` + `column`；`ErrorCode::Message(Box<str>)`=0 时释放
+#        `(ptr,len)`、`ErrorCode::Io(io::Error)`=1 时 drop io::Error、再 `dealloc(_,40,8)`）。
+#        这与 `serde_json-1.0.154/src/error.rs:230-241` 的 `ErrorImpl`/`ErrorCode` 逐项吻合。
+# B5  **G1 的错误类型**：两条失败臂只写 tag、不写 payload ⇒ 错误载荷是 **ZST**。
+#     `Result<GraphwarEvent, ()>` 与 `Option<GraphwarEvent>` 在机器码上**完全不可区分**
+#     （都是 72 字节 + niche `0x…4a`）⇒ 本轮取哪个都行，**但必须在正文标"不可区分"**，
+#     不许把任一种写成陈述句。
+#
+# ============================================================================
+# §4 必须做的对照（证明判据有效，而不是"跑通了就算对"）
+# ============================================================================
+# V1 **正对照（derive 体识别）**：`fixtures/denom_serde_evidence.tsv` 里 13 条判 derive 的，
+#    用 §1 A5 的 P1 复判必须仍全判 derive；3 条手写的必须仍判手写。
+# V2 **正对照（字段表）**：`tools/wire_fields.py --json` 的 74 条 event×字段 必须与
+#    `src/_scaffold/protocol.rs::WIRE_SPEC` 的 74 条逐项相同（名字+顺序）；
+#    不同的行**逐条列出**，不许"以某一侧为准"含混过去。
+# V3 **反面对照（niche 哨兵不是源码常量）**：本机用同一份源码（`serde_json::to_vec`）编一个小
+#    `#[inline(never)]` 函数，反汇编确认 sret 首字的 Err 值 ≠ 原版的 `0x8000000000000000`
+#    ⇒ 证明它是 rustc 版本相关产物。**做不到就把这条降级成"推断"并写清缺什么。**
+# V4 **判别值来源对照**：本机编译一个 74 变体、无显式判别值的 derive 枚举，
+#    确认其判别值是 `0..=73`（1 字节），不是 `0x8000…|i` ⇒ 原版枚举判别值来自源码。
+# V5 **日志/失败路径的行为对照**：G1 的 `print!` 走 stdout（`std::io::stdio::_print`），
+#    不是 stderr ⇒ 落码必须 `print!`，且单测捕获 stdout 比对**两段串的拼接结果**。
+#
+# ============================================================================
+# §5 落地方式（写哪些文件、怎么写）
+# ============================================================================
+# L1  `src/graphwar_event.rs`：把 74 个 `*Event` 载荷结构体 + `GraphwarEvent` 枚举
+#    **按原版名字**写出来，全部 `#[derive(Serialize, Deserialize)]`（**不手写**这两个 trait）。
+#    判别值用显式判别值表达 `0x8000_0000_0000_0000 | i`（§1 A4），并在注释里标"表达方式"。
+# L2  两个手写方法**只写原版真的手写了的那两句**：
+#      `serialize`    = `serde_json::to_vec(self)`
+#      `deserialize`  = `from_utf8` → `serde_json::from_str` → 两条失败臂 `print!` + 返回错误
+#    **不许**为了"跑得通"加任何原版没有的分支/日志/重试。
+# L3  字段类型映射（来源 = `serialize_field` 单态地址，见 §1 A3）：
+#      0x3cc060→i64  0x3cb250→String  0x3cb760→f64  0x3cbb80→bool
+#      0x3cc4b0→Option<i64>  0x3cb440→Option<String>  0x3cc330→u8
+#      0x3cbab0→socket 地址（线上是 JSON 字符串）  0x3cb9e0→颜色结构体  0x3cbdb0→GameInfo
+#      枚举单态（0x3cb330 / 0x3cb560 / 0x3cb670 / 0x3cbce0 / 0x3cbf70 / 0x3cbe80 / 0x3cc260）
+#      → **本轮先用 `String` 表达并逐条标注真类型名 + 单态地址**（真实枚举类型住在别的
+#      原版模块里，给它们加 derive 超出本任务写范围；线上字节完全相同 ⇒ 不影响 §6 的逐位判据）。
+# L4  **未确证的字段一律不写**：任何"字段名/类型/顺序任一项拿不到证据"的结构体，
+#    整条不落码，登记到 `fixtures/event_serde_unconfirmed.tsv`（附缺什么）。
+#    **绝不用一个猜的字段名凑数**（AGENTS.md §0.3）。
+#
+# ============================================================================
+# §6 验收标准（先定，跑完不许改）
+# ============================================================================
+# C1 `cargo test --offline` 全绿，条数 **≥ 基线 1821**（0 failed / 1 ignored）；
+#    `cargo test --offline --features gdext-bindings` 全绿、**≥ 1986**。少一条就是问题。
+# C2 **往返（round-trip）**：`serialize` → `deserialize` → 与原值**相等**（`PartialEq`）。
+#    输入用**原版常量/真实报文**：`make_new_connection_request_event()` 的载荷、
+#    `0x46941c` 的 `.rodata` 常量 `{tag,3}` 等，不许自造。
+# C3 **逐位对拍（唯一能到"逐位"的方式）**：把 `fixtures/protocol_live_frames.jsonl` 的
+#    **1717 条官服真帧**（hex 解码后的原始 JSON 字节）逐条喂 `deserialize` 再 `serialize`，
+#    要求 **输出字节 == 输入字节**（不是"等值"，是**逐字节**）。判据：N/N 全等，一条不等
+#    就点名（`event`/`sha256`/首个不同字节偏移）。
+#    附加：`.reference/replays/gw2-replays-snapshot/replays` 里能解析出事件 JSON 的回放
+#    同样逐条对拍（条数照实报，抽不到就写"抽不到"）。
+# C4 **失败路径**：UTF-8 失败 / JSON 失败两支各一条单测，断言 ①返回的是错误（`is_err`/`is_none`）
+#    ②stdout 里出现 `[<时间>] src/graphwar_event.rs:1154 - Failed to deserialize [..]`（UTF-8 臂）
+#    与 `…:1149 - Failed to deserialize {..}`（JSON 臂）的形状（时间戳部分用正则，不钉死）。
+# C5 门槛（全部要复跑，数字照实报）：
+#    cargo 1821/0/1ignored、gdext 1986/0/1、`coverage_matrix --check` OK、
+#    `check_doc_refs.py` rc=0、`docsec.py check docs/06` 通过、三轴 647/647/637、
+#    `boundary_audit.py --check` OK。
+# C6 **三个数分开报**（分母外条目，口径 A/B **可能不动**）：
+#    A `353/527 = 67.0%`、B `353/438 = 80.6%`（招牌）、严格 1:1 `281/527 = 53.3%`、
+#    D_A `353/659 = 53.6%`。**如实报，不许为了数字好看硬挂**。
+#
+# ============================================================================
+# §7 已知的**不做**（写清楚，免得后面的人以为漏了）
+# ============================================================================
+# N1 `src/lib.rs` 加 `pub mod graphwar_event;` —— 禁区（AGENTS.md 合并纪律），不碰。
+#    本文件继续通过 `tests/graphwar_event.rs` 的 `#[path]` 编进测试二进制。
+# N2 `src/_scaffold/protocol.rs::WIRE_SPEC` / `src/events.rs` **不改**（它们是独立落点，
+#    改了会破坏"两个独立落点互相校正"的价值）。
+# N3 真实枚举类型（`AxisMode` / `FunctionMode` / `TurnMode` / `TimeMode` / `GameState` /
+#    `GraphwarTeam` / `EffectType` / socket 地址 / `GameInfo` / 颜色）**不在本文件重定义**。
+# N4 时间戳的**具体取值**（`Utc::now()`）不做逐位对拍（时钟不同），只对拍格式形状。
+#
+# ============================================================================
+# §8 复跑命令
+# ============================================================================
+#   WT=/home/CG/Myprojects/graphwar2-rebuild/.agent-work/cg/wt-t126
+#   export CARGO_HOME=$WT/.reference/cargo-home CARGO_TARGET_DIR=$WT/.cargo-target
+#   export GW2_ARM64_SO=$WT/.reference/steam/android-2.0.60/libgraphwarrust.so
+#   llvm-objdump -d --arch-name=aarch64 --start-address=0x4691a4 --stop-address=0x4693c0 $GW2_ARM64_SO
+#   llvm-objdump -d --arch-name=aarch64 --start-address=0x46947c --stop-address=0x4695ac $GW2_ARM64_SO
+#   $WT/.reference/venv/bin/python tools/wire_fields.py --json        # 74 条 event×字段
+#   $WT/.reference/venv/bin/python tools/arm64_sym.py at 0x4691a4     # 符号名（固有 / trait impl）
+#   cargo test --offline
+#   cargo test --offline --features gdext-bindings
+#   python3 tools/coverage_matrix.py --check
+#   python3 tools/check_doc_refs.py
+#   python3 tools/docsec.py check docs/06-verification.md
+#   python3 tools/boundary_audit.py --check
+#
+# ============================================================================
+# §9 勘误（跑完再追加；§1–§8 不动）
+# ============================================================================
