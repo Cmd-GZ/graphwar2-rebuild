@@ -1,0 +1,122 @@
+# fixtures/pixel_teardown_plan.txt —— 「对局拆场」两处视觉状态的预注册（T116，2026-11-28）
+#
+# 这份文件**先于**本轮任何一行代码改动、任何一行**像素读数**写定并单独 commit。
+# 它只管两件事的判据与期望读数；渲染门槛仍是 `fixtures/frame_diff_thresholds.txt`
+# （sha256 `9cc9fcda764b6c3dc7036c6c…`）、停帧口径仍是 `fixtures/frame_capture_freeze_plan.txt`
+# （sha256 `aa23b64db7f66476aa858cb6…`）、以及 `fixtures/frame_diff_thresholds_amend1.txt`
+# （sha256 `6933d28827752b06913a1eea…`）—— **三个文件本轮一个数都不改**，排除区
+# `999,1062,1008,1160` 也不改。`tools/frame_capture.py`（`1f8b82b4572c9defc7cd519c…`）与
+# `tools/frame_diff.py`（`0ee0c7c30fe1da622c62e5be…`）也一行不改。
+#
+# 两处都不是我发现的：T100（`docs/06` §146.4.2 / §146.4.3 / §146.6 第 1 条）**只取证未改**，
+# 把我方在「断线拆场」那一帧多出来的 22 482 px 拆成了两块：
+#   ① 顶部 `ShowExtraButtons`(∨) 我方在断线那一刻从"禁用"翻回"启用"（灰面 #383838 + 暗图标 →
+#      深绿面 + 白图标），区块 bbox `x153..292 × y3..92`（140×90）= **12 552 px**；
+#   ② 棋盘 3 px 黑框：原版断线后不再画、我方仍画 = **8 797 px**
+#      （上/下各 1 279 px/行；左/右各 384 px/列）。
+# 本轮任务 = 把这两处的**原版判据**钉到指令/原版源码级，然后按证据改或写清缺什么。
+
+## 0. 一个先说清的边界
+
+这两处都是**状态**问题（"这一刻该不该那样画"），不是渲染常数问题。所以：
+
+* 判据只能是"**同一帧**两侧画的东西是否一致"，两处**分开报**，不许拿一处的改善抵另一处的退化；
+* 两处的基线都是**同一个 regime**（下表 §2），各自有各自的区块读数；
+* 「拆场」这个 regime **不在**预注册停帧表里（那张表只钉 `match_ready` / `match_play` 的对局中相位），
+  而停帧表本轮**不许改** ⇒ 拆场读数只能另定口径（§2），且必须写清它与预注册表的关系。
+
+## 1. 两处的真值（本轮取证结论；证据档逐条标）
+
+### 1.1 ① `ShowExtraButtons`(∨) 的 disabled 判据 = **纯版式量**，没有第二个写者
+
+| 项 | 真值 | 档位 | 出处 |
+|---|---|---|---|
+| 原版写 `disabled` 的**唯一**位置 | `ShowExtraButtons.gd::_on_size_changed()`：`target_size = LeftTopButtonsContainer.size.y`、`extra_y = plane_container.size.y − plane_container.size.x/1.66667`、`if extra_y >= target_size: disabled = true else: disabled = false` | **原版源码**（pck 内 `.gdc` 反编译，`recovered-src/ShowExtraButtons.gd`，与我方 `client/src/views/ShowExtraButtons.gd` 逐字节相同） | `cmp` + 文件本身 |
+| 触发源 | 只挂在 `PlaneContainer::item_rect_changed` 一条信号上 | 同上 | 同上 |
+| Rust 侧有没有第二个写者 | **没有**：真 `.so` 全文（10 227 896 B）里 `ShowExtraButtons` 出现 **0** 次 | **逐位**（全文件字节搜索；**正对照** `DisconnectedPopUp` 在同一 .so 里出现 **1** 次 = `0x1bda73`，扫描器有效） | 见 `docs/06` §161.2.1 |
+| 于是断线时原版为什么不翻回启用 | **因为它根本不重算**：`item_rect_changed` 在断线那一刻不触发（窗口/容器尺寸没变）⇒ 上一帧算出来的 `disabled = true` 就留着 | **推断**（"断线不触发 resize"这一点是从"原版像素上一直是禁用态"+ §144.3 的断线路径只有 `disconnect()`+弹窗 两头夹出来的；缺：frida 读 `BaseButton::disabled`） | 见 §161.2.2 |
+| 我方为什么翻回启用 | `play_screen.gd::_set_replay_layout(false)` 里有一行 `_show_extra_button.disabled = on`（`on = false`）—— 这是**我方自造**的第二个写者，断线路径 `App._on_net_disconnected → end_match() → _set_replay_layout(false)` 会走到它 | **观测**（源码 + 断线序） | `docs/06` §161.2.3 |
+
+### 1.2 ② 棋盘 3 px 黑框的绘制闸门 = `[模块容器+0x1f8] != 0`（"game client 在场"）
+
+| 项 | 真值 | 档位 | 出处 |
+|---|---|---|---|
+| 闸门指令 | `0x4b614c test rbx,rbx` / `0x4b614f je 0x4b6a6a` | **逐位** | 反汇编（§161.3.1） |
+| `rbx` 是什么 | `0x4b5f2c mov rbx,[r12+0x1f8]`，其中 `r12 = [rdx+0x1668]` = **模块容器**（`Rc<RefCell<ModuleContainer>>` 的载荷指针：`[r12]`=强计数、`[r12+0x10]`=`RefCell` 借用旗标、`r12+0x1f8` = 载荷 `+0x1e8`） | **逐位** | 反汇编 |
+| 被跳过的是哪段 | `0x4b6155..0x4b6a69` = **棋盘框（`draw_rect` @ `0x4b61ab`）+ 整段喂点循环（`0x4b6339..`）**；`0x4b6a6a` 之后是收尾（gdext `upcast_ref` 的 drop 循环，与绘制无关） | **逐位**（跳过区间两端都读过；`je` 的目标 `0x4b6a6a` 起是 drop 循环，不是 epilogue） | 反汇编 |
+| 闸门什么时候关 | **动态实测**：frida 只读探针挂 `libgraphwarrust.so+0x4b614c` 读 `rbx`，全程只有 **2 条值变化**：`t_rel_ms=3639 → rbx=0x53a91140`（非空），`t_rel_ms=16900 → rbx=0x0`（空），此后不再变。变化点落在 `match_play` 第 26 帧（10.091 s）与第 27 帧（10.421 s）之间；同一份 `serve.jsonl` 的 `session_done` 在 `t=21.872`（phase2 后 8 s 关连接） | **观测**（原版进程内运行时读数） | §161.3.2 |
+| ⇒ 结论 | 原版把**棋盘框 + 喂点**都挂在"`GraphwarGameClient` 在场"这一条闸门上；服务端退出 ⇒ `disconnect()` ⇒ 那一格变 0 ⇒ 框不画、点不喂。白底仍在（那是 `AxisDrawer::draw` 另一个节点画的） | 闸门指令=**逐位**；"那一格变 0"=**观测** | —— |
+| 我方缺口 | `src/graphwar_plane.rs::draw` 无条件画框（没有"client 在场"的输入） | **观测**（源码） | —— |
+
+## 2. 读数口径（预注册；跑完不许为了对上而改）
+
+### 2.1 regime「拆场」怎么拍到（**不改停帧表**的替代口径）
+
+预注册停帧表 `fixtures/frame_capture_freeze_plan.txt` 把 `match_play` 钉在"arming 之后 90 tick /
+曲线揭示 `+6.0`"——那是**对局中**相位，早于服务端退出（8 s）⇒ **它拍不到拆场**，而它本轮不许改。
+所以拆场读数用**同一台机器上的密集采样**（T100 §146.2.2 的同一套三个常量）：
+
+* 驱动 = `.agent-work/` 里 `tools/frame_capture.py` 的 **scratch 拷贝**，
+  与仓库文件的差异**只有 4 个常量**：`FRAMES_BY_SCREEN={'match_ready':3,'match_play':45}`、
+  `FRAME_GAP_S 1.2→0.2`、`MATCH_PLAY_WAIT 5.0→0.5`（T100 用的就是这套）；
+* 两侧**串行**、各自 `bwrap --unshare-user --unshare-net` 私有 netns（四个 MESA 变量 + `--setenv DISPLAY`）；
+* 服务端退出 = `tools/match_serve.py` 的默认 `--collect 8`（phase2 之后 8 s 关连接，本轮**不传**该参数）；
+* 取帧：`import -window <id>`，帧间隔 0.2 s（实测单帧成本 ≈0.32 s）。
+
+### 2.2 哪几帧算"拆场"
+
+**预注册为 `match_play` 的第 36–45 帧（共 10 帧）**，理由：前一次同口径采集里闸门关闭落在
+第 26/27 帧之间（§1.2 的动态读数）、服务端关连接在 phase2+8 s，而 45 帧 × 0.32 s ≈ 14 s
+⇒ 第 36 帧起离闸门关闭至少 3 s、离服务端退出至少 2.5 s，**余量 ≥ 10 帧**。
+拆场态的判据一侧/两侧都要**静止**：同一侧这 10 帧里任意相邻两帧**逐字节相同**
+（否则说明画面还在动 ⇒ 该次采集判"不可用"，换一次重跑，不许挑帧）。
+
+### 2.3 度量
+
+* `D_k` = 第 k 帧的**跨侧差异像素数**（`tools/frame_diff.py::compare_screen` 的
+  `l3_diff_px_raw`，**原始值**：排除区只影响 `l3_diff_px`，拆场态里光标本就不在该区，
+  两个数应当相等，如实两列都报）；
+* **拆场读数 `D_tear` = 第 36–45 帧 `D_k` 的中位数**（10 帧应当逐帧相同；不相同就报全序列）；
+* **区块读数**：在**第 40 帧**上按 `max|Δchannel| > 8` 取差异掩膜，再按 bbox 归到两个预注册区块：
+  - `B1` = 顶部按钮带 `x∈[150,295] × y∈[0,95]`（∨ 按钮，含 2 px 余量）→ 基线 **12 552 px**
+  - `B2` = 棋盘黑框环：上/下带 `y∈[192,200] ∪ y∈[957,964]` × `x∈[296,1582]`、
+    左/右带 `x∈[296,306] ∪ x∈[1573,1582]` × `y∈[192,964]`（3 px 框 + 2 px 抗锯齿余量）→ 基线 **8 797 px**
+  - `B3` = 其余（士兵/名字标签等既有非逐位残差）→ 基线 ≈ **1 133 px**（22 482 − 12 552 − 8 797，
+    这是 T100 的拆法，本轮会自己重算）
+* **对局中读数**（回归保护）= 预注册停帧判据那一套（`--stop-plan fixtures/frame_capture_freeze_plan.txt`，
+  两侧串行 + 私有 netns）：`match_ready` / `match_play` 的 L1/L2/L3。
+
+## 3. 判据与期望读数（预注册）
+
+| # | 判据 | 期望读数 | 改前（T100 §146.4.2，本轮自己复测） |
+|---|---|---|---|
+| A1 | `B1`（∨ 按钮块）差异像素 | **≤ 500 px**（从 12 552 px 降 ≥ 96 %） | 12 552 px |
+| A2 | `B2`（棋盘黑框环）差异像素 | **≤ 500 px**（从 8 797 px 降 ≥ 94 %） | 8 797 px |
+| A3 | `D_tear`（拆场整屏跨侧差异） | **≤ 2 000 px**（= T100 §146.6 第 1 条里那个未达的 B2 目标，本轮沿用同一个数） | 22 482 px（T100 读数；本轮复测应同量级） |
+| A4 | 拆场态**静止性** | 同一侧第 36–45 帧相邻两帧 sha256 相同 | 未测（本轮先测） |
+| A5 | 判据**不许**用"两处加起来变好"来抵：`B1`/`B2` 各自都必须过 | —— | —— |
+| B1 | 对局中 `match_play`（预注册停帧） | L1 过、L2 0 块超限、L3 **≤ 0.10 %**；且 `l3_diff_px_raw` **不比改前差 300 px 以上** | 待测（T100 改后 1 550 px） |
+| B2 | 对局中 `match_ready`（预注册停帧） | L1 过、L2 0 块超限、L3 **≤ 0.10 %**；`raw` 不比改前差 300 px | 待测（T100 改后 2 112 px） |
+| B3 | 其它屏不许变差 | `replay_play`/`replay_end`/`menu`/`replay_lobby`/`campaign`/`level_popup` 按既有读数不退 | 既有基线 |
+
+**如果某一条测不出来**（例如拆场帧不稳定、或画面在动），如实写"这条测不了 + 原因"，**不许**
+换个口径让它好看。
+
+## 4. 改不改、改哪儿（预注册的**允许改动面**）
+
+| 处 | 允许改的文件 | 判据 | 若证据不足 |
+|---|---|---|---|
+| ① | `client/src/screens/play_screen.gd`（`_set_replay_layout` 里那个自造写者） | §1.1 全表 | —— 证据够（原版源码级唯一写者 + `.so` 0 次出现） |
+| ② | `src/graphwar_plane.rs`（`draw` 里加"client 在场"闸门）+ `client/src/app/app.gd` / `play_screen.gd`（喂这个输入的接线） | §1.2 全表 | 若"我方拿什么当 client 在场"说不清 ⇒ **不改**，写清缺什么 |
+
+**不许动**：`tools/frame_capture.py`、`tools/frame_diff.py`、`fixtures/frame_diff_thresholds*.txt`、
+`fixtures/frame_capture_freeze_plan.txt`、`fixtures/guardrails.json`、`recovered-src/`、
+`src/graphwar_shot_calculator.rs` / `graphwar_game_state_manager.rs` / `graphwar_function_evolutionator.rs`
+（别的 teammate 在做）、以及所有既有断言。
+
+## 5. 门槛（跑完自己跑，读数写进 `docs/06` §161.5）
+
+`cargo 1790/0/1ignored`｜`gdext 1950/0/1ignored`｜`selftest 757/0/1skip（missing=0 silent=0）`｜
+`headless 1979/0`｜三轴 `fire 647 / batch 647 / batch_conv 637`｜`coverage_matrix.py --check` OK｜
+`check_doc_refs.py` rc=0。**一个数都不许退**；改完 `src/_scaffold` 或 `src/graphwar_plane.rs`
+必须 `cargo build --features gdext-bindings` → `cp .so` → `--import` 三步，并核 `.so` 的 md5 变了。
