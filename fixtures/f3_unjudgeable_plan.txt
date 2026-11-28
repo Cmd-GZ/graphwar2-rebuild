@@ -1,0 +1,227 @@
+T121 · F3「判不了」37 条（hyb-miss 19 + noname 18）扩展证据轴 · 判据预注册
+====================================================================================================
+
+**写在跑数之前**（本文件单独 commit，先于 `fixtures/f3_unjudgeable.tsv` 与任何结论）。
+
+
+## 0. 诚实声明：本文件写之前我已经做过什么
+
+为了"预注册"这个词不被滥用，这里必须写清**写作时的已知与未知**：
+
+* 我知道的（探索阶段已经看到、而且**已经影响了我对轴的选择**）：
+  1. `tools/three_way_match.py` 已有一份把四份构建（Linux / Android arm64 / Windows 2.0.60 /
+     Windows early2026）按 `panic::Location` 三元组 join 起来的特征库，且它**只把
+     `graphwarrust` 名字**保留在 `Side.names` 里 —— 所以旧结论「键没有具名引用」只对**游戏名**成立，
+     对 std 名不成立；
+  2. 拿一个键去问「四份构建里谁引用了它」，Windows 2.0.60 这一份**比 Android 那份命中更多**；
+  3. **尺寸比是必须的闸门**：目标 `0x426430`(944 B)/`0x433c00`(1216 B) 的唯一游戏名候选
+     `GraphwarRootNode::purchase_pending` 在 Windows 侧只有 **147 B** —— 如果把"唯一候选名"
+     直接当答案，就会得到一个**错名**。这条在跑数前就发现了，所以下面的 R2 里尺寸闸门是**硬条件**；
+  4. `0x4eb94b` / `0x4ebb68` **不是** `.eh_frame` FDE 起点（`fixtures/f3_triage.tsv` 的
+     ledger#152/#153 里 T82/T111 已记过一句「边界不可判」，但 `na` 列仍是 `unknown`）。
+* 我不知道的：37 条里到底几条能定名、每条该落到哪个 `na` 档 —— 这些在下面 §4 判完之后才填。
+* 所以本文件的正确读法是：**判据（§4 的 R0–R6 与三个闸门）先冻结**，
+  不是"我在没看过数据的情况下设计的轴"。这一点必须在 `docs/06` §165 里原样交代，不许省。
+
+
+## 1. 人群与口径
+
+* 人群 = `fixtures/function_coverage.tsv` 里 `判档 = F3` 且 `子类 ∈ {hyb-miss, noname}` 的 **37 行**
+  （= 527 分母里**唯一**还挂着"未知"的那批；F3 总数 109，其余 72 行是 `na:*` / `register-only` /
+  `named-miss` / `parent-missing`，不归本任务）。
+* 地址 = **ELF vaddr**（= 模块内偏移 = RVA）；Ghidra/REA 文本地址要 **+0x100000**，本文件不用那一套。
+* 函数宇宙两套，**必须分开写**：
+  * **Ghidra 口径**（`analysis/funcstarts_ghidra_va.pkl`，13,263 条）—— 527 分母与
+    `fixtures/boundary_audit.tsv` 用它；
+  * **FDE 口径**（`.eh_frame` 自解，13,430 条）—— 编译器自己发的边界。
+  两套**不是一回事**（`boundary_audit.py` 开头第 1 条口径已写明），本文件第 1 次把它们的差
+  **当成一条轴**来用（R0）。
+* 四份构建（全部只读、`.reference/` 下、不入库）：
+
+| tag | 文件 | 架构 | 符号 |
+|---|---|---|---|
+| linux | `.reference/steam/2026-08-28/libgraphwarrust.so`（10 227 896 B） | x86-64 | stripped |
+| android | `.reference/steam/android-2.0.60/libgraphwarrust.so` | aarch64 | `.symtab` 完整 |
+| win | `.reference/windows/graphwarrust-2.0.60.dll`（41 259 197 B） | x86-64 | COFF 符号表 |
+| win_old | `.reference/windows/graphwarrust-early2026.dll`（36 551 301 B） | x86-64 | COFF 符号表 |
+
+* 名字一律**源码身份**（`module::Type::method`，去掉 `::h<hash>` 实例后缀）。
+
+
+## 2. 每条现有的证据（跑数前的状态，逐条）
+
+`G` = `na:gdext-glue`（T82 裁决"不该手写"）、`S` = `na:std-mono`（同上）、
+`U` = `unknown`、`R` = `real-missing`。`Location` 列 = `boundary_audit` 的主文件 + 行号。
+
+| # | addr | 子类 | na | Location 主文件:行 | 现有预测名（`hyb:*`，**不当结论**） |
+|---|---|---|---|---|---|
+| 1 | `0x3b56c0` | `hyb-miss` | G | `src/graphwar_root_node.rs:1246` | `axis_drawer::?::_` |
+| 2 | `0x3b5910` | `hyb-miss` | G | `src/graphwar_root_node.rs:161` | `axis_drawer::?::_` |
+| 3 | `0x3b5ce0` | `hyb-miss` | G | `src/graphwar_root_node.rs:161` | `graphwar_button::?::_` |
+| 4 | `0x426430` | `noname` | G | `src/graphwar_root_node.rs:884,886` | `—` |
+| 5 | `0x433c00` | `noname` | G | `src/graphwar_root_node.rs:884,886` | `—` |
+| 6 | `0x4bbcc0` | `hyb-miss` | G | `src/entity_drawer.rs:38` | `axis_drawer::?::_` |
+| 7 | `0x4bbee0` | `hyb-miss` | G | `src/entity_drawer.rs:56` | `axis_drawer::?::_` |
+| 8 | `0x4bc090` | `hyb-miss` | G | `src/entity_drawer.rs:56` | `graphwar_button::?::_` |
+| 9 | `0x4bc240` | `hyb-miss` | G | `src/entity_drawer.rs:513` | `axis_drawer::?::_` |
+| 10 | `0x4e70c0` | `hyb-miss` | G | `src/axis_drawer.rs:27` | `graphwar_root_node::?::_` |
+| 11 | `0x4e7260` | `hyb-miss` | G | `src/axis_drawer.rs:13` | `graphwar_root_node::?::_` |
+| 12 | `0x4e76c0` | `hyb-miss` | G | `src/axis_drawer.rs:27` | `axis_drawer::?::_` |
+| 13 | `0x4e7870` | `hyb-miss` | G | `src/effect_drawer.rs:245` | `axis_drawer::?::_` |
+| 14 | `0x4e7a20` | `hyb-miss` | G | `src/effect_drawer.rs:245` | `graphwar_root_node::?::_` |
+| 15 | `0x4e7e10` | `hyb-miss` | G | `src/effect_drawer.rs:28` | `graphwar_root_node::?::_` |
+| 16 | `0x4e87d0` | `hyb-miss` | G | `src/player_showcase.rs:27` | `graphwar_root_node::?::_` |
+| 17 | `0x4e8970` | `hyb-miss` | G | `src/player_showcase.rs:27` | `graphwar_button::?::_` |
+| 18 | `0x4e8b20` | `hyb-miss` | G | `src/player_showcase.rs:37` | `graphwar_root_node::?::_` |
+| 19 | `0x4e8d70` | `hyb-miss` | G | `src/player_showcase.rs:9` | `graphwar_root_node::?::_` |
+| 20 | `0x4ebbe0` | `hyb-miss` | R | `src/math_function.rs:184` | `math_function::MathFunction::simplify_recursive` |
+| 21 | `0x3b6c70` | `noname` | S | `src/graphwar_logger.rs:12` | `—` |
+| 22 | `0x3bfdd0` | `noname` | S | `src/graphwar_audio_control.rs:247` | `—` |
+| 23 | `0x3caa20` | `hyb-miss` | S | `src/graphwar_game_state_manager.rs:658,660` | `graphwar_game_state_manager::GraphwarGameStateManager::request_update_function` |
+| 24 | `0x41a9d0` | `noname` | S | `src/graphwar_function_evolutionator.rs:169` | `—` |
+| 25 | `0x41ab40` | `noname` | S | `src/graphwar_function_evolutionator.rs:273` | `—` |
+| 26 | `0x41b500` | `noname` | S | `src/graphwar_function_evolutionator.rs:169` | `—` |
+| 27 | `0x41b720` | `noname` | S | `src/graphwar_function_evolutionator.rs:273` | `—` |
+| 28 | `0x41b880` | `noname` | S | `src/graphwar_function_evolutionator.rs:169` | `—` |
+| 29 | `0x41bdf0` | `noname` | S | `src/graphwar_function_evolutionator.rs:273` | `—` |
+| 30 | `0x4600e0` | `noname` | S | `src/graphwar_function_evolutionator.rs:169` | `—` |
+| 31 | `0x4602f0` | `noname` | S | `src/graphwar_function_evolutionator.rs:273` | `—` |
+| 32 | `0x481140` | `noname` | S | `src/graphwar_function_evolutionator.rs:169` | `—` |
+| 33 | `0x481870` | `noname` | S | `src/graphwar_function_evolutionator.rs:273` | `—` |
+| 34 | `0x4825b0` | `noname` | S | `src/graphwar_function_evolutionator.rs:273` | `—` |
+| 35 | `0x482c20` | `noname` | S | `src/graphwar_function_evolutionator.rs:169` | `—` |
+| 36 | `0x4eb94b` | `noname` | U | `src/math_function.rs:184` | `—` |
+| 37 | `0x4ebb68` | `noname` | U | `src/math_function.rs:184` | `—` |
+
+
+**读这张表要注意的**：19 条 `G` 里 **17 条**的 Location 是 `src/<模块>.rs:<结构体/derive 行>:1` 或 `:10`
+—— 也就是 `panic::Location` 指向的**不是手写函数体内的行**，而是 `#[derive(GodotClass)]` /
+`#[godot_api]` 的宏展开行；这解释了为什么"预测名"全是 `Type::?::_` 这种歧义占位名。
+只有 2 条（`0x426430` / `0x433c00`）的 Location 是真业务行（`graphwar_root_node.rs:884/886`）。
+
+
+## 3. 现有手段的**失效点**（为什么这 37 条今天还是"未知"）
+
+| 已有轴 | 为什么对这 37 条失效 |
+|---|---|
+| **L 轴**（`panic::Location` 键集反查，T87，正对照 284/284） | 37 条的键**几乎都只被多个函数共享**（`§165.4` 里逐条给键组大小）。L 轴只能给"候选名字集"，给不出 1 个。T87 §136.4.3 已判这是**原理性**的：两份构建的单态化/内联份数不保证相同。 |
+| **S 轴**（顺序，任务 93） | T87 实测族内 84 %、族外 **26.4 %**。按预注册 §4-R5「不许用 S 单独定名」被禁。本文件沿用这条禁令。 |
+| **F 轴**（结构指纹，`fields hybrid_names.tsv`） | 只给 `hyb:*` 候选名；`0x3b56c0` 等 17 条的 `hyb` 名与本条 Location 的模块**互相打架**（T111 登记过 5 条这类）。T87 结论：F 轴单独**不能**定名。 |
+| **三向唯一锚**（`name_to_addr_v2.tsv`） | 要求 `(file,line,col)` **双向唯一**；这 37 条的键在参照构建上被 ≥2 个函数引用 ⇒ 没有"唯一锚"。 |
+
+⇒ 本任务要加的是**在这四条之外**、且**能机判**的轴。下面冻结 7 条规则 + 3 个闸门。
+
+
+## 4. 判据（冻结；按 R0 → R1 → R2 → R3 → R4 → R5 顺序判定，命中即停）
+
+记：
+* `K(f)` = 目标函数 `f` 引用的 **`src/*.rs` Location 键集**（`(file,line,col)` 三元组）；
+* 构建 `b ∈ {android, win, win_old}`；`K_b(g)` = 参照构建里函数 `g` 的 `src` 键集；
+* `Ref_b(K) = { g : K_b(g) ∩ K(f) ≠ ∅ }`；
+* `cand_b(f) = { 源码名(g) : g ∈ Ref_b(K), **K(f) ⊆ K_b(g)**, 名字≠空,
+  **size(f)/size_b(g) ∈ [0.5, 2.0]** }`（Linux 侧 size 用 **FDE 尺寸**，见 R0）；
+* `named_b(f)` = `cand_b(f)` 恰好 1 个元素时的那一个。
+
+### R0 —— FDE 边界闸门（**新轴**，优先级最高）
+
+`f ∉ FDE 起点集` ⇒ `f` **不是**一个独立的函数边界（它是别函数体内的地址）。
+处置：`判定 = 非独立函数边界`，名字继承包含它的那个 FDE 函数（若该函数由 R1–R3 定名）。
+档位 = **观测**（`.eh_frame` 是编译器自己发的边界）。
+*射程自校验*：527 里只有 **4** 条不在 FDE 起点集（且 4 条都**严格落在**另一个 FDE 内）；
+所以这条闸门**不会**误伤其余 523 条。
+
+### R1 —— 三构建共识定名
+
+`named_b(f)` 在 ≥2 个构建上有定义，且**全部相等** ⇒ 定名。档位 **观测**。
+
+### R2 —— 单构建锚定名
+
+恰好 1 个构建给出 `named_b(f)`，且另外两个构建的 `cand_b(f)` **为空集**
+（= 那两份构建里根本没有"具名且尺寸相容"的引用者，不是"有多个候选"）⇒ 定名。
+档位 **观测（单构建锚）** —— 比 R1 弱一档，必须逐条写明只有哪一份构建支持。
+
+### R3 —— 同键组内排除法
+
+`f` 所在的键组（`Ref_linux(K(f))`，Linux 侧）有 `n` 个成员，其中 `n-1` 个已由 R1/R2/R0 定名，
+且**同一构建**的候选名字多重集里剩下的**唯一**名字 ⇒ 定名。档位 **推断**。
+
+### R4 —— 有具名引用但都是同一个宏族（`na` 档，不给源码函数名）
+
+`cand_b(f)` 在 ≥2 个构建上**非空**、但 `|cand_b| ≥ 2`，且所有候选名都落在
+{gdext 宏产物 `_::__init::__inner_init` / `ImplementsGodotApi::__register_methods` /
+`__register_constants`} 这一族 ⇒ 判定 **`na:gdext-glue`（具名：宏族，实例不可分）**。
+档位 **观测**（族成立）＋ **未知**（具体是族内哪一个）。
+
+### R5 —— 仍判不了（**必须写清缺什么**）
+
+`cand_b(f) = ∅` 对全部 3 个构建成立 ⇒ 判不了。缺的轴统一是：
+**"能区分同一 Location 键下多个内联副本"的不变式**（源码里没有，构建之间也不保序）。
+逐条要写：键组在 Linux 侧的大小、各构建引用者是否有名。
+
+### R6 —— 结构/顺序/常量轴**只作旁证**
+
+`S` 轴（地址顺序）、`F` 轴（结构指纹、`.rodata` 串、常量集）、`bsig`（函数体 sha1）
+一律**不进名字结论**（沿用 T87 §136.4.4 与预注册 §4-R5 的禁令），只允许在报告里作为
+"与某候选相容/不相容"的旁证列出。**这一条是本任务最容易自我污染的地方，写死在这里。**
+
+### 三个闸门（对 R1–R3 全部生效）
+
+| 闸门 | 判据 | 为什么必须有 |
+|---|---|---|
+| **G1 尺寸比** | `size(f)/size_b(g) ∈ [0.5, 2.0]`（Linux 用 FDE 尺寸） | 没有它就踩了 `purchase_pending`：147 B 的函数去顶 944 B 的目标 |
+| **G2 键集包含** | `K(f) ⊆ K_b(g)`（不是"共享一个键"） | 只共享一个键会让同族大函数全部进候选 |
+| **G3 名字类别** | 候选名必须能归到"游戏源码函数"或"std/alloc/core/引擎单态化"两类之一，**分别记档**；后者只许给 `na:std-mono`/`na:gdext-glue`，**不许**给游戏名 | 否则会把 `core::slice::sort::*` 当成游戏函数名 |
+
+
+## 5. 对照（**先跑对照，rc=0 才许信结论**）
+
+### 正对照 P1 —— 逐构建盲测（这是本任务最重要的一条）
+
+对 527 里**已有 v2 真名**的地址集合（`name_src` 以 `v2` 开头，逐构建可达的子集），
+把真名**藏起来**，只用该构建按 R1/R2 的同一条机制（G1+G2+G3）重算，量**复现率**。
+产出 = 「哪条构建轴对哪类函数有效」的定量表（§6）。**低于 0.60 的构建轴不许单独用于 R2。**
+
+### 正对照 P2 —— R0 闸门锐度
+
+527 条里 FDE 起点命中数应为 **≥ 520**（射程外 ≤ 7）；37 条里应恰好命中 `0x4eb94b` / `0x4ebb68` 两条之外的全部。
+**若 R0 把 >7 条 527 判成"非独立边界"，R0 判据作废**（说明 FDE 表本身不覆盖这批函数）。
+
+### 正对照 P3 —— R4 宏族判据
+
+`na:gdext-glue` 的 19 条里，R4 应把至少 15 条判进"给定键组的候选名**全部**属于宏族"。
+若 R4 判进来 <15 条，R4 判据要重写（说明键组里混进了非宏名）。
+
+### 负对照 N1 —— 尺寸闸门必拒
+
+`0x426430`(944 B)/`0x433c00`(1216 B) 的唯一**游戏名**候选 `purchase_pending` 在 win 侧 **147 B**
+（比值 6.4 / 8.3，远超 2.0）⇒ **G1 必须把它拒掉**；若 R1/R2 给出 `purchase_pending`，本任务全部结论作废。
+
+### 负对照 N2 —— 随机地址拒绝率
+
+从 Linux `.text` 的 FDE 起点里**随机**抽 200 个**不引用任何 `src` Location** 的函数，
+对每个伪造成 37 条的输入（键集 = 空或随机替换成别的键），跑 R1/R2：**拒绝率必须 ≥ 95 %**
+（= 不许给出名字）。低于 95 % 说明规则的"沉默"能力不够，R2 的档位要降。
+
+### 负对照 N3 —— 自造键集
+
+把 `0x4ebbe0` 的键集人为换成 `src/graphwar_logger.rs:12:37`（另一个真实的键，但它属于别的函数族），
+R1/R2 **必须改答案或沉默**；若仍然给出 `simplify_recursive`，说明规则没有真正依赖键——判据有空转。
+
+
+## 6. 产物
+
+| 文件 | 内容 |
+|---|---|
+| `fixtures/f3_unjudgeable.tsv` | 37 行 × 列：addr / 类别 / 键组(linux) / 逐构建 `cand` 与判定 / 最终判定 / 名字 / 来源轴 / 档位 / 缺什么 |
+| `fixtures/f3_unjudgeable_axes.tsv` | 正对照 P1 的逐构建 × 逐类别复现率表 |
+| `docs/06-verification.md` §165 | 结论 + 证据轴有效性表 + 建议落码 + 升档预估（**标"预估"**） |
+| `tools/f3_unjudgeable.py` | 本判据的实现（只读夹具与 `.reference/`，不改任何生成物） |
+
+
+## 7. 明确不做
+
+* **不改** `src/**`、`client/**`、`fixtures/function_coverage.tsv`（生成物）、`fixtures/boundary_audit.tsv`（生成物）、
+  别人的 fixtures、门槛/护栏；**不 merge / 不 push master**。
+* **不动分母**。本任务只产出"能不能定名"的结论与"建议落码"；是否把 `na:ghidra-split` 之类新档
+  写进度量工具，由 lead 决定（§165 给预估，并标明是预估）。
+* **不猜**。R1–R3 给不出就不给；档位不许写"高置信"这种非四档词汇。
