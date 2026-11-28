@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 191588d2006952952848c4895b677436fb373c0555faff5b83786ea25df70141
+# src_tree_sha256: 346d8faeb812c09d2ec107b074ebc1e2c826a32a44ffaa220314b3b0ad1fb5ee
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 123
-# src_fns: 4358
+# src_fns: 4360
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -43,7 +43,7 @@ graphwar_game_client.rs	graphwar	36	19	59	src/graphwar_game_client.rs	136	观测
 graphwar_game_info.rs	graphwar	0	0	0	src/graphwar_game_info.rs	0	观测	GameInfo 结构体（9 字段）在此模块，**不在** graphwar_event.rs；我方只做 pub use 复用（docs/16 §33）	1
 graphwar_game_recorder.rs	graphwar	2	1	4	src/graphwar_game_recorder.rs	29	观测	3：订 32 条服务端广播事件（24 条 *_info_event + 8 条不带 info 的；*_request_event 一条不订）；GameStateInfo==6 EndingGame 上升沿落盘 user://replays/<unix 秒>（gzip + 每行 {event,tick}），==1 Setup 且上一条是 6 时清缓冲（docs/16 §32）	3
 graphwar_game_server.rs	graphwar	3	1	86	src/graphwar_game_server.rs+src/server.rs	19	逐位	docs/43/46：一回合 12 条报文与抓包逐字节一致；docs/62 真实 TCP 跑到 EndingGame	7
-graphwar_game_state_manager.rs	graphwar	33	10	207	src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs	201	逐位	docs/41：6 状态 7 事件、13 次迁移在真实对局里逐个相同；**任务 95** 起事件层（7 条订阅 + 3 个处理器）在 src/graphwar_game_state_manager.rs（文件名 = 原版模块名）	44
+graphwar_game_state_manager.rs	graphwar	33	10	207	src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs	203	逐位	docs/41：6 状态 7 事件、13 次迁移在真实对局里逐个相同；**任务 95** 起事件层（7 条订阅 + 3 个处理器）在 src/graphwar_game_state_manager.rs（文件名 = 原版模块名）	44
 graphwar_graphics_manager.rs	graphwar	6	0	8	src/graphwar_graphics_manager.rs	25	观测	6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）	8
 graphwar_id_maker.rs	graphwar	0	0	0		0	未做	**T112 新发现：整模块缺行，而且 `FUNC = 0`** —— Android `.symtab` 里只剩 **1 个 LOCAL OBJECT** `graphwarrust::graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID`（4 字节 @ arm64 `0x8b4378`）。`get_unique_id` 本体**被内联**（无独立 FUNC 边界），所以 T109 的「只看 FUNC」扫法数出 65 个模块时漏了它。我方**没有** `src/graphwar_id_maker.rs` ⇒ 未做；缺的证据：`CURRENT_ID` 的初值/步进（读 .data 段）+ 调用点（`get_unique_id` 被谁内联进去）。**这是本轮模块级完成度从 100 % 掉下来的 2 个之一，不许含糊**（docs/06 §157）	0
 graphwar_lan_broadcaster_v6.rs	graphwar	4	0	4	src/graphwar_lan_broadcaster_v6.rs	20	观测	5/5（get_game_info 两侧都无锚，不给 x86 地址）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）	5

@@ -121,9 +121,11 @@
 
 use crate::events::Event;
 use crate::game::Match;
+use crate::graphwar_color_manager::{ColorInfo, ColorRng, GraphwarColorManager};
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_soldier_manager::SoldierTable;
+use crate::graphwar_team_manager::{GraphwarTeam, TeamEvent, TeamTable};
 use crate::turnstate::GameState;
 
 /// `tick_event` 的判别值（订阅 1；也是 [`Event::TickEvent`]）。
@@ -1030,6 +1032,121 @@ impl Match {
         let auto_fire = bits.pending_fire.is_empty() && bits.is_server;
         FireFunctionPlan { fired, auto_fire, events }
     }
+
+    /// 原版 `GraphwarGameStateManager::request_change_team`（**`0x473e50`**，`0x343` = 835 B）
+    /// —— **"换边"= 玩家自己 + 名下每个士兵一起翻面，并给玩家换一套队色**。
+    ///
+    /// 逐条指令（x86；arm64 `0x4a9f5c` / 936 B 逐段同形，被调者名由未 strip 的 `.symtab` 钉死）：
+    ///
+    /// ```text
+    /// 0x473e5e  cmp byte [rdi+0x120], 1        ; ① 闸门：只在状态 1 = Setup 里换边
+    /// 0x473e65  jne 0x474073                   ;    否则直接 ret
+    /// 0x473e7b  call 0x46e7a0                  ; ② get_module_wk::<GraphwarTeamManager>()（F1 单态）
+    /// 0x473eae  call 0x3c2120                  ; ③ TeamManager::get_team(player_id) → 队字节
+    /// 0x473eb7  cmp al, 2 / 0x473eb9 je 0x47405e
+    ///                                          ; ④ ★ 队字节 == 2（= 2 就是"没分队"，
+    ///                                          ;    与 crate::graphwar_team_manager::MISSING_TEAM_BYTE
+    ///                                          ;    同一条）⇒ **整条函数什么都不做**
+    /// 0x473ecf  xor al, 1                      ; ⑤ ★ 翻面：0 ↔ 1（`and ebp,1` 再截 1 位）
+    /// 0x473ee8  call 0x3c17d0                  ; ⑥ TeamManager::add_to_team(player_id, 新队)
+    ///                                          ;    → 一条 24 TeamInfo
+    /// 0x473ef4  call 0x46dd00                  ; ⑦ get_module_wk::<GraphwarColorManager>()
+    /// 0x473f29  call 0x464d10                  ; ⑧ ColorManager::add_team_color(player_id, 新队)
+    ///                                          ;    → 一条 61 ColorInfo
+    /// 0x473f35  call 0x46e580                  ; ⑨ get_module_wk::<GraphwarSoldierManager>()
+    /// 0x473fba  call 0x3bf230                  ; ⑩ 收集 owner == player_id 的士兵 → Vec<u32>
+    /// 0x474000  edx = ebp（新队）/ 0x474002 call 0x3c17d0
+    ///                                          ; ⑪ **逐个士兵** TeamManager::add_to_team(士兵, 新队)
+    ///                                          ;    → 每人一条 24 TeamInfo
+    /// ```
+    ///
+    /// ⇒ 语义 = **玩家翻面 + 换队色 + 名下所有士兵跟着翻面**（三条都要，缺一条就不是原版）。
+    /// 事件顺序也钉死了：`24(玩家) → 61(玩家) → 24(士兵) × N`。
+    ///
+    /// 证据档：**逐位**（闸门立即数 `1`、`cmp al,2` 的缺失队字节、`xor al,1` 的翻面、
+    /// 四个被调者地址 0x46e7a0/0x46dd00/0x46e580 与 0x3c2120/0x3c17d0/0x464d10/0x3bf230、
+    /// 事件 tag 24/61 各自的发出点）+ **观测**（"2 ⇒ 什么都不做"由 `je 0x47405e` 直接跳到
+    /// 收尾那一段钉住；"士兵跟着换"由 ⑪ 的循环形状钉住）。
+    ///
+    /// ⚠️ 三处**架构差异**（不是证据缺口，登记在此）：
+    /// * ②⑦⑨ 的三个 `get_module_wk` 在这里变成三个入参（`&mut TeamTable` /
+    ///   `&mut GraphwarColorManager` / `&SoldierTable`），与 T94/T111/T114 同手法；
+    /// * ⑧ 的配色需要随机源 ⇒ 以 `rng: &mut R` 传入（原版从全局 `rand` 取，
+    ///   `graphwar_color_manager::ColorRng` 就是为这件事建的抽象）；
+    /// * ⑩ 的收集顺序 = hashbrown（`RandomState`）序 ⇒ **不可复现**；我方
+    ///   [`SoldierTable::get_soldiers_from_owner`] 返回**升序** ⇒ 士兵那 N 条 `TeamInfo`
+    ///   的**顺序**与原版不同（内容相同），这是已登记的我方差异。
+    pub fn request_change_team<R: ColorRng>(
+        &mut self,
+        state: GameState,
+        teams: &mut TeamTable,
+        colors: &mut GraphwarColorManager,
+        soldiers: &SoldierTable,
+        player_id: u32,
+        rng: &mut R,
+    ) -> ChangeTeamPlan {
+        // ① 闸门
+        if state != GameState::Setup {
+            return ChangeTeamPlan::default();
+        }
+        // ③④ 取不到队 / 队字节是 2（没分队）⇒ 原版 `cmp al,2 / je` 直接收尾。
+        let Some(from) = teams.get_team(player_id) else {
+            return ChangeTeamPlan::default();
+        };
+        // ⑤ 翻面（`xor al,1` + `and ebp,1`）
+        let to = from.other();
+        // ⑥ 玩家本人进新队 → 24 TeamInfo
+        let mut events = Vec::new();
+        let mut team_events = teams.add_to_team(player_id, to);
+        events.extend(team_events.iter().map(|_| Event::TeamInfo));
+        // ⑧ 换队色 → 61 ColorInfo
+        let color = colors.add_team_color(player_id, to.as_byte(), rng);
+        events.push(Event::ColorInfo);
+        // ⑩⑪ 名下士兵逐个跟到新队 → 每人一条 24 TeamInfo
+        let owned = soldiers.get_soldiers_from_owner(player_id);
+        let mut soldier_events = Vec::new();
+        for &soldier_id in &owned {
+            let mut ev = teams.add_to_team(soldier_id, to);
+            events.extend(ev.iter().map(|_| Event::TeamInfo));
+            soldier_events.append(&mut ev);
+        }
+        for e in &events {
+            self.events.publish(*e);
+        }
+        team_events.shrink_to_fit();
+        ChangeTeamPlan {
+            from: Some(from),
+            to: Some(to),
+            team_events,
+            color: Some(color),
+            soldier_events,
+            events,
+            soldiers: owned,
+        }
+    }
+}
+
+/// `request_change_team`（`0x473e50`）的判决 + 发出去的东西。
+///
+/// 字段全部来自反汇编：`from` = `0x473eae` 的返回值（`None` = 队字节 2，原版直接返回）；
+/// `to` = `0x473ecf xor al,1`；`team_events` / `soldier_events` = ⑩⑪ 两次 `add_to_team`
+/// 各自的载荷；`color` = ⑧ 的 `ColorInfo`；`events` = 进队列的判别值序列（24 → 61 → 24×N）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChangeTeamPlan {
+    /// 换边前所在的队（`0x473eae` 的返回值）。
+    pub from: Option<GraphwarTeam>,
+    /// 换边后所在的队（`0x473ecf xor al,1` 的翻面结果）。`from == None` 时本字段无意义（= `None`）。
+    pub to: Option<GraphwarTeam>,
+    /// 玩家本人那一发 `add_to_team` 的载荷（`24 TeamInfo`）。
+    pub team_events: Vec<TeamEvent>,
+    /// `add_team_color` 的产物（`61 ColorInfo`）。
+    pub color: Option<ColorInfo>,
+    /// 跟着换队的士兵 id（⑩ 收集到的那一列；我方升序）。
+    pub soldiers: Vec<u32>,
+    /// 每个士兵各一发 `add_to_team` 的载荷（`24 TeamInfo` × N）。
+    pub soldier_events: Vec<TeamEvent>,
+    /// 进事件队列的判别值序列：`24(玩家) → 61(玩家) → 24(士兵) × N`。
+    pub events: Vec<Event>,
 }
 
 /// `request_fire_function`（`0x4754c0`）的判决 + 交回接线层的那一步。
@@ -2182,6 +2299,93 @@ mod gap_f3_tests {
         let plan = m.request_fire_function(&mut bits2, ready, &other, 10);
         assert!(plan.fired.is_empty());
         assert_eq!(bits2.pending_fire, vec![1]);
+    }
+
+    /// `request_change_team`（`0x473e50`）：**玩家翻面 + 换队色 + 名下士兵跟着翻面**，
+    /// 队字节 = 2（没分队）时**整条函数什么都不做**。
+    ///
+    /// 期望值来源（逐条指到指令）：
+    /// * `0x473e5e cmp byte [rdi+0x120], 1` + `jne` ⇒ 只在 `GameState::Setup` 里换边；
+    /// * `0x473eb7 cmp al,2` + `0x473eb9 je` ⇒ 查不到队（字节 2）直接收尾 ⇒ 一条事件都不发；
+    /// * `0x473ecf xor al,1` + `and ebp,1` ⇒ 队字节 **0 ↔ 1 翻转**；
+    /// * 事件顺序 = `add_to_team`(0x473ee8) → `add_team_color`(0x473f29) → 循环 `add_to_team`
+    ///   (0x474002) ⇒ `24(玩家) → 61(玩家) → 24(士兵)×N`；
+    /// * `0x473fb6` 收的 key 是 `&player_id`（`[rsp+0x2c] = r14d`）⇒ 只有**该玩家名下**的士兵。
+    #[test]
+    fn request_change_team_flips_the_player_colors_him_and_flips_his_soldiers() {
+        use crate::graphwar_color_manager::{SeqRng, ColorRng};
+        use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
+
+        let mut soldiers = SoldierTable::new();
+        soldiers.set_silent(1, 10); // 玩家 10 的兵
+        soldiers.set_silent(2, 10);
+        soldiers.set_silent(3, 11); // 玩家 11 的兵
+
+        let mut teams = TeamTable::new();
+        let _ = teams.add_to_team(10, GraphwarTeam::Team1); // 存进去的字节 = 0
+        let _ = teams.add_to_team(11, GraphwarTeam::Team2); // = 1
+        let mut colors = GraphwarColorManager::new();
+        let mut rng = SeqRng::new(vec![0], vec![10, 20, 30]);
+        let mut m = match_with("gw2");
+
+        // ① 闸门：不是 Setup ⇒ 一格不改、一条不发、`from`/`to` 都是 None
+        for st in [GameState::WaitingForFunctions, GameState::EndingGame] {
+            let plan = m.request_change_team(st, &mut teams, &mut colors, &soldiers, 10, &mut rng);
+            assert_eq!(plan, ChangeTeamPlan::default(), "{st:?}");
+        }
+        assert_eq!(teams.get_team(10), Some(GraphwarTeam::Team1), "闸门没过 ⇒ 队没变");
+
+        // ② 正常路径：玩家 10 从 Team1(0) 翻到 Team2(1)，两名士兵跟着翻，别人不动
+        let plan = m.request_change_team(
+            GameState::Setup,
+            &mut teams,
+            &mut colors,
+            &soldiers,
+            10,
+            &mut rng,
+        );
+        assert_eq!(plan.from, Some(GraphwarTeam::Team1));
+        assert_eq!(plan.to, Some(GraphwarTeam::Team2));
+        assert_eq!(plan.soldiers, vec![1, 2], "只有该玩家名下的士兵（升序 = 我方差异）");
+        assert_eq!(
+            plan.events,
+            vec![Event::TeamInfo, Event::ColorInfo, Event::TeamInfo, Event::TeamInfo],
+            "顺序 = 24(玩家) → 61(玩家) → 24(士兵)×2"
+        );
+        assert_eq!(m.take_outbox(), plan.events.clone(), "真的进了发件箱");
+        assert_eq!(teams.get_team(10), Some(GraphwarTeam::Team2));
+        assert_eq!(teams.get_team(1), Some(GraphwarTeam::Team2));
+        assert_eq!(teams.get_team(2), Some(GraphwarTeam::Team2));
+        assert_eq!(teams.get_team(3), None, "别人名下的士兵一格都不许动");
+        assert_eq!(teams.get_team(11), Some(GraphwarTeam::Team2), "别的玩家本人也不动");
+
+        // ③ 反面对照：再换一次 ⇒ 翻转回 Team1（`xor al,1` 是自反的）
+        let plan = m.request_change_team(
+            GameState::Setup,
+            &mut teams,
+            &mut colors,
+            &soldiers,
+            10,
+            &mut rng,
+        );
+        assert_eq!(plan.from, Some(GraphwarTeam::Team2));
+        assert_eq!(plan.to, Some(GraphwarTeam::Team1));
+        assert_eq!(teams.get_team(10), Some(GraphwarTeam::Team1));
+        assert_eq!(teams.get_team(1), Some(GraphwarTeam::Team1));
+
+        // ④ 队字节 = 2（没分队 / 查不到）⇒ 什么都不做（`cmp al,2 / je`）
+        let n = m.outbox_len();
+        let plan = m.request_change_team(
+            GameState::Setup,
+            &mut teams,
+            &mut colors,
+            &soldiers,
+            999,
+            &mut rng,
+        );
+        assert_eq!(plan, ChangeTeamPlan::default());
+        assert_eq!(m.outbox_len(), n, "一条事件都不发");
+        assert_eq!(teams.get_team(999), None, "也不许顺手把 999 写进表");
     }
 
     /// 换档表本身钉死（`0x02010003` / `0x0504030201` 两个立即数的**逐字节展开**）。
