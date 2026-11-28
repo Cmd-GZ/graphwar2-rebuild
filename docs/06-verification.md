@@ -33143,7 +33143,7 @@ $MAIN/.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path $WT/cl
 | E1 | **时序**：本节的代码在 `fixtures/client_permatch_plan.txt` **之前**落笔（先做取证 → 落码 → 再写判据台账） | 违背了 T117 那种"预注册先于一切代码"的严格顺序。**四组判据本身没有因任何读数而改**（P1 的结论是先取证得出的、P2 的区间是任务书给的、P3/P4 是"必须指到指令"），但"预注册"这个词用在这里要打折 —— 如实登记，不许当成"判据是盲写的" |
 | E2 | 任务书说"其他 manager 只登记未测" | **部分证伪**：T117 只登记、没量，但**原版那一侧本来就是构造出来的**（容器 `Rc` 在同一个函数里 `0x517812` 分配、`0x517f1d` 存进 `GameClient+0x40`）⇒ "每局新建"不是新发现，是 `GraphwarGameClient::new` 的定义。本轮新增的是**逐条定名**与**我方差的到底是多少**（20/22） |
 | E3 | `docs/coverage-matrix.tsv` / `docs/149-coverage-matrix.md` **不在**任务书的允许改动清单里 | 门禁 `coverage_matrix.py --check` 在 `src/` 变了之后必然红；按 T117 §164.9 的先例**重跑生成物**并单独提交（不是手改） |
-| E4 | `client/src/screens/play_screen.gd` 只动了 `_begin_replay()` 的 2 行（1 行注释块 + 1 行调用） | 联机那一支**一行没动**：T117 的 `online_begin_match()` 已经挂在 `_begin_online()` 上，本节只把它的**语义扩到 20 台**（在 Rust 侧），所以联机像素零风险（§165.7 读数验证） |
+| E4 | `client/src/screens/play_screen.gd` 只动了 `_begin_replay()` 的 2 行（1 行注释块 + 1 行调用）。**声明：`client/src/screens/play_screen.gd`**（任务书写明允许"回合相关几行"；`tools/merge_check.py --branch agent/client-permatch --base master --no-report` 会把它列成禁区 ⇒ 需这一句声明或 `--allow`） | 联机那一支**一行没动**：T117 的 `online_begin_match()` 已经挂在 `_begin_online()` 上，本节只把它的**语义扩到 20 台**（在 Rust 侧），所以联机像素零风险（§165.7 读数验证） |
 | E5 | 没碰 `src/graphwar_turn_manager.rs` | 与 T117 一致：`set_turn` 早就实现，本轮只做"实例生命周期"。**也没有**碰 `src/game.rs` / `graphwar_game_state_manager.rs`（t118）——这正是 `GameStateManager` 那一条落不了的原因 |
 | E6 | 探查用脚本 | `.agent-work/t120/probe_adds.py`（22 条 add 的定名）/ `probe_news.py`（`::new` 的 Location + 订阅）/ `probe_subs.py`（订阅事件名按 `edx` 长度精确切）。跑完**不入库**（`.agent-work` 可丢弃），结论已写成 `fixtures/client_permatch_managers.tsv` + 本节 |
 
