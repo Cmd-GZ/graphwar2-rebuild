@@ -1,0 +1,166 @@
+# T115 预注册 —— F3 三条重函数的分段复原计划（`0x3c2bc0` / `0x467530` / `0x51d080`）
+#
+# 状态：**先提交本文件，后落码**（AGENTS.md §0.5 / 合并纪律 A）。
+# 分支 `agent/f3-heavy2`，工作树 `.agent-work/cg/wt-t115`，docs/06 节号 **§162**（§161 归 t114）。
+# 提交作者：仓库 global 配置（Cmd-GZ）。
+# 地址口径：**ELF vaddr**（Ghidra/REA = +0x100000，只加一次）。下文所有地址都是 vaddr。
+
+## 0. 为什么是这三条，以及为什么必须先分段
+
+`docs/06` §159（T111）点名这三条"工作量超单轮"，理由是 FDE 体量：
+
+| vaddr | FDE 字节 | 指令数 | 基本块 | 自然循环(SCC) | 真名 |
+|---|---|---|---|---|---|
+| `0x3c2bc0` | `0x308d` = 12429 | 2624 | 530 | 14 | `GraphwarShotCalculator::calculate_shot_results` |
+| `0x467530` | `0x1517` = 5399 | 1220 | 166 | 2 | `GraphwarPathCalculator::calculate_paths` |
+| `0x51d080` | `0x1b06` = 6918 | 1407 | 277 | 2 | `GraphwarFunctionEvolutionator::calculate_functions_old` |
+
+（上面五个数**全部由本轮的 `tools/heavy2_bbmap.py` 现算**，复跑见 §7。FDE 长度与
+`tools/addr_probe.py fde` 一致；T111 记 `0x3c2bc0` 为 "12 429 B" 与本轮 `0x308d` 同值，
+另一处旧文档写 "12 432 B" 是把 FDE 长度写成了 `end-start+3` 的口径错误，本轮以 `0x308d` 为准。）
+
+2624 / 1220 / 1407 条指令**不可能一轮整体写对**，所以本轮的交付形态是**分段 + 段级判据**，
+不是"整函数一次落地"。**段表本身是第一交付物**：它把"还缺什么"从"不知道"变成"缺第几段、缺哪一样证据"。
+
+## 1. 判据集合（全部可机核；本轮**只**用这一套，跑完不许改）
+
+| 记号 | 判据 | 机核方式 |
+|---|---|---|
+| **J1** | 段表完整：每条段给出 `[start,end)`、`n_insn`、`n_block`、SCC 归属、该段内的 `call` 目标清单、段语义一句话、证据档 | `fixtures/f3_heavy2_segments.tsv` 行数 == 段表声明数；每段 `start`/`end` 必须落在 FDE 内且**相邻段不重叠、并集 == 整个 FDE** |
+| **J2** | 基本块地图可复算：块数、指令数、SCC 数与本文件 §0 表逐值相等 | `tools/heavy2_bbmap.py --va X --tsv` 再跑一次，diff 为空 |
+| **J3** | 段级"输入 → 输出"断言：每段落成一个 Rust 函数（或显式登记 `blocked`），且有断言 | 该段的 `fn` 在 `src/` 里可被 `cargo test` 命中；断言的真值来自 **J4** 或反汇编常数 |
+| **J4** | **值级对拍**（只对**叶算术段**）：把该段的**真机器码**装进 unicorn，给定寄存器/内存初值单步执行到段尾，收集出参 | unucorn 侧 vs Rust 侧 `to_bits()` 全等；两侧都写进 `fixtures/f3_heavy2_segtruth.tsv`，含 ±0.0 / ±inf / NaN / 次正规 / 1 ulp 邻域 |
+| **J5** | 函数边界落码：真名 + vaddr + `impl <原版类型>` 挂载点 | `python3 tools/function_coverage.py --stats` 该地址从 `F3/register-only` 变成 `F1/pinned`（**只认机判，不认自述**） |
+| **J6** | 不动行为：三轴 `fire/batch/batch_conv` = 647/647/637 一位不退 | 见 §8 |
+
+**档位定义**（AGENTS.md §0.3，本文件全篇只用这四档）：
+
+* `逐位` = 与**真二进制**逐位相等（J4 达标的段才配写这个）；
+* `观测` = 能指到反汇编地址/指令（段结构、调用点、偏移）；
+* `推断` = 有依据未证，**必须写清缺什么**；
+* `未知` = 连依据都没有。
+
+## 2. 拆解策略（三条同一套方法，先静态后动态）
+
+### 2.1 分段规则（机械、可复算，**不靠"看着像一段"**）
+
+按下面四类**硬边界**切段，优先级从上到下：
+
+1. **SCC 边界**：Tarjan 强连通分量 ⇒ 每个 `>1 块`（或自环）的分量是一个**循环体**；
+   循环体 + 它的"前置块（唯一入口、无其他入边）"合并成一个段。
+2. **调用边界**：`call rel32` / `call *GOT(%rip)` 落在**已定名函数**上的调用点，
+   若其前后不共享循环，则该调用点**自成一段**（便于段级孤立对拍）。
+3. **data 边界**：第一处 `.rodata` 常量装载（步长/半径/像素换算三元组）所在的块起新段。
+4. **结果写出点**：写回出参结构（`movups [sret+...]`）的块起新段。
+
+段号 `S1..Sn` 按地址升序；每段在 TSV 里给一行；`blocked` 段也必须有一行（写缺什么）。
+
+### 2.2 `0x3c2bc0`（优先，工作量最大）
+
+* 入口已知（本轮现算，`观测`）：
+  * `rdi` = **sret**（出参 `Vec<Event>`，元素 **32 B**：`+0x00` tag / `+0x08` 值 / `+0x10`,`+0x14` u32 —— `docs/147` §4.2 已定）；
+  * `rsi` = **config**（`+0x00` f64 步长、`+0x39` u8 function_mode、`+0x38` bool；
+    `+0x10`/`+0x28`/`+0x30` 三个 `Rc` 表指针，`+0x20` 的 `Rc` 里 `+0x14` 是闸、`+0x18` 喂 `get_current_turn_soldiers`）。
+* 三条**已定名**的被调者（本轮只用这三条做段语义锚）：
+  `0x4628d0 GraphwarTurnData::get_current_turn_soldiers`（1 处）、
+  `0x3c2530`（弦长采样器，GOT 槽 `0x9bac98`，1 处）、
+  `0x3f11e0 GraphwarObstacleData::draw_circle`（障碍光栅化，1 处）、
+  `0x3f15b0 GraphwarObstacleManager::is_obstacle`（**不在**本函数里，对局链是内联的 —— `docs/08` §11）。
+* 6 处内联 pixel 换算（`docs/08` §11 已登记：`0x3c37ee`/`0x3c3831`、`0x3c39b6`/`0x3c39f6`、
+  `0x3c4eab`/`0x3c4eeb`）⇒ **这 3 对是 J4 的首选目标**（纯算术、无调用、无内存别名）。
+* 结果写回 `0x3c51a6`–`0x3c51b7`（`movups [rax], xmm0` = 32 B 事件写入）。
+
+### 2.3 `0x467530`（`calculate_paths`）
+
+* 调用面已定（`docs/08` §5.6–§5.7 / `docs/02` §20.5）：**只被关卡构造调用**
+  （`setup_level_N` ×16 + `generate_level` ×1），局内开火零调用。
+* 已定名的被调者：`0x3c66a0 GraphwarPlanePosManager::get_all_positions`、
+  `0x3f15b0 is_obstacle`（1 处）、`0x4ebbe0 simplify_recursive`（T79：只被进化器调用 —— 需在本函数内复核是否真出现）。
+* 段语义目标：把「输入（函数 token + 起止 x）→ 输出（点序列）」的**边界与裁剪规则**定到指令级。
+* 本函数 1220 条指令，`F3 → F1` 的最低要求（J5）是**真名挂到 `impl GraphwarPathCalculator` 且函数体在**；
+  函数体来源只许是**已复核的指令序列**，不许拿 `0x3c2530`（采样器）的既有实现冒充 —— 两者**不是同一个函数**
+  （我们的 `src/graphwar_path_calculator.rs` 装的是 `0x3c2530`，`docs/02` §20 已写明）。
+
+### 2.4 `0x51d080`（`calculate_functions_old`，变体 B）
+
+* T71 登记的三条优先问题（**本轮必须逐条回答，回答不了就写 `blocked`**）：
+  1. **25 s 预算判据**：预算是哪个 f64、在哪个偏移、和谁比（`>` 还是 `>=`）；
+  2. **λ 的来源**：λ 是从哪里读的（config？常量？`0x19f6d0 = 0.5` 是 λ 还是别的）；
+  3. **接受判据**：子代被接受的条件（分数严格大于？含平手？）；
+* 已知锚：`0x51a750 score_function`、`0x4eb9d0`（求值器）/`0x4ebbe0 simplify_recursive`、
+  `0x47dec0`、f64 常量 `0x19f6d0 = 0.5`；唯一引用是重定位槽 `0x9bc250` 的使用点 `0x51d312`。
+* ⚠️ **红线上轮已踩过（`docs/06` §123.5）**：把 vaddr 写进某个 `fn` 的 doc 注释会让
+  `function_coverage.py` 的 P2 判据**假抬 F1**。本轮规矩：**vaddr 只写进函数体内能自证的注释**
+  （即该 fn 确实实现了那段指令），登记用的清单进 `fixtures/`，不进 `src/`。
+
+## 3. 对拍方案（三层，**能到哪层报哪层**）
+
+| 层 | 对象 | 手段 | 期望 |
+|---|---|---|---|
+| **L-A** | 段内**叶算术**（无 `call`、无外部内存写） | `tools/heavy2_seg_truth.py`：unicorn 装载真机器码，给定初值执行段，导出参 | 能做 ⇒ 报 `逐位` |
+| **L-B** | 已定名的子函数（`0x3c2530` / `0x3f11e0` / `0x3f15b0` / `0x4628d0` 等） | 复用既有 `tools/crossarch_emu.py::X86` / `tools/denom_drawers_truth.py` 范式 | 只**引用**既有结论，不重跑（除 L-A 需要的） |
+| **L-C** | **整函数** `0x3c2bc0` end-to-end | 需要在 unicorn 里现搭：`HashBrown` 士兵表（`HashMap<u32,(f64,f64)>`）、1000×600 掩膜、config 结构体、4 张 `Lazy` 全局表 | **预注册为"大概率做不到"**；做不到就写清缺哪一样 |
+
+**L-C 的诚实条款**：整函数**不允许**用"我方的实现跑出来的值"当真值。若 L-C 跑不起来，
+本轮对该函数只能报 `观测`（段结构 + 数据形状）+ 叶段 `逐位`，**绝不**报"整函数逐位"。
+
+## 4. 预期读数（做完回头对；对不上就照实写）
+
+| 量 | 改前 | 预期 |
+|---|---|---|
+| F3（527 分母内） | 114 | **111**（三条都落 ⇒ −3；若 `0x51d080` 卡住 ⇒ 112） |
+| 口径 A（含 na，527） | 341/527 = 64.7 % | 344/527 = 65.3 %（−3 F3 时） |
+| **口径 B（剔 na，438，招牌）** | **341/438 = 77.9 %** | **344/438 = 78.5 %** |
+| 严格 1:1（R6） | 264/527 = 50.1 % | **预期不动**：真名指认不提高 1:1 上限（同 §159 的口径） |
+| D_A（分母外加 X=132，659） | 341/659 = 51.7 % | 344/659 = 52.2 % |
+
+（口径定义与三数分报规矩见 `docs/06` §159.0；**本文件不许在跑完后改预期**，只能在 §9 追加勘误。）
+
+## 5. 明确**不做**的事
+
+1. 不把"行为等价的模型"写成"逐条还原的函数体"。段结构 = `观测`，数值 = `逐位`（仅 J4 达标段），
+   两者都要在 `src/` 注释里标清；`docs/06` §162 要列出**哪些段只是 `观测`**。
+2. 不改 `tools/function_coverage.py` / `fixtures/function_coverage.tsv`（计分工具与生成物是别人的地盘，
+   且改它等于改口径 —— T39 的教训见 §123.5）。
+3. 不动 `src/graphwar_game_state_manager.rs` / `graphwar_level_generator.rs` / `graphwar_remote_event_handler.rs`（t114 在做）、
+   `src/math_function.rs`（t108 刚动）、`client/**`、门槛/护栏文件。
+4. 不做"整函数一次落地"。2624 条指令一轮写完 = 编语义，是红线。
+
+## 6. 与别人的接缝
+
+* `0x3c2bc0` 的两个调用点（`0x471825` 真开火 / `0x51a9a1` AI 评分）都在**别人**的文件里，本轮只读。
+* `0x51d080` 的调用者是 `0x47a300`（`graphwar_computer_player_manager` 一侧），T109 已落 `computer_function_thread`，本轮只读。
+
+## 7. 复跑命令（全部本机可跑）
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/heavy2_bbmap.py --va 0x3c2bc0 --tsv .agent-work/t115/bb_3c2bc0.tsv     # 530 块 / 14 SCC
+$PY tools/heavy2_bbmap.py --va 0x467530 --tsv .agent-work/t115/bb_467530.tsv     # 166 块 / 2 SCC
+$PY tools/heavy2_bbmap.py --va 0x51d080 --tsv .agent-work/t115/bb_51d080.tsv     # 277 块 / 2 SCC
+$PY tools/addr_probe.py fde 0x3c2bc0     # 0x3c2bc0..0x3c5c4d size 0x308d
+$PY tools/heavy2_seg_truth.py            # L-A 段级真值（真机器码 + unicorn）
+$PY tools/heavy2_seg_truth.py --check    # 只比已入库夹具
+```
+
+## 8. 门槛（做完必跑，读数原样进 docs/06 §162）
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+cargo test --offline                              # 目标 1790/0/1ignored
+cargo test --offline --features gdext-bindings    # 目标 1950/0/1ignored
+python3 tools/coverage_matrix.py --check          # OK
+python3 tools/check_doc_refs.py                   # rc=0
+python3 tools/docsec.py check docs/06-verification.md
+python3 tools/boundary_audit.py --check           # mismatch 0
+# 三轴（语料 = 冻结快照 401 份回放，目录 403 条目）
+cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fire  --policy default --json f.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json b.jsonl
+cargo run --release --offline -q --example batch_conv   -- --dir $R --policy strict --drive batch --json c.jsonl
+# 目标 647 / 647 / 637，一位不退
+```
+
+## 9. 勘误记录（跑完后追加，**不许改上面的正文**）
+
+（空）
