@@ -36183,3 +36183,187 @@ python3 tools/function_coverage.py --check     # 只机检、不写文件；任�
 `fixtures/boundary_audit.tsv`、`docs/coverage-matrix.tsv` / `docs/149-coverage-matrix.md`（`src/` 没变 ⇒ 不用重跑）、
 `tools/**` 里除 `function_coverage.py` 外的所有脚本（`addr_probe.py`/`f3_triage.py`/`merge_check.py` 都是**只读使用**）、
 门槛/护栏文件、冻结回放快照（401 份只读）、`docs/00-status.md` / `README.md` / `docs/02` / `docs/16`。
+
+---
+
+## 175. T131 `docs/guide/` 的**证据档欠账全量盘点**：226 处 `[推断]`/`[未知]` 建账 → **48 条升档**（A 38 + 新取证 10）、**127 条留在原档并写明缺什么**，四档 9 章 `61/536/128/81 → 94/553/100/74`（2026-11-29，任务 `task-122` / 分支 `agent/guide-debt`）
+
+### 175.0 一句话判决
+
+手册（`docs/guide/`）以前只被**单向**审过：T68（§111）把 `[逐位]` 收紧（降）、T74（§120）把 50 条 `[推断]` 补证据（抽样升）。
+**"`[推断]` 里有多少其实仓库早就有物证"从没全量盘过。** 本轮把 226 处（`[推断]` 139 + `[未知]` 87）一条不落建账，
+按预注册的 A/B/C/M 四类处置：**升档 48 条**、**127 条 C 类保持原档并就地写清缺什么**、
+**10 条 B 类写死取证命令留待下一轮**、**41 条元引用不参与分母**。
+`[逐位]` 61→94、`[观测]` 536→553、`[推断]` 128→100、`[未知]` 81→74（9 章正文口径）。
+
+> **这一节的红线是"不许把推断装成结论"**，所以下面所有读数都带复跑命令，
+> 且**升档条数（48）与 `[推断]` 减少条数（28）分开报** —— 两个数不同，原因见 §175.5。
+
+**没碰**：`src/**`（一行没动 ⇒ cargo/gdext 条数 = 基线）、`client/**`、`tools/**`（`addr_probe.py`/`bitexact_run.py` 只读使用）、
+`docs/02`/`docs/07`/`docs/08`/`docs/09`/`docs/16`/`docs/17`/`docs/147`/`docs/150`（只引用）、
+门槛/护栏文件、冻结快照 401 份（只读）、`fixtures/na_ledger_full.tsv` / `fixtures/function_coverage.tsv`（生成物，未重跑）。
+**只动**：`docs/guide/**`、`docs/21-guide-manual.md`、本节、以及三个新建的 `fixtures/guide_*.{tsv,txt,py}`。
+
+### 175.1 预注册与顺序（可查）
+
+| 顺序 | commit | 内容 |
+|---|---|---|
+| ① 建账 | `cc7f132` | `fixtures/guide_debt.tsv`（226 行）+ `fixtures/guide_debt_recount.py`（复算器） |
+| ② 预注册 | `d3c0c27` | `fixtures/guide_debt_plan.txt`：A1–A4 / B / C / M 判据、逐条落点、B 类命令、七桶、红线 R1–R6 |
+| ③ 取证 | `653c7fd` | `fixtures/guide_evidence_probes.{txt,tsv}`（18 条真函数探针 + 2 段反汇编 + 1 次 `.rodata` 全文件扫描） |
+| ④ 改文档 | 之后 10 个 commit | 按章改（01/02/03/04/05/06/07/08/bot/README），**只改行内文字、不增删行** |
+
+⚠️ **诚实说明**：`fixtures/guide_evidence_probes.*` 里那 18 条探针与两段反汇编，**实际执行时间早于 ② 的 commit**（起草 plan 时就在跑）；
+但 `docs/guide/**` 的**任何**改动都发生在 ②③ 之后。判据（§1）在动手改文档前就已固定，没有"跑完再改判据"。
+
+### 175.2 三个数别混（这是本节最容易虚报的地方）
+
+| 数 | 含义 |
+|---|---|
+| **226** | `docs/guide/*.md`（**含 `README.md` 自身**）里 `[推断]`+`[未知]` 的标记出现次数 = 建账总数 |
+| **209** | 其中 9 章正文（= `README` §3 统计表的口径；建账时刻 128 + 81） |
+| **41** | 其中是**元引用**（图例 / 统计表表头 / "原写 `[推断]`，已升级"这类历史注记）—— 不是对游戏行为的结论 |
+
+⇒ `226 = A38 + B20 + C127 + M41`。**M 不进四档分母**；差 226−209−41 = **README 自身 17 条**（本轮新增 §7 后变多，见 §175.7）。
+
+### 175.3 A 类 38 条：拿仓库里**已有**的物证升档（举例 8 条，全表在台账第 8 列）
+
+| 手册结论 | 原档 | 新档 | 指到的来源（可 grep） |
+|---|---|---|---|
+| `sqrt(x)`/`log(x)`/`x^0.5` 在射手心里 `x<0` ⇒ 整发只剩起点 | `[推断]` | **`[逐位]`** | `fixtures/path.tsv` 的 `sqrt`/`log` Normal 组 **L101/103/105/107/109/111 全是 n=1**（真采样器 `0x3c2530` 直调）+ §120.2② 12/12 |
+| `1/x`、`log(abs(x))` ⇒ 停在棋盘中线附近 | `[推断]` | **`[逐位]`** | §120.2②：`1/x+1` → **1521 点**停在 `(-0.0625,−14.9988)`；`log(abs(x))` → **1546 点**停在 `(0,−14.9934)` |
+| 弧长预算 = 200 游戏单位；`sin(100x)` 跑不远 | `[推断]` | **`[逐位]`** | 预算基数 `200.0`@`0x19f8c0`（`0x3c25bd` 载入）+ 预算耗尽时点数恰好 `(200/0.01)+1 = 20001`（§120.2②） |
+| `tan(x)` 在 `π/2` 附近"会突然越界" | `[推断]` | **`[逐位]`** | `fixtures/path.tsv` `tan` **L209/L211**：Normal、`x0=0` → **62 点**、在 `x=1.504` 就 `y=14.912` 撞界 |
+| 屏幕 y 轴朝上还是朝下（两处） | `[未知]` | **`[观测]`** | `fixtures/board_geometry_equiv.tsv`：`frame_corner_TL` 行 `board_y=+15 ⇒ px_y=195.3`、`frame_corner_BL` `−15 ⇒ 962.7`；反面对照 `ctl_y_no_flip` 差 **767.4 px** |
+| AI 的"距离项"相对 `2e6` 可忽略 / 命中项带符号 | `[推断]` | **`[逐位]`** | §131：`0x51b0d9 subsd xmm1,[rsp+8]`（初值 `1e6`@`0x19fb30`）、异队 `0x51ae62 inc` / 同队 `0x51ae51 dec`；22/22 + 17/17 位型相同 |
+| 音效↔事件映射"未知" | `[未知]` | **`[观测]`** | `fixtures/audio_event_map.tsv`（44 行真值：5 资源槽 ↔ 5 条 mp3 ↔ 4 条订阅事件）+ §70 |
+| `GameRemoved` 真的会发吗 | `[推断]` | **`[观测]`** | §110.1：**抓到 tag 64 的 `GameRemoved` 1 帧（broker→client）**，在 `fixtures/protocol_live_frames.jsonl` |
+
+其余 A 类（`docs/150` §4/§5 的胜负与复原判定点、`docs/147` §4 的"AI 评分调的就是真结算函数"、§162 的 ODE 搜索段表、
+`docs/archive/122` §7 #1 的自伤免疫地址链、README 的"打掉一半靶子"等）见台账 `class=A` 的 38 行。
+
+### 175.4 B 类 20 条：本轮**新取证** 10 条（另 10 条命令写死留待下一轮）
+
+产物：`fixtures/guide_evidence_probes.txt`（输入 + 复跑命令）+ `fixtures/guide_evidence_probes.tsv`（结果表）。
+真侧 = `tools/bitexact_run.py real`（unicorn 直调原版 `.so`）；本侧 = `examples/bitexact_harness`。
+
+| 取证 | 读数 | 结掉的手册条目 |
+|---|---|---|
+| 采样器 11 条探针（`--mode path`） | 两侧**整文件逐字节相同**。`y'=0`→2774 点 y 恒 −3；`y'=0.5`→2972 点 y −3→+9.9981；`y'=y`→1217 点 x 只到 0.6091 撞 −14.9944；常数函数→2774 点 y 恒 −3；`x−2`→2400 点撞 +14.9925；`3sin(x+1)−3`→5911 点（≈59.1 弧长）vs `4·m·A=49.7`；`sin(100(x+1))−3`→**20001 点但 x 只到 2.1276** | 05 章"ODE 三条""常数=水平线""kx 直线""振幅/频率花光预算"，共 5 条升档 |
+| 解析器 7 条探针（`--mode parse`） | 两侧 **tag 序列 + CONST 位型完全一致**。`(x)`→1 token、`((x+1))`→3、`sin((x))`→2、`x)`→1、`()`→0、`x)))+24`→3（`x + 24`，多余的 `))` 被丢掉）、`(x+1)(x-1)`→7；**全程无 tag 18/19** | 02 章 §11 的"括号是否保留"（→`[逐位]`）与"多余右括号容错"（→`[观测]`），2 条 |
+| 反汇编 `0x418820` + `0x8ab200` + `.rodata` | 循环 `i=0..0x14`（21 个按钮）→ 拼 `"level_"+i`（`0x418892 mov word[rax+4],0x5f6c` / `0x418898 mov dword[rax],0x6576656c`）→ 取节点（`0x3ab390`）→ `0x418a10 cmp ebp,[rsp+0x34]` + `0x418a14 setbe sil` → `0x8ab200` = **`CanvasItem::set_visible(bool)`**（`.rodata 0x29ef2d` 的 `CanvasItem…set_visible…`、`0x29ef4c` 串长 `0xb`） | 03 章"`level_n` = 可以点开第 n 关""`0x418820` 把按钮改成什么样""解锁在 UI 上怎么表现"，3 条（**不是 `disabled`、不是换图，是 `visible=(i<=N)`**） |
+| `.rodata` 全文件扫描 `42970` | 全 `.so` 只有 1 处 `"42970"`，在 `0x1bdcc5` 起 `BROKER_ADDRESS` 帮助文本里：**"…(e.g. 127.0.0.1:42970). If not specified, the address is fetched from https://graphwar.com/graphwar_II_ip.txt"**；另两处 u32 命中在跳表（`0x2900c4`）⇒ **无硬编码默认端口**。同段文本：`SERVER_PORT` = "**If not specified, the OS picks a free port**" | 07 章"原版是否另有硬编码默认端口""服务端端口的选择规则"，2 条 |
+
+**未做的 10 条**（B 类 BN，命令写死在 `fixtures/guide_debt_plan.txt` §3-B，不是"不可升"）：
+AI 每回合重跑（idx12）、实体记录 `+0x18` 就是 radius 的写入口（idx13）、`function_mode` 到 `0x51d080` 的派发（idx84/85/86）、
+bot 的斜率/偏移来源（idx89）、`computer_player_manager` 的 map 键与游标（idx98）、AI 侧 config 是否启用障碍（idx212）、
+`0x3f27d0` 写回（idx221）、分数数组读哪个下标（idx222）。
+
+### 175.5 **升档 48 条，为什么 `[推断]` 只减 28 条**（这一节最容易被误读）
+
+预注册 §6 R2 写死了"**混合条只许拆开标**"。典型：
+
+```text
+原：| 两者都不是"打偏"：整发只有起点，等于白扔一个回合 | [推断]（由上面两条推出…） |
+新：| 两者都不是"打偏"：整发只有起点、等于白扔一个回合 |
+    | [逐位]（"只剩起点"：path.tsv sqrt/log Normal 组 n=1）+ [推断]（"白扔一个回合"缺一局录像的空放计数） |
+```
+
+⇒ 一条 `[推断]` 变成"`[逐位]` + `[推断]`"：**档位升了，标记总数不减**。这样的拆开标本轮有十几条；
+另有若干 C 类在补"缺什么"的同时引了 `[逐位]` 支撑（档位不动、`[逐位]` 计数 +1）。
+所以正确的读法是：**`[逐位]`+`[观测]` 共 +50（48 条升档 + 2 条支撑引用），`[推断]`+`[未知]` 共 −35**。
+两个指标必须分开报，**不能**用"升档 48 条"去说"推断减了 48 条"。
+
+### 175.6 C 类 127 条：分七桶，且**一条都没升**（红线的实证）
+
+| 桶 | 缺什么 | 条数 |
+|---|---|---|
+| C3 | 特定样本（并列到达 / 部分命中 / 同时清场 / 空放 / `Subscribe` 报文 / 其它 8 个对手关…） | 38 |
+| C4 | 运行时观测（frida 断点计数、tick 与状态迁移对齐、真机 `local_ip.config`、逐 tick 位置） | 32 |
+| C7 | 战术推论（机制已知，缺实战对局/胜率） | 30 |
+| C6 | 负命题 / 游戏不可达（没有字节能证明"没有"；`step≈50` 越界域不可达） | 11 |
+| C2 | 原版真帧（回合上限用尽的画面、`alive` 的表现、回放播放屏） | 7 |
+| C1 | 服务端二进制 / 权威判定点定位 | 5 |
+| C8 | 我方实现决策（不是真值问题） | 4 |
+
+**这一栏的意义是"我没升它们"**：127 条里没有一条被改成 `[观测]`/`[逐位]`。其中 `docs/guide/08` §7 的
+"缓冲无上限"（负命题）上一轮已论证过不可升（§120 的 I 类遗留），本轮**没有重试**。
+
+### 175.7 C 类的两处"就地补"与三处新发现
+
+1. **一条真矛盾（新登记 `docs/21` §3.1.16 #16）**：`docs/guide/08` 的"`LifeInfo` 缺省视为**活着**"与
+   `docs/150` §7 #7 的"`is_alive`（`0x454950`）**缺省返回 `2`**（在 `0x475b8c test al,1` 里判成**不活**）"
+   是**两层**说法（报文层 vs 管理器层），哪一层是原版真实行为**没有被单独观测过** ⇒ 保持 `[推断]` + 写明缺什么 + 登记矛盾。
+2. **一条"计划被当成读数"的风险（就地写进 `docs/guide/06`）**：§44.7.3 表里"每 tick 一条 `TickEvent`、
+   每 60 条一条 `TickRequest`、11% 帧为空"的列名是**"接上之后"（预期）**，不是抓包读数 ⇒
+   手册 06 章那条 `[未知]` **不能**拿它升档。真读数只有"帧 30–67 fps 时 tick 恒 60.00/s、每帧 0/1/2 个 tick"（§44 标题）。
+3. **手册两处表述纠正（不改结论层）**：
+   ① `docs/guide/05` §2 写"水平线向右**无限延伸**"—— 错，到棋盘边界 `x=±25` 就停（`path.tsv` `const0`：101 点、x 到 24.902）；
+   ② 同章 §3 的"每来回 ≈ `4·m·A`"是**下界**，本轮实测高约 **19%**（AR1：5911 点 ≈ 59.1 弧长 vs `4·m·A = 49.7`）。
+
+### 175.8 四档变化（9 章正文，`docs/guide/README.md` §3 的口径，已逐格对账）
+
+| | `[逐位]` | `[观测]` | `[推断]` | `[未知]` |
+|---|---|---|---|---|
+| 改前 | 61 | 536 | 128 | 81 |
+| 改后 | **94** | **553** | **100** | **74** |
+| Δ | +33 | +17 | −28 | −7 |
+
+按章的改前→改后（逐格由复算器打出来，不是手抄）：
+
+| 章 | 逐位 | 观测 | 推断 | 未知 |
+|---|---|---|---|---|
+| 01 | 7→8 | 90→91 | 19→17 | 17→18 |
+| 02 | 29→37 | 48→50 | 12→6 | 6→2 |
+| 03 | 4→6 | 87→93 | 11→8 | 14→13 |
+| 04 | 11→14 | 61→61 | 13→11 | 6→6 |
+| 05 | 1→20 | 55→55 | 34→22 | 2→2 |
+| 06 | 3→3 | 42→43 | 6→6 | 10→10 |
+| 07 | 1→1 | 56→60 | 7→6 | 12→10 |
+| 08 | 2→2 | 46→46 | 4→4 | 9→9 |
+| bot | 3→3 | 51→54 | 22→20 | 5→4 |
+
+⚠️ 01 章 `[未知]` 17→**18**（+1）不是退化：那条"打靶关失败时胜方取 Team2"被**拆开标**成
+"`[逐位]`（写死 Team2 的两条指令）+ `[未知]`（画面上怎么呈现）"，原来的 1 条 `[推断]` 拆成了 1 条 `[逐位]` + 1 条 `[未知]`。
+
+### 175.9 复跑命令（全部离线，不跑游戏、不动冻结语料）
+
+```bash
+# ① 四档重数 + 台账分类重数 + 与 README §3 逐格对账（纯标准库，rc≠0 就是没对上）
+python3 fixtures/guide_debt_recount.py
+python3 fixtures/guide_debt_recount.py --tsv      # 逐行看 226 条
+
+# ② B 类新取证复跑（真侧需要 .reference/game/libgraphwarrust.so；本侧要先 build example）
+export GW2_SO=$PWD/.reference/game/libgraphwarrust.so
+export CARGO_TARGET_DIR=$PWD/.cargo-target        # cargo build --release --offline --example bitexact_harness
+.reference/venv/bin/python tools/bitexact_run.py real --mode path --in fixtures/guide_evidence_probes.txt --out /tmp/p_real.txt
+.reference/venv/bin/python tools/bitexact_run.py ours --mode path --in fixtures/guide_evidence_probes.txt --out /tmp/p_ours.txt
+cmp /tmp/p_real.txt /tmp/p_ours.txt               # 空白输出 = 逐字节相同（本轮实测）
+.reference/venv/bin/python tools/bitexact_run.py real --mode parse --in fixtures/guide_evidence_probes.txt --out /tmp/q_real.txt
+.reference/venv/bin/python tools/bitexact_run.py ours --mode parse --in fixtures/guide_evidence_probes.txt --out /tmp/q_ours.txt
+#   parse 段两侧**不是整文件相同**：非 CONST token 的 value 字段不是契约（原版是未初始化内存）⇒ 只比 tag + CONST 位型
+
+# ③ 反汇编取证复跑
+export GW2_PROBE_CACHE=$PWD/.agent-work/addr-audit/probe_index.pkl
+.reference/venv/bin/python tools/addr_probe.py dis 0x418820     # → 看 0x418a10 cmp ebp,[rsp+0x34] / 0x418a14 setbe
+.reference/venv/bin/python tools/addr_probe.py dis 0x8ab200     # → .rodata 0x29ef2d / 0x29ef4c(=set_visible, len 0xb)
+.reference/venv/bin/python - <<'PY'                              # → .rodata 里唯一一处 "42970"
+raw=open('.reference/game/libgraphwarrust.so','rb').read(); i=raw.find(b'42970'); print(hex(i), raw[i-160:i+80])
+PY
+
+# ④ 文档结构/引用门槛
+python3 tools/docsec.py check docs/06-verification.md
+python3 tools/check_doc_refs.py
+```
+
+### 175.10 遗留（下一任直接接这几条）
+
+1. **B 类未做 10 条**：命令在 `fixtures/guide_debt_plan.txt` §3-B（BN-1…BN-10），都是"读一段反汇编/一次 callers"级别的活。
+2. **C3 的 38 条**要样本：多杀并列到达、`level_3` 部分命中、同时回合双方同时清场、单发关空放、
+   真实 `Subscribe` 报文、`level_replay` 那份"关卡录像"。**新样本另开目录，不许进 401 份冻结快照**。
+3. **C4 的 32 条**要运行时：frida 断点计数（自伤免疫 `0x3c4452`）、tick ↔ 状态迁移对齐、逐 tick 位置、
+   真机 `local_ip.config`、`0x800000000000004a` 那个 `HashMap` 键。
+4. **`docs/guide/05` 章头**那句"本章几乎每一条都是 `[推断]`"本轮**没改**（它讲的是"打法"那一层，那 22 条确实仍是 `[推断]`），
+   但 05 章的 `[逐位]` 从 1 涨到 20 —— 下次有人读章头时容易误会，是否改写章头留给 lead 决定（本轮不改结论正文之外的东西）。
+5. **本轮没做价值判断**：`[推断]`→`[观测]`/`[逐位]` 只判**证据强度**，不判**结论对错**（对错那条线是 §107/§123）。
+   若下一轮要审"升级后这些结论本身对不对"，那是另一件事。
