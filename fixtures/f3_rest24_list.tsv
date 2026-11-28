@@ -1,0 +1,35 @@
+# f3_rest24_list.tsv —— T119：527 分母内 F3 **「缺边界」这一档的 23 条全量清单**（不是抽样）
+# 数据源与复算命令（两条都是纯读，不改生成物）：
+#   awk -F'\t' '!/^#/ && $7=="F3" && ($8=="register-only"||$8=="named-miss"||$8=="parent-missing")' fixtures/function_coverage.tsv
+#   .reference/venv/bin/python tools/addr_probe.py --so .reference/game/libgraphwarrust.so fde <vaddr>   # 逐条补 FDE
+#   .reference/venv/bin/python tools/addr_probe.py --so .reference/game/libgraphwarrust.so locs <vaddr>  # 逐条补 Location
+# 二进制口径：.reference/game/libgraphwarrust.so md5 b156c315693f3cf69bc1282225c3c1a0 / 10 227 896 B（Linux 2.0.60），地址一律 ELF vaddr。
+# **复核结论**：23 条的 FDE 大小与 T111 `fixtures/f3_boundary_list.tsv` 的 33 条快照**逐条相同**（0x4eb86a / 0x4eccb3 两条是
+#   「内联在别人 FDE 里」的 Ghidra funcstart，大小按**宿主 FDE** 记，见这两行的「命名复核」列）。
+# 优先级：按 FDE 大小升序（先把能拿的拿下）；重活（>2000 B）置后。X = 与并发 teammate 的写入范围重叠，本轮不动。
+# 名字复核：拿 fixtures/name_to_addr.tsv（arm64 symtab 真名 + panic::Location join）对 vaddr 再查一遍，
+#   防止「named-miss」是扫描器口径造成的假阴性。
+vaddr	名字	名字来源	原版模块	我方文件	子类	FDE范围	FDE大小(B)	Location条数	T111优先级	写入冲突	名字复核(T119)	本轮判定	落点
+0x4c5c00	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	naming_android	graphwar_game_client.rs	src/graphwar_game_client.rs	register-only	0x4c5c00..0x4c5ca9	169	2	P1	—	FDE起点有真名：—	待定	—
+0x4c5cb0	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	naming_android	graphwar_game_client.rs	src/graphwar_game_client.rs	register-only	0x4c5cb0..0x4c5d59	169	2	P1	—	FDE起点有真名：—	待定	—
+0x4c5d60	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	naming_android	graphwar_game_client.rs	src/graphwar_game_client.rs	register-only	0x4c5d60..0x4c5e09	169	2	P1	—	FDE起点有真名：—	待定	—
+0x4eb86a	math_function.rs::MathFunction::remove_offset	v2唯一锚	math_function.rs	src/math_function.rs+src/math_function/to_text.rs	named-miss	0x4eb830..0x4eb920	240	2	P1	—	FDE起点有真名：math_function::MathFunction::remove_offset[唯一锚]	待定	—
+0x4e9590	graphwar_root_node::?::_	hyb:歧义	graphwar_lan_vbox.rs	src/graphwar_lan_vbox.rs	register-only	0x4e9590..0x4e972c	412	1	P2	—	FDE起点有真名：—	待定	—
+0x4e91d0	axis_drawer::?::_	hyb:歧义	graphwar_lan_vbox.rs	src/graphwar_lan_vbox.rs	register-only	0x4e91d0..0x4e937a	426	1	P2	—	FDE起点有真名：—	待定	—
+0x463170	graphwar_turn_manager.rs::GraphwarTurnManager::set_end_of_turn_tick	v2唯一锚	graphwar_turn_manager.rs	src/graphwar_turn_manager.rs	named-miss	0x463170..0x463339	457	2	P1	—	同名一致	待定	—
+0x4e9380	graphwar_root_node::?::_	hyb:歧义	graphwar_lan_vbox.rs	src/graphwar_lan_vbox.rs	register-only	0x4e9380..0x4e958f	527	1	P2	—	FDE起点有真名：—	待定	—
+0x4e8f80	graphwar_root_node::?::_	hyb:歧义	graphwar_lan_vbox.rs	src/graphwar_lan_vbox.rs	register-only	0x4e8f80..0x4e91c5	581	1	P2	—	FDE起点有真名：—	待定	—
+0x3d4fa0	graphwar_game_recorder.rs::GraphwarGameRecorder::subscribe_to_events::{{closure}}	v2唯一锚	graphwar_game_recorder.rs	src/graphwar_game_recorder.rs	parent-missing	0x3d4fa0..0x3d5258	696	3	P2	—	同名一致	待定	—
+0x477140	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_new_connection_event	v2唯一锚	graphwar_game_state_manager.rs	src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs	register-only	0x477140..0x477407	711	8	P1	X:t118	同名一致	待定	—
+0x5238c0	—	—	graphwar_audio_control.rs	src/graphwar_audio_control.rs	register-only	0x5238c0..0x523c18	856	1	P1	—	FDE起点有真名：—	待定	—
+0x4c1ae0	graphwar_setup_control::GraphwarSetupControl::clear_state	hyb:高置信	graphwar_texture_loader.rs	src/graphwar_texture_loader.rs	register-only	0x4c1ae0..0x4c1e3b	859	1	P2	—	同名一致	待定	—
+0x522070	—	—	graphwar_play_screen_control.rs	src/graphwar_play_screen_control.rs	register-only	0x522070..0x5224e7	1143	5	X	X:t120	FDE起点有真名：—	待定	—
+0x474490	graphwar_game_state_manager.rs::GraphwarGameStateManager::setup_and_start_game	v2唯一锚	graphwar_game_state_manager.rs	src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs	named-miss	0x474490..0x474a04	1396	7	P1	X:t118	同名一致	待定	—
+0x477540	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_connection_removed_event	v2唯一锚	graphwar_game_state_manager.rs	src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs	register-only	0x477540..0x477adb	1435	7	P1	X:t118	同名一致	待定	—
+0x44f990	graphwar_game_server.rs::GraphwarGameServer::start	v2唯一锚	graphwar_game_server.rs	src/graphwar_game_server.rs+src/server.rs	named-miss	0x44f990..0x4500bc	1836	1	P3	—	同名一致	待定	—
+0x465a70	graphwar_level_generator.rs::GraphwarLevelGenerator::place_entity	v2唯一锚	graphwar_level_generator.rs	src/graphwar_level_generator.rs+src/graphwar_level_generator/tables.rs	register-only	0x465a70..0x46619c	1836	9	P3	—	同名一致	待定	—
+0x44e8f0	graphwar_game_server.rs::GameServerData::subscribe_to_room_info_updates::{{closure}}	v2唯一锚	graphwar_game_server.rs	src/graphwar_game_server.rs+src/server.rs	parent-missing	0x44e8f0..0x44f1e9	2297	19	P3	—	同名一致	待定	—
+0x4661a0	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_level::{{closure}}	v2唯一锚	graphwar_level_generator.rs	src/graphwar_level_generator.rs+src/graphwar_level_generator/tables.rs	parent-missing	0x4661a0..0x466c15	2677	5	P2	—	同名一致	待定	—
+0x4eccb3	math_function.rs::MathFunction::to_string_recursive	v2唯一锚	math_function.rs	src/math_function.rs+src/math_function/to_text.rs	named-miss	0x4ec160..0x4ed66e	5390	1	P3	—	FDE起点有真名：math_function::MathFunction::to_string_recursive[唯一锚]	待定	—
+0x467530	graphwar_path_calculator.rs::GraphwarPathCalculator::calculate_paths	v2唯一锚	graphwar_path_calculator.rs	src/graphwar_path_calculator.rs	register-only	0x467530..0x468a47	5399	9	P3	—	同名一致	待定	—
+0x51d080	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::calculate_functions_old	v2唯一锚	graphwar_function_evolutionator.rs	src/graphwar_function_evolutionator.rs	register-only	0x51d080..0x51eb86	6918	4	P3	—	同名一致	待定	—
