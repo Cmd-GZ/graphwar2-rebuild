@@ -29,6 +29,11 @@ std_match_play_px_raw	1403	——	1766 / 1802	改前 +300 px 内	FAIL（+363 / +
 std_match_play_ratio	0.0630%	——	0.0793% / 0.0809%	——	——	观测	同上
 std_L2_blocks_over	0	——	0	0 块	PASS	观测	同上
 replay_vee_face_color	383838（灰=禁用）	——	383838（灰=禁用）	不许翻绿	PASS	观测（真窗口帧 + 运行时读数）	cap_replay.sh
+# rebase 到新 master（bd97145）之后的复验（2026-11-29 00:57）：同一套代码 + master 新进来的 T114/T115/T117 改动
+# （T117 动过 play_screen.gd 的联机 TurnManager 读核对 ⇒ 士兵/名字标签那层残差略有位移）
+tear_whole_px_masked_median_rebase_verify	——	——	1519（raw 1789）	<=2000	PASS	观测	同 §161.4 ②③
+tear_B1_B2_rebase_verify	——	——	0 / 0	<=500	PASS	观测	同 §161.4 ⑤
+headless_14_rebase_verify	——	——	1975 / 0（14 份全绿）	不许退	PASS	观测	for f in …*_check.gd
 # 采集有效性（本轮实测必须加）：`--flow match` 的 LAN 大厅行是广播驱动的，行没出现时 Join 会点空
 # ⇒ 6 次采集坏 2 次（`serve.jsonl` 一条 `accepted` 都没有）。判据 = `serve.jsonl` 有 accepted，
 # 否则该次判不可用并重跑（cap_retry.sh）。真实读数全部来自 accepted=1 的那次。

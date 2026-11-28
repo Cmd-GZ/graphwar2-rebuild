@@ -32075,6 +32075,12 @@ if draw_frame { self.feed_functions(); }        // 喂点循环也在闸门内�
 
 对局中**没退**：`match_play` #26 那一帧我方棋盘框仍在（逐行 `dark_px` 1000，与改前逐值相同）。
 
+> **rebase 到新 master `bd97145` 之后的复验**（2026-11-29 00:57，同一套代码 + master 新进来的
+> T114/T115/T117 改动）：`B1` **0 px** / `B2` **0 px** / `B3` **1 684 px**；`D_tear` masked 中位数
+> **1 519 px**（raw 1 789）—— 比 rebase 前的 1 140 px 高 379 px，全部落在**士兵/名字标签**那条带上
+> （bbox `[265,782,1738,1156]`），仍在预注册判据 **≤2 000 px** 内；headless 14 脚本复验 **1 975 / 0**（未变）。
+> 两轮读数都记在 `fixtures/pixel_teardown_results.tsv` 里。
+
 ### 161.4 读数口径与复跑命令
 
 拆场 regime 的驱动是 `tools/frame_capture.py` 的 **scratch 拷贝**（仓库里那份一行没改），
