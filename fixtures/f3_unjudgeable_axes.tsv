@@ -1,0 +1,11 @@
+# f3_unjudgeable_axes.tsv —— T121 正对照 P1 的分层结果（tools/f3_unjudgeable.py axes 生成，不要手改）
+# 人群 = fixtures/name_to_addr_v2.tsv 里 role=outer 且有 x86 地址的 312 条**已有真名**的地址。
+# 做法 = 把真名藏起来，只用**单一参照构建**按 R1/R2 同一条机制（G1 尺寸比 + G2 键集包含）重算。
+# `hit` = 唯一候选且等于真名；`wrong` = 唯一候选但**不等于**真名（= 该轴的假阳性）；`multi` = ≥2 候选（沉默）；`none` = 0 候选（沉默）。
+# ⚠ 这是**跨构建复现率**，不是推理链：这些真名本身有一部分就来自同一批参照构建 —— 它量的是「单构建能不能独立撑住这个名字」。
+分组	条数	android_hit	android_wrong	android_silent	win_hit	win_wrong	win_silent	winold_hit	winold_wrong	winold_silent	R1R2_hit	R1R2_wrong	R1R2_silent
+1键组	230	224	0	6	218	3	9	133	1	96	224	2	4
+2-3键组	7	7	0	0	6	0	1	2	0	5	7	0	0
+4-7键组	7	7	0	0	4	0	3	0	0	7	7	0	0
+8+键组	68	66	0	2	64	0	4	0	0	68	67	0	1
+**合计**	312	304	0	8	292	3	17	135	1	176	305	2	5
