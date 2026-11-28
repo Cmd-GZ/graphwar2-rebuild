@@ -474,6 +474,54 @@ def print_citations(rows):
     print()
 
 
+# ---------------------------------------------------------------------------
+# 「不是 FDE 起点」的已知集（2026-11-29 T119 报、lead 复核）
+# ---------------------------------------------------------------------------
+# 527 行里绝大多数地址都是 `.eh_frame` 的 FDE 起点（= 真函数入口）。实测**只有 4 条不是**，
+# 全是 `math_function.rs` 的 v2 锚点落在函数体内（Ghidra 伪起点 / 锚点地址）：
+#
+#   0x4eb86a → FDE 0x4eb830..0x4eb920（remove_offset，+0x3a）
+#   0x4eb94b → FDE 0x4eb920..0x4eb9cb（无名，+0x2b）
+#   0x4ebb68 → FDE 0x4eb9d0..0x4ebbe0（**求值器 eval**，+0x198）
+#   0x4eccb3 → FDE 0x4ec160..0x4ed66e（to_string_recursive，+0xb53）
+#
+# **不把地址改成 FDE 起点**：`boundary_audit.tsv` 的 addr 是 function_coverage / coverage_matrix /
+# 所有多口径指标的键，改址会连带改全部历史读数；而"这 4 条锚在体内"本身不影响判档
+# （它们的 `ours_file` 与 FDE 起点同属 `math_function.rs`）。
+# ⇒ 用这条断言**防扩散**：将来若新锚点又落在体内，这里会报出来。
+KNOWN_NON_FDE_STARTS = {
+    0x4EB86A: 0x4EB830,
+    0x4EB94B: 0x4EB920,
+    0x4EBB68: 0x4EB9D0,
+    0x4ECCB3: 0x4EC160,
+}
+
+
+def check_fde_starts(rows):
+    """报 527 行里不是 FDE 起点的地址，并与已知集比对。返回错误信息（None = 通过）。"""
+    try:
+        from loc_xrefs import Elf, parse_eh_frame
+        elf = Elf(CM.SO)   # coverage_matrix 已给出 .so 路径（.reference/upstream/libgraphwarrust.so）
+        eh = elf.sec(".eh_frame")
+        fdes = parse_eh_frame(elf.data[eh["offset"]:eh["offset"] + eh["size"]], eh["addr"])
+    except Exception as exc:                                    # noqa: BLE001
+        return "跳过（读不到 / 解不了 .eh_frame：%s）" % exc
+    starts = {s for s, _ in fdes}
+    unknown = []
+    for r in rows:
+        a = int(r["addr"], 16)
+        if a in starts:
+            continue
+        host = next((s for s, ln in fdes if s <= a < s + ln), None)
+        if KNOWN_NON_FDE_STARTS.get(a) != host:
+            unknown.append((a, host))
+    if unknown:
+        return ("有 %d 条 addr 既不是 FDE 起点、也不在已知集里：%s"
+                % (len(unknown), ", ".join("%#x(host=%s)" % (a, hex(h) if h else "—")
+                                           for a, h in unknown[:8])))
+    return None
+
+
 def main(argv):
     check = "--check" in argv
     control_only = "--control" in argv
@@ -499,7 +547,12 @@ def main(argv):
                 print("boundary_audit --check: %s 与重算结果不一致（重跑一次生成）"
                       % os.path.relpath(TSV_PATH, ROOT))
                 return 1
-        print("boundary_audit --check: OK")
+        fde_err = check_fde_starts(rows)
+        if fde_err and not fde_err.startswith("跳过"):
+            print("boundary_audit --check: ✗ " + fde_err)
+            return 1
+        print("boundary_audit --check: OK"
+              + ("（FDE 起点检查：" + fde_err + "）" if fde_err else "（FDE 起点检查：通过）"))
         summary(rows, meta)
         return 0
 
