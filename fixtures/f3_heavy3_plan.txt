@@ -1,0 +1,112 @@
+# f3_heavy3_plan.txt —— T122 **预注册**：F3「缺函数边界」剩 18 条的判据、口径与优先级
+#
+# 先提交本文件（单独 commit），之后才动源码。跑完不许为了对上数字改口径；
+# 对不上就如实写（docs/06 §169 的「证伪 / 遗留」两节就是为此留的）。
+#
+# 任务书：F3 剩 104 条（T119 落 5 之后），其中「缺函数边界」= 18 条
+#        （register-only 12 / named-miss 4 / parent-missing 2，按子类；按 f3_heavy3_list.tsv 实测）。
+# 清单：fixtures/f3_heavy3_list.tsv（本文件同 commit，18 行全量，不是抽样）。
+#
+# ============================================================================
+# §1 口径（**三个数分开报**，一句"复原了多少"必须点名是哪一个）
+# ============================================================================
+#   ① 机器码口径：F3 条数（527 分母内、源码层缺函数边界）—— 本轮起点 **104**。
+#   ② 口径 A = (F1) / 527 —— 起点 **353 / 527 = 67.0 %**。
+#   ③ **口径 B（招牌）** = (F1) / 438（438 = 527 − 89 条 na）—— 起点 **353 / 438 = 80.6 %**。
+#   ④ 严格 1:1 = 281 / 527 = 53.3 %（M1_1to1）；M1_strict = 274 / 527 = 52.0 %。
+#   ⑤ 口径 D_A = F1 / 659 = 53.6 %。
+# 落码一条 ⇒ 该行 F3→F1，**口径 A 与口径 B 的分子同时 +1、F3 −1**；分母一个数都不动。
+#
+# ⚠️ 本轮 18 条里有 **6 条不进口径 B 的分母**（na:gdext-glue 4 + na:std-mono 2）：
+#    这 6 条即使落码，口径 B 的**分母不动**（na 台账是 T82 人工裁决，本轮无权改，见 §3 N1）。
+#    所以"缺边界 18→?"必须**分开报两个数**：raw 18→x、可计分面 12→y。
+#
+# ============================================================================
+# §2 「落了」的判据（全部满足才算落，缺一条就不许写"落了"）
+# ============================================================================
+# L1 **真名**：函数名 = 原版符号真名（`fixtures/name_to_addr.tsv` 的 module::type::method），
+#    不许用 `?`/自造名顶；无名函数（`—`）只能按 vaddr 指认并写明"按 vaddr 指认"。
+# L2 **落点**：写进 `src/<原版模块>.rs`（AGENTS §4：文件名就是证据），**不许**写进 `src/_scaffold/`。
+# L3 **vaddr + 关键指令注释**：函数体第 1 行注释写 ELF vaddr **与该函数的 FDE 范围**；
+#    控制流的关键 `cmp/test/jcc`、常量、被调者按指令写进注释（"从哪条指令读出什么"）。
+#    ⚠️ 已知陷阱（T71/T94/T111/T118 各踩一次）：**本函数的 doc 块里只写本行自己的 vaddr**。
+#    `tools/function_coverage.py` 的 P2 判据把"地址注释贴到 fn 上"当成实现证据，
+#    贴进**别的行**的地址会让那一行 F3→F1 **假抬**。本轮要落的行里有两条的**真 FDE 起点
+#    （0x4eb830 / 0x4ec160）不是 527 里的行**（不在 boundary_audit 的 527 个 funcstart 里，已实测）
+#    ⇒ 写它们安全；但 0x4eb86a / 0x4eccb3 只能写在自己的 fn 上。
+# L4 **单测**：期望值来自**反汇编读出的常量/分支 / 真函数直调读数（unicorn）/ 本行 Location 行号**，
+#    **不许**来自我方实现的输出（AGENTS §0.5）。
+# L5 **机判复核**：`python3 tools/function_coverage.py` 重跑后，本行必须离开
+#    `register-only / named-miss / parent-missing`（变 F1 或 F2），且**别的行不许因此升级**
+#    （逐行 diff 前后表；"不是我写的行"发生 F3→F1 = P2 假抬，必须回退）。
+#
+# ============================================================================
+# §3 「不落」的合法理由（每条必须落到下面某一档，并写清缺什么）
+# ============================================================================
+# N1 `na:*`（gdext-glue / std-mono）：台账已判「不该我们手写」。本轮只**复核**（拿指令/调用形态再验一遍），
+#    不改判、不落码。**这也意味着这 6 条即使写了代码也不会进口径 B 的分子**（P2 负向排除 N1）。
+#    ⇒ 本轮对它们的产出 = **复核结论**，不是代码。复核认为台账错了只写报告交 lead。
+# N2 与并发 teammate 的写入范围重叠（t124 `client/**`、t125 `function_evolutionator::simplify_recursive`）。
+#    本轮**不动**，登记为 X。
+# N3 `parent-missing`：闭包的父函数在源码层不存在 ⇒ 落码 = 先把**父函数**落下。
+#    父函数体量 > 本轮单条预算（> ~2 000 B 指令面）就只登记，并写清"父函数还差什么"。
+# N4 边界本身不可判：vaddr 不是 `.eh_frame` FDE 起点 ⇒ 只能按**宿主 FDE** 落码，
+#    落码时必须写明"边界是切出来的（推断）"。本轮按 **FDE 全范围**落（那是硬边界）。
+# N5 语义没钉住：控制流读通了但某一格（槽/键/字段）指不到 ⇒ 只登记 + 写清缺哪一条。
+#
+# ============================================================================
+# §4 优先级（判据 = ①证据完整度 × ②可计分 × ③体量升序；不是按 vaddr 排）
+# ============================================================================
+# P0 证据已备齐、体量小 ⇒ **直接落**
+#    0x4eb86a `remove_offset`（真 FDE 240 B）：T79（docs/06 §125.4b）已用 unicorn **直调真函数**
+#      给了 6 行输入输出表 + 逐条指令映射 ⇒ 只需按我方 `Token{tag: Function, value: f64}` 落码。
+# P1 行为已逐位对拍过、只差函数边界/名字 ⇒ **补边界**
+#    0x4eccb3 `to_string_recursive`：我方 `src/math_function/to_text.rs` 已按 FDE `0x4ec160` 落码
+#      且 `fixtures/to_text.tsv` 逐位对拍；本行只需把真名与边界补上（不是新写一遍）。
+#    0x465a70 `place_entity`（1 836 B / 9 锚）：T119 判"分段可行"——6 个被调者全是已复原 manager 方法。
+# P2 语义面已解、字段要逐条钉 ⇒ **逐段落**
+#    0x474490 `setup_and_start_game`（1 396 B，T114 §163.7 已解骨架）
+#    0x477140 `handle_new_connection_event`（711 B）
+#    0x477540 `handle_connection_removed_event`（1 435 B）
+#    0x4c1ae0 `clear_state`（859 B，T119 缺"两处资源槽 + [+0x228] HashMap 键"）
+# P3 大体量、段表已有 ⇒ **能做则做，做不到写清缺什么**
+#    0x44f990 `GraphwarGameServer::start`（1 836 B）· 0x467530 `calculate_paths`（5 399 B）
+# P4/P5 父函数本身超预算 ⇒ 只登记
+#    0x44e8f0（父 `subscribe_to_room_info_updates` 2 297 B / 19 锚）· 0x4661a0（父 `generate_level` 2 677 B）
+#    0x51d080 `calculate_functions_old`（6 918 B）
+# N1 复核（不落码）
+#    0x4e8f80 / 0x4e91d0 / 0x4e9380 / 0x4e9590（na:gdext-glue；T121 已定名 `_::__init::__inner_init`）
+#    0x522070 / 0x5238c0（na:std-mono；T119 已复核为 `Rc<T,A>::new_cyclic_in` 的 alloc 实例）
+#
+# ============================================================================
+# §5 落码口径（我方表示 ↔ 原版表示，先写死免得跑完再解释）
+# ============================================================================
+# * 原版 token = 16 字节 `{ tag: u64, value: f64 }`；我方 = `crate::Token{ tag: Function, value: f64 }`，
+#   `Function` 是 `#[repr(u64)]`，判别值与原版**逐值相同**（`ADD=3 / SUB=4 / CONST=17`，
+#   见 `src/lib.rs:20-42` 的注释与 §125.4b 的 `cmp` 立即数）⇒ 指令里的 tag 立即数可以**直接**当
+#   我方 `Function::X` 用，不许另造中间枚举。
+# * 原版 `Vec<Token>` = `Rc` + `ptr/len/cap`（`[rdi+8]`=ptr、`[rdi+0x10]`=len）⇒ 我方 `Vec<Token>`。
+# * 事件 tag 读法沿用 §166.5：`0x7fff…ffff + tag`。
+# * 边界口径：**FDE 是硬边界**；Ghidra funcstart 落在 FDE 内部时，落码按 FDE 全范围落，
+#   并在注释里写明"行里的 vaddr 是切出来的（N4）"。
+#
+# ============================================================================
+# §6 门槛（每次 commit 前跑；退一个数就不许 commit）
+# ============================================================================
+# cargo 1821 pass / 0 fail / 1 ignored（gdext 变体 1986/0/1）、
+# `tools/coverage_matrix.py --check` OK（`COVERAGE_MATRIX_UPSTREAM=.reference/upstream`）、
+# `tools/check_doc_refs.py` rc=0、`tools/docsec.py check docs/06-verification.md` 通过、
+# `tools/boundary_audit.py --check` mismatch 0（**含 FDE 起点检查**）、
+# 三轴 fire 647 / batch 647 / batch_conv 637（快照 `.reference/replays/gw2-replays-snapshot/replays`）。
+# ⚠️ 每个 worktree 用自己的 `.cargo-target`；改了 `src/` 就跑生成物（不做手改）。
+#
+# ============================================================================
+# §7 复跑命令
+# ============================================================================
+#   .reference/venv/bin/python tools/addr_probe.py fde  <vaddr>     # 真实边界
+#   .reference/venv/bin/python tools/addr_probe.py dis  <vaddr>     # 注解反汇编
+#   .reference/venv/bin/python tools/addr_probe.py locs <vaddr>     # Location 归属
+#   .reference/venv/bin/python tools/function_coverage.py --stats   # 三口径
+#   .reference/venv/bin/python tools/function_coverage.py           # 重写 fixtures/function_coverage.tsv
+#   python3 tools/boundary_audit.py --check
+#   git diff --stat

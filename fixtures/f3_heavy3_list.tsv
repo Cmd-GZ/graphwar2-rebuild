@@ -1,0 +1,31 @@
+# f3_heavy3_list.tsv —— T122 预注册清单：F3「缺函数边界」剩下 18 条（**全量，不是抽样**）
+#
+# 来源：`fixtures/function_coverage.tsv` 里 判档=F3 且 子类 ∈ {register-only, named-miss, parent-missing} 的 18 行
+#       （T119 / docs/06 §166 落 5 条之后的剩余；T119 的 23 行清单见 fixtures/f3_rest24_list.tsv）。
+# 本文件每一列都是**本机实测**，重算命令写在 `fixtures/f3_heavy3_plan.txt` §7。
+#
+# 列：addr | 符号名 | 子类 | na 裁决 | FDE 范围（本机 addr_probe fde） | FDE 字节 | @FDE起点? | Location 条数 | Location 例 | 被调者数 | 本轮优先级 | 本轮目标
+#
+# ⚠️ 「@FDE起点?」= no 的两条是 T119 证过的 N4：Ghidra funcstart 落在**别人 FDE 内部**（甚至**指令中间**），
+#    真函数边界 = 那一行的「FDE 范围」列。落码时按 FDE 范围落，注释里同时写清"行里的 vaddr 是切出来的"。
+0x44e8f0	graphwar_game_server.rs::GameServerData::subscribe_to_room_info_updates::{{closure}}	parent-missing	real-missing	0x44e8f0..0x44f1e9	2297	yes	19	src/graphwar_game_server.rs:264:46	?	P4	父函数落在 src/graphwar_game_server.rs 的 GameServerData 上
+0x44f990	graphwar_game_server.rs::GraphwarGameServer::start	named-miss	real-missing	0x44f990..0x4500bc	1836	yes	1	src/graphwar_game_server.rs:130:14	17	P3	落 GraphwarGameServer::start（体量 1836 B，需分段）
+0x465a70	graphwar_level_generator.rs::GraphwarLevelGenerator::place_entity	register-only	real-missing	0x465a70..0x46619c	1836	yes	9	src/graphwar_level_generator.rs:247:48	14	P1	落占位实体放置（6 个被调者全是已复原 manager 方法）
+0x4661a0	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_level::{{closure}}	parent-missing	real-missing	0x4661a0..0x466c15	2677	yes	5	src/graphwar_level_generator.rs:102:32	?	P5	需先落父 generate_level（2677 B）
+0x467530	graphwar_path_calculator.rs::GraphwarPathCalculator::calculate_paths	register-only	real-missing	0x467530..0x468a47	5399	yes	9	src/graphwar_path_calculator.rs:66:48	16	P3	T115 已给 5 段段表；落码按段
+0x474490	graphwar_game_state_manager.rs::GraphwarGameStateManager::setup_and_start_game	named-miss	real-missing	0x474490..0x474a04	1396	yes	7	src/graphwar_game_state_manager.rs:473:41	10	P2	T114 已解骨架（docs/06 §163.7）
+0x477140	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_new_connection_event	register-only	real-missing	0x477140..0x477407	711	yes	7+1	src/graphwar_game_state_manager.rs:1048:18	3	P2	整表重播给新连接（含 tag 30 GameStateInfo）
+0x477540	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_connection_removed_event	register-only	real-missing	0x477540..0x477adb	1435	yes	7	src/graphwar_game_state_manager.rs:554:26	5	P2	删连接相关表项 + execute_results + 2 条 add_event
+0x4c1ae0	graphwar_setup_control::GraphwarSetupControl::clear_state	register-only	real-missing	0x4c1ae0..0x4c1e3b	859	yes	1	src/graphwar_texture_loader.rs:145:47	15	P2	两处资源槽 + [+0x228] HashMap 键（T119 缺的就是这两条）
+0x4e8f80	graphwar_root_node::?::_	register-only	na:gdext-glue	0x4e8f80..0x4e91c5	581	yes	1	src/graphwar_lan_vbox.rs:145:1	3	N	na 复核（T121 定名 _::__init::__inner_init）
+0x4e91d0	axis_drawer::?::_	register-only	na:gdext-glue	0x4e91d0..0x4e937a	426	yes	1	src/graphwar_lan_vbox.rs:54:1	2	N	na 复核（同上）
+0x4e9380	graphwar_root_node::?::_	register-only	na:gdext-glue	0x4e9380..0x4e958f	527	yes	1	src/graphwar_lan_vbox.rs:30:10	3	N	na 复核（同上）
+0x4e9590	graphwar_root_node::?::_	register-only	na:gdext-glue	0x4e9590..0x4e972c	412	yes	1	src/graphwar_lan_vbox.rs:54:1	3	N	na 复核（同上）
+0x4eb86a	math_function.rs::MathFunction::remove_offset	named-miss	unknown	0x4eb830..0x4eb920	240	no（0x4eb830 是起点；0x4eb86a 落在 0x4eb868 那条 3 字节指令中间）	2	src/math_function.rs:52:43	1	P0	T79 已给逐位输入输出表 ⇒ 直接落码
+0x4eccb3	math_function.rs::MathFunction::to_string_recursive	named-miss	unknown	0x4ec160..0x4ed66e	5390	no（0x4ec160 是起点；0x4eccb3 = 循环头 add r15,r12）	1	src/math_function.rs:285:28	38	P1	我方 src/math_function/to_text.rs 已按 0x4ec160 逐位对拍实现 ⇒ 补函数名/边界
+0x51d080	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::calculate_functions_old	register-only	real-missing	0x51d080..0x51eb86	6918	yes	4	src/graphwar_function_evolutionator.rs:203:54	?	P5	整代进化循环（T115 段表）；体量 6918 B
+0x522070	—	register-only	na:std-mono	0x522070..0x5224e7	1143	yes	5	src/graphwar_play_screen_control.rs:79:90	14	N	na 复核（T119 已判 Rc::new_cyclic_in 泛型实例）
+0x5238c0	—	register-only	na:std-mono	0x5238c0..0x523c18	856	yes	1	src/graphwar_audio_control.rs:255:90	13	N	na 复核（同上）
+#
+# 分档计数（本文件自校验）：P0=1 P1=2 P2=4 P3=2 P4=1 P5=2 N=6 ⇒ 18 ✓
+# 计分面（na=real-missing/unknown，落在口径 B 分母 438 里）12 条；na:gdext-glue 4 条 + na:std-mono 2 条不进分母 B。
