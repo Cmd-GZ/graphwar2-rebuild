@@ -54,7 +54,7 @@
 
 | 模块 | 职责（推断） |
 |---|---|
-| `graphwar_event.rs` (≥1154) | 事件枚举（最大规模的协议定义） |
+| `graphwar_event.rs` (≥1154，T126 已落码) | 事件枚举（最大规模的协议定义）；74 个载荷结构体 + 2 个手写方法，逐位对拍官服 1717 帧 / 回放 103183 帧（`docs/06` §173） |
 | `graphwar_remote_event_handler.rs` (≥465) | 远端事件分发 |
 | `graphwar_event_handler.rs` | 本地事件处理 |
 | `graphwar_game_server.rs` (≥336) | 房间内权威服务端 |
@@ -752,8 +752,10 @@ strings -a -t x libgraphwarrust.so | grep -o 'graphwarrust::[a-z_]*::[A-Za-z]*' 
 > awk -F'\t' '$2=="other"'    docs/coverage-matrix.tsv | wc -l   # 16 个 scope=other 模块
 > ls src/graphwar_*.rs | wc -l                                   # 65 个同名文件（扁平，不含子目录）
 > ```
-> **66 = 64 个有同名文件的模块 + 2 个没有同名文件的模块**（`graphwar_event.rs` 内容在 `src/events.rs`；
-> `graphwar_id_maker.rs` **我方还没建文件**，见下面的 T112 更正块）。
+> **66 = 65 个有同名文件的模块 + 1 个没有同名文件的模块**（`graphwar_id_maker.rs` **我方还没建文件**，见下面的 T112 更正块）。
+> ⚠️ **2026-11-29 T126 更正**：此前这里写"`graphwar_event.rs` 内容在 `src/events.rs`" —— **已过期**：
+> T126 已建独立文件 `src/graphwar_event.rs`（74 个载荷结构体 + `serialize`/`deserialize` 两个手写方法，
+> 逐位对拍官服 1717 帧 + 回放 103183 帧全部逐字节相同），并在 `src/lib.rs` 注册进 crate。
 > 65 个文件 = 64 个 graphwar 作用域模块的同名文件 + `src/graphwar_event.rs`（该模块的分文件，见 `docs/06` §157.6）。
 >
 > 🟥 **2026-11-28 大改（T112 / 模块分母 78 → 82）：上面这套口径的"模块清单"来源换了。**
