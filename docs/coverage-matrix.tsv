@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: d4520068e2264186d70fa858b644d4f489162984f7dda388b695c6b74b9397cc
+# src_tree_sha256: 697d3a490b199eb8a6b3cbb3d5dd41d71f567cbe7b712033d50a71031a0071be
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 123
-# src_fns: 4394
+# src_fns: 4416
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -39,9 +39,9 @@ graphwar_event_queue.rs	graphwar	0	0	0	src/graphwar_event_queue.rs	5	观测	**�
 graphwar_function_evolutionator.rs	graphwar	16	0	25	src/graphwar_function_evolutionator.rs	130	观测	docs/AI.md：权重/长度/装配/交叉/变异/适应度全部从反汇编 + 40 万次运行时抽样得出；无逐字节对拍	4
 graphwar_function_input.rs	graphwar	13	2	33	src/graphwar_function_input.rs	105	观测	17 条函数；7 个原版名 + gui_input 0x4fedc0；**输入框只做一步预处理：删空格**（docs/03 §13）	24
 graphwar_function_manager.rs	graphwar	7	0	12	src/graphwar_function_manager.rs	31	观测	docs/112 §2.1：7 个函数的存取结构逐条读出（HashMap<u32, 112 字节>、Vec<Token>）；我方 Match::functions 同构，但没有逐字节对拍	10
-graphwar_game_client.rs	graphwar	36	19	59	src/graphwar_game_client.rs	136	观测	36 个函数分 8 类（docs/16 §17）：8 种请求事件判别值 11/12/16/17/18/19/20/21 + 0x48 记录形状 + add_bot_0..5 -> 3/10/25/100/250/1000 + 0x517690 的 3 订阅名/14 manager；6 个入口函数语义未知	14
+graphwar_game_client.rs	graphwar	36	19	59	src/graphwar_game_client.rs	145	观测	36 个函数分 8 类（docs/16 §17）：8 种请求事件判别值 11/12/16/17/18/19/20/21 + 0x48 记录形状 + add_bot_0..5 -> 3/10/25/100/250/1000 + 0x517690 的 3 订阅名/14 manager；6 个入口函数语义未知	14
 graphwar_game_info.rs	graphwar	0	0	0	src/graphwar_game_info.rs	0	观测	GameInfo 结构体（9 字段）在此模块，**不在** graphwar_event.rs；我方只做 pub use 复用（docs/16 §33）	1
-graphwar_game_recorder.rs	graphwar	2	1	4	src/graphwar_game_recorder.rs	29	观测	3：订 32 条服务端广播事件（24 条 *_info_event + 8 条不带 info 的；*_request_event 一条不订）；GameStateInfo==6 EndingGame 上升沿落盘 user://replays/<unix 秒>（gzip + 每行 {event,tick}），==1 Setup 且上一条是 6 时清缓冲（docs/16 §32）	3
+graphwar_game_recorder.rs	graphwar	2	1	4	src/graphwar_game_recorder.rs	37	观测	3：订 32 条服务端广播事件（24 条 *_info_event + 8 条不带 info 的；*_request_event 一条不订）；GameStateInfo==6 EndingGame 上升沿落盘 user://replays/<unix 秒>（gzip + 每行 {event,tick}），==1 Setup 且上一条是 6 时清缓冲（docs/16 §32）	3
 graphwar_game_server.rs	graphwar	3	1	86	src/graphwar_game_server.rs+src/server.rs	19	逐位	docs/43/46：一回合 12 条报文与抓包逐字节一致；docs/62 真实 TCP 跑到 EndingGame	7
 graphwar_game_state_manager.rs	graphwar	33	10	207	src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs	209	逐位	docs/41：6 状态 7 事件、13 次迁移在真实对局里逐个相同；**任务 95** 起事件层（7 条订阅 + 3 个处理器）在 src/graphwar_game_state_manager.rs（文件名 = 原版模块名）	44
 graphwar_graphics_manager.rs	graphwar	6	0	8	src/graphwar_graphics_manager.rs	25	观测	6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）	8
@@ -83,7 +83,7 @@ graphwar_target_manager.rs	graphwar	3	0	4	src/graphwar_target_manager.rs	12	观�
 graphwar_team_manager.rs	graphwar	7	0	10	src/graphwar_team_manager.rs	31	观测	7/7 定位：Mutex<HashMap<u32, GraphwarTeam>>（桶步长 8，值 1 字节）。**唯一分队规则 0x3c1b40：进人少的队、平手进 Team1**；无队长/选边/每队容量，上限整房 10 人（docs/10 §13）	9
 graphwar_texture_loader.rs	graphwar	1	0	1	src/graphwar_texture_loader.rs	7	观测	**4，不是 1**（旧记 1 是 Location 口径下限：三个 getter 从不 panic）。三张 HashMap<String,_> @ +0x150/+0x180/+0x1b0（步长 0x30、表项 0x28），按名字 memcmp，21KB 饿汉加载；唯一构造点 0x39a328 在 GraphwarRootNode 的 INode impl 里（docs/16 §31/§32）	4
 graphwar_tick_handler.rs	graphwar	2	0	3	src/graphwar_tick_handler.rs	37	逐位	docs/35：113 个真实样本，TickReply 逐字节一致	6
-graphwar_turn_manager.rs	graphwar	14	1	45	src/graphwar_turn_manager.rs	110	逐位	docs/98/117：射手轮转 = Vec<soldier_id> + 游标，在真实 TCP 上断言「首发射手 = soldiers[1]」「跳过死者」；docs/41 状态迁移逐个相同	17
+graphwar_turn_manager.rs	graphwar	14	1	45	src/graphwar_turn_manager.rs	115	逐位	docs/98/117：射手轮转 = Vec<soldier_id> + 游标，在真实 TCP 上断言「首发射手 = soldiers[1]」「跳过死者」；docs/41 状态迁移逐个相同	17
 graphwar_version.rs	graphwar	0	0	0	src/graphwar_version.rs	1	观测	**Android 2.0.60 `.symtab`: 1 FUNC**（`graphwar_version_get_full_version` 0x3913e4）。返回**编译期常量** "2.0.60"（4 处立即数拼 6 字节 + sret 3 字）。Linux `.so` 里该模块的 Location 串 **0 次**（T109 落码，T112 补行）	1
 graphwar_video_writer.rs	graphwar	3	0	4	src/graphwar_video_writer.rs	8	观测	3：**真的是录视频**——openh264::Encoder + minimp4（60 fps，轨道名 Graphwar Clip），FileAccess 一次写盘；尺寸向上取偶。本仓只做结构，不产 MP4（无 openh264 依赖）（docs/16 §32）	3
 axis_drawer.rs	other	6	0	3	src/axis_drawer.rs	21	观测	3 个 pub fn / 24 常量：四档轴模式与全部数值逐条登记（docs/16 §21）	4

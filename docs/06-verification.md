@@ -33398,3 +33398,245 @@ COVERAGE_MATRIX_UPSTREAM=/home/CG/Myprojects/graphwar2-rebuild/.reference/upstre
 $PY tools/boundary_audit.py --check ; python3 tools/check_doc_refs.py
 python3 tools/docsec.py check docs/06-verification.md
 ```
+
+## 166. T119 F3「缺边界」23 条全量取证：**落 5 条**、18 条逐条写清不落的理由；顺带证出 `Arc<Mutex<TurnData>>` / `Rc::new_cyclic_in` 两条结构面 + 修掉 `parse_state` 一个真 bug；F3 **109 → 104**、口径 B **348/438 = 79.5 % → 353/438 = 80.6 %**（2026-11-29，任务 `task-112` / 分支 `agent/f3-rest24`）
+
+本轮接的是 T111（§159，33 条落 5）与 T114（§163，5 条落 4）之后的**剩料**：F3 里
+`register-only` / `named-miss` / `parent-missing` 三个子类共 **23 条**。
+
+### 166.1 口径与清单（先预注册，后动手）
+
+* **清单** `fixtures/f3_rest24_list.tsv`（23 行，**全量不是抽样**）：从 `fixtures/function_coverage.tsv`
+  抽 F 档 = F3 且子类 ∈ 三者，逐条补**本机实测**的 FDE 范围/大小（`tools/addr_probe.py fde`）、
+  Location 条数（`locs`），并用 `fixtures/name_to_addr.tsv`（arm64 未 strip `.symtab` 真名 +
+  `panic::Location` join）对每个 vaddr 复核一遍名字。结尾回填了「本轮判定 / 落点」两列。
+* **预注册** `fixtures/f3_rest24_plan.txt`（**先单独 commit `16f4757`，之后才动源码**）：
+  L1–L5 五条「落了」判据（真名 / 落原版模块文件 / vaddr+关键指令注释 / 真值来自反汇编的单测 /
+  机判复核且**不许让别人的行跟着升级**）、N1–N5 五档「不落」理由、FDE 升序优先级、tag 读法、门槛。
+* **复核结论**：23 条的 FDE 大小与 T111 那 33 条快照**逐条相同**，一条不差
+  （169/169/169/240/412/426/457/527/581/696/711/856/859/1143/1396/1435/1836/1836/2297/2677/5390/5399/6918）。
+* **两处口径偏差（先写清）**：
+  1. 23 条里 **6 条 `na` 裁决不是 `real-missing`** —— `na:gdext-glue` 4 条
+     （`0x4e8f80` / `0x4e91d0` / `0x4e9380` / `0x4e9590`）、`na:std-mono` 2 条
+     （`0x522070` / `0x5238c0`）⇒ **这 6 条不该我们手写**，本轮只**复核台账**（见 §166.5）。
+     所以「缺边界 23 → ?」里的**真目标只有 17 条**，报告两个数。
+  2. **4 条与并发 teammate 的写入范围重叠**：`0x474490` / `0x477140` / `0x477540` 在
+     `src/graphwar_game_state_manager.rs`（t118）、`0x522070` 在 `src/graphwar_play_screen_control.rs`（t120）
+     ⇒ 本轮**一行不碰**，登记 N2。
+
+### 166.2 落了的 5 条（vaddr | 真名 | 落点 | 档位）
+
+| vaddr | 真名 | 落点 | 档位 |
+|---|---|---|---|
+| `0x4c5c00` | `GraphwarSetupControl::connect_entry_buttons::{{closure}}` | `src/graphwar_game_client.rs` 的 `add_soldier_request_event_a` | 观测 |
+| `0x4c5cb0` | 同上（第 2 个单态化） | 同文件 `remove_soldier_request_event_a` | 观测 |
+| `0x4c5d60` | 同上（第 3 个单态化） | 同文件 `remove_player_request_event_a` | 观测 |
+| `0x3d4fa0` | `GraphwarGameRecorder::subscribe_to_events::{{closure}}`（父 = `subscribe_to_events`） | `src/graphwar_game_recorder.rs` 的 `subscribe_to_events` + `record_at_module_tick` | 观测 |
+| `0x463170` | `GraphwarTurnManager::set_end_of_turn_tick` | `src/graphwar_turn_manager.rs` 的 `set_end_of_turn_tick` + `end_of_turn_payload` | 观测 |
+
+机判复核（每条落完都重跑 `tools/function_coverage.py` 并**逐行 diff 前后表**）：
+5 行的 `F3` → `F1/pinned`，**其余 522 行一个档位都没动**（P2 假抬没有发生）。
+
+### 166.3 三条信号闭包：一个模式吃下三行（`0x4c5c00` / `0x4c5cb0` / `0x4c5d60`）
+
+这三条一直被记成 "register-only（地址在注释/表里登记过但没有贴到函数体）"——
+确实如此：`src/graphwar_game_client.rs` 的 `REQUEST_CONSTRUCTORS` 表与 §3 注释里
+**只写了地址**，`§3` 落的是"16 个函数共同的那一行"（`request_event()`），**函数边界本身没落**。
+
+它们也不是新语义：三条是 `connect_entry_buttons` 里**同一个源闭包**在三个按钮上的单态化
+（`REQUEST_CONSTRUCTORS` 的 `source_line` 194/198/202 三条正好对上三条闭包的 Location 行）。
+闭包体比 §12.1 的 B 组多两件事，全部逐条指到指令：
+
+```text
+4c5c07  mov  rbx,[rdi]                 ; self.0 = 客户端状态 Rc
+4c5c0a  cmp  qword ptr [rbx+0x10],0    ; 借标志 0 ⇒ 未借
+4c5c11  mov  qword ptr [rbx+0x10],-1   ; borrow_mut（-1 = 独占借用）
+4c5c19  mov  r14,[rbx+0x1f8]           ; 客户端状态 +0x1e0 = 事件队列（Option）
+4c5c20  test r14,r14 ; 4c5c23 je       ; ⇒ 队列不在场：xor eax,eax（返回 false），什么都不发
+4c5c2c  mov  eax,dword ptr [rdi+8]     ; self.1 = i32 参数 → 记录 +0x08
+4c5c3f  movabs rax,0x8000000000000010  ; ⇒ tag 16 = AddSoldierRequest（另两条 0x11 / 0x0c）
+4c5c50  call qword ptr [rip+…] slot 0x9bac80 -> 0x3d3530   ; GraphwarEventQueue::add_event
+```
+
+⇒ 新增 `RequestClosureEnv` 接缝（`request_queue()` = `mov r14,[rbx+0x1f8]`、
+`request_arg()` = `mov eax,dword ptr [rdi+8]`）+ 三个 `fn` + 2 条单测
+（tag 是立即数 / 无队列时一条都不发）。三个 tag 16 / 17 / 12 与 `docs/07` §3.3 表双向对齐。
+
+### 166.4 `0x3d4fa0`：`parent-missing` 的第一条是怎么收的（含一次**地址名归属的纠错**）
+
+`fixtures/function_coverage.tsv` 判 "编译器子函数（`subscribe_to_events`）的父函数在我方不存在"。
+复核两件事：
+
+1. **这个 vaddr 是谁**：`fixtures/sym_match.tsv` 第 234 行有
+   `graphwar_game_recorder::GraphwarGameRecorder::subscribe_to_events::{{closure}}`
+   arm64 `0x3d7b54` / 744 B → x86 **`0x3d4fa0`**，置信 `unique` ⇒ 这条是**闭包体**。
+   ⚠️ `fixtures/name_to_addr.tsv` 把同一地址记成**父函数**名 —— 因为父/闭包共用同一批
+   `Location` 行（`graphwar_game_recorder.rs:107/108`），join 时落到了父名上。
+   **本轮的落码按闭包体做**，父函数按 arm64 `.symtab` 里的独立符号补（写进 `new` 的调用点）。
+2. **父函数的边界不可证**：32 次 `call subscribe_to_event` 落在 `new` 的体内（`0x3d569a` ×32）
+   ⇒ LLVM 把父函数**内联**进 `new`，父函数**没有自己的 FDE** ⇒ 它的边界只能标「**推断**」。
+
+落码：`GraphwarGameRecorder::subscribe_to_events(handler) -> usize`（父，`new` 改为调它，
+行为不变）+ `record_at_module_tick(&Weak<RefCell<Self>>, Event, body) -> bool`（闭包体，
+FDE `0x3d4fa0..0x3d5258`）。闭包体的 tick **不是调用方传的**，而是从模块容器里取的：
+`lea rdi,[rbx+0x40]`（= 结构体 `+0x28` 的 `module_container`）→ `call 0x46d040`
+（`get_module_wk::<GraphwarTickHandler>`）→ `mov r13d,dword ptr [r14+0x58]`
+（= TickHandler 值 `+0x40` = `current_tick`）。5 条单测：32 条订阅全命中 / `Weak::new()` 的
+`-1` 哨兵不录 / 容器里没有 tick_handler 不录 / tick 取自模块（42）/ `EndingGame` 上升沿落盘而重复不落盘。
+
+### 166.5 `0x463170`：`set_end_of_turn_tick`，顺带把 `TurnManager` 的数据面证出来了
+
+457 B。payload 两格按指令算（不是我方猜）：
+
+```text
+4631be  mov  dword ptr [r14+0x38],esi     ; arg1 → TurnData+0x20
+4631c2  mov  dword ptr [r14+0x3c],edx     ; arg2 → TurnData+0x24
+4631fe  cmp  byte ptr [r14+0x38],0 ; je   ; arg1 非 0 才取 arg2 ⇒ payload.u32 = arg1≠0 ? arg2 : 0
+4631e0  not sil ; and sil,1 ; shl sil,2 ; inc sil   ; ⇒ payload.u8 = ((!arg1)&1)*4+1 = 奇 1 / 偶 5
+463212  lea  rax,[r13+0x32]               ; r13 = 0x7fff…ffff ⇒ tag 0x8000…0031 = 49 = EndOfTurnInfo
+```
+
+`payload.u8` 的 1 / 5 按 `TimeMode` 判别值读就是 `Timer1m` / `TimerInf`（**推断**：
+没有符号直接把这一格钉到 `time_mode`）；但 "`timer_on != 0` ⇒ 有截止 tick、否则 tick 记 0"
+这一条与线上真报文样本 `EndOfTurnInfo{end_of_turn_tick:0, time_mode:"TimerInf"}` 一致。
+
+⚠️ **两条判据在 `arg1 = 2` 上不同**：tick 那格用的是**整字节判 0**（`cmp byte …`），
+mode 那格用的是**最低位**（`not/and`）。第 3 条单测就是这条的反面对照 ——
+谁图省事写成 `arg1 != 0` 一刀切，那条会红。
+
+**结构面新证（比这条函数本身值钱）**：`[self+0x18]` 是 `Arc` 的 inner，`[inner+0x10]` 是
+**`std::sync::Mutex` 的 futex 状态**：`0x46318d lock cmpxchg [r14+0x10],1`（期望 0）加锁、
+`0x463260 call 0x8f5cc0` 争用慢路径、`0x46323b xchg [rbx],eax` + `0x46323d cmp eax,2` + `je`
+解锁（旧值 2 = 有争用 ⇒ 唤醒）、`0x4631b1 movzx eax,byte [r14+0x14]` + `test al,al` +
+`jne 0x46329c` 是 **poison 检查** ⇒ **`GraphwarTurnManager` 的数据是 `Arc<Mutex<TurnData>>`，
+`TurnData` 从 `inner+0x18` 起**。这一条同时把本文件两个既有观测对齐了：
+`set_turn_mode` 的 `[r14+0x70]` = `TurnData+0x58`，本函数的 `[r14+0x38]/[r14+0x3c]` =
+`TurnData+0x20/+0x24`（正好紧接 `current`（`TurnData+0x18`，8 字节）之后的两个 `u32`）。
+
+### 166.6 没落的 18 条：五类理由（逐条要点在 `fixtures/f3_rest24_list.tsv`）
+
+分档**互斥归因**：5 落 + 6 N1 + 3 N2 + 6 N3 + 2 N4 + 1 N5 = 23（`0x522070` 记在 N1+N2 那一行）。
+
+* **N1 `na` 复核通过，不落（6 条）** —— 见 §166.5。
+* **N2 与并发 teammate 写范围重叠（3 条 + `0x522070`）**：`0x474490` / `0x477140` / `0x477540`
+  全在 `src/graphwar_game_state_manager.rs`（t118）。**这不是"做不了"，是"本轮不许碰"** ——
+  下一轮 t118 交回后可以直接接着做，锚点/被调者/`Location` 行号 T111 的台账里都有。
+* **N3 体量超本轮单条预算、只登记（6 条）**：`0x44f990`（1 836 B `GraphwarGameServer::start`）、
+  `0x465a70`（1 836 B `place_entity`，9 锚 + 6 个 manager 调用）、`0x44e8f0`（2 297 B / 19 个
+  `Location`）、`0x4661a0`（2 677 B 父 `generate_level`）、`0x467530`（5 399 B `calculate_paths`）、
+  `0x51d080`（6 918 B `calculate_functions_old`）。三条 `parent-missing` 里有**两条**落在这里 ——
+  它们要先落父函数，父函数体量本身就超预算（§166.10 第 1 条）。
+* **N4 边界本身不可判（2 条）**：`0x4eb86a`（`remove_offset`）与 `0x4eccb3`（`to_string_recursive`）
+  **都不是 `.eh_frame` 函数起点** —— 它们是 Ghidra funcstart 落在别人 FDE 里
+  （`0x4eb830..0x4eb920` / `0x4ec160..0x4ed66e`），说明原版自己把它们**内联**了。
+  `fixtures/name_to_addr.tsv` 把 `0x4eb830` / `0x4ec160` 记为这两个真名（唯一锚）⇒
+  **行里的 vaddr 是切出来的**。`remove_offset` 的控制流读通了
+  （循环里三步判据：首元素判别值 ∈{3,4}、求值器 `0x4eb9d0` 回传计数 == len−1、
+  末元素判别值 == 0x11，然后 pop_back + remove(0)；净效果"两头各剥一层"），但
+  **我方 `MathFunction` 的元素表示与原版不同**（我方 `Vec<Token>` + u32 tag，原版 16 字节枚举
+  + 求值器状态机）⇒ 照抄控制流会造出一个语义不明的函数，**不落**。
+* **N5 语义没钉住（1 条）**：`0x4c1ae0`（`clear_state`，859 B）。读了前 50 条指令：
+  `cmp dword [rdi+0x110],1` 后对 `[rbx+0x118]` 与 `[rbx+0xc0]` 两处做「构造串 → 调用 → 释放」，
+  再对 `[r14+0x228]` 做一次 SIMD HashMap 探测。`.rodata` 那 10 字节串取出来是
+  **`upcast_ref`**（一串类型名 `upcast_ref|resizedpos_info_event|life_info_event|…` 的开头），
+  **不是资源路径** ⇒ 两处槽是什么、HashMap 键是什么都还不知道，缺的是这两条。
+
+### 166.7 复核两条「na 不该我们写」的台账：**独立证据复核通过**
+
+台账（`fixtures/f3_triage.tsv`）原来的依据是 arm64 侧的符号命中，本轮补了两条**指令级**独立证据：
+
+1. **`na:gdext-glue` 4 条（lan_vbox 那一族）**：`tools/addr_probe.py callers` 逐条实测
+   **`call rel32 = 0`、直接取址（`lea`/`movabs`）= 0**，每个地址只作为 **1 个 `.rela.dyn` 槽的
+   addend** 出现，而且四个槽是 **`0x9ba338` / `0x9ba340` / `0x9ba348` / `0x9ba350`——
+   连续的 8 字节步长** ⇒ 同一张函数指针表里的 4 个连续条目，且**每槽 0 个使用点**。
+   **正对照**（证明扫描器有效）：`0x3d3530`（`GraphwarEventQueue::add_event`）的槽 `0x9bac80`
+   **被 222 处使用**；`0x46d040` 有 **15 处 `call rel32`**。⇒ "零调用点"是实情不是盲区。
+2. **`na:std-mono` 2 条（`0x5238c0` / `0x522070`）**：两者的开头 8 条指令形状完全相同 ——
+   `__rust_alloc(<0xf0 / 0xa8>, 8)` 成功后立刻 `mov qword ptr [rax],0` + `mov qword ptr [rax+8],1`，
+   即 **`RcInner{strong:0, weak:1}`**（`new_cyclic` 期间先留一个 `Weak`），随后才填值、最后把
+   strong 置 1 ⇒ 就是 **`Rc<T,A>::new_cyclic_in` 的 alloc 泛型实例**（与 T89 §138.5 的人工改判一致）。
+   附带一条正面信息：`alloc` 的尺寸 **0xf0 = 240 B** 就是 `GraphwarAudioControl` 的步长，
+   这正是 `docs/17` §4 说"构造函数尾部 `0x5238c0` 的载荷初始化"的那一段 —— 两处描述不矛盾，
+   一个说的是**泛型实例**、一个说的是**它内联进去的那个构造闭包**。
+
+### 166.8 顺带修掉一个真 bug（`parse_state`）
+
+`src/graphwar_game_recorder.rs` 的 `parse_state` 注释写"取**最后一个 `:` 之后**的数字"，
+实现却是"取**结尾**的数字" ⇒ `{"game_state":6}`（结尾是 `}`）**恒解析成 0**，
+于是 `record(... GameStateInfo, json)` 这条路径**永远不触发状态机**（该落盘时不落盘）。
+原来没有测试覆盖这条路径，所以一直没红。改成按注释实现；`record_game_state` 那条路径
+（直接拿 u8）不受影响。§166.4 的第 5 条单测就是它的反例。
+
+### 166.9 三口径读数（**三个数分开报**）
+
+| 口径 | 改前（基线 `16f4757`，本机复算） | 改后 | |
+|---|---|---|---|
+| **机器码口径**（`F3` 条数，527 分母内源码层缺边界） | **109** | **104** | −5，全是命中的 5 条 |
+| **源码函数口径 口径 A**（F1/527，含 na） | 348 / 527 = 66.0 % | **353 / 527 = 67.0 %** | +5 |
+| **口径 B（招牌，剔 na，分母 438）** | **348 / 438 = 79.5 %** | **353 / 438 = 80.6 %** | +5 |
+| 口径 B′（只剔强 na，分母 445） | 348 / 445 = 78.2 % | 353 / 445 = 79.3 % | |
+| **严格 1:1（a）同名 + 同 impl 类型（`M1_strict`）** | 271 / 527 = 51.4 % | **275 / 527 = 52.2 %** | +4 |
+| **严格 1:1（b）1:1 边界上限（`M1_1to1`，R6）** | **275 / 527 = 52.2 %** | **280 / 527 = 53.1 %** | +5 |
+| 缺边界（三子类合计） | **23** | **18** | −5 |
+| 其中**真目标**（剔掉 6 条 na） | **17** | **12** | −5 |
+
+三条闭包与 `set_end_of_turn_tick` 都是**自由函数 / 方法**，只有 `subscribe_to_events` 那一条
+落在 `impl GraphwarGameRecorder` 且名字/类型都对上，所以 `M1_strict` 只 +4（5 条里 4 条是
+free-fn 形态），`M1_1to1` +5。**两个严格口径都分开列，不许只报其中好看的那个。**
+
+### 166.10 门槛读数（每条落码后都跑；退一个数就没提交）
+
+| 门槛 | 基线 | 本轮 | |
+|---|---|---|---|
+| `cargo test --offline` | 1808 / 0 / 1 ignored | **1818 / 0 / 1 ignored** | +10 = 新增单测，既有断言一条没改 |
+| `cargo test --offline --features gdext-bindings` | 1970 / 0 / 1 | **1980 / 0 / 1 ignored** | +10，同上 |
+| `tools/coverage_matrix.py --check`（venv python，`COVERAGE_MATRIX_UPSTREAM=.reference/upstream`） | OK | **OK**（生成物已重跑） | |
+| `tools/check_doc_refs.py` | rc=0 | **rc=0** | |
+| `tools/docsec.py check docs/06-verification.md` | 无重复号/无空心节 | **通过**（节数 162、范围 1..164、缺口仍只有 §43/§89） | |
+| 三轴 `fire` / `batch` / `batch_conv` | 647 / 647 / 637 | **647 / 647 / 637** | 一位没动（本轮没碰弹道/结算路径） |
+| `tools/boundary_audit.py --check` | mismatch 0 | **match 441 / mismatch 0 / multi 86** | |
+
+三轴复跑命令（快照 = `.reference/replays/gw2-replays-snapshot/replays`，401 份回放 / 403 条目）：
+
+```bash
+cargo run --release --offline -q --example replay_attrib -- --dir <快照> --drive fire  --policy default --json f.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir <快照> --drive batch --policy default --json b.jsonl
+cargo run --release --offline -q --example batch_conv   -- --dir <快照> --policy strict
+# 读数：fire 内容命中 647 / batch 内容命中 647 / batch_conv 内容命中 637
+```
+
+### 166.11 遗留 / 建议的下一步
+
+1. **两条 `parent-missing` 还欠父函数**：`0x4661a0` 的父 `generate_level`（2 677 B）与
+   `0x44e8f0` 的父 `subscribe_to_room_info_updates`（2 297 B / 19 个 `Location`）。
+   后者的**父边界本身还没有 FDE 证据**（`fixtures/sym_match.tsv` 里 `GraphwarGameServer::*`
+   只有 `start` 有 x64 配对）⇒ 先证父边界再谈落闭包。**这是下一轮该先做的**：
+   它一条能同时收掉 `parent-missing` 剩下的 1/3 与 `graphwar_game_server` 的整块缺口。
+2. **`0x465a70 place_entity`（1 836 B / 9 锚）** 是 `graphwar_level_generator` 里唯一
+   "语义清楚但体量大"的一条：6 个被调者全是已复原的 manager 方法
+   （`TeamManager::get_team` / `PlanePos::get_all_positions` / `PlanePos::get_position` /
+   `ObstacleManager::is_obstacle` / `PlanePos::set_position`）⇒ 分段做可行。
+3. **`0x4eb86a` / `0x4eccb3` 的边界裁决**需要 Ghidra funcstart 与 `.eh_frame` 的对照口径
+   （本轮只证了"两个 vaddr 不是 FDE 起点"）。真正的 `remove_offset` / `to_string_recursive`
+   边界是 `0x4eb830..0x4eb920` / `0x4ec160..0x4ed66e` —— 要不要把这两行**改址**是
+   `fixtures/boundary_audit.tsv` 的口径问题（**那是生成物，本轮没动**），交 lead 决定。
+4. **`0x4c1ae0 clear_state`** 缺的是"两处资源槽是什么 + `[+0x228]` 那个 HashMap 的键"。
+   下一个人从 `.rodata` 里那串类型名（`upcast_ref|resizedpos_info_event|…`）反查调用点
+   就有机会；本轮时间不够。
+
+### 166.12 改了哪些文件 / 没碰哪些
+
+| 文件 | 改动 | commit |
+|---|---|---|
+| `fixtures/f3_rest24_list.tsv`、`fixtures/f3_rest24_plan.txt` | **新增**（清单 + 预注册判据，先于一切代码改动） | `16f4757` |
+| `src/graphwar_game_client.rs` | +`RequestClosureEnv` + 3 个 `fn` + 2 条单测（约 +190 行含文档） | `d4313d2` |
+| `src/graphwar_game_recorder.rs` | +`subscribe_to_events` + `record_at_module_tick` + `module_tick` + 5 条单测；`new` 改调用 `subscribe_to_events`；**修 `parse_state`** | `5269e4d` |
+| `src/graphwar_turn_manager.rs` | +`set_end_of_turn_tick` + `end_of_turn_payload` + 2 个字段 + 3 条单测 | `d22b476` |
+| `fixtures/function_coverage.tsv`、`docs/coverage-matrix.tsv`、`docs/149-coverage-matrix.md` | **生成物重跑**（`src/` 变了，`--check` 才绿），不是手改 | 本轮最后一次 |
+| `docs/06-verification.md` | 本节 | 本轮最后一次 |
+
+**没碰**：`src/game.rs`（禁区，t118 有授权）、`src/graphwar_game_state_manager.rs`（t118）、
+`src/graphwar_plane.rs` / `entity_drawer.rs` / `graphwar_play_screen_control.rs`（t120）、
+`client/**`、`fixtures/function_coverage.tsv` 的**手改**（只跑生成器）、
+门槛/护栏文件（`fixtures/frame_diff_thresholds*.txt`、`fixtures/guardrails.json`、
+`fixtures/boundary_audit.tsv`、`fixtures/f3_triage.tsv` 一个字节没改）、`docs/00` / `HANDOVER` / `README`。
