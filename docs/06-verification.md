@@ -35872,11 +35872,11 @@ deserialize(br#"{"NoSuchEvent":{}}"#)   → Err(())
 
 | 门槛 | 读数 |
 |---|---|
-| `cargo test --offline` | **1850 passed / 0 failed / 1 ignored**（baseline 随 rebase 走过三档：`2d35bc6`=1821 → `7e131f8`=1828 → `94d79d9`=**1838**；本节 **+12** 条全是新增对拍/形状断言） |
-| `cargo test --offline --features gdext-bindings` | **2015 passed / 0 failed / 1 ignored**（`94d79d9` 基线 **2003**；本节 **+12**） |
+| `cargo test --offline` | **1850 passed / 0 failed / 1 ignored**（baseline 随 rebase 走了四档：`2d35bc6`=1821 → `7e131f8`=1828 → `94d79d9`=1838 → `3b8c7a1`=**1838**；本节 **+12** 条全是新增对拍/形状断言） |
+| `cargo test --offline --features gdext-bindings` | **2017 passed / 0 failed / 1 ignored**（`3b8c7a1` 基线 **2005**；本节 **+12**） |
 | `coverage_matrix.py --check` | **OK**（`src/` 变了 ⇒ 生成物重跑并一起提交：`src_fns` 4426→4432，527 分母与 逐位 89 / 观测 438 **一个数没动**） |
 | `check_doc_refs.py` | **rc=0**（无死链，白名单逐条有理由） |
-| `docsec.py check docs/06-verification.md` | **通过**（节数 167｜范围 1..170；断号仍只有历史的 43 / 89；无重复号/无冲突标记/无空心节） |
+| `docsec.py check docs/06-verification.md` | **通过**（节数 171｜范围 1..173；断号仍只有历史的 43 / 89；无重复号/无冲突标记/无空心节） |
 | 三轴 `fire` / `batch` / `batch_conv` | **fire 647 / batch 647 / batch_conv 637**（一位未退；命令见 §173.8） |
 | `boundary_audit.py --check` | **rc=0**（10 条 split-N 仍是既有登记，无新 mismatch） |
 | `cargo test --offline --test graphwar_event` | **22 passed / 0 failed**（其中 3 条是对拍：1717 官服帧、4646 抽样回放帧、103183 全量回放帧） |
@@ -35893,8 +35893,9 @@ deserialize(br#"{"NoSuchEvent":{}}"#)   → Err(())
 复跑：`.reference/venv/bin/python tools/function_coverage.py --stats`（读 `fixtures/boundary_audit.tsv`
 527 行 + `fixtures/denom_outside.tsv`）。
 
-**这三个数本节一位没动**，而且三次 rebase 都验证过：任务书给的是 `353/353/281/353`（`2d35bc6` 基点）、
-`7e131f8` 上是 `354/354/282/354`（T125 的 +1）、`94d79d9` 上是 `356/356/284/356`（T122/T123 的 +2）。
+**这四个数本节一位没动**，而且四次 rebase 都验证过：任务书给的是 `353/353/281/353`（`2d35bc6` 基点）、
+`7e131f8` 上是 `354/354/282/354`（T125 的 +1）、`94d79d9` 上是 `356/356/284/356`（T122/T123 的 +2）、
+`3b8c7a1` 上仍是 `356/356/284/356`（T124 只换了渲染侧取数源，不动函数级台账）。
 **本节自己贡献 0** —— 这正是"3 条方法都没有 `panic::Location`、进不了 527 分母"的应有表现，
 **没有为了数字好看硬挂**。
 
