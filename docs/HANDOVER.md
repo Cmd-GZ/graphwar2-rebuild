@@ -149,6 +149,15 @@ B′ 只剔强 na（/433）   349/433 = 80.6%
 D_A 分母 527+132=659   349/659 = 53.0%
 严格 1:1：上限 M1_1to1 279/527 = 52.9% ｜ 实测 M1_strict 267/527 = 50.7%
 F1 349 / F2 70 / F3 108 / F4 0 ｜ na 101（强 94）｜ 模块 82（已归属 80）
+
+⚠️ **M1_strict 是"混合口径"，引用时必须并列 `M1_tight`**（T132 在 §179 查出来的）：
+`function_coverage.py` 对 `pin=addr` 的行**只判 `impl_type` 非空就记 ok、从不比类型** ⇒
+F1 里 53 条 addr 行中 **35 条 impl 类型其实对不上**（例：`0x476730` 原版属 `GraphwarGameStateManager`，
+我方挂在 `impl EntityDrawer`）。`M1_tight`（严格比 impl 类型）= **182/527 = 34.5%**。
+⇒ **下一轮要做的两件事**（lead 已裁决，别忘）：①修 `M1_strict` 的 addr 宽松判定（读数会掉约 30，属改口径）；
+②立真类型 `GraphwarGameStateManager`（方案已定：`pub type Match = GraphwarGameStateManager;`，
+**改 6~7 行、216 处调用点零改动、M1_strict 267→288**；**禁止 A0「只加别名不改结构体名」** —— rustc 允许对别名写
+inherent impl，那是 5 行就能刷指标、一行真类型不立的假改进）；详见 `fixtures/gsm_type_plan.txt` 与 `docs/06` §179。
 ```
 **F3 108 = 缺边界 13（可计分面 7）+ 判不了 37 + na 58** —— **"该写而没写"在 527 里只剩 13 条，且每条都有结论**。
 
@@ -180,6 +189,25 @@ F1 349 / F2 70 / F3 108 / F4 0 ｜ na 101（强 94）｜ 模块 82（已归属 8
    ⇒ 教训：**`merge_agent.sh` 跑过之后就只剩"提交"，绝不再手工 `git merge` 一次。**
 
 ---
+
+**七、收尾时的未完成清单（2026-11-29 03:5x，下一条会话接手时先看这里）**
+1. **真类型 `GraphwarGameStateManager`**（方案已成，见上面 `M1_tight` 那段；预计 +21 条 M1_strict）。
+2. **`M1_strict` 的 addr 宽松判定**要修（会让读数掉约 30 —— **这是挤掉虚高，不是退步**）。
+3. `request_turn_mode_change`（`0x476730`，现挂 `impl EntityDrawer`）应单开任务挪到 GSM。
+4. `calculate_shot_results` 的 **V5「C 相二分+最小距离整体对拍」主动没做** —— 缺 `[rsp+0x170]`/`[rsp+0xa0]`
+   两个阈值的**来源证据**（`docs/06` §176.7）。S10 主循环已全解（4 相 + 8 内层循环 + 9 出边），
+   但 S7/S9/S11 三段只有结构性断言。
+5. **分母外 real-missing 6 条**（`fixtures/denom_outside.tsv`）：`insert_button_in_vbox` 分支布局、
+   `mutate_function`/`create_random_region`（随机源 `thread_rng` ⇒ **值级对拍原理上做不到**）、`update_entities` 等。
+6. **攻略手册**：C 类 **127 条**只能留推断/未知，其中 **70 条的出路是"补样本 + 补运行时观测"，不是再读反汇编**；
+   B 类还有 **10 条**取证命令已写死在 `fixtures/guide_debt_plan.txt` §3-B。
+7. **判不了 37 条**（F3 里）：R4 宏族 10 + R5a std 排序单态化 15 + R5b 2 + 其余；t123 已证明它们**本来就该是 na**，
+   唯一还留 unknown 的是 `0x3caa20`（`Vec::retain` 族，缺"区分同一 Location 键下多个内联副本"的不变式）。
+8. **模块级**：`graphwar_id_maker` / `time_probe` 两个模块**真未做**（前者 `get_unique_id` 已内联、只剩 1 个静态量）。
+
+**八、这一程合并了 40+ 个分支**（round 7–13），全部经 `tools/merge_agent.sh`（5 步：`merge_check` → `git merge --no-commit`
+→ `docs/06`/`docs/16` 取 master 版 → 按内容 hash 插节 → 重跑生成物 + 全门槛 → 以 `Cmd-GZ` 提交）。
+**别绕过它**：我这一程里五次 `docs/06` 事故有四次是"绕过 wrapper 手工 merge"造成的。
 
 ## 1. 现在的数（报数**必须带轴名/前置条件**，否则等于没报）
 
