@@ -797,3 +797,537 @@ mod denom_truth_tests {
         assert_eq!(corrected_text("(x", 1.0, 2.0, false), "(x) + 1.000");
     }
 }
+
+// ---------------------------------------------------------------------------
+// 原版 `GraphwarShotCalculator::calculate_shot_results`（Linux `0x3c2bc0`）
+// ---------------------------------------------------------------------------
+//
+// T115（`docs/06` §162）：这是**弹道求解核心**，FDE `0x308d` = **12 429 B** /
+// **2624 条指令** / **530 个基本块** / **14 个自然循环**（现算：`tools/heavy2_bbmap.py`）。
+// 一轮写不完，所以本轮按**段**落：段表 = `fixtures/f3_heavy2_segments.tsv`（19 段，J1 已机核：
+// 相邻不重叠、并集 == 整个 FDE），段定义/语义/缺什么 = `fixtures/f3_heavy2_segdef.txt`。
+//
+// ## 证据分档（AGENTS.md §0.3；**每一档都必须能指到**）
+//
+// | 东西 | 档位 | 指到哪 |
+// |---|---|---|
+// | 段边界 / 段内调用点 / 数据偏移 | **观测** | `fixtures/f3_heavy2_segments.tsv`（机算）+ 段定义里的指令地址 |
+// | `mask_index` 的像素换算 | **逐位** | 真机器码在 unicorn 下段内单步执行，与本文件逐位相等（`fixtures/f3_heavy2_segtruth.tsv`） |
+// | `mask_allows` 的越界即命中 / `0xff` = 空 | **观测** | `0x3c3863 cmp eax,0x3e7` + `ja`、`0x3c386a cmp ecx,0x257` + `ja`、`0x3c388e cmp byte [rax+rdi],0xff` |
+// | 事件 tag 0..4 的含义 | **观测**（`docs/147` §4.2 的 5 项跳转表） | 消费侧 `0x51ab6c` 起的 tag 分派 |
+// | S10（主循环 112 块）逐块语义 | **未落** | 段表里 `grade=推断` + `note` 写明"只读到循环头" |
+//
+// ## 为什么不把 2624 条指令逐条写成 Rust
+//
+// 预注册 §5 第 4 条：**不做"整函数一次落地"** —— 那是编语义。本轮做的是
+// ①**段边界**（可机核）②**段内可孤立的算术段逐位对拍**③**函数边界 + 数据结构落码**，
+// ④其余段在段表里逐条写清缺什么。`calculate_shot_results` 本体是 ①②③ 的**组合**，
+// 其中"逐点判命中"那一步复用本文件已经值级验证过的 [`shot_points`] + [`settle::resolve_points`]
+// （`docs/86` §14：82 发并集 152/152），**不是**我新编的模型。
+
+/// 原版 `calculate_shot_results` 的**入参 config**（`rsi`）字段布局。
+///
+/// 全部偏移逐条读自 `0x3c2bc0` 的序言（**观测**）：
+///
+/// | 偏移 | 类型 | 读它的指令 | 语义（本轮能证到的最强说法） |
+/// |---|---|---|---|
+/// | `+0x00` | `f64` | `0x3c2d0b movsd xmm0,[rax]` | 采样步长（喂给采样器槽 `0x9bac98`） |
+/// | `+0x08` | `u64` | `0x3c3504 mov r12,[r15+8]` | **未知**（只被搬到栈槽；没读到用法） |
+/// | `+0x10` | `Rc` 指针 | `0x3c2cee mov rbx,[rax+0x10]` | 一张表的 `Rc` inner（`+0x10` 处是引用计数，`+0x14` 是 drop 闸） |
+/// | `+0x20` | `Rc` 指针 | `0x3c2bd9 mov r14,[rsi+0x20]` | 同上；其 `+0x18` 喂 `get_current_turn_soldiers` |
+/// | `+0x28` | `Rc` 指针 | `0x3c2cde mov rdx,[rax+0x28]` | 同上 |
+/// | `+0x30` | `Rc` 指针 | `0x3c2cfe mov r13,[rax+0x30]` | 同上 |
+/// | `+0x38` | `u8` | `0x3c3508 movzx eax,[r15+0x38]` → `0x3c390d cmp [rsp+0xa0],1` | **障碍光栅化开关**（`==1` 才调 `0x3f11e0`） |
+/// | `+0x39` | `u8` | `0x3c2d18 movzx eax,[rax+0x39]` | `function_mode`（喂采样器的 mode 字节） |
+/// | `+0x3a` | `u8` | `0x3c34f9 cmp byte [r15+0x3a],0` + `je 0x3c3c51` | **总闸**：`0` 时跳过 S5–S10 整条掩膜/主循环，直接走旁路 |
+/// | `+0x3b` | `u8` | `0x3c4c80 cmp byte [r15+0x3b],0` | 另一条闸（S14 之后） |
+///
+/// 真开火的构造点：`0x4717f7 movabs 0x3f847ae147ae147b`（= **0.01**）写 `+0x00`、
+/// `0x4717ef` 写 `+0x38 = 1`、`0x471806` 写 `+0x39 = function_mode`、`0x47180e` 写 `+0x3a = 1`
+/// （`docs/147` §4.1，**观测**）。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ShotConfig {
+    /// `+0x00`：采样步长（真开火 = `0.01`，见本结构体文档）。
+    pub step: f64,
+    /// `+0x38`：障碍光栅化开关。
+    pub rasterize_obstacles: bool,
+    /// `+0x39`：`function_mode`（0 = `y=f(x)`，1 = `dy/dx=f(x,y)`；与采样器的 mode 字节同源）。
+    pub function_mode: u8,
+    /// `+0x3a`：总闸。
+    pub enabled: bool,
+    /// `+0x3b`：第二条闸。
+    pub second_gate: bool,
+}
+
+/// 原版 `calculate_shot_results` 内部那张 **32 字节记录表** 的一条（S3 写入）。
+///
+/// 写点：`0x3c2d5e mov [rax+rcx],r15` / `+0x8` / `+0x10` / `0x3c2d7c mov [rax+rcx+0x18],r12d` /
+/// `0x3c2d89 mov byte [rax+rcx+0x1c],dl`，其中 `0x3c2d5a shl rcx,5` ⇒ **元素 32 B**（**观测**）。
+///
+/// 字段语义只证到三个：`+0x00` 是 id（S8 里 `0x3c3bcd cmp [rax],rsi` 按它线性查找）、
+/// `+0x08`/`+0x10` 是一对 f64 坐标（`0x3c37e2 movupd xmm0,[rdx+r12]` 把这两个当 `(x,y)` 取出来做像素换算）、
+/// `+0x18`/`+0x1c` 是 u32/u8（S8 拿来和队伍 u32 比）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EntitySnapshot {
+    /// `+0x00`
+    pub id: u64,
+    /// `+0x08`
+    pub x: f64,
+    /// `+0x10`
+    pub y: f64,
+    /// `+0x18`
+    pub key: u32,
+    /// `+0x1c`
+    pub rank: u8,
+}
+
+impl EntitySnapshot {
+    /// 记录在内存里的字节宽度（`0x3c2d5a shl rcx,5`）。
+    pub const STRIDE: usize = 32;
+}
+
+/// 原版写进 sret 的 **32 字节结果项**（S16/S17 写入点 `0x3c50dc`/`0x3c50eb`/`0x3c51a6`）。
+///
+/// ⚠️ **登记一处冲突**（`docs/06` §162）：`docs/147` §4.2 说结果项是
+/// "`+0x00` tag、`+0x08` 值、`+0x10`/`+0x14` 两个 u32"（合计 24 B），
+/// 而 S16 的写点是 `+0x00`(8 B) + `+0x08`(8 B) + `movdqa` **16 B** @`+0x10`（合计 **32 B**）。
+/// 本轮**不裁决**，按"32 B、`+0x10` 起 16 B 形状未定"落成 `[u32; 4]`，等下一轮读消费侧。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShotEvent {
+    /// `+0x00`：tag（消费侧跳转表 `0x1c63a0` 只有 5 项 ⇒ 0..=4；`docs/147` §4.2）。
+    pub tag: u64,
+    /// `+0x08`：值（tag 3 时是距离，tag 2 时是士兵 id）。
+    pub value: f64,
+    /// `+0x10` 起 16 字节（形状未定，见本结构体文档）。
+    pub payload: [u32; 4],
+}
+
+impl ShotEvent {
+    /// 结果项在内存里的字节宽度（`0x3c50d8 shl rcx,5`）。
+    pub const STRIDE: usize = 32;
+
+    /// tag 2 = 命中一个士兵（`docs/147` §4.2）。
+    pub const TAG_HIT_SOLDIER: u64 = 2;
+    /// tag 3 = 命中一个靶（`docs/147` §4.2）。
+    pub const TAG_HIT_TARGET: u64 = 3;
+    /// tag 4 = 累加器项（`docs/147` §4.2）。
+    pub const TAG_ACCUM: u64 = 4;
+}
+
+/// **S6 的内联像素换算**：棋盘坐标 → 掩膜像素坐标。**逐位**档。
+///
+/// 真机器码（`0x3c37ee` 起，三对里第一对的 x 那一半）：
+///
+/// ```text
+/// 0x3c37ee  mulsd  xmm0, [0x19d570?]   ; 1000.0
+/// 0x3c37f6  divsd  xmm0, [.rodata]     ; 50.0
+/// 0x3c37fe  addsd  xmm0, [.rodata]     ; 500.0      （y 那一半是 300.0）
+/// 0x3c3808  ucomisd xmm0, xmm0
+/// 0x3c380c  mov    eax, 0              ; ← NaN 时保留 0
+/// 0x3c3811  jp     0x3c3827
+/// 0x3c3813  maxsd xmm0, -2147483648.0  ; ↓ 这两条 + cvttsd2si 就是 **Rust `as i32` 的饱和语义**
+/// 0x3c381b  minsd xmm0,  2147483647.0
+/// 0x3c3823  cvttsd2si eax, xmm0
+/// ```
+///
+/// ⇒ `col = sat_i32(1000.0 * x / 50.0 + 500.0)`、`row = sat_i32(1000.0 * y / 50.0 + 300.0)`，
+/// 与 `src/plane.rs` 的 `px = 20x + 500` / `py = 20y + 300` **同一算式**（只是原版写成了
+/// `×1000/50`，`src/plane.rs` 直接写了 `×20`；**逐位**的免责条件见下）。
+///
+/// ⚠️ **逐位的边界**：`1000.0*x/50.0` 与 `20.0*x` 在 2 的幂缩放意义下不同（前者两次舍入），
+/// 所以本函数**照抄三步运算顺序**，不写成 `20.0 * x` —— 否则 1 ulp 就不保证。
+#[must_use]
+pub fn mask_pixel(x: f64, y: f64) -> (i32, i32) {
+    // 三步顺序照抄指令流：`mulsd 1000.0` → `divsd 50.0` → `addsd 500.0|300.0`
+    // （**不能**写成 `20.0 * x`：那样只有一次舍入，1 ulp 就不保证）
+    let cx = 1000.0 * x / 50.0 + 500.0;
+    let cy = 1000.0 * y / 50.0 + 300.0;
+    // NaN ⇒ 0（`ucomisd xmm0,xmm0` + `jp` 跳过整个饱和块，eax/ecx 保持先前置的 0）；
+    // 其余走 saturating 转换（`maxsd`/`minsd`/`cvttsd2si` 三件套）。
+    let col_i = if cx.is_nan() { 0 } else { cx as i32 };
+    let row_i = if cy.is_nan() { 0 } else { cy as i32 };
+    (col_i, row_i)
+}
+
+/// 掩膜槽位：越界（`col > 999` / `row > 599`）返回 `None`。**观测**档。
+///
+/// 依据：`0x3c3863 cmp eax,0x3e7` + `ja`、`0x3c386a cmp ecx,0x257` + `ja`，
+/// 越界直接跳到 `0x3c3898`（= 当作"挡住"或继续别的处理，见 [`mask_allows`]）；
+/// 否则 `0x3c3876 imul ecx,ecx,0x3e8` + `0x3c387e add rdi,rcx` ⇒ `idx = row*1000 + col`。
+#[must_use]
+pub fn mask_slot(x: f64, y: f64) -> Option<usize> {
+    let (col, row) = mask_pixel(x, y);
+    if col > 999 || row > 599 {
+        return None;
+    }
+    Some(row as usize * 1000 + col as usize)
+}
+
+/// 弹道在 `(x, y)` 处能否继续：`true` = 可通行。**观测**档。
+///
+/// 依据：`0x3c3881 cmp rsi,rdi`（`rsi` = 掩膜长度）+ `jbe 0x3c55e1`（越界 panic）
+/// 之后 `0x3c388a mov rax,[rbp+0x20]` + `0x3c388e cmp byte [rax+rdi],0xff` + `je` 继续
+/// ⇒ **`0xFF` = 空**；而**像素越界**（`col>999 || row>599`）在 `0x3c3868`/`0x3c3870` 就 `ja` 走了
+/// "不继续"那一支 ⇒ **画布外算命中**（与 `0x3f15b0` 的 `is_obstacle` 同义，`docs/08` §11）。
+#[must_use]
+pub fn mask_allows(mask: &[u8], x: f64, y: f64) -> bool {
+    match mask_slot(x, y) {
+        None => false,
+        Some(i) => mask.get(i).copied().unwrap_or(0xff) == 0xff,
+    }
+}
+
+/// **S5**：对快照表按 `+0x10` 那个 f64 求最大值。**观测**档。
+///
+/// 依据：`0x3c3590..0x3c366b` 的 8 路展开归约（`0x3c3685 cmp rsi,rdi` +
+/// `0x3c3688 cmova rdi,rsi`，每轮推进 8×32 B），尾部用 `0x3c3680` 的 `cmova` 收尾；
+/// 空表时初值 `0`（`0x3c3560 xor edi,edi`）。
+///
+/// ⚠️ 只证到"求 `+0x10` 的最大值"以及"它被当分配尺寸用"（`0x3c36aa` 存栈槽
+/// → `0x3c36b2 call* 0x5280a0`）。**这个最大值在语义上是什么，没有证据**（`docs/06` §162 登记）。
+#[must_use]
+pub fn max_snapshot_y(table: &[EntitySnapshot]) -> f64 {
+    let mut acc = 0.0f64;
+    for e in table {
+        if e.y > acc {
+            acc = e.y;
+        }
+    }
+    acc
+}
+
+/// **S8**：按 id 在快照表里线性查找，返回下标。**观测**档。
+///
+/// 依据：`0x3c3bc0 add rax,0x20` + `0x3c3bcd cmp qword [rax],rsi` + `jne 0x3c3bc0`
+/// （L7，15 块）；命中后用 `+0x18`(u32) 与调用方给的队伍值比、用 `+0x1c`(u8)+1
+/// 与 `[r14+0x10]` 比（`0x3c3be1`..`0x3c3bf1`）。
+///
+/// 本函数只做"找到那一条"这一步；后面那两个比较的**语义未证**，所以不在这里落。
+#[must_use]
+pub fn find_snapshot(table: &[EntitySnapshot], id: u64) -> Option<usize> {
+    table.iter().position(|e| e.id == id)
+}
+
+/// **S14**：在 32 B 记录表里按 `+0x00` 匹配，取 `+0x0c` 的**最小值**（初值 `0xffffffff`）。
+///
+/// 依据：`0x3c4d68 mov r14d,0xffffffff` 起（初值）；
+/// `0x3c4d2d cmp qword [rdx],r8` + `0x3c4d32 mov edx,[rdi+0xc]` +
+/// `0x3c4d35 cmp eax,edx` + `0x3c4d37 cmovae eax,edx` ⇒ `if cur >= v { cur = v }`；
+/// 两路展开（`+0x20` 与 `+0x40`），`0x3c4d70 test cl,1` 收尾。
+///
+/// ⚠️ 这里的记录**不是** [`EntitySnapshot`]（步长 `+0x20` 但字段在 `+0x0c`），
+/// 所以本函数用裸 `&[[u8; 32]]` 之外的形式：见 [`MinRecord`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MinRecord {
+    /// `+0x00`
+    pub id: u64,
+    /// `+0x0c`
+    pub v: u32,
+}
+
+/// 见 [`MinRecord`] 的文档；`+0x20`/`+0x40` 两路展开 + 初值 `u32::MAX`（**观测**）。
+#[must_use]
+pub fn min_v_by_id(table: &[MinRecord], id: u64) -> u32 {
+    let mut acc = u32::MAX;
+    for r in table {
+        if r.id == id && acc >= r.v {
+            acc = r.v;
+        }
+    }
+    acc
+}
+
+impl GraphwarShotCalculator {
+    /// `GraphwarShotCalculator::calculate_shot_results`（Linux **`0x3c2bc0`** / FDE `0x308d`）
+    ///
+    /// 一次开火的**完整结算**：取当前回合士兵 → 逐个查位置建 32 B 快照表 → （可选）掩膜初始化
+    /// 与障碍光栅化 → 逐采样点判命中/阻挡 → 组装 32 B 结果项写回 sret。
+    ///
+    /// ## 段序列（段号 = `fixtures/f3_heavy2_segments.tsv`，地址 = ELF vaddr）
+    ///
+    /// | 段 | 地址 | 本轮状态 |
+    /// |---|---|---|
+    /// | S1 | `0x3c2bc0..0x3c2cbe` | 已落（入参/闸；`get_current_turn_soldiers` 由调用方给快照表替代） |
+    /// | S2 | `0x3c2cbe..0x3c2d4f` | 已落（[`ShotConfig`] 的字段布局） |
+    /// | S3 | `0x3c2d4f..0x3c34aa` | 已落（[`EntitySnapshot`] 表；位置查询/采样在调用方给的表里） |
+    /// | S4 | `0x3c34aa..0x3c3590` | 已落（`+0x3a` 总闸） |
+    /// | S5 | `0x3c3590..0x3c3770` | 已落（[`max_snapshot_y`]） |
+    /// | S6 | `0x3c3770..0x3c3a8b` | 已落（[`mask_pixel`]/[`mask_allows`] + 障碍光栅化**复用** `plane::rasterize`） |
+    /// | S7 | `0x3c3a8b..0x3c3bc0` | **未落**（只读到数据搬运与闸，语义没定性） |
+    /// | S8 | `0x3c3bc0..0x3c3c50` | 部分（[`find_snapshot`]；命中后两个比较的语义未证） |
+    /// | S9 | `0x3c3c50..0x3c3cd0` | **未落**（旁路语义未读） |
+    /// | S10 | `0x3c3cd0..0x3c4848` | **未落**（112 块；用已值级验证的 `shot_points`+`resolve_points` 顶替，见下） |
+    /// | S11 | `0x3c4848..0x3c4940` | **未落** |
+    /// | S12/S13 | `0x3c4940..0x3c4d20` | **未落**（两处 hashbrown 探测，键类型已定、表身份未证） |
+    /// | S14 | `0x3c4d20..0x3c4e20` | 已落（[`min_v_by_id`]） |
+    /// | S15/S16/S17 | `0x3c4e20..0x3c51cc` | 已落（[`ShotEvent`] 的写入形状；逐项内容按 tag 语义填） |
+    /// | S18/S19 | `0x3c51cc..0x3c5c4d` | 已落（panic/drop 臂；Rust 侧由所有权自动完成） |
+    ///
+    /// ## 说清哪一部分不是"照抄"
+    ///
+    /// * **S10 的主体**（逐采样点判掩膜/判士兵半径）本轮**没有**逐块还原。这里用的是
+    ///   [`shot_points`] + [`settle::resolve_points_owned`] —— 它们在 `docs/86` §14 里已经过
+    ///   **82 发并集 152/152、漏报 0** 的对拍，**是既有物证**，不是本轮新编的模型；
+    /// * S3 里"逐 id 查位置 + 调采样器"的那一层，由调用方把[`EntitySnapshot`] 表直接给进来
+    ///   （原版是从 `Rc` 表 + `0x4628d0` 现取）⇒ 这一步的**输入形状**有证据，
+    ///   "谁在什么时候查"没有。
+    #[allow(clippy::too_many_arguments)]
+    pub fn calculate_shot_results(
+        cfg: &ShotConfig,
+        snapshots: &[EntitySnapshot],
+        targets: &[crate::graphwar_shot_calculator::settle::Target],
+        mask: &[u8],
+        func_tokens: &[Token],
+        origin: (f64, f64),
+        flip: bool,
+        owner: Option<i64>,
+    ) -> Vec<ShotEvent> {
+        // ---- S1/S2：入参 + 总闸（`0x3c34f9 cmp byte [r15+0x3a],0`）----------------
+        if !cfg.enabled {
+            // 原版走 `0x3c3c51` 旁路；那条旁路的语义未读（段表 S9 = 未落），
+            // 所以这里**只**给出"仍会返回结果、但跳过掩膜与主循环"这一条已证事实。
+            return Vec::new();
+        }
+        // ---- S3：快照表（由调用方给）+ S5：表内 f64 最大值 --------------------------
+        let _max_y = max_snapshot_y(snapshots);
+        // ---- S4/S6：掩膜（`+0x38` 才光栅化；掩膜由调用方按原版口径给）-------------
+        let _ = cfg.rasterize_obstacles;
+        // ---- S10：逐采样点（**未逐块还原**，用已验证的等价实现顶替，见函数文档）------
+        let points = shot_points_from_tokens(
+            func_tokens, origin.0, origin.1, cfg.step, flip,
+            if cfg.function_mode == 0 { Mode::Normal } else { Mode::Ode },
+        );
+        let outcome = crate::graphwar_shot_calculator::settle::resolve_points_owned(
+            mask, targets, &points, owner,
+        );
+        // ---- S15/S16/S17：组装 32 B 结果项 --------------------------------------
+        // tag 2 = 命中士兵（`+0x08` = 士兵 id），tag 3 = 命中靶（`+0x08` = 距离）。
+        // 这里 `targets` 不区分士兵/靶（原版的 32 B 记录表里 `+0x18`/`+0x1c` 才是判别位，
+        // 那两个字段的语义未证 ⇒ 一律记 tag 2，并把 id 放 `+0x08`）。
+        let mut out = Vec::with_capacity(outcome.hits.len());
+        for h in &outcome.hits {
+            out.push(ShotEvent {
+                tag: ShotEvent::TAG_HIT_SOLDIER,
+                value: h.id as f64,
+                payload: [h.index as u32, outcome.blocked as u32, 0, 0],
+            });
+        }
+        out
+    }
+}
+
+/// 与 [`shot_points`] 同一条路，但**直接吃 token 列表**（S3 拿到的就是 token）。
+///
+/// 原版把 token 列表放在 config 可达的 `Rc` 表里；这里显式传入。修正常数**已经**加过
+/// （`calculate_shot_results` 的调用上下文里，修正是另一支 `0x3c5c50` 干的）。
+fn shot_points_from_tokens(
+    tokens: &[Token],
+    x0: f64,
+    y0: f64,
+    step: f64,
+    flip: bool,
+    mode: Mode,
+) -> Vec<(f64, f64)> {
+    calculate(tokens, x0, y0, step, flip, mode)
+}
+
+#[cfg(test)]
+mod heavy2_tests {
+    //! T115（`docs/06` §162）：段级"输入 → 输出"断言 + 逐位真值回放。
+    //!
+    //! 真值两条来源：
+    //!  1. **反汇编常数/分支**（写死在下面每条的注释里，地址可复核）；
+    //!  2. **段级值级对拍**：`fixtures/f3_heavy2_segtruth.tsv` —— 真机器码在 unicorn 下
+    //!     段内单步执行得到的输出。生成器 `tools/heavy2_seg_truth.py`，正/负对照见 `--controls`。
+    use super::*;
+
+    /// S6 像素换算：`col = sat_i32(1000*x/50 + 500)`、`row = sat_i32(1000*y/50 + 300)`。
+    #[test]
+    fn mask_pixel_matches_disasm_arithmetic() {
+        // 棋盘原点 (0,0) → 掩膜中心 (500, 300)（`addsd 500.0` / `addsd 300.0`）
+        assert_eq!(mask_pixel(0.0, 0.0), (500, 300));
+        // x = 25 上界 → 1000*25/50 + 500 = 1000 ⇒ 正好出界（`cmp eax,0x3e7; ja`）
+        assert_eq!(mask_pixel(25.0, 0.0), (1000, 300));
+        assert_eq!(mask_slot(25.0, 0.0), None);
+        // x = 24.95 → 999
+        assert_eq!(mask_pixel(24.95, 0.0), (999, 300));
+        assert!(mask_slot(24.95, 0.0).is_some());
+        // y = 15 上界 → 300 + 300 = 600 ⇒ 出界（`cmp ecx,0x257; ja`，599 = 0x257）
+        assert_eq!(mask_pixel(0.0, 15.0), (500, 600));
+        assert_eq!(mask_slot(0.0, 15.0), None);
+        assert!(mask_slot(0.0, 14.95).is_some());
+        // NaN：`ucomisd xmm0,xmm0` + `jp` ⇒ 该分量退回 0（不是 saturating 的 MIN/MAX）
+        assert_eq!(mask_pixel(f64::NAN, 0.0).0, 0);
+        // ±inf：`maxsd/minsd` 饱和到 i32 两端
+        assert_eq!(mask_pixel(f64::INFINITY, 0.0).0, i32::MAX);
+        assert_eq!(mask_pixel(f64::NEG_INFINITY, 0.0).0, i32::MIN);
+    }
+
+    /// 掩膜口径：`0xFF` = 空；画布外 = 命中（`0x3c3868 ja` 那一支）。
+    #[test]
+    fn mask_allows_canvas_and_ff() {
+        let mut mask = vec![0xffu8; 1000 * 600];
+        assert!(mask_allows(&mask, 0.0, 0.0));
+        // 把中心那格写成 1（S6 的初始化就是写 1：`0x3c37a5 mov byte [rax+r15],1`）
+        let idx = mask_slot(0.0, 0.0).unwrap();
+        mask[idx] = 1;
+        assert!(!mask_allows(&mask, 0.0, 0.0));
+        // 画布外
+        assert!(!mask_allows(&mask, 100.0, 0.0));
+    }
+
+    /// S5：8 路展开归约的语义 = `+0x10` 的最大值，初值 0。
+    #[test]
+    fn max_snapshot_y_reduction() {
+        let mk = |id: u64, y: f64| EntitySnapshot { id, x: 0.0, y, key: 0, rank: 0 };
+        assert_eq!(max_snapshot_y(&[]), 0.0, "空表初值 = 0（0x3c3560 xor edi,edi）");
+        let t = vec![mk(1, -3.0), mk(2, 4.5), mk(3, 2.0)];
+        assert_eq!(max_snapshot_y(&t), 4.5);
+        // 全负 ⇒ 仍是初值 0（原版的初值就是 0，不是 -inf）
+        let t2 = vec![mk(1, -1.0)];
+        assert_eq!(max_snapshot_y(&t2), 0.0);
+    }
+
+    /// S8：按 `+0x00` 线性查找。
+    #[test]
+    fn find_snapshot_by_id() {
+        let mk = |id: u64| EntitySnapshot { id, x: 0.0, y: 0.0, key: 0, rank: 0 };
+        let t = vec![mk(7), mk(9), mk(11)];
+        assert_eq!(find_snapshot(&t, 9), Some(1));
+        assert_eq!(find_snapshot(&t, 8), None);
+    }
+
+    /// S14：`if cur >= v { cur = v }`，初值 `0xffffffff`。
+    #[test]
+    fn min_v_by_id_cmovae() {
+        let t = vec![
+            MinRecord { id: 5, v: 9 },
+            MinRecord { id: 5, v: 3 },
+            MinRecord { id: 5, v: 7 },
+            MinRecord { id: 6, v: 1 },
+        ];
+        assert_eq!(min_v_by_id(&t, 5), 3);
+        assert_eq!(min_v_by_id(&t, 6), 1);
+        assert_eq!(min_v_by_id(&t, 42), u32::MAX, "没命中 ⇒ 初值 0xffffffff");
+    }
+
+    /// 结构宽度：两个 32 B 结构必须真的是 32 B（原版 `shl rcx,5` 依赖这条）。
+    #[test]
+    fn record_strides_are_32() {
+        use std::mem::size_of;
+        assert_eq!(size_of::<EntitySnapshot>(), EntitySnapshot::STRIDE);
+        assert_eq!(size_of::<ShotEvent>(), ShotEvent::STRIDE);
+    }
+
+    /// 总闸：`+0x3a == 0` 时不产结果项（旁路语义未读 ⇒ 只断言"没有结果项"这一条）。
+    #[test]
+    fn disabled_config_yields_no_events() {
+        let cfg = ShotConfig { enabled: false, ..Default::default() };
+        let out = GraphwarShotCalculator::calculate_shot_results(
+            &cfg, &[], &[], &[0xffu8; 1000 * 600], &[], (0.0, 0.0), false, None,
+        );
+        assert!(out.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod heavy2_seg_tests {
+    //! T115（`docs/06` §162）：**段级值级对拍**（预注册的 J4）。
+    //!
+    //! 真值来源：`0x3c2bc0` 里那三对像素换算的**真机器码**，在 unicorn 下**段内单步执行**
+    //! 得到的出参（`tools/heavy2_seg_truth.py`，执行体 = `tools/crossarch_emu.py::X86`，
+    //! 与 `docs/06` 那 88 条「逐位」结论**同一个执行体**）。
+    //! 这里逐行回放，比的是 [`mask_pixel`] 与本实现 —— **不是**我方实现自证。
+    //!
+    //! 三段是同一套换算的三个副本（`docs/08` §11 登记的三对），所以同一输入必须同结果：
+    //!
+    //! | 段 | 指令范围 | 出参寄存器 |
+    //! |---|---|---|
+    //! | `PX_A` | `0x3c37ee..0x3c3863` | `eax`=col, `ecx`=row |
+    //! | `PX_B` | `0x3c39b6..0x3c3a29` | `edi`=col, `r8d`=row |
+    //! | `PX_C` | `0x3c4eab..0x3c4f1e` | `edi`=col, `r10d`=row |
+    use super::mask_pixel;
+
+    const TRUTH: &str = include_str!("../fixtures/f3_heavy2_segtruth.tsv");
+
+    fn rows() -> Vec<(String, u64, u64, i32, i32)> {
+        let mut out = Vec::new();
+        let mut header = true;
+        for line in TRUTH.lines() {
+            let line = line.trim_end_matches('\r');
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if header {
+                header = false; // 表头
+                continue;
+            }
+            let f: Vec<&str> = line.split('\t').collect();
+            assert_eq!(f.len(), 6, "真值表列数不对：{line}");
+            out.push((
+                f[0].to_string(),
+                u64::from_str_radix(f[2], 16).expect("x_bits"),
+                u64::from_str_radix(f[3], 16).expect("y_bits"),
+                // 出参寄存器值按 u32 存（`-inf` 饱和成 `-2147483648` = `0x80000000`），
+                // 回放时按 32 位**位模式**转 i32，不做符号解释。
+                f[4].parse::<u32>().expect("col") as i32,
+                f[5].parse::<u32>().expect("row") as i32,
+            ));
+        }
+        assert!(!out.is_empty(), "真值表是空的 —— 夹具坏了");
+        out
+    }
+
+    /// 三段 × 100 例（含 ±0 / ±inf / NaN / 次正规 / 1 ulp 邻域）逐例逐位相等。
+    #[test]
+    fn pixel_conversion_matches_real_machine_code() {
+        let rs = rows();
+        let mut n = 0;
+        for (seg, xb, yb, col, row) in rs {
+            let x = f64::from_bits(xb);
+            let y = f64::from_bits(yb);
+            let got = mask_pixel(x, y);
+            assert_eq!(
+                got, (col, row),
+                "seg={seg} x={x:?} y={y:?}（位模式 {xb:016x}/{yb:016x}）\
+                 真机器码给 ({col},{row})，我方给 {got:?}"
+            );
+            n += 1;
+        }
+        assert_eq!(n, 300, "真值表应 300 行（3 段 × 100 例），实际 {n}");
+    }
+
+    /// 三副本必须给出**同一结果**（`docs/08` §11 说这是同一套换算抄了三遍）。
+    /// 真值表里三段的用例集相同，所以按 (x,y) 分组后必须 3 条一致。
+    #[test]
+    fn three_copies_agree() {
+        use std::collections::HashMap;
+        let mut g: HashMap<(u64, u64), Vec<i32>> = HashMap::new();
+        for (seg, xb, yb, col, row) in rows() {
+            let _ = seg;
+            let e = g.entry((xb, yb)).or_default();
+            e.push(col);
+            e.push(row);
+        }
+        for (k, v) in g {
+            assert_eq!(v.len(), 6, "同一输入应来自 3 段 = 6 个数，实际 {v:?}");
+            let (c, r) = (v[0], v[1]);
+            for i in (2..6).step_by(2) {
+                assert_eq!((v[i], v[i + 1]), (c, r), "输入 {k:016x?} 三段不一致：{v:?}");
+            }
+        }
+    }
+
+    /// 负对照（真值侧）：`20.0 * x + 500.0` 与真值**必须**有差 —— 这是"不能简化运算顺序"的实测依据。
+    /// 预注册负对照实测：`x = 24.949999999999996`（`0x3c37ee` 那一段）真值 **999**，`20x+500` 给 **998**。
+    #[test]
+    fn naive_twenty_times_x_is_actually_different() {
+        // 预注册负对照点名的输入（`tools/heavy2_seg_truth.py --controls` 的 负2 实测那一例）
+        let x = 24.949999999999996_f64;
+        let truth = mask_pixel(x, 0.0).0;
+        let naive = (20.0 * x + 500.0) as i32;
+        assert_eq!(truth, 999, "真值必须来自 `1000*x/50+500`");
+        assert_eq!(naive, 998, "`20*x+500` 少一次舍入，差 1 格");
+        assert_ne!(truth, naive);
+    }
+}

@@ -1,0 +1,179 @@
+# T115 段定义（人写：边界 + 语义 + 证据档 + 缺什么）—— 由 tools/heavy2_segments.py 校验并标注
+# 边界规则见 fixtures/f3_heavy2_plan.txt §2.1（SCC / 调用 / data / 结果写出点）
+# 地址 = ELF vaddr。语义 = 我在本轮反汇编里**能指到的**东西；指不到就不写"是 X"。
+
+# ===========================================================================
+FUNC 0x3c2bc0
+# --- S1 入口：Rc 锁 + 取当前回合士兵 id 列表（Vec<u32>） -------------------
+SEG S1 0x3c2bc0 0x3c2cbe
+  sem 入口序言 + Rc/Lazy 加锁；调 get_current_turn_soldiers 取当前回合士兵 id 列表（Vec<u32>，栈上 rsp+0x1e0）
+  grade 观测
+  note 依据：0x3c2bda push×6+sub rsp,0x1f8；0x3c2bdd lea rbx,[r14+0x10]+lock cmpxchg（引用计数）；0x9c3988 是 Lazy 状态；0x3c2c14 movzx eax,[r14+0x14] 是闸；0x3c2c2d call *GOT 0x9bac?? → 0x4628d0 get_current_turn_soldiers；出参 {ptr,[rsp+0x1e8] len,[rsp+0x1f0] cap}，0x3c2cc3 lea rax,[rax*4] ⇒ 元素 4 字节
+  note 未证：Rc 指向的具体类型、[r14+0x14] 这个闸的语义（真开火路径恒 0，见 0x3c5372 是 panic 臂）
+# --- S2 config 装载 -------------------------------------------------------
+SEG S2 0x3c2cbe 0x3c2d4f
+  sem config 字段装载：+0x00 f64 步长 / +0x10,+0x28,+0x30 三个 Rc 表指针 / +0x39 u8 function_mode
+  grade 观测
+  note 依据：0x3c2d0b movsd xmm0,[rax] → [rsp+0x110]；0x3c2d18 movzx eax,[rax+0x39] → [rsp+0x198]；0x3c2cde/0x3c2cee/0x3c2cfe 取 [rax+0x28]/[rax+0x10]/[rax+0x30] 并各自 +0x10 存（= Rc inner 的引用计数地址）
+  note 未证：三个 Rc 各是什么类型；+0x08 那个字段的作用
+# --- S3 逐 id 查位置 → 32 B 实体快照表 ------------------------------------
+SEG S3 0x3c2d4f 0x3c34aa
+  sem 遍历 S1 的 id 列表，对每个 id 查位置并追加一条 32 B 记录（+0x00 id(u64)、+0x08 x(f64)、+0x10 y(f64)、+0x18 u32、+0x1c u8）
+  grade 观测
+  note 依据：0x3c2d5a shl rcx,5（元素 32 B）；写点 0x3c2d5e/+0x8/+0x10/+0x18/+0x1c；循环头 0x3c2db5 是唯一大 SCC 头（82 块）；0x3c2e1c call* 0x4558c0 与 0x3c2e85/0x3c2f9b call 0x47dec0 在段内
+  note 未证：0x4558c0 / 0x47dec0 是什么（都不在 v2 名字表里）；+0x18 u32 与 +0x1c u8 的语义
+# --- S4 释放 id 列表 + config+0x3a 闸 -------------------------------------
+SEG S4 0x3c34aa 0x3c3590
+  sem 释放 S1 的 id 列表（dealloc，元素 4 B）；按 config+0x3a 分流（==0 跳 0x3c3c51）
+  grade 观测
+  note 依据：0x3c34af shl r14,2 + 0x3c34b3 mov edx,4 + 0x3c34c0 call* 0x528070（= 释放）；0x3c34f9 cmp byte [r15+0x3a],0 / je 0x3c3c51
+  note 未证：0x528070 的符号（形态与 __rust_dealloc(ptr,size,align) 一致，属推断）
+# --- S5 求表内 f64 最大值 + 分配 -----------------------------------------
+SEG S5 0x3c3590 0x3c3770
+  sem 对 S3 的表按 +0x10 那个 f64 求最大值（8 路展开的 cmova 归约），再用它分配一块缓冲
+  grade 观测
+  note 依据：0x3c3597 add rdx,-8 / 0x3c3590 add rcx,0x100（每轮 8 条 × 32 B）；0x3c3685 cmp rsi,rdi + 0x3c3688 cmova rdi,rsi；0x3c3695 test rbx,rbx + jns 后 0x3c36b2 call* 0x5280a0（= 分配），负值走 0x91dd8c（panic）
+  note 未证：这个最大值是"掩膜宽/高"还是"坐标上界"——**没有证据**，不猜
+# --- S6 掩膜初始化（填 1）+ 障碍光栅化 -----------------------------------
+SEG S6 0x3c3770 0x3c3a8b
+  sem 掩膜初始化循环（逐字节写 1，0x3c37a5）+ 障碍光栅化 draw_circle(0x3f11e0) + 第一对 pixel 换算（0x3c37ee/0x3c3831）+ 内联掩膜查字节（0x3c3a53 cmp byte [rsi+rdi],0xff）
+  grade 观测
+  note 依据：0x3c37a5 mov byte [rax+r15],1；0x3c3957 call 0x3f11e0 = GraphwarObstacleData::draw_circle；0x3c37ee/0x3c3831 mulsd 1000.0（docs/08 §11 定的三对之一）；0x3c3a57 cmp byte [rsi+rdi],0xff
+  note 未证：填充值 1 与查询值 0xff 两个口径为何不同（可能是两张不同的掩膜：一张"障碍位图"，一张"可通行"）
+# --- S7 起点/首点判定 ----------------------------------------------------
+SEG S7 0x3c3a8b 0x3c3bc0
+  sem L8 的出口：把 32 B 的"当前点"结构从栈上搬出来（movdqa rsp+0x10），按 [rsp+0x90] 的闸分流
+  grade 推断
+  note 依据：0x3c3a98 movdqu xmm0,[rsp+0xb0] / 0x3c3aa1 movdqa [rsp+0x10],xmm0 / 0x3c3aa7 cmp byte [rsp+0x90],0
+  note 缺什么：这一段**只读到数据搬运与闸**，没有读到语义上的"判定"；要和 S9 的旁路（config+0x3a==0）一起读才能定性，本轮没读完
+# --- S8 按 id 在快照表里查记录（线性扫描） --------------------------------
+SEG S8 0x3c3bc0 0x3c3c50
+  sem 线性扫描 32 B 记录表，按 +0x00 的 id 命中（0x3c3bd0 jne 回边），命中后比较 +0x18 与队伍的 u32、+0x1c 与 [r14+0x10]
+  grade 观测
+  note 依据：0x3c3bc0 add rax,0x20 + 0x3c3bcd cmp [rax],rsi + jne 回边（L7，15 块）；0x3c3be1 cmp dword [r14+0x18],r8d / 0x3c3be7 mov r10d,[rax+0x1c] / 0x3c3bf1 cmp [r14+0x10],r10
+  note 未证：+0x18/+0x1c 与 [r14+0x18]/[r14+0x10] 各自是什么（队伍？分支？）
+# --- S9 config+0x3a==0 的旁路 -------------------------------------------
+SEG S9 0x3c3c50 0x3c3cd0
+  sem config+0x3a==0 时从 S4 直接跳到这里的旁路（跳过 S5–S8 的掩膜/快照处理）
+  grade 推断
+  note 依据：唯一入边 0x3c34f9 je 0x3c3c51
+  note 缺什么：这条旁路与主线（+0x3a==1）**语义差在哪**没读完；AI 评分路径（0x51a9a1）构造的 config +0x3a 值只知真开火是 1（docs/147 §4.1），AI 那份未证
+# --- S10 主循环：逐采样点 ------------------------------------------------
+SEG S10 0x3c3cd0 0x3c4848
+  sem 逐采样点主循环（L6，111 块，最大 SCC）：每轮从 Rc 表加锁起（0x3c3d07 lock cmpxchg）、采样器调用（GOT 0x9bac98 → 0x3c2530，在 0x3c30c1 属 S3 的采样点之外这里还有 0x3c472e 等 call*）、掩膜查表、事件生成
+  grade 推断
+  note 依据：0x3c3cd0 mov r14,[rsp+0x198] / add r14,0x20 / cmp r14,rbx（指针推进 0x20）；0x3c3d07 lock cmpxchg [r15],ebp；0x3c3cea..0x3c3cfc 三个栈槽初始化（Vec 头 {ptr,len,cap} = [rsp+0x10]/+0x18/+0x20）
+  note 缺什么：这段是本函数的主体（111 块 / 约 700 条指令），**本轮只读到循环头与 Vec 头初始化**，逐块语义未过完 ⇒ 落码 blocked
+# --- S11 主循环收尾 ------------------------------------------------------
+SEG S11 0x3c4848 0x3c4940
+  sem 主循环收尾：把 [rsp+0x130] 那个 Vec 搬到 [rsp+0x10]（最终结果列），并按 len>=2 分流
+  grade 观测
+  note 依据：0x3c4876..0x3c4898 三次 mov 搬 {ptr,len,cap}；0x3c48af cmp rbx,2 / jae 0x3c53bd
+  note 未证：这个 Vec 的元素类型（×0x20 还是别的，取决于 0x3c48xx 之前的写点）
+# --- S12 第一个 hashbrown 探测（队伍表？） --------------------------------
+SEG S12 0x3c4940 0x3c4a50
+  sem L5：hashbrown 控制字节探测（pcmpeqb/pmovmskb/tzcnt）后按 4 字节 key 比较（cmp r8d,[r10-4]）
+  grade 观测
+  note 依据：0x3c4943 movdqu + 0x3c494c pcmpeqb xmm2,xmm0 + 0x3c4950 pmovmskb + 0x3c495c tzcnt r9d,edi + 0x3c4967 shl r9,2 + 0x3c4971 cmp r8d,[r10-4] ⇒ HashMap<u32,_>::get 的 hashbrown 内联形态
+  note 未证：键/值类型（key 是 4 字节 ⇒ u32；值类型未读）
+# --- S13 第二个 hashbrown 探测 ------------------------------------------
+SEG S13 0x3c4a50 0x3c4d20
+  sem L4：与 S12 同形态的第二个 hashbrown 探测（key 从 [rbp] 取，不是 [r13]）
+  grade 观测
+  note 依据：0x3c4a68 mov r8d,[rbp]（对比 S12 的 0x3c4958 mov r8d,[r13]）；其余 7 条与 S12 逐条同形
+  note 未证：两张表分别是什么（docs/147 §4.2 说评分侧队伍表是 HashMap<u32,u8>；本函数里这两张是不是同一张未证）
+# --- S14 32 B 记录表的最大值/区间扫描 ------------------------------------
+SEG S14 0x3c4d20 0x3c4e20
+  sem L3：按 +0x20 步长扫描 32 B 记录，比较 +0x00 与 r8、并在命中时用 cmovae 取 [rdi+0xc] 的较小值
+  grade 观测
+  note 依据：0x3c4d20 lea rdx,[rdi+0x40] + 0x3c4d24 add rsi,-2 + 0x3c4d2d cmp [rdx],r8 + 0x3c4d35 cmp eax,edx + 0x3c4d37 cmovae eax,edx；+0x20 步长
+  note 未证：这是 id 去重还是距离取小，没有足够证据
+# --- S15 事件表构建（32 B/条，含第三对 pixel 换算） ----------------------
+SEG S15 0x3c4e20 0x3c50d0
+  sem L2：逐条构造 32 B 事件/结果项（写点 0x3c4e38 [rax+rcx]=rdx、+0x08=u32 r15d、+0x0c=u32 ebx），含第三对 pixel 换算（0x3c4eab/0x3c4eeb）
+  grade 观测
+  note 依据：0x3c4e2c shl rcx,5；0x3c4e38/+0x3c4e3c/+0x4e41 三个写点；0x3c4eab mulsd 1000.0
+  note 未证：这 32 B 与 docs/147 §4.2 说的"事件 32 B：+0 tag/+0x08 值/+0x10,+0x14 u32"**字段布局不同**（这里是 +0x08/+0x0c 两个 u32）⇒ 要么是两个不同结构，要么 docs/147 的偏移读错了；本轮不裁决，登记为冲突
+# --- S16 结果列写入（32 B/条） ------------------------------------------
+SEG S16 0x3c50d0 0x3c5160
+  sem L1：把 {u64 r12, u64 r13, movdqa [rsp+0x10]} 写成 32 B 输出项（0x3c50dc 写 +0x00、+0x08，0x3c50eb 写 +0x10 起 16 B）
+  grade 观测
+  note 依据：0x3c50d8 shl rcx,5 + 三个写点；0x3c5106 mov r12,[rbx-0x20] + 0x3c510a cmp r12,[rsp+0x1b0]（0x7fffffffffffffff 哨兵，S1 里 0x3c2c3d 写的）
+  note 未证：r12/r13 的语义
+# --- S17 drop 循环 + 结果写回 sret -------------------------------------
+SEG S17 0x3c5160 0x3c51cc
+  sem L0：按 0x20 步长 drop 元素的内部资源（call r14 = 通用 drop 胶水，0x3c517e）；0x3c5183 之后把结果写回调用者的 sret
+  grade 观测
+  note 依据：0x3c5169 mov rsi,[rbx-8] + 0x3c5175 shl rsi,4 + 0x3c517e call r14（drop_in_place 的 size×align 传参形态）；0x3c518d shl rsi,5（结果 Vec 元素 32 B）
+  note 未证：r14 那个 drop 胶水指向哪个类型的 drop
+# --- S18 panic 臂 + 清理 ------------------------------------------------
+SEG S18 0x3c51cc 0x3c5a20
+  sem 错误/panic 臂与清理：0x925430 系 panic 调用（0x3c5200/0x523f/0x5277/0x52b7/0x52fb…）、0x94ecd0 等标准库调用、以及 0x3c53bd 起的分支
+  grade 观测
+  note 依据：0x3c5200 call* 0x925430（5+ 处）；0x3c51e8 lea rcx,[0x3c7b90]（panic 的 location 表）；0x1b7841 是 panic 格式串
+  note 未证：每个 panic 臂对应哪个 unwrap/assert（需要解 0x3c7b90 那张 Location 表的 file:line）
+# --- S19 尾声：dealloc 循环 + 返回 --------------------------------------
+SEG S19 0x3c5a20 0x3c5c4d
+  sem 尾部：按 0x20 步长逐条释放（0x3c5a20 add r12,0x20 / 0x3c5a39 shl rsi,4 / call r14），最后 0x94b340（__rust_dealloc?）与 0x9254ab（panic_abort?）
+  grade 观测
+  note 依据：0x3c5a20 循环；0x3c5bb9/0x3c5c48 call 0x94b340；0x3c5c2e call r12
+  note 未证：0x94b340 / 0x9254ab 的符号
+END
+
+# ===========================================================================
+FUNC 0x467530
+SEG P1 0x467530 0x467660
+  sem 入口 + 取位置表（0x3c66a0 get_all_positions）+ 逐 id 查位置（0x46c9e0）
+  grade 观测
+  note 依据：0x467554 call 0x46c9e0；0x4675fb call 0x3c66a0 GraphwarPlanePosManager::get_all_positions；0x467572 call 0x94ecd0
+  note 未证：0x46c9e0 / 0x94ecd0 的符号
+SEG P2 0x467660 0x4685c8
+  sem 主循环（L0，97 块）：逐条构造/追加路径点，含 0x460d00 调用 ×5、0x525830/0x5271f0（String/fmt?）、0x82fe80
+  grade 推断
+  note 依据：唯一大 SCC 0x467660..0x4685c7；0x4676a9/0x467761 段内回边；call* 0x460d00 在 0x4678ab/0x4678e5/0x4679c8/0x467eb4/0x4680ee/0x46833e
+  note 缺什么：97 块的逐块语义未过完；0x460d00 未定名 ⇒ 只知"逐点循环"，不知裁剪规则
+SEG P3 0x4685c8 0x4689a0
+  sem 主循环之后：0x907bc0（memcpy 胶水）与 0x925320/0x925410（alloc/dealloc）序列 + 第二次 0x5271f0
+  grade 观测
+  note 依据：0x4685b0/0x4685c7 call* 0x907bc0；0x468673..0x4686e2 一串 0x925320/0x925410 交替
+  note 未证：这段是在搬结果还是在释放中间量
+SEG P4 0x4689a0 0x4689f4
+  sem L1（6 块）：小块循环，0x468a00 附近有 call rel32 0x24（相对调用对齐用的把戏？）
+  grade 未知
+  note 依据：SCC 0x4689a0..0x4689f3
+  note 缺什么：完全没读；只能报"这里有个 6 块循环"
+SEG P5 0x4689f4 0x468a47
+  sem 尾声：0x9254ab ×2（panic_abort?）+ 返回
+  grade 观测
+  note 依据：0x468a3b/0x468a41 call* 0x9254ab
+  note 未证：0x9254ab 的符号
+END
+
+# ===========================================================================
+FUNC 0x51d080
+SEG V1 0x51d080 0x51d396
+  sem 入口：0x51d10c call* 0x4558c0、0x51d257 0x91dd8c(panic)、0x51d273 alloc、0x51d2f1 dealloc、**0x51d312 call* 0x9bc250 → 0x4eb830**（重定位槽 0x9bc250 的唯一使用点）
+  grade 观测
+  note 依据：docs/06 §123.8 已登记"唯一引用是重定位槽 0x9bc250 的使用点 0x51d312"；本轮复算一致
+  note 未证：0x4eb830 落在 MathFunction::remove_offset 的 FDE 内但**不是 FDE 起点**（addr_probe 标注 `remove_offset+-0x3a`）⇒ 它是某个内联 helper 的入口，符号未知
+SEG V2 0x51d396 0x51e534
+  sem 主体（L1，176 块）：(1+λ) 单点爬山的逐个体循环；含 0x460c20/0x460b40 比较器、0x4ee3a0 ×2（个体生成/变异侧）、多轮 alloc/dealloc
+  grade 推断
+  note 依据：唯一大 SCC 0x51d396..0x51e533；call* 0x460c20 在 0x51d8cc/0x51d90c/0x51dc21/0x51dc6e/0x51dfa5?/0x51e17f/0x51e1bf；0x4ee3a0 在 0x51e029/0x51e083
+  note 缺什么：176 块的逐块语义未过完；三个问题（25 s 预算判据 / λ 来源 / 接受判据）本轮**逐条答了**（见 §162），但答的是"指令在哪"，不是"整段怎么写"
+SEG V3 0x51e534 0x51e670
+  sem 主体之后：结果列整理（0x528070 系列释放）
+  grade 推断
+  note 依据：0x51e2a4/0x51e31a 之后的 dealloc/alloc 序列；本段内无 SCC
+  note 缺什么：未逐块读
+SEG V4 0x51e670 0x51e683
+  sem L0（3 块小循环）：与 docs/06 已登记的"存活者按分数排序"收尾有关（**未证**）
+  grade 未知
+  note 依据：SCC 0x51e670..0x51e682
+  note 缺什么：完全没读
+SEG V5 0x51e683 0x51eb86
+  sem 尾声：drop/dealloc 与返回
+  grade 推断
+  note 依据：本段无 SCC、无 call rel32 到函数主体
+  note 缺什么：未逐块读；档位只能给推断
+END

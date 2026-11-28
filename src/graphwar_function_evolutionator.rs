@@ -967,7 +967,78 @@ where
 /// 终止条件是「代数到顶 ∨ elapsed > 25 s」取先到，**两者共用同一出口**，
 /// 所以调用方无法得知是否被截断（`docs/93`）。难度 6（1000 代）在实际机器上
 /// 通常会撞到它：实测期望 253000 次评分，只跑到 217580 / 234278。
+///
+/// ## T115 复核到的完整判据（`docs/06` §162）
+///
+/// 上面那行"`cmp $0x19`"只说了一半。整个判据是 **6 条指令的字典序比较**：
+///
+/// ```text
+/// 0x51b7cd  call rax              ; rax = [GOT 0x8f3a20] = 读时钟（返回 rax=秒, edx=纳秒/次秒）
+/// 0x51b7cf  cmp  rax, 0x19        ; == 25 ?
+/// 0x51b7d3  jne  0x51b7e0
+/// 0x51b7d5  test edx, edx
+/// 0x51b7d7  je   0x51b7ea        ; (25, 0) ⇒ 还没超预算
+/// 0x51b7d9  jmp  0x51cc4d        ; (25, >0) ⇒ 超了
+/// 0x51b7e0  cmp  rax, 0x19
+/// 0x51b7e4  ja   0x51cc4d        ; > 25 ⇒ 超了
+/// ```
+///
+/// ⇒ 25 是**立即数 `0x19`**（整数），不是 `.rodata` 里的 f64 `25.0` —— 所以
+/// `tools/heavy2_xrefs.py --who 0x19fbc8`（唯一一份 f64 25.0）的三处引用
+/// **一处在 AI 链上都没有**（`0x3c2898`/`0x3c2ae1` 是采样器的 `|x|<=25`，`0x3f2002` 是障碍半径）。
+/// 变量名 `*_SECS` 是把 (秒, 次秒) 两段读成"秒"的**推断**：`0x8f3a20` 的符号未知。
+///
+/// **变体 B（`calculate_functions_old`，`0x51d080`）里有同一份判据、同一个时钟槽**：
+/// `0x51d396 call rcx`（`rcx = [GOT 0x8f3a20]`）→ `0x51d398 cmp rax,0x19` →
+/// `0x51d39c jne` / `0x51d39e test edx,edx` / `0x51d3a0 je 0x51d3b1` /
+/// `0x51d3a7 cmp rax,0x19` / `0x51d3ab ja 0x51e543`（超预算出口）。
+/// 也就是说**两个变体共用同一条 25 单位预算判据**，且都放在**循环 SCC 头部**
+/// （= 每轮迭代顶部查一次）。
 pub const GAME_TIME_BUDGET_SECS: f64 = 25.0;
+
+/// 变体 B `calculate_functions_old`（`0x51d080`）两阶段评分用的**步长**。**观测**档。
+///
+/// 依据：`0x51d958 movsd xmm0,[0.5]` 与 `0x51e20b movsd xmm0,[0.5]` 都把 **0.5** 放进
+/// `xmm0` 后 `call 0x51a750`（`score_function`）；`0x51dcc6 movsd xmm0,[0.01]` 放 **0.01**。
+/// `score_function` 的 `xmm0` 就是它写进 config `+0x18` 的**采样步长**
+/// （`0x51a98e movq xmm0,[rsp+0x78]` → `0x51a994 movq [ctx+0x18],xmm0`，`docs/147` §4.1）。
+///
+/// ⇒ **0.5 不是 λ（变异率），是粗评步长**；0.01 是精评步长。变体 B 的结构是
+/// 「粗评（0.5）筛 → 精评（0.01）定」两阶段，**不是**"每代跑一次评分"。
+pub const VARIANT_B_STEP_COARSE: f64 = 0.5;
+/// 见 [`VARIANT_B_STEP_COARSE`]。
+pub const VARIANT_B_STEP_FINE: f64 = 0.01;
+
+/// 变体 B 的**收敛/终止判据**。**观测**档（6 条指令逐条对得上）。
+///
+/// 真机器码（`0x51dcd3` 起，紧跟在精评 `0x51dcc6 call score_function` 之后）：
+///
+/// ```text
+/// 0x51dcd3  mov  eax, [rsp+0x250]     ; 精评回来的"计数/标签"分量
+/// 0x51dcda  cmp  eax, [rsp+0x38]      ; 与上一轮的同一个分量比
+/// 0x51dcde  jne  0x51dd09             ; 不一致 ⇒ 不判收敛，继续爬山
+/// 0x51dce0  movsd xmm0, [rsp+0x248]   ; 精评回来的分数
+/// 0x51dce9  subsd xmm0, [rsp+0x30]    ; 减上一轮分数
+/// 0x51dcef  andpd xmm0, [abs 掩码]    ; |Δ|（符号位清零）
+/// 0x51dcf7  movsd xmm1, [0.5]
+/// 0x51dcff  ucomisd xmm1, xmm0        ; 0.5  vs  |Δ|
+/// 0x51dd03  ja   0x51e2d7             ; |Δ| < 0.5 ⇒ 收敛，跳收尾
+/// ```
+///
+/// ⇒ **收敛 = 计数分量相等 ∧ |Δscore| < 0.5**（严格小于；NaN 时 `ucomisd` 置 CF=ZF=1，
+/// `ja` 不成立 ⇒ 不收敛，与 Rust 的 `<` 对 NaN 为 false 同义）。
+///
+/// 阈值 0.5 与上面的粗评步长**同为 0.5**，但**是两个不同的用途**（一个是采样步长、
+/// 一个是分数容差）：`.rodata 0x19f6d0` 那一份 f64 被 3 处引用，`0x51dcf7` 是容差那处。
+#[must_use]
+pub fn variant_b_converged(
+    prev_count: u32,
+    new_count: u32,
+    prev_score: f64,
+    new_score: f64,
+) -> bool {
+    prev_count == new_count && (new_score - prev_score).abs() < 0.5
+}
 
 /// 带墙钟预算的进化。`max_secs = None` 表示不限时（测试用，保证可复现）。
 pub fn evolve_with_budget<F>(
@@ -2957,5 +3028,27 @@ mod tests {
         let mut v = [3.0, 0.5, 2.0, 0.5, -1.0];
         sort_scores(&mut v);
         assert_eq!(v, [-1.0, 0.5, 0.5, 2.0, 3.0]);
+    }
+
+    /// T115（`docs/06` §162）：变体 B 的收敛判据 = **计数分量相等 ∧ |Δscore| < 0.5**。
+    /// 逐条对应 `0x51dcd3`..`0x51dd03`（见 [`super::variant_b_converged`] 的文档）。
+    #[test]
+    fn variant_b_convergence_matches_disasm() {
+        use super::variant_b_converged as conv;
+        // 计数不等 ⇒ 一律不收敛（`0x51dcde jne 0x51dd09`），哪怕分数没变
+        assert!(!conv(3, 4, 1.0, 1.0));
+        // 计数相等 + |Δ| < 0.5 ⇒ 收敛（`0x51dd03 ja`）
+        assert!(conv(3, 3, 1.0, 1.4));
+        assert!(conv(3, 3, 1.4, 1.0), "取的是绝对值（andpd 符号位清零）");
+        // 边界：|Δ| == 0.5 时 `ja` 不成立 ⇒ **不**收敛（严格小于）
+        assert!(!conv(3, 3, 1.0, 1.5));
+        // NaN 分量：`ucomisd` 置 CF=ZF=1，`ja` 不成立 ⇒ 不收敛
+        assert!(!conv(3, 3, f64::NAN, 1.0));
+        assert!(!conv(3, 3, 1.0, f64::NAN));
+        // ±inf：|inf - inf| = NaN ⇒ 不收敛；(inf, 0) ⇒ |Δ| = inf ⇒ 不收敛
+        assert!(!conv(3, 3, f64::INFINITY, f64::INFINITY));
+        assert!(!conv(3, 3, 0.0, f64::INFINITY));
+        // -0.0 与 0.0：差为 +0.0 ⇒ 收敛
+        assert!(conv(0, 0, -0.0, 0.0));
     }
 }
