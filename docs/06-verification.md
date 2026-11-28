@@ -34927,3 +34927,224 @@ PE 的 COFF 符号表），demangle 后去 `::h<hash>`；按**首段**分类 `ga
 `fixtures/boundary_audit.tsv`（生成物）、`tools/f3_unjudgeable.py`（T121 的脚本）、`tools/function_coverage.py`、
 `fixtures/name_to_addr*.tsv`、`fixtures/guardrails.json`、`fixtures/frame_diff_thresholds*.txt`、
 `docs/00-status.md` / `docs/HANDOVER.md` / `README.md` / `docs/02`。
+
+## 171. T122 F3「缺函数边界」剩 18 条的收尾：**落 2 条**（`MathFunction::remove_offset` / `MathFunction::to_string_recursive`），16 条逐条写清不落的理由；两条 N4 边界定性为「Ghidra 起点切在**指令中间**／**循环头**」；顺带踩出并避开一个 **P1 假抬**陷阱；F3 **104 → 102**、口径 B **353/438 = 80.6 % → 355/438 = 81.1 %**（2026-11-29，任务 `task-115` / 分支 `agent/f3-heavy3`）
+
+本轮接的是 T119（§166，23 条落 5）之后 F3 里 `register-only` / `named-miss` / `parent-missing`
+三个子类**剩下的 18 条**。任务书的建议顺序把"最划算"排在前面，本轮的实测结论是：
+**18 条里真正"证据齐 + 体量小"的只有 2 条**，其余 16 条全部撞在"体量 >2 000 B"或
+"某个字段/槽/键没钉住"上（逐条见 §171.6）。所以本轮的选择是"**宁可少落、把边界与拒绝理由写死**"。
+
+### 171.1 清单与口径（先预注册，后动手）
+
+* **清单** `fixtures/f3_heavy3_list.tsv`（18 行，**全量不是抽样**）+ **预注册** `fixtures/f3_heavy3_plan.txt`
+  （单独 commit `2a7e75d`，**先于任何源码改动**）。清单每行都是本轮用 `tools/addr_probe.py fde`/`locs`
+  **本机实测**的 FDE 范围与 Location 条数，不是抄 T119 的表。
+* 30 秒可复算：`for a in <18 个 vaddr>; do tools/addr_probe.py fde $a; done` ⇒ 18 行 FDE 大小与
+  T119 §166.1 记的 **23 条快照逐条相同**（169×3/240/412/426/457/527/581/696/711/856/859/1143/1396/1435/1836/1836/2297/2677/5390/5399/6918 里属于本轮 18 条的那些）。
+* **口径偏差（先写清）**：18 条里 **6 条不进招牌口径 B 的分母**（`na:gdext-glue` 4 条 +
+  `na:std-mono` 2 条，T82 人工裁决，本轮**无权改台账**）。所以"缺边界 18 → ?"必须报**两个数**：
+  **raw 18 → 16**、**可计分面 12 → 10**。
+
+### 171.2 落了的 2 条（vaddr | 真名 | 落点 | 档位）
+
+| vaddr（行里的） | 真边界（FDE） | 真名 | 落点 | 档位 |
+|---|---|---|---|---|
+| `0x4eb86a` | `0x4eb830`..`0x4eb920`（240 B） | `math_function::MathFunction::remove_offset` | `src/math_function.rs` 的 `impl MathFunction` | **逐位** |
+| `0x4eccb3` | `0x4ec160`..`0x4ed66e`（5 390 B） | `math_function::MathFunction::to_string_recursive` | `src/math_function/to_text.rs` 的 `impl MathFunction` | **逐位** |
+
+机判复核（每条落完都重跑 `tools/function_coverage.py` 并**逐行 diff 前后表**）：
+两行各自 `F3/named-miss` → `F1/pinned/name/ok`，**其余 525 行一个档位都没动**（P2/P1 假抬没有发生）。
+
+两条都落在 `impl MathFunction` 下（不是自由函数），所以**严格口径也一起 +2**：
+`M1_strict` 274 → **276**、`M1_1to1` 281 → **283**（见 §171.8）。
+
+### 171.3 `0x4eb86a remove_offset`：**边界是切出来的** —— 它落在一条 3 字节指令的**最后 1 个字节**上
+
+这是本轮最硬的一条边界证据，比函数本身值钱：
+
+```text
+4eb868  add  eax, -3        ; 83 C0 FD —— 3 字节，占 0x4eb868..0x4eb86a
+4eb86b  cmp  eax, 2
+        ↑
+        0x4eb86a = 上面那条 `add` 的**第 3 个字节**（`FD`）
+```
+
+⇒ Ghidra 的 funcstart `0x4eb86a` **不是指令边界**（`tools/addr_probe.py fde 0x4eb86a` 直接打印
+`note NOT an FDE function start`）。真函数头是 FDE 起点 **`0x4eb830`**。
+`fixtures/name_to_addr.tsv:348` 自己就写着：「工具原值 `0x4eb86a` 不是指令边界 —— 落在
+`0x4eb868 add eax,-3` 中间」，Windows 构建 `fixtures/windows_name_to_addr.tsv:30` 记的是
+`0x4eb830`（`2/2` 唯一锚）⇒ **两条独立证据都说真边界是 0x4eb830**。本轮按 FDE 全范围落码。
+
+**语义（一句话）**：反复剥掉最外层的 `± CONST` —— 把 `(+ <expr> <const>)` / `(- <expr> <const>)`
+化简成 `<expr>`，直到剥不动。这正是 T79（§125.4b）从直调读数里判出的"剥最外层 ±CONST"。
+
+指令锚（`tools/addr_probe.py dis 0x4eb830`，逐条写进了函数 doc 块）：
+
+```text
+4eb83b  mov  rbx,[rdi+0x10]              ; len（本构建 Vec<T> 布局 = cap@+0 / ptr@+8 / len@+0x10）
+4eb864  mov  eax,[r12]                   ; tag[0]
+4eb868  add  eax,-3 ; cmp eax,2 ; jae    ; ⇒ tag[0] ∈ {3,4} = ADD/SUB，否则返回
+4eb870  mov  qword [rsp],1               ; n = 1（从第 2 个 token 起试算）
+4eb878..4eb87e  xorps xmm0/xmm1/xmm2     ; x = y = dy = 0
+4eb887  call 0x4eb9d0                    ; evaluate_recursive —— 返回值丢弃，只读回 n
+4eb890  lea  rax,[rbx-1] ; cmp rax,r13 ; jne
+                                         ; ⇒ 要求 n == len-1：中间那段**恰好是一个完整表达式**
+4eb899  cmp  dword [r12+rbp],0x11 ; jne  ; ⇒ 末 token 必须是 tag 17 = CONST
+4eb8c0  call r15（memmove 0 字节）        ; Vec::remove(n)，n == len-1 ⇒ 等价 pop_back
+4eb8cc..4eb8d8  call r15                 ; Vec::remove(0)
+4eb8db/4eb8df/4eb8e3  add rbp,-0x20 / add rbx,-2 / mov [r14+0x10],rbx
+4eb8e7  jne  4eb860                      ; len -= 2，非 0 再来一轮
+```
+
+两条 panic 臂（`0x4eb8fc` / `0x4eb90d`，对应 Location `math_function.rs:52:43` / `:53:43`）
+是 `Vec::remove` 的越界检查；因为 `n == len-1` 且 `n` 从 1 起只增 ⇒ **两条都不可达**
+（等价于我方的 `pop()` + `remove(0)`，不 panic）。
+
+**值级证据比"表"更强**：除了 `docs/06` §125.4b 那 6 行 unicorn 直调表，本轮又做了一次
+**400 例随机差分**（输入 = `{VAR_X,VAR_Y,ADD,SUB,MUL,SIN,NEG,CONST}` 随机 0–7 个 token、
+`random.seed(20261129)`，真函数 `0x4eb830` 用 `analysis/gwemu.py` 直调 vs 我方算法的 Python 等价物）：
+
+```text
+cases=85（去掉首 token 不是 ADD/SUB 的平凡例之后）   diffs=0
+```
+
+⇒ 控制流（三层判据 + 两层剥 + 循环条件）**逐例一致**，不是"照着一张表写对 6 个例子"。
+
+**一个刻意的命名决定（防假抬）**：`impl MathFunction` 的构造函数**不叫 `new`**，叫 `from_tokens`。
+理由：原版真名 `MathFunction::new` 是**另一行**（`0x4ed670`，我方对应物是自由函数 `parse`），
+而 P1 判据是"同名 + 同 impl 类型"—— 若这里出现 `fn new`，`0x4ed670` 那一行会从 **F2 假抬成 F1**。
+这条已经写在代码注释里，下一个人改名字时会先看到。
+
+### 171.4 `0x4eccb3 to_string_recursive`：**行为早就落码了**，本轮补的是名字与边界
+
+我方 `src/math_function/to_text.rs` 的私有 `emit` 就是 `0x4ec160` 的逐位对拍实现
+（`fixtures/to_text.tsv`，unicorn 直调真函数逐例验证；连"默认分支 panic 的 Location =
+`src/math_function.rs:285:28`"这条都对上了）。所以本行**不是新写一遍**，而是：
+
+1. 把原版的**名字 + 接收者 + 签名**摆回来：`MathFunction::to_string_recursive(&self, out: &mut String, pos: &mut usize)`；
+2. 把**边界**写清：行里的 `0x4eccb3` 是 `0x4eccb3 add r15,r12` 这个**循环头**
+   （被 `0x4ed20a jmp` 回跳），Ghidra 把一个循环中的基本块当成了函数头。
+   两条独立证据 ⇒ 真函数 = `0x4ec160`：
+   * `fixtures/name_to_addr.tsv:352`：x86 地址记的就是 `0x4ec160`（唯一锚 = `math_function.rs:285:28`）；
+   * `fixtures/windows_name_to_addr.tsv:34`：Windows `0x18002d420`，**1/1 唯一锚**，同一 Location。
+3. 新增 2 条单测，期望值是**本轮 unicorn 直调 `0x4ec160` 复跑**得到的 `(text, pos_after)` 八例：
+   `x` / `(x+3.00)` / `sin(x)` / `-x` / `3.14` / `(2.00*x)` / `(x+)`（缺右操作数给空串）/
+   `(x+3.00)`（多余 token 不吃，`pos` 停在 3）。
+
+⇒ 这一条同时说明一件事：**"缺函数边界"里有一部分是"名字/边界没对上"而不是"没实现"**。
+往后的 F3 收尾应该先问一句"行为是不是已经在别的名字下逐位对拍过了"，再谈重写。
+
+### 171.5 没落的 16 条：五类理由（逐条，一条不漏）
+
+分档**互斥归因**：2 落 + 6 N1 + 8 N3/N5（体量或字段）= 16。
+
+| vaddr | 真名 | 档 | 缺什么 / 为什么本轮不落 |
+|---|---|---|---|
+| `0x44e8f0` | `GameServerData::subscribe_to_room_info_updates::{{closure}}` | **N3** | `parent-missing`：闭包的父函数 `subscribe_to_room_info_updates`（**2 297 B / 19 个 Location**，本轮 18 条里 Location 最多的一条）我方不存在。先落父函数才谈闭包；父函数体量本身超单条预算。**另加一条未结**：`fixtures/sym_match.tsv` 里 `GraphwarGameServer::*` 只有 `start` 有 x64 配对 ⇒ **父边界本身还没有 FDE 级证据**，要先证父边界（T119 §166.11-1 已登记，本轮没动）。 |
+| `0x44f990` | `GraphwarGameServer::start` | **N3** | 1 836 B。读了前 90 条：**入口就在反复建 `0x200` 字节元素的缓冲/通道**（3 段几乎同形的 `__rust_alloc(0x200,0x80)` + `memcpy` 序列），17 个被调者里大部分是 `0x527560`/`0x525530`/`0x525d40` 一族 alloc/dealloc plumbing。要把"哪三条通道 / 线程怎么起 / 顺序"钉到指令级，得先给这套 plumbing 定名——本轮的预算不够，且**照抄形状会造出语义不明的函数**（T119 对 `remove_offset` 用的同一条理由）。 |
+| `0x465a70` | `GraphwarLevelGenerator::place_entity` | **N3** | 1 836 B / 9 个 Location。T119 判"分段可行"（6 个被调者都已复原），本轮实测**分段也比预想的贵**：体内 4 处 `thread_rng` 取值（槽 `0x9bb290`→`0x750180`、`0x9bb298`→`0x750710`）+ `gen_range`（`0x47f700`）+ 三条未定名被调者（`0x3c2120` / `0x3c66a0` / slot `0x9bbed0`）+ 两条 panic 臂。**已读出的部分**（下一任可直接接）：`0x465b5f/0x465bba` 的两组常量 `0x19f578`=2⁻⁵³、`0x19f120`=**23.0**、`0x19f570`=**1.0**、`0x19f7f0`=**14.0**、`0x19fbe8`=**14.375** ⇒ 一个坐标 ∈ `±[1,24)`、另一个 ∈ `[14.375,42.375)`；`0x465bd3 test r13b,r13b` + `0x465bde xorpd [0x19e690]`（符号位）⇒ 第一坐标按一个判别值取正负；`0x465b10 cmp eax,0x64` ⇒ 外层最多 **100** 轮。 |
+| `0x4661a0` | `GraphwarLevelGenerator::generate_level::{{closure}}` | **N3** | `parent-missing`：父 `generate_level` 不存在，而**闭包自己就有 2 677 B / 5 个 Location** ⇒ 先落父再落闭包 = 两条都超预算。 |
+| `0x467530` | `GraphwarPathCalculator::calculate_paths` | **N3** | 5 399 B（本轮单条最大之一）。T115 给了 5 段段表，但按段落码等于"把一个函数拆成 5 个部分函数"，边界会变成自造的 ⇒ 与 §0 第 1 条（函数边界要对得上）冲突。要落就整段落。 |
+| `0x474490` | `GraphwarGameStateManager::setup_and_start_game` | **N3** | 1 396 B。T114 §163.7 已把入口/出口都定了（① `TeamManager` wk ② `SoldierManager` wk ③ `TargetManager` wk ④ **两遍几乎同形的 `get_team` 循环（语义未解）** ⑤ `generate_level_custom` ⑥ `start_game`），缺的就是 ④ 那两段基本块图 + ⑤→⑥ 的实参追溯。T114 自己估"1 小时左右"，本轮没做（时间给了前两条）。 |
+| `0x477140` | `handle_new_connection_event` | **N5** | 711 B，是 18 条里**读得最透**的一条，但本轮**仍然没落码**，因为有两格没钉住（下面写清）。已读出的骨架（逐条指到指令）：`0x477156 cmp [rsi],0x8000000000000005` ⇒ 只接受 tag 5；`[self+0x120]==1 && [self+0x11e]!=0` ⇒ 发 **tag 6 `ConnectionRemoved`**；`[self+0x120]!=1` ⇒ 也发 tag 6；`[self+0x120]==1 && [self+0x11e]==0` ⇒ `get_module_wk`（`0x46d8c0` = **`GraphwarPlayerManager`**，见 §166/`docs/31430`）→ 读 `PlayerManager+0x30` 的一个 u32，**< 10** 才继续 ⇒ 发 **tag 30 `GameStateInfo{1}`**（`0x47727e mov byte [rsp+0x18],1`）→ 再把 `0x91e260`（= `(cap@0,ptr@8,len@0x10)` 缓冲的 `clone`：`mov rbx,[rsi+0x10]` / `mov r12,[rsi+8]` / `alloc`+`memcpy`）从 **`self+0`** 克隆出的 24 字节当载荷发 **tag 29 `GameNameInfo`** → 再把连接 id 推进 `Vec<u32>`（`self+0x18`/`+0x20`/`+0x28` = cap/ptr/len）。**缺的两格**：① `self+0` 是 `GraphwarGameStateManager` 的哪个字段（是不是"游戏名"）；② `PlayerManager+0x30` 那个 u32 是什么（玩家数？回合数？）。这两格任一猜错，载荷就错 ⇒ 按 N5 只登记。 |
+| `0x477540` | `handle_connection_removed_event` | **N5** | 1 435 B。`docs/06`/T111 已记：删连接相关表项 + **调 `execute_results`（`0x472470`）** + 2 条 `add_event`；但**我方 `Match` 没有"连接 → 实体"的映射**（连接是 `_scaffold` 的概念），也没有 `connection_removed` 的入口 ⇒ 要写就是新行为。T111 已把这条判"不许顺手加"，本轮不动。 |
+| `0x4c1ae0` | `GraphwarSetupControl::clear_state` | **N5** | 859 B。T119 缺的两条本轮**读得更细但没解开**：`cmp dword [rdi+0x110],1` ⇒ 对 `&self+0x118` 做 `(slot, str@0x1c2a84, len=**0xa**)` + `call [0x9ba908]->0x8b2f10(slot)`；`cmp dword [rbx+0xb8],1` ⇒ 对 `&self+0xc0` 做 `(slot, 同一个 str, 0xa)`（`0x4071d0`）之后再做一次 SIMD `HashMap` 探测（键字节初值 `0`，`[rsp+0x18]=0`）→ `0x41ce80` / `0x3ec6f0` / `0x405d20`；`cmp byte [rbx+0xd8],0` ⇒ 第三段 `&self+0xe0`。**缺的仍是**：那个长度 10 的串到底是什么（T119 取出 `0x1c2a84` 的 10 字节是 `upcast_ref`，**不是资源路径**）、以及 `rsi`（第二个实参，`[r14+0x228]` 的持有者）是什么对象。 |
+| `0x4e8f80` / `0x4e91d0` / `0x4e9380` / `0x4e9590` | `…::_::__init::__inner_init`（4 条） | **N1** | `na:gdext-glue`（T82 裁决、T121 §167 已定名）。复核见 §171.6，**结论不变：源码层没有手写 `fn` 可落**，写了也不进招牌口径（P2 负向排除）。 |
+| `0x51d080` | `GraphwarFunctionEvolutionator::calculate_functions_old` | **N3** | **6 918 B**，本轮 18 条里最大。体内是整代进化循环（`score_function` / `mutate_fine_tune` / `simplify_recursive` 全在），T115 给过段表。落它等于落一整个 AI 进化器。 |
+| `0x522070` / `0x5238c0` | `—` | **N1** | `na:std-mono`。复核见 §171.6，**结论不变**：`Rc<T,A>::new_cyclic_in` 的 alloc 泛型实例。 |
+
+### 171.6 N1 复核（6 条）：独立证据复核通过（含正对照）
+
+台账（`fixtures/f3_triage.tsv`）是 T82 的人工裁决，本轮**只复核不改**。两条独立读数：
+
+**(a) `na:gdext-glue` 4 条**：`tools/addr_probe.py callers <addr>` 逐条 ⇒
+`call rel32 = 0`、`直接取址（lea/movabs）= 0`，每个地址**只**作为 **1 个 `.rela.dyn` 槽的 addend** 出现，
+而槽的**使用点数 = 0**：
+
+```text
+0x4e8f80  slot 0x9ba338  used by 0 site(s)
+```
+
+**正对照**（证明"零调用点"是实情不是扫描器盲区）：同一条命令打 `0x3d3530`
+（`GraphwarEventQueue::add_event`）⇒ 直接 `call rel32` 一串命中（`0x519660` / `0x5198af` /
+`0x5198eb` / `0x51a170` …），与 T119 §166.7 的"槽 `0x9bac80` 被 222 处使用"一致。
+⇒ 四个内联 wrapper 与 T121 的定名 `_::__init::__inner_init`（gdext 宏产物）**互相印证**。
+
+**(b) `na:std-mono` 2 条**：两条函数**入口前 8 条指令形状相同** ——
+`__rust_alloc(<0xa8 / 0xf0>, 8)` 成功后处理 `RcInner{strong:0, weak:1}`（`new_cyclic` 期间先留一个 `Weak`），
+随后填值、最后把 strong 置 1 ⇒ **`Rc<T,A>::new_cyclic_in` 的 alloc 泛型实例**（与 T89 §138.5、
+T119 §166.7 一致；本轮实测 `0x522087 mov edi,0xa8` / `0x5238da mov edi,0xf0`）。
+
+### 171.7 三口径读数（**三个数分开报**）
+
+| 口径 | 改前（分支起点 `67ab8bd`） | 改后 | |
+|---|---|---|---|
+| **机器码口径**（F3 条数 = 527 分母内源码层缺边界） | **104** | **102** | −2 |
+| **源码函数口径 口径 A**（F1 / 527，含 na） | 353 / 527 = 67.0 % | **355 / 527 = 67.4 %** | +2 |
+| **口径 B（招牌，剔 na，分母 438）** | **353 / 438 = 80.6 %** | **355 / 438 = 81.1 %** | +2 |
+| 口径 B′（只剔强 na，分母 445） | 353 / 445 = 79.3 % | **355 / 445 = 79.8 %** | |
+| **严格 1:1（a）同名 + 同 impl 类型（`M1_strict`）** | 274 / 527 = 52.0 % | **276 / 527 = 52.4 %** | +2 |
+| **严格 1:1（b）1:1 边界上限（`M1_1to1`，R6）** | 281 / 527 = 53.3 % | **283 / 527 = 53.7 %** | +2（F1 指向的不同我方函数 281 → 283） |
+| **口径 D_A**（分母扩到 527+X=659） | 353 / 659 = 53.6 % | **355 / 659 = 53.9 %** | |
+| 缺边界（三子类合计） | **18** | **16** | −2 |
+| 其中**可计分面**（剔掉 6 条 na） | **12** | **10** | −2 |
+
+两个严格口径都 +2，因为本轮两条都是 `impl MathFunction` 下的方法、类型名与路径都对得上
+（不是"自由函数同名"那种只能到 F2 的形态）。**三个数分开列，不许只报好看的那个。**
+
+### 171.8 门槛读数（两条落码后各跑一次 + 收尾再跑一次；退一个数就没 commit）
+
+| 门槛 | 基线 | 本轮 | |
+|---|---|---|---|
+| `cargo test --offline` | 1821 / 0 / 1 ignored | **1831 / 0 / 1 ignored** | +10 = 新增单测（8 条 `remove_offset` + 2 条 `to_string_recursive`），**既有断言一条没改** |
+| `cargo test --offline --features gdext-bindings` | 1986 / 0 / 1 ignored | **1996 / 0 / 1 ignored** | +10，同上（同一批单测） |
+| `tools/coverage_matrix.py --check`（venv python，`COVERAGE_MATRIX_UPSTREAM=.reference/upstream`） | OK | **OK**（生成物已重跑） | |
+| `tools/check_doc_refs.py` | rc=0 | **rc=0** | |
+| `tools/docsec.py check docs/06-verification.md` | 无重复号/无空心节 | **通过** | 缺口仍只有 §43/§89 |
+| 三轴 `fire` / `batch` / `batch_conv` | 647 / 647 / 637 | **647 / 647 / 637** | 一位没动（本轮没碰弹道/结算路径） |
+| `tools/boundary_audit.py --check` | match 441 / mismatch 0 | **match 441 / mismatch 0**（FDE 起点检查：通过） | 两条 N4 的落码**没有动** `fixtures/boundary_audit.tsv`（它是生成物，改址问题仍交 lead，见 §171.9-1） |
+
+三轴复跑命令（快照 = `.reference/replays/gw2-replays-snapshot/replays`，401 份回放 / 403 条目）：
+
+```bash
+cargo run --release --offline -q --example replay_attrib -- --dir <快照> --drive fire  --policy default --json f.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir <快照> --drive batch --policy default --json b.jsonl
+cargo run --release --offline -q --example batch_conv   -- --dir <快照> --policy strict
+# 读数：fire 内容命中 647 / batch 内容命中 647 / batch_conv 内容命中 637
+```
+
+### 171.9 遗留 / 建议的下一步（按"下一任接了就能干"排序）
+
+1. **`0x4eb86a` / `0x4eccb3` 的"行址"要不要改**：本轮把两条都按 **FDE 全范围**落码并写了
+   "行里的 vaddr 是切出来的（N4）"，但 `fixtures/boundary_audit.tsv` 里这两行的 addr 仍是
+   Ghidra 的错址。要不要把生成物的 addr 改成 FDE 起点是**口径决定**（会动 527 行的 key），
+   **交 lead**。本轮一个字没动生成物的判据。
+2. **`0x477140 handle_new_connection_event` 只差两格**（§171.5）：`self+0` 的字段与
+   `PlayerManager+0x30` 的 u32。判法建议：在 `graphwar_player_manager.rs` 找有没有
+   "玩家数 / 最多 10 个玩家"的常量（10 这个立即数 `0x477253 cmp rcx,0xa` 很可疑），
+   以及 `GraphwarGameStateManager` 那个 296 B 结构的字段表（`+0x110`/`+0xb8`/`+0xd8`/`+0x120`/`+0x11e` 已有零散观测）。
+   两格一解开，这条 711 B 的可以一次落完（骨架本轮已经全读出来了）。
+3. **`0x465a70 place_entity` 已读到"常量 + 循环上界"**（§171.5），缺的是三条被调者
+   （`0x3c2120` / `0x3c66a0` / slot `0x9bbed0`）定名 ⇒ 先跑 `addr_probe.py fde + locs` 那三条，
+   再按"先取三层管理器 → 生成坐标 → 试放到空位（100 次上限）"的形状分段。
+4. **`0x44f990 start` 缺的是 plumbing 定名**（`0x527560`/`0x525530`/`0x525d40` 一族）。
+   这三条与 `0x465a70` 的未定名被调者**有重叠** ⇒ 一次定名能同时解锁两条。
+5. **`0x4661a0` / `0x44e8f0` 两条 `parent-missing` 的父函数**（`generate_level` 2 677 B、
+   `subscribe_to_room_info_updates` 2 297 B）都是"先证边界、再落父、最后落闭包"的三步活。
+   后者还欠一条 **FDE 级父边界证据**（`fixtures/sym_match.tsv` 里 `GraphwarGameServer::*` 只有 `start` 有 x64 配对）。
+
+### 171.10 改了哪些文件 / 没碰哪些
+
+| 文件 | 改动 | commit |
+|---|---|---|
+| `fixtures/f3_heavy3_list.tsv`、`fixtures/f3_heavy3_plan.txt` | **新增**（清单 + 预注册判据，先于一切代码改动） | 预注册 commit |
+| `src/math_function.rs` | +`MathFunction` 类型 + `remove_offset` + 8 条单测（约 +283 行含文档） | ① |
+| `src/math_function/to_text.rs` | +`impl MathFunction::to_string_recursive` + 2 条单测 + 模块头补真名/边界（约 +110 行） | ② |
+| `fixtures/function_coverage.tsv`、`docs/coverage-matrix.tsv`、`docs/149-coverage-matrix.md` | **生成物重跑**（`src/` 变了，`--check` 才绿），不是手改 | ① ② 各自一次 |
+| `docs/06-verification.md` | 本节 | 收尾 |
+
+**没碰**：`src/game.rs`（禁区，本轮无授权）、`client/**`（t124）、
+`src/graphwar_function_evolutionator.rs` 的 `simplify_recursive`（t125）、
+`fixtures/boundary_audit.tsv` / `fixtures/f3_triage.tsv`（预注册判据，**一个字节没改**）、
+门槛/护栏文件、`docs/00-status.md` / `docs/HANDOVER.md` / `README.md`。
