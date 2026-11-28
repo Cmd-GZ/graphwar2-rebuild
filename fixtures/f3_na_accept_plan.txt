@@ -1,0 +1,195 @@
+T123 · F3「判不了」37 条的**裁决与代价** · 判据预注册
+=================================================================================================
+
+**写在跑最终数字之前**（本文件单独 commit，先于 `fixtures/f3_na_accept.tsv`、先于 `docs/06 §169` 的任何数字）。
+
+
+## 0. 诚实声明：本文件写之前我已经做过什么（不许当成"事前设计"卖）
+
+T121 在 `fixtures/f3_unjudgeable_plan.txt` §0 已经把这件事写成规矩，这里逐条照办。**我在冻结本文件的判据之前
+已经看过下面这些东西，它们影响了我对"该加什么轴"的选择**：
+
+1. `tools/f3_unjudgeable.py` 的 `World.raw` 是**只保留 `sym_match.name_key()` 能解析的名字**（`parse_name`
+   只认 `graphwarrust::…` 三种形态）。我读了 `sym_match.parse_name` / `name_key` 的实现，确认
+   **`core::` / `alloc::` / `std::` / `godot_core::` 开头的符号会被它返回 `None` 然后整条丢掉**。
+2. 我拿 android 2.0.60 的 `.symtab` 直接查了 `0x3960f0`，符号原文是
+   `_ZN4core5slice4sort6shared9smallsort12sort4_stable17h86d88d0e7553a624E`
+   （= `core::slice::sort::shared::smallsort::sort4_stable`）⇒ 它是**有名字的**，
+   而 T121 的表里它是"无名"。
+3. 我用四份构建的**全符号表**（含 LOCAL、含 std/engine）重扫了 37 条的引用者：
+   R5a 15 条的引用者**全部有名**（`core::slice::sort::*` / `std::thread::local::LocalKey<T>::with` /
+   `alloc::vec::Vec<T,A>::retain` / `Vec as SpecFromIterNested::from_iter`）；
+   R5b 2 条是 `godot_core::private::handle_fallible_call`；R4 10 条是 gdext 宏产物（与 T121 同向）。
+4. 我也看到：用**全符号名**直接替进 T121 的 `adjudicate`（不做类别分离）时，8 条已定名行**一个都没变**
+   （`__inner_init` 7 条 + `simplify_recursive` 1 条仍是 R1，只是名字前面多了 `graphwarrust::`）。
+5. 我不知道的（下面 §5 的判决规则跑完才知道）：27 条里每条最终落到哪个 `na` 类、
+   "实例可不可分"能不能比族更细、以及**分母到底会怎么动**（§8 给的是算法，不是读数）。
+
+⇒ 正确读法：**判据（§3–§6）是冻结的**；这不是"没看过数据就设计出来的轴"。
+
+
+## 1. 人群、三组、三个口径
+
+* 人群 = T121 的 37 行（`fixtures/f3_unjudgeable.tsv`，= `function_coverage.tsv` 里 `判档=F3` 且
+  `子类∈{hyb-miss,noname}`）。地址 = **ELF vaddr**。
+* 本任务只对**三组**给裁决：`R4 10` / `R5a 15` / `R5b 2` = **27 条**。
+  另 10 条（`R1` 定名 8 + `R0` 非独立边界 2）T121 已判，本任务**只复核、不重判**（节点 §6-P4）。
+* 三个口径**分开报，不许合并**（口径定义照 `tools/function_coverage.py`，本任务不改它）：
+  * **A** = `F1 / 527`（含 na，分母 527）；
+  * **B** = 招牌 = `F1 / (527 − 89)` = `F1 / 438`（分母剔掉 `fixtures/f3_triage.tsv` 里 `na:*` 的 89 行）；
+  * **严格 1:1** = `M1_1to1 / 527`（同一个我方函数被 ≥2 个原版函数共用的不计）。
+  * 基线（本分支基点 `67ab8bd`，本机复算）：A **353/527 = 67.0 %**、B **353/438 = 80.6 %**、1:1 **281/527 = 53.3 %**。
+* **本任务不动分母**（§9）。所有"若采纳"的读数一律标 **预估**，并按 §8 的算法逐项列出。
+
+### 1.1 先说一个会改变任务书前提的事实（**这一条本身就是产出**）
+
+任务书写「R4 10 条若划 na ⇒ B 分母 438→428」。**前提不成立**：这 27 条的 `na` 列在 T82 台账里**已经是 na**
+（R4 10 = `na:gdext-glue`、R5a 15 = `na:std-mono`、R5b 2 = `na:gdext-glue`），**它们本来就不在 438 里**。
+⇒ 本任务的裁决**不会把分母改小**，反而可能改大（如果我把某几条判回 unknown）。
+真正能改分母的只有两件事：①把 `0x4eb94b`/`0x4ebb68`（现 `unknown`，在 438 里）判成 `na:ghidra-split`（−2）；
+②把 `0x4ebbe0`（现 `real-missing`，在 438 里）落码（分子 +1）。两者都不是本任务能单方面做的（§9）。
+`fixtures/f3_na_accept.tsv` 的 `na_now` 列会逐行把这件事摆出来。
+
+
+## 2. 复核对象：T121 的两条负结论，逐条写成可证伪的命题
+
+* **命题 Q1（R5a 的依据）**：「15 条在**四份构建**里**全无具名引用者**」。
+  可证伪形式：对这 15 条，用**全符号表**（§3）在每个构建里逐条列出引用者名字；
+  若出现**任何**具名引用者 ⇒ Q1 为假，且 `R5a` 这个名字（"全无具名引用者"）不能再当理由。
+* **命题 Q2（R4/R5b 的依据）**：「候选名全部属于宏族 / 唯一具名候选被尺寸闸门拒掉」。
+  复核点：把**引用者全集**（不是 G1/G2 过滤后的候选集）逐条列出，检查族是否**闭合**（§4），
+  以及 `purchase_pending` 之外还有没有别的具名引用者。
+* **命题 Q3（R0）**：「`0x4eb94b` / `0x4ebb68` 不是 `.eh_frame` FDE 起点」。
+  复核方式：**换一个独立实现**重算 FDE 区间（`readelf --debug-dump=frames-interp`），
+  **不许**只用 T121 自己的 `loc_xrefs.parse_eh_frame`（自证）。
+
+
+## 3. 新轴 **R7 · 全符号名轴**（all-symbol name source）
+
+**定义**：一份构建的"名字"= 该构建**符号表里落在 `.text` 的全部已定义 FUNC 符号**（ELF `readelf -sW` 的
+`FUNC`+非 `UND`；PE 的 COFF 符号表 `.text` 段内定义符号），**不做游戏名过滤**，demangle 后去掉
+`::h<hash>` 后缀，一条地址可以有多个名字。名字**类别**（`class`）按**首段**判：
+
+| class | 判据 | 为什么 |
+|---|---|---|
+| `game` | 名字含 `graphwarrust::` | 游戏源码函数（唯一"该由我们写"的类） |
+| `macro-product` | 后缀 ∈ `_::__init::__inner_init` / `::__register_methods` / `::__register_constants` | gdext `#[derive]`/`#[godot_api]` 宏产物，源码层没有手写 `fn` |
+| `engine` | 首段 ∈ {`godot_core`,`godot_ffi`,`godot_cell`} 且不是 macro-product | gdext 引擎胶水 |
+| `std` | 首段 ∈ {`core`,`alloc`,`std`,`hashbrown`,`compiler_builtins`,`libc`,`panic_unwind`,…} | 标准库单态化 |
+| `other` | 其余 | 记账用 |
+
+**与 T121 的差别（唯一差别）**：T121 的 `parse_name` 只解析 `graphwarrust::…`，
+`class_std/engine` 的名字**根本进不了它的候选集**。R7 **只补名字源，不改判决顺序**。
+
+**正对照 P1（这条轴不会污染游戏名的结论）**：拿 `fixtures/name_to_addr_v2.tsv` 的 312 条真名，
+用**全符号名**重跑 T121 的 R1/R2 机制（G1 尺寸比 + G2 键集包含），逐构建复现率必须 **不低于**
+T121 的读数（android 0.974 / win 0.936 / 合并 0.978，允许 ±0.01 的抖动，低于 **0.95** 判轴失效）。
+若游戏名复现率**下降**，说明 R7 会引入假候选 ⇒ 必须按 class 分离（§5 的 V2 只用 class≠game 的候选）。
+
+**负对照 N1（机制级复现 T121 的假阴性）**：同一个 `World`，把 `raw` 换成"只含 `graphwarrust::` 名字"
+（= T121 现状）与"全符号名"（= R7），对这 27 条逐条数"具名引用者个数"。要求：
+现状下 R5a 15 条**全部为 0**（复现 T121 的表），全符号名下有 **≥1**；两条同时成立才算解释成功。
+
+
+## 4. 新轴 **R8 · 键组闭包轴**（group closure）
+
+T121 的 R1/R2 是**逐条**判：目标 f 在参照构建里找"唯一具名候选"。对"同一 Location 键下有 n 个内联副本"
+的场合它必然沉默，因为**它要求唯一**。R8 反过来做**整体**判断：
+
+* `G` = Linux 侧该键组的成员集（FDE 粒度，去重后；= 目标们在 Linux 侧的"同键兄弟"）；
+* `R_b` = 参照构建 b 里引用该键的**全部函数**（全符号名，不设 G1/G2）；
+* **可行伙伴** `P_b(g) = { r ∈ R_b : size(g)/size_b(r) ∈ [0.5, 2.0] }`（G1 原样沿用；size 口径照 T121：
+  Linux 用 FDE 尺寸、参照构建用特征库尺寸）；
+* **闭包成立**（对构建 b）⇔ ①`R_b` 里没有无名函数；②存在**完美匹配**（把 `G` 一对一映射进 `P_b`，
+  用二分匹配，Hopcroft–Karp 或对 n≤8 的穷举）；
+* **族判定**（对构建 b）⇔ 闭包成立 **且** `∀g∈G, ∀r∈P_b(g): class(r) ∈ {C}`（同一个 C）
+  —— 注意是**所有可行伙伴**都落在同一个非 game 类，不是"匹配上的那个"；
+* **结论**：若 ≥2 份构建给出**同一个** C ⇒ `G` 里**每一个**成员（含目标）的身份都落在这个类里
+  ⇒ 目标**不是**手写源码函数。
+
+**为什么这是判据而不是"猜"**：它把"名字唯一"换成"**类闭合 + 计数闭包**"。代价是**只给族、不给实例**
+（同一族内两个实例不可分时照实写"实例未知"）。要它成立必须同时满足 ①②，缺一条就**不许**出结论。
+
+**正对照 P2（R8 在已知人群上的精度）**：拿 `fixtures/function_coverage.tsv` 里 `na:*` 的 **82 条强 na**
+（`na:std-mono` 18 + `na:gdext-glue` 64，T82 用**另一条**依据判的：唯一调用者不引用 Location /
+零 call 调用点 / 地址在数据表）当人群，用 R8 重跑：
+* **射程**：R8 能对其中多少条出结论（有些行没有任何引用者 ⇒ 自然沉默，要报出来）；
+* **精度**：出了结论的那些条里，R8 给的非 game 类与台账的 `na` 类**是否同类**（`gdext-glue` 允许
+  落到 `macro-product` 或 `engine`；`std-mono` 必须落到 `std`）。精度 <0.90 ⇒ R8 不许用于裁决。
+
+**负对照 N2（不许把游戏函数判成 na）**：拿 527 里 **F1 的 353 条**（已实现、有物证）跑 R8，
+**命中率必须 ≤2 %**（R8 判成"非 game 类"的条数 / 353）。>2 % ⇒ R8 有系统性假阳性，本任务全部裁决作废。
+
+**负对照 N3（计数闭包的必要性）**：把 `G` 人为扩成"键组 + 一个不属于该组的随机 FDE 起点"，
+R8 必须**闭包不成立 ⇒ 沉默**。若仍然出结论，说明闭包条件空转。
+
+**负对照 N4（随机无键函数）**：照 T121 的 N2：随机 200 个**不引用任何 src Location** 的 FDE 起点，
+R8 必须 100 % 沉默（无键 ⇒ 无组 ⇒ 无结论）。
+
+
+## 5. 判决规则（冻结；每行按 V1 → V2 → V3 顺序，命中即停）
+
+对每个目标行 `f`：
+
+* **V1 · 定名（仅限 `game` 类）**：T121 的 R1（≥2 构建唯一候选且一致）或 R2（单构建锚 + 他构建沉默），
+  **且**候选名 `class = game` ⇒ 判决"**可判了**：名字 + 轴 R1/R2 + 档位 观测"。
+  （若名字是 macro-product ⇒ 不是 V1，落 V2。）
+* **V2 · 判 na（非 game 类的族闭合）**：R8 在 ≥2 构建上给出同一个非 game 类 C ⇒ 判决
+  "**建议判 na**：`na:std-mono`（C=std）/ `na:gdext-glue`（C=engine 或 macro-product）"，
+  档位 **观测（族）/ 未知（实例）**。这一条**不改现有 na 裁决**，只把依据从"缺省/推理"升级成"具观测证据"。
+* **V3 · 留 unknown**：R7/R8 都不成立 ⇒ 判决"**留 unknown**"，并逐条写清缺什么
+  （缺的是哪一类名字、哪个构建沉默、计数闭包差几个）。
+* **附则 V0（R0 复核）**：`0x4eb94b`/`0x4ebb68` 若被独立实现确认"不是 FDE 起点且落在真函数体内"
+  ⇒ 建议 `na:ghidra-split`（**这是唯一会动分母的建议**，B 分母 −2，**预估**，须 lead 批）。
+
+**档位只用四档词汇**：逐位 / 观测 / 推断 / 未知。R8 的族结论 = **观测**（名字是符号表原文），
+实例 = **未知**。
+
+
+## 6. 复核 8 条已定名 + 2 条 R0（只复核不重判）
+
+* **P4**：8 条 R1 定名（7 条 `__init::__inner_init` + `simplify_recursive`）用 R7 名字源重跑 **R1**，
+  名字必须**一个不变**（去掉 `graphwarrust::` 前缀后逐字比对）。变的只有"R1 名字前面多一个 crate 前缀"，
+  视为同义 ⇒ 不算变。
+* **R0 独立复核**：`readelf --debug-dump=frames-interp` 解析出的 FDE 区间与 T121 的
+  `loc_xrefs.parse_eh_frame` **逐条比对**（只看这 3 个地址：`0x4eb920`/`0x4eb9d0`/`0x4ebbe0` 的边界，
+  以及 2 条落在 FDE 内这件事）。不一致 ⇒ R0 结论作废、上报。
+
+
+## 7. 产物
+
+| 文件 | 内容 |
+|---|---|
+| `fixtures/f3_na_accept_plan.txt` | 本文件（预注册） |
+| `tools/f3_na_accept.py` | `probe / control / run / apply` 四个子命令；只读夹具与 `.reference/` |
+| `fixtures/f3_na_accept.tsv` | 37 行 × 新列：R7 名字、R8 闭包、族类、判决、`na_now`（现有台账值）、`na_proposed`、缺什么 |
+| `fixtures/f3_unjudgeable.tsv` | **追加 5 列**（`t123_verdict` / `t123_name_family` / `t123_axis` / `t123_grade` / `t123_na_now`），T121 原 17 列**一列不改**；表头写明"经 lead 授权、逐行留痕" |
+| `docs/06-verification.md` | §169 |
+
+`fixtures/f3_unjudgeable.tsv` 的 `apply` 由 `tools/f3_na_accept.py apply` 完成：它**先把 T121 的
+`f3_unjudgeable.py run` 的输出重定向到临时文件**（monkeypatch `OUT_TSV`，不改 T121 的脚本），
+再逐行 join 我的列后写回。⇒ 重跑可用一条命令复现，且 T121 的 17 列逐字节等于它的原生成物（P5 校验）。
+
+
+## 8. 口径影响表怎么算（**只给算法，读数标"预估"**）
+
+`n_na` = `fixtures/f3_triage.tsv` 里 `na:*` 的行数（= 89）；`n_strong` = `na:std-mono + na:gdext-glue`（= 82）。
+口径 A 分母恒 527（**不变**）；口径 B 分母 = 527 − n_na；B′ = 527 − n_strong；严格 1:1 分母恒 527。
+* 一行 `unknown/real-missing` → `na:X`：n_na +1（B 分母 −1）；若 X 是强 na，n_strong +1（B′ −1）。
+* 一行 `na:X` → `unknown`：反过来。
+* 一行落码成 F1：分子 +1（三个口径都 +1；严格 1:1 只有在"我方函数 1:1 对得上"时 +1）。
+* **表里每一格都要标"预估"**，并且**只在 `docs/06 §169` 出现一次**，不许拿去替换 `docs/00`/HANDOVER 的数。
+
+
+## 9. 明确不做（红线）
+
+* **不改分母**：`fixtures/function_coverage.tsv`（生成物）、`fixtures/f3_triage.tsv`（T82 台账）、
+  `tools/function_coverage.py`、`fixtures/boundary_audit.tsv` 一律**不写**。§8 的数是**预估**，
+  是否采纳由 lead 决定。
+* **不改** `src/**`、`client/**`、`tests/**`、门槛/护栏、`fixtures/name_to_addr*.tsv`、
+  `fixtures/guardrails.json`、`fixtures/frame_diff_thresholds*.txt`、别的 teammate 的 fixtures。
+* **不动 T121 的 17 列**、不改 `tools/f3_unjudgeable.py`。
+* **不猜**：R7/R8 给不出就写 `unknown` + 缺什么；档位不许写"高置信"。
+* **不许把"判不了"改写成"na"来让数字好看**：V2 只允许在 §4 的 ①②都成立时使用，
+  且 V2 的结论**不改任何现有 na 裁决**（27 条本来就已是 na），它只是把依据升级。
+  哪一条 N2 命中率超限，整个 V2 作废并如实上报。
