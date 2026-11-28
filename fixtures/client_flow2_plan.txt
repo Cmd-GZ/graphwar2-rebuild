@@ -1,0 +1,233 @@
+# fixtures/client_flow2_plan.txt —— T117「联机局生命周期的 TurnManager 实例 + set_turn 接线」的**预注册判据**
+#
+# 作者：T117（分支 agent/client-flow2，工作树 .agent-work/cg/wt-t117）
+# 日期：2026-11-28
+# 状态：**先于任何代码改动**提交（本文件的 commit 之后的改动才计入本轮）
+# 文档落点：docs/06 §161（末节 §160 = T113；docsec 断号只有历史缺口 §43/§89）
+#
+# 铁律（继承 T104 `fixtures/flow_semantics_plan.txt`、T82 `fixtures/f3_triage_plan.txt`）：
+#   * 判据**先写死**；跑完不许为了让结论好看改口径；写错只能**追加勘误**（§7），不删原文。
+#   * 每条结论标证据档：逐位 / 观测 / 推断 / 未知。指不到地址的写"缺什么"。
+#   * 地址口径一律 **ELF vaddr**（= 模块内偏移 = RVA）；Ghidra/REA 文本地址要 **减 0x100000**。
+#   * `cargo test` / `selftest` 通过只是回归保护，**不构成复原证据**。
+#
+# ---------------------------------------------------------------------------
+# 0. 一页总表（本轮承诺到什么程度）
+# ---------------------------------------------------------------------------
+#
+# | # | 遗留（来源） | 本轮承诺 | 判据 | 做不成的处置 |
+# |---|---|---|---|---|
+# | ① | T104 §150.3.4 第 1 条：**缺一台联机局生命周期的 `TurnManager` 实例** | 取证「谁创建/存哪」+ 在联机路径上落一台**局生命周期**的实例 + 证明线上 `TurnInfo` 真的写进它 | §2 P1-* / §3 P2-* / §4 P3-* | 做不到就写清架构上卡在哪（哪个文件/哪条所有权），不硬接 |
+# | ② | T104 §150.3.4 第 2 条：读路径对等物（`get_current_turn_players` 同时回合支语义） | **只做到"读得出来、且与线上载荷一致"**（供核对用），**不换**界面取数源 | §4 P3-3 | 界面仍读 `room["turn"]`；换源留给下一轮（要有像素/自检对照） |
+# | ③ | T104 §150.3.4 第 3 条：换源后的像素/自检对照 | 本轮**不换源** ⇒ 像素必须**逐位不变**（这是判据，不是期望） | §4 P3-4/P3-5 | 像素一变就**回退**本轮接线并如实登记 |
+#
+# **本轮不碰**（写范围外）：`src/graphwar_remote_event_handler.rs`（t114/t115）、
+# `src/graphwar_game_state_manager.rs` / `graphwar_shot_calculator.rs` /
+# `graphwar_level_generator.rs` / `graphwar_function_evolutionator.rs`（t114/t115）、
+# `src/graphwar_plane.rs`（t116）、`src/_scaffold/root_wiring.rs`、`src/_scaffold/net_events_class.rs`、
+# `client/src/net/session.gd`、`client/tools/*_check.gd`、门槛/护栏/停帧表
+# （`fixtures/frame_diff_thresholds*.txt`、`fixtures/guardrails.json`、`fixtures/frame_capture_freeze_plan.txt`）。
+# 允许改：`src/_scaffold/play_flow_class.rs`、`client/src/screens/play_screen.gd`（只动回合相关几行）、
+# `src/graphwar_turn_manager.rs`（**仅当证据指到它，且先在 §7 报告**）、本文件、`docs/06`。
+#
+# ---------------------------------------------------------------------------
+# 1. 名词（先钉死，判据全靠这几个词）
+# ---------------------------------------------------------------------------
+#
+# * **模块容器**：`GraphwarModuleContainer` = `HashMap<TypeId, Rc<dyn Any>>`（我方
+#   `src/graphwar_module_container.rs` 文档头；48 字节 + `Rc` 头 16 + `RefCell` 标记 8 = 72 = `0x48`）。
+# * **"容器里的那一台"**：容器里 `TypeId::of::<GraphwarTurnManager>()` 对应的那个
+#   `Rc<RefCell<GraphwarTurnManager>>`。原版 `set_turn` 的唯一宿主就是它（§2 P1-3）。
+# * **局生命周期**：从"这台客户端被创建"到"它被丢弃"。判据 = §2 P1-2 的三个调用点。
+# * **KernelBus**：我方 `src/_scaffold/root_wiring.rs` 的进程级单例（`install_kernel_bus`），
+#   里面是一台 `RootWiring`（= 容器 + 22 个 manager）+ 一条事件队列。**它不是原版的东西**，
+#   是我方对"`GraphwarGameClient` 持容器"的替身。
+# * **线上 `TurnInfo`**：`{"TurnInfo":{"player_id":i,"soldier_id":i}}`（tag 43，`docs/07` §3.3 / `WIRE_SPEC`）。
+#
+# ---------------------------------------------------------------------------
+# 2. 取证判据（P1-*）：「这台 `TurnManager` 由谁创建、存在哪」
+# ---------------------------------------------------------------------------
+#
+# ### P1-1 建/取/注册三张单态化地址必须来自既有台账，且**正对照**两条
+#
+# * `GraphwarTurnManager` 的 x86 三槽（`src/graphwar_module_container.rs::MODULES`）：
+#   `add = 0x46a030` / `get = 0x46b740` / `wk = 0x46ce20`。
+# * 正对照 1：`get = 0x46b740` 必须就是 T104 §150.5.1 记的"借回合管理器"那条
+#   （`0x3dcce4 call 0x46b740`）——两处独立来源对上才算数。
+# * 正对照 2：`0x3e2830` 的 `TurnInfo` 臂里那条 `get_module_wk` 调用（`0x3e313b`）的
+#   目标地址必须**等于** `wk = 0x46ce20`。
+# * 反证：`add_module::<GraphwarTurnManager>`（`0x46a030`）的 `call rel32` 调用点集合
+#   必须是"客户端一处 + 服务端一处"两处；**出现第三处**就要重新判"谁创建"。
+#
+# ### P1-2 创建点的判据（不是"看起来像"）
+#
+# * 客户端侧唯一注册点所在函数必须能指到 `GraphwarGameClient::new`（`0x517690`，
+#   `panic::Location` 22 个锚，展示锚 `graphwar_game_client.rs:53:17`）**体内**；
+# * 该函数必须是唯一"申请 `0x48` 字节容器 + 装 22 个 manager"的装配点（`MachineLayout` 判据）；
+# * `GraphwarGameClient::new` 的调用者必须是 `GraphwarBackend::start_client_to_*` 三个
+#   （`0x514f20` / `0x515590` / `0x5159a0`，经 GOT 槽 `0x9bc458`）⇒ **局生命周期**成立；
+# * 创建时传入的是**空表**（不预置玩家）：判据 = `GraphwarTurnManager::new`（`0x463790`）体内
+#   没有"写玩家表/出场序表"的循环，只有 2 条 `subscribe`（`new_connection_event` /
+#   `entity_removed_event`）。
+#
+# ### P1-3 存放点的判据
+#
+# * 容器 `Rc` 在 `GraphwarGameClient` 里的字段偏移：`new` 内 `mov [out+0x40], <容器 Rc>` 那条指令；
+# * 从根节点可到达的那条链：`[root+0x1668] → 单元 +0x238 = Rc<RefCell<容器>>`
+#   （既有证据 `0x4b2b08 mov rbx,[r12+0x238]` / `0x4b2b24 lea rdi,[rbx+0x18]`；
+#   `src/graphwar_plane_pos_manager.rs` §8.1 与 `src/graphwar_root_node.rs::save_level`）；
+#   **本轮只复核这两条读指令，不新解 `[root+0x1668]` 的持有者身份**（我方的两说：
+#   "对局控制器" vs "backend"，见 `graphwar_root_node.rs:1016` 与 `entity_drawer.rs:2520`）。
+#   若两说仍不能统一，**如实写两说并标"未知"**，不许裁决。
+#
+# ### P1-4 写路径的判据（T104 已读到，本轮只复核 + 补"我方现状"）
+#
+# ```text
+# 0x3e3131  mov  ebp, [rbx+8]        ; player_id
+# 0x3e3134  mov  r14d, [rbx+0xc]     ; soldier_id
+# 0x3e3138  mov  rdi, rdx            ; rdx = &Weak<RefCell<容器>>（handle_server_remote_event 的第 3 实参）
+# 0x3e313b  call 0x46ce20            ; = get_module_wk::<GraphwarTurnManager>
+# 0x3e3143  test rax, rax / je …     ; None（这一局没有该模块）⇒ 什么都不做
+# 0x3e3164  mov  rdi, r15 / add rdi, 0x18 ; &RefCell 载荷 = &GraphwarTurnManager
+# 0x3e3170  call 0x4638f0            ; set_turn(player_id, soldier_id)
+# ```
+#
+# ⇒ 判据：**`set_turn` 的宿主是"容器里的那一台"**，不是某处全局、也不是 play 屏自己 new 的。
+# 这一步成立之后，"我方要补的是一台什么样的实例"才有唯一答案（P2-1）。
+#
+# ### P1-5 我方现状判据（哪些已经有了、哪些真的缺）
+#
+# 先核三件事，**核出来是什么就写什么**（允许证伪任务书前提）：
+# 1. `src/graphwar_remote_event_handler.rs::dispatch` 的 `TurnInfo` 臂**已经**调
+#    `w.turn_manager().borrow_mut().set_turn(...)`（T49 / commit `b8173fb`）⇒
+#    "写路径没接"这个前提如果成立就必须指出**断在哪一跳**（例如 `kernel_bus()` 没装、
+#    或装的那台被演示数据污染、或它根本不代表一局）。
+# 2. `install_kernel_bus()` 装的那台 `TurnManager` 是 `TurnManager::new()` **再灌 2 个演示玩家**
+#    （`root_wiring.rs` 装配段 ⑬，`DEMO_PLAYERS` = 玩家 1(soldiers 1,2) / 玩家 2(soldiers 3)）⇒
+#    它**不是**原版那种"空着等 `set_turn` 填"的实例。
+# 3. 该单例**跨局复用**（`ensure_installed` 幂等、`session.gd` 只在首次事件时 `reset()`）⇒
+#    上一局的玩家表/出场序表会带进下一局。
+#
+# ---------------------------------------------------------------------------
+# 3. 落地判据（P2-*）
+# ---------------------------------------------------------------------------
+#
+# ### P2-1 补的是"注册一台空实例"，不是"再造一个真相源"
+#
+# 落点：`src/_scaffold/play_flow_class.rs` 的 `GwTurnDriver` 新增
+# `online_begin_match()`（GDExtension 方法），做的事严格对应 `GraphwarGameClient::new` 的
+# **注册那一步**（`0x517cbe new` + `0x517cc9 add_module::<GraphwarTurnManager>`）：
+#
+# ```text
+# let container = bus.wiring().container();                 // GameClient+0x40 的那个 Rc
+# container.borrow_mut().add_module(Rc::new(RefCell::new(TurnManager::new())));  // 0x46a030
+# ```
+#
+# 判据：**空表**（`turn_order()` 空、`get_current_turn_*()` 两个都空）+ 保留**已经到过的
+# `turn_mode`**（理由见 P2-3）。
+#
+# ### P2-2 调用点 = 联机局开始，且必须早于任何 `TurnInfo`
+#
+# 调用点：`client/src/screens/play_screen.gd::_begin_online()`（**只加 3–5 行**，注释指地址）。
+# 判据（顺序可核对）：`fixtures/frame_match_events.txt` 的 `TurnInfo` 在第 119 行，
+# 而进 PlayScreen 的那 7 条握手同步在第 88–93 行 ⇒ **注册早于 TurnInfo**。
+#
+# ### P2-3 `turn_mode` 的结转（我方架构差异的补偿，必须写进注释）
+#
+# 原版的容器在**任何事件之前**就建好了（`GameClient::new`），所以 `TurnModeInfo` 一定落在新实例上；
+# 我方的容器是进程级单例、`TurnModeInfo` 可能**已经**落在旧实例上（握手第 2 条就发它）。
+# ⇒ 新实例**继承**旧实例的 `turn_mode`（这是"把同一件事按原版时序排好"，不是发明数据）。
+# 判据：`online_begin_match()` 之后 `turn_mode()` 与调用前**相等**。
+#
+# ### P2-4 不许动的
+#
+# * **读路径**：`_apply_online_turn()` 仍然以 `room["turn"]` 为唯一取数源（本屏的
+#   `_online_turn_player` / `_online_soldier` 一个字不改语义）；
+# * 渲染路径：不动 `_refresh_plane()` / `entity_drawer` 门 / 任何 `_draw`；
+# * `factory` 级语义：不复刻 `send_all_info_events`（`0x462fe0`，我方言明"载荷是推断"）。
+#
+# ---------------------------------------------------------------------------
+# 4. 验收判据（P3-*）
+# ---------------------------------------------------------------------------
+#
+# ### P3-1 线上 `TurnInfo` 必须真的写进"容器里的那一台"
+#
+# 手段：引擎内临时脚本（跑完删，落 `.agent-work/`）——
+# `GwNetEvents.new().reset()` → `GwTurnDriver.online_begin_match()` →
+# `GwNetEvents.turn_info(229, 230)` →
+# 读容器：`online_turn_state()` 的 `players == [229]`、`soldiers == [230]`、`order_len == 1`。
+# 三条**全中**才算 `set_turn` 真的接上了；中两条要写清差哪条。
+#
+# ### P3-2 演示数据污染必须消失（**这条是本轮的可观测收益**）
+#
+# 判据：`TurnModeInfo = SimultaneousTurns` + `TurnInfo{229,230}` 之后，
+# `get_current_turn_players()`（同时回合支 = 表全部键，`0x4627e9`–`0x462844`）
+# **改前** = `[1, 2, 229]`（演示玩家 1/2 泄漏），**改后** = `[229]`。
+# 改前读数必须**实测**（不许照抄本文件的推测数）。
+#
+# ### P3-3 读路径对等物：读得出来、且与线上载荷一致
+#
+# 判据：`online_turn_state()` 的 `players/soldiers` 与 `room["turn"]` 的
+# `{player_id, soldier_id}` 在**每一条** `TurnInfo` 之后一致；不一致就只说"不一致"，
+# 不改界面取数源。断言的载体：`play_screen.gd` 里一个只读计数器（`_online_turn_mismatches`），
+# 由临时脚本/日志读；**不进** `client/tools/*_check.gd`（写范围外）。
+#
+# ### P3-4 像素必须**逐位不变**
+#
+# 判据（沿用 `fixtures/frame_diff_thresholds.txt` 既有门槛，一个数不改）：
+#
+# | 屏 | 改前实测（基线） | 本轮判据 |
+# |---|---|---|
+# | `match_ready` | 见 §6 表格（改前现测） | L3 ∈ [0.070, 0.100] % 且 L2 = 0 块，且**与改前差值 ≤ 0** |
+# | `match_play` | 同上 | L3 ≤ 0.450 %，且**与改前差值 ≤ 0** |
+#
+# **为什么预期不变（推断，必须被读数验证）**：我方客户端里"读容器那台 `TurnManager`"的
+# 渲染侧消费者只有 `EntityDrawer::gate_attach`（`src/entity_drawer.rs:2542`），而它在
+# `client/src/**` 里**没有调用点**（只有 `client/tools/entity_drawer_check.gd` 调）⇒
+# 换实例不影响画面。若实测变了，说明这条推断错，按"不许变差"处置：记录 + 回退。
+#
+# ### P3-5 门槛（本轮自己跑，本分支终点）
+#
+# | 门槛 | 判据 |
+# |---|---|
+# | `cargo test --offline` | **0 failed**；条数 ≥ **1790**（本轮新增单测使条数变多是正常的） |
+# | `cargo test --offline --features gdext-bindings` | **0 failed**；条数 ≥ **1950**；`ignored` ≤ 1 |
+# | `coverage_matrix.py --check` | OK（改了 `src/` 要重跑生成物） |
+# | `check_doc_refs.py` | rc=0 |
+# | `docsec.py check docs/06-verification.md` | 无重复号 / 无冲突标记 / 无空心节 |
+# | 三轴 | `fire` **647** / `batch` **647** / `batch_conv` **637**，一位不许退 |
+# | `boundary_audit.py --check` | mismatch **0** |
+# | `selftest` | **757 / 0 / 1 skip**（missing=0 / silent=0），条数只许增 |
+# | headless 14 脚本 | **≥ 1979 / 0** |
+#
+# ---------------------------------------------------------------------------
+# 5. 非目标（本轮明确不做）
+# ---------------------------------------------------------------------------
+#
+# 1. **不换界面取数源**（P3-3 只做"能核对"）——换源要单独量像素，属下一轮。
+# 2. **不搬 P25**（同时回合的公告集合规则）——§150.7 遗留 1。
+# 3. **不复原 `GraphwarGameClient::process`（`0x518400`）那条主循环**——T99 §146 的 keep 59 编排
+#    缺口，本轮只借用"装配点 `new`"这一条，不碰主循环。
+# 4. **不动 `root_wiring.rs` 的演示装配**——那是 22 个 manager 的装配台账，动它会牵 34 组 selftest；
+#    本轮只通过 `container().add_module(...)`（公开口）把那一台换掉。
+# 5. **不解 `[root+0x1668]` 持有者身份**（P1-3 末条）。
+#
+# ---------------------------------------------------------------------------
+# 6. 改前基线（**先测，再改**；数字以实测为准，本表在改码前填）
+# ---------------------------------------------------------------------------
+#
+# | 项 | 改前读数 | 命令 |
+# |---|---|---|
+# | cargo | 待填 | `cargo test --offline` |
+# | gdext | 待填 | `cargo test --offline --features gdext-bindings` |
+# | selftest | 待填 | `bash client/run.sh selftest` |
+# | headless 14 脚本 | 待填 | `client/tools/*_check.gd` |
+# | 三轴 fire / batch / batch_conv | 待填 | `replay_attrib --drive fire|batch` / `batch_conv --policy strict` |
+# | `match_ready` / `match_play` | 待填 | `frame_capture.py --flow match --stop-plan` ×2 + `frame_diff.py` |
+# | 容器那台的同时回合支读数 | 待填 | 引擎内临时脚本（P3-2） |
+#
+# ---------------------------------------------------------------------------
+# 7. 勘误 / 范围偏离 / 任务书前提被证伪（**只追加，不删原文**）
+# ---------------------------------------------------------------------------
+#
+# （跑完填本节）
