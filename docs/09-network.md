@@ -737,6 +737,14 @@ https://graphwar.com/graphwar_II_ip.txt    （出现两次：broker 与崩溃上
 
 ### 9.3 对复现的影响
 
+> **⚠️ 2026-11-28 T113 补充（CLI 参数为什么"完全不生效"）**：`GraphwarRootNode::user_args`（arm64 **`0x3ab2bc`**）
+> 体内**没有** 5752 B 的 clap derive 展开（那是**独立符号** `augment_args` @`0x3b0bd8`）；`user_args` 只做
+> `std::env::args()` → `Vec` → **找第一个 `"--"`** → 返回 `["graphwar"] ++ argv[pos+1..]`。
+> ⇒ **参数只有写在 `--` 之后才会被解析**，而且 **`broadcast_port` 与 `logger_port` 是必填项**（缺了走两次
+> `Error::raw`，长度 64/61）。这解释了本节此前记录的「CLI 完全不生效」现象 —— 机制=**观测**（指令级）；
+> 对那 6 组实验的具体解释=**推断**（argv 原文没留档）。参数全表见 `fixtures/user_args_table.tsv`
+> （5 条：3 个 `u16` 端口 + 2 个 `String` 地址；命令名 `"Graphwar II"`、版本 `"0.1.0"`）。详见 `docs/06` §160。
+
 - 我们**不需要**复现 graphwar.com 的 broker 才能单机/局域网跑一局：
   `ServerPort` + 直连已经够（`09-network.md`）。
 - 但要复现"进游戏能看到房间列表"这个体验，就得**自己写一个 broker**，
