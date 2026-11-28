@@ -1242,6 +1242,31 @@ impl GwTurnDriver {
         d
     }
 
+    /// **容器里那一台** `TurnManager::is_on_turn`（x86 `0x462b50`）的直接读数（T124）。
+    ///
+    /// 这是**准备圈判据的取数口**：原版 `EntityDrawer::draw` 在 `0x4b31ac` 调的就是它，
+    /// 返回值在 `0x4b34c3 test bl,bl` 消费（假 ⇒ `je 0x4b37f0`，这一具的 3 段弧与箭头都不画）。
+    /// 语义（逐指令，`docs/06` §169.2）= `id ∈ get_current_turn_soldiers() ∪ get_current_turn_players()`：
+    /// 顺序回合下 = 当前玩家 + 它那一具士兵；**同时回合下 = 每个玩家 + 每个玩家那一具士兵**
+    /// （⇒ 同回合可以有多具"在回合内"）。
+    ///
+    /// `false` 的三种情形：容器没装 / 容器里没有这一型 / `id` 真不在两个集合里。
+    /// 界面侧不靠它取数（判据在 Rust 的 `EntityDrawer::draw` 里做），这个口是给自检与
+    /// 验收脚本断言"容器那一台现在认为谁在回合内"用的。
+    #[func]
+    fn online_on_turn(&self, id: i64) -> bool {
+        let Some(bus) = kernel_bus() else {
+            return false;
+        };
+        let container = bus.borrow().wiring().container();
+        let guard = container.borrow();
+        let Some(tm) = guard.get_module::<TurnManager>() else {
+            return false;
+        };
+        let on_turn = tm.borrow().is_on_turn(id);
+        on_turn
+    }
+
     // ---- 同时回合制的收集阶段（`RoundCollection`，`docs/141` §1）----------------
 
     /// 开一轮：`announced` = 本回合该交的玩家（公告顺序）。旧实现是
@@ -1671,6 +1696,142 @@ mod tests {
                 "{ev:?} 没有对应的名字"
             );
         }
+    }
+
+    // ---- T124：渲染侧回合判据换源（`is_on_turn` 0x462b50 的真实取值） ------------
+    //
+    // 判据出处（`docs/06` §169.2，逐指令）：`is_on_turn(id)` ⇔
+    // `id ∈ get_current_turn_soldiers() ∪ get_current_turn_players()`（`0x462b64`/`0x462b85`
+    // 先查 soldiers、`0x462bac`/`0x462bd5` 再查 players、`0x462bfe` 两个都不中返回 0）。
+    // 下面两条测试**不是**用我方实现的输出当期望值：输入是**两份真回放**里的事件序列，
+    // 期望值是从两个 getter 的分支语义（顺序支 `0x462ab4` 一具 / 同时支 `0x4629bc` 每玩家一具）
+    // 读出来的。
+
+    /// 容器里那一台 `TurnManager`（新注册的、空表）。
+    fn fresh_online_turn_manager() -> std::rc::Rc<std::cell::RefCell<
+        crate::graphwar_turn_manager::TurnManager,
+    >> {
+        use super::register_fresh_online_turn_manager;
+        let bus = fresh_bus();
+        let _ = register_fresh_online_turn_manager();
+        let container = bus.borrow().wiring().container();
+        let tm = container
+            .borrow()
+            .get_module::<crate::graphwar_turn_manager::TurnManager>()
+            .expect("注册后容器里必须有 TurnManager");
+        tm
+    }
+
+    /// 顺序回合（输入 = `fixtures/frame_match_events.txt` 里的那两条，与真回放
+    /// `1793897298` 逐字节相同）：**只有公告的那一具士兵 + 它的玩家**在回合内。
+    ///
+    /// 这条同时钉住三件容易写错的事：① 同一玩家的**别的**士兵不算（`231`）；
+    /// ② 玩家 id 自己**算**（players 那一支，`0x462bd5`）；③ 靶子 id 不算（`232`）。
+    #[test]
+    fn is_on_turn_in_a_sequential_match_is_only_the_announced_soldier_and_its_player() {
+        use crate::graphwar_turn_manager::TurnMode;
+
+        let tm = fresh_online_turn_manager();
+        {
+            let mut m = tm.borrow_mut();
+            // {"TurnModeInfo":{"turn_mode":"SequentialTurns"}}
+            m.set_turn_mode(TurnMode::SequentialTurns);
+            // {"TurnInfo":{"player_id":229,"soldier_id":230}}
+            m.set_turn(229, 230);
+        }
+        let m = tm.borrow();
+        assert_eq!(m.get_current_turn_players(), vec![229], "顺序支 players = 当前玩家一个");
+        assert_eq!(m.get_current_turn_soldiers(), vec![230], "顺序支 soldiers = 它那一具");
+        assert!(m.is_on_turn(230), "公告的士兵在回合内");
+        assert!(m.is_on_turn(229), "玩家 id 也在（players 那一支，0x462bd5）");
+        assert!(!m.is_on_turn(231), "同一玩家的**另一具**士兵不在回合内（本剧本第 2 具）");
+        assert!(!m.is_on_turn(232), "靶子 id 不在回合内");
+        assert!(!m.is_on_turn(0), "0 是全场哨兵（0x464016），从不在两个集合里");
+    }
+
+    /// **同时回合 + 多士兵**（输入 = 真回放 `1782642582` 的前两轮）：每回合有
+    /// **每个玩家各一具**在回合内，且玩家的"当前士兵"会随公告移动 ⇒ 我方换源后
+    /// 准备圈会画 N 道（顺序回合只有 1 道）。
+    ///
+    /// 回放原文（`EventName`/字段名照 `docs/07` §3.3）：
+    /// ```text
+    /// TurnModeInfo{"turn_mode":"SimultaneousTurns"}                      # tick 26675
+    /// TurnInfo{"player_id":153654,"soldier_id":153655}                   # tick 26819
+    /// TurnInfo{"player_id":153429,"soldier_id":153430}                   # tick 26819
+    /// …（结算）…
+    /// TurnInfo{"player_id":153654,"soldier_id":153656}                   # tick 27832
+    /// TurnInfo{"player_id":153429,"soldier_id":153431}                   # tick 27832
+    /// ```
+    ///
+    /// 同时支的两个 getter：soldiers = **每个玩家** `soldiers[cursor]`（`0x4629bc`）、
+    /// players = 玩家表**全部键**（`0x46282c` 那条 collect）。
+    #[test]
+    fn simultaneous_turns_put_one_soldier_per_player_on_turn_and_move_them() {
+        use crate::graphwar_turn_manager::TurnMode;
+
+        fn sorted(mut v: Vec<i64>) -> Vec<i64> {
+            v.sort_unstable();
+            v
+        }
+
+        let tm = fresh_online_turn_manager();
+        {
+            let mut m = tm.borrow_mut();
+            m.set_turn_mode(TurnMode::SimultaneousTurns);
+            // 第 1 轮的两条 TurnInfo
+            m.set_turn(153654, 153655);
+            m.set_turn(153429, 153430);
+        }
+        {
+            let m = tm.borrow();
+            assert_eq!(
+                sorted(m.get_current_turn_soldiers()),
+                vec![153430, 153655],
+                "同时支 ⇒ 两个玩家各一具都在回合内（0x4629bc）"
+            );
+            assert_eq!(
+                sorted(m.get_current_turn_players()),
+                vec![153429, 153654],
+                "同时支 players = 玩家表全部键"
+            );
+            assert!(m.is_on_turn(153655) && m.is_on_turn(153430), "两具都在回合内 ⇒ 两道环");
+            assert!(!m.is_on_turn(153656) && !m.is_on_turn(153431), "还没公告的那两具不在");
+        }
+        {
+            // 第 2 轮：每个玩家的当前士兵换成第二具
+            let mut m = tm.borrow_mut();
+            m.set_turn(153654, 153656);
+            m.set_turn(153429, 153431);
+        }
+        {
+            let m = tm.borrow();
+            assert_eq!(
+                sorted(m.get_current_turn_soldiers()),
+                vec![153431, 153656],
+                "公告换人 ⇒ 每玩家的当前士兵跟着换（0x463bd2 游标 = 该士兵在表里的位置）"
+            );
+            assert!(m.is_on_turn(153656) && m.is_on_turn(153431), "换过来的两具在回合内");
+            assert!(
+                !m.is_on_turn(153655),
+                "上一轮的 153655 已经不在（同一份回放的两轮对照）"
+            );
+        }
+        {
+            // 对照：**同一个局面拨回顺序回合** ⇒ 只剩当前玩家那一具
+            let mut m = tm.borrow_mut();
+            m.set_turn_mode(TurnMode::SequentialTurns);
+        }
+        let m = tm.borrow();
+        assert_eq!(
+            m.get_current_turn_soldiers().len(),
+            1,
+            "顺序支只返回一具（当前玩家 = 最后公告的那个）"
+        );
+        assert_eq!(m.get_current_turn_players(), vec![153429], "顺序支 players 只有当前玩家");
+        assert!(
+            m.is_on_turn(153431) && !m.is_on_turn(153656),
+            "顺序支下另一名玩家的士兵不再在回合内 ⇒ 这就是「顺序 vs 同时」暴露的那个局面"
+        );
     }
 }
 

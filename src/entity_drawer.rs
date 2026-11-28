@@ -2339,6 +2339,10 @@ impl EntityDrawer {
     /// 4. **表空（或 [`Self::pos_table_enabled`] = `false`）⇒ 代偿路径**：用 `prep` 自己那套
     ///    坐标（`set_ring` 填的，`play_screen.gd::_sync_entities` 走的就是它）—— 这条路径
     ///    **保留可回退**，本轮没有删。
+    ///    **任务 124**：这条路径上**门 2 也生效**（attach + 开关打开 ⇒ 按 `is_on_turn` 过滤；
+    ///    否则 `gate_source = "prep"` 与改前逐字相同）。理由：原版的门只看实体 id，与坐标/V
+    ///    从哪张表来无关；而**客户端当前只能走这条路径**（`pos_manager` 表由 `pos_set_position`
+    ///    写，`client/src/**` 里没有调用点）⇒ 门接在这条上才有意义。
     fn rings_for_frame(&mut self) -> Vec<(i64, PrepRing)> {
         if self.pos_table_enabled {
             let table = self.pos_manager.borrow().positions_sorted();
@@ -2381,9 +2385,31 @@ impl EntityDrawer {
                 return out;
             }
         }
-        // 代偿路径：`prep` 是 `BTreeMap` ⇒ 天然 id 升序，与上一轮行为逐字相同。
-        self.gate_source = "prep";
-        self.prep.iter().map(|(id, prep)| (*id, *prep)).collect()
+        // 代偿路径（`prep` 自己那套坐标）：`prep` 是 `BTreeMap` ⇒ 天然 id 升序。
+        //
+        // **任务 124**：门 2 从此处也生效 —— 原版 `draw` 的两道门
+        // （`0x4b32e2 test r14b,r14b` 门 1 / `0x4b34c3 test bl,bl` 门 2）判的是
+        // **实体 id**，与"x/y/radius/V 从哪张表取"无关；原版只有一张表，我方有两条路径，
+        // 判据必须两条都挂上，否则"换成原版判据"只换了一半（`docs/06` §169）。
+        //
+        // * 没 attach / 开关关掉 ⇒ `gate_source = "prep"`，**与改前逐字相同**（回退口保留）；
+        // * attach 且开关打开 ⇒ 按 `get_alive`(`0x454950`) ∧ `is_on_turn`(`0x462b50`) 过滤，
+        //   数据源记作 `"managers/prep"`（区别于位置表那一支的 `"managers"`：
+        //   两者的坐标/V 来源不同，验收脚本要能分开断言）。
+        let gating = if self.gate_query_enabled { self.gate_managers.clone() } else { None };
+        let Some(gate) = gating else {
+            self.gate_source = "prep";
+            return self.prep.iter().map(|(id, prep)| (*id, *prep)).collect();
+        };
+        self.gate_source = "managers/prep";
+        let mut out = Vec::with_capacity(self.prep.len());
+        for (id, prep) in &self.prep {
+            self.gate_queried += 1;
+            if gate.passes(*id) {
+                out.push((*id, *prep));
+            }
+        }
+        out
     }
 
     /// 这一帧的时钟 `V`：原版 `draw` 里 `0x4b2e10 call 0x519530`
