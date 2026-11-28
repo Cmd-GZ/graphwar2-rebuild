@@ -561,6 +561,235 @@ fn ev(tokens: &[Token], i: &mut usize, x: f64, y: f64, dy: f64) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
+// 4. 常量折叠：`math_function::MathFunction`（T125 / docs/06 §169）
+// ---------------------------------------------------------------------------
+//
+// | 原版函数（未 strip 的 Android 2.0.60 `.symtab` 真名） | arm64 | size | Linux x86-64 FDE |
+// |---|---|---|---|
+// | `graphwarrust::math_function::MathFunction::remove_offset`       | `0x44510c` |  256 B | `0x4eb830`.. |
+// | `graphwarrust::math_function::MathFunction::evaluate_token`      | `0x44520c` |  200 B | `0x4eb920`..`0x4eb9cb`（171 B） |
+// | `graphwarrust::math_function::MathFunction::evaluate_recursive`  | `0x4452d4` |  600 B | `0x4eb9d0`..`0x4ebbe0`（528 B）= 我方 [`eval`] |
+// | `graphwarrust::math_function::MathFunction::simplify_recursive`  | `0x44552c` | 1292 B | **`0x4ebbe0`..`0x4ec154`（1396 B）** |
+// | `graphwarrust::math_function::MathFunction::to_string_recursive` | `0x445a38` |      — | `0x4ec…` = 我方 [`to_text`] |
+// | `graphwarrust::math_function::MathFunction::new`（= 解析器）      | `0x446c4c` |      — | `0x4ed670` = 我方 [`parse`] |
+//
+// **跨构建边界证据（本轮新增，独立于 Linux `.eh_frame`）**：arm64 那 5 条
+// `MathFunction::*` 的**地址首尾相接** —— `0x44510c + 256 = 0x44520c`、
+// `+ 200 = 0x4452d4`、`+ 600 = 0x44552c`、`+ 1292 = 0x445a38`（下一个函数起点）。
+// 相邻两条都由 `st_size` 精确接上 ⇒ 函数边界与链接顺序两套证据吻合。
+//
+// `pub struct MathFunction` 只做**类型名**复原：原版这三个方法的符号都在
+// `impl MathFunction` 下，而 ABI（`rdi`=sret、`rsi`=`&Vec<Token>`、`rdx`=`&mut usize`）
+// **没有 self** ⇒ 它们是关联函数。原版这个类型还有哪些字段**未知**（这些方法都不读 self）。
+
+/// `math_function::MathFunction` —— 原版 `impl` 的类型名占位。
+///
+/// 字段未知（`docs/06` §169.6 登记）：本文件复原的 4 个方法
+/// （`evaluate_token` / `simplify_recursive` / 以及 [`parse`] / [`eval`] 的关联函数形态）
+/// 都**不读 `self`** —— ABI 第一个参数就是 sret 或实参，没有 `&self` 槽。
+pub struct MathFunction;
+
+impl MathFunction {
+    /// `MathFunction::evaluate_token`（Linux **`0x4eb920`**..`0x4eb9cb` = 171 B /
+    /// arm64 `0x44520c` = 200 B）：**per-tag 常量算子分派**，`a`/`b` 为两个 f64 操作数。
+    ///
+    /// 这就是 `simplify_recursive` 折叠时用的那个算子本体，也是 [`ev`]（`0x4eb9d0`）
+    /// 内联掉的东西 —— 判据是 `.rodata` 同一张 18 项相对跳表 **`0x1c3c24`**：
+    ///
+    /// ```text
+    /// tag  3 ADD  -> 0x4eb965 addsd xmm0,xmm1
+    /// tag  4 SUB  -> 0x4eb94f subsd xmm0,xmm1
+    /// tag  5 NEG  -> 0x4eb975 xorps xmm0,[0x19e690]（= -0.0 掩码，翻符号位）
+    /// tag  6 MUL  -> 0x4eb985 mulsd
+    /// tag  7 DIV  -> 0x4eb96a divsd
+    /// tag  8 POW  -> 0x4eb990 jmp [GOT 0x9bc278] = libm pow
+    /// tag  9 SQRT -> 0x4eb95a sqrtsd
+    /// tag 10 LOG  -> 0x4eb98a jmp [GOT 0x9bc270] = libm log10
+    /// tag 11 LN   -> 0x4eb949 jmp [GOT 0x9bbec0] = libm log
+    /// tag 12 EXP  -> 0x4eb954 jmp [GOT 0x9bbeb8] = libm exp
+    /// tag 13 ABS  -> 0x4eb97d andps xmm0,[0x19c050]（清符号位）
+    /// tag 14 SIN  -> 0x4eb943 jmp [GOT 0x9bc260] = libm sin
+    /// tag 15 COS  -> 0x4eb95f jmp [GOT 0x9bc268] = libm cos
+    /// tag 16 TAN  -> 0x4eb93d jmp [GOT 0x9bc258] = libm tan
+    /// tag 17 CONST-> 0x4eb96f movsd xmm0,[rdi+8]（= 该 token 自己的 value）
+    /// tag 0/1/2  -> 0x4eb939 xorps xmm0,xmm0 ⇒ 0.0
+    /// tag ≥ 18   -> panic（`cmp rax,0x11` + `ja 0x4eb996`）
+    /// ```
+    ///
+    /// ⚠️ 形参 `rdi` 是 **`&Token`**（不是 `&Function`）：tag 在 `[rdi]`、value 在 `[rdi+8]`。
+    /// 值级对拍：`fixtures/simplify_truth.tsv` 里 `libm` 列非空的那些行
+    /// 就是经由本函数的 `pow`/`exp`/`log`/`log10`/`sin`/`cos`/`tan` 臂。
+    ///
+    /// `tag ≥ 18` 的 panic 文本是 `.rodata` `0x1a24a2` = **`"Invalid token "`**，
+    /// `panic::Location` 槽 `0x95fe90`（addend `0x1b52cd`）—— 与
+    /// [`MathFunction::simplify_recursive`] 里那份**内联副本**的 panic 臂是**同一个 Location**
+    /// ⇒ 源码里是同一行，也就是说源码层只有**一个** match，被内联了一次
+    /// （详见 `simplify_recursive` 的注释与 `docs/06` §169.3）。
+    pub fn evaluate_token(t: &Token, a: f64, b: f64) -> f64 {
+        match t.tag {
+            VarX | VarY | VarDy => 0.0,
+            Add => a + b,
+            Sub => a - b,
+            UnaryMinus => -a,
+            Mul => a * b,
+            Divide => m_div(a, b),
+            Pow => m_pow(a, b),
+            Sqrt => m_sqrt(a),
+            Log => m_log10(a),
+            Ln => m_ln(a),
+            Exp => a.exp(),
+            Abs => a.abs(),
+            Sin => a.sin(),
+            Cos => a.cos(),
+            Tan => a.tan(),
+            Const => t.value,
+            // 原版这里是 `_ => panic!("Invalid token ")`：`LeftBracket`/`RightBracket`
+            // 永远走不到（调用方的 leaf 判定先返回），但 match 的兜底臂在机器码里
+            // **真实存在**（`0x4eb927 ja 0x4eb996`），所以照写。
+            LeftBracket | RightBracket => panic!("Invalid token "),
+        }
+    }
+
+    /// `MathFunction::simplify_recursive`（Linux **`0x4ebbe0`**..`0x4ec154` = 1396 B /
+    /// arm64 `0x44552c` = 1292 B）：**纯常量折叠**，把前缀 token 流里的纯常量子表达式
+    /// 压成一个 `CONST`。
+    ///
+    /// 名字档位：**观测**（`docs/06` §167，R1 三构建名字多重集一致 + G1 尺寸闸门 0.98）；
+    /// 行为档位：**逐位**（`fixtures/simplify_truth.tsv` 104/104 条 token 流与
+    /// `value.to_bits()` 逐位相同 + 消费计数相同，见 `docs/06` §169）。
+    ///
+    /// ## ABI（从序言读出，不是猜）
+    ///
+    /// ```text
+    /// 0x4ebbee mov rbx,rdi                    ; rdi = sret &mut Vec<Token>
+    /// 0x4ebc0c mov rax,[rdx]                  ; rdx = &mut usize（消费计数，读-改-写）
+    /// 0x4ebc0f cmp rax,[rsi+0x10] / 0x4ebc19 mov rcx,[rsi+8]
+    ///                                         ; rsi = &Vec<Token>：len@+0x10、ptr@+8
+    ///                                         ; ⇒ 不是 &[Token]（切片的 len 在 +8）
+    /// ```
+    /// `Token` = `{tag:u64@+0, value:f64@+8}`（16 B），与 [`crate::Token`] 同布局。
+    ///
+    /// ## 控制流（逐条指令锚）
+    ///
+    /// ```text
+    /// 0x4ebc13 jae 0x4ebc9b   ; *i >= len ⇒ 返回**空** Vec（不消费、不推进 i）
+    /// 0x4ebc3f inc rax / 0x4ebc42 mov [rdx],rax   ; 先消费再递归（前缀序）
+    /// 0x4ebc4a bt 0x1fe20,rbp  jb 0x4ebcba        ; 一元集合 ⇒ 一元臂
+    /// 0x4ebc55 bt 0xe0007,rbp  jae 0x4ebd87       ; 叶子集合 ⇒ 叶子臂；否则二元臂
+    /// 0x4ebcba call 0x4ebbe0                      ; 一元：先递归子式
+    /// 0x4ebcc9 cmp r12,1 / 0x4ebcd4 cmp [r14],0x11 ; 子式 len==1 且 tag==CONST
+    /// 0x4ebcef lea rcx,[rip-0x328042] @0x1c3cb4   ; 一元折叠 = 内联的 evaluate_token(·,·,0.0)
+    /// 0x4ebd08..0x4ebd82                           ; 非折：push(op) 后 extend(子式)
+    /// 0x4ebd87 / 0x4ebda2 call 0x4ebbe0 ×2         ; 二元：左、右各递归一次
+    /// 0x4ebdb2..0x4ebdca cmp …,0x11 ×2             ; 两侧都必须是单 CONST
+    /// 0x4ebde3 call 0x4eb920                       ; = evaluate_token(op, 左值, 右值)
+    /// 0x4ebe11 mov qword [rax+rcx],0x11 / 0x4ebe1f movsd [rax+rcx+8],xmm0  ; 写回一个 CONST
+    /// 0x4ebe2d..0x4ebef0                           ; 非折：push(op) + extend(左) + extend(右)
+    /// ```
+    ///
+    /// ## 为什么一元臂要写成 `evaluate_token(&t, v, 0.0)`
+    ///
+    /// 一元折叠那段是**另一张**跳表 `0x1c3cb4`（18 项），它的 9 个可达臂就是
+    /// `NEG/SQRT/LOG/LN/EXP/ABS/SIN/COS/TAN`；剩下 9 个**不可达**臂是
+    /// `VAR_*`→0.0、`ADD`→`a+0.0`、**`SUB`→`a`**、`MUL`→`a*0.0`、`DIV`→`a/0.0`、
+    /// **`POW`→`1.0`**、`CONST`→原 value。这 9 条恰好是「把 `evaluate_token` 的第二实参
+    /// 固定成常量 `0.0`」之后 LLVM **合法折掉的**那几条（`a-0.0`→`a`、`pow(a,0.0)`→`1.0`，
+    /// 而 `a+0.0`/`a*0.0`/`a/0.0` 折不掉所以留着 `addsd/mulsd/divsd`），
+    /// 而且它的 panic 臂与 `evaluate_token` 的 panic 臂**同一个 `panic::Location`**
+    /// ⇒ 源码层**只有一个** match（`evaluate_token`），一元路径传 `b = 0.0`，
+    /// 两个调用点里被内联的是常量实参那个。**所以这里不另抄一张表**——
+    /// 抄了就会在 9 个不可达臂上编出无依据的语义。
+    ///
+    /// ## 生态：**AI 进化器专用，玩家的解析/求值路径不调它**
+    ///
+    /// 全 `.text` 的 `call rel32` 到本函数共 **7 处** = `0x4ebcbf`/`0x4ebd92`/`0x4ebda2`
+    /// 三条**自递归** + `0x51b993`/`0x51bdd7`（都在
+    /// `GraphwarFunctionEvolutionator::calculate_functions` 体内）
+    /// + `0x51d3c5`/`0x51e564`（都在 `calculate_functions_old` 体内），
+    /// 函数指针槽/取址：**0**。两个外部调用者的**函数入口地址**与 FDE 见
+    /// `fixtures/callgraph_roles_control.tsv:351/352` 与 `docs/06` §169.5
+    /// （⚠️ 这里**故意不写**那两个函数入口的裸地址：`tools/function_coverage.py` 的 P2
+    /// 会把"注释里提到的地址"当成"我方有该函数的实现"，写了会**假抬**两条 F1 ——
+    /// 本轮实测过，见 `docs/06` §169.7）。
+    /// ⇒ 解析器（`0x4ed670`）与求值器（`0x4eb9d0`）的 FDE 内都没有到本函数的调用；
+    /// 玩家输入 `2*3+1` **不会**变成 `CONST(7.0)`
+    /// （`docs/06` §125.4a 的值级读数：真解析器对 `2*3+1` 给 5 个 token，一个没折）。
+    /// ⇒ **不要**把它接到 [`parse`] 之后（那是把观测档的猜想当结论）。
+    pub fn simplify_recursive(tokens: &Vec<Token>, i: &mut usize) -> Vec<Token> {
+        let mut out: Vec<Token> = Vec::new();
+        // 0x4ebc13 jae：序列已耗尽 ⇒ 空 Vec（**不**消费）
+        if *i >= tokens.len() {
+            return out;
+        }
+        let t = tokens[*i];
+        *i += 1; // 0x4ebc3f inc rax + 0x4ebc42 mov [rdx],rax
+
+        if is_unary_tag(t.tag) {
+            // 0x4ebcba call 0x4ebbe0
+            let sub = Self::simplify_recursive(tokens, i);
+            if sub.len() == 1 && sub[0].tag == Const {
+                // 0x4ebcd4 cmp dword [r14],0x11 ⇒ 跳表 0x1c3cb4 ⇒ 0x4ebfab 写回 CONST
+                out.push(Token::constant(Self::evaluate_token(&t, sub[0].value, 0.0)));
+                return out;
+            }
+            // 0x4ebd08..：push(op) 后 extend(子式)（子式**保留**）
+            out.push(t);
+            out.extend_from_slice(&sub);
+            return out;
+        }
+
+        if is_leaf_tag(t.tag) {
+            // 0x4ebc5f..0x4ebc96：叶子原样返回（len = 1）
+            out.push(t);
+            return out;
+        }
+
+        // 二元（ADD/SUB/MUL/DIV/POW）：0x4ebd87 左、0x4ebda2 右
+        let left = Self::simplify_recursive(tokens, i);
+        let right = Self::simplify_recursive(tokens, i);
+        if left.len() == 1
+            && right.len() == 1
+            && left[0].tag == Const
+            && right[0].tag == Const
+        {
+            // 0x4ebde3 call 0x4eb920
+            out.push(Token::constant(Self::evaluate_token(
+                &t,
+                left[0].value,
+                right[0].value,
+            )));
+            return out;
+        }
+        // 0x4ebe2d..0x4ebef0：push(op) + extend(左) + extend(右)
+        out.push(t);
+        out.extend_from_slice(&left);
+        out.extend_from_slice(&right);
+        out
+    }
+}
+
+/// 一元算子集合 = 二进制 `0x4ebc45 mov eax,0x1fe20` + `0x4ebc4a bt rax,rbp` 的**立即数位掩码**
+/// （bit{5,9,10,11,12,13,14,15,16} = `NEG`/`SQRT`/`LOG`/`LN`/`EXP`/`ABS`/`SIN`/`COS`/`TAN`）。
+fn is_unary_tag(tag: Function) -> bool {
+    matches!(
+        tag,
+        UnaryMinus | Sqrt | Log | Ln | Exp | Abs | Sin | Cos | Tan
+    )
+}
+
+/// 叶子集合 = 二进制 `0x4ebc50 mov eax,0xe0007` + `0x4ebc55 bt rax,rbp` 的立即数位掩码
+/// （bit{0,1,2,17,18,19} = `VAR_X`/`VAR_Y`/`VAR_DY`/`CONST`/`LEFT_BRACKET`/`RIGHT_BRACKET`）。
+///
+/// ⇒ 剩下的 tag 只有 5 个（`ADD`/`SUB`/`MUL`/`DIV`/`POW`）走二元臂，
+/// 括号是**叶子**（不配对、不被剥掉），含变量不折。
+fn is_leaf_tag(tag: Function) -> bool {
+    matches!(
+        tag,
+        VarX | VarY | VarDy | Const | LeftBracket | RightBracket
+    )
+}
+
+// ---------------------------------------------------------------------------
 // T108（docs/06 §156）：`math_function::FunctionRandomizer` —— **分母外**源码函数
 // ---------------------------------------------------------------------------
 //
@@ -854,5 +1083,307 @@ mod denom_randomizer_tests {
         );
         assert_eq!(out, before, "Σ = -1 时不该补任何 token");
         assert_eq!(called, 0, "`0x4ee13d jg`：Σ <= 0 时连随机数都不取");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// T125（docs/06 §169）：`MathFunction::simplify_recursive` 的值级对拍
+// ---------------------------------------------------------------------------
+//
+// 真值 = `fixtures/simplify_truth.tsv`：由 `tools/simplify_truth.py` 把**真 Linux
+// x86-64 机器码** `0x4ebbe0` 装进 unicorn 直跑得到的（真 glibc libm）。
+// 判据照预注册 `fixtures/simplify_truth_plan.txt` §1.1：
+//   C1 token 数 / C2 每个 token 的 tag / C3 每个 token 的 `value.to_bits()`（**逐位**）/
+//   C4 消费计数 `idx`。四条全中才算一条过。
+#[cfg(test)]
+mod simplify_tests {
+    use super::*;
+
+    const TRUTH: &str = include_str!("../fixtures/simplify_truth.tsv");
+
+    fn tag_of(v: u64) -> Function {
+        use Function::*;
+        match v {
+            0 => VarX,
+            1 => VarY,
+            2 => VarDy,
+            3 => Add,
+            4 => Sub,
+            5 => UnaryMinus,
+            6 => Mul,
+            7 => Divide,
+            8 => Pow,
+            9 => Sqrt,
+            10 => Log,
+            11 => Ln,
+            12 => Exp,
+            13 => Abs,
+            14 => Sin,
+            15 => Cos,
+            16 => Tan,
+            17 => Const,
+            18 => LeftBracket,
+            19 => RightBracket,
+            other => panic!("未知 tag {other}"),
+        }
+    }
+
+    /// `3:0x4008000000000000,17:0x…` → `Vec<Token>`
+    fn parse_tokens(s: &str) -> Vec<Token> {
+        if s.is_empty() {
+            return Vec::new();
+        }
+        s.split(',')
+            .map(|item| {
+                let (t, b) = item.split_once(':').expect("token 编码 tag:bits");
+                Token {
+                    tag: tag_of(t.parse().unwrap()),
+                    value: f64::from_bits(u64::from_str_radix(&b[2..], 16).unwrap()),
+                }
+            })
+            .collect()
+    }
+
+    fn rows() -> Vec<Vec<&'static str>> {
+        TRUTH
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .map(|l| l.split('\t').collect())
+            .collect()
+    }
+
+    /// **主判据**：104 条输入集，token 流 + 常量位型 + 消费计数逐位相同。
+    #[test]
+    fn simplify_recursive_is_bit_exact_against_0x4ebbe0() {
+        let mut n = 0usize;
+        let mut folded = 0usize;
+        for f in rows() {
+            assert_eq!(f.len(), 9, "夹具列数不对: {f:?}");
+            let id = f[0];
+            let idx_in: usize = f[3].parse().unwrap();
+            let toks = parse_tokens(f[4]);
+            let want_idx: usize = f[5].parse().unwrap();
+            let want = parse_tokens(f[6]);
+
+            let mut i = idx_in;
+            let got = MathFunction::simplify_recursive(&toks, &mut i);
+
+            assert_eq!(i, want_idx, "{id}: 消费计数 i 与真二进制不同");
+            assert_eq!(
+                got.len(),
+                want.len(),
+                "{id}: token 数不同（我方 {got:?} / 二进制 {want:?}）"
+            );
+            for (k, (g, w)) in got.iter().zip(want.iter()).enumerate() {
+                assert_eq!(g.tag, w.tag, "{id}: 第 {k} 个 token 的 tag 不同");
+                assert_eq!(
+                    g.value.to_bits(),
+                    w.value.to_bits(),
+                    "{id}: 第 {k} 个 token 的 value 位型不同（我方 {:?} / 二进制 0x{:016x}）",
+                    g.value,
+                    w.value.to_bits()
+                );
+            }
+            if got.len() == 1 && got[0].tag == Const && want.len() == 1 {
+                folded += 1;
+            }
+            n += 1;
+        }
+        assert_eq!(n, 104, "夹具行数（预注册 §2 的 A–K 家族合计 104 条）");
+        assert!(folded >= 40, "真的发生了折叠的行数（实测 {folded}）");
+    }
+
+    /// **反面对照（判据非空）**：把 B03 的 `CONST(3)` 改 1 ulp，我方输出必须**不再**等于真值。
+    ///
+    /// 证明上面那条测试不是在"两边都读同一份夹具"里自证：它真的对输入敏感。
+    #[test]
+    fn the_truth_table_is_input_sensitive() {
+        let mut i = 0;
+        let got = MathFunction::simplify_recursive(
+            &vec![Token::op(Mul), Token::constant(2.0), Token::constant(3.0)],
+            &mut i,
+        );
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].value.to_bits(), 6.0f64.to_bits(), "真值 MUL(2,3) = 6.0");
+
+        let one_ulp_up = f64::from_bits(3.0f64.to_bits() + 1);
+        let mut i = 0;
+        let got = MathFunction::simplify_recursive(
+            &vec![
+                Token::op(Mul),
+                Token::constant(2.0),
+                Token::constant(one_ulp_up),
+            ],
+            &mut i,
+        );
+        assert_eq!(got.len(), 1);
+        assert_ne!(
+            got[0].value.to_bits(),
+            6.0f64.to_bits(),
+            "输入改 1 ulp 后仍与真值相同 ⇒ 判据是空的"
+        );
+        assert_eq!(
+            got[0].value.to_bits(),
+            (2.0f64 * one_ulp_up).to_bits(),
+            "扰动后必须等于 mulsd 的结果"
+        );
+    }
+
+    /// 两个集合的**位掩码立即数**与机器码逐位相同（`0x4ebc45` / `0x4ebc50`）。
+    #[test]
+    fn operator_sets_are_the_two_immediates_from_the_machine_code() {
+        let all = [
+            VarX, VarY, VarDy, Add, Sub, UnaryMinus, Mul, Divide, Pow, Sqrt, Log, Ln, Exp,
+            Abs, Sin, Cos, Tan, Const, LeftBracket, RightBracket,
+        ];
+        let mut unary = 0u32;
+        let mut leaf = 0u32;
+        for t in all {
+            if is_unary_tag(t) {
+                unary |= 1 << (t as u32);
+            }
+            if is_leaf_tag(t) {
+                leaf |= 1 << (t as u32);
+            }
+            assert!(
+                !(is_unary_tag(t) && is_leaf_tag(t)),
+                "两个集合不许相交（机器码是两支互斥的 bt）"
+            );
+        }
+        assert_eq!(unary, 0x1fe20, "`0x4ebc45 mov eax,0x1fe20`");
+        assert_eq!(leaf, 0xe0007, "`0x4ebc50 mov eax,0xe0007`");
+        // 剩下的必须是 5 个二元算子（没有第 20 种可能）
+        let binary: Vec<Function> = all
+            .iter()
+            .copied()
+            .filter(|t| !is_unary_tag(*t) && !is_leaf_tag(*t))
+            .collect();
+        assert_eq!(binary, vec![Add, Sub, Mul, Divide, Pow]);
+    }
+
+    /// `evaluate_token`（`0x4eb920`）的 18 个臂：只钉**能逐位钉住**的那几条，
+    /// 其余（libm 臂）由主测试的 `.tsv` 覆盖。
+    #[test]
+    fn evaluate_token_arms_match_the_rodata_jump_table() {
+        let bin = |t: Function, a: f64, b: f64| MathFunction::evaluate_token(&Token::op(t), a, b);
+        assert_eq!(bin(Add, 2.0, 3.0), 5.0);
+        assert_eq!(bin(Sub, 2.0, 3.0), -1.0);
+        assert_eq!(bin(Mul, 2.0, 3.0), 6.0);
+        assert_eq!(bin(Divide, 6.0, 3.0), 2.0);
+        assert_eq!(bin(Pow, 2.0, 10.0), 1024.0);
+        assert_eq!(bin(UnaryMinus, 3.0, 0.0), -3.0);
+        assert_eq!(bin(Abs, -3.5, 0.0), 3.5);
+        assert_eq!(bin(Sqrt, 4.0, 0.0), 2.0);
+        // `Const` 臂读**该 token 自己的** value（`0x4eb96f movsd xmm0,[rdi+8]`）
+        assert_eq!(MathFunction::evaluate_token(&Token::constant(7.5), 1.0, 2.0), 7.5);
+        // `VAR_*` 臂返回 0.0（`0x4eb939 xorps xmm0,xmm0`）
+        for t in [VarX, VarY, VarDy] {
+            assert_eq!(bin(t, 1.0, 2.0), 0.0);
+        }
+        // `Div` 是裸 `divsd`：`0/0` 给**负 NaN**、`1/0` 给 `+inf`
+        assert_eq!(bin(Divide, 0.0, 0.0).to_bits(), 0xfff8_0000_0000_0000);
+        assert_eq!(bin(Divide, 1.0, 0.0), f64::INFINITY);
+        // `Pow` 走 libm `pow`：`(-0.0)^-1 = -inf`（python `**` 会给 +inf ⇒ 预注册 §1.4）
+        assert_eq!(bin(Pow, -0.0, -1.0), f64::NEG_INFINITY);
+    }
+
+    /// **生态结论（代码侧的一半）**：解析器不折、求值器不折，折叠只是**另一个函数**。
+    ///
+    /// 真二进制的调用图（`addr_probe.py callers 0x4ebbe0` = 7 条 `call rel32`，全在函数进化器
+    /// `0x51b440` / `0x51d080` 与本函数自身里）⇒ 玩家输入的 `2*3+1` 在解析后**仍是 5 个 token**。
+    /// 这条测试钉住的是：我方 `parse` 的产物**不是**折叠后的产物，
+    /// 而 `eval` 直接吃解析产物、结果与折叠后求值相同（折叠不改数值）。
+    #[test]
+    fn parser_and_evaluator_do_not_fold_but_agree_in_value() {
+        let toks = parse("2*3+1");
+        assert_eq!(
+            toks.iter().map(|t| t.tag as u64).collect::<Vec<_>>(),
+            vec![Add as u64, Mul as u64, Const as u64, Const as u64, Const as u64],
+            "解析器不折叠（docs/06 §125.4a 的值级读数：真解析器给 5 个 token）"
+        );
+        let mut i = 0;
+        let folded = MathFunction::simplify_recursive(&toks, &mut i);
+        assert_eq!(folded.len(), 1, "折叠才是把 5 个 token 压成 1 个");
+        assert_eq!(folded[0].tag, Const);
+        assert_eq!(folded[0].value.to_bits(), 7.0f64.to_bits());
+        // 折叠不改数值 ⇒ 两条路径的值必须逐位相同（这也是"它不该进玩家求值路径"的
+        // 语义依据：接不接它，玩家看到的值都一样，接了只会把 AI 专用的中间结构写进
+        // 玩家的函数文本）
+        assert_eq!(
+            eval(&toks, 0.0, 0.0, 0.0).to_bits(),
+            eval(&folded, 0.0, 0.0, 0.0).to_bits()
+        );
+        assert_eq!(i, 5, "消费计数 = 5（1 个 + 挖掉 3 个 token 的子式 + 1）");
+    }
+
+    /// 三条"十进制反推会错"的活例子（`docs/06` §156.3 的教训）。
+    #[test]
+    fn decimal_arithmetic_would_get_these_wrong() {
+        // exp(ln 7) 差 **1 ulp**：真值 6.999999999999999，不是 7.0
+        let mut i = 0;
+        let got = MathFunction::simplify_recursive(
+            &vec![Token::op(Exp), Token::op(Ln), Token::constant(7.0)],
+            &mut i,
+        );
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].value.to_bits(), 0x401b_ffff_ffff_ffff);
+        assert_ne!(got[0].value.to_bits(), 7.0f64.to_bits());
+        // (1+1)^(2*2) = 16，不是 2^2
+        let mut i = 0;
+        let got = MathFunction::simplify_recursive(
+            &vec![
+                Token::op(Pow),
+                Token::op(Add),
+                Token::constant(1.0),
+                Token::constant(1.0),
+                Token::op(Mul),
+                Token::constant(2.0),
+                Token::constant(2.0),
+            ],
+            &mut i,
+        );
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].value.to_bits(), 16.0f64.to_bits());
+        // sqrt(-1) 是 `sqrtsd` 给的**负** NaN
+        let mut i = 0;
+        let got = MathFunction::simplify_recursive(
+            &vec![Token::op(Sqrt), Token::constant(-1.0)],
+            &mut i,
+        );
+        assert_eq!(got[0].value.to_bits(), 0xfff8_0000_0000_0000);
+    }
+
+    /// 部分折叠：外层不可折时，**子式已经被折过了**（`E07` 直证；`I04` 是空右操作数）。
+    #[test]
+    fn partial_fold_keeps_the_simplified_subtree() {
+        let mut i = 0;
+        let got = MathFunction::simplify_recursive(
+            &vec![
+                Token::op(Add),
+                Token::op(VarX),
+                Token::op(Mul),
+                Token::constant(2.0),
+                Token::constant(3.0),
+            ],
+            &mut i,
+        );
+        assert_eq!(i, 5);
+        assert_eq!(got.iter().map(|t| t.tag).collect::<Vec<_>>(), vec![Add, VarX, Const]);
+        assert_eq!(got[2].value.to_bits(), 6.0f64.to_bits(), "右子式必须已折成 CONST(6)");
+
+        // I04：`[ADD, [ADD,1,2]]` ⇒ 左子式折成 C(3)、右子式是空流 ⇒ 外层不折
+        let mut i = 0;
+        let got = MathFunction::simplify_recursive(
+            &vec![
+                Token::op(Add),
+                Token::op(Add),
+                Token::constant(1.0),
+                Token::constant(2.0),
+            ],
+            &mut i,
+        );
+        assert_eq!(i, 4);
+        assert_eq!(got.iter().map(|t| t.tag).collect::<Vec<_>>(), vec![Add, Const]);
+        assert_eq!(got[1].value.to_bits(), 3.0f64.to_bits());
     }
 }
