@@ -1,0 +1,368 @@
+================================================================================
+fixtures/gsm_type_plan.txt —— T132 预注册：把真类型 `GraphwarGameStateManager` 立起来
+                         （**类型归一**，不是新功能；本文件先于任何 `src/` 改动提交）
+================================================================================
+提交时间：2026-11-29 ｜ 任务 `task-132` ｜ 分支 `agent/gsm-type` ｜ 对应节：`docs/06` §176
+执行状态：**本轮只到"预注册 + 方案 + 实测模拟"，`src/` 一个字节都没改**
+          （lead 收尾裁决：重构类任务半成品不许合 ⇒ 判据、边界、读数、回滚先钉死，落地另起一轮）
+
+⚠️ 本文件里的"改后读数"**不是估计**：来自一个**只含 `src/ tools/ fixtures/ docs/coverage-matrix.tsv`
+   的临时克隆**，在里面跑**同一个** `tools/function_coverage.py`（方法见 §6，命令见 §11.1）。
+   真树上跑出来必须是同一组数，对不上就说明克隆环境有差异，**先查差异再落地**。
+
+--------------------------------------------------------------------------------
+§1 一句话
+--------------------------------------------------------------------------------
+`GraphwarGameStateManager` 是原版**真类型**：Android 未 strip `.symtab` 里该**模块**有 **50 条 FUNC**
+（`docs/02-module-map.md:111` 的模块行 `graphwar_game_state_manager.rs | 50 | 256`），该类型的
+**方法名 30 个 + 2 个 † 条目**（`docs/02-module-map.md:1559` 的 symtab 方法表），其中落在 527 分母里
+（有 `panic::Location` 锚）的 **33 行**（`fixtures/na_ledger_full.tsv` 里 35 行符号名带
+`::GraphwarGameStateManager::`）。但我方把它的方法全装在 `impl Match` 里（`Match` 定义在
+`src/game.rs:87`）⇒ 严格 1:1 口径（同名 + 同 impl 类型）涨不上去。本轮把"哪些方法确实属于它、
+怎么搬、搬完读数是多少、怎么回滚"钉死，**不改一行逻辑**。
+
+改前读数（`tools/function_coverage.py --stats`，2026-11-29，基线 `b28993c`，master `2aec79d` 复算一致）：
+
+    F1 有实现+有物证          349 / 527 = 66.2 %          <- M1（分子，本轮不动）
+    M1_strict（同名+同 impl 类型）  267 / 527 = 50.7 %      <- 本任务的**唯一成功判据**
+    M1_1to1（R6 1:1 边界）        279 / 527 = 52.9 %
+    F1 的 type_check：ok 249 / renamed 82 / ok-free 18
+
+--------------------------------------------------------------------------------
+§2 判据：怎么确认"某方法属于这个类型"（三条腿，缺一不搬）
+--------------------------------------------------------------------------------
+**L1 `.symtab` 真名的 impl 归属**（主证据，来源 = 未 strip 的 Android 2.0.60 符号表）：
+    符号名必须形如 `graphwar_game_state_manager::GraphwarGameStateManager::<name>`
+    （或跨构建立符号映射的 `graphwar_game_state_manager.rs::GraphwarGameStateManager::<name>`）。
+    ⚠️ 两种 `.rs::` / 不带 `.rs` 的写法都算，**但类型段必须是 `GraphwarGameStateManager`**。
+
+**L2 `panic::Location` 的原版文件**：`fixtures/boundary_audit.tsv` 的 `loc_main_file`
+    必须 = `src/graphwar_game_state_manager.rs`，且主锚点行数 ≥ 次锚点（多锚点行要看得票）。
+
+**L3 ABI 的 `self`**：x86-64 下首参 `%rdi` = `self`，体内按 `[rdi+0x??]` 读字段；
+    返回前不释放 `self`；`add_event` 恒走 slot `0x9bac80` → `0x3d3530`。
+    已有三条指令级样本写在源码注释里（`set_lock 0x477fa0` / `set_name 0x478010` /
+    `set_state 0x4780c0`，`src/graphwar_game_state_manager.rs:564-640`、`src/game.rs:1469`）。
+
+**反向排除（任一条不过 ⇒ 不搬）**：
+  R1 名字段不是 `GraphwarGameStateManager`（例如 `GraphwarGameState` / `GraphwarGameResult`
+      是**另两个类型**，登记在 `docs/02` §17 的 symtab 表 `:1361`：`GraphwarGameResult`,
+      `GraphwarGameState`, `GraphwarGameStateManager`）⇒ **绝不并进同一个 `impl`**；
+  R2 `Location` 主文件不是 `src/graphwar_game_state_manager.rs`（先例：`0x4c1ae0`
+      归属冲突投 `graphwar_texture_loader.rs:145:47`，`docs/06` §175 已因此不搬）；
+  R3 只在 `_scaffold` 里有同名实现 ⇒ 按 `AGENTS.md` §4 不算复原层；
+  R4 **为了抬指标而挂**：名字对得上但 L1/L2/L3 有一条不站得住 ⇒ 挂错比不挂更糟，宁可留 F3。
+
+--------------------------------------------------------------------------------
+§3 迁移边界：33 行逐个定档（`graphwar_game_state_manager.rs` 在 527 分母里的**全部**行）
+--------------------------------------------------------------------------------
+列：addr | 真名末段 | 现判档/类型核对 | 我方现在挂在 | 我方落点 | 名字来源
+（"现判档/类型核对"里 `renamed` = 本任务要处理的 21 条）
+
+  0x46f310 | add_target                         | F1/renamed | impl Match              | src/game.rs:1271                         | v2唯一锚
+  0x470840 | handle_tick                        | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:311   | v2唯一锚
+  0x470b70 | set_all_alive                      | F1/renamed | impl Match              | src/game.rs:1341                         | v2唯一锚
+  0x470eb0 | fire_functions                     | F1/renamed | impl Match              | src/game.rs:1655                         | v2唯一锚
+  0x472470 | execute_results                    | F1/renamed | impl Match              | src/game.rs:1776                         | v2唯一锚
+  0x473520 | get_alive_teams                    | F1/renamed | impl Match              | src/game.rs:1388                         | v2唯一锚
+  0x4737a0 | remove_all_players                 | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:1124  | v2唯一锚
+  0x473d00 | handle_chat_message                | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:1036  | v2唯一锚
+  0x473e50 | request_change_team                | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:1601  | v2唯一锚
+  0x474490 | setup_and_start_game               | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:892   | v2唯一锚
+  0x4754c0 | request_fire_function              | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:1357  | v2唯一锚
+  0x475590 | request_remove_player              | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:1270  | v2唯一锚
+  0x4758b0 | handle_function_points             | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:1498  | v2唯一锚
+  0x476320 | set_player_num_soldiers            | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:1214  | v2唯一锚
+  0x4764b0 | request_axis_mode_change           | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:937   | v2唯一锚
+  0x4765f0 | request_time_mode_change           | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:961   | v2唯一锚
+  0x476830 | remove_soldier_from_player         | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:1170  | v2唯一锚
+  0x477140 | handle_new_connection_event        | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:688   | v2唯一锚
+  0x477410 | request_function_mode_change       | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:988   | v2唯一锚
+  0x477540 | handle_connection_removed_event    | F1/renamed | impl Match              | src/graphwar_game_state_manager.rs:798   | v2唯一锚
+  0x477bc0 | new                                | F1/renamed | impl Match              | src/game.rs:833                          | v2唯一锚
+  0x3caa20 | request_update_function            | F3/n/a     | impl —                  | —（无落点）                              | hyb:未知
+  0x472400 | set_turn_limit                     | F1/ok      | impl Match              | src/game.rs:1424                         | hyb:推断
+  0x4739c0 | request_new_player                 | F1/ok      | impl Match              | src/game.rs:991                          | v2唯一锚
+  0x4741a0 | handle_graphics_info               | F2/n/a     | impl Match              | src/game.rs:1290                         | v2唯一锚
+  0x474a10 | add_soldier_to_player              | F1/ok      | impl Match              | src/game.rs:991                          | v2唯一锚
+  0x4759f0 | queue_end_turn_trigger::{{closure}} | F1/ok     | impl Match              | src/game.rs:1026                         | v2唯一锚
+  0x475f50 | request_update_function            | F1/ok      | impl Match              | src/game.rs:1142                         | v2唯一锚
+  0x476730 | request_turn_mode_change           | F1/ok      | impl **EntityDrawer**   | src/entity_drawer.rs:2690                | v2唯一锚
+  0x476a20 | handle_entity_removed_event        | F1/ok      | impl Match              | src/game.rs:1302                         | v2唯一锚
+  0x477fa0 | set_lock                           | F1/ok      | impl Match              | src/graphwar_game_state_manager.rs:578   | hyb:歧义
+  0x478010 | set_name                           | F1/ok      | impl Match              | src/graphwar_game_state_manager.rs:597   | hyb:高置信
+  0x4780c0 | set_state                          | F1/ok      | impl Match              | src/game.rs:1474                         | v2唯一锚
+
+合计 33 行 = 21 `renamed` + 10 `ok` + 1 F2 + 1 F3。**32 条有落点、都在某个 `impl` 里：
+31 条在 `impl Match`（21 renamed + 9 ok + 1 F2）、1 条在 `impl EntityDrawer`
+（`request_turn_mode_change`）**；剩 1 条（`0x3caa20`）无落点。
+
+### 3.1 「搬」的集合（L1+L2+L3 都过的 21 条）
+就是上表 21 条 `renamed`。它们的 L1（名字带 `::GraphwarGameStateManager::`）、
+L2（`boundary_audit` 的 `loc_main_file` = `src/graphwar_game_state_manager.rs`）、
+L3（`&mut self` + `[rdi+…]`，`docs/14` §11 的字段偏移可对）**三腿独立成立**。
+
+### 3.2 同名但**不因为本任务而搬**的 9 条 + 2 条非 F1
+* `set_lock` / `set_name` / `set_turn_limit` / `set_state` / `request_new_player` /
+  `add_soldier_to_player` / `queue_end_turn_trigger::{{closure}}` / `request_update_function` /
+  `handle_entity_removed_event`：它们**已经是 F1/ok**（P2 地址指认），本轮不动它们的归属判定；
+  只要结构体改名，它们的 impl 类型就**顺带**变成对的（§6 的 M1_tight +31 里含这 9 条）。
+* `handle_graphics_info`（F2，`src/game.rs:1290` 只有推断档）⇒ 跟着结构体走，**但档位不升**
+  （升档要物证，与本任务无关）。
+* `0x3caa20 request_update_function`（F3，无落点）：**不新写**。同名已有 `0x475f50` 的实现，
+  这条是 `hyb:未知` 的另一条 vaddr，缺的是"它到底是不是独立边界"的证据，不是类型证据
+  （同 `na:ghidra-split` 的形状）⇒ 本轮**不碰**，留给 na 台账那一轴。
+* `0x476730 request_turn_mode_change` 落在 `impl EntityDrawer`（`src/entity_drawer.rs:2690`）：
+  L1/L2 都说它属 `GraphwarGameStateManager`，**这是第二处挂错类型**，但 `entity_drawer.rs`
+  是**别的原版模块文件**（t129 的邻域），移动它会跨模块 ⇒ 本轮**只登记不搬**，
+  记进 §12 的未决问题，并进 `docs/02` §17.4 待拆表。
+
+### 3.3 明确**不搬**的 44 个：我方驱动 API（原版无名）
+`impl Match` 的 4 个块共 **68 个 fn**（`src/game.rs:821` 43 个 + GSM 文件 `:290` 7 个、
+`:563` 9 个、`:1098` 9 个）。逐个比对 §3 那 33 行的真名集合：**24 个**能对上
+（§3.1 的 21 + `set_lock` / `set_name` / `set_turn_limit`），**44 个对不上**，
+完整清单（机算，勿手改）：
+
+    ai_config, ai_function_text, ai_population_entries, ai_submit_info, begin_next_turn,
+    begin_simultaneous_turn, begin_turn, delivered_events, end_turn, ending, entity_effect_of,
+    evolve_for_soldier, fire, fire_batch, fire_functions_with, function_mode, functions,
+    handle_entity_removed, is_bot, is_target, kill_target, life, note_skin_graphics, outbox_len,
+    refresh_pending_fire, register_player, report_fired_function, restore_target, sampling_mode,
+    set_bot, set_function_mode, set_function_mode_wire, set_team, set_turn_count, subscribed_events,
+    take_outbox, targets_alive, targets_total, team_has_survivor, tick, tick_now, turns, with_ai,
+    with_ai_seed
+
+这 44 个是我方**自造的驱动/查询 API**，在 527 分母里**没有对应行**
+（`docs/02` §17 的 symtab 方法表 = 30 名 + 2 个 † 条目，逐个核对过）。
+它们**不产生也不消耗分数**，但改名后会被读成"原版方法"——必须在源码里加一条醒目横幅
+（§5 P1 的第 3 条改动）+ `docs/02` §17.4 登记"我方 API"。
+
+> 教训口径（照 `AGENTS.md` §0 第 3/6 条）：**"我方 API 挂在真类型上"不等于"原版方法"**。
+> 本任务只做**类型归位**，不改这些方法一个字符，也不给它们编任何原版地址。
+
+--------------------------------------------------------------------------------
+§4 三种落地方式评估（结论：**A 采用；B 否决；A0 明令禁止**）
+--------------------------------------------------------------------------------
+### A（采用）真名升级 + 兼容别名
+    src/game.rs:  `pub struct Match {`  →  `pub struct GraphwarGameStateManager {`
+                  `impl Match {`         →  `impl GraphwarGameStateManager {`
+                  并在结构体前加  `pub type Match = GraphwarGameStateManager;`   ← 只做兼容
+    src/graphwar_game_state_manager.rs: 3 个 `impl Match {` → `impl GraphwarGameStateManager {`
+* **逻辑改动 0 行**：函数体、字段、可见性、字段顺序一个字节不动。
+* **调用点 0 改动**：全仓 `Match` 共 **216 处**（15 个文件：`game.rs`/`graphwar_game_state_manager.rs`/
+  `turnstate.rs`/`_scaffold/{diffconv,net_events_class,play_flow_class,replaydiff,root_wiring}.rs`/
+  `graphwar_{entity_effect_manager,function_evolutionator,game_server,remote_event_handler,root_node,
+  shot_calculator/settle,turn_manager}.rs`）全靠别名解析，**一个都不用改**。
+* 真名是"主"、别名是"兼容壳" ⇒ 符合 `AGENTS.md` §0 第 4 条"文件名/类型名就是证据"的精神。
+* `impl` 块可以留在原文件：Rust 的 inherent impl 只要求**同 crate**，不要求同模块 ⇒ 不必动
+  20 个私有字段（`mask`/`next_effect_id`/`all_teams`/`turn_start_tick`/`time_mode`/`function_mode`/
+  `pending_destroy`/`turns`/`functions`/`life`/`ai`/`ai_rng`/`ai_pops`/`bots`/`pending`/
+  `now_tick`/`diff_eq`/`function_text`/`flip`/`stop`）的可见性。**这是 A 相对"连结构体一起搬"的关键优势。**
+
+### B（否决）内嵌：`pub struct GraphwarGameStateManager { inner: Match }`
+* 21 个方法的**每一个** `self.<field>` 都要改成 `self.inner.<field>` ⇒ 这不是"搬移"是**改逻辑**，
+  违反本轮纪律（"逻辑一行不改"）。
+* 要么保留 `impl Match`（那 M1_strict 一条都不涨，白改），要么再造 21 个转发空壳
+  ⇒ **双份实现**，两份会漂移，且转发函数是**新造的原版边界**（比不挂更糟）。
+* 语义上一个实体两个类型，与原版"一个 `GraphwarGameStateManager` 装一局状态"直接矛盾。
+* 唯一优点（调用点不动）A 用别名同样拿到 ⇒ **B 无净收益，否决**。
+
+### A0（明令禁止）只加 `pub type GraphwarGameStateManager = Match;`，结构体仍叫 `Match`
+* **实测：这条路能骗过 rustc** —— 本机用
+  `struct A; type B = A; impl B { fn f(&self){} }` 单文件
+  `rustc --edition 2021 --crate-name alias_test` **rc=0 编过**
+  （rustc 允许对"指向本 crate 具名类型的别名"写 inherent impl）。所以只要把 4 个 `impl Match {`
+  的头改成 `impl GraphwarGameStateManager {`、其余一字不动，**指标一样会 +21**。
+* **但它一行都没有立真类型**：真名仍是 `Match`，我们只是把指标骗过去。
+  这正是任务书警告的"为了抬 M1_strict 而乱挂 —— 挂错的类型比不挂更糟"。
+  ⇒ 写进本文件当**红灯**：下一轮谁想这么干，先回来读这一条。
+
+--------------------------------------------------------------------------------
+§5 分两阶段；P2 **不做**（有证据级理由）
+--------------------------------------------------------------------------------
+### P1（推荐下一轮执行，低风险；就是 §4 的 A）
+一次 commit，**只改 6 行**：
+  1. `src/game.rs`：`pub struct Match {` → `pub struct GraphwarGameStateManager {`（1 行）
+  2. `src/game.rs`：结构体前加兼容别名 + 注释（2 行）
+  3. `src/game.rs:821`：`impl Match {` → `impl GraphwarGameStateManager {`（1 行）
+  4-6. `src/graphwar_game_state_manager.rs:290/563/1098`：同上（3 行）
+  另加**非代码纪律**：结构体 doc 上一条横幅说明"本类型里有 44 个我方驱动 API，原版无名"。
+  验收：§9 全套门槛 + §6 读数复现。**已经实测可编译**（§6.3）。
+
+### P2（**不做**）把 21 个方法体 + 结构体字段真的搬进 `src/graphwar_game_state_manager.rs`
+不做的理由**不是工作量大**，是**没有逐函数证据**：
+`fixtures/boundary_audit.tsv` 对本模块 33 行的判定原文就是
+**`split-3：该模块被我方拆进 3 个文件（逐函数落点无证据）`**（例：`0x470840`、`0x474490`、`0x477fa0` 三行）。
+按 `AGENTS.md` §4「一个文件混了多个原版模块而边界无证据时，**不猜、不搬**——原地保留，
+登记到 §17.4 待拆表」，P2 现在做就是**猜落点**。
+⇒ P2 的正确前置条件是：先用 `panic::Location` 的**行号**把原版文件里这 21 个函数的
+行区间切出来（`Location` 给的是**原版行号**，不是我们的行号），逐函数得到"原版第 N..M 行"
+再决定落哪——那是另一份台账（`fixtures/gsm_file_split.tsv`，本轮未做）。
+P1 不受此限：P1 只改**类型名**，不改任何文件落点。
+
+--------------------------------------------------------------------------------
+§6 实测模拟（临时克隆，**不是估计**）
+--------------------------------------------------------------------------------
+§6.1 方法：另建一个**只含 `src/ tools/ fixtures/ docs/coverage-matrix.tsv` 的临时克隆**
+（`src/ tools/` 用硬链接、写前先 `rm` 断开链接；`fixtures/` 真实复制，因为工具会重写
+`fixtures/function_coverage.tsv`，硬链接直接写会污染原树），按 §4-A 打补丁
+（结构体改名 1 行 + 别名 2 行 + 4 个 impl 头共 4 行），跑同一个 `tools/function_coverage.py`。
+原工作树 `git status` 全程干净 ⇒ **原树一个字节没动**。
+
+§6.2 读数（改前 → 改后）：
+
+    F1（分子）              349 / 527 = 66.2 %   →   349 / 527 = 66.2 %   （不变，符合预期）
+    M1_strict               267 / 527 = 50.7 %   →   288 / 527 = 54.6 %   （**+21**）
+    M1_1to1                 279 / 527 = 52.9 %   →   279 / 527 = 52.9 %   （不变）
+    F1 的 type_check        ok 249 / renamed 82 / ok-free 18
+                         →  ok 270 / renamed 61 / ok-free 18
+    口径 A/B/B′/D_A         一个数不动（F1 与 na 台账都没被碰）
+
+  逐行 diff（对比两边的 `fixtures/function_coverage.tsv`）：**30 行有差异**
+  * **21 行** 是真正的口径变化：`pin` `name-soft` → `name`、`type_check` `renamed` → `ok`
+    （= §3.1 那 21 条，一条不多一条不少）；
+  * **9 行** 只是 `ours 落点` 的**行号位移**（`src/game.rs` 插了别名 3 行）⇒ 判档/类型核对不变
+    （`0x46f690 start_game` / `0x472400 set_turn_limit` / `0x4739c0 request_new_player` /
+    `0x4741a0 handle_graphics_info` / `0x474a10 add_soldier_to_player` / `0x4759f0 {{closure}}` /
+    `0x475f50 request_update_function` / `0x476a20 handle_entity_removed_event` / `0x4780c0 set_state`）；
+  * **0 行** F1→F2/F3 或反向（**没有任何一条因为改名掉档**）。
+
+§6.3 编译（同一克隆，独立 `CARGO_TARGET_DIR`）：
+    `cargo check --offline --lib`    → **rc=0，Finished in 19.43 s**
+    `cargo check --offline --tests`  → **rc=0，Finished in 18.64 s**
+    两条都只有**既有 warning**（`unused import` `WriteError` / `mask_index`、`unused variable`、
+    `unused_mut`），**新引入 0 条**；`--tests` 顺带证明 `tests/` 用 `#[path]` 把 `src/game.rs`
+    拉进测试 crate 的写法也过（日志里 `crate::game::Match::new(...)` 经别名解析正常）。
+    ⚠️ 这**只证明能编**；`cargo test` 全绿、gdext feature、三轴、selftest、headless **本轮没跑**
+    （无源码改动 ⇒ 没有跑的意义），属下一轮验收项（§9）。
+
+--------------------------------------------------------------------------------
+§7 指标审计：`M1_strict` 是**混合口径**，别把它当"类型都对上了"的证据
+--------------------------------------------------------------------------------
+`tools/function_coverage.py` 里 `type_check` 的判定是（`function_coverage.py:1176`）：
+
+    elif pin in ("name", "name-other", "addr") and hit:
+        base.update(type_check=("ok" if hit.impl_type else "ok-free"), ...)
+
+⇒ **`pin=addr`（P2 地址指认）的行只要"住在某个 impl 块里"就记 `ok`，工具从不比较 impl 类型。**
+本轮实测：F1 且 `pin=addr` 的 **53 条**里，**35 条**的 impl 类型与原版类型**根本不同**
+（例：`0x46f690 start_game` 原版 `GraphwarGameStateManager`、我方 `impl Match`；
+`0x476730 request_turn_mode_change` 原版 GSM、我方 `impl EntityDrawer`；
+`0x3dee00 handle_client_remote_event` 原版 `GraphwarRemoteEventHandler`、
+我方 `impl GraphwarServerConnectionHandler`；`0x3c1b40 get_most_empty_team` 原版
+`GraphwarTeamManager`、我方 `TeamTable`）。
+⇒ `M1_strict = 267` **不是**"267 条类型都对上了"，里面混着 `addr` 行的宽松判定。
+
+**本文件定义并列口径 `M1_tight`（建议下一轮起与 `M1_strict` 并列报，本轮不改工具）**：
+F1 里「真名的类型段 == 我方 impl 类型」（原版是自由函数时要求我方也是自由函数）的条数，
+判法写死在 §11.2 的片段里（可复跑）。
+    M1_tight  改前 **182 / 527 = 34.5 %**  →  改后 **213 / 527 = 40.4 %**（**+31**）
+    仍然类型对不上的 F1：167 → **136** 条
+`+31` 比 `+21` 多 10，是因为那 10 条 `pin=addr` 的行（§3.2）也会随结构体改名顺带变对
+（`set_lock` / `set_name` / `set_state` / `set_turn_limit` / `start_game` / `request_new_player` /
+`add_soldier_to_player` / `queue_end_turn_trigger::{{closure}}` / `request_update_function` /
+`handle_entity_removed_event`）—— **这 10 条一条都没有新证据**，只是原来就 F1 的行换了 impl。
+这正是"改名只解决类型名、不解决证据"的实测注脚。
+
+⚠️ 另一处口径瑕疵（本轮只登记，不改工具）：改后 `M1_strict = 288` **大于** `M1_1to1 = 279`，
+而工具把后者印成"1:1 边界**上限**"。两个口径**不是嵌套关系**（前者按类型名算、
+后者按"是否共用同一个我方函数"算），所以"严格口径超过上限"在数学上可以发生 ⇒
+`--stats` 里"上限"这个词会误导人。修法（下一轮可做，1 行 print 文案）：把
+`⇒ 1:1 边界上限 M1_1to1` 改成 `⇒ 1:1 边界口径 M1_1to1`，并在 `docs/06` 说明两轴不嵌套。
+⚠️ 改 print 文案**不改变任何数字**，但仍是改口径文案 ⇒ 也要预注册。
+
+--------------------------------------------------------------------------------
+§8 回滚方法
+--------------------------------------------------------------------------------
+* **首选**：P1 是**单个 commit**，`git revert <sha>` 即可；revert 后必须复现改前读数
+  （F1 349 / M1_strict 267 / M1_1to1 279 / renamed 82）**且** `git diff master -- src/` 为空。
+* **手术式**：`git checkout master -- src/game.rs src/graphwar_game_state_manager.rs`
+  （P1 只碰这两个文件；若 P1 顺手改了 `src/lib.rs` 注册，一并 checkout）。
+* **判回滚成功的机器闸**（三条都要）：
+  1. `tools/function_coverage.py --stats` 读到 `M1_strict = 267`；
+  2. `cargo test --offline` 与 `--features gdext-bindings` 全绿且条数回到改前值；
+  3. 三轴 `fire` / `batch` / `batch_conv` = **647 / 647 / 637**。
+* **不允许**的回滚方式：手改 `fixtures/function_coverage.tsv`（生成物）、
+  改 `M1_strict` 的判法去"保住"读数。
+
+--------------------------------------------------------------------------------
+§9 下一轮（P1）的验收清单（照抄，缺一不算过）
+--------------------------------------------------------------------------------
+① `tools/function_coverage.py --stats`：**F1 = 349**、`M1_strict = 288`、`M1_1to1 = 279`、
+   口径 A/B/B′/D_A 一位不动；`fixtures/function_coverage.tsv` 重跑后**只允许 §6.2 那 30 行**变化。
+② `cargo test --offline` 全绿、`--features gdext-bindings` 全绿，条数与改前**一致**。
+③ 三轴 `fire 647 / batch 647 / batch_conv 637`**一位不退**（轴名必须写）。
+④ `python3 tools/coverage_matrix.py --check`（`COVERAGE_MATRIX_UPSTREAM=<ws>/.reference/upstream`）、
+   `python3 tools/function_coverage.py --check`、`python3 tools/boundary_audit.py --check`
+   （mismatch 保持 0）、`python3 tools/docsec.py check docs/06-verification.md`、
+   `python3 tools/check_doc_refs.py`（rc=0）。
+⑤ `git diff src/game.rs` **逐行贴进报告**（任务书要求；预期 6 行以内）。
+⑥ 客户端三件套照跑（`src/lib.rs` 若被 `pub use` 触碰就必须跑）：selftest
+   `757/0/1skip`（missing=0 silent=0）、headless `1979/0`、八屏像素不退。
+⑦ 等价性：改前/改后 `selftest`/`headless`/三轴**完全一致** + 关键单测不变，
+   报告里逐条列"哪个数、改前、改后"。
+
+--------------------------------------------------------------------------------
+§10 风险表（P1）
+--------------------------------------------------------------------------------
+| # | 风险 | 概率 | 影响 | 处置 |
+|---|------|------|------|------|
+| 1 | `tests/*.rs` 用 `#[path]` 把 `src/game.rs` 拉进测试 crate，别名在两个 crate 里各自定义 ⇒ 冲突 | 低 | 编译红 | 别名放在 `game.rs` 内、`#[path]` 拉进去时同样可见；**已实测 `cargo check --tests` rc=0**；`cargo test` 仍必须跑（§9②） |
+| 2 | 别的模块用 `impl Match`（本轮只找到 4 个块） | 低 | 漏改 ⇒ 那几条仍 renamed | `grep -rn '^impl Match' src/` 必须 0 命中（§11.3 闸） |
+| 3 | 改名后有人把 44 个我方 API 当原版方法写进文档 | **中** | 虚报 | §3.3 横幅 + `docs/02` §17.4 登记 + 报告里明写 |
+| 4 | 顺手把 `request_turn_mode_change` 也搬（`impl EntityDrawer`） | 中 | 跨模块动别人的文件 | 本轮只登记；要做单独任务 |
+| 5 | 有人用 §4-A0 的别名捷径刷分 | 中 | **指标假抬** | §4-A0 写成红灯；`grep -rn 'pub struct Match' src/` 必须 0 命中 |
+| 6 | 生成物（`fixtures/function_coverage.tsv`、`docs/coverage-matrix.tsv`、`docs/149-*`）被手改 | 低 | 污染证据 | 一律重跑，不许手改 |
+| 7 | P2（真搬文件）被顺手做掉 | 中 | 猜落点 | §5 明确不做；前置台账 `gsm_file_split.tsv` 未做 |
+
+--------------------------------------------------------------------------------
+§11 复跑命令
+--------------------------------------------------------------------------------
+§11.1 改前/改后读数（本文件 §6 的两个数）
+    export COVERAGE_MATRIX_UPSTREAM=/home/CG/Myprojects/graphwar2-rebuild/.reference/upstream
+    python3 tools/function_coverage.py --stats | grep -E 'F1 有实现|M1 =|M1_strict|M1_1to1|type_check'
+
+§11.2 `M1_tight` 复算（§7；不改工具，独立片段，直接 `python3 -` 粘即可）
+    python3 - <<'EOF'
+    import re,glob
+    blocks={}
+    for p in glob.glob("src/**/*.rs",recursive=True):
+        cur=None
+        for i,l in enumerate(open(p,encoding="utf-8").read().split("\n"),1):
+            m=re.match(r'^impl\s+([A-Za-z_][\w:<>, ]*?)\s*[{(]', l)
+            if m: cur=[m.group(1),i,None]
+            elif l=="}" and cur: blocks[(p,cur[1],i)]=cur[0]; cur=None
+    def impl_of(path,ln):
+        c=[v for (p,a,b),v in blocks.items() if p==path and a<ln<b]; return c[-1] if c else "自由函数"
+    def expected(n):
+        for suf in ("::{{closure}}","::__shim"):
+            if n.endswith(suf): n=n[:-len(suf)]
+        s=[x for x in n.split("::") if x]
+        return s[-2] if len(s)>=3 and s[-2][:1].isupper() and s[-2] not in ("_","__init") else ""
+    ok=0
+    for l in open("fixtures/function_coverage.tsv",encoding="utf-8"):
+        if l.startswith("#"): continue
+        f=l.rstrip("\n").split("\t")
+        if f[6]!="F1": continue
+        m=re.match(r'(src/[\w/]+\.rs):(\d+)', f[5].split("(")[0])
+        if not m: continue
+        ty,ex=impl_of(m.group(1),int(m.group(2))), expected(f[1])
+        ok += 1 if ((ex=="" and ty=="自由函数") or (ex and ty==ex)) else 0
+    print("M1_tight =", ok, "/527")
+    EOF
+
+§11.3 落地后的三条机器闸
+    grep -rn '^impl Match' src/            # 必须 0 命中
+    grep -rn 'pub struct Match' src/       # 必须 0 命中（A0 红灯）
+    python3 tools/function_coverage.py --check   # rc=0
+
+--------------------------------------------------------------------------------
+§12 未决问题 / 要 lead 拍板的两件事
+--------------------------------------------------------------------------------
+Q1 **`request_turn_mode_change`（`0x476730`）挂在 `impl EntityDrawer`**（`src/entity_drawer.rs:2690`）：
+   L1/L2 都说它属 GSM，但挪它会动 `entity_drawer.rs`（别人的模块文件）。要不要单开任务？
+Q2 **`M1_strict` 的 `addr` 宽松判定（§7，35/53 条类型其实不对）要不要修工具？**
+   修法是在 `type_check` 里对 `pin=addr` 也比一次 impl 类型 ⇒ 读数会**掉**（估计 −30 上下），
+   属于"改口径"，必须先预注册、并由 lead 决定是否并列报 `M1_tight` 而不是改判法。
+   本轮**没动工具**（一个字节都没动）。
+================================================================================
