@@ -607,6 +607,12 @@ def section_d(repo, mb, cg, args, state):
         ("① cargo test", ["cargo", "test", "--offline"], None),
         ("② coverage", [py, "tools/coverage_matrix.py", "--check"], None),
         ("② docrefs", [py, "tools/check_doc_refs.py"], None),
+        # ③ 函数级台账的自校验（C1/C2/C3：F1 里混着"未入 na 台账"的行、527 行缺台账行、
+        #    F1 里混着宏族形态却没标 na ⇒ 任一非 0 就 rc=2）。
+        #    加这一步的原因：2026-11-29 T127 发现 na 台账**只审过 F3 行**，于是 10 条 gdext 宏产物
+        #    一直以 F1 计在分子里（招牌虚高）。t127 已把台账扩到全 527 行并加了闸，但那道闸
+        #    **当时不在四件套里** ⇒ 谁重跑生成物才撞闸、合并流程发现不了。这一行就是补可达性。
+        ("③ funccov", [py, "tools/function_coverage.py", "--check"], None),
     ]
 
     head("D", "四件套" + ("" if args.run_tests else "（未跑；加 --run-tests 才跑）"))
