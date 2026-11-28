@@ -1,7 +1,10 @@
 //! 函数语言的反方向：前缀 token -> 文本。
 //!
-//! 对应二进制：`0x4ec160`（递归函数，签名 `fn(out: &mut String, buf: &TokenBuf,
-//! pos: &mut usize)`，sret 在 `rdi`）。默认分支 panic 的 `Location` 指向
+//! 对应二进制：**`MathFunction::to_string_recursive`**，真边界 FDE `0x4ec160`..`0x4ed66e`
+//! （5 390 B）；`fixtures/function_coverage.tsv` 那行的 vaddr `0x4eccb3` 是 Ghidra 把
+//! **循环头**当成函数头的结果（见 [`MathFunction::to_string_recursive`] 的文档）。
+//! 签名 `fn(out: &mut String, buf: &MathFunction, pos: &mut usize)`，sret 在 `rdi`。
+//! 默认分支 panic 的 `Location` 指向
 //! **`src/math_function.rs:285:28`**（`.data.rel.ro` 的 `@0x95fea8` + 字符串
 //! `@0x1b52cd`），所以它和 `Function` 枚举、`parse`、`eval` 同属"数学函数"这一层——
 //! 本 crate 因此把它放在 `src/math_function/`，而不是 `src/events.rs`。
@@ -24,6 +27,8 @@
 
 use crate::{Function, Token};
 use crate::Function::*;
+
+use super::MathFunction;
 
 /// 常量固定输出两位小数（`{:.2}`）。
 ///
@@ -154,12 +159,113 @@ pub fn is_printable(tag: Function) -> bool {
     !matches!(tag, LeftBracket | RightBracket)
 }
 
+// ---------------------------------------------------------------------------
+// `MathFunction::to_string_recursive` —— 原版那个**方法**的名字与边界
+// ---------------------------------------------------------------------------
+
+impl MathFunction {
+    /// 原版 `MathFunction::to_string_recursive`（ELF 行里的 vaddr **`0x4eccb3`**）。
+    ///
+    /// ⚠️ **边界（N4）**：`0x4eccb3` **不是** `.eh_frame` 的 FDE 起点 —— 它是
+    /// `0x4ecca4 mov r15d,4` / `0x4eccaa test r12,r12` / `0x4eccad jne` 之后那个
+    /// **循环头** `0x4eccb3 add r15,r12`（被 `0x4ed20a jmp` 回跳），Ghidra 把一个正在
+    /// 循环中的基本块当成了函数头。真函数边界 = FDE **`0x4ec160`..`0x4ed66e`
+    /// （`0x150e` = 5 390 B）**，本实现按 FDE 全范围对齐。
+    ///
+    /// 名字与边界的**两条独立证据**（都不是推断）：
+    ///  1. `fixtures/name_to_addr.tsv:352`：`MathFunction::to_string_recursive` 的 x86 地址
+    ///     记的是 **`0x4ec160`**（1 个双向唯一 `panic::Location` = `src/math_function.rs:285:28`），
+    ///     备注原话：「该函数已被内联进 0x4ec160」；
+    ///  2. `fixtures/windows_name_to_addr.tsv:34`：Windows 构建 `0x18002d420`
+    ///     `MathFunction::to_string_recursive`，**1/1 唯一锚**、Location 同为
+    ///     `src/math_function.rs:285:28` ⇒ 跨构建同一条（这条与 Ghidra funcstart 无关）。
+    ///
+    /// 本行的 `0x4eccb3` ↔ `0x4ec160` 的关系因此是「**同一个函数，Ghidra 的起点切错了**」，
+    /// 不是两个函数 —— T119 / `docs/06` §166.6 已把这条登记为 N4（边界是切出来的）。
+    ///
+    /// 递归体 = 本模块私有的 [`emit`]：它就是 `0x4ec160` 的逐位对拍实现
+    /// （`fixtures/to_text.tsv`，unicorn 直调真函数逐例验证；默认分支 panic 的 Location
+    /// `0x4ece6d` + `src/math_function.rs:285:28` 也在这里）。本方法只是把原版的
+    /// **名字 + 接收者（`self`）+ 签名**（`&mut String` sret、`&self`、`&mut usize`）
+    /// 摆回来，语义一行都没改。
+    ///
+    /// 签名依据（x86-64 调用约定，`tools/addr_probe.py dis 0x4ec160`）：
+    /// `rdi` = sret（`&mut String`）、`rsi` = `&self`（`0x4ec17b cmp 0x10(%rsi),%rcx`
+    /// 拿 `self.len` 比 `*pos`）、`rdx` = `&mut usize`。
+    pub fn to_string_recursive(
+        &self,
+        out: &mut String,
+        pos: &mut usize,
+    ) -> Result<(), InvalidToken> {
+        emit(out, self.tokens(), pos)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn t(tag: Function) -> Token {
         Token::op(tag)
+    }
+
+    /// `MathFunction::to_string_recursive` 的**真值来自 unicon 直调 `0x4ec160`**
+    /// （本轮的 `gwemu` 复跑，与 `fixtures/to_text.tsv` 同源；`pos` 的回传值也一并比）。
+    ///
+    /// ```text
+    /// [(VAR_X)]                        -> "x"        pos_after=1
+    /// [(ADD, VAR_X, C(3))]             -> "(x+3.00)" pos_after=3
+    /// [(SIN, VAR_X)]                   -> "sin(x)"   pos_after=2
+    /// [(NEG, VAR_X)]                   -> "-x"       pos_after=2
+    /// [(CONST 3.14159)]                -> "3.14"     pos_after=1
+    /// [(MUL, C(2), VAR_X)]             -> "(2.00*x)" pos_after=3
+    /// [(ADD, VAR_X)]                   -> "(x+)"     pos_after=2   ← 缺右操作数给空串
+    /// [(ADD, VAR_X, C(3), C(4))]       -> "(x+3.00)" pos_after=3   ← 多余 token 不吃
+    /// ```
+    #[test]
+    fn to_string_recursive_matches_the_real_function() {
+        let cases: Vec<(Vec<Token>, &str, usize)> = vec![
+            (vec![t(VarX)], "x", 1),
+            (
+                vec![t(Add), t(VarX), Token::constant(3.0)],
+                "(x+3.00)",
+                3,
+            ),
+            (vec![t(Sin), t(VarX)], "sin(x)", 2),
+            (vec![t(UnaryMinus), t(VarX)], "-x", 2),
+            (vec![Token::constant(3.14159)], "3.14", 1),
+            (
+                vec![t(Mul), Token::constant(2.0), t(VarX)],
+                "(2.00*x)",
+                3,
+            ),
+            (vec![t(Add), t(VarX)], "(x+)", 2),
+            (
+                vec![t(Add), t(VarX), Token::constant(3.0), Token::constant(4.0)],
+                "(x+3.00)",
+                3,
+            ),
+        ];
+        for (tokens, want, want_pos) in cases {
+            let f = MathFunction::from_tokens(tokens.clone());
+            let mut out = String::new();
+            let mut pos = 0usize;
+            f.to_string_recursive(&mut out, &mut pos).expect("原版不 panic 的输入");
+            assert_eq!(out, want, "token 流 {tokens:?}");
+            assert_eq!(pos, want_pos, "`pos` 必须前进到子式之后（token 流 {tokens:?}）");
+        }
+    }
+
+    /// 起点不在 0 时也一样（原版第 3 个参数就是 `&mut pos`）。
+    #[test]
+    fn to_string_recursive_starts_at_the_given_pos() {
+        let f =
+            MathFunction::from_tokens(vec![t(Sin), t(VarX), t(Add), t(VarY), Token::constant(1.0)]);
+        let mut out = String::new();
+        let mut pos = 2usize;
+        f.to_string_recursive(&mut out, &mut pos).unwrap();
+        assert_eq!(out, "(y+1.00)");
+        assert_eq!(pos, 5);
     }
 
     #[test]
