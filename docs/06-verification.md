@@ -34412,3 +34412,255 @@ cargo test --offline --features gdext-bindings --lib play_flow
 `fixtures/frame_capture_freeze_plan.txt`、`fixtures/frame_match_events.txt` **一个字节没改**）、
 `docs/00-status.md` / `docs/HANDOVER.md` / `README.md`。
 
+## 169. T123 F3「判不了」37 条的**裁决与代价**：R5a 15 条「四份构建全无具名引用者」是**工具假阴性**（`parse_name` 把 `core::`/`alloc::`/`godot_core::` 名字全砍了）⇒ 27 条里 **26 条拿到实例级非源码名字**、**1 条留 unknown**、`0x4ebbe0` **可判了**（`simplify_recursive`，两轴交叉）；**R8 键组闭包轴被负对照否决、降为旁证**；唯一动分母的建议 = R0 两条 → `na:ghidra-split`（**预估** B 353/436 = 81.0 %）（2026-11-29，任务 `task-117` / 分支 `agent/f3-na-accept`）
+
+> **判据先写死再跑**：[`fixtures/f3_na_accept_plan.txt`](../fixtures/f3_na_accept_plan.txt)（单独 commit `3f3df56`，**先于任何结论**）。
+> **工具**：`tools/f3_na_accept.py`（`probe / control / run / apply / r0-check`；只读夹具与 `.reference/`）。
+> **逐条产物**：[`fixtures/f3_na_accept.tsv`](../fixtures/f3_na_accept.tsv)（37 行 × 27 列）、
+> [`fixtures/f3_unjudgeable.tsv`](../fixtures/f3_unjudgeable.tsv)（T121 的 37 行台账，**追加 6 列**、原 17 列逐字节未改 —— `apply` 的 P5 校验 OK）。
+> 前置：T121 = `docs/06` §167（三组划分的来源）。
+
+### 169.0 一页结论
+
+| 问题 | 答案 | 证据档 |
+|---|---|---|
+| T121 的 `R5a`「15 条四份构建全无具名引用者」成立吗？ | **不成立**。它是**工具假阴性**：`sym_match.parse_name` 只解 `graphwarrust::…` 三种形态，`core::slice::sort::*` / `std::thread::local::LocalKey::with` / `alloc::vec::Vec::retain` 这些名字**在符号表里一直都在**，只是进不了 `World.raw`。android `0x3960f0` 的符号原文 = `_ZN4core5slice4sort6shared9smallsort12sort4_stable17h86d88d0e7553a624E` | **观测**（`readelf -sW` 原文 + N1 逐条读数） |
+| 三组 27 条各判了什么？ | **R4 10 条** → `na:gdext-glue`，实例级名字 = `<模块>::_::__init::__inner_init`（best 0.897~0.952）；**R5a 15 条** → 12 条 `na:std-mono` 且**逐条定到具体 std 函数**（`sort4_stable`/`insertion_sort_shift_left`/`small_sort_general_with_scratch`/`median3_rec`/`drift::sort`/`quicksort` 各 2 条）+ `LocalKey<T>::with` + `Vec::from_iter` + **1 条留 unknown**；**R5b 2 条** → `na:gdext-glue`，实例级名字 = `godot_core::private::handle_fallible_call`（0.923 / 0.886） | **观测**（R9 同 ISA 函数体对齐 + 符号表；正对照 P4 精度 **1.0000**） |
+| 找到新轴了吗？ | **三条**：**R7 全符号名轴**（把 std/engine 名字补回视野）、**R8 键组闭包轴**（族级判定，**被 N2 否决 ⇒ 只作旁证**）、**R9 同 ISA 函数体序列对齐**（**本轮唯一进判决的定名轴**，正对照 42/42、负对照 0/200） | 观测（R7/R9）/ 否决记录（R8） |
+| 建议判 na 多少条、可复现判据是什么？ | **26 / 27 条**（R4 10 + R5a **14** + R5b 2）。判据 = **R9**：在**同名键的具名引用者**里，与目标**同 ISA（x86-64）**且**助记符序列相似度 best ≥ 0.85**、**与 best 差 <0.15 的近邻同名**（允许同名不同实例并列）、且最佳匹配**不是编译器 trampoline**；结论名落在 std/engine/宏产物族 ⇒ 源码层没有这个手写 `fn`。**1 条留 unknown**（`0x3caa20`，见 §169.8#1） | 观测（族+实例）/ 未知（1 条） |
+| 动分母了吗？ | **没有**。27 条**本来就已经是 `na:*`**（T82 台账：10 + 15 + 2），所以本轮裁决**不改变任何口径读数**；唯一会减分母的是 R0 两条 → `na:ghidra-split`（**预估** B 438→436 ⇒ 81.0 %，**待 lead 批**） | — |
+| 任务书前提有没有被证伪？ | **有两条**：①「R4 10 条若划 na ⇒ B 分母 438→428」——这 27 条**早就在 na 台账里**，不占 438；②T121 的「缺的轴 = 区分同一 Location 键下多个内联副本的不变式，源码里没有、构建之间也不保值」——**轴是有的**（R9），只是需要**同 ISA** 且**有对照组**（T121 当时把它当"旁证"降级是对的，但本轮找到了对照组 P4） | 观测 |
+
+**一句话**：这 37 条**不是"判不了"**，是**名字被工具砍了 + 判据只做了"逐条唯一候选"这一种形态**。把符号名补全（R7）再换一条**有对照组的同 ISA 体对齐**（R9）之后，27 条里 26 条拿到**实例级**名字，而且这 26 个名字**全部不是游戏源码函数**（std/alloc/core/gdext/宏产物）⇒ 它们**不该算成我们的缺口**，`na` 是对的；本轮做的事是**把 na 的依据从"缺省值/推理"换成"观测"**，不是把数字改好看。
+
+### 169.1 人群、三组、三个口径 + **任务书前提的更正**
+
+* 人群 = T121 的 37 行（`fixtures/f3_unjudgeable.tsv` = `function_coverage.tsv` 里 `判档=F3` 且 `子类∈{hyb-miss,noname}`）。地址 = **ELF vaddr**。
+* 三组（本任务要裁决的 27 条）：**R4 10** / **R5a 15** / **R5b 2**；另 10 条（`R1` 定名 8 + `R0` 非独立边界 2）T121 已判，本轮**只复核**（§169.4.4）。
+* 三个口径（定义照 `tools/function_coverage.py`，本轮**不改它**）：**A** = `F1/527`；**B（招牌）** = `F1/(527−n_na)` = `F1/438`；**严格 1:1** = `M1_1to1/527`。
+  本机复算基线（分支基点 `67ab8bd`）：A **353/527 = 67.0 %**、B **353/438 = 80.6 %**、B′（只剔强 na）**353/445 = 79.3 %**、1:1 **281/527 = 53.3 %**；
+  `n_na = 89`（`na:gdext-glue` 64 + `na:other` 7 + `na:std-mono` 18）、`n_strong = 82`。
+
+> ⚠ **任务书前提 ①被证伪**（**这条本身就是产出**）：任务书写「R4 10 条若划 na ⇒ B 分母 438→428」。实测这 27 条在
+> `function_coverage.tsv` 的 `na` 列里**已经全是 `na:*`**（R4 10 = `na:gdext-glue`、R5a 15 = `na:std-mono`、R5b 2 = `na:gdext-glue`）
+> ⇒ **它们本来就不在 438 里**：`na:*` 行**不进 B 的分母**（`dB = 527 − n_na`，438 = 527 − 89 就是这么来的）。
+> 所以「把判不了的改成 na 让数字好看」在本轮**连数学上都不成立**：改不改都是 353/438。**唯一能让 B 上升的**是
+> ①`unknown` 行改判 `na:*`（减分母，只有 R0 两条在这一类）、②落码（加分子，只有 `0x4ebbe0`）。
+
+### 169.2 复核 T121 的命题 **Q1**（R5a 的依据）：**假**
+
+**机制（一句话）**：`f3_unjudgeable.py` 的 `World.raw` 只保留 `sym_match.name_key()` 能解析的名字，而
+`parse_name()` **只认 `graphwarrust::` 开头的三种形态**（direct / impl-head / 嵌套 impl），其它一律 `return None`；
+`World.raw` 于是把 `core::` / `alloc::` / `std::` / `godot_core::` 的名字**整条丢掉** ⇒ "无具名引用者"是**观察者的筛子**造成的。
+
+**读数（N1，`tools/f3_na_accept.py control`）**：R5a 15 条，逐条「T121 现状 → 全符号名」的具名引用者个数：
+
+| 组 | android | win | win_old |
+|---|---|---|---|
+| 12 条 `function_evolutionator`（键 `:169:94` / `:273:90` 各 6 条） | **0 → 6** | **0 → 7** | **0 → 2** |
+| `graphwar_logger.rs:12:37`（`0x3b6c70`） | 0 → 1 | 0 → 1 | 0 → 0 |
+| `graphwar_audio_control.rs:247:71`（`0x3bfdd0`） | 0 → 1 | 0 → 1 | 0 → 0 |
+| `graphwar_game_state_manager.rs:658/660`（`0x3caa20`） | 0 → 1 | 0 → 1 | 0 → 0 |
+
+**这些名字是什么**（`readelf -sW` / COFF 原文，去 `::h<hash>` 后）：
+
+* 12 条 = `core::slice::sort::shared::smallsort::sort4_stable` / `::insertion_sort_shift_left` /
+  `::small_sort_general_with_scratch` / `core::slice::sort::shared::pivot::median3_rec` /
+  `core::slice::sort::stable::drift::sort` / `core::slice::sort::stable::quicksort::quicksort`
+  （**Rust 稳定排序的整套内部函数**；android 6/6、win 7/7 全有名）；
+* logger = `std::thread::local::LocalKey<T>::with`；
+* audio = `<alloc::vec::Vec<T> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<T,I>>::from_iter`；
+* game_state_manager = `alloc::vec::Vec<T,A>::retain`（android）+ `…::retain::{{closure}}`（win）。
+
+⇒ **Q1 为假**。T121 §167.4.1 写的「连 `core::slice::sort::*` 都没有名字」是**扫描器视野**的问题，不是二进制的事实。
+这不是 T121 粗心：它的预注册 §0 已写明「旧结论『键没有具名引用者』只对**游戏名**成立，对 std 名不成立」——
+**但这句话没有变成判据**：`World.raw` 仍是游戏名集合，R5a 的结论继承的是那句话的**反面**。
+
+**顺带一条结构观测**（新，独立于名字）：两个键组（`:169:94` / `:273:90`）各 6 个成员，**尺寸谱完全相同**
+（`368/352/1392/256/1840/1648`），且同名成员**逐字节几乎相同**（差异 4~32 B / 256~1840 B，差异全落在
+引用 `Location` 的 `lea` 位移上）⇒ 这是**同一个 std 排序族的两次实例化**（源码里两个不同的排序/比较器点）。
+附：Linux 组内调用图（`0x482c20 → {0x41b880, 0x4600e0, 0x481140}`、`0x41b880 → 0x41a9d0×2`、`0x4600e0 → 自递归×3`）
+与 android 的 `quicksort → {small_sort_general_with_scratch, drift::sort, median3_rec, 自递归}`、
+`small_sort_general_with_scratch → sort4_stable×2`、`median3_rec → 自递归×3` **形状一致**（旁证）。
+
+### 169.3 三条新轴（判据 + 为什么可信）
+
+#### R7 · 全符号名轴（补名字源，**不改判决顺序**）
+
+名字 = 该构建**符号表里落在 `.text` 的全部已定义 FUNC**（ELF `readelf -sW` 的 `FUNC` 非 `UND`（含 LOCAL）；
+PE 的 COFF 符号表），demangle 后去 `::h<hash>`；按**首段**分类 `game / macro / engine / std / other`。
+⚠ 必要修正（**偏差 D6**）：`<graphwarrust::T as godot_core::…INode>::ready` 这类 **impl-head** 是
+**游戏里手写的 trait 方法**（gdext 只生成注册表），必须算 **game**；只有 3 个宏产物后缀算 macro。
+
+**P1（为什么必须按类分离）**：把全符号名**混进同一个候选集**重跑 T121 的 R1/R2（312 条 v2 真名），
+游戏名复现率**下降**：android `0.974 → 0.901`、win `0.936 → 0.865`（wrong 3 → 26）、win_old `0.433 → 0.410`、
+**合并 R1R2 `0.978 → 0.904`** ⇒ **std/engine 名字只能用来判"这个目标不是游戏函数"，不能混进"给游戏函数定名"的候选集**。
+本实现照此分开：游戏名走 T121 的 R1/R2（§169.4.4 复核不变），非游戏族走 R7+R9。
+
+#### R8 · 键组闭包轴（族级判定）——**被负对照否决，只作旁证（偏差 D7）**
+
+判据（预注册 §4）：Linux 同键组 `G` → 参照构建引用者，G1 尺寸比 + 二分**完美匹配** + **所有可行伙伴同类**。
+它对 R4（4↔4）、R5b（2↔3 里 2 个可行）、R5a（6↔6 / 6↔7）都成立，与 R9 同向；
+**正对照 P2**（T82 用另一条依据判的 82 条强 na）出结论 **81**、同类 **81**、精度 **1.000**；
+**但 N2（353 条 F1 上不许命中）按预注册字面读到 13/353 = 3.68 %（>2 %）⇒ R8 不进判决**。
+机制查清了（本轮最值钱的一条负结论）：**游戏函数在某个构建里会被内联进 gdext/std 的包装函数**
+（`<T as INode>::ready`、`std::sys::backtrace::__rust_begin_short_backtrace`、`hashbrown::HashMap::retain`），
+于是"引用者全是非 game 类"**不等于**"目标是非 game"——`0x437ce0` / `0x438880` / `0x444fd0` 是真假阳性样本。
+（细分口径：13 条里 8 条**台账自己就写着同一个 `__init::__inner_init` 名字** ⇒ 真假阳性 5/353 = 1.42 %；
+**两个口径下 R8 都不进判决**——本轮没有任何一条结论依赖它。）
+
+#### R9 · 同 ISA 函数体序列对齐（**本轮唯一进判决的定名轴**，偏差 D2）
+
+* 只用 **x86-64 ↔ x86-64**（Linux 目标 vs win / win_old）；**android 是 arm64 ⇒ 该轴不适用**（那不是"沉默"，要写出来）。
+* 相似度 = `difflib.SequenceMatcher(None, 目标助记符序列, 引用者助记符序列).ratio()`（只用 mnemonic，操作数全是跨构建会变的地址）。
+* **R9-1** best ≥ **0.85**；**R9-2** 与 best 差 <0.15 的**近邻里名字必须唯一**（同名不同实例并列允许 —— 所以"两个同名 `__init` 并列"不影响定名）；
+  **R9-3** win 与 win_old 都出结论时必须同名；**R9-4（偏差 D5）** 最佳匹配是 `{{vtable.shim}}`/`{{shim}}` 时**沉默**
+  （trampoline 内联了被调函数体，不能反推目标就是它）。
+* **正对照 P4**（T121 §167.9 #2 说"签名轴没有对照组"—— 这条有了）：人群 = v2 真名 312 条里「win 键组 ≥2 个具名引用者
+  且真名对应者恰 1 个」的 **74** 条（= T121 的 P4 人群为空的那批；R7 补回名字后非空）。藏起真名只用 R9 挑：
+  **出结论 42 条（射程 56.8 %）、名字全对、精度 1.0000**。负对照 **N5**：随机 200 个不引用任何 Location 的 FDE 起点 ⇒ **0 命中**。
+* **负对照 N2b**（R9 在 353 条 F1 上）：非 game 名字 **11/353 = 3.12 %**，其中 **7 条台账自己就写着
+  `_::__init::__inner_init`**（记账口径分歧，不是认错函数）⇒ **真假阳性 4/353 = 1.13 %**（`0x444fd0` + 3 条台账名是 `?::_` 的 hyb 占位）。
+
+### 169.4 逐组裁决
+
+#### 169.4.1 R4 · 10 条：**`na:gdext-glue`，实例级名字 = `<模块>::_::__init::__inner_init`**
+
+* 键组 4 个 Linux 成员（FDE 377/377/422/424 B）；android 4 个引用者**全部有名**（`__register_methods` 400 / `__register_constants` 400 /
+  `_::__init::__inner_init` 436 / 448），win 4 个同理（367/367/410/426）⇒ 族闭合（R8 旁证）。
+* **R9**：10 条全部给出 `_::__init::__inner_init`，**best 0.897~0.952**；同一键组另外两个成员（`0x3aa6a0`/`0x3aa820`，384 B，
+  台账 `F3/na:macro-generated`）**R9 沉默** —— 因为 `__register_methods` 与 `__register_constants` 的**函数体几乎一样**（都是建表），
+  体对齐分不开（如实报）。
+* ⇒ 这 10 条是 gdext `#[derive(GodotClass)]` 生成的**构造函数**，源码层没有手写 `fn` ⇒ **不该算我们的缺口**。
+  **注意**：本轮同时证伪了台账里那两条兄弟行的 `hyb` 预测名（都写 `__register_methods`；两者其实一 `methods` 一 `constants`，见 §169.8#3）。
+
+#### 169.4.2 R5a · 15 条：**14 条 `na:std-mono`（12 条定到具体 std 函数）+ 1 条留 unknown**
+
+| 条文 | 键 | R9 定名（win 侧引用者） | best | 判 |
+|---|---|---|---|---|
+| `0x41a9d0` / `0x41ab40` | `evolutionator.rs:169:94` / `:273:90` | `core::slice::sort::shared::smallsort::sort4_stable` | 0.918 / 0.918 | na:std-mono |
+| `0x41b500` / `0x41b720` | 同上两键 | `…::smallsort::insertion_sort_shift_left` | 0.921 / 0.921 | na:std-mono |
+| `0x41b880` / `0x41bdf0` | 同上两键 | `…::smallsort::small_sort_general_with_scratch` | 0.910 / 0.910 | na:std-mono |
+| `0x4600e0` / `0x4602f0` | 同上两键 | `core::slice::sort::shared::pivot::median3_rec` | 0.948 / 0.948 | na:std-mono |
+| `0x481140` / `0x481870` | 同上两键 | `core::slice::sort::stable::drift::sort` | 0.945 / 0.945 | na:std-mono |
+| `0x482c20` / `0x4825b0` | 同上两键 | `core::slice::sort::stable::quicksort::quicksort` | 0.959 / 0.959 | na:std-mono |
+| `0x3b6c70` | `graphwar_logger.rs:12:37` | `std::thread::local::LocalKey<T>::with` | 0.903 | na:std-mono |
+| `0x3bfdd0` | `graphwar_audio_control.rs:247:71` | `<alloc::vec::Vec<T> as …SpecFromIterNested<T,I>>::from_iter` | 0.934 | na:std-mono |
+| `0x3caa20` | `game_state_manager.rs:658:60 + 660:38` | win 侧只有 `Vec::retain::{{closure}}`（397 B，与目标 1072 B 尺寸比 2.70 出闸门）；R9 best 0.460 | — | **留 unknown** |
+
+⇒ 这 12 条是**源码里两个 `.sort_by(...)` 调用点 × 6 个元素类型**编译出来的 std 排序内部函数（**同一 Location 键下有多个副本**），
+源码层对应的只有**两个比较器闭包**，不是 12 个 `fn` ⇒ `na:std-mono` 成立，而且**现在有名字**，不再是"缺省值"。
+`0x3caa20` 留 unknown 的理由：需要一份**同 ISA**、保留 `Vec::retain` 单态化的构建（win 里它被内联/合并，只剩闭包件），
+或者把 R9 扩成"跨键找同名单态化"（未做，见 §169.8#1）。
+
+#### 169.4.3 R5b · 2 条：**`na:gdext-glue`，实例级名字 = `godot_core::private::handle_fallible_call`**
+
+`0x426430`（944 B）/ `0x433c00`（1216 B）的键组 2 个成员；android 2 个引用者全有名（868/1036 B）、win 2+1 个
+（1016/1259 的 `handle_fallible_call` + 147 B 的 `GraphwarRootNode::purchase_pending`）。R9：**0.923 / 0.886**，
+次优 0.539 / 0.541 ⇒ 实例级定名。⇒ 它们是 **gdext 的 `handle_fallible_call` 单态化**（`#[func]` 返回值转换胶水），
+`purchase_pending` 只共享 Location、与目标差 6.4/8.3 倍尺寸 ⇒ **T121 的 N1 负对照结论成立，但真正的答案不是"判不了"
+而是"有名字、是引擎胶水"**。
+
+#### 169.4.4 复核 T121 已判的 10 条（只复核不重判）
+
+* **8 条 R1 定名**：用 R7 名字源重跑 R1，**7 条 `_::__init::__inner_init` + 1 条 `simplify_recursive` 一个没变**（P3 = 8/8）；
+  并且 **R9 独立复现了全部 8 条**（7 条 `__inner_init` best 0.935~0.950、`simplify_recursive` best **0.903**）⇒ 两条独立的轴同向。
+  ⇒ **`0x4ebbe0` 的 `math_function::MathFunction::simplify_recursive` 现在有 R1 + R9 两轴交叉**，可判了（落码不在本任务写范围）。
+* **R0 的 2 条**：`0x4eb94b` / `0x4ebb68` 用**独立实现**（`readelf --debug-dump=frames-interp`，不是 T121 的 `loc_xrefs`）复核：
+  FDE 总数 **13 430**（与 T121 一致），`0x4eb94b ∈ [0x4eb920, 0x4eb9cb)`、`0x4ebb68 ∈ [0x4eb9d0, 0x4ebbe0)`、两者**都不是 FDE 起点** ⇒ **R0 成立**。
+  建议 `na:ghidra-split`（**预估** B 分母 −2；见 §169.7）。⚠ 顺带记后果：`0x4eb920` / `0x4eb9d0`（`evaluate_token` / `evaluate_recursive`）
+  **不在 527 里** ⇒ 它们的**真实缺口在分母外**（口径 D 的问题，本任务补不了）。
+
+### 169.5 对照读数（`tools/f3_na_accept.py control`，本机实跑）
+
+| 对照 | 人群 | 判据 | 读数 | |
+|---|---|---|---|---|
+| **P1** R7 不污染游戏名 | 312 条 v2 真名 | 全符号名混入后不塌 | 全符号名 **android 0.901 / win 0.865 / win_old 0.410 / 合并 R1R2 0.904**（T121 原样 0.974 / 0.936 / 0.433 / **0.978**；win 的 wrong 3 → 26）⇒ **必须按类分离**，本实现照做 | ⚠（**故意不通过**：用来证明"混用会掉"，见 §169.3-R7） |
+| **P2** R8 在 82 条强 na 上的精度 | 82（T82 用**另一条**依据判的） | ≥0.90 | 出结论 **81**、同类 **81**、**精度 1.000**（1 条沉默） | ✅（R8 的族判本身准，问题在 N2 的反例） |
+| **P4** R9 正对照（T121 §167.9#2 的缺口） | 74（R7 补回名字后非空） | 精度 ≥0.95 | 出结论 **42（射程 56.8 %）**、名字对 **42**、**精度 1.0000** | ✅ |
+| **N5** R9 负对照 | 200 个无 Location 的 FDE 起点 | 必须 0 | **0 命中** | ✅ |
+| **N2b** R9 在 F1 上 | 353 条 F1 | **真**假阳性 ≤2 % | 非 game **11 = 3.12 %**，其中 **7 条台账自己就写着同名 `__init::__inner_init`**（记账口径分歧）⇒ **真假阳性 4/353 = 1.13 %** | ✅ |
+| **N1** 机制级复现 T121 假阴性 | R5a 15 条 | 现状全 0 **且** 全符号名 ≥1 | 见 §169.2 表（0→1/6/7/2） | ✅ |
+| **N2** R8 在 F1 上 | 353 条 F1 | ≤2 % | 字面 **13 = 3.68 % ❌**；细分（扣掉 8 条台账认同的 `__init`）**真假阳性 5 = 1.42 %**。**两个口径下本轮都不用 R8 判决**（预注册字面口径 = FAIL ⇒ 按 D7 降级为旁证） | ❌（轴被否决） |
+| **N3** 计数闭包灵敏度 | R8 出结论的构建 | 删一个引用者必须不成立 | 检查 **58 / 沉默 58** | ✅ |
+| **N4** 随机无键 FDE | 200 | 必须 0 | **0** | ✅ |
+| **P3** 8 条 R1 名字不变 | 8 | 逐字不变 | **8/8** | ✅ |
+| **R0** 独立实现 | 5 个地址 | 与 T121 一致 | FDE **13 430**、两条不在起点 | ✅ |
+| **P5** `apply` 不许改 T121 的 17 列 | 37 行 | 逐字节 | **OK** | ✅ |
+
+### 169.6 偏差登记（**预注册之后改了什么，逐条写清**）
+
+预注册文件一个字节没改。跑数中改了 7 处，全部在此登记：
+
+| 编号 | 偏差 | 为什么 | 影响 |
+|---|---|---|---|
+| **D1** | N3 从"把组扩一个随机成员"改成"删一个引用者" | 预注册那个写法**测不到东西**（随机成员没有可行伙伴时闭包自然不成立，是空转） | N3 现在检查 58/58 沉默 |
+| **D2** | **新增 R9 同 ISA 函数体序列对齐**（预注册里没有） | R7/R8 只能到"族"，而"同族哪个实例"本来以为不可分；同 ISA 体对齐能做，且**找到了对照组** | 26/27 条从"族级"升到"**实例级**"；不用 R9 结论同向、粒度粗 |
+| **D3** | `matching_count` 对 n>8 不穷举、加回溯预算 200k 步 | 59 成员键组上穷举会挂死（实测进程卡 20 分钟以上） | 只影响"匹配个数"显示，不影响"存在性" |
+| **D5** | R9 拒绝 `{{vtable.shim}}` 当最佳匹配 | N2b 实测：6 条 F1 的真名是游戏闭包，R9 却匹配到把闭包体内联进去的 trampoline | 那 6 条从"假阳性"变成"沉默" |
+| **D6** | `name_class` 修正：`<graphwarrust::T as 引擎trait>::m` 算 **game** | 那是**游戏里手写的 trait 方法**，`parse_name` 也这么解；原实现误判成 macro | F1 上的非 game 命中 38 → **11**（R8 的 26 → 13） |
+| **D7** | **R8 降级为旁证**（N2 未达标） | 见 §169.3-R8 | 任何一条结论都不依赖 R8；若 lead 要求"只用通过对照的轴"，结论**不变** |
+| **D8** | N2b/N2 的"台账认同"细分口径 | 11 条里 7 条（R8 的 13 条里 8 条）台账自己就写着同一个 `__init::__inner_init` ⇒ 属记账口径分歧，不是认错函数 | 同时报"字面"与"细分"两个数，不拿细分掩盖字面 FAIL |
+
+### 169.7 三种裁决对口径的影响（**全部是预估，不是读数**）
+
+前提：本轮**不改任何台账/生成物**，`n_na` 仍是 89。下表按预注册 §8 的算法算：
+
+| 场景 | A（分母 527） | **B（招牌，分母 438 起）** | B′（分母 445 起） | 严格 1:1（分母 527） |
+|---|---|---|---|---|
+| **S0 现状**（分支基点） | 353/527 = **67.0 %** | 353/438 = **80.6 %** | 353/445 = 79.3 % | 281/527 = **53.3 %** |
+| **S1 本轮结论**（27 条在台账里保持 na：26 条依据升到观测 + 1 条判不了但**不推翻**已有 na 依据；**分母不动**） | 353/527 = 67.0 % | 353/438 = 80.6 % | 353/445 = 79.3 % | 281/527 = 53.3 % |
+| **S2** S1 + R0 两条 → `na:ghidra-split`（**唯一减分母的建议**） | 353/527 = 67.0 % | **353/436 = 81.0 %** | 353/443 = 79.7 % | 281/527 = 53.3 % |
+| **S3** S2 + `0x4ebbe0` 落码（F1） | **354/527 = 67.2 %** | **354/436 = 81.2 %** | 354/443 = 79.9 % | **282/527 = 53.5 %** |
+| **S4**（严格口径变体）若 lead 采纳"`0x3caa20` 判不了 ⇒ 改判 `unknown`" | 353/527 = 67.0 % | 353/439 = 80.4 % | 353/445 = 79.3 % | 281/527 = 53.3 % |
+| **S5**（反敏感性）若 27 条**全部**退回 `unknown` | 353/527 = 67.0 % | **353/465 = 75.9 %** | 353/445 = 79.3 % | 281/527 = 53.3 % |
+| **S6** 只落 `0x4ebbe0`、不动分母 | 354/527 = 67.2 % | 354/438 = 80.8 % | 354/445 = 79.6 % | 282/527 = 53.5 % |
+
+**读法**：①**本轮不制造分数**（S1 = S0）；②真正能挪动招牌数的只有 R0 两条（S2，+0.4 pp）与 `0x4ebbe0` 落码（S3，再 +0.2 pp），
+两者都要 lead 批；③**反敏感性**（S5）说明这些 na 裁决**值 4.7 pp** —— 所以"把判不了的改写成 na"确实能让数字好看，
+本轮**没有**这么做：27 条在裁决之前就已经是 na，我做的是给它们**补证据**，并如实把 **1 条**留着 unknown。
+
+### 169.8 遗留 / 未做 / 要 lead 决定的事
+
+1. **`0x3caa20` 留 unknown**（唯一一条）。缺的东西具体是：win 侧 `Vec::retain` 的**单态化实体**（只剩 `retain::{{closure}}` 397 B，
+   尺寸比 2.70 出闸门）；android 虽然给了名字（`Vec::retain` 904 B，比 1.19）但是 **arm64**，R9 的 x86 反汇编器不适用。
+   **下一步**：把 R9 扩成"跨键找**同名**单态化"（同一个 std 函数族的其它实例，只比形状不比地址），需要单独的对照组；本轮没做。
+2. **`na:ghidra-split` 是否落地由 lead 定**。它是**唯一**会改分母的建议（B 438→436 = 81.0 %，**预估**）；
+   落地要动 `fixtures/f3_triage.tsv`（T82 台账，不在我的写范围）+ `tools/function_coverage.py` 的 na 值域 + `--control` 覆盖。
+3. **台账里 10 条 F1 行本身是宏产物**（`0x3b5ac0` 等，`_::__init::__inner_init`，`na=real-missing`，名字来自 v2），
+   而另外 7 条同类函数是 `F3 + na:gdext-glue`（§169.4.1）⇒ **同一类函数两种记账**。本轮**不动**（`function_coverage.tsv` 是生成物），登记给 lead。
+   另外同键组的两个兄弟行（`0x3aa6a0`/`0x3aa820`）的 `hyb` 名字都写 `__register_methods`，实际应是一 `methods` 一 `constants`（R9 分不开，只能定族）。
+4. **R9 的射程有限**：win_old 只在个别行出结论（多数 best < 0.85，它与 2.0.60 的编译差异更大），
+   所以 26 条里绝大多数是**单构建锚（win）**；档位已逐条写明。要升到双构建需要 win_old 的编译参数对齐（做不到）。
+5. **R8 已降级**；它的 N2 反例（`0x437ce0` / `0x438880` / `0x444fd0`）是"游戏函数被内联进 std/gdext 包装"的活样本，
+   对以后任何"用引用者类判目标类"的轴都是**反例库**，建议补进 §167.7 那张轴有效性表（本轮未改 T121 的节）。
+6. **`0x4ebbe0` 的落码不在本任务写范围**（`src/**` 禁写）；本轮只把它从"R1 单轴"升到"R1 + R9 双轴交叉"。
+7. **三轴/客户端**：本轮一行 `src/` / `client/` 没动 ⇒ 三轴与客户端读数应当逐位不变；仍全部自己跑了一遍（§169.9）。
+
+### 169.9 门槛读数（本轮自己跑）
+
+| 门槛 | 命令 | 读数 |
+|---|---|---|
+| `cargo test` | `cargo test --offline` | **1821 passed / 0 failed / 1 ignored**（78 个 test 二进制逐条求和；= 分支基点读数，本轮不改源码）✅ |
+| 模块矩阵 | `.reference/venv/bin/python tools/coverage_matrix.py --check` | **OK**（527 个可归属函数 / 82 模块；逐位 89 / 观测 438 / 推断 0） |
+| 死链 | `python3 tools/check_doc_refs.py` | **rc=0**（无死链，白名单逐条有理由）✅ |
+| 节体检 | `python3 tools/docsec.py check docs/06-verification.md` | **通过**（无重复号/无空心节/无冲突标记；断号 `[43, 89]` 是历史缺口） |
+| 边界审计 | `.reference/venv/bin/python tools/boundary_audit.py --check` | **OK**：527 = match 441 / mismatch **0** / multi 86 |
+| 三轴 `fire` / `batch` / `batch_conv` | `replay_attrib --dir <快照>/replays --drive fire/batch --policy default`、`batch_conv --dir <快照>/replays --policy strict` | 结算批 **1080** · 内容命中 **647 / 647 / 637** ✅（一位没动；快照 401 份回放 / 403 条目） |
+| 本任务的对照 | `.reference/venv/bin/python tools/f3_na_accept.py control` | 见 §169.5（P2/P3/P4/N1/N2b/N3/N4/N5/R0/P5 过；**N2 不过 ⇒ R8 不进判决**） |
+| 本任务的结论 | `... f3_na_accept.py run` | 37 行 → **19 `na:gdext-glue` / 14 `na:std-mono` / 1 留 unknown / 2 `na:ghidra-split`（建议） / 1 `real-missing`（真缺口）** = 37 |
+
+### 169.10 本轮改了什么（范围核对）
+
+| 文件 | 改了什么 | commit |
+|---|---|---|
+| `fixtures/f3_na_accept_plan.txt` | **新增**（预注册判据，先于一切跑数） | `3f3df56`（单独） |
+| `tools/f3_na_accept.py` | **新增**（`probe/control/run/apply/r0-check`） | 本组 |
+| `fixtures/f3_na_accept.tsv` | **新增**（37 行 × 27 列） | 本组 |
+| `fixtures/f3_unjudgeable.tsv` | T121 的 37 行台账**追加 6 列**（经 lead 授权、逐行留痕、原 17 列逐字节未改，`apply` 的 P5 校验 OK） | 本组 |
+| `docs/06-verification.md` | 本节 §169 | 单独一次 |
+
+**没碰**：`src/**`、`client/**`、`tests/**`、`fixtures/function_coverage.tsv`（生成物）、`fixtures/f3_triage.tsv`（T82 台账）、
+`fixtures/boundary_audit.tsv`（生成物）、`tools/f3_unjudgeable.py`（T121 的脚本）、`tools/function_coverage.py`、
+`fixtures/name_to_addr*.tsv`、`fixtures/guardrails.json`、`fixtures/frame_diff_thresholds*.txt`、
+`docs/00-status.md` / `docs/HANDOVER.md` / `README.md` / `docs/02`。
