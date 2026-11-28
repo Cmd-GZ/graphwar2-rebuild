@@ -18,7 +18,9 @@
 //!
 //! ## 三个函数的关系（`docs/103` 结论）
 //!
-//! * [`generate`] —— 随机散布，**真·关卡生成器**（`FUN_003f1e50`）；
+//! * [`generate`] —— 随机散布**的循环体**（`FUN_003f1e50` 的后半段）；
+//! * [`generate_terrain`] —— 原版 `GraphwarLevelGenerator` 自己的那个入口
+//!   （`0x466c40`）：清表 + 散布到至少 `min_count` 个，**整条只是转发**（`docs/06` §161.4）；
 //! * [`generate_center`] —— 中心单障碍，**真·关卡生成器**（`FUN_0049f370`，
 //!   以函数指针形式挂在 `.data.rel.ro` 槽位 `0x95ad60` 上）；
 //! * [`generate_disk_pattern`] —— 圆盘式（`FUN_004ea6dc`），**不是关卡生成器**：
@@ -117,6 +119,69 @@ pub fn generate_center(next: &mut dyn FnMut() -> u64) -> Vec<Obstacle> {
         y: 0.0,
         r: u * 5.0 + 3.0,
     }]
+}
+
+/// 原版 `GraphwarLevelGenerator::generate_terrain`（**`0x466c40`**，`0xdc` = 220 B）
+/// —— **散布式关卡的入口**，整条函数只是"取管理器、转手一次"（方法体见下面的 `impl`）。
+///
+/// T114 落码（`docs/06` §161.4）。原版体内除下面三段**没有第四段指令**：
+///
+/// ```text
+/// 0x466c4a  rbx = rdi                      ; self（8 字节，只有模块容器的弱句柄）
+/// 0x466c4d..0x466c57  &self 放栈上 / call 0x46ebe0
+///                                          ; ① get_module_wk::<GraphwarObstacleManager>()
+///                                          ;    （单态 0x46ebe0，`docs/02` §22.3 的 wk 列；F1）
+/// 0x466c68/0x466c6f  借位检查 + 写 -1      ;    ② RefCell 写借（拿 &mut data）
+/// 0x466c7a  rdi = r14+0x18 / 0x466c7e esi = ebp
+/// 0x466c80  call <障碍管理器的"按数生成">  ; ③ 入参就是本函数的唯一入参（u32/i32）
+/// ```
+///
+/// ③ 那条被调者（分母外，地址只写在 `docs/06` §161.4，**不写进源码注释**）
+/// 体内是三步，全部读出来了：
+///
+/// ```text
+/// call 0x3f19a0                     ; clear_obstacles（F1）—— 先**清空**障碍表
+/// call <rng next> / call <normal>   ; n = trunc(normal() * 7.0 + 15.0)
+///   mulsd 7.0 (@0x19f7e8) / addsd 15.0 (@0x19fd40)
+///   cmp r12d, ebp / cmovle r12d, ebp ; **n = max(n, 入参)**  ⇒ 入参 = min_count（signed）
+/// 循环 n 次：r = max(normal*1.6+2.6, 0.8) / x,y ... ; 逐个落圆
+/// ```
+///
+/// ⇒ **入参 = `min_count`**（个数下限），函数的语义 = "清表 + 随机散布至少 `min_count` 个圆"。
+/// 后两步就是本文件的 [`generate`]（13/13 逐位），所以这里只做转发（原版也只是转发）。
+///
+/// 调用点（**观测**）：`graphwar_level_manager::setup_level_4..7` 的开局闭包以它起头，
+/// 立即数 `mov w1, #0xf` ⇒ 那几关的 `min_count` = **15**
+/// （与 [`LEVEL_OBSTACLE_PARAMS`] 关 21 的 15 同一个值）。
+///
+/// ⚠️ 与 [`generate`] 的差别只有一处、而且是**架构差异不是证据缺口**：
+/// 原版 ③ 的第一件事是**清空障碍管理器里的表**，而我们这一层不持有障碍表
+/// （`ObstacleTable` 在接线层）⇒ 本函数只产出列表，"清表"由接线层在落表前做
+/// （就是 [`crate::graphwar_obstacle_manager`] 里 `clear_obstacles` 那一条 F1）。
+/// 原版 `GraphwarLevelGenerator` 这个类本身 = **8 字节**：只有一个
+/// `Weak<RefCell<GraphwarModuleContainer>>`。
+///
+/// 依据（`观测`）：`generate_terrain` 的第一条指令把 `self` 一整个 8 字节字拷到栈上
+/// （`0x466c4d mov qword ptr [rsp+8], rdi`）再把那个栈位的地址交给模块容器的弱句柄取值，
+/// 说明 `self` 只有那一个句柄、没有别的状态。
+///
+/// 我方**没有模块容器**（与 T94/T111 对 `GraphwarGameStateManager` 的处理同款）
+/// ⇒ 这里落成零大小类型；`generate_terrain` 要的障碍管理器由**入参**给出。
+/// 尺寸差异是**架构差异**，已登记在 `docs/06` §161.4。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GraphwarLevelGenerator;
+
+impl GraphwarLevelGenerator {
+    /// 见上一条函数的文档（`0x466c40`，220 B）：整条只是"取管理器 + 转手一次"。
+    pub fn generate_terrain(
+        &self,
+        next: &mut dyn FnMut() -> u64,
+        min_count: i32,
+    ) -> Vec<Obstacle> {
+        // ③ = clear + `n = max(trunc(normal*7+15), min_count)` + 逐个落圆；
+        //      本文件只负责后半段（前半段的落点是障碍管理器的 F1）。
+        generate(next, min_count)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -260,7 +325,11 @@ pub fn obstacles_from_seed(level_index: usize, seed: u64) -> Option<Vec<Obstacle
     let out = match params.mode {
         ObstacleMode::None => Vec::new(),
         ObstacleMode::Center => generate_center(&mut next),
-        ObstacleMode::Scatter => generate(&mut next, params.min_count),
+        // 原版这条路就是 `generate_terrain(min_count)`（`0x466c40`）：散布 = 清表 + 至少
+        // `min_count` 个圆。这里走同名入口，语义与直接调 `generate` 完全相同。
+        ObstacleMode::Scatter => {
+            GraphwarLevelGenerator.generate_terrain(&mut next, params.min_count)
+        }
     };
     Some(out)
 }
@@ -435,6 +504,62 @@ mod tests {
             assert_eq!(a.y.to_bits(), b.y.to_bits(), "#{k} y: {} vs {}", a.y, b.y);
             assert_eq!(a.r.to_bits(), b.r.to_bits(), "#{k} r: {} vs {}", a.r, b.r);
         }
+    }
+
+    /// `generate_terrain`（`0x466c40`）：**入参是 `min_count`（下限），其余与散布循环同一条随机流**。
+    ///
+    /// 期望值来源（全部来自反汇编，`docs/06` §161.4）：
+    /// * `mulsd 7.0` + `addsd 15.0` ⇒ 个数 = `trunc(normal()*7+15)`；
+    /// * `cmp r12d, ebp / cmovle r12d, ebp` ⇒ **n = max(n, 入参)**（signed），
+    ///   所以 `min_count` 只会把条数**抬高**，不会改动前 n 个障碍的取值；
+    /// * 被调者先 `call 0x3f19a0`（clear）再散布 ⇒ 这里以 `generate` 表达后半段。
+    ///
+    /// 用**真抓包随机流**（`draws()`，T59 夹具）当输入 ⇒ 这是"原版入口 + 真实输入"的复现，
+    /// 不是自洽断言：`min_count = 0` 时必须逐位复现真实发布的 13 个障碍。
+    #[test]
+    fn generate_terrain_takes_min_count_as_the_floor_and_keeps_the_stream_prefix() {
+        let d = draws();
+        // ① min_count = 0 ⇒ 与真实抓包逐位相同（13 个障碍）
+        let mut i = 3usize; // 关卡生成从第 3 个随机数开始（docs/56）
+        let mut next = || {
+            let v = d[i];
+            i += 1;
+            v
+        };
+        let base = GraphwarLevelGenerator.generate_terrain(&mut next, 0);
+        let want = obstacles();
+        assert_eq!(base.len(), REAL_OBSTACLE_COUNT, "min_count=0 时条数 = 抓包条数");
+        for (k, (a, b)) in base.iter().zip(want.iter()).enumerate() {
+            assert_eq!(a.x.to_bits(), b.x.to_bits(), "#{k} x");
+            assert_eq!(a.y.to_bits(), b.y.to_bits(), "#{k} y");
+            assert_eq!(a.r.to_bits(), b.r.to_bits(), "#{k} r");
+        }
+        // ② min_count = 15（`setup_level_4..7` 的立即数 `mov w1,#0xf`）⇒ 条数被抬到 15，
+        //    而**前 13 个与 ① 逐个逐位相同**（同一个流、同一个循环，只是多跑两轮）
+        let (n0, want_count) = (REAL_OBSTACLE_COUNT, 15usize);
+        assert!(n0 < want_count, "抓包那局是 13 个，低于 15 才有抬高的余地");
+        let mut i = 3usize;
+        let mut next = || {
+            let v = d[i];
+            i += 1;
+            v
+        };
+        let raised = GraphwarLevelGenerator.generate_terrain(&mut next, want_count as i32);
+        assert_eq!(raised.len(), want_count, "n = max(n, min_count)");
+        for (k, (a, b)) in raised.iter().zip(base.iter()).enumerate() {
+            assert_eq!(a.x.to_bits(), b.x.to_bits(), "#{k} x（前缀必须不变）");
+            assert_eq!(a.y.to_bits(), b.y.to_bits(), "#{k} y（前缀必须不变）");
+            assert_eq!(a.r.to_bits(), b.r.to_bits(), "#{k} r（前缀必须不变）");
+        }
+        // ③ 反面对照：min_count 高到超过随机流能产出的条数时，条数就是 min_count
+        let mut i = 3usize;
+        let mut next = || {
+            let v = d[i.min(d.len() - 1)]; // 流不够就重复最后一个（只为把条数顶起来）
+            i += 1;
+            v
+        };
+        let big = GraphwarLevelGenerator.generate_terrain(&mut next, 40);
+        assert!(big.len() >= 40, "min_count 是下限：{}, 期望 ≥ 40", big.len());
     }
 
     /// T59 真值：不再只查"我方 normal() 的均值/方差"，而是查**真抓包那 13 个障碍**的统计 ——

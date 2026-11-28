@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 68bb3324469c61f042421c462c508a9f98723327e28f4cb926ffba3a7808473c
+# src_tree_sha256: 42e6821082e6769ae3f718e563bc9ccf2bd220c5201e1fa614302c9e6899da88
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 123
-# src_fns: 4350
+# src_fns: 4352
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -48,7 +48,7 @@ graphwar_graphics_manager.rs	graphwar	6	0	8	src/graphwar_graphics_manager.rs	25	
 graphwar_id_maker.rs	graphwar	0	0	0		0	未做	**T112 新发现：整模块缺行，而且 `FUNC = 0`** —— Android `.symtab` 里只剩 **1 个 LOCAL OBJECT** `graphwarrust::graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID`（4 字节 @ arm64 `0x8b4378`）。`get_unique_id` 本体**被内联**（无独立 FUNC 边界），所以 T109 的「只看 FUNC」扫法数出 65 个模块时漏了它。我方**没有** `src/graphwar_id_maker.rs` ⇒ 未做；缺的证据：`CURRENT_ID` 的初值/步进（读 .data 段）+ 调用点（`get_unique_id` 被谁内联进去）。**这是本轮模块级完成度从 100 % 掉下来的 2 个之一，不许含糊**（docs/06 §157）	0
 graphwar_lan_broadcaster_v6.rs	graphwar	4	0	4	src/graphwar_lan_broadcaster_v6.rs	20	观测	5/5（get_game_info 两侧都无锚，不给 x86 地址）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）	5
 graphwar_lan_vbox.rs	graphwar	11	1	19	src/graphwar_lan_vbox.rs	62	观测	13 个 FUNC 全登记；process = 0x4f90b0（唯一锚，16 个三元组）。**不消费任何事件**——每帧直读两张表（LAN 广播器 +0x128/+0x1a0 或 broker +0x240/+0x248）；行节点 = 新场景实例 + 按 SocketAddr 缓存复用；Join 走 mpmc 通道下一帧才连；**没有排序**（HashMap 迭代序）（docs/09 §10）	5
-graphwar_level_generator.rs	graphwar	4	1	26	src/graphwar_level_generator.rs+src/graphwar_level_generator/tables.rs	28	逐位	docs/61/56：障碍 x/y/r 的 to_bits() 全等，13/13 逐位复现；docs/55 公式闭合	6
+graphwar_level_generator.rs	graphwar	4	1	26	src/graphwar_level_generator.rs+src/graphwar_level_generator/tables.rs	30	逐位	docs/61/56：障碍 x/y/r 的 to_bits() 全等，13/13 逐位复现；docs/55 公式闭合	6
 graphwar_level_manager.rs	graphwar	40	14	590	src/graphwar_level_manager.rs	45	观测	锚点最密（590 个 Location / 40 个函数）；LEVELS[21]+SETUPS[21]+campaign.save 逐位（docs/10 §12），40 个锚函数里 26 个已还原、14 个仅分类；level_info/campaign.save 簇无锚，落地时可能要搬去 campaign_control	47
 graphwar_life_manager.rs	graphwar	9	0	12	src/graphwar_life_manager.rs	25	逐位	docs/65：穿过即死/友军致死/无血量在真实对局与回放里逐个相同；docs/41 状态迁移一致	12
 graphwar_lobby_control.rs	graphwar	1	0	6	src/graphwar_lobby_control.rs	7	观测	3/3（旧记 1，两个 show_* 在 x86 内联进 new）：大厅**模式开关**（ShowLocalButton/ShowGlobalButton），互斥 set_pressed + 切模式时把 LAN 列表整表 queue_free；列表本体归 lan_vbox（docs/10 §15）	5
