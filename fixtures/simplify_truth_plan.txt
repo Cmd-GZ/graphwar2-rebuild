@@ -1,0 +1,450 @@
+================================================================================
+fixtures/simplify_truth_plan.txt
+T125 预注册 —— `math_function::MathFunction::simplify_recursive`（Linux x86-64
+`0x4ebbe0`）的**值级对拍**判据、输入集、逐条预测与正/负对照
+================================================================================
+
+写下这份文件的时刻：**在跑本文件 §2 的输入集之前**。本文件**单独 commit**，跑完
+§1–§5 一字不改（要补新发现，只在 §7 追加，不许回头改判据/输入集/预测）。
+
+上游依据（都不推翻，只继承）：
+  * `docs/06` §167（T121）：`0x4ebbe0` = `math_function::MathFunction::simplify_recursive`，
+        证据 = R1 三构建名字多重集一致 + G1 尺寸闸门 0.98 + 调用者含 `evaluate_token`；
+        档位 **观测**；遗留「值级对拍留待下一轮」。
+  * `docs/06` §125（T79）：用另一条路径（`docs/guide/02` 常量折叠挂错地址）独立判过
+        「真折叠在 `0x4ebbe0`」+ 6 条直调读数 + 调用者只有函数进化器。
+  * `docs/06` §156（T108）：值级对拍范式 —— **真 Linux 机器码**在 unicorn 下直跑
+        （`tools/crossarch_emu.py::X86` → `.reference/analysis-repo/analysis/gwemu.py`，
+        真 glibc libm），不是"照伪代码重写一遍"。
+  * `docs/06` §125.4(c)：本函数 `.eh_frame` FDE = `0x4ebbe0..0x4ec154`（`0x574` = 1396 B）。
+
+--------------------------------------------------------------------------------
+§0 写作时我已经做过的探索（**不构成预注册**，如实登记）
+--------------------------------------------------------------------------------
+为了让工具链能跑通，我在写本文件之前跑过 35 个只用于「**验证仪器能用**」的 case，
+它们是本文件 §2 的**子集**（或极度近似），所以下面 §2 里那几条的"第一次看到结果"
+发生在**本文件之前**。逐条列出，别让后来的人以为它们是事前设计：
+
+  ① 11 条（T79 的 4 条 `[MUL,C2,C3]` / `[ADD,C1,MUL,C2,C3]` / `[SIN,C2]` /
+     `[POW,C2,C10]` + 2 条含变量 + 空流 + 3 条单 token）—— 只为确认 unicorn 能调通
+     `0x4ebbe0` 并正确读回 `Vec<Token>`。
+  ② 24 条边界（`POW` 负/分数次幂、`SQRT(-1)`、`LN(0)`、`NaN/inf`、`-0.0`、溢出、
+     嵌套一元、括号、`VAR_X VAR_Y` 尾随）—— 只为确认**仪器在边界上不崩**、
+     并发现 `analysis/emu.py` 把 import `pow` 映射到 **python `a ** b`** 这件事
+     （见 §1.4 的仪器修正）。
+
+⇒ 任何人复核时应当假定：**§2 的"形状预测"是事后诸葛的弱证据**（我在 §167 + §125
+已读到本函数的反汇编与 T79 的 6 条读数）。本文件真正的价值不是"我没看过结果"，
+而是：①判据与输入集**在跑全量之前**写死；②§4 的正/负对照**在跑之前**写死；
+③每条预测都写成**可证伪的形状断言**（tag 序列 + idx），跑完对不上就如实报。
+
+--------------------------------------------------------------------------------
+§1 判据（跑完不许改）
+--------------------------------------------------------------------------------
+### §1.1 「逐位相同」的定义（唯一判据）
+
+对一条输入 `I`（token 流 + 起始 `idx_in`），真函数返回 `(O, idx_out)`，我方返回
+`(O', idx_out')`。判 **PASS** 当且仅当三条同时成立：
+
+  C1 `O`.len == `O'`.len
+  C2 ∀i ∈ [0, len): `O[i].tag == O'[i].tag`
+  C3 ∀i ∈ [0, len): `O[i].value.to_bits() == O'[i].value.to_bits()`   ← **每一位**，不是近似
+  C4 `idx_out == idx_out'`（消费计数；这一条是**函数契约**的一半，漏了会把
+     「两条不同输入碰巧同形」当成通过）
+
+⚠️ C3 对**所有** tag 都判（不只是 `CONST`）：非 `CONST` token 的 `value` 字段在真函数里
+是**照抄输入 token 的 value 字段**（`0x4ebd2f movsd xmm0,[rsp+0x20]` 那一路），
+所以它也是可观测的契约（§2 的 K 家族专门测这条）。
+
+**不做**的事：不比 token 流之外的任何东西（`Vec` 的 cap、指针、分配次数）——
+那些是分配器行为，不是源码语义。
+
+### §1.2 档位
+
+  * 本函数**名字**档位 = **观测**（§167，三构建共识；不是我本轮贡献）。
+  * 本函数**行为**档位 = 跑完 §2 后按 C1–C4 的实际命中率定：
+      - 全 PASS ⇒ **逐位**（行为）；名字仍是**观测** ⇒ 行档位按弱的写。
+      - 有 FAIL ⇒ 逐条列出来，**不许**修我方实现去"迁就"夹具（要么是我方错、要么是
+        仪器错，两种都要先定位再动）。
+  * 落码后我方实现与真值全同 ⇒ 我方 `simplify_recursive` 的行为档位 = **逐位**。
+
+### §1.3 ABI（从函数序言读出来的，不是猜）
+
+```
+  rdi = sret, &mut Vec<Token>        // out: cap@+0, ptr@+8, len@+16
+  rsi = &Vec<Token>                  // 输入: cap@+0, ptr@+8, len@+16
+  rdx = &mut usize                   // 消费计数（读-改-写）
+```
+证据：`0x4ebbee mov rbx,rdi`（sret）；`0x4ebc0c mov rax,[rdx]` / `0x4ebc0f cmp
+rax,[rsi+0x10]` / `0x4ebc19 mov rcx,[rsi+8]` ⇒ `rsi` 是 `&Vec<Token>`
+（len 在 +0x10、ptr 在 +8 ⇒ 不是 `&[Token]`，切片的 len 会在 +8）；
+`0x4ebc3f inc rax` + `0x4ebc42 mov [rdx],rax` ⇒ `rdx` 是 `&mut usize`。
+`Token` = 16 B（tag:u64@+0, value:f64@+8），与 `src/lib.rs` 的 `Token` 同布局。
+
+### §1.4 仪器修正（写在这里，免得后来的人以为默认值就对）
+
+`analysis/emu.py::_do_import` 把 import `pow` 映射到 **python `a ** b`**（不是 libm）。
+它和真 glibc `pow` 在 **`pow(±0.0, 负数)`** 上不一致：libm 给 `-inf`（`-0.0` 底），
+python 因为 `ZeroDivisionError` 兜成 `+inf`。本轮对拍**必须**换成真 libm `pow`
+（ctypes `libm.so.6` 的 `pow`），否则会把「我方对」判成「我方错」。
+其余 libm（`sin/cos/tan/exp/log/log10`）`crossarch_emu.X86` 已经用真 glibc 那份。
+`sqrt` 走的是**硬件 `sqrtsd` 指令**（`0x4ebf5d`），不经 import ⇒ 负数的 **负 NaN**
+（`fff8000000000000`）是硬件给的，天然可信。
+
+--------------------------------------------------------------------------------
+§2 输入集（全量，逐条 id；跑完不许增删；tag 编号 = `src/lib.rs` 的 `Function`）
+--------------------------------------------------------------------------------
+tag 编号：0 VAR_X / 1 VAR_Y / 2 VAR_DY / 3 ADD / 4 SUB / 5 NEG / 6 MUL / 7 DIV /
+8 POW / 9 SQRT / 10 LOG(=log10) / 11 LN / 12 EXP / 13 ABS / 14 SIN / 15 COS /
+16 TAN / 17 CONST / 18 LEFT_BRACKET / 19 RIGHT_BRACKET。
+
+记号：`C(v)` = `CONST(v)`；`[A,B,…]` = 前缀 token 流；`idx_in` 缺省 0。
+
+### A 家族 —— 空 / 单 token / 尾随（10 条）
+   列：id | 输入 | idx_in | 预测形状 | 预测值
+   A01  []                                    0  → []            idx=0
+   A02  [VAR_X]                               0  → [VAR_X]       idx=1
+   A03  [VAR_Y]                               0  → [VAR_Y]       idx=1
+   A04  [VAR_DY]                              0  → [VAR_DY]      idx=1
+   A05  [C(5)]                                0  → [C(5)]        idx=1
+   A06  [C(-0.0)]                             0  → [C(-0.0)]     idx=1（**位型 `8000000000000000`**）
+   A07  [LEFT_BRACKET]                        0  → [LEFT_BRACKET] idx=1
+   A08  [RIGHT_BRACKET]                       0  → [RIGHT_BRACKET] idx=1
+   A09  [ADD]                                 0  → [ADD]         idx=1
+   A10  [VAR_X, VAR_Y, C(1)]                  0  → [VAR_X]       idx=1（**只吃一个表达式**）
+
+### B 家族 —— 纯常量二元算子（10 条）
+   B01  [ADD, C(2), C(3)]            → [C(5)]     idx=3
+   B02  [SUB, C(2), C(3)]            → [C(-1)]    idx=3
+   B03  [MUL, C(2), C(3)]            → [C(6)]     idx=3      ← T79 读数，正对照 P1-a
+   B04  [DIV, C(6), C(3)]            → [C(2)]     idx=3
+   B05  [POW, C(2), C(10)]           → [C(1024)]  idx=3      ← T79 读数，正对照 P1-b
+   B06  [ADD, C(-0.0), C(0.0)]       → [C(0.0)]   idx=3      （`addsd`：-0+0=+0 ⇒ 位型 **`0000000000000000`**）
+   B07  [SUB, C(-0.0), C(-0.0)]      → [C(0.0)]   idx=3      （-0 - -0 = +0）
+   B08  [MUL, C(-1), C(0)]           → [C(-0.0)]  idx=3      （位型 `8000000000000000`）
+   B09  [DIV, C(1), C(3)]            → [C(1/3)]   idx=3      （值取真二进制，不许十进制反推）
+   B10  [ADD, C(1e308), C(1e308)]    → [C(+inf)]  idx=3      （溢出 ⇒ `7ff0000000000000`）
+
+### C 家族 —— 一元算子纯常量（12 条，9 个一元 tag 全覆盖）
+   C01  [NEG, C(3)]                  → [C(-3)]    idx=2
+   C02  [NEG, C(-0.0)]               → [C(+0.0)]  idx=2      （`xorps` 翻符号位 ⇒ `0000…`）
+   C03  [SQRT, C(2)]                 → [C(√2)]    idx=2
+   C04  [SQRT, C(-1)]                → [C(-NaN)]  idx=2      （**`sqrtsd` 的负 NaN = `fff8000000000000`**）
+   C05  [LOG, C(1000)]               → [C(3)]     idx=2      （LOG 是 log10）
+   C06  [LN, C(E)]                   → [C(1)]     idx=2
+   C07  [EXP, C(1)]                  → [C(e)]     idx=2
+   C08  [ABS, C(-3.5)]               → [C(3.5)]   idx=2
+   C09  [SIN, C(2)]                  → [C(0.909297…)] idx=2  ← T79 读数，正对照 P1-c
+   C10  [COS, C(2)]                  → [C(-0.41614…)] idx=2
+   C11  [TAN, C(1)]                  → [C(1.55740…)]  idx=2
+   C12  [ABS, C(-inf)]               → [C(+inf)]  idx=2
+
+### D 家族 —— 嵌套常量（12 条）
+   D01  [ADD, C(1), MUL, C(2), C(3)]        → [C(7)]   idx=5   ← T79 读数，正对照 P1-d
+   D02  [MUL, ADD, C(1), C(2), SIN, C(3)]   → [C(3·sin3)] idx=6
+   D03  [POW, ADD, C(1), C(1), MUL, C(2), C(2)] → [C(4)] idx=7
+   D04  [NEG, NEG, NEG, C(5)]               → [C(-5)]  idx=4
+   D05  [SIN, ADD, C(0), C(0)]              → [C(0)]   idx=4
+   D06  [ADD, ADD, C(1), C(2), ADD, C(3), C(4)] → [C(10)] idx=7
+   D07  [DIV, MUL, C(2), C(3), ADD, C(1), C(2)] → [C(2)]  idx=7
+   D08  [EXP, LN, C(7)]                     → [C(7)]   idx=3
+   D09  [SQRT, POW, C(3), C(2)]             → [C(3)]   idx=4
+   D10  [LOG, POW, C(10), C(2)]             → [C(2)]   idx=4
+   D11  [ABS, SUB, C(1), C(1)]              → [C(0)]   idx=4
+   D12  [TAN, ADD, C(1), C(1)]              → [C(tan2)] idx=4
+
+### E 家族 —— 含变量：**不许折**，但**子表达式该折**（10 条）
+   E01  [ADD, VAR_X, C(3)]                  → 原样 [ADD,VAR_X,C(3)]      idx=3  ← T79，正对照 P1-e
+   E02  [MUL, C(2), VAR_X]                  → 原样 [MUL,C(2),VAR_X]      idx=3  ← T79，正对照 P1-f
+   E03  [SIN, VAR_X]                        → 原样 [SIN,VAR_X]           idx=2
+   E04  [MUL, VAR_X, VAR_Y]                 → 原样                       idx=3
+   E05  [ADD, MUL, VAR_X, C(2), C(3)]       → 原样（两侧都不是单 CONST） idx=5
+   E06  [MUL, C(2), ADD, VAR_X, C(1)]       → 原样                       idx=5
+   E07  [ADD, VAR_X, MUL, C(2), C(3)]       → **[ADD, VAR_X, C(6)]**     idx=5
+        （**关键一条**：外层不折，但右子式先被折成 `C(6)` ⇒ 保守化必须保留子式折叠）
+   E08  [SIN, ADD, VAR_X, C(1)]             → 原样 [SIN, ADD, VAR_X, C(1)] idx=4
+   E09  [ADD, VAR_DY, C(1)]                 → 原样                       idx=3
+   E10  [POW, VAR_X, C(2)]                  → 原样                       idx=3
+
+### F 家族 —— 括号是**叶子**（6 条）
+   F01  [LEFT_BRACKET, VAR_X, RIGHT_BRACKET]           → [LEFT_BRACKET]           idx=1
+   F02  [ADD, LEFT_BRACKET, C(1), RIGHT_BRACKET, C(2)] → [ADD, LEFT_BRACKET, C(1)] idx=3
+   F03  [MUL, LEFT_BRACKET, C(2), RIGHT_BRACKET, LEFT_BRACKET, C(3), RIGHT_BRACKET]
+                                                       → [MUL, LEFT_BRACKET, C(2)] idx=3
+   F04  [ADD, LEFT_BRACKET, LEFT_BRACKET, C(1), RIGHT_BRACKET, RIGHT_BRACKET]
+                                                       → [ADD, LEFT_BRACKET]      idx=2
+   F05  [ADD, C(2), LEFT_BRACKET, C(3), RIGHT_BRACKET] → 原样（左单 CONST、右不是） idx=5
+   F06  [SIN, LEFT_BRACKET, C(1), RIGHT_BRACKET]       → [SIN, LEFT_BRACKET]      idx=2
+
+### G 家族 —— `POW` 整数 / 负 / 分数次幂（10 条）
+   G01  [POW, C(2), C(-1)]           → [C(0.5)]     idx=3
+   G02  [POW, C(2), C(0.5)]          → [C(√2)]      idx=3
+   G03  [POW, C(-8), C(1/3)]         → [C(NaN)]     idx=3   （负底 + 分数指数；预测**负 NaN**，见 §3 注）
+   G04  [POW, C(-2), C(2)]           → [C(4)]       idx=3
+   G05  [POW, C(-0.0), C(-1)]        → [C(-inf)]    idx=3   ← §1.4 仪器修正的靶子（python `**` 会给 +inf）
+   G06  [POW, C(0), C(-1)]           → [C(+inf)]    idx=3
+   G07  [POW, C(1e200), C(2)]        → [C(+inf)]    idx=3
+   G08  [POW, C(1e-200), C(2)]       → [C(0 或次正规)] idx=3
+   G09  [POW, C(-1), C(0.5)]         → [C(NaN)]     idx=3
+   G10  [POW, C(2), C(1024)]         → [C(+inf)]    idx=3
+
+### H 家族 —— 边界（NaN / inf / 极大 / 极小 / 次正规）（15 条）
+   H01  [ADD, C(NaN), C(1)]          → [C(NaN)]      idx=3
+   H02  [MUL, C(+inf), C(0)]         → [C(-NaN)]     idx=3  （`mulsd` 的 invalid ⇒ 负 NaN）
+   H03  [DIV, C(0), C(0)]            → [C(-NaN)]     idx=3
+   H04  [DIV, C(1), C(0)]            → [C(+inf)]     idx=3
+   H05  [DIV, C(-1), C(0)]           → [C(-inf)]     idx=3
+   H06  [EXP, C(1000)]               → [C(+inf)]     idx=2
+   H07  [EXP, C(-1000)]              → [C(+0)]       idx=2
+   H08  [LN, C(0)]                   → [C(-inf)]     idx=2
+   H09  [LN, C(-1)]                  → [C(NaN)]      idx=2
+   H10  [LOG, C(0)]                  → [C(-inf)]     idx=2
+   H11  [SUB, C(+inf), C(+inf)]      → [C(-NaN)]     idx=3
+   H12  [ADD, C(5e-324), C(5e-324)]  → [C(1e-323)]   idx=3  （次正规 ⇒ **不许 flush 成 0**）
+   H13  [MUL, C(1e308), C(10)]       → [C(+inf)]     idx=3
+   H14  [SIN, C(1e300)]              → [C(0.…)]      idx=2  （巨幅参数归约）
+   H15  [TAN, C(1.5707963267948966)] → [C(1.63e16)]  idx=2  （π/2 附近）
+
+### I 家族 —— 不完整流 / 截断（6 条）
+   I01  [ADD, C(1)]                          → 原样 [ADD,C(1)]        idx=2
+   I02  [SIN]                                → 原样 [SIN]             idx=1
+   I03  [MUL, C(2)]                          → 原样 [MUL,C(2)]        idx=2
+   I04  [ADD, ADD, C(1), C(2)]               → **[ADD, C(3)]**        idx=4
+        （左子式折成 C(3)，右子式是空流 ⇒ 外层不折 ⇒ 保留 ADD + C(3)）
+   I05  [SIN, ADD, C(1)]                     → [SIN, ADD, C(1)]       idx=3
+   I06  [ADD, C(1), C(2), C(3)]              → [C(3)]                 idx=3  ← **尾随 C(3) 不许被吃**（idx 停 3）
+
+### J 家族 —— **真解析器**（`0x4ed670`）产出 → 折叠（10 条，输入不是我手写的）
+   id | 文本 | 预测形状
+   J01  `2*3+1`              → [C(7)]     ← 手册那句，正对照 P1-d 的第二条独立路径
+   J02  `sin(2)`             → [C(sin2)]
+   J03  `x+3`                → 原样（`[ADD,VAR_X,C(3)]`）
+   J04  `2*3`                → [C(6)]
+   J05  `2^10`               → [C(1024)]
+   J06  `sqrt(2)`            → [C(√2)]
+   J07  `log(1000)`          → [C(3)]
+   J08  `-x^2`               → 原样（含 VAR ⇒ 不折；形状 = 真解析器的 tag 流）
+   J09  `` （空串）          → []（真解析器给空流）
+   J10  `1+2*3-4/5^6`        → 原样（含 6 个 CONST 但**运算符结构不闭合于单值**？）
+        ⚠️ J10 的形状我**不确定**（`1 + 2*3 - 4/5^6` 在真解析器里是 11 token，
+        `4/5^6` 的右侧是 `5^6` ⇒ 全部是常量 ⇒ **可能整条折成 1 个 CONST**）。
+        预测写成「**待定**」：跑完按 oracle 记录，并**分开**报"我预测错了"。
+
+### K 家族 —— 结构面（3 条）
+   K01  [ADD(7.5), VAR_X, C(2)]   → 原样，但**非 CONST token 的 value 字段照抄 7.5**（§1.1 的 C3）
+   K02  [ADD(7.5), C(1), C(2)]    → [C(3)]（op token 消失）
+   K03  [ADD, C(1), C(2)] with idx_in=1 → [C(1)]  idx_out=2（起始 idx 生效）
+
+合计 **10+10+12+12+10+6+10+15+6+10+3 = 104 条**。
+
+--------------------------------------------------------------------------------
+§3 预测的档位与"我可能错在哪"
+--------------------------------------------------------------------------------
+  * A/B/D/E/F/I/K 家族的形状预测来自**本轮现读的反汇编**（§6 列了关键指令），
+    不是从 T79 转抄。它们是**可证伪的形状断言**。
+  * C/G/H 家族的**值**不预测十进制（除了能从二进制直接读出的 `1.0/2.0/6.0` 这类），
+    原因见 §156.3 的教训（十进制反推差 1 ulp）：**精确位型一律由真二进制给**。
+    我预测的只是"这一格是一个 `CONST`"。
+  * 三个我写明**不确定**的预测（跑完必须单独报）：
+      ① `G03`（负底 + 分数指数）到底是 `fff8…`（负 NaN）还是 `7ff8…`；
+      ② `G08`（`1e-200^2` 下溢）是否 flush 到 0；
+      ③ `J10` 整条是否折成单值。
+  * `E07` / `I04` 是最能分辨"实现写错"的两条（部分折叠 + 不完整流），**必须**单列。
+
+--------------------------------------------------------------------------------
+§4 正 / 负对照（跑之前写死）
+--------------------------------------------------------------------------------
+### P1 正对照（**独立来源**，不是本轮产物）
+  §125（T79）用另一条路径（`docs/guide/02` 常量折叠挂错地址）已给出 6 条直调读数：
+    P1-a `[MUL,C(2),C(3)]` → `[C(6.0)]`
+    P1-b `[POW,C(2),C(10)]` → `[C(1024.0)]`
+    P1-c `[SIN,C(2)]` → `[C(0.9092974268256817)]`
+    P1-d `[ADD,C(1),MUL,C(2),C(3)]` → `[C(7.0)]`
+    P1-e `[ADD,VAR_X,C(3)]` → 原样
+    P1-f `[MUL,C(2),VAR_X]` → 原样
+  判据：**逐位复现 6/6**。任一条不同 ⇒ 仪器有错，**先停**（不许改成"差不多"）。
+
+### P2 正对照（**第二条独立轴**：真解析器 → 真折叠）
+  J01–J09 的输入 token 流**由真解析器 `0x4ed670` 现跑产出**，不是我手写。
+  判据：J01/J04/J05/J06/J07/J09 六条形状命中；J03/J08 两条不变。
+  意义：它同时验证「解析器产物」与「折叠」是**两个不同函数**（折叠不吃解析器的活）。
+
+### N1 负对照（比较器**非空**）
+  对 B03 的输入把 `C(3)` 改 **1 ulp**（`3.0 → 0x4008000000000001`）：
+  期望真函数输出 **≠** `C(6.0)`，且与我方「未改输入」的结果**不同** ⇒ 证明 C1–C4
+  对输入扰动敏感（不是"两边都读同一份夹具"的自证）。
+
+### N2 负对照（判据能抓**实现错**）—— 用三种故意写错的实现，必须**全部**报 FAIL
+  W1 「含变量也折」：把 `[ADD,VAR_X,C(3)]` 折成 `C(3)`（丢掉不可折子树）⇒ E01 必红。
+  W2 「只折一层」：不递归（子式不折）⇒ D01 必红、E07 必红。
+  W3 「一元算子按十进制重算」：`sqrt` 用 `x.powf(0.5)` 代替 `x.sqrt()`
+     ⇒ C03/C04 必红（`sqrt(-1)` 的 `fff8…` vs `powf` 的另一条 NaN 路径）。
+  判据：W1/W2/W3 各自**至少**在指定 case 上 FAIL。（这三条**不提交**代码，
+  在工具里以"变异体"方式跑一次，产物只写统计。）
+
+### N3 负对照（**空折叠**也算错）
+  把真函数换成恒等函数（返回输入的前缀切片）⇒ 所有 B/C/D 家族必红。
+  意义：证明判据不是"两边都原样返回"就过。
+
+### N4 正对照（**我方既有实现是否存在**）
+  T79 说"我方没有多实现折叠"。本轮落码前先**机扫**：`grep -rn 'simplify\|fold' src/`
+  + `Token::constant(` 的全部调用点，逐条判"是不是等价折叠"。若发现等价实现，
+  **必须**指出文件:行 并**单独**核它是否逐位一致（本计划的 §3 判据照样适用）。
+
+--------------------------------------------------------------------------------
+§5 产物与复跑命令
+--------------------------------------------------------------------------------
+  * 真值表：`fixtures/simplify_truth.tsv`
+      （id | 家族 | 说明 | idx_in | in(tag:bits,…) | idx_out | out(tag:bits,…) |
+       是否与 §2 预测形状一致 | 本次摸过的 libm 符号）
+  * 生成器：`tools/simplify_truth.py`
+      `.reference/venv/bin/python tools/simplify_truth.py --write`   # 写 TSV + 打统计
+      `.reference/venv/bin/python tools/simplify_truth.py --control` # 只跑 P1/P2/N1–N4
+  * 我方侧：落码进 `src/math_function.rs`，单测**直接读** `fixtures/simplify_truth.tsv`
+      （`include_str!("../fixtures/simplify_truth.tsv")`，与
+      `src/graphwar_shot_calculator.rs:483` 的 `denom_drawers_math_truth.tsv` 同一套做法）
+  * 二进制 sha256 记录在 TSV 头（`fixtures/` 只进文本，`.so` 不入库）。
+
+--------------------------------------------------------------------------------
+§6 ABI / 语义的关键指令锚（本轮现读，落码时逐条写进注释）
+--------------------------------------------------------------------------------
+```
+0x4ebbe0  push rbp / r15 / r14 / r13 / r12 / rbx; sub rsp,0x78     ; 帧
+0x4ebbee  mov rbx,rdi                                             ; sret
+0x4ebc0c  mov rax,[rdx] / 0x4ebc0f cmp rax,[rsi+0x10] / 0x4ebc13 jae 0x4ebc9b
+          ; *idx >= len ⇒ 返回空 Vec（不消费）
+0x4ebc19  mov rcx,[rsi+8]; 0x4ebc24 mov rbp,[rcx+rdi]; 0x4ebc28 movsd xmm0,[rcx+rdi+8]
+          ; tag=rbp, value=xmm0
+0x4ebc3f  inc rax / 0x4ebc42 mov [rdx],rax                        ; *idx += 1（**先消费**）
+0x4ebc45  mov eax,0x1fe20 / 0x4ebc4a bt rax,rbp / 0x4ebc4e jb 0x4ebcba
+          ; 一元集合 = bit{5,9,10,11,12,13,14,15,16} = NEG/SQRT/LOG/LN/EXP/ABS/SIN/COS/TAN
+0x4ebc50  mov eax,0xe0007 / 0x4ebc55 bt rax,rbp / 0x4ebc59 jae 0x4ebd87
+          ; 叶子集合 = bit{0,1,2,17,18,19} = VAR_X/VAR_Y/VAR_DY/CONST/LEFT/RIGHT
+          ; 其余（3,4,6,7,8 = ADD/SUB/MUL/DIV/POW）走二元路径 0x4ebd87
+0x4ebc5f..0x4ebc96  叶子臂：把 (tag,value) 原样推入 out，返回 len=1
+0x4ebc9b..0x4ebcb5  越界臂：out 三项全 0（空 Vec）
+0x4ebcba  call 0x4ebbe0                                           ; 一元：先递归子式
+0x4ebcc9  cmp r12,1 / 0x4ebcd4 cmp dword [r14],0x11               ; 子式 len==1 且是 CONST
+0x4ebcef  lea rcx,[rip-0x328042] @0x1c3cb4                        ; 一元折叠跳表（18 项，下表）
+0x4ebd08..0x4ebd82  非折：out.push(op) 后 out.extend(子式)        ; **子式保留**
+0x4ebd87  call 0x4ebbe0 (左) / 0x4ebd97..0x4ebda2 call 0x4ebbe0 (右)  ; 二元：递归两次
+0x4ebda7  cmp r13,1 / 0x4ebdb2 cmp [rsp+0x40],1
+0x4ebdbf  cmp dword [r14],0x11 / 0x4ebdca cmp dword [r12],0x11    ; 两侧都必须是单 CONST
+0x4ebde3  call 0x4eb920                                           ; = evaluate_token(op,&,a,b)
+0x4ebe11  mov qword [rax+rcx],0x11 / 0x4ebe1f movsd [rax+rcx+8],xmm0   ; 写回一个 CONST
+0x4ebe2d..0x4ebef0 非折：out.push(op) + out.extend(左) + out.extend(右)
+0x4ebf33..0x4ebfa3  一元折叠臂（= evaluate_token 的**内联副本，第二实参常量 0.0**）
+0x4ec096  cmp rax,0x11 / ja ⇒ panic「Invalid …」（不可达：一元集合最大 tag 16；
+          叶子集合含 17/18/19 且不落到此表）
+0x4ec027/0x4ec04c/0x4ec071  call 0x461100 = Vec::reserve（out 增长）
+0x4ec006/0x4ebf1a/…  call [0x9ba5a0] -> 0x528070 = dealloc（子 Vec 释放）
+0x4ebc64/0x4ebd19/…  call [0x9bbe50] -> 0x460c20 = Vec grow helper
+0x4ebd74/0x4ebe9c/0x4ebee5  call [0x9ba638] = memcpy
+```
+
+**一元折叠跳表 `0x1c3cb4`（18 项，本轮现取，基址 = 表地址）** —— 这张表就是语义：
+```
+ tag            臂             动作                             可达？
+ 0 VAR_X      0x4ebcff   xorpd xmm0,xmm0 → 0.0                  否（叶子先返回）
+ 1 VAR_Y      0x4ebcff   同上                                   否
+ 2 VAR_DY     0x4ebcff   同上                                   否
+ 3 ADD        0x4ebf4b   xorpd xmm1,xmm1; addsd xmm0,xmm1 ⇒ a+0.0 否
+ 4 SUB        0x4ebfab   直接存 xmm0 ⇒ a                       否
+ 5 NEG        0x4ebf7d   xorpd xmm0,[0x19e690]=(-0.0) ⇒ -a      **是**
+ 6 MUL        0x4ebf91   xorpd xmm1,xmm1; mulsd ⇒ a*0.0         否
+ 7 DIV       0x4ebf6b    xorpd xmm1,xmm1; divsd ⇒ a/0.0         否
+ 8 POW        0x4ebfa3   movsd xmm0,[0x19f570]=1.0             否
+ 9 SQRT       0x4ebf5d   sqrtsd xmm0,xmm0                       **是**
+10 LOG        0x4ebf9b   call [0x9bc270] = log10                 **是**
+11 LN         0x4ebf43   call [0x9bbec0] = log                   **是**
+12 EXP        0x4ebf55   call [0x9bbeb8] = exp                   **是**
+13 ABS        0x4ebf87   andpd xmm0,[0x19c050] 清符号位          **是**
+14 SIN        0x4ebf3b   call [0x9bc260] = sin                   **是**
+15 COS        0x4ebf63   call [0x9bc268] = cos                   **是**
+16 TAN        0x4ebf33   call [0x9bc258] = tan                   **是**
+17 CONST      0x4ebf75   movsd xmm0,[rsp+0x68] = 原 value        否
+```
+⇒ 可达的 9 个臂恰好 = 一元集合；其余 9 个臂**是 `evaluate_token(op, a, 0.0)` 被内联
++ 常量传播后的产物**（`SUB` 折成 `a`、`POW` 折成 `1.0` 都是 LLVM 对"第二实参 = 0.0"
+的合法折叠）⇒ **源码层应当只写一个 `evaluate_token`，一元路径传 `b = 0.0`**，
+不要在 `simplify` 里另抄一张表（抄了就会在 9 个不可达臂上编出无依据的语义）。
+
+`evaluate_token`（`0x4eb920`，171 B，FDE `0x4eb920..0x4eb9cb`）跳表 `0x1c3c24`：
+```
+ 0,1,2 → 0.0 |  3 ADD → addsd | 4 SUB → subsd | 5 NEG → xorps(-0.0) | 6 MUL → mulsd
+ 7 DIV → divsd | 8 POW → jmp [0x9bc278]=pow | 9 SQRT → sqrtsd
+10 LOG → jmp [0x9bc270]=log10 | 11 LN → jmp [0x9bbec0]=log | 12 EXP → jmp [0x9bbeb8]=exp
+13 ABS → andps 清符号 | 14 SIN → jmp [0x9bc260]=sin | 15 COS → jmp [0x9bc268]=cos
+16 TAN → jmp [0x9bc258]=tan | 17 CONST → movsd xmm0,[rdi+8]（= 该 token 自己的 value）
+```
+⇒ 形参 `rdi` 是 `&Token`（不是 `&Function`）：tag 在 `[rdi]`、value 在 `[rdi+8]`。
+
+--------------------------------------------------------------------------------
+§7 跑完之后才允许写的东西（追加区，不许回改上文）
+--------------------------------------------------------------------------------
+（空 —— 跑完在这里写：实际命中数、我预测错的条目、仪器问题、以及任何"我写错了"）
+
+================================================================================
+§7 跑完之后写的东西（追加区，**没有回改上文**）
+================================================================================
+
+日期：2026-11-29（本轮）。工具：`tools/simplify_truth.py`；产物 `fixtures/simplify_truth.tsv`。
+落码：`src/math_function.rs`；报告：`docs/06` §169。
+
+### §7.1 实际结果
+
+  * **104 条全部跑成**，0 条 BLOCKED（`cargo test` 侧同样 104/104 逐位：token 数、tag、
+    `value.to_bits()`、消费计数 `idx` 四条判据全中）。
+  * 折叠行为分布：**71 条**折成单个 `CONST`、**26 条**原样、**7 条**部分折叠。
+  * 摸过 libm 的行 **35 条**（pow 16 / sin 5 / log10 4 / log 4 / exp 4 / tan 3 / cos 1），
+    已逐行记在 TSV 的 `libm` 列。
+  * 预测命中 **99 / 103**（1 条待定），4 条预测错 —— 全是**我的形状/算术预测错**，
+    没有一条是真值或模型错（逐条见 §7.2）。
+
+### §7.2 我预测错的 4 条 + 待定的 1 条（**都没有改预注册**）
+
+| id | 我预测 | 真二进制 | 定性 |
+|---|---|---|---|
+| `D03` | `(1+1)^(2*2)` = `C(4)` | `C(16.0)` = `0x4030000000000000` | **我算术错**：`2^4 = 16` |
+| `D08` | `exp(ln 7)` = `C(7)` | `C(0x401bffffffffffff)` = 6.999999999999999 | 浮点不闭合，比 7 小 **1 ulp** |
+| `F04` | `[ADD,LB]` idx=2 | `[ADD, LB, LB]` idx=3 | 我忘了右子式也是叶子 |
+| `F05` | 原样 idx=5 | `[ADD, C(2), LB]` idx=3 | 同上（右子式只吃一个 `LB`） |
+| `J10` | **待定** | `C(0x401bffbce4217d28)` idx=11 | 整条**确实折成单值** |
+
+⇒ `F04`/`F05` 反而把「括号是叶子、前缀序一次吃一个 token」这条模型钉得更死。
+
+### §7.3 仪器问题（§1.4 那条修正是必要的，实测）
+
+  * 不换真 libm `pow` 时，`G05`（`(-0.0)^-1`）会被 oracle 判成 `+inf`，而真机码给 `-inf`
+    ⇒ 会把我方（对的）实现报成"错"。换完之后 `G05` 变成 `0xfff0000000000000`（-inf），
+    与 `src/` 的实现逐位一致。
+  * `sqrt` 走硬件 `sqrtsd`（不经 import）⇒ `SQRT(-1)` 的**负 NaN** `fff8000000000000`
+    是硬件给的、不需要任何 libm 假设。这一条在 `C04` 上直证。
+
+### §7.4 预注册里没预料到、但跑出来的东西（写进 docs/06 §169，不改本文件上文）
+
+  1. **解析器产出的非 `CONST` token 的 `value` 字段不是 0**：`2*3+1` 的 `ADD` 带 `3.0`、
+     `1+2*3-4/5^6` 的 `SUB` 带 `3.0`、`x+3` 的 `ADD`/`VAR_X` 带 `0x…04`。
+     看起来是**解析器复用 scratch token** 的残留（`value` 只在产生 `CONST` 时被写）。
+     本函数**会照抄**它（`K01` 直证）⇒ 「逐位比 token 流」时这是一处**已知差**（我方 `parse` 写 0.0），
+     但对求值/文本无语义影响。已登记 `docs/06` §169.8-2，**本轮不改 `parse`**。
+     影响本文件的做法：`J` 家族的输入流**照录**（含残留值），Rust 侧直接喂录下来的位型。
+  2. **两组 panic 臂共用一个 `panic::Location`**（`0x95fe90`，addend `0x1b52cd`）⇒ 源码里
+     只有一个 `evaluate_token` match，一元路径是它的内联副本。这条本来只是 §6 的"推断"，
+     跑完后变成了 §169.3 的两条独立证据之一（另一条是「9 个不可达臂 = 第二实参常量 0.0 的合法折叠」）。
+  3. **`0x4ebbe0` 的调用者列表**在 `tools/addr_probe.py callers` 上复现为 7 条 `call rel32`
+     （3 自递归 + 进化器 4 处），函数指针槽/取址 **0** ⇒ 与 §125/§167 一致。
+  4. **一个计分事故（我在落码时造出来的）**：第一版把两个外部调用者的**函数入口裸地址**
+     写进 `simplify_recursive` 的 doc 注释，`tools/function_coverage.py` 的 P2 把
+     `0x51d080`（`calculate_functions_old`）**假抬成 F1**（F1 353→355、F3 104→102）。
+     逐行 diff 生成物发现后改成「函数名 + 夹具行号」，修完 F1 **354**、F3 **103**。
+     详细经过见 `docs/06` §169.7。⇒ 这条值得写进预注册追加区：**"注释即证据"是双向的**。
+
+### §7.5 复跑命令（照抄即可）
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home CARGO_TARGET_DIR=$PWD/.cargo-target
+$PWD/.reference/venv/bin/python tools/simplify_truth.py --control   # P1/P2/N1–N4
+$PWD/.reference/venv/bin/python tools/simplify_truth.py --write     # 重写 fixtures/simplify_truth.tsv
+cargo test --offline --lib math_function                            # 104/104 + 6 条结构/生态测试
+```

@@ -34412,3 +34412,265 @@ cargo test --offline --features gdext-bindings --lib play_flow
 `fixtures/frame_capture_freeze_plan.txt`、`fixtures/frame_match_events.txt` **一个字节没改**）、
 `docs/00-status.md` / `docs/HANDOVER.md` / `README.md`。
 
+
+## 169. T125 `0x4ebbe0` = `MathFunction::simplify_recursive` 的**值级对拍**：**104/104 条逐位**（token 流 + `value.to_bits()` + 消费计数）+ 落码 + 单测；**F3 104 → 103**、口径 B **353/438 = 80.6 % → 354/438 = 80.8 %**；生态结论：**AI 进化器专用，玩家的解析/求值路径不调它**（2026-11-29，任务 `task-119` / 分支 `agent/simplify-truth`）
+
+> **判据先写死再跑**：[`fixtures/simplify_truth_plan.txt`](../fixtures/simplify_truth_plan.txt)（**单独 commit `90b35b1`，跑数之前**）。
+> **工具**：`tools/simplify_truth.py`（新脚本，`--write` / `--control` 两个入口；只读 `.reference/`）。
+> **真值**：[`fixtures/simplify_truth.tsv`](../fixtures/simplify_truth.tsv)（104 行 × 9 列）。
+> **落码**：`src/math_function.rs`（`MathFunction::evaluate_token` + `MathFunction::simplify_recursive` +
+> 两个集合判定 + 7 条单测，其中主测试**直接读那张 TSV**）。
+> 上游继承（不推翻）：§167（T121）定名 **观测** 档并留下「值级对拍」给下一轮；§125（T79）用另一条路径
+> 独立判过「真折叠在 `0x4ebbe0`」+ 6 条直调读数；§156（T108）的 unicorn 直跑范式。
+
+### 169.0 一页结论
+
+| 问题 | 答案 | 证据档 |
+|---|---|---|
+| 值级对拍做了几条？ | **104 条**，0 条 BLOCKED（A 空/单 token 10 · B 纯常量二元 10 · C 一元全 9 算子 12 · D 嵌套常量 12 · E 含变量 10 · F 括号 6 · G `POW` 整数/负/分数 10 · H 边界 NaN/inf/极大极小/次正规 15 · I 不完整流 6 · J 真解析器产出 10 · K 结构面 3） | — |
+| 逐位结果？ | **104/104 条全同**：token 数、每个 token 的 `tag`、每个 token 的 `value.to_bits()`（**逐位**）、消费计数 `idx` —— 四条判据全中 | **逐位** |
+| 折叠真的发生了吗？ | **71 条**折成单个 `CONST`、**26 条**原样返回、**7 条**部分折叠（外层不折但子式已折） | 逐位 |
+| 落码了什么？ | `src/math_function.rs`：`MathFunction::evaluate_token`（`0x4eb920`）+ `MathFunction::simplify_recursive`（**`0x4ebbe0`**）+ `is_unary_tag`/`is_leaf_tag`（两条机器码立即数）+ 7 条单测 | — |
+| 我方**已有**等价实现吗？ | **没有**（与 T79 的判断一致）。机扫见 169.5；反倒发现 `src/lib.rs:114` 一句**过期注释**（把折叠挂在 `0x4eb830`，已被 T79 证伪）—— 只报告不改（`src/lib.rs` 是禁区） | 机扫 |
+| 名字档位变了吗？ | **没变**，仍是 **观测**（§167 的 R1 三构建共识是名字的唯一来源；本轮只升**行为**档到 **逐位**） | — |
+| 它对玩家可见行为的影响？ | **零**：全 `.text` 到本函数的 `call rel32` 只有 **7 处**（3 自递归 + 函数进化器 4 处），解析器与求值器**都不调**；我方落码后**没有**接到 `parse`/`eval` 路径上（169.5 有测试钉住「解析器不折」） | 观测 |
+| 计分涨了吗？ | **涨 1 条**：F3 **104 → 103**、F1 **353 → 354**（A **67.0 % → 67.2 %**、招牌 B **80.6 % → 80.8 %**、严格 1:1 **281 → 282 = 53.5 %**） | 机读 |
+
+**一句话**：`0x4ebbe0` 从「观测档的一个名字 + 6 条直调读数」变成**行为逐位、有 104 条夹具与单测钉住**的
+源码函数；顺带把两件事钉死：①**一元折叠就是 `evaluate_token(op, v, 0.0)` 的内联副本**（两个 panic 臂
+同一个 `panic::Location` ⇒ 源码里只有一个 match）；②**它只活在 AI 进化路径里**，玩家输入不受影响。
+
+### 169.1 预注册与仪器
+
+* 预注册文件 `fixtures/simplify_truth_plan.txt`（commit `90b35b1`）先于本表，跑完 §1–§5 **一字未改**；
+  跑出来的新东西只写在该文件 §7 追加区（本轮加了 4 条）。
+* 真值 = **真 Linux x86-64 机器码**在 unicorn 下直跑（`tools/crossarch_emu.py::X86` →
+  `.reference/analysis-repo/analysis/gwemu.py`），与 §156（T108）S1/S2/S3 是**同一个执行体**。
+  二进制 sha256 = `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`
+  （`.reference/game/libgraphwarrust.so` 与 `.reference/steam/2026-08-28/libgraphwarrust.so` 同一份，
+  md5 `b156c315693f3cf69bc1282225c3c1a0`）。
+* **仪器修好一处**（预注册 §1.4 写死）：`analysis/emu.py::_do_import` 把 import `pow` 映射到
+  **python `a ** b`**；两者在 **`pow(-0.0, 负数)`** 上不一致（libm 给 `-inf`、python 因 `ZeroDivisionError`
+  兜 `+inf`）⇒ 本轮换成真 glibc `libm.so.6` 的 `pow`。这**不是**吹毛求疵：`G05` 就是靶子，
+  换之前会把我方（对的）判成错。其余 libm 由 `X86` 用真 glibc；`sqrt` 走**硬件 `sqrtsd`**、不经 import。
+* ABI（从序言读出，写进 `src/` 的 doc 注释）：
+  `rdi`=sret `&mut Vec<Token>`、`rsi`=**`&Vec<Token>`**（`len@+0x10`、`ptr@+8` ⇒ **不是切片**）、
+  `rdx`=`&mut usize`（消费计数）。`Token` = `{tag:u64@+0, value:f64@+8}`（16 B）。
+* 消费计数的口径一次钉死：**先消费再递归**（`0x4ebc3f inc rax` + `0x4ebc42 mov [rdx],rax`），
+  序列耗尽时返回**空** Vec 且**不**推进 `i`（`0x4ebc13 jae`）。⇒ `idx_out` 也是判据（预注册 C4），
+  漏了它会把「不同输入碰巧同形」当成通过。
+
+### 169.2 输入集与结果（104/104）
+
+| 家族 | 条数 | 覆盖什么 | 结果 |
+|---|---|---|---|
+| A | 10 | 空流、单 token（变量/常量/括号/算子）、尾随 token | 10/10 |
+| B | 10 | 5 个二元算子纯常量 + `-0+0`、`-0--0`、`-1*0`、`1/3`、溢出 | 10/10 |
+| C | 12 | 9 个一元算子全覆盖 + `NEG(-0.0)`、`SQRT(-1)`、`ABS(-inf)` | 12/12 |
+| D | 12 | 嵌套常量（含 `exp(ln 7)`、`(2*3)/(1+2)`、`sqrt(3^2)`） | 12/12 |
+| E | 10 | 含变量**不许折**，但**子式该折**（`E07` = `x+2*3` ⇒ `[ADD,VAR_X,C(6)]`） | 10/10 |
+| F | 6 | 括号是**叶子**（不配对、不被剥） | 6/6 |
+| G | 10 | `POW` 整数/负/分数次幂 + `(-0.0)^-1`、溢出、下溢 | 10/10 |
+| H | 15 | NaN / ±inf / 次正规（`5e-324+5e-324` **不许 flush**）/ 巨幅参数归约 | 15/15 |
+| I | 6 | 不完整流（缺右操作数、缺操作数）、`idx` 截断（尾随 token 不许被吃） | 6/6 |
+| J | 10 | **真解析器**（`0x4ed670`）现跑产出 → 折叠（第二条独立轴） | 9/9 + 1 待定→已定 |
+| K | 3 | 结构面：非 `CONST` token 的 `value` 字段**照抄**、`idx_in` 生效 | 3/3 |
+
+* **摸过 libm 的 35 行**（`pow` 16 / `sin` 5 / `log10` 4 / `log` 4 / `exp` 4 / `tan` 3 / `cos` 1）——
+  TSV 的 `libm` 列逐行记着，所以「哪些行受 libm 实现影响」可单独查。
+* 7 条**部分折叠**里最要紧的是 `E07`：外层不可折，但**右子式已经被折过** ⇒ 保守化不能写成
+  「先试算整棵子树、折不了就原样返回」，必须是「先递归子式、再看两侧是不是单 `CONST`」。
+* `I04`（`[ADD, [ADD,1,2]]`）同理：左子式折成 `C(3)`、右子式是空流 ⇒ 输出 `[ADD, C(3)]`。
+
+**我预测错的 4 条 + 1 条待定（如实记，判据与输入集**没**改）**：
+
+| id | 预注册预测 | 真二进制 | 为什么错 |
+|---|---|---|---|
+| `D03` | `(1+1)^(2*2)` = `C(4)` | `C(16.0)`（`0x4030000000000000`） | **我算错了**：`2^(2*2) = 2^4 = 16`，不是 4。模型没错、算术错 |
+| `D08` | `exp(ln 7)` = `C(7)` | `C(0x401bffffffffffff)` = **6.999999999999999** | 浮点不闭合：`exp(ln 7)` 比 7 小 **1 ulp**。这正是预注册 §3 说的「不许十进制反推」 |
+| `F04` | `[ADD,LB,LB]` 猜 `[ADD,LB]` idx=2 | `[ADD, LB, LB]` idx=3 | 我把「右子式」忘了：`LB` 是叶子，两个 `LB` 各占一个 token |
+| `F05` | 猜原样 idx=5 | `[ADD, C(2), LB]` idx=3 | 同上：左 `C(2)` 被当右子式吃掉后，右子式只是那个 `LB` |
+| `J10` | **待定** | `C(0x401bffbce4217d28)` idx=11 | 预注册猜「可能整条折成一个 CONST」—— **真的整条折了**（`1+2*3-4/5^6` → 单值） |
+
+⇒ 4 条**全是形状/算术预测错，没有一条是真值或模型错**；`F04`/`F05` 恰好反证了
+「括号是叶子、前缀序一个 token 一个 token 吃」这套模型（也写进了 `is_leaf_tag` 的单测）。
+
+### 169.3 语义模型：两张跳表 + 一个「同 Location」证据
+
+**`evaluate_token`（`0x4eb920`..`0x4eb9cb` = 171 B）** 的跳表 `0x1c3c24`（18 项，本轮现取）：
+
+```text
+tag 3 ADD → addsd | 4 SUB → subsd | 5 NEG → xorps(-0.0 掩码) | 6 MUL → mulsd | 7 DIV → divsd
+      8 POW → jmp [0x9bc278]=libm pow | 9 SQRT → sqrtsd
+     10 LOG → jmp [0x9bc270]=libm log10 | 11 LN → jmp [0x9bbec0]=libm log | 12 EXP → jmp [0x9bbeb8]=libm exp
+     13 ABS → andps(清符号位) | 14 SIN → jmp [0x9bc260]=sin | 15 COS → jmp [0x9bc268]=cos
+     16 TAN → jmp [0x9bc258]=tan | 17 CONST → movsd xmm0,[rdi+8]（该 token 自己的 value）
+      0/1/2 VAR_* → xorps xmm0,xmm0 = 0.0 | ≥18 → panic「Invalid token 」
+```
+⇒ 形参 `rdi` 是 **`&Token`**（不是 `&Function`）：tag 在 `[rdi]`、value 在 `[rdi+8]`。
+
+**`simplify_recursive` 的一元折叠跳表 `0x1c3cb4`（18 项）**：
+
+```text
+ 5 NEG → xorps 翻符号 | 9 SQRT → sqrtsd | 10 LOG → log10 | 11 LN → log | 12 EXP → exp
+13 ABS → andpd 清符号 | 14 SIN → sin | 15 COS → cos | 16 TAN → tan          ← 9 个**可达**臂
+ 0/1/2 → 0.0 | 3 ADD → a+0.0 | 4 SUB → a | 6 MUL → a*0.0 | 7 DIV → a/0.0 |
+ 8 POW → 1.0 | 17 CONST → 原 value                                          ← 9 个**不可达**臂
+```
+
+**那 9 个不可达臂是判定「源码只有一个 match」的关键**：它们恰好是「把 `evaluate_token` 的第二实参
+固定成常量 `0.0`」之后 LLVM **合法折掉**的那几条（`a-0.0 → a`、`pow(a,0.0) → 1.0`；而
+`a+0.0`/`a*0.0`/`a/0.0` 折不掉，所以留着 `addsd/mulsd/divsd`）。再加两条独立证据：
+
+1. **两个 panic 臂是同一个 `panic::Location`**：`simplify` 在 `0x4ec0bd`、`evaluate_token` 在 `0x4eb9b9`
+   都 `lea rdx,[rip+…] slot 0x95fe90 -> 0x1b52cd`（同一个槽、同一个 addend），panic 文本也是同一个
+   `.rodata` 地址 `0x1a24a2` = **`"Invalid token "`**。⇒ 源码里**只有一行** `panic!("Invalid token ")`。
+2. 二元路径**直接 `call 0x4eb920`**（`0x4ebde3`），一元路径没有 call —— 那是同一个函数的**内联副本**。
+
+⇒ **源码层只写一个 `evaluate_token`，一元路径传 `b = 0.0`**。抄一张表就会在那 9 个不可达臂上编出
+无依据的语义（`SUB → a`、`POW → 1.0` 这种「常数折叠」根本不是源码写的，是编译器给的）。
+我方的实现就是照这一条写的（`Self::evaluate_token(&t, sub[0].value, 0.0)`），
+单测 `operator_sets_are_the_two_immediates_from_the_machine_code` 把两个掩码**立即数**
+（`0x1fe20` / `0xe0007`）与集合内容互相钉住。
+
+### 169.4 正 / 负对照（**跑之前**写死在预注册 §4）
+
+| 对照 | 内容 | 结果 |
+|---|---|---|
+| **P1 正对照**（**独立来源**） | §125（T79）用另一条路径给的 **6 条**直调读数 | **6/6 逐位复现**（`MUL(2,3)=6`、`POW(2,10)=1024`、`SIN(2)=0x3fed18f6ead1b446`、`ADD(1,MUL(2,3))=7`、含变量两条原样） |
+| **P2 正对照**（**第二条独立轴**） | `J` 家族的输入 token 流由**真解析器 `0x4ed670` 现跑产出**，不是我手写 | **9/9**（+`J10` 待定项跑出真值） |
+| **N1 负对照**（比较器非空） | 把 `B03` 的 `C(3)` 改 **1 ulp** | **PASS**：输出从 `0x4018000000000000` 变成 `0x4018000000000001` |
+| **N2 负对照**（判据抓**实现错**） | 三个**故意写错**的实现：`W1` 含变量也折 / `W2` 只折一层（不递归）/ `W3` 用 `powf(0.5)` 代替 `sqrt` | **W1 红 30 条 / W2 红 29 条 / W3 红 10 条**（各自命中它该红的 case） |
+| **N3 负对照**（空折叠也算错） | 恒等函数（原样返回） | **红 71 条**（证明不是「两边都原样返回」就过） |
+| **N4 正对照**（我方是否已有等价实现） | 机扫 `src/` 的 `simplify` / `fn fold` / 常量折叠注释 | 见 169.5：**没有**等价实现 |
+
+⇒ 判据不是自证：P1 是**别的路径**给的读数、P2 的输入来自**另一个真函数**、N1/N2/N3 证明它**能抓错**。
+
+### 169.5 落码、生态结论、以及「我方有没有已经写过一份」
+
+**落点**（`src/math_function.rs`，只碰这一条，没动 `remove_offset`/`to_string_recursive`）：
+
+| 项 | 内容 |
+|---|---|
+| `pub struct MathFunction` | 只做**类型名**复原：原版符号是 `graphwarrust::math_function::MathFunction::*`；这些方法 ABI 里**没有 self** ⇒ 关联函数。字段**未知**（都不读 self） |
+| `MathFunction::evaluate_token(t: &Token, a: f64, b: f64) -> f64` | `0x4eb920`，18 个臂照跳表 `0x1c3c24` 一条一条写；`≥18` 的 panic 臂照写（`"Invalid token "`） |
+| `MathFunction::simplify_recursive(tokens: &Vec<Token>, i: &mut usize) -> Vec<Token>` | **`0x4ebbe0`**（FDE `0x4ebbe0..0x4ec154` = 1396 B）；控制流逐段带指令锚（`0x4ebc13`/`0x4ebc45`/`0x4ebcba`/`0x4ebd87`/`0x4ebde3`/`0x4ebe11`…） |
+| `is_unary_tag` / `is_leaf_tag` | 两个集合 = 机器码立即数 `0x1fe20` / `0xe0007`；单测把掩码与集合互钉 |
+| 7 条单测 | ①**主判据**：104 行 TSV 逐位（token 数/tag/`to_bits()`/`idx`）②输入敏感（1 ulp 必变）③两个掩码 ④`evaluate_token` 的 18 臂 ⑤**解析器不折**（生态）⑥三条「十进制会错」的活例子 ⑦部分折叠 |
+
+**生态结论：它是 AI 进化器的专用工具，玩家的解析/求值路径不碰它**（三条独立证据）：
+
+1. **调用图**：全 `.text` 到 `0x4ebbe0` 的 `call rel32` **只有 7 处** = `0x4ebcbf`/`0x4ebd92`/`0x4ebda2`
+   三条**自递归** + `0x51b993`/`0x51bdd7`（都在 `GraphwarFunctionEvolutionator::calculate_functions`
+   体内）+ `0x51d3c5`/`0x51e564`（都在 `calculate_functions_old` 体内）；
+   函数指针槽 / `lea` 取址 / `movabs`：**0**（`tools/addr_probe.py callers 0x4ebbe0`）。
+   ⇒ 解析器 `0x4ed670` 与求值器 `0x4eb9d0` 的 **FDE 内没有**到它的调用。
+   （函数入口地址见 `fixtures/callgraph_roles_control.tsv:351/352`；**故意不在 `src/` 注释里写**
+   —— 理由见 169.7 的事故。）
+2. **值级**：§125.4a 的读数 + 本轮 `J` 家族：真解析器对 `2*3+1` 给 **5 个 token**（一个没折），
+   折叠是**另一个函数**干的。我方 `parser_and_evaluator_do_not_fold_but_agree_in_value` 把这条钉住：
+   `parse("2*3+1")` 的 tag 流必须是 `ADD MUL C C C`，而 `simplify` 才把它压成 `C(7)`。
+3. **语义**：折叠**不改数值**（`eval(原流) == eval(折后流)` 逐位，同一条测试断言的）。
+   ⇒ 把它接到 `parse` 之后对玩家**毫无收益**，只会把 AI 专用的中间结构（以及 `x+2*3 → x+6`
+   这种改写）写进玩家的函数文本 —— 那是把观测档的猜想当结论。**本轮没有接，也不建议接。**
+
+**我方有没有已经写过一份等价实现？——没有**（N4 机扫）：
+
+* `grep -rn 'simplify' src/`：**0 处**（本轮之前）；`grep -rn 'fn fold' src/` 只有
+  `graphwar_function_input.rs::fold_composed`（那是**字符**折叠表 `ˆ→^`，与常量折叠无关）。
+* `Token::constant(` 的全部调用点：解析器造 `CONST`、AI 随机化器造随机常量、测试夹具 —— **没有一处**
+  是「把算术算出的 f64 写成 `CONST`」。
+* ⇒ 与 T79 的判断一致：**我方是缺这个函数，不是多了一份**。
+
+⚠️ **顺带发现我方一处过期注释（只报告，不改 —— `src/lib.rs` 是禁区）**：
+`src/lib.rs:114` 写着「原程序还有一趟常量折叠（**@0x4eb830**），但它不改变数值结果，…故本 crate 暂未单列该步骤」。
+§125.4b 已经把 `0x4eb830` 判成 **`MathFunction::remove_offset`**（剥最外层 `± CONST`，**全程没有任何
+「把算出的 f64 写成 CONST token」的写点**），真折叠在 `0x4ebbe0`。⇒ 那行注释**地址错、位置错**，
+但结论「本 crate 未单列折叠」在**玩家路径**上仍然成立（折叠本来就不该进玩家路径）。
+建议 lead 把 `0x4eb830` 改成 `0x4ebbe0` 并补一句「只活在函数进化器里」。
+
+### 169.6 跨构建边界证据（本轮新增，独立于 Linux `.eh_frame`）
+
+未 strip 的 **Android 2.0.60 `.symtab`** 给出 `math_function` 模块 10 条真名。
+其中 5 条 `MathFunction::*` 的**地址首尾精确相接**（`st_size` 正好补到下一个函数起点）：
+
+| arm64 | 名字 | `st_size` | 接得上的下一个起点 | Linux FDE |
+|---|---|---|---|---|
+| `0x44510c` | `MathFunction::remove_offset` | 256 | `0x44520c` ✓ | `0x4eb830`.. |
+| `0x44520c` | `MathFunction::evaluate_token` | 200 | `0x4452d4` ✓ | `0x4eb920`..`0x4eb9cb`（171 B） |
+| `0x4452d4` | `MathFunction::evaluate_recursive` | 600 | `0x44552c` ✓ | `0x4eb9d0`..`0x4ebbe0`（528 B） |
+| `0x44552c` | **`MathFunction::simplify_recursive`** | **1292** | `0x445a38` ✓ | **`0x4ebbe0`..`0x4ec154`（1396 B）** |
+| `0x445a38` | `MathFunction::to_string_recursive` | — | — | `0x4ec…` |
+
+⇒ ① 名字与边界**两套独立证据**（arm64 符号表相邻性 / Linux `.eh_frame` FDE）吻合；
+② 尺寸比 `1396/1292 = 1.08` 落在 §167 的 G1 闸门里，与 `win` 侧的 1429 B（0.98）同向；
+③ 本轮还顺手核了**同一份 Linux `.so` 的两份拷贝**（`.reference/game/` 与 `.reference/steam/2026-08-28/`）
+md5 完全相同（`b156c315693f3cf69bc1282225c3c1a0`）—— 免得有人以为对拍用的和取证用的不是一份。
+
+### 169.7 三个数 + 门槛读数 + **我写错了什么**
+
+**三个数分开报**（`python3 tools/function_coverage.py --stats`，本轮实测）：
+
+| 口径 | 本轮前 | 本轮后 |
+|---|---|---|
+| A 含 na（分母 527） | 353 / 527 = **67.0 %** | **354 / 527 = 67.2 %** |
+| **B 剔 na（分母 438）= 招牌** | 353 / 438 = **80.6 %** | **354 / 438 = 80.8 %** |
+| 严格 1:1（`M1_1to1`） | 281 / 527 = **53.3 %** | **282 / 527 = 53.5 %** |
+| F1 / F3 | 353 / **104** | **354** / **103** |
+
+⇒ 与任务书的预估 **F3 104→103、口径 B +1** 完全一致（实测，不是预估）。
+
+**门槛读数**（全部本轮实跑）：`cargo test --offline` **1821 → 1828 passed / 0 failed**（+7 条正是本轮单测）；
+`cargo test --offline --features gdext-bindings` **1986 → 1993 / 0 failed**（同一份 lib 测试也在里面，同样 +7）；
+`cargo test` 的 ignored 两次都是 **1**（`search_ai_seed`，本轮前就挂着）；`coverage_matrix.py --check` **OK**
+（生成物已重跑：`src_fns` 4426→4440、`math_function.rs` 的 `ours_funcs` 60→74）；
+`check_doc_refs.py` **rc=0**；`docsec.py check docs/06` **过**（无重复号/无空心节/断号仍只有历史缺口 43、89）；
+`boundary_audit.py --check` **OK，match 441 / mismatch 0 / multi 86**；
+三轴 **fire 647 / batch 647 / batch_conv 637** 一位未退（命令见下）。
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home CARGO_TARGET_DIR=$PWD/.cargo-target
+SNAP=$PWD/.reference/replays/gw2-replays-snapshot/replays
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive fire  --policy default --json /tmp/fire.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive batch --policy default --json /tmp/batch.jsonl
+cargo run --release --offline -q --example batch_conv    -- --dir $SNAP --policy strict
+```
+
+**⚠️ 我写错了什么（一条真事故，必须记）**：第一版落码时我在 `simplify_recursive` 的 doc 注释里
+写了**两个外部调用者的函数入口裸地址**（`0x51b440` / `0x51d080`）。`tools/function_coverage.py` 的
+**P2（地址指认）** 会把「注释里提到的地址」当成「我方有该函数的实现」，
+于是 `0x51d080`（`calculate_functions_old`）被我这条注释**假抬成 F1** ⇒
+读数变成 F1 353→**355**、F3 104→**102**（多涨了一条，且那一条是假的）。
+我是靠 `git diff fixtures/function_coverage.tsv` **逐行**看出来的（不是靠读数变大就接受）。
+修法：把那两个函数入口换成「函数名 + `fixtures/callgraph_roles_control.tsv` 行号 + 本节编号」，
+**不写裸地址**；修完再跑，F1 **354**、F3 **103**，`git diff` 只剩 `0x4ebbe0` 一行。
+⇒ 教训：**P2 是「注释即证据」，写别人函数的入口地址等于替他记一分**。这条与 §129.5 的 N1
+（na 负向排除）是同一个机制的两个方向，以后落码时要按「只写自己这一条的函数地址」来。
+（本轮也顺手核了：我注释里其余被判为 527 行地址的只有 `0x4ebbe0`（我这条）与 `0x4ed670`
+（`MathFunction::new`，它已被 `P1/P3` 先命中为 F2，P2 不生效、读数未变）。）
+
+另一处**我猜错但如实登记**的：`fixtures/simplify_truth_plan.txt` §0 说「写预注册之前我只跑过 35 个
+仪器验证 case」，其中**包含** T79 那 6 条 ⇒「形状预测」那一栏是**事后诸葛的弱证据**。
+本节的 99/103 命中率**不能**当「我预测能力好」的证据，只能当「模型可证伪且大体对」的证据。
+
+### 169.8 遗留 / 没做的
+
+1. **没有把 `simplify_recursive` 接进我方的 `calculate_functions`**（`0x51b440`）/
+   `calculate_functions_old`（`0x51d080`）—— 原版的 4 个外部调用点已定位到调用**指令**，
+   但我方这两个函数目前是「分段复原 + 模型」形态（§162/§166），接进去会改变 AI 进化的中间结构，
+   而**没有一条护栏能验证这个改变**（三轴量的是开火结算，不是 AI 候选串）。登记为下一步，
+   前置条件 = 先把我方 `calculate_functions` 的 token 流处理段落到逐位。
+2. **`MathFunction::new`（解析器）产出的非 `CONST` token 的 `value` 字段，原版是「上一个数字面量的残留」**
+   （`2*3+1` → `ADD` 的 value = 3.0、`1+2*3-4/5^6` → `SUB` 的 value = 3.0 …），
+   我方 `parse` 写 `0.0`。这是**本轮新观测**（`J` 家族的输入流带出来的，见 TSV 的 `J` 行）。
+   本函数**会把它照抄**（`K01` 直证），所以「逐位比 token 流」时这是一处**已知差**；
+   但它对求值/文本**无语义影响**（没有任何代码读非 `CONST` 的 value，除了本函数的照抄）。
+   ⇒ 本轮**不改** `parse`（不在任务范围内），登记给后续轮；要改的话必须先证「原版的残留值」
+   是不是可以复现的（目前看是解析器的 scratch token 复用，能复现但**依赖解析路径**）。
+3. 我方 `eval` / `parse` 仍是**自由函数**（`pub fn eval` / `pub fn parse`），原版是
+   `MathFunction::evaluate_recursive`（`0x4eb9d0`）/ `MathFunction::new`（`0x4ed670`）的**关联函数**。
+   改成关联函数是源码级还原的一步，但会动到全仓 ~40 个调用点，**不在本轮范围**（本轮只加了
+   `evaluate_token` + `simplify_recursive` 两条，不动既有两条）。
+4. `fixtures/simplify_truth.tsv` 的 `J` 家族输入流来自**一次** emulator 运行（含上面第 2 条的残留值）。
+   它是**可复现的**（同一次调用的确定产物），但严格说「重跑 `--write` 才能保证逐字节相同」；
+   重跑会重写整张表，所以**别在没重跑工具的情况下手改它**。
