@@ -1,0 +1,303 @@
+# T129 预注册 —— T115 遗留 6 段（S7 / S9 / S10 / S11 / S12 / S13）的落码计划
+#
+# 状态：**先提交本文件，后落码**（AGENTS.md §0.5 / 合并纪律 A）。跑完后**不许改正文**，
+#       勘误只能追加到 §10。
+# 分支 `agent/shotsolver-rest`，工作树 `.agent-work/cg/wt-t129`，docs/06 节号 **§175**
+#       （§174 归 t127；`docsec.py check` 现读 max=174）。
+# 提交作者：仓库 global 配置（Cmd-GZ）。地址口径：**ELF vaddr**（Ghidra/REA = +0x100000，只加一次）。
+
+## 0. 范围与先手
+
+T115（`docs/06` §162）把 `GraphwarShotCalculator::calculate_shot_results`（`0x3c2bc0` /
+FDE `0x308d` = 12 429 B / 2 624 指令 / 530 块 / 14 SCC）切成 **19 段**，
+落了函数边界 + 5 个数据结构 + 6 个段函数，并拿到 300/300 逐位（三对同形 pixel 换算）。
+**明确留下 6 段没落**（合计 **1 279 条 = 48.7%**）：
+
+| 段 | 地址 | n_insn | n_block | T115 的档位 | T115 写下的缺什么 |
+|---|---|---|---|---|---|
+| S7 | `0x3c3a8b..0x3c3bc0` | 66 | 13 | 推断 | 只读到数据搬运与闸，语义没定性 |
+| S9 | `0x3c3c50..0x3c3cd0` | 20 | 2 | 推断 | 旁路与主线差在哪没读完 |
+| **S10** | `0x3c3cd0..0x3c4848` | **604** | **112** | 推断 | **只读到循环头**，逐块语义未过完 |
+| S11 | `0x3c4848..0x3c4940` | 40 | 7 | 观测 | 结果 Vec 的元素类型未证 |
+| S12 | `0x3c4940..0x3c4a50` | 67 | 15 | 观测 | 键/值类型：key 4 B 已证，值类型未读 |
+| S13 | `0x3c4a50..0x3c4d20` | 147 | 27 | 观测 | 两张表分别是什么未证 |
+
+本轮**只**碰这 6 段 + 它们的段内调用面。**不重写** S1–S6/S8/S14–S19（那是 T115 已落的）。
+
+### 0.1 本轮新增的两个机器可复算产物（先于落码）
+
+1. `fixtures/f3_heavy2_s10_bbmap.tsv` —— S10 的 **112 块子图**（`tools/heavy2_s10.py --tsv`）。
+   列：`blk / start / end / n_insn / term / succ / loop / exit`，其中 `exit` 列 = **出 S10 的边**。
+2. `tools/heavy2_s10.py` —— S10 专用分析器（新写，本轮无别人改它）：
+   S10 子图切块、子图内 SCC、**DEF/USE（寄存器 + 栈槽 + 堆形状）**、归纳变量与 `cmp` 立即数、
+   `--dis/--slots/--calls`。它**只做机械统计**，语义判定全在本文件与 `docs/06` §175 里人写。
+
+复跑：
+```bash
+PY=.reference/venv/bin/python
+$PY tools/heavy2_s10.py                 # 块图（S10 子图）
+$PY tools/heavy2_s10.py --loops --defs  # 循环 / 不变量
+$PY tools/heavy2_s10.py --calls         # 段内全部 call/jmp 目标
+$PY tools/heavy2_s10.py --tsv fixtures/f3_heavy2_s10_bbmap.tsv
+```
+
+## 1. S10 的基本块图（**先出图，再谈语义**）
+
+`0x3c3cd0..0x3c4848` 现算 **112 块 / 597 块内指令**（另有 7 条落在"终结符之后、下一个 leader 之前"
+的不可达填充里，故全段线性扫是 604 条 —— 与 T115 段表的 `n_insn=604` 同口径）。
+**子图内 SCC 只有 1 个**（112 块全部互相可达）—— 这是嵌套循环的必然结果，**不能**用它分内外层。
+所以下面用**回边（succ ≤ 本块起点）**分层，回边表由 `fixtures/f3_heavy2_s10_bbmap.tsv` 现算。
+
+### 1.1 四个层（按回边归约出来的嵌套关系）
+
+```
+L0 外层循环  头 0x3c3cd0 ───────────────────────────────────────────────┐
+  │  cmp r14, rbx / je 0x3c4876 (出口→S11)                              │
+  │  r14 = [rsp+0x198] + 0x20   ← 迭代变量：32 B 记录指针               │
+  ├─ A 闸/加锁  0x3c3cea..0x3c3d89   (Rc lock cmpxchg ×2 + Lazy 闸 ×2)  │
+  ├─ B 首次遍历 0x3c3d89..0x3c3f70   (表 A 的 hashbrown 桶扫描 + 表 B 探测)│
+  ├─ C 距离判定 0x3c3f70..0x3c4404   (二分 ×2 + hypot 最小值归约 ×2)     │
+  ├─ D 二次遍历 0x3c4410..0x3c464a   (同一次扫描 + **内联 SipHash-1-3**)  │
+  └─ E 合并     0x3c4650..0x3c4750   (scratch → 结果 Vec + drop + dealloc)│
+        └──────────────── 回边 0x3c4734 / 0x3c4750 → 0x3c3cd0 ───────────┘
+```
+
+块数/指令数（现算，按上表分段；全部落在 `fixtures/f3_heavy2_s10_bbmap.tsv` 的 `start` 区间里）：
+
+| 相 | 地址区间 | 块 | 这一段在干什么（**每一条都能指到指令**） |
+|---|---|---|---|
+| **头** | `0x3c3cd0..0x3c3cea` | 1 | `mov r14,[rsp+0x198]` / `add r14,0x20` / `cmp r14,rbx` / `je 0x3c4876`（**等值**退出） |
+| **A** | `0x3c3cea..0x3c3d89` | 7 | scratch `Vec` 置空（`{[rsp+0x10]=cap=0, [rsp+0x18]=ptr=8, [rsp+0x20]=len=0}`）；`lock cmpxchg [r15],1`；`Lazy(0x9c3988)` 检查 ×2；`RefCell` 借用闸 ×2（panic 臂 `0x3c5282`/`0x3c52c2`） |
+| **B 头** | `0x3c3d89..0x3c3dd4` | 2 | `rbp=[r13+0x18]`（表 A 的 ctrl/data_end）、`r14=[r13+0x30]`（组数）、`eax=~pmovmskb([rbp])`；`[rsp+0x40]=record.+0x18`、`[rsp+8]=record.+0x10`（= **数组长度**）、`[rsp+0x158]=len-1`；`sub rcx,1; jae` ⇒ **count≥1 才进 C** |
+| **B 体** | `0x3c3dd4..0x3c3f70` | ~20 | 表 A 桶扫描（16 字节 ctrl 组，`rbp -= 0x200`、`r13 += 0x10`）→ 每个占用桶的值首 4 B `r12d`；`cmp r12d,[rsp+0x40]` 跳过同键；表 B `==0` 跳过；`call 0x47dec0` 求 hash → 探测表 B（hashbrown，元素 8 B）→ 命中且 ctrl 字节非 0 就 push 一条 `{0x8000000000000002, f64::MAX, u32 record.key, u32 v.key}` |
+| **B 口** | `0x3c3f70..0x3c3fb0` | ~3 | `test r14,r14; je 0x3c4650`（表 A 空 ⇒ 直接去合并）；否则装 `[rsp+0x100]=record.+0x1c`、`[rsp+0x38]=record.+8`、`[rsp+0x88]=record.+8+8` |
+| **C1 二分** | `0x3c4077..0x3c410a` | ~10 | 在 `record.+8` 起的 **16 B 元素数组**（`+0` f64 键）上二分：`lo=r15=0, hi=[rsp+0x158]`，`mid=(lo+hi)>>1`、`cmp rdi,[rsp+8]`（越界 panic `0x3c5435`）、`shl rcx,4` |
+| **C2 归约** | `0x3c410a..0x3c42f7` | ~25 | `xmm2=record.+0x18` 作增量、`[rsp+0xa0]` 作阈值；`call *0x887090`（**= `hypot`，本轮实测见 §6.1**）算 `hypot(dy,dx)`；`ucomisd` + `minsd` 取**最小值**；两路同形（`+0x3c4180` 与 `+0x3c4280` 两个内层循环） |
+| **C 口** | `0x3c42f7..0x3c4404` | ~8 | 把结果 push 成 32 B：`{0x8000000000000001, u32 [rsp+0xf8], u32 r15d}`（另一形态）或 `{0x8000000000000002, f64 [rsp+0xa0], u32 record.key, u32 [rsp+0xf8]}` |
+| **D** | `0x3c4410..0x3c4633` | ~30+1 | 又一次表 A 桶扫描；命中后**内联 SipHash-1-3**（`0x3c447b..0x3c4633`，99 条 = 单块最大，`pshufd/pxor` 装 k0/k1 + `rol 13/16/17/21/32` 的 SipRound 链），再探测表 B |
+| **E** | `0x3c4650..0x3c4767` | ~14 | drop 两处 `Rc`（`xchg [..],0` + `cmp eax,2`）；`memcpy(dst=结果.ptr+len*32, src=scratch.ptr, scratch.len*32)`；`结果.len += scratch.len`；`dealloc(scratch.ptr, scratch.len*32, 8)`；**回边** |
+
+### 1.2 内层循环（回边共 40 条，归并成 8 个内层循环）
+
+| # | 头 | 回边来源 | 是什么（按指令定） |
+|---|---|---|---|
+| i1 | `0x3c3e50` | 自环 `0x3c3e6a je` | ctrl 组"全空就跳过"的清扫（`movdqa`+`pmovmskb`+`xor 0xffff`） |
+| i2 | `0x3c3ef1` | 自环 `0x3c3f1b jne` | 探测位掩码清最低位（`lea r8d,[rdi-1]; and r8w,di`） |
+| i3 | `0x3c3ed9` | `0x3c3f3f jmp` | 组步进 `rax+=rsi; rax+=0x10; rsi+=0x10` |
+| i4 | `0x3c40a0` | `0x3c40d2/0x3c40e0/0x3c40e6` | 二分 #1 |
+| i5 | `0x3c4210` | `0x3c4246/0x3c4260/0x3c4266` | 二分 #2（同形，比较方向相反） |
+| i6 | `0x3c4180` | `0x3c41dc jne` | `hypot` 最小值归约 #1（`cmp [rsp+8],r15; jne` ⇒ **恰好 count 次**） |
+| i7 | `0x3c4280` | `0x3c42d8 jne` | `hypot` 最小值归约 #2（同上） |
+| i8 | `0x3c4410` | `0x3c464a jne` + 自环 `0x3c443a` | 第二遍表 A 桶扫描（D 相） |
+
+### 1.3 出口（9 条出 S10 的边，全部列出）
+
+| 从 | 到 | 语义 |
+|---|---|---|
+| `0x3c3cd0` | `0x3c4876` | **外层循环正常结束** → S11（把结果 Vec 搬出） |
+| `0x3c3d2f` | `0x3c5282` | `RefCell` 已被借用 ⇒ panic（`call *0x925430`，msg 长 0x2b） |
+| `0x3c3d76` | `0x3c52c2` | 同上，第二处借用闸 |
+| `0x3c40a9` / `0x3c421d` | `0x3c5435` | 二分里 `mid >= [rsp+8]` ⇒ 下标越界 panic |
+| `0x3c436c` | `0x3c5306` | `r15 >> 32 != 0` ⇒ panic（`esi=0x2b` 与 §1.3 第 1 条同族） |
+| `0x3c478e` / `0x3c47c8` | `0x3c5282` / `0x3c52c2` | 慢路径回来后的同两条 panic |
+| `0x3c483a` | `0x3c4848` | 走 `Lazy` 初始化慢路径后原地继续（**唯一非 panic 的非主出口**） |
+
+### 1.4 段内对外调用面（现算，`--calls`）
+
+| 目标 | 处 | 本轮定性 |
+|---|---|---|
+| `0x47dec0` | `0x3c3eac`（+ S12 的 `0x3c49da`） | **= 同一个 SipHash-1-3 的 out-of-line 版本**（本轮实测，§6.1）。它和 S10 里**内联**的那份是同一段算法 ⇒ 互为对照 |
+| `0x887090` | `0x3c41b6` / `0x3c42b2` | **= `f64::hypot(y, x)`**（本轮实测：`(3,4)→5`、`(5,12)→13`、`(1,1)→√2`） |
+| `0x460c90` | `0x3c3f65` / `0x3c4311` / `0x3c438a` | `Vec::grow_one`（`rdi = &{cap,ptr,len}`） |
+| `0x528070` | `0x3c475c` | `__rust_dealloc`（T115 已登记形态） |
+| `0x8f5cc0` / `0x8f5db0` | 慢路径 | `Rc` 的 drop / 强引用递减胶水（**未定名**，只写"refcount 胶水"） |
+| `0x907300` | 慢路径 | `Lazy` 初始化胶水（**未定名**） |
+| `0x9bc500`-区 GOT | `0x3c472e` | `memcpy`（形参 `(dst, src, n)`，本轮按形态记，**未定名**） |
+
+## 2. 逐段语义假设（**先写假设，落码时逐条验/否**）
+
+### 2.1 S10 —— 主循环（604 条，本轮重点）
+
+**假设 S10-H1（外层迭代对象）**：外层循环在**一张 32 B 步长的记录表**上迭代，
+起点 `[rsp+0x198]`（首轮 = `S9` 装进去的值）、终点 `[rsp+0x110]`、步长 `+0x20`，
+**退出用等值比较**（`cmp r14,rbx / je`，不是 `>=`）。
+判据：`0x3c3cd0..0x3c3ce4` 五条 + `0x3c3db1` 把当前指针写回同一栈槽 + `0x3c3e20` 从 `[rsp+0x110]` 恢复 `rbx`。
+可证到的：**迭代变量 = 指针**、**步长 = 32 B**、**退出 = 等值**、**每轮把"下一个"写回栈槽**（不是寄存器）。
+**证不到**：这张表一共几条（= 数据，不在函数体内）。
+
+**假设 S10-H2（B/D 两遍扫的是同一张表 A）**：`rbp=[r13+0x18]`、`r14=[r13+0x30]`、
+`eax=~pmovmskb(...)`、组步进 `r13+=0x10 / rbp-=0x200`（0x200 = 16×32 B）⇒
+表 A 是 **hashbrown 表、值 32 B**，B 相与 D 相是**同一个桶扫描器跑两遍**。
+判据：两段指令逐条同形（`0x3c3dd4..0x3c3f70` vs `0x3c4410..0x3c464a`），且都用 `-[k+1]*32` 取元素。
+**⚠ 两遍不完全等价**：B 相在命中后用 `call 0x47dec0` 求 hash，D 相**把同一段算法内联**在
+`0x3c447b..0x3c4633`。⇒ 若假设成立，**两相的 hash 值必须相等**（这是一条可对拍的强约束，见 §6.2）。
+
+**假设 S10-H3（C 相 = "某个 id 的最近点 + 阈值"）**：C 相在 `record.+8` 起的 16 B 元素数组上
+①二分出插入点（`+0` 是 f64 键）②在 `0..record.+0x10` 上逐元素算 `hypot(dy,dx)` 取**最小值**
+③与 `[rsp+0xa0]` 的阈值比较、提前退出。**证不到**：`+8` 那个 f64、`xmm2`、阈值三者的物理含义
+（"距离/时间/半径"哪个都不是）——本轮只写"取最小 hypot 并与阈值比"。
+
+**假设 S10-H4（每轮变/不变）**：
+
+| 量 | 每轮变? | 依据 |
+|---|---|---|
+| 迭代指针 `[rsp+0x198]` | **变**（+0x20） | `0x3c3cd0..0x3c3cd8`、`0x3c3db1` |
+| 结果 `Vec` 的 `len` `[rsp+0x20→0x140]` | **变**（+= scratch.len） | `0x3c4734..0x3c4737` |
+| scratch `Vec` 三元组 `[rsp+0x10/0x18/0x20]` | **每轮重置** | `0x3c3cea/0x3c3cf3/0x3c3cfc` |
+| 终点 `[rsp+0x110]` | 不变（每轮从栈槽重载） | `0x3c3e20` 恢复 `rbx` |
+| `[rsp+0x70]`（表 B 指针）/ `[rsp+0x50]`（一个 refcount 槽） | 不变 | 只在 S9 写，S10 内 11 次**只读** |
+| `[rsp+0x40]`（record.key）/`[rsp+8]`（count）/`[rsp+0x38]`（数组基址）/`[rsp+0x100]`（u8） | **每轮变**（依赖当前记录） | `0x3c3daa..0x3c3dce`、`0x3c3f81..0x3c3f99` |
+| `r15`（一个 `Rc` 的 refcount 槽地址） | 不变 | `0x3c3d07` 每轮 `lock cmpxchg [r15]`，段内无对 `r15` 的算术 |
+
+**假设 S10-H5（迭代次数上限）**：
+- 外层 = `([rsp+0x110] - start) / 0x20`（**数据**给出，函数体内**没有**常量上界）；
+- B/D 的桶扫描 = `[表A+0x30]` 组 × 16 桶（数据给出）；
+- C 的二分 ≤ `ceil(log2(record.+0x10)) + 1`（数据给出）；
+- C 的归约 = **恰好 `record.+0x10` 次**（`cmp [rsp+8],r15; jne` 计数式）；
+- 探测位掩码 ≤ 16 次/组（`pcmpeqb` 一次 16 字节）。
+⇒ **函数体内一个常量迭代上界都没有**；全部由 3 个数据长度给出。这条本身是结论。
+
+**假设 S10-H6（提前退出）**：8 条早退，见 §1.3 + §3.2。
+
+### 2.2 S7（`0x3c3a8b..0x3c3bc0`，66 条）
+
+**假设 S7-H1**：S6 的出口把"当前点/上一结果"搬进 `[rsp+0x10..0x28]` 与 `[rsp+0x20]`，
+然后按 `[rsp+0x90]` 的闸分流：闸开 ⇒ 直接走 `0x3c3ace`；闸关 ⇒ 查 `Lazy(0x9c3988)` 再 `xchg [rdi],0`
+（refcount 递减）→ `dealloc`（`0x528070`，`edx=1`）→ 把 S3 的 32 B 表 `memcpy` 进结果 Vec
+（`shl rdi,5` / `shl rdx,5`）→ 再释放一次 → `0x3c3b88..0x3c3bc0` 进入 S8 的线性扫描。
+**判据**：`0x3c3aa1 movdqa [rsp+0x10]`、`0x3c3ad8 xchg dword [rdi],eax; cmp eax,2`、
+`0x3c3b28..0x3c3b3b`（`dst=[rsp+0x60]+len*32`、`n=len*32` → 与 `0x3c472e` 同一个 memcpy 槽）。
+**证不到**：`[rsp+0x90]` 这个闸的语义（= config+0x38 的障碍光栅化开关？**未证**）。
+
+### 2.3 S9（`0x3c3c50..0x3c3cd0`，20 条）
+
+**⚠ 段内 `0x3c3c50..0x3c3c80` 是内联数据，不是指令**（线性反汇编在这 48 字节上出的是
+`add byte ptr [rax-0x39],cl` 一类垃圾；真正的指令从 `0x3c3c80` 起）。
+**假设 S9-H1**：`config+0x3a == 0` 的旁路 = **换一组来源**重新绑定 S10 要用的四样东西：
+`r13=[config+0x10]`、`rcx=[config+0x18]` ⇒ `[rsp+0x70]=rcx`（表 B）、`[rsp+0x1a0]=rcx+0x38`（hasher 键）、
+`[rsp+0x50]=r13`（refcount 槽）、`[rsp+0x110]=rbx+r14`（**迭代终点**）、`ebp=1`，然后直接进 S10 的头。
+判据：`0x3c3c85..0x3c3cc0` 十条。
+**证不到**：`rbx`/`r14` 在进入 S9 时的值（来自 S8 的线性扫描），所以"终点 = start + 0x20×n"里的
+`n` 具体是哪张表的长度 —— **推断，缺 S8 的返回值证据**。
+
+### 2.4 S11（`0x3c4848..0x3c4940`，40 条）
+
+**假设 S11-H1**：把累加结果 Vec 从 `{cap@0x130, ptr@0x138, len@0x140}` 搬到
+`{cap@0x10, ptr@0x18, len@0x20}`（六条 mov），然后 `cmp rbx,2; jae 0x3c53bd` 分流；
+`len<2` 时 `0x3c48b9` 先 `call 0x94ecd0` 取一个 `Lazy` 句柄（`cmp byte [rax+0x10],1` + refcount 递增），
+再造一个 `[rsp+0xb0..0xd8]` 的 5 字结构，然后按 `len`（0 或 1）进 S12 的逐元素循环。
+判据：`0x3c4876..0x3c48b3`、`0x3c48b9..0x3c4917`。
+**证不到**：`0x3c53bd` 之后的语义（属 S18 地址区间，本轮**不碰**）。
+
+### 2.5 S12 / S13（hashbrown 探测）
+
+**假设 S12/S13-H1**：两段是**同一个 hashbrown `find` 的两次实例化**，元素 **4 字节**
+（`shl r9,2`、`cmp r8d,[r10-4]`）⇒ `HashSet<u32>::contains`（或 `HashMap<u32,()>`）；
+唯一差别是**键来源寄存器**：S12 用 `[r13]`、S13 用 `[rbp]`。
+判据（机核）：把两段头部的指令流逐条对比 —— **30 条里只有 6 条不同，且 6 条全部是
+（分支目标 / 键来源 / nop 填充）三类**，见 §6.3 的 `--diff-hb`。
+**证不到**：两张表在游戏语义里各是什么（S12 那张按 `0x43e390` 插入、S13 那张不清空 —— 见 §3.4）。
+
+## 3. 值级对拍方案（**能到哪层报哪层**；这一节是本轮"逐位"的门槛）
+
+T115 的 L-A 是"段内叶算术"。本轮沿用同一执行体（`tools/crossarch_emu.py::X86` →
+`analysis/gwemu.py`）+ 同一个范式，但**扩到"带内存形状"的段**（自己造表），因为 S10 里头
+只有这么几块是**确定性可复现**的：
+
+| 记号 | 对象 | 入/出参契约（逐条读自指令流） | 期望档位 |
+|---|---|---|---|
+| **V1** | S10 的**内联 SipHash-1-3**（`0x3c446c..0x3c4633`，止于 `0x3c3fb0`） | 入：`r15→{k0@+0x38,k1@+0x40}`、`[rsp+0xf8]=u32`；出：**`rsi` = 64 位 hash** | **逐位** |
+| **V2** | `0x47dec0`（同一算法的 out-of-line 版） | 入：`rdi→{k0,k1}`、`rsi→u32`；出：`rax` | **逐位**（并作 V1 的正对照：同一输入必须同值） |
+| **V3** | S12/S13 的 hashbrown 探测（`0x3c4940..` / `0x3c4a50..`） | 入：`rax=hash(h1 原始)`、`rcx=ctrl`、`rdx=mask`、`xmm0=h2 广播`、`rsi=组步长(0)`、键寄存器；出：命中的**桶下标**（或未命中） | **逐位** |
+| **V4** | `hypot` 的两处调用（`0x3c41b6`/`0x3c42b2`） | 入：`xmm0=dy, xmm1=dx`；出：`xmm0` | **逐位**（先判 `0x887090` 是不是 `hypot`） |
+| **V5** | C 相的"二分 + 最小 hypot"整体（`0x3c4030..0x3c42f7`） | 需先造：16 B 元素数组 + `record` 结构 + `hypot` hook | 能做就 **逐位**，否则**明确写 blocked + 缺什么** |
+
+**V5 的诚实条款**：V5 依赖 V4 的 `hypot`。若 `0x887090` 的语义只能证到"行为像 hypot"，
+V5 的结论**不许**写"整段逐位"，只能写"在 hypot 已识别的条件下逐位"。
+
+**不做**：整函数 end-to-end（T115 已预注册为"大概率做不到"，本轮同样不做；
+理由：需要现搭 hashbrown 士兵表 + 4 张 `Lazy` 全局表 + `RefCell` 借用状态，成本远超收益）。
+
+## 4. 落码计划（每段一个 commit，每段至少一条可验证断言）
+
+| commit | 段 | 落什么 | 断言来源 |
+|---|---|---|---|
+| 1（本文件） | — | 预注册 + `tools/heavy2_s10.py` + `fixtures/f3_heavy2_s10_bbmap.tsv` | 块图/回边可现算 |
+| 2 | **S10 / V1+V2** | `sip13_hash_u32(k0,k1,v)`（内联版）+ 与 `fixtures/f3_heavy2_rest_truth.tsv` 逐行回放 | V1/V2 **逐位** |
+| 3 | **S10** | 循环骨架：`iter_records`（32 B 步长 + 等值退出）、`Phase` 早退谓词、`ResultRecord`/`ScratchRecord` 两个 32 B 记录的字段布局 | §1 的指令地址 + §2.1 的 H1/H4/H5 |
+| 4 | **S12/S13 / V3** | `hashbrown_probe_u32`（探测层）+ 与真机器码逐行回放 | V3 **逐位** |
+| 5 | **S10 / V4+V5** | `closest_approach`（二分 + hypot 最小值）+ 逐行回放（若 V5 跑不起来 ⇒ 只落 `hypot` 一处 + 写 blocked） | V4/V5 |
+| 6 | **S7 / S9 / S11** | 三个"搬运/闸/分流"段各一个函数（**只落指令能自证的部分**） | 反汇编地址 + 结构不变式 |
+| 7 | docs | `docs/06` §175 | — |
+
+**红线**：`src/` 里**不许**写裸 vaddr 当"我实现了它"的证据（会抬 P2 假 F1，见 `docs/06` §123.5）。
+vaddr 只写进**能自证其实现**的注释；段清单进 `fixtures/`。
+
+## 5. 预期读数（做完回头对；对不上就照实写）
+
+| 量 | 改前 | 预期 |
+|---|---|---|
+| F3（527 分母内） | 111 | **111**（`0x3c2bc0` 已在 T115 从 F3 移出；本轮只**加深**已落函数，**不加** F1 分子） |
+| 口径 A（含 na，527） | 346 | **346**（本轮不加分子） |
+| **口径 B（剔 na，426，招牌）** | **346** | **346** |
+| 严格 1:1（276/527） | 276 | **276** |
+| 三轴 `fire/batch/batch_conv` | 647/647/637 | **647/647/637**（本轮不改行为路径，只加独立函数 + 测试 ⇒ 应当一位不动；**退了立刻停下报告**） |
+
+**本轮的正确性主张不靠这三个数**（它们不动是**预期**，不是成果）：
+成果是 §6 的 N/N 逐位对拍 + 段清单从"未知"变成"指到第几块缺什么"。
+
+## 6. 判据集合（全部可机核）
+
+| 记号 | 判据 | 机核命令 |
+|---|---|---|
+| **K1** | S10 块图可复算：112 块 / 597 块内指令 / 40 条回边 | `tools/heavy2_s10.py --tsv` 再跑，diff 为空 |
+| **K2** | S12 与 S13 的探测头**同形**：30 条里差异 ≤ 6 条且全部属（分支目标/键源/nop） | `tools/heavy2_s10.py --diff-hb` |
+| **K3** | 值级真值可复算：`fixtures/f3_heavy2_rest_truth.tsv` 由真机器码现跑生成，`--check` 逐字节一致 | `tools/heavy2_rest_truth.py --check` |
+| **K4** | Rust 侧回放：`include_str!` 读 K3 的夹具，逐行比 `to_bits()` 全等 | `cargo test --offline heavy2_rest` |
+| **K5** | 不动行为：三轴 647/647/637 | 见 §8 |
+| **K6** | 文档改动只追加一节 | `docsec.py check docs/06-verification.md` + `check_doc_refs.py` rc=0 |
+
+## 7. 明确**不做**的事
+
+1. 不重写 T115 已落的 S1–S6/S8/S14–S19（只在其上**加深注释与断言**，不动行为）。
+2. 不动 `src/math_function.rs`（t128/t125）、`src/graphwar_path_calculator.rs` /
+   `graphwar_function_evolutionator.rs`（t128）、`client/**`、`docs/guide/**`、门槛/护栏、
+   `fixtures/na_ledger_full.tsv`。
+3. 不把"行为等价的模型"写成"逐条还原的函数体"：`观测` 的结构 + `逐位` 的数值**分开标**。
+4. 不追求整函数 end-to-end（理由见 §3）。
+5. **不改 `tools/function_coverage.py`** / `fixtures/function_coverage.tsv`（计分工具与生成物是别人的地盘）。
+
+## 8. 门槛（做完必跑，读数原样进 `docs/06` §175）
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.cargo-target          # ⚠️ 本工作树自己的（不与主树共用）
+cargo test --offline                              # 目标 1850/0/1ignored
+cargo test --offline --features gdext-bindings     # 目标 2017/0/1
+python3 tools/coverage_matrix.py --check
+python3 tools/check_doc_refs.py                    # rc=0
+python3 tools/docsec.py check docs/06-verification.md
+python3 tools/function_coverage.py --check         # 必须 OK
+python3 tools/boundary_audit.py --check            # mismatch 0
+# 三轴（语料 = 冻结快照 401 份回放，目录 403 条目）
+R=.reference/replays/gw2-replays-snapshot/replays
+cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fire  --policy default --json f.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json b.jsonl
+cargo run --release --offline -q --example batch_conv   -- --dir $R --policy strict --drive batch --json c.jsonl
+```
+
+## 9. 风险与已知陷阱
+
+1. **注释里写裸地址会抬 P2 假 F1**（`docs/06` §123.5）⇒ 落码后**必须**重跑
+   `function_coverage.py` 的生成链并逐行 diff，确认没有新的 F1。
+2. **`0x3c3c50..0x3c3c80` 是内联数据**：任何"按 S9 段起址线性反汇编"的结论都会是垃圾。
+   ⇒ 本轮所有 S9 引用**只从 `0x3c3c80` 起**。
+3. **两遍扫（B/D）不是简单重复**：D 相把 hash 内联了，所以"两遍结果相同"是一条
+   **可证伪的强约束**（§6.2）。如果对拍发现两遍 hash 不同，说明我对 B 相 `0x47dec0` 的理解错了。
+4. **`hypot` 不是 `sqrt`**：`hypot` 有溢出/下溢保护，`sqrt(x²+y²)` 没有。
+   ⇒ 用 `sqrt(x*x+y*y)` 顶替在 1e200 量级就会**不同**，这种替换**不许**写"等价"。
+5. **工作树不能共用 `CARGO_TARGET_DIR`**（会漂条数）。
+
+## 10. 勘误记录（跑完后追加，**不许改上面的正文**）
+
+（待填）
