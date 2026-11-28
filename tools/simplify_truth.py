@@ -684,9 +684,17 @@ def main():
             print("  %-5s 红 %d 条：%s" % (k, len(n2[k]), ",".join(n2[k][:14]) + ("…" if len(n2[k]) > 14 else "")))
         print("\n== N4（机扫我方是否已有等价折叠）==")
         hits = control_n4()
-        print("  命中 %d 行" % len(hits))
-        for p, why, ln in hits[:20]:
+        # 落码之后本文件自己也会被扫到（`simplify_recursive`/`evaluate_token` 就在里面），
+        # 所以按文件拆两半报：**只有「本轮之外」那半才能回答"我方是不是早就有一份"**。
+        mine = [h for h in hits if os.path.join(ROOT, "src", "math_function.rs") in h[2]]
+        other = [h for h in hits if h not in mine]
+        print("  总命中 %d 行 = 本轮落码的 src/math_function.rs %d 行 + **本轮之外 %d 行**"
+              % (len(hits), len(mine), len(other)))
+        print("  ⇒ 回答「我方早就有没有一份」只看**本轮之外**那 %d 行：" % len(other))
+        for p, why, ln in other[:20]:
             print("    [%s] %s" % (why, ln[:150]))
+        if mine:
+            print("  （本轮新增 %d 行略 —— 那是 T125 自己的实现，不算「已有的等价实现」）" % len(mine))
         return
 
     rows, blocked = run_cases(oracle)
