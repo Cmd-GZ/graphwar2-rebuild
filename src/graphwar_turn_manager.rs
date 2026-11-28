@@ -626,6 +626,12 @@ pub struct TurnManager {
     /// （远端事件处理器 `0x3e2830` 没接），一把关掉会让画面一具都不画。模块文档 §7.4。
     sequential_fallback: bool,
     empty_roster: EmptyRoster,
+    /// `TurnData[+0x20]`（= x86 `[ArcInner+0x38]`）：`set_end_of_turn_tick` 的**第 1 个实参**
+    /// （"有没有时限"，只用到它的最低位与"是否为 0"）。初值 0（没有写者时读 0）。
+    end_of_turn_timer: u32,
+    /// `TurnData[+0x24]`（= x86 `[ArcInner+0x3c]`）：`set_end_of_turn_tick` 的**第 2 个实参**
+    /// （回合截止 tick）。初值 0。
+    end_of_turn_tick: u32,
     /// 订阅名（`new` 的两条，顺序 = 调用序，`观测`）。
     pub subscribed: Vec<&'static str>,
     /// 发件箱（判别值；载荷由 [`TurnDecision`] 返回）。
@@ -650,6 +656,8 @@ impl TurnManager {
             mode: TurnMode::default(),
             sequential_fallback: true,
             empty_roster: EmptyRoster::default(),
+            end_of_turn_timer: 0,
+            end_of_turn_tick: 0,
             subscribed: SUBSCRIBED_EVENTS.to_vec(),
             outbox: Vec::new(),
         }
@@ -750,6 +758,73 @@ impl TurnManager {
     pub fn set_turn_mode(&mut self, mode: TurnMode) {
         self.mode = mode;
         self.outbox.push(Event::TurnModeInfo);
+    }
+
+    /// `GraphwarTurnManager::set_end_of_turn_tick`（x86 **`0x463170`**，
+    /// FDE `0x463170..0x463339`，**457 B**；arm64 侧 360 B 的同类符号）。
+    ///
+    /// 写两个 `u32` 进 `TurnData`，然后发一条 **tag 49 = [`Event::EndOfTurnInfo`]**。
+    ///
+    /// ```text
+    /// 46317e  mov  r14,[rdi+0x18]              ; TurnManager 的数据在 ArcInner 里（见下）
+    /// 463182  lea  rbx,[r14+0x10]
+    /// 46318d  lock cmpxchg dword ptr [r14+0x10], 1   ; 期望 0 ⇒ Mutex::lock（0=未锁 1=已锁 2=争用）
+    /// 463193  jne  463255                       ; 争用 ⇒ 慢路径（463260 call 0x8f5cc0 futex）
+    /// 463199  mov  r15,[rip+…] -> 0x9c3988      ; 全局（panic 计数那一类）
+    /// 4631b1  movzx eax,byte ptr [r14+0x14]     ; ← Mutex 的 **poison** 字节
+    /// 4631b6  test al,al ; jne 46329c           ; 中毒 ⇒ 记 poisoning（std Mutex 同形）
+    /// 4631be  mov  dword ptr [r14+0x38],esi     ; arg1 → TurnData+0x20
+    /// 4631c2  mov  dword ptr [r14+0x3c],edx     ; arg2 → TurnData+0x24
+    /// 4631c6  mov  r12,[rdi+8]                  ; 事件队列（RcInner）
+    /// 4631ca  cmp  qword ptr [r12+0x10],0 ; jne panic   ; 队列 RefCell borrow_mut
+    /// 4631e0  not sil ; 4631e3 and sil,1 ; 4631e7 shl sil,2 ; 4631eb inc sil
+    ///                                           ; ⇒ sil = ((!arg1)&1)*4 + 1 = 1 或 5
+    /// 4631ee  mov  qword ptr [r12+0x10],-1      ; borrow_mut
+    /// 4631fe  cmp  byte ptr [r14+0x38],0        ; arg1 的低字节 == 0 ?
+    /// 463203  je   463209
+    /// 463205  mov  eax,dword ptr [r14+0x3c]     ; ⇒ payload.u32 = arg1≠0 ? arg2 : 0
+    /// 463209  mov  dword ptr [rsp+8],eax        ; 记录 +0x08 = u32
+    /// 46320d  mov  byte ptr [rsp+0xc],sil       ; 记录 +0x0c = u8（TimeMode 判别值，见下）
+    /// 463212  lea  rax,[r13+0x32]               ; r13 = 0x7fff…ffff ⇒ tag 0x8000…0031 = 49
+    /// 46321d  call qword ptr [rip+…] slot 0x9bac80 -> 0x3d3530   ; GraphwarEventQueue::add_event
+    /// 463223  inc  qword ptr [r12+0x10]         ; 归还队列 borrow_mut
+    /// 46323b  xchg dword ptr [rbx],eax ; 46323d cmp eax,2 ; je 4632d9
+    ///                                           ; Mutex::unlock（旧值 2 ⇒ 唤醒等待者）
+    /// ```
+    ///
+    /// **结构发现（本轮新证）**：`[self+0x18]` 是 `Arc` 的 inner，而 `[inner+0x10]` 是
+    /// **`std::sync::Mutex` 的 futex 状态**（`lock cmpxchg` 0→1、`xchg …; cmp 2; je` 是解锁侧）、
+    /// `[inner+0x14]` 是它的 **poison 字节** ⇒ **`GraphwarTurnManager` 的数据是
+    /// `Arc<Mutex<TurnData>>`**，`TurnData` 从 `inner+0x18` 起。这同时解释了
+    /// 本文件既有的两个观测：`set_turn_mode` 的 `[r14+0x70]` = `TurnData+0x58`、
+    /// 以及本函数的 `[r14+0x38]/[r14+0x3c]` = `TurnData+0x20/+0x24`
+    /// （正好紧接 `current`（`TurnData+0x18`，8 字节）之后）。
+    ///
+    /// payload 的 u8 是 `((!arg1)&1)*4+1` —— 只吃 `arg1` 的**最低位**：奇 ⇒ **1**、偶 ⇒ **5**。
+    /// 按 [`TimeMode`] 的判别值读就是 `Timer1m`(1) / `TimerInf`(5)（**推断**：
+    /// 没有符号或字符串直接把这一格钉到 `time_mode`；但 `timer_on != 0 ⇒ 有截止 tick、
+    /// 否则 tick 记 0` 这条与 `docs/07` 里 `TimerInf` 那档 `end_of_turn_tick = 0` 的
+    /// 真报文样本一致）。
+    ///
+    /// 档位：**观测**（两个字段偏移 / tag 49 / payload 两格 / Mutex 四段全部逐条可指）。
+    pub fn set_end_of_turn_tick(&mut self, timer_on: u32, tick: u32) {
+        // 0x463170 本函数起点；FDE 0x463170..0x463339
+        self.end_of_turn_timer = timer_on; // 0x4631be → TurnData+0x20
+        self.end_of_turn_tick = tick; // 0x4631c2 → TurnData+0x24
+        self.outbox.push(Event::EndOfTurnInfo); // 0x463212 tag 49 / 0x46321d add_event
+    }
+
+    /// 上一次 [`TurnManager::set_end_of_turn_tick`] 要发的 `EndOfTurnInfo` 载荷：
+    /// `(end_of_turn_tick, time_mode)`。
+    ///
+    /// 两个格子都按指令算（`0x4631fe`–`0x46320d`），不是我方猜的：
+    /// `end_of_turn_tick = if timer_on != 0 { tick } else { 0 }`、
+    /// `time_mode = ((!timer_on)&1)*4+1`（1 或 5）。
+    pub fn end_of_turn_payload(&self) -> (u32, u8) {
+        let tick = if self.end_of_turn_timer != 0 { self.end_of_turn_tick } else { 0 };
+        // 0x4631e0 not / 0x4631e3 and,1 / 0x4631e7 shl,2 / 0x4631eb inc
+        let mode = ((!self.end_of_turn_timer) & 1) * 4 + 1;
+        (tick, mode as u8)
     }
 
     /// 玩家**出场序表**（`TurnData[+0x8]/[+0x10]`，只由 [`TurnManager::set_turn`] 追加）。
@@ -1958,5 +2033,50 @@ mod event_flow_tests {
         assert_eq!(tm.outbox_len(), 2);
         assert!(tm.outbox.iter().all(|e| *e == Event::TurnInfo));
         assert_eq!(replayed[0].soldier_id(), Some(1), "还没转过 ⇒ 游标在 0，current() 是 soldiers[0]");
+    }
+
+    // -- T119：`set_end_of_turn_tick`（`0x463170`）--------------------------------
+
+    /// 有截止 tick 时：`end_of_turn_tick` = 第 2 个实参，`time_mode` 判别值 = **1**。
+    ///
+    /// 真值来源三条指令：`0x4631be mov [r14+0x38],esi` / `0x4631c2 mov [r14+0x3c],edx`
+    /// （两个 Store 的先后与落位）+ `0x4631e0 not sil` → `0x4631e3 and sil,1` →
+    /// `0x4631e7 shl sil,2` → `0x4631eb inc sil`（`sil = 1` 当且仅当 arg1 是奇数）。
+    #[test]
+    fn set_end_of_turn_tick_keeps_the_tick_when_timed() {
+        let mut tm = TurnManager::new();
+        tm.set_end_of_turn_tick(1, 3685); // Timer1m 档 + 真实报文里的那个 tick
+        assert_eq!(tm.end_of_turn_payload(), (3685, 1));
+        assert_eq!(tm.outbox_len(), 1);
+        assert_eq!(tm.outbox[0], Event::EndOfTurnInfo, "tag 49（0x463212 lea rax,[r13+0x32]）");
+    }
+
+    /// 无时限（第 1 个实参 = 0）时：`end_of_turn_tick` 记 **0**、`time_mode` 判别值 = **5**。
+    ///
+    /// 真值来源：`0x4631fe cmp byte ptr [r14+0x38],0` + `0x463203 je 0x463209` ——
+    /// 第一格为 0 时**跳过** `0x463205 mov eax,dword ptr [r14+0x3c]`，于是 payload 的 u32
+    /// 保持 0。这与线上真报文 `EndOfTurnInfo{end_of_turn_tick:0, time_mode:"TimerInf"}`
+    /// 的样本一致（`src/_scaffold/protocol.rs` 的 `emit_end_of_turn` 用例）。
+    #[test]
+    fn set_end_of_turn_tick_zeroes_the_tick_when_untimed() {
+        let mut tm = TurnManager::new();
+        tm.set_end_of_turn_tick(0, 3685);
+        assert_eq!(tm.end_of_turn_payload(), (0, 5), "无限时 ⇒ tick 记 0、判别值 5");
+        assert_eq!(tm.outbox[0], Event::EndOfTurnInfo);
+    }
+
+    /// 只吃**最低位**：`arg1 = 2`（偶）走的是"无限时"那条 ⇒ tick 记 0、判别值 5。
+    ///
+    /// **反面对照**：如果实现按 `arg1 != 0` 判"有没有时限"（图省事的写法），这条会红。
+    /// `0x4631fe cmp byte ptr [r14+0x38],0` 用的是**整字节**判 0，而 `0x4631e0 not/and`
+    /// 用的是**最低位**，两条判据在 `arg1 = 2` 上**不同**。
+    #[test]
+    fn set_end_of_turn_tick_uses_the_low_bit_for_the_mode_but_byte_zero_for_the_tick() {
+        let mut tm = TurnManager::new();
+        tm.set_end_of_turn_tick(2, 100);
+        assert_eq!(tm.end_of_turn_payload(), (100, 5), "偶 ⇒ 判别值 5，但第 1 格非 0 ⇒ tick 保留");
+        tm.set_end_of_turn_tick(3, 200);
+        assert_eq!(tm.end_of_turn_payload(), (200, 1), "奇 ⇒ 判别值 1");
+        assert_eq!(tm.outbox_len(), 2);
     }
 }
