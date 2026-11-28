@@ -1,0 +1,159 @@
+# fixtures/isonturn_plan.txt —— T124 预注册（分支 agent/isonturn-source，基线 67ab8bd = T120）
+#
+# ## 这份文件是什么
+#
+# T120（docs/06 §168）把「渲染侧读到的是哪个函数」钉清了，但**故意没动代码**：
+#   · `get_current_turn_players` 0x4627c0 / `get_current_turn_soldiers` 0x463460 —— 全 `.text` 的
+#     `call rel32` 为 0（唯一接触点是 turn_manager 自己的包装 0x463340 / 0x4633xx，见 P1-2）；
+#   · 渲染侧读的是 `is_on_turn` 0x462b50 —— 唯一 `call rel32` = 0x4b31ac ∈ `EntityDrawer::draw`；
+#   · 体内 = `id ∈ soldiers ∪ players`，两支都覆盖。
+#
+# 本轮（T124）要做三件 T120 没做的事：① 逐指令把语义钉死（含比较边界）；② 自己找"同时回合 + 多士兵"
+# 样本（不复用 lead / T120 的抽样口径）；③ 按判据决定"换源落不落码"并量像素。
+#
+# **时间戳纪律**：本文件在任何一次「样本扫描 / 代码改动 / 像素采集」之前写定并单独 commit。
+# 已经读过的反汇编（P1 的取证）**不是**判据来源，判据没有因任何读数而改（若有改，登记在本文件 §勘误）。
+#
+# ---------------------------------------------------------------------------
+# P1 —— is_on_turn 的**真值语义**（逐指令，证据档 = 观测；报告要逐条给地址）
+# ---------------------------------------------------------------------------
+#
+# P1-1  `is_on_turn` = `GraphwarTurnManager::is_on_turn(&self, id: u32) -> bool`
+#       入口 0x462b50（FDE 0x462b50..0x462c07，= `tools/addr_probe.py fde 0x462b50` 的读法）。
+#       报告必须给出：① 两条 sret 调用（soldiers / players）的地址；② 两个循环的比较指令与
+#       循环上界（是 `==` 还是 `>=`/`>`；边界是 len 还是 len-1）；③ 两个集合的**短路顺序**
+#       （soldiers 先还是 players 先）；④ 都未命中时的返回值指令。
+#       判据：以上 4 项**每项都能指到一条指令地址**，否则本项记为「没读清」而不是猜。
+#
+# P1-2  「两个 getter 无人调用」这条**负结论**必须自己做**正对照**：
+#       正对照 = 同一个扫描器扫一个**已知有调用者**的函数（用 0x462b50 自己：必须报 0x4b31ac；
+#       再补 0x454950 `get_alive`：必须报 0x4b3199）。正对照不过 ⇒ 负结论作废、重扫。
+#
+# P1-3  调用点语义：0x4b31ac 前后 40 条指令里，`is_on_turn` 的返回值（eax→ebx）被谁消费、
+#       落在哪个分支上（弧？箭头？两者？）。报告要给出消费那条指令的地址与目标标签。
+#       判据：**能指到指令**；指不到就写「门 2 的作用点未证」，不许写成"用来画准备圈"。
+#
+# P1-4  我方实现是否同语义：`src/graphwar_turn_manager.rs::TurnManager::is_on_turn` +
+#       它依赖的两个 getter（顺序支 / 同时支）。判据：逐支对照 P1-1 的 4 项，
+#       一致 = 「一致（观测级）」；不一致 = 逐条列差异。
+#
+# ---------------------------------------------------------------------------
+# P2 —— 我方**现在**的 HUD / 渲染判据（要在报告里逐处点名 file:line）
+# ---------------------------------------------------------------------------
+#
+# P2-1  准备圈（渲染）：`client/src/screens/play_screen.gd::_sync_entities()` 里
+#       `_replay_mode` ⇒ 所有 alive 士兵；否则 ⇒ **单个** `_active_soldier_idx`。
+#       `EntityDrawer::gate_attach` / `gate_query_enabled` 在 `client/src/**` **没有调用点**
+#       ⇒ 就算 attach 了也不生效（`draw` 走 prep 成员近似；`pos_table` 在客户端是空的）。
+#       ⚠️ 本轮要自己复核这两条（attach 无调用点的 grep + pos 表是否有写者）。
+# P2-2  HUD「轮到谁」：`_apply_online_turn()` 读 `room["turn"]`（线上载荷）⇒ `_online_turn_player`；
+#       容器那一台 TurnManager 只用来做 `_online_turn_check()` 对账（只记账不改行为）。
+# P2-3  开火闸：`_online_can_fire()` = `_online_turn_player == _my_player_id`。
+#       （本轮**不动**它：原版开火闸的位置没有取证，改它就是拿推断当结论。）
+#
+# ---------------------------------------------------------------------------
+# P3 —— 「同时回合 + 多士兵」样本：**可复算判据**（先定口径，再跑）
+# ---------------------------------------------------------------------------
+#
+# 语料：`.reference/replays/gw2-replays-snapshot/replays`（冻结快照，**只读**，403 个条目
+#       = 401 份回放 + MANIFEST.tsv + SHA256SUMS；语料指纹由 fixtures/guardrails.json 登记，
+#       本轮**不新增、不移动**任何文件）。
+#
+# 四套口径全部要报数（口径之间不许互相替代）：
+#   S-1  `last`      = 每份回放里**最后一条** `TurnModeInfo` 的值（T120 用的口径）。
+#   S-2  `any_sim`   = 每份回放里**出现过至少一条** `SimultaneousTurns` 就计同时。
+#   S-3  `first`     = 每份回放里**第一条** `TurnModeInfo` 的值（东道主 handshake 后的第一帧）。
+#   S-4  `sim_turn`  = **同时回合那一刻真的有 ≥2 具士兵**：存在一个 `TurnInfo`（或 `SoldierInfo`
+#       之后的一帧），其时刻的当前模式 == SimultaneousTurns，且该时刻活着的士兵数 ≥2。
+#       士兵数怎么算：`SoldierInfo` 计数 − 已发生的 `EntityRemoved`（按 entity/soldier id 精确扣），
+#       **不**用"回放里出现过几个 soldier_id"这种高估口径。
+#
+# 可施工样本（P3-A，用于落码/自检的**标准样本**）的最低要求：
+#   S-4 为真 且 至少两条 `TurnInfo` 落在同时回合区间内 ⇒ 记 `sim_turn` 样本。
+#   若一个都没有 ⇒ 进 P5 降级方案，**并写清"为什么找不到"**（逐条排除：是否语料根本没有同时回合、
+#   是否同时回合只在 1 士兵局出现、是否移除事件把士兵扣到只剩 1 …）。
+#
+# 与既有读数的**对账义务**：T120 报「390 份含 TurnModeInfo、last 顺序 299 / 同时 91（逐条 660/168）」，
+#   lead 报「抽样前 60 份 0 份同时」。本轮必须给出：
+#   · 自己的 401 份全量读数（四口径）；
+#   · 前 60 份（按文件名排序）里 S-1 的计数 —— 若也为 0，说明**抽样顺序偏差**（文件名 = 时间戳，
+#     同期样本可能是同一种局），不是 T120 错；
+#   · 若自己的数与 T120 差 >±2 份，必须定位到"哪几份不同、为什么不同（口径差别在哪个字段）"。
+#
+# ---------------------------------------------------------------------------
+# P4 —— 换源：做什么、判据说清楚
+# ---------------------------------------------------------------------------
+#
+# 换源对象 = **渲染侧的回合判据**（不是 HUD 文本、不是开火闸）：
+#   原版：`EntityDrawer::draw` 的门 = `get_alive(id) != 0` ∧ `is_on_turn(id)`（0x4b3199 / 0x4b31ac）。
+#   我方：GDScript 里自己挑环集合（replay = 全部活着的；联机/本地 = 单个 `_active_soldier_idx`）。
+#
+# 落码方案（**最小改面**，两处各一个 commit）：
+#   C1（Rust，`src/entity_drawer.rs`，只动判据接线）：prep 代偿路径在 `gate_query_enabled`
+#      且 attach 成功时，也按 `GateManagers::passes(id)` 过滤（原版那两道门与路径无关）；
+#      未 attach / 开关关 ⇒ 与改前**逐字相同**（回退路径保留）。
+#   C2（客户端，`play_screen.gd` 回合/渲染判据几行）：**联机支**把环集合从
+#      "单个 `_active_soldier_idx`" 换成"所有可画实体 + attach 门"，让 `EntityDrawer` 用真判据过滤；
+#      `_replay_mode` 与**本地局**支**不动**（理由：回放事件不进容器 ⇒ turn manager 空 ⇒ 一环不画，
+#      那是既定遗留；本地局没有容器实例）。C2 若实测环消失/像素暴增 ⇒ **回滚 C2**、只留 C1 + 判据。
+#
+# 验收判据（A1–A4，全都要报）：
+#   A1  语义正确性：Rust 单测覆盖 ① 顺序单士兵 ⇒ 只有那一具真 ② 同时多士兵 ⇒ 每玩家那一具都真
+#       ③ 不在两个集合 ⇒ 假 ④ 玩家 id 那一支（players 分支）也算真 ⑤ 空表全假。
+#       期望值来源 = 反汇编（P1-1 的 4 项），**不是**我方输出。
+#   A2  像素不变（顺序单士兵 fixture）：`match_ready` 三次中位 ∈ [0.070, 0.100] % 且 L2 = 0 块；
+#       `match_play` 三次中位 ≤ 0.080 % 且 L2 = 0 块；并报三次读数与极差。
+#       **判"没变差"用同原版帧 A/B**（同一份原版帧、只换 .so，和 T120 §168.7.3 同法），
+#       不用跨轮数字相减。
+#   A3  同时回合的**收益**：有 S-4 样本 ⇒ 采一帧两侧对拍（新增 flow 若需要就另立题目，本轮若
+#       时间不够就只做 headless 语义断言）；没有 S-4 样本 ⇒ 按 P5 降级，**不许**把"顺序样本没变差"
+#       写成"同时回合也对"。
+#   A4  门槛：selftest 757/0/1skip（missing=0 silent=0）、headless 14 脚本 1979/0、
+#       cargo 1821/0/1ignored、gdext 1986/0/1ignored、三轴 fire 647 / batch 647 / batch_conv 637
+#       一位不退、coverage_matrix --check OK、check_doc_refs rc=0、docsec check 通过、
+#       boundary_audit --check OK。
+#
+# 停帧相位纪律（T117 §164.5.3 留档：单次读数抖到 0.668 %）：
+#   · 像素**必须**多轮（3 次）取中位数，并报三次读数与极差；
+#   · 原版侧显式 `--settle-boot 14`（T120 §168.7.1 的坑）；
+#   · 两侧串行、私有 Xvfb 1920×1160×24 TCP；
+#   · 极差 > 0.5 % ⇒ 视为踩到相位抖动，**加采集轮数**而不是挑一个好看的读数。
+#
+# ---------------------------------------------------------------------------
+# P5 —— 降级方案（"找不到同时回合样本"时怎么交差）
+# ---------------------------------------------------------------------------
+#
+# D1  Q1 语义（P1）与 Q2 判据（P2）**不受影响**，照常交付。
+# D2  A1 的语义验收改用**合成局面**：headless 里直接给容器那台 TurnManager
+#     `set_turn_mode(SimultaneousTurns)` + 逐玩家 `set_turn(player, soldier)`，
+#     再读 `gate_on_turn` / `gate_current_soldiers` 断言"每玩家那一具都算在回合内"。
+#     这条**不构成像素证据**，只证明"我方换源后的判据与反汇编语义一致"。
+# D3  A2（像素不变）照常做 —— 它只要求"顺序 fixture 没变差"，不需要同时样本。
+# D4  A3 的收益**明确标注未验**：写清"同时回合多环的收益没有真帧证据，下一轮需要一份
+#     同时回合的对局帧（来源：真机打一局同时回合 / 或脚本化服务器把 TurnModeInfo 设成
+#     SimultaneousTurns 后再采两侧帧）"，并在 docs/06 的遗留里点名。
+# D5  若 P3 结论是"语料里根本没有同时回合样本" ⇒ 必须**证伪式**地写：
+#     给出四口径计数 + 一条反例检查（随机抽 5 份人工核对事件流里有没有 SimultaneousTurns），
+#     不许只写"没找到"。
+#
+# ---------------------------------------------------------------------------
+# P6 —— 不许动的东西（写死）
+# ---------------------------------------------------------------------------
+#
+# fixtures/frame_diff_thresholds*.txt、fixtures/guardrails.json、fixtures/frame_match_events.txt、
+# fixtures/frame_capture_freeze_plan.txt、tools/frame_capture.py、tools/frame_diff.py、
+# tools/match_serve.py、src/game.rs、src/graphwar_game_state_manager.rs、src/graphwar_level_generator.rs、
+# docs/00-status.md、docs/HANDOVER.md、README.md、docs/coverage-matrix.*（生成物除外：src/ 变了要重跑）、
+# recovered-src/**（只读）、冻结回放快照（只读，不新增/不移动）。
+# 允许改：src/_scaffold/play_flow_class.rs、client/src/screens/play_screen.gd（回合/渲染判据几行）、
+# 必要时 src/entity_drawer.rs（只动判据接线）、本文件与新建 fixtures、docs/06（追加 §169）。
+#
+# ---------------------------------------------------------------------------
+# P7 —— 范围声明
+# ---------------------------------------------------------------------------
+#
+# · 主工作区只读；不 merge / 不 push master；只 push `agent/isonturn-source`。
+# · `client/src/screens/play_screen.gd` 属 AGENTS.md 里的"禁区"，本任务书明确允许"回合/渲染判据几行"
+#   ⇒ 若要过 `tools/merge_check.py`，需在报告里显式声明（同 T120 §168.1 E4）。
+# · 动 `src/_scaffold/**` ⇒ 必须 `cargo build --features gdext-bindings` → `cp .so` →
+#   `godot --headless --path client --import` 三步，否则客户端跑旧内核。
