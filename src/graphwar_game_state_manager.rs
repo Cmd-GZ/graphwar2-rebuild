@@ -464,10 +464,22 @@ pub struct ManagerBytes {
     /// * 元素是**士兵 id**：retain 的谓词拿元素去查 `GraphwarSoldierManager` 那张
     ///   `soldier_id → owner_id` 表的 key（`docs/06` §161.2 的指令清单）。
     ///
-    /// ⚠️ **我方没有"登记"这一半的落点**：往这张表里 push 的代码在
-    /// `request_update_function`（`0x475f50`，F1）一族里，而我方把提交收集放在
-    /// `graphwar_game_server`（`src/game.rs:1135` 的横幅）。所以本字段在 `Match` 上由
-    /// **接线层填**（测试里手工填），本模块只负责"摘人 + 判空"。
+    /// **写点已定名**（`docs/06` §165，T118 补齐）：
+    /// * **登记（整表替换）**：[`Self::refresh_pending_fire`] = `set_state`（`0x4780c0`）
+    ///   在状态 **2 `WaitingForFunctions` / 4 `SynchronizingResults`** 两支里，把本表
+    ///   **整表 ← `TurnManager::get_current_turn_soldiers()`**（旧缓冲区先 `__rust_dealloc`）；
+    /// * **摘除（按玩家）**：[`Self::request_fire_function`] 的 `Vec::retain`（`0x4754c0`）；
+    /// * **清空**：`fire_functions`（`0x470eb0`，arm64 `0x4a7218` `str xzr,[x25,#0x58]`，
+    ///   清之前先按表逐条广播 33）。
+    ///
+    /// ⚠️ **T114（`docs/06` §163.9 遗留 3）的前提已被本轮证伪**：往这张表"登记"的代码
+    /// **不在** `request_update_function`（`0x475f50`）一族里 —— 那个函数整条（x86 `0x3c8` B /
+    /// arm64 `0x394` B，两个架构逐指令读完）只写 `GraphwarFunctionManager` 的函数表，
+    /// **一处都没有**写 `data+0x48/+0x50/+0x58`（见 §165.3 的负对照 N1）。
+    /// 所以登记路径**不需要**动 `src/game.rs`，本模块就是它的原版归属。
+    ///
+    /// 三字偏移（`+0x48` cap / `+0x50` ptr / `+0x58` len）由 ≥4 个独立读写点互证，
+    /// 详见 [`Self::refresh_pending_fire`] 的文档。
     pub pending_fire: Vec<u32>,
     /// 数据 **`+0x11c`**：**本管理器是不是"权威侧"（server）**（T114 落码时新增，见 `docs/06` §161）。
     ///
@@ -1031,6 +1043,76 @@ impl Match {
         // ④ 表空 ∧ 服务端 ⇒ 原版在这里尾调 fire_functions
         let auto_fire = bits.pending_fire.is_empty() && bits.is_server;
         FireFunctionPlan { fired, auto_fire, events }
+    }
+
+    /// 原版 `GraphwarGameStateManager::set_state`（**`0x4780c0`**，`0x22d` = 557 B）里
+    /// **与待开火表（数据 `+0x48`）有关的那一段** —— 这就是 T114（`docs/06` §163.9 遗留 3）
+    /// 留下的"登记半边"：**进 `WaitingForFunctions` / `SynchronizingResults` 时，整表 ← 本回合的士兵表**。
+    ///
+    /// 逐条指令（x86 `0x4780c0`；arm64 `0x4ae398` / `0x28c` = 652 B 逐段同形，符号名由未 strip
+    /// 的 arm64 `.symtab` 钉死为 `GraphwarGameStateManager::set_state`）：
+    ///
+    /// ```text
+    /// 0x4780cc  mov byte [rdi+0x120], bpl      ; ① 先落状态字节（`GameState::index()`）
+    /// 0x4780fa  lea rdi,[r14+0x18] / 0x478111 call *[0x9bac80]=0x3d3530
+    ///                                          ; ② add_event(tag `0x8000_0000_0000_001E` = 30 GameStateInfo{state})
+    /// 0x47811b  cmp bpl, 2   ; je 0x4781a0     ; ③-a 状态 2 = WaitingForFunctions ⇒ 走刷新
+    /// 0x478125  cmp eax, 4   ; je 0x47815c     ; ③-b 状态 4 = SynchronizingResults ⇒ 走刷新
+    /// 0x47812a  cmp eax, 6   ; jne 0x47823c    ; ③-c 状态 6 = EndingGame 是另一段（胜负字节 `+0x11f`，
+    ///                                          ;      我方在 §7 的 `LevelRules` 一族里，不在本函数）
+    /// 0x4781a0  lea rdi,[rbx+0xe0] / 0x4781a7 call 0x46ce20
+    ///                                          ; ④ get_module_wk::<GraphwarTurnManager>（wk 单态）
+    /// 0x4781dd  call 0x463460                  ; ⑤ TurnManager::get_current_turn_soldiers() -> Vec<u32>
+    ///                                          ;    （x86 真名已由 `docs/02` §22.3 系列定过）
+    /// 0x4781e2  lea r15,[rbx+0x48]             ; ⑥ 表的三字结构体起点 = data+0x48
+    /// 0x4781e6  mov rsi,[rbx+0x48]             ;    旧 **cap**（三字第 1 个）
+    /// 0x4781ea  test rsi,rsi / je 0x478202     ;    cap == 0 ⇒ 没有缓冲区，不用释放
+    /// 0x4781ef  mov rdi,[rbx+0x50]             ;    旧 **ptr**（第 2 个）
+    /// 0x4781f3  shl rsi,2 / 0x4781f7 mov edx,4 ;    size = cap·4 / align = 4 ⇒ **元素是 u32**
+    /// 0x4781fc  call *[0x9ba5a0]=0x528070      ;    __rust_dealloc(旧 ptr, cap·4, 4)
+    /// 0x478202  mov rax,[rsp+0x20]             ; ⑦ 新 **len**
+    /// 0x478207  mov [r15+0x10], rax            ;    data+0x58 = len
+    /// 0x47820b  movups xmm0,[rsp+0x10]
+    /// 0x478210  movups [r15],xmm0              ;    data+0x48/+0x50 ← {cap,ptr}（16 字节整块搬）
+    /// ```
+    ///
+    /// ⇒ 语义 = **"换到这两个状态时，待开火表 := `get_current_turn_soldiers()`"**；是**替换**
+    /// （旧缓冲区先 free），**不是** push/append，**不查重、不排序**（顺序 = 被调者返回的顺序）。
+    ///
+    /// 表的三字偏移（`+0x48` cap / `+0x50` ptr / `+0x58` len）由 **≥4 个独立读写点互证**：
+    /// 本函数 ⑥⑦；`request_fire_function` 的 `lea rdi,[rbx+0x48]` + `cmp qword [rbx+0x58],0`；
+    /// `fire_functions`（arm64 `0x4a71c8` 读 `+0x58` / `0x4a71d0` 读 `+0x50` / `0x4a7218` 清 `+0x58`）；
+    /// `report_fired_function`（arm64 `0x4ab5ec` / `0x4ab5f4` / `0x4ab67c`）。
+    /// 同一形状在数据 `+0x78/+0x80/+0x88`（`skip_votes`，见 [`ManagerBytes::skip_votes`]）上重复出现
+    /// ⇒ 本构建的 `Vec` 三字次序是 **(cap, ptr, len)**（`retain` 的入口实参 `&data+0x48` 与它按 `+8` 取
+    /// ptr、按 `+0x10` 取 len 完全自洽）。
+    ///
+    /// 证据档：**逐位**（两架构指令序列 + 五个立即数 `2 / 4 / 6 / 30 / (size=cap·4, align=4)`
+    /// + 三个被调者 `0x46ce20`(wk 单态) / `0x463460`(真名) / `0x528070`(`__rust_dealloc`) 全部定名）。
+    ///
+    /// ⚠️ **架构差异**（不是证据缺口）：
+    /// * 原版自己 `get_module_wk::<TurnManager>()` 再调 `get_current_turn_soldiers()`；我方把
+    ///   **本回合士兵表**当入参（与 [`Self::request_fire_function`] 把 `&SoldierTable` 当入参同一手法）；
+    /// * 原版 ② 那条 `GameStateInfo`(30) 由**调用方**发（本函数只做表这一半，避免重复发 30）。
+    ///
+    /// ⚠️ **T114 的前提在这里被证伪**：往这张表"登记"的代码**不在** `request_update_function`
+    /// （`0x475f50`）一族里 —— 那个函数整条（x86 `0x3c8` B / arm64 `0x394` B）**一处都没有**写
+    /// `data+0x48/+0x50/+0x58`（见 `docs/06` §165.3 的负对照 N1）。所以我方**不需要**动 `src/game.rs`。
+    ///
+    /// 返回值 = 是否命中闸门（= 表是否被替换）。
+    pub fn refresh_pending_fire(
+        &mut self,
+        bits: &mut ManagerBytes,
+        state: GameState,
+        turn_soldiers: &[u32],
+    ) -> bool {
+        // ③ 只在这两个状态里刷新（`0x47811b cmp bpl,2` / `0x478125 cmp eax,4`，其余整条跳过）
+        if state != GameState::WaitingForFunctions && state != GameState::SynchronizingResults {
+            return false;
+        }
+        // ⑥⑦ 整表替换（真值先 `__rust_dealloc` 旧缓冲区再整块写入；语义等价于直接覆盖）
+        bits.pending_fire = turn_soldiers.to_vec();
+        true
     }
 
     /// 原版 `GraphwarGameStateManager::request_change_team`（**`0x473e50`**，`0x343` = 835 B）
@@ -2299,6 +2381,63 @@ mod gap_f3_tests {
         let plan = m.request_fire_function(&mut bits2, ready, &other, 10);
         assert!(plan.fired.is_empty());
         assert_eq!(bits2.pending_fire, vec![1]);
+    }
+
+    /// `set_state`（`0x4780c0`）的**登记半边**：**状态 2 / 4 ⇒ 待开火表整表 ← 本回合士兵表**。
+    ///
+    /// 期望值来源（逐条指到指令，判据 R3.1：**只来自反汇编常数/分支**）：
+    /// * `0x47811b cmp bpl,2` + `0x478125 cmp eax,4` + `0x47812a cmp eax,6` ⇒ 只有两个状态刷新
+    ///   （第三支 6 是 `EndingGame` 的胜负字节，不碰这张表）；两个判别值就是
+    ///   `GameState::index()` 的 2 / 4，且 `Event::GameStateInfo` 的线上 tag = 30；
+    /// * `0x4781e2 lea r15,[rbx+0x48]` + `0x478207 mov [r15+0x10],rax` ⇒ 是**整表写**
+    ///   （旧 cap 非 0 时先 `__rust_dealloc(ptr, cap·4, 4)`，`0x4781f3 shl rsi,2` / `0x4781f7 mov edx,4`）
+    ///   ⇒ **替换**，不是 append；也不查重（`0x478210 movups` 是 16 字节整块搬，中间没有逐元素比较）。
+    #[test]
+    fn set_state_replaces_pending_fire_only_in_the_two_gated_states() {
+        // ②–④ 的 tag 立即数（`0x478103 lea rax,[r15+0x1f]` ⇒ 30）
+        assert_eq!(Event::GameStateInfo.wire_tag(), 30, "set_state 发的状态事件 = 30");
+        // 闸门判别值：从 `set_state` 的两个 cmp 立即数读出来（2 / 4）
+        assert_eq!(GameState::WaitingForFunctions.index(), 2);
+        assert_eq!(GameState::SynchronizingResults.index(), 4);
+
+        let mut m = match_with("gw2");
+        // 本回合士兵表（顺序 = `get_current_turn_soldiers()` 的返回顺序；故意不排序、含重复）
+        let turn = [7u32, 3, 7, 9];
+
+        // ① 两个闸门状态都整表替换
+        for st in [GameState::WaitingForFunctions, GameState::SynchronizingResults] {
+            let mut bits = ManagerBytes { pending_fire: vec![99, 98], ..Default::default() };
+            assert!(m.refresh_pending_fire(&mut bits, st, &turn), "{st:?}");
+            assert_eq!(bits.pending_fire, vec![7, 3, 7, 9], "{st:?}：整表替换 + 保序 + 不查重");
+        }
+
+        // ② 闸门之外的状态：一格不动（含 `EndingGame`=6 —— 它的那一段是胜负字节，不碰这张表）
+        for st in [
+            GameState::Connecting,
+            GameState::Setup,
+            GameState::CalculatingResults,
+            GameState::ExecutingResults,
+            GameState::EndingGame,
+            GameState::Disconnected,
+        ] {
+            let mut bits = ManagerBytes { pending_fire: vec![99, 98], ..Default::default() };
+            assert!(!m.refresh_pending_fire(&mut bits, st, &turn), "{st:?}");
+            assert_eq!(bits.pending_fire, vec![99, 98], "{st:?}：闸门没过 ⇒ 表一格不动");
+        }
+        // 反面对照（R3.3）：同一份非空表 + 闸门外状态 ⇒ 仍是原值（删掉闸门这条必红）
+        let mut bits = ManagerBytes { pending_fire: vec![1], ..Default::default() };
+        assert!(!m.refresh_pending_fire(&mut bits, GameState::Setup, &[]));
+        assert_eq!(bits.pending_fire, vec![1], "反面对照：闸门外不许被空表覆盖");
+
+        // ③ 空表也照样替换成整表（替换不是"只在旧表非空时"）
+        let mut bits = ManagerBytes::default();
+        assert!(m.refresh_pending_fire(&mut bits, GameState::WaitingForFunctions, &turn));
+        assert_eq!(bits.pending_fire, vec![7, 3, 7, 9]);
+
+        // ④ 本回合没有士兵（例如单人局无兵）⇒ 表被替换成空，而不是保留旧值
+        let mut bits = ManagerBytes { pending_fire: vec![5, 6], ..Default::default() };
+        assert!(m.refresh_pending_fire(&mut bits, GameState::SynchronizingResults, &[]));
+        assert!(bits.pending_fire.is_empty(), "整表替换 ⇒ 旧值必须消失");
     }
 
     /// `request_change_team`（`0x473e50`）：**玩家翻面 + 换队色 + 名下士兵跟着翻面**，
