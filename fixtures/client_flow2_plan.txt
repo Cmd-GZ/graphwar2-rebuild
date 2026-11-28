@@ -216,18 +216,62 @@
 # 6. 改前基线（**先测，再改**；数字以实测为准，本表在改码前填）
 # ---------------------------------------------------------------------------
 #
+# ⚠️ 填表动作发生在改码之后（排版问题），但**每一条读数都是改码前采集的**：
+#    探针读数、selftest、像素三件都在 `src/_scaffold/play_flow_class.rs` /
+#    `client/src/screens/play_screen.gd` 动手之前跑完，采集目录/命令见各行。
+#
 # | 项 | 改前读数 | 命令 |
 # |---|---|---|
-# | cargo | 待填 | `cargo test --offline` |
-# | gdext | 待填 | `cargo test --offline --features gdext-bindings` |
-# | selftest | 待填 | `bash client/run.sh selftest` |
-# | headless 14 脚本 | 待填 | `client/tools/*_check.gd` |
-# | 三轴 fire / batch / batch_conv | 待填 | `replay_attrib --drive fire|batch` / `batch_conv --policy strict` |
-# | `match_ready` / `match_play` | 待填 | `frame_capture.py --flow match --stop-plan` ×2 + `frame_diff.py` |
-# | 容器那台的同时回合支读数 | 待填 | 引擎内临时脚本（P3-2） |
+# | `cargo test --offline` | 1790 / 0 / 1 ignored（78 个测试二进制） | `cargo test --offline`（汇总 `grep -E '^test result'` 后求和） |
+# | `cargo test --offline --features gdext-bindings` | 1950 / 0 / 1 ignored | 同上 + `--features gdext-bindings` |
+# | `selftest` | **757 / 0 / 1 skipped**，`missing=0(silent 0)`（需先 `cargo build --example serve_match`，否则 681 且 2 skip） | `bash client/run.sh selftest` |
+# | headless 14 脚本 | **1979 / 0** | `client/tools/*_check.gd` 逐个跑 |
+# | 三轴 fire / batch / batch_conv | **647 / 647 / 637**（种类 1075/1080、变好 128 / 变差 0） | 见 §161.8 ② |
+# | `match_ready` | **2 099 px / 0.0943 %**（L2 0 块、bbox `265,782,1738,1156`） | 两侧 `--flow match --stop-plan` + `frame_diff`（`.agent-work/v/`） |
+# | `match_play` | **1 570 px / 0.0705 %**（L2 0 块、bbox `265,556,1738,1156`） | 同上 |
+# | 容器那台的同时回合支读数 | **`[1, 2, 229]`**（`TurnInfo{229,230}` 之后；演示玩家 1/2 泄漏） | 引擎内探针（改前版：`has_online_begin_match=false`） |
+#
+# 改后读数与解释见 `docs/06` §161.5（含像素相位抖动的同代码对照 §161.5.3）。
 #
 # ---------------------------------------------------------------------------
 # 7. 勘误 / 范围偏离 / 任务书前提被证伪（**只追加，不删原文**）
 # ---------------------------------------------------------------------------
 #
-# （跑完填本节）
+# ### E1 任务书前提被证伪（本轮最值钱的一条）
+#
+# 任务书说「`set_turn` 接不了，缺 ①联机局生命周期的 `TurnManager` 实例」，隐含"写路径没接"。
+# **实测：写路径早就通了** —— `src/graphwar_remote_event_handler.rs::dispatch` 的 `TurnInfo` 臂
+# 在 T49（commit `b8173fb`，2026-11-26，**早于 §150 两天**）就已经调
+# `w.turn_manager().borrow_mut().set_turn(...)`；改前探针实测 `last_calls=turn_manager::set_turn`、
+# `applied=1`，载荷真的落进了容器那台（只是那台是演示装配的）。
+# ⇒ 缺的不是接线，是**实例的生命周期**。见 `docs/06` §161.1 E1 / §161.3。
+#
+# ### E2 `src/_scaffold/root_wiring.rs` 不在写范围
+#
+# 演示装配（含 `DEMO_PLAYERS` 灌进 `TurnManager` 那一段）在 `root_wiring.rs`，不在本文件的
+# §0 允许清单里 ⇒ 不改它。改用它的**公开口** `RootWiring::container()` + `add_module` 换掉那一台，
+# 语义与原版 `0x517cbe`/`0x517cc9` 两步同形（预先登记在 §3 P2-1）。
+#
+# ### E3 像素采集的相位抖动（自审发现，已写进 `docs/06` §161.1 E4 / §161.5.3）
+#
+# `match_play` 的停帧是 `ours_ftick=+6.0`。**同一份改后代码**三次采集里，有一次读到
+# **0.668 %（L2 2 块）**、另两次与改前那轮一致（0.064 % / L2 0 块，两次之间只差 415 px）。
+# 那次 0.668 % 的 13 869 px 全在弹道曲线区（bbox `785,558–1006,862`）= 曲线"已揭示/未揭示"两个相位。
+# ⇒ **不是本轮改动造成的**（同代码对照），但**后续任何 `match_play` 单次读数都不足以定论**。
+# 本轮取"两次一致"的读数，异常读数一并留档（§161.5.3）。
+#
+# ### E4 本轮不动 `src/graphwar_turn_manager.rs`
+#
+# §0 说它"仅当证据指到它"才动。证据**没指到它**：`set_turn`（`0x4638f0`）我方早就实现且写入目标
+# 逐条对得上（T67 + T104 §150.3.2），本轮一行没改。
+#
+# ### E5 注册必须**按连接幂等**（预注册没写这条，属于落地时发现的必要条件）
+#
+# `App` 在联机局里调 `begin_match()` **两次**（`_on_net_joined()` 与 `_on_net_game_started()`），
+# 而 `fixtures/frame_match_events.txt` 的 `TurnInfo`（第 119 行）**早于** `GameStateInfo{WaitingForFunctions}`
+# （第 121 行）⇒ 第一次注册后 `set_turn` 已经写过，第二次再注册（空表）会把它抹掉。
+# 落地方式：用**连接身份**（`_online_turn_session != _online_session`）做判据，`_online_teardown()` 里作废。
+# 证据：`T117_PROBE=1` 跑 selftest 的联机组，`register_begin` 每局只出一次、每条 `turn_check`
+# `ok=true / mismatches=0`（读数见 `docs/06` §161.5.4）。**判据主体（P2-2 的"早于任何 TurnInfo"）未改**，
+# 本条是它的必要补丁。
+#
