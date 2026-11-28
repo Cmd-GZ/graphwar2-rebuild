@@ -483,6 +483,25 @@ pub struct ManagerBytes {
     /// 三字偏移（`+0x48` cap / `+0x50` ptr / `+0x58` len）由 ≥4 个独立读写点互证，
     /// 详见 [`Self::refresh_pending_fire`] 的文档。
     pub pending_fire: Vec<u32>,
+    /// 数据 **`+0x60`**（cap）/ **`+0x68`**（ptr）/ **`+0x70`**（len）的 `Vec<u32>`：
+    /// **同步阶段还在等结果的连接 id 表**（T128 落码时新增，见 `docs/06` §175）。
+    ///
+    /// 只登记**一处**证据（`观测`）：`handle_connection_removed_event`（`0x477540`）末尾
+    /// ```text
+    /// 0x47780a  mov rax,[rbx+0x28] ...   ← 上一条 Vec（data+0x18 基 = players）的 retain
+    /// 0x477847  mov rax,[rbx+0x70]       ; len
+    /// 0x477854  mov rdx,[rbx+0x68]       ; ptr
+    /// 0x477860  cmp dword [rdx+rcx*4], ebp ; 线性找这个 connection_id
+    /// 0x4778c0  mov [rbx+0x70], rcx      ; 写回新 len（= Vec::retain 的压实写回）
+    /// 0x477913  test rcx,rcx / jne 0x477920
+    /// 0x477918  mov rdi,rbx / call 0x472470   ; ★ len == 0 ⇒ execute_results
+    /// ```
+    /// ⇒ (cap@`+0x60`, ptr@`+0x68`, len@`+0x70`)，元素 = **connection id**（拿来跟事件里的 id 比）。
+    ///
+    /// ⚠️ **语义是推断**：本条只观测到"连接移除时从这张表里摘掉自己、摘空就触发
+    /// `execute_results`"，**没有**观测到它的写入点（不在本轮 16 条的范围里，未做 xref 全扫）。
+    /// ⇒ 名字按最合理的解释起，**不当结论用**。
+    pub sync_waiting: Vec<u32>,
     /// 数据 **`+0x11c`**：**本管理器是不是"权威侧"（server）**（T114 落码时新增，见 `docs/06` §161）。
     ///
     /// 证据链（`观测`，三段独立）：
@@ -700,6 +719,112 @@ impl Match {
             events.push(Event::ConnectionRemoved);
         }
         events
+    }
+
+    /// 原版 `GraphwarGameStateManager::handle_connection_removed_event`
+    /// （**`0x477540`**，FDE `0x477540..0x477adb` = `0x59b` = 1 435 字节，7 个 `panic::Location`）。
+    ///
+    /// 订阅 4 的处理器（`new` 里 `0x477d94` 以 `edx=0x18` 订阅 `connection_removed_event`）。
+    /// 真值这一个函数回答的是**"一条连接断了之后，这个房间要替它做几件事"**。
+    ///
+    /// ## 全函数逐指令（`tools/addr_probe.py dis 0x477540`）
+    ///
+    /// ```text
+    /// 47755b  lea rax,[r12+7]                 ; r12 = 0x7fff…  ⇒ tag word = …006
+    /// 477560  cmp qword [rsi],rax / jne panic  ; ① 只接 tag 6 ConnectionRemoved
+    /// 47756c  mov ebp,[rsi+0x20]               ; ② 载荷 u32 = connection_id（消费者口径 event+0x20）
+    /// 47756f  lea r14,[rdi+0xe0] / call 0x46d8c0 ; ③ get_module_wk::<GraphwarPlayerManager>
+    /// 4775a1  mov rdx,[rax+0x48]               ; ④ 数据 +0x30 = 玩家数（items）
+    /// 4775ae..477603  遍历玩家表求 **value 的最小值**
+    ///                                         ;    hashbrown 迭代 + `0x47762d cmovb r8d,r10d`
+    ///                                         ;    （`[bucket-4]` = entry 的第二个 u32 = connection_id）
+    /// 47765c  test rdx,rdx / setne r15b        ; ⑤-a has_players = (items != 0)
+    /// 477663  cmp r8d,ebp / sete r13b          ; ⑤-b is_min = (min_connection == 本事件 id)
+    /// 477671  call 0x46d8c0（再取一次同一个模块）
+    /// 4776a9..4776e5  闭包环境 = {cid, cid, &cid}
+    /// 4776f9  call 0x3bf230                    ; ⑥ 单态化的 filter+collect：把"value == cid"的
+    ///                                         ;    **key（player_id）**收成 Vec<u32>
+    /// 477740  …循环每个 player_id（步长 4）：
+    /// 477744  mov r12,[rbx+0xa0] / cmp [rbx+0x90] ;   往 data+0x90 基的 Vec 里 push
+    /// 47776c  mov [rbx+0xa0],r12                  ;   （`removed_entities`，已登记）
+    /// 477797  mov [rsp+0x58],r13d                 ;   载荷 +0x08 = player_id
+    /// 4777a1  mov [rsp+0x50],0x800000000000000e   ;   tag 14 = EntityRemoved
+    /// 4777ab  call add_event                      ; ⑦ **每个** player_id 发一条 EntityRemoved(14)
+    /// 47780a  mov rax,[rbx+0x28] / [rbx+0x18]     ; ⑧ data+0x18 基的 Vec<u32>（players）的 retain
+    /// 477820  cmp dword [rdx+rcx*4],ebp           ;    谓词 = 元素 != cid ⇒ 摘掉这条连接
+    /// 4778c0  mov [rbx+0x28],rcx                  ;    压实后写回 len
+    /// 477847  mov rax,[rbx+0x70]                  ; ⑨ data+0x60 基的 Vec<u32>（sync_waiting）的 retain
+    /// 477860  cmp dword [rdx+rcx*4],ebp           ;    同样摘掉 cid
+    /// 47790f  mov [rbx+0x70],rcx
+    /// 477913  test rcx,rcx / jne 0x477920
+    /// 477918  call 0x472470                       ; ★ **摘空 ⇒ execute_results**
+    /// 477920  and r14b,r12b / je 0x47795b         ; ⑩ `has_players & is_min`
+    /// 477943  add r15,0x4a                        ;    tag word = …049 = 73 ClearBansRequest
+    /// 477951  call add_event                      ;    发一条 **ClearBansRequest(73)**
+    /// ```
+    ///
+    /// ## 语义（一句话）
+    ///
+    /// **一条连接断了之后这个房间做四件事**：
+    /// ① 把**属于这条连接的所有玩家**逐条播 `EntityRemoved`(14) 并记进"+待移除实体表"；
+    /// ② 把这条连接从两张 `Vec<u32>` 里摘掉（`players` = data+0x18 基、
+    /// `sync_waiting` = data+0x60 基）；
+    /// ③ **同步等待表被摘空 ⇒ 触发 `execute_results`**（= 全员到齐就结算）；
+    /// ④ 若**断的是"最小 connection_id"那条连接（= 房主）且房间里还有玩家**，
+    /// 再播一条 **`ClearBansRequest`(73)**（房主走了 ⇒ 清掉封禁）。
+    ///
+    /// ## 与 T111/§171 的关系：那两条"我方没有这个概念"的判断**只对了一半**
+    ///
+    /// §171.5 记的是"我方 `Match` 没有'连接 → 实体'的映射，也没有 `connection_removed` 的入口
+    /// ⇒ 要写就是新行为"。本轮实测：**"连接 → 实体"的映射不需要我们自己造** —— 它本来就在
+    /// `GraphwarPlayerManager` 那张 `player_id → connection_id` 表里（本文件已复原，
+    /// `players_of_connection` 就是同一个语义），函数只是**把它取出来**。
+    /// 所以本条不引入新行为，只是把原版这段控制流摆回来；`execute_results` 与
+    /// `EntityRemoved` 的**消费侧**都已存在（[`Match::execute_results`] /
+    /// [`GraphwarPlayerManager::handle_entity_removed_event`]）。
+    ///
+    /// ## 我方落法 / 差异（照实记）
+    ///
+    /// * 接收者/入参同 [`Match::handle_new_connection_event`]：数据块
+    ///   ([`ManagerBytes`]) 与玩家表由入参传（`Match` 里没有这些字段）。
+    /// * ⑨ 的"触发 `execute_results`"我方**不直接调用**：原版 `0x472470` 只吃 `self`，
+    ///   而我方 [`Match::execute_results`] 的签名要 `(shots, outcomes, now_tick)` —— 那三样
+    ///   本函数拿不到（它们在上层 `fire_functions` 的调用点）。⇒ 只落**触发条件**，
+    ///   在返回值的 `settle` 字段里交代，由接线层决定何时真调（与
+    ///   [`RemovePlayerRequest::ban`] 同一约定）。
+    /// * ⑥ 的 `filter+collect` 用 [`GraphwarPlayerManager::players_of_connection`]（同一个语义）。
+    /// * 证据档：**观测**（控制流/常量/被调者全部指到指令）。没有值级对拍：整函数依赖
+    ///   `Rc<RefCell<事件队列>>` + 模块容器 + 玩家表三样活状态，不可隔离执行 ⇒ **不升"逐位"**。
+    pub fn handle_connection_removed_event(
+        &mut self,
+        bits: &mut ManagerBytes,
+        players: &GraphwarPlayerManager,
+        connection_id: u32,
+    ) -> ConnectionRemovedPlan {
+        let mut plan = ConnectionRemovedPlan::default();
+        // ④/⑤：`items`（`+0x30`）与"全表 connection_id 最小值"（`0x4775a1..0x477603`）
+        let has_players = players.len() != 0;
+        let min_conn = players.players.values().copied().min();
+        let is_min = min_conn == Some(connection_id);
+        // ⑥/⑦：属于这条连接的玩家，逐个播 `EntityRemoved` + 记进 `removed_entities`
+        for player_id in players.players_of_connection(connection_id) {
+            bits.removed_entities.push(player_id);
+            self.events.publish(Event::EntityRemoved);
+            plan.events.push(Event::EntityRemoved);
+        }
+        // ⑧：从 `players`（data+0x18 基）里摘掉这条连接
+        bits.players.retain(|&x| x != connection_id);
+        // ⑨：从 `sync_waiting`（data+0x60 基）里摘掉这条连接；**摘空 ⇒ 该结算了**
+        bits.sync_waiting.retain(|&x| x != connection_id);
+        if bits.sync_waiting.is_empty() {
+            plan.settle = true;
+        }
+        // ⑩：`has_players & is_min`（房主那条连接走了，房里还有人）⇒ 播 `ClearBansRequest`(73)
+        if has_players && is_min {
+            self.events.publish(Event::ClearBansRequest);
+            plan.events.push(Event::ClearBansRequest);
+        }
+        plan
     }
 
     /// 原版 `GraphwarGameStateManager::request_axis_mode_change`（**`0x4764b0`**，`0x140` 字节）。
@@ -1483,6 +1608,19 @@ pub struct SoldierCountPlan {
     pub remove: u32,
     /// 删的过程中发出去的报文判别值（每条 [`Event::EntityRemoved`]）。
     pub events: Vec<Event>,
+}
+
+/// `handle_connection_removed_event`（`0x477540`）的判决 + 载荷。
+///
+/// 与原版一一对应：`events` = 体内那 ①⑦⑩ 三处 `add_event` 播出去的东西；
+/// `settle` = ⑨ 的"`sync_waiting` 摘空 ⇒ `call 0x472470 execute_results`"那条触发
+/// （我方不在这里直接调，理由见该方法的"我方落法/差异"）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConnectionRemovedPlan {
+    /// 体内播出去的报文判别值（顺序 = 原版的调用序）。
+    pub events: Vec<Event>,
+    /// 是否该触发结算（`0x477918 call 0x472470`）。
+    pub settle: bool,
 }
 
 /// `request_remove_player`（`0x475590`）的判决 + 载荷。
@@ -3137,5 +3275,69 @@ mod f3_boundary_tests {
         assert!(r2.is_empty(), "满 10 人 ⇒ 无事件（team_manager 的 D 行同口径）");
         assert!(m2.take_outbox().is_empty());
         assert!(bits2.players.is_empty());
+    }
+
+    /// `handle_connection_removed_event`（`0x477540`）的四条语义一次验完。
+    ///
+    /// 期望值来源**全部是反汇编**：
+    /// * `0x4777a1 mov qword [rsp+0x50],0x800000000000000e` ⇒ tag 14 `EntityRemoved`，
+    ///   载荷 `+0x08` = player_id（`0x477797 mov dword [rsp+0x58],r13d`）；
+    /// * `0x477943 add r15,0x4a`（r15 = `0x7fffffffffffffff`）⇒ tag `0x49` = 73 `ClearBansRequest`；
+    /// * `0x477918 call 0x472470` ⇒ 触发结算（`settle`）；
+    /// * `0x4775a1..477603` 的 `cmovb` 求的是**全表 connection_id 的最小值**，
+    ///   而 `0x477663 cmp r8d,ebp / sete` 判"本条事件 id 是不是那个最小值"。
+    #[test]
+    fn connection_removed_emits_entity_removed_per_player_and_clear_bans_for_the_min_connection() {
+        let mut m = match_new();
+        // player 1,2 → conn 7（最小）；player 3 → conn 9
+        let mut pm = GraphwarPlayerManager::new();
+        pm.add_player(1, 7);
+        pm.add_player(2, 7);
+        pm.add_player(3, 9);
+        let mut bits = ManagerBytes {
+            players: vec![7, 9],
+            sync_waiting: vec![7, 9],
+            ..Default::default()
+        };
+        let plan = m.handle_connection_removed_event(&mut bits, &pm, 7);
+        // ① 每个属于 conn 7 的玩家一条 EntityRemoved；⑩ 断的是最小连接且房里还有人 ⇒ 73
+        assert_eq!(
+            plan.events,
+            vec![Event::EntityRemoved, Event::EntityRemoved, Event::ClearBansRequest]
+        );
+        assert_eq!(m.take_outbox(), plan.events, "发件箱与返回同一份");
+        // ② 记进 removed_entities（data+0x90 基）
+        assert_eq!(bits.removed_entities, vec![1, 2]);
+        // ③ 两张 Vec 都摘掉 conn 7
+        assert_eq!(bits.players, vec![9]);
+        assert_eq!(bits.sync_waiting, vec![9]);
+        // ④ 同步表还剩一个 ⇒ 还不结算
+        assert!(!plan.settle);
+
+        // 再把 conn 9 摘掉 ⇒ 同步表空 ⇒ settle
+        let plan2 = m.handle_connection_removed_event(&mut bits, &pm, 9);
+        // player 3 属于 conn 9；但 conn 9 **不是**最小连接（7 < 9）⇒ 不发 73
+        assert_eq!(plan2.events, vec![Event::EntityRemoved]);
+        assert_eq!(bits.removed_entities, vec![1, 2, 3]);
+        assert!(bits.sync_waiting.is_empty());
+        assert!(plan2.settle, "`0x477918 call 0x472470`：同步表摘空 ⇒ 触发结算");
+    }
+
+    /// ⑩ 的反面：**空玩家表**时 `has_players = false` ⇒ 一条 `ClearBansRequest` 都不发
+    /// （`0x47765c test rdx,rdx / setne` 那个 `r15b`），也不会有 `EntityRemoved`。
+    #[test]
+    fn connection_removed_with_empty_player_table_is_silent() {
+        let mut m = match_new();
+        let pm = GraphwarPlayerManager::new();
+        let mut bits = ManagerBytes {
+            players: vec![4],
+            sync_waiting: vec![],
+            ..Default::default()
+        };
+        let plan = m.handle_connection_removed_event(&mut bits, &pm, 4);
+        assert!(plan.events.is_empty(), "没有玩家 ⇒ 没有 EntityRemoved，也没有 73");
+        assert!(bits.players.is_empty());
+        // 同步表本来就是空的 ⇒ 仍然算"摘空"
+        assert!(plan.settle);
     }
 }
