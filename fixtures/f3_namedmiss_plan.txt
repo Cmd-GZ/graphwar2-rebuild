@@ -1,0 +1,127 @@
+# f3_namedmiss_plan.txt —— T114 预注册：F3「named-miss / register-only」5 条逐条判据
+# 冻结时间：2026-11-28（落码**之前**写死；跑完不许为了对上数字改口径）
+# 任务：task-107 / 分支 agent/f3-namedmiss / 工作树 .agent-work/cg/wt-t114
+#
+# 口径前提（本文件只用这三条，不新增口径）：
+#   F 档与分子分母一律以 `fixtures/function_coverage.tsv`（tools/function_coverage.py 生成物）为准；
+#   地址一律 ELF vaddr（RVA），Ghidra = vaddr + 0x100000（只加一次）；
+#   证据四档 = 逐位 / 观测 / 推断 / 未知（AGENTS.md §0.3）。
+#
+# ============================================================================================
+# §1 预注册判据（每条函数"算落了"的门槛，四条全过才算）
+# ============================================================================================
+# C1（边界）真名 + 自己的 vaddr：函数名 = `.symtab`/`function_coverage.tsv` 的第 2 列真名，
+#    函数体第 1 行注释写该函数的 vaddr（本函数自己的地址；**不写没有实现的其他函数的裸地址**，
+#    见 §4 陷阱）。
+# C2（语义）函数体逐条对得上反汇编：分支方向、立即数、字段偏移、tag word 至少各有一条注释指到
+#    具体指令（形如 `0x46xxxx  cmp byte ptr [rdi+0x120], 2`）。
+# C3（单测）≥1 条单测，**期望值来自反汇编读出的常量/分支/字段偏移**（tag word、立即数、
+#    偏移、循环方向），不许来自我方实现的输出；测试里注明哪条指令给出这个期望值。
+# C4（接线）在原版模块文件里（`src/graphwar_*.rs`），不落 `_scaffold/`；对外 API 的形状与
+#    原版签名一一对应（原版拿 manager 弱句柄的地方，我方拿显式 `&T`/`&mut T` 入参，
+#    与 T94 §140、T111 §159 同手法；差异写进注释与 docs/06）。
+#
+# 没做到 C1–C4 的 ⇒ 本轮**不落码**，在 docs/06 §161 逐条写"缺什么"（做不完也要诚实登记）。
+#
+# ============================================================================================
+# §2 五条逐条：现状 / 取证方法 / 期望落点
+# ============================================================================================
+# ---- ① 0x4754c0 GraphwarGameStateManager::request_fire_function（197 B）
+# 现状（T111 §159 登记）：只差两格语义 —— data+0x48 的 Vec 与 data+0x11c 的字节。
+# 取证方法（本轮已预跑，结论见 §3）：
+#   a) arm64 未 strip 版同名符号 0x4ab6c8（224 B）读结构（跨架构互证）；
+#   b) x86 `addr_probe dis 0x4754c0`：闸门 `cmp byte [rdi+0x120], 2`、`get_module_wk`(0x46e580)、
+#      `call 0x3caa20`、`cmp qword [rbx+0x58], 0`、`cmp byte [rbx+0x11c], 0`、`call 0x470eb0`；
+#   c) `0x3caa20` 的真身由 arm64 符号表钉死 = `alloc::vec::Vec<T,A>::retain`（0x3bc2cc）；
+#      闭包体就内联在它体内 ⇒ 谓词、tag word、载荷全部可读；
+#   d) 两格语义用**写点**定：data+0x11c 的写点 = 构造器（x86 0x522d3e / arm64 0x419634），
+#      实参来自 `GraphwarGameStateManager::new` 的 u8 形参；两个调用点立即数
+#      = `GraphwarGameClient::new` 传 **0**、`game_server_thread` 传 **1**。
+# 期望落点：`src/graphwar_game_state_manager.rs` 的 `impl Match`（与 T111 的 4 条同族），
+#   `ManagerBytes` 增两格（pending 士兵表 + is_server），单测放本文件 `mod inline_tests`。
+#
+# ---- ② 0x466c40 GraphwarLevelGenerator::generate_terrain（220 B，register-only）
+# 取证方法：
+#   a) arm64 同名符号 0x3dc164（312 B）；被调者 arm64 0x425d30 =
+#      `GraphwarObstacleManager::generate_obstacles`（=x86 0x3f1e50，0x298 B，分母外）；
+#   b) x86 `dis 0x3f1e50` 读被调者语义：`call 0x3f19a0`（clear_obstacles，已 F1）→
+#      `n = trunc(normal()*7.0+15.0)`（`mulsd @0x19f7e8=7.0` / `addsd @0x19fd40=15.0`）→
+#      `cmp r12d, ebp / cmovle r12d, ebp` = **n = max(n, 入参)** ⇒ 入参 = `min_count`（i32，signed）；
+#   c) 调用点：`level_manager::setup_level_4..7` 的闭包尾跳，立即数 `mov w1, #0xf` = 15（至少 4 关用它）。
+# 期望落点：`src/graphwar_level_generator.rs`（与既有 `generate` 同文件，它就是被调者的循环体）。
+#
+# ---- ③ 0x3e5910 GraphwarRemoteEventHandler::is_leader（360 B，register-only）
+# 取证方法：
+#   a) arm64 同名符号 0x3e995c（360 B），被调者 `get_module_wk` 单态 0x4a3c50；
+#   b) 该单态的型由 `docs/02` §22.3 的 `wk` 列钉死 = `GraphwarPlayerManager`（x86 0x46d8c0）；
+#   c) 体内 = hashbrown 扫控制字节 → 取桶的**第 2 个 u32** 的最小值（x86 `0x3e59dd cmovb`）→
+#      末尾 `test r14,r14 / setne cl`（items != 0）∧ `cmp ebp,ebx / sete al`（min == 入参）→ `and`；
+#   d) 表语义由 `src/graphwar_player_manager.rs` 已复原的内容给出：表 = `player_id → connection_id`。
+# 期望落点：`src/graphwar_remote_event_handler.rs`（该文件已有本条的 register-only 登记，本轮落函数体）。
+#
+# ---- ④ 0x473e50 GraphwarGameStateManager::request_change_team（835 B，named-miss）
+# 取证方法：arm64 同名符号 0x4a9f5c（936 B）+ x86 `dis 0x473e50`；8 条 `panic::Location`
+#   （`fixtures/function_coverage.tsv` 行的 loc 列 + boundary_audit）给出原版源文件行号，
+#   被调者 = `TeamManager::get_team` / `add_to_team` / `ColorManager::add_team_color` / `0x3bf230`。
+# 期望落点：`src/graphwar_game_state_manager.rs` 的 `impl Match`（同族）。
+# 判据：**闸门 + 换队后几件事的顺序与条件**都要能指到指令；只解出"改哪个字段"不算落。
+#
+# ---- ⑤ 0x474490 GraphwarGameStateManager::setup_and_start_game（1396 B，named-miss）
+# 取证方法：同上；7 条 Location、8 个被调者（含 `generate_level_custom 0x466d20`、0x47d650）。
+# 期望落点：`src/graphwar_game_state_manager.rs` 的 `impl Match`。
+# ⚠️ 预注册时为**风险项**：0x574 B（x86 0x574=1396 B）体量是本批最大，若本轮读不全
+#   ⇒ 按 C1–C4 不达标处理，**只登记不落码**，并在 §161 写清卡在哪几条指令/哪个被调者。
+#
+# 优先级（预注册，落码顺序）：① > ② > ③ > ④ > ⑤（= 任务书的 ① > ②，③ 最小，④⑤ 体量大）。
+#
+# ============================================================================================
+# §3 预跑结论（写在落码前，作为"期望值"的来源；若落码时被证伪，在 §161 写"我错了"）
+# ============================================================================================
+# ① request_fire_function：
+#    - data+0x120 = 状态字节，闸门 `== 2`；`turnstate::GameState` 的声明序里 2 = WaitingForFunctions
+#      （1 = Setup 由 `set_player_num_soldiers` 的 `cmpb $0x1,[rdi+0x120]` 独立钉住）。
+#    - 保留谓词（在 `Vec::retain` 里内联，两份循环副本 arm64 0x3bc398 / 0x3bc504）：
+#      `soldier_manager.map[士兵id] == player_id` ⇒ **真/假方向 = 命中就丢弃**（命中路径不写回，
+#      未命中路径 `str w8,[x24,x22,lsl#2]` 写回）⇒ 语义 = "把该玩家的士兵从表里摘掉"。
+#    - 命中时发一条事件：arm64 `mov x9,#0x21; movk x9,#0x8000,lsl#48` ⇒ tag word
+#      = 0x8000_0000_0000_0021 ⇒ 判别值 **33 = FunctionFire**（`docs/07` §3.3：字段 soldier_id: i64），
+#      载荷 = 被摘掉的**士兵 id**（`str w19,[sp,#0x20]`）。
+#    - 尾部：`ldr x8,[x19,#0x58]`（= 该 Vec 的 len）`!= 0` 就返回；否则 `ldrb w8,[x19,#0x11c]`
+#      `tbz #0` ⇒ 0 就返回；否则 `call fire_functions`。
+#    - data+0x11c = 构造期写入的 **is_server**（客户端 0 / 服务端 1，两个调用点立即数）。
+#    - data+0x48 的 Vec：`Vec<u32>`（元素步长 4；`Vec::retain` 内部按 +8 = 元素指针、
+#      +0x10 = len 读，与 `fire_functions` 的 `ldr x9,[x25,#0x58]` / `str xzr,[x25,#0x58]` 互证）；
+#      元素是**士兵 id**（谓词拿它查士兵表的 key）。语义 = "已登记、还没开火的士兵"表。
+# ② generate_terrain：入参 = `min_count`（i32）；语义 = 清空障碍表 + 随机散布
+#    `n = max(trunc(normal()*7+15), min_count)` + 逐个落圆。已被 `setup_level_4..7` 以 15 调用。
+# ③ is_leader：`items != 0 && min(table.values()) == 入参`；入参 = **连接 id**（表的 value）。
+#    ⇒ "连接 id 最小的玩家是 leader"（与 `request_remove_player` 的 min 扫描同源，T111 已落那条）。
+#
+# ============================================================================================
+# §4 陷阱（预注册时写死，落码时逐条对照）
+# ============================================================================================
+# P1 `function_coverage.py` 的 P2 判据：源码注释里出现某个**还没实现**的函数的裸地址会让它被判成
+#    F1/F2（T71 §123.5 / T94 §140.7 D3 / T111 各踩一次）⇒ 本轮只在注释里写：
+#    (a) 本函数自己的 vaddr；(b) 已经 F1 的被调者地址（落码前已核：0x46e580 / 0x46e9c0 /
+#    0x46d8c0 / 0x46ebe0 = get_module_wk 单态 F1、0x3f19a0 = clear_obstacles F1、
+#    0x470eb0 = fire_functions F1）。**分母外/未实现的地址一律只写进 docs/06 §161**。
+# P2 `src/game.rs` 是合并禁区 ⇒ 本轮一行不改；需要 Match 状态时按 T111 的手法**当入参传**。
+# P3 不碰 t115 的三个 calculator / client/** / 生成物 tsv / 门槛护栏。
+# P4 门槛（每个 commit 后至少跑一次 cargo；收尾全跑）：
+#    cargo 1790/0/1ignored、gdext 1950/0/1ignored、coverage_matrix --check OK、
+#    check_doc_refs rc=0、docsec check docs/06 通过、三轴 fire 647 / batch 647 / batch_conv 637、
+#    boundary_audit --check mismatch 0。条数**只许增不许减**。
+#
+# ============================================================================================
+# §5 复跑命令（每条都能原地跑；PY = 工作树的 .reference/venv/bin/python）
+# ============================================================================================
+# PY=$PWD/.reference/venv/bin/python
+# $PY tools/arm64_sym.py find 'request_fire_function|generate_terrain|is_leader|request_change_team|setup_and_start_game'
+# $PY tools/addr_probe.py fde  <x86 vaddr>          # FDE 真实范围（本文件 §2 的字节数即出自这里）
+# $PY tools/addr_probe.py dis  <x86 vaddr>          # 反汇编 + 串/GOT/Location 注解
+# $PY tools/addr_probe.py locs <x86 vaddr>          # 本函数引用的 panic::Location（行号）
+# $PY tools/addr_probe.py callers 0x3caa20          # Vec::retain 单态只有 1 个调用点（正对照）
+# $PY tools/arm64_sym.py at <arm64 vaddr>           # 跨架构：被调者的**真名**
+# $PY tools/function_coverage.py --stats            # F 档统计（三口径分子）
+# python3 tools/boundary_audit.py --check
+# python3 tools/check_doc_refs.py ; python3 tools/docsec.py check docs/06-verification.md

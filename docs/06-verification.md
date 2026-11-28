@@ -32121,3 +32121,254 @@ doc 注释里写 `0x51d080` 之外的原版函数起始地址，跑 `--module` �
    本分支不改 `docs/05`（不在本轮写范围），留给改 `docs/05` 的那一轮。
 5. **`0x3c2bc0` 的 F1 只代表"函数边界 + 段结构 + 叶段逐位"**，**不**代表函数体逐条还原 ——
    见 162.6 的口径诚实说明。若下一轮有人把它按"整函数已复原"引用，那是误读本节。
+
+## 163. T114 F3「named-miss / register-only」5 条逐条取证：**4 条落码**（`request_fire_function` 的两格语义全解 · `generate_terrain` · `is_leader` · `request_change_team`）、1 条（`setup_and_start_game`）**只解出骨架、如实不落**；F3 **114 → 110**、口径 B **341/438 = 77.9 % → 344/438 = 78.5 %**（2026-11-28，任务 `task-107` / 分支 `agent/f3-namedmiss`）
+
+### 163.0 预注册与口径（落码**前**冻结）
+
+* 预注册：`fixtures/f3_namedmiss_plan.txt`（单独 commit `dc2584b`），四条判据 **C1 边界 / C2 语义 / C3 单测 / C4 接线**，
+  五条各自写死"取证方法 + 期望落点"；跑完**没有改口径**。
+* 地址一律 **ELF vaddr**（Ghidra = +`0x100000`，只加一次）。
+* 落码顺序按预注册：① `request_fire_function` → ② `generate_terrain` → ③ `is_leader` → ④ `request_change_team` → ⑤ `setup_and_start_game`。
+* **跨架构互证的方法**（本轮新固化，后面几条都用它）：本机有**未 strip** 的 arm64 2.0.60 `.so`，
+  `tools/arm64_sym.py` 能给出**真名**；于是"x86 只有 `panic::Location` + 弱预测名"的条目
+  可以拿 arm64 同名符号的**逐指令结构**对照，连被调者是谁都能直接读出来（不用猜单态化实例的型）：
+
+  ```text
+  PY=$PWD/.reference/venv/bin/python
+  $PY tools/arm64_sym.py find 'request_fire_function|generate_terrain|is_leader|request_change_team|setup_and_start_game'
+  #   0x3dc164/312  generate_terrain ｜ 0x3e995c/360  is_leader
+  #   0x4a9f5c/936  request_change_team ｜ 0x4aa614/1184 setup_and_start_game ｜ 0x4ab6c8/224 request_fire_function
+  $PY tools/arm64_sym.py at <arm64 bl 目标>      # 被调者的真名（例：0x3bc2cc = alloc::vec::Vec<T,A>::retain）
+  ```
+
+### 163.1 ① `request_fire_function`（`0x4754c0`，197 B）：T111 §159 留的**两格语义**全解
+
+T111 原文（§159）："只差 `data+0x48` 那个 `Vec` 与 `data+0x11c` 那一位的语义"。本轮两格都钉死：
+
+| 格 | 语义 | 证据 |
+|---|---|---|
+| 数据 **`+0x48`**（元素指针 `+0x50` / len `+0x58`） | `Vec<u32>` = **"已登记、还没开火的士兵 id"** | ① `0x4754eb lea rdi,[rbx+0x48]` 把整条 Vec 交给 `Vec::retain`（`0x475514`），而该单态化体按 **`+8` 取元素指针、`+0x10` 取 len** ⇒ `(ptr,len) = +0x50/+0x58`；② 同一函数 `0x475519 cmp qword [rbx+0x58], 0` 就是**判空**；③ `fire_functions`（`0x470eb0`，F1）**消费并清空**它（arm64 `0x4a7218 str xzr,[x25,#0x58]`）。**档位：观测**（三条独立读点互证） |
+| 数据 **`+0x11c`** | **`is_server`（权威侧标志）**：客户端 `false` / 服务端 `true` | ① **唯一写点 = 构造器**：x86 `0x522d3e mov byte ptr [rbx+0x134], al`（对象口径；`data = 对象 + 0x18` ⇒ 数据口径 `+0x11c`），arm64 同位置 `0x419634 strb w22,[x19,#0x134]`；② **实参由两个 `new` 调用点给出**：`GraphwarGameClient::new` 传 **0**（`mov w3, wzr`）、`game_server_thread` 传 **1**（`mov w3, #1`）；③ **6 个读点全是只有服务端才做的事**：`handle_tick` 的到点自动开火 ×2、`request_fire_function` 的"全员到齐就开火"、`handle_chat_message` 的 `-skip` 计票、`handle_entity_removed_event` ×1、`handle_connection_removed_event` ×2。**档位：观测** |
+
+> ⚠️ 关于"唯一写点"的边界：这是**扫描口径下的结论**（两个架构都扫了 `+0x11c` / 对象 `+0x134`
+> 的位移引用：arm64 逐指令读 `[Xn,#disp]`、x86 在 `.text` 里搜 `disp32 = 0x0000011c / 0x00000134`
+> 的字节模式再用 capstone 解码确认）⇒ 只能说"**没找到第二处**"，不是"数学上不存在"。
+> 这一格**从未在运行期被改**（构造后恒定）也与"6 个读点全是服务端专属行为"自洽。
+
+**函数体（逐条指令，x86；arm64 `0x4ab6c8` 同形）**：
+
+```text
+0x4754c9  cmp byte [rdi+0x120], 2        ; ① 闸门：状态 = 2 = WaitingForFunctions（`turnstate::GameState::index()`）
+0x4754d0  jne 0x47553b                   ;    否则 ret（一个字节都不改）
+0x4754d5  add rdi, 0xe0 / 0x4754dc call 0x46e580
+                                         ; ② get_module_wk::<GraphwarSoldierManager>()
+                                         ;    （型由 docs/02 §22.3 的 wk 列钉死；arm64 同列 0x4a2d38）
+0x4754eb..0x47550a  闭包环境 = { &Gd<士兵管理器>, &player_id, &self+0xd8 }（`0x475514 call` 的三元组）
+0x475514  call <Vec::retain 的单态化>     ; ③ 谓词见 §163.2
+0x475519  cmp qword [rbx+0x58], 0        ; ④-a 表空了吗（len = +0x58）
+0x475520  cmp byte [rbx+0x11c], 0        ; ④-b 而且我是服务端吗（is_server）
+0x475529  mov rdi,rbx / 0x47552c call 0x470eb0   ; ⑤ fire_functions（F1，我方 `Match::fire_functions`）
+```
+
+⇒ 语义 = **"这个玩家开火了：把他名下每个士兵从待开火表里摘掉、各播一条 `FunctionFire`；
+摘完表空了、而且我是服务端 ⇒ 立刻 `fire_functions()` 算这一批"**。
+
+### 163.2 ① 的谓词：`Vec::retain` 的单态化体里读出来的三件事（含一处**更正 T94**）
+
+`0x3caa20` 的真身由 arm64 符号表钉死 = `alloc::vec::Vec<T,A>::retain::hacad8a2c33743abb`
+（arm64 `0x3bc2cc` / 904 B）——**闭包体就内联在它体内**，所以谓词、tag word、载荷全部可读：
+
+| 事 | 指令（arm64；x86 同段） | 结论 |
+|---|---|---|
+| 元素是什么 | `0x3bc3a8 ldr w19,[x24,x22,lsl #2]`（步长 4）+ 拿它去查士兵表 | 元素 = **士兵 id** |
+| 谓词判什么 | `0x3bc340 ldur w14,[x13,#-8]`（桶 key = 士兵 id）→ `0x3bc378 ldur w8,[x13,#-4]`（桶第 2 个 u32 = owner）→ `cmp w8,[x25]`（`[x25]` = 闭包 env[1] = `&player_id`） | **`士兵表[士兵 id] == player_id`** |
+| 命中时做什么 | `0x3bc3f4 mov x9,#0x21` + `0x3bc400 movk x9,#0x8000,lsl #48` ⇒ tag word `0x8000_0000_0000_0021`；`0x3bc3fc str w19,[sp,#0x20]` ⇒ 载荷 = 士兵 id；`0x3bc414 bl 0x3d7a40`（= `add_event`） | 发一条 **33 `FunctionFire{soldier_id}`**（`docs/07` §3.3） |
+| 命中 ⇒ 保留还是丢弃 | 命中路径（`0x3bc3e0`）**没有写回**；未命中路径 `0x3bc554-0x3bc55c` 才把元素写回 `[x24,x22,lsl #2]` | **命中即丢弃**（= 从待开火表里摘掉） |
+
+> **更正 §140.2 ③ 的一处称谓**：那里把 `0x3caa20` 叫作"`request_update_function`（`0x475f50`）**体内那次**
+> `Vec::retain` 的单态化"。**`addr_probe.py callers 0x3caa20` 只有一个 `call rel32` = `0x475514`（在
+> `request_fire_function` 里）** ⇒ 这个单态化是**本函数**的；`request_update_function` 体内那次是把
+> "查表 + 保留"**内联**了，不调用它。"一条源码函数 ↔ 两副机器码"的大结论不变（它仍是 `na:std-mono`）。
+
+### 163.3 顺手改正：`handle_chat_message` 的形参 `armed` → `is_server`（同一格 `+0x11c`）
+
+§159/T94 落 `handle_chat_message`（F1）时把这一位记成"**语义未定**"，形参取名 `armed`。
+本轮有写点 + 两个调用点实参（§163.1 第二行）⇒ **结案**，形参改名 `is_server`，
+函数文档里那条"语义未定"改成结论并指到指令；**行为一字未改**（`0x473d40 cmpb $0x0,[rdi+0x11c]` 的闸门照旧）。
+
+### 163.4 ② `generate_terrain`（`0x466c40`，220 B）：入参 = `min_count`，整条只是"取管理器 + 转手一次"
+
+原版体内**只有三段**（除这三段没有第四条指令）：
+
+```text
+0x466c4d..0x466c57  &self 上栈 / call 0x46ebe0   ; ① get_module_wk::<GraphwarObstacleManager>()（F1 单态）
+0x466c68/0x466c6f   借位检查 + 写 -1              ; ② RefCell 写借
+0x466c7a rdi = r14+0x18 / 0x466c7e esi = ebp / 0x466c80 call <障碍管理器"按数生成">
+                                                 ; ③ 入参一路上传（`mov ebp,esi` 在函数入口）
+```
+
+③ 那条被调者（**分母外**，x86 `0x3f1e50` / arm64 `0x425d30` = `GraphwarObstacleManager::generate_obstacles`，
+地址只写在本节、**不写进源码注释**以免 P2 假抬）体内三步：
+
+```text
+call 0x3f19a0                     ; clear_obstacles（F1）—— 先**清空**障碍表
+n = trunc(normal() * 7.0 + 15.0)  ; mulsd @0x19f7e8 = 7.0 / addsd @0x19fd40 = 15.0
+cmp r12d, ebp / cmovle r12d, ebp  ; **n = max(n, 入参)** ⇒ 入参 = min_count（signed）
+循环 n 次：r = max(normal*1.6+2.6, 0.8) / x,y …  ; 逐个落圆 = 本仓 `generate`（13/13 逐位）
+```
+
+**调用点（观测）**：`level_manager::setup_level_4..7` 的开局闭包以它起头，立即数 `mov w1,#0xf`
+⇒ 那几关的 `min_count` = **15**（与本仓 `LEVEL_OBSTACLE_PARAMS` 关 21 的 15 同值）。
+
+**落点**：`impl GraphwarLevelGenerator::generate_terrain`（方法，不是自由函数 —— 原版就是类型上的方法）。
+该类型原版 = **8 字节**、只有容器弱句柄（`0x466c4d mov qword [rsp+8],rdi` 把 `self` 一整个字拷上栈即证）；
+我方没有模块容器 ⇒ 落成**零大小类型** + 障碍管理器走入参（与 T94/T111 同手法，**架构差异**已登记）。
+**接线**：`obstacles_from_seed` 的 `ObstacleMode::Scatter` 臂改走同名入口（行为与直接调 `generate` 完全相同）。
+
+**单测（C3）**：用 **T59 的真抓包随机流**（`draws()` 夹具）当输入 ——
+
+* `min_count = 0` ⇒ **逐位复现真实发布的 13 个障碍**（x/y/r 全部 `to_bits()` 相等）；
+* `min_count = 15` ⇒ 条数被抬到 15，而**前 13 个与上面逐个逐位相同**（`cmovle` 只抬条数、不改前缀）；
+* 反面对照：`min_count = 40` 时条数 ≥ 40（"下限"语义的反向验证）。
+
+### 163.5 ③ `is_leader`（`0x3e5910`，360 B）：= "连接 id 最小的玩家是 leader"；**F 档只到 F2 的原因**
+
+旧登记（本模块文档 §2/§3）写着"未落码 + 三条缺口"。三条**全补**：
+
+| 旧缺口 | 补法 | 结论 |
+|---|---|---|
+| 缺 arm64 对照 | 未 strip `.symtab`：`0x3e995c` / 360 B 同名；逐指令与 x86 同形（`lsr #0x39` 的 h2、`csel ..., lo` 取小、尾部 `ccmp w21,w19,#0,ne` + `cset`） | 两侧同形 |
+| `0x46d8c0` 是哪个单态化 | `docs/02` §22.3 的 `wk` 列 = `get_module_wk::<`**`GraphwarPlayerManager`**`>`（arm64 同列 `0x4a3c50`） | 查**玩家表** |
+| 谁判 leader / 入参是什么 | 表 = `player_id → connection_id`（本仓已复原）；函数取桶的**第 2 个 u32**（x86 `0x3e59a8 mov ebp,[r8-4]` / arm64 `ldur w21,[x11,#-4]`）⇒ 比的是 **connection_id**；循环 `cmovb`/`csel lo` 取**最小值**；末尾 `0x3e5a20 test r14,r14 / setne cl` ∧ `cmp ebp,ebx / sete al` ∧ `and al,cl` | **`items != 0 && min(connection_id) == 入参`**（表空恒 `false`） |
+
+**落点**：`impl GraphwarRemoteEventHandler::is_leader`（原版是类型上的方法；该类型 8 字节 =
+只有容器弱句柄（`call 0x46d8c0` 前**没有**任何 `add rdi, offset` 即证）⇒ 零大小 + 玩家管理器走入参）。
+**单测 4 条**：空表恒 `false` / 单人局 / 多人局只有最小 connection_id（含"把 player_id 当入参"的反面对照）/
+**与 T111 的 `request_remove_player` min 扫描真正对一次**（`is_leader` 真 ⟺ 那条 72 不发 —— T111 当时只能写"同源推断"）。
+
+> ⚠️ **为什么它只到 F2（子类 `grade-inferred`）**：`function_coverage.py` 判 F1 的条件是
+> "pin ∈ {name, name-other, addr, name-soft, macro} **且模块档位 ∈ {逐位, 观测}**"。本条的 pin = `name`
+> （`impl GraphwarRemoteEventHandler` 与真名类型一致），但 `graphwar_remote_event_handler.rs` 的模块档位
+> 在 **`tools/coverage_matrix.py:791`** 里仍写着 `推断`，理由原文是"**两个函数体仍未落码（0 个 fn）**"，
+> 而 `is_leader` 本轮已经有函数体 ⇒ **那条理由已被证伪**。改档位要动 `tools/**`（不在本任务写范围）
+> ⇒ 见 §163.9 第 1 条给 lead 的建议（**只改档位、不改判据**，改完这一条自动变 F1）。
+
+### 163.6 ④ `request_change_team`（`0x473e50`，835 B）：翻面 + 换队色 + 名下士兵一起翻
+
+```text
+0x473e5e  cmp byte [rdi+0x120], 1        ; ① 只在状态 1 = Setup 里换边
+0x473e7b  call 0x46e7a0                  ; ② get_module_wk::<GraphwarTeamManager>（F1 单态）
+0x473eae  call 0x3c2120                  ; ③ TeamManager::get_team(player_id)
+0x473eb7  cmp al, 2 / 0x473eb9 je 0x47405e
+                                         ; ④ ★ 队字节 == 2（= 本仓 `MISSING_TEAM_BYTE`）⇒ **整条函数什么都不做**
+0x473ecf  xor al, 1 / 0x473ee0 and ebp,1 ; ⑤ ★ 翻面：0 ↔ 1
+0x473ee8  call 0x3c17d0                  ; ⑥ add_to_team(玩家, 新队) → 一条 24 TeamInfo
+0x473ef4  call 0x46dd00 / 0x473f29 call 0x464d10
+                                         ; ⑦⑧ ColorManager::add_team_color(玩家, 新队) → 一条 61 ColorInfo
+0x473f35  call 0x46e580                  ; ⑨ get_module_wk::<GraphwarSoldierManager>
+0x473fba  call 0x3bf230                  ; ⑩ 收集 owner == player_id 的士兵（key = &player_id @rsp+0x2c）
+0x474002  call 0x3c17d0                  ; ⑪ **逐个士兵** add_to_team(士兵, 新队) → 每人一条 24
+```
+
+⇒ 语义 = **玩家翻面 + 换队色 + 名下所有士兵跟着翻面**（三条都要）；事件顺序钉死 = `24 → 61 → 24×N`。
+**落点**：`Match::request_change_team`（三个 manager 当入参、配色走 `ColorRng`），返回
+`ChangeTeamPlan`（from/to / 两批 `TeamEvent` / `ColorInfo` / 士兵列 / 判别值序列）。
+**单测 1 条**覆盖四条判据（闸门 / 正常翻面 / 自反再翻回 / 队字节 2 什么都不做），
+外加反面对照"别人名下的士兵一格都不许动"。
+
+### 163.7 ⑤ `setup_and_start_game`（`0x474490`，1396 B）：**没落码** —— 已解出的骨架 + 缺什么
+
+**判定：本轮不落码**（预注册 §2 把它列为风险项；C2/C3 达不到）。但骨架本轮读出来了，
+比 T94 §140.5 那句"先解 `0x46e7a0`/`0x46e580`/`0x46ee00` 三条被调者"**进了一步**：三条被调者**全部定名**了。
+
+| 段 | 指令 | 是什么 | 档位 |
+|---|---|---|---|
+| ① | x86 `0x4744ad call 0x46e7a0` / arm64 `0x4a43dc` | `get_module_wk::<`**`GraphwarTeamManager`**`>` | 观测 |
+| ② | `0x4744c3 call 0x46e580` / arm64 `0x4a2d38` | `get_module_wk::<`**`GraphwarSoldierManager`**`>` | 观测 |
+| ③ | `0x4744d9 call 0x46ee00` / arm64 `0x4a4158` | `get_module_wk::<`**`GraphwarTargetManager`**`>` | 观测 |
+| ④ | `0x4745c9` **和** `0x4746b9` 各一次 `call 0x3c2120` / arm64 `0x4a9fbc`/`0x4aa800` 的 `bl 0x499798` | `TeamManager::get_team` **两次**（两段几乎同形的循环体：arm64 里 `mov w21,#1` / `mov w22,#1` 各在一段之后 ⇒ 像是"两队各查一遍、各自置一个标志"） | 观测（**语义未解**） |
+| ⑤ | `0x474856 call 0x466d20` | `GraphwarLevelGenerator::`**`generate_level_custom`**（F1，`src/graphwar_level_manager.rs:514`） | 观测 |
+| ⑥ | `0x474881 call [slot 0x9bbee0] -> 0x46f690` / arm64 `0x4aa91c bl 0x4a5b38` | `GraphwarGameStateManager::`**`start_game`**（F1，`src/game.rs:1443`；arm64 侧 3996 B）**—— 尾段** | 观测 |
+| ⑦ | 其余 | Vec/`Rc` 的分配-释放 plumbing（`0x527560` alloc / `0x525530` dealloc / `0x525d40` …）+ 7 处 `panic::Location`（`473:41` 起，全部落 `src/graphwar_game_state_manager.rs`） | — |
+
+**缺什么（下一步照这三条做就行）**：
+
+1. **④ 那两遍 `get_team` 的语义**：两段循环几乎同形，只有"置哪个标志"不同（arm64 `w21` vs `w22`）。
+   要判"是不是在数两队人数 / 决定先手"必须把 `0x4745c9..0x47471x` 与 `0x4746b9..0x47480x`
+   的**基本块图**画出来（约 40 条指令 ×2），并追那两个标志后面的去处。
+2. **⑤→⑥ 之间的数据流**：`generate_level_custom` 的返回值怎么变成 `start_game` 的实参
+   （中间有 6 条 alloc/drop 槽位）。`start_game` 的实参形状决定了这一段的落码形态。
+3. **两处 `0x527e80`**（`0x474950`/`0x47496b`）与 `0x47d650`（`0x47498d`）**未定名**：
+   它们是 `alloc::alloc`/`dealloc` 一族还是业务函数没判。判它们要 `addr_probe.py fde` + `locs`。
+
+⇒ 也就是说：**入口与出口都定了，缺的是中段那两段一模一样形状的循环**。预计做下一轮需要
+"两段基本块图 + 一条实参追溯"，量级与 §163.6 那条相当（1 小时左右）。
+
+### 163.8 口径与门槛读数（本机实跑）
+
+| 门槛 | 读数 | 与基线 |
+|---|---|---|
+| `cargo test --offline` | **1797 passed / 0 failed / 1 ignored** | 1790 → **+7**（本轮新增 7 条单测：1+1+4+1） |
+| `cargo test --offline --features gdext-bindings` | **1957 passed / 0 failed / 1 ignored** | 1950 → **+7** |
+| `coverage_matrix.py --check` | **OK**（生成物已重跑：`docs/coverage-matrix.tsv` / `docs/149-coverage-matrix.md`） | — |
+| `check_doc_refs.py` | **rc=0** | — |
+| `docsec.py check docs/06` | 无重复号、无冲突标记、无空心节（断号 43/89 是历史缺口） | — |
+| 三轴 | `fire` **647** ｜ `batch` **647** ｜ `batch_conv` **637** | 一位未退 |
+| `boundary_audit.py --check` | **OK**（527：match **441** / mismatch **0** / multi 86） | 未变 |
+| 函数级三口径 | A `341/527 = 64.7 %` → **`344/527 = 65.3 %`**；**B（招牌）`341/438 = 77.9 %` → `344/438 = 78.5 %`**；B′ `341/445 → 344/445 = 77.3 %`；**D_A `341/659 = 51.7 %` → `344/659 = 52.2 %`** | **+3 个 F1**（第 4 条 `is_leader` 记 F2，见 §163.5 的原因） |
+| 严格 1:1（R6） | `264/527 = 50.1 %` → **`272/527 = 51.6 %`** | F1 只指向 272 个不同我方函数（33 个目标被 ≥2 个原版函数共用） |
+| F 档 | F1 **341 → 344**、F2 **72 → 73**、F3 **114 → 110** | —— |
+| F3 三组 | ①缺函数边界 **28 → 24** ｜ ②判不了 **37 → 37** ｜ ③na **49 → 49** | 4 条来自本轮的 ①③④，1 条（⑤）如实不退 |
+
+> ⚠️ 三个数必须分开报（`AGENTS.md` §0.2）：**机器码 / 源码函数 / 严格 1:1** 是三条不同的尺子。
+> 本轮的"落码"只动了 **F1 与三项口径**（A/B/D_A），**没有**动 `fixtures/function_coverage.tsv` 的判据
+> （那是生成物、只读；分档由工具重算）。
+
+### 163.9 遗留 / 建议 lead 决定（**合并前必读**）
+
+| # | 遗留 | 缺什么 / 建议 |
+|---|---|---|
+| 1 | **`graphwar_remote_event_handler.rs` 的模块档位该升** | `tools/coverage_matrix.py:791` 的档位 `推断` + 理由"两个函数体仍未落码（0 个 fn）"：**前半句已被本轮证伪**（`is_leader` 有函数体了）。建议把该行改成 `观测`、理由改成"`is_leader` 已落码（`docs/06` §163.5）；`handle_client_remote_event` 仍是 0 个函数体"。**改完 `is_leader` 会自动从 F2 变 F1**（口径 B 344 → 345）。本任务写范围不含 `tools/**`，故只建议不改 |
+| 2 | **`setup_and_start_game` 没落码** | 见 §163.7 的三条"缺什么"。**入口/出口与被调者全定名**，缺中段两段同形循环的基本块图 |
+| 3 | **`request_fire_function` 的"登记"这一半不在本模块** | 往 `data+0x48` 那张表 push 的代码在 `request_update_function` 一族里，而我方把提交收集放在 `graphwar_game_server`（`src/game.rs:1135` 横幅）⇒ `Match::pending_fire` 由**接线层填**。要不要把这一半也搬进 `graphwar_game_state_manager.rs`，请 lead 定（会动 `game.rs`，属禁区） |
+| 4 | **`is_server` 的命名** | 值 = 0/1 由两个 `new` 调用点钉死（客户端/服务端），6 个读点全是服务端专属行为 ⇒ 叫 `is_server` 是有依据的**解释**；若后续发现原版叫别的（例如 `is_authority`），改名即可，**语义不变** |
+| 5 | **两处架构差异**（不是证据缺口，但会被误读） | ① `GraphwarLevelGenerator` / `GraphwarRemoteEventHandler` 原版都是 8 字节（只有容器弱句柄），我方落成**零大小类型**；② `Vec::retain` 的元素顺序、`get_soldiers_from_owner` 的收集顺序 = hashbrown `RandomState` ⇒ **不可复现**，我方用升序/表序，事件**顺序**可能与原版不同（内容相同） |
+
+### 163.10 复跑命令
+
+```bash
+WT=/home/CG/Myprojects/graphwar2-rebuild/.agent-work/cg/wt-t114   # 换你自己的树
+PY=$WT/.reference/venv/bin/python
+cd $WT
+
+# ① 五条的真名/字节数（arm64 未 strip 版；本节的 312/360/936/1184/224 全出自这里）
+$PY tools/arm64_sym.py find 'request_fire_function|generate_terrain|is_leader|request_change_team|setup_and_start_game'
+
+# ② request_fire_function 的两格：写点（构造器）+ 两个 new 调用点实参
+$PY tools/addr_probe.py dis 0x522d0c | sed -n '1,25p'     # 0x522d3e mov byte [rbx+0x134], al（data+0x11c）
+$PY tools/arm64_sym.py find 'GraphwarGameStateManager::new'   # 0x4ade6c（1004 B）
+#   调用点：GraphwarGameClient::new 0x40a104 mov w3,wzr ／ game_server_thread 0x48404c mov w3,#1
+$PY tools/addr_probe.py dis 0x4754c0                      # 闸门/retain 三元组/tag 前的两格判断
+$PY tools/addr_probe.py callers 0x3caa20                  # 正对照：Vec::retain 单态化只有 1 个调用点（0x475514）
+
+# ③ generate_terrain 的入参语义（被调者在分母外，地址只在上文出现，源码注释里没有）
+$PY tools/addr_probe.py dis 0x3f1e50 | sed -n '1,40p'     # clear → n=max(trunc(normal*7+15),esi) → 循环
+$PY tools/addr_probe.py fde 0x3f1e50                      # 0x298 B
+
+# ④ is_leader 的两侧 + 判决本体
+$PY tools/addr_probe.py dis 0x3e5910 | tail -25           # 0x3e5a20 test r14,r14 / setne cl … and al,cl
+$PY tools/arm64_sym.py at 0x4a3c50                        # get_module_wk 单态（docs/02 §22.3 = PlayerManager）
+
+# ⑤ request_change_team 的五段
+$PY tools/addr_probe.py dis 0x473e50 | sed -n '1,60p'     # 闸门 / get_team / cmp al,2 / xor al,1 / add_to_team
+$PY tools/addr_probe.py dis 0x473f40 | sed -n '1,45p'     # 0x3bf230 收集 + 逐个 add_to_team(士兵)
+
+# ⑥ 口径与门槛
+$PY tools/function_coverage.py --stats                    # 三口径 + F 档 + R6（只打印，不写文件）
+COVERAGE_MATRIX_UPSTREAM=/home/CG/Myprojects/graphwar2-rebuild/.reference/upstream \
+  $PY tools/coverage_matrix.py --check
+$PY tools/boundary_audit.py --check ; python3 tools/check_doc_refs.py
+python3 tools/docsec.py check docs/06-verification.md
+```
+
