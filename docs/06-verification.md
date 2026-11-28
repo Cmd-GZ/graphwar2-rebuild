@@ -35947,3 +35947,239 @@ python3 tools/docsec.py check docs/06-verification.md
 python3 tools/boundary_audit.py --check
 ```
 
+
+## 174. T127 na 台账从「只审 F3」扩到**全 527 行**：F1 里 **10 条 gdext 宏产物**改判 `na:gdext-glue`（分子纠偏，A 67.6→65.7 %、D_A 54.0→52.5 %，招牌 B 81.28→81.22 %）+ 2 条已批准的 `na:ghidra-split` + 防复发机检 C1/C2/C3（2026-11-29，任务 `task-120` / 分支 `agent/na-ledger-full`）
+
+本轮**不修代码、只修账**：把 `fixtures/f3_triage.tsv`（T82 的 na 台账，**只裁定了 F3**）扩成
+`fixtures/na_ledger_full.tsv`（**全 527 行，一行不落**），并对 **F1 的每一行**跑了一遍「宏产物 / 编译器生成物」
+判据。结论：**F1 里有 10 条根本不是我们该写的函数**（7 条 `<模块>::_::__init::__inner_init` +
+3 条 `?::_` 家族），分子 **356 → 346**；另有 2 条已获 lead 批准的「不是独立函数边界」落成 `na:ghidra-split`。
+**这是把虚高的分子改回真值，招牌数因此下移**（读数见 §174.5，**分子分母都报**）。
+
+### 174.0 结论摘要（先看这张表）
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| F1 有实现+有物证 | **356** | **346**（−10：7 条 `__inner_init` + 3 条 `?::_`） |
+| F3 只有文件/骨架 | 101 | 111（+10，全部 `na:gdext-glue`） |
+| na 台账覆盖面 | 143 / 527（**只审 F3**，其余行 `na` 列是**缺省值**） | **527 / 527**（一行不落） |
+| `n_na` / `n_strong` | 89 / 82 | **101 / 94** |
+| **口径 A**（含 na，分母 527） | 356/527 = **67.6 %** | 346/527 = **65.7 %** |
+| **口径 B**（招牌，分母 527−n_na） | 356/438 = **81.3 %** | **346/426 = 81.2 %** |
+| **口径 B′**（只剔强 na） | 356/445 = 80.0 % | 346/433 = 79.9 % |
+| **口径 D_A**（分母 527+X，X=132） | 356/659 = **54.0 %** | 346/659 = **52.5 %** |
+| 敏感度 R6（严格 1:1 边界） | 284/527 = 53.9 % | **276/527 = 52.4 %** |
+| 敏感度 R5b（同名同 impl 类型） | 277 | **267** |
+| 防复发机检 | **不存在** | `--check` 三道（C1/C2/C3），任一非 0 ⇒ rc=2 |
+
+### 174.1 问题：同一类函数在 F1 / F3 里**两种记账**
+
+T82 的台账（`fixtures/f3_triage.tsv`）是 `na` 口径的唯一来源，但它**只裁定了当时的 153 条 F3**
+（10 条随落码离场后主表现在 143 行）。`tools/function_coverage.py` 对**不在台账里的行**填缺省值
+`real-missing`，依据列写死 `—(未入 na 台账：T82 只审了 153 条 F3，本行是缺省值不是结论)`。
+F1/F2 的 **384 行全是这个缺省值** ⇒ 后果：
+
+* **7 条 F1 行的名字就是 gdext 宏产物**（`graphwar_root_node.rs::_::__init::__inner_init` 等），
+  它们因为 P0 把 `__inner_init` 映射到我方 `fn init` 而算成「我们实现了」；
+* 而**同一类函数**在 F3 里被判成 `na:gdext-glue`（T82 判、T122/T123 用 `call rel32=0` + 槽 used-by 0 +
+  0x78 字节记录追加**独立复核过**；T123 §170.4.1 还给了实例级名字 `<模块>::_::__init::__inner_init`）。
+⇒ **同一类函数两种记账，F1 分子虚高。**
+
+**本轮自己又验了一遍**（不是照抄 lead 的话）：`fixtures/function_coverage.tsv` 里 `pin=macro` 的行
+**恰好 7 条**、全部 `F1/pinned`、`na=real-missing`、`na_basis` 全是那句缺省值；
+F3 里同名形态（`::_::`）的行 1 条 = `0x4e7470`，台账 `na:gdext-glue` —— **两组读数**。
+
+### 174.2 判据 K（预注册 `fixtures/na_ledger_full_plan.txt`，先提交后跑）
+
+**语义**：这条函数的**作者不在源码里** —— 原版 Rust 源码里没有对应的手写 `fn`/闭包表达式/`#[func]` 声明，
+它的名字、边界、体都由宏展开或编译器生成 ⇒ 我们**写不出**对应源码函数。
+
+**三条腿**（每行都在台账 `evidence` 列留下机读读数，任一行可复算）：
+
+| 腿 | 判据 | 复算命令 |
+|---|---|---|
+| **K1 名字形态** | 名字里出现**恰好为 `_` 的模块段**（`mod _` **不是合法 Rust item** ⇒ 只能由宏展开生成）/ `::_::` / 末段 `__` 前缀（`__inner_init`、`__register_methods`、`__register_constants`）/ `drop_in_place` / `__rust_*` / `::{{vtable.shim}}` | 读 `function_coverage.tsv` 的符号名列 |
+| **K2 调用形态** | `call rel32 = 0` **且** 该地址当重定位槽 addend 时**槽 used-by = 0** | `tools/addr_probe.py callers <vaddr>` |
+| **K3 体形态（gdext 注册表）** | `strides` 含 **0x78**（gdext 方法/属性记录元素大小）+ `bulk ≥ 2` + 注册串（属性名/描述串）+ `Location` 落在 `#[godot_api]` 站点 | `tools/f3_triage.py --features <vaddr>` |
+
+**判 na 需 K1 + (K2 或 K3)**；只有 K2/K3 没有 K1 ⇒ 不判 na（那是"碰巧也搬 0x78 字节记录"的手写函数）。
+**两条写死的边界**（防本轮扩权）：①我们自己泛型 fn 的**单态化实例**（`get_module_wk` ×20、`setup_level_*`）
+源码层**有**那份手写 `fn` ⇒ **不是 na**（"1 个我方函数被 N 个原版地址共用"是**边界 1:N**，由 R6 度量）；
+②闭包 `::{{closure}}` 有源码作者 ⇒ 不是 na（T82 R-G4 的既有裁定），判不了就留 `unknown`。
+
+**正/负对照（先跑，全对才写台账；现固化在 `--control` 里可复跑）**：
+
+| 组 | 条数 | 期望 | 实测 |
+|---|---|---|---|
+| P 正对照（宏产物必须判 `F3/na:gdext-glue`） | 10 | 10/10 | **10/10 ✓**（7 条 `__inner_init` + 3 条 `?::_`） |
+| N 负对照（**不许**判 na） | 12 | 12/12 非 na | **12/12 ✓**（含 `handle_connected_to_server`/`tick`/`mutate_fine_tune`/`check_save_level`/`remove_offset`/`to_string_recursive`/`GraphwarRootNode::ready`/2 条 `get_module_wk` 单态化实例/2 条闭包） |
+| K2 扫法自校验（负结论必须先证扫法有效） | — | 已知被调函数必须读出 >0 | `0x4eb830`（`remove_offset`）= `call rel32=0` **但槽 `0x9bc250` used by 1 site**（`0x51d312`@`0x51d080`）✓ ⇒ "零调用"不是恒零的假读数 |
+| K3 扫法自校验（K3 单独会误判多少） | — | 报出数量 | **15 条**手写函数也命中 K3（`GraphwarFunctionManager::get_function` 系列、`EntityDrawer::draw`、`GraphwarLanVBox::process`…都是我们**自己**的 0x78 字节记录搬运）⇒ 这就是 **K1 必须存在**的实证（只用 K3 会 15 条假阳性） |
+
+### 174.3 F1 → na 的**逐行表**（10 条，一条不漏）
+
+K2 全为 `call rel32=0` + 槽 used-by 0；K3 读数见下表（`strides`/`bulk`）。
+
+| vaddr | 名字 | FDE | 原 pin | `strides` | `bulk` | `Location` | 判据 |
+|---|---|---|---|---|---|---|---|
+| `0x3b5ac0` | `graphwar_root_node.rs::_::__init::__inner_init` | `0x219` | macro | 0x78 | 15 | `src/graphwar_root_node.rs:114:10` | K1①+② + K2 + K3 |
+| `0x4bcc60` | `graphwar_setup_control.rs::_::__init::__inner_init` | `0x219` | macro | 0x78 | 15 | `src/graphwar_setup_control.rs:46:10` | K1①+② + K2 + K3 |
+| `0x4bd430` | `graphwar_long_press_animation.rs::_::__init::__inner_init` | `0x219` | macro | 0x78 | 15 | `src/graphwar_long_press_animation.rs:10:10` | K1①+② + K2 + K3 |
+| `0x4e7bc0` | `effect_drawer.rs::_::__init::__inner_init` | `0x245` | macro | 0x78 | 20 | `src/effect_drawer.rs:466:1` | K1①+② + K2 + K3 |
+| `0x4e8020` | `graphwar_button.rs::_::__init::__inner_init` | `0x20f` | macro | 0x78 | 15 | `src/graphwar_button.rs:14:10` | K1①+② + K2 + K3 |
+| `0x4e9c90` | `graphwar_ad_switch.rs::_::__init::__inner_init` | `0x245` | macro | 0x78 | 20 | `src/graphwar_ad_switch.rs:45:1` | K1①+② + K2 + K3 |
+| `0x4ea480` | `graphwar_function_input.rs::_::__init::__inner_init` | `0x20f` | macro | 0x78 | 15 | `src/graphwar_function_input.rs:27:10` | K1①+② + K2 + K3 |
+| `0x4bce80` | `graphwar_button::?::_` | `0x1a8` | addr | — | 0 | `src/graphwar_setup_control.rs:95:1` | K1①（匿名 `_` 模块段）+ K2 + 族一致性 |
+| `0x4bd030` | `axis_drawer::?::_` | `0x24f` | addr | 0x78 | 20 | `src/graphwar_setup_control.rs:608:1` | K1① + K2 + K3 + 族一致性 |
+| `0x4bd280` | `axis_drawer::?::_` | `0x1a6` | addr | 0x78 | 0 | `src/graphwar_setup_control.rs:95:1` | K1① + K2 + 族一致性 |
+
+**前 7 条**（lead 任务书点名的那批）：名字来自**独立符号表真名**（`name_src=v2唯一锚`），
+FDE 尺寸 0x20f–0x245、`strides=0x78`、`bulk 15/20`、`CALLERS=0`、`SLOTS 1/used-by 0` —— 与 T82 判
+`na:gdext-glue` 的 F3 兄弟（`0x4e7470` 等）**逐项同形**。**这 7 条是本轮的主结论。**
+
+**后 3 条**（**超出 lead 明示清单**，我按同一把尺子判的，登记在预注册 §10 勘误 E1）：
+它们的名字是 **hyb 占位名**（`Type::?::_`），按预注册 K1 字面**本来不该算**（"hyb 预测名不算 K1"）。
+但它们与那 7 条是**同一家族**，证据四条独立：
+
+1. **语法级**：名字里的 `_` 是 gdext 的**匿名模块段**，`mod _ { }` **不是合法 Rust item**
+   （`_` 是保留通配符）⇒ 一个 `_` 模块段**只能**由宏展开生成（这条不依赖 hyb 猜的类型名）；
+2. **K2**：三条都是 `call rel32=0` **且** 槽 used-by 0；
+3. **族一致性**：同 FDE 尺寸签名 / 同 `Location` 行（`graphwar_setup_control.rs:95:1` 与 `:608:1`，列=1 = 宏调用站点）
+   的兄弟行（`0x4bc490/0x4bc6b0/0x4bc860/0x4bcab0/0x4bd650/0x4bd800/0x4bda50/0x4e8230/…`）**已经**是 T82 台账的
+   `na:gdext-glue`；F3 里 38 条匿名模块行 `na` 列**全部**是 `na:gdext-glue`（**0 例外**）；
+4. **我方源码自述 + 独立符号表**：`src/graphwar_setup_control.rs:51` 自己把这 4 个地址列在
+   「**Godot 虚方法 / 属性胶水**」一行；`:909`/`:916` 逐条写 `0x4bd030`＝`_::__init::__inner_init`
+   **第 1 份实例**、`0x4bd280`＝**第 2 份实例**；T87 的 Android `.symtab` 映射（`fixtures/naming_android.tsv`）
+   给 `0x4bce80`/`0x4bd280` 的实例级名字就是 `graphwar_setup_control::_::__init::__inner_init`。
+   ⇒ 另有两条旁证来自**别的 agent**：T123 §170.8-3 独立数出「台账里 **10 条** F1 行本身是宏产物」，
+   与本轮 10 条（7+3）**逐条对上**。
+
+**撤回方法**（一行）：把 `fixtures/na_ledger_full.tsv` 里这 3 行的 `category` 改回 `real-missing`、
+`origin` 改 `T172:none`，重跑 `tools/function_coverage.py` ⇒ F1 与分母各 +3。地址可 grep 出来。
+
+### 174.4 两处已批准的 `na:ghidra-split`（新 na 值域）
+
+| vaddr | 落在谁的体内（FDE） | 依据 |
+|---|---|---|
+| `0x4eb94b` | `0x4eb920..0x4eb9cb` = `MathFunction::evaluate_token` | `addr_probe.py fde 0x4eb94b` ⇒ **不是** FDE 起点，返回的是**包含**它的那段 |
+| `0x4ebb68` | `0x4eb9d0..0x4ebbe0` = `MathFunction::evaluate_recursive` | 同上（T123 用**独立** FDE 解析复核过，本轮再复一遍） |
+
+* 语义 = **「不是独立函数边界」**，**不是「判不了」**（`unknown` 才是判不了；两者不许混写）。
+* 已加进 `tools/function_coverage.py` 的 `NA_DOMAIN`（值域）与 `NA_STRONG`（口径 B′ 一起剔，
+  理由：一条**根本不是函数边界**的行，比 std 单态化更不可争议）。
+* 这两条**只减分母、不动分子**：它们的真正体归宿主函数，而宿主（`0x4eb920`/`0x4eb9d0`）**都不在 527 行里**
+  ⇒ 这两个 527 行**不代表任何函数**。
+* 台账里这两行的 `origin=T82-override:<行号>`（T82 原判 `unknown`），`M8` 闸会核对"改判必须落在
+  预注册批准的两个地址上、且类别必须真的变了"。
+
+**⚠ 顺带裁决一条容易混的（预注册 §10 勘误 E2）：`0x4eb86a` / `0x4eccb3` 本轮 *不* 划 `na:ghidra-split`。**
+它们**也是** "Ghidra 起点不对"（T122 §171.3/§171.4：前者是 `add eax,-3` 的第 3 个字节，后者是循环头），
+但真函数（`remove_offset`@`0x4eb830` / `to_string_recursive`@`0x4ec160`）**也已经不在 527 里**，
+而这两个 527 行是它们的**唯一代表**，且 T122 已按真 FDE 全范围**落码 + 逐位对拍** ⇒ 剔掉等于
+把两条真做出来的函数从分子分母一起删，是**反向虚报**。⇒ 保持 F1（台账类别仍是 T82 的 `unknown`，
+那一列在此二行**已过时**，本条如实登记）。
+
+### 174.5 四口径：改前 / 改后（**分子分母都报**）
+
+命令：`python3 tools/function_coverage.py --stats`（一次打全）。
+
+| 口径 | 改前 | 改后 | Δ |
+|---|---|---|---|
+| **A** 含 na，分母 527 | 356/527 = 67.6 % | **346/527 = 65.7 %** | **−1.9 pp** |
+| **B** 剔 `na:*`，分母 527−n_na（招牌） | 356/438 = 81.3 % | **346/426 = 81.2 %** | **−0.06 pp** |
+| **B′** 只剔强 na | 356/445 = 80.0 % | 346/433 = 79.9 % | −0.1 pp |
+| **C** 参照（含 F2） | 426/438 = 97.3 % | 416/426 = 97.7 % | +0.4 pp（分母剔得多） |
+| **D_A** 分母 527+X（X=132） | 356/659 = 54.0 % | **346/659 = 52.5 %** | **−1.5 pp** |
+| **D_B** 分母 438+X | 356/570 = 62.5 % | 346/558 = 62.0 % | −0.5 pp |
+| **D_B′** 分母 445+X | 356/577 = 61.7 % | 346/565 = 61.2 % | −0.5 pp |
+| 敏感度 **R6** 严格 1:1 | 284/527 = 53.9 % | **276/527 = 52.4 %** | **−1.5 pp** |
+| 敏感度 **R5b** | 277/527 = 52.6 % | 267/527 = 50.7 % | −1.9 pp |
+| 敏感度 R1 `M2_noscaffold` | 419/527 = 79.5 % | 409/527 = 77.6 % | −1.9 pp |
+| 敏感度 D_A+ | 478/659 = 72.5 % | 468/659 = 71.0 % | −1.5 pp |
+
+**怎么读（诚实条款）**：
+
+* **真正的方向是分子少了 10 条**（356 → 346）：口径 **A 降 1.9 pp、D_A 降 1.5 pp、严格 1:1 降 1.5 pp**。
+  这才是"我们实际实现的函数少了 10 条"的读数。
+* **招牌 B 几乎没动（81.28 % → 81.22 %，−0.06 pp）**，因为分子分母**同时**掉 10、分母还多掉 2。
+  **B 的微降不是"退步"、也绝不许当成"稳住"**——它只是比值对分子分母同降不敏感。
+  本轮任务书原文预估"招牌数会下降"，实测 **B 是 −0.06 pp（几乎平）**，预注册 §10 勘误 E3 已按 −10 修正过预估，
+  实测与修正后的预估**逐位吻合**（81.2 / 79.9 / 65.7 / 52.5）。**估错也算结果，照实报。**
+* **口径 B′ 的区间下界从 80.0 % → 79.9 %**：`na:ghidra-split` 计入强 na 是**本轮的一个判断**
+  （它比 std 单态化更不可争议），如果不计入则是 346/438 = 78.9 %。**两个数都在这儿，选哪个由 lead 定**。
+
+### 174.6 防复发机检（**这是本轮比数字更值钱的产出**）
+
+以前这个漏洞能存在是因为**没有机器会发现**"F1 里的 na 是缺省值"。现在三道闸（`tools/function_coverage.py`）：
+
+```bash
+python3 tools/function_coverage.py --check     # 只机检、不写文件；任一条非 0 ⇒ rc=2
+```
+
+| 闸 | 判据 | 触发场景（设想） |
+|---|---|---|
+| **C1** | `F1` 档里 na 列是**缺省值**（台账没有这一行）的条数必须 = 0；`F2` 同口径另报 | 有人新落码一条函数（F3→F1），但没在台账里给它 `real-missing`/`na:*` 裁决 ⇒ 立刻红 |
+| **C2** | 527 行里**没有显式台账行**的条数必须 = 0（并打印"台账缺/多"的具体地址） | `boundary_audit` 增行（新锚点/新模块）、台账没跟上 ⇒ 红 |
+| **C3** | `F1` 且名字形态落在宏族（`macro_name_tags()`：匿名 `_` 段 / `::_::` / 末段 `__*` / `drop_in_place` / `__rust_*` / `vtable.shim`）且 na 不是 `na:*` 的条数必须 = 0 | 以后又冒出 `__register_constants` 之类被 P0/P1 指认成 F1 ⇒ 红 |
+
+* **C1/C2/C3 每次运行都打印**（`--stats` / `--control` / 写盘前都打），`--check` 下非 0 直接 `exit(2)`；
+  写盘路径也会在写之前 `exit(2)`（不许把有洞的账写成生成物）。
+* 同时新增 **M8** 闸：全量台账里 `origin=T82:<行号>` 的行**类别必须与 `fixtures/f3_triage.tsv` 该行逐字一致**
+  （转抄不许走样）、`origin=T82-override:<行号>` 必须落在预注册批准的 2 个地址上。
+* **N1b**（na 负向排除的第二条腿）：台账判 `na:*` 的行，即使被 **P0 宏 wrapper 指认**（`pin=macro`）命中，
+  也**不算实现证据** ⇒ 该行判 `F3`+子类 `na:*`。本轮实测：na 负向排除共 **44** 条
+  = **N1（P2 地址指认命中）37 条 + N1b（P0 宏 wrapper 命中）7 条**。
+  ⚠️ 这**不是改 F 档判据**（P0/P1/P2/P3 与定档逻辑一行没动），是 na 口径的负向排除。
+* **⚠ 机检的可达性限制（如实写）**：`tools/merge_check.py` 的"四件套"**不调用** `function_coverage.py`
+  （那是门槛脚本，不在本轮写范围）⇒ 想让它进 merge 自动发现，需要 lead 在 merge_check 的 `cmds` 列表里
+  加一行 `[py, "tools/function_coverage.py", "--check"]`。**本轮只能做到"任何人重跑生成物就必然撞闸"**。
+
+### 174.7 遗留 / 未做 / 要 lead 决定
+
+1. **F3 侧的内部不一致（本轮不动，只登记）**：F3 里 38 条匿名 `_` 模块行的台账 `na` 列**全部**是
+   `na:gdext-glue` ✓ 一致；但**同一家族在 F1 的三条之前漏了**（本轮已补）。若以后再把
+   `?::_` 家族查出新的 F1 行，C3 会挡（匿名段形态），但**名字不带 `_` 段的宏产物**（例如不带匿名模块的
+   `#[func]` 分发壳）C3 抓不到 —— 那要靠 K3 体形态（需要 capstone，本工具不做）。
+2. **`--no-na` 单独用会崩（**pre-existing**，不是本轮引入）**：`python3 tools/function_coverage.py --no-na`
+   抛 `UnboundLocalError: n_na`（T105 的第四口径 D 段在 `--no-na` 下用了只在 na 分支定义的变量）。
+   **改前改后逐位相同**（都崩）；`--no-na --no-noloc` 是本轮验证过的**逐字节复现旧口径**的路径
+   （新旧工具输出 `diff` 为 0 行）。要不要修由 lead 定：修它不在"只加 na 值域与检查"的范围内。
+3. **口径 B′ 是否计入 `na:ghidra-split`**：见 §174.5 末条（79.9 % vs 78.9 %）。
+4. **3 条 `?::_` 是超出 lead 明示清单的裁决**：证据与撤回方法在 §174.3；若 lead 不认，回退后
+   F1 = 349、A = 349/527 = 66.2 %、B = 349/429 = 81.4 %、D_A = 349/659 = 53.0 %。
+5. **`0x444fd0`（F1，无名，`pin=addr`，K2 命中但 K1 不中）**：按预注册**不判 na**，但它是
+   "P2 假抬"的**风险面**（我们自己的注释引了它的地址）。缺的东西：**实例级名字**（T123 的 R9 轴
+   只对 37 条 F3 跑过，对 F1 没跑）。下一轮若做，用它验 R9 在 F1 上的正对照。
+6. **台账 `grade_before` 列是快照**：随 F 档变化会过时，只给人看"哪条从 F1 走掉了"，**不参与计分**
+   （工具里明确不使用；`--stats` 也不读它）。
+
+### 174.8 门槛读数（本轮自己跑）
+
+| 门槛 | 命令 | 读数 |
+|---|---|---|
+| `cargo test` | `cargo test --offline` | **1838 passed / 0 failed / 1 ignored** ✅（本轮一行 `src/` 没动，= 分支基点） |
+| `cargo test --features gdext-bindings` | 同上加 `--features` | **2005 passed / 0 failed / 1 ignored** ✅（⚠️ 任务书写的是 2003：**那是一个 commit 之前的读数**。分支基点 `3b8c7a1` 已并进 T124 的 **2 条 gdext 专属单测**（`src/_scaffold/play_flow_class.rs` 是 `#[cfg(feature = "gdext-bindings")]`，所以普通 `cargo test` 仍是 1838、gdext 才是 2005）；本轮**一行 `src/` 没动**，2003→2005 与本轮无关） |
+| 模块矩阵 | `COVERAGE_MATRIX_UPSTREAM=… .reference/venv/bin/python tools/coverage_matrix.py --check` | **OK**（rc=0；527 个可归属函数 / 82 模块 / 逐位 89 · 观测 438 · 推断 0） |
+| 死链 | `python3 tools/check_doc_refs.py` | **rc=0** ✅ |
+| 节体检 | `python3 tools/docsec.py check docs/06-verification.md` | **通过**（无重复号/空心节/冲突标记；断号 `[43, 89]` 是史存缺口） |
+| 边界审计 | `.reference/venv/bin/python tools/boundary_audit.py --check` | **rc=0**（527 = match 441 / **mismatch 0** / multi 86） |
+| 三轴 `fire` / `batch` / `batch_conv` | 见 `AGENTS.md` §B-③（冻结快照 401 份 / 403 条目） | **647 / 647 / 637** ✅ 一位没动（`bit_exact_attrib.py --check-baseline` 对 fire/batch 的**语料指纹 + 8 项数字**全部 `OK / 全部一致`；`batch_conv` 打 `内容命中 637/1080 · 种类序列 1075/1080`，与 `fixtures/guardrails.json` 的 637/1075 逐项相同） |
+| 本任务的机检 | `python3 tools/function_coverage.py --check` | **rc=0**（C1/C2/C3 + M1–M8 全过） |
+| 本任务的正/负对照 | `python3 tools/function_coverage.py --control` | **rc=0**（na 正对照 10/10、负对照 12/12、违反数 0） |
+
+### 174.9 本轮改了什么（范围核对）
+
+| 文件 | 改了什么 | commit |
+|---|---|---|
+| `fixtures/na_ledger_full_plan.txt` | **新增**（预注册判据 K + 正/负对照 + 期望影响 + C1/C2/C3），单独 commit | `78c0010`（单独）+ `3260326`（§10 勘误，也是跑数**之前**） |
+| `fixtures/na_ledger_full.tsv` | **新增**（全 527 行 na 台账：`vaddr｜name｜grade_before｜size｜category｜origin｜evidence`） | 本组 |
+| `tools/function_coverage.py` | na 值域 + `na_ghidra_split`、全量台账读取、M8、N1b、C1/C2/C3、`--check`、na 正/负对照 | 本组 |
+| `fixtures/function_coverage.tsv` | **生成物重跑**（只有 10 行判档变化 + 2 行 na 值 + 34 行 N1 文案换台账出处；其余 527−46 行逐字节相同） | 本组 |
+| `docs/06-verification.md` | 本节 §173 | 单独一次 |
+| `docs/HANDOVER.md` | **只改四口径段**（数字 + `--no-na` 复跑路径 + 历史序列加一条） | 同上 |
+
+**没碰**：`src/**`（一行没动，所以 cargo/gdext 条数 = 基线）、`client/**`、`tests/**`、
+`fixtures/f3_triage.tsv`（T82 台账**一个字没改** —— 两处改判落在**新台账**里，T82 原件保持原样）、
+`fixtures/boundary_audit.tsv`、`docs/coverage-matrix.tsv` / `docs/149-coverage-matrix.md`（`src/` 没变 ⇒ 不用重跑）、
+`tools/**` 里除 `function_coverage.py` 外的所有脚本（`addr_probe.py`/`f3_triage.py`/`merge_check.py` 都是**只读使用**）、
+门槛/护栏文件、冻结回放快照（401 份只读）、`docs/00-status.md` / `README.md` / `docs/02` / `docs/16`。
