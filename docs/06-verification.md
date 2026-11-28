@@ -35592,3 +35592,355 @@ done
 | `docs/06-verification.md` | 本节 | 单独一次 |
 
 **没碰**：`client/**` 一行没动（改过一版**已回滚**，见 §172.1 E3 与 §172.7.1）、`src/game.rs`、`src/graphwar_turn_manager.rs`（语义已对、无需改）、`src/graphwar_game_state_manager.rs` / `graphwar_level_generator.rs` / `graphwar_plane_pos_manager.rs`（t122/t125）、`src/_scaffold/root_wiring.rs`、`tools/**`（`frame_capture.py` / `frame_diff.py` / `match_serve.py` 一个字节没改）、`fixtures/frame_diff_thresholds*.txt`、`fixtures/guardrails.json`、`fixtures/frame_match_events.txt`、`fixtures/frame_capture_freeze_plan.txt`、冻结回放快照（401 份只读，没新增/没移动）、`docs/00-status.md` / `docs/HANDOVER.md` / `README.md` / `docs/02` / `docs/16`。
+## 173. T126 `graphwar_event.rs` 两条**手写方法**的函数体落码 + 74 个载荷结构体 `#[derive]` 化：`serialize` = `serde_json::to_vec` 一句、`deserialize` = `from_utf8`→`from_str`→两条 `print!` 失败臂；**1717 条官服真帧 + 103183 条回放事件帧 `deserialize`→`serialize` 全部逐字节相同**（2026-11-29，任务 `task-118` / 分支 `agent/event-serde-body`）
+
+本节接 T107（`docs/06` §155）留下的**唯一真缺**：`graphwar_event.rs` 的 3 条固有方法里，G2
+`make_new_connection_request_event` 已落码，而 **G1 `deserialize`（`0x4691a4`）/ G3 `serialize`（`0x46947c`）只落到"结构 + 全部常量"** ——
+当时的阻塞不是缺证据，是缺**依赖**（原版体内是 `serde_json` / `chrono`，而本 crate 是零依赖）。
+lead 的 `2d35bc6` 把 `serde`(derive) / `serde_json` / `chrono` 加进 `Cargo.toml` 并抓进
+`.reference/cargo-home` 缓存（`--offline` 可用），阻塞解除 ⇒ 本节把两条体照抄落码。
+预注册：`fixtures/event_serde_body_plan.txt`（**先单独 commit**：`5373ea4`，判据 A1–A5 / 对照 V1–V5 / 验收 C1–C6）。
+
+### 173.0 一页结论
+
+| # | 问题 | 结论 | 证据档 | 落地 |
+|---|---|---|---|---|
+| ① | G3 `serialize`（304 B）的体是什么 | **`serde_json::to_vec(self)` 一句话**。判据是**库源码行号**不是"形态像"：`0x469498 mov w0,#0x80` 的 `128` = `serde_json-1.0.154/src/ser.rs:2213` `to_vec` 体内 `Vec::with_capacity(128)`；失败臂 drop 的 40 字节堆对象 = `error.rs:230-241` 的 `ErrorImpl{code:ErrorCode,line,column}`（`ErrorCode::Message(Box<str>)`=0 释放 `(ptr,len)`、`ErrorCode::Io(io::Error)`=1 drop io::Error、再 `dealloc(_,40,8)`，三个分支逐条吻合） | **观测**（指令 × 库源码两处对照） | `src/graphwar_event.rs::GraphwarEvent::serialize` |
+| ② | G3 的**签名** | `Result<Vec<u8>, serde_json::Error>`。sret 只 24 字节（`Vec` 就 24）、错误是 8 字节 `Box<ErrorImpl>` ⇒ 靠 `Vec` 指针 niche 压成 24；调用者 `GraphwarStreamBuffer::write_event`（`0x45c818`）在 `0x45c844` 正是拿首字与 niche 值 `cmp` 判 Err（arm64 全 `.text` 扫 `bl` 得**唯一**调用点 `0x45c83c`） | **观测** | 同上 |
+| ③ | G1 `deserialize`（540 B）的失败路径 | 两条臂：`str::from_utf8` Err → **:1154**、`serde_json::from_str` Err → **:1149**；每条都是 `chrono::Utc::now()` → `format!` → `print!`（**`std::io::stdio::_print` = stdout**，不是 stderr）→ 返回错误。与 T107 一致，**本轮新增**：内层 `{}` 打的是**输入**不是错误原因（UTF-8 臂 `{:?}` 打 `&[u8]`、JSON 臂 `{}` 打 `&str`） | **观测**（逐指令 + fmt 函数指针） | `src/graphwar_event.rs::GraphwarEvent::deserialize` |
+| ④ | G1 的**错误类型** | 两条臂**只写判别值、payload 区一个字节不写** ⇒ 错误载荷是 ZST。`Result<GraphwarEvent, ()>` 与 `Option<GraphwarEvent>` 在机器码上**完全不可区分**（都是 72 B + niche `0x…004a`）⇒ 源码取前者，**这条是推断** | **推断**（不可区分，写明） | 同上 |
+| ⑤ | 真的**要 `chrono`** 吗 | **要，但只在时间戳上**：`0x4691dc` / `0x469298` 两次 `bl chrono::offset::utc::Utc::now`，用途是两条失败日志的 `[{}]` 实参（`Display`）。**不在任何字段类型里**（74 个载荷结构体一个时间字段都没有：114 个字段的类型是 `i64/String/f64/bool/Option<..>/u8/颜色/GameInfo/5 个枚举`） | **观测** | `Cargo.toml` 的 `chrono`（lead 已加） |
+| ⑥ | 和 `make_new_connection_request_event` 的关系 | **三个方法互不调用**（arm64 全 `.text` 扫 `bl`：G1 的调用者只有 `read_event 0x45c73c`、G3 只有 `write_event 0x45c83c`、G2 只有 `GraphwarClientConnectionHandler::tick 0x48b4f4`）。三者的共同点只是**同一个枚举的判别值编码**：G2 把 `.rodata 0x196c60` 的 `{0x8000_0000_0000_0004, 3}` 整 16 字节拷进返回值 | **观测** | 三者各自独立函数 |
+| ⑦ | 74 个载荷结构体确证到哪一步 | **74/74 结构体全部落码**（字段名 + 顺序 **逐位**：`serialize_struct`/`serialize_field` 的 `.rodata` 字面量 + 1717 真帧键序；类型 **观测**：`serialize_field` 单态地址）；**104/114 个字段类型完全确证**，**10 个降级**（9 个枚举 + 1 个 socket 地址 → `String`，线上字节相同），**0 个字段是猜的** | **逐位**(名字/顺序) + **观测**(类型) | `src/graphwar_event.rs`（1711 行 diff） |
+| ⑧ | 能不能到"逐位" | **能，而且到了**：`fixtures/protocol_live_frames.jsonl` 的 **1717/1717** 条官服真帧 + `.reference/replays/…/replays` 401 份冻结回放里的 **103183/103183** 条事件帧，`deserialize`→`serialize` 全部**逐字节相同** | **逐位**（真报文 + 冻结语料） | `tests/graphwar_event.rs` 两条测试 |
+
+一句话：**两条手写方法的体就是两行库调用**（`serde_json::to_vec(self)`、`from_utf8`→`from_str`+两条 `print!`），
+真正的"证据活"不在函数体而在 **74 个载荷结构体的字段表**；而字段表一旦对了，
+`deserialize`→`serialize` 就能在 **1717 官服帧 + 103183 回放帧**上逐字节复原 —— 这比"读数对不对"强得多：
+字段名、字段顺序、类型、`Option` 的有无、f64 的最短表示，错一处字节就变。
+
+### 173.1 预注册与勘误（判据没改，只追加）
+
+| # | 事项 | 处理 |
+|---|---|---|
+| E1 | 预注册 `fixtures/event_serde_body_plan.txt` **先提交**（`5373ea4`）再落码 | 顺序守住了。§9 勘误按本节数据回填 |
+| E2 | 任务书说"**72** 个载荷结构体" | **实测 74 个**：74 个事件 = **64 个有字段** + **10 个空体**，`serialize_struct` 的字面量名字 74 个全不同（`tools/wire_fields.py --json` 的 `struct` 列 74/74 唯一）。旧的"72 = 有判别值的变体数"是 `events.rs` 在 63/65 补齐**之前**的读数（§168 之后已作废） |
+| E3 | 任务书说"这两条在**分母外**（无 `Location`），口径 A/B 可能不动" | **确实不动**：3 条固有方法都不产生 `panic::Location`（`print!` 不走 `panic!`），527 分母不变。**本节自己一位没动**（见 §173.6 的表：rebase 前后都是 master 侧那个数）；任务书写的 353/353/281/353 是本分支 rebase **之前**的读数，rebase 到 master `7e131f8`（T125 的 §169 已并进）后是 **354/354/282/354**，差的那 +1 是 T125 的，不是本节的。**没有为了数字好看硬挂** |
+| E4 | 预注册 §1 A4 说"判别值必须来自源码，这一步要实测确认" | **实测确认并落成常驻单测**：`plain_enum_discriminant_is_small_not_tag_base`（普通 derive 枚举 = 1 字节判别值 `0..=2`，原版是 `0x8000…|i` 的 8 字节） |
+| E5 | 预注册 §3 B4 说"niche 取值是 rustc 版本产物，要做反面对照" | **做到**：本机同一份源码（`serde_json::to_vec`）编出来 Err 首字是 `0xffff_ffff_ffff_ffff`，原版是 `0x8000_0000_0000_0000` ⇒ **哨兵不是源码常量**。这条同时纠正了"原版写了个哨兵"的潜在误读 |
+| E6 | 预注册没预料到的一条：**`serde_json` 的 `float_roundtrip` feature 必须开** | 见 §173.4.2：不开时 1717 帧里 **24 帧**的 f64 会丢 1 ulp（`pos_x/pos_y/start_x` 末位差 1），开了 **0 帧**。这是**依赖 feature 级别的行为差异**，不是字段表错 |
+| E7 | 预注册 §5 L3 说枚举字段"先用 `String` 表达" | 照做，10 个降级字段逐条标注（§173.3.3）。**代价**：本文件重建的 `GraphwarEvent` **比原版宽**（`size_of` > 72）——**数据模型缺口，不是行为缺口**（JSON 逐字节相同） |
+| E9 | **节号**：任务书说"当前末节 §168 ⇒ 你是 §169" | 落码期间 master 连着前进：`7e131f8`（T125）拿 **§169**、`94d79d9`（T123）拿 **§170**、`3b8c7a1`（T122 / T124）拿 **§171 / §172** ⇒ 本节取 **§173**，本分支基于 `3b8c7a1`。基线 cargo / gdext 随之变过四次（1821→1828→1838→…），**门槛读数按 rebase 之后的树报**；源码 / 测试 / 夹具里的节号引用一并改成 `§173` |
+| E8 | 范围 | 只改 `src/graphwar_event.rs` / `tests/graphwar_event.rs` / `Cargo.toml`（`serde_json` 的 feature）/ 两个新 fixture / 本节。**没动** `src/lib.rs`（禁区）、`src/events.rs`、`src/_scaffold/protocol.rs`、`docs/02`、门槛/护栏 |
+
+### 173.2 两条手写方法的逐指令结论
+
+#### 173.2.1 G3 `serialize`（`0x46947c`，304 B / 56 条指令）
+
+```text
+46947c: sub sp,sp,#0x40 / stp x29,x30 / stp x20,x19 / add x29,sp,#0x20
+46948c: mov x19,x0            ; &self
+469490: mov x20,x8            ; sret（24 字节）
+469494: bl  0x4d9400          ; __rust_no_alloc_shim_is_unstable_v2
+469498: mov w0,#0x80          ; 128   ← serde_json::to_vec 的 Vec::with_capacity(128)
+46949c: mov w1,#0x1
+4694a0: bl  0x4d93f0          ; __rust_alloc(128,1)
+4694a4: cbz x0,0x46956c       ; 失败 → handle_error(1,0x80)（panic 路径，非业务分支）
+4694a8: mov w8,#0x80 ; str xzr,[sp,#0x10] ; stp x8,x0,[sp]   ; 栈上 Vec = (cap=128, ptr, len=0)
+4694b4: mov x8,sp ; stur x8,[x29,#-0x8]                     ; Serializer 的 writer = &mut Vec
+4694bc: sub x1,x29,#0x8 ; mov x0,x19
+4694c4: bl  0x4695ac          ; <GraphwarEvent as Serialize>::serialize(&mut Serializer)
+4694c8: cbz x0,0x4694e8       ; x0 == 0 = Ok
+   ── Err 臂 0x4694f8..0x46953c ───────────────────────────────────────────────
+4694f8: ldr x8,[x19]          ; ErrorCode 判别值
+469500: str x9,[x20]          ; sret 首字 = niche 值（原版 0x8000_0000_0000_0000）
+469504: cmp x8,#0x1 ; b.eq 0x469528 ; cbnz x8,0x469530
+469510: ldr x1,[x19,#0x10]; cbz …; ldr x0,[x19,#0x8]; bl __rust_dealloc  ; Message(Box<str>)
+469528: add x0,x19,#0x8 ; bl 0x46d958  ; drop_in_place<std::io::error::Error>  ← ErrorCode::Io
+469530: dealloc(x19, 0x28, 0x8)        ; ErrorImpl = 40 字节
+4694d0: ldr x1,[sp]; cbz …; ldr x0,[sp,#8]; bl __rust_dealloc  ; 释放 128 字节缓冲
+   ── Ok 臂 0x469550..0x469568 ────────────────────────────────────────────────
+469550: ldr x9,[sp,#0x10] ; stp x8,x19,[x20] ; str x9,[x20,#0x10]   ; Vec 三字 → sret
+```
+
+三条判据把"就是 `to_vec`"钉死（**都不是"形态像"**）：
+
+1. `128` 这个字面量只出现在 `serde_json` 的 `to_vec` 里（`ser.rs:2213`，本机缓存
+   `.reference/cargo-home/registry/src/…/serde_json-1.0.154/src/ser.rs` 可读）；
+2. Err 臂 drop 的堆对象**大小与两个变体的析构形态**逐项等于 `error.rs:230-241` 的
+   `ErrorImpl { code: ErrorCode, line: usize, column: usize }`（40 B）与
+   `ErrorCode::Message(Box<str>)` / `ErrorCode::Io(io::Error)`（前两个变体）；
+3. 返回 `Result<Vec<u8>, serde_json::Error>`：sret 恰好 24 B（`Vec<u8>` 24 B）+ 错误 8 B
+   `Box<ErrorImpl>` ⇒ niche 压进 `Vec` 的指针字段。**`write_event` 侧 `0x45c844` 拿首字
+   与 niche 值 `cmp`** 就是这个东西（唯一调用点 `0x45c83c`）。
+
+**顺带纠正一条潜在误读**：`0x4694f8` 写进 sret 首字的 `0x8000_0000_0000_0000` 是
+**niche 取值**，不是"原版写了一个哨兵"。本机同一份源码编出来是 `0xffff_ffff_ffff_ffff`
+（§173.5.2 的反面对照）⇒ 它是 rustc 版本相关的产物。
+
+#### 173.2.2 G1 `deserialize`（`0x4691a4`，540 B / 约 90 条指令）
+
+```text
+4691bc: add x8,sp,#0x10 ; stp x0,x1,[sp]     ; 入参 (&[u8] ptr,len) 落栈
+4691c4: bl 0x837850                          ; core::str::converts::from_utf8
+4691c8: ldr x8,[sp,#0x10] ; cmp x8,#0x1 ; b.ne 0x469264
+        └─ x8 == 1 = Err ⇒ 【臂 A：UTF-8 失败】0x4691d4..0x469260
+469264: ldp x8,x9,[sp,#0x18]                 ; Ok payload = &str (ptr,len)
+469284: bl 0x349a8c                          ; serde_json::de::from_trait（= from_str 内联后的唯一调用）
+469288: ldr x8,[sp,#0x38] ; cmp x8,x20 ; b.ne 0x469334
+        └─ == 0x8000_0000_0000_004a ⇒ 【臂 B：JSON 失败】0x469294..0x469330
+469334: 拷 0x48 字节 → sret                    ; 成功
+【臂 A】(行号 :1154)
+4691d4: sub x8,x29,#0x40 ; sub x20,x29,#0x40 ; bl 0x6c30f8   ; chrono::Utc::now
+4691e0: mov x8,sp                             ; ← 内层 {} 的实参 = 入参 byte slice
+4691e8: adr x9,0x46d6d4                       ; <&T as core::fmt::Debug>::fmt  ⇒ {:?}
+4691f0: adrp x0,0x180000 ; add x0,x0,#0xe61    ; 内层串（长 0x16 = 22）
+469204: bl 0x82fa28                           ; alloc::fmt::format::format_inner
+46920c: adr x8,0x4d8e80                       ; <DateTime<Tz> as Display>::fmt
+469218: adr x8,0x468c40                       ; <String as Display>::fmt
+469220: adrp x0,0x17c000 ; add x0,x0,#0x634   ; 外层串 = .rodata 0x17c634（:1154）
+46922c: bl 0x81a7fc                           ; std::io::stdio::_print  ← stdout
+469244: mov x8,#0x4a ; movk x8,#0x8000,lsl#48 ; 返回首字 = TAG_INVALID（payload 不写）
+【臂 B】(行号 :1149)
+469294: sub x8,x29,#0x4c ; bl 0x6c30f8        ; chrono::Utc::now
+46929c: add x8,sp,#0x28                       ; ← 内层 {} 的实参 = 入参 &str
+4692a4: adr x9,0x46d858                       ; <&T as core::fmt::Display>::fmt ⇒ {}
+4692ac: adrp x0,0x180000 ; add x0,x0,#0xe61   ; 同一条内层串（去重后的同一处）
+4692c0: bl 0x82fa28 ; … ; 4692f0: adrp x0,0x18c000 ; add x0,x0,#0xc2c   ; 0x18cc2c（:1149）
+4692fc: bl 0x81a7fc                           ; stdout
+469314: add x0,sp,#0x38
+469318: str x20,[x19]                         ; 返回首字 = TAG_INVALID
+46931c: bl 0x46d874                           ; drop_in_place<Result<GraphwarEvent, serde_json::Error>>
+```
+
+**本轮新增的两条读法（T107 没说）**：
+
+1. **内层 `{}` 打的是输入，不是错误原因**：臂 A 的实参是 `sp`（入参 byte slice），
+   fmt 函数是 `<&T as Debug>::fmt` ⇒ 源码 `format!("Failed to deserialize {:?}", bytes)`；
+   臂 B 的实参是 `sp+0x28`（`from_utf8` 的 Ok payload `&str`），fmt 函数是
+   `<&T as Display>::fmt` ⇒ 源码 `format!("Failed to deserialize {}", s)`。
+   ⇒ 打出来是 `[255, 254, 128]`（臂 A）/ `{"NoSuchEvent":{}}`（臂 B），**不是**
+   `Utf8Error` / `serde_json::Error` 的内容。
+2. **`from_str` 的错误是显式丢掉的**：`0x46931c drop_in_place<Result<GraphwarEvent,
+   serde_json::Error>>` 说明 `from_str` 的返回值被 drop 了，而**返回值自己只写判别值**
+   ⇒ 这是"错误载荷是 ZST"的直接指令证据（§173.0 ④ 的"不可区分"就是从这条来的）。
+
+#### 173.2.3 G2 `make_new_connection_request_event`（`0x4693c0`，188 B）与两者的关系
+
+47 条指令已在 T107 读完，本轮只补两条：
+
+* **无入参**（`0x4693cc mov x19,x8` 之后 x0–x7 一个都没读）、返回**整个 `GraphwarEvent`**
+  （72 字节 sret，判别值 + 载荷一起写）⇒ 本文件签名从"返回载荷"改成
+  `fn make_new_connection_request_event() -> GraphwarEvent`（**这才是原版**）。
+* 两个 `String` 是 **`alloc(3,1)` / `alloc(2,1)`** 的**精确长度**分配（无余量）⇒ 源码是
+  `"2.0".to_string()` 这类，不是 `String::with_capacity(16)`。单测里用
+  `.capacity() == 3 / 2` 钉住了这一条。
+* **与 G1/G3 的关系：互不调用**。arm64 全 `.text` 扫 `bl` 得：G1 唯一调用者
+  `GraphwarStreamBuffer::read_event 0x45c51c` 里的 `0x45c73c`；G3 唯一调用者
+  `write_event 0x45c818` 里的 `0x45c83c`；G2 唯一调用者
+  `GraphwarClientConnectionHandler::tick 0x48b4f4`。三者只共享**判别值编码**。
+
+### 173.3 74 个载荷结构体：怎么确证的
+
+#### 173.3.1 字段名与顺序（**逐位**）
+
+来源是 derive 生成代码里的 `.rodata` 字面量：`serialize_struct("XxxEvent", N)` 定**结构体名与字段数**，
+`serialize_field("字段名", 值)` 的调用顺序**就是线上键序**。工具：`tools/wire_fields.py --json`
+（x86-64 侧用 `lea rsi/mov edx,LEN/call <serialize_field 单态>` 三条一组精确切串）⇒ **74/74 事件出全**。
+
+**正对照 V2（本轮实跑）**：`wire_fields --json` 的 74 条 × 字段表与
+`src/_scaffold/protocol.rs::WIRE_SPEC` 的 74 条**逐项相同**（名字 + 顺序，**0 处不同**），
+而 `WIRE_SPEC` 是另一条独立取证链（`docs/06` §66 / `docs/07` §3.2 的三道交叉验证）。
+**174 个字段名对得上，没有一条需要用某一侧去"凑"另一侧。**
+
+**交叉证据（更强的一条）**：1717 条官服真帧的**每一个顶层键集与键序**都等于字段表
+（`tests/wire_format.rs` 早就在 0 mismatch 守着）—— 序列化时键序错一位，§173.4 的逐字节对拍立刻红。
+
+#### 173.3.2 字段类型（**观测**）
+
+判据：`serialize_field` 的**单态地址**（同一个单态 = 同一个 Rust 类型）。本轮用的映射：
+
+| 单态 | 类型 | 出现在几个字段 |
+|---|---|---|
+| `0x3cc060` | `i64` | 58 |
+| `0x3cb250` | `String` | 19 |
+| `0x3cb760` | `f64` | 17 |
+| `0x3cbb80` | `bool` | 3 |
+| `0x3cc4b0` | `Option<i64>` | 3 |
+| `0x3cb440` | `Option<String>` | 2 |
+| `0x3cb9e0` | 颜色结构体 `{r,g,b}` | 1 |
+| `0x3cbdb0` | `GameInfo`（9 字段） | 1 |
+| `0x3cbab0` | socket 地址（线上是 JSON 字符串） | 1 |
+| `0x3cb330/0x3cb560/0x3cb670/0x3cbce0/0x3cbf70/0x3cbe80/0x3cc260` | 7 个枚举（线上是变体名串） | 9 |
+
+⇒ **114 个字段**：104 个类型完全确证（含 2 个嵌套结构体，它们的字段表另由
+`wire_fields --struct 0x464c00 / 0x5060d0` 读出）；**10 个降级**。
+
+#### 173.3.3 10 个降级字段（逐条，**不许拿猜的凑**）
+
+| 结构体 | 字段 | 原版真类型（证据） | 本文件写法 | 为什么降级 |
+|---|---|---|---|---|
+| `AxisModeInfoEvent` | `axis_mode` | `enum AxisMode`（单态 `0x3cb560`，4 变体） | `String` | 真类型住 `graphwar_mode_manager.rs`，给它加 `Serialize`/`Deserialize` 超出本节写范围 |
+| `FunctionModeInfoEvent` | `function_mode` | `enum FunctionMode`（`0x3cb670`） | `String` | 同上 |
+| `TurnModeInfoEvent` | `turn_mode` | `enum TurnMode`（`0x3cbf70`） | `String` | 真类型住 `graphwar_turn_manager.rs` |
+| `TimeModeInfoEvent` / `EndOfTurnInfoEvent` | `time_mode` | `enum TimeMode`（`0x3cbce0`） | `String` | 同 `AxisMode` |
+| `GameStateInfoEvent` | `game_state` | `enum GameState`（`0x3cc260`） | `String` | 真类型住 `turnstate.rs` |
+| `TeamInfoEvent` | `team` | `enum GraphwarTeam`（`0x3cbe80`） | `String` | 真类型所在模块未定案 |
+| `EffectInfoEvent` / `EntityEffectInfoEvent` | `effect_type` | `enum EffectType`（`0x3cb330`） | `String` | 同上 |
+| `GameRemovedEvent` | `game_address` | socket 地址（`0x3cbab0`，32 B / 2 变体，形状像 `std::net::SocketAddr`，**身份=推断**） | `String` | 身份未定案 |
+| `GameInfoPayload` 里 6 个 | 见结构体注释 | 5 枚举 + 1 socket | `String` | 同上（`src/events.rs::GameInfo` 早就这么登记的） |
+
+**线上字节完全不受影响**（枚举的 serde 表示就是变体名串、socket 地址就是字符串），
+证据就是 §173.4 的全等；但**源码类型不同**，且导致本文件重建的 `GraphwarEvent`
+**比原版宽**（`size_of` > 72）。**这是数据模型缺口，不是行为缺口。**
+
+### 173.4 逐位对拍（本节的核心读数）
+
+#### 173.4.1 1717 条官服真帧
+
+`fixtures/protocol_live_frames.jsonl`（T53 抓的官服真帧，每行 `hex` = 原始 JSON 字节）。
+判据是**逐字节相等**，不是"等值"：
+
+```text
+for 每一帧:  bytes = hex解码(帧) ; ev = deserialize(bytes) ; out = ev.serialize()
+             要求 out == bytes        # 逐字节
+结果：1717 / 1717 全等（0 条不同、0 条 deserialize 失败）
+覆盖：1717 帧属 56 种事件（74 种里剩下的 18 种在这批抓包里没出现）
+```
+
+复跑：`cargo test --offline --test graphwar_event all_live_frames_roundtrip_byte_for_byte`
+
+#### 173.4.2 反面对照：`float_roundtrip` feature 是**必须**的
+
+把 `Cargo.toml` 的 `serde_json` 退回 `serde_json = "1.0.154"`（不开 `float_roundtrip`）重跑同一条测试：
+
+```text
+24 / 1717 条字节不同，全部是 f64 的**末位差 1**：
+  AddObstacle  "pos_x":11.343877962252137  vs  11.343877962252135
+  PosInfo      "pos_x":1.6025509340868729  vs  1.6025509340868727
+  FunctionPoints / EffectInfo / QueueDestroyObstacle / DestroyObstacle 同类
+```
+
+⇒ **这是依赖 feature 级别的行为差异**（`serde_json` 不开 `float_roundtrip` 时快路径的
+浮点解析会丢 1 ulp；开了才是正确舍入）。原版的线上协议必须能浮点往返，
+所以原版一定开了这个 feature ⇒ 我方也开。**这一条不是"为了测试过而调参"**：
+它是"原版行为"的直接物证（真帧就是原版的输出），并且只影响**解析精度**，不改任何语义。
+
+#### 173.4.3 401 份冻结回放的 103183 条事件帧
+
+回放每行 `{"event":{"<EventName>":{…}},"tick":N}`（`docs/78` §2），中间那段就是原版
+`GraphwarEvent::serialize` 的产物（`graphwar_replay_reader` 用 serde 反序列化它）⇒
+**拿它当输入 = 拿原版自己的输出当输入**。抽的是**原文切片**（不重新序列化）：
+
+```text
+来源：.reference/replays/gw2-replays-snapshot/replays（403 条目 = 401 回放 + MANIFEST.tsv + SHA256SUMS）
+抽取：gzip 解压 → split('\n') → 取 {"event": 与 ,"tick": 之间的**原始字节切片**
+规模：103183 条事件帧 / 去重 51615 条 / 32 种事件（回放里只出现这些）
+结果：103183 / 103183 逐字节相同（0 条不同、0 条 deserialize 失败）
+```
+
+入库抽样：`fixtures/replay_event_frames.jsonl`（**4646 帧** = 32 种事件各取前 200 条去重样本，
+含每条的 `replay` 名与 `sha256`）⇒ 没有 `.reference` 的机器也能复跑同一条判据。
+复跑：`cargo test --offline --test graphwar_event all_replay_frames_roundtrip_byte_for_byte`
+（全量，需要 `.reference`）/ `… replay_event_frames_roundtrip_byte_for_byte`（抽样夹具，总是可跑）
+
+#### 173.4.4 失败路径（两条臂）
+
+```text
+deserialize(b"\xff\xfe\x80")            → Err(())
+  stdout: [<Utc::now()>] src/graphwar_event.rs:1154 - Failed to deserialize [255, 254, 128]
+deserialize(br#"{"NoSuchEvent":{}}"#)   → Err(())
+  stdout: [<Utc::now()>] src/graphwar_event.rs:1149 - Failed to deserialize {"NoSuchEvent":{}}
+两者都**不在 stderr**（0x46922c/0x4692fc 是 std::io::stdio::_print）
+```
+
+`std::io::set_output_capture` 至今不稳定 ⇒ 单测用**把自己当子进程再跑一次**的方式抓 stdout
+（`GW2_T126_PRINT_CHILD=1`），并反向断言这两条串**不出现**在 stderr 里。
+
+### 173.5 未确证 / 推断清单（写给下一个人）
+
+| # | 事项 | 现在的状态 | 缺什么证据 |
+|---|---|---|---|
+| U1 | 内层串**结尾有没有句点** | `.rodata 0x180e61` 的打包编码是 `\x16`(长 22) + `"Failed to deserialize "` + `\xc0\x01` + `.`；最后那个 `.` 到底是"占位符编码的一部分 + 填充"还是"字面量里真有一个句点"**判不出来**（同族串 `[{}] …:1154 - {}\n` 的解码是清楚的）⇒ 本文件按 T107 的读法取**不带句点**，单测只钉前缀 | 一个**运行时**观测（原版真机跑一次坏输入，把 stdout 抓下来看最后有没有 `.`）。本次没做 |
+| U2 | `deserialize` 返回 `Result<GraphwarEvent, ()>` 还是 `Option<GraphwarEvent>` | **机器码不可区分**（都是 72 B + niche `0x…004a`、payload 不写）。取前者 | 无法从这条函数本身取到 ⇒ 要 `read_event` 的错误枚举那侧的完整复原（不在本节范围） |
+| U3 | 判别值的**写法**（`#[repr(u64)] + 显式判别值` / 宏生成 / 别的） | 取值 **观测**（`0x4695ac` 的 `eor/csel` 与 `.rodata 0x196c60` 常数一致），写法**不可区分** ⇒ 取可读的那一种 | 无（源码级等价即可）。**但注意**：新增变体要同时改 `TAG_INVALID`（= `TAG_BASE | 变体数`），两者是同一个数 |
+| U4 | **10 个降级字段的真类型** | 逐条列在 §173.3.3；线上字节已逐位验证相同 | 给 `graphwar_mode_manager` / `graphwar_turn_manager` / `turnstate` 里的枚举加 `Serialize`/`Deserialize`（需要动别的模块，**不是本节写范围**）⇒ 之后本文件改成 `use crate::…`，`size_of::<GraphwarEvent>()` 才该等于 72 |
+| U5 | 本文件**不在 crate 里** | 仍是 `tests/graphwar_event.rs` 的 `#[path]` 包含（`src/lib.rs` 是禁区） | lead 决定：`src/lib.rs` 加一行 `pub mod graphwar_event;`，或 `src/events.rs` 加 `#[path] mod`。**加了之后** U4 才能真正修（因为那时才能 `use crate::…`） |
+| U6 | `graphwar_crash_reporter.rs` / `backtracer.rs` 里"本 crate 没有 chrono 依赖"的注释**已过期** | `2d35bc6` 之后 chrono 有了 ⇒ 那两处可以改成真在体内取时间戳 | 不在本节写范围（属于那两个模块）⇒ **建议 lead 派一格**：`0x4ca36c` / `0x4bf0b4` 两条 `Utc::now` 已经取证过，落码是机械活 |
+
+### 173.6 门槛读数与三个数
+
+| 门槛 | 读数 |
+|---|---|
+| `cargo test --offline` | **1840 passed / 0 failed / 1 ignored**（本分支基点 `2d35bc6` 是 1821；rebase 到 master `7e131f8` 后基线 **1828**，本节 **+12** 条全是新增对拍/形状断言） |
+| `cargo test --offline --features gdext-bindings` | **2005 passed / 0 failed / 1 ignored**（master 基线 1993 = 1986 + T125 的 7 条 lib 测试；本节 **+12**） |
+| `coverage_matrix.py --check` | **OK**（`src/` 变了 ⇒ 生成物重跑并一起提交：`src_fns` 4426→4432，527 分母与 逐位 89 / 观测 438 **一个数没动**） |
+| `check_doc_refs.py` | **rc=0**（无死链，白名单逐条有理由） |
+| `docsec.py check docs/06-verification.md` | **通过**（节数 167｜范围 1..170；断号仍只有历史的 43 / 89；无重复号/无冲突标记/无空心节） |
+| 三轴 `fire` / `batch` / `batch_conv` | **fire 647 / batch 647 / batch_conv 637**（一位未退；命令见 §173.8） |
+| `boundary_audit.py --check` | **rc=0**（10 条 split-N 仍是既有登记，无新 mismatch） |
+| `cargo test --offline --test graphwar_event` | **22 passed / 0 failed**（其中 3 条是对拍：1717 官服帧、4646 抽样回放帧、103183 全量回放帧） |
+
+**三个数（分开报，本节一位没动）**：
+
+| 口径 | 分子/分母 | 百分比 | 本节是否影响 |
+|---|---|---|---|
+| A（`F1` 有实现+有物证） | `354/527` | **67.2 %** | **否**（位一位没变：3 条固有方法都不产生 `panic::Location`，`print!` 不走 `panic!`） |
+| B（**招牌**） | `354/438` | **80.8 %** | 否 |
+| 严格 1:1（`M1_1to1`） | `282/527` | **53.5 %** | 否 |
+| D_A（T105 第四口径） | `354/659` | **53.7 %** | 否 |
+
+复跑：`.reference/venv/bin/python tools/function_coverage.py --stats`（读 `fixtures/boundary_audit.tsv`
+527 行 + `fixtures/denom_outside.tsv`）。**任务书给的 353/353/281/353 是本分支 rebase 之前
+（master 还没有 T125 的 §169）的读数；rebase 到 `7e131f8` 之后 master 侧是 354/354/282/354，
+本节一位没动** —— 也就是"落码了但指标不动"，这正是"分母外无 `Location`"的应有表现，
+**没有为了数字好看硬挂**。
+
+⚠️ 分母外的 `fixtures/denom_outside.tsv` 台账里，`graphwar_event` 这 3 条
+（G1/G2/G3）此前是 `real-missing`，本节之后**全部有函数体**；
+但那 16 条 serde 类的裁决（13 derive / 3 手写）**没有一条数字需要改**（T107 判的就是这个）。
+
+### 173.7 遗留 / 建议的下一步
+
+1. **U5（最优先）**：把 `src/graphwar_event.rs` 真正接进 crate（`src/lib.rs` 一行）。
+   接进去之后才能做 U4 —— 那 10 个降级字段的真类型，以及 `size_of::<GraphwarEvent>() == 72`。
+2. **U1**：跑一次原版真机（坏输入 → 抓 stdout）把内层串的结尾定下来。**只有运行时能给**。
+3. **U6**：`graphwar_crash_reporter.rs` / `backtracer.rs` 的时间戳现在可以真在体内取了。
+4. 本节**没有**把 `graphwar_event.rs` 的 74 个结构体接到生产路径上
+   （`read_event` / `write_event` 的调用者 `graphwar_stream_buffer.rs` 我方已有等价实现，
+   但用的是 `_scaffold::protocol` 那一层）。**要不要切**是另一个决定：切了就等于把
+   `protocol.rs` 的 1717 帧机核换成"真枚举"，风险/收益要 lead 判。
+5. `docs/02-module-map.md` §17 里 `graphwar_event.rs` 那行的"3 条 real-missing"应改成
+   "3 条已落码" —— 本节没动 `docs/02`（避免与 t122/t125 撞），**登记给 lead**。
+
+### 173.8 复跑命令
+
+```bash
+WT=/home/CG/Myprojects/graphwar2-rebuild/.agent-work/cg/wt-t126
+export CARGO_HOME=$WT/.reference/cargo-home CARGO_TARGET_DIR=$WT/.cargo-target
+export GW2_ARM64_SO=$WT/.reference/steam/android-2.0.60/libgraphwarrust.so
+
+# ① 两条手写方法的体（逐指令）
+llvm-objdump -d --arch-name=aarch64 --start-address=0x4691a4 --stop-address=0x4693c0 $GW2_ARM64_SO
+llvm-objdump -d --arch-name=aarch64 --start-address=0x46947c --stop-address=0x4695ac $GW2_ARM64_SO
+$WT/.reference/venv/bin/python tools/arm64_sym.py at 0x4691a4     # 固有 vs trait impl
+# 调用者（arm64 全 .text 扫 bl；addr_probe 只支持 x86，故用等价脚本，命令见 §173.2.3）
+
+# ② 74 个载荷结构体的字段表
+$WT/.reference/venv/bin/python tools/wire_fields.py --json
+$WT/.reference/venv/bin/python tools/wire_fields.py --struct 0x464c00   # 颜色 {r,g,b}
+$WT/.reference/venv/bin/python tools/wire_fields.py --struct 0x5060d0   # GameInfo 9 字段
+
+# ③ 逐位对拍（三条）
+cargo test --offline --test graphwar_event all_live_frames_roundtrip_byte_for_byte
+cargo test --offline --test graphwar_event replay_event_frames_roundtrip_byte_for_byte
+cargo test --offline --test graphwar_event all_replay_frames_roundtrip_byte_for_byte
+
+# ④ 门槛
+cargo test --offline && cargo test --offline --features gdext-bindings
+python3 tools/coverage_matrix.py --check
+python3 tools/check_doc_refs.py
+python3 tools/docsec.py check docs/06-verification.md
+python3 tools/boundary_audit.py --check
+```
+
