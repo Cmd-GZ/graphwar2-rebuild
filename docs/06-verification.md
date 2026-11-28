@@ -36183,3 +36183,252 @@ python3 tools/function_coverage.py --check     # 只机检、不写文件；任�
 `fixtures/boundary_audit.tsv`、`docs/coverage-matrix.tsv` / `docs/149-coverage-matrix.md`（`src/` 没变 ⇒ 不用重跑）、
 `tools/**` 里除 `function_coverage.py` 外的所有脚本（`addr_probe.py`/`f3_triage.py`/`merge_check.py` 都是**只读使用**）、
 门槛/护栏文件、冻结回放快照（401 份只读）、`docs/00-status.md` / `README.md` / `docs/02` / `docs/16`。
+## 175. T128 F3「确证缺函数边界」**最后 16 条**的收尾：**落 3 条**（`handle_new_connection_event` / `handle_connection_removed_event` / `setup_and_start_game`，两颗 T122 欠的格子当场钉死）、13 条逐条写清缺什么（含 T122 那三条「未定名被调者」**全部定名**）；F3 **111 → 108**、缺边界 **16 → 13（可计分面 10 → 7）**、口径 B **346/426 = 81.2 % → 349/426 = 81.9 %**（2026-11-29，任务 `task-121` / 分支 `agent/f3-last16`）
+
+本轮接的是 T122（§171，18 条落 2）之后 F3 里 `register-only` / `named-miss` / `parent-missing`
+三个子类**剩下的全部 16 条**。任务书的建议顺序是"先做 T115/T122 已给段表/骨架的那几条"，
+本轮的实测结论与它**一致但不完全相同**：真正"缺格 ≤3、证据齐"的只有 **`0x477140` 一条**
+（而且它欠的两格 T122 已指明了解法），所以本轮的选择是
+**先把"只欠格子"的两台事件处理器 + 一台"只欠中段循环"的 `setup_and_start_game` 一次落完**，
+其余 13 条按"缺什么"逐条写死（§175.4），并把 T122 那三条未定名被调者**全部定名**（§175.4-3）。
+
+### 175.1 清单与口径（先预注册，后动手）
+
+* **预注册** `fixtures/f3_last16_plan.txt`（单独 commit `270db8f`，**先于任何源码改动**）：
+  16 条全量表（vaddr / 子类 / 真名 / FDE 范围 / 字节 / 锚点数 / na 判定）+ **L1–L4 落码判据**
+  + P0–P3 优先级 + 三个数分开报的口径 + **7 条已知陷阱设防**（P2 假抬 / `fn new` / 共用
+  `CARGO_TARGET_DIR` / `src/game.rs` 禁区 / 撞 t129 就跳过 / 不许动的文件 / 生成物只重跑）。
+* **基线本人复算**（`.reference/venv/bin/python tools/function_coverage.py --stats`）：
+  F1 **346** / F2 70 / F3 **111** / F4 0，分母 527；口径 A `346/527 = 65.7 %`、
+  **口径 B（招牌）`346/426 = 81.2 %`**、B′ `346/433 = 79.9 %`、M1_strict `267/527 = 50.7 %`、
+  M1_1to1 `276/527 = 52.4 %`、D_A `346/659 = 52.5 %`；F3 三组 = ①缺边界 **16** / ②判不了 36 / ③na 59。
+* **顺手更正一处过期口径**：§171.7 写的 B′ 分母 **445** 是 T127 之前的值，现口径是 **433**
+  （`na:other` 那 7 条留回分母）。本轮一律用 433。
+* **一条必须说的口径修正**：16 条里 **6 条已经判了 na**
+  （`0x4e8f80`/`0x4e91d0`/`0x4e9380`/`0x4e9590` = `na:gdext-glue`；`0x522070`/`0x5238c0` = `na:std-mono`）
+  ⇒ "缺边界 16 → ?" 一律报**两个数**：**raw 16 → 13**、**可计分面 10 → 7**（沿用 §171.1 的纪律）。
+
+### 175.2 落了的 3 条（vaddr | 真名 | 落点 | 档位）
+
+| vaddr | 真边界（FDE） | 真名 | 落点 | 档位 |
+|---|---|---|---|---|
+| `0x477140` | `0x477140..0x477407`（711 B） | `GraphwarGameStateManager::handle_new_connection_event` | `src/graphwar_game_state_manager.rs:669` | **观测** |
+| `0x477540` | `0x477540..0x477adb`（1 435 B） | `GraphwarGameStateManager::handle_connection_removed_event` | `src/graphwar_game_state_manager.rs:798` | **观测** |
+| `0x474490` | `0x474490..0x474a04`（1 396 B） | `GraphwarGameStateManager::setup_and_start_game` | `src/graphwar_game_state_manager.rs:892` | **观测** |
+
+三条**都不是"新行为"**：它们落在同一个模块文件的 `impl Match`（本文件 §0 的切法：
+运行实体在 `crate::game::Match`、事件层在本文件），数据块由入参传（[`ManagerBytes`]）。
+**`src/game.rs` 一行未动**。每条都新增了单测，期望值一律来自反汇编的**立即数/偏移/tag**，
+不来自我方输出。
+
+### 175.3 三条的语义与被钉死的格子
+
+#### 175.3.1 `0x477140 handle_new_connection_event`：**T122 欠的两格当场钉死**
+
+§171.9-2 写的两个缺口，本轮都给了解法（不是猜）：
+
+* **① `data+0` = 游戏名 / 房间名 `String`**。`0x4772b6 call [0x9ba8f0] → 0x91e260`
+  是 `(out, src)` 形态的**缓冲 clone**（读 `[src+0x10]` 当 len、`[src+8]` 当 ptr、空串写 `dangling = 1`），
+  `rsi = rbx`（= self）⇒ 克隆的就是 `self+0` 的 24 字节；紧接着 `0x4772d0 add r15,0x1d` ⇒
+  **tag 29 `GameNameInfo`**，其载荷字段的线上名就是 `game_name: String`
+  （`src/graphwar_event.rs` 的 `GameNameInfoEvent`）。**同一个字段**被 `set_name`（`0x478010`）写、
+  被 `GameNameInfo` 播 ⇒ 写点/读点两侧闭合。
+* **② `PlayerManager+0x30` = 玩家表的 `items`（= 玩家数）**。`0x46d8c0` 返回的是
+  `Arc<RefCell<PlayerManager>>`（`[ptr]` = strong、`[ptr+0x10]` = RefCell borrow flag、
+  实例数据从 `[ptr+0x18]` 起），所以代码里的 `[r14+0x48]` = **数据 `+0x30`**；
+  而 `src/graphwar_player_manager.rs` §2 已把 `+0x18 ctrl / +0x20 bucket_mask /
+  +0x28 growth_left / +0x30 items` 逐位登记 ⇒ `+0x30` 就是 `HashMap<u32,u32>` 的 `items`。
+  `0x477253 cmp rcx,0xa` 的 **10** 与 `src/graphwar_team_manager.rs:91/101`
+  （"房间上限 10 人"）及同文件 `:139` 的 D 行（"满 10 人之后新连接的落点 = 直接放弃、无事件"）
+  **三方吻合**。
+
+⇒ 语义（一句话）：**只有 `GameState::Setup`(1) 且房间未锁时才接纳新连接** —— 先播
+`GameStateInfo{Setup}`、再用 `GameNameInfo` 把游戏名补上、最后把 `connection_id` 记进
+`data+0x18` 基的 `Vec<u32>`；**房间已锁或不在 `Setup` 态就替它播一条 `ConnectionRemoved`(6)**
+（这两段的指令**逐字节同形**）；**满 10 人一条报文都不发**（连踢都不踢）。
+
+两条闸门的字段各自有独立证据：`data+0x120` = `GameState`（写点 `set_state` `0x4780cc`、
+读点 `request_axis_mode_change` `0x4764b7` / `handle_tick` `0x470989` 等 4 处）、
+`data+0x11e` = 房间已锁（全 `.text` **唯一**写点 `set_lock` `0x477fa5`，并发 tag 69 `LockInfo`）。
+
+#### 175.3.2 `0x477540 handle_connection_removed_event`：四条语义 + **一条旧前提被证伪**
+
+四条（逐条指到指令）：① 把属于这条连接的**所有玩家**逐条播 `EntityRemoved`(14)
+（`0x4777a1` tag word `0x800000000000000e`，载荷 `+0x08` = `player_id`）并 push 进
+`data+0x90` 基的 `Vec<u32>`；② 从两张 `Vec<u32>` 里摘掉这条连接
+（`data+0x18` 基 = `players`（`0x477820` retain）、`data+0x60` 基 = 本轮新登记的 `sync_waiting`（`0x477860` retain））；
+③ **同步等待表被摘空 ⇒ `0x477918 call 0x472470`（`execute_results`）**；
+④ 若断的是"**全表 `connection_id` 最小值**"那条连接（`0x4775a1..477603` 的 `cmovb` 求 min、
+`0x477663 cmp r8d,ebp / sete`）**且房里还有玩家** ⇒ 再播一条 `ClearBansRequest`(73)
+（`0x477943 add r15,0x4a`）。
+
+**被证伪的旧前提**：§171.5 记的是"我方 `Match` 没有'连接 → 实体'的映射 ⇒ 要写就是新行为
+（`dispatch/95` 红线：不许顺手加）"。本轮实测**"连接 → 实体"的映射根本不用我们造** ——
+它本来就在 `GraphwarPlayerManager` 那张 `player_id → connection_id` 表里（本文件早已复原，
+`players_of_connection` 就是同一语义），原版只是**把它取出来**。所以本条**不引入新行为**。
+
+一处**如实登记的差异**：我方 `execute_results` 的签名要 `(shots, outcomes, now_tick)`，
+而原版 `0x472470` 只吃 `self` ⇒ 本条只落**触发条件**（返回值 `ConnectionRemovedPlan::settle`），
+**不代替调用**（与同文件 `RemovePlayerRequest::ban` 同一约定）。
+
+#### 175.3.3 `0x474490 setup_and_start_game`：**攻略层一条硬规则**
+
+逐指令：三台 manager 取 wk（`TeamManager` `0x46e7a0` / `SoldierManager` `0x46e580` /
+`TargetManager` `0x46ee00`，三条 `Option::unwrap` panic 臂）→ 遍历**士兵表**与**靶子表**各一遍、
+对每个 id 调 `TeamManager::get_team`（`0x3c2120`；返回值 `0` = `Team1` / `1` = `Team2` /
+**`2` = `Option` 的 `None` 哨兵**，依据同函数入口 `0x3c2182 mov r14b,2`）→ 两个标志
+"见过 `Team1`""见过 `Team2`"**同时**成立才继续（`0x47476a and al,[rsp+0x10]`）→ 再要求
+`data+0xa0` 为 `0` → 才 `0x474856 generate_level_custom`、`0x474881 start_game`。
+**体内一条 `add_event` 都没有**（它不发报文，只做判决 + 两次调用）。
+
+⇒ 语义：**"两队都有人"且"待移除实体表为空"才生成关卡并开局，否则零副作用返回。**
+这条能解释一桩旧观测：`docs/10` §13.5 记"打靶关只有人类也能开局"——**靶子本身就是 `Team2`
+的普通实体**，靶子表那一遍循环替它满足了 `Team2` 那一半。
+
+两个**未解格**（写进 doc 块，不当结论用）：① `data+0xa0`（= `ManagerBytes::removed_entities`
+的 len，偏移由 ≥4 个写点钉死）作为"开打前置条件"的**语义没有第二条证据**；
+② ⑥ 的**实参形状**——`generate_level_custom` 在这里收的是**两个 `FnMut` 闭包**
+（两个 `alloc(8,8)` + `@0x957f80`/`@0x957fa8` 两处 vtable 的 `(数据指针, vtable)` 对），
+我方签名对不上这一形态 ⇒ 只落"该调"这个**判决**，不代替调用。
+
+### 175.4 没落的 13 条：逐条写清缺什么（一条不漏）
+
+分档**互斥归因**：3 落 + 6 na（复核维持）+ 2 体量 >5 KB + 1 归属冲突 + 1 plumbing 未定名 = 13。
+
+| # | vaddr | 真名 | 档 | 缺什么 / 为什么本轮不落 |
+|---|---|---|---|---|
+| 1 | `0x44e8f0` | `GameServerData::subscribe_to_room_info_updates::{{closure}}` | **N3** | `parent-missing`：父函数 `subscribe_to_room_info_updates`（**2 297 B / 14 个 Location**，这 16 条里锚点最多的一条）我方不存在。**父边界本身也还欠 FDE 级证据**（`fixtures/sym_match.tsv` 里 `GraphwarGameServer::*` 只有 `start` 有 x64 配对）。⇒ 三步活：先证父边界 → 落父 → 落闭包。 |
+| 2 | `0x44f990` | `GraphwarGameServer::start` | **N3** | 1 836 B。17 个被调者里大部分是 `0x527560`/`0x525530`/`0x525d40` 一族 alloc/dealloc plumbing；体内 3 段几乎同形的 `__rust_alloc(0x200,0x80)` + `memcpy`（= 三条通道/线程）。**本轮定名了一条同类 plumbing**（见 §175.4-3 的 `0x9bbed0 = sincos`），但"哪三条通道、线程怎么起、顺序"仍未钉住 ⇒ 照抄形状会造出语义不明的函数。 |
+| 3 | `0x465a70` | `GraphwarLevelGenerator::place_entity` | **N3（阻塞点已清空）** | 1 836 B / 9 个 Location。**T122 记的"三条未定名被调者"本轮全部定名**（见下），所以这条从"连被调者都不知道"变成"只剩体量"。仍未做的是：4 处 `thread_rng` 取值（槽 `0x9bb290`→`0x750180`、`0x9bb298`→`0x750710`）+ `gen_range`（`0x47f700`）+ 两条 panic 臂的**分段与坐标区间闭合**。 |
+| 4 | `0x4661a0` | `GraphwarLevelGenerator::generate_level::{{closure}}` | **N3** | `parent-missing`：父 `generate_level` 不存在，而**闭包自己就有 2 677 B / 5 个 Location** ⇒ 先落父再落闭包 = 两条都超单条预算。 |
+| 5 | `0x467530` | `GraphwarPathCalculator::calculate_paths` | **N2** | 5 399 B（本轮 16 条里第二大）。T115 §162 给了 5 段段表，但**按段落码等于把一个函数拆成 5 个部分函数**，边界会变成自造的 ⇒ 与 `AGENTS.md` §0 第 1 条（函数边界要对得上）冲突。要落就**整段落**，本轮预算不够。⚠️ 该文件 `src/graphwar_path_calculator.rs` 与 t129 潜在重叠（实测 t129 目前只改了 `src/graphwar_shot_calculator.rs`，见 §175.6-3）。 |
+| 6 | `0x4c1ae0` | `GraphwarSetupControl::clear_state`（预测名） | **N4** | 859 B。本轮把三段读细了：`0x4c1af1 cmp dword [rdi+0x110],1` ⇒ 对 `&self+0x118` 做 `(map, &str@0x1c2a84, len=0xa)` + `call [0x9ba908]→0x8b2f10`；`0x4c1b1e cmp dword [rbx+0xb8],1` ⇒ 对 `&self+0xc0` 做同样事情（`0x4071d0`）后再做一次 SIMD `HashMap` 探测；`[rbx+0xd8]` ⇒ 第三段 `&self+0xe0`。**两条硬阻塞没解开**：① 那个 10 字节串的**字节**已确认（`0x1c2a84` 起 `upcast_ref`，且它在 `.rodata` 里与 `resizedpos_info_event` 等**紧邻拼接**），但它是 `HashMap` 的 **`&str` 键**这件事讲不通 ⇒ 身份未定；② `rsi`（第二个实参，`[r14+0x228]`/`[r14+0x230]` 的持有者）的对象身份未定。**另有归属冲突**：`panic::Location` 落在 `src/graphwar_texture_loader.rs:145:47`，而预测名说它是 `graphwar_setup_control` 的方法 ⇒ 先定模块归属再谈落码。 |
+| 7-10 | `0x4e8f80` / `0x4e91d0` / `0x4e9380` / `0x4e9590` | `…::_::__init::__inner_init`（4 条） | **N1** | `na:gdext-glue`（T82 裁决、T121 §167 定名）。**本轮复核通过**（§175.5）：每条 `call rel32 = 0`、直接取址 = 0，地址**只**作为 **1 个 `.rela.dyn` 槽的 addend** 出现且**槽 used-by = 0**。**结论不变：源码层没有手写 `fn` 可落**，写了也不进招牌口径（P2 负向排除 N1）。 |
+| 11 | `0x51d080` | `GraphwarFunctionEvolutionator::calculate_functions_old` | **N2** | **6 918 B**，16 条里最大。体内是整代进化循环（`score_function` / `mutate_fine_tune` / `simplify_recursive` 全在），T115 给过段表。落它等于落一整个 AI 进化器 ⇒ 单条预算不够。 |
+| 12-13 | `0x522070` / `0x5238c0` | `—` | **N1** | `na:std-mono`。**本轮复核通过**（§175.5）：入口 `__rust_alloc(0xa8,8)` / `__rust_alloc(0xf0,8)` 后按 `RcInner{strong:0, weak:1}` 处理（`new_cyclic` 期间先留一个 `Weak`）⇒ `Rc<T,A>::new_cyclic_in` 的 alloc 泛型实例。**结论不变**。 |
+
+**§175.4-3 的定名细节**（T122 §171.5 记的三条"未定名被调者"，本轮全部定名 —— 这条本身是本轮的产出）：
+
+| T122 记的 | 本轮定名 | 依据 |
+|---|---|---|
+| `0x3c2120` | **`GraphwarTeamManager::get_team`** | `addr_probe.py locs 0x3c2120` ⇒ `src/graphwar_team_manager.rs:103:26`（唯一锚）；FDE `0x3c2120..0x3c2302`（482 B）；入口 `0x3c2182 mov r14b,2` = `Option` 的 `None` 哨兵 |
+| `0x3c66a0` | **`GraphwarPlanePosManager::set_position`** | `addr_probe.py locs 0x3c66a0` ⇒ `src/graphwar_plane_pos_manager.rs:120:26`（唯一锚）；FDE `0x3c66a0..0x3c6a08`（872 B）。独立的第二证据：`src/graphwar_plane_pos_manager.rs` 的模块头早就写着"谁调 `set_position`：… 与 `0x465a70`（`locs` 投 `graphwar_level_generator.rs`）" |
+| slot `0x9bbed0` | **`sincos@GLIBC_2.2.5`（libm）** | `readelf -rW` 命中 `00000000009bbed0 … R_X86_64_GLOB_DAT … sincos@GLIBC_2.2.5`。**形状也对**：调用点 `0x465e28` 是 `lea rdi,[rsp+0xb8] / lea rsi,[rsp+0xb0] / call [0x9bbed0]`，随后 `movsd xmm0,[rsp+0xb0] / movhpd xmm0,[rsp+0xb8]` 把两个 `f64` 出口拼成一个向量 ⇒ 正是 `sincos` 的"一次算 sin+cos 两个出口"签名。**正对照**：同一槽在 `0x4b9a70`（`entity_drawer` 侧）也是同一种 `(两出口 f64) → 拼向量` 形状 |
+
+⇒ `place_entity` 的**定名缺口 = 0**，剩下的全是体量与分段。这条写进 §175.7 的建议里。
+
+### 175.5 6 条 na 的复核（**只复核不改台账**；本轮无权改 na）
+
+**(a) `na:gdext-glue` 4 条**：`tools/addr_probe.py callers <addr>` 逐条实测
+（**本轮自己重跑，不抄 §171.6**）：
+
+```text
+0x4e8f80  slot 0x9ba338  used by 0 site(s)   call rel32 = 0   直接取址（lea/movabs imm64）= 0
+0x4e91d0  slot 0x9ba348  used by 0 site(s)   call rel32 = 0   直接取址 = 0
+0x4e9380  slot 0x9ba340  used by 0 site(s)   call rel32 = 0   直接取址 = 0
+0x4e9590  slot 0x9ba350  used by 0 site(s)   call rel32 = 0   直接取址 = 0
+```
+
+四条**各只有一个槽、且槽无人使用** ⇒ 与 T121 的定名 `_::__init::__inner_init`（gdext 宏产物）
+互相印证。**正对照**（证明"零调用点"是实情、不是扫描器盲区）沿用 §171.6 的做法：
+同一条命令打 `0x3d3530`（`add_event`）⇒ 直接 `call rel32` 一串命中。
+
+**(b) `na:std-mono` 2 条**：两条入口前 8 条指令形状相同 ——
+`0x522087 mov edi,0xa8` / `0x5238da mov edi,0xf0` + `mov esi,8` + `call [0x9ba630]`（`__rust_alloc`），
+随后按 `RcInner{strong:0, weak:1}` 处理 ⇒ **`Rc<T,A>::new_cyclic_in` 的 alloc 泛型实例**。
+与 T89 §138.5、T119 §166.7、T122 §171.6 一致。
+
+### 175.6 陷阱：本轮**真踩了一次 P2 假抬**，靠逐行 diff 抓出并修掉
+
+`setup_and_start_game` 的初版 doc 块里我写了 `generate_level_custom` 的**裸 vaddr**（`0x466d20`）。
+重跑 `function_coverage.py` 后：**`0x466d20` 那一行的 `pin_where` 从
+`src/graphwar_level_manager.rs:514` 被劫持到 `src/graphwar_game_state_manager.rs:890`**
+（该行 F 档本来就是 F1 ⇒ 是"指针被劫持"而不是"F 档假抬"，但同样是机制证据被污染）。
+原因是 `src/graphwar_game_state_manager.rs` 也在该行的 `ours_present` 里，而
+`FunctionIndex.attach_addr` 是**按 `cites` 顺序取第一个能贴上的**。
+⇒ 把裸地址从源码注释里去掉（改成 `<generate_level_custom>` + 一行说明"故意不写裸 vaddr"），
+重跑后 `git diff --numstat fixtures/function_coverage.tsv` = **12 行**（1 行真变化 + 11 行纯行号位移），
+`0x466d20` 回到原宿主。**这是本项目第 6 次踩同一个坑**（T71/T94/T111/T118/T125 + 本轮），
+`sµ` 记在这里给下一个写注释的人。
+
+### 175.7 三口径读数（**三个数分开报**）
+
+| 口径 | 改前（分支起点 `2447447`） | 改后 | |
+|---|---|---|---|
+| **机器码口径**（F3 = 527 分母内源码层缺边界/判不了/na） | **111** | **108** | **−3** |
+| 其中 ①缺函数边界（三子类合计，raw） | **16** | **13** | −3 |
+| 其中 ①的**可计分面**（剔 6 条 na） | **10** | **7** | −3 |
+| **源码函数口径 A**（F1 / 527，含 na） | 346 / 527 = 65.7 % | **349 / 527 = 66.2 %** | +3 |
+| **口径 B（招牌，剔 na，分母 426）** | 346 / 426 = **81.2 %** | **349 / 426 = 81.9 %** | +3 |
+| 口径 B′（只剔强 na，分母 433） | 346 / 433 = 79.9 % | **349 / 433 = 80.6 %** | +3 |
+| **严格 1:1（a）同名 + 同 impl 类型（`M1_strict`）** | 267 / 527 = 50.7 % | **267 / 527 = 50.7 %** | **0**（见下） |
+| **严格 1:1（b）1:1 边界上限（`M1_1to1`，R6）** | 276 / 527 = 52.4 % | **279 / 527 = 52.9 %** | +3 |
+| **口径 D_A**（分母扩到 527+X = 659） | 346 / 659 = 52.5 % | **349 / 659 = 53.0 %** | +3 |
+| F2 / F4 | 70 / 0 | 70 / 0 | — |
+| na 台账条数（口径 B 的分母来源） | n_na 101 / 强 94 | **101 / 94** | **未动**（本轮无权改台账） |
+
+⚠️ **`M1_strict` 一个都没涨，必须说清原因**：三条新函数都落在 `impl Match` 下
+（本模块的运行实体，见 §175.2），而原版类型名是 `GraphwarGameStateManager`
+⇒ P1 判据只能给 **`pin = name-soft`（`type_check = renamed`）**，进 F1 但不进"同名 + 同 impl 类型"。
+**这是切文件口径的代价，不是我方"实现了但没对上"**。要涨 `M1_strict` 只有一条路：
+把这三条搬到 `impl GraphwarGameStateManager` 下 —— 那需要一个承载 296 字节数据块的**真类型**，
+而本模块 §0 的切法（运行实体在 `Match`）是 T95 定的口径，**改它超本轮授权**，登记为 §175.9-1。
+
+### 175.8 门槛读数（三条落码后各跑一次 + 收尾再跑一次；退一个数就不 commit）
+
+| 门槛 | 基线 | 本轮 | |
+|---|---|---|---|
+| `cargo test --offline` | 1850 / 0 / 1 ignored | **1858 / 0 / 1 ignored** | +8 = 新增单测（4 + 2 + 2），**既有断言一条没改** |
+| `cargo test --offline --features gdext-bindings` | 2017 / 0 / 1 ignored | **2025 / 0 / 1 ignored** | +8，同上（同一批单测） |
+| `tools/function_coverage.py --check`（C1/C2/C3） | 全 0 | **全 0** | 每条落码后都跑 |
+| `tools/coverage_matrix.py --check` | OK | **OK** | |
+| `tools/check_doc_refs.py` | rc=0 | **rc=0** | |
+| `tools/docsec.py check docs/06-verification.md` | 无重复号/无空心节 | **通过** | 历史缺口仍只有 §43 / §89 |
+| 三轴 `fire` / `batch` / `batch_conv`（冻结快照 401 份 / 目录 403 条目） | 647 / 647 / 637 | **647 / 647 / 637** | 一位没动（本轮没碰弹道/结算路径） |
+| `tools/boundary_audit.py --check` | match 441 / mismatch 0 | **match 441 / mismatch 0** | 527 行判据文件一个字节没改 |
+
+三轴复跑命令（快照 = `.reference/replays/gw2-replays-snapshot/replays`）：
+
+```bash
+cargo run --release --offline -q --example replay_attrib -- --dir <快照> --drive fire  --policy default --json f.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir <快照> --drive batch --policy default --json b.jsonl
+cargo run --release --offline -q --example batch_conv   -- --dir <快照> --policy strict
+# 读数：fire 内容命中 647 / batch 内容命中 647 / batch_conv 内容命中 637
+```
+
+### 175.9 遗留 / 建议的下一步（按"下一任接了就能干"排序）
+
+1. **`M1_strict` 要不要动**：三条新函数进 F1 靠的是 `name-soft`（`impl Match` ≠ 原版
+   `GraphwarGameStateManager`）。要不要在本模块里立一个承载 296 字节数据块的**真类型**
+   （`impl GraphwarGameStateManager`）让这三条对上、从而涨 `M1_strict` 267 → 270？
+   **这是口径决定，交 lead**（会动本模块 §0 的切法，也可能与 T95 的结论冲突）。
+2. **`0x465a70 place_entity` 的定名缺口已 = 0**（§175.4-3 三条全定名）⇒ 下一任可以直接分段：
+   4 处 `thread_rng` + `gen_range(0x47f700)` + `sincos` 的两出口坐标 + `cmp eax,0x64`（100 轮上限）
+   + 两组常量（`0x19f120`=23.0 / `0x19f7f0`=14.0 / `0x19fbe8`=14.375 / `0x19f578`=2⁻⁵³）。
+   这是 13 条里**最接近可落**的一条。
+3. **`0x44e8f0` / `0x4661a0` 两条 `parent-missing`**：先证父边界（`subscribe_to_room_info_updates`
+   还欠 FDE 级证据）→ 落父（2 297 B / 2 677 B）→ 落闭包。三件都是"两倍预算"的活。
+4. **`0x4c1ae0 clear_state` 要先定模块归属**（Location 投 `graphwar_texture_loader.rs`、
+   预测名说 `graphwar_setup_control`）**再谈那两个未解格**（10 字节串的身份、`rsi` 的对象身份）。
+5. **`0x467530` / `0x51d080` 两条 5–7 KB 的**：必须整段落码，不能按 T115 的段表拆成部分函数
+   （否则函数边界变自造，与 `AGENTS.md` §0 第 1 条冲突）。
+6. **撞文件检查（本轮实测）**：`src/graphwar_shot_calculator.rs` 被 t129（`agent/shotsolver-rest`）
+   改着；本轮**没碰** `graphwar_shot_calculator.rs`，也没碰 `graphwar_path_calculator.rs` /
+   `graphwar_function_evolutionator.rs`（虽然 t129 当时只有 `shot_calculator` 是脏的，
+   `path_calculator` / `function_evolutionator` 那两条本轮本来也没做到落码这一步）。
+
+### 175.10 改了哪些文件 / 没碰哪些
+
+| 文件 | 改动 | commit |
+|---|---|---|
+| `fixtures/f3_last16_plan.txt` | **新增**（预注册判据 + 16 条全量表 + 优先级 + 陷阱设防，先于一切源码改动） | `270db8f` |
+| `src/graphwar_game_state_manager.rs` | +`handle_new_connection_event` +4 单测 | `8845566` |
+| 同上 | +`ManagerBytes::sync_waiting` +`ConnectionRemovedPlan` +`handle_connection_removed_event` +2 单测 | `6c550df` |
+| 同上 | +`setup_and_start_game` +2 单测（并修掉一次 P2 pin 劫持） | `739029b` |
+| `fixtures/function_coverage.tsv` | **生成物重跑**（三次，每次逐行 diff） | 三个 commit 各一次 |
+| `docs/06-verification.md` | 本节 | 收尾 |
+
+**没碰**：`src/game.rs`（禁区，本轮无授权）、`client/**`、`docs/guide/**`、`docs/00-status.md`、
+`docs/HANDOVER.md`、`README.md`、`docs/coverage-matrix.*`、`fixtures/na_ledger_full.tsv`、
+`fixtures/f3_triage.tsv`、`fixtures/boundary_audit.tsv`（预注册判据，**一个字节没改**）、
+门槛/护栏文件、`tools/**`。
