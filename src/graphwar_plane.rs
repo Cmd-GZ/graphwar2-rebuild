@@ -1670,6 +1670,28 @@ pub struct GraphwarPlane {
     #[export]
     board_fill: bool,
 
+    /// **原版 `0x4b614c` 的绘制闸门**（`GraphwarPlane::draw` 里 `test rbx,rbx` / `je 0x4b6a6a`）。
+    ///
+    /// `rbx = [模块容器 + 0x1f8]`（`0x4b5f2c`）—— 容器 = `[root + 0x1668]`，是
+    /// `Rc<RefCell<ModuleContainer>>` 的**载荷指针**：`[r12]` 是强计数、`[r12+0x10]` 是
+    /// `RefCell` 借用旗标（`0x4b5f17..0x4b5f23` 写 −1 = 借出）、`r12+0x1f8` = 载荷 `+0x1e8`。
+    /// 值 ≠ 0 = **`GraphwarGameClient` 在场**。
+    ///
+    /// 原版把**棋盘框（`0x4b61ab` 的 `draw_rect`，空心黑框）+ 整段喂点循环（`0x4b6339..`）**
+    /// 都挂在这条闸门上：跳过区间 `0x4b6155..0x4b6a69`；`0x4b6a6a` 起是 gdext `upcast_ref`
+    /// 的 drop 循环（`@0x1c21a7 "upcast_ref"`），与绘制无关 ⇒ 闸门关掉时**只剩**收尾。
+    ///
+    /// **动态读数**（`docs/06` §161.3.2）：frida 只读探针挂 `libgraphwarrust.so+0x4b614c`
+    /// 读 `rbx`，整个"对局 → 断线"窗口里**只有 2 条值变化**：
+    /// `0x53a91140`（对局中）→ `0x0`（服务端关连接那一刻），此后不再变。
+    /// ⇒ 原版断线后**不再画棋盘框**（白底仍由 `AxisDrawer::draw` 画，那是另一个节点）。
+    ///
+    /// 我方没有那格容器 ⇒ 用一个显式输入替身：播放屏进对局时置 `true`、**断线**时置 `false`
+    /// （**我方接线**，见 `docs/06` §161.3.4）。默认 `true` = 与改前逐像素一致（框照画），
+    /// 既有断言（"每次 `_draw` 发 1 条 `draw_rect`"）因此不受影响。
+    #[export]
+    game_client_present: bool,
+
     /// 纯逻辑的**意图结构**：3 个 `FunctionDrawer` 的 `NodeRef` + 脏矩形队列 + ready 标志。
     ///
     /// 原版对应 3 个 `Gd<FunctionDrawer>` 字段 + 一个 `Vec<PixelRect>`（`+0x50/+0x58/+0x60`）；
@@ -1769,6 +1791,8 @@ impl IControl for GraphwarPlane {
             flip_y: true,
             board_fill: false,
             mirror_x: false,
+            // 闸门默认**开**：与改前逐像素一致（棋盘框照画）；只有播放屏在断线时置 false。
+            game_client_present: true,
             // 纯逻辑的 `new()` = `Default::default()`：3 个 id 表 + 空脏队列 + ready=false。
             plane: gp::PlaneIntent::new(),
             obstacle_drawer: None,
@@ -1883,12 +1907,17 @@ impl IControl for GraphwarPlane {
         let flip = self.mirror_x;
         let (sx, sy) = board_scale_xy(s, flip, self.flip_y);
         let draw_fill = self.board_fill;
+        // 原版 `0x4b614c test rbx,rbx` / `0x4b614f je 0x4b6a6a`：闸门开（client 在场）
+        // 才画棋盘框 + 喂点；闸门关就**只剩** `draw_set_transform` 与收尾
+        // （跳过区间 `0x4b6155..0x4b6a69`，见 [`GraphwarPlane::game_client_present`]）。
+        let draw_frame = self.game_client_present;
         let mut extra_rects = 0i64;
 
         {
             let mut base = self.base_mut();
             // 实参来自原版 `draw_set_transform`（`0x4b607d`，槽 `0x9bc018`）：
             // `pos = size × 0.5`、`rotation = 0`、`scale = flip ? (-s,-s) : (s,-s)`，`s = size.x/50`。
+            // ⚠️ 这条在闸门**之前**（`0x4b607d` < `0x4b614c`）⇒ 无条件发，与原版一致。
             base.draw_set_transform_ex(Vector2::new(x, y))
                 .rotation(0.0)
                 .scale(Vector2::new(sx, sy))
@@ -1896,21 +1925,25 @@ impl IControl for GraphwarPlane {
 
             // 四个常量全部来自 `graphwar_plane::BOARD_*`（逐位：`.rodata 0x19cc20` / `0x19cf70`
             // / `0x1ba598`，两个 `xor` 给的 `false`）——原版 `0x4b61ab` 就画这一条**空心黑框**。
-            let rect = Rect2::new(
-                Vector2::new(gp::BOARD_RECT.0, gp::BOARD_RECT.1),
-                Vector2::new(gp::BOARD_RECT.2, gp::BOARD_RECT.3),
-            );
-            let color = Color::from_rgba(
-                gp::BOARD_COLOR.0,
-                gp::BOARD_COLOR.1,
-                gp::BOARD_COLOR.2,
-                gp::BOARD_COLOR.3,
-            );
-            base.draw_rect_ex(rect, color)
-                .filled(gp::BOARD_FILLED)
-                .width(gp::BOARD_WIDTH)
-                .antialiased(gp::BOARD_ANTIALIASED)
-                .done();
+            //
+            // **闸门内**（`0x4b6155..0x4b61ab` 都在 `je 0x4b6a6a` 跳过的那段里）。
+            if draw_frame {
+                let rect = Rect2::new(
+                    Vector2::new(gp::BOARD_RECT.0, gp::BOARD_RECT.1),
+                    Vector2::new(gp::BOARD_RECT.2, gp::BOARD_RECT.3),
+                );
+                let color = Color::from_rgba(
+                    gp::BOARD_COLOR.0,
+                    gp::BOARD_COLOR.1,
+                    gp::BOARD_COLOR.2,
+                    gp::BOARD_COLOR.3,
+                );
+                base.draw_rect_ex(rect, color)
+                    .filled(gp::BOARD_FILLED)
+                    .width(gp::BOARD_WIDTH)
+                    .antialiased(gp::BOARD_ANTIALIASED)
+                    .done();
+            }
 
             // 【**我方接线**，默认关】棋盘内部的白底：原版由 `AxisDrawer::draw` 画
             // （它是**子节点**，引擎按"父自绘 → 子自绘"的顺序 ⇒ 白底会盖住黑框靠内的那一半；
@@ -1937,14 +1970,20 @@ impl IControl for GraphwarPlane {
                 extra_rects += 1;
             }
         }
-        self.rect_total += 1 + extra_rects;
+        // 闸门关时棋盘框那一条**不发了** ⇒ 计数也要跟着少（`rect_total` 是"发过几条"，
+        // 既有断言 `rect_total == draw_calls` 只在闸门开时成立，与改前逐值一致）。
+        let frame_rects: i64 = if draw_frame { 1 } else { 0 };
+        self.rect_total += frame_rects + extra_rects;
 
-        // 原版 `0x4b6147`：画完框就摆曲线容器（**在**喂点循环 `0x4b6339` 之前）。
+        // 原版 `0x4b6147`：摆曲线容器（`0x499050`，**在** `0x4b614c` 的闸门之前 ⇒ 无条件调）。
         self.apply_update_transform((x, y), s, flip);
 
         // 原版 `draw` 在画完棋盘框之后（`0x4b61ab` 之后）紧接着就是那一段喂点循环
-        // （`0x4b6339` → `0x4b69ec`）。本类放在这里，位置与原版一致。
-        self.feed_functions();
+        // （`0x4b6339` → `0x4b69ec`）。本类放在这里，位置与原版一致；**同样在闸门内**
+        // （喂点循环整段落在 `je 0x4b6a6a` 跳过的那 0x4915 字节里）。
+        if draw_frame {
+            self.feed_functions();
+        }
     }
 }
 
