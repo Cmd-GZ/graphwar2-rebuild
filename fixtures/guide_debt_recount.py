@@ -141,6 +141,9 @@ def main():
         print('  %-24s 逐位=%-3d 观测=%-4d 推断=%-3d 未知=%-3d' % (name, c['逐位'], c['观测'], c['推断'], c['未知']))
     print('  %-24s 逐位=%-3d 观测=%-4d 推断=%-3d 未知=%-3d（含 README 自身）'
           % ('合计', tot['逐位'], tot['观测'], tot['推断'], tot['未知']))
+    nine = {t: sum(per_chap[k][t] for k in per_chap) for t in TIERS}
+    print('  %-24s 逐位=%-3d 观测=%-4d 推断=%-3d 未知=%-3d（**9 章正文**，README §3 那张表的口径）'
+          % ('9 章正文合计', nine['逐位'], nine['观测'], nine['推断'], nine['未知']))
 
     print('\n== ② fixtures/guide_debt.tsv 的分类计数 ==')
     from collections import Counter
