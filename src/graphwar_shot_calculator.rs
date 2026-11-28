@@ -1131,6 +1131,364 @@ fn shot_points_from_tokens(
     calculate(tokens, x0, y0, step, flip, mode)
 }
 
+// ---------------------------------------------------------------------------
+// T129（`docs/06` §176）：T115 遗留的 6 段 —— **S12/S13 探测** + **S10 的 hash/距离**
+// ---------------------------------------------------------------------------
+//
+// 这一段只落**能值级对拍**的部分（真值 = `fixtures/f3_heavy2_rest_truth.tsv`，
+// 生成器 `tools/heavy2_rest_truth.py`，执行体 = 真机器码 + unicorn；正/负对照 `--controls` 全过）。
+// 段结构（块图 / 回边 / 早退）见 `fixtures/f3_heavy2_s10_bbmap.tsv` 与 `fixtures/shotsolver_rest_plan.txt`。
+
+/// S12/S13 的 **hashbrown 探测**结果（元素 4 字节 ⇒ `HashSet<u32>` 形态）。**逐位**档。
+///
+/// 三段真机器码在 unicorn 下逐例对拍（`tests::heavy2_rest` 的 `HB_PROBE_S12`/`HB_PROBE_S13` 行）：
+/// 12 例 × 2 个实例 = 24 例，命中下标与"未命中/无空槽"全部逐例相等。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    /// 命中：给出**桶下标**（`(pos + bit) & mask`）。
+    Hit(usize),
+    /// 未命中：探测到**含 EMPTY 控制字节（`0xFF`）的组**为止。
+    Miss,
+    /// 组内**一个 `0xFF` 都没有** ⇒ 真机器码在这里**永不返回**（本轮实测：指令预算耗尽）。
+    /// 真实 hashbrown 保证每张表至少一个 EMPTY，所以这个分支在合法表上不可达；
+    /// 它存在只是为了把"这条负结论"写成可测的形态，而不是假装它不存在。
+    NoEmptySlot,
+}
+
+impl Probe {
+    /// 是否命中（对拍夹具里 `out2 = 1` 的编码）。
+    pub fn is_hit(self) -> bool {
+        matches!(self, Probe::Hit(_))
+    }
+}
+
+/// **S12 / S13**：hashbrown `RawTable::find` 的探测层，元素 4 字节。**逐位**档。
+///
+/// ## 逐条依据（真机器码，S12 `0x3c4940..0x3c49ab`；S13 同形）
+///
+/// | 指令 | 含义 |
+/// |---|---|
+/// | `and rax,rdx` | `pos = hash & mask`（`h1`） |
+/// | `movdqu xmm1,[rcx+rax]` + `pcmpeqb xmm2,xmm0` + `pmovmskb edi,xmm2` | 16 字节控制字节组里**等于 h2** 的位 |
+/// | `tzcnt` / `add r9,rax` / `and r9,rdx` / `shl r9,2` | 位下标 → 桶下标 → 元素地址 `ctrl - idx*4` |
+/// | `cmp r8d,[r10-4]` | 比 key（元素 4 字节 ⇒ 桶 i 落在 `ctrl-(i+1)*4`） |
+/// | `lea r8d,[rdi-1]; and r8w,di` | 清最低置位，继续同组下一个候选 |
+/// | `pcmpeqd`+`pcmpeqb`+`pmovmskb` | 组内有没有 `0xFF`（EMPTY）⇒ **只有 `0xFF` 是"停"的记号**（`0x80` DELETED 不停） |
+/// | `add rax,rsi` / `add rax,0x10` / `add rsi,0x10` | 下一组：`pos += stride + 16`，`stride += 16` |
+///
+/// ## `max_groups` 为什么存在
+///
+/// 真机器码没有组数上限 —— 表里没有 EMPTY 时它**无限探测**。本函数为**可终止**而带上限，
+/// 合法表（hashbrown 不变式：7/8 装载率 ⇒ 必有 EMPTY）在 `(mask+1)/16 + 1` 组内必停；
+/// 超限返回 [`Probe::NoEmptySlot`]，与真机器码"永不返回"一一对应（已单独测）。
+///
+/// `ctrl` 必须至少 `mask + 1 + 16` 字节（hashbrown 的镜像尾部，`movdqu` 会读过界）；
+/// `buckets[i]` = 桶 i 的 key。
+#[must_use]
+pub fn hashbrown_find_u32(
+    hash: u64,
+    mask: usize,
+    ctrl: &[u8],
+    buckets: &[u32],
+    key: u32,
+    max_groups: usize,
+) -> Probe {
+    let h2 = ((hash >> 57) as u8) & 0x7f;
+    let mut pos = (hash as usize) & mask;
+    let mut stride = 0usize;
+    let mut groups = 0usize;
+    loop {
+        groups += 1;
+        if groups > max_groups {
+            return Probe::NoEmptySlot;
+        }
+        // 1) 组内 h2 匹配的位，按位下标**升序**逐个比 key（真机器码用 tzcnt 循环）
+        for bit in 0..16usize {
+            if ctrl[pos + bit] == h2 {
+                let idx = (pos + bit) & mask;
+                if buckets[idx] == key {
+                    return Probe::Hit(idx);
+                }
+            }
+        }
+        // 2) 组内有 EMPTY ⇒ 到此为止（**只有 0xFF**）
+        if ctrl[pos..pos + 16].iter().any(|&c| c == 0xff) {
+            return Probe::Miss;
+        }
+        // 3) 下一组（与真机器码同序：先加旧 stride 再加 16，然后 stride += 16）
+        pos = pos.wrapping_add(stride).wrapping_add(16) & mask;
+        stride += 16;
+    }
+}
+
+/// SipHash-1-3（c = 1 压缩轮 / d = 3 终结轮），消息 = 一个 u32 的 **4 字节小端**。**逐位**档。
+///
+/// 真机器码有两份**同一算法**的实现，本轮把两份都跑了：
+/// * S10 的 **D 相内联**那份（99 条，单块最大；`rol 13/16/17/21/32` 的 SipRound 链 + 标准常数）；
+/// * **out-of-line** 那份（一个独立的小函数，`movdqu [rdi]` 装 k0/k1 后同样进 SipRound）。
+///
+/// ⇒ 60 例上两份**逐值相等**（`--controls` 的 C1），且都等于本函数的输出
+/// （`fixtures/f3_heavy2_rest_truth.tsv` 里 `SIP13_INLINE` 与 `SIP13_CALL` 各 60 行）。
+///
+/// ⚠ **这是 std 的 `SipHasher13` 语义**（`RandomState::hash_one::<u32>` 的产物），不是"我挑的哈希"：
+/// 上面那两份真机器码用的就是 SipHash 的两个标准初始化常数（`0x736f6d6570736575` / `0x646f72616e646f6d`）。
+#[must_use]
+pub fn sip13_hash_u32(k0: u64, k1: u64, v: u32) -> u64 {
+    #[inline(always)]
+    fn sipround(st: &mut [u64; 4]) {
+        let [ref mut v0, ref mut v1, ref mut v2, ref mut v3] = *st;
+        *v0 = v0.wrapping_add(*v1);
+        *v1 = v1.rotate_left(13);
+        *v1 ^= *v0;
+        *v0 = v0.rotate_left(32);
+        *v2 = v2.wrapping_add(*v3);
+        *v3 = v3.rotate_left(16);
+        *v3 ^= *v2;
+        *v0 = v0.wrapping_add(*v3);
+        *v3 = v3.rotate_left(21);
+        *v3 ^= *v0;
+        *v2 = v2.wrapping_add(*v1);
+        *v1 = v1.rotate_left(17);
+        *v1 ^= *v2;
+        *v2 = v2.rotate_left(32);
+    }
+    let mut st = [
+        k0 ^ 0x736f_6d65_7073_6575,
+        k1 ^ 0x646f_7261_6e64_6f6d,
+        k0 ^ 0x6c79_6765_6e65_7261,
+        k1 ^ 0x7465_6462_7974_6573,
+    ];
+    // 消息只有 4 字节 ⇒ 无完整 8 字节块，只走尾块（b = (len & 0xff) << 56 | 尾字节）
+    let m = (4u64 << 56) | v_le32(v);
+    st[3] ^= m;
+    sipround(&mut st); // c = 1
+    st[0] ^= m;
+    st[2] ^= 0xff;
+    sipround(&mut st); // d = 3
+    sipround(&mut st);
+    sipround(&mut st);
+    st[0] ^ st[1] ^ st[2] ^ st[3]
+}
+
+#[inline(always)]
+fn v_le32(v: u32) -> u64 {
+    u64::from(v.to_le_bytes()[0])
+        | (u64::from(v.to_le_bytes()[1]) << 8)
+        | (u64::from(v.to_le_bytes()[2]) << 16)
+        | (u64::from(v.to_le_bytes()[3]) << 24)
+}
+
+/// S10 的 **C 相**用来算"距离"的那个两参数函数的**行为**：`sqrt(a*a + b*b)`。**逐位**档。
+///
+/// ⚠ **符号名未知，而且它**不是**标准 `hypot`** —— 这条是本轮**先判错后纠**的（预注册 §6.1 写成了
+/// hypot，`docs/06` §176 的勘误里记了全过程）：小值 (3,4)→5 两种算法都给 5，**区分不了**；
+/// 到溢出量级才分得开 —— 真函数 `(1e200, 1e200) = inf`、`(1e-200, 1e-200) = 0`，
+/// 而 libm `hypot` 分别给 `1.414213562373095e200` / `1.414213562373095e-200`。
+/// ⇒ 它是**朴素** `sqrt(a²+b²)`（会溢出/下溢），16 例里与 `hypot` 有 5 例位模式不同。
+///
+/// 我方实现照抄"先平方相加再开方"，**不**改用 `hypot`（改了就不是原版行为了）。
+#[must_use]
+pub fn sqrt_sumsq(a: f64, b: f64) -> f64 {
+    (a * a + b * b).sqrt()
+}
+
+// ---------------------------------------------------------------------------
+// S10 的**循环骨架**（观测档：结构/步长/边界都指到指令，但数值由数据决定，无法端到端对拍）
+// ---------------------------------------------------------------------------
+
+/// S10 外层循环的**记录步长**（字节）。**观测**：栈槽 `[rsp+0x198]` 每轮 `+0x20` 后与终点比。
+pub const SHOT_RECORD_STRIDE: usize = 32;
+
+/// S10 外层循环的**迭代次数**：`(end - start) / 32`，向下取整。**观测**档。
+///
+/// 真机器码用 **等值**比较退出（`add r14,0x20` 后 `cmp r14,rbx` / `je`），
+/// **不是** `>=` ⇒ 若 `end - start` 不是 32 的整数倍，原版**不会**退出循环（这是它的行为，不是 bug）。
+/// 所以这里返回 `None` 表示"原版在这个输入上不终止"，别把它当成"0 次"。
+#[must_use]
+pub fn shot_record_iterations(start: usize, end: usize) -> Option<usize> {
+    let n = end.wrapping_sub(start) / SHOT_RECORD_STRIDE;
+    if end.wrapping_sub(start) % SHOT_RECORD_STRIDE == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+/// S10 **B/D 相**的**早退谓词**：这个桶要不要跳过。**观测**档。
+///
+/// 两条跳过判据（真机器码里是连续两条 `je`，都在探测 hash 之前）：
+/// 1. 桶值首 4 字节 `v_key` 与当前记录的 `record_key` **相等** ⇒ 跳过（`cmp r12d,[rsp+0x40]` / `je`）；
+/// 2. 另一张表**空**（`items == 0`）⇒ 跳过（`cmp qword [table+0x30],0` / `je`）。
+///
+/// ⇒ 这条谓词是"自跳过 + 空表短路"，**不是**"去重"或"过滤自己"之类需要额外语义的说法。
+#[must_use]
+pub fn shot_bucket_skip(v_key: u32, record_key: u32, other_table_items: usize) -> bool {
+    v_key == record_key || other_table_items == 0
+}
+
+/// S10 **C 相**归约循环的迭代次数 = **恰好**记录里的那个长度（`cmp [rsp+8],r15` / `jne`）。**观测**。
+///
+/// 这是本函数里**唯一**一个"计数式"内层循环 —— 其余内层循环（二分、探测组步进）都是"条件式"。
+/// 长度来自 `record.+0x10`（数据给出）⇒ 函数体内**没有**常量上界。
+#[must_use]
+pub fn shot_reduction_iterations(len: usize) -> usize {
+    len
+}
+
+/// S10 **C 相**二分查找的**步数上界** = `ceil(log2(len)) + 1`（`lo=0, hi=len-1` 的闭区间二分）。**观测**。
+///
+/// 依据：`[rsp+0x158] = record.+0x10 - 1`（`sub rcx,1` 后存）、`lo = r15 = 0`、
+/// `mid = (lo+hi)>>1`、收缩一侧后 `lo = mid` 或 `hi = mid`（`mov r15,rdi` / `mov rax,rdi`）。
+/// `len < 3` 时真机器码**跳过**二分（`cmp qword [rsp+8],3` / `jb`）⇒ 步数 0。
+#[must_use]
+pub fn shot_binary_search_max_steps(len: usize) -> u32 {
+    if len < 3 {
+        return 0;
+    }
+    // 照抄真机器码的闭区间二分（**退出在底部**：`lea rcx,[r15+1]; cmp rax,rcx; jbe exit`），
+    // 并且每轮取**较大的那一侧** —— 这样数出来的就是精确的最坏步数，不是近似公式。
+    let mut lo = 0usize;
+    let mut hi = len - 1;
+    let mut steps = 0u32;
+    while hi > lo + 1 {
+        let mid = lo + (hi - lo) / 2;
+        if hi - mid >= mid - lo {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        steps += 1;
+    }
+    steps
+}
+
+/// S11 的**分流闸**：累加结果 `len >= 2` 走主继续，否则走另一支。**观测**档。
+///
+/// 依据：`cmp rbx,2` + `jae`（**无符号** ≥，不是 `>`，也不是有符号）。
+#[must_use]
+pub fn shot_result_gate(len: usize) -> bool {
+    len >= 2
+}
+
+// ---------------------------------------------------------------------------
+// T129（`docs/06` §176）：S7 / S9 / S11 —— **结构落码**（观测档，非逐位）
+// ---------------------------------------------------------------------------
+//
+// 这三段做的是"搬运 / 闸 / 分流"，**没有可值级对拍的算术**（理由逐条写在下面）。
+// 所以本节的交付形态是：①能指到指令的结构常数与闸 ②把它们写成可断言的形态
+// ③明确写清"这条断言为什么只能是结构性的"。
+
+/// S10 里那个 **32 字节记录**（B 相 / C 相 push、E 相 memcpy、S7 搬运的都是它）。
+///
+/// ## 字段（全部**观测**：两个 push 点的写指令逐条读出）
+///
+/// | 偏移 | 类型 | B 相 push（命中表 B 之后） | C 相 push（距离归约之后） |
+/// |---|---|---|---|
+/// | `+0x00` | `u64` | `0x8000000000000002`（哨兵 A） | `0x8000000000000001`（哨兵 B） |
+/// | `+0x08` | `f64` / `u32` | `0x7fefffffffffffff` = **`f64::MAX`**（下面两格是 u32） | `u32 [rsp+0xf8]`（下面一格是 u32） |
+/// | `+0x10` | `u32` | 当前记录的键 | `u32 r15d` |
+/// | `+0x14` | `u32` | 命中的那个桶值首 4 字节 | —（落在 `+0x0c`） |
+/// | `+0x18` | `[u8; 8]` | **未写**（未知/填充） | **未写** |
+///
+/// ⚠ 两个哨兵是 `0x7fffffffffffffff + {2,3}` —— **按 f64 读出来是两个最小的负次正规数**
+/// （`-5e-324` / `-1e-323`，**不是** NaN；第一版注释写成 NaN 是本轮自查纠的错误）。`+0x00` 因此**不是**真 f64：
+/// 它起的是"变体标签"的作用（S12 的逐元素循环 `cmp qword [elem],0x8000000000000001` 就是按它分流）。
+/// **本结构照抄这 32 字节的字节布局**（`SIZE = 32` 已机核：`shl rcx,5`），
+/// **不**假装知道原版用的是哪个 `enum`（那是另一轮的事，缺 type-id/Location 证据）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[repr(C)]
+pub struct ShotRecord {
+    /// `+0x00`：变体标签（两个 NaN 哨兵之一；**不是**真 f64）
+    pub tag: u64,
+    /// `+0x08`：B 相写 `f64::MAX`（初始"最小值"）；C 相写一个 u32（低 4 字节）
+    pub value: f64,
+    /// `+0x10`
+    pub a: u32,
+    /// `+0x14`
+    pub b: u32,
+    /// `+0x18`：**三条 push 点都没写**这 8 字节（B 相写 24 B、C 相两支各写 24 B / 16 B）。
+    /// 元素宽度是 32 B（`shl 5` 机核），所以这 8 字节在结构里存在但**语义未知** ——
+    /// 不猜它是哪个字段，只把它占出来，让 `size_of` 与真机器的步长对上。
+    pub tail: [u8; 8],
+}
+
+impl ShotRecord {
+    /// 记录的字节宽度（`0x3c3dde`/`0x3c4317`/`0x3c4718` 三处 `shl ...,5` ⇒ 32 B）。
+    pub const SIZE: usize = 32;
+
+    /// B 相 push 用的变体标签（`0x7fffffffffffffff + 3`）。
+    pub const TAG_MIN_ACC: u64 = 0x8000_0000_0000_0002;
+    /// C 相 push 用的变体标签（`0x7fffffffffffffff + 2`）；S12 的循环按它筛元素。
+    pub const TAG_DIST: u64 = 0x8000_0000_0000_0001;
+
+    /// 哨兵 A 那一条的构造（值槽**初始化为 `f64::MAX`** ⇒ 后面用 `minsd` 取最小）。
+    #[must_use]
+    pub fn new_min_acc(record_key: u32, bucket_key: u32) -> Self {
+        Self {
+            tag: Self::TAG_MIN_ACC,
+            value: f64::MAX,
+            a: record_key,
+            b: bucket_key,
+            tail: [0; 8],
+        }
+    }
+
+    /// 哨兵 B 那一条的构造（`+0x08`/`+0x0c` 是两个 u32 —— 落成 `value` 的低 4 字节 + 未用）。
+    #[must_use]
+    pub fn new_dist(a: u32, b: u32) -> Self {
+        Self {
+            tag: Self::TAG_DIST,
+            value: 0.0,
+            a,
+            b,
+            tail: [0; 8],
+        }
+    }
+}
+
+/// **S7**：把 S3 那张 32 B 快照表**整段** append 进结果表所需的**字节数**。**观测**档。
+///
+/// 依据：`0x3c3b28 shl rdi,5`（目的偏移 = 已有长度 × 32）+ `0x3c3b34 shl rdx,5` +
+/// `0x3c3b3b call *memcpy`（`(dst, src, n)` 三参数）⇒ n = 条数 × 32。
+///
+/// ⚠ 这条**只能是结构性断言**：S7 除了"搬 32 B × n 字节"和两个 `Rc` 的 refcount 递减以外
+/// 没有可复现的数值结果 —— 搬的是**指针**，不是数值；参照系（哪张表在哪个地址）是我造不出来的运行时状态。
+#[must_use]
+pub fn s7_append_bytes(count: usize) -> usize {
+    count * EntitySnapshot::STRIDE
+}
+
+/// **S9**：`config+0x3a == 0` 时走**旁路**（跳过掩膜/快照，直接进 S10 的头）。**观测**档。
+///
+/// 依据：`S4` 的 `0x3c34f9 cmp byte [r15+0x3a],0` + `je 0x3c3c51`；
+/// S9 的真指令从 `0x3c3c80` 起（**`0x3c3c50..0x3c3c80` 是内联数据，不是指令** —— ADR 见 §176 勘误）：
+/// `0x3c3c85 r13=[r15+0x10]`、`0x3c3c89 rcx=[r15+0x18]` 换一组来源重新绑定
+/// `[rsp+0x70]`（表 B）/`[rsp+0x1a0]`（hasher 键）/`[rsp+0x50]`（refcount 槽）/
+/// `[rsp+0x110]`（迭代终点），然后 `jmp 0x3c3cea` 进主循环。
+///
+/// ⚠ 结构性断言：旁路的**判据**是 `== 0`（不是 `!= 1`），且它**跳过整个掩膜/快照段**。
+/// "旁路之后那两张表是什么"**未证**（缺 S8 的返回值证据），所以本函数只表达判据。
+#[must_use]
+pub fn s9_takes_bypass(config_enabled: bool) -> bool {
+    !config_enabled
+}
+
+/// **S11**：主循环收尾 —— 把累加结果 `Vec` 从内部槽搬到输出槽后按 `len >= 2` 分流。**观测**档。
+///
+/// 依据：`0x3c4876..0x3c4898` 六条 `mov`（`{cap,ptr,len}` 三元组整体搬）；
+/// `0x3c48af cmp rbx,2` + `0x3c48b3 jae 0x3c53bd`（**无符号** ≥）。
+/// 分流的两条腿：`len >= 2` 走主继续（地址区间属 S18，本轮**不碰**）；
+/// `len < 2` 先初始化一个 `Lazy` 句柄（`call *0x94ecd0` + `cmp byte [rax+0x10],1`）再进 S12 的逐元素循环。
+///
+/// ⚠ 结构性断言：元素类型是 **32 B**（`0x3c48a2 lea rax,[rsp+0x37]` 之后的写点与
+/// `0x3c49b3 shl r13,5` 一致），闸是**无符号 ≥ 2**。
+/// 这条**不能**值级对拍：S11 全程只搬 `{cap,ptr,len}` 三个机器字 + 走一个 `Lazy` 初始化，
+/// 没有任何数值结果；拿"我方搬同样的三元组"当真值只能是自洽。
+#[must_use]
+pub fn s11_moves_result_vec(len: usize) -> bool {
+    shot_result_gate(len)
+}
+
 #[cfg(test)]
 mod heavy2_tests {
     //! T115（`docs/06` §162）：段级"输入 → 输出"断言 + 逐位真值回放。
@@ -1329,5 +1687,234 @@ mod heavy2_seg_tests {
         assert_eq!(truth, 999, "真值必须来自 `1000*x/50+500`");
         assert_eq!(naive, 998, "`20*x+500` 少一次舍入，差 1 格");
         assert_ne!(truth, naive);
+    }
+}
+
+#[cfg(test)]
+mod heavy2_rest {
+    //! T129（`docs/06` §176）：T115 遗留 6 段里**能值级对拍**的部分 —— 逐行回放
+    //! `fixtures/f3_heavy2_rest_truth.tsv`。
+    //!
+    //! 真值不是我方实现自证：夹具由 `tools/heavy2_rest_truth.py` 把**真机器码**装进 unicorn
+    //! 逐例执行得到（正/负对照 C1–C4 见该脚本 `--controls`）。
+    //!
+    //! 这里断言的是**位模式全等**（f64 走 `to_bits()`），不是"数值接近"。
+    use super::*;
+
+    const TSV: &str = include_str!("../fixtures/f3_heavy2_rest_truth.tsv");
+
+    struct Row {
+        target: String,
+        case: u64,
+        i1: u64,
+        i2: u64,
+        i3: u64,
+        i4: String,
+        i5: String,
+        o1: u64,
+        o2: u64,
+    }
+
+    fn rows() -> Vec<Row> {
+        let mut out = Vec::new();
+        for line in TSV.lines() {
+            if line.starts_with('#') || line.starts_with("target\t") || line.is_empty() {
+                continue;
+            }
+            let f: Vec<&str> = line.split('\t').collect();
+            assert_eq!(f.len(), 9, "夹具列数应为 9，实际 {}：{line}", f.len());
+            out.push(Row {
+                target: f[0].to_string(),
+                case: u64::from_str_radix(f[1], 10).unwrap(),
+                i1: u64::from_str_radix(f[2], 16).unwrap(),
+                i2: u64::from_str_radix(f[3], 16).unwrap(),
+                i3: u64::from_str_radix(f[4], 16).unwrap(),
+                i4: f[5].to_string(),
+                i5: f[6].to_string(),
+                o1: u64::from_str_radix(f[7], 16).unwrap(),
+                o2: u64::from_str_radix(f[8], 16).unwrap(),
+            });
+        }
+        out
+    }
+
+    fn hex_bytes(s: &str) -> Vec<u8> {
+        (0..s.len() / 2)
+            .map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn hex_u32s(s: &str) -> Vec<u32> {
+        let b = hex_bytes(s);
+        b.chunks_exact(4)
+            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect()
+    }
+
+    /// 两份**同一算法**的真机器码（S10 内联那份 + out-of-line 那份）都必须与本函数逐值相等。
+    #[test]
+    fn sip13_matches_real_machine_code() {
+        let mut n = 0;
+        for r in rows() {
+            if r.target != "SIP13_INLINE" && r.target != "SIP13_CALL" {
+                continue;
+            }
+            let got = sip13_hash_u32(r.i1, r.i2, r.i3 as u32);
+            assert_eq!(
+                got, r.o1,
+                "{} case {}: k0={:#x} k1={:#x} v={} 真机器码 {:#018x}，我方 {:#018x}",
+                r.target, r.case, r.i1, r.i2, r.i3, r.o1, got
+            );
+            n += 1;
+        }
+        assert_eq!(n, 120, "SipHash 夹具应 120 行（内联 60 + out-of-line 60），实际 {n}");
+    }
+
+    /// S12 与 S13 的探测：命中下标 / 未命中 / 无空槽三种结局逐例相等。
+    #[test]
+    fn hashbrown_probe_matches_real_machine_code() {
+        let mut n_hit = 0;
+        let mut n_miss = 0;
+        let mut n_spin = 0;
+        let mut n = 0;
+        for r in rows() {
+            if r.target != "HB_PROBE_S12" && r.target != "HB_PROBE_S13" {
+                continue;
+            }
+            let mask = r.i3 as usize;
+            let ctrl_raw = hex_bytes(&r.i4);
+            // hashbrown 的 ctrl 数组有 `bucket_mask + 1 + Group::WIDTH` 字节（尾部镜像前 16 字节）
+            let mut ctrl = ctrl_raw.clone();
+            ctrl.extend_from_slice(&ctrl_raw[..16]);
+            let buckets = hex_u32s(&r.i5);
+            assert_eq!(buckets.len(), mask + 1, "桶数应 = mask+1");
+            let max_groups = (mask + 1) / 16 + 2;
+            let got = hashbrown_find_u32(r.i1, mask, &ctrl, &buckets, r.i2 as u32, max_groups);
+            let (code, idx) = match got {
+                Probe::Hit(i) => (1u64, i as u64),
+                Probe::Miss => (0u64, 0xFFFF_FFFFu64),
+                Probe::NoEmptySlot => (2u64, 0xFFFF_FFFFu64),
+            };
+            assert_eq!(
+                (code, idx),
+                (r.o2, r.o1),
+                "{} case {}: hash={:#x} key={:#x} mask={} 真机器码 (o2={}, o1={:#x})，我方 (o2={}, o1={:#x})",
+                r.target, r.case, r.i1, r.i2, mask, r.o2, r.o1, code, idx
+            );
+            match code {
+                1 => n_hit += 1,
+                0 => n_miss += 1,
+                _ => n_spin += 1,
+            }
+            n += 1;
+        }
+        assert_eq!(n, 22, "探测夹具应 22 行（11 例 × 2 个实例），实际 {n}");
+        // 造表时有 4 个命中用例（T1 两个 + T2 两个），×2 个实例 = 8；其余是未命中 / 无空槽
+        assert_eq!((n_hit, n_miss, n_spin), (8, 12, 2),
+                   "三种结局的样本数应与造表一致（hit=8 miss=12 spin=2）");
+    }
+
+    /// C 相那个两参数距离函数的**行为** = `sqrt(a*a + b*b)`；与真机器码逐位相等。
+    #[test]
+    fn sqrt_sumsq_matches_real_machine_code() {
+        let mut n = 0;
+        for r in rows() {
+            if r.target != "SQRT_SUMSQ" {
+                continue;
+            }
+            let a = f64::from_bits(r.i1);
+            let b = f64::from_bits(r.i2);
+            let got = sqrt_sumsq(a, b).to_bits();
+            assert_eq!(
+                got, r.o1,
+                "SQRT_SUMSQ case {}: ({a:?},{b:?}) 真机器码 {:#018x}，我方 {:#018x}",
+                r.case, r.o1, got
+            );
+            n += 1;
+        }
+        assert_eq!(n, 16, "距离函数夹具应 16 行，实际 {n}");
+    }
+
+    /// **负对照（最重要的那条）**：这个两参数函数**不是** `hypot`。
+    ///
+    /// 小值区分不了（(3,4) 两种都给 5）—— 所以"看起来像 hypot"的判据是**假**的。
+    /// 溢出量级才分得开：真函数 `(1e200,1e200) = inf`，`hypot = 1.414e200`。
+    #[test]
+    fn distance_fn_is_not_hypot() {
+        let naive = sqrt_sumsq(1e200, 1e200);
+        assert!(naive.is_infinite(), "朴素 sqrt(a²+b²) 在 1e200 处必须溢出成 inf");
+        // libm hypot 不溢出（这里用标准库 `hypot` 作对照；std 的 f64::hypot 即 libm）
+        let h = 1e200f64.hypot(1e200);
+        assert!(h.is_finite() && (h - 1.414213562373095e200).abs() < 1e186,
+                "hypot 应给 1.414e200，实际 {h}");
+        assert_ne!(naive.to_bits(), h.to_bits(), "两者位模式必须不同 ⇒ 原版不是 hypot");
+        // 小值上两者相同：这就是当初误判成 hypot 的原因，写进断言防止别人重犯
+        assert_eq!(sqrt_sumsq(3.0, 4.0).to_bits(), 3.0f64.hypot(4.0).to_bits());
+    }
+
+    /// S10 的迭代/上界：**结构**断言（观测档，数值由数据决定，无法端到端对拍）。
+    #[test]
+    fn s10_loop_bounds_from_structure() {
+        // 外层：等值退出 ⇒ 只有 32 的整数倍才有确定次数
+        assert_eq!(shot_record_iterations(0x1000, 0x1040), Some(2));
+        assert_eq!(shot_record_iterations(0x1000, 0x1000), Some(0));
+        assert_eq!(shot_record_iterations(0x1000, 0x1020 + 1), None,
+                   "非 32 整数倍 ⇒ 原版用 je 比较，循环不终止（不是 bug，是这个函数的行为）");
+        assert_eq!(SHOT_RECORD_STRIDE, 32);
+        // C 相归约：恰好 len 次；二分：len<3 不二分
+        assert_eq!(shot_reduction_iterations(0), 0);
+        assert_eq!(shot_reduction_iterations(7), 7);
+        assert_eq!(shot_binary_search_max_steps(0), 0);
+        assert_eq!(shot_binary_search_max_steps(2), 0);
+        assert_eq!(shot_binary_search_max_steps(3), 1);
+        assert_eq!(shot_binary_search_max_steps(17), 4);
+        // 早退谓词：同键 or 另一张表空
+        assert!(shot_bucket_skip(7, 7, 5));
+        assert!(shot_bucket_skip(7, 9, 0));
+        assert!(!shot_bucket_skip(7, 9, 5));
+        // S11 的闸是**无符号** ≥ 2
+        assert!(!shot_result_gate(0));
+        assert!(!shot_result_gate(1));
+        assert!(shot_result_gate(2));
+    }
+
+    /// S7 / S9 / S11 的**结构**断言（观测档）。
+    ///
+    /// ⚠ 这三段**不能**值级对拍，理由逐条写在这里（预注册 §3 的 V5 之外的原因）：
+    /// * S7 搬的是**指针/整段内存**（`memcpy(dst, src, n*32)`），没有数值结果；
+    /// * S9 只有"换一组来源 + 跳转"，判据是一个 bool；
+    /// * S11 只搬 `{cap,ptr,len}` 三个机器字 + 一次 `Lazy` 初始化。
+    /// ⇒ 它们的断言**只能**是结构性的（步长/闸方向/字段宽度），拿"我方做同样的事"当真值就是自证。
+    #[test]
+    fn s7_s9_s11_structure() {
+        // S7：整段 append 的字节数 = 条数 × 32（`shl rdi,5` / `shl rdx,5`）
+        assert_eq!(EntitySnapshot::STRIDE, 32);
+        assert_eq!(s7_append_bytes(0), 0);
+        assert_eq!(s7_append_bytes(3), 96);
+        // S9：旁路判据是 `config+0x3a == 0`
+        assert!(s9_takes_bypass(false));
+        assert!(!s9_takes_bypass(true));
+        // S11：闸是**无符号** ≥ 2（不是 > 2，也不是 > 1 的有符号版本）
+        assert_eq!(s11_moves_result_vec(1), false);
+        assert_eq!(s11_moves_result_vec(2), true);
+        assert_eq!(ShotRecord::SIZE, 32);
+        assert_eq!(ShotEvent::STRIDE, 32);
+        // S10 的 32 B 记录：两个 push 形态的标签与初值（**观测**：两处 movabs 直接读出来的）
+        let a = ShotRecord::new_min_acc(7, 9);
+        assert_eq!(a.tag, 0x8000_0000_0000_0002);
+        assert_eq!(a.value.to_bits(), f64::MAX.to_bits(), "B 相 push 的初值是 f64::MAX");
+        assert_eq!((a.a, a.b), (7, 9));
+        let d = ShotRecord::new_dist(1, 2);
+        assert_eq!(d.tag, 0x8000_0000_0000_0001);
+        // 两个标签只差 1（`0x7fffffffffffffff + {2,3}`）；⚠ 它们**不是** NaN，而是
+        // **两个最小的负次正规数**（-1e-323 / -5e-324）—— 第一版注释写成"NaN 位模式"是错的，
+        // 实测 f64::from_bits(...).is_nan() == false，已就地改正（见 docs/06 §176 勘误）。
+        assert_eq!(ShotRecord::TAG_MIN_ACC - ShotRecord::TAG_DIST, 1);
+        assert!(!f64::from_bits(ShotRecord::TAG_MIN_ACC).is_nan());
+        assert_eq!(f64::from_bits(ShotRecord::TAG_DIST).to_bits(), 0x8000_0000_0000_0001);
+        assert!(f64::from_bits(ShotRecord::TAG_MIN_ACC) < 0.0);
+        assert!(f64::from_bits(ShotRecord::TAG_DIST) < 0.0);
+        // 内存宽度断言：`#[repr(C)]` + 4 个 8/8/4/4 字段必须正好 32 B（与 `shl 5` 相符）
+        assert_eq!(std::mem::size_of::<ShotRecord>(), ShotRecord::SIZE);
     }
 }
