@@ -34621,7 +34621,8 @@ md5 完全相同（`b156c315693f3cf69bc1282225c3c1a0`）—— 免得有人以�
 ⇒ 与任务书的预估 **F3 104→103、口径 B +1** 完全一致（实测，不是预估）。
 
 **门槛读数**（全部本轮实跑）：`cargo test --offline` **1821 → 1828 passed / 0 failed**（+7 条正是本轮单测）；
-`cargo test --offline --features gdext-bindings` **1986 / 0**（未动）；`coverage_matrix.py --check` **OK**
+`cargo test --offline --features gdext-bindings` **1986 → 1993 / 0 failed**（同一份 lib 测试也在里面，同样 +7）；
+`cargo test` 的 ignored 两次都是 **1**（`search_ai_seed`，本轮前就挂着）；`coverage_matrix.py --check` **OK**
 （生成物已重跑：`src_fns` 4426→4440、`math_function.rs` 的 `ours_funcs` 60→74）；
 `check_doc_refs.py` **rc=0**；`docsec.py check docs/06` **过**（无重复号/无空心节/断号仍只有历史缺口 43、89）；
 `boundary_audit.py --check` **OK，match 441 / mismatch 0 / multi 86**；
