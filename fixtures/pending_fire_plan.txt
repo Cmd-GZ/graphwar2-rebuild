@@ -1,0 +1,167 @@
+# T118 预注册：`Match::pending_fire` 的**登记半边** —— 取证判据 / 改动边界 / 正负对照
+
+任务：`task-111`（T118）。分支 `agent/pending-fire`，基线 `2878b73`（= 当时 master 尖端）。
+本文件在**任何代码改动之前**单独 commit（预注册纪律：判据先冻结，跑完不许改口径）。
+
+T114（`docs/06` §163.9 遗留 3）留下的原话是：
+
+> **`request_fire_function` 的"登记"这一半不在本模块** —— 往 `data+0x48` 那张表 push 的代码在
+> `request_update_function` 一族里，而我方把提交收集放在 `graphwar_game_server`（`src/game.rs:1135` 横幅）
+> ⇒ `Match::pending_fire` 由**接线层填**。要不要把这一半也搬进 `graphwar_game_state_manager.rs`，请 lead 定
+> （会动 `game.rs`，属禁区）
+
+lead 据此授权本任务**例外动 `src/game.rs`**（仅 `pending_fire` / `request_update_function` 相关），
+理由三条：①登记路径只在 `Match` 上语义正确；②T114 已证数据形状；③必须先预注册。
+
+> **本预注册的第 0 条判据就是"先验证这个前提本身"**：T114 那句是**推断**（没有指令清单），
+> 不是观测。若取证结果把登记半边钉在别处，则**不许**为了迁就任务书前提去改 `game.rs` ——
+> 按证据落点改，并在报告里明写"前提被证伪"。
+
+---
+
+## 0. 地址与工具口径（与本仓库其它节一致）
+
+* 地址一律 **ELF vaddr**（= 模块内偏移 = RVA）。Ghidra 侧 = 本文地址 `+ 0x100000`（只加一次）。
+* x86-64 主证据：`.reference/steam/2026-08-28/libgraphwarrust.so`（10 227 896 B）
+  → `tools/addr_probe.py {fde,dis,callers,locs}`。
+* 跨架构互证：交付里那台 **未 strip** 的 arm64 2.0.60
+  `.reference/steam/android-2.0.60/libgraphwarrust.so`（14 979 192 B）
+  → `tools/arm64_sym.py {find,at,dis}`（`dis` 需 `OBJDUMP=llvm-objdump`）。
+  **arm64 的符号名是真名**，所以"被调者是哪一个 manager / 哪一个 std 单态化"不靠猜。
+* 未 strip 的 arm64 是**唯一**能给出 `GraphwarGameStateManager::*` 真名的证据源；x86 侧仍以
+  `panic::Location`（`addr_probe.py locs`）判归属。
+
+## 1. 判据（**跑完不许改**）
+
+### R1 取证判据：登记半边必须钉在"写 `data+0x48` 那张表"的指令上
+
+登记 = 往表里**加**元素（或整表替换）。判据是**同一条指令既改指针/长度、又在两个架构上都存在**，
+并且能被两条独立读点交叉核对：
+
+* **R1.1** 表的三字偏移必须由**≥3 个独立读写点**互证（不许只靠一个函数）。已知读点
+  （T114）：`request_fire_function` 的 `Vec::retain`。本轮必须再找出 **≥2 个**读点，
+  且它们对 (指针, 长度) 的偏移要**完全一致**。
+* **R1.2** 登记点必须是**写**这套偏移的指令；且 x86 与 arm64 **两个架构都有**（同一条语义）。
+* **R1.3** 登记点所在的函数必须能**定名**：x86 用 `panic::Location` 归文件、arm64 用符号表定函数名。
+* **R1.4** 若 `request_update_function`（`0x475f50` / arm64 `0x4ac18c`）**整函数**里没有一条写那套偏移
+  的指令 ⇒ 判 **T114 的前提被证伪**，登记半边不在它里面；此时**不改** `src/game.rs` 的这一族，
+  落点改按 R1.3 定出的模块文件。
+
+### R2 落码判据：登记 = **整表替换**，且只在两个状态下发生
+
+* **R2.1** 闸门 = 状态字节的**两个立即数**（从 `cmp` 读出），不是我方 `GameState` 名字的猜测。
+* **R2.2** 语义 = **替换**（旧缓冲区释放 + 三字整体写入），**不是** push/append、**不查重、不保序去重**。
+* **R2.3** 写入的数据 = `TurnManager::get_current_turn_soldiers()` 的返回值（被调者必须指到地址）。
+* **R2.4** 顺序 = 先发状态事件（tag word 的立即数要读出来），**再**替换表（指令顺序，不是我的叙述顺序）。
+* **R2.5** 老表非空时先 `__rust_dealloc(ptr, cap·4, 4)`：`size = cap*4`、`align = 4` 两个立即数都要读到
+  （这条同时把"元素是 u32"与三字偏移再钉一遍）。
+
+### R3 单测判据
+
+* **R3.1** 期望值必须来自**反汇编读出的常数/分支**（状态判别值 2 / 4、`size=cap*4`、`align=4`、
+  tag 立即数），**不许**来自我方实现的输出。
+* **R3.2** 至少 4 条：①闸门状态之一正常替换；②另一个闸门状态正常替换；③闸门**之外**的状态一格不动；
+  ④老表非空时被整表替换（长度/内容都对，且**顺序原样**）。
+* **R3.3** 反面对照 ≥1 条：表非空、状态不在闸门内 ⇒ 表**一格不动**（必须能变红：
+  把闸门条件删掉这条必须失败）。
+
+### R4 三轴与门槛判据（**一位不许退**）
+
+`fire` **647** / `batch` **647** / `batch_conv` **637**；`cargo test` **1808**/0/1ignored（gdext **1970**/0/1）、
+`coverage_matrix.py --check` OK、`check_doc_refs.py` rc=0、`docsec.py check docs/06` 通过、
+`boundary_audit.py --check` mismatch **0**、selftest **757**/0/1skip、headless **1979**/0。
+
+* **R4.1** 若任一轴退一位 ⇒ **立刻停下**报告，不许"顺带修一下"。
+* **R4.2** 只能用本工作树自己的 `CARGO_TARGET_DIR=$PWD/.cargo-target`（两树共用 target 会让计数漂移，
+  `AGENTS.md`「两个工作树别共用 `CARGO_TARGET_DIR`」）。
+
+## 2. 为什么（可能）必须动 `src/game.rs` —— 前提先验，不是先决
+
+我方切法（`docs/02` §17.4 / §17.5 的待拆表）：
+
+| 原版 | 我方 | 说明 |
+|---|---|---|
+| `graphwar_game_state_manager.rs`（运行实体那一半） | `src/game.rs`（`Match`：函数表 / 开火 / 胜负） | 原版**同一模块** |
+| 同模块（事件层） | `src/graphwar_game_state_manager.rs`（`ManagerBytes` + 事件层 `fn`） | `docs/161` §2.4 |
+
+`pending_fire`（T114）与 `is_server` 落在 `ManagerBytes`（事件层）。所以：
+
+* 若登记点**在 `GraphwarGameStateManager` 的方法体里**（= 我方 `Match` 对应物）⇒ 落 `src/game.rs`；
+* 若登记点是**另一个方法**、而它在我方归到事件层文件（`graphwar_game_state_manager.rs`）⇒ 落那里，
+  **`src/game.rs` 一行不动**（这对合并纪律更好，不是更省事）。
+
+**判据见 R1.4**：先看 `request_update_function` 整函数有没有写那套偏移，再决定动哪个文件。
+本文件冻结的是"按证据落点"，不是"必须动 `game.rs`"。
+
+## 3. 改动边界（硬）
+
+**允许改**（且只有这些）：
+
+* `src/graphwar_game_state_manager.rs` —— T114 落的 `ManagerBytes`/`pending_fire`/`request_fire_function` 一族；
+  本轮**在同一文件**加登记半边（判据 R2）与配对的摘除/计数半边（若一并落）。
+* `src/game.rs` —— **仅当** R1.4 判定登记点在 `Match` 一侧时；改动**只许**是
+  `pending_fire` 字段 + 与该表直接相关的函数（登记 / 摘除 / 清空）。禁止顺手改 `Match` 的其它语义。
+* 本文件与其它新建 `fixtures/`；`docs/06-verification.md` 追加一节。
+
+**不许动**：`src/graphwar_level_generator.rs` / `graphwar_path_calculator.rs` / `graphwar_shot_calculator.rs`（t119）、
+`client/**`（t120）、`fixtures/function_coverage.tsv`（生成物）、门槛/护栏文件、`tests/` 既有断言、
+`docs/00-status.md`、`docs/HANDOVER.md`、`README.md`、`docs/coverage-matrix.*`、`recovered-src/**`、
+`.reference/**`（真二进制只读）。
+
+**报告义务**：`git diff src/game.rs` 必须**逐行**贴进报告（哪怕为空也要写"空"）。
+
+## 4. 正对照（证明扫描器有效，先做）
+
+| # | 正对照 | 必须命中的已知事实 |
+|---|---|---|
+| C1 | `arm64_sym.py find 'request_update_function'` | 命中 `graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager::request_update_function::h…`，地址 `0x4ac18c`、**916 B** —— 与 T114 的 arm64 读数一致 |
+| C2 | `arm64_sym.py find 'request_fire_function'` | `0x4ab6c8` / **224 B** —— T114 已用同一符号表定过它，读数必须复现 |
+| C3 | `addr_probe.py locs 0x475f50` | 全部落 `src/graphwar_game_state_manager.rs`（6 条，`:635`–`:642`）—— 与 `fixtures/boundary_audit.tsv` 该行一致 |
+| C4 | 表布局 | `fire_functions`（`0x4a7160`）清空那句 `str xzr,[x25,#0x58]` 必须能被"扫 `#0x58` 的写点"扫到 ⇒ 证明扫法能抓到长度字段的写 |
+
+## 5. 负对照（证明结论不是"扫到就算"）
+
+| # | 负对照 | 期望 |
+|---|---|---|
+| N1 | 在 `request_update_function` **整函数**（arm64 `0x4ac18c` + `0x394`，x86 `0x475f50` + `0x3c8`）里找 `#0x48` / `#0x50` / `#0x58` 的**写** | 对该 state-manager 表**一处都没有**（它只写 `FunctionManager` 的函数表）。若这里其实有写 ⇒ R1.4 不成立，前提成立 |
+| N2 | 模块 45 个方法全扫，数"写 `+0x58`（长度）"的站点 | 必须是**小集合且逐个定名**；凡是"移除/清空/替换"之外的**纯 append（push）**站点 —— 若存在而本轮没读到，说明扫描口径漏了，必须写明漏在哪 |
+| N3 | `Vec::retain` 的入口实参 | 必须是 `lea rdi,[self+0x48]`（`0x4754eb` / arm64 `0x4ab710`）⇒ 表结构体从 `+0x48` 起，`+0x50`/`+0x58` 是它的第 2/3 个字；若 retain 拿到的是别的偏移，前面所有偏移结论作废 |
+
+## 6. 验收产物
+
+1. 取证表：登记点的 x86/arm64 指令清单（地址 → 指令 → 解读）、被调者真名、tag/载荷立即数。
+2. 落码 + 单测（判据 R3），每处**单独 commit**。
+3. `docs/06` 追加一节（含复跑命令、R1–R4 的逐条兑现、前提是否被证伪）。
+4. 门槛读数（R4）+ `git diff --stat`。
+
+## 7. 复跑命令（预注册时写好，跑完不改）
+
+```bash
+WT=/home/CG/Myprojects/graphwar2-rebuild/.agent-work/cg/wt-t118
+PY=$WT/.reference/venv/bin/python
+cd $WT
+
+# arm64 真名（正对照 C1/C2）
+$PY tools/arm64_sym.py find 'request_update_function|request_fire_function|report_fired_function|handle_function_points|set_state'
+# arm64 反汇编（要做符号注解，必须指 llvm-objdump）
+OBJDUMP=llvm-objdump $PY tools/arm64_sym.py dis 0x4ac18c --n 0x394     # request_update_function
+OBJDUMP=llvm-objdump $PY tools/arm64_sym.py dis 0x4ae398 --n 0x28c     # set_state
+OBJDUMP=llvm-objdump $PY tools/arm64_sym.py dis 0x4ab5dc --n 0xec      # report_fired_function
+OBJDUMP=llvm-objdump $PY tools/arm64_sym.py dis 0x4abad4 --n 0x12c     # handle_function_points
+OBJDUMP=llvm-objdump $PY tools/arm64_sym.py dis 0x4a7160 --n 0xb0      # fire_functions（清空点）
+
+# x86 主证据（同一批）
+$PY tools/addr_probe.py dis 0x4780c0        # set_state（登记点）
+$PY tools/addr_probe.py dis 0x475f50        # request_update_function（负对照 N1）
+$PY tools/addr_probe.py dis 0x4758b0        # handle_function_points
+$PY tools/addr_probe.py locs 0x475f50       # 正对照 C3
+$PY tools/addr_probe.py fde  0x4780c0
+
+# 门槛
+cargo test --offline
+cargo test --offline --features gdext-bindings
+COVERAGE_MATRIX_UPSTREAM=/home/CG/Myprojects/graphwar2-rebuild/.reference/upstream \
+  $PY tools/coverage_matrix.py --check
+$PY tools/boundary_audit.py --check ; python3 tools/check_doc_refs.py
+python3 tools/docsec.py check docs/06-verification.md
+```
