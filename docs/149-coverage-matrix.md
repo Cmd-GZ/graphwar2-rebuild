@@ -178,7 +178,7 @@
 | `function_drawer.rs` | 1 | 1 | `src/function_drawer.rs` | 32 | 观测 |
 | `function_history_recorder.rs` | 1 | 3 | `src/function_history_recorder.rs` | 20 | 观测 |
 | `function_token.rs` | 0 | 0 | `src/function_token.rs` | 9 | 观测 |
-| `math_function.rs` | 7 | 15 | `src/math_function.rs+src/math_function/to_text.rs` | 60 | 逐位 |
+| `math_function.rs` | 7 | 15 | `src/math_function.rs+src/math_function/to_text.rs` | 79 | 逐位 |
 | `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 34 | 观测 |
 | `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 82 | 观测 |
 | `polish_notation_converter.rs` | 1 | 2 | `src/polish_notation_converter.rs` | 6 | 逐位 |
@@ -260,5 +260,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（123 个文件、4426 条 `fn`） | `0be4e9a522fb2318f1e9a894ddaede8dfaa2fe15773e5414bdf5f4f0b9f43d27` |
+| `src/` 树（123 个文件、4445 条 `fn`） | `bd8010283f83fd47343172409fa8a7b697f70034c0b0629074d7929e8da3c538` |
 

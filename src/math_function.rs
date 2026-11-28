@@ -670,6 +670,145 @@ impl FunctionRandomizer {
 
 pub(crate) use m_hypot as hypot;
 
+// ---------------------------------------------------------------------------
+// 4. `math_function::MathFunction` —— 原版那个**类型**本身
+// ---------------------------------------------------------------------------
+//
+// 前面几节全是自由函数（`lex` / `parse` / `eval`），因为**它们**在原版里就是自由函数。
+// 但原版 `math_function` 里还有两条**方法**（arm64 2.0.60 `.symtab` 真名）：
+//
+// | 真名 | Linux x86-64 FDE | 字节 | panic::Location |
+// |---|---|---|---|
+// | `MathFunction::remove_offset` | `0x4eb830`..`0x4eb920` | 240 | `src/math_function.rs:52:43` / `:53:43` |
+// | `MathFunction::to_string_recursive` | `0x4ec160`..`0x4ed66e` | 5 390 | `src/math_function.rs:285:28` |
+//
+// **两条的接收者是同一个布局**（这是"它们是同一个类型的方法"的硬证据）：
+//
+// ```text
+// 4eb83b  mov  rbx,[rdi+0x10]   ; remove_offset 的 self（rdi）→ len @ +0x10
+// 4eb860  mov  r12,[r14+8]      ;                                ptr @ +0x8
+// 4ec17b  cmp  0x10(%rsi),%rcx  ; to_string_recursive 的 self（rsi，rdi 被 sret 占）→ len @ +0x10
+// ```
+//
+// 本构建的 `Vec<T>` 布局正好是 `{cap@+0, ptr@+8, len@+0x10}` —— `analysis/gwemu.py` 的
+// `make_vec()` 就是按下标 `0/8/16` 写的，而它直调 `0x4eb830` / `0x4eb9d0` / `0x3c2530`
+// 都能跑通（`docs/06` §125.4b、T79）。⇒ 原版这个类型**与 `Vec<Token>` 同布局**，
+// 我方直接以 `Vec<Token>` 承接，不另造字段（多造一个 `cap` 语义就变了）。
+
+/// 原版 `math_function::MathFunction`：**一条前缀 token 序列**（= 一个可绘制的函数）。
+///
+/// 存在的理由不是"包装一下更好看"，而是：原版这两个函数（[`MathFunction::remove_offset`] /
+/// [`MathFunction::to_string_recursive`]）是**类型上的方法**，而 `fixtures/function_coverage.tsv`
+/// 的 P1 判据要求"同名函数在**同一个 impl 类型**下"才算函数级复原（否则只能到 F2）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MathFunction {
+    tokens: Vec<Token>,
+}
+
+impl MathFunction {
+    /// ⚠️ **故意不叫 `new`**：原版 `MathFunction::new` 是真名 `0x4ed670`（= 解析器那条，
+    /// 我方对应物是自由函数 [`parse`]），这里若多一个 `fn new`，`tools/function_coverage.py`
+    /// 的 P1 判据会把 `0x4ed670` 那行从 F2 假抬成 F1（那是"登记/同名"不是"实现"）。
+    pub fn from_tokens(tokens: Vec<Token>) -> Self {
+        Self { tokens }
+    }
+
+    /// 文本 → 函数（= [`parse`]）。
+    pub fn from_text(text: &str) -> Self {
+        Self { tokens: parse(text) }
+    }
+
+    pub fn tokens(&self) -> &[Token] {
+        &self.tokens
+    }
+
+    pub fn into_tokens(self) -> Vec<Token> {
+        self.tokens
+    }
+
+    pub fn len(&self) -> usize {
+        self.tokens.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tokens.is_empty()
+    }
+
+    /// 求值（= [`eval`]，`x`/`y`/`dy` 三个自变量）。
+    pub fn eval(&self, x: f64, y: f64, dy: f64) -> f64 {
+        eval(&self.tokens, x, y, dy)
+    }
+
+    /// 原版 `MathFunction::remove_offset`（ELF vaddr **`0x4eb86a`**，arm64 同名符号）。
+    ///
+    /// ⚠️ **边界（N4）**：`0x4eb86a` **不是** `.eh_frame` 的 FDE 起点，它落在
+    /// `0x4eb868 add eax,-3`（3 字节 `83 C0 FD`）的**最后 1 个字节**上 —— 也就是说
+    /// Ghidra 的这个 funcstart 是**切出来的**（偏移错位，不是函数头）。真函数边界 =
+    /// FDE **`0x4eb830`..`0x4eb920`（`0xf0` = 240 B）**，本实现按 FDE 全范围落。
+    /// （`tools/addr_probe.py fde 0x4eb86a` 会打印 `note NOT an FDE function start`。）
+    ///
+    /// **语义（一句话）**：反复剥掉最外层的 `± CONST` —— 即把
+    /// `(+ <expr> <const>)` / `(- <expr> <const>)` 化简成 `<expr>`，直到剥不动为止。
+    /// 名字里的 "offset" 就是"函数图整体的常数偏移"。
+    ///
+    /// 指令锚（x86-64 Linux，逐条；`tools/addr_probe.py dis 0x4eb830`）：
+    ///
+    /// ```text
+    /// 4eb83b  mov  rbx,[rdi+0x10]              ; rbx = len（Vec 的 len 在 +0x10）
+    /// 4eb83f  test rbx,rbx ; je 4eb8ed         ; 空 ⇒ 直接返回（循环条件 len != 0）
+    /// 4eb84b..4eb852  rbp = len*16 - 16        ; rbp = 最后一个元素的字节偏移
+    /// 4eb860  mov  r12,[r14+8]                 ; r12 = ptr（元素基址）
+    /// 4eb864  mov  eax,[r12]                   ; eax = tag[0]（读低 32 位）
+    /// 4eb868  add  eax,-3 ; cmp eax,2 ; jae    ; ⇒ tag[0] ∈ {3,4} = ADD / SUB，否则返回
+    /// 4eb870  mov  qword [rsp],1               ; n = 1（从**第 2 个** token 开始试算）
+    /// 4eb878..4eb87e  xorps xmm0/xmm1/xmm2     ; x = y = dy = 0
+    /// 4eb887  call 0x4eb9d0                    ; evaluate_recursive：返回值丢弃，只读回 n
+    /// 4eb88c  mov  r13,[rsp]                   ; r13 = n（试算消费到的下标）
+    /// 4eb890  lea  rax,[rbx-1] ; cmp rax,r13 ; jne
+    ///                                          ; ⇒ 要求 n == len-1：中间那一段**恰好是一个完整表达式**
+    /// 4eb899  cmp  dword [r12+rbp],0x11 ; jne  ; ⇒ 末 token 必须是 tag 17 = CONST
+    /// 4eb8c0  call r15 (memmove, 0 字节)       ; Vec::remove(n) —— n == len-1 ⇒ 就是 pop_back
+    /// 4eb8c3  mov  [r14+0x10],r13              ; len = n = len-1
+    /// 4eb8cc..4eb8d8  call r15 (memmove)       ; Vec::remove(0)：整段左移一个元素
+    /// 4eb8db  add  rbp,-0x20 ; 4eb8df add rbx,-2 ; 4eb8e3 mov [r14+0x10],rbx
+    /// 4eb8e7  jne  4eb860                      ; len -= 2，非 0 就再来一轮
+    /// ```
+    ///
+    /// 两条 panic 臂（`0x4eb8fc` / `0x4eb90d`，对应 Location `math_function.rs:52:43` /
+    /// `:53:43`）是 `Vec::remove` 的越界检查；因为 `n == len-1` 且 `n >= 1`（n 从 1 起只增），
+    /// 两条都**不可达**（等价于我方的 `pop()` + `remove(0)`，不 panic）。
+    ///
+    /// 证据档 = **逐位**：`docs/06` §125.4b 用 unicorn 直调真函数给出的输入输出表
+    /// （`[ADD,VAR_X,C(3)] -> [VAR_X]`、`[SUB,ADD,VAR_X,C(3),C(1)] -> [VAR_X]`、
+    /// `[MUL,VAR_X,C(3)] -> 原样` …）逐行复现；本文件 `remove_offset_tests` 里的期望值全部来自那张表。
+    ///
+    /// 已知边界差异（**不是我方 bug，是既有差异**）：真求值器 `0x4eb9d0` 对 tag 18/19
+    /// （`(`/`)`）走 `cmp rax,0x11 ; ja` ⇒ **panic**，而我方 [`ev`] 对它们返回左操作数。
+    /// `parse()` 的产物里不含括号 token，所以这条差异在本函数上观测不到；若要统一得动
+    /// [`ev`] 的语义（会牵动弹道/评分路径），不在本条函数范围内。
+    pub fn remove_offset(&mut self) {
+        let mut len = self.tokens.len(); // 4eb83b
+        while len != 0 {
+            // 4eb83f（首次）+ 4eb8e7（jne 回跳）
+            let first = self.tokens[0].tag; // 4eb864
+            if !matches!(first, Add | Sub) {
+                return; // 4eb868 add -3 / cmp 2 / jae
+            }
+            let mut n = 1usize; // 4eb870
+            ev(&self.tokens, &mut n, 0.0, 0.0, 0.0); // 4eb878..4eb887（返回值丢弃）
+            if n != len - 1 {
+                return; // 4eb890..4eb897
+            }
+            if self.tokens[len - 1].tag != Const {
+                return; // 4eb899（读的是 tag 的低 32 位）
+            }
+            self.tokens.pop(); // 4eb8c0 + 4eb8c3：remove(len-1)
+            self.tokens.remove(0); // 4eb8cc..4eb8e3：remove(0)
+            len = self.tokens.len(); // 4eb8db / 4eb8df / 4eb8e3：len -= 2
+        }
+    }
+}
+
 #[cfg(test)]
 mod parser_tests {
     use super::*;
@@ -854,5 +993,149 @@ mod denom_randomizer_tests {
         );
         assert_eq!(out, before, "Σ = -1 时不该补任何 token");
         assert_eq!(called, 0, "`0x4ee13d jg`：Σ <= 0 时连随机数都不取");
+    }
+}
+
+#[cfg(test)]
+mod remove_offset_tests {
+    use super::*;
+
+    /// 快捷构造：`c(3.0)` = `CONST 3`。
+    fn c(v: f64) -> Token {
+        Token::constant(v)
+    }
+
+    /// 真值的**来源**：`docs/06` §125.4b 用 unicorn 直调 `0x4eb830` 得到的输入输出表
+    /// （T79，逐位）；下面每条都逐行对应那张表，**不是**我跑我方实现抄回来的输出。
+    fn run(tokens: Vec<Token>) -> Vec<Token> {
+        let mut f = MathFunction::from_tokens(tokens);
+        f.remove_offset();
+        f.into_tokens()
+    }
+
+    fn tags(tokens: &[Token]) -> Vec<u64> {
+        tokens.iter().map(|t| t.tag as u64).collect()
+    }
+
+    /// 表 1–2：最外层 `± CONST` 被剥掉（`4eb868` 的 {3,4} 两支都走同一条路）。
+    #[test]
+    fn strips_outer_add_or_sub_const() {
+        let x = Token::op(Function::VarX);
+        assert_eq!(
+            run(vec![Token::op(Function::Add), x, c(3.0)]),
+            vec![x],
+            "真函数：[ADD,VAR_X,C(3)] -> [VAR_X]"
+        );
+        assert_eq!(
+            run(vec![Token::op(Function::Sub), x, c(3.0)]),
+            vec![x],
+            "真函数：[SUB,VAR_X,C(3)] -> [VAR_X]"
+        );
+    }
+
+    /// 表 3：**连剥两层**（`4eb8e7 jne` 回跳那一轮）。
+    #[test]
+    fn strips_repeatedly() {
+        let v = run(vec![
+            Token::op(Function::Sub),
+            Token::op(Function::Add),
+            Token::op(Function::VarX),
+            c(3.0),
+            c(1.0),
+        ]);
+        assert_eq!(tags(&v), vec![0], "真函数：[SUB,ADD,VAR_X,C(3),C(1)] -> [VAR_X]");
+    }
+
+    /// 表 4：中间的表达式**整棵**保留（一元 `sin` 那个子树不动）。
+    #[test]
+    fn keeps_middle_expression_intact() {
+        let v = run(vec![
+            Token::op(Function::Add),
+            Token::op(Function::Sin),
+            Token::op(Function::VarX),
+            c(3.0),
+        ]);
+        assert_eq!(
+            tags(&v),
+            vec![Function::Sin as u64, Function::VarX as u64],
+            "真函数：[ADD,SIN,VAR_X,C(3)] -> [SIN,VAR_X]"
+        );
+    }
+
+    /// 表 5：中间是**一个常量**也算"完整表达式"（`n == len-1` 成立）。
+    #[test]
+    fn keeps_middle_constant() {
+        let v = run(vec![Token::op(Function::Add), c(8.0), c(3.0)]);
+        assert_eq!(tags(&v), vec![Function::Const as u64]);
+        assert_eq!(v[0].value, 8.0, "留下的必须是**中间**那个 8，不是末位的 3");
+    }
+
+    /// 表 6–8：四条"剥不动"的路（首 token 不是 ±、或 n != len-1）。
+    #[test]
+    fn leaves_non_matching_sequences_alone() {
+        let x = Token::op(Function::VarX);
+        let y = Token::op(Function::VarY);
+        for (input, why) in [
+            (
+                vec![Token::op(Function::Mul), x, c(3.0)],
+                "[MUL,…]：4eb868 的 tag 只认 3/4",
+            ),
+            (vec![Token::op(Function::Add), x], "[ADD,VAR_X]：n(1) != len-1(1)? 相等但末 token 非 CONST"),
+            (
+                vec![Token::op(Function::Add), x, y, c(3.0)],
+                "[ADD,VAR_X,VAR_Y,C]：n=2 != len-1=3",
+            ),
+            (
+                vec![Token::op(Function::Add), x, c(3.0), c(4.0)],
+                "[ADD,VAR_X,C(3),C(4)]：中间不是**一个**表达式（n=2 != 3）",
+            ),
+            (
+                vec![Token::op(Function::Add), c(1.0), Token::op(Function::Add), x, c(2.0)],
+                "[ADD,C(1),ADD,VAR_X,C(2)]：n=2 != len-1=4",
+            ),
+            (
+                vec![Token::op(Function::Add), x, c(3.0), Token::op(Function::Add)],
+                "[ADD,VAR_X,C(3),ADD]：4eb899 要求末 token 是 0x11=CONST",
+            ),
+        ] {
+            let before = input.clone();
+            assert_eq!(run(input), before, "{why}");
+        }
+    }
+
+    /// 表 10 / 12：中间是**复合表达式**时的两层剥离。
+    #[test]
+    fn strips_two_layers_through_composite_middle() {
+        let x = Token::op(Function::VarX);
+        let v = run(vec![
+            Token::op(Function::Add),
+            Token::op(Function::Add),
+            x,
+            c(1.0),
+            c(2.0),
+        ]);
+        assert_eq!(tags(&v), vec![0], "真函数：[ADD,ADD,VAR_X,C(1),C(2)] -> [VAR_X]");
+
+        let add = Token::op(Function::Add);
+        let sub = Token::op(Function::Sub);
+        let v = run(vec![sub, sub, sub, x, c(1.0), c(2.0), c(3.0)]);
+        assert_eq!(tags(&v), vec![0], "真函数：[SUB×3,VAR_X,C1,C2,C3] -> [VAR_X]");
+        assert_eq!(add.tag, Function::Add);
+    }
+
+    /// 空表：`4eb83f test rbx,rbx ; je` ⇒ 立刻返回。
+    #[test]
+    fn empty_is_noop() {
+        assert!(run(Vec::new()).is_empty());
+    }
+
+    /// 端到端：`x+3` 剥成 `x`（`parse` 给的 token 流形状见 `parser_tests::balanced_texts_are_unaffected`）。
+    #[test]
+    fn parse_then_remove_offset() {
+        let mut f = MathFunction::from_text("x+3");
+        assert_eq!(tags(f.tokens()), vec![3, 0, 17]);
+        f.remove_offset();
+        assert_eq!(tags(f.tokens()), vec![0]);
+        assert_eq!(f.eval(2.0, 0.0, 0.0), 2.0, "剥偏移不改变函数值（x+3 的偏移是 +3）");
     }
 }
