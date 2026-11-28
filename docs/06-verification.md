@@ -33117,3 +33117,284 @@ $MAIN/.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path $WT/cl
 本轮一行没动**）、`src/_scaffold/root_wiring.rs`、`src/_scaffold/net_events_class.rs`、`client/src/net/session.gd`、
 `client/tools/*_check.gd`、门槛/护栏/停帧表（`fixtures/frame_diff_thresholds*.txt`、`fixtures/guardrails.json`、
 `fixtures/frame_capture_freeze_plan.txt` 一个字节没改）、`docs/00` / `HANDOVER` / `README`。
+
+
+## 165. T118 待开火表（`data+0x48`）的**登记半边**：**不在 `request_update_function`，在 `set_state` 的两支里** —— T114 的前提**被证伪**、`src/game.rs` **一行未动**；表的另外两个写点（tag 33 发射点 + tag 38 `FunctionsCalculated`）一并落码（2026-11-29，任务 `task-111` / 分支 `agent/pending-fire`）
+
+### 165.0 预注册与口径（落码**前**冻结）
+
+* 预注册：`fixtures/pending_fire_plan.txt`（单独 commit `8c58379`），判据 **R1 取证 / R2 落码 / R3 单测 / R4 三轴门槛**，
+  外加 **C1–C4 正对照**与 **N1–N3 负对照**；跑完**没有改口径**。
+* 地址一律 **ELF vaddr**（Ghidra = 本文地址 `+ 0x100000`，只加一次）。
+* 主证据 = `.reference/steam/2026-08-28/libgraphwarrust.so`（10 227 896 B），`tools/addr_probe.py`。
+* 跨架构互证 = `.reference/steam/android-2.0.60/libgraphwarrust.so`（14 979 192 B，**未 strip**），
+  `tools/arm64_sym.py`（`OBJDUMP=llvm-objdump`）。**这是本节能一次把被调者全部定名的关键**：
+  `GraphwarGameStateManager::*` 的**真名**和 `__rust_dealloc` / `GraphwarEventQueue::add_event` /
+  `Vec::retain` 这些 std/框架单态化，在 arm64 侧都有符号，不用猜。
+* 本节所有"表的三字偏移"结论都写成 **(cap, ptr, len)** —— 本构建的 `Vec` 次序（见 §165.3 末尾）。
+
+### 165.1 一句话版结论
+
+| # | 结论 | 证据档 |
+|---|---|---|
+| 1 | **T114 的前提被证伪**：`request_update_function`（`0x475f50`）整条里**没有**一处写待开火表（`data+0x48/+0x50/+0x58`）⇒ 登记**不在这里**，"要补齐就得动 `src/game.rs`"的推理链断在第一环 | **逐位**（两架构逐指令 + 负对照 N1） |
+| 2 | **登记半边在 `set_state`（`0x4780c0`）**：状态 = **2 `WaitingForFunctions`** 或 **4 `SynchronizingResults`** 时，把整表 ← `TurnManager::get_current_turn_soldiers()`（**整表替换**，旧缓冲区先 `__rust_dealloc`） | **逐位** |
+| 3 | `handle_function_points`（`0x4758b0`）**不是**"只做转发"（`src/game.rs:1135` 横幅那句是错的）：它按 `event.owner_id` **从表里摘人**，摘空就发 **38 `FunctionsCalculated`** | **逐位** |
+| 4 | `report_fired_function`（arm64 `0x4ab5dc`）是 tag word `0x8000_0000_0000_0021` = **33 `FunctionFire`** 的**发射点**：摘这个士兵（若在表里），**无条件**广播一条 33 | **逐位** |
+| 5 | 落码 3 处，**全在 `src/graphwar_game_state_manager.rs` 的 `impl Match` 块** ⇒ lead 要求的"接在 `Match` 上"满足，而 **`git diff src/game.rs` = 空** | — |
+
+### 165.2 T114 的前提被证伪：`request_update_function` 全解
+
+x86 `0x475f50`（FDE `0x475f50..0x476318`，`0x3c8` = 968 B）/ arm64 `0x4ac18c`
+（符号名 `graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager::request_update_function::ha93a2d25465e763e`，**916 B**）。
+两架构同形，arm64 逐条（被调者全是真名）：
+
+```text
+0x4ac1ac  ldrb w8,[x0,#0x120] / cmp w8,#2 / b.ne ret   ; ① 闸门：状态 = 2 WaitingForFunctions
+0x4ac1cc  bl 0x4a2fbc                                  ; ② get_module_wk::<GraphwarTurnManager>（wk 单态）
+0x4ac1dc  bl 0x4a2d38                                  ; ③ get_module_wk::<GraphwarSoldierManager>
+0x4ac1f0  turn_mgr+0x10 借用计数 +1（RefCell::borrow_mut 的内联形态）
+0x4ac204  sub x8,x29,#0x18 / 0x4ac210 bl 0x49aa78      ; ④ TurnManager::get_current_turn_soldiers() -> Vec<u32>
+循环 0x4ac318（逐元素 = 本回合的**士兵 id**）：
+  0x4ac328  ldr w24,[x26],#4        ; 士兵 id
+  0x4ac32c  ldr x9,[x28,#0x48]      ; ★ 士兵管理器体内的表（**不是** state manager 的待开火表）
+  0x4ac33c  cbz x9, 跳过             ; 表未就绪就跳过这个士兵
+  0x4ac348  bl 0x3ec7f0             ; core::hash::BuildHasher::hash_one(&[x28+0x50], &士兵 id)
+  0x4ac238..  hashbrown 探针：`ldur w14,[x13,#-8]` 比 key = 士兵 id
+  0x4ac29c  ldur w8,[x13,#-4] / cmp w8,w23
+                                    ; ★ 桶里**第 2 个 u32** 与**入参 arg1** 比 ⇒ 那是 owner_id
+  0x4ac2d0  w1 = 士兵 id / x2,x3 = 文本 / x4 = 0
+  0x4ac2e0  bl 0x488a9c             ; GraphwarFunctionManager::set_function(士兵, 文本, false)
+```
+
+⇒ 语义 = **"玩家交函数：把他名下（本回合该开火）的每个士兵的函数文本写进函数表"**，
+**只写 `GraphwarFunctionManager`，一个字节都不碰待开火表**。
+
+**负对照 N1**（判据：这个结论不能只靠"我没看见"）：
+
+| 架构 | 扫法 | 结果 |
+|---|---|---|
+| x86 | `addr_probe.py dis 0x475f50` 全函数里找 `+ 0x48/+ 0x50/+ 0x58]` 的访存 | 7 条命中**全是** `[rsp+…]` 或 `[r12+…]`；`r12` = **士兵管理器**（`0x475f9c call 0x46e580` 的返回值），且只有 `cmp qword [r12+0x48],0`（读）与 `lea rdi,[r12+0x50]`（取址交给 `hash_one`）—— **没有一条写到 state manager 的 `+0x48/+0x50/+0x58`** |
+| arm64 | 同一函数（`0x4ac18c` + `0x394`）里找 `#0x48/#0x50/#0x58` | 3 条：2 条 `[sp,…]`、1 条 `ldr x9,[x28,#0x48]`（`x28` = 士兵管理器，读） |
+
+⇒ **R1.4 成立 ⇒ 不加 `request_update_function` 到 `src/game.rs`，也不搬那张表**。
+
+> ⚠️ 顺带一个**必须登记的**旧账：`fixtures/function_coverage.tsv` 里 `0x475f50` 被判 **F1**，
+> 判据列是 `addr`，`ours_file:line` 写的是 `src/game.rs:1142(注释 src/game.rs:1135)` ——
+> 也就是说它是**靠横幅注释里的地址**被判成"有实现"的（就是 T71/T94/T111 各踩一次的 P2 假命中）。
+> 本轮**没有**实现它（§165.9 遗留 1），所以这条 F1 **仍是假命中**。改它要动 `game.rs` 的判据字符串，
+> 会连带把 A/B/D_A 三个数打下去 ⇒ 按 T114 先例**只登记不改**，请 lead 定。
+
+### 165.3 登记半边 = `set_state`（`0x4780c0` / arm64 `0x4ae398`）
+
+x86 `0x4780c0`（FDE `0x4780c0..0x4782ed`，`0x22d` = 557 B）/ arm64 `0x4ae398`（符号名
+`GraphwarGameStateManager::set_state`，`0x28c` = 652 B）。**与表有关的那一段**：
+
+```text
+0x4780cc  mov byte [rdi+0x120], bpl        ; ① 先落状态字节 GameState::index()
+0x4780fa  lea rdi,[r14+0x18]               ;    r14 = [rdi+0xd8] = 事件队列
+0x478103  lea rax,[r15+0x1f]               ;    r15 = 0x7fff…f ⇒ tag = 0x8000_0000_0000_001E = 30
+0x478111  call *[0x9bac80]=0x3d3530        ; ② add_event(GameStateInfo{state})
+0x47811b  cmp bpl, 2   ; je 0x4781a0       ; ③-a 状态 2 = WaitingForFunctions ⇒ 刷新
+0x478125  cmp eax, 4   ; je 0x47815c       ; ③-b 状态 4 = SynchronizingResults ⇒ 刷新
+0x47812a  cmp eax, 6   ; jne 0x47823c      ; ③-c 状态 6 = EndingGame 走另一段（胜负字节 +0x11f）
+0x4781a7  call 0x46ce20                    ; ④ get_module_wk::<GraphwarTurnManager>
+0x4781dd  call 0x463460                    ; ⑤ TurnManager::get_current_turn_soldiers() -> Vec<u32>
+0x4781e2  lea r15,[rbx+0x48]               ; ⑥ 表的三字结构体起点 = data+0x48
+0x4781e6  mov rsi,[rbx+0x48]               ;    旧 **cap**（三字第 1 个）
+0x4781ea  test rsi,rsi / je 0x478202       ;    cap == 0 ⇒ 没有缓冲区，不用释放
+0x4781ef  mov rdi,[rbx+0x50]               ;    旧 **ptr**（第 2 个）
+0x4781f3  shl rsi,2                        ;    size = cap·4
+0x4781f7  mov edx,4                        ;    align = 4  ⇒ **元素是 u32**
+0x4781fc  call *[0x9ba5a0]=0x528070        ;    __rust_dealloc(旧 ptr, cap·4, 4)
+0x478202  mov rax,[rsp+0x20]               ; ⑦ 新 **len**
+0x478207  mov [r15+0x10], rax              ;    data+0x58 = len
+0x47820b  movups xmm0,[rsp+0x10]
+0x478210  movups [r15],xmm0                ;    data+0x48/+0x50 ← {cap,ptr}（16 字节整块搬）
+```
+
+⇒ **登记 = 整表替换**（不是 push）：进这两个状态时，表 := 本回合该开火的士兵；
+旧缓冲区先 free（`cap·4` / `align 4` 两个立即数同时把"元素是 u32"和"三字偏移"再钉一遍）；
+搬进去的是 16 字节整块 + 单独的 len ⇒ **不查重、不排序**（顺序 = 被调者返回顺序）。
+
+**三字偏移由 4 个独立读写点互证**（预注册 R1.1）：
+
+| 读/写点 | 证据（x86 / arm64） |
+|---|---|
+| `set_state` | `0x4781e2`–`0x478210` / `0x4ae4a4` `ldr x8,[x21,#0x48]!`（预索引写回）、`0x4ae4ac` `ldr x0,[x19,#0x50]`、`0x4ae4c8` `str q0,[x21]` |
+| `request_fire_function` | `0x4754eb lea rdi,[rbx+0x48]`（交给 `Vec::retain`）；`0x475519 cmp qword [rbx+0x58],0` / arm64 `0x4ab710 add x0,x19,#0x48`、`0x4ab71c ldr x8,[x19,#0x58]` |
+| `fire_functions` | arm64 `0x4a71c8 ldr x9,[x25,#0x58]` / `0x4a71d0 ldr x21,[x25,#0x50]` / `0x4a7218 str xzr,[x25,#0x58]` |
+| `report_fired_function` | arm64 `0x4ab5ec` / `0x4ab5f4` / `0x4ab67c` |
+
+> **本构建的 `Vec` 三字次序是 (cap, ptr, len)**：`retain` 的入口实参是 `&data+0x48`，
+> 而它的单态化体按 `+8` 取 ptr、按 `+0x10` 取 len（arm64 `0x3bc2ec ldr x23,[x0,#0x10]`（len）+
+> `0x3bc30c ldr x24,[x8,#0x8]`（ptr）；arm64 `0x3bc2d0` 起）——两边完全自洽。
+> 同一形状在 `skip_votes`（`+0x78/+0x80/+0x88`）上重复出现，不是我这一处读错。
+
+### 165.4 表的另外两个写点（本轮一并落码）
+
+**① `handle_function_points`（x86 `0x4758b0` / arm64 `0x4abad4` = 300 B）—— 摘 owner，摘空发 38**
+
+```text
+0x4abae4  ldr x9,[x1] / mov x8,#0x25 + movk 0x8000,lsl#48 / cmp / b.ne panic
+                                          ; ① 判别值必须 = 37 FunctionPoints
+0x4abaf8  ldrb w9,[x0,#0x120] / sub w9,#3 / cmp w9,#2 / b.hs ret
+                                          ; ② 闸门：状态 ∈ {3 CalculatingResults, 4 SynchronizingResults}
+0x4abb08  ldr x14,[x0,#0x58]  ; len       ; ③ 表长度
+0x4abb0c  cbz x14, 0x4abb68               ;    表本来空 ⇒ 直接去 ⑥ 发 38
+0x4abb10  ldr x10,[x0,#0x50]  ; ptr
+0x4abb14  ldr w11,[x1,#0x20]  ; event.owner_id（载荷里 u32）
+0x4abb24..0x4abb40  线性扫：找**第一个** == owner_id 的元素
+0x4abbb4..0x4abbc8  命中后压实（`str w14,[x10,x9,lsl#2]`，跳过命中的那个）
+0x4abb60  str x9,[x0,#0x58]               ; ④ 写回新 len
+0x4abb64  cbnz x9, ret                    ;    非空 ⇒ 一条不发
+0x4abb78  add x8,x8,#0x1                  ;    tag 37 + 1 = 0x8000_0000_0000_0026 **38**
+0x4abb8c  bl 0x3d7a40                     ; ⑥ GraphwarEventQueue::add_event（真名）
+```
+
+⇒ **"所有 `FunctionPoints` 都处理完" = 这张表被摘空**；38 `FunctionsCalculated` 就是"函数都算完了"那条事件
+（配合 `set_state(SynchronizingResults=4)` 也刷新这张表 —— 这就是 ③-b 那支存在的理由）。
+
+**② `report_fired_function`（arm64 `0x4ab5dc` = 236 B）—— 摘单个，且无条件发 33**
+
+```text
+0x4ab5ec  ldr x12,[x0,#0x58]  ; len       ; ① **没有状态闸门**（函数开头就地扫，对比 ①② 的第一步）
+0x4ab5f0  cbz x12, 0x4ab624               ;    空 ⇒ 直接去 ④ 发 33
+0x4ab5f4  ldr x9,[x0,#0x50]   ; ptr
+0x4ab604  ldur w13,[x11,#-0x4] / cmp w13,w1    ; 找**第一个** == soldier_id 的元素
+0x4ab6a0..0x4ab6b4  命中后压实
+0x4ab67c  str x8,[x0,#0x58]               ; ② 写回新 len
+0x4ab630  mov x9,#0x21 + movk 0x8000,lsl#48    ; ③ tag 0x8000_0000_0000_0021 = **33 FunctionFire**
+0x4ab638  str w1,[sp,#0x10] / 0x4ab650 bl 0x3d7a40   ; ④ **无条件**发一条 33（载荷 = 士兵 id）
+```
+
+⇒ 函数**不幂等**：同一个 id 报两次就发两条 33；不在表里也照样发。
+（**T114 提到的 tag word `…0021` 的发射点就在这里** —— 它是本函数的立即数常量；
+`request_fire_function` 的 retain 也是同一个常量、同一个事件。）
+
+### 165.5 这张表的全部写点（本轮补完后已定名）
+
+| 语义 | 函数 | 地址（x86 / arm64） | 状态闸门 |
+|---|---|---|---|
+| **登记（整表替换）** | `set_state` | `0x4780c0` / `0x4ae398` | 状态 ∈ {2, 4} |
+| 摘除（按玩家，retain） | `request_fire_function` | `0x4754c0` / `0x4ab6c8` | 状态 == 2 |
+| 摘除（按 owner，摘空发 38） | `handle_function_points` | `0x4758b0` / `0x4abad4` | 状态 ∈ {3, 4} |
+| 摘除（单个，发 33） | `report_fired_function` | —（x86 未定名）/ `0x4ab5dc` | **无闸门** |
+| 摘除（实体消失） | `handle_entity_removed_event` | `0x476a20` / `0x4acd44` | 见该函数（未在本轮展开） |
+| 清空（清前逐条发 33） | `fire_functions` | `0x470eb0` / `0x4a7160` | 状态置 3 |
+
+⇒ **原版没有任何 push/append**：这张表只在"换阶段"时被**整表替换**，然后被四处**摘除**、最后被**清空**。
+T114 说"我方把提交收集放在 `graphwar_game_server`（`src/game.rs:1135` 横幅）"——**那是提交**（函数文本），
+不是这张表；两者的关系是"`request_update_function` 写函数表 / `set_state` 写待开火表"，**互不写对方的表**。
+
+### 165.6 落码与单测（`git diff src/game.rs` = **空**）
+
+**改动文件只有一个**：`src/graphwar_game_state_manager.rs`（该文件的 `impl Match { … }` 块本来就装着
+`request_fire_function` / `request_change_team` / `handle_chat_message` 一族，本轮在同一 impl 块追加）：
+
+| commit | 内容 | 行数 |
+|---|---|---|
+| `5f35d6c` ② | `Match::refresh_pending_fire(&mut self, bits, state, turn_soldiers) -> bool`（= 登记半边）+ `pending_fire` 字段文档重写 + 单测 `set_state_replaces_pending_fire_only_in_the_two_gated_states` | +143/−4 |
+| `a507f89` ③ | `Match::handle_function_points(...) -> Option<Event>` + `Match::report_fired_function(...) -> Vec<Event>` + 两条单测 | +201 |
+
+* **为什么不是 `src/game.rs`**：登记的宿主函数是 `set_state`，它的 `panic::Location` 落在
+  `src/graphwar_game_state_manager.rs:223 :224 :230 :231 :256`（`fixtures/boundary_audit.tsv` 该行），
+  而我方 `Match` 的方法体本来就有一部分住在 `src/graphwar_game_state_manager.rs` 的 `impl Match` 里
+  ⇒ **行为落点对不对由模块决定，不由文件名决定**；这一落法同时满足 lead 的"登记路径接在 `Match` 上"。
+* **单测期望值全部来自反汇编立即数**（判据 R3.1）：状态判别值 `2 / 4`、`GameState::GameStateInfo` tag `30`、
+  `FunctionPoints` tag `37`、`FunctionsCalculated` tag `38`、`FunctionFire` tag `33`、
+  `size = cap·4`、`align = 4`、`handle_function_points` 的闸门 `{3,4}`、`report_fired_function` **无闸门**。
+* **反面对照（R3.3，真的做了）**：把 `refresh_pending_fire` 的闸门短路成 `if false && …` ⇒
+  `set_state_replaces_pending_fire_only_in_the_two_gated_states` **立即 FAILED**
+  （断在"闸门没过 ⇒ 表一格不动"那条），随后已还原（`cargo test` 全绿）。
+* **架构差异（登记在此，不是证据缺口）**：①原版自己 `get_module_wk::<TurnManager>()` 再取士兵，
+  我方把 `&[u32]` 当入参（与 `request_fire_function` 收 `&SoldierTable` 同一手法）；
+  ②原版那条 `GameStateInfo(30)` 由**调用方**发，本函数只做表那一半；
+  ③事件通道用本仓库的 `GsmEvents::publish`（同一语义的本地模型）。
+
+### 165.7 正/负对照读数
+
+| # | 对照 | 读数 | 判 |
+|---|---|---|---|
+| C1 | `arm64_sym find 'request_update_function'` | `0x4ac18c` / **916 B**，符号名含 `GraphwarGameStateManager::request_update_function` | ✓（与 T114 的 916 B 一致） |
+| C2 | `arm64_sym find 'request_fire_function'` | `0x4ab6c8` / **224 B** | ✓（复现 T114 读数） |
+| C3 | `addr_probe locs 0x475f50` | 6 条全落 `src/graphwar_game_state_manager.rs`（`:635`–`:642`） | ✓ |
+| C4 | 用"扫 `#0x58` 写点"找 `fire_functions` 的清空句 | 命中 `0x4a7218 str xzr,[x25,#0x58]` ⇒ 扫法能抓到长度字段的写 | ✓ |
+| N1 | `request_update_function` 里找表的写点 | 两架构**零写点**（详见 §165.2 表） | ✓ 前提证伪 |
+| N2 | 模块 45 个方法全扫"写 `+0x58`" | 站点 = `set_state` / `handle_function_points` / `report_fired_function` / `handle_entity_removed_event` / `fire_functions`（清空）—— **全是替换/摘除/清空，没有 push** | ✓（与 §165.5 表一致） |
+| N3 | `Vec::retain` 的入口实参 | x86 `0x4754eb lea rdi,[rbx+0x48]` / arm64 `0x4ab710 add x0,x19,#0x48` | ✓（三字偏移结论成立） |
+
+### 165.8 口径与门槛读数（本机实跑，**三轴分开报**）
+
+| 门槛 | 读数 | 与基线 |
+|---|---|---|
+| `cargo test --offline` | **1811 passed / 0 failed / 1 ignored** | 1808 → **+3**（本轮 3 条新单测） |
+| `cargo test --offline --features gdext-bindings` | **1973 passed / 0 failed / 1 ignored** | 1970 → **+3**（同样是那 3 条新单测；gdext 面本身没动） |
+| 三轴 `fire` | **647** | 一位未退 |
+| 三轴 `batch` | **647** | 一位未退 |
+| 三轴 `batch_conv`（`--policy strict`） | **637** / 1080（59.0%） | 一位未退（变好 128 批 / 变差 0 批） |
+| `coverage_matrix.py --check` | **OK**（生成物已重跑：`src_fns` 4388 → **4394** = +3 方法 +3 单测） | — |
+| `check_doc_refs.py` | **rc=0** | — |
+| `docsec.py check docs/06` | 无重复号、无冲突标记、无空心节（断号 43/89 是历史缺口） | — |
+| `boundary_audit.py --check` | **OK**（527：match **441** / mismatch **0** / multi 86） | 未变 |
+| selftest / headless | **未重跑**（本轮 `src/_scaffold/**` 与 `client/**` 一行未动，gdext 面零变化；见 §165.9 遗留 3） | — |
+
+**函数级三口径（三个数分开报，与基线逐个对得上）**：
+
+| 尺子 | 本轮 | 基线（任务书） | 变 |
+|---|---|---|---|
+| **A**（分母 527，含 na） | **348 / 527 = 66.0 %** | 348 / 527 = 66.0 % | ±0 |
+| **B 招牌**（剔 na，分母 438） | **348 / 438 = 79.5 %** | 348 / 438 = 79.5 % | ±0 |
+| **D_A**（分母扩到 527 之外，659） | **348 / 659 = 52.8 %** | 348 / 659 = 52.8 % | ±0 |
+| 严格 1:1（R6） | **276 / 527 = 52.4 %**（33 个目标被 ≥2 个原版函数共用） | 275 / 527 = 52.2 % | **+1** |
+
+> ⚠️ **R6 那 +1 的成因已查清，不是判据放宽**：我把"旧文件（`2878b73` 版）"换回去复跑过 ——
+> 旧 = **275**（34 个共享目标），新 = **276**（33 个）。差别来自 `set_state`（`0x4780c0`）的 P2 锚
+> 从"`src/game.rs` 横幅注释"移到了本轮新增的 `refresh_pending_fire` 文档（它确实描述了 `set_state`
+> 的表那一半），于是"共享目标"少一个。**F1 总数 348 未变**，A/B/D_A 三个数一位未动。
+> 这件事本身是 P2 判据的已知弱点（注释里写裸地址就算"有实现"），见 §165.9 遗留 1。
+
+### 165.9 遗留 / 建议 lead 决定（**合并前必读**）
+
+| # | 遗留 | 缺什么 / 建议 |
+|---|---|---|
+| 1 | **`0x475f50` 在 `fixtures/function_coverage.tsv` 里是 F1，靠的是 `src/game.rs:1142` 的横幅注释** | 本轮**证伪**了它"已实现"的实质（§165.2 证明它整条没写待开火表 ⇒ 登记不在它里面；而它本身——按玩家把函数文本写进函数表——我方确实**没有**独立函数）。要如实降档得改 `game.rs` 的横幅判据字符串，A/B/D_A 会各 −1。**本任务写范围不含判据口径**，故只登记不改（T114 §163.9 先例）。**建议**：下一轮把 `request_update_function` 真落码（`Match` 有 `functions`/`soldiers`/`teams`，可行），再连同 `handle_function_points` 一起把横幅改成"已落码"，这样降档与补码同时发生 |
+| 2 | **`fixtures/function_coverage.tsv` 的 13 行 `ours_file:line` 已偏移** | 生成物里记的是 `src/graphwar_game_state_manager.rs:<行>`；本轮在该文件**插入 ~340 行** ⇒ 13 行行号过期。按任务书"不动 `fixtures/function_coverage.tsv`（生成物）"未重跑它（`coverage_matrix` 的生成物已重跑并提交）。**建议**由 lead 在一轮末尾统一重跑 |
+| 3 | **selftest / headless 未重跑** | 本轮只改 `src/graphwar_game_state_manager.rs`（纯 Rust 库侧，"登记/摘除"是模型层，`client/**` 与 `src/_scaffold/**` 一行未动，gdext 面零变化）。本轮实测 `cargo test --features gdext-bindings` = 1970/0/1 与基线一致；selftest/headless 的条数不受影响，但**没有本轮读数**，如实登记 |
+| 4 | **`report_fired_function` 的 x86 地址仍未定名** | arm64 有符号（`0x4ab5dc`）但 x86 侧没有对应行（`fixtures/boundary_audit.tsv` 的 527 里没有它）。要补需在 x86 上按"同形指令链"（`ldr len` → 线性扫 → `str len` → tag `0x21`）扫全 `.text`，本轮未做 |
+| 5 | **`handle_entity_removed_event` 的摘除分支未逐条展开** | 它是第 5 个写点（arm64 `0x4ad1a4 str x8,[x0,#0x58]`），本轮只确认了写点存在，未解它的判据（哪个 id、与"实体消失"的关系）。量级与 §165.4 两个函数相当 |
+| 6 | **`fire_functions` 的"清空前逐条发 33"** | arm64 `0x4a7160`+`0x4a71c8..0x4a7218` 已读出（本表逐元素 `add_event(tag 33)` 后 `str xzr,[x25,#0x58]`）；我方 `Match::fire_functions`（`src/game.rs`）**没有**这一段（它发的是结算事件）⇒ 属"我方差异"，本轮不动 `game.rs` 语义，只登记 |
+
+### 165.10 复跑命令
+
+```bash
+WT=/home/CG/Myprojects/graphwar2-rebuild/.agent-work/cg/wt-t118   # 换自己的树
+PY=$WT/.reference/venv/bin/python
+cd $WT
+
+# ① 真名（C1/C2；arm64 未 strip）
+$PY tools/arm64_sym.py find 'request_update_function|request_fire_function|report_fired_function|handle_function_points|set_state|fire_functions'
+# ② arm64 反汇编（**必须** OBJDUMP=llvm-objdump，否则 GNU objdump 对 aarch64 静默出空）
+OBJDUMP=llvm-objdump $PY tools/arm64_sym.py dis 0x4ac18c --n 0x394   # request_update_function（N1）
+OBJDUMP=llvm-objdump $PY tools/arm64_sym.py dis 0x4ae398 --n 0x28c   # set_state（登记点）
+OBJDUMP=llvm-objdump $PY tools/arm64_sym.py dis 0x4abad4 --n 0x12c   # handle_function_points
+OBJDUMP=llvm-objdump $PY tools/arm64_sym.py dis 0x4ab5dc --n 0xec    # report_fired_function
+OBJDUMP=llvm-objdump $PY tools/arm64_sym.py dis 0x4a71c0 --n 0x60    # fire_functions 的逐条发 33 + 清空
+# ③ x86 主证据
+$PY tools/addr_probe.py dis 0x4780c0        # set_state（登记点）
+$PY tools/addr_probe.py dis 0x475f50        # request_update_function（N1）
+$PY tools/addr_probe.py dis 0x4758b0        # handle_function_points
+$PY tools/addr_probe.py locs 0x475f50       # C3
+# ④ 单测（三条新测）
+cargo test --offline --lib graphwar_game_state_manager::gap_f3_tests
+# ⑤ 三轴（分开跑、分开报）
+SNAP=$WT/.reference/replays/gw2-replays-snapshot/replays
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive fire  --policy default --json /dev/null
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive batch --policy default --json /dev/null
+cargo run --release --offline -q --example batch_conv   -- --dir $SNAP --policy strict
+# ⑥ 三口径 + 门槛
+$PY tools/function_coverage.py --stats
+COVERAGE_MATRIX_UPSTREAM=/home/CG/Myprojects/graphwar2-rebuild/.reference/upstream $PY tools/coverage_matrix.py --check
+$PY tools/boundary_audit.py --check ; python3 tools/check_doc_refs.py
+python3 tools/docsec.py check docs/06-verification.md
+```
