@@ -1,0 +1,44 @@
+# T120 / docs/06 §165.2 —— 原版 `GraphwarGameClient::new`（x86 0x517690，FDE 0x517690..0x51823a）里
+# 22 次 add_module 的逐条定名 + 逐 manager 的「每局重建」结论（我方视角）。
+#
+# 复跑（两个命令，都在 checkout 根、用 .reference/venv 的 python）：
+#   .reference/venv/bin/python tools/addr_probe.py dis 0x517690     # 看 22 条 call + 各自的 ::new
+#   .reference/venv/bin/python tools/addr_probe.py locs <new_addr>  # ::new 的 panic::Location 归属
+# 槽地址 ↔ 型的映射：src/graphwar_module_container.rs 的 `MODULES`（x86 slots.add）；
+# 注册点数：同文件 `REGISTRATION_SITES[0].count = 22`。
+#
+# 列：
+#   idx            原版注册序（= 0x517690 体内 add 的地址升序）
+#   manager        原版类型名（MODULES 原文）
+#   add_x86        add_module 槽地址（0x4694f0 + 160*i 那块）
+#   new_x86        ::new 入口；`INLINED` = 内联在 0x517690 体内
+#   new_evidence   new 的定名依据：`loc` = panic::Location 命中 src/<模块>.rs；`order+subs` = 推断
+#   new_subscribes ::new 体内的 subscribe 事件名（subscribed 是"生来带状态"的正面证据）
+#   our_type       我方容器里装的是什么（root_wiring.rs 的槽类型）
+#   demo_residue   装配时灌进去的演示/抓包残留（无 = 空表）
+#   our_writers    我方事件管线的写点个数 dispatch / net_events（grep 证据，见 docs/06 §165.2）
+#   verdict        需要 / 不需要 / 判不了（判据 P1-2 的四条，见 §165.2 每行的注）
+#   landed         Y = 本轮落码（两步法 ::new + add_module）；N = 未落 + 理由在 note
+idx	manager	add_x86	new_x86	new_evidence	new_subscribes	our_type	demo_residue	our_writers	verdict	landed	note
+1	GraphwarTickHandler	0x469810	0x519690	loc	connected_to_server_event	TickHandlerSlot(GraphwarTickHandler)	-	0/0	需要	Y	时钟状态(current_tick/两对基准)；原版每局取 now() 当基准
+2	GraphwarClientConnectionHandler	0x469950	0x4599f0	loc	connected_to_server_event,tick_event	ClientConnectionHandlerSlot(unit)	-	0/0	不需要	N	我方这一槽是 unit 标记(档位 layout)没有状态；原版状态是连接级，一局一连接
+3	GraphwarLocalPlayerManager	0x4694f0	INLINED	order+subs	connected_to_server_event,player_info_event,entity_removed_event	GraphwarLocalPlayerManager	配档全空串	0/0	需要	Y	player_ids/connected/connection_id 是对局数据⇒清；profile 是本机配置⇒结转
+4	GraphwarPlayerManager	0x469f90	0x455410	loc	new_connection_event,entity_removed_event	GraphwarPlayerManager	2 个演示玩家	1/0	需要	Y	player_id→connection_id
+5	GraphwarSoldierManager	0x46a170	0x455760	loc	new_connection_event,entity_removed_event	SoldierTable	3 个演示士兵	1/0	需要	Y	soldier_id→owner
+6	GraphwarPlanePosManager	0x46a0d0	0x3c6d30	loc	new_connection_event,entity_removed_event	PlanePosManagerSlot(Rc<RefCell<GraphwarPlanePosManager>>)	-	1/2	需要	Y	位置表清空；+0x08 事件队列 Rc 是通道⇒结转成同一条
+7	GraphwarGameStateManager	0x46a210	0x477bc0	loc	tick_event,new_connection_event,entity_removed_event,connection_removed_event,function_points_event,skin_graphics_info_event,chat_message_event	Match(game::Match)	demo_room()+2 个演示玩家	0/0	需要	N	容器里装的不是原版 graphwar_game_state_manager 的实例；Match::new 要 RoomState⇒空 room=发明数据；属 t118 范围
+8	GraphwarFunctionManager	0x469db0	0x5236e0	order+subs	(0 条 = 正面证据)	FunctionManagerSlot{layout,table}	-	3/2	需要	Y	原版 new 里一条 subscribe 都没有⇒生来是空表
+9	GraphwarTargetManager	0x46a350	0x465910	loc	new_connection_event,entity_removed_event	GraphwarTargetManager	-	2/2	需要	Y	id→alive
+10	GraphwarTeamManager	0x469770	0x3c1fc0	loc	new_connection_event,entity_removed_event	TeamTable	2 条演示队伍	3/2	需要	Y	player_id→team
+11	GraphwarLifeManager	0x469b30	0x454790	loc	new_connection_event,entity_removed_event,tick_event	LifeState	-	3/1	需要	Y	两张表(alive/queued_death)
+12	GraphwarObstacleManager	0x46a3f0	0x3f2360	loc	tick_event	ObstacleManagerSlot{layout,table}	-	4/0	需要	Y	1000x600 网格 + pending 表
+13	GraphwarTurnManager	0x46a030	0x463790	loc	new_connection_event,entity_removed_event	TurnManager	2 个演示玩家	3/1	需要	Y	T117 已做(本节只把它并进同一台账)；turn_mode 结转
+14	GraphwarEffectManager	0x469630	0x519ba0	order+subs	tick_event	GraphwarEffectManager	-	1/2	需要	Y	效果表
+15	GraphwarModeManager	0x469a90	0x5186c0	order+subs	new_connection_event	GraphwarModeManager	抓包手对的 3 个模式	3/0	需要	Y	三个模式由 Axis/Function/TimeModeInfo 驱动⇒结转(握手期可能已收到)
+16	GraphwarGraphicsManager	0x4698b0	0x469390	loc	new_connection_event,entity_removed_event	GraphwarGraphicsManager	-	1/2	需要	Y	皮肤/脸/帽子三张表
+17	GraphwarEntityEffectManager	0x469d10	0x478490	loc	new_connection_event,entity_removed_event	GraphwarEntityEffectManager	-	3/2	需要	Y	entity_id→effect kind
+18	GraphwarComputerPlayerManager	0x469e50	0x47a720	loc	tick_event,turn_info_event,entity_removed_event	ComputerPlayers	-	0/0	需要	Y	bot 表(我方事件管线还没有写者，但原版每局新表)
+19	FunctionHistoryRecorder	0x469bd0	0x3f10a0	order+subs	function_info_event	History	-	0/0	需要	Y	只写不删的 Vec<FunctionData>：跨局复用=上一局历史一直带着
+20	GraphwarNameManager	0x46a2b0	0x519100	order+subs	new_connection_event,entity_removed_event	GraphwarNameManager	-	2/2	需要	Y	名字表
+21	GraphwarColorManager	0x469590	0x465620	loc	new_connection_event,entity_removed_event	GraphwarColorManager	-	2/2	需要	Y	两张 6 色表(由 new 自己建)+事件驱动的颜色表
+22	GraphwarRankManager	0x469ef0	0x454f30	loc	new_connection_event,entity_removed_event	GraphwarRankManager	-	0/0	需要	Y	段位表

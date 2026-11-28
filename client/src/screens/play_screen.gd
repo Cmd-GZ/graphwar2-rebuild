@@ -2603,6 +2603,14 @@ func _soldier_of(player_index: int) -> Dictionary:
 ## * 位置：`PosInfo` 直接写坐标。
 func _begin_replay(path: String) -> void:
 	_replay_path = path
+	# **回放局也是"一台客户端 = 一局"**（`docs/06` §165.3）：原版
+	# `GraphwarBackend::start_client_to_replay`（x86 `0x514f20`）在 `0x514f6f` 就是
+	# `call [GOT 0x9bc458]` → `GraphwarGameClient::new`（`0x517690`，重定位 addend 逐位对得上）
+	# ⇒ 回放局同样拿到**那 22 台新的**（含 `TurnManager`，`new` = `0x463790`）。
+	# 我方回放泵（`_apply_replay_events` / `_realize_replay_state`）直接改界面、**不写容器**，
+	# 所以这一步**不改画面**；作用是把"每局一次"补到回放这一支 —— 否则上一次联机局/回放局
+	# 留在容器里的模块实例会一直带着（跨局残留，T117 §164.7 遗留 3）。
+	_turn_driver.call("online_begin_match")
 	_replay = null
 	_replay_mode = false
 	_running = false
