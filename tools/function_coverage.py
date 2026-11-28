@@ -18,11 +18,33 @@ T82（`docs/06` §129）把 F3 的 153 条逐条裁决成五类：53 `real-missi
 本脚本按 T82 §129.5.2 的四条建议把这份台账接进计分：
 
 1. **`na` 列**（+`na_basis` 依据列，追加在 13 列之后）：值域
-   `real-missing|na:std-mono|na:gdext-glue|na:other|unknown`，缺省 `real-missing`
-   （缺省语义是「**没有 na 证据**」，不是「已确认真的缺」——T82 只审了 153 条 F3）。
-   台账是**人工裁决**，本脚本**不重新判类别**，只做机判**闸**（M1–M7，见下）。
-2. **`--stats` 三口径**：A（含 na，分母 527）/ B（剔 `na:*`，分母 439）/ B′（只剔强 na
-   `std-mono+gdext-glue`，分母 446）；分子分母都打，**招牌数 = 口径 B**，并同时印出
+   `real-missing|na:std-mono|na:gdext-glue|na:other|na:ghidra-split|unknown`，缺省 `real-missing`
+   （缺省语义是「**没有 na 证据**」，不是「已确认真的缺」）。
+   台账是**人工裁决**，本脚本**不重新判类别**，只做机判**闸**（M1–M8 + C1–C3，见下）。
+
+## T172 追加：na 台账的覆盖面从「只审 F3」扩到**全 527 行**（预注册 `fixtures/na_ledger_full_plan.txt`）
+
+T85 接进计分的那份台账（`fixtures/f3_triage.tsv`，T82 人工裁决）**只裁定了 F3**：其余行
+（F1/F2）的 `na` 列是**缺省值**、`na_basis` 写着 `—(未入 na 台账…)`。后果是记账不对称：
+**7 条 F1 行的名字就是 gdext 宏产物**（`<模块>::_::__init::__inner_init`）却因为 P0 把
+`__inner_init` 映射到我方 `fn init` 而算成「我们实现了」，而**同一类函数**在 F3 里判 `na:gdext-glue`。
+⇒ F1 分子虚高。T172 做了四件事：
+
+1. **全量台账 `fixtures/na_ledger_full.tsv`（527 行，一行不落）**：本脚本**只读**它当 na 权威来源；
+   `fixtures/f3_triage.tsv` 降为**溯源交叉核对**（M8：`origin=T82:<行号>` 的行类别必须与它逐字一致）。
+2. **新增 na 值 `na:ghidra-split`** = **「不是独立函数边界」**（Ghidra 把一个函数切成两条，
+   vaddr 不是 `.eh_frame` FDE 起点），**不是「判不了」**。这类行不进分母、也不进分子
+   （它的真正体归宿主函数）。它是**强 na**（口径 B′ 一起剔）。
+3. **N1b 负向排除的第二条腿**：台账判 `na:*` 的行，即使被 **P0 宏 wrapper 指认**（`pin=macro`）
+   命中，也**不算实现证据** —— 与既有 N1（地址指认被 na 负向排除）同一条道理。
+   ⚠ 这**不是**改 F 档判据（P0/P1/P2/P3 与定档逻辑一行没动），是 na 口径的负向排除。
+4. **防复发机检 C1/C2/C3**（每次运行都打印，`--check` 下任一非 0 ⇒ `exit(2)`）：
+   * `C1` F1（与 F2）里「na 列仍是缺省值」的条数必须 = 0 —— 就是 T172 修的那个**账务漏洞**；
+   * `C2` 覆盖面：527 行里**没有显式台账行**的条数必须 = 0（`boundary_audit` 增行而台账没跟上 ⇒ 红）；
+   * `C3` 形态回潮：`F1` 且名字形态落在宏族（`_` 模块段 / `::_::` / 末段 `__*` / `drop_in_place` /
+     `__rust_*` / `vtable.shim`）且 `na` 不是 `na:*` 的条数必须 = 0（未来又冒出 `__register_*` 之类 ⇒ 红）。
+2. **`--stats` 三口径**：A（含 na，分母 527）/ B（剔 `na:*`，分母 527−n_na）/ B′（只剔强 na
+   `std-mono+gdext-glue+ghidra-split`，分母 527−n_strong）；分子分母都打，**招牌数 = 口径 B**，并同时印出
    **旧口径（不带负向排除）的 A** 供与历史读数（`docs/06` §129.0 的 277/527）对照。
 3. **P2 负向排除（N1）**：判了 `na:*` 的地址，即使出现在我方注释里（P2 会命中）**也不算 F1 证据**，
    一律降 `F3`+子类 `na:<原类别>`。理由：T71 §123.5 实测假抬 5 条，T80 之后同一机制假抬 **33 条**
@@ -34,7 +56,10 @@ T82（`docs/06` §129）把 F3 的 153 条逐条裁决成五类：53 `real-missi
 `M4` `na:*` 的 FDE 尺寸 ≤ **0x800**（实测 na 全 ≤0x721，≥0x800 上全是假阳性，见 §129.3）/
 `M5` 依据文本非空且 ≥40 字符、命中 5 个固定标记（`Location=`/`被调者`/`串=`/`名字来源=`/`人工改判`）里 ≥2 个
 （预注册写 ≥3；实测 4 条只命中 2 ⇒ 硬闸降到 2 并把那 4 条每次运行都打印，偏差登记 docs/06 §131.8-1）/
-`M6` `na:*` 行若被**名字**指认命中 ⇒ 台账与代码矛盾（报错）/ `M7` 台账 `name` 必须与 boundary 同名。
+`M6` `na:*` 行若被**名字**指认命中 ⇒ 台账与代码矛盾（报错）/ `M7` 台账 `name` 必须与 boundary 同名 /
+`M8`（T172）全量台账里 `origin=T82:<行号>` 的行类别必须与 `fixtures/f3_triage.tsv` 该行**逐字一致**；
+`origin=T82-override:<行号>` 必须落在预注册批准的两个地址上（`NA_APPROVED_OVERRIDES`）。
+`C1/C2/C3`（T172）见上；`--check` 只做机检不写文件，任一非 0 ⇒ `exit(2)`（给后续 merge 自动发现用）。
 
 ## 判据（照抄预注册文件，一字不改）
 
@@ -68,6 +93,7 @@ R4 只有**声明没有函数体**的 fn（trait 方法声明、`fn x();`）不�
     python3 tools/function_coverage.py --stats    # 只打印统计（不写文件）
     python3 tools/function_coverage.py --control  # 只跑正/反面对照
     python3 tools/function_coverage.py --module graphwar_level_manager.rs   # 单模块逐条
+    python3 tools/function_coverage.py --check    # **只做机检**（M1–M8 + C1–C3），不写文件；非 0 ⇒ rc=2
     python3 tools/function_coverage.py --no-na    # **旧行为**（T85 之前）：不读台账、不写 na 列、不做负向排除
                                                   #   ⇒ 复跑历史数字（A = 312/527 那批）的唯一方式
 
@@ -86,7 +112,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BOUNDARY = "fixtures/boundary_audit.tsv"
 MATRIX = "docs/coverage-matrix.tsv"
 OUT = "fixtures/function_coverage.tsv"
-NA_LEDGER = "fixtures/f3_triage.tsv"
+NA_LEDGER = "fixtures/f3_triage.tsv"                 # T82 的 F3 台账：**降为溯源交叉核对**（M8）
+NA_LEDGER_FULL = "fixtures/na_ledger_full.tsv"        # T172：**全 527 行** na 台账（na 的唯一权威来源）
+NA_FULL_MIN_ROWS = 500                                # 全量台账少于这个数 ⇒ 明显不是"全 527 行"（防线，不是判据）
 # T105：527 **分母之外**的真实源码函数（预注册 fixtures/denom_outside_plan.txt；生成器
 # `tools/global_triage.py --denom-outside`）。本工具只**读**它，不重算（重算需要 capstone + Android .so）。
 DENOM_TSV = "fixtures/denom_outside.tsv"
@@ -138,12 +166,22 @@ def load_noloc(path=DENOM_TSV):
 # ---------------------------------------------------------------------------
 # T85：`na` 口径（预注册 fixtures/function_coverage_na_plan.txt §2–§6）
 # ---------------------------------------------------------------------------
-# 值域逐字照抄 T82 台账的「类别」列；缺省 = real-missing（语义 = **没有 na 证据**，不是"确认真的缺"）
-NA_DOMAIN = ("real-missing", "na:std-mono", "na:gdext-glue", "na:other", "unknown")
+# 值域逐字照抄台账的「类别」列；缺省 = real-missing（语义 = **没有 na 证据**，不是"确认真的缺"）
+# T172：新增 `na:ghidra-split`，并在注释里写死它的语义（预注册 fixtures/na_ledger_full_plan.txt §4）：
+#   `na:ghidra-split` = **不是独立函数边界**（Ghidra 把一个函数切成两条，vaddr 不是 .eh_frame FDE 起点）
+#   ⚠ 它**不是**「判不了」（`unknown` 才是判不了）；两者语义不同，不许混写。
+NA_DOMAIN = ("real-missing", "na:std-mono", "na:gdext-glue", "na:other",
+             "na:ghidra-split", "unknown")
 NA_DEFAULT = "real-missing"
 NA_PREFIX = "na:"
-# 强 na = 函数体根本不在我们源码里（不可争议）⇒ 口径 B′ 的分母只剔这两类
-NA_STRONG = ("na:std-mono", "na:gdext-glue")
+# 强 na = 函数体根本不在我们源码里 / 本来就不是函数（不可争议）⇒ 口径 B′ 的分母只剔这几类
+#   `na:ghidra-split` 比 std 单态化更不可争议：一行根本**不是函数边界**，没有"我们该写它"这回事。
+NA_STRONG = ("na:std-mono", "na:gdext-glue", "na:ghidra-split")
+# T172 预注册批准的两处改判（「不是独立函数边界」），台账里必须恰好是这两条，多一条即违约（M8）
+NA_APPROVED_OVERRIDES = {
+    "0x4eb94b": "落在 0x4eb920..0x4eb9cb（MathFunction::evaluate_token）体内",
+    "0x4ebb68": "落在 0x4eb9d0..0x4ebbe0（MathFunction::evaluate_recursive）体内",
+}
 # 体积上限（§4）：实测 na 全 ≤0x721，已知假阳性 0x3c2bc0 = 0x308d ⇒ 0x800 在空档里
 NA_SIZE_CAP = 0x800
 # 人工复核闸（§5）：依据文本必须够长，且命中下面 5 个固定标记里 ≥2 个（预注册写 ≥3，偏差见下）
@@ -156,7 +194,37 @@ NA_EVIDENCE_KEYS = ("Location=", "被调者", "串=", "名字来源=", "人工�
 NA_EVIDENCE_MIN_KEYS = 2
 NA_EVIDENCE_WARN_KEYS = 3
 # 缺省行的依据列文案（必须能一眼分出「台账裁决过」与「只是缺省值」）
-NA_DEFAULT_BASIS = "—(未入 na 台账：T82 只审了 153 条 F3，本行是缺省值不是结论)"
+# T172 之后：全量台账覆盖 527 行 ⇒ **正常情况下不该出现**这行文案；出现即 C1/C2 红。
+NA_DEFAULT_BASIS = "—(未入 na 台账：本行不在 fixtures/na_ledger_full.tsv 里 ⇒ 覆盖面有洞，C1/C2 会红)"
+
+# K1（T172 判据）：名字形态落在**宏 / 编译器生成物**族 —— 纯读名字，不碰二进制（C3 用它防复发）。
+#   ① 恰好为 `_` 的模块段（`mod _` 不是合法 Rust item ⇒ 只能由宏展开生成）
+#   ② `::_::`（gdext 生成的匿名模块）
+#   ③ 末段 `__` 前缀（`__inner_init` / `__register_methods` / `__register_constants` / `__register_properties`）
+#   ④ `drop_in_place` / ⑤ `__rust_*` / ⑥ `::{{vtable.shim}}`
+NA_MACRO_NAME_TAGS = ("anon-module-'_'", "::_::", "__dunder", "drop_in_place", "__rust_*", "vtable.shim")
+
+
+def macro_name_tags(name):
+    """名字形态 → K1 命中的腿（纯文本判据，C3 与台账 evidence 用同一套词）。"""
+    n = str(name or "")
+    if n in ("", "—"):
+        return []
+    tags = []
+    if any(s == "_" for s in n.split("::")):
+        tags.append("anon-module-'_'")
+    if "::_::" in n:
+        tags.append("::_::")
+    if n.split("::")[-1].startswith("__"):
+        tags.append("__dunder")
+    if "drop_in_place" in n:
+        tags.append("drop_in_place")
+    if "__rust_" in n:
+        tags.append("__rust_*")
+    if "vtable.shim" in n:
+        tags.append("vtable.shim")
+    return tags
+
 
 # ---------------------------------------------------------------------------
 # P2（地址指认）的**人工复核表**
@@ -198,6 +266,40 @@ CONTROL_POS = {
     "graphwar_server_connection_handler.rs": 6,
 }
 CONTROL_NEG = ("math_function.rs", "graphwar_tick_handler.rs")
+
+# ---------------------------------------------------------------------------
+# T172：na 判据的**正/负对照**（预注册 fixtures/na_ledger_full_plan.txt §3，先跑全对才写台账）
+#   POS = 必须判成 `F3 + na:gdext-glue`（7 条 `<模块>::_::__init::__inner_init` + 3 条 `?::_` 家族；
+#         其中 3 条走 K1″ 匿名 `_` 模块段，见预注册 §10 勘误 E1）
+#   NEG = **不许**判 na（已知手写/已落码的业务函数 + 我们泛型 fn 的单态化实例 + 闭包 ——
+#         后两类按预注册 §2 的「两条边界」本来就不该 na）
+# ---------------------------------------------------------------------------
+NA_CONTROL_POS = {
+    "0x3b5ac0": "graphwar_root_node.rs::_::__init::__inner_init",
+    "0x4bcc60": "graphwar_setup_control.rs::_::__init::__inner_init",
+    "0x4bd430": "graphwar_long_press_animation.rs::_::__init::__inner_init",
+    "0x4e7bc0": "effect_drawer.rs::_::__init::__inner_init",
+    "0x4e8020": "graphwar_button.rs::_::__init::__inner_init",
+    "0x4e9c90": "graphwar_ad_switch.rs::_::__init::__inner_init",
+    "0x4ea480": "graphwar_function_input.rs::_::__init::__inner_init",
+    "0x4bce80": "graphwar_button::?::_（K1″ 匿名模块段）",
+    "0x4bd030": "axis_drawer::?::_（K1″ 匿名模块段）",
+    "0x4bd280": "axis_drawer::?::_（K1″ 匿名模块段）",
+}
+NA_CONTROL_NEG = {
+    "0x519630": "GraphwarTickHandler::handle_connected_to_server（T52 落码）",
+    "0x519840": "GraphwarTickHandler::tick（T52 落码）",
+    "0x4ee720": "FunctionRandomizer::mutate_fine_tune（T82 的 D 组负对照）",
+    "0x3afcf0": "GraphwarRootNode::check_save_level（T82 的 D 组负对照）",
+    "0x3a2e10": "GraphwarRootNode::ready（F1 最大函数 0x26c8，防「大函数乱命中」）",
+    "0x4eb86a": "MathFunction::remove_offset（T122 按真边界 0x4eb830 落码）",
+    "0x4eccb3": "MathFunction::to_string_recursive（T122 按真边界 0x4ec160 落码）",
+    "0x46c5a0": "GraphwarModuleContainer::get_module_wk（泛型单态化实例 ⇒ 边界 1:N 不是 na）",
+    "0x46d8c0": "GraphwarModuleContainer::get_module_wk（同上）",
+    "0x4c5c00": "GraphwarSetupControl::connect_entry_buttons::{{closure}}（闭包有源码作者）",
+    "0x5153f0": "GraphwarBackend::subscribe_to_event_with_id::{{closure}}（同上）",
+    "0x465870": "GraphwarTargetManager::subscribe_...（手写业务函数）",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -656,41 +758,130 @@ def load_na_ledger():
     return ledger
 
 
-def validate_na_ledger(ledger, boundary):
-    """§3–§5 的机判闸 M1/M2/M4/M5/M7（M3 在读取时已挡，M6 要判完档才能查）。
+def load_na_ledger_full(path=NA_LEDGER_FULL):
+    """T172：读**全 527 行** na 台账 `fixtures/na_ledger_full.tsv` → {addr(lower): dict(...)}。
 
+    列：`vaddr | name | grade_before | category | origin | evidence`（表头必须是这 6 列）。
+    * `grade_before` = 审计当时的 F 档**快照**，只给人看"哪条从 F1 走掉了"，**不参与任何计分**。
+    * `origin` =  provenance（`T82:<行号>` / `T82-override:<行号>` / `T172:*`），M8 交叉核对用。
+    * 读不到文件 ⇒ `sys.exit`（**不许**静默退回缺省值：那正是 T172 要修的账务漏洞）。
+    """
+    p = os.path.join(ROOT, path)
+    if not os.path.exists(p):
+        sys.exit(f"全量 na 台账不存在：{path}\n"
+                 f"  ⇒ 这是 T172 的覆盖面文件（527 行）。缺它时**拒绝出数**（旧行为请加 --no-na）。\n"
+                 f"  预注册判据：fixtures/na_ledger_full_plan.txt")
+    raw = []
+    with open(p, encoding="utf-8") as fh:
+        for ln_no, line in enumerate(fh, 1):
+            if line.startswith("#") or not line.strip():
+                continue
+            raw.append((ln_no, line.rstrip("\n").split("\t")))
+    if len(raw) < 2:
+        sys.exit(f"{path}: 只有 {len(raw)} 行（表头都没读全）")
+    hdr = raw[0][1]
+    need = ["vaddr", "name", "grade_before", "size", "category", "origin", "evidence"]
+    if hdr[:len(need)] != need:
+        sys.exit(f"{path}: 表头应以前 {len(need)} 列 {need} 开头，实得 {hdr}")
+    idx = {k: i for i, k in enumerate(hdr)}
+    ledger = {}
+    for ln_no, r in raw[1:]:
+        if len(r) < len(hdr):
+            sys.exit(f"{path}:{ln_no}: 列数 {len(r)} < 表头 {len(hdr)}")
+        addr = r[idx["vaddr"]].strip().lower()
+        if addr in ledger:      # M3
+            sys.exit(f"{path}:{ln_no}: 地址重复 {addr}（首次在 {ledger[addr]['line']} 行）")
+        try:
+            size = int(r[idx["size"]], 16)
+        except ValueError:
+            sys.exit(f"{path}:{ln_no}: size 不是十六进制 {r[idx['size']]!r}（M4 体积闸要用它）")
+        ledger[addr] = dict(addr=r[idx["vaddr"]].strip(), name=r[idx["name"]],
+                            grade_before=r[idx["grade_before"]].strip(),
+                            size=size,
+                            category=r[idx["category"]].strip(),
+                            origin=r[idx["origin"]].strip(),
+                            evidence=r[idx["evidence"]].strip(), line=ln_no,
+                            full=True)
+    if len(ledger) < NA_FULL_MIN_ROWS:
+        sys.exit(f"{path}: 只读到 {len(ledger)} 行 < {NA_FULL_MIN_ROWS} ⇒ 这不是「全 527 行」台账")
+    return ledger
+
+
+def validate_na_ledger(ledger, boundary, label=None, t82=None):
+    """§3–§5 的机判闸 M1/M2/M4/M5/M7/M8（M3 在读取时已挡，M6 要判完档才能查）。
+
+    对**两种台账**都用同一套闸：T82 的 `fixtures/f3_triage.tsv`（label 默认）与
+    T172 的**全 527 行** `fixtures/na_ledger_full.tsv`（行里带 `size` 列与 `origin` 列 ⇒ 多跑 M8）。
     预注册要求「先打印**全部**违例，再 exit(2)」——所以这里只收集，不早退。
     """
+    label = label or NA_LEDGER
+    is_full = any(e.get("full") for e in ledger.values())
     viol = []
     warn = []
     bmap = {r["addr"].lower(): r for r in boundary}
+    t82_by_line = {e["line"]: e for e in (t82 or {}).values()}
     for addr, e in ledger.items():
         # M1 值域
         if e["category"] not in NA_DOMAIN:
-            viol.append(f"M1 {NA_LEDGER}:{e['line']} {e['addr']} 类别 {e['category']!r} 不在值域 {NA_DOMAIN}")
+            viol.append(f"M1 {label}:{e['line']} {e['addr']} 类别 {e['category']!r} 不在值域 {NA_DOMAIN}")
             continue
         # M2 台账 addr 必须在 527 行里（否则分母已经不是 527 = 台账漂移）
         b = bmap.get(addr)
         if b is None:
-            viol.append(f"M2 {NA_LEDGER}:{e['line']} {e['addr']} 不在 {BOUNDARY}（台账漂移：分母不是 527）")
+            viol.append(f"M2 {label}:{e['line']} {e['addr']} 不在 {BOUNDARY}（台账漂移：分母不是 527）")
             continue
         # M7 同名（最灵敏的漂移探针）
         if e["name"] != b["name"]:
-            viol.append(f"M7 {NA_LEDGER}:{e['line']} {e['addr']} 名字与 boundary 不一致："
+            viol.append(f"M7 {label}:{e['line']} {e['addr']} 名字与 boundary 不一致："
                         f"台账 {e['name']!r} ≠ boundary {b['name']!r}")
-        # M4 体积上限（只对 na:* 生效）
-        if e["category"].startswith(NA_PREFIX) and e["size"] > NA_SIZE_CAP:
-            viol.append(f"M4 {NA_LEDGER}:{e['line']} {e['addr']} 尺寸 0x{e['size']:x} > 上限 "
+        # M4 体积上限（只对 na:* 生效；T172 全量台账的 size 来自 `addr_probe.py fde`）
+        size = e.get("size")
+        if size is None and is_full:
+            viol.append(f"M4 {label}:{e['line']} {e['addr']} 缺 size 列（全量台账必须有）")
+        if e["category"].startswith(NA_PREFIX) and size is not None and size > NA_SIZE_CAP:
+            viol.append(f"M4 {label}:{e['line']} {e['addr']} 尺寸 0x{size:x} > 上限 "
                         f"0x{NA_SIZE_CAP:x}（§4：大函数上的 na 特征全是假阳性）")
-        # M5 依据（n 人工复核闸：na 入库必须带依据）
+        # M5 依据（人工复核闸：na 入库必须带依据）
         ev = e["evidence"]
         hits = [k for k in NA_EVIDENCE_KEYS if k in ev]
         if len(ev) < NA_EVIDENCE_MIN or len(hits) < NA_EVIDENCE_MIN_KEYS:
-            viol.append(f"M5 {NA_LEDGER}:{e['line']} {e['addr']} 依据不足：长 {len(ev)} 字符、"
+            viol.append(f"M5 {label}:{e['line']} {e['addr']} 依据不足：长 {len(ev)} 字符、"
                         f"命中 {hits}（要求 ≥{NA_EVIDENCE_MIN} 字符且 ≥{NA_EVIDENCE_MIN_KEYS} 个标记）")
         elif len(hits) < NA_EVIDENCE_WARN_KEYS:
             warn.append(f"{e['addr']}（{e['category']}）只命中 {len(hits)} 个标记 {hits}、"
                         f"长 {len(ev)} —— 低于预注册 §5 的 ≥{NA_EVIDENCE_WARN_KEYS}，见 docs/06 的「§我写错了」")
+        # M8（T172）：provenance 交叉核对 —— T82 转抄不许走样、改判必须落在预注册批准的两个地址上
+        if not is_full:
+            continue
+        org = e.get("origin", "")
+        if org.startswith("T82-override:"):
+            ln = int(org.split(":")[1])
+            if e["addr"].lower() not in NA_APPROVED_OVERRIDES:
+                viol.append(f"M8 {label}:{e['line']} {e['addr']} 标了 T82-override 但**不在**预注册批准的"
+                            f"两个地址上（{sorted(NA_APPROVED_OVERRIDES)}）")
+            src = t82_by_line.get(ln)
+            if src is None:
+                viol.append(f"M8 {label}:{e['line']} {e['addr']} 说自己是 T82:{ln} 行，但那一行不存在")
+            elif src["addr"].lower() != e["addr"].lower():
+                viol.append(f"M8 {label}:{e['line']} {e['addr']} 说自己是 T82:{ln} 行，"
+                            f"但那一行是 {src['addr']}")
+            elif src["category"] == e["category"]:
+                viol.append(f"M8 {label}:{e['line']} {e['addr']} 标了 override 但类别与 T82 相同"
+                            f"（{e['category']}）⇒ 要么该撤 override，要么该撤改判")
+        elif org.startswith("T82:"):
+            ln = int(org.split(":")[1])
+            src = t82_by_line.get(ln)
+            if src is None:
+                viol.append(f"M8 {label}:{e['line']} {e['addr']} 说自己是 T82:{ln} 行，但那一行不存在")
+            elif src["addr"].lower() != e["addr"].lower():
+                viol.append(f"M8 {label}:{e['line']} {e['addr']} 说自己是 T82:{ln} 行，"
+                            f"但那一行是 {src['addr']}")
+            elif src["category"] != e["category"]:
+                viol.append(f"M8 {label}:{e['line']} {e['addr']} 类别与 T82 台账不一致（转抄走样）："
+                            f"全量 {e['category']!r} ≠ T82 {src['category']!r}")
+        elif not org.startswith("T172:"):
+            viol.append(f"M8 {label}:{e['line']} {e['addr']} origin {org!r} 不在值域 "
+                        f"(T82:* / T82-override:* / T172:*)")
     if warn:
         print(f"\n⚠ 依据偏薄（{len(warn)} 条，**不拒绝出数**，但每次运行都提示）：")
         for w in warn:
@@ -700,6 +891,49 @@ def validate_na_ledger(ledger, boundary):
         for v in viol:
             print("   " + v)
         sys.exit(2)
+
+
+def coverage_check(out, ledger, boundary):
+    """T172 防复发机检 C1/C2/C3 → (viol, info)。
+
+    * C1（**任务书点名的那条**）：`F1` 档里 na 列仍是**缺省值**（台账没有这一行）的条数 —— 必须 = 0。
+      这就是 T172 修的账务漏洞：F1 的 na 是缺省值 ⇒ "默认算了我们实现了"；F2 一并盯（M2 口径同样会虚高）。
+    * C2（覆盖面）：527 行里**没有显式台账行**的条数 —— 必须 = 0（`boundary_audit` 增行而台账没跟上 ⇒ 红）。
+    * C3（形态回潮）：`F1` 且名字形态落在宏族（`macro_name_tags` 非空）且 na 不是 `na:*` —— 必须 = 0。
+    """
+    viol, info = [], []
+    have = ledger or {}
+    nod = [o for o in out if not o.get("na")]
+    c1_f1 = [o for o in nod if o["bucket"] == "F1"]
+    c1_f2 = [o for o in nod if o["bucket"] == "F2"]
+    c3 = [o for o in out if o["bucket"] == "F1"
+          and macro_name_tags(o["row"]["name"])
+          and not ((o.get("na") or {}).get("category", "").startswith(NA_PREFIX))]
+    info.append(f"C1 F1 里 na 列是**缺省值**（未入台账）的条数 = {len(c1_f1)}（必须 0）；"
+                f"F2 同口径 = {len(c1_f2)}（必须 0）")
+    for o in c1_f1:
+        info.append(f"   C1 {o['row']['addr']}  {o['bucket']}/{o['sub']:14s} {o['row']['name'][:60]}")
+    info.append(f"C2 覆盖面：{len(out)} 行里**没有显式台账行**的条数 = {len(nod)}（必须 0；"
+                f"台账 {len(have)} 行 / 分母 {len(out)} 行 / 台账文件 {NA_LEDGER_FULL}）")
+    miss = [r for r in boundary if r["addr"].lower() not in have]
+    extra = [a for a in have if a not in {r["addr"].lower() for r in boundary}]
+    if miss or extra:
+        info.append(f"   C2 台账缺 {len(miss)} 行（前 5：{[r['addr'] for r in miss[:5]]}）、"
+                    f"多 {len(extra)} 行（前 5：{extra[:5]}）")
+    info.append(f"C3 F1 里名字形态属宏族但 na 不是 na:* 的条数 = {len(c3)}（必须 0）")
+    for o in c3:
+        info.append(f"   C3 {o['row']['addr']}  K1={macro_name_tags(o['row']['name'])}  "
+                    f"na={(o.get('na') or {}).get('category', NA_DEFAULT)}  {o['row']['name'][:50]}")
+    if c1_f1:
+        viol.append(f"C1：F1 里 {len(c1_f1)} 条 na 列是缺省值（未入台账）—— **指标虚高的账务漏洞**，"
+                    f"必须先在 {NA_LEDGER_FULL} 里给这些行裁决")
+    if c1_f2:
+        viol.append(f"C1：F2 里 {len(c1_f2)} 条 na 列是缺省值（未入台账）")
+    if nod:
+        viol.append(f"C2：{len(nod)} 行没有显式台账行（台账 {len(have)} 行 / 分母 {len(out)} 行）")
+    if c3:
+        viol.append(f"C3：F1 里 {len(c3)} 条名字形态属宏族（{NA_MACRO_NAME_TAGS}）却判成非 na")
+    return viol, info
 
 
 def na_counts(ledger):
@@ -907,14 +1141,23 @@ def judge(row, matrix, idx, na=None):
     gh = idx.cites.get(row["addr_int"] + 0x100000)
 
     # ---- N1 负向排除（T85；预注册 §6）：判了 na 的地址**不是**实现证据 ----
-    # 台账 = 人工裁决（T82）。只要该类别的函数体本就不该我们手写，它出现在我方注释里
+    # 台账 = 人工裁决（T82/T172）。只要该类别的函数体本就不该我们手写，它出现在我方注释里
     # 最多是"登记/取证线索"。T71 §123.5 实测假抬 5 条；T80 后同一机制假抬 33 条。
-    if na_entry and na_entry["category"].startswith(NA_PREFIX) and p2_hit:
+    #
+    # N1b（T172；预注册 fixtures/na_ledger_full_plan.txt §7）**第二条腿**：被 **P0 宏 wrapper 指认**
+    # 命中（pin=macro，即 `_::__init::__inner_init` → 我方 `fn init`）也**不算实现证据**。
+    # 理由与 N1 同源：宏产物在源码层的"对应物"是**宏**，不是我方某个 fn；台账判它是 gdext 胶水，
+    # 就不能拿"我方有 fn init"当"我们实现了这个原版函数"。⚠ 这不是改 F 档判据：P0 的指认逻辑没动，
+    # 动的是 na 口径的负向排除（`--no-na` 时照样走旧行为）。
+    if na_entry and na_entry["category"].startswith(NA_PREFIX) and (p2_hit or pin == "macro"):
         cat = na_entry["category"]
+        cat_src = NA_LEDGER_FULL if na_entry.get("full") else NA_LEDGER
+        how = ("P2（地址指认）命中" if p2_hit else "P0（宏 wrapper → `fn init`）指认命中")
         base.update(bucket="F3", sub=cat, pin="none", pin_where="",
-                    missing=f"台账判 {cat}（不该手写），但地址出现在我方注释里 —— "
-                            f"按 N1 负向排除，**不算实现证据**；台账依据：{NA_LEDGER}:{na_entry['line']}",
-                    judge_method=f"N1：P2 命中被 na 负向排除（{cat}）",
+                    missing=f"台账判 {cat}（不该手写），但{how} —— "
+                            f"按 {'N1' if p2_hit else 'N1b'} 负向排除，**不算实现证据**；"
+                            f"台账依据：{cat_src}:{na_entry['line']}",
+                    judge_method=f"N1{'b' if not p2_hit else ''}：{how}被 na 负向排除（{cat}）",
                     na_blocked=True)
         return base
 
@@ -1088,7 +1331,10 @@ def fmt_row(o, with_na=False, with_noloc=None):
     if with_na:
         e = o.get("na")
         cols.append(e["category"] if e else NA_DEFAULT)
-        cols.append((f"ledger#{e['line']} " + e["evidence"].replace("\t", " ")[:120]) if e
+        # T172：来源写成 `full#行号`（na_ledger_full.tsv）/ `f3#行号`（T82 的 f3_triage.tsv），
+        # 让人一眼知道该去哪份台账核对（两份行号不同，只写 ledger# 会误导）。
+        cols.append((f"{'full' if e.get('full') else 'f3'}#{e['line']} "
+                     + e["evidence"].replace("\t", " ")[:120]) if e
                     else NA_DEFAULT_BASIS)
     if with_noloc is not None:
         cols.append(str((with_noloc.get("per_module") or {}).get(
@@ -1127,13 +1373,18 @@ NOLOC_HEADER_EXTRA = (
 
 # T85：启用 na 口径时追加的两列与说明（`--no-na` 时不追加 ⇒ 生成物与 T85 之前逐字节相同）
 NA_HEADER_EXTRA = (
-    "# ── T85 追加两列（预注册 fixtures/function_coverage_na_plan.txt）──────────────────────────\n"
-    "#   na       = 该原版函数**该不该由我们手写**的裁决（来自 fixtures/f3_triage.tsv，T82 人工裁决，\n"
-    "#              工具不重判）：real-missing（缺省 = **没有 na 证据**，不是「确认真的缺」）/ na:std-mono /\n"
-    "#              na:gdext-glue / na:other / unknown。只审过 153 条 F3，其余行是缺省值。\n"
-    "#   na_basis = 依据（ledger#行号 + 台账的「依据」列前 120 字）；缺省行写明「未入台账」。\n"
-    "#   **负向排除（N1）**：na:* 的地址出现在我方注释里**不算**实现证据（P2 否决）⇒ 该行判 F3 + 子类 na:*。\n"
-    "#   三口径见 --stats：A 含 na(分母 527) / B 剔 na(分母 439) / B′(只剔强 na, 分母 446)，招牌= B。\n"
+    "# ── T85 追加两列 + T172 扩到全 527 行（预注册 fixtures/function_coverage_na_plan.txt、\n"
+    "#    fixtures/na_ledger_full_plan.txt）──────────────────────────────────────────────────\n"
+    "#   na       = 该原版函数**该不该由我们手写**的裁决（来自 fixtures/na_ledger_full.tsv，\n"
+    "#              **人工裁决**，工具不重判）：real-missing（审过、**不是** na）/ na:std-mono /\n"
+    "#              na:gdext-glue / na:other / **na:ghidra-split**（不是独立函数边界）/ unknown（判不了）。\n"
+    "#              ⚠ T172 起台账覆盖**全 527 行**（T82 的 f3_triage.tsv 只审了 F3，其余行曾是缺省值）\n"
+    "#   na_basis = 依据（`full#行号` = fixtures/na_ledger_full.tsv 的行号 / `f3#行号` = T82 台账的行号，\n"
+    "#              后接台账「evidence」列前 120 字）。\n"
+    "#   **负向排除 N1/N1b**：na:* 的地址出现在我方注释里（P2）/ 被宏 wrapper 指认到 `fn init`（P0，\n"
+    "#      pin=macro）**都不算**实现证据 ⇒ 该行判 F3 + 子类 na:*；这是 na 口径，不是 F 档判据。\n"
+    "#   口径见 --stats：A 含 na（分母 527）/ B 剔 na:*（分母 527−n_na）/ B′ 只剔强 na；招牌 = B。\n"
+    "#   防复发机检 C1/C2/C3：`python3 tools/function_coverage.py --check`（任一条非 0 ⇒ rc=2）。\n"
 )
 
 
@@ -1200,8 +1451,15 @@ def stats(out, verbose=True, na=None, noloc=None):
         legacy_f1 = m1 + blocked        # 不做负向排除时的 F1 = 旧口径的分子
         dA, dB, dBp = n, n - n_na, n - n_strong
         cB = m2                          # 口径 C 的分子 = F1+F2（参照用，不许当招牌）
-        print(f"\n=== 函数级复原率**三口径**（na 台账 = {NA_LEDGER}，T82 人工裁决；"
-              f"覆盖 {n_ledger}/{n} 条，其中 na:* = {n_na}（强 na {n_strong}））")
+        n_gh = sum(1 for e in na.values() if e["category"] == "na:ghidra-split")
+        n_glue = sum(1 for e in na.values() if e["category"] == "na:gdext-glue")
+        n_std = sum(1 for e in na.values() if e["category"] == "na:std-mono")
+        n_oth = sum(1 for e in na.values() if e["category"] == "na:other")
+        n_unk = sum(1 for e in na.values() if e["category"] == "unknown")
+        print(f"\n=== 函数级复原率**三口径**（na 台账 = {NA_LEDGER_FULL}，**全 {n} 行**覆盖 "
+              f"{n_ledger}/{n} 条；其中 na:* = {n_na}（强 na {n_strong}）"
+              f" = gdext 胶水 {n_glue} + std 单态化 {n_std} + ghidra 拆分 {n_gh} + other {n_oth}；"
+              f"unknown {n_unk} 不进 na）")
         print(f"  口径 A  含 na（分母 {dA}）：{m1:4d} / {dA}  = {m1*100.0/dA:5.1f}%"
               f"   保守/历史对照（分母把'标准库/宏产物'也算成我们的缺口）")
         print(f"  口径 B  剔 na（分母 {dB}）：{m1:4d} / {dB}  = {m1*100.0/dB:5.1f}%"
@@ -1210,12 +1468,18 @@ def stats(out, verbose=True, na=None, noloc=None):
               f"   区间下界（na:other 那 {n_na - n_strong} 条留回分母）")
         print(f"  口径 C  参照（含 F2）：{cB:4d} / {dB}  = {cB*100.0/dB:5.1f}%"
               f"   ⚠️ F2 未做 na 专项（T82 §129.5.3）⇒ 仍虚高")
-        print(f"  na 负向排除（N1）：{blocked} 条 na:* 的地址曾被我方注释引用（P2 假命中）⇒ "
-              f"不算 F1（F1 {legacy_f1} → {m1}）")
+        n_n1 = sum(1 for o in out if o.get("na_blocked") and "N1b" not in o.get("judge_method", ""))
+        n_n1b = blocked - n_n1
+        print(f"  na 负向排除：共 {blocked} 条 na:* 行被降档 ⇒ 不算 F1（F1 {legacy_f1} → {m1}）："
+              f"N1（P2 地址指认命中）{n_n1} 条 + N1b（P0 宏 wrapper 指认命中）{n_n1b} 条")
         print(f"  [历史] 旧口径（`--no-na`，无负向排除）：A = {legacy_f1} / {dA} = "
               f"{legacy_f1*100.0/dA:5.1f}%  —— **不可引用**，只用于与 T85 之前的读数对照")
         print(f"  [禁止] 分子用含 na 的 {legacy_f1} + 分母剔 na 的 {dB} = "
               f"{legacy_f1*100.0/dB:5.1f}% 是**双向占便宜**的口径错配（HANDOVER 曾误写 71.1%）")
+        if n_gh:
+            print(f"  `na:ghidra-split`（{n_gh} 条）= **不是独立函数边界**（Ghidra 把一个函数切成两条，"
+                  f"vaddr 不是 .eh_frame FDE 起点）⇒ 只减分母、不动分子；它**不是**「判不了」"
+                  f"（`unknown` 才是判不了，本轮 {n_unk} 条仍在缺口里）。")
 
     # --------------------------------------------------------------
     # T105：第四口径 D（分母 = 527 + **分母外**真实源码函数 X）
@@ -1334,18 +1598,50 @@ def control(out):
           "（remote 的 F4→F3 是四档定义；server_conn 的『部分 F2』实测连 F2 都不成立 ⇒ T30 的" +
           "结论被独立复现）；核心断言『这 9 条从未落码』**对上了**（9/9 不在 F1）。")
     print(f"  · 反向：{viol} 条违反 ⇒ 判法没有把'真名+同名实现'误判成缺。")
-    return 0
+
+    # ---- T172：na 判据的正/负对照（预注册 §3）----
+    by = {o["row"]["addr"]: o for o in out}
+    nav = 0
+    print("\n=== 正对照③ T172 na 判据：宏产物**必须**判 F3 + na:gdext-glue（10 条）")
+    for addr, why in NA_CONTROL_POS.items():
+        o = by.get(addr)
+        if o is None:
+            nav += 1
+            print(f"  ✗ {addr}  不在 527 行里（分母变了？）")
+            continue
+        cat = (o.get("na") or {}).get("category", NA_DEFAULT)
+        ok = o["bucket"] == "F3" and cat == "na:gdext-glue"
+        if not ok:
+            nav += 1
+        print(f"  {'✓' if ok else '✗'} {addr}  {o['bucket']}/{o['sub']:16s} na={cat:14s} {why}")
+    print("\n=== 负对照④ T172 na 判据：手写/已落码/单态化实例/闭包**不许**判 na（12 条）")
+    for addr, why in NA_CONTROL_NEG.items():
+        o = by.get(addr)
+        if o is None:
+            nav += 1
+            print(f"  ✗ {addr}  不在 527 行里")
+            continue
+        cat = (o.get("na") or {}).get("category", NA_DEFAULT)
+        ok = not cat.startswith(NA_PREFIX)
+        if not ok:
+            nav += 1
+        print(f"  {'✓' if ok else '✗'} {addr}  {o['bucket']}/{o['sub']:16s} na={cat:14s} {why}")
+    print(f"\n  T172 na 对照违反数 = {nav}（必须为 0）")
+    return 0 if nav == 0 else 2
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--stats", action="store_true", help="只打印统计，不写文件")
     ap.add_argument("--control", action="store_true", help="只跑正/反面对照")
+    ap.add_argument("--check", action="store_true",
+                    help="**只做机检**（M1–M8 + C1–C3），不写文件；任一条非 0 ⇒ rc=2。"
+                         "给后续 merge / CI 自动发现「na 台账覆盖面有洞 / F1 里又冒出宏产物」用")
     ap.add_argument("--module", default="", help="只打印某个模块的逐条判定")
     ap.add_argument("--no-android-names", dest="no_android", action="store_true",
                     help="不叠加 T87 的跨构建真名（fixtures/naming_android.tsv）⇒ 与 T87 之前逐字节相同")
     ap.add_argument("--android-na-report", dest="android_na", action="store_true",
-                    help="只打印 T87 R3 判出的「非游戏 crate 单态化」候选（**不进计分**，na 台账权威来源仍是 f3_triage.tsv）")
+                    help="只打印 T87 R3 判出的「非游戏 crate 单态化」候选（**不进计分**，na 台账权威来源是 na_ledger_full.tsv）")
     ap.add_argument("--no-noloc", dest="no_noloc", action="store_true",
                     help="旧行为（T105 之前）：不读 fixtures/denom_outside.tsv、不写 lin_fns_noloc 列、"
                          "不打第四口径 D；生成物与 --stats 与改动前逐字节相同")
@@ -1356,15 +1652,36 @@ def main(argv=None):
 
     use_na = not args.no_na
     ledger = None
+    t82 = None
     if use_na:
-        ledger = load_na_ledger()
-        validate_na_ledger(ledger, load_boundary())    # M1/M2/M4/M5/M7（M3 在读取时已挡）
+        boundary = load_boundary()
+        # T172：na 的权威来源 = **全 527 行**台账；T82 的 f3_triage.tsv 降为**溯源交叉核对**（M8）。
+        ledger = load_na_ledger_full()
+        t82 = load_na_ledger()
+        validate_na_ledger(ledger, boundary, label=NA_LEDGER_FULL, t82=t82)   # M1/M2/M4/M5/M7/M8
+        validate_na_ledger(t82, boundary)                                     # T82 台账自身的闸（不放松）
     android_names = None if args.no_android else load_android_names()
     noloc = None if args.no_noloc else load_noloc()
     if not args.no_noloc and noloc is None:
         print(f"⚠ 缺 {DENOM_TSV} ⇒ 不写 lin_fns_noloc 列、不打第四口径 D（等价 --no-noloc）；"
               f"生成：$PY tools/global_triage.py --denom-outside")
     out = build(ledger, android_names)
+
+    # ---- T172：防复发机检 C1/C2/C3（**每次运行都打印**；--check 与写盘前都硬闸）----
+    cov_viol, cov_info = ([], [])
+    if use_na:
+        cov_viol, cov_info = coverage_check(out, ledger, load_boundary())
+        print("\n=== T172 防复发机检（na 台账覆盖面 / 宏形态回潮）")
+        for ln in cov_info:
+            print("  " + ln)
+        if cov_viol:
+            print(f"\n✗ 防复发机检不通过（{len(cov_viol)} 条）—— 按预注册 fixtures/na_ledger_full_plan.txt §7 "
+                  f"**拒绝出数**：")
+            for v in cov_viol:
+                print("   " + v)
+            if args.check or not args.stats:
+                sys.exit(2)
+
     if args.android_na:
         cand = load_android_na()
         have = ledger or {}
@@ -1380,6 +1697,15 @@ def main(argv=None):
             print(f"  {addr}  {cat:14s} {tag}")
         print(f"  其中台账未收录 {new_c} 条 ⇒ 若采纳，口径 A/B/B′ 的分母都会变小（不是放宽判据，是"
               f"把标准库单态化从'我们的缺口'里剔掉）；本工具**默认不采纳**。")
+    if args.check:
+        cc = collections.Counter(o["bucket"] for o in out)
+        n_na, n_strong, _nl = na_counts(ledger)
+        print(f"\n--- --check 汇总：F1={cc['F1']} F2={cc['F2']} F3={cc['F3']} F4={cc['F4']}；"
+              f"n_na={n_na}（strong {n_strong}）⇒ A = {cc['F1']}/{len(out)}、"
+              f"B = {cc['F1']}/{len(out) - n_na}、B′ = {cc['F1']}/{len(out) - n_strong}")
+        print(f"--- 机检结论：{'✓ 全过' if not cov_viol else '✗ ' + str(len(cov_viol)) + ' 条违例'}"
+              f"（C1/C2/C3 + M1–M8）；本模式**不写** {OUT}")
+        return 0 if not cov_viol else 2
     if args.control:
         control(out)
         return 0
