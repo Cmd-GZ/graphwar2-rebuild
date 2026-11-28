@@ -32,7 +32,10 @@ gdext-bindings = ["dep:godot"]
 # 依赖已抓进 `.reference/cargo-home` 缓存 ⇒ `--offline` 构建/测试仍然可用（见 `docs/18`）。
 chrono = "0.4.45"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+# `float_roundtrip`：**必须开**。本轮实测（`docs/06` §169.4）：不开时
+# `serde_json` 的 f64 解析会在少数样本上丢 1 ulp（1717 条官服真帧里 **24 条**
+# `pos_x/pos_y/start_x` 复现），开了解析与序列化都精确 ⇒ 与原版**逐字节**一致。
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 # 只在打开 `gdext-bindings` 时参与编译。`godot` 0.5.5 在 Godot 4.7.2 上实测可用
 # （`docs/18-build.md` §10）。
 godot = { version = "0.5", optional = true }
