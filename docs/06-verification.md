@@ -35872,8 +35872,8 @@ deserialize(br#"{"NoSuchEvent":{}}"#)   → Err(())
 
 | 门槛 | 读数 |
 |---|---|
-| `cargo test --offline` | **1840 passed / 0 failed / 1 ignored**（本分支基点 `2d35bc6` 是 1821；rebase 到 master `7e131f8` 后基线 **1828**，本节 **+12** 条全是新增对拍/形状断言） |
-| `cargo test --offline --features gdext-bindings` | **2005 passed / 0 failed / 1 ignored**（master 基线 1993 = 1986 + T125 的 7 条 lib 测试；本节 **+12**） |
+| `cargo test --offline` | **1850 passed / 0 failed / 1 ignored**（baseline 随 rebase 走过三档：`2d35bc6`=1821 → `7e131f8`=1828 → `94d79d9`=**1838**；本节 **+12** 条全是新增对拍/形状断言） |
+| `cargo test --offline --features gdext-bindings` | **2015 passed / 0 failed / 1 ignored**（`94d79d9` 基线 **2003**；本节 **+12**） |
 | `coverage_matrix.py --check` | **OK**（`src/` 变了 ⇒ 生成物重跑并一起提交：`src_fns` 4426→4432，527 分母与 逐位 89 / 观测 438 **一个数没动**） |
 | `check_doc_refs.py` | **rc=0**（无死链，白名单逐条有理由） |
 | `docsec.py check docs/06-verification.md` | **通过**（节数 167｜范围 1..170；断号仍只有历史的 43 / 89；无重复号/无冲突标记/无空心节） |
@@ -35885,15 +35885,17 @@ deserialize(br#"{"NoSuchEvent":{}}"#)   → Err(())
 
 | 口径 | 分子/分母 | 百分比 | 本节是否影响 |
 |---|---|---|---|
-| A（`F1` 有实现+有物证） | `354/527` | **67.2 %** | **否**（位一位没变：3 条固有方法都不产生 `panic::Location`，`print!` 不走 `panic!`） |
-| B（**招牌**） | `354/438` | **80.8 %** | 否 |
-| 严格 1:1（`M1_1to1`） | `282/527` | **53.5 %** | 否 |
-| D_A（T105 第四口径） | `354/659` | **53.7 %** | 否 |
+| A（`F1` 有实现+有物证） | `356/527` | **67.6 %** | **否**（位一位没变：3 条固有方法都不产生 `panic::Location`，`print!` 不走 `panic!`） |
+| B（**招牌**） | `356/438` | **81.3 %** | 否 |
+| 严格 1:1（`M1_1to1`） | `284/527` | **53.9 %** | 否 |
+| D_A（T105 第四口径） | `356/659` | **54.0 %** | 否 |
 
 复跑：`.reference/venv/bin/python tools/function_coverage.py --stats`（读 `fixtures/boundary_audit.tsv`
-527 行 + `fixtures/denom_outside.tsv`）。**任务书给的 353/353/281/353 是本分支 rebase 之前
-（master 还没有 T125 的 §169）的读数；rebase 到 `7e131f8` 之后 master 侧是 354/354/282/354，
-本节一位没动** —— 也就是"落码了但指标不动"，这正是"分母外无 `Location`"的应有表现，
+527 行 + `fixtures/denom_outside.tsv`）。
+
+**这三个数本节一位没动**，而且三次 rebase 都验证过：任务书给的是 `353/353/281/353`（`2d35bc6` 基点）、
+`7e131f8` 上是 `354/354/282/354`（T125 的 +1）、`94d79d9` 上是 `356/356/284/356`（T122/T123 的 +2）。
+**本节自己贡献 0** —— 这正是"3 条方法都没有 `panic::Location`、进不了 527 分母"的应有表现，
 **没有为了数字好看硬挂**。
 
 ⚠️ 分母外的 `fixtures/denom_outside.tsv` 台账里，`graphwar_event` 这 3 条
