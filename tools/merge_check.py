@@ -570,6 +570,24 @@ def _disp(cmd, py, outdir):
     return " ".join(out)
 
 
+def _pick_denom_py(repo, py):
+    """挑一个**能 import capstone** 的解释器给分母外台账闸用（T137）。
+
+    为什么不能直接用 `py`：`merge_check.py` 常被 `python3` 调用，而本机 `python3` **没有** capstone
+    （capstone/unicorn 装在 `.reference/venv`）。AGENTS §0 记录的通用写法就是
+    `PY=$WT/.reference/venv/bin/python`。挑不到就退回 `py`（闸会用 rc≠0 明说缺依赖，不静默跳过）。
+    """
+    cand = os.path.join(str(repo), ".reference", "venv", "bin", "python")
+    if os.path.exists(cand):
+        try:
+            p = subprocess.run([cand, "-c", "import capstone"], capture_output=True, timeout=60)
+            if p.returncode == 0:
+                return cand
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return py
+
+
 def section_d(repo, mb, cg, args, state):
     py = sys.executable or "python3"
     axes = [a.strip() for a in args.axes.split(",") if a.strip()]
@@ -607,6 +625,17 @@ def section_d(repo, mb, cg, args, state):
         ("① cargo test", ["cargo", "test", "--offline"], None),
         ("② coverage", [py, "tools/coverage_matrix.py", "--check"], None),
         ("② docrefs", [py, "tools/check_doc_refs.py"], None),
+        # ③ 分母外台账（fixtures/denom_outside.tsv）的**只读新鲜度闸**（T137，lead 2026-11-29 授权接线）。
+        #    为什么加：这份台账决定第四口径 `D_A` 的**分母**（527 + X），而它已经**连续两次静默过期**
+        #    （T110 刷过一次；t113/t126 落码后又过期了）。靠"人记得重跑"证明不管用 ⇒ 机器抓。
+        #    它只**重算 + 与已入库台账逐字节比**，不写任何文件（避免"合并检查顺手把台账刷了"这种假绿）；
+        #    不一致时 rc=2 并**逐行点名**哪条地址的 verdict/ours_src 与重算不符。
+        #    实测（T137，本机 7945HX）：**10.6–10.9 s**，连跑两次 stdout 逐字节相同（幂等）。
+        #    ⚠️ 代价是设计意图：任何"让分母外某个函数从 real-missing 变 implemented"的分支都会被它挡住
+        #    —— 修法是在**自己的分支**里重跑 `--denom-outside` 并提交台账（与 coverage_matrix.tsv /
+        #    function_coverage.tsv 同纪律，见 AGENTS.md「合并纪律」A.0）。
+        ("③ denomout", [_pick_denom_py(repo, py), "tools/global_triage.py",
+                        "--denom-outside", "--check-ledger"], None),
         # ③ 函数级台账的自校验（C1/C2/C3：F1 里混着"未入 na 台账"的行、527 行缺台账行、
         #    F1 里混着宏族形态却没标 na ⇒ 任一非 0 就 rc=2）。
         #    加这一步的原因：2026-11-29 T127 发现 na 台账**只审过 F3 行**，于是 10 条 gdext 宏产物
@@ -635,6 +664,12 @@ def section_d(repo, mb, cg, args, state):
             state["blockers"].append("%s 红" % label)
             for ln in (p.stdout or p.stderr).splitlines()[-12:]:
                 print(paint("      " + ln, DIM))
+            if "denomout" in label:
+                # 这一闸红了**不是环境问题**，是"你的分支改了分母外实现/分类但没重跑台账"（T137）
+                bullet(paint("修法：在**你自己的分支**里重跑并提交台账 —— "
+                             "$PY tools/global_triage.py --denom-outside"
+                             "（判据 fixtures/denom_refresh2_plan.txt §4；"
+                             "台账是生成物，与 coverage_matrix.tsv / function_coverage.tsv 同纪律）", YEL))
 
     for label, replay, check in guard_cmds:
         if not args.run_tests or not args.snapshot:

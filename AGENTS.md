@@ -146,6 +146,16 @@ python3 tools/pck_extract.py --verify                            # 还原 rsc/�
    # 旧 CG 分支仍用：python3 tools/merge_check.py --cg origin/CG
    ```
 
+   **三份生成物必须在自己分支里重跑再提交**（2026-11-29 T137 增补；不是可选项）：
+   `docs/coverage-matrix.tsv`（`python3 tools/coverage_matrix.py`）、
+   `fixtures/function_coverage.tsv`（`python3 tools/function_coverage.py`）、
+   `fixtures/denom_outside.tsv`（`.reference/venv/bin/python tools/global_triage.py --denom-outside`）。
+   它们都是**从 `src/` 掉下来的**：改了 `src/` 却不重跑 ⇒ 台账和源码互相打架，而数字还在文档里当真值用。
+   前两份由 `merge_check.py` 的 ②③ 闸抓，第三份由 **③ denomout** 抓
+   （`--denom-outside --check-ledger`，只读、~11 s、幂等）。**它红了不是环境问题** ——
+   是你的分支改了分母外实现却没重跑台账；修法就是在自己的分支重跑那条命令并提交台账。
+   判据见 `fixtures/denom_refresh2_plan.txt` §4 与 `docs/06` §180。
+
 1. **范围核对**：`git diff --name-only <merge-base>..<分支>` 对照任务书的"允许改的文件"。
    碰禁区（`src/lib.rs`、别人的 `*_class.rs`、`client/src/**`、既有断言）就**退回**。
 2. **复现它报告的数字**（**自己跑，不看报告**）。数字对不上就先问，不许"大概是口径不同"。
