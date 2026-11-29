@@ -37514,7 +37514,7 @@ pub struct GraphwarGameStateManager { /* 原 Match 的字段，一个字节没�
 impl GraphwarGameStateManager { /* 原 impl Match 的方法，函数体一个字节没动 */ }
 ```
 
-`git diff src/game.rs`（**逐行**，任务书要求；共 1 处替换 + 1 处新增）：
+`git diff src/game.rs`（**逐行**，任务书要求；共 **2 个 hunk** = ①结构体 doc 替换 + 加兼容别名 ②impl 头改名）：
 
 ```diff
 @@ -83,8 +83,38 @@   （结构体 doc + 兼容别名）
@@ -37575,8 +37575,15 @@ impl GraphwarGameStateManager { /* 原 impl Match 的方法，函数体一个字
 @@ -1095,7 +1099,7 @@      -impl Match {   +impl GraphwarGameStateManager {
 ```
 
-**逻辑 0 行**：两个文件里除上面这些行没有任何一行改动（`git diff --stat` = `src/game.rs` 36 行、
-`src/graphwar_game_state_manager.rs` 6 行；代码行只有 6 处 = 结构体名 1 + 别名 1 + impl 头 4）。
+**逻辑 0 行**：两个文件里除上面这些行没有任何一行改动。`git diff --numstat bad05be..HEAD -- src/` =
+**`src/game.rs` +33/−3**（36 行）、**`src/graphwar_game_state_manager.rs` +7/−3**（10 行）；
+其中**代码行只有 8 处** = 结构体定义 1 + 兼容别名 1 + `impl` 头 4 + `use` 1 + `#[cfg(test)]` 1，
+其余 32 行全是横幅/注释。
+
+> **更正（本行是订正版）**：本节初版把 `graphwar_game_state_manager.rs` 写成 6 行、代码行写成 6 处
+> —— 那只是 3 个 impl 头的 6 行，漏掉了 `use` + `#[cfg(test)]` 那 4 行。B commit 的 message 里也
+> 沿用了这两个错数（`git log` 不改历史）⇒ **以本行为准：+7/−3（10 行）/ 代码行 8 处**。
+
 **`pub struct Match` 现在 0 命中**（`grep -rn 'pub struct Match' src/` 只剩 `MatchState` 里那两个字
 拼在一起的情况，用 `grep -v MatchState` 滤掉后为 0）。
 
