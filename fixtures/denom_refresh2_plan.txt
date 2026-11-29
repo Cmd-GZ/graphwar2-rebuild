@@ -175,3 +175,56 @@ P4（幂等）：`--check-ledger` 两次 rc 相同、无文件写入（`git stat
 §8 勘误 / 实跑结果（**追加式**：§1–§7 一字未改；跑完才发现的偏差记这里）
 --------------------------------------------------------------------------------
 （本文件 commit 时此节为空；实跑后追加）
+
+--------------------------------------------------------------------------------
+§8 勘误 / 实跑结果（**追加式**：§1–§7 一字未改）
+--------------------------------------------------------------------------------
+E1【判据纠错，**改严不改松**】§1 C-COLLIDE(d) 预注册写的是「`<Ty>` ≠ 该行的 **owner** 类型
+   （`r["ident"][1]`）」。实跑发现 **owner 对 trait impl 恒为 `_`**
+   （符号形如 `graphwarrust::<模块>::_::<impl serde::… for <类型>>::deserialize` ⇒ `_denom_ident`
+   把 owner 段解析成 `_`）⇒ `ty != owner` **恒真** = 白放行，判据无效。
+   改为比较**反解符号里 `<impl serde::… for M::T>` 的 T**（`_DENOM_SERDE_IMPL` 的第 2 组，
+   取最后一段类型名）。11 条实测 T = `EffectType`/`GameInfo`/`FunctionMode`/`TimeMode`/`AxisMode`/
+   `GraphwarTeam`/`TurnMode`/`GraphwarColor`/`GraphwarGameState`，命中 impl 一律是 `GraphwarEvent`
+   ⇒ 全部真碰撞。**反面对照已做**（`fixtures/denom_outside_refresh2_audit.py --collide`）：
+   N3 把 `0x40b834` 的 serde 类型改成 `GraphwarEvent` ⇒ 判据报「不是碰撞」；
+   N4 把命中改成 `own-module` 级 ⇒ 报 C-COLLIDE(a) 不成立。⇒ 判据非恒真。
+   为什么这不是"挪门框"：预注册版本是**恒真**（等于没判），纠错后才是真判 —— 方向是**收紧**。
+
+E2【性能，纯优化、**判据未动**】`--check-ledger` 第一次实测 **15.6 s**（lead 定的界是 <15 s）。
+   剖析：`_denom_verdicts` 里的 `_denom_ours_lookup` 对**每个源码组**都把全 `src/` 重扫一遍
+   （742 组 × 83 044 行）⇒ 8.26 s / 总 14.7 s（56%）。改成**一次建 `{fn 名: path:line}` 索引**
+   （`_denom_fn_index`，与 `_denom_find_fn` 语义逐字等价：同一正则、同样跳过整行注释与 `#[`、
+   同一行多 `fn` 取最先出现、同样的模块遍历顺序）。
+   等价性证据：改动前后各跑一次 `--denom-outside`，`fixtures/denom_outside.tsv`
+   **md5 76484beba3e47d93036807e62c52835b 逐字节相同**。
+   读数：完整刷新 **15.36 s → 10.97 s**；`--check-ledger` **15.6 s → 10.59 / 10.91 s（两次）**，
+   stdout 逐字节相同、台账 md5 不变（只读 + 幂等）。
+   ⇒ 这条**只动性能**，不动任何判据/阈值/分类结果（`--no-manual` 对照数也逐字节同）。
+
+E3【数字纠正】§0-P-2 的「12 = 11 + 1」实测成立（lead 先前口算 10 条前置，按 11 条写）。
+   `0x4695ac`/`0x469c54` 两条**仍判 `real-missing`**，所以 S1 通过；其余 11 条判 `implemented-alt` ⇒ S1 红。
+
+E4【实跑结果 vs §3 预注册期望：**逐项相符**】（新台账 `fixtures/denom_outside.tsv`，md5 见 E2）
+   | 项 | 预注册 | 实测 |
+   |---|---|---|
+   | `real-missing/denom:no-loc` | 10 → **4 条** | **4 条** ✓ |
+   | `implemented/denom:no-loc` | 176 → **182 条** | **182 条** ✓ |
+   | `implemented-alt/denom:no-loc` | **8 条**（11 条碰撞行被 na 表拿回） | **8 条** ✓ |
+   | `na:other` | **504 条**（T137 表不改 na 面） | **504 条** ✓ |
+   | X | **132 组 / 194 条机器码（不变）** | **132 / 194** ✓ |
+   | 组级拆分 | rm 4 / impl 120 / alt 8 / scaffold 0 | **4 / 120 / 8 / 0** ✓ |
+   | `D_A` 分母 | **659（不变）** | **659** ✓ |
+   §3 的 10 条逐条：6 条 implemented（其中 `0x4691a4`/`0x46947c` 走 T137 人工表）、4 条维持
+   real-missing（`0x44fa48`/`0x4475fc`/`0x448160`/`0x4c378c`，全部"src/ 里 `fn <method>` 定义 0 处"）。
+
+E5【锚点实测】`0x4693c0` → `src/graphwar_event.rs:1678`（旧写死 :207 现在是 `serialize_field` 文档注释行）；
+   `0x4becec` → `src/backtracer.rs:100`（含 `0x4becec` + `落码` 的那行，候选唯一）；
+   `0x4691a4` → `:1624`（`fn deserialize`，唯一）；`0x46947c` → `:1600`（`fn serialize`，唯一）。
+   这些行号**只在写台账时打印一次**，不参与判定 ⇒ 源码再改也不会让锚点闸变红（除非 fn 消失/变歧义）。
+
+E6【分类器未修（如实登记）】`_denom_ours_lookup` 的跨模块裸名匹配（`implemented-alt`）本轮**没改**：
+   它是 T110 §157.7-① 已登记的工具语义缺陷，改了要单独立项 + 重跑全台账。本轮只在 MANUAL 层
+   自校验里用 C-COLLIDE 证伪它的 11 条假阳性。台账里剩余 8 条 `implemented-alt` 仍是弱证据、
+   不进 `D_A` 分子；将来若有人修匹配器（加 owner 类型校验），这 8 条可能掉回 real-missing
+   ⇒ X 会从 132 涨到 140，**必须同时复算 D 的四行**。

@@ -44,6 +44,13 @@ T82（`docs/06` §129）给了 F3 的 153 条的判据（`na:std-mono` / `na:gde
     $PY tools/global_triage.py --denom-outside     # T105：527 分母**之外**的真实源码函数 → fixtures/denom_outside.tsv
                                                    #   （预注册 fixtures/denom_outside_plan.txt；C0–C5 全过才写文件）
                                                    #   --control-only 只跑对照；--no-noloc 让 --android-census 输出与 T105 之前逐字节相同
+    # T137 新增（预注册 fixtures/denom_refresh2_plan.txt）：分母外台账的**只读新鲜度闸**
+    $PY tools/global_triage.py --denom-outside --check-ledger
+                                                   #   重算 → 与已入库 fixtures/denom_outside.tsv 逐字节比；
+                                                   #   一致 rc=0，过期 rc=2 并**逐行点名**（verdict/ours_src/note）。
+                                                   #   **不写任何文件**、幂等（连跑两次 stdout 相同），实测 ~10.6–10.9 s。
+                                                   #   已接进 tools/merge_check.py 的四件套（③ denomout）：
+                                                   #   台账是生成物，改了分母外实现的分支必须在自己分支重跑。
     $PY tools/global_triage.py --dump 0x4600e0 ... # 单条取证（人工复核用）
     $PY tools/global_triage.py --sample 20         # 预注册抽样（人工复核用）
 
@@ -63,7 +70,9 @@ from __future__ import annotations
 import argparse
 import bisect
 import collections
+import contextlib
 import hashlib
+import io
 import json
 import os
 import pickle
@@ -1620,17 +1629,57 @@ def _denom_find_fn(rows, method):
     return None
 
 
-def _denom_ours_lookup(module, method, own_idx, all_idx):
-    """三级：①本模块映射文件里（强）②别的 src 文件里同名 fn（弱，跨模块同名）③_scaffold。"""
-    hit = _denom_find_fn(own_idx.get(module), method)
-    if hit:
-        return "own-module", hit
-    for mod, rows in all_idx.items():
-        if mod == module:
+def _denom_fn_index(rows):
+    """`{fn 名: "path:line"}`（**首次出现**那行）—— `_denom_find_fn` 的**索引版**，语义逐字等价。
+
+    T137 的**纯性能**改动（判据/阈值/返回顺序一字未改）：原实现 `_denom_ours_lookup` 对**每个源码组**
+    都把全 `src/` 重扫一遍（742 组 × ~30 万行），实测占 `--denom-outside` 总时长 8.26/14.7 s（56%）。
+    等价性论证：`_denom_find_fn` 对每个名字找的是「按行序第一次出现、跳过整行 `//` 与 `#[` 行、
+    `\\bfn\\s+<名>\\s*(?:<|\\()` 命中」的位置；本索引用同一正则的 `finditer` 建同样的「首次出现」映射，
+    同一行内多个 `fn` 时取最先出现的那个（与逐名字重扫一致）。
+    证据：本改动前后重跑 `--denom-outside`，`fixtures/denom_outside.tsv` **md5 逐字节相同**（见 docs/06 §180.5）。
+    """
+    idx = {}
+    pat = re.compile(r"\bfn\s+([A-Za-z0-9_]+)\s*(?:<|\()")
+    for path, i, t in rows or []:
+        if "fn" not in t:                      # 快速预筛：绝大多数行没有 `fn`，不必跑正则
             continue
-        hit = _denom_find_fn(rows, method)
+        s = t.lstrip()
+        if s.startswith("//") or s.startswith("#["):
+            continue
+        for m in pat.finditer(t):
+            idx.setdefault(m.group(1), "%s:%d" % (os.path.relpath(path, ROOT), i))
+    return idx
+
+
+def _denom_ours_lookup(module, method, own_idx, all_idx, own_fn=None, all_fn=None):
+    """三级：①本模块映射文件里（强）②别的 src 文件里同名 fn（弱，跨模块同名）③_scaffold。
+
+    `own_fn`/`all_fn` = 预先建好的 `{mod: {fn 名: "path:line"}}`（T137 索引版，见 `_denom_fn_index`）。
+    不传这两个参数时走**原来的逐行重扫**（兼容旧调用方；两条路径结果相同）。
+    """
+    if not method or method == "_":
+        return "missing", ""
+    if own_fn is not None and all_fn is not None:
+        hit = own_fn.get(module, {}).get(method)
         if hit:
-            return "elsewhere", hit
+            return "own-module", hit
+        for mod, fxs in all_fn.items():
+            if mod == module:
+                continue
+            hit = fxs.get(method)
+            if hit:
+                return "elsewhere", hit
+    else:
+        hit = _denom_find_fn(own_idx.get(module), method)
+        if hit:
+            return "own-module", hit
+        for mod, rows in all_idx.items():
+            if mod == module:
+                continue
+            hit = _denom_find_fn(rows, method)
+            if hit:
+                return "elsewhere", hit
     d = os.path.join(ROOT, "src", "_scaffold")
     if os.path.isdir(d):
         pat = re.compile(r"\bfn\s+" + re.escape(method) + r"\s*(?:<|\()")
@@ -1679,11 +1728,15 @@ def _denom_norm(d):
 
 def _denom_verdicts(rows, own_idx, all_idx):
     grp_loc, grp_ours = {}, {}
+    # T137：fn 索引只建一次（纯性能；语义与 `_denom_find_fn` 逐字等价，见 `_denom_fn_index` 的注释）。
+    #   原来每个源码组重扫全 src ⇒ 742 组 × ~30 万行 = 8.26 s（占总时长 56%）。
+    own_fn = {m: _denom_fn_index(v) for m, v in own_idx.items()}
+    all_fn = {m: _denom_fn_index(v) for m, v in all_idx.items()}
     for r in rows:
         k = r["ident"]
         grp_loc[k] = grp_loc.get(k, False) or bool(r["game"])
         if k not in grp_ours:
-            grp_ours[k] = _denom_ours_lookup(k[0], k[2], own_idx, all_idx)
+            grp_ours[k] = _denom_ours_lookup(k[0], k[2], own_idx, all_idx, own_fn, all_fn)
     for r in rows:
         form = r["form"]
         if form != "business":
@@ -1810,11 +1863,22 @@ def _denom_control(rows, by_verdict, verbose=True):
 #   ⇒ 人工裁决一重跑就被冲掉。`docs/06` §152 登记的「重跑会把这 13 行冲回 real-missing」
 #   **T110 实测证实**（无 MANUAL 重跑：13 行 na:other → real-missing/denom:no-loc）。
 #
-#   两张表都在判决（L4/L5 = `_denom_verdicts`）**之后**应用，风格与 `T93_MANUAL_NA` 一致：
+#   三张表都在判决（L4/L5 = `_denom_verdicts`）**之后**应用，风格与 `T93_MANUAL_NA` 一致：
 #   命中数 ≠ 表长、或任一条前置 verdict 不符 ⇒ **直接退出**（不许静默覆盖）。
 #   `--no-manual` 复现无 MANUAL 的算式（用于出对照数）。
+#
+#   T137（任务 `task-127`；判据 `fixtures/denom_refresh2_plan.txt` §1，**先提交后跑**）加的两条：
+#     · **C-COLLIDE**：T107 那 13 条的前置 verdict **会随 `src/` 漂移** —— t126 在
+#       `src/graphwar_event.rs` 写了 `pub fn serialize/deserialize`（`impl GraphwarEvent`），
+#       而 `_denom_ours_lookup` 第 ② 级是**跨模块裸名匹配** ⇒ 11 条别的模块的
+#       `_::serialize|deserialize` 被撞成 `implemented-alt`。S1 因此**不是**放水，而是要求
+#       「前置要么 real-missing，要么是**可证的**名字碰撞」：命中 fn 必须词法上在自己的 `impl <Ty>` 块内，
+#       且 `<Ty>` ≠ 该行 owner 类型。证不出来 ⇒ 仍然红（不许静默覆盖）。
+#     · **C-ANCHOR**：锚点**不再写死行号**（T110 的 `"src/graphwar_event.rs:207"` 被 t126 重写文件后失效，
+#       就是本轮那条锚点失败）。表里存的是**解析规格**（fn 名 / vaddr 标记 + 必需子串），
+#       每次运行从源码重新解析；`ours_src` 写解析出来的行号。fn 不唯一/不存在、标记消失 ⇒ 红。
 # ---------------------------------------------------------------------------
-DENOM_MANUAL_LAYER = "L1-t107+t110"
+DENOM_MANUAL_LAYER = "L1-t107+t110+t137"
 
 # T107（任务 `task-99`；判据 `fixtures/denom_serde_plan.txt` §1，commit cabe0b6）：
 #   13 条 = `#[derive(Serialize/Deserialize)]` 的**展开体** —— 不是「原版源码函数」，不该进 X 的分母。
@@ -1844,18 +1908,42 @@ T107_MANUAL_NA = {
 }
 
 # T110（任务 `task-106`；判据 = 预注册 §1 的 C-IMPL-2 / C-IMPL-3）：2 条**已落码但工具检测不到**的。
-#   格式：addr -> (subclass, 锚点 "path:line", 依据)
+#   格式：addr -> (subclass, 锚点解析规格, 依据)
+#   ⚠️ T137 起锚点**不再是 "path:line" 字符串**（写死行号会随每次改文件失效，见本轮那条锚点失败）：
+#     ("<path>", "fn", "<fn 名>")                 ⇒ 非注释行里 `fn <名>` 必须**恰好 1 处**（C-ANCHOR）
+#     ("<path>", "marker", "<hex>", "<必需子串>"…) ⇒ 同时含标记与全部子串的行取第一处，且其后同文件有 fn
 T110_MANUAL_IMPL = {
-    0x4693c0: ("no-loc:module-file-split", "src/graphwar_event.rs:207",
-               "T107 B 组落码 `pub fn make_new_connection_request_event()`（vaddr 注释在同文件 :176）。"
+    0x4693c0: ("no-loc:module-file-split",
+               ("src/graphwar_event.rs", "fn", "make_new_connection_request_event"),
+               "T107 B 组落码 `pub fn make_new_connection_request_event()`。"
                "工具查不到 = C-IMPL-2 盲区：`_denom_ours_index` 按 `docs/coverage-matrix.tsv` 把模块 "
                "graphwar_event.rs 映射到 src/events.rs，而 `all_idx` 循环 `if mod == module: continue` "
-               "把**同名文件** src/graphwar_event.rs 跳过了"),
-    0x4becec: ("no-loc:layered", "src/backtracer.rs:100",
+               "把**同名文件** src/graphwar_event.rs 跳过了。"
+               "⚠️ 锚点原写死 :207，t126 重写该文件后 :207 已变成文档注释行（T137 改为按 fn 名解析）"),
+    0x4becec: ("no-loc:layered",
+               ("src/backtracer.rs", "marker", "0x4becec", "落码"),
                "T106 分层落码（C-IMPL-3）：模块注释「T106 落码：Backtracer::install_panic_log_hook"
                "（arm64 0x4becec / 876 B）」+ 紧随其后 4 个带单测的函数体 "
                "`install_panic_log_hook_steps` / `panic_log_line` / `version_line` / `merged_panic_log`"
                "（副作用「装全局 panic hook」按预注册 P1/P2 故意不落）"),
+}
+
+# T137（任务 `task-127`；判据 = `fixtures/denom_refresh2_plan.txt` §1 的 C-IMPL-2 + C-ANCHOR）：
+#   2 条 = t126 落码的 **固有方法**（T107 C 组），体在 `impl GraphwarEvent` 里，工具同样因
+#   「矩阵映射到 src/events.rs + 第 ② 级跳过同名文件」而查不到 ⇒ 与 0x4693c0 同一个盲区。
+#   为什么不是"改分类器"：那是工具语义变更（T110 §157.7-① 已登记、需单独立项 + 重跑全台账），
+#   T137 只把证据钉进 MANUAL 层，分类器行为一行未改。
+T137_MANUAL_IMPL = {
+    0x4691a4: ("no-loc:module-file-split",
+               ("src/graphwar_event.rs", "fn", "deserialize"),
+               "t126 落码：`pub fn GraphwarEvent::deserialize()` 体已复原（`from_utf8` → `serde_json::from_str` "
+               "＋两条失败臂 `Utc::now()`/`format!`/`print!`），doc 注释指到 arm64 0x4691a4 / 540 B；"
+               "逐位见 `docs/06` §173.4（1717 帧 + 103183 帧）。工具盲区同 0x4693c0"),
+    0x46947c: ("no-loc:module-file-split",
+               ("src/graphwar_event.rs", "fn", "serialize"),
+               "t126 落码：`pub fn GraphwarEvent::serialize()` 体已复原（= `serde_json::to_vec(self)`，"
+               "判据是 serde_json 库源码行号，见 docs/06 §173.4），doc 注释指到 arm64 0x46947c / 304 B；"
+               "工具盲区同 0x4693c0"),
 }
 
 _DENOM_SERDE_IMPL = re.compile(r"<impl\s+serde::(ser|de)::\w+\s+for\s+([A-Za-z0-9_:]+)>")
@@ -1874,65 +1962,175 @@ def _denom_serde_privtypes(dems_all):
     return out
 
 
+# ---- C-COLLIDE 的机制：命中 fn 到底属于哪个 `impl` 块 -------------------------------------
+# 预注册 `fixtures/denom_refresh2_plan.txt` §1：alt 命中只有在**证明是跨模块名字碰撞**时才允许被 na 表覆盖。
+# 证明 = ① 命中来自 elsewhere 级（elsewhere ⇒ implemented-alt）；② 向上找到最近的 `impl` 头；
+#        ③ 花括号深度证明该 fn 词法上就在这个 impl 块内（去行注释后计数，每行累计深度 > 0）；
+#        ④ 该 impl 的类型 ≠ 本行 owner。缺任一条 ⇒ 红（不静默放行）。
+_DENOM_IMPL_HDR = re.compile(r"^\s*impl(?:\s*<[^>]*>)?\s+(?:[A-Za-z0-9_]+::)*(?P<ty>[A-Za-z0-9_]+)")
+_DENOM_FN_DEF = re.compile(r"\bfn\s+([A-Za-z0-9_]+)\s*(?:<|\()")
+
+
+def _denom_read_src(path):
+    return open(os.path.join(ROOT, path), encoding="utf-8", errors="replace").read().splitlines()
+
+
+def _denom_enclosing_impl(path, lineno):
+    """→ (impl 类型 | None, impl 头行号, 词法证明是否成立)。规则见 `_DENOM_IMPL_HDR` 上方的注释。"""
+    lines = _denom_read_src(path)
+    if not (1 <= lineno <= len(lines)):
+        return (None, 0, False)
+    for j in range(lineno, 0, -1):                     # 向上找最近的 impl 头
+        s = lines[j - 1]
+        st = s.lstrip()
+        if st.startswith("//") or st.startswith("#["):
+            continue
+        m = _DENOM_IMPL_HDR.match(s)
+        if not m:
+            continue
+        depth = 0
+        ok = True
+        for k in range(j, lineno + 1):                 # 花括号深度：从 impl 头到 fn 行，每行累计 > 0
+            code = lines[k - 1]
+            code = "" if code.lstrip().startswith("//") else code.split("//")[0]
+            depth += code.count("{") - code.count("}")
+            if depth <= 0:
+                ok = False
+        return (m.group("ty"), j, ok)
+    return (None, 0, False)
+
+
+def _denom_resolve_anchor(a, spec):
+    """C-ANCHOR：把锚点**解析规格**变成 `path:line`（每次运行时从源码解析，不写死行号）。
+
+    规格两种（见 `T110_MANUAL_IMPL` 上方的注释）：
+      ("<path>", "fn", "<fn 名>")                  ⇒ 非注释行里该 fn 必须**恰好 1 处**
+      ("<path>", "marker", "<hex>", "<必需子串>"…)  ⇒ 同时含标记与全部子串的行取第一处，且其后同文件有 fn
+    返回 (anchor_str | None, 细节 dict | None, 错误 | None)。
+    """
+    path = spec[0]
+    full = os.path.join(ROOT, path)
+    if not os.path.exists(full):
+        return (None, None, "锚点文件不存在：%s" % path)
+    lines = _denom_read_src(path)
+    kind = spec[1]
+    if kind == "fn":
+        name = spec[2]
+        pat = re.compile(r"\bfn\s+" + re.escape(name) + r"\s*(?:<|\()")
+        hits = [i for i, t in enumerate(lines, 1)
+                if not t.lstrip().startswith("//") and not t.lstrip().startswith("#[")
+                and pat.search(t)]
+        if not hits:
+            return (None, None, "%s 里找不到 `fn %s` 定义（锚点已失效，须重判）" % (path, name))
+        if len(hits) > 1:
+            return (None, None, "%s 里 `fn %s` 有 %d 处（%s）⇒ 锚点歧义，不许猜"
+                    % (path, name, len(hits), hits))
+        return ("%s:%d" % (path, hits[0]), {"lines": hits}, None)
+    if kind == "marker":
+        hexmark = "%06x" % a
+        needles = [x for x in spec[2:]]
+        cand = [i for i, t in enumerate(lines, 1)
+                if hexmark in t.lower() and all(nd in t for nd in needles)]
+        if not cand:
+            return (None, None, "%s 里找不到同时含 %s 与 %r 的行（锚点已失效，须重判）"
+                    % (path, hexmark, needles))
+        i = cand[0]
+        if not any(_DENOM_FN_DEF.search(t) and not t.lstrip().startswith("//")
+                   for t in lines[i:]):
+            return (None, None, "%s:%d 之后同文件没有任何 fn 定义（分层落码证据不成立）" % (path, i))
+        return ("%s:%d" % (path, i), {"lines": cand}, None)
+    return (None, None, "未知锚点规格 kind=%r" % (kind,))
+
+
 def _denom_manual_check(rows, by_verdict, dems_all):
-    """自校验（预注册 §4.1/§4.2 的 S1–S3）。返回错误列表（空 = 通过）。"""
-    errs = []
+    """自校验（T110 §4.1/§4.2 的 S1–S3 + T137 的 C-COLLIDE / C-ANCHOR）。
+
+    返回 (errs, anchors, collisions)：
+      anchors    = {addr: "path:line"}（运行时解析出来的锚点，写进台账 ours_src）
+      collisions = {addr: 一句话证据}（T107 那 13 条里前置 verdict 漂移成 alt 的行，逐条给碰撞证据）
+    """
+    errs, anchors, collisions = [], {}, {}
     priv = _denom_serde_privtypes(dems_all)
     for a in T107_MANUAL_NA:
         r = by_verdict.get(a)
         if r is None:
             errs.append("%#x 不在 G 里" % a)
             continue
-        if r["verdict"] != "real-missing/denom:no-loc":
-            errs.append("%#x 前置 verdict 应为 real-missing/denom:no-loc，实为 %s" % (a, r["verdict"]))
+        if r["verdict"] == "real-missing/denom:no-loc":
+            pass                                    # S1 原样：前置是 real-missing
+        elif r["verdict"] == "implemented-alt/denom:no-loc":
+            # C-COLLIDE：证明"这条 alt 命中是跨模块裸名碰撞"，不是落码。
+            #   ⚠️ 比较对象**不能**用 `r["ident"][1]`（owner）：trait impl 的 owner 恒为 `_`
+            #   （`<模块>::_::<impl …>::method`）⇒ `ty != owner` 会恒真 = 白放行。见 plan §8-E1。
+            #   正确对象 = 反解符号里 `<impl serde::… for M::T>` 的 **T**（`_DENOM_SERDE_IMPL` 的第 2 组）。
+            m0 = _DENOM_SERDE_IMPL.search(r["d"])
+            want_ty = m0.group(2).rpartition("::")[2] if m0 else None
+            hit = r.get("ours_hint") or ""
+            path, _, line = hit.rpartition(":")
+            if r.get("ours_how") != "elsewhere" or not path or not line.isdigit():
+                errs.append("%#x 前置 verdict=%s 但命中不是 elsewhere 级（ours_how=%s, hit=%r）⇒ C-COLLIDE(a) 不成立"
+                            % (a, r["verdict"], r.get("ours_how"), hit))
+            elif not want_ty:
+                errs.append("%#x 前置 verdict=%s，但符号里反解不出 `<impl serde::… for M::T>` 的 T ⇒ C-COLLIDE(d) 无法判定"
+                            % (a, r["verdict"]))
+            else:
+                ty, impl_line, proven = _denom_enclosing_impl(path, int(line))
+                if not proven:
+                    errs.append("%#x 前置 verdict=%s 的命中 %s 无法证明它的 fn 在该 impl 块内 ⇒ C-COLLIDE(c) 不成立"
+                                % (a, r["verdict"], hit))
+                elif ty == want_ty:
+                    errs.append("%#x 前置 verdict=%s 的命中 %s 属于 `impl %s` = 本行 serde impl 的类型 ⇒ "
+                                "不是碰撞、是同一类型，必须重判（不许当 na）"
+                                % (a, r["verdict"], hit, ty))
+                else:
+                    collisions[a] = ("命中 %s 在 `impl %s` 内（头 :%d，词法证明 depth>0），"
+                                     "而本行是 `impl serde::… for %s`（类型 %s）⇒ 跨模块裸名碰撞"
+                                     % (hit, ty, impl_line, m0.group(2), want_ty))
+        else:
+            errs.append("%#x 前置 verdict 应为 real-missing/denom:no-loc **或**可证的 implemented-alt，实为 %s"
+                        % (a, r["verdict"]))
         m = _DENOM_SERDE_IMPL.search(r["d"])
         if not m:
             errs.append("%#x S2(D1) 符号不是 `<impl serde::… for …>` trait impl：%s" % (a, r["d"][:80]))
         elif not priv.get(m.group(2)):
             errs.append("%#x S3(D2) 类型 %s 没有 serde_derive 私有名兄弟" % (a, m.group(2)))
-    for a, (sub, anchor, _why) in T110_MANUAL_IMPL.items():
-        r = by_verdict.get(a)
-        if r is None:
-            errs.append("%#x 不在 G 里" % a)
-            continue
-        if r["verdict"] != "real-missing/denom:no-loc":
-            errs.append("%#x 前置 verdict 应为 real-missing/denom:no-loc，实为 %s" % (a, r["verdict"]))
-        path, _, line = anchor.rpartition(":")
-        if not os.path.exists(os.path.join(ROOT, path)):
-            errs.append("%#x 锚点文件不存在：%s" % (a, path))
-            continue
-        lines = open(os.path.join(ROOT, path), encoding="utf-8", errors="replace").read().splitlines()
-        i = int(line)
-        if not (1 <= i <= len(lines)):
-            errs.append("%#x 锚点 %s 越界" % (a, anchor))
-            continue
-        fnre = re.compile(r"\bfn\s+\w+\s*(?:<|\()")
-        if sub == "no-loc:module-file-split":
-            # C-IMPL-2：锚点行本身必须是 `fn <method>` 定义
-            if not fnre.search(lines[i - 1]) or r["ident"][2] not in lines[i - 1]:
-                errs.append("%#x 锚点 %s 不是 `fn %s` 定义行：%r"
-                            % (a, anchor, r["ident"][2],
-                               lines[i - 1][:90] if 0 < i <= len(lines) else ""))
-        elif sub == "no-loc:layered":
-            # C-IMPL-3：锚点行含该 vaddr 标记，且**同文件**其后存在函数体定义。
-            #   ⚠️ 预注册 §1 原写「注释 ±8 行内有函数体」，实测分层落码是 +86 行 ⇒ 见该文件 §9 勘误 E1。
-            hexmark = "%06x" % a
-            if hexmark not in lines[i - 1].lower():
-                errs.append("%#x 锚点 %s 的行里没有 vaddr 标记 %s：%r"
-                            % (a, anchor, hexmark, lines[i - 1][:90]))
-            bodies = [j for j in range(i + 1, len(lines) + 1) if fnre.search(lines[j - 1])]
-            if not bodies:
-                errs.append("%#x 锚点 %s 之后同文件没有任何 fn 定义（分层落码证据不成立）" % (a, anchor))
-        else:
-            errs.append("%#x 未知 subclass %s" % (a, sub))
-    return errs
+    for tag, table in (("T110", T110_MANUAL_IMPL), ("T137", T137_MANUAL_IMPL)):
+        for a, (sub, spec, _why) in table.items():
+            r = by_verdict.get(a)
+            if r is None:
+                errs.append("%#x 不在 G 里" % a)
+                continue
+            if r["verdict"] != "real-missing/denom:no-loc":
+                errs.append("%#x（%s 表）前置 verdict 应为 real-missing/denom:no-loc，实为 %s"
+                            % (a, tag, r["verdict"]))
+            anchor, detail, err = _denom_resolve_anchor(a, spec)
+            if err:
+                errs.append("%#x（%s 表）C-ANCHOR 失败：%s" % (a, tag, err))
+                continue
+            anchors[a] = anchor
+            if sub == "no-loc:module-file-split":
+                if spec[1] != "fn" or spec[2] != r["ident"][2]:
+                    errs.append("%#x（%s 表）锚点 fn 名 %r 与台账 method %r 不符"
+                                % (a, tag, spec[2] if spec[1] == "fn" else spec, r["ident"][2]))
+            elif sub == "no-loc:layered":
+                if spec[1] != "marker":
+                    errs.append("%#x（%s 表）layered 锚点必须是 marker 规格" % (a, tag))
+                elif len(detail["lines"]) > 1:
+                    # 多处引用不是错，只提示：取第一处（T110 plan §9-E1 的放宽判据仍是"含标记 + 其后有 fn"）
+                    pass
+            else:
+                errs.append("%#x（%s 表）未知 subclass %s" % (a, tag, sub))
+    return errs, anchors, collisions
 
 
 def apply_denom_manual(rows, by_verdict, dems_all, verbose=True):
-    """把两张人工表落到 `rows` 上（**在 L4/L5 之后**）。返回 [(addr, 原值, 新值, subclass)] 供留痕。"""
-    errs = _denom_manual_check(rows, by_verdict, dems_all)
+    """把三张人工表落到 `rows` 上（**在 L4/L5 之后**）。
+
+    返回 (changes, collisions)：changes = [(addr, 原值, 新值, subclass, 依据, 表名)] 供留痕。
+    """
+    errs, anchors, collisions = _denom_manual_check(rows, by_verdict, dems_all)
     if errs:
-        raise SystemExit("A.6/T110 MANUAL 层自校验失败（%d 条）：\n  - %s"
+        raise SystemExit("A.6/T110/T137 MANUAL 层自校验失败（%d 条）：\n  - %s"
                          % (len(errs), "\n  - ".join(errs)))
     changes = []
     for r in rows:
@@ -1942,26 +2140,48 @@ def apply_denom_manual(rows, by_verdict, dems_all, verbose=True):
             pre = r["verdict"]
             r["verdict"], r["subclass"] = "na:other", sub
             r["layer"] = DENOM_MANUAL_LAYER
+            extra = ""
+            if a in collisions:                 # 前置漂移成 alt 的行：碰撞证据写进 note，ours_src 清空
+                extra = ("；⚠️ 今日重算把本行判成 implemented-alt，经 C-COLLIDE 证明是**名字碰撞**"
+                         "（%s），不是落码 ⇒ 仍判 na，ours_src 清空" % collisions[a])
+                r.pop("ours_hint", None)
             r["note"] = ("T107 裁决 + T110 独立复核（%s）：serde derive 展开体，源码层没有独立手写 fn "
-                         "⇒ 不算「原版源码函数」，不进 X 的分母" % why)
-            changes.append((a, pre, r["verdict"], sub, why))
+                         "⇒ 不算「原版源码函数」，不进 X 的分母%s" % (why, extra))
+            changes.append((a, pre, r["verdict"], sub, why, "T107"))
         elif a in T110_MANUAL_IMPL:
-            sub, anchor, why = T110_MANUAL_IMPL[a]
+            sub, _spec, why = T110_MANUAL_IMPL[a]
             pre = r["verdict"]
-            r["verdict"], r["subclass"], r["ours_hint"] = "implemented/denom:no-loc", sub, anchor
+            r["verdict"], r["subclass"], r["ours_hint"] = "implemented/denom:no-loc", sub, anchors[a]
             r["layer"] = DENOM_MANUAL_LAYER
-            r["note"] = "T110 落码核对（%s）：%s" % (sub, why)
-            changes.append((a, pre, r["verdict"], sub, why))
-    if len(changes) != len(T107_MANUAL_NA) + len(T110_MANUAL_IMPL):
-        raise SystemExit("T110 MANUAL 层只命中 %d/%d 行"
-                         % (len(changes), len(T107_MANUAL_NA) + len(T110_MANUAL_IMPL)))
+            r["note"] = "T110 落码核对（%s，锚点 %s 运行时解析）：%s" % (sub, anchors[a], why)
+            changes.append((a, pre, r["verdict"], sub, why, "T110"))
+        elif a in T137_MANUAL_IMPL:
+            sub, _spec, why = T137_MANUAL_IMPL[a]
+            pre = r["verdict"]
+            r["verdict"], r["subclass"], r["ours_hint"] = "implemented/denom:no-loc", sub, anchors[a]
+            r["layer"] = DENOM_MANUAL_LAYER
+            r["note"] = "T137 落码核对（%s，锚点 %s 运行时解析）：%s" % (sub, anchors[a], why)
+            changes.append((a, pre, r["verdict"], sub, why, "T137"))
+    n_exp = len(T107_MANUAL_NA) + len(T110_MANUAL_IMPL) + len(T137_MANUAL_IMPL)
+    if len(changes) != n_exp:
+        raise SystemExit("MANUAL 层只命中 %d/%d 行" % (len(changes), n_exp))
     if verbose:
         print("\n=== MANUAL 层（%s；L4/L5 之后应用；--no-manual 可关）===" % DENOM_MANUAL_LAYER)
-        print("  T107_MANUAL_NA   %2d 条 → na:other/serde-derive（自校验 S1/S2/S3 全过）"
-              % len(T107_MANUAL_NA))
-        print("  T110_MANUAL_IMPL %2d 条 → implemented/denom:no-loc（自校验 S1 + 锚点 fn 存在）"
+        print("  T107_MANUAL_NA   %2d 条 → na:other/serde-derive（S1/S2/S3 全过；其中 %d 条前置 verdict"
+              " 漂移成 implemented-alt，已由 C-COLLIDE 逐条证伪）"
+              % (len(T107_MANUAL_NA), len(collisions)))
+        print("  T110_MANUAL_IMPL %2d 条 → implemented/denom:no-loc（S1 + C-ANCHOR 运行时解析）"
               % len(T110_MANUAL_IMPL))
-    return changes
+        print("  T137_MANUAL_IMPL %2d 条 → implemented/denom:no-loc（S1 + C-ANCHOR 运行时解析）"
+              % len(T137_MANUAL_IMPL))
+    return changes, collisions
+
+
+def _denom_out(target):
+    """写出口：str ⇒ 真的写文件；file-like ⇒ 直接用它（`--check-ledger` 渲染到内存，**不写文件**）。"""
+    if hasattr(target, "write"):
+        return contextlib.nullcontext(target)
+    return open(target, "w", encoding="utf-8")
 
 
 def cmd_denom_outside(argv=None):
@@ -1990,13 +2210,13 @@ def cmd_denom_outside(argv=None):
         print("\n✗ 对照未全过 ⇒ 按预注册 **不写文件**、不出全量数。")
         return 2
 
-    # ---- T110 MANUAL 层（预注册 §4；判决之后、计数之前）----
-    manual_changes = []
+    # ---- MANUAL 层（T107+T110+T137；判决之后、计数之前）----
+    manual_changes, manual_collisions = [], {}
     if use_manual:
         dems_all = [d for vs in dems.values() for d in vs]
-        manual_changes = apply_denom_manual(rows, by_verdict, dems_all)
+        manual_changes, manual_collisions = apply_denom_manual(rows, by_verdict, dems_all)
     else:
-        print("\n（--no-manual：不应用 T107/T110 人工表 ⇒ 复现无 MANUAL 的算式）")
+        print("\n（--no-manual：不应用 T107/T110/T137 人工表 ⇒ 复现无 MANUAL 的算式）")
 
     # ---- 计数 ----
     groups = collections.defaultdict(list)
@@ -2079,9 +2299,14 @@ def cmd_denom_outside(argv=None):
                    len(g_scaf), sum(len(v) for v in g_scaf.values())))
     head.append("⚠️ 「implemented」= 我方 `src/` 里有同名 `fn`（名义 + 模块级文件映射），**不是**逐位/行为证据；")
     head.append("   「implemented-alt」名字命中的是**别的模块**的 fn，只算弱证据（可能不是同一个函数）。X（分母）与二者的拆分无关。")
-    head.append("MANUAL 层（T110 新增）：%s；本轮%s应用（T107_MANUAL_NA 13 条 + T110_MANUAL_IMPL 2 条，"
-                "逐行留痕见文件尾 §MANUAL-T110；关掉用 --no-manual）"
+    head.append("MANUAL 层（T110 新增 + T137 扩）：%s；本轮%s应用（T107_MANUAL_NA 13 条 + "
+                "T110_MANUAL_IMPL 2 条 + T137_MANUAL_IMPL 2 条，逐行留痕见文件尾 §MANUAL-T110 / §MANUAL-T137；"
+                "关掉用 --no-manual）"
                 % (DENOM_MANUAL_LAYER, "" if use_manual else "**未**"))
+    head.append("锚点（T137）：MANUAL 表的 ours_src **不是写死行号**，是每次运行从源码解析出来的"
+                "（C-ANCHOR：fn 名唯一解析 / vaddr 标记+必需子串）⇒ 改源码不会再让锚点检查变红。")
+    head.append("新鲜度闸（T137）：`$PY tools/global_triage.py --denom-outside --check-ledger`"
+                "（只读：重算后与**本文件**逐字节比，不一致 rc=2 并逐行点名）")
     head.append("正/负对照（本轮实跑，全过；**MANUAL 层之前**）：")
     for tag, msg, good_ in ctl:
         head.append("  %-4s %s %s" % (tag, "✓" if good_ else "✗", msg))
@@ -2089,7 +2314,8 @@ def cmd_denom_outside(argv=None):
     for m, n in per_mod.most_common():
         head.append("  %-34s %3d 组 / %4d 条 / 已实现 %d" % (m, n, per_mod_mc[m], per_mod_impl[m]))
     lineno = {}                                 # addr -> 本表里的**行号**（留痕用）
-    with open(DENOM_TSV, "w", encoding="utf-8") as fh:
+    out_target = getattr(argv, "out_path", None) or DENOM_TSV
+    with _denom_out(out_target) as fh:
         for ln in head:
             fh.write("# " + ln + "\n")
         fh.write("android_addr\tst_size\treal_span\tmodule\towner\tmethod\tform\tn_sym\tgame_loc"
@@ -2133,17 +2359,20 @@ def cmd_denom_outside(argv=None):
             for a in sorted(T107_MANUAL_NA):
                 if a not in bychange:
                     continue
-                _p, pre, post, sub, why = bychange[a]
+                _p, pre, post, sub, why, _t = bychange[a]
+                drift = ""
+                if a in manual_collisions:
+                    drift = "；⚠️ T137 记：前置 verdict 今日漂移成 implemented-alt，经 C-COLLIDE 证伪为名字碰撞（%s）" % manual_collisions[a]
                 fh.write("# L%d\t0x%06x\t%s\t%s（subclass=%s）\tP1 trait impl（`<impl serde::… for M::T>`）+ "
                          "P2 同类型 serde_derive 私有名兄弟（%s）+ T110 独立扫 .symtab 复算：105 条 serde trait impl "
-                         "全部 D1∧D2 成立，缺的恰好这 13 条\n" % (lineno[a], a, pre, post, sub, why))
+                         "全部 D1∧D2 成立，缺的恰好这 13 条%s\n" % (lineno[a], a, pre, post, sub, why, drift))
             fh.write("# ---- B 组：T110_MANUAL_IMPL（2 行 / 2 组）= 已落码但工具检测不到 ⇒ implemented ----\n")
             for a in sorted(T110_MANUAL_IMPL):
                 if a not in bychange:
                     continue
-                _p, pre, post, sub, why = bychange[a]
-                fh.write("# L%d\t0x%06x\t%s\t%s（subclass=%s，ours_src=%s）\t%s\n"
-                         % (lineno[a], a, pre, post, sub, T110_MANUAL_IMPL[a][1], why))
+                _p, pre, post, sub, why, _t = bychange[a]
+                fh.write("# L%d\t0x%06x\t%s\t%s（subclass=%s，ours_src=%s 运行时解析）\t%s\n"
+                         % (lineno[a], a, pre, post, sub, by_verdict[a].get("ours_hint"), why))
             fh.write("# ---- C 组：口径后果 ----\n")
             fh.write("# X 不变（落码不改变分母）：%d 组 / %d 条机器码；real-missing %d 组 / %d 条、"
                      "implemented %d 组 / %d 条、implemented-alt %d 组 / %d 条\n"
@@ -2152,10 +2381,130 @@ def cmd_denom_outside(argv=None):
                         len(g_alt), sum(len(v) for v in g_alt.values())))
             fh.write("# D 口径分母 = 527 + X = %d（`tools/function_coverage.py --stats` 的第四口径 D）；"
                      "A/B/B′ 的分母 527/438/445 一个都不动。\n" % (527 + x_total))
-            fh.write("# ⚠️ 本轮**没变**的东西：判据/阈值（VOL_CAP、group 归并、na 形态规则）一条没改；\n")
-            fh.write("#   工具只多了一张人工表 + 它在判决之后应用。重跑该工具**不再**冲掉 T107 那 13 行。\n")
-    print("\n写出 %s（%d 行）" % (DENOM_TSV, len(rows)))
+            # ---- §MANUAL-T137（碰撞裁决 + T137_MANUAL_IMPL + 口径后果）----
+            fh.write("\n" + "# " + "=" * 76 + "\n")
+            fh.write("# §MANUAL-T137 改判留痕 —— T137（`task-127`，分支 agent/denom-refresh2）\n")
+            fh.write("# " + "=" * 76 + "\n")
+            fh.write("# 出处：预注册 fixtures/denom_refresh2_plan.txt（**先提交后跑**，commit 见该文件 git log）\n")
+            fh.write("# 触发：重跑被自校验拒绝 12 条 = 11 条「前置 verdict 应为 real-missing，实为 "
+                     "implemented-alt」+ 1 条锚点漂移（0x4693c0 的写死 :207 已不是定义行）\n")
+            fh.write("# 裁决一（11 条）：T107 的 na 裁决**仍然成立**；今日的 implemented-alt 是**跨模块裸名碰撞**\n")
+            fh.write("#   （t126 在 src/graphwar_event.rs 写了 pub fn serialize/deserialize，工具第 ② 级按裸名匹配）。\n")
+            fh.write("#   新增 C-COLLIDE 判据：命中 fn 必须词法上在自己的 impl 块内、且 impl 类型 ≠ 本行 owner。\n")
+            fh.write("#   修的是**比较逻辑**（S1 从「必须 real-missing」放宽到「real-missing 或可证碰撞」），\n")
+            fh.write("#   na 表 13 条一条没减、S2(D1)/S3(D2) 一道没删。逐行碰撞证据：\n")
+            for a in sorted(manual_collisions):
+                _p, pre, post, sub, _why, _t = bychange[a]
+                fh.write("# C%d\t0x%06x\t%s\t%s（subclass=%s）\t%s\n"
+                         % (lineno[a], a, pre, post, sub, manual_collisions[a]))
+            fh.write("# 裁决二（锚点）：T110 的 C-IMPL-2 结论仍成立（体在），错在**把行号写死** ⇒ C-ANCHOR：\n")
+            fh.write("#   锚点规格改为「fn 名唯一解析 / vaddr 标记+必需子串」，行号每次运行时重算。\n")
+            fh.write("# ---- D 组：T137_MANUAL_IMPL（2 行 / 2 组）= t126 落码的固有方法（C-IMPL-2 同名文件盲区）----\n")
+            for a in sorted(T137_MANUAL_IMPL):
+                if a not in bychange:
+                    continue
+                _p, pre, post, sub, why, _t = bychange[a]
+                fh.write("# L%d\t0x%06x\t%s\t%s（subclass=%s，ours_src=%s 运行时解析）\t%s\n"
+                         % (lineno[a], a, pre, post, sub, by_verdict[a].get("ours_hint"), why))
+            fh.write("# ---- E 组：T137 口径后果（与 T110 的 C 组同一口径，改后读数）----\n")
+            fh.write("# X = %d 组 / %d 条机器码（**不变**）：real-missing %d 组 / %d 条、implemented %d 组 / %d 条、"
+                     "implemented-alt %d 组 / %d 条、scaffold-only %d 组 / %d 条\n"
+                     % (x_total, x_mc, len(g_miss), sum(len(v) for v in g_miss.values()),
+                        len(g_impl), sum(len(v) for v in g_impl.values()),
+                        len(g_alt), sum(len(v) for v in g_alt.values()),
+                        len(g_scaf), sum(len(v) for v in g_scaf.values())))
+            fh.write("# D_A 分母 = 527 + X = %d（X 改前改后都是 %d ⇒ **D_A 分母没变**）。\n"
+                     % (527 + x_total, x_total))
+            fh.write("# ⚠️ 本轮**没变**的东西：判据/阈值（VOL_CAP、group 归并、na 形态规则、C0–C5、T107 的 P1–P5）\n")
+            fh.write("#   一条没改；分类器（_denom_ours_lookup 的跨模块裸名匹配）也没改 —— 它的假阳性只在\n")
+            fh.write("#   MANUAL 层自校验里被 C-COLLIDE 证伪，台账里那 8 条 implemented-alt 仍是弱证据、不进 D_A 分子。\n")
+    if hasattr(out_target, "write"):
+        print("\n（--check-ledger：渲染到内存 %d 行，**不写文件**）" % len(rows))
+    else:
+        print("\n写出 %s（%d 行）" % (out_target, len(rows)))
     return 0
+
+
+def _denom_grid(text):
+    """解析台账文本 → (注释头行数, {addr: (台账行号, {列名: 值})})。只给 `--check-ledger` 逐行点名用。"""
+    head_n, cols, rows = 0, None, {}
+    for i, ln in enumerate(text.splitlines(), 1):
+        if ln.startswith("#"):
+            head_n += 1
+            continue
+        p = ln.split("\t")
+        if p and p[0] == "android_addr":
+            cols = p
+            continue
+        if cols and p and p[0].startswith("0x"):
+            rows[p[0]] = (i, dict(zip(cols, p)))
+    return head_n, rows
+
+
+def cmd_denom_check_ledger(argv=None):
+    """`--denom-outside --check-ledger`：**只读**的新鲜度闸（T137；接进 `tools/merge_check.py` 四件套）。
+
+    重算整份台账 → 与已入库的 `fixtures/denom_outside.tsv` **逐行**比 → rc=0（一致）/ rc=2（过期/坏）。
+    约束（前置由 lead 定，见 `fixtures/denom_refresh2_plan.txt` §4）：
+      · **只读**：渲染到内存，不写任何仓库文件；
+      · **幂等**：同一棵树上连跑两次，stdout 与 rc 逐字节相同；
+      · **点名**：不一致时逐行打印「台账行号 | vaddr | 字段 | 旧值 → 新值」，并给修法。
+    """
+    ref = DENOM_TSV
+    if not os.path.exists(ref):
+        print("✗ 台账不存在：%s\n  先跑：$PY tools/global_triage.py --denom-outside"
+              % os.path.relpath(ref, ROOT))
+        return 2
+    old_text = open(ref, encoding="utf-8").read()
+    buf = io.StringIO()
+    sub = argparse.Namespace(**vars(argv))
+    sub.out_path = buf
+    sink = io.StringIO()
+    with contextlib.redirect_stdout(sink):
+        rc = cmd_denom_outside(sub)
+    if rc != 0:
+        print("✗ 重算本身失败（rc=%d）⇒ 台账不可信，先按下面的报错修工具/源码" % rc)
+        for ln in sink.getvalue().splitlines()[-20:]:
+            print("   " + ln)
+        return 2
+    new_text = buf.getvalue()
+    if new_text == old_text:
+        print("✓ denom_outside 台账无需更新（--check-ledger：重算与已入库台账逐字节相同，%d 行）"
+              % new_text.count("\n"))
+        print("  只读：没有写任何文件；判据 = 预注册 fixtures/denom_refresh2_plan.txt §4")
+        return 0
+    # ---- 不一致：逐行 / 逐字段点名 ----
+    _oh, old_rows = _denom_grid(old_text)
+    _nh, new_rows = _denom_grid(new_text)
+    diffs = []
+    chg = collections.Counter()
+    for a in sorted(set(old_rows) | set(new_rows), key=lambda x: int(x, 16)):
+        o = old_rows.get(a)
+        n = new_rows.get(a)
+        if o is None or n is None:
+            diffs.append((a, 0, "整行", "缺失" if o is None else "存在", "缺失" if n is None else "存在"))
+            continue
+        oi, od = o
+        ni, nd = n
+        if od.get("verdict") != nd.get("verdict"):
+            chg["%s → %s" % (od.get("verdict"), nd.get("verdict"))] += 1
+        for k in ("verdict", "subclass", "ours_src", "src_fn_group", "note"):
+            if (od.get(k) or "") != (nd.get(k) or ""):
+                diffs.append((a, oi, k, (od.get(k) or "—")[:110], (nd.get(k) or "—")[:110]))
+    print("✗ denom_outside 台账**已过期**：重算结果与已入库 fixtures/denom_outside.tsv 不一致")
+    print("  差异行 %d 条（verdict 变化 %d 条）；差异字段 %d 处"
+          % (len({d[0] for d in diffs}), sum(chg.values()), len(diffs)))
+    for k, v in chg.most_common(8):
+        print("    verdict 变化：%-62s %d 条" % (k, v))
+    print("  逐行点名（最多 20 条；格式 = 台账行号 | vaddr | 字段 | 已入库 → 重算）：")
+    for a, ln, k, ov, nv in diffs[:20]:
+        print("    L%-5d %s  %-12s %s → %s" % (ln, a, k, ov, nv))
+    if len(diffs) > 20:
+        print("    …还有 %d 处（复跑一次看全量）" % (len(diffs) - 20))
+    print("  修法（**改了分母外实现的分支必须在本分支重跑并提交台账**，这是纪律不是环境问题）：")
+    print("    $PY tools/global_triage.py --denom-outside          # 重新生成 fixtures/denom_outside.tsv 并提交")
+    print("  判据 / 为什么要闸：fixtures/denom_refresh2_plan.txt §4 + docs/06 §180")
+    return 2
 
 
 def load_noloc_counts():
@@ -2626,6 +2975,10 @@ def main(argv=None):
                         "（预注册 fixtures/denom_outside_plan.txt；C0–C5 全过才写）")
     p.add_argument("--control-only", dest="control_only", action="store_true",
                    help="--denom-outside 只跑 C0–C5 正/负对照，不写文件")
+    p.add_argument("--check-ledger", dest="check_ledger", action="store_true",
+                   help="--denom-outside 的**只读**新鲜度闸：重算后与已入库 fixtures/denom_outside.tsv "
+                        "逐行比，不一致 rc=2 并逐行点名（不写任何文件；幂等）。"
+                        "接在 tools/merge_check.py 的四件套里（T137）")
     p.add_argument("--no-noloc", dest="no_noloc", action="store_true",
                    help="旧行为：--android-census 不写 lin_fns_noloc 列（输出与 T105 之前逐字节相同）")
     p.add_argument("--seed", type=int, default=20261127)
@@ -2653,6 +3006,8 @@ def main(argv=None):
         cmd_sample(a)
         return 0
     if a.denom_outside:
+        if a.check_ledger:
+            return cmd_denom_check_ledger(a)
         return cmd_denom_outside(a)
     if a.android_census:
         load_f3_label()
