@@ -37448,3 +37448,293 @@ python3 tools/check_doc_refs.py                     # rc 必须 0
 **没碰**：`src/**`（**本轮零改动**）、`tools/**`、`tests/**`、`client/**`、`fixtures/` 既有真值与门槛/护栏、
 `docs/02`（P1 落地时才改，清单见 §179.8-6）、`docs/00-status.md`、`docs/HANDOVER.md`、`README.md`、
 `docs/coverage-matrix.*`、`fixtures/na_ledger_full.tsv`、`fixtures/boundary_audit.tsv`。
+
+## 180. T134 F3「缺函数边界」**最后 7 条真目标**：**落 1 条**（`place_entity` 0x465a70 整段落码，F3→F1）、**6 条逐条写清缺什么**（两条 `parent-missing` **当场结案**：父函数在**两个构建里都没有独立机器码**）；顺带**更正 T122 一条常数读数**（`0x19fbe8` 是 `-14.375` 不是 `+14.375`）与**裁决 `clear_state` 的归属冲突**；F3 **108 → 107**、缺边界 **13 → 12**、口径 B **349/426 = 81.9 % → 350/426 = 82.2 %**（2026-11-29，任务 `task-128` / 分支 `agent/denom-last6`）
+
+预注册：`fixtures/denom_last6_plan.txt`（**先提交后动码**，commit `01f3b91`）。跑完没有改判据。
+
+### 180.1 一句话结论
+
+13 条「缺函数边界」里的 **7 条真目标**（另 6 条 = 4 个 `na:gdext-glue` + 2 个 `na:std-mono`，
+人工裁决已定、本轮按预注册 §1 不做），本轮**落 1 条**：
+`GraphwarLevelGenerator::place_entity`（`0x465a70`，1 836 B）**整段落码**，证据档 **观测**。
+其余 6 条**全部有结论**，且其中 **2 条（两条 `parent-missing`）从"欠父边界 FDE 证据"升级为
+「父函数在原版**不存在独立边界**」的**结案结论**（依据是 arm64 未 strip `.symtab` 里符号的**存在性**）。
+
+### 180.2 逐条结论表（7 条，一条不落）
+
+| # | vaddr | 真名 | 档 | 落 / 不落 | 落点 · 或**触发的是哪条反证条件** |
+|---|---|---|---|---|---|
+| 1 | `0x465a70` | `GraphwarLevelGenerator::place_entity` | 1 836 B | **落** | `src/graphwar_level_generator.rs`（`impl GraphwarLevelGenerator::place_entity`）+ 4 个可单独对拍的算术子段 + 11 条单测 |
+| 2 | `0x4c1ae0` | `GraphwarSetupControl::clear_state` | 859 B | **不落** | 预注册 **2.2/2.3** 触发：`0x3ec6f0`（被两组各调一次、且是"把 `other` 表里键 `0` 的值交给它"）**既无 Location、也不在 arm64 `graphwar_setup_control` 的方法表里**；`other`（`rsi`）的持有者是调用点 `0x3b2f5c` 的 `RootNode+0x16a0`，**它的类型仍未定** |
+| 3 | `0x44f990` | `GraphwarGameServer::start` | 1 836 B | **不落** | 预注册 **3.1** 触发：3 段同形块 = `__rust_alloc(0x200, 0x80)` + `memcpy@GLIBC_2.14(0x200)`（**512 B / 128 对齐**的 box），三块里**一块都没定出"装的是什么"**（< 2 块定名 ⇒ 按预注册不落） |
+| 4 | `0x4661a0` | `GraphwarLevelGenerator::generate_level::{{closure}}` | 2 677 B | **不落（但父边界问题结案）** | **4.1** 触发：捕获物是从 `0x47b4b0`（`FnMut` 垫片：`mov rax,[rdi]` → 只取**一个 qword** → 把栈槽地址传进来）进来的一份**私有状态**，父 `generate_level` 只 296 B（arm64）且**在 x86 被内联掉** ⇒ 闭包体无处安放（见 §180.4） |
+| 5 | `0x44e8f0` | `GameServerData::subscribe_to_room_info_updates::{{closure}}` | 2 297 B | **不落（但父边界问题结案）** | 同 4.1；另加：`0x45df60` 是 `FnOnce` 垫片（调完体再 `drop_in_place`）⇒ 它是**线程入口**，捕获物是父函数搬进 `thread::spawn` 的**整份 `GameServerData` 视图**，而我方连父函数的**源码级形状**都没有（见 §180.4） |
+| 6 | `0x467530` | `GraphwarPathCalculator::calculate_paths` | 5 399 B | **不落** | 预注册 **6.1/6.2** 触发：**整段**落不了（5 段共享局部状态 + 97 块主循环），按 T115 段表拆 = 自造边界（`AGENTS.md` §0 第 1 条）⇒ 本轮只补**入口/出口证据**（§180.6），不落码 |
+| 7 | `0x51d080` | `GraphwarFunctionEvolutionator::calculate_functions_old` | 6 918 B | **不落** | 同 6.1/6.2（6 918 B 是 527 里第三大） |
+
+**本轮不加 na 判据、不改任何口径**：6 条"不落"里没有一条被改成 `na:*`，它们**仍然留在 F3**，
+分母 527 一位没动。
+
+### 180.3 落码的那一条：`place_entity`（`0x465a70`）证据链
+
+真名两路独立：x86 `fixtures/function_coverage.tsv` 的 `v2唯一锚`；arm64 `.symtab`
+`graphwarrust::graphwar_level_generator::GraphwarLevelGenerator::place_entity`（`0x3dafc0`，1 984 B）。
+边界：x86 `.eh_frame` FDE `0x465a70..0x46619c` = `0x72c` = **1 836 B**；arm64 1 984 B
+（比值 1.08，同族）。
+
+**算法（每条都指到指令，档位 观测）**
+
+```
+t1 = (next_u64() >> 11) as f64 * 2^-53                      0x465b4b shr / 0x465b57 [0x19f578]
+|x| = t1 * 23.0 + 1.0                                       0x465b5f [0x19f120]=23 / 0x465b67 [0x19f570]=1
+t2 = (next_u64() >> 11) as f64 * 2^-53                      0x465ba2 shr / 0x465bae
+ y = (t2 + t2) * 14.0 + (-14.375)                           0x465bb6 addsd / 0x465bba [0x19f7f0]=14
+                                                            0x465bc2 [0x19fbe8]=**-14.375**
+x = if team == Team1 { -|x| } else { |x| }                  0x465bd3 test r13b / 0x465bde xorpd [0x19e690]
+—— 筛选 1「不贴别的实体」——
+for id in positions.get_all_positions()                     0x465c32
+  if let Some(p) = positions.get_position(id)               0x465ca4（None ⇒ 跳过这一条，不重试）
+     sqrt((p0-x)² + (p1-y)²)                                0x465ccb/0x465cd1 subsd + 0x465cda slot 0x9baca8→0x887090
+     if dist < p2 + 0.5 + 2.0  ⇒  整轮重试                  0x465ce9 [0x19f6d0]=0.5 / 0x465cf1 [0x19f190]=2.0
+                                                            0x465cf9 ucomisd / 0x465cfd jbe（够远 ⇒ 看下一个）
+—— 筛选 2「不压障碍」：16 个角度 × 3 个探针 ——
+for i in (0,2,…,30)                                         0x465eb8 add r15d,2 / 0x465ebc cmp 0x20
+  ang = (i as f64) * π * 0.0625                             0x465e03 cvtsi2sd / 0x465e08 [0x19fdc8]=π / 0x465e10 [0x19fb60]=0.0625
+  (sin,cos) = sincos(ang)                                   0x465e28 slot 0x9bbed0（= sincos@GLIBC_2.2.5）
+  for k in (1.0, 0.5, 0.25):  is_obstacle(base + k*(cos,sin)) 0x465e4c mulpd [0x19ca70]=(0.5,0.5) ×2 / 0x3f15b0
+  —— 任一命中 ⇒ 整轮重试                                     0x465e94/0x465ea5/0x465eb6 jne 0x465ee0（mov bpl,1）
+落点 set_position(id, [x, y, 0.5])                          0x465f85 / 第三位 0x465f6d movabs 0x3fe0000000000000
+```
+
+**三条出口**（这是最容易读错的一格，`bool` 的语义是「**放弃**」不是「放成功」）：
+
+| 出口 | 返回 | 指令 |
+|---|---|---|
+| 写表成功 | **`false`** | `0x465fb1 xor ebx,ebx` |
+| `get_team` 返回 `None`（判别字节 = 2） | **`false`** | `0x465ae9 cmp al,2` / `0x465aeb je 0x465f8e`（**一次随机数都不取**） |
+| 100 次都没找到 | **`true`** | `0x465b10 cmp eax,0x64` / `0x465b13 je 0x465f05` → `0x465f2b mov bl,1` |
+
+可复核的第二条腿：唯一调用者 `generate_level_custom` 在 `0x466fe1` 调完它之后是
+`0x466ff0 test al,al` / `0x466ff2 je 0x466fa0` ⇒ **只有返回 `false` 才继续放下一个 id**。
+
+**一处就地更正（T122 的读数错了）**：`[0x19fbe8]` 的 8 字节是 `0000000000002cc0`
+⇒ `u64 = 0xc02c000000000000` ⇒ **`-14.375`**（符号位在最高位，T122 记的 `+14.375` **漏了符号**）。
+⇒ `y` 的区间是 **`[-14.375, 14.375)`**，不是 T122 写的 `[14.375, 42.375)`。
+（`[0x19f7f0]` 复算 = `0x402c000000000000` = `+14.0`，这条 T122 是对的。）
+⚠ 这条不只是"注释错"：按 `[14.375, 42.375)` 写出来的函数**行为完全不同**（落点会跑到棋盘外），
+而这正是 `docs/06` §0 第 6 条说的那种"旧文档虚报会让后来的人误判"。
+
+**值级对拍：做不到，理由写死。** 随机源是真 `rand::thread_rng`（槽 `0x9bb290` → `0x750180`，
+全局 `ChaCha12` 由 OS 熵播种；`0x47f700` 的**行为**逐指令可读（**观测**）：它读 `BlockRng` 的
+`[u32;64]` 结果区（`+0x00..+0x100`）与索引 `+0x100`，`mov rax, qword [rbx + rax*4]` 一次取两个 u32
+拼成 u64、并把索引 `+2`（`0x47f719 mov [rbx+0x100], rcx`，`rcx = rax+2`）⇒ 等价于 `RngCore::next_u64`；
+**但这个名字是推断**（没有 symtab 命中，`0x47f700` 全 `.text` 无 `panic::Location`）。
+T119/T122 记的"`gen_range(0x47f700)`"**与这六条指令不符**（`gen_range` 要有区间实参，而它只收一个指针）
+⇒ **同输入两次运行输出不同**，两侧不可能同流。
+所以**只把四段纯算术拆出来单独对拍**（`place_entity_x_abs` / `place_entity_y` /
+`entity_distance` / `probe_offset`），期望值全部来自 `.rodata` 位型与指令序手算：
+* 位型断言：`2^-53 = 0x3ca0000000000000`、`0.5` / `2.0` / `0.0625` / `π = 0x400921fb54442d18`；
+* 端点手算：`t=0 ⇒ |x|=1.0, y=-14.375`；`t=0.5 ⇒ |x|=12.5, y=-0.375`；
+  `t→1 ⇒ |x|→23.999…（取不到 24）、y→13.625`；
+* **负对照**：`entity_distance(1e200,1e200)` 必须 `inf`，而 `f64::hypot(1e200,1e200)` 必须有限
+  ⇒ 同时**证伪**"`0x887090` 是 hypot"（T129 已用 5 例位型证伪过一次，这里再给一条独立证据）。
+
+### 180.4 本轮新证据：**arm64 `.symtab` 的符号存在性 = 「源码函数在源码层是不是独立 fn」的裁判**
+
+这是本轮**最可复用**的一条。`tools/arm64_sym.py`（Android 2.0.60 未 strip）的 `.symtab`
+不只有名字，还有 **`st_size`** 和 **"这个符号到底存不存在"**。用它把两条 `parent-missing` **结案**：
+
+| 我要判的东西 | arm64 `.symtab` 读数 | 结论 |
+|---|---|---|
+| `generate_level` 的**父函数**存不存在 | `0x3db780` = `GraphwarLevelGenerator::generate_level`，**296 B**（独立符号） | **源码层存在**，且只有 296 B |
+| `generate_level::{{closure}}` 自己 | `0x3db8a8` = `…::_{{closure}}`，**2 192 B**（独立符号） | 闭包独立存在 |
+| x86 侧父函数有没有独立 FDE | 逐个列出 `0x465a70`(1836) → `0x4661a0`(2677) → `0x466c20`(30) → `0x466c40`(220) → `0x466d20`(2054) → `0x467530`(5399)：**没有任何 296 B 级的独立函数** | **父在 x86 被内联掉了** ⇒ T128 记的「父边界欠 FDE 证据」**结案：不是欠证据，是它本来就没有独立边界** |
+| `subscribe_to_room_info_updates` 的父函数 | `find 'subscribe_to_room_info_updates'` 只命中 **闭包** `0x4820a8`（2 260 B）+ 两条 `drop_in_place` —— **父函数两个构建都没有符号** | **父函数在源码层存在（mangled 名里写着），但两个构建都没编译出独立机器码** ⇒ 同上结案 |
+
+⇒ 两条 `parent-missing` 的 F3 判定**本身没错**（我方确实没有这两个闭包体），但把它们记成
+"欠父边界 FDE 证据、要先证父边界"是**方向错了**：**没有父边界可证**。
+真正的阻塞点改写成：**闭包捕获物的类型未定**（见 §180.2 的 #4/#5），这与"父边界"无关。
+
+**两条闭包是被搬进线程的**（可复核的第三腿）：
+
+* `0x44e8f0` 的唯一调用者是 `0x45df60`（15 B）：`mov rbx,rdi; call 0x44e8f0; mov rdi,rbx;
+  …pop…; jmp drop_in_place` = **`FnOnce` 垫片** ⇒ 它被装箱当线程入口；
+* `0x4661a0` 的唯一调用者是 `0x47b4b0`（18 B）：`mov rax,[rdi]; mov [rsp],rax; lea rdi,[rsp];
+  call 0x4661a0` = `FnMut` 垫片，**只搬一个 qword 的捕获物**。
+* arm64 侧交叉证据：`GraphwarGameServer::start` 附近有
+  `drop_in_place<std::thread::lifecycle::spawn_unchecked<…start::{{closure}},…>>` 符号 ⇒
+  同一个模块确实用 `thread::spawn`。
+
+### 180.5 `clear_state`（`0x4c1ae0`）的**归属冲突裁决** —— 结论：归 `graphwar_setup_control`，但本轮不落
+
+**裁决（两条独立证据）**
+
+1. **arm64 `.symtab` 是真名，不是 `hyb` 预测**：`0x4c6878` =
+   `graphwarrust::graphwar_setup_control::GraphwarSetupControl::clear_state`，**804 B**。
+   ⇒ `fixtures/boundary_audit.tsv` / `function_coverage.tsv` 里的 `hyb:高置信` **可以升级成 symtab 真名**。
+2. **`panic::Location` 那条是 panic 臂，不是归属**：`graphwar_texture_loader.rs:145:47` 在 x86 的
+   **唯一引用点**是 `0x4c1d41`，而 `0x4c1d41` 是 panic 路径
+   （`lea rdi,[rip+…] slot 0x95f220 → 0x1b29f6`，`0x1b29f6` 的 cstr 实测 = `'src/graphwar_texture_loader.rs'`；
+   紧接着 `call *slot 0x9ba870 → 0x925410` = panic）⇒ 它是**被内联进来的 texture_loader 助手里那个
+   `.unwrap()` 的位置**，与"本函数属于哪个模块"无关。
+   ⇒ 归属 = **`graphwar_setup_control`**；`fixtures/denom_outside.tsv` 的源码组
+   `graphwar_setup_control|GraphwarSetupControl|clear_state` + `K-join:0x4c1ae0` 是第三条腿。
+   ⚠ `fixtures/boundary_audit.tsv` 的 `main_file` 列**仍是** `src/graphwar_texture_loader.rs`
+   （生成物、按 Location 口径）—— 本轮**不改生成物**，两个口径并列写清，别再让下一个人被绕一次。
+
+**读完的骨架（观测）**：`self` 有四组"句柄 + 前置判别"，`other`（`rsi`）是一张 `HashMap<u8, V>`：
+
+| 组 | 判别 | 载荷 | 操作 |
+|---|---|---|---|
+| A | `cmp dword [rdi+0x110], 1` | `+0x118` | `upcast_ref` → 调 `slot 0x9ba908 → 0x8b2f10`（候选 `RichTextLabel::clear`，**推断**） |
+| B | `cmp dword [rbx+0xb8], 1` | `+0xc0` | `upcast_ref`（`0x4071d0`）→ 对 `other` 的 map 用**键 `u8 = 0`** 查一次、`.unwrap()`（`0x4c1b53 je 0x4c1d41` = 未命中就 panic）→ `0x41ce80` 取值 → `0x3ec6f0(&self+0xc0, &值)` |
+| C | `cmp byte [rbx+0xd8], 0` | `+0xe0` | 同 B（`0x4c1c93` 段） |
+| D | `cmp byte [rbx+0xf8], 0` | `+0x100` | `upcast_ref`（`0x4066c0`）→ `call *slot 0x9ba978 → 0x8ab200`，实参 `esi = 0` ⇒ **`set_visible(node, false)`** |
+| — | — | `[rbx+0x1f6] = 0` | 一个状态字节清零 |
+
+`other` 的 map 形状：`+0x210` = ctrl/items、`+0x218` = bucket mask、`+0x228` = 长度/存在性、
+`+0x230` = hasher（`0x4c1b59 lea rdi,[r14+0x230]` + `0x4c1b65 call 0x47ea80` = `hash_one`）。
+
+**为什么仍然不落**（预注册 2.2/2.3 触发，不是"时间不够"）：
+
+* `0x3ec6f0`（720 B）**没有 `panic::Location`**，也**不在** arm64 `graphwar_setup_control` 的
+  方法表里（该表 11 个方法：`clear_state` / `update_name` / `update_rank` / `on_text_change` /
+  `is_leader_local` / `update_soldiers` / `on_chat_submitted` / `force_title_update` /
+  `on_visibility_change` / `connect_entry_buttons` / `enable_play_chat_button` —— 没有它）
+  ⇒ 它属于**别的模块**，"把 `other` 表里键 0 的值交给它"这一格**定不了名**；
+* `other` 的持有者是 `RootNode+0x16a0`（调用点 `0x3b2f5c mov r15,[rbx+0x16a0]` →
+  `0x3b2f84 lea rsi,[r15+0x18]`），**那个管理器的类型仍未定**；
+* 按预注册 2.4/2.5，`Gd` 具体节点身份与 `+0x1f6` 允许记「未知」，但 2.2/2.3 是**硬闸**
+  —— 语义不闭合就落码 = 照抄形状造语义不明的函数（T119 对 `remove_offset` 用过的同一条理由）。
+
+### 180.6 两条 > 5 KB 的：**为什么"按 T115 段表落码"被拒绝**（本轮补入口/出口证据）
+
+**拒绝理由（写死在预注册 §1.6/§1.7）**：`fixtures/f3_heavy2_segments.tsv` 的 5 段段表是
+**SCC + 调用点切分**，不是源码边界。按段落码 = 把一个原版函数拆成 5 个我方函数 ⇒ 造出
+**自造边界**，直接违反 `AGENTS.md` §0 第 1 条（"函数边界要对得上"）。
+所以判据只有"能不能**整段**落"。
+
+| 函数 | x86 | arm64 | 整段落不了的具体原因 |
+|---|---|---|---|
+| `GraphwarPathCalculator::calculate_paths` `0x467530` | 5 399 B | `0x3dca1c` 4 812 B | P2 段 3 944 B / 97 块是**唯一大 SCC**（主循环），且 5 段**共享局部状态**（同一个 `Vec` 的构造→填充→释放跨 P2/P3/P5）⇒ 拆开就不是同一个函数；整段落的成本 = 97 块逐块语义（T115 已用掉一轮，仍未过完） |
+| `GraphwarFunctionEvolutionator::calculate_functions_old` `0x51d080` | 6 918 B | `0x413da0` 5 048 B | V2 主体 4 510 B / 176 块 = 整代进化循环（`score_function` / `mutate_fine_tune` / `simplify_recursive` 全在里面）⇒ 落它等于落一整个 AI 进化器 |
+
+**本轮补的"入口/出口证据"（比 T115 强的地方，供下一任直接接）**：
+
+* `calculate_paths` 的**调用者全表（17 个，本轮现算）**：
+  `0x466207`（在 `generate_level::{{closure}}` 内）、`0x49ee5f`(0x49eb90)、`0x4a014f`(0x49fea0)、
+  `0x4a0e1a`(0x4a0db0)、`0x4a1e44`(0x4a1cd0)、`0x4a306f`(0x4a2dc0)、`0x4a3f5d`(0x4a3df0)、
+  `0x4a4cea`(0x4a4c80)、`0x4a54fd`(0x4a5390)、`0x4a59aa`(0x4a5940)、`0x4a653d`(0x4a63d0)、
+  `0x4a741a`(0x4a73b0)、`0x4a838a`(0x4a8320)、`0x4aa074`(0x4a9f00)、`0x4ab02a`(0x4aafc0)、
+  `0x4abf6a`(0x4abf00)、`0x4aceaa`(0x4ace40)。
+  ⇒ **16 个外部调用点都在 `0x49eb90..0x4ace40` 这一段**（= `src/graphwar_level_manager.rs` 的
+  `setup_level_N`），与本文件模块文档 §〇 记的"`calculate_paths` 只被关卡构造调用、局内开火零调用"
+  **一致**（第二轮独立复核）。
+* `calculate_functions_old` 的唯一直接调用者是 `0x47a300`（`0x47a3d3` 处 `call`），
+  与 `src/_scaffold/ai_explain.rs` 记的"`0x47a300` 分派：`function_mode==0` → A(`0x51b440`)，否则
+  B(`0x51d080`)"**逐字一致**。
+* 两条都**零** `reloc slot` / **零**"直接取址"，`Location` 引用点数分别是 **9** / **4**
+  （`addr_probe.py locs` 报的是**引用点数**，与 `boundary_audit.tsv` 的"锚点数"列
+  （`0x467530` = 8、`0x51d080` = 4）**是两个不同的量**，本轮没有把两者对齐 —— 记在这里免得下一个人再被两个数绕一次）。
+
+### 180.7 `start`（`0x44f990`）为什么不落：三块 box 的**内容**定不出来
+
+读完前 ~120 条（共 314 条）。形状是**三段几乎同形**：
+
+```
+call *slot 0x9ba628 -> 0x5280a0        ; alloc 之前的 shim 调用（**推断** = `__rust_no_alloc_shim_is_unstable`）
+mov edi, 0x200 / mov esi, 0x80         ; Layout { size: 512, align: 128 }（**观测**：两个立即数就是实参）
+call *slot 0x9ba630 -> 0x528060        ; 分配器（**推断** = `__rust_alloc`；同族 `0x528070` = dealloc 已入库，见 docs/02 §?）
+je  panic                              ; 分配失败臂
+lea rsi, [rsp + 0x100] / mov edx, 0x200
+call *[0x9ba638]                       ; *** memcpy@GLIBC_2.14 ***（readelf -r 实测是 R_X86_64_GLOB_DAT memcpy）
+→ 结果存进 [rsp+0x58..0x70] 一带（1 / ptr / 1 / ptr = 两组 (cap,ptr)）
+```
+
+被 memcpy 的那 512 字节在栈上是 `[rsp+0x100 .. rsp+0x300]`，字段写在
+`+0x00/+0x80/+0x100/+0x104/+0x108/+0x110/+0x118/+0x128/+0x130/+0x138/+0x180/+0x188/+0x190`
+（初值 `1,1,0,0,0,0,(16B 零),8,(16B 零),8,0,1`）。
+⇒ 是**一个 512 B、128 对齐的结构体**被装箱传走（最可能是三条通道/线程各一份）。
+**但"这三份装的是什么"一块都没定出来**（`0x200`/`0x80` 这个 `Layout` 对应的 Rust 类型没定，
+两个 `Vec`-形状的 `cap = 8` 也没定）。按预注册 3.1（"≥2 块定不到名 ⇒ 不落"），本轮**不落**。
+补齐所需：`0x5280a0` / `0x528060` / `0x9ba638` 三个只能证明是 alloc 族 + `memcpy`，
+**不能**证明容器类型；下一步应该从**被装箱结构的字段偏移**反查（`+0x100/+0x180/+0x210…` 这组间距
+0x80 的重复块很像"三条同构记录"），或从 arm64 `0x483090`（1 252 B）的对应段对照。
+
+### 180.8 读数（**三个数分开报**）
+
+| 指标 | 改前 | 改后 | 差 |
+|---|---|---|---|
+| **F1**（M1 严格函数级复原） | 349 | **350** | **+1** |
+| **F3** | 108 | **107** | **−1** |
+| **缺函数边界**（F3 子类 ∈ {skel, register-only, named-miss, parent-missing}） | 13 | **12** | **−1** |
+| **口径 A**（含 na，分母 527） | 349/527 = 66.2 % | **350/527 = 66.4 %** | +0.2 pp |
+| **口径 B（招牌，剔 na，分母 426）** | 349/426 = 81.9 % | **350/426 = 82.2 %** | **+0.3 pp** |
+| **口径 B′**（只剔强 na，分母 433） | 349/433 = 80.6 % | **350/433 = 80.8 %** | +0.2 pp |
+| `M1_strict`（同名且同 impl 类型） | 267/527 = 50.7 % | **268/527 = 50.9 %** | +1 |
+| `M1_1to1`（1:1 边界上限） | 279/527 = 52.9 % | **280/527 = 53.1 %** | +1 |
+| **口径 D_A**（严口径，分母 527+X = 659） | 349/659 = 53.0 % | **350/659 = 53.1 %** | +0.1 pp |
+
+⚠ **`M1_strict` 的口径正在被 t133 改**（`tools/function_coverage.py` 的 addr 行类型判定 + 新增
+`M1_tight`）。**本分支上没有 t133 的改动**（`git log --oneline master..HEAD` 只有本分支自己的 commit），
+所以本表 `M1_strict = 267 → 268` 是**原口径**下的读数，与任务书给的基线 `267` **一致**
+⇒ 本分支**没有**出现"读数不一致"的现象。合并 t133 后 `M1_strict` 会变成别的数（§179 记的模拟值
+`288` 是在 GSM 改名后；本节只 +1，两者不可加），届时**以重跑为准**，本节的 268 只对"本节基线"有效。
+
+### 180.9 门槛（本分支实测）
+
+| 门槛 | 读数 |
+|---|---|
+| `cargo test --offline` | **1875 passed / 0 failed / 1 ignored**（基线 1864 + 本轮 11 条新测试） |
+| `function_coverage.py --check` | **rc = 0** |
+| `boundary_audit.py --check` | mismatch **0** |
+| `docsec.py check docs/06-verification.md` | 无重复号 / 无冲突标记 / 无空心节 |
+| `check_doc_refs.py` | **rc = 0** |
+
+**L5（P2 假抬硬闸）实测**：重跑 `fixtures/function_coverage.tsv` 后**逐行 diff 只有 `0x465a70`
+一行** F3/register-only → F1/pinned(name)（另 `0x466c40` 只是 impl 行号位移、仍是 F1）。
+期间**实测到一个真陷阱**并已绕开：注释里写调用者 `generate_level_custom` 的**裸入口地址**
+会让 `function_coverage.py` 的 P2 把 `0x466d20` 的 `pin_where` 从 `level_manager.rs` **重贴到本函数**上
+（bucket 没变所以不报错，但证据指错位）⇒ 已改成只写名字。**这是本轮"每落一处重跑生成物逐行 diff"
+这条纪律第二次救回来的东西**（第一次见 `docs/06` §171.4）。
+
+### 180.10 遗留 / 下一步（按可攻性排序）
+
+1. **`clear_state`（`0x4c1ae0`，859 B）**：只剩两格 —— ① `0x3ec6f0` 属于哪个模块（720 B、无 Location；
+   建议从 arm64 `.symtab` **全表**找 `st_size` 在 600–900 之间、且被 `graphwar_setup_control` 调用的符号）；
+   ② `RootNode+0x16a0` 那个管理器的类型。两格一解就能落。
+2. **两条闭包（`0x4661a0` 2 677 B / `0x44e8f0` 2 297 B）**：父边界问题**已结案**（§180.4），
+   现在的阻塞点是**捕获物类型**。下一步该做的是：从 arm64 `0x3db8a8` / `0x4820a8` 的**前 30 条**
+   把捕获物的字段偏移读出来，再看父函数 296 B（`0x3db780`）到底捕获了什么。
+3. **`start`（`0x44f990`）**：先把 `alloc(0x200, 0x80)` 对应的 Rust 类型定出来（§180.7）。
+4. **两条 > 5 KB 的**：整段落码是唯一合法形态，别按段表拆。
+
+**没碰**：`tools/function_coverage.py`（t133）、`src/graphwar_game_state_manager.rs`（t133）、
+`src/game.rs`、`client/**`、`docs/guide/**`（t135）、`fixtures/denom_outside.tsv`（t137）、
+`fixtures/na_ledger_full.tsv`、`fixtures/boundary_audit.tsv`（生成物）、门槛/护栏文件、`docs/00-status.md`、
+`docs/HANDOVER.md`、`README.md`、`docs/coverage-matrix.*`（**本轮改 `src/` 后重跑了生成物**）。
+
+### 180.11 复跑命令
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.cargo-target          # 每个 worktree 自己的 target
+cargo test --offline                                # 1875/0/1ignored
+python3 tools/function_coverage.py                  # 重生成 fixtures/function_coverage.tsv
+python3 tools/function_coverage.py --stats | grep -E 'F1 有实现|F3 只有|口径 A|口径 B|M1_strict|M1_1to1'
+python3 tools/function_coverage.py --check          # rc 0
+python3 tools/boundary_audit.py --check             # mismatch 0
+python3 tools/docsec.py check docs/06-verification.md
+python3 tools/check_doc_refs.py                     # rc 0
+
+# 本轮新增证据的复算入口
+PY=.reference/venv/bin/python
+$PY tools/arm64_sym.py find 'clear_state'                       # 归属裁决 ①
+$PY tools/arm64_sym.py find 'generate_level'                    # 父边界结案（父 296 B）
+$PY tools/arm64_sym.py find 'subscribe_to_room_info_updates'    # 父边界结案（只有闭包）
+$PY tools/addr_probe.py dis 0x4c1d41                            # clear_state 的 Location 在 panic 臂
+$PY tools/addr_probe.py str 0x1b29f6 --n 64                     # → 'src/graphwar_texture_loader.rs'
+readelf -r .reference/game/libgraphwarrust.so | grep 9ba638     # → memcpy@GLIBC_2.14
+$PY tools/addr_probe.py dis 0x887090                            # 朴素 sqrt 的六条指令（不是 hypot）
+```
