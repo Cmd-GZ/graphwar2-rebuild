@@ -37946,3 +37946,130 @@ cargo run --release --offline -q --example batch_conv   -- --dir $SNAP --policy 
 `docs/guide/**`（t135）、门槛/护栏文件、`docs/00-status.md`、`docs/HANDOVER.md`、`README.md`、`docs/coverage-matrix.*`。
 **新增**：`fixtures/impl_mismatch_plan.txt`、`fixtures/impl_mismatch.tsv`、`fixtures/impl_mismatch_fake.tsv`、
 `fixtures/impl_mismatch_summary.txt`、`tools/impl_audit.py`。
+
+---
+
+## 182. T137 分母外台账**第二次刷新**：12 条自校验失败全解（**11 条判据冲突 + 1 条锚点漂移**）、`real-missing` **10 → 4 条**、`X` 132 与 `D_A` 分母 **659 不变**；锚点改**运行时解析**、台账**接进 `merge_check` 四件套**（2026-11-29，任务 `task-127` / 分支 `agent/denom-refresh2`）
+
+> 预注册：[`fixtures/denom_refresh2_plan.txt`](../fixtures/denom_refresh2_plan.txt)（**先单独提交、后改工具后跑**；
+> 跑完只在 §8 追加 6 条勘误 E1–E6，§1–§7 一字未改）。
+> 逐行留痕：[`fixtures/denom_outside.tsv`](../fixtures/denom_outside.tsv) 文件尾 **`§MANUAL-T137`**（碰撞 11 条 + `T137_MANUAL_IMPL` 2 条 + 口径后果）。
+> 审计（可复跑、只读）：[`fixtures/denom_outside_refresh2_audit.py`](../fixtures/denom_outside_refresh2_audit.py)
+> （`--anchors` / `--real-missing` / `--collide`，含**反面对照 N1–N4**）。
+> 本节只动：台账 + `tools/global_triage.py`（MANUAL 层 / 锚点解析 / 只读校验模式 / 一处纯性能索引）
+> + `tools/merge_check.py`（加一行闸，lead 2026-11-29 书面授权）。`src/**`、`tests/**`、`client/**`、门槛/护栏**一行未动**。
+
+### 182.0 一页结论
+
+| # | 问题 | 答案 |
+|---|---|---|
+| ① | 重跑被自校验拒绝的「12 条」到底是什么？ | **11 条「前置 verdict 应为 real-missing，实为 implemented-alt」+ 1 条锚点漂移**（`0x4693c0`）。lead 先前口算「10 条前置」，实测 **11**：`T107_MANUAL_NA` 的 13 条里 `0x4695ac`/`0x469c54` **仍判 real-missing** 所以过闸。 |
+| ② | 谁对：T107 的 `na` 裁决，还是重跑时的 `implemented-alt`？ | **T107 对，重算是假阳性**。11 条的 alt 命中全部落在 `src/graphwar_event.rs:1600/:1624`（`impl GraphwarEvent` 的手写 `serialize`/`deserialize`），而行的 serde impl 类型是 `EffectType`/`GameInfo`/`FunctionMode`/`TimeMode`/`AxisMode`/`GraphwarTeam`/`TurnMode`/`GraphwarColor`/`GraphwarGameState` ⇒ **跨模块裸名碰撞**。D1∧D2 在冻结 `.symtab` 上复算 **13/13 仍成立**；我方 `#[derive(… Serialize, Deserialize)]` 仍在 `src/graphwar_event.rs:1411`。 |
+| ③ | 怎么解的（**不许删自校验**）？ | 改**比较逻辑**：S1 从「前置必须 real-missing」变成「real-missing **或可证的**碰撞」，新增 **C-COLLIDE**（命中 fn 必须词法上在自己的 `impl` 块内 **且** impl 类型 ≠ 反解出的 serde impl 类型）。`na` 表 13 条**一条没减**、S2(D1)/S3(D2) **一道没删**。反面对照证明判据非恒真（§182.1）。 |
+| ④ | 锚点漂移怎么根治？ | 新增 **C-ANCHOR**：锚点不再是 `"path:line"` 字符串，而是**解析规格**（`("path","fn",<名>)` / `("path","marker",<hex>,<必需子串>)`），**每次运行从源码解析**，行号只写进台账、不参与判定。`0x4693c0` → `:1678`、`0x4becec` → `:100`、新增 2 条 → `:1624`/`:1600`。 |
+| ⑤ | 10 条 `real-missing` 逐条改判结果？ | **6 条真落码 ⇒ implemented**（`0x3ab2bc`/`0x3deec8`/`0x3df07c`/`0x450020` 由工具自然判出；`0x4691a4`/`0x46947c` 撞工具同名文件盲区 ⇒ 新增 `T137_MANUAL_IMPL`）；**4 条维持 real-missing**（`0x44fa48`/`0x4475fc`/`0x448160`/`0x4c378c`，逐条"`src/` 里 `fn <method>` 定义 0 处"）。 |
+| ⑥ | 口径读数变了吗？ | `X` **132 组 / 194 条机器码（不变）**、`D_A` 分母 **527+X = 659（不变）**；机器码行 `real-missing 10→4`、`implemented 176→182`、`alt 8`、`na:other 504`，源码组 `real-missing 10→4 / implemented 114→120 / alt 8`。三个数分开报：**A 349/527 = 66.2 %｜B 349/426 = 81.9 %（招牌）｜D_A 349/659 = 53.0 %**；敏感度 `D_A+ 477/659 = 72.4 %`（分子混档，不当招牌）。 |
+| ⑦ | 门槛读数？ | `--check-ledger` rc=0（**10.59 / 10.91 s**，连跑两次 stdout 逐字节相同、台账 md5 不变）；`function_coverage --check` rc=0（F1 349 / F2 70 / F3 108 / F4 0，C1/C2/C3+M1–M8 全过）；`coverage_matrix --check` OK；`check_doc_refs` rc=0；`docsec` 通过；`cargo test --offline` **1864 passed / 0 failed / 1 ignored**；`merge_check.py --self-test` 10/10。 |
+
+### 182.1 12 条失败怎么解的（两类，逐条给判据）
+
+**类型一：11 条「前置 verdict 应为 `real-missing/denom:no-loc`，实为 `implemented-alt/denom:no-loc`」**
+
+| 事实 | 证据 |
+|---|---|
+| 它们是 `#[derive(Serialize/Deserialize)]` 的展开体，不是手写源码函数 | D1 = 符号形如 `<impl serde::ser\|de::… for M::T>`（手写固有方法不带 `<impl … for`）；D2 = 同类型有只有 derive 才生成的 `__FieldVisitor`/`__Visitor`/`__Field` 私有名兄弟。两条**每次运行都重算**，本轮 13/13 通过 |
+| 今日的 alt 是**名字碰撞**，不是落码 | 命中全部是 `src/graphwar_event.rs:1600`（`pub fn serialize`）/`:1624`（`pub fn deserialize`），词法上都在 `impl GraphwarEvent`（头 `:1566`）块内；而这些行的 serde impl 类型是 `EffectType`/`GameInfo`/`FunctionMode`/`TimeMode`/`AxisMode`/`GraphwarTeam`/`TurnMode`/`GraphwarColor`/`GraphwarGameState` ⇒ **不同的类型、不同的模块** |
+| 我方源码里这两个 trait impl 仍是 derive | `#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]` 在 `pub enum GraphwarEvent`（`src/graphwar_event.rs:1411`）；t126 落的是 T107 **C 组**的 3 个固有方法（`0x4693c0`/`0x4691a4`/`0x46947c`），不是 A 组这 11 条 |
+
+⇒ **修比较逻辑**（`tools/global_triage.py::_denom_manual_check` 的 S1）：允许
+`real-missing/denom:no-loc` **或** `implemented-alt/denom:no-loc`，后者必须通过 **C-COLLIDE**：
+(a) 命中来自 `elsewhere` 级；(b) 从命中行向上找最近的 `impl` 头；(c) **花括号深度证明**该 fn 词法上在该块内
+（去行注释后每行累计深度 > 0）；(d) **impl 类型 ≠ 反解出的 serde impl 类型**。缺任一条 ⇒ 仍然红退出。
+**判据不是恒真**（反面对照，`fixtures/denom_outside_refresh2_audit.py --collide`）：
+N3 把 `0x40b834` 的 serde 类型改成 `GraphwarEvent` ⇒ 报「不是碰撞」；N4 把命中改成 `own-module` 级 ⇒ 报 C-COLLIDE(a) 不成立。
+逐行碰撞证据写进台账尾部 `§MANUAL-T137`（11 行 `C<台账行号>` + impl 头行号 + 两侧类型）。
+
+> ⚠️ **勘误（plan §8-E1）**：预注册 §1 的 C-COLLIDE(d) 写的是「≠ 该行 **owner** 类型」，
+> 实跑发现 trait impl 的 owner 段恒为 `_` ⇒ `ty != owner` **恒真 = 白放行**。改成比 serde impl 类型
+> （**收紧**，不是挪门框）。这也是"预注册判据第一次落地要拿反面对照验一遍"的一个实例。
+
+**类型二：1 条锚点漂移（`0x4693c0`）**
+
+`T110_MANUAL_IMPL` 存的是 `"src/graphwar_event.rs:207"`；t126 重写该文件后 `:207` 已变成文档注释
+（`/// 三者的 serialize_field 单态都是 0x3cc330…`），定义行到了 `:1678` ⇒ 锚点检查必红，且**每次改文件都会红**。
+修法 = **C-ANCHOR**：表里存解析规格，运行时解析（fn 名必须**恰好 1 处**；marker 规格要求同一行含 vaddr 与必需子串、
+其后同文件有 fn）；`ours_src` 写解析出的行号供人看，但**不参与判定**。⇒ 行号漂移这一类**结构性消失**
+（fn 消失/变歧义才红）。
+
+### 182.2 10 条 `real-missing` 逐条改判（预注册 §3，跑完逐条相符）
+
+| # | vaddr | 原版函数 | 改判 | 判据（"有函数体"才算，注释/地址表不算） |
+|---|---|---|---|---|
+| 1 | `0x3ab2bc` | `root_node::GraphwarRootNode::user_args` | **implemented** | `src/graphwar_root_node.rs:3567 pub fn user_args()`，体 = `user_args_from(std::env::args())`；工具 own-module 自然判出 |
+| 2 | `0x3deec8` | `play_screen_control::append_debug_text` | **implemented** | `src/graphwar_play_screen_control.rs:2254`，体按 18 条 arm64 指令落地（push_color/font_size/outline/append_text×2/pop×3）；工具自然判出 |
+| 3 | `0x3df07c` | `play_screen_control::append_function_entry` | **implemented** | 同文件 `:2313`，体按 1424 B 逐条落地（`": "` 拼接、二选一前缀、7 次 `+`→零宽空格）；工具自然判出 |
+| 4 | `0x450020` | `player_screen_control::update_buttons_background_in_vbox` | **implemented** | `src/graphwar_player_screen_control.rs:1301`，体 = 双层 children 遍历 + `SkinBackgroundButton` 递归命中 + `set_button_icon`，带 `vbox_tests` 单测；工具自然判出 |
+| 5 | `0x44fa48` | `player_screen_control::insert_button_in_vbox` | **real-missing（维持）** | 源码自述「**没有落函数体**」（`:1188`）：只证了 3 件事（节点类 `HBoxContainer`、`add_child_full` 实参、命中判据 `子节点数>=3`），**分支布局仍缺** ⇒ C-MISS(b) |
+| 6 | `0x4691a4` | `event::GraphwarEvent::deserialize` | **implemented**（`T137_MANUAL_IMPL`） | `src/graphwar_event.rs:1624` 有体（`from_utf8` → `serde_json::from_str` + 两条失败臂 `Utc::now()`/`format!`/`print!`），逐位见 §173.4；工具查不到 = C-IMPL-2 同名文件盲区 |
+| 7 | `0x46947c` | `event::GraphwarEvent::serialize` | **implemented**（同上） | 同文件 `:1600`，体 = `serde_json::to_vec(self)`（判据是 serde_json 库源码行号）；同盲区 |
+| 8 | `0x4475fc` | `math_function::FunctionRandomizer::mutate_function` | **real-missing（维持）** | 只在 `src/math_function.rs:573` 的**表格行**里；同 impl 只落了 `adjust_tokens` ⇒ C-MISS(a)；随机源 `thread_rng` ⇒ 值级对拍原理上做不到（§156） |
+| 9 | `0x448160` | `math_function::FunctionRandomizer::create_random_region` | **real-missing（维持）** | 同上（表格行 `:574`），无函数体 |
+| 10 | `0x4c378c` | `plane::GraphwarPlane::update_entities` | **real-missing（维持）** | 只在 `src/graphwar_plane.rs:179` 的 `FuncAddr{arm64: 0x4c378c}` 表里；同文件 `:1275` 明写「语义未解 … **不实现**」⇒ C-MISS(a)+(b) |
+
+**新台账内部一致**：`verdict` 以 `/denom:no-loc` 结尾的行里 `real-missing` 4 / `implemented` 182 / `alt` 8；
+源码组 4 / 120 / 8 / scaffold 0。审计脚本 `--real-missing` 双向核对（4 条"`fn` 定义 0 处" + 6 条
+"函数体在 `file:line`"的正面参照），证明判据不是恒假。
+
+### 182.3 口径（**三个数分开报**；`X` 与 `D_A` 分母改前=改后）
+
+| 口径 | 读数 | 改前 | 说明 |
+|---|---|---|---|
+| A 含 `na`（/527） | **349/527 = 66.2 %** | 同 | 本轮不动 527 内任何档位 |
+| B 剔 `na`（/426） | **349/426 = 81.9 %**（招牌） | 同 | |
+| B′ 只剔强 `na`（/433） | 349/433 = 80.6 % | 同 | |
+| **D_A（/527+X）** | **349/659 = 53.0 %** | 同 | `X` **132 组 / 194 条机器码 → 132 / 194**（**不变**）；分母 **659 → 659** |
+| D_B / D_B′ | 349/558 = 62.5 % ｜ 349/565 = 61.8 % | 同 | |
+| 敏感度 D_A+ | **477/659 = 72.4 %**（改前 471/659 = 71.4 %） | +6 | 分母外"已实现"114→120 组；分子混档，**不当招牌** |
+
+⇒ **落码只在 X 内部搬行**（`real-missing`→`implemented`），**不改变 X**；本轮也没有任何"分类改判成 `na:*`"
+⇒ `X` 必须是 132。台账里 `real-missing` 从 10 降到 4 是**搬迁**，不是"分母变小"。
+
+### 182.4 锚点检查改成了什么 + 防复发（含 `merge_check` 接线）
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 锚点存储 | `"src/graphwar_event.rs:207"`（**写死行号**） | **解析规格**：`("src/graphwar_event.rs","fn","make_new_connection_request_event")` / `("src/backtracer.rs","marker","0x4becec","落码")` |
+| 锚点校验 | 拿存的行号去读那一行 | **每次从源码解析**；fn 必须**恰好 1 处**（0 处/多处 ⇒ 红）；marker 行须含 vaddr+必需子串且其后有 `fn` |
+| 台账 `ours_src` | 存的字符串 | 解析出来的 `path:line`（只给人看，不入判定） |
+| 新鲜度闸 | 无（只能"人记得重跑"） | **新增** `--denom-outside --check-ledger`：重算 → 与已入库台账**逐字节**比，不一致 rc=2 并**逐行点名**（verdict/ours_src/note 三列的旧值→新值 + 修法命令）；**只读**（渲染到内存，不写文件）；**幂等**（连跑两次 stdout 逐字节相同、台账 md5 不变）；实测 **10.59 / 10.91 s** |
+| 合并门槛 | 无 | `tools/merge_check.py::section_d` 的 `cmds` 加 **`③ denomout`**（lead 2026-11-29 授权）；解释器用 `.reference/venv/bin/python`（`python3` 缺 capstone ⇒ 新增 `_pick_denom_py()` 先验 `import capstone`）；失败时**明确打印修法**「在**你自己的分支**重跑 `--denom-outside` 并提交台账」 |
+| 纯性能 | `_denom_ours_lookup` 对每源码组重扫全 `src/`（742 组 × 83 044 行 = **8.26 s / 14.7 s = 56 %**） | 一次建 `{fn 名: path:line}` 索引（`_denom_fn_index`，语义逐字等价）⇒ 完整刷新 **15.36 s → 10.97 s**；**台账 md5 `76484beb…` 逐字节不变**（等价性证据） |
+
+**已知代价（照实写）**：今后任何让分母外某函数从 `real-missing` 变 `implemented` 的分支，都会因为台账没刷新
+被 `③ denomout` 挡住 —— 这正是设计意图（同 `coverage_matrix.tsv` / `function_coverage.tsv` 纪律，
+`AGENTS.md` 合并纪律 A.0 已补一段说明）。
+
+### 182.5 复跑命令（`PY=.reference/venv/bin/python`）
+
+```bash
+$PY tools/global_triage.py --denom-outside                  # ① 刷新台账（~11 s；含三张 MANUAL 表 + 锚点运行时解析）
+$PY tools/global_triage.py --denom-outside --no-manual --control-only   # ② 无 MANUAL 对照（X=143 / rm=10 条那一版）
+$PY tools/global_triage.py --denom-outside --check-ledger   # ③ 只读新鲜度闸（rc=0；~11 s；幂等）
+$PY tools/function_coverage.py --stats                      # ④ 四口径（D 段读 ① 的台账）：A 349/527、B 349/426、D_A 349/659
+$PY fixtures/denom_outside_refresh2_audit.py --anchors      # ⑤ 4 条锚点解析 + 反面对照 N1/N2
+$PY fixtures/denom_outside_refresh2_audit.py --real-missing # ⑥ 4 条真缺 + 6 条正面参照
+$PY fixtures/denom_outside_refresh2_audit.py --collide      # ⑦ 11 条 C-COLLIDE + 反面对照 N3/N4（~15 s）
+python3 tools/merge_check.py --self-test                    # ⑧ 10/10（section_d 改过，必须跑）
+```
+
+### 182.6 遗留 / 给接手人的事
+
+1. **`implemented-alt` 的分类器缺陷仍在**（T110 §157.7-① 的延续）：`_denom_ours_lookup` 第 ② 级是**裸名匹配**，
+   本轮只在 MANUAL 层自校验里用 C-COLLIDE 证伪它的 11 条假阳性，**没有改分类器**（改了要单独立项 + 重跑全台账）。
+   台账里剩 **8 条 alt** 仍是弱证据、不进 `D_A` 分子；**若将来修匹配器（加 owner 类型校验），这 8 条可能掉回
+   `real-missing` ⇒ X 会 132 → 140，必须同时复算 D 的四行**（plan §8-E6）。
+2. **`D_A+` 的分子口径**：`function_coverage.py --stats` 里 `X_impl = 120` 会把"跨模块同名"的 8 条一起算进"已实现"
+   ⇒ `D_A+` 是**混档敏感度**，不能当招牌（§150 起就这么写）。
+3. **`docs/HANDOVER.md` D_A 段**已按本轮读数回填（`X 132 / 659 / 53.0 %` 不变；"分母外 real-missing 6 条"改成 4 条）。
+4. **`docs/00-status.md` 的第四口径行**没核对（不在本轮写范围），若它还写着旧 X/分母要一起改。
+5. **节号**：本节是 **§182**（lead 2026-11-29 指定）：master 上 **§180 已被 t133（T53 calibre 收口）、§181 已被 t136（impl 类型归属审计）占用**，本分支基点较早（末节 §179）⇒ 合并时按 §182 插，不要重编号。
