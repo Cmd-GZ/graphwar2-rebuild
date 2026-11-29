@@ -775,6 +775,7 @@ fn dispatch_with_removals(ev: &WireEvent<'_>, removed: &mut std::collections::Ha
                 if let Some(m) = manager(&bus, |w| w.effect_manager()) {
                     m.borrow_mut().add_effect(eid, (x, y), kind, tick);
                     drain(&bus, m.borrow_mut().take_outbox());
+                    bus.borrow_mut().notify_effect_info(eid, tick);
                     calls.push("effect_manager::add_effect");
                 }
             }

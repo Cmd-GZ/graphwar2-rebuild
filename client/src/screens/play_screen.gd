@@ -2658,7 +2658,11 @@ func _begin_replay(path: String) -> void:
 		_replay_progress.value = 0.0
 		_running = false
 		return
+	# Activation injects checkpoints and forces real native replay ticks. Select
+	# the shared particle clock before those events, not after _replay_mode changes.
+	_effects.use_shared_clock(true)
 	if not drv.activate():
+		_effects.use_shared_clock(false)
 		notify("回放时钟不可用")
 		return
 	_replay = drv

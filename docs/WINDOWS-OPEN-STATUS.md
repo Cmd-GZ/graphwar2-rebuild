@@ -140,7 +140,19 @@ LAN 使用真实原生 UDP 向各接口 `ff02::1` 发送独立 JSON 数据报，
 
 修正后的自然运行 **54 checks / 2 failures**，两项分别漏采 A+1 和 E 精确帧；没有观测到提前死亡、提前特效或时钟不一致，无引擎错误和泄漏。完整逐帧入站计数与原失败留在 [自然运行观测](../fixtures/windows_timing_natural_gate_observations.json)，没有将漏采判为通过。随后使用真实 TCP、真实 Host/View 与原生 tick producer，只控制原生经过时间输入，不写 counter、不制造事件、不在执行期强制同步，精确边界验收 **60/0**，覆盖 A−1/A/A+1、D−1/D、Host 实际提交 D 与效果 D/E。其 DLL 为 `87ef46d72478784500999767e206b9a77bf66e65e4055a4fe0676b95fe51130e`，证据见 [受控时钟观测](../fixtures/windows_timing_controlled_observations.json)；这是重建客户端的边界集成验证，不冒充自然帧逐帧一致或原版服务器全局对拍。同轮自然轮询战役六场景 **177/0**、函数历史 **19/0**、真实 TCP 重入 **55/0**，均无引擎错误。
 
-效果的 future-source tick 与共享时钟已接通。[原版效果证据](../fixtures/windows_effect_construction.json) 恢复出原始 56B 粒子组与 48B 粒子结构；四种构造输出为 80/64/96/64 粒子，固定 U=0.25/0.75 八组与 [混合 U 四组](../fixtures/windows_effect_mixed_uniform_truth.json) 的全部已定义字段逐位一致。drawing_appendix 和 step_appendix 还记录绘制几何、颜色、过期、每粒子积分、碰撞和 phase 转换的原指令；原版嵌入依赖为 rand 0.8.5、rand_chacha 0.3.1、rand_core 0.6.4。构造工具 [windows_effect_probe.py](../tools/windows_effect_probe.py) 与 [混合工具](../tools/windows_effect_mixed_probe.py) 可复跑，实际 process seed、随机交错与 HashMap bucket 顺序仍未知。**生产效果核心尚未完整迁移到该 56B group 模型，仍有旧 48B helper 和自选 phase/lifetime 适配；原指令证据完整不等于生产粒子实现已经 1:1。** 前述早期战役与封存独立包均不作为完整新粒子实现证明。
+效果的 future-source tick 与共享时钟已接通。[原版效果证据](../fixtures/windows_effect_construction.json) 恢复出原始 56B 粒子组与 48B 粒子结构；四种构造输出为 80/64/96/64 粒子，固定 U=0.25/0.75 八组与 [混合 U 四组](../fixtures/windows_effect_mixed_uniform_truth.json) 的全部已定义字段逐位一致。drawing_appendix 和 step_appendix 还记录绘制几何、颜色、过期、每粒子积分、碰撞和 phase 转换的原指令；原版嵌入依赖为 rand 0.8.5、rand_chacha 0.3.1、rand_core 0.6.4。构造工具 [windows_effect_probe.py](../tools/windows_effect_probe.py) 与 [混合工具](../tools/windows_effect_mixed_probe.py) 可复跑，实际 process seed、随机交错与 HashMap bucket 顺序仍未知。**以上为已封存 a81e0b4 阶段的证据：当时生产仍使用旧 48B helper 和自选 phase/lifetime，尚未迁入原始 group 核心。** 下述源码跟进已替换该生产路径；早期战役与封存独立包均不作为新粒子实现证明。
+
+## 粒子核心源码跟进（封存包之后）
+
+生产 EffectInfo 现按原版种类构造完整粒子组，不再由 GDScript 选择 phase 或寿命。四种构造、七种绘制相位、逐粒子独立子步、碰撞清零、相位切换和 wrapped 整组回收均已落地。粒子组按 HashMap 存储，组内保留 Vec 追加序；线程随机源采用原版识别到的 rand 0.8.5 / rand_chacha 0.3.1 / rand_core 0.6.4，不用 effect ID 自造种子。
+
+外层接线保留 pending ID 的重复与顺序：缺 manager 记录或 now<S 时保留，达到源 tick 后构造并追赶一次；每次实际 live/replay tick 推进整组，process/draw 不再额外推进。暂停时保留整组，音效使用独立的 now>=S 门。进入回放时在 activate 注入检查点之前启用共享粒子时钟，避免暂停回放仍由帧 delta 移动。准确原指令与来源见 [runtime contract](../fixtures/windows_effect_runtime_contract.json)；主会话独立核对其中 **16 个原字节锚**，均与 SHA 固定样本相同。
+
+新的 [原版 step 真值](../fixtures/windows_effect_step_truth.json) 实际调用原 DLL 得到 **603 组**输出，其中 257 组未替换障碍函数、173 组固定 false、173 组固定 true；346 组正常分支保留完整有序碰撞查询。临时 hook 和页保护恢复，原磁盘 SHA 不变。核心与生命周期的 **12 条 Rust 回归全部通过**，覆盖原版固定/混合构造字段和全部 603 组 step 输出；负 delta/NaN delta 只有静态边界测试，未伪称原生调用证明。
+
+本次源码完整回归：默认 **1,991 passed / 0 failed / 2 ignored**，gdext **2,179 / 0 / 2**，各 89 个结果组；既有严格 Godot 驱动无失败，完整自测 **697/0/3 skipped**。新增粒子驱动 headless **22/0**、实际 OpenGL 窗口 **27/0**，实测四种组的数量与 T/D/phase、f64 中心不经视图截断、未来门、真实 tick 移动、暂停帧不动以及三角形/线段/圆形实际绘制；实际 PNG 已查看。原输入夹具及旧单粒子诊断接口保留，自测的两条自选 phase/寿命判据改为原版 80 粒子与第一粒子 phase1/D15 的外部证据断言。汇总与运行 DLL 哈希见 [粒子集成验收](../fixtures/windows_particle_integration_verification.json)。
+
+原始 process RNG 状态、跨组 HashMap 顺序、障碍销毁与粒子订阅者之间的精确投递顺序，以及原版全帧像素仍未验证。本次交付为**新源码与 debug 运行验证**；前述 a81e0b4 独立包没有重打，不能将其旧 release 验收推广为本次粒子核心的离线 release 证明。整体 1:1 目标仍未完成。
 
 ## 自动回放与原版回放时钟
 
@@ -211,7 +223,7 @@ python -I -X utf8 tools/run_client.py selftest --debug --offline --build-tools .
 ## 仍未达到 1:1 的具体范围
 
 - 控制器、manager、函数边界和数据布局仍未全部按原版迁回 Rust；当前 GDScript 控制流程与自有桥接不是恢复出的原版源文本。
-- 本地战役权威流程、真实录制、进度与 AI 模式已接通并实跑；完整关卡布局接受闭包、随机流和进化调度仍未全部恢复。future-tick 及客户端消费已接入并通过受控精确边界验收；自然帧运行仍有两项漏采，不能推广为全部原版时序 1:1。原 56B 粒子组与完整绘制/step 核心尚未迁入生产实现。
+- 本地战役权威流程、真实录制、进度与 AI 模式已接通并实跑；完整关卡布局接受闭包、随机流和进化调度仍未全部恢复。future-tick 及客户端消费已接入并通过受控精确边界验收；自然帧运行仍有两项漏采，不能推广为全部原版时序 1:1。原粒子组、绘制与 step 核心现已迁入生产并有原生对拍/渲染验证；原始随机流、跨组顺序和整体像素一致性仍未证明。
 - recent/all 两态及完整历史消费者已由新 Windows 指令恢复并实跑，不再以“最近 N 条”或三态猜测作实现。输入框上下键是否消费同一历史、全部动画、长按效果、声音触发与全屏时序仍未逐项对照。
 - 两台物理机器 LAN/多人竞态、断线重入、房主迁移及全部拒绝/踢人/封禁分支未全部实测。
 - 独立 provider 子系统的上层激活入口和默认数字端点未知。已识别的本 Windows 样本普通 Create 路径不激活 provider，不能再把其自动发布列为该样本已要求但尚未实现的行为；显式 provider 连接已由原版 handler 验证，不宣称普通 Create 自动进入官方公开房间列表。

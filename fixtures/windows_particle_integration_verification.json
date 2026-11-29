@@ -1,0 +1,358 @@
+{
+  "schema": 1,
+  "date": "2026-11-30",
+  "base_delivery_commit": "a81e0b4fe2740be47dd71bd0a81f2b26ace3ba02",
+  "scope": "Windows particle group production follow-up; not full original-game 1:1 restoration or original renderer pixel parity.",
+  "original_specimen_sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+  "original_static_byte_anchors_verified": 16,
+  "original_step_cases": 603,
+  "constructor_and_step_core_tests": 7,
+  "pending_and_tick_runtime_tests": 5,
+  "native_regressions": [
+    {
+      "name": "default",
+      "command": [
+        "C:\\Users\\SGN\\.cargo\\bin\\cargo.exe",
+        "test",
+        "--offline",
+        "--locked",
+        "--no-fail-fast"
+      ],
+      "exit_code": 0,
+      "seconds": 74.916,
+      "result_groups": 89,
+      "passed": 1991,
+      "failed": 0,
+      "ignored": 2
+    },
+    {
+      "name": "gdext",
+      "command": [
+        "C:\\Users\\SGN\\.cargo\\bin\\cargo.exe",
+        "test",
+        "--offline",
+        "--locked",
+        "--no-fail-fast",
+        "--features",
+        "gdext-bindings"
+      ],
+      "exit_code": 0,
+      "seconds": 175.438,
+      "result_groups": 89,
+      "passed": 2179,
+      "failed": 0,
+      "ignored": 2
+    },
+    {
+      "name": "function-coverage",
+      "command": [
+        "C:\\Users\\SGN\\AppData\\Local\\Programs\\Python\\Python314\\python.exe",
+        "-I",
+        "-X",
+        "utf8",
+        "tools/function_coverage.py"
+      ],
+      "exit_code": 0,
+      "seconds": 1.286
+    },
+    {
+      "name": "function-coverage-check",
+      "command": [
+        "C:\\Users\\SGN\\AppData\\Local\\Programs\\Python\\Python314\\python.exe",
+        "-I",
+        "-X",
+        "utf8",
+        "tools/function_coverage.py",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 1.204
+    }
+  ],
+  "client_library_sha256": "6d7493a4ecfc2132155d40a66e4784caecdf1c71f5c113f0b803ec1299fe3620",
+  "godot_engine": "4.7.2.stable.official.ed1daf0bf",
+  "strict_runtime_results": [
+    {
+      "name": "import",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": []
+    },
+    {
+      "name": "assemble_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "ASSEMBLE 244 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "base_classes_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "BASE_CLASSES 117 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "broker_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "BROKER_CHECK 35 checks, 0 failures"
+      ]
+    },
+    {
+      "name": "campaign_authority_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "SKIP campaign authority: run explicitly in isolated campaign-authority user storage"
+      ]
+    },
+    {
+      "name": "curve_on_screen_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "CURVE_ON_SCREEN 96 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "draw_classes_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "DRAW_CLASSES 235 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "entity_drawer_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "ENTITY_DRAWER 378 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "execution_timing_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "SKIP execution timing: opt in with isolated user storage"
+      ]
+    },
+    {
+      "name": "function_drawer_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "FUNCTION_DRAWER 132 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "function_history_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "FUNCTION_HISTORY_CHECK 19 checks, 0 failures"
+      ]
+    },
+    {
+      "name": "game_recording_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "GAME_RECORDING_CHECK 38 checks, 0 failures"
+      ]
+    },
+    {
+      "name": "gdext_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "GDEXT 24 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "host_flow_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "HOST_FLOW 17 checks, 0 failures, 137 actual incoming frames"
+      ]
+    },
+    {
+      "name": "input_size_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "INPUT_SIZE_CHECK 7 checks, 0 failures"
+      ]
+    },
+    {
+      "name": "lan_host_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "LAN_HOST_CHECK 29 checks, 0 failures"
+      ]
+    },
+    {
+      "name": "net_link_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": []
+    },
+    {
+      "name": "net_process_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "NET_PROCESS_CHECK 7 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "obstacle_drawer_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "OBSTACLE_DRAWER 116 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "plane_on_screen_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "PLANE_ON_SCREEN 97 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "play_flow_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "PLAY_FLOW 230 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "process_loop_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "PROCESS_LOOP 67 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "recovered_view_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "RECOVERED_VIEW 57 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "replay_seek_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "REPLAY_SEEK_CHECK 133 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "scoped_tcp_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "scoped_tcp_check: 51 checks, 0 failures"
+      ]
+    },
+    {
+      "name": "session_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "session_check: 26 checks, 0 failures (packet-fed, no live-server claim)"
+      ]
+    },
+    {
+      "name": "session_rejection_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "SESSION_REJECTION_CHECK 41 checks, 0 failures (real local TCP)"
+      ]
+    },
+    {
+      "name": "setup_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "SETUP_CHECK 18 checks, 0 failures (packet-fed)"
+      ]
+    },
+    {
+      "name": "signal_classes_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "SIGNAL_CLASSES 158 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "spike_class_check",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "SPIKE 27 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "selftest",
+      "returncode": 0,
+      "engine_error_check": null,
+      "summaries": [
+        "@@SELFTEST_COVERAGE groups=34 checks=697 expected=760 missing=63(claimed 0 / degraded 63 / silent 0)",
+        "SELFTEST 697 passed, 0 failed, 3 skipped"
+      ]
+    }
+  ],
+  "particle_headless_and_actual_renderer": [
+    {
+      "name": "particle-headless",
+      "exit_code": 0,
+      "unexpected_engine_errors": false,
+      "summary": [
+        "PARTICLE_GROUPS_CHECK 22 passed, 0 failed"
+      ]
+    },
+    {
+      "name": "particle-render",
+      "exit_code": 0,
+      "unexpected_engine_errors": false,
+      "summary": [
+        "PARTICLE_GROUPS_CHECK 27 passed, 0 failed"
+      ]
+    }
+  ],
+  "screenshot_observed": {
+    "sha256": "bdab1898341ed4ef6d008a8fefa41bd4df8864a639cbe1ce1c5a12e47d0b4765",
+    "scope": "Actual new particle draw, independently viewed; no original pixel comparison."
+  },
+  "production_changes": [
+    "Original four EffectGroup constructors and seven draw phases replace guessed one-particle kind/phase/lifetime mapping.",
+    "Native source tick, per-particle independent fixed substeps, obstacle queries, transition and wrapping retention.",
+    "Typed pending IDs and actual live/shared-replay tick hooks; no process/draw interpolation steps.",
+    "Independent audio source tick gate, HashMap group storage, Vec particle order, original rand0.8.5 family.",
+    "Shared particle clock enabled before replay activation/checkpoint injection."
+  ],
+  "sealed_package_boundary": "The prior standalone-20261130 bundle and its verification record remain unchanged at base a81e0b4; this follow-up delivers verified source/debug runtime, not a newly rebuilt standalone release.",
+  "limits": [
+    "Original process RNG seed/interleaving and exact HashMap order remain unknown.",
+    "Cross-subscriber order versus obstacle destruction and complete backend object/layout equivalence remain unverified.",
+    "Original lifecycle and draw recovery use static instructions; native step cases use fixed collision hooks and do not prove real-terrain/pixel equivalence.",
+    "Native negative/NaN delta calls are not in the603-case fixture; those boundaries are static tests only.",
+    "Historical63replays and fixed Linux/Ghidra/Android inputs remain absent; two material-dependent ledger checks remain blocked."
+  ]
+}

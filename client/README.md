@@ -84,7 +84,7 @@ Global 页默认通过 `https://graphwar.com/graphwar_II_ip.txt` 查询 broker�
 
 Rust 内核、桥接和客户端实现分别位于 `src/`、`src/_scaffold/`、`client/src/`。原版文本恢复材料在 `recovered-src/`；`client/` 根部的视图入口为普通 GDScript 继承包装，不再依赖 Windows 特殊符号链接权限。
 
-`client/assets/` 中生成的是样本原有的导入纹理、字体和音频，并带清单；原版 EXE、DLL、媒体与构建产物均不应提交。重新编译、资源提取与联网验证相互独立。截图、片段和总结按钮已接真实 PNG/H.264/MP4 输出，网络对局与本地私有战役在 EndingGame 边沿自动保存实际 gzip 回放。函数历史 recent/all 两态已按 Windows 指令恢复并运行验证；future-tick 生命、挖洞、效果排期和 TickReply 状态门控已接入。尚未恢复的完整控制器结构、原版粒子组实现、全部动画/声音时序、两台物理机器 LAN、独立 provider 的未知上层入口、移动平台及素材权利边界，均在交付状态中逐项登记；功能已运行不代表源码结构和全部行为已达原版 1:1。
+`client/assets/` 中生成的是样本原有的导入纹理、字体和音频，并带清单；原版 EXE、DLL、媒体与构建产物均不应提交。重新编译、资源提取与联网验证相互独立。截图、片段和总结按钮已接真实 PNG/H.264/MP4 输出，网络对局与本地私有战役在 EndingGame 边沿自动保存实际 gzip 回放。函数历史 recent/all 两态已按 Windows 指令恢复并运行验证；future-tick 生命、挖洞、效果排期和 TickReply 状态门控已接入。后续源码已将原版四种粒子组、绘制和 step 核心接入真实 tick/回放，原生 603 组 step 真值与实际渲染通过；其具体运行范围见交付状态。尚未恢复的完整控制器结构、原始 RNG/组间顺序、全部动画/声音时序、两台物理机器 LAN、独立 provider 的未知上层入口、移动平台及素材权利边界继续登记；功能已运行不代表源码结构和全部行为已达原版 1:1。
 
 ### 字体容器中的原始字节
 
@@ -127,5 +127,7 @@ Windows 包在 `--verify` 成功后可双击 `run.cmd` 导入并启动，不需�
 2026-11-30 的新包为 `C:/Users/SGN/Desktop/xmy/graphwar2-standalone-20261130`，旧包保留。当前源码在新的空 Cargo home/target 中以锁定 vendor 依赖离线 release 构建 126.922 秒；DLL SHA256 为 `c7b85cd6caaf64e05b2bccf7d66d46b663a42e97f21dd4cb73d3f1d6efc898d4`。新包实跑回放 133/0、玩法 230/0、设置 18/0、完整 selftest 697/0/3 skipped，历史缺失仍为 degraded63/silent0，实际 run.cmd 退出 0。三帧真实主菜单、PNG 和 231+119 帧视频独立解码均通过；完整命令、各版结果与限制见交付状态和包内验证记录。
 
 可选 `client/assets/recovered-fonts/` 是原始字体数据取证目录，导出器/打包器用 `.gdignore` 排除它的重复资源导入；生产主题仍使用原 `.fontdata` 容器。首次新包导入在该副本字体阶段触发访问异常，失败证据保留且根因未定；排除该目录后严格导入与全部上述运行通过，没有删除或修改原字体字节。新版原始字体导出器也已在空工程实际验证。
+
+上述独立包为 a81e0b4 封存版本；之后的粒子核心跟进仅更新源码和 debug 运行验证，未覆盖该目录或把旧包验收改称新粒子 release 验收。最新源码的验证摘要另见 [粒子集成记录](../fixtures/windows_particle_integration_verification.json)。
 
 资源的技术独立不代表权利已全部开源。`RESOURCE_NOTICE.txt` 单独标明媒体、恢复脚本/场景及相关原始材料的来源与权利边界，不把它们标成 MIT，也不声称整个素材包符合 OSI 许可。重建代码、ZPL-2.1 数学兼容代码、MPL-2.0 的 Godot Rust 绑定、Godot 引擎及其他依赖各自保留原有许可。

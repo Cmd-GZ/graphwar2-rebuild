@@ -2087,6 +2087,9 @@ pub struct KernelBus {
     /// Actual TickRequest events emitted by the live TickHandler since last drain.
     /// Replay owns its offline outbox and does not enter this network request queue.
     tick_requests: usize,
+    /// Typed particle consumers are weakly held: the reconstructed tag-only event
+    /// pump cannot deliver an EffectInfo ID or TickEvent counter by itself.
+    particle_drawers: Vec<std::rc::Weak<RefCell<crate::effect_drawer::runtime::EffectRuntime>>>,
     /// **虚拟时钟**（`None` = 读容器里 `GraphwarTickHandler` 的真读数）。
     ///
     /// 原版 `EntityDrawer::draw` 的 `V` 就是 `get_fractional_tick()`（x86 `0x519530` 的返回值）。
@@ -2137,6 +2140,11 @@ impl KernelBus {
         // No old-session tags may be delivered after the tables have been replaced.
         self.queue.borrow_mut().send_buffer();
         self.tick_requests = 0;
+        self.particle_drawers.retain(|weak| {
+            let Some(drawer) = weak.upgrade() else { return false };
+            drawer.borrow_mut().clear();
+            true
+        });
         let current_container = self.wiring.container();
         std::mem::swap(
             &mut *current_container.borrow_mut(),
@@ -2149,10 +2157,39 @@ impl KernelBus {
     /// call this with the value returned by GraphwarTickHandler::tick, never from
     /// an arbitrary pump. Keep emitted LifeInfo after the tick's own outbox tags.
     pub fn project_life_tick(&mut self, tick: u32) -> Vec<Event> {
-        let Some(life) = self.wiring.life_manager() else { return Vec::new() };
-        let mut life = life.borrow_mut();
-        life.handle_tick(tick);
-        life.take_outbox()
+        let events = self.wiring.life_manager().map(|life| {
+            let mut life = life.borrow_mut();
+            life.handle_tick(tick);
+            life.take_outbox()
+        }).unwrap_or_default();
+        self.project_particle_tick(tick);
+        events
+    }
+
+    pub fn register_particle_drawer(&mut self,
+        drawer: &Rc<RefCell<crate::effect_drawer::runtime::EffectRuntime>>) {
+        self.particle_drawers.push(Rc::downgrade(drawer));
+    }
+
+    /// Windows effect-info closure queues only the ID; group creation waits for
+    /// process to consult the current EffectManager and source tick.
+    pub fn notify_effect_info(&mut self, id: u32, source_tick: u32) {
+        self.particle_drawers.retain(|weak| {
+            let Some(drawer) = weak.upgrade() else { return false };
+            drawer.borrow_mut().enqueue(id, source_tick);
+            true
+        });
+    }
+
+    fn project_particle_tick(&mut self, tick: u32) {
+        let Some(obstacle) = self.wiring.obstacle_manager() else { return };
+        let obstacle = obstacle.borrow();
+        self.particle_drawers.retain(|weak| {
+            let Some(drawer) = weak.upgrade() else { return false };
+            drawer.borrow_mut().on_tick(tick,
+                |p| obstacle.table.is_obstacle(p.x, p.y));
+            true
+        });
     }
 
     /// The recovered connected_to_server handler emits an initial TickRequest.
@@ -2446,6 +2483,7 @@ pub fn install_kernel_bus() -> Rc<RefCell<KernelBus>> {
         ticks: 0,
         probes: 0,
         tick_requests: 0,
+        particle_drawers: Vec::new(),
         clock_override: None,
     }));
     KERNEL_BUS.with(|slot| *slot.borrow_mut() = Some(Rc::clone(&bus)));

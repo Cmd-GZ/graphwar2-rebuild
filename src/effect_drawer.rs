@@ -1,6 +1,13 @@
-//! `effect_drawer.rs` — 原版命中 / 爆炸特效（`EffectDrawer`）的**图元 + 状态机**级复原。
+//! `effect_drawer.rs` — original effect drawing plus retained diagnostic helpers.
 //!
-//! 本模块**不调用任何 Godot API**：它把二进制里读出来的几何 / 颜色 / 线宽 /
+//! Windows production now uses `particles::EffectGroup` and `runtime::EffectRuntime`:
+//! original four constructors, seven draw phases, step/collision and pending-ID
+//! lifecycle. Evidence: windows_effect_construction/runtime_contract/step_truth.
+//! The historical Linux notes and single-particle APIs below are retained only
+//! for diagnostic/source compatibility; their old unknowns and guessed values
+//! do not describe the new Windows production group path or its original ABI.
+//!
+//! 下方旧纯函数把二进制里读出来的几何 / 颜色 / 线宽 /
 //! 时间常数表达成"要画什么 + 什么时刻推进成什么"，由客户端或 GDExtension 照着做。
 //!
 //! # 1. 函数清单（2.0.60 两侧都有物证）
@@ -105,6 +112,12 @@
 //! * `draw` 里 `self+0x1f8` 的位掩码（`and 0x101` / `test 0x10000` / `cmp 0x1000000`）
 //!   决定 y 方向缩放的正负；三个标志的**语义未知**（推断：与 y 轴朝向 / 函数模式有关）。
 //! * `EffectData` 的 `+0x2c` 起的尾部 4 字节（元素 0x30 字节，已用 0x2c）**未知**。
+
+// Windows group/particle construction, drawing and integration recovered from
+// fixtures/windows_effect_construction.json. The legacy single-particle helpers
+// below remain diagnostic compatibility APIs, not production EffectData groups.
+pub mod particles;
+pub mod runtime;
 
 // ---------------------------------------------------------------------------
 // 地址表
@@ -848,6 +861,10 @@ mod node_class {
 
 use godot::classes::{Control, IControl};
 use godot::prelude::*;
+use std::{cell::RefCell, rc::Rc};
+use rand::Rng;
+use crate::effect_drawer::runtime::EffectRuntime;
+use crate::graphwar_effect_manager::EffectType;
 
 use crate::effect_drawer::{self, Color as FxColor, EffectData, Phase, Primitive, Vec2D};
 
@@ -907,6 +924,9 @@ pub struct EffectDrawer {
     effects: Vec<EffectData>,
     /// Authoritative EffectInfo records, including future births. Not wall time.
     scheduled: Vec<ScheduledEffect>,
+    /// Production groups use original constructor, pending-ID and HashMap semantics.
+    runtime: Rc<RefCell<EffectRuntime>>,
+    local_effect_id: u32,
     shared_clock: bool,
 
     /// 当前 tick。原版从 `GraphwarModuleContainer` 里那个模块的 `+0x58` 读；本类自己数。
@@ -945,6 +965,8 @@ impl IControl for EffectDrawer {
             flip_y: false,
             effects: Vec::new(),
             scheduled: Vec::new(),
+            runtime: Rc::new(RefCell::new(EffectRuntime::default())),
+            local_effect_id: u32::MAX,
             shared_clock: false,
             now_tick: 0,
             polygon_placeholder: Vec::new(),
@@ -965,6 +987,8 @@ impl IControl for EffectDrawer {
     /// 本切片**只记数**：要订事件得有 `GraphwarBackend`，那个模块还没接到节点层。
     fn ready(&mut self) {
         self.ready_calls += 1;
+        crate::_scaffold::root_wiring::install_kernel_bus()
+            .borrow_mut().register_particle_drawer(&self.runtime);
     }
 
     /// `_process`：原版做 5 步（[`effect_drawer::PROCESS_STEPS`]）；本类做「推进 + 要重画」。
@@ -973,14 +997,14 @@ impl IControl for EffectDrawer {
     /// `RetainAlive` 的判据是**推断**（见 [`EffectDrawer::retain_alive`]，单独暴露成方法）。
     fn process(&mut self, delta: f64) {
         self.process_calls += 1;
-        let had_effects = !self.effects.is_empty() || !self.scheduled.is_empty();
         if self.shared_clock {
             if let Some(tick) = shared_integer_tick() { self.now_tick = tick; }
         } else {
             self.step(delta);
         }
         let now = self.now_tick;
-        let started: Vec<i64> = self.scheduled.iter_mut().filter_map(|effect| {
+        self.process_groups();
+        let mut started: Vec<i64> = self.scheduled.iter_mut().filter_map(|effect| {
             if !effect.announced && effect.visible_at(now) {
                 effect.announced = true;
                 Some(effect.id)
@@ -989,10 +1013,10 @@ impl IControl for EffectDrawer {
         self.scheduled.retain(|effect| effect.data.is_alive_at(now));
         // This is an adapter notification for existing sound/log consumers, not
         // an original signal. It is emitted at the actual shared integer tick.
+        started.extend(self.runtime.borrow_mut().take_started(now).into_iter().map(i64::from));
         for id in started { self.signals().effect_started().emit(id); }
-        if had_effects {
-            self.base_mut().queue_redraw();
-        }
+        // Original process queues redraw even when the last group is culled.
+        self.base_mut().queue_redraw();
     }
 
     /// `_draw`：原版 `EffectDrawer::draw`（vaddr `0x4e1520`）。
@@ -1013,6 +1037,9 @@ impl IControl for EffectDrawer {
             self.flip_y,
             (size.x, size.y),
         );
+        for group in self.runtime.borrow().groups.values() {
+            primitives.extend(group.data.primitives(self.now_tick));
+        }
         for effect in &self.scheduled {
             if effect.visible_at(self.now_tick) {
                 if let Some(primitive) = effect_drawer::effect_primitive(
@@ -1115,6 +1142,21 @@ impl IControl for EffectDrawer {
 }
 
 impl EffectDrawer {
+    fn process_groups(&mut self) {
+        let Some(bus) = crate::_scaffold::root_wiring::kernel_bus() else { return };
+        let (manager, obstacle, clock) = {
+            let bus = bus.borrow();
+            (bus.wiring().effect_manager(), bus.wiring().obstacle_manager(), bus.wiring().tick_handler())
+        };
+        let (Some(manager), Some(obstacle), Some(clock)) = (manager, obstacle, clock) else { return };
+        let now = self.now_tick;
+        let paused = self.shared_clock && clock.borrow().0.is_paused();
+        let obstacle = obstacle.borrow();
+        let mut rng = rand::thread_rng();
+        self.runtime.borrow_mut().process(now, paused, &manager.borrow(),
+            |p| obstacle.table.is_obstacle(p.x, p.y), || rng.gen::<f64>());
+    }
+
     fn visible_data(&self, index: i64) -> Option<&EffectData> {
         let index = usize::try_from(index).ok()?;
         let now = self.now_tick() as u32;
@@ -1128,11 +1170,62 @@ impl EffectDrawer {
     #[signal]
     fn effect_started(effect_id: i64);
 
+    /// Explicit local preview entry. Network/replay groups originate from the
+    /// typed EffectInfo manager notification, not a phase/lifetime mapping.
+    #[func]
+    fn spawn_group(&mut self, x: f64, y: f64, kind: i64) -> i64 {
+        let Some(kind) = u8::try_from(kind).ok().and_then(EffectType::from_code) else { return -1 };
+        let id = self.local_effect_id;
+        self.local_effect_id = id.wrapping_sub(1);
+        let tick = self.now_tick() as u32;
+        let mut rng = rand::thread_rng();
+        self.runtime.borrow_mut().insert_local(id, Vec2D::new(x, y), kind, tick, || rng.gen::<f64>());
+        self.base_mut().queue_redraw();
+        i64::from(id)
+    }
+
+    #[func]
+    fn group_ids(&self) -> PackedInt64Array {
+        let mut ids = PackedInt64Array::new();
+        for &id in self.runtime.borrow().groups.keys() { ids.push(i64::from(id)); }
+        ids
+    }
+
+    #[func]
+    fn group_kind(&self, id: i64) -> i64 {
+        u32::try_from(id).ok().and_then(|id| self.runtime.borrow().groups.get(&id)
+            .map(|group| i64::from(group.kind.code()))).unwrap_or(-1)
+    }
+
+    #[func]
+    fn group_particle_count(&self, id: i64) -> i64 {
+        u32::try_from(id).ok().and_then(|id| self.runtime.borrow().groups.get(&id)
+            .map(|group| group.data.particles.len() as i64)).unwrap_or(-1)
+    }
+
+    #[func]
+    fn group_particle_state(&self, id: i64, index: i64) -> PackedFloat64Array {
+        let mut out = PackedFloat64Array::new();
+        let (Ok(id), Ok(index)) = (u32::try_from(id), usize::try_from(index)) else { return out };
+        let runtime = self.runtime.borrow();
+        if let Some(particle) = runtime.groups.get(&id).and_then(|group| group.data.particles.get(index)) {
+            for value in [particle.pos.x, particle.pos.y, particle.vel.x, particle.vel.y,
+                f64::from(particle.start_tick), f64::from(particle.duration_ticks), particle.phase as u8 as f64] {
+                out.push(value);
+            }
+        }
+        out
+    }
+
+    #[func]
+    fn actual_particle_tick_steps(&self) -> i64 { self.runtime.borrow().actual_tick_steps as i64 }
+
     /// Authoritative sessions/replays read the installed shared counter. Legacy
     /// local/test spawn_effect callers retain their existing explicit clock API.
     #[func]
     fn use_shared_clock(&mut self, enabled: bool) {
         self.shared_clock = enabled;
+        self.runtime.borrow_mut().shared_clock = enabled;
         if enabled {
             if let Some(tick) = shared_integer_tick() { self.now_tick = tick; }
         }
@@ -1161,11 +1254,14 @@ impl EffectDrawer {
         for effect in &self.scheduled {
             if effect.visible_at(now) { ids.push(effect.id); }
         }
+        for &id in self.runtime.borrow().groups.keys() { ids.push(i64::from(id)); }
         ids
     }
 
     #[func]
-    fn scheduled_count(&self) -> i64 { self.scheduled.len() as i64 }
+    fn scheduled_count(&self) -> i64 {
+        (self.scheduled.len() + self.runtime.borrow().pending.len()) as i64
+    }
 
     /// 建一个特效元素（`EffectData::new`：位置 + 起始 tick + 持续 tick + 相位）。
     ///
@@ -1202,6 +1298,7 @@ impl EffectDrawer {
     fn clear_effects(&mut self) {
         self.effects.clear();
         self.scheduled.clear();
+        self.runtime.borrow_mut().clear();
         self.base_mut().queue_redraw();
     }
 
@@ -1241,6 +1338,15 @@ impl EffectDrawer {
             .saturating_add(effect_drawer::ticks_for_delta(delta_seconds));
         let now = self.now_tick;
         effect_drawer::step_effects(&mut self.effects, now, delta_seconds, |_pos| false);
+        let obstacle = crate::_scaffold::root_wiring::kernel_bus()
+            .and_then(|bus| bus.borrow().wiring().obstacle_manager());
+        if let Some(obstacle) = obstacle {
+            let obstacle = obstacle.borrow();
+            for group in self.runtime.borrow_mut().groups.values_mut() {
+                group.data.step_effect(now, delta_seconds,
+                    |p| obstacle.table.is_obstacle(p.x, p.y));
+            }
+        }
         now as i64
     }
 
@@ -1255,7 +1361,8 @@ impl EffectDrawer {
         let now = self.now_tick() as u32;
         self.effects.retain(|e| e.is_alive_at(now));
         self.scheduled.retain(|e| e.data.is_alive_at(now));
-        (self.effects.len() + self.scheduled.len()) as i64
+        self.process_groups();
+        (self.effects.len() + self.scheduled.len() + self.runtime.borrow().groups.len()) as i64
     }
 
     /// 第 `index` 个元素现在的相位字节（越界返回 `-1`）。

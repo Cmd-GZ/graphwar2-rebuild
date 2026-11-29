@@ -2513,15 +2513,19 @@ func _test_fire_fx() -> void:
 	var fx_layer := play.find_child("EffectLayer", true, false) as GwEffectLayer
 	_expect(fx_layer != null and fx_layer.drawer == fx_node,
 		"特效：`EffectLayer` 已经绑定到真 EffectDrawer（适配层不再自绘）")
+	var explosion_first := PackedFloat64Array()
 	if fx_node != null:
 		var before_fx := int(fx_node.call("effect_count"))
+		var previous_ids: PackedInt64Array = fx_node.call("group_ids")
 		play.call("_spawn_effect", "ExplosionEffect", Vector2(3.0, 2.0))
-		# 相位要在**当刻**读：`step_effects` 会把 `CircleLargeA`(2) 推进成 `CircleLargeB`(3)
-		# （`effect_drawer::step_effects` 的"到期换相位"，2→3 / 其余→6），隔几帧就已经变了。
-		var newest := int(fx_node.call("effect_count")) - 1
-		_expect(int(fx_node.call("effect_phase", newest)) == int(GwEffectLayer.PHASE_FOR_KIND["ExplosionEffect"]),
-			"特效：名字 → 相位是我方选择，但**真的**照那张表派过去了（当刻相位 %d）"
-				% int(fx_node.call("effect_phase", newest)))
+		var newest := -1
+		for effect_id in fx_node.call("group_ids"):
+			if not previous_ids.has(effect_id):
+				newest = int(effect_id)
+		_expect(int(fx_node.call("group_kind", newest)) == 0
+			and int(fx_node.call("group_particle_count", newest)) == 80,
+			"特效：原版 Explosion 构造生成一个含 80 粒子的组（64 polygon + 16 circle）")
+		explosion_first = fx_node.call("group_particle_state", newest, 0)
 		await _frames(2)
 		_expect(int(fx_node.call("effect_count")) == before_fx + 1,
 			"特效：`ExplosionEffect` ⇒ 真节点多 1 个元素（%d → %d）"
@@ -2538,8 +2542,8 @@ func _test_fire_fx() -> void:
 			fd = ch
 			break
 	_expect(fd != null, "真节点：曲线载体是 FunctionDrawer 子节点")
-	_expect(int(GwEffectLayer.LIFETIME_TICKS["ExplosionEffect"]) > 0,
-		"特效：时长仍是我方选择（原版 `EffectInfo` 只带 start_tick），表里有值")
+	_expect(explosion_first.size() == 7 and int(explosion_first[5]) == 15 and int(explosion_first[6]) == 1,
+		"特效：原版 Explosion 第一粒子 phase=1、D=15；没有自选效果寿命表")
 	_expect(is_equal_approx(pts_per_tick, 30.0),
 		"曲线：每 tick 30 点（`.rodata 0x19ef90`，Rust 侧 `REVEAL_POINTS_PER_TICK`）")
 	_expect(is_equal_approx(px_per_unit, 20.0)
