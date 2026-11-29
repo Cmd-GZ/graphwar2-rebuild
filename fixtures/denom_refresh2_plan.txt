@@ -1,0 +1,177 @@
+denom_outside.tsv 第二次刷新预注册 —— T137（审计：只改台账 + 工具 MANUAL 层 + 锚点检查，不改 src/）
+================================================================================
+状态：**先提交本文件，再改工具、再跑**（本文件 commit 之后才允许出现 §8 的实跑结果；
+§1–§7 跑完一字不改，跑后只允许在 §8 追加勘误）。
+作者/角色：审计员 t137（任务板 `task-127`；分支 `agent/denom-refresh2`；工作树 `.agent-work/cg/wt-t137`）
+上游判据（**逐字继承，一条阈值都没新立**）：
+  · `fixtures/denom_outside_plan.txt`（T105，commit 342b534）= 分母外量化口径 C0–C5、源码组归并、VOL_CAP
+  · `fixtures/denom_serde_plan.txt`（T107，commit cabe0b6）= serde derive 展开体的 P1–P5 判据（C-NA）
+  · `fixtures/denom_outside_refresh_plan.txt`（T110，commit 303841c）= C-IMPL-1/2/3、C-MISS、MANUAL 层 S1–S3
+本文件只定义「**第二次刷新**（t113/t126 落码之后）+ **12 条自校验失败的裁决**」这一步的判据。
+
+--------------------------------------------------------------------------------
+§0 任务书前提的实机核查（**先核，再动手**；全部只读）
+--------------------------------------------------------------------------------
+P-1「台账里还标着 10 条 `real-missing/denom:no-loc`，其中绝大部分已落码」
+    ⇒ **成立（6/10 已落码，4/10 仍真缺）**。逐条证据见 §3（预注册表），落点全部可指到 `fn` 函数体。
+
+P-2「重跑被自校验拒绝，报 **12** 条失败 = 10 条前置 verdict + 锚点漂移」
+    ⇒ **总数成立，拆分要纠正**：12 = **11** 条前置 verdict（不是 10）+ **1** 条锚点漂移。
+    来源：T107 的 `T107_MANUAL_NA` 13 条里，`0x4695ac`/`0x469c54` 两条**仍判 `real-missing`**（所以过闸），
+    其余 **11** 条被判成 `implemented-alt/denom:no-loc`（所以 S1 红）。lead 先前口算为 10，本文件按实测 **11** 写。
+    复算命令：`.reference/venv/bin/python tools/global_triage.py --denom-outside`（rc=2，逐条打印）。
+
+P-3「两类失败是两套规则的冲突：T107 的 na 裁决 vs 重跑时的分类」
+    ⇒ **成立，且能定位到具体机制**（不是"口径不同"）：
+    t126 在 `src/graphwar_event.rs` 写了三个**手写固有方法** `GraphwarEvent::{serialize, deserialize,
+    make_new_connection_request_event}`（`impl GraphwarEvent` @ :1566，三个 fn @ :1600/:1624/:1678）。
+    而工具的 `_denom_ours_lookup()` 第 ② 级是**跨模块裸名匹配**（`if mod == module: continue` 只跳过本模块名），
+    于是 11 条 `graphwar_<其它模块>::_::serialize|deserialize` 全部命中 `src/graphwar_event.rs:1600/:1624`
+    ⇒ 判 `implemented-alt`。**这是名字碰撞**：行的 owner 是 `EffectType`/`GameInfo`/`FunctionMode`/`AxisMode`/
+    `TimeMode`/`GraphwarTeam`/`TurnMode`/`GraphwarColor`/`GraphwarGameState`，命中 fn 的 owner 是 `GraphwarEvent`。
+
+P-4「锚点漂移会随每次改文件出现」
+    ⇒ **成立，根因是写死行号**：`T110_MANUAL_IMPL[0x4693c0]` 存的是字符串 `"src/graphwar_event.rs:207"`。
+    实测 `:207` 现在是**文档注释** `/// 三者的 `serialize_field` 单态都是 `0x3cc330`（`u8`）…`，
+    定义行已到 `:1678`（t126 重写该文件，1711 行）。
+
+P-5「X（分母外源码函数数）会因改判变化」⇒ **部分成立，本轮具体结论见 §3.4**：
+    落码只在 X 内部搬行（X 不变）；只有**分类改判成 `na:*`** 才会改 X。本轮不改任何 na 判据 ⇒ **X 预期不变**。
+
+--------------------------------------------------------------------------------
+§1 判据（继承 + 本轮**只新增两条导出判据**，不改任何既有阈值）
+--------------------------------------------------------------------------------
+C-IMPL-1 / C-IMPL-2 / C-IMPL-3 / C-MISS / C-NA：**逐字继承** T105 / T110（见上游文件），本轮不改。
+
+C-COLLIDE（**本轮新增，只用于 MANUAL 层自校验 S1 的"前置 verdict 漂移"**）：
+  当 `T107_MANUAL_NA` 的行在工具当前重算里不是 `real-missing/denom:no-loc` 而是
+  `implemented-alt/denom:no-loc` 时，**不许**直接放行，必须证明"这条 alt 命中是名字碰撞"：
+  (a) 命中来自 `_denom_ours_lookup` 的 `elsewhere` 级（= `implemented-alt` 定义）；
+  (b) 从命中 fn 所在行**向上**找到最近的 `impl` 头（跳过 `//` / `#[` 行），得到 `impl <Ty>`；
+  (c) 从该 impl 头到命中行做花括号深度扫描（去行注释后计数），**每一行的累计深度必须 > 0**
+      （= 该 fn **词法上确实在该 impl 块内**，不是"同文件里更早的另一个 impl"）；
+  (d) `<Ty>` ≠ 该行的 owner 类型（`r["ident"][1]`）；
+  ⇒ (a)∧(b)∧(c)∧(d) 成立才允许应用 na 表；否则**仍然失败退出**（不静默覆盖）。
+  边界（诚实声明）：(c) 是**词法**证明（去行注释，不处理字符串字面量里的花括号）；对当前 11 条实测 min_depth=1，成立。
+
+C-ANCHOR（**本轮新增，取代 T110 的写死行号**）：MANUAL 层的 `ours_src` 锚点必须是**运行时从源码解析**出来的：
+  · `no-loc:module-file-split` ⇒ 锚点 = `(path, "fn", <name>)`：在该文件里找**非注释行**的
+    `\bfn\s+<name>\s*(?:<|\()`，**必须恰好 1 处**（0 处 ⇒ 红；>1 处 ⇒ 红，不许猜）；解析出的行号写进台账。
+  · `no-loc:layered` ⇒ 锚点 = `(path, "marker", <hex>, <必需子串…>)`：该文件里**同时**含 vaddr 标记
+    与给定子串（`落码`）的行；取**第一处**，并要求**同文件其后**存在 `fn` 定义（T110 plan §9-E1 的放宽判据）。
+  ⇒ 任何"源码改了、锚点没跟着改"的情况**不再可能**（行号不再入库/不再参与判定）；锚点消失或变歧义 ⇒ 红。
+
+--------------------------------------------------------------------------------
+§2 两类自校验失败怎么解（**判谁对**）
+--------------------------------------------------------------------------------
+2.1 类型一：11 条「前置 verdict 应为 real-missing，实为 implemented-alt」
+   **裁决：T107 的 na 裁决仍然成立；重算那 11 条 alt 是假阳性。**
+   依据（三条独立腿）：
+   (1) **D1∧D2 在冻结二进制上复算仍然成立**：工具的 S2(D1)/S3(D2) 自校验**每次都跑**，
+       本轮 13/13 通过（红的只有 S1）⇒ 这 13 条符号仍是 `<impl serde::…for M::T>` trait impl，
+       且同类型仍有只有 `#[derive]` 才生成的 `__FieldVisitor`/`__Visitor`/`__Field` 私有名兄弟。
+   (2) **C-COLLIDE**：11 条 alt 全部命中 `src/graphwar_event.rs:1600/:1624`，命中 fn 在 `impl GraphwarEvent`
+       块内（词法证明），与 11 行的 owner 类型全部不同 ⇒ 碰撞，不是落码。
+   (3) **我方源码状态**：`#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]` 仍在
+       `pub enum GraphwarEvent`（`src/graphwar_event.rs:1411`）⇒ 这两个 trait impl 在**我们的构建里也是 derive 生成的**，
+       不存在手写的源代码函数与之对应。t126 落的是 T107 C 组的**三个固有方法**（0x4693c0/0x4691a4/0x46947c），
+       不是 A 组这 11 条 derive 展开体。
+   ⇒ **修法 = 修基线比较逻辑（S1），不删自校验、不改 T107 表**：S1 从
+     「前置必须是 real-missing」改为「前置必须是 real-missing **或** 通过 C-COLLIDE 证明的 implemented-alt」。
+     na 表 13 条**一条不减**；被 C-COLLIDE 放行的行，其 `ours_src` 清成 `—`、碰撞证据写进 `note`（证据不丢）。
+
+2.2 类型二：1 条锚点漂移（`0x4693c0`）
+   **裁决：T110 的 C-IMPL-2 结论仍然成立（体在，`src/graphwar_event.rs:1678`）；错的是"把行号写死"。**
+   ⇒ 修法 = §1 C-ANCHOR：锚点改成"按 fn 名解析"+ 唯一性闸；`0x4becec`（layered）同样去写死行号。
+   同时**新增 2 条** C-IMPL-2 落码（`0x4691a4`/`0x46947c`，见 §3），放进新表 `T137_MANUAL_IMPL`
+   （provenance 与 T110 分开；三张表都在 L4/L5 判决之后应用）。
+
+--------------------------------------------------------------------------------
+§3 10 条 `real-missing` 逐条改判的**预注册期望**（判据推出，跑之前写死）
+--------------------------------------------------------------------------------
+工具级期望（MANUAL 层之前，`--no-manual --control-only` 实测口径，仅作定位用）：
+  自然判为 `implemented`（own-module）**4 条**；自然仍 `real-missing` **6 条**。
+MANUAL 层之后再改判 **2 条**（C-IMPL-2 同名文件盲区）⇒ 最终 **implemented 6 / real-missing 4**。
+
+| # | vaddr | 原版函数 | 预注册终判 | 判据（必须是"有函数体"，注释/表格行不算） |
+|---|---|---|---|---|
+| 1 | `0x3ab2bc` | `root_node::GraphwarRootNode::user_args` | **implemented** | `src/graphwar_root_node.rs:3567 pub fn user_args()`，体 = `user_args_from(std::env::args())`；C-IMPL-1（own-module） |
+| 2 | `0x3deec8` | `play_screen_control::append_debug_text` | **implemented** | `src/graphwar_play_screen_control.rs:2254`，体按 18 条 arm64 指令落地（push_color/font_size/outline/append_text×2/pop×3） |
+| 3 | `0x3df07c` | `play_screen_control::append_function_entry` | **implemented** | 同文件 `:2313`，体按 1424 B 逐条落地（含 `": "` 拼接、二选一前缀、7 次 `+`→零宽空格） |
+| 4 | `0x450020` | `player_screen_control::update_buttons_background_in_vbox` | **implemented** | `src/graphwar_player_screen_control.rs:1301`，体 = 双层 children 遍历 + `SkinBackgroundButton` 递归命中 + `set_button_icon`，另有 `vbox_tests` 单测 |
+| 5 | `0x44fa48` | `player_screen_control::insert_button_in_vbox` | **real-missing（维持）** | 源码自述「**没有落函数体**」（`:1188`），只证了 3 件事（节点类 `HBoxContainer` / `add_child_full` 实参 / 命中判据 `子节点数>=3`），**分支布局仍缺** ⇒ C-MISS(b) |
+| 6 | `0x4691a4` | `event::GraphwarEvent::deserialize` | **implemented**（走 `T137_MANUAL_IMPL`，C-IMPL-2 盲区） | `src/graphwar_event.rs:1624` 有函数体（`from_utf8`→`serde_json::from_str` + 两条失败臂 print）⇒ 真落码；工具查不到是因为矩阵把 `graphwar_event.rs` 映射到 `src/events.rs` 且第 ② 级跳过同名文件 |
+| 7 | `0x46947c` | `event::GraphwarEvent::serialize` | **implemented**（同上） | 同文件 `:1600`，体 = `serde_json::to_vec(self)`（`docs/06` §173.4 已给库源码行号判据） |
+| 8 | `0x4475fc` | `math_function::FunctionRandomizer::mutate_function` | **real-missing（维持）** | 只在 `src/math_function.rs:573` 的**表格行**里出现；同 impl 只落了 `adjust_tokens` ⇒ C-MISS(a)；随机源 `thread_rng` 使值级对拍原理上做不到（T108 §156） |
+| 9 | `0x448160` | `math_function::FunctionRandomizer::create_random_region` | **real-missing（维持）** | 同上（表格行 `:574`），无函数体 |
+| 10 | `0x4c378c` | `plane::GraphwarPlane::update_entities` | **real-missing（维持）** | 只在 `src/graphwar_plane.rs:179` 的 `FuncAddr{arm64: 0x4c378c}` 表里；同文件 `:1275` 明写「`clear_state`/`update_entities` … 语义未解 … **不实现**」⇒ C-MISS(a)+(b) |
+
+§3.4 预期台账读数（预注册；跑完逐项比）
+  机器码行：1244（不变）；`real-missing/denom:no-loc` 10 → **4 条**；`implemented/denom:no-loc` 176 → **182 条**；
+  `implemented-alt` 8 → **8 条**（11 条碰撞行被 na 表拿回）；`na:other` 504 → **504 条**（T137 表不改 na 面）。
+  源码组：X = **132 组 / 194 条机器码**（**预期不变**）；real-missing 10 → **4 组**、implemented 114 → **120 组**、
+  alt **8 组**、scaffold 0。
+  四口径：`A 349/527 = 66.2 %`、`B 349/426 = 81.9 %`、`D_A 349/659 = 53.0 %`（**分母 659 = 527 + X 不变 ⇒ D_A 不变**）、
+  `D_A+` 分子会 +6（176→182 那个方向）⇒ 报数时单独说明。**X 与 D_A 分母改前=改后=132/659。**
+
+--------------------------------------------------------------------------------
+§4 防复发（锚点去写死行号 + 台账新鲜度闸）
+--------------------------------------------------------------------------------
+① **锚点**：见 §1 C-ANCHOR。台账里 `ours_src` 仍写 `path:line`（供人看），但该行号是**每次运行时解析出来的**，
+   不参与判定 ⇒ 源码改动不会再让锚点检查变红（漂移类别从"红"变成"自动跟随"）。
+② **新鲜度**：新增 `--denom-outside --check-ledger`（**只读**：重算 → 与已入库 `fixtures/denom_outside.tsv`
+   逐字节比对，**不写文件**）。台账过期/被手改 ⇒ rc=2，并**逐行点名**：哪条地址的 verdict / ours_src / 行号
+   与重算不符（不是只说"台账过期"）。
+③ **接进合并门槛**（lead 2026-11-29 授权，本文件 commit 之后执行）：
+   `tools/merge_check.py::section_d` 的 `cmds` 里加一行 `("③ denomout", [py, "tools/global_triage.py",
+   "--denom-outside", "--check-ledger"], None)`；输出必须带修法提示（重跑命令 + "改了分母外实现的分支
+   必须在本分支重跑台账"）。
+④ 必须在跑之前证明：`--check-ledger` **<15 s**、**幂等**（连跑两次：rc 相同、台账 md5 不变、stdout 逐字节相同）。
+
+--------------------------------------------------------------------------------
+§5 正 / 负对照（**MANUAL 层之前**的工具级对照 C0–C5 不变，另加本轮 P/N）
+--------------------------------------------------------------------------------
+P1（锚点解析）：`0x4693c0` 解析到 `fn make_new_connection_request_event` 的**唯一**定义行（今日实测 :1678）；
+   `0x4becec` 解析到含 `0x4becec` + `落码` 的行（今日实测 :100），且其后同文件有 `fn`；
+   `0x4691a4`→`fn deserialize`（:1624）、`0x46947c`→`fn serialize`（:1600），各唯一。
+P2（碰撞证明）：11 条 alt 全部满足 C-COLLIDE；**反面对照**：把其中任一行的 owner 换成 `GraphwarEvent`
+   ⇒ 必须**不**放行（证明判据不是恒真）。
+P3（负对照，逐字继承 T110 §3 N1–N6，期望按今日源码状态更新）：
+   N1 `0x3ab2bc` 从"维持 real-missing"**翻转为 implemented**（t113 落了码，`:3567`）；
+   N2 `0x4c378c` 维持 real-missing；N3 `0x4475fc`/`0x448160` 维持 real-missing；
+   N4 `0x4691a4`/`0x46947c` 仍是 `business`（不被 C-NA 吞掉）但由 `T137_MANUAL_IMPL` 判 implemented（C-IMPL-2）；
+   N6 `0x4c3408` 仍只到 `implemented-alt`（跨模块同名、弱证据），**不算落码**。
+P4（幂等）：`--check-ledger` 两次 rc 相同、无文件写入（`git status --porcelain fixtures/` 为空）。
+
+--------------------------------------------------------------------------------
+§6 门槛与复跑命令（本文件 commit 之后才跑）
+--------------------------------------------------------------------------------
+  PY=.reference/venv/bin/python
+  $PY tools/global_triage.py --denom-outside --control-only        # 对照（不写）
+  $PY tools/global_triage.py --denom-outside                       # ① 刷新台账（写 fixtures/denom_outside.tsv）
+  $PY tools/global_triage.py --denom-outside --no-manual --control-only   # ② 无 MANUAL 对照数
+  $PY tools/global_triage.py --denom-outside --check-ledger        # ③ 只读新鲜度闸（本轮新增）
+  $PY tools/function_coverage.py --stats                           # ④ 四口径
+  python3 tools/check_doc_refs.py                                  # ⑤ rc=0
+  python3 tools/docsec.py check docs/06-verification.md            # ⑥ 通过
+  python3 tools/coverage_matrix.py --check                         # ⑦ OK
+  $PY tools/function_coverage.py --check                           # ⑧ C1/C2/C3 全 0
+  cargo test --offline                                             # ⑨ 基线 1864 / 0 / 1（本轮不动 src/）
+  三轴（冻结快照 403 条目）：fire 647 / batch 647 / batch_conv 637
+门槛：⑤⑥⑦⑧ 全过 ｜ ⑨ 与基线一致 ｜ 三轴一位不退 ｜ `merge_check.py --self-test` 仍通过（改了 section_d）。
+
+--------------------------------------------------------------------------------
+§7 诚实声明
+--------------------------------------------------------------------------------
+· 本轮**不改**任何既有判据/阈值（VOL_CAP、源码组归并、na 形态规则、C0–C5、T107 的 P1–P5 一条都没动）；
+  只**新增**两条导出判据（C-COLLIDE / C-ANCHOR）与**一张** MANUAL 表（T137）。
+· 工具的跨模块裸名匹配（`implemented-alt`）**本轮不修**（属分类器语义变更，T110 §157.7-① 已登记，
+  超出本任务写范围）：本轮的 C-COLLIDE 只在 MANUAL 层自校验里证伪它，不改变 `implemented-alt` 本身的产出。
+  所以台账里仍会有 8 条 alt（全部是"跨模块同名、弱证据"），**它们不参与 D_A 的分子**。
+· "有注释"≠"落码"：§3 的 4 条维持 real-missing 的依据全是"没有函数体"（C-MISS），不是"注释里没写地址"。
+· 本轮不动 `src/**`、`tests/**`、`client/**`、`fixtures/function_coverage.tsv`、门槛/护栏。
+
+--------------------------------------------------------------------------------
+§8 勘误 / 实跑结果（**追加式**：§1–§7 一字未改；跑完才发现的偏差记这里）
+--------------------------------------------------------------------------------
+（本文件 commit 时此节为空；实跑后追加）
