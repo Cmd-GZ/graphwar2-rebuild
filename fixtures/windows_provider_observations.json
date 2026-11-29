@@ -1,0 +1,86 @@
+{
+  "observed_at_utc": "2026-11-29T14:47:38Z",
+  "evidence_grade": "Observed: actual original Windows DLL provider listener, parser and serializer receiving real TCP from the rebuilt GDScript adapter",
+  "dll": "gw2/graphwarrust.dll",
+  "dll_sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+  "architecture": "PE32+ AMD64, Windows x64 ABI",
+  "command": "python -I tools/windows_provider_probe.py gw2/graphwarrust.dll .agent-work/provider.json --seconds 12 --godot C:/Users/SGN/AppData/Local/Temp/tmp.lXey0CWNMt/engine/Godot_v4.7.2-stable_win64_console.exe --client client",
+  "rvas": {
+    "handler_new": "0x1ac640",
+    "handler_accept": "0x1ac130",
+    "handler_process": "0x1ac790",
+    "event_serialize": "0x1a7c10",
+    "event_vec_drop": "0x1af4a0",
+    "rust_dealloc": "0x1e3160",
+    "provider_sender_process": "0x0e8700",
+    "heartbeat_strict_greater_than_10_seconds": "0x0e911b",
+    "provider_peer_ip_substitution": "0x19ecf3"
+  },
+  "observed_provider": "[::1]:55938",
+  "original_serialized_events": [
+    {"GameInfo":{"game_info":{"room_name":"original provider fixture","game_state":"Setup","current_player_count":1,"address":"[::1]:55943","axis_mode":"EveryUnit","function_mode":"NormalFunction","turn_mode":"SequentialTurns","time_mode":"Timer1m","locked":false}}},
+    {"GameInfo":{"game_info":{"room_name":"original provider fixture","game_state":"Setup","current_player_count":2,"address":"[::1]:55943","axis_mode":"EveryUnit","function_mode":"NormalFunction","turn_mode":"SequentialTurns","time_mode":"Timer1m","locked":false}}},
+    {"GameRemoved":{"game_address":"[::1]:55943"}}
+  ],
+  "original_provider_heartbeat_instant_updates": 1,
+  "original_provider_connection_counts": [0, 1, 0],
+  "original_room_counts": [0, 1, 0],
+  "sender_checks": 7,
+  "sender_failures": 0,
+  "sender_exit": 0,
+  "original_probe_exit": 0,
+  "passed": true,
+  "non_loopback_observation": {
+    "observed_at_utc": "2026-11-29T14:42:44Z",
+    "provider": "[fdfa:6d7:4bbc:0:dda8:13b7:a29b:93cd]:58059",
+    "sent_game_address": "[::1]:58928",
+    "original_game_info_address": "[fdfa:6d7:4bbc:0:dda8:13b7:a29b:93cd]:58928",
+    "original_removed_address": "[fdfa:6d7:4bbc:0:dda8:13b7:a29b:93cd]:58928",
+    "original_player_counts": [1, 2],
+    "original_heartbeat_instant_updates": 1,
+    "original_provider_connection_counts": [0, 1, 0],
+    "original_room_counts": [0, 1, 0],
+    "passed": true
+  },
+  "immediate_close_negative_control": {
+    "observed_at_utc": "2026-11-29T14:39:25Z",
+    "original_player_counts": [1, 2],
+    "original_heartbeat_instant_updates": 1,
+    "original_provider_connection_counts": [0, 1, 0],
+    "original_room_counts": [0, 1],
+    "original_removed_event_count": 0,
+    "observation": "Sending GameRemoved then immediately closing dropped the deletion when the original receiver saw EOF in its current event batch. The adapter now strongly retains the link for a 100 ms drain interval. This delay is a client policy, not a recovered original constant or an acknowledgement guarantee."
+  },
+  "lan_transport_observation": {
+    "evidence_grade": "Observed: real native UDP sockets and actual TCP listener on this machine; not a two-machine network test",
+    "command": "GODOT --headless --path CLIENT --script res://tools/lan_host_check.gd",
+    "runtime": "Godot 4.7.2 Windows AMD64, rebuilt debug GDExtension",
+    "checks": 29,
+    "failures": 0,
+    "multicast_group": "ff02::1",
+    "sender_udp_port": 57882,
+    "advertised_game_tcp_port": 61056,
+    "received_join_addresses": [
+      "[::1]:61056",
+      "[fe80::217f:572f:70ae:7ab%7]:61056",
+      "[fe80::4a35:ba11:2c1e:a02d%11]:61056",
+      "[fe80::561f:7f3b:f74f:d3aa%15]:61056",
+      "[fe80::720:33a8:2c77:a644%17]:61056",
+      "[fe80::721e:cbc4:e95d:de02%14]:61056"
+    ],
+    "observed_boundaries": [
+      "Actual UDP from 127.0.0.2 produces 127.0.0.2:advertised_tcp_port and an actual TCP client connects successfully to that source-host listener.",
+      "Same sender replaces metadata; 127.0.0.3 with identical payload remains a separate row.",
+      "No multicast at exactly 1000 ms; actual datagrams received after 1001 ms.",
+      "Rooms received through real UDP survive 9999 ms and expire at exactly 10000 ms.",
+      "Native JSON parsed through Godot creates float-valued current_player_count; adapter restores integer type before strict Rust serialization. TimerInf metadata passes."
+    ],
+    "original_address_substitution_va": "0x1801913d6..0x18019143c"
+  },
+  "limits": [
+    "Provider default port and ordinary Host activation remain unknown. The adapter accepts an explicit provider endpoint; no browsing-port arithmetic is used.",
+    "Subscribe and VersionInfo are absent from the recovered provider sender path and are not sent by this adapter.",
+    "These acceptance observations are local to this machine. No test room was published to the official broker.",
+    "The heartbeat interval boundary is verified from original instructions and sender wire capture; the original receiver Instant update proves acceptance without waiting ten wall-clock seconds."
+  ]
+}

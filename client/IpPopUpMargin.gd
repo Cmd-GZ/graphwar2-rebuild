@@ -1,1 +1,1 @@
-src/views/IpPopUpMargin.gd
+extends "res://src/views/IpPopUpMargin.gd"

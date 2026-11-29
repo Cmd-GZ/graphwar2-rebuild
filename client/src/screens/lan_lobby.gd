@@ -27,31 +27,13 @@ extends GwScreen
 ##      我们以前是 3:1:2 的比例 + 左对齐 + 自选灰 ⇒ 整排左移约 260 px。
 ##   2. 底部按钮：`LobbyButtonContainer.gd` 给**每个**子节点设 `宽度 = 屏宽×0.2 = 384`，
 ##      所以 " Join IP " 是 384 而不是文本宽度 286（真帧 1000..1383 = 384，逐像素对得上）。
-##   3. 公网列表的 `Players` 是 **0**（真帧四行全是 0），不是 `--`；四个模式图标照
-##      `game_room_entry.tscn` 的结构做（AspectRatioContainer 里的 GraphwarButton + expand_icon）。
-
-## 真帧观测（1920×1160、离线、Global 页）：四行，`Players` 全是 0；模式四块分别是
-## 网格 / `f(x)=` / 回合箭头 / `01:00` —— 也就是 `axis_option_3` / `fx_option` /
-## `turns_simultaneous` / `turn_1m` 四张图（`game_room_entry.tscn` 的静态值）。
-## 房间名与在线人数是**服务端数据**，离线拿不到：名字沿用原版真帧里出现过的四个，
-## 人数用真帧里读到的 0。
+##   3. 四个模式图标照 `game_room_entry.tscn` 的结构做
+##      （AspectRatioContainer 里的 GraphwarButton + expand_icon）。
 ##
-## ## 列表的真实来源（docs/134）
-##
-## 两页的数据现在都来自 `App.net`，占位行只在**没有数据**时兜底：
-##
-## | 页 | 数据来源 | 依据 |
-## |---|---|---|
-## | Local | `GwLanDiscovery`：UDP 42968 收到的裸 9 字段 JSON 行 | **观测**（`docs/24` §1.1、`docs/115` §5.3） |
-## | Global | `GwBrokerClient`：broker 推的 `GameInfo` 行 | **逐位**（`fixtures/protocol_match.jsonl:83–86`） |
-##
-## * broker 地址**默认空**（原版默认从 graphwar.com 取；本项目不发外网请求），
-##   所以 Global 页在默认配置下仍然是那 4 条占位 —— 与真帧一致；
-## * 点某一行右侧的 ` Join ` 会真的去连该行的 `address`（`App.connect_to`），
-##   连不上就走 `DisconnectedPopUp`；
-## * 占位行**没有地址**，所以它们的 ` Join ` 不接受点击（**原版里没有这种行**：
-##   房间表的键就是 `SocketAddr`，见 docs/144 §2）。以前这里会弹一句
-##   "这一行没有房间地址"，那是我们自造的、用户实测撞到的提示 —— 已删除。
+## 两页只显示 `App.net` 的真实房间：Local 来自 LAN 广播，Global 来自 broker
+## `GameInfo`（`fixtures/protocol_match.jsonl:83–86`）。名称、人数、模式、Join 地址均取
+## 服务器数据。空列表不生成房间；Global 的连接/错误/空状态文案是本客户端选择，
+## 没有原版真帧证据，不声称界面逐像素一致。
 ##
 ## ## 列表是**每帧重投影**的，不是缓存（docs/144 §1/§3）
 ##
@@ -63,13 +45,6 @@ extends GwScreen
 ## `start_lan_broadcaster()` / `stop_lan_broadcaster()`：`create_game` 时开，
 ## 离开大厅/对局时收。以前它直接读 `state.players`（对局状态），退出对局不清 ⇒
 ## 上一把的房间一直挂着。
-const GLOBAL_ROOMS := [
-	{"name": "US Room 3", "players": "0"},
-	{"name": "EU Room 1", "players": "0"},
-	{"name": "EU Room 2", "players": "0"},
-	{"name": "US Room 2", "players": "0"},
-]
-
 ## `game_room_entry.tscn` 的四个模式图标（顺序就是节点顺序）。
 const MODE_ICONS := ["axis_option_3", "fx_option", "turns_sequential", "turn_1m"]
 
@@ -77,6 +52,7 @@ const MODE_ICONS := ["axis_option_3", "fx_option", "turns_sequential", "turn_1m"
 var _local_button: Button
 var _global_button: Button
 var _list: VBoxContainer
+var _status_label: Label
 var _bottom_row: HBoxContainer
 ## 当前画出来的行：`key` 的序列 + 每行的两个文本标签。
 ##
@@ -112,6 +88,14 @@ func build() -> void:
 	_local_button = get_node_or_null(PATH_LOCAL) as Button
 	_global_button = get_node_or_null(PATH_GLOBAL) as Button
 	_bottom_row = get_node_or_null(PATH_BOTTOM) as HBoxContainer
+	_status_label = GwUI.label("", 0, HORIZONTAL_ALIGNMENT_CENTER)
+	_status_label.name = "GlobalStatus"
+	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status_label.set_meta("font_divisor", 40)
+	_status_label.hide()
+	var content := _list.get_parent().get_parent()
+	content.add_child(_status_label)
+	content.move_child(_status_label, 1)
 
 func on_enter() -> void:
 	var app_node := app()
@@ -119,7 +103,7 @@ func on_enter() -> void:
 	if app_node != null:
 		mode = String(app_node.room_list_mode)
 		if mode == "global" and app_node.net != null:
-			# 进 Global 页才开始连 broker（地址为空时它什么都不做）。
+			# 进 Global 页才发现/连接 broker；重复进入不会重开连接。
 			app_node.net.browse_global()
 	_local_button.button_pressed = mode == "local"
 	_global_button.button_pressed = mode == "global"
@@ -138,6 +122,7 @@ func _process(_delta: float) -> void:
 
 ## 只改文本、不重建行。键序列变了才回退到 `_rebuild_list()`。
 func _sync_list(mode: String) -> void:
+	_sync_status(mode)
 	var wanted := _wanted_rows(mode)
 	if not _same_keys(wanted):
 		_rebuild_list(mode)
@@ -152,6 +137,16 @@ func _sync_list(mode: String) -> void:
 			name_label.text = String(w["name"])
 		if players_label != null:
 			players_label.text = String(w["players"])
+		var icons: Array = w.get("icons", MODE_ICONS)
+		var buttons: Array = labels["modes"]
+		for i in buttons.size():
+			(buttons[i] as Button).icon = GwIcons.get_icon(String(icons[i]))
+
+func _sync_status(mode: String) -> void:
+	var app_node := app()
+	var net: GwNet = app_node.net if app_node != null else null
+	_status_label.text = net.global_status() if net != null else "Network is unavailable."
+	_status_label.visible = mode == "global" and not _status_label.text.is_empty()
 
 func _same_keys(wanted: Array) -> bool:
 	if wanted.size() != _row_keys.size():
@@ -164,27 +159,13 @@ func _same_keys(wanted: Array) -> bool:
 ## 当前页面**应该**画出来的行。
 ##
 ## `key` 是这一行的身份：真实房间用它的 `address`（原版的表就是
-## `HashMap<SocketAddr, GameInfo>`，地址是键 —— docs/144 §2），占位行用房间名。
-## 占位行的 `address` 是空串 ⇒ 这一行没有地址 ⇒ Join 不可点（见 `_room_entry`）。
+## `HashMap<SocketAddr, GameInfo>`，地址是键 —— docs/144 §2）。
 func _wanted_rows(mode: String) -> Array:
 	var app_node := app()
 	var net: GwNet = app_node.net if app_node != null else null
 	var out: Array = []
 	if mode == "global":
-		# 原版这一页只有房间条目，**没有任何说明文字**（真帧逐像素对照，docs/129 §4.4）。
 		var rooms: Array = net.global_rooms() if net != null else []
-		if rooms.is_empty():
-			# 没有 broker 数据 ⇒ 沿用占位行（默认配置就是这样：broker 地址为空）。
-			# 这四行是**本项目自定**的（离线真帧里那几行来自真实 broker，有地址），
-			# 所以它们没有地址、Join 不可点 —— 见 docs/144 §2。
-			for room in GLOBAL_ROOMS:
-				out.append({
-					"key": "placeholder:" + String(room.name),
-					"name": String(room.name),
-					"players": String(room.players),
-					"address": "",
-				})
-			return out
 		for room in rooms:
 			var addr := String(room.get("address", ""))
 			out.append({
@@ -192,6 +173,12 @@ func _wanted_rows(mode: String) -> Array:
 				"name": String(room.get("room_name", "")),
 				"players": "%d" % int(room.get("current_player_count", 0)),
 				"address": addr,
+				"icons": [
+					GwModes.axis_icon(GwNetSession.axis_mode_index(String(room.get("axis_mode", "EveryUnit")))),
+					GwModes.function_icon(GwNetSession.function_mode_index(String(room.get("function_mode", "NormalFunction")))),
+					GwModes.turn_icon(GwNetSession.turn_mode_index(String(room.get("turn_mode", "SequentialTurns")))),
+					GwModes.time_icon(GwNetSession.time_mode_index(String(room.get("time_mode", "Timer1m")))),
+				],
 			})
 		return out
 	# Local 页 = LAN 广播收到的房间 + 我们自己那间（`App.local_room`）。
@@ -218,13 +205,15 @@ func _wanted_rows(mode: String) -> Array:
 
 func _rebuild_list(mode: String) -> void:
 	_mode = mode
+	_sync_status(mode)
 	for c in _list.get_children():
 		_list.remove_child(c)
 		c.queue_free()
 	_row_keys.clear()
 	_row_labels.clear()
 	for w in _wanted_rows(mode):
-		var row := _room_entry(String(w["name"]), String(w["players"]), String(w["address"]))
+		var row := _room_entry(String(w["name"]), String(w["players"]), String(w["address"]),
+			w.get("icons", MODE_ICONS))
 		# 行里的四个容器各挂一个原版脚本；它们是在**进树**时由各自的 `_ready` 算字号的，
 		# 所以必须在 `add_child()` 之前挂好 —— 这也正是原版 `.tscn` 的时序。
 		_list.add_child(row)
@@ -232,6 +221,9 @@ func _rebuild_list(mode: String) -> void:
 		_row_labels[String(w["key"])] = {
 			"name": row.find_child("RoomName", true, false),
 			"players": row.find_child("PlayerCount", true, false),
+			"modes": [row.find_child("AxisModeButton", true, false),
+				row.find_child("FunctionModeButton", true, false),
+				row.find_child("TurnModeButton", true, false), row.find_child("TimeModeButton", true, false)],
 		}
 
 ## 一条房间条目（`game_room_entry.tscn`，20 节点）：
@@ -240,8 +232,9 @@ func _rebuild_list(mode: String) -> void:
 ##     ├ PlayersContainer/PlayerCount(居中)          ← ratio 0.1
 ##     ├ ModeContainer/OptionsContainer/[Margin, 4×AspectRatio(GraphwarButton+icon), Margin]
 ##     └ JoinButtonContainer/JoinButton(" Join ")
-## `address` 为空 = 占位行（没有真实地址，点 Join 只提示）。
-func _room_entry(room_name: String, players: String, address: String = "") -> HBoxContainer:
+## 没有可连接地址的本机房间尚未开放 Join；Global 不生成无地址的房间。
+func _room_entry(room_name: String, players: String, address: String = "",
+		icons: Array = MODE_ICONS) -> HBoxContainer:
 	var row := GwUI.hbox("HBoxContainer", GwUI.SEPARATION)
 	row.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 
@@ -304,7 +297,7 @@ func _room_entry(room_name: String, players: String, address: String = "") -> HB
 		aspect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var b := GwButton.make("")
 		b.name = ["AxisModeButton", "FunctionModeButton", "TurnModeButton", "TimeModeButton"][i]
-		b.icon = GwIcons.get_icon(MODE_ICONS[i])
+		b.icon = GwIcons.get_icon(String(icons[i]))
 		b.expand_icon = true
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -325,12 +318,7 @@ func _room_entry(room_name: String, players: String, address: String = "") -> HB
 	join.name = "JoinButton"
 	join.set_meta("room_address", address)
 	if address.is_empty():
-		# **没有地址的行在原版里不存在**：房间表的键就是 `SocketAddr`
-		# （`GraphwarLanVBox::update_game_list<Iter<SocketAddr, GameInfo>>`），
-		# 所以原版永远不会画出一行"点了却没有地址"。我们的占位行是自定的，
-		# 因此这里把 Join 画出来（保真帧的形状）但**不接受点击**：
-		# 点了什么都不会发生，也不会再弹"这一行没有房间地址"（用户实测的 bug）。
-		join.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		join.disabled = true
 	else:
 		join.pressed.connect(_on_join_pressed.bind(address))
 	join_m.add_child(join)
@@ -346,8 +334,7 @@ func _room_entry(room_name: String, players: String, address: String = "") -> HB
 ## LAN 广播的 `address` 字段 / broker 的 `GameInfo.address`，两处都是同一个
 ## `host:port` 形状（`docs/24` §1.1、`docs/115` §2.2）。
 ##
-## 空地址走不到这里 —— `_room_entry` 对没有地址的行根本不接 `pressed`
-## （原版不存在这种行，见那里的注释）。这一支只留作防御。
+## 只有有地址的 Join 按钮会接到这里。
 func _on_join_pressed(address: String = "") -> void:
 	if address.is_empty():
 		return

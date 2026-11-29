@@ -1359,6 +1359,16 @@ use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND, NANOS_
 /// `scale` 用是**我方选择**（原版那次变换的实参没读到，见文件头对照表）。
 const DEFAULT_BOARD_SCALE: f64 = gp::PX_PER_UNIT;
 
+/// Adapter read of the installed original clock type. Keep its integer counter
+/// separate from its fractional reading, which can be more than one tick ahead
+/// before a long frame is caught up. No truncation or clamping constructs u32.
+fn installed_clock_snapshot() -> Option<(u32, f64)> {
+    let bus = crate::_scaffold::root_wiring::kernel_bus()?;
+    let slot = bus.borrow().wiring().tick_handler()?;
+    let handler = slot.borrow();
+    Some((handler.0.current_tick, handler.0.get_fractional_tick()))
+}
+
 // ---------------------------------------------------------------------------
 // 曲线喂点：常量与调用点（**都带地址**，见 `docs/16-client.md` §41）
 // ---------------------------------------------------------------------------
@@ -1743,6 +1753,8 @@ pub struct GraphwarPlane {
     /// 算式是**逐条复原**的 [`GraphwarTickHandler::get_fractional_tick`]（`0x519530`），
     /// 不再由场景注入一个 f64（旧实现是 `fractional_tick: f64`，`docs/16-client.md` §48.1）。
     tick_source: GraphwarTickHandler,
+    /// Live adapter reads the installed shared handler instead of this offline clock.
+    shared_clock: bool,
 
     /// 本类调过几次 `update_transform`（原版 `0x4b6147`：每次 `_draw` 一次）。
     transform_total: i64,
@@ -1806,6 +1818,7 @@ impl IControl for GraphwarPlane {
             dirty_redraws: 0,
             functions: std::collections::BTreeMap::new(),
             tick_source: GraphwarTickHandler::new(0, 0),
+            shared_clock: false,
             transform_total: 0,
             last_transform: (0.0, 0.0, 0.0, false),
             function_write_total: 0,
@@ -2128,6 +2141,7 @@ impl GraphwarPlane {
     /// **每帧推进**走 [`GraphwarPlane::drive_frame`]，不要拿这个入口当帧驱动。
     #[func]
     fn set_fractional_tick(&mut self, tick: f64) -> f64 {
+        if self.shared_clock { return self.fractional_tick(); }
         let t = if tick.is_finite() { tick.max(0.0) } else { 0.0 };
         let n = t.trunc();
         let sub = t - n;
@@ -2147,10 +2161,23 @@ impl GraphwarPlane {
         self.fractional_tick()
     }
 
+    /// Live reads use the installed handler; offline callers keep the original
+    /// explicit set_fractional_tick/drive_frame interface without changing it.
+    #[func]
+    fn use_shared_clock(&mut self, enabled: bool) {
+        self.shared_clock = enabled;
+        self.frame_tick_requests = 0;
+        self.base_mut().queue_redraw();
+    }
+
     /// 现在的 tick = **原版 `GraphwarTickHandler::get_fractional_tick`（`0x519530`）的读数**。
     #[func]
     fn fractional_tick(&self) -> f64 {
-        self.tick_source.get_fractional_tick()
+        if self.shared_clock {
+            installed_clock_snapshot().map(|(_, fractional)| fractional).unwrap_or(-1.0)
+        } else {
+            self.tick_source.get_fractional_tick()
+        }
     }
 
     /// **每帧推进时钟**（原版 `GraphwarGameClient::process` 每帧一次的那条驱动链）。
@@ -2179,6 +2206,7 @@ impl GraphwarPlane {
     /// 由 GDScript 侧每帧调 `queue_redraw`（`docs/06` §137）。
     #[func]
     fn drive_frame(&mut self, delta: f64) -> f64 {
+        if self.shared_clock { return self.fractional_tick(); }
         /// 一帧最多补几个 tick（10 s @ 60 Hz）：长卡顿后不让一帧追几千个。
         const MAX_CATCHUP_TICKS: u32 = 600;
         let (n, acc) = ticks_for_frame(self.frame_sub_nanos, delta, MAX_CATCHUP_TICKS);
@@ -2246,6 +2274,7 @@ impl GraphwarPlane {
     /// [`GraphwarPlane::take_tick_requests`] 同一形态）。
     #[func]
     fn tick_connected(&mut self) -> i64 {
+        if self.shared_clock { return 0; }
         self.tick_source.handle_connected_to_server_event();
         // 新的联机会话开始 ⇒ **有意**丢掉上一局还没被取走的计数（否则会把旧局的 `TickRequest`
         // 当成新局的发出去）。连接这一下的那条由返回值给出、**不留在** `frame_tick_requests` 里，
@@ -2279,7 +2308,7 @@ impl GraphwarPlane {
     /// 原版 `draw` 里那个 u32 tick（`0x4b6317` 的 `mov 0x58(%rbp),%ebx` = `M+0x40`）。
     #[func]
     fn integer_tick_now(&self) -> i64 {
-        self.tick_source.current_tick as i64
+        self.integer_tick()
     }
 
     /// 累计调过几次 `update_transform`（原版 `0x4b6147`）。
@@ -2776,7 +2805,11 @@ impl GraphwarPlane {
     /// 所以这里读 [`GraphwarTickHandler::current_tick`]，**不**从 f64 取整（`tick 177.9` 时
     /// 两者都是 177，但 177.9 的 f64 取整依赖浮点，原版没有这一步）。
     fn integer_tick(&self) -> i64 {
-        self.tick_source.current_tick as i64
+        if self.shared_clock {
+            installed_clock_snapshot().map(|(integer, _)| i64::from(integer)).unwrap_or(-1)
+        } else {
+            i64::from(self.tick_source.current_tick)
+        }
     }
 
     /// 原版 `update_transform`（`0x4b6147`）的落地：把 `(x, y, s, flip)` 交给每个
@@ -2859,6 +2892,23 @@ impl GraphwarPlane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_clock_keeps_integer_distinct_from_fractional_during_uncaught_up_time() {
+        use crate::_scaffold::root_wiring::{install_kernel_bus, uninstall_kernel_bus};
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        let slot = bus.borrow().wiring().tick_handler().unwrap();
+        let mut handler = GraphwarTickHandler::new(0, 0);
+        handler.current_tick = 27;
+        handler.set_now(0, NANOS_PER_TICK * 5 / 2);
+        slot.borrow_mut().0 = handler;
+        let (integer, fractional) = installed_clock_snapshot().unwrap();
+        assert_eq!(integer, 27, "only the actual counter supplies integer time");
+        assert!(fractional > 29.0 && fractional < 30.0);
+        assert_ne!(integer, fractional.trunc() as u32, "never truncate fractional time to construct the live integer");
+        uninstall_kernel_bus();
+    }
 
     /// 3 个子节点这个数字来自纯逻辑，不是本类自己写的 3。
     #[test]

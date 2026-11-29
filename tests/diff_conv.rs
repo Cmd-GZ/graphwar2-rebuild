@@ -9,7 +9,7 @@ use gw2_rebuild::_scaffold::diffconv::{
     unbalanced_brackets, ConvPredictor,
 };
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::_scaffold::replaydiff::{default_corpus_dir, Msg, Policy};
+use gw2_rebuild::_scaffold::replaydiff::{captured_execution_tick, default_corpus_dir, Msg, Policy};
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
 
 /// 回放里的一行 `FunctionInfo` / `EffectInfo` 原文，按同一口径解析。
@@ -267,6 +267,82 @@ fn killed_bot_gets_an_ash_effect_at_its_own_position() {
     q.skin.insert(7, "yellow".into());
     let (m2, _) = q.fire(1, "0.00", 0.0, 0.0, false, 100);
     assert_eq!(field(&m2, 5, "effect_type"), "DeathEffect");
+}
+
+// Adapter checks do not use Policy's time-stripped comparison. Full original
+// sampler/timing verification lives in execution_timing.rs; here the external A
+// establishes a capture-derived T and catches accidentally adding 60 twice.
+#[test]
+fn captured_origin_drives_future_ticks_and_exact_life_commit() {
+    let truth: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/windows_execution_timing_truth.json")).unwrap();
+    let case = &truth["cases"][0];
+    let active = case["observed_wire"]["activation_tick"].as_u64().unwrap() as u32;
+    let observed_active = Msg::parse_wire(&format!(
+        r#"{{"FunctionActive":{{"owner_id":1,"active_tick":{active}}}}}"#)).unwrap();
+    let execution = captured_execution_tick(&[observed_active]).unwrap();
+    assert_eq!(execution, case["derived"]["execution_tick"].as_u64().unwrap() as u32);
+    assert_eq!(captured_execution_tick(&[]), None);
+    let mut predictor = ConvPredictor::new(&[], vec![
+        Target { id: 1, x: 0.0, y: 0.0, radius: 0.5 },
+        Target { id: 7, x: 5.0, y: 0.0, radius: 0.5 },
+    ], Mode::Normal);
+    let (wire, outcome) = predictor.fire(1, "0", 0.0, 0.0, false, i64::from(execution));
+    let messages: Vec<Msg> = wire.iter().map(|line| Msg::parse_wire(line).unwrap()).collect();
+    let timestamp = |kind: &str, field: &str| {
+        messages.iter().find(|message| message.kind == kind)
+            .unwrap().get_i64(field).unwrap() as u32
+    };
+    let death = gw2_rebuild::game::indexed_result_tick(execution, outcome.hits[0].index);
+    assert_eq!(timestamp("FunctionActive", "active_tick"), active);
+    assert_eq!(timestamp("LifeQueuedDeath", "tick"), death);
+    assert_eq!(timestamp("EffectInfo", "start_tick"), death);
+    let explosion = messages.iter().find(|message| message.kind == "EffectInfo"
+        && message.get_str("effect_type").as_deref() == Some("ExplosionEffect")).unwrap();
+    assert_eq!(explosion.get_i64("start_tick"), Some(i64::from(
+        gw2_rebuild::game::indexed_result_tick(execution, outcome.retained_len))));
+    assert!(predictor.soldiers.iter().any(|target| target.id == 7));
+    // A missed bucket must remain pending; scanning <= would fail this control.
+    assert!(predictor.tick(i64::from(death.wrapping_add(1))).is_empty());
+    assert!(predictor.tick(i64::from(death.wrapping_sub(1))).is_empty());
+    assert!(predictor.soldiers.iter().any(|target| target.id == 7));
+    assert_eq!(predictor.tick(i64::from(death)), vec![
+        r#"{"LifeInfo":{"entity_id":7,"alive":false}}"#.to_string()]);
+    assert!(predictor.soldiers.iter().all(|target| target.id != 7));
+    assert!(predictor.tick(i64::from(death)).is_empty());
+}
+
+#[test]
+fn death_order_keeps_equal_indices_stable_before_tick_quantization() {
+    let mut predictor = ConvPredictor::new(&[], vec![
+        Target { id: 1, x: 0.0, y: 0.0, radius: 0.5 },
+        Target { id: 7, x: 5.1, y: 0.0, radius: 0.5 },
+        Target { id: 9, x: 5.0, y: 0.0, radius: 0.5 },
+        Target { id: 8, x: 5.0, y: 0.0, radius: 0.5 },
+    ], Mode::Normal);
+    let (wire, _) = predictor.fire(1, "0", 0.0, 0.0, false, 100);
+    let deaths: Vec<Msg> = wire.iter().map(|line| Msg::parse_wire(line).unwrap())
+        .filter(|message| message.kind == "LifeQueuedDeath").collect();
+    assert_eq!(deaths.iter().map(|message| message.get_i64("entity_id").unwrap()).collect::<Vec<_>>(),
+        vec![9, 8, 7]);
+    assert_eq!(deaths[0].get_i64("tick"), deaths[2].get_i64("tick"),
+        "full indices must remain ordered even when /30 maps them to one tick");
+}
+
+#[test]
+fn real_hole_waits_for_its_exact_tick_instead_of_fire_or_fixed_delay() {
+    let mut predictor = ConvPredictor::new(&[(5.0, 0.0, 1.0)], vec![], Mode::Normal);
+    let (wire, first) = predictor.fire(1, "0", 0.0, 0.0, false, 100);
+    let hole = wire.iter().map(|line| Msg::parse_wire(line).unwrap())
+        .find(|message| message.kind == "QueueDestroyObstacle").unwrap().get_i64("tick").unwrap();
+    assert!(first.blocked);
+    assert_eq!(hole, i64::from(gw2_rebuild::game::indexed_result_tick(100, first.stop_index.unwrap())));
+    assert!(predictor.tick(hole + 1).is_empty(), "missed bucket must not be drained late");
+    let (_, before) = predictor.fire(1, "0", 0.0, 0.0, false, 100);
+    assert_eq!(before.stop, first.stop, "fire only queues the hole");
+    assert!(predictor.tick(hole).iter().any(|line| line.contains("DestroyObstacle")));
+    let (_, after) = predictor.fire(1, "0", 0.0, 0.0, false, hole);
+    assert!(after.stop.0 > first.stop.0, "the exact bucket commits the real mask change");
 }
 
 // ---------------------------------------------------------------------------

@@ -286,11 +286,16 @@ fn parse_tokens(s: &str) -> Vec<Token> {
         .collect()
 }
 
-/// 读 `fixtures/path.tsv`（224 条 = 14 表达式 × 4 参数 × 2 flip × 2 模式）。
+/// 读目标平台原版真值（224 条 = 14 表达式 × 4 参数 × 2 flip × 2 模式）。
+/// Windows x64 使用直接原版 DLL 对拍生成的 windows_path.tsv；其他平台保留 Linux oracle。
 pub fn fixture_cases() -> Vec<Case> {
     let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     p.push("fixtures");
-    p.push("path.tsv");
+    p.push(if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        "windows_path.tsv"
+    } else {
+        "path.tsv"
+    });
     let text = fs::read_to_string(&p).unwrap_or_else(|e| panic!("读取 {} 失败: {e}", p.display()));
     let mut out = Vec::new();
     for line in text.lines().filter(|l| !l.is_empty()) {

@@ -498,9 +498,10 @@ fn m_div(a: f64, b: f64) -> f64 {
     a / b
 }
 
-/// 幂：`powf` 的 NaN/inf 行为与原实现一致（负底 + 分数指数 -> NaN）。
+/// Windows 使用原版 MinGW 数值路径；其他平台保留标准数学运行时。
+/// 直接原版数值对拍见 `fixtures/windows_math_truth.tsv`。
 fn m_pow(a: f64, b: f64) -> f64 {
-    a.powf(b)
+    crate::_scaffold::windows_math::pow(a, b)
 }
 
 /// `log10`：**就是 libm 的 `log10`**（二进制 tag 10 → GOT `0x9bc270` = `log10`）。
@@ -511,12 +512,12 @@ fn m_pow(a: f64, b: f64) -> f64 {
 /// 是**抛异常**、被 `_safe` 兜成 NaN；真 libm 是**返回 `-inf`**。
 /// 也就是说那一条是 **oracle 的假象**，不是二进制的行为。
 pub(crate) fn m_log10(v: f64) -> f64 {
-    v.log10()
+    crate::_scaffold::windows_math::log10(v)
 }
 
 /// 自然对数：同 [`m_log10`]（tag 11 → GOT `0x9bbec0` = libm `log`）。
 pub(crate) fn m_ln(v: f64) -> f64 {
-    v.ln()
+    crate::_scaffold::windows_math::ln(v)
 }
 
 /// 前缀序列求值。`dy` 在游戏里永远传 0。
@@ -538,13 +539,13 @@ fn ev(tokens: &[Token], i: &mut usize, x: f64, y: f64, dy: f64) -> f64 {
         Const => return t.value,
         UnaryMinus => return -ev(tokens, i, x, y, dy),
         Sqrt => return m_sqrt(ev(tokens, i, x, y, dy)),
-        Log => return m_log10(ev(tokens, i, x, y, dy)), // log10，且 0 -> NaN
+        Log => return m_log10(ev(tokens, i, x, y, dy)), // log10，0 -> -inf
         Ln => return m_ln(ev(tokens, i, x, y, dy)),
-        Exp => return ev(tokens, i, x, y, dy).exp(),
+        Exp => return crate::_scaffold::windows_math::exp(ev(tokens, i, x, y, dy)),
         Abs => return ev(tokens, i, x, y, dy).abs(),
-        Sin => return ev(tokens, i, x, y, dy).sin(),
-        Cos => return ev(tokens, i, x, y, dy).cos(),
-        Tan => return ev(tokens, i, x, y, dy).tan(),
+        Sin => return crate::_scaffold::windows_math::sin(ev(tokens, i, x, y, dy)),
+        Cos => return crate::_scaffold::windows_math::cos(ev(tokens, i, x, y, dy)),
+        Tan => return crate::_scaffold::windows_math::tan(ev(tokens, i, x, y, dy)),
         _ => {}
     }
     let a = ev(tokens, i, x, y, dy);
@@ -875,11 +876,11 @@ impl MathFunction {
                 Sqrt => m_sqrt(a),
                 Log => m_log10(a),
                 Ln => m_ln(a),
-                Exp => a.exp(),
+                Exp => crate::_scaffold::windows_math::exp(a),
                 Abs => a.abs(),
-                Sin => a.sin(),
-                Cos => a.cos(),
-                Tan => a.tan(),
+                Sin => crate::_scaffold::windows_math::sin(a),
+                Cos => crate::_scaffold::windows_math::cos(a),
+                Tan => crate::_scaffold::windows_math::tan(a),
                 Const => t.value,
                 // 原版这里是 `_ => panic!("Invalid token ")`：`LeftBracket`/`RightBracket`
                 // 永远走不到（调用方的 leaf 判定先返回），但 match 的兜底臂在机器码里
@@ -1342,6 +1343,11 @@ mod remove_offset_tests {
 mod simplify_tests {
     use super::*;
 
+    // Windows truth is called directly from the SHA-pinned Windows DLL; the
+    // Linux oracle remains unchanged for other targets (tools/windows_path_probe.py).
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    const TRUTH: &str = include_str!("../fixtures/windows_simplify_truth.tsv");
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
     const TRUTH: &str = include_str!("../fixtures/simplify_truth.tsv");
 
     fn tag_of(v: u64) -> Function {

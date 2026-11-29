@@ -1,1 +1,1 @@
-src/views/TimerContainer.gd
+extends "res://src/views/TimerContainer.gd"

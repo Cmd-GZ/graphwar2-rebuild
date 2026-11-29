@@ -20,19 +20,21 @@
 //!   只能靠**夹具种子**挑一局 AI 真能打死人的（AI 的适应度里含掩膜
 //!   `graphwar_function_evolutionator::ScoringContext.mask`，障碍一多就可能僵成"AI 一直贴着墙打"）。
 //!
-//! ## 为什么种子换过一次（`[11;32]` → `[53;32]`，只换 2、3 两条）
+//! ## AI 完局种子是测试的正对照前提，不是原版外部真值
 //!
-//! `src/game.rs::fire` 的步长从写死的 `0.5` 改成 `SERVER_STEP`（0.01）之后
-//! （`docs/136`：step=0.01 时 `end_x` 逐位相同 605/739，0.5 只有 27/739），
-//! **0.5 粗到会隧穿障碍**：以前那两条测试是靠"穿过墙"才打中人的。现在墙真的挡住，
-//! `[11;32]`（9 个障碍）下 AI 打到第 20 回合也没死人 ⇒ `assert!(ended)` 红。
+//! 这两条电脑玩家用例必须选一局在原有 20 回合上限内真正结束、且至少覆盖 4 回合的局面。
+//! 固定 seed 只让这项前提可复现；评分修正后，AI 选解可以改变，旧 seed 不保证仍会完局。
 //!
-//! 换种子的依据不是试出来的手气，而是 `search_ai_seed`（本文件末尾，`#[ignore]`）：
-//! 它先按 `[k;32]`（k = 0..=63）**纯计算**出障碍数（`ChaCha12` + `graphwar_level_generator::generate`，
-//! 与 `graphwar_game_server` 开局同一条），再对障碍最少的若干个真的跑一局 AI-vs-AI。
-//! 实测：`[53;32]` = **1 个障碍、第 6 回合 3 人阵亡、EndingGame**（最快完局）；
-//! `[62;32]` = 0 障碍、12 回合；而 3 个障碍的几颗种子全都 20 回合只死 2 人（僵局）。
-//! 断言**一条没改**（仍是"能打死敌人并触发 `EndingGame`"，测试 2 还要求"必须有死人"）。
+//! 第一轮 `[11;32]` → `[53;32]` 是因 `fire` 从粗步长 0.5 改成 `SERVER_STEP`（0.01），
+//! 消除了穿墙命中（`docs/136`）。旧评分下 `[53;32]` 曾在第 6 回合结束；这只是当时的自有正例。
+//! 2026-11-30 按原 Windows 指令把 Normal 复杂度改为实际修正后树长 `source_len + 2`
+//! （`fixtures/windows_normal_fitness_truth.json`）后，它打满 20 回合仅两人死亡，未有 `EndingGame`。
+//! 因未完局，服务端会继续广播第 21 回合，不能把这解释为轮转日志少读了一项，更不能改回错误评分。
+//!
+//! 本文件末尾既有 `search_ai_seed` 先给 0..=63 的重复字节种子计算障碍数，再只对最少的
+//! 六个跑 actual TCP AI-vs-AI，每局仍限 20 回合。当前实测：30/62/53/34/55 均未完局；
+//! `[58;32]` 有 3 个障碍，第 7 回合发生 `EndingGame`，累计两次真实死亡事件，服务端记录 7 回合。
+//! 因此 2、3 两例共同固定 `[58;32]`；保留轮转、真实死亡、非空函数往返、修正精度及日志一致性的全部断言。
 use gw2_rebuild::graphwar_game_server::{serve_stream, serve_stream_logged, Config, TurnLog};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -111,7 +113,7 @@ struct Board {
     owner: BTreeMap<i64, i64>,
     /// `TeamInfo`：实体 → 队伍名（`Team1` / `Team2`）。
     team: BTreeMap<i64, String>,
-    /// 还活着的士兵（`LifeQueuedDeath` 会把他们拿掉）。
+    /// 还活着的士兵（只由到点的 `LifeInfo{alive:false}` 拿掉，QueuedDeath 只是预告）。
     alive: BTreeSet<i64>,
     /// `AddObstacle` 的顺序表。
     obstacles: Vec<(f64, f64, f64)>,
@@ -147,7 +149,7 @@ impl Board {
                         gw2_rebuild::_scaffold::protocol::get_f64(&rm, "radius").unwrap(),
                     ));
                 }
-                "LifeQueuedDeath" => {
+                "LifeInfo" if gw2_rebuild::_scaffold::protocol::get_bool(&rm, "alive") == Some(false) => {
                     let id = gw2_rebuild::_scaffold::protocol::get_int(&rm, "entity_id").unwrap();
                     self.alive.remove(&id);
                 }
@@ -434,12 +436,12 @@ fn plays_a_full_match_over_tcp() {
 ///
 /// 客户端很笨（每题都 `"0.00"`）—— 电脑玩家的函数由**服务端的 AI** 决定，
 /// 客户端的文本根本不生效（`docs/127` §5），所以这条测试完全可复现：同一 seed ⇒ 同一局。
-/// 种子怎么挑的、为什么必须是 `[53;32]`，见文件头与 `search_ai_seed`。
+/// 当前完局正对照 `[58;32]` 的选择与旧 seed 失效原因，见文件头与 `search_ai_seed`。
 #[test]
 fn rotation_and_ai_are_wired_over_tcp() {
     let cfg = Config {
-        // `[53;32]`：`search_ai_seed` 实测的"AI 真能打死人"的种子（1 个障碍、第 6 回合完局）。
-        seed: [53u8; 32],
+        // 实际修正后树长计分下，bounded actual TCP search：3 障碍、7 回合、2 死亡、EndingGame。
+        seed: [58u8; 32],
         // 两个玩家都是电脑玩家 ⇒ 每回合都会为该士兵跑一次进化。
         bot_players: vec![229, 230],
         // 不限时：预算一旦是墙钟，截断点就与机器速度有关（`docs/06` §17.2 B 类），
@@ -523,10 +525,11 @@ fn rotation_and_ai_are_wired_over_tcp() {
         if got.is_empty() {
             break;
         }
-        // 死亡从报文里取（不猜）：本回合谁被打死了，就把他从存活集里去掉。
+        // legacy fast-drive 已交付每个整数 tick；只按实际 LifeInfo 死亡提交更新存活集。
         for m in &got {
             if let Some(rm) = gw2_rebuild::_scaffold::protocol::parse_message(m) {
-                if rm.kind == "LifeQueuedDeath" {
+                if rm.kind == "LifeInfo"
+                    && gw2_rebuild::_scaffold::protocol::get_bool(&rm, "alive") == Some(false) {
                     let id = gw2_rebuild::_scaffold::protocol::get_int(&rm, "entity_id").unwrap();
                     deaths.push(id);
                     alive.remove(&id);
@@ -606,8 +609,8 @@ fn rotation_and_ai_are_wired_over_tcp() {
 #[test]
 fn ai_functions_are_broadcast_and_round_trip_over_tcp() {
     let cfg = Config {
-        // 同 `rotation_and_ai_are_wired_over_tcp`：`[53;32]` 是 AI 真能打死人的种子。
-        seed: [53u8; 32],
+        // 与轮转用例共用已通过当前评分下 actual TCP 完局搜索的正对照。
+        seed: [58u8; 32],
         bot_players: vec![229, 230],
         ai_budget_secs: None,
         ..Default::default()
@@ -645,6 +648,7 @@ fn ai_functions_are_broadcast_and_round_trip_over_tcp() {
 
     let mut turns: Vec<i64> = Vec::new();
     let mut texts: Vec<String> = Vec::new();
+    let mut ended = false;
     for _ in 0..20 {
         let Some(pid) = read_who(&batch) else { break };
         let sid = read_whom(&batch, pid).expect("TurnInfo 应带 soldier_id");
@@ -728,11 +732,13 @@ fn ai_functions_are_broadcast_and_round_trip_over_tcp() {
         assert_eq!(frac.len(), 3, "修正常数必须是三位小数：{tail:?}");
 
         if got.iter().any(|m| m.contains("EndingGame")) {
+            ended = true;
             break;
         }
         batch = got;
     }
 
+    assert!(ended, "AI 完局 seed 的正对照前提失效：20 回合内必须收到真实 EndingGame");
     assert!(turns.len() >= 4, "只打了 {} 回合，断言覆盖不足", turns.len());
     drop(client); // 先关连接：对局没打完时服务端仍在 read_frame 里，join 会挂死
     let log = server.join().unwrap().unwrap();
@@ -885,7 +891,8 @@ fn search_ai_seed() {
             turns += 1;
             for m in &got {
                 if let Some(rm) = gw2_rebuild::_scaffold::protocol::parse_message(m) {
-                    if rm.kind == "LifeQueuedDeath" {
+                    if rm.kind == "LifeInfo"
+                        && gw2_rebuild::_scaffold::protocol::get_bool(&rm, "alive") == Some(false) {
                         deaths += 1;
                     }
                 }

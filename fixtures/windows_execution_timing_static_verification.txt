@@ -1,0 +1,4 @@
+PASS original SHA256 ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8
+PASS 98 original instruction anchors; queue/small-sorter/batch/TickReply range SHA256; 146 checks
+PASS 8 hole/explosion boundary controls: Istop 29/30/59/60 with normal and wrapping T
+Static-only: no DLL loading, ABI smoke or sampler cases repeated. No files written.

@@ -418,8 +418,10 @@ func _initialize() -> void:
 		"graphics.replayed=3", "graphics.outbox_after_replay=6", "graphics.removed=3",
 		"graphics.present_after=false", "graphics.outbox_after_remove=0",
 		"graphics.subs=2",
-		# ⑲ FunctionHistoryRecorder（任务 77）：tag 35 才收、None 丢、发 0 条
-		"history.recorded=true", "history.len=1", "history.first=x,0xff0000,9045",
+		# ⑲ FunctionHistoryRecorder：Windows evidence stores player/soldier IDs,
+		# not RGB. Fixed probe ownership is soldier 9045 -> player 9044.
+		# Evidence: fixtures/windows_function_history_evidence.json, offsets 0x18/0x1c.
+		"history.recorded=true", "history.len=1", "history.first=x,9044,9045",
 		"history.wrong_tag=false", "history.none_text=false",
 		"history.len_after_rejected=1", "history.emitted=0", "history.subs=1",
 		# ⑳ ComputerPlayerManager（任务 79）：5 条身份请求 + state 3→1→3

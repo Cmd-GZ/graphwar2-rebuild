@@ -17,12 +17,9 @@ class_name GwBrokerClient
 ## 即：连上先报版本，broker 把当前房间表**逐条**推回来；房间消失时是
 ## `GameRemoved{game_address}`（**该条从未抓到过真实报文**，见 `docs/115` §2.3）。
 ##
-## # 我们不做的事
-##
-## 原版的 broker 地址默认来自 `https://graphwar.com/graphwar_II_ip.txt`。
-## **本项目不发任何外网请求**：地址只能由 `GW2_BROKER_ADDR` 环境变量或界面侧显式
-## 指定（`App.net.set_broker_address()`），默认空 = 不发、不连。
-## 于是"Global 页默认显示 4 条占位"这件事仍然成立（`docs/129` §4.4 的真帧口径）。
+## broker 地址由 `GwNet` 从原版 HTTPS 地址异步发现，或使用显式覆盖。
+## 版本串有二进制证据（`server_broker_request_connection.rs::VERSION`），
+## system 使用当前平台的小写名称；不把 Linux 抓包中的平台抄到 Windows。
 
 signal rooms_changed
 signal opened                        ## 连上并已发出 VersionInfo
@@ -30,6 +27,7 @@ signal failed(reason: String)
 
 ## 帮助文本里的示例端口（观测，`docs/115` §6.1 / `src/_scaffold/broker.rs::DEFAULT_PORT`）。
 const DEFAULT_PORT := 42970
+const PROTOCOL_VERSION := "2.0.60"
 
 ## "idle" | "connecting" | "browsing" | "failed"
 var state := "idle"
@@ -73,12 +71,16 @@ func poll(delta: float) -> void:
 		_link.poll(delta)
 
 
+static func version_info() -> String:
+	return GwNetFrame.message("VersionInfo", '{"version":%s,"system":%s}' % [
+		GwNetFrame.json_string(PROTOCOL_VERSION), GwNetFrame.json_string(OS.get_name().to_lower())])
+
+
 func _on_connected() -> void:
+	if not _link.send_text(version_info()):
+		_on_link_failed("Could not send global server version: %s" % _link.last_error)
+		return
 	state = "browsing"
-	# 逐字节发抓包原文（含 version="2.0.60"）：broker 侧只把它当"会话第一帧"。
-	# ⚠️ 我们自己的客户端版本是 `main.gd::CLIENT_VERSION`，这里**故意**用原版原文，
-	# 属"为了与原版/broker 会话形态一致"的有意偏离，记录在 docs/134 §5。
-	_link.send_text(GwWireSamples.VERSION_INFO)
 	opened.emit()
 
 
@@ -115,15 +117,18 @@ static func _same(a: Dictionary, b: Dictionary) -> bool:
 
 
 func _on_link_failed(reason: String) -> void:
+	if _link != null:
+		_link.shutdown()
+		_link = null
 	state = "failed"
 	last_error = reason
+	_rooms.clear()
+	rooms_changed.emit()
 	failed.emit(reason)
 
 
 func _on_link_closed(reason: String) -> void:
-	if state == "browsing":
-		state = "idle"
-		last_error = reason
+	_on_link_failed("Global server disconnected: %s" % reason)
 
 
 ## 房间表（按 `address` 排序 —— **本项目选择**，原版顺序未知）。

@@ -16,8 +16,9 @@
 //!
 //! 原版 `libgraphwarrust.so` 里没有 `GwLanV6`：`GraphwarLanBroadcasterV6` 自己持有
 //! `socket2` 的 UDP socket（字段 `+0xb8` = fd），收包就在它的 `process` 里。
-//! 我们的客户端不能用 Rust 侧 socket（`AGENTS.md` §0.4 的仿制品形态），
-//! 所以这里把"**表 + 时间闸 + 解析**"留在 Rust，socket 由 Godot 侧持有。
+//! Windows Godot sockets discard IPv6 scope IDs on send/receive. This scaffold
+//! now owns the scoped native UDP transport as well; the original pure model
+//! still owns parsing, sender keys, TTL and the broadcast time gate.
 //!
 //! # 键是谁（这是改前的一个**语义错**）
 //!
@@ -42,7 +43,9 @@
 //! `now_ms` 是**调用方推进的毫秒时钟**（`.gd` 的 `_clock_ms`，由 `poll(delta_ms)` 累加，
 //! 不读墙钟）—— 这样自检与截图基准可复现。本类把它映射到 `Instant`（`t0 + now_ms`）。
 
-use std::net::{IpAddr, SocketAddr};
+use std::io;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
+use socket2::{Domain, Protocol, Socket, Type};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
@@ -64,6 +67,11 @@ pub struct GwLanV6 {
     ingests: i64,
     /// 过期删掉多少条（诊断口）。
     expired_total: i64,
+    // Engine IP_Address drops IPv6 scope IDs on Windows. Keep scoped socket I/O
+    // here, while the original pure model still owns the table and time gates.
+    socket: Option<UdpSocket>,
+    multicast_targets: Vec<SocketAddrV6>,
+    socket_error: String,
 }
 
 #[godot_api]
@@ -76,6 +84,9 @@ impl IRefCounted for GwLanV6 {
             t0: Instant::now(),
             ingests: 0,
             expired_total: 0,
+            socket: None,
+            multicast_targets: Vec::new(),
+            socket_error: String::new(),
         }
     }
 }
@@ -103,31 +114,10 @@ fn parse_peer(s: &str) -> Option<SocketAddr> {
     Some(SocketAddr::new(ip, port))
 }
 
-/// `time_mode` 必须是 `Timer<正整数><s|m>` 形状 —— 否则**整条丢弃**。
-///
-/// ⚠️ **推断**（不是逐位）：`docs/115` §5.3 的变体 E 观测到原版客户端**丢弃**了
-/// `"Timers1m"` 那条广播（合法形状的 5 个变体里只有它被丢）。最自然的解释是
-/// `time_mode` 在 Rust 侧反序列化成枚举、非法字符串让整条解析失败；但**判定发生在
-/// 哪一层没有观测到**。这条规则改前写在 `client/src/net/discovery.gd`，
-/// T67 原样搬到这里（只有一处，且注释里标着它是推断）。
-///
-/// 缺的证据：`game_info` 反序列化点的 `deserialize_enum` 调用与错误分支。
+/// The actual recovered enum includes TimerInf, which the former inferred
+/// Timer<digits><s|m> guard rejected despite valid serde parsing.
 fn is_known_time_mode(s: &str) -> bool {
-    let Some(rest) = s.strip_prefix("Timer") else {
-        return false;
-    };
-    let mut chars = rest.chars();
-    let Some(unit) = rest.chars().last() else {
-        return false;
-    };
-    if unit != 's' && unit != 'm' {
-        return false;
-    }
-    let digits: String = rest.chars().take(rest.chars().count() - 1).collect();
-    if digits.is_empty() || chars.next().is_none() {
-        return false;
-    }
-    digits.chars().all(|c| c.is_ascii_digit()) && digits.parse::<u32>().map(|n| n > 0).unwrap_or(false)
+    crate::graphwar_mode_manager::TimeMode::from_str(s).is_some()
 }
 
 /// 一条 `Broadcast` → GDScript 字典（**键名与改前 `.gd` 的行逐字一致**，调用方零改动）。
@@ -151,8 +141,120 @@ fn row_dict(from: &SocketAddr, info: &Broadcast, now_ms: i64, seen_ms: i64) -> V
     d
 }
 
+impl GwLanV6 {
+    fn receive_room(&mut self, from: SocketAddr, raw: &[u8], now_ms: i64) -> bool {
+        let Ok(text) = std::str::from_utf8(raw) else { return false; };
+        let Some(info) = Broadcast::parse(text.trim()) else { return false; };
+        let Ok(advertised) = info.address.parse::<SocketAddr>() else { return false; };
+        if !self.inner.ingest(from, raw, at(self.t0, now_ms)) { return false; }
+        // Original Windows process VA 0x1801913d6..0x18019143c copies the
+        // sender IP/scope into GameInfo.address and substitutes the payload port.
+        let mut join_addr = from;
+        join_addr.set_port(advertised.port());
+        self.inner.rooms.get_mut(&from).unwrap().info.address = join_addr.to_string();
+        self.ingests += 1;
+        true
+    }
+}
+
 #[godot_api]
 impl GwLanV6 {
+    /// Real scoped IPv6 multicast transport. socket2 is already used by the host
+    /// listener; no extra dependency or change to the original pure model.
+    #[func]
+    fn open_socket(&mut self, port: i64, interfaces: PackedInt32Array) -> VarDictionary {
+        self.socket = None;
+        self.inner.bound_port = None;
+        self.multicast_targets.clear();
+        self.socket_error.clear();
+        let opened = (|| -> io::Result<(UdpSocket, Vec<SocketAddrV6>)> {
+            let port = u16::try_from(port).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid LAN port"))?;
+            let sock = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+            sock.set_only_v6(false)?;
+            sock.set_reuse_address(true)?;
+            sock.bind(&SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0)).into())?;
+            sock.set_nonblocking(true)?;
+            sock.set_multicast_loop_v6(true)?;
+            let socket: UdpSocket = sock.into();
+            let actual_port = socket.local_addr()?.port();
+            let group: Ipv6Addr = lan::GROUP_ADDR_V6.parse().unwrap();
+            let mut targets = Vec::new();
+            for index in interfaces.as_slice().iter().copied().filter(|i| *i > 0) {
+                if socket.join_multicast_v6(&group, index as u32).is_ok() {
+                    targets.push(SocketAddrV6::new(group, actual_port, 0, index as u32));
+                }
+            }
+            if targets.is_empty() {
+                return Err(io::Error::new(io::ErrorKind::AddrNotAvailable, "no IPv6 interface could join ff02::1"));
+            }
+            Ok((socket, targets))
+        })();
+        let mut out = VarDictionary::new();
+        match opened {
+            Ok((socket, targets)) => {
+                let port = socket.local_addr().unwrap().port();
+                self.inner.bound_port = Some(port);
+                self.multicast_targets = targets;
+                out.set("ok", true);
+                out.set("port", port as i64);
+                out.set("interfaces", self.multicast_targets.len() as i64);
+                self.socket = Some(socket);
+            }
+            Err(e) => { self.socket_error = e.to_string(); out.set("ok", false); }
+        }
+        out.set("error", &GString::from(self.socket_error.as_str()));
+        out
+    }
+
+    #[func]
+    fn receive_packets(&mut self, now_ms: i64) -> i64 {
+        let mut count = 0;
+        let mut buf = [0u8; lan::RECV_BUF + 1];
+        loop {
+            let Some(socket) = self.socket.as_ref() else { break; };
+            match socket.recv_from(&mut buf) {
+                Ok((n, from)) => {
+                    count += 1;
+                    let from = match from {
+                        SocketAddr::V6(v6) => v6.ip().to_ipv4_mapped()
+                            .map(|v4| SocketAddr::new(v4.into(), v6.port())).unwrap_or(from),
+                        _ => from,
+                    };
+                    self.receive_room(from, &buf[..n], now_ms);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => { self.socket_error = e.to_string(); break; }
+            }
+        }
+        count
+    }
+
+    /// Send one datagram on every joined interface, preserving its scope ID.
+    #[func]
+    fn send_broadcast(&mut self) -> i64 {
+        let Some(socket) = self.socket.as_ref() else { return 0; };
+        let Some(payload) = self.inner.broadcast_payload() else { return 0; };
+        let mut sent = 0;
+        let mut error = String::new();
+        for target in &self.multicast_targets {
+            match socket.send_to(payload.as_bytes(), target) {
+                Ok(_) => sent += 1,
+                Err(e) => error = e.to_string(),
+            }
+        }
+        self.socket_error = if sent > 0 { String::new() } else { error };
+        sent
+    }
+
+    #[func]
+    fn socket_error(&self) -> GString { GString::from(self.socket_error.as_str()) }
+
+    #[func]
+    fn clear_room_info(&mut self) {
+        self.inner.room_info = None;
+        self.inner.last_broadcast = None;
+    }
+
     /// 记一次 bind（真 socket 在 `.gd` 建；这一步只复现原版 `start` 的状态迁移）。
     ///
     /// 返回 `true` = 从"没 bind"变成"bind 了"（第二次调用 no-op，与原版 `start` 一致）。
@@ -168,6 +270,9 @@ impl GwLanV6 {
         self.inner.rooms.clear();
         self.inner.bound_port = None;
         self.inner.last_broadcast = None;
+        self.inner.room_info = None;
+        self.socket = None;
+        self.multicast_targets.clear();
     }
 
     /// 端口冲突时也要能"假装没 bind"（`.gd` 的 bind 失败分支用）。
@@ -194,32 +299,7 @@ impl GwLanV6 {
         let Some(addr) = parse_peer(&from.to_string()) else {
             return false;
         };
-        let raw = bytes.to_vec();
-        // 受控实验（`docs/archive/115` §5.3）的两条结论都落在**解析层**：
-        // ① 变体 B（事件外壳）/ 变体 D（`{"game_info":…}`）—— `Broadcast::parse` 在 T76 之后
-        //    只认**顶层** 9 字段（字段读取不下钻）⇒ 这两条直接 `None`。T67 曾在这里补一道
-        //    具名闸 `is_bare_object()`（"裸对象里没有 `{`"），T76 把它删了：正确修法在
-        //    `protocol.rs`，而且那道形状闸会**误拒**房名里带 `{` 的合法广播（推断级缺陷）。
-        // ② 变体 E（`"Timers1m"`）—— `TimeMode::from_str` 严格（T66）⇒ 也是 `None`。
-        // 判据发生在**入表之前**，所以被丢的报文既不建行、也不刷新已有行的 `seen_at`。
-        let Ok(text) = std::str::from_utf8(&raw) else {
-            return false;
-        };
-        let Some(info) = Broadcast::parse(text.trim()) else {
-            return false;
-        };
-        // `is_known_time_mode` 保留为**第二道形状闸**：它的档位是"推断"（判定发生在哪一层
-        // 没有观测到），但行为与原版受控实验一致（`docs/06` §118.3 末段）。T66 之后它对
-        // 已知枚举名恒真 —— 即恒不改变行为，只是把推断写在一处。
-        if !is_known_time_mode(info.time_mode.as_str()) {
-            return false;
-        }
-        let t = at(self.t0, now_ms);
-        let ok = self.inner.ingest(addr, &raw, t);
-        if ok {
-            self.ingests += 1;
-        }
-        ok
+        self.receive_room(addr, bytes.as_slice(), now_ms)
     }
 
     /// TTL 过期清理（原版 `0x3de654`…`0x3de7a0`；判据 `secs >= 10`，`0x3de6e4 cmp x0,#0xa`）。
@@ -351,10 +431,7 @@ impl GwLanV6 {
         GString::from(lan::local_broadcast_address(p).as_str())
     }
 
-    /// `time_mode` 是不是已知形状（`Timer<正整数><s|m>`）。
-    ///
-    /// ⚠️ **推断**：见 [`is_known_time_mode`] 的文档（依据是 `docs/115` §5.3 变体 E
-    /// "带 `Timers1m` 的报文被原版丢弃"）。
+    /// Whether this is one of the recovered TimeMode enum names, including TimerInf.
     #[func]
     fn time_mode_known(s: GString) -> bool {
         is_known_time_mode(s.to_string().as_str())

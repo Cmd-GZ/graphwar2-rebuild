@@ -65,29 +65,23 @@ var net: GwNet
 ## 当前是否在**联机对局**里。置真的唯一入口是 `GwNet.joined`。
 var online := false
 ## 联机对局里服务端那份快照（`GwNetSession.snapshot()`）。
-##
-## ⚠️ PlayScreen 目前**还没有**读它：它的士兵/障碍是按本地规则摆的
-## （`play_screen.gd::begin_match` 里"非战役 ⇒ 没有障碍"那条注释）。联机要真正同屏，
-## PlayScreen 侧需要改读这个字典 —— 交接内容在 `docs/134` §6。
+## PlayScreen 的联机分支读取实际远端实体、位置、障碍、模式和弹道事件；
+## 不用本地随机摆位替代服务器数据。
 var online_room := {}
 ## 最近一次联机错误（人话；自检与排障读它，不显示在界面上）。
 var net_error := ""
 
-## 本机开着的房间（`{}` = 没开）。
-##
-## # 为什么要单独一个对象（docs/144 §1）
-##
-## 原版的大厅列表**不是缓存**：`GraphwarLanVBox::process` 每帧从两个活的数据源
-## （`GraphwarLanBroadcasterV6` / `GraphwarServerBrokerHandler` 各自的 `GameInfo` 表）
-## 里重取一次，取不到就把那一行删掉。我们这一侧没有广播器（`src/` 不动，`docs/134`），
-## 所以"自己的房间"只能由这个对象代表；它的生命周期就是原版
-## `start_lan_broadcaster()` / `stop_lan_broadcaster()` 的生命周期：
-## `create_game` 时开、离开大厅或对局时收（`exit_lan_lobby` 那一支会
-## `stop_lan_broadcaster() + stop_server_broker_handler()`，见 docs/144 §1）。
-##
-## **以前没有这个对象**：大厅直接用 `state.players` 拼一行"我的房间"，而 `state.players`
-## 是**对局状态**、退出对局时不清 ⇒ 上一把的房间一直挂在列表里（用户实测 bug）。
+## The owned room exists only while net holds a bound host listener.
+## Its displayed roster/settings come from the same real session as remote rooms.
 var local_room := {}
+var _media_export_controller: RefCounted = null
+var _media_exporting := false
+## A campaign uses the real private loopback session. Its identity is independent
+## of the online transport flag and survives each authoritative room refresh.
+var _campaign_level := -1
+var _campaign_session: GwNetSession = null
+var _campaign_start_requested := false
+var _campaign_result_reported := false
 
 # ---------------------------------------------------------------- 音频接线
 #
@@ -129,6 +123,7 @@ func _install_net() -> void:
 	net.game_started.connect(_on_net_game_started)
 	net.ended.connect(_on_net_ended)
 	net.rooms_changed.connect(_on_net_rooms_changed)
+	net.room_changed.connect(_on_net_room_changed)
 	var err := net.lan_listen(GwLanDiscovery.DEFAULT_PORT)
 	if err != OK:
 		print("[gw2/net] LAN 发现未启用：%s" % String(net.lan.last_error))
@@ -283,20 +278,12 @@ func command(cmd: String) -> void:
 			_refresh("LanLobby")
 		GwCommands.SHOW_GLOBAL:
 			room_list_mode = "global"
-			# 公网列表 = broker 的房间表（`docs/115`）。地址没配就**不连**
-			# （原版默认从 graphwar.com 取，本项目不发外网请求），此时页面仍显示占位行。
+			# 公网列表来自 broker；默认先查询官方 HTTPS 地址，显式配置可覆盖。
 			if net != null:
 				net.browse_global()
 			_refresh("LanLobby")
 		GwCommands.CREATE_GAME:
-			state.reset_lan()
-			state.add_human(store.profile.name, store.profile.skin, store.profile.face, store.profile.hat)
-			# 原版这一支是 `start_server() + start_lan_broadcaster() + start_server_broker_handler()`
-			# （`GraphwarRootNode::process_button_pressed` 的 create_game 分支，docs/144 §1）：
-			# 房间从这一刻开始存在，并进 LAN 表/公网表。
 			_open_local_room()
-			changed()
-			_enter("GameSetup")
 		GwCommands.JOIN_IP:
 			open_popup("JoinIpPopUp")
 		GwCommands.JOIN_JOIN_IP:
@@ -310,12 +297,15 @@ func command(cmd: String) -> void:
 			close_popup("DisconnectedPopUp")
 			# 断线后还留在对局界面是没有意义的（那边没有任何服务器数据可显示）：
 			# 回主菜单。**本轮自定**，原版断线后停在哪一屏未观测。
-			if current_screen == "PlayScreen" and not online:
+			if current_screen in ["PlayScreen", "GameSetup"] and not online:
 				_leave_to_main_menu()
 		# --- 对局设置 ---
 		GwCommands.LOCK_GAME:
-			state.locked = not state.locked
-			_refresh("GameSetup")
+			if online:
+				send_room_request("LockRequest", {"lock": not state.locked})
+			else:
+				state.locked = not state.locked
+				_refresh("GameSetup")
 		GwCommands.ADD_BOT:
 			open_popup("AddBotPopUp")
 		GwCommands.CANCEL_ADD_BOT:
@@ -350,14 +340,12 @@ func command(cmd: String) -> void:
 			_sfx(SFX_FIRE)
 		GwCommands.PLAY_REPLAY:
 			_play_replay()
-		GwCommands.PLAY_PAUSE:
-			# 回放已能播（docs/133）；播放/暂停由 GwReplayPlayer 自己接管，
-			# 这里不再弹"未实现"的假提示。
-			pass
-		GwCommands.KEY_PREV, GwCommands.KEY_NEXT:
-			notify("回放跳转未实现")
+		GwCommands.PLAY_PAUSE, GwCommands.KEY_PREV, GwCommands.KEY_NEXT:
+			var play: Control = screens.get("PlayScreen")
+			if current_screen == "PlayScreen" and play != null:
+				play.call("replay_command", cmd)
 		GwCommands.SAVE_SCREENSHOT, GwCommands.SAVE_SUMMARY, GwCommands.SAVE_CLIP:
-			notify("这个按钮还没有接上")
+			_export_media(cmd)
 		GwCommands.UNLOCK_SKINS:
 			notify("内购在本构建里不可用")
 		_:
@@ -377,15 +365,16 @@ func _enter(screen_name: String) -> void:
 	show_screen(screen_name)
 
 func _leave_to_main_menu() -> void:
+	if _media_export_controller != null:
+		_media_export_controller.call("cancel")
 	if current_screen == "PlayScreen":
 		var play: Control = screens.get("PlayScreen")
 		if play != null and play.has_method("end_match"):
 			play.call("end_match")
-		# 离开对局 = 放掉那条联机连接（不然服务端会一直等我们的 `FunctionFireRequest`）。
-		if net != null:
-			net.leave()
-		online = false
-		online_room = {}
+	if net != null:
+		net.leave()
+	online = false
+	online_room = {}
 	if current_screen == "LanLobby" and net != null:
 		# 出大厅就不该继续占着 broker 连接（LAN 监听留着，代价只是收包）。
 		net.stop_broker()
@@ -395,25 +384,50 @@ func _leave_to_main_menu() -> void:
 	close_local_room()
 	show_screen("MainMenu")
 
-## 开一间本机房间。`create_game` 调它。
-func _open_local_room() -> void:
-	local_room = {
-		"room_name": state.room_name,
-		"address": "",
-		"game_state": "Setup",
-	}
+## Create binds the real server, then joins it through the normal TCP session.
+func _open_local_room() -> bool:
+	if net == null:
+		notify("Network is unavailable.")
+		return false
+	close_local_room()
+	var address := net.start_host()
+	if address.is_empty():
+		notify("Could not create the room: " + net.host_error)
+		return false
+	local_room = net.host_room_info()
+	if not connect_to(address, true):
+		close_local_room()
+		return false
+	return true
 
-## 收掉本机房间（原版 `stop_lan_broadcaster()` 的等价物）。幂等。
+
 func close_local_room() -> void:
+	if net != null:
+		net.stop_host()
 	local_room = {}
+	_campaign_level = -1
+	_campaign_session = null
+	_campaign_start_requested = false
+	_campaign_result_reported = false
 
-## 大厅要画的那一行"我的房间"。**人数是实时读的**（原版每帧从 `GameInfo` 重取，
-## 不是建表时拍一张快照 —— docs/144 §3）。返回 `{}` = 没开房间。
+
+func campaign_session_level() -> int:
+	return _campaign_level if _is_campaign_session() else -1
+
+
+func _is_campaign_session() -> bool:
+	return _campaign_level >= 0 and _campaign_session != null \
+		and net != null and net.session == _campaign_session
+
+
+## Read live native room information; the local UI never invents a roster row.
 func local_room_row() -> Dictionary:
-	if local_room.is_empty():
+	if net == null or not net.is_hosting():
 		return {}
-	var row := local_room.duplicate()
-	row["players"] = state.players.size()
+	var row := net.host_room_info()
+	if row.is_empty():
+		return {}
+	row["players"] = int(row.get("current_player_count", 0))
 	return row
 
 func _refresh(screen_name: String) -> void:
@@ -426,6 +440,10 @@ func _select_level(index: int) -> void:
 	open_popup("JoinLevelPopUp")
 
 func _add_bot(tier: int) -> void:
+	if online:
+		net.session.add_bot(tier)
+		close_popup("AddBotPopUp")
+		return
 	if state.players.size() >= (GwGameState.MAX_PLAYERS_PER_TEAM * 2):
 		notify("玩家/机器人已满（每队 %d）" % GwGameState.MAX_PLAYERS_PER_TEAM)
 		return
@@ -436,6 +454,9 @@ func _add_bot(tier: int) -> void:
 	notify("加入 %s（档 %d）" % [GwGameState.BOT_NAMES[clampi(tier, 0, 5)], tier])
 
 func _start_game() -> void:
+	if online:
+		send_room_request("GameStartRequest")
+		return
 	if not state.can_start():
 		# 原版行为：不加 Bot 直接 Start 会**静默无操作**（docs/22 §5.1）。
 		# 这里保留"不开始"，但额外给一句提示（有意偏离，写在 docs/108 §7）。
@@ -448,20 +469,44 @@ func _start_level() -> void:
 	if not store.is_level_unlocked(int(lv.index)):
 		notify("第 %d 关尚未解锁" % int(lv.index))
 		return
-	state.reset_campaign(int(lv.index))
-	state.axis_mode = int(lv.axis)
-	state.function_mode = int(lv.function)
-	state.turn_mode = int(lv.turn)
-	state.time_mode = int(lv.time)
-	# 士兵数与 Bot 难度档**来自真数据**（docs/118 §7.1 的 S/C/R 三源对照表）：
-	# 前 16 关的对手关（5/9/11/14/15/18/19/20）各 1 个 Bot，档位 0/2/3/3/4/3/3/4；
-	# 其余关卡没有对手，只有靶子（靶子由 PlayScreen 绘制）。
-	state.add_human(store.profile.name, store.profile.skin, store.profile.face, store.profile.hat)
-	state.players[state.players.size() - 1]["soldiers"] = int(lv.soldiers)
-	if int(lv.bot_tier) >= 0:
-		state.add_bot(int(lv.bot_tier))
+	if net == null:
+		notify("Campaign server is unavailable.")
+		return
+	close_local_room()
+	online = false
+	online_room = {}
+	var address := String(net.call("start_campaign", int(lv.index)))
+	if address.is_empty():
+		notify("Could not start the campaign: " + net.host_error)
+		return
+	_campaign_level = int(lv.index)
+	state.reset_campaign(_campaign_level)
 	close_popup("JoinLevelPopUp")
-	_begin_match()
+	# start_campaign binds a real private ::1 server. Initial roster, geometry,
+	# AI and all recordable events are produced there, not from view snapshots.
+	if not connect_to(address, true):
+		close_local_room()
+		return
+	_campaign_session = net.session
+
+
+func _try_start_campaign() -> void:
+	if not _is_campaign_session() or not online or _campaign_start_requested:
+		return
+	var session := _campaign_session
+	var pid := session.my_player_id
+	if pid < 0 or not session.is_joined():
+		return
+	# LocalPlayerManager has already flushed all profile requests when the
+	# actual NameInfo echo arrives; the normal TCP ordering precedes Start.
+	var names: Dictionary = session.room.get("names", {})
+	if not names.has(pid) or String(names[pid]) != String(store.profile.name):
+		return
+	if String(session.room.get("game_state", "")) != "Setup":
+		return
+	_campaign_start_requested = session.send_start_game()
+	if not _campaign_start_requested:
+		_on_net_join_failed("Could not send the campaign start request.")
 
 func _begin_match() -> void:
 	show_screen("PlayScreen")
@@ -478,6 +523,26 @@ func _play_call(method: String) -> void:
 
 func _play_toggle(method: String) -> void:
 	_play_call(method)
+
+
+func _export_media(command_name: String) -> void:
+	var play: Control = screens.get("PlayScreen")
+	if current_screen != "PlayScreen" or play == null:
+		return
+	if _media_exporting:
+		notify("A media export is already in progress.")
+		return
+	if _media_export_controller == null:
+		var script: Script = load("res://src/play/media_export.gd")
+		_media_export_controller = script.new()
+	_media_exporting = true
+	var result: Dictionary = await _media_export_controller.call("execute", play, command_name)
+	_media_exporting = false
+	if bool(result.get("ok", false)):
+		notify("Saved: " + String(result.get("path", "")))
+	else:
+		notify(String(result.get("error", "Media export failed.")))
+
 
 func _play_replay() -> void:
 	var lobby: Control = screens.get("ReplayLobby")
@@ -514,7 +579,7 @@ func _submit_join_ip() -> void:
 ## 连一台对局服务器（`host:port`）。返回 false = 地址不合法或联机层没建起来。
 ##
 ## 大厅里点房间条目的 Join 也走这里（那一条的地址来自 LAN 广播）。
-func connect_to(address: String) -> bool:
+func connect_to(address: String, keep_owned_host := false) -> bool:
 	var parsed := GwNet.split_host_port(address)
 	if parsed.is_empty():
 		notify("地址要写成 host:port")
@@ -522,15 +587,39 @@ func connect_to(address: String) -> bool:
 	if net == null:
 		notify("联机层不可用")
 		return false
-	# 去连别人的房间 = 自己不再开房（原版 `stop_server()` + `stop_lan_broadcaster()`
-	# 就在 `start_client_to_*` 之前，docs/144 §1）。
-	close_local_room()
+	# Joining the newly created host must preserve its bound listener.
+	if not keep_owned_host:
+		close_local_room()
 	pending_join_ip = address
 	net_error = ""
 	close_popup("DisconnectedPopUp")
 	open_popup("ConnectingPopUp")
-	net.join(String(parsed["host"]), int(parsed["port"]))
+	net.join(String(parsed["host"]), int(parsed["port"]), {
+		"auto_start": false,
+		"profile": {
+			"name": String(store.profile.name),
+			"skin": String(GwIcons.SKINS[int(store.profile.skin)]).get_file(),
+			"face": String(GwIcons.FACES[int(store.profile.face)]).get_file(),
+			"hat": String(GwIcons.HATS[int(store.profile.hat)]).get_file(),
+			"level": maxi(store.campaign_progress, 0),
+		},
+	})
+	var play: Control = screens.get("PlayScreen")
+	if play != null:
+		play.call("prepare_online_session", net.session)
+	net.session.message_received.connect(_on_net_message_received)
+	var chat: Control = screens.get("ChatPopUp")
+	if chat != null:
+		chat.call("clear_history")
 	return true
+
+
+func _on_net_message_received(kind: String, body: Dictionary) -> void:
+	if kind == "ChatMessage":
+		var chat: Control = screens.get("ChatPopUp")
+		if chat != null:
+			chat.call("receive_message", int(body.get("entity_id", -1)), String(body.get("message", "")))
+	_try_start_campaign()
 
 
 ## 取消连接：关窗 + 放掉 socket。已经加入的对局不会被这个命令关掉
@@ -538,6 +627,7 @@ func connect_to(address: String) -> bool:
 func _cancel_connect() -> void:
 	if net != null:
 		net.leave()
+	close_local_room()
 	online = false
 	online_room = {}
 	close_popup("ConnectingPopUp")
@@ -548,12 +638,9 @@ func _cancel_connect() -> void:
 
 ## 握手完成。把服务端那份房间状态搬进 `state`，然后照常进对局界面。
 ##
-## 搬什么、为什么：
-## * 四个模式串（`EveryUnit` / `NormalFunction` / `SequentialTurns` / `Timer1m` …）
-##   是**服务端说了算**（`docs/33` §1 的状态同步就是干这个的）；
-## * 玩家表从 `SoldierInfo` + `TeamInfo` 反推（`docs/24` §3 的实体分配）；
-## * 名字/皮肤/段位要 `NameInfo`/`SkinGraphicsInfo` 才有 —— 我们的服务端**没实现**
-##   这一层（`docs/33` §4），所以名字退化成 `Player <id>`（第一个用本机档案名）。
+## 模式、玩家、士兵与队伍来自远端状态同步；姓名、外观、段位来自对应广播。
+## 本机身份由 Rust local_player_manager 从连接与首个 PlayerInfo 确定；
+## 同连接下的 Bot 不替换人类身份。Setup 完成握手后仍等待用户 Start。
 func _on_net_joined() -> void:
 	close_popup("ConnectingPopUp")
 	online = true
@@ -561,23 +648,56 @@ func _on_net_joined() -> void:
 	print("[gw2/net] joined %s (connection_id=%d)" % [
 		pending_join_ip, net.session.my_connection_id if net.session != null else -1])
 	_sync_state_from_net()
-	_begin_match()
+	if _is_campaign_session():
+		_try_start_campaign()
+	elif String(net.session.room.get("game_state", "")) == "Setup":
+		show_screen("GameSetup")
+	else:
+		_begin_match()
 
 
 func _on_net_game_started() -> void:
 	if not online:
 		return
-	# 开局那一批（障碍/士兵/位置/轮到谁）到齐后再刷一次状态。
-	# PlayScreen 不在本轮改动范围内，所以这里用**它已有的** `begin_match()` 重建战场；
-	# 服务器下发的坐标要真正同屏，还得 PlayScreen 侧改读 `online_room`（docs/134 §6）。
 	_sync_state_from_net()
-	if current_screen == "PlayScreen":
-		var play: Control = screens.get("PlayScreen")
-		if play != null and play.has_method("begin_match"):
-			play.call("begin_match")
+	_begin_match()
+
+
+# A server batch contains many state updates; refresh its view once after delivery.
+var _net_refresh_pending := false
+
+func _on_net_room_changed() -> void:
+	# A real Setup packet can reopen an ended match on the same joined session.
+	if not online and net.is_online() and String(net.room.get("game_state", "")) == "Setup":
+		online = true
+	if not online or _net_refresh_pending:
+		return
+	_net_refresh_pending = true
+	call_deferred("_refresh_online_room")
+
+func _refresh_online_room() -> void:
+	_net_refresh_pending = false
+	if not online or net == null or net.session == null:
+		return
+	_sync_state_from_net()
+	if _is_campaign_session():
+		_try_start_campaign()
+		return
+	if String(net.session.room.get("game_state", "")) == "Setup":
+		if current_screen != "GameSetup":
+			show_screen("GameSetup")
+		else:
+			_refresh("GameSetup")
+
+
+func send_room_request(kind: String, body := {}) -> bool:
+	return online and net != null and net.session != null and net.session.send_request(kind, body)
 
 
 func _on_net_join_failed(reason: String) -> void:
+	if _is_campaign_session():
+		net.leave()
+		close_local_room()
 	online = false
 	online_room = {}
 	net_error = reason
@@ -587,6 +707,9 @@ func _on_net_join_failed(reason: String) -> void:
 
 
 func _on_net_disconnected(reason: String) -> void:
+	if _is_campaign_session():
+		net.leave()
+		close_local_room()
 	online = false
 	online_room = {}
 	net_error = reason
@@ -617,8 +740,21 @@ func _on_net_disconnected(reason: String) -> void:
 ##    `GwNet._on_session_closed()`）。
 func _on_net_ended(reason: String) -> void:
 	print("[gw2/net] match ended (%s)" % reason)
+	var campaign := _is_campaign_session()
+	if campaign:
+		_sync_state_from_net()
 	online = false
 	last_result = online_result()
+	if campaign and not _campaign_result_reported:
+		_campaign_result_reported = true
+		var result: Dictionary = net.call("campaign_status")
+		last_result["campaign"] = true
+		last_result["level"] = _campaign_level
+		if int(result.get("level", -1)) == _campaign_level and bool(result.get("ended", false)):
+			if bool(result.get("completed", false)):
+				store.mark_completed(_campaign_level)
+		else:
+			notify("Campaign result was not supplied by the local server.")
 	# 诊断行（复跑时从 `game.log` 就能读到这一局的判据与结论，不用猜）：
 	print("[gw2/net] 收场判据：Team1 有活体=%s / Team2 有活体=%s ⇒ 胜方字节 %d（0=Team1、1=Team2、2=没人赢）；我方队 %d ⇒ %s" % [
 		bool(last_result.get("alive_team1", false)), bool(last_result.get("alive_team2", false)),
@@ -651,7 +787,7 @@ func online_result() -> Dictionary:
 	var entities: Dictionary = room.get("entities", {})
 	for eid in entities:
 		var e: Dictionary = entities[eid]
-		if not bool(e.get("alive", true)):
+		if not bool(e.get("alive", true)) or not bool(e.get("has_team", false)):
 			continue
 		var t := int(e.get("team", 0))
 		if alive.has(t):
@@ -715,7 +851,9 @@ func _online_human_team(room: Dictionary, my_pid: int) -> int:
 
 func _on_net_rooms_changed(_mode: String) -> void:
 	if current_screen == "LanLobby":
-		_refresh("LanLobby")
+		var lobby: Control = screens.get("LanLobby")
+		if lobby != null:
+			lobby.call("_sync_list", room_list_mode)
 
 
 ## 把 `GwNetSession.room` 搬到 `state`（并留一份快照给 PlayScreen 侧）。
@@ -724,37 +862,43 @@ func _sync_state_from_net() -> void:
 		return
 	var room: Dictionary = net.session.room
 	online_room = net.session.snapshot()
-	state.reset_lan()
+	if _is_campaign_session():
+		state.reset_campaign(_campaign_level)
+	else:
+		state.reset_lan()
 	var room_name := String(room.get("room_name", ""))
 	state.room_name = room_name if not room_name.is_empty() else "Graphwar Game"
 	state.axis_mode = GwNetSession.axis_mode_index(String(room.get("axis_mode", "")))
 	state.function_mode = GwNetSession.function_mode_index(String(room.get("function_mode", "")))
 	state.turn_mode = GwNetSession.turn_mode_index(String(room.get("turn_mode", "")))
 	state.time_mode = GwNetSession.time_mode_index(String(room.get("time_mode", "")))
+	state.locked = bool(room.get("locked", false))
 	var players: Dictionary = room.get("players", {})
+	var names: Dictionary = room.get("names", {})
+	var looks: Dictionary = room.get("look", {})
+	var bots: Dictionary = room.get("bots", {})
+	var ranks: Dictionary = room.get("ranks", {})
 	var ids := players.keys()
 	ids.sort()
-	var first := true
 	for pid in ids:
 		var p: Dictionary = players[pid]
-		var team := int(p.get("team", 0))
-		var soldiers := maxi((p.get("soldiers", []) as Array).size(), 1)
+		# SoldierInfo can precede PlayerInfo or refer to a departed player.
+		if int(p.get("connection_id", -1)) < 0:
+			continue
+		var look: Dictionary = looks.get(pid, {})
 		state.players.append({
-			"name": store.profile.name if first else "Player %d" % int(pid),
-			"team": team,
-			"is_bot": false,
-			"bot_tier": -1,
-			"soldiers": soldiers,
-			"skin": int(team) * 3,
-			"face": -1,
-			"hat": -1,
+			"name": String(names.get(pid, "")),
+			"team": int(p.get("team", 0)),
+			"is_bot": bots.has(pid),
+			"bot_tier": GwIcons.BOT_SKINS.find("skins/" + String(look.get("skin", ""))),
+			"soldiers": (p.get("soldiers", []) as Array).size(),
+			"skin": GwStore.resolve_look("skins", String(look.get("skin", ""))),
+			"face": GwStore.resolve_look("faces", String(look.get("face", ""))),
+			"hat": GwStore.resolve_look("hats", String(look.get("hat", ""))),
+			"rank": int(ranks[pid]) if ranks.get(pid) != null else 0,
 			"player_id": int(pid),
 			"connection_id": int(p.get("connection_id", -1)),
 		})
-		first = false
-	if state.players.is_empty():
-		# 服务端还没告诉我们有谁（没开局）：先放自己一个，保证对局界面能建起来。
-		state.add_human(store.profile.name, store.profile.skin, store.profile.face, store.profile.hat)
 	changed()
 
 static func _looks_like_host_port(s: String) -> bool:
@@ -851,7 +995,8 @@ func _apply_mute_to_screen() -> void:
 ## 任何人（界面 / 未来的设置面板 / 外部脚本）直接调 `AudioServer.set_bus_mute`，
 ## 下一帧就会被 `store.muted` 吸收并落盘，`mute_changed` 也会冒出去。
 func _process(_delta: float) -> void:
-	if audio != null and audio.adopt_bus():
+	# Export temporarily silences Master; only ordinary user changes are persisted.
+	if not _media_exporting and audio != null and audio.adopt_bus():
 		_apply_mute_to_screen()
 
 func _on_mute_changed(muted: bool) -> void:

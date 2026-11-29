@@ -481,7 +481,7 @@ u32 source_line                        # 该 token 所在源码行（1 起）
 
 ⇒ **真正"设置字号/边距/尺寸"的脚本 = 30 + 6 = 36 个**；其中 2 个（`CampaingLevelsButtons`、
 `PlayerTabContainer`）同时属于 §4 的行为脚本。加上它们，带字号/尺寸常量的脚本共 **38 个**。
-（`06-verification.md` §12.0 写的"40 个"与 `16-client.md` §2.3 写的"34 个"都不是按字节码统计的，见 §6。）
+（`06-verification.md` §12.0 写的"40 个"与 [archive/92-ui-inventory.md](archive/92-ui-inventory.md) §2.3 写的"34 个"都不是按字节码统计的，见 §6。）
 
 #### 6.4.2 字号：全部是"宽度 ÷ N"
 

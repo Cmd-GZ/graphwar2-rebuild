@@ -590,18 +590,14 @@ impl GraphwarGameRecorder {
 }
 
 fn parse_state(body: &str) -> u8 {
-    // body 形如 `{"game_state":3}`；容错：取**最后一个 ':' 之后**的数字。
-    //
-    // T119 修：旧实现只取**结尾**的数字，于是 `{"game_state":6}`（结尾是 `}`）恒解析成 0 ——
-    // 与它自己的注释（"取最后一个 ':' 后的数字"）不符，`record(... GameStateInfo, json)`
-    // 这条路径因此永远不触发状态机。改成按注释实现（`record_game_state` 那条路径不受影响，
-    // 它直接把 u8 交给 `on_game_state`）。
-    let tail = match body.rfind(':') {
-        Some(i) => &body[i + 1..],
-        None => body,
-    };
-    let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
-    digits.parse().unwrap_or(0)
+    // Observed wire frames (fixtures/windows_official_flow.jsonl) carry serde enum
+    // names, e.g. {"game_state":"EndingGame"}; numeric bodies remain supported
+    // for the existing record_game_state test/tool entry point.
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else { return 0 };
+    let state = &value["game_state"];
+    state.as_str().and_then(GameState::from_str).map(GameState::index)
+        .or_else(|| state.as_u64().and_then(|n| u8::try_from(n).ok()))
+        .unwrap_or(0)
 }
 
 /// 布局 / 语义 **pin 单测**：把 `docs/06` §132 那套逐位结论钉在编译期可见的形状上。

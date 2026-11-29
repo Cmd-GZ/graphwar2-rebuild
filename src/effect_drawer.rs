@@ -788,14 +788,14 @@ mod node_class {
 //! | 多边形**顶点** | 公式**未复原**（`effect_drawer` 模块文档 §5） | **不发明**顶点：纯逻辑给的 `points` 是空的 ⇒ 默认跳过；调用方用 [`EffectDrawer::set_polygon_placeholder`] 给才画 | 原版**未知**；给点才画是**我方选择** |
 //! | 多边形颜色份数 | 每个顶点一份、**3 份同色**（`docs/16` §18 的「3 份同色」） | 纯逻辑给 1 个颜色 ⇒ 按**顶点数**复制 N 份（`N` 由调用方定，不硬编码 3） | **观测**（3 份）/ 复制规则**推断** |
 //! | `draw_line` 的端点 | 公式**未复原**（`from == to == center`） | 照 `effect_primitive` 给的（退化线段：`draw_line` 照样被调到） | 端点**未知** |
-//! | 当前 tick | `process` 从 `GraphwarModuleContainer` 的模块读 `[module+0x58]` | **自己数**：`step(delta)` 用 `effect_drawer::ticks_for_delta` 推进 | 推进规则**逐位**；"谁来喂 tick"**未接** |
+//! | 当前 tick | `process` 从 `GraphwarModuleContainer` 的模块读 `[module+0x58]` | `use_shared_clock(true)` reads the installed native TickHandler; standalone/offline mode retains `step(delta)` | shared source is an explicit runtime bridge; standalone advancement uses the recovered helper |
 //! | 撞障碍 | `0x4eb585` 调 `GraphwarObstacleManager::is_obstacle`；撞了 `vel = (0,0)` | 传 `|_| false`（= 场上没有障碍）——**没有任何障碍管理器** | 原版**观测**；本切片**缺失** |
 //! | `process` 的 5 步 | 时间探针 → 读 tick → `retain` → `queue_redraw` → 收尾探针（`PROCESS_STEPS`） | 只做「推进 + `queue_redraw`」；探针与 `retain` 见 [`EffectDrawer::retain_alive`] | 步骤表**观测**；`retain` 判据**推断** |
 //! | `ready` 的 2 个订阅 | `effect_info_event` / `tick_event`（`READY_SUBSCRIPTIONS`） | **没接**（`GraphwarBackend` 还没到节点层） | 名字与顺序**观测**；订阅**未做** |
 //! | 元素容器 | `std::collections::HashMap`（迭代顺序**不可依赖**，`0x4e1830` 的 hashbrown 扫描） | `Vec`（顺序 = 插入顺序，可复现） | **化简**，不是原版形态 |
 //!
 //! ⇒ 这个类解决的是「**图元清单能不能真的变成 `draw_*` 调用**」，
-//! **不是**"`EffectDrawer` 已经复原完了"（多边形顶点、线段端点、tick 来源都还缺）。
+//! **不是**"`EffectDrawer` 已经复原完了"（多边形顶点、线段端点、原始粒子构造及消费门的精确层位仍未知；共享 tick 已接入 runtime adapter）。
 //!
 //! # 怎么打开
 //!
@@ -865,6 +865,29 @@ fn v2(p: (f32, f32)) -> Vector2 {
 /// 本类**拒绝**而不是猜一个分支。
 const MAX_PHASE_BYTE: i64 = (Phase::COUNT - 1) as i64;
 
+/// Runtime-only descriptor: the authoritative wire start stays immutable. The
+/// legacy phase stepper mutates EffectData.start_tick, so it cannot own this age.
+/// Exact original consumer gate/particle construction remain unknown; this is
+/// an adapter that preserves observed future EffectInfo deadlines and positions.
+struct ScheduledEffect {
+    id: i64,
+    data: EffectData,
+    announced: bool,
+}
+
+impl ScheduledEffect {
+    fn visible_at(&self, tick: u32) -> bool {
+        tick >= self.data.start_tick && self.data.is_alive_at(tick)
+    }
+}
+
+fn shared_integer_tick() -> Option<u32> {
+    let bus = crate::_scaffold::root_wiring::kernel_bus()?;
+    let slot = bus.borrow().wiring().tick_handler()?;
+    let tick = slot.borrow().0.current_tick;
+    Some(tick)
+}
+
 /// `EffectDrawer`：把 [`effect_drawer::frame_primitives`] 的图元清单真的画出来的 `Control`。
 ///
 /// 元素容器用 `Vec`（原版是 `HashMap`，迭代顺序不可依赖）；顺序 = `spawn_effect` 的调用顺序。
@@ -882,6 +905,9 @@ pub struct EffectDrawer {
 
     /// 特效元素。原版是 `HashMap`（`EffectDrawer::process` 用 `Vec::retain` 清理它）。
     effects: Vec<EffectData>,
+    /// Authoritative EffectInfo records, including future births. Not wall time.
+    scheduled: Vec<ScheduledEffect>,
+    shared_clock: bool,
 
     /// 当前 tick。原版从 `GraphwarModuleContainer` 里那个模块的 `+0x58` 读；本类自己数。
     now_tick: u32,
@@ -918,6 +944,8 @@ impl IControl for EffectDrawer {
             // 原版那三个标志的语义未知 ⇒ 默认不翻（y 轴朝下，与 `axis_drawer` 的默认一致）。
             flip_y: false,
             effects: Vec::new(),
+            scheduled: Vec::new(),
+            shared_clock: false,
             now_tick: 0,
             polygon_placeholder: Vec::new(),
             draw_calls: 0,
@@ -945,9 +973,24 @@ impl IControl for EffectDrawer {
     /// `RetainAlive` 的判据是**推断**（见 [`EffectDrawer::retain_alive`]，单独暴露成方法）。
     fn process(&mut self, delta: f64) {
         self.process_calls += 1;
-        self.step(delta);
-        if !self.effects.is_empty() {
-            // 原版 `0x4e35ec` 调 `CanvasItem::queue_redraw`（槽 `0x9baa60`）。
+        let had_effects = !self.effects.is_empty() || !self.scheduled.is_empty();
+        if self.shared_clock {
+            if let Some(tick) = shared_integer_tick() { self.now_tick = tick; }
+        } else {
+            self.step(delta);
+        }
+        let now = self.now_tick;
+        let started: Vec<i64> = self.scheduled.iter_mut().filter_map(|effect| {
+            if !effect.announced && effect.visible_at(now) {
+                effect.announced = true;
+                Some(effect.id)
+            } else { None }
+        }).collect();
+        self.scheduled.retain(|effect| effect.data.is_alive_at(now));
+        // This is an adapter notification for existing sound/log consumers, not
+        // an original signal. It is emitted at the actual shared integer tick.
+        for id in started { self.signals().effect_started().emit(id); }
+        if had_effects {
             self.base_mut().queue_redraw();
         }
     }
@@ -958,6 +1001,9 @@ impl IControl for EffectDrawer {
     /// 图元清单整个来自 [`effect_drawer::frame_primitives`]，本函数只做「Rust 图元 → `draw_*`」。
     fn draw(&mut self) {
         self.draw_calls += 1;
+        if self.shared_clock {
+            if let Some(tick) = shared_integer_tick() { self.now_tick = tick; }
+        }
 
         // 尺寸先在**语句内**取完（`base()` 借的是 `&self`，出语句就结束）。
         let size = self.base().get_size();
@@ -967,6 +1013,13 @@ impl IControl for EffectDrawer {
             self.flip_y,
             (size.x, size.y),
         );
+        for effect in &self.scheduled {
+            if effect.visible_at(self.now_tick) {
+                if let Some(primitive) = effect_drawer::effect_primitive(
+                    &effect.data, self.now_tick, self.flip_y, (size.x, size.y),
+                ) { primitives.push(primitive); }
+            }
+        }
 
         // 顶点公式未复原 ⇒ 纯逻辑给的是空 `points`。调用方给了占位顶点才补上（见文件头对照表）。
         let placeholder = self.polygon_placeholder.clone();
@@ -1061,8 +1114,59 @@ impl IControl for EffectDrawer {
     }
 }
 
+impl EffectDrawer {
+    fn visible_data(&self, index: i64) -> Option<&EffectData> {
+        let index = usize::try_from(index).ok()?;
+        let now = self.now_tick() as u32;
+        self.effects.iter().chain(self.scheduled.iter().filter(|e| e.visible_at(now)).map(|e| &e.data)).nth(index)
+    }
+}
+
 #[godot_api]
 impl EffectDrawer {
+    /// Adapter-only start notification, consumed without a GDScript timer queue.
+    #[signal]
+    fn effect_started(effect_id: i64);
+
+    /// Authoritative sessions/replays read the installed shared counter. Legacy
+    /// local/test spawn_effect callers retain their existing explicit clock API.
+    #[func]
+    fn use_shared_clock(&mut self, enabled: bool) {
+        self.shared_clock = enabled;
+        if enabled {
+            if let Some(tick) = shared_integer_tick() { self.now_tick = tick; }
+        }
+    }
+
+    /// Preserve the actual wire EffectInfo birth tick. Exact original particle
+    /// constructor/gate are unknown: this adapter does not alter pure helpers.
+    #[func]
+    fn receive_at(&mut self, effect_id: i64, x: f64, y: f64, phase: i64, duration_ticks: i64, start_tick: i64) -> i64 {
+        let (Some(phase), Ok(start_tick), Ok(duration_ticks)) =
+            (u8::try_from(phase).ok().and_then(Phase::from_byte), u32::try_from(start_tick), u32::try_from(duration_ticks))
+        else { return -1 };
+        self.scheduled.push(ScheduledEffect {
+            id: effect_id,
+            data: EffectData::new(Vec2D::new(x, y), start_tick, duration_ticks, phase),
+            announced: false,
+        });
+        self.base_mut().queue_redraw();
+        self.scheduled.len() as i64
+    }
+
+    #[func]
+    fn visible_effect_ids(&self) -> PackedInt64Array {
+        let now = if self.shared_clock { shared_integer_tick().unwrap_or(self.now_tick) } else { self.now_tick };
+        let mut ids = PackedInt64Array::new();
+        for effect in &self.scheduled {
+            if effect.visible_at(now) { ids.push(effect.id); }
+        }
+        ids
+    }
+
+    #[func]
+    fn scheduled_count(&self) -> i64 { self.scheduled.len() as i64 }
+
     /// 建一个特效元素（`EffectData::new`：位置 + 起始 tick + 持续 tick + 相位）。
     ///
     /// * `start_tick` 取**当前** tick（原版的起始 tick 从 tick 模块来，本类自己数）；
@@ -1097,19 +1201,21 @@ impl EffectDrawer {
     #[func]
     fn clear_effects(&mut self) {
         self.effects.clear();
+        self.scheduled.clear();
         self.base_mut().queue_redraw();
     }
 
-    /// 当前持有几个特效元素。
+    /// Drawable elements only; future authoritative births are scheduled, not visible.
     #[func]
     fn effect_count(&self) -> i64 {
-        self.effects.len() as i64
+        self.effects.len() as i64 + self.visible_effect_ids().len() as i64
     }
 
     /// 当前 tick（原版从模块 `+0x58` 读，本类自己数）。
     #[func]
     fn now_tick(&self) -> i64 {
-        self.now_tick as i64
+        if self.shared_clock { shared_integer_tick().unwrap_or(self.now_tick) as i64 }
+        else { self.now_tick as i64 }
     }
 
     /// 直接把当前 tick 设成某个值（验收脚本用它对齐期望值）。
@@ -1126,6 +1232,10 @@ impl EffectDrawer {
     /// 返回推进后的 `now_tick()`。
     #[func]
     fn step(&mut self, delta_seconds: f64) -> i64 {
+        if self.shared_clock {
+            if let Some(tick) = shared_integer_tick() { self.now_tick = tick; }
+            return self.now_tick as i64;
+        }
         self.now_tick = self
             .now_tick
             .saturating_add(effect_drawer::ticks_for_delta(delta_seconds));
@@ -1142,18 +1252,16 @@ impl EffectDrawer {
     /// 所以它**不**在 `process` 里自动跑，而是单独暴露给调用方。
     #[func]
     fn retain_alive(&mut self) -> i64 {
-        let now = self.now_tick;
+        let now = self.now_tick() as u32;
         self.effects.retain(|e| e.is_alive_at(now));
-        self.effects.len() as i64
+        self.scheduled.retain(|e| e.data.is_alive_at(now));
+        (self.effects.len() + self.scheduled.len()) as i64
     }
 
     /// 第 `index` 个元素现在的相位字节（越界返回 `-1`）。
     #[func]
     fn effect_phase(&self, index: i64) -> i64 {
-        match self.effects.get(index.max(0) as usize) {
-            Some(e) => e.phase as i64,
-            None => -1,
-        }
+        self.visible_data(index).map(|e| e.phase as i64).unwrap_or(-1)
     }
 
     /// 第 `index` 个元素此刻的透明度（走 [`effect_drawer::alpha_at`]；越界返回 `-1.0`）。
@@ -1162,12 +1270,10 @@ impl EffectDrawer {
     /// 这里返回 `-1.0`，让调用方知道"这个相位不看 `alpha_at`"。
     #[func]
     fn effect_alpha(&self, index: i64) -> f64 {
-        let Some(e) = self.effects.get(index.max(0) as usize) else {
-            return -1.0;
-        };
+        let Some(e) = self.visible_data(index) else { return -1.0 };
         match e.phase {
             Phase::CircleDark | Phase::Polygon => -1.0,
-            _ => effect_drawer::alpha_at(self.now_tick, e.start_tick, e.duration_ticks) as f64,
+            _ => effect_drawer::alpha_at(self.now_tick() as u32, e.start_tick, e.duration_ticks) as f64,
         }
     }
 
@@ -1251,6 +1357,25 @@ impl EffectDrawer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authoritative_effect_gate_preserves_future_birth_and_inclusive_expiry() {
+        let effect = ScheduledEffect {
+            id: 70001,
+            data: EffectData::new(Vec2D::new(1.0, 2.0), 160, 33, Phase::CircleLargeA),
+            announced: false,
+        };
+        assert!(!effect.visible_at(100));
+        assert!(!effect.visible_at(159));
+        assert!(effect.visible_at(160));
+        assert!(effect.visible_at(193));
+        assert!(!effect.visible_at(194));
+        // The bridge preserves wire age; it does not feed this record through
+        // the legacy phase stepper that changes start_tick by 600.
+        assert_eq!(effect.data.start_tick, 160);
+        assert_eq!(effect.data.phase, Phase::CircleLargeA);
+        assert!((effect_drawer::alpha_at(171, effect.data.start_tick, 33) - 0.6).abs() < 1e-6);
+    }
 
     /// 相位表就是 `effect_drawer::Phase` 的 7 个值，`MAX_PHASE_BYTE` 与它同步。
     #[test]

@@ -1,0 +1,8 @@
+{"NewConnection":{"connection_id":1}}
+{"TurnModeInfo":{"turn_mode":"SequentialTurns"}}
+{"GameStateInfo":{"game_state":"Setup"}}
+{"GameNameInfo":{"game_name":"Graphwar Game"}}
+{"AxisModeInfo":{"axis_mode":"EveryUnit"}}
+{"FunctionModeInfo":{"function_mode":"NormalFunction"}}
+{"TimeModeInfo":{"time_mode":"Timer1m"}}
+{"TickReply":{"current_tick":1}}

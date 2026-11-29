@@ -819,15 +819,11 @@ pub const DUE_SENTINEL_NANOS: u32 = 1_000_000_000;
 
 /// `0x519450` 的返回值该不该进循环体：`0x51848e` 的 `cmp edx,0x3b9aca00` + `0x518494` 的 `jne`。
 ///
-/// ⚠️ **我方差异（`AGENTS.md` §0.3，必须写清）**：`src/graphwar_tick_handler.rs` 的
-/// `get_time_to_tick` 在"欠账"时把下溢**夹成 `(0, 0)`**（原版那条路径在别处落
-/// `panic!("overflow when subtracting durations")`），而"**刚好**落在 tick 边界"也返回
-/// `(0, 0)` ⇒ 本层**分不开**这两种情况，所以这里把 `(0, 0)` 也算"到期"。
-/// 可测的后果只有一处：帧边界**正好**压在 tick 边界上时，本层比原版**早一帧** tick
-/// （总 tick 数不变 —— 原版晚一帧补上）。墙钟下这条路径概率为 0；测试里是有意用它来
-/// 把"喂 1 秒 ⇒ 恰好 60 个 tick"钉成确定值。
+/// Windows original 0x1801340b9/bf compares only the Option<Duration> None
+/// nanos niche. Some(Duration::ZERO) is NOT due: elapsed must strictly exceed
+/// accum + 16_666_666 ns. The clock preserves that distinction.
 pub fn tick_is_due(time_to_tick: (u64, u32)) -> bool {
-    time_to_tick.1 == DUE_SENTINEL_NANOS || time_to_tick == (0, 0)
+    time_to_tick.1 == DUE_SENTINEL_NANOS
 }
 
 /// `0x518400` 循环体用到的三个动作。
@@ -984,7 +980,7 @@ mod process_loop_tests {
     fn the_due_check_is_the_sentinel_compare() {
         assert_eq!(DUE_SENTINEL_NANOS, 0x3b9a_ca00, "0x51848e 的立即数");
         assert!(tick_is_due((0, DUE_SENTINEL_NANOS)), "哨兵 = 欠一个 tick");
-        assert!(tick_is_due((0, 0)), "我方差异：下溢被夹成 (0,0) ⇒ 到期");
+        assert!(!tick_is_due((0, 0)), "Windows 0x1801340b9/bf: Some(ZERO) is not None/due");
         assert!(!tick_is_due((0, NANOS_PER_TICK)));
         assert!(!tick_is_due((0, 1)));
         assert!(!tick_is_due((1, 0)));
@@ -1049,7 +1045,7 @@ mod process_loop_tests {
             fast.set_clock_ns(k * 8_333_333); // 1/120 s
             fast.frame(1.0 / 120.0);
         }
-        assert_eq!(fast.handler.current_tick, 30, "60 帧 × 半 tick = 30 tick");
+        assert_eq!(fast.handler.current_tick, 29, "exact boundary is Some(ZERO), not due (Windows 0x1801340b9/bf)");
 
         let mut slower = Host::new();
         for k in 1..=120u64 {
@@ -1064,11 +1060,11 @@ mod process_loop_tests {
     fn dropped_frames_are_caught_up_in_the_next_frame() {
         let mut host = Host::new();
         // 第一帧掉 3 个 tick 的时间，只走一帧。
-        host.set_clock_ns(3 * NANOS_PER_TICK as u64);
+        host.set_clock_ns(3 * NANOS_PER_TICK as u64 + 1);
         assert_eq!(host.frame(0.0).ticks, 3);
         // 之后每帧 1 tick 的墙钟 ⇒ 每帧正好 1 个。
         for k in 4..=8u64 {
-            host.set_clock_ns(k * NANOS_PER_TICK as u64);
+            host.set_clock_ns(k * NANOS_PER_TICK as u64 + 1);
             assert_eq!(host.frame(0.0).ticks, 1, "第 {k} 个 tick 的墙钟");
         }
         assert_eq!(host.handler.current_tick, 8);
@@ -1079,7 +1075,7 @@ mod process_loop_tests {
     #[test]
     fn tick_runs_before_process_events() {
         let mut host = Host::new();
-        host.set_clock_ns(3 * NANOS_PER_TICK as u64);
+        host.set_clock_ns(3 * NANOS_PER_TICK as u64 + 1);
         host.frame(0.0);
         assert_eq!(host.trace, vec!['T', 'P', 'T', 'P', 'T', 'P'], "每圈都是 T 然后 P");
         assert_eq!(host.ticks_seen_by_pump, vec![1, 2, 3], "泵看到 tick 计数已经涨过");
@@ -1092,7 +1088,9 @@ mod process_loop_tests {
     #[test]
     fn the_sixtieth_tick_queues_a_tick_request_before_the_pump() {
         let mut host = Host::new();
-        host.set_clock_ns(60 * NANOS_PER_TICK as u64);
+        // Strict None/due only after the 60th boundary, not at Some(ZERO).
+        // Windows 0x1801340b9/bf; keep the actual 60th TickRequest assertion below.
+        host.set_clock_ns(60 * NANOS_PER_TICK as u64 + 1);
         host.frame(0.0);
         assert_eq!(host.outbox_seen_by_pump.len(), 60);
         assert_eq!(

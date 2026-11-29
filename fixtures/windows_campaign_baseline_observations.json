@@ -1,0 +1,138 @@
+{
+  "schema": 1,
+  "grade": "observed runtime",
+  "source": "Actual reconstructed native private campaign host and real Godot TCP client; not original-server or historic frozen-corpus events.",
+  "dll_sha256": "120e1ecb5648666f0b0599a766a86924fe06fcd0feeee4c6064d9f74419706be",
+  "runtime": {
+    "gui_checks": 124,
+    "gui_failures": 0,
+    "engine_errors": 0,
+    "leak_warnings": 0,
+    "full_six_campaign_checks_prior_y_button_and_toast_correction": 170,
+    "full_six_campaign_failures": 0
+  },
+  "timing_scope": "Baseline before the later original future-tick lifecycle reconstruction. Preserve as observed, never relabel its timestamps as evidence of original scheduling.",
+  "test_driver": "client/tools/campaign_authority_check.gd",
+  "cases": [
+    {
+      "level": 0,
+      "original_live_gzip_filename": "1795971237",
+      "gzip_bytes": 903,
+      "gzip_sha256": "c579b93448f745d90eba72c2e8463b43fe80b545f2aa852aaf9ae197e3b4ad98",
+      "events": 54,
+      "frames": 63,
+      "first_tick": 2,
+      "last_tick": 176,
+      "completed": true,
+      "winner": 0.0,
+      "checks": [
+        "all recorded events are actual incoming frames",
+        "all recorded ticks exactly match ingest observations",
+        "timestamps do not decrease",
+        "the final genuine event is EndingGame"
+      ],
+      "artifacts": [
+        {
+          "file": "windows_campaign_baseline_level_0.jsonl",
+          "bytes": 4222,
+          "sha256": "389144bb8fd729a7e8206c518b569f13b32440182718e457e4c372842f97f60d"
+        },
+        {
+          "file": "windows_campaign_baseline_level_0_frames.jsonl",
+          "bytes": 3477,
+          "sha256": "eed7849ca22c87fd7a8791af67931f6faf793a02d9dc6c3b495cc103497413e8"
+        },
+        {
+          "file": "windows_campaign_baseline_level_0_counters.jsonl",
+          "bytes": 5305,
+          "sha256": "87b4bc474f7d1f16f82cfed3c060391adf3dc0633244486d3b38634855843f3c"
+        },
+        {
+          "file": "windows_campaign_baseline_level_0_status.json",
+          "bytes": 383,
+          "sha256": "2e3ad2d4b8042fca558853adad3b34d0079eaeea7f5b178b94508b0308f5002a"
+        }
+      ]
+    },
+    {
+      "level": 7,
+      "original_live_gzip_filename": "1795971240",
+      "gzip_bytes": 1133,
+      "gzip_sha256": "6ea3f7219e34d8324bb3894cd34d217b5e4ab8239b85a65a8316dcba7352de15",
+      "events": 59,
+      "frames": 69,
+      "first_tick": 1,
+      "last_tick": 133,
+      "completed": false,
+      "winner": 1.0,
+      "checks": [
+        "all recorded events are actual incoming frames",
+        "all recorded ticks exactly match ingest observations",
+        "timestamps do not decrease",
+        "the final genuine event is EndingGame"
+      ],
+      "artifacts": [
+        {
+          "file": "windows_campaign_baseline_level_7.jsonl",
+          "bytes": 4704,
+          "sha256": "ffd933a07a1f63100d8f95819ff98cb60756d7a42d06c9a07d83b66ae6197662"
+        },
+        {
+          "file": "windows_campaign_baseline_level_7_frames.jsonl",
+          "bytes": 3992,
+          "sha256": "9f02e00af77a2c876b827f265faad3d3686994ffcaaa3c020d61528937fea9b9"
+        },
+        {
+          "file": "windows_campaign_baseline_level_7_counters.jsonl",
+          "bytes": 5947,
+          "sha256": "bf959bf205cc1b29014ed27c80517919e5bf8c03ca8c791b30c0ab078b0effde"
+        },
+        {
+          "file": "windows_campaign_baseline_level_7_status.json",
+          "bytes": 384,
+          "sha256": "202eeb87520ad43713fef44d593800bc64fc27f9b9715855752b8cc8ce567c02"
+        }
+      ]
+    },
+    {
+      "level": 16,
+      "original_live_gzip_filename": "1795971243",
+      "gzip_bytes": 901,
+      "gzip_sha256": "6cf13a517f0c8dd60b30c4f4f313699d952bdfda9b7c43335ff766b542eb1fd7",
+      "events": 54,
+      "frames": 63,
+      "first_tick": 1,
+      "last_tick": 179,
+      "completed": true,
+      "winner": 0.0,
+      "checks": [
+        "all recorded events are actual incoming frames",
+        "all recorded ticks exactly match ingest observations",
+        "timestamps do not decrease",
+        "the final genuine event is EndingGame"
+      ],
+      "artifacts": [
+        {
+          "file": "windows_campaign_baseline_level_16.jsonl",
+          "bytes": 4185,
+          "sha256": "22672647e3df20b6cc1dc738df59f4d2914393f04a6cc421c33771315b0913d7"
+        },
+        {
+          "file": "windows_campaign_baseline_level_16_frames.jsonl",
+          "bytes": 3473,
+          "sha256": "8c586110dc942ecfc0252c7b5b22aa47517cea765a315ef489335c11b961f072"
+        },
+        {
+          "file": "windows_campaign_baseline_level_16_counters.jsonl",
+          "bytes": 5261,
+          "sha256": "77d8044402baaf02cc9caef3a3c92823c3da43de73b176bc515719735fa0408d"
+        },
+        {
+          "file": "windows_campaign_baseline_level_16_status.json",
+          "bytes": 385,
+          "sha256": "624faac081ecfa99a2cf8744a621d3671182283e1784d96848b32f19c283eb8b"
+        }
+      ]
+    }
+  ]
+}

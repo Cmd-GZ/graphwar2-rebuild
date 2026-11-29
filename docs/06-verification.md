@@ -4129,6 +4129,8 @@ EffectInfo(Explosion).pos == (start_x, start_y)      28 / 28（逐位）
 
 ## 39. 「报文顺序 ≠ 结算顺序」**落地**：批内按到达序逐发挖洞，55 样本 63 发 **60/63 → 62/63**，三轴 **647/647/637 一位不退**（2026-11-09，`dispatch/65`）
 
+**2026-11-29 Windows 原指令更正：本节是历史假设矩阵，不再决定生产默认。** SHA 固定的 Windows calculate_shot_results 在 `0x11e1ea..0x11e3ba` 采用外层采样索引 I、内层当前回合函数 Vec 顺序；命中障碍即在独立工作掩膜以原始采样点画半径 0.5、填充 FF 的洞，同 I 后续函数立即可见。先截断全部路径，再按严格 distance < radius 扫描活实体；死亡记录按完整 unsigned I 稳定排序后按实体去重。Hole 和 Explosion 坐标直接取原采样点，不重算印刷函数。默认已改为 SampleInterleaved；显式 s1–s6 和本节历史输入、测量全部保留。准确字节、函数 SHA 与证据界限见 [Windows 时序证据](../fixtures/windows_execution_timing_truth.json) 的 batch_sample_interleaving_appendix。后续回归见 [Windows 交付状态](WINDOWS-OPEN-STATUS.md)，不能把下表旧读数当作新默认的测量。
+
 > 任务书：[`dispatch/65-settle-order.md`](../dispatch/65-settle-order.md)。起点 `CG@8f24fd2`，
 > 分支 `agent/settle-order`。上一轮 55 号（§34）把机制查清楚了但**明确没验证**改法；
 > 本节就是把那条改法**参数化 → 一次扫出矩阵 → 落地 → 三轴回归**。

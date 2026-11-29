@@ -45,9 +45,10 @@ class_name GwNetSession
 ##
 ## # 谁是"我"
 ##
-## **观测缺口**：真实客户端用 `NewPlayerRequest` 换来 `PlayerInfo{player_id,connection_id}`，
-## 但**我们的服务端没实现这一段**（`docs/33` §4）。所以 `my_player_id` 在连我们的服务端
-## 时恒为 -1，界面侧只能退化成"第一个玩家 / 当前回合的玩家"。这一条写进 `docs/134` §6。
+## `GraphwarLocalPlayerManager` 按连接号收集本连接的 player_id，首个就是本机身份；
+## 同连接后来的 bot 不覆盖它（真实 `fixtures/protocol_match.jsonl`：229/232 都属连接 228）。
+## 首个身份触发 Name/Skin/Face/Hat/Rank 五条请求，顺序和门由 Rust manager 决定。
+## 本地旧 harness 不发 PlayerInfo 时，身份仍为 -1；这是 harness 的限制。
 
 signal joined                              ## 握手完成，可以进对局界面了
 signal game_started                        ## 收到开局那一批（关卡/士兵/轮到谁）
@@ -81,21 +82,23 @@ var phase := "idle"
 var host := ""
 var port := 0
 var last_error := ""
+## Exact nullable reason from an own ConnectionRemoved, separate from local text.
+var server_disconnect_reason: Variant = null
 ## 我们这条连接的 `connection_id`（`NewConnection` 给的）。
 var my_connection_id := -1
-## 我们的 `player_id`（需要服务端发 `PlayerInfo` 才能填；我们的服务端不发 ⇒ -1）。
+## 本连接第一个 player_id，由 Rust LocalPlayerManager 决定。
 var my_player_id := -1
-## 加入后是否立刻发 `GameStartRequest`。
-##
-## **偏离，已记录**：真游戏里开局是**房主**按 Start 触发的（房主的客户端发这条）。
-## 我们的服务端是台"等客户端来开局"的 harness（`src/graphwar_game_server.rs`），所以本客户端
-## 连上自己的服务端后**自己发**这一条，否则对局永远不开始。关掉它就连真服务器。
-var auto_start := true
-## 加入时是否发 `NewPlayerRequest`（原版会；我们的服务端忽略它）。
+## 生产联机由房主按 Start；旧 loopback harness 可显式设置 true。
+var auto_start := false
+## 收到自己的 NewConnection 时是否发 NewPlayerRequest（原版会）。
 var request_player := true
+## 配置值是官方 graphics key；在 start 前由 App/net 的 opts.profile 填入。
+var profile := {"name": "", "skin": "", "face": "", "hat": "", "level": 0}
 
 var link: GwNetLink = null
 var room := {}
+## Actual incoming-event recorder; complete games persist raw gzip replay files.
+var recording: RefCounted = null
 
 ## 收到的消息名（按到达顺序，有界）。自检/文档用它证明"真的收到了哪些事件"。
 var received: Array[String] = []
@@ -121,6 +124,9 @@ func _reset_room() -> void:
 		"function_mode": "",
 		"turn_mode": "",
 		"time_mode": "",
+		"locked": false,
+		"bots": {},            # player_id -> level (BotAdded)
+		"ranks": {},           # entity_id -> int|null (RankInfo)
 		# player_id -> {"team": 0/1, "soldiers": Array[int], "connection_id": int}
 		"players": {},
 		# entity_id -> {"kind": "soldier"|"obstacle", "x": float, "y": float,
@@ -153,8 +159,21 @@ func _reset_room() -> void:
 
 # ---------------------------------------------------------------- 连接
 
+func configure_profile(p_profile: Dictionary) -> void:
+	for key in ["name", "skin", "face", "hat"]:
+		profile[key] = String(p_profile.get(key, ""))
+	profile["level"] = int(p_profile.get("level", 0))
+	var ev := _net_events()
+	if ev != null:
+		ev.call("configure_profile", profile["name"], profile["skin"], profile["face"],
+			profile["hat"], profile["level"])
+
+
 func start(p_host: String, p_port: int) -> void:
 	_reset_room()
+	var ev := _net_events()
+	if ev != null:
+		ev.call("begin_session", request_player)
 	received.clear()
 	_elapsed = 0.0
 	_saw_new_connection = false
@@ -163,9 +182,14 @@ func start(p_host: String, p_port: int) -> void:
 	_started_once = false
 	my_connection_id = -1
 	my_player_id = -1
+	last_error = ""
+	server_disconnect_reason = null
 	host = p_host
 	port = p_port
 	phase = "connecting"
+	if ClassDB.class_exists("GwGameRecording"):
+		var script: Script = load("res://src/net/game_recording.gd")
+		recording = script.new()
 	link = GwNetLink.new()
 	link.connected.connect(_on_connected)
 	link.frame_received.connect(_on_frame)
@@ -175,6 +199,12 @@ func start(p_host: String, p_port: int) -> void:
 
 
 func poll(delta: float) -> void:
+	if link != null:
+		var ev := _net_events()
+		if ev != null:
+			ev.call("process_clock")
+			for _request in int(ev.call("take_tick_requests")):
+				send_tick_request()
 	if link != null:
 		link.poll(delta)
 	if phase == "connecting" or phase == "handshaking":
@@ -216,6 +246,30 @@ func _on_link_closed(reason: String) -> void:
 	closed.emit(reason)
 
 
+func _handle_connection_removed(body: Dictionary) -> void:
+	if phase in ["ended", "closed", "failed"]:
+		return
+	var cid := GwNetFrame.body_int(body, "connection_id", -1)
+	var pending_identity := my_connection_id < 0 and not _joined_once \
+		and phase in ["connecting", "handshaking"]
+	# Own-id filtering supports older rebuilt hosts that broadcast peer removals.
+	# Original client 0x18019c225 directly disconnected without a cid test.
+	if not pending_identity and (cid < 0 or cid != my_connection_id):
+		return
+	# Windows wrong-major response precedes NewConnection (0x180198128), so
+	# an active attempt must accept the refusal before its own cid is known.
+	server_disconnect_reason = body.get("reason", null)
+	var reason := String(server_disconnect_reason) if typeof(server_disconnect_reason) == TYPE_STRING \
+		else "Connection refused by server."
+	if not _joined_once:
+		_fail(reason)
+		return
+	if link != null:
+		link.shutdown()
+		link = null
+	_on_link_closed(reason)
+
+
 func _fail(reason: String) -> void:
 	if phase == "failed" or phase == "closed":
 		return
@@ -236,7 +290,7 @@ func _on_frame(text: String) -> void:
 	var kind := String(msg["kind"])
 	var body: Dictionary = msg["body"]
 	_note(kind)
-	_apply(kind, body)
+	_apply(kind, body, text)
 	message_received.emit(kind, body)
 	if phase == "handshaking" and _can_join_by_state_sync():
 		_mark_joined()
@@ -263,18 +317,29 @@ func _note(kind: String) -> void:
 ## 一个事件的两步顺序：先 `_feed_managers()`（把原始字段交给 Rust），再 `match` 落 `room`。
 ## 反过来也行 —— 但先喂 Rust 能把"事件先到、实体后建"这类顺序问题留在 Rust 侧，
 ## GDScript 只负责它自己那张表。
-func _apply(kind: String, body: Dictionary) -> void:
+func _apply(kind: String, body: Dictionary, received_frame := "") -> void:
 	var changed := true
 	_feed_managers(kind, body)
+	if recording != null and not received_frame.is_empty():
+		recording.call("ingest", received_frame)
 	match kind:
 		"NewConnection":
-			my_connection_id = GwNetFrame.body_int(body, "connection_id", -1)
-			room["connection_id"] = my_connection_id
-			_saw_new_connection = true
+			if not _saw_new_connection:
+				my_connection_id = GwNetFrame.body_int(body, "connection_id", -1)
+				room["connection_id"] = my_connection_id
+				_saw_new_connection = my_connection_id >= 0
+		"ConnectionRemoved":
+			_handle_connection_removed(body)
+			return
 		"GameNameInfo":
 			room["room_name"] = GwNetFrame.body_str(body, "game_name")
 		"GameStateInfo":
 			room["game_state"] = GwNetFrame.body_str(body, "game_state")
+			if String(room["game_state"]) == "Setup":
+				_started_once = false
+				room["ending"] = false
+				if _joined_once:
+					phase = "joined"
 			# 收场那一条的**线上原文就是它**，不是事件名 `EndingGame`
 			# （`fixtures/frame_endgame_events.txt` 的 `[phase3]` 末行 =
 			#  `{"GameStateInfo":{"game_state":"EndingGame"}}`；`docs/06` §77 复采一致）。
@@ -300,8 +365,17 @@ func _apply(kind: String, body: Dictionary) -> void:
 				p["connection_id"] = cid
 				if (room["teams"] as Dictionary).has(pid):
 					p["team"] = int((room["teams"] as Dictionary)[pid])
-				if cid >= 0 and cid == my_connection_id:
-					my_player_id = pid
+		"BotAdded":
+			var bpid := GwNetFrame.body_int(body, "player_id", -1)
+			if bpid >= 0:
+				(room["bots"] as Dictionary)[bpid] = GwNetFrame.body_int(body, "level")
+				_ensure_player(bpid)["connection_id"] = GwNetFrame.body_int(body, "connection_id", -1)
+		"LockInfo":
+			room["locked"] = GwNetFrame.body_bool(body, "lock")
+		"RankInfo":
+			var rpid := GwNetFrame.body_int(body, "entity_id", -1)
+			if rpid >= 0:
+				(room["ranks"] as Dictionary)[rpid] = null if body.get("rank") == null else GwNetFrame.body_int(body, "rank")
 		"TeamInfo":
 			# ⚠️ **不建实体**：`TeamInfo{entity_id}` 的 `entity_id` 既可能是士兵、也可能是
 			# "玩家自己"这个实体（本剧本的 229）。以前无条件 `_ensure_entity()` 会把它变成
@@ -312,6 +386,7 @@ func _apply(kind: String, body: Dictionary) -> void:
 				var entities: Dictionary = room["entities"]
 				if entities.has(teid):
 					(entities[teid] as Dictionary)["team"] = team
+					(entities[teid] as Dictionary)["has_team"] = true
 				elif (room["players"] as Dictionary).has(teid):
 					(room["players"] as Dictionary)[teid]["team"] = team
 				elif (room["targets"] as Array).has(teid):
@@ -328,6 +403,7 @@ func _apply(kind: String, body: Dictionary) -> void:
 				var rentities: Dictionary = room["entities"]
 				if rentities.has(reid):
 					(rentities[reid] as Dictionary)["team"] = 0
+					(rentities[reid] as Dictionary)["has_team"] = false
 				if (room["players"] as Dictionary).has(reid):
 					(room["players"] as Dictionary)[reid]["team"] = 0
 		"ColorInfo":
@@ -371,6 +447,7 @@ func _apply(kind: String, body: Dictionary) -> void:
 				pe["x"] = GwNetFrame.body_float(body, "pos_x")
 				pe["y"] = GwNetFrame.body_float(body, "pos_y")
 				pe["radius"] = GwNetFrame.body_float(body, "radius", 0.5)
+				pe["has_position"] = true
 		"LifeInfo":
 			var leid := GwNetFrame.body_int(body, "entity_id", -1)
 			if leid >= 0:
@@ -538,8 +615,13 @@ func _feed_managers(kind: String, body: Dictionary) -> void:
 	if ev == null:
 		return
 	match kind:
+		"TickReply":
+			if ev.has_method("tick_reply"):
+				ev.call("tick_reply", GwNetFrame.body_int(body, "current_tick", 0))
 		"NewConnection":
 			ev.call("new_connection", GwNetFrame.body_int(body, "connection_id", -1))
+		"GameStateInfo":
+			ev.call("game_state_info", GwNetFrame.body_str(body, "game_state"))
 		"PlayerInfo":
 			ev.call("player_info", GwNetFrame.body_int(body, "player_id", -1),
 				GwNetFrame.body_int(body, "connection_id", -1))
@@ -614,7 +696,7 @@ func _feed_managers(kind: String, body: Dictionary) -> void:
 		"FunctionInfo":
 			ev.call("function_info", GwNetFrame.body_int(body, "owner_id", -1),
 				GwNetFrame.body_str(body, "function"),
-				GwNetFrame.body_str(body, "corrected_function"))
+				body.get("corrected_function", null))
 		"FunctionActive":
 			ev.call("function_active", GwNetFrame.body_int(body, "owner_id", -1),
 				GwNetFrame.body_int(body, "active_tick", 0))
@@ -629,6 +711,10 @@ func _feed_managers(kind: String, body: Dictionary) -> void:
 				GwNetFrame.body_int(body, "start_tick", 0))
 		_:
 			pass
+	my_player_id = int(ev.call("local_player_id"))
+	# 只发 Rust 请求队列；共享内核里的 Info/绘制事件不能反射回服务器。
+	for request in ev.call("take_requests"):
+		_send_text(String(request))
 
 
 ## 实体被删：从 `entities`、玩家的 `soldiers` 列表、以及那几张边表里一起清掉。
@@ -641,6 +727,9 @@ func _remove_entity(eid: int) -> void:
 	(room["look"] as Dictionary).erase(eid)
 	(room["colors"] as Dictionary).erase(eid)
 	(room["entity_effects"] as Dictionary).erase(eid)
+	(room["players"] as Dictionary).erase(eid)
+	(room["bots"] as Dictionary).erase(eid)
+	(room["ranks"] as Dictionary).erase(eid)
 	var targets: Array = room["targets"]
 	var ti := targets.find(eid)
 	if ti >= 0:
@@ -692,13 +781,14 @@ func _ensure_entity(eid: int, p_kind := "") -> Dictionary:
 	var entities: Dictionary = room["entities"]
 	if not entities.has(eid):
 		var e := {
-			"kind": "", "x": 0.0, "y": 0.0, "radius": 0.5,
-			"team": 0, "player_id": -1, "alive": true, "name": "",
+			"kind": "", "x": 0.0, "y": 0.0, "radius": 0.5, "has_position": false,
+			"team": 0, "has_team": false, "player_id": -1, "alive": true, "name": "",
 		}
 		# 边表里先到的那些事实（队伍/名字/外观/颜色/实体特效）在这里回填一次。
 		var teams: Dictionary = room["teams"]
 		if teams.has(eid):
 			e["team"] = int(teams[eid])
+			e["has_team"] = true
 		var names: Dictionary = room["names"]
 		if names.has(eid):
 			e["name"] = String(names[eid])
@@ -733,11 +823,7 @@ func _mark_joined() -> void:
 		return
 	_joined_once = true
 	phase = "joined"
-	# `NewPlayerRequest{connection_id}`：原版加入时发（`docs/24` §3）。
-	# 我们的服务端**不实现**它（`docs/33` §4），发了也只会被忽略 —— 所以默认发，
-	# 保持线格式与原版一致；不想发就关 `request_player`。
-	if request_player:
-		send_new_player_request()
+	# NewPlayerRequest 已由 NewConnection → Rust LocalPlayerManager 发出，不能在这里重发。
 	joined.emit()
 	if auto_start:
 		send_start_game()
@@ -812,10 +898,26 @@ func _count_entities(kind: String) -> int:
 
 # ---------------------------------------------------------------- 发送
 
-func _send(kind: String, body_json: String) -> bool:
+func _send_text(text: String) -> bool:
 	if link == null or not link.is_open():
 		return false
-	return link.send_text(GwNetFrame.message(kind, body_json))
+	return link.send_text(text)
+
+
+func _send(kind: String, body_json: String) -> bool:
+	return _send_text(GwNetFrame.message(kind, body_json))
+
+
+func send_request(kind: String, body: Dictionary) -> bool:
+	return _send(kind, JSON.stringify(body))
+
+
+func add_bot(tier: int) -> bool:
+	var ev := _net_events()
+	if ev == null or my_connection_id < 0:
+		return false
+	var level := int(ev.call("bot_level", tier))
+	return level > 0 and send_request("NewBotRequest", {"connection_id": my_connection_id, "level": level})
 
 
 func send_new_connection_request() -> bool:

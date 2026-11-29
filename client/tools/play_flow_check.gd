@@ -442,7 +442,8 @@ func _initialize() -> void:
 		var host: Object = ClassDB.instantiate("KernelProcessHost")
 		host.call("reset")
 		var t0: int = int(host.call("last_ticks"))
-		host.call("set_elapsed_nanos", 16_666_666)
+		# 原版 Windows 0x1801340b9/bf：Some(ZERO) 不到期，越过边界 1 ns。
+		host.call("set_elapsed_nanos", 16_666_666 + 1)
 		var t1: int = int(host.call("drive_frame", 0.0))
 		ok(t0 == 0 and t1 == 1,
 			"drive_frame：摆 1 个 tick 的墙钟 ⇒ 转 1 圈（%d → %d）" % [t0, t1])
@@ -479,8 +480,11 @@ func _initialize() -> void:
 	# `GraphwarPlane::drive_frame(delta)`（原版 `GraphwarGameClient::process` `0x518400` →
 	# `0x518240` → `0x519840` 那条链），弹道的揭示量从此按真 tick 现算，
 	# 不再由 `_curve_tick`（帧 delta 累加）当累计量。证据与前后读数见 `docs/06` §137。
-	ok(src.contains("\"drive_frame\", delta"),
-		"播放屏里**有** `drive_frame` 调用（决策已改判：接了，`docs/06` §137）")
+	# Windows shared-clock evidence supersedes the Plane-owned producer above.
+	var session_src := FileAccess.get_file_as_string("res://src/net/session.gd")
+	ok(src.contains("\"fractional_tick\"") and not src.contains("\"drive_frame\", delta")
+		and session_src.contains("ev.call(\"process_clock\")"),
+		"联机会话驱动共享原生时钟，播放屏只读取 fractional_tick，不重复推进")
 	# ⚠️ **T130（2026-11-29）修扫描清单**：这里原本还把 `"gate_attach"` 当"位置表/门的生产者"
 	# 一起扫。那是**门还不存在时**的近似；现在门真的接到渲染路径上了（T124 `docs/06` §172.5
 	# 接在 `EntityDrawer` 的 `prep` 代偿支，`gate_source = "managers/prep"`；T130 §176 落客户端
@@ -538,7 +542,7 @@ func _initialize() -> void:
 				"生产口径：H = π/6 ⇒ 张开 %.9f rad（V = base = 1.0）" % (a0[4] - a0[3]))
 			ok(String(ed.call("kernel_clock_source")) == "tick_handler",
 				"内核钟读数来自真 tick handler（不是验收用的 override）")
-			host2.call("set_elapsed_nanos", 60 * 16_666_666)
+			host2.call("set_elapsed_nanos", 60 * 16_666_666 + 1)
 			var n60: int = int(host2.call("drive_frame", 0.0))
 			await process_frame
 			await process_frame
@@ -787,7 +791,7 @@ func _initialize() -> void:
 	ok(bad_pumps == 0 and ticks_sum == 60,
 		"`pumps ≡ ticks` 逐帧相等（§44.3；不符 %d 帧），120 帧 × 1/120 s = 60 tick（实际 %d）"
 		% [bad_pumps, ticks_sum])
-	var st1: Dictionary = d1.call("stats")
+	var st1: Dictionary = _stats_since_start(d1)
 	ok(int(st1.get("frames", 0)) == 120 and int(st1.get("ticks", 0)) == 60
 		and int(st1.get("pumps", 0)) == 60,
 		"累计：帧 120 / tick 60 / 泵 60（实际 %s）" % str(st1))
@@ -800,6 +804,8 @@ func _initialize() -> void:
 	for i in 60:
 		if int((d2.call("advance_dt", 1.0 / 60.0) as Dictionary).get("ticks", 0)) != 1:
 			one_each = false
+	# 原版 backend 先采样播放器、后追赶 handler；下一次 0 时间 process 才镜像新 tick。
+	d2.call("advance_dt", 0.0)
 	ok(one_each and int(d2.call("tick")) == 61,
 		"60 fps 每帧 1 tick、60 帧后 tick 61（实际 %d）" % int(d2.call("tick")))
 	# 长帧追赶**无上限**（§44.4：1.5 s 冻结 ⇒ 单帧 91 圈；旧 .gd 夹到 1 s = 60 tick）
@@ -812,7 +818,8 @@ func _initialize() -> void:
 	# 注意：这里**不**调 `play()`（`_driver_fresh()` 会 play，所以手工建一个）
 	var d4: Object = ClassDB.instantiate(REPLAY_DRIVER_CLASS)
 	d4.call("load_text", SYNTHETIC_REPLAY)
-	var paused: Dictionary = d4.call("advance_ticks", 10)
+	# advance_ticks 是显式强制注入；暂停应以真实帧时间入口验证，不把导航当播放。
+	var paused: Dictionary = d4.call("advance_dt", 10.0 * 0.016666666)
 	ok(int(paused.get("ticks", -1)) == 0 and int(paused.get("pumps", -1)) == 0,
 		"没在播放 ⇒ 推 10 个 tick 也是 0 tick / 0 泵（门在驱动里）")
 	# 确定性：同一段 dt 两次独立驱动给出同一批 tick
@@ -834,16 +841,16 @@ func _initialize() -> void:
 
 	# ---------------- 13. 结算批在 tick 时钟上落地 ----------------
 	var d8: Object = _driver_fresh()
-	ok((d8.call("advance_ticks", 18) as Dictionary).get("settled", [1]).is_empty(),
+	ok(_advance_replay_ticks(d8, 18).get("settled", [1]).is_empty(),
 		"tick 19（批 0 的 ExecutingResults 在 20）⇒ 还没结算")
-	var r8: Dictionary = d8.call("advance_ticks", 1)
+	var r8: Dictionary = _advance_replay_ticks(d8, 1)
 	ok(str(r8.get("settled", [])) == "[0]",
 		"tick 20 = ExecutingResults ⇒ 第 0 批结算（实际 %s）" % str(r8.get("settled", [])))
 	ok(int(d8.call("batches_settled")) == 1 and String(d8.call("phase")) == "executing",
 		"结算计数 1、相位 executing（实际 %d / %s）"
 		% [int(d8.call("batches_settled")), String(d8.call("phase"))])
 	var d9: Object = _driver_fresh()
-	var r9: Dictionary = d9.call("advance_ticks", 109)
+	var r9: Dictionary = _advance_replay_ticks(d9, 109)
 	ok(str(r9.get("settled", [])) == "[0, 1, 2]",
 		"长帧跨三批 ⇒ 按序全记、**不跳批**（实际 %s）" % str(r9.get("settled", [])))
 	var d10: Object = _driver_fresh()
@@ -852,7 +859,7 @@ func _initialize() -> void:
 		and (d10.call("advance_ticks", 0) as Dictionary).get("settled", [1]).is_empty(),
 		"跳转不算结算（跳到 105 ⇒ 已结算 2 批，但不再报结算）")
 	var d11: Object = _driver_fresh()
-	var r11: Dictionary = d11.call("advance_ticks", 29)   # 1 → 30（LifeInfo 那一拍）
+	var r11: Dictionary = _advance_replay_ticks(d11, 29)   # 1 → 30（LifeInfo 那一拍）
 	ok(_has_kind_arr(r11.get("kinds", []), "LifeInfo"),
 		"延迟段里的死亡事件（tick 30 的 `LifeInfo`）由驱动吐出来（批 0 已在 20 结算）")
 	# 延迟段的右端点：下一批开始 tick 严格晚于执行拍（除末尾批允许相等）
@@ -862,7 +869,7 @@ func _initialize() -> void:
 
 	# ---------------- 14. 消息序列：驱动 vs 本脚本独立扫描 ----------------
 	var d12: Object = _driver_fresh()
-	var rep12: Dictionary = d12.call("advance_ticks", 19)   # → tick 20
+	var rep12: Dictionary = _advance_replay_ticks(d12, 19)   # → tick 20，含普通 process 的边界事件
 	# 装载时已经消费了 tick ≤ 1 的两条（`GameNameInfo`/`SoldierInfo`）⇒ 从 1 之后算起
 	var want_kinds := _kinds_upto(SYNTHETIC_REPLAY, 1, 20)
 	ok(str(rep12.get("kinds", [])) == str(want_kinds),
@@ -1146,12 +1153,43 @@ func _real_replay_path() -> String:
 	p = p.path_join(REPLAY_REAL_NAME)
 	return p if FileAccess.file_exists(p) else ""
 
-## 新建一个加载好合成回放的驱动器并 `play()`（每条的起点都干净）。
+## 独立的合成计时夹具：仅把 head 换成合法 tick1 导航锚，保留 19 条事件和全部批窗口。
+## 原始 SYNTHETIC_REPLAY 及格式/批边界真值不变。锚没有 CalculatingResults，不算结算批。
+func _synthetic_timing_replay() -> String:
+	return SYNTHETIC_REPLAY.replace(
+		'{"event":{"GameNameInfo":{"game_name":"T"}},"tick":1}',
+		'{"event":{"GameStateInfo":{"game_state":"ExecutingResults"}},"tick":1}')
+
+## 真实原版载入先停首检查点；一次普通 process 消费其 ==tick 边界，然后记录启动开销。
 func _driver_fresh() -> Object:
 	var d: Object = ClassDB.instantiate(REPLAY_DRIVER_CLASS)
-	d.call("load_text", SYNTHETIC_REPLAY)
+	d.call("load_text", _synthetic_timing_replay())
+	d.call("advance_dt", 0.0)
 	d.call("play")
+	# 明确从边界后 1 ns 起表，使后续精确半周期不落在 Some(ZERO) 等值点。
+	d.call("advance_dt", 0.000000001)
+	d.set_meta("timing_start_stats", d.call("stats"))
 	return d
+
+func _stats_since_start(driver: Object) -> Dictionary:
+	var current: Dictionary = driver.call("stats")
+	var baseline: Dictionary = driver.get_meta("timing_start_stats")
+	for key in current:
+		current[key] = int(current[key]) - int(baseline[key])
+	return current
+
+## 喂真实计时入口，随后再采样一次；只合并两个 native 报告实际返回的事件/结算。
+## 不从批表或期望值制造 settled。原版 backend 次序见 Windows 0x180130033/0x18013003b。
+func _advance_replay_ticks(driver: Object, ticks: int) -> Dictionary:
+	var advanced: Dictionary = driver.call("advance_dt", float(ticks) * 0.016666666 + 0.000000001)
+	var sampled: Dictionary = driver.call("advance_dt", 0.0)
+	for key in ["frames", "ticks", "pumps", "events"]:
+		sampled[key] = int(advanced.get(key, 0)) + int(sampled.get(key, 0))
+	for key in ["kinds", "settled"]:
+		var actual: Array = advanced.get(key, []).duplicate()
+		actual.append_array(sampled.get(key, []))
+		sampled[key] = actual
+	return sampled
 
 ## 读 84 号固化的夹具（`key<TAB>value`；`#` 注释、空行忽略）。
 ##

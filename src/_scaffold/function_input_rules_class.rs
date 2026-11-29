@@ -207,6 +207,12 @@ impl IRefCounted for GwFunctionEdit {
 
 #[godot_api]
 impl GwFunctionEdit {
+    /// Windows original update_sizes formula, shared with the native LineEdit.
+    #[func]
+    fn font_size(text: GString, input_width: f64, viewport_width: f64) -> i64 {
+        i64::from(finput::update_sizes(&text.to_string(), input_width as f32, viewport_width as f32))
+    }
+
     /// 一条命令落到文本上：**编辑规则本体**（`client/src/play/function_input.gd::key_input`
     /// 曾经用 8 个 `match` 分支写的那些判断）。
     ///

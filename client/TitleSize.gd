@@ -1,1 +1,1 @@
-src/views/TitleSize.gd
+extends "res://src/views/TitleSize.gd"

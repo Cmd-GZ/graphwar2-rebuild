@@ -1,1 +1,1 @@
-src/views/ChatContainer.gd
+extends "res://src/views/ChatContainer.gd"

@@ -1,1 +1,1 @@
-src/views/CampaingLevelsButtons.gd
+extends "res://src/views/CampaingLevelsButtons.gd"

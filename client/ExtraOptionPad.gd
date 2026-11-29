@@ -1,1 +1,1 @@
-src/views/ExtraOptionPad.gd
+extends "res://src/views/ExtraOptionPad.gd"

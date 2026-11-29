@@ -1,1 +1,1 @@
-src/views/UnlockButtonSize.gd
+extends "res://src/views/UnlockButtonSize.gd"

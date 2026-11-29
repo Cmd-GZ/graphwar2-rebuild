@@ -26,6 +26,8 @@ client/tools/*.uid
 
 # 参考用原版二进制（Windows/Android 包等）：绝不入库
 .reference/
+/gw2/
+/gw2.zip
 *.apk
 *.apks
 *.aab

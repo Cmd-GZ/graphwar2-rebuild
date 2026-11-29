@@ -6,10 +6,9 @@ extends Node
 ##
 ## 这个脚本是**验收工具**，不是游戏逻辑的一部分（放在 tools/ 里，不进运行时路径）。
 
-## **我们自己的**占位房间条数（`lan_lobby.gd::GLOBAL_ROOMS` 的长度）。
-## 这不是原版事实 —— 原版这一页的条数是服务端给的动态数据，每次都不一样。
-## 写成常量是为了让"这是我们的占位"这件事显式化；断言只检查"画全了"和"每行结构对"。
-const PLACEHOLDER_ROOM_COUNT := 4
+## 显式无效端口阻止 Global 页回退到官方 HTTPS 发现；基线不依赖外网。
+## 有房间的用例另起回环 broker，推送 `fixtures/protocol_match.jsonl:84–85` 原文。
+const SELFTEST_BROKER_ADDRESS := "127.0.0.1:0"
 
 var _checks := 0
 var _failures: Array[String] = []
@@ -18,6 +17,8 @@ var _main: Control
 
 func run(main: Control) -> int:
 	_main = main
+	if _net() != null:
+		_net().set_broker_address(SELFTEST_BROKER_ADDRESS)
 	# 清掉上一次运行留下的服务端日志：残留状态不跨运行存在（`docs/18` §10.3.2）
 	_prune_server_logs()
 	# 让布局至少跑两帧（字号缩放依赖 viewport 尺寸）
@@ -274,7 +275,7 @@ const GROUP_EXPECT := {
 	"replay_player": 52,
 	"replay_ode": 16,
 	"net_framing": 37,
-	"net_join_fake_server": 29,
+	"net_join_fake_server": 32,
 	"net_failure_path": 11,
 	"net_link_retry": 4,
 	"net_mid_session_disconnect": 7,
@@ -691,17 +692,15 @@ func _test_lan_lobby() -> void:
 	_diag_line("lan_global")
 	var list := screen.find_child("GraphwarLanVBox", true, false)
 	_expect(list != null, "LanLobby 有 GraphwarLanVBox")
-	var rooms := 0
-	for c in list.get_children():
-		if c is HBoxContainer:
-			rooms += 1
-	# ⚠️ 房间列表是**服务端数据**：条数每次都不一样（上一轮某次快照 5 条、本轮真帧 4 条、
-	# 用户截图里又是另外四个名字）。所以这里**不**钉死条数，只断言"我们确实把占位条目
-	# 全部画出来了"（≥1，且等于常量 `PLACEHOLDER_ROOM_COUNT` 声明的条数）。
-	# 换一台机器/换一天跑原版，这个数字本来就会变 —— 把它写死等于把一张截图的巧合当规格。
-	_expect(rooms == PLACEHOLDER_ROOM_COUNT and rooms >= 1,
-		"公网房间列表画出了全部占位条目（%d 条，实际 %d）" % [PLACEHOLDER_ROOM_COUNT, rooms])
-	# 每行的**内容**才是能被真帧钉住的部分：4 个模式块 + 一个 Join，且 Players 是整数。
+	# 观测（docs/144 §2.1–§2.2）：原版行来自带 SocketAddr 的 broker 表，四条离线行是自造的。
+	var empty_before := _lobby_row_count(list) == 0 and _net().global_rooms().is_empty()
+	var fixture := await _fixture_broker_start()
+	await _frames(3)
+	var rooms := _lobby_row_count(list)
+	_expect(empty_before and not fixture.is_empty() and rooms == 2
+		and rooms == _net().global_rooms().size(),
+		"公网列表无数据时不造行，收到两条 GameInfo 后画出两行（实际 %d）" % rooms)
+	# 真实抓包的两行都要验：4 个模式块 + 一个 Join，且 Players 是整数。
 	var rows_ok := 0
 	var join_ok := 0
 	var players_ok := 0
@@ -721,9 +720,10 @@ func _test_lan_lobby() -> void:
 		var pc := (row as Node).find_child("PlayerCount", true, false) as Label
 		if pc != null and pc.text.is_valid_int():
 			players_ok += 1
-	_expect(rows_ok == rooms, "每条房间都有 4 个模式块（实际 %d/%d 行）" % [rows_ok, rooms])
-	_expect(join_ok == rooms, "每条房间都有 Join 按钮（实际 %d/%d 行）" % [join_ok, rooms])
-	_expect(players_ok == rooms, "Players 列是整数而不是 `--`（实际 %d/%d 行）" % [players_ok, rooms])
+	_expect(rooms == 2 and rows_ok == rooms, "每条房间都有 4 个模式块（实际 %d/%d 行）" % [rows_ok, rooms])
+	_expect(rooms == 2 and join_ok == rooms, "每条房间都有 Join 按钮（实际 %d/%d 行）" % [join_ok, rooms])
+	_expect(rooms == 2 and players_ok == rooms, "Players 列是整数而不是 `--`（实际 %d/%d 行）" % [players_ok, rooms])
+	_fixture_broker_stop(fixture)
 	_command("show_local")
 	await _frames(2)
 	_diag_line("lan_local")
@@ -747,7 +747,7 @@ func _test_lan_lobby() -> void:
 ##   * 玩家页格子边长 = `(安全区宽/2 − 50)/3` 向下取整；格子底色是白卡（`shop_theme.tres`）；
 ##     SkinBlock / PendingBlock 在桌面端 `visible == false`（真帧右列下半屏是纯底色）。
 ##   * 联机大厅表头三列居中、底部按钮宽度 = 屏宽×0.2（`LobbyButtonContainer.gd`）、
-##     公网房间的 Players 列是 `0`（真帧四行都是 0，不是 `--`）。
+##     公网房间的 Players 列来自 `GameInfo.current_player_count`（抓包两行分别是 2/0）。
 ##   * 回放列表为空时**一个字都不画**（原版真帧只有返回键 + REPLAYS 标题）。
 func _test_ui_text_and_measured_geometry() -> void:
 	# --- 1. 界面文本里不许有内部标记 ---
@@ -823,28 +823,33 @@ func _test_ui_text_and_measured_geometry() -> void:
 		_expect(join_btn != null and absf(join_btn.custom_minimum_size.x - vw * 0.2) < 0.01,
 			"底部 Join IP 宽度 = 屏宽×0.2（LobbyButtonContainer.gd，期望 %.1f）"
 			% (vw * 0.2))
-		# 公网列表的 Players 列是 `0` 而不是 `--`（真帧四行都是 0）。
-		# 条数不钉死（服务端数据），只要求"每一行都是 0 且至少一行"。
+		# 观测：protocol_match.jsonl:84–85 的人数分别是 2/0，截图中的全 0 不是协议常量。
+		var fixture := await _fixture_broker_start()
 		_command("show_global")
 		await _frames(2)
 		var list := lobby.find_child("GraphwarLanVBox", true, false)
-		var zero := 0
-		var rows := 0
+		var counts := {}
 		if list != null:
 			for row in list.get_children():
+				var nm := (row as Node).find_child("RoomName", true, false) as Label
 				var pc := (row as Node).find_child("PlayerCount", true, false) as Label
-				if pc != null:
-					rows += 1
-					if pc.text == "0":
-						zero += 1
-		_expect(rows >= 1 and zero == rows,
-			"公网房间 Players 列全是 0 而不是 --（真帧值，实际 %d/%d）" % [zero, rows])
+				if nm != null and pc != null:
+					counts[nm.text] = pc.text
+		_expect(not fixture.is_empty() and _lobby_row_count(list) == 2
+			and counts == {"US Room 2": "2", "US Room 1": "0"},
+			"公网 Players 列来自 GameInfo 的真实人数（实际 %s）" % str(counts))
+		_fixture_broker_stop(fixture)
 		_command("show_local")
 		await _frames(2)
 
 	# --- 4. 回放列表为空时一个字都不画 ---
 	var replays := _screen("ReplayLobby")
 	if replays != null:
+		# 自动录制会留下真实回放；空列表用例只扫描自己新建的空目录。
+		var saved_scan_dir := String(replays.get("_scan_dir"))
+		var empty_dir := "user://selftest-empty-replays-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+		DirAccess.make_dir_absolute(empty_dir)
+		replays.call("set_scan_dir", empty_dir)
 		_command("replay")
 		await _frames(3)
 		var stray: Array[String] = []
@@ -852,6 +857,8 @@ func _test_ui_text_and_measured_geometry() -> void:
 		_expect(stray.size() == 1, "回放列表空时只剩标题一个 Label（实际 %s）" % str(stray))
 		_command("exit_replay_lobby")
 		await _frames(2)
+		replays.call("set_scan_dir", saved_scan_dir)
+		DirAccess.remove_absolute(empty_dir)
 
 ## 本轮（`docs/145`）新增：两个**被真帧钉住的合成规则** + 一个真值几何。
 ##
@@ -1080,14 +1087,17 @@ func _collect_labels(node: Node, out: Array[String]) -> void:
 		_collect_labels(c, out)
 
 func _test_game_setup() -> void:
+	var app_node := get_node("/root/App")
 	_command("create_game")
-	await _frames(3)
+	await _wait_until(func():
+		return app_node.online and app_node.current_screen == "GameSetup" \
+			and app_node.net.session != null and app_node.net.session.my_player_id >= 0 \
+			and app_node.state.players.size() == 1)
 	var screen := _screen("GameSetup")
 	if screen == null:
 		_expect(false, "GameSetup 存在")
 		return
 	_expect(screen.visible, "GameSetup 可见")
-	var app_node := get_node("/root/App")
 	_expect(app_node.state.players.size() == 1, "建房后玩家表 1 人（实际 %d）" % app_node.state.players.size())
 
 	# 四个选项按钮的循环（数值来自 docs/92 §6 的连点枚举）
@@ -1096,9 +1106,10 @@ func _test_game_setup() -> void:
 	_command("")  # no-op，确认空命令不炸
 	var time_button := _find_button(screen, "TurnTimeButton")
 	if time_button != null:
-		time_button.emit_signal("pressed")
-		time_button.emit_signal("pressed")
-		await _frames(1)
+		for i in 2:
+			var next_time := GwModes.time_next(int(app_node.state.time_mode))
+			time_button.emit_signal("pressed")
+			await _wait_until(func(): return app_node.state.time_mode == next_time)
 	_expect(app_node.state.time_mode == GwModes.TimeLimit.T3M,
 		"时间档按 2 次到 3 分钟档（docs/92 §6，实际 index %d）" % app_node.state.time_mode)
 	_expect(GwModes.turn_seconds(app_node.state.time_mode) == 180, "3 分钟档 = 180 秒")
@@ -1107,8 +1118,9 @@ func _test_game_setup() -> void:
 	var axis_start: int = app_node.state.axis_mode
 	if axis_button != null:
 		for i in 4:
+			var next_axis := GwModes.axis_next(int(app_node.state.axis_mode))
 			axis_button.emit_signal("pressed")
-		await _frames(1)
+			await _wait_until(func(): return app_node.state.axis_mode == next_axis)
 	_expect(app_node.state.axis_mode == axis_start, "Axis 4 档循环回到初值（docs/92 §6）")
 
 	# 没有对手时 Start 不开始（原版静默；我们额外给提示）
@@ -1139,7 +1151,8 @@ func _test_game_setup() -> void:
 			break
 	if tier2 != null:
 		tier2.emit_signal("pressed")
-		await _frames(2)
+		await _wait_until(func():
+			return app_node.state.players.size() == 2 and app_node.state.bot_count() == 1)
 	_expect(app_node.state.players.size() == 2, "加 Bot 后玩家表 2 人（实际 %d）" % app_node.state.players.size())
 	_expect(not bot_popup.visible, "加完 Bot 关掉 AddBotPopUp")
 	_expect(app_node.state.can_start(), "有对手后 can_start() 为真")
@@ -1320,6 +1333,17 @@ func _test_pixel_truth_geometry() -> void:
 		"msaa_2d = 2（原版 project.binary 的值）")
 
 func _test_play_screen() -> void:
+	# 本组测本地控制器与固定实体号；先按真实退出路径关闭上一组的房主会话。
+	_command("exit_game_setup")
+	await _frames(2)
+	var app_node := get_node("/root/App")
+	app_node.state.reset_lan()
+	app_node.state.axis_mode = GwModes.AXIS_DEFAULT
+	app_node.state.function_mode = GwModes.FUNCTION_DEFAULT
+	app_node.state.turn_mode = GwModes.TURN_DEFAULT
+	app_node.state.time_mode = GwModes.TimeLimit.T3M
+	app_node.state.add_human("Selftest", GwStore.DEFAULT_SKIN, GwStore.DEFAULT_FACE, GwStore.DEFAULT_HAT)
+	app_node.state.add_bot(2)
 	_command("start_game")
 	await _frames(3)
 	var play := _screen("PlayScreen")
@@ -2901,7 +2925,8 @@ func _test_replay_player() -> void:
 		_expect(String(play.call("replay_state").get("shot_status", "")).contains("内核重算"),
 			"状态行标明弹道来自内核重算而不是界面预览")
 
-	# 播放键（左侧三颗：**我们自定的接线**，docs/133 §4.3）
+	# 播放键经同一真实命令总线；导航按原版检查点，不按相邻事件。
+	# 本回放真实检查点 558/1290/1492/2225/2276：replay_clock_observations.tsv:345。
 	var playing0 := bool(play.call("replay_state").get("playing", false))
 	play.call("replay_press_for_test", "play_pause")
 	_expect(bool(play.call("replay_state").get("playing", false)) != playing0,
@@ -2912,12 +2937,12 @@ func _test_replay_player() -> void:
 		"再按一次回到原来的播放状态")
 	play.call("replay_seek_for_test", 1)
 	play.call("replay_press_for_test", GwCommands.KEY_NEXT)
-	_expect(int(play.call("replay_state").get("tick", -1)) == 2,
-		"key_next 跳到下一条事件的 tick（实际 %d）"
+	_expect(int(play.call("replay_state").get("tick", -1)) == 558,
+		"key_next 跳到首检查点 558（实际 %d）"
 		% int(play.call("replay_state").get("tick", -1)))
 	play.call("replay_press_for_test", GwCommands.KEY_PREV)
-	_expect(int(play.call("replay_state").get("tick", -1)) == 1,
-		"key_prev 退回上一条事件的 tick（实际 %d）"
+	_expect(int(play.call("replay_state").get("tick", -1)) == 558,
+		"key_prev 在首检查点保持 558（实际 %d）"
 		% int(play.call("replay_state").get("tick", -1)))
 	play.call("replay_press_for_test", "play_pause")
 	var advanced := int(play.call("replay_advance_for_test", 0.5))
@@ -2957,15 +2982,18 @@ func _replay_play_button(lobby: Node, title: String) -> Button:
 # | 用例 | 依赖 | 能证明什么 |
 # |---|---|---|
 # | `_test_net_framing` | 无 socket | 分帧/解析/地址解析与抓包原文逐字节一致 |
-# | `_test_net_join_fake_server` | 进程内 `TCPServer` | 抓包那 7 条→界面真的进 PlayScreen；1.4 s 后**没有**假断线 |
+# | `_test_net_join_fake_server` | 进程内 `TCPServer` | 7 条 Setup 同步→GameSetup；不造玩家、不自动开局；1.4 s 后没有假断线 |
 # | `_test_net_failure_path` | 关着的端口 | 连不上→`DisconnectedPopUp`（不是计时器伪造的） |
 # | `_test_net_mid_session_disconnect` | 假服务器 | 对端断开→`DisconnectedPopUp`；OK 后回主菜单 |
 # | `_test_net_lan_discovery` | UDP 回环 | Local 页真的显示广播里的房间；点 Join 能连上 |
 # | `_test_net_broker_global` | 进程内 broker | Global 页显示 broker 推的 `GameInfo`；`GameRemoved` 删行 |
 # | `_test_net_real_server` | `examples/serve_match` | 与**我们自己的服务端**跑完握手+开局+一发（缺二进制造 skip） |
 
-## 联机用例共用的看门狗上限（帧）。headless 下 1 帧 ≈ 1/60 s。
+## 联机等待预算以 60 Hz 帧数表示，实际截止时间走墙钟；headless 帧可能远快于 60 Hz。
 const NET_WAIT_FRAMES := 240
+## 原版连接上限 30 s（arm64 0x48dccc；graphwar_client_connection_handler.rs），另留 5 s 调度余量。
+## Windows Godot 的拒连实测保持 CONNECTING 到约 30 s；普通握手/报文的短等待不能替代这个上限。
+const NET_CONNECT_WAIT_FRAMES := 35 * 60
 
 ## 所有"起一台真服务端"的用例共用的**关卡种子**（固定值，见
 ## `src/graphwar_game_server.rs::run` 的 `GW2_MATCH_SEED` 旋钮）。
@@ -2991,12 +3019,13 @@ func _net() -> GwNet:
 	var app_node := get_node_or_null("/root/App")
 	return app_node.net if app_node != null else null
 
-## 等到 `pred()` 为真，最多 `frames` 帧。返回是否等到。
+## 等到 `pred()` 为真，最多 `frames / 60` 秒；拒连用例传入 NET_CONNECT_WAIT_FRAMES。
 func _wait_until(pred: Callable, frames: int = NET_WAIT_FRAMES) -> bool:
-	for i in frames:
+	var deadline := Time.get_ticks_usec() + int(float(frames) * 1000000.0 / 60.0)
+	while Time.get_ticks_usec() < deadline:
 		if bool(pred.call()):
 			return true
-		await _frames(1)
+		await get_tree().create_timer(0.005, true, false, true).timeout
 	return bool(pred.call())
 
 ## 从 `StreamPeerTCP` 里把当前可读的字节全读出来（累加到 `into`）。
@@ -3100,16 +3129,37 @@ func _spawn_server(bin: String, seed: int) -> Dictionary:
 		# 重定向 `2> log` 由 sh 做（Godot 的 create_process 做不到）。
 		pid = OS.create_process("/bin/sh", ["-c", "exec %s 127.0.0.1:0 2> %s"
 			% [_shell_quote(bin), _shell_quote(log_path)]])
+	elif OS.get_name() == "Windows":
+		# 可信的内联启动器只负责重定向并打印真正的服务端 pid；路径始终独立传参。
+		# Python 退出后服务端独立存活，OS.kill(pid) 不会只杀到 shell 或 Python 父进程。
+		var python := OS.get_environment("GW2_PYTHON").strip_edges()
+		if python.is_empty():
+			python = "python"
+		var launch_output: Array = []
+		var launch_code := ("import subprocess,sys; log=open(sys.argv[2],'wb'); "
+			+ "child=subprocess.Popen([sys.argv[1],'127.0.0.1:0'],stdout=log,"
+			+ "stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,"
+			+ "creationflags=subprocess.DETACHED_PROCESS|subprocess.CREATE_NEW_PROCESS_GROUP); "
+			+ "log.close(); print(child.pid,flush=True)")
+		var launch_status := OS.execute(python, ["-I", "-c", launch_code, bin, log_path],
+			launch_output, true)
+		var launch_text := String(launch_output[0]).strip_edges() if not launch_output.is_empty() else ""
+		if launch_status == 0 and launch_text.is_valid_int():
+			pid = int(launch_text)
+		else:
+			out["err"] = "Python 启动服务端失败（exit=%d，%s）：%s" % [launch_status, python, launch_text]
 	else:
-		pid = OS.create_process(bin, ["127.0.0.1:0"])
+		out["err"] = "不支持的服务端启动平台：%s" % OS.get_name()
 	OS.set_environment("GW2_MATCH_SEED", prev_seed)
 	out["pid"] = pid
 	if pid <= 0:
-		out["err"] = "OS.create_process 返回 %d（二进制不可执行？%s）" % [pid, bin]
+		if String(out["err"]).is_empty():
+			out["err"] = "OS.create_process 返回 %d（二进制不可执行？%s）" % [pid, bin]
 		print("[gw2/selftest] 起服务端失败：%s" % String(out["err"]))
 		return out
-	# 等 `LISTEN <host:port>`（= 服务端 bind 成功那条线）。600 帧 ≈ 10 s，远大于实测 30 ms。
-	for i in 600:
+	# 等 `LISTEN <host:port>`（= 服务端 bind 成功那条线），墙钟上限 10 秒。
+	var deadline := Time.get_ticks_usec() + 10000000
+	while Time.get_ticks_usec() < deadline:
 		var text := ""
 		if FileAccess.file_exists(log_path):
 			text = FileAccess.get_file_as_string(log_path)
@@ -3135,12 +3185,14 @@ func _spawn_server(bin: String, seed: int) -> Dictionary:
 		if not _pid_alive(pid):
 			out["err"] = "服务端进程在 LISTEN 之前就退出了（pid=%d，二进制 %s）" % [pid, bin]
 			break
-		await _frames(1)
+		await get_tree().create_timer(0.005, true, false, true).timeout
 	if String(out["err"]).is_empty():
-		out["err"] = "600 帧内没等到 LISTEN 行（服务端还在跑，只是没 bind 上：pid=%d）" % pid
+		out["err"] = "10 秒内没等到 LISTEN 行（服务端还在跑，只是没 bind 上：pid=%d）" % pid
 	return out
 
-## pid 还在跑吗（**僵尸不算**）。Linux 读 `/proc/<pid>/stat` 的状态位；别的平台退回引擎。
+## pid 还在跑吗（**僵尸不算**）。Linux 读 /proc；Windows 查实际系统状态。
+## Godot 4.7.2 Windows 的 is_process_running 只认 process_map 中由引擎登记的 pid，
+## Python 启动的服务端不在该表；源码 os_windows.cpp:1629–1633，不代表进程已经退出。
 ##
 ## 为什么不拿 `OS.is_process_running()` 轮询：Godot 的 pid 表一旦把子进程回收掉，再问同一个
 ## pid 会打一条 `The process … does not exist or is not a child` 的 **ERROR** ——
@@ -3148,6 +3200,38 @@ func _spawn_server(bin: String, seed: int) -> Dictionary:
 func _pid_alive(pid: int) -> bool:
 	if pid <= 0:
 		return false
+	if OS.get_name() == "Windows":
+		var python := OS.get_environment("GW2_PYTHON").strip_edges()
+		if python.is_empty():
+			python = "python"
+		# Query only our recorded child PID. HANDLE is pointer-sized on Windows x64.
+		var query_code := """import ctypes,sys
+k=ctypes.WinDLL('kernel32',use_last_error=True)
+k.OpenProcess.argtypes=[ctypes.c_uint32,ctypes.c_int,ctypes.c_uint32]
+k.OpenProcess.restype=ctypes.c_void_p
+k.GetExitCodeProcess.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_uint32)]
+k.CloseHandle.argtypes=[ctypes.c_void_p]
+h=k.OpenProcess(0x1000,False,int(sys.argv[1]))
+if not h:
+    error=ctypes.get_last_error()
+    if error==87:
+        sys.exit(1)
+    print(ctypes.WinError(error),file=sys.stderr)
+    sys.exit(2)
+code=ctypes.c_uint32()
+ok=k.GetExitCodeProcess(h,ctypes.byref(code))
+error=ctypes.get_last_error()
+k.CloseHandle(h)
+if not ok:
+    print(ctypes.WinError(error),file=sys.stderr)
+    sys.exit(2)
+sys.exit(0 if code.value==259 else 1)
+"""
+		var output: Array = []
+		var status := OS.execute(python, ["-I", "-c", query_code, str(pid)], output, true)
+		if status != 0 and status != 1:
+			push_error("Windows process query failed for pid %d (exit %d): %s" % [pid, status, str(output)])
+		return status == 0
 	if OS.get_name() != "Linux":
 		return OS.is_process_running(pid)
 	var path := "/proc/%d/stat" % pid
@@ -3174,10 +3258,7 @@ func _kill_server(pid: int) -> void:
 		return
 	if _pid_alive(pid):
 		OS.kill(pid)
-	for i in 240:                       # 最多 240 帧 ≈ 4 s
-		if not _pid_alive(pid):
-			return
-		await _frames(1)
+	await _wait_until(func(): return not _pid_alive(pid), 240)
 
 ## 红了的诊断：把服务端日志的尾部打出来（含 `LISTEN`/`RECV`/`SERVER_ERR`）。
 func _dump_server_log(log_path: String, why: String) -> void:
@@ -3207,7 +3288,7 @@ func _net_reset() -> void:
 	var app_node := get_node("/root/App")
 	if app_node.net != null:
 		app_node.net.leave()
-		app_node.net.stop_broker()
+		app_node.net.set_broker_address(SELFTEST_BROKER_ADDRESS)
 	app_node.online = false
 	app_node.online_room = {}
 	app_node.net_error = ""
@@ -3363,6 +3444,34 @@ func _fake_server_start(frames: Array) -> Dictionary:
 		return {}
 	return {"srv": srv, "port": srv.get_local_port(), "frames": frames, "peer": null}
 
+## 经真实回环 TCP 推送冻结的官方抓包；基线列表和人数断言不借用屏幕自己的投影逻辑。
+func _fixture_broker_start() -> Dictionary:
+	var fake := _fake_server_start([])
+	if fake.is_empty():
+		return {}
+	var srv: TCPServer = fake["srv"]
+	_net().set_broker_address("127.0.0.1:%d" % int(fake["port"]))
+	if not await _wait_until(func(): return srv.is_connection_available(), 120):
+		_fixture_broker_stop(fake)
+		return {}
+	var peer := srv.take_connection()
+	fake["peer"] = peer
+	peer.set_no_delay(true)
+	var err := peer.put_data(GwNetFrame.encode_many([GwWireSamples.GAME_INFO_1, GwWireSamples.GAME_INFO_2]))
+	if err != OK or not await _wait_until(func(): return _net().global_rooms().size() == 2, 120):
+		_fixture_broker_stop(fake)
+		return {}
+	return fake
+
+func _fixture_broker_stop(fake: Dictionary) -> void:
+	_net().set_broker_address(SELFTEST_BROKER_ADDRESS)
+	var peer := fake.get("peer") as StreamPeerTCP
+	if peer != null:
+		peer.disconnect_from_host()
+	var srv := fake.get("srv") as TCPServer
+	if srv != null:
+		srv.stop()
+
 func _test_net_join_fake_server() -> void:
 	var app_node := get_node("/root/App")
 	await _net_reset()
@@ -3424,8 +3533,9 @@ func _test_net_join_fake_server() -> void:
 
 	# --- 界面状态变化（这才是"接进界面"的判据）---
 	_expect(not _screen("ConnectingPopUp").visible, "接到后 ConnectingPopUp 关上")
-	_expect(_screen("PlayScreen").visible, "接到后进 PlayScreen")
-	_expect(app_node.current_screen == "PlayScreen", "接到后当前界面是 PlayScreen")
+	_expect(_screen("GameSetup").visible and not _screen("PlayScreen").visible,
+		"Setup 状态同步后只显示 GameSetup")
+	_expect(app_node.current_screen == "GameSetup", "接到 Setup 后当前界面是 GameSetup")
 	var session: GwNetSession = app_node.net.session
 	_expect(session != null and session.my_connection_id == 228,
 		"假服务器：connection_id = 228（NewConnection）")
@@ -3439,17 +3549,37 @@ func _test_net_join_fake_server() -> void:
 	_expect(app_node.state.function_mode == 0, "假服务器：function_mode = NormalFunction → 0")
 	_expect(app_node.online_room.get("connection_id", -1) == 228,
 		"假服务器：App.online_room 里有服务端快照")
-	_expect(app_node.state.players.size() >= 1, "假服务器：state.players 建起来了（%d 人）"
-		% app_node.state.players.size())
+	_expect(app_node.state.players.is_empty(),
+		"假服务器：7 条同步没有 PlayerInfo，不能造玩家（实际 %d 人）" % app_node.state.players.size())
 
-	# --- 加入后自动发的两条：NewPlayerRequest{228} + GameStartRequest ---
+	# 抓包的同步处于 Setup（protocol_match.jsonl:30），开局是独立上行请求（:18）。
 	var rest := _peer_read(peer, client_bytes)
 	var sent := GwNetFrame.decode_buffer(rest.slice(want_first.size()))
 	var kinds: Array = []
 	for f in (sent["frames"] as Array):
 		kinds.append(String(GwNetFrame.parse_message(String(f)).get("kind", "")))
 	_expect(kinds.has("NewPlayerRequest"), "假服务器：加入后发 NewPlayerRequest（实际 %s）" % str(kinds))
-	_expect(kinds.has("GameStartRequest"), "假服务器：加入后发 GameStartRequest（联机开局，自定）")
+	_expect(not kinds.has("GameStartRequest"), "假服务器：加入 Setup 不自动发 GameStartRequest")
+
+	# 真报文 :36 到达后才出现玩家；Start 命令必须发出 :18 的原文字节。
+	_expect(peer.put_data(GwNetFrame.encode(
+		'{"PlayerInfo":{"player_id":229,"connection_id":228}}')) == OK,
+		"假服务器：PlayerInfo 抓包原文写入成功")
+	var player_seen := await _wait_until(func(): return app_node.state.players.size() == 1, 120)
+	var player_wire := _peer_read(peer, sent["rest"])
+	var player_decoded := GwNetFrame.decode_buffer(player_wire)
+	var player_frames: Array = player_decoded["frames"]
+	_expect(player_seen and session.my_player_id == 229 and app_node.current_screen == "GameSetup"
+		and not player_frames.has(GwWireSamples.GAME_START_REQUEST),
+		"假服务器：PlayerInfo 才建立玩家，房间仍停在 GameSetup 且未自动开局")
+	_command("start_game")
+	var start_wire := {"bytes": player_decoded["rest"]}
+	var start_sent := await _wait_until(func():
+		start_wire["bytes"] = _peer_read(peer, start_wire["bytes"])
+		return (GwNetFrame.decode_buffer(start_wire["bytes"])["frames"] as Array).has(GwWireSamples.GAME_START_REQUEST),
+		120)
+	_expect(start_sent and app_node.current_screen == "GameSetup",
+		"假服务器：用户 Start 发 GameStartRequest，等待服务端开局后才切屏")
 
 	# 清理：假服务器关掉，回主菜单
 	peer.disconnect_from_host()
@@ -3471,7 +3601,8 @@ func _test_net_failure_path() -> void:
 	await _submit_join_ip_text("127.0.0.1:%d" % port)
 	_expect(_screen("ConnectingPopUp").visible or _screen("DisconnectedPopUp").visible,
 		"失败路径：先进 ConnectingPopUp")
-	var failed_in_time := await _wait_until(func(): return _screen("DisconnectedPopUp").visible)
+	var failed_in_time := await _wait_until(
+		func(): return _screen("DisconnectedPopUp").visible, NET_CONNECT_WAIT_FRAMES)
 	_expect(failed_in_time, "失败路径：连不上真的走 DisconnectedPopUp（不是计时器）")
 	_expect(not app_node.online, "失败路径：online 保持假")
 	_expect(not _screen("ConnectingPopUp").visible, "失败路径：ConnectingPopUp 已关")
@@ -3508,21 +3639,25 @@ func _test_net_link_retry() -> void:
 	if port <= 0:
 		return
 	var link := GwNetLink.new()
-	link.connect_timeout = 1.0
+	# connect_timeout 只是提示文字；Rust 的判定固定 30 秒。这里等待 OS 真实拒连触发重试。
 	link.retries = 5
 	link.retry_delay = 0.05
 	link.start("127.0.0.1", port)
 	var srv := TCPServer.new()
 	var up := false
-	for i in 600:
-		link.poll(1.0 / 60.0)
+	var last_poll := Time.get_ticks_usec()
+	var deadline := last_poll + int(float(NET_CONNECT_WAIT_FRAMES) * 1000000.0 / 60.0)
+	while Time.get_ticks_usec() < deadline:
+		var now := Time.get_ticks_usec()
+		link.poll(float(now - last_poll) / 1000000.0)
+		last_poll = now
 		# 第一次尝试已经被拒（attempts >= 2）才把服务端立起来，制造"重试成功"
 		if link.attempts >= 2 and not srv.is_listening():
 			srv.listen(port, "127.0.0.1")
 		if link.is_open():
 			up = true
 			break
-		await _frames(1)
+		await get_tree().create_timer(0.005, true, false, true).timeout
 	_expect(up, "重连：服务端晚一步起来也能连上（attempts=%d）" % link.attempts)
 	_expect(link.attempts >= 2, "重连：确实重试过（attempts=%d）" % link.attempts)
 	link.shutdown()
@@ -3667,7 +3802,7 @@ func _test_net_lan_discovery() -> void:
 			var joined := await _wait_until(func(): return app_node.online, NET_WAIT_FRAMES)
 			_expect(joined, "LAN：从房间列表点进去真的加入成功")
 			if joined:
-				_expect(app_node.current_screen == "PlayScreen", "LAN：加入后进 PlayScreen")
+				_expect(app_node.current_screen == "GameSetup", "LAN：加入 Setup 房间后进 GameSetup")
 				_expect(app_node.state.room_name == "Graphwar Game",
 					"LAN：房间名被服务端的 GameNameInfo 覆盖（不是广播里那个）")
 			peer.disconnect_from_host()
@@ -3689,26 +3824,26 @@ func _test_net_broker_global() -> void:
 		_expect(false, "broker：假 broker 起不来")
 		return
 	var port := srv.get_local_port()
-	# broker 地址默认空（不发外网请求）；这里显式指到本机的假 broker
+	# 基线使用显式无效端口；这里切到本机假 broker，空地址会触发官方发现。
 	net.set_broker_address("127.0.0.1:%d" % port)
 	var conn := await _wait_until(func(): return srv.is_connection_available(), 120)
 	_expect(conn, "broker：客户端连上来了")
 	if not conn:
-		net.set_broker_address("")
+		net.set_broker_address(SELFTEST_BROKER_ADDRESS)
 		srv.stop()
 		return
 	var peer := srv.take_connection()
 	peer.set_no_delay(true)
-	# 客户端第一帧必须是抓包原文的 VersionInfo
-	var buf := PackedByteArray()
-	for i in 120:
-		buf = _peer_read(peer, buf)
-		if (GwNetFrame.decode_buffer(buf)["frames"] as Array).size() >= 1:
-			break
-		await _frames(1)
-	var frames: Array = GwNetFrame.decode_buffer(buf)["frames"]
-	_expect(frames.size() >= 1 and String(frames[0]) == GwWireSamples.VERSION_INFO,
-		"broker：客户端第一帧是 VersionInfo 抓包原文")
+	# 观测（docs/archive/115 §2.1）：system 是平台字段，Linux 抓包仍保留为黄金样本。
+	var capture := {"bytes": PackedByteArray()}
+	await _wait_until(func():
+		capture["bytes"] = _peer_read(peer, capture["bytes"])
+		return not (GwNetFrame.decode_buffer(capture["bytes"])["frames"] as Array).is_empty(),
+		120)
+	var frames: Array = GwNetFrame.decode_buffer(capture["bytes"])["frames"]
+	var expected_version := {"VersionInfo": {"version": "2.0.60", "system": OS.get_name().to_lower()}}
+	_expect(frames.size() >= 1 and JSON.parse_string(String(frames[0])) == expected_version,
+		"broker：首帧 VersionInfo 的版本为 2.0.60，system 是当前平台 %s" % OS.get_name().to_lower())
 	# broker 推两条 GameInfo
 	peer.put_data(GwNetFrame.encode_many([GwWireSamples.GAME_INFO_1, GwWireSamples.GAME_INFO_2]))
 	var two := await _wait_until(func(): return net.global_rooms().size() == 2, 120)
@@ -3743,18 +3878,14 @@ func _test_net_broker_global() -> void:
 			left += 1
 	_expect(left == 1, "broker：Global 页跟着删到 1 行（实际 %d）" % left)
 
-	# 地址清空 ⇒ 停止浏览，Global 页回到占位行（真帧口径）
-	net.set_broker_address("")
+	# 停止受控 broker 后仍保持显式无效地址，避免 show_global 触发官方 HTTPS。
+	net.set_broker_address(SELFTEST_BROKER_ADDRESS)
 	await _frames(2)
 	_command("show_global")
 	await _frames(3)
-	var placeholder := 0
-	for c in list.get_children():
-		if c is HBoxContainer:
-			placeholder += 1
-	_expect(placeholder == PLACEHOLDER_ROOM_COUNT,
-		"broker：没有 broker 数据时 Global 页回到 %d 条占位（实际 %d）"
-		% [PLACEHOLDER_ROOM_COUNT, placeholder])
+	var empty_rows := _lobby_row_count(list)
+	_expect(net.global_rooms().is_empty() and empty_rows == 0,
+		"broker：没有真实房间数据时不生成占位行（实际 %d 行）" % empty_rows)
 	peer.disconnect_from_host()
 	srv.stop()
 	await _net_reset()
@@ -3767,20 +3898,25 @@ func _test_net_broker_global() -> void:
 ## 顺序：`GW2_NET_SERVER` 环境变量 → 仓库根的 `target/debug/examples/serve_match`。
 ## 找不到就**显式 skip**（不是静默通过）：没有 Rust 构建产物时这一层验不了。
 func _find_server_binary() -> String:
+	var suffix := ".exe" if OS.get_name() == "Windows" else ""
 	var env := OS.get_environment("GW2_NET_SERVER").strip_edges()
-	if not env.is_empty() and FileAccess.file_exists(env):
-		return env
+	if not env.is_empty():
+		if FileAccess.file_exists(env):
+			return env
+		if suffix != "" and FileAccess.file_exists(env + suffix):
+			return env + suffix
 	var root := ProjectSettings.globalize_path("res://").path_join("..")
 	var candidates := []
+	var executable := "serve_match" + suffix
 	# 优先看 `CARGO_TARGET_DIR`：本项目的构建说明就是用那个环境变量把 target 放到仓库外
 	# （`.cargo-home/target`）。**不认它的话，仓库根会残留一份旧的 `target/debug/examples/serve_match`，
 	# 于是自检跑的是几个月前的服务端**——本轮就是这么踩的：连得上、但收不到 `PlayerInfo`。
 	var ctd := OS.get_environment("CARGO_TARGET_DIR").strip_edges()
 	if not ctd.is_empty():
-		candidates.append(ctd.path_join("debug/examples/serve_match"))
-		candidates.append(ctd.path_join("release/examples/serve_match"))
-	candidates.append(root.path_join("target/debug/examples/serve_match"))
-	candidates.append(root.path_join("target/release/examples/serve_match"))
+		candidates.append(ctd.path_join("debug/examples").path_join(executable))
+		candidates.append(ctd.path_join("release/examples").path_join(executable))
+	candidates.append(root.path_join("target/debug/examples").path_join(executable))
+	candidates.append(root.path_join("target/release/examples").path_join(executable))
 	for c in candidates:
 		if FileAccess.file_exists(c):
 			return c
@@ -3888,8 +4024,9 @@ func _test_net_real_server() -> void:
 		return
 
 	var session: GwNetSession = app_node.net.session
-	_expect(app_node.current_screen == "PlayScreen", "真服务端：握手完成即进 PlayScreen")
-	_expect(_screen("PlayScreen").visible, "真服务端：PlayScreen 可见")
+	_expect(app_node.current_screen == "GameSetup", "真服务端：Setup 握手完成后停在 GameSetup")
+	_expect(_screen("GameSetup").visible and not _screen("PlayScreen").visible,
+		"真服务端：Start 之前只显示 GameSetup")
 	_expect(session.my_connection_id == 228, "真服务端：NewConnection.connection_id = 228")
 	for kind in ["NewConnection", "TurnModeInfo", "GameStateInfo", "GameNameInfo",
 			"AxisModeInfo", "FunctionModeInfo", "TimeModeInfo"]:
@@ -3897,7 +4034,8 @@ func _test_net_real_server() -> void:
 	_expect(app_node.state.room_name == "Graphwar Game", "真服务端：房间名进了 state")
 	_expect(app_node.state.time_mode == 1, "真服务端：time_mode=Timer1m → 1")
 
-	# 开局：客户端自动发 GameStartRequest，服务端回障碍/士兵/轮到谁
+	# 显式用户 Start 后才发 GameStartRequest（protocol_match.jsonl:18），不改生产默认行为。
+	_command("start_game")
 	var started := await _wait_until(func(): return _server_started(session), NET_WAIT_FRAMES)
 	_expect(started, "真服务端：开局那一批到了（障碍 %d、SoldierInfo %d）"
 		% [session.count_of("AddObstacle"), session.count_of("SoldierInfo")])
@@ -3921,9 +4059,8 @@ func _test_net_real_server() -> void:
 			% app_node.state.players.size())
 		_expect(app_node.online_room.get("soldiers", 0) == 4, "真服务端：App.online_room 记下 4 名士兵")
 
-		# 真的打一发：以**当前回合玩家**的身份提交并开火。
-		# ⚠️ 我们的服务端不发 `PlayerInfo`（docs/33 §4），所以客户端不知道自己是哪个
-		# player_id —— 这里借用服务端 `TurnInfo` 里的那个 id（docs/134 §6 记了这个缺口）。
+		# 真的打一发：本组验证服务端收发，使用 TurnInfo 指定的当前回合玩家。
+		# PlayerInfo 的本机归属及界面开火闸门另由 play_online_real_server 验证。
 		var turn: Dictionary = session.room["turn"]
 		var who := int(turn.get("player_id", -1))
 		_expect(who > 0, "真服务端：TurnInfo 给了当前回合玩家（%d）" % who)
@@ -4224,6 +4361,7 @@ func _test_play_online_real_server() -> void:
 			await _net_reset()
 			continue
 		session = app_node.net.session
+		_command("start_game")
 		var started := await _wait_until(
 			func(): return _play_online_started(session), NET_WAIT_FRAMES)
 		if not started:
@@ -4474,6 +4612,8 @@ func _test_play_online_lifeinfo_fake_server() -> void:
 	batch.append(GwNetFrame.message("LifeInfo", '{"entity_id":230,"alive":true}'))
 	batch.append(GwNetFrame.message("LifeInfo", '{"entity_id":232,"alive":true}'))
 	batch.append(GwNetFrame.message("PlayerInfo", '{"player_id":229,"connection_id":228}'))
+	# 这组验正在进行的对局；显式使用抓包 :31 的状态，不把 Setup 当成开局。
+	batch.append('{"GameStateInfo":{"game_state":"WaitingForFunctions"}}')
 	batch.append(GwNetFrame.message("TurnInfo", '{"player_id":229,"soldier_id":230}'))
 	_expect(peer.put_data(GwNetFrame.encode_many(batch)) == OK,
 		"联机 PlayScreen：假服务器把整批报文写进去了")
@@ -5047,28 +5187,50 @@ func _test_controller_migration() -> void:
 
 func _test_lobby_fixes() -> void:
 	var app_node := get_node("/root/App")
-	# 干净的起点：停掉 broker、重建 LAN 监听（`stop()` 会清空房间表）、收起本机房间、回主菜单。
+	# 只为本组绑定单个真实 IPv6 回环接口；多网卡的发送方表另由 LAN 驱动验证。
+	# open_socket(0) 的实际端口同时用于接收和 ff02::1 发送目标。
+	_command("exit_game_setup")
+	await _frames(2)
+	var loopback_indices := PackedInt32Array()
 	if app_node.net != null:
 		app_node.net.stop_broker()
 		app_node.net.lan.stop()
-		await _frames(1)
-		app_node.net.lan_listen(0)
-	app_node.online = false
-	app_node.online_room = {}
-	app_node.close_local_room()
+		for iface in IP.get_local_interfaces():
+			# Windows Godot 返回展开的 IPv6；仍按地址识别，不猜接口号。
+			if "::1" in iface.addresses or "0:0:0:0:0:0:0:1" in iface.addresses:
+				loopback_indices.append(int(iface.index))
+				break
+		if loopback_indices.is_empty():
+			push_error("[gw2/selftest] IPv6 loopback interface not found: %s" % JSON.stringify(IP.get_local_interfaces()))
+			return
+		var v6: GwLanV6 = app_node.net.lan.get("_v6")
+		var opened: Dictionary = v6.open_socket(0, loopback_indices)
+		print("@@SELFTEST_LAN_LOOPBACK indices=%s socket=%s" % [str(loopback_indices), JSON.stringify(opened)])
+		if not bool(opened.get("ok", false)):
+			push_error("[gw2/selftest] IPv6 loopback socket failed: %s" % String(opened.get("error", "")))
+			return
+		app_node.net.lan.set("_native", true)
+		app_node.net.lan.port = int(opened.get("port", 0))
+		app_node.net.lan.multicast_interfaces = int(opened.get("interfaces", 0))
+		app_node.net.lan_port = app_node.net.lan.port
 	var saved_players: Array = app_node.state.players.duplicate(true)
 	_command("exit_lan_lobby")
 	await _frames(3)
 
 	# --- bug 1（a）：退出大厅就把房间收掉 ---
 	_command("create_game")
-	await _frames(3)
+	await _wait_until(func():
+		return app_node.online and app_node.current_screen == "GameSetup" \
+			and app_node.net.session != null and app_node.net.session.my_player_id >= 0 \
+			and app_node.state.players.size() == 1)
 	_expect(not app_node.local_room.is_empty(),
 		"开房：create_game 之后 App 有本机房间（原版这一支是 start_server + start_lan_broadcaster）")
+	# 不把本机元数据冒充广播；等严格 >1 s 的真实 UDP 数据报进入发送方表。
+	await _wait_until(func(): return app_node.net.lan.room_count() == 1)
 	_command("multiplayer")
 	await _frames(3)
 	_command("show_local")
-	await _frames(3)
+	await _wait_until(func(): return _lobby_row_count(_lobby_list()) == 1)
 	var list := _lobby_list()
 	_expect(_lobby_row_count(list) == 1,
 		"开房：Local 页画出自己那一行（实际 %d 行）" % _lobby_row_count(list))
@@ -5076,6 +5238,8 @@ func _test_lobby_fixes() -> void:
 	await _frames(3)
 	_expect(app_node.local_room.is_empty(),
 		"退出大厅：本机房间被收掉（原版 exit_lan_lobby → stop_lan_broadcaster + stop_server_broker_handler）")
+	# 停播不会撤销已收到的包；保留真实时钟，等发送方条目达到原版 10 s TTL。
+	await _wait_until(func(): return app_node.net.lan.room_count() == 0, 15 * 60)
 	_command("multiplayer")
 	await _frames(3)
 	_command("show_local")
@@ -5088,16 +5252,22 @@ func _test_lobby_fixes() -> void:
 	_command("exit_lan_lobby")
 	await _frames(2)
 	_command("create_game")
-	await _frames(3)
+	await _wait_until(func():
+		return app_node.online and app_node.current_screen == "GameSetup" \
+			and app_node.net.session != null and app_node.net.session.my_player_id >= 0 \
+			and app_node.state.players.size() == 1)
 	_command("add_bot_0")
-	await _frames(2)
+	await _wait_until(func():
+		return app_node.state.players.size() == 2 and app_node.state.bot_count() == 1)
 	_command("start_game")
-	await _frames(5)
+	await _wait_until(func(): return app_node.current_screen == "PlayScreen", 30 * 60)
 	_expect(app_node.current_screen == "PlayScreen", "退出对局：先真的进了 PlayScreen（实际 %s）"
 		% app_node.current_screen)
+	await _wait_until(func(): return app_node.net.lan.room_count() == 1)
 	_command("exit_play")
 	await _frames(3)
 	_expect(app_node.local_room.is_empty(), "退出对局：本机房间被收掉")
+	await _wait_until(func(): return app_node.net.lan.room_count() == 0, 15 * 60)
 	_command("multiplayer")
 	await _frames(3)
 	_command("show_local")
@@ -5106,7 +5276,7 @@ func _test_lobby_fixes() -> void:
 	_expect(_lobby_row_count(list) == 0,
 		"退出对局再进大厅：Local 页没有残留房间（实际 %d 行）" % _lobby_row_count(list))
 
-	# --- bug 2：Global 页的占位行不许可点，也不许弹"没有房间地址" ---
+	# --- bug 2：没有 GameInfo 时不能造出无地址的 Global 房间或 Join 按钮 ---
 	var toasts: Array[String] = []
 	var on_toast := func(t: String) -> void:
 		toasts.append(t)
@@ -5115,25 +5285,15 @@ func _test_lobby_fixes() -> void:
 	await _frames(3)
 	list = _lobby_list()
 	var rows := _lobby_row_count(list)
-	_expect(rows == PLACEHOLDER_ROOM_COUNT,
-		"Global 页占位行数 = %d（实际 %d）" % [PLACEHOLDER_ROOM_COUNT, rows])
-	var inert := 0
-	for c in list.get_children():
-		if not (c is HBoxContainer):
-			continue
-		var jb := (c as Node).find_child("JoinButton", true, false) as Button
-		if jb == null:
-			continue
-		var addr := String(jb.get_meta("room_address", ""))
-		if addr.is_empty() and jb.mouse_filter == Control.MOUSE_FILTER_IGNORE:
-			inert += 1
-		jb.pressed.emit()
+	_expect(rows == 0 and app_node.net.global_rooms().is_empty(),
+		"Global 无 broker 数据时没有虚构房间（实际 %d 行）" % rows)
+	_expect(list != null and _buttons_in(list).is_empty(),
+		"Global 空房间表没有可点击的 Join（原版行以 SocketAddr 为键，docs/144 §2.1）")
 	await _frames(3)
-	_expect(rows > 0 and inert == rows,
-		"Global 占位行的 Join 不接受点击（%d/%d 行；原版没有无地址的行，见 docs/144 §2）" % [inert, rows])
 	_expect(toasts.is_empty(),
-		"点占位行的 Join 不弹任何提示（实际 %d 条：%s）" % [toasts.size(), str(toasts.slice(0, 2))])
-	_expect(app_node.net.session == null, "点占位行的 Join 不发起连接")
+		"Global 空列表不弹房间地址提示（实际 %d 条：%s）" % [toasts.size(), str(toasts.slice(0, 2))])
+	_expect(app_node.net.session == null and not _screen("ConnectingPopUp").visible,
+		"Global 空列表不发起对局连接")
 	if app_node.toast.is_connected(on_toast):
 		app_node.toast.disconnect(on_toast)
 
@@ -5141,28 +5301,74 @@ func _test_lobby_fixes() -> void:
 	_command("exit_lan_lobby")
 	await _frames(2)
 	_command("create_game")
-	await _frames(3)
+	await _wait_until(func():
+		return app_node.online and app_node.current_screen == "GameSetup" \
+			and app_node.net.session != null and app_node.net.session.my_player_id >= 0 \
+			and app_node.state.players.size() == 1)
+	var host_address := GwNet.split_host_port(String(app_node.net.host_room_info().get("address", "")))
+	# 大厅观察者与对局会话分开，避免 Setup 回包切屏后重进大厅重建行。
+	# 房主仍是 Create 绑定的真实服务端；人数只读它的 GameInfo。
+	app_node.net.leave()
+	app_node.online = false
+	app_node.online_room = {}
+	await _wait_until(func():
+		return int(app_node.net.host_room_info().get("current_player_count", -1)) == 0)
+	var viewer := GwNetSession.new()
+	viewer.configure_profile({"name": "Selftest", "skin": "yellow", "face": "regular_eyes",
+		"hat": "soldier_helmet", "level": 0})
+	viewer.start("127.0.0.1", int(host_address.get("port", 0)))
+	await _wait_until(func():
+		viewer.poll(0.005)
+		app_node.net.lan.stop_advertisement()
+		return viewer.is_joined() and viewer.my_player_id >= 0 \
+			and int(app_node.net.host_room_info().get("current_player_count", -1)) == 1)
+	# 本例只看真实本机元数据行；此前两例已验证 UDP 接收和停播后的真实 TTL。
+	app_node.net.lan.stop()
+	var lobby_v6: GwLanV6 = app_node.net.lan.get("_v6")
+	var reopened: Dictionary = lobby_v6.open_socket(0, loopback_indices)
+	print("@@SELFTEST_LAN_LOOPBACK indices=%s socket=%s" % [str(loopback_indices), JSON.stringify(reopened)])
+	if not bool(reopened.get("ok", false)):
+		viewer.abort()
+		app_node.close_local_room()
+		push_error("[gw2/selftest] IPv6 loopback socket reopen failed: %s" % String(reopened.get("error", "")))
+		return
+	app_node.net.lan.set("_native", true)
+	app_node.net.lan.port = int(reopened.get("port", 0))
+	app_node.net.lan.multicast_interfaces = int(reopened.get("interfaces", 0))
+	app_node.net.lan_port = app_node.net.lan.port
 	_command("multiplayer")
 	await _frames(3)
 	_command("show_local")
-	await _frames(3)
+	await _wait_until(func():
+		viewer.poll(0.005)
+		app_node.net.lan.stop_advertisement()
+		var count := _lobby_row_players(_lobby_list(), 0)
+		return count != null and count.text == "1")
 	list = _lobby_list()
 	var pc := _lobby_row_players(list, 0)
 	_expect(pc != null and pc.text == "1",
 		"人数：刚开房时 Players = 1（实际 %s）" % (pc.text if pc != null else "<无这一行>"))
 	var row_before: Node = list.get_child(0) if list != null and list.get_child_count() > 0 else null
-	# 模拟"别人加入房间"：原版这时收到 `NewConnection`/`PlayerInfo`，服务端那份 `GameInfo` 的
-	# `current_player_count` 就变了；`GraphwarLanVBox::process` 下一帧把它读出来（docs/144 §3）。
-	app_node.state.players.append({
-		"name": "Peer", "team": 1, "is_bot": false, "bot_tier": -1, "soldiers": 1,
-		"skin": 3, "face": -1, "hat": -1,
-	})
-	await _frames(4)
+	var peer := GwNetSession.new()
+	peer.configure_profile({"name": "Peer", "skin": "yellow", "face": "regular_eyes",
+		"hat": "soldier_helmet", "level": 0})
+	peer.start("127.0.0.1", int(host_address.get("port", 0)))
+	await _wait_until(func():
+		viewer.poll(0.005)
+		peer.poll(0.005)
+		app_node.net.lan.stop_advertisement()
+		var count := _lobby_row_players(list, 0)
+		return peer.is_joined() and peer.my_player_id >= 0 \
+			and String(viewer.room.names.get(peer.my_player_id, "")) == "Peer" \
+			and int(app_node.net.host_room_info().get("current_player_count", -1)) == 2 \
+			and count != null and count.text == "2")
 	pc = _lobby_row_players(list, 0)
 	_expect(pc != null and pc.text == "2",
 		"人数：别人加入后 Players 列变 2（实际 %s）" % (pc.text if pc != null else "<无这一行>"))
 	_expect(list.get_child_count() > 0 and list.get_child(0) == row_before,
 		"人数：只改文本，不重建行（同一行节点还在）")
+	peer.abort()
+	viewer.abort()
 	app_node.state.players = saved_players.duplicate(true)
 	app_node.close_local_room()
 	_command("exit_lan_lobby")

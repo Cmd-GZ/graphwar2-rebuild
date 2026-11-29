@@ -1,0 +1,14 @@
+# Preserve source and text-fixture bytes across Windows/Linux checkouts.
+# Fixture receipts hash LF bytes; core.autocrlf must not rewrite them to CRLF.
+* text=auto eol=lf
+
+# Godot preserves carriage returns inside multiline resource string values.
+# Keep original scene/script semantics when checking out on Windows.
+*.gd text eol=lf
+*.tscn text eol=lf
+*.tres text eol=lf
+*.godot text eol=lf
+*.gdextension text eol=lf
+
+# The final empty TSV field is structural data, not trailing prose whitespace.
+fixtures/windows_simplify_truth.tsv whitespace=-blank-at-eol

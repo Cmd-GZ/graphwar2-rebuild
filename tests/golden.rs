@@ -2,7 +2,9 @@
 //!
 //! 夹具由 `tools/gen_fixtures.py` 生成，真值来源：
 //! - `parse.tsv`：已验证的 Python 参照实现（其本身对二进制做过 90 例对拍）
-//! - `eval.tsv` / `path.tsv`：**真二进制**（unicorn 直接调用 `0x4eb9d0` / `0x3c2530`）
+//! - `eval.tsv` / `path.tsv`：Linux 真二进制（unicorn 直接调用 `0x4eb9d0` / `0x3c2530`）。
+//! - Windows x64 选择 `windows_eval.tsv` / `windows_path.tsv`，同一组输入直接调用
+//!   SHA 固定的原版 Windows DLL，逐位对拍后生成；见 `tools/windows_path_probe.py`。
 //!
 //! 比较语义与上游对拍一致：数值用 `==`（所以 `-0.0 == 0.0` 视为相同），
 //! NaN 只要求双方都是 NaN（不比较载荷位）。
@@ -17,6 +19,15 @@ use gw2_rebuild::{Function, Token};
 fn fixture(name: &str) -> String {
     let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     p.push("fixtures");
+    let name = if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        match name {
+            "eval.tsv" => "windows_eval.tsv",
+            "path.tsv" => "windows_path.tsv",
+            other => other,
+        }
+    } else {
+        name
+    };
     p.push(name);
     fs::read_to_string(&p).unwrap_or_else(|e| panic!("读取 {} 失败: {e}", p.display()))
 }

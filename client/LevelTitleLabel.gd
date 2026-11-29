@@ -1,1 +1,1 @@
-src/views/LevelTitleLabel.gd
+extends "res://src/views/LevelTitleLabel.gd"

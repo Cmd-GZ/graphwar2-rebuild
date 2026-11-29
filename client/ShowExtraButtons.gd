@@ -1,1 +1,1 @@
-src/views/ShowExtraButtons.gd
+extends "res://src/views/ShowExtraButtons.gd"

@@ -1,0 +1,154 @@
+{
+  "schema": 1,
+  "observed_on": "2026-11-29",
+  "evidence_level": "observed: real Windows renderer output, actual filesystem I/O, independent MP4 parsing and H.264 decoding",
+  "original_evidence": {
+    "binary": "gw2/graphwarrust.dll",
+    "sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+    "image_base": "0x180000000",
+    "functions": {
+      "GraphwarRootNode::process": {"rva": "0x1c5cb0", "va": "0x1801c5cb0"},
+      "GraphwarRootNode::get_media_storage_path": {"rva": "0x1d1800", "va": "0x1801d1800"},
+      "GraphwarRootNode::process_button_pressed": {"rva": "0x1d1f90", "va": "0x1801d1f90"},
+      "GraphwarVideoWriter::new": {"rva": "0x343f0", "va": "0x1800343f0"},
+      "GraphwarVideoWriter::add_frame": {"rva": "0x34640", "va": "0x180034640"},
+      "GraphwarVideoWriter::write_video": {"rva": "0x33e20", "va": "0x180033e20"},
+      "GraphwarReplayPlayer::get_next_clip_checkpoint": {"rva": "0x18e8a0", "va": "0x18018e8a0"},
+      "WelsGetCodecVersionEx": {"rva": "0x1382c10", "va": "0x181382c10"}
+    },
+    "native_codec_version_data": {"rva": "0x15ae360", "va": "0x1815ae360", "u32_values": [2, 4, 1, 2401]},
+    "semantics": {
+      "screenshot": "PNG from the rendered PlayScreen viewport after a render wait",
+      "summary": "MP4; begin at first navigation checkpoint, capture checkpoints through the first one at or beyond the final clip boundary; attempt 30 encodes per image",
+      "clip": "MP4; capture current tick through the strictly greater next clip checkpoint, inclusive",
+      "video_precondition": "an existing ReplayPlayer; save commands do not convert a live recorder into a temporary replay",
+      "default_directory": "OS Pictures directory/Graphwar",
+      "filename": "graphwar_<Unix epoch seconds at write>.png or .mp4",
+      "video_dimensions": "actual viewport dimensions rounded up to even, odd edges padded black",
+      "mp4_fps": 60,
+      "clip_encoder_timestamp_step_ms": 16,
+      "summary_encoder_timestamp_step_ms": 500,
+      "encoder_configuration": "zero-argument openh264::encoder::Encoder::new defaults, including frame skipping enabled",
+      "init_video_track_name_argument": "Graphwar Clip",
+      "actual_mp4_handler_from_fixed_upstream": "VideoHandler"
+    }
+  },
+  "dependencies": {
+    "openh264": {"version": "0.6.1", "license": "BSD-2-Clause", "original_embedded_version_confirmed": true},
+    "openh264-sys2": {
+      "selected_version": "0.6.0",
+      "native_cisco_version": "2.4.1/2401",
+      "original_sys_crate_release": "unknown; selected release matches the observed native Cisco version"
+    },
+    "minimp4": {
+      "package_version": "0.1.2",
+      "git": "https://github.com/darkskygit/minimp4.rs",
+      "rev": "f528d5dba523f926b575c1f1f60274233890d0c7",
+      "license": "MPL-2.0"
+    }
+  },
+  "runtime": {
+    "os": "Windows 10 Pro x64",
+    "godot": "4.7.2.stable.official.ed1daf0bf",
+    "renderer": "OpenGL 3.3 compatibility",
+    "gpu": "NVIDIA GeForce GTX 1660 SUPER",
+    "driver": "591.74",
+    "source_viewport": {"width": 2160, "height": 1261, "image_format": "RGBA8"},
+    "warning": "Godot reports that 2D MSAA is not yet supported for GLES3; export completed without SCRIPT ERROR, resource leak or teardown error"
+  },
+  "input_recording": {
+    "filename": "1795964103",
+    "format": "gzip-compressed Graphwar JSONL replay",
+    "origin": "new genuine official online ODE simultaneous-turn session, recorded by the integrated client's native current tick clock; not offline captured-frame reingestion or a historic original replay",
+    "observed_local_path": "C:/Users/SGN/AppData/Roaming/Godot/app_userdata/Graphwar II — Client Rebuild/replays/1795964103",
+    "sha256": "ea73b5f23ecf91823c2e0e2b539f58ed5621a5c73ffc75697477e6cb5cb63d9f",
+    "bytes": 2634,
+    "event_count": 215,
+    "first_event_tick": 21,
+    "last_event_tick": 46721,
+    "recorded_game_states": [[21, "Setup"], [176, "WaitingForFunctions"], [46468, "CalculatingResults"], [46468, "SynchronizingResults"], [46490, "ExecutingResults"], [46721, "EndingGame"]]
+  },
+  "actual_outputs": {
+    "screenshot": {
+      "filename": "screenshot.png",
+      "bytes": 152459,
+      "width": 2160,
+      "height": 1261,
+      "format": "PNG",
+      "reopened_by_godot": true,
+      "captured_image_to_png_to_image_pixel_bytes_equal": true
+    },
+    "clip": {
+      "filename": "clip.mp4",
+      "bytes": 296505,
+      "start_tick": 46490,
+      "end_tick": 46721,
+      "encoding_attempts": 232,
+      "actual_frames": 230,
+      "width": 2160,
+      "height": 1262,
+      "fps": 60,
+      "encoder_timestamps_ms": {"start": 0, "step": 16, "count": 232},
+      "skipped_encoder_timestamps_ms": [16, 32],
+      "emitted_encoder_timestamps_ms": "all values in encoder_timestamps_ms except skipped_encoder_timestamps_ms",
+      "mp4_media_timescale": 90000,
+      "mp4_media_duration": 345000,
+      "mp4_sample_duration": 1500,
+      "mp4_video_tracks": 1,
+      "mp4_audio_tracks": 0,
+      "mp4_handler_name": "VideoHandler",
+      "all_samples_decoded": 230
+    },
+    "summary": {
+      "filename": "summary.mp4",
+      "bytes": 129511,
+      "navigation_checkpoint_images": 4,
+      "end_tick": 46721,
+      "encoding_attempts": 120,
+      "actual_frames": 118,
+      "width": 2160,
+      "height": 1262,
+      "fps": 60,
+      "encoder_timestamps_ms": {"start": 0, "step": 500, "count": 120},
+      "skipped_encoder_timestamps_ms": [500, 1000],
+      "emitted_encoder_timestamps_ms": "all values in encoder_timestamps_ms except skipped_encoder_timestamps_ms",
+      "mp4_media_timescale": 90000,
+      "mp4_media_duration": 177000,
+      "mp4_sample_duration": 1500,
+      "mp4_video_tracks": 1,
+      "mp4_audio_tracks": 0,
+      "mp4_handler_name": "VideoHandler",
+      "all_samples_decoded": 118
+    }
+  },
+  "validation": {
+    "writer_regressions": {"passed": 7, "failed": 0},
+    "native_codec_container_and_pixel_tests": {"passed": 3, "failed": 0},
+    "live_renderer_controller_checks": {"passed": 18, "failed": 0, "exit_code": 0},
+    "independent_live_mp4_decoder_test": {"passed": 1, "failed": 0, "decoded_samples": 348},
+    "cancellation": {"cancelled_result": true, "partial_mp4_created": false, "previous_audio_mute_restored": true},
+    "persisted_mute_preference_unchanged": true,
+    "checks": ["actual PNG decoder pixel roundtrip", "strict next clip boundary", "inclusive clip tick range", "native summary checkpoint projection without end clamping", "30 summary encoder attempts per checkpoint", "original default encoder skips retained", "all attempt and emitted timestamp mapping", "MP4 avcC/stsz/stts/stsc/stco tables", "every H.264 sample decoded", "decoded dimensions and visible pixel variation", "60fps MP4 sample durations", "single video track without audio"]
+  },
+  "reproduce": {
+    "project_requirement": "build/install the current gdext-bindings extension into the selected isolated client, import it, and use a real renderer; the recorded run used a separate test project/user directory",
+    "export_driver_source": "tests/video_export_driver.gd",
+    "driver_install": "copy tests/video_export_driver.gd to the isolated client tools/video_export_driver.gd",
+    "export_argv": ["GODOT", "--path", "CLIENT_PROJECT", "--rendering-method", "gl_compatibility", "--script", "res://tools/video_export_driver.gd", "--", "--replay=REPLAY_PATH", "--out=OUTPUT_DIR"],
+    "decoder_environment": {"GW_MEDIA_RUNTIME_DIR": "OUTPUT_DIR containing the driver report.json and actual exports"},
+    "decoder_argv": ["cargo", "test", "--locked", "--offline", "--test", "video_export", "renderer_outputs_have_decodable_frames_and_matching_container_metadata", "--", "--ignored", "--nocapture"],
+    "decoder_source": "tests/video_export.rs",
+    "expected_decoder_lines": ["RENDERER clip frames=230 dimensions=2160x1262 duration=345000/90000 handler=\"VideoHandler\"", "RENDERER summary frames=118 dimensions=2160x1262 duration=177000/90000 handler=\"VideoHandler\""],
+    "expected_decoder_result": "1 passed; 0 failed",
+    "native_build_environment_note": "Use the unified public toolkit described by build-tools/BUILD_TOOLS.json. tools/run_client.py::configure_build_tools sets LIBCLANG_PATH to build-tools/libclang, NASM to build-tools/nasm/nasm.exe, and prepends build-tools/nasm to PATH, resolving all paths relative to the relocated source bundle. The toolkit contains libclang 18.1.1 and official NASM 3.01; a Visual Studio C++ compiler/Windows SDK remains a build prerequisite. No private WinLibs directory or external ffmpeg runtime is required."
+  },
+  "limits": [
+    "These are runtime observations for the recorded input and renderer, not a claim of pixel identity with the original application's rendering.",
+    "PNG roundtrip is byte-exact with the captured reconstruction viewport; H.264 is lossy.",
+    "The original export command branches and codec versions are statically observed, but original and reconstructed H.264 bitstreams have not been compared byte for byte.",
+    "The original openh264-sys2 package release is unknown; the selected pinned release matches its native Cisco version.",
+    "Default frame skipping can change actual frame counts for different pixels, resolution or encoder builds; the timestamp invocation rules remain distinct from the 60fps MP4 sample clock.",
+    "The minimp4 Rust track_name argument is Graphwar Clip, while the fixed native muxer writes VideoHandler in the actual container.",
+    "Binary PNG, MP4 and replay artifacts are deliberately not added to Git; this text preserves their measured values and reproduction procedure."
+  ]
+}

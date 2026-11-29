@@ -1361,6 +1361,13 @@ pub struct ScoringContext<'a> {
     pub x0: f64,
     pub y0: f64,
     pub flip: bool,
+    /// 实际弹道采样模式，与随机 token 的 [`VarMode`] 分开传递。
+    ///
+    /// Windows 2.0.60 RVA `0x13b96c` / `0x13b999` 将同一模式字节写入
+    /// AI context `+0x5c` / shot config `+0x39`。`0x13700e` 调真实开火结算，
+    /// `0x11d7ed` 读取该模式，`0x11d111` 分流到 Normal 或一阶 RK4。
+    /// 原指令与样本指纹见 `fixtures/windows_ode_fitness_evidence.json`。
+    pub sampling_mode: crate::graphwar_path_calculator::Mode,
     /// 采样步长：粗评 `0.5`、精评 `0.01`（`docs/74` §1.1 的 `X`）。
     pub step: f64,
     /// 障碍掩膜（只含障碍）。
@@ -1394,6 +1401,7 @@ impl<'a> ScoringContext<'a> {
             x0: self.x0,
             y0: self.y0,
             flip: self.flip,
+            sampling_mode: self.sampling_mode,
             step,
             mask: self.mask,
             targets: self.targets,
@@ -1521,26 +1529,28 @@ pub fn fitness_eval(tokens: &[Token], ctx: &ScoringContext) -> Evaluation {
     use crate::plane::is_occupied;
     use crate::graphwar_shot_calculator::{correction, shifted_tokens};
 
-    let v = tokens.len();
-    if tokens.is_empty() {
-        // 空函数：真值走 `0x51afb7`（esi=0、dist=1e6、命中数 0）直接进尾段，
-        // ⇒ `2e6·0 − 1e6 − 0 − 0` = −1e6（与 V=0 的 `−V²/100` 一致）。
-        return Evaluation {
-            score: -DIST_SENTINEL,
-            dist: DIST_SENTINEL,
-            hits: 0,
-            esi: 0,
-        };
-    }
-
+    // 空候选也沿同一准备路径：Normal 得到 [Add, Const(y0)]（len=2），
+    // ODE 保持空树（导数为 0）。原 evaluate_recursive 缺失操作数返回 0，
+    // 见 Windows RVA 0x2cc06→0x2cdd7 及 fixtures/windows_normal_fitness_truth.json。
     // 射手的队伍字节：真值 `0x51a9fa lea rdi,[r14+0x38]` + `0x51aa06 call 0x47dec0`
     // 拿 `ecx` 去射手表查；查不到 ⇒ `bpl` 保持初值 2（`0x51a9ec mov bpl,0x2`）。
     let shooter_team = team_of(ctx.teams, ctx.shooter_id);
 
-    // 修正后沿弹道走一遍：先判致死（穿过即死、不挡弹道），再判障碍阻挡
-    let c = correction(tokens, ctx.x0, ctx.y0, ctx.flip);
-    let shifted = shifted_tokens(tokens, c);
-    let points = calculate(&shifted, ctx.x0, ctx.y0, ctx.step, ctx.flip, Mode::Normal);
+    // Windows VariantB 的粗评 0x139df6 / 精评 0x13a148 / 变体粗评 0x13a67e：
+    // 非零模式绕过 y0−f(±x0,0,0) 与 Add/Const；ODE 从 (±x0,y0) 积分原函数。
+    let shifted;
+    let sampled_tokens = match ctx.sampling_mode {
+        Mode::Normal => {
+            let c = correction(tokens, ctx.x0, ctx.y0, ctx.flip);
+            shifted = shifted_tokens(tokens, c);
+            shifted.as_slice()
+        }
+        Mode::Ode => tokens,
+    };
+    // 原 score_function 在 Windows RVA 0x136f0b 读取实际传入的树长，
+    // 0x1376fb/0x137737 用同一 V 算 V² 和比较 limit；Normal 包含新增的两个 offset token。
+    let v = sampled_tokens.len();
+    let points = calculate(sampled_tokens, ctx.x0, ctx.y0, ctx.step, ctx.flip, ctx.sampling_mode);
 
     let mut killed: Vec<i64> = Vec::new();
     let mut dist = DIST_SENTINEL;
@@ -2316,6 +2326,7 @@ mod tests {
         let mask = empty_mask();
         let targets = vec![Target { id: 1, x: 0.0, y: 0.0, radius: 0.5 }];
         let ctx = ScoringContext {
+            sampling_mode: crate::graphwar_path_calculator::Mode::Normal,
             x0: 10.0,
             y0: 0.0,
             flip: true,
@@ -2385,9 +2396,14 @@ mod tests {
         Some((score, dist, hits, esi))
     }
 
-    /// 夹具每一行：我方 `fitness_eval` 的四个分量必须与真值**逐位**相同。
+    /// 冻结的 17 条 SCEN 来自 hooked direct core：score_truth.py:282 明确铺
+    /// 长度为原候选 v 的占位树，:324 替换真实 shot-results。TSV 历史 header
+    /// 所称“fitness_eval 四字段真值”不适用于自动修正后的复杂度，不改冻结字节。
+    ///
+    /// 分开验：冻结 items/teams 推 net，冻结 dist/esi 作为外部输入，仅对
+    /// score_from_terms(v,...) 验 score；fullfitness 独立对比 dist/hits/esi，保护几何。
     #[test]
-    fn fitness_eval_matches_the_scoring_core_on_the_truth_fixture() {
+    fn hooked_direct_core_scores_and_scenario_geometry_match_the_frozen_fixture() {
         use crate::graphwar_shot_calculator::settle::Target;
 
         let text = include_str!("../fixtures/score_truth.tsv");
@@ -2428,6 +2444,7 @@ mod tests {
             }
             let mask = crate::plane::empty_mask();
             let ctx = ScoringContext {
+                sampling_mode: crate::graphwar_path_calculator::Mode::Normal,
                 x0,
                 y0,
                 flip,
@@ -2438,8 +2455,18 @@ mod tests {
                 shooter_id,
                 teams: &teams,
             };
+            let mut net = 0i64;
+            for item in f[11].split_whitespace() {
+                if let Some(id) = item.strip_prefix("hit(").and_then(|s| s.strip_suffix(')')) {
+                    let id: i64 = id.parse().expect("frozen hit item entity id");
+                    net += if is_friendly(team_of(&teams, id), shooter_team) { -1 } else { 1 };
+                }
+            }
+            let (direct_score, direct_hits) = score_from_terms(v, net, t_dist, step, limit, t_esi);
+            assert_eq!(direct_score.to_bits(), t_score.to_bits(), "{case}: direct-core 算术与真值不同");
+            assert_eq!(direct_hits, t_hits, "{case}: direct-core 命中项与真值不同");
+
             let ev = fitness_eval(&tokens, &ctx);
-            assert_eq!(ev.score.to_bits(), t_score.to_bits(), "{case}: score 与真值不同");
             assert_eq!(ev.dist.to_bits(), t_dist.to_bits(), "{case}: dist 与真值不同");
             assert_eq!(ev.hits, t_hits, "{case}: hits 与真值不同");
             // esi 项：真值里只有 `kind == i64::MIN+3` 的结果项能累加（`0x51acc8`），
@@ -2500,6 +2527,7 @@ mod tests {
         // ① 敌人（队 1，射手队 0）：命中 ⇒ 2e6 − d − V²/100
         let t_enemy = target_at(10.0, 0.0);
         let enemy_ctx = ScoringContext {
+            sampling_mode: crate::graphwar_path_calculator::Mode::Normal,
             x0: 0.0,
             y0: 0.0,
             flip: false,
@@ -2513,8 +2541,10 @@ mod tests {
         let enemy = fitness_eval(&tokens, &enemy_ctx);
         assert_eq!(enemy.hits, 1);
         assert!(enemy.dist <= 0.5, "命中时 dist 应是命中点距离，实测 {}", enemy.dist);
+        // 原候选 1 token + Add/Const 2 token：原 Windows 尾段 V=3，罚 0.09。
+        // 实测位型见 fixtures/windows_normal_fitness_truth.json（native tail RVA 0x1376a7）。
         assert!(
-            (enemy.score - (2_000_000.0 - enemy.dist - 0.01)).abs() < 1e-9,
+            (enemy.score - (2_000_000.0 - enemy.dist - 0.09)).abs() < 1e-9,
             "命中一人的分数应是 2e6 − d − V²/100，实测 {}",
             enemy.score
         );
@@ -2526,7 +2556,7 @@ mod tests {
         assert_eq!(friend.hits, u32::MAX, "−1 的 32 位补码");
         assert_eq!(friend.dist, DIST_SENTINEL, "自己人的距离不进距离项");
         assert!(
-            (friend.score - (-2_000_000.0 - DIST_SENTINEL - 0.01)).abs() < 1e-9,
+            (friend.score - (-2_000_000.0 - DIST_SENTINEL - 0.09)).abs() < 1e-9,
             "误伤应是负分，实测 {}",
             friend.score
         );
@@ -2599,6 +2629,7 @@ mod tests {
         use crate::graphwar_shot_calculator::settle::Target;
         let targets = vec![Target { id: 1, x: 0.0, y: 0.0, radius: 0.5 }];
         let ctx = ScoringContext {
+            sampling_mode: crate::graphwar_path_calculator::Mode::Normal,
             x0: 10.0,
             y0: 0.0,
             flip: true,
@@ -2648,6 +2679,7 @@ mod tests {
         let mask = empty_mask();
         let targets = vec![Target { id: 1, x: 0.0, y: 0.0, radius: 0.5 }];
         let ctx = ScoringContext {
+            sampling_mode: crate::graphwar_path_calculator::Mode::Normal,
             x0: 10.0,
             y0: 0.0,
             flip: true,
@@ -2758,7 +2790,9 @@ mod tests {
 
     #[test]
     fn time_budget_stops_early_without_changing_semantics() {
-        // 预算 0 秒 ⇒ 一代都不跑，种群原样返回（与游戏"共用同一出口"一致）
+        // 已过期预算 ⇒ 一代都不跑。原版严格用 elapsed > limit，等于预算仍继续；
+        // 0 秒依赖两次读时钟是否同值（Windows 实测会同值），不能保证零代。
+        // 用负预算确定命中原有退出分支，不改变游戏的 25 秒严格比较。
         let mut next = stream(0xB0D6_u64);
         let p = Params { generations: 50, population: 10, per_slot: 5, limit: 200 };
         let pop = initial_population(&p, VarMode::Normal, &mut next);
@@ -2769,9 +2803,9 @@ mod tests {
             VarMode::Normal,
             &mut next,
             scalar_scorer(|_: &[Token]| 0.0),
-            Some(0.0),
+            Some(-1.0),
         );
-        assert_eq!(out.len(), before.len());
+        assert_eq!(out, before);
     }
 
     #[test]
@@ -2858,6 +2892,7 @@ mod tests {
         targets: &'a [crate::graphwar_shot_calculator::settle::Target],
     ) -> SoldierEvolver<'a> {
         let ctx = ScoringContext {
+            sampling_mode: crate::graphwar_path_calculator::Mode::Normal,
             x0: 10.0,
             y0: 0.0,
             flip: true,

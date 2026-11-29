@@ -1,1 +1,1 @@
-src/views/LobbyButtonContainer.gd
+extends "res://src/views/LobbyButtonContainer.gd"

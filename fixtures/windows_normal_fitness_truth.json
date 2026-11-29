@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "specimen": {
+    "path": "gw2/graphwarrust.dll",
+    "sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+    "image_base": "0x180000000",
+    "address_convention": "RVA; add the image base for VA"
+  },
+  "reproduce": {
+    "working_directory": "repository root",
+    "argv": [
+      "C:/Users/SGN/AppData/Local/Programs/Python/Python314/python.exe",
+      "-I", "-X", "utf8", "tools/windows_fitness_probe.py",
+      "--sample", "gw2/graphwarrust.dll",
+      "--fixture", "fixtures/windows_normal_fitness_truth.json"
+    ],
+    "portable_command": "python -I -X utf8 tools/windows_fitness_probe.py --sample gw2/graphwarrust.dll --fixture fixtures/windows_normal_fitness_truth.json",
+    "last_verified": {"tail_cases": 8, "path_cases": 2, "differences": 0},
+    "register_bootstrap": {
+      "prologue_rva": "0x136e10",
+      "copied_prologue_bytes": 47,
+      "stack_reservation_bytes": 248,
+      "RBX": "context pointer; DWORD context+0x58=limit",
+      "DWORD RSP+0x34": "signed net",
+      "QWORD RSP+0x78": "actual prepared V",
+      "QWORD RSP+0xa0": "24-byte sret pointer",
+      "ESI": "esi accumulator",
+      "XMM6": "step f64",
+      "XMM7": "dist f64",
+      "jump_target_rva": "0x1376a7",
+      "allocation": "Independent VirtualAlloc RW allocation, changed to RX before execution and freed afterwards; original DLL bytes are never patched."
+    }
+  },
+  "interface_contract": {
+    "direct_core": "score_function accepts an already prepared MathFunction and charges its supplied len. It does not apply correction itself.",
+    "automatic_normal_fitness": "The AI caller evaluates the source candidate, prepends Add and appends Const(y0-f(mirrored_x0,0,0)), then calls the direct core. Scored V is source len+2, even when offset is zero.",
+    "automatic_ode_fitness": "The AI caller bypasses correction. Scored V is source len.",
+    "empty_normal": "Source [] becomes tags [3,17], payload Const(y0), len 2. There is no additional explicit zero token. The evaluator supplies zero for the missing operand."
+  },
+  "static_instructions": {
+    "variant_a_normal_coarse": {
+      "mode_check_rva": "0x138185",
+      "length_add_two_rva": "0x138241",
+      "length_store_rva": "0x138245",
+      "prepared_function_argument_rva": "0x138266",
+      "score_call_rva": "0x138270",
+      "second_coarse_score_call_rva": "0x138676"
+    },
+    "variant_a_normal_fine": {
+      "mode_check_rva": "0x138882",
+      "length_add_two_rva": "0x138942",
+      "length_store_rva": "0x138946",
+      "prepared_function_argument_rva": "0x138967",
+      "score_call_rva": "0x138971"
+    },
+    "variant_b_prepared_calls_rva": ["0x139ee9", "0x13a24e", "0x13a761"],
+    "direct_core": {
+      "function_entry_rva": "0x136e10",
+      "supplied_length_read_rva": "0x136f0b",
+      "saved_length_read_rva": "0x1376fb",
+      "square_rva": "0x137703",
+      "limit_read_rva": "0x137734",
+      "length_limit_comparison_rva": "0x137737",
+      "over_limit_penalty_rva": "0x13773c"
+    }
+  },
+  "native_tail_probe": {
+    "grade": "observed-native-execution",
+    "entry_rva": "0x1376a7",
+    "last_output_store_rva": "0x13774e",
+    "method": "Load the hash-checked original DLL through ctypes. Copy its register-save prologue into separate VirtualAlloc bootstrap memory, initialize the tail's inputs, and jump to the original arithmetic block. The original DLL bytes are not modified; no Godot engine is initialized.",
+    "inputs": {"net": 0, "dist": 1000000.0, "esi": 0, "step": 0.5},
+    "boundary": "These are actual original arithmetic-tail outputs for explicit V and limit. The complete score_function entry and actual shot-result generation were not executed by this tail probe.",
+    "cases": [
+      {"id": "v0_limit25", "v": 0, "limit": 25, "score_bits": "c12e848000000000", "dist_bits": "412e848000000000", "hits": 0, "esi": 0},
+      {"id": "v1_limit25", "v": 1, "limit": 25, "score_bits": "c12e8480051eb852", "dist_bits": "412e848000000000", "hits": 0, "esi": 0},
+      {"id": "v2_limit25", "v": 2, "limit": 25, "score_bits": "c12e8480147ae148", "dist_bits": "412e848000000000", "hits": 0, "esi": 0},
+      {"id": "v3_limit25", "v": 3, "limit": 25, "score_bits": "c12e84802e147ae1", "dist_bits": "412e848000000000", "hits": 0, "esi": 0},
+      {"id": "v1_limit1", "v": 1, "limit": 1, "score_bits": "c12e8480051eb852", "dist_bits": "412e848000000000", "hits": 0, "esi": 0},
+      {"id": "v3_limit1", "v": 3, "limit": 1, "score_bits": "c188519600b851ec", "dist_bits": "412e848000000000", "hits": 0, "esi": 0},
+      {"id": "v0_limit0", "v": 0, "limit": 0, "score_bits": "c12e848000000000", "dist_bits": "412e848000000000", "hits": 0, "esi": 0},
+      {"id": "v2_limit0", "v": 2, "limit": 0, "score_bits": "c18851960051eb85", "dist_bits": "412e848000000000", "hits": 0, "esi": 0}
+    ]
+  },
+  "native_empty_normal_paths": {
+    "grade": "observed-native-execution",
+    "method": "Direct calls to the original evaluator RVA0x2cbd0 and sampler RVA0x11d000 using the existing tools/windows_path_probe.py Oracle. Its evaluator/simplifier/sampler ABI positive controls passed first.",
+    "input": {"x0": -4.0, "step": 0.5, "flip": false, "ode": false, "prepared_tags": [3,17], "prepared_length": 2},
+    "hash_algorithm": "FNV-1a-64 offset 14695981039346656037, prime1099511628211, concatenated little-endian x/y f64 bits",
+    "cases": [
+      {"y0": 0.0, "eval_bits": "0000000000000000", "eval_cursor": 2, "point_count": 59, "fnv1a64_le_points": "a11f32b861193b85", "points": [
+        {"index": 0, "x_bits": "c010000000000000", "y_bits": "0000000000000000"},
+        {"index": 1, "x_bits": "c00c020000000000", "y_bits": "0000000000000000"},
+        {"index": 8, "x_bits": "bf80000000000000", "y_bits": "0000000000000000"},
+        {"index": 58, "x_bits": "4038f18000000000", "y_bits": "0000000000000000"}
+      ]},
+      {"y0": 3.0, "eval_bits": "4008000000000000", "eval_cursor": 2, "point_count": 59, "fnv1a64_le_points": "e9ff41c12577663d", "points": [
+        {"index": 0, "x_bits": "c010000000000000", "y_bits": "4008000000000000"},
+        {"index": 1, "x_bits": "c00c020000000000", "y_bits": "4008000000000000"},
+        {"index": 8, "x_bits": "bf80000000000000", "y_bits": "4008000000000000"},
+        {"index": 58, "x_bits": "4038f18000000000", "y_bits": "4008000000000000"}
+      ]}
+    ]
+  },
+  "frozen_fixture_scope": {
+    "score_truth.tsv_sha256": "11b88291423c43a28f17b0d1884d68b9f531c547b6d47220f1f5048058a27a3e",
+    "score_truth_synth.tsv_sha256": "743cf00b3997c844fba4e04379390142e27a7b3e3c77ff28ea7f94988e738eec",
+    "generator": "tools/score_truth.py:282 builds a dummy tree of the supplied original V; :324 hooks shot-results. SCEN geometry comes from examples/score_probe.rs. These frozen files validate that direct-core arithmetic input, not automatic Normal corrected complexity."
+  }
+}

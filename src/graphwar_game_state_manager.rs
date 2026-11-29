@@ -315,10 +315,15 @@ impl GraphwarGameStateManager {
     pub fn handle_tick(&mut self, now_tick: i64) -> Vec<String> {
         self.events.deliver(Event::TickEvent);
         let due = self.tick(now_tick);
-        // 我方这个入口吐出去的**唯一**一类报文：到期的 `{"DestroyObstacle":…}`。
-        // 原版体内那 1 处 `add_event` 属第 ③ 段（`GameStateInfo{1}`），本函数未落地。
-        for _ in &due {
-            self.events.publish(Event::DestroyObstacle);
+        // Match aggregates the Life/Obstacle tick subscribers. Publish only the
+        // actually committed event types; queue announcements do not kill early.
+        // Original timed Setup transition in paragraph 3 remains separate.
+        for message in &due {
+            if message.starts_with(r#"{"LifeInfo""#) {
+                self.events.publish(Event::LifeInfo);
+            } else {
+                self.events.publish(Event::DestroyObstacle);
+            }
         }
         due
     }

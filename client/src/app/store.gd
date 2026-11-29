@@ -127,9 +127,10 @@ func load_all() -> void:
 	var have_own := cf.load(PATH) == OK
 	if have_own:
 		profile.name = String(cf.get_value(SECTION_PROFILE, "name", profile.name))
-		profile.skin = clampi(int(cf.get_value(SECTION_PROFILE, "skin", DEFAULT_SKIN)), 0, SKIN_COUNT - 1)
-		profile.face = clampi(int(cf.get_value(SECTION_PROFILE, "face", DEFAULT_FACE)), 0, FACE_COUNT - 1)
-		profile.hat = clampi(int(cf.get_value(SECTION_PROFILE, "hat", DEFAULT_HAT)), 0, HAT_COUNT - 1)
+		# Saved values index the resource tables, whose lengths differ from grid sizes.
+		profile.skin = clampi(int(cf.get_value(SECTION_PROFILE, "skin", DEFAULT_SKIN)), 0, GwIcons.SKINS.size() - 1)
+		profile.face = clampi(int(cf.get_value(SECTION_PROFILE, "face", DEFAULT_FACE)), 0, GwIcons.FACES.size() - 1)
+		profile.hat = clampi(int(cf.get_value(SECTION_PROFILE, "hat", DEFAULT_HAT)), 0, GwIcons.HATS.size() - 1)
 		skins_unlocked = bool(cf.get_value(SECTION_PROFILE, "skins_unlocked", false))
 		muted = bool(cf.get_value(SECTION_PROFILE, "muted", false))
 		var done: Array = cf.get_value(SECTION_CAMPAIGN, "completed", [])

@@ -226,16 +226,16 @@ fn fhr_three_functions_and_three_locations() {
     assert_eq!(fhr::LOCATIONS[2].3, 0x003f_0e40);
 }
 
-/// 记录布局：**32 字节** = `String`(24) + `u32`(24..28) + `i32`(28..32)。
+/// Windows writer：32 字节 = String + player_id(+0x18) + soldier_id(+0x1c)。
 #[test]
 fn fhr_record_layout_is_32_bytes() {
     assert_eq!(fhr::RECORD_SIZE, 32);
     assert_eq!(fhr::TEXT_OFFSET, 0);
-    assert_eq!(fhr::COLOR_OFFSET, 24);
-    assert_eq!(fhr::PLAYER_OFFSET, 28);
-    assert_eq!(fhr::TEXT_OFFSET + 24, fhr::COLOR_OFFSET);
-    assert_eq!(fhr::COLOR_OFFSET + 4, fhr::PLAYER_OFFSET);
-    assert_eq!(fhr::PLAYER_OFFSET + 4, fhr::RECORD_SIZE);
+    assert_eq!(fhr::PLAYER_ID_OFFSET, 24);
+    assert_eq!(fhr::SOLDIER_ID_OFFSET, 28);
+    assert_eq!(fhr::TEXT_OFFSET + 24, fhr::PLAYER_ID_OFFSET);
+    assert_eq!(fhr::PLAYER_ID_OFFSET + 4, fhr::SOLDIER_ID_OFFSET);
+    assert_eq!(fhr::SOLDIER_ID_OFFSET + 4, fhr::RECORD_SIZE);
 }
 
 /// 事件闸：判别值 `0x8000_0000_0000_0023`（`0x3f0e40` 开头的 `cmp` 立即数），
@@ -260,14 +260,15 @@ fn fhr_no_cap_and_no_dedup() {
 
     let mut h = fhr::History::new();
     assert!(h.is_empty());
-    assert!(h.on_function_fire("sin(x)", 0x00ff_0000, 1));
-    assert!(h.on_function_fire("sin(x)", 0x00ff_0000, 1)); // 重复也照收
-    assert!(h.on_function_fire("x^2", 0x0000_ff00, 2));
+    // Windows 0x1801023c1/3c6：两格是玩家/士兵，旧 RGB 预期已被原指令证伪。
+    assert!(h.on_function_info("sin(x)", 229, 230));
+    assert!(h.on_function_info("sin(x)", 229, 230)); // 重复也照收
+    assert!(h.on_function_info("x^2", 231, 232));
     assert_eq!(h.len(), 3);
     assert_eq!(h.count_of("sin(x)"), 2);
     assert_eq!(h.entries()[2].text, "x^2");
-    assert_eq!(h.entries()[2].color, 0x0000_ff00);
-    assert_eq!(h.entries()[2].player, 2);
+    assert_eq!(h.entries()[2].player_id, 231);
+    assert_eq!(h.entries()[2].soldier_id, 232);
 }
 
 // ---------------------------------------------------------------------------

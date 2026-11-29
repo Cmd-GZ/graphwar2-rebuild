@@ -24,8 +24,8 @@
 //! | 修正文本（补括号 + `± c.ddd`） | [`crate::game::corrected_function_text`] |
 //! | 采样串（多删少补括号 + 后缀） | [`crate::game::sampling_function_text`] |
 //! | 点序列 | [`crate::graphwar_shot_calculator::shot_points`]（`apply_correction=false`） |
-//! | 停点 / 阻断 / 致死 / 命中弧长 | [`resolve_points_owned`]（射手排除在内核里，只比 id） |
-//! | 爆炸点 / 挖洞点 | [`crate::game::hole_point`] |
+//! | 停点 / 阻断 / 致死 / 命中细节 | [`crate::game::settle_in_order_with_holes`]（默认采样索引交错；射手排除与严格半径判定在内核） |
+//! | 爆炸点 / 挖洞点 | 生产默认直接用保留采样前缀的 `out.stop`；显式 s1…s6 保留旧 [`crate::game::hole_point`] 推断 |
 //!
 //! 本模块只剩三样**没有内核对应物**的东西，都写明理由：
 //! * [`mode_of`]：回放字符串 → 采样模式。`game::fire_functions` 把 `Mode::Normal` **写死**
@@ -45,12 +45,9 @@
 use crate::graphwar_path_calculator::Mode;
 use crate::plane::empty_mask;
 use crate::_scaffold::replaydiff::{
-    compare_batch, split_batches, BatchVerdict, Inputs, Msg, Policy, Replay, ShotInput, StateMask,
+    captured_execution_tick, compare_batch, split_batches, BatchVerdict, Inputs, Msg, Policy, Replay, ShotInput, StateMask,
 };
 use crate::graphwar_shot_calculator::settle::{resolve_points_owned, Target};
-
-/// `QueueDestroyObstacle` → `DestroyObstacle` 的延迟（与 `game.rs` 同一个常量）。
-pub use crate::game::DESTROY_DELAY_TICKS;
 
 /// 回放里 `FunctionModeInfo` 的字符串 → 采样模式。
 ///
@@ -91,9 +88,9 @@ fn sampling_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> String
     crate::game::sampling_function_text_mode(mode, text, x0, y0, flip)
 }
 
-/// 爆炸点 / 挖洞点 —— 转调内核 [`crate::game::hole_point`]，只补一个 `Mode` 适配。
-///
-/// `DiffEq` 局不重算、直接回停点（`hole_point` 的 `diff_eq` 参数就是这件事）。
+/// 历史 s1…s6 诊断坐标：转调旧 [`crate::game::hole_point`] 推断，保留冻结矩阵。
+/// 生产默认 SampleInterleaved 直接使用原始保留采样末点，不经过本助手。
+/// `DiffEq` 的旧助手本来也直接返回停点。
 fn hole_point(text: &str, x0: f64, y0: f64, flip: bool, stop: (f64, f64), mode: Mode) -> (f64, f64) {
     crate::game::hole_point(mode == Mode::Ode, text, x0, y0, flip, stop)
 }
@@ -177,6 +174,9 @@ pub struct ShotOutcome {
     pub sampling: String,
     /// 弹道点序列（含起点）—— 与 `game::fire_functions` 返回的 `points` 逐位相同
     pub points: Vec<(f64, f64)>,
+    /// Actual retained prefix, including an obstacle collision sample.
+    pub retained_len: usize,
+    pub stop_index: Option<usize>,
     pub stop: (f64, f64),
     pub blocked: bool,
     pub killed: Vec<i64>,
@@ -193,7 +193,9 @@ pub struct ConvPredictor {
     pub soldiers: Vec<Target>,
     pub mode: Mode,
     pub next_effect_id: i64,
-    pending_destroy: Vec<(i64, String)>,
+    pending_destroy: std::collections::HashMap<u32, Vec<[f64; 3]>>,
+    life: crate::graphwar_life_manager::LifeState,
+    execution_deadline: Option<u32>,
     /// 每个士兵的皮肤（`SkinGraphicsInfo.graphics_str`）——**决定死亡特效的种类**。
     pub skin: std::collections::BTreeMap<i64, String>,
 }
@@ -227,7 +229,9 @@ impl ConvPredictor {
             soldiers,
             mode,
             next_effect_id: 236,
-            pending_destroy: Vec::new(),
+            pending_destroy: std::collections::HashMap::new(),
+            life: crate::graphwar_life_manager::LifeState::new(),
+            execution_deadline: None,
             skin: std::collections::BTreeMap::new(),
         }
     }
@@ -264,7 +268,7 @@ impl ConvPredictor {
     /// FunctionInfo(owner_i, 原文, 修正后) × N     ← 按类型分组，顺序 = 批内发序
     /// FunctionPoints(owner_i, 起点, end_x) × N    ← 同一顺序
     /// GameStateInfo(SynchronizingResults)
-    /// [EffectInfo(死亡/灰烬/火花)] × D            ← 按弹丸**飞行时间**（弧长）升序
+    /// [EffectInfo(死亡/灰烬/火花)] × D            ← 按原始 u32 命中采样索引稳定排序
     /// [QueueDestroyObstacle] × B                 ← 回放不记录，位置无证据
     /// (FunctionActive(owner_i) + EffectInfo(Explosion)) × N   ← 每发一对，同一顺序
     /// GameStateInfo(ExecutingResults)
@@ -278,22 +282,23 @@ impl ConvPredictor {
     /// 2. **几何并行**：每一发都对着**批开始那一刻**的士兵表算（`docs/141` §2.1，
     ///    死亡集合恰好等于"逐发独立"的并集，152/152）；谁死不改变别人的弹道。
     ///
-    ///    ⚠ **"并行"只对士兵表成立，对掩膜不成立**（`docs/06` §34.4 / §42）：同批更早
-    ///    爆炸的那几发会挖洞，后解算的那几发**看得见**那些洞。所以第二遍按到达序逐发
-    ///    重解（[`crate::game::settle_in_order_with_holes`]）—— 与内核**同一个函数**。
-    ///    第一遍（上面 ①）算出来的停点只用来给第二遍定**序**。
+    ///    Windows 0x11d640 的批处理证据已替代整发到达序假设：共享结算入口
+    ///    [`crate::game::settle_in_order_with_holes`] 默认走 SampleInterleaved，
+    ///    外层采样索引 I、内层当前函数顺序；遇障碍即在共享 scratch 掩膜上用原始
+    ///    采样点画半径 0.5、fill=0xff 的洞，同一 I 的后续函数立即可见。
+    ///    初始逐发结果仅供历史 s1…s6 诊断；生产默认不按整发弧长排第二遍。
     ///
-    /// 死亡块里同一名士兵**只出现一次**，归属**最早到达**的那一发：同一回合所有弹丸的
-    /// `active_tick` 相同（13/13 回合），所以"谁先到"⇔"谁的弧长更短"，
-    /// 排序键取 `(弧长, 发序号, 士兵 id)`；全体并列的兜底纯为确定性，
-    /// 真游戏在"两发同时到达"时怎么判仍是 **未知**（`docs/141` §5 第 5 条）。
+    /// Windows execute_results 按完整 u32 命中索引稳定排序，再按实体去重；
+    /// 并列时保留结果 Vec 的原遍历顺序，不用弧长或量化后的 tick 排序。
+    /// `now_tick` 是 execute_results 的 T，绝非 CalculatingResults 信封 tick。
+    /// 共享 helper 计算未来的激活/死亡/挖洞/爆炸/结束 tick，状态只在精确 TickEvent 提交。
     ///
     /// `N = 1` 时本函数与 [`ConvPredictor::fire`] 逐字节相同 ⇒ 单发批**不可能**变差。
     ///
-    /// 批内**结算顺序**（`docs/06` §42）走 [`ConvPredictor::fire_batch_with`]，档位由
-    /// [`crate::game::settle_order`] 给（`GW2_SETTLE_ORDER`，默认
-    /// [`crate::game::DEFAULT_SETTLE_ORDER`] = S3）——
-    /// **与内核 `Match::fire_functions` 读的是同一个开关、同一档**。
+    /// 批内结算走 [`ConvPredictor::fire_batch_with`]，档位由
+    /// [`crate::game::settle_order`] 给：[`crate::game::DEFAULT_SETTLE_ORDER`] 为
+    /// SampleInterleaved；`GW2_SETTLE_ORDER=s1…s6` 保留历史诊断假设。
+    /// 与内核 `Match::fire_functions` 使用同一共享入口和默认档。
     pub fn fire_batch(
         &mut self,
         shots: &[ShotInput],
@@ -312,7 +317,8 @@ impl ConvPredictor {
         strategy: crate::game::SettleOrder,
     ) -> (Vec<String>, Vec<ShotOutcome>) {
         // ---- 结算阶段 ----
-        // ① 几何并行：先按批开始那一刻的士兵表把每一发算完，再动状态。
+        // ① 保存各函数的完整点列，并计算历史诊断档的初始逐发结果。
+        // 生产默认在 ② 用同一实体快照和共享 scratch 做采样索引交错结算。
         //
         // **每一步都是内核同一入口**（`docs/06` §30）：
         //   * 采样串   [`sampling_text`] → `game::sampling_function_text`
@@ -321,7 +327,7 @@ impl ConvPredictor {
         //   * 停点/致死 [`resolve_points_owned`] —— **射手由内核按 id 排除**，
         //     调用方不再预筛（旧实现多一条 `1e-12` 位置排除，二进制没有这条）
         //
-        // 点列单独留着不只为对拍：第二遍（②）要用它算**到达弧长**。
+        // 完整点列供 ② 按采样索引交错遍历；初始停点不决定生产默认的整发次序。
         let mut resolved = Vec::with_capacity(shots.len());
         let mut samplings: Vec<String> = Vec::with_capacity(shots.len());
         let mut points: Vec<Vec<(f64, f64)>> = Vec::with_capacity(shots.len());
@@ -346,18 +352,17 @@ impl ConvPredictor {
             points.push(pts);
         }
 
-        // ② **批内结算顺序 / 逐发挖洞（S3）** —— 与内核**同一个函数**。
+        // ② 共享批结算：内核 `Match::fire_functions_with` 与本驱动调用同一个
+        // `game::settle_in_order_with_holes`。默认 SampleInterleaved 按外层 I、
+        // 内层函数顺序推进；碰障碍后立即在 scratch 用原始采样点挖洞，
+        // 后续函数读取已改的同一工作掩膜，命中沿保留前缀按严格 d < radius 判定。
+        // 六个旧档仍可显式诊断，不代表新的生产默认。
         //
-        // 这一段就是"两层为什么同构"的答案：不是各写一遍，而是
-        // [`crate::game::settle_in_order_with_holes`] 一个实现、两个驱动器
-        // （内核 `Match::fire_functions_with` / 本收敛层）。它按到达序（到停点弧长升序）
-        // 重解，每解完一发把洞写进**本批的工作掩膜拷贝**，于是后解的发看得见前面的洞。
+        // ⚠ `self.mask` **不在这里改**（函数内部拷一份）：⑥ 只把洞排入 H bucket，
+        // 跨批掩膜由 `tick(H)` 经共享 drain 精确提交，与 `Match::tick` 同源。
+        // 此处工作副本只处理"同批可见性"，不提前改写实际地形。
         //
-        // ⚠ `self.mask` **不在这里改**（函数内部拷一份）：跨批状态仍由 ⑥ 在整批结算完
-        // 之后一次性落地，与 `Match::execute_results` ③ 同序同值 —— 只有"同批可见性"
-        // 这一个变量被打开。
-        //
-        // 单发批 / S1 / S2 在函数里**直接返回** ⇒ 与 65 号之前的行为逐位相同。
+        // SampleInterleaved 包含单发批；历史单发 / S1 / S2 的返回规则留在旧诊断分支。
         let subs: Vec<crate::game::Submission<'_>> = shots
             .iter()
             .map(|s| crate::game::Submission {
@@ -383,25 +388,16 @@ impl ConvPredictor {
             .map(|s| corrected_function(&s.text, s.x0, s.y0, s.flip, self.mode))
             .collect();
 
-        // ③ 合并死亡：按 (弧长, 发序号, 士兵 id) 升序，同一士兵只留最早到达的那一发。
-        let mut merged: Vec<(f64, usize, i64)> = Vec::new();
-        for (si, out) in resolved.iter().enumerate() {
-            for h in &out.hits {
-                merged.push((h.arc, si, h.id));
-            }
-        }
-        merged.sort_by(|a, b| {
-            a.0.partial_cmp(&b.0)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(a.1.cmp(&b.1))
-                .then(a.2.cmp(&b.2))
-        });
-        let mut deaths: Vec<i64> = Vec::with_capacity(merged.len());
-        for (_, _, id) in &merged {
-            if !deaths.contains(id) {
-                deaths.push(*id);
-            }
-        }
+        let execution_tick = now_tick as u32;
+        self.execution_deadline = Some(crate::game::execution_end_tick(execution_tick, &resolved));
+        // ③ Stable full-index sort precedes deduplication and /30 quantization.
+        let mut merged: Vec<(u32, i64)> = resolved.iter()
+            .flat_map(|out| out.hits.iter().map(|hit| (hit.index as u32, hit.id)))
+            .collect();
+        merged.sort_by_key(|(index, _)| *index);
+        let mut seen = std::collections::HashSet::new();
+        let deaths: Vec<(u32, i64)> = merged.into_iter()
+            .filter(|(_, id)| seen.insert(*id)).collect();
 
         // ---- 广播阶段 ----
         let mut msgs = vec![crate::_scaffold::protocol::emit_game_state("CalculatingResults")];
@@ -420,9 +416,13 @@ impl ConvPredictor {
         }
         msgs.push(crate::_scaffold::protocol::emit_game_state("SynchronizingResults"));
 
-        // ⑤ 死亡块：顺序 = 到达时刻；特效类型照抄**出生登记**（[`death_effect_type`]）
-        for id in &deaths {
-            msgs.push(crate::_scaffold::protocol::emit_life_queued_death(*id, now_tick));
+        // ⑤ Send future timestamps now; LifeState commits only at the exact tick.
+        for (index, id) in &deaths {
+            let death_tick = crate::game::indexed_result_tick(execution_tick, *index as usize);
+            if let Ok(eid) = u32::try_from(*id) {
+                self.life.set_queued_death(eid, death_tick);
+            }
+            msgs.push(crate::_scaffold::protocol::emit_life_queued_death(*id, i64::from(death_tick)));
             let Some(t) = self.soldiers.iter().find(|t| t.id == *id) else {
                 continue;
             };
@@ -433,60 +433,58 @@ impl ConvPredictor {
                 t.x,
                 t.y,
                 et,
-                now_tick,
+                i64::from(death_tick),
             ));
         }
+        self.life.take_outbox();
 
-        // ⑥ 挖洞块（回放不记录 `QueueDestroyObstacle`，位置**无证据**；沿用单发实现的
-        //    "死亡之后、`FunctionActive` 之前"）
-        //
-        //    **位置 = 爆炸点，不是采样停点**，由内核同一函数 [`hole_point`]
-        //    （= `game::hole_point`）给出：全语料 503/503 条 `DestroyObstacle` 与同批
-        //    `EffectInfo(ExplosionEffect)` 坐标逐位相同（`docs/14` §12）。旧实现这里
-        //    写的是 `out.stop`，所以第二轮任务 14 在 `game.rs` 修好之后本模块没跟上。
+        // ⑥ HoleRecord 0x11e281/0x11e35d 直接保存 raw points[I]；GSM
+        // 0x56da9 的 flag38 恒为 1。生产默认使用 out.stop，不回代函数文本。
+        // 显式六个历史策略保留 hole_point 的旧推断，供冻结诊断矩阵对照。
         for (s, out) in shots.iter().zip(resolved.iter()) {
             if !out.blocked {
                 continue;
             }
-            let (hx, hy) = hole_point(&s.text, s.x0, s.y0, s.flip, out.stop, self.mode);
+            let (hx, hy) = if strategy == crate::game::SettleOrder::SampleInterleaved {
+                out.stop
+            } else {
+                hole_point(&s.text, s.x0, s.y0, s.flip, out.stop, self.mode)
+            };
+            let hole_tick = crate::game::indexed_result_tick(execution_tick,
+                out.stop_index.expect("blocked result retains its collision sample"));
             msgs.push(format!(
                 r#"{{"QueueDestroyObstacle":{{"pos_x":{},"pos_y":{},"radius":0.5,"tick":{}}}}}"#,
-                hx, hy, now_tick
+                hx, hy, hole_tick
             ));
-            crate::plane::rasterize(&mut self.mask, hx, hy, 0.5, 0xFF);
-            self.pending_destroy.push((
-                now_tick + DESTROY_DELAY_TICKS,
-                format!(
-                    r#"{{"DestroyObstacle":{{"pos_x":{},"pos_y":{},"radius":0.5}}}}"#,
-                    hx, hy
-                ),
-            ));
+            self.pending_destroy.entry(hole_tick).or_default().push([hx, hy, 0.5]);
         }
 
         // ⑦ 每发一对 `FunctionActive` + `EffectInfo(Explosion)`，顺序与前缀相同。
         //
-        //    位置同样取内核的 [`hole_point`]（挖洞点 ≡ 爆炸点，503/503 逐位）：
-        //    `game::execute_results` 的 ④ 目前仍写 `out.stop`（`docs/06` §24 的 `Y` 类、
-        //    170 批），那是**内核侧**尚未接线的一处，不是本模块的重复计算 ——
-        //    `examples/diffconv_parity` 会把这个差单独计数（§30.5）。
+        //    Windows 0x57e11/0x57e18 读取 retained points[len-1]，
+        //    0x57ed7/0x57edc 直接传给 add_effect；生产默认同样用 out.stop。
+        //    仅显式六个历史策略保留旧回代坐标推断，不作为当前原版证据。
         for (s, out) in shots.iter().zip(resolved.iter()) {
-            msgs.push(crate::_scaffold::protocol::emit_function_active(s.owner, now_tick));
+            msgs.push(crate::_scaffold::protocol::emit_function_active(s.owner,
+                i64::from(crate::game::function_activation_tick(execution_tick))));
+            if out.retained_len == 0 { continue; }
             self.next_effect_id += 1;
-            let (ex, ey) = hole_point(&s.text, s.x0, s.y0, s.flip, out.stop, self.mode);
+            let (ex, ey) = if strategy == crate::game::SettleOrder::SampleInterleaved {
+                out.stop
+            } else {
+                hole_point(&s.text, s.x0, s.y0, s.flip, out.stop, self.mode)
+            };
             msgs.push(crate::_scaffold::protocol::emit_effect_info(
                 self.next_effect_id,
                 ex,
                 ey,
                 "ExplosionEffect",
-                now_tick,
+                i64::from(crate::game::indexed_result_tick(execution_tick, out.retained_len)),
             ));
         }
         msgs.push(crate::_scaffold::protocol::emit_game_state("ExecutingResults"));
 
-        // ---- 状态落地（报文里的坐标/类型都来自批开始时的快照）----
-        if !deaths.is_empty() {
-            self.soldiers.retain(|t| !deaths.contains(&t.id));
-        }
+        // Death and hole state remain unchanged until their exact TickEvent.
 
         let outs = shots
             .iter()
@@ -498,6 +496,8 @@ impl ConvPredictor {
                 corrected: c,
                 sampling: samp,
                 points: r.points,
+                retained_len: r.retained_len,
+                stop_index: r.stop_index,
                 stop: r.stop,
                 blocked: r.blocked,
                 killed: r.killed,
@@ -507,14 +507,34 @@ impl ConvPredictor {
         (msgs, outs)
     }
 
-    /// 到期的 `DestroyObstacle`（与 `Match::tick` **同一份实现**）。
-    ///
-    /// T72 归一（台账 C 档 `diffconv::tick`）：这里原来有一份与本文件外
-    /// [`crate::game::Match::tick`] **逐字符相同**的队列扫描拷贝。真值实现留在
-    /// `game.rs`（原版 `handle_tick 0x470840` 的那一段、`Match` 的字段），
-    /// 本处改调 [`crate::game::drain_due_destroy`]，**不再有第二份扫描规则**。
+    /// Scheduled end of this execution, using the production wrapping-u32 helper.
+    pub fn execution_deadline(&self) -> Option<u32> {
+        self.execution_deadline
+    }
+
+    /// Commit only this exact tick's life/hole buckets through the shared managers.
     pub fn tick(&mut self, now_tick: i64) -> Vec<String> {
-        crate::game::drain_due_destroy(&mut self.pending_destroy, now_tick)
+        let tick = now_tick as u32;
+        let dead = self.life.handle_tick(tick);
+        self.life.take_outbox();
+        self.soldiers.retain(|target| !dead.iter().any(|&id| i64::from(id) == target.id));
+        let mut messages: Vec<String> = dead.into_iter().map(|id| {
+            format!(r#"{{"LifeInfo":{{"entity_id":{id},"alive":false}}}}"#)
+        }).collect();
+        messages.extend(crate::game::drain_due_destroy(&mut self.pending_destroy, tick, &mut self.mask));
+        messages
+    }
+
+    /// Diagnostic driver: consume actual intermediate ticks before the next batch.
+    /// The returned wire window stays separate from these later state commits.
+    pub fn advance_execution(&mut self, execution_tick: u32) {
+        if let Some(end) = self.execution_deadline.take() {
+            let mut tick = execution_tick;
+            while tick != end {
+                tick = tick.wrapping_add(1);
+                self.tick(i64::from(tick));
+            }
+        }
     }
 }
 
@@ -968,10 +988,14 @@ pub fn run_file(path: &std::path::Path, policy: &Policy, max_diffs: usize) -> Fi
             continue;
         }
         res.scored_batches += 1;
-        let tick = replay.msgs[b.start].tick;
+        // Capture-derived T, not the CalculatingResults envelope. Missing A keeps
+        // only the old content axis; Policy still excludes time and proves no timing.
+        let tick = i64::from(captured_execution_tick(&replay.msgs[b.start..=b.end])
+            .unwrap_or(replay.msgs[b.start].tick as u32));
         // 一个结算批 = 一个事务（`docs/141` §3）：**一次** `fire_batch` 产出整批。
         // 旧写法是逐发 `fire` 再把报文拼起来 —— 那是归因表里 `S` 桶 123 批的全部内容。
         let (wire, _outs) = pred.fire_batch(&b.shots, tick);
+        pred.advance_execution(tick as u32);
         let mut ours: Vec<Msg> = Vec::new();
         for w in &wire {
             if let Ok(m) = Msg::parse_wire(w) {
@@ -1196,7 +1220,8 @@ pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
             p.diff_eq_shots += b.shots.len();
         }
         p.batches += 1;
-        let tick = replay.msgs[b.start].tick;
+        let tick = i64::from(captured_execution_tick(&replay.msgs[b.start..=b.end])
+            .unwrap_or(replay.msgs[b.start].tick as u32));
 
         // ---- 路径 K ----
         kernel.tick_base = (tick, 0);
@@ -1217,6 +1242,14 @@ pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
 
         // ---- 路径 C ----
         let (wire_c, co) = conv.fire_batch(&b.shots, tick);
+        conv.advance_execution(tick as u32);
+        if let Some(end) = kernel.execution_deadline() {
+            let mut at = tick as u32;
+            while at != end {
+                at = at.wrapping_add(1);
+                kernel.tick(i64::from(at));
+            }
+        }
 
         let to_msgs = |wire: &[String]| -> Vec<Msg> {
             wire.iter().filter_map(|w| Msg::parse_wire(w).ok()).collect()
@@ -1253,6 +1286,11 @@ pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
                     format!("第 {j} 点 {:?}", cc.points[j]),
                     format!("第 {j} 点 {:?}", ck.points[j]),
                 ));
+            }
+            if ck.retained_len != cc.retained_len || ck.stop_index != cc.stop_index {
+                diffs.push(("retained_prefix",
+                    format!("{:?}", (cc.retained_len, cc.stop_index)),
+                    format!("{:?}", (ck.retained_len, ck.stop_index))));
             }
             if bits_pair(ck.stop) != bits_pair(cc.stop) {
                 diffs.push(("stop", format!("{:?}", cc.stop), format!("{:?}", ck.stop)));
@@ -1645,6 +1683,12 @@ mod tests {
         )
     }
 
+    /// Test input T is derived from the frozen capture's A, never its envelope.
+    fn capture_origin(wire: &[&str]) -> u32 {
+        let messages: Vec<Msg> = wire.iter().map(|line| Msg::parse_wire(line).unwrap()).collect();
+        captured_execution_tick(&messages).expect("captured FunctionActive supplies A")
+    }
+
     fn kinds(wire: &[String]) -> Vec<String> {
         wire.iter()
             .map(|w| {
@@ -1707,7 +1751,8 @@ mod tests {
         };
         let text = "(40)*(1/((1+exp(-42*(x-(5))))*(1+exp(42*(x-(25))))))";
         // ① N=1：两条路径逐字节相同
-        let (a, oa) = mk().fire(348, text, -2.1413650290582837, -0.29656732812543574, false, 3422);
+        let execution_tick = capture_origin(REAL_SINGLE_SHOT);
+        let (a, oa) = mk().fire(348, text, -2.1413650290582837, -0.29656732812543574, false, i64::from(execution_tick));
         let shot = ShotInput {
             owner: 348,
             x0: -2.1413650290582837,
@@ -1715,7 +1760,7 @@ mod tests {
             flip: false,
             text: text.into(),
         };
-        let (b, ob) = mk().fire_batch(&[shot], 3422);
+        let (b, ob) = mk().fire_batch(&[shot], i64::from(execution_tick));
         assert_eq!(a, b, "N=1 的报文必须逐字节相同");
         assert_eq!(oa.stop, ob[0].stop);
         assert_eq!(oa.killed, ob[0].killed);
@@ -1777,7 +1822,7 @@ mod tests {
                 text: "-4/(1+exp(999(x-11.3)))+16/(1+(999(x-12))^2)".into(),
             },
         ];
-        let (wire, outs) = p.fire_batch(&shots, 27564);
+        let (wire, outs) = p.fire_batch(&shots, i64::from(capture_origin(REAL_BATCH0)));
         assert_eq!(outs.len(), 2);
 
         // 我方种类序列（含 effect_type 细分，投影掉回放不记的 `QueueDestroyObstacle`）
@@ -1860,7 +1905,9 @@ mod tests {
                 text: "-4/(1+exp(999(x-11.3)))+16/(1+(999(x-12))^2)".into(),
             },
         ];
-        let (w0, _) = p.fire_batch(&b0, 27564);
+        let execution0 = capture_origin(REAL_BATCH0);
+        let (w0, _) = p.fire_batch(&b0, i64::from(execution0));
+        p.advance_execution(execution0);
         let obs0: Vec<Msg> = REAL_BATCH0.iter().map(|l| Msg::parse_wire(l).unwrap()).collect();
         let ours0: Vec<Msg> = w0.iter().map(|w| Msg::parse_wire(w).unwrap()).collect();
         assert!(compare_batch(&ours0, &obs0, &strict_policy(), 30).content_ok, "第 0 批先要能复现");
@@ -1882,7 +1929,8 @@ mod tests {
                 text: "(-6.474)*(1/((1+exp(-42*(x-(-10))))*(1+exp(42*(x-(25))))))+(-12)*(1/((1+exp(-42*(x-(2))))*(1+exp(42*(x-(5))))))+(40)*(1/((1+exp(-42*(x-(19.5))))*(1+exp(42*(x-(25))))))".into(),
             },
         ];
-        let (wire, outs) = p.fire_batch(&b1, 30774);
+        let execution1 = capture_origin(REAL_BATCH1);
+        let (wire, outs) = p.fire_batch(&b1, i64::from(execution1));
         let observed: Vec<Msg> = REAL_BATCH1.iter().map(|l| Msg::parse_wire(l).unwrap()).collect();
         let ours: Vec<Msg> = wire.iter().map(|w| Msg::parse_wire(w).unwrap()).collect();
         let v = compare_batch(&ours, &observed, &strict_policy(), 30);
@@ -1908,6 +1956,8 @@ mod tests {
         assert_eq!(death_effects.len(), 1, "真回放这一批只有一条 DeathEffect");
         assert_eq!(death_effects[0].0, 3.099624011492737, "死者位置来自批开始快照");
         assert_eq!(death_effects[0].1, -2.7150608537027026);
+        // 推进实际 TickEvent 后才提交死亡，原来的死者断言值不变。
+        p.advance_execution(execution1);
         // 状态落地：153430 从士兵表里移除（真回放后续 `LifeInfo alive:false`）
         assert_eq!(p.soldiers.len(), 3);
         assert!(p.soldiers.iter().all(|t| t.id != 153430));

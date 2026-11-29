@@ -80,30 +80,9 @@ RESOURCE_ALLOW = ("button_font",)
 
 # --------------------------------------------------------------------- PCK
 
-def iter_pck(path):
-    """逐条产出 (文件名, 绝对偏移, 长度, md5)。Godot 4 的索引在包尾。"""
-    with open(path, "rb") as f:
-        data = f.read()
-    mv = memoryview(data)
-    magic, pack_ver, vmaj, vmin, vpat = struct.unpack_from("<IIIII", mv, 0)
-    if magic != MAGIC:
-        raise SystemExit("不是 Godot PCK（magic=0x%08x）：%s" % (magic, path))
-    file_base, = struct.unpack_from("<Q", mv, 0x18)
-    dir_offset, = struct.unpack_from("<Q", mv, 0x20)
-    off = dir_offset
-    count, = struct.unpack_from("<I", mv, off)
-    off += 4
-    for _ in range(count):
-        plen, = struct.unpack_from("<I", mv, off)
-        off += 4
-        raw = mv[off:off + plen]
-        off += (plen + 3) & ~3
-        name = bytes(raw).rstrip(b"\x00").decode("utf-8", "replace")
-        foff, fsize = struct.unpack_from("<QQ", mv, off)
-        off += 16
-        md5 = bytes(mv[off:off + 16])
-        off += 16 + 4
-        yield name, file_base + foff, fsize, md5, data
+# Use a known repository directory even under Python -I; never import from the sample.
+sys.path.insert(0, HERE)
+from pck_extract import iter_pck
 
 
 def read_pck_file(entry):
@@ -355,12 +334,14 @@ def main(argv):
     audio = os.path.normpath(audio)
     if os.path.isfile(audio):
         import subprocess
-        rc = subprocess.call([sys.executable, audio, "--pck", args.pck,
+        rc = subprocess.call([sys.executable, "-I", "-X", "utf8", audio, "--pck", args.pck,
                               "--out", os.path.join(args.out, "sounds")])
         if rc != 0:
-            print("⚠ 音频提取失败（exit %d）；图标/字体已就绪，音频需单独排查" % rc)
+            print("Audio extraction failed (exit %d)" % rc, file=sys.stderr)
+            return rc
     else:
-        print("⚠ 没找到 %s —— 音频不会解出" % audio)
+        print("Audio extractor missing: %s" % audio, file=sys.stderr)
+        return 1
     return 0
 
 

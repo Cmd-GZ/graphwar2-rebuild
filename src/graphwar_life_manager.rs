@@ -1,19 +1,19 @@
-//! 生命状态的最小表示。
+//! 生命状态、实际死亡记录与独立的待执行死亡队列。
 //!
-//! 证据（`docs/10`）：`graphwar_life_manager.rs` 的每个入口都在 `RwLock` 内
-//! 操作**两张表**，其中第二张**仅当 `mode == 1`** 时写入：
+//! Windows 原版静态证据见 fixtures/windows_execution_timing_truth.json 的
+//! life_manager_appendix（RVA，image base 0x180000000）：
+//! * 72B manager +0x10 持 Arc<Mutex<96B LifeData>>；Data +0/+0x30 是
+//!   alive: id→bool 与 actual_death_tick: id→u32 两张 48B HashMap。
+//! * manager +0x18 另有 pending_deaths: tick→Vec<id>，不在共享 Data 两表内。
+//! * set_queued_death 0x11b2e0/0x11b447 只追加 pending bucket 并广播 28；
+//!   handle_tick_event 0x11b554/0x11b575 按 TickEvent 的精确键移除 bucket，
+//!   0x11b5ad 逐 ID 调 set_alive(false, mode=1, actual_tick)，广播 LifeInfo。
+//! * set_alive 0x11c098 的 mode1 写 alive 和实际死亡记录；mode!=1 在
+//!   0x11c0de 删除旧实际死亡记录。排队通知本身不改变生死。
 //!
-//! ```text
-//! lock();
-//!   map_a.insert(id, v1);              // 无条件
-//!   if mode == 1 { map_b.insert(id, v2); }
-//! unlock();
-//! ```
-//!
-//! **这里的字段语义是推断**：`alive` / `queued_death` 这两个名字来自
-//! "第二张表 + LifeQueuedDeath 事件存在"的合理对应，**没有**参数级证据。
-//! 之所以还是写出来，是因为"两张表 + 一个 mode 分支"这个**形状**是观测，
-//! 把它写成代码比写成散文更不易走形。
+//! LifeState 把三张表及出站事件合并为拥有所有权的语义模型，保持 Send，
+//! 没有重建原版 Arc/Mutex/Rc 对象图，也不声称是 72B/96B ABI。以下旧 Linux
+//! 地址保留作事件名/判别值锚；排队及提交语义以上述 Windows 指令为准。
 
 use std::collections::HashMap;
 
@@ -27,7 +27,7 @@ pub enum Status {
 }
 
 // ---------------------------------------------------------------------------
-// 事件层（2026-11 任务 19 的接线层；纯逻辑在上面，**行为一行没改**）
+// 事件层：旧 Linux 事件锚与 Windows 三表语义的拥有所有权接线
 // ---------------------------------------------------------------------------
 //
 // 证据一律 **x86 2026-08-28**（`.reference/steam/2026-08-28/libgraphwarrust.so`），
@@ -56,10 +56,9 @@ pub enum Status {
 // set_queued_death    0x453de0  0x453f6d  movabs 0x800000000000001c = 28 LifeQueuedDeath
 // ```
 //
-// **`handle_tick_event`（`0x454020`）**：读 `event[+8]`（`TickEvent{tick}`，u32），
-// 用 `0x47dec0` + `0x4863a0` 取出"到期"的条目，再逐个调 `set_alive`（`0x4540aa`）。
-// ⚠️ **`set_alive` 的两个实参没有逐参解**（缺的证据）⇒ 下面只把到期项**取出来返回**，
-// 不替它猜 alive 值。
+// `handle_tick_event` 的 Windows 实参已在 RVA 0x11b5ad 解出：
+// set_alive(entity, false, mode=1, current_tick)。精确 tick bucket 的移除与
+// 实际生命提交由 handle_tick 共用实现，不再把 pending 当作死亡记录。
 
 /// 本模块订阅的 3 个事件名（长度立即数 0x14 / 0x14 / 0x0a，见上面的文档块）。
 pub const SUBSCRIPTIONS: [&str; 3] = ["new_connection_event", "entity_removed_event", "tick_event"];
@@ -75,18 +74,16 @@ pub const LIFE_INFO_TAG: u16 = Event::LifeInfo.wire_tag();
 /// 发出去的 `LifeQueuedDeath` 判别值（28）。
 pub const LIFE_QUEUED_DEATH_TAG: u16 = Event::LifeQueuedDeath.wire_tag();
 
-/// 生命状态表。形状来自观测，字段语义为推断。
-///
-/// 后两个字段是**接线层**（`AGENTS.md` 允许"接容器/接事件"那一层）：
-/// 原版这两个东西不在 `LifeState` 里，而在 `new` 的实参里
-/// （`Rc<RefCell<GraphwarEventQueue>>` + 那张订阅名表）。放进结构体只是为了
-/// **容器里取回来的那一个对象自己能发事件**（原版同理：容器里的 manager 持有出口）。
+/// 原版 Data 的两表与 manager pending 表的语义组合，不是原版 ABI。
+/// 全部存储拥有所有权；Match 可随 calculation worker 跨线程移动。
 #[derive(Debug, Default)]
 pub struct LifeState {
-    /// 第一张表：无条件写入。推断为"是否存活"。
+    /// Data +0：存活状态，不因收到排队通知而改变。
     pub alive: HashMap<u32, Status>,
-    /// 第二张表：仅 `mode == 1` 时写入。推断为"排队中的死亡"。
-    pub queued_death: HashMap<u32, u32>,
+    /// Data +0x30：已发生的死亡 tick，mode1 写入、mode!=1 清除。
+    pub actual_death_tick: HashMap<u32, u32>,
+    /// Manager +0x18：未来精确 tick 对应的实体列表；保留追加次序和重复项。
+    pub pending_deaths: HashMap<u32, Vec<u32>>,
     /// 发件箱（原版 `GraphwarEventQueue`；本 crate 用 `Vec` 承接，与别的 manager 同一口径）。
     pub outbox: Vec<Event>,
     /// 本模块订阅的事件名（`SUBSCRIPTIONS` 的副本；`new` 里写进去的那三个）。
@@ -94,14 +91,14 @@ pub struct LifeState {
 }
 
 impl LifeState {
-    /// 对应伪代码里的 `mode == 1` 分支：写第一张表，并（可能）写第二张。
-    ///
-    /// `queue_tick` 为 `Some` 时写第二张表——这是把"仅 mode==1 才写"
-    /// 这条观测直接编码进类型。
-    pub fn set(&mut self, soldier_id: u32, status: Status, queue_tick: Option<u32>) {
+    /// 原版共享 Data 的无报文写入：Some(actual_tick) 对应 mode1，None
+    /// 对应 mode!=1。它不排队；None 必须删旧死亡记录（Windows RVA 0x11c0de）。
+    pub fn set(&mut self, soldier_id: u32, status: Status, actual_tick: Option<u32>) {
         self.alive.insert(soldier_id, status);
-        if let Some(tick) = queue_tick {
-            self.queued_death.insert(soldier_id, tick);
+        if let Some(tick) = actual_tick {
+            self.actual_death_tick.insert(soldier_id, tick);
+        } else {
+            self.actual_death_tick.remove(&soldier_id);
         }
     }
 
@@ -110,14 +107,30 @@ impl LifeState {
         self.alive.get(&soldier_id).copied()
     }
 
-    /// 取出并移除一条排队死亡（对应"处理排队的死亡"这一动作）。
-    pub fn take_queued_death(&mut self, soldier_id: u32) -> Option<u32> {
-        self.queued_death.remove(&soldier_id)
+    /// 接线层取证口：取走实际死亡记录，不读取或修改 pending 队列。
+    pub fn take_death_record(&mut self, soldier_id: u32) -> Option<u32> {
+        self.actual_death_tick.remove(&soldier_id)
     }
 
-    /// 两张表的规模，便于外部观察状态。
+    /// 旧测试取证口的兼容别名，历史名字错误；只取实际记录，绝不查询 pending。
+    pub fn take_queued_death(&mut self, soldier_id: u32) -> Option<u32> {
+        self.take_death_record(soldier_id)
+    }
+
+    /// 原版共享 Data 两表的规模；独立的 manager pending 表不计入。
     pub fn lens(&self) -> (usize, usize) {
-        (self.alive.len(), self.queued_death.len())
+        (self.alive.len(), self.actual_death_tick.len())
+    }
+
+    /// 待执行实体总数，保留同 tick 重复追加项的计数，不是 bucket 数。
+    pub fn pending_count(&self) -> usize {
+        self.pending_deaths.values().map(Vec::len).sum()
+    }
+
+    /// Client LifeInfo guard (Windows RVA 0x19c182..0x19c221): scan every
+    /// pending tick's ID vector, including duplicate or already-past buckets.
+    pub fn has_pending_entity(&self, entity_id: u32) -> bool {
+        self.pending_deaths.values().any(|ids| ids.contains(&entity_id))
     }
 
     // ---- 接线层：原版那几个入口的落地（都是对上面 `set` / `status` 的一层包装）----
@@ -127,21 +140,31 @@ impl LifeState {
         Self { subscribed: SUBSCRIPTIONS.to_vec(), ..Self::default() }
     }
 
-    /// `set_alive`（x86 `0x454b40`）：写第一张表（`mode != 1` 时**不写**第二张），
-    /// 并发一条 `LifeInfo`（判别值 27，`0x454c52`）。
-    ///
-    /// 原版签名是 `(soldier_id, alive: bool, mode)`，`mode == 1` 才动第二张表；
-    /// 本入口固定走 `mode != 1` 那条路（`set(.., None)`），第二张表由
-    /// [`LifeState::set_queued_death`] 负责——这是**我方拆分**，不是原版形状。
+    /// 普通 mode0 存活更新：写 alive，删除旧实际死亡记录，再广播 LifeInfo。
+    /// Windows RVA 0x11c0de 是非 mode1 的 remove_entry 分支；mode1 的
+    /// 记录写入由精确 tick 提交调用 set(.., Some(actual_tick))。
     pub fn set_alive(&mut self, soldier_id: u32, alive: bool) {
         self.set(soldier_id, if alive { Status::Alive } else { Status::Dead }, None);
         self.outbox.push(Event::LifeInfo);
     }
 
-    /// `set_queued_death`（x86 `0x453de0`）：写两张表，并发 `LifeQueuedDeath`（判别值 28）。
+    /// 只追加 pending[death_tick] 并发 LifeQueuedDeath；不提前写 alive 或实际记录。
+    /// Windows RVA 0x11b2ed 按 tick 取桶，0x11b447 向 Vec 追加实体 ID。
     pub fn set_queued_death(&mut self, soldier_id: u32, death_tick: u32) {
-        self.set(soldier_id, Status::Dead, Some(death_tick));
+        self.pending_deaths.entry(death_tick).or_default().push(soldier_id);
         self.outbox.push(Event::LifeQueuedDeath);
+    }
+
+    /// Windows RVA 0x11b575：只移除本 TickEvent 的精确 bucket。
+    /// 0x11b5ad 逐 ID 执行 set_alive(false, mode1, tick) 并广播 LifeInfo；
+    /// 保留追加顺序和重复项。调用方漏过某 tick 时必须补发该 TickEvent，不能扫 <=。
+    pub fn handle_tick(&mut self, tick: u32) -> Vec<u32> {
+        let due = self.pending_deaths.remove(&tick).unwrap_or_default();
+        for &id in &due {
+            self.set(id, Status::Dead, Some(tick));
+            self.outbox.push(Event::LifeInfo);
+        }
+        due
     }
 
     /// `get_alive`（x86 `0x454950`）返回的那个**状态字节**：活 `1` / 死 `0` / 查不到 `2`。
@@ -155,9 +178,9 @@ impl LifeState {
         }
     }
 
-    /// `get_death_tick`（x86 `0x453a60`）：第二张表里的那个 tick。
+    /// 查询已发生的死亡记录（Data +0x30），不查询未来 pending 队列。
     pub fn get_death_tick(&self, soldier_id: u32) -> Option<u32> {
-        self.queued_death.get(&soldier_id).copied()
+        self.actual_death_tick.get(&soldier_id).copied()
     }
 
     /// `get_all_entities`（x86 `0x453c60`）：第一张表的键（排序后返回，
@@ -174,30 +197,16 @@ impl LifeState {
             return Err(());
         }
         self.alive.remove(&entity_id);
-        self.queued_death.remove(&entity_id);
+        self.actual_death_tick.remove(&entity_id);
         Ok(())
     }
 
-    /// `handle_tick_event`（x86 `0x454020`）：判别值必须是 **0**（`tick_event`），
-    /// 取出并**移除**所有 `death_tick <= now_tick` 的排队项，按 id 升序返回。
-    ///
-    /// ⚠️ 原版随后逐个调 `set_alive`（`0x4540aa`），但**实参没有逐参解**；
-    /// 本函数因此只做"取出来"，不改第一张表（缺的证据写在模块文档里）。
+    /// 保留 tag 验证与旧的 (id, actual_tick) 返回形状；实际提交只有 handle_tick 一份。
     pub fn handle_tick_event(&mut self, tag: u16, now_tick: u32) -> Result<Vec<(u32, u32)>, ()> {
         if tag != TICK_EVENT_TAG {
             return Err(());
         }
-        let mut due: Vec<(u32, u32)> = self
-            .queued_death
-            .iter()
-            .filter(|(_, &tick)| tick <= now_tick)
-            .map(|(&id, &tick)| (id, tick))
-            .collect();
-        due.sort_unstable();
-        for (id, _) in &due {
-            self.queued_death.remove(id);
-        }
-        Ok(due)
+        Ok(self.handle_tick(now_tick).into_iter().map(|id| (id, now_tick)).collect())
     }
 
     /// `send_all_info_events`（x86 `0x454120`）：第一张表里**每个实体**发一条 `LifeInfo`，
@@ -269,18 +278,18 @@ mod tests {
     /// {"EffectInfo":{"effect_id":236,…,"effect_type":"DeathEffect","start_tick":238}}
     /// {"LifeInfo":{"entity_id":231,"alive":false}}
     /// ```
-    /// ⇒ 真机确实把"排队死亡"存在**第二张表**里，键是实体号、值是 tick（238 / 953），
-    /// 且同一 tick 会出现在 `DeathEffect.start_tick` 上（本文件 `wiring_tests` 已就那条对齐断言）。
-    /// 改前这里是自造的实体 1/2 与 tick 77 —— 期望值全部来自我方实现。
+    /// 这些 wire 原文钉住实体 ID、tick 和死亡特效的对应；它们没有提交前时钟，
+    /// 不证明排队即死亡或 pending 的表结构。以下 raw set 测的是实际提交后的 Data 两表；
+    /// 三表布局与精确提交来自 Windows appendix 的独立静态证据。
     #[test]
     fn life_table_round_trip() {
         let mut life = LifeState::default();
         assert_eq!(life.status(231), None, "没记录就是未知，不默认成任何一边");
-        // 真抓包：231 先活着（LifeInfo alive:true），随后被排队死亡
+        // raw mode0 活体写入，不涉及未来队列。
         life.set(231, Status::Alive, None);
         assert_eq!(life.status(231), Some(Status::Alive));
         assert_eq!(life.lens(), (1, 0));
-        // 真抓包的两条排队死亡：231@238、230@953
+        // 按真实 wire 的 ID/tick 写入实际死亡记录，raw set 不负责发送事件。
         life.set(231, Status::Dead, Some(238));
         life.set(230, Status::Dead, Some(953));
         assert_eq!(life.take_queued_death(231), Some(238), "真抓包里 231 的 tick 是 238");
@@ -349,32 +358,50 @@ mod wiring_tests {
         assert_eq!(life.outbox_len(), 1);
     }
 
-    /// `set_queued_death` 写两张表 + 发 `LifeQueuedDeath`(28)；
-    /// `handle_tick_event` 只在 tick 到点后把它取出来。
-    /// ## 真值来源（观测，真实抓包）
+    /// ID/tick 保留旧真实 wire 样本；排队前后生死和实际记录以 Windows
+    /// RVA 0x11b447/0x11b575/0x11b5ad 的 queue-only / exact commit 语义重排。
+    /// ## 真值来源（观测，真实抓包与独立静态指令）
     ///
     /// 实体与 tick 都换成 `fixtures/protocol_death.jsonl`（sha256 `dad9fabb…`）的原文：
     /// 231 排在 **tick 238**、230 排在 **tick 953**；同一 tick 上真机还发了
     /// `DeathEffect{start_tick:238}` / `DeathEffect{start_tick:953}`。
     /// 改前这里是自造的实体 3 / tick 165。
     #[test]
-    fn queued_death_is_taken_only_after_its_tick() {
+    fn queued_death_is_committed_only_at_its_exact_tick() {
         let mut life = LifeState::new();
+        life.set_alive(231, true);
+        let _ = life.take_outbox();
         life.set_queued_death(231, 238);
-        assert_eq!(life.get_alive(231), 0, "排队死亡已经把第一张表写成死");
-        assert_eq!(life.get_death_tick(231), Some(238));
-        assert_eq!(life.take_outbox(), vec![Event::LifeQueuedDeath]);
-        // tick 还没到（真抓包里 238 前一 tick 的 TickReply 当然不会把它取出来）：什么都不取
-        assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 237), Ok(vec![]));
-        assert_eq!(life.get_death_tick(231), Some(238));
-        // 到点：取出来并移除
-        assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 238), Ok(vec![(231, 238)]));
+        assert_eq!(life.get_alive(231), 1, "排队尚未提交，不改变活体");
         assert_eq!(life.get_death_tick(231), None);
-        assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 238), Ok(vec![]), "取过一次就没了");
-        // 第二条真抓包样本：230@953（与 231 互不影响）
+        assert_eq!(life.take_outbox(), vec![Event::LifeQueuedDeath]);
+        assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 237), Ok(vec![]));
+        assert_eq!(life.get_alive(231), 1);
+        assert_eq!(life.get_death_tick(231), None);
+        assert_eq!(life.pending_count(), 1);
+        // exact tick 提交之后才有原数值 Dead=0 和实际记录 238。
+        assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 238), Ok(vec![(231, 238)]));
+        assert_eq!(life.get_alive(231), 0);
+        assert_eq!(life.get_death_tick(231), Some(238));
+        assert_eq!(life.get_death_tick(231), Some(238), "查询实际记录不消费它");
+        assert_eq!(life.pending_count(), 0);
+        assert_eq!(life.take_outbox(), vec![Event::LifeInfo]);
+        assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 238), Ok(vec![]), "同一 bucket 只提交一次");
+        // mode0 恢复清除历史；不是 tick 提交后擅自删实际死亡记录。
+        life.set_alive(231, true);
+        assert_eq!(life.get_death_tick(231), None);
+        let _ = life.take_outbox();
+        // 第二条原样本 230@953，实体与 tick 完全不变。
+        life.set_alive(230, true);
+        let _ = life.take_outbox();
         life.set_queued_death(230, 953);
+        assert_eq!(life.take_outbox(), vec![Event::LifeQueuedDeath]);
         assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 952), Ok(vec![]));
+        assert_eq!(life.get_alive(230), 1);
         assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 953), Ok(vec![(230, 953)]));
+        assert_eq!(life.get_alive(230), 0);
+        assert_eq!(life.get_death_tick(230), Some(953));
+        assert_eq!(life.take_outbox(), vec![Event::LifeInfo]);
     }
 
     /// 判别值不对时必须报错（原版那三条闭包都带断言，`entity_removed_event` 里是 `panic!()`）。

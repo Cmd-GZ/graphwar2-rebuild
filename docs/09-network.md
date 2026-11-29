@@ -850,7 +850,7 @@ x86 侧还有第二条**独立**证据：`res://game_room_entry.tscn` 字面量�
 * 已存在的地址：**复用同一个节点**，只刷字段。
 * 删行：`queue_free`。
 * 行内 7 个节点全部**按名字递归查找**（`GraphwarNodes::get_node_by_name_rec`），
-  与真机节点树（`docs/16-client.md` §160）逐字对上：
+  与真机节点树（[16-client.md](16-client.md) §2.1.4 的 LanLobby 房间条目）逐字对上：
   `JoinButton`(10) / `RoomName`(8) / `PlayerCount`(11) / `AxisModeButton`(14) /
   `FunctionModeButton`(18) / `TurnModeButton`(14) / `TimeModeButton`(14)
   （括号里是指令里的长度立即数；arm64 `.rodata` 分别在 `0x19dd01`/`0x179000`/`0x19dd0b`/

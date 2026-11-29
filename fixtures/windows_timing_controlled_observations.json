@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "source": "Observed reconstructed native authority and actual TCP client",
+  "original_gameplay_or_frozen_corpus": false,
+  "dll_sha256": "87ef46d72478784500999767e206b9a77bf66e65e4055a4fe0676b95fe51130e",
+  "mode": "controlled",
+  "checks": 60,
+  "failures": 0,
+  "engine_errors": 0,
+  "leaked_objects": 0,
+  "cases": [
+    {
+      "level": 0,
+      "original_live_gzip_filename": "1795975827",
+      "gzip_sha256": "91829ed858b6943b9eac1debd07089b0e26515733617f6b84249c609762c439f",
+      "gzip_bytes": 903,
+      "events": 54,
+      "incoming_frames": 65,
+      "first_tick": 1,
+      "last_tick": 277,
+      "actual_incoming_membership_and_ingest_ticks_verified": true,
+      "observed_safety_and_commit_checks_verified": true,
+      "exact_boundaries_and_each_real_tick_step_verified": true,
+      "artifacts": [
+        {
+          "file": "windows_timing_controlled_level_0.jsonl",
+          "bytes": 4229,
+          "sha256": "ac0250cae71393239e18c00b268339b7e037103912afa6d1af2961405b577629"
+        },
+        {
+          "file": "windows_timing_controlled_level_0_frames.jsonl",
+          "bytes": 3554,
+          "sha256": "dc8cbff344a8a69b546b773a15281be56c234442a2ba80a08fb4b60412a87926"
+        },
+        {
+          "file": "windows_timing_controlled_level_0_counter-observations.jsonl",
+          "bytes": 5437,
+          "sha256": "7bc385f039bd0501d5246af4d30b5e70c59613e7b29ac3e672cd698b657874de"
+        },
+        {
+          "file": "windows_timing_controlled_level_0_measurements.jsonl",
+          "bytes": 36605,
+          "sha256": "b3dfe25d03ef72f44fc2f75368af6fb1386609cb4513e8ee1beed5981cf71741"
+        },
+        {
+          "file": "windows_timing_controlled_level_0_summary.json",
+          "bytes": 931,
+          "sha256": "feb21cefca56aa78f645caf2e359894a1e5c6b88a29cda746ed4bb70c864bc86"
+        },
+        {
+          "file": "windows_timing_controlled_level_0_native-producer-steps.jsonl",
+          "bytes": 50391,
+          "sha256": "04d2c98be665ddd7b1af58cacd1ca6af3da5eca55a4f0c167e8455dbe90a6551"
+        }
+      ]
+    },
+    {
+      "level": 16,
+      "original_live_gzip_filename": "1795975843",
+      "gzip_sha256": "1550bf0e90bf64065dc04e604fbfc11c0124c3f312b6c2c1b32d79eee19cba6f",
+      "gzip_bytes": 893,
+      "events": 54,
+      "incoming_frames": 65,
+      "first_tick": 1,
+      "last_tick": 291,
+      "actual_incoming_membership_and_ingest_ticks_verified": true,
+      "observed_safety_and_commit_checks_verified": true,
+      "exact_boundaries_and_each_real_tick_step_verified": true,
+      "artifacts": [
+        {
+          "file": "windows_timing_controlled_level_16.jsonl",
+          "bytes": 4171,
+          "sha256": "e324eadd4cca6a4202bee51979c3e5a8c6256123871e48c526383be5ab968a19"
+        },
+        {
+          "file": "windows_timing_controlled_level_16_frames.jsonl",
+          "bytes": 3539,
+          "sha256": "e44ff99e71300bb422027785b5670a31290aa669b0c62bd8fcc154c70af151dd"
+        },
+        {
+          "file": "windows_timing_controlled_level_16_counter-observations.jsonl",
+          "bytes": 5371,
+          "sha256": "7368e2d39fd251b8548cd63fdd78effbb52c5e3e996eb2e249c717a743f2751e"
+        },
+        {
+          "file": "windows_timing_controlled_level_16_measurements.jsonl",
+          "bytes": 40448,
+          "sha256": "d584169fb8835026998f7101907314ef16e0aa1a9acd5aacfe40cf6709bff2d4"
+        },
+        {
+          "file": "windows_timing_controlled_level_16_summary.json",
+          "bytes": 929,
+          "sha256": "b0beb69cdd2fda83bde56005693819fcece815a31cd52d280d34ccae20fb2cbc"
+        },
+        {
+          "file": "windows_timing_controlled_level_16_native-producer-steps.jsonl",
+          "bytes": 55676,
+          "sha256": "38c4cc1f8443d1aea0b97a01e34d35aacdac83d9ec6dc3f15712b72fe360177c"
+        }
+      ]
+    }
+  ],
+  "time_boundary": "Raw elapsed-time input to the existing native tick producer was controlled. No counter assignment, fabricated events, or execution-period synchronization was used. This is exact-boundary integration, not natural-frame sampling or original-server gameplay."
+}

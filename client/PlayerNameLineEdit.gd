@@ -1,1 +1,1 @@
-src/views/PlayerNameLineEdit.gd
+extends "res://src/views/PlayerNameLineEdit.gd"

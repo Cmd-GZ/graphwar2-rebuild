@@ -1,1 +1,1 @@
-src/views/TurnLimitText.gd
+extends "res://src/views/TurnLimitText.gd"

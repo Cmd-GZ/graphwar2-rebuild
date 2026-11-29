@@ -67,7 +67,7 @@
 | 节点树导出 | `bash run.sh dump` → 每个节点一行（格式仿 `16-client.md` 的 `@@N` 行，含 pos/size） |
 | 逐界面截图 | `bash run.sh shots`（Xvfb + OpenGL）→ 11 张 PNG，用于肉眼核对布局 |
 | 游戏资产 | 历史读数「**0 字节**」**已作废**：现 `client/` 里有 **`recovered-src` 的原版 `.tscn`/`.gd`/`.tres` 字节**（截至 2026-11-26：原版 `.tscn` **8 份**、原版 `.gd` 视图脚本 **42 份**，全部逐字节） |
-| 界面逻辑归属 | 仍在 Rust（`16-client.md` §2.3）；本工程通过 `core_bridge.gd` 这一层接缝调用内核 |
+| 界面逻辑归属 | 仍在 Rust（[archive/92-ui-inventory.md](archive/92-ui-inventory.md) §2.3 的脚本分工）；本工程通过 `core_bridge.gd` 这一层接缝调用内核 |
 | 弹道 | ~~内核只暴露 `ping()`，所以是界面预览~~ ✅ **已接上**（`16-client.md`）：`client/gw2rebuild.gdextension` 已落地，`GwCore.compute_path()` 的 `source` 现在是 **`kernel`**，PlayScreen 画的就是内核采样器的输出；⚠️ 新增 `.gdextension` 后必须跑一次 `--import` 才会被扫描到 |
 
 三句话：
@@ -392,7 +392,7 @@
 | 项 | 结果 |
 |---|---|
 | 新方法 | `GW2Rebuild.path_calculate(expr: String, x0: float, y0: float, direction: float) -> Dictionary` |
-| 契约来源 | `client/src/core/core_bridge.gd` 文件头（逐字）+ `16-client.md` §2.3 |
+| 契约来源 | `client/src/core/core_bridge.gd` 文件头（逐字）+ [archive/108-client-rebuild.md](archive/108-client-rebuild.md) §2.3 的接缝契约 |
 | 返回 | `{ ok: bool, points: PackedVector2Array, offset: float, error: String }` |
 | 坐标系 | **棋盘（平面）坐标**，不是画布像素 —— 依据见 §2 |
 | 用的是不是真采样器 | 是。`parse → correction → shifted_tokens → graphwar_path_calculator::calculate`，参数全部取既有常量 |
@@ -882,7 +882,7 @@ Godot 4 里 `user://` 映射到 `$XDG_DATA_HOME/godot/app_userdata/<项目名>/`
 | 原版键盘是怎么接的 | `GraphwarFunctionInput` **本身就是 `LineEdit` 的 Rust 子类**，并在自己的 `gui_input` 里处理按键 ⇒ **输入框聚焦时接管键盘**，不是全局按键 | **观测**（§1.1：恢复出的 `.tscn` 属性 + `.so` 字符串） |
 | 我们的接线 | `PlayScreen._unhandled_key_input()` **屏幕级接管**（不用先点输入框） | **自定**（原版"会不会自动 `grab_focus`"**未知**；§1.3 写了升级路径） |
 | 键位表 | 数字/`.`/括号/五则运算符/字母（大写折小写）、`π`、`√`→`sqrt(`、退格、Delete、←/→/Home/End、回车提交 | 字符集合**推断**（文法认得哪些字符是**逐位验证**的）；映射本身**自定** |
-| 光圈的存在 | 有 | **用户口述**（`16-client.md` §6.3 第 2 条） |
+| 光圈的存在 | 有 | **用户口述**（[archive/126-level-obstacles.md](archive/126-level-obstacles.md) §6.3 第 2 条；保留当轮的口述来源） |
 | 光圈谁画 | `plane_view.gd`（棋盘上的一切都由它画，分工不变） | — |
 | 光圈的状态源 | 谁该开火 = `TurnInfo{player_id, soldier_id}` 那一个；准备好 = **函数非空** | 谁开火**观测**（`07-protocol.md`/`13-ai.md`）；"准备好"的口径**推断** |
 | 光圈的半径/颜色/线宽/**闭合时长**/插值 | 1.15 单位 / 玩家色 / 2 画布像素 / 0.18 s / 线性 | **自定**（§2.3 写了要什么证据） |
@@ -1062,7 +1062,7 @@ Godot 4 里 `user://` 映射到 `$XDG_DATA_HOME/godot/app_userdata/<项目名>/`
 | 3 | ~~关卡数据~~ | ✅ **已消除**：21 关标题 / 描述 / 参数（障碍模式、`min_count`、士兵数、目标数、Bot 难度、回合上限）**全部解出**，并与 ~~385 份~~ **T69：当时读数，现 401 份**回放交叉验证 21/21（`10-campaign.md`）。⚠️ 客户端已接入（`10-campaign.md`）；**仅障碍物仍不画**（公式有、原版的随机流没有） | 硬编码在 `level_info()`（`0x4ad380`） | Campaign / JoinLevelPopUp |
 | 4 | ~~关卡解锁~~ | ✅ **规则已还原**：`campaign.save` = 单行 `level_<n>`（0 基、**无尾换行**、只增不减、启动不创建），写点在 `0x4183b0`；客户端是否已接入见 `16-client.md` | 同左（`10-campaign.md` 附录 A） | Campaign |
 | 5 | **Bot 分队** | 第 1 个 Bot 去对面（team 1），之后按人数奇偶 | 未观测 | GameSetup |
-| 6 | **Bot 名字 ↔ 难度** | 固定把 `ChatGPT/Wolfram/Alpha Zordon/Multivac/Deep Blue/Deep Thought` 依次给 0..5 档 | **对应关系未观测**（`16-client.md` §4.6 明写），且名字池与难度不是 1:1 | AddBotPopUp |
+| 6 | **Bot 名字 ↔ 难度** | 固定把 `ChatGPT/Wolfram/Alpha Zordon/Multivac/Deep Blue/Deep Thought` 依次给 0..5 档 | **对应关系未观测**（[16-client.md](16-client.md) §2.1.6 明写），且名字池与难度不是 1:1 | AddBotPopUp |
 | 7 | **网络** | 没有网络层：`join_join_ip` 只校验 `host:port`，然后模拟"连接中→断开" | 真实 TCP 握手已复原（`09-network.md`、`src/_scaffold/protocol.rs`），未接进界面 | LanLobby / 三个连接弹窗 |
 | 8 | **公网房间列表** | 5 条静态占位（`US Room 1/3/4`、`EU Room 1/2`，名字照抄观测） | 来源未知（`16-client.md` §8） | LanLobby |
 | 9 | **聊天** | 只显示在本地，不发网络包 | 走协议（`09-network.md`） | ChatPopUp |
@@ -6562,30 +6562,46 @@ ok   机制 2'：_gui_input 虚方法**被引擎真的派发了**（Input.parse_
    `.agent-work/<topic>/repo` 这种**深一层**的克隆里会指错 ⇒ 跑 selftest 要
    `GODOT=/path/to/Godot_…`（见 §36.7）。
 
-**发现 1（原版的缺陷，不是我们的笔误）：`size_changed` 在 Godot 4.6/4.7 上**不是**信号**
+**发现 1（2026-11-29 更正）：`size_changed` 的发射者是根 Window，旧版重建接错了对象**
 
-`GraphwarFunctionInput::ready` 的第 3 条连接指向 `size_changed`。三条核过：
+旧版只核对信号名与处理函数名，就把三条连接全部放在输入框自身。重建客户端出现的
+`size_changed: ERR_INVALID_PARAMETER` 和 `wired=2` 仅证明这份重建接线有误，不能推出
+“原版这条 connect 必然失败”。该结论以及“原版从 Godot 3 迁移时遗留”的推断均撤回。
 
-1. `.rodata` 字面量**确实是** `size_changed`（`0x1c46d2`，12 字节；紧挨
-   `"gui_input"` 与 `"text_submitted"`，逐字节读出来的），处理函数 `on_size_changed`
-   （`0x1c444f`，15 字节）也在；
-2. 本机 Godot 4.7.2 的 `Control`/`LineEdit` **没有**这条信号（只有 `resized` /
-   `size_flags_changed` / `minimum_size_changed`；gdext 生成的 `control.rs` 里也查不到
-   `size_changed`）；
-3. 实测 connect 结果：
-   ```text
-   ERROR: In Object of type 'GraphwarFunctionInput': Attempt to connect nonexistent signal 'size_changed' …
-   ok   ready 只连上 2 条（第 3 条 size_changed 在 Godot 4.6+ 上没有这条信号）
-        size_changed 的连接结果: "size_changed: ERR_INVALID_PARAMETER"（wired=2）
-   ```
+**观测证据：Windows 原版 COFF 符号与原指令。** 样本为 `gw2/graphwarrust.dll`，SHA256
+`ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8`；image base 为
+`0x180000000`。`GraphwarFunctionInput` 的 `ILineEdit::ready` 位于 Windows VA
+`0x180041bc0`（RVA `0x41bc0`），正常路径的三条连接如下：
 
-⇒ **原版这条 `connect` 在 4.x 上必然失败**，`on_size_changed` 在原版里**大概永远不会被调到**。
-**推断**（缺证据）：这是从 Godot 3 迁移到 4 时的残留（Godot 3 的 `Control` 有
-`NOTIFICATION_SIZE_CHANGED`，Godot 4 改成了 `resized`）。缺的证据：原版运行时的
-stderr（要能在 Android 上抓到那条 `Attempt to connect nonexistent signal` 才算观测）。
-本文件**照抄原版**（连 `size_changed`、失败就记进 `connect_errors()`），没有擅自改成
-`resized` —— 改了就不是复原了。要让它真能工作，改法只有一行（`resized`），但那属于
-**我方修订**，得单独登记。
+| Windows VA | 指令/对象来源 | 连接 |
+|---|---|---|
+| `0x180041c3f` → `0x180041c6f` → `0x180041cc0` | 调 `Node::get_tree` → `SceneTree::get_root`；把返回的根对象交给 `Object::connect` | root Window 的 `size_changed` → 输入框 `on_size_changed` |
+| `0x180041d40` | `WithBaseField::base_mut` 取得输入框自身后调用 `Object::connect` | self 的 `text_changed` → `on_text_change` |
+| `0x180041dc2` | 同样取得输入框自身 | self 的 `text_submitted` → `on_text_submitted` |
+
+Windows 构建里尺寸连接实际是第一条。其信号字节在 VA `0x1814ca370`，长度 12；
+处理函数名在 VA `0x1814c96e0`，长度 15。`SceneTree::get_root` 返回 `Window`，
+`Window` 继承声明了 `size_changed` 的 `Viewport`；`LineEdit` 自身没有该信号。
+恢复出的 `main.tscn` 已在主场景里实例化隐藏的 `PlayScreen`，其子节点包含输入框，
+所以 `visible=false` 不能解释为延迟到进对局才执行 `_ready`。
+
+当前接线修正保留 `SIGNAL_WIRING` 的三个名字，只将 `size_changed` 的发射者改为根
+Window，不改名为 `resized`，不增加伪造信号。`signal_classes_check.gd` 对此检查三条
+连接成功、`connect_errors` 为空、root 的真实信号派发使回调计数增加，以及节点释放后
+该 root 连接由引擎自动解绑；负对照仍检查 `LineEdit` 自身没有 `size_changed`。
+本次集中构建后，`signal_classes_check.gd` 实跑 158 项通过，包含上述真实根信号与自动解绑检查。
+
+**2026-11-29 更正：尺寸数值语义已接入。** 原版在根连接后于 Windows VA
+`0x180041cc8` 调 `update_sizes`（VA `0x180035b00`）；`on_size_changed`
+（VA `0x1800377c0`）也直接跳到该函数。按该 Windows COFF 函数的指令，初值为
+`int(viewport_width) / 30`；文本宽度估计按 UTF-8 字节数乘字号，再乘 f32 `0.55`
+（常数 RVA `0x14c846c`，位型 `0x3f0ccccd`）。估计值大于输入框自身宽度时，
+字号改为 `int(input_width / (byte_len * 0.55))`，没有自造的最小 10 px 或留白系数。
+纯数值体在 `src/graphwar_function_input.rs::update_sizes`；原生 ready、文本变化和根
+尺寸回调均写入自身的 `font_size` theme override，当前 GDScript 输入视图也通过桥接
+使用同一数值体。`input_size_check.gd` 实跑 7 项通过，覆盖原生回调、实际窗口变化、
+Unicode 字节长度、零宽度和当前视图。证据档为**观测（原指令）**；这些回归不构成
+全部输入框行为逐位对拍。
 
 **发现 2：headless 里 `Input.parse_input_event` 能驱动 `gui_input`，但会和基类双插**
 
@@ -6597,7 +6613,7 @@ stderr（要能在 Android 上抓到那条 `Attempt to connect nonexistent signa
 | 类 | 没做 / 未知 |
 |---|---|
 | `GraphwarButton` | 动画节点（`AnimationRect` → `GraphwarLongPressAnimation`）的**两个 `Instant` 字段没写**（那个类还没节点实现）；只 `find_child` 记住"有没有"，**故意不持句柄**（§34.4 坑 2 的野句柄） |
-| `GraphwarFunctionInput` | `size_changed` 连不上（见上）；token 边界（`move_caret_*` / `delete_token_*` 的 N）**未解**，没实现；`process` 里与 `graphwar_game_client` 的数据流**没接**；`'^'` 的附加条件仍用 `#[export] caret_condition` 显式代替（语义**未知**） |
+| `GraphwarFunctionInput` | 根 Window 的 `size_changed` 接收路径及初次/回调 `update_sizes` 已按 Windows COFF 接入，数值与验收见 §36.5；token 边界及 `process` 的完整客户端数据流仍未全部接入；`'^'` 的附加条件仍用 `#[export] caret_condition` 显式代替（语义**未知**） |
 | `GraphwarSetupControl` | 11 个 `get_node` 里只建 3 个替身；**18 个 gdext 薄壳 + 6 个虚方法胶水 + 3 个事件回调的语义仍然未知**（`src/graphwar_setup_control.rs` 模块头那两张表，本文件**不声称**还原了它们）；4 个模式按钮**按证据不连** `pressed`（原版就没连）；玩家列表 5 个行构件只做数据层，不建行节点 |
 
 ### 36.7 复现（五分钟）+ 回归条数

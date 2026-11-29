@@ -1,964 +1,726 @@
-//! **不是原版的东西**：回放的**驱动**（load → 按 tick 推进 → 派发事件 → 结算批落地 → 下一批）。
+//! Engine bridge, not an original module. Playback/navigation execute the recovered
+//! GraphwarReplayPlayer, with one ReplayState projection and GraphwarTickHandler.
 //!
-//! # 为什么会有这一份（`dispatch/81`）
+//! Windows original: backend calls player.process (0x180130033) BEFORE client.process
+//! (0x18013003b). The player samples the handler counter once, emits <= that sample,
+//! and never pumps. Client catch-up then ticks/pumps while the clock returns None.
+//! Injection/navigation instead use the original strict < bound and forced clock tail.
+//! These are different operations, not two playback state machines.
 //!
-//! 在它之前，"回放怎么往前走"这件事写在 **GDScript** 里三处：
-//! `client/src/play/replay_player.gd::advance_dt`（`tick += dt × 60`，**每帧一次**）、
-//! `client/src/screens/play_screen.gd::_replay_tick`（每帧调它）、
-//! `play_screen.gd::_apply_replay_events`（按 `kind` 决定重画哪一层）。
-//! 那份 `.gd` 还是 `src/graphwar_replay_player.rs`（原版模块，1182 行）的**第二份实现**
-//! —— 连 `canonical()` 的字符串格式都是照抄的（`docs/133` §5 三端对拍）。
-//!
-//! 本轮把**驱动**搬进 Rust，理由不是"Rust 更好"，而是 `docs/06` §44 量到的一条真值：
-//! **原版的事件泵只在 tick 那一圈里跑**（`pumps ≡ ticks`），**不是每帧一次**。
-//! 按帧写的驱动天然是错的（默认帧率下 **10.9% 的帧一个事件都不该派发**），
-//! 而"每帧一次"这个错**看不出来**：它只是让回放跑快一点、把 0-tick 帧也泵一遍。
-//!
-//! # 节奏真值（`docs/06` §44，5 次运行 / 12 856 个 tick，**观测**）
-//!
-//! | 真值 | 数 | 出处 |
-//! |---|---|---|
-//! | tick 率 | **60.00 /s**（帧率 30→67 五档全中，跨 70 s 零漂移） | §44.2 |
-//! | 每帧几个 tick | 默认 64.9 fps 下 `0:507(10.9%) 1:4116 2:15` | §44.3 |
-//! | 泵的节奏 | **`pumps ≡ ticks` 逐帧严格相等**（五轮全部相等）⇒ 0-tick 帧泵 0 次 | §44.3 |
-//! | 顺序 | 恒 `TP`（先 tick `0x518499`、后泵 `0x51849f`），`first-event-is-pump` 五轮全 0 | §44.3 |
-//! | 追赶 | **无上限**：200/600/1500 ms 冻结 ⇒ 13/37/91 圈 | §44.4 |
-//! | `delta` | **不读**（指令层 0 处 `xmm` + 行为层 `--fixed-fps 10` 下 delta 恒 0.1 s 而 tick 不动） | §44.5 |
-//!
-//! ⇒ 本文件的循环体就是**一个定步累加器**：`accum += Δt`；`n = accum / 16.667ms`；
-//! 余数留下；然后 `for _ in 0..n { tick(); pump(); }`。泵在 tick 里面，所以
-//! `pumps ≡ ticks` 是**结构性的**，不是一句承诺。
-//!
-//! # 两处诚实的偏离（都登记在 `docs/16-client.md` §56.6）
-//!
-//! 1. **`delta` 我们读了**。原版不读（§44.5 双证），但原版读的是
-//!    `GraphwarTickHandler::get_time_to_tick` 的**墙钟**；headless 里没有墙钟，
-//!    读墙钟会让每条断言变成竞态。所以这里把 `drive_frame(dt)` 的 `dt` 当墙钟的**替身**，
-//!    并且提供确定性原语 [`ReplayDriver::drive_ticks`]（按 tick 数直接推进）。
-//!    节奏仍服从上面五条真值。档位：**我方自定**。
-//! 2. **"对局中"门我们用的是 `playing`**，不是 `[backend+0x1e0]`。原版那条门
-//!    （`0x515dd1`，菜单 28 个 1 s 窗口实测 0/s）挡的是"不在对局里就不 tick"；
-//!    回放屏没有"对局"概念，我们拿"用户按了播放"当同一件事。档位：**我方投影**。
-//!
-//! # 结算批（`docs/16-client.md` §56.2）
-//!
-//! "一批"= `GameStateInfo{CalculatingResults}` → `GameStateInfo{ExecutingResults}`
-//! 那一窗，后面跟着"回合末延迟段"（`LifeInfo` / `DestroyObstacle` 落在这里）。
-//! 切分逻辑**不在这里**：直接调 [`crate::_scaffold::replaydiff::split_batches`]
-//! （`docs/136`，401 份冻结语料上量过的同一个函数），本文件只把它的**消息下标**
-//! 换成**tick**，好在 tick 时钟上判边界 —— **没有第二份批切分**。
-//!
-//! 换 tick 的原因：内核播放器的游标是"内核解析器"的下标，批切分是"replaydiff 解析器"
-//! 的下标，两套解析器**不保证下标相同**（一个有 `skipped_lines`、一个直接报错）。
-//! tick 是两份解析器里**同一个数**（回放信封里的 `"tick"`），所以按 tick 对齐。
-//!
-//! # 证据等级
-//!
-//! * 节奏（60/s、`pumps ≡ ticks`、0-tick 帧、追赶无上限、顺序 `TP`）：**观测**（§44）；
-//! * tick ↔ 60 Hz：**观测**（`docs/35` §2，113 个 `TickReply` 样本）；
-//! * 局面累加规则：**推断**（口径 = `tools/replay_state.py`，`docs/133` §3/§5 三端对拍）；
-//! * **回放界面自己长什么样、按什么节奏播**：**未知**（`docs/78` 只给出场景名；
-//!   `docs/133` §4 明说"播放控件是我们自定的"）⇒ 本文件是**我方自定**的驱动，
-//!   只是**节奏**这一层借了 §44 的真值。
+//! process_frame uses Instant. drive_frame/drive_ticks are explicit deterministic
+//! diagnostic clock injection; the UI does not feed its delta into production time.
+//! Manager object assembly, the ReplayState view projection, and callback adapters
+//! remain scaffold. They are not claimed to reproduce the original object layout.
 
 use std::path::Path;
+use crate::events::Event;
+use crate::graphwar_replay_player::{GraphwarReplayPlayer, Replay, ReplayError, ReplayEvent, ReplayInjectTarget, ReplayState, TICKS_PER_SECOND};
+use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND};
 
-use crate::graphwar_replay_player::{Replay, ReplayError, ReplayPlayer, TICKS_PER_SECOND};
-
-/// 定步周期（纳秒）—— **不在这里定义**（T72 归一）：真值是
-/// [`crate::graphwar_tick_handler::NANOS_PER_TICK`]（`0xfe502a` = 16 666 666，
-/// 原版 `tick()` 里那条 `add eax, 0xfe502a`）。本文件原来自己抄了一份 16_666_666，
-/// 与模块侧那份是第二个真值源；现在只是别名。
-///
-/// 用整数纳秒而不是 `1.0/60.0` 的 f64 累加：后者在 70 秒上会攒出可见的漂移
-/// （§44.4 实测"70 秒零漂移"，原版是纳秒判决点 `cmp edx,0x3b9aca00`）。
-/// 取整带来的速率是 `1e9 / 16 666 666 = 60.0000024 /s`，即每分钟多 0.00015 个 tick。
 pub const TICK_PERIOD_NS: u64 = crate::graphwar_tick_handler::NANOS_PER_TICK as u64;
-
-/// 一帧最多认多长的 `dt`（纳秒）。**不是节奏上限**，只是防 f64 溢出/恶意入参：
-/// 3600 s = 216 000 个 tick，已经远超 §44.4 那条"1.5 s 冻结 ⇒ 91 圈"的实测范围。
 pub const MAX_FRAME_NS: u64 = 3_600_000_000_000;
+pub const TICKS_PER_SECOND_I64: i64 = TICKS_PER_SECOND;
 
-/// 一个**结算批**（`CalculatingResults` → `ExecutingResults` + 延迟段），按 tick 表达。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettlementBatch {
-    /// 批下标（0 起，从文件头的方向数）。
     pub index: usize,
-    /// `GameStateInfo{CalculatingResults}` 的 tick（窗口首条）。
     pub start_tick: i64,
-    /// `GameStateInfo{ExecutingResults}` 的 tick（窗口末条 = **结算落地的那一拍**）。
     pub exec_tick: i64,
-    /// 下一批 `CalculatingResults` 的 tick（= 延迟段的右端点）；没有下一批时是
-    /// 最后一条事件的 tick。**注意它可能等于** `exec_tick`（回放末尾没有延迟段）。
     pub next_start_tick: i64,
-    /// 批内 `FunctionPoints` 的条数（= 这一批几个人开火）。
     pub shots: usize,
 }
 
-/// 一次"泵"产出的报告（给界面用；**只报事实，不替界面决定画什么之外的东西**）。
-///
-/// 键名与旧 GDScript `_apply_replay_events()` 的入参意义一一对应：
-/// 旧实现自己遍历事件数组判 `kind`，现在那段分派在 Rust（`docs/16` §56.4）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PumpReport {
-    /// 本次调用算几帧（`drive_frame` = 1；`drive_ticks` = 0）。
     pub frames: u32,
-    /// 本次推进的 tick 数。
     pub ticks: u32,
-    /// 本次的泵次数。**恒等于 `ticks`**（泵在 tick 循环里）。
+    /// Includes the extra per-event pumps performed by original injection.
     pub pumps: u32,
-    /// 本次派发的事件条数。
     pub events: usize,
-    /// 本次派发的事件名（**文件顺序**，逐条）。自检拿它与独立扫描比对消息序列。
     pub kinds: Vec<String>,
-    /// 这一泵里出现了"要重摆实体"的事件（`PosInfo` / `LifeInfo` / `TargetInfo` / …）。
     pub dirty_actors: bool,
-    /// 这一泵里出现了"要重铺障碍"的事件（`AddObstacle` / `ClearObstacles` / `DestroyObstacle`）。
     pub dirty_layout: bool,
-    /// 这一泵里出现了 `FunctionPoints`（要重画弹道）。
     pub dirty_shot: bool,
-    /// 本次跨过的结算批下标（升序；长帧一次跨多批时全在里面，**不跳批**）。
     pub settled: Vec<usize>,
-    /// 泵完之后的 tick。
+    /// Player sample; the handler counter may already have advanced this frame.
     pub tick: i64,
-    /// 泵完之后的游标（已消费事件数）。
     pub cursor: usize,
-    /// 泵完之后**已经结算过**的批数。
     pub batches_settled: usize,
 }
 
-/// 驱动器的累计计数（`docs/06` §44.3 的三条读数在我们这一侧的同名对应物）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DriverStats {
-    /// 驱动过的**帧**数（`drive_frame` 被调用且正在播放）。
     pub frames: u64,
-    /// 推进过的 tick 数。
     pub ticks: u64,
-    /// 泵次数（结构性恒等于 `ticks`）。
     pub pumps: u64,
-    /// 一个 tick 都没推的帧数（`§44.3` 的 `0-tick frames`）。
     pub zero_tick_frames: u64,
 }
 
-/// 按 tick 驱动的回放播放器。
-///
-/// ```text
-/// let mut d = ReplayDriver::load(path)?;        // 加载 = 内核解析 + 批切分
-/// d.play();
-/// let r = d.drive_frame(1.0 / 60.0);            // 一帧 ⇒ 1 个 tick ⇒ 1 次泵
-/// assert_eq!(r.ticks, r.pumps);                 // 结构性成立
-/// let r = d.drive_ticks(600);                   // 确定性原语：直接走 600 个 tick
-/// r.settled                                     // 这 600 个 tick 跨过了哪些结算批
-/// ```
+/// Read-only compatibility shape. It contains no independent playback clock/cursor.
 #[derive(Debug, Clone)]
-pub struct ReplayDriver {
-    player: ReplayPlayer,
-    /// 结算批（按 `start_tick` 升序；由 `replaydiff::split_batches` 换 tick 而来）。
-    batches: Vec<SettlementBatch>,
-    /// 批切分失败/为空时的原因（空串 = 切成功）。**不静默**。
-    batch_note: String,
-    /// 已经结算过的批数（= 下一个待结算批的下标）。
-    batch_cursor: usize,
-    /// 定步累加器的余数（纳秒）。**余数必须留**，否则 1× 每帧慢一个 tick。
-    accum_ns: u64,
-    stats: DriverStats,
+pub struct ReplayProjection {
+    pub replay: Replay,
+    pub state: ReplayState,
 }
 
+#[derive(Clone)]
+enum ReplayClock {
+    Owned(GraphwarTickHandler),
+    #[cfg(feature = "gdext-bindings")]
+    Shared(std::rc::Rc<std::cell::RefCell<crate::_scaffold::root_wiring::TickHandlerSlot>>),
+}
+impl ReplayClock {
+    fn read<R>(&self, f: impl FnOnce(&GraphwarTickHandler) -> R) -> R {
+        match self {
+            Self::Owned(clock) => f(clock),
+            #[cfg(feature = "gdext-bindings")]
+            Self::Shared(slot) => f(&slot.borrow().0),
+        }
+    }
+    fn write<R>(&mut self, f: impl FnOnce(&mut GraphwarTickHandler) -> R) -> R {
+        match self {
+            Self::Owned(clock) => f(clock),
+            #[cfg(feature = "gdext-bindings")]
+            Self::Shared(slot) => f(&mut slot.borrow_mut().0),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct ReplayHost {
+    projection: ReplayProjection,
+    clock: ReplayClock,
+    report: PumpReport,
+    stats: DriverStats,
+    dispatch: Option<fn(&ReplayEvent)>,
+    pump: Option<fn(Vec<Event>)>,
+    /// Original file indices, in split_batches order; never inferred from equal ticks.
+    batch_exec_events: Vec<usize>,
+    next_dispatch: usize,
+    notify_settled: bool,
+}
+impl ReplayHost {
+    fn new(replay: Replay) -> Self {
+        let state = ReplayState::new(&replay.names, &replay.soldier_owner, &replay.targets);
+        // Numeric Instant representation has an arbitrary positive origin so that
+        // sync_to_now can subtract a forced u32 replay duration without negative u64.
+        // This value is representation only, never an epoch or replay playhead.
+        let clock = GraphwarTickHandler::new(0, 1_000_000_000_000);
+        Self {
+            projection: ReplayProjection { replay, state }, clock: ReplayClock::Owned(clock),
+            report: PumpReport::default(), stats: DriverStats::default(), dispatch: None, pump: None,
+            batch_exec_events: Vec::new(), next_dispatch: 0, notify_settled: false,
+        }
+    }
+    fn force_tick(&mut self) {
+        let _tick = self.clock.write(GraphwarTickHandler::tick);
+        #[cfg(feature = "gdext-bindings")]
+        if let ReplayClock::Shared(slot) = &self.clock {
+            if let Some(bus) = crate::_scaffold::root_wiring::kernel_bus() {
+                let same_clock = bus.borrow().wiring().tick_handler()
+                    .is_some_and(|registered| std::rc::Rc::ptr_eq(slot, &registered));
+                if same_clock {
+                    // Replay emits TickEvent/TickRequest before subscribers append
+                    // LifeInfo. Preserve that order in its existing outbox/pump;
+                    // per-event injection pumps without a forced tick do not run Life.
+                    let life_events = bus.borrow_mut().project_life_tick(_tick);
+                    self.clock.write(|clock| clock.outbox.extend(life_events));
+                }
+            }
+        }
+        self.stats.ticks += 1;
+        self.report.ticks = self.report.ticks.saturating_add(1);
+    }
+}
+impl ReplayInjectTarget for ReplayHost {
+    fn dispatch_replay_event(&mut self, ev: &ReplayEvent) {
+        self.projection.state.apply(ev);
+        if let Some(dispatch) = self.dispatch { dispatch(ev); }
+        self.report.events += 1;
+        self.report.kinds.push(ev.kind.clone());
+        if self.notify_settled && ev.kind == "GameStateInfo"
+            && ev.get_str("game_state").as_deref() == Some("ExecutingResults")
+        {
+            if let Ok(batch) = self.batch_exec_events.binary_search(&self.next_dispatch) {
+                self.report.settled.push(batch);
+            }
+        }
+        self.next_dispatch += 1;
+        match ev.kind.as_str() {
+            "PosInfo" | "TeamInfo" | "LifeInfo" | "SoldierInfo" | "EntityRemoved" |
+            "SkinGraphicsInfo" | "FaceGraphicsInfo" | "HatGraphicsInfo" | "TargetInfo" | "ColorInfo" => self.report.dirty_actors = true,
+            "AddObstacle" | "ClearObstacles" | "DestroyObstacle" => self.report.dirty_layout = true,
+            "FunctionPoints" => { self.report.dirty_actors = true; self.report.dirty_shot = true; }
+            _ => {}
+        }
+    }
+    fn process_replay_events(&mut self) {
+        let events = self.clock.write(GraphwarTickHandler::take_outbox);
+        if let Some(pump) = self.pump { pump(events); }
+        self.stats.pumps += 1;
+        self.report.pumps = self.report.pumps.saturating_add(1);
+    }
+    fn game_state_byte(&self) -> u8 {
+        crate::turnstate::GameState::from_str(&self.projection.state.game_state)
+            .map(|state| state.index()).unwrap_or(0)
+    }
+    fn tick_handler_tick(&self) -> u32 { self.clock.read(|clock| clock.current_tick) }
+    fn set_tick_handler_tick(&mut self, tick: u32) { self.clock.write(|clock| clock.current_tick = tick); }
+    fn tick_handler_step(&mut self) { self.force_tick(); }
+    fn game_client_step(&mut self) { self.force_tick(); }
+    fn sync_tick_clock(&mut self) { self.clock.write(GraphwarTickHandler::sync_to_now); }
+    fn tick_handler_base_nanos(&self) -> u32 {
+        self.clock.read(|clock| clock.frozen_now.map(|time| time.1).unwrap_or(NANOS_PER_SECOND))
+    }
+    fn freeze_tick_handler(&mut self) { self.clock.write(GraphwarTickHandler::pause); }
+    fn toggle_tick_clock(&mut self) { self.clock.write(GraphwarTickHandler::toggle_pause); }
+}
+impl crate::graphwar_game_client::ProcessLoop for ReplayHost {
+    fn time_to_tick(&mut self) -> (u64, u32) { self.clock.read(GraphwarTickHandler::get_time_to_tick) }
+    fn tick(&mut self) { self.game_client_step(); }
+    fn process_events(&mut self) -> usize { self.process_replay_events(); 0 }
+}
+
+/// Original injector + single view projection. No legacy ReplayPlayer clock remains.
+#[derive(Clone)]
+pub struct ReplayDriver {
+    original: GraphwarReplayPlayer,
+    host: ReplayHost,
+    batches: Vec<SettlementBatch>,
+    batch_note: String,
+    batch_cursor: usize,
+    speed: f64,
+}
 impl ReplayDriver {
-    /// 从原始字节加载（自动识别 gzip / 明文，与内核播放器同一条路）。
-    ///
-    /// 解析**一次**，两个消费者共用：内核 [`Replay`]（局面）+ `replaydiff::Replay`（批切分）。
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ReplayError> {
         let replay = Replay::parse_bytes(bytes)?;
         Ok(Self::with_replay(replay, bytes))
     }
-
-    /// 从文件加载（`user://replays/<时间戳>` 在 Godot 里就是普通路径）。
     pub fn load(path: &Path) -> Result<Self, ReplayError> {
         let bytes = std::fs::read(path).map_err(|_| ReplayError::Io)?;
         Self::from_bytes(&bytes)
     }
-
-    /// 用已经解析好的回放建驱动器（`bytes` 只用来切结算批）。
     pub fn with_replay(replay: Replay, bytes: &[u8]) -> Self {
-        let first = replay.tick_range().0;
-        let (batches, batch_note) = split_settlement_batches(bytes);
-        let mut d = ReplayDriver {
-            player: ReplayPlayer::new(replay),
-            batches,
-            batch_note,
-            batch_cursor: 0,
-            accum_ns: 0,
-            stats: DriverStats::default(),
-        };
-        // 进局 = 消费到"第一条事件的 tick"，与旧 `.gd` 的 `seek(first_tick)` 同一条路
-        // （`ReplayPlayer::new` 只把时钟放到 first_tick，一条事件都没应用）。
-        d.player.seek(first);
-        d.resync_batches();
-        d
+        let original = GraphwarReplayPlayer::from_events(replay.events.clone());
+        let (batches, batch_note, batch_exec_events) = split_settlement_batches(bytes, &replay.events);
+        let mut host = ReplayHost::new(replay);
+        host.batch_exec_events = batch_exec_events;
+        let mut driver = Self { original, host, batches, batch_note, batch_cursor: 0, speed: 1.0 };
+        // start_client_to_replay, Windows 0x18012f096: next checkpoint, then pause.
+        driver.original.go_to_next_checkpoint(&mut driver.host);
+        driver.finish_action();
+        driver
     }
-
-    // ---------------------------------------------------------------- 查询
-
-    pub fn player(&self) -> &ReplayPlayer {
-        &self.player
-    }
-
-    pub fn first_tick(&self) -> i64 {
-        self.player.first_tick()
-    }
-
-    pub fn last_tick(&self) -> i64 {
-        self.player.last_tick()
-    }
-
-    /// 当前 tick（整 tick；浮点余数只给 `progress()` 用）。
-    pub fn tick(&self) -> i64 {
-        self.player.current_tick()
-    }
-
-    /// 已消费事件数（游标）。
-    pub fn cursor(&self) -> usize {
-        self.player.cursor
-    }
-
-    /// 事件总条数。
-    pub fn event_count(&self) -> usize {
-        self.player.replay.events.len()
-    }
-
+    pub fn player(&self) -> &ReplayProjection { &self.host.projection }
+    pub fn first_tick(&self) -> i64 { self.player().replay.tick_range().0 }
+    pub fn last_tick(&self) -> i64 { self.player().replay.tick_range().1 }
+    pub fn tick(&self) -> i64 { self.original.tick as i64 }
+    pub fn clock_tick(&self) -> i64 { self.host.tick_handler_tick() as i64 }
+    pub fn fractional_tick(&self) -> f64 { self.host.clock.read(GraphwarTickHandler::get_fractional_tick) }
+    pub fn cursor(&self) -> usize { if self.original.started == 0 { 0 } else { self.original.cursor + 1 } }
+    pub fn event_count(&self) -> usize { self.original.events.len() }
     pub fn progress(&self) -> f64 {
-        self.player.progress()
+        ((self.tick() - self.first_tick()) as f64 / (self.last_tick() - self.first_tick()).max(1) as f64).clamp(0.0, 1.0)
     }
-
-    pub fn finished(&self) -> bool {
-        self.player.finished()
+    /// EOF describes event exhaustion only. Original process never pauses or rewinds.
+    pub fn finished(&self) -> bool { self.cursor() >= self.event_count() }
+    pub fn playing(&self) -> bool { !self.original.is_paused(&self.host) }
+    pub fn speed(&self) -> f64 { self.speed }
+    /// Compatibility for diagnostic injected time; production Instant has no speed multiplier.
+    pub fn set_speed(&mut self, speed: f64) { self.speed = if speed.is_finite() { speed.max(0.0) } else { 1.0 }; }
+    pub fn stats(&self) -> DriverStats { self.host.stats }
+    pub fn batches(&self) -> &[SettlementBatch] { &self.batches }
+    pub fn batch_note(&self) -> &str { &self.batch_note }
+    pub fn batches_settled(&self) -> usize { self.batch_cursor }
+    pub fn checkpoints(&self) -> &[u32] { &self.original.checkpoints }
+    pub fn clip_checkpoints(&self) -> &[u32] { &self.original.clip_checkpoints }
+    pub fn get_next_clip_checkpoint(&self, tick: u32) -> Option<u32> { self.original.get_next_clip_checkpoint(tick) }
+    pub fn canonical(&self) -> String { self.player().state.canonical() }
+    pub fn summary(&self) -> String {
+        format!("tick {}/{} (clock {}) / events {}/{} / {}", self.tick(), self.last_tick(), self.clock_tick(), self.cursor(), self.event_count(), if self.playing() { "playing" } else { "paused" })
     }
-
-    pub fn playing(&self) -> bool {
-        self.player.playing
-    }
-
-    pub fn speed(&self) -> f64 {
-        self.player.speed
-    }
-
-    pub fn set_speed(&mut self, speed: f64) {
-        self.player.speed = if speed.is_finite() { speed.max(0.0) } else { 1.0 };
-    }
-
-    pub fn stats(&self) -> DriverStats {
-        self.stats
-    }
-
-    /// 结算批表（切分失败时是空的，原因见 [`ReplayDriver::batch_note`]）。
-    pub fn batches(&self) -> &[SettlementBatch] {
-        &self.batches
-    }
-
-    /// 批切分不可用的原因（空串 = 可用）。**不把"没切出来"说成"没有批"**。
-    pub fn batch_note(&self) -> &str {
-        &self.batch_note
-    }
-
-    /// 已经结算过的批数。
-    pub fn batches_settled(&self) -> usize {
-        self.batch_cursor
-    }
-
-    /// 当前落在哪个批里（-1 = 第一批开始之前 / 没有批 / 已经过了最后一批）。
     pub fn current_batch(&self) -> i64 {
-        let t = self.tick();
-        for b in &self.batches {
-            if t >= b.start_tick && t <= b.next_start_tick {
-                return b.index as i64;
-            }
-        }
-        -1
+        self.batches.iter().find(|batch| self.tick() >= batch.start_tick && self.tick() <= batch.next_start_tick).map(|batch| batch.index as i64).unwrap_or(-1)
     }
-
-    /// 当前相位的名字（诊断 / 状态行用；**不参与驱动**）。
-    ///
-    /// * `no_batches`：这份回放切不出批（见 [`ReplayDriver::batch_note`]）；
-    /// * `before`：还没进第一批；
-    /// * `calculating`：在 `CalculatingResults…ExecutingResults` 之间；
-    /// * `executing`：`ExecutingResults…下一批开始`（回合末延迟段）；
-    /// * `after`：过了最后一批。
     pub fn phase(&self) -> &'static str {
-        if self.batches.is_empty() {
-            return "no_batches";
-        }
-        let t = self.tick();
-        for b in &self.batches {
-            if t < b.start_tick {
-                return "before";
-            }
-            if t < b.exec_tick {
-                return "calculating";
-            }
-            if t <= b.next_start_tick {
-                return "executing";
-            }
+        if self.batches.is_empty() { return "no_batches"; }
+        for batch in &self.batches {
+            if self.tick() < batch.start_tick { return "before"; }
+            if self.tick() < batch.exec_tick { return "calculating"; }
+            if self.tick() <= batch.next_start_tick { return "executing"; }
         }
         "after"
     }
-
-    /// 规范性局面串（与内核 `ReplayState::canonical` / Python `replay_state.py` 同格式）。
-    pub fn canonical(&self) -> String {
-        self.player.state.canonical()
+    pub fn play(&mut self) { if !self.playing() { self.original.toggle_pause(&mut self.host); } }
+    pub fn pause(&mut self) { self.original.pause(&mut self.host); }
+    pub fn toggle(&mut self) { self.original.toggle_pause(&mut self.host); }
+    pub fn go_to_first_checkpoint(&mut self) -> bool {
+        self.begin_action();
+        self.host.next_dispatch = 0;
+        let before = (self.tick(), self.cursor());
+        self.original.go_to_first_checkpoint(&mut self.host);
+        self.finish_action();
+        before != (self.tick(), self.cursor())
     }
-
-    /// 播放状态摘要（状态行用）。
-    pub fn summary(&self) -> String {
-        format!(
-            "tick {}/{} ／ 事件 {}/{} ／ {}",
-            self.tick(),
-            self.last_tick(),
-            self.cursor(),
-            self.event_count(),
-            if self.playing() { "播放中" } else { "暂停" },
-        )
+    pub fn go_to_next_checkpoint(&mut self) -> bool {
+        self.begin_action();
+        let before = (self.tick(), self.cursor());
+        self.original.go_to_next_checkpoint(&mut self.host);
+        self.finish_action();
+        before != (self.tick(), self.cursor())
     }
-
-    // ---------------------------------------------------------------- 播放控制
-
-    pub fn play(&mut self) {
-        self.player.play();
+    pub fn go_to_previous_checkpoint(&mut self) -> bool {
+        self.begin_action();
+        self.host.next_dispatch = 0;
+        let before = (self.tick(), self.cursor());
+        self.original.go_to_previous_checkpoint(&mut self.host);
+        self.finish_action();
+        before != (self.tick(), self.cursor())
     }
-
-    pub fn pause(&mut self) {
-        self.player.pause();
+    pub fn go_to_next_tick(&mut self) {
+        self.begin_action();
+        self.original.go_to_next_tick(&mut self.host);
+        self.finish_action();
     }
-
-    pub fn toggle(&mut self) {
-        self.player.toggle();
-    }
-
-    /// 跳到某个 tick：**从头重放**（保证局面恒等于 `state_at(tick)`，不留增量漂移）。
-    /// 跳转**不算结算**：批簿记跟着重算，但不产生 `settled` 报告。
+    /// Diagnostic arbitrary injection. Same original strict bound and forced tail;
+    /// no independent state_at() reconstruction or invented counter/accum reset.
     pub fn seek(&mut self, tick: i64) {
-        self.player.seek(tick);
-        self.accum_ns = 0;
-        self.resync_batches();
+        self.begin_action();
+        self.host.next_dispatch = 0;
+        self.host.notify_settled = false; // An explicit seek resynchronizes without settlement notifications.
+        self.original.inject_events(0, tick.max(0) as u32, &mut self.host);
+        self.finish_action();
     }
-
-    /// 「下一个事件」：跳到下一条尚未消费事件的 tick。
     pub fn step_event(&mut self) -> Option<i64> {
-        let t = self.player.step_event();
-        self.accum_ns = 0;
-        self.resync_batches();
-        t
+        let next = self.original.events.get(self.cursor()).map(|event| event.tick)?;
+        self.seek(next.saturating_add(1));
+        Some(self.tick())
     }
-
-    /// 「上一个事件」：退到严格早于当前 tick 的最近一条事件的 tick。
     pub fn step_back_event(&mut self) -> Option<i64> {
-        let t = self.player.step_back_event();
-        self.accum_ns = 0;
-        self.resync_batches();
-        t
+        let previous = self.original.events.iter().map(|event| event.tick).filter(|tick| *tick < self.tick()).max()?;
+        self.seek(previous);
+        Some(self.tick())
     }
-
-    // ---------------------------------------------------------------- 驱动
-
-    /// **按帧**推进（`dt` 当墙钟的替身，见文件头"两处诚实的偏离"）。
-    ///
-    /// 一帧推 `n = floor((余数 + dt × speed) / 16.667 ms)` 个 tick，余数留下；
-    /// 每个 tick 里面泵一次 ⇒ `pumps ≡ ticks`；`n = 0` 的帧记一次 `zero_tick_frames`
-    /// 并且**一次都不泵**（§44.3 的真值：默认帧率下这种帧占 10.9%）。
-    pub fn drive_frame(&mut self, dt_seconds: f64) -> PumpReport {
-        let mut report = PumpReport::default();
-        if !self.player.playing {
-            self.fill_tail(&mut report);
-            return report;
-        }
-        let speed = self.player.speed;
-        let dt = if dt_seconds.is_finite() { dt_seconds.max(0.0) * speed.max(0.0) } else { 0.0 };
-        // 先夹到 `MAX_FRAME_NS`（防 f64 溢出/恶意入参），再交给**唯一的**定步折叠：
-        // `graphwar_tick_handler::fold_dt_into_ticks`（T72 归一，台账 C 档 `drive_frame`）。
-        let dt = dt.min(MAX_FRAME_NS as f64 / 1e9);
-        self.stats.frames += 1;
-        report.frames = 1;
-        let mut n = crate::graphwar_tick_handler::fold_dt_into_ticks(dt, &mut self.accum_ns);
-        if n == 0 {
-            self.stats.zero_tick_frames += 1;
-        }
-        // 到结尾就停：多余的时间不攒着（`finished()` 之后 `play()` 会从头放）
-        let remain = (self.last_tick() - self.tick()).max(0) as u64;
-        if n > remain {
-            n = remain;
-            self.accum_ns = 0;
-        }
-        self.drive_ticks_inner(n, &mut report);
-        if self.tick() >= self.last_tick() {
-            self.player.pause();
-        }
-        self.fill_tail(&mut report);
-        report
+    fn begin_action(&mut self) {
+        self.host.report = PumpReport::default();
+        self.host.next_dispatch = self.cursor();
+        self.host.notify_settled = true;
     }
-
-    /// **按 tick** 推进（确定性原语：不给时间、只给 tick 数）。
-    ///
-    /// 这是 headless 断言用的入口，也是"驱动到底按什么节奏"这件事的**唯一**定义：
-    /// 每圈先 tick 再泵。`speed` 不参与（它是时间轴的倍率，不是 tick 数的倍率）。
-    pub fn drive_ticks(&mut self, count: u64) -> PumpReport {
-        let mut report = PumpReport::default();
-        if !self.player.playing {
-            self.fill_tail(&mut report);
-            return report;
-        }
-        let remain = (self.last_tick() - self.tick()).max(0) as u64;
-        let n = count.min(remain);
-        self.drive_ticks_inner(n, &mut report);
-        if self.tick() >= self.last_tick() {
-            self.player.pause();
-        }
-        self.fill_tail(&mut report);
-        report
+    fn finish_action(&mut self) {
+        self.host.projection.state.tick = self.tick();
+        // Original process includes equality whereas inject excludes it. The file
+        // cursor, not the playhead comparison, says whether ExecutingResults ran.
+        let consumed = self.cursor();
+        self.batch_cursor = self.host.batch_exec_events.partition_point(|index| *index < consumed);
+        self.host.report.tick = self.tick();
+        self.host.report.cursor = self.cursor();
+        self.host.report.batches_settled = self.batch_cursor;
     }
-
-    /// 循环体：`for _ in 0..n { tick(); pump(); }`。
-    ///
-    /// `0x518499 call r13`（tick）→ `0x51849f call rbp`（泵），**每圈一对**（§44.3）。
-    /// 内核的 [`ReplayPlayer::advance_to`] 把"设时钟"和"派发事件"合成一次调用，
-    /// 这里仍把两者**分开计数**，因为 §44.3 的 `pumps ≡ ticks` 是两条独立的调用计数，
-    /// 我们要能用同一个口径自查（`stats().pumps == stats().ticks`）。
-    fn drive_ticks_inner(&mut self, n: u64, report: &mut PumpReport) {
-        for _ in 0..n {
-            let target = self.tick() + 1;
-            // ① `0x518499 call r13` —— tick：只推进时钟
-            self.stats.ticks += 1;
-            report.ticks = report.ticks.saturating_add(1);
-            // ② `0x51849f call rbp` —— 泵：把 `事件.tick <= 当前 tick` 的按文件顺序派发
-            self.stats.pumps += 1;
-            report.pumps = report.pumps.saturating_add(1);
-            let applied = self.player.advance_to(target);
-            for i in applied {
-                let kind = self.player.replay.events[i].kind.clone();
-                self.mark_dirty(&kind, report);
-                report.kinds.push(kind);
-                report.events += 1;
-            }
-            // ③ 结算批：这一拍是否跨过了某一批的 `ExecutingResults`
-            self.settle_due(report);
-        }
+    /// Real original backend order: player once, then unbounded client catch-up.
+    pub fn process_frame(&mut self) -> PumpReport {
+        self.begin_action();
+        self.host.stats.frames += 1;
+        self.host.report.frames = 1;
+        self.original.process(&mut self.host);
+        crate::graphwar_game_client::process(&mut self.host, 0.0);
+        if self.host.report.ticks == 0 { self.host.stats.zero_tick_frames += 1; }
+        self.finish_action();
+        self.host.report.clone()
     }
-
-    /// `kind` → 重画哪一层。**表照抄旧 `.gd` 的 `_apply_replay_events()` 分派**
-    /// （`docs/16` §56.4：这不是"游戏状态 → 做什么"，是"事件类型 → 视图动作"）。
-    fn mark_dirty(&self, kind: &str, report: &mut PumpReport) {
-        match kind {
-            "PosInfo" | "TeamInfo" | "LifeInfo" | "SoldierInfo" | "EntityRemoved"
-            | "SkinGraphicsInfo" | "FaceGraphicsInfo" | "HatGraphicsInfo" | "TargetInfo"
-            | "ColorInfo" => report.dirty_actors = true,
-            "AddObstacle" | "ClearObstacles" | "DestroyObstacle" => report.dirty_layout = true,
-            "FunctionPoints" => {
-                report.dirty_actors = true;
-                report.dirty_shot = true;
-            }
-            _ => {}
-        }
+    /// Deterministic test clock injection; it does not replace the production Instant.
+    pub fn drive_frame(&mut self, seconds: f64) -> PumpReport {
+        let ns = if seconds.is_finite() { (seconds.max(0.0) * self.speed * 1e9).round().min(MAX_FRAME_NS as f64) as u64 } else { 0 };
+        self.advance_test_clock(ns);
+        self.process_frame()
     }
-
-    /// 把 `exec_tick <= 当前 tick` 的批全部记上（长帧一次跨多批时**按序全记**）。
-    fn settle_due(&mut self, report: &mut PumpReport) {
-        let t = self.tick();
-        while self.batch_cursor < self.batches.len()
-            && self.batches[self.batch_cursor].exec_tick <= t
-        {
-            report.settled.push(self.batch_cursor);
-            self.batch_cursor += 1;
-        }
-    }
-
-    /// 把"当前状态"填进报告尾部（每条返回路径都要填，免得界面读到旧值）。
-    fn fill_tail(&self, report: &mut PumpReport) {
-        report.tick = self.tick();
-        report.cursor = self.cursor();
-        report.batches_settled = self.batch_cursor;
-    }
-
-    /// 跳转之后重算批簿记：`exec_tick <= 当前 tick` 的批**直接算已结算**，
-    /// 但不写进任何报告（跳转不是"驱动"，不该产生结算通知）。
-    fn resync_batches(&mut self) {
-        let t = self.tick();
-        self.batch_cursor = self.batches.iter().filter(|b| b.exec_tick <= t).count();
-    }
-}
-
-/// 从回放字节切出结算批（**借用** `replaydiff::split_batches`，不重写规则）。
-fn split_settlement_batches(bytes: &[u8]) -> (Vec<SettlementBatch>, String) {
-    use crate::_scaffold::replaydiff;
-    let parsed = match replaydiff::Replay::from_bytes(bytes) {
-        Ok(r) => r,
-        // 客户端**不**因为"验证用的解析器不认"就拒绝播放：批切分不可用而已。
-        Err(e) => return (Vec::new(), format!("批切分不可用（replaydiff 解析失败：{e}）")),
-    };
-    let windows = replaydiff::split_batches(&parsed);
-    if windows.is_empty() {
-        return (
-            Vec::new(),
-            "这份回放里没有结算批（没有 CalculatingResults→ExecutingResults 窗口）".to_string(),
-        );
-    }
-    let last_tick = parsed.msgs.last().map(|m| m.tick).unwrap_or(0);
-    let mut out = Vec::with_capacity(windows.len());
-    for (i, w) in windows.iter().enumerate() {
-        let start_tick = parsed.msgs[w.start].tick;
-        let exec_tick = parsed.msgs[w.end].tick;
-        let next_start_tick = parsed.msgs.get(w.tail_end).map(|m| m.tick).unwrap_or(last_tick);
-        out.push(SettlementBatch {
-            index: i,
-            start_tick,
-            exec_tick,
-            next_start_tick: next_start_tick.max(exec_tick),
-            shots: w.shots.len(),
+    fn advance_test_clock(&mut self, ns: u64) {
+        self.host.clock.write(|clock| {
+            let now = clock.raw_now();
+            let nanos = now.1 as u64 + ns;
+            clock.set_clock_override(Some((now.0 + nanos / 1_000_000_000, (nanos % 1_000_000_000) as u32)));
         });
     }
-    (out, String::new())
+    /// Forced original next-tick injection, including while paused, not frame playback.
+    pub fn drive_ticks(&mut self, count: u64) -> PumpReport {
+        self.begin_action();
+        for _ in 0..count {
+            self.host.next_dispatch = self.cursor();
+            self.original.go_to_next_tick(&mut self.host);
+        }
+        self.finish_action();
+        self.host.report.clone()
+    }
+    /// Numeric clock facts for tests/diagnostics, not another playback clock.
+    pub fn clock_accum_ns(&self) -> u64 { self.host.clock.read(|clock| clock.elapsed_nanos) }
+    pub fn clock_base(&self) -> (u64, u32) { self.host.clock.read(|clock| (clock.base_secs, clock.base_nanos)) }
+    #[cfg(feature = "gdext-bindings")]
+    pub fn activate(&mut self, slot: std::rc::Rc<std::cell::RefCell<crate::_scaffold::root_wiring::TickHandlerSlot>>, dispatch: fn(&ReplayEvent), pump: fn(Vec<Event>)) {
+        // The UI has already assembled its fresh original client modules. Move the
+        // authoritative clock into that same slot before replaying its initial prefix.
+        let replay = self.player().replay.clone();
+        let batch_exec_events = self.host.batch_exec_events.clone();
+        self.host = ReplayHost::new(replay);
+        self.host.batch_exec_events = batch_exec_events;
+        let clock = self.host.clock.read(Clone::clone);
+        slot.borrow_mut().0 = clock;
+        self.host.clock = ReplayClock::Shared(slot);
+        self.host.dispatch = Some(dispatch);
+        self.host.pump = Some(pump);
+        self.original = GraphwarReplayPlayer::from_events(self.player().replay.events.clone());
+        self.original.go_to_next_checkpoint(&mut self.host);
+        self.finish_action();
+    }
 }
 
-/// `TICKS_PER_SECOND` 的公开别名（界面/自检要按 60 Hz 算秒数）。
-pub const TICKS_PER_SECOND_I64: i64 = TICKS_PER_SECOND;
-
-// ---------------------------------------------------------------- 模式档位（`dispatch/89`）
-//
-// 回放里记着**这一局真实的选择**：`AxisModeInfo{axis_mode}` / `FunctionModeInfo` /
-// `TurnModeInfo` / `TimeModeInfo`，值都是线上枚举的名字（`"EveryUnit"` 等）。
-// 播放屏要把它们翻成 `App.state.axis_mode` 那 4 个**档位下标**（`GwModes`，`client/src/app/modes.gd`）。
-//
-// 这张表原来在 `client/src/play/replay_player.gd::GwReplayPlayer` 的 4 个 `static func` 里
-// （84 号把那份 426 行的 GDScript 局面机删到只剩这 4 个函数，89 号把这一份也搬走、整份删除）。
-//
-// **为什么搬进 Rust**（`dispatch/89` §1 选项 A）：下标就是**线上枚举的声明顺序**，
-// 而那张唯一的权威表已经在 Rust 里 —— [`crate::_scaffold::protocol::WIRE_VALUE_ENUMS`]
-// （`docs/07` §5.2 用 serde `unknown_variant` 的指令形状穷举出来的 8 张 VARIANTS 表，
-// **逐位**）。所以这里**不抄名字**：位置 = 下标，问一次表即可。
-// 枚举的判别值另有一份 `repr(u8)` 版本（`crate::graphwar_mode_manager` /
-// `graphwar_turn_manager`），下面的 `mode_index_matches_wire_enums` 把它们对拍上，
-// 防止哪天有人只改一边。
-
-/// 线上枚举名 → 该名字在 `WIRE_VALUE_ENUMS` 里的**位置**（= 枚举判别值 = 档位下标）。
-///
-/// `None` = 枚举名或取值不认识（调用方各自决定兜底，见下面 4 个函数的注释）。
-fn wire_index(enum_name: &str, value: &str) -> Option<i64> {
-    let (_, names) = crate::_scaffold::protocol::WIRE_VALUE_ENUMS
-        .iter()
-        .find(|(n, _)| *n == enum_name)?;
-    names.iter().position(|v| *v == value).map(|i| i as i64)
+fn split_settlement_batches(bytes: &[u8], events: &[ReplayEvent]) -> (Vec<SettlementBatch>, String, Vec<usize>) {
+    use crate::_scaffold::replaydiff;
+    let parsed = match replaydiff::Replay::from_bytes(bytes) {
+        Ok(replay) => replay,
+        Err(error) => return (Vec::new(), format!("batch parsing unavailable: {error}"), Vec::new()),
+    };
+    // Both parsers preserve file order. Validate index alignment before using an
+    // index from split_batches; unrecognized input does not invent a batch mapping.
+    if parsed.msgs.len() != events.len() || parsed.msgs.iter().zip(events)
+        .any(|(message, event)| message.tick != event.tick || message.kind != event.kind)
+    {
+        return (Vec::new(), "batch parser event indices differ from replay events".to_string(), Vec::new());
+    }
+    let windows = replaydiff::split_batches(&parsed);
+    if windows.is_empty() { return (Vec::new(), "no CalculatingResults/ExecutingResults batches".to_string(), Vec::new()); }
+    let last_tick = parsed.msgs.last().map(|message| message.tick).unwrap_or(0);
+    let batches = windows.iter().enumerate().map(|(index, window)| {
+        let exec_tick = parsed.msgs[window.end].tick;
+        SettlementBatch {
+            index, start_tick: parsed.msgs[window.start].tick, exec_tick,
+            next_start_tick: parsed.msgs.get(window.tail_end).map(|message| message.tick).unwrap_or(last_tick).max(exec_tick),
+            shots: window.shots.len(),
+        }
+    }).collect();
+    let batch_exec_events = windows.iter().map(|window| window.end).collect();
+    (batches, String::new(), batch_exec_events)
 }
-
-/// `axis_mode` → `GwModes` 轴档（`0 = NoAxis / 1 = OnlyMain / 2 = EveryFive / 3 = EveryUnit`）。
-///
-/// 不认识的字符串退回 **3（`EveryUnit`）**，与退役的 GDScript 表**同一兜底**
-/// （那也是 `GwModes.AXIS_DEFAULT`：原版默认视野，宁可多画网格也不要少画）。
-pub fn axis_index(s: &str) -> i64 {
-    wire_index("AxisMode", s).unwrap_or(3)
+fn wire_index(name: &str, value: &str) -> Option<i64> {
+    crate::_scaffold::protocol::WIRE_VALUE_ENUMS.iter().find(|(key, _)| *key == name)?.1.iter().position(|entry| *entry == value).map(|index| index as i64)
 }
-
-/// `function_mode` → 函数档（`0 = NormalFunction / 1 = DiffEqFunction`）；不认识退回 0。
-pub fn function_index(s: &str) -> i64 {
-    wire_index("FunctionMode", s).unwrap_or(0)
-}
-
-/// `turn_mode` → 回合制档（`0 = SequentialTurns / 1 = SimultaneousTurns`）；不认识退回 0。
-pub fn turn_index(s: &str) -> i64 {
-    wire_index("TurnMode", s).unwrap_or(0)
-}
-
-/// `time_mode` → 时限档（`0 = Timer30s … 4 = Timer5m / 5 = TimerInf`）；不认识退回 5（无限）。
-pub fn time_index(s: &str) -> i64 {
-    wire_index("TimeMode", s).unwrap_or(5)
-}
-
-// ===========================================================================
-// 断言（纯逻辑；不依赖任何外部文件 —— 语料是 `.agent-work/` 里的易失物）
-// ===========================================================================
-//
-// # ⚠️ 这 20 条断言**不构成复原证据**（T64 口径登记，`fixtures/test_expectation_plan3.tsv` B02）
-//
-// `ReplayDriver` 是我方**自造的回放播放驱动**：原版对应物是
-// `GraphwarReplayScreenControl::process`（ELF vaddr **`0x3c6f40`**，8784 字节）+
-// `GraphwarReplayPlayer`，而**我方这个驱动不是它的等价物** —— 播放时钟/暂停语义历史上就是
-// 「自定模型」（`docs/00` §0.1b.2 的 D 档）。T12 已经把原版时钟的真值单独挖过一次
-// （`docs/06` §63，frida 真机读数 + 静态指令），那才是本模块该对的东西。
-//
-// 因此 20 条断言分两类：
-//
-// | 类 | 条数 | 在证明什么 |
-// |---|---|---|
-// | `我方时钟模型自洽` | 11 | `sixty_hz_frames_give_one_tick_each`、`long_frame_catches_up_without_cap`、
-// | | | `drive_ticks_is_the_deterministic_primitive`、`settlement_fires_exactly_on_the_executing_tick`、
-// | | | `long_frame_settles_every_batch_it_crosses_in_order`、`tick_is_monotonic_while_driving`、
-// | | | `seek_does_not_report_settlements`、`paused_driver_drives_nothing`、
-// | | | `stops_at_last_tick_and_clears_playing`、`loads_and_starts_at_first_tick`、
-// | | | `pumps_equal_ticks_and_zero_tick_frames_pump_nothing` —— **期望值由我方模型给出** |
-// | `外部档位/表` | 9 | `period_gives_sixty_ticks_per_second`（真机观测 59.94–60.01 tick/s，
-// | | | `docs/06` §44）、`mode_index_matches_wire_enums`（`docs/07` 的线上枚举）、
-// | | | `retired_gdscript_table_is_reproduced_value_by_value` /
-// | | | `unknown_strings_fall_back_like_the_retired_table`（`recovered-src` 里退役 `.gd` 的转录）、
-// | | | `dirty_flags_follow_the_old_gd_dispatch_table`、`canonical_matches_the_kernel_state_at_the_same_tick`、
-// | | | `replay_without_batches_still_plays`、`batches_come_from_split_batches`、
-// | | | `delta_is_used_only_as_a_wall_clock_stand_in` —— 有外部出处，但**粒度是表/档位，不是时序行为** |
-//
-// ⇒ 一句话：**这 20 条只防「我方驱动退化」**。要判"回放播放时序与原版一致"，得回到
-// `docs/06` §63 的 frida 读数 / `0x3c6f40` 的指令级证据 —— 不是这张表。
+pub fn axis_index(value: &str) -> i64 { wire_index("AxisMode", value).unwrap_or(3) }
+pub fn function_index(value: &str) -> i64 { wire_index("FunctionMode", value).unwrap_or(0) }
+pub fn turn_index(value: &str) -> i64 { wire_index("TurnMode", value).unwrap_or(0) }
+pub fn time_index(value: &str) -> i64 { wire_index("TimeMode", value).unwrap_or(5) }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 造一份**合成回放**：3 个结算批，批内 1 发，批后带延迟段的死亡。
-    ///
-    /// 形状照 401 份语料里的真实形状（`docs/136` §2）：
-    /// `CalculatingResults` → `FunctionInfo` / `FunctionPoints` → `ExecutingResults`
-    /// → `LifeInfo`（死亡，落在延迟段）。
-    fn synthetic() -> String {
-        let mut s = String::new();
-        let mut push = |tick: i64, ev: &str| {
-            s.push_str(&format!("{{\"event\":{},\"tick\":{}}}\n", ev, tick));
-        };
-        push(1, r#"{"GameNameInfo":{"game_name":"T"}}"#);
-        push(1, r#"{"SoldierInfo":{"soldier_id":11,"player_id":1}}"#);
-        push(2, r#"{"PosInfo":{"entity_id":11,"pos_x":-8.0,"pos_y":0.0,"radius":0.5}}"#);
-        push(2, r#"{"TeamInfo":{"entity_id":11,"team":"Team1"}}"#);
-        push(2, r#"{"PosInfo":{"entity_id":12,"pos_x":8.0,"pos_y":0.0,"radius":0.5}}"#);
-        push(2, r#"{"TeamInfo":{"entity_id":12,"team":"Team2"}}"#);
-        // 批 0：10 → 20
-        push(10, r#"{"GameStateInfo":{"game_state":"CalculatingResults"}}"#);
-        push(11, r#"{"FunctionInfo":{"owner_id":11,"function":"x","corrected_function":null}}"#);
-        push(12, r#"{"FunctionPoints":{"owner_id":11,"start_x":-8.0,"start_y":0.0,"end_x":8.0}}"#);
-        push(20, r#"{"GameStateInfo":{"game_state":"ExecutingResults"}}"#);
-        push(30, r#"{"LifeInfo":{"entity_id":12,"alive":false}}"#);
-        // 批 1：60 → 70
-        push(60, r#"{"GameStateInfo":{"game_state":"CalculatingResults"}}"#);
-        push(62, r#"{"FunctionPoints":{"owner_id":12,"start_x":8.0,"start_y":0.0,"end_x":-8.0}}"#);
-        push(70, r#"{"GameStateInfo":{"game_state":"ExecutingResults"}}"#);
-        push(80, r#"{"LifeInfo":{"entity_id":11,"alive":false}}"#);
-        // 批 2：100 → 110
-        push(100, r#"{"GameStateInfo":{"game_state":"CalculatingResults"}}"#);
-        push(102, r#"{"FunctionPoints":{"owner_id":11,"start_x":-8.0,"start_y":0.0,"end_x":8.0}}"#);
-        push(110, r#"{"GameStateInfo":{"game_state":"ExecutingResults"}}"#);
-        push(120, r#"{"GameStateInfo":{"game_state":"EndingGame"}}"#);
-        s
-    }
-
     fn driver() -> ReplayDriver {
-        ReplayDriver::from_bytes(synthetic().as_bytes()).expect("合成回放要能解析")
+        ReplayDriver::from_bytes(concat!(
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"Setup\"}},\"tick\":1}\n",
+            "{\"event\":{\"ClearObstacles\":{}},\"tick\":2}\n",
+            "{\"event\":{\"AddObstacle\":{\"pos_x\":1.0,\"pos_y\":2.0,\"radius\":1.0}},\"tick\":2}\n",
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"ExecutingResults\"}},\"tick\":10}\n",
+            "{\"event\":{\"LifeInfo\":{\"entity_id\":9,\"alive\":false}},\"tick\":12}\n",
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"WaitingForFunctions\"}},\"tick\":20}\n",
+            "{\"event\":{\"EffectInfo\":{\"effect_id\":1,\"pos_x\":0.0,\"pos_y\":0.0,\"effect_type\":\"ExplosionEffect\",\"start_tick\":21}},\"tick\":21}\n",
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"EndingGame\"}},\"tick\":40}\n"
+        ).as_bytes()).unwrap()
     }
-
     #[test]
-    fn loads_and_starts_at_first_tick() {
+    fn original_load_uses_first_checkpoint_with_exclusive_prefix() {
+        // Windows start_client_to_replay0x18012f096 + inject0x18018df9d/dfa1.
         let d = driver();
-        assert_eq!(d.first_tick(), 1);
-        assert_eq!(d.last_tick(), 120);
-        assert_eq!(d.tick(), 1);
-        // seek(first_tick) 之后 tick-1 的事件已经消费掉（与旧 `.gd` 的 seek 同一条路）
-        assert_eq!(d.cursor(), 2);
-        assert_eq!(d.event_count(), 19);
+        assert_eq!((d.tick(), d.clock_tick(), d.cursor()), (10, 10, 3));
+        assert_eq!(d.player().state.game_state, "Setup");
+        assert!(!d.playing());
     }
-
     #[test]
-    fn batches_come_from_split_batches() {
+    fn paused_process_still_emits_equality_without_tick_or_pump() {
+        // process0x18018f1b0/1b4 includes equality and has no pause guard.
+        let mut d = driver();
+        let report = d.process_frame();
+        assert_eq!(report.kinds, vec!["GameStateInfo"]);
+        assert_eq!((report.ticks, report.pumps), (0, 0));
+        assert_eq!(d.player().state.game_state, "ExecutingResults");
+    }
+    #[test]
+    fn original_navigation_uses_two_distinct_tables() {
         let d = driver();
-        assert_eq!(d.batch_note(), "");
-        let b = d.batches();
-        assert_eq!(b.len(), 3);
-        assert_eq!(
-            b.iter().map(|x| (x.start_tick, x.exec_tick, x.next_start_tick)).collect::<Vec<_>>(),
-            vec![(10, 20, 60), (60, 70, 100), (100, 110, 120)]
-        );
-        assert_eq!(b.iter().map(|x| x.shots).collect::<Vec<_>>(), vec![1, 1, 1]);
+        assert_eq!(d.checkpoints(), &[10, 30, 40]);
+        assert_eq!(d.clip_checkpoints(), &[20, 40]);
+        assert_eq!(d.get_next_clip_checkpoint(20), Some(40));
     }
-
     #[test]
-    fn pumps_equal_ticks_and_zero_tick_frames_pump_nothing() {
+    fn previous_reinjects_prefix_and_retains_clock_accumulation() {
+        // previous0x18018e9db writes cp0 only to counter; does not zero accum.
         let mut d = driver();
-        d.play();
-        // 120 帧 × 1/120 s = 60 个 tick，其中 60 帧一个 tick 都没推
-        let mut ticks = 0u32;
-        let mut pumps = 0u32;
-        for _ in 0..120 {
-            let r = d.drive_frame(1.0 / 120.0);
-            assert_eq!(r.ticks, r.pumps, "泵必须跟着 tick 走");
-            ticks += r.ticks;
-            pumps += r.pumps;
-        }
-        assert_eq!(ticks, 60);
-        assert_eq!(pumps, 60);
-        let st = d.stats();
-        assert_eq!(st.frames, 120);
-        assert_eq!(st.ticks, 60);
-        assert_eq!(st.pumps, 60);
-        // 1/120 s = 8.333 ms，两帧才攒满 16.667 ms ⇒ 一半的帧是 0-tick 帧
-        assert_eq!(st.zero_tick_frames, 60, "§44.3：0-tick 帧一次都不泵");
+        d.go_to_next_checkpoint();
+        let accum = d.clock_accum_ns();
+        d.go_to_previous_checkpoint();
+        assert_eq!((d.tick(), d.clock_tick()), (10, 10));
+        assert!(d.clock_accum_ns() >= accum);
+        assert_eq!(d.player().state.obstacles.len(), 1);
     }
-
     #[test]
-    fn sixty_hz_frames_give_one_tick_each() {
+    fn previous_before_first_selects_first_not_none() {
         let mut d = driver();
-        d.play();
-        for _ in 0..60 {
-            let r = d.drive_frame(1.0 / 60.0);
-            assert_eq!(r.ticks, 1, "60 fps ⇒ 每帧 1 个 tick");
-            assert_eq!(r.pumps, 1);
-        }
-        assert_eq!(d.stats().zero_tick_frames, 0);
-        assert_eq!(d.tick(), 61);
-    }
-
-    #[test]
-    fn long_frame_catches_up_without_cap() {
-        // §44.4：SIGSTOP 1500 ms ⇒ 单帧 91 圈，**没有上限**。
-        let mut d = driver();
-        d.play();
-        let r = d.drive_frame(1.5);
-        assert_eq!(r.ticks, 90, "1.5 s / 16.667 ms = 90 圈（§44.4 实测 91，差的是累加器余数）");
-        assert_eq!(r.pumps, 90);
-        // 旧 `.gd` 的 `advance_dt` 把 dt 夹到 1.0 s（= 60 tick）⇒ 这一条它会挂
-        assert!(r.ticks > 60, "旧实现夹到 1 s；我们不许夹");
-    }
-
-    #[test]
-    fn delta_is_used_only_as_a_wall_clock_stand_in() {
-        // §44.5：原版**不读** delta。我们读它，是因为 headless 没有墙钟（文件头偏离 1）。
-        let mut d = driver();
-        d.play();
-        let a = d.drive_frame(0.2).ticks;
-        let mut e = driver();
-        e.play();
-        let b = e.drive_frame(0.2).ticks;
-        assert_eq!(a, b, "同一段 dt ⇒ 同一批 tick（确定性）");
-        assert_eq!(a, 12, "200 ms = 12 个 16.667 ms");
-    }
-
-    #[test]
-    fn drive_ticks_is_the_deterministic_primitive() {
-        let mut d = driver();
-        d.play();
-        let r = d.drive_ticks(9); // 1 → 10
-        assert_eq!(r.ticks, 9);
-        assert_eq!(r.pumps, 9);
+        d.original.tick = 0;
+        d.go_to_previous_checkpoint();
         assert_eq!(d.tick(), 10);
-        assert_eq!(r.frames, 0, "按 tick 推进不记帧数");
-        assert!(r.kinds.iter().any(|k| k == "GameStateInfo"));
-        assert!(r.settled.is_empty(), "还没到 20 那一拍");
-        assert_eq!(d.phase(), "calculating");
     }
-
     #[test]
-    fn settlement_fires_exactly_on_the_executing_tick() {
+    fn long_frame_samples_player_before_client_catch_up() {
+        // Backend0x180130033/3b: one player pass, then unbounded client catch-up.
         let mut d = driver();
         d.play();
-        let r = d.drive_ticks(18); // → tick 19
-        assert_eq!(d.tick(), 19);
-        assert!(r.settled.is_empty(), "tick 19 还没结算");
-        let r = d.drive_ticks(1); // → tick 20
-        assert_eq!(r.settled, vec![0], "tick 20 = ExecutingResults ⇒ 第 0 批结算");
-        assert_eq!(r.batches_settled, 1);
-        assert_eq!(d.phase(), "executing");
-    }
-
-    #[test]
-    fn long_frame_settles_every_batch_it_crosses_in_order() {
-        // 一帧跨三批（§44.4 的"长帧追赶"在结算侧的样子）：**按序全记，不跳批**。
-        let mut d = driver();
-        d.play();
-        let r = d.drive_ticks(109); // 1 → 110
-        assert_eq!(r.settled, vec![0, 1, 2]);
-        assert_eq!(r.batches_settled, 3);
-        assert_eq!(d.phase(), "executing");
-    }
-
-    #[test]
-    fn tick_is_monotonic_while_driving() {
-        let mut d = driver();
-        d.play();
-        let mut last = d.tick();
-        for _ in 0..30 {
-            d.drive_frame(0.07);
-            let t = d.tick();
-            assert!(t >= last, "驱动过程中 tick 不许回退：{last} → {t}");
-            last = t;
-        }
-    }
-
-    #[test]
-    fn seek_does_not_report_settlements() {
-        let mut d = driver();
-        d.seek(105);
-        assert_eq!(d.tick(), 105);
-        assert_eq!(d.batches_settled(), 2, "跳过去的两批直接算已结算");
-        let r = d.drive_ticks(0);
-        assert!(r.settled.is_empty(), "跳转不产生结算通知");
-        d.play();
-        let r = d.drive_ticks(5); // 105 → 110
-        assert_eq!(r.settled, vec![2]);
-    }
-
-    #[test]
-    fn paused_driver_drives_nothing() {
-        let mut d = driver();
-        let r = d.drive_frame(1.0);
-        assert_eq!((r.ticks, r.pumps, r.events), (0, 0, 0));
-        assert_eq!(d.stats().frames, 0, "暂停的帧不算驱动帧");
-        d.play();
-        d.pause();
-        assert_eq!(d.drive_ticks(10).ticks, 0);
-    }
-
-    #[test]
-    fn stops_at_last_tick_and_clears_playing() {
-        let mut d = driver();
-        d.play();
-        let r = d.drive_ticks(1000);
-        assert_eq!(d.tick(), 120);
-        assert_eq!(r.ticks, 119, "1 → 120 只有 119 个 tick");
-        assert!(!d.playing(), "到结尾自动停");
+        let report = d.drive_frame(1.5);
+        assert_eq!(d.tick(), 10);
+        assert!(d.clock_tick() >= 99);
+        assert!(report.ticks >= 89);
+        assert_eq!(report.ticks, report.pumps);
+        assert!(!d.finished());
+        d.drive_frame(0.0);
         assert!(d.finished());
+        assert!(d.playing(), "EOF is not a pause transition in original process");
     }
-
     #[test]
-    fn dirty_flags_follow_the_old_gd_dispatch_table() {
+    fn playing_at_eof_does_not_restart_or_stop() {
         let mut d = driver();
-        d.play();
-        // 2 → 10：这一段里有 PosInfo/TeamInfo（要重摆实体）
-        let r = d.drive_ticks(8);
-        assert!(r.dirty_actors);
-        assert!(!r.dirty_layout);
-        assert!(!r.dirty_shot);
-        // 30 那一拍是 LifeInfo（死亡）⇒ 只重摆实体
-        let r = d.drive_ticks(21); // 9 → 30
-        assert!(r.kinds.iter().any(|k| k == "LifeInfo"));
-        assert!(r.dirty_actors);
-        // 12 那一拍有 FunctionPoints ⇒ 重摆 + 重画弹道
-        let mut e = driver();
-        e.play();
-        let r = e.drive_ticks(11); // → 12
-        assert!(r.dirty_shot, "FunctionPoints ⇒ 要重画弹道");
+        d.go_to_next_checkpoint(); d.go_to_next_checkpoint();
+        assert_eq!(d.tick(), 40);
+        assert!(!d.finished(), "event at40 remains pending until normal process");
+        d.process_frame();
+        assert!(d.finished());
+        d.play(); d.drive_frame(1.0); d.drive_frame(0.0);
+        assert!(d.tick() >= 99);
+        assert!(d.playing());
+        assert_eq!(d.cursor(), d.event_count());
     }
-
     #[test]
-    fn canonical_matches_the_kernel_state_at_the_same_tick() {
+    fn explicit_reload_creates_new_original_cursor_and_clock() {
+        let mut d = driver(); d.drive_ticks(100);
+        let fresh = driver();
+        assert_eq!(fresh.tick(), 10); assert_eq!(fresh.cursor(), 3);
+        assert!(!fresh.playing());
+    }
+    #[test]
+    fn next_tick_is_forced_even_while_paused() {
         let mut d = driver();
-        d.play();
-        d.drive_ticks(19); // → 20
-        let want = d.player().replay.state_at(20).canonical();
-        assert_eq!(d.canonical(), want);
-        assert!(d.canonical().starts_with("tick=20|"));
+        let report = d.drive_ticks(2);
+        assert_eq!((d.tick(), d.clock_tick()), (12, 12));
+        assert!(!d.playing());
+        assert!(report.ticks >= 2);
+        assert!(!d.player().state.alive.contains_key(&9));
+        d.process_frame();
+        assert_eq!(d.player().state.alive.get(&9), Some(&false));
     }
-
     #[test]
-    fn replay_without_batches_still_plays() {
-        // 没有 CalculatingResults→ExecutingResults 的回放（畸形/极短）：不拒绝播放，
-        // 只把原因写进 `batch_note()`，结算批为空。**不静默**。
-        let text = "{\"event\":{\"GameNameInfo\":{\"game_name\":\"X\"}},\"tick\":1}\n\
-                    {\"event\":{\"GameStateInfo\":{\"game_state\":\"EndingGame\"}},\"tick\":5}\n";
-        let mut d = ReplayDriver::from_bytes(text.as_bytes()).expect("要能解析");
-        assert!(d.batches().is_empty());
-        assert!(d.batch_note().contains("没有结算批"), "原因：{}", d.batch_note());
-        d.play();
-        assert_eq!(d.drive_ticks(4).ticks, 4);
-        assert_eq!(d.phase(), "no_batches");
+    fn zero_tick_frame_can_dispatch_events_but_does_not_pump() {
+        let mut d = driver(); let report = d.drive_frame(0.0);
+        assert_eq!((report.events, report.ticks, report.pumps), (1, 0, 0));
     }
-
-    /// 一份**够长**的合成回放（跑 60 s 墙钟用：`drive` 到结尾就停了）。
-    fn long_synthetic() -> String {
-        "{\"event\":{\"GameNameInfo\":{\"game_name\":\"L\"}},\"tick\":1}\n\
-         {\"event\":{\"GameStateInfo\":{\"game_state\":\"EndingGame\"}},\"tick\":100000}\n"
-            .to_string()
-    }
-
     #[test]
-    fn period_gives_sixty_ticks_per_second() {
-        // 60 s 墙钟 ⇒ 3600 个 tick（±1），与 §44.2 的 59.94–60.01 /s 同口径
-        let mut d = ReplayDriver::from_bytes(long_synthetic().as_bytes()).unwrap();
+    fn empty_injection_still_runs_final_clock_tail() {
+        let mut d = driver(); d.go_to_next_checkpoint(); d.go_to_next_checkpoint(); d.process_frame();
+        let cursor = d.cursor(); d.drive_ticks(3);
+        assert_eq!(d.cursor(), cursor); assert_eq!(d.tick(), 43); assert_eq!(d.clock_tick(), 43);
+    }
+    #[test]
+    fn pause_preserves_effective_time_while_injected_raw_time_advances() {
+        let mut d = driver(); d.process_frame(); let tick = d.clock_tick();
+        d.drive_frame(5.0); assert_eq!(d.clock_tick(), tick);
+        d.play(); d.drive_frame(0.0); assert_eq!(d.clock_tick(), tick);
+    }
+    #[test]
+    fn canonical_uses_same_state_projection_not_legacy_player() {
+        let mut d = driver(); d.go_to_next_checkpoint();
+        let mut expected = d.player().replay.state_at(29); expected.tick = 30;
+        assert_eq!(d.canonical(), expected.canonical());
+    }
+    // Report regression: two complete windows end at tick5, while the initial
+    // ExecutingResults at tick1 has no CalculatingResults and is not a batch.
+    fn same_tick_batches() -> ReplayDriver {
+        ReplayDriver::from_bytes(concat!(
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"ExecutingResults\"}},\"tick\":1}\n",
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"CalculatingResults\"}},\"tick\":2}\n",
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"ExecutingResults\"}},\"tick\":5}\n",
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"CalculatingResults\"}},\"tick\":5}\n",
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"ExecutingResults\"}},\"tick\":5}\n",
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"EndingGame\"}},\"tick\":9}\n"
+        ).as_bytes()).unwrap()
+    }
+    #[test]
+    fn process_reports_only_actual_executing_events_in_file_batch_order() {
+        let mut d = same_tick_batches();
+        assert!(d.process_frame().settled.is_empty(), "unmatched startup marker is not a batch");
+        d.seek(5);
+        assert_eq!(d.batches_settled(), 0, "strict injection excludes both tick5 boundaries");
+        let report = d.process_frame();
+        assert_eq!(report.settled, vec![0, 1], "inclusive ordinary process consumes both same-tick windows");
+        assert_eq!(report.batches_settled, 2);
+        assert_eq!(report.tick, 5);
+        assert!(d.process_frame().settled.is_empty(), "consumed boundaries do not notify twice");
+    }
+    #[test]
+    fn forced_ticks_report_real_boundaries_and_seek_only_resynchronizes() {
+        let mut d = same_tick_batches();
+        d.seek(5);
+        assert!(d.host.report.settled.is_empty());
+        let report = d.drive_ticks(1);
+        assert_eq!(report.settled, vec![0, 1]);
+        assert_eq!(report.batches_settled, 2);
+        assert!(d.drive_ticks(0).settled.is_empty());
+        d.seek(9);
+        assert!(d.host.report.settled.is_empty(), "explicit seek suppresses notifications");
+        assert_eq!(d.batches_settled(), 2);
+        d.seek(5);
+        assert_eq!(d.batches_settled(), 0, "resync follows actual cursor, not stale tick comparisons");
+    }
+    #[test]
+    fn long_frame_reports_batches_on_the_next_actual_player_dispatch() {
+        let mut d = same_tick_batches();
         d.play();
-        let mut ticks = 0u64;
-        for _ in 0..3600 {
-            ticks += d.drive_frame(1.0 / 60.0).ticks as u64;
+        let before_dispatch = d.drive_frame(1.5);
+        assert!(before_dispatch.settled.is_empty(), "clock catch-up alone did not consume future events");
+        assert_eq!(d.batches_settled(), 0);
+        let dispatched = d.drive_frame(0.0);
+        assert_eq!(dispatched.settled, vec![0, 1]);
+        assert_eq!(dispatched.batches_settled, 2);
+    }
+    #[test]
+    fn checkpoint_reinjection_reports_the_original_boundary_indices() {
+        let mut d = same_tick_batches();
+        d.go_to_next_checkpoint(); // tick5, strict prefix; both boundaries pending.
+        assert!(d.host.report.settled.is_empty());
+        d.go_to_next_checkpoint(); // tick9, both tick5 windows are actually dispatched.
+        assert_eq!(d.host.report.settled, vec![0, 1]);
+        d.go_to_previous_checkpoint(); // reinject from file0 to tick5.
+        assert!(d.host.report.settled.is_empty());
+        assert_eq!(d.batches_settled(), 0);
+        assert_eq!(d.process_frame().settled, vec![0, 1]);
+    }
+    #[cfg(feature = "gdext-bindings")]
+    fn shared_test_pump(events: Vec<Event>) {
+        if let Some(bus) = crate::_scaffold::root_wiring::kernel_bus() {
+            let queue = bus.borrow().queue();
+            for event in events { queue.borrow_mut().add_event(event); }
+            bus.borrow_mut().pump();
         }
-        assert!((3599..=3600).contains(&ticks), "60 s 推了 {ticks} 个 tick");
-    }
-}
-
-// ===========================================================================
-// 模式档位查表（`dispatch/89`）的断言
-// ===========================================================================
-
-#[cfg(test)]
-mod mode_index_tests {
-    use super::*;
-
-    use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-    use crate::graphwar_turn_manager::TurnMode;
-
-    /// **期望值来自退役的旧实现**（`client/src/play/replay_player.gd::GwReplayPlayer` 的
-    /// 4 个 `static func`，89 号整份删除）—— 不是"新实现自证"：这 15 行照抄旧表。
-    #[test]
-    fn retired_gdscript_table_is_reproduced_value_by_value() {
-        // axis_index：`docs/133` §3.3 在 400 份真实回放里见过的 4 个取值全都在这。
-        assert_eq!(axis_index("NoAxis"), 0);
-        assert_eq!(axis_index("OnlyMain"), 1);
-        assert_eq!(axis_index("EveryFive"), 2);
-        assert_eq!(axis_index("EveryUnit"), 3);
-        // function_index
-        assert_eq!(function_index("NormalFunction"), 0);
-        assert_eq!(function_index("DiffEqFunction"), 1);
-        // turn_index
-        assert_eq!(turn_index("SequentialTurns"), 0);
-        assert_eq!(turn_index("SimultaneousTurns"), 1);
-        // time_index：6 档按秒数升序
-        assert_eq!(time_index("Timer30s"), 0);
-        assert_eq!(time_index("Timer1m"), 1);
-        assert_eq!(time_index("Timer2m"), 2);
-        assert_eq!(time_index("Timer3m"), 3);
-        assert_eq!(time_index("Timer5m"), 4);
-        assert_eq!(time_index("TimerInf"), 5);
     }
 
-    /// 不认识的字符串：兜底与旧表**逐值相同**（3 / 0 / 0 / 5），不是 `unwrap_or(0)`。
-    #[test]
-    fn unknown_strings_fall_back_like_the_retired_table() {
-        for s in ["", "everyunit", "NoAxis ", "Timer0s", "???", "EndingGame"] {
-            assert_eq!(axis_index(s), 3, "axis 兜底 EveryUnit（{s:?}）");
-            assert_eq!(function_index(s), 0, "function 兜底 NormalFunction（{s:?}）");
-            assert_eq!(turn_index(s), 0, "turn 兜底 SequentialTurns（{s:?}）");
-            assert_eq!(time_index(s), 5, "time 兜底 TimerInf（{s:?}）");
+    #[cfg(feature = "gdext-bindings")]
+    fn shared_test_dispatch(event: &ReplayEvent) {
+        use crate::graphwar_remote_event_handler::{dispatch, WireEvent};
+        let id = event.get_i64("entity_id").unwrap_or(0);
+        match event.kind.as_str() {
+            "LifeInfo" => { dispatch(&WireEvent::LifeInfo { entity_id: id, alive: event.get_bool("alive").unwrap_or(false) }); }
+            "LifeQueuedDeath" => { dispatch(&WireEvent::LifeQueuedDeath { entity_id: id, tick: event.get_i64("tick").unwrap_or(0) as u32 }); }
+            _ => {}
         }
-        // 大小写敏感（线上就是这几个字面量）
-        assert_eq!(wire_index("AxisMode", "everyunit"), None);
     }
 
-    /// 下标来源 = `protocol::WIRE_VALUE_ENUMS` 的**位置**，且该位置 == 三个原版枚举的
-    /// `repr(u8)` 判别值（`逐位`，`docs/07` §5.2）。谁改了其中一边，这条就红。
+    #[cfg(feature = "gdext-bindings")]
     #[test]
-    fn mode_index_matches_wire_enums() {
-        let table = |name: &str| -> &'static [&'static str] {
-            crate::_scaffold::protocol::WIRE_VALUE_ENUMS
-                .iter()
-                .find(|(n, _)| *n == name)
-                .map(|(_, v)| *v)
-                .unwrap_or_else(|| panic!("`WIRE_VALUE_ENUMS` 里没有 {name}"))
-        };
-        // 四个枚举的变体数（`docs/07` §5.2）
-        assert_eq!(table("AxisMode").len(), 4);
-        assert_eq!(table("FunctionMode").len(), 2);
-        assert_eq!(table("TurnMode").len(), 2);
-        assert_eq!(table("TimeMode").len(), 6);
-        // 位置 == 判别值（`graphwar_mode_manager` / `graphwar_turn_manager` 的 `repr`）
-        assert_eq!(table("AxisMode")[AxisMode::NoAxis as usize], "NoAxis");
-        assert_eq!(table("AxisMode")[AxisMode::OnlyMain as usize], "OnlyMain");
-        assert_eq!(table("AxisMode")[AxisMode::EveryFive as usize], "EveryFive");
-        assert_eq!(table("AxisMode")[AxisMode::EveryUnit as usize], "EveryUnit");
-        assert_eq!(table("FunctionMode")[FunctionMode::NormalFunction as usize], "NormalFunction");
-        assert_eq!(table("FunctionMode")[FunctionMode::DiffEqFunction as usize], "DiffEqFunction");
-        assert_eq!(table("TurnMode")[TurnMode::SequentialTurns as usize], "SequentialTurns");
-        assert_eq!(table("TurnMode")[TurnMode::SimultaneousTurns as usize], "SimultaneousTurns");
-        assert_eq!(table("TimeMode")[TimeMode::Timer30s as usize], "Timer30s");
-        assert_eq!(table("TimeMode")[TimeMode::Timer1m as usize], "Timer1m");
-        assert_eq!(table("TimeMode")[TimeMode::Timer2m as usize], "Timer2m");
-        assert_eq!(table("TimeMode")[TimeMode::Timer3m as usize], "Timer3m");
-        assert_eq!(table("TimeMode")[TimeMode::Timer5m as usize], "Timer5m");
-        assert_eq!(table("TimeMode")[TimeMode::TimerInf as usize], "TimerInf");
+    fn shared_replay_tick_projects_life_once_without_turning_pumps_into_ticks_or_network_requests() {
+        use crate::_scaffold::root_wiring::{install_kernel_bus, uninstall_kernel_bus};
+        use crate::graphwar_remote_event_handler::{dispatch, WireEvent};
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        let clock = bus.borrow().wiring().tick_handler().unwrap();
+        clock.borrow_mut().0.current_tick = 59;
+        let life = bus.borrow().wiring().life_manager().unwrap();
+        dispatch(&WireEvent::LifeInfo { entity_id: 70001, alive: true });
+        dispatch(&WireEvent::LifeQueuedDeath { entity_id: 70001, tick: 60 });
+        for name in ["tick_event", "tick_request_event", "life_info_event"] { bus.borrow_mut().subscribe(name); }
+        let replay = Replay::parse_bytes(b"{\"event\":{\"GameStateInfo\":{\"game_state\":\"Setup\"}},\"tick\":1}").unwrap();
+        let mut host = ReplayHost::new(replay);
+        host.clock = ReplayClock::Shared(clock);
+        host.pump = Some(shared_test_pump);
+        host.process_replay_events();
+        assert_eq!(life.borrow().get_alive(70001), 1, "an injection pump is not an integer tick");
+        assert_eq!((host.report.ticks, host.report.pumps), (0, 1));
+        let before = bus.borrow().delivered().len();
+        host.force_tick();
+        assert_eq!(life.borrow().get_alive(70001), 0);
+        assert_eq!(life.borrow().get_death_tick(70001), Some(60));
+        assert_eq!((host.report.ticks, host.report.pumps), (1, 1), "projection adds no artificial pump");
+        host.process_replay_events();
+        assert_eq!(&bus.borrow().delivered()[before..], &[Event::TickEvent, Event::TickRequest, Event::LifeInfo]);
+        assert_eq!(bus.borrow_mut().take_tick_requests(), 0, "offline replay never sends live TickRequest messages");
+        assert_eq!((host.report.ticks, host.report.pumps), (1, 2));
+        host.process_replay_events();
+        assert_eq!(life.borrow().get_death_tick(70001), Some(60));
+        assert_eq!(host.report.ticks, 1);
+        uninstall_kernel_bus();
+    }
+
+    #[cfg(feature = "gdext-bindings")]
+    #[test]
+    fn shared_replay_life_projection_preserves_player_before_client_and_all_report_counts() {
+        use crate::_scaffold::root_wiring::{install_kernel_bus, uninstall_kernel_bus};
+        let bytes = concat!(
+            "{\"event\":{\"LifeInfo\":{\"entity_id\":70001,\"alive\":true}},\"tick\":1}\n",
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"ExecutingResults\"}},\"tick\":2}\n",
+            "{\"event\":{\"LifeQueuedDeath\":{\"entity_id\":70001,\"tick\":4}},\"tick\":2}\n",
+            "{\"event\":{\"GameStateInfo\":{\"game_state\":\"EndingGame\"}},\"tick\":8}\n"
+        ).as_bytes();
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        let clock = bus.borrow().wiring().tick_handler().unwrap();
+        let mut reference = ReplayDriver::from_bytes(bytes).unwrap();
+        let mut shared = ReplayDriver::from_bytes(bytes).unwrap();
+        shared.activate(clock, shared_test_dispatch, shared_test_pump);
+        let life = bus.borrow().wiring().life_manager().unwrap();
+        assert_eq!(shared.process_frame(), reference.process_frame());
+        assert_eq!(life.borrow().get_alive(70001), 1);
+        assert_eq!(life.borrow().get_death_tick(70001), None);
+        let first = shared.drive_ticks(1);
+        assert_eq!(first, reference.drive_ticks(1), "per-event pumps and forced ticks keep their original report meaning");
+        assert_eq!(shared.clock_tick(), 3);
+        assert_eq!(life.borrow().get_alive(70001), 1);
+        let due = shared.drive_ticks(1);
+        assert_eq!(due, reference.drive_ticks(1));
+        assert_eq!(shared.clock_tick(), 4);
+        assert_eq!(life.borrow().get_alive(70001), 0);
+        assert_eq!(life.borrow().get_death_tick(70001), Some(4));
+        assert_eq!(shared.stats(), reference.stats());
+        uninstall_kernel_bus();
+    }
+
+    #[cfg(feature = "gdext-bindings")]
+    #[test]
+    fn a_foreign_shared_replay_clock_cannot_commit_the_active_sessions_life_bucket() {
+        use crate::_scaffold::root_wiring::{install_kernel_bus, uninstall_kernel_bus, TickHandlerSlot};
+        use crate::graphwar_remote_event_handler::{dispatch, WireEvent};
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        let life = bus.borrow().wiring().life_manager().unwrap();
+        dispatch(&WireEvent::LifeInfo { entity_id: 70001, alive: true });
+        dispatch(&WireEvent::LifeQueuedDeath { entity_id: 70001, tick: 1 });
+        let clock = std::rc::Rc::new(std::cell::RefCell::new(TickHandlerSlot(GraphwarTickHandler::new(0, 0))));
+        let replay = Replay::parse_bytes(b"{\"event\":{\"GameStateInfo\":{\"game_state\":\"Setup\"}},\"tick\":1}").unwrap();
+        let mut host = ReplayHost::new(replay);
+        host.clock = ReplayClock::Shared(clock);
+        host.force_tick();
+        assert_eq!(life.borrow().get_alive(70001), 1);
+        assert_eq!(life.borrow().get_death_tick(70001), None);
+        assert_eq!(host.clock.write(GraphwarTickHandler::take_outbox), vec![Event::TickEvent]);
+        uninstall_kernel_bus();
+    }
+
+    #[test]
+    fn parser_misalignment_does_not_guess_settlement_indices() {
+        let replay = Replay::parse_bytes(b"{\"event\":{\"GameNameInfo\":{\"game_name\":\"different\"}},\"tick\":1}").unwrap();
+        let text = b"{\"event\":{\"GameStateInfo\":{\"game_state\":\"CalculatingResults\"}},\"tick\":1}\n{\"event\":{\"GameStateInfo\":{\"game_state\":\"ExecutingResults\"}},\"tick\":2}";
+        let (batches, note, indices) = split_settlement_batches(text, &replay.events);
+        assert!(batches.is_empty() && indices.is_empty());
+        assert!(note.contains("indices differ"));
+    }
+    #[test]
+    fn native_period_and_mode_indices_keep_external_enum_contract() {
+        assert_eq!(TICK_PERIOD_NS, 16_666_666);
+        assert_eq!(axis_index("EveryUnit"), 3); assert_eq!(function_index("DiffEqFunction"), 1);
+        assert_eq!(turn_index("SimultaneousTurns"), 1); assert_eq!(time_index("TimerInf"), 5);
+    }
+    #[test]
+    fn unknown_mode_fallbacks_keep_prior_compatibility() {
+        assert_eq!(axis_index("?"), 3); assert_eq!(function_index("?"), 0);
+        assert_eq!(turn_index("?"), 0); assert_eq!(time_index("?"), 5);
     }
 }

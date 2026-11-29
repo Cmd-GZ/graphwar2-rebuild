@@ -310,8 +310,8 @@ pub enum WireEvent<'a> {
     ColorInfo { entity_id: i64, r: u8, g: u8, b: u8 },
     /// 33 `{soldier_id}`。
     FunctionFire { soldier_id: i64 },
-    /// 35 `{owner_id, function, corrected_function}`。
-    FunctionInfo { owner_id: i64, function: &'a str, corrected: &'a str },
+    /// 35 `{owner_id, function, corrected_function}`；保留 null 与 Some("") 的区别。
+    FunctionInfo { owner_id: i64, function: &'a str, corrected: Option<&'a str> },
     /// 36 `{owner_id, active_tick}`。
     FunctionActive { owner_id: i64, active_tick: i64 },
     /// 37 `{owner_id, start_x, start_y, end_x}`。
@@ -410,6 +410,15 @@ pub type Calls = Vec<&'static str>;
 /// ② 内核通道没装（先调 [`ensure_installed`]）。
 #[cfg(feature = "gdext-bindings")]
 pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
+    dispatch_with_removals(ev, &mut std::collections::HashSet::new())
+}
+
+// The original uses globally unique IDs. Legacy serve_match fixtures reuse a
+// player ID as a soldier ID, and the scaffold owner table can also contain cycles.
+// Bound only this bridge's local cascade to one callback pass per actual ID; this
+// is not a claim that the original event queue deduplicated EntityRemoved events.
+#[cfg(feature = "gdext-bindings")]
+fn dispatch_with_removals(ev: &WireEvent<'_>, removed: &mut std::collections::HashSet<u32>) -> Calls {
     let Some(bus) = kernel_bus() else {
         return Calls::new();
     };
@@ -462,6 +471,9 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
         }
         WireEvent::EntityRemoved { entity_id } => {
             let Ok(id) = u32::try_from(entity_id) else { return calls };
+            if !removed.insert(id) {
+                return calls;
+            }
             let tag = Event::EntityRemoved.wire_tag();
             // 每个 manager 自己都订了 `entity_removed_event`（逐 manager 证据见文件头表）。
             if let Some(slot) = manager(&bus, |w| w.plane_pos_manager()) {
@@ -507,6 +519,40 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 drain(&bus, m.borrow_mut().take_outbox());
                 calls.push("turn_manager::handle_entity_removed_event");
             }
+            if let Some(m) = manager(&bus, |w| w.player_manager()) {
+                m.borrow_mut().handle_entity_removed_event(id);
+                drain(&bus, m.borrow_mut().take_outbox());
+                calls.push("player_manager::handle_entity_removed_event");
+            }
+            if let Some(m) = manager(&bus, |w| w.rank_manager()) {
+                m.borrow_mut().handle_entity_removed_event(id);
+                calls.push("rank_manager::handle_entity_removed_event");
+            }
+            if let Some(m) = manager(&bus, |w| w.computer_player_manager()) {
+                m.borrow_mut().handle_entity_removed_event(id);
+                calls.push("computer_player_manager::handle_entity_removed_event");
+            }
+            if let Some(m) = manager(&bus, |w| w.soldier_manager()) {
+                // Original soldier callback cascades EntityRemoved to every child;
+                // it does not erase the owner table (graphwar_soldier_manager §7).
+                // The scaffold queue holds tags only, so retain the payload here
+                // while delivering those local callbacks. No network request is made.
+                let children = {
+                    let mut soldiers = m.borrow_mut();
+                    let children = soldiers.handle_entity_removed_event_emitting(id);
+                    soldiers.take_outbox();
+                    children
+                };
+                calls.push("soldier_manager::handle_entity_removed_event");
+                for child in children {
+                    if let crate::graphwar_soldier_manager::SoldierEvent::EntityRemoved { entity_id } = child {
+                        calls.extend(dispatch_with_removals(
+                            &WireEvent::EntityRemoved { entity_id: i64::from(entity_id) }, removed));
+                    }
+                }
+            }
+            // FunctionManager does not subscribe to this event. History is append-only
+            // within the session; both are reset by the next GameClient lifecycle.
         }
         WireEvent::PosInfo { entity_id, x, y, radius } => {
             if let Ok(id) = u32::try_from(entity_id) {
@@ -519,8 +565,24 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
         WireEvent::LifeInfo { entity_id, alive } => {
             if let Ok(id) = u32::try_from(entity_id) {
                 if let Some(m) = manager(&bus, |w| w.life_manager()) {
-                    m.borrow_mut().set_alive(id, alive);
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    let mut life = m.borrow_mut();
+                    // Windows 0x18019c182..221 scans all pending ID vectors.
+                    // A queued entity ignores either wire alive value until its
+                    // exact local death bucket has actually been consumed.
+                    if life.has_pending_entity(id) { return calls; }
+                    let Some(clock) = manager(&bus, |w| w.tick_handler()) else { return calls; };
+                    let tick = clock.borrow().0.current_tick;
+                    if alive {
+                        life.set_alive(id, true); // mode 0 clears an actual death record.
+                    } else {
+                        // Windows 0x18019cb97..bb9: mode=!alive, and the fifth
+                        // argument is the current CLIENT tick, not a server deadline.
+                        life.set(id, crate::graphwar_life_manager::Status::Dead, Some(tick));
+                        life.outbox.push(Event::LifeInfo);
+                    }
+                    let events = life.take_outbox();
+                    drop(life);
+                    drain(&bus, events);
                     calls.push("life_manager::set_alive");
                 }
             }
@@ -663,14 +725,26 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             // **没有落点**（证据缺口，见文件头"为什么 FunctionFire 不硬接"）：不猜。
         }
         WireEvent::FunctionInfo { owner_id, function, corrected } => {
-            let _ = corrected; // 修正文本只做交叉证据；token 槽存的是**原始**函数
-            if let (Ok(id), Some(m)) =
-                (u32::try_from(owner_id), manager(&bus, |w| w.function_manager()))
-            {
-                let tokens = crate::math_function::parse(function);
-                m.borrow_mut().table.set_function(id, tokens);
-                drain(&bus, m.borrow_mut().table.take_outbox());
-                calls.push("function_manager::set_function");
+            if let Ok(id) = u32::try_from(owner_id) {
+                if let Some(m) = manager(&bus, |w| w.function_manager()) {
+                    let tokens = crate::math_function::parse(function);
+                    m.borrow_mut().table.set_function(id, tokens);
+                    drain(&bus, m.borrow_mut().table.take_outbox());
+                    calls.push("function_manager::set_function");
+                }
+                // Windows writer 0x180102230: corrected Some only; owner_id is a soldier.
+                if let (Some(history), Some(soldiers)) =
+                    (manager(&bus, |w| w.history()), manager(&bus, |w| w.soldier_manager()))
+                {
+                    if history.borrow_mut().handle_function_info_event(
+                        id,
+                        corrected.map(str::to_owned),
+                        |soldier_id| soldiers.borrow().owner_of(soldier_id),
+                        crate::function_history_recorder::EVENT_FUNCTION_INFO_TAG,
+                    ) {
+                        calls.push("function_history_recorder::handle_function_info_event");
+                    }
+                }
             }
         }
         WireEvent::FunctionActive { owner_id, active_tick } => {

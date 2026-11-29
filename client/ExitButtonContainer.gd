@@ -1,1 +1,1 @@
-src/views/ExitButtonContainer.gd
+extends "res://src/views/ExitButtonContainer.gd"

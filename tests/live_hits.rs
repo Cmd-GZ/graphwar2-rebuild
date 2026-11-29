@@ -380,6 +380,21 @@ fn generated_events_follow_captured_protocol_sequence() {
     }
 }
 
+/// 多发回放的测试驱动：逐整数 tick 提交当前发的真实 death/hole bucket，
+/// 再收尾并接续下一发的时间基准。LifeQueuedDeath 报文只是预告。
+fn advance_match_execution(m: &mut gw2_rebuild::game::Match, now_ms: i64) -> Vec<String> {
+    let deadline = m.execution_deadline().expect("fire 必须记录实际执行截止 tick");
+    let mut tick = m.tick_now(now_ms) as u32;
+    let mut committed = Vec::new();
+    while tick != deadline {
+        tick = tick.wrapping_add(1);
+        committed.extend(m.tick(i64::from(tick)));
+    }
+    m.tick_base = (i64::from(deadline), now_ms);
+    committed.extend(m.end_turn());
+    committed
+}
+
 // ---------------------------------------------------------------------------
 // 整关 6 发回放（死亡关卡）
 // ---------------------------------------------------------------------------
@@ -491,14 +506,20 @@ fn match_replays_the_death_level_through_the_protocol_layer() {
         for msg in &msgs {
             assert!(parse_message(msg).is_some(), "第 {i} 发产出非法消息: {msg}");
         }
-        // 收集致死对象
         for msg in &msgs {
             if let Some(parsed) = parse_message(msg) {
-                if parsed.kind == "LifeQueuedDeath" {
-                    killed_all.push(get_int(&parsed, "entity_id").unwrap());
-                }
                 if parsed.kind == "EffectInfo" {
                     assert!(!get_str(&parsed, "effect_type").unwrap().is_empty());
+                }
+            }
+        }
+        // 下一发之前逐 tick 落地死亡和挖洞；只把真正提交的 LifeInfo 当作已死。
+        let committed = advance_match_execution(&mut m, (i as i64 + 1) * 1000);
+        for msg in &committed {
+            if let Some(parsed) = parse_message(msg) {
+                if parsed.kind == "LifeInfo"
+                    && gw2_rebuild::_scaffold::protocol::get_bool(&parsed, "alive") == Some(false) {
+                    killed_all.push(get_int(&parsed, "entity_id").unwrap());
                 }
             }
         }
@@ -577,6 +598,15 @@ fn paired_replay_reproduces_exact_kill_sets() {
             .collect();
         kills.sort_unstable();
         assert_eq!(&kills[..], *expect_kills, "第 {i} 发致死集合与抓包不符（函数 {text}）");
+        let committed = advance_match_execution(&mut m, (i as i64 + 1) * 1000);
+        let mut committed_kills: Vec<i64> = committed.iter()
+            .filter_map(|message| parse_message(message))
+            .filter(|message| message.kind == "LifeInfo"
+                && gw2_rebuild::_scaffold::protocol::get_bool(message, "alive") == Some(false))
+            .map(|message| get_int(&message, "entity_id").unwrap())
+            .collect();
+        committed_kills.sort_unstable();
+        assert_eq!(&committed_kills[..], *expect_kills, "第 {i} 发必须在真实 tick 提交原致死集合");
     }
 }
 

@@ -1,1 +1,1 @@
-src/views/PlayerTabContainer.gd
+extends "res://src/views/PlayerTabContainer.gd"

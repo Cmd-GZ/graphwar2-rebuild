@@ -1,1 +1,1 @@
-src/views/HBoxVictoryIcon.gd
+extends "res://src/views/HBoxVictoryIcon.gd"

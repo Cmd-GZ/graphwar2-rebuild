@@ -1,1 +1,1 @@
-src/views/LanLobbyTitle.gd
+extends "res://src/views/LanLobbyTitle.gd"

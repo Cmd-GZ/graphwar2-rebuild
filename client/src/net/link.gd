@@ -2,8 +2,8 @@ extends RefCounted
 class_name GwNetLink
 ## 一条 TCP 连接（客户端侧）：分帧、收发、连接超时、可选重连。
 ##
-## 用 Godot 的 `StreamPeerTCP`（非阻塞）：每帧 `poll()` 一次，就绪后把字节读进
-## 内部缓冲区、按 `u16` 大端长度切帧、逐帧发 `frame_received`。
+## 普通地址用 Godot 的 `StreamPeerTCP`；带 `%scope` 的 IPv6 用原生 `GwScopedTcp`
+## 保留 Windows 接口索引。两者均非阻塞：每帧 `poll()`，按 `u16` 大端长度切帧并发信号。
 ##
 ## # 分工（T67 之后：状态机在 Rust）
 #
@@ -62,6 +62,9 @@ var attempts := 0
 var last_error := ""
 
 var _peer: StreamPeerTCP = null
+# Instantiate dynamically so regular TCP still loads with the previous DLL.
+# Godot's Windows IP_Address drops IPv6 scope; scoped hosts must stay native.
+var _scoped_peer: Object = null
 var _buf := PackedByteArray()
 var _elapsed := 0.0
 var _retry_left := 0.0
@@ -88,16 +91,25 @@ func _begin_attempt() -> void:
 	_waiting_retry = false
 	# 上一次尝试可能留下半帧：新连接上不能接旧的残渣
 	_buf = PackedByteArray()
+	_drop_socket()
+	if host.contains("%"):
+		if not ClassDB.class_exists("GwScopedTcp"):
+			_attempt_failed("带 scope 的 IPv6 需要 GwScopedTcp 原生传输（%s）" % host)
+			return
+		_scoped_peer = ClassDB.instantiate("GwScopedTcp")
+		if not _scoped_peer.connect_to_host(host, port, connect_timeout):
+			_attempt_failed("连不上 [%s]:%d（%s）" % [host, port, _scoped_peer.get_last_error()])
+			return
+		state = GwClientLink.state_connecting()
+		return
 	_peer = StreamPeerTCP.new()
 	var err := _peer.connect_to_host(host, port)
 	if err != OK:
 		_peer = null
 		_attempt_failed("连不上 %s:%d（connect_to_host 返回 %d）" % [host, port, err])
 		return
-	# 关掉 Nagle：抓包里的握手是**一次 write 吐出 7 帧**，延迟合并会让"批"的边界漂。
-	# ⚠️ 必须**在 connect 之后**调：socket 还没建时 Godot 会报
-	# `_sock.is_null() || !_sock->is_open()`（这条错误本轮实测踩到过）。
-	_peer.set_no_delay(true)
+	# TCP_NODELAY is applied after STATUS_CONNECTED. Windows rejects it while
+	# connect_to_host() is still completing asynchronously.
 	# 内核语义：`connect()` 写 1（`strb #1,[x21,#0x15]`，arm64 `0x48b900`）。
 	state = GwClientLink.state_connecting()
 
@@ -121,10 +133,14 @@ func poll(delta: float) -> void:
 		if _retry_left <= 0.0:
 			_begin_attempt()
 		return
+	if _scoped_peer != null:
+		_poll_scoped(delta)
+		return
 	if _peer == null:
 		return
-	_peer.poll()
-	var st := _peer.get_status()
+	var peer := _peer
+	peer.poll()
+	var st := peer.get_status()
 	if state == ST_CONNECTING:
 		_elapsed += delta
 		var step := GwClientLink.step(state, st, _elapsed)
@@ -132,9 +148,10 @@ func poll(delta: float) -> void:
 			"wait":
 				return
 			"connected":
+				peer.set_no_delay(true)
 				state = int(step.get("next_state", GwClientLink.state_connected()))
 				connected.emit()
-				if state != ST_CONNECTED:
+				if _peer != peer:
 					return
 			_:
 				if bool(step.get("timed_out", false)):
@@ -151,14 +168,65 @@ func poll(delta: float) -> void:
 	_read_available()
 
 
+# Only the scoped transport comes through here. Framing and callback replacement
+# guards match the regular peer path, including delivery before a decode error.
+func _poll_scoped(delta: float) -> void:
+	var peer: Object = _scoped_peer
+	peer.poll()
+	var st := int(peer.get_status())
+	if state == ST_CONNECTING:
+		_elapsed += delta
+		var step := GwClientLink.step(state, st, _elapsed)
+		match String(step.get("action", "wait")):
+			"wait":
+				return
+			"connected":
+				state = int(step.get("next_state", GwClientLink.state_connected()))
+				connected.emit()
+				if _scoped_peer != peer:
+					return
+			_:
+				if bool(step.get("timed_out", false)):
+					_attempt_failed("连接 [%s]:%d 超时（%.1f s）" % [host, port, connect_timeout])
+				else:
+					_attempt_failed("连接 [%s]:%d 失败（%s）" % [host, port, peer.get_last_error()])
+				return
+	while int(peer.get_status()) == StreamPeerTCP.STATUS_CONNECTED:
+		var chunk: PackedByteArray = peer.read_chunk(READ_CHUNK)
+		if chunk.is_empty():
+			break
+		bytes_in += chunk.size()
+		_buf.append_array(chunk)
+	var decoded := GwNetFrame.decode_buffer(_buf)
+	_buf = decoded["rest"]
+	for text in decoded["frames"]:
+		frames_in += 1
+		frame_received.emit(String(text))
+		if _scoped_peer != peer:
+			return
+	if bool(decoded.get("bad_utf8", false)):
+		_peer_closed("收到非法 UTF-8 帧")
+		return
+	var frame_error := String(decoded.get("error", ""))
+	if frame_error != "":
+		_peer_closed("帧解码失败：%s" % frame_error)
+		return
+	st = int(peer.get_status())
+	if st == StreamPeerTCP.STATUS_ERROR:
+		_peer_closed("连接出错（%s）" % peer.get_last_error())
+	elif st == StreamPeerTCP.STATUS_NONE:
+		_peer_closed("对端关闭了连接")
+
+
 func _read_available() -> void:
 	# 已经断开的 socket 上 `get_available_bytes()` 会打一条 `Condition "!is_open()"` 错误
 	# 并返回 -1，所以先看状态。（代价：如果对端"把最后一批数据发完就立刻关"，
 	# 那一批可能读不到 —— 与 `src/graphwar_game_server.rs::read_frame` 的 `read_exact` 失败同性质。）
 	if _peer == null or _peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
 		return
-	while _peer != null and _peer.get_available_bytes() > 0:
-		var res: Array = _peer.get_partial_data(READ_CHUNK)
+	var peer := _peer
+	while peer.get_available_bytes() > 0:
+		var res: Array = peer.get_partial_data(READ_CHUNK)
 		if int(res[0]) != OK:
 			_peer_closed("读取出错（%d）" % int(res[0]))
 			return
@@ -168,33 +236,35 @@ func _read_available() -> void:
 		bytes_in += chunk.size()
 		_buf.append_array(chunk)
 	var decoded := GwNetFrame.decode_buffer(_buf)
-	if bool(decoded.get("bad_utf8", false)):
-		_peer_closed("收到非法 UTF-8 帧")
-		return
-	# 帧层**真错误**（读侧 4096 上限，原版 `Message too large`）：这一帧永远切不出来，
-	# 不断开的话 `rest` 会无限增长。判据与错误原文都来自 Rust（`GwStreamBuffer.decode_one`
-	# ← `graphwar_stream_buffer::read_event`，arm64 `0x45c590`）。
-	var frame_error := String(decoded.get("error", ""))
-	if frame_error != "":
-		_peer_closed("帧解码失败：%s" % frame_error)
-		return
 	_buf = decoded["rest"]
+	# 先交付坏帧之前的完整帧。回调切换连接后，剩余消息和错误都属于旧连接。
 	for text in decoded["frames"]:
 		frames_in += 1
 		frame_received.emit(String(text))
-		if state == ST_CLOSED or state == ST_FAILED:
+		if _peer != peer:
 			return
+	if bool(decoded.get("bad_utf8", false)):
+		_peer_closed("收到非法 UTF-8 帧")
+		return
+	var frame_error := String(decoded.get("error", ""))
+	if frame_error != "":
+		_peer_closed("帧解码失败：%s" % frame_error)
 
 
 ## 发一条消息原文。返回 false = 没连上或负载超过 u16（原版 `Message too large`）。
 func send_text(text: String) -> bool:
-	if not is_open() or _peer == null:
+	if not is_open() or (_peer == null and _scoped_peer == null):
 		last_error = "未连接时不能发送"
 		return false
 	var bytes := GwNetFrame.encode(text)
 	if bytes.is_empty():
 		last_error = "消息超过 %d 字节，无法成帧（原版：Message too long.）" % GwStreamBuffer.max_payload()
 		return false
+	if _scoped_peer != null:
+		if not _scoped_peer.queue_data(bytes):
+			last_error = "写入失败（%s）" % _scoped_peer.get_last_error()
+			return false
+		return true
 	var err := _peer.put_data(bytes)
 	if err != OK:
 		last_error = "写入失败（%d）" % err
@@ -214,6 +284,9 @@ func shutdown() -> void:
 ## 放掉 socket。**只有真的开着才调 `disconnect_from_host()`** ——
 ## 对没连上的 peer 调它会返回 -1 并打一条 `Condition "!is_open()"` 错误（实测踩到过）。
 func _drop_socket() -> void:
+	if _scoped_peer != null:
+		_scoped_peer.disconnect_from_host()
+		_scoped_peer = null
 	if _peer == null:
 		return
 	var st := _peer.get_status()

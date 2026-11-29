@@ -14,8 +14,8 @@ extends SceneTree
 ##    `node.connect("自造名", cb)` 收得到收不到；两条发信号的路径都试
 ##    （`GraphwarButton` 用类型安全生成器、`GraphwarFunctionInput` 用裸 `emit_signal`）；
 ## 2. **连引擎原生信号**：`is_connected(signal, Callable(自己, 处理函数))` 是不是真；
-##    三种形态都试 —— 连**自己的**（`BaseButton` 的 3 条）、连**自己的**
-##    （`LineEdit` 的 3 条）、连**子节点的**（`GraphwarSetupControl` 的 3 条）；
+##    覆盖 BaseButton 自身的 3 条、输入框自身的 2 条文本信号与根 Window 的尺寸信号、
+##    以及 GraphwarSetupControl 子节点的 3 条；
 ## 3. **外部注册闭包表**：`Vec<Box<dyn FnMut(&str)>>` 这个类型在 Rust 侧到底能不能用
 ##    （`subscribe_native_probe` 塞一个探针闭包，看它收不收到文本），以及 GDScript
 ##    能不能把闭包交给它（不能 —— 改用 `Callable`，这一条也是断言的，见第 4 段）。
@@ -271,23 +271,24 @@ func _check_function_input() -> void:
 	ok(bool(inp.call("subscribe_native_probe")), "subscribe_native_probe() 设上了那个单 dyn 回调")
 	ok(int(inp.call("subscribe", Callable(self, "_callable_sink"))) == 1, "subscribe(Callable) 返回 1")
 
-	# 进树 → `_ready` 连三条 LineEdit 原生信号（机制 2）
+	# Windows 原版 ready VA 0x180041bc0：root Window 一条，自身 LineEdit 两条。
 	root.add_child(inp)
 	await process_frame
 	ok(int(inp.call("ready_call_count")) >= 1, "_ready 被引擎调到（%d 次）" % int(inp.call("ready_call_count")))
 	for pair in [["text_changed", "on_text_change"], ["text_submitted", "on_text_submitted"]]:
 		ok(inp.is_connected(pair[0], Callable(inp, pair[1])),
 			"ready 把 %s 连到了 %s（is_connected 为真）" % [pair[0], pair[1]])
-	# 第 3 条（原版字面量 `size_changed`，`.rodata 0x1c46d2`）在 Godot 4.6/4.7 上**不是信号**：
-	# `connect` 返回 `ERR_INVALID_PARAMETER`。这不是本文件的笔误，是原版自己的问题。
-	print("      size_changed 的连接结果: \"%s\"（wired=%d）"
-		% [inp.call("connect_errors"), int(inp.call("wired_count"))])
-	ok(int(inp.call("wired_count")) == 2,
-		"ready 只连上 2 条（第 3 条 size_changed 在 Godot 4.6+ 上没有这条信号）")
-	ok(String(inp.call("connect_errors")).begins_with("size_changed"),
-		"connect_errors() 记下了 size_changed 的失败（实测证据）")
-	ok(not inp.is_connected("size_changed", Callable(inp, "on_size_changed")),
-		"size_changed 确实没连上（is_connected 为假）")
+	# COFF 调用链：get_tree@0x180041c3f -> get_root@0x180041c6f -> connect@0x180041cc0。
+	ok(int(inp.call("wired_count")) == 3,
+		"ready 连上 root.size_changed 和自身两条文本信号（共 3 条）")
+	ok(String(inp.call("connect_errors")) == "", "正确发射者下 connect_errors 为空")
+	ok(not inp.has_signal("size_changed"), "负对照：LineEdit 自身没有 size_changed 信号")
+	ok(root.is_connected("size_changed", Callable(inp, "on_size_changed")),
+		"root Window 的 size_changed 连到输入框 on_size_changed")
+	var before_root_resize := int(inp.call("size_changed_count"))
+	root.emit_signal("size_changed")
+	ok(int(inp.call("size_changed_count")) == before_root_resize + 1,
+		"root.size_changed 真正经过引擎信号派发，回调计数增加 1")
 
 	# --- 预处理：只有"删空格"这一步 ---
 	var edit: LineEdit = inp
@@ -307,9 +308,11 @@ func _check_function_input() -> void:
 	ok(String(inp.call("expression")) == "PI+π",
 		"PI 与 π 原样保留（π→n 在 MathFunction::new 里，不在输入框）")
 
-	# --- `on_size_changed` 本身是好的（只是连不到那条不存在的信号上）---
+	# 直接调用也走同一接收方法；与窗口或框架已触发的次数无关。
+	var before_direct_resize := int(inp.call("size_changed_count"))
 	inp.call("on_size_changed")
-	ok(int(inp.call("size_changed_count")) == 1, "直接调 on_size_changed() ⇒ 计数 1（方法本身没问题）")
+	ok(int(inp.call("size_changed_count")) == before_direct_resize + 1,
+		"直接调 on_size_changed() 使计数增加 1")
 
 	# --- 提交路径：文本**原样**交给回调 ---
 	var hits_before: int = _callable_hits.size()
@@ -386,8 +389,15 @@ func _check_function_input() -> void:
 		"_process 虚方法被引擎调到（%d 次）—— 这是虚方法注册成功的证据"
 		% int(inp.call("process_call_count")))
 
+	var input_id := inp.get_instance_id()
 	inp.queue_free()
 	await process_frame
+	var stale_root_connection := false
+	for connection in root.get_signal_connection_list("size_changed"):
+		var callback: Callable = connection["callable"]
+		if callback.get_object_id() == input_id:
+			stale_root_connection = true
+	ok(not stale_root_connection, "输入框释放后，引擎自动移除 root.size_changed 的连接")
 
 # ===========================================================================
 # C. GraphwarSetupControl：机制 1 + 2（连**子节点**的信号）

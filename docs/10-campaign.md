@@ -513,7 +513,7 @@ r8  = 0x95b010         # 闭包 B 的 vtable
 另：`bot_N` 皮肤与难度值**不同向**（`bot_3` 同时出现在 50 和 100），
 且 Bot **名字是随机的**（关 16/20 的 40/26 份 replay 里名字覆盖了 9–10 个不同值，
 `Alpha Zordon`/`Deep Blue`/`Skynet`/`Multivac`/`Deep Thought`/`HAL`/`Cleverbot`/
-`ChatGPT`/`Wolfram`/`Agent Smith` 都出现过），**与 `16-client.md` §543 的"名字不能当难度用"一致**。
+`ChatGPT`/`Wolfram`/`Agent Smith` 都出现过），**与 [16-client.md](16-client.md) §2.1.5 的"名字池与难度不是 1:1"观测一致**。
 ⇒ 「难度值 = `AI.md` 的代数」判 **推断**，并明确记录 `50` 这个反例。
 
 #### 运行时交叉验证（385 份 replay，21/21 全对）

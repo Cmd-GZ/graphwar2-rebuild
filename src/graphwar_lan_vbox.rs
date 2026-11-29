@@ -3,7 +3,7 @@
 //! # 这个模块是什么
 //!
 //! `VBoxContainer` 的 GDExtension 子类，类名 `GraphwarLanVBox`，挂在
-//! `lan_lobby.tscn` 的 `.../ScrollContainer/GraphwarLanVBox`（`docs/16-client.md` §160 的真机 dump）。
+//! `lan_lobby.tscn` 的 `.../ScrollContainer/GraphwarLanVBox`（`docs/16-client.md` §2.1.4 的真机 dump）。
 //! 它只做三件事，**没有第四件**：
 //!
 //! 1. **每帧把"房间表"投影成行节点**：表里有的地址 → 有行；表里没了 → 行被 `queue_free`；
@@ -168,13 +168,13 @@
 //! 节点树（`game_room_entry.tscn`，20 节点）：
 //! `NameContainer/RoomName`、`PlayersContainer/PlayerCount`、
 //! `ModeContainer/OptionsContainer/{Axis,Function,Turn,Time}ModeButton`、
-//! `JoinButtonContainer/JoinButton`（`docs/16-client.md` §160 的真机 dump；`docs/92` 的 UI 清单同）。
+//! `JoinButtonContainer/JoinButton`（`docs/16-client.md` §2.1.4 的真机 dump；`docs/92` 的 UI 清单同）。
 //!
 //! ## 人数是**补了空格的字符串**
 //!
 //! `PlayerCount` 的文本不是裸数字：构造时 `strh w9(0x2020), [buf, len]` 往后写两个空格
 //! 再 `Label::set_text`（arm64 `0x4517bc` / `0x4517f8`）；`0x2020` 就是两个 `' '`。
-//! 与真机 dump 的字段值 `"  0  "` / `"  1  "`（`docs/16` §160）逐字符相符
+//! 与真机 dump 的字段值 `"  0  "` / `"  1  "`（`docs/16` §2.1.4）逐字符相符
 //! ⇒ **`"  {n}  "`（前后各 2 个空格）**。〔观测〕
 //!
 //! ## Join 可点性 = 该行记录里的一个 bool
@@ -287,7 +287,7 @@ pub const ROW_NODE_NAMES: [(&str, u32); 7] = [
 pub const JOIN_BUTTON_X86_REFS: [u64; 4] = [0x4f99_42, 0x4f9c_ef, 0x4fad_c1, 0x4fb1_83];
 
 /// 人数文本两侧各补几个空格。档位：**观测**（`0x2020` = 两个 `' '` 写到 `PlayerCount`
-/// 文本尾部，`0x4517bc`）+ 真机 dump 的 `"  0  "`（`docs/16-client.md` §160）。
+/// 文本尾部，`0x4517bc`）+ 真机 dump 的 `"  0  "`（`docs/16-client.md` §2.1.4）。
 pub const PLAYER_COUNT_PAD: usize = 2;
 
 /// `Sender` 字段偏移。档位：**观测**（见模块头的数据模型表）。
@@ -579,7 +579,7 @@ impl RoomEntry {
     /// `PlayerCount` 标签的文本：`"  {n}  "`（前后各 [`PLAYER_COUNT_PAD`] 个空格）。
     ///
     /// 档位：**观测**（`0x4517bc` 写 `0x2020` = 两个空格字节；真机 dump `"  0  "`，
-    /// `docs/16-client.md` §160）。
+    /// `docs/16-client.md` §2.1.4）。
     pub fn player_count_text(&self) -> String {
         let pad = " ".repeat(PLAYER_COUNT_PAD);
         format!("{pad}{}{pad}", self.player_count)
@@ -1275,7 +1275,7 @@ fn node_name_for(addr: &SocketAddr) -> String {
 /// 人数标签的文本：`"  N  "`（前后各 [`PLAYER_COUNT_PAD`] 个空格）。
 ///
 /// 档位：**观测**（原版 `0x4517bc` 往文本尾部写 `0x2020` = 两个空格；真机 dump
-/// 的字段值就是 `"  0  "`，`docs/16-client.md` §160）。
+/// 的字段值就是 `"  0  "`，`docs/16-client.md` §2.1.4）。
 ///
 /// ⚠️ 这里**没有**构造 [`graphwar_lan_vbox::RoomEntry`]：那个结构体有 7 个字段，
 /// 其中 4 个是模式字符串，本切片不画模式图标、拿不到真值。所以只搬了补空格这一条规则，

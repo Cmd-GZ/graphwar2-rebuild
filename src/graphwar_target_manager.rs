@@ -94,18 +94,21 @@
 //!     for id in targets { life.set_alive(id, /**alive=*/true, 0) }      ; 0x4abea8-0x4abef8
 //! ```
 //!
-//! ⇒ **规则的形状**：回合结束、**两队都还有人活着**（还没分出胜负）、
-//! 且该关开了 `self[+0x11d] == 1`（**推断**：就是 5 个「一発で全部」关卡的标志位）
-//! 时，把**靶子集合里的每一个 id 重新置为 alive**（各自发 `LifeInfo{alive:true}`）。
-//! 与 `docs/123` §0 的①③④⑤完全吻合：翻 alive + 广播 + 不重建实体 + 不恢复障碍洞。
+//! ⇒ **规则的形状**：回合结束、上限尚未耗尽、**两队都还有人活着**，且
+//! `self[+0x11d] == 1` 时，把**靶子集合里的每一个 id 重新置为 alive**
+//! （各自发 `LifeInfo{alive:true}`）。不重建实体、不恢复障碍洞。
 //!
-//! **仍未定的三处**（都给到了地址，下一步可直接挖）：
+//! **Windows 指令补证**（指定 DLL SHA 与原字节见
+//! `fixtures/windows_campaign_target_reset.json`）：该开关不再依赖关卡描述推断。
+//! 构造器清零；`level_6/8/10/13/17` 五个 setup 分支分别在 RVA
+//! `0x71f48/0x73f3f/0x6afee/0x6ce62/0x79988` 写入 1。
+//! 原 `start_level` 每次新建 GSM，故其余十六关保留构造值 0；直接复用旧 GSM
+//! 调用 setup helper 不属于这条生命周期，helper 自己不会清旧的 1。
 //!
-//! * `self[+0x11d]`（u8）：只知「必须 == 1 才复原」，是哪个关卡字段**未知**；
-//! * `self[+0xc8]` / `self[+0xcc]`（两个 i32）与 `(w23 & 1) == 0`：**未知**
-//!   （`+0xcc` 参与「`turn_count < +0xcc`」的比较，像回合上限；`+0xc8` 在超限后
-//!   提供 w23，但为何要求它偶数没有解释）；
-//! * `set_alive` 的第三个参数（`w3 = 0`）：**未知**（第二参数是 `alive`）。
+//! `+0xc8/+0xcc` 是上限启用标志与上限值（`set_turn_limit` 的两个入参）；
+//! 正常战役启用标志为 1，故到达上限时 `(w23 & 1) != 0`，禁止复原并结束。
+//! `set_alive` 第三个参数 0 走普通存活位更新，不写排队死亡表，见 `LifeState::set_alive`。
+//! 任意其他原始上限标志的调用来源仍未验证；此处纯函数保留原低位判断。
 
 use std::collections::HashSet;
 
@@ -224,7 +227,7 @@ impl GraphwarTargetManager {
 ///
 /// * `turn_clamped` = 闭包里那个 `w23`（`turn_count < +0xcc ? 0 : +0xc8`）；
 /// * `team1_alive` / `team2_alive` = `get_alive_teams()` 的两个 bool；
-/// * `reset_mode_flag` = `self[+0x11d]`（**推断**：一発で全部关卡的标志位）。
+/// * `reset_mode_flag` = `self[+0x11d]`；Windows 的五个 setup 写点和构造初值已核实，见模块文档。
 pub fn should_reset_targets(
     turn_clamped: i32,
     team1_alive: bool,

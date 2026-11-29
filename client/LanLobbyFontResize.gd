@@ -1,1 +1,1 @@
-src/views/LanLobbyFontResize.gd
+extends "res://src/views/LanLobbyFontResize.gd"

@@ -1,1 +1,1 @@
-src/views/ViewFunctionPad.gd
+extends "res://src/views/ViewFunctionPad.gd"

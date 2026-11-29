@@ -247,6 +247,14 @@ func stop_all() -> void:
 		(_players[slot] as AudioStreamPlayer).stop()
 	stop_humm()
 
+
+func _exit_tree() -> void:
+	stop_all()
+	for slot in _players:
+		(_players[slot] as AudioStreamPlayer).stream = null
+	_players.clear()
+	_streams.clear()
+
 func is_playing(sound: String) -> bool:
 	if String(SOUNDS.get(sound, {}).get("kind", "")) == "generator":
 		return _humm_active()

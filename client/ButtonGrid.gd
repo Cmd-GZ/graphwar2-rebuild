@@ -1,1 +1,1 @@
-src/views/ButtonGrid.gd
+extends "res://src/views/ButtonGrid.gd"

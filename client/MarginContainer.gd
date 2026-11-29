@@ -1,1 +1,1 @@
-src/views/MarginContainer.gd
+extends "res://src/views/MarginContainer.gd"

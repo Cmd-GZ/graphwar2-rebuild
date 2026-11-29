@@ -1,0 +1,279 @@
+{
+  "status": "PASS",
+  "original_sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+  "mode": "full-sampler",
+  "sorter_cases": [],
+  "abi_smoke": "PASS",
+  "instruction_byte_anchors": 41,
+  "checks": 294,
+  "cases": [
+    {
+      "id": "official_normal",
+      "original_sampler_L": 4427,
+      "retained_L": 4427,
+      "full_end_bits": [
+        "4038ff28d3797e66",
+        "4020d07bea623dcc"
+      ],
+      "retained_end_bits": [
+        "4038ff28d3797e66",
+        "4020d07bea623dcc"
+      ],
+      "observed_wire_A": 1618764,
+      "observed_wire_E": 1618911,
+      "derived_T": 1618704,
+      "derived_own_finish_candidate": 1618971,
+      "execution_tick_capture_interval": {
+        "preceding_tick_reply": [
+          202,
+          1618686
+        ],
+        "following_tick_reply": [
+          213,
+          1618767
+        ],
+        "checked_value": 1618704,
+        "grade": "capture-order interval, not an exact server call tick"
+      },
+      "derived_I": 4117,
+      "observed_wire_D": 1618901,
+      "hit_point_bits": [
+        "4036198f39dfe548",
+        "401f6427473367e9"
+      ],
+      "death_capture_interval": {
+        "preceding_tick_reply": [
+          213,
+          1618767
+        ],
+        "following_tick_reply": [
+          215,
+          1618944
+        ],
+        "checked_value": 1618901,
+        "grade": "capture-order interval, not an exact server call tick"
+      },
+      "negative_controls": {
+        "raw_L": 1,
+        "raw_end_bits": [
+          "c027eb47f2a698ba",
+          "c0266c477525ecfc"
+        ],
+        "unrounded_c_bits": "c0125272611d8603",
+        "unrounded_L": 4427,
+        "unrounded_I": 4117,
+        "unrounded_end_bits": [
+          "4038ff28d3797e66",
+          "4020d0bb8ed16e82"
+        ],
+        "negative_controls_detected": true
+      },
+      "derived_shared_finish": 1618971,
+      "finish_capture_interval": {
+        "preceding_tick_reply": [
+          217,
+          1618965
+        ],
+        "following_tick_reply": null,
+        "checked_value": 1618971,
+        "grade": "capture-order interval, not an exact server call tick"
+      }
+    },
+    {
+      "id": "ode_winner",
+      "original_sampler_L": 3403,
+      "retained_L": 3403,
+      "full_end_bits": [
+        "40314e7761d6a5e6",
+        "c02dfc15e7ae16c5"
+      ],
+      "retained_end_bits": [
+        "40314e7761d6a5e6",
+        "c02dfc15e7ae16c5"
+      ],
+      "observed_wire_A": 46551,
+      "observed_wire_E": 46664,
+      "derived_T": 46491,
+      "derived_own_finish_candidate": 46724,
+      "execution_tick_capture_interval": {
+        "preceding_tick_reply": [
+          265,
+          46460
+        ],
+        "following_tick_reply": [
+          281,
+          46525
+        ],
+        "checked_value": 46491,
+        "grade": "capture-order interval, not an exact server call tick"
+      },
+      "derived_I": 3125,
+      "observed_wire_D": 46655,
+      "hit_point_bits": [
+        "40303e2576518614",
+        "c02955a4a77b062a"
+      ],
+      "death_capture_interval": {
+        "preceding_tick_reply": [
+          284,
+          46654
+        ],
+        "following_tick_reply": [
+          286,
+          46700
+        ],
+        "checked_value": 46655,
+        "grade": "capture-order interval, not an exact server call tick"
+      },
+      "derived_shared_finish": 46724,
+      "finish_capture_interval": {
+        "preceding_tick_reply": [
+          286,
+          46700
+        ],
+        "following_tick_reply": null,
+        "checked_value": 46724,
+        "grade": "capture-order interval, not an exact server call tick"
+      }
+    },
+    {
+      "id": "ode_reverse_empty",
+      "original_sampler_L": 4422,
+      "retained_L": 1031,
+      "full_end_bits": [
+        "c038ff8446e19224",
+        "c02a3c7a165d25b5"
+      ],
+      "retained_end_bits": [
+        "401b2b887e13469e",
+        "c02a3c7a165d25b5"
+      ],
+      "observed_wire_A": 46551,
+      "observed_wire_E": 46585,
+      "derived_T": 46491,
+      "derived_own_finish_candidate": 46645,
+      "execution_tick_capture_interval": {
+        "preceding_tick_reply": [
+          265,
+          46460
+        ],
+        "following_tick_reply": [
+          281,
+          46525
+        ],
+        "checked_value": 46491,
+        "grade": "capture-order interval, not an exact server call tick"
+      },
+      "capture_stop_index": 1030,
+      "derived_hole_tick": 46585,
+      "observed_wire_hole_tick": 46585,
+      "related_obstacle": {
+        "pos_x": 5.88689446647192,
+        "pos_y": -13.069689664438592,
+        "radius": 0.9320991810799057
+      },
+      "hole_capture_interval": {
+        "preceding_tick_reply": [
+          282,
+          46585
+        ],
+        "following_tick_reply": [
+          284,
+          46654
+        ],
+        "checked_value": 46585,
+        "grade": "capture-order interval, not an exact server call tick"
+      },
+      "retention_grade": "The native raw sampler has no obstacle-mask argument. Exact captured stop bits uniquely identify index 1030 in its full array; no mask-or-GSM execution is claimed.",
+      "derived_shared_finish": 46724,
+      "finish_capture_interval": {
+        "preceding_tick_reply": [
+          286,
+          46700
+        ],
+        "following_tick_reply": null,
+        "checked_value": 46724,
+        "grade": "capture-order interval, not an exact server call tick"
+      }
+    }
+  ],
+  "hole_explosion_boundary_controls": [
+    {
+      "T": 100,
+      "stop_index": 29,
+      "retained_L": 30,
+      "hole": 160,
+      "explosion": 161,
+      "E_minus_H_wrapping": 1
+    },
+    {
+      "T": 100,
+      "stop_index": 30,
+      "retained_L": 31,
+      "hole": 161,
+      "explosion": 161,
+      "E_minus_H_wrapping": 0
+    },
+    {
+      "T": 100,
+      "stop_index": 59,
+      "retained_L": 60,
+      "hole": 161,
+      "explosion": 162,
+      "E_minus_H_wrapping": 1
+    },
+    {
+      "T": 100,
+      "stop_index": 60,
+      "retained_L": 61,
+      "hole": 162,
+      "explosion": 162,
+      "E_minus_H_wrapping": 0
+    },
+    {
+      "T": 4294967235,
+      "stop_index": 29,
+      "retained_L": 30,
+      "hole": 4294967295,
+      "explosion": 0,
+      "E_minus_H_wrapping": 1
+    },
+    {
+      "T": 4294967235,
+      "stop_index": 30,
+      "retained_L": 31,
+      "hole": 0,
+      "explosion": 0,
+      "E_minus_H_wrapping": 0
+    },
+    {
+      "T": 4294967234,
+      "stop_index": 59,
+      "retained_L": 60,
+      "hole": 4294967295,
+      "explosion": 0,
+      "E_minus_H_wrapping": 1
+    },
+    {
+      "T": 4294967234,
+      "stop_index": 60,
+      "retained_L": 61,
+      "hole": 0,
+      "explosion": 0,
+      "E_minus_H_wrapping": 0
+    }
+  ],
+  "evidence_grades": {
+    "sampler": "Observed by direct SHA-bound original DLL calculate_function calls after Oracle.smoke().",
+    "wire": "Observed frozen official capture JSONL; capture hashes and exact line references below.",
+    "hit_index": "Derived by first strict Euclidean distance < captured target radius along the original sampler array. This is not a whole-GSM oracle.",
+    "reverse_retention": "Captured end x/y bits identify original full sampler index 1030 exactly. Retaining that prefix gives L=1031. Original obstacle mask collision code is not executed.",
+    "execution_T_and_finish": "Derived from original scheduling instructions and capture A. No capture field directly supplies execute_results current T or exact server finish tick.",
+    "life_layout": "Observed static original bytes. No LifeManager instance is constructed by this verifier."
+  },
+  "limitations": [
+    "Timing mode calls original evaluator/sampler/deallocator through the existing SHA-bound Oracle. Sort-only additionally calls the SHA-pinned small sorter with non-owning opaque records. Neither mode executes dedup, execute_results, LifeManager, obstacle masks or the full GSM.",
+    "Capture ordering brackets execution/death times with TickReply observations but does not expose an exact execute_results call tick. Derived T and finish remain labeled derived.",
+    "The reverse shot's obstacle snapshot is preserved and checked against the capture; retention is cross-checked at the captured exact sampler point, not recomputed by an original mask oracle."
+  ]
+}

@@ -147,10 +147,11 @@ func _initialize() -> void:
 	# 2) 一帧里喂 1/60 s ⇒ 恰好 1 个 tick、1 次泵，探针 2 次（1 帧 + 1 tick）
 	ok(bool(host.call("set_elapsed_nanos", NANOS_PER_TICK)) == true, "墙钟推进一个 tick")
 	var t1: int = int(host.call("drive_frame", 0.0))
-	ok(t1 == 1, "1/60 s ⇒ 1 个 tick（实际 %d）" % t1)
-	ok(int(host.call("last_pumps")) == 1, "每个 tick 后恰好一次泵")
-	ok(int(host.call("last_probes")) == 2, "探针 = 1 + tick 数 = 2")
-	ok(int(host.call("tick_handler_tick")) == 1, "tick handler 的 current_tick == 1")
+	# Windows 0x1801340b9/bf: Some(ZERO) != None，恰好相等不推进。
+	ok(t1 == 0, "精确首边界 Some(ZERO) ⇒ 0 个 tick（实际 %d）" % t1)
+	ok(int(host.call("last_pumps")) == 0, "尚未严格越过边界，所以不泵")
+	ok(int(host.call("last_probes")) == 1, "探针 = 1 + tick 数 = 1")
+	ok(int(host.call("tick_handler_tick")) == 0, "tick handler 的 current_tick == 0")
 
 	# 3) **一次喂 1 秒 ⇒ 恰好 60 个 tick**（追赶循环，不是一帧一个）
 	host = _host()
@@ -181,13 +182,13 @@ func _initialize() -> void:
 	ok(t_29 == 0, "2.9 个 tick 的墙钟 ⇒ 仍然 0 个（余数 0.5 + 0.4 还没攒够）")
 	ok(bool(host.call("set_elapsed_nanos", 3 * NANOS_PER_TICK)) == true, "正好推进到第 3 个 tick")
 	var t3: int = int(host.call("drive_frame", 0.0))
-	ok(t3 == 1, "累计到 3 个 tick ⇒ 补 1 圈（实际 %d）" % t3)
+	ok(t3 == 0, "精确第 3 边界 Some(ZERO) ⇒ 不补圈（实际 %d）" % t3)
 
 	# 5) **先 tick 后泵**：`TickEvent`（判别值 0）在同一次泵里就投递
 	host = _host()
 	ok(bool(host.call("subscribe", "tick_event")) == true, "订阅 `tick_event`（判别值 0）")
 	ok(int(host.call("subscriber_count", "tick_event")) == 1, "订阅数读回 1")
-	ok(bool(host.call("set_elapsed_nanos", 2 * NANOS_PER_TICK)) == true, "墙钟推进 2 个 tick")
+	ok(bool(host.call("set_elapsed_nanos", 2 * NANOS_PER_TICK + 1)) == true, "墙钟严格越过第 2 边界 1 ns")
 	var t2: int = int(host.call("drive_frame", 0.0))
 	var tags: PackedInt64Array = host.call("delivered_tags")
 	ok(t2 == 2, "两个 tick（实际 %d）" % t2)
@@ -206,7 +207,7 @@ func _initialize() -> void:
 	host = _host()
 	ok(bool(host.call("set_elapsed_nanos", 5 * NANOS_PER_TICK)) == true, "重装后同样推进 5 个 tick")
 	var d1: int = int(host.call("drive_frame", 1_000_000.0))
-	ok(d0 == 5 and d1 == d0, "delta=0.0 与 delta=1e6 都是 %d 个 tick（原版不读 delta）" % [d0])
+	ok(d0 == 4 and d1 == d0, "精确第五边界时 delta=0.0 与 delta=1e6 都是 %d 个 tick（原版不读 delta）" % [d0])
 
 	# 7) 帧率不决定 tick 数：60 帧 × 半 tick = 30 tick
 	host = _host()
@@ -215,10 +216,10 @@ func _initialize() -> void:
 	for k in range(1, frames + 1):
 		host.call("set_elapsed_nanos", k * 8_333_333)  # 1/120 s
 		host.call("drive_frame", 1.0 / 120.0)
-	ok(int(host.call("tick_handler_tick")) == 30,
-		"60 帧 × 半 tick ⇒ 30 个 tick（不随帧率走）实际 %d" % int(host.call("tick_handler_tick")))
-	ok(int(host.call("frames")) == 60 and int(host.call("ticks_total")) == 30,
-		"帧数 60 / tick 数 30 / 泵数 %d" % int(host.call("pumps_total")))
+	ok(int(host.call("tick_handler_tick")) == 29,
+		"60 帧停在精确第 30 边界 ⇒ 29 个 due tick，实际 %d" % int(host.call("tick_handler_tick")))
+	ok(int(host.call("frames")) == 60 and int(host.call("ticks_total")) == 29,
+		"帧数 60 / tick 数 29 / 泵数 %d" % int(host.call("pumps_total")))
 	ok(int(host.call("probes_total")) == int(host.call("frames")) + int(host.call("ticks_total")),
 		"累计探针 %d == 60 帧 + 30 tick" % int(host.call("probes_total")))
 
@@ -226,7 +227,7 @@ func _initialize() -> void:
 	host = _host()
 	ok(bool(host.call("set_elapsed_nanos", 3 * NANOS_PER_TICK)) == true, "墙钟一次跳 3 个 tick（掉帧）")
 	var t_catch: int = int(host.call("drive_frame", 0.0))
-	ok(t_catch == 3, "掉掉的 3 个 tick 在下一帧一次补回来（实际 %d）" % t_catch)
+	ok(t_catch == 2, "精确第 3 边界只补前 2 个 due tick（实际 %d）" % t_catch)
 	ok(bool(host.call("set_elapsed_nanos", 60 * NANOS_PER_TICK)) == true, "墙钟推进到 60 个 tick")
 	host.call("drive_frame", 0.0)
 	var frac: float = float(host.call("fractional_tick"))
@@ -246,10 +247,12 @@ func _initialize() -> void:
 	#    （扫描器不是"永远返回空"）。`AGENTS.md` 合并纪律 A.4。
 	var play_src: String = FileAccess.get_file_as_string(PLAY_SCREEN_SRC)
 	ok(play_src.length() > 20000, "读到播放屏源码（%d 字符）" % play_src.length())
-	# T88 改判：**接上了**（原版那条链：`0x518400` → `0x518240` → `0x519840`）。判据从
-	# "没有调用"翻成"确实调了"，并钉住它调的是**平面**的入口（不是 `KernelProcessHost`）。
-	ok(play_src.contains("\"drive_frame\", delta"),
-		"播放屏**每帧**调 `GraphwarPlane::drive_frame(delta)`（决策已改判：接了，`docs/06` §137）")
+	# Windows process/TickReply evidence supersedes the older Plane-owned clock:
+	# session.poll drives the installed handler; Plane projects it without ticking.
+	var session_src := FileAccess.get_file_as_string("res://src/net/session.gd")
+	ok(session_src.contains("ev.call(\"process_clock\")")
+		and play_src.contains("\"fractional_tick\"") and not play_src.contains("\"drive_frame\", delta"),
+		"联机会话每帧驱动共享原生时钟，Plane 只读取同一 fractional_tick")
 	ok(not play_src.contains("KernelProcessHost"),
 		"播放屏仍**没有** `KernelProcessHost`（内核队列那条通道依旧不接）")
 	var hits: PackedStringArray = _scan_client_sources(PRODUCTION_FORBIDDEN)
@@ -267,7 +270,7 @@ func _initialize() -> void:
 		ok(bool(drawer.call("kernel_push_position", 7, 5.0, 5.0, 2.0)) == true,
 			"位置表写入一条 ⇒ 共享队列里压 1 条 `PosInfo(26)`")
 		ok(int(host.call("queue_len")) == 1, "队列长度 1（还没泵）")
-		ok(bool(host.call("set_elapsed_nanos", NANOS_PER_TICK)) == true, "墙钟推进 1 个 tick")
+		ok(bool(host.call("set_elapsed_nanos", NANOS_PER_TICK + 1)) == true, "墙钟越过首边界 1 ns")
 		var one: int = int(host.call("drive_frame", 0.0))
 		ok(one == 1 and int(host.call("last_pumps")) == 1,
 			"1 个 tick ⇒ 1 次泵（§44.3 的 `pumps ≡ ticks` 同口径）")
@@ -277,7 +280,7 @@ func _initialize() -> void:
 	# 9.3 正对照：有人订阅才收得到（同一台 host、同一条 tick 路径）
 	host = _host()
 	ok(bool(host.call("subscribe", "tick_event")) == true, "订阅 `tick_event`（正对照）")
-	host.call("set_elapsed_nanos", 2 * NANOS_PER_TICK)
+	host.call("set_elapsed_nanos", 2 * NANOS_PER_TICK + 1)
 	var two: int = int(host.call("drive_frame", 0.0))
 	ok(two == 2 and int(host.call("delivered_count")) == 2,
 		"有订阅者 ⇒ 2 个 tick 投递 2 条（接线要有效果，**先得有收件人**）")

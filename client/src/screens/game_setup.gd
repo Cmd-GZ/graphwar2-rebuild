@@ -23,10 +23,7 @@ extends GwScreen
 ##   5 个士兵槽（每槽 Skin/Face/Hat/Empty 四个 TextureRect）·
 ##   RemoveSoldierButton(−) · ChangeTeamButton(→ / ←)
 
-## 观测：端口号每个进程不同（`docs/92` §4.5 `GameIpLabel = 198.18.0.1:36071`）。
-## 本项目没有网络层 ⇒ 那个 Label 的内容仍是**明写的占位**（原版 `.tscn` 里它是空 Label，
-## 运行时由 Rust 侧填；我方没有对局监听地址可填，见 docs/06 §75）。
-const PLACEHOLDER_IP := "127.0.0.1:0 (no network layer)"
+## Remote setup displays the actual connected server address in GameIpLabel.
 
 func _ready() -> void:
 	# 原版这一屏的字号来源（每个容器挂不同脚本，docs/137 §5）：
@@ -91,6 +88,8 @@ func build() -> void:
 		# "Nonexistent function 'connect' in base 'Callable'"（本轮实测）。
 		b.connect("pressed", _cycle_mode.bind(String(spec["key"])))
 		_mode_buttons[String(spec["key"])] = b
+	_lock_button = get_node_or_null(ROOT + "/HBoxContainer/MarginContainer3/LockButton") as Button
+	_ip_label = get_node_or_null(ROOT + "/MarginContainer/HBoxContainer/MarginContainer/GameIpLabel") as Label
 	_start_button = get_node_or_null(ROOT + "/MarginContainer/HBoxContainer/StartButton") as Button
 	if _start_button == null:
 		push_error("[gw2] GameSetup.tscn 里找不到 StartButton")
@@ -99,12 +98,21 @@ func build() -> void:
 func _on_room_name_changed(new_text: String) -> void:
 	var app_node := app()
 	if app_node != null:
-		app_node.state.room_name = new_text
+		if app_node.online:
+			if new_text != app_node.state.room_name:
+				app_node.send_room_request("GameNameRequest", {"game_name": new_text})
+		else:
+			app_node.state.room_name = new_text
 
 ## 四个选项按钮的循环（顺序见 `modes.gd`，数值来自 `docs/92` §6 的连点枚举）。
 func _cycle_mode(key: String) -> void:
 	var app_node := app()
 	if app_node == null:
+		return
+	if app_node.online:
+		var requests := {"axis": "AxisModeChangeRequest", "function": "FunctionModeChangeRequest",
+			"turn": "TurnModeChangeRequest", "time": "TimeModeChangeRequest"}
+		app_node.send_room_request(String(requests[key]))
 		return
 	var st = app_node.state
 	match key:
@@ -132,7 +140,10 @@ func on_enter() -> void:
 	var app_node := app()
 	if app_node == null:
 		return
-	_room_edit.text = app_node.state.room_name
+	# A delayed server echo must not erase characters typed after that request.
+	if not app_node.online or not _room_edit.has_focus():
+		_room_edit.text = app_node.state.room_name
+	_ip_label.text = app_node.pending_join_ip if app_node.online else ""
 	_lock_button.icon = GwIcons.get_icon("lock" if app_node.state.locked else "unlock")
 	_lock_button.tooltip_text = "房间%s（lock_game）" % ("已上锁" if app_node.state.locked else "未上锁")
 	_refresh_modes()
@@ -253,7 +264,7 @@ func _player_row(index: int, p: Dictionary) -> HBoxContainer:
 	# 真帧这一格墨迹正好 23×36 ⇒ 图标**铺满**这个盒子（KEEP_ASPECT 会按 svg 自身比例缩成 9 px 宽）
 	rank.stretch_mode = TextureRect.STRETCH_SCALE
 	var rank_name := "no_hat" if bool(p.get("is_bot", false)) else "rank_%d" % int(p.get("rank", 0))
-	rank.texture = GwIcons.get_icon(rank_name)
+	rank.texture = GwAssets.texture("hats/no_hat") if bool(p.get("is_bot", false)) else GwIcons.get_icon(rank_name)
 	rank.tooltip_text = "段位图标（%s；原版 ranks/rank_N.svg，本局一律 rank_0）" % rank_name
 	row.add_child(rank)
 
@@ -305,8 +316,10 @@ func _player_row(index: int, p: Dictionary) -> HBoxContainer:
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.name = "SkinIcon"
 		icon.stretch_mode = TextureRect.STRETCH_SCALE
-		icon.texture = GwIcons.get_icon("skin_%d" % int(p.skin)
-			if int(p.skin) >= 0 else "bot_%d" % int(p.bot_tier))
+		if int(p.skin) >= 0:
+			icon.texture = GwIcons.get_icon("skin_%d" % int(p.skin))
+		elif int(p.bot_tier) >= 0:
+			icon.texture = GwIcons.get_icon("bot_%d" % int(p.bot_tier))
 		slot.add_child(icon)
 		# 原版这一层是 `SoldierIconMarginContainer.gd`（`recovered-src/` 里有，正文一行）：
 		#   margin_left/right = -屏宽/100 = **-19.2**
@@ -357,6 +370,10 @@ func _on_remove_player(index: int) -> void:
 	var app_node := app()
 	if app_node == null:
 		return
+	if app_node.online:
+		app_node.send_room_request("RemovePlayerRequest", {
+			"player_id": int(app_node.state.players[index].player_id)})
+		return
 	app_node.state.remove_player(index)
 	app_node.changed()
 	_refresh_players()
@@ -366,6 +383,9 @@ func _on_add_soldier(index: int) -> void:
 	if app_node == null or index >= app_node.state.players.size():
 		return
 	var p: Dictionary = app_node.state.players[index]
+	if app_node.online:
+		app_node.send_room_request("AddSoldierRequest", {"player_id": int(p.player_id)})
+		return
 	if int(p.soldiers) < GwGameState.MAX_SOLDIERS:
 		p.soldiers = int(p.soldiers) + 1
 		app_node.changed()
@@ -376,6 +396,9 @@ func _on_remove_soldier(index: int) -> void:
 	if app_node == null or index >= app_node.state.players.size():
 		return
 	var p: Dictionary = app_node.state.players[index]
+	if app_node.online:
+		app_node.send_room_request("RemoveSoldierRequest", {"player_id": int(p.player_id)})
+		return
 	if int(p.soldiers) > 1:
 		p.soldiers = int(p.soldiers) - 1
 		app_node.changed()
@@ -386,6 +409,9 @@ func _on_change_team(index: int) -> void:
 	if app_node == null or index >= app_node.state.players.size():
 		return
 	var p: Dictionary = app_node.state.players[index]
+	if app_node.online:
+		app_node.send_room_request("ChangeTeamRequest", {"player_id": int(p.player_id)})
+		return
 	p.team = 1 - int(p.team)
 	app_node.changed()
 	_refresh_players()

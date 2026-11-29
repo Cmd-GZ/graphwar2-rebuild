@@ -2322,7 +2322,9 @@ mod hit_tests {
 
     // ---- 2. 擦过 ----
 
-    /// 半径边界是**闭区间**（`d <= radius`）：差 0.001 就跨过去了。
+    /// Windows original 0x11ea27/0x11ea2c compares radius > distance strictly.
+    /// The previous inclusive expectation cited only our implementation; it was
+    /// disproved by the SHA-bound bytes in windows_execution_timing_truth.json.
     #[test]
     fn grazes_the_kill_radius_boundary() {
         let pts = line(5.0, -5.0, 0.0);
@@ -2330,9 +2332,9 @@ mod hit_tests {
         assert_eq!(inside.hits.len(), 1, "0.499 < 0.5 应判死");
         let outside = hit_test(&pts, &[], &[(0.0, 0.501, 0.5)]);
         assert_eq!(outside.hits.len(), 0, "0.501 > 0.5 不该判死");
-        // 正好 0.5：`d <= radius` 含等号 ⇒ 判死（判据来自 graphwar_shot_calculator::settle::resolve）
+        // Keep the exact original boundary input; equality is not a hit.
         let exact = hit_test(&pts, &[], &[(0.0, 0.5, 0.5)]);
-        assert_eq!(exact.hits.len(), 1, "d == radius 应判死（含等号）");
+        assert_eq!(exact.hits.len(), 0, "original radius > distance excludes equality");
     }
 
     /// **掩膜的抗锯齿环也算占据**（`!= 0xFF`）：这是掩膜规则与"几何圆"的分界。

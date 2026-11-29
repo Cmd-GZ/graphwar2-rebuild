@@ -1,1 +1,1 @@
-src/views/ShopButtonsSize.gd
+extends "res://src/views/ShopButtonsSize.gd"

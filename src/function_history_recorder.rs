@@ -2,10 +2,11 @@
 //!
 //! # 它是什么
 //!
-//! 订阅 **`function_info_event`**（判别值 **35** = `0x8000_0000_0000_0023`），每收到一次就把
-//! **"谁 + 什么函数 + 什么颜色"** 追加到自己的 `Vec<FunctionData>` 里。
-//! 就这么多：本模块**只有 3 个函数**（`new` / `handle_function_fire_event` /
-//! 订阅闭包），容量、去重、上下键翻历史**都不在这里**。
+//! 订阅 **`function_info_event`**（判别值 **35** = `0x8000_0000_0000_0023`）。
+//! `corrected_function` 是 `Some` 且士兵归属表命中时，追加一条
+//! **函数文本 + 玩家 ID + 士兵 ID**；`Some("")` 仍然记录，`None` 不记录。
+//! 本模块只有 `new` / `handle_function_fire_event` / 订阅闭包三个源级函数。
+//! 容量无上限、不去重；历史的显示模式在 `GraphwarPlayScreenControl` 中。
 //!
 //! > ⚠️ **2026-11-09（任务 77）口径裁决（G5）**：本文此前写"订阅 `function_fire_event`"，
 //! > 常量也叫 `EVENT_FIRE_TAG`。**这是错的**：`docs/07` §7.2 的 72 条表里
@@ -20,7 +21,7 @@
 //! > ⇒ **裁决：本记录器订阅的是 `function_info_event`(35)。** 常量改为
 //! > [`EVENT_FUNCTION_INFO_TAG`]（值不变，仍是 35）；[`EVENT_FIRE_TAG`] 保留为**旧名别名**
 //! > （`tests/last_five.rs` 仍在用，本分支不许改 `tests/`），并在文档里标"旧名，语义错"。
-//! > `FunctionData.color` 的"颜色"是**推断**（见 §颜色），但**事件名不是推断**。
+//! > 旧字段 `color` 的颜色推断已被 Windows 指令证伪：它实际是 `player_id`，见下文。
 //!
 //! # 3 个函数（arm64 2.0.60 未 strip，真名 + 真边界）
 //!
@@ -41,12 +42,12 @@
 //! 0x3f0e60 jne    0x3f0fee                        ; 不是 35 ⇒ panic!(…:78:18, Location 0x955038)
 //! 0x3f0e69 lea    rax, [r12 + 1]                  ; = 0x8000_0000_0000_0000
 //! 0x3f0e6e cmp    qword ptr [rsi + 0x20], rax     ; Option<String> 的 None niche ⇒ 直接 return
-//! 0x3f0e7b mov    ebp, dword ptr [r15 + 0x38]     ; player id
-//! 0x3f0e7f add    rdi, 0x28 ; call 0x46e580       ; 容器 Weak 升级 + 取模块（Location 在 module_container.rs:30:28）
+//! 0x3f0e7b mov    ebp, dword ptr [r15 + 0x38]     ; soldier id（FunctionInfo.owner_id）
+//! 0x3f0e7f add    rdi, 0x28 ; call 0x46e580       ; 容器 Weak 升级 + 取 SoldierManager
 //! 0x3f0eb1 cmp    qword ptr [rbx + 0x48], 0       ; 模块 +0x18 那张表的 items
 //! 0x3f0ebc lea    rdi, [rbx + 0x50]               ; hasher = 表基 + 0x20
-//! 0x3f0ec8 call   0x47dec0                        ; hash_one(&player_id)
-//! 0x3f0f58 mov    eax, dword ptr [rcx + r8*8 - 4] ; 取 4 字节 value（= FunctionData.color）
+//! 0x3f0ec8 call   0x47dec0                        ; hash_one(&soldier_id)
+//! 0x3f0f58 mov    eax, dword ptr [rcx + r8*8 - 4] ; 取 owner 玩家 ID
 //! 0x3f0f66 call   [0x9ba8f0] -> 0x91e260          ; String::clone（事件 +0x20）
 //! 0x3f0f83..0x3f0fc2                              ; Vec::push 一条 32 B 记录
 //! ```
@@ -70,34 +71,33 @@
 //!   0x20 事件通道、0x28 容器 Weak，共 0x30 = 48
 //! ```
 //!
-//! ## 颜色（`FunctionData.color`）：**推断**仍是推断
+//! ## Windows 字段与消费者（观测，指定 PE 的指令与 TypeId/vtable 闭环）
 //!
-//! 处理器把 `rbx+0x30` 当 ctrl、`+0x38` 当 mask、`+0x48` 当 items、`+0x50` 当 hasher 查一张
-//! `u32 → 4 字节` 的表。`rbx` 是容器里取出来的**某个模块**的盒基，所以那张表是该模块的
-//! `+0x18`（= 盒 + 0x30）。`graphwar_color_manager` 的占用表正好在 `+0x18`、hasher 在 `+0x38`，
-//! 且 value 是 3 字节 `GraphwarColor`（读 4 字节 dword）⇒ **最可能**是玩家颜色；
-//! 但 `graphwar_rank_manager` 的表也在 `+0x18`（value 是 `u32` 段位）、
-//! `player_manager` / `team_manager` 同款 ⇒ **取的是哪个模块仍未定**（缺 `0x46e580` 的
-//! TypeId 归属）。所以本字段仍标 **推断**。
+//! `gw2/graphwarrust.dll` SHA-256
+//! `ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8`，基址 `0x180000000`。
+//! writer `0x180102230`：`0x18010226b` 取 `FunctionInfo.owner_id`（士兵），
+//! `0x180102272` 取 `SoldierManager`；其 TypeId/vtable 析构符号确认模块身份。
+//! 查表命中后 `0x1801023c1` 写 `entry+0x18 = player_id`，
+//! `0x1801023c6` 写 `entry+0x1c = soldier_id`；查不到归属在 `0x18010234b` 返回。
+//! 文本来自 `event+0x20` 的 `corrected_function: Option<String>`，并非原始输入文本。
+//! 消费者 `GraphwarPlayScreenControl::process` 的 `0x180196486` 按 `player_id` 查名字，
+//! 再由 formatter `0x180191ee0` 实时查颜色；历史条目不存颜色。
+//! 完整证据在 `fixtures/windows_function_history_evidence.json`。
 //!
 //! # 容量与去重（这是任务问的两个点，**都有硬结论**）
 //!
 //! | 问题 | 结论 | 档位 | 证据 |
 //! |---|---|---|---|
 //! | 存多少条 | **没有上限，也没有预留容量** | **观测** | `new`（arm64 `0x49d9a0`）只 `__rust_alloc(0x48,8)` 造 `RcInner` 与 `__rust_alloc(8,8)` 造 `WeakCaller`，**没有**任何 `0x20*N` 的缓冲区分配；两条推送路径都是 `Vec::push` 语义（x86 `0x3f0f..` 里 `len == cap` 时调 `RawVec` 的 grow，arm64 直接 `RawVec::grow_one`）⇒ 从 0 涨起、按需翻倍 |
-//! | 重复的函数会去重吗 | **不会** | **观测** | 推送路径上**没有**任何"拿新文本和已有条目比"的循环/比较；唯一带键的查找是 `HashMap<i32, _>`（键 = player id，不是文本），且它只用来取那个 `u32`。⇒ 同一个玩家连发同一个函数，历史里就是两条 |
+//! | 重复的函数会去重吗 | **不会** | **观测** | 推送前唯一查找以士兵 ID 为键取 owner，不比较历史文本。相同文本仍追加。 |
 //!
-//! # 上下键怎么翻（**未知**，而且本模块里没有）
+//! # 历史读取（Windows 指令观测）
 //!
-//! * 本模块 3 个函数里**没有**任何读 `Vec<FunctionData>` 的代码：`handle_function_fire_event`
-//!   只 push，`new` 只建对象 + 订阅，闭包只 `WeakCaller::call` 转一次。
-//! * 全库也**没有** `Vec<FunctionData>` 的读取点符号：只有它的 `drop_in_place`。
-//! * 两份二进制里都**搜不到** `"ui_up"` / `"ui_down"` 这两个 Godot 输入动作名
-//!   （`grep -c` 均为 0）；`GraphwarFunctionInput::process`（arm64 `0x4547a0`，5888 B）与
-//!   `gui_input`（`0x455ea0`，1404 B）里也**没有**任何箭头键码立即数（`0x4000xx` 一个都没有）。
-//! * ⇒ 诚实的说法：**"上下键翻历史"在本版里没有观测到落点**。候选只剩
-//!   `GraphwarFunctionInput::process` / `gui_input` / `force_update_cb`（都没读完），
-//!   或者这个历史**根本没被消费**（只写不读）。**缺的证据**：一次真机按键 + `LineEdit.text` 变化。
+//! 本模块只追加；读取位于 `GraphwarPlayScreenControl::process`（`0x1801954e0`）。
+//! `0x180196486..0x1801964d4` 从 `ptr+len*32` 向前遍历到 `ptr`，使用完整历史逆序。
+//! UI 初始模式为 recent(0)，切换 XOR 1 到 all(1)；recent 清空标签，all 在状态 2 时
+//! 先显示当前回合士兵的函数，再显示全历史。没有第三个模式、历史容量或去重规则。
+//! 输入框上下键是否消费同一份历史仍未验证。
 //!
 //! # 地址约定
 //!
@@ -161,14 +161,14 @@ pub const LOCATIONS: [(u32, u32, u32, u32); 3] = [
 /// `FunctionData` 的字节数：**32**。
 ///
 /// 真值：x86 `0x3f0e40` 的推送块逐个 `mov` ——
-/// `0x00/0x08/0x10` 三个 8 字节（`String` = ptr/cap/len）+ `0x18` 一个 u32 + `0x1c` 一个 i32。
+/// `0x00/0x08/0x10` 三个 8 字节 String 槽 + `0x18` 玩家 ID(u32) + `0x1c` 士兵 ID(u32)。
 pub const RECORD_SIZE: usize = 32;
 /// `text: String` 在记录里的偏移（24 字节）。
 pub const TEXT_OFFSET: usize = 0;
-/// `color: u32` 在记录里的偏移。
-pub const COLOR_OFFSET: usize = 24;
-/// `player: i32` 在记录里的偏移。
-pub const PLAYER_OFFSET: usize = 28;
+/// owner 玩家 ID：Windows `0x1801023c1` 写 `entry+0x18`。
+pub const PLAYER_ID_OFFSET: usize = 24;
+/// 原始士兵 ID：Windows `0x1801023c6` 写 `entry+0x1c`。
+pub const SOLDIER_ID_OFFSET: usize = 28;
 
 /// 只处理这一个事件：**`function_info_event`**（判别值 **35**）。
 ///
@@ -212,24 +212,22 @@ pub const DEDUP: bool = false;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FunctionRecorderEvent {}
 
-/// 一条历史记录（`FunctionData`）。
+/// 一条历史记录（`FunctionData`）：文本与两个实体 ID，不缓存名字或颜色。
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionData {
-    /// 触发的函数文本（原版是 `String`，从事件里 `clone` 出来）。
+    /// `FunctionInfo.corrected_function` 的 `Some` 文本副本。
     pub text: String,
-    /// 第二条模块给出的 4 字节值，按 player id 查表得到。
-    ///
-    /// **推断**：是玩家/队伍颜色（`GraphwarColor` 是 4 字节 enum，见 `docs/02` §18.3）；
-    /// **缺的证据**：那个 map 的 value 类型名（泛型被擦除，符号表里只有 `get_module_wk`）。
-    pub color: u32,
-    /// 玩家 id（事件 `+0x38` 的 i32）。
-    pub player: i32,
+    /// `SoldierManager` 以 `soldier_id` 查得的 owner 玩家 ID（`+0x18`）。
+    pub player_id: u32,
+    /// `FunctionInfo.owner_id`，实际为士兵 ID（`+0x1c`）。
+    pub soldier_id: u32,
 }
 
 impl FunctionData {
-    /// 造一条。
-    pub fn new(text: impl Into<String>, color: u32, player: i32) -> Self {
-        Self { text: text.into(), color, player }
+    /// 造一条已解析归属的记录。
+    pub fn new(text: impl Into<String>, player_id: u32, soldier_id: u32) -> Self {
+        Self { text: text.into(), player_id, soldier_id }
     }
 }
 
@@ -272,40 +270,40 @@ impl History {
     pub fn on_function_info(
         &mut self,
         text: impl Into<String>,
-        color: u32,
-        player: i32,
+        player_id: u32,
+        soldier_id: u32,
     ) -> bool {
-        self.entries.push(FunctionData::new(text, color, player));
+        self.entries.push(FunctionData::new(text, player_id, soldier_id));
         true
     }
 
-    /// 旧名（旧文档把 35 叫 `function_fire_event`）—— 行为与 [`Self::on_function_info`] 相同。
-    pub fn on_function_fire(&mut self, text: impl Into<String>, color: u32, player: i32) -> bool {
-        self.on_function_info(text, color, player)
+    /// 旧方法名；两个 ID 的契约与 [`Self::on_function_info`] 相同。
+    pub fn on_function_fire(&mut self, text: impl Into<String>, player_id: u32, soldier_id: u32) -> bool {
+        self.on_function_info(text, player_id, soldier_id)
     }
 
-    /// `handle_function_fire_event`（`0x3f0e40`）的可判定模型。
+    /// `handle_function_fire_event`（Windows `0x180102230`）的事件接线。
     ///
-    /// 逐条对齐原版的三道闸：
-    ///
-    /// 1. `tag != 35` ⇒ 原版 `panic!()`（`:78:18`）；本模型**不 panic**，返回 `false`
-    ///    （接线层不该因为事件流错乱把进程打死）。
-    /// 2. 文本是 `None`（事件 `+0x20` 的 `Option<String>` niche）⇒ 原版直接 `return`，不入库。
-    /// 3. 否则 push 一条 `(text, color, player)`。
+    /// `soldier_id` 是 `FunctionInfo.owner_id`；`owner_of` 由实际 `SoldierManager` 提供。
+    /// 先判 `corrected_function` 是否为 `Some`，再查 owner；缺归属直接返回，不把士兵 ID 当玩家。
+    /// `Some("")` 是可记录的空文本。原版错误 tag 会 panic，本接线保留返回 `false` 的既有差异。
     pub fn handle_function_info_event(
         &mut self,
-        player_id: i32,
-        text: Option<String>,
-        color: u32,
+        soldier_id: u32,
+        corrected_function: Option<String>,
+        owner_of: impl FnOnce(u32) -> Option<u32>,
         tag: u64,
     ) -> bool {
         if tag != EVENT_FUNCTION_INFO_TAG {
             return false;
         }
-        match text {
-            None => false,
-            Some(t) => self.on_function_info(t, color, player_id),
-        }
+        let Some(text) = corrected_function else {
+            return false;
+        };
+        let Some(player_id) = owner_of(soldier_id) else {
+            return false;
+        };
+        self.on_function_info(text, player_id, soldier_id)
     }
 
     /// **我方探针的幂等口**（原版没有）：`interaction_selftest` 每次从头开始。
@@ -336,7 +334,7 @@ impl History {
         self.entries.is_empty()
     }
 
-    /// 只读遍历（原版**没有**观测到任何读取点，见模块文档）。
+    /// 按追加顺序读取完整历史；原版 UI 反向遍历同一份表，名字与颜色实时查询。
     pub fn entries(&self) -> &[FunctionData] {
         &self.entries
     }
@@ -393,17 +391,17 @@ mod inline_tests {
     fn handler_gates_match_the_three_x86_checks() {
         let mut h = History::new();
         // 闸①：tag 不是 35 ⇒ 原版 panic（0x3f0e60 → 0x3f0fee），本模型返回 false
-        assert!(!h.handle_function_info_event(1, Some("x".into()), 0, 33 | 0x8000_0000_0000_0000));
+        assert!(!h.handle_function_info_event(1, Some("x".into()), |_| Some(229), 33 | 0x8000_0000_0000_0000));
         assert!(h.is_empty());
         // 闸②：Option<String> 是 None ⇒ 原版直接 return（0x3f0e6e / 0x3f0e72）
-        assert!(!h.handle_function_info_event(1, None, 0, EVENT_FUNCTION_INFO_TAG));
+        assert!(!h.handle_function_info_event(1, None, |_| Some(229), EVENT_FUNCTION_INFO_TAG));
         assert!(h.is_empty());
-        // 闸③：进
-        assert!(h.handle_function_info_event(7, Some("sin(x)".into()), 0x00ff_0000, EVENT_FUNCTION_INFO_TAG));
+        // 闸③：士兵查得玩家；Windows +0x18 是玩家 ID，不是旧推断的 RGB。
+        assert!(h.handle_function_info_event(7, Some("sin(x)".into()), |_| Some(229), EVENT_FUNCTION_INFO_TAG));
         assert_eq!(h.len(), 1);
-        assert_eq!(h.entries()[0], FunctionData::new("sin(x)", 0x00ff_0000, 7));
+        assert_eq!(h.entries()[0], FunctionData::new("sin(x)", 229, 7));
         // 不去重：同一条再来一次就是两条
-        assert!(h.handle_function_info_event(7, Some("sin(x)".into()), 0x00ff_0000, EVENT_FUNCTION_INFO_TAG));
+        assert!(h.handle_function_info_event(7, Some("sin(x)".into()), |_| Some(229), EVENT_FUNCTION_INFO_TAG));
         assert_eq!(h.count_of("sin(x)"), 2);
         // 发方向：一条也不发
         assert_eq!(h.outbox_len(), 0);

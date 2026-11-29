@@ -159,8 +159,10 @@ fn shooting_a_teammate_costs_exactly_as_much_as_a_kill_gains() {
     only_enemy.entities.retain(|e| e.id == 1);
     let s = evaluate(&line, &only_enemy, 0.5);
     assert_eq!((s.kills, s.friendly), (1, 0));
-    assert!((s.score - (1_000_000.0 - 0.01)).abs() < 1.0,
-        "命中一个敌人 ≈ +1e6（2e6 − dist 1e6 − V²/100），实得 {}", s.score);
+    // 原候选 1 + offset Add/Const 2 = V3。原 Windows 尾段 RVA 0x1376a7
+    // 实测 V3 的复杂度罚项是 0.09，见 fixtures/windows_normal_fitness_truth.json。
+    assert!((s.score - (1_000_000.0 - 0.09)).abs() < 1e-9,
+        "命中一个敌人 = 2e6 − dist 1e6 − 修正后 V3²/100，实得 {}", s.score);
 
     // 只打到自己人：同样的 2e6，符号相反
     let mut only_friend = sit.clone();
@@ -172,7 +174,8 @@ fn shooting_a_teammate_costs_exactly_as_much_as_a_kill_gains() {
     // 两个都打到 ⇒ 净命中 0，只剩 −1e6 的基准
     let s = evaluate(&line, &sit, 0.5);
     assert_eq!((s.kills, s.friendly, s.net_hits()), (1, 1, 0));
-    assert!((s.score - (-1_000_000.0 - 0.01)).abs() < 1e-6, "净 0 时应当只剩基准价，实得 {}", s.score);
+    assert!((s.score - (-1_000_000.0 - 0.09)).abs() < 1e-9,
+        "净 0 时保留原 Windows V3 无命中基准（位型 c12e84802e147ae1），实得 {}", s.score);
 }
 
 #[test]

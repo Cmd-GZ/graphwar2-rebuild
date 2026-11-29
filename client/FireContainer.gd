@@ -1,1 +1,1 @@
-src/views/FireContainer.gd
+extends "res://src/views/FireContainer.gd"

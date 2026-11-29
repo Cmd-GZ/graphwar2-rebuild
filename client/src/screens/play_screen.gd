@@ -143,9 +143,9 @@ static func assign_colors(team_keys: Array[int], seed_value: int) -> Array[Color
 		out.append(picked)
 	return out
 
-## 顶栏三个「查看函数」档位（原版三张图，`docs/121` §4.3：`view_single_function` 在
-## `.tscn`/`.so` 里都没有引用点，但图标确实存在；顺序按语义排 single→recent→all）。
-const VIEW_MODES := ["view_single_function", "view_recent_functions", "view_all_functions"]
+## Windows 2.0.60 has two modes (toggle 0x180192820; TextureLoader 0x180179b93).
+## The unused single-function texture does not add a third controller state.
+const VIEW_MODES := ["view_recent_functions", "view_all_functions"]
 
 ## 真 `GraphwarPlane`（`src/_scaffold/graphwar_plane_class.rs`）。类型是 `Control`：
 ## 它是**运行时注册**的扩展类，GDScript 里写 `GraphwarPlane` 会在解析期就要求扩展已加载。
@@ -165,6 +165,9 @@ var _ring_base := {}
 var _nodes_error := ""
 ## 当前那条曲线（= 原版 `GraphwarFunctionManager` 里那条 `FunctionEntry`）。
 var _curve_player := -1
+## Real FunctionPoints and FunctionActive can arrive separately. Hold their
+## data until both setters for the current calculation batch have arrived.
+var _online_curve_data := {}
 var _curve_total := 0
 var _curve_tick := 0.0
 var _curve_final_tick := 0.0
@@ -190,7 +193,9 @@ var _plane_aspect: AspectRatioContainer
 var _left_grid: GridContainer
 var _right_grid: GridContainer
 var _keys: Array[Button] = []
-var _view_mode := 1
+var _input_keys_enabled := true
+var _view_mode := 0
+var _function_history_bridge: RefCounted = null
 var _muted := false
 
 # --- 对局状态（界面侧） ---
@@ -323,6 +328,8 @@ var _replay_mode := false
 ## 局面机归 `src/graphwar_replay_player.rs`，模式字符串 → 档位那张表归驱动，见 §59）。
 var _replay: GwReplayDriver = null
 var _replay_path := ""
+var _media_export_active := false
+var _media_export_controls := {}
 var _replay_bar: HBoxContainer = null
 var _replay_progress: ProgressBar = null
 var _replay_label: Label = null
@@ -458,11 +465,10 @@ func build() -> void:
 	_fx_button = _node(B + "/FxContainer/AspectRatioContainer/FxTextureButton")
 	_offset_label = _node(B + "/OffsetContainer/OffsetLabel")
 
-	# `ViewFunctionsLabel` 在 `.tscn` 里带着一段**示例文本**（原版控制器运行时会改）。
-	# 原版对局屏默认不显示它（`_show_function_overlay == false`）；实例化后必须自己关掉，
-	# 否则棋盘上会印着 "player 1: f(x) = 3x+234"（那是 `.tscn` 里的占位串）。
+	# Original recent mode clears the label (Windows process 0x180196186).
+	# Clear the scene's sample text without inventing another visibility mode.
 	if _view_functions_label != null:
-		_view_functions_label.visible = false
+		_view_functions_label.clear()
 
 	# 函数输入框：`.tscn` 里这个节点是**原版类型** `GraphwarFunctionInput`（Rust 类，自绘）。
 	# ⚠️ **遗留**：`client/tools/selftest.gd:1352` 对它有既有断言（`as GwFunctionInput` +
@@ -495,12 +501,7 @@ func build() -> void:
 		for c in g.get_children():
 			if c is Button:
 				_keys.append(c as Button)
-	# `YButton(y)`：原版 Normal/DiffEq 两种模式下都恒为 disabled（`docs/92` §4.10 观测）。
-	if _right_grid != null:
-		var y := _right_grid.get_node_or_null("YButton") as Button
-		if y != null:
-			y.disabled = true
-			y.tooltip_text = "原版里这颗键在 Normal/DiffEq 两种模式下都恒为 disabled（原因未知，docs/92 §8）"
+	_refresh_y_key()
 
 	# 装 6 个真节点（平面本身是 `.tscn` 里的节点 ⇒ 这里只装它下面的绘制层）。
 	_install_plane_nodes()
@@ -509,6 +510,7 @@ func build() -> void:
 	_effects = GwEffectLayer.new()
 	_effects.name = "EffectLayer"
 	_effects.bind(_fx)
+	_effects.started.connect(_on_effect_started)
 	if _plane != null:
 		_plane.add_child(_effects)
 	if _plane != null:
@@ -527,16 +529,8 @@ func build() -> void:
 	#    `BaseButton` 的 `pressed` 信号同名，`.pressed.connect()` 会解析到那个方法上。
 	if _fire_button != null:
 		_fire_button.connect("pressed", Callable(self, "_on_fire_pressed"))
-	# ③ 回放三颗播放键：`.tscn` 的 `input_text` 就是原版的命令字面量（`⏮︎` / `play_pause` / `⏭`）。
-	#    这三条**不走命令总线**（`app.gd` 对它们是占位提示）⇒ 直接接本屏播放器。
-	var replay_cmds := {
-		"⏮︎": GwCommands.KEY_PREV, "play_pause": GwCommands.PLAY_PAUSE, "⏭": GwCommands.KEY_NEXT,
-	}
-	if _replay_left != null:
-		for n in _replay_left.find_children("*", "GraphwarButton", true, false):
-			var txt := String(n.get("input_text"))
-			if replay_cmds.has(txt):
-				n.connect("pressed", Callable(self, "_on_replay_button").bind(replay_cmds[txt]))
+	# ③ 回放三键的原版 input_text 已由 ① 送到 App.command → replay_command。
+	#    不再另接 pressed：否则同一点击会在命令总线与本屏各执行一次。
 
 	# ---------------- 我方自造的两块（原版没有，见各自的注释） ----------------
 	# 回放进度条：原版回放界面没有这条（`docs/133` §4.2）。永不显示。
@@ -592,6 +586,10 @@ func _isolate_extra_options_feedback() -> void:
 			continue
 		for c in nd.get_signal_connection_list("item_rect_changed"):
 			var cb: Callable = c["callable"]
+			# Only the four recovered scripts use this handler. A scripted Control
+			# can also own the engine's _size_changed connection; preserve it.
+			if cb.get_method() != "_on_size_changed":
+				continue
 			var obj: Object = cb.get_object()
 			if obj == null or obj == nd:
 				continue            # 引擎自己的 `Control::_size_changed` 不能摘
@@ -979,6 +977,7 @@ func on_net_disconnected() -> void:
 
 func _apply_layout_sizes() -> void:
 	apply_font_scale()
+	_refresh_function_list()
 
 ## 队伍固定在 x 两侧（`docs/105`：flip 由队伍决定，不靠几何猜）。
 func _spawn_position(team: int, slot: int) -> Vector2:
@@ -1170,6 +1169,13 @@ func _set_curve(points: PackedVector2Array, color: Color, player_id: int) -> voi
 	for i in _curve_total:
 		flat[i * 2] = points[i].x
 		flat[i * 2 + 1] = points[i].y
+	if _online_mode:
+		var record: Dictionary = _online_curve_data.get(player_id, {})
+		record["points"] = flat
+		record["color"] = _packed_color(color)
+		_online_curve_data[player_id] = record
+		_register_online_curve(player_id)
+		return
 	# 起飞 tick = **原版 `FunctionState` 的 `value+0x74`**（联机时来自
 	# `FunctionActive{active_tick}`，本样本 615；见 `_curve_active_tick()`）。
 	# 它决定这条弹道**开不开始画**：`GraphwarPlane::draw` 的在场谓词是
@@ -1183,27 +1189,25 @@ func _set_curve(points: PackedVector2Array, color: Color, player_id: int) -> voi
 		_curve_tick = _replay_curve_tick()
 		_plane.call("set_fractional_tick", _curve_tick)
 		_feed_curve()
-	elif _online_mode:
-		# **联机不摆时钟**：tick 轴由 `_drive_clock()` 每帧 `drive_frame()` 推、由
-		# `TickReply` 对齐（原版同一条链），这里只把已知的起飞 tick 灌进去。
-		# ⚠️ 以前这里摆成 `1.0` ⇒ `active_tick=0` 时当帧就"已飞 1 tick"，从第 1 个 tick
-		# 开始长——**那就是 T84 查出来的"多画了一条原版没有的弹道"**（`docs/06` §135.3/§137）。
-		# 这里**不**喂点：喂点由 `_drive_clock()` 每帧做（原版是 `draw` 尾部那段循环每帧跑）。
-		# 抢在 `FunctionActive` 之前喂一帧，等于拿"默认 active_tick=0"去判在场 —— 那正是
-		# 旧版多画一条弹道的机制之一。
-		_curve_tick = float(_plane.call("fractional_tick"))
 	else:
 		# 本地局：仍是墙钟（`_advance_curve`），等价于 `active_tick = 0` 且从第 1 个 tick 起。
 		_curve_tick = 1.0
 		_plane.call("set_fractional_tick", _curve_tick)
 		_feed_curve()
 
+func _register_online_curve(owner_id: int) -> void:
+	var record: Dictionary = _online_curve_data.get(owner_id, {})
+	if not record.has("points") or not record.has("active_tick") or _plane == null:
+		return
+	_plane.call("set_function_points", owner_id, record.points, int(record.active_tick), int(record.color))
+	_plane.call("use_shared_clock", true)
+	_feed_curve()
+
 ## 这条弹道的**起飞 tick**（原版 `GraphwarFunctionManager` 的 `FunctionState.value+0x74`）。
 ##
 ## 三条路径口径不同，各自有出处：
-## * **联机**：服务端 `FunctionActive{active_tick}` 是唯一真值（本样本 = **615**，
-##   `fixtures/frame_match_events.txt` [phase2]）。没收到那条事件前记 0 —— 原版
-##   `FunctionState` 的默认值也是 0，且那时本地 tick 已经远超窗口，照样不画。
+## * **联机**：only actual FunctionActive is used by _register_online_curve;
+##   the points are not registered into the live renderer before it arrives.
 ## * **回放**：留 **0**。回放喂给平面的 `fractional_tick` 本身就是"已揭示多少 tick"
 ##   （`_replay_curve_tick()` = 回放 tick − 事件里的 active_tick），再减一次就负了。
 ## * **本地局**：留 0（时钟从 1.0 起，等价于第 1 个 tick 开始长）。
@@ -1224,7 +1228,7 @@ func _replay_curve_tick() -> float:
 	var active := int(snap.get("active_tick", -1))
 	if active < 0:
 		return _curve_final_tick
-	var elapsed := float(int(snap.get("tick", 0)) - active)
+	var elapsed := float(snap.get("fractional_tick", snap.get("clock_tick", 0))) - float(active)
 	return clampf(elapsed, 0.0, _curve_final_tick)
 
 ## 回放每走一个 tick 就把曲线往前揭一格（暂停时**不动**）。
@@ -1274,11 +1278,9 @@ func _advance_curve(seconds: float) -> void:
 ## **每帧的时钟驱动**（原版 `GraphwarGameClient::process` → `drive_frame` 那条链）。
 ##
 ## 三条路径分开，`docs/06` §137 有每一条的证据与差别：
-## * **联机** = 原版口径：`GraphwarPlane::drive_frame(delta)` 按定步 16_666_666 ns 推
-##   `GraphwarTickHandler`（`0x519840`），再用 `TickReply{current_tick}` 把轴对齐到服务端
-##   （`docs/06` §60.2.1 的观测：不回这条时原版 S8 里没有弹道）。
-##   揭示量由平面自己按 `30·(fractional_tick − active_tick)` 算（`0x4b67a0`），
-##   本屏只负责"每帧喂一次点"。
+## * **联机** = session.poll advances the installed native TickHandler and applies
+##   actual TickReply observations. Plane only projects that same fractional tick;
+##   reveal remains `30·(fractional_tick − active_tick)` (0x4b67a0).
 ## * **回放** = 回放播放器给 tick（`_replay_advance_curve()`，口径不变）。
 ## * **本地局** = 仍是墙钟（`_advance_curve`，**未接 tick handler**，登记为差异）。
 func _drive_clock(delta: float) -> void:
@@ -1288,46 +1290,18 @@ func _drive_clock(delta: float) -> void:
 		_advance_curve(delta)
 		return
 	if _online_mode:
-		# **一台时钟**：`drive_frame` 推进平面那台 `GraphwarTickHandler`（`0x519840`），
-		# 并把这一帧产出的 `TickRequest` 条数留在平面里（`0x51849f call 0x3d3630` 那一泵的等价物）。
-		_plane.call("drive_frame", delta)
-		_online_poll_tick()
+		# Plane reads integer and fractional time separately from the installed
+		# handler. Only session.poll advances it; no float-to-integer projection.
 		_curve_tick = float(_plane.call("fractional_tick"))
+		_project_online_life()
 		if _curve_player >= 0:
 			_feed_curve()
 		return
 	_advance_curve(delta)
 
-## 联机时钟的两件事：**1 Hz 要 tick** + **收到 `TickReply` 就把轴拨过去**。
-##
-## 原版：`GraphwarTickHandler::tick`（`0x519840`）每 60 个 tick（= 1 s @ 60 Hz）发一条
-## `TickRequest`（`current_tick % 60 == 0`），服务端回 `TickReply{current_tick}`；
-## 客户端的 tick 轴**就是**这样对齐到服务端的（`docs/06` §60.2.1，`tools/match_serve.py`
-## 也是照这个行为实现的）。`FunctionActive.active_tick` 就长在这条轴上。
-## `TickRequest` 的节奏（T99 / `docs/06` §144）：真值 `GraphwarTickHandler::tick`（**`0x519840`**）
-## = 每 tick `accum += 16_666_666 ns`，**`tick % 60 == 0`** 时再发一条；连上时那条走
-## `handle_connected_to_server_event`（**`0x519630`**，不看载荷）。
-##
-## **T104 / `docs/06` §150 第③条**：这两条判据的**唯一持有者**是平面那台
-## `GraphwarTickHandler`（`GraphwarPlane::drive_frame` / `tick_connected`）；本函数只是消费者。
-## 改前 `GwFlowClock` 自己又握了一台（同源时钟 ×2）—— 因为平面把发件箱 `clear()` 丢了。
-## 现在平面把产出 drain 成计数（`take_tick_requests()`）：节奏判据仍然只有一份，
-## 且**跟着平面的 tick 走**（含 `TickReply` 把轴拨到服务端之后）。
-var _online_tick_synced := -1
-
-func _online_poll_tick() -> void:
-	if _online_session == null:
-		return
-	_flow_clock.note_frame()
-	var due := int(_flow_clock.note_requests(int(_plane.call("take_tick_requests"))))
-	for _i in due:
-		_online_session.send_tick_request()
-	# 收到 `TickReply{current_tick}` 就把 tick 轴拨过去（原版客户端对齐服务端 tick 轴那件事；
-	# 平面 `set_fractional_tick` 的读法见 `docs/06` §60.2.1 / §137）。
-	var cur := int(_online_room().get("current_tick", -1))
-	if cur >= 0 and cur != _online_tick_synced:
-		_online_tick_synced = cur
-		_plane.call("set_fractional_tick", float(cur))
+## Live TickRequests leave through GwNetSession.poll after the installed
+## TickHandler actually emits them. TickReply synchronizes that same handler;
+## this view never calculates request cadence or drives a second live counter.
 
 ## 画到第几个点 —— **读 `Line2D` 本身**（原版 `FunctionDrawer` 的 value 里那个"已写入数"，
 ## `docs/16` §40.3a），不是我们这边另记的账。
@@ -1650,9 +1624,17 @@ func _build_online_targets(room: Dictionary) -> void:
 	_target_entity_ids.clear()
 	for tid in ids:
 		var e: Dictionary = ents.get(int(tid), {})
-		positions.append(Vector2(float(e.get("x", 0.0)), float(e.get("y", 0.0))))
+		if not bool(e.get("has_position", false)):
+			continue
+		positions.append(Vector2(float(e["x"]), float(e["y"])))
 		_target_entity_ids.append(int(tid))
 	_targets.setup(positions)
+	for index in _target_entity_ids.size():
+		var eid: int = _target_entity_ids[index]
+		var state := _native_online_life(eid)
+		var alive := state == 1 if state != 2 else bool(_online_lives.get(eid, true))
+		if not alive:
+			_targets.destroy(index)
 	if not ids.is_empty():
 		_status("联机靶子 %d 个（实体 id %s）" % [ids.size(), str(_target_entity_ids)])
 
@@ -1696,6 +1678,20 @@ func _refresh_mode_indicators() -> void:
 		# DiffEq：同位置换成 dy/dx 图标（原版 FxTextureButton 的图标切换，docs/92 §4.10）
 		_fx_button.icon = GwIcons.get_icon("dx_dy_option")
 	_names_button.icon = GwIcons.get_icon("view_names" if _show_names else "hide_names")
+	_view_func_button.icon = GwIcons.get_icon(VIEW_MODES[_view_mode])
+	_refresh_y_key()
+
+func _refresh_y_key() -> void:
+	if _right_grid == null:
+		return
+	var y := _right_grid.get_node_or_null("YButton") as Button
+	if y == null:
+		return
+	var app_node := app()
+	var ode := app_node != null and int(app_node.state.function_mode) == GwModes.Function.DIFFEQ
+	# Windows process 0x180196c67..196cda reads FunctionMode and sets
+	# disabled = mode XOR 1; the existing replay input gate still takes priority.
+	y.disabled = not _input_keys_enabled or not ode
 
 # ---------------------------------------------------------------- 输入与开火
 
@@ -1866,7 +1862,8 @@ func fire() -> bool:
 		return true                      # 联机：请求发出去了就算"交出去"
 	var team := int(active_soldier.team)
 	var direction := 1.0 if team == 0 else -1.0     # 队伍固定在两侧（docs/105）
-	var result := GwCore.calculate_path(expr, active_soldier.pos, direction)
+	var result := GwCore.calculate_path(expr, active_soldier.pos, direction,
+		"ode" if int(app_node.state.function_mode) == 1 else "normal")
 	if not bool(result.ok):
 		_status("弹道算不出来：%s" % String(result.note))
 		return false
@@ -1961,6 +1958,7 @@ func _reset_shot_state() -> void:
 	_shot_in_flight = false
 	_pending_shot = {}
 	_judged = {}
+	_online_curve_data.clear()
 	_flow.reset()                     # 生命周期 + 回合计数一起归零（Rust）
 	_match_state.reset()              # 对局状态机回 `Setup`（Rust）
 	_bot.disarm()                     # AI 闸门（Rust）
@@ -1969,14 +1967,13 @@ func _reset_shot_state() -> void:
 	if _effects != null:
 		_effects.clear()
 	_clear_curve()                    # 曲线 + tick 一起归零（幂等）
-	# tick 对齐状态跟着新局重置（`_online_poll_tick`）。原版连上服务器时会**立刻**发一条
-	# `TickRequest`（`handle_connected_to_server_event` **`0x519630`**，不看载荷）。
-	# T104 起这条也走平面那台时钟（`GraphwarPlane::tick_connected()`）—— 它是 `0x519630` 的
-	# 唯一接线点；改前在 `GwFlowClock` 里还有第二份同源实现（`docs/06` §150 第③条）。
 	_flow_clock.reset()
-	if _online_mode and _online_session != null and int(_plane.call("tick_connected")) > 0:
-		_online_session.send_tick_request()
-	_online_tick_synced = -1
+	if _plane != null:
+		_plane.call("use_shared_clock", _online_mode and not _replay_mode)
+	if _effects != null:
+		_effects.use_shared_clock(_online_mode or _replay_mode)
+	# The native accepted-NewConnection handler emits the initial TickRequest.
+	# Session.poll forwards it; rebuilding this view must not send it again.
 
 ## 把 `_soldiers` 摊成"每玩家一张士兵表"，交给回合轮转（`docs/143` §6）。
 ##
@@ -2129,6 +2126,10 @@ func _finish_round() -> void:
 func _spawn_effect(kind: String, pos: Vector2) -> void:
 	if _effects != null:
 		_effects.spawn(kind, pos)
+	else:
+		_on_effect_started(kind, pos)
+
+func _on_effect_started(kind: String, pos: Vector2) -> void:
 	_fx_log.append({"kind": kind, "x": float(pos.x), "y": float(pos.y)})
 	var sound := String(SFX_FOR_EFFECT.get(kind, ""))
 	if sound == "":
@@ -2191,7 +2192,8 @@ func bot_take_turn() -> bool:
 			"team": int(s.team), "alive": bool(s.alive)})
 	var expr := _bot.aim_expression(shooter.pos, int(shooter.team), targets)
 	var direction := 1.0 if int(shooter.team) == 0 else -1.0
-	var result := GwCore.calculate_path(expr, shooter.pos, direction)
+	var result := GwCore.calculate_path(expr, shooter.pos, direction,
+		"ode" if int(app().state.function_mode) == 1 else "normal")
 	if not bool(result.ok):
 		_status("AI 的弹道算不出来：%s" % String(result.note))
 		return false
@@ -2622,6 +2624,8 @@ func _begin_replay(path: String) -> void:
 	# 留在容器里的模块实例会一直带着（跨局残留，T117 §164.7 遗留 3）。
 	_turn_driver.call("online_begin_match")
 	_replay = null
+	_media_export_active = false
+	_media_export_controls.clear()
 	_replay_mode = false
 	_running = false
 	_replay_shot_status = ""
@@ -2654,6 +2658,9 @@ func _begin_replay(path: String) -> void:
 		_replay_progress.value = 0.0
 		_running = false
 		return
+	if not drv.activate():
+		notify("回放时钟不可用")
+		return
 	_replay = drv
 	_replay_mode = true
 	_running = true
@@ -2674,21 +2681,8 @@ func _begin_replay(path: String) -> void:
 	# 回放不做胜负判定（录像自己会发 `GameStateInfo{EndingGame}`），这里只占位。
 	_rules = GwLevelRules.new()
 	_rules.from_versus(0)
-	# ---- 载入即**暂停**（原版行为，`docs/06` §53.4 ④ 观测：进屏 45 s 只变 270 px）----
-	#
-	# 两件事：
-	# ① **不调 `play()`** —— `ReplayPlayer::new` 的 `playing` 本来就是 false，
-	#    以前是本函数末尾一句 `_replay.play()` 把它打开的（我方自定交互）。
-	# ② 时钟放到**载入态**那个 tick：`ReplayDriver::with_replay` 停的是 `first_tick`（=1），
-	#    而 `PosInfo` 全部在 tick 6 ⇒ tick 1 时 `actors()` 是空的（士兵/靶子一个都没有）。
-	#    真帧上原版载入态**有**士兵、靶子、名字标签，且底部函数文本 = 第 1 发
-	#    （`x+2sin(20x)` / `- 3.694`，tick 550 的 `FunctionInfo`），而**没有弹道**
-	#    （`FunctionActive.active_tick` = 615）⇒ 载入 tick ∈ [550, 615)。取"第 1 个结算批的
-	#    `exec_tick`"（本样本 = 558）是**推断**，缺 frida 冻 tick 的证据（§53.5 第 2 条）。
-	var load_tick := _replay_load_tick()
-	if load_tick != int(_replay.tick()):
-		_replay.seek(load_tick)
-	_replay.pause()
+	# activate 已执行原版 start_client_to_replay 的 next-checkpoint + pause。
+	# 普通 process 的 <= 与导航 inject 的 < 分别由原版注入器维护；UI 不再造检查点/时钟。
 	_realize_replay_state()
 	_set_replay_layout(true)
 	_replay_sync_bottom_text()
@@ -2697,19 +2691,6 @@ func _begin_replay(path: String) -> void:
 	# **不弹气泡**：原版进回放屏什么都不弹（真帧底部只有 `f(x) =` 那一行）；以前这句
 	# 自造的 `notify()` 会在底部中央留一条 5 s 的橙色提示（实测 6117 px 的白/橙像素），
 	# 属于"多出来的元素"。诊断信息仍走隐藏的 `_status()`（`_status_label` 永不显示）。
-
-## 载入态那个 tick（见 `_begin_replay()` 的注释）。
-##
-## 有结算批 ⇒ 取第 1 批的 `exec_tick`（"第一批执行完"这一拍：布局/外观/位置都已落地，
-## 弹道还没开始揭示）；切不出批 ⇒ 退回 `first_tick`（不假装知道）。
-func _replay_load_tick() -> int:
-	if _replay == null:
-		return 1
-	var fits: Array = _replay.batches()
-	if fits.is_empty():
-		return int(_replay.first_tick())
-	var b: Dictionary = fits[0]
-	return int(b.get("exec_tick", b.get("start_tick", _replay.first_tick())))
 
 ## 底部那一行：**大号函数文本**（原版回放屏底部中间那一串）+ 修正常数（右下角）。
 ##
@@ -2727,24 +2708,26 @@ func _replay_sync_bottom_text() -> void:
 	if _input.text != text:
 		_input.text = text
 	_input.key_input(GwCommands.KEY_END)      # 光标到末尾（原版载入态光标就在末尾）
+	_refresh_function_list()
 
 ## 主循环里的回放推进（`_process` 的回放分支）。
 ##
-## 一行调用：**推进在 Rust**（定步累加器 + 每 tick 一次泵，`docs/16` §56）。
-func _replay_tick(delta: float) -> void:
-	if _replay == null:
+## 推进在 Rust：原版播放器先取共享 TickHandler 快照并派发事件，
+## 随后客户端按 Instant 时钟追赶，每 tick 一次泵；视图不以 delta 推回放时钟。
+func _replay_tick(_delta: float) -> void:
+	if _replay == null or _media_export_active:
 		return
-	var report: Dictionary = _replay.advance_dt(delta)
+	var report: Dictionary = _replay.process_frame()
 	_apply_replay_events(report)
+	_replay_sync_bottom_text()
 	_replay_advance_curve()
 	_update_replay_ui()
 
 ## 执行一次驱动报告：**只看 Rust 给的"该重画哪层"三个标志摆节点，不再看事件名**。
 ##
 ## 旧实现自己遍历事件数组、按 `kind` 决定要不要重摆实体/障碍/弹道（24 行 match）。
-## 那张表现在在 `ReplayDriver::mark_dirty()`（`docs/16` §56.4）——"事件类型 → 视图动作"
-## 本身**不是**游戏流程，但它与"谁消费事件"绑在一起，绑在 Rust 里就不会再出现
-## "GDScript 也有一份消费顺序"这种双份真理。
+## 映射现在位于 ReplayHost::dispatch_replay_event；结算批编号也来自实际派发的文件序号。
+## 这些报告描述已发生的派发；GDScript 只更新视图，不维护另一份事件消费顺序。
 func _apply_replay_events(report: Dictionary) -> void:
 	if bool(report.get("dirty_layout", false)):
 		_replay_sync_layout()
@@ -2771,9 +2754,8 @@ func _realize_replay_state() -> void:
 ## 画"当前局面里最近的一发"。
 ##
 ## 回放里没有点序列（`FunctionPoints` 只有 `start_x/start_y/end_x`），所以这条弹道只能
-## **用内核按（起点 + 函数文本 + 队伍方向）重算** —— 那就是唯一的真值路径；算不出来
-## （例如微分方程局，`GwCore.calculate_path` 只跑 `Mode::Normal`）就清空并说明原因，
-## 不拿界面预览折线冒充（`docs/133` §4.5）。
+## **用内核按起点、函数文本、队伍方向及回放的 Normal/ODE 模式重算**；
+## 内核计算失败时清空并说明原因，不把界面预览折线作为回放弹道（`docs/133` §4.5）。
 func _replay_draw_last_shot() -> void:
 	var shot: Dictionary = _replay.last_shot() if _replay != null else {}
 	if shot.is_empty():
@@ -2925,38 +2907,36 @@ func _update_replay_ui() -> void:
 	]
 	_update_replay_pause_icon()
 
-## 左侧三颗播放键（prev / play_pause / next）。**我们自定的接线**，见 `docs/133` §4.3。
-##
-## 播放控制也在 Rust（`ReplayDriver::toggle/step_event/step_back_event`）：
-## 跳转 = 从头重放（保证局面恒等于 `state_at(tick)`，不留增量漂移）。
-func _on_replay_button(cmd: String) -> void:
+## App 命令总线的唯一回放入口；恢复控件的原版 input_text 无需另接 pressed。
+## 检查点选择/跳完暂停有原版证据（fixtures/replay_clock_observations.tsv:351–358）；
+## 导航由原版注入器执行；视图读取同一 ReplayState 和客户端原版 manager/clock。
+func replay_command(cmd: String) -> void:
 	if not _replay_mode or _replay == null:
-		_status("当前不是回放模式")
 		return
 	match cmd:
 		GwCommands.PLAY_PAUSE:
 			_replay.toggle()
 		GwCommands.KEY_PREV:
-			_replay.pause()          # 步进 = 停在那一拍（原版 pause 图标 stays ▶）
-			_replay.step_back_event()
+			_replay.go_to_previous_checkpoint()
 			_realize_replay_state()
 		GwCommands.KEY_NEXT:
-			_replay.pause()
-			_replay.step_event()
+			_replay.go_to_next_checkpoint()
 			_realize_replay_state()
+		_:
+			return
 	_replay_sync_bottom_text()
+	_replay_advance_curve()
 	_update_replay_ui()
+	_status(_replay_status_text())
 
 ## 回放模式下把输入类控件**显式禁用**（而不是"按了没反应"）。
 func _set_replay_input_enabled(enabled: bool) -> void:
+	_input_keys_enabled = enabled
 	for b in _keys:
 		if b == null:
 			continue
-		# YButton(y) 在原版**两种模式下都恒为 disabled**（docs/92 §4.10 观测），
-		# 恢复输入时不能把它一起开回来（自检有这条断言）。
-		if String(b.name) == "YButton":
-			continue
 		b.disabled = not enabled
+	_refresh_y_key()
 	if _fire_button != null:
 		_fire_button.disabled = not enabled
 	if _input != null and not enabled:
@@ -2977,6 +2957,10 @@ func replay_state() -> Dictionary:
 	return {
 		"mode": _replay_mode,
 		"tick": int(snap.tick),
+		"clock_tick": int(snap.clock_tick),
+		"fractional_tick": float(snap.fractional_tick),
+		"checkpoints": snap.checkpoints,
+		"clip_checkpoints": snap.clip_checkpoints,
 		"first_tick": int(snap.first_tick),
 		"last_tick": int(snap.last_tick),
 		"cursor": int(snap.cursor),
@@ -3022,9 +3006,53 @@ func replay_seek_for_test(target_tick: int) -> void:
 	_replay.seek(target_tick)
 	_realize_replay_state()
 
-## 自检用：按一下播放键（走 `_on_replay_button`）。
+## 媒体控制器只使用本播放器的两张原版表；静音由媒体控制器临时处理。
+func media_export_begin(summary: bool) -> Dictionary:
+	if _replay == null or not _replay_mode or _media_export_active:
+		return {"ok": false, "error": "没有可导出的回放"}
+	var clips: PackedInt64Array = _replay.clip_checkpoints()
+	var end_tick := int(clips[clips.size() - 1]) if summary and not clips.is_empty() \
+		else int(_replay.get_next_clip_checkpoint(_replay.tick()))
+	if end_tick < 0:
+		return {"ok": false, "error": "没有下一个回放片段"}
+	_replay.pause()
+	_media_export_active = true
+	_media_export_controls = {"left": _replay_left.visible, "right": _replay_right.visible}
+	_replay_left.hide()
+	_replay_right.hide()
+	if summary:
+		_replay.go_to_first_checkpoint()
+	_realize_replay_state()
+	_replay_sync_bottom_text()
+	return {"ok": true, "end_tick": end_tick, "error": ""}
+
+func media_export_step(summary: bool) -> bool:
+	if not _media_export_active or _replay == null:
+		return false
+	var before := int(_replay.tick())
+	if summary:
+		_replay.go_to_next_checkpoint()
+	else:
+		_replay.go_to_next_tick()
+	_realize_replay_state()
+	_replay_sync_bottom_text()
+	_replay_advance_curve()
+	return int(_replay.tick()) != before
+
+func media_export_end() -> void:
+	if not _media_export_active:
+		return
+	_media_export_active = false
+	if _replay != null:
+		_replay.pause()
+	_replay_left.visible = bool(_media_export_controls.get("left", false))
+	_replay_right.visible = bool(_media_export_controls.get("right", false))
+	_media_export_controls.clear()
+	_update_replay_ui()
+
+## 自检用：按一下播放键（走与 App 相同的 replay_command）。
 func replay_press_for_test(cmd: String) -> void:
-	_on_replay_button(cmd)
+	replay_command(cmd)
 
 # ---------------------------------------------------------------- 联机模式（docs/139）
 #
@@ -3040,6 +3068,15 @@ func replay_press_for_test(cmd: String) -> void:
 # 谁是"我"：`session.my_player_id`（服务端 `PlayerInfo` 给的 —— 本仓库已补，`docs/139` §4）。
 # 拿不到时（旧服务端 / 自检里的假服务器）降级成"按 `TurnInfo` 里的玩家假定"，
 # 并在状态行里写明"不知道我是谁"。
+
+## Construct the session's modules before its first network frame, as in the
+## original GameClient::new. Doing this on first TurnInfo erases that very turn.
+func prepare_online_session(session: GwNetSession) -> void:
+	_turn_driver.online_begin_match()
+	_online_turn_session = session
+	_online_turn_mismatches = 0
+	_online_turn_last = {}
+
 
 ## 联机开局：把**服务端那一份**战场搬进界面。
 ##
@@ -3077,7 +3114,7 @@ func _begin_online(app_node) -> void:
 	_last_verdict = {}
 	_reset_shot_state()
 	_clear_curve()
-	_sync_entities()                  # 服务端的 `Match` 里只有士兵，没有靶子（docs/117）
+	_sync_entities()                  # Clear the previous view before applying actual server entities.
 	_rebuild_pid_index(room)
 	_build_online_soldiers(room, app_node)
 	_build_online_obstacles(room)
@@ -3131,8 +3168,8 @@ func _online_subscribe(session: GwNetSession) -> void:
 	_online_session = session
 	if changed:
 		# 换了一条连接 = 换了一局：上一局的生死/特效/弹道记录一律作废。
-		# （同一条连接上 `begin_match()` 会被调两次，那时这些记录要留着 —— 不然
-		#  第一次重建之后收到的 `LifeQueuedDeath` 会在第二次重建时被抹掉。）
+		# Shared-Life/LifeInfo projections survive repeated view initialization
+		# on the same connection; a new session clears them.
 		_online_lives.clear()
 		_online_effects.clear()
 		_online_shot = {}
@@ -3158,8 +3195,9 @@ func _rebuild_pid_index(room: Dictionary) -> void:
 	var players: Dictionary = room.get("players", {})
 	var ids := players.keys()
 	ids.sort()
-	for i in ids.size():
-		_pid_index[int(ids[i])] = i
+	for pid in ids:
+		if int((players[pid] as Dictionary).get("connection_id", -1)) >= 0:
+			_pid_index[int(pid)] = _pid_index.size()
 
 ## 士兵：**服务端 `entities` 里 `kind == "soldier"` 的那些**（`PosInfo` 给坐标、
 ## `TeamInfo` 给队伍、`SoldierInfo` 给归属、`LifeInfo` 给生死）。
@@ -3183,7 +3221,9 @@ func _build_online_soldiers(room: Dictionary, app_node) -> void:
 	ids.sort()                  # 服务端的下发顺序不保证；固定顺序让自检可复现
 	for eid in ids:
 		var e: Dictionary = entities[eid]
-		if String(e.get("kind", "")) != "soldier":
+		# The official server can retain SoldierInfo/LifeInfo without any PosInfo.
+		# Such records have no drawable/collidable position; (0,0) is not evidence.
+		if String(e.get("kind", "")) != "soldier" or not bool(e.get("has_position", false)):
 			continue
 		var pid := int(e.get("player_id", -1))
 		if not _pid_index.has(pid):
@@ -3193,12 +3233,10 @@ func _build_online_soldiers(room: Dictionary, app_node) -> void:
 			teams.append(int(e.get("team", 0)))
 			colors = assign_colors(teams, 1)
 		var pi := int(_pid_index[pid])
-		# 生死：会话模型里的 `alive` 优先；但 `LifeQueuedDeath` 不会被 `GwNetSession` 落进
-		# `entities`（它只认 `LifeInfo`），所以再用本界面记下的那份广播覆盖一次
-		# （否则同一条连接上第二次 `begin_match()` 会把刚死的人复活，`docs/139` §4）。
-		var alive := bool(e.get("alive", true))
-		if _online_lives.has(int(eid)):
-			alive = bool(_online_lives[int(eid)])
+		# Raw LifeInfo may have been ignored by the native pending guard. Only
+		# its already-dispatched/committed state is authoritative for the view.
+		var state := _native_online_life(int(eid))
+		var alive := state == 1 if state != 2 else bool(_online_lives.get(int(eid), true))
 		_soldiers.append({
 			"name": _online_player_name(pi, pid, app_node),
 			"team": int(e.get("team", 0)),
@@ -3306,9 +3344,18 @@ func _apply_online_turn(room: Dictionary) -> void:
 	var turn: Dictionary = room.get("turn", {})
 	_online_turn_player = int(turn.get("player_id", -1))
 	_online_soldier = int(turn.get("soldier_id", -1))
+	# Simultaneous turns announce one slot per player. The recovered TurnManager
+	# retains them all; the last network packet alone cannot select our input slot.
+	var native_turns: Dictionary = _turn_driver.online_turn_state()
+	if bool(native_turns.get("found", false)) and int(native_turns.get("mode", 0)) != 0:
+		var entities: Dictionary = room.get("entities", {})
+		for sid in native_turns.get("soldiers", []):
+			var entity: Dictionary = entities.get(int(sid), {})
+			if int(entity.get("player_id", -1)) == _my_player_id:
+				_online_turn_player = _my_player_id
+				_online_soldier = int(sid)
+				break
 	_active = int(_pid_index.get(_online_turn_player, 0))
-	# 读核对（**不改行为**）：容器里那一台的两个 getter 与线上载荷是否对得上
-	# （`docs/06` §161；T104 §150.3.4 的"只写不读"——界面取数源仍是 `room["turn"]`）。
 	_online_turn_check()
 	# 新回合 ⇒ 计时归零（`TurnClock::restart`；时长档位来自服务端 `TimeModeInfo`）。
 	_turn_clock.restart()
@@ -3422,10 +3469,12 @@ func _on_online_message(kind: String, body: Dictionary) -> void:
 		return
 	match kind:
 		"NameInfo", "SkinGraphicsInfo", "FaceGraphicsInfo", "HatGraphicsInfo", "ColorInfo":
-			# 这五条改的是"实体的外观事实"（名字 / 三张图 / 颜色），消费者是 `_sync_entities()`。
-			# 它们**晚于** `begin_match()` 到（见本函数下面 PosInfo 的处理同理）⇒ 收到就重摆一次。
-			# 原版对应的是 `EntityDrawer` 订阅 graphics/name/color 事件后自己重画（`docs/16` §44）。
+			# Both actor graphics and history resolve live manager metadata.
 			_refresh_plane()
+			_refresh_function_list()
+		"FunctionModeInfo":
+			call_deferred("_refresh_mode_indicators")
+			call_deferred("_refresh_function_list")
 		"PlayerInfo":
 			# 会话侧已经判过"这条是不是给我的"（`GwNetSession._apply` 比对 connection_id），
 			# 这里只做镜像，不再自己判一次（免得出现两个真相源）。
@@ -3441,17 +3490,17 @@ func _on_online_message(kind: String, body: Dictionary) -> void:
 				_refresh_plane()
 				_status("联机：实体 %d 移动到 (%.2f, %.2f)"
 					% [eid, float(s.pos.x), float(s.pos.y)])
+			elif (_online_room().get("targets", []) as Array).has(eid):
+				_build_online_targets(_online_room())
+				_refresh_plane()
 		"LifeInfo":
-			# `LifeInfo{alive:false}` 是**回放**里的死亡记录（`docs/96` §4 的真相样本），
-			# 也是"复活"（`docs/123` §3.2）唯一能表达的形态 ⇒ 两种取值都认。
-			_online_apply_life(GwNetFrame.body_int(body, "entity_id", -1),
-				GwNetFrame.body_bool(body, "alive", true))
+			# Dispatch has already applied the original pending guard. Do not
+			# turn the raw wire boolean into a second independent Life setter.
+			_project_online_entity_life(GwNetFrame.body_int(body, "entity_id", -1))
 		"LifeQueuedDeath":
-			# 而**线上**的致死那一批是 `LifeQueuedDeath{entity_id, tick}` + `EffectInfo(DeathEffect)`
-			# （`docs/31` §1、`docs/43`）：我们的服务端照这个发（`src/game.rs::fire`），
-			# 它**不**发 `LifeInfo{alive:false}`。本客户端没有 tick 队列（收尸时刻未还原，
-			# `docs/30` §5），所以收到就按"已死"处理 —— **推断/自定**，写进 `docs/139` §5。
-			_online_apply_life(GwNetFrame.body_int(body, "entity_id", -1), false)
+			# A future death announcement is not a death now. Shared native Life
+			# commits at the actual integer deadline; real LifeInfo also projects it.
+			pass
 		"EffectInfo":
 			# 现在**真的画**（`docs/143` §1）：`GwEffectLayer` 是本轮新增的特效层。
 			# 位置与种类都来自服务端，本地只负责画与出声（音效自定，`docs/128` §4）。
@@ -3459,10 +3508,13 @@ func _on_online_message(kind: String, body: Dictionary) -> void:
 			var fx_pos := Vector2(GwNetFrame.body_float(body, "pos_x"),
 				GwNetFrame.body_float(body, "pos_y"))
 			_online_effects.append({
+				"id": GwNetFrame.body_int(body, "effect_id", -1),
 				"x": fx_pos.x, "y": fx_pos.y, "type": fx_type,
 				"tick": GwNetFrame.body_int(body, "start_tick", 0),
 			})
-			_spawn_effect(fx_type, fx_pos)
+			if _effects != null:
+				_effects.receive_at(fx_type, fx_pos, GwNetFrame.body_int(body, "effect_id", -1),
+					GwNetFrame.body_int(body, "start_tick", 0))
 		"TargetInfo", "EntityRemoved":
 			# 靶子层是 `GwTargetSet`（只存位置 + 生死）：`TargetInfo` 增、`EntityRemoved` 减，
 			# 两条都要求重建一次（原版 `GraphwarTargetManager` 收到就改表，`docs/131`）。
@@ -3487,7 +3539,7 @@ func _on_online_message(kind: String, body: Dictionary) -> void:
 			var so := _online_soldier_by_entity(owner_id)
 			if not so.is_empty():
 				_functions[int(so.player)] = GwNetFrame.body_str(body, "function")
-				_refresh_function_list()
+			_refresh_function_list()
 		"FunctionPoints":
 			# **弹道的唯一来源**：服务端只广播起点与终点 x（`docs/24` §6.1）。
 			_draw_online_shot(GwNetFrame.body_int(body, "owner_id", -1),
@@ -3502,13 +3554,17 @@ func _on_online_message(kind: String, body: Dictionary) -> void:
 			# 顺序无关（`FunctionPoints` 先到、`FunctionActive` 后到是常态）。
 			var aoid := GwNetFrame.body_int(body, "owner_id", -1)
 			var atick := GwNetFrame.body_int(body, "active_tick", 0)
-			if aoid >= 0 and _plane != null:
-				_plane.call("set_function_active_tick", aoid, atick)
-				_feed_curve()
+			if aoid >= 0:
+				var record: Dictionary = _online_curve_data.get(aoid, {})
+				record["active_tick"] = atick
+				_online_curve_data[aoid] = record
+				_register_online_curve(aoid)
 		"AddObstacle", "ClearObstacles", "QueueDestroyObstacle", "DestroyObstacle":
 			_build_online_obstacles(_online_room())
 			_refresh_plane()
 		"GameStateInfo":
+			if GwNetFrame.body_str(body, "game_state") == "CalculatingResults":
+				_online_curve_data.clear()
 			# 服务端判完了胜负：**线上原文是 `GameStateInfo{game_state:"EndingGame"}`**，
 			# 不是一条叫 `EndingGame` 的报文（`fixtures/frame_endgame_events.txt` 的
 			# `[phase3]` 末行；`docs/06` §77 更正 —— 这一支以前按事件名匹配，**从来没命中过**）。
@@ -3523,6 +3579,7 @@ func _on_online_message(kind: String, body: Dictionary) -> void:
 					_running = false
 				_status("联机：服务端宣布本局结束（`GameStateInfo{EndingGame}`）／当前弹道%s"
 					% ("还在飞，落地后收尾" if _shot_in_flight else "已落地"))
+			_refresh_function_list()
 		_:
 			pass
 
@@ -3531,6 +3588,30 @@ func _on_online_message(kind: String, body: Dictionary) -> void:
 ## **只翻 alive 位**（与 `docs/123` §2.2 的形状结论一致：不重建实体、不碰掩膜）。
 ## 联机下 `_refresh_plane()` 会把阵亡者从**绘制列表**里去掉（服务端在
 ## `src/game.rs::fire` 里也把它从 `Soldiers` 里 retain 掉了 —— 两边是同一件事）。
+func _native_online_life(eid: int) -> int:
+	if _online_session == null or _online_session.net_events == null:
+		return 2
+	return int(_online_session.net_events.call("life_alive", eid))
+
+func _project_online_entity_life(eid: int) -> void:
+	var state := _native_online_life(eid)
+	if state == 2:
+		return
+	var alive := state == 1
+	if not _online_lives.has(eid) or bool(_online_lives[eid]) != alive:
+		_online_apply_life(eid, alive)
+
+## Read the already committed native Life state, not the future announcement.
+## This only projects the view; session.room remains the received wire facts.
+func _project_online_life() -> void:
+	var ids: Array[int] = []
+	for soldier in _soldiers:
+		ids.append(int(soldier.get("entity_id", -1)))
+	for target in _target_entity_ids:
+		ids.append(int(target))
+	for eid in ids:
+		_project_online_entity_life(eid)
+
 func _online_apply_life(eid: int, alive: bool) -> void:
 	if eid < 0:
 		return
@@ -3539,6 +3620,14 @@ func _online_apply_life(eid: int, alive: bool) -> void:
 	if not s.is_empty():
 		s["alive"] = alive
 		_refresh_plane()
+	else:
+		var target_index := _target_entity_ids.find(eid)
+		if target_index >= 0:
+			if alive:
+				_targets.restore([target_index])
+			else:
+				_targets.destroy(target_index)
+			_refresh_plane()
 	_status("联机：实体 %d %s（场上还剩 %d 名士兵）" % [
 		eid, "存活" if alive else "阵亡", _alive_soldier_count()])
 
@@ -3584,7 +3673,8 @@ func _draw_online_shot(owner_id: int, start: Vector2, end_x: float) -> void:
 	var direction := 1.0
 	if end_x < start.x:
 		direction = -1.0
-	var result := GwCore.calculate_path(expr, start, direction)
+	var mode := "ode" if String(_online_room().get("function_mode", "")) == "DiffEqFunction" else "normal"
+	var result := GwCore.calculate_path(expr, start, direction, mode)
 	if not bool(result.ok):
 		_clear_curve()
 		_online_shot_status = "内核算不出这一发（%s）／ 函数 %s" % [String(result.note), expr]
@@ -3689,6 +3779,9 @@ func online_state() -> Dictionary:
 		"players": _pid_index.size(),
 		"soldiers": soldiers,
 		"alive_soldiers": _alive_soldier_count(),
+		"targets": _targets.snapshot(),
+		"target_entity_ids": _target_entity_ids.duplicate(),
+		"campaign_level": app_node.campaign_session_level() if app_node != null else -1,
 		# `drawn_soldiers` = `EntityDrawer` 里的实体数；`drawn_points` = **交给平面的**点数
 		# （= 这一发复算出来的全量，不是"已经揭示到第几个"——揭示另有 `revealed_points`）。
 		"drawn_soldiers": (int(_entities.call("entity_count")) if _entities != null else -1),
@@ -3776,16 +3869,15 @@ func toggle_names() -> void:
 	_set_show_names(_show_names)
 	_names_button.icon = GwIcons.get_icon("view_names" if _show_names else "hide_names")
 
-## 原版 `toggle_view_functions`：三张图标 = 三种「查看函数」档位。
+## Windows 0x180192828: XOR the view-functions boolean, then mark dirty.
 func toggle_view_functions() -> void:
-	_view_mode = (_view_mode + 1) % VIEW_MODES.size()
+	_view_mode = _view_mode ^ 1
 	_view_func_button.icon = GwIcons.get_icon(VIEW_MODES[_view_mode])
-	_show_function_overlay = _view_mode != 0
-	_view_functions_label.visible = _show_function_overlay
+	_show_function_overlay = _view_mode == 1
 	_refresh_function_list()
 
 ## 原版 `toggle_mute`：`AudioServer.set_bus_mute`（`docs/111`/`docs/118` §2 的字段集里
-## 有 `muted`，与这条调用对得上）。本项目没有音频资源，但总线静音是真实生效的。
+## 有 `muted`，与这条调用对得上）。恢复的 10 项原版音频经过真实音频总线静音。
 func toggle_mute() -> void:
 	_muted = not _muted
 	_mute_button.icon = GwIcons.get_icon("mute" if _muted else "unmute")
@@ -3796,34 +3888,61 @@ func toggle_mute() -> void:
 func _refresh_function_list() -> void:
 	if _view_functions_label == null:
 		return
-	var app_node := app()
-	if app_node == null:
-		return
-	var lines: Array[String] = []
-	if _replay_mode and _replay != null:
-		# 回放里的函数表在事件里（`FunctionInfo.owner_id` = 士兵号，`docs/79` §1），
-		# 不在 `state.players` 里 —— 那张表在回放模式下是空的。
-		var funcs: Dictionary = _replay.functions()
-		for owner in funcs.keys():
-			lines.append("[color=white]soldier %d: f(x) = %s[/color]"
-				% [int(owner), String(funcs[owner])])
-		_view_functions_label.clear()
-		_view_functions_label.append_text(
-			"[outline_size=4][outline_color=black]%s[/outline_color][/outline_size]"
-			% "\n".join(lines))
-		return
-	for pi in app_node.state.players.size():
-		var p: Dictionary = app_node.state.players[pi]
-		if _view_mode == 0 and int(pi) != int(_active):
-			continue
-		var fn := String(_functions.get(pi, ""))
-		if fn == "":
-			fn = "—"
-		var color := "green" if int(pi) == int(_active) else "white"
-		lines.append("[color=%s]%s: f(x) = %s[/color]" % [color, String(p.name), fn])
 	_view_functions_label.clear()
-	_view_functions_label.append_text(
-		"[outline_size=4][outline_color=black]%s[/outline_color][/outline_size]" % "\n".join(lines))
+	if _view_mode == 0:
+		return
+	if _function_history_bridge == null and ClassDB.class_exists("GwNetEvents"):
+		_function_history_bridge = ClassDB.instantiate("GwNetEvents") as RefCounted
+	var bridge := _function_history_bridge
+	if bridge == null or not bridge.has_method("function_history"):
+		return
+	var state_name := ""
+	if _replay_mode and _replay != null:
+		state_name = String(_replay.snapshot().get("game_state", ""))
+	elif _online_session != null:
+		state_name = String(_online_session.room.get("game_state", ""))
+	# Original process appends current turn functions only in state 2, then
+	# unconditionally appends the entire history backwards (0x180195c2c..1964d4).
+	if state_name == "WaitingForFunctions":
+		var current: Dictionary = _turn_driver.online_turn_state()
+		for soldier in current.get("soldiers", []):
+			var sid := int(soldier)
+			var text: Variant = bridge.call("function_text", sid)
+			if text == null:
+				continue
+			var pid := -1
+			if _replay_mode and _replay != null:
+				pid = int(_replay.soldier_owner(sid))
+			elif _online_session != null:
+				var entity: Dictionary = _online_session.room.entities.get(sid, {})
+				pid = int(entity.get("player_id", -1))
+			_append_function_history_line(bridge, pid, String(text))
+	var history: Array = bridge.call("function_history")
+	for index in range(history.size() - 1, -1, -1):
+		var entry: Dictionary = history[index]
+		_append_function_history_line(bridge, int(entry.player_id), String(entry.text))
+
+
+func _append_function_history_line(bridge: RefCounted, player_id: int, expression: String) -> void:
+	var player_name: Variant = bridge.call("history_name", player_id)
+	if player_name == null:
+		return
+	var color: Color = bridge.call("history_color", player_id)
+	var prefix := "f(x) = "
+	var app_node := app()
+	if app_node != null and int(app_node.state.function_mode) == GwModes.Function.DIFFEQ:
+		prefix = "dy/dx = "
+	# Windows formatter 0x180191ee0 surrounds these seven expression operators
+	# with U+200B. Prefix/name are appended directly, as in the original.
+	for operator in ["+", "-", "*", "/", "^", "(", ")"]:
+		expression = expression.replace(operator, "\u200b" + operator + "\u200b")
+	_view_functions_label.push_color(color)
+	_view_functions_label.push_font_size(int(_view_functions_label.size.x / 25.0))
+	_view_functions_label.push_outline_size(4)
+	_view_functions_label.push_outline_color(Color.BLACK)
+	_view_functions_label.append_text(String(player_name) + ": " + prefix + expression + "\n")
+	for _style in 4:
+		_view_functions_label.pop()
 
 ## 诊断用（**不显示**）。原版没有这行字，用户实测明确指出多了一行说明。
 func _status(text_: String) -> void:

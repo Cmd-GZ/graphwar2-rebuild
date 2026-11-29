@@ -790,10 +790,13 @@ pub struct FunctionManagerSlot {
 
 /// 接线层：原版 `GraphwarObstacleManager`（80 字节）的容器槽，档位 **`wired`**。
 ///
-/// 掩膜/挖洞/延迟销毁的**纯逻辑**在 `src/plane.rs`（`rasterize` / `is_occupied` /
-/// `empty_mask`，`docs/39`）与 `src/game.rs` 的 `DESTROY_DELAY_TICKS`（实测 165 tick，
-/// `docs/44`）；本槽的 [`ObstacleTable`] 把**同一批纯函数**接成"按类型取回的对象"，
-/// 并按原版发出 4 种事件（[`ObstacleTable::add_obstacle`] 等）。
+/// 掩膜/挖洞的**纯逻辑**在 `src/plane.rs`（`rasterize` / `is_occupied` /
+/// `empty_mask`）；销毁时刻由 [`crate::game::indexed_result_tick`] 按采样索引计算，
+/// pending 队列只在对应的精确 tick 桶提交，不额外增加固定延迟。
+/// **观测证据**：`fixtures/windows_execution_timing_truth.json` 的 `contract.hole` 与
+/// `obstacle_scheduling_appendix`（原 Windows 指令范围/调用目标）。本槽的
+/// [`ObstacleTable`] 接成"按类型取回的对象"，并按原版发出 4 种事件
+/// （[`ObstacleTable::add_obstacle`] 等）。
 ///
 /// ⚠️ **2026-11 任务 22 就地更正**：任务 19 时这里写「原版 80 字节结构体的字段布局**未解**」。
 /// **已解**：`+0x00` 弱自句柄 / `+0x08` 事件队列 `Rc` / `+0x10` 容器 `Weak` /
@@ -1387,6 +1390,7 @@ impl RootWiring {
             life.set_alive(9001, true);
             out.push(("life.alive", life.get_alive(9001).to_string()));
             life.set_queued_death(9001, 42);
+            let due = life.handle_tick(42).len();
             out.push((
                 "life.death_tick",
                 match life.get_death_tick(9001) {
@@ -1394,8 +1398,8 @@ impl RootWiring {
                     None => "none".to_string(),
                 },
             ));
-            let due = life.handle_tick_event(TICK_EVENT_TAG, 42).map(|v| v.len()).unwrap_or(0);
             out.push(("life.due_at_42", due.to_string()));
+            life.set_alive(9001, true);
             out.push((
                 "life.death_tick_after",
                 match life.get_death_tick(9001) {
@@ -1878,10 +1882,12 @@ impl RootWiring {
             let mut m = history.borrow_mut();
             m.clear_for_probe();
             let _ = m.take_outbox();
+            let mut soldiers = SoldierTable::new();
+            soldiers.set_silent(9045, 9044);
             let ok = m.handle_function_info_event(
                 9045,
                 Some("x".to_string()),
-                0x00ff_0000,
+                |soldier_id| soldiers.owner_of(soldier_id),
                 crate::function_history_recorder::EVENT_FUNCTION_INFO_TAG,
             );
             out.push(("history.recorded", ok.to_string()));
@@ -1889,7 +1895,7 @@ impl RootWiring {
             out.push((
                 "history.first",
                 match m.entries().first() {
-                    Some(e) => format!("{},{:#08x},{}", e.text, e.color, e.player),
+                    Some(e) => format!("{},{},{}", e.text, e.player_id, e.soldier_id),
                     None => "none".to_string(),
                 },
             ));
@@ -1898,7 +1904,7 @@ impl RootWiring {
                 m.handle_function_info_event(
                     9045,
                     Some("x".to_string()),
-                    0,
+                    |soldier_id| soldiers.owner_of(soldier_id),
                     0x8000_0000_0000_0021,
                 )
                 .to_string(),
@@ -1908,7 +1914,7 @@ impl RootWiring {
                 m.handle_function_info_event(
                     9045,
                     None,
-                    0,
+                    |soldier_id| soldiers.owner_of(soldier_id),
                     crate::function_history_recorder::EVENT_FUNCTION_INFO_TAG,
                 )
                 .to_string(),
@@ -2078,6 +2084,9 @@ pub struct KernelBus {
     ///
     /// 原版实测口径：**帧数 + due tick 数**（`docs/16-client.md` §48.4 的 `112 = 52 + 60`）。
     probes: i64,
+    /// Actual TickRequest events emitted by the live TickHandler since last drain.
+    /// Replay owns its offline outbox and does not enter this network request queue.
+    tick_requests: usize,
     /// **虚拟时钟**（`None` = 读容器里 `GraphwarTickHandler` 的真读数）。
     ///
     /// 原版 `EntityDrawer::draw` 的 `V` 就是 `get_fractional_tick()`（x86 `0x519530` 的返回值）。
@@ -2089,6 +2098,87 @@ pub struct KernelBus {
 }
 
 impl KernelBus {
+    /// Start a new network session with actual empty manager tables. Windows
+    /// Backend::start_client_to_remote_server constructs GameClient at 0x18012fc01,
+    /// drops the old client at 0x18012fcb2, then resubscribes at 0x18012fce6.
+    /// This scaffold keeps the bus/container identity so existing nodes and recorder
+    /// weak handles remain attached. The application frame driver and subscriptions
+    /// survive; the session clock starts from a new Instant and zero counter.
+    pub fn begin_network_session(&mut self) {
+        let fresh = RootWiring::assemble_demo_with_queue(Rc::clone(&self.queue));
+        // assemble_demo intentionally seeds a sample roster; a network session
+        // must start empty even when its connection will immediately be refused.
+        *fresh.player_manager().unwrap().borrow_mut() = GraphwarPlayerManager::new();
+        *fresh.soldier_manager().unwrap().borrow_mut() = SoldierTable::new();
+        *fresh.team_manager().unwrap().borrow_mut() = TeamTable::new();
+        *fresh.game_state().unwrap().borrow_mut() =
+            Match::new(demo_room(), Vec::new(), Vec::new(), (0, 0));
+
+        // EntityDrawer caches these two Rc values (gate_attach). Clear the same
+        // objects, then keep them registered so cached and newly looked-up readers
+        // observe one table. Self-referential PlanePos is kept in its fresh Rc.
+        let life = self.wiring.life_manager().unwrap();
+        *life.borrow_mut() = LifeState::new();
+        let turn = self.wiring.turn_manager().unwrap();
+        *turn.borrow_mut() = TurnManager::new().with_sequential_fallback(false);
+        let clock = self.wiring.tick_handler().unwrap();
+        // Windows GameClient::new calls TickHandler::new (0x1801327df);
+        // its fresh Instant/zero accumulator/counter are written at 0x180134406..430.
+        // Keep the Rc for attached readers, not the previous session's clock data.
+        clock.borrow_mut().0 = GraphwarTickHandler::new(0, 0);
+        let next_container = fresh.container();
+        {
+            let mut next = next_container.borrow_mut();
+            next.add_module(life);
+            next.add_module(turn);
+            next.add_module(clock);
+        }
+        // Keep the container Rc itself: GraphwarGameRecorder holds a Weak to it.
+        // No old-session tags may be delivered after the tables have been replaced.
+        self.queue.borrow_mut().send_buffer();
+        self.tick_requests = 0;
+        let current_container = self.wiring.container();
+        std::mem::swap(
+            &mut *current_container.borrow_mut(),
+            &mut *next_container.borrow_mut(),
+        );
+    }
+
+    /// Project one actual integer TickEvent payload into the shared LifeManager.
+    /// A tag-only queue cannot carry its counter; live and replay tick producers
+    /// call this with the value returned by GraphwarTickHandler::tick, never from
+    /// an arbitrary pump. Keep emitted LifeInfo after the tick's own outbox tags.
+    pub fn project_life_tick(&mut self, tick: u32) -> Vec<Event> {
+        let Some(life) = self.wiring.life_manager() else { return Vec::new() };
+        let mut life = life.borrow_mut();
+        life.handle_tick(tick);
+        life.take_outbox()
+    }
+
+    /// The recovered connected_to_server handler emits an initial TickRequest.
+    /// GwNetEvents calls it once when accepting its own NewConnection, rather
+    /// than on the earlier raw socket connection or on every received packet.
+    pub fn connected_to_server(&mut self) {
+        let Some(slot) = self.wiring.tick_handler() else { return };
+        let produced = {
+            let mut handler = slot.borrow_mut();
+            handler.0.handle_connected_to_server_event();
+            handler.0.take_outbox()
+        };
+        self.queue_live_clock_events(produced);
+    }
+
+    fn queue_live_clock_events(&mut self, produced: Vec<Event>) {
+        self.tick_requests += produced.iter().filter(|event| **event == Event::TickRequest).count();
+        let mut queue = self.queue.borrow_mut();
+        for event in produced { queue.add_event(event); }
+    }
+
+    /// Drain real live TickHandler TickRequest emissions, not a derived modulo.
+    pub fn take_tick_requests(&mut self) -> usize {
+        std::mem::take(&mut self.tick_requests)
+    }
+
     /// 那条共享队列（给需要自己 `add_event` 的地方）。
     pub fn queue(&self) -> Rc<RefCell<GraphwarEventQueue>> {
         Rc::clone(&self.queue)
@@ -2248,8 +2338,8 @@ impl crate::graphwar_game_client::ProcessLoop for KernelBus {
         self.probes += 1;
         match self.wiring.tick_handler() {
             Some(slot) => slot.borrow().0.get_time_to_tick(),
-            // 容器里没有 tick handler（装配失败）⇒ 给"还差一个 tick"。若返回 (0,0)，
-            // 本层的到期判据会把它当"欠账"，`drive_frame` 立刻变成死循环。
+            // Missing handler => a valid positive wait. Only the Option None
+            // nanos niche 1e9 is due; Some(ZERO) is not (Windows 0x1801340b9/bf).
             None => (0, crate::graphwar_tick_handler::NANOS_PER_TICK),
         }
     }
@@ -2265,16 +2355,14 @@ impl crate::graphwar_game_client::ProcessLoop for KernelBus {
         let Some(slot) = self.wiring.tick_handler() else {
             return;
         };
-        let produced = {
+        let (tick, produced) = {
             let mut handler = slot.borrow_mut();
-            handler.0.tick();
-            handler.0.take_outbox()
+            let tick = handler.0.tick();
+            (tick, handler.0.take_outbox())
         };
         self.ticks += 1;
-        let mut queue = self.queue.borrow_mut();
-        for ev in produced {
-            queue.add_event(ev);
-        }
+        let life_events = self.project_life_tick(tick);
+        self.queue_live_clock_events(produced.into_iter().chain(life_events).collect());
     }
 
     /// `GraphwarEventHandler::process_events`（x86 `0x3d3630`）= [`KernelBus::pump`]。
@@ -2346,13 +2434,9 @@ pub fn install_kernel_bus() -> Rc<RefCell<KernelBus>> {
     }
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let wiring = RootWiring::assemble_demo_with_queue(Rc::clone(&queue));
-    // ⚠️ 基准点：原版 `GraphwarTickHandler::new`（x86 `0x519690`）的 `base` 是
-    // `SystemTime::now()`；`assemble_demo_with_queue` 给的是 `(0, 0)`（epoch）——
-    // 那是给 `dump` 的 `tick.at_500ms=30` 用的抓包口径（`fixtures/ticks.tsv`）。
-    // 但定步循环按**墙钟**定步（`get_time_to_tick` = `accum + 1/60 - (now - base)`）：
-    // 基准若停在 epoch，`now - base` 是 56 年 ⇒ 一帧要追 17 亿个 tick（死循环），
-    // `EntityDrawer` 那条 `V = get_fractional_tick()` 也仍是垃圾量级。
-    // ⇒ **只有运行时这条总线**把基准摆到安装时刻（= 原版 `new` 的实参）。
+    // Original clock is monotonic Instant (Windows 0x1801340d0/0x180134170),
+    // not SystemTime. This scaffold numeric anchor retains existing dump/API
+    // coordinates; GraphwarTickHandler advances it with Instant::elapsed only.
     anchor_tick_handler_to_now(&wiring);
     let bus = Rc::new(RefCell::new(KernelBus {
         queue,
@@ -2361,6 +2445,7 @@ pub fn install_kernel_bus() -> Rc<RefCell<KernelBus>> {
         frames: 0,
         ticks: 0,
         probes: 0,
+        tick_requests: 0,
         clock_override: None,
     }));
     KERNEL_BUS.with(|slot| *slot.borrow_mut() = Some(Rc::clone(&bus)));
@@ -2369,9 +2454,9 @@ pub fn install_kernel_bus() -> Rc<RefCell<KernelBus>> {
 
 /// 把容器里那台 `GraphwarTickHandler` 的基准点摆到"现在"。
 ///
-/// 原版 `new`（x86 `0x519690`）里的 `base = SystemTime::now()` 就是这一句；
-/// 本层 `assemble_demo_with_queue` 为了 `tick.at_500ms=30` 那个抓包口径用了 `(0, 0)`，
-/// 而 [KernelBus::drive_frame] 是按墙钟追赶的宿主 ⇒ 只有总线这条路重锚（见 [install_kernel_bus]）。
+/// The numeric timestamp below is a scaffold coordinate, not the original clock
+/// source. GraphwarTickHandler uses an Instant anchor (Windows 0x1801340d0),
+/// so later SystemTime changes cannot affect the production due predicate.
 /// 返回 `false` = 容器里没有 tick handler（装配失败）。
 pub fn anchor_tick_handler_to_now(wiring: &RootWiring) -> bool {
     let now_ms = std::time::SystemTime::now()
@@ -2905,7 +2990,8 @@ mod tests {
             // ⑲ FunctionHistoryRecorder（任务 77）：tag 35 才收、None 丢、发 0 条
             ("history.recorded", "true"),
             ("history.len", "1"),
-            ("history.first", "x,0xff0000,9045"),
+            // Windows writer stores resolved player_id, then the original soldier_id.
+            ("history.first", "x,9044,9045"),
             ("history.wrong_tag", "false"),
             ("history.none_text", "false"),
             ("history.len_after_rejected", "1"),
@@ -3050,10 +3136,13 @@ mod tests {
             l.set_alive(9011, true);
             assert_eq!(l.get_alive(9011), 1, "写 true 就该读回 1");
             l.set_queued_death(9011, 7);
-            assert_eq!(l.get_death_tick(9011), Some(7));
-            // 没到点不取
+            assert_eq!(l.get_death_tick(9011), None, "预告还不是实际死亡记录");
+            assert_eq!(l.get_alive(9011), 1);
+            // 没到点不取；实际 tick 到 7 才能读回同一条记录。
             assert_eq!(l.handle_tick_event(TICK_EVENT_TAG, 6), Ok(vec![]));
             assert_eq!(l.handle_tick_event(TICK_EVENT_TAG, 7), Ok(vec![(9011, 7)]));
+            assert_eq!(l.get_death_tick(9011), Some(7));
+            assert_eq!(l.get_alive(9011), 0);
         }
 
         // TargetManager：加两个、删一个
@@ -3359,6 +3448,150 @@ mod tests {
 // （只摆时钟、不碰数据；与 `kernel_set_clock` / `graphwar_plane_class::set_fractional_tick`
 // 是同一种**我方接线口**）。不摆的时候读的是真墙钟。
 
+#[cfg(test)]
+mod network_session_lifecycle_tests {
+    use super::*;
+    use crate::graphwar_remote_event_handler::{dispatch, WireEvent};
+
+    #[test]
+    fn network_session_preserves_cached_readers_and_driver_but_starts_a_new_clock() {
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        let container = bus.borrow().wiring().container();
+        let weak_container = Rc::downgrade(&container);
+        let queue = bus.borrow().queue();
+        let life = bus.borrow().wiring().life_manager().unwrap();
+        let turn = bus.borrow().wiring().turn_manager().unwrap();
+        let clock = bus.borrow().wiring().tick_handler().unwrap();
+        life.borrow_mut().set_alive(70001, true);
+        turn.borrow_mut().set_turn(90007, 70001);
+        {
+            let mut slot = clock.borrow_mut();
+            let h = &mut slot.0;
+            h.set_clock_override(Some((h.base_secs + 1, h.base_nanos)));
+        }
+        bus.borrow_mut().subscribe("pos_info_event");
+        bus.borrow_mut().subscribe("pos_info_event");
+        bus.borrow_mut().drive_frame(0.0);
+        let counts = { let b = bus.borrow(); (b.frames(), b.ticks(), b.probes(), b.pumps()) };
+        let subscriptions = bus.borrow().subscribers();
+        let schedule = {
+            let c = clock.borrow();
+            (c.0.raw_now(), c.0.base_secs, c.0.base_nanos, c.0.elapsed_nanos,
+                c.0.current_tick, c.0.frozen_now, c.0.get_time_to_tick())
+        };
+        queue.borrow_mut().add_event(Event::PosInfo);
+        bus.borrow_mut().begin_network_session();
+        assert!(Rc::ptr_eq(&bus, &kernel_bus().unwrap()));
+        assert!(Rc::ptr_eq(&container, &bus.borrow().wiring().container()));
+        assert!(Rc::ptr_eq(&container, &weak_container.upgrade().unwrap()));
+        assert!(Rc::ptr_eq(&queue, &bus.borrow().queue()));
+        assert!(Rc::ptr_eq(&life, &bus.borrow().wiring().life_manager().unwrap()));
+        assert!(Rc::ptr_eq(&turn, &bus.borrow().wiring().turn_manager().unwrap()));
+        assert!(Rc::ptr_eq(&clock, &bus.borrow().wiring().tick_handler().unwrap()));
+        assert_eq!(counts, { let b = bus.borrow(); (b.frames(), b.ticks(), b.probes(), b.pumps()) });
+        assert_eq!(subscriptions, bus.borrow().subscribers());
+        assert!(schedule.3 > 0 && schedule.4 > 0,
+            "the previous session must have accumulated time and ticks");
+        {
+            let c = clock.borrow();
+            assert_eq!((c.0.base_secs, c.0.base_nanos, c.0.base_tick, c.0.base_ms), (0, 0, 0, 0));
+            assert_eq!(c.0.elapsed_nanos, 0);
+            assert_eq!(c.0.current_tick, 0);
+            assert_eq!(c.0.frozen_now, None);
+            assert!(c.0.outbox.is_empty());
+            assert!(c.0.raw_now().0 < schedule.0.0,
+                "new Instant origin must not inherit the old clock override/anchor");
+        }
+        assert!(bus.borrow_mut().pump().is_empty(), "old-session tags must not replay");
+        assert!(life.borrow().get_all_entities().is_empty());
+        assert!(turn.borrow().get_current_turn_soldiers().is_empty());
+        // Simulate new packets arriving through current lookups, then read through
+        // the Rc values a live EntityDrawer cached before the session changed.
+        bus.borrow().wiring().life_manager().unwrap().borrow_mut().set_alive(70002, true);
+        bus.borrow().wiring().turn_manager().unwrap().borrow_mut().set_turn(90008, 70002);
+        assert_eq!(life.borrow().get_all_entities(), vec![70002]);
+        assert_eq!(turn.borrow().get_current_turn_soldiers(), vec![70002]);
+        let pos = Rc::clone(&bus.borrow().wiring().plane_pos_manager().unwrap().borrow().0);
+        assert!(Rc::ptr_eq(&pos, &pos.borrow().self_weak.upgrade().unwrap()));
+        assert!(Rc::ptr_eq(&queue, &pos.borrow().event_queue));
+        pos.borrow().set_position(70002, [3.0, 4.0, 0.5]);
+        assert_eq!(bus.borrow().positions(), vec![(70002, [3.0, 4.0, 0.5])]);
+    }
+
+    #[test]
+    fn network_session_removes_actual_world_tables_and_history_without_demo_entities() {
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        for ev in [
+            WireEvent::PlayerInfo { player_id: 90007, connection_id: 80001 },
+            WireEvent::SoldierInfo { soldier_id: 70001, player_id: 90007 },
+            WireEvent::TargetInfo { target_id: 60001 },
+            WireEvent::PosInfo { entity_id: 70001, x: 2.0, y: 3.0, radius: 0.5 },
+            WireEvent::NameInfo { entity_id: 90007, name: "room A" },
+            WireEvent::SkinGraphicsInfo { entity_id: 70001, graphics_str: "yellow" },
+            WireEvent::TeamInfo { entity_id: 90007, team: "Team2" },
+            WireEvent::LifeInfo { entity_id: 70001, alive: true },
+            WireEvent::ColorInfo { entity_id: 90007, r: 1, g: 2, b: 3 },
+            WireEvent::EntityEffectInfo { entity_id: 70001, effect_type: "DeathEffect" },
+            WireEvent::EffectInfo { effect_id: 50001, x: 1.0, y: 2.0, effect_type: "SparkEffect", start_tick: 1 },
+            WireEvent::AddObstacle { x: 0.0, y: 0.0, radius: 1.0 },
+            WireEvent::FunctionInfo { owner_id: 70001, function: "x", corrected: Some("room A expression") },
+            WireEvent::FunctionActive { owner_id: 70001, active_tick: 3 },
+            WireEvent::FunctionPoints { owner_id: 70001, start_x: 2.0, start_y: 3.0, end_x: 9.0 },
+        ] { dispatch(&ev); }
+        let old_history = bus.borrow().wiring().history().unwrap();
+        assert_eq!(old_history.borrow().count_of("room A expression"), 1);
+        bus.borrow().wiring().tick_handler().unwrap().borrow_mut().0.current_tick = 300;
+        {
+            let b = bus.borrow();
+            b.wiring().rank_manager().unwrap().borrow_mut().set_rank(90007, SET_RANK_INSERT, 7);
+            b.wiring().computer_player_manager().unwrap().borrow_mut().add_computer_player(
+                crate::graphwar_computer_player_manager::NewBot::from_level(90007, 3));
+        }
+        // This is the same entry used before connect starts: clearing does not
+        // depend on accepting the second connection or receiving any new packets.
+        bus.borrow_mut().begin_network_session();
+        {
+            let b = bus.borrow();
+            let w = b.wiring();
+            assert_eq!(w.tick_handler().unwrap().borrow().0.current_tick, 0,
+                "even a refused second connection starts with fresh session time");
+            assert!(w.player_manager().unwrap().borrow().players.is_empty());
+            assert_eq!(w.soldier_manager().unwrap().borrow().len(), 0);
+            assert!(w.team_manager().unwrap().borrow().get_team(90007).is_none());
+            assert!(w.game_state().unwrap().borrow().soldiers.is_empty());
+            assert!(w.local_player_manager().unwrap().borrow().player_ids.is_empty());
+            assert!(w.name_manager().unwrap().borrow().is_empty());
+            assert!(w.graphics_manager().unwrap().borrow().table(GraphicsKind::Skin).is_empty());
+            assert!(w.target_manager().unwrap().borrow().targets().next().is_none());
+            assert!(b.positions().is_empty());
+            assert!(w.color_manager().unwrap().borrow().color_of(90007).is_none());
+            assert!(w.rank_manager().unwrap().borrow().is_empty());
+            assert!(w.computer_player_manager().unwrap().borrow().is_empty());
+            assert!(w.life_manager().unwrap().borrow().get_all_entities().is_empty());
+            assert!(w.entity_effect_manager().unwrap().borrow().is_empty());
+            assert!(w.effect_manager().unwrap().borrow().is_empty());
+            assert!(!w.obstacle_manager().unwrap().borrow().table.is_obstacle(0.0, 0.0));
+            let functions = w.function_manager().unwrap();
+            let functions = functions.borrow();
+            assert!(functions.table.get_function(70001).is_none());
+            assert!(functions.table.active_tick_of(70001).is_none());
+            assert!(functions.table.points_of(70001).is_none());
+            assert!(w.history().unwrap().borrow().is_empty());
+            assert!(!Rc::ptr_eq(&old_history, &w.history().unwrap()));
+        }
+        dispatch(&WireEvent::SoldierInfo { soldier_id: 70002, player_id: 90008 });
+        dispatch(&WireEvent::FunctionInfo { owner_id: 70002, function: "x", corrected: Some("") });
+        let history = bus.borrow().wiring().history().unwrap();
+        assert_eq!(history.borrow().entries(), &[
+            crate::function_history_recorder::FunctionData::new("", 90008, 70002)
+        ]);
+        assert_eq!(old_history.borrow().count_of("room A expression"), 1,
+            "previous session history objects are not mutated or spliced into the new session");
+    }
+}
+
 #[cfg(feature = "gdext-bindings")]
 mod kernel_process_class {
     use godot::prelude::*;
@@ -3438,6 +3671,15 @@ mod kernel_process_class {
         #[func]
         fn elapsed_nanos(&self) -> i64 {
             self.clock_ns
+        }
+
+        /// 已实际消耗的调度累计纳秒（非输入时刻）；只读，未安装返回 -1。
+        #[func]
+        fn schedule_elapsed_nanos(&self) -> i64 {
+            let Some(bus) = kernel_bus() else { return -1 };
+            let Some(slot) = bus.borrow().wiring().tick_handler() else { return -1 };
+            let elapsed = slot.borrow().0.elapsed_nanos as i64;
+            elapsed
         }
 
         /// **每帧推一次**：`GraphwarGameClient::process`（`0x518400`）的宿主。
@@ -3590,6 +3832,100 @@ mod kernel_process_class {
 // 真正的引擎侧验收在 `client/tools/process_loop_check.gd`；这里钉住"总线把三件事接对了"。
 
 #[cfg(test)]
+mod wire_life_info_tests {
+    use super::*;
+    use crate::graphwar_life_manager::Status;
+    use crate::graphwar_remote_event_handler::{dispatch, WireEvent};
+
+    #[test]
+    fn wire_life_info_ignores_both_alive_values_for_any_pending_bucket() {
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        let life = bus.borrow().wiring().life_manager().unwrap();
+        bus.borrow().wiring().tick_handler().unwrap().borrow_mut().0.current_tick = 100;
+        life.borrow_mut().set(70001, Status::Alive, None);
+        life.borrow_mut().set(70002, Status::Dead, Some(3));
+        dispatch(&WireEvent::LifeQueuedDeath { entity_id: 70001, tick: 142 });
+        dispatch(&WireEvent::LifeQueuedDeath { entity_id: 70002, tick: 7 });
+        dispatch(&WireEvent::LifeQueuedDeath { entity_id: 70002, tick: 7 });
+        let pending = life.borrow().pending_deaths.clone();
+        let queued = bus.borrow().queue_len();
+        for id in [70001, 70002] {
+            for alive in [false, true] {
+                assert!(dispatch(&WireEvent::LifeInfo { entity_id: id, alive }).is_empty());
+                assert_eq!(life.borrow().pending_deaths, pending);
+                assert_eq!(bus.borrow().queue_len(), queued, "ignored wire state emits no LifeInfo echo");
+            }
+        }
+        assert_eq!(life.borrow().get_alive(70001), 1);
+        assert_eq!(life.borrow().get_death_tick(70001), None);
+        assert_eq!(life.borrow().get_alive(70002), 0);
+        assert_eq!(life.borrow().get_death_tick(70002), Some(3));
+        assert_eq!(life.borrow().pending_count(), 3);
+        assert!(life.borrow().has_pending_entity(70001));
+        assert!(life.borrow().has_pending_entity(70002));
+        assert!(!life.borrow().has_pending_entity(70003));
+        uninstall_kernel_bus();
+    }
+
+    #[test]
+    fn wire_life_info_without_pending_uses_current_client_tick_and_alive_clears_record() {
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        let life = bus.borrow().wiring().life_manager().unwrap();
+        let clock = bus.borrow().wiring().tick_handler().unwrap();
+        // Another entity's future bucket must not suppress this entity.
+        dispatch(&WireEvent::LifeQueuedDeath { entity_id: 70002, tick: 900 });
+        let before = bus.borrow().queue_len();
+        clock.borrow_mut().0.current_tick = 37;
+        assert_eq!(dispatch(&WireEvent::LifeInfo { entity_id: 70001, alive: false }),
+            vec!["life_manager::set_alive"]);
+        assert_eq!(life.borrow().get_alive(70001), 0);
+        assert_eq!(life.borrow().get_death_tick(70001), Some(37));
+        clock.borrow_mut().0.current_tick = 59;
+        dispatch(&WireEvent::LifeInfo { entity_id: 70001, alive: false });
+        assert_eq!(life.borrow().get_death_tick(70001), Some(59),
+            "mode1 overwrites the actual record with the current client tick, not the first observed tick");
+        assert_eq!(bus.borrow().queue_len(), before + 2);
+        dispatch(&WireEvent::LifeInfo { entity_id: 70001, alive: true });
+        assert_eq!(life.borrow().get_alive(70001), 1);
+        assert_eq!(life.borrow().get_death_tick(70001), None);
+        assert_eq!(bus.borrow().queue_len(), before + 3);
+        assert_eq!(life.borrow().pending_deaths.get(&900), Some(&vec![70002]));
+        uninstall_kernel_bus();
+    }
+
+    #[test]
+    fn wire_life_info_guard_lifts_after_exact_local_commit_then_uses_new_client_tick() {
+        use crate::graphwar_game_client::ProcessLoop;
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        let life = bus.borrow().wiring().life_manager().unwrap();
+        let clock = bus.borrow().wiring().tick_handler().unwrap();
+        clock.borrow_mut().0.current_tick = 41;
+        dispatch(&WireEvent::LifeInfo { entity_id: 70001, alive: true });
+        dispatch(&WireEvent::LifeQueuedDeath { entity_id: 70001, tick: 42 });
+        dispatch(&WireEvent::LifeInfo { entity_id: 70001, alive: false });
+        assert_eq!(life.borrow().get_alive(70001), 1);
+        assert_eq!(life.borrow().get_death_tick(70001), None);
+        bus.borrow_mut().tick();
+        assert_eq!(clock.borrow().0.current_tick, 42);
+        assert!(!life.borrow().has_pending_entity(70001));
+        assert_eq!(life.borrow().get_alive(70001), 0);
+        assert_eq!(life.borrow().get_death_tick(70001), Some(42));
+        // A later server wire update carries no deadline. The original consumer
+        // records its own current clock, even after the pending bucket committed.
+        clock.borrow_mut().0.current_tick = 48;
+        dispatch(&WireEvent::LifeInfo { entity_id: 70001, alive: false });
+        assert_eq!(life.borrow().get_death_tick(70001), Some(48));
+        dispatch(&WireEvent::LifeInfo { entity_id: 70001, alive: true });
+        assert_eq!(life.borrow().get_death_tick(70001), None);
+        assert_eq!(life.borrow().get_alive(70001), 1);
+        uninstall_kernel_bus();
+    }
+}
+
+#[cfg(test)]
 mod process_host_tests {
     use super::*;
     use crate::graphwar_game_client::FrameTicks;
@@ -3608,6 +3944,97 @@ mod process_host_tests {
             base_secs + total / 1_000_000_000,
             (total % 1_000_000_000) as u32,
         );
+    }
+
+    #[test]
+    fn queued_life_commits_only_on_its_actual_integer_tick_not_an_extra_pump() {
+        use crate::graphwar_remote_event_handler::{dispatch, WireEvent};
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        let life = bus.borrow().wiring().life_manager().unwrap();
+        for name in ["tick_event", "life_info_event", "life_queued_death_event"] {
+            bus.borrow_mut().subscribe(name);
+        }
+        dispatch(&WireEvent::LifeInfo { entity_id: 70001, alive: true });
+        dispatch(&WireEvent::LifeQueuedDeath { entity_id: 70001, tick: 2 });
+        dispatch(&WireEvent::LifeQueuedDeath { entity_id: 70001, tick: 2 });
+        assert_eq!(life.borrow().get_alive(70001), 1);
+        assert_eq!(life.borrow().get_death_tick(70001), None);
+        // Injection and render probes may pump without advancing the handler.
+        // A tag alone must never impersonate a counter-bearing integer tick.
+        bus.borrow().queue().borrow_mut().add_event(Event::TickEvent);
+        bus.borrow_mut().pump();
+        assert_eq!(life.borrow().get_alive(70001), 1);
+        assert_eq!(bus.borrow().ticks(), 0);
+        set_bus_clock_ns(NANOS_PER_TICK as u64 + 1);
+        assert_eq!(bus.borrow_mut().drive_frame(0.0), FrameTicks { probes: 2, ticks: 1, pumps: 1 });
+        assert_eq!(life.borrow().get_alive(70001), 1);
+        let before_due = bus.borrow().delivered().len();
+        set_bus_clock_ns(2 * NANOS_PER_TICK as u64 + 1);
+        assert_eq!(bus.borrow_mut().drive_frame(0.0), FrameTicks { probes: 2, ticks: 1, pumps: 1 });
+        assert_eq!(life.borrow().get_alive(70001), 0);
+        assert_eq!(life.borrow().get_death_tick(70001), Some(2));
+        assert_eq!(&bus.borrow().delivered()[before_due..],
+            &[Event::TickEvent, Event::LifeInfo, Event::LifeInfo],
+            "duplicate queued IDs remain duplicate commits, after the real TickEvent");
+        let delivered = bus.borrow().delivered().len();
+        bus.borrow_mut().pump();
+        assert_eq!(bus.borrow().delivered().len(), delivered, "a second pump cannot replay death");
+        assert_eq!(life.borrow().get_death_tick(70001), Some(2), "actual record survives its pending bucket");
+        assert_eq!(bus.borrow_mut().drive_frame(0.0), FrameTicks { probes: 1, ticks: 0, pumps: 0 });
+        uninstall_kernel_bus();
+    }
+
+    #[test]
+    fn catch_up_visits_each_life_bucket_and_tick_requests_follow_real_outbox_order() {
+        use crate::graphwar_remote_event_handler::{dispatch, WireEvent};
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        let slot = bus.borrow().wiring().tick_handler().unwrap();
+        slot.borrow_mut().0.current_tick = 59;
+        let life = bus.borrow().wiring().life_manager().unwrap();
+        for name in ["tick_event", "tick_request_event", "life_info_event"] {
+            bus.borrow_mut().subscribe(name);
+        }
+        for (id, death_tick) in [(70001, 60), (70002, 61)] {
+            dispatch(&WireEvent::LifeInfo { entity_id: id, alive: true });
+            dispatch(&WireEvent::LifeQueuedDeath { entity_id: id, tick: death_tick });
+        }
+        bus.borrow_mut().pump();
+        let before = bus.borrow().delivered().len();
+        set_bus_clock_ns(2 * NANOS_PER_TICK as u64 + 1);
+        assert_eq!(bus.borrow_mut().drive_frame(0.0), FrameTicks { probes: 3, ticks: 2, pumps: 2 });
+        assert_eq!((life.borrow().get_alive(70001), life.borrow().get_alive(70002)), (0, 0));
+        assert_eq!((life.borrow().get_death_tick(70001), life.borrow().get_death_tick(70002)), (Some(60), Some(61)));
+        assert_eq!(&bus.borrow().delivered()[before..], &[
+            Event::TickEvent, Event::TickRequest, Event::LifeInfo,
+            Event::TickEvent, Event::LifeInfo,
+        ]);
+        assert_eq!(bus.borrow_mut().take_tick_requests(), 1);
+        assert_eq!(bus.borrow_mut().take_tick_requests(), 0);
+        set_bus_clock_ns(62 * NANOS_PER_TICK as u64 + 1);
+        assert_eq!(bus.borrow_mut().drive_frame(0.0).ticks, 60);
+        assert_eq!(bus.borrow_mut().take_tick_requests(), 1, "only actual tick 120 emitted another request");
+        uninstall_kernel_bus();
+    }
+
+    #[test]
+    fn connected_tick_request_is_real_and_new_sessions_discard_unsent_requests() {
+        uninstall_kernel_bus();
+        let bus = install_kernel_bus();
+        let slot = bus.borrow().wiring().tick_handler().unwrap();
+        slot.borrow_mut().0.current_tick = 23;
+        bus.borrow_mut().subscribe("tick_request_event");
+        bus.borrow_mut().connected_to_server();
+        assert_eq!(slot.borrow().0.current_tick, 23, "connected handler does not synthesize a tick");
+        assert_eq!(bus.borrow_mut().pump(), vec![Event::TickRequest]);
+        assert_eq!(bus.borrow_mut().take_tick_requests(), 1);
+        assert_eq!(bus.borrow_mut().take_tick_requests(), 0);
+        bus.borrow_mut().connected_to_server();
+        bus.borrow_mut().begin_network_session();
+        assert_eq!(bus.borrow_mut().take_tick_requests(), 0);
+        assert!(bus.borrow_mut().pump().is_empty());
+        uninstall_kernel_bus();
     }
 
     /// 不欠账 ⇒ 一帧里一次都不转；`get_time_to_tick` 只调 1 次。
@@ -3646,7 +4073,9 @@ mod process_host_tests {
         uninstall_kernel_bus();
         let bus = install_kernel_bus();
         assert!(bus.borrow_mut().subscribe("tick_event"));
-        set_bus_clock_ns(2 * NANOS_PER_TICK as u64);
+        // Strict due: at exact second boundary only one tick is due.
+        // The second tick becomes due one nanosecond later (0x1801340b9/bf).
+        set_bus_clock_ns(2 * NANOS_PER_TICK as u64 + 1);
         let out = bus.borrow_mut().drive_frame(0.0);
         assert_eq!(out.ticks, 2);
         let tags: Vec<u16> = bus.borrow().delivered().iter().map(|e| e.wire_tag()).collect();
@@ -3659,7 +4088,7 @@ mod process_host_tests {
     fn without_a_subscriber_the_pump_still_runs_but_delivers_nothing() {
         uninstall_kernel_bus();
         let bus = install_kernel_bus();
-        set_bus_clock_ns(3 * NANOS_PER_TICK as u64);
+        set_bus_clock_ns(3 * NANOS_PER_TICK as u64 + 1);
         let out = bus.borrow_mut().drive_frame(0.0);
         assert_eq!(out.ticks, 3);
         assert_eq!(bus.borrow().pumps(), 3);
@@ -3697,7 +4126,7 @@ mod process_host_tests {
             (b.frames(), b.ticks(), b.probes())
         };
         assert_eq!(frames, 10);
-        assert_eq!(ticks, 5, "10 × 0.5 tick = 5");
+        assert_eq!(ticks, 4, "exact fifth boundary is Some(ZERO), not None/due (Windows 0x1801340b9/bf)");
         assert_eq!(probes, frames + ticks);
         uninstall_kernel_bus();
     }

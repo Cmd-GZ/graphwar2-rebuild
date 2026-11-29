@@ -1,1 +1,1 @@
-src/views/VersionLabel.gd
+extends "res://src/views/VersionLabel.gd"

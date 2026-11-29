@@ -1,7 +1,7 @@
 //! **不是原版的东西**：我们的桥接层 / 工具层 / 装配层。
 //!
-//! 原版 `libgraphwarrust.so` 里的 `src/` 只有 **58 个 `graphwar_*.rs` + 12 个
-//! 非 `graphwar_` 前缀的游戏模块**（名单见 `docs/coverage-matrix.tsv`）。这个目录里的
+//! 原版模块分母为 **66 个 scope=graphwar + 16 个 scope=other**，本项目顶层有
+//! **65 个同名 graphwar_*.rs**（名单和口径见 `docs/02-module-map.md` §17）。这个目录里的
 //! 文件**在原版里没有对应物**，它们是：
 //!
 //! * 我们要把复原出来的算法接进 Godot / C / 客户端所必需的**外壳**
@@ -16,8 +16,8 @@
 //!
 //! 反过来，**这个目录之外**的每个文件都必须能指到原版模块：
 //!
-//! * `graphwar_*.rs`：58 个原版模块之一（一对一见 `docs/02-module-map.md` §17.1）；
-//! * `math_function.rs` / `entity_drawer.rs`：12 个非 `graphwar_` 游戏模块之一（§17.2）；
+//! * `graphwar_*.rs`：原版同名模块（一对一见 `docs/02-module-map.md` §17.1）；
+//! * `math_function.rs` / `entity_drawer.rs`：非 `graphwar_` 游戏模块（§17.2）；
 //! * `events.rs` / `game.rs` / `plane.rs` / `server.rs` / `turnstate.rs`：**混装**了
 //!   多个原版模块、暂未拆（登记在 §17.4）；
 //! * `lib.rs`：crate 根。
@@ -26,6 +26,7 @@
 
 pub mod ai_explain;
 pub mod api;
+pub(crate) mod windows_math;
 // `humm.wav` 的 RIFF/PCM 解析 + 归一化（T58）：原版这一步是第三方 **hound**
 // （`0x50a080` @`0x4bf6c3`）+ 归一化 `32767.0f`（`0x4c08f6`）。本 crate 零依赖，
 // 所以这里是 hound 的最小等价物：只收 PCM 16-bit 单声道，其余显式报错。
@@ -33,6 +34,16 @@ pub mod api;
 pub mod audio_wav;
 pub mod axis_drawer_class;
 pub mod broker;
+pub mod host_server;
+#[cfg(feature = "gdext-bindings")]
+pub mod host_server_class;
+pub mod scoped_tcp;
+#[cfg(feature = "gdext-bindings")]
+pub mod scoped_tcp_class;
+#[cfg(feature = "gdext-bindings")]
+pub mod media_export_class;
+#[cfg(feature = "gdext-bindings")]
+pub mod game_recording_class;
 pub mod capi;
 pub mod diffconv;
 // T57：`function_drawer_class` 的 gdext 节点类已搬回 `src/function_drawer.rs` —— 原版把 `#[derive(GodotClass)]`

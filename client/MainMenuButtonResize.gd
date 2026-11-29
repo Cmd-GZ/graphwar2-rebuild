@@ -1,1 +1,1 @@
-src/views/MainMenuButtonResize.gd
+extends "res://src/views/MainMenuButtonResize.gd"

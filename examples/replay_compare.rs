@@ -96,6 +96,7 @@ fn main() {
     // 其余实体查不到 = `TEAM_UNKNOWN` ⇒ 走真值的"敌人"分支（`0x51ae3f`）。
     let ctx = ScoringContext {
         x0: shooter.0, y0: shooter.1, flip, step: gw2_rebuild::SERVER_STEP,
+        sampling_mode: gw2_rebuild::graphwar_path_calculator::Mode::Normal,
         mask: &mask, targets: &targets, limit: p.limit,
         shooter_id: 0, teams: &[(0, 0)],
     };

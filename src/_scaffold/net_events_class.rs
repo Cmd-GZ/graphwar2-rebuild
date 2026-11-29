@@ -30,7 +30,7 @@
 //! | `SkinGraphicsInfo`(51) 的副作用 | 同上 | `GraphwarEntityEffectManager::add_entity_effect(id, Ash)` | `graphwar_game_state_manager` §1 第 6 条：订 `skin_graphics_info_event`，处理器 `0x4741a0` 发一条 tag 56 `{id, 3}`；`bot_` 前缀判据见 `graphwar_entity_effect_manager` §6.1 | **观测** |
 //! | `EntityEffectInfo`(56) | [`GwNetEvents::entity_effect_info`] | `GraphwarEntityEffectManager::add_entity_effect` | `graphwar_entity_effect_manager` §5 第 6 行：`0x3e8554`（照抄载荷） | **观测** |
 //! | `EffectInfo`(44) | [`GwNetEvents::effect_info`] | `GraphwarEffectManager::add_effect` | `graphwar_effect_manager` §1：`add_effect` 登记 + 广播 `EffectInfo` | **观测** |
-//! | `EntityRemoved`(14) | [`GwNetEvents::entity_removed`] | 9 个 manager 各自的 `handle_entity_removed_event` | 每个模块文档里都有自己那条订阅（`graphwar_target_manager` 闭包 `0x3daca0` 断言判别值 14、`graphwar_team_manager` `0x3c1f40`/`0x499570`、`graphwar_entity_effect_manager` `0x3e9c58` …） | **观测**（逐 manager） |
+//! | `EntityRemoved`(14) | [`GwNetEvents::entity_removed`] | 13 个 manager 的移除回调（含玩家/段位/bot 清理与士兵级联） | 每个模块文档里都有自己那条订阅（`graphwar_target_manager` 闭包 `0x3daca0` 断言判别值 14、`graphwar_team_manager` `0x3c1f40`/`0x499570`、`graphwar_entity_effect_manager` `0x3e9c58` …） | **观测**（逐 manager） |
 //! | `RemoveTeam`(25) | [`GwNetEvents::remove_team`] | `TeamTable::remove_from_team` | `graphwar_team_manager` §1：`remove_from_team` "**删到了才**广播 `RemoveTeam`" ⇒ 收到同一条要在本地删同一格 | **观测** |
 //! | `TeamInfo`(24) | [`GwNetEvents::team_info`] | `TeamTable::add_to_team` | 同上：`add_to_team`（`0x3c17d0`）写表 + 广播 `TeamInfo` | **观测** |
 //! | `ColorInfo`(61) | [`GwNetEvents::color_info`] | `GraphwarColorManager::set_color` | `graphwar_color_manager` 模块文档：`remote_event_handler::handle_server_remote_event` → `set_color`（`0x3e7e9c`），服务端颜色**直接采纳** | **观测** |
@@ -75,8 +75,17 @@ use std::rc::Rc;
 use crate::_scaffold::root_wiring::{install_kernel_bus, kernel_bus};
 #[cfg(test)]
 use crate::_scaffold::root_wiring::{KernelBus, RootWiring};
-#[cfg(test)]
 use crate::events::Event;
+use crate::graphwar_event::{
+    FaceGraphicsRequestEvent, FunctionsCalculatedEvent, GraphwarEvent, HatGraphicsRequestEvent,
+    NameRequestEvent, NewPlayerRequestEvent, RankRequestEvent, SkinGraphicsRequestEvent,
+};
+use crate::graphwar_game_state_manager::ManagerBytes;
+use crate::graphwar_local_player_manager::{
+    GraphwarLocalPlayerManager, LocalPlayerProfile, MetadataRequest,
+};
+use crate::graphwar_turn_manager::TurnManager;
+use crate::turnstate::GameState;
 #[cfg(test)]
 use crate::graphwar_color_manager::GraphwarColor;
 #[cfg(test)]
@@ -111,6 +120,18 @@ pub fn ensure_installed() {
     let _ = install_kernel_bus();
 }
 
+/// Windows 0x18019b22a..244: (state & 6) == 4 skips the TickReply store.
+/// Otherwise only current_tick is assigned; this path never synchronizes the
+/// Instant/base/accumulator, even when the received counter moves backwards.
+fn apply_tick_reply(
+    handler: &mut crate::graphwar_tick_handler::GraphwarTickHandler,
+    state: Option<GameState>,
+    tick: u32,
+) {
+    if state.is_some_and(|state| state.index() & 6 == 4) { return; }
+    handler.current_tick = tick;
+}
+
 // ---------------------------------------------------------------------------
 // 5. GDExtension 外壳（一个 `#[func]` = 一条线上事件）
 // ---------------------------------------------------------------------------
@@ -134,6 +155,14 @@ pub struct GwNetEvents {
     per_name: std::collections::BTreeMap<&'static str, i64>,
     /// 最近一次分派调到的 manager 方法（换行分隔）。
     last_calls: String,
+    // Network ownership is session-local; the shared bus still supplies rendering tables.
+    local_player: GraphwarLocalPlayerManager,
+    turn: TurnManager,
+    result_bits: ManagerBytes,
+    result_state: Option<GameState>,
+    profile_level: Option<u32>,
+    request_player: bool,
+    requests: Vec<GraphwarEvent>,
 }
 
 #[godot_api]
@@ -144,6 +173,13 @@ impl IRefCounted for GwNetEvents {
             applied: 0,
             per_name: std::collections::BTreeMap::new(),
             last_calls: String::new(),
+            local_player: GraphwarLocalPlayerManager::default(),
+            turn: TurnManager::new().with_sequential_fallback(false),
+            result_bits: ManagerBytes::default(),
+            result_state: None,
+            profile_level: None,
+            request_player: true,
+            requests: Vec::new(),
         }
     }
 }
@@ -160,6 +196,112 @@ impl GwNetEvents {
         self.per_name.clear();
         self.last_calls.clear();
         dispatch_installed()
+    }
+
+    /// A new GameClient owns fresh per-session managers, including history.
+    /// Keep the application bus/clock and renderer cache handles attached.
+    #[func]
+    fn begin_session(&mut self, request_player: bool) {
+        install_kernel_bus().borrow_mut().begin_network_session();
+        let profile = self.local_player.profile.clone();
+        self.local_player = GraphwarLocalPlayerManager::new(profile);
+        self.turn = TurnManager::new().with_sequential_fallback(false);
+        self.result_bits = ManagerBytes::default();
+        self.result_state = None;
+        self.request_player = request_player;
+        self.requests.clear();
+        self.reset();
+    }
+
+    /// Drive the installed client clock with the recovered real-time process loop.
+    /// This bridge does not synthesize timestamps from network packet counts.
+    #[func]
+    fn process_clock(&mut self) {
+        if let Some(bus) = kernel_bus() {
+            bus.borrow_mut().drive_frame(0.0);
+        }
+    }
+
+    /// Drain only TickRequest events produced by the live shared TickHandler.
+    /// Session.poll forwards these once; the Plane is a read-only clock projection.
+    #[func]
+    fn take_tick_requests(&mut self) -> i64 {
+        kernel_bus().map(|bus| bus.borrow_mut().take_tick_requests() as i64).unwrap_or(0)
+    }
+
+    /// Native shared LifeState, without the diagnostic dump's 4096-id scan limit.
+    /// 0 = dead, 1 = alive, 2 = missing. A queued future death remains alive.
+    #[func]
+    fn life_alive(&self, entity_id: i64) -> i64 {
+        let Ok(id) = u32::try_from(entity_id) else { return 2 };
+        let Some(bus) = kernel_bus() else { return 2 };
+        let Some(life) = bus.borrow().wiring().life_manager() else { return 2 };
+        let value = i64::from(life.borrow().get_alive(id));
+        value
+    }
+
+    /// Original TickReply gate: ignore states 4/5; otherwise write only the
+    /// received counter. No clock reanchor, accumulator adjustment or clamping.
+    #[func]
+    fn tick_reply(&mut self, current_tick: i64) {
+        let Ok(tick) = u32::try_from(current_tick) else { return };
+        let Some(bus) = kernel_bus() else { return };
+        let Some(slot) = bus.borrow().wiring().tick_handler() else { return };
+        apply_tick_reply(&mut slot.borrow_mut().0, self.result_state, tick);
+    }
+
+    /// Profile strings are official graphics keys, not store indexes.
+    #[func]
+    fn configure_profile(&mut self, name: GString, skin: GString, face: GString, hat: GString, level: i64) {
+        self.local_player.profile = LocalPlayerProfile {
+            name: name.to_string(), skin: skin.to_string(),
+            face: face.to_string(), hat: hat.to_string(),
+        };
+        self.profile_level = u32::try_from(level).ok();
+    }
+
+    #[func]
+    fn local_player_id(&self) -> i64 {
+        self.local_player.my_player_id().map(i64::from).unwrap_or(-1)
+    }
+
+    /// Reuse GraphwarGameClient's observed add_bot_0..5 command values.
+    #[func]
+    fn bot_level(&self, tier: i64) -> i64 {
+        crate::graphwar_game_client::add_bot_value(&format!("add_bot_{tier}"))
+            .map(i64::from).unwrap_or(0)
+    }
+
+    /// Only request-producing managers enter this queue; drawing echoes never go upstream.
+    #[func]
+    fn take_requests(&mut self) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        for request in std::mem::take(&mut self.requests) {
+            let json = serde_json::to_string(&request).expect("typed request is serializable");
+            out.push(json.as_str());
+        }
+        out
+    }
+
+    /// set_state refreshes pending owners only for states 2/4 (x86 0x4780c0).
+    #[func]
+    fn game_state_info(&mut self, game_state: GString) {
+        self.result_state = GameState::from_str(&game_state.to_string());
+        let Some(state) = self.result_state else { return };
+        if state == GameState::Setup {
+            let mode = self.turn.turn_mode();
+            self.turn = TurnManager::new().with_sequential_fallback(false);
+            self.turn.set_turn_mode(mode);
+            self.turn.take_outbox();
+            self.result_bits = ManagerBytes::default();
+        }
+        if let Some(bus) = kernel_bus() {
+            if let Some(gsm) = bus.borrow().wiring().game_state() {
+                let owners: Vec<u32> = self.turn.get_current_turn_soldiers().into_iter()
+                    .filter_map(|id| u32::try_from(id).ok()).collect();
+                gsm.borrow_mut().refresh_pending_fire(&mut self.result_bits, state, &owners);
+            }
+        }
     }
 
     /// 通道装了没有（没装 ⇒ 后面每个 `#[func]` 都返回空串）。
@@ -190,13 +332,36 @@ impl GwNetEvents {
     /// 5 `NewConnection{connection_id}`。
     #[func]
     fn new_connection(&mut self, connection_id: i64) -> GString {
-        self.record(WireEvent::NewConnection { connection_id })
+        let calls = self.record(WireEvent::NewConnection { connection_id });
+        if !self.local_player.is_connected() {
+            if let Ok(cid) = u32::try_from(connection_id) {
+                let connection_id = i64::from(self.local_player.handle_connected_to_server(cid));
+                self.local_player.take_outbox();
+                if let Some(bus) = kernel_bus() {
+                    bus.borrow_mut().connected_to_server();
+                }
+                if self.request_player {
+                    self.requests.push(GraphwarEvent::NewPlayerRequest(NewPlayerRequestEvent { connection_id }));
+                }
+            }
+        }
+        calls
     }
 
     /// 13 `PlayerInfo{player_id, connection_id}`。
     #[func]
     fn player_info(&mut self, player_id: i64, connection_id: i64) -> GString {
-        self.record(WireEvent::PlayerInfo { player_id, connection_id })
+        let calls = self.record(WireEvent::PlayerInfo { player_id, connection_id });
+        if let (Ok(pid), Ok(cid)) = (u32::try_from(player_id), u32::try_from(connection_id)) {
+            let bots = kernel_bus().and_then(|bus| bus.borrow().wiring().computer_player_manager());
+            let metadata = self.local_player.handle_player_info_with_bots(
+                pid, cid, self.profile_level,
+                |id| bots.as_ref().is_some_and(|bots| bots.borrow().get(id).is_some()),
+            );
+            self.local_player.take_outbox();
+            self.requests.extend(metadata.into_iter().map(metadata_event));
+        }
+        calls
     }
 
     /// 15 `SoldierInfo{soldier_id, player_id}`。
@@ -226,6 +391,10 @@ impl GwNetEvents {
     /// 14 `EntityRemoved{entity_id}`。
     #[func]
     fn entity_removed(&mut self, entity_id: i64) -> GString {
+        if let Ok(id) = u32::try_from(entity_id) {
+            self.local_player.handle_entity_removed_event(id);
+        }
+        self.turn.handle_entity_removed_event(entity_id);
         self.record(WireEvent::EntityRemoved { entity_id })
     }
 
@@ -274,12 +443,18 @@ impl GwNetEvents {
     /// 43 `TurnInfo{player_id, soldier_id}`。
     #[func]
     fn turn_info(&mut self, player_id: i64, soldier_id: i64) -> GString {
+        self.turn.set_turn(player_id, soldier_id);
+        self.turn.take_outbox();
         self.record(WireEvent::TurnInfo { player_id, soldier_id })
     }
 
     /// 47 `TurnModeInfo{turn_mode}`。
     #[func]
     fn turn_mode_info(&mut self, turn_mode: GString) -> GString {
+        if let Some(mode) = parse_turn_mode(&turn_mode.to_string()) {
+            self.turn.set_turn_mode(mode);
+            self.turn.take_outbox();
+        }
         self.record(WireEvent::TurnModeInfo { turn_mode: &turn_mode.to_string() })
     }
 
@@ -357,14 +532,69 @@ impl GwNetEvents {
         self.record(WireEvent::FunctionFire { soldier_id })
     }
 
-    /// 35 `FunctionInfo{owner_id, function, corrected_function}`。
+    /// 35 `FunctionInfo`：Variant 保留 corrected_function 的 null / Some("")。
     #[func]
-    fn function_info(&mut self, owner_id: i64, function: GString, corrected: GString) -> GString {
+    fn function_info(&mut self, owner_id: i64, function: GString, corrected: Variant) -> GString {
+        let corrected = if corrected.is_nil() {
+            None
+        } else {
+            Some(corrected.to::<GString>().to_string())
+        };
         self.record(WireEvent::FunctionInfo {
             owner_id,
             function: &function.to_string(),
-            corrected: &corrected.to_string(),
+            corrected: corrected.as_deref(),
         })
+    }
+
+    /// 原记录表追加顺序；仅返回文本、玩家 ID、士兵 ID，不缓存名字或颜色。
+    #[func]
+    fn function_history(&self) -> Array<VarDictionary> {
+        let mut rows = Array::new();
+        if let Some(bus) = kernel_bus() {
+            if let Some(history) = bus.borrow().wiring().history() {
+                for entry in history.borrow().entries() {
+                    let mut row = VarDictionary::new();
+                    row.set("player_id", i64::from(entry.player_id));
+                    row.set("soldier_id", i64::from(entry.soldier_id));
+                    row.set("text", &GString::from(entry.text.as_str()));
+                    rows.push(&row);
+                }
+            }
+        }
+        rows
+    }
+
+    /// 当前函数槽的原生 to_text 结果；缺士兵函数返回 null，空函数返回空串。
+    #[func]
+    fn function_text(&self, soldier_id: i64) -> Variant {
+        let Some((bus, id)) = kernel_bus().zip(u32::try_from(soldier_id).ok()) else {
+            return Variant::nil();
+        };
+        let text = bus.borrow().wiring().function_manager()
+            .and_then(|manager| manager.borrow().table.get_function_text(id));
+        text.map(|text| GString::from(text.as_str()).to_variant()).unwrap_or_else(Variant::nil)
+    }
+
+    /// 历史消费者实时查名字；不限 ID 范围，缺名字返回 null。
+    #[func]
+    fn history_name(&self, player_id: i64) -> Variant {
+        let Some((bus, id)) = kernel_bus().zip(u32::try_from(player_id).ok()) else {
+            return Variant::nil();
+        };
+        let name = bus.borrow().wiring().name_manager()
+            .and_then(|manager| manager.borrow().name_of(id).map(str::to_owned));
+        name.map(|name| GString::from(name.as_str()).to_variant()).unwrap_or_else(Variant::nil)
+    }
+
+    /// 原 formatter 的实时玩家色；缺颜色时 RGB(50,50,50)，alpha=1。
+    #[func]
+    fn history_color(&self, player_id: i64) -> Color {
+        let color = kernel_bus().zip(u32::try_from(player_id).ok())
+            .and_then(|(bus, id)| bus.borrow().wiring().color_manager()
+                .and_then(|manager| manager.borrow().color_of(id)));
+        let (r, g, b) = color.map(|c| (c.r, c.g, c.b)).unwrap_or((50, 50, 50));
+        Color::from_rgba(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0)
     }
 
     /// 36 `FunctionActive{owner_id, active_tick}`。
@@ -376,7 +606,27 @@ impl GwNetEvents {
     /// 37 `FunctionPoints{owner_id, start_x, start_y, end_x}`。
     #[func]
     fn function_points(&mut self, owner_id: i64, start_x: f64, start_y: f64, end_x: f64) -> GString {
-        self.record(WireEvent::FunctionPoints { owner_id, start_x, start_y, end_x })
+        let calls = self.record(WireEvent::FunctionPoints { owner_id, start_x, start_y, end_x });
+        if let (Ok(owner), Some(state), Some(bus)) =
+            (u32::try_from(owner_id), self.result_state, kernel_bus())
+        {
+            if let Some(gsm) = bus.borrow().wiring().game_state() {
+                let mut gsm = gsm.borrow_mut();
+                // Original gates and pending-owner removal live in GSM (0x4758b0).
+                if gsm.handle_function_points(&mut self.result_bits, state, owner)
+                    == Some(Event::FunctionsCalculated)
+                {
+                    self.requests.push(GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}));
+                }
+                // Keep manager announcements on the internal bus, never echo its full queue upstream.
+                let events = gsm.take_outbox();
+                let queue = bus.borrow().queue();
+                for event in events {
+                    queue.borrow_mut().add_event(event);
+                }
+            }
+        }
+        calls
     }
 
     /// 44 `EffectInfo{effect_id, pos_x, pos_y, effect_type, start_tick}`。
@@ -546,6 +796,31 @@ impl GwNetEvents {
     }
 }
 
+/// Convert the local manager's payloads to the recovered serde wire structures.
+/// In particular, Rank's internal {flag, level} is wire `rank: Option<i64>`.
+fn metadata_event(request: MetadataRequest) -> GraphwarEvent {
+    match request {
+        MetadataRequest::Name { name, player_id } =>
+            GraphwarEvent::NameRequest(NameRequestEvent { entity_id: i64::from(player_id), name }),
+        MetadataRequest::Skin { skin, player_id } =>
+            GraphwarEvent::SkinGraphicsRequest(SkinGraphicsRequestEvent {
+                entity_id: i64::from(player_id), graphics_str: skin,
+            }),
+        MetadataRequest::Face { face, player_id } =>
+            GraphwarEvent::FaceGraphicsRequest(FaceGraphicsRequestEvent {
+                entity_id: i64::from(player_id), graphics_str: face,
+            }),
+        MetadataRequest::Hat { hat, player_id } =>
+            GraphwarEvent::HatGraphicsRequest(HatGraphicsRequestEvent {
+                entity_id: i64::from(player_id), graphics_str: hat,
+            }),
+        MetadataRequest::Rank { flag, level, player_id } =>
+            GraphwarEvent::RankRequest(RankRequestEvent {
+                entity_id: i64::from(player_id), rank: (flag == 1).then_some(i64::from(level)),
+            }),
+    }
+}
+
 impl GwNetEvents {
     /// 分派一条事件，并把这次调到的 manager 方法记下来（诊断/自检用）。
     fn record(&mut self, ev: WireEvent<'_>) -> GString {
@@ -576,6 +851,96 @@ mod tests {
     fn with_wiring<T>(bus: &Rc<RefCell<KernelBus>>, f: impl FnOnce(&RootWiring) -> T) -> T {
         let borrowed = bus.borrow();
         f(borrowed.wiring())
+    }
+
+    #[test]
+    fn tick_reply_obeys_all_eight_original_state_indices_and_changes_no_other_clock_field() {
+        use crate::graphwar_tick_handler::GraphwarTickHandler;
+        // Original AND 6 / CMP 4 gate: only indices 4 and 5 skip the store.
+        for (index, state, accepts) in [
+            (0, GameState::Connecting, true),
+            (1, GameState::Setup, true),
+            (2, GameState::WaitingForFunctions, true),
+            (3, GameState::CalculatingResults, true),
+            (4, GameState::SynchronizingResults, false),
+            (5, GameState::ExecutingResults, false),
+            (6, GameState::EndingGame, true),
+            (7, GameState::Disconnected, true),
+        ] {
+            assert_eq!(state.index(), index);
+            for wire_tick in [0, 7, u32::MAX] {
+                let mut clock = GraphwarTickHandler::new(10, 10_000);
+                clock.current_tick = 123;
+                clock.elapsed_nanos = 9_000_000;
+                clock.set_clock_override(Some((20, 123_456)));
+                clock.set_now(15, 234_567);
+                clock.outbox.extend([Event::TickEvent, Event::TickRequest]);
+                let before = clock.clone();
+                apply_tick_reply(&mut clock, Some(state), wire_tick);
+                assert_eq!(clock.current_tick, if accepts { wire_tick } else { 123 },
+                    "state index {index}, received {wire_tick}");
+                // Debug derives every field, including private Instant origin and
+                // clock override. Normalize only the one permitted counter store.
+                clock.current_tick = before.current_tick;
+                assert_eq!(format!("{clock:?}"), format!("{before:?}"),
+                    "state index {index} changed a non-counter field");
+            }
+        }
+    }
+
+    #[test]
+    fn tick_reply_allows_backward_counter_without_syncing_unpaused_instant_or_outbox() {
+        use crate::graphwar_tick_handler::GraphwarTickHandler;
+        let mut clock = GraphwarTickHandler::new(0, 10_000);
+        clock.current_tick = 300;
+        clock.elapsed_nanos = 1_234_567;
+        clock.set_clock_override(Some((20, 0)));
+        clock.outbox.push(Event::TickRequest);
+        let before = clock.clone();
+        apply_tick_reply(&mut clock, Some(GameState::WaitingForFunctions), 2);
+        assert_eq!(clock.current_tick, 2);
+        apply_tick_reply(&mut clock, Some(GameState::Setup), 1);
+        assert_eq!(clock.current_tick, 1, "a second backward reply is not clamped");
+        apply_tick_reply(&mut clock, Some(GameState::SynchronizingResults), 99);
+        apply_tick_reply(&mut clock, Some(GameState::ExecutingResults), 0);
+        assert_eq!(clock.current_tick, 1, "result states ignore either counter direction");
+        assert_eq!(clock.frozen_now, None);
+        clock.current_tick = before.current_tick;
+        assert_eq!(format!("{clock:?}"), format!("{before:?}"),
+            "counter assignment must not call sync_to_now or consume queued output");
+    }
+
+    /// Windows history writer: live dispatch keeps corrected None/Some and maps soldier IDs.
+    #[test]
+    fn function_info_records_corrected_text_with_real_soldier_owners() {
+        let bus = fresh_bus();
+        dispatch(&WireEvent::SoldierInfo { soldier_id: 70_001, player_id: 90_007 });
+        dispatch(&WireEvent::FunctionInfo {
+            owner_id: 70_001, function: "x", corrected: None,
+        });
+        with_wiring(&bus, |w| assert!(w.history().unwrap().borrow().is_empty()));
+
+        dispatch(&WireEvent::FunctionInfo {
+            owner_id: 70_001, function: "x", corrected: Some("x + 1.250"),
+        });
+        dispatch(&WireEvent::FunctionInfo {
+            owner_id: 70_001, function: "x", corrected: Some("x + 1.250"),
+        });
+        dispatch(&WireEvent::FunctionInfo {
+            owner_id: 70_001, function: "x", corrected: Some(""),
+        });
+        dispatch(&WireEvent::FunctionInfo {
+            owner_id: 90_007, function: "x", corrected: Some("unknown soldier"),
+        });
+        with_wiring(&bus, |w| {
+            use crate::function_history_recorder::FunctionData;
+            let history = w.history().unwrap();
+            assert_eq!(history.borrow().entries(), &[
+                FunctionData::new("x + 1.250", 90_007, 70_001),
+                FunctionData::new("x + 1.250", 90_007, 70_001),
+                FunctionData::new("", 90_007, 70_001),
+            ]);
+        });
     }
 
     /// `fixtures/frame_match_events.txt` 的 30 个事件（去掉纯记账的两条）。
@@ -615,7 +980,7 @@ mod tests {
             WireEvent::FunctionInfo {
                 owner_id: 230,
                 function: "",
-                corrected: "",
+                corrected: None,
             },
             WireEvent::TurnInfo { player_id: 229, soldier_id: 230 },
             WireEvent::NameInfo { entity_id: 229, name: "cmdgz" },
@@ -629,7 +994,7 @@ mod tests {
             WireEvent::FunctionInfo {
                 owner_id: 230,
                 function: "x+2sin(20x)",
-                corrected: "x+2sin(20x) - 3.694",
+                corrected: Some("x+2sin(20x) - 3.694"),
             },
             WireEvent::FunctionPoints {
                 owner_id: 230,
@@ -737,7 +1102,8 @@ mod tests {
         });
     }
 
-    /// `EntityRemoved` 的扇出：9 个 manager 各一次（顺序固定，便于日后对拍）。
+    /// EntityRemoved reaches the recovered subscribers, including player/rank/bot
+    /// removal and the soldier cascade; FunctionManager/History are not subscribers.
     #[test]
     fn entity_removed_fans_out_to_every_manager() {
         let _bus = fresh_bus();
@@ -754,8 +1120,115 @@ mod tests {
                 "color_manager::handle_entity_removed_event",
                 "team_manager::handle_entity_removed_event",
                 "turn_manager::handle_entity_removed_event",
+                "player_manager::handle_entity_removed_event",
+                "rank_manager::handle_entity_removed_event",
+                "computer_player_manager::handle_entity_removed_event",
+                "soldier_manager::handle_entity_removed_event",
             ]
         );
+    }
+
+    #[test]
+    fn entity_removed_cleans_player_rank_bot_and_cascaded_children_but_retains_history() {
+        use crate::function_history_recorder::FunctionData;
+        use crate::graphwar_computer_player_manager::NewBot;
+        let bus = fresh_bus();
+        bus.borrow_mut().begin_network_session();
+        for (player, connection, soldier) in [(90007, 80001, 70001), (90008, 80002, 70002)] {
+            for ev in [
+                WireEvent::PlayerInfo { player_id: player, connection_id: connection },
+                WireEvent::SoldierInfo { soldier_id: soldier, player_id: player },
+                WireEvent::PosInfo { entity_id: soldier, x: 2.0, y: 3.0, radius: 0.5 },
+                WireEvent::NameInfo { entity_id: player, name: "player" },
+                WireEvent::LifeInfo { entity_id: soldier, alive: true },
+                WireEvent::SkinGraphicsInfo { entity_id: soldier, graphics_str: "yellow" },
+                WireEvent::FunctionInfo { owner_id: soldier, function: "x", corrected: Some("x") },
+            ] { dispatch(&ev); }
+            with_wiring(&bus, |w| {
+                w.rank_manager().unwrap().borrow_mut().set_rank(player as u32,
+                    crate::graphwar_rank_manager::SET_RANK_INSERT, 7);
+                w.computer_player_manager().unwrap().borrow_mut().add_computer_player(
+                    NewBot::from_level(player as u32, 3));
+            });
+        }
+        let calls = dispatch(&WireEvent::EntityRemoved { entity_id: 90007 });
+        assert_eq!(calls.iter().filter(|name| **name == "player_manager::handle_entity_removed_event").count(), 2,
+            "both the removed player and its cascaded child are processed");
+        with_wiring(&bus, |w| {
+            let players = w.player_manager().unwrap();
+            assert_eq!(players.borrow().connection_of(90007), None);
+            assert_eq!(players.borrow().connection_of(90008), Some(80002));
+            assert_eq!(w.rank_manager().unwrap().borrow().rank_of(90007), None);
+            assert_eq!(w.rank_manager().unwrap().borrow().rank_of(90008), Some(7));
+            assert!(w.computer_player_manager().unwrap().borrow().get(90007).is_none());
+            assert!(w.computer_player_manager().unwrap().borrow().get(90008).is_some());
+            let pos = Rc::clone(&w.plane_pos_manager().unwrap().borrow().0);
+            assert!(pos.borrow().get_position(70001).is_none());
+            assert!(pos.borrow().get_position(70002).is_some());
+            assert_eq!(w.life_manager().unwrap().borrow().get_all_entities(), vec![70002]);
+            let graphics = w.graphics_manager().unwrap();
+            assert!(!graphics.borrow().table(GraphicsKind::Skin).contains_key(&70001));
+            assert!(graphics.borrow().table(GraphicsKind::Skin).contains_key(&70002));
+            assert_eq!(w.name_manager().unwrap().borrow().name_of(90007), None);
+            // The original soldier callback emits children but does not erase owner
+            // mappings, and FunctionManager/History have no removal subscription.
+            assert_eq!(w.soldier_manager().unwrap().borrow().owner_of(70001), Some(90007));
+            assert!(w.function_manager().unwrap().borrow().table.get_function(70001).is_some());
+            assert_eq!(w.history().unwrap().borrow().entries(), &[
+                FunctionData::new("x", 90007, 70001),
+                FunctionData::new("x", 90008, 70002),
+            ]);
+        });
+    }
+
+    #[test]
+    fn entity_removed_legacy_alias_and_owner_cycles_visit_each_real_id_once() {
+        for cycle in [false, true] {
+            let bus = fresh_bus();
+            bus.borrow_mut().begin_network_session();
+            dispatch(&WireEvent::PlayerInfo { player_id: 230, connection_id: 228 });
+            dispatch(&WireEvent::PlayerInfo { player_id: 900, connection_id: 898 });
+            // serve_match has player230 == soldier230; the second case also
+            // checks a two-owner cycle admitted by the scaffold's typed table.
+            for (soldier, owner) in [(230, if cycle { 231 } else { 230 }),
+                (231, 230), (232, 230), (901, 900)] {
+                dispatch(&WireEvent::SoldierInfo { soldier_id: soldier, player_id: owner });
+                dispatch(&WireEvent::PosInfo { entity_id: soldier, x: 1.0, y: 2.0, radius: 0.5 });
+                dispatch(&WireEvent::LifeInfo { entity_id: soldier, alive: true });
+            }
+            dispatch(&WireEvent::FunctionInfo { owner_id: 232, function: "x", corrected: Some("keep history") });
+            let calls = dispatch(&WireEvent::EntityRemoved { entity_id: 230 });
+            assert_eq!(calls.len(), 3 * 13, "alias/cycle must finish after visiting IDs 230,231,232");
+            assert_eq!(calls.iter().filter(|name| **name == "soldier_manager::handle_entity_removed_event").count(), 3);
+            with_wiring(&bus, |w| {
+                let pos = Rc::clone(&w.plane_pos_manager().unwrap().borrow().0);
+                for id in [230, 231, 232] { assert!(pos.borrow().get_position(id).is_none()); }
+                assert!(pos.borrow().get_position(901).is_some());
+                assert_eq!(w.life_manager().unwrap().borrow().get_all_entities(), vec![901]);
+                assert_eq!(w.player_manager().unwrap().borrow().connection_of(230), None);
+                assert_eq!(w.player_manager().unwrap().borrow().connection_of(900), Some(898));
+                assert_eq!(w.history().unwrap().borrow().count_of("keep history"), 1);
+            });
+            assert_eq!(dispatch(&WireEvent::EntityRemoved { entity_id: 230 }).len(), 3 * 13,
+                "the visited set applies only to one bridge cascade, not later wire events");
+        }
+    }
+
+    #[test]
+    fn ordinary_probe_install_is_idempotent_and_does_not_clear_session_tables() {
+        let bus = fresh_bus();
+        bus.borrow_mut().begin_network_session();
+        dispatch(&WireEvent::SoldierInfo { soldier_id: 70001, player_id: 90007 });
+        dispatch(&WireEvent::PosInfo { entity_id: 70001, x: 1.0, y: 2.0, radius: 0.5 });
+        dispatch(&WireEvent::FunctionInfo { owner_id: 70001, function: "x", corrected: Some("x") });
+        ensure_installed();
+        ensure_installed();
+        assert!(Rc::ptr_eq(&bus, &kernel_bus().unwrap()));
+        with_wiring(&bus, |w| {
+            assert_eq!(w.history().unwrap().borrow().len(), 1);
+            assert_eq!(w.soldier_manager().unwrap().borrow().owner_of(70001), Some(90007));
+        });
+        assert_eq!(bus.borrow().positions(), vec![(70001, [1.0, 2.0, 0.5])]);
     }
 
     /// 线上字符串只认观测过的拼写；**不认识的返回 `None`**（不猜）。

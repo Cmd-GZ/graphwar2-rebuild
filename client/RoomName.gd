@@ -1,1 +1,1 @@
-src/views/RoomName.gd
+extends "res://src/views/RoomName.gd"

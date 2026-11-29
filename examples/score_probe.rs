@@ -26,8 +26,11 @@
 //! | `shooter_team` | 射手队伍字节（0/1 = 两方，2 = 无主） |
 //! | `entities` | `id,x,y,radius,team,kind` 用 `;` 串；`kind` = `s`（士兵，进命中数）/ `t`（靶，只进距离项） |
 //!
-//! 输出列：`case`、`v`、`points`（`x,y;x,y;…`）、`fit_*`（`fitness_eval` 的 4 个分量）、
-//! `ai_*`（`ai_explain::evaluate` 的 4 个分量）。**本程序不判对错**，只报读数。
+//! 前 11 列保持原位置：`case`、`v`、`points`（`x,y;x,y;…`）、`fit_*`、`ai_*`。
+//! `v` 是传给 direct score core 的**修正后树长**，末尾追加 `source_v` 记录原候选树长。
+//! 旧冻结 `score_truth.tsv` 的 v 曾是原候选树长，且原 shot-results 被 hook 掉：
+//! 那份真值只证明当时指定 V 的 direct-core 算术，不证明自动 correction 的完整适应度。
+//! 本程序不改旧夹具；新运行输出用实际 scored V，避免重演两个接口的混淆。
 
 use gw2_rebuild::_scaffold::ai_explain::{self, Entity, Situation};
 use gw2_rebuild::graphwar_function_evolutionator::{self, ScoringContext};
@@ -76,7 +79,7 @@ fn main() {
     let path = std::env::args().nth(1).expect("用法：score_probe <cases.tsv>");
     let text = std::fs::read_to_string(&path).expect("读不到用例文件");
     println!(
-        "case\tv\tpoints\tfit_score_bits\tfit_dist_bits\tfit_hits\tfit_esi\tai_score_bits\tai_dist_bits\tai_kills\tai_friendly"
+        "case\tv\tpoints\tfit_score_bits\tfit_dist_bits\tfit_hits\tfit_esi\tai_score_bits\tai_dist_bits\tai_kills\tai_friendly\tsource_v"
     );
     for (lineno, line) in text.lines().enumerate() {
         if lineno == 0 || line.trim().is_empty() {
@@ -124,6 +127,7 @@ fn main() {
             y0,
             flip,
             step,
+            sampling_mode: gw2_rebuild::graphwar_path_calculator::Mode::Normal,
             mask: &mask,
             targets: &targets,
             limit,
@@ -144,8 +148,8 @@ fn main() {
         let sc = ai_explain::evaluate(&tokens, &sit, step);
 
         println!(
-            "{case}\t{}\t{}\t{:016x}\t{:016x}\t{}\t{}\t{:016x}\t{:016x}\t{}\t{}",
-            tokens.len(),
+            "{case}\t{}\t{}\t{:016x}\t{:016x}\t{}\t{}\t{:016x}\t{:016x}\t{}\t{}\t{}",
+            shifted.len(),
             pts,
             ev.score.to_bits(),
             ev.dist.to_bits(),
@@ -155,6 +159,7 @@ fn main() {
             sc.dist.to_bits(),
             sc.kills,
             sc.friendly,
+            tokens.len(),
         );
     }
 }

@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "evidence_grade": "observed original Windows instructions; not a dynamic bit-exact comparison",
+  "sample": {
+    "name": "graphwarrust.dll",
+    "sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+    "image_base": "0x180000000",
+    "addresses": "hexadecimal RVAs unless explicitly marked VA"
+  },
+  "reset_flag": {
+    "gsm_value_offset": "0x11d",
+    "rc_allocation_offset": "0x135",
+    "value_from_rc_allocation": "0x18",
+    "reader": "0x5acbe in queue closure 0x5ac20",
+    "default_writer": {
+      "rva": "0x1400a2",
+      "bytes": "66 c7 86 35 01 00 00 00 00",
+      "instruction": "mov WORD PTR [rsi+0x135],0",
+      "meaning": "reset flag and adjacent lock initialize false",
+      "allocation": "new_cyclic helper 0x13fed0 allocates 0x140 bytes at 0x13fee6/0x13fef0; rsi receives allocation at 0x13fefe"
+    },
+    "enabled_setters": [
+      {"level_key": "level_6", "level_index": 6, "rva": "0x71f48", "bytes": "c6 80 35 01 00 00 01"},
+      {"level_key": "level_8", "level_index": 8, "rva": "0x73f3f", "bytes": "c6 80 35 01 00 00 01"},
+      {"level_key": "level_10", "level_index": 10, "rva": "0x6afee", "bytes": "c6 80 35 01 00 00 01", "selector": "0x6a75f level_10 -> 0x6acb4"},
+      {"level_key": "level_13", "level_index": 13, "rva": "0x6ce62", "bytes": "c6 80 35 01 00 00 01", "selector": "0x6a798 -> 0x6cb28"},
+      {"level_key": "level_17", "level_index": 17, "rva": "0x79988", "bytes": "c6 80 35 01 00 00 01"}
+    ],
+    "pointer_identity": "rax is the RcInner GraphwarGameStateManager returned by get_module 0x4fbf0, saved at rsp+0x30 in named setup arms / rsp+0x28 in inline arms. The same pointer plus 0x18 is passed to GSM add_target at e.g. 0x6afae/0x6afd5/0x71f2f, proving allocation+0x135 equals manager value+0x11d.",
+    "all_level_flags": [0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]
+  },
+  "fresh_campaign_lifecycle": {
+    "root_level_key_selector": "0x1d2d62..0x1d2d80 -> 0x1d41b4",
+    "start_server": "0x1d41f0 -> Backend::start_server 0x12e530",
+    "server_new_and_start": "0x12e54a unconditionally constructs GraphwarGameServer; 0x12e552 starts it",
+    "new_state_manager": "worker 0x170ca0 constructs a fresh GSM at 0x171333 and registers it at 0x17133f",
+    "setup_dispatch": "0x17266a dispatches the selected level setup",
+    "scope": "The other sixteen normal campaign starts keep constructor false. Reusing an existing manager by calling a setup helper directly is a different lifecycle; the helper does not itself clear a previous true flag."
+  },
+  "end_turn_rule": {
+    "shared_arm64_evidence": "queue_end_turn_trigger 0x4abc00; get_alive_teams 0x4abc7c; predicate 0x4abc80..0x4abc94; life resets 0x4abea8..0x4abef8",
+    "predicate": "Increment turn_count and emit TurnCountInfo. turn_clamped = turn_count < limit_count ? 0 : limit_flag. Reset iff (turn_clamped & 1)==0 && team1_alive && team2_alive && reset_flag==1.",
+    "action": "Set alive=true for EVERY ID in TargetManager, including survivors. Emit LifeInfo for each. Do not recreate TargetInfo/IDs/positions or restore obstacle holes.",
+    "ending": "Full clear, own-team wipe, or exhausted enabled limit does not enter the reset loop."
+  },
+  "implementation_scope": {
+    "geometry": "Match target positions project the original separate PlanePosManager; they join live collision/settlement but never soldier shooter rotation.",
+    "id_order": "The scaffold emits its stable BTree target order; the original HashSet iteration order is not claimed reproduced.",
+    "legacy_team_adapter": "Old Match callers use 0/1 IDs, live native rooms use 1/2. Ending.winner is an entity ID; original winner_byte remains 0/1/2."
+  }
+}

@@ -1,1 +1,1 @@
-src/views/LevelDescriptionScrollContainer.gd
+extends "res://src/views/LevelDescriptionScrollContainer.gd"

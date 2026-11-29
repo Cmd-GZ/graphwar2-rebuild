@@ -1,1 +1,1 @@
-src/views/OffsetContainer.gd
+extends "res://src/views/OffsetContainer.gd"

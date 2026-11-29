@@ -1,0 +1,16 @@
+Static byte anchors passed: 23 plus four-way dispatch table
+Original SHA256 ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8 sincos ABI positive control passed
+UNMODIFIED kind=0 count=80 canaries=pass
+UNMODIFIED kind=1 count=64 canaries=pass
+UNMODIFIED kind=2 count=96 canaries=pass
+UNMODIFIED kind=3 count=64 canaries=pass
+CONTROLLED kind=0 U=0.25 count=80 every_field_bitwise=pass hash=ec87c10f4cbbca49cb7cc58f9f23620a34962e43de1398ce2c51c37fa2513707
+CONTROLLED kind=1 U=0.25 count=64 every_field_bitwise=pass hash=205b57623365bae1f721fffcac07cedf956489979c6ac7925fe158000f9e797e
+CONTROLLED kind=2 U=0.25 count=96 every_field_bitwise=pass hash=2fc4873e89d3c0f509dfe8964d7b7e719969557729870903de09c76de2955ed7
+CONTROLLED kind=3 U=0.25 count=64 every_field_bitwise=pass hash=c59ba0e1b168d903e10d31477d9b53eb333dc0e971f4b8286147e7ef4630f7c0
+CONTROLLED kind=0 U=0.75 count=80 every_field_bitwise=pass hash=6a0e11db51e0ef2f92ca5a15554d1646bdd0d7f05f028712a2eaf991801cef5a
+CONTROLLED kind=1 U=0.75 count=64 every_field_bitwise=pass hash=f88c47394211a13360d3d9e77407dae1816ef0781fa009c0fc14f87fe235a87c
+CONTROLLED kind=2 U=0.75 count=96 every_field_bitwise=pass hash=92b9858ee3654b0b4b204968f23b6b642ac42f2e1dced554b545e01bfad13125
+CONTROLLED kind=3 U=0.75 count=64 every_field_bitwise=pass hash=aef96a2576c381b0cc0f42c171912dae0a63e64908bdeffe8e2c6336c5af0870
+Recorded native constructor outputs match
+VERIFY original_branches=4 controlled_cases=8 differences=0 memory_restored=true disk_unchanged=true

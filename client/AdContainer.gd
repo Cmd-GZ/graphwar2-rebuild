@@ -1,1 +1,1 @@
-src/views/AdContainer.gd
+extends "res://src/views/AdContainer.gd"

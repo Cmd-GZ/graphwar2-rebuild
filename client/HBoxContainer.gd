@@ -1,1 +1,1 @@
-src/views/HBoxContainer.gd
+extends "res://src/views/HBoxContainer.gd"

@@ -1,16 +1,8 @@
-//! `graphwar_video_writer` 的验收：**它是真的在录 MP4**（H.264 + minimp4）。
-//!
-//! ⚠️ 用 `#[path]` 把 `src/graphwar_video_writer.rs` 编进本测试二进制，
-//! **不需要** `src/lib.rs` 加 `pub mod`。
-//!
-//! | 测试 | 钉住的东西 | 证据等级 |
-//! |---|---|---|
-//! | `track_is_graphwar_clip_at_60fps` | 轨道名 13 字节、fps 60 | **逐位**（`mov w5,#0xd` / `mov w1,#0x3c`） |
-//! | `dimensions_round_up_to_even` | `w + (w & 1)` | **逐位**（`add w23,w8,w22`） |
-//! | `add_frame_validates_pixel_count` | 两种输入格式的字节数 | **逐位**（`RgbSliceU8` / `RgbaSliceU8` 两条支路） |
-//! | `timestamps_step_by_one_frame` | 时间戳步进 `Timestamp + Duration` | **观测** |
-//! | `write_video_needs_frames` | 空 -> `None` | **推断**（原版 `write_mp4` 拿到空表的行为未逐指令解） |
-//! | `write_video_describes_the_muxer_input` | 尺寸/帧数/时间戳进 `Mp4Job` | **逐位**（`0x449550`–`0x449564` 的入参） |
+//! Real OpenH264/minimp4 export regression tests.
+//! Original Windows RVAs new=0x343f0, add_frame=0x34640, write_video=0x33e20.
+//! Container sample counts, dimensions, duration and decoded pixels are checked
+//! independently in video_export.rs. Pure Rust accepts filesystem paths; Godot
+//! user:// paths are resolved by the media adapter before reaching this module.
 #![allow(dead_code)]
 
 #[path = "../src/graphwar_video_writer.rs"]
@@ -48,16 +40,20 @@ fn dimensions_round_up_to_even() {
 
 #[test]
 fn add_frame_validates_pixel_count() {
-    let mut w = GraphwarVideoWriter::new(4, 4, false);
+    let mut w = GraphwarVideoWriter::new(32, 32, false);
 
-    // RGB：4*4*3 = 48
-    assert_eq!(w.add_frame(FrameFormat::Rgb, 4, 4, &[0u8; 48]), Ok(()));
-    // RGBA：4*4*4 = 64
-    assert_eq!(w.add_frame(FrameFormat::Rgba, 4, 4, &[0u8; 64]), Ok(()));
+    assert_eq!(
+        w.add_frame(FrameFormat::Rgb, 32, 32, &[0u8; 32 * 32 * 3]),
+        Ok(())
+    );
+    assert_eq!(
+        w.add_frame(FrameFormat::Rgba, 32, 32, &[0u8; 32 * 32 * 4]),
+        Ok(())
+    );
     assert_eq!(w.len(), 2);
 
     assert_eq!(
-        w.add_frame(FrameFormat::Rgb, 4, 4, &[0u8; 47]),
+        w.add_frame(FrameFormat::Rgb, 32, 32, &[0u8; 32 * 32 * 3 - 1]),
         Err(FrameError::SizeMismatch)
     );
     assert_eq!(
@@ -70,11 +66,27 @@ fn add_frame_validates_pixel_count() {
     assert_eq!(FrameFormat::Rgba.bytes_per_pixel(), 4);
 }
 
+/// These exact old model inputs are now exercised against the real codec.
+/// Cisco 2.4.1 rejects them with native error 5 instead of accepting dummy frames.
+#[test]
+fn formerly_accepted_tiny_frames_surface_the_native_encoder_error() {
+    for (width, height) in [(2, 2), (4, 4), (9, 7)] {
+        let mut writer = GraphwarVideoWriter::new(width, height, false);
+        let pixels = vec![0; width as usize * height as usize * 3];
+        match writer.add_frame(FrameFormat::Rgb, width as usize, height as usize, &pixels) {
+            Err(FrameError::Encode(message)) => assert!(message.contains("Native:5"), "{message}"),
+            other => panic!("expected the observed native dimension rejection, got {other:?}"),
+        }
+        assert!(writer.is_empty());
+    }
+}
+
 #[test]
 fn timestamps_step_by_one_frame() {
-    let mut w = GraphwarVideoWriter::new(2, 2, false);
+    let mut w = GraphwarVideoWriter::new(32, 32, false);
     for _ in 0..3 {
-        w.add_frame(FrameFormat::Rgb, 2, 2, &[1u8; 12]).unwrap();
+        w.add_frame(FrameFormat::Rgb, 32, 32, &[1u8; 32 * 32 * 3])
+            .unwrap();
     }
     let ts: Vec<u64> = w.frames().iter().map(|f| f.timestamp_ms).collect();
     assert_eq!(ts, vec![0, 16, 32]);
@@ -83,19 +95,30 @@ fn timestamps_step_by_one_frame() {
 #[test]
 fn write_video_needs_frames() {
     let w = GraphwarVideoWriter::new(8, 8, false);
-    assert!(w.write_video("user://clip.mp4").is_none());
+    let path = std::env::temp_dir().join(format!("gw2_empty_video_{}.mp4", std::process::id()));
+    assert!(matches!(
+        w.write_video(path.to_str().unwrap()),
+        Err(VideoError::NoFrames)
+    ));
+    assert!(!path.exists());
 }
 
 #[test]
 fn write_video_describes_the_muxer_input() {
-    let mut w = GraphwarVideoWriter::new(9, 7, false); // -> 10 x 8
-    w.add_frame(FrameFormat::Rgb, 9, 7, &[0u8; 9 * 7 * 3]).unwrap();
-    w.add_frame(FrameFormat::Rgb, 9, 7, &[0u8; 9 * 7 * 3]).unwrap();
+    let mut w = GraphwarVideoWriter::new(33, 31, false); // -> 34 x 32
+    w.add_frame(FrameFormat::Rgb, 33, 31, &[0u8; 33 * 31 * 3])
+        .unwrap();
+    w.add_frame(FrameFormat::Rgb, 33, 31, &[0u8; 33 * 31 * 3])
+        .unwrap();
 
-    let job = w.write_video("user://replays/clip.mp4").unwrap();
-    assert_eq!(job.path, "user://replays/clip.mp4");
-    assert_eq!(job.width, 10);
-    assert_eq!(job.height, 8);
+    let path = std::env::temp_dir().join(format!("gw2_writer_receipt_{}.mp4", std::process::id()));
+    let job = w.write_video(path.to_str().unwrap()).unwrap();
+    assert_eq!(job.path, path.to_str().unwrap());
+    let actual_mp4 = std::fs::read(&path).unwrap();
+    assert_eq!(&actual_mp4[4..8], b"ftyp");
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(job.width, 34);
+    assert_eq!(job.height, 32);
     assert_eq!(job.fps, 60);
     assert_eq!(job.track_name, "Graphwar Clip");
     assert_eq!(job.frame_count, 2);

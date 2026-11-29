@@ -103,7 +103,11 @@ func _parse_text(text: String) -> GwReplayFile:
 		var line := raw.strip_edges()
 		if line.is_empty():
 			continue
-		var parsed = JSON.parse_string(line)
+		var parser := JSON.new()
+		if parser.parse(line) != OK:
+			skipped_lines += 1
+			continue
+		var parsed: Variant = parser.data
 		if typeof(parsed) != TYPE_DICTIONARY:
 			skipped_lines += 1
 			continue

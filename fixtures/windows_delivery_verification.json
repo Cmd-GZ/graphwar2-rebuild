@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "date": "2026-11-30",
+  "scope": "Observed regression and build verification of the reconstructed Windows client. Test counts are not reconstruction progress or proof of complete original behavior.",
+  "overall_original_1_to_1_complete": false,
+  "runtime_requires_original_native_library": false,
+  "native_regressions": [
+    {
+      "command": "cargo test --offline --locked --no-fail-fast",
+      "result_groups": 87,
+      "passed": 1979,
+      "failed": 0,
+      "ignored": 2,
+      "exit_code": 0,
+      "elapsed_seconds": 76.275
+    },
+    {
+      "command": "cargo test --offline --locked --no-fail-fast --features gdext-bindings",
+      "result_groups": 87,
+      "passed": 2167,
+      "failed": 0,
+      "ignored": 2,
+      "exit_code": 0,
+      "elapsed_seconds": 163.84
+    }
+  ],
+  "godot_regressions": {
+    "engine_version": "4.7.2.stable.official.ed1daf0bf",
+    "method": "tools/run_client.py run_check_driver/run APIs with the existing exact diagnostic policy, isolated runtime and user storage",
+    "driver_inventory": 29,
+    "executed_drivers": 27,
+    "checks": 2401,
+    "failed": 0,
+    "dll_sha256": "87ef46d72478784500999767e206b9a77bf66e65e4055a4fe0676b95fe51130e",
+    "explicit_default_skips": [
+      "client/tools/campaign_authority_check.gd",
+      "client/tools/execution_timing_check.gd"
+    ],
+    "separately_opt_in_live_driver": "client/tools/official_flow_check.gd",
+    "expected_negative_diagnostics": {"recovered_view_check": 33, "signal_classes_check": 2},
+    "unexpected_engine_errors": 0,
+    "targeted_reruns": [
+      {"driver": "play_flow_check", "passed": 230, "failed": 0},
+      {"driver": "process_loop_check", "passed": 67, "failed": 0},
+      {"driver": "net_process_check", "passed": 7, "failed": 0, "fresh_user_storage": true}
+    ],
+    "initial_failures_preserved": "Two old Plane-owned clock source expectations and an unprepared server-log directory were corrected without deleting checks. game_recording_check keeps all 38 checks and exact gzip/text comparisons while respecting original TickReply states 4/5."
+  },
+  "current_source_full_selftest": {
+    "dll_sha256": "9ce763cc19b75785be21fa652031099b8e97fdaab9e4e11396b1ecaf92251397",
+    "serve_match_sha256": "d594bbb74b4b32e30d4e9a64b60181722bb80fe5dc76baea2e256d2cf3c255b2",
+    "passed": 697,
+    "failed": 0,
+    "skipped": 3,
+    "groups": 34,
+    "coverage": {"checked": 697, "expected": 760, "missing_historical": 63, "degraded": 63, "silent": 0},
+    "unexpected_engine_errors": 0,
+    "earlier_stale_release_server_run": {"passed": 695, "failed": 2, "skipped": 3},
+    "binary_scope": "The 27-driver result uses the preceding installed DLL. Only import and full selftest were rerun with the newly built debug DLL and current debug server; no claim that all drivers used the replacement DLL."
+  },
+  "timing_evidence": {
+    "first_natural": "windows_timing_first_observations.json",
+    "corrected_natural": {"receipt": "windows_timing_natural_gate_observations.json", "checks": 54, "failed_missing_frames": 2},
+    "controlled_native_producer": {"receipt": "windows_timing_controlled_observations.json", "checks": 60, "failed": 0},
+    "boundary": "Controlled elapsed-time input to the real native producer with actual TCP/Host/View; not natural-frame parity or an original-server run. Missing natural samples remain failures."
+  },
+  "source_and_document_checks": {
+    "function_coverage_generated_and_checked": {"exit_code": 0, "F1": 351, "F2": 69, "F3": 107, "strict_F1": 265},
+    "docsec_06": {"exit_code": 0, "sections": 182, "historical_gaps": [43, 89]},
+    "docsec_16": {"exit_code": 0, "sections": 86},
+    "document_references": {"exit_code": 0, "total": 844, "resolved": 833, "relocated": 11, "dead": 0},
+    "ordinary_script_entry_modes": 37,
+    "staged_receipt_artifacts_verified": 54,
+    "manifest_positive_and_negative_cases": {"passed": 4, "failed": 0, "cases": ["normal", "unlisted extra file", "modified bytes", "missing file"]},
+    "coverage_matrix": {"exit_code": 1, "reason": "Fixed original Linux library and Ghidra function table are absent; existing ledger retained."},
+    "denom_outside": {"exit_code": 1, "reason": "Fixed Android 2.0.60 library is absent; existing ledger retained."},
+    "frozen_replay_axes": "Not rerun without the fixed historical corpus. New captures were not mixed into frozen truth."
+  },
+  "fresh_standalone_bundle": {
+    "directory_basename": "graphwar2-standalone-20261130",
+    "previous_bundle_preserved": true,
+    "empty_cargo_home_and_target": true,
+    "offline_release_build_seconds": 126.922,
+    "library_bytes": 12657152,
+    "library_sha256": "c7b85cd6caaf64e05b2bccf7d66d46b663a42e97f21dd4cb73d3f1d6efc898d4",
+    "external_dependency_packages": 104,
+    "validated_runtime_asset_entries": 158,
+    "private_runtime_imports": [],
+    "first_import": {"exit_code": 3221225477, "last_reported_asset": "ComicRelief-Bold.ttf", "root_cause_established": false, "failed_stage_preserved": true},
+    "import_isolation": "Optional raw recovered-fonts evidence is marked .gdignore. Original runtime .fontdata resources and exported raw bytes remain unchanged.",
+    "strict_import_after_isolation_exit_code": 0,
+    "runtime": {
+      "replay_seek": {"passed": 133, "failed": 0},
+      "play_flow": {"passed": 230, "failed": 0},
+      "setup": {"checks": 18, "failed": 0},
+      "selftest": {"passed": 697, "failed": 0, "skipped": 3, "groups": 34, "missing_historical": 63, "degraded": 63, "silent": 0},
+      "run_cmd_quit_after_3_exit_code": 0,
+      "mainmenu_render": {"actual_frames": 3, "width": 1600, "height": 900},
+      "media": {"failed": 0, "png_width": 1280, "png_height": 649, "video_width": 1280, "video_height": 650, "clip_decoded_frames": 231, "summary_decoded_frames": 119, "independent_decode_tests_passed": 1, "independent_decode_tests_failed": 0}
+    },
+    "raw_font_exporter_empty_project": {"exit_code": 0, "font_payloads": 2, "bytes_and_manifest_match": true, "source_containers_unchanged": true, "gdignore_created": true},
+    "local_evidence": ["PACKAGE_INFO.json", "PACKAGE_MANIFEST.tsv", "build-info/final-runtime-verification.json", "build-info/font-import-isolation.json", "build-info/font-export-verification.json", "build-info/independent-source-sync.json"],
+    "publication_boundary": "Local resource-containing bundle only. GitHub receives source and text evidence, not original game binaries or media. Original resource rights are not relicensed."
+  },
+  "remaining_limits": [
+    "Original controller/module/function boundaries and layouts are not fully reconstructed.",
+    "Original effect constructor/draw/step evidence is recorded, but the full 56-byte particle-group core is not integrated into production.",
+    "Exact RNG seed/interleaving and full evolution scheduling remain unknown.",
+    "Two-physical-machine LAN, all multiplayer races/disconnect intervals, and all rejection/ban/platform branches are not fully verified.",
+    "Independent provider upper activation/default endpoint remain unknown; no test room was advertised to the official provider.",
+    "Mobile purchase/ad/permission behavior and complete source/media redistribution rights remain unresolved.",
+    "Historical 63 replay cases and fixed Linux/Ghidra/Android reconstruction inputs remain absent."
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "grade": "observed runtime",
+  "scope": "Actual rebuilt clients and native hosts communicating through local TCP. These are not captures from the original server.",
+  "original_lifecycle_basis": "windows_connection_acceptance.json: a new original GameClient constructs new per-session managers and a new TickHandler. The reconstructed runtime keeps existing drawer/recorder handles attached while replacing their session data.",
+  "test": "client/tools/session_rejection_check.gd",
+  "scenario": "Receive real room A players, geometry, corrected functions, active ticks and points; leave A, then connect to empty room B or receive a genuine native-host rejection before NewConnection. Compare both GDScript room data and native manager tables/history.",
+  "before": {
+    "dll_sha256": "9abe2e574471c0ae3ae14b4f80aad6b831b25e121c82bf8f82855ae802e75ddc",
+    "checks": 55,
+    "failed": 4,
+    "engine_errors": 0,
+    "accepted_b": {"native_positions_flat_values": 16, "history_rows": 1, "old_player_name": "Actual session A", "old_function": "(1000.00*x)", "gdscript_room_empty": true},
+    "refused_b": {"native_positions_flat_values": 16, "history_rows": 2, "old_player_name": "Actual session A", "old_function": "(1000.00*x)", "gdscript_room_empty": true}
+  },
+  "after": {
+    "dll_sha256": "120e1ecb5648666f0b0599a766a86924fe06fcd0feeee4c6064d9f74419706be",
+    "checks": 55,
+    "failed": 0,
+    "engine_errors": 0,
+    "accepted_b": {"native_positions_flat_values": 0, "history_rows": 0, "old_player_name": null, "old_function": null, "gdscript_room_empty": true},
+    "refused_b": {"native_positions_flat_values": 0, "history_rows": 0, "old_player_name": null, "old_function": null, "gdscript_room_empty": true},
+    "other_empty_native_tables": ["names", "active_ticks", "points", "alive", "skins", "faces", "hats", "teams", "colors", "effects", "entity_effects", "targets"]
+  },
+  "interpretation": "The former GDScript-only reset left room A data in the shared Rust managers. Both accepted and rejected second attempts now begin with empty native tables and history. Maps/geometries differed between independent actual runs; this is a session isolation comparison, not cross-run geometry parity.",
+  "other_checks_in_the_same_run": ["wrong major preserves Incompatible version. before identity", "matching major accepts a different minor", "locked room returns a nullable refusal", "a departing peer does not disconnect surviving peers", "known own removal emits closed once", "normal post-Ending removal remains an ending"],
+  "clock_observation_boundary": "A separate old-DLL consecutive campaign run produced three valid replays with no decreasing ticks. Do not claim the old campaign recorder was observed corrupt. The new-session clock reset is based on the original constructor, independently of the observed stale-table defect.",
+  "artifacts": [
+    {"file":"windows_reentry_before_accepted-b.json","bytes":2582,"sha256":"3c74a9c3523edc4d9f1a3a0778694b1e3d4212a940de0d0e309ae6c7b1d0334f"},
+    {"file":"windows_reentry_before_accepted-b_a.jsonl","bytes":5110,"sha256":"5b7ec748c0fc09d67769b875e5c73eb0b829702f0065b9b495986d0212e9b6a5"},
+    {"file":"windows_reentry_before_accepted-b_b.jsonl","bytes":348,"sha256":"c5c4701b22c415792880a4bd5efa7f636a4b6150d9530d336440ab5aad5f9196"},
+    {"file":"windows_reentry_before_refused-b.json","bytes":2606,"sha256":"5f0c3774a1a090787fb083e1c27885c4d20d643d4350516c54643138a548d863"},
+    {"file":"windows_reentry_before_refused-b_a.jsonl","bytes":5589,"sha256":"d986a7ec23e4a2e4dd5162d722f84ada804e2d60f911c41b3aec20e3820e2729"},
+    {"file":"windows_reentry_before_refused-b_b.jsonl","bytes":75,"sha256":"d21d59017172d4abf9389c628a71c5b61e58925d876daf48a7f3cbebee3da043"},
+    {"file":"windows_reentry_after_accepted-b.json","bytes":1830,"sha256":"2deefec67dd264ad6fa2f0f094781f2c2077b9eb3e5d22c34846086a06400032"},
+    {"file":"windows_reentry_after_accepted-b_a.jsonl","bytes":4920,"sha256":"ae895961128685b9e8fdf3380546239b24c6b9065c5d0d424c1a7974ae82e9d6"},
+    {"file":"windows_reentry_after_accepted-b_b.jsonl","bytes":348,"sha256":"c5c4701b22c415792880a4bd5efa7f636a4b6150d9530d336440ab5aad5f9196"},
+    {"file":"windows_reentry_after_refused-b.json","bytes":1725,"sha256":"fec4543c6ef2e6193dfe1538bd53a0d814d7613cf43c8acda8746e2b2827ec57"},
+    {"file":"windows_reentry_after_refused-b_a.jsonl","bytes":6981,"sha256":"d25f6364c543b367a354cbaff1aeba78438e285bbef1145ac7ed815a67a42d82"},
+    {"file":"windows_reentry_after_refused-b_b.jsonl","bytes":75,"sha256":"d21d59017172d4abf9389c628a71c5b61e58925d876daf48a7f3cbebee3da043"}
+  ]
+}

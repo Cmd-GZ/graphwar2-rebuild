@@ -239,7 +239,7 @@ fn no_sorting_the_frame_order_is_the_source_order() {
 ///
 /// 真值：`0x4517bc` `mov w9,#0x2020` + `strh w9,[x8,x1]`（两个 `' '` 字节）然后
 /// `Label::set_text`（`0x42008c`）；真机 dump 的 `PlayersContainer/PlayerCount` 字段值
-/// 就是 `"  0  "` / `"  1  "`（`docs/16-client.md` §160）。
+/// 就是 `"  0  "` / `"  1  "`（`docs/16-client.md` §2.1.4）。
 #[test]
 fn player_count_is_padded_with_two_spaces_on_each_side() {
     assert_eq!(row("US Room 3", 0, false).player_count_text(), "  0  ");

@@ -1,1 +1,1 @@
-src/views/OptionsContainer.gd
+extends "res://src/views/OptionsContainer.gd"

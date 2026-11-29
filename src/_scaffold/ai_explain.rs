@@ -179,16 +179,12 @@ pub use crate::graphwar_function_evolutionator::is_friendly;
 /// 本函数保留的是**实体 → 结果项**的映射（`Entity::is_target` 决定它进命中数还是只进距离项），
 /// 那不是公式而是模型选择（`docs/06` §128.4：模型本身仍是未决项）。
 pub fn evaluate(tokens: &[Token], sit: &Situation, step: f64) -> Score {
-    let v = tokens.len();
-    if tokens.is_empty() {
-        let (score, _) = graphwar_function_evolutionator::score_from_terms(
-            v, 0, DIST_SENTINEL, step, sit.limit, 0,
-        );
-        return Score { score, dist: DIST_SENTINEL, kills: 0, friendly: 0 };
-    }
-
     let c = correction(tokens, sit.x0, sit.y0, sit.flip);
     let shifted = shifted_tokens(tokens, c);
+    // 这是自动修正后的 Normal evaluator，而非直接 core score(tokens)：
+    // Windows 0x138241/0x138270 先加两个 offset token 再评分，0x136f0b 读取实际树长。
+    // 空候选得到 [Add, Const(y0)]（len=2），仍会生成水平弹道。
+    let v = shifted.len();
     let points = calculate(&shifted, sit.x0, sit.y0, step, sit.flip, Mode::Normal);
 
     let mut dist = DIST_SENTINEL;

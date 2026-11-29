@@ -32,46 +32,81 @@ MAGIC = 0x43504447  # 'GDPC'
 
 
 def parse_pck(path):
-    """解析 Godot 4 PCK(v4)：文件索引在包尾，头部多一个 directory_offset。"""
-    data = open(path, "rb").read()
-    mv = memoryview(data)
-    magic, pack_ver, vmaj, vmin, vpat = struct.unpack_from("<IIIII", mv, 0)
-    if magic != MAGIC:
-        raise SystemExit("不是 Godot PCK（magic=0x%08x）" % magic)
-    flags, = struct.unpack_from("<I", mv, 0x14)
-    file_base, = struct.unpack_from("<Q", mv, 0x18)
-    dir_offset, = struct.unpack_from("<Q", mv, 0x20)
+    """Read standalone/embedded Godot PCK v2–v4 without executing its contents.
 
-    off = dir_offset
-    count, = struct.unpack_from("<I", mv, off)
+    Offset rules follow Godot 4.7 core/io/file_access_pack.cpp::try_open_pack:
+    v3/v4 file_base and directory_offset are relative to the PCK header;
+    v2 file_base is relative only when PACK_REL_FILEBASE (2) is set.
+    """
+    with open(path, "rb") as source:
+        data = source.read()
+    start, end = 0, len(data)
+    if data[:4] != b"GDPC":
+        if len(data) < 12 or data[-4:] != b"GDPC":
+            raise ValueError("No standalone PCK header or embedded PCK footer: %s" % path)
+        pack_size, = struct.unpack_from("<Q", data, len(data) - 12)
+        end = len(data) - 12
+        start = end - pack_size
+    if start < 0 or end - start < 96 or data[start:start + 4] != b"GDPC":
+        raise ValueError("Invalid/truncated PCK header: %s" % path)
+    _, pack_ver, vmaj, vmin, vpat, flags, stored_base = struct.unpack_from(
+        "<6IQ", data, start)
+    if pack_ver not in (2, 3, 4):
+        raise ValueError("Unsupported PCK version: %d" % pack_ver)
+    if flags & ~2:
+        raise ValueError("Encrypted/sparse PCK is unsupported (flags=%d)" % flags)
+    base = stored_base + (start if pack_ver >= 3 or flags & 2 else 0)
+    if pack_ver >= 3:
+        directory, = struct.unpack_from("<Q", data, start + 32)
+        off = start + directory
+    else:
+        off = start + 96
+    dir_offset = off
+    if not start <= off <= end - 4:
+        raise ValueError("PCK directory outside pack")
+    count, = struct.unpack_from("<I", data, off)
     off += 4
     files = []
     for _ in range(count):
-        plen, = struct.unpack_from("<I", mv, off)
+        if off + 4 > end:
+            raise ValueError("Truncated PCK directory")
+        plen, = struct.unpack_from("<I", data, off)
         off += 4
-        raw = mv[off:off + plen]
-        off += (plen + 3) & ~3
-        name = bytes(raw).rstrip(b"\x00").decode("utf-8", "replace")
-        foff, fsize = struct.unpack_from("<QQ", mv, off)
-        off += 16
-        md5 = bytes(mv[off:off + 16])
-        off += 16
-        fflags, = struct.unpack_from("<I", mv, off)
-        off += 4
-        files.append({
-            "path": name.removeprefix("res://").lstrip("/"),  # 不能用 lstrip("res://")：它按字符集合剥离，会吃掉开头的 e/r/s
-            "offset": foff,
-            "size": fsize,
-            "md5": md5.hex(),
-            "flags": fflags,
-        })
-    # 实测：偏移一律相对 file_base（本包的 flags=2 并不改变这一点，
-    # 用 base=0 时全部 md5 不符，用 file_base 时全部相符）
-    base = file_base
+        if off + plen + 36 > end:
+            raise ValueError("Truncated PCK entry")
+        name = data[off:off + plen].rstrip(b"\x00").decode("utf-8")
+        off += plen
+        foff, fsize = struct.unpack_from("<QQ", data, off)
+        md5 = data[off + 16:off + 32]
+        fflags, = struct.unpack_from("<I", data, off + 32)
+        off += 36
+        name = name.removeprefix("res://")
+        if (not name or "\\" in name or ":" in name
+                or any(part in ("", ".", "..") for part in name.split("/"))):
+            raise ValueError("Invalid resource path: %r" % name)
+        if fflags:
+            raise ValueError("Unsupported PCK entry flags for %s: %d" % (name, fflags))
+        if base + foff < start or base + foff + fsize > end:
+            raise ValueError("PCK file outside pack: %s" % name)
+        files.append({"path": name, "offset": foff, "size": fsize,
+                      "md5": md5.hex(), "flags": fflags})
     return data, files, {"pack_version": pack_ver,
                          "godot": "%d.%d.%d" % (vmaj, vmin, vpat),
-                         "flags": flags, "file_base": file_base,
-                         "dir_offset": dir_offset, "base": base}
+                         "flags": flags, "file_base": stored_base,
+                         "dir_offset": dir_offset, "base": base,
+                         "pack_start": start, "pack_end": end}
+
+
+def iter_pck(path):
+    """Shared, MD5-verified entries for the media and audio extractors."""
+    data, files, meta = parse_pck(path)
+    for entry in files:
+        offset = meta["base"] + entry["offset"]
+        size = entry["size"]
+        digest = bytes.fromhex(entry["md5"])
+        if hashlib.md5(data[offset:offset + size]).digest() != digest:
+            raise ValueError("PCK MD5 mismatch: %s" % entry["path"])
+        yield entry["path"], offset, size, digest, data
 
 
 def main(argv):

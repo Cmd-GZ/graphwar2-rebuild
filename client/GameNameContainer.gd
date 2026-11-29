@@ -1,1 +1,1 @@
-src/views/GameNameContainer.gd
+extends "res://src/views/GameNameContainer.gd"

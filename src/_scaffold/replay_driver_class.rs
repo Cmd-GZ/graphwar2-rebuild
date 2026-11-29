@@ -138,6 +138,60 @@ impl GwReplayDriver {
         GString::from(self.error.as_str())
     }
 
+    /// Attach playback to the same freshly assembled client manager/clock slot.
+    #[func]
+    fn activate(&mut self) -> bool {
+        let bus = crate::_scaffold::root_wiring::install_kernel_bus();
+        let slot = bus.borrow().wiring().tick_handler();
+        match (self.driver.as_mut(), slot) {
+            (Some(driver), Some(slot)) => {
+                driver.activate(slot, dispatch_replay, pump_replay);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Original backend player.process -> client.process; production ignores delta.
+    #[func]
+    fn process_frame(&mut self) -> VarDictionary {
+        self.driver.as_mut().map(|driver| report_dict(&driver.process_frame()))
+            .unwrap_or_else(|| report_dict(&PumpReport::default()))
+    }
+
+    #[func]
+    fn go_to_first_checkpoint(&mut self) -> bool {
+        self.driver.as_mut().map(|driver| driver.go_to_first_checkpoint()).unwrap_or(false)
+    }
+    #[func]
+    fn go_to_next_checkpoint(&mut self) -> bool {
+        self.driver.as_mut().map(|driver| driver.go_to_next_checkpoint()).unwrap_or(false)
+    }
+    #[func]
+    fn go_to_previous_checkpoint(&mut self) -> bool {
+        self.driver.as_mut().map(|driver| driver.go_to_previous_checkpoint()).unwrap_or(false)
+    }
+    #[func]
+    fn go_to_next_tick(&mut self) {
+        if let Some(driver) = self.driver.as_mut() { driver.go_to_next_tick(); }
+    }
+    #[func]
+    fn checkpoints(&self) -> PackedInt64Array {
+        self.driver.as_ref().map(|driver| driver.checkpoints().iter().map(|tick| *tick as i64).collect()).unwrap_or_default()
+    }
+    #[func]
+    fn clip_checkpoints(&self) -> PackedInt64Array {
+        self.driver.as_ref().map(|driver| driver.clip_checkpoints().iter().map(|tick| *tick as i64).collect()).unwrap_or_default()
+    }
+    #[func]
+    fn get_next_clip_checkpoint(&self, tick: i64) -> i64 {
+        self.driver.as_ref().and_then(|driver| driver.get_next_clip_checkpoint(tick as u32)).map(i64::from).unwrap_or(-1)
+    }
+    #[func]
+    fn clock_tick(&self) -> i64 { self.driver.as_ref().map(|driver| driver.clock_tick()).unwrap_or(0) }
+    #[func]
+    fn fractional_tick(&self) -> f64 { self.driver.as_ref().map(|driver| driver.fractional_tick()).unwrap_or(0.0) }
+
     // ---------------------------------------------------------------- 查询
 
     #[func]
@@ -234,6 +288,11 @@ impl GwReplayDriver {
         };
         let st = &drv.player().state;
         d.set("tick", drv.tick());
+        d.set("clock_tick", drv.clock_tick());
+        d.set("fractional_tick", drv.fractional_tick());
+        d.set("clock_accum_ns", drv.clock_accum_ns() as i64);
+        d.set("checkpoints", &self.checkpoints());
+        d.set("clip_checkpoints", &self.clip_checkpoints());
         d.set("first_tick", drv.first_tick());
         d.set("last_tick", drv.last_tick());
         d.set("cursor", drv.cursor() as i64);
@@ -594,6 +653,67 @@ impl GwReplayDriver {
              结算批借 replaydiff::split_batches；模式字符串→档位下标见 4 个静态查表函数。\
              见 docs/16-client.md §56 / §59",
         )
+    }
+}
+
+/// Adapter only: replay payloads enter the existing original remote-manager
+/// dispatch table; ReplayState remains the single read projection for the view.
+fn dispatch_replay(event: &crate::graphwar_replay_player::ReplayEvent) {
+    use crate::graphwar_remote_event_handler::{dispatch, WireEvent as W};
+    let integer = |key| event.get_i64(key).unwrap_or(0);
+    let number = |key| event.get_f64(key).unwrap_or(0.0);
+    let text = |key| event.get_str_unescaped(key).unwrap_or_default();
+    match event.kind.as_str() {
+        "PlayerInfo" => { dispatch(&W::PlayerInfo { player_id: integer("player_id"), connection_id: integer("connection_id") }); }
+        "SoldierInfo" => { dispatch(&W::SoldierInfo { soldier_id: integer("soldier_id"), player_id: integer("player_id") }); }
+        "TargetInfo" => { dispatch(&W::TargetInfo { target_id: integer("target_id") }); }
+        "TeamInfo" => { dispatch(&W::TeamInfo { entity_id: integer("entity_id"), team: &text("team") }); }
+        "RemoveTeam" => { dispatch(&W::RemoveTeam { entity_id: integer("entity_id") }); }
+        "EntityRemoved" => { dispatch(&W::EntityRemoved { entity_id: integer("entity_id") }); }
+        "PosInfo" => { dispatch(&W::PosInfo { entity_id: integer("entity_id"), x: number("pos_x"), y: number("pos_y"), radius: number("radius") }); }
+        "LifeInfo" => { dispatch(&W::LifeInfo { entity_id: integer("entity_id"), alive: event.get_bool("alive").unwrap_or(false) }); }
+        "LifeQueuedDeath" => { dispatch(&W::LifeQueuedDeath { entity_id: integer("entity_id"), tick: integer("tick") as u32 }); }
+        "AddObstacle" => { dispatch(&W::AddObstacle { x: number("pos_x"), y: number("pos_y"), radius: number("radius") }); }
+        "ClearObstacles" => { dispatch(&W::ClearObstacles); }
+        "DestroyObstacle" => { dispatch(&W::DestroyObstacle { x: number("pos_x"), y: number("pos_y"), radius: number("radius") }); }
+        "QueueDestroyObstacle" => { dispatch(&W::QueueDestroyObstacle { x: number("pos_x"), y: number("pos_y"), radius: number("radius"), tick: integer("tick") }); }
+        "TurnInfo" => { dispatch(&W::TurnInfo { player_id: integer("player_id"), soldier_id: integer("soldier_id") }); }
+        "TurnModeInfo" => { dispatch(&W::TurnModeInfo { turn_mode: &text("turn_mode") }); }
+        "AxisModeInfo" => { dispatch(&W::AxisModeInfo { axis_mode: &text("axis_mode") }); }
+        "FunctionModeInfo" => { dispatch(&W::FunctionModeInfo { function_mode: &text("function_mode") }); }
+        "TimeModeInfo" => { dispatch(&W::TimeModeInfo { time_mode: &text("time_mode") }); }
+        "SkinGraphicsInfo" => { dispatch(&W::SkinGraphicsInfo { entity_id: integer("entity_id"), graphics_str: &text("graphics_str") }); }
+        "FaceGraphicsInfo" => { dispatch(&W::FaceGraphicsInfo { entity_id: integer("entity_id"), graphics_str: &text("graphics_str") }); }
+        "HatGraphicsInfo" => { dispatch(&W::HatGraphicsInfo { entity_id: integer("entity_id"), graphics_str: &text("graphics_str") }); }
+        "NameInfo" => { dispatch(&W::NameInfo { entity_id: integer("entity_id"), name: &text("name") }); }
+        "EntityEffectInfo" => { dispatch(&W::EntityEffectInfo { entity_id: integer("entity_id"), effect_type: &text("effect_type") }); }
+        "ColorInfo" => {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&event.to_json()) {
+                let color = &value["ColorInfo"]["color"];
+                dispatch(&W::ColorInfo { entity_id: integer("entity_id"), r: color["r"].as_u64().unwrap_or(0) as u8,
+                    g: color["g"].as_u64().unwrap_or(0) as u8, b: color["b"].as_u64().unwrap_or(0) as u8 });
+            }
+        }
+        "FunctionInfo" => {
+            let corrected = event.get_str_unescaped("corrected_function");
+            dispatch(&W::FunctionInfo {
+                owner_id: integer("owner_id"),
+                function: &text("function"),
+                corrected: corrected.as_deref(),
+            });
+        }
+        "FunctionActive" => { dispatch(&W::FunctionActive { owner_id: integer("owner_id"), active_tick: integer("active_tick") }); }
+        "FunctionPoints" => { dispatch(&W::FunctionPoints { owner_id: integer("owner_id"), start_x: number("start_x"), start_y: number("start_y"), end_x: number("end_x") }); }
+        "EffectInfo" => { dispatch(&W::EffectInfo { effect_id: integer("effect_id"), x: number("pos_x"), y: number("pos_y"), effect_type: &text("effect_type"), start_tick: integer("start_tick") }); }
+        _ => {}
+    }
+}
+
+fn pump_replay(events: Vec<crate::events::Event>) {
+    if let Some(bus) = crate::_scaffold::root_wiring::kernel_bus() {
+        let queue = bus.borrow().queue();
+        for event in events { queue.borrow_mut().add_event(event); }
+        bus.borrow_mut().pump();
     }
 }
 

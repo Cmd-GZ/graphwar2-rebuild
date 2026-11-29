@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "source": "Observed reconstructed native authority and actual TCP client",
+  "original_gameplay_or_frozen_corpus": false,
+  "dll_sha256": "f4e25d65356374b0473629d9218e3993791fe2fd7b3e37de7a49b8fdfd51a783",
+  "mode": "natural_gate",
+  "checks": 54,
+  "failures": 2,
+  "engine_errors": 0,
+  "leaked_objects": 0,
+  "cases": [
+    {
+      "level": 0,
+      "original_live_gzip_filename": "1795975114",
+      "gzip_sha256": "3c1f23a0fc1258d6610371a23492bbb96faa88071fd8eb94301313940ff889ab",
+      "gzip_bytes": 914,
+      "events": 54,
+      "incoming_frames": 64,
+      "first_tick": 1,
+      "last_tick": 288,
+      "actual_incoming_membership_and_ingest_ticks_verified": true,
+      "observed_safety_and_commit_checks_verified": true,
+      "exact_boundaries_and_each_real_tick_step_verified": false,
+      "artifacts": [
+        {
+          "file": "windows_timing_natural_gate_level_0.jsonl",
+          "bytes": 4225,
+          "sha256": "e551e4716d697d09230debbdfe76fe3db265aa3dbdd2956b2113398e64b0ad87"
+        },
+        {
+          "file": "windows_timing_natural_gate_level_0_frames.jsonl",
+          "bytes": 3516,
+          "sha256": "0f16279a4e8fe9a49c3229c8d34dfb245858ac0ec4098ae675c61770f4aece62"
+        },
+        {
+          "file": "windows_timing_natural_gate_level_0_counter-observations.jsonl",
+          "bytes": 5373,
+          "sha256": "b5bcde5f37360a358eec14676f3b71f76809bc75e077c644364dc01a6886549c"
+        },
+        {
+          "file": "windows_timing_natural_gate_level_0_measurements.jsonl",
+          "bytes": 33452,
+          "sha256": "9fa5f35aaaecf6a4d0dd57bd20ec0ee705f5ca6f8f54e1a7b15077bb19e0154a"
+        },
+        {
+          "file": "windows_timing_natural_gate_level_0_summary.json",
+          "bytes": 655,
+          "sha256": "5224405f9cac4e2da2c57d8a6aa007133da92e8282c1c3e9f9fc2a9e7150f52f"
+        }
+      ]
+    },
+    {
+      "level": 16,
+      "original_live_gzip_filename": "1795975118",
+      "gzip_sha256": "e334d4987d3dfecedea8c0f2490d7d9fa7d3e8079aa32bf274e3bf0d2095315d",
+      "gzip_bytes": 912,
+      "events": 54,
+      "incoming_frames": 63,
+      "first_tick": 1,
+      "last_tick": 239,
+      "actual_incoming_membership_and_ingest_ticks_verified": true,
+      "observed_safety_and_commit_checks_verified": true,
+      "exact_boundaries_and_each_real_tick_step_verified": false,
+      "artifacts": [
+        {
+          "file": "windows_timing_natural_gate_level_16.jsonl",
+          "bytes": 4179,
+          "sha256": "a315985bcef60b31b3c2fcbeb7d3989641461e29e15b9c5288c8cdcd66c7732e"
+        },
+        {
+          "file": "windows_timing_natural_gate_level_16_frames.jsonl",
+          "bytes": 3475,
+          "sha256": "ef874c7183b655133f710f7177f5cba1d68daf92ca9d6003c25c968c8d874b96"
+        },
+        {
+          "file": "windows_timing_natural_gate_level_16_counter-observations.jsonl",
+          "bytes": 5260,
+          "sha256": "2c64ac52c798e3dc26de9be73ef161b4ec02042bfa06aa340b27a58cd0742c2c"
+        },
+        {
+          "file": "windows_timing_natural_gate_level_16_measurements.jsonl",
+          "bytes": 29398,
+          "sha256": "3a76bfb2a58752926ffb3781588a52219124f2d860214d6fa47a82efac797063"
+        },
+        {
+          "file": "windows_timing_natural_gate_level_16_summary.json",
+          "bytes": 646,
+          "sha256": "757b6e3c83de9f481fdd539f56f5938a207f974a0dad195e21cea6d209507d89"
+        }
+      ]
+    }
+  ],
+  "time_boundary": "Natural application polling. Two strict checks failed because A+1 or exact E was not sampled; preserve those observations without treating missing render frames as passing boundary measurements."
+}

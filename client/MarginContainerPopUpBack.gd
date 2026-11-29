@@ -1,1 +1,1 @@
-src/views/MarginContainerPopUpBack.gd
+extends "res://src/views/MarginContainerPopUpBack.gd"

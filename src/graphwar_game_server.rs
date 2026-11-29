@@ -423,7 +423,25 @@ fn start_sim_round(
     )
 }
 
-/// 结算一个同时回合：`fire_batch` → 到期销毁 → `end_turn`，然后开下一回合。
+/// 单连接 legacy harness 的测试快进策略：依次交付执行后的每个整数 tick，
+/// 直到 Match 记录的真实 end-turn bucket，随后才由调用方 end_turn。
+///
+/// 这不是原版服务端的墙钟行为，也不被真实 Host 调用。Life/障碍队列只消费
+/// exact bucket，不能用旧的单次 tick(T+165) 代替。快进后重设本 harness 的
+/// tick_base，使下一次墙钟查询从 deadline 接续，不倒退到本轮执行之前。
+fn fast_drive_execution(m: &mut Match, now_ms: i64) -> Vec<String> {
+    let Some(deadline) = m.execution_deadline() else { return Vec::new() };
+    let mut tick = m.tick_now(now_ms) as u32;
+    let mut out = Vec::new();
+    while tick != deadline {
+        tick = tick.wrapping_add(1);
+        out.extend(m.tick(i64::from(tick)));
+    }
+    m.tick_base = (i64::from(deadline), now_ms);
+    out
+}
+
+/// 结算一个同时回合：`fire_batch` → 按真实执行 bucket 快进 → `end_turn`，然后开下一回合。
 ///
 /// 三段的分界就是 `docs/141` §1 的"结算 / 广播"：
 /// `fire_batch` 一口气产出**整个结算批**（分组的前缀 + 按到达时刻排的死亡块 +
@@ -449,8 +467,7 @@ fn resolve_sim_round(
         })
         .collect();
     out.extend(m.fire_batch(&subs, now_ms));
-    let tick_now = m.tick_now(now_ms);
-    out.extend(m.tick(tick_now + crate::game::DESTROY_DELAY_TICKS));
+    out.extend(fast_drive_execution(m, now_ms));
     out.extend(m.end_turn());
     if out.iter().any(|s| s.contains("EndingGame")) {
         // 结束：下一回合的收集器留空（调用方据 `EndingGame` 收工）。
@@ -560,6 +577,13 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
                         let x = if t == 0 { -10.0 } else { 10.0 };
                         let y = -4.0 + 4.0 * k as f64;
                         let player_id = FIRST_PLAYER_ID + t as i64;
+                        if k == 0 {
+                            // This single-connection fixture owns both player slots. Announce
+                            // each identity before its soldiers, as the client roster requires.
+                            // Keep the legacy IDs: player 230 aliases soldier 230, so a
+                            // player-level TeamInfo here would overwrite that soldier's team.
+                            msgs.push(crate::game::player_info_message(player_id, my_connection_id));
+                        }
                         players.push(PlayerState {
                             player_id,
                             soldier_id: id,
@@ -796,9 +820,7 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
                 };
                 let now = now_ms();
                 let mut out = mref.fire(soldier, &function, x0, y0, flip, now);
-                // 推进到销毁到期
-                let tick_now = mref.tick_now(now);
-                out.extend(mref.tick(tick_now + crate::game::DESTROY_DELAY_TICKS));
+                out.extend(fast_drive_execution(mref, now));
                 out.extend(mref.end_turn());
                 let annihilated = out.iter().any(|s| s.contains("EndingGame"));
                 send(sock, &out)?;

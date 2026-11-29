@@ -1,5 +1,7 @@
 extends Control
 class_name GwEffectLayer
+
+signal started(kind: String, position: Vector2)
 ## 命中/死亡特效的**适配层**（`docs/16` §48.3）：把 `EffectInfo` 那四种名字派给**真**
 ## `EffectDrawer` 节点（`src/_scaffold/effect_drawer_class.rs`），自己**一个图元都不画**。
 ##
@@ -66,6 +68,8 @@ var _spawned := 0
 var _spawned_by_kind := {}
 ## 已生成但还没被 `retain_alive()` 清掉的条数（诊断用；真值以 `drawer.effect_count()` 为准）。
 var _pending := 0
+## Metadata only for the native start notification. No GDScript deadline queue.
+var _received := {}
 
 func _ready() -> void:
 	name = "EffectLayer"
@@ -75,11 +79,44 @@ func _ready() -> void:
 
 ## 绑定真节点（`PlayScreen.build()` 里调一次）。绑不上时本层退化成"只记账"。
 func bind(d: Control) -> void:
+	if drawer != null and drawer.is_connected("effect_started", _on_native_started):
+		drawer.disconnect("effect_started", _on_native_started)
 	drawer = d
+	if drawer != null:
+		drawer.connect("effect_started", _on_native_started)
+
+func use_shared_clock(enabled: bool) -> void:
+	if drawer != null:
+		drawer.call("use_shared_clock", enabled)
+
+## Preserve the actual source start_tick. Native code reads the installed
+## TickHandler and owns birth/age/expiry; receipt does not play sound or draw.
+func receive_at(kind: String, pos: Vector2, effect_id: int, start_tick: int) -> void:
+	if drawer == null or not KINDS.has(kind):
+		return
+	var duration := int(LIFETIME_TICKS[kind])
+	var accepted := int(drawer.call("receive_at", effect_id, float(pos.x), float(pos.y),
+		int(PHASE_FOR_KIND[kind]), duration, start_tick))
+	if accepted < 0:
+		return
+	_received[effect_id] = {"kind": kind, "position": pos}
+	_pending += 1
+
+func _on_native_started(effect_id: int) -> void:
+	if not _received.has(effect_id):
+		return
+	var record: Dictionary = _received[effect_id]
+	_received.erase(effect_id)
+	_note_started(String(record.kind), record.position)
+
+func _note_started(kind: String, pos: Vector2) -> void:
+	_spawned += 1
+	_spawned_by_kind[kind] = int(_spawned_by_kind.get(kind, 0)) + 1
+	started.emit(kind, pos)
 
 func _process(_delta: float) -> void:
-	# ① 推进在最右边那个节点里（它自己的 `_process` 会 `step(delta)`）；
-	# ② 只在这里做那个**推断**判据的清理（`retain_alive`），见文件头 ③。
+	# Native authoritative effects read the shared integer counter; legacy local
+	# effects retain their prior step(delta) path. GDScript only requests cleanup.
 	if drawer != null and _pending > 0:
 		_pending = int(drawer.call("retain_alive"))
 
@@ -93,8 +130,7 @@ func spawn(kind: String, pos: Vector2, _opts: Dictionary = {}) -> Dictionary:
 	if drawer != null:
 		drawer.call("spawn_effect", float(pos.x), float(pos.y), phase, duration)
 	_pending += 1
-	_spawned += 1
-	_spawned_by_kind[kind] = int(_spawned_by_kind.get(kind, 0)) + 1
+	_note_started(kind, pos)
 	return {"kind": kind, "x": float(pos.x), "y": float(pos.y),
 		"phase": phase, "duration_ticks": duration}
 
@@ -105,6 +141,7 @@ func clear() -> void:
 	_pending = 0
 	_spawned = 0
 	_spawned_by_kind.clear()
+	_received.clear()
 
 # ---------------------------------------------------------------- 只读快照
 

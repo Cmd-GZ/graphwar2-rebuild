@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "source": "Observed reconstructed native authority and actual Godot loopback TCP client, first natural-frame timing acceptance",
+  "original_gameplay_or_frozen_corpus": false,
+  "dll_sha256": "c25d18bb5b33b78017cf406ef8d8f45d50528e67a83131de3f4046a6e3c5ae5e",
+  "acceptance": {
+    "checks": 48,
+    "failures": 3,
+    "leaked_objects": 4,
+    "resources_in_use": 2
+  },
+  "boundary": "Before original TickReply state4/5 synchronization gate repair. Preserve the observed failing run; do not relabel it as a passing timing oracle.",
+  "timestamp_validation": "No per-frame ingest counter log was captured in this first run. Recording ticks are preserved verbatim; exact ingest-tick equality is not asserted.",
+  "cases": [
+    {
+      "level": 0,
+      "original_live_gzip_filename": "1795974280",
+      "gzip_bytes": 920,
+      "gzip_sha256": "33cf5097a9884fece2db10196487558724fe888c6d648bada6195c5b25dbb77b",
+      "events": 54,
+      "frames": 64,
+      "first_tick": 1,
+      "last_tick": 270,
+      "timestamps_nondecreasing_observed": true,
+      "recorded_events_all_actual_tcp": true,
+      "last_event_actual_ending": true,
+      "artifacts": [
+        {
+          "file": "windows_timing_first_level_0.jsonl",
+          "bytes": 4236,
+          "sha256": "0593c67dd7c095f7c3589ae43b746d9ff2ccdb9d06831c231ac4b4891fdacf5b"
+        },
+        {
+          "file": "windows_timing_first_level_0_frames.jsonl",
+          "bytes": 3527,
+          "sha256": "fd4bf5f1eac98775a8ba231b7567e317e70a5f4c448fa93b245f2c414b3f9fa7"
+        },
+        {
+          "file": "windows_timing_first_level_0_measurements.jsonl",
+          "bytes": 31163,
+          "sha256": "b23e5d67649a57f2aeec5f2fa8aebd1a28ab96a5bc9fb4ee3420151ec51ca026"
+        },
+        {
+          "file": "windows_timing_first_level_0_summary.json",
+          "bytes": 415,
+          "sha256": "de5d6e470edb418330b91f7fe0bbb9640812f87e81955cb723f35160828d23f2"
+        }
+      ]
+    },
+    {
+      "level": 16,
+      "original_live_gzip_filename": "1795974284",
+      "gzip_bytes": 911,
+      "gzip_sha256": "af7af606c1088803f66dc555c00fe32b6438606e586624911516c6b8735ca3e0",
+      "events": 54,
+      "frames": 64,
+      "first_tick": 1,
+      "last_tick": 289,
+      "timestamps_nondecreasing_observed": true,
+      "recorded_events_all_actual_tcp": true,
+      "last_event_actual_ending": true,
+      "artifacts": [
+        {
+          "file": "windows_timing_first_level_16.jsonl",
+          "bytes": 4184,
+          "sha256": "f09db69f04c09d480d86c74d441b89da1644828dac2bfdd6d02fbe19a3b74515"
+        },
+        {
+          "file": "windows_timing_first_level_16_frames.jsonl",
+          "bytes": 3512,
+          "sha256": "81f53435833b166a6f5626c8b941bfe6a586e3f8928709211df27e82c803e8cf"
+        },
+        {
+          "file": "windows_timing_first_level_16_measurements.jsonl",
+          "bytes": 33875,
+          "sha256": "ed4c804768f484cb3b6d2b10d70cb768d555a2727309d43f77741ef5ad98bfb8"
+        },
+        {
+          "file": "windows_timing_first_level_16_summary.json",
+          "bytes": 416,
+          "sha256": "77e1217e06812e0782642e6c1f6d281005e775e48bc6e503891d20a2fd3d0592"
+        }
+      ]
+    }
+  ]
+}

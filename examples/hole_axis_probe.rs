@@ -14,7 +14,7 @@
 //! 与 `replay_attrib --drive conv` 的**自校验**：单发批的 `blocked` 点必须逐位相等
 //! （`tools/hole_axis_attrib.py --check` 会核对 291 / 66 两个数）。
 use gw2_rebuild::_scaffold::diffconv::{
-    corrected_function, explosion_point, mode_of, DESTROY_DELAY_TICKS,
+    corrected_function, explosion_point, mode_of,
 };
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Inputs, Replay};
 use gw2_rebuild::graphwar_shot_calculator::settle::{resolve, Target};
@@ -247,7 +247,6 @@ fn main() {
                 if !out.killed.is_empty() {
                     soldiers.retain(|t| !out.killed.contains(&t.id));
                 }
-                let _ = DESTROY_DELAY_TICKS;
             }
         }
     }

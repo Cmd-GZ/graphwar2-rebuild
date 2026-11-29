@@ -25,7 +25,7 @@
 //! 可以直接对**接线后**的产物做归因分桶（桶名含义见那个脚本头部表）。
 use gw2_rebuild::_scaffold::diffconv::{strict_policy, ConvPredictor};
 use gw2_rebuild::_scaffold::replaydiff::{
-    class_name, compare_batch, split_batches, DiffClass, Inputs, Msg, Policy, Replay,
+    captured_execution_tick, class_name, compare_batch, split_batches, DiffClass, Inputs, Msg, Policy, Replay,
 };
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
 use std::io::Write;
@@ -176,10 +176,12 @@ fn predict(
     };
     if batch_driver {
         let (wire, outs) = pc.fire_batch(shots, tick);
+        pc.advance_execution(tick as u32);
         eat(wire, outs);
     } else {
         for s in shots {
             let (wire, o) = pc.fire(s.owner, &s.text, s.x0, s.y0, s.flip, tick);
+            pc.advance_execution(tick as u32);
             eat(wire, vec![o]);
         }
     }
@@ -388,6 +390,8 @@ fn main() {
             }
             let tick = replay.msgs[b.start].tick;
             let observed: Vec<Msg> = replay.msgs[b.start..=b.end].to_vec();
+            // T is capture-derived from A; the envelope fallback has no timing claim.
+            let execution_tick = i64::from(captured_execution_tick(&observed).unwrap_or(tick as u32));
 
             // k = 0 逐发（接线前）/ k = 1 按批（接线后）
             let mut verdicts = Vec::new();
@@ -399,7 +403,7 @@ fn main() {
                     continue;
                 }
                 let (ours, killed, blocked_at, invalid) =
-                    predict(&mut preds[k], &b.shots, tick, is_batch);
+                    predict(&mut preds[k], &b.shots, execution_tick, is_batch);
                 let v = compare_batch(&ours, &observed, &policy, max_diffs);
                 t.batches += 1;
                 if v.kind_seq_ok {

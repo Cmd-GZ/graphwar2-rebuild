@@ -22,10 +22,10 @@ const EXIT_REPLAY_LOBBY := "exit_replay_lobby"   # ✅ → MainMenu
 
 # ---- 联机大厅 ------------------------------------------------------------
 const SHOW_LOCAL := "show_local"                 # ✅ 房间列表 = 本地房间
-const SHOW_GLOBAL := "show_global"               # 🔶 公网列表：来源未知（docs/92 §8），用静态占位
-const CREATE_GAME := "create_game"               # ✅ → GameSetup
+const SHOW_GLOBAL := "show_global"               # 实际 HTTPS 发现、版本交换与 broker GameInfo 列表
+const CREATE_GAME := "create_game"               # 本地设置/对战；公开监听、广播与房主登记尚未接通
 const JOIN_IP := "join_ip"                       # ✅ → JoinIpPopUp
-const JOIN_JOIN_IP := "join_join_ip"             # 🔶 校验 host:port → ConnectingPopUp → Disconnected（无真实网络层）
+const JOIN_JOIN_IP := "join_join_ip"             # 实际 TCP/version 握手；按远端 Setup/游戏状态进入对应界面
 const CANCEL_JOIN_IP := "cancel_join_ip"         # ✅
 const CANCEL_CONNECTING := "cancel_connecting"   # ✅
 const OK_DISCONNECTED := "ok_disconnected"       # ✅
@@ -47,14 +47,14 @@ const CANCEL_EXIT_PLAY := "cancel_exit_play"     # ✅
 const EXIT_PLAY := "exit_play"                   # ✅ → MainMenu（结算框的返回也是它）
 const TOGGLE_NAMES := "toggle_names"             # ✅ 士兵名字显示开关
 const TOGGLE_VIEW_FUNCTIONS := "toggle_view_functions" # ✅ 顶部"各玩家函数"列表开关
-const TOGGLE_MUTE := "toggle_mute"               # 🔶 只切图标（本项目没有音频资源）
+const TOGGLE_MUTE := "toggle_mute"               # Master 总线静音与档案双向同步；10 个样本音效已提取
 const FIRE := "fire"                             # ✅ 求值 + 画弹道
-const PLAY_REPLAY := "play_replay"               # 🔶 进回放模式，回放数据未解（docs/78）
-const PLAY_PAUSE := "play_pause"                 # 🔶
+const PLAY_REPLAY := "play_replay"               # 原版 gzip/JSON 回放经 Rust 驱动进入播放屏
+const PLAY_PAUSE := "play_pause"                 # 播放/暂停经 App 命令总线进入同一回放驱动
 const SAVE_SCREENSHOT := "save_screenshot"       # 🔶 键名已观测；原版语义（存哪、什么格式）未知
 const SAVE_SUMMARY := "save_summary"             # 🔶 同上
 const SAVE_CLIP := "save_clip"                   # 🔶 同上
-const UNLOCK_SKINS := "unlock_skins"             # 🔶 内购：Linux 端没有（用户明确要求不做）
+const UNLOCK_SKINS := "unlock_skins"             # 平台购买流程尚未实现
 
 # ---- 键盘（函数输入）-----------------------------------------------------
 ## 左键盘/右键盘每个键的 `input_text` 直接被 Rust 追加/编辑函数串。

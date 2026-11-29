@@ -21,7 +21,7 @@ extends GwScreen
 ## `ChatBox.gd` 是**有行为的 5 个脚本之一**（`docs/101` §4.3），行为就是"点聊天区聚焦输入框"，
 ## 本项目照抄（鼠标/触屏两路，用 `_gui_input` 简化成鼠标）。
 ##
-## 消息本身走协议（`docs/24`），本项目没有网络层：发送只回显到本地 ChatBox，并注明未发送。
+## Messages use ChatMessageRequest; only server ChatMessage broadcasts enter the history.
 
 ## 原版 `chat_pop_up.tscn` 里两块黑的颜色（逐字照抄 StyleBoxFlat 的 bg_color）
 const BLACK_BG := Color(0, 0, 0, 0.627451)
@@ -49,16 +49,23 @@ func _on_submit(text_: String) -> void:
 	var msg := text_.strip_edges()
 	if msg.is_empty():
 		return
-	_lines.append("%s: %s" % [_player_name(), msg])
-	_line_edit.text = ""
-	_refresh()
-	notify("聊天没有网络层：消息只显示在本地（协议见 docs/24）")
-
-func _player_name() -> String:
 	var app_node := app()
-	if app_node != null:
-		return String(app_node.store.profile.name)
-	return "user"
+	if app_node == null or not app_node.online or app_node.net.session.my_player_id < 0:
+		notify("尚未连接服务器")
+		return
+	if app_node.send_room_request("ChatMessageRequest", {
+		"entity_id": app_node.net.session.my_player_id, "message": msg}):
+		_line_edit.text = ""
+
+func clear_history() -> void:
+	_lines.clear()
+	_refresh()
+
+func receive_message(entity_id: int, message: String) -> void:
+	var app_node := app()
+	var names: Dictionary = app_node.net.session.room.get("names", {})
+	_lines.append("%s: %s" % [String(names.get(entity_id, "")), message])
+	_refresh()
 
 func _refresh() -> void:
 	if _chat_box == null:
@@ -67,7 +74,7 @@ func _refresh() -> void:
 	for l in _lines:
 		text_ += "%s\n" % l
 	_chat_box.clear()
-	_chat_box.append_text(text_)
+	_chat_box.add_text(text_)
 
 func on_enter() -> void:
 	_refresh()

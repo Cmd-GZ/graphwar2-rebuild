@@ -1,1 +1,1 @@
-src/views/ViewFunctionsLabel.gd
+extends "res://src/views/ViewFunctionsLabel.gd"

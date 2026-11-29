@@ -40,6 +40,7 @@ var text := "":
 			return
 		text = value
 		_caret = clampi(_caret, 0, text.length())
+		update_minimum_size()
 		queue_redraw()
 		text_changed.emit(text)
 
@@ -205,13 +206,10 @@ func _get_minimum_size() -> Vector2:
 func refresh_minimum_size() -> void:
 	update_minimum_size()
 
-## 字号 = 屏幕宽 / 30（原版一行函数串在 1920 下约 64 px 高，量自 `orig_play_default.png`）。
-## 不取主题字号：`GwScreen.apply_font_scale()` 不会遍历到这个自绘控件。
+## Windows original RVA 0x35b00: viewport/30, shrinking when UTF-8 byte length
+## times font_size times 0.55 exceeds input width. The native input shares this rule.
 func _font_size() -> int:
-	var w := get_viewport_rect().size.x
-	if w <= 0.0:
-		w = size.x
-	return maxi(10, int(w / 30.0))
+	return int(GwFunctionEdit.font_size(text, size.x, get_viewport_rect().size.x))
 
 ## 宽度。
 func _text_x(_font: Font, _fsize: int) -> float:
