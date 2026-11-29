@@ -32,6 +32,9 @@ mod tables;
 
 use tables::{ZIG_NORM_F, ZIG_NORM_X};
 use crate::_scaffold::rng::ChaCha12;
+use crate::graphwar_obstacle_manager::ObstacleTable;
+use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
 
 /// 一个障碍。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -181,6 +184,291 @@ impl GraphwarLevelGenerator {
         // ③ = clear + `n = max(trunc(normal*7+15), min_count)` + 逐个落圆；
         //      本文件只负责后半段（前半段的落点是障碍管理器的 F1）。
         generate(next, min_count)
+    }
+
+    /// 原版 `GraphwarLevelGenerator::place_entity`（**`0x465a70`**，FDE `0x465a70..0x46619c`
+    /// = **1 836** B；arm64 `0x3dafc0` = 1 984 B，`.symtab` 真名
+    /// `graphwarrust::graphwar_level_generator::GraphwarLevelGenerator::place_entity`）。
+    ///
+    /// 给实体 `id` 在**它所属队伍那一侧**找一个"不贴别的实体、不压障碍"的落点，写进位置表。
+    /// 证据档 **观测**（每条结论都指到指令；没有运行时对拍，理由见下"值级对拍"）。
+    ///
+    /// # 返回值（三条出口，全部逐指令读出）
+    ///
+    /// | 出口 | 返回 | 指令 |
+    /// |---|---|---|
+    /// | 写表成功 | **`false`** | `0x465fb1 xor ebx,ebx` |
+    /// | `get_team` 返回 `None`（判别字节 = 2） | **`false`** | `0x465ae9 cmp al,2` / `0x465aeb je 0x465f8e`（跳进上面那条 `xor ebx,ebx` 的块，**一次随机数都不取**） |
+    /// | 100 次都没找到 | **`true`** | `0x465b10 cmp eax,0x64` / `0x465b13 je 0x465f05` → `0x465f2b mov bl,1` |
+    ///
+    /// 所以这个 `bool` 的语义是「**放弃**」而不是「放成功」：唯一调用者
+    /// `GraphwarLevelGenerator::generate_level_custom` 在 `0x466fe1` 调它之后，
+    /// `0x466ff0 test al,al` / `0x466ff2 je 0x466fa0` ⇒ **返回 `false` 才继续放下一个 id**，
+    /// 返回 `true` 就直接跳出这个循环。（调用者自己的 FDE 起点写成裸地址会让 `P2` 把它贴到本
+    /// 函数上——`function_coverage.py` 的既有行为，实测过，所以这里只写名字不写地址。）
+    ///
+    /// # 坐标公式（两个独立随机数，顺序固定：先 x 后 y）
+    ///
+    /// ```text
+    /// t1 = (next_u64() >> 11) as f64 * 2^-53          ; 0x465b4b shr / 0x465b57 mulsd [0x19f578]
+    /// |x| = t1 * 23.0 + 1.0                            ; 0x465b5f mulsd [0x19f120]=23.0 / 0x465b67 addsd [0x19f570]=1.0
+    /// t2 = (next_u64() >> 11) as f64 * 2^-53          ; 0x465ba2 shr / 0x465bae mulsd [0x19f578]
+    ///  y = (t2 + t2) * 14.0 + (-14.375)                ; 0x465bb6 addsd / 0x465bba mulsd [0x19f7f0]=14.0
+    ///                                                 ; 0x465bc2 addsd [0x19fbe8]=**-14.375**
+    /// x = if team == Team1 { -|x| } else { |x| }      ; 0x465bd3 test r13b,r13b / 0x465bde xorpd [0x19e690]=符号位
+    /// ```
+    ///
+    /// ⚠️ **就地更正 T122 的一条读数**：本轮复算 `0x19fbe8` 的 8 字节 = `0000000000002cc0`
+    /// ⇒ `u64 = 0xc02c000000000000` ⇒ **`-14.375`**（负号在最高的符号位，T122 记的
+    /// `0x19fbe8`=**+**14.375 漏了符号）。所以 `y` 的区间是 **`[-14.375, 14.375)`**，
+    /// 不是 T122 写的 `[14.375, 42.375)`。（`0x19f7f0` 复算 = `0x402c000000000000` = `+14.0`，这条对。）
+    ///
+    /// # 两重筛选
+    ///
+    /// 1. **不贴别的实体**（`0x465c32 get_all_positions` → 逐个 `0x465ca4 get_position`）：
+    ///    `0x465ccb/0x465cd1 subsd` 求 `dx, dy` → `0x465cda` 调 `slot 0x9baca8 → 0x887090`
+    ///    （**六条指令**：`mulsd xmm0,xmm0` / `mulsd xmm1,xmm1` / `addsd xmm1,xmm0` /
+    ///    `xorps` / `sqrtsd` / `ret` ⇒ 朴素 `sqrt(dx²+dy²)`，**不是** libm `hypot`）→
+    ///    `0x465ce9 addsd [0x19f6d0]=0.5` / `0x465cf1 addsd [0x19f190]=2.0` 得到
+    ///    `p.radius + 0.5 + 2.0` → `0x465cf9 ucomisd` + `0x465cfd jbe`：
+    ///    **`距离 >= radius+2.5` 才放过**（跳过继续看下一个）；`<` 就直接**整轮重试**
+    ///    （`0x465d03` 起释放 → `0x465d42 jmp 0x465b0e`）。全部候选都放过才进下一步。
+    /// 2. **不压障碍**（16 个角度 × 3 个探针）：`i = 0,2,4,…,30`（`0x465eb8 add r15d,2` /
+    ///    `0x465ebc cmp r15d,0x20`），每个角 `ang = (i as f64) * π * 0.0625`
+    ///    （`0x465e03 cvtsi2sd` / `0x465e08 mulsd [0x19fdc8]=π` / `0x465e10 mulsd [0x19fb60]=0.0625`）
+    ///    → `0x465e28 call *slot 0x9bbed0`（= `sincos@GLIBC_2.2.5`）→ 三个探针
+    ///    `base + k·(cos,sin)`，`k = 1.0 / 0.5 / 0.25`（`0x465e4c mulpd [0x19ca70]=(0.5,0.5)` 两次，
+    ///    `0x465e78 addpd` 出一倍、`0x465e5d` 出半倍、`0x465e65` 出四分之一倍），
+    ///    每个喂 `0x3f15b0 ObstacleManager::is_obstacle`。**任一命中 ⇒ 整轮重试**
+    ///    （`0x465e94/0x465ea5/0x465eb6 jne 0x465ee0` → `0x465ee0 mov bpl,1`）。
+    ///
+    /// 全部通过 ⇒ `0x465f85 set_position(id, (x, y, 0.5))`（第三位 `0x465f6d movabs
+    /// 0x3fe0000000000000` = **0.5**，是立即数不是 `.rodata` 槽），返回 `false`。
+    ///
+    /// # 机构差异（与 `generate_terrain` 同一条，见本文件 §161.4）
+    ///
+    /// 原版每次用 `GraphwarModuleContainer::get_module_wk::<T>` 取三个管理器
+    /// （`GraphwarTeamManager` / `GraphwarPlanePosManager` / `GraphwarObstacleManager`，
+    /// 三个单态化实例的 `panic::Location` 都是 `graphwar_module_container.rs:30:28`），
+    /// 我方没有模块容器 ⇒ 三个管理器与随机源一律**走实参**。
+    /// 原版那三次 `thread_rng()`（槽 `0x9bb290` → `0x750180`）+ 两次
+    /// `RngCore::next_u64`（`0x47f700`，读 `BlockRng` 的 `[u32;64]` 结果区（`+0x00..+0x100`）
+    /// 与索引 `+0x100`，一次取两个 u32 拼成 u64）在这条路上共 **2 次 draw**，
+    /// 我方对应 [`next`] 的 2 次调用。
+    ///
+    /// # 值级对拍（**做不到**，理由写死）
+    ///
+    /// 随机源是真 `thread_rng`（`rand` 的全局 `ChaCha12`，由 OS 熵播种）⇒ **同输入两次运行
+    /// 输出不同**，两侧不可能同流。所以本函数**只能到观测档**。
+    /// 可对拍的是**纯算术子段**（坐标公式 / `sqrt(dx²+dy²)` / 探针缩放），
+    /// 已单独落成 [`place_entity_x_abs`]、[`place_entity_y`]、[`entity_distance`]、
+    /// [`probe_offset`] 四个小函数，并由 `tests/` 用 `<真二进制逐位>` 的常数位型断言（见下）。
+    ///
+    /// 参数顺序照调用点：`0x466fdc mov rdi,[rsp+0x38]`（`self`）/ `0x466fd9 mov esi,[rcx-8]`
+    /// （`id`，从一个 `HashSet<u32>` 的原始表里按 bitset 取出的 **u32**）。
+    ///
+    /// ⚠️ 三个管理器在我方的**类型名与原版不同**（这不是本轮引入的，是既成事实）：
+    /// 原版是 `GraphwarTeamManager` / `GraphwarObstacleManager`，我方这两个语义容器分别叫
+    /// [`TeamTable`] / [`ObstacleTable`]（`fixtures/function_coverage.tsv` 的 `type_check`
+    /// 对 `0x3c2120` / `0x3f15b0` 这几行记的就是 `renamed`）。本函数按**现有类型**接线，
+    /// **不**顺手改名——改名会牵动 `src/_scaffold/` 与 `src/game.rs`（禁区）。
+    pub fn place_entity(
+        &self,
+        id: u32,
+        teams: &TeamTable,
+        positions: &GraphwarPlanePosManager,
+        obstacles: &ObstacleTable,
+        next: &mut dyn FnMut() -> u64,
+    ) -> bool {
+        // 0x465ae1 call get_team → 0x465ae9 cmp al,2 / 0x465aeb je 0x465f8e
+        // （2 = `Option<GraphwarTeam>` 的 None niche，见 graphwar_team_manager::MISSING_TEAM_BYTE）
+        let Some(team) = teams.get_team(id) else {
+            return false;
+        };
+        let mut tries: u32 = 0; // 0x465af1 xor eax,eax
+        loop {
+            // 0x465b10 cmp eax,0x64 / 0x465b13 je 0x465f05（100 轮上限）
+            if tries == PLACE_ENTITY_MAX_TRIES {
+                return true; // 0x465f2b mov bl,1
+            }
+            tries += 1; // 0x465b0e inc eax
+
+            let mut x = place_entity_x_abs(next); // 0x465b4b..0x465b67
+            let y = place_entity_y(next); // 0x465ba2..0x465bc2
+            if team == GraphwarTeam::Team1 {
+                x = -x; // 0x465bd3 test r13b,r13b / 0x465bde xorpd 符号位
+            }
+
+            // ---- 筛选 1：不贴别的实体（0x465bec..0x465d42）
+            if position_too_close(positions, x, y) {
+                continue; // 0x465d03..0x465d42 → 0x465b0e
+            }
+
+            // ---- 筛选 2：不压障碍（0x465da6..0x465ef5）
+            if placement_blocked(obstacles, x, y) {
+                continue; // 0x465ee0 mov bpl,1 → 0x465b00 jne→0x465b0e
+            }
+
+            // ---- 落点：0x465f85 call set_position(id, [x, y, 0.5])
+            positions.set_position(id, [x, y, PLACE_ENTITY_RADIUS]);
+            return false; // 0x465fb1 xor ebx,ebx
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `place_entity`（`0x465a70`）的常量与两重筛选
+// ---------------------------------------------------------------------------
+
+/// `2^-53`（`[0x19f578]` = `0x3ca0000000000000`）。`(next_u64 >> 11) as f64 * TWO_M53` 是
+/// `rand` 的 `StandardUniform<f64>`，值域 `[0, 1)`。
+///
+/// 写成 `2^-53` 的十进制字面量会被舍到同一个 double，但这里是**位型**断言（`to_bits`），
+/// 所以直接写 `f64::from_bits(0x3ca0_0000_0000_0000)` 更硬。
+pub const TWO_M53: f64 = f64::from_bits(0x3ca0_0000_0000_0000);
+
+/// 落点半径：`set_position(id, (x, y, 0.5))` 的第三位。
+///
+/// `0x465f6d movabs rax, 0x3fe0000000000000` —— **立即数编码**，不是 `.rodata` 槽
+/// （与 `0x19f6d0` 的 `0.5` 值相同但来源不同，别混）。
+pub const PLACE_ENTITY_RADIUS: f64 = 0.5;
+
+/// 最多尝试次数 = **100**（`0x465b10 cmp eax,0x64`，`0x465b13 je` 到"放弃"出口）。
+pub const PLACE_ENTITY_MAX_TRIES: u32 = 100;
+
+/// "不贴别的实体"的判据里那个附加余量：**`0.5`**（`[0x19f6d0]` = `0x3fe0000000000000`）。
+pub const PLACE_ENTITY_GAP_HALF: f64 = 0.5;
+
+/// 同上的第二个附加余量：**`2.0`**（`[0x19f190]` = `0x4000000000000000`）。
+///
+/// 指令是**两次** `addsd`（`0x465ce9` 加 `0.5`、`0x465cf1` 加 `2.0`），
+/// 所以判据是 `p.radius + 0.5 + 2.0`，**不是** `p.radius + 2.5`（后者对超大半径可能差 1 ulp）。
+pub const PLACE_ENTITY_GAP_BIG: f64 = 2.0;
+
+/// 16 个探针角度的步长：`ang = (i as f64) * π * 0.0625`，`i = 0,2,…,30`。
+///
+/// `[0x19fdc8]` 低 8 字节 = `0x400921fb54442d18` = **π**；`[0x19fb60]` = `0x3fb0000000000000` = **0.0625**。
+/// 两个 `mulsd`（`0x465e08` / `0x465e10`）⇒ 先乘 π 再乘 0.0625，**不是** `i * (π/16)`。
+pub const PLACE_ENTITY_ANGLE_STEP: f64 = 0.0625;
+
+/// 角度循环上界：`i` 每次 `+2`（`0x465eb8 add r15d,2`），到 **32** 停（`0x465ebc cmp r15d,0x20`）
+/// ⇒ 共 **16** 个角度。
+pub const PLACE_ENTITY_ANGLE_LIMIT: i32 = 32;
+
+/// "不贴别的实体"这一步（`0x465c32..0x465d42`）：`true` = 太近，**整轮重试**。
+///
+/// 逐指令：
+/// * `0x465c32 call GraphwarPlanePosManager::get_all_positions` → 键的 `Vec<u32>`；
+/// * 逐个 `0x465ca4 call GraphwarPlanePosManager::get_position`；`None`（`0x465ca9 cmp
+///   dword [rsp+0x20],1` / `0x465cae jne`）就跳过**这一条**（不是重试）；
+/// * `0x465ccb/0x465cd1 subsd` → `dx = p.x - x`、`dy = p.y - y`；
+/// * `0x465cda call *slot 0x9baca8 → 0x887090` → [`entity_distance`]；
+/// * `0x465ce9 addsd 0.5` / `0x465cf1 addsd 2.0` ⇒ 阈值 `p.radius + 0.5 + 2.0`；
+/// * `0x465cf9 ucomisd xmm1,xmm0` + `0x465cfd jbe`：`阈值 <= 距离`（够远）才**继续看下一个**；
+///   `<` 就 `0x465d03` 起释放并 `0x465d42 jmp 0x465b0e`（重试）。
+/// * 遍历完（`0x465c69 cmp r13,rbp` / `0x465c6c je`）都没触发 ⇒ 这一步通过。
+fn position_too_close(positions: &GraphwarPlanePosManager, x: f64, y: f64) -> bool {
+    for other in positions.get_all_positions() {
+        let Some(p) = positions.get_position(other) else { continue };
+        let d = entity_distance(p[0] - x, p[1] - y);
+        if d < p[2] + PLACE_ENTITY_GAP_HALF + PLACE_ENTITY_GAP_BIG {
+            return true;
+        }
+    }
+    false
+}
+
+/// "不压障碍"这一步（`0x465da6..0x465ef5`）：`true` = 被挡，**整轮重试**。
+///
+/// 逐指令：
+/// * `0x465dd3..0x465de6` 把 `(x, y)` 拼成一个 `(f64,f64)` 基数（`unpcklpd`）；
+/// * `0x465e03 cvtsi2sd` / `0x465e08 mulsd π` / `0x465e10 mulsd 0.0625` → 角度；
+/// * `0x465e28 call *slot 0x9bbed0`（`sincos`）→ `sin` 写 `[rsp+0xb8]`、`cos` 写 `[rsp+0xb0]`，
+///   随后 `0x465e2e/0x465e37` 拼成 `(cos, sin)`；
+/// * 三个探针按 **1.0 → 0.5 → 0.25** 的顺序依次调 `0x3f15b0 GraphwarObstacleManager::is_obstacle`
+///   （`||` 短路：`0x465e92 test al,al / jne` 命中就跳走，后两个不再调）；
+/// * `0x465eb8 add r15d,2` / `0x465ebc cmp r15d,0x20` / `0x465ec0 jne` ⇒ 16 个角度全过 ⇒ `bpl=0`（不被挡）。
+///
+/// ⚠️ 探针**只测 3 个点、不测基点本身**：基点上有没有障碍不影响判定（这是原版行为，不是缺陷）。
+fn placement_blocked(obstacles: &ObstacleTable, x: f64, y: f64) -> bool {
+    let mut i: i32 = 0; // 0x465df7 xor r15d,r15d
+    while i != PLACE_ENTITY_ANGLE_LIMIT {
+        // 0x465e03..0x465e10
+        let ang = (i as f64) * std::f64::consts::PI * PLACE_ENTITY_ANGLE_STEP;
+        // 0x465e28 `sincos`（glibc 一次算出两个值；Rust 的 `sin_cos` 编到同一条）
+        let (sin, cos) = ang.sin_cos();
+        // 0x465e78 addpd（一倍）/ 0x465e5d addpd（半倍）/ 0x465e65 addpd（四分之一倍）
+        for k in [1.0_f64, 0.5, 0.25] {
+            let (ox, oy) = probe_offset(cos, sin, k);
+            if obstacles.is_obstacle(x + ox, y + oy) {
+                return true; // 0x465ee0 mov bpl,1
+            }
+        }
+        i += 2; // 0x465eb8
+    }
+    false // 0x465ec6 xor ebp,ebp
+}
+
+// ---------------------------------------------------------------------------
+// `place_entity` 的四个算术子段（单独拆出来是为了**能单独对拍**）
+// ---------------------------------------------------------------------------
+
+/// `place_entity` 里 `|x|` 的来源：`t * 23.0 + 1.0`，`t = (next_u64 >> 11) as f64 * 2^-53`。
+///
+/// 三条常数逐位（`观测`，`.rodata` 直接读 8 字节）：
+/// * `[0x19f578]` = `0x3ca0000000000000` = **2^-53**（`1.1102230246251565e-16`）；
+/// * `[0x19f120]` = `0x4037000000000000` = **23.0**；
+/// * `[0x19f570]` = `0x3ff0000000000000` = **1.0**。
+///
+/// ⇒ 返回值 ∈ **`[1.0, 24.0)`**。指令序（`0x465b4b shr r14,0xb` / `0x465b57 mulsd` /
+/// `0x465b5f mulsd` / `0x465b67 addsd`）是 `先乘 2^-53 再乘 23 再加 1`，
+/// **不是** `t*(23.0) + 1.0` 的另一种结合方式 —— 顺序不同会有 1 ulp 差，所以按指令序写。
+pub fn place_entity_x_abs(next: &mut dyn FnMut() -> u64) -> f64 {
+    let t = ((next() >> 11) as f64) * TWO_M53;
+    t * 23.0 + 1.0
+}
+
+/// `place_entity` 里 `y` 的来源：`(t + t) * 14.0 + (-14.375)`，`t` 同上。
+///
+/// ⚠️ 三个要点，缺一个就不是同一个式子：
+/// 1. 第二项是 **`-14.375`**（`[0x19fbe8]` = `0xc02c000000000000`，**符号位是 1**）；
+/// 2. `t` 先**自己加自己**（`0x465bb6 addsd xmm0,xmm0`，= `2*t`）**再**乘 14.0，
+///    不是 `t * 28.0`（两者对 `t` 的舍入可能差 1 ulp）；
+/// 3. `[0x19f7f0]` = `0x402c000000000000` = **+14.0**。
+///
+/// ⇒ 返回值 ∈ **`[-14.375, 14.375)`**。
+pub fn place_entity_y(next: &mut dyn FnMut() -> u64) -> f64 {
+    let t = ((next() >> 11) as f64) * TWO_M53;
+    (t + t) * 14.0 + (-14.375)
+}
+
+/// `place_entity` 的"不贴别的实体"判据里的距离：**朴素 `sqrt(dx² + dy²)`**。
+///
+/// 真身是 `slot 0x9baca8 → 0x887090`，**整条函数只有 6 条指令**：
+/// `mulsd xmm0,xmm0` / `mulsd xmm1,xmm1` / `addsd xmm1,xmm0` / `xorps xmm0,xmm0` /
+/// `sqrtsd xmm0,xmm1` / `ret`（`addr_probe.py dis 0x887090`）。
+/// ⇒ **不是** libm `hypot`（`hypot` 有溢出/次正规保护，两者在大值上会给出不同位型；
+/// `docs/06` §? 已用 1e200 处 5 例位型不同证伪过一次"这是 hypot"的猜测）。
+pub fn entity_distance(dx: f64, dy: f64) -> f64 {
+    // 0x887090：dx²、dy²、相加、sqrtsd
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// `place_entity` 的"不压障碍"判据：`base + k * (cos, sin)`，`k ∈ {1.0, 0.5, 0.25}`。
+///
+/// 指令序（`0x465e4c mulpd` 用 `[0x19ca70]` 的 16 字节 = `(0.5, 0.5)`）：
+/// 先 `0.5*(cos,sin)` 得半倍，**再乘一次 0.5** 得四分之一倍，最后 `addpd` 上基数。
+/// 所以 `k = 0.25` 那条实际是 `(0.5*cos)*0.5`（二次乘 2 的幂，逐位等于 `0.25*cos`，
+/// 但按指令序写才能保证将来的改动不会悄悄换成 `0.25*`）。
+pub fn probe_offset(cos: f64, sin: f64, k: f64) -> (f64, f64) {
+    match k {
+        1.0 => (cos, sin),
+        0.5 => (0.5 * cos, 0.5 * sin),
+        0.25 => {
+            let (hx, hy) = (0.5 * cos, 0.5 * sin);
+            (0.5 * hx, 0.5 * hy)
+        }
+        _ => unreachable!("place_entity 只用 1.0 / 0.5 / 0.25 三种探针半径"),
     }
 }
 
@@ -925,5 +1213,272 @@ mod tests {
         counts.sort_unstable();
         counts.dedup();
         assert!(counts.len() >= 2, "8 个种子只出现了一种个数 {counts:?}，与 R 列的观测不符");
+    }
+}
+
+// ===========================================================================
+// `place_entity`（`0x465a70`）的验收
+//
+// 期望值**全部来自反汇编**：`.rodata` 槽的 8 字节位型（`dumpconst.py` 直接读 `.so`）、
+// 立即数编码、以及"哪个分支走哪条出口"。**没有一条**来自本实现的输出。
+// 随机源用**固定 draw 序列**（不依赖 `thread_rng`）：原版不可复现这一点见 `place_entity` 文档。
+// ===========================================================================
+#[cfg(test)]
+mod place_entity_tests {
+    use super::*;
+    use crate::graphwar_event_queue::GraphwarEventQueue;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// 固定 draw 序列 + 调用计数（计数用来证明"一次随机数都没取"这类结论）。
+    struct Draws {
+        vals: Vec<u64>,
+        i: usize,
+        calls: usize,
+    }
+
+    impl Draws {
+        fn new(vals: &[u64]) -> Self {
+            Self { vals: vals.to_vec(), i: 0, calls: 0 }
+        }
+        /// 序列用完就一直重复最后一个（模拟"每轮取两个"的无限流）。
+        fn next(&mut self) -> u64 {
+            self.calls += 1;
+            let v = *self.vals.get(self.i).or_else(|| self.vals.last()).expect("空序列");
+            self.i += 1;
+            v
+        }
+    }
+
+    fn pull(d: &mut Draws) -> u64 {
+        d.next()
+    }
+
+    fn pos_mgr() -> Rc<RefCell<GraphwarPlanePosManager>> {
+        GraphwarPlanePosManager::new(Rc::new(RefCell::new(GraphwarEventQueue::new())))
+    }
+
+    /// `t = 0.5` 的那个 draw：`(x >> 11) as f64 * 2^-53 == 0.5` ⇔ `x = 2^52 << 11 = 2^63`。
+    ///
+    /// 由 `0x465b4b shr r14,0xb` + `0x465b57 mulsd 2^-53` 两条指令推出，不是试出来的。
+    const DRAW_HALF: u64 = 1 << 63;
+
+    /// 上面那个 draw 代入两条公式后的**手算值**（常数见 [`TWO_M53`] 等）：
+    /// `|x| = 0.5 * 23 + 1 = 12.5`；`y = (0.5+0.5) * 14 + (-14.375) = -0.375`。
+    const X_ABS_HALF: f64 = 12.5;
+    const Y_HALF: f64 = -0.375;
+
+    // ------------------------------------------------------------------
+    // 1. 常数位型（`.rodata` / 立即数，逐位）
+    // ------------------------------------------------------------------
+    #[test]
+    fn constants_match_the_binary_bit_for_bit() {
+        // [0x19f578] = 0x3ca0000000000000 = 2^-53
+        assert_eq!(TWO_M53.to_bits(), 0x3ca0_0000_0000_0000, "[0x19f578] 必须是 2^-53");
+        // 0x465f6d movabs 0x3fe0000000000000
+        assert_eq!(PLACE_ENTITY_RADIUS.to_bits(), 0x3fe0_0000_0000_0000, "落点半径 = 0.5");
+        // [0x19f6d0] = 0x3fe0000000000000
+        assert_eq!(PLACE_ENTITY_GAP_HALF.to_bits(), 0x3fe0_0000_0000_0000, "[0x19f6d0] = 0.5");
+        // [0x19f190] = 0x4000000000000000
+        assert_eq!(PLACE_ENTITY_GAP_BIG.to_bits(), 0x4000_0000_0000_0000, "[0x19f190] = 2.0");
+        // [0x19fb60] = 0x3fb0000000000000
+        assert_eq!(PLACE_ENTITY_ANGLE_STEP.to_bits(), 0x3fb0_0000_0000_0000, "[0x19fb60] = 0.0625");
+        // 0x465b10 cmp eax,0x64 / 0x465ebc cmp r15d,0x20
+        assert_eq!(PLACE_ENTITY_MAX_TRIES, 0x64, "0x465b10 的上界是 100");
+        assert_eq!(PLACE_ENTITY_ANGLE_LIMIT, 0x20, "0x465ebc 的上界是 32（16 个角度 × 步长 2）");
+        // [0x19fdc8] 低 8 字节 = 0x400921fb54442d18（π）；`f64::consts::PI` 必须是同一个位型
+        assert_eq!(std::f64::consts::PI.to_bits(), 0x4009_21fb_5444_2d18, "[0x19fdc8] = π");
+    }
+
+    // ------------------------------------------------------------------
+    // 2. 两个坐标公式的端点（手算，来自常数）
+    // ------------------------------------------------------------------
+    #[test]
+    fn x_abs_is_one_plus_t_times_23() {
+        // t = 0 ⇒ 0*23 + 1 = 1.0（下界）
+        assert_eq!(place_entity_x_abs(&mut || 0u64), 1.0);
+        // t = 0.5 ⇒ 12.5
+        assert_eq!(place_entity_x_abs(&mut || DRAW_HALF), X_ABS_HALF);
+        // t = (2^53-1)*2^-53 = 1 - 2^-53 ⇒ 23*(1-2^-53)+1（上确界，取不到 24.0）
+        let t_max = ((u64::MAX >> 11) as f64) * TWO_M53;
+        let expected = t_max * 23.0 + 1.0;
+        assert_eq!(place_entity_x_abs(&mut || u64::MAX), expected);
+        assert!(expected < 24.0, "上界 24.0 取不到（t < 1）");
+        assert!(expected > 23.999_999_999_999_99, "但必须逼近 24.0");
+    }
+
+    #[test]
+    fn y_is_two_t_times_14_minus_14_375() {
+        // t = 0 ⇒ (0+0)*14 + (-14.375) = -14.375（下界，**负号**来自 0xc02c000000000000）
+        assert_eq!(place_entity_y(&mut || 0u64), -14.375);
+        assert_eq!(place_entity_y(&mut || DRAW_HALF), Y_HALF);
+        // t → 1 ⇒ 28 - 14.375 = 13.625（上确界）
+        let t_max = ((u64::MAX >> 11) as f64) * TWO_M53;
+        let expected = (t_max + t_max) * 14.0 + (-14.375);
+        assert_eq!(place_entity_y(&mut || u64::MAX), expected);
+        assert!((expected - 13.625).abs() < 1e-9, "上界逼近 13.625，实测 {expected}");
+    }
+
+    // ------------------------------------------------------------------
+    // 3. 距离 / 探针缩放（`0x887090` / `0x465e4c..0x465e78`）
+    // ------------------------------------------------------------------
+    #[test]
+    fn entity_distance_is_the_naive_square_root() {
+        // 3-4-5
+        assert_eq!(entity_distance(3.0, 4.0), 5.0);
+        assert_eq!(entity_distance(-3.0, 4.0), 5.0);
+        // 大值上**不**做 hypot 的溢出保护：1e200 平方溢出成 inf ⇒ sqrt(inf) = inf。
+        // libm `hypot(1e200,1e200)` 会给 ≈1.414e200，两者不同 ⇒ 这条同时是"不是 hypot"的负对照。
+        assert!(entity_distance(1e200, 1e200).is_infinite(), "朴素 sqrt 在 1e200 处必须溢出成 inf");
+        assert!(1e200f64.hypot(1e200).is_finite(), "对照：hypot 不溢出");
+    }
+
+    #[test]
+    fn probe_scales_are_one_half_and_quarter() {
+        assert_eq!(probe_offset(1.0, 0.0, 1.0), (1.0, 0.0));
+        assert_eq!(probe_offset(1.0, 0.0, 0.5), (0.5, 0.0));
+        assert_eq!(probe_offset(1.0, 0.0, 0.25), (0.25, 0.0));
+        assert_eq!(probe_offset(0.0, 1.0, 0.25), (0.0, 0.25));
+    }
+
+    // ------------------------------------------------------------------
+    // 4. 三条出口
+    // ------------------------------------------------------------------
+    #[test]
+    fn missing_team_returns_false_and_draws_nothing() {
+        // 0x465ae9 cmp al,2 / 0x465aeb je 0x465f8e：队表里没有这个 id ⇒ 直接 false
+        let teams = TeamTable::new();
+        let pos = pos_mgr();
+        let obs = ObstacleTable::new();
+        let mut d = Draws::new(&[DRAW_HALF]);
+        let ok = GraphwarLevelGenerator.place_entity(
+            7, // 不在任何队
+            &teams,
+            &pos.borrow(),
+            &obs,
+            &mut || pull(&mut d),
+        );
+        assert!(!ok, "get_team=空 ⇒ 返回 false（0x465aeb je 0x465f8e 那条出口）");
+        assert_eq!(d.calls, 0, "这条出口一次随机数都不取（0x465af1 之前就跳走了）");
+        assert!(pos.borrow().get_all_positions().is_empty(), "也不许写位置表");
+    }
+
+    #[test]
+    fn team1_gets_negative_x_and_team2_positive() {
+        // 0x465bd3 test r13b,r13b / 0x465bde xorpd [0x19e690]（符号位）⇒ 只有 team==Team1(=0) 才取负
+        for (team, want_x) in [(GraphwarTeam::Team1, -X_ABS_HALF), (GraphwarTeam::Team2, X_ABS_HALF)] {
+            let mut teams = TeamTable::new();
+            teams.add_to_team(7, team);
+            let pos = pos_mgr();
+            let obs = ObstacleTable::new();
+            let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]);
+            let gave_up = GraphwarLevelGenerator.place_entity(
+                7,
+                &teams,
+                &pos.borrow(),
+                &obs,
+                &mut || pull(&mut d),
+            );
+            assert!(!gave_up, "{team:?}：空表 + 空障碍 ⇒ 第一次就该落点成功（返回 false）");
+            assert_eq!(d.calls, 2, "{team:?}：一次成功只取 2 个随机数（先 x 后 y）");
+            let p = pos.borrow().get_position(7).expect("必须写进位置表");
+            assert_eq!(p[0], want_x, "{team:?}：x 的符号由队伍决定");
+            assert_eq!(p[1], Y_HALF, "{team:?}：y 与队伍无关");
+            assert_eq!(p[2], PLACE_ENTITY_RADIUS, "第三位 = 0x465f6d 的 movabs 0.5");
+        }
+    }
+
+    #[test]
+    fn too_close_retries_all_hundred_and_gives_up() {
+        // 0x465cf9 ucomisd / 0x465cfd jbe：距离 < radius+0.5+2.0 ⇒ 整轮重试
+        let mut teams = TeamTable::new();
+        teams.add_to_team(7, GraphwarTeam::Team1);
+        let pos = pos_mgr();
+        // 先在落点 (-12.5, -0.375) 附近放一个 radius=0.5 的实体：距离 1.0 < 0.5+0.5+2.0=3.0 ⇒ 太近
+        pos.borrow().set_position(1, [-13.5, Y_HALF, 0.5]);
+        let obs = ObstacleTable::new();
+        let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]); // 序列用完会一直重复 ⇒ 每轮都是同一个落点
+        let gave_up = GraphwarLevelGenerator.place_entity(
+            7,
+            &teams,
+            &pos.borrow(),
+            &obs,
+            &mut || pull(&mut d),
+        );
+        assert!(gave_up, "每次都被判太近 ⇒ 100 轮后返回 true（0x465f2b mov bl,1）");
+        assert_eq!(d.calls, 2 * PLACE_ENTITY_MAX_TRIES as usize, "100 轮 × 每轮 2 个随机数");
+        assert!(pos.borrow().get_position(7).is_none(), "放弃时不许写位置表");
+    }
+
+    #[test]
+    fn far_enough_position_is_accepted() {
+        // 同一个落点，但把既有实体挪到距离 4.5 > 3.0 的地方 ⇒ 通过
+        let mut teams = TeamTable::new();
+        teams.add_to_team(7, GraphwarTeam::Team1);
+        let pos = pos_mgr();
+        pos.borrow().set_position(1, [-8.0, Y_HALF, 0.5]); // dx = 4.5, dy = 0
+        let obs = ObstacleTable::new();
+        let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]);
+        let gave_up = GraphwarLevelGenerator.place_entity(
+            7,
+            &teams,
+            &pos.borrow(),
+            &obs,
+            &mut || pull(&mut d),
+        );
+        assert!(!gave_up);
+        let p = pos.borrow().get_position(7).expect("必须落点");
+        assert_eq!((p[0], p[1]), (-X_ABS_HALF, Y_HALF));
+    }
+
+    #[test]
+    fn obstacle_on_a_probe_point_blocks_but_one_outside_the_ring_does_not() {
+        // 基点 = (-12.5, -0.375)（Team1 + DRAW_HALF）
+        // 0x465e03..0x465e10 角度 = i*π*0.0625，i=0 ⇒ (cos,sin)=(1,0)
+        // ⇒ 三个探针在 (-11.5,-0.375) / (-12.0,-0.375) / (-12.25,-0.375)（k=1.0/0.5/0.25）
+        // 距离基点最近的**不**探到的位置：|Δ| > 1.0
+        let mut teams = TeamTable::new();
+        teams.add_to_team(7, GraphwarTeam::Team1);
+
+        // (a) 障碍压在 k=1.0 那个探针上（Δx=+1.0）⇒ 被挡 ⇒ 100 轮后放弃
+        let mut obs = ObstacleTable::new();
+        obs.add_obstacle(-11.5, Y_HALF, 0.1);
+        let pos = pos_mgr();
+        let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]);
+        let gave_up =
+            GraphwarLevelGenerator.place_entity(7, &teams, &pos.borrow(), &obs, &mut || pull(&mut d));
+        assert!(gave_up, "探针 (x+1.0, y) 上有障碍 ⇒ 每一轮都被挡 ⇒ 放弃");
+
+        // (b) 障碍在 Δx=+1.5（超出 1.0 的探针环）⇒ 16 个角度 × 3 个探针都不碰它 ⇒ 通过
+        let mut obs2 = ObstacleTable::new();
+        obs2.add_obstacle(-11.0, Y_HALF, 0.1);
+        let pos2 = pos_mgr();
+        let mut d2 = Draws::new(&[DRAW_HALF, DRAW_HALF]);
+        let gave_up2 =
+            GraphwarLevelGenerator.place_entity(7, &teams, &pos2.borrow(), &obs2, &mut || pull(&mut d2));
+        assert!(!gave_up2, "障碍在探针环之外 ⇒ 不该被挡");
+        assert!(pos2.borrow().get_position(7).is_some());
+    }
+
+    #[test]
+    fn out_of_board_probe_counts_as_blocked() {
+        // `is_obstacle` 的语义（`0x3f15b0`）：**越界直接算命中**。
+        // draw = 0 ⇒ y = -14.375（下界）；角度 3π/2 的 sin = -1 ⇒ 探针 y = -15.375
+        // ⇒ iy = 1000*(-15.375)/50 + 300 = -7.5 → -7 < 0 ⇒ 越界 ⇒ 每一轮都被挡。
+        // 这条同时钉死两件事：y 的**下界**就是 -14.375，以及"探针只测三个点、不测基点"。
+        let mut teams = TeamTable::new();
+        teams.add_to_team(7, GraphwarTeam::Team2);
+        let pos = pos_mgr();
+        let obs = ObstacleTable::new(); // 网格全 0xff（空）
+        let mut d = Draws::new(&[0u64, 0u64]);
+        let gave_up =
+            GraphwarLevelGenerator::default().place_entity(7, &teams, &pos.borrow(), &obs, &mut || pull(&mut d));
+        assert!(gave_up, "y=-14.375 时 3π/2 方向的探针出界 ⇒ 空棋盘也算被挡");
+        // 正对照：把 y 挪到 -0.375（DRAW_HALF）同一套空棋盘 ⇒ 落点成功
+        let pos2 = pos_mgr();
+        let mut d2 = Draws::new(&[DRAW_HALF, DRAW_HALF]);
+        let gave_up2 = GraphwarLevelGenerator
+            .place_entity(7, &teams, &pos2.borrow(), &obs, &mut || pull(&mut d2));
+        assert!(!gave_up2, "正对照：同一张空棋盘、y 在界内 ⇒ 必须成功");
     }
 }
