@@ -37448,3 +37448,212 @@ python3 tools/check_doc_refs.py                     # rc 必须 0
 **没碰**：`src/**`（**本轮零改动**）、`tools/**`、`tests/**`、`client/**`、`fixtures/` 既有真值与门槛/护栏、
 `docs/02`（P1 落地时才改，清单见 §179.8-6）、`docs/00-status.md`、`docs/HANDOVER.md`、`README.md`、
 `docs/coverage-matrix.*`、`fixtures/na_ledger_full.tsv`、`fixtures/boundary_audit.tsv`。
+
+## 180. T136 `impl` 类型归属审计：`pin=addr` 的 **53 行**逐条判「该搬 17 / 不该搬 24 / 判不了 0 / **假抬 12**」；**「挂错类型」只覆盖 17 行**，另 12 行根本不是类型问题（`F1` 站不住）；顺带查出 `M1_tight=182` 这个口径本身**系统性偏低 47 行**（2026-11-29，任务 `task-129` / 分支 `agent/impl-audit`）
+
+§179 结尾留了一条待办：「`M1_strict` 对 `pin=addr` 的行**只判 `impl_type` 非空就记 ok、从不比类型**，修法属改口径，下一轮预注册后再说」。
+本轮**只审计、不搬码**（`src/**` 零改动，避免与 t133 改工具、t134 搬码冲突）：把那条宽松判定盖住的 **53 行**全部摊开，
+逐行判「该搬 / 不该搬 / 判不了 / 假抬」，并给出下一轮的执行顺序。
+**结论先说**：**「函数挂错 `impl` 类型」这个真问题只有 17 行**；另有 **12 行是假抬**（我方落点根本不是那个原版函数），
+**24 行不该搬**（类型本来就对 / 原版是闭包 / 无名行）；并且 T132 的 `M1_tight = 182` 用它自己的片段复现是 182 没错，
+**但那个片段把 47 行"确实住在 `impl` 里"的落点判成不一致** ⇒ 若 t133 照抄片段落地，读数会系统性偏低。
+
+### 180.0 任务书前提复算（先自己算，再信任务书）
+
+| 任务书写的 | 本轮实测（`fixtures/function_coverage.tsv` + `tools/impl_audit.py`，基线 `bad05be`） | |
+|---|---|---|
+| 宽松判定只影响 `pin=addr` 的行 | ✓ `type_check` 里 `pin=addr` 是 **35 `ok` + 18 `ok-free` = 53 行**；`pin=name`/`name-other` 在 `_match()` 里要求 `f.impl_type == exp_type`（`function_coverage.py:1066`）⇒ **不受影响** | ✓ |
+| 「F1 里 53 条 addr 行中有 **35 条** impl 类型对不上」 | **类型对不上 = 35 行**，但这个 35 的构成与任务书的判据**不是同一个集合**（见下） | 数对、集合不同 |
+| 「判据 = F1 且落点有 `impl_type` 的行」⇒ 35 条 ⇒ 这 35 条就是问题集合 | **落点有 `impl_type` 的确实 35 行，但其中类型错只有 17 行**（15 行类型本来是对的 + 3 行名字是 `—`）；另一个 18 行是**自由函数落点**，这 18 行**全部**类型错 | ✗ **两个 35 混用** |
+
+**两个「35」拆清（这是本轮第一个发现）**：
+
+```
+S-A = F1 且 pin=addr = 53 行
+├─ A1 = 落点在 impl 块里（impl_type 非空） = 35 行   ← 任务书写的判据集合
+│    ├─ 真名带类型段 32 行：类型对 15 / **类型错 17**
+│    └─ 名字是 `—`（T_orig 未知）3 行：0x438880 / 0x444fd0 / 0x4500c0
+└─ A2 = 落点是自由函数 = 18 行；原版都是方法/单态化 ⇒ **类型错 18**
+⇒ **类型对不上合计 = 17 + 18 = 35 行**（在 T_orig 已知的 50 行里）
+```
+
+⇒ 任务书的「有 `impl_type` 的 35 行」与 T132 的「对不上的 35 行」**数值相同、集合不同**：
+前者问"住在 `impl` 里的有几行"（17 错），后者问"类型不对的有几行"（含 18 行自由函数落点）。
+本轮把**两个集合都列进 `fixtures/impl_mismatch.tsv`**，不合并成一个数。
+
+### 180.1 判据（复用 T132 plan §2 的腿；本轮补一条 `link`）
+
+| 腿 | 内容 | 本轮做到什么程度 |
+|---|---|---|
+| **L1** | 真名的**类型段**（`<module>::Type::method`），且必须与 `docs/02-module-map.md` §17 的**逐模块 symtab 方法表**交叉核对（该 method 是否在同模块该 `Type` 的清单里） | 53/53 全部机判（`L1(symtab)` 列）；名字来源 `hyb*` 的记"弱（推断名）" |
+| **L2** | `panic::Location` 主文件（`fixtures/boundary_audit.tsv` 的 `loc_main_file`）⇒ 决定**搬到哪个文件** | 53/53；名字模块 ≠ 主文件的记 `CONFLICT`（17 行） |
+| **L3** | ABI 的 `self`（`[rdi+0x??]` 字段读） | **未逐条做**（本轮没跑反汇编）。只有 3 条在源码注释里已有样本（`set_lock 0x477fa0` / `set_name 0x478010` / `set_state 0x4780c0`）⇒ 其余 50 行结论强度标 **「两腿」**，不写成"三腿" |
+| **link**（新） | 我方落点与原版函数是什么关系：`same-name` / `declared-merge`（注释明确声明承接该 vaddr 的语义，只是换了名字）/ `mention-only` | 53/53 机判 + 逐条人工复核（判词在 `MANUAL` 表，理由进 tsv） |
+
+**为什么必须加 `link`**：`pin=addr` 的落点是「注释里出现该 vaddr」决定的。
+若那条注释只是**提到**这个地址（模块文档表格 / 指令地址元数据 / 验收用生产端 fn / 说"本层还没有那个模块"），
+那么我方落点**根本不是那个原版函数** —— 这时"挂错类型"这个问题不存在，**先要撤掉这条 `F1`**。
+把这种情况硬判成"该搬"，就会为了指标去搬一个不存在的实现（比挂着更糟）。
+
+### 180.2 清单：53 行怎么分的（全文见 `fixtures/impl_mismatch.tsv`）
+
+| 簇 | 行数 | 判定 | 要点 |
+|---|---|---|---|
+| **GSM 簇**（`GraphwarGameStateManager`、现挂 `impl Match`） | 10 | **move** | T132 §5 **P1**（`Match`→`GraphwarGameStateManager` + 别名，改 6~7 行、逻辑 0 行）**顺带全部变对** ⇒ 零额外成本。其中 `0x46f690` 的**落点列要先修**（贴的是 `set_turn_count`，真实现是 `begin_turn`） |
+| `GraphwarBackend` 两条门面 + 命令入口 | 3 | **move** | 我方是**自由函数**（`on_command` / `start_client_to_local_server` / `start_client_to_remote_server`），原版是 `GraphwarBackend` 的**方法**；`impl GraphwarBackend` **已存在** ⇒ 低成本 |
+| `EntityDrawer::update_sprite` | 1 | **move** | 我方 `sprite_transform`（自由函数）注释自述「`update_sprite` 的**全部算术**」⇒ 真实现；`impl EntityDrawer` 已存在 ⇒ 低成本（但只搬算术，`self` 字段写入不在里面 ⇒ **partial**） |
+| `FunctionRandomizer::mutate_fine_tune` | 1 | **move** | pin 贴到 `fine_pass`（只是**调用点**），真实现是自由函数 `mutate`（体内 0x4ee99e/0x4eea79 都在这条 FDE 里）；`impl FunctionRandomizer` 已存在 |
+| `GraphwarTeamManager::get_most_empty_team` | 1 | **move** | `TeamTable::pick_team` 明写「照抄二进制的两条累加」；**先要类型改名**（同 T132 §4-A 手法） |
+| `GraphwarTurnManager::get_turn_mode` | 1 | **move** | `TurnManager::turn_mode` 明写真值；同样先要类型改名 |
+| **级别管理器闭包**（`setup_level_N`） | 8 | **keep** | `GraphwarLevelManager` 同名/同类型 ⇒ 类型本来就对。⚠ `0x4a91b0` 的 **boundary 名字错**（写成 `setup_level_0`，实为 `setup_level_16` 的第二闭包） |
+| **`connect_entry_buttons::{{closure}}`** 16 个信号闭包 | 8 | **keep** | 闭包是**匿名类型，没有 `impl` 归属**；我方落成自由函数 + `trait` 接缝是**结构选择**。⚠ 这 8 行 **L1/L2 冲突**（名字模块 = `graphwar_setup_control`，`Location` 主文件 = `graphwar_game_client`，主:次 = 1:1）⇒ **文件归属无证据** |
+| `subscribe_to_events_event_handler::{{closure}}` | 2 | **keep** | 闭包行，`T_orig` = 我方 `impl`（TargetManager / EntityEffectManager）⇒ 类型对 |
+| 同名同类型的零散行 | 11 | **keep** | `MathFunction::simplify_recursive` / `GraphwarTickHandler::tick` / `GraphwarGameClient::{get_module×2, request_game_name_change}` / `GraphwarTargetManager::…` / 无名的 `0x438880`（`connect` 的闭包本体，已在正确 `impl` 下）/ `0x444fd0`（无符号名的内联副本） |
+| **假抬** | 12 | **fake** | 见 §180.4 |
+
+### 180.3 三种结论 + 假抬：条数与 3 个例子
+
+| 判定 | 条数 | 判据（一句话） |
+|---|---|---|
+| **move（该搬）** | **17** | 我方落点**确实**是该原版函数的实现（`same-name` 或注释有承接声明），且 `T_orig ≠ T_ours`，且 L1（+symtab 交叉核对）/L2 站得住 |
+| **keep（不该搬）** | **24** | ①`T_orig == T_ours`（15 行类型本来就对）；②原版是**闭包**（匿名类型，无 `impl` 归属，11 行）；③无名行按模块判已在正确类型下（2 行）；④`0x4500c0` 归入假抬不计此列 |
+| **unjudged（判不了）** | **0** | —— 53 行都拿到了可复核的判词；**没有"因为难所以不判"的行**。3 条无名行（`T_orig` 未知）按"模块 + 注释 + 符号链"判到位，理由写在 tsv 的判定理由列 |
+| **fake（假抬）** | **12** | 落点只**提及**该 vaddr（`link=mention-only`）且注释没有承接声明 ⇒ 我方落点不是那个原版函数 |
+
+**举 3 例（一条 move / 一条 keep / 一条 fake）**：
+
+* **move `0x462c10`**：原版 `graphwar_turn_manager::GraphwarTurnManager::get_turn_mode`（L1：`docs/02` §17 的 `graphwar_turn_manager` 行里确有 `get_turn_mode`）；
+  我方 `src/graphwar_turn_manager.rs:746` 的 `TurnManager::turn_mode`，注释原文明写「`GraphwarTurnManager::get_turn_mode`（x86 `0x462c10`）：读 `TurnData[+0x58]`」。
+  ⇒ **该搬**：搬到 `impl GraphwarTurnManager`，前置 = 把 `TurnManager` 改名/加别名（同 T132 §4-A），零语义改动。
+* **keep `0x49e650`**：原版是 `GraphwarLevelManager::setup_level_0::{{closure}}`（`0x49e650..0x49e87a`，554 B），
+  我方落点 `impl GraphwarLevelManager :: setup_level_0`（`src/graphwar_level_manager.rs:567`）—— **`T_orig` = `T_ours`**，类型本来就对。
+  ⇒ **不该搬**；只需登记「一条我方 fn 顶两个 FDE（0x49e570 + 0x49e650）」这个 1:N 事实。
+* **fake `0x476730`**：原版 `GraphwarGameStateManager::request_turn_mode_change`；我方落点 `impl EntityDrawer :: gate_set_turn_mode`
+  （`src/entity_drawer.rs:2690`），其 doc 原文是「**验收用的生产者** …… 原版这条写操作在……的两态翻转（`0x476730`）里；**本层还没有那些模块**」。
+  ⇒ 我方**自己写明没实现**。**⚠ 这条纠正 T132 §179.3.2**：那里把它记成"第二处挂错类型（原版 GSM、我方 `impl EntityDrawer`）"，
+  并建议"只登记不搬"；实测连"搬"的对象都不存在 —— 不是挂错类型，是**假抬**。
+
+### 180.4 假抬警报：12 条（这是本轮最要紧的发现）
+
+判据（预注册 §4，`link=mention-only`）：**pin 注释只提及该 vaddr，我方 fn 名与原版方法末段不同，注释里也没有承接声明**。
+分两类（严重度不同，必须分开报）：
+
+**A. `no-impl` 8 条 —— 我方**没有**这个原版函数的实现（`F1` 站不住，是真虚报）**
+
+| vaddr | 原版函数 | 我方落点 | 落点是什么 | 凭什么说没实现（原文） |
+|---|---|---|---|---|
+| `0x3b0830` | `GraphwarRootNode::process_button_pressed`（131 KB 命令总线） | `Command::evidence()` @`graphwar_root_node.rs:584` | 指令地址**元数据表** | 12 键语义分散在 `Command` 枚举 + `_scaffold/root_wiring.rs`，**没有一个 fn 对应这条总线** |
+| `0x3dee00` | `GraphwarRemoteEventHandler::handle_client_remote_event` | `GraphwarServerConnectionHandler::tick` @`:667` | 原版**另一个函数**（tick `0x459f20`） | `0x3dee00` 只作为**被调者**出现在 tick 的注释里；候选真实现是自由函数 `dispatch`，但**没有** `0x3dee00` 的地址声明 |
+| `0x3e2830` | `GraphwarRemoteEventHandler::handle_server_remote_event` | `EntityDrawer::kernel_push_position` @`:3394` | **验收用生产端入口** | 「……**本 crate 还没有那个模块**」 |
+| `0x4500c0` | `game_server_thread`（自由函数） | `EntityDrawer::gate_set_turn_mode` @`:2690` | **验收用生产者** | 「……**本层还没有那些模块**」 |
+| `0x466d20` | `GraphwarLevelGenerator::generate_level_custom` | `GraphwarLevelManager::setup_level` @`:514` | 原版**另一个函数**（`0x499740` 关卡分派族） | 本模块只落了 `generate_terrain`(`0x466c40`) 与几条生成器，`generate_level_custom` 没有体 |
+| `0x476730` | `GraphwarGameStateManager::request_turn_mode_change` | `EntityDrawer::gate_set_turn_mode` @`:2690` | 同 `0x4500c0` **同一条注释** | 同 `0x4500c0`（**纠正 T132 §179.3.2**） |
+| `0x4c5b50` | `GraphwarSetupControl::connect_entry_buttons::{{closure}}`（change_team 实例 A） | `request_event` @`graphwar_game_client.rs:509` | 「**16 个函数共同的那一行**」 | 模块自己写「**不是**把 16 个函数合并成 1 个」；A 组只落了 add_soldier/remove_soldier/remove_player 三条，change_team 这条没落 |
+| `0x516970` | `GraphwarGameClient::request_add_bot` | `add_bot_value` @`:660` | 六条命令键 → 立即数的**元数据表** | 表里是"`add_bot_N` → `0x516970` 收到的 `u32`"，不是 `request_add_bot` 的体 |
+
+**B. `generic-only` 4 条 —— 有**泛型本体**，但没有该实例/该函数的独立 fn 边界**
+
+| vaddr | 原版函数 | 我方落点 | 说明 |
+|---|---|---|---|
+| `0x3aafa0` / `0x3ab0a0` / `0x3ab190` / `0x3ab590` | `GraphwarNodes::get_node_by_name::<T>` 的 4 个单态化 | `unknowns()` @`graphwar_nodes.rs:511` | 我方把 11 个 x86 入口落成 7 个 `get_node_by_name_mono_0N`（`0x3aaea0`/`0x3ab290`/`0x3ab390`/`0x3ab490`/`0x3ab690`/`0x3ab790`/`0x3ab890`），**这 4 个地址都不在其中**；泛型本体 `get_node_by_name<Root,T>` 在，但**实例边界没有** ⇒ 按 T80 口径这 4 条仍是 F3 缺口，现在被 `unknowns()` 的文档列表抬成了 F1 |
+
+**C. 另有 3 条 `pin_ok=wrong` 但真实现确实存在**（这些进 §180.2 的 move，`F1` 大致成立，**但 tsv 的"我方实现位置"列是错的**）：
+`0x46f690`（贴 `set_turn_count`，实为 `begin_turn`）、`0x4ee720`（贴 `fine_pass`，实为 `mutate`）、
+`0x5159a0`（贴 local 版，实为 `start_client_to_remote_server`）。⇒ 修完落点列，`F1` 不受影响。
+
+**这 12 条假抬的根因（对工具的观察，不当建议）**：`pin=addr` 的落点由 `SrcIndex.attach_addr()` 取**第一条**
+能贴上的注释决定。一个**文档/元数据 fn**（`unknowns()` / `Command::evidence()` / 验收用生产者）只要在 doc 里列了地址，
+就会把这些地址"吸"到自己头上 —— 而且它的 `impl_type` 会被记成落点类型。§179.7 只发现"类型不比"，
+本轮发现**更靠前的毛病：落点本身就可能是错的**。工具是 t133 的文件，本轮**只报不改**。
+
+### 180.5 `M1_tight` 复算：`182` 这个数**系统性偏低 47 行**
+
+T132 在 §179.7 定义了并列口径 `M1_tight` 并给了复算片段（`fixtures/gsm_type_plan.txt` §11.2）。本轮照抄复现：
+
+```
+(a) T132 §11.2 片段原样跑（片段自己的 expected() + impl_of()）   = 182 / 527 = 34.5%   ✓ 与 T132 报的一致
+(b) 改用 function_coverage 的 FnDef.impl_type（与 tsv 的 type_check 同源） = 229 / 527 = 43.5%
+⇒ 差 +47 行
+```
+
+**为什么差 47**：片段的 `impl_of()` 只认「行首 `}` 收尾的 `impl` 块」，认不出 `impl<T> Foo<T>` 与 `impl Trait for Foo` 的头
+⇒ 这 47 行里 **9 行被当成"自由函数"**、**39 行被解析成别的类型名**（把它们从"类型对得上"错判成"对不上"）。
+证据：`type_check=ok/name-other` 的 214 行**全部**被判"类型对得上"（工具 `_match()` 里要求 `f.impl_type == exp_type`，
+这 214 行在定义上就对），片段只给出 167 行 ok ⇒ 差额正好是 `impl<T>`/trait-impl 那一批。
+
+⇒ **给下一轮（t133 正在落 `M1_tight`）的提醒**：若照抄 §11.2 的片段，读数是 182；若用工具自己的 `impl_type`，是 **229**。
+两个数差 47，**不是一个口径的误差，是片段实现缺陷**。本轮**没有改工具**（t133 的文件），只把复算命令写进 §180.8。
+
+⚠ 另一处**机械口径的残留误差**（本轮只登记、不调数）：`M1_tight` 的规则是「原版自由函数 ⇒ 我方也必须自由函数」，
+但 `expected_type()` 对**名字是 `—` 的行**也返回 `""`（"无名" ≠ "已知是自由函数"）。
+本集合里 3 条无名行（`0x438880` / `0x444fd0` / `0x4500c0`）因此被记成"不一致"，
+其中 2 条（`0x438880` = `connect` 的闭包本体、`0x444fd0` = 无符号名的内联副本）我方类型其实是对的
+⇒ **语义口径应再 +2（229 → 231）**。要根治这条，`M1_tight` 必须区分"名为空"与"自由函数"。
+
+### 180.6 下一轮执行顺序（成本 × 收益）
+
+| 序 | 做什么 | 条数 | 成本 | 收益（读数） | 前置 / 注意 |
+|---|---|---|---|---|---|
+| **T0** | T132 §5 **P1**：`Match` → `GraphwarGameStateManager` + `pub type` 别名（改 6~7 行，**逻辑 0 行**） | **10** | 极低 | `M1_tight` +10（229→239）；`M1_strict` +21（那是 T132 已模拟的） | 顺带变对；`0x46f690` 的落点列要先修 |
+| **T1** | 把 5 个**自由函数**包进**已存在**的 `impl` + 改回原名（`EntityDrawer` / `FunctionRandomizer` / `GraphwarBackend`×3） | **5** | 低 | `M1_tight` +5（→244） | 目标类型都在，`grep '^impl <Type>' src/` 可查；`0x4ee720`/`0x5159a0` 要同时修落点列 |
+| **T2** | 两条**类型改名**（`TeamTable`→`GraphwarTeamManager`、`TurnManager`→`GraphwarTurnManager`，同 §4-A 手法） | **2** | 中 | `M1_tight` +2（→246） | 需按 T132 §4-A 的"真名升级 + 兼容别名"，**不许**用 A0 捷径（只加别名不改结构体） |
+| **T3** | **清账（不是搬）**：12 条假抬撤 `F1`（改判 F3）或补真实现 | **12** | 低~中 | `A 66.2%→63.9%`、`B 81.9%→79.1%`（**读数会掉，那是把虚报去掉**）；`M1_tight` 不变（这 12 条本来就不在 `tight` 里） | 撤之前先用 `fixtures/impl_mismatch_fake.tsv` 的证据串复核 |
+| **T4** | 登记类修正（不改读数、改证据质量）：①3 条落点列 ②`0x4a91b0` 的 boundary 名字 ③1:N / partial 登记 | — | 低 | 无（证据质量） | ①见 §180.4-C ②见 §180.2 ③`0x4739c0+0x474a10`（一 fn 顶两条）、`0x4759f0`/`0x4780c0`/`0x4b9530`（片段实现） |
+
+**排序依据**：先做「改一行、涨一条」的（T0），再做「包一层、涨一条」的（T1），然后才是要动类型名的（T2）；
+**T3 不能省**，因为它决定"下一步该补实现还是该搬"——若先搬 T1/T2 而不清假抬，`M1_tight` 会涨在**不存在的实现**上。
+
+### 180.7 门槛读数（本轮 `src/**` 零改动 ⇒ 这些数**不该动**）
+
+| 门槛 | 读数（本轮实测） |
+|---|---|
+| `cargo test --offline` | **1864 passed / 0 failed / 1 ignored**（78 个 test 二进制全绿；`src/` 零改动 ⇒ 与基线一致） |
+| `python3 tools/coverage_matrix.py --check` | **OK** —— 527 函数 / 82 模块；逐位 89 + 观测 438；未做 0 |
+| `python3 tools/function_coverage.py --check` | **✓ 全过**（C1/C2/C3 = 0/0/0；M1–M8 全过；F1=349 F2=70 F3=108 F4=0；A=349/527、B=349/426、B′=349/433；`M1_strict`=267） |
+| `python3 tools/check_doc_refs.py` | **rc=0** |
+| `python3 tools/docsec.py check docs/06-verification.md` | 节数 178｜范围 1..180；✓ 无重复号 / 无空心节 / 无冲突标记（历史缺口 §43、§89 不计） |
+| 三轴 `fire` / `batch` / `batch_conv` | **647 / 647 / 637**（`内容命中` / `内容命中` / `内容命中`；逐批 `变好 128 / 变差 0`；读失败 117 是快照里非回放条目，与基线同口径） |
+| `tools/impl_audit.py` 自校验 | 闸① 527 行逐行与已提交 tsv 相符 ✓｜闸③ MANUAL 覆盖 53/53 ✓｜闸④ 反面对照 ✓｜正对照 3 条中 **1 条预注册被证伪**（见 §180.3） |
+
+**说明**：`tools/function_coverage.py` 与 `fixtures/function_coverage.tsv` 本轮**只读**（t133 正在改那个工具）；
+本工具的复算一致性闸每次运行都会把 527 行与已提交 tsv 逐行对比，`✓` 才继续 —— 这是"读数可比"的前提。
+
+### 180.8 复跑命令
+
+```bash
+cd .agent-work/cg/wt-t136
+python3 tools/impl_audit.py            # 生成 fixtures/impl_mismatch.tsv + _fake.tsv + _summary.txt
+python3 tools/impl_audit.py --dump     # 打印 53 行证据（判词用）
+python3 tools/impl_audit.py --check    # 只跑闸 ①~⑤ + 正/反面对照
+# M1_tight 两种口径（本工具 §4 打印；也可独立跑）
+python3 tools/function_coverage.py --stats | grep -E 'M1_strict|type_check|敏感度 R6'
+export COVERAGE_MATRIX_UPSTREAM=$PWD/.reference/upstream
+$PWD/.reference/venv/bin/python tools/coverage_matrix.py --check
+python3 tools/function_coverage.py --check
+python3 tools/check_doc_refs.py && python3 tools/docsec.py check docs/06-verification.md
+# 三轴（快照 401 份只读）
+SNAP=$PWD/.reference/replays/gw2-replays-snapshot
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive fire  --policy default --json /tmp/f.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive batch --policy default --json /tmp/b.jsonl
+cargo run --release --offline -q --example batch_conv   -- --dir $SNAP --policy strict
+```
+
+### 180.9 遗留 / 没做（缺什么写清）
+
+1. **L3（ABI `self`）没有逐条做** —— 本轮 50 行的结论是「两腿」（L1 + L2）。要升到三腿得对 17 条 `move` 逐个反汇编，
+   但 L3 **不改变"搬到哪个 `impl`"的结论方向**（类型段由 L1 给、文件由 L2 给），优先级低于 §180.6 的 T0~T2。
+2. **12 条假抬没有补实现**（本轮只审计）——按 `AGENTS.md` §0 第 5 条，"补实现"要么指到反汇编地址，要么就继续标缺口；
+   补哪几条值得做，建议先看 §180.6-T3 的收益表（清账后 A/B 各掉 2.3%/2.8%，但那是真实水平）。
+3. **`M1_tight` 的片段缺陷没有修**（那是 t133 的文件）。本轮只做了：复现 182、证明偏低 47、给出改用 `impl_type` 的复算口径。
+4. **1:N / partial 两类"边界不干净"只登记未处置**：`0x4739c0+0x474a10`（一条我方 fn 顶两个原版边界）、
+   `0x4759f0`/`0x4780c0`/`0x4b9530`（我方实现只承接原版函数的**片段**）。
+   这两类即使搬了 `impl`，"F1 = 已复原这个函数"仍然过强 ⇒ 需要在 `M1_tight` 之外再加一条"1:1 边界"轴才看得见
+   （工具里已有 `M1_1to1 = 279`，但它按"我方 fn 是否共用"算，与 1:N 语义不完全对应，本轮未动）。
+5. **同名不同函数的假抬深度**：本轮只判到"落点注释是否声明承接"。若以后要机器化这条闸，
+   得给 `function_coverage` 加一个 `pin=addr` 的"落点名字必须与原版方法末段相同或注释有承接声明"检查 —— 那是改工具，不属本轮。
+
+**没碰**：`src/**`（**零改动**）、`client/**`、`tests/**`、`tools/function_coverage.py`（t133）、
+`fixtures/function_coverage.tsv`、`fixtures/na_ledger_full.tsv`、`fixtures/denom_outside.tsv`（t137）、
+`docs/guide/**`（t135）、门槛/护栏文件、`docs/00-status.md`、`docs/HANDOVER.md`、`README.md`、`docs/coverage-matrix.*`。
+**新增**：`fixtures/impl_mismatch_plan.txt`、`fixtures/impl_mismatch.tsv`、`fixtures/impl_mismatch_fake.tsv`、
+`fixtures/impl_mismatch_summary.txt`、`tools/impl_audit.py`。
