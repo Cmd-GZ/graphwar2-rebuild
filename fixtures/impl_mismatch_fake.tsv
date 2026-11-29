@@ -1,0 +1,19 @@
+# impl_mismatch_fake.tsv —— **假抬报警**：我方落点**不是**那个原版函数
+# 判据：pin 注释只**提及**该 vaddr（文档列表 / 指令地址元数据 / 验收用 fn / 模块文档表格），且我方 fn 名与原版方法末段不同、注释里没有承接声明
+# 两类：no-impl = 完全没有实现（F1 站不住）；generic-only = 有泛型本体但无该实例边界
+# ⚠ 这不是「挂错类型」：挪 impl 解决不了它，必须**先撤掉假抬**（改判/补实现）
+# 本表 = 12 行；另有 3 行 pin_ok=wrong 但**真实现存在**（那些进主表 move，落点列要修）
+
+# vaddr	原版 类型::方法	我方落点 fn	我方 impl_type	假抬子类	证据（贴到本 fn 的注释原文）
+0x3aafa0	GraphwarNodes::get_node_by_name	（自由函数）::unknowns	（自由函数）	generic-only	///    唯一的旁证是**用法**：`0x3aafa0` 的 4 个实参全是 `*Vbox` + `Team1Container`（容器类），
+0x3ab0a0	GraphwarNodes::get_node_by_name	（自由函数）::unknowns	（自由函数）	generic-only	/// 6. **`0x3a_b0a0` 的 3 个实参**——全部落在 `GraphwarRootNode` 的命令总线 `0x3b0830` 里，
+0x3ab190	GraphwarNodes::get_node_by_name	（自由函数）::unknowns	（自由函数）	generic-only	///    `0x3a_b190` 的实参全是 `*Grid` / `*Block` / `FireContainer`（控件类），
+0x3ab590	GraphwarNodes::get_node_by_name	（自由函数）::unknowns	（自由函数）	generic-only	///    `0x3a_b590` 的 18 处里 15 处是 `GraphwarRootNode`（游戏类）。这是**推断**，不是结论。
+0x3b0830	GraphwarRootNode::process_button_pressed	Command::evidence	Command	no-impl	/// 两次窗口比对的指令地址。档位：**观测**（全部落在 `0x3b0830` 内）。
+0x3dee00	GraphwarRemoteEventHandler::handle_client_remote_event	GraphwarServerConnectionHandler::tick	GraphwarServerConnectionHandler	no-impl	/// * `0x45b480 / 0x45b4fd call 0x3d_ee00` = **`graphwar_remote_event_handler::handle_client_remote_event`**
+0x3e2830	GraphwarRemoteEventHandler::handle_server_remote_event	EntityDrawer::kernel_push_position	EntityDrawer	no-impl	/// x86 `0x3e2830` 的 `0x3e3347`，本 crate 还没有那个模块）。返回 `false` = 通道没装。
+0x4500c0	（自由函数/无名）game_server_thread	EntityDrawer::gate_set_turn_mode	EntityDrawer	no-impl	/// 远端事件处理器（`TurnModeInfo`，`0x3e41ae`）、游戏服（`0x4500c0`）与 `game_state_manager`
+0x466d20	GraphwarLevelGenerator::generate_level_custom	GraphwarLevelManager::setup_level	GraphwarLevelManager	no-impl	///     `0x49bf41`(关 13)，这 8 条臂里各有**恰好一条** `call 0x466d20`；
+0x476730	GraphwarGameStateManager::request_turn_mode_change	EntityDrawer::gate_set_turn_mode	EntityDrawer	no-impl	/// 的两态翻转（`0x476730`）里；本层还没有那些模块。
+0x4c5b50	GraphwarSetupControl::connect_entry_buttons::{{closure}}	（自由函数）::request_event	（自由函数）	no-impl	/// 二进制里这一步在 `0x4c5b50..0x4d96e0` 那 16 个函数体内（每个函数只认一种，
+0x516970	GraphwarGameClient::request_add_bot	（自由函数）::add_bot_value	（自由函数）	no-impl	/// `add_bot_N` → `0x516970` 收到的 `u32`。非这六条键返回 `None`。
