@@ -38363,3 +38363,40 @@ $PY tools/addr_probe.py str 0x1b29f6 --n 64                     # → 'src/graph
 readelf -r .reference/game/libgraphwarrust.so | grep 9ba638     # → memcpy@GLIBC_2.14
 $PY tools/addr_probe.py dis 0x887090                            # 朴素 sqrt 的六条指令（不是 hypot）
 ```
+
+---
+
+## 184. T135 攻略手册**第二轮**：B 类剩 10 条全执行（**0 升档**，其中 2 条**证伪了原线索**）+ C3/C4 里 28 条（**11 升档 / 6 拆半 / 11 留档**）
+
+> 上游依据：`docs/06` §178（T131 第一轮把 226 处分四类：A 38 已升级 / B 20 / C 127 / M 41）。
+> 预注册：[`fixtures/guide_debt_plan.txt`](../fixtures/guide_debt_plan.txt) §3-B（B 类的取证命令原文）+
+> 本轮 `fixtures/guide_probes2_plan.txt`（先于取证的 commit）。
+> 逐条 verdict：[`fixtures/guide_probes2.tsv`](../fixtures/guide_probes2.tsv)（38 行）· 探针产物
+> `fixtures/guide_probes2.{txt,sampler.txt}` · 语料脚本 `fixtures/guide_probes2_corpus.py`。
+
+### 184.1 结果
+
+| 项 | 结果 |
+|---|---|
+| B 类剩 10 条 | **全部执行，0 条升档**：9 条把"缺什么"写精确，**2 条把原线索证伪**（原以为能从已有物证升档，实测指向的是另一件事） |
+| C4 运行时观测 15 条 + C3 样本 13 条 = 28 条 | **11 条升档 / 6 条拆半（现象升档、打法留推断）/ 11 条留档** |
+| 四档（9 章正文） | **94 / 553 / 100 / 74 → 96 / 566 / 94 / 71**（逐位 / 观测 / 推断 / 未知） |
+
+### 184.2 红线执行情况（这一轮的重点不是数量）
+
+- **升档全部带来源指针**，没有"标了档但没写来源"的半截状态；`fixtures/guide_debt_recount.py --check` 逐格对账全对上。
+- **401 份冻结回放只读**（未修改快照）；**`client/src/` 一个字节没改**（不做"让观测符合预期"的事）。
+- **未重跑 selftest / headless 并如实说明**：本轮 `git diff --stat merge-base..HEAD` = 15 文件、**+1170/−45 全在 `docs/` 与 `fixtures/`**，
+  `src/**` 与 `client/**` 零改动 ⇒ 这两项读数不可能变（基线 **757/0/1skip**、**1979/0**）。这是"没跑"而不是"跑了绿"。
+
+### 184.3 门槛（本分支实跑）
+
+cargo **1864/0/1** ｜ 三轴 **fire 647 / batch 647 / batch_conv 637** ｜ `coverage_matrix --check` OK ｜
+`function_coverage --check` 全过（F1 349 / F2 70 / F3 108、A 349/527）｜ `check_doc_refs` rc=0 ｜ `docsec` 通过。
+
+### 184.4 遗留
+
+`docs/guide/05` 章头那句"几乎每一条都是 `[推断]`"是否改写留给接手人（本轮只动结论正文、不动章节叙述）。
+C 类仍剩 94 条推断 + 71 条未知，按 T131 的七桶归类，**70 条的出路是"补样本 + 补运行时观测"而不是再读反汇编** ——
+本轮已从中啃掉 11 条，剩下的按同一路子继续。
+

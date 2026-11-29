@@ -143,11 +143,11 @@ bisect 把窗口收窄到 **(a3ed8c7, 5f74a29]**；**60 367 px 里 98.6 % 是右
 
 **二、口径现状（四个数 + 一个敏感度，必须分开报；`tools/function_coverage.py --stats` 一次打全）**
 ```
-A  含 na（/527）       349/527 = 66.2%
-B  剔 na（/426）       349/426 = 81.9%   <- 招牌
-B′ 只剔强 na（/433）   349/433 = 80.6%
-D_A 分母 527+132=659   349/659 = 53.0%
-严格 1:1：上限 M1_1to1 279/527 = 52.9% ｜ 实测 M1_strict **260/527 = 49.3%**（与 M1_tight 由构造相等）
+A  含 na（/527）       350/527 = 66.4%
+B  剔 na（/426）       350/426 = 82.2%   <- 招牌
+B′ 只剔强 na（/433）   350/433 = 80.8%
+D_A 分母 527+132=659   350/659 = 53.1%   （X=132 组 / 194 条机器码；分母外 real-missing 已降到 4）
+严格 1:1：上限 M1_1to1 280/527 = 53.1% ｜ 实测 M1_strict **261/527 = 49.5%**（与 M1_tight 由构造相等）
 F1 349 / F2 70 / F3 108 / F4 0 ｜ na 101（强 94）｜ 模块 82（已归属 80）
 
 ✅ **`M1_strict` 的宽松判定已修（T133 / `docs/06` §180），两件事都做完了**：
@@ -192,20 +192,31 @@ F1 349 / F2 70 / F3 108 / F4 0 ｜ na 101（强 94）｜ 模块 82（已归属 8
 
 ---
 
-**七、收尾时的未完成清单（2026-11-29 03:5x，下一条会话接手时先看这里）**
-1. **真类型 `GraphwarGameStateManager`**（方案已成，见上面 `M1_tight` 那段；预计 +21 条 M1_strict）。
-2. **`M1_strict` 的 addr 宽松判定**要修（会让读数掉约 30 —— **这是挤掉虚高，不是退步**）。
-3. `request_turn_mode_change`（`0x476730`，现挂 `impl EntityDrawer`）应单开任务挪到 GSM。
-4. `calculate_shot_results` 的 **V5「C 相二分+最小距离整体对拍」主动没做** —— 缺 `[rsp+0x170]`/`[rsp+0xa0]`
-   两个阈值的**来源证据**（`docs/06` §176.7）。S10 主循环已全解（4 相 + 8 内层循环 + 9 出边），
-   但 S7/S9/S11 三段只有结构性断言。
-5. **分母外 real-missing 6 条**（`fixtures/denom_outside.tsv`）：`insert_button_in_vbox` 分支布局、
-   `mutate_function`/`create_random_region`（随机源 `thread_rng` ⇒ **值级对拍原理上做不到**）、`update_entities` 等。
-6. **攻略手册**：C 类 **127 条**只能留推断/未知，其中 **70 条的出路是"补样本 + 补运行时观测"，不是再读反汇编**；
-   B 类还有 **10 条**取证命令已写死在 `fixtures/guide_debt_plan.txt` §3-B。
-7. **判不了 37 条**（F3 里）：R4 宏族 10 + R5a std 排序单态化 15 + R5b 2 + 其余；t123 已证明它们**本来就该是 na**，
-   唯一还留 unknown 的是 `0x3caa20`（`Vec::retain` 族，缺"区分同一 Location 键下多个内联副本"的不变式）。
+**七、收尾时的未完成清单（2026-11-29 19:4x，round 14 收尾；接手人先看这里）**
+1. **⚠️ 第一优先：清账 12 条"假抬"**（T136 在 §181 查出）：`pin=addr` 那 53 行里有 **12 条落点根本不是那个原版函数**
+   ⇒ **F1 站不住**（例 `0x476730` 落点 `src/entity_drawer.rs:2690`，该处注释自承"本层还没有那些模块"）。
+   清掉后预计 **A 66.4→63.9%、B 82.2→79.1%**（掉 2.8 pp）—— **那是去掉虚报**。
+   清单：[`fixtures/impl_mismatch_fake.tsv`](../fixtures/impl_mismatch_fake.tsv)（12 条 + 3 条 pin 错但实现存在）。
+2. **按 T136 给的顺序搬码**：T1 五个自由函数包进**已存在**的 impl（`EntityDrawer`/`FunctionRandomizer`/`GraphwarBackend`×3）；
+   T2 两条类型改名（`TeamTable`→`GraphwarTeamManager`、`TurnManager`→`GraphwarTurnManager`）；T4 落点列 / 1:N / partial 登记。
+   清单与前置：[`fixtures/impl_mismatch.tsv`](../fixtures/impl_mismatch.tsv)（53 行 × 21 列）。
+3. **F3「缺边界」只剩 6 条真目标**（§183）：`clear_state`（只差 `0x3ec6f0` 模块归属 + `RootNode+0x16a0` 类型）、
+   两条闭包（从 arm64 `0x3db8a8`/`0x4820a8` 前 30 条读**捕获物字段偏移** —— **父边界已结案：父被内联，不是欠 FDE**）、
+   `start`（先定 `alloc(0x200,0x80)` 的 Rust 类型）、`calculate_paths`/`calculate_functions_old`（>5 KB，只能整段落码）。
+4. **分母外 real-missing 4 条**（§182 刷新后）：`insert_button_in_vbox`（分支布局）、`mutate_function` /
+   `create_random_region`（随机源 `thread_rng` ⇒ **值级对拍原理上做不到**）、`update_entities`（语义未解）。
+   台账尾有 `§MANUAL-T137` 逐行留痕；**改分母外实现必须在分支里重跑台账**（新闸会抓）。
+5. **分类器 `implemented-alt` 的裸名匹配未修**（§182.6）：它是 t137 那 11 条 C-COLLIDE 的根因（t126 写的
+   `fn serialize` 让别的模块的同名 serde impl 撞名）。**若将来给它加 owner 类型校验，剩 8 条 alt 可能掉回 real-missing
+   ⇒ X 会 132→140，必须同时复算 D 四行。**
+6. **`calculate_shot_results` 的 V5**（C 相"二分+最小距离"整体对拍）主动没做：缺 `[rsp+0x170]`/`[rsp+0xa0]`
+   两个阈值的**来源证据**（§176.7）；S10 主循环已全解，但 S7/S9/S11 只有结构性断言。
+7. **攻略手册**：C 类剩 **94 推断 + 71 未知**，其中 **70 条的出路是"补样本 + 补运行时观测"而不是再读反汇编**
+   （§184 已从中啃掉 11 条）；B 类剩 10 条"0 升档"里 2 条**证伪了原线索**，别再按原线索找。
+   还有一件小事：`docs/guide/05` 章头"几乎每一条都是 [推断]"是否改写留给接手人。
 8. **模块级**：`graphwar_id_maker` / `time_probe` 两个模块**真未做**（前者 `get_unique_id` 已内联、只剩 1 个静态量）。
+9. **判不了 37 条**（F3 里）：R4 宏族 10 + R5a std 排序单态化 15 + R5b 2；t123 已证它们**本来就该是 na**；
+   唯一还留 unknown 的是 `0x3caa20`（`Vec::retain` 族）。
 
 **八、这一程合并了 40+ 个分支**（round 7–13），全部经 `tools/merge_agent.sh`（5 步：`merge_check` → `git merge --no-commit`
 → `docs/06`/`docs/16` 取 master 版 → 按内容 hash 插节 → 重跑生成物 + 全门槛 → 以 `Cmd-GZ` 提交）。
