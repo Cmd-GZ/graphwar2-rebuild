@@ -1,0 +1,44 @@
+# T135 台账：本轮逐条取证结果（B 类剩 10 条 + C3/C4 里 24 条）—— 一行一条
+# 列：idx | loc | tier_before | tier_after | verdict | key_reading | source
+# verdict：UP=升档 / STAY=保持原档但把缺口写精 / REFUTE=证伪原线索/原前提（档位不动）/ SPLIT=混合条只升一半
+# idx = fixtures/guide_debt.tsv 的行序（T131 台账，本轮不改那个文件）；loc = docs/guide/ 下的 file:line
+# tier：逐位 / 观测 / 推断 / 未知；`—` 表示该条没有档位（混合条拆开时用）
+idx	loc	tier_before	tier_after	verdict	key_reading	source
+12	01-对局规则.md:212	推断	推断	STAY	AI 进化只有一个派发点（0x47a300 → 0x51b440 GA / 0x51d080 爬山），但"回合→作业"那条边没找到	guide_probes2.txt §A/BN-1；addr_probe.py callers 0x51a750/0x51b440/0x51d080/dis 0x47a300/0x438780
+13	01-对局规则.md:249	推断	推断	REFUTE	0x455570/0x4556d0/0x455760 = send_all_info_events / handle_entity_removed_event / new，三条都不写 +0x18 ⇒ 原线索不成立，写入口仍未定位	guide_probes2.txt §A/BN-2；fixtures/boundary_audit.tsv 的机器锚 + dis 三条
+84	04-AI与难度.md:343	推断	推断	STAY	派发点找到：0x47a393 test r13b,r13b → 0x47a3d3 call 0x51d080 / 0x47a41e call 0x51b440；该 bool 来自结构体 +0x80，"function_mode ⇒ 它"未证	guide_probes2.txt §A/BN-3；addr_probe.py dis 0x47a300、0x438780
+85	04-AI与难度.md:345	推断	推断	STAY	全 .text 只有一处 cmp byte [reg+0x32],1 = 0x471235（graphwar_game_state_manager，==1 时 call 0x455e30）；"+0x32=function_mode"仍缺写点	guide_probes2.txt §A/BN-4
+86	04-AI与难度.md:346	推断	推断	STAY	+0x30 的字节比较点 23/8/22 处，分散且无法唯一映射到 time_mode 6 档	guide_probes2.txt §A/BN-5
+89	04-AI与难度.md:376	未知	未知	STAY	0x51d080 唯一调用者 0x47a300；入参是 config 结构（+0x18=0.01 等），"斜率/偏移来自目标坐标"无指令证据	guide_probes2.txt §A/BN-6
+98	04-AI与难度.md:451	未知	未知	STAY	computer_player_manager 5 个具名函数全部定位（0x4785f0/0x478fc0/0x479520/0x47a520/0x47a720），只剩 0x478fc0 里的插入点没读	guide_probes2.txt §A/BN-7；fixtures/function_coverage.tsv + boundary_audit.tsv
+140	06-时钟与回合推进.md:143	推断	观测	UP	112 对"后一局首条 tick > 前一局末条 tick"（间隔 ≤1200 s），例 1782641987 末 44490 → 1782642102 首 46848	guide_probes2.txt §E/§tick；python3 fixtures/guide_probes2_corpus.py --section tick
+145	06-时钟与回合推进.md:180	未知	观测	SPLIT	7 份 / 8 个回退点全部列出：幅度 1/2/4/5/5/9/13/19，5/8 跨 FunctionInfo→FunctionInfo；成因仍未知	guide_probes2.txt §E/§tick
+179	08-回放格式.md:265	未知	观测	SPLIT	同上（同一批样本的另一处登记）	guide_probes2.txt §E/§tick
+181	08-回放格式.md:267	未知	观测	UP	逐局去重类型数直方图；**只有 2/401 局录满 32 类**（1782760707 / 1782763110）；每类缺局数表给出	guide_probes2.txt §E/§classes
+182	08-回放格式.md:268	未知	观测	UP	401/401：MTIME=0、XFL=0、OS=255、FLG=0、尾部 CRC32+ISIZE 全部合法；读层是 flate2-1.0.30（.rodata 0x1a2443/0x1b529a/0x250e91）	guide_probes2.txt §E/§gzip + §C.1
+178	08-回放格式.md:264	未知	观测	SPLIT	两份空回放逐字节 = 头 10 + 空 deflate 0300 + trailer 8 = 20 B，事件 0 条；"为什么录制"仍未知	guide_probes2.txt §E/§empty
+60	03-关卡与战役.md:259	未知	未知	STAY	401 份里战役关的"false→true"重播 **0 次**（47 次复活全在联机房）；单发关空放这个特定样本仍缺	guide_probes2.txt §E/§levels
+67	03-关卡与战役.md:324	未知	未知	STAY	同上	guide_probes2.txt §E/§levels
+64	03-关卡与战役.md:321	未知	未知	STAY	TurnCountInfo 在 401/401 局里严格 +1（从不回 0），但仍缺"复原前后"的对照样本	guide_probes2.txt §E/§turns
+68	03-关卡与战役.md:333	推断	推断	STAY	Level 3 三份回放：2 份 0 发射、1 份一发全清（三靶 6484/6591/6682）⇒ 仍无部分命中样本，缺口已精确到"这三份之外"	guide_probes2.txt §E/§levels
+71	03-关卡与战役.md:350	推断	观测	UP	语料逐关表：Level 6/10/13/17 各 **2 靶**（Level 8 = 3 靶），与"单发关 = 2 靶"一致	guide_probes2.txt §E/§levels
+72	03-关卡与战役.md:351	推断	观测	UP	同上（"21 关里正好 2 靶的是 level_6/10/13/17"这一半坐实；"那两把真机样本是哪关"仍无从判定）	guide_probes2.txt §E/§levels
+124	05-武器与技巧.md:214	推断	观测	UP	Level 3 实测：soldiers=[228,229]、targets=[230,231,232]、TurnLimitInfo=10（样本 1782640577 / 1782640692）	guide_probes2.txt §E/§levels
+125	05-武器与技巧.md:217	推断	观测	UP	Level 7 实测：soldiers=[1314,1315]、targets=[1316]、turn_limit=1（样本 1782641048）	guide_probes2.txt §E/§levels
+22	01-对局规则.md:302	推断	观测	UP	728 个零击杀回合（141 份回放）每个之后都出现 turn_count +1；401/401 局严格 +1 ⇒ "空放也消耗一个回合"实测成立	guide_probes2.txt §E/§turns
+28	01-对局规则.md:345	推断	观测	SPLIT	同上（"空放消耗一个回合"这一半升档；"不判胜"仍需单发关样本）	guide_probes2.txt §E/§turns
+27	01-对局规则.md:341	未知	观测	UP	**mutual wipe 找到了**：同 tick 双方各剩 0 人 = 25 次 / 20 份回放（100 份同时回合局里），全在联机房	guide_probes2.txt §E/§mutual
+36	01-对局规则.md:360	未知	未知	SPLIT	后续报文实测 = TurnCountInfo(+1) → GameStateInfo=EndingGame（不复活）；"谁赢"在录制的 32 类里看不到 ⇒ 裁决规则仍未知	guide_probes2.txt §E/§mutual
+18	01-对局规则.md:286	未知	未知	STAY	官服真帧 10 条 LifeQueuedDeath，tick 全不同（2203…189188，最小间隔 37）；且 LifeQueuedDeath **不在录制的 32 类里** ⇒ 语料结构上不可能有该样本	guide_probes2.txt §E/§live
+33	01-对局规则.md:357	未知	未知	STAY	同上	guide_probes2.txt §E/§live
+174	08-回放格式.md:150	推断	推断	STAY	语料 6588/6588 条 LifeInfo 都带 alive（从不缺省）⇒ "缺省当什么"仍取决于原版反序列化	guide_probes2.txt §E/§classes
+168	07-联机协议.md:281	未知	观测	SPLIT	0x800000000000004a 属"高位 0x80 标记的 tag 空间"（46 个值 / 3197 处 movabs，覆盖 0..74）；0x0e 正好是 EntityRemoved 的 wire tag 14 ⇒ 它是 tag 74 不是孤立 HashMap 键；74 对应哪个事件仍未知	guide_probes2.txt §C.2
+162	07-联机协议.md:277	未知	未知	STAY	1 717 帧官服真帧里 EventInfo **0 次** ⇒ 仍未观测到（负命题不升级）	guide_probes2.txt §E/§live
+159	07-联机协议.md:275	未知	未知	STAY	1 717 帧里 Subscribe **0 次**（复算 T131 的结论）	guide_probes2.txt §E/§live
+171	08-回放格式.md:39	未知	未知	STAY	.rodata 0x1bda84 = 固定字面量 user://graphwar_media/level_replay（无时间戳 ⇒ 覆盖写）；写侧格式仍未知	guide_probes2.txt §C.3
+180	08-回放格式.md:266	未知	未知	STAY	同上	guide_probes2.txt §C.3
+109	05-武器与技巧.md:91	推断	逐位	UP	真采样器↔本实现 8/8 整文件逐字节相同；相邻极值落差：对称正弦 6.0000（=2A）、整流尖刺 2.9903（≈A，**不是 2A**）⇒ 原式只对对称摆动成立	guide_probes2.txt §B；fixtures/guide_probes2_sampler.txt
+131	05-武器与技巧.md:242	推断	逐位	UP	Y0A/Y0B 点数 3216=3216、x 序列逐点完全相同、y 差恒为 6.0 ⇒ "形状与 y0 无关、只是整体平移"点对点成立	guide_probes2.txt §B；fixtures/guide_probes2_sampler.txt
+212	bot-行为说明.md:241	推断	推断	STAY	AI config 的 bool 走 0x51f4ce mov byte [r12+0x5c],r11b（来源 [rsp+0x298] 一个 byte 形参）；两条搜索路径都 cmp byte [X+0x5c],0；"+0x5c=启用障碍"未证	guide_probes2.txt §A/BN-8
+221	bot-行为说明.md:282	推断	推断	REFUTE	0x3f27d0 唯一调用者是 0x47a300，返回 Vec<48B> 且**只被 drop**；没有"写回实体表"的写指令 ⇒ "写回那张表"无据	guide_probes2.txt §A/BN-9
+222	bot-行为说明.md:283	推断	推断	STAY	取哪个下标发生在 0x3f27d0 内部（4288 B，未读完）；0x47a300 里没有下标读	guide_probes2.txt §A/BN-10

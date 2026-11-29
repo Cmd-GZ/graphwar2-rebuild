@@ -1,0 +1,379 @@
+# fixtures/guide_probes2.txt —— T135 取证原始读数（B 类剩 10 条 + C3/C4 补样本/补运行时观测）
+#
+# 分支 `agent/guide-probes`，工作树 `.agent-work/cg/wt-t135`，2026-11-29。
+# 预注册 = `fixtures/guide_probes2_plan.txt`（**先入库、再动 docs/guide**）。
+# 台账口径 = `fixtures/guide_debt.tsv`（T131 的 226 行；idx 就是那本台账的行序，**本轮不改它**）。
+#
+# ── 三条取证手段（全部可复跑，全部指得到仓库里的东西）────────────────────────────
+#   ⓐ 冻结语料重算：`python3 fixtures/guide_probes2_corpus.py --out <file>`
+#      （401 份回放，只读；每个数字都能定位到"哪几份回放、第几个事件"）
+#   ⓑ 官服真帧重算：`fixtures/protocol_live_frames.jsonl`（1 717 帧 / 56 类事件，T53 采集）
+#   ⓒ 真二进制：`tools/addr_probe.py <fde|dis|callers|locs>`（反汇编）+ `tools/bitexact_run.py real --mode path`
+#      （真采样器 `0x3c2530` 隔离执行）↔ 本实现逐字节比较
+#
+# ⚠️ 口径提醒（本轮踩过/复核过的）：
+#   ① 地址一律 **ELF vaddr**（Ghidra = vaddr + 0x100000）。
+#   ② `addr_probe.py callers` 的 `call rel32` 为 0 **不代表**没人调（Rust 大量函数指针派发），
+#      必须看它同时打印的 `reloc slot addend` / `lea` 两段。
+#   ③ 采样器普通模式必须把修正 `c = y0 − f(x0)` **烘进表达式**，否则恒 1 个点（本轮 8 条探针第一版全中）。
+#   ④ 回放里 `GameNameInfo` 每局出现 2~3 次且值会变（先 `Graphwar Game`/房间名、后 `Level N`）
+#      ⇒ "这局是哪一关"取**最后一次**。
+#
+# ═════════════════════════════════════════════════════════════════════════════
+# §A  B 类剩 10 条（BN-1..BN-10）—— 命令照 `fixtures/guide_debt_plan.txt` §3-B
+#     结论口径：能指到"可复现来源"就升档；指不到就**留原档**并把缺口写精。
+#     本轮读数：**10 条全部执行，0 条升档**（9 条把缺口写精、1 条证伪了原线索）。
+# ═════════════════════════════════════════════════════════════════════════════
+
+## BN-1（idx12，`docs/guide/01-对局规则.md:212`「AI 每回合重跑」）
+命令：`tools/addr_probe.py callers 0x51a750` → 顺链上溯。
+读数：
+  0x51a750（`src/graphwar_function_evolutionator.rs`，5 个 Location，如 :306:35）的调用点 **8 处**，分属两个函数：
+    · 0x51b440（GA/种群路径，5 处：0x51bc93 / 0x51c0c9 / 0x51c3b3 / 0x51c6ee / 0x51c9a8）
+    · 0x51d080（爬山路径，3 处：0x51d960 / 0x51dcce / 0x51e213）
+  再上一跳：**两者都只有一个调用者 `0x47a300`**（`0x47a41e call 0x51b440` / `0x47a3d3 call 0x51d080`）。
+  再上一跳：`0x47a300` 的唯一入口是闭包 `0x438780`（`0x438810 call 0x47a300`），
+  而 `0x438780` 的地址写在重定位槽 **`0x9bb930`** 里，被 **`0x43b49f`（在 `0x43b3b0` 内）** 取出使用；
+  `0x43b3b0` 只调 `0x43bbc0`（作业/线程蹦床），两者**都没有 `panic::Location`**（std 胶水）。
+判据：**"每回合跑一次"需要一条"回合/开火事件 → 这个作业"的派发边**。
+  已查两条最可能的入口：`computer_player_manager::handle_tick`（`0x4785f0`）与 `handle_turn_info_event`（`0x479520`），
+  **都没有**引用槽 `0x9bb930` / 闭包 `0x438780` / `0x47a300`（逐条 grep 其 dis 输出的 `call`/`slot` 段）。
+结论：**保持 [推断]**。缺口已收窄为一句：`handle_turn_info_event`/`handle_tick` 到「抛作业」之间是哪一条边。
+
+## BN-2（idx13，`01-对局规则.md:249`「实体记录 +0x18 就是 radius（写入口）」）
+命令：`tools/addr_probe.py dis 0x455570` / `0x4556d0` / `0x455760`（`docs/archive/122` §7 #3 点名的三条）。
+读数（三条全部逐条读过，并与 `fixtures/boundary_audit.tsv` 的机器锚对名）：
+  · 0x455570 = `GraphwarSoldierManager::send_all_info_events`：hashbrown 原始表遍历
+    （`movdqa`+`pmovmskb`+`tzcnt` 扫 ctrl 字节，`0x4555b0`–`0x4555d7`），每命中一个桶就 `call [0x9bac80]→0x3d3530` 发事件。
+    **没有对 `[reg+0x18]` 的任何写。**
+  · 0x4556d0 = `handle_entity_removed_event`：32 字节小函数，只做
+    `0x4556d1 movabs rax,0x800000000000000e` / `0x4556db cmp [rsi],rax` / 不等就 `0x455702` 起 panic，
+    等则取 `[rsi+8]` 的 id 转给 `0x444fd0`（级联删除）。**没有 +0x18 写。**
+  · 0x455760 = `new`：只做两次 `subscribe_to_event`（`new_connection_event` / `entity_removed_event`）。
+结论：**原线索被证伪** —— 这三条都不是 radius 的写入口。`+0x18 = radius` 仍是 [推断]，
+  但"缺什么"从"三条没读"改成"**`graphwar_soldier_manager` 里没有写 `+0x18` 的函数；写入口在别处（插入/PosInfo 路径），未定位**"。
+
+## BN-3（idx84，`04-AI与难度.md:343`「function_mode=微分方程 ⇒ AI 走 0x51d080」）
+命令：`addr_probe.py dis 0x47a300`（两个目标函数的共同调用者）。
+读数（`0x47a300`，FDE `0x47a300..0x47a512`，428 字节，无 Location）：
+  0x47a393 test r13b,r13b ／ 0x47a396 je 0x47a3de（r13b 来自 `[rsp+0x130]`，即调用者的一个 **byte 形参**）
+    · != 0 → 0x47a3d3 `call 0x51d080`（爬山路径）
+    · == 0 → 0x47a41e `call 0x51b440`（GA 路径）
+  两条路径汇合后 `0x47a436 call 0x3f27d0`（结果后处理，见 BN-9）。
+  该 byte 形参的上游 = `0x438780` 里 `movzx ebp,byte [rdi+0x80]` / `movzx r15d,byte [rdi+0x81]`（结构体 +0x80 / +0x81 两个 bool）。
+结论：**派发点找到了，但"function_mode ⇒ 这个 bool"的转换没找到** ⇒ 保持 [推断]。
+  缺口写精为：`+0x80` 这个 bool 的**写入点**（以及它就等于 `function_mode==ODE` 的证据）。
+
+## BN-4（idx85，`04-AI与难度.md:345`「模块容器单例 +0x32 = function_mode」）
+命令：全 `.text` 扫 `cmp/mov byte ptr [reg+disp], imm`（本轮自建的字节级扫描；对本条要的是 disp=0x32 的读者）。
+读数：**全 `.text` 只有一处 `cmp byte ptr [reg+0x32], 1` = `0x471235`**，
+  所在函数 FDE `0x470eb0..0x4723ff`（`src/graphwar_game_state_manager.rs`，31 个 Location）。
+  上下文：`0x471229 mov [rdx+0x10],rax`（该对象 +0x10 是 Rc/Arc 强计数）→ `0x471235 cmp byte [rdx+0x32],1`
+  → ==1 时 `0x471270 call 0x455e30`（`graphwar_function_manager` 的方法之一）。
+  另两处 `[reg+0x32]` 比较：`cmp [reg+0x32],0` = `0x6ae2e1`、`cmp [reg+0x32],2` = `0x53c732`（都不在 AI 路径上）。
+结论：**保持 [推断]**。缺口：`+0x32` 的**写入点**没抓到（`mov [reg+0x32],1` 的 5 处全在 `0x4a8c54`/`0x4a989d`/`0x4aaae8`/`0x4aba06`/`0x4ac946`，
+  形态像关卡 `setup_level_N` 的配置写，不像"从 FunctionModeInfo 事件写"）。
+
+## BN-5（idx86，`04-AI与难度.md:346`「+0x30 = time_mode」）
+命令：同上扫描，disp=0x30 的**字节读者**。
+读数：`cmp [reg+0x30],0` 23 处 / `,1` 8 处 / `,2` 22 处 / 另有 `,0x16`/`,0x7d`/`,0xd`；`test [reg+0x30],1` 19 处。
+  ⇒ **读者太多且分散，无法把"time_mode 的 6 个档"唯一映射到这些比较点**。
+结论：**保持 [推断]**。缺口：一条"time_mode → +0x30"的写点，或"某个 6 档 switch"的跳表。
+
+## BN-6（idx89，`04-AI与难度.md:376`「bot 斜率/偏移是否由目标位置算出」）
+命令：`addr_probe.py callers 0x51d080`。
+读数：**唯一调用点 `0x47a3d3`（在 `0x47a300` 里）**；入参 = `rdi` 出参指针、`rsi=&[rsp+0x60]`（config 结构）、
+  `edx=r15d`/`ecx=r14d`/`r8d=ebp`（三个整型）、`r9d=[rsp+0x14]`、外加一个栈上传的指针 `rax=&[rsp+0x18]`。
+  该 config 结构由 `0x51eb90`（`function_evolutionator.rs`，5 Location）组装，见 BN-8 的读数：
+  `+0x18 = 0x3f847ae147ae147b`（f64 = **0.01**）、`+0x20`/`+0x28` = 指针、`+0x5c` = 一个 byte 形参。
+结论：**保持 [未知]**。缺口：`0x51d080` 内部"斜率/偏移"两个变量的**来源指令**（是否读过目标坐标）。
+
+## BN-7（idx98，`04-AI与难度.md:451`「computer_player_manager 的 map 键/游标初值/填充顺序」）
+命令：先用台账对名（`fixtures/function_coverage.tsv` / `boundary_audit.tsv`），再逐条 `dis`。
+读数：该模块 5 个具名函数已定位 ——
+  `0x4785f0 handle_tick`（FDE 0x4785f0..，14 处 `[0x9ba5a0]→malloc`、2 处 `[0x9bac80]→0x3d3530` 发事件）
+  `0x478fc0 add_computer_player`（FDE 0x478fc0..0x479518，558 B，5 Location，如 :195:26）
+  `0x479520 handle_turn_info_event`（FDE 0x479520..0x47a2f6，3558 B，16 Location，如 :321:18）
+  `0x47a520 handle_entity_removed_event` / `0x47a720 new`
+  `add_computer_player` 的 hashmap 插入点仍未逐条读出（其调用序列：`0x440890` `0x47b5e0` `0x404df0` `0x485220`
+  `[0x9bb290]→0x750180` `0x47f700` `[0x9bb298]→0x750710` … `[0x9bac80]→0x3d3530` ×5）。
+结论：**保持 [未知]**。缺口从"模块没定位"变成"**只剩 `0x478fc0` 里的插入点没读**"（下一轮直接从这里开始）。
+
+## BN-8（idx212，`bot-行为说明.md:241`「AI 侧 config 是否启用障碍」）
+命令：`dis 0x47a300` → `dis 0x51eb90`（config 组装）→ 对比 `0x51b440` / `0x51d080` 的字节比较。
+读数：
+  · config 组装在 `0x51eb90`：`0x51f4ce mov byte [r12+0x5c], r11b`，而 `r11d = movzx byte [rsp+0x298]`（**一个 byte 形参**）；
+    紧接着 `0x51f4d3 movabs r14,0x3f847ae147ae147b`（0.01）→ `[r12+0x18]`。
+  · **两条 AI 搜索路径都读 `byte [X+0x5c]`**：`0x51b440` 里 5 处（`0x51bbaa/0x51bfe0/0x51c2d0/0x51c60b/0x51c8c5`）、
+    `0x51d080` 里 8 处（`0x51d2fc/0x51d85f/0x51dbb8/0x51e12b` …），全部是 `cmp byte ptr [reg+0x5c], 0` + 条件分支。
+结论：**保持 [推断]**。缺口写精为：`config+0x5c` 的**语义**（是不是"启用障碍"）缺一条证据 ——
+  要么找到上游 bool 的取名（例如从 level/obstacle 配置来），要么找到 `+0x5c` 影响的那段掩膜代码（`0x3f11e0` 掩膜调用点）。
+
+## BN-9（idx221，`bot-行为说明.md:282`「0x3f27d0 把上回合存活者写回实体表」）
+命令：`dis 0x3f27d0`（FDE `0x3f27d0..0x3f3890`，4288 B）+ `callers 0x3f27d0`。
+读数：
+  · **唯一调用者 = `0x47a300`（AI 派发器）**，调用点 `0x47a436`，就在两条 AI 搜索之后。
+  · 形参形态：`rdi = &[rsp+0x10]`（**sret**）、`rsi = &[rsp+0x30]`、`rdx = &[rsp+0x40]`；
+    `rsi->[0]` 是判别值（0 / 1 / 其它三个分支，`0x3f27f8`–`0x3f2805`）。
+  · 返回的是 **`Vec<48 字节元素>`**：调用者在 `0x47a43b` 起读 `(ptr,cap,len)=(0x10,0x18,0x20)`，
+    然后 `0x47a470`–`0x47a492` 是一个 **drop 循环**（`add r12,0x30` / 每元素 free 内部 Box：`shl rsi,4` + `call [0x9ba5a0]`）。
+  ⇒ **返回值只被 drop，没人读** ⇒ 若它真"写回表"，副作用才是目的；但本轮**没有**在这 4288 字节里找到
+    "写实体表"的写指令（唯一的非栈 byte 写是 `0x3f2a7d mov byte [rax+0x18],1`，上下文是 0x20 字节枚举变体构造，
+    前面 `0x3f2a73 mov [rax+0x10],rcx` + `0x3f2a77 movups [rax],xmm0` ⇒ 拷 0x18 字节再写 tag）。
+结论：**"写回那张表"没有指令证据 ⇒ 保持 [推断]**，并把地址定性改成"AI 结果后处理/候选列表构造"。
+  缺口：0x3f27d0 的分支语义（判别值 0/1 各是什么）。
+
+## BN-10（idx222，`bot-行为说明.md:283`「交出去的是分数最高的那一条」）
+命令：同上（`0x47a300` 的调用序列 + `0x51a750` 返回值形态）。
+读数：`0x51a750` 的 sret 由两个搜索函数填（爬山 `lea rdi,[rsp+0x48]`、GA `lea rdi,[rsp+0x40]`），
+  两条路径都把结果指针继续传给 `0x3f27d0`（`0x47a3ba`/`0x47a403` 的 `lea rdi,[rsp+0x48]/[rsp+0x40]` 即 sret）。
+  **`0x47a300` 里没有任何"取第 0 个元素"的下标读**（只有 drop 循环），排序后的取值下标仍要进 `0x3f27d0` 内部追。
+结论：**保持 [推断]**。缺口写精为：排序与"取哪个下标"发生在 `0x3f27d0` 内部（4288 B，本轮未读完）。
+
+# ═════════════════════════════════════════════════════════════════════════════
+# §B  真采样器探针（预注册 C3-7 / C3-8）
+#     命令：见 `fixtures/guide_probes2_sampler.txt` 文件头（real→ours→cmp 三步）
+#     读数：**8/8 整文件逐字节相同**（`cmp` 通过，即真采样器 `0x3c2530` 与本实现逐位一致）
+# ═════════════════════════════════════════════════════════════════════════════
+探针 | 点数 | x 区间 | y 区间 | 终点
+SAW1 `3*tan(x+1)-3`          | 1814 | [-1.0000, +0.4056] | [-3.0000, +14.9910] | (+0.4056, +14.9910)
+SAW2 `3*tan(5*(x+1))-3`      | 1806 | [-1.0000, -0.7189] | [-3.0000, +14.9950] | (-0.7189, +14.9950)
+SAW3 `abs(3*sin(x+1))-3`     | 5898 | [-1.0000, +24.9963] | [-3.0000, -0.0000] | (+24.9963, -0.7196)
+SAW4 `3*sin(x+1)-3`          | 5911 | [-1.0000, +24.9981] | [-6.0000, -0.0000] | (+24.9981, -0.7160)
+Y0A  `sin(x+1)-3`            | 3216 | [-1.0000, +24.9962] | [-4.0000, -2.0000] | (+24.9962, -2.2399)
+Y0B  `sin(x+1)+3`            | 3216 | [-1.0000, +24.9962] | [+2.0000, +4.0000] | (+24.9962, +3.7601)
+Y0C  `sin(x+1)+(x+1)/4-3`    | 3341 | [-1.0000, +24.9994] | [-3.0000, +4.2620] | (+24.9994, +4.2620)
+Y0D  `sin(x+1)+(x+1)/4+3`    | 3341 | [-1.0000, +24.9994] | [+3.0000, +10.2620] | (+24.9994, +10.2620)
+
+**C3-8（idx131，`05-武器与技巧.md:242`「普通模式的曲线形状与 y0 无关，只是整体平移」）**
+  Y0A vs Y0B：点数 **3216 = 3216**、**x 序列逐点完全相同**、y 序列逐点差 **恰好 6.0**（唯一值）。
+  Y0C vs Y0D：点数 **3341 = 3341**、x 序列逐点相同、y 差恒为 6.0。
+  ⇒ 该结论从 [推断] 升 **`[逐位]`**（真采样器与实现逐字节一致，且"只是整体平移"被点对点验证）。
+
+**C3-7（idx109，`05-武器与技巧.md:91`「大振幅锯齿/尖刺：每个齿 ≈ 2×振幅」）**
+  相邻局部极值的落差（= 一个"齿"的高度，取中位数）：
+    · `3*sin(x+1)-3`（对称正弦，A = 3）→ **6.0000** = **2A** ✔
+    · `abs(3*sin(x+1))-3`（整流/尖刺）→ **2.9903 ≈ A** ✘（**不是 2A**）
+    · `3*tan(x+1)-3`（极点族）→ x 只到 **+0.4056**、y 冲到 **+14.9910** 就断（≈ 半个齿）
+    · `3*tan(5*(x+1))-3` → x 只到 **-0.7189**（频率×5 ⇒ 断得更早）
+  ⇒ 原式"每个齿 ≈ 2×振幅"**只对对称摆动成立**；整流/尖刺形态每齿 ≈ **A**。
+  这一条从 [推断] 升 **`[逐位]`** 并**就地写明修正**（R3：不改结论正文的方向，只把实测数补上）。
+
+# ═════════════════════════════════════════════════════════════════════════════
+# §C  二进制侧读数（给 §gzip / idx168 用）
+# ═════════════════════════════════════════════════════════════════════════════
+## C.1 原版回放读层用的就是 `flate2` 的 GzDecoder（gzip 头/CRC 那条的来源）
+命令：`strings -a -t x .reference/game/libgraphwarrust.so | grep -E 'flate2|miniz_oxide'` + 在 `.rodata` 里定位串的 vaddr。
+读数（`.rodata` vaddr）：
+  0x1a2443  `flate2-1.0.30/src/gz/mod.rs`        ← GzDecoder/GzEncoder 模块
+  0x1b1e2a  `flate2-1.0.30/src/gz/write.rs`
+  0x1b529a  `flate2-1.0.30/src/crc.rs`           ← CRC32 校验实现
+  0x1a759b  `miniz_oxide-0.7.4/src/deflate/core.rs`
+  0x1acd47  `miniz_oxide-0.7.4/src/inflate/core.rs`
+  0x250e7e  `invalid gzip header`
+  0x250e91  `corrupt gzip stream does not have a matching checksum`   ← **flate2 的 CRC 不匹配错误串**
+  0x1ab53c  `deflate decompression error`
+  ⇒ 原版的 gzip 读路径 = `flate2 1.0.30` + `miniz_oxide 0.7.4`，且 **CRC 校验分支被编进二进制**
+    （那条 "does not have a matching checksum" 就是 `flate2::gz` 的 ASCII 报错）。这回答了
+    `08 §7 #6` 里"尾部 CRC 是否被原版校验"：**校验**（读层是 flate2 GzDecoder）。
+  ⚠️ 边界：本轮**没有**做过"喂一份 CRC 故意错的回放给原版"的运行时实验；上面是**串+模块**级证据。
+
+## C.2 `0x800000000000004a`（=74）不是孤立 HashMap 键，而是"高位标记 tag 空间"里的一员
+命令：扫全 `.text` 的 `movabs reg, 0x80xxxxxxxxxxxxXX` 立即数（capstone；本轮自建，见本文件 §D 的复现说明）。
+读数：**46 个不同的 tag 值、共 3197 处构造**，覆盖 `0x00` 到 `0x4a`（0..74）。
+  交叉验证：`0x800000000000000e`（tag **14**）出现在 `GraphwarSoldierManager::handle_entity_removed_event`
+  （`0x4556d0`：`0x4556d1 movabs rax,0x800000000000000e` / `0x4556db cmp [rsi],rax`，不等则 panic），
+  而 `docs/07-protocol.md` §3.3 记 **`EntityRemoved` 的 wire tag 就是 14** ⇒ 该空间 = **事件判别值 + 高位 0x80 标记**。
+  ⇒ `0x4a` = **tag 74**，落在判别空间内（0..74），**推翻** `docs/07` §3.3 行 74 "74 超出 0..=73、是否真是判别值未证"的前提。
+  仍未知：**74 对应哪一个事件名**（没有找到名字侧的配对）。
+
+## C.3 `user://graphwar_media/level_replay` 是**固定**字面量（没有时间戳）
+读数：`.rodata 0x1bda84` = `user://graphwar_media/level_replay`（单条串，紧跟其后的 200 字节是同一字符串池里的
+  UI 节点名 `unlock_skins` / `purchase_graphwar_support` / `ReplayLobby` / `JoinIpPopUp` …）；
+  `0x3b0489 lea rsi,[0x1bda84]` + `0x3b0495 mov edx,0x16`（= 22 = `"user://graphwar_media/"` 的长度，切在 `/` 上）
+  —— 这条链我方早已复原并登记在 `src/graphwar_root_node.rs:1157`。
+  ⇒ 能说的：**文件名固定、无时间戳**（对比 `user://replays/<unix 秒>`，见 `.rodata 0x1bf7d7` 的 `user://replays/`），
+    也就是"同一份文件被覆盖写"。**写的是什么格式仍 [未知]**（写侧函数的落点没定位）。
+
+# ═════════════════════════════════════════════════════════════════════════════
+# §D  复现说明（两句就能重跑的东西写在注释里，脚本不新增 tools/ 文件）
+# ═════════════════════════════════════════════════════════════════════════════
+1) 语料全部读数：`python3 fixtures/guide_probes2_corpus.py --out /tmp/corpus_out.txt`
+   （本文档 §E 就是该命令 2026-11-29 的输出，逐字。）
+2) 真采样器探针：见 `fixtures/guide_probes2_sampler.txt` 文件头的三段命令。
+3) tag 空间扫描（C.2）与 `+0x30/+0x32/+0x5c` 字节比较扫描（BN-4/5/8）：
+   一次性 capstone 小脚本，口径写死为"只认 `movabs` + `(imm & 0xFFFFFFFFFFFFFFFF) >> 56 == 0x80`"与
+   "`cmp/mov byte ptr [reg+disp], imm`（index 必须为 0）"；结果是上面列出的地址，可在
+   `tools/addr_probe.py dis <函数>` 里逐条对照（每个地址都在文中给了所在函数）。
+4) B 类 10 条：命令就是 `fixtures/guide_debt_plan.txt` §3-B 里那几条，逐条原样跑。
+
+# ═════════════════════════════════════════════════════════════════════════════
+# §E  冻结语料重算输出（2026-11-29，`python3 fixtures/guide_probes2_corpus.py`）
+# ═════════════════════════════════════════════════════════════════════════════
+# fixtures/guide_probes2_corpus.py 输出（T135，2026-11-29）
+# 语料：.reference/replays/gw2-replays-snapshot/replays（401 份回放，只读）
+
+== §gzip（docs/guide/08 §7 #6 / idx182）：gzip 头字段 + 尾部 CRC ==
+口径：401 份回放逐份读 10 字节 gzip 头 + 末 8 字节 trailer。
+  CM(压缩法)      : {8: 401}       （8 = deflate）
+  FLG(标志位)     : {0: 401}      （0 ⇒ 无 FNAME/FCOMMENT/FEXTRA/FHCRC）
+  MTIME(头内时间戳): 取值 {0: 401}  ⇒ **401/401 都是 0，头里没有时间戳**；录制时间只能来自**文件名**（unix 秒）
+  XFL(额外标志)   : {0: 401}      （flate2/miniz_oxide 写对象：2=max 压缩 / 4=最快，这里都不是）
+  OS(OS 字节)     : {255: 401}      （255 = unknown，flate2 的 GzEncoder 写成 255）
+  尾部 CRC32+ISIZE: **合法 401 / 401**
+  语料体积：压缩 1025984 B / 解压 10608266 B（比值 10.34×）
+  判据：CRC 全部合法 ⇒ **写侧一定算了 CRC32 与 ISIZE**；
+        读侧是否校验由二进制决定（见 guide_probes2.txt 的 flate2 证据），不由语料决定。
+
+== §empty（docs/guide/08 §7 #2 / idx178）：2 份空回放的逐字节结构 ==
+  1782674520: 文件 20 B = 头 10 + deflate 空块 2 B + trailer 8；解压后 0 B；事件 0 条
+           头字节 1f8b08000000000000ff / 载荷 0300 / trailer 0000000000000000
+  1782761998: 文件 20 B = 头 10 + deflate 空块 2 B + trailer 8；解压后 0 B；事件 0 条
+           头字节 1f8b08000000000000ff / 载荷 0300 / trailer 0000000000000000
+  时间戳 1782674520：同一段游玩会话里的下一份录制 = [1782674564, 1782674696]（间隔 44 s）
+  时间戳 1782761998：同一段游玩会话里的下一份录制 = [1782762007, 1782762013]（间隔 9 s）
+  判据：0 事件的**结构**是中性的（合法 gzip、正文 0 字节）⇒ 录制器确实按"EndingGame 上升沿落盘缓冲区"工作，而那一局在 Setup→EndingGame 之间**没有任何被订阅的事件**。
+        '为什么那一局一个事件都没有' 需要原版运行时上下文 ⇒ 仍 [未知]（R2 拆分）。
+
+== §tick（docs/guide/06 §3 / §7 #4、08 §7 #3）：会话级 tick 计数器 + tick 回退 ==
+  有事件的回放 399 份（= 401 − 2 份空回放）；首条 tick <10 的 **285** 份、≥10 的 **114** 份（最大首条 tick = 511504）
+  复算命令：python3 fixtures/guide_probes2_corpus.py --section tick   （本行数字即该命令输出）
+  —— 会话级语义（同一进程连开两局、计数延续）的直接证据：找"时间戳相邻且后一局首条 tick > 前一局末条 tick"的对
+  命中 112 对（判据：0 < Δ文件名秒 ≤ 1200 且 B.首条 tick > A.末条 tick）：
+    A=1782641987 末 tick=44490 → B=1782642102 首 tick=46848（间隔 115 s，首条比 A 末条大 2358）
+    A=1782642102 末 tick=51384 → B=1782642131 首 tick=51850（间隔 29 s，首条比 A 末条大 466）
+    A=1782642243 末 tick=18684 → B=1782642351 首 tick=20953（间隔 108 s，首条比 A 末条大 2269）
+    A=1782642351 末 tick=25189 → B=1782642582 首 tick=26272（间隔 231 s，首条比 A 末条大 1083）
+    A=1782642582 末 tick=39054 → B=1782642661 首 tick=39580（间隔 79 s，首条比 A 末条大 526）
+    A=1782642661 末 tick=43774 → B=1782642754 首 tick=44330（间隔 93 s，首条比 A 末条大 556）
+    A=1782642754 末 tick=49337 → B=1782642880 首 tick=49716（间隔 126 s，首条比 A 末条大 379）
+    A=1782642880 末 tick=56894 → B=1782642986 首 tick=57313（间隔 106 s，首条比 A 末条大 419）
+    A=1782646208 末 tick=10164 → B=1782646337 首 tick=10678（间隔 129 s，首条比 A 末条大 514）
+    A=1782673792 末 tick=8073 → B=1782673988 首 tick=8769（间隔 196 s，首条比 A 末条大 696）
+    A=1782673988 末 tick=19832 → B=1782674270 首 tick=20279（间隔 282 s，首条比 A 末条大 447）
+    A=1782674270 末 tick=36772 → B=1782674473 首 tick=37381（间隔 203 s，首条比 A 末条大 609）
+    …… 其余 100 对同类
+
+== tick 回退：**7 份回放 / 8 个回退点** ==
+  1782647078 第 825 条事件：56118 → 56116（回退 2），跨 FunctionInfo → FunctionInfo
+  1782675586 第 464 条事件：19706 → 19697（回退 9），跨 FunctionInfo → FunctionInfo
+  1782928065 第 254 条事件：75680 → 75676（回退 4），跨 FunctionInfo → FunctionInfo
+  1783011645 第 95 条事件：13234 → 13215（回退 19），跨 SoldierInfo → SoldierInfo
+  1783011645 第 336 条事件：24209 → 24196（回退 13），跨 FunctionInfo → FunctionInfo
+  1783429569 第 463 条事件：70411 → 70406（回退 5），跨 FunctionInfo → FunctionInfo
+  1793872438 第 53 条事件：481 → 480（回退 1），跨 EntityEffectInfo → NameInfo
+  1793898873 第 291 条事件：175159 → 175154（回退 5），跨 GameStateInfo → FunctionInfo
+  回退幅度分布：{1: 1, 2: 1, 4: 1, 5: 2, 9: 1, 13: 1, 19: 1}
+  跨类型配对：[(('FunctionInfo', 'FunctionInfo'), 5), (('SoldierInfo', 'SoldierInfo'), 1), (('EntityEffectInfo', 'NameInfo'), 1), (('GameStateInfo', 'FunctionInfo'), 1)]
+  判据：**事实**（哪 7 份、哪个事件、回退多少）已 [观测]；'成因'（线程/时序上下文）**仍 [未知]**（R2 拆分）。
+
+== §classes（docs/guide/08 §7 #5 / idx181、§4 / idx174）：逐局事件类型覆盖 + LifeInfo 字段 ==
+  逐局去重类型数分布：{0: 2, 1: 7, 2: 2, 6: 1, 17: 4, 18: 1, 19: 3, 23: 60, 24: 2, 25: 28, 26: 4, 27: 65, 28: 83, 29: 84, 30: 45, 31: 8, 32: 2}   （分母 401 份）
+  **录满 32 类的局：2 份** → ['1782760707', '1782763110']
+  语料里出现过的类型：32 类
+  每类**缺它的局数**（缺得越多 = 越是稀有行）：
+    TurnLimitInfo      缺  380 / 401 份
+    TargetInfo         缺  290 / 401 份
+    DestroyObstacle    缺  273 / 401 份
+    RemoveTeam         缺  221 / 401 份
+    EntityRemoved      缺  219 / 401 份
+    FunctionActive     缺  119 / 401 份
+    FunctionPoints     缺  118 / 401 份
+    FunctionFire       缺  115 / 401 份
+    EffectInfo         缺  115 / 401 份
+    AddObstacle        缺  113 / 401 份
+    ClearObstacles     缺   20 / 401 份
+    FunctionInfo       缺   20 / 401 份
+  LifeInfo 总数 6588，其中**没有 `alive` 字段的 0 条** ⇒ "缺省视为活着"在语料里从未发生
+
+== §levels（docs/guide/03 §6 / 05 §7）：每关的士兵/靶子/回合上限（取自真实回放）==
+  关卡名 | 局数 | 士兵数(去重) | 靶子数(去重) | 回合上限 | 士兵 id / 靶子 id（第一份样本）
+  Level 0   |   33 |    2 |    1 | （无 TurnLimitInfo ⇒ 无上限） | 样本 1782640359: soldiers=[348, 349] targets=[350]
+  Level 1   |    3 |    2 |    1 | [5] | 样本 1782640433: soldiers=[563, 564] targets=[565]
+  Level 2   |    2 |    2 |    1 | [5] | 样本 1782640520: soldiers=[778, 779] targets=[780]
+  Level 3   |    3 |    2 |    3 | [10] | 样本 1782640577: soldiers=[228, 229] targets=[230, 231, 232]
+  Level 4   |    2 |    2 |    1 | [10] | 样本 1782640762: soldiers=[662, 663] targets=[664]
+  Level 5   |    3 |    4 |    0 | （无 TurnLimitInfo ⇒ 无上限） | 样本 1782640836: soldiers=[877, 878, 880, 881] targets=[]
+  Level 6   |    2 |    2 |    2 | [6] | 样本 1782640919: soldiers=[1097, 1098] targets=[1099, 1100]
+  Level 7   |    1 |    2 |    1 | [1] | 样本 1782641048: soldiers=[1314, 1315] targets=[1316]
+  Level 8   |    1 |    2 |    3 | [6] | 样本 1782641222: soldiers=[1529, 1530] targets=[1531, 1532, 1533]
+  Level 9   |    2 |    6 |    0 | （无 TurnLimitInfo ⇒ 无上限） | 样本 1782641440: soldiers=[1747, 1748, 1749, 1751, 1752, 1753] targets=[]
+  Level 10  |    2 |    2 |    2 | [6] | 样本 1782641480: soldiers=[1967, 1968] targets=[1969, 1970]
+  Level 11  |    1 |    6 |    0 | （无 TurnLimitInfo ⇒ 无上限） | 样本 1782760664: soldiers=[570, 571, 572, 574, 575, 576] targets=[]
+  Level 12  |    1 |    2 |    1 | [5] | 样本 1782760707: soldiers=[794, 795] targets=[796]
+  Level 13  |    2 |    2 |    2 | [5] | 样本 1782760725: soldiers=[1010, 1011] targets=[1012, 1013]
+  Level 14  |    1 |    8 |    0 | （无 TurnLimitInfo ⇒ 无上限） | 样本 1782760840: soldiers=[1439, 1440, 1441, 1442, 1444, 1445, 1446, 1447] targets=[]
+  Level 15  |   40 |   10 |    0 | （无 TurnLimitInfo ⇒ 无上限） | 样本 1782760856: soldiers=[1666, 1667, 1668, 1669, 1670, 1672, 1673, 1674, 1675, 1676] targets=[]
+  Level 16  |   57 |    2 |    1 | （无 TurnLimitInfo ⇒ 无上限） | 样本 1782763062: soldiers=[2737, 2738] targets=[2739]
+  Level 17  |    2 |    2 |    2 | [6] | 样本 1782763110: soldiers=[2952, 2953] targets=[2954, 2955]
+  Level 18  |    5 |    6 |    0 | （无 TurnLimitInfo ⇒ 无上限） | 样本 1782763220: soldiers=[3169, 3170, 3171, 3173, 3174, 3175] targets=[]
+  Level 19  |   16 |    8 |    0 | （无 TurnLimitInfo ⇒ 无上限） | 样本 1782763237: soldiers=[3392, 3393, 3394, 3395, 3397, 3398, 3399, 3400] targets=[]
+  Level 20  |   26 |   10 |    0 | （无 TurnLimitInfo ⇒ 无上限） | 样本 1782763614: soldiers=[6290, 6291, 6292, 6293, 6294, 6296, 6297, 6298, 6299, 6300] targets=[]
+
+  == level_3 的"部分命中"搜索（docs/guide/03 §6.5 / idx68）==
+  1782640577: 发射 0 次，击杀（去重）0 条 []
+  1782640692: 发射 1 次，击杀（去重）3 条 [(6484, 444), (6591, 446), (6682, 445)]
+  1793899922: 发射 0 次，击杀（去重）0 条 []
+
+  == "整组重播 `alive:true`" 搜索（docs/guide/03 §6.3 #3 / idx60/67）==
+  "先 false 后 true"（= 复活/复原报文）共 **47 次 / 16 份回放**
+    1783430302 (EU Room 5)：7 次，tick [112270]
+    1782927590 (EU Room 2)：5 次，tick [45635]
+    1782642880 (EU Room 3)：4 次，tick [50260]
+    1782675947 (EU Room 1)：4 次，tick [35336]
+    1783013297 (US Room 1)：4 次，tick [13117]
+    1782642661 (EU Room 3)：3 次，tick [39730]
+    1782647078 (US Room 2)：3 次，tick [54400]
+    1782675586 (EU Room 1)：3 次，tick [13722]
+    1782642351 (EU Room 3)：2 次，tick [21319]
+    1782646337 (US Room 2)：2 次，tick [11449]
+    1782675242 (EU Room 1)：2 次，tick [21751]
+    1782677092 (EU Room 1)：2 次，tick [33702]
+    1782677303 (EU Room 1)：2 次，tick [39423]
+    1783010880 (EU Room 3)：2 次，tick [72111]
+    1782642102 (US Room 6)：1 次，tick [47102]
+    1782760145 (US Room 1)：1 次，tick [193375]
+  其中 `Level *` 局里的复活次数 = **0** ⇒ 战役关的回放里**一次都没有**
+  判据：语料层面"复原会不会重播 `alive:true`"的答案 = **401 份里 0 次发生在战役关**；但**单发关空放**这个特定样本仍缺（见 §levels 输出）⇒ 该条仍 [未知]（R2 拆分）。
+
+== §turns（docs/guide/01 §4 / 03 §6 #4）：回合计数序列 + 零击杀回合 ==
+  TurnCountInfo 序列"严格 +1"的局：**401**；不满足的局：**0**
+  零击杀回合（发射后到下次 TurnCountInfo 之间 0 条 `alive:false`）：**728 个回合，来自 141 份回放**
+    1793874543 (Graphwar Game)：50 个零击杀回合
+    1783267628 (Level 0)：49 个零击杀回合
+    1783343266 (Level 16)：25 个零击杀回合
+    1783264425 (Level 16)：23 个零击杀回合
+    1793030758 (Level 16)：22 个零击杀回合
+    1783353098 (Level 16)：21 个零击杀回合
+    1783355305 (Level 0)：20 个零击杀回合
+    1783265753 (Level 16)：19 个零击杀回合
+  判据："空放也消耗一个回合" = 每个零击杀回合之后**都**出现 turn_count +1 ⇒ [观测]（见上：非单调局数 = 那几个 tick 回退局）
+
+== §mutual（docs/guide/01 §6 / idx27+idx36）：同时回合 + 双方同时清场（mutual_wipe）==
+  语料里 `TurnModeInfo=SimultaneousTurns` 的局：**100 / 401 份**
+  **同 tick 双方都清空（mutual wipe）命中 25 次 / 20 份回放**
+    1782642754 (EU Room 3) tick=49259
+    1782674473 (EU Room 4) tick=48531
+    1782675700 (EU Room 1) tick=26946
+    1782675700 (EU Room 1) tick=26965
+    1782675829 (EU Room 1) tick=34646
+    1782676056 (EU Room 1) tick=47951
+    1782926519 (US Room 5) tick=81440
+    1782926595 (US Room 5) tick=86000
+    1782926595 (US Room 5) tick=86005
+    1782926625 (US Room 5) tick=87760
+  全部命中的关卡/房间分布：[('US Room 5', 9), ('EU Room 1', 4), ('Graphwar Game', 4), ('US Room 1', 2), ('US Room 3', 2), ('EU Room 3', 1), ('EU Room 4', 1), ('2v2', 1), ('Nico is a ba', 1)]
+  战役关（`Level *`）里的 mutual wipe：**0 次**
+  == mutual wipe 之后的报文（回放里能看到的全部后续）==
+    1782642754（tick 49259）→ [(49337, 'TurnCountInfo', {'turn_count': 1}), (49337, 'GameStateInfo', {'game_state': 'EndingGame'})]
+    1782674473（tick 48531）→ []
+    1782675700（tick 26946）→ [(26965, 'LifeInfo', {'entity_id': 184301, 'alive': False}), (27021, 'TurnCountInfo', {'turn_count': 1}), (27021, 'GameStateInfo', {'game_state': 'EndingGame'})]
+  判据：mutual wipe 之后紧跟 `TurnCountInfo(+1)` 然后 `GameStateInfo=EndingGame` ⇒ **对局结束、不复活**；"谁赢"在本轮录制的 32 类事件里看不到（没有胜负事件被录制）⇒ 裁决规则仍 [未知]。
+
+== §live（docs/guide/01 §6 / 07 §6）：1 717 帧官服真帧上的事件清单 ==
+  帧数 1717，去重后样本行 1717，事件类型 56 类
+  **`Subscribe` 出现次数：0**；**`EventInfo` 出现次数：0**
+  `LifeQueuedDeath` 帧数 10（tick 值：[2203, 7893, 8823, 185802, 185839, 186103, 188874, 188971, 189112, 189188]）
+  同 tick 成对出现的组：无 ⇒ "同一 tick 多人死亡时 tick 是否相同"**仍无样本**
+  另：`False` = LifeQueuedDeath 是否在回放录制的 32 类里
+

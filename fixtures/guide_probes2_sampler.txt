@@ -1,0 +1,30 @@
+# fixtures/guide_probes2_sampler.txt —— T135 真采样器探针（docs/guide/05 §3 锯齿/尖刺 + §6 y0 无关性）
+#
+# 与 `fixtures/guide_evidence_probes.txt` **同格式**（`tools/bitexact_run.py` 的 path 段）：
+#   id|expr|x0|y0|step|flip|mode      浮点一律写**位型** `0x%016x`
+#
+# 复跑（真侧 + 本实现侧 + 逐字节比较）：
+#   export GW2_SO=$PWD/.reference/game/libgraphwarrust.so
+#   export CARGO_HOME=$PWD/.reference/cargo-home CARGO_TARGET_DIR=$PWD/.cargo-target
+#   cargo build --release --offline --example bitexact_harness
+#   .reference/venv/bin/python tools/bitexact_run.py real --mode path --in fixtures/guide_probes2_sampler.txt --out /tmp/p2_real.txt
+#   .reference/venv/bin/python tools/bitexact_run.py ours --mode path --in fixtures/guide_probes2_sampler.txt --out /tmp/p2_ours.txt
+#   cmp /tmp/p2_real.txt /tmp/p2_ours.txt      # 整文件逐字节比较
+#
+# ⚠️ 口径（T131 的坑，本轮同样踩过一次）：普通模式（mode=0）的修正 `c = y0 − f(x0)` 必须**烘进表达式**，
+#    否则起点不在曲线上 ⇒ 二分不收敛 ⇒ **恒 1 个点**（本轮第一版 8 条探针全部 n=1）。本轮统一取 x0 = −1、
+#    并把表达式写成 `…(x+1)…` 使 `f(x0)=0`，于是 `c = y0`，直接写成 `-3` / `+3`。
+#
+# 探针分组（对应预注册 §3 的 C3-7 / C3-8）：
+#   SAW*  锯齿/尖刺族（C3-7「每个齿 ≈ 2×振幅」）：`tan` 有极点（尖刺）；`abs(sin)` 是整流正弦（齿高 = A，不是 2A）
+#   Y0*   y0 无关性（C3-8）：同一式子两个 y0（−3 与 +3）。若「形状与 y0 无关、只是整体平移」，则两次的
+#         **点数与 x 序列完全相同**、y 序列逐点差 6.0
+[path]
+SAW1|3*tan(x+1)-3|0xbff0000000000000|0xc008000000000000|0x3f847ae147ae147b|0|0
+SAW2|3*tan(5*(x+1))-3|0xbff0000000000000|0xc008000000000000|0x3f847ae147ae147b|0|0
+SAW3|abs(3*sin(x+1))-3|0xbff0000000000000|0xc008000000000000|0x3f847ae147ae147b|0|0
+SAW4|3*sin(x+1)-3|0xbff0000000000000|0xc008000000000000|0x3f847ae147ae147b|0|0
+Y0A|sin(x+1)-3|0xbff0000000000000|0xc008000000000000|0x3f847ae147ae147b|0|0
+Y0B|sin(x+1)+3|0xbff0000000000000|0x4008000000000000|0x3f847ae147ae147b|0|0
+Y0C|sin(x+1)+(x+1)/4-3|0xbff0000000000000|0xc008000000000000|0x3f847ae147ae147b|0|0
+Y0D|sin(x+1)+(x+1)/4+3|0xbff0000000000000|0x4008000000000000|0x3f847ae147ae147b|0|0
