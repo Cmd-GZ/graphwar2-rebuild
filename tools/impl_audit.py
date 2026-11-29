@@ -199,7 +199,10 @@ MANUAL = {
                  "真实现 = `Match::begin_turn`，其注释明写「原版边界：`start_game`（0x46f690）… 我方："
                  "`Match::begin_turn`」",
                  "impl GraphwarGameStateManager（T132 §5 P1 顺带 +1，**零额外成本**）；"
-                 "另需把 pin 改到 `begin_turn`（现 tsv 的落点列是错的）"),
+                 "另需把 pin 改到 `begin_turn`（现 tsv 的落点列是错的）。"
+                 "⚠ L2 **冲突**：Location 主文件 `graphwar_turn_manager.rs`（11 锚）vs "
+                 "`graphwar_game_state_manager.rs`（10 锚）⇒ 文件归属本来无证据；"
+                 "但类型由 L1（名字）+ 我方现落 `impl Match` 共同指向 GSM，P1 后自动变对"),
     "0x472400": ("move", "ok", "同名 `Match::set_turn_limit`（真值 0x472400 写 [self+0xc8]/[self+0xcc]）",
                  "impl GraphwarGameStateManager（T132 P1 顺带 +1，**零额外成本**）"),
     "0x4739c0": ("move", "ok",
