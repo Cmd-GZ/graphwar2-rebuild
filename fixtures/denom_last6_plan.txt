@@ -1,0 +1,205 @@
+# denom_last6_plan.txt —— T134 预注册：F3「缺函数边界」最后 7 条真目标（2026-11-29，task-128 / 分支 agent/denom-last6）
+
+本文件在**动任何代码之前**写定判据、优先级、落码要求与"不落"的判定线。跑完不许改判据；
+判据被证伪、或某条最终不落，一律在 `docs/06` §180 里如实写「哪条判据没达成 / 为什么」。
+
+## 0. 口径（与全仓一致，先钉死）
+
+- **地址**一律 **ELF vaddr（RVA）**，直接当 vaddr 用，不平移（`AGENTS.md`「反复踩过的坑」第 1 条）。
+  Ghidra/REA 反编译文本里的 `_DAT_xxxx` = vaddr + `0x100000`，本文件**不出现**该口径。
+- **两构建**（**不做地址换算**，只用结构/常量/名字对照）：
+  - `x86` = Linux 2026-08-28 stripped 版，函数边界靠 `.eh_frame` FDE（`tools/addr_probe.py fde`）；
+  - `arm64` = Android 2.0.60 **未 strip** 版（`.reference/steam/android-2.0.60/libgraphwarrust.so`），
+    `.symtab` 有完整 Rust legacy mangled 名（`tools/arm64_sym.py find`）。
+    ⚠ 本轮**新增一条口径**：`arm64 .symtab` 的 `st_size` 与**符号是否独立存在**，是判
+    「某个源码函数在源码层是不是独立 `fn`」的**硬证据**（比 `hyb` 结构指纹强，与 `panic::Location`
+    同级但不同轴 —— Location 判**文件**，symtab 判**名字 + 源码函数是否存在**）。
+- **分母/分子**沿用 `fixtures/function_coverage.tsv`（527 行，Ghidra funcstarts 口径）+ `--stats`。
+  招牌 = **口径 B（剔 `na:*`）**。本轮**只允许**用落码把 F3 行搬成 F1，**不许**任何口径改动
+  （`tools/function_coverage.py` 由 t133 改，本轮**一行不碰**）。
+- **证据档上限**：本轮落码最多到 **观测**（指到指令、指到常量槽、指到被调者），
+  **只有**做了「真机器码 vs 我方实现逐位对拍」（unicorn，`tools/crossarch_emu.py::X86`）的那几条
+  才能标 **逐位**。没对拍的不许写「逐位」。
+- **禁区**：`src/game.rs`、`src/graphwar_game_state_manager.rs`（t133）、`tools/function_coverage.py`（t133）、
+  `client/**`、`docs/guide/**`（t135）、`fixtures/denom_outside.tsv`（t137）、`fixtures/na_ledger_full.tsv`、
+  `fixtures/function_coverage.tsv`（生成物，只重跑不手改）、门槛/护栏文件。
+
+### 0.1 落码的五条硬判据（**五条全满足**才算「落」；缺一条就只能记「不落 + 缺什么」）
+
+| # | 判据 | 怎么复核 |
+|---|---|---|
+| L1 | 函数体落在**原版模块文件**（`src/graphwar_<原版模块>.rs`）里，用 **symtab 真名** | `tools/arm64_sym.py find <name>` 命中；文件名 = `.symtab` 里 `<模块>.rs` |
+| L2 | 第一段注释写 **vaddr + 字节数 + 一条关键指令链**（不是笼统描述） | 注释里的地址能被 `addr_probe.py dis` 读出该指令 |
+| L3 | 每个**实参常数**能指到 `.rodata` 槽地址 + 该槽的**值**，或指到立即数编码 | `addr_probe.py dis` 的就地注解 + 手算 f64/u64 |
+| L4 | 单测期望值**来自反汇编**（常数/分支/区间），**不来自本实现的输出** | 测试注释逐条写"期望值出处 = 哪个 vaddr 的哪条指令" |
+| L5 | 重跑 `fixtures/function_coverage.tsv` 后**逐行 diff**：该行 F3→F1 且**其他行一个都没动**（P2 假抬负对照） | `git diff fixtures/function_coverage.tsv` |
+
+⚠ **L5 是本轮最容易出事的一条**（全仓已被咬 6 次）：`function_coverage.py` 的 P2 判据是
+「原版地址出现在我方**注释**里且能贴到某个 `fn`」⇒ 我在注释里写**别的**原版函数裸地址，
+就可能把它假抬成 F1。**对策（写死在本轮）**：落码时注释里**只写本函数的自己地址**
+（贴在自己的 `fn` 上，属于它自己）；提到被调者时写**名字 + FDE 范围**（不写裸入口地址），
+被调者真需要一个地址时写进**数据表 `const`**（不是注释）。每落一处提交前重跑生成物并逐行 diff。
+
+⚠ **`impl` 构造函数不能叫 `new`**（已踩）：真名是 `new` 时写 `impl ... { pub fn new(...) }` 会与
+`Default::default` 抢名或触发 clippy 判重；本轮凡真名是 `new` 的一律落成 `init`/关联函数并**在注释里
+写明原版名**（本轮 7 条里没有 `new`，仅登记此规约）。
+
+## 1. 七条真目标 + 优先级 + 逐条判据
+
+分母：**F3 = 108**（起始读数，见 §3）。其中「缺函数边界」13 条 = 本表 7 条 + 6 条已判
+`na:gdext-glue`（`0x4e8f80/0x4e91d0/0x4e9380/0x4e9590`）与 `na:std-mono`（`0x522070/0x5238c0`）。
+**那 6 条本轮不做**（人工裁决已定，改判要 lead 授权）。
+
+### 优先级依据（一句话）
+`place_entity` 的**定名缺口 = 0**（T122 读出全部常数 + T128 把 3 个未定名被调者全部定名）⇒
+**只剩体量**；`clear_state` **最小**（859 B / arm64 804 B）且本轮已解开归属冲突；
+`start` 尺寸同 `place_entity` 但被调者多为 plumbing；两条 `parent-missing` 要先证父边界；
+两条 >5 KB 的按 §1.6/§1.7 的**拒绝条件**评估。
+
+---
+
+### P1 `0x465a70` `GraphwarLevelGenerator::place_entity`（x86 1 836 B / arm64 `0x3dafc0` 1 984 B）
+
+**已有证据（继承，不重复劳动）**：
+- T122：常量 `0x19f120`=23.0、`0x19f7f0`=14.0、`0x19fbe8`=14.375、`0x19f578`=2⁻⁵³、`0x19f570`=1.0、
+  `0x19e690`=符号位掩码；坐标区间 `±[1,24)` 与 `[14.375,42.375)`；`0x465b10 cmp eax,0x64` ⇒ 外层 ≤100 轮。
+- T128：3 个未定名被调者全部定名 —— `0x3c2120`=`TeamManager::get_team`、
+  `0x3c66a0`=`PlanePosManager::set_position`、slot `0x9bbed0`=`sincos@GLIBC_2.2.5`。
+
+**判据**：
+| # | 判据 | 取证 |
+|---|---|---|
+| 1.1 | 两个坐标的**完整闭区间**闭合：`u ∈ [0,1)` ⇒ `x = 23·2u − 23 = 2u·23 − 23`（即 `±[1,24)` 还是 `[-23,23)`？） | 读 `0x465b5f`/`0x465bba` 两条常量链 + `xorpd` 符号位的**判别值来源**（`r13b` = `get_team` 返回的 `Option` 判别） |
+| 1.2 | 第二个坐标 = `14.0 + u'·(14.375+14.0)` 还是 `42.375 − u'·28.375`？ | 同上，读 `0x19fbe8`=14.375 的**用途**（加还是乘） |
+| 1.3 | 外层循环 ≤100 轮 + 内层重试的**退出条件** | `0x465b10 cmp eax,0x64` 与回边目标、失败的返回形态 |
+| 1.4 | `sincos` 的实参与返回值用途 | slot `0x9bbed0` 前后寄存器 |
+| 1.5 | 三条 panic 臂各自对应源码里的哪条 `unwrap` | Location 表 |
+| 1.6 | 值级对拍可行否：本函数**无外部状态依赖**（只读 `self` 的表 + 随机数）⇒ 若能给随机流注入，就**逐位**对拍 | 见 §2 |
+
+**反证条件（就降成「不落」）**：若 `get_team` 的返回值**不是**只有二态（判别值 ∈ {0,1,2} 而不是 bool）
+⇒ 1.1 的符号规则得按 3 态写，而 3 态的语义无证据 ⇒ 该子问题降「未知」，整体降「不落」。
+
+### P2 `0x4c1ae0` `GraphwarSetupControl::clear_state`（x86 859 B / arm64 `0x4c6878` 804 B）
+
+**本轮已解开的两条（写在这里是为了后面不许反悔）**：
+- **名字**：`tools/arm64_sym.py find clear_state` ⇒ `0x4c6878` = `graphwarrust::graphwar_setup_control::
+  GraphwarSetupControl::clear_state`（804 B）。⇒ 名字从 `hyb:高置信`（结构指纹）**升成 symtab 真名**。
+- **归属冲突的裁决**：`panic::Location` 投的那枚 `src/graphwar_texture_loader.rs:145:47`
+  在 x86 里的**唯一引用点**是 `0x4c1d41`，而 `0x4c1d41` 是 **panic 臂**
+  （`lea rdi,[rip+…] slot 0x95f220 → 0x1b29f6`，`0x1b29f6` 的 cstr = `src/graphwar_texture_loader.rs`；
+  紧接着 `call *0x9ba870 → 0x925410` = panic）。⇒ 它是**被内联进来的 texture_loader 助手里的
+  `.unwrap()` 位置**，不是本函数的归属。
+  裁决：**归属 = `graphwar_setup_control`**（依据 = arm64 `.symtab` 模块名 + `fixtures/denom_outside.tsv`
+  的源码组 `graphwar_setup_control|GraphwarSetupControl|clear_state`，`K-join:0x4c1ae0`）。
+  ⇒ 落码进 `src/graphwar_setup_control.rs`。⚠ `boundary_audit.tsv` 的 `main_file` 列仍是
+  `src/graphwar_texture_loader.rs`（生成物，按 Location 口径，**本轮不改生成物**）⇒ 文档里两个口径并列写清。
+
+**判据**：
+| # | 判据 | 取证 |
+|---|---|---|
+| 2.1 | 四组字段对 (`+0xb8/+0xc0`、`+0xd8/+0xe0`、`+0xf8/+0x100`、`+0x110/+0x118`) 各自的类型与语义 | 每组第一次操作的**引擎方法**（`0x8b2f10` = `RichTextLabel::clear`? / `0x9ba978` → `0x8ab200` = `CanvasItem::set_visible`）+ 第二次实参 |
+| 2.2 | 第 2/3 组里「对 `other` 的 `HashMap` 用**键 = `u8` 0** 查一次 → `.unwrap()` → 喂给 `0x3ec6f0`」：`0x3ec6f0` 是什么 | `0x3ec6f0` 的 `callers` 应含 `update_names_button_texture` / `update_view_function_button_texture` / `process_button_pressed`（都是 `GraphwarSetupControl` 的方法） |
+| 2.3 | `other`（`rsi`）的对象身份：字段 `+0x210/+0x218/+0x228/+0x230` = `HashMap<u8, _>` | 该 HashMap 的 **值类型**从 `0x41ce80` 的返回形态读 |
+| 2.4 | 尾段 `set_visible(node, false)` 的 node 名（`[self+0x100]` 是哪个 `Gd`） | 若只有 `upcast_ref` 无节点名 ⇒ 记「未知」并只写"隐藏该节点" |
+| 2.5 | 结尾 `[self+0x1f6] = 0` 是什么 | 上下文 |
+
+**反证条件**：若 2.2 的 `0x3ec6f0` 无法定名（拿不到"它是什么"），则第 2/3 组只能是
+「把 `other` 的表项取出来交给一个未定名函数」⇒ 语义不闭合 ⇒ **不落**（只登记）。
+2.4/2.5 允许记「未知」（它们是 `Gd` 具体节点，不是算法）。
+
+### P3 `0x44f990` `GraphwarGameServer::start`（x86 1 836 B / arm64 `0x483090` 1 252 B）
+
+**判据**：
+| # | 判据 | 取证 |
+|---|---|---|
+| 3.1 | 体内 3 段同形的 `__rust_alloc(0x200,0x80)` + `memcpy` 到底是什么（三条通道？三个 `Vec`？） | 每段的 alloc size 立即数 + 随后的 `memcpy` 源/长 + 存回的 `self+偏移` |
+| 3.2 | 线程怎么起、起几个、顺序 | arm64 侧 `spawn_unchecked` 的 `drop_in_place` 符号（`arm64_sym find 'GraphwarGameServer..start..{{closure}}'` 命中 3 条）⇒ 至少 1 个 `thread::spawn` |
+| 3.3 | 17 个被调者逐个定名 | 直接调用 + GOT 槽两路都查（`AGENTS.md`「调用图会骗人」） |
+| 3.4 | 监听地址/端口/`Arc` 计数的来源 | 常数槽 + 字段偏移 |
+
+**反证条件**：若 3.1 的三段**两段以上**定不到名（alloc 出来的东西是什么），⇒ 落码等于照抄形状造
+语义不明的函数（T119 对 `remove_offset` 用过的同一条理由）⇒ **不落**，只把"哪三条通道"钉到指令级。
+
+### P4 `0x4661a0` `GraphwarLevelGenerator::generate_level::{{closure}}`（x86 2 677 B / arm64 `0x3db8a8` 2 192 B）
+
+**本轮新证据（父边界问题）**：
+- arm64 `.symtab` 里 **父函数独立存在**：`0x3db780` = `GraphwarLevelGenerator::generate_level`，**296 B**。
+- 同 build 里闭包自己独立存在：`0x3db8a8` = `…generate_level::_{{closure}}`，**2 192 B**。
+- **x86 侧没有父函数的 FDE**（`0x465a70..0x468a47` 的 FDE 序列逐一列出，`0x4661a0` 之前是
+  `0x465a70` = `place_entity`，没有 296 B 级的独立函数）⇒ **父在 x86 被内联掉了**，
+  `0x4661a0` 就是闭包本体。⇒ T128 记的「父边界欠 FDE 证据」**本轮给出结论**：
+  父在 x86 **不是独立 FDE**（= 不存在独立边界），父的**源码级存在**由 arm64 `.symtab` 证。
+
+**判据**：
+| # | 判据 | 取证 |
+|---|---|---|
+| 4.1 | 闭包捕获了什么（`rsi` 是一个 `&mut` 还是一个 `Box<closure>` 的 `self`） | 入口序言 + 首个 `[rdi+off]` / `[rsi+off]` |
+| 4.2 | 闭包主体是不是「对每个 handler 调用 `calculate_paths`」 | `0x466207 call 0x467530` 的所在块 + 循环形状（97 块 / SCC） |
+| 4.3 | 父函数的 296 B 语义能不能从闭包的调用点**反推** | x86 无父 FDE ⇒ 只能从 arm64 `dis 0x3db780` 读 |
+| 4.4 | 落码形态：父写成真函数 + 闭包写成嵌套 `||` 还是两个关联函数 | 由 4.1/4.3 决定；**不许**把闭包写成自由函数后声称"边界对上" |
+
+**反证条件**：若 4.1 的捕获物是**未定名结构**（`self` 是个我们没建的类）⇒ 闭包无处安放 ⇒ **不落**。
+
+### P5 `0x44e8f0` `GameServerData::subscribe_to_room_info_updates::{{closure}}`（x86 2 297 B / arm64 `0x4820a8` 2 260 B）
+
+**本轮新证据**：
+- arm64 `.symtab` **只有闭包，没有父函数**（`find 'subscribe_to_room_info_updates'` 只命中
+  `::_{{closure}}` 2 260 B + 两条 `drop_in_place`）⇒ 父函数**在两个 build 里都没有独立机器码**
+  （x86 无 FDE、arm64 无符号）⇒ `parent-missing` 是**原版编译产物的事实**，不是我方漏写。
+- 结论方向：这条的 F3 判定本身没错（我方确实没有这个闭包体），但「父边界欠证据」这条**结案**：
+  父函数**没有独立边界可对**，源码级父函数只能从闭包 mangled 名反推。
+
+**判据**：同 P4（4.1/4.2/4.4），另加
+| # | 判据 | 取证 |
+|---|---|---|
+| 5.1 | 14 个 Location 分别落在哪些源码行 ⇒ 推断闭包体由几段组成 | `addr_probe.py locs 0x44e8f0` 全表 + 每枚 Location 的引用指令 |
+| 5.2 | 闭包捕获物 = `GameServerData` 的哪几个字段 | `[rsi+off]` / `[rdi+off]` 全集 |
+
+### P6 `0x467530` `GraphwarPathCalculator::calculate_paths`（x86 5 399 B / arm64 `0x3dca1c` 4 812 B）
+
+**拒绝条件（写死）**：T115 的 5 段段表（`fixtures/f3_heavy2_segments.tsv`）是**SCC + 调用点切分**，
+按段落码 = 把一个原版函数拆成 5 个我方函数 ⇒ **自造边界**，违反 `AGENTS.md` §0 第 1 条。
+⇒ 判据只有两条：
+- 6.1 能不能**整段**落（一个 `fn` 装完 5 399 B）：看 §1 预算 + 5 段之间**是否有共享局部状态**
+  （有 ⇒ 整段落反而是唯一正确形态）；
+- 6.2 若整段落不了 ⇒ **不落**，并给出**比 T115 更强的**入口/出口证据（调用者视角 17 个调用点、
+  参数形态、返回形态），说明"为什么落不了"不是"没时间"。
+
+### P7 `0x51d080` `GraphwarFunctionEvolutionator::calculate_functions_old`（x86 6 918 B / arm64 `0x413da0` 5 048 B）
+
+同 P6 的拒绝条件。另加一条**已知事故复述**（防止再犯）：`0x51d080` 曾在 T39 被一条
+**注释里的裸入口地址**假抬成 F1（`docs/06` 已登记），本轮落码时 L5 逐行 diff 是硬闸。
+
+## 2. 值级对拍（能不能做，怎么算做到）
+
+**口径**：`tools/crossarch_emu.py::X86` 起 unicorn → 直接执行**真机器码**的某个地址区间 →
+与我方 Rust 实现的返回值/内存 **逐位**比较（`f64::to_bits`）。
+- 能做的前提：函数**不碰** GOT 槽里的引擎函数、不碰 TLS/全局写、不 `panic`、入参可构造。
+- **`place_entity` 表面上碰 `sincos` 槽**（`0x9bbed0` → `sincos@GLIBC_2.2.5`）⇒ 需要给 unicorn 里
+  `sincos` 的 GOT 槽**打桩**（桩 = 用宿主 libm 的 sin/cos，**这会把"逐位"降成"同语义"**）。
+  ⇒ 写死：**能打桩且 sin/cos 结果不进入写回值的分支**才算逐位；否则降「观测」并写清原因。
+- **随机数**：`place_entity` 用 `thread_rng`（槽 `0x9bb290`→`0x750180`、`0x9bb298`→`0x750710`）。
+  真值是 ChaCha12 全局 `ThreadRng` ⇒ 若不能把随机流钉死，**逐位对拍不成立**（两侧随机不同）。
+  ⇒ 写死：先试 `tools/rng`（若有注入手段），不行就**只对拍纯算术子段**（坐标公式），
+  并在文档里把"对拍了哪一段、没对拍哪一段"分开报。
+- **必须做正/负对照**：正 = 已知相等的式子（如 `14.0+u*(42.375-14.0)` 两种写法）；负 = 故意改 1 个 ulp 必须报差异。
+
+## 3. 起始读数（本轮 commit 前实测，作为基线）
+
+```
+python3 tools/function_coverage.py --stats
+  F1 349 / F2 70 / F3 108 / F4 0                (分母 527)
+  口径 B  = 349 / 426 = 81.9%    ← 招牌
+  口径 B′ = 349 / 433 = 80.6%
+  口径 A（含 na，分母 527）= 349/527 = 66.2%
+  M1_strict = 267 / 527 = 50.7%   ⚠ t133 正在改 tools/function_coverage.py，本轮读数可能与之不符 ⇒ 如实报
+  M1_1to1   = 279 / 527 = 52.9%
+  口径 D_A  = 349 / 659 = 53.0%
+```
+「缺函数边界」（F3 子类 ∈ {skel, register-only, named-miss, parent-missing}）= **13**。
+
+## 4. 完成判定
+
+一条**落**了 ⇔ L1–L5 全满足 + 独立 commit（`src/` 一处一 commit）。
+一条**不落** ⇔ 记下 §1 里该条的**反证条件被触发**（不是"时间不够"当理由；时间不够要独立写一条）。
+收尾必须给出：F3 108→?、口径 B 349→?、缺边界 13→?、七条逐条结论、git diffstat、门槛读数。
