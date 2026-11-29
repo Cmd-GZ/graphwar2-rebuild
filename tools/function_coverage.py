@@ -1169,12 +1169,30 @@ def judge(row, matrix, idx, na=None):
         return base
 
     # ---- 定档 ------------------------------------------------------------
+    # T53（预注册 `docs/06` §180）：`type_check` 一律**真比类型**，不再"住在某个 impl 块里就算 ok"。
+    #   判法（与 `--stats` 的 `M1_tight` 同一套）：原版**类型段** `exp_type` 必须 == 我方 hit 的
+    #   impl 属主类型（`FnDef.impl_type`，trait impl `impl Tr for Ty` 已由 `_last_ident` 归一到 `Ty`）；
+    #   原版是自由函数（`exp_type == ""`）时要求我方也是自由函数。
+    #   ⚠ 修的是**口径**，不是 F 档：F1/F2 判据一个字没动（`pin=name-soft` 仍是 F1 + renamed）。
+    def _type_verdict():
+        """→ (type_check, type_note)：ok=两边同类型方法 / ok-free=两边都是自由函数 /
+        tight-mismatch=类型对不上（旧的 `addr` 宽松判定会把它记成 ok，是虚高来源）。"""
+        mine = hit.impl_type if hit else ""
+        if exp_type and mine == exp_type:
+            return "ok", ""
+        if not exp_type and not mine:
+            return "ok-free", ""
+        return ("tight-mismatch",
+                f"类型对不上：原版 `{exp_type or '自由函数'}` / 我方 `{mine or '自由函数'}`"
+                f"（pin={pin}）")
+
     if pin == "name-soft":
         tin = (f"同名函数在 `impl {hit.impl_type}` 下，原版类型是 `{exp_type}` ⇒ 类型被改名/合并"
                if hit and hit.impl_type else "同名但 impl 类型与原版不一致")
         base.update(type_check="renamed", type_note=tin)
     elif pin in ("name", "name-other", "addr") and hit:
-        base.update(type_check=("ok" if hit.impl_type else "ok-free"), type_note="")
+        tc, tn = _type_verdict()
+        base.update(type_check=tc, type_note=tn)
     elif pin == "macro" and hit:
         base.update(type_check="n/a",
                     type_note="gdext 宏 wrapper（`__inner_init`），本体是我方 `fn init`")
@@ -1352,8 +1370,12 @@ HEADER = ("# function_coverage.tsv —— 由 tools/function_coverage.py 生成�
           "#   F4 完全没有（连文件/条目都没有）\n"
           "# 列：addr(ELF vaddr) | 符号名 | 名字来源 | 原版模块 | 我方文件 | 我方实现位置 | 判档 | 子类 |"
           " 指认方式 | 类型核对 | boundary_audit 判定 | 判据（机判步骤） | 缺什么\n"
-          "#   type_check：ok=同名函数在 impl 同名类型下 / free-fn=我方是自由函数 / renamed=同名但 impl 类型"
-          "与原版不同（**敏感度口径**：只要求名字则算 F1，要求类型边界也一致则不算）/ n/a=非名字指认\n"
+          "#   type_check：ok=我方函数在**同名 impl 类型**下（或原版是自由函数、我方也是自由函数=ok-free）/"
+          " free-fn=F2 里只有跨模块自由函数 / renamed=同名但 impl 类型与原版不同 /"
+          " **tight-mismatch=类型对不上**（T53 起 `pin=addr` 也要比类型；旧口径把它记成 ok ⇒ 虚高）/"
+          " n/a=非名字指认（gdext 宏 wrapper）\n"
+          "#   ⚠ T53 起 **M1_strict = F1 里 type_check∈{ok, ok-free}**（= 并列的 M1_tight，两数由构造相等）；"
+          "旧口径 `!= \"renamed\"` 的读数只在 `--stats` 里留一行对照并标作废（`docs/06` §180）\n"
           "# 子类：skel=文件无实现函数 / register-only=只登记了地址没函数体 / named-miss=真名无同名实现 /\n"
           "#       parent-missing=编译产物的父函数不存在 / hyb-miss=预测名未命中 / noname=无名 /\n"
           "#       na:macro-generated=gdext 宏生成（源码层无对应 fn）/ scaffold-only=只在 _scaffold /\n"
@@ -1411,9 +1433,22 @@ def stats(out, verbose=True, na=None, noloc=None):
     print(f"\n  pin 分布: {dict(pin.most_common())}")
     tc = collections.Counter(o["type_check"] for o in out if o["bucket"] == "F1")
     print(f"  F1 的 type_check: {dict(tc.most_common())}")
-    strict1 = sum(1 for o in out if o["bucket"] == "F1" and o["type_check"] != "renamed")
-    print(f"  敏感度 R5b：若再要求「同名函数在同一个 impl 类型下」⇒ M1_strict = {strict1} / {n} "
-          f"({strict1*100.0/n:5.1f}%)")
+    # T53（预注册/裁决见 `docs/06` §180）：**M1_strict 改成"真比类型"**，并列一个新口径 M1_tight。
+    #   旧口径的分子是 `type_check != "renamed"`，而 `pin=addr` 的行从前**只判 impl 块非空就记 ok、
+    #   从不比较类型** ⇒ 类型对不上的行被算成"类型核对通过"（本树实测 38 条）。两个口径都由同一次
+    #   比较（`judge()` 里的 `_type_verdict()`）得出，所以修完之后 `M1_strict == M1_tight` ——
+    #   **这是"修口径"的定义，不是两个口径撞号**。旧数字保留一行对照，并明确标作废。
+    old_strict = sum(1 for o in out if o["bucket"] == "F1" and o["type_check"] != "renamed")
+    tight1 = sum(1 for o in out if o["bucket"] == "F1" and o["type_check"] in ("ok", "ok-free"))
+    print(f"  M1_strict（T53 起 = 真名 + **impl 类型也对上**；F1 里 type_check∈{{ok, ok-free}}）"
+          f" = {tight1} / {n} ({tight1*100.0/n:5.1f}%)")
+    print(f"  并列口径 M1_tight = {tight1} / {n} ({tight1*100.0/n:5.1f}%)"
+          f"（判据与 M1_strict 同一次比较 ⇒ 两数**由构造相等**；分开印是防止有人再来一次"
+          f"「只加别名不改口径」）")
+    if old_strict != tight1:
+        print(f"  ⚠ 历史对照（**已作废，不许再引用**）：旧宽松口径 = {old_strict} / {n} "
+              f"({old_strict*100.0/n:5.1f}%)，比 M1_strict 多 {old_strict - tight1} 条"
+              f"**类型对不上**的行（旧 `pin=addr` 只要住进某个 impl 块就记 ok）")
     tgt = collections.Counter(o["pin_where"].split("(")[0] for o in out
                               if o["bucket"] == "F1" and o["pin_where"])
     extra = sum(v - 1 for v in tgt.values() if v > 1)
