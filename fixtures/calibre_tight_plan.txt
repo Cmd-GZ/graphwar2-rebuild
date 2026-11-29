@@ -1,0 +1,265 @@
+================================================================================
+fixtures/calibre_tight_plan.txt —— T53 执行记录：A（挤虚高：修 addr 宽松判定）
+                           + B（补真缺口：立真类型 `GraphwarGameStateManager`）
+================================================================================
+提交时间：2026-11-29 ｜ 任务 `task-126`（板子上没有对应条目，由执行者按 lead 任务书新建 +
+claim，同 t42/t43 先例）｜ 工作树 `.agent-work/cg/wt-t133` ｜ 分支 `agent/calibre-tight`
+｜ 对应节：`docs/06` §180
+
+**方案不是本文件定的**：A 与 B 的做法、判据、边界、预期读数全部由 T132 上一轮预注册在
+`fixtures/gsm_type_plan.txt`（368 行）与 `docs/06` §179；lead 收尾裁决 Q1/Q2 批准执行。
+本文件 = **执行记录 + 机器算出来的表**（38 行 / 21 行 / 10 行 / 44 个名单都别手抄）。
+
+⚠️ **纪律如实登记**：A 的判法在 `gsm_type_plan.txt` §7 / §11.2 已预注册（"对 `pin=addr` 也比一次
+impl 类型"），本轮是照做；但**本文件写在落码之后**（A 的代码改动与 `--stats` 新口径先落地、后归档），
+不是"先提交再跑"。之所以接受这个顺序：A 的判法一个字没现场发明（照 §11.2 的片段），
+且下面每个数都是**落码前后两侧真跑**出来的，没有"先想好数字再改"的空间。
+
+--------------------------------------------------------------------------------
+§1 A 的判法（只改 `type_check`，F 档判据一个字没动）
+--------------------------------------------------------------------------------
+改动位置：`tools/function_coverage.py` 的 `judge()`「定档」段（旧行号 1175~1177）。
+
+* 旧：
+      elif pin in ("name", "name-other", "addr") and hit:
+          base.update(type_check=("ok" if hit.impl_type else "ok-free"), type_note="")
+  ⇒ `pin=addr`（P2 地址指认）的行**只要 hit 住在某个 impl 块里就记 `ok`，从不比类型**。
+* 新：同一个 `_type_verdict()` 判三态（`pin=addr` 也走它）：
+      ok            = 原版**类型段** `exp_type` == 我方 hit 的 impl **属主类型**（trait impl
+                      `impl Tr for Ty` 已由 `_last_ident` 归一到 `Ty`）
+      ok-free       = 原版是自由函数（`exp_type == ""`）**且**我方也是自由函数
+      tight-mismatch= 其余一切（**旧口径把这些记成 ok/ok-free ⇒ 虚高来源**）
+  `pin=name` / `pin=name-other` 本来就是 `_match(want_soft=False)` 的"类型必须相等"命中，
+  所以它们的 `type_check` 恒为 `ok` —— 修这一处**只影响 `pin=addr`**（实测：变化恰好 38 行，
+  全是 `pin=addr`，见 §2）。
+
+`M1_strict` / `M1_tight` 的定义（`--stats` 里并列打印）：
+      M1_strict = F1 里 type_check ∈ {ok, ok-free} 的条数
+      M1_tight  = 同一判据再算一遍（独立计数，不读 type_check 列）
+  ⇒ 两者**由构造相等**，这不是"两个口径撞号"，而是"修口径"的定义：修完之后 F1 里
+    类型对不上的行不再混进"类型核对通过"。旧公式（`type_check != "renamed"`）保留一行
+    **标作废**的对照，防止有人把 267/288 再当有效读数引用。
+
+⚠️ **不做**的两件事（都写进 `docs/06` §180 遗留）：
+  1. `--stats` 里 `⇒ 1:1 边界上限 M1_1to1` 的"上限"二字会误导（改完 M1_strict 260 仍
+     < 279，但 T132 已登记这两个口径**不嵌套**）—— 只改 print 文案也算改口径，本轮**没改**。
+  2. `M1_tight` 的**预注册变体**（`gsm_type_plan.txt` §11.2 的独立片段）本轮没塞进工具：
+     它把 `impl Tr for Ty` 整段当类型字串、且认不出 `impl<T>` 泛型头 ⇒ **系统性偏低**，
+     只作**保守下界**在本文件与 §180 里并列报（182 → 213，两侧复算见 §5.3）。
+
+--------------------------------------------------------------------------------
+§2 A 改了哪 38 行（F1 且 pin=addr、类型对不上；全部 ok/ok-free → tight-mismatch）
+--------------------------------------------------------------------------------
+| addr | 原版符号名 | 原版类型段 | 我方 impl 属主（改后） | 我方落点（改后） |
+|---|---|---|---|---|
+| `0x3aafa0` | `graphwar_nodes::GraphwarNodes::get_node_by_name` | `GraphwarNodes` | `自由函数` | `src/graphwar_nodes.rs:511` |
+| `0x3ab0a0` | `graphwar_nodes::GraphwarNodes::get_node_by_name` | `GraphwarNodes` | `自由函数` | `src/graphwar_nodes.rs:511` |
+| `0x3ab190` | `graphwar_nodes::GraphwarNodes::get_node_by_name` | `GraphwarNodes` | `自由函数` | `src/graphwar_nodes.rs:511` |
+| `0x3ab590` | `graphwar_nodes::GraphwarNodes::get_node_by_name` | `GraphwarNodes` | `自由函数` | `src/graphwar_nodes.rs:511` |
+| `0x3b0830` | `graphwar_root_node.rs::GraphwarRootNode::process_button_pressed` | `GraphwarRootNode` | `Command` | `src/graphwar_root_node.rs:584` |
+| `0x3c1b40` | `graphwar_team_manager.rs::GraphwarTeamManager::get_most_empty_team` | `GraphwarTeamManager` | `TeamTable` | `src/graphwar_team_manager.rs:376` |
+| `0x3dee00` | `graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::handle_client_remote_event` | `GraphwarRemoteEventHandler` | `GraphwarServerConnectionHandler` | `src/graphwar_server_connection_handler.rs:667` |
+| `0x3e2830` | `graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::handle_server_remote_event` | `GraphwarRemoteEventHandler` | `EntityDrawer` | `src/entity_drawer.rs:3394` |
+| `0x438880` | `—` | `自由函数` | `GraphwarClientConnectionHandler` | `src/graphwar_client_connection_handler.rs:724` |
+| `0x444fd0` | `—` | `自由函数` | `SoldierTable` | `src/graphwar_soldier_manager.rs:301` |
+| `0x4500c0` | `graphwar_game_server.rs::game_server_thread` | `自由函数` | `EntityDrawer` | `src/entity_drawer.rs:2690` |
+| `0x462c10` | `graphwar_turn_manager.rs::GraphwarTurnManager::get_turn_mode` | `GraphwarTurnManager` | `TurnManager` | `src/graphwar_turn_manager.rs:746` |
+| `0x466d20` | `graphwar_level_generator.rs::GraphwarLevelGenerator::generate_level_custom` | `GraphwarLevelGenerator` | `GraphwarLevelManager` | `src/graphwar_level_manager.rs:514` |
+| `0x476730` | `graphwar_game_state_manager.rs::GraphwarGameStateManager::request_turn_mode_change` | `GraphwarGameStateManager` | `EntityDrawer` | `src/entity_drawer.rs:2690` |
+| `0x4b9530` | `entity_drawer.rs::EntityDrawer::update_sprite` | `EntityDrawer` | `自由函数` | `src/entity_drawer.rs:657` |
+| `0x4c5b50` | `graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}` | `GraphwarSetupControl` | `自由函数` | `src/graphwar_game_client.rs:509` |
+| `0x4c5c00` | `graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}` | `GraphwarSetupControl` | `自由函数` | `src/graphwar_game_client.rs:576` |
+| `0x4c5cb0` | `graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}` | `GraphwarSetupControl` | `自由函数` | `src/graphwar_game_client.rs:600` |
+| `0x4c5d60` | `graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}` | `GraphwarSetupControl` | `自由函数` | `src/graphwar_game_client.rs:627` |
+| `0x4d8a00` | `graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}` | `GraphwarSetupControl` | `自由函数` | `src/graphwar_game_client.rs:1516` |
+| `0x4d8d30` | `graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}` | `GraphwarSetupControl` | `自由函数` | `src/graphwar_game_client.rs:1523` |
+| `0x4d9270` | `graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}` | `GraphwarSetupControl` | `自由函数` | `src/graphwar_game_client.rs:1537` |
+| `0x4d9370` | `graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}` | `GraphwarSetupControl` | `自由函数` | `src/graphwar_game_client.rs:1544` |
+| `0x4ee720` | `math_function.rs::FunctionRandomizer::mutate_fine_tune` | `FunctionRandomizer` | `自由函数` | `src/graphwar_function_evolutionator.rs:808` |
+| `0x514a10` | `graphwar_backend.rs::GraphwarBackend::button_pressed` | `GraphwarBackend` | `自由函数` | `src/graphwar_game_client.rs:390` |
+| `0x515590` | `graphwar_backend::GraphwarBackend::start_client_to_local_server` | `GraphwarBackend` | `自由函数` | `src/graphwar_game_client.rs:1735` |
+| `0x5159a0` | `graphwar_backend::GraphwarBackend::start_client_to_remote_server` | `GraphwarBackend` | `自由函数` | `src/graphwar_game_client.rs:1735` |
+| `0x516970` | `graphwar_game_client.rs::GraphwarGameClient::request_add_bot` | `GraphwarGameClient` | `自由函数` | `src/graphwar_game_client.rs:660` |
+
+合计 **28** 条
+
+分型（"我方属主 vs 原版类型段"）：`Match` vs `GraphwarGameStateManager` **10** 条（B 步修掉）/
+我方自由函数 vs 原版方法 **18** 条 / 其余 10 条是挂错类型或别名类型
+（`Command` vs `GraphwarRootNode`、`TeamTable` vs `GraphwarTeamManager`、
+`GraphwarServerConnectionHandler` vs `GraphwarRemoteEventHandler`、`EntityDrawer` vs
+`GraphwarRemoteEventHandler`/`GraphwarGameStateManager`、`TurnManager` vs `GraphwarTurnManager`、
+`GraphwarLevelManager` vs `GraphwarLevelGenerator`、`SoldierTable`/`GraphwarClientConnectionHandler`
+而原版是自由函数 …）。
+⇒ 这 38 条**不是"改个名字就能变对"**：B 步只修得掉其中 10 条。
+
+--------------------------------------------------------------------------------
+§3 B 搬了什么（只改类型名，逻辑 0 行；`pub type Match = GraphwarGameStateManager;` 兼容别名）
+--------------------------------------------------------------------------------
+改动 = **6 处代码行 + 2 条横幅**（`git diff src/game.rs` 逐行见 `docs/06` §180.4）：
+  1. `src/game.rs`：`pub struct Match {` → `pub struct GraphwarGameStateManager {`
+  2. `src/game.rs`：结构体前加 `pub type Match = GraphwarGameStateManager;`（兼容别名）
+  3. `src/game.rs:848`：`impl Match {` → `impl GraphwarGameStateManager {`
+  4.~6. `src/graphwar_game_state_manager.rs:291/564/1099`：同 3 行
+  另：`src/graphwar_game_state_manager.rs` 补 `use crate::game::GraphwarGameStateManager;`
+  （inherent impl 也要类型在作用域里；`Match` 只剩 `#[cfg(test)]` 用 ⇒ 加 `#[cfg(test)]` 门，
+  避免多一条 unused-import warning）。
+  横幅：结构体 doc 上写明"**44 个 fn 是我方自造 API，不是原版方法**"并逐个列名（§4）。
+
+### 3.1 真被"搬对"的 21 条（`pin` `name-soft` → `name`，`type_check` `renamed` → `ok`）
+| addr | 方法名 | 我方落点（改后） | 原版归属腿 |
+|---|---|---|---|
+| `0x46f310` | `add_target` | `src/game.rs:1301` | L1 symtab + L2 Location + L3 ABI |
+| `0x470840` | `handle_tick` | `src/graphwar_game_state_manager.rs:315` | L1 symtab + L2 Location + L3 ABI |
+| `0x470b70` | `set_all_alive` | `src/game.rs:1371` | L1 symtab + L2 Location + L3 ABI |
+| `0x470eb0` | `fire_functions` | `src/game.rs:1685` | L1 symtab + L2 Location + L3 ABI |
+| `0x472470` | `execute_results` | `src/game.rs:1806` | L1 symtab + L2 Location + L3 ABI |
+| `0x473520` | `get_alive_teams` | `src/game.rs:1418` | L1 symtab + L2 Location + L3 ABI |
+| `0x4737a0` | `remove_all_players` | `src/graphwar_game_state_manager.rs:1128` | L1 symtab + L2 Location + L3 ABI |
+| `0x473d00` | `handle_chat_message` | `src/graphwar_game_state_manager.rs:1040` | L1 symtab + L2 Location + L3 ABI |
+| `0x473e50` | `request_change_team` | `src/graphwar_game_state_manager.rs:1605` | L1 symtab + L2 Location + L3 ABI |
+| `0x474490` | `setup_and_start_game` | `src/graphwar_game_state_manager.rs:896` | L1 symtab + L2 Location + L3 ABI |
+| `0x4754c0` | `request_fire_function` | `src/graphwar_game_state_manager.rs:1361` | L1 symtab + L2 Location + L3 ABI |
+| `0x475590` | `request_remove_player` | `src/graphwar_game_state_manager.rs:1274` | L1 symtab + L2 Location + L3 ABI |
+| `0x4758b0` | `handle_function_points` | `src/graphwar_game_state_manager.rs:1502` | L1 symtab + L2 Location + L3 ABI |
+| `0x476320` | `set_player_num_soldiers` | `src/graphwar_game_state_manager.rs:1218` | L1 symtab + L2 Location + L3 ABI |
+| `0x4764b0` | `request_axis_mode_change` | `src/graphwar_game_state_manager.rs:941` | L1 symtab + L2 Location + L3 ABI |
+| `0x4765f0` | `request_time_mode_change` | `src/graphwar_game_state_manager.rs:965` | L1 symtab + L2 Location + L3 ABI |
+| `0x476830` | `remove_soldier_from_player` | `src/graphwar_game_state_manager.rs:1174` | L1 symtab + L2 Location + L3 ABI |
+| `0x477140` | `handle_new_connection_event` | `src/graphwar_game_state_manager.rs:692` | L1 symtab + L2 Location + L3 ABI |
+| `0x477410` | `request_function_mode_change` | `src/graphwar_game_state_manager.rs:992` | L1 symtab + L2 Location + L3 ABI |
+| `0x477540` | `handle_connection_removed_event` | `src/graphwar_game_state_manager.rs:802` | L1 symtab + L2 Location + L3 ABI |
+| `0x477bc0` | `new` | `src/game.rs:863` | L1 symtab + L2 Location + L3 ABI |
+
+合计 **21** 条带 `::GraphwarGameStateManager::` 的 pin=name 行
+
+判据（三条腿，缺一不搬，与 `gsm_type_plan.txt` §2 同）：L1 `.symtab` 真名带
+`::GraphwarGameStateManager::` / L2 `panic::Location` 主文件 = `src/graphwar_game_state_manager.rs` /
+L3 ABI `self`（`[rdi+0x??]`）。三条腿在 T132 已经逐条核过，本轮**没有重新取证**（只改类型名）。
+
+### 3.2 顺带变对的 10 条（`pin=addr` 不动，只是 impl 属主现在等于原版类型）
+| `0x46f690` | `start_game` | `src/game.rs:1473` |
+| `0x472400` | `set_turn_limit` | `src/game.rs:1454` |
+| `0x4739c0` | `request_new_player` | `src/game.rs:1021` |
+| `0x474a10` | `add_soldier_to_player` | `src/game.rs:1021` |
+| `0x4759f0` | `{{closure}}` | `src/game.rs:1056` |
+| `0x475f50` | `request_update_function` | `src/game.rs:1172` |
+| `0x476a20` | `handle_entity_removed_event` | `src/game.rs:1332` |
+| `0x477fa0` | `set_lock` | `src/graphwar_game_state_manager.rs:582` |
+| `0x478010` | `set_name` | `src/graphwar_game_state_manager.rs:601` |
+| `0x4780c0` | `set_state` | `src/game.rs:1504` |
+合计 10
+
+其中 `set_lock` / `set_name` / `set_turn_limit` 就是任务书说的"顺手变对的 3 条"；另 7 条是
+`gsm_type_plan.txt` §3.2 已登记的 10 条 `pin=addr` 行。**这 10 条一条都没有新证据** ——
+它们本来就在 F1，只是换了 impl 块。这正是"改名只解决类型名、不解决证据"的实测注脚。
+
+### 3.3 明确**不搬**的 44 个（我方自造驱动/查询 API；527 分母里没有对应行）
+4 个 `impl` 块共 **68 个 fn**，其中 **24 个**能对上原版真名（21 + `set_lock`/`set_name`/`set_turn_limit`），
+剩下 **44 个**对不上（机算，与 `gsm_type_plan.txt` §3.3 逐个一致）：
+
+    ai_config, ai_function_text, ai_population_entries, ai_submit_info, begin_next_turn,
+    begin_simultaneous_turn, begin_turn, delivered_events, end_turn, ending, entity_effect_of,
+    evolve_for_soldier, fire, fire_batch, fire_functions_with, function_mode, functions,
+    handle_entity_removed, is_bot, is_target, kill_target, life, note_skin_graphics, outbox_len,
+    refresh_pending_fire, register_player, report_fired_function, restore_target, sampling_mode,
+    set_bot, set_function_mode, set_function_mode_wire, set_team, set_turn_count, subscribed_events,
+    take_outbox, targets_alive, targets_total, team_has_survivor, tick, tick_now, turns, with_ai,
+    with_ai_seed
+
+横幅落在 `src/game.rs` 的结构体 doc 上（`# ⚠️ 本类型里混着两类函数`那一节）：**名字 + 数量 +
+"原版无名/没有原版地址" + 复算出处**，四样都写了 —— 因为"我方 API 挂在真类型上"最容易被后来人
+读成"原版方法"（`AGENTS.md` §0 第 3/6 条）。
+
+⚠️ **A0 明令禁止**（`gsm_type_plan.txt` §4-A0）：只加 `pub type GraphwarGameStateManager = Match;`
+而结构体仍叫 `Match` —— rustc 允许对别名写 inherent impl，那是 **5 行废改动就能把 M1_strict
+刷到 288** 的假改进。本轮**真立了类型**，机器闸见 §7。
+
+--------------------------------------------------------------------------------
+§4 四个数（改前 → A 后 → A+B 后，两侧都真跑）
+--------------------------------------------------------------------------------
+| 口径 | 改前 | 只做 A | A+B（最终） | 说明 |
+|---|---|---|---|---|
+| **F1**（分子，不动） | **349** | 349 | **349** | F 档判据一个字没动 |
+| F2 / F3 / F4 | 70 / 108 / 0 | 70 / 108 / 0 | 70 / 108 / 0 | 同上 |
+| **M1_strict** | **267** | **229** | **260** | 修口径 −38；立类型 +31（21+10） |
+| **M1_tight**（工具判法） | **229**（回算） | 229 | **260** | 与 M1_strict 同一次比较 ⇒ 相等 |
+| **M1_tight**（§11.2 片段，保守下界） | **182**（实跑） | — | **213**（实跑） | 片段有 47 条假阴性，见 §5.3 |
+| **M1_1to1** | **279** | 279 | **279** | 改名不动 `pin_where` ⇒ 不变（T132 同样预测） |
+| 旧宽松口径（**已作废**） | 267 | 267 | 288 | = T132 预注册的 288，只作对照 |
+| F1 的 type_check | ok 249 / renamed 82 / ok-free 18 | ok 229 / renamed 82 / tight-mismatch 38 | ok 260 / renamed 61 / tight-mismatch 28 | |
+
+**M1_strict 与 M1_tight 相等不是 bug**：两者是同一次比较的两次计数。改前若也按新判法算
+（回算）= 229；旧的 267 里混着 38 条类型对不上的行。**掉 38 是这次收口的全部内容**。
+
+**+31 的构成**（可逐行核）：21 条 `name-soft→name`（真搬对的）+ 10 条 `pin=addr` 行的 impl 属主
+恰好变成 `GraphwarGameStateManager`（**没有新证据**）。
+
+--------------------------------------------------------------------------------
+§5 生成物 diff（每步重跑并逐行核；`fixtures/function_coverage.tsv` **不许手改**）
+--------------------------------------------------------------------------------
+### 5.1 A（改判法）→ 重跑后与改前逐行 diff = **38 行，只有 `type_check` 一列变**
+用脚本比对 16 列的每一个格子：变化的只有 `type_check` 一列、恰好 38 格、行集合一个没多没少
+（`bucket`/`pin`/`ours 落点`/`missing`/`na` 全部 0 变化）⇒ **不是靠注释里写裸地址把 P2 假抬**。
+
+### 5.2 B（立类型）→ 重跑后与 A 态逐行 diff = **32 行**
+* `pin`：**21** 行 `name-soft → name`（§3.1）；
+* `type_check`：**31** 行（21 条 `renamed→ok` + 10 条 `tight-mismatch→ok`）；
+* `judge_method` / `missing`：各 21 行（同上那 21 条，文案从"name-soft 指认"变"name 指认"、
+  "类型边界不同…"变成空）；
+* `ours 落点`：**32** 行只是**行号位移**（`src/game.rs` +30 行、`src/graphwar_game_state_manager.rs`
+  +4 行，都是横幅/别名/import 的注释行）—— 判档/指认方式不变；
+* **`bucket` 0 变化** ⇒ **没有任何一条因为改名掉档**（T132 预测 0 行掉档，实测 0）。
+* 重跑**幂等**：连跑两次 `cmp` 逐字节相同。
+
+### 5.3 §11.2 片段口径（保守下界）复算
+`gsm_type_plan.txt` §11.2 的独立片段在本树两侧都跑过：改前 **182**、A+B 后 **213** ——
+与 T132 预注册的两个数**逐个相同**（+31）。工具判法比它高 47 条，原因**已定位**（不是玄学）：
+片段的正则 `^impl\s+([A-Za-z_][\w:<>, ]*?)\s*[{(]`
+  ① 把 trait impl 头 `impl INode for GraphwarRootNode` 整段当类型字串（≠ `GraphwarRootNode`）⇒ 假阴性；
+  ② 认不出 `impl<T>`（`impl` 后第一个字符是 `<`）⇒ 那些块里的 fn 被当成"自由函数"。
+⇒ **182/213 是下界，229/260 是正确的紧口径**；两个都可复跑（命令见 §9），谁引用都要带标签。
+
+--------------------------------------------------------------------------------
+§6 门槛（每个数都是本轮实跑，命令见 §9）
+--------------------------------------------------------------------------------
+见 `docs/06` §180.7 的表（cargo / gdext / selftest / headless / 三轴 / coverage_matrix /
+function_coverage --check / boundary_audit / docsec / docrefs）。本文件只钉两条与 A/B 直接相关的：
+  * `tools/function_coverage.py --check` 必须 **rc=0（C1/C2/C3 + M1–M8）** —— 改的是
+    `type_check` 与 `--stats` 打印，**没碰 na 台账、没碰 F 档**，实测仍全过；
+  * `grep -rE '^impl Match[[:space:]]*{' src/` = **0 命中**、`grep -rn 'pub struct Match' src/`
+    去掉 `MatchState` 后 = **0 命中**（A0 红灯两条）。
+
+--------------------------------------------------------------------------------
+§7 回滚
+--------------------------------------------------------------------------------
+* A 与 B **分成两个 commit**：A = `tools/function_coverage.py` + 重跑的 `fixtures/function_coverage.tsv`；
+  B = 两个 `src/` 文件 + 重跑的生成物 + `docs/06`。`git revert` 单个 commit 即可。
+* 只回滚 B ⇒ 必须复现 A 态读数：F1 349 / M1_strict 229 / M1_tight 229 / M1_1to1 279 /
+  type_check ok 229 / renamed 82 / tight-mismatch 38。
+* 只回滚 A（保留 B）**不允许当"修好了"**：那会把 B 的 +31 记在宽松口径上（= 288），是虚高。
+* **不允许**的回滚方式：手改 `fixtures/function_coverage.tsv`（生成物）、改 `M1_strict` 的判法
+  去"保住"267/288、把 `src/` 里的类型名改回 `Match` 却保留 `impl GraphwarGameStateManager`
+  （= A0 假改进的变体）。
+
+--------------------------------------------------------------------------------
+§8 复跑命令
+--------------------------------------------------------------------------------
+    export COVERAGE_MATRIX_UPSTREAM=<ws>/.reference/upstream
+    python3 tools/function_coverage.py --stats | grep -E 'F1 有实现|M1_strict|M1_tight|M1_1to1|type_check|历史对照'
+    python3 tools/function_coverage.py > /dev/null      # 重跑生成物（幂等）
+    python3 tools/function_coverage.py --check          # C1/C2/C3 + M1–M8，rc 必须 0
+    grep -rE '^impl Match[[:space:]]*\{' src/          # 必须 0 命中
+    grep -rn 'pub struct Match' src/ | grep -v MatchState   # 必须 0 命中（A0 红灯）
+    # §11.2 片段（保守下界 182 → 213）：见 fixtures/gsm_type_plan.txt §11.2，原样粘即可
+
+--------------------------------------------------------------------------------
+§9 与 T132 预注册的差异（**我证伪/修正了 3 处，都是口径层面的**）
+--------------------------------------------------------------------------------
+1. **"53 条 addr 行里 35 条类型对不上" ⇒ 实测 38 条**（工具判法）/ 37 条（§11.2 片段判法）。
+   差的 1~3 条来自"自由函数归一"与"trait impl 头"的判法细节，两边都能复跑（§8 两条命令）。
+   ⇒ 结论方向没错（宽松判定确实放进了 30+ 条类型不对的行），**具体数按本文件（38）为准**。
+2. **"M1_strict 修完 ≈ 237" 与 "M1_tight = 182" 不可能是两个不同口径** —— 修完 addr 判定之后
+   `M1_strict` **就是** `M1_tight`（229），两者差 47 全部来自 §11.2 片段的假阴性（§5.3）。
+   T132 的 §7 把"同一概念的两个测量"误读成了"两个口径"。
+3. **"+31 = 21 + 10" 成立，但 10 条的构成要说清**：其中 3 条（`set_lock`/`set_name`/`set_turn_limit`）
+   是"顺手变对"，另 7 条是 `pin=addr` 的行；10 条**都没有新证据**，纯属 impl 属主改名后的副作用。

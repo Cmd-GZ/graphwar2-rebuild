@@ -83,8 +83,38 @@ use crate::graphwar_shot_calculator::settle::{resolve_points_owned, ShotOutcome,
 use crate::graphwar_tick_handler::tick_at;
 use crate::graphwar_turn_manager::{self, TurnDecision, TurnManager};
 
-/// 一局对战的服务端状态。
-pub struct Match {
+/// 兼容别名（2026-11-29，`docs/06` §180）：全仓 200+ 处调用点仍写 `Match`，一律**经这条别名**
+/// 解析到 [`GraphwarGameStateManager`]。类型改名**不改逻辑、不改调用点**：字段、可见性、字段顺序、
+/// 每个函数体一个字节没动。
+///
+/// ⚠️ **不许**反过来用它刷指标：这个别名只是给老调用点用的，真类型名是
+/// [`GraphwarGameStateManager`]（机器闸：结构体定义行必须以 `GraphwarGameStateManager` 结尾、
+/// 且 `src/` 里不能再出现一个叫 `Match` 的结构体定义）。
+pub type Match = GraphwarGameStateManager;
+
+/// 一局对战的服务端状态。**原版类型名 = `GraphwarGameStateManager`**
+/// （原版模块 `src/graphwar_game_state_manager.rs`；改名依据见 `docs/06` §180 与
+/// `fixtures/gsm_type_plan.txt`：`.symtab` 真名 + `panic::Location` + ABI `self` 三条腿）。
+///
+/// # ⚠️ 本类型里混着**两类**函数：原版方法（21 + 3 条）与我方自造 API（44 个）
+///
+/// 结构体是原版那个类型，但**不是每个 `fn` 都是原版方法**。4 个 `impl` 块共 **68 个 fn**，
+/// 其中 **24 个**能指到原版真名（`.symtab`）；剩下 **44 个是我方自造的驱动/查询 API**，
+/// 原版 `527` 分母里**没有对应行**，也没有任何原版地址：
+///
+/// `ai_config` `ai_function_text` `ai_population_entries` `ai_submit_info` `begin_next_turn`
+/// `begin_simultaneous_turn` `begin_turn` `delivered_events` `end_turn` `ending`
+/// `entity_effect_of` `evolve_for_soldier` `fire` `fire_batch` `fire_functions_with`
+/// `function_mode` `functions` `handle_entity_removed` `is_bot` `is_target` `kill_target`
+/// `life` `note_skin_graphics` `outbox_len` `refresh_pending_fire` `register_player`
+/// `report_fired_function` `restore_target` `sampling_mode` `set_bot` `set_function_mode`
+/// `set_function_mode_wire` `set_team` `set_turn_count` `subscribed_events` `take_outbox`
+/// `targets_alive` `targets_total` `team_has_survivor` `tick` `tick_now` `turns` `with_ai`
+/// `with_ai_seed`
+///
+/// ⇒ **读这套源码的人注意**：这 44 个不是原版方法（名字像、住在这个类型上，但原版没有）。
+/// 复算清单：`fixtures/gsm_type_plan.txt` §3.3（机算，勿手改）。
+pub struct GraphwarGameStateManager {
     pub room: RoomState,
     pub obstacles: Vec<(f64, f64, f64)>,
     pub soldiers: Vec<Target>,
@@ -818,7 +848,7 @@ pub struct Ending {
     pub winner: Option<u8>,
 }
 
-impl Match {
+impl GraphwarGameStateManager {
     // ─────────────────────────────────────────────────────────────────────
     // 原版边界：`GraphwarGameStateManager::new`（`0x477bc0`，992 字节）
     // 我方：`Match::new`。真值在这个函数里还做了 7 次

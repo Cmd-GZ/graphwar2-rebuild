@@ -120,6 +120,10 @@
 //! ```
 
 use crate::events::Event;
+use crate::game::GraphwarGameStateManager;
+// `Match` = [`GraphwarGameStateManager`] 的兼容别名（`docs/06` §180）；本文件只有 `#[cfg(test)]`
+// 的测试构造函数还在写 `Match::new(...)`，所以只在测试构建里导入，避免多一条 unused import。
+#[cfg(test)]
 use crate::game::Match;
 use crate::graphwar_color_manager::{ColorInfo, ColorRng, GraphwarColorManager};
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
@@ -287,7 +291,7 @@ impl GsmEvents {
     }
 }
 
-impl Match {
+impl GraphwarGameStateManager {
     /// 原版 `GraphwarGameStateManager::handle_tick`（**`0x470840`**，816 字节）。
     ///
     /// 真值这一个函数干三件事（反汇编见 `docs/14` §11.3）：
@@ -560,7 +564,7 @@ pub enum SkipVote {
     AllVoted,
 }
 
-impl Match {
+impl GraphwarGameStateManager {
     /// 原版 `GraphwarGameStateManager::set_lock`（**`0x477fa0`**，`0x68` 字节）。
     ///
     /// 全函数只有三步（逐条指令）：
@@ -1095,7 +1099,7 @@ impl Match {
 //   [`SoldierTable::get_soldiers_from_owner`] / [`GraphwarPlayerManager::players`] 的只读收集表达。
 // ---------------------------------------------------------------------------
 
-impl Match {
+impl GraphwarGameStateManager {
     /// 原版 `GraphwarGameStateManager::remove_all_players`（**`0x4737a0`**，532 B）。
     ///
     /// ```text

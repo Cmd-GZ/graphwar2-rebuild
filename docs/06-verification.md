@@ -37448,3 +37448,284 @@ python3 tools/check_doc_refs.py                     # rc 必须 0
 **没碰**：`src/**`（**本轮零改动**）、`tools/**`、`tests/**`、`client/**`、`fixtures/` 既有真值与门槛/护栏、
 `docs/02`（P1 落地时才改，清单见 §179.8-6）、`docs/00-status.md`、`docs/HANDOVER.md`、`README.md`、
 `docs/coverage-matrix.*`、`fixtures/na_ledger_full.tsv`、`fixtures/boundary_audit.tsv`。
+
+## 180. T53 calibre 收口：**修 `M1_strict` 的 `addr` 宽松判定**（267 → **229**，挤掉 38 条类型对不上的行）+ **立真类型 `GraphwarGameStateManager`**（229 → **260**，+21 真搬对 + 10 顺带）；`M1_tight` 与 `M1_strict` 收敛为同一判据（2026-11-29，任务 `task-126` / 分支 `agent/calibre-tight`）
+
+### 180.1 一句话
+
+上一轮（§179 / T132）把方案钉死后停在"零源码改动"，本轮**照方案执行**：
+**A 先把读数往下压**——`tools/function_coverage.py` 对 `pin=addr` 的行从前**只判"住在某个 `impl`
+块里"就记 `ok`、从不比类型**，实测 **38 条**（不是 §179 写的 35）类型根本对不上却算"类型核对通过"，
+修成真比类型后 `M1_strict` **267 → 229**；**B 再把真缺口补上**——`pub struct Match` 改成
+`pub struct GraphwarGameStateManager` + 兼容别名 `pub type Match = ...`，**逻辑 0 行、调用点 0 改动**，
+21 条 `renamed` 变 `ok`、另 10 条 `pin=addr` 行的 impl 属主也顺带对上 ⇒ `M1_strict` **229 → 260**。
+**最终四个数**：`F1 349`（不动）/ `M1_strict 260` / `M1_tight 260` / `M1_1to1 279`；
+旧宽松口径的 **288** 在 `--stats` 里只剩一行标作废的对照（= §179 预注册的那个 288，一个数不差）。
+
+**A 让读数掉了 38、B 让它涨了 31 —— 净掉 7。这就是"诚实口径 + 真类型"换来的数**：
+不是把 288 记成 260 更难看，而是 288 里 28 条类型对不上的行从一开始就不该算（§180.6）。
+
+### 180.2 A：`addr` 行真比类型（`tools/function_coverage.py`）
+
+**判法**（预注册在 `fixtures/gsm_type_plan.txt` §7/§11.2；本轮落码，逐条见
+`fixtures/calibre_tight_plan.txt` §1）。改动只有一处：`judge()`「定档」段原来
+
+```python
+elif pin in ("name", "name-other", "addr") and hit:
+    base.update(type_check=("ok" if hit.impl_type else "ok-free"), type_note="")
+```
+
+改成三态 `_type_verdict()`（`pin=addr` 也走它）：
+
+| `type_check` | 判据 |
+|---|---|
+| `ok` | 原版**类型段** `exp_type` == 我方 hit 的 impl **属主类型**（`impl Tr for Ty` 由 `_last_ident` 归一到 `Ty`） |
+| `ok-free` | 原版是自由函数 **且** 我方也是自由函数 |
+| `tight-mismatch` | 其余一切（**旧口径把这些记成 ok/ok-free ⇒ 虚高来源**） |
+
+`pin=name`/`name-other` 本来就是"类型必须相等"的命中（`_match(want_soft=False)`）⇒ `type_check` 恒 `ok`，
+**修这一处只影响 `pin=addr`**：实测变化的恰好 **38 行、全是 `pin=addr`、只有 `type_check` 一列**
+（脚本逐格比对 16 列，`bucket`/`pin`/`ours 落点`/`missing`/`na` 全部 0 变化，见 §180.5）。
+**F 档判据一个字没动**（F1/F2/F3 计数前后都是 349/70/108）。
+
+### 180.3 38 条类型对不上的行（F1 且 `pin=addr`）
+
+分型（"我方属主 vs 原版类型段"，全表在 `fixtures/calibre_tight_plan.txt` §2）：
+
+* `Match` vs `GraphwarGameStateManager` **10** 条 —— **B 步修掉**（§180.4）；
+* 我方自由函数 vs 原版方法 **18** 条（`get_node_by_name` 的 4 条单态化、
+  `connect_entry_buttons::{{closure}}` 的 9 条、`update_sprite` / `mutate_fine_tune` /
+  `button_pressed` / `start_client_to_local_server` / `start_client_to_remote_server` / `request_add_bot`）；
+* 挂错类型 **10** 条：`0x3b0830` 我方 `impl Command`（原版 `GraphwarRootNode`）、
+  `0x3c1b40` `TeamTable`（原版 `GraphwarTeamManager`）、`0x3dee00` 我方
+  `GraphwarServerConnectionHandler`（原版 `GraphwarRemoteEventHandler`）、
+  `0x476730` 我方 `EntityDrawer`（原版 **`GraphwarGameStateManager`**，§180.9-3 仍未搬）、
+  `GraphwarLevelManager` vs `GraphwarLevelGenerator`、`TurnManager` vs `GraphwarTurnManager`、
+  `SoldierTable`/`GraphwarClientConnectionHandler` 而原版是自由函数 …
+
+⇒ **这 38 条不是"改个名字就能变对"**：B 只修得掉其中 10 条，剩 28 条是**真缺口**
+（要么落点错、要么我方是自由函数而原版是方法），已如实留在 `tight-mismatch`。
+
+### 180.4 B：立真类型 `GraphwarGameStateManager`（方案 A；**A0 捷径明令禁止**）
+
+```rust
+pub type Match = GraphwarGameStateManager;   // 兼容别名（老调用点 200+ 处一行不改）
+pub struct GraphwarGameStateManager { /* 原 Match 的字段，一个字节没动 */ }
+impl GraphwarGameStateManager { /* 原 impl Match 的方法，函数体一个字节没动 */ }
+```
+
+`git diff src/game.rs`（**逐行**，任务书要求；共 1 处替换 + 1 处新增）：
+
+```diff
+@@ -83,8 +83,38 @@   （结构体 doc + 兼容别名）
+-/// 一局对战的服务端状态。
+-pub struct Match {
++/// 兼容别名（2026-11-29，`docs/06` §180）：全仓 200+ 处调用点仍写 `Match`，一律**经这条别名**
++/// 解析到 [`GraphwarGameStateManager`]。类型改名**不改逻辑、不改调用点**：字段、可见性、字段顺序、
++/// 每个函数体一个字节没动。
++///
++/// ⚠️ **不许**反过来用它刷指标：这个别名只是给老调用点用的，真类型名是
++/// [`GraphwarGameStateManager`]（机器闸：结构体定义行必须以 `GraphwarGameStateManager` 结尾、
++/// 且 `src/` 里不能再出现一个叫 `Match` 的结构体定义）。
++pub type Match = GraphwarGameStateManager;
++
++/// 一局对战的服务端状态。**原版类型名 = `GraphwarGameStateManager`**
++/// （原版模块 `src/graphwar_game_state_manager.rs`；改名依据见 `docs/06` §180 与
++/// `fixtures/gsm_type_plan.txt`：`.symtab` 真名 + `panic::Location` + ABI `self` 三条腿）。
++///
++/// # ⚠️ 本类型里混着**两类**函数：原版方法（21 + 3 条）与我方自造 API（44 个）
++///
++/// 结构体是原版那个类型，但**不是每个 `fn` 都是原版方法**。4 个 `impl` 块共 **68 个 fn**，
++/// 其中 **24 个**能指到原版真名（`.symtab`）；剩下 **44 个是我方自造的驱动/查询 API**，
++/// 原版 `527` 分母里**没有对应行**，也没有任何原版地址：
++///
++/// `ai_config` `ai_function_text` `ai_population_entries` `ai_submit_info` `begin_next_turn`
++/// `begin_simultaneous_turn` `begin_turn` `delivered_events` `end_turn` `ending`
++/// `entity_effect_of` `evolve_for_soldier` `fire` `fire_batch` `fire_functions_with`
++/// `function_mode` `functions` `handle_entity_removed` `is_bot` `is_target` `kill_target`
++/// `life` `note_skin_graphics` `outbox_len` `refresh_pending_fire` `register_player`
++/// `report_fired_function` `restore_target` `sampling_mode` `set_bot` `set_function_mode`
++/// `set_function_mode_wire` `set_team` `set_turn_count` `subscribed_events` `take_outbox`
++/// `targets_alive` `targets_total` `team_has_survivor` `tick` `tick_now` `turns` `with_ai`
++/// `with_ai_seed`
++///
++/// ⇒ **读这套源码的人注意**：这 44 个不是原版方法（名字像、住在这个类型上，但原版没有）。
++/// 复算清单：`fixtures/gsm_type_plan.txt` §3.3（机算，勿手改）。
++pub struct GraphwarGameStateManager {
+     pub room: RoomState,                     ← 以下字段行全部原样，一个字节没动
+@@ -818,7 +848,7 @@
+-impl Match {
++impl GraphwarGameStateManager {
+     // ─────────────────────────────────────────────────────────────────────
+     // 原版边界：`GraphwarGameStateManager::new`（`0x477bc0`，992 字节）
+```
+
+`src/graphwar_game_state_manager.rs`（4 处改动，逐行）：
+
+```diff
+@@ -120,6 +120,10 @@
+ use crate::events::Event;
++use crate::game::GraphwarGameStateManager;
++// `Match` = [`GraphwarGameStateManager`] 的兼容别名（`docs/06` §180）；本文件只有 `#[cfg(test)]`
++// 的测试构造函数还在写 `Match::new(...)`，所以只在测试构建里导入，避免多一条 unused import。
++#[cfg(test)]
+ use crate::game::Match;
+@@ -287,7 +291,7 @@        -impl Match {   +impl GraphwarGameStateManager {
+@@ -560,7 +564,7 @@        -impl Match {   +impl GraphwarGameStateManager {
+@@ -1095,7 +1099,7 @@      -impl Match {   +impl GraphwarGameStateManager {
+```
+
+**逻辑 0 行**：两个文件里除上面这些行没有任何一行改动（`git diff --stat` = `src/game.rs` 36 行、
+`src/graphwar_game_state_manager.rs` 6 行；代码行只有 6 处 = 结构体名 1 + 别名 1 + impl 头 4）。
+**`pub struct Match` 现在 0 命中**（`grep -rn 'pub struct Match' src/` 只剩 `MatchState` 里那两个字
+拼在一起的情况，用 `grep -v MatchState` 滤掉后为 0）。
+
+### 180.5 A0 捷径没走 + 44 个自造 API 的横幅
+
+* **A0（只加别名、结构体仍叫 `Match`）没走**：`impl` 头改的是**真类型**的 inherent impl，结构体本身
+  也真改名了。两条机器闸实测 **0 命中**（命令见 §180.11 ③）。（`impl MatchState {` 是**另一个类型**
+  `MatchState`（同文件 2346 行），不是命中。）
+* **横幅**：落在结构体 doc 上（上面 diff 里 `# ⚠️ 本类型里混着两类函数` 那一节），四样都写了 ——
+  **名字逐个列全（44 个）+ 数量 + "原版无名/没有原版地址" + 复算出处**。理由见 `AGENTS.md` §0 第 3/6 条：
+  **"我方 API 挂在真类型上"最容易被后来人读成"原版方法"**。
+* 横幅里**一个裸地址都没写**（刻意）：注释里的裸地址会让 P2（地址指认）**假抬 F1** ——
+  这正是本仓库反复记的坑，本轮每步都重跑生成物并逐格 diff 核过（§180.6）。
+
+### 180.6 生成物 diff（`fixtures/function_coverage.tsv` **重跑，不手改**）
+
+| 步 | 与上一步的逐行差异 | 结论 |
+|---|---|---|
+| A（改判法） | **38 行**，且**只有 `type_check` 一列**变（16 列逐格比对：`bucket`/`pin`/`ours 落点`/`missing`/`na` 全部 0 变化） | 不是靠注释裸地址把 P2 假抬 |
+| B（立类型） | **32 行**：`pin` 21 行（`name-soft→name`）、`type_check` 31 行（21 `renamed→ok` + 10 `tight-mismatch→ok`）、`judge_method`/`missing` 各 21 行、`ours 落点` 32 行**只是行号位移**（`game.rs` +30 行、`gsm.rs` +4 行，都是注释/别名/import） | **`bucket` 0 变化 ⇒ 没有任何一条因为改名掉档**（§179 预测 0，实测 0） |
+| 重跑 | 连跑两次 `cmp` **逐字节相同** | 幂等 |
+
+### 180.7 四个数（**改前 → 只做 A → A+B**，每格都是真跑）
+
+| 口径 | 改前 | 只做 A | **A+B（最终）** | 说明 |
+|---|---|---|---|---|
+| **F1**（分子） | **349** | 349 | **349** | F 档判据没动 |
+| F2 / F3 / F4 | 70 / 108 / 0 | 70 / 108 / 0 | 70 / 108 / 0 | 同上 |
+| **`M1_strict`** | **267** | **229**（−38） | **260**（+31） | 任务书要求"掉约 30"：实测掉 **38** |
+| **`M1_tight`**（工具判法） | **229**（回算） | 229 | **260** | 与 `M1_strict` 同一次比较 ⇒ **相等** |
+| `M1_tight`（§11.2 片段，**保守下界**） | **182**（实跑） | — | **213**（实跑） | 片段有 47 条假阴性，见下 |
+| **`M1_1to1`** | **279** | 279 | **279** | 改名不动 `pin_where` |
+| 旧宽松口径（**已作废**） | 267 | 267 | **288** | = §179 预注册的 288，只作对照 |
+| F1 的 `type_check` | ok 249 / renamed 82 / ok-free 18 | ok 229 / renamed 82 / **tight-mismatch 38** | ok 260 / renamed 61 / tight-mismatch 28 | |
+
+**`M1_strict == M1_tight` 不是 bug，而是"修口径"的定义**：两者是同一次类型比较的两次计数；
+修之前若也按新判法算（回算）= 229，旧的 267 里混着 38 条类型对不上的行。`--stats` 里把旧公式
+（`type_check != "renamed"`）**单独印一行并标作废**（本轮读到 288），防止有人再引用 267/288。
+
+**§11.2 片段口径（T132 预注册）两侧复算：182 → 213**，与 §179 预注册的两个数**逐个相同**（+31）。
+差 47 的原因**已定位、可复跑**：片段的正则 ① 把 `impl INode for GraphwarRootNode` 整段当类型字串；
+② 认不出 `impl<T>` 泛型头（`impl` 后第一个字符是 `<`）⇒ 那块里的 fn 被当成自由函数。
+⇒ **182/213 是下界，229/260 是正确的紧口径**，引用必须带标签。
+
+### 180.8 门槛（全部本轮实跑，**一位没退**）
+
+| # | 门槛 | 改前基线（任务书） | 本轮实测（A+B 之后） | 结论 |
+|---|---|---|---|---|
+| ① | `cargo test --offline` | 1864 / 0 / 1 ignored | **1864 / 0 / 1 ignored**（78 个 suite） | 一致 |
+| ② | `cargo test --offline --features gdext-bindings` | 2031 / 0 / 1 ignored | **2031 / 0 / 1 ignored**（78 个 suite） | 一致 |
+| ③ | `bash client/run.sh selftest` | 757 / 0 / 1 skip（missing=0） | **757 passed / 0 failed / 1 skipped**；`groups=34 checks=757 expected=757 missing=0(claimed 0 / degraded 0 / silent 0)` | 一致 |
+| ④ | headless 14 脚本 | 1979 / 0 | **1979 passed / 0 failed**（assemble 244 / base_classes 117 / curve_on_screen 96 / draw_classes 235 / entity_drawer 378 / function_drawer 132 / gdext 24 / obstacle_drawer 116 / plane_on_screen 97 / play_flow 234 / process_loop 67 / recovered_view 57 / signal_classes 155 / spike_class 27） | 一致 |
+| ⑤ | 三轴 `fire` / `batch` / `batch_conv` | 647 / 647 / 637 | **647 / 647 / 637**（`内容命中 647` / `647` / `637 / 1080 (59.0%)`）；`bit_exact_attrib --check-baseline` 对 fire、batch 都报"**全部一致**"，冻结语料指纹未变 | 一致 |
+| ⑥ | `coverage_matrix.py --check` | OK | **OK**（重跑生成物后；`src/` 行号位移所致，**不是手改**） | OK |
+| ⑦ | `function_coverage.py --check` | OK（C1/C2/C3 + M1–M8） | **rc=0**：`C1=0`／`C2=0`（台账 527 行 / 分母 527 行）／`C3=0`；口径 A 349/527、B 349/426、B′ 349/433 **一个数没动**（本轮不碰 na 台账与 F 档判据） | OK |
+| ⑧ | `boundary_audit.py --check` | match 441 / mismatch 0 | **OK**：`match 441 / mismatch 0 / multi 86`，FDE 起点检查通过 | 一致 |
+| ⑨ | `docsec.py check docs/06` | 过 | **过**：节数 178｜范围 1..180，只有历史断号 43/89，无重复号/冲突标记/空心节 | OK |
+| ⑩ | `check_doc_refs.py` | rc=0 | **rc=0**（无死链；豁免 6+1 条逐条有理由） | OK |
+
+两条与 A/B 直接相关的附加闸（**A0 红灯，必须 0 命中**）：`grep -rE '^impl Match[[:space:]]*\{' src/` → **0**；
+`grep -rn 'pub struct Match' src/ | grep -v MatchState` → **0**。
+
+客户端侧两条**环境前置**（与本次改动无关，但踩了会读错数，如实记）：
+① `selftest` 必须把 **`CARGO_TARGET_DIR` 传进去**，否则找不到 `examples/serve_match` ⇒ 联机两组降级、
+读数变 `681/0/3skip, missing=76`；② headless 必须给**可写 `HOME`**（本轮用 `<树>/.fakehome`），
+否则 `play_flow` 少 4 条 ⇒ 合计 **1975** 而不是 1979。另外改 `src/` 后**必须** build gdext → `cp` 覆盖
+`client/libgw2_rebuild.so` → `--import`（本轮三步都做了，`.so` 时间戳晚于源码）。
+
+### 180.9 证伪 / 修正 T132 预注册的 3 处（**都是口径层面，方向都不变**）
+
+1. **"53 条 `addr` 行里 35 条类型对不上" ⇒ 实测 38 条**（工具判法）/ 37 条（§11.2 片段判法）。
+   差的 1~3 条来自"自由函数归一"与"trait impl 头"的判法细节。**结论方向没错，具体数按本节（38）**。
+2. **§179 的 "`M1_strict` 修完 ≈237" 与 "`M1_tight` 182" 不可能是两个不同口径** —— 修完 `addr`
+   判定之后 `M1_strict` **就是** `M1_tight`（229）；两者差 47 全部来自 §11.2 片段的假阴性。
+   §179 §7 把"同一概念的两个测量"误读成了"两个口径"。
+3. **"`M1_strict` 288 里仍有 ~35 条类型不对" ⇒ 实测 28 条**（38 减去 B 修掉的 10 条 `Match` 行）。
+
+### 180.10 遗留 / 未做（**本节最重要**）
+
+1. **`--stats` 里"1:1 边界**上限**"这个词仍会误导**：`M1_1to1` 按"是否共用同一个我方函数"算、
+   `M1_strict` 按"类型名是否相等"算，**两轴不嵌套**。本轮**没改**那行文案 —— 改 print 文案也是
+   改口径，要预注册 + lead 拍板（`fixtures/gsm_type_plan.txt` §7 已给建议改法）。
+2. **§11.2 片段口径没塞进工具**：它系统性偏低（47 条假阴性），塞进去等于把口径错误固化。
+   现在只作"保守下界"出现在本节与 `fixtures/calibre_tight_plan.txt` §5.3，复跑靠独立片段。
+3. **`0x476730 request_turn_mode_change` 仍挂在 `impl EntityDrawer`**（`src/entity_drawer.rs:2690`）：
+   L1/L2 都说属 `GraphwarGameStateManager`，但 `entity_drawer.rs` 是**别的原版模块文件**（t129 邻域，
+   本轮不动）⇒ 它现在是 28 条 `tight-mismatch` 里的 1 条。**要单独开任务搬。**
+4. **28 条 `tight-mismatch` 的其余 27 条**：18 条"我方是自由函数、原版是方法"（多为单态化/闭包）+
+   9 条挂错类型（`Command` / `TeamTable` / `GraphwarServerConnectionHandler` / …）。
+   **都不是改名能解决的**，要么补函数边界、要么补类型归属证据 —— 属另一条轴（§179.8-3 的 P2）。
+5. **P2（把 21 个方法体真搬进 `graphwar_game_state_manager.rs`）仍明确不做**，理由同 §179.8-3：
+   `boundary_audit` 对本模块 33 行的判定原文是 `split-3：该模块被我方拆进 3 个文件（逐函数落点无证据）`
+   ⇒ 按 `AGENTS.md` §4「边界无证据不猜不搬」现在做就是猜；前置件 `fixtures/gsm_file_split.tsv` 仍未做。
+6. **`docs/02-module-map.md` 本轮没改**：§179.8-6 列的那 5 行（`:871` / `:1036` / `:1052` / `:1559` /
+   `:1638`）**现在该改了**（代码已落地），但那份文件不在本轮写域内 ⇒ 逐行清单转交 lead / 下一轮。
+   其中 `:1036` 与本轮直接相关：`src/game.rs` 行那句"两者共用同一个 `Match`"应改成
+   "共用同一个 `GraphwarGameStateManager`（别名 `Match`）"。
+7. **`docs/HANDOVER.md` / `docs/00-status.md` 本轮没动**（不在写域）：招牌数若有地方还写
+   `M1_strict = 288`，应改成 **260（并列 `M1_tight = 260`；旧 288 标作废）**。
+8. **八屏像素本轮没跑**：纯类型改名不碰渲染路径，且任务书的门槛清单里没有像素项。像素基线以
+   §177/§178 的读数为准，若下一轮动 `client/**` 必须重跑。
+
+### 180.11 证据边界（诚实清单）
+
+* 本节所有数字都是**真树真跑**（不是模拟、不是回算）；A/B 两步各自都跑了完整生成物 diff + 幂等检查；
+* **`M1_tight` 是本轮新定的判法**（= 类型段相等），**不是原工具口径** ⇒ 与 `M1_strict` 并列报、
+  不许拿它替换招牌数字；它与 `M1_strict` **相等**是修口径的**结果**，不是巧合；
+* **38 / 28 条 `tight-mismatch` 只是"类型名对不上"**，不评价函数体是否正确（实现正确性走
+  `boundary_audit` / 三轴 / 逐位对拍各轴）；
+* **改名不产生任何新证据**：B 的 +21 是"类型边界终于写对了"，**不是新还原了 21 个函数** ——
+  F1 一直是 349，按"还原并验证的函数"算，**本轮一个函数都没多**；
+* L3（ABI `self`）沿用 §179 的核对结果（21 条里只 3 条有指令级样本，其余靠字段偏移表**推断**档），
+  本轮**没有重新取证**。
+
+### 180.12 复跑命令
+
+```bash
+export COVERAGE_MATRIX_UPSTREAM=/home/CG/Myprojects/graphwar2-rebuild/.reference/upstream
+# ① 四个数
+python3 tools/function_coverage.py --stats | grep -E 'F1 有实现|M1_strict|M1_tight|M1_1to1|type_check|历史对照'
+#   期望：F1 349 / M1_strict 260 / M1_tight 260 / M1_1to1 279 /
+#        type_check ok 260 renamed 61 tight-mismatch 28 / 旧宽松口径 288（标作废）
+# ② 生成物 + 判据类门槛
+python3 tools/function_coverage.py              # 重跑（幂等）；**不许手改 tsv**
+python3 tools/function_coverage.py --check      # C1/C2/C3 + M1–M8，rc 必须 0
+python3 tools/boundary_audit.py --check         # match 441 / mismatch 0 / multi 86
+$PY tools/coverage_matrix.py --check            # OK
+$PY tools/check_doc_refs.py && python3 tools/docsec.py check docs/06-verification.md
+# ③ A0 红灯（两条都必须 0 命中）
+grep -rE '^impl Match[[:space:]]*\{' src/
+grep -rn 'pub struct Match' src/ | grep -v MatchState
+# ④ §11.2 片段口径（保守下界 182 → 213）：原样粘 fixtures/gsm_type_plan.txt §11.2
+# ⑤ 三轴（分开跑，轴名必须写）
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive fire  --policy default --json f.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir $SNAP --drive batch --policy default --json b.jsonl
+cargo run --release --offline -q --example batch_conv   -- --dir $SNAP --policy strict
+# ⑥ 客户端（两条环境前置见 §180.8）
+cargo build --offline --example serve_match
+cargo build --offline --features gdext-bindings && cp .cargo-target/debug/libgw2_rebuild.so client/libgw2_rebuild.so
+godot --headless --path client --import
+CARGO_TARGET_DIR=$PWD/.cargo-target HOME=$PWD/.fakehome bash client/run.sh selftest      # 757 / 0 / 1skip
+for f in assemble base_classes curve_on_screen draw_classes entity_drawer function_drawer gdext \
+         obstacle_drawer plane_on_screen play_flow process_loop recovered_view signal_classes spike_class; do
+  HOME=$PWD/.fakehome godot --headless --path client --script res://tools/${f}_check.gd | grep 'passed,'
+done                                                                                    # 合计 1979 / 0
+```
+
+**没碰**：`src/entity_drawer.rs`、`src/graphwar_level_generator.rs`、`src/graphwar_game_server.rs`、
+`src/graphwar_player_screen_control.rs`、`src/_scaffold/**`、`tests/**`、`client/**`（除重 build 的 `.so`，
+已 gitignore）、`docs/guide/**`、`docs/02`、`docs/00-status.md`、`docs/HANDOVER.md`、`README.md`、
+`fixtures/na_ledger_full.tsv`、`fixtures/boundary_audit.tsv`、`fixtures/gsm_type_plan.txt`、门槛/护栏文件。
+`docs/coverage-matrix.tsv` / `docs/149-coverage-matrix.md` 是**重跑生成物**（`src/` 行号位移所致）。
