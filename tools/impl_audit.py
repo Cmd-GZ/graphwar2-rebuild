@@ -757,7 +757,8 @@ def write_outputs(rows, rows_all, idx):
     A("§5 下一轮执行顺序（成本 × 收益）")
     A("-" * 78)
     A("  T0 **零成本**：T132 §5 P1（`Match` → `GraphwarGameStateManager` 别名方案，改 6~7 行、"
-      "逻辑 0 行）")
+      "逻辑 0 行）⇒ `M1_tight` **+31**（本审计集合内 10 条 + **不在 S-A 里的 21 条 `renamed`** 行，"
+      "后 21 条 T132 已单独算过）：229 → **260**")
     gsm = [r for r in rows if r["verdict"] == "move" and r["our_impl"] == "Match"]
     A(f"      顺带变对 **{len(gsm)} 条**（" + ", ".join(r["addr"] for r in sorted(gsm, key=lambda x: x["addr"]))
       + "）")
@@ -808,7 +809,8 @@ def write_outputs(rows, rows_all, idx):
       "+ L2（Location 主文件）** ⇒ 结论强度标注为「两腿」而非「三腿」")
     A("  · 没有为 12 条假抬补实现（本轮只审计、不搬码）；也没有改 "
       "`tools/function_coverage.py`（t133 在改）")
-    A("  · 目标「把 17 条真搬完」后的读数只是**投影**（229+17=246/527），未落地验证")
+    A("  · 「T0+T1+T2 全做完」后的 `M1_tight` 只是**投影**：229 +31(T0) +5(T1) +2(T2) = "
+      "**267 / 527 = 50.7%**，未落地验证（其中 T0 的 +31 含 21 条不在 S-A 里的 `renamed` 行）")
     with open(os.path.join(ROOT, OUT_SUMMARY), "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
     return vc, fc_, n, len(bad_a1), len(bad_a2), len(wrong_pin), n_snip, n_tool, snip_free
