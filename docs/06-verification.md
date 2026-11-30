@@ -1735,7 +1735,8 @@
 
 **门槛读数**（本分支实跑）：`cargo test --offline` **1875 passed / 0 failed / 1 ignored**；三轴内容命中 **fire 647 / batch 647 / batch_conv 637**（`replay_attrib --drive fire|batch --policy default`、`batch_conv --policy strict`）；`check_doc_refs.py` **rc=0**；`docsec.py check` 对本文件与 `docs/16-client.md` 均通过（本节即本轮新节）；`guardrails.json` / `boundary_audit.tsv` / `f3_triage.tsv` / `na_ledger_full.tsv` / `denom_outside.tsv` / `docs/coverage-matrix.tsv` **一字未动**；`coverage_matrix.py --check` = **OK**、`function_coverage.py --check` = **全过**（C1/C2/C3 + M1–M8；F1=350 F2=70 F3=107，与本分支零 `src/` 改动一致）。
 
-**遗留。** ① 2 份真值未复跑（`windows_effect_mixed_uniform_truth.json`、`windows_effect_step_truth.json`）——缺的条件只有一个：一个 **win32 x64 的 Python**，探针自带 DLL sha 校验与页保护还原，跑一条命令即可补齐这 2 份 + 7 850 行 tan/log10；② 3 834 行 x87 不可比，若要全对得上需绕开 unicorn 的 x87（按 Intel SDM 自实现 80-bit 软浮点或上真机）；③ 本轮**只落证据、没把 Windows 指令迁回 `src/`**（那是 `agent/pr1-src` 那一刀），落地时请引用本节夹具与 `fixtures/pr1_evidence_replay.tsv` 的命令，**不要**引用 PR 里未入库的 `_scaffold/windows_math.rs`。
+**遗留。** ① 2 份真值未复跑（`windows_effect_mixed_uniform_truth.json`、`windows_effect_step_truth.json`）——缺的条件只有一个：一个 **win32 x64 的 Python**，探针自带 DLL sha 校验与页保护还原，跑一条命令即可补齐这 2 份 + 7 850 行 tan/log10；② 3 834 行 x87 不可比，若要全对得上需绕开 unicorn 的 x87（按 Intel SDM 自实现 80-bit 软浮点或上真机）；③ 本轮**只落证据、没把 Windows 指令迁回 `src/`**（那是 `agent/pr1-src` 那一刀），落地时请引用本节夹具与 `fixtures/pr1_evidence_replay.tsv` 的命令。
+   > **2026-11-30 补正（§186 落地后）**：本句原先还写着「**不要**引用 PR 里未入库的 `_scaffold/windows_math.rs`」—— 那是**当时**（master 尚无该文件）的实况。**现在它已入库**：`agent/pr1-src` 已并入 master（`03a85e5`），文件在 `src/_scaffold/windows_math.rs`（+522，**保留完整 ZPL-2.1 正文 + 修改声明 + 版权行**，见 §186.1 第 9 行与 `docs/02` 的模块归属说明）。⇒ 现在**可以**引用它，只是引用时要说明：它是 mingw-w64 的 **CRT 移植**（不是原版模块），原版是把 x87 内核静态链进 DLL 的；两者的数值返回位对齐依据仍是本节夹具。
 
 ## 186. T150 —— PR #1 的 `src/` **部分合并**：按「对源码级还原有用」逐文件挑，收了 10 份、挡回 6 份；三轴与回归实测把"game.rs 执行时序重写"挡在门外（2026-11-30，任务 `task-131` / 分支 `agent/pr1-src`）
 
