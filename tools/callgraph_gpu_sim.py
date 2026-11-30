@@ -14,7 +14,7 @@
     strs / strs_s / hist / callee / cbsig / rbsig / ncal / ncall = **0**（不读）
 
 ⚠ `strs` 是泄漏（`panic::Location` 的 file 字段投影），本工具**从不读它**
-（`docs/159` §3.2、`docs/02` §35.3.1；任务书也把它列为硬约束）。
+（`docs/02` §35.3.1、`docs/02` §35.3.1；任务书也把它列为硬约束）。
 
 ## 特征矩阵（F 的构成）
 

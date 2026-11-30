@@ -77,8 +77,7 @@ godot --headless --path client --script res://tools/assemble_check.gd      # 期
 
 > ⚠️ 上面这段是 `docs/00` 的**历史引文**。任务 74 之后是 **14 / 2 / 6 / 0**、任务 77 之后 18 / 2 / 2 / 0、
 > 任务 79 之后**现值是 19 / 2 / 1 / 0**
-> （见 §9），`docs/00-status.md` §0.1b.2 与 `docs/HANDOVER.md` §遗留 那两处仍写着旧的
-> 9 格 / 11-2-9-0 —— 这两个文件**不在任务 74 的允许改动清单里**，只能登记（§7 C7）。
+> （见 §9），`docs/00-status.md` §5 与 `docs/HANDOVER.md` §4 已经写成 **19 / 2 / 1 / 0**（2026-11-30 两文件重写时统一）。
 ```
 
 **同一行里两个数还互相矛盾**（4 vs 7），而且 **11 + 2 + 7 = 20 ≠ 22** —— 三个独立口径都不支持。
@@ -94,6 +93,16 @@ godot --headless --path client --script res://tools/assemble_check.gd      # 期
 判据原文在 `root_wiring.rs` 的模块文档"槽位复原档位"一节（**按序判断，第一个命中者为准**）：
 **① 接容器 + ② 事件流两个方向都指到指令 + ③ 有最小交互断言**（`interaction_selftest` 覆盖这一槽）。
 `assembled` 的定义是"①②③ 都不满足，但容器里装的是我方复原类型"。
+
+两条**判据自身的边界**（独立复核 2026-11-09 时量出来的，引用档位结论前先看）：
+1. **档位是"四位数"的交叉约束，不是一个数**：`Wired::status()` 的匹配臂、四个 `*_TIER_COUNT` 常量、
+   `client/tools/assemble_check.gd` 的 `TIER_TALLY` 逐槽表、本文件 §2 的清单表，四处必须**同值**；
+   再加**运行时**（`assemble_check` 把编译出来的答案自己累计一遍）与 `root_wiring.rs` 的**模块文档表** = 六处同值。
+   现状 **19 wired / 2 layout / 1 assembled / 0 stub = 22**。
+2. **编译期闸只保证"和 = 22"，不保证分布**：`assert!(WIRED+LAYOUT+ASSEMBLED+STUB == COUNT)` 在
+   `15/2/5/0` 这种错分布下照样编过。钉住分布的是**逐槽断言**（`unwired_module_types_are_placeholders` /
+   `slot_tiers_are_the_four_word_vocabulary`）+ `assemble_check.gd` 的 `TIER_TALLY` 双向对拍
+   ⇒ "改一槽漏改常量就编不过"成立，但**别把它当分布的闸**。
 
 ### 1.2 三条机械判据（本轮就是用它们把 8 个钉死的）
 
@@ -146,7 +155,7 @@ tag word 的两种构造都出现过，读的时候别只找 `movabs` 立即数�
 
 | # | manager（原版型 / size / 我方型） | 已知什么 | **缺什么证据** | 拿证据的手段 |
 |---|---|---|---|---|
-| 3 | `GraphwarLocalPlayerManager` / 64 / `graphwar_local_player_manager::GraphwarLocalPlayerManager` | `new` **内联**进 `GraphwarGameClient::new`（arm64 `0x409eac` 处 `alloc 0x58`，无独立符号）；**订阅 3 条**（全在 `0x517690` 体内）：`connected_to_server_event`(7) `@0x5179d4` → `0x51a570`、`player_info_event`(13) `@0x517a27` → `0x519f40`、`entity_removed_event`(14) `@0x517a77` → `0x51a610`；**发 6 条**：`handle_player_info`(`0x519f40`) 里 5 处 `add_event` = **59**`@0x51a170` / **50**`@0x51a247` / **52**`@0x51a31e` / **54**`@0x51a3f5` / **66**`@0x51a451`，`handle_connected_to_server`(`0x51a570`) 里 1 处 = **8**~~`@0x51a5b1`~~**`@0x51a5bb`（T75 更正：`@0x51a5b1` 是 tag 物化点 `inc rax`（`rax` 从 `0x8000…0007` 加到 `0x8000…0008`，再 `0x51a5b4 mov [rsp],rax` 当载荷），**发布点（`call [0x9bac80]` → `0x3d3530`）在 `0x51a5bb`**，与本篇 §2.1 那一格写的 `@0x51a5bb` 是同一个点；依据 `addr_probe.py dis 0x51a570`。两处 `@` 记号指两种性质的地址会让读者算错，统一记作「tag 物化 `0x51a5b1` / 发布点 `0x51a5bb`」）**（`0x51a577` 那处 `movabs …07` 是**入向断言**；`docs/162` §D4）；档案四字段 `+0x18/+0x30/+0x48/+0x60`（模块文档 §3） | ✅ **任务 74 已升 `wired`**（§2.1）：① `+0x20` = `Weak<RefCell<Self>>` 自句柄（写点 `0x517965`，值 = 盒基）② 5 条请求内部**没有**逐条判据，门是**五道**（`0x519f68` connected / `0x519f71` conn 相等 / `0x519f9d` 旧 len==0 / **`0x519fb1`→`0x51a058`**）③ `outbox`/`subscribed` 已落码。**任务 79 结案（§2.3）**：`+0x30` = **模块容器弱句柄**；第五道门 = `get_module_wk::<ComputerPlayerManager>`（`0x46c5a0`）之后在 CPM 的 Bot 表里按 `player_id` 查一次 —— 命中就**不发** 5 连发 | ① `new` 的 `alloc 0x58` 之后 24 条写指令逐条读（arm64 `0x409eac`–`0x409f60`），判 `+0x20` 是 `Option`/`Weak`/标志 ② `0x519f40` 的 5 段：每段 `add_event` 前的 `cmp`/`jne` 就是门（`addr_probe.py dis 0x519f40`，5 段各 40–60 行）③ 这一条不用新证据，照 `docs/archive/156-client-rounds.md` §50.1 的写法加 `subscribed`/`outbox` |
+| 3 | `GraphwarLocalPlayerManager` / 64 / `graphwar_local_player_manager::GraphwarLocalPlayerManager` | `new` **内联**进 `GraphwarGameClient::new`（arm64 `0x409eac` 处 `alloc 0x58`，无独立符号）；**订阅 3 条**（全在 `0x517690` 体内）：`connected_to_server_event`(7) `@0x5179d4` → `0x51a570`、`player_info_event`(13) `@0x517a27` → `0x519f40`、`entity_removed_event`(14) `@0x517a77` → `0x51a610`；**发 6 条**：`handle_player_info`(`0x519f40`) 里 5 处 `add_event` = **59**`@0x51a170` / **50**`@0x51a247` / **52**`@0x51a31e` / **54**`@0x51a3f5` / **66**`@0x51a451`，`handle_connected_to_server`(`0x51a570`) 里 1 处 = **8**~~`@0x51a5b1`~~**`@0x51a5bb`（T75 更正：`@0x51a5b1` 是 tag 物化点 `inc rax`（`rax` 从 `0x8000…0007` 加到 `0x8000…0008`，再 `0x51a5b4 mov [rsp],rax` 当载荷），**发布点（`call [0x9bac80]` → `0x3d3530`）在 `0x51a5bb`**，与本篇 §2.1 那一格写的 `@0x51a5bb` 是同一个点；依据 `addr_probe.py dis 0x51a570`。两处 `@` 记号指两种性质的地址会让读者算错，统一记作「tag 物化 `0x51a5b1` / 发布点 `0x51a5bb`」）**（`0x51a577` 那处 `movabs …07` 是**入向断言**，发出去的才是 8）；档案四字段 `+0x18/+0x30/+0x48/+0x60`（模块文档 §3） | ✅ **任务 74 已升 `wired`**（§2.1）：① `+0x20` = `Weak<RefCell<Self>>` 自句柄（写点 `0x517965`，值 = 盒基）② 5 条请求内部**没有**逐条判据，门是**五道**（`0x519f68` connected / `0x519f71` conn 相等 / `0x519f9d` 旧 len==0 / **`0x519fb1`→`0x51a058`**）③ `outbox`/`subscribed` 已落码。**任务 79 结案（§2.3）**：`+0x30` = **模块容器弱句柄**；第五道门 = `get_module_wk::<ComputerPlayerManager>`（`0x46c5a0`）之后在 CPM 的 Bot 表里按 `player_id` 查一次 —— 命中就**不发** 5 连发 | ① `new` 的 `alloc 0x58` 之后 24 条写指令逐条读（arm64 `0x409eac`–`0x409f60`），判 `+0x20` 是 `Option`/`Weak`/标志 ② `0x519f40` 的 5 段：每段 `add_event` 前的 `cmp`/`jne` 就是门（`addr_probe.py dis 0x519f40`，5 段各 40–60 行）③ 这一条不用新证据，照 `docs/archive/156-client-rounds.md` §50.1 的写法加 `subscribed`/`outbox` |
 | 5 | `GraphwarSoldierManager` / 72 / `graphwar_soldier_manager::SoldierTable` | `new` = `0x455760`（call 点 `0x517af8`，arm64 `0x49d590`）；**订阅 2 条**：`new_connection_event`(5) `@0x4557e5` → `0x455570` `send_all_info_events`、`entity_removed_event`(14) `@0x455836` → `0x4556d0`；**发 1 条** `SoldierInfo`(15) `@0x455616`；模块文档 §6 已列 5 条未知 | ✅ **任务 77 已升 `wired`**（§2.2）。原缺：① `add_soldier` 的 x86 地址**没锚到**（`name_to_addr.tsv` 两个候选 `0x3e2830` / `0x474a10` 都被证否）⇒ 它**发不发 `SoldierInfo`(15)** 未知（模块 §6-B）② 表里**键值极性**只有间接证据（§6-D）③ 72 B 逐字段 | ① 用 arm64 侧**已知的 144 B 体**（`0x49d2fc`）做 x86 指纹匹配：`tools/func_diff.py` / `tools/sym_match.py`（arm64 有符号、x86 无符号，这是现成路子）② 极性：读 `send_all_info_events` `0x455570` 的载荷装配（哪个寄存器进 `+0x00` / `+0x08`）+ `handle_entity_removed_event` `0x4556d0` 拿 `event+8` 当 key 的那条 `cmp` ③ 同上判据 §1.2 的"写入点 + 偏移"清单 |
 | 7 | `GraphwarGameStateManager` / 296 / `game::Match` | `new` = `0x477bc0`（**虚调**：经槽 `0x9bbce8`，站点 `0x517b65`；arm64 `0x4ade6c`）；**订阅 7 条**，全部**逐字节复核**且与 `156` §50.0 那 7 个名字**完全一致**：`tick`(0)`@0x477c92`→`0x470840`、`new_connection`(5)`@0x477ce8`→`0x477140`、`entity_removed`(14)`@0x477d3e`→`0x476a20`、`connection_removed`(6)`@0x477d94`→`0x477540`、`function_points`(37)`@0x477dea`→`0x4758b0`、`skin_graphics_info`(51)`@0x477e40`→`0x4741a0`、`chat_message`(71)`@0x477e96`→`0x473d00` | ⛔ **不是证据缺，是禁区块（任务 86 逐条复核后的清单）**：① **容器** ✅ `Match`（`get_module::<Match>` 通，headless 断言在跑）；② **订阅方向 ✅ 证据齐**：`0x477bc0` 体内 **7** 条 `call [0x9bac88]`（= `subscribe_to_event`），`lea rsi` + `mov edx` 的**名字长度**逐条与 `docs/07` §7.2 对上（10/20/20/24/21/24/18）；③ **发方向的部分清单**：7 个处理器**体内**（不含被调函数）共 **10** 处 `call [0x9bac80]`（tick 1 / new_connection 4 / entity_removed 1 / connection_removed 2 / function_points 1 / skin_graphics 1 / chat 0）；④ **但实现位置全在禁区**：接事件层要往 `src/game.rs` 的 `Match` 上加 `SUBSCRIBED_EVENTS[7]` + `outbox`/`take_outbox` + 7 个 `handle_*` 入口，而 `grep -cE "outbox|subscribed|SUBSCRIBED_EVENTS" src/game.rs` = **0/0/0**；`Match::handle_tick`（`0x470840`）**有**但只搬了原版三段职责里的第三段（事件层没搬、自动开火只落成纯函数）；⑤ **交互断言**要落进 `client/tools/selftest.gd` —— 那是 84 号的文件；⑥ 296 B 布局**没**逐字段（`Match` 是行为复原，不是布局复原；这一条**不**阻塞 `wired`，同 `Rank` 的 G3）| **任务 95 已做**：`src/game.rs` 解禁后按 §50.1 的写法建了 `src/graphwar_game_state_manager.rs`（`SUBSCRIBED_EVENTS[7]` + `GsmEvents{subscribed,outbox,delivered}` + `take_outbox`/`outbox_len`），并把 **3 个真有实体的处理器原样搬过去**；两条绕路**仍**被否（加壳会改容器类型；另起旁表=把猜测写成行为）。**档位不升**：复核发现另外 **4 个处理器我方一行实现都没有** ⇒ 缺**行为**不缺口位置，见 §2.4 |
 | 16 | `GraphwarGraphicsManager` / 168 / `graphwar_graphics_manager::GraphwarGraphicsManager` | `new` = `0x469390`（call 点 `0x517d73`，arm64 `0x49e394`）；**订阅 2 条**：`new_connection_event`(5)`@0x469415`→`0x468d80`、`entity_removed_event`(14)`@0x469466`→`0x469220`；**发 4 处**：`set_hat_graphics`(`0x468a50`)→**55**`@0x468abe`、`set_face_graphics`(`0x468b60`)→**53**`@0x468bce`、`set_skin_graphics`(`0x468c70`)→**51**`@0x468cde`、`send_all_info_events`(`0x468d80`) 三处重播 `@0x468eac`/`@0x468fe6`/`@0x469122`；三张表在 `+0x18/+0x48/+0x78`（hasher 各自 `+0x20`，模块文档 §2）；`outbox`/`take_outbox` **代码里已有** | ✅ **任务 77 已升 `wired`**（§2.2）。原缺：① 168 B 里**三张表以外**还有 4 个字（`0x18×3 = 0x78`，到 `0xa8` 之间有 `0x30` 字节）没解 ② `send_all_info_events` 的**第三处**重播 tag 是**间接载入**（`mov rax,[rsp+0x10]`）⇒ 我方扫描只读到两处字面量 51/53，第三处按模块文档是 **55**，**未逐位复核** ③ 贴图来源不在本模块（`GraphwarTextureLoader`，模块 §3 的有界否定） | ① `new` 的 `alloc` 之后全部写指令（`0x469390`–`0x4694e9`）+ 三个 getter（`+0x150/+0x180/+0x1b0` 一族）逐条读 ② `0x469122` 往前 20 条，跟 `[rsp+0x10]` 的来源（三表循环的公共 tag） ③ 贴图侧去找 `GraphwarTextureLoader` 的 `new`（不是本槽的事，别混） |
@@ -477,7 +486,7 @@ done   # → 1 4 1 2 1 1 0  （合计 10，与 86 一致）
 
 > **任务 91 复核（`dispatch/91` §6）**：有读者按"基址 = 2^63"复算，把 66/54 记成"该是 67/55"。
 > **不改，59/50/52/54/66 全对**：基址是 `isize::MAX`（`0x519f4e`），不是 2^63；两者差 1 就是
-> "看起来差 1"的来源。逐条算式与裁决见 [`docs/162`](162-audit-tiers.md) §4.3。
+> "看起来差 1"的来源。逐条算式 = 本块的 `0x51a162` / `0x51a239` / `0x51a310` / `0x51a3e7` / `0x51a443` 五行。
 
 ### 3.9 `GraphwarGameStateManager`（`#7`，296 B）—— ⛔ 唯一被禁区挡住的一格
 
@@ -556,7 +565,7 @@ done   # → 1 4 1 2 1 1 0  （合计 10，与 86 一致）
 
 | # | 对象 | 旧说法 | 本轮实测 | 处置 |
 |---|---|---|---|---|
-| ~~C1~~ **已修（2026-11-09）** | `docs/00-status.md` §0.1b.2 | "4 个 manager 仍是 `assembled`（11 wired / 2 layout / **7** assembled）" | **9**（三个独立口径：判据函数 / 四常量 + 编译期闸 / `assemble_check.gd`）；且旧行自身 4≠7、11+2+7=20≠22 | 登记；下一轮改那个文件的人顺手改。**本文是文档侧唯一给出 9 的现值页**（代码侧的三处口径都在 §0.1） |
+| ~~C1~~ **已修** | `docs/00-status.md` §5 | 旧行写"4 个 manager 仍是 `assembled`（11 wired / 2 layout / **7** assembled）"（旧行自身 4≠7、11+2+7=20≠22） | 现值 **19 / 2 / 1 / 0 = 22**（四处口径 + 运行时 + 模块文档表六处同值，见 §1.1） | ✅ **2026-11-30 两文件重写时统一**（`docs/00` §5、`docs/HANDOVER` §4） |
 | C2 | `fixtures/name_to_addr.tsv` 的 `graphwar_name_manager / new` 行 | "歧义；候选 `0x3b6b20`, `0x3b6c70`, `0x420b40`, `0x4500c0`" | 真值 **`0x519100`**（4 个候选里 `0x4500c0` 是 `game_server_thread`，另 3 个不在本模块邻域）；判据：它同时订阅本模块的两条事件、处理器正是 `0x518f10`/`0x519030`，且被 `0x517690` 的 `0x517e63` 调用 | 登记（`fixtures/` 本轮禁改） |
 | C3 | `fixtures/name_to_addr.tsv` 的 `function_history_recorder / new` 行 | "未知（不引用任何 Location）" | 真值 **`0x3f10a0`**（判据：唯一订阅 `function_info_event`、处理器 `0x3f0e40`、被 `0x517690` 的 `0x517e27` 调用） | 登记（同上） |
 | C4 | `src/function_history_recorder.rs` 的 `EVENT_FIRE_TAG` 与模块文档首段 | 把 tag **35** 叫 `function_fire_event` | 字节：订阅名 `function_info_event`（`0x1bfccd`, len `0x13`，**全文唯一引用点**）+ 处理器体内判别值闸 **35**；`docs/07` §7.2 的 72 条表里 **33 = `function_fire_event`** | ✅ **任务 77 已裁并落码**：35 = `function_info_event`，常量改名 `EVENT_FUNCTION_INFO_TAG`（值不变），旧名留别名（`tests/last_five.rs` 在用）；33 无订阅者的反证见 §2.2 ④ |
@@ -565,11 +574,10 @@ done   # → 1 4 1 2 1 1 0  （合计 10，与 86 一致）
 | C8 | `client/tools/assemble_check.gd` :237-238 的文案"档位 stub 的**那 1 个**" | 现值 `stub = 0` | 文案已过期（不是断言错） | **待改**（下一轮动那个文件的人顺手改；本轮不碰以免与 77 号冲突） |
 | C9 | `src/graphwar_local_player_manager.rs` :165 注释把 `mov edx,0x14` 标在 `0x517a6c` | 实际在 **`0x517a6f`** | 注释级 | **待改**（同上：属 `src/`，等 77/79 号的改动落定后一并修） |
 
-> **`docs/162` 的独立复核（2026-11-09）已经把 C1–C7 全部结案**：
+> **独立复核（2026-11-09，四处口径各自重算、不读本文结论）已把 C1–C7 全部结案**：
 > C1（"9 个"→6）、C4（LocalPlayer 第 6 条发布 tag **7 → 8**）已在 master 就地改掉；
 > C2/C3/C5/C6/C7 的过期登记随 `be74cbd` 一起失效（现四处口径都是 14/2/6/0）。
-| C7 | `docs/00-status.md` §0.1b.2 与 `docs/HANDOVER.md` §遗留 | 两处都写"9 个 manager 仍是 `assembled`（11 wired / 2 layout / 9 assembled / 0 stub）" | 任务 74 之后是 **14 / 2 / 6 / 0**（三格升 `wired`），见 §9 | **登记**（这两个文件不在任务 74 的允许清单里）。下一轮改它们的人顺手改：`00` 那行要把"9 个"改成"6 个"、"11/2/9/0"改成"14/2/6/0"；`HANDOVER` 同理 |
-| C7 | `docs/00-status.md` §0.1b.2 与 `docs/HANDOVER.md` §遗留 | 两处都写"9 个 manager 仍是 `assembled`（11 wired / 2 layout / 9 assembled / 0 stub）" | 任务 74 之后是 **14 / 2 / 6 / 0**（三格升 `wired`），见 §9 | **登记**（这两个文件不在任务 74/77 的允许清单里）。下一轮改它们的人顺手改：`00` 那行写**现值**（任务 77 之后 = "2 个"、`18/2/2/0`）；`HANDOVER` 同理 |
+| C7 | `docs/00-status.md` §5 与 `docs/HANDOVER.md` §4 | 两处都写过"9 个 manager 仍是 `assembled`（11 wired / 2 layout / 9 assembled / 0 stub）"（任务 77 之后是 18/2/2/0） | **现值 19 / 2 / 1 / 0 = 22**（见 §9） | ✅ **2026-11-30 两文件重写时统一** |
 
 ---
 

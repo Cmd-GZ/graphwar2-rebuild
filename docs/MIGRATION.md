@@ -4,9 +4,10 @@
 > **根目录从 122 篇降到 25 篇**（含本表），其余 **125 篇全部进 `docs/archive/`**，
 > 原文一字未改。本表逐份说明它**去哪儿了、为什么**。
 >
-> ⚠️ **审计 2026-11-08**：那个"25 篇"是**迁移当时**的数；现行根目录 **32 篇**
-> （`ls docs/*.md | wc -l`）——多出来的 `144` / `147` / `149` / `150` / `151` / `152` / `153` / `154`
-> 是**迁移之后**新写的文档，**不在本表里**（本表只登记"旧文件去哪了"，不登记新文件）。
+> ⚠️ 那个"25 篇"是**迁移当时**的数；现行篇数**现算** `ls docs/*.md | wc -l`
+> （本表只登记"旧文件去哪了"，不登记新文件）。
+> **2026-11-30 增补**：用户令「变更记录归 `git log`，仓库只留知识 + 当前状态」⇒ 7 篇**一次性审计记录**
+> 已删、知识并入主题文档，见 **§3b**（那份映射本身就是"没丢东西"的凭据）。
 
 ## 0. 三条判定规则
 
@@ -195,6 +196,40 @@
 | `docs/22-live-game-harness.md` | `archive/22-live-game-harness.md` | `06-verification.md` §14 |
 | `docs/26-harness-control.md` | `archive/26-harness-control.md` | `06-verification.md` §15 |
 | `docs/60-turnorder-verdict.md` | `archive/60-turnorder-verdict.md` | `12-rng.md` §6 |
+
+## 3b. 已删除的**一次性审计记录**（2026-11-30）—— 知识去哪了
+
+用户令：**变更记录属于 `git log` / PR；仓库只留知识（结论 + 证据指针 + 可复跑命令）与当前状态。**
+这 7 篇记录的是"我审了哪些条、改了几处"，属于过程；其中仍然通用的**方法/判据**已固化进
+[`06-verification.md`](06-verification.md) **§187**，**结论**已落到下表的目标文档。原文见 `git log`。
+
+| 删除的文件 | 判定 | 结论/判据去哪 |
+|---|---|---|
+| `152-audit-of-merged-claims.md` | 删（纯审计过程；4 处更正当年已就地落进宿主文档） | 结论：`10-campaign.md` §13.3（`setg`）、`151-addr-open-items.md` §2.4（槽使用面）、`archive/155` §25.2/§25.4；方法（ELF 读取器 / `.eh_frame_hdr` 0x3b 是 datarel / `call *槽` 不属于 `lea` 形态）→ `06` §187 |
+| `153-audit-downstream.md` | 删（纯审计过程） | 结论：`14-turn.md` §12.5 的更正表（真实路径 139/258、140/262；收敛层仍 66/291，198/291 是反事实）；纪律（"→"有罪 / 表头比数字更容易错 / 一棵树一个数）→ `06` §187 |
+| `154-docs-audit.md` | 删（纯审计过程，行号与数字全部过期） | 方法（文档审计四类 + 「取更硬的一方」排序）→ `06` §187；C1–C3 搬迁台账与逐字自证 → 本篇 §3b.1 |
+| `158-audit-407.md` | 删（纯审计过程，判决 = 成立） | 结论与两条口径裁决 → `06` **§25** 的「独立复核」条（A 262 / B 218 / ∩73 / ∪407 / 漏 0、正对照 647 批 0 误报；A 轴必须用 `parse(corrected_function)`；父 oracle 在无主 `)` 上截断） |
+| `159-audit-fingerprint.md` | 删（审计过程 + 方法） | 知识已全部吸收在 `02-module-map.md` **§35**（§35.3.1 去泄漏重训 / §35.5.1 全局单射 / §35.7 近孪生 / 开头口径块）；方法判据（Location 派生特征必须先消融、闸门必须全局 + 负对照）→ `06` §187 |
+| `160-verify-782.md` | 删（13 轮复核记录） | 数字口径 = `02` **§35 口径块**（76.4 预注册 / 78.2 并列桶最高 / 84.2 已作废）+ §43–§49；方法判据（预注册 vs post-hoc / 精确去噪 vs 钝器 / 分母伪影要条件化 / 判别力 ≠ 边际准确率）→ `06` §187 |
+| `162-audit-tiers.md` | 删（审计过程 + 2 条方法判据） | 档位判据 → `161-manager-gaps.md` §1.1（四处口径 + 运行时 + 模块文档表 = 六处同值；编译期闸只保证"和 = 22"不保证分布）；`isize::MAX` 基址判据 → `07-protocol.md` §7.1.1 与 `161` §3.8 |
+
+### 3b.1 `docs/06`/`16`/`02` 逐轮日志搬迁的**逐字自证**（2026-11-08 那轮，原记录随 `154` 一并入库）
+
+搬迁判据 = **原文一字未改、节号不变**。三条 `cmp` 全空即通过（搬迁前的树 = `2e69ed5e`）：
+
+```bash
+git show 2e69ed5e:docs/06-verification.md | sed -n '792,5002p' > /tmp/a; sed -n '19,$p' docs/archive/155-round-log.md  > /tmp/b; cmp /tmp/a /tmp/b
+git show 2e69ed5e:docs/16-client.md       | sed -n '7719,9857p' > /tmp/a; sed -n '20,$p' docs/archive/156-client-rounds.md > /tmp/b; cmp /tmp/a /tmp/b
+git show 2e69ed5e:docs/02-module-map.md   | sed -n '2800,4668p' > /tmp/a; sed -n '17,$p' docs/archive/157-name-matching.md > /tmp/b; cmp /tmp/a /tmp/b
+```
+
+| 文件 | 行数 | md5（搬迁当轮） | 正文起点 |
+|---|---|---|---|
+| `docs/archive/155-round-log.md` | 4 229 | `0baca0a05023cfeb04da19ddb22fa539` | 19 |
+| `docs/archive/156-client-rounds.md` | 2 158 | `0d3898176c5793460e241adfedb8fb9` | 20 |
+| `docs/archive/157-name-matching.md` | 1 885 | `f35b4e9d7c52485af27a2af20a1e063e` | 17 |
+
+（注：这三份 archive 之后**继续追加过**内容，所以现在 `md5` 已不同；自证用的是搬迁当轮的树。）
 
 ## 4. 其他归档内容
 

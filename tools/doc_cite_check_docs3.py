@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""审计面④第三轮用：`docs/144`–`docs/162`（19 篇）里所有「地址 + 指令」引文的**全量机核**。
+"""审计面④用：`docs/144`–`docs/161` 的 **12 篇**（＋3 篇 archive）里所有「地址 + 指令」引文的**全量机核**。
+
+⚠️ 2026-11-30：用户令「变更记录归 git log」⇒ 原来的 `152/153/154/158/159/160/162` 七篇一次性审计记录已删，
+本清单同步去掉它们（那些文档里有价值的判据已并入 `docs/06` §187 与各主题文档）。
 
 ## 它回答什么
 
@@ -23,7 +26,7 @@ arm64 引文（`bl <名字>` / `stp q0,q1` 这类）对 `.reference/steam/androi
 ```bash
 .reference/venv/bin/python tools/doc_cite_check_docs3.py                # 统计 + 逐条（有问题的才打印）
 .reference/venv/bin/python tools/doc_cite_check_docs3.py --tsv /tmp/x.tsv
-.reference/venv/bin/python tools/doc_cite_check_docs3.py --only docs/162 --all
+.reference/venv/bin/python tools/doc_cite_check_docs3.py --only docs/161 --all
 
 # 2026-11-27（T75）新增：把同一套判法扩到**全 `docs/`**（`docs/**/*.md`，含 archive/ 与 guide/）。
 # 默认仍是原来那 19 篇（口径不变、旧结果可复跑）；全仓口径必须显式 --all-docs：
@@ -71,14 +74,7 @@ DOCS = [
     "docs/149-coverage-matrix.md",
     "docs/150-win-rule.md",
     "docs/151-addr-open-items.md",
-    "docs/152-audit-of-merged-claims.md",
-    "docs/153-audit-downstream.md",
-    "docs/154-docs-audit.md",
-    "docs/158-audit-407.md",
-    "docs/159-audit-fingerprint.md",
-    "docs/160-verify-782.md",
     "docs/161-manager-gaps.md",
-    "docs/162-audit-tiers.md",
     "docs/archive/145-tab-fix.md",
     "docs/archive/146-source-recovery.md",
     "docs/archive/148-guide-manual.md",
