@@ -68,7 +68,7 @@ const MAX_RECEIVED := 512
 ## 改前这里是手抄的一份常量表 —— 那是**第三份拷贝**（`wire_samples.gd::STATE_SYNC` 是抓包原文、
 ## `fixtures/protocol_match.jsonl` 是原始报文）。真值在
 ## `graphwar_server_connection_handler::on_new_connection()`：那个函数的**输出**就是这 7 条，
-## 并被 `state_sync_matches_captured_bytes` 与真实抓包**逐字节**钉住（`docs/archive/33`）。
+## 并被 `state_sync_matches_captured_bytes` 与真实抓包**逐字节**钉住（`docs/09` §3）。
 ##
 ## GDScript 的 `const` 不能调扩展类的方法 ⇒ 用 `_init()` 填一次的只读 `var`（同 `link.gd:54`
 ## 用 `GwNetConsts.connect_timeout_secs()` 的形态）。

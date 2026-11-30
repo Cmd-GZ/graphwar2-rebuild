@@ -306,7 +306,7 @@ MANUAL = {
     "tests/graphwar_entity_effect_manager.rs": (0, 2, 0, "皮肤前缀/类型映射来自 .rodata 串与表；两条是空表/计数自洽"),
     "tests/graphwar_graphics_manager.rs": (0, 2, 0, "三张表偏移 0x150/0x180/0x1b0 与 tag 位来自二进制"),
     "tests/campaign_data.rs": (0, 4, 0,
-        "对 docs/archive/118 §7.1（每格带 C 立即数地址 / R 回放统计）⇒ G；"
+        "对 `docs/10` §1（每格带 C 立即数地址 / R 回放统计）⇒ G；"
         "4 条是『我方 kernel vs 我方 client / level_manager 副本』parity"),
     "tests/broker.rs": (0, 0, 1, "3 条对真实抓包 protocol_match.jsonl:83-86；room_table_expires 是内部语义（判不出档）"),
     "tests/sim_turns.rs": (14, 3, 0, "批内分组/顺序来自 130 份真回放（docs/141）；3 条是收集器不变量"),

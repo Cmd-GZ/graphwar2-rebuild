@@ -55,7 +55,7 @@
 //!    `0x8000000000000000 | N` 与 `%ebx` **完全相等**（17/17）。
 //!
 //! 复现：`.reference/venv/bin/python tools/event_tags.py`；逐条证据地址见
-//! [`docs/archive/114`](../../docs/archive/114-event-tags.md) §3 与下面 `DISPATCH_NAME_TAGS`
+//! [`docs/07` §7](../.`docs/07` §7) §3 与下面 `DISPATCH_NAME_TAGS`
 //! 的生成口径（「拿名字跟常量比」的那条指令）。
 //!
 //! # 4. 判别值不上线（这条仍然成立）
@@ -74,7 +74,7 @@ use std::collections::HashMap;
 
 use crate::events::Event;
 
-/// `0x3d38f0` 里被比较的**名字**与判别值的对照（`docs/archive/114` §3）。
+/// `0x3d38f0` 里被比较的**名字**与判别值的对照（`docs/07` §7）。
 ///
 /// 这张表是「名字 → 判别值」两侧的唯一对照：左边是 `.rodata`/立即数里逐字节
 /// 重建出来的名字，右边是该分支 `mov $N,%ebx` 的立即数。

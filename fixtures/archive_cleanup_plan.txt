@@ -1,0 +1,201 @@
+# archive_cleanup_plan.txt —— `docs/archive/` 逐份预注册判定表（2026-11-30，T156）
+#
+# 背景：用户下令把「改动记录向」文档全部重写 —— 变更记录属于 git log / PR，仓库只留知识
+# （结论 + 证据指针 + 可复跑命令）。本表是**先提交、后执行**的判定表：每一份归档文件都在
+# 这里先写下处置与依据，执行时按表办事，改判必须在 §C 追加一行并写明理由。
+#
+# 判据（三档处置，来自任务书）：
+#   [删-1] 纯轮次日志 / 自述「过程档案，不要引用其结论」/ 结论已被后续记录推翻 ⇒ 删（历史在 git log）
+#   [删-2] 知识已在正文档（docs/01–docs/21、docs/guide/）有等价记录 ⇒ 删（下表「等价处」逐份给出）
+#   [蒸馏] 有正文档没有的独立知识 ⇒ 结论 + 证据指针 + 复跑命令搬进正文档指定节，然后删
+#
+# 核验方法（可复跑）：
+#   ① 逐字命中：把每份归档里长度≥40 的正文行（去空白）在「正文档语料」里做子串检索，
+#      命中率越高说明当时是逐字搬进正文档的（MIGRATION.md 的口径就是「逐字搬运」）。
+#   ② 地址命中：抽该文件里全部 `0x…` 十六进制地址，在正文档语料里逐个检索，给出命中率。
+#   ③ 等价节命中：把该文件的十进制数字（K.M / 3–6 位整数）与**它在正文档里的那一节**比对。
+#   ④ 人读复核：①②③ 都不能定案的文件逐一读「结论/未知/否证」行，再判。
+#   正文档语料 = docs/*.md（不含 archive/）+ docs/guide/**/*.md；上面 ②③ 只用于筛人读对象，
+#   不作为唯一依据 —— 低命中率不等于有独有知识（大量地址是逐轮读数的指令级细节，属变更记录）。
+#
+# 列说明：文件 | 行数 | 处置 | 正文档等价处 | 地址在正文档的命中率 | 一句话备注
+
+======================================================================================================================
+A. 逐份判定（128 份 docs/archive/*.md + 12 份 docs/archive/ai/*.md）
+======================================================================================================================
+
+文件                                         行数      处置 正文档等价处              地址命中 备注
+----------------------------------------------------------------------------------------------------------------------
+09-report-decision.md                      79       删 docs/02 §13            - 短文/已被后继记录取代
+10-lifecycle.md                            82       删 docs/02 §13         100% 短文/已被后继记录取代
+100-runtime-ai-checks.md                  339       删 docs/13 §19          88% 逐轮过程记录
+101-gdc-contents.md                       796       删 docs/20 §6          100% 逐轮过程记录
+102-color-assignment.md                   567      蒸馏 docs/10 §10          27% 独立知识：见 §B
+103-disk-levelgen.md                      325       删 docs/11 §1           87% 逐轮过程记录
+104-recovered-project.md                  413       删 docs/20 §5             - 逐轮过程记录
+105-team-sides.md                         100       删 docs/10 §10            - 短文/已被后继记录取代
+106-guide-crosscheck.md                    90       删 docs/21 §6          100% 短文/已被后继记录取代
+107-docs-consolidation.md                 443       删 docs/MIGRATION       92% 逐轮过程记录
+108-client-rebuild.md                     468       删 docs/16 §1          100% 逐轮过程记录
+109-kernel-turn-aigen.md                  362       删 docs/13 §23          65% 逐轮过程记录
+11-dispatch.md                             65       删 docs/06 §12         100% 短文/已被后继记录取代
+110-gen0-and-variantb.md                  514       删 docs/13 §17          45% 指令级逐轮读数，结论已在等价节
+111-audio.md                              520       删 docs/17 §2           97% 逐轮过程记录
+112-meta-managers.md                      793       删 docs/02 §15          89% 逐轮过程记录
+113-hashmap-determinism.md                397       删 docs/12 §7           78% 逐轮过程记录
+114-event-tags.md                         434       删 docs/07 §7           95% 逐轮过程记录
+115-broker.md                             305       删 docs/09 §6          100% 逐轮过程记录
+116-kernel-api.md                         494      蒸馏 docs/16 §3          100% 独立知识：见 §B
+117-server-wiring.md                      300       删 docs/14 §8           86% 逐轮过程记录
+118-campaign-data.md                      873       删 docs/10 §1           94% 逐轮过程记录
+119-token-to-text.md                      416       删 docs/03 §12          82% 逐轮过程记录
+12-ai.md                                  105       删 docs/02 §13          82% 短文/已被后继记录取代
+120-hit-test.md                           562       删 docs/16 §4          100% 逐轮过程记录
+121-visual-fidelity.md                    527       删 docs/16 §5            0% 逐轮过程记录
+122-self-hit.md                           532       删 docs/15 §3           52% 指令级逐轮读数，结论已在等价节
+123-target-reset.md                       783       删 docs/15 §4           69% 逐轮过程记录
+124-ui-geometry.md                        366       删 docs/16 §7             - 逐轮过程记录
+125-playscreen.md                         382       删 docs/10 §11            - 逐轮过程记录
+126-level-obstacles.md                    413       删 docs/16 §8           96% 逐轮过程记录
+127-ai-speaks.md                          286       删 docs/13 §22          40% 逐轮过程记录
+128-audio-client.md                       410       删 docs/16 §9           67% 逐轮过程记录
+129-player-screen.md                      444       删 docs/16 §7             - 逐轮过程记录
+13-turns.md                                75       删 docs/02 §13         100% 短文/已被后继记录取代
+130-popups.md                             443       删 docs/16 §7             - 逐轮过程记录
+131-level-rules.md                        407       删 docs/10 §9          100% 逐轮过程记录
+132-android-build.md                      941       删 docs/19 §1          100% 逐轮过程记录
+133-replay-player.md                      450       删 docs/16 §10           0% 逐轮过程记录
+134-net-client.md                         481       删 docs/16 §11         100% 逐轮过程记录
+135-fire-fx.md                            375       删 docs/16 §12            - 逐轮过程记录
+136-replay-diff.md                        342       删 docs/06 §21            - 逐轮过程记录
+137-pixel-fidelity.md                     485       删 docs/16 §6             - 逐轮过程记录
+138-ode-api.md                            488       删 docs/05 §12         100% 逐轮过程记录
+139-play-online.md                        501      蒸馏 docs/16 §11            - 独立知识：见 §B
+14-target.md                               73       删 docs/02 §13         100% 短文/已被后继记录取代
+140-plane-visual.md                       513       删 docs/16 §12          70% 逐轮过程记录
+141-sim-turns.md                          402       删 docs/14 §7           20% 逐轮过程记录
+142-diff-converge.md                      292       删 docs/06 §21            - 逐轮过程记录
+143-play-flow.md                          429       删 docs/16 §13          33% 逐轮过程记录
+145-tab-fix.md                            355       删 docs/16 §7             - 逐轮过程记录
+146-source-recovery.md                    496       删 docs/20 §1          100% 逐轮过程记录
+148-guide-manual.md                       374       删 docs/21 §1          100% 逐轮过程记录
+15-end-to-end.md                          121       删 docs/05 §7          100% 逐轮过程记录
+155-round-log.md                         4283       删 gitlog               59% 指令级逐轮读数，结论已在等价节
+156-client-rounds.md                     2175       删 gitlog               47% 指令级逐轮读数，结论已在等价节
+157-name-matching.md                     1885       删 gitlog               65% 逐轮过程记录
+16-reproduce.md                            97       删 docs/06 §20         100% 短文/已被后继记录取代
+19-godot-verify.md                        173       删 docs/18 §6             - 逐轮过程记录
+20-live-oracle.md                          85       删 docs/06 §13          86% 短文/已被后继记录取代
+21-oracle-limits.md                       137       删 docs/06 §14            - 逐轮过程记录
+22-live-game-harness.md                   121       删 docs/06 §14            - 逐轮过程记录
+23-live-verification.md                    89       删 docs/06 §15         100% 短文/已被后继记录取代
+24-network-protocol.md                    265       删 docs/09 §1          100% 逐轮过程记录
+25-live-collision.md                      136       删 docs/06 §23            - 逐轮过程记录
+26-harness-control.md                      59       删 docs/06 §15            - 短文/已被后继记录取代
+27-death-flow.md                           69       删 docs/15 §1             - 短文/已被后继记录取代
+28-turn-order.md                           52       删 docs/12 §6             - 短文/已被后继记录取代
+29-ai-probe.md                             45       删 docs/13 §24         100% 短文/已被后继记录取代
+30-kill-semantics.md                       58       删 docs/15 §1             - 短文/已被后继记录取代
+31-event-generation.md                     54       删 docs/07 §9             - 短文/已被后继记录取代
+32-netcode-implementation.md               47       删 docs/09 §2             - 短文/已被后继记录取代
+33-server-handshake.md                     67       删 docs/09 §3             - 短文/已被后继记录取代
+34-color-assignment.md                     44       删 docs/10 §10            - 短文/已被后继记录取代
+35-tick-clock.md                           48       删 docs/14 §1             - 短文/已被后继记录取代
+36-match-server.md                         54       删 docs/09 §4             - 短文/已被后继记录取代
+37-paired-replay.md                        43       删 docs/06 §23            - 短文/已被后继记录取代
+38-dynamic-mask.md                         50       删 docs/08 §9             - 短文/已被后继记录取代
+39-punch-hole.md                           57       删 docs/08 §10         100% 短文/已被后继记录取代
+40-level-generator.md                      58       删 docs/11 §7             - 短文/已被后继记录取代
+41-turn-state-machine.md                   46       删 docs/14 §2             - 短文/已被后继记录取代
+42-end-of-turn.md                          79       删 docs/14 §3             - 短文/已被后继记录取代
+43-turn-message-sequence.md                76       删 docs/07 §8             - 短文/已被后继记录取代
+44-destroy-delay.md                        46       删 docs/14 §4             - 短文/已被后继记录取代
+45-turn-count-and-ending.md                52       删 docs/14 §5             - 短文/已被后继记录取代
+46-full-turn.md                            56       删 docs/07 §8             - 短文/已被后继记录取代
+47-turn-order-random.md                   136       删 docs/12 §6          100% 逐轮过程记录
+48-rng-replay-attempt.md                   54       删 docs/12 §9             - 短文/已被后继记录取代
+49-verification-checklist.md              105       删 docs/06 §18            - 短文/已被后继记录取代
+50-rng-source-reopened.md                  70       删 docs/12 §9           19% 短文/已被后继记录取代
+51-obstacle-emit-chain.md                  57       删 docs/11 §6          100% 短文/已被后继记录取代
+52-rng-hunt-status.md                      74       删 docs/12 §9           93% 短文/已被后继记录取代
+53-rng-found.md                            79       删 docs/12 §2           75% 短文/已被后继记录取代
+54-rng-replay-verified.md                  66       删 docs/12 §5          100% 短文/已被后继记录取代
+55-level-generator-closed.md               66       删 docs/11 §2          100% 短文/已被后继记录取代
+56-levelgen-replay-complete.md             60       删 docs/11 §3          100% 短文/已被后继记录取代
+57-seed-source.md                          57       删 docs/12 §3          100% 短文/已被后继记录取代
+58-rng-capability-summary.md               49       删 docs/12 §4          100% 短文/已被后继记录取代
+59-turnorder-negative-and-two-rngs.md      57       删 docs/12 §6          100% 短文/已被后继记录取代
+60-turnorder-verdict.md                    81       删 docs/12 §6             - 短文/已被后继记录取代
+61-levelgen-rust.md                        41       删 docs/11 §5          100% 短文/已被后继记录取代
+62-server-loop.md                          97       删 docs/09 §5             - 短文/已被后继记录取代
+63-life-rules-status.md                    61       删 docs/15 §1           55% 短文/已被后继记录取代
+64-join-real-server-attempt.md             41       删 docs/09 §5             - 短文/已被后继记录取代
+65-life-rules-confirmed.md                142       删 docs/15 §1           58% 逐轮过程记录
+78-replay-files.md                         99       删 docs/16 §10            - 短文/已被后继记录取代
+79-replay-ai-corpus.md                    143       删 docs/13 §24            - 逐轮过程记录
+80-limit-vs-length.md                      69       删 docs/13 §24         100% 短文/已被后继记录取代
+81-replay-validation.md                   165       删 docs/06 §21          86% 逐轮过程记录
+82-stop-test.md                            68       删 docs/06 §23         100% 短文/已被后继记录取代
+83-physics-verified.md                     68       删 docs/15 §5             - 短文/已被后继记录取代
+84-kills-verified.md                       36       删 docs/15 §5             - 短文/已被后继记录取代
+85-statistical-check.md                    43       删 docs/13 §24            - 短文/已被后继记录取代
+86-simultaneous-turns.md                  570       删 docs/14 §6          100% 逐轮过程记录
+87-function-assembly.md                    83       删 docs/13 §20         100% 短文/已被后继记录取代
+88-coverage-matrix.md                     368       删 docs/06 §19          36% 逐轮过程记录
+89-real-step.md                           568       删 docs/06 §23         100% 逐轮过程记录
+90-anti-waste.md                          122       删 docs/06 §22          67% 逐轮过程记录
+91-bisection-loop.md                      545       删 docs/04 §9           67% 逐轮过程记录
+92-ui-inventory.md                        628      蒸馏 docs/16 §2             - 独立知识：见 §B
+93-ai-time-budget.md                      333       删 docs/13 §10          60% 逐轮过程记录
+94-var-mode-trim.md                       369       删 docs/13 §21          50% 指令级逐轮读数，结论已在等价节
+95-elite5.md                              366      蒸馏 docs/13 §18          34% 独立知识：见 §B
+96-protocol-coverage.md                   285       删 docs/07 §6           80% 逐轮过程记录
+97-two-phase-scoring.md                   414       删 docs/13 §15          67% 逐轮过程记录
+98-shooter-selection.md                   289       删 docs/13 §9           75% 逐轮过程记录
+99-generation-dynamics.md                 491       删 docs/13 §16          51% 指令级逐轮读数，结论已在等价节
+AI.md                                     267       删 docs/13 §1          100% 逐轮过程记录
+ai/66-ai-is-gw1-evolution.md               96       删 docs/13 §1           73% 短文/已被后继记录取代
+ai/67-ai-parameters.md                     76       删 docs/13 §1          100% 短文/已被后继记录取代
+ai/68-ai-token-set.md                     201       删 docs/13 §2             - 逐轮过程记录
+ai/69-token-codes.md                       51       删 docs/13 §2          100% 短文/已被后继记录取代
+ai/70-multiple-level-generators.md         59       删 docs/13 §2           22% 短文/已被后继记录取代
+ai/71-token-weights.md                    134       删 docs/13 §2           50% 逐轮过程记录
+ai/72-level-generator-modes.md            113       删 docs/13 §2           44% 短文/已被后继记录取代
+ai/73-mutation-operator.md                 77       删 docs/13 §7             - 短文/已被后继记录取代
+ai/74-fitness-formula-corrected.md        128       删 docs/13 §4           90% 逐轮过程记录
+ai/75-generation-composition.md           121       删 docs/13 §5           50% 逐轮过程记录
+ai/76-function-length.md                  179       删 docs/13 §3           72% 逐轮过程记录
+ai/77-ai-player.md                         85       删 docs/13 §1             - 短文/已被后继记录取代
+
+======================================================================================================================
+B. 蒸馏清单（5 份：结论 + 证据指针 + 复跑命令 → 正文档）
+======================================================================================================================
+
+  102-color-assignment.md（567 行）→ docs/10 §10
+  判定依据：该文件的结论/地址在正文档命中率 27%，其等价节只写了摘要且显式把「全文/逐条证据」委托给本文件
+            ⇒ 删除会让这层知识只剩 git log。故先把结论 + 证据指针 + 复跑命令写进等价节，再删。
+
+  116-kernel-api.md（494 行）→ docs/16 §3
+  判定依据：该文件的结论/地址在正文档命中率 100%，其等价节只写了摘要且显式把「全文/逐条证据」委托给本文件
+            ⇒ 删除会让这层知识只剩 git log。故先把结论 + 证据指针 + 复跑命令写进等价节，再删。
+
+  139-play-online.md（501 行）→ docs/16 §11
+  判定依据：该文件的结论/地址在正文档命中率 0%，其等价节只写了摘要且显式把「全文/逐条证据」委托给本文件
+            ⇒ 删除会让这层知识只剩 git log。故先把结论 + 证据指针 + 复跑命令写进等价节，再删。
+
+  92-ui-inventory.md（628 行）→ docs/16 §2
+  判定依据：该文件的结论/地址在正文档命中率 0%，其等价节只写了摘要且显式把「全文/逐条证据」委托给本文件
+            ⇒ 删除会让这层知识只剩 git log。故先把结论 + 证据指针 + 复跑命令写进等价节，再删。
+
+  95-elite5.md（366 行）→ docs/13 §18
+  判定依据：该文件的结论/地址在正文档命中率 34%，其等价节只写了摘要且显式把「全文/逐条证据」委托给本文件
+            ⇒ 删除会让这层知识只剩 git log。故先把结论 + 证据指针 + 复跑命令写进等价节，再删。
+
+======================================================================================================================
+C. 执行后追加区（改判 / 实际执行与上表不符时，必须在这里写一行）
+======================================================================================================================
+
+# 说明：三份逐轮日志（155/156/157）与 `ai/` 12 篇按「纯轮次日志」处理；它们承载的是
+# docs/06 §24–§43、docs/16 §42–§51、docs/02 §34–§40 的逐轮明细，而这三处的**结论**在
+# docs/06 §25–§186 / docs/16 §15–§86 / docs/02 §35–§49 里已经重写过一遍。删除后三处索引节改写成
+# 「历史见 git log」并保留结论提要（见执行 commit 的说明）。

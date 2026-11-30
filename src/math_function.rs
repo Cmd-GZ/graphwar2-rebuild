@@ -209,7 +209,7 @@ impl Parser {
     /// 丢掉**没有配对的** `)`（深度 0 时），然后**继续解析**。
     ///
     /// 真解析器（`0x4ed670`）就是这么干的 —— unicorn 直调实测
-    /// （`docs/archive/155-round-log.md` §32.7；规则现状见 `docs/03` §10；
+    /// （`docs/06` §24；规则现状见 `docs/03` §10；
     /// 13 条观测钉在 `tests/parse_stray_paren.rs`）：
     ///
     /// ```text
@@ -1025,7 +1025,7 @@ mod parser_tests {
     }
 
     /// 无主的 `)`：**跳过、继续解析**（真解析器 `0x4ed670` 的实测值，
-    /// `docs/archive/155-round-log.md` §32.7；13 条全集见 `tests/parse_stray_paren.rs`）。
+    /// `docs/06` §24；13 条全集见 `tests/parse_stray_paren.rs`）。
     #[test]
     fn stray_close_paren_is_skipped() {
         assert_eq!(tags("x)"), vec![0]);

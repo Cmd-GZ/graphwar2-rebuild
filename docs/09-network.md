@@ -3,16 +3,16 @@
 > **本篇解决什么问题**：客户端怎么连、线上字节长什么样、服务端要按什么顺序回什么、
 > broker 怎么把房间列出来——以及我们自己的实现与它的边界。
 >
-> **本篇合并自**（全文与逐条证据轨迹都在 `archive/`，这里只留现行事实与关键表）：
+> **本篇合并自**（原逐轮记录已于 2026-11-30 整批删除，历史见 `git log`；右列是每份并入本篇的位置）：
 
-| 原文件 | 内容 | 归档 |
+| 原文件（已删） | 内容 | 现在读哪一节 |
 |---|---|---|
-| `24-network-protocol.md` | 传输层、帧格式、29 种消息的真实样本 | [`archive/24-network-protocol.md`](archive/24-network-protocol.md) |
-| `32-netcode-implementation.md` | `src/_scaffold/protocol.rs` 的帧编解码与事件实现 | [`archive/32-netcode-implementation.md`](archive/32-netcode-implementation.md) |
-| `33-server-handshake.md` | 新连接的状态同步 7 条 | [`archive/33-server-handshake.md`](archive/33-server-handshake.md) |
-| `36-match-server.md` | `Match` 对象组成 | [`archive/36-match-server.md`](archive/36-match-server.md) |
-| `62-server-loop.md` | 完整一局的服务端循环 | [`archive/62-server-loop.md`](archive/62-server-loop.md) |
-| `115-broker.md` | broker（房间列表服务器）协议 + 我们的实现 | [`archive/115-broker.md`](archive/115-broker.md) |
+| `24-network-protocol.md` | 传输层、帧格式、29 种消息的真实样本 | `docs/09` §1 |
+| `32-netcode-implementation.md` | `src/_scaffold/protocol.rs` 的帧编解码与事件实现 | `docs/09` §2 |
+| `33-server-handshake.md` | 新连接的状态同步 7 条 | `docs/09` §3 |
+| `36-match-server.md` | `Match` 对象组成 | `docs/09` §4 |
+| `62-server-loop.md` | 完整一局的服务端循环 | `docs/09` §5 |
+| `115-broker.md` | broker（房间列表服务器）协议 + 我们的实现 | `docs/09` §6 |
 
 证据标记沿用全仓库四档：**逐位验证 / 观测 / 推断 / 未知**（定义见 [`06-verification.md`](06-verification.md) §1）。
 **事件枚举本身**（判别值 / 名字 / 字段清单）不在本篇，在 [`07-protocol.md`](07-protocol.md)。
@@ -335,23 +335,23 @@ python3 tools/client_match.py 39993
 
 ### 5.5 自建客户端连真游戏的服务器：试过，**没打通**（原 `64`）
 
-动机：生命规则需要"按需制造"友军误伤 / 一发多杀场景，而随机 AI 撞不上（`65` §5）。
+动机：生命规则需要"按需制造"友军误伤 / 一发多杀场景，而随机 AI 撞不上（`docs/15` §1）。
 最直接的办法是自己写客户端连真服务器，提交瞄准队友的函数再开火。
 
-> 2026-11 归并：原 `archive/64-join-real-server-attempt.md` 已移入 `docs/archive/`。
+> 2026-11 归并：原 `docs/09` §5 已移入当时的归档（该归档 2026-11-30 已删除，历史见 `git log`）。
 
 #### 5.5.1 进展
 
 | 步骤 | 状态 |
 |---|---|
 | 找到服务器端口 | ✅ `ss -tlnp` 显示 Godot 监听 `0.0.0.0:46868` |
-| 用真实帧格式发 `NewConnectionRequest` | ✅ 已发（`u16` 大端长度 + JSON，与抓包一致，`24` §1） |
+| 用真实帧格式发 `NewConnectionRequest` | ✅ 已发（`u16` 大端长度 + JSON，与抓包一致，`docs/09` §1） |
 | 收到服务端应答 | ❌ **没有任何回应** |
 | 加入为玩家 | 未到达 |
 
 #### 5.5.2 当时排除掉的三个环境坑（仍然有效）
 
-- **`/tmp` 是每条命令独立的 tmpfs**：日志要写工作区，否则下一次命令就看不到（`90` §1 #4）；
+- **`/tmp` 是每条命令独立的 tmpfs**：日志要写工作区，否则下一次命令就看不到（`docs/06` §22 #4）；
 - **`pkill -f Godot` 会连自己那条命令一起杀**：要按 PID 精确清理；
 - **`ss -tln` 不带进程名**，匹配不到 Godot，必须 `-tlnp`。
 
@@ -904,7 +904,7 @@ x86 侧还有第二条**独立**证据：`res://game_room_entry.tscn` 字面量�
    `Disconnected` 会被当成一条地址——一个**永不触发的潜在 bug**）。**推断**。
 2. 闭包投递前 `记录+0x18` 的 `u16 == 2` 跳过判据是什么意思：载荷类型是 `SocketAddr`
    （判别值只有 0/1），**未知**。
-3. `show_global`（`self+0x68`）**谁写**：`process` 只读；`docs/archive/112-meta-managers.md` §2 的 `0x3ef990`
+3. `show_global`（`self+0x68`）**谁写**：`process` 只读；`docs/02` §15 的 `0x3ef990`
    （取 `ShowLocalButton`/`ShowGlobalButton`/`GraphwarLanVBox` 并设文本/图标）最像，
    但没逐指令对上。**未知**。
 4. `get_join_address`：2024 版 `.symtab` 有，2.0.60 arm64 **没有**这个符号。删了还是内联了，
@@ -1350,7 +1350,7 @@ socket fd 在 `+0xb8`（**`-1` = 还没 bind**，`new` 写死），组播地址�
 1. **`EffectInfo`(44) / `QueueDestroyObstacle`(42) 里的坐标是权威端自己算出来的**，
    不是从别的客户端收来的。生产者在 `GraphwarGameStateManager::execute_results`，
    读的是**它自己进程里的点数组**（`0x472865 movdqu xmm0,[rdx+rcx-0x10]`，见
-   [`155`](archive/155-round-log.md) §36.2）。
+   `docs/06` §24）。
 2. **所以"从线上收到的 `pos_y`"不是"不可复现的外来值"**：它是同一套代码用同一套输入
    算出来的数，接收方（与我们的内核）本来就该逐位算得一样。
 3. **反证是量化过的**：末位残差率在**战役单机**回放（无远端）是 28.7%（175/609），

@@ -20,15 +20,15 @@
 >
 > **本篇合并自**：
 
-| 原文件 | 内容 | 归档 |
+| 原文件（已删） | 内容 | 现在读哪一节 |
 |---|---|---|
-| `30-kill-semantics.md` | 穿过即死、但不挡弹道（两次实测） | [`archive/30-kill-semantics.md`](archive/30-kill-semantics.md) |
-| `65-life-rules-confirmed.md` | 生命/致死规则结案（吸收 `27`/`63`） | [`archive/65-life-rules-confirmed.md`](archive/65-life-rules-confirmed.md) |
-| `122-self-hit.md` | "射手不会打死自己"= 按 id 排除 | [`archive/122-self-hit.md`](archive/122-self-hit.md) |
-| `123-target-reset.md` | 目标的形态 + "打不全就复原" + 逐关特殊规则 | [`archive/123-target-reset.md`](archive/123-target-reset.md) |
-| `83-physics-verified.md` | 物理链路验证（**已加步长勘误**） | [`archive/83-physics-verified.md`](archive/83-physics-verified.md) |
-| `84-kills-verified.md` | 击杀数预测（**已加步长勘误**） | [`archive/84-kills-verified.md`](archive/84-kills-verified.md) |
-| `14-target.md` | 转发页（正文在 `archive/14-target.md`，已并入 `02` §13.4） | — |
+| `30-kill-semantics.md` | 穿过即死、但不挡弹道（两次实测） | `docs/15` §1 |
+| `65-life-rules-confirmed.md` | 生命/致死规则结案（吸收 `27`/`63`） | `docs/15` §1 |
+| `122-self-hit.md` | "射手不会打死自己"= 按 id 排除 | `docs/15` §3 |
+| `123-target-reset.md` | 目标的形态 + "打不全就复原" + 逐关特殊规则 | `docs/15` §4 |
+| `83-physics-verified.md` | 物理链路验证（**已加步长勘误**） | `docs/15` §5 |
+| `84-kills-verified.md` | 击杀数预测（**已加步长勘误**） | `docs/15` §5 |
+| `14-target.md` | 转发页（正文在 `docs/02` §13，已并入 `02` §13.4） | — |
 
 胜负判定在 [`10-campaign.md`](10-campaign.md) §9；同时回合制下"一回合只死一次"在
 [`14-turn.md`](14-turn.md) §6。证据标记沿用四档（定义见 [`06-verification.md`](06-verification.md) §1）。
@@ -41,7 +41,7 @@
 |---|---|---|
 | 有血量吗？ | **没有**。碰到即死，无血条、无掉血过程 | 用户游戏内实测；协议侧只观测到"活/死"二值，**没有任何伤害字段** |
 | 友军会致死吗？ | **会**（有友军误伤） | 用户实测 + `src/game.rs` 测试 `friendly_fire_kills_teammates_in_path_order` |
-| 一发多杀的结算顺序？ | **按弹道先后**（子弹有飞行速度，先后命中） | 用户实测；`86` §14 观测到单发最多打死 7 人，与该结论一致 |
+| 一发多杀的结算顺序？ | **按弹道先后**（子弹有飞行速度，先后命中） | 用户实测；`docs/14` §6 观测到单发最多打死 7 人，与该结论一致 |
 | 弹道会被士兵挡住吗？ | **不会**，穿过即死 | `30`（两次实测，死者在 `x≈-10.45` 而弹道继续飞到 `x≈-24.99` 边界） |
 | 死亡在协议上长什么样？ | 三条记录、tick 对齐 | §1（原 `27`） |
 | 伤害数值 / 血量规则？ | **没有观测到**，判定模型是二值的 | §1 |
@@ -67,7 +67,7 @@
 
 ## 2. 死亡在协议上的形状
 
-### 2.1 死亡在协议上的形状（原 `27` §1）
+### 2.1 死亡在协议上的形状（合并前那篇 §1，已删）
 
 一条死亡在协议上留下**三条记录，tick 对齐**：
 
@@ -83,13 +83,13 @@
 
 第二例同理：`entity_id=230, tick=953` ↔ `DeathEffect.start_tick=953`。
 
-另一条同源观测（`30` §1）：`DeathEffect` 的位置**等于死者站立点**，不是弹道停下点——
+另一条同源观测（`docs/15` §1）：`DeathEffect` 的位置**等于死者站立点**，不是弹道停下点——
 即死亡记录写在死者身上，与"弹道在哪里停"无关。
 
 ⇔ **实现侧**：`life_manager` 在 `RwLock` 内维护两张表，表一无条件写、表二仅当 `mode == 1` 写
 （`02` §13.1 的结构观测），本节的"计划 tick + 到期生效"正对应这个 `mode == 1` 分支。
 
-### 2.2 障碍销毁的两条消息是同一件事的两个阶段（原 `27` §3）
+### 2.2 障碍销毁的两条消息是同一件事的两个阶段（合并前那篇 §3，已删）
 
 ```json
 {"QueueDestroyObstacle":{"pos_x":-21.9547…,"pos_y":6.6797…,"radius":0.5,"tick":…}}
@@ -618,4 +618,4 @@ tag word = 0x8000000000000000 | tag
 > 结论（物理链路对得上）**未被推翻**，但证据要换成 0.01 下的：
 > 同类比较的停点中位差 **0.000000、62/63 < 0.06**（[`14-turn.md`](14-turn.md) §6）、
 > 82 发死亡并集 **152/152**。另外原文 §4 的"少算 1 个"已被 `84` 解释为**重复播报**，不是物理差异。
-> 全文：`archive/83-physics-verified.md`。
+> 全文：`docs/15` §5。

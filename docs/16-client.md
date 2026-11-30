@@ -30,7 +30,9 @@
 
 ### 2.1 逐界面台账
 
-- **结论**：15 个屏全部进入过，入口路由见下表；控件级全量清单在 [`archive/92-ui-inventory.md`](archive/92-ui-inventory.md)（逐控件类型/文本/图标），本节只留**行为与布局**结论。
+- **结论**：15 个屏全部进入过，入口路由见下表；控件级全量清单（逐控件类型/文本/图标）**已删除**
+  （原归档 `92-ui-inventory`，该逐轮记录已删）—— 它的**规模数**与**复跑方法**留在 §2.2，
+  本节只留**行为与布局**结论。
 - **证据**：`boot_all_screens` 启动态快照（`@@SCR` 行：每屏至少一次 `visible=1`）+ 逐屏交互快照（`campaign_after_level0` / `lan_lobby_local` / `lan_lobby_global` / `game_setup` / `setup_six_bots` …）。
 - **档位**：观测（文本/图标/跳转）；推断（未按下验证的按钮，逐条已注明）。
 
@@ -75,6 +77,28 @@
 - **证据**：`entity_drawer.rs` / `graphwar_plane.rs` / `graphwar_setup_control.rs` 的节点命名分支都以本节的运行时 dump 为真值；真帧 `02:59`。
 - **档位**：观测。
 
+### 2.2 台账的规模数与复跑方法（原归档 `92-ui-inventory` 的可复算部分，该记录已删）
+
+控件级清单已删（属变更记录），但**怎么再生成一份**必须留下：
+
+| 量 | 值 | 判据/来源 |
+|---|---|---|
+| 界面数（`ScreensControl` 直接子节点） | **15 个，全部进入过** | dump 里的 `@@SCR` 行，每屏至少一次 `visible=1`；33 个不同快照 / 39 个「日志×快照」组合 |
+| 启动态全树节点 / `GraphwarButton` / `Label` / `LineEdit` | **858 / 283 / 25 / 4** | `boot_all_screens` 快照 |
+| 一个快照的节点数区间 | **858 – 2118** | 33 个快照 |
+| 活动节点上挂的脚本 | **46 个**（`.gdc` 共 105 个，其中 51 个非插件） | `@@N` 第 5 段 |
+| 启动快照的信号连接 | **2724 条**，其中引擎容器内部 1851 + 按钮自连 846（282 按钮 × 3），**只剩 27 条"人为连接"**（12 广告 + 9 内购 + 6 游戏 UI） | `@@SIG` 行 ⇒ 这是"**界面不在 `.gdc` 里**、切屏/开火全在 Rust 的 `GraphwarRootNode`"的判据（§1） |
+
+复跑（需要原版二进制 + Godot 4.7.2，见 `docs/18` §10.3.4 的四个前置）：
+
+```bash
+bash client/tools/dump_ui.sh boot play endgame6     # 只跑指定路由；不带参数 = 全量路由
+python3 client/tools/dump_ui_report.py              # dump → .tsv 汇总表
+python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc 只解字符串池（不是反编译）
+```
+
+**档位**：观测（运行时 dump）。
+
 ## 3. 内核接缝：GDExtension 手写 FFI
 
 - **结论**：客户端↔内核只有一层手写 FFI：`GW2Rebuild`（RefCounted）上的方法 + `GwCore` 门面；方法集合见 `src/_scaffold/gdext.rs` 的注册表，`dump` 里 `@@KERNEL methods=…` 是运行时真值。
@@ -84,6 +108,21 @@
 - **证据**：错误码表见 `### 3.1.2` 的历史表与 `src/_scaffold/api.rs`；契约原文在 `client/src/core/core_bridge.gd` 文件头。
 - **档位**：观测（坐标系、契约）/ 推断（两个错误码的触发条件）。
 - **注意**：新增 `.gdextension` 或改了 `.gd` 之后**必须**跑一次 `godot --headless --path client --import`，否则引擎静默不加载（`AGENTS.md` 反复踩坑条）。
+
+### 3.1 FFI 三个能把人卡死的实测事实（原归档 `116-kernel-api`，逐轮记录已删）
+
+| 事实 | 值 | 档位 |
+|---|---|---|
+| `path_calculate` 的端到端点数（`x0/y0` 取 PlayScreen 实参） | **2471 点**，弦长 0.0090–0.0105 ⇒ 与本仓库 `src/graphwar_path_calculator.rs` 单侧值一致 | 观测（`run.sh dump` 的 `@@ PASS point count == 2471`） |
+| `PlayScreen` 真正画出来的点数（含 `flip` 与修正常数） | **5295 点**，弦长 0.0090 / 0.0105（我们早期用 `dx=0.02` 只到 2151 点 / 弦长 0.0200–0.0277 ⇒ 弹道"短一截"的真因） | 观测 |
+| debug / release 两份 `.so` | 端到端结果**逐位相同**（2471 / 5295），不是"debug 差点" | 逐位 |
+
+- **结论**：`GDExtensionPropertyInfo.class_name` / `hint_string` **不能传 NULL** —— Godot 4.7.2 在
+  `classdb_register_extension_class_method` 里直接解引用，实测 **SIGSEGV**（做原型时真撞上）。
+- **结论**：`variant_set_keyed` 在 4.7.2 上**不能用**（实测崩）；造 `Dictionary` 只能走 `variant_call("set")`。
+- **证据**：`get_method_list` 打印 `path_calculate(expr:String, x0:float, y0:float, direction:float)`
+  与 `return_value_info.type = 27`（`DICTIONARY`）；上面两条崩溃是实测退出码 + 栈。
+- **档位**：观测（崩溃/点数是运行输出）；契约本身逐位（`core_bridge.gd` 文件头逐字）。
 
 ## 4. 命中判定接进客户端：`GW2Rebuild.hit_test`
 
@@ -161,6 +200,24 @@
 - **结论**：LAN 房间列表**能收**（UDP 42968，裸 9 字段 JSON + 换行）；我方仍**没有广播循环**（原版在 `graphwar_lan_broadcaster_v6.rs`）。
 - **证据**：验证对象是**我们自己的服务端** `examples/serve_match`（不是原版服务器）；协议见 `docs/09-network.md` + `src/_scaffold/protocol.rs`。
 - **档位**：观测（收发帧）/ 推断（原版服务器是否同样行为）。
+
+### 11.1 联机模式下"数据从服务端来"的四条判据（原归档 `139-play-online`，逐轮记录已删）
+
+`play_screen.gd` 里有**四种局面**（战役 / 本机 LAN / 回放 / 联机）分派；联机分支有九条可测断言，以下四条最容易在重构时丢掉：
+
+| 事实 | 值 | 档位 |
+|---|---|---|
+| 联机战场的实体来源 | 士兵 = `room.entities` 里 `kind=="soldier"`（坐标/队伍/生出来自 `PosInfo`/`TeamInfo`/`LifeInfo`）；障碍 = `room.obstacles`（`AddObstacle` 顺序）；**`_spawn_position()` 与内核关卡生成器在联机分支里不再被调用** | 观测 |
+| "我是谁" | 服务端补了 `PlayerInfo{player_id, connection_id}`（抓包原文形状 `{"PlayerInfo":{"player_id":229,"connection_id":228}}`，逐字节测试）；拿不到时**降级**成"按 `TurnInfo` 的玩家假定"并写进状态行 | 逐位（报文）+ 观测（字段含义） |
+| 士兵死亡 | `LifeInfo{alive:false}` 与 `LifeQueuedDeath` **都收**；联机下阵亡者从绘制列表去掉（服务端也在 `Match::fire` 里 `retain` 掉） | 观测 |
+| 开火链 | `session.submit_function(pid, expr)` → `FunctionUpdateRequest`；`session.fire(pid)` → `FunctionFireRequest`；命中/换手/胜负全在服务端 | 观测 |
+
+**顺带修掉的一个真 bug（结论要保留）**：`FunctionUpdateRequest` 原来只写玩家的**第一条** `PlayerState`，
+于是"谁开火读谁的函数"永远读到默认值 `"0.00"` —— **客户端提交的函数从没真正生效过**
+（早期端到端只提交 `"0.00"`，所以看不出来）。判据：`src/game.rs::player_info_message` 与
+逐字节测试 `player_info_message_matches_the_captured_bytes`（当年那批逐轮日志已删，见 `docs/06` §24 的处置说明）。
+
+**档位**：观测（报文/字段），bug 是**逐位**（报文原文对拍）。
 
 ## 12. 开火表现与绘制
 
@@ -756,7 +813,7 @@
 
 ## 42. 逐轮"接线 / 接节点"记录 —— 已整体搬入 archive，这里只留索引
 
-- **结论**：§42–§51 的逐轮记录（"第 N 轮接了什么"）**不再属于本篇知识**：内容整体在 [`archive/156-client-rounds.md`](archive/156-client-rounds.md)，**编号不变**（外部既有引用照旧可解析）；本篇只保留仍然有效的结论（合流见 §15/§17/§21/§48/§52/§53）。
+- **结论**：§42–§51 的逐轮记录（"第 N 轮接了什么"）**不再属于本篇知识**：内容整体在 `docs/16` §42，**编号不变**（外部既有引用照旧可解析）；本篇只保留仍然有效的结论（合流见 §15/§17/§21/§48/§52/§53）。
 - **证据**：`python3 tools/check_doc_refs.py` 对 §42–§51 的引用走 archive 后缀解析。
 - **档位**：—
 ## 43. 把原版视图脚本换进 `client/`：换 24 个 / 跳 15 个

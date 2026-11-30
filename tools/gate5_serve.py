@@ -166,7 +166,7 @@ def serve(conn, addr, args, stats):
     else:
         log({'type': 'no_client_frame', 'note': '客户端没说第一句，主动发 NewConnection'})
 
-    # ② 握手 7 条（顺序照 docs/archive/33 §1）+ ConnectedToServer
+    # ② 握手 7 条（顺序照 `docs/09` §3）+ ConnectedToServer
     hs = [
         ('NewConnection', {'connection_id': conn_id}),
         ('TurnModeInfo', {'turn_mode': 'SequentialTurns'}),

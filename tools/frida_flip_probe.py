@@ -662,7 +662,7 @@ def extract(specs, out_path, notes=None, repro=None):
                          '(3/4/5 soldiers + a Bot) had none either.'),
         'how_to_make_flip1': {
             'summary': ('flip comes from the **team** (graphwar_turn_manager::Team::flip: Team1 x<=0 -> flip=0, '
-                        'Team2 x>=0 -> flip=1; docs/archive/105-team-sides.md). In campaign the player is '
+                        'Team2 x>=0 -> flip=1; `docs/10` §10). In campaign the player is '
                         'always Team1, so our own shots are flip=0. **The Bot is Team2** => the shot the Bot '
                         'fires right after ours is the flip=1 sample: enter a campaign level that HAS an '
                         'opponent and just wait for its turn.'),

@@ -22,7 +22,7 @@ extends SceneTree
 ##    `set_entity_dead_ticks` 走；
 ## 6. 进树之后 `_ready` / `_process` / `resized` **真的被引擎调到**，尺寸变了会重摆；
 ## 7. **准备圈真的发出去了**（§50）：`set_ring()` 之后每次 `_draw` 发 **3 条 `draw_arc` +
-##    3 个 `draw_polygon`**，逐条对 `docs/archive/140-plane-visual.md` §2 的立即数
+##    3 个 `draw_polygon`**，逐条对 `docs/16` §12 的立即数
 ##    （半径 = `pos_radius×1.5×k`、起止角 `A_i ∓ H`、10 折点、线宽 0.3、关 AA、
 ##    中分角 2π/3 与 4π/3、箭头尖端在 `r`、底边在 `r+0.5`、张 12°），
 ##    **关掉准备态（`clear_ring`）之后一条都不发**；
@@ -59,7 +59,7 @@ const W := 500.0
 const H := 300.0
 const TEAM_COLOR := 0xff
 
-## 准备圈那几条**立即数**（`docs/archive/140-plane-visual.md` §2，逐条 objdump 得来的）。
+## 准备圈那几条**立即数**（`docs/16` §12，逐条 objdump 得来的）。
 ##
 ## ```text
 ## 0x19f620 = 120.0                     A0 = V/120

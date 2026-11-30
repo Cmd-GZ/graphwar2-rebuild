@@ -2,9 +2,9 @@
 
 > **规则**：根目录只放**长期有效的知识**（一屏能看完的索引 + 主题文档）。
 > 篇数**现算**：`ls docs/*.md | wc -l`（本页只承诺「结构」不承诺条数，同一规矩见 `AGENTS.md` 的目录一节）。
-> 2026-11-30 起**一次性审计记录不再入库**（变更记录归 `git log`）：那 7 篇里仍然通用的判据已固化进
-> [`06`](06-verification.md) §187，结论已并入各主题文档 —— 搬迁映射见 [`MIGRATION.md`](MIGRATION.md) §3b。
-> 历史、已推翻的结论、过程档案全在 `archive/`；每篇归档的原因写在 [`MIGRATION.md`](MIGRATION.md)。
+> **2026-11-30 起**：①**一次性审计记录不再入库**（变更记录归 `git log`）：那 7 篇里仍然通用的判据已固化进
+> [`06`](06-verification.md) §187，结论已并入各主题文档；②原 `docs/archive/`（140 篇逐轮变更记录）**整批删除**。
+> 两条的处置映射见 [`MIGRATION.md`](MIGRATION.md) §3b（现在只是一份历史台账），删除理由见 [`archive/README.md`](archive/README.md)。
 > **四档证据标记**的定义在 [`06-verification.md`](06-verification.md) §1。
 
 ## 先读这三篇
@@ -83,13 +83,15 @@
 | [guide/08-回放格式.md](guide/08-回放格式.md) | gzip+JSONL、录什么/何时落盘、怎么用语料复现一局、冻结语料纪律 |
 | [guide/bot-行为说明.md](guide/bot-行为说明.md) | bot 一回合都干了什么（单篇，观测为主） |
 
-## 过程档案（`archive/`：逐轮过程数据；**结论不在这里**，索引在对应主文档）
+## 历史：逐轮变更记录（**已删除**，历史在 `git log`）
 
-| 文件 | 里面是什么 |
+> 2026-11-30 起本仓库不再保存"某一轮做了什么/当轮读数是多少"。原来占 2.8 MB 的三份逐轮日志
+> （`docs/06` §24–§43、`docs/16` §42–§51、`docs/02` §34–§40 的明细）**连同其余 137 篇一起删除**，
+> 只把结论留在对应正文档里（三处索引节改写成了「已删除，历史见 `git log`」+ 结论提要）。
+
+| 想找什么 | 现在读哪里 |
 |---|---|
-| [155-round-log.md](archive/155-round-log.md) | `docs/06` **§24–§43** 的逐轮归因日志（2026-11-08 原样搬迁，节号不变） |
-| [156-client-rounds.md](archive/156-client-rounds.md) | `docs/16` **§42–§51** 的逐轮"接线 / 接节点"记录（同上） |
-| [157-name-matching.md](archive/157-name-matching.md) | `docs/02` **§34–§40** 的名字匹配三表过程记录（同上） |
-
-> 搬迁口径（哪几节、逐字自证命令与 md5）见 [`MIGRATION.md`](MIGRATION.md) §3b；
-> 三份的入口分别在 [`06`](06-verification.md) §24、[`16`](16-client.md) §42、[`02`](02-module-map.md) §34。
+> 篇数**现算**：`ls docs/*.md | wc -l`（本页只承诺「结构」不承诺条数，同一规矩见 `AGENTS.md` 的目录一节）。
+> **2026-11-30 起**：①**一次性审计记录不再入库**（变更记录归 `git log`）：那 7 篇里仍然通用的判据已固化进
+> [`06`](06-verification.md) §187，结论已并入各主题文档；②原 `docs/archive/`（140 篇逐轮变更记录）**整批删除**。
+> 两条的处置映射见 [`MIGRATION.md`](MIGRATION.md) §3b（现在只是一份历史台账），删除理由见 [`archive/README.md`](archive/README.md)。

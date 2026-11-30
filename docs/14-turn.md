@@ -6,17 +6,17 @@
 >
 > **本篇合并自**：
 
-| 原文件 | 内容 | 归档 |
+| 原文件（已删） | 内容 | 现在读哪一节 |
 |---|---|---|
-| `35-tick-clock.md` | 60 ticks/秒（113 个真实样本） | [`archive/35-tick-clock.md`](archive/35-tick-clock.md) |
-| `41-turn-state-machine.md` | 6 状态 7 事件，13 次迁移 | [`archive/41-turn-state-machine.md`](archive/41-turn-state-machine.md) |
-| `42-end-of-turn.md` | `end_of_turn_tick` = 回合截止时刻 | [`archive/42-end-of-turn.md`](archive/42-end-of-turn.md) |
-| `44-destroy-delay.md` | `DestroyObstacle` 延迟 ≈165 tick | [`archive/44-destroy-delay.md`](archive/44-destroy-delay.md) |
-| `45-turn-count-and-ending.md` | `TurnCountInfo` / `EndingGame` | [`archive/45-turn-count-and-ending.md`](archive/45-turn-count-and-ending.md) |
-| `86-simultaneous-turns.md` | 同时回合制的击杀结算顺序 | [`archive/86-simultaneous-turns.md`](archive/86-simultaneous-turns.md) |
-| `141-sim-turns.md` | 同时回合制三段流程 / 广播分组 / 对拍 | [`archive/141-sim-turns.md`](archive/141-sim-turns.md) |
-| `117-server-wiring.md` | 服务端接线：射手轮转 + 按士兵 AI 进化 | [`archive/117-server-wiring.md`](archive/117-server-wiring.md) |
-| `13-turns.md` | 转发页（正文早已在 `archive/13-turns.md`，事实并入 `02` §13.3） | — |
+| `35-tick-clock.md` | 60 ticks/秒（113 个真实样本） | `docs/14` §1 |
+| `41-turn-state-machine.md` | 6 状态 7 事件，13 次迁移 | `docs/14` §2 |
+| `42-end-of-turn.md` | `end_of_turn_tick` = 回合截止时刻 | `docs/14` §3 |
+| `44-destroy-delay.md` | `DestroyObstacle` 延迟 ≈165 tick | `docs/14` §4 |
+| `45-turn-count-and-ending.md` | `TurnCountInfo` / `EndingGame` | `docs/14` §5 |
+| `86-simultaneous-turns.md` | 同时回合制的击杀结算顺序 | `docs/14` §6 |
+| `141-sim-turns.md` | 同时回合制三段流程 / 广播分组 / 对拍 | `docs/14` §7 |
+| `117-server-wiring.md` | 服务端接线：射手轮转 + 按士兵 AI 进化 | `docs/14` §8 |
+| `13-turns.md` | 转发页（正文早已在 `docs/02` §13，事实并入 `02` §13.3） | — |
 
 报文**顺序**与事件枚举在 [`07-protocol.md`](07-protocol.md)；射手由谁定（AI 不选）在
 [`13-ai.md`](13-ai.md) §8.4；轮转的内核实现见本文 §8。证据标记沿用四档。
@@ -380,7 +380,7 @@ Timer1m → Timer2m → Timer3m → Timer5m → TimerInf → Timer30s → (回�
 | 6 | 弹丸飞行速度 | 只知道中位 ≈0.29 单位/tick（p10~p90 0.255~0.300）；**排序不需要它**，只有"绝对时刻"才需要 | **推断** |
 | 7 | `active_tick` 的取值 | 观测到"同批所有发相同"，但绝对值来自哪个时钟没解；实现里用 `now_tick` | **推断** |
 | 8 | 回合开头那两条 `FunctionInfo("", null) × 全部士兵` 与 `TurnCountInfo` | 只观测到形状，没有发射器；本轮**没有实现**（不在批窗口内，不影响对拍口径） | **未知** |
-| 9 | ~~`DiffEq` 模式的同时回合制~~ **已结（2026-11-08，`archive/155-round-log.md` §33）** | 原文写「`Match::fire_batch` 与 `fire` 一样硬编码 `Mode::Normal`；515 个 DiffEq 批本轮仍未覆盖」。**该缺口已补**：`Match` 有了 `function_mode`（`FunctionModeInfo`(46) 的落值对象，开火时现读），`fire_functions` / `execute_results` 按 `sampling_mode()` 选采样器与文本规则。DiffEq 515 批 / 550 发现在**在分母里**：两条路径逐位对拍 550/550 全同；对回放内容 `batch` 轴 288 / 515 批（55.9%）。剩下的 227 批不是模式问题（`archive/155-round-log.md` §33.4） | **观测 + 逐位**（`archive/155-round-log.md` §33） |
+| 9 | ~~`DiffEq` 模式的同时回合制~~ **已结（2026-11-08，`docs/06` §24）** | 原文写「`Match::fire_batch` 与 `fire` 一样硬编码 `Mode::Normal`；515 个 DiffEq 批本轮仍未覆盖」。**该缺口已补**：`Match` 有了 `function_mode`（`FunctionModeInfo`(46) 的落值对象，开火时现读），`fire_functions` / `execute_results` 按 `sampling_mode()` 选采样器与文本规则。DiffEq 515 批 / 550 发现在**在分母里**：两条路径逐位对拍 550/550 全同；对回放内容 `batch` 轴 288 / 515 批（55.9%）。剩下的 227 批不是模式问题（`docs/06` §24） | **观测 + 逐位**（`docs/06` §24） |
 
 ---
 
@@ -778,8 +778,8 @@ Ghidra 签名：undefined FUN_004db3e0(long param_1, undefined4 param_2, undefin
 
 ## 11. `graphwar_game_state_manager.rs`：45 个可归属函数 ↔ 地址 ↔ 我方实现
 
-> **本节解决什么问题**：对局状态机（[`docs/archive/41`](archive/41-turn-state-machine.md)）、回合计数与结束（[`docs/archive/45`](archive/45-turn-count-and-ending.md)）、
-> 同时回合制（[`docs/archive/86`](archive/86-simultaneous-turns.md)/[`docs/archive/141`](archive/141-sim-turns.md)）、胜负判定（`docs/150`）这四件事早就逐位对拍过，
+> **本节解决什么问题**：对局状态机（`docs/14` §2）、回合计数与结束（`docs/14` §5）、
+> 同时回合制（`docs/14` §6/`docs/14` §7）、胜负判定（`docs/150`）这四件事早就逐位对拍过，
 > 但实现一直按"运行实体 / 迁移表"摊在 `src/game.rs` 与 `src/turnstate.rs` 两个文件里，
 > **不是原版的函数边界**。本节把 45 个原版函数逐个落到地址上，说明分别对应我方哪段代码，
 > 并把能补的补掉（`docs/02` §17.4 把这两个文件登记为"混装（待拆）"）。
@@ -852,7 +852,7 @@ Ghidra 签名：undefined FUN_004db3e0(long param_1, undefined4 param_2, undefin
 | 26 | `set_player_num_soldiers` | `0x476320` | 400 | 460 | 唯一 | 转调 `add_soldier_to_player` / `remove_soldier_from_player`（370–371） | 未实现 |
 | 27 | `request_axis_mode_change` | `0x4764b0` | 320 | 380 | 唯一 | 写轴模式 + 一条 info（393–395） | 未实现（`RoomState.axis_mode` 是静态串） |
 | 28 | `request_time_mode_change` | `0x4765f0` | 320 | 384 | 唯一 | 同上（426–428） | 未实现（`time_mode` 是 `begin_turn` 入参） |
-| 29 | `request_turn_mode_change` | `0x476730` | 256 | 332 | 唯一 | `TurnManager::get_turn_mode` + `set_turn_mode`（415–417） | 未实现（[`docs/archive/117`](archive/117-server-wiring.md) §6：写死 `SequentialTurns`） |
+| 29 | `request_turn_mode_change` | `0x476730` | 256 | 332 | 唯一 | `TurnManager::get_turn_mode` + `set_turn_mode`（415–417） | 未实现（`docs/14` §8：写死 `SequentialTurns`） |
 | 30 | `remove_soldier_from_player` | `0x476830` | 496 | 528 | 唯一 | 544–559 | 未实现 |
 | 31 | `handle_entity_removed_event` | `0x476a20` | 1824 | 1648 | 唯一 | `get_alive` + `get_position` + **`fire_functions`**（1064–1086） | 部分：死亡落地在 `execute_results` 尾部 |
 | 32 | `handle_new_connection_event` | `0x477140` | 720 | 740 | 唯一 | 1031–1048 | 未实现 |
@@ -875,7 +875,7 @@ Ghidra 签名：undefined FUN_004db3e0(long param_1, undefined4 param_2, undefin
 
 ### 11.3 `handle_tick`：回合超时的**检测点**在这里
 
-[`docs/archive/117`](archive/117-server-wiring.md) §6 记着"回合超时的**检测**没有证据"。现在有了：检测就在 `0x470840`。
+`docs/14` §8 记着"回合超时的**检测**没有证据"。现在有了：检测就在 `0x470840`。
 这个函数干三件事，第三件是回 `Setup`：
 
 ```text
@@ -892,7 +892,7 @@ Ghidra 签名：undefined FUN_004db3e0(long param_1, undefined4 param_2, undefin
                      → [self+0xc0] = 0; state = 1 (Setup); 推一条事件
 ```
 
-② 判的是**时钟**，不是"谁按了按钮"：`end_of_turn_tick`（[`docs/archive/42`](archive/42-end-of-turn.md) 的回合截止时刻）
+② 判的是**时钟**，不是"谁按了按钮"：`end_of_turn_tick`（`docs/14` §3 的回合截止时刻）
 一到，就把当前回合士兵已提交的函数打出去 —— 也就是**超时即按已提交内容结算**。
 它有三个合取项（状态 / 截止 tick / `[+0x11c]`），一项都不能省。
 
@@ -901,7 +901,7 @@ arm64 侧的偏移与 x86 完全一致，可以互相印证（`0x4a6bd0 ldrb w8,
 
 落成代码：`turnstate::should_auto_fire(state, now_tick, end_of_turn_tick, waiting)`（纯函数，
 真值表在 `tests/graphwar_game_state_manager.rs`）。**没有接线**：`Match` 上没有 `[+0x11c]`
-那一位，开火仍由调用方在收集阶段决定（[`docs/archive/117`](archive/117-server-wiring.md) §6 的其余两条尾巴不受影响）。
+那一位，开火仍由调用方在收集阶段决定（`docs/14` §8 的其余两条尾巴不受影响）。
 
 ③ 那一对 `[+0xc0]`/`[+0xc4]` 与 `set_turn_limit` 写的 `[+0xc8]`/`[+0xcc]` 是**两对**不同字段
 （前者只在这条分支里读，写点还没找到）⇒ ③ 的**语义仍是推断**，只记结构，不实现。
@@ -969,7 +969,7 @@ x86 上只剩 `set_turn_limit`（`0x472400`，112 字节）：
 ```
 
 ⇒ 它是 **(标志, 上限)** 两个 u32 的 setter，报文里只出现 `turn_limit` 一个字段
-（语料 21 条全是 `{"TurnLimitInfo":{"turn_limit":N}}`，[`docs/archive/123`](archive/123-target-reset.md) §5.1）。
+（语料 21 条全是 `{"TurnLimitInfo":{"turn_limit":N}}`，`docs/15` §4）。
 
 **两侧一起看就闭环了**（arm64 的字段偏移与 x86 相同）：
 
@@ -1057,7 +1057,7 @@ nm -C -S --defined-only .rea-work/apk/arm64/lib/arm64-v8a/libgraphwarrust.so | g
 
 ## 12. 挖洞点 = 爆炸点（`DestroyObstacle` 的位置语义）
 
-> 这一节回答 `archive/155-round-log.md` §24.7 那根"挖洞点轴"的机制问题
+> 这一节回答 `docs/06` §24 那根"挖洞点轴"的机制问题
 > （`dispatch/14-hole-axis`）：延迟段 291 个可比批里我方只有 66 个命中，225 个不命中，
 > 其中 **200 例"我方这个点在该回放的任何 `DestroyObstacle` 里都不存在"**。
 > **结论：一根坐标轴的问题，不是机制分叉** —— 我方拿"采样停点"当挖洞点，
@@ -1094,7 +1094,7 @@ x 相同（都是 `end_x`），y 差 8e-5。原因是修正文本里的常数**�
 
 ### 12.2 200 例的四类分桶（互斥，加总 == 200）
 
-口径与 `archive/155-round-log.md` §24.7 完全一致（`bit_exact_attrib.py` 的
+口径与 `docs/06` §24 完全一致（`bit_exact_attrib.py` 的
 `destroy_checked / destroy_ok`，逐文件重置、点按 `repr` 逐位比）。
 分母：225 个不命中批 = **25 例末位差（0 < d ≤ 1e-12，不算"点位不存在"）** + **200 例**。
 
@@ -1188,7 +1188,7 @@ d) 的子因（同一套工具输出）：
 0x472d19  call 0x3f20f0              ; ObstacleManager::queue_destroy_obstacle
 ```
 
-> ⚠️ 这里顺带改正 `archive/155-round-log.md` §24.6(b) 的一处读法：那个魔术数
+> ⚠️ 这里顺带改正 `docs/06` §24 的一处读法：那个魔术数
 > `0x88888889 / shr 0x24` 是**除以 30**，不是除以 60（0..20000 逐个验过，只有 30 全对）。
 > 该式同时用在死亡块（`0x472aad`）和挖洞块上，即两处 tick 都是
 > `[模块+0x58] + X/30 + 60`；`X` 与 `[模块+0x58]` 的语义**本轮未定**（见 §12.6）。
@@ -1254,7 +1254,7 @@ d) 的子因（同一套工具输出）：
 |---|---|---|---|
 | 1 | 挖洞事件（判别值 `0x8000…0`）的**生产者** | 顺着事件队列的 `Vec` 写入点反查（`calculate_paths` 一侧），或 frida 在 `0x472c61` 断点抓一次真实撞障碍的记录 | **未知** |
 | 2 | `tick = [模块+0x58] + X/30 + 60` 里三项的语义（尤其 `X` 是点序号、距离还是时间） | 同一批里同时抓到 `active_tick`、`ExplosionEffect.start_tick`、`DestroyObstacle` tick 三者 + 该发点数 | **未知**（`DelayDestroy = 165` 仍是抓包经验值） |
-| 3 | d2/d3 那 8 例的边界差 | 逐像素掩膜对照（[`docs/archive/142`](archive/142-diff-converge.md) §4 的 ring/fill 工具） | **未知** |
+| 3 | d2/d3 那 8 例的边界差 | 逐像素掩膜对照（`docs/06` §21 的 ring/fill 工具） | **未知** |
 | 4 | 反方向（回放挖了、我方没撞） | 本轴只比"我方 blocked 且有销毁点"的批；反向要先有"漏挖"的探针 | **未知** |
 
 ### 12.7 复现（三份产物 + 三条命令）
@@ -1285,7 +1285,7 @@ python3 tools/hole_axis_attrib.py --conv $OUT/conv.jsonl --hole $OUT/hole.jsonl 
 ## 13. 挖洞事件的生产者与"2 条"的机制（2026-11-07，`dispatch/17` 收尾 §12 的三个未知）
 
 §12.6 记了四个未知，本节关掉前三个的一半，其余维持**未知**并写清缺什么。地址与逐指令证据全在
-[`155`](archive/155-round-log.md) §30，这里只补 §12 没说的三句：
+`docs/06` §24，这里只补 §12 没说的三句：
 
 1. **谁发 `DestroyObstacle`**：唯一生产者是 `GraphwarObstacleManager::destroy_obstacle`（x86
    `0x3f1b30`，tag **41**，push 在 `0x3f1c17`）；`§12.4` 记的 `queue_destroy_obstacle`
@@ -1306,7 +1306,7 @@ python3 tools/hole_axis_attrib.py --conv $OUT/conv.jsonl --hole $OUT/hole.jsonl 
 ## 14. 带障碍的真的对局跑通了：挖洞点 = 截断点数组的**末点**；"两条报文"来自两个 `ObstacleManager`（2026-11-07，`dispatch/27`）
 
 > 本节只补 §12 / §13 的**机制**，全部细节（下断地址、实参、位模式、复跑命令）在
-> [`155`](archive/155-round-log.md) §36。样本
+> `docs/06` §24。样本
 > [`fixtures/obstacle_destroy_pairs.jsonl`](../fixtures/obstacle_destroy_pairs.jsonl)（8 条，文本）。
 > 等级：**观测**（真游戏 campaign `Level 2` 里 8 炮全部撞障碍）。
 

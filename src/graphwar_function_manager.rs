@@ -76,7 +76,7 @@
 //! | `+0x18` | `RawTable.items` | 同上 |
 //! | `+0x20` | `RandomState`（16 B） | `lea rdi, [r15+0x38]` = `&hasher`（`H` 前缀的 `hash_one` 调用点） |
 //!
-//! 值类型 `FunctionState` 的**大小**可由 bucket 步长反推：`docs/16-client.md` §42.2 已测得
+//! 值类型 `FunctionState` 的**大小**可由 bucket 步长反推：第 42.2 节那次逐轮实测（该记录已删，历史见 git log）测得
 //! bucket 步长 **`0x78` = 120**，而 `(u32, FunctionState)` 的 `size` = `align_up(8 + S, 8)` ⇒
 //! `S ∈ {112}`（`S` 含 `f64`/`Vec`，`align = 8`，故必须是 8 的倍数）⇒ **112 字节（`推断`）**。
 //! 缺的证据：`GraphwarFunctionData` 里没有一处把 112 字节整体 `memcpy`/`drop`，
@@ -175,7 +175,7 @@ use crate::Token;
 /// 只做到两件事：**大小 112 字节**（`推断`：由 bucket 步长 `0x78` = `align_up(8 + S, 8)` 且
 /// `S` 含 `f64`/`Vec`（`align = 8`，故 `S` 是 8 的倍数）反推），以及它是 `HashMap` 的值。
 ///
-/// 已知的三个字段位置（`docs/16-client.md` §42.2，`观测`，相对**值**起点）：
+/// 已知的三个字段位置（原第 42.2 节逐轮实测，`观测`，相对**值**起点；该记录已删，历史见 git log）：
 /// `+0x50` 与 `i64::MIN` 比较（`Option`-like）、`+0x70` 判别值 `== 1`、
 /// `+0x74` 是 `u32` 的 `active_tick`、`+0x58`/`+0x60` 是点数组的 `ptr`/`len`。
 /// 本类型故意**不给字段名**（按 `AGENTS.md` §0 第 3 条，宁少不猜）。

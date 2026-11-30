@@ -17,9 +17,9 @@
 > ① **`dispatch/` 不在本仓库**：`dispatch/NN-*.md` 是当轮任务书，每次合并后都从 master 移除
 > （最近一次 `ee41ff23`）。本文件 9 处「任务书：`dispatch/…`」已去掉链接、只留**轮次标识**；
 > 要看原文得找回对应分支/历史，**它不是可点的证据**。
-> ② **逐轮日志已搬走（2026-11-08）**：§24–§43 现在在 [`archive/155-round-log.md`](archive/155-round-log.md)
-> （内容未改、节号不变），那里面每个数字都带轮次日期，是**当轮读数**，不是现行基线；本文件 §24 只留索引。
-> 现行值只看 `fixtures/guardrails.json` 与 `docs/HANDOVER.md` §1.3
+> ② **逐轮日志已删除（2026-11-30）**：原 §24–§43 是**逐轮变更记录**（每个数字都带轮次日期、是当轮读数），
+> 已随 `docs/archive/` 整批删除，历史在 `git log`；本文件 §24 只留「处置 + 结论提要」，结论都已重写进 §25 之后的新节。
+> 现行值只看 `fixtures/guardrails.json` 与 `docs/HANDOVER.md` §0.0.0.2
 > （2026-11-08：内容 647 / 647 / 633，种类序列 1075 / 1075 / 1075，死亡 366/385，挖洞 207/294）。
 
 
@@ -111,15 +111,15 @@
 - **证据**：方法＝用 `analysis/relocs.pkl`（`R_X86_64_RELATIVE`：槽位 → 目标地址）反查指针槽，再用 capstone 交叉引用找"谁引用这个槽"；工具 `tools/ptr_slots.py <vaddr>`。观测结果：`calculate_path` `0x3c2530` 的槽被 `0x3c2bc0` 与 `0x3e2830`（`graphwar_target_manager.rs`）间接调用；`shot_calculator` `0x3c2bc0` 的槽被 `0x470eb0`（`graphwar_game_state_manager.rs`）与 `0x51a750`（`graphwar_function_evolutionator.rs`）间接调用；`mask_test` `0x4f15b0` **无指针槽**，调用者全是直接调用。
 - **档位**：观测。
 - **两条推断的现状**：`function_evolutionator` "模拟开火"（拿到整个开火结算函数）⇒ ✅ **成立**（AI 把候选函数当一次真实射击跑）；`target_manager` 也算曲线 ⇒ 🔶 **仍未验证**（该模块本身未解，`docs/02-module-map.md` §13.4）。
-- **方法学结论**（已写进 `docs/00-status.md` §6）：只看直接调用会以为某函数是死代码；补法是重定位表反查指针槽 → 交叉引用找使用者；**仍有盲区** —— 经寄存器/结构体字段传递的函数指针（非静态槽位）看不到 ⇒ 任何"没有被调用"的判断必须写成"**未观测到调用**"。全文：`docs/archive/11-dispatch.md`。
+- **方法学结论**（已写进 `docs/00-status.md` §7）：只看直接调用会以为某函数是死代码；补法是重定位表反查指针槽 → 交叉引用找使用者；**仍有盲区** —— 经寄存器/结构体字段传递的函数指针（非静态槽位）看不到 ⇒ 任何"没有被调用"的判断必须写成"**未观测到调用**"。全文：`docs/06` §12。
 
 ## 13. 活体 oracle：frida 注入真游戏进程（原 `20`）
 
 - **结论**：手段谱系的分水岭 —— 静态反编译只能答"代码长什么样"，unicorn 只能答"**纯函数**返回什么"，**frida 注入运行中的游戏**能答"内部函数实际返回什么、实际被调用多少次"（代价：需要先造出合法 Rust 对象才能传复杂参数）。
 - **证据**：工具 `tools/frida_live.js` —— `node tools/frida_live.js modules`；`node tools/frida_live.js call <rva-hex> <ret-type> [arg-type:value,...]`。`rva` 用**虚地址**（`base + rva`）；Ghidra 地址与虚地址差 `0x100000`（`FUN_00a302b0` ↔ 虚地址 `0x9302b0`）。实测真进程内：模块基址 `0x7f44e1e00000`、`size` 10241312。
 - **档位**：观测（真进程实测）。
-- **否证**：`0x9302b0` 的旧读法两错 —— `docs/archive/08-plane.md` 早先说它是 `round`（错），后按掩膜反推说"截断"；**活体调用定案 `floor`**（`2.7→2`、`-2.7→-3`、`8.718→8`）。对光栅化没有影响（输入是 `sqrt(...) ≥ 0`，`floor` 与向零截断等价），像素结论仍成立，但**函数身份必须写准**。
-- **边界**：能 —— 标量参数调任意内部函数、读返回值、枚举模块、读写内存、hook 看调用序列；不能 —— 直接构造 `Arc`/`Vec`/`StringName` 当参数；headless 无输入 ⇒ 光有注入能力**驱动不了对局**（由 §14 的 harness 解决）。环境坑：REA 自带 frida 报 `Could not locate the bindings file`（npm `allowScripts` 拦了安装脚本，`npm install-scripts approve frida` + `npm rebuild frida` 修）；REA 的 MCP 进程会缓存启动时的失败 ⇒ 绕过 REA 直接用 frida 的 Node API；**每次 bash 调用是独立 PID 命名空间** ⇒ 必须 spawn 模式（frida 自己拉起游戏再从同一进程树 attach）。原文：`docs/archive/20-live-oracle.md`。
+- **否证**：`0x9302b0` 的旧读法两错 —— `docs/08-plane.md` 早先说它是 `round`（错），后按掩膜反推说"截断"；**活体调用定案 `floor`**（`2.7→2`、`-2.7→-3`、`8.718→8`）。对光栅化没有影响（输入是 `sqrt(...) ≥ 0`，`floor` 与向零截断等价），像素结论仍成立，但**函数身份必须写准**。
+- **边界**：能 —— 标量参数调任意内部函数、读返回值、枚举模块、读写内存、hook 看调用序列；不能 —— 直接构造 `Arc`/`Vec`/`StringName` 当参数；headless 无输入 ⇒ 光有注入能力**驱动不了对局**（由 §14 的 harness 解决）。环境坑：REA 自带 frida 报 `Could not locate the bindings file`（npm `allowScripts` 拦了安装脚本，`npm install-scripts approve frida` + `npm rebuild frida` 修）；REA 的 MCP 进程会缓存启动时的失败 ⇒ 绕过 REA 直接用 frida 的 Node API；**每次 bash 调用是独立 PID 命名空间** ⇒ 必须 spawn 模式（frida 自己拉起游戏再从同一进程树 attach）。原文：`docs/06` §13。
 
 ## 14. 原版游戏 harness：从"不可达"到"能开一局"（原 `21` → `22`）
 
@@ -128,23 +128,23 @@
 - **档位**：观测（真机运行）。
 - **被否证的五条**（负结果，仍有价值）：① 从 GDScript 调原版逻辑 —— 原扩展只注册 12 个类、25 个方法且几乎全是 UI 回调（`AxisDrawer`/`EffectDrawer`/`GraphwarLanVBox`/`GraphwarLongPressAnimation` **零方法**），玩法逻辑不对外；② 真游戏 headless 观察 —— 停在主菜单，12 个关键函数 hook 8 秒**全部零调用**（`calculate_path`/`parse_function`/`eval`/`rasterize`/`point_test`/`mask_ctor`/`turn_a`/`turn_b`/`life_entry`/`shot_calc`/`levelgen_a`/`levelgen_b`）；③ 用原始场景自建 harness —— AdMob 原生插件缺失（`Ad_holder.gd` 解析失败 ⇒ `play_screen` 连带失败）+ 包里只有 `.import`/`.ctex`、源 `.svg` 不在包内；④ `ClassDB.instantiate("GraphwarRootNode")` —— 根节点自己就要拉起整条 UI 场景，无资源时 panic `failed to load resource at 'res://axis_option_0.svg'`；⑤ 补桩 + 占位资源 —— 资源障碍解除但卡在 `Ad_holder.gdc` 改不动（**正解是替换**）。当时那句"玩法逻辑没有可复现的真值来源"**已作废**。
 - **按钮链路**（枚举摸出来的）：`MainMenu <...>/VBoxContainer2/LocalButton`(Battle) → `LanLobby <...>/CreateButton`(Create Game) → `GameSetup <...>/OptionsContainer/AddBotButton` → `AddBotPopUp <...>/AddBotButton`(选难度) → `GameSetup <...>/StartButton`(Start)；按完 `ScreensControl` 的可见子节点从 `GameSetup` 变成 **`PlayScreen`**。**坑**：`AddBotPopUp` 打开时会挡住 Start；不加 Bot 直接 Start **静默无操作**（不报错、也不切屏）。
-- **玩法函数确实在跑**（`tools/hook_live_game.js`）：默认回合时限太长时 Bot 不动手（45 秒里 `shot_calc`/`calculate_path` 都是 0）；在 GameSetup 先按 `TurnTimeButton` 两次、再按 `TurnModeButton` 把节奏调快，60 秒内得到完整覆盖 `shot_calc` 159 / `calculate_path` 159 / `parse_function` 66 / `turn_a` 2075 / `turn_b` 2085 / `life_entry` 12 / `levelgen` 1+1 ⇒ 开火链路（解析 → 采点 → 结算）在真实对局里被完整执行 159 次。原文：`docs/archive/21-oracle-limits.md`、`docs/archive/22-live-game-harness.md`。
+- **玩法函数确实在跑**（`tools/hook_live_game.js`）：默认回合时限太长时 Bot 不动手（45 秒里 `shot_calc`/`calculate_path` 都是 0）；在 GameSetup 先按 `TurnTimeButton` 两次、再按 `TurnModeButton` 把节奏调快，60 秒内得到完整覆盖 `shot_calc` 159 / `calculate_path` 159 / `parse_function` 66 / `turn_a` 2075 / `turn_b` 2085 / `life_entry` 12 / `levelgen` 1+1 ⇒ 开火链路（解析 → 采点 → 结算）在真实对局里被完整执行 159 次。原文：`docs/06` §14、`docs/06` §14。
 
 ## 15. 用真实对局做验证与取证（原 `23`、`26`）
 
 - **结论**：拿真实对局做真值**可行**：采样器在真实对局里**逐点一致 69/69**。
 - **证据**：`tools/capture_path.js`（frida 拉起 harness 并自动开局，在 `calculate_path` 虚地址 `0x3c2530` 上挂钩）—— **onEnter** 读 `rdi` 输出 Vec、`rsi` tokens Vec、`rdx` flip、`rcx` ode、`xmm0/1/2` = `x0`/`y0`/`step`；**onLeave** 读输出 Vec（`cap,ptr,len`）里的点序列，每点 16 字节 `f64 x, f64 y`；token 按 `{u64 tag, f64 value}` 共 16 字节解析。产物 `.rea-work/captured_path.json`（已失效，数字以此处为准）：两次调用都是真游戏 69 点 / 我方 69 点逐点一致，`x0=9.175978751627657 y0=-2.447450870359054 step=0.5 flip=True ode=False tokens=3`。
 - **档位**：观测（真机单次运行）；算法在此参数下逐位。
-- **边界**（必须一起读）：① 抓到的 `step=0.5` **不能**推出"实况步长是 0.5" —— 实况是 **0.01**（服务端常量 `0x3f847ae147ae147b`）；抓样来自我方 harness，可能不走服务端配置分支，**为何是 0.5 仍未查**；⇒ 这条 69/69 只证明"`step=0.5` 下算法逐点一致"，**不覆盖实况 0.01**，0.01 的证据在 oracle 24/24（`docs/archive/91` §8）与 82 发停点对照（`docs/archive/86` §2.0/§14）。② 士兵坐标是**连续值**（不是整点），与"换算成像素才取整"一致。
+- **边界**（必须一起读）：① 抓到的 `step=0.5` **不能**推出"实况步长是 0.5" —— 实况是 **0.01**（服务端常量 `0x3f847ae147ae147b`）；抓样来自我方 harness，可能不走服务端配置分支，**为何是 0.5 仍未查**；⇒ 这条 69/69 只证明"`step=0.5` 下算法逐点一致"，**不覆盖实况 0.01**，0.01 的证据在 oracle 24/24（`docs/04` §9）与 82 发停点对照（`docs/14` §6/§14）。② 士兵坐标是**连续值**（不是整点），与"换算成像素才取整"一致。
 - **开火结算与生命只到形态、未成规格**：`tools/capture_args.js` 抓 `shot_calc`（159 次/局）—— 调用前 `rdi` Vec `[cap=3, ptr, len=3]`、调用后 `[cap=8, ptr(新), len=5]`，`xmm0=0.5`（就是 step）、`xmm1=xmm2=0`；`life_entry`（12 次/局）—— `rdi` 固定上下文指针（12 次相同）、`rsi` = 230/231/233/234（士兵 id 之类）、`rdx=1, rcx=0`。⇒ `shot_calc` 是"往事件表里追加"的形态，但每个元素的字段布局**没解**；12 个样本不足以推出伤害/死亡规则。**档位：观测（形态）/ 未知（规则）。**
 - **harness 当玩家用**：进对局按上节按钮链路；开火按钮 `PlayScreen/.../RightControls/HBoxContainer/FireContainer/FireButton`（对局开始后 `FireContainer` 有 2 个子节点 `ClipButton` + `FireButton`），`emit_signal("pressed")` 就能**真的开火**（协议里出现 `{"FunctionFireRequest":{"player_id":229}}`）；函数输入节点用 `find_children("*", "GraphwarFunctionInput", true, false)` 找到唯一一个。
 - **仍卡住的一条**：想让玩家提交**非空函数**，试过 `fi.on_text_change("0")` / `on_text_submitted("0")` / `on_text_change("0"); force_update_cb(); on_text_submitted("0")` 三种组合都不生效（协议里 `FunctionUpdateRequest` 始终是 `{"player_id":229,"function":""}`）；节点内部**没有** `LineEdit`/`TextEdit` 子节点（`find_children` 返回 0）⇒ 文字是 Rust 自绘、状态在 Rust 内部，`on_text_change` 只是"内容变了"的回调、**不是**"设置内容"的接口。⇒ **程序化设置玩家函数的入口未知**，要继续得逆向 `GraphwarFunctionInput` 内部状态或模拟真实按键事件。**档位：未知。**
-- **这套手段的能力边界**：能拿真值（`calculate_path`/`shot_calc`/`life_entry` 的入参与返回值可直接读）；**不能**按需制造场景（玩家函数注入没打通，只能等 Bot 随机撞上）；**不能**复现一局（出场顺序/颜色/AI 搜索依赖 OS 熵）；界面侧能量驱动（按钮可脚本化点击，且已证实等价于真点，`docs/archive/92` §3）。同批抓到的 AI 提交函数样本（`k*x` 过原点为主）收在 `docs/13-ai.md` §2.1。原文：`docs/archive/23-live-verification.md`、`docs/archive/26-harness-control.md`。
+- **这套手段的能力边界**：能拿真值（`calculate_path`/`shot_calc`/`life_entry` 的入参与返回值可直接读）；**不能**按需制造场景（玩家函数注入没打通，只能等 Bot 随机撞上）；**不能**复现一局（出场顺序/颜色/AI 搜索依赖 OS 熵）；界面侧能量驱动（按钮可脚本化点击，且已证实等价于真点，`docs/16` §2）。同批抓到的 AI 提交函数样本（`k*x` 过原点为主）收在 `docs/13-ai.md` §2.1。原文：`docs/06` §15、`docs/06` §15。
 
 ## 16. 手段选择顺序
 
 - **结论**：按顺序用：①**读现有文档/已有反汇编结论**（能查到就别重新逆）；②**`objdump`**（要精确指令字节：判据、常量、调用点）；③**frida 运行时观测**（要"实际怎么跑"，例如 25 s 上限就是运行时确认的）；④**REA 伪代码**（只有 ①②③ 都给不出结构时，用来快速看懂控制流）。
-- **证据**：REA 的定位、静默陷阱与强制前置检查见 `docs/archive/90-anti-waste.md` §2.6–§2.8（注意：`§2.6/§2.7/§2.8` 是归档件里的小节号，不是本文件的小节号）。
+- **证据**：REA 的定位、静默陷阱与强制前置检查见 `docs/06` §22（注意：`§2.6/§2.7/§2.8` 是归档件里的小节号，不是本文件的小节号）。
 - **档位**：方法约定，不适用。
 
 ## 17. 整机"逐位相同"的口径 —— 以及哪几处**证明做不到**
@@ -162,7 +162,7 @@
 
 ## 18. 验收清单（每条都能照着跑）——原 `49-verification-checklist`
 
-- **结论**：完整可跑清单在 `docs/archive/49-verification-checklist.md`；本节只剩前置（本仓库 `cargo test` 不需要游戏二进制，因为 `fixtures/` 已入库）。
+- **结论**：完整可跑清单在 `docs/06` §18；本节只剩前置（本仓库 `cargo test` 不需要游戏二进制，因为 `fixtures/` 已入库）。
 - **证据**：前置＝`CARGO_HOME` / `CARGO_TARGET_DIR`（现值见 `AGENTS.md`「常用命令」：外部件全在 `$PWD/.reference/`），需要二进制的条目另需把 `libgraphwarrust.so` 放进仓库根或建软链。
 - **档位**：观测（命令可跑）。
 - **否证**：原文的 `$PWD/../.cargo-home` / `../.venv` 是**另一套 checkout 布局**（仓库在 ws 下一层），在现主机不成立；现行写法见 `AGENTS.md`。
@@ -170,7 +170,7 @@
 ## 19. 覆盖面矩阵："我的绿"到底盖住了多大一块——原 `88-coverage-matrix`
 
 - **结论**：游戏模式的实际空间＝`TurnMode`（`SequentialTurns`/`SimultaneousTurns`）× `FunctionMode`（`NormalFunction`/`DiffEqFunction`）× `TimeMode`（`Timer30s/1m/2m/3m/5m/Inf`）× `AxisMode`（`EveryUnit`/`EveryFive`/`OnlyMain`/`NoAxis`）＝ 2×2×6×4 = **96** 种；但**真正影响物理的只有 2×2 = 4 格**：`FunctionMode` 影响（Normal 用 `y=f(x)`，DiffEq 用 **RK4 积分**（`graphwar_path_calculator::calculate` 的 `Mode::Ode`），生成器变量槽也变）、`TurnMode` 影响（Sequential 每回合一发 / Simultaneous 同 tick 多发同时结算）；`TimeMode` 只影响玩家思考时间、`AxisMode` 只影响坐标轴绘制 ⇒ 都不影响物理。
-- **证据**：取值全部从 replay 实测；全文 `docs/archive/88-coverage-matrix.md`。
+- **证据**：取值全部从 replay 实测；全文 `docs/06` §19。
 - **档位**：观测。
 - **教训（本节起因）**：`SimultaneousTurns` 是用户实际去玩才暴露的 —— ✅ 是在**采样到的那个表面上**绿，而那个表面本身从来没被枚举过 ⇒ **"全绿"不等于"复原了游戏"**。
 
@@ -181,32 +181,32 @@
 - **档位**：逐位（夹具档位按行区分：Python 参照 vs 真二进制）。
 - **标准答案在上游，本仓库不自我证明**：`cd .. && .venv/bin/python analysis/difftest.py`（768 例＝原 704 + 64 条早停回归用例）/ `analysis/difftest_parser.py`（90 例）/ `analysis/final_verify.py`（648 + 40）/ `analysis/fuzz.py 300 7`。冲突时**错的一定是本仓库**。
 - **环境坑（都踩过）**：`npm EROFS` ⇒ `~/.npm` 只读，用工作区内 `npm_config_cache`；`/tmp` 文件消失 ⇒ 按命令独立的 tmpfs，中间产物写进工作区；`cargo` 找不到 registry ⇒ `~/.cargo` 只读，设 `CARGO_HOME` 到工作区；git push 报 ssh 配置错 ⇒ `/etc/ssh/ssh_config.d/` 权限问题，用 `GIT_SSH_COMMAND="ssh -F /dev/null"`；REA 工具调用 60 秒超时 ⇒ 注册里加 `toolCallTimeoutMs: 1800000`；反编译里 `_DAT_xxxx` 读不对 ⇒ 那是 Ghidra 地址，减 `0x100000` 才是原始字节。
-- **改本仓库的规矩**：①**不得**把推断写成结论（每个结论要能指到"观测"或"推断"）；②改 `src/` 的行为后 `cargo test` 必须仍全绿，夹具要更新说明真值变了、必须回到 §4 用真二进制复核；③新观测先进 `docs/` 再写代码（顺序反了会把猜测固化成实现）；④上游 `REPORT.md` 与本仓库冲突时先判谁错：上游错就修上游，否则改本仓库。全文：`docs/archive/16-reproduce.md`。
+- **改本仓库的规矩**：①**不得**把推断写成结论（每个结论要能指到"观测"或"推断"）；②改 `src/` 的行为后 `cargo test` 必须仍全绿，夹具要更新说明真值变了、必须回到 §4 用真二进制复核；③新观测先进 `docs/` 再写代码（顺序反了会把猜测固化成实现）；④上游 `REPORT.md` 与本仓库冲突时先判谁错：上游错就修上游，否则改本仓库。全文：`docs/06` §20。
 
 ## 21. 回放消息级对拍：从 0–1/400 到 71/400
 
 - **结论**：380+ 份真回放能**逐条对拍**了（喂进 `game::Match::fire`，比"我方产出的报文"与"回放里的报文"）。按发货状态（`fire` 用 step=0.5、不支持 DiffEq）只有 **18/1079 个结算批逐字节相同**；但几何探针显示**换回真服务端的 0.01 步长后，739 发里 605 发的 `end_x` 逐位相同**（step=0.5 时只有 27 发）⇒ **最大的一处缺口不是物理，是 `src/game.rs:516` 那个写死的 `0.5`**。
-- **证据**：`src/game.rs:516`；几何探针 605/739 vs 27/739。全文：`docs/archive/136-replay-diff.md`（口径与语料统计，数字已被 `142` 取代）、`docs/archive/142-diff-converge.md`（收敛原因与四条修正）。
+- **证据**：`src/game.rs:516`；几何探针 605/739 vs 27/739。全文：`docs/06` §21（口径与语料统计，数字已被 `142` 取代）、`docs/06` §21（收敛原因与四条修正）。
 - **档位**：逐位（`end_x` 探针）/ 观测（批级逐字节 18/1079）。
 - **剩下的过不去不是"口径松不下来"**，而是 `game.rs::fire` 把三个模式相关的决定**写死了**：采样模式恒 `Normal`、修正文本恒加后缀、死亡特效恒 `DeathEffect`；外加**爆炸点不是采样器停点**这一条没被认出来。四条都有回放真值，改完涨 70 倍。
 
 ## 22. 防无用功守则（失败清单与对策）——原 `90-anti-waste`
 
 - **结论**：六种失败模式（按实际发生次数排），每种都有对策：①**不查权威来源就写常量**（`step=0.5` 硬编码，而 `AGENTS.md` Hard facts 写着 0.01 ⇒ 4 轮分析作废）⇒ 常量先查 `AGENTS.md`/`fixtures/`；②**测量工具没验证就下结论**（提取器取空函数、对比工具没做掩膜走查、死亡数重算 ⇒ 3 轮）⇒ 先做**正对照**；③**拿"看起来对"当验证**（0.5 步长下停点差 0.13 骗过好几轮）⇒ 只认逐位；④**实验改动没回滚干净**（`lo=mid` 用 `/tmp` 备份、per-command tmpfs 丢失，坏代码被提交 ⇒ 1 轮）⇒ 备份放工作区 + 提交前看 diff；⑤**等被人指出才发现功能缺口**（`SimultaneousTurns`/`Player`/`Replays` ⇒ 3 次）⇒ 先用 §19 的矩阵枚举表面；⑥**复现失败时归咎于对方**（实际是参数错、漏外层括号）⇒ 先自查输入。
-- **证据**：全文 `docs/archive/90-anti-waste.md`；`AGENTS.md`「合并纪律」是这套守则的制度化。
+- **证据**：全文 `docs/06` §22；`AGENTS.md`「合并纪律」是这套守则的制度化。
 - **档位**：方法约定。
 
 ## 23. 三条与步长有关的旧记录（都带勘误）
 
 - **结论**：三篇旧记录的数字全是在 **step = 0.5** 下测的，而**实况步长是 0.01**（见 §3 与 `docs/04-path-sampling.md`）—— 结论未被推翻，但**引用时必须换口径**。①**活体碰撞端到端**：真实一局抓包 → 起点+函数 → 轨迹 → 掩膜 → 首次碰撞 全链路对上，残差 0.228/0.460/0.433/0.393 是 0.5 折线的离散化量级；0.01 下同类比较残差是 **1e-6 ~ 4e-4**。②**按回合配对的精确回放**：致死集合一致，偏差 0.394/0.159 同样是 0.5 口径；0.01 下的逐发强证据是 82 发并集 **152/152**。③**实况步长 = 0.01**（82 发里曲线完整的 63 发，停点中位差 0.000000）；早停缺陷根因＝二分复检漏写 `hi = mid2`（`0x3c2a0a`），已修复并 **24/24 逐点相等**（`docs/04-path-sampling.md` §9）。
-- **证据**：`0x3c2a0a`；原文 `docs/archive/25-live-collision.md`、`docs/archive/37-paired-replay.md`、`docs/archive/89-real-step.md`。
+- **证据**：`0x3c2a0a`；原文 `docs/06` §23、`docs/06` §23、`docs/06` §23。
 - **档位**：逐位（③ 的 `0x3c2a0a` 修复项）/ 观测（①② 的端到端残差）。
 - **否证**：`89` 那篇的 §5–§29 推理**全部作废**，不要引用。
 
 ## 24. 逐轮归因日志（第 24–43 节）—— 已整体搬入 archive，这里只留索引
 
-- **结论**：原第 24–43 节（20 节 / 4,211 行）**内容未改、节号不变**地放在 `docs/archive/155-round-log.md`；那里每个数字都带轮次日期，是**当轮读数、不是现行基线**。四段索引：`155` §24–§28＝整局对拍剩余失败归因（**401 份回放**：`E1`/`Y`/`Y2`/`S`/`C` 桶、`pos_y` 的形状、`end_x` 取值点、多发批接线）；§29–§33＝「1074 / 1080」口径事故复核（1074 属 `batch_conv` 轴，`batch` 轴是 915）＋ `diffconv` 并回内核、求值器 unicorn 逐位、点数组填充者；§34–§38＝`fire` 路径补 `Mode`、frida 抓点数组、1 ulp 残差**不是**网络来源、带障碍对局实测、名字判据自检；§39–§43＝`fire` 轴口径变更（批内 ≥2 发走一次 `fire_batch`）、爆炸点表达式否证、`Ode` 停止判据逐指令同构、`C` 桶 14 批定位到函数边界、点数组每发两次逐位相同。
-- **证据**：现行三轴数字只看 `fixtures/guardrails.json`（内容 647/647/637、种类序列 1075×3、死亡 366/385（收敛层 347/385）、挖洞 207/294、批数 1080）；逐例表见 `docs/archive/155-round-log.md`。
+- **结论**：原第 24–43 节（20 节 / 4,211 行）**内容未改、节号不变**地放在 `docs/06` §24；那里每个数字都带轮次日期，是**当轮读数、不是现行基线**。四段索引：`docs/06` §24–§28＝整局对拍剩余失败归因（**401 份回放**：`E1`/`Y`/`Y2`/`S`/`C` 桶、`pos_y` 的形状、`end_x` 取值点、多发批接线）；§29–§33＝「1074 / 1080」口径事故复核（1074 属 `batch_conv` 轴，`batch` 轴是 915）＋ `diffconv` 并回内核、求值器 unicorn 逐位、点数组填充者；§34–§38＝`fire` 路径补 `Mode`、frida 抓点数组、1 ulp 残差**不是**网络来源、带障碍对局实测、名字判据自检；§39–§43＝`fire` 轴口径变更（批内 ≥2 发走一次 `fire_batch`）、爆炸点表达式否证、`Ode` 停止判据逐指令同构、`C` 桶 14 批定位到函数边界、点数组每发两次逐位相同。
+- **证据**：现行三轴数字只看 `fixtures/guardrails.json`（内容 647/647/637、种类序列 1075×3、死亡 366/385（收敛层 347/385）、挖洞 207/294、批数 1080）；逐例表见 `docs/06` §24。
 - **档位**：观测（索引本身）。
 
 ## 25. 「(文本, 常数) 折叠复算」跑完全部 407 批：**回放自身不自洽成立 — 407 / 407**
@@ -294,7 +294,7 @@
 - **结论（`flip` 到底改变了什么，四条可指认的差异）**：① **采样方向** —— `flip=1` 的 `pts[0].x = x0 > 0`、`pts[n-1].x < 0`（x **递减**），`flip=0` 反过来（**13/13**）；② **报文的 `start_x` 是射手自己的 x**（`flip=1` 时为正），`owner_id` = 开火的那个士兵（**13/13**）；③ **整条点数组** —— `calculate(…, flip=true)` 与真机 **1801/1801 逐位相同**（Ode，其中 1787 次是 `flip=1`），把 `flip` **取反**只剩 **150/1801** 相同 ⇒ 正对照证明 `edx` 这个标志真在起作用；④ **Normal 局的修正常数** —— 判别发 **32/32** 命中 `c = y0 − f(flip ? −x0 : x0)`，取反 **0/32**。
 - **结论（修正量的取号）**：与我方一致 —— Level 5 的 326 次采样器调用里，常数 token 与 `c = y0 − f(±x0)` 对上的有 **326/326**；其中**两种取号给出不同 `c`** 的 32 发判别发上，真机 `flip` **32/32**、取反 **0/32**。
 - **结论（多士兵局谁的位置进报文）**：**射手自己的** —— `FunctionPoints.start_x/start_y` ＝ 那一发点数组的 `pts[0]`，与该次采样器入参 `x0/y0` **逐位相同 13/13**；`owner_id` = 开火的士兵 id（我方 230–233 / 敌方 234–237、240）。同一局我方 3 个士兵轮着开火 ⇒ 每发 `start_x` 不同（L19：`-21.81` / `-11.26`），**不是**队伍中心、也**不是**上一发的位置。
-- **结论（关卡参数）**：三关都是 `func=1`（DiffEq）+ 散布式障碍（`min_count` 10/10/15）+ **我方 3/4/5 个士兵** + **0 个靶子** + **1 个 Bot**（难度档 3/3/4），与 `docs/10-campaign.md` §4 的表一致；队伍→`flip` 的映射见 `docs/archive/105-team-sides.md`。
+- **结论（关卡参数）**：三关都是 `func=1`（DiffEq）+ 散布式障碍（`min_count` 10/10/15）+ **我方 3/4/5 个士兵** + **0 个靶子** + **1 个 Bot**（难度档 3/3/4），与 `docs/10-campaign.md` §4 的表一致；队伍→`flip` 的映射见 `docs/10` §10。
 - **结论（有障碍时）**：与 §27/§30 同一件事 —— **采样器不认障碍**（照旧采到 `|x|>25`），**截断发生在采样器之外**（同一条缓冲、长度字被原地改小）；13 发里 **6 发** `report_n < calc_n`（例 L18 `n=2171 → 1985`、L19 `5958 → 819`）。
 - **证据（钩子/工具/样本/复跑）**：停因断点默认关掉，换成 **`FunctionPoints` 装配处 `0x456810`** 与它的 **JSON 写入器 `0x50eb20`** 两组钩子；采样器仍是 `0x3c2530`（同一关同一个采样器，只有入口 `edx` 不同）。`tools/frida_flip_probe.py`（探针 `tools/frida_flip_probe.js`）抓样本 `fixtures/frida_flip_sample.jsonl` / `fixtures/frida_flip_normal_l05.jsonl`；复算 `cargo run --release --offline -q --example ode_array_check -- --raw <abs>/.run/l18.jsonl --json repro.json`、`cargo run --release --offline -q --example flip_branch_check -- --raw <abs>/.run/l18.jsonl …`（`examples/flip_branch_check.rs`；`ode_array_check` 源码在 `examples/ode_array_check.rs`）；`Xvfb :93 -screen 0 1920x1160x24 -listen tcp -ac -nolisten unix &`（★ TCP + 独占 display）；`flip` 的赋值方在 `src/graphwar_turn_manager.rs` / `src/game.rs`。
 - **档位**：①**观测**（关卡参数逐位见 `docs/10-campaign.md` §4；士兵数/敌方数来自截图）；③④**逐位**（③ 全精度；④ 真正打出去那一发只到 **3 位小数**）；⑥**观测**。
@@ -503,7 +503,7 @@
 - **结论（边界，HARD）**：**这不能证明原版服务器会产出这种顺序** —— 顺序是自造的；命中分支的**可达性与行为**是观测，原版 LAN 局的**发生概率**仍是**未知**。
 - **顺带观测**：`connected_to_server_event` 是**客户端本地**产生的 ⇒ 两条来源**不互斥**，"必须先收到线上 `ConnectedToServer`"这条推断**不成立**。
 - **证据（地址）**：`0x51a0e0`（命中收尾）、`0x519f9d`（门④）、`0x519f71`（门③）、`0x519fb1`、`0x51a084`、`0x51a170`/`0x51a247`/`0x51a31e`/`0x51a3f5`/`0x51a451`（5 条身份请求的站点）、`0x478fc0`（Bot 建档）、`0x46c5a0`（`get_module_wk::<CPM>`）；线上观测到的连接 id `0x28ec1d60`/`0x26e5d0a0`/`0x1f0c9710`（样本内的连接号）；偏移 `0x00` `0x08` `0x60` `0x64` `0x68` `0x6c`。
-- **证据（工具）**：`tools/gate5_serve.py`（自建协议服务器）、`tools/frida_cpm_gates.js`（门读数）、`tools/capture_net_raw.js`（线上帧）、`tools/gw2_step_drive.py`（点 UI）；协议口径 `docs/09`、旧记录 `docs/archive/33`、事件分类 `docs/07`。
+- **证据（工具）**：`tools/gate5_serve.py`（自建协议服务器）、`tools/frida_cpm_gates.js`（门读数）、`tools/capture_net_raw.js`（线上帧）、`tools/gw2_step_drive.py`（点 UI）；协议口径 `docs/09`、旧记录 `docs/09` §3、事件分类 `docs/07`。
 - **档位**：**观测**（真游戏 + 真帧格式 + frida 逐条读数）。
 - **未跑 / 推断**：两台真客户端互连（A 建房加 Bot、B 加入）—— **推断结构上打不到**（门③ 要求 `player_info.connection_id == 本连接 id`，而 Bot 的 `player_info` 是房主连接），**没跑这一局**，缺的样本是"第二台真客户端加入 + 抓 B 收到的 `player_info` 序列"；纯 Bot 客户端入口不存在。
 
@@ -620,7 +620,7 @@
 - **结论**：按贡献排序修三件：**棋盘 1 px**（网格线整体错 1 px，根因是取整与 `1273×762` 的右/下边界处理）、**底部行**（`f(x)` 文本与修正常数标签）、**士兵三件套 + 名字标签**（hat/body/face 三个部件与名字的栅格化）。结果：跨侧差异 **8.062 % → 0.217 %**、L1 **过**、L2 **24 块全过**、L3 仍不过（L3 只在 L1/L2 都过时才算数，见 §53 口径）。
 - **证据（地址）**：`0x4bb6b0`（棋盘/网格相关的绘制入口）、`0x4b2890`（`EntityDrawer::draw`）、`0x4b9530`（`update_sprite`，`scale` 公式见 §58）、`0x4b9810`（同族绘制）、`0x4bf690`（名字/标签绘制）；`0x100000`（Ghidra↔vaddr，见 §11）；`Xvfb :NN -screen 0 1920x1160x24 -listen tcp -ac -nolisten unix &`。
 - **证据（两处**推断**）**：① 某屏右列键盘的处理（holder 保持 visible + grid 藏掉 + holder 最小宽钉成 grid 的天然 337）—— 真帧证实右列 337 且无键盘，**机制未知**；② `client/src/screens/play_screen.gd` 的 `_replay_draw_shot()` 里给 `_offset_label.text` 加**一个前导空格** —— **推断**（中心差从 9.5 px 收到 1.9 px，缺切串指令）。
-- **证据（被测/对照）**：`client/src/screens/play_screen.gd`、`client/src/play/function_input.gd`、`src/graphwar_function_input.rs`、`src/_scaffold/entity_drawer_class.rs`、`src/_scaffold/`；原版场景 `recovered-src/play_screen.tscn`，屏几何档案 `docs/archive/125-playscreen.md`；断言 `tests/entity_drawer.rs` + `client/tools/entity_drawer_check.gd`；数字入库见 §55/§53 的 TSV；复跑 `tools/frame_capture.py` + `tools/frame_diff.py`，headless 侧 `client/run.sh selftest`。
+- **证据（被测/对照）**：`client/src/screens/play_screen.gd`、`client/src/play/function_input.gd`、`src/graphwar_function_input.rs`、`src/_scaffold/entity_drawer_class.rs`、`src/_scaffold/`；原版场景 `recovered-src/play_screen.tscn`，屏几何档案 `docs/10` §11；断言 `tests/entity_drawer.rs` + `client/tools/entity_drawer_check.gd`；数字入库见 §55/§53 的 TSV；复跑 `tools/frame_capture.py` + `tools/frame_diff.py`，headless 侧 `client/run.sh selftest`。
 - **档位**：**观测**（真帧数字）；两处机制 = **推断/未知**。
 
 ## 60. 视觉真值扩到「对局屏」：**脚本化协议服务器把局面钉死**，原版真机与我方客户端各拍两屏
@@ -699,9 +699,9 @@
 ## 68. 视觉真值扩到「结算弹窗」：**原版第一次走进填满的 `EndGamePopUp`**，我方**没有这条路**
 
 - **结论**：两侧**没都进** —— **原版进了、我方没进**（屏名 `endgame_popup`：原版 = 填满的 `EndGamePopUp`，我方 = 对局屏原样）。三层判据：`match_ready` 不过（L2，4 块）6.3574 %、`match_play` 不过（L2，3 块）6.8190 %、`endgame_popup` **不过（L1）33.6360 %**。差在**整个结算面板**（面板区 99.01 % 的像素不同，占全屏差异 **87.3 %**）；面板外是 §60 已查清的版式项（键盘 / `Fire!` / 返回键 / 偏移量 / 棋盘 1 px）。
-- **结论（口径更正，重要）**：`docs/00` 那条 "**~9.8 %**" **作为保真度指标不成立** —— 它不是真机对局的数，而是「`docs/archive/130` **宿主工程** + **只比面板区** + **原版空框 vs 我方填满**」的混合口径。新口径下这个问题**根本不该用百分比表达** —— 两侧不在同一屏。
+- **结论（口径更正，重要）**：`docs/00` 那条 "**~9.8 %**" **作为保真度指标不成立** —— 它不是真机对局的数，而是「`docs/16` §7 **宿主工程** + **只比面板区** + **原版空框 vs 我方填满**」的混合口径。新口径下这个问题**根本不该用百分比表达** —— 两侧不在同一屏。
 - **证据（地址）**：`0x478136`（结算路径上的判定/写入口）、`0x11f`（判别常量）、`0x3da130`（`FN_SHOW_VICTORY`，弹窗显示的分派）、`0x1160`（`Xvfb :NN -screen 0 1920x1160x24 -listen tcp -ac -nolisten unix &`）。
-- **证据（剧本/样本/复跑）**：`fixtures/frame_endgame_events.txt`（采集前冻结的剧本，把对局打到 `EndingGame`）、`fixtures/frame_match_events.txt`；`tools/match_serve.py` + `tools/frame_capture.py --flow match` + `tools/frame_diff.py`；数字 `fixtures/frame_diff_results_endgame.tsv` + `fixtures/frame_diff_blocks_endgame.tsv`；原版场景 `recovered-src/endgame_pop_up.tscn`；协议 `src/_scaffold/protocol.rs` + `docs/07`/`docs/09`；宿主工程与旧口径 `docs/archive/130-popups.md`、`docs/archive/137-pixel-fidelity.md`；结算规则 `docs/14`。
+- **证据（剧本/样本/复跑）**：`fixtures/frame_endgame_events.txt`（采集前冻结的剧本，把对局打到 `EndingGame`）、`fixtures/frame_match_events.txt`；`tools/match_serve.py` + `tools/frame_capture.py --flow match` + `tools/frame_diff.py`；数字 `fixtures/frame_diff_results_endgame.tsv` + `fixtures/frame_diff_blocks_endgame.tsv`；原版场景 `recovered-src/endgame_pop_up.tscn`；协议 `src/_scaffold/protocol.rs` + `docs/07`/`docs/09`；宿主工程与旧口径 `docs/16` §7、`docs/16` §6；结算规则 `docs/14`。
 - **档位**：①②③④ **观测**（真机真帧 + 线上原文 + 读代码）。
 - **我方缺的"这条路"**：`EndingGame` / 结算事件进不了界面层（§67 的 12 条缺处理器里就有），所以那一屏我方**停在原地** —— 由 §77 接通。
 
@@ -711,7 +711,7 @@
 - **证据（地址）**：`0x1160`（`Xvfb :NN -screen 0 1920x1160x24 -listen tcp -ac -nolisten unix &`）；屏名与目标坐标冻结在 `fixtures/frame_rest_targets.txt`，门槛 `fixtures/frame_diff_thresholds.txt`，数字 `fixtures/frame_diff_results_rest.tsv` + `fixtures/frame_diff_blocks_rest.tsv`。
 - **证据（复跑）**：`tools/frame_capture.py`（两侧 6 条新 flow）+ `tools/frame_diff.py`；剧本侧 `tools/match_serve.py` + `fixtures/frame_match_events.txt`；被测屏 `client/src/screens/lan_lobby.gd`、`client/src/app/store.gd`。
 - **档位**：**观测**（真帧 + `manifest.json` 步进记录）。
-- **两条旧记录被校正**：① 规格 §2 说"这些屏**从没拍过**" —— **对 `join_level_pop_up` 不成立**（它就是 `--flow static` 的 `level_popup`，§57 已测到 0 像素，重采仍是 0，是 13 屏里唯一"过"的）；② `docs/archive/129` §6.2 说"GameSetup / 六个弹窗……离线点什么都没反应" —— **被证伪**：**完全没有网络对端**也能进（`Create Game(765,1107)` 一发就进 GameSetup、`Join IP` 进 `JoinIpPopUp`、GameSetup 底排第五格进 `AddBotPopUp`，全部可用）。上一轮为什么"点不动"**未知** —— **推断**：上一轮用的是 `x 581..1041`（= 我方旧按钮框），不是原版的 `535..995`；缺上一轮的点击日志，无法定案。
+- **两条旧记录被校正**：① 规格 §2 说"这些屏**从没拍过**" —— **对 `join_level_pop_up` 不成立**（它就是 `--flow static` 的 `level_popup`，§57 已测到 0 像素，重采仍是 0，是 13 屏里唯一"过"的）；② `docs/16` §7 说"GameSetup / 六个弹窗……离线点什么都没反应" —— **被证伪**：**完全没有网络对端**也能进（`Create Game(765,1107)` 一发就进 GameSetup、`Join IP` 进 `JoinIpPopUp`、GameSetup 底排第五格进 `AddBotPopUp`，全部可用）。上一轮为什么"点不动"**未知** —— **推断**：上一轮用的是 `x 581..1041`（= 我方旧按钮框），不是原版的 `535..995`；缺上一轮的点击日志，无法定案。
 - **一句话**：**"12 屏不过"里有 4 个小弹窗本身几乎逐像素相同** ⇒ 差异集中在"屏级版式 + 数据字色"，不是"每个控件都画错了"；这个区分决定了后面按屏修还是按控件修。
 
 ## 70. 音效 ↔ 事件的映射**做成真值表**：5 个资源槽 ↔ 5 条 mp3 ↔ 4 条订阅事件
@@ -726,13 +726,13 @@
 
 - **结论**：对残余 **4 836 px** 逐块裁决：**最大那块是"缺了三段准备弧"**（不是"士兵合成尺寸"）；**"画布模型 1 970 px"被证伪** —— 真正的载体是**修正常数标签**与**名字标签的字形栅格化**；**光标差异是闪烁相位**（原版自己两轮运行就不一样 ⇒ 这一项**不可比**，不能当回归判据）。
 - **证据（地址）**：`0x4b2890`（`EntityDrawer::draw`，每帧画准备圈/弧）、`0x4bb6b0`（棋盘/网格）、`0x4b9530`（`update_sprite`，§58）、`0x4b5df0`（`GraphwarPlane::draw`）、`0x4b32e2` / `0x4b34e6` / `0x4b35b4` / `0x4b2a3d` / `0x4b2af8` / `0x4b60ce` / `0x4b6104` / `0x4b6066` / `0x4b607d` / `0x4b61ab`（准备圈/弧的绘制分片）、`0x4b9a70` / `0x4b37f0`（同族绘制）、`0x4be6e0`（士兵贴图/合成）、`0x519530`（tick 事件，弧长按 `fractional_tick` 算）、`0x8925f0` / `0x9bb000` / `0x9bc018` / `0x9bc020`（GOT 槽：`draw_arc` 那一族）、`0x1b9fc8`（`50.0` 常量槽）、`0x42480000`（50.0f）、`0x1ba128` / `0x19f620` / `0x19f9e8` / `0x19fbf8` / `0x1bb2b4`（`.rodata` 常量与字面量）、`0x405e000000000000`（120.0）、`0x4e05b0`（标签栅格化的调用点）、结构体偏移 `0x120` `0x128` `0x20` `0xb8`、`0x100000`（Ghidra↔vaddr）
-- **证据（工具/样本）**：`tools/frame_capture.py` + `tools/frame_diff.py`（同一把尺子）、`client/tools/entity_drawer_check.gd`（渲染层自检）、`client/tools/play_flow_check.gd`（流程）；目标坐标 `fixtures/replay_screen_targets.txt`；被测 `src/_scaffold/entity_drawer_class.rs`、`client/src/screens/play_screen.gd`、`recovered-src/play_screen.tscn`；几何档案 `docs/archive/140-plane-visual.md`。
+- **证据（工具/样本）**：`tools/frame_capture.py` + `tools/frame_diff.py`（同一把尺子）、`client/tools/entity_drawer_check.gd`（渲染层自检）、`client/tools/play_flow_check.gd`（流程）；目标坐标 `fixtures/replay_screen_targets.txt`；被测 `src/_scaffold/entity_drawer_class.rs`、`client/src/screens/play_screen.gd`、`recovered-src/play_screen.tscn`；几何档案 `docs/16` §12。
 - **档位**：**观测**（真帧逐块 + 逐项裁决）；"闪烁相位不可比"是**观测到的不可复现性**。
 - **三类处置（写死，避免下次重复栽）**：① **真缺口**（缺三段准备弧、标签栅格化差异）⇒ 去修；② **不可比项**（光标闪烁相位、播放 tick 相位）⇒ **从判据里剔除**并登记理由；③ **口径问题**（"画布模型 1 970 px"）⇒ 改口径后重算，**旧的归因作废**。
 
 ## 72. `docs/02-module-map.md` 三类系统性过时收口：归档路径 **86 处** + §17.1/§17.2 的 **43 行**「`未实现`」按矩阵实测改写 + `0x4500c0` 归属按 `panic::Location` 更正
 
-- **结论**：`docs/02-module-map.md` 的三类**系统性过时**一次性收口：① **归档路径 86 处**（`docs/NN.md` → `docs/archive/NN-*.md` 的搬迁残留，逐处改对）；② **§17.1/§17.2 的 43 行「未实现」**按 `docs/coverage-matrix.tsv` 实测改写（那 43 行是旧口径，已过期）；③ **`0x4500c0` 的归属**按 `panic::Location` 更正（原先记在 `play_screen_control` 一侧，实际不属它）。
+- **结论**：`docs/02-module-map.md` 的三类**系统性过时**一次性收口：① **归档路径 86 处**（`docs/NN.md` → `docs/archive/NN-*.md` 的搬迁残留，逐处改对；该归档 2026-11-30 已整批删除）；② **§17.1/§17.2 的 43 行「未实现」**按 `docs/coverage-matrix.tsv` 实测改写（那 43 行是旧口径，已过期）；③ **`0x4500c0` 的归属**按 `panic::Location` 更正（原先记在 `play_screen_control` 一侧，实际不属它）。
 - **证据（地址）**：`0x4500c0`（归属更正的对象 —— 它是 `GameClient::new` 链上的一环，见 §65 的掩膜创建链 `0x523020` ← `0x3f2360` ← `GameClient::new` `0x517690` / `0x4500c0`；`panic::Location` 投票指向的实际模块见 `docs/02-module-map.md` §17）。
 - **证据（路径/台账）**：审计台账 `fixtures/module_map_audit.tsv`（86 处归档路径 + 43 行未实现的逐条清单）；分母与档位来源 `docs/coverage-matrix.tsv`（`tools/coverage_matrix.py` 生成）；涉及模块文件 `src/graphwar_ad_switch.rs` / `src/graphwar_audio_control.rs` / `src/graphwar_backend.rs` / `src/graphwar_button.rs` 等（每个文件都要能指回 82 个原版模块之一，见 `docs/02-module-map.md` §17）。
 - **档位**：**观测**（逐条改了，台账可核）。
@@ -743,7 +743,7 @@
 
 - **结论**：AI 进化器分三层对拍，三层都拿到了硬证据：**① 参数层升到逐位**（生成器的参数常量与真二进制逐位相同）；**② 25 s 预算判死为墙钟**（不是迭代次数/代数上限 —— 到 25 s 就停，与机器速度挂钩，属 §17 的 B 类"本质不由输入决定"）；**③ RNG 的 key 能钉住**（把 ChaCha 的 key 钉住后两侧序列可比）。
 - **证据（地址）**：生成器/评分主链 `0x4ee249` / `0x4ee254` / `0x4ee2a3` / `0x4ee2c0` / `0x4ee2ce` / `0x4ee152` / `0x4ee26e` / `0x4ee8a8`（`function_evolutionator.rs` 的生成与评分循环）、参数常量 `0x4ef1bb` / `0x4ef1c1` / `0x4ef2de` / `0x4ef0c7` / `0x4ef0cf` / `0x4ef230` / `0x4ef0b2` / `0x4ef08e` / `0x4ef096` / `0x4ef1dc`（`.rodata` 参数槽）、墙钟判据 `0x51bc8b` / `0x51c0c1` / `0x51c3ab` / `0x51c6e6` / `0x51c9a0` / `0x51c3dc` / `0x51c717` / `0x51c9d1` / `0x51b0b1` / `0x51afdf` / `0x51b079` / `0x51b0eb` / `0x51b100` / `0x51b0fb` / `0x51b7cf` / `0x51b7e0`（计时/预算检查族）、RNG 注入点 `0x3e459f` / `0x3e45c7` / `0x3e45c4` / `0x3e3d95`（AI 侧的随机源）、字面量槽 `0x19f698` / `0x19f6a0` / `0x19f758` / `0x1c47d0` / `0x19f6d0` / `0x19f110` / `0x19fc00` / `0x19fb30` / `0x19f6d8` / `0x19f478`、结构体偏移 `0x18` `0x19` `0x58` `0x120`、`0x55`（u8 常量）、`0x32`（50 或 ASCII `'2'`）、`0x100000`（Ghidra↔vaddr）；补充读数（原表已删，逐个保留）`0x3e45a3` `0x51cb2f` `0x118` `0x51cb49` `0x51b459` `0x47a41e` `0x51b7b6` `0x49f82b` `0x9bafe8` `0x8f3a20` `0x51b7cd` `0x51d398` `0x51b7d3` `0x51b7d5` `0x51b7e4` `0x51cc4d` `0x51cb67` `0x51b7c6` `0x8f5bf0` `0x9bf6d0` `0x8f3a2c` `0x51b7ea` `0x000` `0x4ef11c` `0x9bb290` `0x010` `0x4ef193` `0x10` `0x110` `0x4ef127` `0x40` `0x4ef13e` `0x4ef020` `0x75306a` `0x75301b` `0x4ee0e0` `0x4ee3a0` `0x4ee449` `0x4ee4af` `0x4ee720` `0x4ee463` `0x14` `0x4ee5c9` `0x3be7d0` `0x4ee61d` `0x51b08f` `0x51b0a1` `0x34` `0x3ee0e0` `0x5ee0e0` `0x4ee99e` `0x51d080` `0x51d958` `0x51dcc6`
-- **证据（工具/样本）**：`tools/ai_params_crosscheck.py`（参数层逐位对拍）+ `fixtures/ai_params_crosscheck.tsv`、`tools/ai_budget_probe.py`（25 s 预算行为）+ `fixtures/ai_behaviour_runs.tsv`、`tools/ai_rng_inject.py`（key 注入）；计划 `fixtures/ai_behaviour_plan.txt`；unicorn 侧 `analysis/emu.py` / `analysis/gwemu.py`；被测 `src/graphwar_function_evolutionator.rs`；讲解工具 `examples/ai_explain`；AI 行为口径 `docs/13-ai.md`、旧轮次 `docs/archive/100-runtime-ai-checks.md`。
+- **证据（工具/样本）**：`tools/ai_params_crosscheck.py`（参数层逐位对拍）+ `fixtures/ai_params_crosscheck.tsv`、`tools/ai_budget_probe.py`（25 s 预算行为）+ `fixtures/ai_behaviour_runs.tsv`、`tools/ai_rng_inject.py`（key 注入）；计划 `fixtures/ai_behaviour_plan.txt`；unicorn 侧 `analysis/emu.py` / `analysis/gwemu.py`；被测 `src/graphwar_function_evolutionator.rs`；讲解工具 `examples/ai_explain`；AI 行为口径 `docs/13-ai.md`、旧轮次 `docs/13` §19。
 - **档位**：① **逐位**；② **观测**（墙钟）；③ **观测**（key 钉住后可比）。
 - **未知**：AI 的**停止点**除 25 s 外还有没有别的判据（代数上限？收敛判定？）—— 只在运行时见到 25 s 这一条；`docs/13-ai.md` 的"进化器何时停"仍标**推断**。
 
@@ -760,7 +760,7 @@
 - **结论（修后数字）**：`player_skins` **0.0850 %（1894 px）→ 0 %（0 px）** ⇒ **逐像素过**；`player_faces` **0.1378 %（3070 px）→ 0.0528 %（1176 px，`max|Δ|=61`）**、`player_hats` **0.1378 %（3070 px）→ 0.0528 %（1176 px）**（只剩圆角抗锯齿，L3 不过）；`game_setup` **7.1054 %（158 251 px，L2 4 块超限）→ 1.2465 %（27 762 px，L2 1 块）**。
 - **结论（两条规格前提被证伪，没有照做）**：① 规格 §3 ① 说"`GLOBAL_ROOMS` 一条名字错 + 行序错，照真帧改成 `US Room 1 / US Room 2 / EU Room 2 / EU Room 1`" —— **被证伪**：两次独立采集的原版四行与上一轮**都不同**（实测是 `EU Room 1 / US Room 2 / US Room 4 / EU Room 2`）⇒ 这四行是**实时 broker 数据**，照某一次快照改只是拟合 ⇒ **没改**；② 规格 §2 表里"`lan_lobby_global` 3.3492 %（数据：一条名字错 + 行序错）+ 版式" —— **版式那部分成立**（16 100 px 已归零）、**"数据错"那部分不成立**（不是"错"，是"实时数据变了"）。
 - **证据（地址）**：`0x1160`（`Xvfb :NN -screen 0 1920x1160x24 -listen tcp -ac -nolisten unix &`）；门槛 `fixtures/frame_diff_thresholds.txt`；数字见 `fixtures/frame_diff_results_rest.tsv`（§69）。
-- **证据（被测/复跑）**：`client/src/screens/lan_lobby.gd`、`client/src/screens/game_setup.gd`、`client/src/app/store.gd`、`client/src/app/game_state.gd`、`client/src/net/net.gd`；资产 `client/assets/ranks/rank_0.ctex`（段位图标）与 `.godot/` 导入产物；原版场景 `recovered-src/team1_entry.tscn`；复跑 `tools/frame_capture.py` + `tools/frame_diff.py`；旧口径 `docs/archive/137`、`docs/archive/124`、`docs/115`、`docs/108`、`docs/129`、`docs/22`。
+- **证据（被测/复跑）**：`client/src/screens/lan_lobby.gd`、`client/src/screens/game_setup.gd`、`client/src/app/store.gd`、`client/src/app/game_state.gd`、`client/src/net/net.gd`；资产 `client/assets/ranks/rank_0.ctex`（段位图标）与 `.godot/` 导入产物；原版场景 `recovered-src/team1_entry.tscn`；复跑 `tools/frame_capture.py` + `tools/frame_diff.py`；旧口径 `docs/16` §6、`docs/16` §7、`docs/115`、`docs/108`、`docs/129`、`docs/22`。
 - **档位**：**观测**（真帧逐屏数字）/ 两条规格前提 **否证**（有两次独立采集作证）。
 - **教训（和 §17 的 A 类同一类问题）**：**实时数据不能靠"照真帧抄"来修** —— 抄一次就是拟合一次；要修只能改"读数据的路径"（谁给的、什么时候刷新），否则下一次采集又变。
 
@@ -882,7 +882,7 @@
 - **结论**：两个「本项目选择」的自造值都在**复原模块里已有出处**（规格「Rust 侧没有就补上」的前提**被证伪**）：连接超时真值 **30 s**、LAN 房间 TTL 真值 **10 s**（广播周期 **1 s**）。改法是**值从 Rust 来** —— `.gd` 里不再有数字字面量，只读 `src/_scaffold/net_constants_class.rs` 暴露的常量。
 - **证据（arm64 版指令；x86 版读会落到别的指令中间，`.text` addr=`0x3497c0`）**：① 超时 `0x48dcc8 add x8,sp,#8`（sret `Result`）→ `0x48dccc mov w1,#0x1e`（=30）＋ `0x48dcd0 mov w2,wzr`（nanos=0）→ `0x48dcd4 bl 0x80b238`（`TcpStream::connect_timeout`）。② TTL `0x3de6d4 bl 0x80b0e0`（`Instant::now`）→ `0x3de6e0 bl 0x81f044`（`Sub for Instant → Duration`）→ **`0x3de6e4 cmp x0,#0xa`**（secs ≥ 10 才保留）→ `0x3de6e8 b.lo 0x3de68c`；周期 1 s 段在 `0x3de7c8`/`0x3de7cc`/`0x3de7d0`/`0x3de7d4`。 · 其余指针：`0x4f3210` `0x4f3910` `0x4f44c0` `0x1c44a2` `0x1c3d5c` `fixtures/function_input_migration.tsv` `tools/frame_capture.py` `tools/addr_probe.py` `tools/truth_fixes_probe.gd`
 - **档位**：两个常量 `逐位`（指令立即数）；`key_input()` 的 **8 个 `match` 分支**（清空/左删/右删/左右移/两端/插入/长度拒绝）＝ `观测`（控制流对齐，非值级对拍）。
-- **否证**：`client/src/net/discovery.gd:35` 的注「原版广播周期/超时**未知**（`GameHeartbeat` 从未抓到）」**已证伪** —— 它就在 `graphwar_lan_broadcaster_v6.rs` 里带逐位出处。另 `docs/archive/134-net-client.md:258/260` 仍把两个值记成「自定」（**现在都是错的**），归档不在可改范围 ⇒ 请 lead 处置。
+- **否证**：`client/src/net/discovery.gd:35` 的注「原版广播周期/超时**未知**（`GameHeartbeat` 从未抓到）」**已证伪** —— 它就在 `graphwar_lan_broadcaster_v6.rs` 里带逐位出处。另 `docs/16` §11 仍把两个值记成「自定」（**现在都是错的**），归档不在可改范围 ⇒ 请 lead 处置。
 - **遗留**：本轮只做了**代码路径推断**，没有逐屏重拍（若要求八屏全重拍是另一轮）；键盘 `PRINTABLE`/`REPLACEMENTS`/`_char_of`/`filter_char` 的字面量表已搬但语义只到 `观测`。
 
 ## 93. 13 屏的**总闸是我们自己的断言** —— 改认原生 `GraphwarButton` 之后 `717` 一条没掉，原版 `.tscn` 一次装上 **6 份**
@@ -993,7 +993,7 @@
 ## 107. 审计面④补审：`docs/guide/` 的「档位声明 vs 物证」—— **155 条抽样：有物证 115 / 档位与物证不匹配 21 / 无物证 11 / 与源码冲突 7 / 与回放冲突 1**；手册自己的统计全对，但 **AI 适应度的敌我项是反的**、`docs/21` 台账 6 处过期
 
 - **结论**：155 条抽样里 **有物证 115 / 档位与物证不匹配 21 / 无物证 11 / 与源码冲突 7 / 与回放冲突 1**。手册自己的统计（32 个档位计数 + 8 个行数）**全对**；错的是 **8 条真错**与 21 条档位不匹配，**其中 5 处正文 + 2 处台账把 AI 适应度的敌我项写反了**。
-- **证据（最重的一条：AI 适应度敌我项反了）**：`guide/04-AI与难度.md:117`（另 `:256`）＋ `guide/01:224` ＋ `guide/05:188-189` ＋ `docs/21-guide-manual.md:241,410` 都说「`hits` = 弹道命中的士兵数，**不分敌我**；友军惩罚项**恒为 0、是死代码**」并标 `[逐位]` —— **三重否证**：① 指令两支 `0x51ae21`–`0x51ae5a`（异队 +1 / 同队 −1，见 §78 的适应度项与 `src/_scaffold/ai_explain.rs`）；② `docs/147-ai-behaviour.md` §3.3；③ `docs/archive/AI.md` **文首横幅自己写着该结论已被证伪**（手册引用了 §4 却漏了那行横幅）。⇒ 手册**自己的 bot 篇是对的**，正文反向。 · 其余指针：`0x19fc78` `0x19f8c0` `0x19fbc8` `0x19fd40` `0x19f098` `0x3f847ae147ae147b` `0x19bb8d` `0x19332c` `0x3e3d75` `fixtures/protocol_field_recount.tsv` `fixtures/source_audit_guide.tsv` `tools/replay_attrib`
+- **证据（最重的一条：AI 适应度敌我项反了）**：`guide/04-AI与难度.md:117`（另 `:256`）＋ `guide/01:224` ＋ `guide/05:188-189` ＋ `docs/21-guide-manual.md:241,410` 都说「`hits` = 弹道命中的士兵数，**不分敌我**；友军惩罚项**恒为 0、是死代码**」并标 `[逐位]` —— **三重否证**：① 指令两支 `0x51ae21`–`0x51ae5a`（异队 +1 / 同队 −1，见 §78 的适应度项与 `src/_scaffold/ai_explain.rs`）；② `docs/147-ai-behaviour.md` §3.3；③ `docs/13` §1 **文首横幅自己写着该结论已被证伪**（手册引用了 §4 却漏了那行横幅）。⇒ 手册**自己的 bot 篇是对的**，正文反向。 · 其余指针：`0x19fc78` `0x19f8c0` `0x19fbc8` `0x19fd40` `0x19f098` `0x3f847ae147ae147b` `0x19bb8d` `0x19332c` `0x3e3d75` `fixtures/protocol_field_recount.tsv` `fixtures/source_audit_guide.tsv` `tools/replay_attrib`
 - **档位不匹配（21 条）分三类**：把"我方单测/等价性测试"标 `逐位`（`[逐位]` 只认与真二进制对拍）；把"推断"写成陈述句；把旧读数当现值。**无物证（11 条）**共同点 = 结论大概率对（与 `src`/`docs` 自洽）…
 
 ## 108. `setup_control` 的 **9 条 F3 全部落成真函数**（F3 缺口 **11/21 → 2/21**）＋ `game_client` 的 `connect`/`disconnect` 2 条；函数级复原率 202/527 → **214/527（40.6 %）**；**证伪**本模块一条旧结论
@@ -1024,11 +1024,11 @@
 - **证据（正/负对照先证明判法既能判对也能判错）**：`python3 tools/guide_marker_triage.py --self-test` —— **6 条正对照（3 T ＋ 3 O）＋ 5 条负对照，全 PASS**。逐条例：`0x46f310`「里发 `TeamInfo{Team2}`」= `O`（只有地址）；`0x51ae51 dec` 友军 / `0x51ae62 inc` 敌人 = `O`（指令助记符）；`0xfe502a`（一 tick = 16 666 666 ns，编码即该值）= `T`；读侧上限 4096 编码 `1<<12` = `T`。 · 其余指针：`0x3f847ae147ae147b` `0x1bf7d2` `0x1bfe12` `0x417560` `0x19fc78` `0x19f8c0` `0x4f11e0` `0x4f15b0` `fixtures/eval.tsv` `tools/guide_marker_triage.py` `fixtures/guide_marker_triage.tsv` `tools/check_doc_refs.py`
 - **档位**：本节的判法结论 = `观测`（判据可复算 ＋ 正负对照）；被降档的条目按新档位（`观测`/`推断`）记录；`R4` 那 7 处混合条**仍是最弱的一档**。
 
-## 112. 审计面④第二轮：`docs/07`–`docs/20` ＋ `docs/archive/**` 的「档位声明 vs 物证」—— **141 条抽样：有物证 89 / 档位与物证不匹配 29 / 与源码或事实冲突 12 / 无物证 11**
+## 112. 审计面④第二轮：`docs/07`–`docs/20` ＋ 当时的 `docs/archive/**`（已于 2026-11-30 删除）的「档位声明 vs 物证」—— **141 条抽样：有物证 89 / 档位与物证不匹配 29 / 与源码或事实冲突 12 / 无物证 11**
 
 - **结论**：141 条抽样里 **有物证 89 / 档位不匹配 29 / 与源码或事实冲突 12 / 无物证 11**。最值钱的不是"读起来可疑"，而是**能被冻结语料/二进制证伪的数字** —— 所以 403 份冻结回放被用来做定向核对。
 - **档位**：12 条真错 = `观测`/`逐位`（每条指到指令或 `.rodata`）；29 条档位不匹配 = `观测`（文本比对）；"漏什么"= 抽样非全量 ＋ 行号会漂（`docs/16` 其余部分仍是上一轮的 22 条结论在管，本轮**没推翻也没加厚**）。
-- **最危险的一条（已证伪的结论仍在被引用）**：`docs/archive/105:7` ＋ `archive/106:11` 写「**永远 x<0/x>0、773 样本 0 例外**」—— **已被证伪（2 反例）**，而 `docs/guide/01:19` **正把这两份归档当出处引用**。归档不必改结论，但**必须加"已证伪"横幅**，否则读到"永远"的人会据此写死棋盘朝向/胜负判定。
+- **最危险的一条（已证伪的结论仍在被引用）**：`docs/10` §10 ＋ `docs/21` §6 写「**永远 x<0/x>0、773 样本 0 例外**」—— **已被证伪（2 反例）**，而 `docs/guide/01:19` **正把这两份归档当出处引用**。归档不必改结论，但**必须加"已证伪"横幅**，否则读到"永远"的人会据此写死棋盘朝向/胜负判定。
 - **证据**：`0x9586d0` `0x1c18f8` `0x958740` `0x467530` `0x46f310` `0x9bbed8` `0x499ae0` `0x499ca9` `0x49a171` `0x49a19b` `0x49a744` `0x49b28e` `0x49b7ce` `0x49bdc3` `0x49bdee` `0x49be19` `0x49c29d` `0x49c2c7` `0x49f87f` `0x4a167f` `0x4a16aa` `0x4a279f` `0x4a375f` `0x4a378a` `0x4a37b5` `0x4a8bd0` `0x4a9830` `0x4a985b` `0x25b428` `0x4727c0` `0x4727c9` `0x4727cc` `0x472804` `0x47280b` `0x2b100b` `0x1c1800` `0x4659cd` `0x2fd5e0` `0x1c18c1` `0x2a4113` `0x2af0d6` `0x2a40d6` `0x465970` `0x4659f0` `0x4659db` `0x3f17bd` `0x3f17c9` `0x4b317f` `0x4d83a0` `0x9bafe8` `0x417c70` `fixtures/source_audit_docs2.tsv` `fixtures/name_to_addr_v2.tsv` `fixtures/struct_audit2.tsv` `tools/addr_probe.py` `tools/parse_replay.py`
 
 ## 113. `game_client` 的 19 条 ＋ `play_screen_control` 的 6 条 F3 —— **21 条落成独立函数**（两模块 F3 缺口 **19/36 → 0/36**、**6/10 → 4/10**），函数级复原率 **249/527 → 270/527（51.2 %）**
@@ -1057,16 +1057,16 @@
 ## 116. 落地 §112 的审计判决：**18 条逐条改正**（12 条真错 ＋ 6 条引文级）＋ **新发现 10 条**（文档错 7 / 上一轮审计判决本身错 3）；语料口径钉清「403 = 目录条目 / 401 = 回放」
 
 - **结论**：18 条审计判决**逐条落地改正**（12 条真错 ＋ 6 条引文级），并**新发现 10 条**（其中 **7 条是文档错、3 条是上一轮审计的判决本身错**）。改法是「**保留原表述（划删除线）＋ 加更正块**」，`docs/archive/**` **只在原处加更正框、正文数值一个不改**。
-- **证据（18 条真错/引文级的地址面）**：**1** `docs/07:230`（§3.4）`EventInfo` 字段顺序（`0x950560`/`0x3d62ac` 两处读法）· **2** `docs/10:738` ＋ `docs/15:249/438/298-305/535/537` ＋ `docs/10:1724`：`0x46f310` **不是"只有 13 个调用点"，实测 21 个 call 点**（`0x9bbed8`/`0x499ae0`/`0x499740`/`0x49e56a` 为该段边界）· **3** `docs/archive/105:7` ＋ `archive/106:11`：加"已证伪"更正框（Team1 `PosInfo`…）；**4** `docs/11:110`（§2.4 判据）`0x25b428` · **5** `docs/14:1123,1127`（§12.4 asm）：`0x4727c0 mov rax,…`/`0x4727c9`/`0x4727cc`/`0x472804`/`0x47280b`/`0x472ed7` 与常量 `0x2b100b`/`0x1c1800` 引文错 · **6** `docs/15:358,363-364`（§4.2.4 asm）：`0x46597c lea r…` 一段（`0x2af0d6`/`0x2fd5e0`/`0x2a40d6`/`0x2a4113`/`0x1c18ad`/`0x1c18c1`/`0x4659db`/`0x465970`/`0x4659b0`）位移/目标对不上 · **7** `docs/08:598`（§12.2 取锁序）：`lock cmpxchg` 序列（`0x3f17b8`/`0x3f17bc`/`0x3f17bd`/`0x3f17c1`） · **8** `docs/16:8385`：`0x4b317f movsd xmm0,[rsp+0x…` 段（`0x4b3140`/`0x4b315b`/`0x4b316d`） · **9** `docs/16:2586,4141`：`0x4d83a0 call *[0x9bafe8]` 的归属（`0x4d83a5`/`0x417c70`/`0x417c7f`/`0x417d42`）… · 其余指针：`fixtures/guardrails.json` `0x46f310` `tools/addr_probe.py` `fixtures/source_audit_docs2.tsv` `fixtures/struct_audit2.tsv` `tools/parse_replay.py` `tools/capi_check.py` `tools/gdext_probe.c` `tools/check_doc_refs.py` `fixtures/protocol_live_frames.jsonl` `0x9bbee8` `0x9bbee0` `0x46f690` `0x46f740` `0x46f76d` `0x470839` `0x470b70` `0x479af0` `0x479af4` `0x51ae21` `0x51ae51` `0x51ae62` `0x51ae69`
+- **证据（18 条真错/引文级的地址面）**：**1** `docs/07:230`（§3.4）`EventInfo` 字段顺序（`0x950560`/`0x3d62ac` 两处读法）· **2** `docs/10:738` ＋ `docs/15:249/438/298-305/535/537` ＋ `docs/10:1724`：`0x46f310` **不是"只有 13 个调用点"，实测 21 个 call 点**（`0x9bbed8`/`0x499ae0`/`0x499740`/`0x49e56a` 为该段边界）· **3** `docs/10` §10 ＋ `docs/21` §6：加"已证伪"更正框（Team1 `PosInfo`…）；**4** `docs/11:110`（§2.4 判据）`0x25b428` · **5** `docs/14:1123,1127`（§12.4 asm）：`0x4727c0 mov rax,…`/`0x4727c9`/`0x4727cc`/`0x472804`/`0x47280b`/`0x472ed7` 与常量 `0x2b100b`/`0x1c1800` 引文错 · **6** `docs/15:358,363-364`（§4.2.4 asm）：`0x46597c lea r…` 一段（`0x2af0d6`/`0x2fd5e0`/`0x2a40d6`/`0x2a4113`/`0x1c18ad`/`0x1c18c1`/`0x4659db`/`0x465970`/`0x4659b0`）位移/目标对不上 · **7** `docs/08:598`（§12.2 取锁序）：`lock cmpxchg` 序列（`0x3f17b8`/`0x3f17bc`/`0x3f17bd`/`0x3f17c1`） · **8** `docs/16:8385`：`0x4b317f movsd xmm0,[rsp+0x…` 段（`0x4b3140`/`0x4b315b`/`0x4b316d`） · **9** `docs/16:2586,4141`：`0x4d83a0 call *[0x9bafe8]` 的归属（`0x4d83a5`/`0x417c70`/`0x417c7f`/`0x417d42`）… · 其余指针：`fixtures/guardrails.json` `0x46f310` `tools/addr_probe.py` `fixtures/source_audit_docs2.tsv` `fixtures/struct_audit2.tsv` `tools/parse_replay.py` `tools/capi_check.py` `tools/gdext_probe.c` `tools/check_doc_refs.py` `fixtures/protocol_live_frames.jsonl` `0x9bbee8` `0x9bbee0` `0x46f690` `0x46f740` `0x46f76d` `0x470839` `0x470b70` `0x479af0` `0x479af4` `0x51ae21` `0x51ae51` `0x51ae62` `0x51ae69`
 - **档位**：18 条改正 = `逐位`/`观测`（每条指到指令或 `.rodata`）；新发现 10 条里 7 条同档、3 条是对上一轮判决的**复核结论**（`观测`）。
-- **遗留**：上一轮审计判决本身错 3 条已记录但**未回写那份台账**（属别人范围）；`docs/archive/148:46,224`（N-10）"AI 适应度无友军项"这条同源错在归档里只加了更正框，未改正文。
+- **遗留**：上一轮审计判决本身错 3 条已记录但**未回写那份台账**（属别人范围）；`docs/21` §1（N-10）"AI 适应度无友军项"这条同源错在归档里只加了更正框，未改正文。
 
 ## 117. 审计面④第三轮：`docs/144`–`docs/162`（19 篇后期文档）—— **166 条抽样：有物证 108 / 档位不匹配 26 / 与源码或事实冲突 12 / 无物证 20**；另 **387 条「地址+指令」引文全量机核：374 干净 / 13 条引文级真错**
 
 - **结论**：19 篇后期文档 166 条抽样 = **有物证 108 / 档位与物证不匹配 26 / 与源码或事实冲突 12 / 无物证 20**；**387 条引文全量机核 → 374 干净、13 条引文级真错**。这批是最近几轮 agent 写的，最可能把"当时的推断"当结论。
 - **档位**：13 条引文错与 12 条冲突 = `观测`（机核可复算）；判定**偏严**（把"现行"二字也算档位问题），换口径真错会少 2–3 条。
 - **证据**：`0x554730` `0x554750` `0x5546c0` `0x554762` `0x554770` `0x51a750` `0x3d76f0` `0x46f32a` `0x46ee00` `0x46f32d` `0x475bf3` `0x473520` `0x475bf6` `0x51a5b1` `0x51a5bb` `0x9bac80` `0x51ae51` `0x51ae62` `0x51ae4c` `0x51ae5d` `0x472948` `0x3b5870` `0x3b587c` `0x3b5404` `0x3b5408` `0x3b55c8` `0x179000` `0x3c28ac` `0x3c28b2` `0x3c28b3` `0x4b60c9` `0x4b60ce` `0x9bb000` `0x8925f0` `0x4b68de` `0x4b68e1` `0x51a162` `0x51a170` `fixtures/callgraph_fingerprint.tsv` `fixtures/source_audit_docs3.tsv` `tools/doc_cite_check_docs3.py` `fixtures/doc_cite_check_docs3.tsv` `tools/addr_probe.py` `fixtures/function_coverage.tsv` `fixtures/game_client_anchors.tsv` `tools/assemble_check.gd` `fixtures/guardrails.json`
-- **否证**：`docs/151` 的「`0x554730`/`0x554750` 是函数起点」**被证伪**（所属 FDE `0x5546c0..0x554762`，起点是 `0x554770`）；`docs/archive/148:46`「AI 适应度**无**友军项」**方向反了**（`0x51ae51 dec` / `0x51ae62 inc`）；`docs/161` 的 `:149` vs `:165` **自相矛盾**。
+- **否证**：`docs/151` 的「`0x554730`/`0x554750` 是函数起点」**被证伪**（所属 FDE `0x5546c0..0x554762`，起点是 `0x554770`）；`docs/21` §1「AI 适应度**无**友军项」**方向反了**（`0x51ae51 dec` / `0x51ae62 inc`）；`docs/161` 的 `:149` vs `:165` **自相矛盾**。
 
 ## 118. 控制器迁回 Rust 第三批：**#3 屏表/切屏 ＋ #5 连接状态机 ＋ #6 LAN 广播流程 ＋ #10 战役关卡表** —— 四份 `.gd` 的**代码行 984 → 901（−83）**、`selftest` **732 → 757**；挖出 **5 处"改前就与真值不符"**（4 处修掉、1 处只登记）＋ **2 处屏表不一致**（登记不改）
 

@@ -195,7 +195,7 @@ impl GwLanV6 {
             return false;
         };
         let raw = bytes.to_vec();
-        // 受控实验（`docs/archive/115` §5.3）的两条结论都落在**解析层**：
+        // 受控实验（`docs/09` §6）的两条结论都落在**解析层**：
         // ① 变体 B（事件外壳）/ 变体 D（`{"game_info":…}`）—— `Broadcast::parse` 在 T76 之后
         //    只认**顶层** 9 字段（字段读取不下钻）⇒ 这两条直接 `None`。T67 曾在这里补一道
         //    具名闸 `is_bare_object()`（"裸对象里没有 `{`"），T76 把它删了：正确修法在

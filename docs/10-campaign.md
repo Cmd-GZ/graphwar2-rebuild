@@ -2,7 +2,7 @@
 
 > ⚠️ **节号提醒（审计 2026-11-08）**：本文件合并后**只有顶层 `## N.`（§1–§16），没有 `§N.M` 子节**。
 > 全仓还有 **39 处**其它文档写「`10-campaign.md` §N.M」（`§7.1` 13 处最多），那是**合并前**的编号
-> （来自 `archive/118-campaign-data.md` 等），在本文件里落不到标题上。按主题就近读：
+> （来自 `docs/10` §1 等），在本文件里落不到标题上。按主题就近读：
 >
 > | 想找什么 | 本文件哪里 |
 > |---|---|
@@ -22,14 +22,14 @@
 >
 > **本篇合并自**：
 
-| 原文件 | 内容 | 归档 |
+| 原文件（已删） | 内容 | 现在读哪一节 |
 |---|---|---|
-| `118-campaign-data.md` | 关卡数据位置、三个存档格式、21 关全表、解锁、生成链 | [`archive/118-campaign-data.md`](archive/118-campaign-data.md) |
-| `131-level-rules.md` | 胜负判定与"打不全就复原" | [`archive/131-level-rules.md`](archive/131-level-rules.md) |
-| `102-color-assignment.md` | 玩家颜色分配（两张 6 色队色表 + 随机起点线性探测） | [`archive/102-color-assignment.md`](archive/102-color-assignment.md) |
-| `105-team-sides.md` | 队伍固定在 x 两侧（`flip` 由队伍决定） | [`archive/105-team-sides.md`](archive/105-team-sides.md) |
-| `125-playscreen.md` | PlayScreen / JoinLevelPopUp 的原版对齐 | [`archive/125-playscreen.md`](archive/125-playscreen.md) |
-| `34-color-assignment.md` | **已被 102 取代**（只到"规则未定"） | [`archive/34-color-assignment.md`](archive/34-color-assignment.md) |
+| `118-campaign-data.md` | 关卡数据位置、三个存档格式、21 关全表、解锁、生成链 | `docs/10` §1 |
+| `131-level-rules.md` | 胜负判定与"打不全就复原" | `docs/10` §9 |
+| `102-color-assignment.md` | 玩家颜色分配（两张 6 色队色表 + 随机起点线性探测） | `docs/10` §10 |
+| `105-team-sides.md` | 队伍固定在 x 两侧（`flip` 由队伍决定） | `docs/10` §10 |
+| `125-playscreen.md` | PlayScreen / JoinLevelPopUp 的原版对齐 | `docs/10` §11 |
+| `34-color-assignment.md` | **已被 102 取代**（只到"规则未定"） | `docs/10` §10 |
 
 证据标记沿用四档（定义见 [`06-verification.md`](06-verification.md) §1）。
 关卡生成的**算法**在 [`11-levelgen.md`](11-levelgen.md)；随机源在 [`12-rng.md`](12-rng.md)；
@@ -901,6 +901,28 @@ fn assign(manager, entity_id: u32, team_key: u8) {      // team_key = 0 → Team
 | Team1 | `x ≤ 0` | 向右（+x） | `false` |
 | Team2 | `x ≥ 0` | 向左（−x） | `true` |
 
+### 颜色分配的**模块边界**（原归档 `102-color-assignment` §3.1，逐轮记录已删）
+
+这一条是"归属"证据，别丢：颜色分配**是一个独立模块** `src/graphwar_color_manager.rs`，
+不是从 `player_manager` / `team_manager` 里内联出来的。
+
+| 事实 | 值 | 档位 |
+|---|---|---|
+| 模块名字符串 `src/graphwar_color_manager.rs` | vaddr **`0x1aea27`**（`.rodata`，`list_strings` 命中） | 观测 |
+| 该模块代码区（6 个 `panic::Location` 锚点反查出的落点 `0x465019/0x465026/0x465547/0x4655c4/0x465731` 的包络） | **`0x464d10` … `0x465700`** | 观测 |
+| 6 个 Location 静态（`.data.rel.ro`，每个 24 B `{&str, len, line, col}`） | **`0x957d60` / `0x957d78` / `0x957d90` / `0x957da8` / `0x957e10` / `0x957e28`**（行号 92/124/99/134/46/114） | 观测 |
+
+复跑（纯静态，不需要游戏）：
+
+```bash
+python3 tools/addr_probe.py dis 0x464d10        # 模块入口（= 本节的 assign，§10 规则那张表）
+objdump -d --no-show-raw-insn .reference/game/libgraphwarrust.so > /tmp/dis.txt
+grep -n "957d60\|957d78\|957d90\|957da8\|957e10\|957e28" /tmp/dis.txt   # 6 个 Location 反查代码落点
+```
+
+⚠️ 地址口径：本表全是 **ELF vaddr**（Ghidra = `+0x100000`）。`0x465019` 这类落点是
+"`lea …,%rdi` 指向 Location 静态"的指令地址，**不是**函数入口（模块内 6 个函数边界未逐个切）。
+
 
 ## 11. 关卡界面：PlayScreen / JoinLevelPopUp 的原版对齐（原 125）
 
@@ -1168,7 +1190,7 @@ cargo test --offline --test graphwar_level_manager
 
 ## 13. 队伍与士兵：`graphwar_team_manager` / `graphwar_soldier_manager`（本轮新解）
 
-> 本篇之前只写"队伍决定 `flip`"（`archive/105-team-sides.md`）与"颜色怎么分"（§10），
+> 本篇之前只写"队伍决定 `flip`"（`docs/10` §10）与"颜色怎么分"（§10），
 > **没有**写"队伍是怎么分出来的"。这一节补上。两个模块此前属于"完全未知"的
 > 22 个模块，现在有了函数清单、数据结构、事件与三条规则。
 > 实现落在 `src/graphwar_team_manager.rs` / `src/graphwar_soldier_manager.rs`，
@@ -1285,7 +1307,7 @@ flipped = Σ ((team as u32) ^ 1)    // 在 0/1 上 = #Team1
 
 ## 14. `graphwar_rank_manager.rs` 规格：段位从哪来 / `RankInfo` 的载荷（本轮新增）
 
-> [`docs/archive/112`](archive/112-meta-managers.md) §5 已经把 4 个函数解到"读写一张表 + 广播"的程度，但留了两个口子：
+> `docs/02` §15 已经把 4 个函数解到"读写一张表 + 广播"的程度，但留了两个口子：
 > §5.3「两张 map 用的助手不同 ⇒ 两个容器」与 §5.4「`RankInfo` 是 2 个字段还是 3 个 dword 未收敛」。
 > 本轮用 arm64 2.0.60 的 `.symtab` 复核，**两个口子都收了**，并补上"段位从哪来"的答案。
 > 代码落在 `src/graphwar_rank_manager.rs`，验收在 `tests/graphwar_rank_manager.rs`。
@@ -1295,7 +1317,7 @@ flipped = Σ ((team as u32) ^ 1)    // 在 0/1 上 = #Team1
 | # | 结论 | 等级 |
 |---|---|---|
 | 1 | 只有**一张**表 `HashMap<u32, u32>`（`player_id → 段位`），在 `self+0x18`，hasher 在 `+0x38` | **逐位** |
-| 2 | [`docs/archive/112`](archive/112-meta-managers.md) §5.3 的"两张 map"是**误读**：`self+0x38` 是同一张表的 hasher，不是第二张表 | **逐位** |
+| 2 | `docs/02` §15 的"两张 map"是**误读**：`self+0x38` 是同一张表的 hasher，不是第二张表 | **逐位** |
 | 3 | `RankInfo`(67) 的载荷是**三个 dword**：`+0x08` 标志、`+0x0c` 段位、`+0x10` player_id | **逐位**（两条编码互校） |
 | 4 | `set_rank(player_id, op, rank)`：`op == 1` 写入，否则撤销；**两条路都发一条 (67)** | **逐位** |
 | 5 | 广播时 `+0x08` 恒为 **1**（`send_all_info_events`） | **逐位** |
@@ -1315,7 +1337,7 @@ flipped = Σ ((team as u32) ^ 1)    // 在 0/1 上 = #Team1
 x86 ÷ arm64 = 0.89 / 0.98 / 1.02 / 0.93，全部落在 0.61–1.19 的闸内；
 四条 `panic::Location` 锚双向唯一（`fixtures/name_to_addr.tsv`）。
 
-### 14.3 一张表，不是两张（**修正 [`docs/archive/112`](archive/112-meta-managers.md) §5.3**）
+### 14.3 一张表，不是两张（**修正 `docs/02` §15**）
 
 arm64 `set_rank` 的两个分支：
 
@@ -1326,10 +1348,10 @@ cmp w2, #1
 ```
 
 `add x0, x22, #0x38 ; bl <hash>` 取的是**hasher**（表基 0x18 + 0x20），
-不是第二张表 ⇒ [`docs/archive/112`](archive/112-meta-managers.md) §5.3 的"另一张不同类型的容器（`HashMap<u32,u32>` vs 别的）"
+不是第二张表 ⇒ `docs/02` §15 的"另一张不同类型的容器（`HashMap<u32,u32>` vs 别的）"
 这一条**作废**。表本身只有一张，`HashMap<u32,u32>`。
 
-### 14.4 `RankInfo` 的三个 dword（**结 [`docs/archive/112`](archive/112-meta-managers.md) §5.4**）
+### 14.4 `RankInfo` 的三个 dword（**结 `docs/02` §15**）
 
 | 证据 | 内容 |
 |---|---|
@@ -1353,14 +1375,14 @@ cmp w2, #1
 | `0x3e7000` | `GraphwarRemoteEventHandler::handle_server_remote_event`（`0x3e6df0`） |
 
 ⇒ 段位**只从远端事件进入**，客户端与服务器两条远程事件处理路径各一处。
-**不是**本地存档（`user://campaign.save` 与本模块无关，[`docs/archive/112`](archive/112-meta-managers.md) §7），**也不是**本机算出来的。
+**不是**本地存档（`user://campaign.save` 与本模块无关，`docs/02` §15），**也不是**本机算出来的。
 
 与 tag 66 / 67 的关系：
 
 * **67 `rank_info_event`**：本模块**发**（`set_rank` 发一条、`send_all_info_events` 发全表）。
 * **66 `rank_request_event`**：本模块**不发**（4 个函数里没有 tag 66 的构造）。
   发起侧在 `GraphwarLocalPlayerManager`（x86 `0x519f40`：玩家首次出现时连发 5 个请求
-  —— name 59 / skin 50 / face 52 / hat 54 / rank 66，见 [`docs/archive/112`](archive/112-meta-managers.md) §9.2）。
+  —— name 59 / skin 50 / face 52 / hat 54 / rank 66，见 `docs/02` §15）。
   那一侧只有 x86 立即数证据 ⇒ **推断**。
 
 ```
@@ -1370,7 +1392,7 @@ handle_{client,server}_remote_event ──────────┘
         └─> RankManager::set_rank(player_id, op, rank) ─> rank_info_event(67) ─> 客户端 UI
 ```
 
-### 14.6 段位换算：可复现的负结果（[`docs/archive/112`](archive/112-meta-managers.md) §5.5 仍成立）
+### 14.6 段位换算：可复现的负结果（`docs/02` §15 仍成立）
 
 4 个函数里没有 `div` / `sdiv` / `udiv`、没有阈值 `cmp` 立即数、没有任何 22 项常量表。
 `set_rank` 把外部给的 `rank` **原样**入表（`insert(key=player_id, value=rank)`），不做任何换算。
@@ -1611,15 +1633,15 @@ show_global_button()  完全镜像
 
 ### 15.7 本轮就地纠正的三处旧结论
 
-1. **[`docs/archive/112`](archive/112-meta-managers.md) §4.3**（"`find` 用 `self+0x38`、`remove` 用 `self+0x18`，两者不是同一个基址"）：
+1. **`docs/02` §15**（"`find` 用 `self+0x38`、`remove` 用 `self+0x18`，两者不是同一个基址"）：
    `self+0x38` 是**同一张表的 `RandomState`**。arm64 `handle_entity_removed_event` 里
    `bl <BuildHasher::hash_one>` 的 `x0` 正是 `self+0x38`，随后 `remove_entry(self+0x18, hash)`
    —— 与 `rank_manager` 那条"一张表，不是两张"（§14.3）同一形状。**是误读。**
-2. **[`docs/archive/112`](archive/112-meta-managers.md) §9.3**（"`0x51a610` 只有一条 `panic_fmt` 出口，是空处理"）：
+2. **`docs/02` §15**（"`0x51a610` 只有一条 `panic_fmt` 出口，是空处理"）：
    x86 `0x51a610` 与 arm64 `0x411c9c` **两边都是** `Vec::retain` 的紧凑化循环
    （x86 还做了 2 路展开：`cmp %ecx,(%rsi,%rdx,4)` + 后续 `lea 0x2(%rdx)`）。
    **不是空处理。**
-3. **[`docs/archive/112`](archive/112-meta-managers.md) §8**（"`lobby_control` 取按钮/列表节点并**设文本/图标**"）：
+3. **`docs/02` §15**（"`lobby_control` 取按钮/列表节点并**设文本/图标**"）：
    arm64 上只看到 `BaseButton::set_pressed` 两次 + `Node::queue_free` 循环，
    **没有** `set_text` / `set_texture` 调用 ⇒ 那句降级为"未观测"。
 
@@ -1658,7 +1680,7 @@ objdump -d --start-address=0x464d10 --stop-address=0x46500c <x86>/libgraphwarrus
 
 > 本节对应 `dispatch/04-campaign-data.md`（P1，分支 `agent/campaign-data`）。
 > **数据没有新增一行**：权威数值就是 §4 的主表。本节记的是
-> ① 它落到哪个函数、② 与 §4 的上游 `docs/archive/118-campaign-data.md` §7 怎么钉住、
+> ① 它落到哪个函数、② 与 §4 的上游 `docs/10` §1 怎么钉住、
 > ③ 客户端那份副本怎么保证不漂、④ 本轮发现的**三处口径差异**（都不是数字冲突）。
 >
 > **就地更正 §1 的一句话**：§1 末尾写"要精确复刻每关的障碍/敌人布局，只能靠人补（§7 表格）"
@@ -1706,7 +1728,7 @@ objdump -d --start-address=0x464d10 --stop-address=0x46500c <x86>/libgraphwarrus
   （3/25/50/100/250），后者是运行时 `SkinGraphicsInfo` 的皮肤号，**两者不同向**（§4、118 §12.4）。
 * 这张表是 §4 主表的**索引视图**，数值与 §4 **逐格相同**，不引入任何新数据。
 
-### 16.3 与 `docs/archive/118-campaign-data.md` §7 的一致性声明
+### 16.3 与 `docs/10` §1 的一致性声明
 
 | 层 | 做法 | 结果 |
 |---|---|---|
@@ -1722,7 +1744,7 @@ objdump -d --start-address=0x464d10 --stop-address=0x46500c <x86>/libgraphwarrus
 | `min_count` | `min_count` | `C`（预设 thunk 里 `esi=15/5/10/6`）+ `R`（关 11/18/20 出现过恰好 10、关 5/21 恰好 15） | **逐位 + 运行时** |
 | 士兵数 | `soldiers` | `S` = 开场臂立即数 `edx=N` → `0x476320(mgr, player, N)`；`R` 同值 | **逐位 + 运行时** |
 | 目标数 | `targets` | `S` = `0x46f310(team)` 的调用次数（**T69 注**：逐关的个数来自关卡构造闭包里的立即数 / 逐关 `start_level` 臂，**不是**把全仓 21 个 call 点加起来数出来的；全仓 call 点 = **21** 个，见 `15-target-life.md` §2.2 的更正块）；`R` 同值 | **逐位 + 运行时** |
-| Bot 难度 | `bot.difficulty` / `bot.tier` | `S`（`bot_added_event` 载荷第 3 个 u32）+ `R`（`bot_N` 皮肤、Bot 名字随机） | **逐位 + 运行时**；⚠️ 与 [`docs/archive/AI.md`](archive/AI.md) 六档表的映射是**推断**，且关 12 的 `50` 对不上任何一列（§6、118 §12.4，**不圆**） |
+| Bot 难度 | `bot.difficulty` / `bot.tier` | `S`（`bot_added_event` 载荷第 3 个 u32）+ `R`（`bot_N` 皮肤、Bot 名字随机） | **逐位 + 运行时**；⚠️ 与 `docs/13` §1 六档表的映射是**推断**，且关 12 的 `50` 对不上任何一列（§6、118 §12.4，**不圆**） |
 | 回合上限 | `turn_limit` | `S` = `turn_limit_info` 载荷 `(1, N)` 的 `N`；`R` = 运行时 `TurnLimitInfo` 21/21 | **逐位 + 运行时** |
 | 标题 + 描述 | `title` / `description` | 21 条 `movabs`/`mov dword` 拼串 + `.rodata` 21 段首尾相接；长度 = `mov qword [rsp+0x38], len` 立即数 21/21 | **逐位** |
 | 模式四字节 | `modes.mode_word` | 21 条 `mov dword [rsp+0x58], imm32`（`0x4ad4dd`…`0x4aefdf`） | **逐位**（`axis` 的方向另由运行时 21/21 佐证） |

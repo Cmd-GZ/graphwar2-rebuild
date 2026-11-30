@@ -16,14 +16,14 @@
 //!
 //! **存的是字符串，不是整数**：`get_current_level` 把整个存档文本读出来当关卡名用，
 //! `get_level_as_int` 再从里面**抠最后一个 `_` 之后的十进制数**（`0x417ef0` 的
-//! `str::split('_')` + `FromStr for u32` 内联，见 `docs/archive/118-campaign-data.md`
-//! §3.1.2，`逐位`）。所以存档里就是 `level_<n>`，**0 基**。
+//! `str::split('_')` + `FromStr for u32` 内联，见 `docs/10` §1，`逐位`）。
+//! 所以存档里就是 `level_<n>`，**0 基**。
 //!
 //! ## 本文件现在落了什么（2026-11-07，`dispatch/04-campaign-data.md`）
 //!
 //! | 项 | 对应原版地址 | 证据档 |
 //! |---|---|---|
-//! | [`LEVEL_INFO`]：21 关 × （障碍模式 / `min_count` / 士兵数 / 目标数 / Bot 难度 / 回合上限 / 标题+描述 / 模式四字节） | `level_info()` = `0x4ad380` 的 21 分支 `match`；数值参数在 `start_level` 各分支（`0x499740` 内联 8 关 + 13 个独立函数） | **逐位 + 运行时**（`docs/archive/118-campaign-data.md` §7.1 的 `S`/`C` 与 385 份回放 `R` 三源一致，21/21） |
+//! | [`LEVEL_INFO`]：21 关 × （障碍模式 / `min_count` / 士兵数 / 目标数 / Bot 难度 / 回合上限 / 标题+描述 / 模式四字节） | `level_info()` = `0x4ad380` 的 21 分支 `match`；数值参数在 `start_level` 各分支（`0x499740` 内联 8 关 + 13 个独立函数） | **逐位 + 运行时**（`docs/10` §1 的 `S`/`C` 与 385 份回放 `R` 三源一致，21/21） |
 //! | [`parse_level_key`] / [`encode_save`] / [`save_action`] / [`refresh_index`] | `0x417ef0` / `0x4183b0` / `0x418820` | **逐位**（`save_action` 的分支极性见 `docs/10-campaign.md` §12.4） |
 //! | [`CampaignProgress`] / [`get_level_as_int`] | `0x417ef0` 的读语义 | **逐位** |
 //!
@@ -43,7 +43,7 @@
 //! `graphwar_level_manager.rs` 名下。本轮**没有**给它们找到新锚点，
 //! 所以那条"待拆"状态**不变**（不多也不少一件事）。
 
-/// 战役关卡数（`docs/archive/118-campaign-data.md` §5.2 的三处独立证据，`逐位`）。
+/// 战役关卡数（`docs/10` §1 的三处独立证据，`逐位`）。
 pub const CAMPAIGN_LEVEL_COUNT: u32 = 21;
 
 // ===========================================================================
@@ -52,7 +52,7 @@ pub const CAMPAIGN_LEVEL_COUNT: u32 = 21;
 
 /// 一关的**障碍预设**（原版 `.data.rel.ro` 里那一族 0x28 字节闭包记录，A 侧）。
 ///
-/// `docs/archive/118-campaign-data.md` §12.2：A 侧 `+0x20` 只有 6 种本体、3 种行为。
+/// `docs/10` §1：A 侧 `+0x20` 只有 6 种本体、3 种行为。
 /// 与 `graphwar_level_generator::ObstacleMode` **同名同形**（原版本来是两个模块：
 /// 预设闭包在关卡臂里，生成本体在 `graphwar_level_generator.rs`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +71,7 @@ pub enum ObstacleMode {
 ///
 /// 依据：每关分支里 `mov dword ptr [rsp + 0x58], <imm32>`（21 条：`0x4ad4dd`、
 /// `0x4ad62c`、…、`0x4aefdf`），结构体基址 `[rsp+0x20]` ⇒ 落在 `+0x38..+0x3b`
-/// （`docs/archive/118-campaign-data.md` §4.3）。字段顺序与 `join_level_pop_up.tscn`
+/// （`docs/10` §1）。字段顺序与 `join_level_pop_up.tscn`
 /// 的四个按钮同名同序，小端拆字节：`+0x38 = FunctionMode`、`+0x39 = TurnMode`、
 /// `+0x3a = AxisMode`、`+0x3b = 时间档`。
 ///
@@ -105,7 +105,7 @@ impl LevelModes {
     ///
     /// 证据档取 **观测**：运行时 `TimeModeInfo` 21/21 都是 `TimerInf`，与 `0x05` 同向。
     /// ⚠️ 三份材料的档位不一致，本轮**就低不就高**：
-    /// * `docs/archive/118-campaign-data.md` §4.3 / §8 第 6 条：**推断 → 观测**
+    /// * `docs/10` §1 / §8 第 6 条：**推断 → 观测**
     ///   （缺 `0x442aa0` 内对该字节的消费者）；
     /// * `docs/10-campaign.md` §7 第 6 条：**观测**（"仍缺 5 = TimerInf 枚举值的直接证据"）；
     /// * `src/graphwar_level_manager.rs` 的 `LevelModes::time_byte` 注释：声称 **逐位**
@@ -121,7 +121,7 @@ impl LevelModes {
 ///
 /// 原版有**两个不同的量**，别混：
 /// * `difficulty` = `bot_added_event`(tag 10) 载荷第 3 个 u32，取自开场臂的立即数。
-///   取值 `3 / 25 / 50 / 100 / 250`（`docs/archive/118-campaign-data.md` §12.3、§12.4）。
+///   取值 `3 / 25 / 50 / 100 / 250`（`docs/10` §1、§12.4）。
 ///   与 `docs/AI.md` 六档表的映射是 **推断**，且 `level_11` 的 `50` **对不上任何一列**
 ///   （§12.4 明写"有一处对不上，不圆"）。
 /// * `tier` = 运行时 `SkinGraphicsInfo` 里的 `bot_N` 皮肤号（`R` 列）。
@@ -137,11 +137,11 @@ pub struct BotOpponent {
 /// `level_info()` 的一条记录（21 条）。
 ///
 /// 原版记录里还有 `+0x30` 一个 u32（部分关是常量、部分是运行期算的）——它**没有**
-/// 已知消费者，`docs/archive/118-campaign-data.md` §4.4 判**未知**，故**不建模**。
+/// 已知消费者，`docs/10` §1 判**未知**，故**不建模**。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CampaignLevel {
     /// 0 基下标：同时是 `level_<index>` 与 `Level <index>` 里的那个数字。
-    /// ⚠️ `docs/archive/118-campaign-data.md` §7 的表格用的是 **1..21** 的"关号"，
+    /// ⚠️ `docs/10` §1 的表格用的是 **1..21** 的"关号"，
     /// 与本字段的关系是 `关号 = index + 1`。
     pub index: u8,
     /// 命令分派用的键：`level_0` … `level_20`（`0x499740` 里 21 条比较）。
@@ -164,7 +164,7 @@ pub struct CampaignLevel {
     /// 敌方 Bot；`None` = 该关没有对手。
     pub bot: Option<BotOpponent>,
     /// `turn_limit_info`（tag 57）载荷 `(1, N)` 的 `N`；`None` = **无上限**。
-    /// 载荷第一个 u32 恒为 `1`，含义**未知**（`docs/archive/118-campaign-data.md` §8 第 14 条），
+    /// 载荷第一个 u32 恒为 `1`，含义**未知**（`docs/10` §1 第 14 条），
     /// 故不建模。
     pub turn_limit: Option<u32>,
     /// `+0x38..+0x3b` 那 4 个字节。
@@ -194,7 +194,7 @@ const fn bot(difficulty: u32, tier: u8) -> Option<BotOpponent> {
 
 /// **21 关全参数表**，顺序 = `level_0` … `level_20`（0 基）。
 ///
-/// 每一行都逐条抄自 `docs/archive/118-campaign-data.md` **§7.1**（"关" 列是 1..21），
+/// 每一行都逐条抄自 `docs/10` §1 **§7.1**（"关" 列是 1..21），
 /// 行末注明该行用到的证据短码：
 /// * `S` = `start_level` 分支里的**立即数**（地址可指认）；
 /// * `C` = `.data.rel.ro` 的**闭包预设记录**（地址可指认）；
@@ -545,7 +545,7 @@ pub fn level_info(index: usize) -> Option<&'static CampaignLevel> {
 /// 按**命令键**（`level_0` … `level_20`）查一关；不认识 `None`。
 ///
 /// 对应 `0x499740` 里那 21 条字符串比较 —— 7 字节键（`level_0..9`）逐条 `xor`/`or`，
-/// 8 字节键（`level_10..20`）11 条 `movabs`+`cmp`（`docs/archive/118-campaign-data.md` §12.1）。
+/// 8 字节键（`level_10..20`）11 条 `movabs`+`cmp`（`docs/10` §1）。
 pub fn level_info_by_key(key: &str) -> Option<&'static CampaignLevel> {
     LEVEL_INFO.iter().find(|lv| lv.key == key)
 }
@@ -559,13 +559,13 @@ pub const CAMPAIGN_SAVE_PATH: &str = "user://campaign.save";
 
 /// 解析 `level_<n>`（`0x417ef0` 的等价实现）。
 ///
-/// 语义（`逐位`，`docs/archive/118-campaign-data.md` §3.1.2）：
+/// 语义（`逐位`，`docs/10` §1）：
 /// `str::split('_')` 之后**取最后一段**，再 `parse::<u32>()`。
 /// 所以 `level_20` → `Some(20)`、`level_0` → `Some(0)`、`anything_7` → `Some(7)`。
 ///
 /// **不宽容，这正是原版的行为**：`parse::<u32>()` **不跳过空白**，`"level_20\n"`
 /// 的最后一段是 `"20\n"` ⇒ 解析失败 ⇒ 进度读成 0。用户实测：`echo 'level_20' >`
-/// 写出来的 9 字节文件让进度归零（`docs/archive/118-campaign-data.md` 附录 A）。
+/// 写出来的 9 字节文件让进度归零（`docs/10` §1 附录 A）。
 /// 写文件时多一个换行，玩家的进度就没了 —— 这是本项目的一条**逐位要求**。
 pub fn parse_level_key(text: &str) -> Option<u32> {
     text.rsplit('_').next()?.parse::<u32>().ok()
@@ -656,7 +656,7 @@ pub fn refresh_index(new_level: u32) -> u32 {
 
 /// `campaign.save` 的内存模型：**只增不减**的一个进度标量。
 ///
-/// 语义（`docs/archive/118-campaign-data.md` §3.1 + 附录 A，`逐位` + 用户实测）：
+/// 语义（`docs/10` §1 + 附录 A，`逐位` + 用户实测）：
 /// * 文件内容恰好是 `level_<n>`，**0 基**，**无尾换行**；
 /// * `n` = **最后通关的那一关**（打完第 1 关写的是 `level_0`，不是 `level_1`）；
 /// * **只增不减**：新值 ≤ 旧值直接返回，不动文件；
