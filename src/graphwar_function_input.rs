@@ -6,11 +6,11 @@
 //! `GodotClass` + `ImplementsGodotApi` + `ImplementsGodotVirtual`），**不是** `.tscn`
 //! 里的 LineEdit 节点：它下面没有 `LineEdit` / `TextEdit` 子节点
 //! （`docs/06-verification.md` §15.3 的运行时观测），文字状态在 Rust 侧。
-//! 场景只负责把输入框自己的三条信号接回它自己的方法，见 [`SIGNAL_WIRING`]。
+//! `ready` 将根 Window 的尺寸信号和输入框自身的两条文本信号接回本类方法，见 [`SIGNAL_WIRING`]。
 //!
 //! # 地址约定
 //!
-//! 本文件所有地址是 **ELF 虚地址（vaddr，`objdump` 口径）**；
+//! 未显式标为 Windows VA/RVA 的地址是 **ELF 虚地址（vaddr，`objdump` 口径）**；
 //! Ghidra / REA 地址 = 本文件地址 + `0x100000`（只加一次，见 `AGENTS.md`）。
 //! `.rodata` 的 `Address == Offset`，所以字面量地址可以直接与 `strings -a -t x` 对齐。
 //!
@@ -531,7 +531,7 @@ pub const VIRTUALS: [VirtualRegistration; 3] = [
     },
 ];
 
-/// `ready` 里接的三条"自己的信号 → 自己的方法"。档位：**观测**。
+/// `ready` 里的三条信号 → 本类方法。尺寸信号来自根 Window，文本信号来自自身。档位：**观测**。
 ///
 /// `0x4fd1b0` 里三段结构相同（`Callable::from_object_method(self, handler)` +
 /// `StringName::from(signal)` + `connect`）：
@@ -542,9 +542,13 @@ pub const VIRTUALS: [VirtualRegistration; 3] = [
 /// | `text_changed` | `0x1c430d` | 12 | `on_text_change` | `0x1c42ff` | 14 | `0x4fd2cf` / `0x4fd324` |
 /// | `text_submitted` | `0x1c46de` | 14 | `on_text_submitted` | `0x1c445e` | 17 | `0x4fd34f` / `0x4fd3a4` |
 ///
-/// ⇒ 输入框**自己接自己**：这三条信号本来就是 `LineEdit` 的信号，处理函数是本类的
-/// `#[func]`。与 `docs/16-client.md` §1 的运行时快照（2724 条连接里那 6 条游戏 UI
-/// 人工连接）一致。
+/// Windows 2.0.60 COFF 复核（原 DLL SHA256
+/// `ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8`）：
+/// `ready` Windows VA `0x180041bc0` 在 `0x180041c3f` 调 `Node::get_tree`，
+/// `0x180041c6f` 调 `SceneTree::get_root`，随后在 `0x180041cc0` 把根 Window 的
+/// `size_changed` 接给本类 `on_size_changed`；`0x180041d40` / `0x180041dc2`
+/// 才分别把自身的 `text_changed` / `text_submitted` 接给本类方法。
+/// 旧版把三条都接在 LineEdit 上，由此得出的“原版信号必然失败”结论已作废。
 pub const SIGNAL_WIRING: [(&str, &str); 3] = [
     ("size_changed", "on_size_changed"),
     ("text_changed", "on_text_change"),
@@ -565,6 +569,28 @@ pub fn signal_for_handler(handler: &str) -> Option<&'static str> {
         .iter()
         .find(|(_, h)| *h == handler)
         .map(|(s, _)| *s)
+}
+
+/// Windows 2.0.60 `GraphwarFunctionInput::update_sizes` 的字号计算。
+///
+/// **观测**：原 DLL SHA256
+/// `ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8`，
+/// RVA `0x35b00..0x35df0`。`0x35b5e` 读自身 LineEdit 文本，转 Rust String 后
+/// 取 UTF-8 **字节数**；`0x35c34` 读自身 Control 宽度，`0x35c75` 读自身
+/// `get_viewport_rect().size.x`。`0x35c9b..0x35cb3` 是截断后的 viewport 宽度
+/// 整除 30，`0x35cc2` 的 f32 常量是 `0.55`（RVA `0x14c846c`，位型 `0x3f0ccccd`）。
+///
+/// 超宽时改用 `width / (byte_len * 0.55)` 截断到 i32；没有最小字号或留白常量。
+/// `wrapping_mul` 对应原版发布构建 `0x35cb8` 的 32 位乘法。
+/// 节点层把结果写到自身 `font_size` theme override（`0x35d31`）。
+pub fn update_sizes(text: &str, input_width: f32, viewport_width: f32) -> i32 {
+    let byte_len = text.len();
+    let mut font_size = (viewport_width as i32) / 30;
+    let estimated_width = (byte_len as i32).wrapping_mul(font_size) as f32 * 0.55;
+    if estimated_width > input_width {
+        font_size = (input_width / (byte_len as f32 * 0.55)) as i32;
+    }
+    font_size
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,9 +1027,9 @@ pub const UNKNOWNS: [&str; 6] = [
 经 0x407350）后与 '^' 比较，条件语义未知（shift？键盘布局？caret 是否为空？）。",
     "FN_CALL_FIRE 的 dyn 回调类型：[rdi+0x68] / [rax+0x20] 是个弱引用 trait 对象；\
 weak_caller 模块有同类 idiom，但没有证据把它钉死。",
-    "move_caret_end / move_caret_home / insert_text_at_caret / delete_chars_at_caret / clear / \
-update_sizes 在 2.0.60 里**没有独立函数体**（name_to_addr.tsv 也把它们标“未知/歧义”）：\
-要么被内联进调用者，要么只以 gdext Callable 形式存在。本文件只按“被谁调用”记录语义。",
+    "move_caret_end / move_caret_home / insert_text_at_caret / delete_chars_at_caret / clear \
+在旧 ELF 名字表里未定为独立函数体，要么被内联进调用者，要么只以 gdext Callable 形式存在。\
+update_sizes 已由 Windows COFF 独立符号 RVA 0x35b00 确认，数值体和节点调用见同名函数。",
     "FN_REGISTER_A..E 的表归属：T80 把 **A/B 定成 methods / constants 这一对**（同一个 3 指令 \
 thunk `0x40e670` 先 `call *0x9bb620`(A) 再 `jmp *0x9bb628`(B)；arm64 每类恰好两条 \
 `ImplementsGodotApi::__register_methods` / `__register_constants`，methods 地址更低）。\
@@ -1550,6 +1576,27 @@ mod tests {
         assert!(!b.is_empty() && b.len() == 2);
     }
 
+    /// Windows RVA 0x35c9b 的 /30 与 0x35cca 的超宽分支，包含不加最小字号的窄框。
+    #[test]
+    fn font_size_tracks_viewport_and_shrinks_to_the_input_width() {
+        assert_eq!(update_sizes("", 400.0, 1920.0), 64);
+        assert_eq!(update_sizes("x", 400.0, 1080.0), 36);
+        assert_eq!(update_sizes("x", 400.0, 1929.0), 64);
+        assert_eq!(update_sizes("xxxxxxxxxx", 352.0, 1920.0), 64);
+        assert_eq!(update_sizes("xxxxxxxxxx", 100.0, 1920.0), 18);
+        assert_eq!(update_sizes("xxxxxxxxxx", 0.0, 1920.0), 0);
+        assert_eq!(update_sizes("x", 400.0, 29.0), 0);
+    }
+
+    /// Windows 先转 Rust String 再取 len；空格和多字节字符都参加字号估算。
+    #[test]
+    fn font_size_uses_raw_utf8_byte_length() {
+        assert_eq!(update_sizes("πππππ", 100.0, 1920.0), 18);
+        assert_eq!(update_sizes("xxxxx", 100.0, 1920.0), 36);
+        assert_eq!(update_sizes("x        x", 100.0, 1920.0), 18);
+        assert_eq!(update_sizes("xx", 100.0, 1920.0), 64);
+    }
+
     #[test]
     fn signal_wiring_is_exactly_three_pairs() {
         assert_eq!(SIGNAL_WIRING.len(), 3);
@@ -1776,7 +1823,8 @@ mod node_class {
 //! | 项 | 原版 | 本文件 | 档位 |
 //! |---|---|---|---|
 //! | 基类 / trait | `LineEdit` + `ILineEdit` | 同 | **观测** |
-//! | `ready` 的 3 条连接 | `size_changed`/`text_changed`/`text_submitted` → 三个 `#[func]` | 同（名字逐字取自 [`graphwar_function_input::SIGNAL_WIRING`]） | **观测** |
+//! | `ready` 的 3 条连接 | 根 Window 的 `size_changed` + 自身的 `text_changed`/`text_submitted` → 三个 `#[func]` | 同（发射者有 Windows COFF 调用链证据，名字取自 [`graphwar_function_input::SIGNAL_WIRING`]） | **观测** |
+//! | 尺寸回调 / 初次布局 | 根连接后调用 `update_sizes`，`on_size_changed` 也调用它 | 自身 viewport 宽度 / 30，按 UTF-8 字节数与 0.55 宽度系数缩小，写自身 `font_size`；Windows RVA `0x35b00` | **观测** |
 //! | 文本预处理 | `force_update_cb` 里 `str::replace(' ', "")` | 调 [`graphwar_function_input::strip_spaces`]（同一份） | **观测** |
 //! | `pi`/`π` → `n`、小写化 | **不在输入框**，在 `MathFunction::new`（解析器） | **本类不做**（也不该做） | **观测** |
 //! | `gui_input` 的 28 条折叠 | 跳转表 `0x1c3d5c`，198 项里 28 项不落默认 | 调 [`graphwar_function_input::intent_for_key`]（同一张表） | **观测** |
@@ -1884,9 +1932,9 @@ pub struct GraphwarFunctionInput {
     expression_emits: i64,
     submit_emits: i64,
     emit_errors: Vec<String>,
-    /// `_ready` 里连不上的信号（`connect` 的返回码）。原版第 3 条 `size_changed` 会落这里。
+    /// `_ready` 里连不上的信号（`connect` 的返回码）；正确发射者下预期为空。
     connect_errors: Vec<String>,
-    /// `_ready` 里真连上几条（期望 2 —— 见 [`GraphwarFunctionInput::connect_errors`]）。
+    /// `_ready` 里真连上几条（根 Window 一条、自身两条，预期 3）。
     wired: i64,
 }
 
@@ -1917,27 +1965,32 @@ impl ILineEdit for GraphwarFunctionInput {
         }
     }
 
-    /// `_ready`（原版 `0x4fd1b0`）：**机制 2** —— 三条 `LineEdit` 原生信号接回自己的方法。
+    /// `_ready`（原版 `0x4fd1b0`）：根 Window 的尺寸信号、自身的两条文本信号接回本类。
     ///
-    /// 原版三段的结构一样（`Callable::from_object_method(self, handler)` +
-    /// `StringName::from(signal)` + `connect`），指令地址见
-    /// [`graphwar_function_input::SIGNAL_WIRING`] 的文档。
+    /// Windows VA `0x180041c3f` / `0x180041c6f` 先取 SceneTree / root，
+    /// `0x180041cc0` 连 root.size_changed；另两条 connect 才用自身的 base_mut。
+    /// 原版 root 连接后调用 update_sizes（Windows VA `0x180041cc8`）。
     fn ready(&mut self) {
         self.ready_calls += 1;
 
         let myself = self.to_gd();
         for (signal, handler) in finput::SIGNAL_WIRING {
             let callable = myself.callable(handler);
-            let err = self.base_mut().connect(signal, &callable);
+            let err = if signal == "size_changed" {
+                let mut root = self.base().get_tree().get_root()
+                    .expect("GraphwarFunctionInput::ready requires the root Window");
+                root.connect(signal, &callable)
+            } else {
+                self.base_mut().connect(signal, &callable)
+            };
             if err == godot::global::Error::OK {
                 self.wired += 1;
             } else {
-                // ⚠️ **实测**：`size_changed` 在 Godot 4.6/4.7 的 `Control`/`LineEdit` 上
-                // **不是信号**（只有 `resized`）⇒ 这一条必然 `ERR_INVALID_PARAMETER`。
-                // 原版的字面量确实是 `size_changed`（`.rodata 0x1c46d2`，12 字节，逐字节核过），
-                // 所以这是**原版自己的**问题，不是本文件的笔误。见 `docs/16-client.md` §35.5。
                 godot_warn!("GraphwarFunctionInput::ready 连接 {signal} 失败: {err:?}");
                 self.connect_errors.push(format!("{signal}: {err:?}"));
+            }
+            if signal == "size_changed" {
+                self.update_sizes();
             }
         }
     }
@@ -1990,12 +2043,16 @@ impl GraphwarFunctionInput {
     fn on_text_change(&mut self, new_text: GString) {
         self.text_change_calls += 1;
         self.recompute_expression(new_text.to_string());
+        // Windows RVA 0x35ffa → force_update_cb → 0x36964 → update_sizes。
+        self.update_sizes();
     }
 
-    /// 原版 `on_size_changed`（导出方法）：`size_changed` 没有参数。
+    /// 根 Window 的 `size_changed` 回调，无参数。
+    /// 原版 Windows RVA `0x377c0` 直接跳到 update_sizes（`0x35b00`）。
     #[func]
     fn on_size_changed(&mut self) {
         self.size_changed_calls += 1;
+        self.update_sizes();
     }
 
     /// 原版 `on_text_submitted`（导出方法，`0x427070`）：把文本**原样**交给 `"fire"` 回调。
@@ -2038,6 +2095,7 @@ impl GraphwarFunctionInput {
         self.force_update_calls += 1;
         let text = self.base().get_text().to_string();
         self.recompute_expression(text);
+        self.update_sizes();
         self.expression.clone()
     }
 
@@ -2177,6 +2235,15 @@ impl GraphwarFunctionInput {
     // -----------------------------------------------------------------------
     // 内部
     // -----------------------------------------------------------------------
+
+    /// Windows RVA `0x35b00`：尺寸、viewport 和字号 override 的接收者都是自身。
+    fn update_sizes(&mut self) {
+        let text = self.base().get_text().to_string();
+        let input_width = self.base().get_size().x;
+        let viewport_width = self.base().get_viewport_rect().size.x;
+        let font_size = finput::update_sizes(&text, input_width, viewport_width);
+        self.base_mut().add_theme_font_size_override("font_size", font_size);
+    }
 
     /// 去空格并把结果写进 `self.expression`；**变了才**发信号（原版 `force_update_cb` 的语义）。
     fn recompute_expression(&mut self, raw: String) {

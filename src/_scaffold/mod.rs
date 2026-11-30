@@ -26,6 +26,13 @@
 
 pub mod ai_explain;
 pub mod api;
+// ⚠️ **这不是原版的东西**：原版 Windows 构建把 x87 的 `exp`/`log`/`pow` 静态链进 DLL
+// （UCRT 与 MinGW 在取整、整数幂、NaN 载荷上不同），这里是 mingw-w64 v12.0.0
+// `math/x86/*.def.h` 的 Rust/x87 内联汇编移植，用来让数值本机逐位对上原版。
+// 文件头保留完整的 ZPL-2.1 正文 + 修改声明（那是正当的第三方声明，与仓库 `UNLICENSED`
+// 不冲突：它只覆盖这个**移植文件**本身，不覆盖任何复原出来的原版模块）。
+// 逐位真值见 PR #1 的 `fixtures/windows_math_truth.tsv`（本分支未收该夹具）。
+pub(crate) mod windows_math;
 // `humm.wav` 的 RIFF/PCM 解析 + 归一化（T58）：原版这一步是第三方 **hound**
 // （`0x50a080` @`0x4bf6c3`）+ 归一化 `32767.0f`（`0x4c08f6`）。本 crate 零依赖，
 // 所以这里是 hound 的最小等价物：只收 PCM 16-bit 单声道，其余显式报错。

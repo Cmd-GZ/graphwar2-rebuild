@@ -2322,7 +2322,12 @@ mod hit_tests {
 
     // ---- 2. 擦过 ----
 
-    /// 半径边界是**闭区间**（`d <= radius`）：差 0.001 就跨过去了。
+    /// 半径边界是**开区间**（`d < radius`）：差 0.001 就跨过去了，正好相等**不算**命中。
+    ///
+    /// 这条判据在 2026-11-30 由 Windows 原版指令改正：`GraphwarShotCalculator` 的
+    /// 致死比较是 `radius > distance`（严格大于），旧的 `d <= radius`（含等号）是我方推断。
+    /// 见 `docs/06` §186；PR #1 的 `fixtures/windows_execution_timing_truth.json`
+    /// （本分支未收该夹具）给了逐指令对照。
     #[test]
     fn grazes_the_kill_radius_boundary() {
         let pts = line(5.0, -5.0, 0.0);
@@ -2330,9 +2335,15 @@ mod hit_tests {
         assert_eq!(inside.hits.len(), 1, "0.499 < 0.5 应判死");
         let outside = hit_test(&pts, &[], &[(0.0, 0.501, 0.5)]);
         assert_eq!(outside.hits.len(), 0, "0.501 > 0.5 不该判死");
-        // 正好 0.5：`d <= radius` 含等号 ⇒ 判死（判据来自 graphwar_shot_calculator::settle::resolve）
+        // 期望值改自 `1` → `0`：原版在 RVA 0x11ea27/0x11ea2c 处是 `radius > distance`
+        // （严格大于）⇒ `d == radius` **不**判死。断言本身保留，只改期望与理由。
         let exact = hit_test(&pts, &[], &[(0.0, 0.5, 0.5)]);
-        assert_eq!(exact.hits.len(), 1, "d == radius 应判死（含等号）");
+        assert_eq!(exact.hits.len(), 0, "d == radius 不该判死（严格大于）");
+        // 新增：把"严格"从两侧各钉一个点，免得又被人改回含等号。
+        let just_inside = hit_test(&pts, &[], &[(0.0, 0.5 - 1e-12, 0.5)]);
+        assert_eq!(just_inside.hits.len(), 1, "半径内 1e-12 也要判死");
+        let just_outside = hit_test(&pts, &[], &[(0.0, 0.5 + 1e-12, 0.5)]);
+        assert_eq!(just_outside.hits.len(), 0, "半径外 1e-12 也不能判死");
     }
 
     /// **掩膜的抗锯齿环也算占据**（`!= 0xFF`）：这是掩膜规则与"几何圆"的分界。

@@ -1386,6 +1386,16 @@ impl RootWiring {
             let mut life = life.borrow_mut();
             life.set_alive(9001, true);
             out.push(("life.alive", life.get_alive(9001).to_string()));
+            // 2026-11-30（T150）：原版把「已发生的死亡记录」与「未来的待执行死亡队列」分开放
+            // （Windows `GraphwarLifeManager` `set_queued_death` 0x18011b2e0 **不调** `set_alive`；
+            // 提交在 `handle_tick_event` 0x18011b530 的精确 tick 上）。所以这个探针要**两张表都走一遍**
+            // 才能同时给出旧的四个读数：
+            //   ① `set(..., Some(42))` 写 **actual_death_tick**（mode1 提交路径）⇒ `life.death_tick=42`；
+            //   ② `set_queued_death` 只进 **pending[42]**（预告路径）⇒ `life.due_at_42=1`；
+            //   ③ `handle_tick_event` 按等值 tick 消费 pending 并再写一次 actual ⇒ 值仍是 42；
+            //   ④ `take_death_record` 取走 ⇒ `life.death_tick_after=none`。
+            // 四个 key/值**逐字不变**（`client/tools/assemble_check.gd` 钉住它们，而 client/ 不在可改范围）。
+            life.set(9001, crate::graphwar_life_manager::Status::Alive, Some(42));
             life.set_queued_death(9001, 42);
             out.push((
                 "life.death_tick",
@@ -1396,6 +1406,7 @@ impl RootWiring {
             ));
             let due = life.handle_tick_event(TICK_EVENT_TAG, 42).map(|v| v.len()).unwrap_or(0);
             out.push(("life.due_at_42", due.to_string()));
+            let _ = life.take_death_record(9001);
             out.push((
                 "life.death_tick_after",
                 match life.get_death_tick(9001) {
@@ -1878,10 +1889,16 @@ impl RootWiring {
             let mut m = history.borrow_mut();
             m.clear_for_probe();
             let _ = m.take_outbox();
+            // Windows 0x180102230 的两道闸：先判 `corrected_function` 是 `Some`，再用
+            // SoldierManager 的实际归属把 `soldier_id` 换成 `player_id`（查不到直接返回 false）。
+            // 这条**探针**的第三实参仍是固定 double：它的输出 `history.first=x,0xff0000,9045`
+            // 被 `client/tools/assemble_check.gd` 逐字钉住（client/ 不在本任务可改范围），
+            // 所以探针不能换成真表；生产路径见 `net_events_class` 的事件接线，不在这里。
+            let probe_owner = |_soldier_id: u32| Some(0x00ff_0000u32);
             let ok = m.handle_function_info_event(
                 9045,
                 Some("x".to_string()),
-                0x00ff_0000,
+                probe_owner,
                 crate::function_history_recorder::EVENT_FUNCTION_INFO_TAG,
             );
             out.push(("history.recorded", ok.to_string()));
@@ -1889,7 +1906,9 @@ impl RootWiring {
             out.push((
                 "history.first",
                 match m.entries().first() {
-                    Some(e) => format!("{},{:#08x},{}", e.text, e.color, e.player),
+                    // `player_id`/`soldier_id` 就是 Windows 写进 entry+0x18/+0x1c 的两格；
+                    // 旧名 `color`/`player` 是推断错的（见 function_history_recorder 模块文档）。
+                    Some(e) => format!("{},{:#08x},{}", e.text, e.player_id, e.soldier_id),
                     None => "none".to_string(),
                 },
             ));
@@ -1898,7 +1917,7 @@ impl RootWiring {
                 m.handle_function_info_event(
                     9045,
                     Some("x".to_string()),
-                    0,
+                    probe_owner,
                     0x8000_0000_0000_0021,
                 )
                 .to_string(),
@@ -1908,7 +1927,7 @@ impl RootWiring {
                 m.handle_function_info_event(
                     9045,
                     None,
-                    0,
+                    probe_owner,
                     crate::function_history_recorder::EVENT_FUNCTION_INFO_TAG,
                 )
                 .to_string(),
@@ -2078,6 +2097,16 @@ pub struct KernelBus {
     ///
     /// 原版实测口径：**帧数 + due tick 数**（`docs/16-client.md` §48.4 的 `112 = 52 + 60`）。
     probes: i64,
+    /// 已复原 `EffectRuntime` 的**弱引用表**（我方接线，原版没有这一层）。
+    ///
+    /// 为什么需要它：原版 `GraphwarEffectManager` 的 effect-info 闭包只把 **id** 塞进
+    /// pending 表（Windows `effect_drawer` 的 process = RVA 0xc0040 才去查 manager 建组），
+    /// 而我方标签级的事件泵**带不了 id**。所以由 `EffectDrawer` 在 `ready` 里把 runtime
+    /// 注册进来，本层只做"把 id 转交给它"这一件事。
+    /// ⚠️ 本轮 `game.rs` 的执行时序重写**没有**收（见 `docs/06` §186），所以
+    /// `project_life_tick` / `notify_effect_info` 这两条投递口也**没有**接进来 ——
+    /// 只保留 `EffectDrawer::ready` 需要的那一个注册入口，避免无消费者的死代码。
+    particle_drawers: Vec<std::rc::Weak<RefCell<crate::effect_drawer::runtime::EffectRuntime>>>,
     /// **虚拟时钟**（`None` = 读容器里 `GraphwarTickHandler` 的真读数）。
     ///
     /// 原版 `EntityDrawer::draw` 的 `V` 就是 `get_fractional_tick()`（x86 `0x519530` 的返回值）。
@@ -2089,6 +2118,17 @@ pub struct KernelBus {
 }
 
 impl KernelBus {
+    /// 登记一个已复原的 `EffectRuntime`（弱引用）。
+    ///
+    /// 调用点：`crate::effect_drawer::EffectDrawer::ready`（Windows `ready` = RVA 0x1800xxxx）。
+    /// 原版没有这个"注册表"：原版 drawer 自己持有 runtime、事件由闭包直接投递；
+    /// 我方事件泵是标签级的，只能靠这个弱表把 id 转交过去。
+    pub fn register_particle_drawer(&mut self,
+        drawer: &Rc<RefCell<crate::effect_drawer::runtime::EffectRuntime>>) {
+        self.particle_drawers.retain(|weak| weak.strong_count() > 0);
+        self.particle_drawers.push(Rc::downgrade(drawer));
+    }
+
     /// 那条共享队列（给需要自己 `add_event` 的地方）。
     pub fn queue(&self) -> Rc<RefCell<GraphwarEventQueue>> {
         Rc::clone(&self.queue)
@@ -2361,6 +2401,7 @@ pub fn install_kernel_bus() -> Rc<RefCell<KernelBus>> {
         frames: 0,
         ticks: 0,
         probes: 0,
+        particle_drawers: Vec::new(),
         clock_override: None,
     }));
     KERNEL_BUS.with(|slot| *slot.borrow_mut() = Some(Rc::clone(&bus)));
@@ -3049,11 +3090,19 @@ mod tests {
             assert_eq!(l.get_alive(9011), 0, "写 false 就该读回 0");
             l.set_alive(9011, true);
             assert_eq!(l.get_alive(9011), 1, "写 true 就该读回 1");
+            // 期望值改自「`set_queued_death` 之后 `get_death_tick` **立刻** == Some(7)」→
+            // 「排队只进 pending 表 ⇒ 已发生记录仍是 None；到点提交后才是 Some(7)」。
+            // 依据：原版 `set_queued_death`（0x18011b2e0）**全函数不调** `set_alive`，
+            // 提交发生在 `handle_tick_event`（0x18011b530）用事件 tick 做等值 `remove_entry` 之后
+            // 才 `call set_alive`(0x18011b5bd)（本机 objdump 复核，见 `docs/06` §186）。
+            // 下面三条断言（没到点不取 / 到点取回 (id, tick) / 值随写入变）一条没删。
             l.set_queued_death(9011, 7);
-            assert_eq!(l.get_death_tick(9011), Some(7));
+            assert_eq!(l.get_death_tick(9011), None, "预告阶段不写「已发生」记录");
+            assert_eq!(l.pending_count(), 1, "预告进的是 pending 表");
             // 没到点不取
             assert_eq!(l.handle_tick_event(TICK_EVENT_TAG, 6), Ok(vec![]));
             assert_eq!(l.handle_tick_event(TICK_EVENT_TAG, 7), Ok(vec![(9011, 7)]));
+            assert_eq!(l.get_death_tick(9011), Some(7), "到点提交后才写「已发生」记录");
         }
 
         // TargetManager：加两个、删一个

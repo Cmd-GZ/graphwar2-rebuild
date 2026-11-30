@@ -865,6 +865,7 @@ impl ReplayPlayer {
 // +0x28  usize       `checkpoints: Vec<u32>` 的 cap
 // +0x30  ptr         同上：数据指针（`0x3d68bc mov rax,[rdi+0x30]`）
 // +0x38  usize       同上：条数（`0x3d68c0 mov rcx,[rdi+0x38]`；`0x3d6a93` 用它判空）
+// +0x40/+0x48/+0x50  clip_checkpoints: Vec<u32>（Windows `new`：`0x18018edbf/edcb`）
 // +0x58  u32         当前 tick（`0x3d6284 mov [rax+0x58],ecx` 写；`0x3d68cf` 读作二分查找的 key）
 // ```
 //
@@ -892,6 +893,14 @@ impl ReplayPlayer {
 // 0x3d6284 mov  [self+0x58],tick           ; 播放器自己的当前 tick
 // ```
 //
+// Windows `gw2/graphwarrust.dll` 的补全证据（观测，nm 真名 + objdump 指令）：
+// `inject_events` = `0x18018de90`；`0x18018df9d/dfa1` 的 `cmp/jae` 保持严格上界。
+// `0x18018e063` 先泵事件，`0x18018e077` 再读状态；状态 >=2 时按
+// `0x18018e0b9/e151/e0a3` 强制 TickHandler 单步并泵事件，直到计数 >= 事件 tick。
+// 事件循环结束仍走 `0x18018e31d/e329/e331`：GameClient 单步 + 事件泵直到 until；
+// `0x18018e33d` 写 self.tick=until，`0x18018e351..e37f` 同步时钟（已暂停时刷新冻结时刻）。
+// 空文件、from 越界、遇到上界及 EOF 都经过这条尾段，不钳制到最后事件。
+//
 // ⚠️ 两处**没解透**（不许写成结论）：
 //   1. `handle_server_remote_event` 的三个实参的**类型**：x86 传 `rdi=&事件副本`、
 //      `rsi=client`、`rdx=&Weak<RefCell<…>>`（arm64 `0x3d8eb8 ldr x9,[x26,8]; adds x8,x9,1;
@@ -918,9 +927,11 @@ pub struct GraphwarReplayPlayer {
     /// 我方用 [`ReplayEvent`] 承载同一个东西（`tick` + 原始 JSON 载荷）；
     /// **元素大小与 tick 偏移是原版的**（有地址），类型名是我方的。
     pub events: Vec<ReplayEvent>,
-    /// `+0x28/+0x30/+0x38`：`Vec<u32>`，检查点 tick 表（**升序**——四个函数都拿它做二分）。
+    /// `+0x28/+0x30/+0x38`：`Vec<u32>`，普通检查点 tick 表（升序、去重）。
     pub checkpoints: Vec<u32>,
-    /// `+0x58`：当前 tick（注入时逐条写；三个 checkpoint 函数的查找 key）。
+    /// `+0x40/+0x48/+0x50`：剪辑检查点（WaitingForFunctions + 文件末条 tick；升序、去重）。
+    pub clip_checkpoints: Vec<u32>,
+    /// `+0x58`：当前 tick（正常 process 写采样 tick；注入尾段写 until；导航查找 key）。
     pub tick: u32,
 }
 
@@ -942,84 +953,167 @@ pub const TICK_HANDLER_TICK_OFFSET: usize = 0x58;
 /// = `0x46be70`）。本仓库 headless 没有那套 gdext 对象图，所以把"注入目标"抽成 trait；
 /// **函数体逻辑逐条照反汇编**，trait 本身是接线层。
 pub trait ReplayInjectTarget {
-    /// `GraphwarRemoteEventHandler::handle_server_remote_event`（x86 `0x3e2830`）+
-    /// `GraphwarEventHandler::process_events`（x86 `0x3d3630`）。
+    /// 仅分发远端事件：`handle_server_remote_event`（Windows `0x18019b180`）。
+    /// 正常 `process` 不泵事件；注入路径在此调用后显式调用 `process_replay_events`。
     fn dispatch_replay_event(&mut self, ev: &ReplayEvent);
-    /// `GraphwarGameStateManager` 的 `+0x138` 字节（`0x3d6395` 读；语义未知）。
+    /// 泵待处理事件：`GraphwarEventHandler::process_events`（Windows `0x180134690`）。
+    fn process_replay_events(&mut self);
+    /// `GraphwarGameStateManager` 的 `+0x138` 字节（Windows `0x18018e077` 读）。
     fn game_state_byte(&self) -> u8;
-    /// 写 `GraphwarTickHandler` 的 `u32 tick`（`0x3d63ad mov [tick_handler+0x58],tick`）。
+    /// 读取 TickHandler 的 u32 计数器，不采样/推进墙钟（Windows `0x18018f158`）。
+    fn tick_handler_tick(&self) -> u32;
+    /// 仅写 TickHandler 的 u32 计数器，不改累积时间或时钟基（Windows `0x18018e08f`）。
     fn set_tick_handler_tick(&mut self, tick: u32);
-    /// `GraphwarTickHandler` 时间基哨兵的 `nanos`（`1e9` ⇔ 未冻结；见 `NANOS_PER_SECOND`）。
+    /// 强制 TickHandler 单步：推进计数器、累积时间并排队 tick 事件；忽略暂停。
+    /// 不在这里泵事件（Windows `0x18018e112/e151/e0a3` 的内联 tick + 独立事件泵）。
+    fn tick_handler_step(&mut self);
+    /// `GraphwarGameClient::tick`（Windows `0x1801331d0`）：注入尾段的客户端单步。
+    /// 必须推进 TickHandler 计数器；调用后仍由注入器显式泵事件。
+    fn game_client_step(&mut self);
+    /// 时钟 base = raw_now - accum；已暂停时另采样一次刷新 frozen_now。
+    /// 对应 Windows `0x18018e351..e37f`；不改 tick 计数器或累积时间。
+    fn sync_tick_clock(&mut self);
+    /// 暂停覆盖值 frozen_now 的 nanos（`1e9` ⇔ 未暂停，原版 `+0x40`）。
+    /// 为兼容保留接口名；这里读的不是时钟 base 的 nanos。
     fn tick_handler_base_nanos(&self) -> u32;
-    /// 冻结时间基（写 `Instant::now()` 到 `+0x38/+0x40`；`0x3d6395` 判据 + `0x3d63c8` 写入）。
+    /// 冻结当前时刻（写 `Instant::now()` 到 `+0x38/+0x40`）。
     fn freeze_tick_handler(&mut self);
+    /// 切换暂停；恢复时移动时钟 base，保留暂停前的时间相位。
+    fn toggle_tick_clock(&mut self);
 }
 
-/// 不做任何事的注入目标：给"只关心装配顺序"的调用方用（原版这里传的是真的对局客户端）。
+/// 仅供验证后端装配顺序的空目标，不能用于实际播放。
 ///
-/// `game_state_byte` 返回满值 ⇒ 不触发 tick 同步；`tick_handler_base_nanos` 返回非哨兵
-/// ⇒ 不冻结时钟。两者都是"让逻辑路径最短"的选择，**不是**原版行为。
+/// 计数器返回 `u32::MAX` 以跳过追赶循环；其余操作为空，暂停哨兵始终为已冻结。
+/// 这些选择只用于缩短空目标路径，**不是**原版对局行为。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoInjectTarget;
 
 impl ReplayInjectTarget for NoInjectTarget {
     fn dispatch_replay_event(&mut self, _ev: &ReplayEvent) {}
+    fn process_replay_events(&mut self) {}
     fn game_state_byte(&self) -> u8 {
         GAME_STATE_GATE_LIMIT
     }
+    fn tick_handler_tick(&self) -> u32 {
+        u32::MAX
+    }
     fn set_tick_handler_tick(&mut self, _tick: u32) {}
+    fn tick_handler_step(&mut self) {}
+    fn game_client_step(&mut self) {}
+    fn sync_tick_clock(&mut self) {}
     fn tick_handler_base_nanos(&self) -> u32 {
         0
     }
     fn freeze_tick_handler(&mut self) {}
+    fn toggle_tick_clock(&mut self) {}
 }
 
 impl GraphwarReplayPlayer {
-    /// 空播放器（原版没有"`new` 只写这一节字段"的证据，这里只给 `Default` 同义的构造）。
+    /// 保留空播放器兼容入口；原版带事件构造的行为由 [`Self::from_events`] 承担。
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// `inject_events`（x86 **`0x3d61a0`** / FDE `0x70b`；arm64 `0x3d8d9c` / `0x500`）。
+    /// 带事件构造（Windows 原版 `new` = `0x18018eae0`，观测）。
     ///
-    /// 语义（逐条有地址）：从 `from` 号事件起，把 `tick < until_tick` 的事件**按文件顺序**
-    /// 逐条注入对局；每注入一条就把播放器的 `cursor`/`tick` 更新成这条事件的值，
-    /// 并在 `GameStateManager+0x138 < 2` 时把 `GraphwarTickHandler` 的 tick 也写成这条事件的 tick。
+    /// 普通表：ExecutingResults 的事件 tick、ExplosionEffect 的 start_tick + 9；
+    /// 剪辑表：WaitingForFunctions 的事件 tick。两表都追加文件末条 tick，再排序去重。
+    /// 事件保留文件顺序；原版 tick 是 u32，本接线层把 ReplayEvent 的 i64 转回 u32。
+    pub fn from_events(events: Vec<ReplayEvent>) -> Self {
+        let mut checkpoints = Vec::new();
+        let mut clip_checkpoints = Vec::new();
+        for ev in &events {
+            match ev.kind.as_str() {
+                "GameStateInfo" => match ev.get_str("game_state").as_deref() {
+                    // Windows 0x18018ebd6/ebdb：状态 2 / 5 分到两张表。
+                    Some("ExecutingResults") => checkpoints.push(ev.tick as u32),
+                    Some("WaitingForFunctions") => clip_checkpoints.push(ev.tick as u32),
+                    _ => {}
+                },
+                "EffectInfo" if ev.get_str("effect_type").as_deref() == Some("ExplosionEffect") => {
+                    if let Some(start_tick) = ev.get_i64("start_tick") {
+                        // Windows 0x18018eba7/eb60：取 start_tick，u32 加 9。
+                        checkpoints.push((start_tick as u32).wrapping_add(9));
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Windows 0x18018ec3a/ec5a/ec80：末条文件事件，不是 tick 最大值。
+        if let Some(last) = events.last() {
+            checkpoints.push(last.tick as u32);
+            clip_checkpoints.push(last.tick as u32);
+        }
+        checkpoints.sort_unstable();
+        checkpoints.dedup();
+        clip_checkpoints.sort_unstable();
+        clip_checkpoints.dedup();
+        Self { events, checkpoints, clip_checkpoints, ..Self::default() }
+    }
+
+    /// 正常播放（Windows `0x18018f0f0`，观测）：一次采样 TickHandler 计数器，
+    /// 从未消费事件起按文件顺序分发所有连续的 `event.tick <= captured_tick`。
+    /// 此处不泵事件、不推进时钟、不因 EOF 暂停或重启；空表也写 self.tick。
+    pub fn process<T: ReplayInjectTarget>(&mut self, target: &mut T) {
+        let captured_tick = target.tick_handler_tick(); // 0x18018f158：只读一次。
+        let mut i = if self.started != 0 { self.cursor + 1 } else { 0 };
+        while i < self.events.len() {
+            if self.events[i].tick as u32 > captured_tick { // 0x18018f1b0/1b4：ja。
+                break;
+            }
+            // 0x18018f1ba/1c1：先写标志与下标，再 clone / dispatch。
+            self.started = 1;
+            self.cursor = i;
+            let ev = self.events[i].clone();
+            target.dispatch_replay_event(&ev);
+            i += 1;
+        }
+        self.tick = captured_tick; // 0x18018f2f8：包括 EOF 和空表。
+    }
+
+    /// `inject_events`（Windows `0x18018de90`；ELF `0x3d61a0`；arm64 `0x3d8d9c`）。
     ///
-    /// `from >= events.len()` 时**一圈都不跑**（`0x3d624b jae` 直接跳过循环）；
-    /// `until_tick` 是**开区间上界**（`0x3d62b4 cmp ecx,[rsp]` + `0x3d62b7 jae`）。
+    /// 从 `from` 起按文件顺序分发严格早于 until 的连续事件，每条先 dispatch 再泵；
+    /// 泵后状态 <2 时直接写计数器，否则强制 TickHandler 单步 + 事件泵追到事件 tick。
+    /// 每条完成后写 self.tick。最后即使没有事件，也用客户端单步 + 泵追到 until，
+    /// 写 self.tick=until 并同步时钟。不钳制 EOF，不重建或清空目标状态。
     pub fn inject_events<T: ReplayInjectTarget>(
         &mut self,
         from: usize,
         until_tick: u32,
         target: &mut T,
     ) {
-        // 0x3d61c6/0x3d621b：先各取一次模块（原版 get_module，取不到就 expect panic）。
-        // 我方由 target 承担这两次取模块。
         let mut i = from;
         while i < self.events.len() {
-            let tick = self.events[i].tick;
-            // 0x3d62b4：`event.tick >= until_tick` ⇒ 停（严格小于才注入）。
-            if tick < 0 || tick as u64 >= until_tick as u64 {
+            let tick = self.events[i].tick as u32;
+            // Windows 0x18018df9d/dfa1：cmp / jae，严格小于才注入。
+            if tick >= until_tick {
                 break;
             }
-            let tick = tick as u32;
-            // 0x3d62c5 / 0x3d62d4：记下"开始过"与当前下标。
             self.started = 1;
             self.cursor = i;
-            // 0x3d62e0：GraphwarEvent::clone（逐条克隆，后面交出去的是副本）。
             let ev = self.events[i].clone();
-            // 0x3d634d / 0x3d6376：远端事件处理器 + 事件泵。
             target.dispatch_replay_event(&ev);
-            // 0x3d6395：状态字节 < 2 才同步 tick；阈值 2 的语义**未知**。
+            target.process_replay_events(); // 0x18018e063：先泵，再读状态。
             if target.game_state_byte() < GAME_STATE_GATE_LIMIT {
-                // 0x3d63ad：写 TickHandler 的 u32 tick。
-                target.set_tick_handler_tick(tick);
+                target.set_tick_handler_tick(tick); // 0x18018e08f：只写计数器。
+            } else {
+                while target.tick_handler_tick() < tick {
+                    target.tick_handler_step(); // 0x18018e151：强制 tick，可越过暂停。
+                    target.process_replay_events(); // 0x18018e0a3。
+                }
             }
-            // 0x3d6284：播放器自己的当前 tick。
-            self.tick = tick;
+            self.tick = tick; // 0x18018df74：每条完成后写事件 tick。
             i += 1;
         }
+        // 0x18018e31d/e329/e331：即使文件为空、from 越界或已 EOF 也走这条尾段。
+        while target.tick_handler_tick() < until_tick {
+            target.game_client_step();
+            target.process_replay_events();
+        }
+        self.tick = until_tick; // 0x18018e33d。
+        target.sync_tick_clock(); // 0x18018e351..e37f，包括已暂停的冻结时刻刷新。
     }
 
     /// `go_to_first_checkpoint`（x86 **`0x3d6a40`** / `0x162`；arm64 `0x3d94a0`）。
@@ -1045,11 +1139,10 @@ impl GraphwarReplayPlayer {
     /// 4. 冻结 TickHandler 的时钟（`0x3d697a`..`0x3d69a8`）。
     pub fn go_to_next_checkpoint<T: ReplayInjectTarget>(&mut self, target: &mut T) {
         // upper_bound：第一个 `> self.tick` 的检查点。
-        let next = self.checkpoints.iter().position(|&c| c > self.tick);
-        if let Some(idx) = next {
+        let idx = self.checkpoints.partition_point(|&c| c <= self.tick);
+        if let Some(&until) = self.checkpoints.get(idx) {
             // 0x3d6919/0x3d6922/0x3d6925：起点 = 已注入过则 cursor+1，否则 0。
             let from = if self.started != 0 { self.cursor + 1 } else { 0 };
-            let until = self.checkpoints[idx];
             self.inject_events(from, until, target);
         }
         self.freeze_tick_clock_if_running(target);
@@ -1057,24 +1150,50 @@ impl GraphwarReplayPlayer {
 
     /// `go_to_previous_checkpoint`（x86 **`0x3d6bb0`** / `0x1bc`；arm64 `0x3d9658`）。
     ///
-    /// 1. 找**最后一个严格小于当前 tick** 的检查点（等价 `rposition(< tick)`；
-    ///    二进制里是 `upper_bound` 后再 `cmp rdx,1; adc rdx,-1` = `saturating_sub(1)`，
-    ///    见 `0x3d6c4c`..`0x3d6c5b`）；找不到（`0x3d6c60 jae`）就**不注入**。
+    /// 1. `lower_bound(self.tick).saturating_sub(1)`：通常取严格更早的一项，
+    ///    当前 tick 小于或等于首项时仍选首项；只有空表没有目标。
+    ///    Windows `0x18018e9ad/e9b7/e9bb/e9bf`：查找下标、饱和减一，再判越界。
     /// 2. 把 TickHandler 的 tick 写成 **`checkpoints[0]`**（`0x3d6c78 mov eax,[rax]` +
     ///    `0x3d6c7a mov [rbx+0x58],eax`）—— 注意**不是**目标检查点；
     ///    为什么是首项：**未知**（只观测到"写首项"这一条指令，不编语义）。
     /// 3. 从 **0 号事件**注入到该检查点的 tick（`0x3d6c88 xor esi,esi`）。
     /// 4. 冻结 TickHandler 时钟。
     pub fn go_to_previous_checkpoint<T: ReplayInjectTarget>(&mut self, target: &mut T) {
-        let prev = self.checkpoints.iter().rposition(|&c| c < self.tick);
-        if let Some(idx) = prev {
-            // 0x3d6c78：写的是**首项**（不是 checkpoints[idx]）。
-            let first = self.checkpoints[0];
-            target.set_tick_handler_tick(first);
-            let until = self.checkpoints[idx];
+        let idx = self.checkpoints.partition_point(|&c| c < self.tick).saturating_sub(1);
+        if let Some(&until) = self.checkpoints.get(idx) {
+            // Windows 0x18018e9db/e9dd：写的是首项，不是目标检查点。
+            target.set_tick_handler_tick(self.checkpoints[0]);
             self.inject_events(0, until, target);
         }
         self.freeze_tick_clock_if_running(target);
+    }
+
+    /// 单 tick 前进（Windows `0x18018e580`）：u32 wrapping +1，严格注入到该 tick。
+    /// 沿用未消费事件下标，不附带暂停；即使计数器已超过目标也照常同步时钟。
+    pub fn go_to_next_tick<T: ReplayInjectTarget>(&mut self, target: &mut T) {
+        let from = if self.started != 0 { self.cursor + 1 } else { 0 };
+        self.inject_events(from, self.tick.wrapping_add(1), target);
+    }
+
+    /// 下一个剪辑检查点（Windows `0x18018e8a0`）：严格大于实参 current，不读 self.tick。
+    pub fn get_next_clip_checkpoint(&self, current: u32) -> Option<u32> {
+        let idx = self.clip_checkpoints.partition_point(|&c| c <= current);
+        self.clip_checkpoints.get(idx).copied()
+    }
+
+    /// 幂等暂停（Windows `0x18018efe0`）：仅在未冻结时冻结 TickHandler。
+    pub fn pause<T: ReplayInjectTarget>(&self, target: &mut T) {
+        self.freeze_tick_clock_if_running(target);
+    }
+
+    /// 暂停状态（Windows `0x18018f3a0`）：frozen_now.nanos != 1e9。
+    pub fn is_paused<T: ReplayInjectTarget>(&self, target: &T) -> bool {
+        target.tick_handler_base_nanos() != crate::graphwar_tick_handler::NANOS_PER_SECOND
+    }
+
+    /// 切换暂停（Windows `0x18018dd70`），由目标保留 TickHandler 的恢复相位。
+    pub fn toggle_pause<T: ReplayInjectTarget>(&self, target: &mut T) {
+        target.toggle_tick_clock();
     }
 
     /// 三条 checkpoint 路径的共同尾巴：时间基**未冻结**（哨兵 `nanos == 1e9`）时才冻结。
@@ -1093,13 +1212,34 @@ impl GraphwarReplayPlayer {
 mod replay_player_orig_tests {
     use super::*;
 
-    /// 记录"注入了什么、tick 被写成什么"的假目标。
+    use std::cell::Cell;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Call {
+        Dispatch(i64),
+        Pump(u32),
+        SetTick(u32),
+        ForcedTick(u32),
+        ClientTick(u32),
+        Sync(u32),
+        Freeze,
+        Toggle,
+    }
+
+    /// 记录独立的计数器、事件泵、强制 tick、客户端 tick 与最终时钟同步。
+    /// 这里只验证调用顺序；时间相位的真值在 TickHandler 的 Windows 证据里。
     struct Recorder {
         dispatched: Vec<i64>,
         tick_handler_tick: Vec<u32>,
+        clock_tick: u32,
+        tick_reads: Cell<usize>,
         state_byte: u8,
+        state_after_pump: Option<u8>,
+        counter_after_dispatch: Option<u32>,
+        panic_on_dispatch: Option<i64>,
         base_nanos: u32,
         freezes: usize,
+        calls: Vec<Call>,
     }
 
     impl Recorder {
@@ -1107,10 +1247,15 @@ mod replay_player_orig_tests {
             Self {
                 dispatched: Vec::new(),
                 tick_handler_tick: Vec::new(),
+                clock_tick: 0,
+                tick_reads: Cell::new(0),
                 state_byte,
-                // 哨兵 1e9 = 未冻结（`src/graphwar_tick_handler.rs` 的 NANOS_PER_SECOND）
+                state_after_pump: None,
+                counter_after_dispatch: None,
+                panic_on_dispatch: None,
                 base_nanos: crate::graphwar_tick_handler::NANOS_PER_SECOND,
                 freezes: 0,
+                calls: Vec::new(),
             }
         }
     }
@@ -1118,19 +1263,56 @@ mod replay_player_orig_tests {
     impl ReplayInjectTarget for Recorder {
         fn dispatch_replay_event(&mut self, ev: &ReplayEvent) {
             self.dispatched.push(ev.tick);
+            self.calls.push(Call::Dispatch(ev.tick));
+            if let Some(tick) = self.counter_after_dispatch {
+                self.clock_tick = tick;
+            }
+            assert_ne!(self.panic_on_dispatch, Some(ev.tick), "dispatch interrupted");
+        }
+        fn process_replay_events(&mut self) {
+            self.calls.push(Call::Pump(self.clock_tick));
+            if let Some(state) = self.state_after_pump {
+                self.state_byte = state;
+            }
         }
         fn game_state_byte(&self) -> u8 {
             self.state_byte
         }
+        fn tick_handler_tick(&self) -> u32 {
+            self.tick_reads.set(self.tick_reads.get() + 1);
+            self.clock_tick
+        }
         fn set_tick_handler_tick(&mut self, tick: u32) {
             self.tick_handler_tick.push(tick);
+            self.clock_tick = tick;
+            self.calls.push(Call::SetTick(tick));
+        }
+        fn tick_handler_step(&mut self) {
+            self.clock_tick = self.clock_tick.wrapping_add(1);
+            self.calls.push(Call::ForcedTick(self.clock_tick));
+        }
+        fn game_client_step(&mut self) {
+            self.clock_tick = self.clock_tick.wrapping_add(1);
+            self.calls.push(Call::ClientTick(self.clock_tick));
+        }
+        fn sync_tick_clock(&mut self) {
+            self.calls.push(Call::Sync(self.clock_tick));
         }
         fn tick_handler_base_nanos(&self) -> u32 {
             self.base_nanos
         }
         fn freeze_tick_handler(&mut self) {
             self.freezes += 1;
-            self.base_nanos = 123_456_789; // 非哨兵 = 已冻结
+            self.base_nanos = 123_456_789;
+            self.calls.push(Call::Freeze);
+        }
+        fn toggle_tick_clock(&mut self) {
+            self.base_nanos = if self.base_nanos == crate::graphwar_tick_handler::NANOS_PER_SECOND {
+                123_456_789
+            } else {
+                crate::graphwar_tick_handler::NANOS_PER_SECOND
+            };
+            self.calls.push(Call::Toggle);
         }
     }
 
@@ -1144,6 +1326,7 @@ mod replay_player_orig_tests {
             cursor: 0,
             events: ticks.iter().map(|&t| ev(t)).collect(),
             checkpoints: checkpoints.to_vec(),
+            clip_checkpoints: Vec::new(),
             tick: 0,
         }
     }
@@ -1155,34 +1338,66 @@ mod replay_player_orig_tests {
         let mut t = Recorder::new(0);
         p.inject_events(0, 30, &mut t);
         assert_eq!(t.dispatched, vec![10, 20], "tick 30 是上界，不含");
-        assert_eq!(p.tick, 20);
+        // Windows 0x18018e33d：尾段写 until=30，不停在最后注入事件的 20。
+        assert_eq!(p.tick, 30);
+        assert_eq!(t.clock_tick, 30);
+        assert_eq!(t.calls.last(), Some(&Call::Sync(30)));
         assert_eq!(p.cursor, 1, "cursor = 最后注入的下标");
         assert_eq!(p.started, 1);
     }
 
-    /// `GameStateManager+0x138 < 2` 才同步 TickHandler 的 tick（`0x3d6395` / `0x3d639c jae`）。
+    /// Windows 0x18018e077/e08f：状态 <2 只写计数器，>=2 则强制 tick + 泵追赶。
     #[test]
     fn tick_handler_sync_is_gated_by_state_byte() {
-        let mut p = player(&[10, 20], &[]);
-        let mut t = Recorder::new(0); // 0 < 2 ⇒ 同步
-        p.inject_events(0, 100, &mut t);
-        assert_eq!(t.tick_handler_tick, vec![10, 20]);
-
-        let mut p = player(&[10, 20], &[]);
-        let mut t = Recorder::new(2); // 2 不小于 2 ⇒ 不同步
-        p.inject_events(0, 100, &mut t);
-        assert_eq!(t.dispatched, vec![10, 20]);
-        assert!(t.tick_handler_tick.is_empty());
+        for state in [0, 1] {
+            let mut p = player(&[2, 4], &[]);
+            let mut t = Recorder::new(state);
+            p.inject_events(0, 6, &mut t);
+            assert_eq!(t.tick_handler_tick, vec![2, 4]);
+            assert_eq!(t.calls, vec![
+                Call::Dispatch(2), Call::Pump(0), Call::SetTick(2),
+                Call::Dispatch(4), Call::Pump(2), Call::SetTick(4),
+                Call::ClientTick(5), Call::Pump(5),
+                Call::ClientTick(6), Call::Pump(6), Call::Sync(6),
+            ]);
+            assert_eq!(p.tick, 6);
+        }
+        for state in [2, u8::MAX] {
+            let mut p = player(&[2, 4], &[]);
+            let mut t = Recorder::new(state);
+            t.base_nanos = 42; // 已暂停也必须强制追赶。
+            p.inject_events(0, 6, &mut t);
+            assert!(t.tick_handler_tick.is_empty());
+            assert_eq!(t.calls, vec![
+                Call::Dispatch(2), Call::Pump(0),
+                Call::ForcedTick(1), Call::Pump(1),
+                Call::ForcedTick(2), Call::Pump(2),
+                Call::Dispatch(4), Call::Pump(2),
+                Call::ForcedTick(3), Call::Pump(3),
+                Call::ForcedTick(4), Call::Pump(4),
+                Call::ClientTick(5), Call::Pump(5),
+                Call::ClientTick(6), Call::Pump(6), Call::Sync(6),
+            ]);
+            assert_eq!(p.tick, 6);
+            assert_eq!(t.freezes, 0);
+        }
     }
 
-    /// `from >= events.len()` 一圈都不跑（`0x3d624b jae`）。
+    /// Windows 0x18018e31d/e329/e331/e33d/e351：from 越界只跳事件循环，仍走尾段。
     #[test]
-    fn inject_events_from_past_end_does_nothing() {
+    fn inject_events_from_past_end_runs_final_tail() {
         let mut p = player(&[10], &[]);
         let mut t = Recorder::new(0);
-        p.inject_events(1, 1000, &mut t);
+        p.inject_events(1, 3, &mut t);
         assert!(t.dispatched.is_empty());
         assert_eq!(p.started, 0);
+        assert_eq!(p.cursor, 0);
+        assert_eq!(p.tick, 3);
+        assert_eq!(t.calls, vec![
+            Call::ClientTick(1), Call::Pump(1),
+            Call::ClientTick(2), Call::Pump(2),
+            Call::ClientTick(3), Call::Pump(3), Call::Sync(3),
+        ]);
     }
 
     /// 首检查点：空表 ⇒ tick 0（`0x3d6b20 xor edx,edx`）；非空 ⇒ `checkpoints[0]`（`0x3d6aa2`）。
@@ -1241,16 +1456,37 @@ mod replay_player_orig_tests {
         assert_eq!(t.freezes, 1);
     }
 
-    /// 当前 tick 早于所有检查点：没有"上一个"，不注入，但仍冻结。
+    /// Windows 0x18018e9b7/e9bb：查找下标饱和减一，早于或等于首项仍回到首项。
     #[test]
-    fn previous_checkpoint_absent_still_freezes_clock() {
-        let mut p = player(&[5, 50], &[100, 200]);
+    fn previous_checkpoint_clamps_to_first_before_or_at_head() {
+        for current in [0, 10, 100] {
+            let mut p = player(&[5, 50], &[100, 200]);
+            p.tick = current;
+            p.started = 1;
+            p.cursor = 1;
+            let mut t = Recorder::new(0);
+            p.go_to_previous_checkpoint(&mut t);
+            assert_eq!(t.dispatched, vec![5, 50], "始终从文件第 0 项重新注入");
+            assert_eq!(t.tick_handler_tick.first(), Some(&100));
+            assert_eq!(p.tick, 100);
+            assert_eq!(t.clock_tick, 100);
+            assert_eq!(t.calls.last(), Some(&Call::Freeze));
+            assert_eq!(t.freezes, 1);
+        }
+    }
+
+    /// Windows 0x18018e9bf/e9c2：只有空表才没有 previous 目标，仍执行冻结尾巴。
+    #[test]
+    fn previous_checkpoint_empty_still_freezes_clock() {
+        let mut p = player(&[5, 50], &[]);
         p.tick = 10;
         let mut t = Recorder::new(0);
         p.go_to_previous_checkpoint(&mut t);
         assert!(t.dispatched.is_empty());
         assert!(t.tick_handler_tick.is_empty());
-        assert_eq!(t.freezes, 1);
+        assert_eq!(p.tick, 10);
+        assert_eq!(p.started, 0);
+        assert_eq!(t.calls, vec![Call::Freeze]);
     }
 
     /// 已冻结（`nanos != 1e9`）时**不再**冻结（`0x3d6981 jne` 跳过整段）。
@@ -1261,6 +1497,236 @@ mod replay_player_orig_tests {
         t.base_nanos = 42; // 非哨兵 = 已冻结
         p.go_to_first_checkpoint(&mut t);
         assert_eq!(t.freezes, 0);
+    }
+
+    /// Windows new 0x18018eb60/ebd6/ebdb/ec3a/ec5a/ec80：两表分流、末条、wrapping +9。
+    #[test]
+    fn from_events_builds_distinct_sorted_checkpoint_tables_in_file_order() {
+        let events = vec![
+            ev(900),
+            ReplayEvent { tick: 30, kind: "GameStateInfo".into(), body: r#""game_state":"ExecutingResults""#.into() },
+            ReplayEvent { tick: 12, kind: "GameStateInfo".into(), body: r#""game_state":"WaitingForFunctions""#.into() },
+            ReplayEvent { tick: 90, kind: "EffectInfo".into(), body: r#""effect_type":"ExplosionEffect","start_tick":21"#.into() },
+            ReplayEvent { tick: 91, kind: "EffectInfo".into(), body: r#""effect_type":"ExplosionEffect","start_tick":4294967292"#.into() },
+            ReplayEvent { tick: 92, kind: "EffectInfo".into(), body: r#""effect_type":"OtherEffect","start_tick":90"#.into() },
+            ReplayEvent { tick: 93, kind: "GameStateInfo".into(), body: r#""game_state":"Setup""#.into() },
+            ReplayEvent { tick: 12, kind: "GameStateInfo".into(), body: r#""game_state":"WaitingForFunctions""#.into() },
+            ev(20),
+        ];
+        let p = GraphwarReplayPlayer::from_events(events.clone());
+        assert_eq!(p.events, events, "事件不排序，保留文件回退和同 tick 内顺序");
+        assert_eq!(p.checkpoints, vec![5, 20, 30]);
+        assert_eq!(p.clip_checkpoints, vec![12, 20]);
+        assert_eq!((p.started, p.cursor, p.tick), (0, 0, 0));
+    }
+
+    #[test]
+    fn constructors_keep_empty_tables_and_zero_progress_for_empty_events() {
+        for p in [GraphwarReplayPlayer::new(), GraphwarReplayPlayer::from_events(Vec::new())] {
+            assert!(p.events.is_empty());
+            assert!(p.checkpoints.is_empty());
+            assert!(p.clip_checkpoints.is_empty());
+            assert_eq!((p.started, p.cursor, p.tick), (0, 0, 0));
+        }
+        let p = GraphwarReplayPlayer::from_events(vec![ev(7)]);
+        assert_eq!(p.checkpoints, vec![7]);
+        assert_eq!(p.clip_checkpoints, vec![7]);
+    }
+
+    /// Windows process 0x18018f158/1b0/1b4/2f8：采样一次、含上界、文件顺序、只分发。
+    #[test]
+    fn process_is_inclusive_in_file_order_and_captures_counter_once() {
+        let mut p = player(&[2, 2, 1, 6, 3], &[]);
+        let mut t = Recorder::new(0);
+        t.clock_tick = 2;
+        t.counter_after_dispatch = Some(100);
+        p.process(&mut t);
+        assert_eq!(t.dispatched, vec![2, 2, 1]);
+        assert_eq!(t.calls, vec![Call::Dispatch(2), Call::Dispatch(2), Call::Dispatch(1)]);
+        assert_eq!(t.tick_reads.get(), 1);
+        assert_eq!((p.started, p.cursor, p.tick), (1, 2, 2));
+        assert_eq!(t.clock_tick, 100, "dispatch 后计数器改变不改变本轮的截止 tick");
+
+        t.counter_after_dispatch = None;
+        t.clock_tick = 6;
+        t.calls.clear();
+        p.process(&mut t);
+        assert_eq!(t.dispatched, vec![2, 2, 1, 6, 3]);
+        assert_eq!(t.calls, vec![Call::Dispatch(6), Call::Dispatch(3)]);
+        assert_eq!(t.tick_reads.get(), 2);
+        assert_eq!((p.cursor, p.tick), (4, 6));
+    }
+
+    /// Windows 0x18018f1ba/1c1 在 clone/dispatch 前写 started/cursor。
+    #[test]
+    fn process_commits_cursor_before_dispatch() {
+        let mut p = player(&[10, 20], &[]);
+        p.tick = 77;
+        let mut t = Recorder::new(0);
+        t.clock_tick = 100;
+        t.panic_on_dispatch = Some(20);
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.process(&mut t)));
+        assert!(interrupted.is_err());
+        assert_eq!((p.started, p.cursor), (1, 1));
+        assert_eq!(p.tick, 77, "播放器 tick 只在 process 尾部写采样值");
+    }
+
+    /// Windows 0x18018f174/2f8：EOF / 空表都更新 self.tick，没有自动暂停或重播分支。
+    #[test]
+    fn process_does_not_pause_or_restart_at_eof_and_updates_empty_player() {
+        let mut p = player(&[1], &[]);
+        let mut t = Recorder::new(0);
+        for tick in [10, 20, 0] {
+            t.clock_tick = tick;
+            p.process(&mut t);
+            assert_eq!(p.tick, tick);
+            assert_eq!((p.started, p.cursor), (1, 0));
+            assert!(!p.is_paused(&t));
+        }
+        assert_eq!(t.calls, vec![Call::Dispatch(1)], "EOF 后不重启、不泵、不冻结或同步");
+        assert_eq!(t.tick_reads.get(), 3);
+
+        let mut p = GraphwarReplayPlayer::new();
+        t.clock_tick = 55;
+        t.calls.clear();
+        p.process(&mut t);
+        assert_eq!((p.started, p.cursor, p.tick), (0, 0, 55));
+        assert!(t.calls.is_empty());
+    }
+
+    /// Windows 0x18018e063 在 e077 前：读到的是 pump 后的状态。
+    #[test]
+    fn inject_events_uses_state_after_event_pump() {
+        let mut p = player(&[2], &[]);
+        let mut t = Recorder::new(0);
+        t.state_after_pump = Some(2);
+        p.inject_events(0, 3, &mut t);
+        assert_eq!(t.calls, vec![
+            Call::Dispatch(2), Call::Pump(0),
+            Call::ForcedTick(1), Call::Pump(1),
+            Call::ForcedTick(2), Call::Pump(2),
+            Call::ClientTick(3), Call::Pump(3), Call::Sync(3),
+        ]);
+
+        let mut p = player(&[2], &[]);
+        let mut t = Recorder::new(2);
+        t.state_after_pump = Some(0);
+        p.inject_events(0, 3, &mut t);
+        assert_eq!(t.calls, vec![
+            Call::Dispatch(2), Call::Pump(0), Call::SetTick(2),
+            Call::ClientTick(3), Call::Pump(3), Call::Sync(3),
+        ]);
+    }
+
+    /// Windows 0x18018e31d..e37f：空文件也推进到 until，计数器已在目标之后则只同步。
+    #[test]
+    fn empty_injection_keeps_unconditional_tail_without_rewinding_clock() {
+        let mut p = GraphwarReplayPlayer::new();
+        let mut t = Recorder::new(2);
+        p.inject_events(0, 2, &mut t);
+        assert_eq!(t.calls, vec![
+            Call::ClientTick(1), Call::Pump(1),
+            Call::ClientTick(2), Call::Pump(2), Call::Sync(2),
+        ]);
+        assert_eq!((p.started, p.cursor, p.tick), (0, 0, 2));
+
+        t.calls.clear();
+        t.clock_tick = 7;
+        p.started = 1;
+        p.cursor = 9;
+        p.inject_events(usize::MAX, 0, &mut t);
+        assert_eq!(t.calls, vec![Call::Sync(7)]);
+        assert_eq!((p.started, p.cursor, p.tick), (1, 9, 0));
+        assert_eq!(t.clock_tick, 7);
+    }
+
+    /// Windows 0x18018e0b9：高状态事件 tick 回退时不倒退计数器；尾段仍按 until 推进。
+    #[test]
+    fn injection_keeps_file_order_for_regressing_ticks_and_does_not_clamp_eof() {
+        let mut p = player(&[3, 1], &[]);
+        let mut t = Recorder::new(2);
+        p.inject_events(0, 5, &mut t);
+        assert_eq!(t.dispatched, vec![3, 1]);
+        assert_eq!((p.started, p.cursor, p.tick), (1, 1, 5));
+        assert!(t.tick_handler_tick.is_empty());
+        assert_eq!(t.calls, vec![
+            Call::Dispatch(3), Call::Pump(0),
+            Call::ForcedTick(1), Call::Pump(1),
+            Call::ForcedTick(2), Call::Pump(2),
+            Call::ForcedTick(3), Call::Pump(3),
+            Call::Dispatch(1), Call::Pump(3),
+            Call::ClientTick(4), Call::Pump(4),
+            Call::ClientTick(5), Call::Pump(5), Call::Sync(5),
+        ]);
+    }
+
+    /// Windows previous 0x18018e9ad：相等检查点的目标是前一项。
+    #[test]
+    fn previous_checkpoint_at_interior_checkpoint_selects_preceding_entry() {
+        let mut p = player(&[50, 150, 250], &[100, 200, 300]);
+        p.tick = 200;
+        let mut t = Recorder::new(0);
+        p.go_to_previous_checkpoint(&mut t);
+        assert_eq!(t.dispatched, vec![50]);
+        assert_eq!(p.tick, 100);
+        assert_eq!(t.tick_handler_tick.first(), Some(&100));
+    }
+
+    /// Windows 0x18018e580：+1 包裹，cursor 续播，只有 inject 尾段，没有 pause。
+    #[test]
+    fn next_tick_resumes_without_pausing_and_wraps_u32() {
+        let mut p = player(&[5, 6], &[]);
+        p.tick = 5;
+        let mut t = Recorder::new(0);
+        t.clock_tick = 5;
+        p.go_to_next_tick(&mut t);
+        assert_eq!(t.dispatched, vec![5], "严格到 6，tick 6 留给下轮");
+        assert_eq!((p.cursor, p.tick), (0, 6));
+        p.go_to_next_tick(&mut t);
+        assert_eq!(t.dispatched, vec![5, 6]);
+        assert_eq!((p.cursor, p.tick), (1, 7));
+        assert!(!p.is_paused(&t));
+        assert_eq!(t.freezes, 0);
+
+        let mut p = GraphwarReplayPlayer::new();
+        p.tick = u32::MAX;
+        let mut t = Recorder::new(2);
+        t.clock_tick = u32::MAX;
+        p.go_to_next_tick(&mut t);
+        assert_eq!(p.tick, 0);
+        assert_eq!(t.calls, vec![Call::Sync(u32::MAX)]);
+    }
+
+    /// Windows 0x18018e8a0：剪辑表 upper_bound 使用实参，与播放器 tick/普通表无关。
+    #[test]
+    fn next_clip_checkpoint_is_strictly_after_argument() {
+        let mut p = player(&[], &[100, 200]);
+        p.clip_checkpoints = vec![10, 40, 90];
+        p.tick = 999;
+        assert_eq!(p.get_next_clip_checkpoint(0), Some(10));
+        assert_eq!(p.get_next_clip_checkpoint(10), Some(40));
+        assert_eq!(p.get_next_clip_checkpoint(39), Some(40));
+        assert_eq!(p.get_next_clip_checkpoint(90), None);
+        assert_eq!(p.get_next_clip_checkpoint(u32::MAX), None);
+        assert_eq!(GraphwarReplayPlayer::new().get_next_clip_checkpoint(0), None);
+    }
+
+    /// Windows pause/is_paused/toggle_pause：共享 TickHandler 的暂停状态，不造第二份状态机。
+    #[test]
+    fn pause_wrappers_delegate_and_pause_is_idempotent() {
+        let p = GraphwarReplayPlayer::new();
+        let mut t = Recorder::new(0);
+        assert!(!p.is_paused(&t));
+        p.pause(&mut t);
+        p.pause(&mut t);
+        assert!(p.is_paused(&t));
+        assert_eq!(t.freezes, 1);
+        p.toggle_pause(&mut t);
+        assert!(!p.is_paused(&t));
+        p.toggle_pause(&mut t);
+        assert!(p.is_paused(&t));
+        assert_eq!(t.calls, vec![Call::Freeze, Call::Toggle, Call::Toggle]);
+        assert_eq!((p.started, p.cursor, p.tick), (0, 0, 0));
     }
 
     /// 元素步长与 tick 偏移是反汇编里的立即数（`0x50` / `0x48`）。

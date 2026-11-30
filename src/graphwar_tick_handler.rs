@@ -16,6 +16,8 @@
 //! 还没确定：`TickRequest` 由客户端按什么周期发出（实测间隔噪声很大：
 //! 1ms/45ms/955ms 混杂），以及服务端何时推进状态机。
 
+use std::time::{Duration, Instant};
+
 use crate::events::Event;
 
 /// 一秒多少个 tick（实测）。
@@ -169,9 +171,9 @@ mod end_of_turn_tests {
 //
 // ```text
 // new        0x519690  alloc 0x60 = 16(Rc 头) + 8(RefCell) + 72(M)
-//                      M+0x00..0x0f = SystemTime::now()（call 0x8f3a10）
+//                      M+0x00..0x0f = Instant::now()（call 0x8f3a10）
 //                      M+0x10 = 0 (u64) / M+0x18 = 0 (u32)   ← 后面被 `tick` 当 Duration 累加器
-//                      M+0x28 = 0x3b9aca00 (1e9，一秒的纳秒数)
+//                      M+0x28 = 0x3b9aca00 (1e9，Option<Instant>::None 的 nanos 哨兵)
 //                      M+0x38 = 参数传进来的 Rc<RefCell<GraphwarEventQueue>>
 //                      M+0x40 = 0 (u32)                     ← `tick` 里 +1 的 tick 计数
 //                      末尾一条 subscribe：'connected_to_server_event'（len 0x19，handler 0x520840）
@@ -196,10 +198,10 @@ mod end_of_turn_tests {
 // 519534  mov  esi,[rdi+0x28]        ; esi = M+0x28（"now" 的纳秒分量）
 // 519537  cmp  esi,0x3b9aca00        ; == 1e9 ?  ⇒ 这是**哨兵值**（合法纳秒 < 1e9）
 // 51953d  jne  519555                ; 有覆盖值 ⇒ 用 (M+0x20, M+0x28) 当"现在"
-// 51953f  call *0x9ba8f8 (0x8f3a10)  ; 否则 SystemTime::now() → (rax=secs, edx=nanos)
+// 51953f  call *0x9ba8f8 (0x8f3a10)  ; 否则 Instant::now() → (rax=secs, edx=nanos)
 // 519545  mov  r8,[rbx]              ; base.secs   = M+0x00
 // 519548  mov  ecx,[rbx+8]           ; base.nanos  = M+0x08
-// 51955f  call *0x9baf28 (0x90cdd0)  ; Duration::checked_sub(now, base) → (rax,rdx)
+// 51955f  call *0x9baf28 (0x90cdd0)  ; Instant 差 → Duration (rax,rdx)
 // 519565  sub  rax,[rbx+0x10]        ; - accum.secs  = M+0x10   （jb ⇒ panic "overflow when
 // 519588  sub  edx,ecx               ; - accum.nanos = M+0x18     subtracting durations"）
 // 5195a9  ...                        ; secs → f64（punpckldq 0x43300000/0x45300000 那一套）
@@ -223,19 +225,19 @@ mod end_of_turn_tests {
 // `get_time_to_tick`（`0x519450`）反过来算**离下一个 tick 还有多久**：
 //
 // ```text
-// 51947f  call checked_sub(now, base)
+// 51947f  call Instant 差(now, base)
 // 51948f  cmp  edi,0x3a9c79d6         ; accum.nanos >= 1e9 - 16666666 ⇒ 加一 tick 要进位
 // 5194b2  add  edi,0xfe502a           ; accum += 16666666 ns（= NANOS_PER_TICK）
 // 5194ab  sub  rax,rcx                ; 再减掉 (now - base)
-// 5194f2  ret                         ; 返回 (rax=secs, edx=nanos) 的 Duration
-// get_time_to_tick() = (accum + 1 tick) - (now - base)
+// 5194f2  ret                         ; 返回 Option<Duration>（nanos=1e9 表示 None）
+// get_time_to_tick() = (accum + 1 tick).checked_sub(now - base)
 // ```
 //
 // **字段归属**（`new` 的写法 + 上面两处读取，72 = `0x48` 字节全对得上）：
 //
 // | 偏移 | 内容 | 证据 |
 // |---|---|---|
-// | `+0x00`/`+0x08` | `base: SystemTime`（构造时刻） | `0x5196df`/`0x5196e3` 写入；`0x519545` 读 |
+// | `+0x00`/`+0x08` | `base: Instant`（构造时刻） | `0x5196df`/`0x5196e3` 写入；`0x519545` 读 |
 // | `+0x10`/`+0x18` | `accum: Duration`（`tick()` 每次 +16 666 666 ns） | `0x519871`/`0x519875` 写；`0x519565` 读 |
 // | `+0x20`/`+0x28` | `now` 的**覆盖值**；`+0x28 == 1e9` 表示"没设" | `0x5196f5` 只写 `+0x28 = 1e9`（`+0x20` 从不初始化 ⇒ 哨兵为真时也不读）；`0x519555` 读 |
 // | `+0x30` | 自身指针（`0x5196fc` 的 `mov [rbx+0x48],rbx`） | 观测；用途未知 |
@@ -247,9 +249,12 @@ mod end_of_turn_tests {
 //    **"now 覆盖值无效"的哨兵**（合法纳秒 < 1e9，所以 1e9 可当"空"）。
 // 2. 旧文说这两个函数的算式"未解"——现在解出来了，见上。
 //
-// 唯一的**我方取舍**：原版下溢走 `panic!("overflow when subtracting durations")`；
-// 本实现**不 panic**（panic 穿过 gdext FFI 会 abort 整个进程），下溢时按"刚过 tick 边界"
-// 给 `0.0` 的小数部分。这条对 `tick()` 的正常时序（`now ≥ base + accum`）没有影响。
+// Windows `gw2/graphwarrust.dll` 的静态观测补证：`tick` VA `0x180134570`；
+// 严格到期判据在 `0x1801340b4` 调 `get_time_to_tick`，`0x1801340b9` 比较返回 nanos 与
+// `1e9`，`0x1801340bf sete`。因此超时是 `None` 的哨兵 `(0, 1e9)`，恰好相等是
+// `Some(Duration::ZERO)` 的 `(0, 0)`，不能混为一谈。`now - base` 是 Instant 差，钳到零；
+// 随后 fractional 的 `elapsed - accum` 是 Duration 减法，下溢必须 panic。
+// 数字时间戳的 Instant 锚和可注入 raw now 是我方接线形状，不是原版字段布局。
 
 /// 本模块唯一订阅的事件名（`new` 末尾那条 `subscribe` 的字面量，长度 `0x19`）。
 pub const SUBSCRIPTION: &'static str = "connected_to_server_event";
@@ -281,8 +286,8 @@ pub fn tick_seconds() -> f64 {
 
 /// 一对 `(u64 secs, u32 nanos)` 的 `Duration` 减法：`a - b`，下溢返回 `None`。
 ///
-/// 原版走的是 `core::time::Duration::checked_sub`（`0x90cdd0`），下溢的落点是
-/// `panic!("overflow when subtracting durations")`（`.rodata 0x1c649f`，长 `0x23`）。
+/// 我方元组接口；Duration 的下溢保留为 `None`。原版 fractional 随后对 None
+/// panic，而 time-to-tick 把 None 返回给严格到期判据，二者不能共用钳零处理。
 pub fn duration_sub(a: (u64, u32), b: (u64, u32)) -> Option<(u64, u32)> {
     let (mut secs, mut nanos) = a;
     if secs < b.0 {
@@ -308,25 +313,24 @@ pub fn duration_sub(a: (u64, u32), b: (u64, u32)) -> Option<(u64, u32)> {
 
 /// `GraphwarTickHandler` 的我方形状（**字段按 `M` 的偏移逐个对上**，见文件头那张表）。
 ///
-/// * `base_secs`/`base_nanos` ⇐ 原版 `M+0x00`/`M+0x08`（构造时刻的 `SystemTime`）；
+/// * `base_secs`/`base_nanos` ⇐ 原版 `M+0x00`/`M+0x08`（构造时刻的 `Instant`）；
 /// * `elapsed_nanos` ⇐ 原版 `M+0x10`(secs) / `M+0x18`(nanos) 那一对 `Duration` 累加器
-///   （这里合成一个 u64 纳秒数，**语义相同、形状不同**）；
-/// * `frozen_now` ⇐ 原版 `M+0x20`/`M+0x28`（`now` 的覆盖值；`None` = `+0x28` 的哨兵 `1e9`）；
+///   （这里保留既有 u64 纳秒接口，能表示的范围小于原版 Duration）；
+/// * `frozen_now` ⇐ 原版 `M+0x20`/`M+0x28`（暂停时刻；`None` = `+0x28` 的哨兵 `1e9`）；
 /// * `current_tick` ⇐ 原版 `M+0x40`（`tick` 里 `inc`、并作为 `TickEvent` 的载荷发出去）；
-/// * `base_tick` / `base_ms` ⇐ **我方**为接 [`tick_at`]（抓包拟合出来的那条公式）加的两个基准，
-///   原版在这里放的是 `SystemTime::now()`；两者语义等价、形状不同（**我方选择**）。
+/// * `base_tick` / `base_ms` ⇐ **我方**为接 [`tick_at`]（抓包拟合出来的那条公式）加的两个基准。
+///   私有 `origin` / `origin_stamp` 把 Instant 的单调增量接到这个数字时间域；原版没有这层锚。
 #[derive(Debug, Clone)]
 pub struct GraphwarTickHandler {
-    /// 原版 `M+0x00`/`M+0x08`：构造时刻（`base: SystemTime`）。
+    /// 原版 `M+0x00`/`M+0x08`：构造时刻（`base: Instant`）。
     pub base_secs: u64,
     pub base_nanos: u32,
     /// 累计走掉的纳秒（原版那一对 `Duration` 字段，`M+0x10`/`M+0x18`）。
     pub elapsed_nanos: u64,
-    /// `now` 的覆盖值（原版 `M+0x20`/`M+0x28`；`None` ⇔ `+0x28` 的哨兵 `1_000_000_000`）。
+    /// 暂停时的有效时刻（原版 `M+0x20`/`M+0x28`；`None` ⇔ nanos 哨兵 `1_000_000_000`）。
     ///
-    /// 原版唯一的写点是 `new` 里那句 `mov dword [rbx+0x40], 0x3b9aca00`（= `M+0x28`）
-    /// ——**只写哨兵、从不写值**，所以本字段只由测试/接线层用 [`GraphwarTickHandler::set_now`]
-    /// 设。**没有**观测到原版哪个函数把它设成真时间（`未知`）。
+    /// Windows `toggle_pause` VA `0x180134110` 写入/清掉它；`sync_to_now` VA
+    /// `0x1801340d0` 在已暂停时刷新它。`set_now` 保留为既有显式冻结接口。
     pub frozen_now: Option<(u64, u32)>,
     /// 走到第几个 tick（原版 `M+0x40`，从 0 起）。
     pub current_tick: u32,
@@ -337,6 +341,11 @@ pub struct GraphwarTickHandler {
     pub outbox: Vec<Event>,
     /// 订阅名（`new` 里写进去的那一条）。
     pub subscribed: Vec<&'static str>,
+    // 我方接线：数字时刻 = origin_stamp + origin.elapsed()，不取墙钟/Unix 时间。
+    origin: Instant,
+    origin_stamp: (u64, u32),
+    // 测试/回放注入的 raw 时刻，与原版的暂停 frozen_now 分开。
+    clock_override: Option<(u64, u32)>,
 }
 
 impl Default for GraphwarTickHandler {
@@ -346,15 +355,19 @@ impl Default for GraphwarTickHandler {
 }
 
 impl GraphwarTickHandler {
-    /// `new`（x86 `0x519690`）：`base = SystemTime::now()`、累加器与 tick 计数都从 0 起、
-    /// `+0x28` 写哨兵 `1e9`、记下唯一那条订阅名。
+    /// `new`（x86 `0x519690`；Windows VA `0x1801343c0`）：`base = Instant::now()`、
+    /// 累加器与 tick 计数都从 0 起、`+0x28` 写哨兵 `1e9`、记下唯一那条订阅名。
     ///
-    /// `base_tick` / `base_ms` 是**我方**给 [`tick_at`] 的基准（原版是 `SystemTime::now()`）；
-    /// 本构造把它们同时当成 `base`（`base_ms` → `(secs, nanos)`），好让"基准"只有一个来源。
+    /// 我方保留数字 `base_ms` 接口，以其 `(secs, nanos)` 作为单调时钟的坐标原点；
+    /// `new(0, 0)` 从数字零开始增长，不与任何墙钟纪元混用。
     pub fn new(base_tick: i64, base_ms: i64) -> Self {
+        let origin_stamp = (
+            base_ms.div_euclid(1000).max(0) as u64,
+            (base_ms.rem_euclid(1000) * 1_000_000) as u32,
+        );
         Self {
-            base_secs: base_ms.div_euclid(1000).max(0) as u64,
-            base_nanos: (base_ms.rem_euclid(1000) * 1_000_000) as u32,
+            base_secs: origin_stamp.0,
+            base_nanos: origin_stamp.1,
             elapsed_nanos: 0,
             frozen_now: None,
             current_tick: 0,
@@ -362,6 +375,9 @@ impl GraphwarTickHandler {
             base_ms,
             outbox: Vec::new(),
             subscribed: vec![SUBSCRIPTION],
+            origin: Instant::now(),
+            origin_stamp,
+            clock_override: None,
         }
     }
 
@@ -373,31 +389,90 @@ impl GraphwarTickHandler {
         )
     }
 
-    /// "现在"：有覆盖值就用覆盖值（原版 `M+0x20`/`M+0x28` 路径），否则走系统时钟
-    /// （原版 `0x51953f` 的 `call *0x9ba8f8` = `SystemTime::now()`）。
-    pub fn now(&self) -> (u64, u32) {
-        if let Some(t) = self.frozen_now {
-            return t;
+    /// 未冻结的单调时刻；数字原点与 raw 覆盖都是我方接线，非原版字段。
+    pub fn raw_now(&self) -> (u64, u32) {
+        if let Some(now) = self.clock_override {
+            return now;
         }
-        match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-            Ok(d) => (d.as_secs(), d.subsec_nanos()),
-            // 系统时钟早于 1970（不会发生）⇒ 与 `base` 齐平，`get_fractional_tick` 退化成整数 tick
-            Err(_) => (self.base_secs, self.base_nanos),
-        }
+        let now = Duration::new(self.origin_stamp.0, self.origin_stamp.1)
+            .checked_add(self.origin.elapsed())
+            .expect("overflow when adding duration to instant");
+        (now.as_secs(), now.subsec_nanos())
     }
 
-    /// 设 `now` 的覆盖值（写原版 `M+0x20`/`M+0x28`；`nanos` 必须 < 1e9）。
-    ///
-    /// 档位：**我方接线**——观察到的是"哨兵 = 1e9 ⇒ 取系统时钟"，把这一对设成真时间的
-    /// 写入者在原版里**没有找到**（`未知`）。
+    /// 测试/确定性回放注入 raw 时刻；不改变暂停状态。`None` 恢复 Instant 的单调采样。
+    pub fn set_clock_override(&mut self, now: Option<(u64, u32)>) {
+        debug_assert!(now.map_or(true, |(_, nanos)| nanos < NANOS_PER_SECOND));
+        self.clock_override = now;
+    }
+
+    /// 有效时刻：原版 `frozen.unwrap_or_else(Instant::now)`。
+    pub fn now(&self) -> (u64, u32) {
+        self.frozen_now.unwrap_or_else(|| self.raw_now())
+    }
+
+    /// 设冻结时刻（原版 `M+0x20`/`M+0x28`；`nanos` 必须 < 1e9）。
+    /// 保留旧接线接口；原版写入者是 `toggle_pause` 和已暂停时的 `sync_to_now`。
     pub fn set_now(&mut self, secs: u64, nanos: u32) {
         debug_assert!(nanos < NANOS_PER_SECOND, "原版哨兵 1e9 表示'没设'");
         self.frozen_now = Some((secs, nanos.min(NANOS_PER_SECOND - 1)));
     }
 
-    /// 清掉覆盖值 ⇒ 回到系统时钟（写回原版 `M+0x28` 的哨兵 `1e9`）。
+    /// 清掉冻结值 ⇒ 回到 raw 单调时钟（写回原版 `M+0x28` 的哨兵 `1e9`）。
     pub fn clear_now(&mut self) {
         self.frozen_now = None;
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.frozen_now.is_some()
+    }
+
+    /// 我方幂等便利入口：仅在未暂停时冻结 raw 时刻，不消除已有 tick 积压。
+    pub fn pause(&mut self) {
+        if !self.is_paused() {
+            let now = self.raw_now();
+            self.set_now(now.0, now.1);
+        }
+    }
+
+    /// Windows VA `0x180134110`：恢复时 base += raw_now - frozen，再清掉冻结值。
+    pub fn toggle_pause(&mut self) {
+        match self.frozen_now {
+            None => self.pause(),
+            Some(frozen) => {
+                let now = self.raw_now();
+                let paused = Duration::new(now.0, now.1)
+                    .saturating_sub(Duration::new(frozen.0, frozen.1));
+                let base = Duration::new(self.base_secs, self.base_nanos)
+                    .checked_add(paused)
+                    .expect("overflow when adding duration to instant");
+                self.base_secs = base.as_secs();
+                self.base_nanos = base.subsec_nanos();
+                self.clear_now();
+            }
+        }
+    }
+
+    /// Windows VA `0x1801340d0`：base = raw_now - accum；已暂停则独立再采样一次刷新冻结值。
+    /// 数字坐标不能表示原点以前的 base；该情形会 panic，是我方时间域的表示范围限制。
+    pub fn sync_to_now(&mut self) {
+        let now = self.raw_now();
+        let base = Duration::new(now.0, now.1)
+            .checked_sub(Duration::from_nanos(self.elapsed_nanos))
+            .expect("overflow when subtracting duration from instant");
+        self.base_secs = base.as_secs();
+        self.base_nanos = base.subsec_nanos();
+        if self.is_paused() {
+            let now = self.raw_now();
+            self.set_now(now.0, now.1);
+        }
+    }
+
+    /// 原版 Instant - Instant（Windows `0x1813267c0`）的负差钳为零。
+    fn elapsed_since_base(&self) -> Duration {
+        let now = self.now();
+        Duration::new(now.0, now.1)
+            .saturating_sub(Duration::new(self.base_secs, self.base_nanos))
     }
 
     /// `tick`（x86 `0x519840`）：累加 `NANOS_PER_TICK` 纳秒、`current_tick += 1`，
@@ -405,7 +480,9 @@ impl GraphwarTickHandler {
     ///
     /// 返回新的 `current_tick`（= 刚发出的 `TickEvent` 载荷）。
     pub fn tick(&mut self) -> u32 {
-        self.elapsed_nanos = self.elapsed_nanos.saturating_add(NANOS_PER_TICK as u64);
+        self.elapsed_nanos = self.elapsed_nanos
+            .checked_add(NANOS_PER_TICK as u64)
+            .expect("overflow when adding durations");
         self.current_tick = self.current_tick.wrapping_add(1);
         self.outbox.push(Event::TickEvent);
         if self.current_tick % TICKS_PER_REQUEST == 0 {
@@ -414,47 +491,42 @@ impl GraphwarTickHandler {
         self.current_tick
     }
 
-    /// `get_fractional_tick`（x86 `0x519530`，调用点 `0x4b631a`）：
+    /// `get_fractional_tick`（x86 `0x519530`；Windows VA `0x180134260`）：
     ///
     /// ```text
-    /// elapsed = (now - base) - accum          ; Duration 两次 checked_sub（0x51955f / 0x519565）
-    /// return tick as f64 + elapsed.as_secs_f64() / 0.016666666
+    /// elapsed = effective_now.saturating_duration_since(base)
+    /// remainder = elapsed - accum            ; Duration 下溢 panic（Windows 0x180134340）
+    /// return tick as f64 + remainder.as_secs_f64() / 0.016666666
     /// ```
     ///
-    /// `0.016666666` = `.rodata 0x19f7f8`（见 [`tick_seconds`]）。
-    ///
-    /// 原版下溢走 `panic!`；本实现给 0（见文件头最后一段）。
+    /// `0.016666666` = `.rodata 0x19f7f8`（Windows `0x1814dbba8`，见 [`tick_seconds`]）。
+    /// 小数部分不取模、不钳到 [0, 1)。
     pub fn get_fractional_tick(&self) -> f64 {
-        let (now_s, now_ns) = self.now();
-        let elapsed = duration_sub((now_s, now_ns), (self.base_secs, self.base_nanos))
-            .and_then(|d| duration_sub(d, self.accum()));
-        let (secs, nanos) = elapsed.unwrap_or((0, 0));
-        let secs_f = secs as f64 + nanos as f64 / NANOS_PER_SECOND as f64;
-        self.current_tick as f64 + secs_f / tick_seconds()
+        let remainder = self.elapsed_since_base()
+            .checked_sub(Duration::from_nanos(self.elapsed_nanos))
+            .expect("overflow when subtracting durations");
+        self.current_tick as f64 + remainder.as_secs_f64() / tick_seconds()
     }
 
-    /// `get_time_to_tick`（x86 `0x519450`）：离**下一个** tick 边界还有多久。
+    /// `get_time_to_tick`（x86 `0x519450`；Windows VA `0x180134170`）：
+    /// `(accum + NANOS_PER_TICK).checked_sub(effective_now - base)`。
     ///
-    /// ```text
-    /// return (accum + NANOS_PER_TICK) - (now - base)
-    /// ```
-    ///
-    /// 结构照原版：`0x51948f` 判 `accum.nanos >= 1e9 - 16666666` 的进位、
-    /// `0x5194b2` 加 `0xfe502a`、`0x5194ab` 减 `(now - base)`、下溢落 `panic`（这里给 0）。
+    /// 正差返回剩余 Duration；相等返回 `(0, 0)`，仍未到期；负差返回 `None` 的
+    /// nanos 哨兵 `(0, 1e9)`。原版 None 的 secs 无语义，我方固定为 0 以保留元组接口。
     pub fn get_time_to_tick(&self) -> (u64, u32) {
-        let (now_s, now_ns) = self.now();
-        let d = duration_sub((now_s, now_ns), (self.base_secs, self.base_nanos));
-        let target = self
-            .elapsed_nanos
-            .saturating_add(NANOS_PER_TICK as u64);
-        let target = (
-            target / NANOS_PER_SECOND as u64,
-            (target % NANOS_PER_SECOND as u64) as u32,
-        );
-        match d.and_then(|d| duration_sub(target, d)) {
-            Some(t) => t,
-            None => (0, 0),
+        let elapsed = self.elapsed_since_base();
+        let target = Duration::from_nanos(self.elapsed_nanos)
+            .checked_add(Duration::from_nanos(NANOS_PER_TICK as u64))
+            .expect("overflow when adding durations");
+        match target.checked_sub(elapsed) {
+            Some(remaining) => (remaining.as_secs(), remaining.subsec_nanos()),
+            None => (0, NANOS_PER_SECOND),
         }
+    }
+
+    /// Windows VA `0x1801340b0`：仅 `None` 到期，elapsed 必须严格大于下一边界。
+    pub fn should_tick(&self) -> bool {
+        self.get_time_to_tick().1 == NANOS_PER_SECOND
     }
 
     /// `handle_connected_to_server_event`（x86 `0x519630`）：**不看**事件载荷，
@@ -471,7 +543,7 @@ impl GraphwarTickHandler {
 
     /// 累计时间换成的"tick 数"（含小数）：`elapsed_nanos / 1e9 * 60`。
     ///
-    /// ⚠️ 这是**我方**从两个常量算出来的派生量（**只看累加器**，不看系统时钟）；
+    /// ⚠️ 这是**我方**从两个常量算出来的派生量（**只看累加器**，不看单调时钟）；
     /// 原版的 [`GraphwarTickHandler::get_fractional_tick`]（`0x519530`）读的是
     /// `(now - base) - accum`。两者在"`now` 刚好落在 tick 边界"时相等。
     /// 保留它只为旧接线（`root_wiring`）不炸；新代码请用 `get_fractional_tick()`。
@@ -491,18 +563,18 @@ impl GraphwarTickHandler {
 }
 
 // ---------------------------------------------------------------------------
-// 定步折叠：由"一帧的墙钟增量"折算成整数个 tick（T72 归一）
+// 定步折叠：由"一帧的时间增量"折算成整数个 tick（T72 归一）
 // ---------------------------------------------------------------------------
 
-/// 把一帧的墙钟增量 `dt_seconds` 折成**整数个 tick**：定步 [`NANOS_PER_TICK`]，
+/// 把一帧的时间增量 `dt_seconds` 折成**整数个 tick**：定步 [`NANOS_PER_TICK`]，
 /// 不足一 tick 的余数留在 `carry_ns` 里带到下一帧。
 ///
 /// # 为什么在模块里（T72 归一，不是原版的原样函数）
 ///
-/// **原版没有这个函数**：它读**真墙钟**，用
+/// **原版没有这个函数**：它读 **Instant 单调时钟**，用
 /// [`GraphwarTickHandler::get_time_to_tick`]（`0x519450`）的 while 循环一圈一圈
 /// [`GraphwarTickHandler::tick`]（`docs/06` §63.2 的③；§44.5 实测原版**不读** `delta`）。
-/// 我方 headless 里没有墙钟 ⇒ 两个驱动各自把 delta 折成 tick 数，而它们**折法不同**：
+/// 我方旧 headless 驱动用 delta 替代单调采样，曾各自折成 tick 数，而它们**折法不同**：
 ///
 /// * `_scaffold/replay_driver.rs`（回放屏驱动）原本就是**整数纳秒**累加（对，与
 ///   `add eax,0xfe502a` + `cmp edi,0x3a9c79d6` 的进位分支同源）；
@@ -510,12 +582,12 @@ impl GraphwarTickHandler {
 ///   `tick += dt × 60` 的 **f64 累加**（会漂：`1/60` 与 `16 666 666 ns` 不是同一个数）。
 ///
 /// 台账 C 档 `replay_driver::drive_frame`（与 `advance_dt` 两条时钟）就是这个问题。
-/// 现在定步规则**只有这一份**，两边都调它：整数纳秒、余数进位、每 tick 恰好
-/// `NANOS_PER_TICK`（`0xfe502a`）。速率因此是 `1e9 / 16 666 666 = 60.0000024 /s`
-/// —— 与原版一致（原版每 60 tick 少 40 ns，靠进位分支补）。
+/// 本函数保留这层定步规则：整数纳秒、余数进位、每 tick 恰好
+/// `NANOS_PER_TICK`（`0xfe502a`）。速率因此是 `1e9 / 16 666 666 = 60.0000024 /s`；
+/// 原版每 60 tick 的累加器增量是 999 999 960 ns，进位分支只归一化、不补 40 ns。
 ///
 /// 档位：**推断**（形状来自 §63.2 的指令证据 + §44 的观测；"由 delta 折 tick"这层
-/// 是我方的墙钟替身，原版没有）。
+/// 是我方的单调时钟替身，原版没有）。
 pub fn fold_dt_into_ticks(dt_seconds: f64, carry_ns: &mut u64) -> u64 {
     if !dt_seconds.is_finite() || dt_seconds <= 0.0 {
         return 0;
@@ -658,7 +730,7 @@ mod handler_tests {
     #[test]
     fn now_override_is_the_1e9_sentinel() {
         let mut h = GraphwarTickHandler::new(0, 0);
-        assert_eq!(h.frozen_now, None, "构造后 == 哨兵（读系统时钟）");
+        assert_eq!(h.frozen_now, None, "构造后 == 哨兵（读 raw 单调时钟）");
         h.set_now(12, 34);
         assert_eq!(h.now(), (12, 34));
         let want = 12.0 / tick_seconds();
@@ -668,16 +740,208 @@ mod handler_tests {
         assert_eq!(h.frozen_now, None);
     }
 
-    /// 下溢（`now < base + accum`）⇒ 不 panic，小数部分给 0（原版会 panic，见文件头）。
+    /// Windows `0x180134294..0x180134353`：elapsed - accum 下溢必须 panic。
     #[test]
-    fn underflow_gives_zero_instead_of_panicking() {
+    #[should_panic(expected = "overflow when subtracting durations")]
+    fn fractional_tick_panics_when_elapsed_is_below_accum() {
         let mut h = GraphwarTickHandler::new(0, 0);
         for _ in 0..5 {
             h.tick();
         }
-        h.set_now(0, 0); // 回到累加器起点之前
-        assert_eq!(h.get_fractional_tick(), 5.0);
-        // 5 tick 的累加器 + 一 tick，全部还算"没走"
-        assert_eq!(h.get_time_to_tick(), (0, 5 * NANOS_PER_TICK + NANOS_PER_TICK));
+        h.set_now(0, 0); // Instant 差为零，但 Duration 累加器已非零
+        assert_eq!(h.get_time_to_tick(), (0, 6 * NANOS_PER_TICK));
+        h.get_fractional_tick();
+    }
+
+    /// Windows should_tick `0x1801340b4/b9/bf`：Some(ZERO) 与 None 的 nanos 哨兵不同。
+    #[test]
+    fn due_is_strict_at_nanosecond_boundaries_and_second_carries() {
+        for (base, accum, boundary) in [
+            ((0, 0), 0, (0, NANOS_PER_TICK)),
+            ((4, 990_000_000), 0, (5, 6_666_666)),
+            ((4, 990_000_000), 983_333_334, (5, 990_000_000)),
+        ] {
+            let mut h = GraphwarTickHandler::new(0, 0);
+            h.base_secs = base.0;
+            h.base_nanos = base.1;
+            h.elapsed_nanos = accum;
+            h.current_tick = 17;
+            h.set_now(boundary.0, boundary.1 - 1);
+            assert_eq!(h.get_time_to_tick(), (0, 1));
+            assert!(!h.should_tick());
+            h.set_now(boundary.0, boundary.1);
+            assert_eq!(h.get_time_to_tick(), (0, 0));
+            assert!(!h.should_tick());
+            assert_eq!(h.get_fractional_tick(), 18.0);
+            h.set_now(boundary.0, boundary.1 + 1);
+            assert_eq!(h.get_time_to_tick(), (0, NANOS_PER_SECOND));
+            assert!(h.should_tick());
+        }
+    }
+
+    /// Instant - Instant 钳零，随后 Duration - accum 仍独立执行下溢检查。
+    #[test]
+    fn a_time_before_base_clamps_only_the_instant_difference() {
+        let mut h = GraphwarTickHandler::new(0, 5000);
+        h.set_clock_override(Some((4, 999_999_999)));
+        assert_eq!(h.get_time_to_tick(), (0, NANOS_PER_TICK));
+        assert_eq!(h.get_fractional_tick(), 0.0);
+        assert!(!h.should_tick());
+        h.tick();
+        assert_eq!(h.get_time_to_tick(), (0, 2 * NANOS_PER_TICK));
+        assert!(std::panic::catch_unwind(|| h.get_fractional_tick()).is_err());
+    }
+
+    /// 下一边界仍是 Duration 加法，不把 u64 总纳秒范围的上沿饱和成旧值。
+    #[test]
+    fn the_next_deadline_can_exceed_the_total_nanos_storage_range() {
+        let mut h = GraphwarTickHandler::new(0, 0);
+        h.elapsed_nanos = u64::MAX;
+        h.set_clock_override(Some((0, 0)));
+        assert_eq!(h.get_time_to_tick(), (18_446_744_073, 726_218_281));
+        assert!(!h.should_tick());
+    }
+
+    /// Windows `0x180134570`：累加器先 checked add，溢出不能吞掉也不能先发事件。
+    #[test]
+    fn tick_accumulator_overflow_panics_before_other_mutations() {
+        let mut h = GraphwarTickHandler::new(0, 0);
+        h.elapsed_nanos = u64::MAX - NANOS_PER_TICK as u64;
+        assert_eq!(h.tick(), 1);
+        assert_eq!(h.elapsed_nanos, u64::MAX);
+        h.take_outbox();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h.tick()));
+        assert!(result.is_err());
+        assert_eq!(h.elapsed_nanos, u64::MAX);
+        assert_eq!(h.current_tick, 1);
+        assert!(h.outbox.is_empty());
+    }
+
+    /// Windows `0x1801345a9 inc ebp`：计数 wrapping，累加器不随计数跳转或回绕重算。
+    #[test]
+    fn tick_counter_wraps_independently_of_the_accumulator() {
+        let mut h = GraphwarTickHandler::new(0, 0);
+        h.elapsed_nanos = 3 * NANOS_PER_TICK as u64;
+        h.current_tick = u32::MAX;
+        assert_eq!(h.tick(), 0);
+        assert_eq!(h.elapsed_nanos, 4 * NANOS_PER_TICK as u64);
+        assert_eq!(h.take_outbox(), vec![Event::TickEvent, Event::TickRequest]);
+        h.current_tick = 1_000_000;
+        assert_eq!(h.tick(), 1_000_001);
+        assert_eq!(h.elapsed_nanos, 5 * NANOS_PER_TICK as u64);
+    }
+
+    /// 我方数字坐标只叠加 Instant 增量；注入 raw 时刻不等于冻结有效时刻。
+    #[test]
+    fn monotonic_anchor_and_raw_override_are_separate_from_freezing() {
+        let mut h = GraphwarTickHandler::new(7, 1234);
+        assert_eq!(h.origin_stamp, (1, 234_000_000));
+        let anchor = Duration::new(1, 234_000_000);
+        let before = h.origin.elapsed();
+        let raw = h.raw_now();
+        let after = h.origin.elapsed();
+        let raw = Duration::new(raw.0, raw.1);
+        assert!(raw >= anchor + before && raw <= anchor + after);
+        h.set_clock_override(Some((99, 3)));
+        assert_eq!(h.raw_now(), (99, 3));
+        assert_eq!(h.now(), (99, 3));
+        assert!(!h.is_paused());
+        h.set_now(10, 7);
+        h.set_clock_override(Some((100, 4)));
+        assert_eq!(h.raw_now(), (100, 4));
+        assert_eq!(h.now(), (10, 7));
+        assert!(h.is_paused());
+        h.clear_now();
+        assert_eq!(h.now(), (100, 4));
+        h.set_clock_override(None);
+        let resumed = h.raw_now();
+        assert!(Duration::new(resumed.0, resumed.1) >= raw);
+    }
+
+    /// Windows toggle_pause `0x180134130..0x18013415a` 补偿 base，含纳秒进位。
+    #[test]
+    fn pause_is_idempotent_and_resume_preserves_the_elapsed_phase() {
+        let mut h = GraphwarTickHandler::new(0, 10_900);
+        h.set_clock_override(Some((10, 910_000_000)));
+        let remaining = h.get_time_to_tick();
+        let fractional = h.get_fractional_tick();
+        h.pause();
+        assert!(h.is_paused());
+        assert_eq!(h.frozen_now, Some((10, 910_000_000)));
+        h.set_clock_override(Some((13, 10_000_000)));
+        h.pause();
+        assert_eq!(h.frozen_now, Some((10, 910_000_000)));
+        h.toggle_pause();
+        assert!(!h.is_paused());
+        assert_eq!((h.base_secs, h.base_nanos), (13, 0));
+        assert_eq!(h.get_time_to_tick(), remaining);
+        assert_eq!(h.get_fractional_tick(), fractional);
+        assert_eq!((h.current_tick, h.elapsed_nanos), (0, 0));
+        assert!(h.outbox.is_empty());
+        h.toggle_pause();
+        assert_eq!(h.frozen_now, Some((13, 10_000_000)));
+    }
+
+    /// Resume 的 raw - frozen 同样是 Instant 差，倒退的测试时刻不能变成负暂停时间。
+    #[test]
+    fn resume_clamps_a_raw_time_before_the_frozen_time() {
+        let mut h = GraphwarTickHandler::new(0, 10_000);
+        h.set_now(12, 0);
+        h.set_clock_override(Some((11, 0)));
+        h.toggle_pause();
+        assert_eq!((h.base_secs, h.base_nanos), (10, 0));
+        assert!(!h.is_paused());
+    }
+
+    /// 暂停只冻结 now，原版已有积压仍可追到 frozen 时刻。
+    #[test]
+    fn pausing_does_not_discard_a_preexisting_tick_backlog() {
+        let mut h = GraphwarTickHandler::new(0, 0);
+        h.set_clock_override(Some((0, 2 * NANOS_PER_TICK + 1)));
+        h.pause();
+        h.set_clock_override(Some((9, 0)));
+        assert!(h.should_tick());
+        h.tick();
+        assert!(h.should_tick());
+        h.tick();
+        assert!(!h.should_tick());
+        assert!(h.is_paused());
+        assert_eq!(h.get_time_to_tick(), (0, NANOS_PER_TICK - 1));
+    }
+
+    /// Windows sync `0x1801340d8..0x180134105`：取 raw，保持计数/累加器/队列/暂停状态。
+    #[test]
+    fn sync_uses_raw_time_and_refreshes_an_existing_freeze() {
+        let mut h = GraphwarTickHandler::new(5, 2000);
+        h.tick();
+        h.current_tick = 12345;
+        h.set_clock_override(Some((5, 5)));
+        h.sync_to_now();
+        assert_eq!((h.base_secs, h.base_nanos), (4, 983_333_339));
+        assert!(!h.is_paused());
+        assert_eq!(h.get_fractional_tick(), 12345.0);
+        h.set_now(3, 7);
+        h.set_clock_override(Some((6, 2)));
+        h.sync_to_now();
+        assert_eq!((h.base_secs, h.base_nanos), (5, 983_333_336));
+        assert_eq!(h.frozen_now, Some((6, 2)));
+        assert!(h.is_paused());
+        assert_eq!(h.get_fractional_tick(), 12345.0);
+        assert_eq!(h.get_time_to_tick(), (0, NANOS_PER_TICK));
+        assert_eq!(h.current_tick, 12345);
+        assert_eq!(h.elapsed_nanos, NANOS_PER_TICK as u64);
+        assert_eq!((h.base_tick, h.base_ms), (5, 2000));
+        assert_eq!(h.subscribed, vec![SUBSCRIPTION]);
+        assert_eq!(h.take_outbox(), vec![Event::TickEvent]);
+    }
+
+    /// 我方数字原点的表示限制：sync 的 Instant - Duration 不允许用钳零伪造 base。
+    #[test]
+    #[should_panic(expected = "overflow when subtracting duration from instant")]
+    fn sync_panics_when_the_numeric_base_would_precede_zero() {
+        let mut h = GraphwarTickHandler::new(0, 0);
+        h.tick();
+        h.set_clock_override(Some((0, 0)));
+        h.sync_to_now();
     }
 }

@@ -1,0 +1,127 @@
+# T150 预注册：从 PR #1（`origin/pr/1`，2 commits，基于 master `7162747`）里挑出「对源码级还原有用」的
+#   `src/` 改动重放到 master —— **部分合并**，不是整包接受。审核意见见 `docs/PR-1-REVIEW.md`。
+#
+# 本文件在动手前提交（`git log` 可验），`decision` 列写死；跑完只允许**追加** `result` 列内容，不改判据。
+#
+# ══ 判据（三条，都来自任务书 + `AGENTS.md`）══
+#   收（A） = 有**地址/真值/指令依据**的**原版模块复原**：方法名对得上原版真名、边界能指到 FDE/Location、
+#             数值/常量能指到 `.rodata` 位型或反汇编立即数。落点必须是**同名原版模块文件**（§0.4 文件名即证据）。
+#   剪（B） = 内容有价值，但 PR 的落点/命名违反 §0.4（自造文件名、自造类型名占位）或依赖产品化代码 ⇒
+#             **裁掉产品化部分后再收**，落点改回原版边界。
+#   不收（C） = ①产品化/桥接（原版没有对应物，按口径 0 行进 527 分母）；②改生产默认或迁就我方约定
+#             （审核 §3.5 ⑤⑥）；③许可反转；④带着会让 Linux 红的测试；⑤`tests/`/`fixtures/`/`tools/`/`client/`
+#             的改动（别的 agent 负责或明确不收）。
+#
+# ══ 硬约束（本轮自我约束，任一违反即视为收错）══
+#   K1 `cargo test --offline` = 0 failed（master 基线 1875/0/1）。**不新改 `tests/` 既有的任何断言**。
+#   K2 三轴：`fire` 647 / `batch` 647 / `batch_conv` 637（均为 master 实测）。若**因吸收**涨了，如实报、**不改**
+#      `fixtures/guardrails.json`（lead 统一记账）；若掉了，停下报告。
+#   K3 `DEFAULT_SETTLE_ORDER` 保持 `SettleOrder::S3ArrivalHoles`（审核 §3.5 ⑤）。`SampleInterleaved` 只作为
+#      可选策略成员存在，默认值不动 ⇒ **`batch_conv` 若因换默认为 647 则说明收错了**。
+#   K4 胜负常量保持 `Some(1)`（审核 §3.5 ⑥）。
+#   K5 `license` 行保持 `UNLICENSED`；不带 `LICENSE` 文件。
+#   K6 注释里**不写裸 ELF 地址**（会让 `tools/function_coverage.py` 的 P2 假抬）；要留证据写「函数名 + 夹具行号」。
+#   K7 两棵树不共用 `CARGO_TARGET_DIR`（本树 `./.cargo-target`）。
+#
+# ══ 逐文件判据表 ══
+# 列：id | PR 路径 | PR 体量 | 依据（原版证据）| decision | 落点 / 裁剪说明
+#
+# ---- ① 原版模块复原：直接收（A）----
+r-01	src/graphwar_replay_player.rs	+532/−66	A：11 个方法名逐一命中原版真名（`inject_events`/`process`/`from_events`/`go_to_next_checkpoint`/`go_to_previous_checkpoint`/`go_to_next_tick`/`get_next_clip_checkpoint`/`pause`/`is_paused`/`toggle_pause`/`freeze_tick_clock_if_running`）；Windows `nm` 真名 + objdump 指令逐条（`process` = VA 0x18018f0f0 等）；把放错文件的方法迁回同名模块	A	整份收；`_scaffold/replay_driver*.rs` 里对应的 trait impl 跟着补 7 个新方法（我方适配）
+r-02	src/graphwar_tick_handler.rs	+356/−92	A：8 个方法（`new`/`tick`/`get_fractional_tick`/`get_time_to_tick`/`should_tick`/`pause`/`toggle_pause`/`sync_to_now`）；tick 边界依 `should_tick` 反汇编（`cmp edx,0x3b9aca00; sete al` ⇒ **严格大于**，master 的 `t1==1 → ==0` 是登记过的已知偏差，`docs/06` §44.6/§51.5）	A	整份收
+r-03	src/graphwar_function_input.rs	+89/−22	A：新增 `update_sizes` 有 Windows COFF 独立符号 RVA 0x35b00 + `0x35c9b` 的 `/30` + f32 `0.55`（RVA 0x14c846c 位型 `0x3f0ccccd`）；`ready` 的三条信号发射者有 Windows VA 调用链（root Window）	A	整份收
+r-04	src/function_history_recorder.rs	+70/−72	A：Windows writer `0x180102230` 证明旧 `color` 字段其实是 `player_id`(+0x18)、旧 `player` 其实是 `soldier_id`(+0x1c)，并新增「先判 `Some` 再查 owner」两道闸	B	**收但保留旧字段名**：`FunctionData{color,player}` 改名会打红冻结的 `tests/last_five.rs`（它读 `.color`/`.player`，K1）⇒ 收**语义与文档**（`player_id`/`soldier_id` 真值写进注释 + `on_function_info` 新签名 + `owner_of` 闸），字段名保留并在注释里标「旧名，语义已被证伪」。改名本身**留给 lead**（要动 `tests/last_five.rs` 三行）
+r-05	src/graphwar_life_manager.rs	+191/−…	A：`LifeState` 的排队死亡/整数 tick 提交按 Windows 证据（PR 新增 210 行测试，全部是**新增**断言）	A	收。⚠️ 但 `tests/` 侧只有新增没有改既有 ⇒ 不动冻结断言
+r-06	src/graphwar_shot_calculator/settle.rs	+104/−…	A：`d <= radius` → `d < radius`（Windows `0x11ea27/0x11ea2c`：`radius > distance`）；**先按障碍截断、再在保留前缀上判致死**（`0x11e646` 存 I+1、`0x11e6b0` 起实体结果、`0x11ec1f` 只排除 owner）；新增 `resolve_points_interleaved`（`0x11e1ea..0x11e3ba`）；`ShotOutcome` 增 `retained_len`/`stop_index`	A	收；`ShotOutcome` 字面量构造点（`_scaffold/diffconv.rs`、`examples/*`）跟改
+r-07	src/graphwar_target_manager.rs	+16/−13	A：`should_reset_targets` 的 `+0x11d` 开关由 Windows 五关 setup 写点定死（RVA 0x71f48/0x73f3f/0x6afee/0x6ce62/0x79988 = level_6/8/10/13/17），构造初值 0；`+0xc8/+0xcc` 定为 `set_turn_limit` 的启用标志/上限	A	整份收（**纯注释/文档**，代码一行未变）
+r-08	src/effect_drawer.rs	+274/−21	A：Windows RVA 0xc7400 的 56 B 组构造、`step_effect` 的 `0xbfe0b` 调用者 + `0x14d4620` = f64 `1/600`、七个 draw 分支	A	收；**并把 `src/effect_drawer/particles.rs`(276)+`runtime.rs`(81) 的内容并回本单文件**，删 `src/effect_drawer/` 目录（审核 §3.3：原版该模块是**单文件** —— Android `.so` 的串只有 `src/effect_drawer.rs`；DLL 符号无 particles/runtime）
+r-09	src/_scaffold/windows_math.rs	+522（新文件）	A：mingw-w64 移植，带完整 ZPL 正文 + 修改声明 + 版权行；`windows_math_truth.tsv` 30 106 行真值 `/tmp` 重跑 MATCH（审核 §二.3）	A	整份收；**保留文件头 ZPL 通知**；`src/_scaffold/mod.rs` 加一行 `pub mod windows_math;`
+#
+# ---- ② 依赖：只收有版本级证据的四个（A），`socket2` 不收（C）----
+d-01	Cargo.toml / Cargo.lock：`rand = "=0.8.5"`	—	A：原版 DLL 路径串里有 `rand-0.8.5` + `rand_chacha-0.3.1` + `rand_core-0.6.4`	A	收（保持 PR 的 `optional = true` + `gdext-bindings` 启用，因为默认构建里不用它）
+d-02	Cargo.toml / Cargo.lock：`openh264 = "=0.6.1"`	—	A：原版路径串 `openh264-0.6.1`；`WelsGetCodecVersionEx` 报 Cisco 2.4.1/2401	A	收
+d-03	Cargo.toml / Cargo.lock：`openh264-sys2 = "=0.6.0"`	—	A（推断档）：能嵌入观察到的那份 Cisco 2.4.1 原生编解码器；**原版 sys2 版本本身未知**，逐字写清	A	收，并在 `docs/18` 说明「版本对上 ≠ 码流逐位」
+d-04	Cargo.toml / Cargo.lock：`minimp4` git rev `f528d5dba523f926b575c1f1f60274233890d0c7`	—	A：原版 DLL 路径串 `git/checkouts/minimp4.rs-…/` 的 `f528d5d` 与 PR rev **逐字相同**（审核 §二.2）	A	收
+d-05	Cargo.toml：`socket2 = "0.6"`	—	C：原版是 **0.5.7**，PR 写 0.6 且 lock 到 0.6.5；「原版是否直接依赖它」未证（审核 §六-改后再收 3）	**不收**
+#
+# ---- ③ 产品化 / 违规：一律不收（C）----
+c-01	src/_scaffold/host_server.rs（1114 行，新）	—	C：产品化桥接（真 TCP 房主）；原版无对应物 ⇒ 按口径 0 行进 527 分母	不收
+c-02	src/_scaffold/host_server_class.rs（92，新）	—	C：同上（GDExtension 外壳）	不收
+c-03	src/_scaffold/scoped_tcp.rs（589，新）	—	C：同上	不收
+c-04	src/_scaffold/scoped_tcp_class.rs（116，新）	—	C：同上	不收
+c-05	src/_scaffold/media_export_class.rs（186，新）	—	C：产品化导出桥接	不收
+c-06	src/_scaffold/game_recording_class.rs（201，新）	—	C：产品化录制桥接	不收
+c-07	src/_scaffold/lan_v6_class.rs（+191/−…）	—	C：为 host_server 服务的局域网产品化接线	不收
+c-08	src/_scaffold/root_wiring.rs / net_events_class.rs / replay_driver*.rs 的**产品化部分**	—	B/C：只收**让 r-01/r-08 能编译的最小接线**（trait 新方法、`EffectRuntime` 挂载、`configure_campaign` 调用点），**连带的产品代码不要**	剪
+c-09	src/game.rs	+423/−…	C：审核 §3.5 ⑤⑥ —— ①`DEFAULT_SETTLE_ORDER` `S3ArrivalHoles → SampleInterleaved` 换生产默认（**没在 401 份冻结语料上跑过**）；②胜负常量 `Some(1)` → `if all_teams.contains(&0) {1} else {Team::Two.id()}` 让逐位已知常量服从我方 0/1 约定	**两处语义不收**（K3/K4）；**只收 helper/getter**：`function_activation_tick`/`indexed_result_tick`/`execution_end_tick`、`obstacle_mask()`/`register_target_position()`/`configure_campaign()`/`collision_targets()`/`execution_deadline()`、`target_positions`/`reset_targets_on_partial_hit` 两字段、`new()` 里登记 `LifeState`、`kill_target`/`restore` 补 `life.set`
+c-10	`license = "MIT AND ZPL-2.1"` + `licenses/*` + `LICENSE`	—	C：审核 §3.4 —— 一旦还原成功那些文件就是原作者的代码，我方无权授 MIT；`UNLICENSED` 是 §3 红线的机器表达	**保持 `UNLICENSED`**，不带 `LICENSE`
+c-11	tests/**（含新增 `host_server.rs`/`video_export.rs`/`windows_*` 等 22 个文件）	+2894/−77	C：任务书 §"不要" —— `tests/` 别动；且 `tests/host_server.rs` 在 Linux 会红（`SO_REUSEADDR`，审核 §四.C）	**一行不收**
+c-12	fixtures/**（新增 `windows_*` 真值表/probe 产物）	—	C：任务书 §"不要" —— `fixtures/` 别动（别的 agent 记账）	不收。⇒ 我的注释里若要引用这些夹具，必须写明「**本分支未收**，见 PR #1」
+c-13	tools/**、client/**、recovered-src/**、docs/ 除 02+06	—	C：任务书 §"不要"	不收
+c-14	src/graphwar_function_evolutionator.rs（+83/−…）、src/math_function.rs（+32）、src/graphwar_plane.rs（+56）、src/graphwar_remote_event_handler.rs（+99）、src/graphwar_game_client.rs / game_recorder / game_server / game_state_manager / lan_vbox / function_evolutionator 等	—	C：不在接收清单；**且 `evolutionator` 的 Normal 复杂度改 `source_len + 2` 正是 PR 要换 `tests/server_match.rs` AI 种子（`[53;32]→[58;32]`）的根因** ⇒ 不收它，那条测试就不用动	不收
+#
+# ---- ④ 已知冲突登记（收进去会打红冻结测试 ⇒ 本分支只能登记，留给 lead）----
+x-01	`src/graphwar_video_writer.rs`（+186/−142，真 OpenH264 编码）	A：Windows RVA 0x343f0/0x34640/0x33e20；真编码 + 真封装	**冲突**：PR 同时改了 `tests/graphwar_video_writer.rs` 的既有断言（`write_video` 返回 `Result` 而非 `Option`、`add_frame` 尺寸、`2×2/4×4` 小帧会被 Cisco 2.4.1 以 native error 5 拒绝）。**在 `tests/` 冻结前提下不可收** ⇒ 见 §186 的「留给 lead」清单
+x-02	`src/game.rs` 的 `pending_destroy` 改 `HashMap<u32,…>` + `drain_due_destroy` 新签名 + 死亡改由整数 TickEvent 提交 + `execute_results` 的 tick 字段改期	A（Windows 0x104530/0x104050/0x103e50、0x11e646 等）	**冲突**：PR 同步改了 `tests/graphwar_game_state_manager.rs`（2 处）、`tests/sim_turns.rs`（4 处）、`tests/live_hits.rs`（2 处）的既有断言。⇒ 本分支**只收 helper/getter**（见 c-09），上述语义块**登记给 lead**
+x-03	`function_history_recorder` 的字段改名（`color→player_id`、`player→soldier_id`）	A	**冲突**：`tests/last_five.rs:263-269` 读 `.color`/`.player` 且读 `COLOR_OFFSET`/`PLAYER_OFFSET`。⇒ 收语义、留旧名（见 r-04）
+x-04	`src/effect_drawer` 的类型名：审核 §3.5.3 指出原版类型名 `EffectData` 留给了**已被证伪的 48 B 模型**，找回来的真 56 B 组用了自造名 `EffectGroup`	—	**登记**：改名会波及 `tests/effect_drawer.rs` 与 `_scaffold/` 的现有类型使用；本分支**只做并回单文件**（§3.3 的硬要求），类型改名留给 lead
+#
+# ---- ⑤ 验收（跑完回填读数，见 `docs/06` §186）----
+v-01	cargo test（默认）	master 1875/0/1	—
+v-02	cargo test --features gdext-bindings	master 读数（本条要用同一棵树复测）	—
+v-03	三轴 fire / batch / batch_conv	647 / 647 / 637	—
+v-04	function_coverage.py --check（C1/C2/C3）+ --stats 四口径 A / B / B′ / M1	—
+v-05	coverage_matrix.py --check（改了 src 必须重跑生成物）	—
+v-06	boundary_audit.py --check（527 分母不许动）	—
+v-07	docsec / docrefs	—
+#
+# ══ 追加（lead 2026-11-30 裁决，本文件提交后收到）：x-01/x-02/x-03 改判「改测试后收」══
+#
+# 裁决原文要点：按 (b) 走 —— 允许改 **4 个** 测试文件，但四条硬条件：
+#   ①不许删任何既有断言；只许新增，或在旧断言**被新证据证伪**时改写期望值 **并在原处加注释**写明
+#     「期望值改自 X → Y：原版 <函数名> 在 <vaddr> 处的行为（见 fixtures/…）」；
+#   ②"死亡由整数 TickEvent 提交"必须**自己**在 `.reference/windows/graphwarrust-2.0.60.dll`
+#     （sha256 `ab490af6…b69fb8`）上 objdump 出**指令层**证据，站不住就退回 (a)；
+#   ③测试改动**单独一个 commit**，逐条列出「文件:行 / 旧期望→新期望 / 依据」；
+#   ④`cargo test --offline` 必须 0 failed；三轴必须实测；`guardrails.json` 一个字节不许动。
+#   另：`graphwar_function_evolutionator.rs` 不收；`tests/server_match.rs` 的 `[53;32]→[58;32]` 不许动；
+#       除这 4 个文件外**别动任何 `tests/`**。
+#
+# 判据联动：
+#   x-02 改判 B —— `pending_destroy` 重定型 + 死亡改由整数 TickEvent 提交 + `execute_results` 的 tick 字段改期
+#        **收**（K3/K4 仍掐死：`DEFAULT_SETTLE_ORDER` 保持 `S3ArrivalHoles`、胜负常量保持 `Some(1)`）。
+#        允许改的 4 个测试文件：`tests/graphwar_game_state_manager.rs`、`tests/sim_turns.rs`、
+#        `tests/live_hits.rs`、`tests/last_five.rs`。
+#   x-03 改判 A —— `function_history_recorder` 的 `color→player_id` / `player→soldier_id` 改名**照收**
+#        （`tests/last_five.rs` 是 4 个可改文件之一）。
+#   x-01 仍为 C —— `graphwar_video_writer.rs` 需要改 `tests/graphwar_video_writer.rs`，**不在 4 个文件之内**
+#        ⇒ 本分支**不收**，连同「要改哪 3 处断言」一起留给 lead（见 `docs/06` §186 的遗留清单）。
+#
+# ══ ② 号条件的独立验证：已完成（objdump，2026-11-30）══
+# 复跑命令（PE 符号表里 symbol value 是 **section-relative**，`.text` VMA 0x180001000 ⇒ VA = 0x180001000 + value）：
+#   objdump -t .reference/windows/graphwarrust-2.0.60.dll | grep -E 'destroy_obstacle|queue_destroy|life_manager19GraphwarLifeManager'
+#   objdump -d --start-address=0x180104050 --stop-address=0x180104530 .reference/windows/graphwarrust-2.0.60.dll
+#
+# 六条指令层结论（符号名逐字取自该 DLL 的 COFF 符号表，不是猜的）：
+#   v-1 `GraphwarObstacleManager::queue_destroy_obstacle`（0x180104530）：入口 `mov %r9d,0x28(%rsp)`
+#       把 **tick 当 map key**，`18010456b call BuildHasher::hash_one` 后直接探 RawTable（无 alloc）；
+#       唯一发方向是 `18010470f call GraphwarEventQueue::add_event`。
+#       ⇒ **队列阶段只登记 + 广播**。**全函数 `draw_circle` 出现 0 次**（grep -c = 0）⇒ **不改地形**。
+#   v-2 `GraphwarObstacleManager::handle_tick_event`（0x180104050）：`180104075 mov 0x8(%rdx),%eax`
+#       取事件载荷 tick ⇒ `18010408c hash_one` ⇒ `18010409f RawTable::remove_entry`（**按 tick 等值删整条**）
+#       ⇒ `1801040f0 call GraphwarObstacleManager::destroy_obstacle`。
+#       ⇒ **只在地形改变发生在"事件 tick == 队列表项 tick"那一刻**，且是**等值**不是 `<=` 扫。
+#   v-3 同函数尾部另有 `clear_obstacles`(1801041cc) / `add_obstacle`(1801042b4) 与
+#       `rand::thread_rng` + `rand_distr::normal::Normal::sample` + `rand::Standard<f64>::sample`
+#       ⇒ 该函数兼管"随机障碍生成"分支；与本节结论无关但记一笔（`rand` 依赖的原版用法在这里，不再只有粒子）。
+#   v-4 `GraphwarObstacleManager::destroy_obstacle`（0x180103e50）：`180103ed4 call GraphwarObstacleData::draw_circle`
+#       ⇒ **地形真的在这里被刷掉**（画圆），即"提交"是 destroy_obstacle 这一步。
+#   v-5 `GraphwarLifeManager::set_queued_death`（0x18011b2e0）：`18011b306 hash_one` 写 map 条目后
+#       `18011b48b call GraphwarEventQueue::add_event`。**全函数 `set_alive` 出现 0 次** ⇒
+#       **预告阶段不改 alive**（只登记 death tick + 广播 LifeQueuedDeath）。
+#   v-6 `GraphwarLifeManager::handle_tick_event`（0x18011b530）：`18011b554 mov 0x8(%rdx),%ebp`（事件 tick）
+#       ⇒ `18011b56b hash_one` ⇒ `18011b57e RawTable::remove_entry` ⇒ 循环内 `18011b5bd call
+#       GraphwarLifeManager::set_alive`（0x18011c040）。
+#       ⇒ **alive 只在"tick == death_tick"的整数 TickEvent 上被改**；`remove_entry` 是等值查，漏掉的 bucket 不会迟到补交。
+#   ⇒ ② 号条件成立：**"预告（登记 + 广播）" 与 "提交（改 alive / 改地形）" 在指令层是两步**，
+#      且提交点用**等值 tick 键**而不是 `<=` 扫。`(a)` 不成立、按 `(b)` 收。
