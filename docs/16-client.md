@@ -520,7 +520,7 @@
 
 - **结论**：`graphwar_graphics_manager` 6 个函数：`new 0x469390`（arm64 `0x49e394`/396）/ `set_skin_graphics 0x468c70` / `set_face_graphics 0x468b60` / `set_hat_graphics 0x468a50`（各 276 B）+ 内联进 `new` 的 `subscribe_to_events_event_handler`（闭包 `0x49e338`/`0x49e368`）。
 - **结论**：三张 `HashMap<u32, String>` 在 `+0x18/+0x48/+0x78`（步长 **0x30**）= 皮肤/脸/帽子；`send_all_info_events` 用基数 `0x8000…0033` **加** `0/2/4` 造三个判别值（脸 `add #2`、帽 `orr #4`）。
-- **结论**：**`GraphwarTextureLoader` 的宿主 = `GraphwarRootNode + 0x16a0`**，`new`（21212 字节，饿汉式一次性加载）全二进制**只有一个调用点 `0x39a328`**，落在 `impl INode for GraphwarRootNode`（arm64 `0x399dd0` 起）⇒ 结清 `docs/02` §686 那条"未知"。
+- **结论**：**`GraphwarTextureLoader` 的宿主 = `GraphwarRootNode + 0x16a0`**，`new`（21212 字节，饿汉式一次性加载）全二进制**只有一个调用点 `0x39a328`**，落在 `impl INode for GraphwarRootNode`（arm64 `0x399dd0` 起）⇒ 结清 `docs/02` 里 `graphwar_texture_loader` 那条「宿主未知」的登记。
 - **证据**：它持三张 `HashMap<String, Gd<Texture2D>>` 在 `+0x150/+0x180/+0x1b0`（步长 0x30，表项 **0x28 = 40 字节**）；arm64 全量 `bl` 扫描。
 - **档位**：逐位（表布局、判别值）/ 观测（构造点唯一）。
 
