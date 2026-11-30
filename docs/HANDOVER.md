@@ -1,285 +1,108 @@
-# HANDOVER —— 给上下文压缩后的自己
+# 开发者交接与工作备忘
 
-> **这份文件只放三样东西**：**现在的数**（每条带复跑命令）、**哪些路已经关掉**、**下一步做什么**。
-> 变更过程看 `git log`；逐例证据在 [`06-verification.md`](06-verification.md)（验证）、
-> [`02-module-map.md`](02-module-map.md)（模块）、[`00-status.md`](00-status.md)（状态快照）。
-> 接手顺序：本文件 → `docs/00` §0/§0.1 → `AGENTS.md` §0（六条硬标准）。
+本文档面向新接手或恢复上下文的协作者，集中记录四件事：**当前优先级、关键复算命令、已验证关闭的无效方向、以及开发与合并中的常见陷阱**。具体状态数据见 [00-status.md](00-status.md)，未决冲突见 [CONFLICTS.md](CONFLICTS.md)。
 
----
+## 1. 目标与工作优先级
 
-## 0. 任务（改不了）与优先级
+本项目的终点是**源码级复原**（文件、模块、函数边界与数据结构与原版 `libgraphwarrust.so` 对齐）。行为一致和画面像素一致是强有力的验证手段，而非最终目标。
 
-**终点 = 源码级还原**（`AGENTS.md` §0）：文件 / 模块 / **函数边界** / **数据结构**能对上。
-原版 = Rust + Godot 4.7 GDExtension，`libgraphwarrust.so`（sha256 `9a538115…`，stripped）。
-**"行为一致"和"像素 0 px"只是第一等证据，不是目标本身。**
+当前任务优先级：
 
-```
-P1  控制器迁回 Rust —— client/src/screens/*.gd 仍是照 .tscn/截图重写的仿制品（现算 wc -l）⇒ 最大的源码级欠账
-P2  数据结构还原 —— 结构体字段集合/顺序/偏移/大小与真二进制逐项对上
-P3  函数/模块边界 —— ours_funcs vs orig_funcs 的差异逐个解释；82 个模块已全部有归属
-P4  命名 —— 348/527 有真名；179 无名里 138 已给族级、41 目前没有证据能指到（§3.5）
-证据类工作（像素/逐位对拍）按「它为哪条源码级问题提供了判据」排序，不单独追指标
-```
+1. **P1 — 清理假抬与搬迁客户端控制器**：
+   - 先清理 `fixtures/impl_mismatch_fake.tsv` 中的 12 条 `pin=addr` 假抬条目，再按 `fixtures/impl_mismatch.tsv` 的 T1/T2/T4 顺序整理自由函数与类型名。
+   - 持续将 `client/src/screens/*.gd` 中的流程控制器逻辑迁回对应的 Rust 原版模块，保持“状态机归 Rust、视图属性留原版 `.tscn`/`.gd`”的边界。
+2. **P2 — 补齐管理器与函数边界缺口**：
+   - `GraphwarGameStateManager` 是 22 个管理器中唯一停留在 `assembled` 的槽位（缺 `new_connection` / `connection_removed` / `function_points` / `chat_message` 四个处理器实现，见 [161-manager-gaps.md](161-manager-gaps.md)）。
+   - F3「缺函数边界」剩余 6 条真目标（`clear_state`、两条闭包、`start`、`calculate_paths`、`calculate_functions_old`）。
+   - 分母外真实缺失 4 条（`insert_button_in_vbox`、`mutate_function`、`create_random_region`、`update_entities`，台账见 `fixtures/denom_outside.tsv`）。
+   - 两个未实现模块：`graphwar_id_maker`、`time_probe`。
+3. **P3 — 解决跨平台与机制冲突**：按 [CONFLICTS.md](CONFLICTS.md) 逐项补齐 Linux/Windows 联合指令对拍（重点是 C-01 `game.rs` 时序、C-03 Normal AI 复杂度、C-04 `[self+0x11d]` 写点）。
+4. **P4 — 符号命名与手册证据补全**：179 个无真名可归属函数与 `docs/guide/` 剩余的推断/未知条目（需补真机样本或运行时观测，单纯重读反汇编收益极低）。
 
----
+## 2. 环境与常用复算命令
 
-## 1. 现在的数（**报数必须带口径/轴/前置条件，否则等于没报**）
-
-### 1.1 函数级复原率 —— **四口径 + 敏感度，必须分开报**
+本机外部依赖统一位于 `$PWD/.reference/`（已 gitignore），包含 `cargo-home`、`venv`、`godot`、`game`、`replays/gw2-replays-snapshot`、`steam`（含未 strip 的 Android 2.0.60 `.so`）、`windows`（Windows 2.0.60 `.dll`）与 `upstream`。
 
 ```bash
-python3 tools/function_coverage.py --stats      # 一次打全下面这一组（本文件数字 = 该命令输出）
-```
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+export HOME=$PWD/.agent-work/fakehome
 
-| 口径 | 值 | 含义 |
-|---|---|---|
-| **A** 含 na（分母 527） | **351/527 = 66.6 %** | 保守/历史对照：把标准库与宏产物也算成我们的缺口 |
-| **B** 剔 na（分母 426） | **351/426 = 82.4 %** | ← **招牌数**（分子分母同口径剔 na） |
-| **B′** 只剔强 na（分母 433） | **351/433 = 81.1 %** | 区间下界（`na:other` 7 条留回分母） |
-| **D_A**（分母 527+X=659） | **351/659 = 53.3 %** | **第四口径**：X = 分母外 132 个源码函数（194 条机器码），真缺 4 |
-| D_B / D_B′ | 351/558 = 62.9 % ／ 351/565 = 62.1 % | D 对应招牌口径 |
-| 敏感度 D_A+ | 479/659 = 72.7 % | ⚠️ 分子混档（分母外的"已实现"只有名字命中，无逐位/观测） |
-| `M1_strict` | **265/527 = 50.3 %** | 真名 + **impl 类型也对上**（T133 收严后口径） |
-| `M1_1to1` | **281/527 = 53.3 %** | 1:1 边界上限（F1 只指向 281 个不同我方函数；32 个目标被 ≥2 个原版函数共用） |
-| 口径 C（含 F2） | 420/426 = 98.6 % | **不是进度**（F2 未做 na 专项，虚高） |
+# 1. 单元测试与扩展测试（回归保护，非复原进度）
+cargo test --offline
+cargo test --offline --features gdext-bindings
 
-**缺口分档**：`F1 351 / F2 69 / F3 107 / F4 0` ｜ `na 101`（强 94 = gdext 胶水 74 + std 单态化 18 +
-ghidra 拆分 2 + other 7）｜ **F3 三分组** = 确证缺函数边界 **12** · 判不了 **36** · na **59**。
-`M2 = F1+F2 = 420/527 = 79.7 %`（"有对应代码"的上限）；`M3` 不得使用（把没做数成做了）。
-
-⚠️ 三条**不许再引用**的旧口径：`312/439 = 71.1 %`（双向占便宜）、`288`（"只判 impl_type 非空"的宽松算法）、
-`555`（=964−409，被减数已含分母外，重复计数）。
-
-### 1.2 模块级 / 名字 / 协议
-
-```bash
+# 2. 函数级与模块级覆盖率台账
+python3 tools/function_coverage.py --stats
+python3 tools/function_coverage.py --check
 COVERAGE_MATRIX_UPSTREAM=$PWD/.reference/upstream \
 COVERAGE_MATRIX_PYTHON=$PWD/.reference/venv/bin/python \
-python3 tools/coverage_matrix.py --check        # 527 可归属 / 82 模块 / 80 已实现 / 未做 0
-```
+python3 tools/coverage_matrix.py --check
+.reference/venv/bin/python tools/global_triage.py --denom-outside --check-ledger
 
-* **模块级 527/527 有归属，80/82 个模块已实现**（逐位 89 / 观测 438 / 推断 0 是模块档位加权）；
-  **2 个未做**：`graphwar_id_maker` / `time_probe`（都是 0 个可归属函数）。82 = 66 `scope=graphwar` + 16 `other`。
-* **527 / 13 263**（可归属 / Ghidra 全部函数）= 4.0 %；**12 736 个函数一个 `src/*.rs` 的 `panic::Location` 都不引用** ⇒ 没有名字可锚（§3）。
-* **名字**：**348/527** 有原版真名（三份符号表并集，`fixtures/name_to_addr.tsv`）；无名 179 = 138 族级 + 41 未知。
-  T87 用 Android 未剥离 `.symtab` 又定名 **52** 条 ⇒ `400 = 348 ∪ 52`；**但要看穿**：52 条只对应 **7 个源码函数**
-  （`get_module_wk` 一条占 20 个机器码副本）⇒ 机器码 +52 / 源码级 +7 / 严格 1:1 **+0**。
-* **协议**：**74/74 全字段 + 74 条判别值 + 7 个线上枚举全集**（`docs/07` §5.1/§6）；官服抓包 `fixtures/protocol_live_frames.jsonl`。
-  **GDExtension**：原版 12 类 + 我方 3 = 15，全部节点化。
+# 3. 文档结构与引用检查
+python3 tools/check_doc_refs.py
+python3 tools/docsec.py check docs/06-verification.md
+python3 tools/docsec.py check docs/16-client.md
+python3 fixtures/guide_debt_recount.py --check
 
-### 1.3 三轴（行为一致）—— **同一指标在三条轴上完全不同**
+# 4. 三轴回放行为护栏（必须在冻结语料上运行，三条轴分开汇报）
+R=.reference/replays/gw2-replays-snapshot/replays
+cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fire  --policy default --json .agent-work/f.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json .agent-work/b.jsonl
+cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch --json .agent-work/c.jsonl
+python3 tools/bit_exact_attrib.py --json .agent-work/f.jsonl --axis fire --check-baseline
 
-```bash
-R=.reference/replays/gw2-replays-snapshot/replays        # 401 份回放（目录 403 条目 = 401 + MANIFEST/SHA256SUMS）
-cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fire  --policy default --json f.jsonl
-cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json b.jsonl
-cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch --json c.jsonl
-python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline   # 三轴各一条；7 项护栏值逐项比
-```
-
-| 指标 | `fire` | `batch` | `batch_conv`（收敛层） |
-|---|---|---|---|
-| 内容命中（报文逐字段） | **647/1080** | **647/1080** | **637/1080** |
-| 种类序列 | 1075/1080 | 1075/1080 | 1075/1080 |
-| 死亡集合（延迟段，仅 batch 族） | 366/385 | 366/385 | 347/385 |
-| 挖洞点（同上） | 207/294 | 207/294 | 207/294 |
-
-唯一权威源 = **`fixtures/guardrails.json`**（`axes.*`；语料指纹在 `corpus`，401 份逐份 sha256）。
-**`1075/1080` 不是"99.5 % 复原"**（只看种类顺序）；**`647 / 1075` 是两项并列，不是分数**。
-**这三条轴到不了 100 % 的原因不是"原版有怪癖"，是回放文件本身残缺/自相矛盾**（离线口径满分 **869/1080 = 80.5 %**，可换真机取证抬高）→ §3。
-
-### 1.4 客户端像素（采集前置最多，读数最容易被采样骗）
-
-```bash
+# 5. 客户端视觉帧对拍（回放流必须带 --seed-replays）
 cargo build --offline --features gdext-bindings && cp $CARGO_TARGET_DIR/debug/libgw2_rebuild.so client/
 Xvfb :99 -screen 0 1920x1160x24 -listen tcp -ac -nolisten unix &
-for S in original ours; do python3 tools/frame_capture.py --side $S --flow replay --seed-replays \
-  --stop-plan fixtures/frame_capture_freeze_plan.txt --out $W/cap_$S --display-num 81; done
-python3 tools/frame_diff.py --orig $W/cap_original --mine $W/cap_ours --screens replay_play,replay_end
+for S in original ours; do
+  python3 tools/frame_capture.py --side $S --flow replay --seed-replays \
+    --stop-plan fixtures/frame_capture_freeze_plan.txt --out .agent-work/cap_$S --display-num 81
+done
+python3 tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/cap_ours --screens replay_play,replay_end
 ```
 
-| 屏 | 跨侧差异 | 判据/备注 |
+## 3. 已验证关闭的方向（避免重复试错）
+
+下列假设均已通过实验证伪或已有定论，后续无需再投入时间：
+
+| 假设 / 方向 | 结论 | 关键证据 |
 |---|---|---|
-| `menu` / `replay_lobby` / `player_skins` | **0 px（0.000 %）** | 逐像素过 |
-| `replay_play` / `replay_end` | **856 px = 0.0384 %**，L2 0 块，**三轮逐 px 相同** | 按 tick 停帧后；不按 tick 会跳 856↔1126（差的是我方多画的光标） |
-| `campaign` / `level_popup` | 0.172 % / 0.101 %（L3 不过是**文字栅格化**） | `--flow static` |
-| `match_ready` / `match_play` | 0.06–0.10 % 量级（L2 0），**±400 px 相位抖动** | 必须多轮取中位数；差异 bbox 在士兵/名字标签那层 |
-| 断线「对局拆场」态 | **22 432 → 1 140 px（0.051 %，L2 0）** | ∨ 12 552 px + 棋盘黑框 8 669 px 两块归零（`docs/06` §161） |
+| “回放对不上是因为旧版本录制” | 否 | 当前版本新录的 bot-vs-bot 局出现完全相同的 1 ulp 偏差；unicorn 直调原版 `.so` 的输出与我方一致。 |
+| “调整采样步长/精度/起点可突破 647/1080” | 否 | 扫描 29 组假设配置，最高仍为 647，无一修复；真因是 211 批回放文件自身字段互斥 + 210 批机制缺口。 |
+| “修正常数打印-回代链路引入 1 ulp” | 否 | `corrected_function == function` 在 184/184 DiffEq 批中一致；常数 token 与真机印字 21/21 零 ulp 差。 |
+| “1 ulp 出在 AI 开火路径” | 未复现（停查） | 实测 LAN+AI 对局中传入 `0x3c5f70` 的 `&Point` 等于 `start_x`（3/3，0 ulp）；打印级判据无判别力。 |
+| “重叠/串发导致整批命中崩溃” | 否 | 89 发交叉命中 0/178；真因是同批更早爆炸的洞已写入掩膜且 `end_x` 早一个采样点。 |
+| “为结构指纹补充间接调用图/调权可破 80%” | 否（边际为 0） | 间接调用边将单特征判别力提至 +0.696，但叠加后留出半未涨（78.2→77.0）；3,000 组网格搜索仅比 24 组多 3 例。瓶颈是缺少锚点而非特征权重。 |
+| “用调用图角色推断或全局序列对齐定名” | 否 | 角色推断正对照 40.5% 低于基线 44.3%；全局序列对齐仅 4/344 (1.16%)。顺序轴仅在近孪生族内有效（84%），可与结构指纹互补。 |
+| “换证据类型（crash 栈 / 关卡表 / 截图）突破命名瓶颈” | 否 | crash 栈构建无符号；关卡表覆盖率极度偏斜仅能作锚；仓库无通用标注帧。 |
+| “视觉三屏差异来自引擎版本或部署形态” | 否 | 2×2 因子对照中仅换引擎或部署形态均为 0 px 差异，差异完全来自我方 UI 实现。 |
+| “原版弹道用 `draw_*` 绘图原语绘制” | 否 | 弹道通过 `Line2D::add_point`（GOT `0x9bbf98`，唯一引用 `0x498f6e`）逐点追加，线宽 `f32 = 0.125`。 |
+| “回放播放时钟是浮点累加器” | 否 | 时基为 `GraphwarTickHandler`，每 tick 精确加 `16,666,666 ns`，暂停状态以 `nanos == 1e9` 表示。 |
+| “掩膜每帧重建 / 持有者未知” | 否 | 由 `GraphwarObstacleManager` 偏移 `+0x18` 的 `Arc<Mutex<...>>` 持有（长度 `600,000`），仅开局建一次，随后按事件增量更新。 |
+| “段位算法位于客户端” | 否（服务端侧） | `rank_manager` 4 个函数算术指令为 0，所有写入均来自网络收包。 |
 
-**L3（`max|Δch|≤8` = 逐像素全等）短期不追**：任一处 1 px 差都会破。
-**原版 `.tscn` 已装 16/16**（与 `recovered-src/` 逐字节相同）；`client/src/screens/*.gd` 手抄树已删 ≈1 900 行。
+## 4. 两把验证尺子
 
----
+区分以下两种验证口径，避免将离线回放天花板误解为源码复原上限：
 
-## 2. 已经**关掉**的路（别再花时间，这一节是本文件最值钱的部分）
+1. **单元级机器码对拍**（我方提供输入，直接用 unicorn 运行原版机器码比对输出）：没有理论天花板。目前求值器 372/372、采样器 224 条夹具（Normal/ODE 各 112 条）均已实现逐位相等。
+2. **离线回放端到端复现**（从历史回放文件反推输入）：受限于回放文件自身的 3 位小数修正常数、`end_x` 与 `pos_x` 双读点互斥以及随机/时钟因素，离线口径硬上界为 `869/1080 (80.5%)`。改用真机运行时抓取全精度输入可大幅抬高该上限，代价是每次仅覆盖单次运行。
 
-每条都做过实验、都有数。引用任何"假设"之前先看这里。
+> **红线**：运行时抓到的真机数据只能作为双方的**共同输入**来比对输出，严禁把抓到的原版输出直接塞回计算过程充当断言。
 
-| 方向 | 判决 | 关键证据 |
-|---|---|---|
-| "老版本 replay 打的所以对不上" | **否** | 用户新录当前版本 bot-vs-bot，一样差 1 ulp；unicorn 直调真 `.so` 给的是**我方那个值**（`docs/06` §33） |
-| "回放自身不自洽"（407 批） | **成立但被收窄** | 只有 **211 批**是值级互斥（任何忠实实现都产不出）；其余是机制（两次读、同批挖洞）。407 = A 262 ∪ B 218 − 73，漏 0（§25） |
-| "换个点 / 换精度 / 换步长" | **否，一整族** | 29 档假设全扫：**没有一档超过 647**，fix 全 0，且量级不匹配（§32） |
-| "打印-回代链丢了精度" / "修正常数 token 差 1 ulp" | **否** | 167/280 批是 DiffEq，`corrected_function == function` **184/184 相同**；常数 token vs 真机印字 **21/21、0 ulp**，数组未被改 20/20（§36/§40） |
-| "1 ulp 出在 AI 开的那一发" | **仍未复现** | LAN+AI 局造出来了、AI 真开火；直接量"喂进 `0x3c5f70` 的 `&Point`" = `start_x`，**3/3、0 ulp**（§42/§45） |
-| "补间接调用图 / 加特征 / 调权重能再涨" | **否（边际 0）** | 补图把判别力做到 −0.126 → **+0.696**，叠到 REF 反而 78.2 → 77.0（p=0.5）；24 特征里 **7 个拿掉后 top-1 反而涨**；3,000 组配置只比 24 组多 3 个样本；边际只在 `gram`（−16.63 点）与 `scal`（−2.49），`size`/`consts` **纯冗余**（`docs/02` §45/§47） |
-| "扩样本能压窄置信区间" | **部分** | 348 → 975、CI ±6.36 → ±3.02，但新增 **622/629 是依赖 crate**；**游戏代码仍 n≈169、±6.4** ⇒ 瓶颈是**锚**不是名字（`docs/02` §46） |
-| "重叠/串发导致整批崩" | **否** | 89 发交叉命中 0/178；真因是**同批更早爆炸的洞已进掩膜** + `end_x` 早一个采样点（§34） |
-| "角色推断能给无名函数定角色" | **否** | 正对照 40.5 % **< 平凡基线 44.3 %** |
-| "顺序轴能给 12,736 定名" | **全局否 / 族内是** | 全库 20.9 %（tier A 82.6 %）；**近孪生族 84 %**（tier A 28/28）⇒ 与结构指纹**盲区互补**（`docs/02` §35.12b/§35.12c） |
-| "视觉三屏差异是引擎版本/部署形态造成的" | **否（2×2 因子实验）** | 只换引擎、只换部署形态，在静态屏都 **0 像素** ⇒ 是**我方 UI 本身**（§54） |
-| "换证据类型就能再涨"（crash 栈 / campaign 表 / 真机帧） | **三条都不通** | crash 栈：做匹配那份**无 `.symtab`/`.debug_*`** ⇒ 新锚 0；真机帧：仓库 0 帧；campaign：能锚但**只能当锚**（两侧覆盖率 84× 偏斜）（`docs/02` §48） |
-| "原版弹道是用 `draw_*` 画原语画的" | **否** | 一个 `draw_*` 都不用：弹道是 **`Line2D` 子节点逐点追加**；`add_point` → GOT 槽 `0x9bbf98` → 全 `.text` **唯一**引用 `0x498f6e` ∈ `FunctionDrawer::update_function`；线宽 f32 **0.125**（§65） |
-| "回放播放时钟是浮点累加器 / 每帧 `delta×60`" | **否** | 唯一时基 = `GraphwarTickHandler`（`(secs,nanos)` + `tick:u32`），每 tick **+16 666 666 ns**；**暂停不是布尔量**，是 `pair#3.nanos==1e9`；真机 59.8–60.3 tick/s（§63）；`0x4c6f40` 里也没有时钟（188 个 call 无一指向时基） |
-| "换架构（arm64/Windows）会悄悄算错" | **否（数值路径）** | 两份**真机器码**同输入：**175 组里 168 组逐位相同、7 组只差 NaN 符号位**、0 组没跑成；真差异只有两条：`invalid` 的 NaN 符号位与 libm ULP（§61） |
-| "`LevelRules` 归属没有新证据" | **否** | 三个判据函数的 `panic::Location` 全落 `graphwar_game_state_manager.rs` ⇒ 归属 = GSM（文件未搬） |
-| "掩膜的持有者与生命周期未知" | **否** | = `GraphwarObstacleManager` 的 `self+0x18` → `ArcInner`+`Mutex`（数据 ptr `+0x20`、len **600000**）；**没有每帧重建**：整表建一次，之后只有事件增量与 tick 队列（§65） |
-| "音效↔事件映射证不到" | **已结案（观测）** | 5 条 mp3 钉到指针级：`explosion`←`EffectInfo{0}`、`squash`←`{1}`、`spark`←`{2\|其余}`、`pop`←`SoldierInfo`、`unpop`←`EntityRemoved`，音量 −15/−15/−15/0/−5 dB；表 `fixtures/audio_event_map.tsv`（§70） |
-| "AI 只有参数对上了" | **扩展了** | 参数层 71/71 逐位；抽样/生成层注入同一 ChaCha key 后 **27 行逐 token 相同**；终止 = 25 s 墙钟 6/6。仍未复原：子代工厂三路选择（数据流读不通） |
-| "段位算法在客户端" | **否 ⇒ E 档** | `rank_manager` 4 个函数**算术指令 = 0**（正对照 `Plane::draw` 有 div/mul）；写入点都在收包侧 |
+## 5. 开发与合并常见陷阱
 
-**已被证实且已落地（不用重做）**：像素真值能抓源码级错误（`update_sprite` 的 `scale.x` 漏 `k`）· 报告顺序 ≠ 结算顺序
-（批内按到达序逐发挖洞）·「打不全就全部复原」· `pos_y` 只有两条写入指令、一条 16 字节 `movdqu` 同时写 x 和 y。
-
----
-
-## 3. 两把尺子，与「到不了 100 %」的真因（本节最容易被写虚，按 3.1→3.5 顺序读）
-
-### 3.1 两把尺子，别混着说
-
-| 尺子 | 输入哪来的 | 能到 100 % 吗 | 现状 |
-|---|---|---|---|
-| **① 逐位对拍（单元级）** | **我们自己喂输入**，直接跑原版机器码（unicorn 把原版代码段拖进模拟器跑） | ✅ **能，而且已经在做** | 求值器 **372/372** 逐位相同；采样器 **224 条夹具**（Normal/Ode 各 112）的点序列逐位相同 |
-| **② 端到端回放复现** | 从历史回放文件**反推**输入（函数文本 / 起点 / 常数） | ❌ 到不了 100 % —— **这份文件先天残缺，不是物理定律** | 内容命中 **647/1080** |
-
-⇒ 说"三轴到不了 100 %"时主语是 **②**；**① 那条路没有天花板**，逐位结论都从它来。
-
-### 3.2 ② 的残差不是"原版有怪癖"，是录下来的证据残缺 —— 而且**大部分能补**
-
-1. **常数被四舍五入成 3 位小数**：回放里存的是界面印出来的那串（`10.938`），真值是 `10.9375129828388`
-   ⇒ 重算必然差在小数点后第 15 位。**这不是我们算错**：数学核心已与原版逐位对过（抽原版机器码直接跑，
-   **372 个表达式 / 372 个结果逐位相同**，`docs/06` §36）。**判别性证据**：把常数强行换回全精度，
-   命中数 **26 → 1** ⇒ 3 位小数那条链是**真规则**，必须照做。
-2. **文件自相矛盾**：同一发、同一时刻、同一实体，回放里同时存「弹道终点 x」`end_x` 与「爆炸点 x」`pos_x`，
-   这两个数在**原版自己的记录里就对不上**（两个装配点、两个时刻的两次读；失败分桶里 `X` 桶 **91** 批，
-   `docs/06` §28）⇒ 任何实现最多命中一个，**数学上互斥**。
-3. **真不确定**：原版有些地方用系统随机数、读真实时钟 ⇒ 同一输入两次输出不同，不存在"唯一正确的原版输出"。
-
-**残差的可补性（分三档，别一律说"做不到"）**：
-
-| 残差 | 换取证手段（frida / 内存快照 / 直接跑原版机器码）能补吗 |
-|---|---|
-| 常数被四舍五入（1） | ✅ **能** —— 抓原版内存里那个全精度 `double`，输入就完整了 |
-| 两字段自相矛盾（2） | ✅ **能** —— 别再用那两个标量反推，直接抓那一次的**采样点序列本身** |
-| 系统随机数 / 时钟（3）/ 真并发 / GPU 光栅 | ⚠️ 只能"对齐那一次"，不能断言"普遍等价"（原版行为在这里本来就不唯一） |
-
-⇒ 正确写法：**"换真机取证能把 ② 的天花板从 80 % 大幅抬高、甚至接近 100 %；代价是从『离线解析 401 份回放、
-几分钟可重复』变成『起原版程序、挂调试器、每次只得到一次运行』"** —— 这是**性价比问题，不是可行性问题**。
-项目已经在这么做一部分（回放时钟、音效映射、路径真值都来自 frida / unicorn）。
-
-### 3.3 分母账（1080 批）
-
-| 原因 | 批数 | 说明 |
-|---|---|---|
-| 证据残缺 / 自相矛盾（**已证与我方无关**） | **211** | 离线这条路追不到；换真机取证能补（见 3.2 的表） |
-| 我们还没修完（**机制已定位**） | **210** | ✅ 真正的工作量 |
-| 含糊的开放线 | **12** | ⚠️ 部分能 |
-| 随机数 / 时钟（含在上面） | — | ⚠️ 只能对齐单次 |
-
-⇒ 离线口径下 **满分 = 869/1080 = 80.5 %**（"考卷满分只有 80.5 %"比"我们只能做到 80 %"准确），
-但**别读成物理上限**。**三轴分数本来也不是完成度指标**：完成度看文件/模块/函数边界/数据结构/指令是否逐条对上；
-源码真一致时，这些 1e-9 的差不会出现在比较里。
-
-### 3.4 方法论红线：抓来的东西只能当**输入**，不能当**输出**
-
-* ✅ **合法**：抓**输入**（全精度常数、棋盘状态、随机数）→ 喂两个实现 → 比**输出**。
-* ❌ **不合法**：抓**输出** → 当断言（把原版输出塞回题目里再宣布算对了 = 自证）。
-
-这正是 `AGENTS.md` §0.5「写测试的人不许同时是判定标准的人」要防的。
-
-### 3.5 其它「目前没有证据能指到」的（不是「永久未知」）
-
-* **12,736 / 13,263 个函数**一个 `src/*.rs` 的 `panic::Location` 都不引用 ⇒ 名字**目前没有证据能指到**。
-  结构指纹只能给"同源候选"：**引用值 = 预注册 76.4 %**（留出半）/ 78.2 % 是 23 组并列桶最高 / 基线 72.7 % /
-  高置信档 95.8 %（只覆盖 43.6 % 的真值行）—— 口径块在 `docs/02` §35 开头（旧 84.2 % 是 `Location` 文件名泄漏，已作废）。
-  换编码 / 换证据类型都试过，边际 0 或负（见 §2）；族内失效已用「两轴盲区互补」解掉（56.8 % → **95.5 %**，`docs/02` §35.12c）。
-* 与 12,736 同类的那批 `unknown` 也一样：**frida 运行时观测正是把「未知」变成「观测」的标准手段**，真正的约束是
-  ① 取证成本 ② 有些行为只有一次运行、无法断言普遍等价 —— **不是"不可解"**。
-* **服务端撮合逻辑**：客户端二进制里没有（要复原只能从协议行为反推，不属于客户端源码面）。
-* **美术源文件**（`.svg`/`.ttf`）：包里只有产物（167 `.ctex` / 7 `.fontdata`）；**但图能用**（`.ctex` 内部就是 WebP）。
-* **439 个观测级函数里本质可隔离执行的只有 129（29.4 %）**，其余要 Godot/分配器 ⇒ 观测分母的可及上限（`docs/06` §64）。
-
----
-
-## 4. 还剩什么（按"**能不能靠干活推上去**"分档）
-
-### Ａ 缺工程（证据齐了，只差写）
-
-| 项 | 现状 / 下一步 | 台账 |
-|---|---|---|
-| **① 清账 12 条"假抬"（第一优先）** | `pin=addr` 53 行里 **12 条落点根本不是那个原版函数** ⇒ F1 站不住（例 `0x476730` 落点 `src/entity_drawer.rs:2690`，注释自承"本层还没有那些模块"）。清掉后预计 **A 66.6→63.9 %、B 82.4→79.1 %**（那是去掉虚报） | `fixtures/impl_mismatch_fake.tsv` |
-| ② 按 T136 顺序搬码 | T1 五个自由函数包进**已存在**的 impl（`EntityDrawer`/`FunctionRandomizer`/`GraphwarBackend`×3）；T2 两条类型改名（`TeamTable`/`TurnManager`）；T4 落点列 / 1:N / partial 登记 | `fixtures/impl_mismatch.tsv`（53 行 × 21 列） |
-| ③ 控制器迁回 Rust | `client/src/screens/*.gd` **现算** `wc -l client/src/screens/*.gd`；视图层已换 24 个原版脚本；"进 Rust 的是状态机、留 GDScript 的是节点属性"这条边界继续保持 | `docs/16` |
-| ④ 1 个 manager 仍 `assembled` | 19 wired / 2 layout / 1 assembled / 0 stub = 22；余 1 格 = GSM，卡 `src/game.rs` 禁区，**别派** | `docs/161` |
-| ⑤ F3「缺边界」剩 **6 条真目标** | `clear_state`（差模块归属）+ 两条闭包（从 arm64 读捕获物字段偏移）+ `start` + `calculate_paths`/`calculate_functions_old`（>5 KB，只能整段落码） | `docs/06` §183 |
-| ⑥ 分母外 `real-missing` **4 条** | `insert_button_in_vbox` / `mutate_function` / `create_random_region`（随机源 `thread_rng` ⇒ 值级对拍做不到）/ `update_entities`。**改分母外实现必须在本分支重跑台账**（新闸会抓） | `fixtures/denom_outside.tsv` |
-| ⑦ 像素残余 | 回放两屏 856 px、对局屏相位噪声；L3 不追 | `docs/06` §130 |
-
-### Ｂ 缺样本（易得）：**空**（Level 18–20 / `flip=1` / 部分命中 都已补齐）
-
-### Ｃ 缺样本（难造）：1 ulp 正主 —— **停做**
-四条路都没复现、打印级判据结构性没有判别力 ⇒ 停做（**不是证明它不存在**，是没有能判它的观测）。
-
-### Ｄ 缺真值（可运行时挖）
-libm 边界（缺 bionic `libm.so`，量到的是上界）· 2 份 Windows 真值（缺一个 **win32 x64 的 Python**，探针自带
-DLL sha 校验，一条命令即可补齐）。
-
-### Ｅ 物理不可得（**别立项**）
-服务端撮合 · 美术 `.svg`/`.ttf` 源 · 12 736 个函数的真名（只能是结构同源候选）。
-
-**还有几件小的**：判不了 **36** 条（F3：R4 宏族 + R5a/b std 排序单态化，`docs/06` §167/§170）· 攻略手册 C 类剩
-**94 推断 + 71 未知**（`docs/21`）· 分类器 `implemented-alt` 裸名匹配未修（若加 owner 校验，`X` 可能 132→140，**必须同时复算 D 三行**）·
-`calculate_shot_results` 的 V5 主动没做（缺两个阈值的来源证据）。
-
----
-
-## 5. 干活时必须遵守的（都是踩出来的）
-
-1. **不许放宽判据、不许混分母**：A/B/B′/D 一起报；分子含 na + 分母剔 na = 双向占便宜（`312/439` 就是这么错的）。
-2. **三份生成物自己重跑、只重跑不手改**：`docs/coverage-matrix.tsv` / `fixtures/function_coverage.tsv` /
-   `fixtures/denom_outside.tsv`。它们从 `src/` 掉下来；改了 `src/` 不重跑 ⇒ 台账与源码打架，数字还被当真值用。
-3. **两类假抬**：**P2** = 源码注释里写裸地址会被 `function_coverage.py` 抬成 F1；**P1** = `fn new` 在"同名 + 同 impl 类型"
-   判据下也会假抬。每次改完要**逐行 diff 生成物**看有没有凭空多出来的 F1。
-4. **每棵 worktree 用自己的 `CARGO_TARGET_DIR`**：共用会让 `cargo build` **静默不重建**（测出假的巨大差异）、
-   测试计数也会漂（1636 既不是基线 1634 也不是正确值 1640）。
-5. **证据三档来源**：主证据=二进制指令/数据（逐位）· 观测证据=真实报文/回放/真机真帧 · **线索**=玩家说法（能指方向，
-   不能进结论）。**`cargo test` / `selftest` 的条数是回归保护，不是复原证据**（`AGENTS.md` §0.2）。
-6. **反事实不许写成"已达成"**（历史事故：`66/291 → 198/291` 里的箭头）。预测值要写「若改成 X，则 Y，未合入」。
-7. **数字必须带轴名 + 树/提交 + 口径**；**表头比数字更容易错**（「1074」三次测量都对，错的是它上面那行的轴名）。
-   一棵树一个数：同一个数在两棵树上真跑出来可以不同，报数要带树。
-8. **合并前后按 `AGENTS.md` 合并纪律 A/B/C/D 走**；合并**前**读报告先读「§遗留/未做」「我写错了」两节；
-   `docs/06`/`docs/16` 改动必须过 `python3 tools/docsec.py check`；
-   合完 `head -1 docs/HANDOVER.md` 必须出现「给上下文压缩后的自己」（CG 版曾三次静默覆盖）。
-9. **负结论先做正对照**：凡"扫不到 / 零调用 / 没有写入者"，先证明扫描器能扫到已知阳性（例：槽 `0x9bac98`）。
-10. **冻结语料不许混新样本**（混进去 ⇒ 三轴全变，历史上一次 7 项护栏不一致）；**`.agent-work/` 可丢弃、别当证据**
-    （命令里写 `<WS>`，要留证就拷贝成仓库里的文本）。
-12. **地址口径**：文档/pkl/工具输出里的地址**一律 ELF vaddr**（= RVA），frida 下断 = `base + RVA`；只有 Ghidra/REA
-    **反编译文本**里的 `_DAT_`/`FUN_` 是 `ELF + 0x100000`。判"有没有被调用"必须查 GOT 槽（`call *0x…(%rip)`），
-    只看 `call rel32` 会得出"原版不画任何东西"。
-
----
-
-## 6. 环境与关键文档
-
-```
-本机   32 核 / 30 GB / RTX 4060 / 无显示器（Xvfb 做视觉对拍）；每任务一 worktree + 独立 CARGO_TARGET_DIR
-外部件 全在 `$PWD/.reference/`（gitignore）：cargo-home · venv · godot · game · replays/gw2-replays-snapshot ·
-       steam（含 android-2.0.60 未 strip 的 .so）· upstream（analysis/）
-```
-
-| 想知道什么 | 看哪里 |
-|---|---|
-| 现在什么状态、还缺什么 / 文档索引 | [`00-status.md`](00-status.md) / [`INDEX.md`](INDEX.md) |
-| 怎么证明复原是对的、四档定义、哪些做不到 | [`06-verification.md`](06-verification.md) §1、§17 |
-| 模块 ↔ 函数对照、82 个模块的账、结构指纹口径块 | [`02-module-map.md`](02-module-map.md) §17、§35 |
-| 22 个 manager 逐格缺什么 / 合并纪律与六条硬标准 | [`161-manager-gaps.md`](161-manager-gaps.md) / `AGENTS.md` |
+1. **地址空间**：仓库文档与工具输出一律使用 **ELF vaddr（= RVA）**，frida 下断为 `base + RVA`；只有 Ghidra/REA 反编译文本中的 `FUN_` / `_DAT_` 地址需加 `0x100000`。
+2. **函数指针与 GOT 槽**：gdext 引擎调用与大量回调走 GOT 槽间接调用（`call *0x…(%rip)`），仅扫 `call rel32` 会严重漏报。凡给出“零调用/无写入者”的负结论，必须先用已知阳性槽（如 `0x9bac98`）验证扫描器有效。
+3. **静默不生效的三处陷阱**：
+   - 增删 `.gd` / `.gdextension` 后未执行 `godot --headless --path client --import`；
+   - `cargo build` 后未将新的 `libgw2_rebuild.so` 复制覆盖到 `client/`；
+   - 仓库根残留旧的 `target/debug/examples/serve_match`。
+4. **worktree 隔离**：每棵 worktree 必须使用独立的 `CARGO_TARGET_DIR`，共用会导致增量编译静默跳过或测试计数漂移。
+5. **三份派生台账随 `src/` 同步更新**：修改 `src/` 后必须在同分支重跑 `coverage_matrix.py`、`function_coverage.py` 与 `global_triage.py --denom-outside`，勿手动编辑派生文件。
+6. **避免注释写裸地址导致假抬**：`function_coverage.py` 会抓取源码注释里的裸地址作为 `pin=addr` 锚点，记录证据时应写清函数名与夹具行号，并在改完后检查生成物 diff。
+7. **冻结语料只读**：`.reference/replays/gw2-replays-snapshot/replays`（401 份回放 + `MANIFEST.tsv` + `SHA256SUMS`）严禁混入新样本；新录制样本统一另放临时目录。
+8. **临时产物与 `/tmp`**：`.agent-work/` 为可丢弃临时工作区，文档中不得引用其中的路径作为长期证据；跨命令文件不要放在逐命令隔离的 `/tmp`。
+9. **合并流程**：分支合并前执行 `python3 tools/merge_check.py --branch agent/<topic> --base master --no-report`，合并优先使用 `tools/merge_agent.sh`，避免手工解决大文档冲突吞掉正文。

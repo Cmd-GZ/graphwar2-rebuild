@@ -1,103 +1,63 @@
 # 16 · 客户端（Godot 4.7 重建）
 
-> **本篇是知识台账，不是流水账**：`client/` 这一半**现在是什么**、原版**暴露了什么**
-> （GDExtension 接口面 / 节点树 / 布局数值）、每条的**证据指针与档位**。
-> 逐轮"第 N 轮做了什么"或已解决的遗留不再写 —— 变更过程查 `git log` 与 PR。
-
-> ⚠️ **边界（先读，不许弱化）**：`client/` **不是原版源码，是照 `.tscn` 与真帧重写的仿制品**。
-> 判据：`recovered-src/` 里 105 个原版 `.gd` **全是小控件 + AdMob 插件**，没有 `play_screen` /
-> `lan_lobby` 这些控制器；原版控制器在 **Rust**（`play_screen_control` / `entity_drawer` …）。
-> ⇒ 仿制品的**流程与时序**（回合推进、准备态、弹道生命周期、胜负时机）**基本没有原版证据**，
-> 已实测出多处与原版不符（§13）；"看起来对"**不是**复原证据。
-> `cargo test` / `selftest` 的条数**只是回归保护**，不构成复原证据（`AGENTS.md` §0.2）。
-
-> **口径**：地址一律 **ELF vaddr**（= 模块内偏移 = RVA），Ghidra/REA 地址 = 本值 + `0x100000`（只加一次）。
-> 证据四档：`逐位`（与真二进制逐字节/逐位对拍）/ `观测`（反汇编地址、真实报文、真机真帧）/ `推断`（写明缺什么）/ `未知`。
-> 全篇 `§N` 指本篇节号；指向别的文档时写文件名。
+> **说明**：本篇是客户端技术台账，记录 `client/` 的当前结构、原版暴露的 GDExtension 接口面/节点树/布局数值，以及每条结论的证据指针与档位。变更过程请查 `git log`。
+>
+> **边界**：`client/` 不是原版源码，而是对照 `.tscn` 与真帧重写的仿制品。`recovered-src/` 中的 105 个原版 `.gd` 全是小控件与 AdMob 插件，没有 `play_screen` / `lan_lobby` 等界面控制器；原版控制器位于 Rust（`play_screen_control`、`entity_drawer` 等）。因此仿制品的流程与时序（回合推进、准备态、弹道生命周期、胜负时机）与原版存在多处差异（见 §13）。`cargo test` / `selftest` 的条数仅作回归保护，不构成复原证据（`AGENTS.md` §0.2）。
+>
+> **口径**：地址一律为 ELF vaddr（= 模块内偏移 = RVA），Ghidra/REA 地址 = 本值 + `0x100000`。证据四档：`逐位` / `观测` / `推断` / `未知`。全篇 `§N` 指本篇节号；跨文档引用写文件名。
 
 ## 1. 客户端总台账
 
 ### 1.1 一页结论
 
-- **结论**：`client/` 是 Godot **4.7.2** 工程（与游戏同版本），**15/15 界面能启动、按原版路由跳转**（行为口径）；**源码口径**：`client/scenes/screens/` **16 份原版 `.tscn` 逐字节全等、0 份存根**（§84；早期只有 8 份、其余 7 份是存根 + `.gd::build()` 手搭节点树，**那个状态已过期**）。
-- **结论**：**界面不在 `.gdc` 里**。启动快照 2724 条信号连接中只剩 **27 条"人为连接"**（12 广告 + 9 内购 + 6 游戏 UI：`ShowExtraButtons.pressed`、`GraphwarFunctionInput.text_changed/text_submitted`、`RoomNameLineEdit.text_changed`、`ChatLineEdit.text_submitted`、`PlayerNameLineEdit.text_changed`）⇒ 按钮按下之后干什么**全部由 Rust `GraphwarRootNode` 完成**（否证 `docs/06` §11–§12 的旧判断）。
-- **结论**：**每个按钮的 `input_text` 就是 Rust 侧命令键**（`campaign` / `add_bot_3` / `fire` / `toggle_names`…），构件间协议照抄它。
-- **证据**：运行时快照 `boot_all_screens`（858 节点 / 283 `GraphwarButton` / 25 `Label` / 4 `LineEdit`，46 个脚本挂到活动节点）；`.gdc` 105 个（51 个非插件，无可用反编译器，但 `GDSC` 容器 + 字符串池 105/105 已解）；25 个 `.scn` 中 22 个观测到实例化节点。
-- **证据**：`bash client/run.sh selftest` / `shots` / `dump` 三条口子；条数不写死（`AGENTS.md` §0.2）。
-- **档位**：观测（节点树、信号、路由）；**推断**（`.scn` 未观测的 3 个）。
+- **工程与场景**：`client/` 是 Godot 4.7.2 工程（与原版同版本），15/15 界面均可启动并按原版路由跳转；`client/scenes/screens/` 下 16 份原版 `.tscn` 逐字节一致、无存根（§84）。
+- **逻辑不在 `.gdc` 中**：启动快照 2724 条信号连接中仅 27 条为人为连接（12 广告 + 9 内购 + 6 游戏 UI：`ShowExtraButtons.pressed`、`GraphwarFunctionInput.text_changed/text_submitted`、`RoomNameLineEdit.text_changed`、`ChatLineEdit.text_submitted`、`PlayerNameLineEdit.text_changed`），按钮触发后的业务全由 Rust `GraphwarRootNode` 处理。
+- **命令键**：每个按钮的 `input_text` 即 Rust 侧命令键（`campaign` / `add_bot_3` / `fire` / `toggle_names` 等）。
+- **证据与档位**：运行时快照 `boot_all_screens`（858 节点 / 283 `GraphwarButton` / 25 `Label` / 4 `LineEdit`，46 个活动节点脚本）；105 个 `.gdc` 字符串池全解；25 个 `.scn` 中 22 个观测到实例化。入口命令：`bash client/run.sh selftest|shots|dump`。档位：观测（节点树、信号、路由）；推断（未观测到的 3 个 `.scn`）。
 
 ## 2. 15/15 界面的运行时台账（摘要）
 
 ### 2.1 逐界面台账
 
-- **结论**：15 个屏全部进入过，入口路由见下表；控件级全量清单（逐控件类型/文本/图标）**已删除**
-  （原归档 `92-ui-inventory`，该逐轮记录已删）—— 它的**规模数**与**复跑方法**留在 §2.2，
-  本节只留**行为与布局**结论。
-- **证据**：`boot_all_screens` 启动态快照（`@@SCR` 行：每屏至少一次 `visible=1`）+ 逐屏交互快照（`campaign_after_level0` / `lan_lobby_local` / `lan_lobby_global` / `game_setup` / `setup_six_bots` …）。
-- **档位**：观测（文本/图标/跳转）；推断（未按下验证的按钮，逐条已注明）。
+15 个界面均通过 `boot_all_screens` 与逐屏交互快照验证（观测；未按下验证的按钮已标推断）：
 
 | 屏 | 入口 | 关键结论（观测，除注明） |
 |---|---|---|
 | MainMenu | 启动 | `PlayButton`→Campaign、`CharacterButton`→PlayerScreen、`LocalButton`→LanLobby、`ReplayButton`→ReplayLobby |
-| Campaign | MainMenu | `level_0…level_20` **21 个按钮是脚本运行时 `GraphwarButton.new()` 出来的**，不是场景摆好的；`level_<n>` 按下→`JoinLevelPopUp` |
-| LanLobby | MainMenu | `ShowLocal/ShowGlobal` = **本地/公网房间列表开关**（不是回放界面）；Global 有 5 条（`US Room 1/3/4`、`EU Room 1/2`，**没有 US Room 2**）；`CreateGame`→GameSetup、`Join IP`→JoinIpPopUp |
-| AddBotPopUp | GameSetup | 6 档难度按钮；名字池与难度**非 1:1**（`AI.md` §1） |
-| JoinIpPopUp | LanLobby | `Join` 按 `127.0.0.1:1` → 2 s 内 `DisconnectedPopUp`；按 `10.255.255.1:12345` → `ConnectingPopUp` |
-| Connecting / Disconnected / ConfirmPlayExit / Chat / EndGame | 多处 | 版式数值见 §7；EndGame 结算框式见 §76 |
-| PlayerScreen | MainMenu | 白卡 = `shop_theme.tres` 的 `Button/styles/normal`（**不是** `Panel`）；三页签：Skins 15 格 / Faces / Hats（§7.5） |
-| ReplayLobby | MainMenu | `user://replays/` 有多少文件就渲染多少条（59 个文件 → 59 条）；条目 = `res://replay_entry.tscn`（§63） |
-| GameSetup | LanLobby | 见 §2.1.5 |
-| PlayScreen | GameSetup | 见 §2.1.10 |
+| Campaign | MainMenu | `level_0…level_20` 21 个按钮由脚本运行时 `GraphwarButton.new()` 创建；按下→`JoinLevelPopUp` |
+| LanLobby | MainMenu | `ShowLocal/ShowGlobal` 为本地/公网房间列表开关；Global 显示 5 条（`US Room 1/3/4`、`EU Room 1/2`）；`CreateGame`→GameSetup、`Join IP`→JoinIpPopUp |
+| AddBotPopUp | GameSetup | 6 档难度按钮；名字池与难度非 1:1（见 `docs/13-ai.md`） |
+| JoinIpPopUp | LanLobby | `127.0.0.1:1` → 2 s 内 `DisconnectedPopUp`；`10.255.255.1:12345` → `ConnectingPopUp` |
+| Connecting / Disconnected / ConfirmPlayExit / Chat / EndGame | 多处 | 版式数值见 §7；EndGame 结算框见 §76 |
+| PlayerScreen | MainMenu | 白卡为 `shop_theme.tres` 的 `Button/styles/normal`（非 `Panel`）；三页签：Skins 15 格 / Faces / Hats（§7.5） |
+| ReplayLobby | MainMenu | `user://replays/` 中有多少文件渲染多少条；条目为 `res://replay_entry.tscn`（§63） |
+| GameSetup / PlayScreen | LanLobby / GameSetup | 见 §2.1.5 与 §2.1.10 |
 
 #### 2.1.3 JoinLevelPopUp（关卡预览 / 开局确认）
 
-- **结论**：8 个控件 = `LevelTitleLabel`（`Level N`）/ `LevelDescriptionEdit`（只读关卡说明）/ 4 个模式图标按钮（Axis·Function·Turn·**TimeModeButton**，仅显示）/ `Cancel` + `Start`；`Start` **未按下验证**（避免污染存档）⇒ `推断`。
-- **证据**：快照 `campaign_after_level0`；注意本屏叫 `TimeModeButton`，GameSetup 里同一个东西叫 `TurnTimeButton`。
-- **档位**：观测（控件与文本）/ 推断（`Start` 的作用）。
+8 个控件：`LevelTitleLabel`（`Level N`）、`LevelDescriptionEdit`（只读）、4 个模式图标按钮（Axis·Function·Turn·`TimeModeButton`，注意 GameSetup 同控件名为 `TurnTimeButton`）、`Cancel` + `Start`（未按下验证，推断）。快照 `campaign_after_level0`（观测）。
 
 #### 2.1.4 LanLobby（联机大厅：Local / Global）
 
-- **结论**：`ShowGlobalButton` 按下后 `GraphwarLanVBox` 出现 5 条公网房间（`US Room 1`、`US Room 3`、`US Room 4`、`EU Room 1`、`EU Room 2`）⇒ **否证 `docs/06` §10 的"用途未知"**：它是 LAN 大厅的本地/公网列表开关。
-- **结论**：房间条目 = `res://game_room_entry.tscn`（`RoomName` / `PlayerCount` / 4 个模式图标 / `Join`）；公网条目的 `Join` 按下**不出现** `ConnectingPopUp`（`connect_room` 20 s 超时）⇒ 房间列表来源**未知**（无抓包）。
-- **证据**：快照 `lan_lobby_local` / `lan_lobby_global` / `connect_room__connecting_timeout`；表头比例 `3:1:2` 是我们写错的（原版 1:**0.1**:1，§7）。
-- **档位**：观测 / 推断（公网列表来源）。
+`ShowGlobalButton` 按下后 `GraphwarLanVBox` 出现 5 条公网房间（`US Room 1/3/4`、`EU Room 1/2`），确认其为本地/公网列表开关；房间条目为 `res://game_room_entry.tscn`（`RoomName`/`PlayerCount`/4 模式图标/`Join`）。公网房间列表来自 broker 通道（见 `docs/09-network.md`）；表头比例为 `1:0.1:1`（§7）。（观测）
 
 #### 2.1.5 GameSetup（对局设置）
 
-- **结论**：玩家行 = `PlayerNameLabel` + `RankIcon` + 4 个按钮（`RemovePlayerButton` / `AddSoldierButton` / `RemoveSoldierButton` / `ChangeTeamButton`）+ **5 个士兵槽**（`SoldierIconContainer`，每槽 4 个 `TextureRect`：`SkinIcon` / `FaceIcon` / `HatIcon` / `EmptyIcon`⇒每玩家最多 5 个士兵）。
-- **结论**：`OptionsContainer` 四个按钮**点击循环**（`推断`，判别值升序 = 循环序）；`GameIpLabel` = 本机房间 `IP:端口`（`198.18.0.1:36071` 一类）；**不加 Bot 直接 ` Start ` 是静默无操作**。
-- **证据**：快照 `game_setup` / `setup_initial` / `setup_six_bots` / `setup_after_cycle`；Bot 名池与难度非 1:1（6 档实测 `Deep Blue`/`Alpha Zordon`/`Alpha Zordon`/`Multivac`/`Deep Blue`/`ChatGPT`）。
-- **档位**：观测（槽数、按钮、静默无操作）/ 推断（点击循环顺序）。
+玩家行含 `PlayerNameLabel`、`RankIcon`、4 个按钮（RemovePlayer / AddSoldier / RemoveSoldier / ChangeTeam）与 5 个士兵槽（每槽含 `SkinIcon`/`FaceIcon`/`HatIcon`/`EmptyIcon`）。`OptionsContainer` 四个按钮点击循环（推断）；`GameIpLabel` 显示本机 `IP:端口`；不加 Bot 直接点 `Start` 静默无操作；Bot 名池随机（实测 6 档出现重复名）。（观测/推断）
 
 #### 2.1.10 PlayScreen（对局）
 
-- **结论**：开火链 = `PlayScreen/.../RightControls/HBoxContainer/FireContainer/FireButton`（文本 ` Fire! `，`emit_signal("pressed")` 真的发出 `FunctionFireRequest`）；输入框 `GraphwarFunctionInput` 是 **Rust 的 `LineEdit` 子类**，`text` = 当前函数串。
-- **结论**：弹道节点 `GraphwarPlane/@Line2D@N`（`scene_file_path` 为空 ⇒ 运行时新建，**不是** `line_2d.tscn` 实例，§69）；`OffsetLabel` 显示修正常数（Normal 有值如 ` + 2.515 `，**DiffEq 空**）。
-- **结论**：Rust 建的子节点**都不显式 `set_name`** ⇒ 引擎自动名 `@Sprite2D@N` / `@AxisDrawer@N` / `@EntityDrawer@N` / `@FunctionDrawer@N`，唯名字标签用场景根名 `RichTextLabel`；皮肤真值 `res://skins/yellow.svg`。3 分钟档进对局显示 `02:59`。
-- **证据**：`entity_drawer.rs` / `graphwar_plane.rs` / `graphwar_setup_control.rs` 的节点命名分支都以本节的运行时 dump 为真值；真帧 `02:59`。
-- **档位**：观测。
+开火链经 `FireButton` 发出 `FunctionFireRequest`；`GraphwarFunctionInput` 是 Rust `LineEdit` 子类。弹道为运行时新建的 `GraphwarPlane/@Line2D@N`（§69）；`OffsetLabel` 在 Normal 显示修正常数，DiffEq 为空。Rust 创建的子节点均不显式 `set_name`（引擎自动名 `@Sprite2D@N` 等），唯名字标签用场景根名 `RichTextLabel`；默认皮肤 `res://skins/yellow.svg`；3 分钟档开局显示 `02:59`。（观测）
 
-### 2.2 台账的规模数与复跑方法（原归档 `92-ui-inventory` 的可复算部分，该记录已删）
-
-控件级清单已删（属变更记录），但**怎么再生成一份**必须留下：
+### 2.2 台账规模与复跑方法
 
 | 量 | 值 | 判据/来源 |
 |---|---|---|
-| 界面数（`ScreensControl` 直接子节点） | **15 个，全部进入过** | dump 里的 `@@SCR` 行，每屏至少一次 `visible=1`；33 个不同快照 / 39 个「日志×快照」组合 |
-| 启动态全树节点 / `GraphwarButton` / `Label` / `LineEdit` | **858 / 283 / 25 / 4** | `boot_all_screens` 快照 |
-| 一个快照的节点数区间 | **858 – 2118** | 33 个快照 |
-| 活动节点上挂的脚本 | **46 个**（`.gdc` 共 105 个，其中 51 个非插件） | `@@N` 第 5 段 |
-| 启动快照的信号连接 | **2724 条**，其中引擎容器内部 1851 + 按钮自连 846（282 按钮 × 3），**只剩 27 条"人为连接"**（12 广告 + 9 内购 + 6 游戏 UI） | `@@SIG` 行 ⇒ 这是"**界面不在 `.gdc` 里**、切屏/开火全在 Rust 的 `GraphwarRootNode`"的判据（§1） |
+| 界面数（`ScreensControl` 直接子节点） | 15 个（全部进入过） | 33 个不同快照的 `@@SCR` 行 |
+| 启动态节点 / `GraphwarButton` / `Label` / `LineEdit` | 858 / 283 / 25 / 4（快照区间 858–2118） | `boot_all_screens` 快照 |
+| 活动节点脚本 / 启动态信号连接 | 46 个（`.gdc` 共 105，非插件 51）/ 2724 条（人为连接 27 条） | `@@N` / `@@SIG` 行 |
 
-复跑（需要原版二进制 + Godot 4.7.2，见 `docs/18` §10.3.4 的四个前置）：
-
-```bash
-bash client/tools/dump_ui.sh boot play endgame6     # 只跑指定路由；不带参数 = 全量路由
-python3 client/tools/dump_ui_report.py              # dump → .tsv 汇总表
-python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc 只解字符串池（不是反编译）
-```
-
-**档位**：观测（运行时 dump）。
+复跑（需原版二进制与 Godot 4.7.2，前置条件见 `docs/18-build.md`）：`bash client/tools/dump_ui.sh boot play endgame6`、`python3 client/tools/dump_ui_report.py`、`python3 tools/gdc_strings.py --all rsc/ --json .agent-work/gdc_strings.json`。（观测）
 
 ## 3. 内核接缝：GDExtension 手写 FFI
 
@@ -170,7 +130,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 ## 8. 关卡障碍：`GW2Rebuild.level_obstacles` + 绘制 + 参与命中
 
-- **结论**：内核方法 `level_obstacles(level_index, seed) -> {ok, obstacles, error}`；生成本体**复用** `src/graphwar_level_generator.rs`（`generate` 13/13 逐位、`generate_center`），**没有第二份公式**；21 关参数表 `LEVEL_OBSTACLE_PARAMS` 逐条抄自 `docs/10-campaign.md` §7.1。
+- **结论**：内核方法 `level_obstacles(level_index, seed) -> {ok, obstacles, error}`；生成本体复用 `src/graphwar_level_generator.rs`（`generate` 13/13 逐位、`generate_center`），无第二份公式；21 关参数表 `LEVEL_OBSTACLE_PARAMS` 对应 `docs/10-campaign.md`。
 - **结论**：障碍是**黑色实心圆**，半径 = 生成器给的 `r`（棋盘单位），逐像素与真帧对齐；子弹**真的被墙挡住**：`x/10` 端到端手测 `first_hit=4480`、`stop=(24.00, −0.90)`、画出 `4480+1` 个点。
 - **证据**：单测 `agrees_with_levelgen_entry_point_bit_for_bit` / `generated_obstacles_actually_block_a_shot`；`run.sh dump` 里 `hit_test=1 methods=…,level_obstacles`。
 - **档位**：逐位验证（生成 + 阻挡）/ 观测（绘制）。
@@ -179,7 +139,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 - **结论**：播放层 = `client/src/audio/gw_audio.gd`（`GwAudio`，挂在 `App.audio`），10 个音效都能真出声；资产从包内 `.mp3str`/`.sample` 还原到 `client/assets/sounds/`（**不入库**）。
 - **结论**：音量是**逐 player 的静态常量**：`0x80/0x90/0xa0 = −15.0 dB`、`0xc0 = −5.0 dB`、`0xb0` 未设置（默认 0 dB）；静音走 `AudioServer.set_bus_mute("Master")`（**不是**逐 player 调音量），`store.muted` ↔ 总线**双向**同步。
-- **结论**：**事件 → 音效已结案（逐位，见 §27）**：按资源槽 `+0x80/+0x90/+0xa0/+0xb0/+0xc0` 选音，`effect_info_event` 按 payload `+0x20` 分四臂；客户端早期 3 条接线带 `PENDING_MAPPING` 标记，属**自定**（`docs/111` §5.1 的原未知项由 §27 结清）。
+- **结论**：事件 → 音效已结案（逐位，见 §27）：按资源槽 `+0x80/+0x90/+0xa0/+0xb0/+0xc0` 选音，`effect_info_event` 按 payload `+0x20` 分四臂；客户端早期 3 条接线带 `PENDING_MAPPING` 标记，属自定（详见 `docs/17-resources.md`）。
 - **证据**：`17-resources.md` §4.5 的音量常量 + 实测峰值比 0.1778 = 10^(-15/20)；`0x4c13a4/0x4c13c7`（静音）+ 总线 −200 dB；端到端 `sfx_played=["explosion@0xa0"]`、32768 帧、峰值 0.20081。
 - **档位**：观测（音量/静音/出声）/ 逐位（事件→槽，§27）/ 自定（早期三条接线）。
 
@@ -215,7 +175,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 **顺带修掉的一个真 bug（结论要保留）**：`FunctionUpdateRequest` 原来只写玩家的**第一条** `PlayerState`，
 于是"谁开火读谁的函数"永远读到默认值 `"0.00"` —— **客户端提交的函数从没真正生效过**
 （早期端到端只提交 `"0.00"`，所以看不出来）。判据：`src/game.rs::player_info_message` 与
-逐字节测试 `player_info_message_matches_the_captured_bytes`（当年那批逐轮日志已删，见 `docs/06` §24 的处置说明）。
+逐字节测试 `player_info_message_matches_the_captured_bytes`（详见 `docs/06-verification.md`）。
 
 **档位**：观测（报文/字段），bug 是**逐位**（报文原文对拍）。
 
@@ -248,75 +208,54 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 ### 14.1 仍然属"自定"的条目（原版无证据）
 
 - **结论**：判据 = "原版行为没有观测证据、由我们决定"。历史登记里**弹道 / 关卡数据 / 关卡解锁 / 音频链路 / 回放格式 / 联机握手**六项已接真值，不再算自定。
-- **仍然自定**：① **Bot 分队**（第 1 个 Bot 去对面 team 1，之后按人数奇偶；原版未观测）② **Bot 名字 ↔ 难度**（固定把 `ChatGPT/Wolfram/Alpha Zordon/Multivac/Deep Blue/Deep Thought` 依次给 0..5 档；名字池与难度**非 1:1**，对应关系未观测）③ **公网房间列表**（5 条静态占位，名字照抄观测；来源未知）④ **广告/内购占位**（Linux 端本来就没有，用户要求）⑤ **回放播放控件版式**（原版界面未观测）⑥ **ScrollContainer 取舍**。
-- **证据**：`client/src/screens/game_setup.gd`（Bot 分队 / 名字档）、`client/src/screens/lan_lobby.gd`（`GLOBAL_ROOMS` 5 条）、§2.1.5（Bot 名单实测）、§2.1.4（5 条房间名）、§5（媒体文件不入库）、§10（回放界面未知）。
-- **档位**：自定（逐条都注明"原版未知"）。
-- **否证**：早期登记的"没有网络层""回放不解析""障碍物公式自写"三条已由 §11 / §56–§59 / §8 推翻，从本表移除。
+- **仍然自定**：① **Bot 分队**（客户端采用第 1 个 Bot 进 team 1、其余按奇偶分队；原版分队逻辑 `0x3c1b40` 为按人少队伍分配、平手进 Team1，见 `docs/10-campaign.md`）② **Bot 名字 ↔ 难度**（客户端按固定顺序给 0..5 档；原版是从 10 名随机池抽取，见 `docs/13-ai.md`）③ **公网房间列表**（客户端仍用 5 条静态占位；原版经 broker TCP 通道动态获取，见 `docs/09-network.md`）④ **广告/内购占位**（Linux 端本身无广告/内购）⑤ **回放播放控件版式**（原版界面未观测）⑥ **ScrollContainer 取舍**。
+- **证据**：`client/src/screens/game_setup.gd`（Bot 分队 / 名字档）、`client/src/screens/lan_lobby.gd`（`GLOBAL_ROOMS` 5 条）、§2.1.5、§2.1.4、§5、§10。
+- **档位**：自定（客户端尚未接入原版对应机制或原版界面未知）。
+
 ## 15. `graphwar_root_node.rs` 规格（屏表 / 命令总线 / 状态分派）
 
-- **结论**：12 个 GDExtension 类里最大的一个；`fixtures/module_funcs.tsv` 记 **23 个可归属函数**（`docs/149`），7 个主干已解到可照写：构造 `0x3a22f0`（`0xb20`，**不在**那 23 条里、无 panic 锚）/ `_ready` `0x3a2e10`（`0x26d0`）/ 状态机 `0x3a5760`（`0x4f40`）/ 广告闸门 `0x3af850`（`0x2b0`）/ 对局中判定 `0x3afcf0`（`0x1a0`）/ 命令总线 `0x3b0830`（`0x4690`）/ 按名查屏 `0x3af700`。
-- **结论**：`0x3a5760` = **20 288 B / 339 条比较 / 64 个直接调用**，入口就在查 `screens["PlayScreen"]`、下半段又跑状态机 ⇒ 极可能是 `_process`/`notification` 级总入口 + 大量内联，**不是单个业务函数**；它的 Rust 形状**未知**（按内联块入口拆，不要按 Ghidra 边界拆）。
-- **证据**：`fixtures/module_funcs.tsv`（23 条）+ `analysis/funcstarts_ghidra_va.pkl` × REA `procedure_info` 交叉；地址口径 ELF vaddr（Ghidra = +`0x100000`，只加一次）。
-- **档位**：观测（函数内容）/ 推断（`_ready`/`_process` 这些**命名**）/ 未知（`0x3a5760` 形状、`+0x1705` 枚举定义、`0x9ba978`/`0x9baa10` 的引擎成员名）。
-- **否证**：`0x3a5ea8` / `0x3a6038` / `0x3a60dc` **都不是函数入口**（`0x3a6033` 起是一条 7 字节 `mov rdi,[rsp+0xe8]`）⇒ 旧记「`show_screen` → `create_ad_view`」作废；真实链是 命令总线/状态机 → `0x3af850` → `call_deferred("create_ad_view"|"destroy_ad_view")`。
+12 个 GDExtension 类中最大的一个；`fixtures/module_funcs.tsv` 记 23 个可归属函数（`docs/149-coverage-matrix.md`），7 个主干已解：构造 `0x3a22f0`（`0xb20`，无 panic 锚）/ `_ready` `0x3a2e10`（`0x26d0`）/ 状态机 `0x3a5760`（`0x4f40`，20 288 B / 339 比较 / 64 直接调用，疑为 `_process`/`notification` 级入口+内联）/ 广告闸门 `0x3af850`（`0x2b0`）/ 对局中判定 `0x3afcf0`（`0x1a0`）/ 命令总线 `0x3b0830`（`0x4690`）/ 按名查屏 `0x3af700`。注：`0x3a5ea8`/`0x3a6038`/`0x3a60dc` 均非函数入口，广告控制链为命令总线/状态机 → `0x3af850` → `call_deferred("create_ad_view"|"destroy_ad_view")`。（观测；命名与 `0x3a5760` 源码形状为推断/未知）
 
 ### 15.1 模块函数清单（`fixtures/module_funcs.tsv`，23 条 vaddr）
 
-- `0x3a2e10 0x3a54e0 0x3a55e0 0x3a5620 0x3a5660 0x3a5760 0x3aa6a0 0x3aa820 0x3afb00 0x3afcf0 0x3afe90 0x3b00d0 0x3b0830 0x3b4ec0 0x3b56c0 0x3b5910 0x3b5ac0 0x3b5ce0 0x3b6e00 0x3b6ed0 0x3b7020 0x426430 0x433c00 0x4f90b0`
-- **档位**：观测（来自 fixture，可 `python3 tools/module_map.py` 复算）。
+`0x3a2e10 0x3a54e0 0x3a55e0 0x3a5620 0x3a5660 0x3a5760 0x3aa6a0 0x3aa820 0x3afb00 0x3afcf0 0x3afe90 0x3b00d0 0x3b0830 0x3b4ec0 0x3b56c0 0x3b5910 0x3b5ac0 0x3b5ce0 0x3b6e00 0x3b6ed0 0x3b7020 0x426430 0x433c00 0x4f90b0`（观测，`python3 tools/module_map.py` 可复算）。
 
 ### 15.2 屏名表：15 个 `&'static str`，地址全部量到
 
-- 判据 = `lea rsi,[rip±X]` + 紧跟 `mov edx,len`（`.rodata` 字面量**不以 NUL 结尾**，`strings` 会粘成一条）。
-- `MainMenu 0x19fc70/8` · `Campaign 0x19fcc0/8` · `LanLobby 0x19f380/8` · `GameSetup 0x1bda32/9` · `PlayScreen 0x1bd92b/10` · `ReplayLobby 0x1bdaec/11` · `PlayerScreen 0x1bdb2f/12` · `JoinIpPopUp 0x1bdaf7/11` · `AddBotPopUp 0x1bdb02/11` · `ConfirmPlay 0x1bdb0d/11` · `ExitPopUp 0x1bdb18/9` · `JoinLevelPopUp 0x1bdb21/14` · `ConnectingPopUp 0x1bda23/15` · `EndGamePopUp 0x1bda3b/**12**` · `DisconnectedPopUp 0x1bda73/17`（len 全是指令里的立即数，不是目测）。
-- **档位**：观测。
+按 `lea rsi,[rip±X]` + `mov edx,len` 读取（观测）：`MainMenu 0x19fc70/8` · `Campaign 0x19fcc0/8` · `LanLobby 0x19f380/8` · `GameSetup 0x1bda32/9` · `PlayScreen 0x1bd92b/10` · `ReplayLobby 0x1bdaec/11` · `PlayerScreen 0x1bdb2f/12` · `JoinIpPopUp 0x1bdaf7/11` · `AddBotPopUp 0x1bdb02/11` · `ConfirmPlay 0x1bdb0d/11` · `ExitPopUp 0x1bdb18/9` · `JoinLevelPopUp 0x1bdb21/14` · `ConnectingPopUp 0x1bda23/15` · `EndGamePopUp 0x1bda3b/12` · `DisconnectedPopUp 0x1bda73/17`。
 
 ### 15.3 `[self+0xNN]` 字段表（写入点全列）
 
-- `+0x1704` u8 = **当前屏枚举**（观测到 0/1/2/3/4），**只在 `0x3b0830` 里被写**：`0x3b0931`(0)/`0x3b0996`(1)/`0x3b3168`(2)/`0x3b08ac`(3)/`0x3b237f`(4)；`0x3a5760` 在 `0x3a6fdc` 按它 `match {1,2,4}`。
-- 构造期初值 `0x3a2b30 mov dword [r15+0x1702], 0x8010000` ⇒ `[+0x1702]=0 [+0x1703]=0 [+0x1704]=**1** [+0x1705]=**8**`；配合"启动默认进 MainMenu" ⇒ **推断** `1 = MainMenu`（缺：把 5 个写点与 5 个 `get_node` 目标一一对上）。
-- **未知（本节最大的未决项）**：`+0x1705` 的**枚举定义**没解出。它被与 `8`、`6` 比较，而 `docs/14` §2 的状态机只有 6 态（最大下标 5）⇒ **值 6 不可能是那 6 态之一**；不要照抄成"state==6 就是 X"。缺的证据：写入点 `0x3a8a09` 的 `r15b` 来源。
-- 其它：`+0x15c8` 主开关、`+0x15cc` 倒计数、`+0x1650` 屏表、`+0x1638` 屏表（hashbrown，`0x3a57c8` 起是完整查找内联体）、`+0x1668`/`+0x16c8` 两个控制器单元、`+0x18` holder。
+- `+0x1704` u8 = 当前屏枚举（观测值 0–4），仅在 `0x3b0830` 写入（`0x3b0931`(0)/`0x3b0996`(1)/`0x3b3168`(2)/`0x3b08ac`(3)/`0x3b237f`(4)），`0x3a5760` 在 `0x3a6fdc` 按 `{1,2,4}` 分支。构造初值 `0x3a2b30 mov dword [r15+0x1702], 0x8010000`（`+0x1702=0, +0x1703=0, +0x1704=1, +0x1705=8`），推断 `1 = MainMenu`。
+- **未知**：`+0x1705` 枚举定义未解（与 `6`、`8` 比较，而 `GameState` 仅有 0..7 八态，见 `docs/14-turn.md`；缺 `0x3a8a09` 的 `r15b` 来源）。其余：`+0x15c8` 主开关、`+0x15cc` 倒计数、`+0x1638`/`+0x1650` 屏表、`+0x1668`/`+0x16c8` 控制器、`+0x18` holder。
 
 ### 15.4 `0x3a2e10` `_ready()`（观测）
 
-- `get_node` 各一次：`"ScreensControl"`（`0x1bd935`）、`"IAP_holder"`（`0x1bd943`）、`"Ad_holder"`（`0x1bd94d`）；随后 `upcast_ref`（`0x1bd8f2`）到 `graphwar_button::GraphwarButton` / `graphwar_function_input::GraphwarFunctionInput` / `graphwar_ad_switch::GraphwarAdSwitch`（类型名池 `0x1c1c5a`/`0x1c1c87`）。
-- 连信号（同池字面量）：`request_permissions_result`、`on_request_permissions_result`、`purchase_confirmed`、`purchase_denied`、`VersionLabel`、`process`，以及 `0x19c1d0` 池里的 `purchase_pending` / `function_update_limit_info_event` / `add_soldier_request` / `entity_removed_event` / `ban_connect…`；写 `+0x1638`/`+0x1668`/`+0x16c8`。
-- **未知**：`connect` 走哪个 GOT 槽（`0x9bb030` 未定名）⇒「连的是信号还是 property」是**强推断**。
+`get_node` 取 `"ScreensControl"`（`0x1bd935`）、`"IAP_holder"`（`0x1bd943`）、`"Ad_holder"`（`0x1bd94d`），并 `upcast_ref` 至 `GraphwarButton`/`GraphwarFunctionInput`/`GraphwarAdSwitch`；连接权限、内购及事件信号并写入 `+0x1638`/`+0x1668`/`+0x16c8`（`0x9bb030` 槽名未定，信号连接为强推断）。
 
-### 15.5 `0x3af850` 广告可见性闸门（观测，可照写）
+### 15.5 `0x3af850` 广告可见性闸门（观测）
 
-- 签名 `fn 0x3af850({names: Vec<&str>, ad_holder: Option<Gd<AdHolder>>}, name_ptr, name_len, &bool)`：`rbx=[rdi+0x18]`，无 `Ad_holder` 直接返回（`0x3af868`）；表头 16 字节"空位掩码"（`0x3af883`）；长度先比（`0x3af932`）→ `call *0x9baa10`（三参 memcmp）。
-- **两个长度 10 的特例**：`background`、`PlayScreen`（`0x3af957` 之后）—— 与 `docs/19` 的「`play_screen` 没有 `AdContainer`」两路独立一致。
-- 命中/未命中都归 `0x3af8a0`：`upcast_ref`（`0x406250`）→ `call *0x9ba978`，`esi = bpl`（**该槽的语义已结案：`CanvasItem::set_visible`**，见 §86）。`create_ad_view`（`0x1bd9c1`）/ `destroy_ad_view`（`0x1bd9cf`）**只被本函数引用**。
-- 调用者：`0x3a7bed`、`0x3a899b`（在 `0x3a5760` 内）、`0x3b3f2b`、`0x3b410f`、`0x3b4257`（在 `0x3b0830` 内）。
+无 `Ad_holder`（`[rdi+0x18]`）直接返回；长度比对后调 `call *0x9baa10`（memcmp），含 `background` 与 `PlayScreen` 两个特例（与 `docs/19-android.md` 一致）；经 `upcast_ref` 调 `0x9ba978`（`CanvasItem::set_visible`，§86）。`create_ad_view`/`destroy_ad_view` 仅在此函数引用；调用者位于 `0x3a5760`（×2）与 `0x3b0830`（×3）。
 
 ### 15.6 `0x3b0830` 命令总线（观测：12 条键逐条量到）
 
-- 签名 `(self, name_ptr, name_len)`；第一件事 `if len != 8 { if len == 0x14 … }`；入口 = 唯一调用点 `0x3a6d7d`（在 `0x3a5760` 内的循环里，`0x3a5760` 先 `call 0x3faf60` 把 `Variant` 转 `&str`）。
-- 键（先比长度、再比 8 字节立即数，均**观测**）：`player_settings`/15、`start_level`/11、`multiplayer`/11、`create_game`/11、`toggle_mute`/11、`exit_campaign`/13、`ask_exit_play`/13、`cancel_add_bot`/14、`exit_lan_lobby`/14、`cancel_join_ip`/14、`add_bot`/7、`join_ip`/7。
-- ⇒ 与 §1 互相印证：**按钮 `input_text` 就是这套键**（`campaign`/`add_bot_3`/`fire`/`toggle_names`…）。**推断**键总数 >12（函数体还有长度分支 8/0x14/0xf/6/3，未穷举）。
-- 副作用（观测）：写 `+0x1704`（当前屏）、`+0x1702/+0x1703` 两闸门；32 处 `lea rdi,[rbx+0x1638]` 屏表查找；`0x3af850` ×3；`0x3afcf0`（`0x3b385f`）；`get_node` 到 `PlayerScreen` 下 `LevelTitleLabel`/`AxisModeButton`/`FunctionModeButton`/`TurnModeButton`/`TimeModeButton` 并 `set_button_icon`（`0x1bdb86`）；`0x19cd70`/`0x19cef0`/`0x19d180`/`0x19d3e0`/`0x19dc90`/`0x19e6b0` 六个 16 字节事件名池（`pcmpeqb`）⇒ 它还**吞掉一批远程事件名**（串=观测，同一 `match` 分支=推断）。
+唯一入口 `0x3a6d7d`（`0x3a5760` 循环内）。已量到 12 键（按长度+8 字节立即数）：`player_settings`/15、`start_level`/11、`multiplayer`/11、`create_game`/11、`toggle_mute`/11、`exit_campaign`/13、`ask_exit_play`/13、`cancel_add_bot`/14、`exit_lan_lobby`/14、`cancel_join_ip`/14、`add_bot`/7、`join_ip`/7（另有 8/0x14/0xf/6/3 长度分支未穷举，推断总数 >12）。副作用：写 `+0x1704`/`+0x1702`/`+0x1703`，32 处查屏表，调 `0x3af850`×3 与 `0x3afcf0`，更新 `PlayerScreen` 图标，并处理 6 个 16 字节事件名池。
 
 ### 15.7 `0x3a5760`：状态机骨架 + 三条外部接线（部分观测）
 
-- 入口闸门（逐条）：`0x3a5774 cmp byte[self+0x1702],0; jne 0x3a60f0`（A）→ `0x3a5789 cmp byte[self+0x15c8],0; je 0x3a60f0`（主开关）→ `0x3a5796 mov eax,[self+0x15cc]; dec; jmp 0x3a60f0`（倒计数一次就收工）→ `0x3a57ad [self+0x1703]`（B）→ `0x3a57ba cmp qword[self+0x1650],0; je 0x3a6095`（屏表空）→ `0x3a57c8` 查 `screens["PlayScreen"]`。
-- `0x3a5e18` 起取 `OS` 单例（GOT `0x9ba6b0`，`[rax+0x14f0]` 就绪位）→ `OS::get_name()` 比较 `"iOS"`（`0x4f69`/`0x53`）/`"Android"`（`0x72646e41`/`0x64696f72`）⇒ 两路跳 `0x3a8db7`/`0x3a8ee0`（媒体相册/权限那套：`publish_video_to_album 0x1bd9de`、`publish_image_to_album 0x1bda0d`、`Android_mediastore_holder 0x1bd9f4`、`IOS_album_holder 0x19c040`）—— 平台判定=**推断**。
-- 与 `play_screen_control` 的调用点：`0x3a6aaf → 0x3dcbb0`、`0x3a6d7d → 0x3b0830`、`0x3a6fbf → 0x3da130`（胜负横幅）、`0x3a60dd` 与 4× → `0x3d9b50`（回放视图）。广告只走 `0x3af850` 一条；`lan_vbox` **没有直接调用**（`tools/callers.py --module graphwar_lan_vbox.rs` 只查到 1 个外部调用者）。
+入口依次检查 `+0x1702`、`+0x15c8`、`+0x15cc`、`+0x1703`、`+0x1650`，查 `screens["PlayScreen"]`。`0x3a5e18` 取 `OS` 单例比较 `"iOS"`/`"Android"` 分派至相册导出路径（推断）。调用 `play_screen_control`：`0x3dcbb0`、`0x3b0830`、`0x3da130`（胜负横幅）、`0x3d9b50`（回放视图）；不直接调用 `lan_vbox`。
 
 ### 15.9 本节没解出来的
 
-- `+0x1705` 枚举定义；`0x9ba978`/`0x9baa10` 的引擎侧成员名；`Vec` 里到底是 12 个"带 AdContainer 的屏"还是 15 个屏名（`docs/19` 的 `.tscn` 清点给 12）；`0x3a5760` 的 Rust 形状；`+0x15d8` 的 `1e9` 与"String+长度落点"两说未分。
-- **档位**：未知（逐条都写了缺什么证据）。
+`+0x1705` 枚举定义、`0x9baa10` 引擎成员名、`Vec` 屏名数为 12 还是 15（`docs/19-android.md` 统计带 `AdContainer` 为 12）、`0x3a5760` 源码边界、`+0x15d8` 语义（未知）。
 
-### 15.10 实现侧（落码清单 + 四条更正）
+### 15.10 实现侧（落码清单）
 
-- 已落进 `src/graphwar_root_node.rs`：`FN_CONSTRUCT`（`0x3a22f0` 初值字 + 8 条立即数写）、`FN_READY`（`0x3a2e10`：3 个 `get_node` + 池字面量；**不可执行**，Godot 侧不在本 crate）、`FN_SHOW_SCREEN`（`0x3af850`，逐分支真值表见 15.10.4）、`FN_COMMAND_BUS`（`0x3b0830`，12 条键 + 字段写点）、`FN_SCREEN_GET`（`0x3af700`）、`FN_BUSY_CHECK`（`0x3afcf0`，**仅地址**）、`FN_STATE_MACHINE`（`0x3a5760`，只落了进 `PlayScreen` 那条路）。
-- 四条更正（与 §15 旧结论冲突，以本节为准）：`0x3a5ea8`/`0x3a6038`/`0x3a60dc` 非函数入口；`0x3af850` 的判据是 memcmp 而**不是**字符串相等；`+0x1705` 不是 `GameState`；`0x3a5760` 的边界不可按 Ghidra 函数切。
+`src/graphwar_root_node.rs` 已落入 `FN_CONSTRUCT`、`FN_READY`、`FN_SHOW_SCREEN`、`FN_COMMAND_BUS`、`FN_SCREEN_GET`、`FN_BUSY_CHECK`、`FN_STATE_MACHINE`（仅 `PlayScreen` 路径）。
 
 #### 15.10.1 落码清单（与原版分母对照）
 
-- 23 条可归属里已落 7 条（`FN_*` 前缀），落在 `src/_scaffold/root_node_class.rs` 与 `src/graphwar_root_node.rs`；分母与已落条数由 `python3 tools/function_coverage.py` 复算，**别在文档里写死**。
+23 条可归属中已落 7 条（分布在 `src/_scaffold/root_node_class.rs` 与 `src/graphwar_root_node.rs`）；最新分母与覆盖数以 `python3 tools/function_coverage.py` 为准。
 
 ## 16. `graphwar_setup_control.rs` 规格（37 个锚函数 / 四格模式 / 时间档 / 玩家条目）
 
@@ -355,7 +294,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 ### 16.4 时间档：时长 / 显示 / 循环
 
-- 判别值 0–5 → `Timer30s`(1800 tick) / `Timer1m`(3600) / `Timer2m`(7200) / `Timer3m`(10800) / `Timer5m`(18000) / `TimerInf`（无截止，`end_of_turn_tick` 发 0）；时长来源 = 真实抓包（`docs/42`，已落 `src/graphwar_tick_handler.rs`）。
+- 判别值 0–5 → `Timer30s`(1800 tick) / `Timer1m`(3600) / `Timer2m`(7200) / `Timer3m`(10800) / `Timer5m`(18000) / `TimerInf`（无截止，`end_of_turn_tick` 发 0）；时长来源见真实抓包（`docs/14-turn.md`，已落 `src/graphwar_tick_handler.rs`）。
 - 显示 = 时长 − 1 s、`mm:ss` 补零：真帧 `02:59`（3 m）、`01:59`（2 m）、过程 `00:04`/`00:00` ⇒ 从 `时长−1` 走到 `00:00`；30 s / 5 m 标签**推断**，无限档**未知**（代码返回 `None`，**不**编 `inf`）。循环顺序取判别值序 = **推断**。
 
 ### 16.5 初值：新建房间（观测）vs 战役关（逐位）
@@ -450,7 +389,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 - 设 `k = w/50`、`s = ±1`：`position = (w/2 + s·k·x, h/2 − k·y)`；`scale = ((s·k/60)·(128/tex_w), (k/−60)·(128/tex_w))`；`flip_h = x > 0.0`。
 - 常量（逐位）：`k` 的除数 `0x1b9fc8 divss @0x4b9679` = `50.0f32`；贴图基准边 `128.0f32`（**不是独立常量**：在 `0x19c634`，前 `0x19c630`=0.0、后 `0x19c638`=0.0，`shufps …,0x55 @0x4b9741` 把 lane1 广播出来 —— 只读"槽里第一个 float"会读到 0.0）；x 除数 `0x19d1b0 divps @0x4b972e` = `60.0`；y 除数 `0x1baacc divss @0x4b9736` = `−60.0`；`0.5` = `0x1ba128`。`scale.y` 天然为负 ⇒ 与 `position.y` 的减号是同一个 y 翻转。
-- **否证**：旧式 `scale.x` 漏了 `k` 的因子（`(s*k/60)*unit` → 写成 `s/60`）曾让精灵恒 2.13 px 宽、看起来像"没画"，存活 19 天 / 557 commit（`docs/06` §58）；此处已按 2026-11-26 的复核修正。
+- **否证**：旧式 `scale.x` 漏了 `k` 的因子（`(s*k/60)*unit` → 写成 `s/60`）曾导致精灵恒 2.13 px 宽（详见 `docs/06-verification.md`）；此处已修正。
 
 ### 21.7 名字标签：`update_name_label`（`0x4b9810`）与死亡淡出
 
@@ -500,7 +439,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 ### 23.6 复现（不依赖本节结论，任何人可重跑）
 
-- `python3 tools/addr_probe.py dis 0x4bddb0`（看首尾相接）；`../.venv/bin/python tools/loc_xrefs.py slot 0x95e4f8`（Location → 函数）。
+- `python3 tools/addr_probe.py dis 0x4bddb0`（看首尾相接）；`.reference/venv/bin/python tools/loc_xrefs.py slot 0x95e4f8`（Location → 函数）。
 
 ### 23.7 落码清单
 
@@ -515,7 +454,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 ### 24.1 真因：不是 pkl 过期，是 `off2va()` 套错了一次（更正 §23.1）
 
-- `off2va()` 里 `.text` 的「虚地址 − 文件偏移」= `0x1000`；`va = self.off2va(t[0])` 而 `t[0]` 已是 vaddr ⇒ 每条 `+0x1000`。复跑：`../.venv/bin/python tools/loc_xrefs.py slot 0x95e4f8`。
+- `off2va()` 里 `.text` 的「虚地址 − 文件偏移」= `0x1000`；`va = self.off2va(t[0])` 而 `t[0]` 已是 vaddr，导致每条多加 `0x1000`。复跑：`.reference/venv/bin/python tools/loc_xrefs.py slot 0x95e4f8`。
 
 ### 24.4 需要重核的旧结论（清单）
 
@@ -563,13 +502,12 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 ## 27. `graphwar_audio_control.rs` 规格（音效 ↔ 游戏事件已解）
 
-- **结论**：**事件 → 音效是逐位确定的**（结清 `docs/111` §5.1）：三个处理方法按**资源槽**选音，槽 = `self+0x80/+0x90/+0xa0/+0xb0/+0xc0`；`effect_info_event` 按 payload `+0x20` 的 u8 分四臂落三槽；`game_state_info_event` 的 payload `+0x8 == 1` 时清空待播队列。
-- **结论**：静音 = `+0xd0`（用户）`|` `+0xd1`（隐式，`set_hidden_muted` `0x4bf000` 第一件事就是 `mov %bl,0xd1(%rdi)`），**只设 Master 总线**；结构体 **0xf0 = 240 字节**（构造助手 `alloc(0xf0,8)`），队列元素 **0x18 = 24 字节**。
+- **结论**：事件 → 音效是逐位确定的（见 `docs/17-resources.md`）：三个处理方法按资源槽选音，槽 = `self+0x80/+0x90/+0xa0/+0xb0/+0xc0`；`effect_info_event` 按 payload `+0x20` 的 u8 分四臂落三槽；`game_state_info_event` 的 payload `+0x8 == 1` 时清空待播队列。
+- **结论**：静音 = `+0xd0`（用户）`|` `+0xd1`（隐式，`set_hidden_muted` `0x4bf000` 第一件事就是 `mov %bl,0xd1(%rdi)`），只设 Master 总线；结构体 `0xf0 = 240` 字节（构造助手 `alloc(0xf0,8)`），队列元素 `0x18 = 24` 字节。
 - **证据**：`soldier_info_event 0x4bf340`（`lea rdi,[rbx+0xb0]` = `pop` 槽）；`entity_removed_event 0x4bf480`（`lea rdi,[rbx+0xc0]` = `unpop` 槽 + `movss 0x1b9ba0` = `-5.0f`）；`EffectAudioData::new 0x4bed70`；`process 0x4c5040`（`humm` 的 PCM 泵，每帧）；`new 0x4c4964`（载 6 个资源 + 订阅 4 条）。
 - **档位**：逐位（槽位、分臂、静音、结构体尺寸）/ 观测（`new`/`process`）。
-- **否证**：§9 早期"事件 ↔ 音效 0 条确定"作废 —— 确定的只是**槽位语义**；**"哪个游戏概念配哪个音效文件"** 仍属产品选择（`docs/111` §4.2 的 `EffectAudioData` 只包 `set_stream`）。
 
-### 27.4 事件 → 音效（`docs/111` §5.1 的答案）
+### 27.4 事件 → 音效（详见 `docs/17-resources.md`）
 
 - `effect_info_event` payload `+0x20` u8 四臂 → 三槽；`soldier_info_event` → `+0xb0`(`pop`)；`entity_removed_event` → `+0xc0`(`unpop`, `-5.0f`)；三条 `*_info_event` 走"取得资源 → 入队 → `process` 泵"。
 
@@ -646,7 +584,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 ## 31. 技术验证（spike）：`AxisDrawer` 真的注册成了 Godot 节点类
 
 - **结论**：**能**。手写绑定只用 `gdextension_interface.h` 的 **9 个函数**就把"类的注册、属性、方法、三条实例化路径"打通，`Cargo.toml` 仍**零依赖**、`cargo build --offline` 可跑；观测到实例化日志 `[gw2-rebuild] AxisDrawer 实例化成功 (object=0x430e56c0, notify_postinitialize=1)`。
-- **结论**：原版**就是 gdext 构建的**：`.rodata` 里有 `/home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/class.rs` 这类 Location 串（`477501f` 是 gdext 的 checkout 提交号前缀，**具体 tag 未知**），配合 `Initialize godot-rust (API v4.6.stable.official, runtime v4.7.2…)`（`docs/18` §6.5）⇒ `IControl`/`GodotClass`/`ImplementsGodotVirtual` 这些 trait impl **是 gdext 宏的产物**。
+- **结论**：原版就是 gdext 构建的：`.rodata` 含 `/home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/class.rs` 等 Location 串（`477501f` 为 checkout 提交前缀，具体 tag 未知），配合 `Initialize godot-rust (API v4.6.stable.official, runtime v4.7.2…)`（见 `docs/18-build.md`），说明 `IControl`/`GodotClass`/`ImplementsGodotVirtual` 均为 gdext 宏产物。
 - **结论（推断，理由即上两条）**：要**源码级还原**就必须走 gdext；但本机 `~/.cargo/registry/cache` 里 `godot|gdext` 计数 **0**，换 gdext 要联网或 vendored 50–100 MB ⇒ `cargo build --offline` 的零依赖性质当场消失。⇒ 现状是"手写绑定先跑通、gdext 是终点方向"。
 - **证据**：`axis_mode` 只到"`self+0x18` 是 `u8` 判别值"这一层**推断**，默认值是我方选择 ⇒ **属性表对不上原版字段**是最容易翻车的地方（属性名/类型/默认值错 ⇒ `.tscn` 里的值写进去没人读）。
 - **档位**：观测（注册成功、9 个函数够用、原版是 gdext）/ 推断（必须走 gdext）。
@@ -705,22 +643,22 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 - 三类差异：① 基类不是 `Control` 的（`Node` / `VBoxContainer` / 基类未知，§35）② 需要信号接线的（§36）③ "只多一个 `_draw`"的（§37）；每类的**接线代码**只占该类总量的一小部分。
 
 
-## 35. 三个「基类不是 `Control`」的类成了真节点（`Node` / `VBoxContainer` / 基类未定）
+## 35. 三个「基类不是 `Control`」的类成了真节点（`Node` / `VBoxContainer` / `GraphwarAdSwitch`）
 
-- **结论**：12 个类的**基类**（arm64 2.0.60 `.symtab` 定名）：`GraphwarLanVBox` = **`VBoxContainer`**（`init 0x450a90`、`process 0x450c20`）；`GraphwarRootNode` = **`Node`**（`init 0x399dd0`、`ready 0x39a6f0`、`process 0x39c8a0`）；其余 9 个 = `Control` 一族。
-- **结论**：`GraphwarAdSwitch` **是** Godot 类（观测：6 条 arm64 符号 —— `class_id::CLASS_ID`（`.data 0x8b40c0`，8 B，定义在 `fn class_id()` 里）、`__register_methods`（`0x43fb5c`，400 B）、`__register_constants`（`0x43fcec`，400 B）、`__virtual_call`（`0x4410f4`，156 B）、`__default_virtual_call`（`0x438194`，156 B）、`__registration_storage::STORAGE`（`.data 0x8b41e8`，56 B）），**但基类定不出来**（未知：缺 `class_id` 的父类字段/.tscn 引用证据）⇒ 我方按 `Node` 落并标**推断**。
-- **证据**：`client/tools/base_classes_check.gd`（契约断言）；`drop_in_place<GraphwarAdSwitch>`（`0x3ae8cc`，28 B）+ 4 个 `__init::__inner_init`（`0x4439a4` 428 B / `0x443b50` 504 B / `0x443d48` 448 B / `0x443f08` 512 B，跨度多重集与 `GraphwarLanVBox` 同形）。
-- **档位**：观测（基类、是否 Godot 类）/ 未知（`GraphwarAdSwitch` 的基类）。
+- **结论**：12 个类的基类（arm64 2.0.60 `.symtab` 定名）：`GraphwarLanVBox` = **`VBoxContainer`**（`init 0x450a90`、`process 0x450c20`）；`GraphwarRootNode` = **`Node`**（`init 0x399dd0`、`ready 0x39a6f0`、`process 0x39c8a0`）；**其余 10 个（含 `GraphwarAdSwitch`）= `Control` 一族**。
+- **结论**：`GraphwarAdSwitch` 是 Godot 类，且原版基类已由 arm64 `.symtab` 证实为 **`Control`**（`0x38c07c <Control as GodotClass>::class_id`，见 `docs/19-android.md` 与 `docs/CONFLICTS.md` C-14）；但当前客户端代码仍暂按 `Node` 落码（待统一）。
+- **证据**：`client/tools/base_classes_check.gd`；arm64 `.symtab` 中 `GraphwarAdSwitch` 的 6 条注册符号与 `<Control as GodotClass>::class_id` 证据。
+- **档位**：观测（12 类基类）。
 
 ### 35.3 12 个类的基类对照表（arm64 2.0.60 `.symtab`）
 
-- 12 个类名（三份 12 元字面量 `0x1bfe9c`/`0x1c1854`/`0x1c1ef8` 内容一致，权威表 = `docs/02` §16.2）：`PlayerShowcase`/`EntityDrawer`/`GraphwarRootNode`/`GraphwarPlane`/`AxisDrawer`/`GraphwarSetupControl`/`GraphwarLongPressAnimation`/`GraphwarButton`/`GraphwarFunctionInput`/`GraphwarAdSwitch`/`EffectDrawer`/`GraphwarLanVBox` —— **全二进制只有这 12 个是 Godot 类**，其余模块只是被它们调用的普通结构体/函数。
-- 基类：`GraphwarLanVBox` = **`VBoxContainer`**（`init 0x450a90` / `process 0x450c20`）；`GraphwarRootNode` = **`Node`**（`init 0x399dd0` / `ready 0x39a6f0` / `process 0x39c8a0`）；`GraphwarAdSwitch` 基类**未知**（§35.4）；其余 9 个 = `Control` 一族。
+- 12 个类名（三份 12 元字面量 `0x1bfe9c`/`0x1c1854`/`0x1c1ef8` 内容一致，权威表见 `docs/02-module-map.md`）：`PlayerShowcase`/`EntityDrawer`/`GraphwarRootNode`/`GraphwarPlane`/`AxisDrawer`/`GraphwarSetupControl`/`GraphwarLongPressAnimation`/`GraphwarButton`/`GraphwarFunctionInput`/`GraphwarAdSwitch`/`EffectDrawer`/`GraphwarLanVBox`（全二进制仅此 12 个是 Godot 类）。
+- 基类：`GraphwarLanVBox` = `VBoxContainer`（`init 0x450a90` / `process 0x450c20`）；`GraphwarRootNode` = `Node`（`init 0x399dd0` / `ready 0x39a6f0` / `process 0x39c8a0`）；其余 10 个（含 `GraphwarAdSwitch`，见 §35.4）= `Control` 一族。
 
 ### 35.4 `GraphwarAdSwitch` 到底是不是 Godot 类
 
-- **结论一（观测）**：**是** —— 6 条 arm64 `.symtab` 证据：`class_id::CLASS_ID`（`.data 0x8b40c0`，8 B，定义在 `fn class_id()` 里）、`__register_methods`（`0x43fb5c`，400 B）、`__register_constants`（`0x43fcec`，400 B）、`__virtual_call`（`0x4410f4`，156 B）、`__default_virtual_call`（`0x438194`，156 B）、`__registration_storage::STORAGE`（`.data 0x8b41e8`，56 B）。
-- **结论二（未知）**：**基类定不出来** —— 缺 `class_id` 的父类字段与 `.tscn` 引用证据。**结论三**：我方按 `Node` 落，**标推断**。
+- **结论一（观测）**：是 —— arm64 `.symtab` 含 6 条注册符号：`class_id::CLASS_ID`（`.data 0x8b40c0`）、`__register_methods`（`0x43fb5c`）、`__register_constants`（`0x43fcec`）、`__virtual_call`（`0x4410f4`）、`__default_virtual_call`（`0x438194`）、`__registration_storage::STORAGE`（`.data 0x8b41e8`）。
+- **结论二（观测）**：原版基类已确认为 **`Control`**（arm64 `0x38c07c`，见 `docs/19-android.md`）。我方当前代码仍按 `Node` 占位，差异登记在 `docs/CONFLICTS.md` C-14。
 
 ### 35.5 `GraphwarRootNode` 只做骨架也能转发
 
@@ -805,17 +743,15 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 ### 41.2 22 条注册序（逐条证据）
 
-- 每条 = 「模块名 / 结构体字节数 / `new` 地址（或内联点）/ vtable 槽 / arm64 Location 符号 / 我方落码」；表在 `docs/archive` 的历史版本与本节的 8 条样本，其余 14 条见 `fixtures/` 里的注册序表与 `tools/` 的复算脚本。
+- 每条包含「模块名 / 结构体字节数 / `new` 地址（或内联点）/ vtable 槽 / arm64 Location 符号 / 我方落码」；前 8 条见上文，其余 14 条见 `docs/161-manager-gaps.md` 与 `fixtures/` 中的注册序表。
 
 ### 41.4 落码：22 个槽 = 17 个真类型 + 5 个空占位
 
-- 空占位是**有意**的：没有证据的槽不放猜测类型（`AGENTS.md` §4"文件名就是证据"）。
+- 空占位是有意的：没有证据的槽不放猜测类型（`AGENTS.md` §4）。
 
-## 42. 逐轮"接线 / 接节点"记录 —— 已整体搬入 archive，这里只留索引
+## 42. 历史接线记录索引
 
-- **结论**：§42–§51 的逐轮记录（"第 N 轮接了什么"）**不再属于本篇知识**：内容整体在 `docs/16` §42，**编号不变**（外部既有引用照旧可解析）；本篇只保留仍然有效的结论（合流见 §15/§17/§21/§48/§52/§53）。
-- **证据**：`python3 tools/check_doc_refs.py` 对 §42–§51 的引用走 archive 后缀解析。
-- **档位**：—
+- 早期逐轮接线过程记录已清理（变更历史见 `git log`），有效结论已合流至 §15 / §17 / §21 / §48 / §52 / §53，保留本节编号以兼容既有引用。
 ## 43. 把原版视图脚本换进 `client/`：换 24 个 / 跳 15 个
 
 - **结论**：§39 那份"40 个可直接换"的清单**口径对不上**（就地更正）：按"能被现有装配跑起来"重算 = **换 24 个文件 / 79 个运行实例、跳 15 个**（跳的理由逐条在 §43.3）。
@@ -914,7 +850,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 - **结论**：`GraphwarGameClient::process` 的 x86 地址 = **`0x518400`**，四条互不依赖的证据：① Location 锚（arm64 名经 `(file,line,col)` join，`fixtures/name_to_addr.tsv` 第 266 行）② Windows 2.0.60 同名同形（PE `_ZN12graphwarrust20graphwar_game_client18GraphwarGameClient7processE` @ RVA `0x133390`）③ arm64 未 strip 符号同形（`0x40ac00`，344 B，体内四个 `bl` 目标全有名）④ x86 体内唯一性（`call 0x519450` 全 `.text` 只 3 处：`0x4500c0` 两处 + **`0x518484`**）。
 - **结论**：泵挂在 **60 Hz 定步循环**里：墙钟时基（不读 `delta`）、欠几个 tick 转几圈、每圈"先 tick 后泵"；frida 两次独立运行都是 `process` **每帧 1 次**、泵 **60 Hz**。
-- **证据**：`../.venv/bin/python tools/addr_probe.py callers 0x519450` ⇒ 3 处；frida 运行时观测。
+- **证据**：`.reference/venv/bin/python tools/addr_probe.py callers 0x519450` ⇒ 3 处；frida 运行时观测。
 - **档位**：观测（身份、频率、顺序）/ 未知（原版门 `[backend+0x1e0]` 在我方没有对应物）。
 - **否证**：旧记"`0x515dc0` 里的两个 `call` 是内联后的 ReplayPlayer/GameClient `process`、x86 未定位"**不成立**（`0x515dc0` = `GraphwarBackend::process`，它每帧调一次 `0x518400`）。
 
@@ -1105,7 +1041,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 - **结论**：三个处理器搬回原版模块文件（函数体一字未改）：`handle_tick`（`0x470840` / 816 B）→ `impl Match` in `src/graphwar_game_state_manager.rs`、`handle_graphics_info`（`0x4741a0`，arm64 `0x4aa304`）、`entity_removed` 处理器（`0x476a20`）；事件层 = `SUBSCRIBED_EVENTS[7]`（名字 / 判别值 / 原版处理器名 / 订阅点 `0x477c92…` / 处理器入口 / 体内 `add_event` 数 / 我方是否实现）。
 - **结论**：另外 4 个处理器（`new_connection 0x477140` / `connection_removed 0x477540` / `function_points 0x4758b0` / `chat_message 0x473d00`）在 `src/` 里**一行都没有** ⇒ 仍缺。
-- **证据**：`$PY tools/addr_probe.py --so ../.reference/game/libgraphwarrust.so dis 0x477bc0 | grep -c "slot 0x9bac88"` ⇒ **7**。
+- **证据**：`.reference/venv/bin/python tools/addr_probe.py --so .reference/game/libgraphwarrust.so dis 0x477bc0 | grep -c "slot 0x9bac88"` ⇒ **7**。
 - **档位**：观测（搬迁前后函数体相同）。
 
 ### 60.5 为什么仍不升档
@@ -1179,7 +1115,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 - **结论**：对局屏没有"直接打开就能比"的入口 ⇒ 采集脚本**自己起一个脚本化协议服务器**（`tools/match_serve.py`），两侧喂**同一份剧本**，否则两侧都会停在同一个错误画面而假装通过。
 - **结论**：服务器说话的方式 = 一串按 tick 排好的线上事件（`match_serve.py` 里的剧本），采集侧要保证"同样的 tick 边界截同样的帧"。
-- **证据**：`python3 tools/frame_capture.py --flow match …`；已知限制见 `docs/06` §60.8/§60.9。
+- **证据**：`python3 tools/frame_capture.py --flow match …`；详见 `docs/06-verification.md`。
 - **档位**：观测。
 - **陷阱**：`--flow replay` **必须**带 `--seed-replays`（缺则假 0 px，脚本已加硬闸）。
 
@@ -1207,7 +1143,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 ## 70. `EndingGame` 之后没有结算弹窗：联机模式下这条链当时不存在
 
 - **结论**：**原版在 `EndingGame` 之后不再弹结算框**（真机那一侧是判据，不是"应该"）；我方联机局当时有 4 处阻断点 ⇒ "什么也不弹"。
-- **结论**：判据 = `0x478136 call get_alive_teams` → 写 `[self+0x11f]`（四行表见 `docs/14` §11.4）⇒ 胜负结论走的是**内存字段 + 屏内标签**，不是新弹窗。
+- **结论**：判据 = `0x478136 call get_alive_teams` → 写 `[self+0x11f]`（见 `docs/14-turn.md`），胜负结论走内存字段与屏内标签，不是新弹窗。
 - **证据**：真机真帧；`0x478136` 起逐行；`master 5b9795b` 的四处阻断点（历史行号已变，用符号查）。
 - **档位**：观测（原版行为）/ 自定（我方补的路）。
 - **后续**：§76 把 `EndGamePopUp` **接通**并做到面板区 0 px 差 —— 与本节不矛盾：接的是**联机收场**那条链，不是 `EndingGame` 之后的新弹窗。
@@ -1259,13 +1195,13 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 - **结论**：修的三处里有**三处是时序/取值错**（不是版式）：例如"该在哪一刻取实体表"、"队色从哪取"、"名字标签在什么时机建"；**一处结构性列宽**（表头比例 1:0.1:1，§7）；GameSetup 的玩家行按 `.tscn` 结构 + 真帧尺寸重做（5 槽 + 4 按钮）。
 - **证据**：真帧 + `recovered-src/` 的 `.tscn`；`frame_capture.py` 差值。
 - **档位**：观测。
-- **没做**：`lan_lobby.gd::GLOBAL_ROOMS` **没改**（5 条静态占位，来源仍未知）；`_entry_card()` 的 faces/hats 1176 px 试过又回退。
+- **没做**：`lan_lobby.gd::GLOBAL_ROOMS` 仍为 5 条静态占位（原版公网列表来自 broker，见 `docs/09-network.md`）；`_entry_card()` 的 faces/hats 1176 px 试过又回退。
 
 ## 75. 对局屏 S7/S8 的消费端接线 + 回放光标的节奏
 
 - **结论**：六个消费端都在 `client/src/screens/play_screen.gd` 一个文件：id 空间、靶子、名字、队色、`Fire!` 字号、右下偏移量；回放光标节奏在 `client/src/play/function_input.gd`。
-- **结论**：两个"看起来像小事"的真 bug —— ① id 空间用错（把阵营/实体 id 混用）② 队色取错源（应从颜色管理器取，不是常量表）。
-- **证据**：真帧；§44 的名字链；`docs/06` §76.5 同一张表。
+- **结论**：两个真 bug —— ① id 空间用错（把阵营/实体 id 混用）② 队色取错源（应从颜色管理器取，不是常量表）。
+- **证据**：真帧；§44 的名字链；`docs/06-verification.md`。
 - **档位**：观测。
 
 ## 76. `EndGamePopUp` 接通：联机收场从"什么都不弹"到面板区 0 px 差
@@ -1292,7 +1228,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 - 弹窗根节点 `z_index = 5`；不加则被 `GraphwarPlane` 盖住（真帧现象）。
 
-### 76.5 客户端侧的遗留（与 `docs/06` §77.7 同一张表，这里只列"动哪个函数"）
+### 76.5 客户端侧的遗留
 
 - 播完态收尾动作、`GwEndGame` 的队名来源、连开两局时弹窗复用（`endgame_pop_up.gd` 的 `_ready` 重建策略）。
 
@@ -1385,7 +1321,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 - **结论**：播放屏装上原版 `.tscn` 之后，"界面"里**只剩消费者逻辑**是我方代码（把内核数据/节点表接到已装好的节点上）；代码手搭的部分全部消失。
 - **结论**：三个"改了但没生效 / 会静默出错"的坑（全部踩过）：① 挂脚本必须在**进树之前** ② 新增 `.gd` 后不 `--import` 会静默不加载 ③ `cargo build` 后没覆盖 `client/libgw2_rebuild.so` ⇒ 客户端跑**旧内核**（`dump` 里会少方法）。
-- **证据**：`bash client/run.sh dump`（节点树）+ `--import` 后的加载日志；`docs/06` §94.5 有实测。
+- **证据**：`bash client/run.sh dump`（节点树）+ `--import` 后的加载日志。
 - **档位**：观测。
 
 ## 84. 最后 7 屏的节点树回到原版
@@ -1413,7 +1349,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 ## 85. `client/tools/*_check.gd` 的取证纪律：什么是契约断言、什么是真值
 
 - **结论**：三种断言必须分清：**契约断言**（`ClassDB.class_exists`、方法表、信号连上、`@export` 往返）只证明接线、**不证明语义**；**回归断言**（计数、冻结字面量）有回归价值但**不是复原证据**；**真值断言**（期望值有外部出处：vaddr / 冻结语料 / 真帧 / `fixtures/` 实测表）才有证据档。
-- **结论**：**断言里的期望值不许由被测实现的同一套算术算出** —— 反面案例：`expect_sprite()` 把 `src/entity_drawer.rs::sprite_transform` 的算式逐字重写，于是 `scale.x` 漏 `k` 的 bug 两边一起错、全绿，活了 **19 天 / 557 commit**（`docs/06` §58）。最低门槛：**把实现改错，它必须红**。
+- **结论**：断言中的期望值不能由被测实现的同一套算术算出 —— 反面案例：`expect_sprite()` 曾把 `src/entity_drawer.rs::sprite_transform` 的算式逐字重写，导致 `scale.x` 漏 `k` 的缺陷长期通过检查（见 `docs/06-verification.md`）。最低门槛：把实现改错时，断言必须失败。
 - **证据**：`fixtures/headless_assertion_audit.tsv`（每行 = 一条断言的 `script/line/tier/sub/kept/reason/condition/message`）；`python3 tools/headless_audit.py`（出表）/ `--list M`（只看镜像档）/ `--self-test`（判据自检：正对照 5 + 反面对照 3 + 历史形状 3）。
 - **档位**：观测（审计表）/ 自定（三档判据是我方标准）。
 
@@ -1421,7 +1357,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 - **结论**：屏幕上精灵四边形 = `texture.get_width() × |scale.x|` 与 `texture.get_height() × |scale.y|`（`sprite_quad_px`），**只依赖两个可观测的量**。
 - **三条真值（都不是从实现抄的）**：① 闭式 `128·k/60`（`k = size.x/50`）+ 真帧承载矩形 `R_w = 1279.0`（`fixtures/board_geometry_equiv.tsv` 行 `measured_live_1920x1160`）⇒ **54.57 px**，与真机读数 **54.6 px** 差 0.03 px（两条独立来源互证）② **各向同性**：宽 == 高（与算式无关）③ **贴图宽度无关**：512×512 与 128×128 两层在屏幕上一样大（`tex×|scale|` 里 `tex_w` 约掉）。
-- **证据**：`fixtures/board_geometry_equiv.tsv`；`docs/06` §59.8 的真机读数。
+- **证据**：`fixtures/board_geometry_equiv.tsv`；`docs/06-verification.md` 中的真机读数。
 - **档位**：观测（两条独立来源互证）。
 - **反面对照**：把 `scale.x` 改回历史 bug（`(s*k/60)*unit` → `s/60`），这三条里 **3 条变红**；而改造前的那条镜像断言仍然绿。
 

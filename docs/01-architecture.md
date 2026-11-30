@@ -2,76 +2,65 @@
 
 ## 1. 三层结构
 
-Graphwar II 是 **Godot 4.7** 工程，但玩法逻辑不在 GDScript 里，而在一个 **Rust 写的 GDExtension** 中。
+Graphwar II 是一个 **Godot 4.7** 工程，全部核心玩法逻辑与主要界面控制器均用 **Rust** 编写，以 GDExtension 动态库形式挂载到引擎中；GDScript 仅承担少量小控件布局与移动端广告插件桥接。
 
+```text
+┌────────────────────────────────────────────────────────┐
+│ Godot 4.7 导出模板 (Graphwar.x86_64)                   │ 引擎、渲染、输入、场景树
+├────────────────────────────────────────────────────────┤
+│ GDScript (.gdc) × 105  +  场景 (.scn) × 31             │ 界面小控件、布局与 AdMob 插件
+├────────────────────────────────────────────────────────┤
+│ libgraphwarrust.so  (Rust + godot-rust GDExtension)    │ 全部玩法逻辑与主界面控制器
+└────────────────────────────────────────────────────────┘
 ```
-┌─────────────────────────────────────────────┐
-│ Godot 4.7 导出模板 (Graphwar.x86_64)         │  引擎、渲染、输入、场景树
-├─────────────────────────────────────────────┤
-│ GDScript (.gdc) × 105                       │  仅 UI：按钮、弹窗、布局
-│ 场景 (.scn) × 31                            │  界面装配
-├─────────────────────────────────────────────┤
-│ libgraphwarrust.so  (GDExtension, Rust)     │  ★ 全部玩法逻辑
-└─────────────────────────────────────────────┘
-```
 
-判断依据（均为观测）：
+依据（观测）：
 
-- `.pck` 解包后只有 105 个 `.gdc` 与 31 个 `.scn`，内容全是界面；没有回合、命中、关卡相关脚本。
-- `.so` 里保留了 Rust panic 的源文件路径字符串（`src/graphwar_*.rs`），共约 90 个模块，
-  覆盖回合、士兵、生命、关卡生成、AI、联机、回放——即全部玩法面。
+- `Graphwar.pck` 解包得到 692 个文件，其中 105 个 `.gdc` 和 31 个 `.scn` 不包含回合、采样、命中、关卡生成或联机核心逻辑；启动快照的 2,724 条信号连接中仅 27 条为业务连接，其余按钮交互均通过 `input_text` 交由 Rust `GraphwarRootNode` 分派。
+- 未 strip 的 Android 2.0.60 `.symtab` 显示原版 Rust crate `graphwarrust` 共包含 **82 个模块**（66 个 `graphwar_*` 模块与 16 个无前缀模块），覆盖函数解析、弹道采样、障碍掩膜、回合状态机、AI 进化、联机协议、回放录制与界面绘制。
 
-## 2. 为什么逆向难度集中在 `.so`
+## 2. 逆向切入点
 
-- **stripped**：没有符号表，函数名全部丢失。
-- **Rust**：大量泛型单态化 + 内联，函数边界与 C++ 直觉不同。
-- 但有两个可利用的"意外符号位"：
-  1. **panic 路径字符串** `src/graphwar_path_calculator.rs:86` —— 直接把代码段定位回源文件与行号。
-  2. **`.rodata` 里的枚举变体名**连续排列（`VAR_X VAR_Y ... CONST LEFT_BRACKET RIGHT_BRACKET`），
-     可用于判定 token 编号。
-  3. **`.eh_frame`** 是编译器生成的调用帧表，比 Ghidra 的启发式识别可靠，
-     可恢复出 13430 个真实函数边界。
+Linux 目标二进制 `libgraphwarrust.so` 已经过 `strip`（无符号表），且包含大量 Rust 泛型单态化与内联代码，但存在四条关键静态与跨平台切入点：
+
+1. **Rust `panic::Location` 锚点**：位于 `.data.rel.ro`（经 `.rela.dyn` 重定位），保留了 `src/<module>.rs:line:col` 字符串指针，可将 527 个函数精确归属到源文件与行号。
+2. **`.rodata` 连续字面量**：如 token 枚举变体名序列、74 种协议事件名及 21 关描述文本。
+3. **Ghidra 函数边界**：Linux `.so` 以 Ghidra 函数表为准（共 13,503 个函数，其中 13,263 个位于 `.text`）。注意：早期基于 `.eh_frame` 导出的 13,430 条记录因编码解析错误已作废（详见 [02-module-map.md](02-module-map.md)）。
+4. **跨构建符号表**：同版本（2.0.60）的 Android arm64 `.so`（未 strip `.symtab`）与 Windows x86-64 `.dll`（含 COFF 符号）提供了大量原版函数与类型真名。
 
 ## 3. 地址约定
 
-| 坐标系 | 说明 |
-|---|---|
-| 文件偏移 / 原始地址 | 报告里最常用，如 `0x3c2530` |
-| Ghidra / REA 地址 | `原始 + 0x100000`，如 `0x4c2530` |
+| 坐标系 | 说明 | 示例 |
+|---|---|---|
+| **ELF 虚拟地址（vaddr / RVA）** | 本仓库文档、工具输出与 `objdump` / frida 统一使用 | `0x3c2530` |
+| **Ghidra / REA 反编译地址** | 仅在读取 Ghidra 反编译文本 `FUN_` / `_DAT_` 时出现，等于 `vaddr + 0x100000` | `0x4c2530` |
 
-排错时最常见的一类错误就是把两者混用——REA 里查不到函数，先检查这个偏移。
+## 4. 核心开火数据流
 
-## 4. 数据流总览（已验证部分）
-
-```
+```text
 玩家输入文本 "sin(x)"
-   │  graphwar_function_input.rs   @0x4ed670
-   ▼
-前缀(Polish) token 列表  [(SIN,0), (VAR_X,0)]
-   │  graphwar_function_manager.rs 解析 + 常量折叠 @0x4eb830
-   │  graphwar_shot_calculator.rs  计算修正常数 c = y0 − f(±x0)
-   ▼
-带修正的 token 列表      [(ADD,0), (CONST,c)] ++ tokens
-   │  graphwar_path_calculator.rs  @0x3c2530
-   ▼
-点序列 [(x0,y0), (x1,y1), ...]   弦长 ≈ step（服务端 0.01）
-   │
-   ▼
-FunctionPointsEvent { start_x, start_y, end_x, points }  → 广播 / 绘制
+  │  graphwar_function_input.rs    输入框仅移除空格并做 28 条字符折叠
+  ▼
+前缀 (Polish) token 列表            math_function.rs  解析 @0x4ed670 + 常量折叠 @0x4eb830
+  │  graphwar_shot_calculator.rs   计算修正常数 c = y0 - f(±x0) 并重写修正串（ODE 模式无修正）
+  ▼
+等弦长采样点序列                     graphwar_path_calculator.rs @0x3c2530（step = 0.01，上限 20,000 点）
+  │  graphwar_obstacle_manager.rs  在 1000×600 位图掩膜上逐点检测障碍并截断，命中处挖 r = 0.5 圆洞
+  │  graphwar_shot_calculator.rs   在保留路径上扫描存活实体（按 ID 排除射手，严格 distance < radius）
+  ▼
+协议事件广播                         FunctionInfo / FunctionPoints / LifeQueuedDeath / EffectInfo / FunctionActive
 ```
 
-## 5. 复原策略
+## 5. 复原分层策略
 
-按"离玩家最近的确定性最强的东西"排序，先做纯函数、再做状态机：
+按照确定性与依赖方向由内向外推进：
 
-1. **纯函数层**（解析、求值、采点）——输入输出可完全对拍，能做到逐位一致。**已完成**。
-2. **结算层**（开火、命中、生命）——依赖 soldier/plane 状态，需要先定坐标语义。
-3. **流程层**（回合、胜负、关卡生成）——状态机，靠事件枚举 + 调用图还原。
-4. **联网层**（server/client/broker/LAN）——协议字段可从事件结构体读出。
+1. **纯算法层**（已逐位验证）：函数解析与求值、等弦长二分采样与 RK4、障碍光栅化与点测、ChaCha12 关卡生成。
+2. **规则与协议层**（已逐位/观测验证）：74 种协议事件编解码、60 Hz tick 时钟、回合状态机、同时回合制结算、统一胜负规则与 AI 进化。
+3. **管理器与客户端控制器层**（进行中）：`GraphwarGameClient` 22 个管理器槽位接线（现 19 wired / 2 layout / 1 assembled），以及将 `client/src/screens/*.gd` 的仿制流程迁回 Rust 原版模块。
 
-## 6. 尚未确定的部分（明确标注为未知）
+## 6. 当前仍待完全解开的架构边界
 
-- 坐标是"游戏单位"还是"像素"在 GDExtension 内部如何换算（`graphwar_plane*.rs` 未逆向）。
-- 士兵半径对命中判定的影响：GW1 有沿切向偏移一个半径的做法，GW2 的点序列首点直接是士兵坐标，
-  补偿若存在则在点序列之外。
-- 障碍物对子弹路径的裁剪点（GW1 用像素碰撞检测，GW2 未知）。
+- 12,736 个不引用 `panic::Location` 的 `.text` 函数的精确源码归属与命名。
+- 客户端屏幕控制器在 Rust 侧（特别是 `GraphwarRootNode`、`GraphwarPlayScreenControl` 与 `GraphwarGameStateManager`）的完整状态流转与未定字段（见 [16-client.md](16-client.md) 与 [CONFLICTS.md](CONFLICTS.md)）。
+- 官方远程服务端（撮合、段位计算等不随客户端分发的逻辑）。
