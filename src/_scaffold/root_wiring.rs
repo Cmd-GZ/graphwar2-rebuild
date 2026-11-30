@@ -2086,6 +2086,16 @@ pub struct KernelBus {
     ///
     /// 原版实测口径：**帧数 + due tick 数**（`docs/16-client.md` §48.4 的 `112 = 52 + 60`）。
     probes: i64,
+    /// 已复原 `EffectRuntime` 的**弱引用表**（我方接线，原版没有这一层）。
+    ///
+    /// 为什么需要它：原版 `GraphwarEffectManager` 的 effect-info 闭包只把 **id** 塞进
+    /// pending 表（Windows `effect_drawer` 的 process = RVA 0xc0040 才去查 manager 建组），
+    /// 而我方标签级的事件泵**带不了 id**。所以由 `EffectDrawer` 在 `ready` 里把 runtime
+    /// 注册进来，本层只做"把 id 转交给它"这一件事。
+    /// ⚠️ 本轮 `game.rs` 的执行时序重写**没有**收（见 `docs/06` §185），所以
+    /// `project_life_tick` / `notify_effect_info` 这两条投递口也**没有**接进来 ——
+    /// 只保留 `EffectDrawer::ready` 需要的那一个注册入口，避免无消费者的死代码。
+    particle_drawers: Vec<std::rc::Weak<RefCell<crate::effect_drawer::runtime::EffectRuntime>>>,
     /// **虚拟时钟**（`None` = 读容器里 `GraphwarTickHandler` 的真读数）。
     ///
     /// 原版 `EntityDrawer::draw` 的 `V` 就是 `get_fractional_tick()`（x86 `0x519530` 的返回值）。
@@ -2097,6 +2107,17 @@ pub struct KernelBus {
 }
 
 impl KernelBus {
+    /// 登记一个已复原的 `EffectRuntime`（弱引用）。
+    ///
+    /// 调用点：`crate::effect_drawer::EffectDrawer::ready`（Windows `ready` = RVA 0x1800xxxx）。
+    /// 原版没有这个"注册表"：原版 drawer 自己持有 runtime、事件由闭包直接投递；
+    /// 我方事件泵是标签级的，只能靠这个弱表把 id 转交过去。
+    pub fn register_particle_drawer(&mut self,
+        drawer: &Rc<RefCell<crate::effect_drawer::runtime::EffectRuntime>>) {
+        self.particle_drawers.retain(|weak| weak.strong_count() > 0);
+        self.particle_drawers.push(Rc::downgrade(drawer));
+    }
+
     /// 那条共享队列（给需要自己 `add_event` 的地方）。
     pub fn queue(&self) -> Rc<RefCell<GraphwarEventQueue>> {
         Rc::clone(&self.queue)
@@ -2369,6 +2390,7 @@ pub fn install_kernel_bus() -> Rc<RefCell<KernelBus>> {
         frames: 0,
         ticks: 0,
         probes: 0,
+        particle_drawers: Vec::new(),
         clock_override: None,
     }));
     KERNEL_BUS.with(|slot| *slot.borrow_mut() = Some(Rc::clone(&bus)));
