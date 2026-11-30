@@ -681,6 +681,9 @@
 - **证据**：`.rodata` 字面量地址+长度；每类"真实接线代码"行数只占该类总量的一小部分。
 - **档位**：观测（机制 1/2、形状）/ 部分观测（机制 3：只有一半能）。
 
+- **结论（2026-11-29 更正，撤回一条旧说）**：`GraphwarFunctionInput::ready` 的三条连接里，**`size_changed` 的发射者是根 Window、不是输入框自身** —— Windows 原版 `ILineEdit::ready`（VA `0x180041bc0`，RVA `0x41bc0`）中 `0x180041c3f → 0x180041c6f → 0x180041cc0` 是 `Node::get_tree` → `SceneTree::get_root` 取**返回的根对象**再 `Object::connect`；另两条（`0x180041d40` = self 的 `text_changed`、`0x180041dc2` = self 的 `text_submitted`）才走 `WithBaseField::base_mut` 取自身。信号名字节 VA `0x1814ca370`（12 B）、处理函数名 VA `0x1814c96e0`（15 B）。⇒ 旧记录里「原版这条 `connect` 在 4.x 上必然失败」与「这是 Godot 3→4 迁移的残留」**两句都撤回**：`LineEdit` 上没有 `size_changed` 是真的，但原版根本没从 `LineEdit` 上连它。**档位**：观测（Windows 原版指令 + COFF 符号；标本 sha256 `ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8`）。
+- **我方差异（已登记，本轮未改实现）**：`src/graphwar_function_input.rs` 的 `SIGNAL_WIRING` 三条仍都挂在输入框自身（模块头也这么写）⇒ 与上一条证据不符；按 `AGENTS.md` §0.5，改行为要另有指令级依据 + 第二人复核，属 src 域。
+
 ## 37. 四个「只多一个 `_draw`」的类成了真 Godot 节点
 
 - **结论**：四个类都**真的画出了东西**（截图/像素观测）；`draw` 的被调 API 已按 GOT 槽表落定：`draw_arc` → 槽 **`0x9bc020`**（字面量 `0x19f9d0` → 包装 `0x8abca0`），全 `.text` 只有 **5** 条 `call *…(%rip)`：`EntityDrawer::draw 0x4b2890` ×3 + `GraphwarLongPressAnimation::draw 0x4d8100` ×2（`0x4d8485` …）；`draw_polygon` → 槽 **`0x9bc238`**（`EffectDrawer::draw` ×1，`0x4e1d8f`）。
