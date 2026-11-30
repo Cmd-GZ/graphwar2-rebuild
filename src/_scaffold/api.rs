@@ -2326,7 +2326,7 @@ mod hit_tests {
     ///
     /// 这条判据在 2026-11-30 由 Windows 原版指令改正：`GraphwarShotCalculator` 的
     /// 致死比较是 `radius > distance`（严格大于），旧的 `d <= radius`（含等号）是我方推断。
-    /// 见 `docs/06` §185；PR #1 的 `fixtures/windows_execution_timing_truth.json`
+    /// 见 `docs/06` §186；PR #1 的 `fixtures/windows_execution_timing_truth.json`
     /// （本分支未收该夹具）给了逐指令对照。
     #[test]
     fn grazes_the_kill_radius_boundary() {

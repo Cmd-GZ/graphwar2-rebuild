@@ -2103,7 +2103,7 @@ pub struct KernelBus {
     /// pending 表（Windows `effect_drawer` 的 process = RVA 0xc0040 才去查 manager 建组），
     /// 而我方标签级的事件泵**带不了 id**。所以由 `EffectDrawer` 在 `ready` 里把 runtime
     /// 注册进来，本层只做"把 id 转交给它"这一件事。
-    /// ⚠️ 本轮 `game.rs` 的执行时序重写**没有**收（见 `docs/06` §185），所以
+    /// ⚠️ 本轮 `game.rs` 的执行时序重写**没有**收（见 `docs/06` §186），所以
     /// `project_life_tick` / `notify_effect_info` 这两条投递口也**没有**接进来 ——
     /// 只保留 `EffectDrawer::ready` 需要的那一个注册入口，避免无消费者的死代码。
     particle_drawers: Vec<std::rc::Weak<RefCell<crate::effect_drawer::runtime::EffectRuntime>>>,
@@ -3094,7 +3094,7 @@ mod tests {
             // 「排队只进 pending 表 ⇒ 已发生记录仍是 None；到点提交后才是 Some(7)」。
             // 依据：原版 `set_queued_death`（0x18011b2e0）**全函数不调** `set_alive`，
             // 提交发生在 `handle_tick_event`（0x18011b530）用事件 tick 做等值 `remove_entry` 之后
-            // 才 `call set_alive`(0x18011b5bd)（本机 objdump 复核，见 `docs/06` §185）。
+            // 才 `call set_alive`(0x18011b5bd)（本机 objdump 复核，见 `docs/06` §186）。
             // 下面三条断言（没到点不取 / 到点取回 (id, tick) / 值随写入变）一条没删。
             l.set_queued_death(9011, 7);
             assert_eq!(l.get_death_tick(9011), None, "预告阶段不写「已发生」记录");

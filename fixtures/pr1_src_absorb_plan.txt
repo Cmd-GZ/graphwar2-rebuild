@@ -61,12 +61,12 @@ c-13	tools/**、client/**、recovered-src/**、docs/ 除 02+06	—	C：任务书
 c-14	src/graphwar_function_evolutionator.rs（+83/−…）、src/math_function.rs（+32）、src/graphwar_plane.rs（+56）、src/graphwar_remote_event_handler.rs（+99）、src/graphwar_game_client.rs / game_recorder / game_server / game_state_manager / lan_vbox / function_evolutionator 等	—	C：不在接收清单；**且 `evolutionator` 的 Normal 复杂度改 `source_len + 2` 正是 PR 要换 `tests/server_match.rs` AI 种子（`[53;32]→[58;32]`）的根因** ⇒ 不收它，那条测试就不用动	不收
 #
 # ---- ④ 已知冲突登记（收进去会打红冻结测试 ⇒ 本分支只能登记，留给 lead）----
-x-01	`src/graphwar_video_writer.rs`（+186/−142，真 OpenH264 编码）	A：Windows RVA 0x343f0/0x34640/0x33e20；真编码 + 真封装	**冲突**：PR 同时改了 `tests/graphwar_video_writer.rs` 的既有断言（`write_video` 返回 `Result` 而非 `Option`、`add_frame` 尺寸、`2×2/4×4` 小帧会被 Cisco 2.4.1 以 native error 5 拒绝）。**在 `tests/` 冻结前提下不可收** ⇒ 见 §185 的「留给 lead」清单
+x-01	`src/graphwar_video_writer.rs`（+186/−142，真 OpenH264 编码）	A：Windows RVA 0x343f0/0x34640/0x33e20；真编码 + 真封装	**冲突**：PR 同时改了 `tests/graphwar_video_writer.rs` 的既有断言（`write_video` 返回 `Result` 而非 `Option`、`add_frame` 尺寸、`2×2/4×4` 小帧会被 Cisco 2.4.1 以 native error 5 拒绝）。**在 `tests/` 冻结前提下不可收** ⇒ 见 §186 的「留给 lead」清单
 x-02	`src/game.rs` 的 `pending_destroy` 改 `HashMap<u32,…>` + `drain_due_destroy` 新签名 + 死亡改由整数 TickEvent 提交 + `execute_results` 的 tick 字段改期	A（Windows 0x104530/0x104050/0x103e50、0x11e646 等）	**冲突**：PR 同步改了 `tests/graphwar_game_state_manager.rs`（2 处）、`tests/sim_turns.rs`（4 处）、`tests/live_hits.rs`（2 处）的既有断言。⇒ 本分支**只收 helper/getter**（见 c-09），上述语义块**登记给 lead**
 x-03	`function_history_recorder` 的字段改名（`color→player_id`、`player→soldier_id`）	A	**冲突**：`tests/last_five.rs:263-269` 读 `.color`/`.player` 且读 `COLOR_OFFSET`/`PLAYER_OFFSET`。⇒ 收语义、留旧名（见 r-04）
 x-04	`src/effect_drawer` 的类型名：审核 §3.5.3 指出原版类型名 `EffectData` 留给了**已被证伪的 48 B 模型**，找回来的真 56 B 组用了自造名 `EffectGroup`	—	**登记**：改名会波及 `tests/effect_drawer.rs` 与 `_scaffold/` 的现有类型使用；本分支**只做并回单文件**（§3.3 的硬要求），类型改名留给 lead
 #
-# ---- ⑤ 验收（跑完回填读数，见 `docs/06` §185）----
+# ---- ⑤ 验收（跑完回填读数，见 `docs/06` §186）----
 v-01	cargo test（默认）	master 1875/0/1	—
 v-02	cargo test --features gdext-bindings	master 读数（本条要用同一棵树复测）	—
 v-03	三轴 fire / batch / batch_conv	647 / 647 / 637	—
@@ -95,7 +95,7 @@ v-07	docsec / docrefs	—
 #   x-03 改判 A —— `function_history_recorder` 的 `color→player_id` / `player→soldier_id` 改名**照收**
 #        （`tests/last_five.rs` 是 4 个可改文件之一）。
 #   x-01 仍为 C —— `graphwar_video_writer.rs` 需要改 `tests/graphwar_video_writer.rs`，**不在 4 个文件之内**
-#        ⇒ 本分支**不收**，连同「要改哪 3 处断言」一起留给 lead（见 `docs/06` §185 的遗留清单）。
+#        ⇒ 本分支**不收**，连同「要改哪 3 处断言」一起留给 lead（见 `docs/06` §186 的遗留清单）。
 #
 # ══ ② 号条件的独立验证：已完成（objdump，2026-11-30）══
 # 复跑命令（PE 符号表里 symbol value 是 **section-relative**，`.text` VMA 0x180001000 ⇒ VA = 0x180001000 + value）：
