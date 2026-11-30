@@ -1,0 +1,1328 @@
+{
+  "schema": 1,
+  "scope": "Original Windows EffectDrawer effect_info_event consumer and all four EffectData::new branches; construction only",
+  "grade": "observed-static-instructions-and-data",
+  "specimen": {
+    "repository_relative_path": "gw2/graphwarrust.dll",
+    "sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+    "format": "PE32+ x86-64",
+    "image_base": "0x180000000",
+    "address_convention": "Every address below is an RVA; VA=image_base+RVA. COFF section-1 symbol values require +0x1000."
+  },
+  "reproduce": {
+    "symbols": "objdump -t gw2/graphwarrust.dll",
+    "constructor": "objdump -d -Mintel --start-address=0x1800c7400 --stop-address=0x1800c7f80 gw2/graphwarrust.dll",
+    "pending_consumer": "objdump -d -Mintel --start-address=0x180126610 --stop-address=0x180126800 gw2/graphwarrust.dll",
+    "effect_type_serializer": "objdump -d -Mintel --start-address=0x18018ffa0 --stop-address=0x180190020 gw2/graphwarrust.dll",
+    "raw_file_offsets": "For the fixed specimen, .text file_offset=RVA-0xc00; .rdata file_offset=RVA-0x1c00."
+  },
+  "original_symbols": {
+    "constructor": {
+      "name": "graphwarrust::effect_drawer::EffectData::new",
+      "coff_name": "_ZN12graphwarrust13effect_drawer10EffectData3new17hd607c0a3962e1cabE",
+      "entry_rva": "0xc7400",
+      "next_symbol_rva": "0xc7f80",
+      "normal_return_rva": "0xc7d33",
+      "observed_abi": "RCX=sret EffectData group pointer, XMM1=center_x f64, XMM2=center_y f64, R9B=EffectType u8, fifth argument at entry RSP+0x28=source start_tick u32. The source tick is read at frame RSP+0x1a0 after the prologue."
+    },
+    "step_effect": {
+      "name": "graphwarrust::effect_drawer::EffectDrawer::step_effect",
+      "entry_rva": "0xc7f80"
+    },
+    "ready": {
+      "entry_rva": "0xbf610"
+    },
+    "effect_info_event_closure": {
+      "entry_rva": "0xbfab0",
+      "rust_hash": "hd351c7249eb583f1"
+    },
+    "tick_event_closure": {
+      "entry_rva": "0xbfd00",
+      "rust_hash": "hef88e3aa11b26753"
+    },
+    "process": {
+      "entry_rva": "0xc0040"
+    },
+    "pending_id_predicate": {
+      "entry_rva": "0x126610",
+      "name": "alloc::vec::Vec<T>::retain::{{closure}}",
+      "rust_hash": "hd2ed77417071673c"
+    }
+  },
+  "consumer": {
+    "effect_subscription": {
+      "call_rva": "0xbf88d",
+      "name_rva": "0x14d5270",
+      "name": "effect_info_event",
+      "name_length": 17,
+      "closure_vtable_rva": "0x14d5248",
+      "invoke_pointer_rva": "0x14d5268",
+      "invoke_target_rva": "0xbfab0"
+    },
+    "tick_subscription": {
+      "call_rva": "0xbf923",
+      "name_rva": "0x14d52b0",
+      "name": "tick_event",
+      "name_length": 10
+    },
+    "event_id_enqueue": {
+      "tag_compare_rva": "0xbfb33",
+      "event_discriminant_hex": "800000000000002c",
+      "effect_id_read_rva": "0xbfb4b",
+      "effect_id_event_offset": "0x18",
+      "enqueue_store_rva": "0xbfb63",
+      "meaning": "The ready closure queues a u32 effect ID only; it does not spawn particles immediately."
+    },
+    "process_dispatch_rva": "0xc0438",
+    "manager_record_relative_to_bucket_start": {
+      "stride_bytes": 32,
+      "effect_id": "u32 +0x0",
+      "center_x": "f64 +0x8",
+      "center_y": "f64 +0x10",
+      "source_start_tick": "u32 +0x18",
+      "effect_type": "u8 +0x1c"
+    },
+    "gate": [
+      {
+        "rva": "0x1266db",
+        "meaning": "Effect ID missing from the manager table: return true and retain the pending ID."
+      },
+      {
+        "rva": "0x1266e2",
+        "meaning": "Read source start_tick S from the manager record."
+      },
+      {
+        "rva": "0x1266ef",
+        "bytes": "29 ca 0f 82 c1 00 00 00",
+        "instruction": "sub edx,ecx; jb 0x1801267b8",
+        "meaning": "Unsigned current_tick-S underflows when now<S: retain the ID, do not construct."
+      },
+      {
+        "rva": "0x1266ff",
+        "meaning": "Convert nonnegative age now-S to f64 and divide by 60.0 (constant RVA0x14da1c0)."
+      },
+      {
+        "rva": "0x126724",
+        "bytes": "e8 d7 0c fa ff",
+        "instruction": "call 0x1800c7400",
+        "meaning": "At now>=S, construct from source center, source EffectType and original S."
+      },
+      {
+        "rva": "0x12673a",
+        "bytes": "e8 41 18 fa ff",
+        "instruction": "call 0x1800c7f80",
+        "meaning": "Immediately catch up the newly constructed group with step_effect(now_tick, delta=(now-S)/60)."
+      },
+      {
+        "rva": "0x126784",
+        "meaning": "Insert the caught-up group into the drawer HashMap using the original effect ID."
+      },
+      {
+        "rva": "0x1267b6",
+        "meaning": "Return false so the successfully consumed ID is removed from the pending vector."
+      }
+    ]
+  },
+  "layouts": {
+    "particle_record": {
+      "stride_bytes": 48,
+      "fields": {
+        "0x0": "position_x f64",
+        "0x8": "position_y f64",
+        "0x10": "velocity_x f64",
+        "0x18": "velocity_y f64",
+        "0x20": "particle_start_tick u32",
+        "0x24": "particle_duration_ticks u32",
+        "0x28": "numeric phase u8"
+      },
+      "evidence": "Address arithmetic (index+2*index)<<4 computes stride48. Each branch writes position, two velocity doubles, start tick, duration and phase at these offsets.",
+      "unknown": "The source-level particle type name and any trailing padding are not established."
+    },
+    "effect_data_group": {
+      "observed_storage_bytes": 56,
+      "fields": {
+        "0x0": "Vec capacity usize",
+        "0x8": "Vec particle pointer",
+        "0x10": "Vec particle count usize",
+        "0x18": "center_x f64",
+        "0x20": "center_y f64",
+        "0x28": "source start_tick u32",
+        "0x2c": "raw u32 field, semantic name unresolved",
+        "0x30": "raw u32 field, semantic name unresolved"
+      },
+      "tail_field_store_rva": "0xc7cc1",
+      "tail_field_store_instruction": "mov QWORD PTR [rsi+0x2c],rax",
+      "boundary": "The two raw group fields must not be confused with the per-particle delay/duration fields. This task does not assign draw/expiry semantics to them."
+    }
+  },
+  "effect_type_discriminants": {
+    "serializer_entry_rva": "0x18ffa0",
+    "serializer_jump_table_rva": "0x14e2c0c",
+    "names_rva": "0x14e3e70",
+    "names_bytes_ascii": "ExplosionEffectDeathEffectSparkEffectAshEffect",
+    "mapping": [
+      {
+        "kind": 0,
+        "name": "ExplosionEffect",
+        "serializer_case_rva": "0x18ffbe",
+        "name_rva": "0x14e3e70",
+        "length": 15
+      },
+      {
+        "kind": 1,
+        "name": "DeathEffect",
+        "serializer_case_rva": "0x18ffe5",
+        "name_rva": "0x14e3e7f",
+        "length": 11
+      },
+      {
+        "kind": 2,
+        "name": "SparkEffect",
+        "serializer_case_rva": "0x18ffcd",
+        "name_rva": "0x14e3e8a",
+        "length": 11
+      },
+      {
+        "kind": 3,
+        "name": "AshEffect",
+        "serializer_case_rva": "0x18ffd6",
+        "name_rva": "0x14e3e95",
+        "length": 9
+      }
+    ]
+  },
+  "constructor_dispatch": {
+    "lookup_rva": "0xc7488",
+    "table_rva": "0x14d45f0",
+    "table_entry_format": "4 signed little-endian i32 offsets relative to table RVA",
+    "bytes": "a8 2e bf fe 84 33 bf fe f1 2f bf fe e6 31 bf fe",
+    "targets": [
+      "0xc7498",
+      "0xc7974",
+      "0xc75e1",
+      "0xc77d6"
+    ]
+  },
+  "random": {
+    "thread_rng_rva": "0x4afc20",
+    "standard_f64_sample_rva": "0x67810",
+    "float_conversion_rva": "0x678ef",
+    "float_conversion_bytes": "48 c1 e8 0b f2 48 0f 2a c0 f2 0f 59 05 b0 3c 46 01",
+    "uniform_definition": "U=((next_u64>>11) as f64)*2^-53, so U is in [0,1). The RNG cursor advances two u32 words per f64 draw; cursor-boundary refill is handled by the original routine.",
+    "angle_operation_order": "theta=(U0+U0)*PI, preserving the addsd then mulsd order rather than replacing with U0*(2*PI).",
+    "sincos_rva": "0x13753d0",
+    "sincos_output_order": "The first pointer receives sin(theta), the second cos(theta). Constructor loads these in that order into the low/high lanes; velocity=(sin(theta)*speed,cos(theta)*speed).",
+    "seed_boundary": "The original constructor repeatedly acquires thread_rng and samples its existing thread state. No effect-ID-derived deterministic seed was observed; this evidence does not reproduce the original process RNG seed or per-particle sample values."
+  },
+  "constants": [
+    {
+      "rva": "0x14d45b0",
+      "f64": 3.141592653589793,
+      "bits": "400921fb54442d18",
+      "bytes": "18 2d 44 54 fb 21 09 40",
+      "purpose": "PI"
+    },
+    {
+      "rva": "0x14d45b8",
+      "f64": 0.5,
+      "bits": "3fe0000000000000",
+      "bytes": "00 00 00 00 00 00 e0 3f",
+      "purpose": "Death/Ash speed averaging; Spark position jitter scaling"
+    },
+    {
+      "rva": "0x14d45c0",
+      "f64": 5.0,
+      "bits": "4014000000000000",
+      "bytes": "00 00 00 00 00 00 14 40",
+      "purpose": "Death/Ash speed multiplier"
+    },
+    {
+      "rva": "0x14d45c8",
+      "f64": 1.0,
+      "bits": "3ff0000000000000",
+      "bytes": "00 00 00 00 00 00 f0 3f",
+      "purpose": "Death/Ash speed additive term"
+    },
+    {
+      "rva": "0x14d45d0",
+      "f64": 2.0,
+      "bits": "4000000000000000",
+      "bytes": "00 00 00 00 00 00 00 40",
+      "purpose": "Spark speed additive term"
+    },
+    {
+      "rva": "0x14d45d8",
+      "f64": -0.5,
+      "bits": "bfe0000000000000",
+      "bytes": "00 00 00 00 00 00 e0 bf",
+      "purpose": "Spark position jitter centering"
+    },
+    {
+      "rva": "0x14d45e0",
+      "f64": 7.5,
+      "bits": "401e000000000000",
+      "bytes": "00 00 00 00 00 00 1e 40",
+      "purpose": "Explosion phase1 speed multiplier"
+    },
+    {
+      "rva": "0x14d45e8",
+      "f64": 3.0,
+      "bits": "4008000000000000",
+      "bytes": "00 00 00 00 00 00 08 40",
+      "purpose": "Explosion phase0 speed multiplier"
+    },
+    {
+      "rva": "0x14da1c0",
+      "f64": 60.0,
+      "bits": "404e000000000000",
+      "bytes": "00 00 00 00 00 00 4e 40",
+      "purpose": "Late-event age tick-to-seconds divisor"
+    },
+    {
+      "rva": "0x14cb5b0",
+      "f64": 1.1102230246251565e-16,
+      "bits": "3ca0000000000000",
+      "bytes": "00 00 00 00 00 00 a0 3c",
+      "purpose": "2^-53 Standard f64 scale"
+    }
+  ],
+  "types": [
+    {
+      "kind": 0,
+      "name": "ExplosionEffect",
+      "branch_rva": "0xc7498",
+      "total_particles": 80,
+      "group_fields": {
+        "0x2c": 10,
+        "0x30": 15,
+        "constant_load_rva": "0xc7cb7",
+        "bytes": "48 b8 0a 00 00 00 0f 00 00 00"
+      },
+      "particle_groups_in_append_order": [
+        {
+          "count": 64,
+          "start_delay_ticks": 10,
+          "duration_ticks": 15,
+          "phase": 1,
+          "position": "(center_x,center_y)",
+          "random_draw_order": [
+            "U0=angle",
+            "U1=speed"
+          ],
+          "random_call_sites_rva": [
+            "0xc754d",
+            "0xc757b"
+          ],
+          "speed_operation_order": [
+            "speed=U1*7.5"
+          ],
+          "speed_range": "[0,7.5)",
+          "velocity": "(sin(theta)*speed,cos(theta)*speed)",
+          "angle_speed_arithmetic_rva": [
+            "0xc7597",
+            "0xc759c",
+            "0xc75a1"
+          ],
+          "sincos_call_rva": "0xc75b1",
+          "velocity_scale_rva": "0xc74f5",
+          "position_velocity_store_rva": "0xc7507",
+          "start_tick_store_rva": "0xc7519",
+          "delay_count_anchor": {
+            "rva": "0xc74b3",
+            "bytes": "8d 6a 0a 41 bd 40 00 00 00"
+          },
+          "duration_phase_anchor": {
+            "rva": "0xc751d",
+            "bytes": "c7 44 08 24 0f 00 00 00 c6 44 08 28 01"
+          }
+        },
+        {
+          "count": 16,
+          "start_delay_ticks": 10,
+          "duration_ticks": 15,
+          "phase": 0,
+          "position": "(center_x,center_y)",
+          "random_draw_order": [
+            "U0=angle",
+            "U1=speed"
+          ],
+          "random_call_sites_rva": [
+            "0xc7bcd",
+            "0xc7bfb"
+          ],
+          "speed_operation_order": [
+            "speed=U1*3.0"
+          ],
+          "speed_range": "[0,3)",
+          "velocity": "(sin(theta)*speed,cos(theta)*speed)",
+          "angle_speed_arithmetic_rva": [
+            "0xc7c17",
+            "0xc7c1c",
+            "0xc7c21"
+          ],
+          "sincos_call_rva": "0xc7c31",
+          "velocity_scale_rva": "0xc7b75",
+          "position_velocity_store_rva": "0xc7b87",
+          "start_tick_store_rva": "0xc7b99",
+          "count_anchor": {
+            "rva": "0xc7b42",
+            "bytes": "41 bd 10 00 00 00"
+          },
+          "duration_phase_anchor": {
+            "rva": "0xc7b9d",
+            "bytes": "c7 44 08 24 0f 00 00 00 c6 44 08 28 00"
+          }
+        }
+      ]
+    },
+    {
+      "kind": 1,
+      "name": "DeathEffect",
+      "branch_rva": "0xc7974",
+      "total_particles": 64,
+      "group_fields": {
+        "0x2c": 610,
+        "0x30": 60,
+        "constant_load_rva": "0xc7b33",
+        "bytes": "48 b8 62 02 00 00 3c 00 00 00"
+      },
+      "particle_groups_in_append_order": [
+        {
+          "count": 64,
+          "start_delay_ticks": 8,
+          "duration_ticks": 60,
+          "phase": 2,
+          "position": "(center_x,center_y)",
+          "random_draw_order": [
+            "U0=angle",
+            "U1=speed component1",
+            "U2=speed component2"
+          ],
+          "random_call_sites_rva": [
+            "0xc7a3d",
+            "0xc7a75",
+            "0xc7aa3"
+          ],
+          "speed_operation_order": [
+            "speed=U1+U2",
+            "speed*=0.5",
+            "speed*=5.0",
+            "speed+=1.0"
+          ],
+          "speed_distribution": "Sum of two independent Standard uniforms, averaged and scaled: triangular on [1,6), not a uniform speed draw.",
+          "velocity": "(sin(theta)*speed,cos(theta)*speed)",
+          "angle_arithmetic_rva": [
+            "0xc7a59",
+            "0xc7a5e"
+          ],
+          "speed_arithmetic_rva": [
+            "0xc7abf",
+            "0xc7ac4",
+            "0xc7ac9",
+            "0xc7ace"
+          ],
+          "sincos_call_rva": "0xc7ade",
+          "velocity_scale_rva": "0xc79e5",
+          "position_velocity_store_rva": "0xc79f7",
+          "start_tick_store_rva": "0xc7a09",
+          "delay_count_anchor": {
+            "rva": "0xc798f",
+            "bytes": "8d 6a 08 41 bd 40 00 00 00"
+          },
+          "duration_phase_anchor": {
+            "rva": "0xc7a0d",
+            "bytes": "c7 44 08 24 3c 00 00 00 c6 44 08 28 02"
+          }
+        }
+      ]
+    },
+    {
+      "kind": 2,
+      "name": "SparkEffect",
+      "branch_rva": "0xc75e1",
+      "total_particles": 96,
+      "group_fields": {
+        "0x2c": 15,
+        "0x30": 30,
+        "constant_load_rva": "0xc7c86",
+        "bytes": "48 b8 0f 00 00 00 1e 00 00 00"
+      },
+      "particle_groups_in_append_order": [
+        {
+          "count": 96,
+          "start_delay_ticks": 20,
+          "duration_ticks": 30,
+          "phase": 4,
+          "position": "(center_x+jitter_x,center_y+jitter_y)",
+          "random_draw_order": [
+            "U0=angle",
+            "U1=speed",
+            "U2=jitter_x",
+            "U3=jitter_y"
+          ],
+          "random_call_sites_rva": [
+            "0xc76e1",
+            "0xc770f",
+            "0xc776f",
+            "0xc779d"
+          ],
+          "speed_operation_order": [
+            "speed=U1+U1",
+            "speed+=2.0"
+          ],
+          "speed_range": "[2,4)",
+          "jitter_operation_order_per_axis": [
+            "jitter=U_axis+(-0.5)",
+            "jitter=jitter+jitter",
+            "jitter*=0.5",
+            "jitter*=0.5"
+          ],
+          "jitter_range_per_axis": "[-0.25,0.25)",
+          "position_jitter_arithmetic_rva": [
+            "0xc765a",
+            "0xc765f",
+            "0xc7664",
+            "0xc7669",
+            "0xc766e",
+            "0xc7673",
+            "0xc7678",
+            "0xc767d",
+            "0xc7682",
+            "0xc7687"
+          ],
+          "velocity": "(sin(theta)*speed,cos(theta)*speed)",
+          "angle_speed_arithmetic_rva": [
+            "0xc772b",
+            "0xc7730",
+            "0xc7735",
+            "0xc773a"
+          ],
+          "sincos_call_rva": "0xc774a",
+          "velocity_scale_rva": "0xc7655",
+          "position_velocity_store_rva": "0xc7699",
+          "start_tick_store_rva": "0xc76ad",
+          "delay_count_anchor": {
+            "rva": "0xc75fc",
+            "bytes": "8d 6a 14 41 bd 60 00 00 00"
+          },
+          "duration_phase_anchor": {
+            "rva": "0xc76b1",
+            "bytes": "c7 44 08 24 1e 00 00 00 c6 44 08 28 04"
+          }
+        }
+      ]
+    },
+    {
+      "kind": 3,
+      "name": "AshEffect",
+      "branch_rva": "0xc77d6",
+      "total_particles": 64,
+      "group_fields": {
+        "0x2c": 610,
+        "0x30": 60,
+        "constant_load_rva": "0xc7b33",
+        "bytes": "48 b8 62 02 00 00 3c 00 00 00"
+      },
+      "particle_groups_in_append_order": [
+        {
+          "count": 64,
+          "start_delay_ticks": 8,
+          "duration_ticks": 60,
+          "phase": 5,
+          "position": "(center_x,center_y)",
+          "random_draw_order": [
+            "U0=angle",
+            "U1=speed component1",
+            "U2=speed component2"
+          ],
+          "random_call_sites_rva": [
+            "0xc789d",
+            "0xc78d5",
+            "0xc7903"
+          ],
+          "speed_operation_order": [
+            "speed=U1+U2",
+            "speed*=0.5",
+            "speed*=5.0",
+            "speed+=1.0"
+          ],
+          "speed_distribution": "Sum of two independent Standard uniforms, averaged and scaled: triangular on [1,6), not a uniform speed draw.",
+          "velocity": "(sin(theta)*speed,cos(theta)*speed)",
+          "angle_arithmetic_rva": [
+            "0xc78b9",
+            "0xc78be"
+          ],
+          "speed_arithmetic_rva": [
+            "0xc791f",
+            "0xc7924",
+            "0xc7929",
+            "0xc792e"
+          ],
+          "sincos_call_rva": "0xc793e",
+          "velocity_scale_rva": "0xc7845",
+          "position_velocity_store_rva": "0xc7857",
+          "start_tick_store_rva": "0xc7869",
+          "delay_count_anchor": {
+            "rva": "0xc77f1",
+            "bytes": "8d 6a 08 41 bd 40 00 00 00"
+          },
+          "duration_phase_anchor": {
+            "rva": "0xc786d",
+            "bytes": "c7 44 08 24 3c 00 00 00 c6 44 08 28 05"
+          }
+        }
+      ]
+    }
+  ],
+  "unresolved_and_limits": [
+    "Group raw u32 fields +0x2c and +0x30 are recorded exactly; their source names and exact center-flash/draw/expiry semantics were not traced in this construction task.",
+    "Only numeric particle phases are asserted. Detailed polygon/line endpoint drawing and collision-step behavior are outside this fixture.",
+    "Native constructor counts/fields/canaries and eight fixed-uniform cases are now verified in native_constructor_probe. Actual original RNG-seed replay, mixed-uniform draw-order runtime tests and complete rendering were not performed; draw order still rests on the recorded call instructions.",
+    "Adapter visible effect IDs at source tick S do not prove original particles are pixel-identical; construction starts at S but particle start ticks include the recorded delays.",
+    "The original thread RNG seed and its process-wide sample interleaving are unknown; do not claim effect-ID-seeded determinism or bitwise particle identity from this fixture."
+  ],
+  "native_constructor_probe": {
+    "grade": "observed-native-constructor-execution-with-controlled-random-inputs",
+    "input": {
+      "center_x": 1.25,
+      "center_y": -2.5,
+      "source_start_tick": 1000
+    },
+    "sret_canaries": {
+      "before_bytes": 32,
+      "group_storage_bytes": 56,
+      "after_bytes": 32,
+      "fill_hex": "a5"
+    },
+    "unmodified_branch_checks": [
+      {
+        "kind": 0,
+        "metadata": {
+          "particle_count": 80,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 10,
+          "raw_group_30": 15,
+          "canaries_intact": true
+        },
+        "phase_counts": {
+          "0": 16,
+          "1": 64
+        }
+      },
+      {
+        "kind": 1,
+        "metadata": {
+          "particle_count": 64,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 610,
+          "raw_group_30": 60,
+          "canaries_intact": true
+        },
+        "phase_counts": {
+          "2": 64
+        }
+      },
+      {
+        "kind": 2,
+        "metadata": {
+          "particle_count": 96,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 15,
+          "raw_group_30": 30,
+          "canaries_intact": true
+        },
+        "phase_counts": {
+          "4": 96
+        }
+      },
+      {
+        "kind": 3,
+        "metadata": {
+          "particle_count": 64,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 610,
+          "raw_group_30": 60,
+          "canaries_intact": true
+        },
+        "phase_counts": {
+          "5": 64
+        }
+      }
+    ],
+    "controlled_uniform_cases": [
+      {
+        "kind": 0,
+        "uniform": 0.25,
+        "metadata": {
+          "particle_count": 80,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 10,
+          "raw_group_30": 15,
+          "canaries_intact": true
+        },
+        "particles_sha256_without_padding": "ec87c10f4cbbca49cb7cc58f9f23620a34962e43de1398ce2c51c37fa2513707",
+        "first_particle_per_group": [
+          {
+            "index": 0,
+            "particle": {
+              "x_bits": "3ff4000000000000",
+              "y_bits": "c004000000000000",
+              "vx_bits": "3ffe000000000000",
+              "vy_bits": "3ca08ba000000000",
+              "start_tick": 1010,
+              "duration_ticks": 15,
+              "phase": 1
+            }
+          },
+          {
+            "index": 64,
+            "particle": {
+              "x_bits": "3ff4000000000000",
+              "y_bits": "c004000000000000",
+              "vx_bits": "3fe8000000000000",
+              "vy_bits": "3c8a790000000000",
+              "start_tick": 1010,
+              "duration_ticks": 15,
+              "phase": 0
+            }
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "uniform": 0.25,
+        "metadata": {
+          "particle_count": 64,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 610,
+          "raw_group_30": 60,
+          "canaries_intact": true
+        },
+        "particles_sha256_without_padding": "205b57623365bae1f721fffcac07cedf956489979c6ac7925fe158000f9e797e",
+        "first_particle_per_group": [
+          {
+            "index": 0,
+            "particle": {
+              "x_bits": "3ff4000000000000",
+              "y_bits": "c004000000000000",
+              "vx_bits": "4002000000000000",
+              "vy_bits": "3ca3dac000000000",
+              "start_tick": 1008,
+              "duration_ticks": 60,
+              "phase": 2
+            }
+          }
+        ]
+      },
+      {
+        "kind": 2,
+        "uniform": 0.25,
+        "metadata": {
+          "particle_count": 96,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 15,
+          "raw_group_30": 30,
+          "canaries_intact": true
+        },
+        "particles_sha256_without_padding": "2fc4873e89d3c0f509dfe8964d7b7e719969557729870903de09c76de2955ed7",
+        "first_particle_per_group": [
+          {
+            "index": 0,
+            "particle": {
+              "x_bits": "3ff2000000000000",
+              "y_bits": "c005000000000000",
+              "vx_bits": "4004000000000000",
+              "vy_bits": "3ca60f8000000000",
+              "start_tick": 1020,
+              "duration_ticks": 30,
+              "phase": 4
+            }
+          }
+        ]
+      },
+      {
+        "kind": 3,
+        "uniform": 0.25,
+        "metadata": {
+          "particle_count": 64,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 610,
+          "raw_group_30": 60,
+          "canaries_intact": true
+        },
+        "particles_sha256_without_padding": "c59ba0e1b168d903e10d31477d9b53eb333dc0e971f4b8286147e7ef4630f7c0",
+        "first_particle_per_group": [
+          {
+            "index": 0,
+            "particle": {
+              "x_bits": "3ff4000000000000",
+              "y_bits": "c004000000000000",
+              "vx_bits": "4002000000000000",
+              "vy_bits": "3ca3dac000000000",
+              "start_tick": 1008,
+              "duration_ticks": 60,
+              "phase": 5
+            }
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "uniform": 0.75,
+        "metadata": {
+          "particle_count": 80,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 10,
+          "raw_group_30": 15,
+          "canaries_intact": true
+        },
+        "particles_sha256_without_padding": "6a0e11db51e0ef2f92ca5a15554d1646bdd0d7f05f028712a2eaf991801cef5a",
+        "first_particle_per_group": [
+          {
+            "index": 0,
+            "particle": {
+              "x_bits": "3ff4000000000000",
+              "y_bits": "c004000000000000",
+              "vx_bits": "c016800000000000",
+              "vy_bits": "bcd29d1400000000",
+              "start_tick": 1010,
+              "duration_ticks": 15,
+              "phase": 1
+            }
+          },
+          {
+            "index": 64,
+            "particle": {
+              "x_bits": "3ff4000000000000",
+              "y_bits": "c004000000000000",
+              "vx_bits": "c002000000000000",
+              "vy_bits": "bcbdc82000000000",
+              "start_tick": 1010,
+              "duration_ticks": 15,
+              "phase": 0
+            }
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "uniform": 0.75,
+        "metadata": {
+          "particle_count": 64,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 610,
+          "raw_group_30": 60,
+          "canaries_intact": true
+        },
+        "particles_sha256_without_padding": "f88c47394211a13360d3d9e77407dae1816ef0781fa009c0fc14f87fe235a87c",
+        "first_particle_per_group": [
+          {
+            "index": 0,
+            "particle": {
+              "x_bits": "3ff4000000000000",
+              "y_bits": "c004000000000000",
+              "vx_bits": "c013000000000000",
+              "vy_bits": "bccf6fb000000000",
+              "start_tick": 1008,
+              "duration_ticks": 60,
+              "phase": 2
+            }
+          }
+        ]
+      },
+      {
+        "kind": 2,
+        "uniform": 0.75,
+        "metadata": {
+          "particle_count": 96,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 15,
+          "raw_group_30": 30,
+          "canaries_intact": true
+        },
+        "particles_sha256_without_padding": "92b9858ee3654b0b4b204968f23b6b642ac42f2e1dced554b545e01bfad13125",
+        "first_particle_per_group": [
+          {
+            "index": 0,
+            "particle": {
+              "x_bits": "3ff6000000000000",
+              "y_bits": "c003000000000000",
+              "vx_bits": "c00c000000000000",
+              "vy_bits": "bcc729e000000000",
+              "start_tick": 1020,
+              "duration_ticks": 30,
+              "phase": 4
+            }
+          }
+        ]
+      },
+      {
+        "kind": 3,
+        "uniform": 0.75,
+        "metadata": {
+          "particle_count": 64,
+          "center_x_bits": "3ff4000000000000",
+          "center_y_bits": "c004000000000000",
+          "source_tick": 1000,
+          "raw_group_2c": 610,
+          "raw_group_30": 60,
+          "canaries_intact": true
+        },
+        "particles_sha256_without_padding": "aef96a2576c381b0cc0f42c171912dae0a63e64908bdeffe8e2c6336c5af0870",
+        "first_particle_per_group": [
+          {
+            "index": 0,
+            "particle": {
+              "x_bits": "3ff4000000000000",
+              "y_bits": "c004000000000000",
+              "vx_bits": "c013000000000000",
+              "vy_bits": "bccf6fb000000000",
+              "start_tick": 1008,
+              "duration_ticks": 60,
+              "phase": 5
+            }
+          }
+        ]
+      }
+    ],
+    "hash_encoding": "SHA256 of each particle x,y,vx,vy f64 LE bits, start_tick/duration u32 LE and phase u8; 41 bytes per particle, padding excluded",
+    "expected_value_boundary": "Arithmetic is independently transcribed from the recorded instructions. Trigonometric expected values use the original sincos function with a separate ABI-positive-control call. No pixel or original RNG-seed parity is claimed.",
+    "sample_f64_memory_restored": true,
+    "disk_sha256_after": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+    "reproduce_command": "python -I -X utf8 tools/windows_effect_probe.py --sample gw2/graphwarrust.dll --fixture fixtures/windows_effect_construction.json"
+  },
+  "drawing_appendix": {
+    "schema": 1,
+    "grade": "observed-static-instructions-and-data; all byte anchors checked against the original Windows specimen; no native draw or renderer execution",
+    "scope": "Original Windows phase1 triangle, phase4/5 lines, draw time gates, and group retention. This appendix supplements construction-only scope and unresolved statements above without changing any earlier facts or native_constructor_probe values.",
+    "address_convention": "RVA throughout; objdump VA=0x180000000+RVA; COFF section-1 symbol value+0x1000=RVA.",
+    "original_symbols": {
+      "draw": {
+        "name": "<graphwarrust::effect_drawer::EffectDrawer as godot_core::gen::classes::control::re_export::IControl>::draw",
+        "coff_name": "_ZN116_$LT$graphwarrust..effect_drawer..EffectDrawer$u20$as$u20$godot_core..gen..classes..control..re_export..IControl$GT$4draw17h55ba7aadb557d353E",
+        "entry_rva": "0xbe460",
+        "normal_return_rva": "0xbf338",
+        "next_symbol_rva": "0xbf550"
+      },
+      "normalise": {
+        "name": "vector2d::Vector2D<f64>::normalise",
+        "coff_name": "_ZN8vector2d19Vector2D$LT$f64$GT$9normalise17h68a590654c0f578aE",
+        "entry_rva": "0x624d00",
+        "return_rva": "0x624d5d"
+      },
+      "group_retain": {
+        "name": "hashbrown::map::HashMap<K,V,S,A>::retain; effect-group predicate inlined",
+        "coff_name": "_ZN9hashbrown3map28HashMap$LT$K$C$V$C$S$C$A$GT$6retain17h18e70761018650c5E",
+        "entry_rva": "0xf8100",
+        "return_rva": "0xf8273",
+        "call_from_process_rva": "0xc0546"
+      },
+      "draw_polygon_full": {
+        "coff_name": "_ZN10godot_core3gen7classes11canvas_item9re_export10CanvasItem17draw_polygon_full17h5359491e62d49093E",
+        "entry_rva": "0x70e540",
+        "call_rva": "0xbecb4"
+      },
+      "draw_line_full": {
+        "coff_name": "_ZN10godot_core3gen7classes11canvas_item9re_export10CanvasItem14draw_line_full17h62163c05ea881f0dE",
+        "entry_rva": "0x70c1d0",
+        "call_rvas": ["0xbf037", "0xbf167"]
+      }
+    },
+    "dispatch": {
+      "rva": "0x14d4414",
+      "bytes": "ac a4 be fe 8c a5 be fe 6c a9 be fe 3c aa be fe 0c ab be fe 3c ac be fe 6c ad be fe",
+      "encoding": "7 little-endian signed i32 offsets relative to table RVA",
+      "targets_by_phase_0_through_6": ["0xbe8c0", "0xbe9a0", "0xbed80", "0xbee50", "0xbef20", "0xbf050", "0xbf180"]
+    },
+    "notation_and_numeric_rules": {
+      "group": "C=(root+0x18 f64,root+0x20 f64); S=root+0x28 u32; G2c=root+0x2c u32; G30=root+0x30 u32.",
+      "particle": "P=(particle+0x0 f64,particle+0x8 f64); V=(particle+0x10 f64,particle+0x18 f64); T=particle+0x20 u32; D=particle+0x24 u32; phase=particle+0x28 u8.",
+      "now": "draw obtains current tick from provider+0x58 at RVA0xbe7cc, saved at frame RSP+0x4c; process uses provider+0x58 at RVA0xc0531.",
+      "precision": "Each f64 mul/add/sub/div and each f32 conversion/mul/add/sub/div is a separate SSE operation. No fused multiply-add, reciprocal normalization, hypot scaling, or early coordinate narrowing is present. Preserve the original operation order.",
+      "negative": "Triangle perpendicular coordinates negate the f64 sign bit using XOR 0x8000000000000000, including signed zero.",
+      "maxss_zero": "MAXSS(value,+0.0f32) at the recorded sites returns +0 for a NaN or an equal zero input; finite positive values remain unchanged.",
+      "normalise_operation_order": [
+        "xx=f64(x*x)",
+        "yy=f64(y*y)",
+        "q=f64(yy+xx)",
+        "z=(q==0.0)",
+        "m=sqrt_f64(q)",
+        "divided=(f64(x/m),f64(y/m))",
+        "return z ? original_input_(x,y) : divided"
+      ],
+      "normalise_zero_boundary": "The original executes sqrt and division before masking the result. When the computed squared length equals zero, it returns the original input bits, including signed zeros or nonzero subnormals whose squares underflowed to zero. It does not replace the input with an arbitrary direction."
+    },
+    "particle_draw_gate": {
+      "formula": "skip iff wrapping_u32(T+D) < now (unsigned comparison)",
+      "equality": "The expiry test alone allows now==wrapping(T+D).",
+      "phase1_gate_rva": "0xbe9a0",
+      "phase4_gate_rva": "0xbef20",
+      "phase5_gate_rva": "0xbf050",
+      "future_start": "No now<T skip exists in these draw branches. Provided the expiry gate passes, phase1 uses initial alpha0.9 when now<=T; phase4/5 draw their line using distance alpha regardless of now relative to T. The previously established source-event gate now>=S in pending_id_predicate remains separate.",
+      "randomness": "No random-number sample or trigonometric call occurs in these original draw branches. Triangle direction depends on displacement P-C; line direction depends on current V."
+    },
+    "phase1_triangle": {
+      "case_entry_rva": "0xbe9a0",
+      "formula": [
+        "dx=f64(P.x-C.x); dy=f64(P.y-C.y)",
+        "L=N(sign_flip(dy),dx)",
+        "R=N(dy,sign_flip(dx))",
+        "Lscaled=(f64(L.x*0.2f64),f64(L.y*0.2f64))",
+        "Rscaled=(f64(R.x*0.2f64),f64(R.y*0.2f64))",
+        "vertex0=(f32(P.x),f32(P.y))",
+        "vertex1=(f32(f64(Lscaled.x+C.x)),f32(f64(Lscaled.y+C.y)))",
+        "vertex2=(f32(f64(C.x+Rscaled.x)),f32(f64(C.y+Rscaled.y)))"
+      ],
+      "orientation_evidence": "RVA0xbe9c8 loads group center from bucket_cursor-0x20. RVA0xbe9e9 loads P and subtracts C. Calls N(-dy,dx) at0xbea15 and N(dy,-dx) at0xbea40, each followed by f64 multiplication by0.2. The two base vertices are centered on C, not on P, and do not use particle velocity.",
+      "packed_array_append_order": [
+        "vertex0 at push_back0xbea78; cvtpd2ps0xbea58",
+        "vertex1 at push_back0xbeaa2; addpd0xbea7d then cvtpd2ps0xbea82",
+        "vertex2 at push_back0xbeacc; addpd0xbeaa7 then cvtpd2ps0xbeaac"
+      ],
+      "alpha_operation_order": [
+        "a=0.9f32",
+        "subtract now-T in u32; on borrow or zero retain initial a",
+        "otherwise elapsed_f=f32(zero_extended_u32(now-T)); duration_f=f32(zero_extended_u32(D))",
+        "fraction=f32(elapsed_f/duration_f)",
+        "remaining=f32(1.0f32-fraction)",
+        "a=MAXSS(f32(remaining*0.9f32),+0.0f32)"
+      ],
+      "alpha_evidence_rva": "0xbeae8..0xbeb27",
+      "alpha_boundary": "There is no additional division by0.9 in the Windows phase1 branch. D=0 with now>T cannot pass the ordinary non-wrapping expiry gate; no invented duration guard is added here.",
+      "colors_in_vertex_order": [
+        {"rgba_f32": [1.0, 0.8, 0.0, "a"], "rgb_bits": ["3f800000", "3f4ccccd", "00000000"], "push_back_rva": "0xbeb5e"},
+        {"rgba_f32": [1.0, 0.3, 0.0, "a"], "rgb_bits": ["3f800000", "3e99999a", "00000000"], "push_back_rva": "0xbeb95"},
+        {"rgba_f32": [1.0, 0.3, 0.0, "a"], "rgb_bits": ["3f800000", "3e99999a", "00000000"], "push_back_rva": "0xbebcc"}
+      ],
+      "draw_call_rva": "0xbecb4",
+      "degenerate_case": "When P==C with finite coordinates, N returns signed zero perpendiculars and the base vertices coincide with C. No fallback angle or randomized triangle is generated."
+    },
+    "phase4_and_phase5_lines": {
+      "case_entry_rvas": {"4": "0xbef20", "5": "0xbf050"},
+      "formula": [
+        "U=N(V.x,V.y)",
+        "offset_x=f64(U.x*0.2f64); offset_y=f64(U.y*0.2f64)",
+        "end_x=f64(offset_x+P.x); end_y=f64(offset_y+P.y)",
+        "from=(f32(P.x),f32(P.y))",
+        "to=(f32(end_x),f32(end_y))"
+      ],
+      "normalise_call_rvas": ["0xbefb5", "0xbf0e5"],
+      "arithmetic_and_narrowing": "The FROM position narrows separately using cvtsd2ss. Offset and endpoint addition remain f64, then TO narrows with cvtsd2ss. A normalized speed is used only for the endpoint; the stored velocity is not changed by draw.",
+      "alpha_operation_order": [
+        "dx=f64(P.x-C.x); dy=f64(P.y-C.y)",
+        "xx=f64(dx*dx); yy=f64(dy*dy)",
+        "distance2=f64(yy+xx)",
+        "candidate=MAXSS(f32(2.0f32-f32(distance2)),+0.0f32)",
+        "a=(distance2 > f64_bits_0x3ff0000010000000) ? candidate : 1.0f32"
+      ],
+      "alpha_evidence_rvas": ["0xbef48..0xbef91", "0xbf078..0xbf0c1"],
+      "alpha_boundary": "The threshold is1.0000000596046448 (1+2^-24) in f64, not1.0. UCOMISD/JA selects candidate only for ordered greater-than; an unordered NaN comparison selects1.0. Distance is squared displacement from the group center, not speed, Euclidean distance, or elapsed time.",
+      "color_rgba_f32": [0.9, 0.6, 0.1, "a"],
+      "color_rgb_bits": ["3f666666", "3f19999a", "3dcccccd"],
+      "width_f32": -1.0,
+      "width_bits": "bf800000",
+      "antialiased": false,
+      "draw_call_rvas": ["0xbf037", "0xbf167"],
+      "godot_argument_verification": "CanvasItem::draw_line_full0x70c1d0 captures XMM1/XMM2 as FROM.x/FROM.y, XMM3/entry_stack+0x28 as TO.x/TO.y; marshals these as two Vector2<f32> at0x70c433..0x70c450. Entry_stack+0x30 is Color*, +0x38 widthf32, +0x40 antialiasedbool.",
+      "zero_velocity": "When computed velocity squared length is zero, N returns the original V. Exactly zero V gives a zero-length line; otherwise the endpoint is P+V*0.2 in the underflow case. No fallback velocity or random direction is present."
+    },
+    "group_tail_fields": {
+      "observed_usage": "In the inlined retain predicate0xf81ac, group+0x2c, sourceS+0x28, and group+0x30 are added into ECX; JA keeps the group only when that u32 result is greater than current tick.",
+      "keep_formula": "G2c.wrapping_add(S).wrapping_add(G30) > now",
+      "drop_formula": "wrapping_u32(G2c+S+G30) <= now",
+      "wrap_boundary": "ECX additions wrap modulo2^32; compare is unsigned. This is an absolute wrapped deadline comparison, not a wrap-aware elapsed-time test or saturating sum.",
+      "group_offsets_relative_to_bucket_cursor": {"group_root": "cursor-0x38", "sourceS": "cursor-0x10", "G2c": "cursor-0xc", "G30": "cursor-0x8"},
+      "ordinary_nonwrapping_deadlines_from_existing_constructor": [
+        {"kind": 0, "name": "ExplosionEffect", "deadline": "S+25", "keep": "now<S+25"},
+        {"kind": 1, "name": "DeathEffect", "deadline": "S+670", "keep": "now<S+670"},
+        {"kind": 2, "name": "SparkEffect", "deadline": "S+45", "keep": "now<S+45"},
+        {"kind": 3, "name": "AshEffect", "deadline": "S+670", "keep": "now<S+670"}
+      ],
+      "particle_count": "Retain never reads root+0x10 length. Dropped entries are removed from the HashMap before the Vec capacity check0xf8235. Capacity only controls whether deallocation of cap*48 bytes at alignment8 is necessary; empty groups are not automatically removed earlier.",
+      "process_call_gate": "At0xc0523 the process calls retain only when provider DWORD+0x40==1000000000; now is read at provider+0x58. The source meaning of provider+0x40 is not assigned here. Pending-event consumption precedes this call, so a newly inserted group can be removed in the same process invocation.",
+      "center_flash_finding": "The complete draw0xbe460..0xbf550 was inspected. Its group reads are particle length(root+0x10), particle pointer(root+0x8), and center(root+0x18/+0x20). It does not read root+0x28/+0x2c/+0x30 and performs no additional per-group center-circle/flash draw outside the seven particle phase branches. No center-flash radius, alpha, duration, or independent gate is justified by this Windows draw.",
+      "unresolved": "Individual source-level names/meanings of G2c and G30 remain unknown: retention uses their sum symmetrically. Assigning G2c as flash_duration and G30 as particle_duration would exceed this evidence. A center-flash elsewhere in another class is not established or excluded by this narrow investigation."
+    },
+    "constants": [
+      {"rva": "0x14d43b0", "bytes": "00 00 00 00 00 00 00 80 00 00 00 00 00 00 00 80", "f64_lane_bits": ["8000000000000000", "8000000000000000"], "purpose": "perpendicular sign-bit XOR mask"},
+      {"rva": "0x14d43c0", "bytes": "9a 99 99 99 99 99 c9 3f 9a 99 99 99 99 99 c9 3f", "f64_lane_bits": ["3fc999999999999a", "3fc999999999999a"], "value_each": 0.2, "purpose": "triangle half-base offset"},
+      {"rva": "0x14d4398", "bytes": "9a 99 99 99 99 99 c9 3f", "bits": "3fc999999999999a", "f64": 0.2, "purpose": "line direction offset length"},
+      {"rva": "0x14d43d0", "bytes": "66 66 66 3f", "bits": "3f666666", "f32": 0.9, "purpose": "phase1 alpha initial value and multiplier"},
+      {"rva": "0x14d4364", "bytes": "00 00 80 3f", "bits": "3f800000", "f32": 1.0, "purpose": "alpha subtraction minuend and near-center line alpha"},
+      {"rva": "0x14d4388", "bytes": "00 00 00 10 00 00 f0 3f", "bits": "3ff0000010000000", "f64": 1.0000000596046448, "purpose": "line squared-distance ordered-greater threshold"},
+      {"rva": "0x14d4390", "bytes": "00 00 00 40", "bits": "40000000", "f32": 2.0, "purpose": "line alpha subtraction minuend"},
+      {"rva": "0x14d43a0", "bytes": "66 66 66 3f 9a 99 19 3f", "f32_lane_bits": ["3f666666", "3f19999a"], "values": [0.9, 0.6], "purpose": "line red/green"},
+      {"rva": "0x14d43e0", "bytes": "00 00 80 3f cd cc 4c 3f", "f32_lane_bits": ["3f800000", "3f4ccccd"], "values": [1.0, 0.8], "purpose": "triangle vertex0 red/green"},
+      {"rva": "0x14d43f0", "bytes": "00 00 80 3f 9a 99 99 3e", "f32_lane_bits": ["3f800000", "3e99999a"], "values": [1.0, 0.3], "purpose": "triangle vertices1/2 red/green"},
+      {"instruction_rvas": ["0xbf005", "0xbf135"], "immediate_bits": "3dcccccd", "f32": 0.1, "purpose": "line blue immediate; included in endpoint/color anchors below"},
+      {"instruction_rvas": ["0xbf029", "0xbf159"], "immediate_bits": "bf800000", "f32": -1.0, "purpose": "line width immediate; included in endpoint/color anchors below"}
+    ],
+    "byte_anchors": [
+      {"rva": "0xbe889", "bytes": "48 8b 41 d8 48 85 c0 74 8e 48 8b 8c 24 d0 00 00 00 4c 8b 71 d0 48 c1 e0 04", "meaning": "group length/pointer only; empty group skips to next HashMap bucket"},
+      {"rva": "0xbe9a0", "bytes": "45 8b 7c 3e 20 41 8b 44 3e 24 48 89 c3 44 01 f8 3b 44 24 4c 0f 82 96 08 00 00", "meaning": "phase1 unsigned wrapping expiry gate"},
+      {"rva": "0xbe9c0", "bytes": "48 8b 84 24 d0 00 00 00 66 44 0f 10 70 e0", "meaning": "center from bucket cursor-0x20 = root+0x18"},
+      {"rva": "0xbe9e9", "bytes": "66 45 0f 10 1c 3e 66 45 0f 28 cb 66 45 0f 5c ce 66 45 0f 28 d1 66 45 0f 15 d1 66 41 0f 28 c2 66 0f 57 05 a0 59 41 01 66 41 0f 28 c9 e8 e6 62 56 00 66 44 0f 28 c0 66 44 0f 14 c1 66 44 0f 59 05 93 59 41 01 66 44 0f 57 0d 7a 59 41 01 66 41 0f 28 c2 66 41 0f 28 c9 e8 bb 62 56 00 66 44 0f 28 c8 66 44 0f 14 c9 66 44 0f 59 0d 68 59 41 01", "meaning": "both f64 perpendicular normalizations and0.2 scales"},
+      {"rva": "0xbea58", "bytes": "66 41 0f 5a c3 66 0f 13 44 24 54 c7 44 24 50 00 00 00 00 48 8d 8c 24 e0 00 00 00 48 8d 54 24 50 e8 23 d2 ca 00", "meaning": "vertex0=P narrowed to f32 and pushed"},
+      {"rva": "0xbea7d", "bytes": "66 45 0f 58 c6 66 41 0f 5a c0 66 0f 13 44 24 54 c7 44 24 50 00 00 00 00 48 8d 8c 24 e0 00 00 00 48 8d 54 24 50 e8 f9 d1 ca 00", "meaning": "vertex1=scaled left+C, then f32 and push"},
+      {"rva": "0xbeaa7", "bytes": "66 45 0f 58 f1 66 41 0f 5a c6 66 0f 13 44 24 54 c7 44 24 50 00 00 00 00 48 8d 8c 24 e0 00 00 00 48 8d 54 24 50 e8 cf d1 ca 00", "meaning": "vertex2=C+scaled right, then f32 and push"},
+      {"rva": "0xbeae8", "bytes": "8b 44 24 4c f3 44 0f 10 05 db 58 41 01 44 29 f8 76 32 0f 57 c0 f3 48 0f 2a c0 89 d8 0f 57 c9 f3 48 0f 2a c8 f3 0f 5e c1 f3 44 0f 10 05 4b 58 41 01 f3 44 0f 5c c0 f3 44 0f 59 05 a9 58 41 01 f3 45 0f 5f c5", "meaning": "complete phase1 alpha; future/equal T keeps0.9; single f32 divide by D"},
+      {"rva": "0xbeb2c", "bytes": "f2 0f 10 05 ac 58 41 01 f2 0f 11 44 24 54 c7 44 24 5c 00 00 00 00 f3 44 0f 11 44 24 60 c7 44 24 50 00 00 00 00 48 8d 8c 24 f0 00 00 00 48 8d 54 24 50 e8 cd 71 ee 00", "meaning": "vertex0 Color(1,.8,0,a)"},
+      {"rva": "0xbeb63", "bytes": "f2 0f 10 05 85 58 41 01 f2 0f 11 44 24 54 c7 44 24 5c 00 00 00 00 f3 44 0f 11 44 24 60 c7 44 24 50 00 00 00 00 48 8d 8c 24 f0 00 00 00 48 8d 54 24 50 e8 96 71 ee 00", "meaning": "vertex1 Color(1,.3,0,a)"},
+      {"rva": "0xbeb9a", "bytes": "f2 0f 10 05 4e 58 41 01 f2 0f 11 44 24 54 c7 44 24 5c 00 00 00 00 f3 44 0f 11 44 24 60 c7 44 24 50 00 00 00 00 48 8d 8c 24 f0 00 00 00 48 8d 54 24 50 e8 5f 71 ee 00", "meaning": "vertex2 Color(1,.3,0,a)"},
+      {"rva": "0xbecb4", "bytes": "e8 87 f8 64 00", "meaning": "call CanvasItem::draw_polygon_full"},
+      {"rva": "0xbef20", "bytes": "41 8b 44 3e 24 41 03 44 3e 20 3b 44 24 4c 0f 82 1c 03 00 00", "meaning": "phase4 unsigned wrapping expiry gate"},
+      {"rva": "0xbef40", "bytes": "48 8b 84 24 d0 00 00 00 66 0f 10 40 e0 66 45 0f 10 04 3e 66 41 0f 28 c8 66 0f 5c c8 66 0f 59 c9 66 0f 28 c1 66 0f 15 c1 f2 0f 58 c1 66 0f 2e c6 f2 0f 5a c0 f3 44 0f 10 0d 13 54 41 01 f3 44 0f 5c c8 f3 45 0f 5f cd 77 09 f3 44 0f 10 0d d2 53 41 01", "meaning": "phase4 complete distance alpha"},
+      {"rva": "0xbefa7", "bytes": "f2 41 0f 10 44 3e 10 f2 41 0f 10 4c 3e 18 e8 46 5d 56 00", "meaning": "phase4 normalise current velocity"},
+      {"rva": "0xbefd8", "bytes": "f2 0f 59 c5 f2 0f 59 cd f2 41 0f 58 c0 f2 0f 58 cb 0f 57 db f2 0f 5a d8 0f 57 c0 f2 0f 5a c1 f2 0f 10 0d a1 53 41 01 f2 0f 11 4c 24 50 c7 44 24 58 cd cc cc 3d f3 44 0f 11 4c 24 5c 48 8d 44 24 50 48 89 44 24 28 f3 0f 11 44 24 20 c6 44 24 38 00 c7 44 24 30 00 00 80 bf 48 89 e9 0f 28 cc e8 94 d1 64 00", "meaning": "phase4 endpoint offset/add/narrow, Color(.9,.6,.1,a), width-1, AAfalse and draw_line call"},
+      {"rva": "0xbf050", "bytes": "41 8b 44 3e 24 41 03 44 3e 20 3b 44 24 4c 0f 82 ec 01 00 00", "meaning": "phase5 unsigned wrapping expiry gate"},
+      {"rva": "0xbf070", "bytes": "48 8b 84 24 d0 00 00 00 66 0f 10 40 e0 66 45 0f 10 04 3e 66 41 0f 28 c8 66 0f 5c c8 66 0f 59 c9 66 0f 28 c1 66 0f 15 c1 f2 0f 58 c1 66 0f 2e c6 f2 0f 5a c0 f3 44 0f 10 0d e3 52 41 01 f3 44 0f 5c c8 f3 45 0f 5f cd 77 09 f3 44 0f 10 0d a2 52 41 01", "meaning": "phase5 complete distance alpha, same rule as phase4"},
+      {"rva": "0xbf0d7", "bytes": "f2 41 0f 10 44 3e 10 f2 41 0f 10 4c 3e 18 e8 16 5c 56 00", "meaning": "phase5 normalise current velocity"},
+      {"rva": "0xbf14e", "bytes": "f3 0f 11 44 24 20 c6 44 24 38 00 c7 44 24 30 00 00 80 bf 48 89 e9 0f 28 cc e8 64 d0 64 00", "meaning": "phase5 line TO.y/color/width/AA setup and call"},
+      {"rva": "0xbf250", "bytes": "48 83 c7 30 49 39 fd 0f 84 c3 f5 ff ff 41 0f b6 44 3e 28 48 8d 0d aa 51 41 01 48 63 04 81 48 01 c8 ff e0", "meaning": "particle stride48 and shared phase dispatch loop; next group immediately follows particle loop"},
+      {"rva": "0x624d00", "bytes": "66 0f 28 d0 f2 0f 59 d0 66 0f 14 c1 f2 0f 59 c9 f2 0f 58 ca 66 0f 57 d2 f2 0f c2 d1 00 66 48 0f 7e d0 83 e0 01 f2 0f 51 c9 f2 0f 12 c9 66 0f 28 d8 66 0f 5e d9 66 0f 6e c8 66 0f 70 d1 00 66 0f 72 f2 1f 66 0f 72 e2 1f 66 0f 54 c2 66 0f 55 d3 66 0f 56 d0 66 0f 70 ca ee 66 0f 28 c2 c3", "meaning": "entire original f64 normalization routine including zero-length bit selection"},
+      {"rva": "0xf81ac", "bytes": "8b 48 f4 03 48 f0 03 48 f8 39 e9 77 a7", "meaning": "G2c+S+G30 u32 wrapping addition, unsigned >now keeps group"},
+      {"rva": "0xc0523", "bytes": "41 81 7e 40 00 ca 9a 3b 0f 85 cd 00 00 00 41 8b 46 58 89 44 24 68 48 8d 54 24 68 48 8b 8c 24 f8 00 00 00 e8 b5 7b 03 00", "meaning": "process gate, current tick, and exact retain call"}
+    ],
+    "reproduce": {
+      "draw": "objdump -d -Mintel --start-address=0x1800be460 --stop-address=0x1800bf550 gw2/graphwarrust.dll",
+      "normalise": "objdump -d -Mintel --start-address=0x180624d00 --stop-address=0x180624d5e gw2/graphwarrust.dll",
+      "constants": "objdump -s --start-address=0x1814d4340 --stop-address=0x1814d4430 gw2/graphwarrust.dll",
+      "retain": "objdump -d -Mintel --start-address=0x1800f8100 --stop-address=0x1800f8274 gw2/graphwarrust.dll",
+      "static_only_anchor_check": "Import tools/windows_effect_probe.py without running main, then call verify_anchors(original_dll_bytes, parsed_fixture). Its recursive anchor checker includes this appendix and does not call native functions."
+    },
+    "unresolved_and_limits": [
+      "This is static Windows instruction/data recovery, not native draw execution, captured Godot primitives, pixel parity, or cross-platform identity.",
+      "Source field names for group+0x2c/+0x30 and the source meaning of process provider+0x40 remain unknown.",
+      "No separate center-flash rule is supported by the inspected draw. Another class drawing a flash is outside this investigation.",
+      "The per-particle physics and phase-transition implementation was not re-audited here; recovered draw formulas consume its current P/V/T/D/phase.",
+      "Godot polygon rasterization, packed-array engine implementation, and process-wide floating-point environment were not measured.",
+      "Construction evidence and native_constructor_probe above remain unchanged; original files and frozen fixtures were not modified."
+    ]
+  },
+  "step_appendix": {
+    "schema": 1,
+    "grade": "observed-static-instructions-and-data; no native step, obstacle-manager, or Godot invocation",
+    "scope": "Original Windows step_effect phase0..6 state machine and tick/late-event caller parameters. Complements drawing_appendix without changing constructor facts.",
+    "original_symbol": {
+      "name": "graphwarrust::effect_drawer::EffectDrawer::step_effect",
+      "coff_name": "_ZN12graphwarrust13effect_drawer12EffectDrawer11step_effect17h6a12796f4bc33f6fE",
+      "entry_rva": "0xc7f80",
+      "normal_return_rva": "0xc83cc",
+      "next_symbol_rva": "0xc83d0",
+      "observed_abi": "RCX=mutable root EffectData*, RDX=GraphwarObstacleManager* used by is_obstacle, R8D=current_tick u32, XMM3=delta_seconds f64. Saved at0xc7fd2..0xc7fd9 into XMM6, EDI and RBX."
+    },
+    "notation": {
+      "root": "S=root+0x28 u32; particle pointer=root+0x8; particle length=root+0x10. Root center and root+0x2c/+0x30 are not read by step.",
+      "particle": "P=f64x2 at+0x0; V=f64x2 at+0x10; T=u32 at+0x20; D=u32 at+0x24; phase=u8 at+0x28; stride48.",
+      "D_boundary": "Step never reads D. T is the motion cutoff/phase-transition tick in phases1/2/5, not a gate that suppresses motion before T. Draw uses T and D separately.",
+      "sat_u32": "For the recorded finite calculations, truncate toward zero after clamping to[0,4294967295]. The instruction sequence is MAXSD(+0,x), MINSD(4294967295,result), CVTTSD2SI r64, then use low32 bits. NaN conversion yields the x86 invalid sentinel with low32=0; positive infinity is clamped to u32::MAX.",
+      "sat_sub": "u32 subtraction followed by CMOVB zero; all comparisons to T/S are unsigned.",
+      "B": "B=now.saturating_sub(sat_u32(f64(60.0*delta)))",
+      "Q": "Q(acc)=now.saturating_sub(sat_u32(f64(f64(delta-acc)*60.0)))",
+      "transition": "For phase2 set phase=3; for phase5 set phase=6; then T=T.wrapping_add(600). D, V and all root fields remain unchanged by transition."
+    },
+    "original_type_and_iteration_contract": {
+      "original_EffectData": "The symbol EffectData::new returns the56-byte GROUP. The48-byte Vec element is a PARTICLE whose source-level type name is not established. Do not assign the original EffectData name to the old48-byte reconstructed particle helper.",
+      "group_size_bytes": 56,
+      "group_fields": {
+        "0x0": "Vec capacity usize/u64",
+        "0x8": "Vec particle pointer u64",
+        "0x10": "Vec particle length usize/u64",
+        "0x18": "center_x f64",
+        "0x20": "center_y f64",
+        "0x28": "source S u32",
+        "0x2c": "G2c u32, independent source name unknown",
+        "0x30": "G30 u32, independent source name unknown"
+      },
+      "particle_stride_bytes": 48,
+      "particle_fields": {
+        "0x0": "position_x f64",
+        "0x8": "position_y f64",
+        "0x10": "velocity_x f64",
+        "0x18": "velocity_y f64",
+        "0x20": "T motion-cutoff/transition and draw reference tick u32",
+        "0x24": "D draw duration ticks u32; step does not read it",
+        "0x28": "phase u8, observed values0..6"
+      },
+      "map_boundary": "Active groups are HashMap<u32 effect_id,EffectData group>. The original bucket stride is64 bytes and the56-byte group starts at bucket_cursor-0x38. The drawer raw map control pointer is self+0x30; active entry count self+0x48.",
+      "iteration": "Tick closure and draw visit every occupied HashMap bucket: SIMD control bytes in16-byte chunks, lowest set control-bit first via TZCNT, data buckets addressed backwards in64-byte strides. Within each group, particles are visited in Vec append order with48-byte strides. A fresh substep accumulator belongs to each particle, not the HashMap, group, or call.",
+      "order_boundary": "The observed iteration is the original HashMap storage order, not sorted effect_id order. Original RandomState/constructor RNG seed replay is not established; matching original inter-group draw order requires that additional state. No RNG call occurs in step or the recovered draw arithmetic, and no cross-particle accumulator is justified.",
+      "retention": "Process retains the entire group iff G2c.wrapping_add(S).wrapping_add(G30)>now. Equality removes it. Do not substitute Vec emptiness, per-particle duration, or>=. See drawing_appendix.group_tail_fields for process gate and exact bytes."
+    },
+    "per_phase_rules": [
+      {"phase": 0, "delta_positive_initial": "Always integrate, regardless of T or D.", "after_substep": "Continue only while delta>acc; no time/phase condition.", "transition": "none"},
+      {"phase": 1, "delta_positive_initial": "Skip particle if T<=B; otherwise integrate.", "after_substep": "Stop if T<=Q(acc); otherwise continue only while delta>acc.", "transition": "none; T unchanged"},
+      {"phase": 2, "delta_positive_initial": "If T<=B: transition to3 and T+=600, then skip motion. Otherwise integrate.", "after_substep": "If T<=Q(acc): transition to3 and T+=600, then stop. Otherwise continue only while delta>acc.", "transition": "2->3"},
+      {"phase": 3, "delta_positive_initial": "Skip particle.", "after_substep": "unreachable for an initially phase3 particle", "transition": "none"},
+      {"phase": 4, "delta_positive_initial": "Always integrate, regardless of T or D.", "after_substep": "Continue only while delta>acc; no time/phase condition.", "transition": "none"},
+      {"phase": 5, "delta_positive_initial": "If T<=B: transition to6 and T+=600, then skip motion. Otherwise integrate.", "after_substep": "If T<=Q(acc): transition to6 and T+=600, then stop. Otherwise continue only while delta>acc.", "transition": "5->6"},
+      {"phase": 6, "delta_positive_initial": "Skip particle.", "after_substep": "unreachable for an initially phase6 particle", "transition": "none"}
+    ],
+    "delta_nonpositive_branch": {
+      "condition": "The delta>0 UCOMISD/JA test fails, including an unordered delta.",
+      "entry_rva": "0xc8025",
+      "terminal_mask": "BT0x5b skips phase0,1,3,4,6. Within the known0..6 enum only phases2 and5 remain.",
+      "rule": "No position integration or obstacle call. For phase2 or5, if T<=B perform the transition and wrapping T+=600; otherwise leave the particle unchanged. For finite delta<=0, B=now.",
+      "empty_group": "Root particle length0 returns before any timing arithmetic at0xc7fcc."
+    },
+    "delta_positive_branch_selection": {
+      "comparison_rva": "0xc807d",
+      "comparison": "cmp DWORD PTR [root+0x28],now; JAE0xc81f0",
+      "normal_collision_path": "S<now:0xc8086..0xc81ef",
+      "no_obstacle_path": "S>=now:0xc81f0..0xc838d",
+      "boundary": "The equality case now==S selects the no-obstacle path for a positive externally supplied delta. The actual late-event caller supplies delta0 at now==S, selecting the nonpositive branch instead."
+    },
+    "normal_collision_path": {
+      "per_particle_accumulator": "Each integrating particle enters0xc80dc and executes XORPD XMM12,XMM12 at0xc80e0, so acc starts at+0 independently for every particle. Acc is not carried between particles.",
+      "substep_operation_order": [
+        "Load current P and current V as f64 pairs.",
+        "velocity_step=(f64(V.x*h),f64(V.y*h)).",
+        "P=(f64(velocity_step.x+P.x),f64(velocity_step.y+P.y)); store P immediately.",
+        "Call GraphwarObstacleManager::is_obstacle(manager,&P) at0xc810c.",
+        "If AL!=0, store positive f64 zeros to BOTH velocity components at0xc8115.",
+        "acc=f64(acc+h) at0xc811b.",
+        "Compute Q(acc) using f64 subtraction, f64 multiplication by60, saturating float-to-u32 conversion and saturating now subtraction.",
+        "Apply the per-phase post-substep rule above; if it does not stop, loop only when ordered delta>acc."
+      ],
+      "loop_boundary": "This is a do-while integration loop after the initial per-phase gate. Every entered particle gets a full h step even when0<delta<h. No fractional final step is used.",
+      "collision_boundary": "Collision is tested AFTER moving. The new P is kept, V becomes zero, and the loop continues to its original time/phase stop. There is no collision rollback, bounce, early loop break, damping or gravity in this function.",
+      "obstacle_callee": {
+        "entry_rva": "0x1038d0",
+        "coff_name": "_ZN12graphwarrust25graphwar_obstacle_manager23GraphwarObstacleManager11is_obstacle17ha6d636ebb06ab07dE",
+        "boundary": "The actual manager predicate remains an external oracle to this appendix; its geometry/data source was not reimplemented or invoked."
+      }
+    },
+    "no_obstacle_path": {
+      "state_machine": "Uses the same per-phase initial B gates and post-substep Q conditions as the normal path, but never calls is_obstacle and never clears V.",
+      "precomputation": "At0xc81f7..0xc8223, compute first_acc=f64(h+0.0)=h and first_remaining_ticks=sat_u32(f64(f64(delta-first_acc)*60.0)) once for this group call.",
+      "per_particle_initialization": "For every integrating particle, load P and V, compute velocity_step=V*h once, perform P=P+velocity_step in registers, set acc=first_acc at0xc8298, and compute first Q from now-first_remaining_ticks (saturating). Later particles receive the same first_acc, not the previous particle's final accumulator.",
+      "continuation": "After phase checks, if delta>acc then acc=f64(acc+h), recompute remaining ticks from(delta-acc)*60, add the same velocity_step to P again, recompute Q and reapply phase checks. Final P stores at0xc8250,0xc8358 or0xc8381; immediate initial-gate transitions store no new P.",
+      "numeric_operand_order": "Here each position addition is P+velocity_step, whereas the collision path uses velocity_step+P. All positions, velocities, accumulators and products remain f64."
+    },
+    "compact_finite_input_pseudocode": [
+      "if root.len==0: return",
+      "B=now.saturating_sub(sat_u32(60.0*delta))",
+      "for p in root.particles:",
+      "  if not(delta>0.0):",
+      "    if p.phase in{2,5} and p.T<=B: transition(p)",
+      "    continue",
+      "  if p.phase in{3,6}: continue",
+      "  if p.phase in{1,2,5} and p.T<=B:",
+      "    if p.phase in{2,5}: transition(p)",
+      "    continue",
+      "  acc=0.0",
+      "  if S>=now: no_obstacle_step=p.V*h",
+      "  loop:",
+      "    if S<now:",
+      "      p.P=(p.V*h)+p.P",
+      "      if is_obstacle(p.P): p.V=(+0.0,+0.0)",
+      "    else:",
+      "      p.P=p.P+no_obstacle_step",
+      "    acc=acc+h",
+      "    Q=now.saturating_sub(sat_u32((delta-acc)*60.0))",
+      "    if p.phase in{1,2,5} and p.T<=Q:",
+      "      if p.phase in{2,5}: transition(p)",
+      "      break",
+      "    if not(delta>acc): break"
+    ],
+    "pseudocode_boundary": "Pseudocode summarizes finite-input value behavior; the no-obstacle path actually precomputes first_acc/remaining ticks and delays P stores as described above. Preserve separate f64 instructions and u32 operations when implementing.",
+    "caller_parameters": {
+      "tick_event": {
+        "entry_rva": "0xbfd00",
+        "coff_name": "_ZN116_$LT$graphwarrust..effect_drawer..EffectDrawer$u20$as$u20$godot_core..gen..classes..control..re_export..IControl$GT$5ready28_$u7b$$u7b$closure$u7d$$u7d$17hef88e3aa11b26753E",
+        "now_read_rva": "0xbfdee",
+        "delta_load_rva": "0xbfe0b",
+        "call_rva": "0xbfe41",
+        "rule": "For every existing group, RCX=bucket_cursor-0x38, RDX=manager, R8D=provider+0x58 current_tick, XMM3=f64 constant1/60. This is a fixed per-event delta, not a frame-time or measured elapsed delta."
+      },
+      "late_event_catchup": {
+        "predicate_rva": "0x126610",
+        "source_event_gate_rva": "0x1266ef",
+        "delta_conversion_rva": "0x1266fa",
+        "delta_division_rva": "0x1266ff",
+        "call_rva": "0x12673a",
+        "rule": "Only after unsigned now>=S, convert the nonnegative u32(now-S) exactly to f64, divide by f64_60.0, construct with original S, then call step_effect(group,manager,now,delta). The constructor is not repeated by this investigation.",
+        "boundary": "At now==S delta=+0 and future T values do not transition. At now>S the collision path is selected. Keep division and later multiplication by60 as separate operations: their rounding may make B differ from S."
+      }
+    },
+    "transcribed_arithmetic_example_not_native_execution": {
+      "delta": "1/60 using bits3f91111111111111",
+      "h": "1/600 using bits3f5b4e81b4e81b4f",
+      "uninterrupted_substeps": 10,
+      "B": "now.saturating_sub(1)",
+      "after_first_step_remaining_tick_product": 0.8999999999999999,
+      "after_first_step_Q": "now",
+      "ordinary_now_positive_boundary": "If phase1/2/5 has T==now, it enters the loop then stops/transitions after exactly ONE microstep. If T>now it takes10 steps. If T<=now-1 it skips/transitions immediately. This follows float remainder truncation, not an integer tick cursor.",
+      "grade": "derived from exact recorded constant bits and instruction order with Python binary64 arithmetic; not a native execution or parity assertion"
+    },
+    "constants": [
+      {"rva": "0x14d4600", "bytes": "00 00 00 00 00 00 4e 40", "bits": "404e000000000000", "f64": 60.0, "purpose": "delta/remaining seconds to ticks multiplier"},
+      {"rva": "0x14d4608", "bytes": "00 00 e0 ff ff ff ef 41", "bits": "41efffffffe00000", "f64": 4294967295.0, "purpose": "u32 conversion upper clamp"},
+      {"rva": "0x14d4610", "bytes": "4f 1b e8 b4 81 4e 5b 3f 4f 1b e8 b4 81 4e 5b 3f", "f64_lane_bits": ["3f5b4e81b4e81b4f", "3f5b4e81b4e81b4f"], "value_each": 0.0016666666666666668, "purpose": "h per-axis velocity scaling"},
+      {"rva": "0x14d4620", "bytes": "4f 1b e8 b4 81 4e 5b 3f", "bits": "3f5b4e81b4e81b4f", "f64": 0.0016666666666666668, "purpose": "h accumulator increment"},
+      {"rva": "0x14d4430", "bytes": "11 11 11 11 11 11 91 3f", "bits": "3f91111111111111", "f64": 0.016666666666666666, "purpose": "tick_event delta1/60"},
+      {"immediate": 600, "hex": "0x258", "u32_le": "58 02 00 00", "purpose": "T advance on phase2->3 or5->6, wrapping u32"}
+    ],
+    "jump_tables": [
+      {"rva": "0x14d4628", "bytes": "48 3c bf fe 95 3c bf fe 78 3c bf fe 2c 3c bf fe 48 3c bf fe 87 3c bf fe 2c 3c bf fe", "meaning": "S>=now initial phase table", "targets_by_phase": {"0": "0xc8270", "1": "0xc82bd", "2": "0xc82a0", "3": "0xc8254", "4": "0xc8270", "5": "0xc82af", "6": "0xc8254"}},
+      {"rva": "0x14d4644", "bytes": "ac 3c bf fe 9c 3c bf fe 08 3d bf fe 0c 3c bf fe ac 3c bf fe 2c 3d bf fe", "meaning": "S>=now post-substep table:6 entries, ending before next table at0x14d465c; phase6 is excluded by initial dispatch", "targets_by_phase": {"0": "0xc82f0", "1": "0xc82e0", "2": "0xc834c", "3": "0xc8250", "4": "0xc82f0", "5": "0xc8370"}},
+      {"rva": "0x14d465c", "bytes": "80 3a bf fe 86 3b bf fe 62 3b bf fe 66 3a bf fe 80 3a bf fe 76 3b bf fe 66 3a bf fe", "meaning": "S<now initial phase table", "targets_by_phase": {"0": "0xc80dc", "1": "0xc81e2", "2": "0xc81be", "3": "0xc80c2", "4": "0xc80dc", "5": "0xc81d2", "6": "0xc80c2"}},
+      {"rva": "0x14d4678", "bytes": "18 3b bf fe f7 3a bf fe 06 3b bf fe 4a 3a bf fe 18 3b bf fe 30 3b bf fe 4a 3a bf fe", "meaning": "S<now post-substep phase table", "targets_by_phase": {"0": "0xc8190", "1": "0xc816f", "2": "0xc817e", "3": "0xc80c2", "4": "0xc8190", "5": "0xc81a8", "6": "0xc80c2"}}
+    ],
+    "byte_anchors": [
+      {"rva": "0xc7fc5", "bytes": "48 8b 41 10 48 85 c0 0f 84 bc 03 00 00 66 0f 28 f3 44 89 c7 48 89 d3 48 8b 71 08 48 c1 e0 04 4c 8d 34 40 f2 0f 10 05 10 c6 40 01 f2 0f 59 c3 66 0f 57 c9 f2 0f 5f c8 f2 0f 10 3d 04 c6 40 01 66 0f 28 c7 f2 0f 5d c1 f2 48 0f 2c c0 66 0f 57 c0 31 d2 44 89 c5 29 c5 0f 42 ea 66 0f 2e d8 77 55", "meaning": "group length/pointer, ABI saves, delta*60 saturating conversion, B and delta>0 gate"},
+      {"rva": "0xc8025", "bytes": "31 c0 b9 5b 00 00 00 eb 1f 81 c2 58 02 00 00 89 54 06 20 0f 1f 84 00 00 00 00 00 48 83 c0 30 49 39 c6 0f 84 41 03 00 00 0f b6 54 06 28 0f a3 d1 72 e9 83 fa 02 75 0f 8b 54 06 20 39 ea 77 dc c6 44 06 28 03 eb c3 8b 54 06 20 39 ea 77 cd c6 44 06 28 06 eb b4", "meaning": "nonpositive delta branch; phase2/5 transitions, +600, no physics"},
+      {"rva": "0xc807a", "bytes": "49 01 f6 39 79 28 0f 83 6a 01 00 00 4c 8d 3d cf c5 40 01 66 44 0f 28 05 7a c5 40 01 66 45 0f 57 c9 f2 44 0f 10 15 7c c5 40 01 f2 44 0f 10 1d 53 c5 40 01 4c 8d 25 c4 c5 40 01 eb 19", "meaning": "group S>=now chooses no-obstacle branch; normal constants/tables"},
+      {"rva": "0xc80b6", "bytes": "c6 46 28 06 05 58 02 00 00 89 46 20 48 83 c6 30 4c 39 f6 0f 84 bf 02 00 00 0f b6 46 28 49 63 04 87 4c 01 f8 ff e0 4c 8d 6e 10 66 45 0f 57 e4", "meaning": "next-particle loop, initial dispatch and per-particle acc=+0"},
+      {"rva": "0xc80f0", "bytes": "66 0f 10 06 66 0f 10 4e 10 66 41 0f 59 c8 66 0f 58 c8 66 0f 11 0e 48 89 d9 48 89 f2 e8 bf b7 03 00 84 c0 74 06 66 45 0f 11 4d 00", "meaning": "P=V*h+P, store then test obstacle, clear V on hit"},
+      {"rva": "0xc811b", "bytes": "f2 45 0f 58 e2 66 0f 28 c6 f2 41 0f 5c c4 f2 41 0f 59 c3 66 0f 57 c9 f2 0f 5f c8 66 0f 28 c7 f2 0f 5d c1 f2 4c 0f 2c c0 31 c0 89 fa b9 00 00 00 00 44 29 c2 73 0f 0f b6 56 28 49 63 14 94 4c 01 e2 ff e2 66 90 89 d1 0f b6 56 28 49 63 14 94 4c 01 e2 ff e2", "meaning": "acc+=h, Q(acc), saturating now subtraction and post-substep dispatch"},
+      {"rva": "0xc816f", "bytes": "39 4e 20 0f 96 c0 84 c0 74 1f e9 44 ff ff ff 8b 46 20 39 c8 76 44", "meaning": "phase1 stop condition and phase2 transition threshold"},
+      {"rva": "0xc8190", "bytes": "84 c0 0f 85 2a ff ff ff 66 41 0f 2e f4 0f 87 4d ff ff ff e9 1a ff ff ff 8b 46 20 39 c8 0f 86 03 ff ff ff 31 c0 84 c0 74 df e9 04 ff ff ff 8b 46 20 39 e8 0f 87 13 ff ff ff c6 46 28 03 e9 e8 fe ff ff 8b 46 20 39 e8 0f 86 d9 fe ff ff e9 fa fe ff ff 39 6e 20 0f 86 d7 fe ff ff e9 ec fe ff ff", "meaning": "loop time test, phase5 post-substep threshold and initial phase1/2/5 B gates"},
+      {"rva": "0xc81f0", "bytes": "48 8d 05 31 c4 40 01 66 0f 57 c9 f2 0f 10 05 1d c4 40 01 f2 0f 58 c1 66 0f 28 d6 f2 0f 5c d0 f2 0f 59 15 e9 c3 40 01 f2 0f 5f ca 66 0f 28 d7 f2 0f 5d d1 f2 48 0f 2c ca 66 0f 28 0d e0 c3 40 01 48 8d 15 0d c4 40 01 f2 0f 10 15 e1 c3 40 01 f2 0f 10 1d b9 c3 40 01 eb 18", "meaning": "no-obstacle first_acc=h and first remaining ticks precomputed"},
+      {"rva": "0xc8270", "bytes": "66 0f 10 26 66 0f 10 6e 10 66 0f 59 e9 66 0f 58 e5 45 31 c9 41 89 fa 41 29 ca 45 0f 42 d1 45 89 c0 4e 63 1c 82 49 01 d3", "meaning": "no-obstacle per-particle P/constant velocity step and initial Q"},
+      {"rva": "0xc8298", "bytes": "66 44 0f 28 c0 41 ff e3 44 8b 4e 20 41 39 e9 77 c7 c6 46 28 03 eb 21 44 8b 4e 20 41 39 e9 77 b8 e9 c8 00 00 00 39 6e 20 76 92 eb ac 66 66 66 2e 0f 1f 84 00 00 00 00 00 41 81 c1 58 02 00 00 44 89 4e 20 e9 74 ff ff ff", "meaning": "no-obstacle acc reset to first_acc; initial gates and +600"},
+      {"rva": "0xc82e0", "bytes": "44 39 56 20 41 0f 96 c1 0f 1f 84 00 00 00 00 00 45 84 c9 0f 85 57 ff ff ff 66 41 0f 2e f0 0f 86 4c ff ff ff f2 44 0f 58 c2", "meaning": "phase1/time stop and no-obstacle acc+=h continuation"},
+      {"rva": "0xc8309", "bytes": "66 44 0f 28 ce f2 45 0f 5c c8 f2 44 0f 59 cb 66 45 0f 57 d2 f2 45 0f 5f d1 66 44 0f 28 cf f2 45 0f 5d ca f2 4d 0f 2c d9 66 0f 58 e5 45 31 c9 41 89 fa 45 29 da 45 0f 42 d1 4e 63 1c 82 49 01 d3 41 ff e3 44 8b 5e 20 45 31 c9 45 39 d3 77 98 66 0f 11 26 c6 46 28 03 41 81 c3 58 02 00 00 44 89 5e 20 e9 e4 fe ff ff 44 8b 4e 20 45 39 d1 76 08 45 31 c9 e9 6f ff ff ff 66 0f 11 26 c6 46 28 06 e9 42 ff ff ff", "meaning": "no-obstacle Q/position continuation, final stores, phase2/5 transitions"},
+      {"rva": "0xbfdee", "bytes": "41 8b 58 58 4c 8b 60 30 4c 8b 68 48 66 41 0f 6f 04 24 49 8d 6c 24 10 66 0f d7 c0 f7 d0 f2 0f 10 35 1d 46 41 01", "meaning": "tick-event now and fixed delta constant load"},
+      {"rva": "0xbfe24", "bytes": "f3 0f bc d0 41 21 c7 c1 e2 06 4c 89 e1 48 29 d1 48 83 c1 c8 48 89 fa 41 89 d8 0f 28 de e8 3a 81 00 00", "meaning": "tick-event group pointer, manager, now, delta and exact step call"},
+      {"rva": "0x1266ef", "bytes": "29 ca 0f 82 c1 00 00 00 0f 57 f6 f2 48 0f 2a f2 f2 0f 5e 35 b9 3a 3b 01", "meaning": "late-event source gate and f64(now-S)/60 conversion"},
+      {"rva": "0x126729", "bytes": "48 8b 47 10 48 8b 10 45 8b 06 48 89 d9 66 0f 28 de e8 41 18 fa ff", "meaning": "late-event step ABI and call"}
+    ],
+    "reproduce": {
+      "step": "objdump -d -Mintel --start-address=0x1800c7f80 --stop-address=0x1800c83d0 gw2/graphwarrust.dll",
+      "tables_and_constants": "objdump -s --start-address=0x1814d4600 --stop-address=0x1814d4694 gw2/graphwarrust.dll",
+      "tick_caller": "objdump -d -Mintel --start-address=0x1800bfdee --stop-address=0x1800bfe46 gw2/graphwarrust.dll",
+      "late_caller": "objdump -d -Mintel --start-address=0x1801266e2 --stop-address=0x18012673f gw2/graphwarrust.dll",
+      "anchor_checker": "tools/windows_effect_probe.py::verify_anchors recursively verifies this appendix without native execution when called directly."
+    },
+    "unresolved_and_limits": [
+      "No native step/obstacle or renderer call was performed. Static instruction recovery, not live Godot or pixel parity.",
+      "is_obstacle is identified by exact original symbol and call; reproducing its terrain-query behavior remains a separate manager boundary.",
+      "The current process floating-point control environment and nonfinite/unbounded caller inputs were not dynamically measured.",
+      "Phases outside the observed enum0..6 are not assigned source meaning. Do not extrapolate the unbounded indexed jump into a valid new state.",
+      "Original samples, all preexisting constructor evidence and native_constructor_probe, frozen fixtures, and Rust/GDS sources remain unchanged by this investigation."
+    ]
+  }
+}

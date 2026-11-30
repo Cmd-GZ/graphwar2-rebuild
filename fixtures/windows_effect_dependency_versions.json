@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "grade": "observed original binary string bytes",
+  "specimen": {
+    "file": "gw2/graphwarrust.dll",
+    "sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8"
+  },
+  "address_convention": "Offsets below are raw file offsets, not RVA or VA.",
+  "reproduce": "rg -abo -m 5 'rand(-|_chacha-|_core-)[0-9]+\\.[0-9]+\\.[0-9]+' gw2/graphwarrust.dll",
+  "observations": [
+    {"file_offset": 21809370, "ascii": "rand-0.8.5"},
+    {"file_offset": 21891321, "ascii": "rand-0.8.5"},
+    {"file_offset": 22828821, "ascii": "rand-0.8.5"},
+    {"file_offset": 22829399, "ascii": "rand_chacha-0.3.1"},
+    {"file_offset": 22829779, "ascii": "rand_core-0.6.4"},
+    {"file_offset": 22830174, "ascii": "rand_core-0.6.4"}
+  ],
+  "boundary": "These strings establish embedded dependency versions. Exact per-process OS seed, thread RNG cursor, interleaving with other random users and inter-group HashMap iteration are not supplied by these bytes. Constructor arithmetic and random draw ordering have separate controlled native fixtures."
+}

@@ -1,0 +1,1131 @@
+{
+  "schema": 1,
+  "grade": "observed-original-native-constructors-with-controlled-mixed-uniforms",
+  "specimen": {
+    "path": "gw2/graphwarrust.dll",
+    "sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+    "image_base": "0x180000000",
+    "constructor_rva": "0xc7400",
+    "constructor_range_rva": [
+      "0xc7400",
+      "0xc7f80"
+    ],
+    "constructor_sha256": "22570e594d9db823cc344868745105c13d9f6cf18d074511703fcd2674d95ef8",
+    "sample_f64_rva": "0x67810",
+    "sample_original_16_bytes": "56 57 48 83 ec 28 48 8b 32 4c 8d 46 10 48 8b 86"
+  },
+  "input": {
+    "center_x": 1.25,
+    "center_y": -2.5,
+    "source_start_tick": 1000,
+    "mixed_uniform_cycle": [
+      0.125,
+      0.375,
+      0.625,
+      0.875
+    ],
+    "reset_cycle_per_kind": true
+  },
+  "hook": {
+    "kind": "process-local16-byteRIP-indirect-absolute-jump-to-Win64-ctypes-callback",
+    "patch_encoding": "ff2500000000 + callback_address_u64LE + 9090",
+    "callback_abi": "f64 callback(distribution:void*, rng:void*); RCX=1, RDX=&thread_rng, returnXMM0",
+    "register_boundary": "Jump changes no register; libffi Win64 callback preserves nonvolatile registers. Same-U full-constructor controls precede mixed calls in each isolated process.",
+    "abi_evidence": {
+      "sample_rng_dereference_rva": "0x67816",
+      "sample_rng_dereference_bytes": "48 8b 32",
+      "example_call_setup_rva": "0xc7545",
+      "example_call_setup_bytes": "b9 01 00 00 00 48 89 fa e8 be 02 fa ff"
+    },
+    "restoration": "original entry bytes/cache/page protection in finally; original disk SHA checked in worker finally and parent"
+  },
+  "draw_assignment": {
+    "ExplosionEffect": [
+      "angle",
+      "speed"
+    ],
+    "DeathEffect": [
+      "angle",
+      "speed_component1",
+      "speed_component2"
+    ],
+    "SparkEffect": [
+      "angle",
+      "speed",
+      "jitter_x",
+      "jitter_y"
+    ],
+    "AshEffect": [
+      "angle",
+      "speed_component1",
+      "speed_component2"
+    ]
+  },
+  "expected_draw_calls": [
+    160,
+    192,
+    384,
+    192
+  ],
+  "canonical_encoding": "SHA256 of x,y,vx,vy f64 LE bits followed by start_tick,duration u32 LE and phase u8:41 bytes/particle; stride48 padding41..47 excluded",
+  "arithmetic_boundary": "Expected arithmetic is transcribed independently by draw position. Trigonometry reuses original sincos after its separate ABI control. Constant-U canonical hashes come from the accepted windows_effect_construction.json probe.",
+  "workers": [
+    {
+      "kind": 0,
+      "sincos_ABI_control": "PASS",
+      "cases": [
+        {
+          "kind": 0,
+          "case": "fixed_U_0.25_ABI_control",
+          "uniform_sequence": [
+            0.25
+          ],
+          "draw_calls": 160,
+          "metadata": {
+            "particle_count": 80,
+            "center_x_bits": "3ff4000000000000",
+            "center_y_bits": "c004000000000000",
+            "source_tick": 1000,
+            "raw_group_2c": 10,
+            "raw_group_30": 15,
+            "canaries_intact": true
+          },
+          "particles_sha256_without_padding": "ec87c10f4cbbca49cb7cc58f9f23620a34962e43de1398ce2c51c37fa2513707",
+          "every_particle_field_bitwise": true,
+          "first_particles_per_group": [
+            {
+              "first_particle_index": 0,
+              "count": 64,
+              "phase": 1,
+              "first_four_particles": [
+                {
+                  "particle_index": 0,
+                  "draw_begin": 0,
+                  "uniform_draws": [
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3ffe000000000000",
+                    "vy_bits": "3ca08ba000000000",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 1
+                  }
+                },
+                {
+                  "particle_index": 1,
+                  "draw_begin": 2,
+                  "uniform_draws": [
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3ffe000000000000",
+                    "vy_bits": "3ca08ba000000000",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 1
+                  }
+                },
+                {
+                  "particle_index": 2,
+                  "draw_begin": 4,
+                  "uniform_draws": [
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3ffe000000000000",
+                    "vy_bits": "3ca08ba000000000",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 1
+                  }
+                },
+                {
+                  "particle_index": 3,
+                  "draw_begin": 6,
+                  "uniform_draws": [
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3ffe000000000000",
+                    "vy_bits": "3ca08ba000000000",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 1
+                  }
+                }
+              ]
+            },
+            {
+              "first_particle_index": 64,
+              "count": 16,
+              "phase": 0,
+              "first_four_particles": [
+                {
+                  "particle_index": 64,
+                  "draw_begin": 128,
+                  "uniform_draws": [
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3fe8000000000000",
+                    "vy_bits": "3c8a790000000000",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 0
+                  }
+                },
+                {
+                  "particle_index": 65,
+                  "draw_begin": 130,
+                  "uniform_draws": [
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3fe8000000000000",
+                    "vy_bits": "3c8a790000000000",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 0
+                  }
+                },
+                {
+                  "particle_index": 66,
+                  "draw_begin": 132,
+                  "uniform_draws": [
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3fe8000000000000",
+                    "vy_bits": "3c8a790000000000",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 0
+                  }
+                },
+                {
+                  "particle_index": 67,
+                  "draw_begin": 134,
+                  "uniform_draws": [
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3fe8000000000000",
+                    "vy_bits": "3c8a790000000000",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 0
+                  }
+                }
+              ]
+            }
+          ],
+          "restoration": {
+            "original_page_protection": 32,
+            "sample_bytes_restored": true,
+            "instruction_cache_flushed": true,
+            "page_protection_restored": true,
+            "final_page_protection": 32
+          }
+        },
+        {
+          "kind": 0,
+          "case": "mixed_cycle",
+          "uniform_sequence": [
+            0.125,
+            0.375,
+            0.625,
+            0.875
+          ],
+          "draw_calls": 160,
+          "metadata": {
+            "particle_count": 80,
+            "center_x_bits": "3ff4000000000000",
+            "center_y_bits": "c004000000000000",
+            "source_tick": 1000,
+            "raw_group_2c": 10,
+            "raw_group_30": 15,
+            "canaries_intact": true
+          },
+          "particles_sha256_without_padding": "153d40e4fd7e7ef9ff6bd3652e087eb7830c5c1db4a7079de6e0c30125ba6b3a",
+          "every_particle_field_bitwise": true,
+          "first_particles_per_group": [
+            {
+              "first_particle_index": 0,
+              "count": 64,
+              "phase": 1,
+              "first_four_particles": [
+                {
+                  "particle_index": 0,
+                  "draw_begin": 0,
+                  "uniform_draws": [
+                    0.125,
+                    0.375
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3fffd1dec022ec17",
+                    "vy_bits": "3fffd1dec022ec18",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 1
+                  }
+                },
+                {
+                  "particle_index": 1,
+                  "draw_begin": 2,
+                  "uniform_draws": [
+                    0.625,
+                    0.875
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "c0128fc1f0145f0d",
+                    "vy_bits": "c0128fc1f0145f0f",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 1
+                  }
+                },
+                {
+                  "particle_index": 2,
+                  "draw_begin": 4,
+                  "uniform_draws": [
+                    0.125,
+                    0.375
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3fffd1dec022ec17",
+                    "vy_bits": "3fffd1dec022ec18",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 1
+                  }
+                },
+                {
+                  "particle_index": 3,
+                  "draw_begin": 6,
+                  "uniform_draws": [
+                    0.625,
+                    0.875
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "c0128fc1f0145f0d",
+                    "vy_bits": "c0128fc1f0145f0f",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 1
+                  }
+                }
+              ]
+            },
+            {
+              "first_particle_index": 64,
+              "count": 16,
+              "phase": 0,
+              "first_four_particles": [
+                {
+                  "particle_index": 64,
+                  "draw_begin": 128,
+                  "uniform_draws": [
+                    0.125,
+                    0.375
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3fe974b2334f2346",
+                    "vy_bits": "3fe974b2334f2347",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 0
+                  }
+                },
+                {
+                  "particle_index": 65,
+                  "draw_begin": 130,
+                  "uniform_draws": [
+                    0.625,
+                    0.875
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "bffdb2cfe686fe7c",
+                    "vy_bits": "bffdb2cfe686fe7e",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 0
+                  }
+                },
+                {
+                  "particle_index": 66,
+                  "draw_begin": 132,
+                  "uniform_draws": [
+                    0.125,
+                    0.375
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "3fe974b2334f2346",
+                    "vy_bits": "3fe974b2334f2347",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 0
+                  }
+                },
+                {
+                  "particle_index": 67,
+                  "draw_begin": 134,
+                  "uniform_draws": [
+                    0.625,
+                    0.875
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "bffdb2cfe686fe7c",
+                    "vy_bits": "bffdb2cfe686fe7e",
+                    "start_tick": 1010,
+                    "duration_ticks": 15,
+                    "phase": 0
+                  }
+                }
+              ]
+            }
+          ],
+          "restoration": {
+            "original_page_protection": 32,
+            "sample_bytes_restored": true,
+            "instruction_cache_flushed": true,
+            "page_protection_restored": true,
+            "final_page_protection": 32
+          }
+        }
+      ],
+      "sample_memory_restored": true,
+      "disk_sha256_after": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8"
+    },
+    {
+      "kind": 1,
+      "sincos_ABI_control": "PASS",
+      "cases": [
+        {
+          "kind": 1,
+          "case": "fixed_U_0.25_ABI_control",
+          "uniform_sequence": [
+            0.25
+          ],
+          "draw_calls": 192,
+          "metadata": {
+            "particle_count": 64,
+            "center_x_bits": "3ff4000000000000",
+            "center_y_bits": "c004000000000000",
+            "source_tick": 1000,
+            "raw_group_2c": 610,
+            "raw_group_30": 60,
+            "canaries_intact": true
+          },
+          "particles_sha256_without_padding": "205b57623365bae1f721fffcac07cedf956489979c6ac7925fe158000f9e797e",
+          "every_particle_field_bitwise": true,
+          "first_particles_per_group": [
+            {
+              "first_particle_index": 0,
+              "count": 64,
+              "phase": 2,
+              "first_four_particles": [
+                {
+                  "particle_index": 0,
+                  "draw_begin": 0,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "4002000000000000",
+                    "vy_bits": "3ca3dac000000000",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 2
+                  }
+                },
+                {
+                  "particle_index": 1,
+                  "draw_begin": 3,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "4002000000000000",
+                    "vy_bits": "3ca3dac000000000",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 2
+                  }
+                },
+                {
+                  "particle_index": 2,
+                  "draw_begin": 6,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "4002000000000000",
+                    "vy_bits": "3ca3dac000000000",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 2
+                  }
+                },
+                {
+                  "particle_index": 3,
+                  "draw_begin": 9,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "4002000000000000",
+                    "vy_bits": "3ca3dac000000000",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 2
+                  }
+                }
+              ]
+            }
+          ],
+          "restoration": {
+            "original_page_protection": 32,
+            "sample_bytes_restored": true,
+            "instruction_cache_flushed": true,
+            "page_protection_restored": true,
+            "final_page_protection": 32
+          }
+        },
+        {
+          "kind": 1,
+          "case": "mixed_cycle",
+          "uniform_sequence": [
+            0.125,
+            0.375,
+            0.625,
+            0.875
+          ],
+          "draw_calls": 192,
+          "metadata": {
+            "particle_count": 64,
+            "center_x_bits": "3ff4000000000000",
+            "center_y_bits": "c004000000000000",
+            "source_tick": 1000,
+            "raw_group_2c": 610,
+            "raw_group_30": 60,
+            "canaries_intact": true
+          },
+          "particles_sha256_without_padding": "bb9f7b63dfae1c408b1dfdd426183024445516b1156f1c2fe0dd1e92506aa2da",
+          "every_particle_field_bitwise": true,
+          "first_particles_per_group": [
+            {
+              "first_particle_index": 0,
+              "count": 64,
+              "phase": 2,
+              "first_four_particles": [
+                {
+                  "particle_index": 0,
+                  "draw_begin": 0,
+                  "uniform_draws": [
+                    0.125,
+                    0.375,
+                    0.625
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "4003cc8a99af5452",
+                    "vy_bits": "4003cc8a99af5453",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 2
+                  }
+                },
+                {
+                  "particle_index": 1,
+                  "draw_begin": 3,
+                  "uniform_draws": [
+                    0.875,
+                    0.125,
+                    0.375
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "bff974b2334f2348",
+                    "vy_bits": "3ff974b2334f2344",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 2
+                  }
+                },
+                {
+                  "particle_index": 2,
+                  "draw_begin": 6,
+                  "uniform_draws": [
+                    0.625,
+                    0.875,
+                    0.125
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "c003cc8a99af5452",
+                    "vy_bits": "c003cc8a99af5454",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 2
+                  }
+                },
+                {
+                  "particle_index": 3,
+                  "draw_begin": 9,
+                  "uniform_draws": [
+                    0.375,
+                    0.625,
+                    0.875
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "400adebc19b71703",
+                    "vy_bits": "c00adebc19b71702",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 2
+                  }
+                }
+              ]
+            }
+          ],
+          "restoration": {
+            "original_page_protection": 32,
+            "sample_bytes_restored": true,
+            "instruction_cache_flushed": true,
+            "page_protection_restored": true,
+            "final_page_protection": 32
+          }
+        }
+      ],
+      "sample_memory_restored": true,
+      "disk_sha256_after": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8"
+    },
+    {
+      "kind": 2,
+      "sincos_ABI_control": "PASS",
+      "cases": [
+        {
+          "kind": 2,
+          "case": "fixed_U_0.25_ABI_control",
+          "uniform_sequence": [
+            0.25
+          ],
+          "draw_calls": 384,
+          "metadata": {
+            "particle_count": 96,
+            "center_x_bits": "3ff4000000000000",
+            "center_y_bits": "c004000000000000",
+            "source_tick": 1000,
+            "raw_group_2c": 15,
+            "raw_group_30": 30,
+            "canaries_intact": true
+          },
+          "particles_sha256_without_padding": "2fc4873e89d3c0f509dfe8964d7b7e719969557729870903de09c76de2955ed7",
+          "every_particle_field_bitwise": true,
+          "first_particles_per_group": [
+            {
+              "first_particle_index": 0,
+              "count": 96,
+              "phase": 4,
+              "first_four_particles": [
+                {
+                  "particle_index": 0,
+                  "draw_begin": 0,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff2000000000000",
+                    "y_bits": "c005000000000000",
+                    "vx_bits": "4004000000000000",
+                    "vy_bits": "3ca60f8000000000",
+                    "start_tick": 1020,
+                    "duration_ticks": 30,
+                    "phase": 4
+                  }
+                },
+                {
+                  "particle_index": 1,
+                  "draw_begin": 4,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff2000000000000",
+                    "y_bits": "c005000000000000",
+                    "vx_bits": "4004000000000000",
+                    "vy_bits": "3ca60f8000000000",
+                    "start_tick": 1020,
+                    "duration_ticks": 30,
+                    "phase": 4
+                  }
+                },
+                {
+                  "particle_index": 2,
+                  "draw_begin": 8,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff2000000000000",
+                    "y_bits": "c005000000000000",
+                    "vx_bits": "4004000000000000",
+                    "vy_bits": "3ca60f8000000000",
+                    "start_tick": 1020,
+                    "duration_ticks": 30,
+                    "phase": 4
+                  }
+                },
+                {
+                  "particle_index": 3,
+                  "draw_begin": 12,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff2000000000000",
+                    "y_bits": "c005000000000000",
+                    "vx_bits": "4004000000000000",
+                    "vy_bits": "3ca60f8000000000",
+                    "start_tick": 1020,
+                    "duration_ticks": 30,
+                    "phase": 4
+                  }
+                }
+              ]
+            }
+          ],
+          "restoration": {
+            "original_page_protection": 32,
+            "sample_bytes_restored": true,
+            "instruction_cache_flushed": true,
+            "page_protection_restored": true,
+            "final_page_protection": 32
+          }
+        },
+        {
+          "kind": 2,
+          "case": "mixed_cycle",
+          "uniform_sequence": [
+            0.125,
+            0.375,
+            0.625,
+            0.875
+          ],
+          "draw_calls": 384,
+          "metadata": {
+            "particle_count": 96,
+            "center_x_bits": "3ff4000000000000",
+            "center_y_bits": "c004000000000000",
+            "source_tick": 1000,
+            "raw_group_2c": 15,
+            "raw_group_30": 30,
+            "canaries_intact": true
+          },
+          "particles_sha256_without_padding": "782da4d7ac8ce3a063411844ec60fee959af6c41f6b00c244b57c01445e16e3f",
+          "every_particle_field_bitwise": true,
+          "first_particles_per_group": [
+            {
+              "first_particle_index": 0,
+              "count": 96,
+              "phase": 4,
+              "first_four_particles": [
+                {
+                  "particle_index": 0,
+                  "draw_begin": 0,
+                  "uniform_draws": [
+                    0.125,
+                    0.375,
+                    0.625,
+                    0.875
+                  ],
+                  "particle": {
+                    "x_bits": "3ff5000000000000",
+                    "y_bits": "c002800000000000",
+                    "vx_bits": "3fff1cd9cceef238",
+                    "vy_bits": "3fff1cd9cceef23a",
+                    "start_tick": 1020,
+                    "duration_ticks": 30,
+                    "phase": 4
+                  }
+                },
+                {
+                  "particle_index": 1,
+                  "draw_begin": 4,
+                  "uniform_draws": [
+                    0.125,
+                    0.375,
+                    0.625,
+                    0.875
+                  ],
+                  "particle": {
+                    "x_bits": "3ff5000000000000",
+                    "y_bits": "c002800000000000",
+                    "vx_bits": "3fff1cd9cceef238",
+                    "vy_bits": "3fff1cd9cceef23a",
+                    "start_tick": 1020,
+                    "duration_ticks": 30,
+                    "phase": 4
+                  }
+                },
+                {
+                  "particle_index": 2,
+                  "draw_begin": 8,
+                  "uniform_draws": [
+                    0.125,
+                    0.375,
+                    0.625,
+                    0.875
+                  ],
+                  "particle": {
+                    "x_bits": "3ff5000000000000",
+                    "y_bits": "c002800000000000",
+                    "vx_bits": "3fff1cd9cceef238",
+                    "vy_bits": "3fff1cd9cceef23a",
+                    "start_tick": 1020,
+                    "duration_ticks": 30,
+                    "phase": 4
+                  }
+                },
+                {
+                  "particle_index": 3,
+                  "draw_begin": 12,
+                  "uniform_draws": [
+                    0.125,
+                    0.375,
+                    0.625,
+                    0.875
+                  ],
+                  "particle": {
+                    "x_bits": "3ff5000000000000",
+                    "y_bits": "c002800000000000",
+                    "vx_bits": "3fff1cd9cceef238",
+                    "vy_bits": "3fff1cd9cceef23a",
+                    "start_tick": 1020,
+                    "duration_ticks": 30,
+                    "phase": 4
+                  }
+                }
+              ]
+            }
+          ],
+          "restoration": {
+            "original_page_protection": 32,
+            "sample_bytes_restored": true,
+            "instruction_cache_flushed": true,
+            "page_protection_restored": true,
+            "final_page_protection": 32
+          }
+        }
+      ],
+      "sample_memory_restored": true,
+      "disk_sha256_after": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8"
+    },
+    {
+      "kind": 3,
+      "sincos_ABI_control": "PASS",
+      "cases": [
+        {
+          "kind": 3,
+          "case": "fixed_U_0.25_ABI_control",
+          "uniform_sequence": [
+            0.25
+          ],
+          "draw_calls": 192,
+          "metadata": {
+            "particle_count": 64,
+            "center_x_bits": "3ff4000000000000",
+            "center_y_bits": "c004000000000000",
+            "source_tick": 1000,
+            "raw_group_2c": 610,
+            "raw_group_30": 60,
+            "canaries_intact": true
+          },
+          "particles_sha256_without_padding": "c59ba0e1b168d903e10d31477d9b53eb333dc0e971f4b8286147e7ef4630f7c0",
+          "every_particle_field_bitwise": true,
+          "first_particles_per_group": [
+            {
+              "first_particle_index": 0,
+              "count": 64,
+              "phase": 5,
+              "first_four_particles": [
+                {
+                  "particle_index": 0,
+                  "draw_begin": 0,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "4002000000000000",
+                    "vy_bits": "3ca3dac000000000",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 5
+                  }
+                },
+                {
+                  "particle_index": 1,
+                  "draw_begin": 3,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "4002000000000000",
+                    "vy_bits": "3ca3dac000000000",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 5
+                  }
+                },
+                {
+                  "particle_index": 2,
+                  "draw_begin": 6,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "4002000000000000",
+                    "vy_bits": "3ca3dac000000000",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 5
+                  }
+                },
+                {
+                  "particle_index": 3,
+                  "draw_begin": 9,
+                  "uniform_draws": [
+                    0.25,
+                    0.25,
+                    0.25
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "4002000000000000",
+                    "vy_bits": "3ca3dac000000000",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 5
+                  }
+                }
+              ]
+            }
+          ],
+          "restoration": {
+            "original_page_protection": 32,
+            "sample_bytes_restored": true,
+            "instruction_cache_flushed": true,
+            "page_protection_restored": true,
+            "final_page_protection": 32
+          }
+        },
+        {
+          "kind": 3,
+          "case": "mixed_cycle",
+          "uniform_sequence": [
+            0.125,
+            0.375,
+            0.625,
+            0.875
+          ],
+          "draw_calls": 192,
+          "metadata": {
+            "particle_count": 64,
+            "center_x_bits": "3ff4000000000000",
+            "center_y_bits": "c004000000000000",
+            "source_tick": 1000,
+            "raw_group_2c": 610,
+            "raw_group_30": 60,
+            "canaries_intact": true
+          },
+          "particles_sha256_without_padding": "1a7ee5399285b5c0a495aecb0edf5597a2600810cd2fbb2c4db006ea4d3feaaf",
+          "every_particle_field_bitwise": true,
+          "first_particles_per_group": [
+            {
+              "first_particle_index": 0,
+              "count": 64,
+              "phase": 5,
+              "first_four_particles": [
+                {
+                  "particle_index": 0,
+                  "draw_begin": 0,
+                  "uniform_draws": [
+                    0.125,
+                    0.375,
+                    0.625
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "4003cc8a99af5452",
+                    "vy_bits": "4003cc8a99af5453",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 5
+                  }
+                },
+                {
+                  "particle_index": 1,
+                  "draw_begin": 3,
+                  "uniform_draws": [
+                    0.875,
+                    0.125,
+                    0.375
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "bff974b2334f2348",
+                    "vy_bits": "3ff974b2334f2344",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 5
+                  }
+                },
+                {
+                  "particle_index": 2,
+                  "draw_begin": 6,
+                  "uniform_draws": [
+                    0.625,
+                    0.875,
+                    0.125
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "c003cc8a99af5452",
+                    "vy_bits": "c003cc8a99af5454",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 5
+                  }
+                },
+                {
+                  "particle_index": 3,
+                  "draw_begin": 9,
+                  "uniform_draws": [
+                    0.375,
+                    0.625,
+                    0.875
+                  ],
+                  "particle": {
+                    "x_bits": "3ff4000000000000",
+                    "y_bits": "c004000000000000",
+                    "vx_bits": "400adebc19b71703",
+                    "vy_bits": "c00adebc19b71702",
+                    "start_tick": 1008,
+                    "duration_ticks": 60,
+                    "phase": 5
+                  }
+                }
+              ]
+            }
+          ],
+          "restoration": {
+            "original_page_protection": 32,
+            "sample_bytes_restored": true,
+            "instruction_cache_flushed": true,
+            "page_protection_restored": true,
+            "final_page_protection": 32
+          }
+        }
+      ],
+      "sample_memory_restored": true,
+      "disk_sha256_after": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8"
+    }
+  ],
+  "disk_sha256_after": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+  "limitations": [
+    "Construction-only controlled-uniform truth, not renderer parity, RNG-seed parity or original process random-state advancement.",
+    "Standard<f64>::sample is bypassed only in each short-lived isolated worker; original RNG algorithm/cursor is not emulated or claimed.",
+    "No Godot/game startup, original background game thread, production implementation, Cargo build or DLL disk patch is performed."
+  ],
+  "reproduce": "python -I -X utf8 tools/windows_effect_mixed_probe.py"
+}
