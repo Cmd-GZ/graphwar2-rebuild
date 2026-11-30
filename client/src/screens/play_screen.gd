@@ -764,7 +764,7 @@ func apply_font_scale() -> void:
 		_timer_label.custom_minimum_size = Vector2(w * 0.0729, 0)
 
 ## `ExtraOptionPad.gd` / `ExtraOptionsHBox.gd` / `ViewFunctionPad.gd` / `ShowExtraButtons.gd`
-## 的**同一个判据**（`docs/archive/125` §4）：
+## 的**同一个判据**（`docs/10` §11）：
 ##   余高 `extra_y = plane_container.size.y − plane_container.size.x/1.66667`；
 ##   余高 ≥ 左上按钮行高 `target_y` ⇒ 附加按钮区展开（`ExtraOptionPad` 撑 `target_y` 高）。
 ## 触发源换成"本屏尺寸变化"，见 [`_isolate_extra_options_feedback`] 的理由。

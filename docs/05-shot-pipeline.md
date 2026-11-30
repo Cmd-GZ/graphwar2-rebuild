@@ -121,7 +121,7 @@ RESULT: PASS
 ## 7. 端到端：从敲下函数到有人死亡（原 `15-end-to-end`）
 
 > 这一节把各篇串成一条线，按一次射击的时间顺序走一遍，并标出每步的证据等级与对应代码。
-> 全文：[`archive/15-end-to-end.md`](archive/15-end-to-end.md)。
+> 全文：`docs/05` §7。
 
 ## 8. 总览
 
@@ -234,7 +234,7 @@ tick_handler ─> target_manager（周期性）
 
 ## 12. 微分方程弹道：`Mode::Ode` 与 `path_calculate_mode`（原 `138-ode-api`）
 
-> 全文：[`archive/138-ode-api.md`](archive/138-ode-api.md)。
+> 全文：`docs/05` §12。
 
 ### 12.1 一页结论
 
@@ -282,7 +282,7 @@ tick_handler ─> target_manager（周期性）
 ```
 
 **结算顺序 = 到达序 = 到停点的弧长升序**（同批弹丸 `active_tick` 相同、速度相同 ⇒ "谁先到"
-⇔ "谁弧长更短"，与 [`docs/archive/141`](archive/141-sim-turns.md) §2 那一批死亡排序用的是同一条性质）。落地后 `fire_functions` 分两遍：
+⇔ "谁弧长更短"，与 `docs/14` §7 那一批死亡排序用的是同一条性质）。落地后 `fire_functions` 分两遍：
 
 1. 第一遍：整批对着**批开始那一刻**的掩膜解算 —— 既给出到达序的排序键（弧长），也是 S1 的答案；
 2. 第二遍：按到达序**逐发重解**，**每解完一发就把它的洞写进本批的工作掩膜**（`hole_point`，半径

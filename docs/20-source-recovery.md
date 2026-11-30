@@ -9,11 +9,11 @@
 >
 > **本篇合并自**：
 
-| 原文件 | 内容 | 归档 |
+| 原文件（已删） | 内容 | 现在读哪一节 |
 |---|---|---|
-| `146-source-recovery.md` | 源码面的完整构成、回收方法与成功率 | [`archive/146-source-recovery.md`](archive/146-source-recovery.md) |
-| `104-recovered-project.md` | GDRE 整项目恢复 + 与运行时台账对拍 | [`archive/104-recovered-project.md`](archive/104-recovered-project.md) |
-| `101-gdc-contents.md` | `.gdc` 的常量池 / 标识符表 / 函数表 / 布局助手数值 | [`archive/101-gdc-contents.md`](archive/101-gdc-contents.md) |
+| `146-source-recovery.md` | 源码面的完整构成、回收方法与成功率 | `docs/20` §1 |
+| `104-recovered-project.md` | GDRE 整项目恢复 + 与运行时台账对拍 | `docs/20` §5 |
+| `101-gdc-contents.md` | `.gdc` 的常量池 / 标识符表 / 函数表 / 布局助手数值 | `docs/20` §6 |
 
 界面台账在 [`16-client.md`](16-client.md) §2；模块地图在 [`02-module-map.md`](02-module-map.md)。
 证据标记沿用四档（定义见 [`06-verification.md`](06-verification.md) §1）。

@@ -25,7 +25,7 @@ arm64 引文（`bl <名字>` / `stp q0,q1` 这类）对 `.reference/steam/androi
 .reference/venv/bin/python tools/doc_cite_check_docs3.py --tsv /tmp/x.tsv
 .reference/venv/bin/python tools/doc_cite_check_docs3.py --only docs/162 --all
 
-# 2026-11-27（T75）新增：把同一套判法扩到**全 `docs/`**（`docs/**/*.md`，含 archive/ 与 guide/）。
+# 2026-11-27（T75）新增：把同一套判法扩到**全 `docs/`**（`docs/**/*.md`，含 guide/；archive/ 已于 2026-11-30 删除）。
 # 默认仍是原来那 19 篇（口径不变、旧结果可复跑）；全仓口径必须显式 --all-docs：
 .reference/venv/bin/python tools/doc_cite_check_docs3.py --all-docs
 .reference/venv/bin/python tools/doc_cite_check_docs3.py --all-docs --tsv fixtures/doc_cite_check_alldocs.tsv
@@ -79,16 +79,16 @@ DOCS = [
     "docs/160-verify-782.md",
     "docs/161-manager-gaps.md",
     "docs/162-audit-tiers.md",
-    "docs/archive/145-tab-fix.md",
-    "docs/archive/146-source-recovery.md",
-    "docs/archive/148-guide-manual.md",
-    "docs/archive/155-round-log.md",
-    "docs/archive/156-client-rounds.md",
-    "docs/archive/157-name-matching.md",
+    "`docs/16` §7",
+    "`docs/20` §1",
+    "`docs/21` §1",
+    "`docs/06` §24",
+    "`docs/16` §42",
+    "`docs/02` §34",
 ]
 
 def discover_all_docs():
-    """全 `docs/`：`docs/**/*.md` 递归（含 archive/ 与 guide/），路径用仓库相对 posix 形式并排序。
+    """全 `docs/`：`docs/**/*.md` 递归（含 guide/；archive/ 已于 2026-11-30 删除），路径用仓库相对 posix 形式并排序。
 
     `docs/INDEX.md` 之类纯索引也包含在内 —— 它们里面若有「地址+指令」引文，同样值得核。
     """
@@ -472,12 +472,12 @@ def main(argv=None):
     ap.add_argument("--only", help="只跑某篇（子串匹配）")
     ap.add_argument("--all", action="store_true", help="打印每一条，不只打印有问题的")
     ap.add_argument("--all-docs", action="store_true",
-                    help="扩到**全 docs/**（docs/**/*.md 递归，含 archive/ 与 guide/）；"
+                    help="扩到**全 docs/**（docs/**/*.md 递归，含 guide/；archive/ 已删除）；"
                          "缺省仍是原来那 19 篇，保证旧结果可复跑")
     ap.add_argument("--exclude", default="",
                     help="--all-docs 时按逗号分隔的子串排除文件（如 docs/guide,docs/21）")
     ap.add_argument("--by-dir", action="store_true",
-                    help="统计按目录（docs/ / docs/archive/ / docs/guide/ …）拆开打印")
+                    help="统计按目录（docs/ / docs/guide/ …）拆开打印")
     args = ap.parse_args(argv)
 
     try:

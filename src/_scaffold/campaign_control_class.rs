@@ -144,7 +144,7 @@ impl GwCampaignControl {
 
     /// 解析 `level_<n>` 命令键（原版 `0x417ef0` / 命令分派 `0x499740` 的 21 条比较）。
     ///
-    /// 语义**逐位**（`docs/archive/118-campaign-data.md` §3.1.2）：`rsplit('_')` 取最后一段
+    /// 语义**逐位**（`docs/10` §1）：`rsplit('_')` 取最后一段
     /// 再 `parse::<u32>()` —— **不宽容**：`"level_20\n"` 的最后一段是 `"20\n"` ⇒ 失败。
     /// 失败返回 `-1`（原版在 `get_current_level` 里三次 `unwrap` ⇒ **会 panic**；
     /// 这里不 panic，把"原版会炸"留在文档里）。
@@ -161,8 +161,8 @@ impl GwCampaignControl {
 
     /// `enum ObstacleMode` 的名字表，**索引 = 判别值**（`obstacle_modes()[row.obstacles]`）。
     ///
-    /// 名字取自原版 `.data.rel.ro` 那一族闭包记录的行为分类（`docs/archive/118-campaign-data.md`
-    /// §12.2：A 侧 `+0x20` 只有 6 种本体、3 种行为）——**观测**。
+    /// 名字取自原版 `.data.rel.ro` 那一族闭包记录的行为分类（`docs/10` §1：A 侧 `+0x20`
+    /// 只有 6 种本体、3 种行为）——**观测**。
     #[func]
     fn obstacle_modes() -> PackedStringArray {
         let mut out = PackedStringArray::new();

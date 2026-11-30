@@ -228,11 +228,11 @@
 ## 13. 首批逐模块反编译观测（含负结果）
 
 > 来源：早期按模块逐篇记录的四份文档（原 `10`/`12`/`13`/`14`），2026-11 文档归并时并入本节，
-> 原文件移入 `docs/archive/`。**本节只收"能指到地址"的观测与负结果**；
+> 原文件已于 2026-11-30 删除（逐轮变更记录归 `git log`）。**本节只收"能指到地址"的观测与负结果**；
 > 语义若后来被解出，"后续"列会给出现在的权威文档。
 >
 > 地址约定：除特别标注外都是**虚地址**；Ghidra/REA 地址 = 虚地址 + `0x100000`，
-> **只能加一次**（踩过两次，见 `90` §2.6/§2.7）。
+> **只能加一次**（踩过两次，见 `docs/06` §22）。
 
 ### 13.1 `graphwar_life_manager.rs`（原 `10`）
 
@@ -282,9 +282,9 @@ FUN_005554b40(lock, id, a, mode, b):
 
 `0x540d40` / `0x542330` 都是 HashMap 操作（`0x646f72616e646f6d` 是 Rust HashMap 的
 SipHash XOR 常量）。当时的推断是「表一 = 存活状态、表二 = 排队死亡」——
-**后续：这个推断成立**，死亡在协议上就是「计划 tick + 到期生效」两条（见 `65` §1）。
+**后续：这个推断成立**，死亡在协议上就是「计划 tick + 到期生效」两条（见 `docs/15` §1）。
 
-**后续**：致死规则已结案（无血量 / 友军致死 / 按弹道先后，用户实测 + 我方实现一致，`65` §0）。
+**后续**：致死规则已结案（无血量 / 友军致死 / 按弹道先后，用户实测 + 我方实现一致，`docs/15` §1）。
 仍然是未知：伤害是否有数值、`0x3c2bc0` 下游怎么接到 `life_manager`、`target_manager`
 为什么也写生命表（`00-status` §3）。
 
@@ -295,7 +295,7 @@ SipHash XOR 常量）。当时的推断是「表一 = 存活状态、表二 = �
 > 本节只保留 `AI.md` 里没写的**模块级观测**。原文地址空间混写（vaddr 当 Ghidra 写），
 > 统一口径见 `AI.md` §8.6：**评分核心 = vaddr `0x51a750` = Ghidra `0x61a750`**。
 
-原 `12` §1 列出的 16 个函数（数值按**虚地址**读）：
+合并前那篇（现并入 §13）列出的 16 个函数（数值按**虚地址**读）：
 
 ```
 0x41a9d0 0x41ab40 0x41b500 0x41b720 0x41b880 0x41bdf0
@@ -310,7 +310,7 @@ SipHash XOR 常量）。当时的推断是「表一 = 存活状态、表二 = �
 
 1. 这四个主体函数里**没有任何浮点字面量**（唯一的 `1.93e25` 是 `u64` 饱和转换的边界常量）。
    ⇒ 排除了"评分权重硬编码在代码里"这一路；权重实际来自配置结构体（后由 `AI.md` §2 定性）。
-2. 原 `12` §5 想让 Ghidra 把 `(long)&UINT_002c63a0`（虚地址 `0x1c63a0`，`.rodata`）
+2. 合并前那篇（现并入 §13）想让 Ghidra 把 `(long)&UINT_002c63a0`（虚地址 `0x1c63a0`，`.rodata`）
    识别成 switch 跳转表，**失败了**：`jump_tables: []`，分支清单拿不到。
    ⇒ 该跳转表至今**没有**被解成 case 列表，属未完成路径。
 
@@ -344,7 +344,7 @@ Ghidra 边界下 **14 个函数**，全是小函数（33～236 行）：
 
 **形态**：最大的 `0x4628d0` 通篇是 `0x28` 步长的开放寻址循环，外层套 `RwLock`。
 **后续**：那张 `0x28` 步长的表 = **玩家 → `{Vec<soldier_id>, index}`**
-（射手轮转用，`98` §2 已从 `0x4628d0` 读死）；状态机见 `41`、报文序列见 `43`。
+（射手轮转用，`docs/13` §9 已从 `0x4628d0` 读死）；状态机见 `41`、报文序列见 `43`。
 
 ### 13.4 `graphwar_target_manager.rs`（原 `14`，**仍未解**）
 
@@ -385,7 +385,7 @@ SIMD 内联把 20 行 C 展开成 60 行位运算，`SUB161(...)`/`auVar` 满屏
 1. 查 `0x465780` 里缓冲区指针的来源，拿到 `(data_ptr, len)` 的实际常量
    → 能直接判定它扫的是不是 1000×600 掩膜；
 2. 查 `0x3e2830` 调用点前后传了什么参数（尤其是否带 `soldier_id`）；
-3. `0x28` 步长那张表已由 `98` 解出（不是"目标候选集"，原 `14` §5 的猜测**可以划掉**）。
+3. `0x28` 步长那张表已由 `98` 解出（不是"目标候选集"，合并前那篇（现并入 §13）的猜测**可以划掉**）。
 
 ### 13.5 一条贯穿三个模块的形态观测
 
@@ -486,7 +486,7 @@ SIMD 内联把 20 行 C 展开成 60 行位运算，`SUB161(...)`/`auVar` 满屏
 ## 15. 对局元信息八模块（23 函数）——原 `112-meta-managers`
 
 > 这一节补的是 §14 里归为「对局元信息 25 个函数、`NO-CITE`」的那一堆（本文覆盖其中 23 个）。
-> 全文与逐地址证据：[`archive/112-meta-managers.md`](archive/112-meta-managers.md)。
+> 全文与逐地址证据：`docs/02` §15。
 
 ### 15.1 一页结论
 
@@ -596,7 +596,7 @@ SIMD 内联把 20 行 C 展开成 60 行位运算，`SUB161(...)`/`auVar` 满屏
 | vaddr | 名字（本文暂定） | 为什么必须知道它 | 证据 |
 |---|---|---|---|
 | `0x3d3530` | **事件入队 sink** | 本批 8 个模块共 12 处 `call [0x9bac80]` 全部指向它。`tools/ptr_slots.py` 实测 **113 个使用者**，覆盖 team/life/obstacle/turn/color/mode/… 几乎所有 manager ⇒ 它是全局唯一的"发事件"出口 | 逐位（无条件拷贝 0x48 字节） |
-| `0x3e6830` | **`Event` 的析构（drop glue）**——不是"事件骨架加工" | `0x3d38f0` 的每个分支在置 `ebx` 前都 `call 0x3e6830(rdi=rsp)`，收尾把手上那个 `Event` 丢掉。**真长度 `0xd5`（`0x3e6830..0x3e6905`，FDE），不是 `0x140`**：Ghidra 把隔壁 `0x3e6910` 并了进来，`archive/112` 记的"自身调 `0x3e6600`/`0x3e6370`"其实是 `0x3e6910` 的调用 | **观测**（`docs/151` §2.1：零次写回 `(%rdi)`；69 项跳表 50 项 = `pop rbx; ret`；其余臂只 `jmp *0x9ba5a0` → `dealloc` `0x528070`） |
+| `0x3e6830` | **`Event` 的析构（drop glue）**——不是"事件骨架加工" | `0x3d38f0` 的每个分支在置 `ebx` 前都 `call 0x3e6830(rdi=rsp)`，收尾把手上那个 `Event` 丢掉。**真长度 `0xd5`（`0x3e6830..0x3e6905`，FDE），不是 `0x140`**：Ghidra 把隔壁 `0x3e6910` 并了进来，`docs/02` §15 记的"自身调 `0x3e6600`/`0x3e6370`"其实是 `0x3e6910` 的调用 | **观测**（`docs/151` §2.1：零次写回 `(%rdi)`；69 项跳表 50 项 = `pop rbx; ret`；其余臂只 `jmp *0x9ba5a0` → `dealloc` `0x528070`） |
 | `0x418170` / `0x4183b0` | 存档读写 | `user://campaign.save` 的**真正**使用者 | 观测 |
 
 ---
@@ -856,25 +856,25 @@ strings -a -t x libgraphwarrust.so | grep -o 'graphwarrust::[a-z_]*::[A-Za-z]*' 
 
 | 原版模块（函数/锚点） | 我们的文件 | 依据（锚点 / 函数名 / 文档） | 状态 |
 |---|---|---|---|
-| `graphwar_turn_manager.rs`（14/45） | `src/graphwar_turn_manager.rs` | 锚点 14 个（0x463790 订阅 new/entity_removed、0x4638f0、0x463da0 轮转体、0x465620、0x465780、0x470eb0…）；[`docs/archive/98`](archive/98-shooter-selection.md)（Vec<soldier_id>+游标）、[`docs/archive/117`](archive/117-server-wiring.md)（真实 TCP 上的射手轮转断言）、`docs/14-turn.md` §9。原文件 `turn.rs` | `一一对应` |
-| `graphwar_function_evolutionator.rs`（16/25） | `src/graphwar_function_evolutionator.rs` | 锚点 16 个（0x41b880/0x41c360/0x41c720 抽样与装配、0x4825b0/0x482c20/0x4839e0 带 `mid > len`/`VAR_XVAR_Y` 的 token 操作）；[`docs/archive/71`](archive/ai/71-token-weights.md)（权重表 `random % 85`、常数 `N(0,1)×10.2`）、[`docs/archive/74`](archive/ai/74-fitness-formula-corrected.md)（适应度）、`docs/147`（两阶段评分与预算）、40 万次运行时抽样。原文件 `aigen.rs`。⚠ 含我方接线层 `SoldierEvolver`（见 §17.4） | `一一对应` |
-| `graphwar_play_screen_control.rs`（10/64） | `src/graphwar_play_screen_control.rs` | 锚点 10 个（0x3da130、0x3dee00…，`docs/02 §11` 同款口径）；`docs/14-turn.md` §9 逐函数规格；[`docs/archive/135`](archive/135-fire-fx.md)（开火特效）。原文件 `play_control.rs`。⚠ 旧矩阵（`docs/149`）把它记成 `未做`，与本文件头和 `src/lib.rs` 冲突 —— 本轮按代码更正 | `一一对应` |
-| `graphwar_life_manager.rs`（9/12） | `src/graphwar_life_manager.rs` | 锚点 9 个（0x454b40…0x455b60，`docs/02 §13.1` 那张独立表逐个相同；0x454950 是 `&1` 存活判定）；[`docs/archive/65`](archive/65-life-rules-confirmed.md)（穿过即死/友军致死，真实对局与回放逐个相同）。原文件 `life.rs` | `一一对应` |
-| `graphwar_path_calculator.rs`（1/9） | `src/graphwar_path_calculator.rs` | 采样器 `0x3c2530`（`docs/04`）+ [`docs/archive/91`](archive/91-bisection-loop.md)（补 `hi = mid2` 后 24/24 用例整条点序列逐位相等）。⚠ 采样器本体**没有** panic 锚（**§20 复核结论不变**：`0x3c2530` 1,680 B 全函数体 0 个 Location 引用）；但「本模块只归属到 1 个辅助函数（0x469630/0x4696d0）」已被 **§20 更正**——本模块自己的 9 个 Location 锚**全部**落在 **`0x467530`**（= `calculate_paths`，5,408 B），`0x469630`/`0x4696d0` 只是 160 B 的 panic/drop 胶水。⇒ 「采样器 `0x3c2530` 属于本模块」仍是文档级归属，**不是**锚点归属（§20.5 / §20.7 第 2 条）。原文件 `path.rs` | `一一对应` |
-| `graphwar_replay_player.rs`（5/18） | `src/graphwar_replay_player.rs` | 锚点 5 个（0x3d6d70、0x3d7380、0x3d76f0 写 `user://replays/`）；[`docs/archive/133`](archive/133-replay-player.md) §2（gzip+JSONL 格式）、[`docs/archive/136`](archive/136-replay-diff.md)/[`142`](archive/142-diff-converge.md)（400 份回放消息级对拍，71 份完全一致）。原文件 `replay.rs`。⚠ 文件内 `ReplayPlayer`（播放时钟）是我方自定模型，见 §17.4 | `一一对应` |
-| `graphwar_tick_handler.rs`（2/3） | `src/graphwar_tick_handler.rs` | [`docs/archive/35`](archive/35-tick-clock.md)（113 个 `TickReply` 样本逐字节）+ [`docs/archive/42`](archive/42-end-of-turn.md)（TimeMode → 回合时长）。原文件 `tick.rs`。⚠ **待核实**：本模块的锚函数是 0x51a610 / 0x51a750 / 0x3d76f0（后两个与回放写盘同址、`contested` 与 replay_player 共有），与本文件实现的"60Hz tick 时钟 + 时长表"**没有函数级对应**；现在的对应来自矩阵旧行与模块名，属**推断**。**2026-11 复核（`tools/addr_probe.py locs`，`docs/151` 第 27 条）⇒ 核实失败**：`0x51a750`（`0xcf0` B）体内 5 条 `panic::Location` 全指 `src/graphwar_function_evolutionator.rs`（⇒ 它是**进化器**的函数，不可能是 tick_handler）；`0x51a610`（`0xd6` B）只有 1 条且指 `src/graphwar_local_player_manager.rs`；`0x3d76f0`（`0x254` B）**零** Location。三个锚都撑不住本行，函数级定位要重找 | `⚠核实失败（锚不属本模块）` |
-| `graphwar_level_generator.rs`（4/26） | `src/graphwar_level_generator.rs` + `src/graphwar_level_generator/tables.rs` | 锚点 26 个（0x466d20/0x467530 等）；[`docs/archive/55`](archive/55-level-generator-closed.md)/[`56`](archive/56-levelgen-replay-complete.md)/[`61`](archive/61-levelgen-rust.md)（障碍 x/y/r 的 `to_bits()` 13/13 逐位）、[`docs/archive/103`](archive/103-disk-levelgen.md)/[`126`](archive/126-level-obstacles.md)（种子语义）。原文件 `levelgen.rs` + `levelgen_tables.rs`（ziggurat 表）——**同一个原版文件，我方按"逻辑 / 常量表"拆成两份**，主文件用原版名，表放同名目录 | `一一对应` |
-| `graphwar_shot_calculator.rs`（1/12） | `src/graphwar_shot_calculator.rs` + `src/graphwar_shot_calculator/settle.rs` | 锚点 12 个（0x3c5f70 修正常数、0x3c62b0 等）；`docs/05`（修正 `c = y0 − f(±x0)`）、[`docs/archive/86 §14`](archive/86-simultaneous-turns.md)（82 发并集 152/152）、[`docs/archive/122`](archive/122-self-hit.md)（按 id 排除射手）。原文件 `shot.rs` + `settle.rs`——**同一个原版文件**（0x3c2bc0 主函数 + 0x3c5f70 修正），我方按主题拆两份。⚠ **本节原写「`0x3c2bc0` 本体没有 panic 锚」，该条已被 §20 证否**：它有 **13 个 `src/*.rs` 锚**（12 个 `graphwar_shot_calculator.rs` + 1 个 `graphwar_obstacle_manager.rs`），其中 **11 个双向唯一**⇒ 本函数已由锚点定名为 `GraphwarShotCalculator::calculate_shot_results`（`观测`，§20.5）；"settle 属于本模块"不再只靠 [`docs/archive/86`](archive/86-simultaneous-turns.md) 的行为证据 | `一一对应` |
-| `graphwar_event.rs`（0/0） | `src/events.rs` | `enum Event` **74** 个具名变体（**审计 2026-11-08**：原记 72；`docs/07` §5.1 已用 arm64 跳转表把 74 格全部具名）。⚠ 本模块**零锚点**（纯数据），对应关系靠职责与 [`docs/archive/114`](archive/114-event-tags.md)。**2026-11-26（T30 / `task-27`）**同文件里 event_handler 那一半（名字表 + 查表端 + 计数值）已按 `panic::Location` 搬进 `src/graphwar_event_handler.rs`；现在只剩 `enum Event`/`ALL_VARIANTS`/`VARIANT_COUNT`/`Event::wire_tag` 与 **`GameInfo`**（原版属 `graphwar_game_info.rs`，serde impl 全路径 `docs/16` §30.9，**没搬** ⇒ §17.4） | `混装（仅剩 GameInfo，待拆）` |
-| `graphwar_event_handler.rs`（2/4） | `src/graphwar_event_handler.rs` | **2026-11-26（T30 / `task-27`）已建同名文件**：`0x3d3630` `process_events`（Location `:467`）与 `0x3d38f0` `subscribe_to_event`（`:396 :407 :454`）两条 `mismatch` 的 `loc_main_file` 就是它。落码的是 `subscribe_to_event` 那一半：`DISPATCH_NAME_TAGS` + `Event::from_dispatch_name` + `NAMED_VARIANT_COUNT`（从 `0x3d38f0` 逐字节解出的"事件名 → 判别值"，[`docs/archive/114`](archive/114-event-tags.md) §3）；`events.rs` 用 `pub use` 保老路径。⚠ `0x3d3630`（用常量 key 订阅 `HashMap<u64,_>`）仍**无独立函数体**（泵在 `_scaffold/root_wiring.rs`，那是自造桥接） | `一一对应（文件名；process_events 未落码）` |
+| `graphwar_turn_manager.rs`（14/45） | `src/graphwar_turn_manager.rs` | 锚点 14 个（0x463790 订阅 new/entity_removed、0x4638f0、0x463da0 轮转体、0x465620、0x465780、0x470eb0…）；`docs/13` §9（Vec<soldier_id>+游标）、`docs/14` §8（真实 TCP 上的射手轮转断言）、`docs/14-turn.md` §9。原文件 `turn.rs` | `一一对应` |
+| `graphwar_function_evolutionator.rs`（16/25） | `src/graphwar_function_evolutionator.rs` | 锚点 16 个（0x41b880/0x41c360/0x41c720 抽样与装配、0x4825b0/0x482c20/0x4839e0 带 `mid > len`/`VAR_XVAR_Y` 的 token 操作）；`docs/13` §2（权重表 `random % 85`、常数 `N(0,1)×10.2`）、`docs/13` §4（适应度）、`docs/147`（两阶段评分与预算）、40 万次运行时抽样。原文件 `aigen.rs`。⚠ 含我方接线层 `SoldierEvolver`（见 §17.4） | `一一对应` |
+| `graphwar_play_screen_control.rs`（10/64） | `src/graphwar_play_screen_control.rs` | 锚点 10 个（0x3da130、0x3dee00…，`docs/02 §11` 同款口径）；`docs/14-turn.md` §9 逐函数规格；`docs/16` §12（开火特效）。原文件 `play_control.rs`。⚠ 旧矩阵（`docs/149`）把它记成 `未做`，与本文件头和 `src/lib.rs` 冲突 —— 本轮按代码更正 | `一一对应` |
+| `graphwar_life_manager.rs`（9/12） | `src/graphwar_life_manager.rs` | 锚点 9 个（0x454b40…0x455b60，`docs/02 §13.1` 那张独立表逐个相同；0x454950 是 `&1` 存活判定）；`docs/15` §1（穿过即死/友军致死，真实对局与回放逐个相同）。原文件 `life.rs` | `一一对应` |
+| `graphwar_path_calculator.rs`（1/9） | `src/graphwar_path_calculator.rs` | 采样器 `0x3c2530`（`docs/04`）+ `docs/04` §9（补 `hi = mid2` 后 24/24 用例整条点序列逐位相等）。⚠ 采样器本体**没有** panic 锚（**§20 复核结论不变**：`0x3c2530` 1,680 B 全函数体 0 个 Location 引用）；但「本模块只归属到 1 个辅助函数（0x469630/0x4696d0）」已被 **§20 更正**——本模块自己的 9 个 Location 锚**全部**落在 **`0x467530`**（= `calculate_paths`，5,408 B），`0x469630`/`0x4696d0` 只是 160 B 的 panic/drop 胶水。⇒ 「采样器 `0x3c2530` 属于本模块」仍是文档级归属，**不是**锚点归属（§20.5 / §20.7 第 2 条）。原文件 `path.rs` | `一一对应` |
+| `graphwar_replay_player.rs`（5/18） | `src/graphwar_replay_player.rs` | 锚点 5 个（0x3d6d70、0x3d7380、0x3d76f0 写 `user://replays/`）；`docs/16` §10（gzip+JSONL 格式）、`docs/06` §21/`docs/06` §21（400 份回放消息级对拍，71 份完全一致）。原文件 `replay.rs`。⚠ 文件内 `ReplayPlayer`（播放时钟）是我方自定模型，见 §17.4 | `一一对应` |
+| `graphwar_tick_handler.rs`（2/3） | `src/graphwar_tick_handler.rs` | `docs/14` §1（113 个 `TickReply` 样本逐字节）+ `docs/14` §3（TimeMode → 回合时长）。原文件 `tick.rs`。⚠ **待核实**：本模块的锚函数是 0x51a610 / 0x51a750 / 0x3d76f0（后两个与回放写盘同址、`contested` 与 replay_player 共有），与本文件实现的"60Hz tick 时钟 + 时长表"**没有函数级对应**；现在的对应来自矩阵旧行与模块名，属**推断**。**2026-11 复核（`tools/addr_probe.py locs`，`docs/151` 第 27 条）⇒ 核实失败**：`0x51a750`（`0xcf0` B）体内 5 条 `panic::Location` 全指 `src/graphwar_function_evolutionator.rs`（⇒ 它是**进化器**的函数，不可能是 tick_handler）；`0x51a610`（`0xd6` B）只有 1 条且指 `src/graphwar_local_player_manager.rs`；`0x3d76f0`（`0x254` B）**零** Location。三个锚都撑不住本行，函数级定位要重找 | `⚠核实失败（锚不属本模块）` |
+| `graphwar_level_generator.rs`（4/26） | `src/graphwar_level_generator.rs` + `src/graphwar_level_generator/tables.rs` | 锚点 26 个（0x466d20/0x467530 等）；`docs/11` §2/`docs/11` §3/`docs/11` §5（障碍 x/y/r 的 `to_bits()` 13/13 逐位）、`docs/11` §1/`docs/16` §8（种子语义）。原文件 `levelgen.rs` + `levelgen_tables.rs`（ziggurat 表）——**同一个原版文件，我方按"逻辑 / 常量表"拆成两份**，主文件用原版名，表放同名目录 | `一一对应` |
+| `graphwar_shot_calculator.rs`（1/12） | `src/graphwar_shot_calculator.rs` + `src/graphwar_shot_calculator/settle.rs` | 锚点 12 个（0x3c5f70 修正常数、0x3c62b0 等）；`docs/05`（修正 `c = y0 − f(±x0)`）、`docs/14` §6（82 发并集 152/152）、`docs/15` §3（按 id 排除射手）。原文件 `shot.rs` + `settle.rs`——**同一个原版文件**（0x3c2bc0 主函数 + 0x3c5f70 修正），我方按主题拆两份。⚠ **本节原写「`0x3c2bc0` 本体没有 panic 锚」，该条已被 §20 证否**：它有 **13 个 `src/*.rs` 锚**（12 个 `graphwar_shot_calculator.rs` + 1 个 `graphwar_obstacle_manager.rs`），其中 **11 个双向唯一**⇒ 本函数已由锚点定名为 `GraphwarShotCalculator::calculate_shot_results`（`观测`，§20.5）；"settle 属于本模块"不再只靠 `docs/14` §6 的行为证据 | `一一对应` |
+| `graphwar_event.rs`（0/0） | `src/events.rs` | `enum Event` **74** 个具名变体（**审计 2026-11-08**：原记 72；`docs/07` §5.1 已用 arm64 跳转表把 74 格全部具名）。⚠ 本模块**零锚点**（纯数据），对应关系靠职责与 `docs/07` §7。**2026-11-26（T30 / `task-27`）**同文件里 event_handler 那一半（名字表 + 查表端 + 计数值）已按 `panic::Location` 搬进 `src/graphwar_event_handler.rs`；现在只剩 `enum Event`/`ALL_VARIANTS`/`VARIANT_COUNT`/`Event::wire_tag` 与 **`GameInfo`**（原版属 `graphwar_game_info.rs`，serde impl 全路径 `docs/16` §30.9，**没搬** ⇒ §17.4） | `混装（仅剩 GameInfo，待拆）` |
+| `graphwar_event_handler.rs`（2/4） | `src/graphwar_event_handler.rs` | **2026-11-26（T30 / `task-27`）已建同名文件**：`0x3d3630` `process_events`（Location `:467`）与 `0x3d38f0` `subscribe_to_event`（`:396 :407 :454`）两条 `mismatch` 的 `loc_main_file` 就是它。落码的是 `subscribe_to_event` 那一半：`DISPATCH_NAME_TAGS` + `Event::from_dispatch_name` + `NAMED_VARIANT_COUNT`（从 `0x3d38f0` 逐字节解出的"事件名 → 判别值"，`docs/07` §7）；`events.rs` 用 `pub use` 保老路径。⚠ `0x3d3630`（用常量 key 订阅 `HashMap<u64,_>`）仍**无独立函数体**（泵在 `_scaffold/root_wiring.rs`，那是自造桥接） | `一一对应（文件名；process_events 未落码）` |
 | `graphwar_remote_event_handler.rs`（3/171） | `src/graphwar_remote_event_handler.rs` | **2026-11-26（T30 / `task-27`）已建同名文件**：`0x3dee00` `handle_client_remote_event`（Location `:143` 起，**80** 锚）与 `0x3e5910` `is_leader`（`:135 :136`）两条 `mismatch` 的 `loc_main_file` 就是它。文件里装的是**证据行**（`MODULE`/`SOURCE_FILE`/2 条 `Func` + `is_leader` 的指令级观测），**0 个函数体** —— 本模块 171 锚是全二进制第三密，行为仍未实现；台账 `match` 只表示文件名对上（`docs/06` §74.3 口径） | `一一对应（仅位置；行为未落码）` |
-| `graphwar_game_state_manager.rs`（33/207） | `src/game.rs` + `src/turnstate.rs` + `src/graphwar_game_state_manager.rs` | [`docs/archive/41`](archive/41-turn-state-machine.md)（6 状态 7 事件、13 次迁移在真实对局里逐个相同）、`docs/150`（胜负判定）。三份我方文件都属本模块：前两份是**运行实体 / 迁移表**，第三份是**事件层**（`SUBSCRIBED_EVENTS[7]` + `GsmEvents`，`docs/161` §2.4）；但 `game.rs` 还含 function_manager 的内容 → 见 §17.4 | `混装（待拆）` |
-| `graphwar_function_manager.rs`（7/12） | `src/game.rs` + `src/graphwar_function_manager.rs` | `SoldierFunctions`（`HashMap<u32, 112 字节>`、entry 120、value 开头 `Vec<Token>`）逐条读自 [`docs/archive/112`](archive/112-meta-managers.md) §0/§2.1；7 个锚函数在 0x455b60…0x456f80。⚠ 行为与 game_state_manager 混在 `game.rs`；`graphwar_function_manager.rs` 只放 **32 B 布局**（`size_of`/`offset_of` 编译期断言，文件头自述）⇒ 见 §17.4 | `混装（待拆）` |
-| `graphwar_game_server.rs`（3/86） | `src/graphwar_game_server.rs` + `src/server.rs` | [`docs/archive/43`](archive/43-turn-message-sequence.md)/[`46`](archive/46-full-turn.md)（一回合 12 条报文与抓包逐字节）、[`docs/archive/62`](archive/62-server-loop.md)（真实 TCP 跑到 EndingGame）、[`docs/archive/117`](archive/117-server-wiring.md)（回合推进接线）。原文件 `serverloop.rs`（主循环）+ `server.rs`（首包同步，与 server_connection_handler 共有） | `混装（待拆）` |
-| `graphwar_server_connection_handler.rs`（6/24） | `src/graphwar_server_connection_handler.rs` | **2026-11-26（T30 / `task-27`）已建同名文件**：`0x45a560`/`0x45a6b0`/`0x45a7b0`/`0x45aab0`/`0x45ad30`/`0x45b020` 六条 `mismatch` 的 `loc_main_file` 全是它。新连接 7 条状态同步（`RoomState`/`on_new_connection`/`to_wire`，[`docs/archive/33`](archive/33-server-handshake.md) 逐字节）已搬入；`server.rs` 只剩 `on_tick_request` 薄封装 + 一条 `pub use` 再导出。⚠ 那 6 个**有锚函数**的函数体仍未落码；`0x4500c0` 按 Location 归 `graphwar_game_server.rs`（`docs/06` §65/§72），不属本模块 | `一一对应（文件名；6 个函数体未落码）` |
-| `graphwar_plane.rs`（10/19） | `src/graphwar_plane.rs` + `src/plane.rs` | 像素变换 `px = x*1000/50 + 500` 来自 `0x4be3e0`，函数体在 `src/graphwar_plane.rs`（`plane.rs` 头部自述「已搬走……本文件保留 `pub use` 再导出」）；`docs/08`、[`docs/archive/39`](archive/39-punch-hole.md)（掩膜光栅化与 `is_occupied` 逐字节 / 300 随机点一致）在 `plane.rs`。⚠ `plane.rs` 还含 obstacle_manager 的掩膜 → §17.4 | `混装（待拆）` |
-| `graphwar_plane_pos_manager.rs`（6/9） | `src/plane.rs` + `src/graphwar_plane_pos_manager.rs` | [`docs/archive/140`](archive/140-plane-visual.md)：`px = 20x + 500` 由常量反查得出（换算在 `plane.rs`）；`src/graphwar_plane_pos_manager.rs` 是 **24 B 布局 + `PosInfo` 两方向**（文件头：三份构建交叉验证）。⚠ 本模块的锚函数在 `0x3c7330…0x3c7cb0`（与 path_calculator / shot_calculator 同区段），与 `plane.rs` 里那条换算**没有**做过函数级对齐 ⇒ "plane.rs 属于本模块"是**推断**。**2026-11 复核（`docs/151` 第 28 条）**：`0x3c7330` 只有 `0x2f`（47）字节、`0x3c7cb0` 是 `0x8d9` B，**两者都零 `panic::Location`** ⇒ 函数级对齐仍然做不到，缺的是非锚证据（结构/体量/常量指纹） | `混装（待拆，锚无效）` |
-| `graphwar_obstacle_manager.rs`（8/10） | `src/plane.rs`（掩膜）+ `src/graphwar_obstacle_manager.rs`（80 B 布局） | **2026-11-07 更正（`docs/16` §24.4 第 1/1b 行）**：本模块的锚函数是 **10 个** —— `0x3c2bc0 0x3ee190 0x3f11e0 0x3f15b0 0x3f17a0 0x3f19a0 0x3f1b30 0x3f1d30 0x3f20f0 0x3f2360`（= `fixtures/module_funcs.tsv` 本模块 10 行）。旧文那 4 个（`0x3c64c0/0x3f00b0/0x3f2480/0x3f27d0`）是 `class_probe` v1 的 `+0x1000` 平移 artifact。**旧「两处证据冲突」可结案**：`0x4f15b0` 是 Ghidra 口径，其 ELF 虚地址 `0x3f15b0` **就是**本模块锚函数之一；所谓冲突是地址空间混用 + v1 平移共同造成的。`docs/08`、[`docs/archive/39`](archive/39-punch-hole.md) 覆盖的光栅化 / `is_occupied`（摧毁 = 挖 r=0.5 洞）不变。障碍的生成与生命周期仍未落码 | `混装（待拆）` |
+| `graphwar_game_state_manager.rs`（33/207） | `src/game.rs` + `src/turnstate.rs` + `src/graphwar_game_state_manager.rs` | `docs/14` §2（6 状态 7 事件、13 次迁移在真实对局里逐个相同）、`docs/150`（胜负判定）。三份我方文件都属本模块：前两份是**运行实体 / 迁移表**，第三份是**事件层**（`SUBSCRIBED_EVENTS[7]` + `GsmEvents`，`docs/161` §2.4）；但 `game.rs` 还含 function_manager 的内容 → 见 §17.4 | `混装（待拆）` |
+| `graphwar_function_manager.rs`（7/12） | `src/game.rs` + `src/graphwar_function_manager.rs` | `SoldierFunctions`（`HashMap<u32, 112 字节>`、entry 120、value 开头 `Vec<Token>`）逐条读自 `docs/02` §15/§2.1；7 个锚函数在 0x455b60…0x456f80。⚠ 行为与 game_state_manager 混在 `game.rs`；`graphwar_function_manager.rs` 只放 **32 B 布局**（`size_of`/`offset_of` 编译期断言，文件头自述）⇒ 见 §17.4 | `混装（待拆）` |
+| `graphwar_game_server.rs`（3/86） | `src/graphwar_game_server.rs` + `src/server.rs` | `docs/07` §8/`docs/07` §8（一回合 12 条报文与抓包逐字节）、`docs/09` §5（真实 TCP 跑到 EndingGame）、`docs/14` §8（回合推进接线）。原文件 `serverloop.rs`（主循环）+ `server.rs`（首包同步，与 server_connection_handler 共有） | `混装（待拆）` |
+| `graphwar_server_connection_handler.rs`（6/24） | `src/graphwar_server_connection_handler.rs` | **2026-11-26（T30 / `task-27`）已建同名文件**：`0x45a560`/`0x45a6b0`/`0x45a7b0`/`0x45aab0`/`0x45ad30`/`0x45b020` 六条 `mismatch` 的 `loc_main_file` 全是它。新连接 7 条状态同步（`RoomState`/`on_new_connection`/`to_wire`，`docs/09` §3 逐字节）已搬入；`server.rs` 只剩 `on_tick_request` 薄封装 + 一条 `pub use` 再导出。⚠ 那 6 个**有锚函数**的函数体仍未落码；`0x4500c0` 按 Location 归 `graphwar_game_server.rs`（`docs/06` §65/§72），不属本模块 | `一一对应（文件名；6 个函数体未落码）` |
+| `graphwar_plane.rs`（10/19） | `src/graphwar_plane.rs` + `src/plane.rs` | 像素变换 `px = x*1000/50 + 500` 来自 `0x4be3e0`，函数体在 `src/graphwar_plane.rs`（`plane.rs` 头部自述「已搬走……本文件保留 `pub use` 再导出」）；`docs/08`、`docs/08` §10（掩膜光栅化与 `is_occupied` 逐字节 / 300 随机点一致）在 `plane.rs`。⚠ `plane.rs` 还含 obstacle_manager 的掩膜 → §17.4 | `混装（待拆）` |
+| `graphwar_plane_pos_manager.rs`（6/9） | `src/plane.rs` + `src/graphwar_plane_pos_manager.rs` | `docs/16` §12：`px = 20x + 500` 由常量反查得出（换算在 `plane.rs`）；`src/graphwar_plane_pos_manager.rs` 是 **24 B 布局 + `PosInfo` 两方向**（文件头：三份构建交叉验证）。⚠ 本模块的锚函数在 `0x3c7330…0x3c7cb0`（与 path_calculator / shot_calculator 同区段），与 `plane.rs` 里那条换算**没有**做过函数级对齐 ⇒ "plane.rs 属于本模块"是**推断**。**2026-11 复核（`docs/151` 第 28 条）**：`0x3c7330` 只有 `0x2f`（47）字节、`0x3c7cb0` 是 `0x8d9` B，**两者都零 `panic::Location`** ⇒ 函数级对齐仍然做不到，缺的是非锚证据（结构/体量/常量指纹） | `混装（待拆，锚无效）` |
+| `graphwar_obstacle_manager.rs`（8/10） | `src/plane.rs`（掩膜）+ `src/graphwar_obstacle_manager.rs`（80 B 布局） | **2026-11-07 更正（`docs/16` §24.4 第 1/1b 行）**：本模块的锚函数是 **10 个** —— `0x3c2bc0 0x3ee190 0x3f11e0 0x3f15b0 0x3f17a0 0x3f19a0 0x3f1b30 0x3f1d30 0x3f20f0 0x3f2360`（= `fixtures/module_funcs.tsv` 本模块 10 行）。旧文那 4 个（`0x3c64c0/0x3f00b0/0x3f2480/0x3f27d0`）是 `class_probe` v1 的 `+0x1000` 平移 artifact。**旧「两处证据冲突」可结案**：`0x4f15b0` 是 Ghidra 口径，其 ELF 虚地址 `0x3f15b0` **就是**本模块锚函数之一；所谓冲突是地址空间混用 + v1 平移共同造成的。`docs/08`、`docs/08` §10 覆盖的光栅化 / `is_occupied`（摧毁 = 挖 r=0.5 洞）不变。障碍的生成与生命周期仍未落码 | `混装（待拆）` |
 > 🟢 **日期更正 2026-11-26（T22 / `task-19`）：本组原标 `未实现` 的 33 行已全部过期。**
 > 按 `tools/coverage_matrix.py` 重算的总账是 **527/527 已实现、未做 0、未知模块 0**（逐位 89 / 观测 438），
 > 这一段里原标 `未实现` 的 33 行，状态词已逐行改成该表的实测值（`观测`；四档定义见 `AGENTS.md` §3，进度口径以 `docs/149` 为准）。
@@ -886,16 +886,16 @@ strings -a -t x libgraphwarrust.so | grep -o 'graphwarrust::[a-z_]*::[A-Za-z]*' 
 
 | 原版模块（函数/锚点） | 我们的文件 | 依据（锚点 / 函数名 / 文档） | 状态 |
 |---|---|---|---|
-| `graphwar_ad_switch.rs`（6/3） | — | `docs/19`/[`docs/archive/132`](archive/132-android-build.md)：判据只有 `are_ads_enabled() = !owned`；AdMob 在 `.gdc` 插件侧 | `观测` |
-| `graphwar_audio_control.rs`（7/16） | — | [`docs/archive/111`](archive/111-audio.md)：SoundHandler / `-15f` / `-5f` / 32767 归一化已还原，但没接进 `src/`（`client/` 是仿制） | `观测` |
+| `graphwar_ad_switch.rs`（6/3） | — | `docs/19`/`docs/19` §1：判据只有 `are_ads_enabled() = !owned`；AdMob 在 `.gdc` 插件侧 | `观测` |
+| `graphwar_audio_control.rs`（7/16） | — | `docs/17` §2：SoundHandler / `-15f` / `-5f` / 32767 归一化已还原，但没接进 `src/`（`client/` 是仿制） | `观测` |
 | `graphwar_backend.rs`（6/12） | — | `docs/19` §3：联机层**不是**广告；读出 15 个方法名（`start_server` / `lan_broadcaster` / `broker`…），不是 Godot 类 | `观测` |
 | `graphwar_button.rs`（6/3） | — | `docs/02 §16.3`：类名 `GraphwarButton` + 4 个锚函数，方法表未读 | `观测` |
 | `graphwar_campaign_control.rs`（1/1） | — | `docs/10` §7：21 关数据已从 `0x4ad380` 解出、`campaign.save` 格式已解；未落码 | `观测` |
-| `graphwar_client_connection_handler.rs`（8/16） | — | [`docs/archive/134`](archive/134-net-client.md) 只覆盖 `client/` 的 GDScript 联机；原版 Rust handler 未复原 | `观测` |
-| `graphwar_color_manager.rs`（4/6） | — | [`docs/archive/102`](archive/102-color-assignment.md)：两张 6 色队色表 + 随机起点线性探测已解出；无实现 | `观测` |
+| `graphwar_client_connection_handler.rs`（8/16） | — | `docs/16` §11 只覆盖 `client/` 的 GDScript 联机；原版 Rust handler 未复原 | `观测` |
+| `graphwar_color_manager.rs`（4/6） | — | `docs/10` §10：两张 6 色队色表 + 随机起点线性探测已解出；无实现 | `观测` |
 | `graphwar_computer_player_manager.rs`（5/27） | — | `docs/02 §16.3`：bot 名表 / 线程串已定位（推断档）；AI 的算法在 function_evolutionator 里，但**调度**（一人一线程？）未证 | `观测` |
 | `graphwar_crash_reporter.rs`（0/0） | — | `docs/02 §16.3`：`user://crash_log.txt` 等串已定位；**0 个 panic 锚** | `观测` |
-| `graphwar_draw_util.rs`（1/4） | — | [`docs/archive/140`](archive/140-plane-visual.md)：准备圈/弹道画法已从机器码扒出；绘制落 `client/` GDScript | `观测` |
+| `graphwar_draw_util.rs`（1/4） | — | `docs/16` §12：准备圈/弹道画法已从机器码扒出；绘制落 `client/` GDScript | `观测` |
 | `graphwar_effect_manager.rs`（1/3） | — | `docs/02 §16.3`：全仓库零线索（1 个锚） | `观测` |
 | `graphwar_entity_effect_manager.rs`（3/4） | — | `docs/02 §16.3`：3 个锚，无字符串线索 | `观测` |
 | `graphwar_function_input.rs`（13/33） | — | `docs/02 §16.3`/`docs/149`：解析器 `0x4ed670` 体内唯一的 Location 锚是 `math_function.rs:75/285` ⇒ 解析器**不是**本模块的代码；本模块本体（13 个归属函数）未复原 | `观测` |
@@ -904,29 +904,29 @@ strings -a -t x libgraphwarrust.so | grep -o 'graphwarrust::[a-z_]*::[A-Za-z]*' 
 | `graphwar_game_info.rs`（0/0） | `src/graphwar_game_info.rs` | `GameInfo`（9 字段）的原版归属地 —— serde impl 全路径 `graphwarrust::graphwar_game_info::…`（`docs/16` §30.9）；我方结构体仍在 `src/events.rs`，本文件只 `pub use` 复用 ⇒ 见 §17.4 | `观测` |
 | `graphwar_game_recorder.rs`（2/4） | — | `docs/02 §16.3`：2 个锚；"对局录制"只是按名字猜的 | `观测` |
 | `graphwar_graphics_manager.rs`（6/8） | — | `docs/02 §16.3`：6 个锚，无字符串线索；与 texture_loader 的分工未分辨 | `观测` |
-| `graphwar_lan_broadcaster_v6.rs`（4/4） | — | `docs/07`、[`docs/archive/24`](archive/24-network-protocol.md)：局域网广播报文已抓包；`src/` 无实现 | `观测` |
+| `graphwar_lan_broadcaster_v6.rs`（4/4） | — | `docs/07`、`docs/09` §1：局域网广播报文已抓包；`src/` 无实现 | `观测` |
 | `graphwar_lan_vbox.rs`（11/19） | — | `docs/02 §16.3`：类名 `GraphwarLanVBox` + 11 个锚，语义未解 | `观测` |
-| `graphwar_level_manager.rs`（40/590） | `src/graphwar_level_manager.rs` | 锚点最密（590 个 Location / 40 个函数）；只有 [`docs/archive/118`](archive/118-campaign-data.md) §2 的入口观测 | `观测` |
-| `graphwar_lobby_control.rs`（1/6） | — | [`docs/archive/112`](archive/112-meta-managers.md) 只有调用关系；界面在 `client/` GDScript | `观测` |
-| `graphwar_local_player_manager.rs`（3/15） | — | [`docs/archive/112`](archive/112-meta-managers.md) §13 记录结构观测（0x519f40/0x51a570/0x51a610）；无实现 | `观测` |
-| `graphwar_logger.rs`（2/2） | — | [`docs/archive/112`](archive/112-meta-managers.md) §15.2.6：log 入口结构观测（0x3b6c70/0x44dd60）；无实现 | `观测` |
+| `graphwar_level_manager.rs`（40/590） | `src/graphwar_level_manager.rs` | 锚点最密（590 个 Location / 40 个函数）；只有 `docs/10` §1 的入口观测 | `观测` |
+| `graphwar_lobby_control.rs`（1/6） | — | `docs/02` §15 只有调用关系；界面在 `client/` GDScript | `观测` |
+| `graphwar_local_player_manager.rs`（3/15） | — | `docs/02` §15 记录结构观测（0x519f40/0x51a570/0x51a610）；无实现 | `观测` |
+| `graphwar_logger.rs`（2/2） | — | `docs/02` §15：log 入口结构观测（0x3b6c70/0x44dd60）；无实现 | `观测` |
 | `graphwar_long_press_animation.rs`（7/7） | — | `docs/02 §16.3`：类名 + 5 个锚；动画常量未解 | `观测` |
-| `graphwar_mode_manager.rs`（2/6） | — | [`docs/archive/88`](archive/88-coverage-matrix.md) §7：TurnMode/FunctionMode/AxisMode/TimeMode 的取值已解；模块本体未复原 | `观测` |
+| `graphwar_mode_manager.rs`（2/6） | — | `docs/06` §19：TurnMode/FunctionMode/AxisMode/TimeMode 的取值已解；模块本体未复原 | `观测` |
 | `graphwar_player_config.rs`（0/0） | `src/graphwar_player_config.rs` | `PlayerShowcase` 读的 config（名字 `+0x00` / 皮肤 `+0x60` / 脸 `+0x78` / 帽 `+0x90` / 变更计数 `+0xa8`）；存档分隔符未解（`docs/16` §33） | `观测` |
 | `graphwar_module_container.rs`（20/1） | `src/graphwar_module_container.rs` | `docs/02 §22`（2026-11 全解）：类型本体 = `HashMap<TypeId, Rc<dyn Any>>`（48 字节 / 1 字段，**没有任何 manager 偏移**）；3 个泛型方法 × 25 型 = 68 个单态化，两架构地址全定名；`add_module`/`get_module` 零 Location 锚是**正确结果**（无 panic 点） | `观测` |
-| `graphwar_name_manager.rs`（3/3） | — | [`docs/archive/112`](archive/112-meta-managers.md) §0/§15.2.2：`HashMap<u32,String>`、`name_info_event`=60 逐位解出；无实现 | `观测` |
-| `graphwar_nodes.rs`（11/1） | — | [`docs/archive/112`](archive/112-meta-managers.md) 有结构观测；无实现 | `观测` |
+| `graphwar_name_manager.rs`（3/3） | — | `docs/02` §15/§15.2.2：`HashMap<u32,String>`、`name_info_event`=60 逐位解出；无实现 | `观测` |
+| `graphwar_nodes.rs`（11/1） | — | `docs/02` §15 有结构观测；无实现 | `观测` |
 | `graphwar_player_manager.rs`（3/6） | — | `docs/02 §16.3`：`RemovePlayerButton` 串池（推断）；3 个锚未解 | `观测` |
 | `graphwar_player_screen_control.rs`（8/22） | — | `docs/02 §16.3`：弹窗名串池（推断）；界面在 `client/` GDScript | `观测` |
-| `graphwar_rank_manager.rs`（4/4） | — | [`docs/archive/112`](archive/112-meta-managers.md) §5：`RankInfo` 判别值 67、结构观测；段位算法在本模块内**算不出来**（负结果） | `观测` |
-| `graphwar_replay_control.rs`（2/9） | — | [`docs/archive/133`](archive/133-replay-player.md) 的回放播放器在 `client/` GDScript。⚠ `graphwar_replay_player.rs` 里的 `ReplayPlayer` 是**我方自定**的播放模型（§17.4），不能算作本模块 | `观测` |
+| `graphwar_rank_manager.rs`（4/4） | — | `docs/02` §15：`RankInfo` 判别值 67、结构观测；段位算法在本模块内**算不出来**（负结果） | `观测` |
+| `graphwar_replay_control.rs`（2/9） | — | `docs/16` §10 的回放播放器在 `client/` GDScript。⚠ `graphwar_replay_player.rs` 里的 `ReplayPlayer` 是**我方自定**的播放模型（§17.4），不能算作本模块 | `观测` |
 | `graphwar_replay_reader.rs`（0/0） | `src/graphwar_replay_reader.rs` | 2/2：**文件读取**归它（`FileAccess::open` + `get_buffer` + `GzDecoder` + `StrSearcher` 逐行 → `Vec<EventInfo>`，被调者里零时间函数）；**时钟**归 `graphwar_replay_player.rs`（`tick += dt*60*speed`）（`docs/09` §12） | `观测` |
-| `graphwar_root_node.rs`（23/178） | `src/graphwar_root_node.rs` | 主场景节点；[`docs/archive/125`](archive/125-playscreen.md) 只有调用形态观测 | `观测` |
-| `graphwar_server_broker_handler.rs`（3/5） | — | 原模块是**客户端侧**的 broker 处理器；`src/_scaffold/broker.rs` 是我方自建的服务端，**不是**它的复原（[`docs/archive/115`](archive/115-broker.md)） | `观测` |
+| `graphwar_root_node.rs`（23/178） | `src/graphwar_root_node.rs` | 主场景节点；`docs/10` §11 只有调用形态观测 | `观测` |
+| `graphwar_server_broker_handler.rs`（3/5） | — | 原模块是**客户端侧**的 broker 处理器；`src/_scaffold/broker.rs` 是我方自建的服务端，**不是**它的复原（`docs/09` §6） | `观测` |
 | `graphwar_stream_buffer.rs`（0/0） | `src/graphwar_stream_buffer.rs` | 2/2：**不是 TCP 拆包队列** —— 内部无字节队列，靠 `TcpStream::peek` 前瞻。写侧 u16 大端(len) + 两段 `write_all`（限 0xffff）；读侧 peek 2 → 校验 ≤0x1000 → peek(len+2) 不足即 `Ok(None)`（**一个字节都不消费**）→ `read_exact` 整帧取走。顺带结掉 `docs/09` §11.7#4：`…4a` 是「整帧未到」，不是 EOF（`docs/09` §12） | `观测` |
-| `graphwar_setup_control.rs`（21/70） | `src/graphwar_setup_control.rs` | [`docs/archive/137`](archive/137-pixel-fidelity.md) 有像素级观测；界面在 `client/` GDScript | `观测` |
+| `graphwar_setup_control.rs`（21/70） | `src/graphwar_setup_control.rs` | `docs/16` §6 有像素级观测；界面在 `client/` GDScript | `观测` |
 | `graphwar_soldier_manager.rs`（4/5） | — | `docs/02 §16.3`：`RemoveSoldierButton` 串池（推断）；4 个锚未解 | `观测` |
-| `graphwar_target_manager.rs`（3/4） | — | [`docs/archive/123`](archive/123-target-reset.md)：重置规则形状已钉住，判定点未知（397 份回放 0 次部分命中）；`src/` 只有 `Target` 数据结构 | `观测` |
+| `graphwar_target_manager.rs`（3/4） | — | `docs/15` §4：重置规则形状已钉住，判定点未知（397 份回放 0 次部分命中）；`src/` 只有 `Target` 数据结构 | `观测` |
 | `graphwar_team_manager.rs`（7/10） | — | `docs/02 §16.3`：`Team1Container`/`Team2Container` 串池（推断）；7 个锚未解 | `观测` |
 | `graphwar_video_writer.rs`（3/4） | — | `docs/02 §16.3`：3 个锚，无字符串线索 | `观测` |
 | `graphwar_ban_list.rs`（0/2） | `src/graphwar_ban_list.rs` | 🆕 **T112 新补行**（旧清单整模块没有）：Android `.symtab` 真名 `GraphwarBanList::new`（`0x4086a0`）/ `is_connection_banned`（`0x408460`）；96 B 值 + 120 B `RcInner<RefCell<…>>`，两张表 ctrl+0x00/mask+0x08/items+0x18/hasher+0x20。**Linux `.so` 里 `src/graphwar_ban_list.rs` 串 0 次** ⇒ 旧 Location 口径看不见它。封禁的可见效果 = 入队 `"You have been kicked."`（`docs/06` §153.3/§157） | `观测` |
@@ -954,18 +954,18 @@ comm -3 /tmp/o.txt /tmp/d.txt
 
 | 原版模块（函数/锚点） | 我们的文件 | 依据（锚点 / 函数名 / 文档） | 状态 |
 |---|---|---|---|
-| `math_function.rs`（7/15） | `src/math_function.rs` + `src/math_function/to_text.rs` | **2026-11-07 更正（`docs/16` §24.4 第 2 行）**：`math_function.rs:285:28` 全库唯一引用指令是 `0x4ece8f` ⇒ 属 **`0x4ec160`**（`to_string`）；解析器 `0x4ed670` 自己引的是 `math_function.rs:75:10`（另有一条 regex 池 `350:17`）。旧文那句是 `class_probe` v1 的 `+0x1000` artifact（`0x4ece8f + 0x1000 = 0x4ede8f` 被归给了 `0x4ed670`）。求值器 `0x4eb9d0` 与它同层；token → 文本 `0x4ec160` 的 panic 分支同样引 `math_function.rs:285:28`（[`docs/archive/119`](archive/119-token-to-text.md) §4.6，指令级）。原目录 `function/`。**同一个原版文件**，我方按"解析/求值"与"反向打印"拆两份。另见 `polish_notation_converter.rs` 的正名（本轮更正） | `一一对应` |
-| `polish_notation_converter.rs`（1/2） | — | **2026-11-07 再更正**：本模块的锚函数是 **`0x4f5450`**（引用指令 `0x4f5789` / `0x4f577c`，`docs/16` §24.4 第 3 行），不是 `0x4f57d0` —— 后者是 `class_probe` v1 的 `+0x1000` artifact。**也不是** `0x4ec160`（那是 `to_string`）。旧矩阵把 `src/math_function/to_text.rs` 记在这里 —— 但 `0x4ec160` 的 panic 分支引的是 `math_function.rs:285:28`（[`docs/archive/119`](archive/119-token-to-text.md) §4.6），按锚点应归 `math_function.rs`。⇒ `to_text.rs` 移到 `src/math_function/`，本模块改记 `未实现` | `逐位` |
-| `entity_drawer.rs`（14/36） | `src/entity_drawer.rs` | `EntityDrawer::draw` = vaddr `0x4b2890`（GOT 槽 + `.rela.dyn` 定位 `draw_arc`/`draw_polygon` 六个调用点）；每条常量都标了 `.rodata` 槽与指令地址（[`docs/archive/140`](archive/140-plane-visual.md)）。⚠ 只覆盖 `draw` 一个函数，本模块另有 13 个锚函数未做；且我方只还原到"图元清单"层（不复现 gdext 调用） | `一一对应（部分）` |
+| `math_function.rs`（7/15） | `src/math_function.rs` + `src/math_function/to_text.rs` | **2026-11-07 更正（`docs/16` §24.4 第 2 行）**：`math_function.rs:285:28` 全库唯一引用指令是 `0x4ece8f` ⇒ 属 **`0x4ec160`**（`to_string`）；解析器 `0x4ed670` 自己引的是 `math_function.rs:75:10`（另有一条 regex 池 `350:17`）。旧文那句是 `class_probe` v1 的 `+0x1000` artifact（`0x4ece8f + 0x1000 = 0x4ede8f` 被归给了 `0x4ed670`）。求值器 `0x4eb9d0` 与它同层；token → 文本 `0x4ec160` 的 panic 分支同样引 `math_function.rs:285:28`（`docs/03` §12，指令级）。原目录 `function/`。**同一个原版文件**，我方按"解析/求值"与"反向打印"拆两份。另见 `polish_notation_converter.rs` 的正名（本轮更正） | `一一对应` |
+| `polish_notation_converter.rs`（1/2） | — | **2026-11-07 再更正**：本模块的锚函数是 **`0x4f5450`**（引用指令 `0x4f5789` / `0x4f577c`，`docs/16` §24.4 第 3 行），不是 `0x4f57d0` —— 后者是 `class_probe` v1 的 `+0x1000` artifact。**也不是** `0x4ec160`（那是 `to_string`）。旧矩阵把 `src/math_function/to_text.rs` 记在这里 —— 但 `0x4ec160` 的 panic 分支引的是 `math_function.rs:285:28`（`docs/03` §12），按锚点应归 `math_function.rs`。⇒ `to_text.rs` 移到 `src/math_function/`，本模块改记 `未实现` | `逐位` |
+| `entity_drawer.rs`（14/36） | `src/entity_drawer.rs` | `EntityDrawer::draw` = vaddr `0x4b2890`（GOT 槽 + `.rela.dyn` 定位 `draw_arc`/`draw_polygon` 六个调用点）；每条常量都标了 `.rodata` 槽与指令地址（`docs/16` §12）。⚠ 只覆盖 `draw` 一个函数，本模块另有 13 个锚函数未做；且我方只还原到"图元清单"层（不复现 gdext 调用） | `一一对应（部分）` |
 | `effect_drawer.rs`（11/17） | — | `docs/02 §2` 确认是游戏自己的特效绘制模块；无实现 | `观测` |
-| `axis_drawer.rs`（6/3） | — | [`docs/archive/88`](archive/88-coverage-matrix.md) §7 记录了 AxisMode 的 4 个取值；绘制本体未落码 | `观测` |
+| `axis_drawer.rs`（6/3） | — | `docs/06` §19 记录了 AxisMode 的 4 个取值；绘制本体未落码 | `观测` |
 | `obstacle_drawer.rs`（2/7） | — | 除模块名外没有一条能指到地址或报文的观测 | `观测` |
 | `function_drawer.rs`（1/1） | — | 除模块名外没有任何观测 | `观测` |
 | `button_manager.rs`（2/3） | — | 除模块名外没有任何观测 | `观测` |
 | `function_button_manager.rs`（2/3） | — | 除模块名外没有任何观测 | `观测` |
 | `function_history_recorder.rs`（1/3） | — | 除模块名外没有任何观测 | `观测` |
 | `player_showcase.rs`（10/18） | — | 除模块名外没有任何观测（`PlayerShowcase` 类名见 `docs/02 §16.2`） | `观测` |
-| `server_broker_request_connection.rs`（0/1） | — | [`docs/archive/115`](archive/115-broker.md) 只覆盖 broker 线格式；这个连接对象本身没看过 | `观测` |
+| `server_broker_request_connection.rs`（0/1） | — | `docs/09` §6 只覆盖 broker 线格式；这个连接对象本身没看过 | `观测` |
 | `backtracer.rs`（0/0） | `src/backtracer.rs` | panic 钩子写 `user://crash_log.txt`；**两侧都没有 `Backtrace::capture`**（名字误导）（`docs/16` §33） | `观测` |
 | `function_token.rs`（0/0） | `src/function_token.rs` | 16 B token `{tag,value}` + 字符串表；tag 20 = 无效、`(` = 18、`)` = 19、**`ˆ`(U+02C6) 也是 `^`**（`docs/16` §33） | `观测` |
 | `time_probe.rs`（0/0） | — | 🆕 **T112 新补行**：`FUNC = 0` 且 `OBJECT = 0`，Android 2.0.60 里只剩一条 泛型实例化 `core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>`（⇒ `TimeProbe` 是会被 drop 的值类型）；`docs/02` §18.3 在 2024-07-30 版上记的同样「0 函数 / 0 方法，只在 impl / 泛型实参里露面」⇒ 两版一致。**我方未做**；缺的证据：`TimeProbe` 的字段与用途（既无 Location、也无自有符号，静态侧只能拿到类型名）。⚠ 它是唯一一个 **J1（定义路径）看不见、只有 J1'（任意路径）才看见**的模块（`docs/06` §157.2） | `未做` |
@@ -986,16 +986,16 @@ comm -3 /tmp/o.txt /tmp/d.txt
 
 | 我们的文件 | 做什么 | 依据 / 说明 | 状态 |
 |---|---|---|---|
-| `src/_scaffold/api.rs` | 内核 → GDScript / JSON 的对外 API（`GW2Rebuild.path_calculate`）；原版没有这一层（它本身就是 Godot 模块） | [`docs/archive/108`](archive/108-client-rebuild.md) §2.3 / [`docs/archive/116`](archive/116-kernel-api.md) | `我方自造（无原版对应）` |
-| `src/_scaffold/protocol.rs` | 报文编解码装配层（`Frame` / `parse_message` / `emit_*`）；原版没有同名模块，编解码分散在各 handler 里 | `docs/07`/[`docs/archive/33`](archive/33-server-handshake.md) 的抓包口径 | `我方自造（无原版对应）` |
-| `src/_scaffold/broker.rs` | **我们自己的一台** broker 服务端；原版只有连 broker 的客户端，没有服务端 | [`docs/archive/115`](archive/115-broker.md) | `我方自造（无原版对应）` |
+| `src/_scaffold/api.rs` | 内核 → GDScript / JSON 的对外 API（`GW2Rebuild.path_calculate`）；原版没有这一层（它本身就是 Godot 模块） | `docs/16` §1 / `docs/16` §3 | `我方自造（无原版对应）` |
+| `src/_scaffold/protocol.rs` | 报文编解码装配层（`Frame` / `parse_message` / `emit_*`）；原版没有同名模块，编解码分散在各 handler 里 | `docs/07`/`docs/09` §3 的抓包口径 | `我方自造（无原版对应）` |
+| `src/_scaffold/broker.rs` | **我们自己的一台** broker 服务端；原版只有连 broker 的客户端，没有服务端 | `docs/09` §6 | `我方自造（无原版对应）` |
 | `src/_scaffold/capi.rs` | C ABI，纯为把实现暴露出去做对拍（ctypes）；原版无此物 | — | `我方自造（无原版对应）` |
-| `src/_scaffold/gdext.rs` | GDExtension 入口脚手架（`gdext_rust_init`）；原版入口在 Godot 模块侧，不在 §17.1/§17.2 那 82 个模块里 | [`docs/archive/116`](archive/116-kernel-api.md) | `我方自造（无原版对应）` |
-| `src/_scaffold/gdext_class.rs` | `classdb_register_extension_class4` 的封装（同上） | [`docs/archive/116`](archive/116-kernel-api.md) §3 | `我方自造（无原版对应）` |
-| `src/_scaffold/rng.rs` | ChaCha12 的重写；原版是 `rand_chacha` crate，不是游戏模块 | [`docs/archive/53`](archive/53-rng-found.md) | `我方自造（无原版对应）` |
-| `src/_scaffold/replay_inflate.rs` | 手写 DEFLATE / gzip；原版用第三方 crate | [`docs/archive/133`](archive/133-replay-player.md) §6 | `我方自造（无原版对应）` |
-| `src/_scaffold/replaydiff.rs` | 回放**消息级**对拍器（工具） | [`docs/archive/136`](archive/136-replay-diff.md) | `我方自造（无原版对应）` |
-| `src/_scaffold/diffconv.rs` | 上一条的收敛层（工具） | [`docs/archive/142`](archive/142-diff-converge.md) | `我方自造（无原版对应）` |
+| `src/_scaffold/gdext.rs` | GDExtension 入口脚手架（`gdext_rust_init`）；原版入口在 Godot 模块侧，不在 §17.1/§17.2 那 82 个模块里 | `docs/16` §3 | `我方自造（无原版对应）` |
+| `src/_scaffold/gdext_class.rs` | `classdb_register_extension_class4` 的封装（同上） | `docs/16` §3 | `我方自造（无原版对应）` |
+| `src/_scaffold/rng.rs` | ChaCha12 的重写；原版是 `rand_chacha` crate，不是游戏模块 | `docs/12` §2 | `我方自造（无原版对应）` |
+| `src/_scaffold/replay_inflate.rs` | 手写 DEFLATE / gzip；原版用第三方 crate | `docs/16` §10 | `我方自造（无原版对应）` |
+| `src/_scaffold/replaydiff.rs` | 回放**消息级**对拍器（工具） | `docs/06` §21 | `我方自造（无原版对应）` |
+| `src/_scaffold/diffconv.rs` | 上一条的收敛层（工具） | `docs/06` §21 | `我方自造（无原版对应）` |
 | `src/_scaffold/ai_explain.rs` | AI 决策链解释器（工具）：把 evolutionator 的零件按原版顺序跑一遍并留痕 | `docs/147` | `我方自造（无原版对应）` |
 
 **为什么 `events.rs` 不在这里**：它是原版 `graphwar_event.rs` 的复原（**74** 个具名变体 + 判别值，见 §17.1），
@@ -1012,7 +1012,7 @@ comm -3 /tmp/o.txt /tmp/d.txt
 > **22 个 manager 的装配器 + 它在 Godot 侧的观测口**（原版这两件事在 `GraphwarGameClient::new`
 > 与各节点的实现里，`docs/16` §41），不是"桥接 A 到 B"那一类，所以没有进 §17.3 的桥接清单。
 > 它们身上有一个**判据口径**要单独记住：**槽位复原档位** `wired` / `layout` / `assembled` / `stub`
-> （判据写在 `src/_scaffold/root_wiring.rs` 的模块文档，全表与逐槽理由在 `archive/156-client-rounds.md` §47）。
+> （判据写在 `src/_scaffold/root_wiring.rs` 的模块文档，全表与逐槽理由在 `docs/16` §42）。
 > ⚠️ 别把它和 `SlotKind` 混起来：`SlotKind` 是**容器类型来源**（容器里直接装原版模块类型 = 17 个，
 > 装 `_scaffold` 包装 = 5 个，`container_real_manager_count()` / `container_stub_manager_count()`
 > 数的就是这两个），档位回答的是"这一槽离原版还有多远"（2026-11 任务 28 定）。
@@ -1032,16 +1032,16 @@ comm -3 /tmp/o.txt /tmp/d.txt
 
 | 我方文件 | 混了哪些原版内容 | 证据 | 为什么现在不拆 |
 |---|---|---|---|
-| ~~`src/events.rs`~~ | ~~graphwar_event.rs（主体：`enum Event` **74** 变体）+ graphwar_event_handler.rs（`DISPATCH_NAME_TAGS` 名字→判别值表）+ **`GameInfo`**（原版属 graphwar_game_info.rs）~~ | [`docs/archive/114`](archive/114-event-tags.md) §3；`GameInfo` 的 serde impl 全路径是 `graphwarrust::graphwar_game_info::…`（`docs/16` §30.9） | **2026-11-26 部分结案（T30 / `task-27`）**：`graphwar_event_handler` 与 `graphwar_remote_event_handler` 两个模块**已各建同名文件**（`src/graphwar_event_handler.rs` 装 `DISPATCH_NAME_TAGS`/`NAMED_VARIANT_COUNT`/`Event::from_dispatch_name`；`src/graphwar_remote_event_handler.rs` 装证据行、0 函数体），`events.rs` 用 `pub use` 保老路径、**调用方零改动** ⇒ 台账 `0x3d3630`/`0x3d38f0`/`0x3dee00`/`0x3e5910` 四条 `mismatch` 转 `match`（`docs/06` §80）。**仍未拆**：`GameInfo` 属 `graphwar_game_info.rs`（有证据），但那是另一个模块的搬家，不在 T30 允许清单 | `混装（仅剩 GameInfo，待拆）` |
-| `src/game.rs` | graphwar_game_state_manager.rs（主体：一局的状态/开火/胜负）+ graphwar_function_manager.rs（`SoldierFunctions`、`FunctionSlot`） | [`docs/archive/41`](archive/41-turn-state-machine.md)/[`docs/archive/112`](archive/112-meta-managers.md) §2.1 | 两者共用同一个 `Match`，槽表是它的字段；按函数切会让两边互相引用。⚠ 同模块的**事件层**已独立成 `src/graphwar_game_state_manager.rs`（`docs/161` §2.4），剩下的是"运行实体"这一半 |
-| `src/plane.rs` | graphwar_plane.rs（**只剩掩膜**：像素变换已搬走）+ graphwar_plane_pos_manager.rs（`px = 20x + 500` 的换算）+ graphwar_obstacle_manager.rs 的掩膜 | `docs/08`/[`docs/archive/39`](archive/39-punch-hole.md)/[`docs/archive/140`](archive/140-plane-visual.md)；`plane.rs` 文件头自述变换「已搬走……保留 `pub use` 再导出」 | 三者的函数在二进制里就是分开的，但我方只实现了"点/掩膜"这一层，尚未逐函数对齐。⚠ `graphwar_plane_pos_manager.rs`（24 B 布局 + `PosInfo` 两方向）与 `graphwar_obstacle_manager.rs`（80 B 布局）已各自建文件，**布局归各文件、掩膜逻辑仍在本文件** |
-| ~~`src/server.rs`~~ | ~~graphwar_server_connection_handler.rs（主体：新连接 7 条同步）+ graphwar_tick_handler.rs（`on_tick_request`，`src/server.rs:112`）~~；**`0x4500c0` 不属这两个模块** —— 按 `panic::Location` 归 graphwar_game_server.rs（`src/graphwar_game_server.rs:219–222`，`docs/06` §65 / §72） | [`docs/archive/33`](archive/33-server-handshake.md)/[`docs/archive/112`](archive/112-meta-managers.md) §15.3；`on_tick_request` 现在只是转调 `graphwar_tick_handler::tick_at` | **2026-11-26 已拆（T30 / `task-27`）**：`RoomState`/`on_new_connection`/`to_wire` 搬进 `src/graphwar_server_connection_handler.rs`（同名文件），`server.rs` 只留 `on_tick_request` 薄封装 + 一条 `pub use` 再导出 ⇒ 台账 `0x45a560`/`0x45a6b0`/`0x45a7b0`/`0x45aab0`/`0x45ad30`/`0x45b020` 六条 `mismatch` 转 `match`（`docs/06` §80）。**仍未做**：那 6 个有锚函数的**函数体**（0 个落码） | `一一对应（文件名；函数体未落码）` |
-| `src/turnstate.rs` | graphwar_game_state_manager.rs（与 `src/game.rs` 同模块：状态枚举 + 迁移表） | [`docs/archive/41`](archive/41-turn-state-machine.md) | 与 `game.rs` 同属一个原版模块，我方按"迁移表 / 运行实体"拆成两份；原版名现在落在 `src/graphwar_game_state_manager.rs`（事件层），本文件与 `game.rs` 是同一模块的另两半 ⇒ 登记但不拆 |
-| `src/graphwar_function_evolutionator.rs` | 原版 graphwar_function_evolutionator.rs + **我方接线层** `SoldierEvolver`（`:884`）/ `FunctionSlot`（`:773`）/ `SoldierFunctions`（`:795`）的用法 | [`docs/archive/98`](archive/98-shooter-selection.md) §3/§7、[`docs/archive/117`](archive/117-server-wiring.md) | 接线层（把进化结果写进哪个槽、什么时候跑）在原版的 computer_player_manager 里，**未还原**；现在混在进化器文件尾部，待 `computer_player_manager` 落地后迁出 |
-| `src/graphwar_replay_player.rs` | 原版 graphwar_replay_player.rs（解析/推进）+ **我方自定**的 `ReplayPlayer` 播放时钟（`:660`） | [`docs/archive/133`](archive/133-replay-player.md) §4（自述"我们自定，原版未观测"） | 播放时钟是我们为了让客户端能播而设计的，原版没有对应函数；等 `graphwar_replay_control.rs` 落地后迁进 `_scaffold/`。⚠ 文件**读取**已切开：归 `src/graphwar_replay_reader.rs`（`docs/09` §12） |
-| `src/graphwar_shot_calculator/settle.rs` | 原版 graphwar_shot_calculator.rs 的 `0x3c2bc0`（开火结算主函数） | [`docs/archive/86`](archive/86-simultaneous-turns.md)/[`docs/archive/122`](archive/122-self-hit.md) | `0x3c2bc0` 没有 panic 锚，函数体也**没有**逐条还原（逐位的是行为）；边界只能按主题切 |
+| ~~`src/events.rs`~~ | ~~graphwar_event.rs（主体：`enum Event` **74** 变体）+ graphwar_event_handler.rs（`DISPATCH_NAME_TAGS` 名字→判别值表）+ **`GameInfo`**（原版属 graphwar_game_info.rs）~~ | `docs/07` §7；`GameInfo` 的 serde impl 全路径是 `graphwarrust::graphwar_game_info::…`（`docs/16` §30.9） | **2026-11-26 部分结案（T30 / `task-27`）**：`graphwar_event_handler` 与 `graphwar_remote_event_handler` 两个模块**已各建同名文件**（`src/graphwar_event_handler.rs` 装 `DISPATCH_NAME_TAGS`/`NAMED_VARIANT_COUNT`/`Event::from_dispatch_name`；`src/graphwar_remote_event_handler.rs` 装证据行、0 函数体），`events.rs` 用 `pub use` 保老路径、**调用方零改动** ⇒ 台账 `0x3d3630`/`0x3d38f0`/`0x3dee00`/`0x3e5910` 四条 `mismatch` 转 `match`（`docs/06` §80）。**仍未拆**：`GameInfo` 属 `graphwar_game_info.rs`（有证据），但那是另一个模块的搬家，不在 T30 允许清单 | `混装（仅剩 GameInfo，待拆）` |
+| `src/game.rs` | graphwar_game_state_manager.rs（主体：一局的状态/开火/胜负）+ graphwar_function_manager.rs（`SoldierFunctions`、`FunctionSlot`） | `docs/14` §2/`docs/02` §15 | 两者共用同一个 `Match`，槽表是它的字段；按函数切会让两边互相引用。⚠ 同模块的**事件层**已独立成 `src/graphwar_game_state_manager.rs`（`docs/161` §2.4），剩下的是"运行实体"这一半 |
+| `src/plane.rs` | graphwar_plane.rs（**只剩掩膜**：像素变换已搬走）+ graphwar_plane_pos_manager.rs（`px = 20x + 500` 的换算）+ graphwar_obstacle_manager.rs 的掩膜 | `docs/08`/`docs/08` §10/`docs/16` §12；`plane.rs` 文件头自述变换「已搬走……保留 `pub use` 再导出」 | 三者的函数在二进制里就是分开的，但我方只实现了"点/掩膜"这一层，尚未逐函数对齐。⚠ `graphwar_plane_pos_manager.rs`（24 B 布局 + `PosInfo` 两方向）与 `graphwar_obstacle_manager.rs`（80 B 布局）已各自建文件，**布局归各文件、掩膜逻辑仍在本文件** |
+| ~~`src/server.rs`~~ | ~~graphwar_server_connection_handler.rs（主体：新连接 7 条同步）+ graphwar_tick_handler.rs（`on_tick_request`，`src/server.rs:112`）~~；**`0x4500c0` 不属这两个模块** —— 按 `panic::Location` 归 graphwar_game_server.rs（`src/graphwar_game_server.rs:219–222`，`docs/06` §65 / §72） | `docs/09` §3/`docs/02` §15；`on_tick_request` 现在只是转调 `graphwar_tick_handler::tick_at` | **2026-11-26 已拆（T30 / `task-27`）**：`RoomState`/`on_new_connection`/`to_wire` 搬进 `src/graphwar_server_connection_handler.rs`（同名文件），`server.rs` 只留 `on_tick_request` 薄封装 + 一条 `pub use` 再导出 ⇒ 台账 `0x45a560`/`0x45a6b0`/`0x45a7b0`/`0x45aab0`/`0x45ad30`/`0x45b020` 六条 `mismatch` 转 `match`（`docs/06` §80）。**仍未做**：那 6 个有锚函数的**函数体**（0 个落码） | `一一对应（文件名；函数体未落码）` |
+| `src/turnstate.rs` | graphwar_game_state_manager.rs（与 `src/game.rs` 同模块：状态枚举 + 迁移表） | `docs/14` §2 | 与 `game.rs` 同属一个原版模块，我方按"迁移表 / 运行实体"拆成两份；原版名现在落在 `src/graphwar_game_state_manager.rs`（事件层），本文件与 `game.rs` 是同一模块的另两半 ⇒ 登记但不拆 |
+| `src/graphwar_function_evolutionator.rs` | 原版 graphwar_function_evolutionator.rs + **我方接线层** `SoldierEvolver`（`:884`）/ `FunctionSlot`（`:773`）/ `SoldierFunctions`（`:795`）的用法 | `docs/13` §9/§7、`docs/14` §8 | 接线层（把进化结果写进哪个槽、什么时候跑）在原版的 computer_player_manager 里，**未还原**；现在混在进化器文件尾部，待 `computer_player_manager` 落地后迁出 |
+| `src/graphwar_replay_player.rs` | 原版 graphwar_replay_player.rs（解析/推进）+ **我方自定**的 `ReplayPlayer` 播放时钟（`:660`） | `docs/16` §10（自述"我们自定，原版未观测"） | 播放时钟是我们为了让客户端能播而设计的，原版没有对应函数；等 `graphwar_replay_control.rs` 落地后迁进 `_scaffold/`。⚠ 文件**读取**已切开：归 `src/graphwar_replay_reader.rs`（`docs/09` §12） |
+| `src/graphwar_shot_calculator/settle.rs` | 原版 graphwar_shot_calculator.rs 的 `0x3c2bc0`（开火结算主函数） | `docs/14` §6/`docs/15` §3 | `0x3c2bc0` 没有 panic 锚，函数体也**没有**逐条还原（逐位的是行为）；边界只能按主题切 |
 | `src/effect_drawer.rs` ⚠️**原版是单文件** | 原版 `effect_drawer.rs`（`EffectDrawer` 6 个方法 + `EffectData::new`）；**PR #1 曾把粒子组与运行时拆成 `src/effect_drawer/{particles,runtime}.rs` 两个新文件** | **文件边界证据**（`AGENTS.md` §0.4）：Android 2.0.60 `.so` 的 `src/*.rs` 串里只有 `src/effect_drawer.rs`（带 `:507` 行号）；DLL 符号只有 `EffectDrawer` / `EffectData::new` / `step_effect`，**没有** `particles`/`runtime`/`EffectGroup`。内容侧证据见 PR #1 的 `fixtures/windows_effect_construction.json`（本分支未收夹具） | **2026-11-30 已并回单文件（T150）**：两块内容以**内联模块**（`pub mod particles` / `pub mod runtime`）落在 `src/effect_drawer.rs` 末尾 ⇒ 引用路径 `crate::effect_drawer::{particles,runtime}::…` 逐字不变、调用方零改动，但物理上只有**一个** `.rs` 文件，`src/effect_drawer/` 目录已删。⚠ 同节 §21 的 effect_drawer 五行 `src_line` 在本轮**之前就已过期**（复核：`7b1b844` 的 `src/effect_drawer.rs:356/479/291/456/250` 分别落在 `Vec2D` 运算、`Phase` 枚举、注释与 `{` 上，不是 `draw`/`ready`/`process`），本轮未重算，登记在此 |
-| `src/graphwar_level_generator/tables.rs` | 原版 graphwar_level_generator.rs 的 ziggurat 常量表 | [`docs/archive/53`](archive/53-rng-found.md)/[`docs/archive/55`](archive/55-level-generator-closed.md) | 纯数据；拆出来只为让主文件可读，不需要边界判断 |
+| `src/graphwar_level_generator/tables.rs` | 原版 graphwar_level_generator.rs 的 ziggurat 常量表 | `docs/12` §2/`docs/11` §2 | 纯数据；拆出来只为让主文件可读，不需要边界判断 |
 | `src/graphwar_level_manager.rs` | 原版 graphwar_level_manager.rs + **可能属于 `graphwar_campaign_control.rs`** 的 `level_info`(`0x4ad380`) 与 `campaign.save` 簇(`0x417ef0`/`0x418170`/`0x4183b0`) | 这三处**都没有 Location 锚**；`docs/10` §12.6 | 无锚 ⇒ 归属只能靠调用形态，证据不足。`src/graphwar_campaign_control.rs` 已按 §17.4 的规矩落了**自己那份**（`LEVEL_INFO` / `encode_save`），但 `level_manager` 里那份**没删**，两份由 `tests/campaign_data.rs` 的 `table_matches_level_manager_copy`（`:538`）逐字段钉住（⚠ 文件头另写的 `save_cluster_matches_level_manager_copy` **2026-11-26 已补写** —— 此前全库零命中，见 §17.4 末尾「判不清」第 6 条）；删旧副本留给能改 `level_manager.rs` 的任务 |
 | ~~`src/graphwar_play_screen_control.rs`~~ | ~~原版 graphwar_play_screen_control.rs（10 个可归属函数）+ **`ShotLifecycle`** + **`LevelRules`**~~ | **2026-11-26 已按 `Location` 证据搬走**：`handle_tick`（`0x470840`，`[0x470840,0x470b70)`）与 `execute_results`（`0x472470`，`[0x472470,0x473520)`）的 `panic::Location` 都指向 **`src/graphwar_game_state_manager.rs`**（`tools/class_probe.py func 0x470840` / `func 0x472470`，输出里两条 `'src/graphwar_game_state_manager.rs'`） | **已结案**：`ShotLifecycle` + `ShotPhase` / `KillKind` / `PlannedKill` / `ShotEvent` / `SettleOutcome` / `LifecycleSnapshot` 全部搬进 `src/graphwar_game_state_manager.rs` §6；`play_screen_control.rs` 只剩播放屏自己的东西（节点名 / 控件模式 / 订阅 / 胜负横幅）+ 一段指针注释。行数 1754→**1396**，GSM 527→**883**；`cargo test` 1762/0 不变。**`LevelRules` 也结案了（2026-11-26，任务 T14）**：胜负判据三个函数的 `panic::Location` **全在 `src/graphwar_game_state_manager.rs`** —— `0x473520`（`get_alive_teams`）= `:867 :868 :869 :875 :876`；入口 `0x4759f0`（含上限 `0x475a64`、两队 `0x475a80`/`0x475a88`）= `:191 :256 :839 :840 :847 :848 :851 :852 :859 :860 :905 :906`；胜方字节 `0x4780c0`（表 `0x478133`–`0x478236`）= `:223 :224 :230 :231 :256`。⇒ `LevelRules` + `LevelKind`/`MatchState`/`Verdict`/`TARGET_TEAM` 原版属 **graphwar_game_state_manager.rs**；**2026-11-26 已搬（任务 T24 / `task-21`）**：这一族 + 一节证据注释落 `src/graphwar_game_state_manager.rs` §7，`play_screen_control.rs` 只留一条 `pub use` 再导出（**公开路径不变、调用方零改动**）。行数 `play_screen_control.rs` 1396→**1124**、GSM 883→**1195**，`cargo test` 1769/0 不变；台账 `fixtures/boundary_audit.tsv` 的 527 行里 `0x473520`/`0x4759f0`/`0x4780c0` 三行 `loc_main_file` 全 = `src/graphwar_game_state_manager.rs`（`docs/06` §74）；`docs/16` §53.2 末尾那句"它的归属没有新证据"**已作废**。证据见 `docs/06` §59.2（`tools/unknowns_report.py --only levelrules`；自校验 `0x4ed670` → `math_function.rs` 通过。⚠ 旧写法把 `0x4eb9d0` 也写成"应落 math_function.rs"，**按 Ghidra 函数边界它其实没有锚**：那条 `math_function.rs:184` 的 Location 在 `0x4ebbce`，属同一 FDE 的另一个入口 `0x4ebb68`，见 `docs/06` §74.2） |
 
@@ -1626,7 +1626,7 @@ comm -23 /tmp/all.txt /tmp/doc.txt
 
 > **这张表的最强之处是它和旧结论对得上。**
 > `docs/03` 早就从 **2026 版**里读出「解析器 `0x4ed670` 的 panic 锚是 `math_function.rs:75`」，
-> [`docs/archive/119`](archive/119-token-to-text.md) §4.6 读出「`0x4ec160` 的 panic 分支引 `math_function.rs:285:28`」。
+> `docs/03` §12 读出「`0x4ec160` 的 panic 分支引 `math_function.rs:285:28`」。
 > 现在 2024 版的符号表把这两个函数的**名字**给出来了：
 > `MathFunction::new` 对应 `:75:10`，`MathFunction::to_string_recursive` 对应 `:285:28`。
 > **两条完全独立的路径（2026 反汇编 vs 2024 符号表）落到同一对 `(文件, 行)` 上**
@@ -1653,7 +1653,7 @@ comm -23 /tmp/all.txt /tmp/doc.txt
 | 4 | `GameInfo` 在**独立的** `graphwar_game_info` 模块（`GameInfo` 有 `serialize` impl） | 符号路径 `graphwarrust::graphwar_game_info::GameInfo` | `观测` | §17.1 把 `GameInfo` 记在 `graphwar_event.rs` 名下，应改为 `graphwar_game_info.rs` |
 | 5 | `FunctionRandomizer`（`adjust_tokens` / `mutate_function` / `mutate_fine_tune` / `create_random_region`）在 **`math_function` 模块**里，锚 `math_function.rs:452:44` | 符号路径 + Location | `观测` | `docs/AI`/§17.2 把"token 级随机化"记在 `graphwar_function_evolutionator` 下；实际那个模块只有 `score_function` 一个方法（1 个 direct 函数）。分工要重划 |
 | 6 | `graphwar_level_manager` 有 `setup_level_0` … `setup_level_20`，**正好 21 个** | 符号名（`_0`…`_4` 只剩闭包，本体被内联） | `观测` | 与 `docs/10` 从数据表反推的 `SETUPS[21]` **互相印证**（两条独立证据） |
-| 7 | `graphwar_event` 有 **72 个变体** + `GraphwarEvent` 本体 = 73 个类型 | 符号名 | `观测` | 与 [`docs/archive/114`](archive/114-event-tags.md) 的「72 个具名变体」**逐个数量相同**（本轮只对了数量，没逐个对名字——那是一件值得单独做的事） |
+| 7 | `graphwar_event` 有 **72 个变体** + `GraphwarEvent` 本体 = 73 个类型 | 符号名 | `观测` | 与 `docs/07` §7 的「72 个具名变体」**逐个数量相同**（本轮只对了数量，没逐个对名字——那是一件值得单独做的事） |
 | 8 | `graphwar_replay_player` 有 `go_to_first_checkpoint` / `go_to_next_checkpoint` / `go_to_previous_checkpoint` / `inject_events` / `is_paused` / `pause` / `toggle_pause` / `process` / `new` = **9 个方法** | 符号名 | `观测` | §17.4 说「播放时钟是我们为了让客户端能播而设计的，原版没有对应函数」—— **这句在 2024 版上被推翻了**：`GraphwarReplayPlayer` 本身就是个带动画时钟的对象，有 `pause` / `toggle_pause` / `is_paused` 和三个 checkpoint 跳转。我方 `ReplayPlayer` 应改成按这 9 个名字组织（2.0.60 是否同名属 `推断`，但同一文件里同名方法大概率没改） |
 | 9 | `graphwar_shot_calculator` 的 4 个方法是 `calculate_function` / `calculate_corrected_function` / `calculate_function_offset_str` / `calculate_shot_results` | 符号名 | `观测` | "修正"（`docs/05` 的 `c = y0 − f(±x0)`）是**独立方法** `calculate_corrected_function`；"`_offset_str`"说明还有一条生成函数文本的路径 |
 | 10 | 本仓库最长的原版源文件是 `graphwar_level_manager.rs`（≥1,888 行），不是 `graphwar_root_node.rs` | Location 行跨度 | `观测`（下界） | 排工时的优先级应该按行数×函数数，不是按 `docs/149` 的 anchors 排序 |
@@ -1680,7 +1680,7 @@ comm -23 /tmp/all.txt /tmp/doc.txt
 5. **不能证明 2026 版还是这些名字。** 2026 版 stripped，名字无法直接验证；
    间接证据只有「`src/*.rs` 文件名两年只差 1 增 1 删」这一条，属于 `推断`。
 6. **不能把 `graphwar_event` 的 72 个变体名直接对上判别值。** 名字有了，但"哪个名字 = 哪个
-   `u32` 判别值"仍需 [`docs/archive/114`](archive/114-event-tags.md) 的逐条解 —— 本次**没有**做这个配对（[`docs/archive/114`](archive/114-event-tags.md) 的判别值表不受影响，
+   `u32` 判别值"仍需 `docs/07` §7 的逐条解 —— 本次**没有**做这个配对（`docs/07` §7 的判别值表不受影响，
    但现在可以拿去和这 72 个名字对齐，是一件明确可做的下一步）。
 
 
@@ -3066,18 +3066,18 @@ get_module_wk<M>(container: &Weak<RefCell<Self>>)        arm64 0x4a20a4
 ## 34. 名字匹配三表的过程记录（第 34–40 节）—— 已整体搬入 archive，这里只留索引
 
 > 2026-11-08 搬迁，**内容未改、节号不变**：原第 34–40 节（7 节 / 1,869 行 / 搬迁前第 2800–4668 行）
-> 现在在 [`archive/157-name-matching.md`](archive/157-name-matching.md)（第 23–33 节本来就是空号，沿用原编号，不重排）。
+> 现在在 `docs/02` §34（第 23–33 节本来就是空号，沿用原编号，不重排）。
 
-| 节（在 [`157`](archive/157-name-matching.md) 里） | 那一节回答了 |
+| 节（在 `docs/02` §34 里） | 那一节回答了 |
 |---|---|
-| `157` §34 | `weak_caller` 是 **crate 内模块**（27 个 direct 符号）、**39 个单态化 = 2 个泛型方法 × 26 个类型** ⇒ 计入 `other`，作废 §17.2 的"第三方依赖"读法 |
-| `157` §35–§36 | 没有 `Location` 锚的那 **970** 个怎么跨架构匹配；多候选定夺与无候选归因 |
-| `157` §37–§38 | Windows 2.0.60 `graphwarrust.dll` 把可定名从 325 提到 **351**；三向匹配的天花板 **2,034**，之外只值 ≈42 个 |
-| `157` §39–§40 | 符号名判据统一；无名函数 **179**（138 个能给出源函数名 + 41 个只到角色/未知） |
+| `docs/02` §34 | `weak_caller` 是 **crate 内模块**（27 个 direct 符号）、**39 个单态化 = 2 个泛型方法 × 26 个类型** ⇒ 计入 `other`，作废 §17.2 的"第三方依赖"读法 |
+| `docs/02` §34–§36 | 没有 `Location` 锚的那 **970** 个怎么跨架构匹配；多候选定夺与无候选归因 |
+| `docs/02` §34–§38 | Windows 2.0.60 `graphwarrust.dll` 把可定名从 325 提到 **351**；三向匹配的天花板 **2,034**，之外只值 ≈42 个 |
+| `docs/02` §34–§40 | 符号名判据统一；无名函数 **179**（138 个能给出源函数名 + 41 个只到角色/未知） |
 
 **数字结论留在主文档**（其余全是过程与逐函数证据）：并集 **351** 个地址、**527 内 348**
 （索引见 §20/§21 与 [`149-coverage-matrix.md`](149-coverage-matrix.md)）；`sym_match` 复算的
-**762** 唯一匹配（unique 681 + weak 81）、**落地 819/1300 = 63.0%** 与"327 单表"的差别在 `157` §40.2。
+**762** 唯一匹配（unique 681 + weak 81）、**落地 819/1300 = 63.0%** 与"327 单表"的差别在 `docs/02` §34。
 
 ⚠ **63.0% 的口径是"名字落地率"，不是准确率**。用入库夹具可直接复算（`confidence` 是第 5 列）：
 ```bash
@@ -5716,7 +5716,7 @@ $PY tools/evidence_swap75.py all    # 写 fixtures/evidence_sources75.tsv
 | 源 | 可行性一句话 | 判据（**不看指纹分数**） | 正对照 | 新锚 | 判定 |
 |---|---|---|---|---|---|
 | ① crash 栈 | 能拿到**地址**，拿不到**名字** | 帧里要有可读符号名（需 `.symtab`/调试信息）或**未被收过**的 `Location` | 无对象可测（0 帧可用） | **0** | **否** |
-| ② campaign 关卡表 | 21 关参数逐位可解 → 地址→用途 | 描述字面量 rel32 xref / 逐位解码的闭包指针槽 / `docs/10` §4 §12 的常量锚 | **45/45** 用途对得上（其中 **39 条关号逐位一致**） | **7** | **是（仅作锚）** |
+| ② campaign 关卡表 | 21 关参数逐位可解 → 地址→用途 | 描述字面量 rel32 xref / 逐位解码的闭包指针槽 / `docs/10` §4 的常量锚 | **45/45** 用途对得上（其中 **39 条关号逐位一致**） | **7** | **是（仅作锚）** |
 | ③ 真机帧 | 侧向证据（行为），不是地址证据 | 需「可观测量→唯一代码路径」且两侧可测 | 无 | **0** | **否** |
 
 **①的一个容易看漏的地方**：Android 构建有 `.symtab`、Windows DLL 有 COFF 符号表（147,444 条记录 /

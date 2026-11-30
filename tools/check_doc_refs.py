@@ -15,16 +15,14 @@
 ② 全仓每一条"指向 docs/16"的 `§NN` 引用都能落到一个真实标题上（无死链）。
    归属规则：**同一行里 § 之前最近的文档标记**决定它指谁 ——
      `docs/16` / `docs/16-client.md` / `16-client.md` / `` `16` ``  →  docs/16
-     `docs/02`、`AGENTS.md`、`archive/…`、`` `137` ``（archive 分篇号）等  →  别的文档
+     `docs/02`、`AGENTS.md`、`` `137` ``（旧篇号）等  →  别的文档
    在 docs/16 自身里，没有标记的 `§` 视为自引用；在别的文件里，"本文件/本文/本节 §…"
    视为该文件自身，不计入。
 
-③ **2026-11-08 搬迁的节号（第三类解析，不是白名单）**：`docs/16` §42–§51 已整体移入
-   `docs/archive/156-client-rounds.md`（**编号不变**，见该文件开头的出处说明）。所以这几条号
-   在 `docs/16` 里查不到标题**不等于死链** —— 脚本会到那个后缀文件里再查一次：
-   查到 = 「已搬迁解析」（单独计数并打印档案文件名）；**查不到仍然算死链**。
-   这样 `src/`、`client/` 里那些 `docs/16 §43` 的代码注释一个字节都不用改，
-   而写错号的引用照样会被抓出来。
+③ **2026-11-08 搬迁过的节号**：`docs/16` §42–§51 曾整体移入 `docs/archive/156-client-rounds.md`，
+   那时靠「到后缀文件里再查一次」把它们解析掉。**2026-11-30 起那份归档已整体删除**（变更记录归
+   `git log`），全仓对这些分节的引用也已逐条改指到现行小节（§42 只留索引，其余见 §15/§21/§23/§33–§41）。
+   `MOVED_TO_ARCHIVE` 保留为空表：口径没删掉 —— 以后若再有「整段后移」，照这个结构登记即可。
 
 白名单（EXEMPT）分三类，**每条都打印理由**，不是静默放过：
 
@@ -59,12 +57,8 @@ HEAD_RE = re.compile(r"^(#{2,4})\s+(\d+(?:\.\d+)*)([.．])?(?=\s|$)")
 
 # --- ③ 2026-11-08 搬迁：docs/16 §42–§51 整体移入这个文件（编号不变） -------------------
 # 只对 docs/16 生效：其它文档没有做过这种"整段后移"，所以不给它们开口子。
-MOVED_TO_ARCHIVE: dict[str, Path] = {
-    "16": ROOT / "docs/archive/156-client-rounds.md",
-}
-MOVED_RANGE: dict[str, range] = {
-    "16": range(42, 52),          # §42–§51
-}
+MOVED_TO_ARCHIVE: dict[str, Path] = {}      # 空表：archive 已于 2026-11-30 全部删除
+MOVED_RANGE: dict[str, range] = {}          # （口径保留，见 docstring ③）
 
 # --- 文档标记：同一行里决定 §NN 归属 -------------------------------------------------
 # (正则, 归属)。'16' = docs/16；'SELF' = 该文件自身；'OTHER' = 别的文档。
@@ -85,6 +79,8 @@ MARKERS: list[tuple[re.Pattern, str]] = [
 ]
 
 # --- 白名单 1：改号前就落不到任何小节的引用（只登记，不修） --------------------------
+# 注：下面理由里写的 `= archive/xxx §N` 是**当时（合并前）的成因**；`docs/archive/` 已于
+# 2026-11-30 整批删除，这些引用现在指向的是正文档里的现行节（改号时没动指向，见理由）。
 PRE_EXISTING_DEAD: list[tuple[str, str, str]] = [
     ("docs/16-client.md", "§2.3",
      "合并前 `archive/108-client-rebuild.md` §2.3（core_bridge 接缝）/ `archive/140` 的 §2.3；"
@@ -157,7 +153,7 @@ OUT_OF_SCOPE: list[tuple[str, str]] = [
     ("docs/HANDOVER.md",
      "任务书 §5 明令不许改（「不许改 … docs/HANDOVER.md」）；里面的 §引用未同步"),
     ("docs/archive/",
-     "归档文档（冻结，只读）：保留当时写的编号"),
+     "归档文档（2026-11-30 已整体删除；本条目保留以防将来重新归档）"),
     ("docs/coverage-matrix.tsv",
      "生成物；这些 §号的源头是 `tools/coverage_matrix.py` 的说明字符串，而该 .py 不在允许清单内"
      "（改它即可让生成物自动跟着变）"),
@@ -181,9 +177,6 @@ KNOWN_FIX: dict[tuple[str, str], str] = {
     ("docs/coverage-matrix.tsv", "§25.9"): "§22.9",
     ("tools/coverage_matrix.py", "§25.9"): "§22.9",
     ("docs/HANDOVER.md", "§2.3"): "§22.3？(无从判定：§2 无 2.3；见 PRE_EXISTING_DEAD 同类)",
-    ("docs/archive/141-sim-turns.md", "§37"): "§33",
-    ("docs/archive/141-sim-turns.md", "§37.5"): "§33.5",
-    ("docs/archive/81-replay-validation.md", "§37"): "§33",
 }
 
 
@@ -357,9 +350,11 @@ def check_refs(verbose: bool) -> tuple[list[str], list[str]]:
         for ln, ref in items:
             errs.append(f"{path}:{ln}: `{ref}` 找不到对应小节（死链，且不在白名单里）")
 
+    moved_note = (f"（落在 `{rel(MOVED_TO_ARCHIVE['16'])}` 的 §42–§51，编号不变）"
+                  if "16" in MOVED_TO_ARCHIVE else "（无搬迁映射；archive 已删）")
     notes.append(f"② 指向 docs/16 的 §引用：共 {total} 条，解析成功 {resolved} 条，"
-                 f"已搬迁解析 {moved_resolved} 条（落在 `{rel(MOVED_TO_ARCHIVE['16'])}` 的 §42–§51，"
-                 f"编号不变），白名单豁免 {len(exempt_dead) + len(exempt_scope)} 条，"
+                 f"已搬迁解析 {moved_resolved} 条{moved_note}，"
+                 f"白名单豁免 {len(exempt_dead) + len(exempt_scope)} 条，"
                  f"死链 {sum(len(v) for v in dead_by_file.values())} 条")
     if verbose:
         for path, ln, ref, why in exempt_dead:

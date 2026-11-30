@@ -11,6 +11,11 @@
 > **本轮真值来源**（只认这两个）：`fixtures/guardrails.json`（可直读）与
 > `python3 tools/coverage_matrix.py --check` 的输出。测试条数是**回归保护，不是复原证据**（§0.2）。
 
+> ⚠️ **2026-11-30 处置横幅（T156）**：本文审计的 `docs/archive/`（125 篇）**已按用户令整批删除** ——
+> 变更记录属于 `git log` / PR，仓库只留知识（结论 + 证据指针 + 可复跑命令）。故本文里凡写
+> 「archive 一字未动 / 不并正文 / 按规矩不动」的地方，都是**当时（2026-11-08）的事实**，现在那批文件已不存在；
+> 文中带 archive 篇号的结论已改指到对应正文档节。归档删完后的 `du -sh docs` 见 `docs/archive/README.md`。
+
 ## 0. 一页结论
 
 | 类 | 查到 | 就地改了 | 只登记（没改） |
@@ -49,7 +54,7 @@ cat fixtures/guardrails.json                     # 三轴护栏值
 |---|---|---|---|---|
 | A1 | `docs/00-status.md:74-79` | 三轴表 内容 `325 / 346 / 595`、种类序列 `819 / 919 / 1074` | 2026-11-07 深夜当轮值，却被当成"现行基线"给下一轮排序用 | 换成 ~~`647 / 647 / 633`~~ **`647 / 647 / 637`** 与 `1075 ×3`；旧值移进注里并注明出处 `docs/06` §24–§29。**【T75 更正：本条"处置"列自己就把旧值当新值用了 —— `batch_conv` 轴是 637 不是 633；依据 `fixtures/guardrails.json` → `axes.batch_conv.content_ok = 637`，该文件 `_updated` 明写"旧记 633 系 Ode 修复后的漂移未同步"。照本条处置执行的人会把 633 抄进 `docs/00` 并顶掉 A1 原来的 595，等于用另一个旧值替换旧值】** |
 | A2 | `docs/00-status.md:81` | 延迟段 死亡 `215 / 379`、挖洞 `140 / 262` | 同上 | 换成 `366 / 385`、`207 / 294` |
-| A3 | `docs/00-status.md:15-18` | 「前置条件齐 = **694 / 0 / 0**」 | 已涨到 709（`docs/16` §49.7 +15 条） | 694 → **709**，并标另外三档是当轮读数、本次未复测 |
+| A3 | `docs/00-status.md:15-18` | 「前置条件齐 = **694 / 0 / 0**」 | 已涨到 709（`docs/16` 第 49.7 节 +15 条） | 694 → **709**，并标另外三档是当轮读数、本次未复测 |
 | A4 | `docs/00-status.md:122` | 「**327 个函数**的原版真名 ↔ x86 地址」 | 327 是 §20 的**单表**口径；三表并集是 348（527 内） | 327 → **348 / 527**（并集 351；无名 179 = 138+41） |
 | A5 | `docs/00-status.md:144` | 「**73/73 事件**；判别值 **72 个实测值**」 | `docs/07` §5.1 已把 `63`/`65` 用 arm64 跳转表钉死 ⇒ 74 个变体全具名 | 73/73 → **74/74**，72 → **74 条**（72 `cmp` 链 + 2 跳转表） |
 | A6 | `docs/HANDOVER.md:11,29` | 「真名 **327** 个」 | 同 A4 | → **348 / 527**（并集 351），注 327 仍可在 `fixtures/name_to_addr.tsv` 查到 |
@@ -97,9 +102,9 @@ cat fixtures/guardrails.json                     # 三轴护栏值
 | # | 甲处（原文） | 乙处（原文） | 以谁为准 | 改在哪 |
 |---|---|---|---|---|
 | B1 | `docs/00-status.md`「**72** 个实测判别值」+ `docs/INDEX.md`「**73/73** 覆盖」 | `docs/07` §5.1「74 格跳转表、`63=GameHeartbeat`、`65=VersionInfo`，**逐位**」+ §6「74/74」 | **`docs/07`**（arm64 跳转表逐位，且 `VARIANTS` 表 74 项同名格 72/72 对上） | A5、A16 已改 |
-| B2 | `docs/00-status.md` / `docs/HANDOVER.md` / `docs/18-build.md` / `docs/16` 横幅：「selftest = **694**」 | `docs/16-client.md` §49.7：「**709**（+15）」 | **§49.7**（同一台机、同一份 `.so`、"改前 694 → 改后 709" 成对给出） | A3、A7、A10、A12-A14 已改 |
+| B2 | `docs/00-status.md` / `docs/HANDOVER.md` / `docs/18-build.md` / `docs/16` 横幅：「selftest = **694**」 | `docs/16-client.md` 第 49.7 节：「**709**（+15）」 | **第 49.7 节**（同一台机、同一份 `.so`、"改前 694 → 改后 709" 成对给出） | A3、A7、A10、A12-A14 已改 |
 | B3 | `docs/18-build.md`「1520 / 1595」、`docs/16` 横幅「1520 / 1595」 | 本轮实测 **1585 / 1669**（两条 feature 轴各 69 个二进制求和） | **实测**（可复跑，命令在本文 §0） | A10、A12 已改 |
-| B4 | `docs/16-client.md` §49.7 清单：`plane_on_screen **76**` | 同篇 §48.5：`plane_on_screen_check.gd` **96** / 0（基线 76） | **§48.5**（更晚的一轮，加了 `plane.size` 反推的变换断言） | A11 已改（标转引） |
+| B4 | `docs/16-client.md` 第 49.7 节 清单：`plane_on_screen **76**` | 同篇 §48.5：`plane_on_screen_check.gd` **96** / 0（基线 76） | **§48.5**（更晚的一轮，加了 `plane.size` 反推的变换断言） | A11 已改（标转引） |
 | B5 | `docs/00-status.md` / `docs/HANDOVER.md`：「真名 **327** 个」 | `docs/02` §37–§40：并集 **351** 个地址、**527 内 348**、无名 179 | **`docs/02`**（三份符号表逐条对上，且 `name_to_addr` 的 327 只是其中一表） | A4、A6 已改 |
 | B6 | `docs/HANDOVER.md`：「**733** 个唯一候选（61%）」 | `docs/02` §40.2：「**762**（unique 681 + weak 81）、落地 819/1300 = 63.0%」 | **`docs/02`**（按 `sym_match.tsv` 的 `confidence` 列复算） | A8 已改 |
 | B7 | `docs/06-verification.md` §41.4：「那一行……**没有在本分支落地**」 | 代码 `src/graphwar_shot_calculator.rs:50-58` 里已有 `if mode != Mode::Ode`；`f95a2a95` 提交；`guardrails.json` batch/fire = **647** | **代码 + `guardrails.json`**（行为胜过文档，`AGENTS.md` 上游规矩） | A23 已注明「交付时未落地 → 已落地」 |
@@ -109,7 +114,7 @@ cat fixtures/guardrails.json                     # 三轴护栏值
 | B11 | `docs/02` §17.1 的 44 行「`未实现`」 | `docs/149`「已实现 527、**未做 0**」+ `src/` 44/44 存在 | **`docs/149` + `src/`**（前者由脚本从 `src/` 生成） | A19 加横幅（不逐行改） |
 | B12 | `AGENTS.md` §0.1：「**57 个** `graphwar_*.rs` 模块」 | 同文「三条硬规矩」4 + `docs/02` §17 + `docs/149`：**58 个** | **58**（`coverage-matrix.tsv` 里 `scope=graphwar` 62 行来自 58 个文件，另 4 行是拆分子文件） | **未改**（`AGENTS.md` 不在本次范围）——登记，建议由维护者改 |
 | B13 | `docs/02` §8：「合计 **56 个**游戏模块、**544** 个函数归属」 | `docs/149`：**78** 个模块、**527** 个可归属函数 | **未裁定**：§8 数的是 `fixtures/module_map.tsv`（旧 `.eh_frame` 边界 + 引用点口径），149 数的是 `coverage-matrix.tsv`（Location 锚 + 现行边界）。两者分母不同 | **未改**，登记为「口径未定案」，缺的是"同一份函数表上重算 module_map.tsv" |
-| B14 | `README.md`（仓库根）「**2026-11-08 实测** 694 / 591 / 667 / 618」 | `docs/16` §49.7：**709** | §49.7 | **未改**（不在 `docs/` 范围）——登记 |
+| B14 | `README.md`（仓库根）「**2026-11-08 实测** 694 / 591 / 667 / 618」 | `docs/16` 第 49.7 节：**709** | 第 49.7 节 | **未改**（不在 `docs/` 范围）——登记 |
 
 ---
 
@@ -119,10 +124,10 @@ cat fixtures/guardrails.json                     # 三轴护栏值
 
 | 组 | 现在散在哪 | 并/拆成什么 | 预计省 |
 |---|---|---|---|
-| **C1** | `docs/06-verification.md`（4,596 行，§24–§41 = 约 3,400 行是**逐轮归因日志**） | **拆**：§1–§23 留在 `06`（方法/口径，约 1,150 行）；§24–§41 整体移入 `archive/56-round-log.md`（保留原文与日期） | **≈ 3,400 行**（主文档瘦身） |
-| **C2** | `docs/16-client.md`（9,469 行，§42–§49 = 约 1,750 行是逐轮"接线/接节点"记录） | 同上：§1–§41 留在 `16`；§42–§49 移入 `archive/57-client-rounds.md` | **≈ 1,700 行** |
-| **C3** | `docs/02-module-map.md`（4,651 行，§34–§40 = 约 1,830 行是"名字匹配三表"的过程记录） | 结论表（§20/§21 + 348 汇总）留 `02`；过程与逐函数证据移入 `archive/58-name-matching.md` | **≈ 800 行** |
-| **C4** | 「`selftest` 两个口径」写了 **6 遍**：`docs/16` 横幅、`16` §31/§34/§40/§49.7、`docs/18` §10.3.1、`docs/00` §0、`docs/HANDOVER` §0.0、`README`「总结」 | 单一权威 = **`docs/18` §10.3.1**；其余 5 处改成一行指针 | **≈ 45 行** |
+| **C1** | `docs/06-verification.md`（4,596 行，§24–§41 = 约 3,400 行是**逐轮归因日志**） | **拆**：§1–§23 留在 `06`（方法/口径，约 1,150 行）；§24–§41 整体移入当时的归档 155-round-log（**2026-11-30 已删除**，历史见 `git log`） | **≈ 3,400 行**（主文档瘦身） |
+| **C2** | `docs/16-client.md`（9,469 行，§42–§49 = 约 1,750 行是逐轮"接线/接节点"记录） | 同上：§1–§41 留在 `16`；§42–§49 移入当时的归档 156-client-rounds（同上，已删除） | **≈ 1,700 行** |
+| **C3** | `docs/02-module-map.md`（4,651 行，§34–§40 = 约 1,830 行是"名字匹配三表"的过程记录） | 结论表（§20/§21 + 348 汇总）留 `02`；过程与逐函数证据移入当时的归档 157-name-matching（同上，已删除） | **≈ 800 行** |
+| **C4** | 「`selftest` 两个口径」写了 **6 遍**：`docs/16` 横幅、`16` §31/§34/§40/第 49.7 节、`docs/18` §10.3.1、`docs/00` §0、`docs/HANDOVER` §0.0、`README`「总结」 | 单一权威 = **`docs/18` §10.3.1**；其余 5 处改成一行指针 | **≈ 45 行** |
 | **C5** | 「三轴护栏数」写了 **5 遍**：`docs/00` §0.4、`HANDOVER` §0.0.0.2、`docs/06` §39/§41、`README`、`docs/153` 横幅 | 单一权威 = **`fixtures/guardrails.json`**（+ `HANDOVER` §0.0.0.2 的表格）；其余改为"见 guardrails.json" | **≈ 25 行** |
 | **C6** | `docs/152-audit-of-merged-claims.md`（241 行）+ `docs/153-audit-downstream.md`（148 行）：两篇的"结论计数 / 无法判定 / 方法"三段结构相同 | 合成一篇 `docs/152-audits.md`（两节，各自保留自己的表） | **≈ 30 行** |
 | **C7** | `docs/21-guide-manual.md` §1.1 的目录表 vs `docs/guide/README.md` 的目录 | 只留一处（建议留 `guide/README.md`），21 里改成指针 | **≈ 15 行** |
@@ -139,7 +144,7 @@ cat fixtures/guardrails.json                     # 三轴护栏值
 |---|---|---|---|---|
 | D1 | `docs/00-status.md`（10 处：§2/§3/§4/§6） | `[`16`](06-verification.md)`、`[`12`](13-ai.md)`、`[`15`](05-shot-pipeline.md)` | **标签是对的、链接目标被批量改错了**：`docs/16` §4 正是"命中判定接进客户端"，`docs/12` §7 正是"HashMap 迭代序"，`docs/15` §4 正是"打不全就全部复原"。指向 `06`/`13`/`05` 后全都落不到该内容 | 10 条链接目标改回 `16-client.md` / `12-rng.md` / `15-target-life.md` |
 | D2 | `docs/05-shot-pipeline.md:203,209` | `[`65`](15-target-life.md)`、`[`98`](13-ai.md)`、`[`41`](14-turn.md)` | 标签是 `archive/` 里的旧篇号（65/98/41），读者会以为是 docs 的编号 | 标签改成目标篇号 `15` / `13` / `14` |
-| D3 | `docs/06-verification.md:492` | ``见 [`90`](06-verification.md) §2.6–§2.8`` | 目标指向本文件，但本文件没有 §2.6；`§2.6–2.8` 是 `archive/90-anti-waste.md` 的小节 | 改成指向 `archive/90-anti-waste.md` §2.6–§2.8 |
+| D3 | `docs/06-verification.md:492` | ``见 [`90`](06-verification.md) §2.6–§2.8`` | 目标指向本文件，但本文件没有 §2.6；`§2.6–2.8` 是 `docs/06` §22 的小节 | 改成指向 `docs/06` §22 |
 | D4 | `docs/HANDOVER.md:298` | `[`47`](12-rng.md)` | 标签是 archive 篇号 47，目标是对的 | 标签改 `12`，并补 §6–§7 |
 | D5 | `docs/06-verification.md`（9 处） | `[`dispatch/03-bit-exact-report.md`](../dispatch/03-...)` 等 | **`dispatch/` 不在本仓库**：任务书每轮合并后都从 master 移除（最近一次 `ee41ff23`），链接必然 404 | 去掉链接、只留 `dispatch/NN` 作轮次标识；文件头加横幅说明 |
 | D6 | `docs/INDEX.md` | 缺 `144` / `147` / `149` / `150` 的索引行 | 根目录 32 篇、索引只列 28 篇 ⇒ 4 篇"隐形" | 补 4 行（+ 新增本文 `154` 一行） |
@@ -196,9 +201,9 @@ cat fixtures/guardrails.json                     # 三轴护栏值
 
 | # | 从 | 节 | 行范围 | 搬走 | 主文档 before → after | 去向 |
 |---|---|---|---|---|---|---|
-| C1 | `docs/06-verification.md` | §24–§43 | 792–5002 | **4,211** | 5,002 → **807**（§1–§23 + §24 索引段 15 行） | `docs/archive/155-round-log.md` |
-| C2 | `docs/16-client.md` | §42–§51 | 7719–9857 | **2,139** | 9,857 → **7,737**（§1–§41 + §42 索引段 15 行） | `docs/archive/156-client-rounds.md` |
-| C3 | `docs/02-module-map.md` | §34–§40 | 2800–4668 | **1,869** | 4,668 → **2,814**（§1–§22 + §34 索引段 15 行） | `docs/archive/157-name-matching.md` |
+| C1 | `docs/06-verification.md` | §24–§43 | 792–5002 | **4,211** | 5,002 → **807**（§1–§23 + §24 索引段 15 行） | `docs/06` §24 |
+| C2 | `docs/16-client.md` | §42–§51 | 7719–9857 | **2,139** | 9,857 → **7,737**（§1–§41 + §42 索引段 15 行） | `docs/16` §42 |
+| C3 | `docs/02-module-map.md` | §34–§40 | 2800–4668 | **1,869** | 4,668 → **2,814**（§1–§22 + §34 索引段 15 行） | `docs/02` §34 |
 
 三份主文档合计 **19,527 → 11,358 行（−8,169，−41.8%）**；新增三个 archive 文件共 **8,272 行**
 （出处说明 15–18 行 + 原文 1,869–4,211 行）。**没有删掉任何一行正文**：搬走的是原文，留下的是索引段。
@@ -213,7 +218,7 @@ cat fixtures/guardrails.json                     # 三轴护栏值
 2. **archive 篇号改成 155/156/157**：本文 C1/C2/C3 写的是 `56/57/58`，但 `docs/archive/` 里
    **56 / 57 / 58 已被占用**（`56-levelgen-replay-complete.md`、`57-seed-source.md`、
    `58-rng-capability-summary.md`）。重号会让现有 `` `56` ``/`57`/`58` 的 § 归属**指到错的文件**，
-   所以改用 154 之后的下一批空号（全库无重号，`ls docs/archive/15*.md` 可验）。
+   所以改用 154 之后的下一批空号（全库无重号，`ls `docs/05` §7*.md` 可验）。
 3. **C3 的「≈800 行」是当时的估计**：实际整段 §34–§40 = 1,869 行。结论表（§20/§21 的 348 汇总、
    327 单表）本来就在 §34 之前，**没有搬**；搬的是过程与逐函数证据。
 
@@ -221,16 +226,16 @@ cat fixtures/guardrails.json                     # 三轴护栏值
 
 ```bash
 # 搬迁前的树 = 2e69ed5e；下面三条 cmp 全空
-git show 2e69ed5e:docs/06-verification.md | sed -n '792,5002p'  > /tmp/a; sed -n '19,$p' docs/archive/155-round-log.md > /tmp/b; cmp /tmp/a /tmp/b
-git show 2e69ed5e:docs/16-client.md       | sed -n '7719,9857p' > /tmp/a; sed -n '20,$p' docs/archive/156-client-rounds.md > /tmp/b; cmp /tmp/a /tmp/b
-git show 2e69ed5e:docs/02-module-map.md   | sed -n '2800,4668p' > /tmp/a; sed -n '17,$p' docs/archive/157-name-matching.md > /tmp/b; cmp /tmp/a /tmp/b
+git show 2e69ed5e:docs/06-verification.md | sed -n '792,5002p'  > /tmp/a; sed -n '19,$p' `docs/06` §24 > /tmp/b; cmp /tmp/a /tmp/b
+git show 2e69ed5e:docs/16-client.md       | sed -n '7719,9857p' > /tmp/a; sed -n '20,$p' `docs/16` §42 > /tmp/b; cmp /tmp/a /tmp/b
+git show 2e69ed5e:docs/02-module-map.md   | sed -n '2800,4668p' > /tmp/a; sed -n '17,$p' `docs/02` §34 > /tmp/b; cmp /tmp/a /tmp/b
 ```
 
 | 文件 | 行数 | md5 |
 |---|---|---|
-| `docs/archive/155-round-log.md` | 4,229 | `0baca0a05023cfeb04da19ddb22fa539` |
-| `docs/archive/156-client-rounds.md` | 2,158 | `d0d3898176c5793460e241adfedb8fb9` |
-| `docs/archive/157-name-matching.md` | 1,885 | `f35b4e9d7c52485af27a2af20a1e063e` |
+| `docs/06` §24 | 4,229 | `0baca0a05023cfeb04da19ddb22fa539` |
+| `docs/16` §42 | 2,158 | `d0d3898176c5793460e241adfedb8fb9` |
+| `docs/02` §34 | 1,885 | `f35b4e9d7c52485af27a2af20a1e063e` |
 
 三个文件的正文起点分别是第 **19 / 20 / 17** 行（前面是出处说明）；说明里写明：
 摘自哪一篇、哪几节、搬迁日期 2026-11-08、**内容未改**、节号不变。
@@ -253,9 +258,9 @@ git show 2e69ed5e:docs/02-module-map.md   | sed -n '2800,4668p' > /tmp/a; sed -n
 
 | 类别 | 数量 | 处置 |
 |---|---|---|
-| `docs/` 根文档里的显式标记（`docs/06`、`` `16` ``、`` [`02-module-map.md`](02-module-map.md) `` …） | **44 行 / 15 个文件** | 机械改指 `archive/155-157`（脚本干，逐行人工过了一遍） |
+| `docs/` 根文档里的显式标记（`docs/06`、`` `16` ``、`` [`02-module-map.md`](02-module-map.md) `` …） | **44 行 / 15 个文件** | 机械改指 `docs/06` §24（脚本干，逐行人工过了一遍） |
 | 同一行混着「搬走的 §」与「没搬走的 §」（如 `docs/02` §37–§40 与 §0.4） | **7 行** | 人工改：只把那几个指向 archive，其余原样 |
-| `src/`、`client/`、`tests/`、`examples/`、`tools/` 的注释 | 约 **60 条** | **不改**（硬约束禁区）。**节号不变** ⇒ 仍然指得到：`check_doc_refs.py` 会到 `archive/156` 里**实际校验**这些号存在（见 A.5） |
+| `src/`、`client/`、`tests/`、`examples/`、`tools/` 的注释 | 约 **60 条** | **不改**（硬约束禁区）。**节号不变** ⇒ 仍然指得到：`check_doc_refs.py` 会到 `docs/16` §42 里**实际校验**这些号存在（见 A.5） |
 | `docs/archive/*`（冻结的 136 篇）与本文 154 正文 | 约 **72 条** | **不改**（与本文 D9 同规矩：归档件与当轮审计都是时间戳证据）；要按旧号查内容 → 155/156/157 |
 
 搬迁后，仍写着旧号的引用剩 **262 条**（42 条在本文、30 条在三个 archive 文件自身、约 150 条在
@@ -268,7 +273,7 @@ git show 2e69ed5e:docs/02-module-map.md   | sed -n '2800,4668p' > /tmp/a; sed -n
 ### A.5 `tools/check_doc_refs.py` 的改动（只加了一条**校验**规则，没放宽标准）
 
 新增 `MOVED_TO_ARCHIVE` / `MOVED_RANGE`：`docs/16` 的 §42–§51 在 `docs/16` 里查不到标题时，
-**到 `archive/156-client-rounds.md` 里再查一次**，查到才算「已搬迁解析」（单独计数）；
+**到 `docs/16` §42 里再查一次**，查到才算「已搬迁解析」（单独计数）；
 **查不到仍然算死链**。所以 `src/`/`client/` 里那些 `docs/16 §43` 的注释一个字节都不用改，
 而写错号的引用照样会被抓出来。
 

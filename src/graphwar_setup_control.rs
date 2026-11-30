@@ -726,7 +726,7 @@ pub enum SetupAction {
 /// `Start` 能不能开始：**两个队都要有人**（自己 + 一个对手）。
 ///
 /// 档位：**观测**（`docs/16` §2.1.5：不加 Bot 直接 ` Start ` 是**静默无操作**；
-/// `archive/22-live-game-harness.md` §5.1 是同一个观测）。
+/// `docs/06` §14 是同一个观测）。
 /// 判据取"两队都非空"是**推断**：缺"每队一人的边界"与"3 人 2:1 算不算"的观测。
 pub fn can_start(entries: &[PlayerEntry]) -> bool {
     entries.iter().any(|e| e.team == Team::One) && entries.iter().any(|e| e.team == Team::Two)

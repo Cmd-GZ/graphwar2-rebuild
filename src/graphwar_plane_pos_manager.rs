@@ -134,7 +134,7 @@
 //! |---|---|---|
 //! | `+0x00` | `RawTable.ctrl`（`NonNull<u8>`） | arm64 `0x3b7fdc` `ldp x9,x8,[x22,#0x18]`（x9 = ctrl = Data+0x00） |
 //! | `+0x08` | `RawTable.bucket_mask` | 同上（x8 = Data+0x08），`and x11, x0, x8` |
-//! | `+0x10` | `RawTable.growth_left` | 未单独观测（`RawTable` 的既有布局，`156` §46.4 同口径） |
+//! | `+0x10` | `RawTable.growth_left` | 未单独观测（`RawTable` 的既有布局，`docs/16` §42 同口径） |
 //! | `+0x18` | `RawTable.items`（长度） | arm64 `0x3b7fb4` `ldr x8,[x22,#0x30]` + `cbz` = 空表短路；x86 `0x3c630c` `cmp qword [r12+0x30],0` |
 //! | `+0x20` | `RandomState`（16 B，`k0`/`k1`） | arm64 `0x3b7fc0` `add x0,x22,#0x38` → `bl BuildHasher::hash_one`；x86 `0x3c6318` `lea rdi,[r12+0x38]` → `0x47dec0` |
 //!

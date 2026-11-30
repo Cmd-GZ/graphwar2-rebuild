@@ -5,17 +5,17 @@
 >
 > **本篇合并自**：
 
-| 原文件 | 内容 | 归档 |
+| 原文件（已删） | 内容 | 现在读哪一节 |
 |---|---|---|
-| `53-rng-found.md` | ChaCha 定位 + 运行时读状态 | [`archive/53-rng-found.md`](archive/53-rng-found.md) |
-| `54-rng-replay-verified.md` | 随机流 → 真实障碍坐标精确命中 | [`archive/54-rng-replay-verified.md`](archive/54-rng-replay-verified.md) |
-| `57-seed-source.md` | 惰性播种时机与 `getrandom(16)` | [`archive/57-seed-source.md`](archive/57-seed-source.md) |
-| `58-rng-capability-summary.md` | 可观测性判据核对 | [`archive/58-rng-capability-summary.md`](archive/58-rng-capability-summary.md) |
-| `47-turn-order-random.md` | 回合出场顺序**不**来自 ChaCha（吸收 `59`/`60`） | [`archive/47-turn-order-random.md`](archive/47-turn-order-random.md) |
-| `113-hashmap-determinism.md` | HashMap 迭代序带来的非确定性（运行时实证） | [`archive/113-hashmap-determinism.md`](archive/113-hashmap-determinism.md) |
-| `50-rng-source-reopened.md` | 推翻"OS 熵"结论的过程（**方法仍有效**） | [`archive/50-rng-source-reopened.md`](archive/50-rng-source-reopened.md) |
-| `40/48/52-...` | 已推翻的旧结论 | `archive/40-level-generator.md`、`archive/48-rng-replay-attempt.md`、`archive/52-rng-hunt-status.md` |
-| `60-turnorder-verdict.md` | 转发页，正文早已并入 47 | `archive/60-turnorder-verdict.md` |
+| `53-rng-found.md` | ChaCha 定位 + 运行时读状态 | `docs/12` §2 |
+| `54-rng-replay-verified.md` | 随机流 → 真实障碍坐标精确命中 | `docs/12` §5 |
+| `57-seed-source.md` | 惰性播种时机与 `getrandom(16)` | `docs/12` §3 |
+| `58-rng-capability-summary.md` | 可观测性判据核对 | `docs/12` §4 |
+| `47-turn-order-random.md` | 回合出场顺序**不**来自 ChaCha（吸收 `59`/`60`） | `docs/12` §6 |
+| `113-hashmap-determinism.md` | HashMap 迭代序带来的非确定性（运行时实证） | `docs/12` §7 |
+| `50-rng-source-reopened.md` | 推翻"OS 熵"结论的过程（**方法仍有效**） | `docs/12` §9 |
+| `40/48/52-...` | 已推翻的旧结论 | `docs/11` §7、`docs/12` §9、`docs/12` §9 |
+| `60-turnorder-verdict.md` | 转发页，正文早已并入 47 | `docs/12` §6 |
 
 关卡生成的**算法**在 [`11-levelgen.md`](11-levelgen.md)。证据标记沿用四档
 （定义见 [`06-verification.md`](06-verification.md) §1）。
@@ -193,7 +193,7 @@ seed[4] : 19b3275d 35046228 a326ae14 a49a51cd
 | 2 | `231, 234, 230, 233` | Team1 | T1: `231→230`（**逆序**），T2: `234→233`（逆序） |
 | 3 | `231, 234, 230, 233, 231` | Team1 | 同上 |
 
-结合 `archive/28` 的 7 局，共 **10 局**样本：
+结合 `docs/12` §6 的 7 局，共 **10 局**样本：
 
 - **队伍交替**始终成立（唯一稳定的规律）；
 - **起始队/起始人**在变（`230`/`231`/`233`/`234` 都当过第一个）；
@@ -242,7 +242,7 @@ seed[4] : 19b3275d 35046228 a326ae14 a49a51cd
 另：3 局样本时曾命中 `取模@倒数第 2 个`，**扩到 6 局就消失** ⇒ 统计噪声
 （3 局时该试验的期望假阳性约 0.44 次）。
 
-### 6.4 否证二：按 RNG 状态指针**分流**后仍找不到（原 `60` §1）
+### 6.4 否证二：按 RNG 状态指针**分流**后仍找不到（合并前那篇 §1，已删）
 
 抓 3 局，按 RNG 状态指针分流记录（每局 2~4 条独立流）：
 
@@ -257,7 +257,7 @@ seed[4] : 19b3275d 35046228 a326ae14 a49a51cd
 
 ⇒ **回合出场顺序不从这些 ChaCha 流里抽取。**（合计 9 局、2 种基准、4 种方法、多偏移）
 
-### 6.5 关键结构发现：至少**两个** RNG 实例（原 `59` §2）
+### 6.5 关键结构发现：至少**两个** RNG 实例（合并前那篇 §2，已删）
 
 回看 `hook_seed_order.js` 的输出，`next_u64` 的状态指针出现**两个不同值**：
 
@@ -284,7 +284,7 @@ seed[4] : 19b3275d 35046228 a326ae14 a49a51cd
    其种子来自 `getrandom`（16 字节），**与 ChaCha 是两条独立的熵流**——
    这正是 `50` 里那 3 次 16 字节 `getrandom` 的用途之一；
 4. 唯一稳定的规律是"队伍交替"，这更像**队伍分配**单独处理，而队内/起点顺序来自容器遍历；
-5. 后来 `98` §6 在 `0x47dec0` 看到 **SipHash 求哈希（所有模块共用）**，与这一判定吻合。
+5. 后来 `docs/13` §9 在 `0x47dec0` 看到 **SipHash 求哈希（所有模块共用）**，与这一判定吻合。
 
 ⇒ **推断（未直接验证）**：出场顺序来自"遍历一个 HashMap（或 HashSet）"，
 顺序由 OS 熵播种的 SipHash 键决定。这与所有观测一致：每局不同、与创建顺序无关、与 ChaCha 流无关。

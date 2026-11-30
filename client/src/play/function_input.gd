@@ -168,7 +168,7 @@ func _line_edit_style() -> StyleBox:
 	# content_margin = **4**（不是边框宽 3）：真帧量出来的，不是抄 `.tres` 推出来的。
 	#
 	# 证据三条（都是**观测**）：
-	#   ① 对局屏输入框的外框在真帧上是 `y1062..1159` = **98** 行（`docs/archive/125` §4 的
+	#   ① 对局屏输入框的外框在真帧上是 `y1062..1159` = **98** 行（`docs/10` §11 的
 	#      GEOM 表独立读到「底栏 y/高 1062/98」，两条读数一致）；
 	#   ② 字体在 64 号下 `get_height(64) = 90` ⇒ 98 = 90 + 2×**4**；
 	#   ③ 原版**回放屏**光标是 `y1066..1155` = 90 行（`docs/06` §76.1 的 bbox）⇒ 内容矩形
@@ -194,7 +194,7 @@ func _line_edit_style() -> StyleBox:
 ## `PlayMainHBox` 1060（原版 1058）、棋盘整体下移 1 px、左右键盘各错 1 px
 ## （`docs/06` §58.3 那条"每条网格线整体错 1 px"的竖直分量 —— 本轮把它收口了，见 `docs/06` §79）。
 ##
-## 原版回放屏底栏（`HBoxContainer2`）高 **98**（`docs/archive/125` §3.3 的 GEOM 表 +
+## 原版回放屏底栏（`HBoxContainer2`）高 **98**（`docs/10` §11 的 GEOM 表 +
 ## 真帧输入框底 `1062..1157`）。
 func _get_minimum_size() -> Vector2:
 	var fs := _font_size()

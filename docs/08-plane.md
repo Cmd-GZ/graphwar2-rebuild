@@ -502,7 +502,7 @@ void f(double x, double y, double size, long mask_ptr, ulong mask_len, byte fill
 
 ## 9. 动态掩膜假设：**被数据否定**（原 `38-dynamic-mask`）
 
-> 全文：[`archive/38-dynamic-mask.md`](archive/38-dynamic-mask.md)。
+> 全文：`docs/08` §9。
 
 ### 9.1 数据
 
@@ -518,7 +518,7 @@ void f(double x, double y, double size, long mask_ptr, ulong mask_len, byte fill
 
 ## 10. 障碍被摧毁的真相：**挖洞**，不是移除（原 `39-punch-hole`）
 
-> 全文（活体 hook 的逐次调用分布）：[`archive/39-punch-hole.md`](archive/39-punch-hole.md)。
+> 全文（活体 hook 的逐次调用分布）：`docs/08` §10。
 
 ### 10.1 决定性证据（活体 hook）
 
@@ -571,7 +571,7 @@ arm64 侧同一结论（符号名直接可读）：`place_entity`×3、`calculat
 与本节 `0x3f11e0` / `0x3f15b0`（**ELF** 口径）是同一对函数，差 `0x100000`。别当两处。
 
 重复报文（"一次挖洞发 2 条"）的成因、以及我方内核"只发 1 条"的差异登记，见
-[`155`](archive/155-round-log.md) §30.5–§30.6。
+`docs/06` §24。
 
 ## 12. 掩膜的持有者与生命周期（结 §7 那条「未知」；2026-11-26，任务 T14）
 

@@ -834,7 +834,7 @@ pub const UNKNOWNS: [&str; 6] = [
 通道载荷是 `SocketAddr`（`init` 的 drop 符号逐字给出 `Channel<SocketAddr>`），而 `SocketAddr` 的\
 判别值只有 0/1 ⇒ 这个 `2` 指什么**未知**（候选：记录里 `+0x18` 不是地址的开头，而是某个三值枚举）。",
     "`show_global`（`self+0x68`）**谁写**：`process` 只读它，本模块没有第二个写点，2.0.60 的\
-`.symtab` 里也没有对应的 `#[func]`。`docs/archive/112-meta-managers.md` §2 记的 `0x3ef990`（取 \
+`.symtab` 里也没有对应的 `#[func]`。`docs/02` §15 记的 `0x3ef990`（取 \
 `ShowLocalButton`/`ShowGlobalButton`/`GraphwarLanVBox` 节点并设文本/图标）是**最像**的写者，\
 但没有逐指令对上这个字节 ⇒ **未知**。",
     "`get_join_address` 在 2024-07-30 版 `.symtab` 里有（`docs/02` §18），2.0.60 arm64 里\

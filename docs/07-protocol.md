@@ -565,7 +565,7 @@ x86 版是 stripped，拿不到符号；arm64 版有符号，可以直接读 `Se
 
 ## 6. 事件覆盖：74/74 已实现（原 `96-protocol-coverage`）
 
-> 全文：[`archive/96-protocol-coverage.md`](archive/96-protocol-coverage.md)。
+> 全文：`docs/07` §6。
 
 
 ### 6.1 结论
@@ -702,7 +702,7 @@ x86 版是 stripped，拿不到符号；arm64 版有符号，可以直接读 `Se
 
 ## 7. 事件名 ↔ 判别值全表（72 条，原 `114-event-tags`）
 
-> 全文（含三道自校验的逐条字节证据）：[`archive/114-event-tags.md`](02-module-map.md)。
+> 全文（含三道自校验的逐条字节证据）：[`docs/07` §7](02-module-map.md)。
 
 ### 7.1 一页结论
 
@@ -1143,7 +1143,7 @@ sha256 `9a5381…`）→ 真 broker `69.164.213.144:42970`（`curl https://graph
 
 ## 8. 一回合的报文顺序（原 `43` / `46`）
 
-> 全文：[`archive/43-turn-message-sequence.md`](archive/43-turn-message-sequence.md)、[`archive/46-full-turn.md`](archive/46-full-turn.md)。
+> 全文：`docs/07` §8、`docs/07` §8。
 
 ### 8.1 抓包观测（真实对局，一个「被阻挡、没死人」的回合）
 
@@ -1196,7 +1196,7 @@ TurnCountInfo{turn_count}                  ← 回合结束
 
 ## 9. 由结算生成协议事件（原 `31-event-generation`）
 
-> 全文：[`archive/31-event-generation.md`](archive/31-event-generation.md)。
+> 全文：`docs/07` §9。
 
 ### 9.1 事件顺序（观测依据）
 
@@ -1217,7 +1217,7 @@ EffectInfo(effect_type = ExplosionEffect)
 
 > 本节补的是 §3.3 / §5.2 只写到"取值集合"的那一段：**`effect_type` 不只是个名字，
 > 它把 `pos` 的语义一分为二**。完整取证与复跑命令见
-> [`155`](archive/155-round-log.md) §36。
+> `docs/06` §24。
 
 ### 10.1 线上字段不变，语义分两路（逐指令）
 
@@ -1242,4 +1242,4 @@ $PY tools/posy_source_attrib.py --dir <回放目录>     # 退出码 0 = 正对�
 
 ⇒ **协议结论**：`EffectInfo` 这条报文里 `pos` 有两种语义，
 "线上收到的坐标"**不等于**"别人算好的爆炸点"。爆炸点是**发送方自己点数组的最后一个采样点**，
-接收方要逐位复现它（这就是 `archive/155-round-log.md` §36 要回答的"为什么差 1 ulp"）。
+接收方要逐位复现它（这就是 `docs/06` §24 要回答的"为什么差 1 ulp"）。

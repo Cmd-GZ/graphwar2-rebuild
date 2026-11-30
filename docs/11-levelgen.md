@@ -6,14 +6,14 @@
 >
 > **本篇合并自**：
 
-| 原文件 | 内容 | 归档 |
+| 原文件（已删） | 内容 | 现在读哪一节 |
 |---|---|---|
-| `55-level-generator-closed.md` | 公式闭合：`0x5625b0` 是 ziggurat 标准正态采样器 | [`archive/55-level-generator-closed.md`](archive/55-level-generator-closed.md) |
-| `56-levelgen-replay-complete.md` | 端到端重放 13/13 障碍逐位预测成功 | [`archive/56-levelgen-replay-complete.md`](archive/56-levelgen-replay-complete.md) |
-| `61-levelgen-rust.md` | `src/graphwar_level_generator.rs` 的实现与边界 | [`archive/61-levelgen-rust.md`](archive/61-levelgen-rust.md) |
-| `103-disk-levelgen.md` | `0x4ea6dc` 的定性（**不是**关卡生成器） | [`archive/103-disk-levelgen.md`](archive/103-disk-levelgen.md) |
-| `51-obstacle-emit-chain.md` | 从"生成"到"发送"的调用链 | [`archive/51-obstacle-emit-chain.md`](archive/51-obstacle-emit-chain.md) |
-| `40-level-generator.md` | **已被推翻**（"OS 熵"结论，见 §7） | [`archive/40-level-generator.md`](archive/40-level-generator.md) |
+| `55-level-generator-closed.md` | 公式闭合：`0x5625b0` 是 ziggurat 标准正态采样器 | `docs/11` §2 |
+| `56-levelgen-replay-complete.md` | 端到端重放 13/13 障碍逐位预测成功 | `docs/11` §3 |
+| `61-levelgen-rust.md` | `src/graphwar_level_generator.rs` 的实现与边界 | `docs/11` §5 |
+| `103-disk-levelgen.md` | `0x4ea6dc` 的定性（**不是**关卡生成器） | `docs/11` §1 |
+| `51-obstacle-emit-chain.md` | 从"生成"到"发送"的调用链 | `docs/11` §6 |
+| `40-level-generator.md` | **已被推翻**（"OS 熵"结论，见 §7） | `docs/11` §7 |
 
 随机源（ChaCha、种子、HashMap 序）在 [`12-rng.md`](12-rng.md)；每关的**参数**（障碍数 /
 预设闭包 / min_count）在 [`10-campaign.md`](10-campaign.md) §4 与 §6。
@@ -32,7 +32,7 @@
    `{u64 tag = 0x8000000000000028, x: f64, y: f64, r: f64}`
    （`FUN_004f17a0`，`local_78`…`local_60`，经 `FUN_004d3530` 进 Vec）；
    圆盘写的是 **48 字节 7 字段**、**没有半径字段**。协议 `AddObstacle{pos_x,pos_y,radius}`
-   只能来自前者。（`archive/ai/72` §2.2 当年那句"半径语义存疑"，答案就是：**根本没有半径字段**，
+   只能来自前者。（`docs/13` §2 当年那句"半径语义存疑"，答案就是：**根本没有半径字段**，
    因为它不是障碍。）
 3. **它是 28+ 个 case 之一**，且同族 case 的产物样式各异（`style=0x1e`、`flag=4`、
    半径 `[2,4)` 的环形分布等）。一个游戏的"关卡模式"不会以"28 选 1 的图案库"形式出现。
@@ -40,10 +40,10 @@
    `FUN_0057dec0` 在哈希表里按 int 键查到一项，取出 `kind` 后再调分派器，随后用
    `(counter − 基准) / 60.0` 换算出的**秒数**去做后续处理。
    （`/60.0` 是帧→秒：**推断**这条链路是逐帧重算的动画。）
-5. **运行时从未被调用**：`archive/ai/72` §5 的 hook 记录（一局 45 s）为 **0 次**；
+5. **运行时从未被调用**：`docs/13` §2 的 hook 记录（一局 45 s）为 **0 次**；
    函数的直接调用图与函数指针槽位都只在分派器里出现一次。
 
-> 结论：`archive/ai/70` 把 `0x4ea6dc` 叫"关卡生成器"是误读；`archive/ai/72` 的怀疑成立，
+> 结论：`docs/13` §2 把 `0x4ea6dc` 叫"关卡生成器"是误读；`docs/13` §2 的怀疑成立，
 > 本文给出定论。**"三种模式"应改为"两种模式"**。
 
 ---
@@ -315,7 +315,7 @@ iVar7 = 0x10;                                   /* 16：同上，但 */
 
 ### 4.5 顺带纠正：`place_obstacle` 有 **5** 个调用点，不是 3 个
 
-`archive/ai/72` §1 说只有 3 个调用者（并自陈"另有 2 条未解析"）。字节级扫描得到 5 个，
+`docs/13` §2 说只有 3 个调用者（并自陈"另有 2 条未解析"）。字节级扫描得到 5 个，
 按所属函数归类：
 
 | 调用点（虚地址） | 所属函数 | 是什么 |
@@ -323,7 +323,7 @@ iVar7 = 0x10;                                   /* 16：同上，但 */
 | `0x3e414c` | `0x3e2830` | 网络事件分发器（`AddObstacle` 事件） |
 | `0x3f1f4a` | `0x3f1e50` | **随机散布**生成器 |
 | `0x49f29a` | `0x49f1c0` | **中心单障碍**（`src/graphwar_level_manager.rs` 里的第 1 份） |
-| `0x49f44a` | `0x49f370` | **中心单障碍**（`archive/ai/72` 记的那份；挂在指针槽 `0x95ad60`） |
+| `0x49f44a` | `0x49f370` | **中心单障碍**（`docs/13` §2 记的那份；挂在指针槽 `0x95ad60`） |
 | `0x4a5f5a` | `0x4a5e80` | **中心单障碍**（`level_manager.rs` 里的第 2 份） |
 
 `0x49f1c0` / `0x49f370` / `0x4a5e80` 三个函数的算法**逐字相同**：
@@ -405,7 +405,7 @@ GW+0x90ab4f   ← 线程入口
 
 ## 7. 结论演进：这些旧结论**已被推翻**，不要引用
 
-关卡生成这条线在 2026-10/11 走过一段弯路，过程记录全部保留在 `archive/`，
+关卡生成这条线在 2026-10/11 走过一段弯路，过程记录当时保留在归档（2026-11-30 已删除，见 `git log`），
 但**旧结论作废**。按时间顺序：
 
 | 旧文档 | 当时的结论 | 现在的状态 |
@@ -425,4 +425,4 @@ GW+0x90ab4f   ← 线程入口
 | 13/13 逐位重放 | `tools/capture_rand_values.js`（hook `0x47f700` 取 `next_u64` 返回值）+ 真实 `AddObstacle` 报文 |
 | Rust 侧逐位对照 | `cargo test --offline`（`src/graphwar_level_generator.rs` 的单测：`generate` 13/13、`generate_center` 4 个真值样本） |
 | 客户端方法 | `GW2Rebuild.level_obstacles(level_index, seed)`（[`16-client.md`](16-client.md)） |
-| 圆盘式的否定 | `tools/` 下的反汇编检查脚本，见 `archive/103-disk-levelgen.md` §7 |
+| 圆盘式的否定 | `tools/` 下的反汇编检查脚本，见 `docs/11` §1 |

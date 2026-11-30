@@ -31,7 +31,7 @@
 ### 2.1 逐界面台账
 
 - **结论**：15 个屏全部进入过，入口路由见下表；控件级全量清单（逐控件类型/文本/图标）**已删除**
-  （原 `archive/92-ui-inventory`，逐轮记录属变更记录）—— 它的**规模数**与**复跑方法**留在 §2.2，
+  （原归档 `92-ui-inventory`，该逐轮记录已删）—— 它的**规模数**与**复跑方法**留在 §2.2，
   本节只留**行为与布局**结论。
 - **证据**：`boot_all_screens` 启动态快照（`@@SCR` 行：每屏至少一次 `visible=1`）+ 逐屏交互快照（`campaign_after_level0` / `lan_lobby_local` / `lan_lobby_global` / `game_setup` / `setup_six_bots` …）。
 - **档位**：观测（文本/图标/跳转）；推断（未按下验证的按钮，逐条已注明）。
@@ -77,7 +77,7 @@
 - **证据**：`entity_drawer.rs` / `graphwar_plane.rs` / `graphwar_setup_control.rs` 的节点命名分支都以本节的运行时 dump 为真值；真帧 `02:59`。
 - **档位**：观测。
 
-### 2.2 台账的规模数与复跑方法（原 `archive/92-ui-inventory` 的可复算部分）
+### 2.2 台账的规模数与复跑方法（原归档 `92-ui-inventory` 的可复算部分，该记录已删）
 
 控件级清单已删（属变更记录），但**怎么再生成一份**必须留下：
 
@@ -109,7 +109,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 - **档位**：观测（坐标系、契约）/ 推断（两个错误码的触发条件）。
 - **注意**：新增 `.gdextension` 或改了 `.gd` 之后**必须**跑一次 `godot --headless --path client --import`，否则引擎静默不加载（`AGENTS.md` 反复踩坑条）。
 
-### 3.1 FFI 三个能把人卡死的实测事实（原 `archive/116-kernel-api`，逐轮记录已删）
+### 3.1 FFI 三个能把人卡死的实测事实（原归档 `116-kernel-api`，逐轮记录已删）
 
 | 事实 | 值 | 档位 |
 |---|---|---|
@@ -201,7 +201,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 - **证据**：验证对象是**我们自己的服务端** `examples/serve_match`（不是原版服务器）；协议见 `docs/09-network.md` + `src/_scaffold/protocol.rs`。
 - **档位**：观测（收发帧）/ 推断（原版服务器是否同样行为）。
 
-### 11.1 联机模式下"数据从服务端来"的四条判据（原 `archive/139-play-online`，逐轮记录已删）
+### 11.1 联机模式下"数据从服务端来"的四条判据（原归档 `139-play-online`，逐轮记录已删）
 
 `play_screen.gd` 里有**四种局面**（战役 / 本机 LAN / 回放 / 联机）分派；联机分支有九条可测断言，以下四条最容易在重构时丢掉：
 
@@ -215,7 +215,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 **顺带修掉的一个真 bug（结论要保留）**：`FunctionUpdateRequest` 原来只写玩家的**第一条** `PlayerState`，
 于是"谁开火读谁的函数"永远读到默认值 `"0.00"` —— **客户端提交的函数从没真正生效过**
 （早期端到端只提交 `"0.00"`，所以看不出来）。判据：`src/game.rs::player_info_message` 与
-逐字节测试 `player_info_message_matches_the_captured_bytes`；`docs/06` §24 那批逐轮日志不再复述这条。
+逐字节测试 `player_info_message_matches_the_captured_bytes`（当年那批逐轮日志已删，见 `docs/06` §24 的处置说明）。
 
 **档位**：观测（报文/字段），bug 是**逐位**（报文原文对拍）。
 
@@ -813,7 +813,7 @@ python3 tools/gdc_strings.py --all rsc/ --json /tmp/gdc_strings.json   # .gdc �
 
 ## 42. 逐轮"接线 / 接节点"记录 —— 已整体搬入 archive，这里只留索引
 
-- **结论**：§42–§51 的逐轮记录（"第 N 轮接了什么"）**不再属于本篇知识**：内容整体在 [`archive/156-client-rounds.md`](archive/156-client-rounds.md)，**编号不变**（外部既有引用照旧可解析）；本篇只保留仍然有效的结论（合流见 §15/§17/§21/§48/§52/§53）。
+- **结论**：§42–§51 的逐轮记录（"第 N 轮接了什么"）**不再属于本篇知识**：内容整体在 `docs/16` §42，**编号不变**（外部既有引用照旧可解析）；本篇只保留仍然有效的结论（合流见 §15/§17/§21/§48/§52/§53）。
 - **证据**：`python3 tools/check_doc_refs.py` 对 §42–§51 的引用走 archive 后缀解析。
 - **档位**：—
 ## 43. 把原版视图脚本换进 `client/`：换 24 个 / 跳 15 个

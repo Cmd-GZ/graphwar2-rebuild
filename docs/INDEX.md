@@ -3,7 +3,9 @@
 > **规则**：根目录只放**长期有效的知识**（一屏能看完的索引 + 主题文档）。
 > **审计 2026-11-08**：原文写「21 篇主题文档」，实测根目录 **38 篇**（2026-11-26 实算：`ls docs/*.md | wc -l`）（`ls docs/*.md | wc -l`）；
 > 篇数会变，本页只承诺「结构」不承诺条数（同一规矩见 `AGENTS.md` 的目录一节）。
-> 历史、已推翻的结论、过程档案全在 `archive/`；每篇归档的原因写在 [`MIGRATION.md`](MIGRATION.md)。
+> **2026-11-30**：原 `docs/archive/`（140 篇逐轮变更记录）**已按用户令整批删除** —— 变更记录属于
+> `git log` / PR，仓库只留知识（结论 + 证据指针 + 可复跑命令）。旧的「哪篇去了哪」映射见
+> [`MIGRATION.md`](MIGRATION.md)（现在只是一份历史台账），删除理由见 [`archive/README.md`](archive/README.md)。
 > **四档证据标记**的定义在 [`06-verification.md`](06-verification.md) §1。
 
 ## 先读这三篇
@@ -64,7 +66,7 @@
 | [144-lobby-fixes.md](144-lobby-fixes.md) | 大厅 / 房间列表的修正（**审计 2026-11-08**：原文缺索引行，本次补上） |
 | [147-ai-behaviour.md](147-ai-behaviour.md) | AI 行为面（评分 / 世代 / 可观测统计）（同上补行） |
 | [149-coverage-matrix.md](149-coverage-matrix.md) | **覆盖率矩阵**：按原版模块算的进度尺（`tools/coverage_matrix.py` 生成，勿手改）（同上补行） |
-| [150-win-rule.md](150-win-rule.md) | **胜负条件裁定**：一条规则还是两条；推翻 `archive/131` §2 的两分口径（同上补行） |
+| [150-win-rule.md](150-win-rule.md) | **胜负条件裁定**：一条规则还是两条；推翻 `docs/10` §9 的两分口径（同上补行） |
 | [154-docs-audit.md](154-docs-audit.md) | **文档审计（2026-11-08）**：过时数字 / 互相冲突 / 可整合 / 失效引用四类，逐条给处置 |
 | [MIGRATION.md](MIGRATION.md) | **旧文件 → 归档/吸收** 的完整映射表（"没丢东西"的凭据） |
 
@@ -89,13 +91,14 @@
 | [guide/08-回放格式.md](guide/08-回放格式.md) | gzip+JSONL、录什么/何时落盘、怎么用语料复现一局、冻结语料纪律 |
 | [guide/bot-行为说明.md](guide/bot-行为说明.md) | bot 一回合都干了什么（单篇，观测为主） |
 
-## 过程档案（`archive/`：逐轮过程数据；**结论不在这里**，索引在对应主文档）
+## 历史：逐轮变更记录（**已删除**，历史在 `git log`）
 
-| 文件 | 里面是什么 |
+> 2026-11-30 起本仓库不再保存"某一轮做了什么/当轮读数是多少"。原来占 2.8 MB 的三份逐轮日志
+> （`docs/06` §24–§43、`docs/16` §42–§51、`docs/02` §34–§40 的明细）**连同其余 137 篇一起删除**，
+> 只把结论留在对应正文档里（三处索引节改写成了「已删除，历史见 `git log`」+ 结论提要）。
+
+| 想找什么 | 现在读哪里 |
 |---|---|
-| [155-round-log.md](archive/155-round-log.md) | `docs/06` **§24–§43** 的逐轮归因日志（2026-11-08 原样搬迁，节号不变） |
-| [156-client-rounds.md](archive/156-client-rounds.md) | `docs/16` **§42–§51** 的逐轮"接线 / 接节点"记录（同上） |
-| [157-name-matching.md](archive/157-name-matching.md) | `docs/02` **§34–§40** 的名字匹配三表过程记录（同上） |
-
-> 搬迁口径与逐字自证见 [`154-docs-audit.md`](154-docs-audit.md) 附录 A；
-> 三份的入口分别在 [`06`](06-verification.md) §24、[`16`](16-client.md) §42、[`02`](02-module-map.md) §34。
+| 某个数字是哪一轮量的 | `fixtures/guardrails.json`（现行真值）+ `git log`（当轮过程与读数） |
+| 为什么某条旧结论被推翻 | 对应正文档节末尾的「**否证**」一行（这是本仓库保留否证型结论的固定位置） |
+| 当时完整的归档清单与逐份判定 | [`archive/README.md`](archive/README.md) + `fixtures/archive_cleanup_plan.txt` |

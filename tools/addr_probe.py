@@ -413,7 +413,7 @@ def cmd_jt(ctx, a, base=None, owner=None):
 #      同族的还有 `or r, n` / `inc r` / `lea r, [r + n]` —— 基址是 **2^63 本身**、
 #      不是 i64::MAX，所以 n **从 0 起算**，比 ① 少减一。
 #
-# 只扫 ③ 会得出「EffectInfo 的生产者查不动」的错结论（archive/155-round-log.md 那轮就是这样：全
+# 只扫 ③ 会得出「EffectInfo 的生产者查不动」的错结论（`docs/06` §24 那轮就是这样：全
 # `.text` 只有 2 处 `movabs 0x8000…2c`，且都是消费者）。
 #
 # ⚠ **形态④ 是 2026-11-10 补上的（dispatch/83）**：补之前这批点全被记进 **tag 0**

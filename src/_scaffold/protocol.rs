@@ -127,7 +127,7 @@ pub trait JsonObject {
     /// 这个输入是**事件负载**还是**线上裸对象原文**？
     ///
     /// 两种形态的严格性不同，所以必须由**输入类型**区分（T76）：
-    /// * `&str` / `&String` = LAN 数据报原文。原版受控实验（`docs/archive/115` §5.3）证明
+    /// * `&str` / `&String` = LAN 数据报原文。原版受控实验（`docs/09` §6）证明
     ///   只有"裸的 9 字段对象"被接受 ⇒ **绝不**下钻，否则变体 B/D 会漏过去；
     /// * `&RawMessage` = 已经由 [`parse_message`] 解出名字的**事件负载**。原版 `GameInfo`
     ///   事件只有一个字段 `game_info`（`WIRE_SPEC`）⇒ 顶层有 `game_info` 才下钻一层。
@@ -1053,7 +1053,7 @@ mod tests {
     }
 
     /// 一条**裸的** 9 字段广播原文（形状与 `fixtures/protocol.jsonl` 里的 LAN 报文逐字段相同；
-    /// 受控实验里被接受的就是这个形状，`docs/archive/115` §5.3 的变体 C）。
+    /// 受控实验里被接受的就是这个形状，`docs/09` §6 的变体 C）。
     const BARE_BROADCAST: &str = concat!(
         r#"{"room_name":"VAR-C-nl","game_state":"Setup","current_player_count":2,"#,
         r#""address":"[::1]:43717","axis_mode":"EveryUnit","function_mode":"NormalFunction","#,
@@ -1062,7 +1062,7 @@ mod tests {
 
     /// **负向测试（T76 ③）**：带事件外壳的"变体 B"喂给 `Broadcast::parse` 必须返回 `None`。
     ///
-    /// 真值（不是自写断言）：`docs/archive/115-broker.md` §5.3 的**原版客户端受控实验** ——
+    /// 真值（不是自写断言）：`docs/09` §6 的**原版客户端受控实验** ——
     /// 往 LAN 端口灌 5 个变体，只有"裸的 9 字段对象 + 结尾换行"（C）出现在 UI 里；
     /// A（裸对象无换行）、**B（事件包裹 `{"GameInfo":{"game_info":…}}`）**、
     /// D（`{"game_info":…}`）、E（`time_mode` = `Timers1m`）**全部被原版丢弃**。
@@ -2779,7 +2779,7 @@ impl GameInfo {
     ///   字段一律**只在顶层**找（[`top_level_value`] 不下钻），所以
     ///   `{"GameInfo":{"game_info":{…}}}`（受控实验的**变体 B**）与
     ///   `{"game_info":{…}}`（**变体 D**）都**缺顶层 `room_name` ⇒ `None`**。
-    ///   这正是原版行为（`docs/archive/115` §5.3：A/B/D/E 全丢，只有"裸对象 + 换行"被接受）。
+    ///   这正是原版行为（`docs/09` §6：A/B/D/E 全丢，只有"裸对象 + 换行"被接受）。
     ///   ⇒ `_scaffold/lan_v6_class.rs` 里那道具名闸 `is_bare_object()` 不再需要，已删。
     /// * `GameInfo::parse(&RawMessage)` —— 事件负载：顶层有 `game_info` 就下钻**一层**
     ///   （`WIRE_SPEC`：`GameInfo` 事件只有这一个字段），否则把这个体当 9 字段结构体
