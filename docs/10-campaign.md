@@ -901,6 +901,28 @@ fn assign(manager, entity_id: u32, team_key: u8) {      // team_key = 0 → Team
 | Team1 | `x ≤ 0` | 向右（+x） | `false` |
 | Team2 | `x ≥ 0` | 向左（−x） | `true` |
 
+### 颜色分配的**模块边界**（原 `archive/102-color-assignment` §3.1，逐轮记录已删）
+
+这一条是"归属"证据，别丢：颜色分配**是一个独立模块** `src/graphwar_color_manager.rs`，
+不是从 `player_manager` / `team_manager` 里内联出来的。
+
+| 事实 | 值 | 档位 |
+|---|---|---|
+| 模块名字符串 `src/graphwar_color_manager.rs` | vaddr **`0x1aea27`**（`.rodata`，`list_strings` 命中） | 观测 |
+| 该模块代码区（6 个 `panic::Location` 锚点反查出的落点 `0x465019/0x465026/0x465547/0x4655c4/0x465731` 的包络） | **`0x464d10` … `0x465700`** | 观测 |
+| 6 个 Location 静态（`.data.rel.ro`，每个 24 B `{&str, len, line, col}`） | **`0x957d60` / `0x957d78` / `0x957d90` / `0x957da8` / `0x957e10` / `0x957e28`**（行号 92/124/99/134/46/114） | 观测 |
+
+复跑（纯静态，不需要游戏）：
+
+```bash
+python3 tools/addr_probe.py dis 0x464d10        # 模块入口（= 本节的 assign，§10 规则那张表）
+objdump -d --no-show-raw-insn .reference/game/libgraphwarrust.so > /tmp/dis.txt
+grep -n "957d60\|957d78\|957d90\|957da8\|957e10\|957e28" /tmp/dis.txt   # 6 个 Location 反查代码落点
+```
+
+⚠️ 地址口径：本表全是 **ELF vaddr**（Ghidra = `+0x100000`）。`0x465019` 这类落点是
+"`lea …,%rdi` 指向 Location 静态"的指令地址，**不是**函数入口（模块内 6 个函数边界未逐个切）。
+
 
 ## 11. 关卡界面：PlayScreen / JoinLevelPopUp 的原版对齐（原 125）
 
