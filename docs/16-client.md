@@ -19,7 +19,7 @@
 
 ### 1.1 一页结论
 
-- **结论**：`client/` 是 Godot **4.7.2** 工程（与游戏同版本），**15/15 界面能启动、按原版路由跳转**（行为口径）；**源码口径**只有 8 份原版 `.tscn`（逐字节），其余 7 份仍是存根 + `.gd::build()` 手搭节点树。
+- **结论**：`client/` 是 Godot **4.7.2** 工程（与游戏同版本），**15/15 界面能启动、按原版路由跳转**（行为口径）；**源码口径**：`client/scenes/screens/` **16 份原版 `.tscn` 逐字节全等、0 份存根**（§84；早期只有 8 份、其余 7 份是存根 + `.gd::build()` 手搭节点树，**那个状态已过期**）。
 - **结论**：**界面不在 `.gdc` 里**。启动快照 2724 条信号连接中只剩 **27 条"人为连接"**（12 广告 + 9 内购 + 6 游戏 UI：`ShowExtraButtons.pressed`、`GraphwarFunctionInput.text_changed/text_submitted`、`RoomNameLineEdit.text_changed`、`ChatLineEdit.text_submitted`、`PlayerNameLineEdit.text_changed`）⇒ 按钮按下之后干什么**全部由 Rust `GraphwarRootNode` 完成**（否证 `docs/06` §11–§12 的旧判断）。
 - **结论**：**每个按钮的 `input_text` 就是 Rust 侧命令键**（`campaign` / `add_bot_3` / `fire` / `toggle_names`…），构件间协议照抄它。
 - **证据**：运行时快照 `boot_all_screens`（858 节点 / 283 `GraphwarButton` / 25 `Label` / 4 `LineEdit`，46 个脚本挂到活动节点）；`.gdc` 105 个（51 个非插件，无可用反编译器，但 `GDSC` 容器 + 字符串池 105/105 已解）；25 个 `.scn` 中 22 个观测到实例化节点。
@@ -759,7 +759,7 @@
 ## 43. 把原版视图脚本换进 `client/`：换 24 个 / 跳 15 个
 
 - **结论**：§39 那份"40 个可直接换"的清单**口径对不上**（就地更正）：按"能被现有装配跑起来"重算 = **换 24 个文件 / 79 个运行实例、跳 15 个**（跳的理由逐条在 §43.3）。
-- **结论**：换进去的是**原版字节**（`recovered-src/` 里那一份），`client/` 侧只留别名层（当前机制见 §80 的"继承 stub"）。
+- **结论**：换进去的是**原版字节**（`recovered-src/` 里那一份），`client/` 侧只留别名层（当前机制 = §80 的 41 B 继承 stub）。视图层**现状**以 §66（27 份原版字节 + 25 份自写）与 §82（54 个别名文件）为准，本节记的是第一批 24 个。
 - **证据**：`fixtures/view_layer_ledger.tsv`（逐份：文件名 / 原版字节数 / sha256 / 换或跳 / 理由）；`bash client/run.sh selftest`。
 - **档位**：观测（换了哪些、字节数）/ 推断（跳掉的那些何时能换）。
 
