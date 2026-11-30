@@ -25,11 +25,20 @@ python3 tools/docsec.py merge  docs/06-verification.md \
 - `冲突标记`：`<<<<<<<` / `=======` / `>>>>>>>` ⇒ **错误**。
 """
 import argparse
+import collections
 import re
 import subprocess
 import sys
 
 SEC = re.compile(r'^## (\d+)\.')
+
+
+# 一节正文超过这么多行就报"臃肿"（2026-11-30 用户下令清理改动记录向文档时加）。
+# 取值理由：正常的"结论 + 证据 + 档位 + 否证"记录 ≤15 行；留 4 倍余量给确实需要长表的节。
+MAX_SECTION_LINES = 60
+
+# 内部 §N 交叉引用里允许"指向本文档不存在的节"的例外（见 report() 里的注释）。
+KNOWN_ALLOWED_REFS = {0, 43, 89}
 
 
 def split_sections(text):
@@ -90,6 +99,34 @@ def report(path):
     if subdup:
         print("  ✗ 子节重号（同一 ###) N.M 出现多次，外部 §N.M 引用会指错节）: "
               + ", ".join(f"§{a}.{b}" for a, b in subdup[:8]))
+    # 臃肿节检测（2026-11-30 加）：起因是"改动记录向文档"泛滥 —— 每个任务往 docs/06 追加一节
+    # 200~400 行的「一页结论 / 方法 / 逐条清单 / 门槛读数 / 三个数 / 遗留」流水账，
+    # 结果 docs/06 长到 3.3 MB / 184 节，而真正属于"知识"的不到三成。
+    # 判据：**一节正文超过 MAX_SECTION_LINES 行**就报（只警告，不判错 —— 少数节确实需要长表）。
+    # 记录变更属于 git log / PR，不属于仓库；仓库只留 结论 + 证据指针 + 可复跑命令。
+    fat = [(n, len(body) - 1) for n, body in blocks if len(body) - 1 > MAX_SECTION_LINES]
+    if fat:
+        fat.sort(key=lambda x: -x[1])
+        print("  ⚠ 臃肿节（正文 >%d 行，疑似把变更记录写进了文档）: " % MAX_SECTION_LINES
+              + ", ".join(f"§{n}({ln}行)" for n, ln in fat[:8])
+              + (f" … 共 {len(fat)} 节" if len(fat) > 8 else ""))
+
+    # 内部 §N 交叉引用解析（2026-11-30 加）：`docs/06` 里的 `§N` 若指向不存在的节，
+    # 读者会跳到错的结论；而 check_doc_refs 只管"文件存不存在"，抓不到这个。
+    dangling = collections.Counter()
+    for n, body in blocks:
+        for line in body:
+            for m in re.finditer(r'§(\d{1,3})(?!\d)(?!\.\d)', line):
+                tgt = int(m.group(1))
+                # §0 = `AGENTS.md` §0（项目标准），不是本文档的节；
+                # §43 / §89 = docs/06 的两个历史空号（43 由 a94520f 归档删除、89 全史从未存在），
+                # 正文里有引用它们的历史记录是合法的 ⇒ 三者都豁免。
+                if tgt not in seen and tgt != n and tgt not in KNOWN_ALLOWED_REFS:
+                    dangling[tgt] += 1
+    if dangling:
+        print("  ⚠ 指向不存在节的 §N 引用: "
+              + ", ".join(f"§{k}({v}处)" for k, v in dangling.most_common(8)))
+
     if not dup and not markers and not hollow and not subdup:
         print("  ✓ 无重复号、无冲突标记、无空心节、无子节重号")
     return 1 if (dup or markers or hollow or subdup) else 0
