@@ -26,9 +26,9 @@ pub struct Target {
 
 /// 一次命中：谁、在弹道的哪个位置被扫过。
 ///
-/// 存在的唯一理由：同时回合制要按**弹丸飞行时间**给一批死亡排序（`docs/86` §6、
-/// `docs/141`）。同一回合里所有弹丸的 `active_tick` 相同（13/13 回合观测），
-/// 所以"谁先到"等价于"谁的弧长更短" —— 不需要先知道那 ≈0.29 单位/tick 的速度本身。
+/// Windows 原版按完整 unsigned 采样索引稳定排序，再按实体保留第一次命中；
+/// `arc` 只保留给显式的历史诊断策略，不作为生产死亡时间或排序依据。
+/// 见 `fixtures/windows_execution_timing_truth.json`。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hit {
     /// 被扫过的士兵 id。
@@ -44,6 +44,11 @@ pub struct Hit {
 pub struct ShotOutcome {
     /// 弹道点序列（含起点）。
     pub points: Vec<(f64, f64)>,
+    /// Count retained through the actual first blocking sample, including it.
+    /// The full sampler array above is preserved for existing geometry callers.
+    pub retained_len: usize,
+    /// Exact zero-based final sample index; repeated coordinates do not identify it.
+    pub stop_index: Option<usize>,
     /// 弹道停止处的点（撞到障碍或到达边界）。
     pub stop: (f64, f64),
     /// 是否因撞到障碍而停止（`false` 表示飞到边界/点用尽）。
@@ -97,7 +102,7 @@ pub fn resolve_owned(
 ///
 /// 规则逐条与 [`resolve`] 相同（`docs/30`）：
 ///
-/// 1. 每个点先判致死（`d <= radius`），再判阻挡（掩膜 `!= 0xFF`）；
+/// 1. 先按障碍截断（掩膜 `!= 0xFF`），再在含撞点的保留路径上判致死（`d < radius`）；
 /// 2. 士兵**不**影响弹道，只有障碍让弹道停下；
 /// 3. 同一士兵只记一次；`killed` 的顺序 = 弹道经过的先后。
 ///
@@ -121,44 +126,77 @@ pub fn resolve_points_owned(
     points: &[(f64, f64)],
     owner: Option<i64>,
 ) -> ShotOutcome {
-    let (x0, y0) = *points.first().unwrap_or(&(0.0, 0.0));
-    let mut killed: Vec<i64> = Vec::new();
-    let mut hits: Vec<Hit> = Vec::new();
-    let mut stop = (x0, y0);
+    let mut retained_len = points.len();
     let mut blocked = false;
-    // 沿弹道累计的弧长：同时回合制靠它给一批死亡排序（`docs/141` §2）。
-    let mut arc = 0.0f64;
-
-    for (index, &(px, py)) in points.iter().enumerate() {
-        if index > 0 {
-            let (qx, qy) = points[index - 1];
-            arc += ((px - qx).powi(2) + (py - qy).powi(2)).sqrt();
-        }
-        // 先判致死：经过即死，且不影响弹道
-        for t in targets {
-            if killed.contains(&t.id) {
-                continue;
-            }
-            // 射手本人不参与致死判定（`0x3c4456`）：只比 id，不比位置。
-            if Some(t.id) == owner {
-                continue;
-            }
-            let d = ((px - t.x).powi(2) + (py - t.y).powi(2)).sqrt();
-            if d <= t.radius {
-                killed.push(t.id);
-                hits.push(Hit { id: t.id, arc, index });
-            }
-        }
-        // 再判阻挡：只有障碍会让弹道停下
-        if is_occupied(mask, px, py) {
-            stop = (px, py);
+    for (index, &(x, y)) in points.iter().enumerate() {
+        if is_occupied(mask, x, y) {
+            retained_len = index + 1;
             blocked = true;
             break;
         }
-        stop = (px, py);
     }
+    outcome_from_retained(points, retained_len, blocked, targets, owner)
+}
 
-    ShotOutcome { points: points.to_vec(), stop, blocked, killed, hits }
+/// Windows calculate_shot_results first clips all paths, then scans entities
+/// through the retained prefix (including the obstacle sample). RVA 0x11e646
+/// stores I+1; 0x11e6b0 begins entity results; 0x11ec1f excludes only the owner.
+fn outcome_from_retained(
+    points: &[(f64, f64)], retained_len: usize, blocked: bool,
+    targets: &[Target], owner: Option<i64>,
+) -> ShotOutcome {
+    let mut killed = Vec::new();
+    let mut hits = Vec::new();
+    let mut arc = 0.0;
+    for (index, &(x, y)) in points[..retained_len].iter().enumerate() {
+        if index > 0 {
+            let (qx, qy) = points[index - 1];
+            arc += ((x - qx).powi(2) + (y - qy).powi(2)).sqrt();
+        }
+        for target in targets {
+            if Some(target.id) == owner || killed.contains(&target.id) { continue; }
+            let distance = ((x - target.x).powi(2) + (y - target.y).powi(2)).sqrt();
+            // Original Windows 0x11ea27/0x11ea2c: radius > distance.
+            if distance < target.radius {
+                killed.push(target.id);
+                hits.push(Hit { id: target.id, arc, index });
+            }
+        }
+    }
+    ShotOutcome { points: points.to_vec(), retained_len,
+        stop_index: retained_len.checked_sub(1),
+        stop: retained_len.checked_sub(1).map(|i| points[i]).unwrap_or((0.0, 0.0)),
+        blocked, killed, hits }
+}
+
+/// Original Windows obstacle pass: outer sample index, inner input-function
+/// order, with each hole immediately visible to later functions at the same I.
+/// The working mask is private; actual terrain still changes only at H.
+/// RVAs 0x11e1ea..0x11e3ba; evidence in windows_execution_timing_truth.json.
+/// Input order is the caller's current-turn soldier order, never arc or owner ID.
+pub fn resolve_points_interleaved(
+    mask: &[u8], targets: &[Target],
+    paths: &[(&[(f64, f64)], Option<i64>)], dig_holes: bool,
+) -> Vec<ShotOutcome> {
+    let mut work = mask.to_vec();
+    let mut retained: Vec<usize> = paths.iter().map(|(points, _)| points.len()).collect();
+    let mut blocked = vec![false; paths.len()];
+    let max_len = retained.iter().copied().max().unwrap_or(0);
+    for index in 0..max_len {
+        for (path_index, &(points, _)) in paths.iter().enumerate() {
+            if blocked[path_index] { continue; }
+            let Some(&(x, y)) = points.get(index) else { continue };
+            if is_occupied(&work, x, y) {
+                blocked[path_index] = true;
+                retained[path_index] = index + 1;
+                if dig_holes {
+                    crate::plane::rasterize(&mut work, x, y, 0.5, 0xff);
+                }
+            }
+        }
+    }
+    paths.iter().enumerate().map(|(i, &(points, owner))|
+        outcome_from_retained(points, retained[i], blocked[i], targets, owner)).collect()
 }
 
 // ===========================================================================
