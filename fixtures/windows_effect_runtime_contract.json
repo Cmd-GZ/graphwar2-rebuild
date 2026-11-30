@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "scope": "Original Windows EffectDrawer outer lifecycle, circle colors, audio source-tick gate and rebuild typed-dispatch boundary. Existing truth files remain unchanged.",
+  "grade": "observed-static-instructions-and-data; native-step coverage separately bounded below",
+  "specimen": {"repository_relative_path": "gw2/graphwarrust.dll", "sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8", "format": "PE32+ x86-64", "image_base": "0x180000000", "address_convention": "RVA throughout; VA=image_base+RVA; COFF section-1 symbol value+0x1000=RVA."},
+  "related_evidence": ["fixtures/windows_effect_construction.json", "fixtures/windows_effect_step_truth.json", "tools/windows_effect_step_probe.py", "tools/windows_effect_probe.py"],
+  "notation": {"now": "Integer u32 tick from TickHandler Rc allocation+0x58 (value+0x40).", "S": "Original manager-record source start_tick; preserved in group+0x28.", "group": "Original EffectData is the56-byte GROUP: Vec at+0/+8/+0x10, center f64x2 at+0x18/+0x20, S/G2c/G30 u32 at+0x28/+0x2c/+0x30.", "particle": "48-byte Vec element; T/D u32 at+0x20/+0x24, phase u8 at+0x28. Source type name unknown."},
+  "ready": {"entry_rva": "0xbf610", "subscriptions_in_order": [{"event": "effect_info_event", "call_rva": "0xbf88d", "closure_rva": "0xbfab0"}, {"event": "tick_event", "call_rva": "0xbf923", "closure_rva": "0xbfd00"}]},
+  "effect_info_event": {"tag_compare_rva": "0xbfb33", "tag": "0x800000000000002c", "id_read_rva": "0xbfb4b", "id_event_offset": "0x18", "enqueue_rva": "0xbfb63", "rule": "Append typed u32 effect ID to pending Vec; no construction or deduplication."},
+  "pending_consumer": {
+    "entry_rva": "0x126610", "process_call_rvas": ["0xc0438", "0xc07a2"],
+    "sequence": [
+      {"rva": "0x1266db", "operation": "Manager record missing or table empty: return true and retain pending ID."},
+      {"rva": "0x1266ef", "operation": "Read S; unsigned now-S borrow means now<S: retain pending ID without constructing."},
+      {"rva": "0x1266fa", "operation": "Convert nonnegative u32(now-S) exactly to f64, then divide by f64_60 at0x1266ff."},
+      {"rva": "0x126724", "operation": "Construct group using manager-record center, EffectType and original S."},
+      {"rva": "0x12673a", "operation": "Immediately step_effect(group,obstacle,now,f64(now-S)/60.0); now==S supplies +0."},
+      {"rva": "0x126784", "operation": "HashMap.insert(original_id,group), replacing and dropping any previous group with that key."},
+      {"rva": "0x1267b6", "operation": "Return false and remove consumed pending entry."}
+    ],
+    "boundaries": ["Retained pending IDs preserve Vec order; no pending TTL or deduplication is established.", "No visual-deadline check precedes construction: a late group may be inserted then culled in the same process.", "Missing RECORD retention does not establish graceful missing MODULE behavior."]
+  },
+  "process": {
+    "entry_rva": "0xc0040",
+    "sequence": ["Start TimeProbe0xc0090; resolve root/backend.", "Client-absence gate0xc01e8/0xc01f0 takes0xc0562..0xc0655: clear active map (items=0 at0xc064d); this branch does not clear pending IDs.", "With client, cache obstacleRc at drawer+0x60 (0xc0244), tickRc at+0x68 (0xc0295); read now0xc03b4.", "Consume pending in order through0xc0438/0xc07a2.", "If tick frozen-now override is absent, retain groups0xc0546.", "Unconditionally queue_redraw0xc0683, then finish TimeProbe0xc06b2."],
+    "stepping_boundary": "Inspected normal paths0xc0040..0xc0774 and pending compaction0xc0775..0xc07c8 contain no fractional-tick call, copied interpolation group or normal live-group step. Particle advancement here is only pending catchup.",
+    "draw_boundary": "Draw reads integer now at0xbe7cc and current groups/particles; no draw-time particle step or fractional interpolation is justified."
+  },
+  "tick_event": {"entry_rva": "0xbfd00", "cached_pointer_gates_rva": ["0xbfd99", "0xbfda6"], "now_read_rva": "0xbfdee", "delta_load_rva": "0xbfe0b", "step_call_rva": "0xbfe41", "delta_f64_bits": "3f91111111111111", "rule": "If cached obstacle/tick references exist, call step once for every existing occupied HashMap group with integer now and fixed1/60 delta. No paused/expiry test or retain in this closure.", "clock_boundary": "Effect delta1/60 differs from TickHandler scheduling period16666666ns; do not substitute frame delta or scheduling-period seconds."},
+  "group_retention": {"gate_rva": "0xc0523", "gate": "tickRc allocation+0x40 ==1000000000", "meaning": "Rc/RefCell header0x18 means this is TickHandler value+0x28: frozen-now Option<Instant>::None nanos sentinel. Retain only when not frozen/paused, after pending consumption.", "independent_evidence": "TickHandler::new writes allocation+0x40=1e9 at0x134421; get_fractional_tick reads value+0x28 and compares1e9 at0x134268/0x13426b.", "retain_call_rva": "0xc0546", "predicate_rva": "0xf81ac", "keep_formula": "G2c.wrapping_add(S).wrapping_add(G30)>now", "equality": "Equality removes group.", "nonwrapping_deadlines": {"ExplosionEffect": "S+25", "DeathEffect": "S+670", "SparkEffect": "S+45", "AshEffect": "S+670"}, "boundaries": "Does not read particle length. G2c/G30 source names unknown. The1e9 gate is not a TimeProbe threshold; pending catchup precedes it."},
+  "iteration": {"container": "HashMap<u32 effect_id,56-byte group>", "bucket_stride": 64, "tick_scan_rvas": ["0xbfdfa", "0xbfe24", "0xbfe60"], "rule": "Original HashMap storage order:16-byte control groups, lowest set bit via TZCNT, backwards64-byte data buckets; particles within each group in Vec append order.", "limits": "Do not sort effect IDs or share particle accumulators. Original RandomState/RNG state unknown: no exact inter-group draw-order or ID-seeded particle claim."},
+  "audio": {"effect_info_rva": "0xce9d0", "source_event_offset": "0x1c", "source_read_rvas": ["0xcead0", "0xceb22", "0xceb74", "0xcebbf"], "source_store_rva": "0xce73c", "record_source_offset": "0x10", "started_false_store_rva": "0xce73f", "now_read_rva": "0xd0731", "sequence": ["0xd077a compare unsigned now with recordS;0xd077d JB skips future audio.", "0xd0793 is_playing;0xd079c started flag: skip already playing/started.", "0xd07be play(start_position0);0xd07c3 set started=true."], "boundary": "Preserve independent now>=S audio scheduling. Group retention/visibility and adapter effect_started are not original audio eligibility tests. Complete audio cleanup not reconstructed here."},
+  "windows_circle_colors": {
+    "grade": "observed-static-instructions-and-data; independently checked original Windows bytes",
+    "expiry": "Skip iff wrapping_u32(T+D)<now, unsigned; equality draws; no now<T skip.",
+    "fade_order": ["alpha=gain_f32", "Unsigned now-T borrow/zero keeps gain", "Otherwise convert elapsed u32 and D separately to f32", "fraction=f32(elapsed/D)", "remaining=f32(1.0-fraction)", "alpha=MAXSS(f32(remaining*gain),+0.0)"],
+    "shared_registers": {"xmm15": "MOVSS0xbe7f1 loads gain.7 from0x14d4360", "xmm10": "Memory-form legacy MOVSS0xbe7fa loads.7 and clears bits127:32; later MOVLPS stores red/green(.7,+0), not adjacent constant(.7,1).", "xmm12": "MOVSS0xbe803 loads radius.06 from0x14d4380", "xmm13": "XORPS0xbe7e5 supplies+0 clamp", "preservation": "XMM6..15 nonvolatile under Win64 ABI."},
+    "phases": [
+      {"phase": 0, "entry_rva": "0xbe8c0", "rgb_f32": [0.6, 0.2, 0.1], "rgb_bits": ["3f19999a", "3e4ccccd", "3dcccccd"], "gain_bits": "3f666666", "gain": 0.9, "fade_rva": "0xbe8e0..0xbe91e", "rgb_rvas": ["0xbe950", "0xbe95e"], "radius_bits": "3d4ccccd", "radius": 0.05, "call_rva": "0xbe994"},
+      {"phase": 2, "entry_rva": "0xbed80", "rgb_f32": [0.7, 0.0, 0.0], "rgb_bits": ["3f333333", "00000000", "00000000"], "gain_bits": "3f333333", "gain": 0.7, "fade_rva": "0xbeda0..0xbedd5", "rgb_rvas": ["0xbee07", "0xbee0d"], "radius_bits": "3d75c28f", "radius": 0.06, "call_rva": "0xbee3f"},
+      {"phase": 3, "entry_rva": "0xbee50", "rgb_f32": [0.7, 0.0, 0.0], "rgb_bits": ["3f333333", "00000000", "00000000"], "gain_bits": "3f333333", "gain": 0.7, "fade_rva": "0xbee70..0xbeea5", "rgb_rvas": ["0xbeed7", "0xbeedd"], "radius_bits": "3d75c28f", "radius": 0.06, "call_rva": "0xbef0f"},
+      {"phase": 6, "entry_rva": "0xbf180", "rgb_f32": [0.1, 0.1, 0.1], "rgb_bits": ["3dcccccd", "3dcccccd", "3dcccccd"], "gain_bits": "3f333333", "gain": 0.7, "fade_rva": "0xbf1a0..0xbf1d5", "rgb_rvas": ["0xbf207", "0xbf215"], "radius_bits": "3d75c28f", "radius": 0.06, "call_rva": "0xbf247", "boundary": "Time fade with gain.7, not fixed alpha.7."}
+    ],
+    "circle_arguments": {"filled": true, "width": -1.0, "antialiased": false, "callee_rva": "0x70d660"},
+    "limits": "f32 bit patterns authoritative. Preserve SSE operation order and MAXSS behavior; add no duration-zero guard. These Windows colors do not establish Linux identity or pixel parity."
+  },
+  "byte_anchors": [
+    {"rva": "0x1266db", "bytes": "b0 01 e9 d6 00 00 00", "meaning": "Missing record keeps pending."},
+    {"rva": "0x1266ef", "bytes": "29 ca 0f 82 c1 00 00 00 0f 57 f6 f2 48 0f 2a f2 f2 0f 5e 35 b9 3a 3b 01", "meaning": "now<S and f64 age/60."},
+    {"rva": "0xc0523", "bytes": "41 81 7e 40 00 ca 9a 3b 0f 85 cd 00 00 00", "meaning": "Paused-retain gate."},
+    {"rva": "0x134268", "bytes": "8b 51 28 81 fa 00 ca 9a 3b 75 11", "meaning": "Independent frozen-now sentinel read."},
+    {"rva": "0x134421", "bytes": "c7 46 40 00 ca 9a 3b", "meaning": "Constructor sentinel write."},
+    {"rva": "0xf81ac", "bytes": "8b 48 f4 03 48 f0 03 48 f8 39 e9 77 a7", "meaning": "Wrapped group deadline, unsigned>now keeps."},
+    {"rva": "0xd077a", "bytes": "3b 6b 10 72 f1", "meaning": "Audio now<S gate."},
+    {"rva": "0xbe7f1", "bytes": "f3 44 0f 10 3d 66 5b 41 01 f3 44 0f 10 15 5d 5b 41 01 f3 44 0f 10 25 74 5b 41 01", "meaning": "Circle gain/color/radius scalar loads."},
+    {"rva": "0x14d4360", "bytes": "33 33 33 3f", "meaning": "f32.7."},
+    {"rva": "0x14d4370", "bytes": "cd cc cc 3d cd cc cc 3d", "meaning": "Phase6 RG(.1,.1)."},
+    {"rva": "0x14d4380", "bytes": "8f c2 75 3d", "meaning": "Radius.06."},
+    {"rva": "0x14d4400", "bytes": "9a 99 19 3f cd cc 4c 3e", "meaning": "Phase0 RG(.6,.2)."},
+    {"rva": "0x14d4410", "bytes": "cd cc 4c 3d", "meaning": "Radius.05."},
+    {"rva": "0xbee07", "bytes": "44 0f 13 54 24 50 c7 44 24 58 00 00 00 00", "meaning": "Phase2 RGB(.7,0,0)."},
+    {"rva": "0xbeed7", "bytes": "44 0f 13 54 24 50 c7 44 24 58 00 00 00 00", "meaning": "Phase3 RGB(.7,0,0)."},
+    {"rva": "0xbf1d0", "bytes": "f3 45 0f 59 c7 f3 45 0f 5f c5", "meaning": "Phase6 timefade gain.7 and clamp."}
+  ],
+  "typed_dispatch_bridge": {
+    "grade": "rebuild integration design, not original source signatures or runtime parity",
+    "sites": {"receipt": "src/graphwar_remote_event_handler.rs::WireEvent::EffectInfo branch", "live_tick": "src/_scaffold/root_wiring.rs::KernelBus as ProcessLoop::tick", "replay_tick": "src/_scaffold/replay_driver.rs::ReplayHost::force_tick", "tag_only_handler": "src/graphwar_event_handler.rs::GraphwarEventHandler", "node": "src/effect_drawer.rs"},
+    "api_contract": ["enqueue_effect_id(id): append typed ID after manager registration; preserve duplicates.", "process_pending(now,manager,obstacle,random): exact lookup/gate/construction/catchup/insert sequence.", "on_tick(now,obstacle): once per actual TickHandler::tick result, fixed1/60 for every existing group.", "retain_groups(now,paused): after pending, exact deadline, only when unfrozen.", "draw_plan(&self,integer_now): read-only particle/group state."],
+    "boundary": "Tag-only subscriptions do not carry IDs or execute original closures. Generic pumps, per-record replay injection, reading current_tick and draw callbacks must not create extra steps. Hook both actual live/shared-replay tick producers (existing Life projection sites), including every tick of a multi-tick frame. Audio sourceS gate remains independent.",
+    "unknown": "Original cross-subscriber tick order, including queued obstacle destruction versus effect step, remains unclosed. This file does not certify the concurrent bridge implementation."
+  },
+  "native_step_evidence": {"fixture": "fixtures/windows_effect_step_truth.json", "schema": 1, "case_count": 603, "modes": {"no_obstacle_unhooked": 257, "normal_fixed_false": 173, "normal_fixed_true": 173}, "coverage": ["7phases", "T=now-1/now/now+1", "zero/tick/half-substep/late7tick deltas", "u32 wrap/now0 controls", "multiparticle accumulator reset"], "verified": ["Every defined particle output field bitwise matches independent instruction transcription", "Normal346 cases ordered per-substep obstacle query bytes/counts checked", "All guards pass; hook bytes and page protection restored; original disk SHA unchanged"], "limits": ["Native nonpositive coverage is zero only: no negative or NaN delta cases", "Fixed obstacle hooks do not measure original manager geometry", "No original RNG replay, engine rendering, pixels or outer lifecycle execution"], "final_log": "VERIFY cases=603 differences=0 memory_restored=true disk_unchanged=true", "reproduce_existing_probe": "python -I -X utf8 tools/windows_effect_step_probe.py --sample gw2/graphwarrust.dll --fixture fixtures/windows_effect_step_truth.json", "contract_creation": "Used completed603-case measurement and already-verified static evidence; did not rerun native probe."},
+  "limits": ["Static outer lifecycle/colors are observed instructions, not native lifecycle/draw execution.", "Exact original RNG/HashMap storage order, raw tail-field source names and subscriber ordering remain unknown.", "Existing construction, native-step and frozen-score truth files were not changed to create this new contract."]
+}

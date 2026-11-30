@@ -1,0 +1,113 @@
+{
+  "sample": {
+    "file": "gw2/graphwarrust.dll",
+    "sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+    "format": "PE32+ AMD64, Windows 2.0.60, Windows x64 calling convention",
+    "preferred_image_base": "0x180000000",
+    "address_convention": "All instruction and data addresses below are preferred Windows VAs; RVA = VA - preferred_image_base. They are not Linux/Android addresses."
+  },
+  "scope": {
+    "method": "Read-only COFF symbols, PE bytes and x86-64 disassembly; no Godot execution, binary patching or network requests",
+    "tools": ["nm -C", "objdump -d -C -Mintel", "objdump -s", "Python -I with pefile/capstone"],
+    "production_files_changed_during_investigation": false,
+    "official_test_room_published": false
+  },
+  "ordinary_create": {
+    "grade": "Observed: identified command branch and its complete direct control flow",
+    "dispatcher": "GraphwarRootNode::process_button_pressed @ 0x1801d1f90",
+    "instructions": [
+      {"va":"0x1801d2daa","bytes":"48 b8 63 72 65 61 74 65 5f 67","instruction":"movabs rax,0x675f657461657263","meaning":"first eight command bytes create_g"},
+      {"va":"0x1801d2db7","instruction":"movabs rcx,0x656d61675f657461","meaning":"overlapping command bytes ate_game at command+3"},
+      {"va":"0x1801d2dc8","instruction":"je 0x1801d4c95","meaning":"confirmed create_game branch"},
+      {"va":"0x1801d4cb3","bytes":"0f b7 96 f8 16 00 00","instruction":"movzx edx,WORD PTR [rsi+0x16f8]"},
+      {"va":"0x1801d4cba","bytes":"44 0f b7 86 fa 16 00 00","instruction":"movzx r8d,WORD PTR [rsi+0x16fa]"},
+      {"va":"0x1801d4cc2","bytes":"e8 69 98 f5 ff","instruction":"call 0x18012e530","target":"GraphwarBackend::start_server"},
+      {"va":"0x1801d4ce9","bytes":"e8 c2 aa f5 ff","instruction":"call 0x18012f7b0","target":"GraphwarBackend::start_client_to_local_server"},
+      {"va":"0x1801d4cee","bytes":"e9 f8 eb ff ff","instruction":"jmp 0x1801d38eb"},
+      {"va":"0x1801d38eb","bytes":"48 ff 46 10","instruction":"inc QWORD PTR [rsi+0x10]","meaning":"release backend mutable borrow"},
+      {"va":"0x1801d38ef","bytes":"e9 4e 20 00 00","instruction":"jmp 0x1801d5942","meaning":"common dispatcher epilogue"}
+    ],
+    "provider_call_in_this_branch": false,
+    "clarification": "Ordinary Create starts the game server and its local client. LAN/broker browsing startup belongs to separate lobby command branches, not an implicit provider registration in this Create block."
+  },
+  "ordinary_server_thread": {
+    "grade": "Observed: follow the original thread vtable rather than relying on zero direct references",
+    "chain": [
+      {"va":"0x18012e54a","instruction":"call 0x18016fe90","target":"GraphwarGameServer::new"},
+      {"va":"0x18012e552","instruction":"call 0x180170310","target":"GraphwarGameServer::start"},
+      {"va":"0x18017083c","instruction":"call 0x1800600e0","target":"std::thread::lifecycle::spawn_unchecked"},
+      {"va":"0x18006041c","instruction":"lea rax,[rip+0x146dd9d]","target":"thread closure vtable 0x1814ce1c0"},
+      {"data_va":"0x1814ce1d8","qword":"0x180062520","meaning":"vtable call_once shim"},
+      {"va":"0x180062602","instruction":"call 0x1801850c0","target":"ChildSpawnHooks wrapper; not the game worker"},
+      {"va":"0x18006263d","instruction":"call 0x180186c30","target":"game worker short_backtrace wrapper"},
+      {"va":"0x180186c76","bytes":"e8 25 a0 fe ff","instruction":"call 0x180170ca0","target":"graphwar_game_server::game_server_thread"},
+      {"va":"0x180170fc2","instruction":"call 0x1801a0b90","target":"GraphwarServerConnectionHandler::new"}
+    ],
+    "worker_range": ["0x180170ca0","0x180173560"],
+    "observed_worker_behavior": "Creates the ordinary game listener, module container, tick/event handlers and game managers; processes game events. No provider constructor/process, reqwest discovery or outgoing broker connect was identified in this path.",
+    "limit": "This is a static observation of the identified ordinary worker, not a universal runtime proof against every unrecognized dynamic entry point."
+  },
+  "separate_multiplayer_browsing": {
+    "grade": "Observed",
+    "command_branch":"0x1801d2da4 -> 0x1801d4790",
+    "lan_start_call":"0x1801d47b5 -> 0x18012ee80",
+    "broker_start_call":"0x1801d4806 -> 0x18012f6a0",
+    "broker_address_source":"root+0x15e0, copied as a 32-byte SocketAddr",
+    "backend_handler_calls": ["0x18012f6bf -> 0x18017f720 GraphwarServerBrokerHandler::new","0x18012f6ca -> 0x18017f900 GraphwarServerBrokerHandler::start"],
+    "requester_https": {"call_va":"0x180185135","target":"reqwest::blocking::get","literal_va":"0x1814e0564","literal":"https://graphwar.com/graphwar_II_ip.txt","length":39},
+    "response_parse":"0x180185371 -> SocketAddr::from_str",
+    "tcp_connect":"0x1801854bc -> TcpStream::connect_timeout",
+    "first_write":"0x1801856c2 -> GraphwarStreamBuffer::write_event",
+    "first_payload":"{\"VersionInfo\":{\"version\":\"2.0.60\",\"system\":\"windows\"}}",
+    "meaning":"These calls create the public-room browsing connection. They do not establish a provider registration endpoint."
+  },
+  "configuration": {
+    "grade":"Observed: Args::augment_args schema and literal references",
+    "function_va":"0x1801de0a0",
+    "parameter_names":["broker_address","broadcast_port","logger_port","server_port","crash_report_address"],
+    "parameter_name_literal_start":"0x1814ecd69",
+    "broker_help_literal":"0x1814ecdbd",
+    "provider_parameter_identified":false,
+    "separate_provider_https_discovery_identified":false,
+    "provider_default_numeric_endpoint":null,
+    "port_arithmetic_identified":false
+  },
+  "reference_checks": {
+    "grade":"Observed scan results, with working positive controls; zero references do not prove absolute unreachability",
+    "direct_method":"Scan overlapping E8/E9 rel32 candidates in .text, resolve destinations, decode matching candidates with Capstone. Include overlapping candidates so an opcode in another candidate's immediate cannot hide a real call.",
+    "indirect_method":"Search full PE for little-endian 64-bit preferred-VA function pointers, and .text for RIP-relative LEA references to the exact target entry points.",
+    "provider_entries":[
+      {"va":"0x1800e8250","name":"RoomServerRoomProvider::new","direct_call_or_jump":[],"absolute_pointer":[],"rip_relative_lea":[]},
+      {"va":"0x1800e8700","name":"RoomServerRoomProvider::process","direct_call_or_jump":[],"absolute_pointer":[],"rip_relative_lea":[]},
+      {"va":"0x18019e850","name":"ServerBrokerProviderConnectionClient::new","direct_call_or_jump":[],"absolute_pointer":[],"rip_relative_lea":[]},
+      {"va":"0x18019e840","name":"ServerBrokerProviderConnectionClient::send_event","direct_call_or_jump":[],"absolute_pointer":[],"rip_relative_lea":[]}
+    ],
+    "direct_positive_control": {
+      "target":"0x1800e7c40 GraphwarStreamBuffer::write_event",
+      "count":13,
+      "sites":["0x1800e8c90","0x1800e90fc","0x1800e9151","0x1800f9146","0x1801805ba","0x180180945","0x1801856c2","0x180197725","0x18019e844","0x18019f578","0x18019fc49","0x1801ab0b4","0x1801abd56"]
+    },
+    "indirect_positive_control": {
+      "target":"0x18016edf0 GameServerData::subscribe_to_room_info_updates closure",
+      "absolute_pointer_va":"0x1814dfaf8"
+    }
+  },
+  "conclusion": {
+    "observed":"The identified ordinary Windows create_game path and its actual game-server worker do not activate a provider. The lobby's broker startup is the VersionInfo browsing channel.",
+    "inferred":"Ordinary hosting in this desktop sample appears intended for LAN/direct joining, with a separate provider subsystem not reached through the identified ordinary Create chain.",
+    "unknown":["The independent provider subsystem's upper activation entry","Its default numeric endpoint, if one exists outside the identified ordinary client path","Any unrecognized dynamic path not covered by the recovered call chain"],
+    "implementation_implication":"Do not describe ordinary Create auto-provider registration as a missing implementation implied by this sample. Keep explicit provider support and its local original-handler acceptance evidence; do not guess browse_port+1 or publish test rooms officially."
+  },
+  "reproduce": [
+    "nm -C gw2/graphwarrust.dll",
+    "objdump -d -C -Mintel --start-address=0x1801d2d86 --stop-address=0x1801d2dce gw2/graphwarrust.dll",
+    "objdump -d -C -Mintel --start-address=0x1801d4c95 --stop-address=0x1801d4cf3 gw2/graphwarrust.dll",
+    "objdump -d -C -Mintel --start-address=0x1801d38eb --stop-address=0x1801d38f4 gw2/graphwarrust.dll",
+    "objdump -s --start-address=0x1814ce1c0 --stop-address=0x1814ce1e0 gw2/graphwarrust.dll",
+    "objdump -d -C -Mintel --start-address=0x180062520 --stop-address=0x180062650 gw2/graphwarrust.dll",
+    "objdump -d -C -Mintel --start-address=0x180186c30 --stop-address=0x180186c90 gw2/graphwarrust.dll",
+    "objdump -d -C -Mintel --start-address=0x180170ca0 --stop-address=0x180173560 gw2/graphwarrust.dll",
+    "objdump -d -C -Mintel --start-address=0x1801850f0 --stop-address=0x1801856e8 gw2/graphwarrust.dll",
+    "objdump -d -C -Mintel --start-address=0x1801de0a0 --stop-address=0x1801dfe20 gw2/graphwarrust.dll"
+  ]
+}

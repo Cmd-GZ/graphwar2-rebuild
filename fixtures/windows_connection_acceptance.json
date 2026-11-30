@@ -1,0 +1,230 @@
+{
+  "schema_version": 1,
+  "evidence_grade": "observed-static-instructions",
+  "description": "Original Windows 2.0.60 ordinary game TCP admission and refusal branches. This is static binary evidence, not an original-server TCP capture or isolated execution comparison.",
+  "source": {
+    "repository_relative_path": "gw2/graphwarrust.dll",
+    "sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+    "format": "PE32+ x86-64 with COFF symbols",
+    "image_base": "0x180000000",
+    "text_rva": "0x1000",
+    "address_convention": "VA is image_base + RVA; COFF section-1 symbol value needs text_rva added.",
+    "inspection": "objdump -t -C and objdump -d -Mintel --start-address=VA --stop-address=VA; read PE section bytes without loading or executing the DLL"
+  },
+  "symbols": {
+    "handle_client_remote_event": "0x180197680",
+    "handle_server_remote_event": "0x18019b180",
+    "game_state_handle_new_connection_event": "0x18005c250",
+    "game_state_request_new_player": "0x180058d70",
+    "game_state_handle_connection_removed_event": "0x18005c650"
+  },
+  "new_client_lifecycle": {
+    "description": "A true new remote session constructs a new GameClient and TickHandler, then replaces the old client and resubscribes. Keeping node/container/Rc identities in the scaffold does not imply retaining the previous session counter or Instant.",
+    "instructions": [
+      {"va": "0x18012fc01", "bytes": "e8 ca 29 00 00", "asm": "call 0x1801325d0", "meaning": "Backend::start_client_to_remote_server constructs a new GameClient"},
+      {"va": "0x18012fcb2", "bytes": "e8 69 e2 00 00", "asm": "call 0x18013df20", "meaning": "drop the previous GameClient before installing the new one"},
+      {"va": "0x18012fce6", "bytes": "e8 85 f0 ff ff", "asm": "call 0x18012ed70", "meaning": "resubscribe_to_events"},
+      {"va": "0x1801327df", "bytes": "e8 dc 1b 00 00", "asm": "call 0x1801343c0", "meaning": "GameClient::new calls TickHandler::new"},
+      {"va": "0x1801327f1", "bytes": "e8 da c5 f1 ff", "asm": "call 0x18004edd0", "meaning": "register the new TickHandler in the new module container"},
+      {"va": "0x180134406", "bytes": "e8 05 e9 1b 01", "asm": "call 0x1812f2d10", "meaning": "TickHandler::new samples Instant::now"},
+      {"va": "0x18013440b", "bytes": "48 89 46 18", "asm": "mov qword ptr [rsi+0x18],rax", "meaning": "new Instant seconds; object starts at Rc allocation +0x18"},
+      {"va": "0x18013440f", "bytes": "89 56 20", "asm": "mov dword ptr [rsi+0x20],edx", "meaning": "new Instant nanos"},
+      {"va": "0x180134412", "bytes": "48 c7 46 28 00 00 00 00", "asm": "mov qword ptr [rsi+0x28],0", "meaning": "zero accumulator seconds"},
+      {"va": "0x18013441a", "bytes": "c7 46 30 00 00 00 00", "asm": "mov dword ptr [rsi+0x30],0", "meaning": "zero accumulator nanos"},
+      {"va": "0x180134421", "bytes": "c7 46 40 00 ca 9a 3b", "asm": "mov dword ptr [rsi+0x40],1000000000", "meaning": "frozen_now None sentinel"},
+      {"va": "0x180134430", "bytes": "c7 46 58 00 00 00 00", "asm": "mov dword ptr [rsi+0x58],0", "meaning": "zero current_tick at object+0x40"}
+    ],
+    "scope": "New network session lifecycle only; replay seeking and its accumulated/pause clock semantics are separate."
+  },
+  "major_version": {
+    "accepted_major": "2.0",
+    "minor_is_compared_on_this_path": false,
+    "ordinary_request": {"NewConnectionRequest": {"major_version": "2.0", "minor_version": "60"}},
+    "jump_table": {"va": "0x1814e2c90", "index": 3, "entry_va": "0x1814e2c9c", "entry_bytes": "96 53 cb fe", "target_va": "0x180198026", "tag": 4},
+    "instructions": [
+      {"va": "0x180198069", "bytes": "48 83 bc 24 00 01 00 00 03", "asm": "cmp qword ptr [rsp+0x100],3", "meaning": "major string length must be three"},
+      {"va": "0x180198072", "bytes": "75 21", "asm": "jne 0x180198095"},
+      {"va": "0x18019807f", "bytes": "81 f2 32 2e 00 00", "asm": "xor edx,0x2e32", "meaning": "first two major bytes must be 2."},
+      {"va": "0x180198089", "bytes": "83 f1 30", "asm": "xor ecx,0x30", "meaning": "third major byte must be 0"},
+      {"va": "0x18019808c", "bytes": "66 09 d1", "asm": "or cx,dx"},
+      {"va": "0x18019808f", "bytes": "0f 84 1a 1a 00 00", "asm": "je 0x180199aaf", "meaning": "accepted major enters the ban lookup; this is not a minor-version comparison"},
+      {"va": "0x180199ce4", "bytes": "89 7c 24 30", "asm": "mov dword ptr [rsp+0x30],edi", "meaning": "successful no-ban path retains the actual server connection id"},
+      {"va": "0x180199ce8", "bytes": "49 83 c4 06", "asm": "add r12,6", "meaning": "r12 started at 0x7fffffffffffffff, so this constructs tag 5 NewConnection"}
+    ],
+    "wrong_major": {
+      "event": "ConnectionRemoved",
+      "tag": 6,
+      "reason": "Incompatible version.",
+      "connection_id_source": "actual server-side connection id in edi; no prior NewConnection frame is required",
+      "literal": {"va": "0x1814e5bd8", "rva": "0x14e5bd8", "length": 21, "utf8_hex": "49 6e 63 6f 6d 70 61 74 69 62 6c 65 20 76 65 72 73 69 6f 6e 2e"},
+      "instructions": [
+        {"va": "0x1801980df", "bytes": "b9 15 00 00 00", "asm": "mov ecx,0x15", "meaning": "allocate a 21-byte reason"},
+        {"va": "0x1801980f7", "bytes": "f3 0f 6f 05 d9 da 34 01", "asm": "movdqu xmm0,[rip+0x134dad9]", "meaning": "copy the reason from 0x1814e5bd8"},
+        {"va": "0x180198128", "bytes": "89 7c 24 48", "asm": "mov dword ptr [rsp+0x48],edi", "meaning": "event+0x20 connection_id"},
+        {"va": "0x18019812c", "bytes": "49 83 c4 07", "asm": "add r12,7", "meaning": "construct tag 6 ConnectionRemoved"}
+      ]
+    }
+  },
+  "ban_lookup_rejection": {
+    "event": "ConnectionRemoved",
+    "tag": 6,
+    "reason": "You have been kicked.",
+    "literal": {"va": "0x1814e5b78", "rva": "0x14e5b78", "length": 21, "utf8_hex": "59 6f 75 20 68 61 76 65 20 62 65 65 6e 20 6b 69 63 6b 65 64 2e"},
+    "instructions": [
+      {"va": "0x180199c47", "bytes": "b9 15 00 00 00", "asm": "mov ecx,0x15"},
+      {"va": "0x180199c62", "bytes": "f3 0f 6f 05 0e bf 34 01", "asm": "movdqu xmm0,[rip+0x134bf0e]", "meaning": "copy the reason from 0x1814e5b78"},
+      {"va": "0x180199c93", "bytes": "89 7c 24 48", "asm": "mov dword ptr [rsp+0x48],edi"},
+      {"va": "0x180199c97", "bytes": "49 83 c4 07", "asm": "add r12,7", "meaning": "construct tag 6 ConnectionRemoved"}
+    ],
+    "limitation": "The exact ban-key identity and expiry policy were not reconstructed by this investigation; the literal is proven for the positive lookup branch, not a complete ban subsystem specification."
+  },
+  "game_state_admission": {
+    "setup_index": 1,
+    "player_limit": 10,
+    "instructions": [
+      {"va": "0x18005c27b", "bytes": "80 b9 20 01 00 00 01", "asm": "cmp byte ptr [rcx+0x120],1", "meaning": "game state must be Setup"},
+      {"va": "0x18005c282", "bytes": "75 49", "asm": "jne 0x18005c2cd", "meaning": "every non-Setup state uses the refusal branch"},
+      {"va": "0x18005c284", "bytes": "80 be 1e 01 00 00 00", "asm": "cmp byte ptr [rsi+0x11e],0", "meaning": "room lock must be false"},
+      {"va": "0x18005c28b", "bytes": "0f 84 89 00 00 00", "asm": "je 0x18005c31a", "meaning": "unlocked Setup enters the player-count branch"},
+      {"va": "0x18005c2af", "bytes": "4c 89 74 24 48", "asm": "mov qword ptr [rsp+0x48],r14", "meaning": "locked refusal reason None sentinel 0x8000000000000000"},
+      {"va": "0x18005c2b8", "bytes": "49 83 c6 06", "asm": "add r14,6", "meaning": "locked refusal tag 6"},
+      {"va": "0x18005c2eb", "bytes": "4c 89 74 24 48", "asm": "mov qword ptr [rsp+0x48],r14", "meaning": "non-Setup refusal reason None sentinel 0x8000000000000000"},
+      {"va": "0x18005c2f4", "bytes": "49 83 c6 06", "asm": "add r14,6", "meaning": "non-Setup refusal tag 6"},
+      {"va": "0x18005c350", "bytes": "48 8b 4f 48", "asm": "mov rcx,qword ptr [rdi+0x48]", "meaning": "PlayerManager HashMap item count"},
+      {"va": "0x18005c365", "bytes": "48 83 f9 0a", "asm": "cmp rcx,10"},
+      {"va": "0x18005c369", "bytes": "0f 83 b5 00 00 00", "asm": "jae 0x18005c424", "meaning": "count >= 10 skips all GSM synchronization and connection bookkeeping"},
+      {"va": "0x18005c392", "bytes": "49 8d 46 1e", "asm": "lea rax,[r14+0x1e]", "meaning": "only admitted branch emits tag 30 GameStateInfo"},
+      {"va": "0x18005c3e4", "bytes": "49 83 c6 1d", "asm": "add r14,0x1d", "meaning": "then tag 29 GameNameInfo"},
+      {"va": "0x18005c415", "bytes": "89 1c b8", "asm": "mov dword ptr [rax+rdi*4],ebx", "meaning": "then book the new connection id"}
+    ],
+    "cases": [
+      {"state": "Setup", "locked": false, "players_before": 9, "gsm_events_in_order": ["GameStateInfo", "GameNameInfo"], "books_connection": true},
+      {"state": "Setup", "locked": false, "players_before": 10, "gsm_events_in_order": [], "books_connection": false},
+      {"state": "Setup", "locked": true, "gsm_events_in_order": ["ConnectionRemoved"], "reason": null, "books_connection": false},
+      {"state": "any state other than Setup", "gsm_events_in_order": ["ConnectionRemoved"], "reason": null, "books_connection": false}
+    ],
+    "lock_info": "This entire new-connection handler has no LockInfo emission, including the successful and full-room paths. LockInfo emission by set_lock is a different event path."
+  },
+  "new_player_creation": {
+    "instructions": [
+      {"va": "0x180197f95", "bytes": "39 f8", "asm": "cmp eax,edi", "meaning": "NewPlayerRequest connection_id must equal the actual transport connection id"},
+      {"va": "0x180197fd2", "bytes": "e8 99 0d ec ff", "asm": "call 0x180058d70", "meaning": "ordinary request dispatches to GSM::request_new_player"},
+      {"va": "0x180058d7f", "bytes": "80 b9 20 01 00 00 01", "asm": "cmp byte ptr [rcx+0x120],1", "meaning": "only Setup can create a player"},
+      {"va": "0x180058d86", "bytes": "0f 85 b3 01 00 00", "asm": "jne 0x180058f3f", "meaning": "non-Setup returns None"},
+      {"va": "0x180058dd0", "bytes": "48 8b 4b 48", "asm": "mov rcx,qword ptr [rbx+0x48]", "meaning": "read PlayerManager item count"},
+      {"va": "0x180058de5", "bytes": "48 83 f9 0a", "asm": "cmp rcx,10"},
+      {"va": "0x180058de9", "bytes": "0f 83 54 01 00 00", "asm": "jae 0x180058f43", "meaning": "count >= 10 returns None before allocating an entity or emitting PlayerInfo"},
+      {"va": "0x180058e05", "bytes": "f0 0f c1 35 63 ec 45 01", "asm": "lock xadd dword ptr [0x1814b7a70],esi", "meaning": "only admitted path allocates the entity id"},
+      {"va": "0x180058e19", "bytes": "e8 e2 b2 09 00", "asm": "call 0x1800f4100", "meaning": "insert player_id -> connection_id"},
+      {"va": "0x180058e41", "bytes": "49 8d 47 0e", "asm": "lea rax,[r15+0xe]", "meaning": "r15=0x7fffffffffffffff; construct tag 13 PlayerInfo"},
+      {"va": "0x180058e4f", "bytes": "e8 6c 3b 13 00", "asm": "call 0x18018c9c0", "meaning": "enqueue PlayerInfo"}
+    ],
+    "boundary": "Nine players can become ten. Ten players cannot become eleven through ordinary NewPlayerRequest. This is a player-table limit, not merely a new-TCP-connection limit."
+  },
+  "client_rejection_consumer": {
+    "jump_table": {"va": "0x1814e2fd8", "index": 4, "tag": 6, "target_va": "0x18019c225"},
+    "instructions": [
+      {"va": "0x18019c225", "bytes": "f3 0f 6f 46 08", "asm": "movdqu xmm0,[rsi+8]", "meaning": "copy Option<String> reason from ConnectionRemoved payload"},
+      {"va": "0x18019c277", "bytes": "b2 07", "asm": "mov dl,7", "meaning": "Disconnected GameState"},
+      {"va": "0x18019c279", "bytes": "e8 32 0f ec ff", "asm": "call 0x18005d1b0", "meaning": "set game state immediately, without requiring a previously received NewConnection"},
+      {"va": "0x18019c35c", "bytes": "48 8d 9f c0 00 00 00", "asm": "lea rbx,[rdi+0xc0]", "meaning": "reason storage in GameStateManager"}
+    ],
+    "limitation": "The original client case examined here does not compare the connection_id. Filtering another connection's removal in this scaffold is compatibility handling for its broadcast behavior, not an original client id predicate."
+  },
+  "server_removal_dispatch": {
+    "connection_removed_delivery": "target connection only, before its TCP shutdown; not a broadcast to the surviving peers",
+    "dedicated_subscription": {
+      "signal": "connection_removed_event",
+      "name_va": "0x1814e61d8",
+      "name_length": 24,
+      "vtable_va": "0x1814e61b0",
+      "call_once_slot_va": "0x1814e61c8",
+      "call_once_slot_bytes": "30 1d 1a 80 01 00 00 00",
+      "call_once_target_va": "0x1801a1d30",
+      "instructions": [
+        {"va": "0x1801a0ede", "bytes": "48 8d 0d cb 52 34 01", "asm": "lea rcx,[0x1814e61b0]", "meaning": "dedicated removal callback vtable"},
+        {"va": "0x1801a0eea", "bytes": "48 8d 15 e7 52 34 01", "asm": "lea rdx,[0x1814e61d8]", "meaning": "connection_removed_event signal name"},
+        {"va": "0x1801a0ef1", "bytes": "41 b8 18 00 00 00", "asm": "mov r8d,24"},
+        {"va": "0x1801a0efd", "bytes": "e8 5e 3a f9 ff", "asm": "call 0x180134960", "meaning": "subscribe_to_event"},
+        {"va": "0x1801a1d4c", "bytes": "48 8d 15 bd da ff ff", "asm": "lea rdx,[0x18019f810]", "meaning": "callback invokes handle_connection_removed_event"}
+      ]
+    },
+    "target_send_then_close_instructions": [
+      {"va": "0x18019f835", "bytes": "8b 6a 20", "asm": "mov ebp,dword ptr [rdx+0x20]", "meaning": "read removed connection id"},
+      {"va": "0x18019f959", "bytes": "e8 d2 01 00 00", "asm": "call 0x18019fb30", "meaning": "forward_connection_specific_event before table removal"},
+      {"va": "0x18019fb68", "bytes": "48 83 f9 06", "asm": "cmp rcx,6", "meaning": "tag 6 selects connection_id at payload offset 0x20"},
+      {"va": "0x18019fb8b", "bytes": "b8 20 00 00 00", "asm": "mov eax,0x20"},
+      {"va": "0x18019fb90", "bytes": "8b 2c 07", "asm": "mov ebp,dword ptr [rdi+rax]"},
+      {"va": "0x18019fc09", "bytes": "42 3b 6c 11 d0", "asm": "cmp ebp,dword ptr [rcx+r10-0x30]", "meaning": "find exactly the bucket with that connection id"},
+      {"va": "0x18019fc49", "bytes": "e8 f2 7f f4 ff", "asm": "call 0x1800e7c40", "meaning": "write_event to that one connection's stream buffer"},
+      {"va": "0x18019fc51", "bytes": "0f 84 07 01 00 00", "asm": "je 0x18019fd5e", "meaning": "successful write returns; no all-connection send loop"},
+      {"va": "0x18019f981", "bytes": "e8 ea 87 ee ff", "asm": "call 0x180088170", "meaning": "remove target entry from connection map after forwarding"},
+      {"va": "0x18019f9be", "bytes": "b2 02", "asm": "mov dl,2", "meaning": "Shutdown::Both"},
+      {"va": "0x18019f9c0", "bytes": "e8 cb 40 15 01", "asm": "call 0x1812f3a90", "meaning": "TcpStream::shutdown after target-only notification"},
+      {"va": "0x18019f9de", "bytes": "e8 35 44 1d 01", "asm": "call 0x181373e18", "meaning": "closesocket"}
+    ],
+    "broadcast_subscription_array": {
+      "constructor_va": "0x1801a0b90",
+      "array_initialization_start_va": "0x1801a1078",
+      "array_initialization_end_va": "0x1801a1456",
+      "stack_first_name_offset": "0x68",
+      "stack_last_name_offset": "0x2a8",
+      "entry_size_bytes": 16,
+      "entries": 37,
+      "vtable_va": "0x1814e6340",
+      "call_once_slot_va": "0x1814e6358",
+      "call_once_slot_bytes": "a0 1d 1a 80 01 00 00 00",
+      "call_once_target_va": "0x1801a1da0",
+      "instructions": [
+        {"va": "0x1801a1456", "bytes": "41 bc 01 00 00 00", "asm": "mov r12d,1", "meaning": "broadcast subscription loop counter starts at one"},
+        {"va": "0x1801a1467", "bytes": "48 8d 2d d2 4e 34 01", "asm": "lea rbp,[0x1814e6340]", "meaning": "same generic callback used for every array entry"},
+        {"va": "0x1801a14c4", "bytes": "49 83 fc 26", "asm": "cmp r12,0x26", "meaning": "stop at 38, so exactly 37 entries"},
+        {"va": "0x1801a1dbc", "bytes": "48 8d 15 9d d6 ff ff", "asm": "lea rdx,[0x18019f460]", "meaning": "generic callback invokes broadcast forward_event"}
+      ],
+      "signals": [
+        "player_info_event", "entity_removed_event", "soldier_info_event", "target_info_event",
+        "team_info_event", "remove_team_event", "pos_info_event", "life_info_event",
+        "life_queued_death_event", "game_state_info_event", "function_fire_event", "function_info_event",
+        "function_active_event", "function_points_event", "clear_obstacles_event", "add_obstacle_event",
+        "destroy_obstacle_event", "queue_destroy_obstacle_event", "turn_info_event", "effect_info_event",
+        "axis_mode_info_event", "function_mode_info_event", "turn_mode_info_event", "time_mode_info_event",
+        "end_of_turn_info_event", "game_name_info_event", "skin_graphics_info_event", "face_graphics_info_event",
+        "hat_graphics_info_event", "entity_effect_info_event", "turn_limit_info_event", "turn_count_info_event",
+        "name_info_event", "color_info_event", "rank_info_event", "lock_info_event", "chat_message_event"
+      ],
+      "connection_removed_is_in_array": false,
+      "new_connection_is_in_array": false,
+      "survivor_cleanup": "EntityRemoved and its downstream player/soldier/team cleanup events use the broadcast list. ConnectionRemoved itself uses the dedicated target-only path."
+    },
+    "new_connection_target_subscription": {
+      "signal": "new_connection_event",
+      "name_va": "0x1814e5eb0",
+      "name_length": 20,
+      "vtable_va": "0x1814e6278",
+      "call_once_target_va": "0x1801a1cc0",
+      "instructions": [
+        {"va": "0x1801a0ff5", "bytes": "48 8d 15 b4 4e 34 01", "asm": "lea rdx,[0x1814e5eb0]", "meaning": "dedicated new_connection_event subscription"},
+        {"va": "0x1801a1cdc", "bytes": "48 8d 15 4d de ff ff", "asm": "lea rdx,[0x18019fb30]", "meaning": "NewConnection also invokes target-only forwarding"}
+      ]
+    }
+  },
+  "full_room_wire_limits": {
+    "new_connection_tag5": "The accepted-major/no-ban remote handler enqueues NewConnection before GSM consumes that event. This does not independently establish when its TCP forwarding subscriber runs relative to other subscribers.",
+    "gsm_outputs_at_ten": [],
+    "other_manager_outputs": "NewConnection subscribers in turn, mode, player, soldier, position, team and other managers independently replay their tables. The GSM count guard alone does not suppress those subscribers.",
+    "entire_socket_is_silent": false,
+    "exact_original_tcp_sequence_at_ten": null,
+    "sequence_evidence": "Not captured in this investigation. Do not turn per-producer static event order into an asserted complete wire order. The existing seven-message capture is a non-full Setup positive control only.",
+    "spectator_or_rejoin": "No special spectator or rejoin bypass exists in the inspected ordinary NewConnectionRequest and NewPlayerRequest paths. request_player=false only skips the client's player request. An unrelated alternative protocol path was not exhaustively ruled out."
+  },
+  "proposed_real_tcp_checks": [
+    "Setup unlocked: major 2.0/minor 60 is the positive control; no duplicate metadata or auto-start.",
+    "Same major with changed minor values still takes the ordinary accepted path.",
+    "Wrong major before NewConnection yields ConnectionRemoved with exact reason Incompatible version.; a healthy peer still receives TickReply.",
+    "Locked Setup and active game states produce own ConnectionRemoved with null reason; an attempt cannot add players or become a new ACK dependency.",
+    "At nine players create the tenth; a subsequent ordinary NewPlayerRequest cannot create an eleventh. Separately inspect the full-room NewConnection replay without assuming the entire socket is silent.",
+    "Disconnect a connection owning one human and multiple bots; all its players and soldiers are removed from remaining peers, capacity is reusable, and a reconnect gets fresh identity.",
+    "At the synchronization barrier, disconnect the last unacknowledged connection and verify execution proceeds for surviving peers.",
+    "Reuse the client process to leave room A and join disjoint room B; check both GDScript room tables and shared Rust manager dumps for stale A entities/functions, including a refused second join."
+  ]
+}

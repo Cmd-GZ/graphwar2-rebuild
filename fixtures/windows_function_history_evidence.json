@@ -1,0 +1,135 @@
+{
+  "schema": 1,
+  "scope": "FunctionHistoryRecorder fields, append contract and original history consumer",
+  "grade": "observed-static-instructions",
+  "specimen": {
+    "repository_relative_path": "gw2/graphwarrust.dll",
+    "sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+    "format": "PE32+ x86-64",
+    "image_base": "0x180000000",
+    "address_convention": "Every address below is an RVA; VA = image_base + RVA."
+  },
+  "reproduce": {
+    "symbols": "nm -C gw2/graphwarrust.dll",
+    "disassembly": "objdump -d -Mintel --start-address=VA_START --stop-address=VA_STOP gw2/graphwarrust.dll",
+    "writer_range_rva": ["0x102230", "0x102470"],
+    "consumer_rva": "0x1954e0",
+    "formatter_rva": "0x191ee0",
+    "toggle_rva": "0x192820"
+  },
+  "type_identity": [
+    {
+      "type": "GraphwarSoldierManager",
+      "get_module_rva": "0x512f0",
+      "get_module_wk_rva": "0x52470",
+      "type_id_rva": "0x14cc2e0",
+      "add_module_rva": "0x4f690",
+      "vtable_rva": "0x14cc2c0",
+      "drop_rva": "0x63110",
+      "proof": "The vtable destructor COFF symbol names RefCell<GraphwarSoldierManager>; both getters use this TypeId."
+    },
+    {
+      "type": "FunctionHistoryRecorder",
+      "get_module_rva": "0x4f910",
+      "type_id_rva": "0x14cc310",
+      "add_module_rva": "0x4f730",
+      "vtable_rva": "0x14cc2f0",
+      "drop_rva": "0x63a70"
+    },
+    {
+      "type": "GraphwarNameManager",
+      "get_module_rva": "0x50600",
+      "type_id_rva": "0x14cc340",
+      "vtable_rva": "0x14cc320",
+      "drop_rva": "0x62f80"
+    },
+    {
+      "type": "GraphwarColorManager",
+      "get_module_rva": "0x51010",
+      "type_id_rva": "0x14cbf80",
+      "vtable_rva": "0x14cbf60",
+      "drop_rva": "0x63460"
+    }
+  ],
+  "record_layout": {
+    "size": 32,
+    "text_offset": 0,
+    "player_id_offset": 24,
+    "soldier_id_offset": 28,
+    "stored_color": false,
+    "instructions": [
+      {"rva": "0x1023af", "bytes": "48 c1 e1 05", "instruction": "shl rcx,0x5", "meaning": "record stride is 32 bytes"},
+      {"rva": "0x1023c1", "bytes": "44 89 7c 08 18", "instruction": "mov DWORD PTR [rax+rcx+0x18],r15d", "meaning": "store owner player ID returned by SoldierManager lookup"},
+      {"rva": "0x1023c6", "bytes": "89 6c 08 1c", "instruction": "mov DWORD PTR [rax+rcx+0x1c],ebp", "meaning": "store original FunctionInfo.owner_id, a soldier ID"}
+    ]
+  },
+  "writer": {
+    "event": "FunctionInfo",
+    "tag": "0x8000000000000023",
+    "text_source": "corrected_function: Option<String> at event+0x20",
+    "none_records": false,
+    "some_empty_records": true,
+    "unknown_soldier_records": false,
+    "deduplicate": false,
+    "entry_limit": null,
+    "order": "append order, including repeated text and repeated player/soldier pairs",
+    "instructions": [
+      {"rva": "0x10224e", "instruction": "cmp QWORD PTR [rdx],rax", "meaning": "rax is the FunctionInfo tag; mismatch panics"},
+      {"rva": "0x10225e", "bytes": "48 39 42 20", "instruction": "cmp QWORD PTR [rdx+0x20],rax", "meaning": "rax is i64::MIN, the Option<String>::None niche"},
+      {"rva": "0x102262", "instruction": "je 0x180102362", "meaning": "None returns before owner lookup; no empty-string comparison"},
+      {"rva": "0x10226b", "instruction": "mov ebp,DWORD PTR [rbx+0x38]", "meaning": "capture soldier ID from FunctionInfo.owner_id"},
+      {"rva": "0x102272", "instruction": "call 0x180052470", "meaning": "get the SoldierManager module"},
+      {"rva": "0x10231d", "instruction": "cmp ebp,DWORD PTR [r15-0x8]", "meaning": "compare soldier lookup key"},
+      {"rva": "0x102376", "instruction": "mov r15d,DWORD PTR [rcx+r10*8-0x4]", "meaning": "load matching owner player ID"},
+      {"rva": "0x1022a1", "instruction": "cmp QWORD PTR [rsi+0x48],0", "meaning": "empty ownership map exits at 0x10234b"},
+      {"rva": "0x10233c", "instruction": "jne 0x18010234b", "meaning": "missing map key follows cleanup and return without append"},
+      {"rva": "0x102383", "instruction": "call String::clone", "meaning": "clone corrected_function Some text"},
+      {"rva": "0x10239b", "instruction": "cmp r12,QWORD PTR [rdi]", "meaning": "len == capacity triggers RawVec::grow_one; no fixed history cap"},
+      {"rva": "0x1023cd", "instruction": "mov QWORD PTR [rdi+0x10],r12", "meaning": "commit incremented history length"}
+    ]
+  },
+  "consumer": {
+    "row_identity": "player_id at entry+0x18 is used for current name and current color lookup",
+    "history_order": "entire vector in reverse append order",
+    "history_limit": null,
+    "deduplicate": false,
+    "missing_name": "skip the entry",
+    "missing_color_rgb": [50, 50, 50],
+    "alpha": 1.0,
+    "instructions": [
+      {"rva": "0x1961f4", "meaning": "read History Rc allocation+0x28: vector length"},
+      {"rva": "0x196206", "meaning": "read History Rc allocation+0x20: vector data"},
+      {"rva": "0x196486", "instruction": "mov edi,DWORD PTR [r15-0x8]", "meaning": "read entry+0x18 as player name key, with r15 initially at vector end"},
+      {"rva": "0x19648a", "instruction": "add r15,-0x20", "meaning": "move to previous 32-byte record"},
+      {"rva": "0x1964d4", "instruction": "cmp QWORD PTR [rsp+0x128],r15", "meaning": "stop only at vector base"}
+    ]
+  },
+  "view_modes": {
+    "recent": 0,
+    "all": 1,
+    "default": 0,
+    "recent_behavior": "clear the history label",
+    "all_behavior": "clear label; if GameState is WaitingForFunctions(2), append current-turn soldiers in getter order; then append the full history in reverse order, preserving duplicates across both parts",
+    "instructions": [
+      {"rva": "0x14121e", "instruction": "mov DWORD PTR [rsi+0xa0],0x100", "meaning": "Rc value+0x88 view flag initially zero"},
+      {"rva": "0x192828", "bytes": "80 b1 88 00 00 00 01", "instruction": "xor BYTE PTR [rcx+0x88],1", "meaning": "toggle two-state view flag"},
+      {"rva": "0x192834", "instruction": "mov BYTE PTR [rsi+0x8a],1", "meaning": "mark label dirty"},
+      {"rva": "0x195c27", "meaning": "clear all-view label"},
+      {"rva": "0x195c2c", "meaning": "state==2 gates current-turn prefix"},
+      {"rva": "0x195e3d", "meaning": "read current soldier's normalized function text"},
+      {"rva": "0x196186", "meaning": "recent view clears text"}
+    ]
+  },
+  "formatter": {
+    "normal_prefix": "f(x) = ",
+    "ode_prefix": "dy/dx = ",
+    "row": "name + ': ' + prefix + operator_spaced_expression + '\n'",
+    "operator_spacing": {"characters": "+-*/^()", "before": "U+200B", "after": "U+200B"},
+    "rich_text_operations": "push_color, push_font_size, push_outline_size(4), push_outline_color(black), append_text for row parts, then four pop operations",
+    "font_size": "int(label.width / 25)",
+    "font_size_divide_rva": "0x191f67",
+    "font_size_divisor_rva": "0x14e2c34",
+    "operator_literals_rva": ["0x14e4680", "0x14e46b8"]
+  },
+  "validation_boundary": "This fixture records original static instructions, not target execution. Rust regression inputs intentionally use distinct player/soldier IDs, high IDs, duplicates, None versus Some(empty), and more than 4096 records. The existing non-panicking wrong-tag bridge policy remains a documented reconstruction difference."
+}

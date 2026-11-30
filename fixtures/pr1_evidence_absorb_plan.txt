@@ -1,0 +1,188 @@
+PR #1「证据层」吸收预注册 —— gw2-rebuild
+==============================================================================
+
+登记时间：2026-11-30 · 执行者：t151（分支 `agent/pr1-evidence`）
+被吸收对象：GitHub PR #1（`origin/pr/1`，2 commits，base master `7162747`）
+审核意见：`docs/PR-1-REVIEW.md`（4 名独立审计员分面 + lead 亲跑门槛）。本文件是**按文件域切开**后「证据层」这一刀的账。
+
+## §0 为什么要挑「证据层」，判据是什么
+
+PR #1 的取证质量是仓库至今最高的一档（205 条 Windows 地址零编造），但它交付的主体重心是「可跑的产品」：
+`client/**`、`src/**`（约 65% 新增在 `_scaffold`）、许可反转、打包层、以及一批**只有它自己那台 Windows 机器才跑得出来的收据**。
+本任务只挑一类东西落地：**能指回确定性来源（原版 DLL sha256 + RVA + 输入），且带生成脚本的证据**。
+
+判据（三条全过才收）：
+  1. **来源可指**：文件头/字段里写明原版 DLL 的 sha256（`ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8`）与 RVA，或写明输入集；
+  2. **生成可指**：有入库的生成脚本（`tools/windows_*_probe.py`），或内容是 (rva, bytes) 这种可逐条核对的静态锚；
+  3. **本机能核**：至少能用「本机拿得到的东西」（原 DLL 字节、PE 结构、既有 Linux 真值）独立复算一遍；
+     本机核不了的，必须在文档里标成**未复跑**并写清缺什么，不许写成「已验证」。
+
+## §1 预注册：复跑判据（**先写死，再跑**；跑完不许改口径）
+
+| 编号 | 判据 | 命令（本机 Linux x86-64） | 通过标准 |
+|---|---|---|---|
+| R1 | 原 DLL 指纹 | `sha256sum .reference/windows/graphwarrust-2.0.60.dll` | = `ab490af6…b69fb8`（= 每份夹具登记的 sha） |
+| R2 | 静态指令锚逐条核 | `python3 tools/windows_pe_check.py anchors <fixture>…` | 所有含 `rva`+`bytes` 的条目与本地 DLL 字节**逐字节相同**，0 例外 |
+| R3 | 数学真值逐行重算 | `python3 tools/windows_pe_check.py math` | `windows_math_truth.tsv` 30 106 行**逐行**重算出同一 `output_bits`，0 差异 |
+| R4 | 时序真值静态复跑 | `python3 -I -X utf8 tools/windows_execution_timing_probe.py --static-only --original .reference/windows/graphwarrust-2.0.60.dll` | rc=0，98 条指令锚 + 146 项检查全 PASS |
+| R5 | Windows/Linux 三件真值的结构核 | `python3 tools/windows_pe_check.py tables` | `windows_path.tsv` 前 8 列与既有 `fixtures/path.tsv` 逐行相同（224 行）；`windows_eval.tsv` 70 行 / `windows_simplify_truth.tsv` 104 行且保留原列数 |
+| R6 | 依赖版本串 | `python3 tools/windows_pe_check.py versions` | 每条版本串在本地 DLL 里**存在**（`rand-0.8.5` 等） |
+| R7 | 绝对路径清零 | `git grep -n 'C:/Users\|C:\\\\Users' -- fixtures docs/WINDOWS-OPEN-STATUS.md` | 0 命中 |
+| R8 | 没收的东西不进树 | 见 §4 清单 | 74 份不收的一律不出现 |
+
+**预注册的失败处置**：任何一条 R 没过，就如实写进 `docs/06` §185，并把该文件标「未复跑 / 复跑失败」，
+**不许**为了让它过而改夹具、放宽判据或改写文案。
+
+## §2 收：probe 工具 10 份（作者沿用 PR 原作者）
+
+| 工具 | 它是什么 / 为什么收 |
+|---|---|
+| `tools/windows_math_probe.py` | 原版 7 个数学入口的直接调用 + 位型对比；`--out` 只在候选逐位全等时落真值。**`sys.platform != win32` 直接 error** ⇒ 本机只能借它的 RVA/输入集，不能借它的调用。 |
+| `tools/windows_math_probe.rs` | 上一行的候选适配器（`--crate-type cdylib`，导出 `probe_sin/cos/tan/exp/ln/log10/pow` + `probe_control_word`）。 |
+| `tools/windows_path_probe.py` | 求值/折叠/采样三件真值的生成器（`--out-dir` 带 70/104/224 行数闸 + 零差异闸）。含 ABI 正对照与 `dealloc` 用法记录。 |
+| `tools/windows_path_probe.rs` | 上一行的候选适配器（`--build-from` 编译它，再逐行比位型）。 |
+| `tools/windows_effect_probe.py` | 原版 56B 组构造器探针：临时把 `Standard<f64>::sample`（RVA `0x67810`）换成固定返回序列，finally 还原字节/页保护，**磁盘 DLL 不写**。 |
+| `tools/windows_effect_step_probe.py` | 原版 `step_effect`（RVA `0xc7f80`）探针：临时把 `is_obstacle`（`0x1038d0`）换成叶子 hook，三阶段（不换/恒 false/恒 true）。 |
+| `tools/windows_effect_mixed_probe.py` | 混合 U 构造探针：子进程隔离 + SHA 绑定的 16 字节 RIP 间接跳。 |
+| `tools/windows_execution_timing_probe.py` | 时序真值探针。**`--static-only` 本机可跑**（不加载 DLL：只核 SHA + 指令字节/区间 SHA256 + 8 条边界算术）。 |
+| `tools/windows_fitness_probe.py` | 适应度尾段探针：自建 bootstrap 段跑 RVA `0x1376a7` 起的尾段，**不跑整台评分入口**（它自己写明这个边界）。 |
+| `tools/windows_provider_probe.py` | SHA 固定的原版 provider handler + Event 序列化器的 TCP 接收探针。`os.name != 'nt'` 直接拒跑 ⇒ **本机未复跑**。 |
+
+这 10 份是整批证据的**生成入口**：8 个 `.py` 各自对应一份真值类别，2 个 `.rs` 是候选适配器（PR 用它自证「候选逐位全等」，
+在 master 上不需要它们跑，但它们是「真值不是手抄」的可读依据 —— 收真值却丢掉生成器，真值就退化成手抄汇总）。
+
+## §3 收：真值与静态证据 16 份
+
+| 夹具 | 类别 | 来源 / 生成方式 | 本机复跑判据 |
+|---|---|---|---|
+| `fixtures/windows_math_truth.tsv` | probe 生成 | `tools/windows_math_probe.py --out`。头 3 行登记 DLL sha256 `ab490af6…b69fb8` + 7 个 COFF 入口 RVA + x87 CW `0x027f`；每行 = (函数, 输入位型, 输出位型, 指数位型)。 | R3 |
+| `fixtures/windows_eval.tsv` | probe 生成 | `tools/windows_path_probe.py --out-dir` 三件之一（70 行求值器原值）。该三件与 `windows_path.tsv` 同一次运行产出，候选逐位全等 + 行数 70/104/224 双闸才落盘。 | R5 |
+| `fixtures/windows_simplify_truth.tsv` | probe 生成 | 同上三件之一（104 行折叠真值，保留原 9 列含注解列）。 | R5 |
+| `fixtures/windows_path.tsv` | probe 生成 | 同上三件之一（224 条采样路径原值）。 | R5 |
+| `fixtures/windows_effect_construction.json` | probe 生成 | `tools/windows_effect_probe.py --record`。原版 56B 组构造器 RVA `0xc7400` 的字段布局/指令锚/四分支计数 + 受控 U=0.25/0.75 输出。 | R2 |
+| `fixtures/windows_effect_mixed_uniform_truth.json` | probe 生成 | `tools/windows_effect_mixed_probe.py --record`（混合 U 四组）。 | — |
+| `fixtures/windows_effect_step_truth.json` | probe 生成 | `tools/windows_effect_step_probe.py --record`（603 组 step_effect：257 未替换障碍 + 173 恒 false + 173 恒 true）。 | — |
+| `fixtures/windows_execution_timing_truth.json` | probe 生成 | `tools/windows_execution_timing_probe.py`。RVA 锚 + 函数区间 SHA + future-tick 派发真值 + 8 条 Istop/L 边界控制。 | R4 |
+| `fixtures/windows_normal_fitness_truth.json` | probe 生成（改路径） | `tools/windows_fitness_probe.py --fixture`。**含 `C:/Users/SGN/…\python.exe` 绝对路径，就地改成「如何生成」的命令**。 | R2 |
+| `fixtures/windows_effect_dependency_versions.json` | 静态证据 | DLL 路径串里的依赖版本（`rand-0.8.5`/`rand_chacha-0.3.1`/`rand_core-0.6.4`/`minimp4 f528d5d`/`openh264-0.6.1`）。 | R6 |
+| `fixtures/windows_effect_runtime_contract.json` | 静态证据 | EffectDrawer 外层生命周期/圆颜色/音频门/重建派发边界；`byte_anchors` 是机读的 (rva, bytes) 表。 | R2 |
+| `fixtures/windows_connection_acceptance.json` | 静态证据 | 新连接契约（主版本门/踢禁/满员/移除广播）的原指令 (rva, bytes) + 字面量 rva。 | R2 |
+| `fixtures/windows_campaign_target_reset.json` | 静态证据 | 5 个 setup 写 reset 开关 1（`0x71f48`/`0x73f3f`）与默认写者 `0x1400a2` 的原字节。 | R2 |
+| `fixtures/windows_function_history_evidence.json` | 静态证据 | 函数历史记录布局/写者/消费者/两态界面的 (rva, bytes) 锚。 | R2 |
+| `fixtures/windows_ode_fitness_evidence.json` | 静态证据 | ODE 采样模式与修正旁路的 RVA 锚（部分条目只有 RVA 无字节 ⇒ 只做 RVA 落点核）。 | R2 |
+| `fixtures/windows_provider_activation.json` | 静态证据 | 「普通 Create 路径不激活 provider」的原指令 + 线程 vtable 链 + 引用扫描正对照。 | R2 |
+
+**`—` 表示预注册时就判定「本机复跑不了」**：需要 win32 x64 进程内 `ctypes.CDLL(PE)`。
+这些文件收进 master 的理由不是「我跑过了」，而是「**它有生成脚本 + 登记了 DLL sha/RVA/输入**，换台 Windows 就能原样重放」。
+
+## §4 不收：74 份（逐类 + 逐文件）
+
+### 4.1 (a) probe 的单次 stdout 收据（3 份）
+
+一条命令就能重新生成；收据上那个 PASS 不是新证据，重跑即可。收进来只会被后来人读成「这批证据有人亲自跑过」，而真正的复跑入口是收的工具本身。
+
+- `fixtures/windows_execution_timing_static_verification.txt`
+- `fixtures/windows_effect_constructor_verification.txt`
+- `fixtures/windows_execution_timing_verification.json`
+
+### 4.2 (b) 手写汇总 JSON（自测条数，2 份）
+
+`windows_delivery_verification.json` 的 `overall_*` / `native_regressions` / `godot_regressions`、`windows_particle_integration_verification.json` 的回归条数，都是**我方回归保护条数**（§0.2 明写不算复原进度）；无生成脚本、无可复算来源。⇒ 一条都不收。
+
+- `fixtures/windows_delivery_verification.json`
+- `fixtures/windows_particle_integration_verification.json`
+
+### 4.3 (c) Windows 客户端运行时收据（71 份）
+
+由 PR 的 Windows 客户端 + `client/tools/*.gd` 驱动（官方对局/房主/LAN/战役/重入/时序/媒体）跑出来的原始帧记录。**产生它的 `client/**` 与驱动脚本不在吸收范围**（另一域），且含 `C:/Users/SGN/…` 本机路径 ⇒ 不可复跑、收进来就是没有生成方式的一堆结论。另有 2 份（`windows_media_observations.json`/`windows_provider_observations.json`）虽是静态+运行混合，但同样绑定 Windows 现场，一并留档在 PR。
+
+- `fixtures/windows_campaign_baseline_level_0.jsonl`
+- `fixtures/windows_campaign_baseline_level_0_counters.jsonl`
+- `fixtures/windows_campaign_baseline_level_0_frames.jsonl`
+- `fixtures/windows_campaign_baseline_level_0_status.json`
+- `fixtures/windows_campaign_baseline_level_16.jsonl`
+- `fixtures/windows_campaign_baseline_level_16_counters.jsonl`
+- `fixtures/windows_campaign_baseline_level_16_frames.jsonl`
+- `fixtures/windows_campaign_baseline_level_16_status.json`
+- `fixtures/windows_campaign_baseline_level_7.jsonl`
+- `fixtures/windows_campaign_baseline_level_7_counters.jsonl`
+- `fixtures/windows_campaign_baseline_level_7_frames.jsonl`
+- `fixtures/windows_campaign_baseline_level_7_status.json`
+- `fixtures/windows_campaign_baseline_observations.json`
+- `fixtures/windows_host_final_flow.jsonl`
+- `fixtures/windows_host_flow.jsonl`
+- `fixtures/windows_media_observations.json`
+- `fixtures/windows_official_flow.jsonl`
+- `fixtures/windows_official_live_replay.jsonl`
+- `fixtures/windows_official_ode_flow.jsonl`
+- `fixtures/windows_official_ode_simultaneous_flow.jsonl`
+- `fixtures/windows_official_release_flow.jsonl`
+- `fixtures/windows_official_simultaneous_flow.jsonl`
+- `fixtures/windows_provider_observations.json`
+- `fixtures/windows_reentry_after_accepted-b.json`
+- `fixtures/windows_reentry_after_accepted-b_a.jsonl`
+- `fixtures/windows_reentry_after_accepted-b_b.jsonl`
+- `fixtures/windows_reentry_after_refused-b.json`
+- `fixtures/windows_reentry_after_refused-b_a.jsonl`
+- `fixtures/windows_reentry_after_refused-b_b.jsonl`
+- `fixtures/windows_reentry_before_accepted-b.json`
+- `fixtures/windows_reentry_before_accepted-b_a.jsonl`
+- `fixtures/windows_reentry_before_accepted-b_b.jsonl`
+- `fixtures/windows_reentry_before_refused-b.json`
+- `fixtures/windows_reentry_before_refused-b_a.jsonl`
+- `fixtures/windows_reentry_before_refused-b_b.jsonl`
+- `fixtures/windows_reentry_observations.json`
+- `fixtures/windows_timing_controlled_level_0.jsonl`
+- `fixtures/windows_timing_controlled_level_0_counter-observations.jsonl`
+- `fixtures/windows_timing_controlled_level_0_frames.jsonl`
+- `fixtures/windows_timing_controlled_level_0_measurements.jsonl`
+- `fixtures/windows_timing_controlled_level_0_native-producer-steps.jsonl`
+- `fixtures/windows_timing_controlled_level_0_summary.json`
+- `fixtures/windows_timing_controlled_level_16.jsonl`
+- `fixtures/windows_timing_controlled_level_16_counter-observations.jsonl`
+- `fixtures/windows_timing_controlled_level_16_frames.jsonl`
+- `fixtures/windows_timing_controlled_level_16_measurements.jsonl`
+- `fixtures/windows_timing_controlled_level_16_native-producer-steps.jsonl`
+- `fixtures/windows_timing_controlled_level_16_summary.json`
+- `fixtures/windows_timing_controlled_observations.json`
+- `fixtures/windows_timing_first_level_0.jsonl`
+- `fixtures/windows_timing_first_level_0_frames.jsonl`
+- `fixtures/windows_timing_first_level_0_measurements.jsonl`
+- `fixtures/windows_timing_first_level_0_summary.json`
+- `fixtures/windows_timing_first_level_16.jsonl`
+- `fixtures/windows_timing_first_level_16_frames.jsonl`
+- `fixtures/windows_timing_first_level_16_measurements.jsonl`
+- `fixtures/windows_timing_first_level_16_summary.json`
+- `fixtures/windows_timing_first_observations.json`
+- `fixtures/windows_timing_natural_gate_level_0.jsonl`
+- `fixtures/windows_timing_natural_gate_level_0_counter-observations.jsonl`
+- `fixtures/windows_timing_natural_gate_level_0_frames.jsonl`
+- `fixtures/windows_timing_natural_gate_level_0_measurements.jsonl`
+- `fixtures/windows_timing_natural_gate_level_0_summary.json`
+- `fixtures/windows_timing_natural_gate_level_16.jsonl`
+- `fixtures/windows_timing_natural_gate_level_16_counter-observations.jsonl`
+- `fixtures/windows_timing_natural_gate_level_16_frames.jsonl`
+- `fixtures/windows_timing_natural_gate_level_16_measurements.jsonl`
+- `fixtures/windows_timing_natural_gate_level_16_summary.json`
+- `fixtures/windows_timing_natural_gate_observations.json`
+
+## §5 收：文档 2 处
+
+1. `docs/WINDOWS-OPEN-STATUS.md`（新增到 master）—— 审核员判它「很坦率」：它如实登记了未 1:1 的范围。
+   **但要核**：①里面「30 106 个值 0 差异」这类说法会不会被读成**跨平台**（实际是 Windows 上原版 vs 候选的对比）；
+   ②它与 `client/`、`tools/run_client.py`、`tools/package_open.py` 等**不收的文件**之间的链接会变成死链 ⇒ 收的时候必须把范围写清（哪些章节的证据已随证据层入库、哪些章节描述的产品层不在本仓库）。
+   改了什么，逐条写进 `docs/06` §185。
+2. `docs/16-client.md` 的**那次撤回**：原文「原版这条 `connect` 在 4.x 上必然失败」→ 撤回，换成「Windows COFF 符号 + 原指令」证据。
+   审核员逐条反汇编验证全中（`0x180041c3f`/`0x180041c40` 段：`get_tree`→`get_root`→`connect`）。
+   **只收这一处语义**（发现 1 重写 + §36.6 对应那行），PR 里 docs/16 的其它改动（归档路径等）不随本任务落地。
+
+## §6 边界与纪律
+
+- **不动**：`src/**`、`client/**`、`tests/**`、`fixtures/guardrails.json`、`fixtures/boundary_audit.tsv`、`fixtures/f3_triage.tsv`、
+  `fixtures/na_ledger_full.tsv`、`fixtures/denom_outside.tsv`、`docs/coverage-matrix.tsv`。本任务不改任何被测实现，
+  所以 `cargo test` 1875/0/1、三轴 647/647/637 **必须不变**（变了就是出事了）。
+- PR 原作者的文件用 `--author="xiaomayisjh <xiaomayisjh@users.noreply.github.com>"`（用户指定原作者，邮箱未知用 noreply）；
+  我方新增的适配/校验工具与文档用默认作者 `Cmd-GZ`。
+- `docs/06` 追加一节：本轮编号取 `tools/docsec.py check` 之后的下一个空号（当前末节 §184；若被 t150 占则顺延）。
+- 不 merge / 不 push master；做完 push `agent/pr1-evidence`。
+

@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "scope": "ODE fitness sampling mode, correction bypass and RK4 inputs",
+  "grade": "observed-static-instructions",
+  "specimen": {
+    "repository_relative_path": "gw2/graphwarrust.dll",
+    "sha256": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+    "format": "PE32+ x86-64",
+    "image_base": "0x180000000",
+    "address_convention": "Every address below is an RVA; VA = image_base + RVA. COFF section-1 symbol values require +0x1000 for RVA."
+  },
+  "reproduce": {
+    "symbol_command": "objdump -t gw2/graphwarrust.dll",
+    "disassembly_command": "objdump -d -Mintel --start-address=VA_START --stop-address=VA_STOP gw2/graphwarrust.dll",
+    "function_ranges_rva": {
+      "GraphwarComputerPlayerManager::computer_function_thread": ["0x5f060", "0x5f470"],
+      "GraphwarFunctionEvolutionator::new": ["0x13b0f0", "0x13c070"],
+      "GraphwarFunctionEvolutionator::calculate_functions_old": ["0x139660", "0x13b0f0"],
+      "GraphwarFunctionEvolutionator::score_function": ["0x136e10", "0x137a50"],
+      "GraphwarShotCalculator::calculate_shot_results": ["0x11d640", "0x120410"],
+      "GraphwarShotCalculator::calculate_function": ["0x11d000", "0x11d640"],
+      "MathFunction::evaluate_recursive": ["0x2cbd0", "0x2ce80"]
+    }
+  },
+  "mode_plumbing": [
+    {"rva": "0x13b96c", "instruction": "mov BYTE PTR [rsi+0x5c],bl", "meaning": "AI candidate/correction mode"},
+    {"rva": "0x13b999", "instruction": "mov BYTE PTR [rsi+0x51],bl", "meaning": "The same mode byte at embedded shot config +0x39; config begins at AI context +0x18"},
+    {"rva": "0x137001", "instruction": "movsd QWORD PTR [rbx+0x18],xmm6", "meaning": "score_function replaces the config step for the current phase"},
+    {"rva": "0x13700e", "instruction": "call 0x18011d640", "meaning": "score_function calls the real shot-result calculator with context+0x18"},
+    {"rva": "0x11d7ed", "instruction": "movzx eax,BYTE PTR [rax+0x39]", "meaning": "Read sampling mode from the shot config"},
+    {"rva": "0x11db31", "instruction": "mov BYTE PTR [rsp+0x30],al", "meaning": "Pass sampling mode as the raw sampler's seventh argument"},
+    {"rva": "0x11db59", "instruction": "call 0x18011d000", "meaning": "Call GraphwarShotCalculator::calculate_function"},
+    {"rva": "0x11d111", "instruction": "test al,al", "meaning": "Nonzero selects first-order RK4; zero jumps to the Normal branch at 0x11d3a0"}
+  ],
+  "correction_bypass": {
+    "normal_only": "Evaluate f(mirrored_x0,0,0), subtract it from y0, prepend Add and append Const(c). ODE skips this entire block.",
+    "branches": [
+      {"mode_check_rva": "0x139df6", "ode_jump_target_rva": "0x139ec5", "score_call_rva": "0x139ee9", "step": 0.5},
+      {"mode_check_rva": "0x13a148", "ode_jump_target_rva": "0x13a227", "score_call_rva": "0x13a24e", "step": 0.01},
+      {"mode_check_rva": "0x13a67e", "ode_jump_target_rva": "0x13a73d", "score_call_rva": "0x13a761", "step": 0.5}
+    ]
+  },
+  "ode_sampler": {
+    "initial_point_store_rva": "0x11d0b3",
+    "initial_point": "World (x0,y0); only the internal x coordinate is negated when flip is true. y0 is unchanged.",
+    "flip_check_rva": "0x11d0c6",
+    "evaluate_calls_rva": ["0x11d14d", "0x11d1e3", "0x11d219", "0x11d24f"],
+    "evaluate_arguments": "xmm1=x-stage, xmm2=y-stage, xmm3=0 for every RK4 evaluation",
+    "equations": [
+      "h=mid-x",
+      "k1=f(x,y,0)",
+      "k2=f(x+h*0.5,y+k1*h*0.5,0)",
+      "k3=f(x+h*0.5,y+k2*h*0.5,0)",
+      "k4=f(x+h,y+k3*h,0)",
+      "yn=y+(h/6)*(k1+2*k2+2*k3+k4)"
+    ],
+    "normal_half_step_recheck": false,
+    "max_bisections": {"rva": "0x11d166", "value": 100},
+    "constants": [
+      {"rva": "0x14d9f30", "f64": 200.0, "purpose": "point budget numerator divided by step"},
+      {"rva": "0x14d9f48", "f64": 0.5, "purpose": "midpoints and RK4 half-step"},
+      {"rva": "0x14d9f60", "f64": 0.001, "purpose": "strict chord-length tolerance"},
+      {"rva": "0x14d9f68", "f64": 25.0, "purpose": "absolute x bound"},
+      {"rva": "0x14d9f70", "f64": 15.0, "purpose": "absolute y bound"},
+      {"rva": "0x14d9f78", "f64": 6.0, "purpose": "RK4 divisor"}
+    ]
+  },
+  "variable_leaf_dispatch": {
+    "jump_table_rva": "0x14c82b0",
+    "entries": [
+      {"tag": 0, "variable": "x", "target_rva": "0x2cdd7", "source": "saved xmm8"},
+      {"tag": 1, "variable": "y", "target_rva": "0x2ccd1", "source": "saved xmm7"},
+      {"tag": 2, "variable": "y_prime", "target_rva": "0x2cd7d", "source": "saved xmm6, original xmm3, always zero on this first-order RK4 path"}
+    ]
+  },
+  "empty_ode": {
+    "score_empty_branch_rva": "0x136f59",
+    "branch_target_rva": "0x137603",
+    "return_to_install_rva": "0x136f9e",
+    "set_function_call_rva": "0x136fbc",
+    "meaning": "Zero-length candidates are installed and reach shot calculation; capacity zero is distinct from the Option::None sentinel 0x8000000000000000.",
+    "evaluate_empty_check_rva": "0x2cc06",
+    "evaluate_empty_return_rva": "0x2cdd7",
+    "empty_value": 0.0
+  },
+  "scoring": {
+    "shared_tail_rva": ["0x1376a7", "0x13774e"],
+    "meaning": "ODE and Normal consume the same shot results, signed hit accumulator, distance term, complexity penalty and esi term. Only mode-specific sampling and Normal-only correction differ here."
+  },
+  "normal_complexity_contract": {
+    "grade": "observed-instructions-and-native-tail-probe",
+    "native_length_read_rva": "0x136f0b",
+    "native_penalty_length_read_rva": "0x1376fb",
+    "meaning": "Native score_function counts its supplied MathFunction length. Normal callers have already appended the two offset tokens; the rebuild now charges that prepared length too. ODE keeps the source length. Native output bits and empty Normal paths are recorded in fixtures/windows_normal_fitness_truth.json."
+  },
+  "validation_boundary": "Analytic trajectory regression tests verify mode plumbing and geometry. This fixture records static evidence; it is not a claim of bitwise parity for complete ODE fitness outputs."
+}
