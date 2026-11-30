@@ -242,7 +242,7 @@ pub fn corrected_text(text: &str, x0: f64, y0: f64, flip: bool) -> String {
 // 原版 `GraphwarShotCalculator` 的三条关联函数（**真名**，arm64 `.symtab` 原文）
 // ---------------------------------------------------------------------------
 //
-// 这是 T108（`docs/06` §156）把「527 分母之外真缺」的 3 条落成源码级函数边界的产物。
+// 这是 T108（`docs/06-verification.md` (6-156)）把「527 分母之外真缺」的 3 条落成源码级函数边界的产物。
 // 判据/输入集 = 预注册件 `fixtures/denom_drawers_math_plan.txt`；逐条台账 =
 // `fixtures/denom_drawers_math_anchors.tsv`。
 //
@@ -272,7 +272,7 @@ pub fn corrected_text(text: &str, x0: f64, y0: f64, flip: bool) -> String {
 // ⚠️ **为什么不把本体搬进来**（预注册 §2.5 K1）：`calculate_function` 的本体是
 // `src/graphwar_path_calculator.rs::calculate` —— 那个文件不在本任务的写范围，且采样器
 // `0x3c2530` 的**模块归属**按本文的相邻性证据其实属于 `graphwar_shot_calculator`（`docs/02` §20.5
-// 记的是"文档级归属"）。搬迁登记为遗留（`docs/06` §156.6），不在这条 commit 里做。
+// 记的是"文档级归属"）。搬迁登记为遗留（`docs/06-verification.md` (6-156.6)），不在这条 commit 里做。
 pub struct GraphwarShotCalculator;
 
 impl GraphwarShotCalculator {
@@ -594,7 +594,7 @@ mod denom_truth_tests {
     /// 关键点：空 token 流在**真采样器**里不是"没有弹道"，而是一条水平线
     /// （`V1-06`/`V1-07`/`V1-08` 与常量 0 的 `V1-01` **同一条 sha**）。
     /// ⇒ 我方 `shot_points()` 里"空文本在 Normal 局早退"是**组合方式**的推断
-    /// （`docs/06` §156.5），不是采样器语义；这里测的是采样器本身。
+    /// （`docs/06-verification.md` (6-156.5)），不是采样器语义；这里测的是采样器本身。
     #[test]
     fn calculate_function_matches_real_machine_code() {
         let (cols, rows) = table();
@@ -802,7 +802,7 @@ mod denom_truth_tests {
 // 原版 `GraphwarShotCalculator::calculate_shot_results`（Linux `0x3c2bc0`）
 // ---------------------------------------------------------------------------
 //
-// T115（`docs/06` §162）：这是**弹道求解核心**，FDE `0x308d` = **12 429 B** /
+// T115（`docs/06-verification.md` (6-162)）：这是**弹道求解核心**，FDE `0x308d` = **12 429 B** /
 // **2624 条指令** / **530 个基本块** / **14 个自然循环**（现算：`tools/heavy2_bbmap.py`）。
 // 一轮写不完，所以本轮按**段**落：段表 = `fixtures/f3_heavy2_segments.tsv`（19 段，J1 已机核：
 // 相邻不重叠、并集 == 整个 FDE），段定义/语义/缺什么 = `fixtures/f3_heavy2_segdef.txt`。
@@ -888,7 +888,7 @@ impl EntitySnapshot {
 
 /// 原版写进 sret 的 **32 字节结果项**（S16/S17 写入点 `0x3c50dc`/`0x3c50eb`/`0x3c51a6`）。
 ///
-/// ⚠️ **登记一处冲突**（`docs/06` §162）：`docs/147` §4.2 说结果项是
+/// ⚠️ **登记一处冲突**（`docs/06-verification.md` (6-162)）：`docs/147` §4.2 说结果项是
 /// "`+0x00` tag、`+0x08` 值、`+0x10`/`+0x14` 两个 u32"（合计 24 B），
 /// 而 S16 的写点是 `+0x00`(8 B) + `+0x08`(8 B) + `movdqa` **16 B** @`+0x10`（合计 **32 B**）。
 /// 本轮**不裁决**，按"32 B、`+0x10` 起 16 B 形状未定"落成 `[u32; 4]`，等下一轮读消费侧。
@@ -984,7 +984,7 @@ pub fn mask_allows(mask: &[u8], x: f64, y: f64) -> bool {
 /// 空表时初值 `0`（`0x3c3560 xor edi,edi`）。
 ///
 /// ⚠️ 只证到"求 `+0x10` 的最大值"以及"它被当分配尺寸用"（`0x3c36aa` 存栈槽
-/// → `0x3c36b2 call* 0x5280a0`）。**这个最大值在语义上是什么，没有证据**（`docs/06` §162 登记）。
+/// → `0x3c36b2 call* 0x5280a0`）。**这个最大值在语义上是什么，没有证据**（`docs/06-verification.md` (6-162) 登记）。
 #[must_use]
 pub fn max_snapshot_y(table: &[EntitySnapshot]) -> f64 {
     let mut acc = 0.0f64;
@@ -1132,7 +1132,7 @@ fn shot_points_from_tokens(
 }
 
 // ---------------------------------------------------------------------------
-// T129（`docs/06` §176）：T115 遗留的 6 段 —— **S12/S13 探测** + **S10 的 hash/距离**
+// T129（`docs/06-verification.md` (6-176)）：T115 遗留的 6 段 —— **S12/S13 探测** + **S10 的 hash/距离**
 // ---------------------------------------------------------------------------
 //
 // 这一段只落**能值级对拍**的部分（真值 = `fixtures/f3_heavy2_rest_truth.tsv`，
@@ -1281,7 +1281,7 @@ fn v_le32(v: u32) -> u64 {
 /// S10 的 **C 相**用来算"距离"的那个两参数函数的**行为**：`sqrt(a*a + b*b)`。**逐位**档。
 ///
 /// ⚠ **符号名未知，而且它**不是**标准 `hypot`** —— 这条是本轮**先判错后纠**的（预注册 §6.1 写成了
-/// hypot，`docs/06` §176 的勘误里记了全过程）：小值 (3,4)→5 两种算法都给 5，**区分不了**；
+/// hypot，`docs/06-verification.md` (6-176) 的勘误里记了全过程）：小值 (3,4)→5 两种算法都给 5，**区分不了**；
 /// 到溢出量级才分得开 —— 真函数 `(1e200, 1e200) = inf`、`(1e-200, 1e-200) = 0`，
 /// 而 libm `hypot` 分别给 `1.414213562373095e200` / `1.414213562373095e-200`。
 /// ⇒ 它是**朴素** `sqrt(a²+b²)`（会溢出/下溢），16 例里与 `hypot` 有 5 例位模式不同。
@@ -1371,7 +1371,7 @@ pub fn shot_result_gate(len: usize) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// T129（`docs/06` §176）：S7 / S9 / S11 —— **结构落码**（观测档，非逐位）
+// T129（`docs/06-verification.md` (6-176)）：S7 / S9 / S11 —— **结构落码**（观测档，非逐位）
 // ---------------------------------------------------------------------------
 //
 // 这三段做的是"搬运 / 闸 / 分流"，**没有可值级对拍的算术**（理由逐条写在下面）。
@@ -1491,7 +1491,7 @@ pub fn s11_moves_result_vec(len: usize) -> bool {
 
 #[cfg(test)]
 mod heavy2_tests {
-    //! T115（`docs/06` §162）：段级"输入 → 输出"断言 + 逐位真值回放。
+    //! T115（`docs/06-verification.md` (6-162)）：段级"输入 → 输出"断言 + 逐位真值回放。
     //!
     //! 真值两条来源：
     //!  1. **反汇编常数/分支**（写死在下面每条的注释里，地址可复核）；
@@ -1590,7 +1590,7 @@ mod heavy2_tests {
 
 #[cfg(test)]
 mod heavy2_seg_tests {
-    //! T115（`docs/06` §162）：**段级值级对拍**（预注册的 J4）。
+    //! T115（`docs/06-verification.md` (6-162)）：**段级值级对拍**（预注册的 J4）。
     //!
     //! 真值来源：`0x3c2bc0` 里那三对像素换算的**真机器码**，在 unicorn 下**段内单步执行**
     //! 得到的出参（`tools/heavy2_seg_truth.py`，执行体 = `tools/crossarch_emu.py::X86`，
@@ -1692,7 +1692,7 @@ mod heavy2_seg_tests {
 
 #[cfg(test)]
 mod heavy2_rest {
-    //! T129（`docs/06` §176）：T115 遗留 6 段里**能值级对拍**的部分 —— 逐行回放
+    //! T129（`docs/06-verification.md` (6-176)）：T115 遗留 6 段里**能值级对拍**的部分 —— 逐行回放
     //! `fixtures/f3_heavy2_rest_truth.tsv`。
     //!
     //! 真值不是我方实现自证：夹具由 `tools/heavy2_rest_truth.py` 把**真机器码**装进 unicorn
@@ -1908,7 +1908,7 @@ mod heavy2_rest {
         assert_eq!(d.tag, 0x8000_0000_0000_0001);
         // 两个标签只差 1（`0x7fffffffffffffff + {2,3}`）；⚠ 它们**不是** NaN，而是
         // **两个最小的负次正规数**（-1e-323 / -5e-324）—— 第一版注释写成"NaN 位模式"是错的，
-        // 实测 f64::from_bits(...).is_nan() == false，已就地改正（见 docs/06 §176 勘误）。
+        // 实测 f64::from_bits(...).is_nan() == false，已就地改正（见 docs/06-verification.md (6-176) 勘误）。
         assert_eq!(ShotRecord::TAG_MIN_ACC - ShotRecord::TAG_DIST, 1);
         assert!(!f64::from_bits(ShotRecord::TAG_MIN_ACC).is_nan());
         assert_eq!(f64::from_bits(ShotRecord::TAG_DIST).to_bits(), 0x8000_0000_0000_0001);

@@ -154,8 +154,8 @@ pub const MAX_LEVEL_INDEX: u32 = 20;
 // 2. 每关的 4 个模式字节（`+0x38..+0x3b`）
 // ---------------------------------------------------------------------------
 
-// 三个模式枚举**不再在本模块重复定义**（T66 收敛，`docs/06` §117）：
-// 原版每个模式枚举只有**一个** serde 实现（T56 `docs/06` §109.4 逐位），
+// 三个模式枚举**不再在本模块重复定义**（T66 收敛，`docs/06-verification.md` (6-117)）：
+// 原版每个模式枚举只有**一个** serde 实现（T56 `docs/06-verification.md` (6-109.4) 逐位），
 // 规范位置是 `graphwar_mode_manager`（`AxisMode`/`FunctionMode`）与 `graphwar_turn_manager`（`TurnMode`）。
 // 这里保留 `pub use`，本模块的 `LevelModes` 与 21 关 `SETUPS` 表继续用同名类型（调用方零改动）。
 pub use crate::graphwar_mode_manager::{AxisMode, FunctionMode};
@@ -457,7 +457,7 @@ pub struct LevelSetup {
 // ---------------------------------------------------------------------------
 //
 // 这一段替换掉了旧形态「一张 `SETUPS` 数据表 + 一个 `level_setup(index)`」—— 旧形态把原版
-// **整个函数族压没了**（T38 `docs/06` §87：本模块 gap 31/40，几乎全是 `setup_level_N`）。
+// **整个函数族压没了**（T38 `docs/06-verification.md` (6-87)：本模块 gap 31/40，几乎全是 `setup_level_N`）。
 //
 // ## 原版结构（证据见 `fixtures/level_setup_anchors.tsv`，逐地址可复算）
 //

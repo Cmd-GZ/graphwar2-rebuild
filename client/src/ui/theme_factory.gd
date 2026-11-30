@@ -183,7 +183,7 @@ static func mode_icon_stylebox(on_white: bool) -> StyleBoxFlat:
 ## ## 数字的**颜色**（2026-11-26 T6 真帧实测，观测）
 ##
 ## 原版真帧里同一个 "0" 在三种鼠标状态下是**三个不同的颜色**（两屏都能量到，见
-## `docs/06` §57 / `docs/16` §62）：
+## `docs/06-verification.md` (6-57) / `docs/16` §62）：
 ##
 ## | 状态 | 原版真帧 | 归一化 | Godot 默认主题 `Button/font_*`（4.7.2 实测） |
 ## |---|---|---|---|

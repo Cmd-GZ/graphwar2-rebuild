@@ -5,7 +5,7 @@
 //! 原版的函数输入框是 `godot::LineEdit` 的 **Rust 子类**（gdext：`ILineEdit` +
 //! `GodotClass` + `ImplementsGodotApi` + `ImplementsGodotVirtual`），**不是** `.tscn`
 //! 里的 LineEdit 节点：它下面没有 `LineEdit` / `TextEdit` 子节点
-//! （`docs/06-verification.md` §15.3 的运行时观测），文字状态在 Rust 侧。
+//! （`docs/06-verification.md` (6-15.3) 的运行时观测），文字状态在 Rust 侧。
 //! `ready` 将根 Window 的尺寸信号和输入框自身的两条文本信号接回本类方法，见 [`SIGNAL_WIRING`]。
 //!
 //! # 地址约定
@@ -1049,7 +1049,7 @@ call(\"force_update_cb\")、引用 src/graphwar_game_client.rs:152 的借用位�
 // `#[godot_api]` 属性，不是手写 fn（`tools/function_coverage.py` 的 R3 判法）。本仓把每条
 // **机器函数**落成一个 fn：文档给该机器函数的 FDE / `panic::Location` / `.data` 静态槽 /
 // 重定位槽 / 调用链，函数体复述它的**可观测动作**（遍历登记表 / 依次调用胶水）。
-// 台账：`fixtures/f3_rest_anchors.tsv`；审计：`docs/06` §122。
+// 台账：`fixtures/f3_rest_anchors.tsv`；审计：`docs/06-verification.md` (6-122)。
 //
 // ## `__registration_storage::STORAGE`（arm64 每类一份 56 B）
 //
@@ -1798,7 +1798,7 @@ mod node_class {
 //!
 //! 原版 `GraphwarFunctionInput` 是 **`LineEdit` 的 Rust 子类**（`ILineEdit` + `GodotClass` +
 //! `ImplementsGodotApi` + `ImplementsGodotVirtual`）：**它不是 `.tscn` 里的 LineEdit 节点**，
-//! 它自己就是输入框，文字状态在 Rust 侧（`docs/06-verification.md` §15.3 的运行时观测）。
+//! 它自己就是输入框，文字状态在 Rust 侧（`docs/06-verification.md` (6-15.3) 的运行时观测）。
 //! `src/graphwar_function_input.rs` 已经把那 17 个函数里**可归属**的部分复原出来了 ——
 //! 尤其是"输入框只做 `text.replace(' ',"")`"这一条 —— 但它按约定**不碰引擎**。
 //! 本文件是那一层的薄壳：

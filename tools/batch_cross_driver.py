@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`examples/batch_cross_probe` 的**并行外壳**（`docs/06-verification.md` §34，`dispatch/55` §1.B）。
+"""`examples/batch_cross_probe` 的**并行外壳**（`docs/06-verification.md` (6-34)，`dispatch/55` §1.B）。
 
 为什么要有它：判"串发"要把 **每个 (replay, 批, 发)** 都独立跑一遍采样器，再拿每一发的
 回放停点去撞**同一批所有发**的点列。一次 `--all` 串行就能出结果（这批语料约 1 s），

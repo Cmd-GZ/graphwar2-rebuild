@@ -11,7 +11,7 @@
 探针仍是 `tools/frida_point_array.js` 那一套（`--triple` = 66 号的三样：token 列表 /
 `pts[n-1]` / `EffectInfo`）。**不需要加新钩子**：`tok_suffix`（`0x3c5f70`）本来就同时记了
 ① 它**吃到的那 16 字节 `&Point`**（`x0`/`y0` 原文）② 它印出来的串（`text`/`hex`）
-③ `ret` = 返回地址（⇒ 是**哪一个**调用点：`0x3c5da0` 还是 `0x4f28ac`，见 docs/06 §42）。
+③ `ret` = 返回地址（⇒ 是**哪一个**调用点：`0x3c5da0` 还是 `0x4f28ac`，见 docs/06-verification.md (6-42)）。
 
 步骤语法（逗号或换行分隔；`#` 到行尾是注释）：
 
@@ -125,7 +125,7 @@ def print_msg(p):
 
 
 def win_ids(display):
-    """列**所有**名字像 Graphwar 的窗口 id（`docs/06` §42 的教训：`tail -1` 可能拿到陈旧窗口）。"""
+    """列**所有**名字像 Graphwar 的窗口 id（`docs/06-verification.md` (6-42) 的教训：`tail -1` 可能拿到陈旧窗口）。"""
     try:
         out = subprocess.run(['xdotool', 'search', '--name', 'Graphwar'],
                              env=dict(os.environ, DISPLAY=display),

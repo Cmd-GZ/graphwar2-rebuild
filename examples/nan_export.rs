@@ -1,4 +1,4 @@
-//! **`corrected_function` 含 NaN 的批**的全语料导出器（`docs/06-verification.md` §38，`dispatch/64`）。
+//! **`corrected_function` 含 NaN 的批**的全语料导出器（`docs/06-verification.md` (6-38)，`dispatch/64`）。
 //!
 //! ```text
 //! cargo run --release --offline --example nan_export -- --dir <快照> --json out.jsonl
@@ -17,7 +17,7 @@
 //! | `ours_tz` | **反事实**：只把 `x0` 按幅值挪 1 ulp（向零，= `to_bits()-1`）后算出的同一串 |
 //! | `c_tz` | 反事实的修正常数 |
 //!
-//! `ours_tz` 是**实验臂，不是实现**：`src/` 里的规则一个字都没改（`docs/06` §38；
+//! `ours_tz` 是**实验臂，不是实现**：`src/` 里的规则一个字都没改（`docs/06-verification.md` (6-38)；
 //! 归档 `155-round-log` §42.4 已把"统一挪 1 ulp"这条补丁否掉）。放在这里是为了让
 //! `tools/nan_batches.py` 能用**同一批输入**把两条规则并排摆出来比。
 //!
@@ -34,7 +34,7 @@ fn jstr(s: &str) -> String {
     gw2_rebuild::_scaffold::replaydiff::wire::quote(s)
 }
 
-/// 按**幅值**挪 1 ulp 向零（= 位模式减一，两个符号同义）。`docs/06` §38 的唯一实验臂。
+/// 按**幅值**挪 1 ulp 向零（= 位模式减一，两个符号同义）。`docs/06-verification.md` (6-38) 的唯一实验臂。
 fn toward_zero_1ulp(x: f64) -> f64 {
     if x == 0.0 || !x.is_finite() {
         return x;
@@ -92,7 +92,7 @@ fn main() {
         let mut mode = mode_of(&inputs.room.function_mode);
         let mut cursor = 0usize;
         for (idx, b) in bs.iter().enumerate() {
-            // 模式时刻表：与本批之前出现的 `FunctionModeInfo` 同步（`docs/06` §39）
+            // 模式时刻表：与本批之前出现的 `FunctionModeInfo` 同步（`docs/06-verification.md` (6-39)）
             for m in &replay.msgs[cursor..b.start] {
                 if m.kind == "FunctionModeInfo" {
                     if let Some(s) = m.get_str("function_mode") {
@@ -114,7 +114,7 @@ fn main() {
                 .collect();
             // 回放自己的 `end_x` 与爆炸点：按**出现顺序**配对（NaN 那几批全是单发，顺序即身份）。
             // 用途：验证"`c` 是 NaN ⇒ 弹道退化成一个点（`end_x == start_x`、爆炸点 == 射手位置）"
-            // 这条行为在原版里是否成立（`docs/06` §38.5）。
+            // 这条行为在原版里是否成立（`docs/06-verification.md` (6-38.5)）。
             let obs_endx: Vec<Option<f64>> = replay.msgs[b.start..=b.end]
                 .iter()
                 .filter(|m| m.kind == "FunctionPoints")

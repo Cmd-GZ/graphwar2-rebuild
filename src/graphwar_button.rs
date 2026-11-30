@@ -1181,7 +1181,7 @@ fn panic_text(payload: &Box<dyn std::any::Any + Send>) -> String {
 // `#[godot_api]` 属性，不是手写 fn（`tools/function_coverage.py` 的 R3 判法）。本仓把每条
 // **机器函数**落成一个 fn：文档给该机器函数的 FDE / `panic::Location` / `.data` 静态槽 /
 // 重定位槽 / 调用链，函数体复述它的**可观测动作**（遍历登记表 / 依次调用胶水）。
-// 台账：`fixtures/f3_rest_anchors.tsv`；审计：`docs/06` §122。
+// 台账：`fixtures/f3_rest_anchors.tsv`；审计：`docs/06-verification.md` (6-122)。
 //
 // ## `__registration_storage::STORAGE`（arm64 每类一份 56 B）
 //

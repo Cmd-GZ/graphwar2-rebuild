@@ -78,7 +78,7 @@ fn main() {
         if batches.is_empty() {
             continue;
         }
-        // 批前最后一个 FunctionModeInfo 决定这一批的模式（`docs/06` §34.2：开火时现读）
+        // 批前最后一个 FunctionModeInfo 决定这一批的模式（`docs/06-verification.md` (6-34.2)：开火时现读）
         let mut mode_now = Mode::Normal;
         let mut cursor = 0usize;
         let mut obstacles: Vec<(f64, f64, f64)> = Vec::new();

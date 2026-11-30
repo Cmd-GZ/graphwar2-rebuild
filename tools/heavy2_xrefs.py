@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""heavy2_xrefs.py —— 全 `.text` 的 **rip 相对数据引用** 索引（T115，`docs/06` §162 用）。
+"""heavy2_xrefs.py —— 全 `.text` 的 **rip 相对数据引用** 索引（T115，`docs/06-verification.md` (6-162) 用）。
 
 为什么自己写：`tools/const_xrefs.py` 依赖上游 `analysis/` 布局（`ROOT/analysis/elf.py` + 三个 pkl），
 本机的 checkout 布局是 `.reference/analysis-repo/`，直接跑会 `ModuleNotFoundError`；
@@ -8,7 +8,7 @@
 
 正对照（必须过关，否则索引不可信）：
   * `0x19f6d0`（f64 `0.5`）应命中 `0x51d958` / `0x51dcf7` / `0x51e20b`（在 `0x51d080` 里，本轮手读出来的）；
-  * `0x9bac98`（采样器槽）应命中 `0x3c30c1`（`docs/06` §47 已登记）；
+  * `0x9bac98`（采样器槽）应命中 `0x3c30c1`（`docs/06-verification.md` (6-47) 已登记）；
   * `0x9bacb0`（结算函数槽）应命中 `0x51a9a1`（`docs/147` §4.1 已登记）。
 
 ⚠️ 线性顺扫全 `.text` 会在内联数据处跑偏，所以索引是**充分不必要**的：命中即可信，
@@ -68,10 +68,10 @@ def load(cache=CACHE):
 
 SELF_TEST = [
     # (数据地址, 期望命中的指令地址, 说明)
-    (0x19f6d0, 0x51d958, "f64 0.5（docs/06 §162 本轮手读）"),
+    (0x19f6d0, 0x51d958, "f64 0.5（docs/06-verification.md (6-162) 本轮手读）"),
     (0x19f6d0, 0x51dcf7, "f64 0.5 第二处"),
     (0x19f6d0, 0x51e20b, "f64 0.5 第三处"),
-    (0x9bac98, 0x3c30c1, "采样器槽 -> 0x3c2530（docs/06 §47）"),
+    (0x9bac98, 0x3c30c1, "采样器槽 -> 0x3c2530（docs/06-verification.md (6-47)）"),
     (0x9bacb0, 0x51a9a1, "结算槽 -> 0x3c2bc0（docs/147 §4.1）"),
     (0x19f110, 0x3e2d1e, "f64 0.01 客户端预览步长（docs/05 §1 写 @0x3e2d35，实测 rip 引用在 0x3e2d1e，差 0x17）"),
     (0x19c000, None, "占位：不检查"),

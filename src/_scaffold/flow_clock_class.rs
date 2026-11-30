@@ -1,6 +1,6 @@
 //! **不是原版的东西**：把三处"时序/握手时序"的真值接给 GDScript（本文件是外壳，不是复原物）。
 //!
-//! # 为什么会有这一份（T99 / `docs/06` §144）
+//! # 为什么会有这一份（T99 / `docs/06-verification.md` (6-144)）
 //!
 //! `client/src/screens/play_screen.gd` 与 `client/src/net/session.gd` 里有三段**时序逻辑**
 //! 在原版 Rust 侧本来就有复原实现，却在 `.gd` 里又写了一遍（同一规则两个真相源）：
@@ -24,7 +24,7 @@
 //! 我们这边因为拿不到原版的 `GraphwarGameClient`/`GraphwarRemoteEventHandler` 函数边界
 //! （`docs/02` §17 的待拆表），只能在 `.gd` ↔ Rust 之间放一个取值/判据出口。
 //!
-//! # 一台时钟（T104 / `docs/06` §150 第③条：把 §144.6 #3 的遗留收掉）
+//! # 一台时钟（T104 / `docs/06-verification.md` (6-150) 第③条：把 6-144.6 #3 的遗留收掉）
 //!
 //! 原版**只有一台** `GraphwarTickHandler`（平面通过它取 `get_fractional_tick`；同名 tick 计数
 //! 又驱动 `TickRequest` 的 `%60` 判据）。T99 时我方是**两台同源时钟**：平面那台
@@ -120,7 +120,7 @@ impl GwFlowClock {
 
     /// **联机倒计时的换算**：`end_of_turn_tick − now_tick` 的剩余**整秒**；`-1` = 没有截止。
     ///
-    /// 判据出处（**逐位**，`docs/06` §150 P4-1）—— 播放屏那台 `process`（宿主 `0x3dcbb0`）里：
+    /// 判据出处（**逐位**，`docs/06-verification.md` (6-150) P4-1）—— 播放屏那台 `process`（宿主 `0x3dcbb0`）里：
     ///
     /// ```text
     /// 0x3dccd6  mov  ebx, dword ptr [r15+0x58]  ; now_tick = GraphwarTickHandler.current_tick
@@ -217,7 +217,7 @@ fn new_connection_request_json() -> String {
 
 /// **联机倒计时**：`end_of_turn_tick − now_tick` 折成整秒（`None` = 这一档没有截止）。
 ///
-/// 逐位对应的指令（`docs/06` §150 P4-1，宿主 `0x3dcbb0`）：
+/// 逐位对应的指令（`docs/06-verification.md` (6-150) P4-1，宿主 `0x3dcbb0`）：
 ///
 /// ```text
 /// 0x3dcd47  sub edx, ebx / 0x3dcd49 cmovb edx,0   ; saturating_sub（借位夹 0）
@@ -246,7 +246,7 @@ fn wire_kind(line: &str) -> Option<&str> {
 mod tests {
     use super::*;
 
-    /// **联机倒计时的轴**（`docs/06` §150 P4-4）：`(end − now) / 60`，**截断**、下溢夹 0。
+    /// **联机倒计时的轴**（`docs/06-verification.md` (6-150) P4-4）：`(end − now) / 60`，**截断**、下溢夹 0。
     ///
     /// 真值来自 `0x3dcd47`–`0x3dcd55`（`sub edx,ebx` / `cmovb edx,0` / `/60` 幻数
     /// `0x88888889 >> 0x25`）。这些断言钉住**边界**（到点 = `00:00` 而不是负数）与

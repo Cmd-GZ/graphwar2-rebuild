@@ -1,4 +1,4 @@
-//! **打印-回代链**的逐发放大量化（`docs/06-verification.md` §34，`dispatch/56`）。
+//! **打印-回代链**的逐发放大量化（`docs/06-verification.md` (6-34)，`dispatch/56`）。
 //!
 //! 这条链是：
 //!
@@ -64,7 +64,7 @@ fn jbits(v: f64) -> String {
 /// 与 `src/game.rs::balanced_texts` **同一套规则**的副本（那个函数是 `pub(crate)`）。
 ///
 /// 两个串的差别只在"多出来的 `)`"：真值发出去的串只补不删，采样串把无主的 `)` 去掉
-/// （`docs/06` §29）。`counter` 记下本文本被删掉的 `)` 个数，归因时用得上。
+/// （`docs/06-verification.md` (6-29)）。`counter` 记下本文本被删掉的 `)` 个数，归因时用得上。
 fn balanced_texts(text: &str) -> (String, String, usize) {
     let mut depth = 0i64;
     let mut stripped = String::with_capacity(text.len());

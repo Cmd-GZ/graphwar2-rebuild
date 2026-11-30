@@ -19,7 +19,7 @@
     # ④ 追一个栈槽的"最后一次写"链：谁写了 `[rsp+0xf0]`（16 字节点缓存）
     ../.venv/bin/python tools/effect_info_pos.py SO slot 0x472865 0xf0 16
 
-判别式怎么认（Rust `enum` 变体标记，见 docs/06 §28.1）：
+判别式怎么认（Rust `enum` 变体标记，见 docs/06-verification.md (6-28.1)）：
     变体 v 的记录开头 = 0x8000000000000000 | v；编译器通常写成
     `movabs rax,0x7fffffffffffffff` + `add rax, v+1`（本脚本按这个算 v），
     或 `movabs r8,0x8000000000000000` + `lea rax,[r8+v]`。

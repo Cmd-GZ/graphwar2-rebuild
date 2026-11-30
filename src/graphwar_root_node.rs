@@ -1003,7 +1003,7 @@ pub fn apply_show_screen<H: ScreenHost + ?Sized>(
 // `check_save_level` = `0x3afcf0` ↔ `graphwar_root_node.rs:656`、
 // `request_permissions_result` = `0x3b4ec0` ↔ `:861`）。本轮之前**只有地址、没有函数体**
 // （`fixtures/function_coverage.tsv` 判 F3 `register-only` / `named-miss`）。
-// 逐条反汇编、判决与门槛读数见 `docs/06` §120；台账见 `fixtures/f3_heavy_anchors.tsv`。
+// 逐条反汇编、判决与门槛读数见 `docs/06-verification.md` (6-120)；台账见 `fixtures/f3_heavy_anchors.tsv`。
 //
 // 落码口径：本文件**不调 Godot**（见文件头「本文件不做什么」），所以这里落的是
 // **纯逻辑 + 显式输入**：原版从 `self` 的固定偏移读字段、从 `Rc<RefCell<_>>` 里取对象，
@@ -1126,7 +1126,7 @@ pub struct PermissionsResult {
 //    1596 字节**）—— 2026-11-28（T97）按指令落码
 // ---------------------------------------------------------------------------
 //
-// 这是 `docs/06` §123.8 第 2 条挂了两轮的那条「引擎耦合最重」的真缺口：527 台账的
+// 这是 `docs/06-verification.md` (6-123.8) 第 2 条挂了两轮的那条「引擎耦合最重」的真缺口：527 台账的
 // F3 `named-miss`（**全模块唯一 `real-missing`**，`fixtures/gap_rootnode.tsv` 的第 21 行）。
 //
 // ## 身份（观测）
@@ -1174,7 +1174,7 @@ pub struct PermissionsResult {
 //   要逐条做活跃性分析，或者运行时 hook `make_dir_recursive_absolute` 读实参（一次真机即可定案）。
 // * **推断 2**：`Vec<String>` 是「已建过的目录缓存」还是「日志行缓冲」。
 //   支持缓存说：调用者拿返回值去建目录（#把 0x3ea170）；`permissions_result` 明确把
-//   `[+0x16b0]` 当**日志缓冲**（`docs/06` §120）。两者都在用同一字段 ⇒ 本文件按「缓存」建模，
+//   `[+0x16b0]` 当**日志缓冲**（`docs/06-verification.md` (6-120)）。两者都在用同一字段 ⇒ 本文件按「缓存」建模，
 //   **不**声称它同时是日志。缺的证据：`[+0x16b0]` 的其它使用者（`callers` 全扫）。
 // * **推断 3**：#13 的三处 `write!` 中至少一处是把上面拼好的字符串**格式化进**结果，
 //   但具体 `pieces` 内容读不出（`.rodata 0x1a602c` 是**日志记录表**而不是纯 `&str`：它写着
@@ -2699,7 +2699,7 @@ impl GraphwarRootNode {
     /// （FDE `0x3b00d0..0x3b0824`，`0x754` = 1876 字节；Android 同名函数 `0x3a670c`，1596 字节）。
     ///
     /// 这是 527 台账里 `graphwar_root_node.rs` **唯一一条 `real-missing`**
-    /// （`fixtures/gap_rootnode.tsv` 第 21 行；`docs/06` §123.8 第 2 条挂了两轮）。
+    /// （`fixtures/gap_rootnode.tsv` 第 21 行；`docs/06-verification.md` (6-123.8) 第 2 条挂了两轮）。
     ///
     /// # 实参（观测）
     /// 调用者 3 处、全在 `process`（`0x3a5760`）：`0x3a59d8` / `0x3a6ec3` / `0x3a7c2a`。

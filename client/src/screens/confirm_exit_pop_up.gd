@@ -20,7 +20,7 @@ extends GwScreen
 ##
 ## 两个按钮是**原生 `GraphwarButton`**，`input_text = cancel_exit_play` / `exit_play`，
 ## 由 `client/src/main.gd::_instantiate_screens()` 的 `GwButton.bind_native()` 接到 `App.command`。
-## 本文件**不再造任何节点**（手抄树 + 4 个骨架小工具已删，docs/06 §97），也没有别的控制器逻辑：
+## 本文件**不再造任何节点**（手抄树 + 4 个骨架小工具已删，docs/06-verification.md (6-97)），也没有别的控制器逻辑：
 ## 「点哪颗弹框」属于**对局屏**（`input_text = confirm_exit_play`，见 `play_screen.gd`）。
 ##
 ## 观测（`docs/92` §4.11）：对局里 `ClipButton` 单击**不弹**框，`LongPressButton` 单击**弹**框

@@ -2,7 +2,7 @@
 //! 接成 GDExtension 类 `GwAudioControl`，让 `client/src/audio/gw_audio.gd` 只留
 //! "加载资源 / 建 player / 推 generator 缓冲 / 调 `AudioServer`"。
 //!
-//! # 为什么会有这一份（T58 / `docs/06` §90 的 C 档第 2 段）
+//! # 为什么会有这一份（T58 / `docs/06-verification.md` (6-90) 的 C 档第 2 段）
 //!
 //! `client/src/audio/gw_audio.gd`（改前 400 行）里有四类**规则**在 Rust 侧早有逐位复原：
 //!

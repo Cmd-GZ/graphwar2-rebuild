@@ -30,7 +30,7 @@
   `R_*_GLOB_DAT`·`JUMP_SLOT` → `.dynsym` 名，`.plt` 条目同理）/ 小立即数集 + FDE 尺寸比 + 直接被调者数。
   **不含任何符号名**（Android 的名字只当答案，不当特征）。
 
-三条轴各自都有可量化的正对照（`control` 子命令），见 `docs/06` §136。
+三条轴各自都有可量化的正对照（`control` 子命令），见 `docs/06-verification.md` (6-136)。
 
 ## 用法
 
@@ -573,7 +573,7 @@ def addr_of(s):
 def load_targets():
     """→ (527 全集, 179 无名, 331 具名 addr→(module,type,method))。
 
-    ⚠️ **v1/v2 合并规则（2026-11-27 T92，`docs/06` §139）**：`name_to_addr.tsv`（v1，`name_bridge.py`
+    ⚠️ **v1/v2 合并规则（2026-11-27 T92，`docs/06-verification.md` (6-139)）**：`name_to_addr.tsv`（v1，`name_bridge.py`
     的产物）**只在 v2 没有落地该地址时**才参与 `allnames`。理由见下面 v1 循环处的注释。
     """
     boundary = set()
@@ -605,7 +605,7 @@ def load_targets():
         named[a] = dict(module=rs[0]["module"], type=rs[0]["type"], method=rs[0]["method"],
                         src="name_to_addr_v2")
     _, na = load_tsv(os.path.join(ROOT, "fixtures/name_to_addr.tsv"))
-    # ⚠️ **v2 已落地的地址忽略 v1**（2026-11-27 T92，`docs/06` §139 ①；T89 在 §138.4 / §138.9-2 的建议）。
+    # ⚠️ **v2 已落地的地址忽略 v1**（2026-11-27 T92，`docs/06-verification.md` (6-139) ①；T89 在 6-138.4 / 6-138.9-2 的建议）。
     #
     # 为什么：v2 经 T89 的同址裁决后是「**一个地址只有一条 `role=outer` 身份**」，该身份由
     # android 2.0.60 / win 2.0.60 / win early2026 三份参照构建的 **size 得票** 选出（§138.1），
@@ -1070,7 +1070,7 @@ def dup_name_addrs(allnames):
 
 
 def conflict_self_check():
-    """B 区「0 条」的正/负对照（2026-11-27 T92 加，`docs/06` §139 ①）。
+    """B 区「0 条」的正/负对照（2026-11-27 T92 加，`docs/06-verification.md` (6-139) ①）。
 
     * 负对照：真实夹具上 `dup_name_addrs()` 必须是 **0 条**（v2 内部已由 T89 裁决成一地址一身份；
       v1 只在 v2 未落地的 19 个地址上并入 ⇒ 跨表假冲突消失）。

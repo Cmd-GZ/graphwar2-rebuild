@@ -84,7 +84,7 @@ impl Sel {
 /// 修正常数印成几位（H3）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CPrec {
-    /// 现行：`{:.3}`（`docs/06` §25：采样器吃的就是印出来的三位小数）
+    /// 现行：`{:.3}`（`docs/06-verification.md` (6-25)：采样器吃的就是印出来的三位小数）
     Three,
     /// 全精度：`{:.17}`（定点，任何值都能被 `lex` 吃回去）
     Full,
@@ -404,7 +404,7 @@ fn suffix(c: f64, prec: CPrec) -> String {
     }
 }
 
-/// 采样器吃的那一串（`Mode::Ode` 局 = 原文，不加常数、也不补括号 —— `docs/06` §29）。
+/// 采样器吃的那一串（`Mode::Ode` 局 = 原文，不加常数、也不补括号 —— `docs/06-verification.md` (6-29)）。
 fn sampled_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode, prec: CPrec) -> String {
     if mode == Mode::Ode {
         return text.to_string();
@@ -486,7 +486,7 @@ fn interp_to_boundary(p: (f64, f64), q: (f64, f64)) -> (f64, f64) {
     (p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1))
 }
 
-/// 一次采样的"停在哪儿"：真值里的 `pts` 是**被障碍截断之后**那块缓冲（`docs/06` §29.4：
+/// 一次采样的"停在哪儿"：真值里的 `pts` 是**被障碍截断之后**那块缓冲（`docs/06-verification.md` (6-29.4)：
 /// 5098 → 1528、`pos = pts[1527]`），所以 `pts[len-1]` 指的是**停点**那一格，
 /// 不是整条采样的最后一格。这一层把三种停法统一成"数组 + 停点下标"。
 struct StopSel {
@@ -899,7 +899,7 @@ fn patch_fields(
             }
         }
 
-        // ③ `QueueDestroyObstacle`：真值里挖洞点 = 爆炸点（`docs/06` §24：503/503 逐位），
+        // ③ `QueueDestroyObstacle`：真值里挖洞点 = 爆炸点（`docs/06-verification.md` (6-24)：503/503 逐位），
         //    所以挪了 pos 就必须把挖洞点一起挪过去，否则这条报文自己跟自己矛盾。
         let holes: Vec<Option<(f64, f64)>> = (0..shots.len())
             .map(|i| {
@@ -1048,7 +1048,7 @@ fn main() {
                     continue;
                 }
                 n_shots += b.shots.len();
-                // 模式在**开火那一刻**读（`docs/06` §33）：只看批之前最后一个 `FunctionModeInfo`
+                // 模式在**开火那一刻**读（`docs/06-verification.md` (6-33)）：只看批之前最后一个 `FunctionModeInfo`
                 let mut ode = false;
                 for m in &replay.msgs[..b.start] {
                     if m.kind == "FunctionModeInfo" {

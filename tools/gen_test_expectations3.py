@@ -15,7 +15,7 @@
    所以`P/*` 与 `M/*` 的期望值只钉「tag 序列 + CONST 的 value 位型」，不钉算子的 value
    （与 `fixtures/bit_exact_inputs.txt` 里算子 value 恒 0 的写法一致）。
 2. **`TurnLimitInfo` 的真帧文本是「回放记录的 event 对象 → 紧凑 JSON」重建**（线上负载抓不到它，
-   见 `docs/06` §110.5：T53 是在解压后的回放里扫到的 21 帧）。这一行的档位是
+   见 `docs/06-verification.md` (6-110.5)：T53 是在解压后的回放里扫到的 21 帧）。这一行的档位是
    `观测（回放记录）`，不是「线上负载字节」。
 
 用法：
@@ -151,7 +151,7 @@ def build_live_section(rows):
         fs = per[k]
         if not fs:
             add("P/%s" % k, "frames", 0, SRC,
-                "换不了：1717 帧 0 帧（docs/06 §110.6 的缺触发条件）")
+                "换不了：1717 帧 0 帧（docs/06-verification.md (6-110.6) 的缺触发条件）")
             continue
         payloads = [bytes.fromhex(f["hex"]) for f in fs]
         blob = b"".join(payloads)
@@ -272,7 +272,7 @@ class Corpus:
             elif k in ("EntityRemoved", "RemoveTeam"):
                 # 实体**离开生命表**：实战里对战局的收场大量走这条路（不是 `LifeInfo{alive:false}`）。
                 # 实测踩过：只认 LifeInfo 时 217 个终局里有 33 个「双方都还有活人」，
-                # 补上 EntityRemoved/RemoveTeam 后降到 0（见 docs/06 §112）。
+                # 补上 EntityRemoved/RemoveTeam 后降到 0（见 docs/06-verification.md (6-112)）。
                 eid = body.get("entity_id")
                 if eid is not None:
                     alive[eid] = False
@@ -406,7 +406,7 @@ def build_corpus_section(c, rows):
 #
 # ⇒ 真值一律 = 把**这份 token 序列**直接喂 `PolishNotationConverter::reorder_recursive 0x4f5450`。
 # ⚠️ 不要改成喂 `0x4ed670` 解析器：那是「文本 → 前缀」，中间还夹着一趟分词，
-#    而测试的输入是**已经分好词的中缀 token**（口径不同，见 `docs/06` §112.4）。
+#    而测试的输入是**已经分好词的中缀 token**（口径不同，见 `docs/06-verification.md` (6-112.4)）。
 REORDER_CASES = [
     ("M01", "empty_input_stays_empty", []),
     ("M02", "single_atom_passes_through", [(0, 0.0)]),

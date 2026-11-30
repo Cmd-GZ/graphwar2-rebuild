@@ -2,7 +2,7 @@
 """posy_batches.py —— 一份回放里**每一发**：真二进制算出来的末点 vs 报文里记的 `pos_*`。
 
 `EffectInfo.pos_*` 的写入指令只有一条 16 字节 `movdqu`（`0x4729a0` / `0x472e14`，见
-`tools/effect_info_pos.py` 与 `docs/06` §35），源就是点数组的 `pts[len-1]`。所以比
+`tools/effect_info_pos.py` 与 `docs/06-verification.md` (6-35)），源就是点数组的 `pts[len-1]`。所以比
 "真二进制末点 vs 报文 pos" 就等于比"数组末点 vs 报文"。
 
 每发做四件事：

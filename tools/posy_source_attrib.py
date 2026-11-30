@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """爆炸点 `pos_y` 的**来源判别**：它在点位表（网络写入）上，还是在客户端点数组上？
 
-对应任务书 `dispatch/26-pos-y-from-network.md`、`docs/06-verification.md` §36。
+对应任务书 `dispatch/26-pos-y-from-network.md`、`docs/06-verification.md` (6-36)。
 
 ## 这个脚本判什么
 
-`EffectInfo`(tag 44) 有且只有 2 个生产者（`docs/06` §31.3）：
+`EffectInfo`(tag 44) 有且只有 2 个生产者（`docs/06-verification.md` (6-31.3)）：
 
 | 站点 | `pos` 来源 | `effect_type` |
 |---|---|---|
@@ -15,7 +15,7 @@
 `EffectType` 的 0 = `ExplosionEffect`（`docs/07` §5.2，x86 `VARIANTS` + arm64 `visit_str` 双证）。
 
 而**点位表**的写侧只有两处：`LevelGenerator::place_entity` 与
-`RemoteEventHandler::handle_server_remote_event`（`docs/06` §33.4）——**后者是线上入口**。
+`RemoteEventHandler::handle_server_remote_event`（`docs/06-verification.md` (6-33.4)）——**后者是线上入口**。
 ⇒ 如果爆炸点的坐标真的走了"服务端下发"这条路，它就必须落在点位表上。
 
 **判据（载荷级，不依赖任何反汇编）**：报文里的 `(pos_x, pos_y)` 是否**逐位等于**

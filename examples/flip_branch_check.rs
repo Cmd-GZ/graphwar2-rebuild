@@ -16,7 +16,7 @@
 //! | `calculate(…, flip = 取反, mode)` | **不同**（正对照：证明 `edx` 这个标志真的在起作用，不是我读错了寄存器） |
 //!
 //! 另外对 `Mode::Normal`（`func=0`）的发，采样器 token 流**最后一个** token 是修正常数
-//! （`docs/06` §27.0 ④：`Normal` 有尾随常数、`Ode` 没有）。于是还能逐位回答
+//! （`docs/06-verification.md` (6-27.0) ④：`Normal` 有尾随常数、`Ode` 没有）。于是还能逐位回答
 //! **修正量的取号**：`c = y0 − f(flip ? −x0 : x0)`，把 `flip` 分别取真机值与取反值各算一遍，
 //! 看哪一个**逐位等于**那个尾随常数。
 //!
@@ -251,7 +251,7 @@ fn main() {
             } else {
                 t.dir_mismatch += 1;
             }
-            // `Mode::Normal`：修正常数在 token 流的**两头**（本轮实测的排布，见 docs/06 §31.4）：
+            // `Mode::Normal`：修正常数在 token 流的**两头**（本轮实测的排布，见 docs/06-verification.md (6-31.4)）：
             //   `[Add|Sub] f_tokens… Const(|c|)` —— 第一个 token 是取号用的运算符（Sub ⇒ c<0），
             //   最后一个 token 是 `|c|`，中间是函数本身。于是可以逐位比
             //   `c = y0 − f(flip ? −x0 : x0)` 在 `flip` 取真机值 / 取反值下哪一个对。
@@ -271,7 +271,7 @@ fn main() {
                 let head = &c.tokens[1..c.tokens.len() - 1];
                 let k = correction(head, c.x0, c.y0, c.flip != 0);
                 let k2 = correction(head, c.x0, c.y0, c.flip == 0);
-                // ★ 真机 token 流里的那个常数有两种精度（本轮实测，见 docs/06 §31.4）：
+                // ★ 真机 token 流里的那个常数有两种精度（本轮实测，见 docs/06-verification.md (6-31.4)）：
                 //   · 进化器评的候选（`step = 0.5`）：**全精度** `c`，逐位相等；
                 //   · 真正打出去的那一发（`step = 0.01`）：`c` 先被 `correction_text` 印成
                 //     **3 位小数**再 parse 回来（`src/game.rs` 的"印出来的文本再 parse"），

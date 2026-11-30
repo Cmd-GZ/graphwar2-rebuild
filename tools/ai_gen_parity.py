@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """C3 对拍：**同一个 ChaCha key 下**，我方 AI 进化器的生成/补齐/变异/工厂 与真二进制逐 token 相同吗？
 
-背景（`docs/06` §73.4、`docs/13` §26.4）：T23 已证明
+背景（`docs/06-verification.md` (6-73.4)、`docs/13` §26.4）：T23 已证明
 
 * 真二进制的 RNG 状态 `+0x120` 是 ChaCha 的 key，写进去就能把随机流**钉死**；
 * 注入后二进制生成的输出块与我方 `ChaCha12`（`rand_chacha` 布局、12 轮）**逐位相同**；

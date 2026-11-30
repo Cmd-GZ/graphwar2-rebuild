@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""爆炸点 `pos` 与 `end_x` 的对齐归因（`docs/06-verification.md` §39 那张表）。
+"""爆炸点 `pos` 与 `end_x` 的对齐归因（`docs/06-verification.md` (6-39) 那张表）。
 
 为什么要有它：`Y`（爆炸点 y 末位差）长年被当成**一个**机制，而实际要按
 「这条弹道的 y 是怎么来的」先二分 —— `Normal` 局 `y = f(x)`，`DiffEq` 局 `y` 来自 RK4

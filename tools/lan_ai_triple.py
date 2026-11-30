@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/lan_ai_triple.py —— LAN+AI 局的三样判据（`dispatch/69`，判据同 `docs/06` §40.4）。
+"""tools/lan_ai_triple.py —— LAN+AI 局的三样判据（`dispatch/69`，判据同 `docs/06-verification.md` (6-40.4)）。
 
 输入：`tools/gw2_step_drive.py --triple` 抓下来的**原始 JSONL**。
 输出：① 一份可入库的纯文本样本（`--fixture-out`）② 逐发表（12 条判据）打到 stderr。
@@ -114,7 +114,7 @@ def group_shots(rows):
             continue
         # ② 的那条数组：先按 (ptr, len) 认（= 没被截断）；认不到再按"首点 == 这一发的射手点"认
         #    （被障碍/边界截断时队列里的是**截断后的副本**，指针与长度都与采样器的返回不同，
-        #      `docs/06` §40.6 第 2 条讲的就是这一族）
+        #      `docs/06-verification.md` (6-40.6) 第 2 条讲的就是这一族）
         calc = None
         for c in calcs:
             i = c.get('info') or {}

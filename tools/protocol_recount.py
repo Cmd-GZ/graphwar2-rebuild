@@ -451,7 +451,7 @@ def check_shape(b, mb):
 
 
 def controls(res):
-    """`docs/06` §66.3 的正对照，逐条打印（证明扫描器/判据有效，不是"扫不到"）。"""
+    """`docs/06-verification.md` (6-66.3) 的正对照，逐条打印（证明扫描器/判据有效，不是"扫不到"）。"""
     b, mb, mc = res["bin"], res["mb"], res["mc"]
     out = []
     w = out.append
@@ -702,7 +702,7 @@ def main(argv):
     ap.add_argument("--tsv", metavar="PATH", help="写成 TSV")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--controls", action="store_true",
-                    help="把 docs/06 §66.3 的正对照逐条打印（证明扫描器有效）")
+                    help="把 docs/06-verification.md (6-66.3) 的正对照逐条打印（证明扫描器有效）")
     ap.add_argument("--check-shape", action="store_true",
                     help="预注册 §1.1：Serialize 侧 serialize_struct 立即数是否存在（期望 0 命中）")
     a = ap.parse_args(argv[1:])

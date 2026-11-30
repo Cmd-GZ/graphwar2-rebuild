@@ -8,7 +8,7 @@
 //!
 //! | 方法 | 落到的纯逻辑 | 档位 |
 //! |---|---|---|
-//! | `load()` / `advance_dt()` / `advance_ticks()` | [`ReplayDriver`] 的定步累加器 + 泵 | 节奏 **观测**（`docs/06` §44）；界面时序 **我方自定** |
+//! | `load()` / `advance_dt()` / `advance_ticks()` | [`ReplayDriver`] 的定步累加器 + 泵 | 节奏 **观测**（`docs/06-verification.md` (6-44)）；界面时序 **我方自定** |
 //! | `canonical()` / `actors()` / `snapshot()` | [`crate::graphwar_replay_player::ReplayState`]（原版模块） | 局面规则 **推断**（`docs/133` §3/§5 三端对拍） |
 //! | `batches()` | [`crate::_scaffold::replaydiff::split_batches`] | **观测**（401 份冻结语料，`docs/136`） |
 //!
@@ -259,7 +259,7 @@ impl GwReplayDriver {
         // 原版是 `GraphwarPlane::draw` 拿 `fractional_tick` 与 `active_tick` 比
         // （`is_active_function` 要求 `active_tick < tick`）⇒ 只有 tick 走过 active_tick
         // 才开始逐点揭示。载入即暂停时 tick 还在 active_tick 之前 ⇒ **一条都不画**
-        // （`docs/06` §55.3 第 3 条：真帧上载入态没有弹道，而两发 `FunctionPoints` 都已录在案）。
+        // （`docs/06-verification.md` (6-55.3) 第 3 条：真帧上载入态没有弹道，而两发 `FunctionPoints` 都已录在案）。
         d.set("active_tick", st.active_tick.unwrap_or(-1));
         d.set("effects", st.effects.len() as i64);
         d.set("canonical", &GString::from(drv.canonical().as_str()));

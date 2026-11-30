@@ -63,14 +63,14 @@ func _initialize() -> void:
 	var default_mode: int = int(inst.get("axis_mode"))
 	ok(default_mode == 0, "axis_mode 默认值 = 0（NoAxis；我方选择，非二进制证据）")
 	inst.set("axis_mode", 3)
-	# T50（`docs/06` §100）：**契约断言，不含语义** —— 只证明 `@export` 属性真的接到了
+	# T50（`docs/06-verification.md` (6-100)）：**契约断言，不含语义** —— 只证明 `@export` 属性真的接到了
 	# Rust 字段（setter/getter 转发），不证明这个值在游戏里被用对。同组的语义断言在下一行/本节后段。
 	ok(int(inst.get("axis_mode")) == 3, "set/get axis_mode=3 往返一致（契约断言）")
 	ok(int(inst.call("get_axis_mode")) == 3, "get_axis_mode() 与属性读一致")
 
 	# 3) 两条"数线"路径全对拍：图元枚举（axis_primitives）vs 闭式公式（line_count）。
 	#    期望值 0 / 2 / 20 / 102 见 docs/16 §21。
-	# ⚠️ T50（`docs/06` §100）：这里原来是
+	# ⚠️ T50（`docs/06-verification.md` (6-100)）：这里原来是
 	#   `ok(by_prims == expected[mode] and by_formula == expected[mode])`
 	# —— 一条断言里同时比"两个我方实现"（枚举 vs 闭式公式），只要两边一起错就全绿。
 	# 现在**拆成两条**，各自只对**冻结真值表**（0/2/20/102 来自 `docs/16` §21 的分支结构：

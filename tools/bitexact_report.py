@@ -168,7 +168,7 @@ def write_diffs(path, res):
     A("# fixtures/bit_exact_sweep_diffs.md —— T13 对拍发现的**真差异**（只报告，未改 `src/`）")
     A("")
     A("> 生成：`../.venv/bin/python tools/bitexact_report.py --work .bitexact_work --write`")
-    A("> 复跑：见 `docs/06-verification.md` §64 与 `fixtures/bit_exact_plan.txt` §D。")
+    A("> 复跑：见 `docs/06-verification.md` (6-64) 与 `fixtures/bit_exact_plan.txt` §D。")
     A("> 红线：本任务**不改** `src/**`（任务书 §4）。下面每条都能被 lead 直接派活修。")
     A("")
     A("## D1  0x4f5450 `PolishNotationConverter::reorder_recursive` —— **无差异**")

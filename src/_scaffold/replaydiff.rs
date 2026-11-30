@@ -1,5 +1,5 @@
 //! 回放**消息级**对拍：把一份回放的消息流喂给我们的实现，逐条比"我方本该发出的
-//! 下一条消息"与回放里的下一条（`docs/06-verification.md` §17.3 第 3 步）。
+//! 下一条消息"与回放里的下一条（`docs/06-verification.md` (6-17.3) 第 3 步）。
 //!
 //! 本模块是**独立**的（不碰 `game.rs` / `graphwar_game_server.rs` / `_scaffold/protocol.rs` / `_scaffold/api.rs`），
 //! 只用它们的公开入口：`game::Match::fire` 产报文、`protocol::emit_*` 定字节、
@@ -423,7 +423,7 @@ pub mod gz {
 
 /// 一份回放里的一行，或我方产出的**一条报文**。
 ///
-/// 关键设计：每个值都留着**原始文本**（`Val::raw`）。`docs/06` §17.4 点名过
+/// 关键设计：每个值都留着**原始文本**（`Val::raw`）。`docs/06-verification.md` (6-17.4) 点名过
 /// "`1.0` 写成 `1`"这类偏差，parse 成 f64 再比就抓不到了。
 pub mod wire {
     #[derive(Debug, Clone, PartialEq)]
@@ -928,7 +928,7 @@ impl Replay {
 
 /// 比对口径。**这是本模块最重要的产出**，每一条都在 `docs/136` §1 有理由。
 ///
-/// 三条轴（`docs/06` §17.1）：状态 / 消息字节及其批内顺序 / 几何。
+/// 三条轴（`docs/06-verification.md` (6-17.1)）：状态 / 消息字节及其批内顺序 / 几何。
 /// 但 §17.2 已经按"结果是否由输入决定"排除了三类，所以口径必须先排除它们，
 /// 否则永远不可能全绿、也就失去意义（这一点写进 `docs/136` §1.3）。
 #[derive(Debug, Clone)]
@@ -950,7 +950,7 @@ pub struct Policy {
 impl Default for Policy {
     fn default() -> Self {
         Policy {
-            // `docs/06` §17.2 B 类：墙钟。证据：`docs/113` §5.2 钉住两份熵后
+            // `docs/06-verification.md` (6-17.2) B 类：墙钟。证据：`docs/113` §5.2 钉住两份熵后
             // 只有 tick 字段不同（`end_of_turn_tick` 3688 vs 3687 等）。
             tick_fields: &[
                 "tick",
@@ -1006,7 +1006,7 @@ impl Policy {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiffClass {
     /// 数值语义相同、**字节不同**（`25` vs `25.0`、`1e-7` vs `0.0000001`）
-    /// —— `docs/06` §17.4 点名的那类偏差。
+    /// —— `docs/06-verification.md` (6-17.4) 点名的那类偏差。
     NumericFormat,
     /// 数值不同（附 `ulp` 与绝对差）。
     NumericValue { ulp: i64, delta: f64 },
@@ -1014,7 +1014,7 @@ pub enum DiffClass {
     Value,
     /// 字段缺失或多余。
     Presence,
-    /// 字段顺序不同（`docs/06` §17.1 的"字段顺序"，serde 结构体顺序）。
+    /// 字段顺序不同（`docs/06-verification.md` (6-17.1) 的"字段顺序"，serde 结构体顺序）。
     FieldOrder,
     /// 批内消息**顺序**不同，但内容（多重集）相同 —— `docs/113` 的 A 类。
     MessageOrder,
@@ -1272,7 +1272,7 @@ impl Inputs {
 ///
 /// 为什么状态要自带而不是每批从回放重建：`Match::mask` 是私有的、且"挖洞"只发生在
 /// `fire` 里（`DESTROY_DELAY_TICKS` 之后才发 `DestroyObstacle`）。自带状态才是
-/// "把输入流喂进我们的实现"（`docs/06` §17.3 第 1 步），重建则等于把答案抄进题目。
+/// "把输入流喂进我们的实现"（`docs/06-verification.md` (6-17.3) 第 1 步），重建则等于把答案抄进题目。
 pub struct Predictor {
     model: Match,
     pub policy: Policy,
@@ -1281,7 +1281,7 @@ pub struct Predictor {
     /// 为什么不是"建模型时读一次"：**模式是可以在局中改的**（`FunctionModeInfo` 是设置广播，
     /// 语料里 125 份回放在同一文件里出现过两种取值）。二进制里写它的是 46 号事件的处理器
     /// （`0x3e2b1b`），读它的是**每次开火**（`0x4717b8`）⇒ 输入流喂到哪一批，
-    /// 开火就该用那一刻的模式（`docs/06` §33.3）。
+    /// 开火就该用那一刻的模式（`docs/06-verification.md` (6-33.3)）。
     mode_schedule: Vec<(usize, crate::graphwar_mode_manager::FunctionMode)>,
     /// 已经喂进模型的表项游标。
     mode_cursor: usize,

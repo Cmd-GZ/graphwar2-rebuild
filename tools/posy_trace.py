@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """posy_trace.py —— 在 unicorn 里把**真采样器写成的那 8 个字节**逐指令录下来。
 
-问题（docs/06 §33 / dispatch/60）：`EffectInfo.pos_y` 装配时是**逐字节拷贝**数组末点
+问题（docs/06-verification.md (6-33) / dispatch/60）：`EffectInfo.pos_y` 装配时是**逐字节拷贝**数组末点
 （`0x4729a0 movdqu [rsp+0x78], xmm0` ← `0x472865 movdqu`），所以回放里那个 `…844`
 必须是**真机数组末点本身**。那就得问：真采样器里，末点的 `y` 是哪条指令算出来的、
 用的是哪个 `x`？

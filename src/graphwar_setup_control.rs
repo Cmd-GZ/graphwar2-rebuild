@@ -245,7 +245,7 @@ pub const TURN_MODE_NAMES: [&str; 2] = ["SequentialTurns", "SimultaneousTurns"];
 
 /// 回合时限档（`TurnTimeButton`，以及 `JoinLevelPopUp` 里同位置的 `TimeModeButton`）。
 ///
-/// # 收敛：本模块**不再定义** `TimeMode`（T78，`docs/06` §120）
+/// # 收敛：本模块**不再定义** `TimeMode`（T78，`docs/06-verification.md` (6-120)）
 ///
 /// 本轮之前这里有**第二份** `TimeMode` 定义（6 变体、**无 `#[repr(u8)]`**、多
 /// `PartialOrd/Ord/Hash`），与规范位置 `crate::graphwar_mode_manager::TimeMode`
@@ -317,7 +317,7 @@ impl TimeMode {
     /// `TimerInf` 线上把 `end_of_turn_tick` 发 `0`）。
     pub const fn duration_secs(self) -> Option<u32> {
         // T78 收敛：这里是**第二份**手写 `match`，已删；真值 = 规范位置的
-        // `TimeMode::seconds`（`docs/06` §120）。
+        // `TimeMode::seconds`（`docs/06-verification.md` (6-120)）。
         self.seconds()
     }
 
@@ -377,7 +377,7 @@ impl TimeMode {
 // 同一个 crate 内给别处定义的类型写 inherent impl 是合法的（不是 trait impl）。
 
 impl AxisMode {
-    // ⚠️ T78（`docs/06` §120）：这里原有的 `pub const ALL: [AxisMode; 4]` **已删**。
+    // ⚠️ T78（`docs/06-verification.md` (6-120)）：这里原有的 `pub const ALL: [AxisMode; 4]` **已删**。
     // 合并前 `AxisMode` 有两份定义（`axis_drawer.rs` + `graphwar_mode_manager.rs`），
     // 而 `ALL` 在两个 `impl` 里各写了一遍；把定义收敛成一个类型后，同名关联常量会
     // `E0592` ⇒ 只留 `axis_drawer.rs` 那份（元素与顺序与本处**逐元素相同**，
@@ -726,7 +726,7 @@ pub enum SetupAction {
 /// `Start` 能不能开始：**两个队都要有人**（自己 + 一个对手）。
 ///
 /// 档位：**观测**（`docs/16` §2.1.5：不加 Bot 直接 ` Start ` 是**静默无操作**；
-/// `docs/06` §14 是同一个观测）。
+/// `docs/06-verification.md` (6-14) 是同一个观测）。
 /// 判据取"两队都非空"是**推断**：缺"每队一人的边界"与"3 人 2:1 算不算"的观测。
 pub fn can_start(entries: &[PlayerEntry]) -> bool {
     entries.iter().any(|e| e.team == Team::One) && entries.iter().any(|e| e.team == Team::Two)
@@ -784,7 +784,7 @@ pub const fn join_level_cancel() -> SetupAction {
 //   * 语义：该函数自己的指令（被调者地址、`.rodata` 字面量 + 长度立即数、字段偏移、分支）。
 //
 // 逐条台账（FDE 范围 / 体量 / 调用者 / Location / 档位）在
-// `fixtures/setup_control_anchors.tsv`；推翻了旧结论的那一条记在 `docs/06` §103.2。
+// `fixtures/setup_control_anchors.tsv`；推翻了旧结论的那一条记在 `docs/06-verification.md` (6-103.2)。
 //
 // ⚠️ **三条名字未定**（`AGENTS.md` §0.1：不许把推断写成结论）：
 //   * `0x4b_d280` —— 体与 `0x4b_d030`（已确认的 `__init::__inner_init`）**逐项同形**，
@@ -809,7 +809,7 @@ pub const FN_UPDATE_RANK: u64 = 0x4c_2140;
 /// ⚠️ 既有常量 [`FN_MODE_PANEL_SYNC`] 也指 `0x4c2b90`，但它把这条叫「模式面板同步」并注明
 /// **推断**成"形状像 `set_button_icon`"。**本轮证伪**：真名 `is_leader_local`，
 /// 返回 **`bool`**（`0x4c2db9 mov bl,1` / `0x4c2e03 xor ebx,ebx` / `0x4c2e15 mov eax,ebx`）。
-/// 见 `docs/06` §103.2 与台账文件头。
+/// 见 `docs/06-verification.md` (6-103.2) 与台账文件头。
 pub const FN_IS_LEADER_LOCAL: u64 = 0x4c_2b90;
 
 /// `GraphwarSetupControl::update_soldiers` —— **x86 `0x4c2ef0`**（FDE `0x4c2ef0..0x4c44a3`，`0x15b3` = **5555 B**）。
@@ -821,7 +821,7 @@ pub const FN_UPDATE_SOLDIERS: u64 = 0x4c_2ef0;
 pub const FN_CONNECT_ENTRY_BUTTONS: u64 = 0x4c_4c20;
 
 // ===========================================================================
-// 1b. **arm64 2.0.60 侧**的三条手写方法（T98 / `docs/06` §144）
+// 1b. **arm64 2.0.60 侧**的三条手写方法（T98 / `docs/06-verification.md` (6-144)）
 // ===========================================================================
 //
 // ⚠️ 口径：上面那一节的地址是 **x86-64 2.0.60**（ELF vaddr）。下面这三条只在
@@ -1583,7 +1583,7 @@ pub trait LockChangeClient {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// T78 收敛的 pin 测试（`docs/06` §120）
+// T78 收敛的 pin 测试（`docs/06-verification.md` (6-120)）
 //
 // 为什么需要这一组：本轮把 `graphwar_setup_control::TimeMode` 的**第二份定义删掉**了
 // （改成 `pub use crate::graphwar_mode_manager::TimeMode;`），并把 4 对手写实现
@@ -1709,7 +1709,7 @@ mod time_mode_convergence_tests {
 }
 
 // ---------------------------------------------------------------------------
-// T78 收敛的 pin 测试 · `AxisMode`（`docs/06` §120，lead 授权动 `src/axis_drawer.rs`）
+// T78 收敛的 pin 测试 · `AxisMode`（`docs/06-verification.md` (6-120)，lead 授权动 `src/axis_drawer.rs`）
 //
 // 本轮把 `axis_drawer.rs` 里那份 `pub enum AxisMode` 删了、改成再导出规范位置的类型，
 // 同时把**本模块**原有的 `pub const ALL: [AxisMode; 4]` 删掉（同类型两个 `ALL` ⇒ E0592）。
@@ -1787,7 +1787,7 @@ mod node_class {
 // `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;`
 // 抬平对外路径 ⇒ `crate::graphwar_setup_control::GraphwarSetupControl` 与原版一致。
 //
-// **只搬位置、一字未改语义**。搬的时候发现两条**前提过时**（只登记，不改行为；见 `docs/06` §111）：
+// **只搬位置、一字未改语义**。搬的时候发现两条**前提过时**（只登记，不改行为；见 `docs/06-verification.md` (6-111)）：
 // 1. `build_stub_children` 的文件头写「`client/` 里没有 GameSetup 这一屏的场景」—— T43 已把
 //    原版 `game_setup.tscn` 装进 `client/scenes/screens/`（节点 `GraphwarSetupControl/RoomName/
 //    RoomNameLineEdit` 由场景提供）⇒ 替身子节点是否还该建 = **待定**（改它会动屏幕像素，不在本轮范围）；
@@ -2808,7 +2808,7 @@ mod f3_landing_tests {
     /// **T98**：`enable_play_chat_button` 的极性 —— arm64 `0x4ca32c eor w1,w19,#1` ⇒ `!enabled`。
     ///
     /// 这条断言能挡住"写成 `set_disabled(enabled)`"的那类镜像错误（本项目的 `update_sprite` 漏 `k`
-    /// 就是同一类 bug，见 `docs/06` §58）。
+    /// 就是同一类 bug，见 `docs/06-verification.md` (6-58)）。
     #[test]
     fn enable_play_chat_button_polarity_is_inverted() {
         assert!(!play_chat_button_disabled(true), "enabled=true ⇒ disabled=false");

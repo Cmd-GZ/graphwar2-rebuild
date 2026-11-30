@@ -200,7 +200,7 @@ pub fn resolve_points_interleaved(
 }
 
 // ===========================================================================
-// 坐标计算：**唯一**一份实现（`docs/06-verification.md` §30）
+// 坐标计算：**唯一**一份实现（`docs/06-verification.md` (6-30)）
 // ===========================================================================
 //
 // 这一节把"函数原文 → 报文里所有坐标"的规则收成**一个入口**：
@@ -221,12 +221,12 @@ pub fn resolve_points_interleaved(
 // 于是同一个分歧要先猜"是驱动错了还是内核错了"。现在驱动层只剩"驱动"：
 // 它调 [`resolve_shot`]，自己**不碰任何算式**。
 //
-// 两处规则各自的证据在 `docs/06-verification.md` §25（修正文本按 3 位小数印出来
+// 两处规则各自的证据在 `docs/06-verification.md` (6-25)（修正文本按 3 位小数印出来
 // 再解析回去采样）与 §29（多出来的 `)` 要去掉、缺的要补齐）。本节的函数**不改**
 // 既有 [`resolve`] / [`resolve_points_owned`] 的语义，只是把"两串文本 + 采样 + 爆炸点"
 // 这条流水线也变成内核的一部分（`只加不改`）。
 
-/// 一条函数原文对应的**两串**修正文本（`docs/06-verification.md` §29）。
+/// 一条函数原文对应的**两串**修正文本（`docs/06-verification.md` (6-29)）。
 ///
 /// 为什么必须是两串：真值发出去的 `corrected_function` 是 `原文 + ")"×缺 + " ± c.ddd"`，
 /// **只补不删**；而采样器吃的那一串必须把**没有配对**的 `)` 去掉 —— 我方
@@ -268,7 +268,7 @@ fn balanced_texts(text: &str) -> (String, String) {
                     stripped.push(ch);
                 }
                 // depth == 0 ⇒ 这条 `)` 没有配对：真解析器当噪声跳过，
-                // 我方 `parse` 会在这里截断（`docs/06` §29）。
+                // 我方 `parse` 会在这里截断（`docs/06-verification.md` (6-29)）。
             }
             _ => stripped.push(ch),
         }
@@ -287,7 +287,7 @@ fn balanced_texts(text: &str) -> (String, String) {
 /// * `Mode::Ode`（DiffEq 局）：`corrected_function == function`，**不加后缀**
 ///   —— 回放 550/550 零例外，所以两串都等于原文；
 /// * `Mode::Normal`：`to_text(parse(function)) + " ± c.ddd"`，其中 `c = y0 - f(±x0)`
-///   按 **3 位小数**印出来，**采样器吃的就是印出来的文本**（`docs/06` §25：
+///   按 **3 位小数**印出来，**采样器吃的就是印出来的文本**（`docs/06-verification.md` (6-25)：
 ///   这是 `end_x` 从 27/739 修到 605/739 的那一条）。
 pub fn corrected_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> CorrectedText {
     match mode {
@@ -314,13 +314,13 @@ pub fn corrected_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> C
 
 /// 爆炸点（= 挖洞点）：拿**发出去的**那一串在 `x = ±stop.x` 处再求一次值。
 ///
-/// 证据（`docs/06` §24、`docs/14` §12）：回放里 503/503 条 `DestroyObstacle` 的坐标与
+/// 证据（`docs/06-verification.md` (6-24)、`docs/14` §12）：回放里 503/503 条 `DestroyObstacle` 的坐标与
 /// 同一批 `EffectInfo(ExplosionEffect)` **逐位相同**；而它与采样停点的 y 最多差 ~5e-4，
 /// 因为停点用**原文**采样，爆炸点用**印刷版修正文本**（常数只有 3 位小数）回代。
 ///
 /// * `Mode::Ode`：`corrected == function`，回代无意义，爆炸点就是停点；
 /// * 非有限值（NaN / ±inf）**一律回退到停点**：`±inf` 写进报文是 `"pos_y":-inf`，
-///   不是合法 JSON，下游整条丢掉（`docs/06` §25.7）。回退值本身**不是**真值。
+///   不是合法 JSON，下游整条丢掉（`docs/06-verification.md` (6-25.7)）。回退值本身**不是**真值。
 pub fn explosion_point(
     emitted: &str,
     stop: (f64, f64),
@@ -422,7 +422,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // 坐标计算只有一份（`docs/06-verification.md` §30）
+    // 坐标计算只有一份（`docs/06-verification.md` (6-30)）
     //
     // 下面两条**机械**地把新入口钉在 `game.rs` 那两份既有实现上：
     // 谁改动其中一边而另一边没跟上，这里立刻红。等 `game.rs` 下次被它的

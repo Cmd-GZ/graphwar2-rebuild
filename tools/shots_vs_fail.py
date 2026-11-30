@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""**每回合发数 ↔ 对拍失败** 的相关性统计（`docs/06-verification.md` §34 的表就是本脚本的输出）。
+"""**每回合发数 ↔ 对拍失败** 的相关性统计（`docs/06-verification.md` (6-34) 的表就是本脚本的输出）。
 
 输入：`examples/replay_attrib --drive fire --policy default --json` 的逐批 JSONL
 （**只读**既有输出，不改任何判定口径 —— 失败 = `content_ok == false`，
@@ -568,14 +568,14 @@ def tsv(path, rows, groups, lbuckets):
     lines.append(f"合计\t{len(rows)}\t{len({r['file'] for r in rows})}\t{k}"
                  f"\t{100.0*k/len(rows):.1f}%\t{l}\t{100.0*l/len(rows):.1f}%")
     lines.append("")
-    lines.append("# 三组（与 docs/06 §33.4f 同分组）")
+    lines.append("# 三组（与 docs/06-verification.md (6-33.4f) 同分组）")
     lines.append("group\tbatches\tfails\tfail_rate\tfails_large\tlarge_rate")
     for g, rs in groups.items():
         k = sum(1 for r in rs if not r["content_ok"])
         l = sum(1 for r in rs if has_large(r))
         lines.append(f"{g}\t{len(rs)}\t{k}\t{100.0*k/len(rs):.1f}%\t{l}\t{100.0*l/len(rs):.1f}%")
 
-    # 关键统计量（与 docs/06 §34 逐个对得上）
+    # 关键统计量（与 docs/06-verification.md (6-34) 逐个对得上）
     g3, g6 = groups["≤3 发"], groups["≥6 发"]
     a = sum(1 for r in g6 if not r["content_ok"])
     c = sum(1 for r in g3 if not r["content_ok"])

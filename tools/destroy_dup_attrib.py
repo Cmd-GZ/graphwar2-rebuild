@@ -16,7 +16,7 @@
 | 两条是否跨结算批 | 0（全部同批） |
 
 ⇒ 报文是"同一条实参发两次"，不是"两条不同实参"：判据见
-`docs/06-verification.md` §30.5（`handle_tick_event` 对每个队列条目各发一条 tag 41）。
+`docs/06-verification.md` (6-30.5)（`handle_tick_event` 对每个队列条目各发一条 tag 41）。
 
 用法：
     ../.venv/bin/python tools/destroy_dup_attrib.py --dir <快照目录>
@@ -105,7 +105,7 @@ def main(argv):
     print("  · 逐位相同的实参：%d/%d 组（`repr` 相等即 f64 逐位相等）" % (len(dup), len(dup)))
     print("  · 紧邻发出：%d 组下标差 1（%.0f%%）" % (adj, 100.0 * adj / max(1, sum(idx_gap.values()))))
     print("  · 连消息 tick 都相同：%d 组（%.0f%%）" % (same, 100.0 * same / max(1, sum(tick_gap.values()))))
-    print("  ⇒ **同一条实参发了两次**（不是两条不同实参）；机制见 docs/06-verification.md §30.5")
+    print("  ⇒ **同一条实参发了两次**（不是两条不同实参）；机制见 docs/06-verification.md (6-30.5)")
 
     if args.sample:
         print("\n== 样本（每组 2 条） ==")

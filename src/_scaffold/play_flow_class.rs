@@ -369,10 +369,10 @@ fn verdict_byte(v: &crate::graphwar_play_screen_control::Verdict) -> i64 {
 }
 
 // ---------------------------------------------------------------------------
-// 联机局的那一台 `GraphwarTurnManager`（T117 / `docs/06` §161）
+// 联机局的那一台 `GraphwarTurnManager`（T117 / `docs/06-verification.md` (6-161)）
 // ---------------------------------------------------------------------------
 //
-// # 原版这一台归谁管（判据链见 `docs/06` §161.2、预注册 `fixtures/client_flow2_plan.txt` P1-*）
+// # 原版这一台归谁管（判据链见 `docs/06-verification.md` (6-161.2)、预注册 `fixtures/client_flow2_plan.txt` P1-*）
 //
 // **不归播放屏管。** 它由 `GraphwarGameClient::new`（x86 **`0x517690`**）在"这台客户端被创建"
 // 时注册进模块容器：
@@ -405,7 +405,7 @@ fn verdict_byte(v: &crate::graphwar_play_screen_control::Verdict) -> i64 {
 // （`root_wiring.rs` 装配段 ⑬，`DEMO_PLAYERS` = 玩家 1 的士兵 `[1,2]` / 玩家 2 的士兵 `[3]`），
 // 而且跨局复用（`ensure_installed` 幂等）⇒ 线上 `TurnInfo` 写的是"演示 + 上一局"的那一台。
 //
-// 实测（改前，`--headless --script`，探针脚本见 `docs/06` §161.4）：`TurnModeInfo=SimultaneousTurns`
+// 实测（改前，`--headless --script`，探针脚本见 `docs/06-verification.md` (6-161.4)）：`TurnModeInfo=SimultaneousTurns`
 // + `TurnInfo{229,230}` 之后 `get_current_turn_players()` = **`[1, 2, 229]`** ——
 // 同时回合支（`0x4627e9`–`0x462844`，返回玩家表**全部键**）把演示玩家 1/2 泄漏出来了。
 //
@@ -507,7 +507,7 @@ fn read_online_turn_snapshot() -> Option<OnlineTurnSnapshot> {
 }
 
 // ---------------------------------------------------------------------------
-// 每局一次的**全部**模块重建（T120 / `docs/06` §165）
+// 每局一次的**全部**模块重建（T120 / `docs/06-verification.md` (6-165)）
 // ---------------------------------------------------------------------------
 //
 // # 原版：22 条 `add_module` 全在 `GraphwarGameClient::new`（x86 `0x517690`）里
@@ -547,7 +547,7 @@ fn read_online_turn_snapshot() -> Option<OnlineTurnSnapshot> {
 // （`0x517812 alloc 0x48`）、最后存进 `GameClient+0x40`（`0x517f1d`），而 `new` 的调用者
 // 只有 `GraphwarBackend::start_client_to_*` 三个（GOT 槽 `0x9bc458`）⇒ **一台客户端 = 一局
 // = 一套新的 22 个模块**。回放那一支（`0x514f20` 的 `0x514f6f call [0x9bc458]`）也走同一条
-// ⇒ **回放局同样有这 22 台**（`docs/06` §165.3）。
+// ⇒ **回放局同样有这 22 台**（`docs/06-verification.md` (6-165.3)）。
 //
 // # 我方：容器是进程级单例，装配时灌了演示数据、且跨局复用
 //
@@ -889,7 +889,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
         "GraphwarGameStateManager",
         "容器里装的是 `game::Match`（我方近似），不是原版 `graphwar_game_state_manager` 的实例；\
          `Match::new` 要 `RoomState` + 障碍 + 士兵 + tick 基准，拿空 room 重建等于发明数据 ⇒ \
-         留给管 `src/game.rs` / `src/graphwar_game_state_manager.rs` 的那条线（`docs/06` §165.5）",
+         留给管 `src/game.rs` / `src/graphwar_game_state_manager.rs` 的那条线（`docs/06-verification.md` (6-165.5)）",
     ));
 
     out
@@ -931,7 +931,7 @@ pub struct GwTurnDriver {
     /// **联机局那一台 `TurnManager`** 的注册台账（T117；字段语义见 [`OnlineTurn`]）。
     ///
     /// 它不参与回合轮转（轮转看 `groups`/`cursor`），只记录"本局开始时把容器里那一台
-    /// 换成空表"这件事的结果，供 `online_turn_state()` 自检与 `docs/06` §161 的读数。
+    /// 换成空表"这件事的结果，供 `online_turn_state()` 自检与 `docs/06-verification.md` (6-161) 的读数。
     online: OnlineTurn,
 }
 
@@ -1101,7 +1101,7 @@ impl GwTurnDriver {
         d
     }
 
-    // ---- 联机局的那一台 `TurnManager`（T117，`docs/06` §161）--------------------
+    // ---- 联机局的那一台 `TurnManager`（T117，`docs/06-verification.md` (6-161)）--------------------
 
     /// **联机局开始**：把容器里那一台 `TurnManager` 换成一间**新的空表**。
     ///
@@ -1217,7 +1217,7 @@ impl GwTurnDriver {
     /// `order`（出场序表）/ `current_player`（游标那一格）/ `mode`（`TurnData[+0x58]`）。
     ///
     /// ⚠️ 这是**读路径对等物**，**不是**界面取数源：播放屏仍以 `room["turn"]` 为准
-    /// （T104 `docs/06` §150.3.4 的"只写不读"建议；换源要单独量像素）。
+    /// （T104 `docs/06-verification.md` (6-150.3.4) 的"只写不读"建议；换源要单独量像素）。
     #[func]
     fn online_turn_state(&self) -> VarDictionary {
         let mut d = VarDictionary::new();
@@ -1246,7 +1246,7 @@ impl GwTurnDriver {
     ///
     /// 这是**准备圈判据的取数口**：原版 `EntityDrawer::draw` 在 `0x4b31ac` 调的就是它，
     /// 返回值在 `0x4b34c3 test bl,bl` 消费（假 ⇒ `je 0x4b37f0`，这一具的 3 段弧与箭头都不画）。
-    /// 语义（逐指令，`docs/06` §169.2）= `id ∈ get_current_turn_soldiers() ∪ get_current_turn_players()`：
+    /// 语义（逐指令，`docs/06-verification.md` (6-169.2)）= `id ∈ get_current_turn_soldiers() ∪ get_current_turn_players()`：
     /// 顺序回合下 = 当前玩家 + 它那一具士兵；**同时回合下 = 每个玩家 + 每个玩家那一具士兵**
     /// （⇒ 同回合可以有多具"在回合内"）。
     ///
@@ -1273,7 +1273,7 @@ impl GwTurnDriver {
     /// `_shot_queue` + `_all_alive_players_shot()` 那套旁路判断。
     ///
     /// **不计时**（`deadline = None`）。要接"有人不交怎么办"的兜底，用
-    /// [`GwTurnDriver::round_open_with_deadline`]；见 `docs/06` §148 的 P1-*。
+    /// [`GwTurnDriver::round_open_with_deadline`]；见 `docs/06-verification.md` (6-148) 的 P1-*。
     #[func]
     fn round_open(&mut self, announced: VarArray) {
         let ids = ids_of(&announced);
@@ -1282,7 +1282,7 @@ impl GwTurnDriver {
 
     /// 开一轮并**给一个截止**（`deadline_ticks` = 本回合能等多久，单位 tick；`< 0` = 不计时）。
     ///
-    /// 判据出处（**逐位**，`docs/06` §148 P1-1）：`Match::handle_tick`（x86 **`0x470840`**）
+    /// 判据出处（**逐位**，`docs/06-verification.md` (6-148) P1-1）：`Match::handle_tick`（x86 **`0x470840`**）
     /// 的 ②段 —— `0x4709dc cmp ebp,edx` / `0x4709de jb`（`jb` 是无符号"<"⇒ 跳过）⇒
     /// **`now_tick >= end_of_turn_tick`** 才把"已提交的"打出去（`0x4709ec call 0x470eb0 fire_functions`）。
     /// 我方 [`crate::graphwar_turn_manager::RoundCollection::expired`] 的边界与之一致（`>=`），
@@ -1291,7 +1291,7 @@ impl GwTurnDriver {
     /// `now_tick` 的轴：与 `deadline_ticks` **同一根**。本地局没有服务端 `EndOfTurnInfo`
     /// （截止由 `GwTurnClock` 的 `TimeMode` 时长给），所以两边都用"本回合已过多少 tick"：
     /// 原版的 `now − end` 与我方的 `已过 − 时长` 只差一个常量 ⇒ 比较结果逐位等价
-    /// （`docs/06` §148 P1-3）。
+    /// （`docs/06-verification.md` (6-148) P1-3）。
     #[func]
     fn round_open_with_deadline(&mut self, announced: VarArray, deadline_ticks: i64) {
         let ids = ids_of(&announced);
@@ -1314,7 +1314,7 @@ impl GwTurnDriver {
         }
     }
 
-    /// **到点了没有**（`now_tick >= deadline`；`docs/06` §148 P1-2 的边界）。
+    /// **到点了没有**（`now_tick >= deadline`；`docs/06-verification.md` (6-148) P1-2 的边界）。
     #[func]
     fn round_expired(&self, now_tick: i64) -> bool {
         self.round.as_ref().map(|r| r.expired(now_tick)).unwrap_or(false)
@@ -1475,7 +1475,7 @@ mod tests {
 
     // ---- T120：每局重建的 22 个模块 -----------------------------------------
     //
-    // 判据链见 `docs/06` §165.2：22 条 `add_module` 全在 `GraphwarGameClient::new`
+    // 判据链见 `docs/06-verification.md` (6-165.2)：22 条 `add_module` 全在 `GraphwarGameClient::new`
     // （`0x517690`）里 ⇒ 原版每局一套新的。下面三条钉的是"我方也这样做，且结转项对"。
 
     /// T120：**重建集合必须正好是原版那 22 型**（一个不多、一个不少）。
@@ -1700,7 +1700,7 @@ mod tests {
 
     // ---- T124：渲染侧回合判据换源（`is_on_turn` 0x462b50 的真实取值） ------------
     //
-    // 判据出处（`docs/06` §169.2，逐指令）：`is_on_turn(id)` ⇔
+    // 判据出处（`docs/06-verification.md` (6-169.2)，逐指令）：`is_on_turn(id)` ⇔
     // `id ∈ get_current_turn_soldiers() ∪ get_current_turn_players()`（`0x462b64`/`0x462b85`
     // 先查 soldiers、`0x462bac`/`0x462bd5` 再查 players、`0x462bfe` 两个都不中返回 0）。
     // 下面两条测试**不是**用我方实现的输出当期望值：输入是**两份真回放**里的事件序列，

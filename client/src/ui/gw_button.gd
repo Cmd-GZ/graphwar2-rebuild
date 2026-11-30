@@ -112,7 +112,7 @@ static func make(text_: String, cmd: String = "", icon_: Texture2D = null) -> Gw
 # `graphwar_button_class.rs` 文件头"机制 1"）—— 它们存在的唯一理由就是让 GDScript 能观察到
 # 派发，所以拿它们当接线点是那个设计意图的直接用法，不是猜。**原版真正的订阅者（Rust 控制器
 # 里那张闭包表）我方还没复原完**，这一步是"把原生按钮接到我方命令总线"的临时桥，
-# 等控制器迁回 Rust（AGENTS §0.4）之后应当由 Rust 侧订阅取代（docs/06 §92.6）。
+# 等控制器迁回 Rust（AGENTS §0.4）之后应当由 Rust 侧订阅取代（docs/06-verification.md (6-92.6)）。
 
 ## 一棵子树里的原生 `GraphwarButton`（深度优先前序；不含仿制类 `GwButton`）。
 static func native_buttons(root: Node) -> Array:

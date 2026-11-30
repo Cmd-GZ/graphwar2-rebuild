@@ -1,4 +1,4 @@
-//! **逐批**归因导出器（`docs/06-verification.md` §24 的归因表就是这么算出来的）。
+//! **逐批**归因导出器（`docs/06-verification.md` (6-24) 的归因表就是这么算出来的）。
 //!
 //! `examples/replay_diff.rs` 只导出**每份回放的第一个分歧**，够做趋势不够做归因：
 //! 一张"剩余失败按根因分类"的表要求**每一批**都落进一个格子，并且各行加起来
@@ -11,7 +11,7 @@
 //!
 //!   --drive fire   `replaydiff::Predictor`（**批内 ≥2 发**一次 `Match::fire_batch`，单发批仍
 //!                  走 `Match::fire`）—— 与 `replay_diff` 逐位同口径。2026-11-08 起口径变了，
-//!                  见 `docs/06-verification.md` §39
+//!                  见 `docs/06-verification.md` (6-39)
 //!   --drive conv   `diffconv::ConvPredictor`（模式感知 + 修正文本 + 爆炸点回代 + 皮肤特效）
 //!   --policy default  `Policy::default()`（Ash/Spark 单侧排除）
 //!   --policy strict   `diffconv::strict_policy()`（四类特效两侧对称比）
@@ -238,7 +238,7 @@ fn main() {
         // 驱动 C：`Match::fire_batch`（一个批产出一整个结算批，`docs/141` §3 的分组）。
         // 2026-11-08 之后它与 `fire` 轴**都**按批结算，剩下的唯一差别是**模式时刻表**：
         // 本驱动用建局时读到的模式（不动），`Predictor` 按 `FunctionModeInfo` 逐批更新。
-        // ⇒ 两条轴的差 = "局中改模式"这一项（`docs/06` §39）。
+        // ⇒ 两条轴的差 = "局中改模式"这一项（`docs/06-verification.md` (6-39)）。
         let mut model_batch = if drive == "batch" {
             let soldiers: Vec<Target> = inputs
                 .pos

@@ -1,4 +1,4 @@
-//! 单批 **`end_x` 语义**探针（`docs/06-verification.md` §24 的 E1 类归因用）。
+//! 单批 **`end_x` 语义**探针（`docs/06-verification.md` (6-24) 的 E1 类归因用）。
 //!
 //! 现象（`tools/bit_exact_attrib.py` 的 E1 类，conv 口径 95/512 批）：
 //! 我方的 `FunctionPoints.end_x` 与回放差 **≤ 一个采样步**（差值全是 `step/2^k` 的整数倍），

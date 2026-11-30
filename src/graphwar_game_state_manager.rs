@@ -121,7 +121,7 @@
 
 use crate::events::Event;
 use crate::game::GraphwarGameStateManager;
-// `Match` = [`GraphwarGameStateManager`] 的兼容别名（`docs/06` §180）；本文件只有 `#[cfg(test)]`
+// `Match` = [`GraphwarGameStateManager`] 的兼容别名（`docs/06-verification.md` (6-180)）；本文件只有 `#[cfg(test)]`
 // 的测试构造函数还在写 `Match::new(...)`，所以只在测试构建里导入，避免多一条 unused import。
 #[cfg(test)]
 use crate::game::Match;
@@ -388,7 +388,7 @@ impl GraphwarGameStateManager {
 // ---------------------------------------------------------------------------
 // 7. **本轮（T94）落码的 6 条 F3 缺口函数**
 //
-// 判据 = [`fixtures/gap_gamestate_plan.txt`](../../fixtures/gap_gamestate_plan.txt)（预注册）+ `docs/06` §140。
+// 判据 = [`fixtures/gap_gamestate_plan.txt`](../../fixtures/gap_gamestate_plan.txt)（预注册）+ `docs/06-verification.md` (6-140)。
 // 每条都写了 **vaddr**（P2 地址指认）与**真名**（P1 名字指认），函数体逐条按反汇编写，
 // 单测的期望值**全部来自反汇编立即数/跳转表/分支**，没有一条来自我方输出。
 //
@@ -406,7 +406,7 @@ impl GraphwarGameStateManager {
 /// 而下面这几格装的不是实体状态、`Match` 里也没有对应字段 ⇒ 单独成一个纯数据块，
 /// **由调用方持有并传入**（既不往 `Match` 里塞壳字段，也不把原版的位丢掉）。
 ///
-/// 每个字段的偏移都由**写点 + 读点**两侧独立钉住（`docs/06` §140.6）：
+/// 每个字段的偏移都由**写点 + 读点**两侧独立钉住（`docs/06-verification.md` (6-140.6)）：
 /// `data` = 对象指针 + `0x18`（`Gd` 的 `{rc 0x0, ? 0x8, borrow 0x10}` 之后就是实例数据）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ManagerBytes {
@@ -443,7 +443,7 @@ pub struct ManagerBytes {
     /// `skip_votes` 里"，**全都在**才往下走（= 所有人都同意跳过）。
     pub players: Vec<u32>,
     /// 数据 **+0x90**（cap）/ **+0x98**（ptr）/ **+0xa0**（len）的 `Vec<u32>`：
-    /// **"已请求移除的实体 id"表**，**只追加**。（T111 落码时新增；见 `docs/06` §157.3）
+    /// **"已请求移除的实体 id"表**，**只追加**。（T111 落码时新增；见 `docs/06-verification.md` (6-157.3)）
     ///
     /// 三个写点（同一条 `push` 序列，逐条逐指令抄的）：
     /// * `remove_all_players`（`0x4737a0`）：`0x473879`–`0x4738a4`，**每人一次**；
@@ -456,7 +456,7 @@ pub struct ManagerBytes {
     /// 所以它只被如实记录，不参与任何判决。
     pub removed_entities: Vec<u32>,
     /// 数据 **`+0x48`**（元素指针 `+0x50` / len `+0x58`）的 `Vec<u32>`：
-    /// **"已登记、还没开火的士兵 id"**（T114 落码时新增，见 `docs/06` §161）。
+    /// **"已登记、还没开火的士兵 id"**（T114 落码时新增，见 `docs/06-verification.md` (6-161)）。
     ///
     /// 四条独立证据（`观测`）：
     /// * `request_fire_function` 把 `&mut self+0x48` 交给 `Vec::retain`（`0x4754eb lea rdi,[rbx+0x48]`
@@ -466,9 +466,9 @@ pub struct ManagerBytes {
     /// * `fire_functions`（`0x470eb0`，F1）**消费并清空**它（arm64 `str xzr,[x25,#0x58]`）。
     ///   ⇒ 它装的就是"这一批要开火的士兵"，用完清空；
     /// * 元素是**士兵 id**：retain 的谓词拿元素去查 `GraphwarSoldierManager` 那张
-    ///   `soldier_id → owner_id` 表的 key（`docs/06` §161.2 的指令清单）。
+    ///   `soldier_id → owner_id` 表的 key（`docs/06-verification.md` (6-161.2) 的指令清单）。
     ///
-    /// **四个写点全部定名**（`docs/06` §165，T118 补齐）：
+    /// **四个写点全部定名**（`docs/06-verification.md` (6-165)，T118 补齐）：
     /// * **登记（整表替换）**：[`Self::refresh_pending_fire`] = `set_state`（`0x4780c0`）
     ///   在状态 **2 `WaitingForFunctions` / 4 `SynchronizingResults`** 两支里，把本表
     ///   **整表 ← `TurnManager::get_current_turn_soldiers()`**（旧缓冲区先 `__rust_dealloc`）；
@@ -478,7 +478,7 @@ pub struct ManagerBytes {
     /// * **清空**：`fire_functions`（`0x470eb0`，arm64 `0x4a7218` `str xzr,[x25,#0x58]`，
     ///   清之前先按表逐条广播 33）。
     ///
-    /// ⚠️ **T114（`docs/06` §163.9 遗留 3）的前提已被本轮证伪**：往这张表"登记"的代码
+    /// ⚠️ **T114（`docs/06-verification.md` (6-163.9) 遗留 3）的前提已被本轮证伪**：往这张表"登记"的代码
     /// **不在** `request_update_function`（`0x475f50`）一族里 —— 那个函数整条（x86 `0x3c8` B /
     /// arm64 `0x394` B，两个架构逐指令读完）只写 `GraphwarFunctionManager` 的函数表，
     /// **一处都没有**写 `data+0x48/+0x50/+0x58`（见 §165.3 的负对照 N1）。
@@ -488,7 +488,7 @@ pub struct ManagerBytes {
     /// 详见 [`Self::refresh_pending_fire`] 的文档。
     pub pending_fire: Vec<u32>,
     /// 数据 **`+0x60`**（cap）/ **`+0x68`**（ptr）/ **`+0x70`**（len）的 `Vec<u32>`：
-    /// **同步阶段还在等结果的连接 id 表**（T128 落码时新增，见 `docs/06` §175）。
+    /// **同步阶段还在等结果的连接 id 表**（T128 落码时新增，见 `docs/06-verification.md` (6-175)）。
     ///
     /// 只登记**一处**证据（`观测`）：`handle_connection_removed_event`（`0x477540`）末尾
     /// ```text
@@ -506,7 +506,7 @@ pub struct ManagerBytes {
     /// `execute_results`"，**没有**观测到它的写入点（不在本轮 16 条的范围里，未做 xref 全扫）。
     /// ⇒ 名字按最合理的解释起，**不当结论用**。
     pub sync_waiting: Vec<u32>,
-    /// 数据 **`+0x11c`**：**本管理器是不是"权威侧"（server）**（T114 落码时新增，见 `docs/06` §161）。
+    /// 数据 **`+0x11c`**：**本管理器是不是"权威侧"（server）**（T114 落码时新增，见 `docs/06-verification.md` (6-161)）。
     ///
     /// 证据链（`观测`，三段独立）：
     /// * **唯一写点 = 构造器**：x86 `0x522d3e mov byte ptr [rbx+0x134], al`（对象口径；
@@ -551,7 +551,7 @@ pub const TIME_MODE_CHANGE: [TimeMode; 6] = [
 /// `handle_chat_message`（`0x473d00`）的判决。
 ///
 /// 原版这个处理器**没有返回值**：满足全部条件时它是一条 `jmp` 到尾调用
-/// `setup_and_start_game`（该函数的 vaddr 见 `docs/06` §140.4 表；**本体本轮没有落码**）
+/// `setup_and_start_game`（该函数的 vaddr 见 `docs/06-verification.md` (6-140.4) 表；**本体本轮没有落码**）
 /// （= 尾调用 `setup_and_start_game`，`0x473e22`）。我方把"要不要走那一步"显式化，
 /// 因为 `setup_and_start_game` 本体尚未落码（§140.5 遗留 2）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1034,7 +1034,7 @@ impl GraphwarGameStateManager {
     ///    唯一写点 = 构造器（`0x522d3e mov byte ptr [rbx+0x134], al`，对象口径；
     ///    数据口径 `+0x11c`），实参由两个 `new` 调用点给出（`GraphwarGameClient::new`
     ///    传 **0**、`game_server_thread` 传 **1**）；6 个读点全是只有服务端才做的事
-    ///    （自动开火 / `-skip` 计票 / 移除级联）。逐条见 `docs/06` §161.3；
+    ///    （自动开火 / `-skip` 计票 / 移除级联）。逐条见 `docs/06-verification.md` (6-161.3)；
     /// ② `setup_and_start_game` 本体尚未落码（见 §140.5 遗留 2）⇒ 本函数只返回判决，
     ///    不真的开局（§140.5 遗留 2）。
     pub fn handle_chat_message(
@@ -1264,7 +1264,7 @@ impl GraphwarGameStateManager {
     /// ⇒ **"移除这个玩家" = 先判定要不要请服务器踢掉它，再无条件宣布这个实体消失**。
     /// 判定里的"最小值"就是 **leader = 连接 id 最小的那个玩家**（这与
     /// [`crate::graphwar_remote_event_handler`] 里那个**尚未落码**的 `is_leader` 同源，
-    /// 见 `docs/06` §157 —— 那条本轮只登记、不落码，所以这里**故意不写它的地址**：
+    /// 见 `docs/06-verification.md` (6-157) —— 那条本轮只登记、不落码，所以这里**故意不写它的地址**：
     /// `function_coverage.py` 的 P2 规则会把我方注释里出现的地址当成"地址指认"，
     /// 写上去就会给它造一个假命中（T111 已踩过一次并改正）。
     ///
@@ -1309,7 +1309,7 @@ impl GraphwarGameStateManager {
     /// 原版 `GraphwarGameStateManager::request_fire_function`（**`0x4754c0`**，`0xc5` = 197 B）。
     ///
     /// T111 §159 留下"只差两格语义"（`data+0x48` 的 Vec 与 `data+0x11c` 的字节）。
-    /// 本轮把两格都钉死（`docs/06` §161.1–§161.2），函数体逐指令如下：
+    /// 本轮把两格都钉死（`docs/06-verification.md` (6-161.1–6-161.2)），函数体逐指令如下：
     ///
     /// ```text
     /// 0x4754c9  cmp byte [rdi+0x120], 2        ; ① 闸门：状态必须是 2 = WaitingForFunctions
@@ -1391,7 +1391,7 @@ impl GraphwarGameStateManager {
     }
 
     /// 原版 `GraphwarGameStateManager::set_state`（**`0x4780c0`**，`0x22d` = 557 B）里
-    /// **与待开火表（数据 `+0x48`）有关的那一段** —— 这就是 T114（`docs/06` §163.9 遗留 3）
+    /// **与待开火表（数据 `+0x48`）有关的那一段** —— 这就是 T114（`docs/06-verification.md` (6-163.9) 遗留 3）
     /// 留下的"登记半边"：**进 `WaitingForFunctions` / `SynchronizingResults` 时，整表 ← 本回合的士兵表**。
     ///
     /// 逐条指令（x86 `0x4780c0`；arm64 `0x4ae398` / `0x28c` = 652 B 逐段同形，符号名由未 strip
@@ -1442,7 +1442,7 @@ impl GraphwarGameStateManager {
     ///
     /// ⚠️ **T114 的前提在这里被证伪**：往这张表"登记"的代码**不在** `request_update_function`
     /// （`0x475f50`）一族里 —— 那个函数整条（x86 `0x3c8` B / arm64 `0x394` B）**一处都没有**写
-    /// `data+0x48/+0x50/+0x58`（见 `docs/06` §165.3 的负对照 N1）。所以我方**不需要**动 `src/game.rs`。
+    /// `data+0x48/+0x50/+0x58`（见 `docs/06-verification.md` (6-165.3) 的负对照 N1）。所以我方**不需要**动 `src/game.rs`。
     ///
     /// 返回值 = 是否命中闸门（= 表是否被替换）。
     pub fn refresh_pending_fire(
@@ -1466,7 +1466,7 @@ impl GraphwarGameStateManager {
     ///
     /// ⚠️ 这更正了 `src/game.rs:1135` 那条横幅里"`handle_function_points` 只做转发（无调用，锚 1129/1135）"
     /// 的说法：它**不转发**，而是**读/写待开火表**。横幅那句是 T94 时期的推断，本轮逐指令否定
-    /// （`docs/06` §165.4）。
+    /// （`docs/06-verification.md` (6-165.4)）。
     ///
     /// 逐条指令（arm64 `0x4abad4`；x86 `0x4758b0` 同段）：
     ///
@@ -2551,7 +2551,7 @@ impl LevelRules {
 }
 
 // ---------------------------------------------------------------------------
-// 8. `docs/06` §140 落码函数的**单测**（期望值全部来自反汇编，不是来自我方输出）
+// 8. `docs/06-verification.md` (6-140) 落码函数的**单测**（期望值全部来自反汇编，不是来自我方输出）
 //
 // 每条测试的注释都写了"期望值从哪条指令来"。凡是判据只有一半证据的，
 // 测试只钉**有证据的那一半**，另一半在函数文档里标 `缺：…`。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""heavy2_segments.py —— 段表校验 + 标注（T115，`docs/06` §162 用）。
+"""heavy2_segments.py —— 段表校验 + 标注（T115，`docs/06-verification.md` (6-162) 用）。
 
 输入：`fixtures/f3_heavy2_segdef.txt`（**人写的段边界 + 语义 + 证据档**，格式见下），
 输出：`fixtures/f3_heavy2_segments.tsv`（机算 `n_insn` / `n_block` / SCC / calls，人写的语义照抄）。

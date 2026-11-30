@@ -1,4 +1,4 @@
-//! **批内交叉命中**探针（`docs/06-verification.md` §34，`dispatch/55` 的 A 步）。
+//! **批内交叉命中**探针（`docs/06-verification.md` (6-34)，`dispatch/55` 的 A 步）。
 //!
 //! 要回答的问题只有一个：**回放报出来的那个停点，是谁的点列上的点？**
 //!
@@ -12,7 +12,7 @@
 //!     [--json out.jsonl] [--tail 4] [--selftest] [--mask-mode none|prev|same|arrival|prefix]
 //! ```
 //!
-//! 判据（与 `dispatch/55` §1.A 一一对应，见 `docs/06` §34.2）：
+//! 判据（与 `dispatch/55` §1.A 一一对应，见 `docs/06-verification.md` (6-34.2)）：
 //!
 //! ```text
 //! own-stop  : 回放停点 == **这一发自己**点列上的 k 点，且 k == 我方停点下标 ⇒ 完全一致
@@ -41,7 +41,7 @@
 //!
 //! 证据等级：输入（函数原文 / 起点 / 朝向 / 障碍表 / 洞位置 / `start_tick`）全部来自
 //! **回放报文本身**（`观测`）；点列由我方采样器算（与真二进制 `逐位` 对拍见
-//! `docs/06` §33.3）；"命中谁"是逐位相等 + 反例排除 ⇒ `观测`。
+//! `docs/06-verification.md` (6-33.3)）；"命中谁"是逐位相等 + 反例排除 ⇒ `观测`。
 
 use gw2_rebuild::_scaffold::diffconv::mode_of;
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Inputs, Msg, Replay};

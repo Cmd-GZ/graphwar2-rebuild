@@ -7,7 +7,7 @@ extends GwScreen
 ##     ├ ScrollContainer/ReplaysContainer/<条目>   ← replay_entry.tscn 实例（21 节点/条）
 ##     └ AdContainer(0,60)
 ##
-## ## 一行是什么（**观测**：原版真帧 + 恢复出的 `replay_entry.tscn`，`docs/06` §56）
+## ## 一行是什么（**观测**：原版真帧 + 恢复出的 `replay_entry.tscn`，`docs/06-verification.md` (6-56)）
 ##
 ## 原版一行 = 5 段，**逐段与原版 `.tscn` 的节点一一对应**（`recovered-src/replay_entry.tscn`）：
 ##
@@ -26,7 +26,7 @@ extends GwScreen
 ## └ MarginContainer（尾部等宽占位）
 ## ```
 ##
-## ## 三件本轮纠正的事（都有真帧证据，`docs/06` §56）
+## ## 三件本轮纠正的事（都有真帧证据，`docs/06-verification.md` (6-56)）
 ##
 ## 1. **旧注释说"房间名/四个模式不在列表里解析：那要把每份 gzip 整个解压一遍（400 份 ≈ 64 MB）"**
 ##    —— 这与观测矛盾，已删。实测语料 403 份 gzip 合计 **1.09 MB**、明文合计约 **24 MB**，
@@ -78,7 +78,7 @@ func build() -> void:
 	var vbox: VBoxContainer = get_node("MarginContainer/VBoxContainer")
 	_list = vbox.get_node("ScrollContainer/ReplaysContainer") as VBoxContainer
 	# 原版 `ClipButton` 的 `clip_children = 2`（CLIP_CHILDREN_ONLY）**已经写在 .tscn 里**了，
-	# 见 `docs/06` §56.5 / §62 那条弯角证据 —— 不再由代码补。
+	# 见 `docs/06-verification.md` (6-56.5 / 6-62) 那条弯角证据 —— 不再由代码补。
 
 
 func on_enter() -> void:
@@ -147,7 +147,7 @@ func _entry(entry: Dictionary) -> HBoxContainer:
 	# ▶：原版这一格 `input_text = "play_replay"`（由 Rust 控制器按行派发）；我方客户端的
 	# 命令总线**不知道是哪一行** ⇒ 这里按行绑一个闭包，只走 `_on_play(path)`。
 	# ⚠️ 用字符串形式连信号：原生 `GraphwarButton` 自己有个 `#[func] pressed()`，
-	# 会遮蔽 `BaseButton.pressed` 信号（docs/06 §92.2）。
+	# 会遮蔽 `BaseButton.pressed` 信号（docs/06-verification.md (6-92.2)）。
 	var play := row.find_child("PlayReplayButton", true, false) as Button
 	if play != null:
 		play.connect("pressed", _on_play.bind(String(entry.path)))
@@ -157,7 +157,7 @@ func _entry(entry: Dictionary) -> HBoxContainer:
 
 ## 录制时间：**文件名**是 unix 时间戳（`docs/78` §1），按 **UTC** 显示到秒。
 ##
-## 证据（`docs/06` §56.1）：原版真帧 `1793897298 → 2026-11-05 16:48:18`，而同一份文件的
+## 证据（`docs/06-verification.md` (6-56.1)）：原版真帧 `1793897298 → 2026-11-05 16:48:18`，而同一份文件的
 ## `mtime` 是拷贝时间 ⇒ 原版读的是**文件名**。`mtime` 只在该行没有时间戳文件名时兜底。
 func _recorded_at(entry: Dictionary) -> String:
 	var ts := int(entry.get("ts", -1))

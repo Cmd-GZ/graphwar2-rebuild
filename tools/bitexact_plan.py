@@ -198,7 +198,7 @@ D-C **不跑**（如实记账，绝不假装跑过）
     W("=" * 100)
     W("""
 挑 3 个 docs/06 已标「逐位」的**真函数**（都不在 439 里，是外部基准）：
-  P1 0x4eb9d0 求值器（docs/06 §35 自校验点，gwemu.call_eval 已在用）
+  P1 0x4eb9d0 求值器（docs/06-verification.md (6-35) 自校验点，gwemu.call_eval 已在用）
   P2 0x4ed670 解析器（math_function.rs 的 panic 锚落点）
   P3 0x3c2530 采样器（docs/91：24/24 用例整条点序列逐位相等）
 要求：① 我方/真侧在同一组输入上 **100% 报相同**；

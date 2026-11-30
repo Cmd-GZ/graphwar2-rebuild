@@ -112,7 +112,7 @@ pub fn parse_frame_message(text: &str) -> Option<RawMessage> {
 /// `0x9502f0` → `0x1bc121`）：LAN 广播（裸对象 `{"room_name":…}`）与事件
 /// （`{"GameInfo":{"game_info":{…}}}`）用的是**同一个结构体**。
 /// ⇒ 本 crate 也只保留**一个** JSON 视图类型，`Broadcast` 只是它的另一个名字
-/// （T66 收敛，`docs/06` §111）。为什么没能压到"只剩 1 个结构体定义"：
+/// （T66 收敛，`docs/06-verification.md` (6-111)）。为什么没能压到"只剩 1 个结构体定义"：
 /// `fixtures/struct_audit_plan3.txt` §2.3 的两条硬约束（`_scaffold/broker.rs` 的 `i64`
 /// 测试助手、`tests/wire_format.rs` 的 `"Timers1m"` 错字断言）。
 pub use GameInfo as Broadcast;
@@ -271,7 +271,7 @@ fn read_object(s: &str) -> Option<String> {
 // 严格字段读取（T76）：只认**对象顶层**的字段，值与类型按线上文法精确校验
 // ---------------------------------------------------------------------------
 //
-// 为什么要有这一层（T76 的起点，`docs/06` §118.4 → §120）：
+// 为什么要有这一层（T76 的起点，`docs/06-verification.md` (6-118.4 → 6-120)）：
 // 改前 6 个 `get_*` 全是 `body.find("\"k\":")` —— 它在**任意深度**都能命中
 // （嵌套对象里、甚至别的字符串值内部），于是 `{"GameInfo":{"game_info":{…9 字段…}}}`
 // 这种**带事件外壳的整帧**也能被 `Broadcast::parse` "解析成功"（T67 实测：一接上去
@@ -1069,7 +1069,7 @@ mod tests {
     ///
     /// 改前：`Broadcast::parse` 是子串查找 ⇒ 变体 B 在嵌套的 `game_info` 里也能找到
     /// `"room_name":` ⇒ **解析成功**（T67 实测：一接上 selftest 的变体 B 断言当场变红，
-    /// `docs/06` §118.4）。改后：字段只认顶层 ⇒ 变体 B/D 缺顶层 `room_name` ⇒ `None`。
+    /// `docs/06-verification.md` (6-118.4)）。改后：字段只认顶层 ⇒ 变体 B/D 缺顶层 `room_name` ⇒ `None`。
     #[test]
     fn broadcast_parse_rejects_the_event_wrapped_variant_b() {
         // ① 正对照：裸对象必须解得开 —— 否则下面那一串 `None` 什么也证明不了。
@@ -1094,7 +1094,7 @@ mod tests {
         assert!(Broadcast::parse(nested.as_str()).is_none(), "嵌套对象里的字段不是顶层字段");
 
         // ⑥ 反面对照的另一半：改前的形状闸 `is_bare_object()` 会**误拒**带 `{` 的房名
-        //    （`docs/06` §118.4 记的那条"推断"级缺陷）。删掉它之后这里是**合法**的。
+        //    （`docs/06-verification.md` (6-118.4) 记的那条"推断"级缺陷）。删掉它之后这里是**合法**的。
         let brace_room = BARE_BROADCAST.replace("VAR-C-nl", "a{b");
         assert_eq!(
             Broadcast::parse(brace_room.as_str()).map(|i| i.room_name),
@@ -1632,7 +1632,7 @@ mod broadcast_tests {
 /// 为什么不能用 `format!("{}")`（`Display`）：它对整数值**丢掉 `.0`**（`15` vs `15.0`），
 /// 而且**永不**用指数记法——`2.638231208698597e-62` 会被写成 66 位小数。
 /// 回放/抓包是 serde_json 写的，所以逐字节比较时这 16 批全是"值同、字节不同"
-/// （`docs/06-verification.md` §25.2 / §30.6）。
+/// （`docs/06-verification.md` (6-25.2 / 6-30.6)）。
 ///
 /// 为什么 `{:?}`（`Debug`）几乎就够：它也是**最短往返**十进制，且定/指数分界与 ryu
 /// 只差**一档**——十进制点在 `kk == -4`（即 `|v| ∈ [1e-5, 1e-4)`）时 ryu 用**定点**
@@ -1778,7 +1778,7 @@ mod emit_tests {
     }
 }
 
-/// f64 打印的两条护栏（`docs/06` §30）。
+/// f64 打印的两条护栏（`docs/06-verification.md` (6-30)）。
 ///
 /// * `ryu_fixtures_roundtrip`：**真实抓包原文**里的每一个浮点字面量，
 ///   解析成 f64 再用 [`emit_f64`] 打回去，必须**逐字节**相同。
@@ -2509,7 +2509,7 @@ impl BotAdded {
 //    逐个相等（**64/64 有字段事件**）。`.rodata` 里这条串共 **67** 条 = 上面 64 个事件结构体
 //    + 3 个**非事件负载**结构体（`GameInfo`9 / `GraphwarColor`3 / `EventInfo`2）；
 //    其余 **10** 个事件是空体（`{}`），serde 对 0 字段结构体只产出短形式 `struct <Name>Event`
-//    ⇒ 它们**本来就没有**这条串。2026-11-26 复核见 `docs/07` §3.2 的就地更正 与 `docs/06` §66。
+//    ⇒ 它们**本来就没有**这条串。2026-11-26 复核见 `docs/07` §3.2 的就地更正 与 `docs/06-verification.md` (6-66)。
 // 2. **反序列化侧**：每个事件 `Deserialize` 的 `visit_map` 里都能找到同名键的字节比较
 //    （有字段的 64 个事件全部字段被比到）。注意它常用**合并后的 16 字节窗口**，所以字面量地址与
 //    `Serialize` 侧那份不是同一处 —— 这是正常的（`.rodata` 会去重/合并）。
@@ -2722,9 +2722,9 @@ impl GraphwarColor {
 /// （槽 `0x9502f0` → `0x1bc121`），`Serialize` 在 **`0x5060d0`**，键序
 /// `room_name, game_state, current_player_count, address, axis_mode, function_mode,
 /// turn_mode, time_mode, locked`（`tools/wire_fields.py --struct 0x5060d0`；与真实 LAN 广播
-/// 报文逐字节一致 —— `docs/07` §1、`docs/06` §109.4）。
+/// 报文逐字节一致 —— `docs/07` §1、`docs/06-verification.md` (6-109.4)）。
 ///
-/// ## 形态归属（T66，`docs/06` §112）
+/// ## 形态归属（T66，`docs/06-verification.md` (6-112)）
 ///
 /// **权威形态 = [`crate::events::GameInfo`]**（该文件是原版 `graphwar_game_info` 模块的结构体本体，
 /// 经 [`crate::graphwar_game_info`] 再导出）。本模块**不再定义第二个 `GameInfo`**：
@@ -2736,7 +2736,7 @@ impl GraphwarColor {
 /// `Broadcast` 是本类型的**别名**（LAN 广播是裸对象、事件负载是 `{"GameInfo":{"game_info":…}}`，
 /// 两者在原版里用的是同一个结构体）⇒ 我方 `GameInfo` 的结构体**定义数：3 → 1**。
 ///
-/// **字段类型**（逐位证据见 `docs/06` §109.4）：5 个枚举（`GameState`/`AxisMode`/`FunctionMode`/
+/// **字段类型**（逐位证据见 `docs/06-verification.md` (6-109.4)）：5 个枚举（`GameState`/`AxisMode`/`FunctionMode`/
 /// `TurnMode`/`TimeMode`）+ `current_player_count: u32`（4 字节 + itoa u32 路径）+ `address: String`
 /// （原版是 32 字节 / 1 字节 tag / 2 变体的枚举，形状 = 观测、身份 = 推断 ⇒ 仍用 `String` 并登记）。
 ///
@@ -2744,7 +2744,7 @@ impl GraphwarColor {
 pub use crate::events::GameInfo;
 
 impl GameInfo {
-    /// 键序 = 二进制里的 `serialize_field` 顺序（9 个，`docs/06` §109.4）。
+    /// 键序 = 二进制里的 `serialize_field` 顺序（9 个，`docs/06-verification.md` (6-109.4)）。
     ///
     /// 串按 JSON 规则转义（与 serde_json 对 `String` 的表示一致）；枚举写变体名；布尔小写。
     pub fn to_json(&self) -> String {
@@ -2771,7 +2771,7 @@ impl GameInfo {
     ///
     /// 5 个枚举字段**严格**按变体名解析（`GameState::from_str` 等），未知名字 ⇒ `None`：
     /// 与 serde 派生出来的 `Deserialize` 同口径（未知变体 = 反序列化失败）。
-    /// ## 严格性（T76：把 T67 记在 `docs/06` §118.4 的那条闸**收进 protocol.rs**）
+    /// ## 严格性（T76：把 T67 记在 `docs/06-verification.md` (6-118.4) 的那条闸**收进 protocol.rs**）
     ///
     /// 两种入口形态的严格性**不同**，由输入类型定（见 [`JsonObject::is_event_payload`]）：
     ///
@@ -3629,7 +3629,7 @@ mod supplemented_event_tests {
     /// （T53 §110.5 解压重扫纠正）。
     ///
     /// ⚠️ 这一行的档位是 `观测（回放记录）`：文本是「回放记录的 event 对象 → 紧凑 JSON」**重建**的，
-    /// 不是线上负载字节（线上负载抓不到它，见 `docs/06` §110.6 的缺触发条件）。
+    /// 不是线上负载字节（线上负载抓不到它，见 `docs/06-verification.md` (6-110.6) 的缺触发条件）。
     #[test]
     fn turn_limit_samples_are_the_corpus_frames() {
         // 21 份回放里该事件的取值，**按快照文件名顺序**（truth3 的 `P/TurnLimitInfo` 段就是按这个顺序算 FNV 的）

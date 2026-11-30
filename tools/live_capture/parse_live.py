@@ -353,7 +353,7 @@ def scan_corpus(snapshot, spec):
 
     为什么必须解压后再扫：T46 当初判"9 类零真实帧"时是在**压缩字节**上 grep 的，
     于是 `TurnLimitInfo`（21 份回放里各有 1 帧 `{"turn_limit":5|10|6}`）被漏掉，
-    这条假阴性本轮实测纠正（见 docs/06 §103.5）。
+    这条假阴性本轮实测纠正（见 docs/06-verification.md (6-103.5)）。
     """
     import gzip
     counts, samples = {}, {}
@@ -478,7 +478,7 @@ def main():
                             ' | '.join(vals[:4]), len({e[0] for e in exs})))
             else:
                 note = '线上 0 帧、冻结语料 0 帧（本轮三会话共 %d 帧里没有）' % len(parsed)
-                fh.write('%s\t%s\t%s\t0\t—\t—\t—\t%s，保持 推断（缺的触发条件见 docs/06 §103.6）\t—\n'
+                fh.write('%s\t%s\t%s\t0\t—\t—\t—\t%s，保持 推断（缺的触发条件见 docs/06-verification.md (6-103.6)）\t—\n'
                          % (name, wire, tag, note))
 
     # ── 表 4（小，给单测编译进来）：真帧负载的字节原文 ─────────────────────

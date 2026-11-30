@@ -27,7 +27,7 @@
     .reference/venv/bin/python tools/frida_ode_probe.py \\
         --extract ode.jsonl --fixture-out fixtures/frida_ode_sample.jsonl
 
-坐标（1920×1160 窗口，本轮实测，见 docs/06 §26）：
+坐标（1920×1160 窗口，本轮实测，见 docs/06-verification.md (6-26)）：
     (534, 629)   主菜单 Campaign
     (691, 751)   关卡列表第 **16** 关的节点（三行七列，第三行第三个）
     (1072,1009)  Level N 弹窗上的 Start
@@ -112,7 +112,7 @@ def _frame_mean(display):
 def wait_drawn(display, min_mean=0.05, timeout=60.0):
     """★ 等**画面真的画出来**再点菜单。
 
-    为什么不能只睡固定秒数：本轮实测（`docs/06` §26.1 坑 2）——`--settle 8` 时主菜单**已经画出来**，
+    为什么不能只睡固定秒数：本轮实测（`docs/06-verification.md` (6-26.1) 坑 2）——`--settle 8` 时主菜单**已经画出来**，
     但第一次 `Campaign` 点击**没生效**（后面那一下点到了主菜单的 `Player`），整轮白跑。
     这里改成"平均亮度够亮（不是全黑）"再等 1 s ⇒ 不靠猜时间。
     """
@@ -158,7 +158,7 @@ def write_campaign_save(data_dir, level):
 def shot_actions(expr):
     """一发：点输入框 → ctrl+a → 打字；然后移到 Fire! → 长按 2 s。
 
-    ⚠ 三条实测坑（34 号踩过，见 docs/06 §43.1）：`mousemove` 与 `click`/`mousedown`
+    ⚠ 三条实测坑（34 号踩过，见 docs/06-verification.md (6-43.1)）：`mousemove` 与 `click`/`mousedown`
       必须拆成两条 xdotool 命令；不 `ctrl+a` 打字会接在旧文本后面；Fire! 是长按。
     """
     pre = [(0.0, CLICK_INPUT[0]), (0.35, CLICK_INPUT[1]),
@@ -283,7 +283,7 @@ def _pick_calc(pos, pend):
       1. **`same_ptr` 必须成立** —— 报文那 16 字节就是从这块缓冲里读的（探针按指针点名）；
       2. 再优先 `same_len` 且摘要相同（没被截断的那一发）；
       3. 退而求其次 `same_len`；**最后**才是"指针相同、长度不同" ——
-         那是 `docs/06` §29.5 观测到的**障碍截断**：同一条缓冲、`Vec.len` 被原地改小。
+         那是 `docs/06-verification.md` (6-29.5) 观测到的**障碍截断**：同一条缓冲、`Vec.len` 被原地改小。
          这种发在样本里带 `arr_truncated`，别把它当成"我方复算对不上"。
 
     ⚠ `same_ptr` 单独不够还有另一个原因：同一条堆缓冲会被后一发复用（实测同一局里
@@ -511,7 +511,7 @@ def extract(specs, out_path, notes=None, repro=None):
       * `expression` 用**文件顺序 + 消费一次**配：一条 `marker` 只配给**它后面的第一个** `pos_read`；
         之后到下一个 `marker` 之间的 `pos_read` 没有 `expression`（= Bot 那一发，宿主没打字）。
         ⚠ 不能按"最近一条 marker"配：Bot 的 `pos_read` 就在我方那条 marker 后面几十秒，
-        那样会把 Bot 那一发也记成我方打的式子（2026-11-08 实测，见 docs/06 §31.5）。
+        那样会把 Bot 那一发也记成我方打的式子（2026-11-08 实测，见 docs/06-verification.md (6-31.5)）。
     """
     all_shots, sources = [], []
     rep = {}

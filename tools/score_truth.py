@@ -4,12 +4,12 @@
 ## 为什么要有这个脚本
 
 `fitness_eval`（`src/graphwar_function_evolutionator.rs`）与 `ai_explain::evaluate`
-（`src/_scaffold/ai_explain.rs`）是同一套评分的两份实现，`docs/06` §126.5 登记过它们与
+（`src/_scaffold/ai_explain.rs`）是同一套评分的两份实现，`docs/06-verification.md` (6-126.5) 登记过它们与
 评分核心**读法不一致**（真值末尾 `0x51b0d9 subsd xmm1,[rsp+8]` 减 dist、命中项带符号
 `0x51ae51 dec`/`0x51ae62 inc`）。谁对谁错只能由真二进制裁定 —— 本脚本**直调 `0x51a750`**
 拿返回值（unicorn x86-64，`.reference/analysis-repo` 的 `gwemu`），再与我方两份并列。
 
-## 调用形状（`docs/06` §128.2 给的是逐条指令依据）
+## 调用形状（`docs/06-verification.md` (6-128.2) 给的是逐条指令依据）
 
 ```text
 0x51a750(sret rdi, &ctx rsi, &Vec<Token> rdx, owner_id ecx, step xmm0)
@@ -39,10 +39,10 @@
 `correction`/`shifted_tokens`/`calculate`），脚本按**同一份点列**算出命中，再按上面的
 读法把结果项铺给真二进制。于是"真值 vs 两份实现"是同一个局面的三个读数。
 
-⚠️ 结果项的**产生规则**（哪种事件由谁发出）本身是 `docs/06` §78.7 遗留 2 的未决项，
+⚠️ 结果项的**产生规则**（哪种事件由谁发出）本身是 `docs/06-verification.md` (6-78.7) 遗留 2 的未决项，
 本脚本用的是**声明过的模型**（见 `derive_items`）：敌人/无主实体命中 ⇒ `MIN+1`（进命中数）
 **且** `MIN+2`（进距离项）；自己人命中 ⇒ 只有 `MIN+1`；`kind=t` 的靶 ⇒ 只有 `MIN+2`。
-模型只影响 `SCEN` 那一段（`SYNTH` 段直接给结果项，不经过模型），`docs/06` §128.4 写明了
+模型只影响 `SCEN` 那一段（`SYNTH` 段直接给结果项，不经过模型），`docs/06-verification.md` (6-128.4) 写明了
 "换成别的模型会怎么变"。
 
 ## 用法
@@ -73,7 +73,7 @@ from unicorn.x86_const import UC_X86_REG_RDI, UC_X86_REG_RSI  # noqa: E402
 SO = os.path.join(ROOT, ".reference/game/libgraphwarrust.so")
 
 # ---------------------------------------------------------------------------
-# 真二进制侧常量（全部来自反汇编，见 docs/06 §128.2）
+# 真二进制侧常量（全部来自反汇编，见 docs/06-verification.md (6-128.2)）
 # ---------------------------------------------------------------------------
 A_SCORE = 0x51A750        # GraphwarFunctionEvolutionator::score_function
 A_SHOT_RESULTS = 0x3C2BC0 # calculate_shot_results（本脚本**替换**它，见 README 段）
@@ -236,7 +236,7 @@ class Truth:
         em = self.em
         self.teams = teams
         # 两张表：射手表 = 单条 (owner_id → 队伍)，实体表同形（本 harness 里两张都只放一条，
-        # 未命中就是"查不到"⇒ 队伍 = 2）；细节见 docs/06 §128.3 的"表怎么铺"。
+        # 未命中就是"查不到"⇒ 队伍 = 2）；细节见 docs/06-verification.md (6-128.3) 的"表怎么铺"。
         self.t_owner = self._table((owner_id, teams.get(owner_id, TEAM_UNKNOWN)))
         self.t_ent = self._table(self._ent_entry)
         ctx = em.alloc(0x100)
@@ -469,7 +469,7 @@ def fit_expr(bits, net, dist, esi):
     `2e6·net − dist − V²/100`（`esi` 在实现里恒 0，所以没有 `−esi·step·100` 那一项）。
 
     ⚠️ 改前那一版是 `−1e6 − V²/100 + 2e6·(命中项个数)`（不减 dist、命中数不分敌我），
-    它在下面每条用例上的读数见 `docs/06` §128.5（本列只反映**当前**源码）。
+    它在下面每条用例上的读数见 `docs/06-verification.md` (6-128.5)（本列只反映**当前**源码）。
     """
     v, step, limit = bits
     total = HIT_WEIGHT * float(net)
@@ -495,7 +495,7 @@ def ai_expr(bits, net, dist, esi):
 
 
 def derive_items(order, teams, owner_id):
-    """`fitness_eval` 的实体模型（`docs/06` §128.4）：`ctx.targets` 里每一条都是**会进命中数**
+    """`fitness_eval` 的实体模型（`docs/06-verification.md` (6-128.4)）：`ctx.targets` 里每一条都是**会进命中数**
     的实体，所以命中 → `MIN+1`；敌人/无主的命中再加一条 `MIN+2`（距离项）；自己人只进命中数。
     """
     spec = []
@@ -618,7 +618,7 @@ def main(argv):
             f.write("# 生成：.reference/venv/bin/python tools/score_truth.py --write\n")
             f.write("# 判据：src/graphwar_function_evolutionator.rs 的 fitness_eval 必须与 truth_score_bits 逐位相同。\n")
             f.write("# 结果项模型（== fitness_eval 的实体模型）：每个命中铺 MIN+1（进命中数），\n")
-            f.write("#   敌人/无主的命中再铺 MIN+2（进距离项），自己人只铺 MIN+1。模型是未决项，见 docs/06 §128.4。\n")
+            f.write("#   敌人/无主的命中再铺 MIN+2（进距离项），自己人只铺 MIN+1。模型是未决项，见 docs/06-verification.md (6-128.4)。\n")
             f.write("# entities = id,x,y,radius,team,kind 用 ; 串；items = 喂给真值的结果项（人类可读）\n")
             f.write("case\tv\tfunc\tx0\ty0\tflip\tstep\tlimit\tshooter_id\tshooter_team\tentities\t"
                     "items\ttruth_score_bits\ttruth_dist_bits\ttruth_hits\ttruth_esi\n")

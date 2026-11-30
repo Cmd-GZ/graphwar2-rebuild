@@ -34,7 +34,7 @@ extends GwScreen
 ##
 ## 四个按钮是**原生 `GraphwarButton`**（`input_text` = Rust 侧命令键）：按下 → `input_selected`
 ## → `App.command`，接线在 `client/src/main.gd::_instantiate_screens()` 的 `GwButton.bind_native()`。
-## 本文件**不再造任何节点** —— 手抄那棵 25 节点的树已随 `.tscn` 装上而删除（docs/06 §97）。
+## 本文件**不再造任何节点** —— 手抄那棵 25 节点的树已随 `.tscn` 装上而删除（docs/06-verification.md (6-97)）。
 ##
 ## 两个版本号事实（别混）：
 ##   * `.tscn` 里 `VersionLabel` 的静态文本是 `"0.0.0"`；

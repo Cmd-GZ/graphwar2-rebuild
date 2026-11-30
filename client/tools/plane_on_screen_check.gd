@@ -160,12 +160,12 @@ func _initialize() -> void:
 	ok(plane.get_class() == PLANE, "那个节点是 Rust 扩展类（get_class() == %s）" % PLANE)
 	ok(plane.is_class("Control"), "GraphwarPlane 是 Control（%s）" % plane.get_class())
 	# `board_scale` 现在只是"尺寸还没定下来时的兜底"，原版没有这个属性（§48.2）
-	# T50（`docs/06` §100）：**契约断言，不含语义** —— 只证明 `.tscn` 里的值真的被场景加载器写进了 Rust 属性。
+	# T50（`docs/06-verification.md` (6-100)）：**契约断言，不含语义** —— 只证明 `.tscn` 里的值真的被场景加载器写进了 Rust 属性。
 	# 语义断言在下面：`line.scale == (s, −s)` / `line.position == size/2` 才是「这个值被用对了」。
 	ok(absf(float(plane.get("board_scale")) - 20.0) < 1e-6,
 		".tscn 里的 board_scale = 20.0 读回来了（%s；现在只当兜底用）（契约断言）"
 		% str(plane.get("board_scale")))
-	# T50（`docs/06` §100）：**契约断言，不含语义** —— 只证明 `.tscn` 里的值真的被场景加载器写进了 Rust 属性。
+	# T50（`docs/06-verification.md` (6-100)）：**契约断言，不含语义** —— 只证明 `.tscn` 里的值真的被场景加载器写进了 Rust 属性。
 	# 语义断言在下面：`line.scale == (s, −s)` / `line.position == size/2` 才是「这个值被用对了」。
 	ok(bool(plane.get("flip_y")), ".tscn 里的 flip_y = true 读回来了（契约断言）")
 	ok(bool(plane.get("mirror_x")) == false, "mirror_x（= 原版 flip 位）默认 false")
@@ -257,7 +257,7 @@ func _initialize() -> void:
 	ok(draws_before >= 1, "进树后 `_draw` 已经被调到（%d 次）" % draws_before)
 	ok(int(plane.call("drawn_rect_total")) == draws_before,
 		"每次 `_draw` 都画了一条棋盘框（draw_rect 累计 == draw 次数 == %d）" % draws_before)
-	# ⚠️ T50（`docs/06` §100）：这三条以前全部对着 `_expected_revealed()`（镜像函数）比。
+	# ⚠️ T50（`docs/06-verification.md` (6-100)）：这三条以前全部对着 `_expected_revealed()`（镜像函数）比。
 	# 改成**冻结真值 30** —— 出处：`0x4b67a0`–`0x4b6812` 的 `trunc(30·(frac − active))`，
 	# frac=1.0、active=0 ⇒ 30；上限 `total=100` 还没到。改算式/改常数这条立刻红。
 	ok(line.get_point_count() == 30,

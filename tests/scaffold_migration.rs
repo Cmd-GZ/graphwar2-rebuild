@@ -124,7 +124,7 @@ fn obstacle_methods_emit_the_four_events_in_order() {
 /// `set_function_active_tick` `0x456cd3 lea rax,[r9+0x25]` ⇒ **36**；
 /// `set_function_points` `0x4569d3 lea rax,[r8+0x26]` ⇒ **37**。
 ///
-/// （搬之前我方的 `outbox` 一条都不写 —— 这是本轮唯一改变可观察行为的地方，见 `docs/06` §99。）
+/// （搬之前我方的 `outbox` 一条都不写 —— 这是本轮唯一改变可观察行为的地方，见 `docs/06-verification.md` (6-99)。）
 #[test]
 fn function_setters_emit_function_info_active_points() {
     let mut t = FunctionTable::new();

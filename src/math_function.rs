@@ -209,7 +209,7 @@ impl Parser {
     /// 丢掉**没有配对的** `)`（深度 0 时），然后**继续解析**。
     ///
     /// 真解析器（`0x4ed670`）就是这么干的 —— unicorn 直调实测
-    /// （`docs/06` §24；规则现状见 `docs/03` §10；
+    /// （`docs/06-verification.md` (6-24)；规则现状见 `docs/03` §10；
     /// 13 条观测钉在 `tests/parse_stray_paren.rs`）：
     ///
     /// ```text
@@ -477,7 +477,7 @@ pub fn parse(text: &str) -> Vec<Token> {
 /// `sqrt`：**就是 `sqrtsd`**（二进制 `0x4ebb26`：`xorps xmm0,xmm0` + `sqrtsd`）。
 ///
 /// 不要特判负数：`sqrtsd` 对负数给的是**负 NaN**（`fff8000000000000`），
-/// 而 `f64::NAN` 是正 NaN（`7ff8000000000000`）。逐位对拍 `docs/06` §30：
+/// 而 `f64::NAN` 是正 NaN（`7ff8000000000000`）。逐位对拍 `docs/06-verification.md` (6-30)：
 /// `sqrt(-1) → fff8000000000000`。
 fn m_sqrt(x: f64) -> f64 {
     x.sqrt()
@@ -505,7 +505,7 @@ fn m_pow(a: f64, b: f64) -> f64 {
 
 /// `log10`：**就是 libm 的 `log10`**（二进制 tag 10 → GOT `0x9bc270` = `log10`）。
 ///
-/// ⚠️ 2026-11 更正（`docs/06` §30，unicorn 逐位）：`log(0) = -inf`、`log(-0.0) = -inf`、
+/// ⚠️ 2026-11 更正（`docs/06-verification.md` (6-30)，unicorn 逐位）：`log(0) = -inf`、`log(-0.0) = -inf`、
 /// `log(-1) = NaN`。旧版本这里写的是「`v <= 0` → NaN」，来源是
 /// `analysis/emu.py` 把导入映射到 **python 的 `math`**——python 对 `log10(0)`
 /// 是**抛异常**、被 `_safe` 兜成 NaN；真 libm 是**返回 `-inf`**。
@@ -561,7 +561,7 @@ fn ev(tokens: &[Token], i: &mut usize, x: f64, y: f64, dy: f64) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
-// T108（docs/06 §156）：`math_function::FunctionRandomizer` —— **分母外**源码函数
+// T108（docs/06-verification.md (6-156)）：`math_function::FunctionRandomizer` —— **分母外**源码函数
 // ---------------------------------------------------------------------------
 //
 // 归属/地址（预注册 fixtures/denom_drawers_math_plan.txt §1；linux 地址见 sym_match.tsv +
@@ -692,7 +692,7 @@ pub(crate) use m_hypot as hypot;
 //
 // 本构建的 `Vec<T>` 布局正好是 `{cap@+0, ptr@+8, len@+0x10}` —— `analysis/gwemu.py` 的
 // `make_vec()` 就是按下标 `0/8/16` 写的，而它直调 `0x4eb830` / `0x4eb9d0` / `0x3c2530`
-// 都能跑通（`docs/06` §125.4b、T79）。⇒ 原版这个类型**与 `Vec<Token>` 同布局**，
+// 都能跑通（`docs/06-verification.md` (6-125.4b)、T79）。⇒ 原版这个类型**与 `Vec<Token>` 同布局**，
 // 我方直接以 `Vec<Token>` 承接，不另造字段（多造一个 `cap` 语义就变了）。
 
 /// 原版 `math_function::MathFunction`：**一条前缀 token 序列**（= 一个可绘制的函数）。
@@ -799,7 +799,7 @@ impl MathFunction {
     /// `:53:43`）是 `Vec::remove` 的越界检查；因为 `n == len-1` 且 `n >= 1`（n 从 1 起只增），
     /// 两条都**不可达**（等价于我方的 `pop()` + `remove(0)`，不 panic）。
     ///
-    /// 证据档 = **逐位**：`docs/06` §125.4b 用 unicorn 直调真函数给出的输入输出表
+    /// 证据档 = **逐位**：`docs/06-verification.md` (6-125.4b) 用 unicorn 直调真函数给出的输入输出表
     /// （`[ADD,VAR_X,C(3)] -> [VAR_X]`、`[SUB,ADD,VAR_X,C(3),C(1)] -> [VAR_X]`、
     /// `[MUL,VAR_X,C(3)] -> 原样` …）逐行复现；本文件 `remove_offset_tests` 里的期望值全部来自那张表。
     ///
@@ -862,7 +862,7 @@ impl MathFunction {
         /// `panic::Location` 槽 `0x95fe90`（addend `0x1b52cd`）—— 与
         /// [`MathFunction::simplify_recursive`] 里那份**内联副本**的 panic 臂是**同一个 Location**
         /// ⇒ 源码里是同一行，也就是说源码层只有**一个** match，被内联了一次
-        /// （详见 `simplify_recursive` 的注释与 `docs/06` §169.3）。
+        /// （详见 `simplify_recursive` 的注释与 `docs/06-verification.md` (6-169.3)）。
         pub fn evaluate_token(t: &Token, a: f64, b: f64) -> f64 {
             match t.tag {
                 VarX | VarY | VarDy => 0.0,
@@ -892,9 +892,9 @@ impl MathFunction {
         /// arm64 `0x44552c` = 1292 B）：**纯常量折叠**，把前缀 token 流里的纯常量子表达式
         /// 压成一个 `CONST`。
         ///
-        /// 名字档位：**观测**（`docs/06` §167，R1 三构建名字多重集一致 + G1 尺寸闸门 0.98）；
+        /// 名字档位：**观测**（`docs/06-verification.md` (6-167)，R1 三构建名字多重集一致 + G1 尺寸闸门 0.98）；
         /// 行为档位：**逐位**（`fixtures/simplify_truth.tsv` 104/104 条 token 流与
-        /// `value.to_bits()` 逐位相同 + 消费计数相同，见 `docs/06` §169）。
+        /// `value.to_bits()` 逐位相同 + 消费计数相同，见 `docs/06-verification.md` (6-169)）。
         ///
         /// ## ABI（从序言读出，不是猜）
         ///
@@ -945,13 +945,13 @@ impl MathFunction {
         /// `GraphwarFunctionEvolutionator::calculate_functions` 体内）
         /// + `0x51d3c5`/`0x51e564`（都在 `calculate_functions_old` 体内），
         /// 函数指针槽/取址：**0**。两个外部调用者的**函数入口地址**与 FDE 见
-        /// `fixtures/callgraph_roles_control.tsv:351/352` 与 `docs/06` §169.5
+        /// `fixtures/callgraph_roles_control.tsv:351/352` 与 `docs/06-verification.md` (6-169.5)
         /// （⚠️ 这里**故意不写**那两个函数入口的裸地址：`tools/function_coverage.py` 的 P2
         /// 会把"注释里提到的地址"当成"我方有该函数的实现"，写了会**假抬**两条 F1 ——
-        /// 本轮实测过，见 `docs/06` §169.7）。
+        /// 本轮实测过，见 `docs/06-verification.md` (6-169.7)）。
         /// ⇒ 解析器（`0x4ed670`）与求值器（`0x4eb9d0`）的 FDE 内都没有到本函数的调用；
         /// 玩家输入 `2*3+1` **不会**变成 `CONST(7.0)`
-        /// （`docs/06` §125.4a 的值级读数：真解析器对 `2*3+1` 给 5 个 token，一个没折）。
+        /// （`docs/06-verification.md` (6-125.4a) 的值级读数：真解析器对 `2*3+1` 给 5 个 token，一个没折）。
         /// ⇒ **不要**把它接到 [`parse`] 之后（那是把观测档的猜想当结论）。
         pub fn simplify_recursive(tokens: &Vec<Token>, i: &mut usize) -> Vec<Token> {
             let mut out: Vec<Token> = Vec::new();
@@ -1025,7 +1025,7 @@ mod parser_tests {
     }
 
     /// 无主的 `)`：**跳过、继续解析**（真解析器 `0x4ed670` 的实测值，
-    /// `docs/06` §24；13 条全集见 `tests/parse_stray_paren.rs`）。
+    /// `docs/06-verification.md` (6-24)；13 条全集见 `tests/parse_stray_paren.rs`）。
     #[test]
     fn stray_close_paren_is_skipped() {
         assert_eq!(tags("x)"), vec![0]);
@@ -1202,7 +1202,7 @@ mod remove_offset_tests {
         Token::constant(v)
     }
 
-    /// 真值的**来源**：`docs/06` §125.4b 用 unicorn 直调 `0x4eb830` 得到的输入输出表
+    /// 真值的**来源**：`docs/06-verification.md` (6-125.4b) 用 unicorn 直调 `0x4eb830` 得到的输入输出表
     /// （T79，逐位）；下面每条都逐行对应那张表，**不是**我跑我方实现抄回来的输出。
     fn run(tokens: Vec<Token>) -> Vec<Token> {
         let mut f = MathFunction::from_tokens(tokens);
@@ -1542,7 +1542,7 @@ mod simplify_tests {
         assert_eq!(
             toks.iter().map(|t| t.tag as u64).collect::<Vec<_>>(),
             vec![Add as u64, Mul as u64, Const as u64, Const as u64, Const as u64],
-            "解析器不折叠（docs/06 §125.4a 的值级读数：真解析器给 5 个 token）"
+            "解析器不折叠（docs/06-verification.md (6-125.4a) 的值级读数：真解析器给 5 个 token）"
         );
         let mut i = 0;
         let folded = MathFunction::simplify_recursive(&toks, &mut i);
@@ -1559,7 +1559,7 @@ mod simplify_tests {
         assert_eq!(i, 5, "消费计数 = 5（1 个 + 挖掉 3 个 token 的子式 + 1）");
     }
 
-    /// 三条"十进制反推会错"的活例子（`docs/06` §156.3 的教训）。
+    /// 三条"十进制反推会错"的活例子（`docs/06-verification.md` (6-156.3) 的教训）。
     #[test]
     fn decimal_arithmetic_would_get_these_wrong() {
         // exp(ln 7) 差 **1 ulp**：真值 6.999999999999999，不是 7.0

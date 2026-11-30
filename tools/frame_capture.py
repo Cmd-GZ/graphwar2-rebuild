@@ -38,7 +38,7 @@
 
 `pck` 模式为什么必须存在：**原版那份 4.7.0 二进制是 release export template**，编译时带了
 `disable_path_overrides=yes` ⇒ `--path` / `--main-pack` / 位置参数 `project.godot` 全部被拒
-（实测报错原文见 docs/06 §54.2）。它只认"二进制旁边同名 .pck"这一种输入，也就是它自己
+（实测报错原文见 docs/06-verification.md (6-54.2)）。它只认"二进制旁边同名 .pck"这一种输入，也就是它自己
 出货时的形态。所以用它跑我方工程的唯一办法是：4.7.2 编辑器 `--export-pack` 出 `<stem>.pck`，
 把 4.7.0 模板拷成 `<stem>.x86_64`、`libgw2_rebuild.so` 一起放同目录。
 
@@ -149,7 +149,7 @@ SNAPSHOT = _first_existing(os.environ.get('GW2_SNAPSHOT', ''),
                            os.path.join(_WS, 'dist', 'gw2-replays-snapshot', 'replays'))
 CLIENT = os.path.join(REPO, 'client')
 
-# ── 1920x1160 下的点击坐标（两路**同一串**；来自原版实测帧，见 docs/06 §33 / §52）──────
+# ── 1920x1160 下的点击坐标（两路**同一串**；来自原版实测帧，见 docs/06-verification.md (6-33 / 6-52)）──────
 CAMPAIGN_BTN = (534, 629)     # 主菜单 Campaign
 LEVEL_NODE_0 = (241, 228)     # 关卡网格第 0 关（蛇形编号从左上起）
 START_BTN = (1074, 1009)      # 关卡弹窗 Start
@@ -160,16 +160,16 @@ FRAMES_PER_SCREEN = 3
 FRAME_GAP_S = 1.2
 
 # ── T8（`--flow match`）：**对局屏**的两屏。局面由 `tools/match_serve.py` 钉死，两侧同一份剧本 ──
-# 主菜单 "Play"（进 LAN 大厅）：`docs/06` §48.8 的点击串里那一发 `c 1344 622`（原版真机实测）。
-# 我方主菜单与原版**整屏 0 像素差**（`docs/06` §53.0 ①）⇒ 同一个坐标。
+# 主菜单 "Play"（进 LAN 大厅）：`docs/06-verification.md` (6-48.8) 的点击串里那一发 `c 1344 622`（原版真机实测）。
+# 我方主菜单与原版**整屏 0 像素差**（`docs/06-verification.md` (6-53.0) ①）⇒ 同一个坐标。
 MENU_PLAY = (1344, 622)
-# LAN 列表第 1 行的 `Join`：`docs/06` §48.2 ① 量出来的原版坐标（1920×1160 的 (1842, 209)）。
+# LAN 列表第 1 行的 `Join`：`docs/06-verification.md` (6-48.2) ① 量出来的原版坐标（1920×1160 的 (1842, 209)）。
 # 我方这一个流**实测也用同一格**（T8：`--side ours` 一发点中，服务器 t=7.548 s 收到
-# `NewConnectionRequest`；见 `docs/06` §60.3）⇒ 两侧同一串坐标，不分开配。
+# `NewConnectionRequest`；见 `docs/06-verification.md` (6-60.3)）⇒ 两侧同一串坐标，不分开配。
 LAN_JOIN_ROW1 = {'original': (1842, 209), 'ours': (1842, 209)}
 # S8 的等待：phase2 触发后服务器还要等 `[meta] phase_gap_s`(1.0 s) 才发那 8 帧，
 # 再等 5.0 s 让服务端 tick 轴走过 `FunctionActive.active_tick=615`、弹道长出来
-# （**这条等待是必要的**：1.6 s 时 client tick 还没到 615，S8 里看不到弹道，见 docs/06 §60.2.1）。
+# （**这条等待是必要的**：1.6 s 时 client tick 还没到 615，S8 里看不到弹道，见 docs/06-verification.md (6-60.2.1)）。
 # 两侧同一条时间线 ⇒ 相位差只来自各自动画实现，噪声地板会量它。
 MATCH_PLAY_WAIT = 5.0
 
@@ -191,14 +191,14 @@ ENDGAME_WAIT = 14.0
 # 于是 14 s 后拍到的是**断线弹窗**而不是结算屏 —— 那是**管线造成的**假象，不是被测行为。
 # 真服务器在结算后会等客户端自己走，所以这里把连接留到采集结束之后（120 s）。
 # ⚠️ 这条对两侧**同值**（同一个服务器脚本、同一条时间线），不是给我方开小灶：
-#    原版侧在 collect=8 s 那次跑里结算弹窗照样留着（`docs/06` §68 有对照）。
+#    原版侧在 collect=8 s 那次跑里结算弹窗照样留着（`docs/06-verification.md` (6-68) 有对照）。
 ENDGAME_SERVER_COLLECT = 120.0
 
 # ── 增补 1（`fixtures/frame_diff_thresholds_amend1.txt` §3）：用冻结回放当"固定局面" ──
 REPLAYS_BTN = (1343, 749)          # 主菜单 Replays
 # 回放列表第 1 行（局面 `1793897298`，Level 0）的播放键。
 # 原版那个点是 94 号那次量的；我方这个点是 T5 改版后量的 —— 行版式本轮已与原版对齐
-# （`docs/06` §56：S2 整屏 0 像素差），所以两者现在其实是同一个位置
+# （`docs/06-verification.md` (6-56)：S2 整屏 0 像素差），所以两者现在其实是同一个位置
 # （真帧 ▶ 矩形 1780..1846 × 100..166，中心 (1813,133)）；保留两个键只是为了不改旧记录。
 REPLAY_ROW1_PLAY = {'original': (1805, 132), 'ours': (1813, 133)}
 REPLAY_END_WAIT = 45.0             # 2276 tick ÷ 60 = 37.9 s ⇒ 45 s 一定播到文件末尾
@@ -395,7 +395,7 @@ def steps_for(flow, side, endgame_wait=None):
     if flow == 'static':
         # §T6（2026-11-26）：**纯静态两屏** —— 主菜单点 Campaign 之后的战役选择屏，再点关卡 0
         # 之后的关卡说明弹窗。不含棋盘局面/骰子/tick ⇒ 不需要固定局面、不需要 `--seed-replays`；
-        # 坐标沿用既有常量（`CAMPAIGN_BTN` / `LEVEL_NODE_0`，来自原版实测帧 docs/06 §33/§52）。
+        # 坐标沿用既有常量（`CAMPAIGN_BTN` / `LEVEL_NODE_0`，来自原版实测帧 docs/06-verification.md (6-33/6-52)）。
         # 点击后各等 2.0 s（`fixtures/static_screens_targets.txt` §2 预注册）；每屏仍 3 帧。
         # ⚠️ 不点 `START_BTN`：那一步才进对局。
         return [
@@ -495,7 +495,7 @@ def steps_for(flow, side, endgame_wait=None):
         # 但**不 touch 触发文件** ⇒ 一直停在 S7 准备态，弹窗期间底图不会突然开火。
         # ⚠️ 次序与预注册 §1.5 相反（**先退出框、再聊天框**）：预注册写的是"先开聊天再点返回"，
         # 去采集时发现**我方 ChatPopUp 是整屏浮层、盖住了顶栏那颗开关** ⇒ 同一串点击在原版
-        # 能把聊天关掉、在我方关不掉（这一条本身是发现，写进 docs/06 §69）。改成"退出框先拍，
+        # 能把聊天关掉、在我方关不掉（这一条本身是发现，写进 docs/06-verification.md (6-69)）。改成"退出框先拍，
         # 关掉它（No）之后再开聊天" ⇒ 两侧同一串点击都能走通。判据与期望值一个没改。
         return [
             ('confirm_exit', [
@@ -732,14 +732,14 @@ def wait_server_listening(srv_log, seconds=15.0):
 #
 # 为什么需要：`--flow replay`/`--flow match` 原本用**墙钟 wait** 决定"拍第几帧"
 # （`('click', …, 2.0)` / `('wait', 45.0)`），同一份代码两次采集可给出不同读数 ——
-# `docs/06` §118.8 第 1 条记的 `replay_play`/`replay_end` 名字归属互换（1126/856 vs 856/856，
+# `docs/06-verification.md` (6-118.8) 第 1 条记的 `replay_play`/`replay_end` 名字归属互换（1126/856 vs 856/856，
 # **总数 1982 px 逐位相同**）就是这么来的：差的那 270 px 是**我方回放屏多画的一根闪烁光标**
 # （3×90 px 白条，见 §120.4），不是渲染差异。
 #
 # 本节的机制（**默认全关**，不给参数时行为与改动前逐字相同）：
 #   * 目标进程里挂一个 **frida 只读探针**，每帧读该侧的**运行时 tick**：
 #       - 原版 = `GraphwarTickHandler` 的 `tick` 计数器（`0x519840` 的 `rdi` + `0x40`，
-#         时基/暂停标记的静态依据见 `docs/06` §63：每 tick +16_666_666 ns、`nanos==1e9` ⇔ 未暂停）；
+#         时基/暂停标记的静态依据见 `docs/06-verification.md` (6-63)：每 tick +16_666_666 ns、`nanos==1e9` ⇔ 未暂停）；
 #       - 我方 = `GwReplayDriver::progress/tick`（每帧被 `_update_replay_ui()` 调）或
 #         `GraphwarPlane::set_fractional_tick(f64)`（曲线揭示每帧调，参数就是 tick 轴上的量）；
 #   * 探针值到预注册目标时，**在目标进程内** `raise(SIGSTOP)` ⇒ 冻住的正是那一帧
@@ -1187,7 +1187,7 @@ def main(argv=None):
     # 这条闸是为了让"忘记播种"变成显式失败，而不是静默变成一个漂亮数字。
     if args.flow == 'replay' and not args.seed_replays:
         ap.error('--flow replay 必须同时给 --seed-replays：否则两侧都拍成空回放列表，'
-                 'frame_diff 会得到假 0 px（见 AGENTS.md 采集坑、docs/06 §101）')
+                 'frame_diff 会得到假 0 px（见 AGENTS.md 采集坑、docs/06-verification.md (6-101)）')
 
     if args.seed_replays:
         manifest['replays_seeded'] = seed_replays(args.side, home, args.snapshot)

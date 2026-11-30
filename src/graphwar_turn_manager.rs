@@ -289,7 +289,7 @@ impl TurnMode {
     ///
     /// **逐位**：单态 `0x3cbf70` 没有跳表（2 变体走 `cmp byte,1` + `jne`），两个变体名
     /// 都由 `Serialize` 的 `lea r?,[rip+变体名]` + `mov r32,LEN` 取用（LEN 自校验）。
-    /// 见 `fixtures/struct_audit2.tsv` 的 `TurnMode` 行与 `docs/06` §109.4。
+    /// 见 `fixtures/struct_audit2.tsv` 的 `TurnMode` 行与 `docs/06-verification.md` (6-109.4)。
     pub fn as_str(self) -> &'static str {
         match self {
             TurnMode::SequentialTurns => "SequentialTurns",
@@ -1136,7 +1136,7 @@ impl<T> RoundCollection<T> {
 
     /// 到点了吗。
     ///
-    /// 判据出处（**逐位**，`docs/06` §148 P1-1/P1-2）：`Match::handle_tick`（x86 **`0x470840`**）
+    /// 判据出处（**逐位**，`docs/06-verification.md` (6-148) P1-1/P1-2）：`Match::handle_tick`（x86 **`0x470840`**）
     /// 的 ②段 `0x4709dc cmp ebp,edx` + `0x4709de jb`（**无符号**"<"⇒ 跳过）⇒
     /// 触发条件是 **`now_tick >= end_of_turn_tick`**，不是 `>`。
     /// `timer_inf` 那档（原版 `get_end_of_turn_tick` 返回 `None`，线上 `end_of_turn_tick = 0`）
@@ -1191,7 +1191,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     // ===================================================================
-    // `RoundCollection` 的**超时兜底**（`docs/06` §150，P1-1…P1-6）
+    // `RoundCollection` 的**超时兜底**（`docs/06-verification.md` (6-150)，P1-1…P1-6）
     //
     // 判据出处（逐位）：`Match::handle_tick`（x86 **0x470840**）第二段
     //   0x4709ce  call 0x462ec0              ; TurnManager::get_end_of_turn_tick → Option<u32>
@@ -1226,7 +1226,7 @@ mod tests {
 
     /// `P1-5` 第 3 条（**反面对照**）：`deadline = None` 且有人不交 ⇒ **永远等下去**。
     ///
-    /// 这就是 `docs/06` §144.6 #1 说的"死锁"：我方 `round_open()` 改前传 `deadline = None`，
+    /// 这就是 `docs/06-verification.md` (6-144.6) #1 说的"死锁"：我方 `round_open()` 改前传 `deadline = None`，
     /// 所以一旦把 P25 的公告集合（玩家表**全部键**，含全灭者）搬过来，这一轮就再也结算不了。
     /// 这个测试**故意**把死锁钉成可复现的事实，不是测"正确行为"。
     #[test]

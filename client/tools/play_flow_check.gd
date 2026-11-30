@@ -26,7 +26,7 @@ extends SceneTree
 ## | 9 | 播放屏源码里**不再有**这些流程分支，且确实调的是新入口 | **观测**（读文件文本，等价于 `grep`） |
 ## | 10 | **回放驱动**（`GwReplayDriver`）的类/方法表在扩展里，旧 `.gd` 局面机不再被播放屏使用 | **观测**（运行时） |
 ## | 11 | 加载 → 事件数 / tick 范围 / 结算批切分（3 批、边界 tick） | 批窗口形状 **观测**（`docs/136` §2 的 401 份语料口径） |
-## | 12 | **按 tick 推进**：`pumps ≡ ticks`、0-tick 帧泵 0 次、60 fps 每帧 1 tick、长帧追赶无上限 | **观测**（`docs/06` §44.2/§44.3/§44.4；5 次运行 12 856 个 tick） |
+## | 12 | **按 tick 推进**：`pumps ≡ ticks`、0-tick 帧泵 0 次、60 fps 每帧 1 tick、长帧追赶无上限 | **观测**（`docs/06-verification.md` (6-44.2/6-44.3/6-44.4)；5 次运行 12 856 个 tick） |
 ## | 13 | **结算批在 tick 时钟上的落地**：只在 `ExecutingResults` 那一拍结算、长帧按序跨多批、`seek` 不报结算 | **观测**（同 §44.4 的追赶；批窗口来自 `replaydiff::split_batches`） |
 ## | 14 | 驱动吐出的事件序列与**本脚本独立扫描**的结果逐条相同 | 交叉验证（两份实现，两份语言） |
 ## | 15 | 真实回放（本机样本）上的同一批事实 + `canonical`/游标 = `fixtures/replay_player84.txt`（**旧局面机固化**下来的期望值） | 局面 **推断**（`docs/133` §3）+ 三端同格式（§5） |
@@ -460,7 +460,7 @@ func _initialize() -> void:
 		ok(false, "KernelProcessHost 不在扩展里（应随 --features gdext-bindings 注册）")
 
 	# ---------------- 5.1 决策钉死：`V` 的来源 / 前提 / 触发条件（§58.2–§58.3） ----------------
-	# 80 号的五条真值（`docs/06` §44）说的是**原版**：每帧一次 `drive_frame`、泵跟着 tick。
+	# 80 号的五条真值（`docs/06-verification.md` (6-44)）说的是**原版**：每帧一次 `drive_frame`、泵跟着 tick。
 	# 我方**现在不接**，因为可见时序的真缺口不在"谁来驱动"，而在"谁来消费"：
 	# 曲线的揭示仍按**帧 delta** 累加 `_curve_tick`（`_advance_curve()`），一帧都没读过 tick handler。
 	# 下面几条把"现在不接"的**前提**钉住 —— 前提一变，断言就红，指回 §58.3 的落地顺序。
@@ -468,7 +468,7 @@ func _initialize() -> void:
 		"V（喂给 `GraphwarPlane`）的实参仍是 `_curve_tick`（帧 delta 累加）")
 	# 2026-11-26（T21）语义更正：`EntityDrawer` 的 V/base 现在**分两条**——回放分支 =
 	# **回放播放头**（`_replay.tick()`，原版 `get_fractional_tick` 的镜像；真帧三段弧的方位
-	# `A0 = V/120` 反解出 V ≈ 558 = 载入 tick，见 `docs/06` §71），本地局分支仍 = `_curve_tick`。
+	# `A0 = V/120` 反解出 V ≈ 558 = 载入 tick，见 `docs/06-verification.md` (6-71)），本地局分支仍 = `_curve_tick`。
 	ok(src.contains("SOLDIER_HIT_RADIUS, ring_v"),
 		"V（喂给 `EntityDrawer.set_ring`）的实参是 `ring_v`（回放 = 播放头 / 本地局 = `_curve_tick`）")
 	ok(src.contains("else _curve_tick"),
@@ -478,11 +478,11 @@ func _initialize() -> void:
 	# ⚠️ **T88（2026-11-27）改判**：§58.3 的"不接"已被反转 —— 联机路径每帧调
 	# `GraphwarPlane::drive_frame(delta)`（原版 `GraphwarGameClient::process` `0x518400` →
 	# `0x518240` → `0x519840` 那条链），弹道的揭示量从此按真 tick 现算，
-	# 不再由 `_curve_tick`（帧 delta 累加）当累计量。证据与前后读数见 `docs/06` §137。
+	# 不再由 `_curve_tick`（帧 delta 累加）当累计量。证据与前后读数见 `docs/06-verification.md` (6-137)。
 	ok(src.contains("\"drive_frame\", delta"),
-		"播放屏里**有** `drive_frame` 调用（决策已改判：接了，`docs/06` §137）")
+		"播放屏里**有** `drive_frame` 调用（决策已改判：接了，`docs/06-verification.md` (6-137)）")
 	# ⚠️ **T130（2026-11-29）修扫描清单**：这里原本还把 `"gate_attach"` 当"位置表/门的生产者"
-	# 一起扫。那是**门还不存在时**的近似；现在门真的接到渲染路径上了（T124 `docs/06` §172.5
+	# 一起扫。那是**门还不存在时**的近似；现在门真的接到渲染路径上了（T124 `docs/06-verification.md` (6-172.5)
 	# 接在 `EntityDrawer` 的 `prep` 代偿支，`gate_source = "managers/prep"`；T130 §176 落客户端
 	# 6 行），而 `gate_attach()` **不是位置表生产者**：它只是从 `KernelBus` 的容器里取回
 	# Life/Turn 两份 manager 缓存起来（`src/entity_drawer.rs::gate_attach`），**一个位置都不写**、
@@ -490,7 +490,7 @@ func _initialize() -> void:
 	# ⇒ 本清单按 §49.4 的定义只保留**真正写位置表**的两个符号：`pos_set_position(` /
 	#   `kernel_push_position`。**断言一条没删**（`writers.is_empty()` 与文案不变，条数不变），
 	#   只是被扫的符号集合改准；负对照：临时往 `client/src/**` 塞一个 `pos_set_position(`
-	#   两条 tripwire 仍会同时变红（`docs/06` §176.3 的记录）。
+	#   两条 tripwire 仍会同时变红（`docs/06-verification.md` (6-176.3) 的记录）。
 	var writers: PackedStringArray = _scan_src_symbols(
 		["pos_set_position(", "kernel_push_position"])
 	ok(writers.is_empty(),
@@ -755,7 +755,7 @@ func _initialize() -> void:
 	ok(int(rd.call("batch_count")) == 3 and String(rd.call("batch_note")) == "",
 		"切出 3 个结算批、没有降级原因（实际 %d / '%s'）"
 		% [int(rd.call("batch_count")), String(rd.call("batch_note"))])
-	# ⚠️ T50（`docs/06` §100）：下面这条原来是**唯一**的批边界断言，而它比的是
+	# ⚠️ T50（`docs/06-verification.md` (6-100)）：下面这条原来是**唯一**的批边界断言，而它比的是
 	# `_expected_batches()`（本脚本自己扫回放文本的**另一份实现**）——"两份独立实现
 	# 互相当 oracle"，抓单边错误有用，但**没有外部真值**，两份错成一样就全绿。
 	# 所以先加一条**冻结真值**（合成回放写死在 `SYNTHETIC_REPLAY` 里，边界是可手算的常量）：
@@ -774,7 +774,7 @@ func _initialize() -> void:
 			shots_ok = false
 	ok(shots_ok, "每批 1 发（`FunctionPoints` 计数，%s）" % str([1, 1, 1]))
 
-	# ---------------- 12. **按 tick** 推进（`docs/06` §44 的五条真值） ----------------
+	# ---------------- 12. **按 tick** 推进（`docs/06-verification.md` (6-44) 的五条真值） ----------------
 	var d1: Object = _driver_fresh()
 	# 120 帧 × 1/120 s = 60 个 tick；一半的帧一个 tick 都不该推（§44.3 的 0-tick 帧）。
 	var bad_pumps := 0

@@ -99,7 +99,7 @@ func _ready() -> void:
 ## `recovered-src/lan_lobby.tscn` **逐字节相同**，213 行 / 32 节点）。这里只取句柄：
 ## 表头四格、Local/Global、返回键、Create/Join 的布局与字号**全部由原版脚本在 `_ready` 里算**
 ## （`LanLobbyFontResize.gd` 宽/40、`LanLobbyTitle.gd` 宽/30、`LobbyButtonContainer.gd` 宽×0.2），
-## 我方不再手抄任何一行（docs/06 §92）。
+## 我方不再手抄任何一行（docs/06-verification.md (6-92)）。
 const PATH_LIST := "MarginContainer/VBoxContainer/MarginContainer2/VBoxContainer/ScrollContainer/GraphwarLanVBox"
 const PATH_LOCAL := "MarginContainer/VBoxContainer/HBoxContainer/ShowLocalContainer/ShowLocalButton"
 const PATH_GLOBAL := "MarginContainer/VBoxContainer/HBoxContainer/ShowGlobalContainer/ShowGlobalButton"
@@ -266,7 +266,7 @@ func _room_entry(room_name: String, players: String, address: String = "") -> HB
 	players_m.size_flags_stretch_ratio = 0.1
 	# **行内 Players 列有一个结构性最小宽度 ≈111 px**（真帧反解，**来源未知**）。
 	#
-	# 量到的三件事（1920×1160 真帧，两侧同一次采集；数字见 `docs/06` §75）：
+	# 量到的三件事（1920×1160 真帧，两侧同一次采集；数字见 `docs/06-verification.md` (6-75)）：
 	#   * 行内 `0` / `1` 的墨迹两页都一样（x 876..893）⇒ 本列位置两侧相同；
 	#   * 行内 ` Join ` 单元格两侧都从 x=1776 起（144 px 宽）；
 	#   * 但四个模式图标的中心，原版是 1151 / 1289 / 1427 / 1566，我们是 1140 / 1281 / 1422 / 1562

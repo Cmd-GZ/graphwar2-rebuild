@@ -1,4 +1,4 @@
-//! **逐发**挖洞点探针（`docs/06-verification.md` §24.7 / `dispatch/14-hole-axis` 的归因用手）。
+//! **逐发**挖洞点探针（`docs/06-verification.md` (6-24.7) / `dispatch/14-hole-axis` 的归因用手）。
 //!
 //! `replay_attrib` 只导**每批最后一个 blocked 的停点**（多打批会互相覆盖），
 //! 而归因"我方挖洞点为什么不在回放里"必须要**逐发**的停点、停点前后的采样点、

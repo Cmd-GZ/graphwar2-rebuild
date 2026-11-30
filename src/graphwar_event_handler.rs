@@ -6,7 +6,7 @@
 //! # 1. 为什么这个文件存在（边界证据）
 //!
 //! 本模块此前**没有同名文件**，内容混在 `src/events.rs`（`enum Event` + 本文件那张表 + `GameInfo`）。
-//! T24 的逐函数边界审计（[`docs/06`](../../docs/06-verification.md) §74、
+//! T24 的逐函数边界审计（[`docs/06-verification.md`](../../docs/06-verification.md) (6-74)、
 //! `fixtures/boundary_audit.tsv`）按 `panic::Location` 硬归属，判出两条 `mismatch`：
 //!
 //! | 地址 | 符号名（`fixtures/name_to_addr_v2.tsv` 三向匹配的真名） | `panic::Location` 主文件 | 锚点（原版行号） |
@@ -29,7 +29,7 @@
 //! ⚠️ **T49 之前**：本文件只有"名字 → 判别值"那张表，订阅表与投递泵写在
 //! `src/_scaffold/root_wiring.rs` 的 `KernelBus` 里（`KernelBus::subscribe` /
 //! `KernelBus::pump`）—— 违反 `AGENTS.md` §4「文件名就是证据」（原版这两条函数的
-//! `panic::Location` 主文件就是**本文件**）。T36 审计（`docs/06` §86.4）把这列为第 ③ 处。
+//! `panic::Location` 主文件就是**本文件**）。T36 审计（`docs/06-verification.md` (6-86.4)）把这列为第 ③ 处。
 //!
 //! **现在**：[`GraphwarEventHandler`] 持有订阅表（名字 → 订阅者个数）、投递记录、泵次数；
 //! `KernelBus` 只保留 `pub use` 来的类型 + **薄转发**，调用方（`net_events_class`、

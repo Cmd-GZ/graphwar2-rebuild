@@ -67,3 +67,18 @@
 | [guide/07-联机协议.md](guide/07-联机协议.md) | 三条传输通道、帧与 JSON 格式、74 个事件与一回合报文序 |
 | [guide/08-回放格式.md](guide/08-回放格式.md) | gzip+JSONL 录制格式、复现流程与冻结语料规范 |
 | [guide/bot-行为说明.md](guide/bot-行为说明.md) | 单篇简明说明：Bot 在一回合内如何决策与出招 |
+
+
+## 旧文档与历史编号去向速查
+
+以下记录已合并或清理的历史文档与轮次编号的现行去向（完整历史文本均可从 `git log` 检出）：
+
+| 旧文档 / 编号 | 现行去向 |
+|---|---|
+| `docs/06-verification.md` 旧轮次节（`6-1`..`6-185`） | 正文方法论见 [06-verification.md](06-verification.md)；全部旧节号、地址与夹具映射见 `fixtures/evidence_index.tsv` |
+| `docs/144-lobby-fixes.md` | 联机大厅与房间发现逻辑并入 [09-network.md](09-network.md) 与 [16-client.md](16-client.md) |
+| `docs/147-ai-behaviour.md` | AI 难度区间映射、净击杀适应度与行为特征并入 [13-ai.md](13-ai.md) 与 [guide/04-AI与难度.md](guide/04-AI与难度.md) |
+| `docs/150-win-rule.md` | 靶子复原循环、回合上限判负与统一胜负条件并入 [15-target-life.md](15-target-life.md) |
+| `docs/151-addr-open-items.md` | 未定位地址悬案并入 [02-module-map.md](02-module-map.md) §7，未裁决项登记于 [CONFLICTS.md](CONFLICTS.md) |
+| `docs/WINDOWS-OPEN-STATUS.md` | Windows 2.0.60 DLL 跨平台复核与遗留项并入 [19-android.md](19-android.md) 与 [CONFLICTS.md](CONFLICTS.md) |
+| `docs/AUDIT-*` / `HANDOFF-*` / `MIGRATION.md` / `plan-official-capture.md` / `docs/archive/*` | 过程性审计与交接记录已清理，有效结论并入上述主题文档，历史请查 `git log` |

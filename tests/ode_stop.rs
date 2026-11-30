@@ -1,4 +1,4 @@
-//! `Mode::Ode` 的**停止判据**验收（`dispatch/29`，`docs/06-verification.md` §39）。
+//! `Mode::Ode` 的**停止判据**验收（`dispatch/29`，`docs/06-verification.md` (6-39)）。
 //!
 //! ⚠️ 按 `AGENTS.md` §0.2：这些断言是**回归保护**，不是复原证据。
 //! 复原证据是下面这套地址上的机器码，本文件只是把结论钉住、防止以后被"顺手改回去"。
@@ -64,7 +64,7 @@ fn point_budget_matches_the_binary_formula() {
 #[test]
 fn ode_stops_at_the_x_bound_25() {
     // 空函数树 ⇒ `dy/dx = 0` ⇒ 一条 y = y0 的直线（原版的空函数就是这条直线，
-    // 证据见 `docs/06` §39.4：回放 1782764906 批 #0/#1/#5 的 end_x 落在本函数的点列上）
+    // 证据见 `docs/06-verification.md` (6-39.4)：回放 1782764906 批 #0/#1/#5 的 end_x 落在本函数的点列上）
     let pts = run("", 20.0, 0.0, false, Mode::Ode);
     assert!(pts.len() > 100, "应当一路采到边界，实际只有 {} 点", pts.len());
     assert_eq!(pts[0], (20.0, 0.0), "首点是开火坐标，必须原样入列");

@@ -16,7 +16,7 @@
 * **只往这个 HOME 里放一份回放**（冻结快照只读，`shutil.copy2` 出来），
   这样回放列表第 1 行一定是它 —— 点击坐标才是确定的。
 
-## 点法（坐标来自 `tools/frame_capture.py` / `docs/06` §55.2 的真帧测量）
+## 点法（坐标来自 `tools/frame_capture.py` / `docs/06-verification.md` (6-55.2) 的真帧测量）
 
 | 屏 | 动作 | 坐标 |
 |---|---|---|

@@ -7,7 +7,7 @@
 //! # 1. 为什么这个文件存在（边界证据）
 //!
 //! 本模块此前**没有同名文件**，内容混在 `src/server.rs`。T24 的逐函数边界审计
-//! （[`docs/06`](../../docs/06-verification.md) §74、`fixtures/boundary_audit.tsv`，
+//! （[`docs/06-verification.md`](../../docs/06-verification.md) (6-74)、`fixtures/boundary_audit.tsv`，
 //! 判据 = `panic::Location` 硬归属）判出**六条** `mismatch`，全部单模块、一边倒：
 //!
 //! | 地址 | 符号名（三向真名，`fixtures/name_to_addr_v2.tsv`） | 首锚 `(line:col)` | 锚点行数 |
@@ -27,7 +27,7 @@
 //!
 //! * `0x45_00c0`（`new`）：`fixtures/name_to_addr_v2.tsv` 里它的候选模块是本模块（4 个真名锚，
 //!   首锚 `50:59`），但台账判它 **`multi`** —— 主文件是 `graphwar_game_server.rs`（54 锚）
-//!   + 另 4 个模块，其中本模块只占 3 个。`docs/06` §65 / §72 已按 `Location` 结案：
+//!   + 另 4 个模块，其中本模块只占 3 个。`docs/06-verification.md` (6-65 / 6-72) 已按 `Location` 结案：
 //!   `new` 属 `graphwar_game_server.rs`，**不是本模块**。按 §4 不搬。
 //! * `0x45b020` 在 Windows 的 `.symtab` 里同时记成 `subscribe_to_events_event_handler::{{closure}}`
 //!   （`fixtures/name_to_addr_v2.tsv` 两行同址）⇒ **`tick` 本身就是订阅 `tick_event` 的那个闭包**
@@ -40,7 +40,7 @@
 //! | 新连接时的 **7 条状态同步**：`RoomState` + `on_new_connection`（顺序即抓包顺序） | **逐位**（行为）+ **观测**（归属） | 与真实客户端抓包**逐字节**一致（`docs/33`、`fixtures/protocol_match.jsonl`；`state_sync_matches_captured_bytes` 钉住） |
 //! | `to_wire`（每帧 `u16` 大端长度 + JSON） | **观测** | 抓包帧布局（`wire_encoding_matches_frame_layout` 钉住） |
 //! | 上面那 **6 条有锚函数**的**函数体** | **观测**（控制流/立即数）+ **推断**（字段类型、被调者语义） | **T45 落码 6/6**：每个函数体第 1 行给 vaddr，逐步给指令地址，见 §5；`fixtures/function_coverage.tsv` 的这 6 行从 `F3(register-only)` 升档 |
-//! | `on_tick_request`（`TickReply` 应答） | 仍在 `src/server.rs` | `docs/06` §74.4 的建议：`server.rs` 只留这一层薄封装（tick 公式本体在 `src/graphwar_tick_handler.rs`） |
+//! | `on_tick_request`（`TickReply` 应答） | 仍在 `src/server.rs` | `docs/06-verification.md` (6-74.4) 的建议：`server.rs` 只留这一层薄封装（tick 公式本体在 `src/graphwar_tick_handler.rs`） |
 //!
 //! ⚠️ **新连接那 7 条同步的原版落点，是本模块里"没有 `Location` 锚"的那部分函数**
 //! （台账 527 只收能按 `Location` 硬归属的函数，所以那部分不在 §1 的表里）。

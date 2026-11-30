@@ -57,7 +57,7 @@
 
 //! ## 2026-11-26（T30 / `task-27`）：本文件只管 `graphwar_event.rs`
 //!
-//! 逐函数边界审计（`docs/06` §74、`fixtures/boundary_audit.tsv`）判出本文件里混了三个原版模块，
+//! 逐函数边界审计（`docs/06-verification.md` (6-74)、`fixtures/boundary_audit.tsv`）判出本文件里混了三个原版模块，
 //! 其中两条 `mismatch` 的 `panic::Location` 落在 **`graphwar_event_handler.rs`**
 //! （`0x3d3630` `process_events` / `0x3d38f0` `subscribe_to_event`）⇒ 那一半已按
 //! `AGENTS.md` §4「文件名就是证据」搬进 **`src/graphwar_event_handler.rs`**：
@@ -298,12 +298,12 @@ pub const VARIANT_COUNT: usize = 74;
 ///
 /// ⇒ 原版这 9 个字段里有 **5 个是枚举**、1 个是整数、2 个是**不同**的串类型。
 ///
-/// **T56（`docs/06` §109）取证结论**：`current_player_count` 确证是 **`u32`**（4 字节 + itoa 的
+/// **T56（`docs/06-verification.md` (6-109)）取证结论**：`current_player_count` 确证是 **`u32`**（4 字节 + itoa 的
 /// 无符号路径）；5 个枚举字段的真类型就是我方**已复原且逐位复核过**的那 5 个枚举
 /// （`turnstate::GameState` / `graphwar_mode_manager::{AxisMode,FunctionMode,TimeMode}` /
 /// `graphwar_turn_manager::TurnMode`，变体名与判别值**逐项** match）。
 ///
-/// **T66（`docs/06` §111）已把 5 个枚举字段落成真类型**（此前是 `u8`）：拦路石是 `tests/` 里
+/// **T66（`docs/06-verification.md` (6-111)）已把 5 个枚举字段落成真类型**（此前是 `u8`）：拦路石是 `tests/` 里
 /// **14 个**文件用 `#[path = "../src/events.rs"] mod events;` 直接包含本文件 —— 本文件一旦出现
 /// `crate::turnstate::…` 就 `E0433: cannot find turnstate in the crate root`。本轮先把那批测试
 /// （连同 4 个 `#[path]` 包含 `_scaffold/protocol.rs` 的）换成**真 crate 引用**

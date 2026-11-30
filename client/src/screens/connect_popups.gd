@@ -25,7 +25,7 @@ class_name GwConnectPopup
 ##     右边的 LineEdit 外壳才是 `[h=3]`；
 ##   * `DisconnectedPopUp` 的 `MarginContainer` 带 `z_index = 5`（另外两份没有）。
 ##
-## 本文件**不再造任何节点**（手抄的 `build()` 与 4 个骨架小工具已删，docs/06 §97），
+## 本文件**不再造任何节点**（手抄的 `build()` 与 4 个骨架小工具已删，docs/06-verification.md (6-97)），
 ## 只剩三件**我方控制器**的事（原版这三件事在 Rust `GraphwarPlayScreenControl`/网络层里）：
 ##   ① 把 `JoinIpIpLineEdit` 的 `text_submitted` 接到 `join_join_ip` 命令；
 ##   ② `current_text()` —— `app.gd::_submit_join_ip()` 与 selftest 都靠它读输入框；

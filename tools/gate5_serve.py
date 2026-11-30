@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tools/gate5_serve.py —— 造「本连接的第一个 player_info 是 Bot」的局（`dispatch/86` 门⑤命中分支）。
 
-背景（`docs/06` §46.5）：`GraphwarLocalPlayerManager::handle_player_info`（`0x519f40`）的
+背景（`docs/06-verification.md` (6-46.5)）：`GraphwarLocalPlayerManager::handle_player_info`（`0x519f40`）的
 第五道门（`0x519fb1` → `get_module_wk::<ComputerPlayerManager>` → Bot 表按 `player_id` 查）
 只在**本连接的第一个 `player_info`** 上求值一次（门④ `0x519f9d` 旧 len==0 先拦）。
 原版 LAN 局里那个"第一发"永远是本机玩家自己（pid 229 / conn 228）⇒ 3 局都走未命中。

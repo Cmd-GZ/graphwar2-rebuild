@@ -96,7 +96,7 @@
 //!
 //! ⚠️ **这个类型名不是原版的**：原版把行为写成 `GraphwarObstacleManager` 自己的方法（`impl` 就在
 //! 本文件）。我方历史上把它写成了 `_scaffold/root_wiring.rs` 里的一张"表"，违反
-//! `AGENTS.md` §4「文件名就是证据」——T36 审计（`docs/06` §86.4）把它列为第 ① 处。
+//! `AGENTS.md` §4「文件名就是证据」——T36 审计（`docs/06-verification.md` (6-86.4)）把它列为第 ① 处。
 //! 本轮（T49）把**方法体**搬回本模块，`_scaffold/root_wiring.rs` 只留
 //! `pub use crate::graphwar_obstacle_manager::ObstacleTable;`，**调用方零改动**。
 //!

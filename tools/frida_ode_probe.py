@@ -22,7 +22,7 @@
     .reference/venv/bin/python tools/frida_ode_probe.py \\
         --extract ode.jsonl --fixture-out fixtures/frida_ode_sample.jsonl
 
-坐标（1920×1160 窗口，本轮实测，见 docs/06 §26）：
+坐标（1920×1160 窗口，本轮实测，见 docs/06-verification.md (6-26)）：
     (534, 629)   主菜单 Campaign
     (691, 751)   关卡列表第 **16** 关的节点（三行七列，第三行第三个）
     (1072,1009)  Level N 弹窗上的 Start
@@ -106,7 +106,7 @@ def _frame_mean(display):
 def wait_drawn(display, min_mean=0.05, timeout=60.0):
     """★ 等**画面真的画出来**再点菜单。
 
-    为什么不能只睡固定秒数：本轮实测（`docs/06` §26.1 坑 2）——`--settle 8` 时主菜单**已经画出来**，
+    为什么不能只睡固定秒数：本轮实测（`docs/06-verification.md` (6-26.1) 坑 2）——`--settle 8` 时主菜单**已经画出来**，
     但第一次 `Campaign` 点击**没生效**（后面那一下点到了主菜单的 `Player`），整轮白跑。
     这里改成"平均亮度够亮（不是全黑）"再等 1 s ⇒ 不靠猜时间。
     """
@@ -152,7 +152,7 @@ def write_campaign_save(data_dir, level):
 def shot_actions(expr):
     """一发：点输入框 → ctrl+a → 打字；然后移到 Fire! → 长按 2 s。
 
-    ⚠ 三条实测坑（34 号踩过，见 docs/06 §43.1）：`mousemove` 与 `click`/`mousedown`
+    ⚠ 三条实测坑（34 号踩过，见 docs/06-verification.md (6-43.1)）：`mousemove` 与 `click`/`mousedown`
       必须拆成两条 xdotool 命令；不 `ctrl+a` 打字会接在旧文本后面；Fire! 是长按。
     """
     pre = [(0.0, CLICK_INPUT[0]), (0.35, CLICK_INPUT[1]),
@@ -279,7 +279,7 @@ def extract(specs, out_path, notes=None, repro=None):
                     'report_array_calc': _calc_min(arr_calc, True) if arr_calc else None,
                     'other_calcs': [_calc_min(c, False) for c in pend if c is not arr_calc],
                     'queue': _queue_min(queue),
-                    # 报文侧的两个"必须逐位相等"（docs/06 §25.1）：`end_x` 与 `pos_x`
+                    # 报文侧的两个"必须逐位相等"（docs/06-verification.md (6-25.1)）：`end_x` 与 `pos_x`
                     # 按 §27/§40.5/§43 是**同一次读**（`pts[n-1]`），这里显式记一份
                     'end_x': pos.get('pos_x'),
                     'end_x_f': pos.get('pos_xf'),
@@ -299,7 +299,7 @@ def extract(specs, out_path, notes=None, repro=None):
     reps = [s for s in all_shots if s.get('repro')]
     repro_same = [s for s in reps if s['repro'].get('same_bytes') is True]
     n_ok = [s for s in all_shots if (s.get('pos_read') or {}).get('n') is not None]
-    # 两条与实现无关的护栏（docs/06 §25.1）：报文读的点 = 数组最后一点；pos_x = 最后一点的 x
+    # 两条与实现无关的护栏（docs/06-verification.md (6-25.1)）：报文读的点 = 数组最后一点；pos_x = 最后一点的 x
     pos_is_last = [s for s in all_shots
                    if (s.get('pos_read') or {}).get('pos_bytes') ==
                    ((s.get('report_array_calc') or {}).get('arr') or {}).get('last')]

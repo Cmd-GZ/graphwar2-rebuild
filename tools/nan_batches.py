@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """`corrected_function` 含 **NaN** 的批：逐发把「真二进制 / 我方 / 回放」三方摆在一起
-—— `docs/06-verification.md` §38 的证据生成器（`dispatch/64`）。
+—— `docs/06-verification.md` (6-38) 的证据生成器（`dispatch/64`）。
 
 ```bash
 export EMU=<WS>/.reference/analysis-repo
@@ -26,7 +26,7 @@ $WS/.reference/venv/bin/python tools/nan_batches.py \
 ③ 双方都印 NaN 的批            == 同一个串？                          ⇒ NaN 打印本身是不是原版行为
 ```
 
-## 三类发（本脚本的分桶，`docs/06` §38.2）
+## 三类发（本脚本的分桶，`docs/06-verification.md` (6-38.2)）
 
 | 桶 | 判据 | 含义 |
 |---|---|---|
@@ -120,7 +120,7 @@ def job(row):
         "match_ours_x0": at_x0 == row["suf"],
         "match_obs_x0": at_x0 == row["obs_suf"],
         "match_obs_tz": at_tz == row["obs_suf"],
-        # 回放侧"NaN ⇒ 弹道退化成一个点"的两条判据（`docs/06` §38.5）
+        # 回放侧"NaN ⇒ 弹道退化成一个点"的两条判据（`docs/06-verification.md` (6-38.5)）
         "deg_endx": row["obs_endx"] == row["x0"],
         "deg_expl": row["obs_expl"] == [row["x0"], row["y0"]],
     }
@@ -203,7 +203,7 @@ def main():
 
     if a.tsv:
         with open(a.tsv, "w", encoding="utf-8") as f:
-            f.write("# docs/06 §38 · corrected_function 含 NaN 的批（生成器 tools/nan_batches.py）\n")
+            f.write("# docs/06-verification.md (6-38) · corrected_function 含 NaN 的批（生成器 tools/nan_batches.py）\n")
             f.write("# 桶：both = 双方都 NaN（NaN 传播对）／obs = 只有回放 NaN／ours = 只有我方 NaN\n")
             f.write("# ① 真 0x3c5f70 喂报文 start_x 与我方一致；② 喂 start_x 向零 1 ulp 与回放一致\n")
             f.write(

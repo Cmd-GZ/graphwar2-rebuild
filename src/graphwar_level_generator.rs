@@ -20,7 +20,7 @@
 //!
 //! * [`generate`] —— 随机散布**的循环体**（`FUN_003f1e50` 的后半段）；
 //! * [`generate_terrain`] —— 原版 `GraphwarLevelGenerator` 自己的那个入口
-//!   （`0x466c40`）：清表 + 散布到至少 `min_count` 个，**整条只是转发**（`docs/06` §161.4）；
+//!   （`0x466c40`）：清表 + 散布到至少 `min_count` 个，**整条只是转发**（`docs/06-verification.md` (6-161.4)）；
 //! * [`generate_center`] —— 中心单障碍，**真·关卡生成器**（`FUN_0049f370`，
 //!   以函数指针形式挂在 `.data.rel.ro` 槽位 `0x95ad60` 上）；
 //! * [`generate_disk_pattern`] —— 圆盘式（`FUN_004ea6dc`），**不是关卡生成器**：
@@ -127,7 +127,7 @@ pub fn generate_center(next: &mut dyn FnMut() -> u64) -> Vec<Obstacle> {
 /// 原版 `GraphwarLevelGenerator::generate_terrain`（**`0x466c40`**，`0xdc` = 220 B）
 /// —— **散布式关卡的入口**，整条函数只是"取管理器、转手一次"（方法体见下面的 `impl`）。
 ///
-/// T114 落码（`docs/06` §161.4）。原版体内除下面三段**没有第四段指令**：
+/// T114 落码（`docs/06-verification.md` (6-161.4)）。原版体内除下面三段**没有第四段指令**：
 ///
 /// ```text
 /// 0x466c4a  rbx = rdi                      ; self（8 字节，只有模块容器的弱句柄）
@@ -139,7 +139,7 @@ pub fn generate_center(next: &mut dyn FnMut() -> u64) -> Vec<Obstacle> {
 /// 0x466c80  call <障碍管理器的"按数生成">  ; ③ 入参就是本函数的唯一入参（u32/i32）
 /// ```
 ///
-/// ③ 那条被调者（分母外，地址只写在 `docs/06` §161.4，**不写进源码注释**）
+/// ③ 那条被调者（分母外，地址只写在 `docs/06-verification.md` (6-161.4)，**不写进源码注释**）
 /// 体内是三步，全部读出来了：
 ///
 /// ```text
@@ -170,7 +170,7 @@ pub fn generate_center(next: &mut dyn FnMut() -> u64) -> Vec<Obstacle> {
 ///
 /// 我方**没有模块容器**（与 T94/T111 对 `GraphwarGameStateManager` 的处理同款）
 /// ⇒ 这里落成零大小类型；`generate_terrain` 要的障碍管理器由**入参**给出。
-/// 尺寸差异是**架构差异**，已登记在 `docs/06` §161.4。
+/// 尺寸差异是**架构差异**，已登记在 `docs/06-verification.md` (6-161.4)。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GraphwarLevelGenerator;
 
@@ -796,7 +796,7 @@ mod tests {
 
     /// `generate_terrain`（`0x466c40`）：**入参是 `min_count`（下限），其余与散布循环同一条随机流**。
     ///
-    /// 期望值来源（全部来自反汇编，`docs/06` §161.4）：
+    /// 期望值来源（全部来自反汇编，`docs/06-verification.md` (6-161.4)）：
     /// * `mulsd 7.0` + `addsd 15.0` ⇒ 个数 = `trunc(normal()*7+15)`；
     /// * `cmp r12d, ebp / cmovle r12d, ebp` ⇒ **n = max(n, 入参)**（signed），
     ///   所以 `min_count` 只会把条数**抬高**，不会改动前 n 个障碍的取值；

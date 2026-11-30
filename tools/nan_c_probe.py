@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`C` 桶（`corrected_function` 文本不符）14 批的**逐位对拍台** —— `docs/06-verification.md` §41 的证据生成器。
+"""`C` 桶（`corrected_function` 文本不符）14 批的**逐位对拍台** —— `docs/06-verification.md` (6-41) 的证据生成器。
 
 跑法（与 `tools/eval_oracle.py` 同一套 unicorn 环境）：
 

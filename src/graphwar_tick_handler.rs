@@ -573,7 +573,7 @@ impl GraphwarTickHandler {
 ///
 /// **原版没有这个函数**：它读 **Instant 单调时钟**，用
 /// [`GraphwarTickHandler::get_time_to_tick`]（`0x519450`）的 while 循环一圈一圈
-/// [`GraphwarTickHandler::tick`]（`docs/06` §63.2 的③；§44.5 实测原版**不读** `delta`）。
+/// [`GraphwarTickHandler::tick`]（`docs/06-verification.md` (6-63.2) 的③；6-44.5 实测原版**不读** `delta`）。
 /// 我方旧 headless 驱动用 delta 替代单调采样，曾各自折成 tick 数，而它们**折法不同**：
 ///
 /// * `_scaffold/replay_driver.rs`（回放屏驱动）原本就是**整数纳秒**累加（对，与

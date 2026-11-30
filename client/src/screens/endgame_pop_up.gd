@@ -28,7 +28,7 @@ extends GwScreen
 ##
 ## 那条接线**以前是死链**（T33/T35 记的"`FN_SHOW_VICTORY 0x3da130` 未接节点层"：
 ## 节点名表只躺在 `graphwar_play_screen_control::OTHER_NODES` 里，没有任何消费者）。
-## **本轮接上（2026-11-26，docs/06 §97）**：
+## **本轮接上（2026-11-26，docs/06-verification.md (6-97)）**：
 ##   1. `src/_scaffold/endgame_class.rs::GwEndGame::show_victory_nodes()` 把那张表
 ##      （节点名 + 归属地址 `0x3da130`/`0x3d9000` + 是否前缀形式）搬给 GDScript；
 ##   2. `build()` **只按这张表**去原版 `.tscn` 里取节点：一个取不到就 `push_error`，
@@ -40,7 +40,7 @@ extends GwScreen
 ##
 ## 只有真的有人全灭才会出现（`docs/92` §4.13）。本项目由 `App.report_match_result()` 触发。
 ##
-## 2026-11-26（`docs/06` §77）真值（1920×1160）：标题 `YOU WON` 白字 ink 329×65 @ x796..1124
+## 2026-11-26（`docs/06-verification.md` (6-77)）真值（1920×1160）：标题 `YOU WON` 白字 ink 329×65 @ x796..1124
 ## y245..309；胜利者头像合并 ink 395×289 @ x754..1148 y435..723；`Team 1 Victory!` @ y882..921。
 ## 两条文案都是**白字**。
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""挖洞点轴定性（`dispatch/14-hole-axis`；`docs/06-verification.md` §24.7 那 200 例）。
+"""挖洞点轴定性（`dispatch/14-hole-axis`；`docs/06-verification.md` (6-24.7) 那 200 例）。
 
 输入三样，全是只读：
 

@@ -1,17 +1,17 @@
 //! 服务端侧的**薄封装层**（2026-11-26 T30 起）。
 //!
 //! 本文件现在只剩 **`on_tick_request`**（`TickReply` 应答）—— 一层薄封装：tick 公式本体在
-//! [`crate::graphwar_tick_handler`]（`tick_at`）。`docs/06` §74.4 的建议就是
+//! [`crate::graphwar_tick_handler`]（`tick_at`）。`docs/06-verification.md` (6-74.4) 的建议就是
 //! "`server.rs` 只留 tick 薄封装"。
 //!
 //! ## 为什么搬走了一半
 //!
-//! 逐函数边界审计（`fixtures/boundary_audit.tsv`、`docs/06` §74）判出本文件里 6 个函数的
+//! 逐函数边界审计（`fixtures/boundary_audit.tsv`、`docs/06-verification.md` (6-74)）判出本文件里 6 个函数的
 //! `panic::Location` 主文件全是 **`src/graphwar_server_connection_handler.rs`**
 //! （`0x45a560` / `0x45a6b0` / `0x45a7b0` / `0x45aab0` / `0x45ad30` / `0x45b020`）——
 //! 那是原版的一个**独立模块**，而我们此前没有同名文件。按 `AGENTS.md` §4「文件名就是证据」，
 //! 新连接状态的同步（`RoomState` / `on_new_connection` / `to_wire`）已搬进
-//! [`crate::graphwar_server_connection_handler`]（T30 / `task-27`；见 `docs/06` §80）。
+//! [`crate::graphwar_server_connection_handler`]（T30 / `task-27`；见 `docs/06-verification.md` (6-80)）。
 //!
 //! 下面三条 `pub use` 让 `crate::server::{RoomState, on_new_connection, to_wire}` 这些
 //! **老路径一个字都不变** —— `src/game.rs` / `src/graphwar_game_server.rs` /

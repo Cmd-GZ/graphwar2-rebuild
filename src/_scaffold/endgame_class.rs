@@ -28,7 +28,7 @@
 //!
 //! | 结局 | `TeamVictoryLabel` | `SelfVictoryLabel` | 档位 |
 //! |---|---|---|---|
-//! | 字节 `0`（Team1 胜）+ 我在 Team1 | `Team 1 Victory!` | `YOU WON` | **观测**（真机真帧：`docs/06` §68.4 那一屏就是这个组合，见 `docs/06` §77 的复采） |
+//! | 字节 `0`（Team1 胜）+ 我在 Team1 | `Team 1 Victory!` | `YOU WON` | **观测**（真机真帧：`docs/06-verification.md` (6-68.4) 那一屏就是这个组合，见 `docs/06-verification.md` (6-77) 的复采） |
 //! | 字节 `0`/`1` + 我不在胜方 | `Team 1 Victory!` / `Team 2 Victory!` | `YOU lOST` | **推断**（两条字面量都是观测的；"输的一侧显示哪条"按 `docs/92` §4.13 的既有观测取 `YOU lOST`，`docs/16` §70.4 的静态 `.tscn` 默认值也是它） |
 //! | 字节 `2`（没人赢） | `Tie!` | `YOU DID NOT WIN` | **推断**（无真值；两条都是 `.rodata` 里的字面量，"没人赢 ⇒ 我也没赢"是直译） |
 //!

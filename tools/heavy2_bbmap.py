@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""heavy2_bbmap.py —— 大函数的**基本块地图**（T115，`docs/06` §162 用）。
+"""heavy2_bbmap.py —— 大函数的**基本块地图**（T115，`docs/06-verification.md` (6-162) 用）。
 
 为什么需要它：`0x3c2bc0`（`calculate_shot_results`，12 429 B / FDE `0x308d`）一次吃不下去，
 任务书要求「先出基本块地图 → 按段落码」。既有工具（`addr_probe.py`）只做到「反汇编一段 + 就地注解」，

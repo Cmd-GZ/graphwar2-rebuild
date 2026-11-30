@@ -7,7 +7,7 @@
 | `frida_point_array.js` | Frida 探针：挂 `execute_results` / 开火队列 / `calculate_function` / 求值器，在**进程内**判定"写进去的 y 与求值器返回值是否逐位相同" |
 | `frida_point_array.py` | 驱动：用 frida `spawn` 拉起真游戏 → 载入上面那个脚本 → 用 `xdotool` 点进对局并长按开火 → 把消息写成 JSONL |
 
-结论见 [`docs/06-verification.md` §35](../docs/06-verification.md)。
+结论见 [`docs/06-verification.md` (6-35)](../docs/06-verification.md)。
 **独立复现那一轮（同文件 §35.8）**记下了这两支脚本被改的三处（全部**只读**、不改游戏内存）、
 以及入库样本 [`../fixtures/frida_point_array_sample.jsonl`](../fixtures/frida_point_array_sample.jsonl)。
 
@@ -94,7 +94,7 @@ pairExact  (x, y) **两个位模式都**命中
 pairWho    这些命中来自求值器的哪个返回地址（`gw+3c2995` = `calculate_function` 体内）
 ```
 
-## 2026-11-08 `dispatch/34`：两处 `(ptr, n)` 读数（`docs/06` §42）
+## 2026-11-08 `dispatch/34`：两处 `(ptr, n)` 读数（`docs/06-verification.md` (6-42)）
 
 这一轮给同一支探针加了一个**报文侧的断点**，用来判"报文读的点数组是不是就是
 `calculate_function` 算出来、进队列的那一块"，以及"每发两次 `calculate_function`
@@ -115,7 +115,7 @@ pairWho    这些命中来自求值器的哪个返回地址（`gw+3c2995` = `cal
 驱动新增开关：
 
 ```bash
---attach                # ★ 本机必须：frida spawn 会把这游戏挂在 wait4、永不建窗口（docs/06 §42.1）
+--attach                # ★ 本机必须：frida spawn 会把这游戏挂在 wait4、永不建窗口（docs/06-verification.md (6-42.1)）
 --shots N --gap S --exprs "a,b,c"   # 连打 N 发，逐发轮换表达式
 --snap-dir DIR          # 每步按**窗口 id** 截图（root 全黑）
 --eval-rows 0           # 关掉 evals 抽样，连发时 JSONL 不会爆
@@ -129,7 +129,7 @@ pairWho    这些命中来自求值器的哪个返回地址（`gw+3c2995` = `cal
 ⚠ 坐标与点击的两个新坑（§42.1）：输入框在 `y≈1090`（不是 1048）；
 `mousemove X Y click 1` **一条命令**会把点击按旧指针位置派发，必须拆成两条。
 
-## 2026-11-08 `dispatch/39`：开火那一刻喂进 `calculate_function` 的 **token 列表**（`docs/06` §26）
+## 2026-11-08 `dispatch/39`：开火那一刻喂进 `calculate_function` 的 **token 列表**（`docs/06-verification.md` (6-26)）
 
 第三个断点组，**独立函数 + 独立开关**（并行任务 40 也在改这个文件，所以新增的东西全部收在
 `TOKCFG` / `installTokenProbe()` / `recv('cfg')` 的 `tokenProbe` 分支里，主探针一行没动）：
@@ -166,14 +166,14 @@ pairWho    这些命中来自求值器的哪个返回地址（`gw+3c2995` = `cal
 **只是给人看的忠实渲染，不是 `0x4ec160` 的 `to_text`**）、`matched_parse`（那一次 parse 的文本与 hex）、
 `suffix_matches`、以及 `A/B/C` 三条逐字节结论。**不含路径、不含用户名、不含整条回放的二进制**。
 
-⚠ 两个新坑（`docs/06` §26.8）：
+⚠ 两个新坑（`docs/06-verification.md` (6-26.8)）：
 1. **不要用共享 Xvfb**。本轮在别人已经开着的 `:92` 上截图/点击，落到的是**别人 agent 的游戏窗口**，
    于是"主菜单"其实在别人那台机上、连点五下没开成炮。自己起 `:97` 后一次就对。
 2. 点菜单坐标（1920×1160，本机实测仍然有效）：`(534,633)` Campaign → `(237,224)` 关卡节点 →
    `(1070,1010)` Start → 输入框 `(1000,1106)` → `Fire!` 长按 `(1754,45)`。
    截图必须按**窗口 id**（`xdotool search --name '^Graphwar$'`），root 全黑。
 
-## 2026-11-08 `dispatch/44`：`FunctionPoints.end_x` 的**装配处**（`docs/06` §28）
+## 2026-11-08 `dispatch/44`：`FunctionPoints.end_x` 的**装配处**（`docs/06-verification.md` (6-28)）
 
 第四个断点组，**独立函数 + 独立开关**（并行任务 45 也在改这个文件，所以新增的东西全部收在
 `FPCFG` / `FPST` / `installFunctionPointsProbe()` / `recv('cfg')` 的 `fnpoints` 分支里，其余探针一行没动）：
@@ -204,7 +204,7 @@ pairWho    这些命中来自求值器的哪个返回地址（`gw+3c2995` = `cal
     --series-exprs "y,-y,sin(x)-y/2" --endx-fixture-out fixtures/frida_endx_sample.jsonl
 ```
 
-⚠ 三个本轮新踩的坑（`docs/06` §28.7）：
+⚠ 三个本轮新踩的坑（`docs/06-verification.md` (6-28.7)）：
 
 1. **本机是 niri/Wayland 会话**：`WAYLAND_DISPLAY` 存在时 Godot 走 `DisplayServerWayland`，
    **不在 Xvfb 上建 X11 窗口**（`xdotool search` 一直返回 `root`，整轮 0 发）。驱动现在启动前把它摘掉。
@@ -213,7 +213,7 @@ pairWho    这些命中来自求值器的哪个返回地址（`gw+3c2995` = `cal
 3. 战役第 16 关弹窗的 `Start` 在 `(1072,1009)`、关卡节点 `(691,751)`（1920×1160）——
    `--level-node` 用的是内置坐标表，别手敲。
 
-## 2026-11-08 `dispatch/48`：两装配点**同一发**同时抓 + 找"改长度"的写入者（`docs/06` §30）
+## 2026-11-08 `dispatch/48`：两装配点**同一发**同时抓 + 找"改长度"的写入者（`docs/06-verification.md` (6-30)）
 
 一组**独立开关**（默认全关：不给这些开关时行为与之前**逐字节相同**；新逻辑都在
 `installDivergeProbe()` 里，主探针 / token 探针 / FunctionPoints 探针一行没动）。
@@ -236,7 +236,7 @@ pairWho    这些命中来自求值器的哪个返回地址（`gw+3c2995` = `cal
 | `dv_mam*` | `--dv-mam` 的页级访问探针（`MemoryAccessMonitor` **每页只报一次**；在 `onAccess` 里重武装会退化成同一条指令反复触发，别照抄） |
 
 入库样本：[`fixtures/frida_array_divergence_sample.jsonl`](../fixtures/frida_array_divergence_sample.jsonl)
-（10 发，`docs/06` §30）。
+（10 发，`docs/06-verification.md` (6-30)）。
 
 ## 2026-11-09 `dispatch/66`：**三样同抓**（①采样器入口的 token ②`pts[n-1]` ③`EffectInfo` 的 JSON）
 
@@ -265,9 +265,9 @@ pairWho    这些命中来自求值器的哪个返回地址（`gw+3c2995` = `cal
 ```
 
 `--triple-report` 的输出 = 1 行 provenance + 每发 1 行（`fire`/`suffix`/`pos_read`/`effect`/`oracle`/`judge`），
-**不含路径、用户名、整条数组的十六进制**；判据键见 `docs/06` §38。
+**不含路径、用户名、整条数组的十六进制**；判据键见 `docs/06-verification.md` (6-38)。
 
-⚠ 三个本轮新踩的坑（`docs/06` §38.6）：
+⚠ 三个本轮新踩的坑（`docs/06-verification.md` (6-38.6)）：
 
 1. **`ctrl+a` 不总能进全选**：焦点还没落到输入框时它发给的是窗口 ⇒ 新表达式**接在旧文本后面**。
    本轮抓到的 `parse_text` 里出现过 `2+1exp(x)/5-1`（想打 `sin(x)*2+1`）。`shot_actions` 现在

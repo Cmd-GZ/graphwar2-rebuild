@@ -2,9 +2,9 @@ extends RefCounted
 class_name GwExpr
 ## 函数表达式求值器 —— **规则在 Rust**，本文件只是薄壳（`client/src/core/expr.gd` 改前 229 行）。
 ##
-## 为什么改：T35 审计（`docs/06` §90）把这段判成 **C 档** —— 同一件事在 `src/math_function.rs`
+## 为什么改：T35 审计（`docs/06-verification.md` (6-90)）把这段判成 **C 档** —— 同一件事在 `src/math_function.rs`
 ## 与这里各有一份实现。原版的解析器（`@0x4ed670`）与求值器（`@0x4eb9d0`）早已**逐位**复原在
-## Rust 侧（`docs/03-function-language.md`、`docs/06` §30），而这里那份是照 `docs/03` 手抄的
+## Rust 侧（`docs/03-function-language.md`、`docs/06-verification.md` (6-30)），而这里那份是照 `docs/03` 手抄的
 ## 第二实现。两份真相源的代价**已经出现**：手抄版在四处与真值不同（逐条见
 ## `fixtures/controller_migration2_ledger.tsv` 的 E04/E07/E08/E09 行）：
 ##

@@ -73,7 +73,7 @@ pub enum FunctionMode {
 
 /// `time_mode`（`docs/07` §5.2，`逐位`）。6 个变体，**按秒数升序**，最后一个是无限。
 ///
-/// # 唯一定义（T78 收敛，`docs/06` §120）
+/// # 唯一定义（T78 收敛，`docs/06-verification.md` (6-120)）
 ///
 /// 本轮之前这个枚举有**两份定义**：这里 + `graphwar_setup_control.rs` 里一份
 /// （那份**没有** `#[repr(u8)]`，且多 `PartialOrd/Ord/Hash`）。原版只有一个
@@ -102,7 +102,7 @@ impl TimeMode {
     /// 每回合的秒数；`TimerInf` 没有时限（原版 `turn_inf.svg`，无倒计时）。
     ///
     /// 这是**数据层真值**；界面侧的 [`graphwar_setup_control::TimeMode::duration_secs`]
-    /// 转调本函数（T78 收敛前它是第二份手写 `match`，见 `docs/06` §120）。
+    /// 转调本函数（T78 收敛前它是第二份手写 `match`，见 `docs/06-verification.md` (6-120)）。
     pub const fn seconds(self) -> Option<u32> {
         match self {
             TimeMode::Timer30s => Some(30),
@@ -138,7 +138,7 @@ impl TimeMode {
     ///
     /// **逐位**：单态 `0x3cbce0` 的 `Serialize` 体里是跳表 `0x1c6350`（6 项），每个 case
     /// 一条 `lea r?,[rip+变体名]` + `mov r32,LEN`（LEN 自校验）⇒ 线上写的就是变体名字面量。
-    /// 见 `fixtures/struct_audit_plan2.txt` §1 E6 与 `docs/06` §109.4。
+    /// 见 `fixtures/struct_audit_plan2.txt` §1 E6 与 `docs/06-verification.md` (6-109.4)。
     pub const fn as_str(self) -> &'static str {
         match self {
             TimeMode::Timer30s => "Timer30s",
@@ -169,7 +169,7 @@ impl TimeMode {
 ///
 /// **逐位**：单态 `0x3cb560` 的 `Serialize` 体里是跳表 `0x1be124`（4 项），每个 case
 /// 一条 `lea r?,[rip+变体名]` + `mov r32,LEN`（LEN 自校验）；变体名与判别值见
-/// `fixtures/struct_audit2.tsv` 的 `AxisMode` 行（`docs/06` §109.4）。
+/// `fixtures/struct_audit2.tsv` 的 `AxisMode` 行（`docs/06-verification.md` (6-109.4)）。
 impl AxisMode {
     /// 协议里用的名字。
     pub fn as_str(self) -> &'static str {
@@ -196,7 +196,7 @@ impl AxisMode {
 /// **协议名**（serde 外部表示）的两个方向，见 [`AxisMode`] 的同一段说明。
 ///
 /// **逐位**：单态 `0x3cb670` 没有跳表（2 变体走 `cmp byte,0` + `cmovne`），
-/// 两个变体名都在 `.rodata` 里、由 `Serialize` 的两条 `lea` 取用（`docs/06` §109.4）。
+/// 两个变体名都在 `.rodata` 里、由 `Serialize` 的两条 `lea` 取用（`docs/06-verification.md` (6-109.4)）。
 impl FunctionMode {
     /// 协议里用的名字。
     pub fn as_str(self) -> &'static str {
@@ -297,7 +297,7 @@ impl ModeInfoEvent {
 /// `function_coverage.tsv` 把它判成 `F3 / register-only`，
 /// 尽管函数体就在 `src/graphwar_mode_manager.rs` 里。
 /// 用一层类型别名把 `;` 挪出签名后，扫描器能看见函数体。
-/// **这不是新增复原**：函数体一个字都没动，只是让机判能看见它（见 `docs/06` §157.6）。
+/// **这不是新增复原**：函数体一个字都没动，只是让机判能看见它（见 `docs/06-verification.md` (6-157.6)）。
 pub type ModeInfoEvents = [ModeInfoEvent; 3];
 
 impl GraphwarModeManager {

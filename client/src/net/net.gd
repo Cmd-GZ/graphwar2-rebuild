@@ -115,7 +115,7 @@ func _on_session_failed(reason: String) -> void:
 func _on_session_closed(reason: String) -> void:
 	if _was_joined:
 		_was_joined = false
-		# **正常结束之后的关连接不是断线**（`docs/06` §77 两侧各验一次）：
+		# **正常结束之后的关连接不是断线**（`docs/06-verification.md` (6-77) 两侧各验一次）：
 		# 真服务端在 `GameStateInfo{EndingGame}` 之后才关 socket，那不是"你被断开了"。
 		# 第一道闸在 `GwNetSession._on_link_closed()`（`phase == "ended"` 直接 return），
 		# 这里是第二道：即便 `closed` 还是发出来了，也不再翻成 `DisconnectedPopUp`。

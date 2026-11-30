@@ -71,7 +71,7 @@ SIZE_LO, SIZE_HI = 0.5, 2.0            # G1
 MACRO_FAMILY = ("::__init::__inner_init", "::__register_methods", "::__register_constants")
 # 正对照 P1 量出来的**逐构建复现率**（`control` 子命令打印）：android 0.974 / win 0.936 /
 # win_old **0.433**。预注册 §5-P1 的闸门是「<0.60 的构建轴不许单独用于 R2」⇒ win_old 只能
-# 当**佐证**，不能单独定名。这是**偏差 D1**（判据收紧，不改预注册文件；登记在 docs/06 §165.6）。
+# 当**佐证**，不能单独定名。这是**偏差 D1**（判据收紧，不改预注册文件；登记在 docs/06-verification.md (6-165.6)）。
 P1_REPRO = {"android": 0.974, "win": 0.936, "win_old": 0.433}
 R2_ELIGIBLE = {t for t, r in P1_REPRO.items() if r >= 0.60}
 # 偏差 D2：G2 的「键集包含」在**严格超集**上会产生假阳性（正对照 P1 里 win 的 3 条全部是
@@ -204,7 +204,7 @@ class World:
             out |= s.key_funcs.get(k, set())
         return out
 
-    # -- R3x 结构签名（偏差 D3，见 docs/06 §165.6）--------------------------
+    # -- R3x 结构签名（偏差 D3，见 docs/06-verification.md (6-165.6)）--------------------------
     def body_size(self, tag, va):
         """函数体长度：Linux 侧若 va 本身就是 FDE 起点则用 **FDE 尺寸**（Ghidra 相邻起点会把真函数
         切短，见 §165.2 的 0x4eb920 一例：Ghidra 只给 43 B，FDE 给 171 B）；否则用特征库的尺寸。"""
@@ -423,7 +423,7 @@ def adjudicate(W, va, K=None, fsize=None, use_r3=True):
     uniq_per_build = {t: len(c) for t, c in per.items()}
     if allc and all(is_macro(n) for n in allc) and max(uniq_per_build.values()) >= 2:
         # 偏差 D3 的签名轴**只当旁证**：它在真值集里**没有可建的对照人群**（见 control_p4 与
-        # docs/06 §165.6 的 D3/D5），所以**不许**用它定名，只能写进 detail。
+        # docs/06-verification.md (6-165.6) 的 D3/D5），所以**不许**用它定名，只能写进 detail。
         side = sig_match(W, va, per)
         note = ("；旁证（**不定名**）：同 ISA 逐指令签名唯一指向 `%s`（%s）"
                 % (side["name"], side["grade"])) if side else ""
@@ -712,7 +712,7 @@ def cmd_control(a):
     if dp4["wrong_ex"]:
         W_("     假阳性样本：%s\n" % dp4["wrong_ex"])
     W_("     ⚠ 这条轴**只覆盖 x86-64**（android 是 arm64，x86 反汇编器对它为空）—— 不是沉默，是不适用\n")
-    W_("     ⇒ **人群为空 ⇒ 拿不到正对照 ⇒ 签名轴不得用于定名，只能当旁证**（docs/06 §165.6 D3/D5）\n")
+    W_("     ⇒ **人群为空 ⇒ 拿不到正对照 ⇒ 签名轴不得用于定名，只能当旁证**（docs/06-verification.md (6-165.6) D3/D5）\n")
     W_("[N1] 负对照 · 尺寸闸门：%s\n" % ("OK（%s 的 purchase_pending 147B 被 G1 拒掉）"
                                      % ", ".join(r["addr"] for r in dn1) if okn1 else "✗ 失败 %s" % dn1))
     W_("[N2] 负对照 · 随机无 Location 函数：n=%d 拒绝率=%.4f %s（吐名字 %d 条）\n"

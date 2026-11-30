@@ -584,10 +584,10 @@ fn sprite_transform_matches_update_sprite_arithmetic() {
     //
     // 真值链：
     //   ① 画布 1000 单位宽在 **1920×1160 真帧**里量到 **1273 px**
-    //      （`docs/06` §59.1 量到的白底矩形 `x 303–1575` = 1273 px；§55.8 同一把尺子）；
-    //   ② 原版画精灵用的贴图是 512×512（`docs/06` §86：
+    //      （`docs/06-verification.md` (6-59.1) 量到的白底矩形 `x 303–1575` = 1273 px；6-55.8 同一把尺子）；
+    //   ② 原版画精灵用的贴图是 512×512（`docs/06-verification.md` (6-86)：
     //      "`scale=(±0.083333, −0.083333)`、512×512 贴图 ⇒ 42.67 画布 px = 54.6 屏幕 px"）；
-    //   ③ 真帧里**每层** sprite 量到 **54.6 屏幕 px**（`docs/06` §59.8 第 1 条：
+    //   ③ 真帧里**每层** sprite 量到 **54.6 屏幕 px**（`docs/06-verification.md` (6-59.8) 第 1 条：
     //      "三层 sprite 的位置/缩放/贴图名都与原版同名同值（各 54.6 屏幕 px）"）。
     // 重拍命令：`tools/frame_capture.py --side original --flow replay`（私有 Xvfb 1920×1160×24，
     // llvmpipe，`import -window <id>`），量的是 `replay_play` 屏的 block `(2,2)` 士兵区。

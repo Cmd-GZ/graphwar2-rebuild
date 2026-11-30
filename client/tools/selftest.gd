@@ -176,7 +176,7 @@ func _command(cmd: String) -> void:
 
 ## ---------------------------------------------------------------- 按钮：**两种类都认**
 ##
-## 为什么必须认两种（`docs/06` §92.1）：原版 `.tscn` 里的按钮是 **GDExtension 原生类
+## 为什么必须认两种（`docs/06-verification.md` (6-92.1)）：原版 `.tscn` 里的按钮是 **GDExtension 原生类
 ## `GraphwarButton`**（`recovered-src/*.tscn` 的 `type="GraphwarButton"` 极密：`play_screen`
 ## 58 处、`GameSetup` 11、`add_bot_pop_up` 9、`join_level_pop_up` 8、`lan_lobby` 7…），
 ## 而 `GwButton` 只是 `extends Button` 的**我方仿制类**（`client/src/ui/gw_button.gd` 自述
@@ -2837,7 +2837,7 @@ func _test_replay_player() -> void:
 	_expect(bool(rs.get("mode", false)), "PlayScreen 进入回放模式（docs/133 §4.1）")
 	_expect(int(rs.get("events", 0)) == 104, "回放模式载入 104 条事件（实际 %d）" % int(rs.get("events", 0)))
 	# ⚠️ 78 号那版这里断言的是"**进入回放即开始播放**（我们自定的交互）"，并按它写了下游几步。
-	# 74 号（2026-11-26，`docs/06` §55）用**原版真帧**推翻了这条：原版进回放屏**不自动播放**
+	# 74 号（2026-11-26，`docs/06-verification.md` (6-55)）用**原版真帧**推翻了这条：原版进回放屏**不自动播放**
 	# （45 s 内只变 270 px = 输入框光标；§53.4 ④）。断言改成"载入即暂停"，并把"进屏 5 s 后
 	# tick 不动"塞进同一条里 —— 条数不变（717），判据换成正的观测值。
 	var tick_at_load := int(rs.get("tick", -1))
@@ -2848,7 +2848,7 @@ func _test_replay_player() -> void:
 		% [tick_at_load, tick_after_5s, consumed])
 	var bar := play.find_child("ReplayStatusBar", true, false) as Control
 	_expect(bar != null and not bar.visible,
-		"自造的 ReplayStatusBar 在回放模式**不显示**（原版底部只有 f(x)= 那一行，docs/06 §53.4 ③）")
+		"自造的 ReplayStatusBar 在回放模式**不显示**（原版底部只有 f(x)= 那一行，docs/06-verification.md (6-53.4) ③）")
 	var prog := play.find_child("ReplayProgress", true, false) as ProgressBar
 	_expect(prog != null and prog.value >= 0.0 and prog.value <= 1.0,
 		"回放进度条取值在 0..1（实际 %s）" % (str(prog.value) if prog != null else "<null>"))
@@ -2886,7 +2886,7 @@ func _test_replay_player() -> void:
 		_expect(int(play.call("plane_state").get("targets", -1)) == 0,
 			"tick 2169 靶子被打掉、从棋盘上消失（实际 %d 个）" % int(play.call("plane_state").get("targets", -1)))
 		# 弹道：回放不带点序列 ⇒ 用内核按（起点 + 函数文本 + 队伍方向）重算。
-		# 揭示量现在**跟着回放 tick 走**（`tick − active_tick`，`docs/06` §55.3）：
+		# 揭示量现在**跟着回放 tick 走**（`tick − active_tick`，`docs/06-verification.md` (6-55.3)）：
 		# tick 550 是 `FunctionPoints` 那一拍、`active_tick` = 615 ⇒ 那一刻**一个点都不画**
 		# （原版真帧同一条：载入态没有弹道）。所以这里挪到 615 之后才断言"画得出来"。
 		play.call("replay_seek_for_test", 700)
@@ -2937,7 +2937,7 @@ func _test_replay_player() -> void:
 ##
 ## ⚠️ T5 改版后这里**按行的元数据找**，不再比 `ReplayName` 的文本：
 ## 原版 `ReplayName` 显示的是**录制时间**（`2026-11-05 16:48:18`），不是文件名
-## （详见 `docs/06` §56.1 的真帧证据）。`replay_lobby.gd::_entry` 把
+## （详见 `docs/06-verification.md` (6-56.1) 的真帧证据）。`replay_lobby.gd::_entry` 把
 ## `replay_path` / `replay_ts` 写在行节点的 meta 上，本函数改读它。
 ## **只改了"怎么找这一行"；这一组的断言一条没动**（docs/16 §62.7）。
 func _replay_play_button(lobby: Node, title: String) -> Button:
@@ -4918,7 +4918,7 @@ func _lobby_row_players(list: VBoxContainer, index: int) -> Label:
 		i += 1
 	return null
 
-## T67 把四段控制器搬回 Rust（`docs/06` §118）之后的**反向断言**。
+## T67 把四段控制器搬回 Rust（`docs/06-verification.md` (6-118)）之后的**反向断言**。
 ##
 ## 每一条的期望值都来自 **Rust 侧/二进制证据**，不是来自我方实现（`AGENTS.md` §0.5）：
 ## 搬走的规则如果被搬错（枚举值错、判据写反、屏名拼错），这里会红。所以这批断言的作用
@@ -4951,7 +4951,7 @@ func _test_controller_migration() -> void:
 	_expect(all_screens.size() == 15 and GwRootNode.screen_addr("PlayScreen") == 0x1bd92b,
 		"屏表：15 个名字 + PlayScreen 的 .rodata 地址 0x1bd92b（实际 0x%x）"
 			% GwRootNode.screen_addr("PlayScreen"))
-	# 原版屏表 vs 我方屏表的两处**已知不一致**（`docs/06` §118.6）：钉住它们，
+	# 原版屏表 vs 我方屏表的两处**已知不一致**（`docs/06-verification.md` (6-118.6)）：钉住它们，
 	# 免得哪天改好了却没人知道台账要更新。
 	_expect(all_screens.has("ConfirmPlay") and all_screens.has("ExitPopUp")
 		and not all_screens.has("ChatPopUp"),

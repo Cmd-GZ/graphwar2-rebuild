@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""heavy2_seg_truth.py —— `0x3c2bc0` 里**叶算术段**的值级真值（T115，`docs/06` §162）。
+"""heavy2_seg_truth.py —— `0x3c2bc0` 里**叶算术段**的值级真值（T115，`docs/06-verification.md` (6-162)）。
 
 ## 做什么
 

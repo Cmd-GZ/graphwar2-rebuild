@@ -1,4 +1,4 @@
-//! 多发批**结构接线**的量化入口（`docs/06-verification.md` §25）。
+//! 多发批**结构接线**的量化入口（`docs/06-verification.md` (6-25)）。
 //!
 //! 同一份语料、同一个 `compare_batch`、同一个 `diffconv::ConvPredictor`，**只换驱动方式**：
 //!

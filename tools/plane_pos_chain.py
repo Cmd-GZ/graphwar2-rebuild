@@ -3,7 +3,7 @@
 
 ## 为什么需要它
 
-`docs/06-verification.md` §47 的结论是"**采样器吃的 `x0/y0` 在 `0x3c2bc0` 里不是算出来的，
+`docs/06-verification.md` (6-47) 的结论是"**采样器吃的 `x0/y0` 在 `0x3c2bc0` 里不是算出来的，
 是从一张表里抄的**；那张表只有两个写入者，两个都是逐字节拷贝"。这条结论如果只写在文档里，
 下一个人只能重新反汇编一遍才知道对不对。本工具把**这条链上的每一条指令**变成断言：
 
@@ -161,7 +161,7 @@ def main():
     print("sha  %s" % sha)
     if sha != EXPECT_SHA:
         sys.exit(
-            "\n[FAIL] sha256 与 EXPECT_SHA 不符 —— 地址会整体漂移，先重跑 docs/06 §47 的复跑步骤。\n"
+            "\n[FAIL] sha256 与 EXPECT_SHA 不符 —— 地址会整体漂移，先重跑 docs/06-verification.md (6-47) 的复跑步骤。\n"
             "       期望 %s\n" % EXPECT_SHA
         )
     sys.path.insert(0, HERE)

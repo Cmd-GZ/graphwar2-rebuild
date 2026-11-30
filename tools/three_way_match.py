@@ -1006,7 +1006,7 @@ def decide(names, land_of_name, ambig_by_name):
 # win_old（不同版本）第三票；每个构建内**并列则该构建不投票**。票数打平依次看 android 字节数、
 # 名字字典序 —— 保证确定性。
 #
-# 正对照（**先定判据、后跑**；结果见 `docs/06` §137.2）：T87 已用 Android 符号表逐条裁决过的
+# 正对照（**先定判据、后跑**；结果见 `docs/06-verification.md` (6-137.2)）：T87 已用 Android 符号表逐条裁决过的
 # **11 个**同址真冲突地址，本规则逐条复现 **11/11**。另外 2 个（`0x465780` / `0x4783f0`）在
 # v2 里只有 1 个名字 ⇒ 无需裁决（T87 判"判不了"，见 §137.4）。
 REF_TAGS = ("android", "win", "win_old")
@@ -1133,7 +1133,7 @@ def write_fixture(sides, per_src, conflicts, path):
         fh.write("# 名字降级为 `inline-alias`，写在 outer 行的 `inline_alias` 列里（含各自在 android 2.0.60 /\n")
         fh.write("# win 2.0.60 / win early2026 三份**参照构建**里的字节数）。判据 = 分构建算「组内最大函数」\n")
         fh.write("# 投票，票数 = 外层函数票（内联只让外层变大）；实测复现 T87 用 Android 符号表逐条裁决的\n")
-        fh.write("# 11 个同址真冲突 **11/11**（`docs/06` §137.2）。`歧义`/`未知` 行没有地址，role=`—`。\n")
+        fh.write("# 11 个同址真冲突 **11/11**（`docs/06-verification.md` (6-137.2)）。`歧义`/`未知` 行没有地址，role=`—`。\n")
         fh.write("\t".join(COLS) + "\n")
         for r in rows:
             fh.write("\t".join(r) + "\n")

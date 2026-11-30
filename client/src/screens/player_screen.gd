@@ -24,12 +24,12 @@ extends GwScreen
 ## `.tscn` 里三个网格容器（`SkinsVbox` / `FacesVbox` / `HatsVbox`）是**空的**，格子由
 ## `GraphwarPlayerScreenControl::load_items`（`0x4f57d0`，T45 已按地址落码）在运行时填。
 ## 我方那 8 个函数还没接节点层 ⇒ 格子仍由本文件的 `_build_*_page()` 造（**我方仿制**，
-## 必须声明）。**造格子这层不删**：删了整屏就是空的（`docs/06` §97 遗留第 1 条）。
+## 必须声明）。**造格子这层不删**：删了整屏就是空的（`docs/06-verification.md` (6-97) 遗留第 1 条）。
 ##
 ## 三件有真帧逐像素证据的事（`docs/129`、`docs/145`）：
 ## 1. **格子是 303×303 的白卡**：`ShopButtonsSize.gd`（原版脚本，`.tscn` 里挂在三个网格上）
 ##    = `(安全区宽/2 − 50)/3` → 1920 下 303.33。我方 `_rebuild_cell_size()` 仍算一遍
-##    （取整到 303）——两者在 917 px 的可用宽里收缩后像素一致，实测见 docs/06 §97。
+##    （取整到 303）——两者在 917 px 的可用宽里收缩后像素一致，实测见 docs/06-verification.md (6-97)。
 ## 2. **三页签格数 15 / 15 / 27**（Skins 5 行、Faces 5 行、Hats 9 行，每行 3 个）。
 ## 3. **格子里的图标顺序不是 `GwIcons` 数组的顺序**：`SKIN_GRID` / `FACE_GRID` / `HAT_GRID`
 ##    是拿真帧 15/15/27 个格子逐个与资产做模板匹配得到的（`docs/129` §2）。
@@ -261,7 +261,7 @@ func _build_name_edit() -> void:
 ## 类，见 `src/_scaffold/player_showcase_class.rs`）。但那个类目前只画**三个纯色方块**
 ## （真贴图来源 = 根节点 `+0x16a8` 的档案 + 纹理加载器，未完全复原），挂上去整块预览就不是
 ## 真人的三层合成 ⇒ 本轮**换成**我方 `GwPlayerShowcase`（`client/src/play/player_showcase.gd`，
-## 用真图标三层合成）。**这是替身，不是复原**，登记在 `docs/06` §97 遗留第 2 条。
+## 用真图标三层合成）。**这是替身，不是复原**，登记在 `docs/06-verification.md` (6-97) 遗留第 2 条。
 func _build_showcase() -> void:
 	var native := get_node_or_null(SHOWCASE_PATH) as Control
 	var parent: Node = native.get_parent() if native != null else null

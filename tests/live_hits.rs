@@ -581,7 +581,7 @@ fn paired_replay_reproduces_exact_kill_sets() {
 }
 
 // ---------------------------------------------------------------------------
-// `end_x` 的取值点（`docs/06` §27）
+// `end_x` 的取值点（`docs/06-verification.md` (6-27)）
 // ---------------------------------------------------------------------------
 
 /// **`FunctionPoints.end_x` 与 `EffectInfo(Explosion).pos_x` 是同一个采样点**：
@@ -590,7 +590,7 @@ fn paired_replay_reproduces_exact_kill_sets() {
 /// 同一个 `len` = 队列项 `+0x10`）。
 ///
 /// 撞障碍时那条点序列的末元素**就是阻挡点**，不是阻挡点之前那个 ——
-/// 改成"退一格"会让整局对拍 324 → 229（`docs/06` §27.4），所以这里把两点都钉住。
+/// 改成"退一格"会让整局对拍 324 → 229（`docs/06-verification.md` (6-27.4)），所以这里把两点都钉住。
 #[test]
 fn end_x_and_explosion_x_are_the_same_sample_point() {
     use gw2_rebuild::game::Match;

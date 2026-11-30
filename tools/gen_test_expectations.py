@@ -351,11 +351,11 @@ def main():
 
     # ---- E：真帧读数（转录，重拍见行内命令）-----------------------------
     add("frame/E01", "sprite_screen_px", "54.6", "frame",
-        "docs/06 §59.8 第 1 条（三层 sprite 各 54.6 屏幕 px）；"
+        "docs/06-verification.md (6-59.8) 第 1 条（三层 sprite 各 54.6 屏幕 px）；"
         "重拍：tools/frame_capture.py --side original --flow replay（私有 Xvfb 1920x1160x24）")
     add("frame/E01", "canvas_px", "42.67", "frame",
-        "docs/06 §86：scale=(±0.083333, −0.083333)、512×512 贴图 ⇒ 42.67 画布 px")
-    add("frame/E01", "board_px", "1273", "frame", "docs/06 §59.1 白底矩形 x 303–1575")
+        "docs/06-verification.md (6-86)：scale=(±0.083333, −0.083333)、512×512 贴图 ⇒ 42.67 画布 px")
+    add("frame/E01", "board_px", "1273", "frame", "docs/06-verification.md (6-59.1) 白底矩形 x 303–1575")
 
     with open(OUT, "w", encoding="utf-8") as f:
         f.write("section\tkey\tvalue\tsource\tnote\n")

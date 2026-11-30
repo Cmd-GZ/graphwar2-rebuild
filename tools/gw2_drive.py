@@ -17,7 +17,7 @@
        ["shot", "campaign"],                     # 截图到 <--shots>/<name>.png
        ["type", "sin(x)+3"],                     # 键入（xdotool type）
        ["key", "Return"],                        # 敲键
-       ["hold", 1855, 50, 2000, "Fire!"],        # 长按（Fire! 是 long_press，见 docs/06 §35.1）
+       ["hold", 1855, 50, 2000, "Fire!"],        # 长按（Fire! 是 long_press，见 docs/06-verification.md (6-35.1)）
        ["scroll", 5, 3, "down"]                  # 在 (x,y) 上滚轮 3 格
     ]}
 
@@ -105,7 +105,7 @@ class Driver:
         cmd = ['Xvfb', ':' + num, '-screen', '0', '1920x1160x24', '-listen', 'tcp', '-ac']
         print('[*] Xvfb', ' '.join(cmd), file=sys.stderr)
         # Xvfb 自己也会走 GLX/EGL：不指 mesa 就 `libEGL_nvidia → swrast_dri` 段错误
-        # （docs/06 §35.1 第 2 条，本条实测同样适用于 Xvfb 本进程）
+        # （docs/06-verification.md (6-35.1) 第 2 条，本条实测同样适用于 Xvfb 本进程）
         env = dict(os.environ,
                    __EGL_VENDOR_LIBRARY_FILENAMES='/usr/share/glvnd/egl_vendor.d/50_mesa.json',
                    LIBGLX_VENDOR_LIBRARY_NAME='mesa',

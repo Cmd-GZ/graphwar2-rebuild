@@ -1,6 +1,6 @@
 //! **不是原版的东西**：把已经是复原实现的 **LAN 广播器流程**接给 GDScript 的 socket 层。
 //!
-//! # 为什么会有这一份（T67 / `docs/06` §118 / `docs/06` §90 C 档第 6 段）
+//! # 为什么会有这一份（T67 / `docs/06-verification.md` (6-118) / `docs/06-verification.md` (6-90) C 档第 6 段）
 //!
 //! `client/src/net/discovery.gd`（改前 215 行）是"**监听方**"：UDP 收包 → 解析 9 字段
 //! `GameInfo` → 按房间去重 → TTL 过期 → 给界面一行一条。其中"解析/去重/TTL"这三件
@@ -209,7 +209,7 @@ impl GwLanV6 {
             return false;
         };
         // `is_known_time_mode` 保留为**第二道形状闸**：它的档位是"推断"（判定发生在哪一层
-        // 没有观测到），但行为与原版受控实验一致（`docs/06` §118.3 末段）。T66 之后它对
+        // 没有观测到），但行为与原版受控实验一致（`docs/06-verification.md` (6-118.3) 末段）。T66 之后它对
         // 已知枚举名恒真 —— 即恒不改变行为，只是把推断写在一处。
         if !is_known_time_mode(info.time_mode.as_str()) {
             return false;

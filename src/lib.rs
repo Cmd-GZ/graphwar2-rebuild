@@ -126,7 +126,7 @@ pub mod events;
 /// 就落在这个文件上 —— `fixtures/boundary_audit.tsv`；2026-11-26 T30 从 `events.rs` 切出）。
 /// 事件类型与线格式（`graphwar_event.rs`，原版模块）。T107 落 `make_new_connection_request_event`
 /// 与 `serialize`/`deserialize` 的固有方法；13 条 `<impl Serialize/Deserialize>` 是 `#[derive]` 展开体
-/// ⇒ 按 `na:other/serde-derive` 记账（`docs/06` §155）。
+/// ⇒ 按 `na:other/serde-derive` 记账（`docs/06-verification.md` (6-155)）。
 pub mod graphwar_event;
 pub mod graphwar_event_handler;
 /// 原版 `graphwar_remote_event_handler.rs`：远端事件处理器
@@ -222,7 +222,7 @@ pub mod graphwar_replay_player;
 pub mod graphwar_play_screen_control;
 /// 封禁表 `graphwar_ban_list.rs`（96 B = 两个 48 B 的 `HashMap`；原版模块，**此前不在
 /// `docs/coverage-matrix.tsv` / 78 模块表里** —— 它体内一条 `panic::Location` 都没有）。
-/// T109 落码：`new`(arm64 `0x4086a0`) / `is_connection_banned`(`0x408460`)，见 `docs/06` §153。
+/// T109 落码：`new`(arm64 `0x4086a0`) / `is_connection_banned`(`0x408460`)，见 `docs/06-verification.md` (6-153)。
 pub mod graphwar_ban_list;
 /// 版本串 `graphwar_version.rs`（原版模块，同样**此前不在任何模块清单里**）。
 /// T109 落码：`graphwar_version_get_full_version`(arm64 `0x3913e4`) = `"2.0.60"`。

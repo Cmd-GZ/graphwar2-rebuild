@@ -5,7 +5,7 @@
 
 `docs/coverage-matrix.tsv` 的招牌数字是「原版可归属函数 **527 / 527 已实现**」，
 但它的"已实现"是**模块级**判断：模块条目存在（`mod()` 写了一行）+ 有人给它标了档位。
-T30 已证伪（`docs/06` §80）：`boundary_audit` 的 10 条 mismatch 里**只有 1 条我方有函数体**，
+T30 已证伪（`docs/06-verification.md` (6-80)）：`boundary_audit` 的 10 条 mismatch 里**只有 1 条我方有函数体**，
 其余 9 条原版函数**从未落码**（那个 `events.rs` 里从来只有 `enum` + 一张表）。
 
 本脚本按**预注册判据**（`fixtures/function_coverage_plan.txt`，先于本脚本提交）
@@ -13,7 +13,7 @@ T30 已证伪（`docs/06` §80）：`boundary_audit` 的 10 条 mismatch 里**�
 
 ## T85 追加：`na` 口径 + P2 负向排除（预注册 `fixtures/function_coverage_na_plan.txt`）
 
-T82（`docs/06` §129）把 F3 的 153 条逐条裁决成五类：53 `real-missing` / 12 `na:std-mono` /
+T82（`docs/06-verification.md` (6-129)）把 F3 的 153 条逐条裁决成五类：53 `real-missing` / 12 `na:std-mono` /
 69 `na:gdext-glue` / 7 `na:other` / 12 `unknown`（台账 `fixtures/f3_triage.tsv`，**人工裁决**）。
 本脚本按 T82 §129.5.2 的四条建议把这份台账接进计分：
 
@@ -45,7 +45,7 @@ T85 接进计分的那份台账（`fixtures/f3_triage.tsv`，T82 人工裁决）
      `__rust_*` / `vtable.shim`）且 `na` 不是 `na:*` 的条数必须 = 0（未来又冒出 `__register_*` 之类 ⇒ 红）。
 2. **`--stats` 三口径**：A（含 na，分母 527）/ B（剔 `na:*`，分母 527−n_na）/ B′（只剔强 na
    `std-mono+gdext-glue+ghidra-split`，分母 527−n_strong）；分子分母都打，**招牌数 = 口径 B**，并同时印出
-   **旧口径（不带负向排除）的 A** 供与历史读数（`docs/06` §129.0 的 277/527）对照。
+   **旧口径（不带负向排除）的 A** 供与历史读数（`docs/06-verification.md` (6-129.0) 的 277/527）对照。
 3. **P2 负向排除（N1）**：判了 `na:*` 的地址，即使出现在我方注释里（P2 会命中）**也不算 F1 证据**，
    一律降 `F3`+子类 `na:<原类别>`。理由：T71 §123.5 实测假抬 5 条，T80 之后同一机制假抬 **33 条**
    （文件顶部的"台账注释块"被 `attach_addr` 贴到第一个 fn 上 —— 那是**登记**不是实现）。
@@ -55,7 +55,7 @@ T85 接进计分的那份台账（`fixtures/f3_triage.tsv`，T82 人工裁决）
 `M1` 值域 / `M2` 台账 addr 必须在 `boundary_audit` 的 527 行里 / `M3` 台账 addr 不重复 /
 `M4` `na:*` 的 FDE 尺寸 ≤ **0x800**（实测 na 全 ≤0x721，≥0x800 上全是假阳性，见 §129.3）/
 `M5` 依据文本非空且 ≥40 字符、命中 5 个固定标记（`Location=`/`被调者`/`串=`/`名字来源=`/`人工改判`）里 ≥2 个
-（预注册写 ≥3；实测 4 条只命中 2 ⇒ 硬闸降到 2 并把那 4 条每次运行都打印，偏差登记 docs/06 §131.8-1）/
+（预注册写 ≥3；实测 4 条只命中 2 ⇒ 硬闸降到 2 并把那 4 条每次运行都打印，偏差登记 docs/06-verification.md (6-131.8)-1）/
 `M6` `na:*` 行若被**名字**指认命中 ⇒ 台账与代码矛盾（报错）/ `M7` 台账 `name` 必须与 boundary 同名 /
 `M8`（T172）全量台账里 `origin=T82:<行号>` 的行类别必须与 `fixtures/f3_triage.tsv` 该行**逐字一致**；
 `origin=T82-override:<行号>` 必须落在预注册批准的两个地址上（`NA_APPROVED_OVERRIDES`）。
@@ -77,7 +77,7 @@ T85 接进计分的那份台账（`fixtures/f3_triage.tsv`，T82 人工裁决）
   定档：pin∈{name,addr} 且 grade≠推断 -> F1；pin∈{hyb,scaffold} 或 grade=推断 -> F2；
         无 pin -> F3（按子类分"确证没落码"与"判不了"两组）
 
-## 与预注册文件的四处**判定口径细化**（跑完登记在 docs/06 §87 的「§我写错了」）
+## 与预注册文件的四处**判定口径细化**（跑完登记在 docs/06-verification.md (6-87) 的「§我写错了」）
 
 R1 `src/_scaffold/**` 里的同名函数**不算**复原层实现（AGENTS.md §4：自造桥接不进复原层）
    ⇒ 命中时记 pin=scaffold（落到 F2 子类 scaffold-only），不落 F1。预注册原文只说"再全 src/ 找"。
@@ -1169,7 +1169,7 @@ def judge(row, matrix, idx, na=None):
         return base
 
     # ---- 定档 ------------------------------------------------------------
-    # T53（预注册 `docs/06` §180）：`type_check` 一律**真比类型**，不再"住在某个 impl 块里就算 ok"。
+    # T53（预注册 `docs/06-verification.md` (6-180)）：`type_check` 一律**真比类型**，不再"住在某个 impl 块里就算 ok"。
     #   判法（与 `--stats` 的 `M1_tight` 同一套）：原版**类型段** `exp_type` 必须 == 我方 hit 的
     #   impl 属主类型（`FnDef.impl_type`，trait impl `impl Tr for Ty` 已由 `_last_ident` 归一到 `Ty`）；
     #   原版是自由函数（`exp_type == ""`）时要求我方也是自由函数。
@@ -1292,7 +1292,7 @@ def build(ledger=None, android_names=None):
             ent = (ledger or {}).get(r["addr"].lower())
             if ent and ent["category"].startswith(NA_PREFIX):
                 # T82 的人工 na 裁决优先于 T87 的机判名字：na 台账说"源码层本无独立 fn、不该手写"，
-                # 这种行**不给名字**（否则 M6 会判"台账与代码矛盾"）。冲突本身登记在 docs/06 §136。
+                # 这种行**不给名字**（否则 M6 会判"台账与代码矛盾"）。冲突本身登记在 docs/06-verification.md (6-136)。
                 na_skip.append((r["addr"], ent["category"], hit[0]))
                 continue
             r["name"] = hit[0]
@@ -1302,7 +1302,7 @@ def build(ledger=None, android_names=None):
             print(f"\n叠加 {ANDROID_SRC} 真名 {n_over} 条（T87 跨构建立符号映射，档位=观测）")
         if na_skip:
             print(f"  ⚠ {len(na_skip)} 条 T87 有名字但 T82 台账判 na:* ⇒ 按'人工裁决优先'**不叠加**，"
-                  f"冲突登记在 docs/06 §136：")
+                  f"冲突登记在 docs/06-verification.md (6-136)：")
             for a, c, nm in na_skip:
                 print(f"     {a}  台账 {c}  ← T87 名字 {nm}")
     matrix = load_matrix()
@@ -1375,7 +1375,7 @@ HEADER = ("# function_coverage.tsv —— 由 tools/function_coverage.py 生成�
           " **tight-mismatch=类型对不上**（T53 起 `pin=addr` 也要比类型；旧口径把它记成 ok ⇒ 虚高）/"
           " n/a=非名字指认（gdext 宏 wrapper）\n"
           "#   ⚠ T53 起 **M1_strict = F1 里 type_check∈{ok, ok-free}**（= 并列的 M1_tight，两数由构造相等）；"
-          "旧口径 `!= \"renamed\"` 的读数只在 `--stats` 里留一行对照并标作废（`docs/06` §180）\n"
+          "旧口径 `!= \"renamed\"` 的读数只在 `--stats` 里留一行对照并标作废（`docs/06-verification.md` (6-180)）\n"
           "# 子类：skel=文件无实现函数 / register-only=只登记了地址没函数体 / named-miss=真名无同名实现 /\n"
           "#       parent-missing=编译产物的父函数不存在 / hyb-miss=预测名未命中 / noname=无名 /\n"
           "#       na:macro-generated=gdext 宏生成（源码层无对应 fn）/ scaffold-only=只在 _scaffold /\n"
@@ -1433,7 +1433,7 @@ def stats(out, verbose=True, na=None, noloc=None):
     print(f"\n  pin 分布: {dict(pin.most_common())}")
     tc = collections.Counter(o["type_check"] for o in out if o["bucket"] == "F1")
     print(f"  F1 的 type_check: {dict(tc.most_common())}")
-    # T53（预注册/裁决见 `docs/06` §180）：**M1_strict 改成"真比类型"**，并列一个新口径 M1_tight。
+    # T53（预注册/裁决见 `docs/06-verification.md` (6-180)）：**M1_strict 改成"真比类型"**，并列一个新口径 M1_tight。
     #   旧口径的分子是 `type_check != "renamed"`，而 `pin=addr` 的行从前**只判 impl 块非空就记 ok、
     #   从不比较类型** ⇒ 类型对不上的行被算成"类型核对通过"（本树实测 38 条）。两个口径都由同一次
     #   比较（`judge()` 里的 `_type_verdict()`）得出，所以修完之后 `M1_strict == M1_tight` ——
@@ -1578,7 +1578,7 @@ def stats(out, verbose=True, na=None, noloc=None):
 
 def control(out):
     """正 / 反面对照。判法自校验的**判据**在预注册文件 §3 里写死，这里只报结果。"""
-    print("\n=== 正对照① T30 三个新文件（形态已知，`docs/06` §80）")
+    print("\n=== 正对照① T30 三个新文件（形态已知，`docs/06-verification.md` (6-80)）")
     spec = {
         "graphwar_event_handler.rs": "F1=1（0x3d38f0 名字表有实现）、F3=1（0x3d3630 没有独立函数体）",
         "graphwar_remote_event_handler.rs": "三条全 F4（规格 §2 的期望）",

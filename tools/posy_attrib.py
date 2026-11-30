@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`Y` 桶（爆炸点 `pos_y`）的**逐批形态**与**假设排除表**（`docs/06-verification.md` §25）。
+"""`Y` 桶（爆炸点 `pos_y`）的**逐批形态**与**假设排除表**（`docs/06-verification.md` (6-25)）。
 
 输入两份 JSONL，**都由仓库里的 example 产出**（不必重跑对拍）：
 

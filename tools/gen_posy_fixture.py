@@ -39,7 +39,7 @@ def main():
         "build": BUILD,
         "what": ("每发：真二进制（真解析器 0x4ed670 → 真采样器 0x3c2530 → 末点；真求值器 0x4eb9d0 → "
                  "f(报文 pos_x)）与报文 `FunctionPoints.end_x` / `EffectInfo(Explosion).pos_*` 的**逐位**对照。"
-                 "写入指令见 docs/06 §35：`gw+0x4729a0` / `gw+0x472e14` 的 16 字节 movdqu（逐字节拷贝 pts[n-1]）。"),
+                 "写入指令见 docs/06-verification.md (6-35)：`gw+0x4729a0` / `gw+0x472e14` 的 16 字节 movdqu（逐字节拷贝 pts[n-1]）。"),
         "how": ("tools/posy_batches.py --replay <gunzip 后的回放 JSONL>（一步一发，step=0.01，"
                 "flip 按队伍，mode 按 FunctionModeInfo）；tools/posy_corpus.py 做语料普查。"),
         "note": ("`last_y_ulp_vs_wire` = 真二进制末点 y − 报文 pos_y（ulp，正=我方更大）；"

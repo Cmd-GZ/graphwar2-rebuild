@@ -79,7 +79,7 @@ Rust 字面量**不以 NUL 结尾**，`strings` 会把相邻两个字面量粘�
    = **64 个有字段事件** + **3 个负载结构体**（`GameInfo` 9 / `GraphwarColor` 3 / `EventInfo` 2）；
    **10 个空体事件没有这条串**（0 字段结构体走 `expecting` 短形式 `struct <Name>Event`）。
    所以"事件字段数"与"N 串条数"本来就不是一一对应，`N 自校验` 的**分母是有字段事件 64**。
-   逐事件复核见 `tools/protocol_recount.py` + `fixtures/protocol_field_recount.tsv`（`docs/06` §66）。
+   逐事件复核见 `tools/protocol_recount.py` + `fixtures/protocol_field_recount.tsv`（`docs/06-verification.md` (6-66)）。
 """
 
 import argparse

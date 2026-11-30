@@ -2,7 +2,7 @@
 //!
 //! ⚠️ 按 `AGENTS.md` §0.2 / §0.5：**这些断言是回归保护，不是复原证据。**
 //! 每条右侧的真值都能指到 arm64 指令立即数 / `.rodata` 字节，出处逐条写在断言上方
-//! （以及 `fixtures/denom_serde_evidence.tsv` 与 `docs/06` §153）。
+//! （以及 `fixtures/denom_serde_evidence.tsv` 与 `docs/06-verification.md` (6-153)）。
 //!
 //! ## 为什么用 `#[path]` 取源（而不是 `use gw2_rebuild::…`）
 //!
@@ -151,7 +151,7 @@ fn inner_deserialize_message_prefix_is_22_bytes() {
 }
 
 // ---------------------------------------------------------------------------
-// 4. 函数体落码后的验收：往返 + **真实报文逐位对拍**（本轮新增，`docs/06` §173.4）
+// 4. 函数体落码后的验收：往返 + **真实报文逐位对拍**（本轮新增，`docs/06-verification.md` (6-173.4)）
 // ---------------------------------------------------------------------------
 
 /// `serialize` 就是 `serde_json::to_vec`：对 `make_new_connection_request_event()` 必须

@@ -89,7 +89,7 @@ func _ready() -> void:
 ##     └ AdContainer
 ##
 ## 模式按钮**没有** `input_text`（原版这一屏只是**展示**关卡规则，不给改）⇒ 我方只把
-## 关卡数据画上去（图标 + tooltip），逻辑仍在本文件（docs/06 §92）。
+## 关卡数据画上去（图标 + tooltip），逻辑仍在本文件（docs/06-verification.md (6-92)）。
 const ROOT := "MarginContainer/VBoxContainer"
 const CONTENT := ROOT + "/HBoxContainer2/MarginContainer2/VBoxContainer"
 

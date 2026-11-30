@@ -44,7 +44,7 @@
 ②`Deserialize` visitor 里 `missing field` / `duplicate field` 分支对字段名字面量的 `lea`（只给集合、不给顺序）。
 
 工具只做**取证与对表**，判定（match/mismatch/unknown）与修法写进
-`fixtures/struct_audit.tsv` 与 `docs/06` §82 —— 判定是人的事，工具不给结论。
+`fixtures/struct_audit.tsv` 与 `docs/06-verification.md` (6-82) —— 判定是人的事，工具不给结论。
 """
 
 import argparse
@@ -1027,7 +1027,7 @@ AUDIT2_ENUM = [
 ]
 AUDIT2_STRUCT = [
     # (我方类型名, 我方文件, 二进制锚点函数 vaddr（None ⇒ 由**模块名机械挑选**）, E3 期望偏移, 说明)
-    # ⚠️ 路径已按 T57（`docs/06` §104）搬家后的现状更新：`*_class.rs` 里的 gdext 类搬回了原版模块文件。
+    # ⚠️ 路径已按 T57（`docs/06-verification.md` (6-104)）搬家后的现状更新：`*_class.rs` 里的 gdext 类搬回了原版模块文件。
     ("EffectAudioData", "src/graphwar_audio_control.rs", None, "0x0/0x10/0x14"),
     ("PatternSegment", "src/graphwar_level_generator.rs", None, "0x0/0x8/0x10/0x18/0x20/0x24/0x28"),
     ("GraphwarGameRecorder", "src/graphwar_game_recorder.rs", 0x3D4FA0, "0x08/0x18/0x40/0x48"),
@@ -1392,7 +1392,7 @@ def cmd_tsv2(p, args):
 # 第四轮审计表：fixtures/struct_audit4.tsv（T78）
 # ---------------------------------------------------------------------------
 # 与 tsv2 的分工：tsv2 回答「**serde 负载/枚举** 对不对得上」；本表回答
-# `docs/06` §119.9 留下的 **6 条数据结构遗留**（枚举收敛 / 构造点 / 可达性 /
+# `docs/06-verification.md` (6-119.9) 留下的 **6 条数据结构遗留**（枚举收敛 / 构造点 / 可达性 /
 # 字段数 / 地址字段身份 / 窗口归属）。
 #
 # 判定列与档位列是**人的事**（本工具不给结论）；但本表里的**每一个地址引文都由
@@ -1601,7 +1601,7 @@ def cmd_tsv4(p, args):
             w5[0] if w5 else "?", " ".join(w5[1]) if w5 else "?"),
         "match",
         "逐位（T83：`new`/闭包/drop glue 三路 + `add_module` 的 56）",
-        "**T78 的 `mismatch` 与「3 个 24 字节字段 + byte@0x48 = 0x50」口径已作废**（见 `docs/06` §132）："
+        "**T78 的 `mismatch` 与「3 个 24 字节字段 + byte@0x48 = 0x50」口径已作废**（见 `docs/06-verification.md` (6-132)）："
         "0x50 是 RcInner，结构体是 0x38、5 字段；`last_state` 在结构体内 +0x30、从 RcInner 基址算才是 +0x48"
         "（旧注释与本表都把两个口径混写了）。我方已按真值改成 5 字段 0x38 且 `size_of`/`offset_of!` 有 pin 单测；"
         "剩余差异只有 `GraphwarEvent` 的内部表示（占位 0x30 vs 真值 0x48 ⇒ 我方 `EventInfo` 0x38）",
@@ -1641,7 +1641,7 @@ def cmd_tsv4(p, args):
     ])
 
     head = [
-        "# struct_audit4.tsv —— T78 数据结构审计表（第四轮：`docs/06` §119.9 的 6 条遗留）",
+        "# struct_audit4.tsv —— T78 数据结构审计表（第四轮：`docs/06-verification.md` (6-119.9) 的 6 条遗留）",
         "# 重算/校验：`../.reference/venv/bin/python tools/struct_audit.py tsv4` / `tsv4 --check`",
         "# 预注册：fixtures/struct_audit_plan4.txt（判据 E1–E8 + 本轮 E8b 完整版 + 期望值，先于本表提交）",
         "#",

@@ -12,7 +12,7 @@
     # ★ 本机唯一能跑通的姿势：自己 Popen 再 attach（frida spawn 会把这游戏挂在 wait4、永不建窗口）
     .reference/venv/bin/python tools/frida_point_array.py --attach --out /abs/run.jsonl
 
-    # 按老姿势 spawn（在别的机器上可能正常；本机实测会把游戏挂死，见 docs/06 §42.1）
+    # 按老姿势 spawn（在别的机器上可能正常；本机实测会把游戏挂死，见 docs/06-verification.md (6-42.1)）
     .reference/venv/bin/python tools/frida_point_array.py --out /abs/run.jsonl
 
     # 只挂探针、不点菜单（自己手动玩）：
@@ -55,7 +55,7 @@ REPO = _find_repo()
 GAME = os.path.join(REPO, '.reference', 'game')
 JS = os.path.join(HERE, 'frida_point_array.js')
 
-# ── 1920x1160 下的点击坐标（来自本轮的实测截图，见 docs/06 §33）──────────────
+# ── 1920x1160 下的点击坐标（来自本轮的实测截图，见 docs/06-verification.md (6-33)）──────────────
 # 前三步：进对局（主菜单 → 关卡节点 → Level 0 的 Start）；之后每一发都重复"输入框 → 打字 → 长按"
 NAV = [
     (0.0, 'mousemove 534 629 click 1'),    # 主菜单 Campaign
@@ -63,7 +63,7 @@ NAV = [
     (4.0, 'mousemove 1072 1009 click 1'),  # Level 0 弹窗 Start
 ]
 # ⚠ 2026-11-08（本轮实测）：输入框真正的可点区域在 y≈1061–1134（1920×1160 窗口截图量的），
-#   旧的 y=1048 落在框**上面**，点了不进焦点。改成 y=1090（见 docs/06 §42.1）。
+#   旧的 y=1048 落在框**上面**，点了不进焦点。改成 y=1090（见 docs/06-verification.md (6-42.1)）。
 CLICK_INPUT = 'mousemove 1000 1090 click 1'   # f(x)= 输入框
 # ⚠ `mousemove` 与 `mousedown` **必须分成两条 xdotool 命令**（中间留 0.4 s）：
 #   合成一条 `mousemove X Y mousedown 1` 时会话把"warp 指针"和"按下"挤在同一个请求批里，
@@ -74,7 +74,7 @@ FIRE_DOWN = 'mousedown 1'
 # 单发：输入框 → ctrl+a 全选 → 打字 → 长按 2 s
 # ★ 必须先全选再打字：单击只是把**光标放进去**，直接 type 会**接在旧文本后面**。
 #   2026-11-07 独立复现轮实测：`--extra-shot` 想打 `x/2`，实际打进去的是
-#   `sin(x)+3x/2`（真机曲线与 `sin(x)+3x/2` 逐位吻合 929/929，见 docs/06 §35.8）。
+#   `sin(x)+3x/2`（真机曲线与 `sin(x)+3x/2` 逐位吻合 929/929，见 docs/06-verification.md (6-35.8)）。
 def shot_actions(expr, clear_key=True):
     """返回 (打字前的动作, 开火动作)。
 
@@ -110,7 +110,7 @@ CLICKS = NAV + _pre + _fire            # 兼容旧用法（= 进对局 + 打一�
 # ═══════════════════════════════════════════════════════════════════════════════
 # 2026-11-08 `dispatch/44`：把战役关卡解锁 / 点进某个关卡（造 `DiffEq` 局要用）
 #   ① `user://campaign.save` = `level_<n>`（纯文本；`docs/10-campaign.md` §2 逐位验证过）
-#   ② 关卡网格坐标（1920×1160，三行七列、**蛇形编号**；`docs/06` §27.1 ③ 实测）
+#   ② 关卡网格坐标（1920×1160，三行七列、**蛇形编号**；`docs/06-verification.md` (6-27.1) ③ 实测）
 #   全部**追加**在原结构之外：不给这两个开关时 NAV 与老行为逐字节相同。
 # ═══════════════════════════════════════════════════════════════════════════════
 LEVEL_NODE = {
@@ -304,7 +304,7 @@ def _parse_one(src_path, label, notes=None):
                 b, a = b_right['info'], a_right['info']
                 # ⚠ 找"这一发的另一次调用"必须**点名**，不能只按 ret+len：
                 # `ST.calcArrays` 里留着**前几发**的数组，ret+len 会命中最早那一条（跨发的），
-                # 第一版就是这样把 20 发的"相同"误判成 3 发的"不同"（docs/06 §42.4）。
+                # 第一版就是这样把 20 发的"相同"误判成 3 发的"不同"（docs/06-verification.md (6-42.4)）。
                 # 现在优先用探针给的全局 `seq`（a.seq 的那条），没有 seq 时退回"最近一条 ret+ptr 相同的"。
                 vs = b.get('vs') or []
                 hit = None
@@ -687,7 +687,7 @@ def tokens_report(specs, out_path, replay_path=None, notes=None, oracle=0):
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 2026-11-08 `dispatch/44`：带 `--fnpoints` 的原始 JSONL → **入库用纯文本样本**
-#   一条发看的四件事（`docs/06` §28）：
+#   一条发看的四件事（`docs/06-verification.md` (6-28)）：
 #     · ctor_A  `0x456810` 在 `gw+471a8d` 那一支的读数（`end_x` = `pts[len-1].x`）
 #     · ctor_B  同一个函数在 `gw+3e44d9`（target_manager）那一支的读数
 #     · wire    `FunctionPointsEvent → JSON`（`0x50eb20`）那一刻的 `end_x/start_*` 位模式
@@ -1052,7 +1052,7 @@ def divergence_fixture(specs, out_path, levels=None, notes=None):
 #   ② `pos_read`（`0x472865` 的 `movdqu`）：`(rdx, rcx, n)` + 那 **16 字节**（= `pts[n-1]`）
 #   ③ `eff_payload`（`0x4729d6` 装配点）+ `eff_json`（`0x50f990` 写入器）：`effect_id` /
 #      `start_tick` / `pos_x`/`pos_y` 的**位模式**与 **JSON 文本**
-# 判据（每一条都能单独否证一种假设，见 `docs/06` §38）：
+# 判据（每一条都能单独否证一种假设，见 `docs/06-verification.md` (6-38)）：
 #   A 常数末位差？ token 里**末位那个 const**（tag 17）的位模式 vs 真机自己印的后缀文本
 #     （`tok_suffix`）**按十进制 parse 回来**的位模式 —— 逐字节比。
 #   B 数组被改过？ ① 的真解析器/真采样器（unicorn 直调 `0x4ed670`/`0x3c2530`）拿**同一份 token**
@@ -1350,7 +1350,7 @@ def main():
     ap.add_argument('--gap', type=float, default=9.0, help='两发之间等多久（让上一发结算完）')
     ap.add_argument('--eval-rows', type=int, default=0, help='`evals` 抽样行上限；0（默认）= 不收，只留 classify 用的 yMap')
     ap.add_argument('--attach', action='store_true',
-                    help='自己 Popen 游戏再 attach（**本机必须**：frida spawn 会把这游戏挂死在 wait4，见 docs/06 §42.1）')
+                    help='自己 Popen 游戏再 attach（**本机必须**：frida spawn 会把这游戏挂死在 wait4，见 docs/06-verification.md (6-42.1)）')
     ap.add_argument('--tokens', action='store_true',
                     help='（2026-11-08 `dispatch/39`）打开 **token 探针**：在 `calculate_function`(0x3c2530) 入口'
                          '抓它真正吃到的 token 列表，并在解析器 0x4ed670 上抓「文本 → token」的每一次调用，'
@@ -1734,7 +1734,7 @@ def main():
                     #   然后 `gw+3e2d3b`），两次之间隔着**弹道飞行**（实测 3–15 s）⇒ 上一发的
                     #   第二次调用会落进这一次尝试的窗口，"tok_fire 涨了"并不等于"这一发开出去了"
                     #   （本轮实测：8 次尝试里只有 4–5 发真开出去，日志却报 8 次"生效"；
-                    #   见 docs/06 §38.6）。
+                    #   见 docs/06-verification.md (6-38.6)）。
                     tw = time.time()
                     while time.time() - tw < args.fire_wait:
                         if SHOTST['pos'] > before:

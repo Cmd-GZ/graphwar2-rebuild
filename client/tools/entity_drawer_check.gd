@@ -150,7 +150,7 @@ func sprite_quad_px(s: Sprite2D) -> Vector2:
 ##
 ## 来源（不是把实现的中间量抄一遍）：
 ##
-## 1. **二进制闭式**（x86 `0x4b9530` 尾部 / arm64 `0x4bf418`，指令表见 `docs/06` §58）：
+## 1. **二进制闭式**（x86 `0x4b9530` 尾部 / arm64 `0x4bf418`，指令表见 `docs/06-verification.md` (6-58)）：
 ##    `|scale| = (k/60)·(128/tex_w)`，`k = size.x/50`
 ##    ⇒ 四边形边长 = `tex_h·|scale.y| = 128·k/60`（方形贴图 `tex_h = tex_w`）
 ##    ⇒ **与 tex_w 无关**（这是下面"各向同性 / 贴图宽度无关"两条的根据）。
@@ -158,18 +158,18 @@ func sprite_quad_px(s: Sprite2D) -> Vector2:
 ##    原版帧黑框实测 `R_w = 1279.0000`，两侧运行时同值 ⇒ 真机 `k = 1279/50 = 25.58`
 ##    ⇒ 四边形边长 = **54.5707 px**。
 ##
-## 但**真正的外部真值是真帧量到的**：`docs/06` §59.8 第 1 条记着原版真机上
+## 但**真正的外部真值是真帧量到的**：`docs/06-verification.md` (6-59.8) 第 1 条记着原版真机上
 ## "三层 sprite 各 **54.6 屏幕 px**"（同处还给出 `scale=(±0.083333, −0.083333)`、
 ## 512×512 贴图 ⇒ 42.67 画布 px，再乘 1273/1000 的画布放大）。上面闭式给的 54.5707
 ## 与它差 **0.03 px** —— 两条独立来源（指令闭式 / 真帧像素）互相印证。
 ## 另外同参数下真帧士兵三层**合成 bbox** = 73×72 px、靶子**可见内容** = 26×26 px
-## （`docs/06` §58）：内容小于四边形，因为贴图内容并不填满 128×128 的画布。
+## （`docs/06-verification.md` (6-58)）：内容小于四边形，因为贴图内容并不填满 128×128 的画布。
 const SPRITE_QUAD_K10 := 21.333333    # 21.3333… = 128·10/60（验收控件 500×300 ⇒ k = 10）
 const SPRITE_QUAD_REAL := 54.5707     # = 128·(1279.0/50)/60；真帧实测读数 54.6（§59.8）
 
 ## `entity_drawer::sprite_transform` 的 GDScript 版（**独立重算，不调 Rust**）。
 ##
-## ⚠️ T50 审计（`docs/06` §100）：**这个函数是镜像 helper**（与 `src/entity_drawer.rs::
+## ⚠️ T50 审计（`docs/06-verification.md` (6-100)）：**这个函数是镜像 helper**（与 `src/entity_drawer.rs::
 ## sprite_transform` 是同一套算术）。它保留只用于"契约/接线"类断言（变换有没有被调用、
 ## 符号对不对），**不许再拿它当"算式对不对"的证据** —— 它证明不了算式对不对，
 ## 实例 A（`scale.x` 漏 `k`，活了 19 天 / 557 commit）就是它跟着一起错。真正验算式的
@@ -204,7 +204,7 @@ func _team_mirror(packed_color: int) -> bool:
 ##
 ## 入参 `label` 只用来读两个引擎值：`size`（= 原版的 `label_size`）与 `get_minimum_size()`
 ## （= 原版的 `mw/mh`，`fit_content = true` 时它跟着文本走）。
-## ⚠️ **2026-11-26 更正（T7，`docs/06` §59）**：`update_name_label` 的 `k = w/50` 里的 `w`
+## ⚠️ **2026-11-26 更正（T7，`docs/06-verification.md` (6-59)）**：`update_name_label` 的 `k = w/50` 里的 `w`
 ## 是**控件尺寸**（`EntityDrawer::get_size()`，1000×600 ⇒ k = 20），**不是标签自己的尺寸**。
 ## 依据：算式末尾把结果夹进 `[0, w − mw]`——只有 `w` = 控件宽时 `[0, w−mw]` 才是一个有意义
 ## 的取值区间（`tests/entity_drawer.rs::name_label_layout_matches_update_name_label_arithmetic`
@@ -272,12 +272,12 @@ func _initialize() -> void:
 		ok(names.has(w), "方法 %s() 存在" % w)
 
 	drawer.set("team_color", TEAM_COLOR)
-	# T50（`docs/06` §100）：**契约断言，不含语义** —— 只证明 `@export` 属性接到了 Rust 字段。
+	# T50（`docs/06-verification.md` (6-100)）：**契约断言，不含语义** —— 只证明 `@export` 属性接到了 Rust 字段。
 	# 队色的**语义**断言在准备圈那一段（`RING_COLOR` / 画出来的 `last_polygon()` 颜色），不在这里。
 	ok(int(drawer.get("team_color")) == TEAM_COLOR, "属性 team_color 往返一致（%d）（契约断言）" % TEAM_COLOR)
 	drawer.set("texture_size", 8)
 
-	# T50（`docs/06` §100）：**契约断言，不含语义** —— 只证明 `@export` 属性接到了 Rust 字段。
+	# T50（`docs/06-verification.md` (6-100)）：**契约断言，不含语义** —— 只证明 `@export` 属性接到了 Rust 字段。
 	# 队色的**语义**断言在准备圈那一段（`RING_COLOR` / 画出来的 `last_polygon()` 颜色），不在这里。
 	ok(int(drawer.get("texture_size")) == 8, "属性 texture_size 往返一致（8）（契约断言）")
 
@@ -381,7 +381,7 @@ func _initialize() -> void:
 		% [kids[0].position, kids[0].scale, kids[0].flip_h])
 	print("      期望   position=%s scale=%s flip_h=%s"
 		% [want["position"], want["scale"], want["flip_h"]])
-	# ⚠️ T50（`docs/06` §100）：下面这两条原来是**纯镜像** —— 期望值由本脚本的
+	# ⚠️ T50（`docs/06-verification.md` (6-100)）：下面这两条原来是**纯镜像** —— 期望值由本脚本的
 	# `expect_sprite()` 用**同一套算术**算出（实例 A 的第 3 处：`update_sprite` 的
 	# `scale.x` 漏 `k` 时两边一起错、断言全绿，bug 活了 19 天 / 557 commit）。
 	# 现在：
@@ -425,7 +425,7 @@ func _initialize() -> void:
 				% [qr.x, qr.y, SPRITE_QUAD_REAL])
 			ok(absf(qr.y - SPRITE_QUAD_REAL) <= 0.5,
 				"**屏幕上的精灵高度 = 54.57 px ±0.5**（真值 = 128·(1279/50)/60；R_w=1279 是真帧实测，"
-				+ "见 fixtures/board_geometry_equiv.tsv、docs/06 §58/§59.8 的真帧 54.6 px）")
+				+ "见 fixtures/board_geometry_equiv.tsv、docs/06-verification.md (6-58/6-59.8) 的真帧 54.6 px）")
 			ok(absf(qr.x - qr.y) <= 0.01,
 				"真机几何下同样**宽 == 高**（各向同性，与 tex_w 无关）")
 		rc.free()
@@ -440,8 +440,8 @@ func _initialize() -> void:
 
 	drawer.call("set_entity_name", 0, "Bob")
 	ok(String(label.text) == "Bob", "set_entity_name 后 text == \"Bob\"（实际 \"%s\"）" % label.text)
-	# ⚠️ T50（`docs/06` §100）：原来这里只有一条**镜像**断言
-	# `label.position ≈ expect_label_position(...)`（同一套算术，`docs/06` §59 记的那次
+	# ⚠️ T50（`docs/06-verification.md` (6-100)）：原来这里只有一条**镜像**断言
+	# `label.position ≈ expect_label_position(...)`（同一套算术，`docs/06-verification.md` (6-59) 记的那次
 	# "w 取成 label.size 而不是控件 size" 就是这么绿过去的）。现在留一条契约断言
 	# （变换有没有被写下，**契约断言，不含语义**），再补两条**能被真实错误打破**的
 	# 几何不变量 —— 布局意图是"标签水平居中在精灵上、垂直在精灵上方"，这两句与

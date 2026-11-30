@@ -37,7 +37,7 @@
 3. 该文件**不是** GDExtension 入口（`#[gdextension]` 不在这里，入口是 `gdext_mod.rs`）。
 
 理由：原版把 `#[derive(GodotClass)]` 的 struct 与方法体**写在同一个 `graphwar_*.rs` 里**
-（`panic::Location` 为证，见 `docs/06-verification.md` §104.1/§104.2）；我们把它拆成
+（`panic::Location` 为证，见 `docs/06-verification.md` (6-104.1/6-104.2)）；我们把它拆成
 「纯逻辑在模块文件 + 方法体在 `_scaffold/*_class.rs`」是**我方**的分层，不是原版的。
 B 按**文件整体**判（同一个 `impl` 块/同一个文件里的 `#[func]` 验收钩子、私有 helper
 **与类同生共死**，见 §104.1）—— 所以 B 文件里的钩子函数也记 B，但 `note` 列写明
@@ -58,15 +58,15 @@ C 与 A/B 不冲突：一个文件整体留原地（A）也可能有个别函数
 ## D —— 分不清（缺证据）
 
 判据：**不知道它是原版语义（B）还是我方发明（A）**，并写明缺什么。逐行登记在 `D_LIST`。
-典型：`play_flow_class` 的玩家轮转顺序（`docs/06` §86.4 的 B18，原版是 HashMap 迭代序 ⇒
+典型：`play_flow_class` 的玩家轮转顺序（`docs/06-verification.md` (6-86.4) 的 B18，原版是 HashMap 迭代序 ⇒
 顺序未知）；`replay_meta` 的头部解析（T36 §86.4 判 B16「属 replay_reader 职责」，
 T57 §104.0 判 A「我方自造元数据」—— **两处结论冲突**，缺原版"回放列表读关卡名"那段的函数/地址）。
 
-## 执行结果（**后加**，不回填台账：预注册纪律见 `docs/06` §104.1）
+## 执行结果（**后加**，不回填台账：预注册纪律见 `docs/06-verification.md` (6-104.1)）
 
 * `43896d1` —— 台账本身（793 行，A 707 / B 56 / C 17 / D 13）。
 * `03704be` —— **搬完 B 档的两个文件**：`graphwar_setup_control_class.rs`(50) + `graphwar_ad_switch_class.rs`(7)
-  → 各自的同名模块（`docs/06` §113.2）。`_scaffold` 生产函数 **793 → 736**。
+  → 各自的同名模块（`docs/06-verification.md` (6-113.2)）。`_scaffold` 生产函数 **793 → 736**。
   注意 **B 56 ≠ 搬 57**：B 按函数判（`join_text` 因是 C 被排除），搬按**文件整体**搬（50 + 7 = 57）。
 * 搬之后本工具的分母变 736、`B` 归零；`--control` 仍要全绿（正对照用的是现役 `axis_drawer_class.rs`
   与 `git show cda427c^:…` 的历史版 `entity_drawer_class.rs`，都不受搬迁影响）。
@@ -113,7 +113,7 @@ $V tools/scaffold_triage.py --identical # 机判的跨文件逐字相同组（�
 `fixtures/scaffold_triage2.tsv`（802 行，`id` 前缀 `T72-`），两份都留在库里对照。
 
 口径：**生产函数** = 文件里第一个 `#[cfg(test)]` **块**之前（与 `tools/audit_src.py` 同口径，
-见 `docs/06` §86.7 的 D04）；地址一律 **ELF vaddr（RVA）**（Ghidra/REA = +0x100000）。
+见 `docs/06-verification.md` (6-86.7) 的 D04）；地址一律 **ELF vaddr（RVA）**（Ghidra/REA = +0x100000）。
 """
 
 import argparse
@@ -141,7 +141,7 @@ FILE_ROLE = {
     "gdext_mod.rs": ("A", "-", "`#[gdextension]` 入口类 `GW2Rebuild` + 演示类注册（原版入口由宏生成，无手写层）"),
     "gdext_class.rs": ("A", "-", "手写 C ABI 类壳（`register_class`/`sym`/`create_instance`；原版用 `#[derive(GodotClass)]`）"),
     "capi.rs": ("A", "-", "`extern \"C\"` 导出面 `gw2_*`（原版没有 C ABI）"),
-    "api.rs": ("A", "-", "内核→C/GDScript 的 `variant_call` 面 + 薄转发（`docs/06` §86.8 正例 A01：`hit_test` 转发、无第二份实现）"),
+    "api.rs": ("A", "-", "内核→C/GDScript 的 `variant_call` 面 + 薄转发（`docs/06-verification.md` (6-86.8) 正例 A01：`hit_test` 转发、无第二份实现）"),
     "protocol.rs": ("A", "-", "报文装配：74 事件 `WIRE_SPEC`/编解码（原版是 serde 派生；本仓自造。C03 的 schema 重复见 note）"),
     "rng.rs": ("A", "-", "ChaCha12 实现（原版用 `rand_chacha` crate，二进制里没有这个源文件）"),
     "replay_inflate.rs": ("A", "-", "inflate/gzip 实现（原版用 `flate2` crate）"),
@@ -149,7 +149,7 @@ FILE_ROLE = {
     "broker.rs": ("A", "-", "我方对局服务器/LAN broker（原版 broker 是独立进程，不在这个 crate 里）"),
     # —— 对拍器 / 工具（原版没有）——
     "replaydiff.rs": ("A", "-", "回放对拍器（`examples/replay_diff`；原版没有这个工具）"),
-    "diffconv.rs": ("A", "-", "第三轴 `batch_conv` 收敛层对拍器（`docs/06` §86.5 C06：工具定位，数字必须带轴名）"),
+    "diffconv.rs": ("A", "-", "第三轴 `batch_conv` 收敛层对拍器（`docs/06-verification.md` (6-86.5) C06：工具定位，数字必须带轴名）"),
     "ai_explain.rs": ("A", "-", "攻略向 AI 评分解释工具（`examples/ai_explain`；C07 的第二份评分实现）"),
     # —— 我方自造的回放驱动 / 元数据 / 流程驱动（T57 §104.0 判「留原地是对的」）——
     "replay_driver.rs": ("A", "-", "我方回放驱动 `ReplayDriver`（整数 ns 定步；原版时钟在 `graphwar_replay_player`，C02 见 note）"),
@@ -219,7 +219,7 @@ C_LIST = {
     # T72 删掉了一条陈旧登记：`graphwar_setup_control_class.rs::join_text`（与
     # `src/graphwar_button.rs:1157` 逐字符相同）。T63（`f66713a`）把那个文件整体搬走后，
     # 两份 `join_text` 都在**模块侧**（`src/graphwar_setup_control.rs` / `src/graphwar_button.rs`），
-    # 不在本台账的分母里 ⇒ 这条 C 从 17 降到 16。T72 把这第二份收口掉，见 `docs/06` §120。
+    # 不在本台账的分母里 ⇒ 这条 C 从 17 降到 16。T72 把这第二份收口掉，见 `docs/06-verification.md` (6-120)。
 }
 
 # 机判「跨文件逐字相同」但**不升 C** 的四组（T72 复算时新出现的；都在 `_scaffold` 内部，
@@ -236,7 +236,7 @@ TRIVIAL_IDENTICAL = {"p", "init", "v2", "error"}
 # ---------------------------------------------------------------------------
 D_LIST = {
     ("play_flow_class.rs", "next_shooter"):
-        "玩家之间的**轮转顺序**未知（`docs/06` §86.4 B18：原版是 HashMap 迭代序）；本函数把顺序固定成调用方给的序，士兵级那半转发 `PlayerTurns::next_shooter`（有据）。"
+        "玩家之间的**轮转顺序**未知（`docs/06-verification.md` (6-86.4) B18：原版是 HashMap 迭代序）；本函数把顺序固定成调用方给的序，士兵级那半转发 `PlayerTurns::next_shooter`（有据）。"
         "T72 用语料量了：401 份冻结回放里能抽出玩家开火序的 177 份 2 人局 / 134 份 4 人局 —— 2 人局首发射手是 **id 大的 95 / 144**（不是 50/50、也不是「总 id 小」）；"
         "4 人局首轮顺序既不是 id 升序也不是 `PlayerInfo` 出现序的有 **27 / 134**；4 人局里首轮顺序恰为 id 升序的只有 **1 / 6**（可比份数少）。"
         "⇒ 没有可复现的轮转规则可从语料反推，与「HashMap 随机迭代序」一致。**缺**：`HashMap` 的构造点/插入点指令（`RandomState` 种子来源），或同进程内二次进局的顺序对照（回放只有一份文件 ⇒ 做不到）。",
@@ -280,7 +280,7 @@ D_RESOLVED = {
 #
 # T72：原来这里有 4 条，全部属于 T63 已搬走的两个文件（`graphwar_ad_switch_class.rs` /
 # `graphwar_setup_control_class.rs`）⇒ 键再也匹配不到任何行，删掉（证据本身已随文件进了
-# `src/graphwar_ad_switch.rs` / `src/graphwar_setup_control.rs` 与 `docs/06` §114.3）。
+# `src/graphwar_ad_switch.rs` / `src/graphwar_setup_control.rs` 与 `docs/06-verification.md` (6-114.3)）。
 EXTRA_EVIDENCE = {}
 
 # T72 已收口的 C 档（不计入 C 计数；`--resolved` 打印）。每条都单独 commit，行为 0 变化。
@@ -337,7 +337,7 @@ def _strip_test_blocks(text):
     """去掉 `#[cfg(test)]` 包住的**项**（`mod tests {…}` / `#[cfg(test)] use …;`），
     但把被删字符换成等量换行 ⇒ **行号保持不变**。
 
-    ⚠️ 不能取"第一个 `#[cfg(test)]` 之前"：`docs/06` §86.7 D04 的坑
+    ⚠️ 不能取"第一个 `#[cfg(test)]` 之前"：`docs/06-verification.md` (6-86.7) D04 的坑
     （`src/graphwar_play_screen_control.rs:324` 是一条 `#[cfg(test)] use`，后面还有 800 行生产代码）。
     本函数与 `tools/audit_src.py::_strip_test_blocks` 同算法，只是保行号。
     """

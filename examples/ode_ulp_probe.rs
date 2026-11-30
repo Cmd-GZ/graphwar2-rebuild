@@ -8,7 +8,7 @@
 //! ## 它为什么存在
 //!
 //! `dispatch/40` 在真机上抓到一条**新的**观测：`Mode::Ode` 那一发里，采样器被调用**两次**，
-//! 两次的 `x0`（开火士兵的 x）**恰好差 1 ulp**（11 发 / 11 发，见 `docs/06` §26）。
+//! 两次的 `x0`（开火士兵的 x）**恰好差 1 ulp**（11 发 / 11 发，见 `docs/06-verification.md` (6-26)）。
 //! 而把这两组入参分别喂给我方采样器，得到的**两条点数组也都与真机逐位相同**
 //! （22 / 22 次调用，`examples/ode_array_check`）⇒ 我方积分**不是**误差来源。
 //!
@@ -123,7 +123,7 @@ fn main() {
         let toks = parse(fn_text);
         n += 1;
         // 起点有**两个**分量，两个都试：本轮实测两次调用差 1 ulp 的那一位
-        // 11 发落在 `x0`、另一次独立复跑落在 `y0`（docs/06 §26.4）
+        // 11 发落在 `x0`、另一次独立复跑落在 `y0`（docs/06-verification.md (6-26.4)）
         let mut found: Option<(char, i32)> = None;
         'outer: for axis in ['x', 'y'] {
             for k in -k_max..=k_max {

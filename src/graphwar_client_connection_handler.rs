@@ -517,7 +517,7 @@ impl DisconnectCause {
 //   FDE 范围 = `addr_probe.py fde`；语义 = `addr_probe.py dis` 全文；
 //   源行 = `addr_probe.py locs`（`panic::Location` 的 (file,line,col)）。
 //
-// ## 我方差异（不许当成原版结构，逐条登记在 `docs/06` §102.6）
+// ## 我方差异（不许当成原版结构，逐条登记在 `docs/06-verification.md` (6-102.6)）
 //
 // * **传输层是泛型参数 `S`**：原版把 `TcpStream` 写死。这里泛型是为了能用假实现做回归
 //   测试（`graphwar_stream_buffer::GraphwarStreamBuffer<S>` 早就是这么做的）。
@@ -650,7 +650,7 @@ pub fn encode_connection_removed(connection_id: i64, reason: Option<&str>) -> Ve
 /// 把"底层 `io::Error`"整个并成 [`ReadError::Io`]、**丢掉了 `ErrorKind`**；而原版正是在
 /// 这里用 `kind()==13` 把"非阻塞空读"与真错误分开。⇒ 本层按"`Io` = 非阻塞空读"近似
 /// （非阻塞 socket 上这是绝大多数情形），近似方向与后果写死在
-/// `docs/06` §102.6，并由 `tick_*` 两条测试钉住。
+/// `docs/06-verification.md` (6-102.6)，并由 `tick_*` 两条测试钉住。
 const fn read_error_is_would_block(e: ReadError) -> bool {
     matches!(e, ReadError::Io)
 }
@@ -700,7 +700,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// （FDE `0x438880..0x438ca2`，`0x422` 字节；Location `135,136,137,140`）。
     ///
     /// ⚠️ 原版是**闭包字面量**，Rust 没法给闭包起名;这里把它提成关联函数,
-    /// **"闭包 → 函数"的提出是源码级偏差**（`docs/06` §102.2 登记）。
+    /// **"闭包 → 函数"的提出是源码级偏差**（`docs/06-verification.md` (6-102.2) 登记）。
     /// 提出依据不是"看起来像",而是四条独立证据:
     /// ① 它引用的 4 条 Location 全在连接线程体内（`135` `set_nonblocking` 的 expect、
     ///    `136`/`137` 两把锁的 unwrap、`140` 失败分支那把锁）；

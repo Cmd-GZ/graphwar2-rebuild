@@ -13,7 +13,7 @@
 //!   `docs/coverage-matrix.tsv` 的模块清单也一样看不见。
 //!   （对照：Android `.symtab` 里这个名字出现了 2 个函数。）
 //!
-//! ⇒ 模块分母「78 = 62 + 16」**至少少 2 个**（本模块 + `graphwar_version`，见 `docs/06` §153）。
+//! ⇒ 模块分母「78 = 62 + 16」**至少少 2 个**（本模块 + `graphwar_version`，见 `docs/06-verification.md` (6-153)）。
 //!
 //! ## 1. 函数清单（Android 侧**只有 2 个**，都没进过 527 分母）
 //!

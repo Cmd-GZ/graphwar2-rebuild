@@ -35,7 +35,7 @@ tools/eval_oracle.py --cases /tmp/evalcases.jsonl
 `analysis/emu.py` 把二进制的动态导入 `log`/`log10`/`exp`/`sin`… 映射到 python 的 `math`，
 而 python 对**定义域外**入参是**抛异常**（再被 `_safe` 兜成 `NaN`），真 libm 是**返回值**：
 `log(0) = -inf`、`exp(1000) = inf`。旧夹具因此把 `log(0)` 记成 NaN —— 那是 oracle 的假象，
-不是二进制的行为（`docs/06` §30.3）。本脚本用 `ctypes` 直接调 `libm.so.6`。
+不是二进制的行为（`docs/06-verification.md` (6-30.3)）。本脚本用 `ctypes` 直接调 `libm.so.6`。
 
 ## 已知限制（写在这里，免得下次又踩）
 

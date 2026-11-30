@@ -18,7 +18,7 @@
 //! 闭包与 `save_game` 的 x86 尺寸比 = 0.95 / 0.87（闸 0.61–1.19），
 //! 且两侧 Locations 逐枚相同 ⇒ 两个名字都是钉死的。
 //! `new` 在 x86 侧不是"内联进宿主"（旧写法），它有**自己的 FDE**（`0x3d5260..0x3d5738`，0x4d8 字节）
-//! —— 见 `docs/06` §132.2。
+//! —— 见 `docs/06-verification.md` (6-132.2)。
 //!
 //! ## 2. 数据结构（逐位）—— 0x50 是 **`RcInner`**，结构体本身是 **0x38**
 //!
@@ -242,7 +242,7 @@ pub const INITIAL_LAST_STATE: u8 = 8;
 /// 录像记录里的事件本体 —— 原版 `EventInfo.event` 的类型是 **`GraphwarEvent`**
 /// （`0x48` 字节的 serde **外部标签枚举**：74 个事件变体各带自己的载荷）。
 ///
-/// 我方没有把 74 个变体做成枚举（那需要 74 个载荷结构体，见 `docs/06` §82.4-3 的登记），
+/// 我方没有把 74 个变体做成枚举（那需要 74 个载荷结构体，见 `docs/06-verification.md` (6-82.4)-3 的登记），
 /// 而是用 `name`（外部标签的那个 key）+ `body`（载荷原文）**两串承载同一个类型**。
 /// ⇒ 字段数已对上（`EventInfo` = 2），但 `GraphwarEvent` 的**内部表示仍是登记项**。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,7 +255,7 @@ pub struct GraphwarEvent {
 
 /// 一条录像记录（`EventInfo`）—— **2 个字段**，声明顺序 `event` → `tick`。
 ///
-/// 逐位证据（`docs/06` §103.3）：
+/// 逐位证据（`docs/06-verification.md` (6-103.3)）：
 /// * `E1`：`.data.rel.ro` 槽 `0x950560` → `struct EventInfo with 2 elements`（`0x1bcba0`）；
 /// * 字段名 `event`(`0x1bc845`) / `tick`(`0x1b925c`)；**顺序**来自 serde 生成的
 ///   `visit_map` 末尾 `missing_field` 的调用顺序（`0x397592` event 先于 `0x397843` tick，
@@ -604,7 +604,7 @@ fn parse_state(body: &str) -> u8 {
     digits.parse().unwrap_or(0)
 }
 
-/// 布局 / 语义 **pin 单测**：把 `docs/06` §132 那套逐位结论钉在编译期可见的形状上。
+/// 布局 / 语义 **pin 单测**：把 `docs/06-verification.md` (6-132) 那套逐位结论钉在编译期可见的形状上。
 ///
 /// 判据都来自**真二进制**（x86 `2026-08-28` 为主、arm64 2.0.60 未 strip 版配名字），
 /// 不是"我方实现看起来对"。
@@ -651,7 +651,7 @@ mod layout_pins {
     ///
     /// ⚠️ 我方 `GraphwarEvent` 还是**占位表示**（`{name: String, body: String}` = 0x30），
     /// 不是原版那个 0x48 的 74 变体枚举 ⇒ 我方 `EventInfo` 实际是 0x38。
-    /// 这是**已登记的差异**（模块文档 §5 / `docs/06` §82.4-3），本轮结构对齐**没有**碰它；
+    /// 这是**已登记的差异**（模块文档 §5 / `docs/06-verification.md` (6-82.4)-3），本轮结构对齐**没有**碰它；
     /// 谁把 `GraphwarEvent` 做成真枚举时，这条测试会红、并提示同步这里与文档。
     #[test]
     fn event_info_stride_constants_are_0x50() {

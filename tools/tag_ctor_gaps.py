@@ -341,7 +341,7 @@ def cmd_scan(f, tag):
         print("== 家族常量 ⊕ **寄存器** 的站点（通用构造器候选，前 20）==")
         for mv, a, m, s, ow in generic[:20]:
             print("   movabs@%#x -> %#x %-4s %-24s in %#x" % (mv, a, m, s, ow))
-        print("   （共 %d 处；这些点**不能**归到某个 tag，见 docs/06 §47.10）" % len(generic))
+        print("   （共 %d 处；这些点**不能**归到某个 tag，见 docs/06-verification.md (6-47.10)）" % len(generic))
     else:
         print("== 家族常量 ⊕ **寄存器** 的站点：**0 处** ⇒ 二进制里没有通用 tag 构造器 ==")
     return 0

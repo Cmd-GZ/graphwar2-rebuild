@@ -3,7 +3,7 @@
 //! x86 `0x3d89e0`）的**帧层规则**接成 GDExtension 类 `GwStreamBuffer`，
 //! 让 `client/src/net/frame.gd` 只剩"循环 + 把 JSON 解成 Dictionary"。
 //!
-//! # 为什么会有这一份（T58 / `docs/06` §90 的 C 档第 8 段）
+//! # 为什么会有这一份（T58 / `docs/06-verification.md` (6-90) 的 C 档第 8 段）
 //!
 //! `client/src/net/frame.gd`（改前 175 行）把帧层又用 GDScript 写了一遍：`u16` 大端前缀、
 //! 超长判据、切帧循环、半帧保留。真值在 Rust 侧**逐位**复原（见

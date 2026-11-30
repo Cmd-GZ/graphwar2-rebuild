@@ -625,7 +625,7 @@ pub struct SpriteTransform {
 ///
 /// 旧版写的是 `scale.x = (s/60)·(128/tex_w)` —— 于是一具士兵的精灵恒为
 /// `128 × (1/60) ≈ 2.13 px` 宽（而真机帧里是 **46–54 px 量级**），看起来像"根本没画"。
-/// 这个错是**客户端像素对拍**发现的（`docs/06` §55：回放屏 8.07% 差异里最重的一块就是士兵）。
+/// 这个错是**客户端像素对拍**发现的（`docs/06-verification.md` (6-55)：回放屏 8.07% 差异里最重的一块就是士兵）。
 ///
 /// 指令级复核（x86，`0x4b9530` 的尾部；常量都是我读 `.rodata` 验过的）：
 /// ```text
@@ -1934,7 +1934,7 @@ impl IControl for EntityDrawer {
 }
 
 // ---------------------------------------------------------------------------
-// T108（docs/06 §156）：两条**分母外**源码函数的真名边界
+// T108（docs/06-verification.md (6-156)）：两条**分母外**源码函数的真名边界
 // ---------------------------------------------------------------------------
 //
 // 归属/地址（预注册 fixtures/denom_drawers_math_plan.txt §1；台账
@@ -2390,7 +2390,7 @@ impl EntityDrawer {
         // **任务 124**：门 2 从此处也生效 —— 原版 `draw` 的两道门
         // （`0x4b32e2 test r14b,r14b` 门 1 / `0x4b34c3 test bl,bl` 门 2）判的是
         // **实体 id**，与"x/y/radius/V 从哪张表取"无关；原版只有一张表，我方有两条路径，
-        // 判据必须两条都挂上，否则"换成原版判据"只换了一半（`docs/06` §169）。
+        // 判据必须两条都挂上，否则"换成原版判据"只换了一半（`docs/06-verification.md` (6-169)）。
         //
         // * 没 attach / 开关关掉 ⇒ `gate_source = "prep"`，**与改前逐字相同**（回退口保留）；
         // * attach 且开关打开 ⇒ 按 `get_alive`(`0x454950`) ∧ `is_on_turn`(`0x462b50`) 过滤，
@@ -3157,7 +3157,7 @@ impl EntityDrawer {
     // 节点在 [`Self::spawn_entity`] 里**急建**。所以这里的 4 个函数是"取"而不是"懒建"，
     // 而 `spawn_entity` 那一侧走的是同一套常量（[`SPRITE_TEXTURE_FILTER`] / [`SPRITE_FLIP_V`] /
     // [`ENTITY_CHILD_NODES`]）⇒ 节点形状与原版一致，**差异只在时机**（急建 vs 首次取用时建）。
-    // 这条差异登记在 `docs/06` §148.6。
+    // 这条差异登记在 `docs/06-verification.md` (6-148.6)。
 
     /// 原版 `EntityDrawer::get_entity_skin_sprite` —— **x86 `0x4bb6b0` / arm64 `0x4c1068`**（1236 B）。
     ///
@@ -3723,7 +3723,7 @@ mod tests {
     /// ⇒ `position = (250 + 1·10·5, 150 − 10·5) = (300, 100)`
     /// ⇒ `scale = ((1·10/60)·16, (10/−60)·16) = (160/60, −160/60) = (2.6667, −2.6667)`、`flip_h = true`。
     /// ⚠️ **2026-11-26 更正**：旧期望是 `(16/60, −160/60)` —— x 分量漏了 `k`（复原错误，
-    /// 见 `src/entity_drawer.rs::sprite_transform` 的"2026-11-26 更正"段与 `docs/06` §58）。
+    /// 见 `src/entity_drawer.rs::sprite_transform` 的"2026-11-26 更正"段与 `docs/06-verification.md` (6-58)）。
     /// 本条在 `--features gdext-bindings` 下才编译，所以默认 `cargo test` 抓不到它。
     #[test]
     fn sprite_transform_matches_the_hand_computed_expectation() {
@@ -3891,7 +3891,7 @@ mod tests {
     // T102：四个 `get_entity_*` 落码时钉住的**反汇编事实**
     // -----------------------------------------------------------------------
     //
-    // 期望值**全部来自 `addr_probe.py dis` 的指令**（`docs/06` §148.4 附了逐条指令），
+    // 期望值**全部来自 `addr_probe.py dis` 的指令**（`docs/06-verification.md` (6-148.4) 附了逐条指令），
     // 不是来自我方实现的输出（`AGENTS.md` §0.5）。
 
     /// 三个 sprite getter 的表偏移：**步长恰 0x30**、`cmp` 立即数恰 = 块起点 + 0x18。
@@ -3941,7 +3941,7 @@ mod tests {
 
     /// 建节点的三个引擎调用 + 实参常量：`set_texture_filter(4)` → `set_flip_v(true)` → `add_child`。
     ///
-    /// 槽→thunk→(类名,方法名) 三对字面量是**逐位**（`docs/06` §148.2 的 C2 自校验）；
+    /// 槽→thunk→(类名,方法名) 三对字面量是**逐位**（`docs/06-verification.md` (6-148.2) 的 C2 自校验）；
     /// 实参 `4` / `true` 是 arm64 `0x4bfe10` / `0x4bfe30` 的立即数（**观测**）。
     #[test]
     fn getter_creation_path_is_three_engine_calls() {

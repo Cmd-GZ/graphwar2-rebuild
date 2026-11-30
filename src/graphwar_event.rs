@@ -146,7 +146,7 @@ pub const SERIALIZE_VEC_CAPACITY: usize = 128;
 //     ⇒ 源码是 `{}` 打在 `&str` 上（打出来是原始 JSON 文本）。
 //   ⚠️ 两条臂共用的内层串 `.rodata 0x180e61` 长度前缀是 `0x16` = 22 = `"Failed to deserialize "`；
 //   尾随字节 `\xc0\x01.` 到底是"占位符编码 + 一个句点"还是"占位符编码 + 填充"**未确证**
-//   （见 `docs/06` §173.5），所以本文件的内层串按 T107 的读法取 `"Failed to deserialize {}"`
+//   （见 `docs/06-verification.md` (6-173.5)），所以本文件的内层串按 T107 的读法取 `"Failed to deserialize {}"`
 //   **不带句点**，并且单测只钉前缀、不钉结尾。
 
 /// 两条失败臂共用的内层格式串（`0x4691f0` / `0x4692ac` 都取 `0x180e61`，长度前缀 `0x16` = 22）。**观测**。
@@ -199,7 +199,7 @@ impl DeserializeFailure {
 //   `GraphwarColor` → 与 `graphwar_color_manager` 同族（T56/T66 已登记，**归属未定案**）；
 //   `GameInfo` → `graphwarrust::graphwar_game_info::…`（`docs/16` §30.9，**确证**）。
 // 本文件为"自包含闭环"（`#[path]` 编译时需要）暂放本地副本，等 `src/lib.rs` 解禁后
-// 应改成 `use crate::graphwar_game_info::GameInfo;` —— 登记在 `docs/06` §173.7。
+// 应改成 `use crate::graphwar_game_info::GameInfo;` —— 登记在 `docs/06-verification.md` (6-173.7)。
 
 /// `{"r":149,"g":5,"b":62}` —— 颜色。`ColorInfoEvent.color` 的值就是这个结构体。
 ///
@@ -226,14 +226,14 @@ pub struct GraphwarColor {
 /// 与 1 个 socket 地址字段在这里用 `String` 表达。线上字节**完全相同**（枚举的 serde
 /// 表示就是变体名串），所以不影响 §173.4 的逐位对拍；**但源码类型不同**，
 /// 要复原真类型需要给 `graphwar_mode_manager` / `graphwar_turn_manager` / `turnstate`
-/// 里的枚举加 `Serialize`/`Deserialize` —— 超出本任务写范围（登记 `docs/06` §173.7）。
+/// 里的枚举加 `Serialize`/`Deserialize` —— 超出本任务写范围（登记 `docs/06-verification.md` (6-173.7)）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameInfoPayload {
     /// 单态 `0x3cb250`（`String`）。
     pub room_name: String,
     /// 单态 `0x3cc260` — 原版真类型 `enum GameState`（8 变体）。**降级为 `String`**。
     pub game_state: String,
-    /// 单态 `0x3cc060`。其中 `u32` 一份（`docs/06` §109 取证）；本文件用 `i64`。
+    /// 单态 `0x3cc060`。其中 `u32` 一份（`docs/06-verification.md` (6-109) 取证）；本文件用 `i64`。
     pub current_player_count: i64,
     /// 单态 `0x3cbab0` — 原版是 32 字节 2 变体枚举（形状 `std::net::SocketAddr`，
     /// 身份=推断）。**降级为 `String`**。
@@ -262,18 +262,18 @@ pub const GAME_INFO_FIELD_COUNT: usize = 9;
 // （`tools/wire_fields.py --json`，x86-64 侧 74/74 出全；arm64 侧 `0x4695ac` 逐臂复核），
 // 字段名与顺序 = 线上键序，**类型**来自 `serialize_field` 的**单态地址**（同单态 = 同 Rust 类型）。
 // 核验：`fixtures/protocol_live_frames.jsonl` 的 **1717 条官服真帧**逐条
-// `deserialize` → `serialize` **逐字节相同**（`docs/06` §173.4）。
+// `deserialize` → `serialize` **逐字节相同**（`docs/06-verification.md` (6-173.4)）。
 //
 // ⚠️ **10 个字段的类型是降级表达**（下面每条的字段表里带 ⚠️ 标记）：9 个枚举字段
 // （`GraphwarTeam`/`GameState`/`EffectType`/`AxisMode`/`FunctionMode`/`TurnMode`/`TimeMode`）
 // + 1 个 socket 地址字段，全部写成 `String`。线上字节完全相同（枚举的 serde 表示就是
 // 变体名串），但**源码类型未复原**——真类型住在别的原版模块里，给它们加 derive
-// 超出本任务写范围（登记 `docs/06` §173.7）。
+// 超出本任务写范围（登记 `docs/06-verification.md` (6-173.7)）。
 
 /// `Tick` —— 线上键名 `"Tick"`，判别值 `0x8000_0000_0000_0000 | 0`（= `0`）。
 ///
 /// serde 名字 = `TickEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -287,14 +287,14 @@ pub struct TickEvent {
 /// `TickRequest` —— 线上键名 `"TickRequest"`，判别值 `0x8000_0000_0000_0000 | 1`（= `1`）。
 ///
 /// serde 名字 = `TickRequestEvent`（derive 里 `serialize_struct` 的字面量），**0 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickRequestEvent {}
 
 /// `TickReply` —— 线上键名 `"TickReply"`，判别值 `0x8000_0000_0000_0000 | 2`（= `2`）。
 ///
 /// serde 名字 = `TickReplyEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -308,7 +308,7 @@ pub struct TickReplyEvent {
 /// `Subscribe` —— 线上键名 `"Subscribe"`，判别值 `0x8000_0000_0000_0000 | 3`（= `3`）。
 ///
 /// serde 名字 = `SubscribeEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -325,7 +325,7 @@ pub struct SubscribeEvent {
 /// `NewConnectionRequest` —— 线上键名 `"NewConnectionRequest"`，判别值 `0x8000_0000_0000_0000 | 4`（= `4`）。
 ///
 /// serde 名字 = `NewConnectionRequestEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -342,7 +342,7 @@ pub struct NewConnectionRequestEvent {
 /// `NewConnection` —— 线上键名 `"NewConnection"`，判别值 `0x8000_0000_0000_0000 | 5`（= `5`）。
 ///
 /// serde 名字 = `NewConnectionEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -356,7 +356,7 @@ pub struct NewConnectionEvent {
 /// `ConnectionRemoved` —— 线上键名 `"ConnectionRemoved"`，判别值 `0x8000_0000_0000_0000 | 6`（= `6`）。
 ///
 /// serde 名字 = `ConnectionRemovedEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -373,7 +373,7 @@ pub struct ConnectionRemovedEvent {
 /// `ConnectedToServer` —— 线上键名 `"ConnectedToServer"`，判别值 `0x8000_0000_0000_0000 | 7`（= `7`）。
 ///
 /// serde 名字 = `ConnectedToServerEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -387,7 +387,7 @@ pub struct ConnectedToServerEvent {
 /// `NewPlayerRequest` —— 线上键名 `"NewPlayerRequest"`，判别值 `0x8000_0000_0000_0000 | 8`（= `8`）。
 ///
 /// serde 名字 = `NewPlayerRequestEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -401,7 +401,7 @@ pub struct NewPlayerRequestEvent {
 /// `NewBotRequest` —— 线上键名 `"NewBotRequest"`，判别值 `0x8000_0000_0000_0000 | 9`（= `9`）。
 ///
 /// serde 名字 = `NewBotRequestEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -418,7 +418,7 @@ pub struct NewBotRequestEvent {
 /// `BotAdded` —— 线上键名 `"BotAdded"`，判别值 `0x8000_0000_0000_0000 | 10`（= `10`）。
 ///
 /// serde 名字 = `BotAddedEvent`（derive 里 `serialize_struct` 的字面量），**3 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -438,7 +438,7 @@ pub struct BotAddedEvent {
 /// `ChangeTeamRequest` —— 线上键名 `"ChangeTeamRequest"`，判别值 `0x8000_0000_0000_0000 | 11`（= `11`）。
 ///
 /// serde 名字 = `ChangeTeamRequestEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -452,7 +452,7 @@ pub struct ChangeTeamRequestEvent {
 /// `RemovePlayerRequest` —— 线上键名 `"RemovePlayerRequest"`，判别值 `0x8000_0000_0000_0000 | 12`（= `12`）。
 ///
 /// serde 名字 = `RemovePlayerRequestEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -466,7 +466,7 @@ pub struct RemovePlayerRequestEvent {
 /// `PlayerInfo` —— 线上键名 `"PlayerInfo"`，判别值 `0x8000_0000_0000_0000 | 13`（= `13`）。
 ///
 /// serde 名字 = `PlayerInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -483,7 +483,7 @@ pub struct PlayerInfoEvent {
 /// `EntityRemoved` —— 线上键名 `"EntityRemoved"`，判别值 `0x8000_0000_0000_0000 | 14`（= `14`）。
 ///
 /// serde 名字 = `EntityRemovedEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -497,7 +497,7 @@ pub struct EntityRemovedEvent {
 /// `SoldierInfo` —— 线上键名 `"SoldierInfo"`，判别值 `0x8000_0000_0000_0000 | 15`（= `15`）。
 ///
 /// serde 名字 = `SoldierInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -514,7 +514,7 @@ pub struct SoldierInfoEvent {
 /// `AddSoldierRequest` —— 线上键名 `"AddSoldierRequest"`，判别值 `0x8000_0000_0000_0000 | 16`（= `16`）。
 ///
 /// serde 名字 = `AddSoldierRequestEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -528,7 +528,7 @@ pub struct AddSoldierRequestEvent {
 /// `RemoveSoldierRequest` —— 线上键名 `"RemoveSoldierRequest"`，判别值 `0x8000_0000_0000_0000 | 17`（= `17`）。
 ///
 /// serde 名字 = `RemoveSoldierRequestEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -542,35 +542,35 @@ pub struct RemoveSoldierRequestEvent {
 /// `AxisModeChangeRequest` —— 线上键名 `"AxisModeChangeRequest"`，判别值 `0x8000_0000_0000_0000 | 18`（= `18`）。
 ///
 /// serde 名字 = `AxisModeChangeRequestEvent`（derive 里 `serialize_struct` 的字面量），**0 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AxisModeChangeRequestEvent {}
 
 /// `FunctionModeChangeRequest` —— 线上键名 `"FunctionModeChangeRequest"`，判别值 `0x8000_0000_0000_0000 | 19`（= `19`）。
 ///
 /// serde 名字 = `FunctionModeChangeRequestEvent`（derive 里 `serialize_struct` 的字面量），**0 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FunctionModeChangeRequestEvent {}
 
 /// `TurnModeChangeRequest` —— 线上键名 `"TurnModeChangeRequest"`，判别值 `0x8000_0000_0000_0000 | 20`（= `20`）。
 ///
 /// serde 名字 = `TurnModeChangeRequestEvent`（derive 里 `serialize_struct` 的字面量），**0 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TurnModeChangeRequestEvent {}
 
 /// `TimeModeChangeRequest` —— 线上键名 `"TimeModeChangeRequest"`，判别值 `0x8000_0000_0000_0000 | 21`（= `21`）。
 ///
 /// serde 名字 = `TimeModeChangeRequestEvent`（derive 里 `serialize_struct` 的字面量），**0 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimeModeChangeRequestEvent {}
 
 /// `GameNameRequest` —— 线上键名 `"GameNameRequest"`，判别值 `0x8000_0000_0000_0000 | 22`（= `22`）。
 ///
 /// serde 名字 = `GameNameRequestEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -584,7 +584,7 @@ pub struct GameNameRequestEvent {
 /// `TargetInfo` —— 线上键名 `"TargetInfo"`，判别值 `0x8000_0000_0000_0000 | 23`（= `23`）。
 ///
 /// serde 名字 = `TargetInfoEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -598,7 +598,7 @@ pub struct TargetInfoEvent {
 /// `TeamInfo` —— 线上键名 `"TeamInfo"`，判别值 `0x8000_0000_0000_0000 | 24`（= `24`）。
 ///
 /// serde 名字 = `TeamInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -615,7 +615,7 @@ pub struct TeamInfoEvent {
 /// `RemoveTeam` —— 线上键名 `"RemoveTeam"`，判别值 `0x8000_0000_0000_0000 | 25`（= `25`）。
 ///
 /// serde 名字 = `RemoveTeamEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -629,7 +629,7 @@ pub struct RemoveTeamEvent {
 /// `PosInfo` —— 线上键名 `"PosInfo"`，判别值 `0x8000_0000_0000_0000 | 26`（= `26`）。
 ///
 /// serde 名字 = `PosInfoEvent`（derive 里 `serialize_struct` 的字面量），**4 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -652,7 +652,7 @@ pub struct PosInfoEvent {
 /// `LifeInfo` —— 线上键名 `"LifeInfo"`，判别值 `0x8000_0000_0000_0000 | 27`（= `27`）。
 ///
 /// serde 名字 = `LifeInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -669,7 +669,7 @@ pub struct LifeInfoEvent {
 /// `LifeQueuedDeath` —— 线上键名 `"LifeQueuedDeath"`，判别值 `0x8000_0000_0000_0000 | 28`（= `28`）。
 ///
 /// serde 名字 = `LifeQueuedDeathEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -686,7 +686,7 @@ pub struct LifeQueuedDeathEvent {
 /// `GameNameInfo` —— 线上键名 `"GameNameInfo"`，判别值 `0x8000_0000_0000_0000 | 29`（= `29`）。
 ///
 /// serde 名字 = `GameNameInfoEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -700,7 +700,7 @@ pub struct GameNameInfoEvent {
 /// `GameStateInfo` —— 线上键名 `"GameStateInfo"`，判别值 `0x8000_0000_0000_0000 | 30`（= `30`）。
 ///
 /// serde 名字 = `GameStateInfoEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -714,14 +714,14 @@ pub struct GameStateInfoEvent {
 /// `GameStartRequest` —— 线上键名 `"GameStartRequest"`，判别值 `0x8000_0000_0000_0000 | 31`（= `31`）。
 ///
 /// serde 名字 = `GameStartRequestEvent`（derive 里 `serialize_struct` 的字面量），**0 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameStartRequestEvent {}
 
 /// `FunctionFireRequest` —— 线上键名 `"FunctionFireRequest"`，判别值 `0x8000_0000_0000_0000 | 32`（= `32`）。
 ///
 /// serde 名字 = `FunctionFireRequestEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -735,7 +735,7 @@ pub struct FunctionFireRequestEvent {
 /// `FunctionFire` —— 线上键名 `"FunctionFire"`，判别值 `0x8000_0000_0000_0000 | 33`（= `33`）。
 ///
 /// serde 名字 = `FunctionFireEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -749,7 +749,7 @@ pub struct FunctionFireEvent {
 /// `FunctionUpdateRequest` —— 线上键名 `"FunctionUpdateRequest"`，判别值 `0x8000_0000_0000_0000 | 34`（= `34`）。
 ///
 /// serde 名字 = `FunctionUpdateRequestEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -766,7 +766,7 @@ pub struct FunctionUpdateRequestEvent {
 /// `FunctionInfo` —— 线上键名 `"FunctionInfo"`，判别值 `0x8000_0000_0000_0000 | 35`（= `35`）。
 ///
 /// serde 名字 = `FunctionInfoEvent`（derive 里 `serialize_struct` 的字面量），**3 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -786,7 +786,7 @@ pub struct FunctionInfoEvent {
 /// `FunctionActive` —— 线上键名 `"FunctionActive"`，判别值 `0x8000_0000_0000_0000 | 36`（= `36`）。
 ///
 /// serde 名字 = `FunctionActiveEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -803,7 +803,7 @@ pub struct FunctionActiveEvent {
 /// `FunctionPoints` —— 线上键名 `"FunctionPoints"`，判别值 `0x8000_0000_0000_0000 | 37`（= `37`）。
 ///
 /// serde 名字 = `FunctionPointsEvent`（derive 里 `serialize_struct` 的字面量），**4 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -826,21 +826,21 @@ pub struct FunctionPointsEvent {
 /// `FunctionsCalculated` —— 线上键名 `"FunctionsCalculated"`，判别值 `0x8000_0000_0000_0000 | 38`（= `38`）。
 ///
 /// serde 名字 = `FunctionsCalculatedEvent`（derive 里 `serialize_struct` 的字面量），**0 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FunctionsCalculatedEvent {}
 
 /// `ClearObstacles` —— 线上键名 `"ClearObstacles"`，判别值 `0x8000_0000_0000_0000 | 39`（= `39`）。
 ///
 /// serde 名字 = `ClearObstaclesEvent`（derive 里 `serialize_struct` 的字面量），**0 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClearObstaclesEvent {}
 
 /// `AddObstacle` —— 线上键名 `"AddObstacle"`，判别值 `0x8000_0000_0000_0000 | 40`（= `40`）。
 ///
 /// serde 名字 = `AddObstacleEvent`（derive 里 `serialize_struct` 的字面量），**3 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -860,7 +860,7 @@ pub struct AddObstacleEvent {
 /// `DestroyObstacle` —— 线上键名 `"DestroyObstacle"`，判别值 `0x8000_0000_0000_0000 | 41`（= `41`）。
 ///
 /// serde 名字 = `DestroyObstacleEvent`（derive 里 `serialize_struct` 的字面量），**3 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -880,7 +880,7 @@ pub struct DestroyObstacleEvent {
 /// `QueueDestroyObstacle` —— 线上键名 `"QueueDestroyObstacle"`，判别值 `0x8000_0000_0000_0000 | 42`（= `42`）。
 ///
 /// serde 名字 = `QueueDestroyObstacleEvent`（derive 里 `serialize_struct` 的字面量），**4 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -903,7 +903,7 @@ pub struct QueueDestroyObstacleEvent {
 /// `TurnInfo` —— 线上键名 `"TurnInfo"`，判别值 `0x8000_0000_0000_0000 | 43`（= `43`）。
 ///
 /// serde 名字 = `TurnInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -920,7 +920,7 @@ pub struct TurnInfoEvent {
 /// `EffectInfo` —— 线上键名 `"EffectInfo"`，判别值 `0x8000_0000_0000_0000 | 44`（= `44`）。
 ///
 /// serde 名字 = `EffectInfoEvent`（derive 里 `serialize_struct` 的字面量），**5 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -946,7 +946,7 @@ pub struct EffectInfoEvent {
 /// `AxisModeInfo` —— 线上键名 `"AxisModeInfo"`，判别值 `0x8000_0000_0000_0000 | 45`（= `45`）。
 ///
 /// serde 名字 = `AxisModeInfoEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -960,7 +960,7 @@ pub struct AxisModeInfoEvent {
 /// `FunctionModeInfo` —— 线上键名 `"FunctionModeInfo"`，判别值 `0x8000_0000_0000_0000 | 46`（= `46`）。
 ///
 /// serde 名字 = `FunctionModeInfoEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -974,7 +974,7 @@ pub struct FunctionModeInfoEvent {
 /// `TurnModeInfo` —— 线上键名 `"TurnModeInfo"`，判别值 `0x8000_0000_0000_0000 | 47`（= `47`）。
 ///
 /// serde 名字 = `TurnModeInfoEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -988,7 +988,7 @@ pub struct TurnModeInfoEvent {
 /// `TimeModeInfo` —— 线上键名 `"TimeModeInfo"`，判别值 `0x8000_0000_0000_0000 | 48`（= `48`）。
 ///
 /// serde 名字 = `TimeModeInfoEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1002,7 +1002,7 @@ pub struct TimeModeInfoEvent {
 /// `EndOfTurnInfo` —— 线上键名 `"EndOfTurnInfo"`，判别值 `0x8000_0000_0000_0000 | 49`（= `49`）。
 ///
 /// serde 名字 = `EndOfTurnInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1019,7 +1019,7 @@ pub struct EndOfTurnInfoEvent {
 /// `SkinGraphicsRequest` —— 线上键名 `"SkinGraphicsRequest"`，判别值 `0x8000_0000_0000_0000 | 50`（= `50`）。
 ///
 /// serde 名字 = `SkinGraphicsRequestEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1036,7 +1036,7 @@ pub struct SkinGraphicsRequestEvent {
 /// `SkinGraphicsInfo` —— 线上键名 `"SkinGraphicsInfo"`，判别值 `0x8000_0000_0000_0000 | 51`（= `51`）。
 ///
 /// serde 名字 = `SkinGraphicsInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1053,7 +1053,7 @@ pub struct SkinGraphicsInfoEvent {
 /// `FaceGraphicsRequest` —— 线上键名 `"FaceGraphicsRequest"`，判别值 `0x8000_0000_0000_0000 | 52`（= `52`）。
 ///
 /// serde 名字 = `FaceGraphicsRequestEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1070,7 +1070,7 @@ pub struct FaceGraphicsRequestEvent {
 /// `FaceGraphicsInfo` —— 线上键名 `"FaceGraphicsInfo"`，判别值 `0x8000_0000_0000_0000 | 53`（= `53`）。
 ///
 /// serde 名字 = `FaceGraphicsInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1087,7 +1087,7 @@ pub struct FaceGraphicsInfoEvent {
 /// `HatGraphicsRequest` —— 线上键名 `"HatGraphicsRequest"`，判别值 `0x8000_0000_0000_0000 | 54`（= `54`）。
 ///
 /// serde 名字 = `HatGraphicsRequestEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1104,7 +1104,7 @@ pub struct HatGraphicsRequestEvent {
 /// `HatGraphicsInfo` —— 线上键名 `"HatGraphicsInfo"`，判别值 `0x8000_0000_0000_0000 | 55`（= `55`）。
 ///
 /// serde 名字 = `HatGraphicsInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1121,7 +1121,7 @@ pub struct HatGraphicsInfoEvent {
 /// `EntityEffectInfo` —— 线上键名 `"EntityEffectInfo"`，判别值 `0x8000_0000_0000_0000 | 56`（= `56`）。
 ///
 /// serde 名字 = `EntityEffectInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1138,7 +1138,7 @@ pub struct EntityEffectInfoEvent {
 /// `TurnLimitInfo` —— 线上键名 `"TurnLimitInfo"`，判别值 `0x8000_0000_0000_0000 | 57`（= `57`）。
 ///
 /// serde 名字 = `TurnLimitInfoEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1152,7 +1152,7 @@ pub struct TurnLimitInfoEvent {
 /// `TurnCountInfo` —— 线上键名 `"TurnCountInfo"`，判别值 `0x8000_0000_0000_0000 | 58`（= `58`）。
 ///
 /// serde 名字 = `TurnCountInfoEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1166,7 +1166,7 @@ pub struct TurnCountInfoEvent {
 /// `NameRequest` —— 线上键名 `"NameRequest"`，判别值 `0x8000_0000_0000_0000 | 59`（= `59`）。
 ///
 /// serde 名字 = `NameRequestEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1183,7 +1183,7 @@ pub struct NameRequestEvent {
 /// `NameInfo` —— 线上键名 `"NameInfo"`，判别值 `0x8000_0000_0000_0000 | 60`（= `60`）。
 ///
 /// serde 名字 = `NameInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1200,7 +1200,7 @@ pub struct NameInfoEvent {
 /// `ColorInfo` —— 线上键名 `"ColorInfo"`，判别值 `0x8000_0000_0000_0000 | 61`（= `61`）。
 ///
 /// serde 名字 = `ColorInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1217,7 +1217,7 @@ pub struct ColorInfoEvent {
 /// `GameInfo` —— 线上键名 `"GameInfo"`，判别值 `0x8000_0000_0000_0000 | 62`（= `62`）。
 ///
 /// serde 名字 = `GameInfoEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1231,14 +1231,14 @@ pub struct GameInfoEvent {
 /// `GameHeartbeat` —— 线上键名 `"GameHeartbeat"`，判别值 `0x8000_0000_0000_0000 | 63`（= `63`）。
 ///
 /// serde 名字 = `GameHeartbeatEvent`（derive 里 `serialize_struct` 的字面量），**0 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameHeartbeatEvent {}
 
 /// `GameRemoved` —— 线上键名 `"GameRemoved"`，判别值 `0x8000_0000_0000_0000 | 64`（= `64`）。
 ///
 /// serde 名字 = `GameRemovedEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1252,7 +1252,7 @@ pub struct GameRemovedEvent {
 /// `VersionInfo` —— 线上键名 `"VersionInfo"`，判别值 `0x8000_0000_0000_0000 | 65`（= `65`）。
 ///
 /// serde 名字 = `VersionInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1269,7 +1269,7 @@ pub struct VersionInfoEvent {
 /// `RankRequest` —— 线上键名 `"RankRequest"`，判别值 `0x8000_0000_0000_0000 | 66`（= `66`）。
 ///
 /// serde 名字 = `RankRequestEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1286,7 +1286,7 @@ pub struct RankRequestEvent {
 /// `RankInfo` —— 线上键名 `"RankInfo"`，判别值 `0x8000_0000_0000_0000 | 67`（= `67`）。
 ///
 /// serde 名字 = `RankInfoEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1303,7 +1303,7 @@ pub struct RankInfoEvent {
 /// `LockRequest` —— 线上键名 `"LockRequest"`，判别值 `0x8000_0000_0000_0000 | 68`（= `68`）。
 ///
 /// serde 名字 = `LockRequestEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1317,7 +1317,7 @@ pub struct LockRequestEvent {
 /// `LockInfo` —— 线上键名 `"LockInfo"`，判别值 `0x8000_0000_0000_0000 | 69`（= `69`）。
 ///
 /// serde 名字 = `LockInfoEvent`（derive 里 `serialize_struct` 的字面量），**1 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1331,7 +1331,7 @@ pub struct LockInfoEvent {
 /// `ChatMessageRequest` —— 线上键名 `"ChatMessageRequest"`，判别值 `0x8000_0000_0000_0000 | 70`（= `70`）。
 ///
 /// serde 名字 = `ChatMessageRequestEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1348,7 +1348,7 @@ pub struct ChatMessageRequestEvent {
 /// `ChatMessage` —— 线上键名 `"ChatMessage"`，判别值 `0x8000_0000_0000_0000 | 71`（= `71`）。
 ///
 /// serde 名字 = `ChatMessageEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1365,7 +1365,7 @@ pub struct ChatMessageEvent {
 /// `BanConnectionRequest` —— 线上键名 `"BanConnectionRequest"`，判别值 `0x8000_0000_0000_0000 | 72`（= `72`）。
 ///
 /// serde 名字 = `BanConnectionRequestEvent`（derive 里 `serialize_struct` 的字面量），**2 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
@@ -1382,7 +1382,7 @@ pub struct BanConnectionRequestEvent {
 /// `ClearBansRequest` —— 线上键名 `"ClearBansRequest"`，判别值 `0x8000_0000_0000_0000 | 73`（= `73`）。
 ///
 /// serde 名字 = `ClearBansRequestEvent`（derive 里 `serialize_struct` 的字面量），**0 个字段**，顺序 = 线上键序。**观测**
-/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06` §173.3）。
+/// （`tools/wire_fields.py --json` 的 `serialize_field` 序列；1717 真帧键序交叉核对，`docs/06-verification.md` (6-173.3)）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClearBansRequestEvent {}
 
@@ -1566,7 +1566,7 @@ pub enum GraphwarEvent {
 impl GraphwarEvent {
     /// 原版 `GraphwarEvent::serialize`（arm64 **`0x46947c`**，**304 B**）—— 函数体已复原。
     ///
-    /// ## 证据（56 条指令全读，**观测**；结论 **逐位** 见 `docs/06` §173.4）
+    /// ## 证据（56 条指令全读，**观测**；结论 **逐位** 见 `docs/06-verification.md` (6-173.4)）
     ///
     /// ```text
     /// 0x46948c  mov x19,x0 ; mov x20,x8        ; x19 = &self, x20 = sret
@@ -1603,7 +1603,7 @@ impl GraphwarEvent {
 
     /// 原版 `GraphwarEvent::deserialize`（arm64 **`0x4691a4`**，**540 B**）—— 函数体已复原。
     ///
-    /// ## 证据（逐指令全读，**观测**；逐位见 `docs/06` §173.4）
+    /// ## 证据（逐指令全读，**观测**；逐位见 `docs/06-verification.md` (6-173.4)）
     ///
     /// `from_utf8(bytes)` →（Ok）→ `serde_json::from_str::<GraphwarEvent>(s)`；
     /// 两条失败臂都是「`Utc::now()` + `format!(…)` + `print!`（**stdout**）」然后返回错误：

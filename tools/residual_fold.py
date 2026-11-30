@@ -29,7 +29,7 @@ python3 tools/residual_fold.py --fold /tmp/fold.jsonl --attrib /tmp/b.jsonl
 1. **内容命中的批**（`replay_attrib` 的 `content_ok`，647 批）里抽 N 批：复算必须给出
    **命中**。链路若坏了，这一栏会掉下来 —— 那样"全都不自洽"就只是工具坏了。
 2. **纯回放内部**的一条独立判据（不需要任何实现参与）：`FunctionPoints.end_x` 与
-   `EffectInfo(Explosion).pos_x` 按 `docs/06` §27/§43 都是 `pts[len-1].x` ⇒ 必须逐位相等。
+   `EffectInfo(Explosion).pos_x` 按 `docs/06-verification.md` (6-27/6-43) 都是 `pts[len-1].x` ⇒ 必须逐位相等。
    这一项单独统计，用来把"回放自己两个字段打架"与"文本复算不出来"分开。
 3. `--oracle N` 用**真二进制自己的求值器**（`0x4ed670` 解析 + `0x4eb9d0` 求值，
    unicorn，复用既有 `tools/eval_oracle.py`）在同一个 `x` 上再算一遍，

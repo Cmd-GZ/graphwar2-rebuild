@@ -254,16 +254,16 @@ var _flow := GwShotFlow.new()
 ## 本地回合时钟（超时谓词 `0x470989`–`0x4709ec`）。
 var _turn_clock := GwTurnClock.new()
 ## 联机时序的**纯**出口 + 取证计数（T104 起**不再持有时钟**：节奏与 tick 计数只在平面那台
-## `GraphwarTickHandler` 里，`docs/06` §150 第③条）。
+## `GraphwarTickHandler` 里，`docs/06-verification.md` (6-150) 第③条）。
 var _flow_clock := GwFlowClock.new()
 ## **联机倒计时的剩余秒**（`-1` = 这一档没有截止 ⇒ 标签空白）。
 ##
 ## 轴是**服务端绝对 60Hz tick**（原版 `0x3dcd47 sub edx,ebx` 两个操作数同一根轴），
 ## 不是我方"时长 − 本回合已过 tick"。取数在 `_online_tick()`，换算在 Rust
-## （`GwFlowClock.seconds_left_in_turn`，逐位判据见 `docs/06` §150 P4-*）。改前这里是
+## （`GwFlowClock.seconds_left_in_turn`，逐位判据见 `docs/06-verification.md` (6-150) P4-*）。改前这里是
 ## `_turn_clock.advance(delta)` 的墙钟折 tick ⇒ **与平面那台 tick handler 不同轴**。
 var _online_seconds_left := -1.0
-## **本回合已过 tick**（同时回合收集阶段的 deadline 轴，`docs/06` §150 P1-3）。
+## **本回合已过 tick**（同时回合收集阶段的 deadline 轴，`docs/06-verification.md` (6-150) P1-3）。
 ##
 ## 原版判"什么时候该结算"用的是**同一根 60Hz 轴上的两个数**：
 ## `Match::handle_tick`（**`0x470840`**）`0x4709dc cmp ebp,edx` / `0x4709de jb` ⇒
@@ -344,7 +344,7 @@ var _right_grid_natural_w := 0.0
 ## 取 5 个节点、依次 `CanvasItem::set_visible(false,false,false,true,true)`：
 ## `FireContainer` 那一条是 `0x3d9ce6 xor %esi,%esi` → `0x3d9ce8 call *[0x9ba978]`，
 ## 而 `0x9ba978 → 0x8ab200` 正是 `set_visible` 的 ptrcall 包装（class 串 `0x29ef2d`
-## 'CanvasItem' 长 `0xa`、method 串 `0x29ef4c` 'set_visible' 长 `0xb`）。见 `docs/06` §103。
+## 'CanvasItem' 长 `0xa`、method 串 `0x29ef4c` 'set_visible' 长 `0xb`）。见 `docs/06-verification.md` (6-103)。
 ##
 ## ⇒ 那一行的最小高变成 **0**（VBox 里仍占一个 separation），右三键组的居中量因此与
 ## 原版一致（真帧 y=433/533/633）。**不要**给这一行 `custom_minimum_size.y`：
@@ -390,14 +390,14 @@ var _online_ending := false
 ## 服务端广播过的生死（`LifeInfo`）：`{entity_id: alive}`。
 var _online_lives := {}
 
-## **联机局那一台 `TurnManager`** 的读核对计数（T117 / `docs/06` §161）。
+## **联机局那一台 `TurnManager`** 的读核对计数（T117 / `docs/06-verification.md` (6-161)）。
 ##
 ## 写路径不经过本屏：`session.gd` 的 `TurnInfo` → `GwNetEvents.turn_info` →
 ## `dispatch` → `turn_manager::set_turn`（原版 `0x3e313b get_module_wk` + `0x3e3170 set_turn`），
 ## 宿主是**容器里的那一台**（由 `_begin_online()` 的 `online_begin_match()` 每局换新）。
 ## 这里只做**读**核对：容器那一台的两个 getter（`get_current_turn_players` `0x4627c0` /
 ## `get_current_turn_soldiers` `0x4628d0`）与线上载荷 `room["turn"]` 是否对得上。
-## **界面取数源仍是 `room["turn"]`**（T104 `docs/06` §150.3.4 的"只写不读"；换源要单独量像素）。
+## **界面取数源仍是 `room["turn"]`**（T104 `docs/06-verification.md` (6-150.3.4) 的"只写不读"；换源要单独量像素）。
 var _online_turn_mismatches := 0
 ## 最近一次核对读到的容器状态（诊断；`online_turn_probe()` 读它）。
 var _online_turn_last := {}
@@ -467,7 +467,7 @@ func build() -> void:
 	# 函数输入框：`.tscn` 里这个节点是**原版类型** `GraphwarFunctionInput`（Rust 类，自绘）。
 	# ⚠️ **遗留**：`client/tools/selftest.gd:1352` 对它有既有断言（`as GwFunctionInput` +
 	# `.text`），断言不在本任务可改范围 ⇒ 这里**原位**换成我方同名控件（节点名/路径不变）。
-	# 这条是"半原版"的一处，已登记在 docs/06 §94.7。
+	# 这条是"半原版"的一处，已登记在 docs/06-verification.md (6-94.7)。
 	var native_input := _node(B + "/GraphwarFunctionInput")
 	_input = GwFunctionInput.new()
 	_input.name = "GraphwarFunctionInput"
@@ -574,7 +574,7 @@ func _node(path: String) -> Control:
 ## 把 `ExtraOptionPad.gd` / `ExtraOptionsHBox.gd` / `ViewFunctionPad.gd` / `ShowExtraButtons.gd`
 ## 挂在 `item_rect_changed` 上的处理器**摘掉**，改由本屏 `_update_view_geometry()` 驱动同一套判据。
 ##
-## 为什么（**实测**，`docs/06` §94.6）：这四份原版脚本的判据是
+## 为什么（**实测**，`docs/06-verification.md` (6-94.6)）：这四份原版脚本的判据是
 ##   `extra_y = plane_container.size.y − plane_container.size.x/1.66667`，然后回写自己的
 ##   `custom_minimum_size.y`/`visible`。`custom_minimum_size` 又会通过 VBox 反向改变
 ##   `plane_container` 的矩形 ⇒ **正反馈**。在真实窗口（1920×1160，`extra_y = 190 ≫ target 96`）
@@ -618,7 +618,7 @@ func _on_fire_pressed() -> void:
 ## 修正常数**一行**（§53.4 ③），读数改走 `replay_state()`（不画任何东西）。
 func _set_replay_layout(on: bool) -> void:
 	_replay_layout = on
-	# 原版这几块都是 `.tscn` 里的**静态节点**，靠运行时 `visible` 切（`docs/06` §53.4）：
+	# 原版这几块都是 `.tscn` 里的**静态节点**，靠运行时 `visible` 切（`docs/06-verification.md` (6-53.4)）：
 	# 对局屏 = 键盘 + Fire + 隐藏的回放键组；回放屏 = 反过来。
 	if _left_grid != null:
 		_left_grid.visible = not on
@@ -644,7 +644,7 @@ func _set_replay_layout(on: bool) -> void:
 	#   三键组 y = f + sep + (H − f − G − 3·sep)/2 + sep   （f = Fire 行高、H = 列高 1058、G = 396）
 	#   f = 0   ⇒ y = 333（组顶）⇒ 三颗 433/533/633  ← 原版真帧
 	#   f = 96  ⇒ y = 381（组顶）⇒ 三颗 481/581/681  ← 我方改前（差 48 = 96/2）★ 已修
-	# 所以这里**不许**再写 `custom_minimum_size.y`（那正是 +96 的来源；`docs/06` §103）。
+	# 所以这里**不许**再写 `custom_minimum_size.y`（那正是 +96 的来源；`docs/06-verification.md` (6-103)）。
 	if _fire_container != null:
 		_fire_container.visible = not on
 	if _fire_row != null:
@@ -666,7 +666,7 @@ func _set_replay_layout(on: bool) -> void:
 	# 见 [`_refresh_show_extra_button()`]。这里曾经是 `disabled = on`，退出回放版式时
 	# （`on = false`）就把它写成"启用"，是**我方自造**的第二个写者：断线路径
 	# `App._on_net_disconnected → end_match() → _set_replay_layout(false)` 正好走到它 ⇒
-	# ∨ 在断线那一刻由灰翻绿 = 12 552 px（`docs/06` §161.2，T100 §146.4.2 只取证未改）。
+	# ∨ 在断线那一刻由灰翻绿 = 12 552 px（`docs/06-verification.md` (6-161.2)，T100 6-146.4.2 只取证未改）。
 	_refresh_show_extra_button()
 	if _timer_label != null and on:
 		_timer_label.text = ""             # 原版回放屏底部没有 00:00
@@ -753,7 +753,7 @@ func apply_font_scale() -> void:
 		# **只给宽度**：高度必须由 `GwFunctionInput._get_minimum_size()` 按 LineEdit 的规则
 		# 算（字体高 + 样式盒上下 content_margin ⇒ 只读 98 / 可编辑 96）。改前这里写死 `key`
 		# (=96)，于是回放屏底栏比原版矮 2 px、`PlayMainHBox` 高 1060 而不是 1058、
-		# 棋盘整体下移 2 px（`docs/06` §58.3 的竖直分量）。
+		# 棋盘整体下移 2 px（`docs/06-verification.md` (6-58.3) 的竖直分量）。
 		_input.custom_minimum_size = Vector2(key * 2.0, 0.0)
 		_input.call("refresh_minimum_size")
 	_update_view_geometry()
@@ -799,9 +799,9 @@ func _update_view_geometry() -> void:
 ## * 原版那个写者挂在 `PlaneContainer::item_rect_changed` 上；我方为了断开正反馈把原版脚本的
 ##   那个处理器摘掉了（[`_isolate_extra_options_feedback`]），改由本屏在尺寸变化时调一次
 ##   —— **判据一个字符不改**。`target_size` 按原版 `ExtraOptionsHBox.gd::update_child_sizes`
-##   给的 `screen.x*0.15/3` 取同一个量（本屏两个式子逐值相同，`docs/06` §94.6）。
+##   给的 `screen.x*0.15/3` 取同一个量（本屏两个式子逐值相同，`docs/06-verification.md` (6-94.6)）。
 ## * 真 `.so`（10 227 896 B）里 `ShowExtraButtons` 出现 **0** 次（正对照 `DisconnectedPopUp` 1 次）
-##   ⇒ 除这条判据外**没有任何**别的写者（`docs/06` §161.2.1）。
+##   ⇒ 除这条判据外**没有任何**别的写者（`docs/06-verification.md` (6-161.2.1)）。
 ## 什么时候调：① 本屏尺寸变化（[`_update_view_geometry`]）；② 进出回放版式（[`_set_replay_layout`]）；
 ## ③ **断线**（[`on_net_disconnected`] —— 原版那条路上 `item_rect_changed` 不触发，所以原版是"不重算"，
 ## 我方这里算出来的值与断线前**同值**，不会翻转）。
@@ -961,10 +961,10 @@ func end_match() -> void:
 
 ## **断线**（对端没了）：原版 `GraphwarRootNode::process` 那条支路只做
 ## `GraphwarGameClient::disconnect()`（`0x516370`）+ 写 `DisconnectedLabel` + 显示
-## `DisconnectedPopUp`，**不重算屏上版式**（`docs/06` §146.3.2）。它带来的两个可见后果：
+## `DisconnectedPopUp`，**不重算屏上版式**（`docs/06-verification.md` (6-146.3.2)）。它带来的两个可见后果：
 ##
 ## 1. 模块容器 `+0x1f8` 那格变 0 ⇒ `GraphwarPlane::draw` 的闸门关掉 ⇒ **棋盘 3 px 黑框不画**
-##    （跳过 `0x4b6155..0x4b6a69` = 框 + 整段喂点循环，逐位 + 动态读数见 `docs/06` §161.3）；
+##    （跳过 `0x4b6155..0x4b6a69` = 框 + 整段喂点循环，逐位 + 动态读数见 `docs/06-verification.md` (6-161.3)）；
 ##    白底仍在（`AxisDrawer` 是另一个节点）。
 ## 2. `ShowExtraButtons`(∨) 的 `disabled` **不会被重算** ⇒ 保持断线前的"灰"（它唯一的写者
 ##    `ShowExtraButtons.gd::_on_size_changed` 挂在 `item_rect_changed` 上，断线不触发 resize）。
@@ -1057,7 +1057,7 @@ func _install_plane_nodes() -> void:
 	_plane.set("board_scale", PX_PER_UNIT)
 	_plane.set("flip_y", true)
 	# 棋盘黑框的**半边在矩形外面**（`draw_rect` 的 0.2 单位描边以边线为中心，@1279 宽 = 5.12 px）
-	# ⇒ 真帧上只看见矩形内侧那 ~3 px（`docs/06` §94.5 的两侧逐像素扫描：原版黑框 300..302、
+	# ⇒ 真帧上只看见矩形内侧那 ~3 px（`docs/06-verification.md` (6-94.5) 的两侧逐像素扫描：原版黑框 300..302、
 	# 外侧 297..299 是背景色）。剪到平面矩形上就是把外半边去掉，与真帧同形。
 	_plane.clip_contents = true
 	# 3 个 `FunctionDrawer`：原版在 `init` 里建，本类在 `ready`；显式调一次（幂等），
@@ -1179,7 +1179,7 @@ func _set_curve(points: PackedVector2Array, color: Color, player_id: int) -> voi
 	if _replay_mode:
 		# **回放不走墙钟**：曲线的揭示量是 `回放 tick − active_tick`（`active_tick` 在回放口径里
 		# 留 0，喂进去的 `fractional_tick` 本身就是"已揭示多少 tick"）。以前这里给"揭完"⇒
-		# 载入态就把整条弹道画了出来，而真帧上原版载入态**没有弹道**（`docs/06` §53.4 ④）。
+		# 载入态就把整条弹道画了出来，而真帧上原版载入态**没有弹道**（`docs/06-verification.md` (6-53.4) ④）。
 		_curve_tick = _replay_curve_tick()
 		_plane.call("set_fractional_tick", _curve_tick)
 		_feed_curve()
@@ -1187,7 +1187,7 @@ func _set_curve(points: PackedVector2Array, color: Color, player_id: int) -> voi
 		# **联机不摆时钟**：tick 轴由 `_drive_clock()` 每帧 `drive_frame()` 推、由
 		# `TickReply` 对齐（原版同一条链），这里只把已知的起飞 tick 灌进去。
 		# ⚠️ 以前这里摆成 `1.0` ⇒ `active_tick=0` 时当帧就"已飞 1 tick"，从第 1 个 tick
-		# 开始长——**那就是 T84 查出来的"多画了一条原版没有的弹道"**（`docs/06` §135.3/§137）。
+		# 开始长——**那就是 T84 查出来的"多画了一条原版没有的弹道"**（`docs/06-verification.md` (6-135.3/6-137)）。
 		# 这里**不**喂点：喂点由 `_drive_clock()` 每帧做（原版是 `draw` 尾部那段循环每帧跑）。
 		# 抢在 `FunctionActive` 之前喂一帧，等于拿"默认 active_tick=0"去判在场 —— 那正是
 		# 旧版多画一条弹道的机制之一。
@@ -1273,10 +1273,10 @@ func _advance_curve(seconds: float) -> void:
 
 ## **每帧的时钟驱动**（原版 `GraphwarGameClient::process` → `drive_frame` 那条链）。
 ##
-## 三条路径分开，`docs/06` §137 有每一条的证据与差别：
+## 三条路径分开，`docs/06-verification.md` (6-137) 有每一条的证据与差别：
 ## * **联机** = 原版口径：`GraphwarPlane::drive_frame(delta)` 按定步 16_666_666 ns 推
 ##   `GraphwarTickHandler`（`0x519840`），再用 `TickReply{current_tick}` 把轴对齐到服务端
-##   （`docs/06` §60.2.1 的观测：不回这条时原版 S8 里没有弹道）。
+##   （`docs/06-verification.md` (6-60.2.1) 的观测：不回这条时原版 S8 里没有弹道）。
 ##   揭示量由平面自己按 `30·(fractional_tick − active_tick)` 算（`0x4b67a0`），
 ##   本屏只负责"每帧喂一次点"。
 ## * **回放** = 回放播放器给 tick（`_replay_advance_curve()`，口径不变）。
@@ -1302,13 +1302,13 @@ func _drive_clock(delta: float) -> void:
 ##
 ## 原版：`GraphwarTickHandler::tick`（`0x519840`）每 60 个 tick（= 1 s @ 60 Hz）发一条
 ## `TickRequest`（`current_tick % 60 == 0`），服务端回 `TickReply{current_tick}`；
-## 客户端的 tick 轴**就是**这样对齐到服务端的（`docs/06` §60.2.1，`tools/match_serve.py`
+## 客户端的 tick 轴**就是**这样对齐到服务端的（`docs/06-verification.md` (6-60.2.1)，`tools/match_serve.py`
 ## 也是照这个行为实现的）。`FunctionActive.active_tick` 就长在这条轴上。
-## `TickRequest` 的节奏（T99 / `docs/06` §144）：真值 `GraphwarTickHandler::tick`（**`0x519840`**）
+## `TickRequest` 的节奏（T99 / `docs/06-verification.md` (6-144)）：真值 `GraphwarTickHandler::tick`（**`0x519840`**）
 ## = 每 tick `accum += 16_666_666 ns`，**`tick % 60 == 0`** 时再发一条；连上时那条走
 ## `handle_connected_to_server_event`（**`0x519630`**，不看载荷）。
 ##
-## **T104 / `docs/06` §150 第③条**：这两条判据的**唯一持有者**是平面那台
+## **T104 / `docs/06-verification.md` (6-150) 第③条**：这两条判据的**唯一持有者**是平面那台
 ## `GraphwarTickHandler`（`GraphwarPlane::drive_frame` / `tick_connected`）；本函数只是消费者。
 ## 改前 `GwFlowClock` 自己又握了一台（同源时钟 ×2）—— 因为平面把发件箱 `clear()` 丢了。
 ## 现在平面把产出 drain 成计数（`take_tick_requests()`）：节奏判据仍然只有一份，
@@ -1323,7 +1323,7 @@ func _online_poll_tick() -> void:
 	for _i in due:
 		_online_session.send_tick_request()
 	# 收到 `TickReply{current_tick}` 就把 tick 轴拨过去（原版客户端对齐服务端 tick 轴那件事；
-	# 平面 `set_fractional_tick` 的读法见 `docs/06` §60.2.1 / §137）。
+	# 平面 `set_fractional_tick` 的读法见 `docs/06-verification.md` (6-60.2.1 / 6-137)）。
 	var cur := int(_online_room().get("current_tick", -1))
 	if cur >= 0 and cur != _online_tick_synced:
 		_online_tick_synced = cur
@@ -1487,7 +1487,7 @@ func plane_state() -> Dictionary:
 ## 旧实现交给 `EntityDrawer` 的 id 是**士兵下标** `i`（0,1,2…），而线上事件与 22 个复原
 ## manager（位置/外观/名字/颜色/队伍/生命）用的都是**实体 id**（本样本：玩家 229、士兵 230、
 ## 被删的 231、靶子 232）。两套编号互不相干 ⇒ T17 喂进 manager 的外观/名字/颜色
-## **一个消费者都没有**（`docs/06` §67.8 第 3 条就是这么记的）。
+## **一个消费者都没有**（`docs/06-verification.md` (6-67.8) 第 3 条就是这么记的）。
 ## 现在：有实体 id 就用实体 id（联机 `entity_id`、回放 `id`），只有**本地战役局**
 ## （士兵是界面自己摆的、线上没有实体 id）才退回下标 —— 那是唯一没有实体 id 的一条路。
 ##
@@ -1510,7 +1510,7 @@ func _sync_entities() -> void:
 			# 名字：**`room["names"]` 的真值优先**（`NameInfo` 的实体 id 可能只指玩家、
 			# 也可能指士兵 ⇒ 先实体再 `player_id`，见 `_online_entity_name()`）。
 			# 旧实现读本地 profile 名（`app_node.state.players[pi].name`，默认 `"user"`），
-			# 那不是这一局的真值 —— 真值是 `NameInfo{229:"cmdgz"}`（`docs/06` §67.8 第 2 条）。
+			# 那不是这一局的真值 —— 真值是 `NameInfo{229:"cmdgz"}`（`docs/06-verification.md` (6-67.8) 第 2 条）。
 			# **现读**（不是建屏时缓存）：`NameInfo` 比 `begin_match()` 晚到（本剧本事件 36 vs 35），
 			# 每次 `_sync_entities()` 都按 `room` 的当前值算，晚到就能自己补上。
 			"name": (_online_entity_name(eid, int(s.get("player_id", -1)),
@@ -1521,7 +1521,7 @@ func _sync_entities() -> void:
 			# 颜色：**现读** `room["colors"]`（`ColorInfo` 同样比 `begin_match()` 晚到）。
 			# 这个值同时喂 ①名字标签的笔画色（`set_entity_name_color`）②准备圈的环色
 			# （`EntityDrawer` 的 `team_color`，下面逐实体设）⇒ 两项的原文都要求"= 该实体 ColorInfo"：
-			# 真帧上名字笔画色与环色**逐值相同** = `(125,104,0)`（`docs/06` §60.5 / §71.1-B 两处量过）。
+			# 真帧上名字笔画色与环色**逐值相同** = `(125,104,0)`（`docs/06-verification.md` (6-60.5 / 6-71.1)-B 两处量过）。
 			"color": (_online_entity_color(eid, int(s.get("player_id", -1)),
 				s.get("color", Color.WHITE)) if _online_mode
 				else s.get("color", Color.WHITE)),
@@ -1585,11 +1585,11 @@ func _sync_entities() -> void:
 	# 画环。本样本只有 1 具士兵 ⇒ 与真帧一致；多士兵回放可能多画，**登记为遗留**（不是观测）。
 	# ⚠️ 环的键必须是**实体 id**（与 `want` 同一口径），不是士兵下标 —— 下标那条在
 	# 联机局是 0/1/2…，`want` 里根本没有那个键 ⇒ 环一个都画不出来（改前的现象）。
-	# **联机支：候选全给门**（T130，改法见 `docs/06` §172.7.1 / §176）。
+	# **联机支：候选全给门**（T130，改法见 `docs/06-verification.md` (6-172.7.1 / 6-176)）。
 	# 原版 `EntityDrawer::draw` 的门是 `get_alive`(0x454950) ∧ `is_on_turn`(0x462b50)，
 	# 而 `is_on_turn` = `id ∈ get_current_turn_soldiers() ∪ …players()`（**成员判定**）
 	# ⇒ 同时回合下是 **N 具（每玩家各一具）**，由 GDScript 自己挑"单个"必然少画 N−1 道环
-	# （标准样本 1782642582：原版同回合 2 道，我方旧实现 1 道，`docs/06` §172.4.3）。
+	# （标准样本 1782642582：原版同回合 2 道，我方旧实现 1 道，`docs/06-verification.md` (6-172.4.3)）。
 	# `gate_attach()` 拿不到 Life/Turn 两份 manager（内核通道没装 / 容器里没有）⇒
 	# `ring_gated = false` ⇒ 走下面那条旧路径，**与改前逐字相同**（回退口）。
 	var ring_gated := false
@@ -1608,7 +1608,7 @@ func _sync_entities() -> void:
 		if bool(acting.get("alive", true)) and want.has(aeid):
 			ring_ids[aeid] = true
 	# 箭头开不开：回放关（真帧径向直方图，见上）；本地局开（`match_ready` 真帧那份"带准备圈"
-	# 的形态里有箭头，`docs/06` §60.1 —— 那一屏还没对齐，开关先保持上一轮的行为）。
+	# 的形态里有箭头，`docs/06-verification.md` (6-60.1) —— 那一屏还没对齐，开关先保持上一轮的行为）。
 	_entities.set("show_ring_arrows", not _replay_mode)
 	# 回放：`V` = 播放头（`ReplayDriver::tick()`，载入态 = 第 1 批 `exec_tick` = 558）；
 	# 本地局：沿用 `_curve_tick`（我方时钟，不是原版的 `get_fractional_tick`）。
@@ -1775,7 +1775,7 @@ func _on_function_text_submitted(_new_text: String) -> void:
 ## （`docs/24` §6.2、`docs/127` §2.1）。
 ##
 ## 而 `GwCore.format_offset()` 是 scaffold 侧的**数值**格式（`"- 9.890"`，不带那个空格），
-## 所以显示前在这里补。真帧判据（**观测**，`docs/06` §79.4(a)）：原版右下修正文本墨迹
+## 所以显示前在这里补。真帧判据（**观测**，`docs/06-verification.md` (6-79.4)(a)）：原版右下修正文本墨迹
 ## `x1764..1883`（1200 ink px）；`Label` 内容矩形左边界 1745.4、fs=32 一个空格 advance = 14、
 ## `-` 的左侧 bearing ≈ 4.6 ⇒ 四个候选里只有"**LEFT 对齐 + 前导空格**"落在 **1764.0**
 ## （CENTER+空格 1780 / CENTER 无空格 1773 / LEFT 无空格 1750）。
@@ -1800,7 +1800,7 @@ static func _offset_display(offset: float) -> String:
 ## ## 为什么原版 S8 显示的仍是 `- 9.890`
 ## 原版的输入框里**没有人打字**（线上事件不回填输入框）⇒ `f ≡ 0` ⇒ `c = y0`。
 ## 旧实现是"开火后把内核按**收到的**函数串算出来的修正写进标签" ⇒ S8 显示 `- 3.694`、S7 空，
-## 数值与出现时机都与原版不同（`docs/06` §60.5 表最后一行）。现在只有**一个**来源。
+## 数值与出现时机都与原版不同（`docs/06-verification.md` (6-60.5) 表最后一行）。现在只有**一个**来源。
 ##
 ## 回放屏不在这里：那边的修正文本来自录像（`_replay_draw_shot()`，还带一个前导空格，
 ## 是"从 `corrected_function` 里切出来的后缀"，见那段注释）。
@@ -1924,7 +1924,7 @@ func _commit_shot(shot: Dictionary) -> void:
 		_shot_queue.append(shot)
 		var collected := _turn_driver.round_submit(_active)
 		# **"该不该结算" = 攒齐 ∨ 到点**（Rust 的 `RoundCollection::should_resolve`，
-		# `docs/06` §150）：`complete` 只覆盖"攒齐"那一半。改前只问 `complete`，
+		# `docs/06-verification.md` (6-150)）：`complete` 只覆盖"攒齐"那一半。改前只问 `complete`，
 		# 而 `round_open()` 传的 deadline 是 `None` ⇒ 公告里只要有人不交，
 		# 这一轮**永远**结算不了（P25 把公告改成"全部玩家"就会踩到）。
 		if _turn_driver.round_should_resolve(_round_ticks):
@@ -1972,7 +1972,7 @@ func _reset_shot_state() -> void:
 	# tick 对齐状态跟着新局重置（`_online_poll_tick`）。原版连上服务器时会**立刻**发一条
 	# `TickRequest`（`handle_connected_to_server_event` **`0x519630`**，不看载荷）。
 	# T104 起这条也走平面那台时钟（`GraphwarPlane::tick_connected()`）—— 它是 `0x519630` 的
-	# 唯一接线点；改前在 `GwFlowClock` 里还有第二份同源实现（`docs/06` §150 第③条）。
+	# 唯一接线点；改前在 `GwFlowClock` 里还有第二份同源实现（`docs/06-verification.md` (6-150) 第③条）。
 	_flow_clock.reset()
 	if _online_mode and _online_session != null and int(_plane.call("tick_connected")) > 0:
 		_online_session.send_tick_request()
@@ -2078,7 +2078,7 @@ func _on_shot_arrived(phase: String, stop: Vector2) -> void:
 	if phase != "online":
 		_spawn_effect("ExplosionEffect", stop)
 	_note_shot_status()
-	# ⚠️ **联机路径不在这里清线**（T100，`docs/06` §144）：原版**没有**"弹道到点就清"这个动作，
+	# ⚠️ **联机路径不在这里清线**（T100，`docs/06-verification.md` (6-144)）：原版**没有**"弹道到点就清"这个动作，
 	# 线的退场只有一条路 —— `GraphwarPlane::draw` 尾部那段循环里"出了活跃窗口就
 	# `FunctionDrawer::remove_function`"（`0x4b6418` → `0x498b70`，只 queue_free + 删抽屉的表）。
 	#
@@ -2089,7 +2089,7 @@ func _on_shot_arrived(phase: String, stop: Vector2) -> void:
 	# 而 `graphwar_plane.rs::feed_functions` 每帧已经把 alpha 交给 `update_function_fade`
 	# （`0x4b6a0e` → `0x4992b0`）、并在出窗口时删线 —— 所以联机路径**什么都不用做**，
 	# 让平面自己按 tick 轴退场就是原版行为。以前这里"立刻 `_clear_curve()`"把整段淡出砍掉，
-	# 密集采样里看得见：原版那一帧还留 1 743 px 的半透明线，我方已经是 0（`docs/06` §137.5.2 #14）。
+	# 密集采样里看得见：原版那一帧还留 1 743 px 的半透明线，我方已经是 0（`docs/06-verification.md` (6-137.5.2) #14）。
 	#
 	# 另外两条路径**保留清线**，理由各自成立、都不是"原版也这样"：
 	#   * **回放**：喂进去的 `fractional_tick` 本身就是"已揭示量"（`active_tick` 恒 0），
@@ -2103,7 +2103,7 @@ func _on_shot_arrived(phase: String, stop: Vector2) -> void:
 	if phase == "online":
 		# 联机：生死与回合全在服务端，本地**不判**胜负（`_check_match_over()` 也直接 return）。
 		# 但服务端已经宣布收场（`_online_ending`）时，这一发落地就是本屏的最后一帧
-		# ⇒ 停掉本屏自己的流程；结算框由 `App._on_net_ended()` 开（`docs/06` §77）。
+		# ⇒ 停掉本屏自己的流程；结算框由 `App._on_net_ended()` 开（`docs/06-verification.md` (6-77)）。
 		# `_online_ending` 以前**只被赋值、从不被读**，这里是它的读点。
 		if _online_ending:
 			_running = false
@@ -2291,7 +2291,7 @@ func _simultaneous_announced() -> Array:
 
 ## 开一轮同时回合的收集（`RoundCollection`，`docs/141` §1）。
 ##
-## **deadline 必须给**（`docs/06` §150 P1-*）：改前这里调的是 `round_open(announced)`，
+## **deadline 必须给**（`docs/06-verification.md` (6-150) P1-*）：改前这里调的是 `round_open(announced)`，
 ## 也就是 `deadline = None` ⇒ `expired()` 恒假 ⇒ 只要公告里有一个人不交，
 ## 这一轮就永远结算不了（P25 的"全部玩家"公告集合一搬过来就会死锁）。
 ## 截止 = `GwTurnClock.duration_ticks()`（`TimeMode::seconds()` × 60；`TimerInf` ⇒ `-1` = 不计时）。
@@ -2325,7 +2325,7 @@ func _resolve_simultaneous_round() -> void:
 ## 本函数只**递数据、收表**：`_soldiers` 原表（含 `alive`，死者由 Rust 排掉）、
 ## `GwTargetSet.entities()`、`_obstacles`；射手用**士兵下标**（-1 = 不排除任何人）。
 ## 旧实现里那张 `owners` 表与 `_first_point_within()` 的第二次半径扫描都删了 ——
-## 它们是同一条规则的重复实现（`docs/06` §81）。
+## 它们是同一条规则的重复实现（`docs/06-verification.md` (6-81)）。
 func _judge_shots(shots: Array) -> Dictionary:
 	var rows: Array = []
 	for shot in shots:
@@ -2602,7 +2602,7 @@ func _soldier_of(player_index: int) -> Dictionary:
 ## **流程（tick 时钟 + 事件泵 + 结算批）在 Rust**：`GwReplayDriver`
 ## → `src/_scaffold/replay_driver.rs`（`docs/16` §56）。本函数只剩"递路径 / 读快照 / 摆节点"：
 ## 旧实现在这里建一份 426 行的 GDScript 局面机（`GwReplayPlayer`，89 号整份删除），再每帧 `advance_dt(dt)`
-## —— 那是**每帧泵一次**，与原版量到的 `pumps ≡ ticks`（`docs/06` §44.3）不符。
+## —— 那是**每帧泵一次**，与原版量到的 `pumps ≡ ticks`（`docs/06-verification.md` (6-44.3)）不符。
 ##
 ## 喂给绘制/结算的东西一律**不绕过内核**：
 ## * 弹道：回放只给 `FunctionPoints{start_x, start_y, end_x}`（**没有点序列**），
@@ -2613,7 +2613,7 @@ func _soldier_of(player_index: int) -> Dictionary:
 ## * 位置：`PosInfo` 直接写坐标。
 func _begin_replay(path: String) -> void:
 	_replay_path = path
-	# **回放局也是"一台客户端 = 一局"**（`docs/06` §165.3）：原版
+	# **回放局也是"一台客户端 = 一局"**（`docs/06-verification.md` (6-165.3)）：原版
 	# `GraphwarBackend::start_client_to_replay`（x86 `0x514f20`）在 `0x514f6f` 就是
 	# `call [GOT 0x9bc458]` → `GraphwarGameClient::new`（`0x517690`，重定位 addend 逐位对得上）
 	# ⇒ 回放局同样拿到**那 22 台新的**（含 `TurnManager`，`new` = `0x463790`）。
@@ -2674,7 +2674,7 @@ func _begin_replay(path: String) -> void:
 	# 回放不做胜负判定（录像自己会发 `GameStateInfo{EndingGame}`），这里只占位。
 	_rules = GwLevelRules.new()
 	_rules.from_versus(0)
-	# ---- 载入即**暂停**（原版行为，`docs/06` §53.4 ④ 观测：进屏 45 s 只变 270 px）----
+	# ---- 载入即**暂停**（原版行为，`docs/06-verification.md` (6-53.4) ④ 观测：进屏 45 s 只变 270 px）----
 	#
 	# 两件事：
 	# ① **不调 `play()`** —— `ReplayPlayer::new` 的 `playing` 本来就是 false，
@@ -2754,7 +2754,7 @@ func _apply_replay_events(report: Dictionary) -> void:
 		_replay_draw_last_shot()
 	# 结算批落地（`ExecutingResults` 那一拍）：**只更新状态行，不动节点** ——
 	# 生死/特效是延迟段里那些 `LifeInfo` 事件带来的（`docs/136` §2 的批窗口形状）。
-	# 长帧一次跨多批时 `settled` 里会有多个下标（`docs/06` §44.4 的追赶），按序记下即可。
+	# 长帧一次跨多批时 `settled` 里会有多个下标（`docs/06-verification.md` (6-44.4) 的追赶），按序记下即可。
 	var settled: Array = report.get("settled", [])
 	if int(report.get("events", 0)) > 0 or not settled.is_empty():
 		_status(_replay_status_text())
@@ -2887,7 +2887,7 @@ func _replay_draw_shot(d: Dictionary) -> void:
 	# 后与真帧差 1.9 px，档位推断"。**不是**——`Label` 还该是 **LEFT 对齐**（原版 `.tscn`
 	# 没有写 `horizontal_alignment` ⇒ Label 默认 LEFT）。四个候选一起算只有
 	# "LEFT + 前导空格" 落在真帧的 1764（其余 1750 / 1773 / 1780），改后整串墨迹
-	# `(1764,1100)-(1883,1125)`、1200 ink px，与原版**逐像素相同**（`docs/06` §79.4）。
+	# `(1764,1100)-(1883,1125)`、1200 ink px，与原版**逐像素相同**（`docs/06-verification.md` (6-79.4)）。
 	_offset_label.text = _offset_display(float(result.offset))
 	var mode_name := "Ode(dy/dx)" if mode == "ode" else "Normal(y=f(x))"
 	_replay_shot_status = "内核重算（%s）：函数 %s ／ 修正 %s（回放记录：%s）／ %d 点%s" % [
@@ -2990,7 +2990,7 @@ func replay_state() -> Dictionary:
 		"soldiers": _soldiers.size(),
 		"canonical": String(snap.canonical),
 		"shot_status": _replay_shot_status,
-		# 载入态 / 弹道揭示（`docs/06` §55）：`active_tick` 来自 `FunctionActive`，
+		# 载入态 / 弹道揭示（`docs/06-verification.md` (6-55)）：`active_tick` 来自 `FunctionActive`，
 		# `curve_tick` / `curve_reveal` 是"这条弹道已经揭到第几 tick / 几个点"
 		# （回放里由 tick 推，暂停时不动 —— 与墙钟无关）。
 		"active_tick": int(snap.get("active_tick", -1)),
@@ -3048,7 +3048,7 @@ func replay_press_for_test(cmd: String) -> void:
 func _begin_online(app_node) -> void:
 	_online_mode = true
 	_online_subscribe(app_node.net.session if app_node.net != null else null)
-	# **联机局的那一台 `TurnManager`**（T117 / `docs/06` §161）：原版由
+	# **联机局的那一台 `TurnManager`**（T117 / `docs/06-verification.md` (6-161)）：原版由
 	# `GraphwarGameClient::new`（x86 `0x517690`）注册（`0x517cbe new` + `0x517cc9
 	# add_module::<GraphwarTurnManager>`），而 `GameClient::new` 只被
 	# `GraphwarBackend::start_client_to_*` 调用（`0x514f20` / `0x515590` / `0x5159a0`）⇒ **一局一台**。
@@ -3090,7 +3090,7 @@ func _begin_online(app_node) -> void:
 	_rules = GwLevelRules.new()
 	_rules.from_versus(_human_team())
 	_set_axis_mode(int(app_node.state.axis_mode))
-	# 回合时钟（T99 / `docs/06` §144）：改前联机分支在 `begin_match()` 里提前 return ⇒
+	# 回合时钟（T99 / `docs/06-verification.md` (6-144)）：改前联机分支在 `begin_match()` 里提前 return ⇒
 	# `_turn_clock` **一次都没配过**，联机倒计时是与它平行的第二份实现（墙钟 `_time_left`）。
 	# 现在档位来自服务端状态同步（`TimeModeInfo` → `state.time_mode`），秒数由 Rust 给。
 	_turn_clock.set_time_mode(int(app_node.state.time_mode))
@@ -3229,7 +3229,7 @@ func _online_player_name(pi: int, pid: int, app_node) -> String:
 ## 为什么要"先实体再 player_id"：本样本的 `NameInfo` 只有一条
 ## `NameInfo{entity_id: 229, name: "cmdgz"}`，而**射手是玩家 229 名下的士兵 230**
 ## （`SoldierInfo{230, player_id: 229}`）⇒ 只查 `names[eid]` 会查空。
-## 这条链就是真帧上射手头顶那个 `cmdgz` 的来源（`docs/06` §60.5 的"名字标签"那一行）。
+## 这条链就是真帧上射手头顶那个 `cmdgz` 的来源（`docs/06-verification.md` (6-60.5) 的"名字标签"那一行）。
 func _online_entity_name(eid: int, pid: int, pi: int, app_node) -> String:
 	var names: Dictionary = _online_room().get("names", {})
 	if names.has(eid) and String(names[eid]) != "":
@@ -3242,7 +3242,7 @@ func _online_entity_name(eid: int, pid: int, pi: int, app_node) -> String:
 ##
 ## 本样本只有 `ColorInfo{229: (125,104,0)}`（玩家实体），射手 230 与靶子 232 都没有自己那条
 ## ⇒ 士兵的队色/环色由它所属玩家那条 `ColorInfo` 决定，这正是真帧上的橄榄色 `(125,104,0)`
-## （名字笔画色与准备环色**逐值相同**，`docs/06` §60.5 / §71.1-B 两处独立量过）。
+## （名字笔画色与准备环色**逐值相同**，`docs/06-verification.md` (6-60.5 / 6-71.1)-B 两处独立量过）。
 ## 真值缺席才退回本队色表 —— 那是**我方自定**（`assign_colors()`，`docs/139` §6 已登记）。
 func _online_entity_color(eid: int, pid: int, fallback: Color) -> Color:
 	var colors: Dictionary = _online_room().get("colors", {})
@@ -3308,7 +3308,7 @@ func _apply_online_turn(room: Dictionary) -> void:
 	_online_soldier = int(turn.get("soldier_id", -1))
 	_active = int(_pid_index.get(_online_turn_player, 0))
 	# 读核对（**不改行为**）：容器里那一台的两个 getter 与线上载荷是否对得上
-	# （`docs/06` §161；T104 §150.3.4 的"只写不读"——界面取数源仍是 `room["turn"]`）。
+	# （`docs/06-verification.md` (6-161)；T104 6-150.3.4 的"只写不读"——界面取数源仍是 `room["turn"]`）。
 	_online_turn_check()
 	# 新回合 ⇒ 计时归零（`TurnClock::restart`；时长档位来自服务端 `TimeModeInfo`）。
 	_turn_clock.restart()
@@ -3322,11 +3322,11 @@ func _apply_online_turn(room: Dictionary) -> void:
 	_update_timer_label()
 	_refresh_function_list()
 
-## **读核对**（T117 / `docs/06` §161）：容器里那一台 `TurnManager` 的两个 getter
+## **读核对**（T117 / `docs/06-verification.md` (6-161)）：容器里那一台 `TurnManager` 的两个 getter
 ## （`get_current_turn_players` `0x4627c0` / `get_current_turn_soldiers` `0x4628d0`）
 ## 是否与**线上载荷**一致。只记账，**不改任何行为**（界面取数源仍是 `room["turn"]`）。
 ##
-## 为什么不拿它当取数源：T104 `docs/06` §150.3.4 第 2 条 —— 原版读的是
+## 为什么不拿它当取数源：T104 `docs/06-verification.md` (6-150.3.4) 第 2 条 —— 原版读的是
 ## `get_current_turn_players`（顺序支返回**单元素**、同时支返回玩家表**全部键**），
 ## 而界面要的是"这一条公告的 (player, soldier)"；换源等于造第二个真相源，
 ## 且要单独量像素。本轮只把"写进去的那一份"读出来核对。
@@ -3375,7 +3375,7 @@ func _online_can_fire() -> bool:
 ## 联机下的时钟：只走数、不换手。换手是服务端 `TurnInfo` 的事 ——
 ## 本地那条"到点自动换手"（`_process` 的另一半）在这里会让两个真相源打架。
 ##
-## **倒计时的轴**（T104 / `docs/06` §150 第④条）：原版是
+## **倒计时的轴**（T104 / `docs/06-verification.md` (6-150) 第④条）：原版是
 ## `剩余秒 = saturating_sub(end_of_turn_tick, now_tick) / 60`，两个操作数**同一根 60 Hz tick 轴**
 ## （`0x3dcd47 sub edx,ebx` / `0x3dcd49 cmovb` / `0x3dcd4c` 除 60 幻数 `0x88888889>>0x25`）；
 ## `now_tick` 读的是 `GraphwarTickHandler` 的 `current_tick`（`0x3dccd6 mov ebx,[r15+0x58]`，
@@ -3511,7 +3511,7 @@ func _on_online_message(kind: String, body: Dictionary) -> void:
 		"GameStateInfo":
 			# 服务端判完了胜负：**线上原文是 `GameStateInfo{game_state:"EndingGame"}`**，
 			# 不是一条叫 `EndingGame` 的报文（`fixtures/frame_endgame_events.txt` 的
-			# `[phase3]` 末行；`docs/06` §77 更正 —— 这一支以前按事件名匹配，**从来没命中过**）。
+			# `[phase3]` 末行；`docs/06-verification.md` (6-77) 更正 —— 这一支以前按事件名匹配，**从来没命中过**）。
 			# **当前这一发可能还在飞** ⇒ 只记下来，收尾在弹道落地之后（`_on_shot_arrived()`）。
 			# 这正好是 `docs/143` §5 要的"结算完成前不结束"。
 			if GwNetFrame.body_str(body, "game_state") == "EndingGame":
@@ -3611,7 +3611,7 @@ func _draw_online_shot(owner_id: int, start: Vector2, end_x: float) -> void:
 	_shot_in_flight = true
 	# ⚠️ **不**在这里用 `result.offset` 覆盖右下标签：那一发用的是**服务端收到的函数串**，
 	# 而原版的标签跟的是**本地输入框**（本样本输入框是空的 ⇒ 原版 S8 仍显示 `y0` = `- 9.890`）。
-	# `docs/06` §60.5 那行"S7 不显示 / S8 显示 - 3.694 ⇒ 数值与出现时机都不同"就是这条。
+	# `docs/06-verification.md` (6-60.5) 那行"S7 不显示 / S8 显示 - 3.694 ⇒ 数值与出现时机都不同"就是这条。
 	_refresh_offset_label()
 	_online_shot = {
 		"owner": owner_id, "function": expr, "start": start, "end_x": end_x,
@@ -3736,7 +3736,7 @@ func _process(delta: float) -> void:
 		return
 	var ticks := int(_turn_clock.advance(delta))
 	# 同时回合的收集阶段：本帧推进的 tick 记进 `_round_ticks`（deadline 的 now 轴），
-	# 再问一次"该不该结算"—— 这就是"有人不交"的兜底（`docs/06` §150 P1-4）。
+	# 再问一次"该不该结算"—— 这就是"有人不交"的兜底（`docs/06-verification.md` (6-150) P1-4）。
 	# 原版这条兜底在 `0x4709dc`/`0x4709de`（`now_tick >= end_of_turn_tick` ⇒ `fire_functions`）。
 	if _turn_driver.round_is_open():
 		_round_ticks += ticks
@@ -3761,7 +3761,7 @@ func _update_timer_label() -> void:
 	var app_node := app()
 	if app_node == null:
 		return
-	# 两条路径，**两条不同的轴**（原版就是这样，见 `docs/06` §150）：
+	# 两条路径，**两条不同的轴**（原版就是这样，见 `docs/06-verification.md` (6-150)）：
 	# * 联机 = 服务端绝对 tick 轴（`end_of_turn_tick − 平面 tick`，`0x3dcd47`）；
 	# * 本地局 = `GwTurnClock`（时长 − 本回合已过 tick；本地没有服务端的 `EndOfTurnInfo`）。
 	# 两者 `-1.0` 都表示"这一档没有截止" ⇒ 标签空白（`TimerInf`）。

@@ -1,4 +1,4 @@
-//! **「回放自身不自洽」的回归锁**（`dispatch/35`，`docs/06-verification.md` §44）。
+//! **「回放自身不自洽」的回归锁**（`dispatch/35`，`docs/06-verification.md` (6-44)）。
 //!
 //! 这里的每一个数都是**回放报文里的原文与位模式**（`FunctionInfo.corrected_function`、
 //! `EffectInfo(ExplosionEffect).pos_x/pos_y`），不是我们自己算出来再回头断言的。
@@ -14,7 +14,7 @@
 //! | 组 | 断言 | 说明 |
 //! |---|---|---|
 //! | `SELF_CONSISTENT` | 复算 **等于** 回放 `pos_y` | 正对照：链路能得出「自洽」（否则"全都不自洽"只是工具坏了） |
-//! | `OFF_BY_ONE_ULP` | 复算与回放 `pos_y` **恰好差 1 ulp**，且有符号 | 残差 `Y` 桶的形态（`docs/06` §44.3） |
+//! | `OFF_BY_ONE_ULP` | 复算与回放 `pos_y` **恰好差 1 ulp**，且有符号 | 残差 `Y` 桶的形态（`docs/06-verification.md` (6-44.3)） |
 //! | `MUZZLE` | `pos == (x0, y0)` 时 `pos_y` **不是**任何一次采样求值 | 数组退化到只剩起点 ⇒ 不能拿 `y=f(x)` 判它 |
 use gw2_rebuild::math_function::{eval, parse};
 
@@ -82,7 +82,7 @@ fn content_hit_batches_recompute_bit_exactly() {
 /// **残差 `Y` 桶的形态**：5 条全部**恰好差 1 ulp**，`+1` 与 `−1` 都有。
 ///
 /// 这 5 条的 `(corrected_function, pos_x)` 与 `pos_y` 都是回放自己给的，
-/// 而 `pos_x` 与回放的 `FunctionPoints.end_x` **逐位相同**（`docs/06` §44.5），
+/// 而 `pos_x` 与回放的 `FunctionPoints.end_x` **逐位相同**（`docs/06-verification.md` (6-44.5)），
 /// 所以这不是"取错了点"：是回放记录的 `y` 与它自己记录的式子差一个末位。
 ///
 /// ⚠️ 真二进制自己的求值器（`0x4eb9d0`/`0x4ed670`，unicorn）在这 5 条上给出的

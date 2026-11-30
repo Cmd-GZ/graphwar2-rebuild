@@ -7,7 +7,7 @@
 //! # 1. 为什么这个文件存在（边界证据）
 //!
 //! 本模块此前**没有同名文件**，内容混在 `src/events.rs`。T24 的逐函数边界审计
-//! （[`docs/06`](../../docs/06-verification.md) §74、`fixtures/boundary_audit.tsv`，
+//! （[`docs/06-verification.md`](../../docs/06-verification.md) (6-74)、`fixtures/boundary_audit.tsv`，
 //! 判据 = `panic::Location` 硬归属）判出两条 `mismatch`：
 //!
 //! | 地址 | 符号名（三向真名，`fixtures/name_to_addr_v2.tsv`） | `panic::Location` 主文件 | 首锚 `(line:col)` | 锚点行数 | 判定 |
@@ -19,7 +19,7 @@
 //! 我们就要有这个同名 `.rs`。本文件即按该证据建立（T30 / `task-27`，2026-11-26）。
 //!
 //! ⚠️ **本文件的成立只说明"布局/文件名对上"，不代表这两个函数的行为复原了。**
-//! 这与 `docs/06` §74.3 对台账 `match` 的口径一致（`match` 数的是"能被 Location 钉住的
+//! 这与 `docs/06-verification.md` (6-74.3) 对台账 `match` 的口径一致（`match` 数的是"能被 Location 钉住的
 //! 函数里原版文件与我方布局同名"，不是"复原了多少行为"）。
 //!
 //! # 2. 我方现状（诚实清单）
@@ -28,7 +28,7 @@
 //! |---|---|---|
 //! | `0x3dee00` `handle_client_remote_event` | **未落码（0 个函数体）** | 原版这一条就有 80 个 Location 锚、反编译约 2449 行：它是"客户端/服务端收到一条事件 → 落到对应 manager"的大分派体，体内还内联了大批别的模块的 setter |
 //! | `0x3e5910` `is_leader` | **已落码（T114）** | 见 §3 的逐条证据 + `impl GraphwarRemoteEventHandler::is_leader`（单测在 `mod leader_tests`）；语义 = **"连接 id 最小的那个玩家是 leader"** |
-//! | `0x3e2830` `handle_server_remote_event`（第三个别名函数） | 不搬 | 台账判 **`multi`**（主文件 88 锚 + 另 8 个模块各 1–5 锚，`docs/06` §74.5）⇒ `AGENTS.md` §4「边界无证据不猜不搬」，**只登记、不碰** |
+//! | `0x3e2830` `handle_server_remote_event`（第三个别名函数） | 不搬 | 台账判 **`multi`**（主文件 88 锚 + 另 8 个模块各 1–5 锚，`docs/06-verification.md` (6-74.5)）⇒ `AGENTS.md` §4「边界无证据不猜不搬」，**只登记、不碰** |
 //!
 //! ⚠️ **T49 更正**：这段派发层的**语义**已经搬回本文件（§5）——`WireEvent` / `dispatch` /
 //! `parse_*` / `is_bot_skin` 现在住在这里，`_scaffold/net_events_class.rs` 只剩 GDExtension 外壳。
@@ -61,7 +61,7 @@
 //! `Rc` 对象（强计数 +0x10，`Rc` 溢出检查在 `0x7fff…`），再对 `+0x30`/`+0x48` 那对字段做
 //! **hashbrown** 查表（`pmovmskb`/`tzcnt` 是标准库 `HashMap` 的控制字节扫描），键是 4 字节。
 //!
-//! ## 3.1 T114 把三条缺口一次补齐（`docs/06` §161.5）
+//! ## 3.1 T114 把三条缺口一次补齐（`docs/06-verification.md` (6-161.5)）
 //!
 //! | 缺口（本节旧文） | 补法 | 结论 | 档位 |
 //! |---|---|---|---|
@@ -124,7 +124,7 @@ pub struct Func {
 /// 本模块**这两条**（= 台账里判 `mismatch` 的那两条）函数的证据行。
 ///
 /// 第三个别名函数 `handle_server_remote_event`（`0x3e2830`，主文件 88 锚 + 另 8 个模块各 1–5 锚）
-/// 台账判 `multi` ⇒ 按 `AGENTS.md` §4 **只登记、不搬、不列进本表**（`docs/06` §74.5）。
+/// 台账判 `multi` ⇒ 按 `AGENTS.md` §4 **只登记、不搬、不列进本表**（`docs/06-verification.md` (6-74.5)）。
 pub const FUNCTIONS: &[Func] = &[
     Func {
         name: "GraphwarRemoteEventHandler::handle_client_remote_event",
@@ -153,7 +153,7 @@ pub const FUNCTIONS: &[Func] = &[
 ///
 /// 我方没有模块容器 ⇒ 落成零大小类型，被查的 manager 由**入参**给出
 /// （与 T94 §140、T111 §159、T114 对 `GraphwarLevelGenerator` 的处理同款）。
-/// 尺寸差异是**架构差异**，已登记在 `docs/06` §161.5。
+/// 尺寸差异是**架构差异**，已登记在 `docs/06-verification.md` (6-161.5)。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GraphwarRemoteEventHandler;
 
@@ -204,7 +204,7 @@ impl GraphwarRemoteEventHandler {
 // （x86 **`0x3dee00`**，`panic::Location` 在本文件 **80 个锚**、首锚 `:143:99`；见 §1 的表）
 // 分派到各 manager 的 setter。我方历史上把这段——"一条线上事件落到哪个 manager 的哪个方法"
 // ——写在了 `src/_scaffold/net_events_class.rs`（文件头自述"**不是复原物**"），
-// 违反 `AGENTS.md` §4「文件名就是证据」。T36 审计（`docs/06` §86.4）把这列为第 ④ 处。
+// 违反 `AGENTS.md` §4「文件名就是证据」。T36 审计（`docs/06-verification.md` (6-86.4)）把这列为第 ④ 处。
 //
 // # 搬的是什么、没搬什么
 //
@@ -226,7 +226,7 @@ impl GraphwarRemoteEventHandler {
 //    （客户端侧入口没有直接证据）；`FunctionFire` 是 **未知**（有意识不接）。
 // 3. 本层用 `KernelBus`（thread-local）取 manager，原版是 `GraphwarBackend +0x220` 的容器
 //    ⇒ 本文件**依赖 scaffold 的接线层**（`crate::_scaffold::root_wiring`）。这不是"复原"，
-//    是把语义放回它该在的文件之后仍然缺少的对象图（登记在 `docs/06` §99 遗留）。
+//    是把语义放回它该在的文件之后仍然缺少的对象图（登记在 `docs/06-verification.md` (6-99) 遗留）。
 
 use crate::events::Event;
 use crate::graphwar_effect_manager::EffectType;

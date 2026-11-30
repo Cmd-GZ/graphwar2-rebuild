@@ -9,7 +9,7 @@
 
 预注册判据/输入集/预测/对照一律照 [`fixtures/simplify_truth_plan.txt`](../fixtures/simplify_truth_plan.txt)
 （该文件**先于本脚本**单独 commit：`90b35b1`）。**跑完 §1–§5 一字未改**；
-跑出来的新东西只写在该文件 §7 追加区 + `docs/06` §169。
+跑出来的新东西只写在该文件 §7 追加区 + `docs/06-verification.md` (6-169)。
 
 ## 用法
 
@@ -639,7 +639,7 @@ TSV_HEAD = """# fixtures/simplify_truth.tsv —— 由 tools/simplify_truth.py �
 #        真 glibc libm；import `pow` 按预注册 §1.4 换成真 libm）
 # 预注册：fixtures/simplify_truth_plan.txt（commit 90b35b1，**先于本表**）
 # 列：id | 家族 | 说明 | idx_in | in(tag:bits,…) | idx_out | out(tag:bits,…) | 形状与预注册一致 | 摸过的 libm
-# bits = f64 的 16 位十六进制（逐位比较用；十进制反推会差 1 ulp，见 docs/06 §156.3）
+# bits = f64 的 16 位十六进制（逐位比较用；十进制反推会差 1 ulp，见 docs/06-verification.md (6-156.3)）
 # 行数 = %(n)d；二进制 sha256 = %(sha)s
 """
 

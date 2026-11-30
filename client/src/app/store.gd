@@ -75,7 +75,7 @@ static func resolve_look(dir: String, short_name: String) -> int:
 ##
 ## 依据：真帧（1920×1160，两侧同一次采集、`HOME` 都指向新建空目录 ⇒ 两边都没有存档）
 ## 玩家页 NAME 输入框里原版写的是 **`CG`**，我方写的是 `user`；`CG` 就是本机 `USER`
-## （`whoami` / `$USER` / `id -un` 三者都是 `CG`）。见 `docs/06` §75。
+## （`whoami` / `$USER` / `id -un` 三者都是 `CG`）。见 `docs/06-verification.md` (6-75)。
 ##
 ## 取法与证据边界：
 ##   * 用环境变量而不是 libc 的 `getpwuid`：Godot 4 的 `OS` 单例**没有** `get_login_name`，

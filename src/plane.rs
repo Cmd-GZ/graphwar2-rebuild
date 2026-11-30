@@ -229,7 +229,7 @@ mod tests {
     /// 整张掩膜 FNV-1a 64 = `02b3fa207a593a42`、非空像素 **1369**。
     /// 复算：`.reference/venv/bin/python tools/gen_test_expectations.py`
     /// （产物 `fixtures/test_expectation_truth.tsv` 的 `plane/A04` 段，
-    /// 二进制 `libgraphwarrust.so` sha256 `9a538115…`，见 `docs/06` §35）。
+    /// 二进制 `libgraphwarrust.so` sha256 `9a538115…`，见 `docs/06-verification.md` (6-35)）。
     #[test]
     fn raster_center_is_filled_and_bounded() {
         let mut m = empty();

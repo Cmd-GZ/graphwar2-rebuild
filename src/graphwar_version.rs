@@ -10,7 +10,7 @@
 //! * Linux 2.0.60 的 `.so` 里 `"graphwar_version.rs"` 这个 Location 文件名串出现 **0 次**
 //!   ⇒ 一条 `panic::Location` 都没有 ⇒ Location 口径的 527 分母与模块清单都看不见它。
 //!
-//! （模块清单的完整复核见 `docs/06` §153：Android `.symtab` 里出现
+//! （模块清单的完整复核见 `docs/06-verification.md` (6-153)：Android `.symtab` 里出现
 //! `graphwarrust::graphwar_*::` 形式的模块路径有 **65** 个，而 `coverage-matrix` 的
 //! `scope=graphwar` 只有 **62** 行 —— 差的 3 个是 `graphwar_texture_loader`（被记成
 //! `scope=other`）、`graphwar_ban_list`、`graphwar_version`（后两个**整行缺失**）。）

@@ -2,13 +2,13 @@
 //! **解析器** `@0x4ed670` 与**求值器** `@0x4eb9d0` 的复原实现）接成 GDExtension 类
 //! `GwMathExpr`，让 `client/src/core/expr.gd` 只剩一个薄壳。
 //!
-//! # 为什么会有这一份（T58 / `docs/06` §90 的 C 档第 4 段）
+//! # 为什么会有这一份（T58 / `docs/06-verification.md` (6-90) 的 C 档第 4 段）
 //!
 //! `client/src/core/expr.gd`（改前 229 行）是一台**完整的第二实现**：自己词法、自己补
 //! 隐式乘法、自己算优先级（`_prec`）、自己 shunting-yard 转 RPN、自己栈式求值、自己实现
 //! 8 个数学函数与 5 个运算符。而真值早就复原在 Rust 里：
 //! `src/math_function.rs` 的 `lex`（`0x4ed670` 解析器）/ `parse` / `eval`（`0x4eb9d0` 求值器），
-//! 逐位对拍记录见 `docs/03-function-language.md` 与 `docs/06` §30。
+//! 逐位对拍记录见 `docs/03-function-language.md` 与 `docs/06-verification.md` (6-30)。
 //!
 //! 同一规则两份真相源的后果**已经发生了**：`.gd` 那台在四个地方与真值不同
 //! （逐条证据见 `fixtures/controller_migration2_ledger.tsv` 的 E04/E07/E08/E09 行）：
@@ -17,8 +17,8 @@
 //! |---|---|---|---|
 //! | 1 | 未匹配字符 ⇒ 报错「不认识的字符」 | 词法器**跳过**未匹配字符（`Π → []`） | 逐位，`docs/03` |
 //! | 2 | token 序列不足 ⇒ 返回 `NaN` | **返回 `0.0`**（"缺操作数也照样出图"的来源） | 逐位，`docs/03` |
-//! | 3 | `sqrt(-1)` ⇒ 正 `NaN` | `sqrtsd` 给**负** NaN `fff8…` | 逐位，`docs/06` §30 |
-//! | 4 | 除零一律正 `NaN` | `1/0=+inf`、`0/0=负 NaN`（`divsd`） | 逐位，`docs/06` §30 |
+//! | 3 | `sqrt(-1)` ⇒ 正 `NaN` | `sqrtsd` 给**负** NaN `fff8…` | 逐位，`docs/06-verification.md` (6-30) |
+//! | 4 | 除零一律正 `NaN` | `1/0=+inf`、`0/0=负 NaN`（`divsd`） | 逐位，`docs/06-verification.md` (6-30) |
 //!
 //! 所以本文件**不新增任何判据**：它只把 `math_function::{lex,parse,eval}` 包成一句
 //! GDScript 能调的 API，`.gd` 侧不再有任何解析/求值逻辑。
@@ -131,7 +131,7 @@ impl GwMathExpr {
         d.set(
             "evidence",
             &GString::from(
-                "逐位：解析器/求值器与真二进制逐位对拍（docs/03、docs/06 §30）；\
+                "逐位：解析器/求值器与真二进制逐位对拍（docs/03、docs/06-verification.md (6-30)）；\
                  sqrt=sqrtsd 0x4ebb26、div=divsd 0x4ebb4e、log10=GOT 0x9bc270、ln=GOT 0x9bbec0",
             ),
         );

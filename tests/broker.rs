@@ -165,7 +165,7 @@ fn host_disconnect_removes_its_rooms() {
 ///   「连 broker → 收 `GameInfo`/`GameRemoved`」，**房间表的 TTL 在服务端**，客户端二进制里
 ///   不存在这段逻辑 ⇒ 没有任何物证可对拍。
 /// * 唯一相关的二进制常量是 **LAN 广播**的房间条目 TTL：`graphwar_lan_broadcaster_v6::
-///   ENTRY_TTL_SECS = 10`（arm64 `0x3de6e4` `cmp x0,#0xa` + `b.lo`，见 T42 / `docs/06` §92），
+///   ENTRY_TTL_SECS = 10`（arm64 `0x3de6e4` `cmp x0,#0xa` + `b.lo`，见 T42 / `docs/06-verification.md` (6-92)），
 ///   广播周期 1 s（`0x3de7c8`–`0x3de7d4`）。那是**另一个机制**（UDP 多播的 LAN 房间列表），
 ///   **不能**挪来当 broker 的 TTL —— 两者协议不同（TCP broker vs UDP LAN）、生命周期不同。
 ///

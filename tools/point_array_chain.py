@@ -3,7 +3,7 @@
 
 ## 它回答什么
 
-`docs/06-verification.md` §32.5 留了一个空白：「`[x19+0x30..0x40]` 那个点数组的**填充者**是谁」。
+`docs/06-verification.md` (6-32.5) 留了一个空白：「`[x19+0x30..0x40]` 那个点数组的**填充者**是谁」。
 这个脚本把从「采样器算出一个点」到「`execute_results` 把 `points[len-1]` 当爆炸点」的
 **每一跳**打出来，并逐跳判定这一跳**有没有做浮点运算**（也就是：写进数组的 `y` 是不是
 逐位等于采样器的返回值）。
@@ -35,7 +35,7 @@
 
 1. arm64 `0x3b5374` 的符号名必须以 `…18calculate_function…` 结尾（符号表读法有效）；
 2. arm64 `0x4a8558` = `…15execute_results…`、`0x4a7160` = `…14fire_functions…`
-   （`docs/06` §25.4 钉过的两个地址，能对上才说明同一份二进制）；
+   （`docs/06-verification.md` (6-25.4) 钉过的两个地址，能对上才说明同一份二进制）；
 3. x86 `0x3c2530` 内必须出现 `4eb9d0`（**求值器**，§32 已逐位对拍过的那个），
    且出现 `movsd %xmm0,(%rax,%rcx,1)` + `movsd %xmm0,0x8(%rax,%rcx,1)` 这一对
    「写 x、写 y」；
@@ -107,7 +107,7 @@ CHAIN = [
 # 每条断言：(二进制, 地址, 必须在反汇编里出现的串, 说明)
 ASSERTIONS = [
     ("arm", 0x3B5374, "18calculate_function", "arm64 符号表读法有效（名字来自 .symtab）"),
-    ("arm", 0x4A8558, "15execute_results", "与 docs/06 §25.4 钉的地址一致"),
+    ("arm", 0x4A8558, "15execute_results", "与 docs/06-verification.md (6-25.4) 钉的地址一致"),
     ("arm", 0x4A7160, "14fire_functions", "与 name_to_addr 的 x86 唯一锚互证"),
     ("arm", 0x489278, "19set_function_points", "填充者的名字"),
     ("arm", 0x3B5770, "22calculate_shot_results", "结果打包者"),

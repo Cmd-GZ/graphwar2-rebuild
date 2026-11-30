@@ -3,7 +3,7 @@ extends GwScreen
 ##
 ## **节点树来自原版 `.tscn`**：`client/scenes/screens/campaign.tscn` 与
 ## `recovered-src/campaign.tscn` **逐字节相同**（92 行 / 12 个静态节点 + 运行时 21 个按钮）。
-## 我方这层只剩"进屏时刷解锁状态"，`build()` 不再手抄任何节点（docs/06 §92）。
+## 我方这层只剩"进屏时刷解锁状态"，`build()` 不再手抄任何节点（docs/06-verification.md (6-92)）。
 ##
 ## 原版的接线**全在 `.tscn` 里**（每一处都指向 `recovered-src/` 的原文，不是我方接线）：
 ##   MarginContainer            ← 原版 `MarginContainer.gd`（安全区 margin）
@@ -27,7 +27,7 @@ extends GwScreen
 ## ⚠️ 那份主题的 2.44 MB 内嵌字形图集被导出器丢掉了 —— 装上的是**我方 shim**
 ## （`client/scenes/aliases/campaign_button_theme_2.tres`：把内嵌 FontFile 换成
 ## `assets/EraserRegular.fontdata`，Theme 层 6 个属性逐条照抄原版）。证据档：结构=观测、
-## 字形度量=**推断**（见该文件的头注释与 docs/06 §92.3）。
+## 字形度量=**推断**（见该文件的头注释与 docs/06-verification.md (6-92.3)）。
 
 ## 关卡的字体除数：原版 `CampaingLevelsButtons.gd` 用 **宽/15**（本屏标题/返回是 宽/30）。
 const FONT_DIVISOR_LEVEL_BUTTON := 15

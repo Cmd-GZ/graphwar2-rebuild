@@ -15,7 +15,7 @@
 //! m.format_utc(1793897298)  # "2026-11-05 16:48:18"  ← 静态方法
 //! ```
 //!
-//! 证据等级与"为什么读回放内容"见 `replay_meta.rs` 的文件头（`docs/06` §56）。
+//! 证据等级与"为什么读回放内容"见 `replay_meta.rs` 的文件头（`docs/06-verification.md` (6-56)）。
 
 use godot::classes::RefCounted;
 use godot::prelude::*;

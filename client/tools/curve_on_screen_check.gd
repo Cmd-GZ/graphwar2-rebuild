@@ -178,7 +178,7 @@ func _check_reveal(plane: Control) -> void:
 	var ids := _active_ids(plane)
 	ok(ids.size() == 1 and int(ids[0]) == 7, "active_function_ids() == [7]")
 
-	# ⚠️ T50（`docs/06` §100）：原来这里写 `ok(_expected_revealed(12.0,10,TOTAL) == 60)`
+	# ⚠️ T50（`docs/06-verification.md` (6-100)）：原来这里写 `ok(_expected_revealed(12.0,10,TOTAL) == 60)`
 	# —— 那只断言了**脚本里的镜像函数**，一个字都没碰实现。改成对实现的冻结真值：
 	# `0x4b67a0`–`0x4b6812` 的算式是 `min(len, trunc(30·(frac − active)))`，
 	# frac=12.0、active=10 ⇒ 30·2 = **60**（截断后与点数上限 100 无关）。

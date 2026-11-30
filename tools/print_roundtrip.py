@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""「打印-回代链」的判据台（`docs/06-verification.md` §34，`dispatch/56`）。
+"""「打印-回代链」的判据台（`docs/06-verification.md` (6-34)，`dispatch/56`）。
 
 输入两样，**都是只读数据**：
 

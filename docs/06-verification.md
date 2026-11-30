@@ -94,7 +94,9 @@ $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
 
 1. `docs/coverage-matrix.tsv` 与 `docs/149-coverage-matrix.md`：模块级覆盖矩阵（82 个原版模块，由 `tools/coverage_matrix.py` 生成与校验）。
 2. `fixtures/function_coverage.tsv`：函数级覆盖率台账（分母 527，区分 `F1/F2/F3/F4` 与 `na:*`，由 `tools/function_coverage.py --check` 校验 C1/C2/C3 不变式）。
-3. `fixtures/denom_outside.tsv`：分母外真实源码函数台账（132 组源码函数 / 194 条机器码，由 `tools/global_triage.py --denom-outside --check-ledger` 校验）。
+3. `fixtures/boundary_audit.tsv`：函数边界与模块硬归属台账（527 行，`match 441 / multi 86 / mismatch 0`，由 `tools/boundary_audit.py --check` 校验）。配合 **R0 FDE 起点闸门**：527 条中 523 条为 `.eh_frame` FDE 起点，仅 4 条非 FDE 起点（2 条由独立符号锚豁免，另 2 条 `0x4eb94b`/`0x4ebb68` 实为 `evaluate_token`/`evaluate_recursive` 函数体内地址，不计为独立函数）。
+4. `fixtures/denom_outside.tsv`：分母外真实源码函数台账（132 组源码函数 / 194 条机器码，由 `tools/global_triage.py --denom-outside --check-ledger` 校验）。
+5. `fixtures/evidence_index.tsv`：由历史 185 节 `docs/06-verification.md`（提交 `61c122f`）抽取的机器可读证据索引表，保留全部历史节号、关联反汇编地址与夹具指针，便于查阅原始轮次取证位置而不污染正文可读性。
 
 > **防止假抬**：`function_coverage.py` 会识别源码注释中的裸地址（P2）以及同名同类型 `fn new`（P1）。提交代码后应检查生成物 diff，确认未因注释写法导致 F1 虚增。
 

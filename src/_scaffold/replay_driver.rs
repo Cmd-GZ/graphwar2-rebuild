@@ -9,12 +9,12 @@
 //! 那份 `.gd` 还是 `src/graphwar_replay_player.rs`（原版模块，1182 行）的**第二份实现**
 //! —— 连 `canonical()` 的字符串格式都是照抄的（`docs/133` §5 三端对拍）。
 //!
-//! 本轮把**驱动**搬进 Rust，理由不是"Rust 更好"，而是 `docs/06` §44 量到的一条真值：
+//! 本轮把**驱动**搬进 Rust，理由不是"Rust 更好"，而是 `docs/06-verification.md` (6-44) 量到的一条真值：
 //! **原版的事件泵只在 tick 那一圈里跑**（`pumps ≡ ticks`），**不是每帧一次**。
 //! 按帧写的驱动天然是错的（默认帧率下 **10.9% 的帧一个事件都不该派发**），
 //! 而"每帧一次"这个错**看不出来**：它只是让回放跑快一点、把 0-tick 帧也泵一遍。
 //!
-//! # 节奏真值（`docs/06` §44，5 次运行 / 12 856 个 tick，**观测**）
+//! # 节奏真值（`docs/06-verification.md` (6-44)，5 次运行 / 12 856 个 tick，**观测**）
 //!
 //! | 真值 | 数 | 出处 |
 //! |---|---|---|
@@ -127,7 +127,7 @@ pub struct PumpReport {
     pub batches_settled: usize,
 }
 
-/// 驱动器的累计计数（`docs/06` §44.3 的三条读数在我们这一侧的同名对应物）。
+/// 驱动器的累计计数（`docs/06-verification.md` (6-44.3) 的三条读数在我们这一侧的同名对应物）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DriverStats {
     /// 驱动过的**帧**数（`drive_frame` 被调用且正在播放）。
@@ -580,7 +580,7 @@ pub fn time_index(s: &str) -> i64 {
 // `GraphwarReplayScreenControl::process`（ELF vaddr **`0x3c6f40`**，8784 字节）+
 // `GraphwarReplayPlayer`，而**我方这个驱动不是它的等价物** —— 播放时钟/暂停语义历史上就是
 // 「自定模型」（`docs/00` §0.1b.2 的 D 档）。T12 已经把原版时钟的真值单独挖过一次
-// （`docs/06` §63，frida 真机读数 + 静态指令），那才是本模块该对的东西。
+// （`docs/06-verification.md` (6-63)，frida 真机读数 + 静态指令），那才是本模块该对的东西。
 //
 // 因此 20 条断言分两类：
 //
@@ -593,7 +593,7 @@ pub fn time_index(s: &str) -> i64 {
 // | | | `stops_at_last_tick_and_clears_playing`、`loads_and_starts_at_first_tick`、
 // | | | `pumps_equal_ticks_and_zero_tick_frames_pump_nothing` —— **期望值由我方模型给出** |
 // | `外部档位/表` | 9 | `period_gives_sixty_ticks_per_second`（真机观测 59.94–60.01 tick/s，
-// | | | `docs/06` §44）、`mode_index_matches_wire_enums`（`docs/07` 的线上枚举）、
+// | | | `docs/06-verification.md` (6-44)）、`mode_index_matches_wire_enums`（`docs/07` 的线上枚举）、
 // | | | `retired_gdscript_table_is_reproduced_value_by_value` /
 // | | | `unknown_strings_fall_back_like_the_retired_table`（`recovered-src` 里退役 `.gd` 的转录）、
 // | | | `dirty_flags_follow_the_old_gd_dispatch_table`、`canonical_matches_the_kernel_state_at_the_same_tick`、
@@ -601,7 +601,7 @@ pub fn time_index(s: &str) -> i64 {
 // | | | `delta_is_used_only_as_a_wall_clock_stand_in` —— 有外部出处，但**粒度是表/档位，不是时序行为** |
 //
 // ⇒ 一句话：**这 20 条只防「我方驱动退化」**。要判"回放播放时序与原版一致"，得回到
-// `docs/06` §63 的 frida 读数 / `0x3c6f40` 的指令级证据 —— 不是这张表。
+// `docs/06-verification.md` (6-63) 的 frida 读数 / `0x3c6f40` 的指令级证据 —— 不是这张表。
 
 #[cfg(test)]
 mod tests {

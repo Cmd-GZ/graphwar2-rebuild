@@ -2,7 +2,7 @@
 //! 接成 GDExtension 类 `GwColorManager`，让 `client/src/screens/play_screen.gd` 的
 //! 配色段（改前 `TEAM_COLORS` + `assign_colors()`，约 37 行）只留"把结果画到节点上"。
 //!
-//! # 为什么会有这一份（T58 / `docs/06` §90 的 C 档第 9 段）
+//! # 为什么会有这一份（T58 / `docs/06-verification.md` (6-90) 的 C 档第 9 段）
 //!
 //! 原版 `GraphwarColorManager::add_team_color`（x86 `0x464d10` / arm64 `0x49c244`，1052 字节）
 //! 已经**整函数逐位**复原在 [`crate::graphwar_color_manager`]（模块文档 §2/§3）：

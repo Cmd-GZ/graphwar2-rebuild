@@ -185,7 +185,7 @@ fn numeric_format_difference_is_classified_separately() {
     assert!(d2.iter().all(|f| !matches!(f.class, gw2_rebuild::_scaffold::replaydiff::DiffClass::NumericFormat)));
 }
 
-/// 字段顺序也要算差异（`docs/06` §17.1 的第三条）。
+/// 字段顺序也要算差异（`docs/06-verification.md` (6-17.1) 的第三条）。
 #[test]
 fn field_order_difference_is_reported() {
     let policy = Policy::default();

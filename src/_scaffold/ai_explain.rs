@@ -165,7 +165,7 @@ impl Score {
 /// 命中一个实体算"自己人"还是"敌人" —— **转发**模块侧的唯一一份
 /// （[`crate::graphwar_function_evolutionator::is_friendly`]）。
 ///
-/// 收口理由（`docs/06` §128.6）：这条规则原来在两边各写一份（这里一份、评分核心实现一份），
+/// 收口理由（`docs/06-verification.md` (6-128.6)）：这条规则原来在两边各写一份（这里一份、评分核心实现一份），
 /// 2026-11-27 的 unicorn 对拍证明两边的判据**语义一致**，于是留一处。
 /// 触发它的地址是 `0x51ae21`–`0x51ae4a`（`dec`/`inc` 两支见
 /// `graphwar_function_evolutionator::is_friendly` 的注释）。
@@ -177,7 +177,7 @@ pub use crate::graphwar_function_evolutionator::is_friendly;
 /// [`graphwar_function_evolutionator::score_from_terms`]（唯一一份实现，
 /// `fixtures/score_truth_synth.tsv` 的 22 条合成结果项逐位对拍过）。
 /// 本函数保留的是**实体 → 结果项**的映射（`Entity::is_target` 决定它进命中数还是只进距离项），
-/// 那不是公式而是模型选择（`docs/06` §128.4：模型本身仍是未决项）。
+/// 那不是公式而是模型选择（`docs/06-verification.md` (6-128.4)：模型本身仍是未决项）。
 pub fn evaluate(tokens: &[Token], sit: &Situation, step: f64) -> Score {
     let v = tokens.len();
     if tokens.is_empty() {
@@ -436,7 +436,7 @@ pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
             for _ in 1..per_slot {
                 // ⚠️ 真二进制是三路选择（变异 / 重生 / 交叉）且交叉后不再变异（`0x4ee42a`、
                 // `0x4ee449`、`0x4ee463`、`0x4ee5c9`→`0x4ee61d`），但那段数据流本轮没读通
-                // ⇒ 这里仍用旧的两路（`docs/06` §77.4 已登记）。
+                // ⇒ 这里仍用旧的两路（`docs/06-verification.md` (6-77.4) 已登记）。
                 let origin = if parent_tokens.len() < 20 {
                     Origin::FactoryRebirth
                 } else {

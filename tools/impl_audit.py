@@ -793,7 +793,7 @@ def write_outputs(rows, rows_all, idx):
     A("     · 0x4ebbe0 必须 keep  → " + _ctl(rows, "0x4ebbe0", "keep"))
     A("     · 0x476730 预注册写「必须 move」→ " + _ctl(rows, "0x476730", "move")
       + "  ⚠ **预注册被证伪**：T132 §3.2 把它当「挂错到 impl EntityDrawer」，"
-        "实为**没实现**（落点是验收用生产者 fn 的注释）。以 MANUAL 为准，并把这条纠正写进 docs/06 §180")
+        "实为**没实现**（落点是验收用生产者 fn 的注释）。以 MANUAL 为准，并把这条纠正写进 docs/06-verification.md (6-180)")
     A("     · 必须有 ≥1 条 link=mention-only → " +
       (f"✓ {sum(1 for r in rows if r['link']=='mention-only')} 条" if any(
           r['link'] == 'mention-only' for r in rows) else "✗ 没有"))

@@ -25,7 +25,7 @@ extends GwScreen
 
 ## 观测：端口号每个进程不同（`docs/92` §4.5 `GameIpLabel = 198.18.0.1:36071`）。
 ## 本项目没有网络层 ⇒ 那个 Label 的内容仍是**明写的占位**（原版 `.tscn` 里它是空 Label，
-## 运行时由 Rust 侧填；我方没有对局监听地址可填，见 docs/06 §75）。
+## 运行时由 Rust 侧填；我方没有对局监听地址可填，见 docs/06-verification.md (6-75)）。
 const PLACEHOLDER_IP := "127.0.0.1:0 (no network layer)"
 
 func _ready() -> void:
@@ -42,7 +42,7 @@ func _ready() -> void:
 ## **Rust 类 `GraphwarSetupControl`** 之下（`.tscn` 里 `type="GraphwarSetupControl"`，
 ## 就是我方已复原的 GDExtension 类），字号/宽度全部由 `.tscn` 里挂的原版脚本自己算
 ## （`RoomName.gd` / `LanLobbyTitle.gd` / `LobbyButtonContainer.gd` / `ExitButtonContainer.gd`
-## 一律 **宽/30**）。我方 `build()` 只做两件事：取句柄、接信号（docs/06 §92）。
+## 一律 **宽/30**）。我方 `build()` 只做两件事：取句柄、接信号（docs/06-verification.md (6-92)）。
 const ROOT := "GraphwarSetupControl/MarginContainer/VBoxContainer"
 
 ## 两处**我方钉住**的最小尺寸（不是原版 `.tscn` 里的值，来源与理由见 `_pin_min_sizes`）。
@@ -183,7 +183,7 @@ func _refresh_players() -> void:
 		index += 1
 	# **不做成 `disabled`**：原版没有对手时 `Start` 仍然是**正常态**大按钮（深绿底 + 白字），
 	# 点下去**静默无操作**（`docs/22` §5.1）。我们以前把 `can_start()` 直接接到 `disabled`，
-	# 于是真帧上是"灰字 + 深灰底"的 disabled 外观（`docs/06` §69.4 第 5 条）。
+	# 于是真帧上是"灰字 + 深灰底"的 disabled 外观（`docs/06-verification.md` (6-69.4) 第 5 条）。
 	# 静默/提示那一半在 `_start_game()` 里（`app.gd`），本屏只管外观。
 	_start_button.disabled = false
 	_start_button.tooltip_text = ("开始对局（start_game）。原版不加 Bot 直接 Start 会静默无操作"
@@ -196,7 +196,7 @@ func _refresh_players() -> void:
 ## 最终大小取决于运行时行高（行高 = 名字 Label 在 宽/40 = 48 px 下的最小高度 **67**，
 ## 四个 AspectRatioContainer 的 `stretch_mode = 1` = 高度控宽度 ⇒ 按钮全是 **67×67**）。
 ##
-## 真帧逐元素（`docs/06` §75，1920×1160，team1 那一半 0..950）：
+## 真帧逐元素（`docs/06-verification.md` (6-75)，1920×1160，team1 那一半 0..950）：
 ##
 ##   | 元素 | 真帧 x | 大小 | `.tscn` 里的节点 |
 ##   |---|---|---|---|
@@ -213,7 +213,7 @@ func _refresh_players() -> void:
 ##   | 右侧留白 | 939..950 | 11 | `MarginContainer5`（ratio 0.05）|
 ##
 ## 我们以前把四个键做成 28–30 px 的"裸图标"（没有 67×67 的底板）、段位图标是个空
-## `TextureRect`、士兵图标 18 px、名字左对齐紧贴 X 键 —— 这就是 `docs/06` §69.4 写的
+## `TextureRect`、士兵图标 18 px、名字左对齐紧贴 X 键 —— 这就是 `docs/06-verification.md` (6-69.4) 写的
 ## "原版 `X 0 CG [+] 🍈🍈 [−] [→]` vs 我方 `X user [小+] 🍈 [小−] [小→]`"。
 const ROW_LEAD := 8.0             # + HBox 的 4 px 间隔 = 真帧 12
 const ROW_GAP_AFTER_X := 9.0

@@ -90,7 +90,7 @@ func apply_font_scale() -> void:
 ##    这时 `resource_path` 是 `res://<Name>.gd` ⇒ `GwViews.owns()` **认不出来**，
 ##    于是本类那套 `maxi(10, 宽/N)` 会把原版脚本刚算好的字号覆盖掉。
 ##
-##    本轮实测（`docs/06` §92.4）：`join_level_pop_up` 装上原版 `.tscn` 后，Cancel/Start 的
+##    本轮实测（`docs/06-verification.md` (6-92.4)）：`join_level_pop_up` 装上原版 `.tscn` 后，Cancel/Start 的
 ##    字号被本类从原版 `IpPopUpMargin.gd` 算的 宽/40 **改回** 宽/30 ⇒ 按钮宽 194→257、
 ##    218→289 px（真帧值 194/218）。所以别名形态必须一起认。
 func _is_view_owned(node: Node) -> bool:

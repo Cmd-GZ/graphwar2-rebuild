@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""heavy2_rest_truth.py —— T115 留下的 6 段（S7/S9/S10/S11/S12/S13）里**能值级对拍**的部分（T129，`docs/06` §176）。
+"""heavy2_rest_truth.py —— T115 留下的 6 段（S7/S9/S10/S11/S12/S13）里**能值级对拍**的部分（T129，`docs/06-verification.md` (6-176)）。
 
 ## 为什么新写一个而不是扩 `heavy2_seg_truth.py`
 
@@ -48,7 +48,7 @@ OUT = os.path.join(MAIN, "fixtures", "f3_heavy2_rest_truth.tsv")
 sys.path.insert(0, HERE)
 
 # ---------------------------------------------------------------------------
-# 段/函数的地址与入出参契约（**逐条从指令流读出**，写在 docs/06 §176 的表里）
+# 段/函数的地址与入出参契约（**逐条从指令流读出**，写在 docs/06-verification.md (6-176) 的表里）
 # ---------------------------------------------------------------------------
 SIP_INLINE_START = 0x3C4474      # D 相内联 hash 的入口（`mov [rsp+0xf8],ecx` 那一条）
 SIP_INLINE_STOP = 0x3C3FB0       # hash 算完跳回探测头 ⇒ 在此停，读 rsi
@@ -263,7 +263,7 @@ def hb_tables():
     """造 hashbrown 表：(name, mask, ctrl, buckets, probes)。
 
     `probes` = [(hash64, key, 期望形态说明)]。ctrl 语义：0xFF = EMPTY、0x80 = DELETED、
-    其余 = 该槽的 h2（本函数只把 0xFF 当"停"的记号，见 `docs/06` §176 的负结论）。
+    其余 = 该槽的 h2（本函数只把 0xFF 当"停"的记号，见 `docs/06-verification.md` (6-176) 的负结论）。
     """
     out = []
     # T1：单组（mask=15）。槽 3、7 有元素，其余 EMPTY。
@@ -345,7 +345,7 @@ def collect():
 HEADER = """# f3_heavy2_rest_truth.tsv —— T129 的 6 段里**能值级对拍**的部分（**不要手改**，重跑 tools/heavy2_rest_truth.py）
 # 真值来源：Linux x86-64 libgraphwarrust.so 的**真机器码**在 unicorn 下执行
 # 执行体 = tools/crossarch_emu.py::X86 -> analysis/gwemu.py（与 docs/06 那批「逐位」同一个）
-# target / 入出参契约（逐条从指令流读出，见 docs/06 §176 的表）：
+# target / 入出参契约（逐条从指令流读出，见 docs/06-verification.md (6-176) 的表）：
 #   SIP13_INLINE  start 0x3c446c stop 0x3c3fb0   in1=k0 in2=k1 in3=u32   out1=rsi(64 位 hash)
 #   SIP13_CALL    call  0x47dec0                 in1=k0 in2=k1 in3=u32   out1=rax
 #   HB_PROBE_S12  0x3c4940（命中→0x3c4a2e / 未命中→0x3c4a10）

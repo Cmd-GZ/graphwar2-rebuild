@@ -25,7 +25,7 @@ signal sfx_played(sound: String, slot: String)
 var BASE_SCREENS: Array = GwRootNode.base_screen_names()
 
 ## 8 个"弹窗"：叠加在基础界面之上。
-## ⚠️ 与原版 15 槽屏表**两处对不上**（T67 发现，`docs/06` §118.6，本轮不改）：
+## ⚠️ 与原版 15 槽屏表**两处对不上**（T67 发现，`docs/06-verification.md` (6-118.6)，本轮不改）：
 ## ① 原版是 `ConfirmPlay`(0x1bdb0d,11 B) + `ExitPopUp`(0x1bdb18,9 B) **两个相邻槽**
 ## （合起来 = `"ConfirmPlayExitPopUp"` 20 B = `0x3b3783` 的长度立即数 `0x14`），我方当一个屏；
 ## ② `ChatPopUp` 原版 15 槽里没有（全库也没有对应 `.rodata` 名字）—— 我方自造。
@@ -167,7 +167,7 @@ func show_screen(screen_name: String) -> bool:
 			# 它们只在 `ads_slot = true` 时出现（自检覆盖），真机路径恒为空。
 			call_deferred(String(item["deferred"]))
 	current_screen = screen_name
-	# 换基础界面时把弹窗全关掉。⚠️ **模型分叉**（T67 发现，`docs/06` §118.6）：原版是
+	# 换基础界面时把弹窗全关掉。⚠️ **模型分叉**（T67 发现，`docs/06-verification.md` (6-118.6)）：原版是
 	# **单可见**（弹窗也走 `0x3af850` ⇒ 显示弹窗会把基础屏置不可见），我方是叠层。
 	# 像素上目前等价（弹窗面板不透明），但节点 visible 不同；本轮不改，登记为下一步。
 	for p in open_popups.duplicate():
@@ -249,7 +249,7 @@ func command(cmd: String) -> void:
 	if cmd.begins_with(GwCommands.LEVEL_PREFIX):
 		# 关卡号解析在 Rust（原版 `0x417ef0` 的 `rsplit('_')` + 严格 `parse::<u32>()`）。
 		# 改前这里用 `int(substr)`: 宽容 —— `"level_x"` 会静默选中第 0 关；真值是**解析失败**
-		# （原版在 `get_current_level` 里直接 `unwrap` ⇒ 会 panic）。见 docs/06 §118.4。
+		# （原版在 `get_current_level` 里直接 `unwrap` ⇒ 会 panic）。见 docs/06-verification.md (6-118.4)。
 		var n := GwCampaignControl.parse_level_key(cmd)
 		if n < 0:
 			push_error("[gw2] 关卡命令键解析失败：%s" % cmd)
@@ -598,7 +598,7 @@ func _on_net_disconnected(reason: String) -> void:
 		# **断线**这条路：原版 `GraphwarRootNode::process` 只做 `GraphwarGameClient::disconnect()` +
 		# 写 `DisconnectedLabel` + 显示 `DisconnectedPopUp`，**不重算版式**；但它带来的两个可见
 		# 后果必须复现 —— 平面绘制闸门关掉（棋盘 3 px 黑框不再画）+ 顶栏 ∨ 保持原判据
-		# （`docs/06` §161.3）。所以先通知播放屏，再走我方自己的收摊（`end_match()`）。
+		# （`docs/06-verification.md` (6-161.3)）。所以先通知播放屏，再走我方自己的收摊（`end_match()`）。
 		if play != null and play.has_method("on_net_disconnected"):
 			play.call("on_net_disconnected")
 		if play != null and play.has_method("end_match"):
@@ -608,11 +608,11 @@ func _on_net_disconnected(reason: String) -> void:
 ## 服务端发 `GameStateInfo{game_state:"EndingGame"}`：**正常结束**，不是断线
 ## （`src/graphwar_game_server.rs` 在它之后才关连接）。所以这条路上**不**走
 ## `_on_net_disconnected()`（那条路会弹 `DisconnectedPopUp` 并 `end_match()` 拆掉战场，
-## 而原版这一屏底下那一屏是**留着**的：面板不压暗背景、`docs/06` §68.4 面板外只差 0.67 %）。
+## 而原版这一屏底下那一屏是**留着**的：面板不压暗背景、`docs/06-verification.md` (6-68.4) 面板外只差 0.67 %）。
 ##
-## 三件事，顺序有讲究（`docs/06` §77）：
+## 三件事，顺序有讲究（`docs/06-verification.md` (6-77)）：
 ## ① **先**算胜负写进 `last_result`（`EndGamePopUp.on_enter()` 读它）；
-## ② 打开结算框 —— 原版收到收场三条之后画的就是它（真机真帧，`docs/06` §68.4）；
+## ② 打开结算框 —— 原版收到收场三条之后画的就是它（真机真帧，`docs/06-verification.md` (6-68.4)）；
 ## ③ 音效（胜/负各一）；**不**动战场、**不**关连接（会话自己会在正常结束后忽略对端关闭，
 ##    `GwNet._on_session_closed()`）。
 func _on_net_ended(reason: String) -> void:
@@ -873,7 +873,7 @@ func report_match_result(human_won: bool, team_won: int) -> void:
 
 ## 结算框里的展示数据（EndGamePopUp 读它）。
 ##
-## 2026-11-26（`docs/06` §77）：多了三项，都是**联机收场**要用、而以前只能靠界面自己猜的：
+## 2026-11-26（`docs/06-verification.md` (6-77)）：多了三项，都是**联机收场**要用、而以前只能靠界面自己猜的：
 ## `winner_byte`（内核那张四行表的结果，`2` = 没人赢 ⇒ 文案 `Tie!`）、`human_team`
 ## （`online_result()` 已经从 `PlayerInfo` 查过，别再按"第一个非 Bot"重猜）、
 ## `winners`（胜利者展示位，一个士兵一格；三层贴图给**资产相对路径**）。
@@ -901,7 +901,7 @@ func match_summary() -> Dictionary:
 	}
 
 ## 结算框的"胜利者展示位"：**一个士兵一格**（原版真帧：Team1 只有玩家 229 一具士兵
-## ⇒ 1 个格子；`docs/06` §68.4 的合并墨迹 376×281）。每格三层贴图：
+## ⇒ 1 个格子；`docs/06-verification.md` (6-68.4) 的合并墨迹 376×281）。每格三层贴图：
 ##
 ## | 层 | 联机（线上外观事件） | 本地/战役（玩家档案下标） | 缺省 |
 ## |---|---|---|---|
@@ -910,7 +910,7 @@ func match_summary() -> Dictionary:
 ## | `HatIcon` | `HatGraphicsInfo` → `res://hats/<名>.svg` | `p.hat` 下标 | `hats/soldier_helmet` |
 ##
 ## ⚠️ **"一格 = 一个士兵"是推断**：本样本里"Team1 的玩家数（1）"与"其士兵数（1）"相等，
-## 真帧分不开这两种口径（`docs/06` §77 遗留）。
+## 真帧分不开这两种口径（`docs/06-verification.md` (6-77) 遗留）。
 func _victory_winners(team: int) -> Array:
 	if team < 0:
 		return []

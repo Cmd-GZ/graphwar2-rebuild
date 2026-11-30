@@ -45,6 +45,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOC16 = ROOT / "docs/16-client.md"
+DOC06 = ROOT / "docs/06-verification.md"
 
 SCAN_SUFFIXES = {".md", ".rs", ".gd", ".py", ".tsv"}
 SKIP_DIR_NAMES = {
@@ -61,13 +62,17 @@ MOVED_TO_ARCHIVE: dict[str, Path] = {}      # 空表：archive 已于 2026-11-30
 MOVED_RANGE: dict[str, range] = {}          # （口径保留，见 docstring ③）
 
 # --- 文档标记：同一行里决定 §NN 归属 -------------------------------------------------
-# (正则, 归属)。'16' = docs/16；'SELF' = 该文件自身；'OTHER' = 别的文档。
+# (正则, 归属)。'16' = docs/16；'06' = docs/06；'SELF' = 该文件自身；'OTHER' = 别的文档。
 MARKERS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"docs/16-client\.md"), "16"),
     (re.compile(r"docs/16(?![-\w])"), "16"),
     (re.compile(r"(?<![\w/-])16-client\.md"), "16"),
     (re.compile(r"`16`"), "16"),
-    (re.compile(r"本文件|本文|本节"), "SELF"),
+    (re.compile(r"docs/06-verification\.md"), "06"),
+    (re.compile(r"docs/06(?![-\w])"), "06"),
+    (re.compile(r"(?<![\w/-])06-verification\.md"), "06"),
+    (re.compile(r"`06`"), "06"),
+    (re.compile(r"本文件|本文|本节|本篇"), "SELF"),
     (re.compile(r"docs/[0-9A-Za-z_\-]+\.md"), "OTHER"),
     (re.compile(r"docs/\d+(?![0-9A-Za-z\-])"), "OTHER"),
     (re.compile(r"AGENTS\.md"), "OTHER"),
@@ -185,14 +190,14 @@ def rel(p: Path) -> str:
 
 
 def markers(line: str) -> list[tuple[int, int, str]]:
-    """一行里所有文档标记：(起点, 终点, 归属)。重叠时 '16'/'SELF' 优先于 'OTHER'。"""
+    """一行里所有文档标记：(起点, 终点, 归属)。重叠时 '16'/'06'/'SELF' 优先于 'OTHER'。"""
     ents: dict[int, tuple[int, str]] = {}
     for rx, kind in MARKERS:
         for m in rx.finditer(line):
             cur = ents.get(m.start())
             if cur is None:
                 ents[m.start()] = (m.end(), kind)
-            elif cur[1] == "OTHER" and kind in ("16", "SELF"):
+            elif cur[1] == "OTHER" and kind in ("16", "06", "SELF"):
                 ents[m.start()] = (m.end(), kind)
     return sorted((s, e, k) for s, (e, k) in ents.items())
 
@@ -210,10 +215,11 @@ def iter_files() -> list[Path]:
     return out
 
 
-def check_headings() -> list[str]:
+def check_headings_for(doc_path: Path) -> list[str]:
     """① 顶层编号连续 + 子标题首段与所属小节一致。"""
     errs: list[str] = []
-    lines = DOC16.read_text(encoding="utf-8").splitlines()
+    doc_rel = rel(doc_path)
+    lines = doc_path.read_text(encoding="utf-8").splitlines()
     sec_nums: list[int] = []
     sec_line: dict[int, int] = {}
     cur_sec: int | None = None
@@ -226,46 +232,54 @@ def check_headings() -> list[str]:
         parts = num.split(".")
         if level == 2:
             if len(parts) != 1:
-                errs.append(f"docs/16-client.md:{ln}: 顶层标题带子号 `{num}`")
+                errs.append(f"{doc_rel}:{ln}: 顶层标题带子号 `{num}`")
                 continue
             if cur_sec is not None and int(num) != cur_sec + 1:
                 errs.append(
-                    f"docs/16-client.md:{ln}: `## {num}.` 前面是 `## {cur_sec}.` —— 不连续"
+                    f"{doc_rel}:{ln}: `## {num}.` 前面是 `## {cur_sec}.` —— 不连续"
                 )
             if int(num) in sec_line:
                 errs.append(
-                    f"docs/16-client.md:{ln}: `## {num}.` 重复（首次在第 {sec_line[int(num)]} 行）"
+                    f"{doc_rel}:{ln}: `## {num}.` 重复（首次在第 {sec_line[int(num)]} 行）"
                 )
             sec_line.setdefault(int(num), ln)
             sec_nums.append(int(num))
             cur_sec, cur_sub = int(num), None
         else:
             if cur_sec is None:
-                errs.append(f"docs/16-client.md:{ln}: `{num}` 出现在第一个 `## ` 之前")
+                errs.append(f"{doc_rel}:{ln}: `{num}` 出现在第一个 `## ` 之前")
                 continue
             if int(parts[0]) != cur_sec:
                 errs.append(
-                    f"docs/16-client.md:{ln}: `{'#' * level} {num}` 的首段 {parts[0]} "
+                    f"{doc_rel}:{ln}: `{'#' * level} {num}` 的首段 {parts[0]} "
                     f"≠ 所属小节 {cur_sec}（上层的标题号没跟着改）"
                 )
             if level == 3:
                 cur_sub = num
             elif cur_sub and ".".join(parts[:2]) != cur_sub:
                 errs.append(
-                    f"docs/16-client.md:{ln}: `#### {num}` 的前两段 ≠ 所属子节 `{cur_sub}`"
+                    f"{doc_rel}:{ln}: `#### {num}` 的前两段 ≠ 所属子节 `{cur_sub}`"
                 )
     if not errs and sec_nums != list(range(1, len(sec_nums) + 1)):
-        errs.append(f"docs/16-client.md: 顶层编号不是 1..{len(sec_nums)}：{sec_nums}")
+        errs.append(f"{doc_rel}: 顶层编号不是 1..{len(sec_nums)}：{sec_nums}")
     return errs
 
 
-def load_headings() -> set[str]:
+def check_headings() -> list[str]:
+    return check_headings_for(DOC16)
+
+
+def load_headings_for(doc_path: Path) -> set[str]:
     heads = set()
-    for line in DOC16.read_text(encoding="utf-8").splitlines():
+    for line in doc_path.read_text(encoding="utf-8").splitlines():
         m = HEAD_RE.match(line)
         if m:
             heads.add(m.group(2))
     return heads
+
+
+def load_headings() -> set[str]:
+    return load_headings_for(DOC16)
 
 
 def load_moved_headings() -> dict[str, set[str]]:
@@ -370,6 +384,55 @@ def check_refs(verbose: bool) -> tuple[list[str], list[str]]:
     return errs, notes
 
 
+def check_refs_06() -> tuple[list[str], list[str]]:
+    """④ 全仓指向 docs/06 的 §引用无死链（跳过 fixtures/ 历史只读快照）。"""
+    heads = load_headings_for(DOC06)
+    errs: list[str] = []
+    notes: list[str] = []
+    dead_by_file: dict[str, list[tuple[int, str]]] = {}
+    total = resolved = skipped_fixtures = 0
+
+    for p in iter_files():
+        path = rel(p)
+        if path.startswith("fixtures/"):
+            # fixtures/ 中保留历史轮次审计 TSV/MD 快照（旧节号映射见 fixtures/evidence_index.tsv）
+            skipped_fixtures += 1
+            continue
+        try:
+            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as exc:  # pragma: no cover
+            errs.append(f"{path}: 读不了（{exc}）")
+            continue
+        for ln, line in enumerate(lines, 1):
+            if "§" not in line:
+                continue
+            ms = markers(line)
+            for m in REF_RE.finditer(line):
+                prev = [t for t in ms if t[0] < m.start()]
+                if path == "docs/06-verification.md":
+                    owned = (not prev) or prev[-1][2] in ("06", "SELF")
+                else:
+                    owned = bool(prev) and prev[-1][2] == "06"
+                if not owned:
+                    continue
+                total += 1
+                ref = "§" + m.group(1)
+                if ref[1:] in heads:
+                    resolved += 1
+                else:
+                    dead_by_file.setdefault(path, []).append((ln, ref))
+
+    for path, items in dead_by_file.items():
+        for ln, ref in items:
+            errs.append(f"{path}:{ln}: docs/06 `{ref}` 找不到对应小节（死链）")
+
+    notes.append(
+        f"④ 指向 docs/06 的 §引用：共 {total} 条，解析成功 {resolved} 条，"
+        f"死链 {sum(len(v) for v in dead_by_file.values())} 条（跳过 fixtures/ 历史快照 {skipped_fixtures} 个文件）"
+    )
+    return errs, notes
+
+
 def main(argv: list[str]) -> int:
     verbose = "-v" in argv or "--verbose" in argv
     print(f"仓库根：{ROOT}")
@@ -395,7 +458,26 @@ def main(argv: list[str]) -> int:
     if not errs2:
         print("   ✓ 无死链（白名单条目逐条有理由）")
 
-    bad = len(errs1) + len(errs2)
+    print("③ docs/06-verification.md 的小节编号")
+    errs3 = check_headings_for(DOC06)
+    if errs3:
+        for e in errs3:
+            print("   ✗", e)
+    else:
+        nums06 = [int(m.group(2)) for m in
+                  (HEAD_RE.match(l) for l in DOC06.read_text(encoding="utf-8").splitlines()) if m and len(m.group(1)) == 2]
+        print(f"   ✓ `## NN.` 连续无重复无空洞：1..{len(nums06)}（{len(nums06)} 节）")
+
+    print("④ 全仓指向 docs/06 的 §引用")
+    errs4, notes4 = check_refs_06()
+    for n in notes4:
+        print("   " + n)
+    for e in errs4:
+        print("   ✗", e)
+    if not errs4:
+        print("   ✓ 无死链")
+
+    bad = len(errs1) + len(errs2) + len(errs3) + len(errs4)
     print()
     print("结论：" + ("通过（退出码 0）" if bad == 0 else f"失败（{bad} 项）"))
     return 0 if bad == 0 else 1

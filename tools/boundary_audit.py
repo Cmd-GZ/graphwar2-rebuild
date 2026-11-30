@@ -46,7 +46,7 @@
   × 本 Linux 二进制，落地键是 `(file,line,col)` 双向唯一）。**这是真名字**，`name_src=v2*`。
   同址多名（大函数把小函数内联掉，小函数的名字仍然合法地指向同一个地址）已由
   `three_way_match.py::assign_roles` 裁决：**一个地址只有一条 `role=outer` 行**当身份，
-  其余降为 `inline-alias` 写在该行的 `inline_alias` 列（判据与正对照见 `docs/06` §137）。
+  其余降为 `inline-alias` 写在该行的 `inline_alias` 列（判据与正对照见 `docs/06-verification.md` (6-137)）。
   本脚本**只认 outer**；同一地址出现两条 outer 直接 `SystemExit`。
 * `fixtures/hybrid_names.tsv` —— 结构指纹/顺序轴**预测**的候选名，`name_src=hyb:*`
   （高置信/推断/歧义/未知 四档）。候选名可用于阅读定位，**不能当结论**。
@@ -58,7 +58,7 @@
 **`panic::Location`** —— 两个独立来源。8 个函数两边不一致（内联/外联边界），
 在 `basis` 里标 `名字模块≠主文件(名字=…)`；这是**线索**不是判据（已知一例 `0x4500c0`：
 符号说 `graphwar_server_connection_handler::new`，Location 说 `graphwar_game_server.rs`，
-`docs/06` §65 已按 Location 结案）。
+`docs/06-verification.md` (6-65) 已按 Location 结案）。
 
 ## 用法
 
@@ -96,7 +96,7 @@ TOOL_VERSION = "1"
 # 正对照：解析器必须落 math_function.rs（`AGENTS.md`「间接调用与函数归属」第 2 条）
 CONTROL_MUST_LAND = [(0x4ED670, "math_function.rs")]
 
-# 已知的、必须能复现的三条 LevelRules 证据（`docs/02` §17.4 / `docs/06` §59.2）
+# 已知的、必须能复现的三条 LevelRules 证据（`docs/02` §17.4 / `docs/06-verification.md` (6-59.2)）
 LEVELRULES_ANCHORS = [
     (0x473520, "graphwar_game_state_manager.rs", 5,  "get_alive_teams"),
     (0x4759F0, "graphwar_game_state_manager.rs", 12, "queue_end_turn_trigger::{{closure}}"),
@@ -125,7 +125,7 @@ def load_names():
 
     优先级：name_to_addr_v2（三向真名）> hybrid_names（候选）。
 
-    **同址多名**（`docs/06` §137）：v2 夹具里 `role=outer` 才是该地址的源码级身份，
+    **同址多名**（`docs/06-verification.md` (6-137)）：v2 夹具里 `role=outer` 才是该地址的源码级身份，
     `role=inline-alias` 是**被内联掉**的同址别名 —— 旧实现（本函数 2026-11-27 之前）是
     「文件序最后一行赢」，没有任何判据，实测挑错 7 处（`0x4500c0` 挑到 `...::new`，
     真值是 `game_server_thread`；`0x499740` 挑到 `setup_level_13`，真值是 `setup_level` …）。
@@ -276,7 +276,7 @@ def build_rows(votes, names, aliases=None):
                 basis += "；名字模块≠主文件(名字=%s)" % nm_mod
         al = (aliases or {}).get(addr) or []
         if al:
-            # 同址多名已裁决（docs/06 §137）：本行名字是 outer，其余是 inline-alias
+            # 同址多名已裁决（docs/06-verification.md (6-137)）：本行名字是 outer，其余是 inline-alias
             basis += "；同址裁决：降 %d 条内联别名(%s)" % (
                 len(al), "; ".join(a.split("(")[0] for a in al))
         hit = 100.0 * len(bymod[main]) / total if total else 0.0
@@ -363,7 +363,7 @@ def build():
         "boundary_audit: 0x4eb9d0 出现在 527 里了 —— 文件头口径 1 的前提已变，需要复核"
     control_bits.append("0x4eb9d0 不在 527（Ghidra 切分，见文件头口径 1）✓")
 
-    # ---- 自校验 3：LevelRules 三条证据必须复现（docs/02 §17.4 / docs/06 §59.2） ----
+    # ---- 自校验 3：LevelRules 三条证据必须复现（docs/02 §17.4 / docs/06-verification.md (6-59.2)） ----
     for addr, want, want_anchors, label in LEVELRULES_ANCHORS:
         got = per_func.get(addr)
         assert got == "src/" + want, \
@@ -373,7 +373,7 @@ def build():
             "boundary_audit: %s(0x%x) 锚点数 %s != %d" % (
                 label, addr, row["loc_main_anchors"], want_anchors)
 
-    # ---- 自校验 4：同址多名已裁决（docs/06 §137）----
+    # ---- 自校验 4：同址多名已裁决（docs/06-verification.md (6-137)）----
     # `load_names()` 已经保证「一个地址只有一条 outer」；这里只报裁决规模，并把数字写进表头。
     n_alias_addr = len(aliases)
     n_alias = sum(len(v) for v in aliases.values())

@@ -36,7 +36,7 @@ frida 真机样本；真实抓包字节；真机真帧坐标。 |
 ## 这条判法可能漏什么（照实写）
 
 * **锚定 ≠ 正确**：注里有地址但抄错了，本判法照样记 `G-binary`。本审计抽核了 `tests/` 的
-  全部 70 个二进制 + `src/` 的 10 个高密度文件（见 `docs/06` §85 正对照），但不能保证 100%。
+  全部 70 个二进制 + `src/` 的 10 个高密度文件（见 `docs/06-verification.md` (6-85) 正对照），但不能保证 100%。
 * **镜像公式未必带地址**：§58 的 `update_sprite` 就是镜像（`((k/60)*unit)`）而周边常量都带地址 ⇒
   纯自动锚定率会被带偏；这一条靠人工表纠正（`entity_drawer` 里那 1 条）。
 * **`#[path]` 混编**：测试写在 `src/a.rs` 却编进 `tests/b.rs`，按模块路径归到 `src/a.rs` —— 这是
@@ -102,14 +102,14 @@ fx("boundary_audit.tsv", "expect", "G-binary",
 fx("ai_gen_parity.tsv", "expect", "G-binary",
    "tools/ai_gen_parity.py：注入 ChaCha key 后真二进制生成的 token 流（src/graphwar_function_evolutionator.rs:1592 读它）")
 fx("ai_src_fix_plan.txt", "expect", "G-binary",
-   "8 条差异台账，每条带反汇编地址（docs/06 §78）；src/graphwar_function_evolutionator.rs:618 引用")
+   "8 条差异台账，每条带反汇编地址（docs/06-verification.md (6-78)）；src/graphwar_function_evolutionator.rs:618 引用")
 fx("levelgen_draws.txt", "expect", "G-binary",
    "文件头『真实抓包：某次运行的随机流前 120 个 64 位值』；src/graphwar_level_generator.rs:367 读它")
 fx("levelgen_obstacles.txt", "expect", "G-binary",
    "同一抓包批次的障碍生成结果（docs/11 §275/332）；src/graphwar_level_generator.rs:376 读它")
 fx("ticks.tsv", "expect", "G-binary", "文件头『真实抓包：TickReply 的时间戳与 current_tick』（docs/14-turn.md:29）")
 fx("net_event_handlers.tsv", "expect", "G-binary",
-   "台账：12 条缺处理器事件，『原版收到它之后做什么』列带证据出处（docs/06 §67）")
+   "台账：12 条缺处理器事件，『原版收到它之后做什么』列带证据出处（docs/06-verification.md (6-67)）")
 fx("guardrails.json", "expect", "S-self",
    "三轴基线 647/647/637 是**我方实现**在 403 份语料上的输出（tools/bit_exact_attrib.py --check-baseline）；"
    "语料指纹（corpus 的 403 条 sha256）才是 G-corpus。tests/fire_batch_driver.rs 读它")
@@ -168,10 +168,10 @@ for n, why in [
     ("unknowns_mask.tsv", "掩膜生命周期扫描"),
     ("unknowns_rank.tsv", "rank 段位/字段数取证"),
     ("audio_event_map.tsv", "真机 audio 句柄↔事件映射（tools/frida_audio_map.py + audio_replay_align.py）"),
-    ("replay_clock_observations.tsv", "frida 真机读数（回放时钟，docs/06 §63）"),
+    ("replay_clock_observations.tsv", "frida 真机读数（回放时钟，docs/06-verification.md (6-63)）"),
     ("effectinfo_posy_sample.jsonl",
      "tools/posy_batches.py：真解析器 0x4ed670 + 真采样器 0x3c2530 跑出来的末点 vs 回放报文 pos_*"),
-    ("nan_batches.tsv", "tools/nan_batches.py：真二进制 / 我方 / 回放 三方逐发对照（docs/06 §38）"),
+    ("nan_batches.tsv", "tools/nan_batches.py：真二进制 / 我方 / 回放 三方逐发对照（docs/06-verification.md (6-38)）"),
     ("lan_ai_triple_sample.jsonl", "frida 真机样本（LAN+AI 三连，tools/lan_ai_triple.py）"),
     ("obstacle_destroy_pairs.jsonl", "回放语料里的障碍破坏对（tools/obstacle_room_extract.py）"),
     ("ai_behaviour_runs.tsv", "25 s 预算实测（真二进制侧跑，tools/ai_budget_probe.py）"),
@@ -191,9 +191,9 @@ for n, why in [
     fx(n, kind, "G-binary", why)
 
 for n, why in [
-    ("frida_array_divergence_sample.jsonl", "frida 挂真游戏抓的采样器两装配点数组（docs/06 §30.1）"),
+    ("frida_array_divergence_sample.jsonl", "frida 挂真游戏抓的采样器两装配点数组（docs/06-verification.md (6-30.1)）"),
     ("frida_endx_sample.jsonl", "frida 真机样本（end_x/pos_x 分叉）"),
-    ("frida_flip_normal_l05.jsonl", "frida 真机样本（flip=1，docs/06 §31）"),
+    ("frida_flip_normal_l05.jsonl", "frida 真机样本（flip=1，docs/06-verification.md (6-31)）"),
     ("frida_flip_sample.jsonl", "frida 真机样本（flip）"),
     ("frida_ode_edge_l16.jsonl", "frida 真机样本（Ode 边界 L16）"),
     ("frida_ode_edge_l17.jsonl", "frida 真机样本（Ode 边界 L17）"),
@@ -286,7 +286,7 @@ MANUAL = {
         "parse/eval/path 三个夹具=unicorn 真二进制；end_to_end_shot_is_stable 只断言点数和弦长（不变量）"),
     "tests/entity_drawer.rs": (0, 1, 0,
         "18 条钉 .rodata 槽/指令立即数；sprite_transform_matches_update_sprite_arithmetic 把公式重抄当期望 "
-        "⇒ docs/06 §58 那条活了 557 个 commit 的错断言（现由指令复核背书，形态仍是镜像）"),
+        "⇒ docs/06-verification.md (6-58) 那条活了 557 个 commit 的错断言（现由指令复核背书，形态仍是镜像）"),
     "tests/half_step.rs": (0, 5, 0,
         "probe 与生产逐位相同 / 语料不复检 / 构造用例退回次数 / stats 自洽都是我方自洽；"
         "ode_with_recheck_diverges_at_point_78_on_divx 与 documented_real_case 的期望值来自 path.tsv（真二进制）"),
@@ -414,7 +414,7 @@ MANUAL_SRC = {
     "src/_scaffold/api.rs": "S-self：契约测试（我方 API 与 core_bridge.gd 逐字一致 + 我方两条管线互相相等）",
     "src/graphwar_function_evolutionator.rs": "G-binary：ai_gen_parity.tsv（真二进制 token 流）+ .rodata 参数表",
     "src/entity_drawer.rs": "G-binary：sprite_transform 的指令段与 .rodata 槽已按 §58 指令复核；单元测试多为常量钉",
-    "src/graphwar_tick_handler.rs": "G-binary：16 666 666 ns 定步（立即数）+ frida 真机读数（docs/06 §63）",
+    "src/graphwar_tick_handler.rs": "G-binary：16 666 666 ns 定步（立即数）+ frida 真机读数（docs/06-verification.md (6-63)）",
 }
 
 # ---------------------------------------------------------------------------

@@ -442,7 +442,7 @@ fn rotation_and_ai_are_wired_over_tcp() {
         seed: [53u8; 32],
         // 两个玩家都是电脑玩家 ⇒ 每回合都会为该士兵跑一次进化。
         bot_players: vec![229, 230],
-        // 不限时：预算一旦是墙钟，截断点就与机器速度有关（`docs/06` §17.2 B 类），
+        // 不限时：预算一旦是墙钟，截断点就与机器速度有关（`docs/06-verification.md` (6-17.2) B 类），
         // 这条测试要的是"给定同一串消息 ⇒ 同一状态转移"，所以关掉它。
         ai_budget_secs: None,
         ..Default::default()

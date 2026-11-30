@@ -441,7 +441,7 @@ def build_tsv(runs, replay_dir):
         ('EffectInfo', 'effect_type=AshEffect(3) → spark.mp3（兜底臂）', '已覆盖（1782640836 两例）'),
         ('EffectInfo', 'effect_type>=4（非法判别值）', '**无法覆盖**：构造上 JSON 里只有 4 个串，'
          '反序列化闸（`0x40b834` 的首字符集合 `{E,D,S,A}`）挡住其余 ⇒ 兜底臂的"其余"永远走不到'),
-        ('SoldierInfo', '→ pop.mp3', '已覆盖（入队 %d 条；每局只有 1 条真的 play()，见 docs/06 §70.6）'
+        ('SoldierInfo', '→ pop.mp3', '已覆盖（入队 %d 条；每局只有 1 条真的 play()，见 docs/06-verification.md (6-70.6)）'
          % sum(1 for r in runs for a in r['inst'] if (a['handler'] or {}).get('_name') == 'SoldierInfo')),
         ('EntityRemoved', '→ unpop.mp3', '已覆盖（入队；同样多数没 play()）'),
         ('GameStateInfo', 'state==1(Setup) 清队列 / 其余状态', '已覆盖：**不出声**（负对照）'),

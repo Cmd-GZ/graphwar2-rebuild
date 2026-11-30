@@ -7,7 +7,7 @@
 但 **F3 的 153 条不是同一种东西**：T71 在三个重模块的 35 条 F3 里逐指令取证后发现，
 33 条**根本不该由我们手写**（12 条 = `core::slice::sort` 的单态化、19 条 = gdext 宏产物）。
 把它们算进"缺口"会让函数级复原率**虚低**；反过来，若把 std 内核的地址写进我们函数的注释，
-`tools/function_coverage.py` 的 P2（地址指认）会**虚高**（T71 实测假抬 5 条 F1，docs/06 §123.5）。
+`tools/function_coverage.py` 的 P2（地址指认）会**虚高**（T71 实测假抬 5 条 F1，docs/06-verification.md (6-123.5)）。
 
 本工具按 **`fixtures/f3_triage_plan.txt` 预先写死**的判据，把 F3 逐条判成
 `real-missing / na:std-mono / na:gdext-glue / na:other / unknown` 之一，并写出
@@ -347,7 +347,7 @@ MANUAL = {
                  "size 0x574 真实函数体（正规 prologue + 分支），Location math_function.rs:184:24；"
                  "机器 G4 是因为它与上面两条无名地址共享同一 Location 才判 unknown，但它自己有名字（hyb:高置信 "
                  "simplify_recursive）⇒ 语义档位仍是推断（名字只是结构指纹），缺口是实的"),
-    # === 2026-11-27 T92（`docs/06` §139 ② 硬前置）：把 T89 在 §138.5 的 6 条裁决**补进生成器** ===
+    # === 2026-11-27 T92（`docs/06-verification.md` (6-139) ② 硬前置）：把 T89 在 6-138.5 的 6 条裁决**补进生成器** ===
     # 为什么必须补：`fixtures/f3_triage.tsv` 是**历史裁决记录**，但重跑本工具会整表重写 ⇒ 这 6 条
     # 之前只活在 tsv 里，一重跑就全被冲掉（§138.9 第 1 条实测：5 条回 real-missing、
     # `0x523410` 整行消失）。下面 6 条的 `依据` 与 §138.5 的表逐条一致，**判据没有放宽**：
@@ -491,7 +491,7 @@ def machine_class(f, hits, manual=None):
 # ---------------------------------------------------------------------------
 # §10 勘误 E6 / E7：「调用形态」闸（2026-11-27 T92；判据在跑数前写死在 plan §10）
 # ---------------------------------------------------------------------------
-# 起因（T89 `docs/06` §138.5）：`0x438880` 被 T87 的 R3 负向推断判成 `na:std-mono`
+# 起因（T89 `docs/06-verification.md` (6-138.5)）：`0x438880` 被 T87 的 R3 负向推断判成 `na:std-mono`
 # （Android 命中 `std::sys::backtrace::__rust_begin_short_backtrace`），但逐位证据表明
 # `0x438896 mov edx,0x1e`(=30) + `0x4388a0 call [slot]`(=TcpStream::connect_timeout)
 # ⇒ 它是**游戏 `connect` 的线程闭包体**，只是被整体内联进 std 的 spawn wrapper。

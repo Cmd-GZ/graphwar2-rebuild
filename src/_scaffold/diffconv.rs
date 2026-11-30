@@ -13,7 +13,7 @@
 //! `fire` 的顺序拼报文，只是把上面两条换成回放给的真值。**报文顺序、字段名、
 //! 浮点写法全部复用 `protocol::emit_*`**，所以"逐字节"这条口径没有变松。
 //!
-//! ## 坐标一律走内核（2026-11-07，`docs/06` §30）
+//! ## 坐标一律走内核（2026-11-07，`docs/06-verification.md` (6-30)）
 //!
 //! 本模块**曾经**自己算过一遍坐标（修正文本 / 采样串 / 点序列 / 停点 / 致死 / 爆炸点 /
 //! 挖洞点 / 目标排除），于是同一条规则有两份实现，`dispatch/reports/CG-round2` §5 点名
@@ -29,7 +29,7 @@
 //!
 //! 本模块只剩三样**没有内核对应物**的东西，都写明理由：
 //! * [`mode_of`]：回放字符串 → 采样模式。`game::fire_functions` 把 `Mode::Normal` **写死**
-//!   （`docs/06` §30.4），所以 DiffEq 局在**内核开火路径里根本不存在**，这条映射只能在这；
+//!   （`docs/06-verification.md` (6-30.4)），所以 DiffEq 局在**内核开火路径里根本不存在**，这条映射只能在这；
 //! * [`Mode`] 的分派（`Ode` 时采样原文、修正文本 = 原文）：同上，内核没有 Ode 开火路径；
 //! * [`explosion_point`]：**旧签名助手**（吃"已印出的文本"），只被测试/探针用；
 //!   `tests/diff_conv.rs` 有一条机械等价性断言钉住它与 `game::hole_point` 逐位相同。
@@ -57,7 +57,7 @@ pub use crate::game::DESTROY_DELAY_TICKS;
 /// `NormalFunction` ⇒ `y = f(x)`；`DiffEqFunction` ⇒ `dy/dx = f(x, y)`（RK4）。
 /// 未知值按 `Normal`（`docs/136` §3 的语料里只有这两个值，`docs/78`）。
 ///
-/// ⚠ 2026-11-08（`docs/06` §33）：**映射已经进内核**（`game::function_mode_of` +
+/// ⚠ 2026-11-08（`docs/06-verification.md` (6-33)）：**映射已经进内核**（`game::function_mode_of` +
 /// `game::sampling_mode`，`Match` 上也有 `function_mode` 字段与
 /// `set_function_mode`）。本函数只是保留旧名字给本模块与探针用，实现直接转调内核，
 /// 不再是一份独立的规则。
@@ -65,10 +65,10 @@ pub fn mode_of(function_mode: &str) -> Mode {
     crate::game::sampling_mode(crate::game::function_mode_of(function_mode))
 }
 
-/// 修正文本的**唯一**规则 —— 直接转调内核（`docs/06` §30.2 / §33.2）。
+/// 修正文本的**唯一**规则 —— 直接转调内核（`docs/06-verification.md` (6-30.2 / 6-33.2)）。
 ///
 /// * `Mode::Normal`：**就是** [`crate::game::corrected_function_text`]。
-///   内核那份是 `docs/06` §29 修出来的真值形状：`补齐缺失的 ")" + 保留多余的 ")"`
+///   内核那份是 `docs/06-verification.md` (6-29) 修出来的真值形状：`补齐缺失的 ")" + 保留多余的 ")"`
 ///   作为**发出去**的串，而修正常数 `c` 由**去掉多余 ")" 的树**算（真解析器不会被多余的
 ///   `)` 截断）。旧实现自己拼，且 `c` 用的是**原文**解析出来的树 ⇒ 那 8 条多余的 `)`
 ///   会让后缀与真值不同。
@@ -79,7 +79,7 @@ pub fn corrected_function(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) 
     crate::game::corrected_function_text_mode(mode, text, x0, y0, flip)
 }
 
-/// **采样器吃的串** —— 内核同一条规则（`docs/06` §25 / §30.2 / §33.2）。
+/// **采样器吃的串** —— 内核同一条规则（`docs/06-verification.md` (6-25 / 6-30.2 / 6-33.2)）。
 ///
 /// `Normal` 直接转调 [`crate::game::sampling_function_text`]：与**发出去**的修正文本的
 /// 唯一差别是多出来的 `)` 被去掉（理由见 `game::balanced_texts`）。
@@ -106,7 +106,7 @@ fn hole_point(text: &str, x0: f64, y0: f64, flip: bool, stop: (f64, f64), mode: 
 /// `5/155sin(4exp(4*6cos()))`）。本项目的 `math_function::to_text` 会重新加括号
 /// （`to_text(parse("(40)*(1/(...))")) != "(40)*(1/(...))"`），所以不能直接用它。
 ///
-/// ⚠️ **本函数已不在任何产出/坐标路径上**（`docs/06` §30.2）：补括号那条规则现在只有
+/// ⚠️ **本函数已不在任何产出/坐标路径上**（`docs/06-verification.md` (6-30.2)）：补括号那条规则现在只有
 /// 内核一份（`game::balanced_texts`），本模块通过 [`corrected_function`] /
 /// [`sampling_text`] 调它。这里保留纯属**兼容**（`tests/diff_conv.rs` 用它钉住
 /// "缺几个括号"这个可读的量、探针用它打印），实现是纯词法计数、不参与任何坐标。
@@ -140,10 +140,10 @@ pub fn unbalanced_brackets(text: &str) -> usize {
 /// `"pos_y":-inf` —— **不是合法 JSON**，下游（`Msg::parse_wire`）整条丢掉，
 /// 于是这一批在种类序列上"少一条 `ExplosionEffect`"。语料里恰好 1 批
 /// （`1787655980` 第 1 批，回放的 `pos_y` 是有限的 11.36 而我们的求值给 `-inf`），
-/// 见 `docs/06-verification.md` §25.7。回退值本身**不是真值**（真值未知），
+/// 见 `docs/06-verification.md` (6-25.7)。回退值本身**不是真值**（真值未知），
 /// 只是"别发出一个不是数字的坐标"。
 ///
-/// ⚠️ **产出路径已改调内核 [`crate::game::hole_point`]**（`docs/06` §30.3）：报文里的
+/// ⚠️ **产出路径已改调内核 [`crate::game::hole_point`]**（`docs/06-verification.md` (6-30.3)）：报文里的
 /// 爆炸点/挖洞点现在由 `hole_point` 给。本函数保留是因为**入参不同** —— 它吃
 /// **已经印出来的**修正文本，而 `hole_point` 吃**函数原文**并在内部印一遍
 /// （补括号 + 三位小数后缀）。两者对同一条原文必须逐位一致，这由本模块的单元测试
@@ -278,7 +278,7 @@ impl ConvPredictor {
     /// 2. **几何并行**：每一发都对着**批开始那一刻**的士兵表算（`docs/141` §2.1，
     ///    死亡集合恰好等于"逐发独立"的并集，152/152）；谁死不改变别人的弹道。
     ///
-    ///    ⚠ **"并行"只对士兵表成立，对掩膜不成立**（`docs/06` §34.4 / §42）：同批更早
+    ///    ⚠ **"并行"只对士兵表成立，对掩膜不成立**（`docs/06-verification.md` (6-34.4 / 6-42)）：同批更早
     ///    爆炸的那几发会挖洞，后解算的那几发**看得见**那些洞。所以第二遍按到达序逐发
     ///    重解（[`crate::game::settle_in_order_with_holes`]）—— 与内核**同一个函数**。
     ///    第一遍（上面 ①）算出来的停点只用来给第二遍定**序**。
@@ -290,7 +290,7 @@ impl ConvPredictor {
     ///
     /// `N = 1` 时本函数与 [`ConvPredictor::fire`] 逐字节相同 ⇒ 单发批**不可能**变差。
     ///
-    /// 批内**结算顺序**（`docs/06` §42）走 [`ConvPredictor::fire_batch_with`]，档位由
+    /// 批内**结算顺序**（`docs/06-verification.md` (6-42)）走 [`ConvPredictor::fire_batch_with`]，档位由
     /// [`crate::game::settle_order`] 给（`GW2_SETTLE_ORDER`，默认
     /// [`crate::game::DEFAULT_SETTLE_ORDER`] = S3）——
     /// **与内核 `Match::fire_functions` 读的是同一个开关、同一档**。
@@ -314,7 +314,7 @@ impl ConvPredictor {
         // ---- 结算阶段 ----
         // ① 几何并行：先按批开始那一刻的士兵表把每一发算完，再动状态。
         //
-        // **每一步都是内核同一入口**（`docs/06` §30）：
+        // **每一步都是内核同一入口**（`docs/06-verification.md` (6-30)）：
         //   * 采样串   [`sampling_text`] → `game::sampling_function_text`
         //   * 点序列   `graphwar_shot_calculator::shot_points(…, apply_correction=false)`
         //     （与 `game::fire_functions` 同一个调用、同一个 `SERVER_STEP`）
@@ -466,7 +466,7 @@ impl ConvPredictor {
         // ⑦ 每发一对 `FunctionActive` + `EffectInfo(Explosion)`，顺序与前缀相同。
         //
         //    位置同样取内核的 [`hole_point`]（挖洞点 ≡ 爆炸点，503/503 逐位）：
-        //    `game::execute_results` 的 ④ 目前仍写 `out.stop`（`docs/06` §24 的 `Y` 类、
+        //    `game::execute_results` 的 ④ 目前仍写 `out.stop`（`docs/06-verification.md` (6-24) 的 `Y` 类、
         //    170 批），那是**内核侧**尚未接线的一处，不是本模块的重复计算 ——
         //    `examples/diffconv_parity` 会把这个差单独计数（§30.5）。
         for (s, out) in shots.iter().zip(resolved.iter()) {
@@ -562,7 +562,7 @@ pub struct ShotGeom {
     pub h2_n: usize,
     /// 我方步长路径的点数。
     ///
-    /// ⚠️ 2026-11（`docs/06` §30）：**= [`ShotGeom::n_points`]**。旧实现这是**第三份**
+    /// ⚠️ 2026-11（`docs/06-verification.md` (6-30)）：**= [`ShotGeom::n_points`]**。旧实现这是**第三份**
     /// 采样（`shot_points(原文, apply_correction=true)`，全精度常数），与 `n_points`
     /// 各算一遍；那份重复计算已删，探针的"我方"列现在与预测器逐位同一来源。
     pub our_n: usize,
@@ -796,7 +796,7 @@ pub enum Cause {
     Clean,
     /// **多发批的老症状**：逐发各开一个结算窗口 ⇒ `GameStateInfo` 是 3N 条而不是 3 条。
     ///
-    /// 2026-11-07 第二轮接线（`docs/06` §25）之前，这一档把**所有** ≥2 发的批都吞了；
+    /// 2026-11-07 第二轮接线（`docs/06-verification.md` (6-25)）之前，这一档把**所有** ≥2 发的批都吞了；
     /// 现在只在**种类计数确实差 `GameStateInfo`** 时才算（与
     /// `tools/bit_exact_attrib.py` 的 `S` 桶同一条判据），否则落到下面的字段级归因 ——
     /// 否则"结构已对、值还错"的多发批会被误报成结构问题。
@@ -1007,7 +1007,7 @@ pub fn run_dir(dir: &std::path::Path, policy: &Policy, max_diffs: usize) -> Vec<
 }
 
 // ===========================================================================
-// 两条路径的**逐位**一致性对拍（`docs/06` §30.5，任务 16 的核心验收）
+// 两条路径的**逐位**一致性对拍（`docs/06-verification.md` (6-30.5)，任务 16 的核心验收）
 // ===========================================================================
 //
 // 问题：本模块曾经自己算一遍坐标，于是"同一批回放，两条路径给出不同结论"。
@@ -1020,7 +1020,7 @@ pub fn run_dir(dir: &std::path::Path, policy: &Policy, max_diffs: usize) -> Vec<
 // `blocked` / `killed`（含顺序）/ 命中弧长 / 修正文本；另外单列挖洞点与爆炸点
 // （内核 ④ 仍写 `stop`，见 §30.5 的说明）。
 //
-// **DiffEq 批 2026-11-08 起参与对拍**（`docs/06` §33）：内核开火路径补上了
+// **DiffEq 批 2026-11-08 起参与对拍**（`docs/06-verification.md` (6-33)）：内核开火路径补上了
 // `Mode`（`game::Match::fire_functions` 现在读 `self.sampling_mode()`），
 // 于是两条路径在 Ode 局也走同一套坐标。改之前这里是 `continue`（不计入分母），
 // 那正是 515 批 / 550 发"不可比"的那一段。
@@ -1070,7 +1070,7 @@ pub struct Parity {
 impl Parity {
     /// "逐位全同"的比例（`"a / b"` 形式，带百分比）。
     ///
-    /// **两条轴分开印**（`docs/06` §33）：Normal 与 DiffEq 改用同一条内核入口之后
+    /// **两条轴分开印**（`docs/06-verification.md` (6-33)）：Normal 与 DiffEq 改用同一条内核入口之后
     /// 都属于"必须逐位相同"，但分母不同（740 / 550），混在一起印容易把
     /// "Ode 轴刚开始比"读成"Normal 轴变差了"。
     pub fn summary(&self) -> String {
@@ -1190,7 +1190,7 @@ pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
         if b.shots.is_empty() {
             continue;
         }
-        // DiffEq 批**计入分母**（`docs/06` §33）：内核与收敛层都走 Ode，必须逐位相同。
+        // DiffEq 批**计入分母**（`docs/06-verification.md` (6-33)）：内核与收敛层都走 Ode，必须逐位相同。
         if mode == Mode::Ode {
             p.diff_eq_batches += 1;
             p.diff_eq_shots += b.shots.len();
@@ -1914,7 +1914,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // 批内结算顺序（S3）：收敛层与内核**同一个函数**（`docs/06` §42）
+    // 批内结算顺序（S3）：收敛层与内核**同一个函数**（`docs/06-verification.md` (6-42)）
     // -----------------------------------------------------------------------
 
     /// 内核测试用的那间房（`RoomState` 只是 `Match::new` 的入参，几何用不到）。
@@ -1929,7 +1929,7 @@ mod tests {
         }
     }
 
-    /// **收敛层真的按 S3 结算，而且与内核逐位相同**（`docs/06` §42）。
+    /// **收敛层真的按 S3 结算，而且与内核逐位相同**（`docs/06-verification.md` (6-42)）。
     ///
     /// 几何照抄 `game.rs::tests::arrival_order_makes_earlier_holes_visible`（同一堵墙、
     /// 同一组起点）：一堵竖墙在 `x = 0`（半径 1 的圆盘沿 y 排开），两发都从右边水平
@@ -2025,7 +2025,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // 坐标并回内核（`docs/06` §30）：机械等价性 + "没有第二份规则"
+    // 坐标并回内核（`docs/06-verification.md` (6-30)）：机械等价性 + "没有第二份规则"
     // -----------------------------------------------------------------------
 
     /// **机械等价性**：`explosion_point(corrected_function(t), stop, …)` ≡ `game::hole_point(false, t, stop, …)`。

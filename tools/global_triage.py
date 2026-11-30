@@ -8,7 +8,7 @@
 **「可度量下限，不是模块规模」**。而 `docs/02` §12 的 **13,263** 是 Ghidra 侧 `.text` 内
 全部可分析函数。两者差 12,736 条，**从来没有人逐条说过这 12,736 条是什么**。
 
-T82（`docs/06` §129）给了 F3 的 153 条的判据（`na:std-mono` / `na:gdext-glue` /
+T82（`docs/06-verification.md` (6-129)）给了 F3 的 153 条的判据（`na:std-mono` / `na:gdext-glue` /
 `na:other` / `real-missing` / `unknown`），但只覆盖 F3。本工具把同一套类别名扩到**全部 13,263 条**，
 用**可复算的硬证据**判，产出 `fixtures/global_triage.tsv`。
 
@@ -661,7 +661,7 @@ def load_f3_label():
 # ⇒ 进不了按 Location 建的 527，只能落到 L5 布局 / L4 调用图扩散 ⇒ 旧快照把它们误判成
 # `real-missing/prop:game`（"把已实现函数的邻居也算成 real"，T86 §134.7 第 1 条自己预告过）。
 #
-# 证据（**逐行**，不是"按名字猜"）：`fixtures/gap_modcontainer.tsv` 69 行 × T93 `docs/06` §139.2–§139.4 ——
+# 证据（**逐行**，不是"按名字猜"）：`fixtures/gap_modcontainer.tsv` 69 行 × T93 `docs/06-verification.md` (6-139.2–6-139.4) ——
 # 三个等距块（x86 `0x4694f0 + i·0xa0` / `0x46a490 + i·0x170` / `0x46c5a0 + i·0x220`，独立按函数体形态复算）
 # + 同构建 TypeId 常量锚定 + 装配点调用序配对（4 处 22/20/1/1）⇒ 48 条 = **2 个泛型方法的其它实例化副本**
 # + 1 条 `core::ptr::drop_in_place<Weak<RefCell<..>>>`（编译器生成）⇒ **源码函数 3 个，源码级缺口 0**。
@@ -791,7 +791,7 @@ def apply_manual(rows, verbose=True):
         r["cls"] = CLS_OTHER
         r["sub"] = sub
         r["layer"] = MANUAL_LAYER
-        r["evid"] = ("T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的"
+        r["evid"] = ("T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的"
                      "单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（%s）" % note)
         hit += 1
     if hit != len(T93_MANUAL_NA):
@@ -1034,7 +1034,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# 重算：.reference/venv/bin/python tools/global_triage.py\n")
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
-                 "#   证据 fixtures/gap_modcontainer.tsv + docs/06 §139、§142.3；表在 tools/global_triage.py::T93_MANUAL_NA\n"
+                 "#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA\n"
                  % len(T93_MANUAL_NA))
         fh.write("\t".join(cols) + "\n")
         for r in rows:
@@ -1157,7 +1157,7 @@ def cmd_control(argv):
           "有人把这些函数落码了）%d ／ 真不一致 %d" % (n, agree, drift, n - agree - drift))
     fails += 0 if agree + drift == n else 1
     print("\n  [诊断] C 组独立模式（不看台账）判对 %d/5：结构规则在真业务大函数上会假阳性 2 条"
-          "（`0x3b4ec0` / `0x519840`），已登记 docs/06 §132.4/§132.5；它们**只影响无 Location 的行**，"
+          "（`0x3b4ec0` / `0x519840`），已登记 docs/06-verification.md (6-132.4/6-132.5)；它们**只影响无 Location 的行**，"
           "故 L2 结构规则只占 41 条" % diag)
     print("\n控制组结论（预注册 A–D 的**台账模式**）：%s（失败项 %d）"
           % ("全对 ✓" if fails == 0 else "有失败 ✗", fails))
@@ -1637,7 +1637,7 @@ def _denom_fn_index(rows):
     等价性论证：`_denom_find_fn` 对每个名字找的是「按行序第一次出现、跳过整行 `//` 与 `#[` 行、
     `\\bfn\\s+<名>\\s*(?:<|\\()` 命中」的位置；本索引用同一正则的 `finditer` 建同样的「首次出现」映射，
     同一行内多个 `fn` 时取最先出现的那个（与逐名字重扫一致）。
-    证据：本改动前后重跑 `--denom-outside`，`fixtures/denom_outside.tsv` **md5 逐字节相同**（见 docs/06 §180.5）。
+    证据：本改动前后重跑 `--denom-outside`，`fixtures/denom_outside.tsv` **md5 逐字节相同**（见 docs/06-verification.md (6-180.5)）。
     """
     idx = {}
     pat = re.compile(r"\bfn\s+([A-Za-z0-9_]+)\s*(?:<|\()")
@@ -1860,7 +1860,7 @@ def _denom_control(rows, by_verdict, verbose=True):
 # T110 MANUAL 层（预注册 `fixtures/denom_outside_refresh_plan.txt` §4，**先提交后跑**）
 #
 #   为什么：`--denom-outside` 原本**没有** MANUAL 层（对比 `--android-census` 有 `T93_MANUAL_NA`）
-#   ⇒ 人工裁决一重跑就被冲掉。`docs/06` §152 登记的「重跑会把这 13 行冲回 real-missing」
+#   ⇒ 人工裁决一重跑就被冲掉。`docs/06-verification.md` (6-152) 登记的「重跑会把这 13 行冲回 real-missing」
 #   **T110 实测证实**（无 MANUAL 重跑：13 行 na:other → real-missing/denom:no-loc）。
 #
 #   三张表都在判决（L4/L5 = `_denom_verdicts`）**之后**应用，风格与 `T93_MANUAL_NA` 一致：
@@ -1938,11 +1938,11 @@ T137_MANUAL_IMPL = {
                ("src/graphwar_event.rs", "fn", "deserialize"),
                "t126 落码：`pub fn GraphwarEvent::deserialize()` 体已复原（`from_utf8` → `serde_json::from_str` "
                "＋两条失败臂 `Utc::now()`/`format!`/`print!`），doc 注释指到 arm64 0x4691a4 / 540 B；"
-               "逐位见 `docs/06` §173.4（1717 帧 + 103183 帧）。工具盲区同 0x4693c0"),
+               "逐位见 `docs/06-verification.md` (6-173.4)（1717 帧 + 103183 帧）。工具盲区同 0x4693c0"),
     0x46947c: ("no-loc:module-file-split",
                ("src/graphwar_event.rs", "fn", "serialize"),
                "t126 落码：`pub fn GraphwarEvent::serialize()` 体已复原（= `serde_json::to_vec(self)`，"
-               "判据是 serde_json 库源码行号，见 docs/06 §173.4），doc 注释指到 arm64 0x46947c / 304 B；"
+               "判据是 serde_json 库源码行号，见 docs/06-verification.md (6-173.4)），doc 注释指到 arm64 0x46947c / 304 B；"
                "工具盲区同 0x4693c0"),
 }
 
@@ -2503,7 +2503,7 @@ def cmd_denom_check_ledger(argv=None):
         print("    …还有 %d 处（复跑一次看全量）" % (len(diffs) - 20))
     print("  修法（**改了分母外实现的分支必须在本分支重跑并提交台账**，这是纪律不是环境问题）：")
     print("    $PY tools/global_triage.py --denom-outside          # 重新生成 fixtures/denom_outside.tsv 并提交")
-    print("  判据 / 为什么要闸：fixtures/denom_refresh2_plan.txt §4 + docs/06 §180")
+    print("  判据 / 为什么要闸：fixtures/denom_refresh2_plan.txt §4 + docs/06-verification.md (6-180)")
     return 2
 
 
@@ -2899,7 +2899,7 @@ def cmd_write_diff(old_path):
             sub, note = T93_MANUAL_NA[a]
             add("manual-t93", a,
                 "T93 人工裁决：%s（源码层没有独立 fn）" % note,
-                "docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv（%s）" % sub)
+                "docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv（%s）" % sub)
             continue
         if o is None or n is None:
             add("row-set", a, "13,263 funcstart 集合变了（不该发生）", "—")
@@ -2936,7 +2936,7 @@ def cmd_write_diff(old_path):
                 add(kind, a, cause, ev)
             else:
                 add("cascade", a, "L4/L5 级联（种子族变了：34 行换成 third/gdext/std、15 行换成 game）",
-                    "逐行 region/调用图归因见 docs/06 §142.4.1（%s/%s → %s/%s）"
+                    "逐行 region/调用图归因见 docs/06-verification.md (6-142.4.1)（%s/%s → %s/%s）"
                     % (o["cls"], o["layer"], n["cls"], n["layer"]))
         else:
             add("name-refresh", a, "T87/T89 定名结果进了 527 台账的 name 列（类未变）",
@@ -2951,7 +2951,7 @@ def cmd_write_diff(old_path):
         fh.write("#       sub-refresh=类不变、F2→F1 物证升档 / t82-label=f3_triage 标签被人工裁决改过 /\n")
         fh.write("#       manual-t93=T93 人工裁决 49 行 / cascade=L4-L5 级联 / name-refresh=只换名字（名字变化在所有行都可比 old_name 列）\n")
         fh.write("# 计数：" + " / ".join("%s %d" % (k, v) for k, v in kinds.most_common()) + "\n")
-        fh.write("# 判据与期望值见 fixtures/global_triage_refresh_plan.txt（预注册）；本轮逐行说明见 docs/06 §142\n")
+        fh.write("# 判据与期望值见 fixtures/global_triage_refresh_plan.txt（预注册）；本轮逐行说明见 docs/06-verification.md (6-142)\n")
         fh.write("\t".join(cols) + "\n")
         for r in sorted(out, key=lambda x: (x["kind"], int(x["addr"], 16))):
             fh.write("\t".join(str(r[c]) for c in cols) + "\n")

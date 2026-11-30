@@ -227,7 +227,7 @@ SEGMENTS = {
          "+ `GLOBAL_ROOMS` 常量",
          "原版这块在 `GraphwarLobbyControl`（Rust，`src/graphwar_lobby_control.rs` 191 行）与 broker 房间表；"
          "我方 Rust 侧只有 `BrokerConn` 的房间表（`_scaffold/broker.rs`），**没有** lobby 的行序/过滤实现 ⇒ "
-         "规则只有 GDScript 版；且 `GLOBAL_ROOMS` 行序在 `docs/06` §75 已被真帧证伪过一次（已修数字、规则仍在此）",
+         "规则只有 GDScript 版；且 `GLOBAL_ROOMS` 行序在 `docs/06-verification.md` (6-75) 已被真帧证伪过一次（已修数字、规则仍在此）",
          "P2 行序/过滤 → 搬进 `graphwar_lobby_control.rs`（Rust 侧需先补复原）；否则至少把表序写进 fixtures 当数据",
          "lan_lobby_global 真帧"),
     ],
@@ -429,7 +429,7 @@ SEGMENTS = {
          "**地址出处 `docs/16` §71**）+ "
          "`GraphwarClientConnectionHandler`（`0x48b928` 闩锁、`0x48b564` 失败态）+ 各 manager；"
          "我方 `room` 模型把 manager 的状态**又存了一份**（entities/teams/names/look/colors/effects/shots/"
-         "active_ticks）⇒ C；`_end_session` 的 `EndingGame` 判定已在 `docs/06` §77 修过一次（曾是死分支）",
+         "active_ticks）⇒ C；`_end_session` 的 `EndingGame` 判定已在 `docs/06-verification.md` (6-77) 修过一次（曾是死分支）",
          "P1 `_apply` 整段删掉，改为读 Rust manager 快照（`GwNetEvents.dump()` 已有）；"
          "握手状态机搬进 `graphwar_client_connection_handler.rs`",
          "联机全链路、T30"),
@@ -574,10 +574,10 @@ SEGMENTS = {
     "client/src/app/store.gd": [
         ("PRE", "PRE", "数据", "B",
          "文件头注释 + 存档路径/字段常量（`SAVE_PATH` 一类）",
-         "路径口径已在 `docs/06` §75 定过（`cg` = OS 登录名）；字段名见下一行的 `player_config` 规则",
+         "路径口径已在 `docs/06-verification.md` (6-75) 定过（`cg` = OS 登录名）；字段名见下一行的 `player_config` 规则",
          "P3", "玩家档案/战役进度"),
         ("_static_init", "load_all", "数据", "B", "存档路径/默认档案/OS 登录名（`os_login_name` 取真名）",
-         "`os_login_name` 是真观测（原版 `cg` = OS 登录名，`docs/06` §75）；路径选择是自定",
+         "`os_login_name` 是真观测（原版 `cg` = OS 登录名，`docs/06-verification.md` (6-75)）；路径选择是自定",
          "P3 路径口径已写进 docs；保留", "玩家档案"),
         ("apply_original_player_config", "muted_from_config", "规则", "C",
          "**player_config 与 campaign 存档的解析/序列化**（`parse_player_config`/`format_player_config`/"

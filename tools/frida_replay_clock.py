@@ -3,7 +3,7 @@
 
 回答的问题（`docs/00` §0.1b.2 的 **D 档**、`docs/16` §56.6 #7）：
 **原版回放播放屏的播放时钟到底怎么走？进屏那一刻 `playing` 初值是什么？** 以及
-⏮/⏭ 一次跳多少、推进速率是不是 60.00 tick/s（`docs/06` §44 的真值）。
+⏮/⏭ 一次跳多少、推进速率是不是 60.00 tick/s（`docs/06-verification.md` (6-44) 的真值）。
 
 ## 本机唯一能跑通的姿势（沿用 `tools/frida_cadence.py` / `frame_capture.py`）
 
@@ -17,7 +17,7 @@
 * 回放要在 `user://replays` 里（原版 = `<home>/data/godot/app_userdata/Graphwar/replays`），
   否则回放列表 0 行。
 
-## 点法（坐标来自 `frame_capture.py` / `docs/06` §55.2 的真帧测量）
+## 点法（坐标来自 `frame_capture.py` / `docs/06-verification.md` (6-55.2) 的真帧测量）
 
 | 屏 | 动作 | 坐标 |
 |---|---|---|

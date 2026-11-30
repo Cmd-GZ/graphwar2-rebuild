@@ -181,7 +181,7 @@ impl MathFunction {
     ///     `src/math_function.rs:285:28` ⇒ 跨构建同一条（这条与 Ghidra funcstart 无关）。
     ///
     /// 本行的 `0x4eccb3` ↔ `0x4ec160` 的关系因此是「**同一个函数，Ghidra 的起点切错了**」，
-    /// 不是两个函数 —— T119 / `docs/06` §166.6 已把这条登记为 N4（边界是切出来的）。
+    /// 不是两个函数 —— T119 / `docs/06-verification.md` (6-166.6) 已把这条登记为 N4（边界是切出来的）。
     ///
     /// 递归体 = 本模块私有的 [`emit`]：它就是 `0x4ec160` 的逐位对拍实现
     /// （`fixtures/to_text.tsv`，unicorn 直调真函数逐例验证；默认分支 panic 的 Location

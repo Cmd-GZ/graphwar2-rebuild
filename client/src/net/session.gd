@@ -36,7 +36,7 @@ class_name GwNetSession
 ## * 帧长短时这条兜底必然踩中：`poll()` 里 `_idle += delta` 在**每帧**都加，
 ##   llvmpipe 下 `delta` 常有 0.3 s+ ⇒ 第一个 poll 只要没把 47 帧全读完就立刻"静默达成"。
 ##
-## 证据（**观测**，可复跑）：`docs/06` §131.2 —— T76 那三轮 `settle 1.5 s` 的采集里
+## 证据（**观测**，可复跑）：`docs/06-verification.md` (6-131.2) —— T76 那三轮 `settle 1.5 s` 的采集里
 ## `round1/round2 = 12 823 px（0.5757 %）`、`round3 = 13 390 px（0.6012 %）`，全部落在
 ## 底栏左块（`00:5x` + `dy/dx`）与空棋盘上；同一时刻**原版**已是成品态。
 ## 缺的证据：**原版在"对端只发一半状态同步"时怎么处理**（未观测，也没有可指的反汇编地址）。
@@ -63,7 +63,7 @@ const HANDSHAKE_TIMEOUT := 5.0
 ## 收件箱（消息名）上限 —— 只为自检/文档取证，不参与逻辑。
 const MAX_RECEIVED := 512
 
-## `docs/33` §1 的 7 条状态同步（顺序即抓包顺序）。**名单与顺序从 Rust 取**（T99 / `docs/06` §144）。
+## `docs/33` §1 的 7 条状态同步（顺序即抓包顺序）。**名单与顺序从 Rust 取**（T99 / `docs/06-verification.md` (6-144)）。
 ##
 ## 改前这里是手抄的一份常量表 —— 那是**第三份拷贝**（`wire_samples.gd::STATE_SYNC` 是抓包原文、
 ## `fixtures/protocol_match.jsonl` 是原始报文）。真值在
@@ -134,7 +134,7 @@ func _reset_room() -> void:
 		# owner_id(=soldier_id) -> {"function": String, "corrected": String}
 		"functions": {},
 		"ending": false,
-		# ---- 以下边表是 T17 新增（`docs/06` §64）：`TeamInfo`/`ColorInfo`/`NameInfo` 可能
+		# ---- 以下边表是 T17 新增（`docs/06-verification.md` (6-64)）：`TeamInfo`/`ColorInfo`/`NameInfo` 可能
 		# 比 `SoldierInfo`/`PosInfo` **先到**（原版也用同一批事件描述"玩家"与"士兵"两种实体），
 		# 所以"实体还没建出来"时先把事实记在这里，等实体建好时 `_ensure_entity()` 再回填。
 		# target_id 列表（`TargetInfo`；原版靶子是独立图层，`docs/131`）
@@ -249,7 +249,7 @@ func _note(kind: String) -> void:
 		_state_seen[kind] = true
 
 
-## 把一条事件落到 `room` 上，并**同时喂进 Rust 侧的复原 manager**（T17，`docs/06` §64）。
+## 把一条事件落到 `room` 上，并**同时喂进 Rust 侧的复原 manager**（T17，`docs/06-verification.md` (6-64)）。
 ##
 ## 两层分工，别混：
 ##
@@ -277,7 +277,7 @@ func _apply(kind: String, body: Dictionary) -> void:
 			room["game_state"] = GwNetFrame.body_str(body, "game_state")
 			# 收场那一条的**线上原文就是它**，不是事件名 `EndingGame`
 			# （`fixtures/frame_endgame_events.txt` 的 `[phase3]` 末行 =
-			#  `{"GameStateInfo":{"game_state":"EndingGame"}}`；`docs/06` §77 复采一致）。
+			#  `{"GameStateInfo":{"game_state":"EndingGame"}}`；`docs/06-verification.md` (6-77) 复采一致）。
 			# ⚠️ 2026-11-26 更正：这里以前是**只**写 `room["game_state"]`，而下面
 			# `"EndingGame"` 那一支按**事件名**匹配 ⇒ 全网没有任何一条报文叫这个名字，
 			# 那一支**从来没执行过** ⇒ `ended` 信号从未发出、`phase` 从未变成 `"ended"`。
@@ -305,7 +305,7 @@ func _apply(kind: String, body: Dictionary) -> void:
 		"TeamInfo":
 			# ⚠️ **不建实体**：`TeamInfo{entity_id}` 的 `entity_id` 既可能是士兵、也可能是
 			# "玩家自己"这个实体（本剧本的 229）。以前无条件 `_ensure_entity()` 会把它变成
-			# 一具停在 (0,0) 的士兵（`docs/06` §60.5）。
+			# 一具停在 (0,0) 的士兵（`docs/06-verification.md` (6-60.5)）。
 			var teid := GwNetFrame.body_int(body, "entity_id", -1)
 			if teid >= 0:
 				var team := team_index(GwNetFrame.body_str(body, "team"))
@@ -332,7 +332,7 @@ func _apply(kind: String, body: Dictionary) -> void:
 					(room["players"] as Dictionary)[reid]["team"] = 0
 		"ColorInfo":
 			# 服务端颜色**直接采纳**（原版 `color_manager::set_color`，观测 `0x3e7e9c`）；
-			# 以前这里 `pass`，颜色全靠界面自定 ⇒ 准备圈的颜色跟原版对不上（`docs/06` §64）。
+			# 以前这里 `pass`，颜色全靠界面自定 ⇒ 准备圈的颜色跟原版对不上（`docs/06-verification.md` (6-64)）。
 			var ceid := GwNetFrame.body_int(body, "entity_id", -1)
 			var col: Dictionary = body.get("color", {})
 			if ceid >= 0 and col is Dictionary:
@@ -406,7 +406,7 @@ func _apply(kind: String, body: Dictionary) -> void:
 		"FunctionFire":
 			# `FunctionFire{soldier_id}`：开火公告。**客户端收到它之后原版做什么没有证据**
 			# （不是 `GameStateManager` 订阅的 7 条之一；弹道由 FunctionPoints/FunctionActive/
-			# EffectInfo 三条驱动）⇒ 只记账，不在这里推任何状态（`docs/06` §64 遗留 §1）。
+			# EffectInfo 三条驱动）⇒ 只记账，不在这里推任何状态（`docs/06-verification.md` (6-64) 遗留 §1）。
 			var fsid := GwNetFrame.body_int(body, "soldier_id", -1)
 			if fsid >= 0:
 				(room["fired"] as Dictionary)[fsid] = true
@@ -478,7 +478,7 @@ func _apply(kind: String, body: Dictionary) -> void:
 ##   的 `[phase3]` 末行；`docs/07` §3.3/WIRE_VALUE_ENUMS 的 `GameState` 取值表）——
 ##   **不是**一条叫 `EndingGame` 的报文。所以触发点在 `"GameStateInfo"` 那一支（见上）。
 ## * **不是断线**：`src/graphwar_game_server.rs` 在`EndingGame` 之后才关连接，所以
-##   `phase = "ended"` 让 [`_on_link_closed`] 直接 return ⇒ 不弹"你已断开"（`docs/06` §77 两侧各验一次）。
+##   `phase = "ended"` 让 [`_on_link_closed`] 直接 return ⇒ 不弹"你已断开"（`docs/06-verification.md` (6-77) 两侧各验一次）。
 ## * **只发生一次**：重入直接 return（否则 `ended` 会重复触发 ⇒ 结算框重开、音效重复）。
 func _end_session() -> void:
 	if phase == "ended":
@@ -686,7 +686,7 @@ func _ensure_player(pid: int) -> Dictionary:
 ##
 ## `kind` 缺席时**不给默认种类** —— T17 改：以前默认 `"soldier"` 会把"只被 `TeamInfo`
 ## 提到过的玩家实体"（本剧本的 229）与"已删除的士兵"（231）都变成一具停在 (0,0) 的士兵，
-## 于是准备圈画在棋盘正中、棋盘上多两个假精灵（`docs/06` §60.5 的三处差异就来自这里）。
+## 于是准备圈画在棋盘正中、棋盘上多两个假精灵（`docs/06-verification.md` (6-60.5) 的三处差异就来自这里）。
 ## 现在只有 `SoldierInfo` 说它是 soldier、`TargetInfo` 说它是 target，其余一律 `""`（未知）。
 func _ensure_entity(eid: int, p_kind := "") -> Dictionary:
 	var entities: Dictionary = room["entities"]

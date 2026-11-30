@@ -13,7 +13,7 @@
   （= `analysis/gwemu.py::Gw.call_path`，与 `fixtures/test_expectation_truth.tsv` 的 shot/* 同源）。
 * S2 `calculate_corrected_function` = `0x3c5c50`、S3 `calculate_function_offset_str` = `0x3c5f70`
   ABI：`rdi=sret(64B)`, `rsi=text_ptr`, `rdx=len`, `rcx=&Point{x,y}`, `r8b=flip`
-  （= `tools/crossarch_emu.py::X86.textpt`；第 4 参是 **bool**，见 docs/06 §153 的 flag 探针）。
+  （= `tools/crossarch_emu.py::X86.textpt`；第 4 参是 **bool**，见 docs/06-verification.md (6-153) 的 flag 探针）。
 
 ## 产物列
     section  func  case  tokens|text   x_bits  y_bits  step_bits  flip  mode  ...

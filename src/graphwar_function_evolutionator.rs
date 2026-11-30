@@ -81,7 +81,7 @@ pub fn table(mode: VarMode) -> &'static [(Function, u32)] {
 }
 
 // ---------------------------------------------------------------------------
-// 字流：二进制**按 u32 字**取随机数（`docs/06` §77）
+// 字流：二进制**按 u32 字**取随机数（`docs/06-verification.md` (6-77)）
 // ---------------------------------------------------------------------------
 //
 // 真二进制的 RNG 状态是一块 **64 个 u32** 的输出块 + 块内游标
@@ -94,7 +94,7 @@ pub fn table(mode: VarMode) -> &'static [(Function, u32)] {
 // 我们的对外接口是 `FnMut() -> u64`（一次两个字），所以这里把它**还原成字流**：
 // 取一个 u64 后低 32 位先出、高 32 位留着下一次出。
 // 这样"1 个字"与"2 个字"的抽样都落在与二进制**完全相同**的字序上（T23 的注入实验可逐 token 对齐）。
-// （`docs/06` §73.4 的 C3 卡点就是这条：我方此前每抽一个 tag 就吃掉 2 个字。）
+// （`docs/06-verification.md` (6-73.4) 的 C3 卡点就是这条：我方此前每抽一个 tag 就吃掉 2 个字。）
 pub struct Words<'a> {
     src: &'a mut dyn FnMut() -> u64,
     /// 上一个 u64 里还没被取走的高 32 位（`Some` ⇒ 下一次 [Words::word] 不再问底层）。
@@ -206,7 +206,7 @@ pub fn draw_token_w(w: &mut Words<'_>, mode: VarMode) -> Token {
 /// 在前缀式里非法）。重读伪代码后发现它**后面接着同一段包一层逻辑**，
 /// 所以 `y` 与 `x` 走同一条路，见 `docs/73` §5.1。
 ///
-/// 抽样粒度（`docs/06` §77）：位置下标吃 **2 个字**（`0x4ee7e3 call 0x502b20`），
+/// 抽样粒度（`docs/06-verification.md` (6-77)）：位置下标吃 **2 个字**（`0x4ee7e3 call 0x502b20`），
 /// 之后的符号判定各吃 **1 个字**（`0x4ee99e`/`0x4eea79`/… 都是 `test %ebp,%ebp` + `js`）。
 ///
 /// 返回是否真的改动了序列，便于调用方统计。
@@ -395,7 +395,7 @@ pub const TEAM_UNKNOWN: u8 = 2;
 
 /// 命中一个实体算"敌人"（`+1`）还是"自己人"（`−1`）。
 ///
-/// **逐位**依据（`docs/06` §128.2，两条分支的实际指令）：
+/// **逐位**依据（`docs/06-verification.md` (6-128.2)，两条分支的实际指令）：
 ///
 /// ```text
 /// 51ae21  cmp  r15b,0x2          ; 实体侧队伍字节 == 2 ?
@@ -490,14 +490,14 @@ pub struct Evaluation {
     /// 第 4 分量（sret `+0x14`，u32）。**原版字段名未知**（二进制里只看到它被 `%esi` 写），
     /// 这里按寄存器命名以便回溯。
     ///
-    /// 语义（`docs/06` §78.3 的指令链）：它是评分遍历"开火结果项"时累加出来的计数器，
+    /// 语义（`docs/06-verification.md` (6-78.3) 的指令链）：它是评分遍历"开火结果项"时累加出来的计数器，
     /// 只由 `kind == i64::MIN+3` 那种结果项的 `payload >> 32` 累加
     /// （唯一累加点 `0x51acc8 add %eax,[rsp+0x34]`，随后 `0x51b06f mov esi,[rsp+0x34]`）；
     /// 分数里只以 `−(esi·step·100)` 出现，且**只在"有效命中数 > 0"时加**
     /// （`0x51b087 jle 0x51b0a5` 跳过整块）。
     ///
     /// 本实现里恒为 **0**：那个 kind 的结果项在常规对局里不产生（T23 的 40 秒
-    /// hook 里累加点执行 0 次、56925 次采样全 0），见 `docs/06` §78.3 的两条硬事实。
+    /// hook 里累加点执行 0 次、56925 次采样全 0），见 `docs/06-verification.md` (6-78.3) 的两条硬事实。
     /// **行为影响 0**：`esi = 0` 时该项就是 `+0.0`，与不加逐位相同。
     pub esi: u32,
 }
@@ -681,7 +681,7 @@ pub fn assemble_w(tokens: &mut Vec<Token>, mode: VarMode, w: &mut Words<'_>) {
 /// 抽一个随机 token 流：先按 `trunc(N(0,1)×5+10)` 定长度，再抽那么多个 token。
 ///
 /// 就是二进制 `FUN_004ef020`（vaddr `0x4ef020`）**本体**：
-/// **不补齐**（补齐是调用方单独一步，`docs/06` §73.5 第 5 条），
+/// **不补齐**（补齐是调用方单独一步，`docs/06-verification.md` (6-73.5) 第 5 条），
 /// 且 `n <= 0` 时返回**空 Vec**（`0x4ef0bf test %ebx,%ebx` / `0x4ef0c1 jle 0x4ef2e0`）。
 pub fn random_function(next: &mut dyn FnMut() -> u64, mode: VarMode) -> Vec<Token> {
     gen_tokens_w(&mut Words::new(next), mode)
@@ -742,7 +742,7 @@ pub fn cross_from(parent: &[Token], mode: VarMode, next: &mut dyn FnMut() -> u64
 /// T28 试着改成裸切片时，与 unicorn 观测对不上（`tools/ai_gen_parity.py` 的 factory 行）：
 /// 反汇编里切片被收集到 `[rsp+0x80]` 后**当场释放**（`0x4ee5ce`），
 /// 真正进装配的是 `[rsp]` 那份"父代 Vec 但 len = r1"的东西 —— 这段数据流没读通，
-/// 按规格"定不下来只登记、不许猜"处理，见 `docs/06` §77.4。
+/// 按规格"定不下来只登记、不许猜"处理，见 `docs/06-verification.md` (6-77.4)。
 pub fn cross_from_w(parent: &[Token], mode: VarMode, w: &mut Words<'_>) -> Vec<Token> {
     if parent.is_empty() {
         return Vec::new();
@@ -840,7 +840,7 @@ fn fine_pass<F>(
 /// 否则交叉                             ; 0x4ee4d3 起（切点）→ 0x4ee61d 装配，**不再变异**
 /// ```
 ///
-/// 本轮**只登记、没改**（理由见 `docs/06` §77.4）：把 §3 的裸切片搬进 `cross_from` 之后，
+/// 本轮**只登记、没改**（理由见 `docs/06-verification.md` (6-77.4)）：把 §3 的裸切片搬进 `cross_from` 之后，
 /// 与 unicorn 侧的观测对不上，且反汇编里"收集出来的切片立刻被释放"这段数据流没读通。
 /// 按规格："定不下来只登记、不许猜"。
 pub fn factory_child(parent: &[Token], mode: VarMode, next: &mut dyn FnMut() -> u64) -> Vec<Token> {
@@ -968,7 +968,7 @@ where
 /// 所以调用方无法得知是否被截断（`docs/93`）。难度 6（1000 代）在实际机器上
 /// 通常会撞到它：实测期望 253000 次评分，只跑到 217580 / 234278。
 ///
-/// ## T115 复核到的完整判据（`docs/06` §162）
+/// ## T115 复核到的完整判据（`docs/06-verification.md` (6-162)）
 ///
 /// 上面那行"`cmp $0x19`"只说了一半。整个判据是 **6 条指令的字典序比较**：
 ///
@@ -1345,7 +1345,7 @@ pub fn sort_scores(scores: &mut [f64]) {
 
 /// 一次评分的上下文。
 ///
-/// ⚠️ **我方结构体，原版没有对应物**（`docs/06` §82.5 的 `unknown` 条款未结案）：
+/// ⚠️ **我方结构体，原版没有对应物**（`docs/06-verification.md` (6-82.5) 的 `unknown` 条款未结案）：
 /// 原版把这几样东西拆成**函数参数**传（`rdi`=sret、`rsi`=上下文指针、`rdx`=`&Vec<Token>`、
 /// `ecx`=射手 id、`xmm0`=step，调用点 `0x51bc7a`–`0x51bc93`）。字段与真值的对应：
 ///
@@ -1414,7 +1414,7 @@ impl<'a> ScoringContext<'a> {
 
 /// 适应度：`2e6·(敌人 − 自己人) − dist − V²/100 − (V > limit ? 5e7 : 0)`。
 ///
-/// ⚠️ **旧版注释写错了两处，2026-11-27 由 `docs/06` §128 更正**（真值依据 = unicorn 直调
+/// ⚠️ **旧版注释写错了两处，2026-11-27 由 `docs/06-verification.md` (6-128) 更正**（真值依据 = unicorn 直调
 /// `0x51a750`，22 条合成结果项逐位对拍 + 17 条局面用例）：
 ///
 /// * `docs/74` 的"常规对局里没有友军惩罚项"**不成立**：命中项在二进制里是**带符号**的，
@@ -1431,7 +1431,7 @@ pub fn fitness(tokens: &[Token], ctx: &ScoringContext) -> f64 {
 /// 返回值的四个分量就是 sret 结构体的前 24 字节（写回点 `0x51b10d` / `0x51b11d` /
 /// `0x51b111` / `0x51b114`），也是两阶段判据要比的东西（`docs/97` §3）。
 ///
-/// # 公式（`逐位`：`docs/06` §128 的 22 条合成结果项用例，位型全同）
+/// # 公式（`逐位`：`docs/06-verification.md` (6-128) 的 22 条合成结果项用例，位型全同）
 ///
 /// ```text
 /// score = 2e6·eax − dist − V²/100 − (V > limit ? 5e7 : 0)
@@ -1458,8 +1458,8 @@ pub fn fitness(tokens: &[Token], ctx: &ScoringContext) -> f64 {
 /// `0x51acc8`），它只以 `−(esi·step·100)` 进分数（`0x51b087`–`0x51b0a1`）且**只在
 /// `esi != 0 且命中数 > 0` 时**生效，此时 `hits` 字段还会被夹成 `1`（`0x51b063`–`0x51b075`）。
 /// 我方不产生那种结果项 ⇒ `esi` 恒 0、那一项恒为 `−0.0`（`subsd 0,0` 得 `+0.0`，逐位无差）；
-/// 实测也是 0（`docs/06` §78.3 的 `0x51acc8` 40 秒 hook 执行 0 次）。**这条差异是"没有触发
-/// 条件的常数项"，不是偏差**；触发条件本身仍是未决项（`docs/06` §78.7 遗留 2）。
+/// 实测也是 0（`docs/06-verification.md` (6-78.3) 的 `0x51acc8` 40 秒 hook 执行 0 次）。**这条差异是"没有触发
+/// 条件的常数项"，不是偏差**；触发条件本身仍是未决项（`docs/06-verification.md` (6-78.7) 遗留 2）。
 ///
 /// # 影响面（改这一处会动什么）
 ///
@@ -1468,9 +1468,9 @@ pub fn fitness(tokens: &[Token], ctx: &ScoringContext) -> f64 {
 /// 才靠运气）。AI 选出的函数会变；`Match::evolve_for_soldier` 的产物随之变。
 /// 评分核心的**尾段**（`0x51b063`–`0x51b108`）：把已经汇总好的五项折算成 sret 的
 /// `{score, hits}`。**这是分数算术的唯一一份实现** —— `fitness_eval` 与
-/// `_scaffold::ai_explain::evaluate` 都调它（`docs/06` §128.6 的 C07 收口）。
+/// `_scaffold::ai_explain::evaluate` 都调它（`docs/06-verification.md` (6-128.6) 的 C07 收口）。
 ///
-/// 逐条对应的指令（`docs/06` §128.2 有完整清单）：
+/// 逐条对应的指令（`docs/06-verification.md` (6-128.2) 有完整清单）：
 ///
 /// ```text
 /// 51b063  test r13d,r13d / 51b066 mov eax,1 / 51b06b cmovle eax,r13d   ; eax = net<=0 ? net : 1
@@ -1573,7 +1573,7 @@ pub fn fitness_eval(tokens: &[Token], ctx: &ScoringContext) -> Evaluation {
     }
 
     // 二进制里 `esi` 来自"结果项 payload>>32"的累加（唯一累加点 `0x51acc8`），
-    // 本实现不造那种结果项 ⇒ 恒 0，与实测一致（`docs/06` §78.3）。
+    // 本实现不造那种结果项 ⇒ 恒 0，与实测一致（`docs/06-verification.md` (6-78.3)）。
     let esi = 0;
     let (score, hits) = score_from_terms(v, net, dist, ctx.step, ctx.limit, esi);
     Evaluation { score, dist, hits, esi }
@@ -2073,7 +2073,7 @@ mod tests {
     #[test]
     fn random_individual_is_always_well_formed() {
         // “造一个随机个体” = 生成（`0x4ef020`）+ 装配（`0x4ee0e0`）两步，
-        // 所以**成对**调用之后一定合法（`docs/06` §73.5 第 5 条）。
+        // 所以**成对**调用之后一定合法（`docs/06-verification.md` (6-73.5) 第 5 条）。
         let mut next = stream(0xBEEF);
         for _ in 0..500 {
             let f = random_individual(&mut next, VarMode::Normal);
@@ -2124,7 +2124,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // C3：同 key ⇒ 与真二进制的 token 流**逐 token 相同**（`docs/06` §77）
+    // C3：同 key ⇒ 与真二进制的 token 流**逐 token 相同**（`docs/06-verification.md` (6-77)）
     // -----------------------------------------------------------------------
     //
     // 真值夹具 `fixtures/ai_gen_parity.tsv` 由 `tools/ai_gen_parity.py` 生成：
@@ -2193,7 +2193,7 @@ mod tests {
             });
             let same = got_tags == want_tags && const_bits_ok;
             if which == "factory" {
-                // 工厂（`0x4ee3a0`）本轮**没有**按指令复原（`docs/06` §77.4：三路选择 +
+                // 工厂（`0x4ee3a0`）本轮**没有**按指令复原（`docs/06-verification.md` (6-77.4)：三路选择 +
                 // 交叉后不再变异 + 裸切片，指令都在，但"切片→装配"的数据流没读通）。
                 // 所以这几行的判据不是"相等"，而是**登记已知差**：
                 // 对上几行就写死几行，任何一个变化（修好或改坏）都会让这条测试变红。
@@ -2224,13 +2224,13 @@ mod tests {
         }
         println!(
             "C3 对拍：{checked} 行逐 token 相同（生成/装配/变异）；\
-             工厂 {factory_rows} 行里对上 {} 行（已知差，见 `docs/06` §77.4）：{:?}",
+             工厂 {factory_rows} 行里对上 {} 行（已知差，见 `docs/06-verification.md` (6-77.4)）：{:?}",
             factory_same.len(),
             factory_same
         );
         // 工厂行现在**一行都不该对上**（三路选择/裸切片/交叉后不再变异都没搬进来）。
         // 将来把 `0x4ee3a0` 的数据流读通了，这里会变多 —— 那时改成"必须全部相等"。
-        assert_eq!(factory_same.len(), 0, "工厂行的已知差变了：先更新 docs/06 §77.4");
+        assert_eq!(factory_same.len(), 0, "工厂行的已知差变了：先更新 docs/06-verification.md (6-77.4)");
         assert!(checked >= 20, "夹具行数太少（{checked}），对拍覆盖不足");
         assert!(with_fill > 0, "夹具没覆盖到补齐");
     }
@@ -2362,7 +2362,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // 真值对拍：unicorn 直调评分核心 0x51a750（`docs/06` §128）
+    // 真值对拍：unicorn 直调评分核心 0x51a750（`docs/06-verification.md` (6-128)）
     // -----------------------------------------------------------------------
 
     /// 把 `fixtures/score_truth.tsv` 的一行还原成局面。
@@ -2443,7 +2443,7 @@ mod tests {
             assert_eq!(ev.dist.to_bits(), t_dist.to_bits(), "{case}: dist 与真值不同");
             assert_eq!(ev.hits, t_hits, "{case}: hits 与真值不同");
             // esi 项：真值里只有 `kind == i64::MIN+3` 的结果项能累加（`0x51acc8`），
-            // 我方不产那种项 ⇒ 两侧都应是 0（`docs/06` §128.2 末尾）。
+            // 我方不产那种项 ⇒ 两侧都应是 0（`docs/06-verification.md` (6-128.2) 末尾）。
             assert_eq!(ev.esi, t_esi, "{case}: esi 与真值不同");
             n += 1;
         }
@@ -3030,7 +3030,7 @@ mod tests {
         assert_eq!(v, [-1.0, 0.5, 0.5, 2.0, 3.0]);
     }
 
-    /// T115（`docs/06` §162）：变体 B 的收敛判据 = **计数分量相等 ∧ |Δscore| < 0.5**。
+    /// T115（`docs/06-verification.md` (6-162)）：变体 B 的收敛判据 = **计数分量相等 ∧ |Δscore| < 0.5**。
     /// 逐条对应 `0x51dcd3`..`0x51dd03`（见 [`super::variant_b_converged`] 的文档）。
     #[test]
     fn variant_b_convergence_matches_disasm() {

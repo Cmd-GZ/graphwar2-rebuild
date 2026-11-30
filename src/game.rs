@@ -83,7 +83,7 @@ use crate::graphwar_shot_calculator::settle::{resolve_points_owned, ShotOutcome,
 use crate::graphwar_tick_handler::tick_at;
 use crate::graphwar_turn_manager::{self, TurnDecision, TurnManager};
 
-/// 兼容别名（2026-11-29，`docs/06` §180）：全仓 200+ 处调用点仍写 `Match`，一律**经这条别名**
+/// 兼容别名（2026-11-29，`docs/06-verification.md` (6-180)）：全仓 200+ 处调用点仍写 `Match`，一律**经这条别名**
 /// 解析到 [`GraphwarGameStateManager`]。类型改名**不改逻辑、不改调用点**：字段、可见性、字段顺序、
 /// 每个函数体一个字节没动。
 ///
@@ -93,7 +93,7 @@ use crate::graphwar_turn_manager::{self, TurnDecision, TurnManager};
 pub type Match = GraphwarGameStateManager;
 
 /// 一局对战的服务端状态。**原版类型名 = `GraphwarGameStateManager`**
-/// （原版模块 `src/graphwar_game_state_manager.rs`；改名依据见 `docs/06` §180 与
+/// （原版模块 `src/graphwar_game_state_manager.rs`；改名依据见 `docs/06-verification.md` (6-180) 与
 /// `fixtures/gsm_type_plan.txt`：`.symtab` 真名 + `panic::Location` + ABI `self` 三条腿）。
 ///
 /// # ⚠️ 本类型里混着**两类**函数：原版方法（21 + 3 条）与我方自造 API（44 个）
@@ -143,7 +143,7 @@ pub struct GraphwarGameStateManager {
     time_mode: String,
     /// **本局的函数模式**：`NormalFunction`（`y = f(x)`）或 `DiffEqFunction`（`dy/dx = f(x,y)`）。
     ///
-    /// 这是**开火路径**读的那个字节（`docs/06` §33，`观测` + 逐指令）：
+    /// 这是**开火路径**读的那个字节（`docs/06-verification.md` (6-33)，`观测` + 逐指令）：
     ///
     /// ```text
     /// 0x471791  call 0x46e140            ; 模块容器按 key 取"本局设置"那个模块
@@ -158,7 +158,7 @@ pub struct GraphwarGameStateManager {
     ///
     /// 写入者是 `FunctionModeInfo`(46) 的分支 `0x3e2b1b`（`mov BYTE PTR [r15+0x32],bpl`）——
     /// 也就是说**模式是"本局设置"里的一个字节，由 46 号事件落值，开火时现读**，
-    /// 不是开火时的入参，也不是函数的性质（`docs/06` §33.2）。
+    /// 不是开火时的入参，也不是函数的性质（`docs/06-verification.md` (6-33.2)）。
     ///
     /// 极性：`0 = NormalFunction`、`非 0 = DiffEqFunction`（`docs/07` §5.2 的枚举判别值，
     /// 与图标索引 `fx_option`/`dx_dy_option` = 0/1 一致）。
@@ -307,7 +307,7 @@ pub const DESTROY_DELAY_TICKS: i64 = 165;
 /// 两者的关系：`x` 相同（都等于 `FunctionPoints.end_x`），`y` 不同 ——
 /// 停点是**原始文本**采样出来的 y，而爆炸点是拿**修正文本**（常数只印 3 位小数，
 /// `corrected_text`）在 `x = end_x` 处**重算**的 y，最多差 ~5e-4
-/// （`docs/06-verification.md` §24 的 `Y2` 类就是这个差）。
+/// （`docs/06-verification.md` (6-24) 的 `Y2` 类就是这个差）。
 /// 用停点当挖洞点会让 200 例"我方挖洞点在回放里不存在"
 /// （`dispatch/14-hole-axis`：x 逐位相同、只差 y）。
 ///
@@ -368,12 +368,12 @@ pub(crate) fn hole_point(
 }
 
 // ---------------------------------------------------------------------------
-// 修正文本：补齐括号 / 去掉多余右括号（`docs/06` §29）
+// 修正文本：补齐括号 / 去掉多余右括号（`docs/06-verification.md` (6-29)）
 // ---------------------------------------------------------------------------
 
 /// 括号平衡：返回 `(真值发出的串, 我方采样器能吃的串)`。
 ///
-/// **为什么要有两个串**（`docs/06` §29，4 批种类序列由对变错的根因）：
+/// **为什么要有两个串**（`docs/06-verification.md` (6-29)，4 批种类序列由对变错的根因）：
 ///
 /// * 真值的修正文本 = `原文 + ")"×缺 + " ± c.ddd"`（回放 `corrected_function` 逐字节核对，
 ///   `docs/142` §2.2 的 739/739）—— 只**补**括号，从不删。所以**发出去的**必须是它。
@@ -417,7 +417,7 @@ fn balanced_texts(text: &str) -> (String, String) {
 ///
 /// `c` 由**补完括号的树**算（真解析器看的就是整条表达式，不会被多余的 `)` 截断）。
 ///
-/// ⚠️ **别把 `x0` 挪 1 ulp 来"修" `C` 桶**（试过，已否）。`docs/06` §42：
+/// ⚠️ **别把 `x0` 挪 1 ulp 来"修" `C` 桶**（试过，已否）。`docs/06-verification.md` (6-42)：
 /// 真值那个 `calculate_function_offset_str`（x86-64 `0x3c5f70`）就是
 /// `y0 − f(flip ? −x0 : x0)`，把它在 unicorn 里按**报文里的 `start_x`** 调一遍，
 /// 输出与我们这里**逐字节相同**（含 `C` 桶那 14 批）。所以少的东西不在这一步，
@@ -458,7 +458,7 @@ pub(crate) fn sampling_function_text(
 }
 
 // ---------------------------------------------------------------------------
-// 函数模式：`FunctionModeInfo`(46) → 采样模式（`docs/06` §33）
+// 函数模式：`FunctionModeInfo`(46) → 采样模式（`docs/06-verification.md` (6-33)）
 // ---------------------------------------------------------------------------
 
 /// `FunctionModeInfo.function_mode` 的线上字符串 → [`FunctionMode`]。
@@ -549,10 +549,10 @@ pub struct Submission<'a> {
 }
 
 // ---------------------------------------------------------------------------
-// 批内结算顺序：把它当成一个**假设**，做成可切换策略（`dispatch/65`，`docs/06` §39）
+// 批内结算顺序：把它当成一个**假设**，做成可切换策略（`dispatch/65`，`docs/06-verification.md` (6-39)）
 // ---------------------------------------------------------------------------
 //
-// 真值里同一批的几何**不是**一次算完的（`docs/06` §34）：
+// 真值里同一批的几何**不是**一次算完的（`docs/06-verification.md` (6-34)）：
 //
 // * 同批各发的爆炸时刻互不相同 —— `EffectInfo.start_tick` 在 `1794158991` 批#1 里是
 //   `258`=25205 < `249`=25245 < `255`=25309（批起点 25056）；
@@ -569,7 +569,7 @@ pub struct Submission<'a> {
 // 原版**没有**这个开关：`GW2_SETTLE_ORDER` 只是对拍/扫描用的（不设 = 默认档），
 // 与 `examples/batch_cross_probe.rs` 的 `--mask-mode` 同一个性质。
 
-/// 批内结算顺序策略（`dispatch/65`；矩阵与判决见 `docs/06` §39）。
+/// 批内结算顺序策略（`dispatch/65`；矩阵与判决见 `docs/06-verification.md` (6-39)）。
 ///
 /// 每一档 = **批内解算顺序** × **洞对后续几发的可见性**：
 ///
@@ -609,9 +609,9 @@ pub enum SettleOrder {
 /// 它只影响 S4 的**取整分桶**（同 tick 内怎么排），不影响 S1–S3/S5/S6。
 pub const PROJECTILE_UNITS_PER_TICK: f64 = 0.29;
 
-/// 默认策略 = **扫完矩阵后选出来的那一档**（`docs/06` §39 的判决）。
+/// 默认策略 = **扫完矩阵后选出来的那一档**（`docs/06-verification.md` (6-39) 的判决）。
 ///
-/// 改这个常量要连 `docs/06` §39 的矩阵一起改 —— 它是"我们相信哪一种顺序"的唯一落点。
+/// 改这个常量要连 `docs/06-verification.md` (6-39) 的矩阵一起改 —— 它是"我们相信哪一种顺序"的唯一落点。
 pub const DEFAULT_SETTLE_ORDER: SettleOrder = SettleOrder::S3ArrivalHoles;
 
 impl SettleOrder {
@@ -719,12 +719,12 @@ fn arc_to_stop(points: &[(f64, f64)], stop: (f64, f64)) -> f64 {
 /// * `shots` / `points` / `outcomes`：**报文序**的提交、点列、第一遍结果；
 /// * `outcomes` 被就地替换成第二遍的结果（只有真的走到第二遍时才会改）。
 ///
-/// 做的事就是 `dispatch/55` 提、`dispatch/65` 落地的那一步（`docs/06` §39）：按
+/// 做的事就是 `dispatch/55` 提、`dispatch/65` 落地的那一步（`docs/06-verification.md` (6-39)）：按
 /// [`SettleOrder::permutation`] 的批内顺序**逐发重解**，每解完一发就把它挖的洞写进
 /// 本批的工作掩膜 ⇒ **后解的那几发看得见前面的洞**。报文侧的对应语义是 §34.5 的三档
 /// （整批共用掩膜 60/63、报文序给洞 `prefix` 61/63、到达序给洞 `arrival` 62/63）。
 ///
-/// ## 为什么单独立成函数（2026-11-09，`docs/06` §42）
+/// ## 为什么单独立成函数（2026-11-09，`docs/06-verification.md` (6-42)）
 ///
 /// 收敛层 `_scaffold::diffconv::ConvPredictor::fire_batch` 是同一套结算流程的**第二份
 /// 驱动**（`batch_conv` 轴），它**不经过 `Match`**（§39.2 读法 3：`GW2_SETTLE_ORDER`
@@ -1241,7 +1241,7 @@ impl GraphwarGameStateManager {
                 limit: params.limit,
                 // 评分核心的第 4 个参数 + `ctx+8` 那张队列表：
                 // 命中项是**带符号**的（异队 +1 / 同队 −1，`0x51ae51`/`0x51ae62`），
-                // 没有这张表就只能把误伤算成命中（旧实现在这里确实算错了，见 `docs/06` §128）。
+                // 没有这张表就只能把误伤算成命中（旧实现在这里确实算错了，见 `docs/06-verification.md` (6-128)）。
                 shooter_id: soldier_id,
                 teams: &team_pairs,
             };
@@ -1700,10 +1700,10 @@ impl GraphwarGameStateManager {
         //    谁被打死**不影响**别人的弹道（士兵本就不挡弹道，`docs/30`）。
         //
         //    ⚠ 这只对**士兵表**成立，对**掩膜**不成立：同批更早爆炸的那几发会挖洞
-        //    （`docs/06` §34.4），所以"整批共用一张掩膜"是一个**假设**，不是事实。
+        //    （`docs/06-verification.md` (6-34.4)），所以"整批共用一张掩膜"是一个**假设**，不是事实。
         //    它对应策略 [`SettleOrder::S1Message`]（旧行为）；其余档在 ③④ 段重算。
         //
-        // **模式（`docs/06` §33）**：真值在**开火时**读"本局设置"那个字节
+        // **模式（`docs/06-verification.md` (6-33)）**：真值在**开火时**读"本局设置"那个字节
         // （`0x4717b8` → config+0x39），结算函数把它原样转给采样器（`0x3c3091` → `%ecx`），
         // 采样器 `test %r15b,%r15b` 分两支（`0x3c25f5` / `je 0x3c2923`）。
         // 所以这里不是"新增一个入参"，而是**补上原来漏读的那个字节**：
@@ -1732,7 +1732,7 @@ impl GraphwarGameStateManager {
             // step=0.5 只有 27/739。
             //
             // **采样器吃的是「修正后函数文本」而不是「原文 + 全精度修正常数」**（2026-11 修，
-            // `docs/06` §25）。依据（arm64 2.0.60 逐指令）：
+            // `docs/06-verification.md` (6-25)）。依据（arm64 2.0.60 逐指令）：
             //   * `calculate_corrected_function`（`0x3b79a8`）= 原文 + 补齐 `)` + 偏移串；
             //   * `calculate_function_offset_str`（`0x3b7c70`）= `c = y0 - f(∓x0)`，按 **`{:.3}`**
             //     印成 `" - 6.861"`（`0x3b7d2c` 起：`fcmp`/`fabs` → `format` → 补 `" + "`/`" - "`）；
@@ -1741,7 +1741,7 @@ impl GraphwarGameStateManager {
             // 旧实现走 `resolve_owned(原文, …)`，内部按 `shifted_tokens`（全精度 `c`）平移，
             // 与真值差 3 位小数的舍入量（1e-6~1e-3）—— 正是归因表 `Y2` 那一桶。
             //
-            // **括号处理**（2026-11 第二次修，`docs/06` §29）：原文的括号既可能少
+            // **括号处理**（2026-11 第二次修，`docs/06-verification.md` (6-29)）：原文的括号既可能少
             // （要补 `)`）也可能多（多出来的 `)` 会让我方 `parse` 截断、把追加的常数一起丢掉）。
             // 采样串与报文串因此不是同一个串，见 [`balanced_texts`]。
             let corrected = sampling_function_text_mode(mode, s.function_text, s.x0, s.y0, s.flip);
@@ -1768,7 +1768,7 @@ impl GraphwarGameStateManager {
         // 实现**只有一份** —— [`settle_in_order_with_holes`]，收敛层
         // （`_scaffold::diffconv::ConvPredictor::fire_batch`）调的是同一个函数。
         // 理由：65 号把这段写在内核里时收敛层没跟，两层口径分叉过一个版本
-        // （`docs/06` §39.7 第 4 条 → §42 修掉）；同构必须由**同一个函数**保证，
+        // （`docs/06-verification.md` (6-39.7) 第 4 条 → 6-42 修掉）；同构必须由**同一个函数**保证，
         // 不能靠两份代码"看起来一样"。
         settle_in_order_with_holes(
             strategy,
@@ -1945,7 +1945,7 @@ mod tests {
     use super::*;
     use crate::_scaffold::protocol::{get_f64, get_int, get_str, parse_message};
 
-    /// 真值的括号规则（回放 1291 发里的 8 多 / 11 缺，`docs/06` §29.4）：
+    /// 真值的括号规则（回放 1291 发里的 8 多 / 11 缺，`docs/06-verification.md` (6-29.4)）：
     /// * **发出去**的串只补括号、从不删（多出来的 `)` 原样保留）；
     /// * **采样**用的串把没有配对的 `)` 去掉 —— 否则我方 `parse` 在那里截断，
     ///   追加的修正常数被整段丢掉，弹道退化成 1 个点。
@@ -1977,14 +1977,14 @@ mod tests {
             false,
         );
         assert!(pts.len() > 100, "弹道不该退化成 {} 个点", pts.len());
-        // 端点与回放 `EffectInfo(ExplosionEffect)` 逐位相同（`docs/06` §29.4）
+        // 端点与回放 `EffectInfo(ExplosionEffect)` 逐位相同（`docs/06-verification.md` (6-29.4)）
         let end = *pts.last().unwrap();
         assert_eq!(end.0.to_bits(), (-24.99612783676475_f64).to_bits());
         assert_eq!(end.1.to_bits(), (-4.323_f64).to_bits());
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // 函数模式（`docs/06` §33）：模式来自 `FunctionModeInfo`(46)，开火路径现读
+    // 函数模式（`docs/06-verification.md` (6-33)）：模式来自 `FunctionModeInfo`(46)，开火路径现读
     // ─────────────────────────────────────────────────────────────────────
 
     // ===================================================================
@@ -2204,7 +2204,7 @@ mod tests {
         assert!(msgs.iter().any(|s| s.contains(r#""entity_id":11"#)), "应记录 11 号死亡");
     }
 
-    /// T59 真值（派生）：真语料 60 s 档 = 3600 tick ⇒ **1 s = 60 tick**（与 `docs/06` §44 实测一致）。
+    /// T59 真值（派生）：真语料 60 s 档 = 3600 tick ⇒ **1 s = 60 tick**（与 `docs/06-verification.md` (6-44) 实测一致）。
     /// 但"`5 + 1000 ms → 65`"这个具体算式仍是我方接口的约定（毫秒→tick 的取整位置没有真报文可观测）。
     #[test]
     fn tick_comes_from_the_clock() {
@@ -2299,7 +2299,7 @@ mod tests {
     ///
     /// ⚠️ 不要用 `strip_prefix` 卡死浮点写法：线上格式是 serde_json/ryu
     /// （`"start_x":10.0`），而本仓库曾经用 `format!("{}")` 打成 `10`。
-    /// 这里按**字段名**取，两种写法都吃得下（`docs/06` §30）。
+    /// 这里按**字段名**取，两种写法都吃得下（`docs/06-verification.md` (6-30)）。
     fn end_x_of(msg: &str) -> Option<f64> {
         const KEY: &str = "\"end_x\":";
         let at = msg.find(KEY)? + KEY.len();
@@ -2357,7 +2357,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // 批内结算顺序（`dispatch/65`，`docs/06` §39；收敛层跟进见 §42）
+    // 批内结算顺序（`dispatch/65`，`docs/06-verification.md` (6-39)；收敛层跟进见 6-42）
     // -----------------------------------------------------------------------
 
     /// 六档的短名/解析必须闭合，默认档必须是**扫出来的那一档**。
@@ -2381,11 +2381,11 @@ mod tests {
             let want = !matches!(o, SettleOrder::S1Message | SettleOrder::S2ArrivalFlat);
             assert_eq!(o.digs_holes(), want, "{} 的挖洞档位", o.name());
         }
-        // 落地档 = 到达序 + 挖洞（`docs/06` §39.4 的判决）
+        // 落地档 = 到达序 + 挖洞（`docs/06-verification.md` (6-39.4) 的判决）
         assert_eq!(DEFAULT_SETTLE_ORDER, SettleOrder::S3ArrivalHoles);
     }
 
-    /// **同批更早爆炸那一发挖的洞，对后解算的那一发可见**（`docs/06` §39.4 的机制）。
+    /// **同批更早爆炸那一发挖的洞，对后解算的那一发可见**（`docs/06-verification.md` (6-39.4) 的机制）。
     ///
     /// 几何是手搭的，不用回放：一堵竖墙在 `x = 0`（半径 1 的圆盘沿 y 排开），
     /// 两发都从右边水平向左打（常数函数，`y` 由起点决定）：
@@ -2549,7 +2549,7 @@ mod tests {
         m
     }
 
-    /// 不限时的 AI 配置（可复现；墙钟截断属 `docs/06` §17.2 的 B 类）。
+    /// 不限时的 AI 配置（可复现；墙钟截断属 `docs/06-verification.md` (6-17.2) 的 B 类）。
     fn replay_ai() -> AiConfig {
         AiConfig { budget_secs: None, ..AiConfig::default() }
     }
@@ -2671,7 +2671,7 @@ mod tests {
     }
 
     /// 同一 seed + 同一串回合 + 不限时 ⇒ 函数槽**逐位相同**
-    /// （`docs/06` §17.1 的"给定同一串消息，状态转移函数逐位"）。
+    /// （`docs/06-verification.md` (6-17.1) 的"给定同一串消息，状态转移函数逐位"）。
     #[test]
     fn wiring_is_deterministic_for_the_same_seed() {
         fn run() -> (Vec<Option<Vec<crate::Token>>>, u64) {

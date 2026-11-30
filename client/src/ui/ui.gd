@@ -189,7 +189,7 @@ static func exit_pair(cmd: String) -> MarginContainer:
 	# 也就是按 stylebox 的**圆角矩形**裁。返回键那层深绿 `AnimationRect` 是子节点，
 	# 没有这一行它就是一个**方角**满矩形 —— 四个圆角外侧于是被涂成 #1A3B2D，
 	# 而原版真帧那里是页面底色 #0E251C（实测 campaign/level_popup 两屏各差 152 px，
-	# 差的就是 8 个角的角外区域，见 docs/06 §57）。
+	# 差的就是 8 个角的角外区域，见 docs/06-verification.md (6-57)）。
 	clip.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 	for st in ["normal", "hover", "pressed", "disabled"]:
 		clip.add_theme_stylebox_override(st, sb_clip)

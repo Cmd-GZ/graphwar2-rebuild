@@ -184,7 +184,7 @@
 //! | 缺口 | 缺什么证据 |
 //! |---|---|
 //! | ~~`0x516510` / `0x516ad0` / `0x516fd0` 的语义~~ **已解，见 §12.6/§12.7** | 判别值不是没定位，而是走 `add r12,0x21` / `add r13,0x23`（不是 `movabs`）：`0x516510` = `fire_function`（tag 32）、`0x516ad0` = `update_function`（tag 34）、`0x516fd0` = `wait_for_players`（`process` + 1 ms `sleep` 的阻塞轮询） |
-//! | ~~`0x515590` / `0x5159a0` / `0x5175b0` 的语义~~ **已解，见 §12.8/§12.3** | 两条是 8 步/6 步串行编排（`0x517690` 装配 → `0x518320` connect → `0x514d80` resubscribe），local 版额外发 `GameNameRequest`(22)。**仍有 5 跳身份未定**（`0x44f2b0`/`0x3d5260`/`0x469c70`/`0x5215a0`/`0x906630`），见 `docs/06` §111.9 |
+//! | ~~`0x515590` / `0x5159a0` / `0x5175b0` 的语义~~ **已解，见 §12.8/§12.3** | 两条是 8 步/6 步串行编排（`0x517690` 装配 → `0x518320` connect → `0x514d80` resubscribe），local 版额外发 `GameNameRequest`(22)。**仍有 5 跳身份未定**（`0x44f2b0`/`0x3d5260`/`0x469c70`/`0x5215a0`/`0x906630`），见 `docs/06-verification.md` (6-111.9) |
 //! | ~~`0x516450` / `0x5164b0` / `0x5172d0` / `0x517490`~~ **已解，见 §12.2/§12.5/§12.4** | 内层是 `get_module::<T>` 的两个单态化（`0x46aa50`=TickHandler、`0x46aea0`=GameRecorder、`0x46b180`=ClientConnectionHandler、`0x46be70`=GameStateManager，`docs/02` §22.3 表）⇒ 这两条**不是**「状态查询」，`ORIG_FUNCS.class` 里那个 `StateQuery` 已过时（`tests/` 写死不改） |
 //! | ~~`0x518240` / `0x518400`~~ **已解，见 §8** | 上面那一行只描述了这两个函数**前 8 条指令**（取句柄 → `get_module`）。真实主体：`0x518240` = **`GraphwarGameClient::tick`**（推进一个 tick）、`0x518400` = **`GraphwarGameClient::process`**（每帧进来一次、里面按 1/60 s **定步追赶**、每圈**先 tick 后泵**）。逐指令读法在 `docs/16-client.md` §48.3，落地在本文 §8。`ORIG_FUNCS` 里这两条的 `class` **仍记 `StateQuery`**（`tests/graphwar_game_client.rs` 把 4 条那个划分写死了，本任务不许改 `tests/`），但 `role` 已改成 `Role::Tick` / `Role::ProcessLoop` |
 //! | `0x3d7380` / `0x3dcbb0` | 同时引用本模块与别模块的 Location（contested）⇒ 判据只能给 F2。`0x3d7380` = `GraphwarReplayPlayer::process`；`0x3dcbb0` 的落点是本文 §8 的 `process`（跨模块自由函数同名） |
@@ -2264,7 +2264,7 @@ mod f3_landing_tests {
     fn two_get_module_monomorphizations_take_different_modules() {
         let mut h = GraphwarTickHandler::new(0, 0);
         h.current_tick = 41;
-        // `GraphwarGameRecorder` 本轮按真值改成 **5 字段 / 0x38**（`docs/06` §132）：
+        // `GraphwarGameRecorder` 本轮按真值改成 **5 字段 / 0x38**（`docs/06-verification.md` (6-132)）：
         // 结构体里**没有** `saves` 计数（原版 0x38 = Vec+Weak+Rc+Weak+u8），也没有无参
         // `new`（原版 `new` 必带 3 个实参）⇒ 这里改用本 crate 自造的 `detached()`，
         // 并用"缓冲里有 1 条记录"当区分标志。**断言强度不变**（仍要求取到的是 recorder

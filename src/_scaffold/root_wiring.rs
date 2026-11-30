@@ -94,7 +94,7 @@
 //! 断言」，证据在各自 manager 文件的模块文档与 `docs/161` §2.2）。
 //!
 //! ⚠️ **任务 79**：`ComputerPlayer` **18 / 2 / 2 / 0 → 19 / 2 / 1 / 0**（`state` 3/1 结案 +
-//! `docs/06` §46 的运行时读数 ⇒ 交互断言补齐，见 `docs/161` §2.3）。
+//! `docs/06-verification.md` (6-46) 的运行时读数 ⇒ 交互断言补齐，见 `docs/161` §2.3）。
 //! **任务 86 复核**：分布仍是 **19 / 2 / 1 / 0**，最后那 1 格 `assembled` 是
 //! **`GraphwarGameStateManager`**，**不是证据缺**——它的事件层必须落进 `src/game.rs` 的
 //! [`Match`]（结算内核，当时禁区），交互断言又必须落进 `client/tools/selftest.gd`（另一个任务的
@@ -652,7 +652,7 @@ impl Wired {
             | Wired::FunctionHistoryRecorder
             // 任务 79：`state` 的 3/1 语义结案（写入点 0x478fe3 / 0x479dfa / 0x47864f，
             // 运行时 3→1→3 三发），配 10 条交互读数 ⇒ 三件齐。地址级证据见
-            // `src/graphwar_computer_player_manager.rs` §6/§7 与 `docs/06` §46
+            // `src/graphwar_computer_player_manager.rs` §6/§7 与 `docs/06-verification.md` (6-46)
             | Wired::ComputerPlayerManager => SLOT_WIRED,
             Wired::ClientConnectionHandler | Wired::FunctionManager => SLOT_LAYOUT,
             _ => SLOT_ASSEMBLED,
@@ -818,7 +818,7 @@ pub struct ObstacleManagerSlot {
 ///
 /// 原版把行为写成 `GraphwarFunctionManager` 自己的 6 个方法（`impl` 就在
 /// `src/graphwar_function_manager.rs`）；我方历史上写在**本文件**，违反 `AGENTS.md` §4
-/// 「文件名就是证据」——T36 审计（`docs/06` §86.4）把这列成第 ② 处。
+/// 「文件名就是证据」——T36 审计（`docs/06-verification.md` (6-86.4)）把这列成第 ② 处。
 ///
 /// 现在：类型与 6 个方法体都在 [`crate::graphwar_function_manager::FunctionTable`]，
 /// 本文件只 `pub use` 再导出 ⇒ **调用方（`net_events_class`、交互断言、`assemble_check.gd`）
@@ -827,14 +827,14 @@ pub struct ObstacleManagerSlot {
 /// ⚠️ 搬过去时按指令补上了"发方向"：三个 `set_*` 各发一条事件（tag 35 / 36 / 37，
 /// 立即数见那个文件的 §七）。**但档位字符串仍是 `layout`**：它被
 /// `client/tools/assemble_check.gd:144` 与 `TIER_TALLY` 钉死，本任务禁止改 `client/**`
-/// ⇒ 升档要两边同时改（登记在 `docs/06` §99 遗留）。
+/// ⇒ 升档要两边同时改（登记在 `docs/06-verification.md` (6-99) 遗留）。
 pub use crate::graphwar_function_manager::FunctionTable;
 
 /// 障碍表：**我方形状**的类型名，**定义已经搬回原版模块**（T49 / `task-45`）。
 ///
 /// 原版把"掩膜 + 排队销毁"这两个状态写成 `GraphwarObstacleManager` 自己的方法
 /// （`src/graphwar_obstacle_manager.rs`，`impl` 就在那个文件里）；我方历史上写在**本文件**，
-/// 违反 `AGENTS.md` §4「文件名就是证据」——T36 审计（`docs/06` §86.4）把这列成第 ① 处。
+/// 违反 `AGENTS.md` §4「文件名就是证据」——T36 审计（`docs/06-verification.md` (6-86.4)）把这列成第 ① 处。
 ///
 /// 现在：类型与 6 个方法体都在 [`crate::graphwar_obstacle_manager::ObstacleTable`]，
 /// 本文件只 `pub use` 再导出 ⇒ **调用方（`net_events_class`、交互断言、`assemble_check.gd`）
@@ -2103,7 +2103,7 @@ pub struct KernelBus {
     /// pending 表（Windows `effect_drawer` 的 process = RVA 0xc0040 才去查 manager 建组），
     /// 而我方标签级的事件泵**带不了 id**。所以由 `EffectDrawer` 在 `ready` 里把 runtime
     /// 注册进来，本层只做"把 id 转交给它"这一件事。
-    /// ⚠️ 本轮 `game.rs` 的执行时序重写**没有**收（见 `docs/06` §186），所以
+    /// ⚠️ 本轮 `game.rs` 的执行时序重写**没有**收（见 `docs/06-verification.md` (6-186)），所以
     /// `project_life_tick` / `notify_effect_info` 这两条投递口也**没有**接进来 ——
     /// 只保留 `EffectDrawer::ready` 需要的那一个注册入口，避免无消费者的死代码。
     particle_drawers: Vec<std::rc::Weak<RefCell<crate::effect_drawer::runtime::EffectRuntime>>>,
@@ -3094,7 +3094,7 @@ mod tests {
             // 「排队只进 pending 表 ⇒ 已发生记录仍是 None；到点提交后才是 Some(7)」。
             // 依据：原版 `set_queued_death`（0x18011b2e0）**全函数不调** `set_alive`，
             // 提交发生在 `handle_tick_event`（0x18011b530）用事件 tick 做等值 `remove_entry` 之后
-            // 才 `call set_alive`(0x18011b5bd)（本机 objdump 复核，见 `docs/06` §186）。
+            // 才 `call set_alive`(0x18011b5bd)（本机 objdump 复核，见 `docs/06-verification.md` (6-186)）。
             // 下面三条断言（没到点不取 / 到点取回 (id, tick) / 值随写入变）一条没删。
             l.set_queued_death(9011, 7);
             assert_eq!(l.get_death_tick(9011), None, "预告阶段不写「已发生」记录");

@@ -1870,7 +1870,7 @@ pub unsafe fn register_level_obstacles_method(get: GetProc, library: *mut c_void
 ///
 /// `api` 是**我方自造的 C ABI 接缝**：原版没有这个模块（`src/_scaffold/` 按 `AGENTS.md` §4
 /// 就是「原版没有对应物」的地方）⇒ 它的期望值**只能由我方定义**，换不了外部真值。
-/// T37 审计（`docs/06` §85）把本文件 43 条全判成 `S-self`。
+/// T37 审计（`docs/06-verification.md` (6-85)）把本文件 43 条全判成 `S-self`。
 ///
 /// 本模块的断言分四类，**读代码的人请按类理解**（不是所有条都一样空）：
 ///
@@ -2326,7 +2326,7 @@ mod hit_tests {
     ///
     /// 这条判据在 2026-11-30 由 Windows 原版指令改正：`GraphwarShotCalculator` 的
     /// 致死比较是 `radius > distance`（严格大于），旧的 `d <= radius`（含等号）是我方推断。
-    /// 见 `docs/06` §186；PR #1 的 `fixtures/windows_execution_timing_truth.json`
+    /// 见 `docs/06-verification.md` (6-186)；PR #1 的 `fixtures/windows_execution_timing_truth.json`
     /// （本分支未收该夹具）给了逐指令对照。
     #[test]
     fn grazes_the_kill_radius_boundary() {

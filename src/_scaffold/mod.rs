@@ -64,7 +64,7 @@ pub mod diffconv;
 
 // T57：`effect_drawer_class` 的 gdext 节点类已搬回 `src/effect_drawer.rs` —— 原版把 `#[derive(GodotClass)]`
 // struct 与方法体写在同一个 `effect_drawer.rs` 里（`panic::Location` 为证）。
-// 结算弹窗（`EndGamePopUp`）的**数据桥**（`docs/06` §77）：把胜方字节
+// 结算弹窗（`EndGamePopUp`）的**数据桥**（`docs/06-verification.md` (6-77)）：把胜方字节
 // （`turnstate::winner_byte`，`0x478133`–`0x478236`）与 `.rodata` 里那 6 条胜负横幅
 // （`graphwar_play_screen_control::VICTORY_TEXTS`，`0x3da130`）接给 GDScript。
 // 本文件**没有第二份判据**，只搬运算好的东西。只在 `gdext-bindings` 下编译。
@@ -84,7 +84,7 @@ pub mod gdext_mod;
 // struct 与方法体写在同一个 `graphwar_long_press_animation.rs` 里（`panic::Location` 为证）。
 // T57：`obstacle_drawer_class` 的 gdext 节点类已搬回 `src/obstacle_drawer.rs` —— 原版把 `#[derive(GodotClass)]`
 // struct 与方法体写在同一个 `obstacle_drawer.rs` 里（`panic::Location` 为证）。
-// 客户端侧「线上事件 → 复原 manager」的**派发桥**（`docs/06` §67 那一轮）：
+// 客户端侧「线上事件 → 复原 manager」的**派发桥**（`docs/06-verification.md` (6-67) 那一轮）：
 // 原版 `GraphwarRemoteEventHandler::handle_server_remote_event`（x86 `0x3e6df0`）那个模块
 // 我方**没有复元**，客户端收到事件后 22 个 manager 一个字节都拿不到。本模块按"线上事件 →
 // manager 方法"的证据表把那条断链接上（`GwNetEvents`），只在 `gdext-bindings` 下编译。
@@ -97,7 +97,7 @@ pub mod net_events_class;
 // 只在 `gdext-bindings` 下编译。
 #[cfg(feature = "gdext-bindings")]
 pub mod net_constants_class;
-// 表达式求值器的出口（T58 / `docs/06` §90 C 档第 4 段）：`client/src/core/expr.gd`（229 行）
+// 表达式求值器的出口（T58 / `docs/06-verification.md` (6-90) C 档第 4 段）：`client/src/core/expr.gd`（229 行）
 // 原本是**完整的第二实现**（词法 + 隐式乘法 + 优先级 + shunting-yard + 栈式求值 + 8 个数学
 // 函数）。真值在 `math_function`（解析 `0x4ed670` / 求值 `0x4eb9d0`，逐位）⇒ `.gd` 改薄壳。
 // 只在 `gdext-bindings` 下编译。
@@ -116,7 +116,7 @@ pub mod stream_buffer_class;
 // 只在 `gdext-bindings` 下编译。
 #[cfg(feature = "gdext-bindings")]
 pub mod function_input_rules_class;
-// 音频规则出口（T58 / `docs/06` §90 C 档第 2 段）：把 `client/src/audio/gw_audio.gd`
+// 音频规则出口（T58 / `docs/06-verification.md` (6-90) C 档第 2 段）：把 `client/src/audio/gw_audio.gd`
 // 里的**槽位/音量/事件→音效/generator 常数/静音双标志**换成问 `graphwar_audio_control` 要 ——
 // 改前那份 `.gd` 的槽位表**五条全错**（`pop` 应 `0xb0`=0 dB、`unpop` 应 `0xc0`=-5 dB、`0xc0`
 // 不是 humm）。`.gd` 只留"加载资源/建 player/推缓冲/调 AudioServer"。只在 `gdext-bindings` 下编译。
@@ -127,14 +127,14 @@ pub mod audio_control_class;
 // 线性探测、`%180` 兜底）。只在 `gdext-bindings` 下编译。
 #[cfg(feature = "gdext-bindings")]
 pub mod color_manager_class;
-// 战役关卡表的出口（T67 / `docs/06` §90 C 档第 10 段）：`client/src/app/campaign.gd`（157 行）
+// 战役关卡表的出口（T67 / `docs/06-verification.md` (6-90) C 档第 10 段）：`client/src/app/campaign.gd`（157 行）
 // 改前有 21 条全参数表的**第二份拷贝**（`const LEVELS`）。真值在
 // `graphwar_campaign_control::LEVEL_INFO`（= 原版 `level_info()` `0x4ad380`；描述/标题逐字节、
 // 四模式 21 条 `mov dword [rsp+0x58],imm32`、士兵/靶子/回合上限立即数 + 运行时三源 21/21）。
 // `.gd` 只留"确定性种子（自造）+ 布局算法（原版视图 .gd）"。只在 `gdext-bindings` 下编译。
 #[cfg(feature = "gdext-bindings")]
 pub mod campaign_control_class;
-// LAN 广播流程的出口（T67 / `docs/06` §90 C 档第 6 段）：`client/src/net/discovery.gd`
+// LAN 广播流程的出口（T67 / `docs/06-verification.md` (6-90) C 档第 6 段）：`client/src/net/discovery.gd`
 // 改前自己实现了整套"解析 9 字段 GameInfo → 按房间去重 → TTL 过期"，而真值在
 // `graphwar_lan_broadcaster_v6`（`ingest` 的 `insert 0x3de638` / `expire_stale` 的
 // `0x3de6e4 cmp x0,#0xa` / 周期闸 `0x3de7c8`）。`.gd` 只留 `PacketPeerUDP` 与信号。
@@ -142,14 +142,14 @@ pub mod campaign_control_class;
 // TTL 判据应为 `>= 10 s`（改前写 `>` ⇒ 每行多留一帧）。只在 `gdext-bindings` 下编译。
 #[cfg(feature = "gdext-bindings")]
 pub mod lan_v6_class;
-// 连接状态机的出口（T67 / `docs/06` §90 C 档第 5 段）：`client/src/net/link.gd` 改前自己
+// 连接状态机的出口（T67 / `docs/06-verification.md` (6-90) C 档第 5 段）：`client/src/net/link.gd` 改前自己
 // 维护 `idle/connecting/connected/closed/failed` 五态字符串，而真值在
 // `graphwar_client_connection_handler`（`ConnectionState` 4 个写入点、`tick` 闩锁
 // `0x48b488`、超时 `0x48dccc mov w1,#0x1e`）。`.gd` 只留 `StreamPeerTCP` 与信号。
 // 只在 `gdext-bindings` 下编译。
 #[cfg(feature = "gdext-bindings")]
 pub mod client_link_class;
-// 屏表 / 切屏决策 / 命令键的出口（T67 / `docs/06` §90 C 档第 3 段）：`client/src/app/app.gd`
+// 屏表 / 切屏决策 / 命令键的出口（T67 / `docs/06-verification.md` (6-90) C 档第 3 段）：`client/src/app/app.gd`
 // 改前的 `BASE_SCREENS`、`show_screen()` 可见性循环、命令键识别都是第二份实现；真值在
 // `graphwar_root_node`（`SCREEN_TABLE` 15 项带 `.rodata` 地址、`apply_show_screen`=`0x3af850`、
 // `enum Command` 12 条=`0x3b0830`）。`.gd` 只留"把 plan 落到节点上"与动作分派。
@@ -164,7 +164,7 @@ pub mod root_node_class;
 // `gdext-bindings` 下编译。
 #[cfg(feature = "gdext-bindings")]
 pub mod play_flow_class;
-// 联机**时序**的两件真值出口（T99 / `docs/06` §144）：`play_screen.gd` 改前自己攒
+// 联机**时序**的两件真值出口（T99 / `docs/06-verification.md` (6-144)）：`play_screen.gd` 改前自己攒
 // 墙钟累加器来决定 `TickRequest` 的 1 Hz 节奏，而真值是 `GraphwarTickHandler::tick`
 // （`0x519840` 的 `tick % 60 == 0`）与 `handle_connected_to_server_event`（`0x519630`）；
 // `session.gd` 改前手抄 7 条状态同步名单与 `NewConnectionRequest` 的两个版本串，
@@ -180,7 +180,7 @@ pub mod protocol;
 pub mod root_wiring;
 // 回放的**驱动**（`dispatch/81`，`docs/16-client.md` §56）：把"回放怎么往前走"
 // 从 GDScript（每帧 `tick += dt × 60`）搬成 Rust 的定步累加器 + **每 tick 泵一次**
-// —— 依据是 `docs/06` §44 量到的 `pumps ≡ ticks`（原版泵只在 tick 那一圈里跑）。
+// —— 依据是 `docs/06-verification.md` (6-44) 量到的 `pumps ≡ ticks`（原版泵只在 tick 那一圈里跑）。
 // 纯逻辑（无 gdext），所以 `cargo test` 直接测；外壳类在 `replay_driver_class.rs`。
 pub mod replay_driver;
 // `GwReplayDriver` 的 GDExtension 外壳（播放屏的回放模式用它驱动）。只在
@@ -189,7 +189,7 @@ pub mod replay_driver;
 pub mod replay_driver_class;
 pub mod replay_inflate;
 // 回放**列表行**的元数据（关卡名 / 四个模式 / 文件名时间戳），纯逻辑，
-// `cargo test` 直接测（`docs/06` §56）。GDExtension 外壳在 `replay_meta_class.rs`。
+// `cargo test` 直接测（`docs/06-verification.md` (6-56)）。GDExtension 外壳在 `replay_meta_class.rs`。
 pub mod replay_meta;
 #[cfg(feature = "gdext-bindings")]
 pub mod replay_meta_class;

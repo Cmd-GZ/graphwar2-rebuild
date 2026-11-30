@@ -1,4 +1,4 @@
-//! 收敛层与内核**逐位一致**的验收（`docs/06-verification.md` §30.5，任务 16 的核心验收）。
+//! 收敛层与内核**逐位一致**的验收（`docs/06-verification.md` (6-30.5)，任务 16 的核心验收）。
 //!
 //! 比的不是"报文对上回放"（那是 `tests/diff_conv.rs` 的事），而是**两条路径对同一批回放
 //! 算出的中间结果是否逐位相同**：
@@ -11,7 +11,7 @@
 //! 五项逐位比：**点序列**（逐坐标 `to_bits`）/ **stop** / **blocked** / **killed**（含顺序）/
 //! **修正文本**；外加命中弧长、挖洞点。
 //!
-//! ⚠️ **DiffEq 批 2026-11-08 起也在分母里**（`docs/06` §33）：内核开火路径现在按
+//! ⚠️ **DiffEq 批 2026-11-08 起也在分母里**（`docs/06-verification.md` (6-33)）：内核开火路径现在按
 //! `Match::sampling_mode()` 选采样器，Ode 局两条路径走同一套坐标。此前它们被 `continue`
 //! 掉、只计数——那正是 515 批 / 550 发"不可比"的那一段。断言因此**变严了**（不多比一条，
 //! 只是把原来跳过的 550 发也要求逐位相同）。
@@ -28,9 +28,9 @@ use gw2_rebuild::_scaffold::diffconv::{parity_dir, parity_file, Parity};
 use gw2_rebuild::_scaffold::replaydiff::{default_corpus_dir, split_batches, Msg, Replay};
 
 /// 固定样本：覆盖 Normal 单发自由飞行 / Normal 单发撞障碍 / Normal 多发批（11 批）/
-/// Normal 撞障碍但零死亡 / DiffEq（**现在也要求逐位相同**，见 `docs/06` §33）。
+/// Normal 撞障碍但零死亡 / DiffEq（**现在也要求逐位相同**，见 `docs/06-verification.md` (6-33)）。
 ///
-/// 名字与内容都来自只读语料；挑选依据见 `docs/06` §30.5（按 `batch_conv --json` 的
+/// 名字与内容都来自只读语料；挑选依据见 `docs/06-verification.md` (6-30.5)（按 `batch_conv --json` 的
 /// `shots` / `obs_destroy` / `obs_deaths` 三个字段筛的）。
 const SAMPLE: &[&str] = &[
     "1782640359", // Normal 单发，打到靶子（SparkEffect）
@@ -47,7 +47,7 @@ fn report(tag: &str, p: &Parity) {
         p.destroy_equal, p.destroy_compared, p.explosion_equal, p.explosion_compared
     );
     println!(
-        "[{tag}] DiffEq 批 {} / {} 发：**在分母里**（内核开火路径已补 `Mode`，`docs/06` §33）",
+        "[{tag}] DiffEq 批 {} / {} 发：**在分母里**（内核开火路径已补 `Mode`，`docs/06-verification.md` (6-33)）",
         p.diff_eq_batches, p.diff_eq_shots
     );
     for m in &p.mismatches {
@@ -134,7 +134,7 @@ fn conv_layer_matches_the_kernel_bit_for_bit_on_the_fixed_sample() {
     assert_eq!(p.destroy_equal, p.destroy_compared, "挖洞点也必须逐位相同");
     // DiffEq 批**真的进了分母**（2026-11-08 起）：既要被比到过，又要逐位相同。
     // 这两条是防空转的：`diff_eq_shots == 0` 说明样本里没有 DiffEq 局，
-    // 那样"DiffEq 也逐位相同"就是一句没被检验的话（`docs/06` §33.4）。
+    // 那样"DiffEq 也逐位相同"就是一句没被检验的话（`docs/06-verification.md` (6-33.4)）。
     assert!(
         p.diff_eq_batches > 0,
         "样本里应当有一份 DiffEq 回放（`diff_eq_batches > 0`）"
@@ -153,7 +153,7 @@ fn full_corpus_parity_matches_the_documented_command() {
     if std::env::var("GW2_PARITY_FULL").is_err() {
         eprintln!(
             "跳过：默认只跑固定样本。全语料用 `GW2_PARITY_FULL=1 cargo test --offline --test diffconv_parity`，\
-             或 `cargo run --release --offline --example diffconv_parity -- --dir <快照>`（docs/06 §30.5）"
+             或 `cargo run --release --offline --example diffconv_parity -- --dir <快照>`（docs/06-verification.md (6-30.5)）"
         );
         return;
     }

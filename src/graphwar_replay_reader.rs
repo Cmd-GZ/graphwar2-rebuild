@@ -178,7 +178,7 @@ pub const FILE_ACCESS_CLASS: &str = "FileAccess";
 /// ⇒ `w1 = 0x0098_9680 = 10_000_000`；紧接 `0x3da440 bl FileAccess::get_buffer`）。
 ///
 /// ⇒ 原版**不是流式读文件**：整份文件一次塞进 `PackedByteArray`（上限 10 MB）。
-/// 一个 401 份回放的快照里最大的那份也远小于这个数（`docs/06` §153）。
+/// 一个 401 份回放的快照里最大的那份也远小于这个数（`docs/06-verification.md` (6-153)）。
 pub const FILE_READ_CAP: u32 = 10_000_000;
 
 /// 包住**已读字节**的读侧缓冲容量：`0x8000` = 32768 字节。
@@ -311,7 +311,7 @@ pub fn parse_event_line(line: &str) -> Option<EventInfo> {
         return None;
     }
     Some(EventInfo {
-        // 声明顺序 = 二进制的字段顺序：`event` 在前、`tick` 在后（`docs/06` §103.3）。
+        // 声明顺序 = 二进制的字段顺序：`event` 在前、`tick` 在后（`docs/06-verification.md` (6-103.3)）。
         event: GraphwarEvent { name: ev.kind, body: ev.body },
         tick: tick as u32,
     })

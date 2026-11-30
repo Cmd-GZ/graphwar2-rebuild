@@ -49,7 +49,7 @@
 ⚠️ **本表的"模块"这一维以前也是 Location 口径建的，它同样有盲区。**
 Location 只能看见"有 panic 点的模块"：Linux `.so` 里 `<模块>.rs` 字面量出现 **0 次**的模块
 （本轮实测 10 个）在旧口径下**连一行都不会有**，于是"分母"本身被系统性漏算
-（T109 在 `docs/06` §153.1-② 报的正是这个：`graphwar_ban_list` / `graphwar_version` 整模块缺行）。
+（T109 在 `docs/06-verification.md` (6-153.1)-② 报的正是这个：`graphwar_ban_list` / `graphwar_version` 整模块缺行）。
 
 现在模块清单的**主证据是未 strip 的符号表**（与逆向目标同版本）：
 
@@ -703,7 +703,7 @@ mod("graphwar_effect_manager.rs", "graphwar", ("src/graphwar_effect_manager.rs",
 mod("graphwar_entity_effect_manager.rs", "graphwar", ("src/graphwar_entity_effect_manager.rs",), "观测",
     "3 + 内联 add_entity_effect。登记表 = u32->u8 的 entity_effect_map（全库唯一，桶距 8）；**死亡特效照抄出生登记**：execute_results 用 effect_type=map[entity_id]，查不到就一条都不发（0x4a8c38）=> Ash/Death 的分界在出生登记处，正是 docs/141 那 19 例的成因（docs/16 §32）")
 mod("graphwar_event_handler.rs", "graphwar", ("src/graphwar_event_handler.rs",), "观测",
-    "docs/114：0x3d38f0 的「事件名 → 判别值」表逐条解出（四道自校验）；表 + 查表端已落码。**2026-11-26 T30 切出同名文件**：0x3d3630/0x3d38f0 两条 panic::Location 全落 src/graphwar_event_handler.rs（fixtures/boundary_audit.tsv），故从 src/events.rs 搬入 `DISPATCH_NAME_TAGS` / `NAMED_VARIANT_COUNT` / `Event::from_dispatch_name`，老路径由 pub use 保持；⚠ process_events 仍**无独立函数体**（泵在 _scaffold/root_wiring.rs，docs/06 §80）")
+    "docs/114：0x3d38f0 的「事件名 → 判别值」表逐条解出（四道自校验）；表 + 查表端已落码。**2026-11-26 T30 切出同名文件**：0x3d3630/0x3d38f0 两条 panic::Location 全落 src/graphwar_event_handler.rs（fixtures/boundary_audit.tsv），故从 src/events.rs 搬入 `DISPATCH_NAME_TAGS` / `NAMED_VARIANT_COUNT` / `Event::from_dispatch_name`，老路径由 pub use 保持；⚠ process_events 仍**无独立函数体**（泵在 _scaffold/root_wiring.rs，docs/06-verification.md (6-80)）")
 mod("graphwar_event.rs", "graphwar", ("src/events.rs",), "观测",
     "docs/114：72 个判别值实测；但 serde 键序只在 41 行抓包上同序，仍是推断（docs/96 §9.1）")
 mod("graphwar_function_evolutionator.rs", "graphwar", ("src/graphwar_function_evolutionator.rs",), "观测",
@@ -790,8 +790,8 @@ mod("graphwar_rank_manager.rs", "graphwar", ("src/graphwar_rank_manager.rs",), "
 mod("graphwar_remote_event_handler.rs", "graphwar", ("src/graphwar_remote_event_handler.rs",), "观测",
     "docs/110/96：远端事件名与判别值已解。**2026-11-26 T30 切出同名文件**：0x3dee00/0x3e5910 两条 panic::Location 全落本文件（fixtures/boundary_audit.tsv）。"
     "**2026-11-28 T114 升档 `推断 → 观测`**：原来写「两个函数体仍未落码（0 个 fn）」，该理由已被 T114 证伪 —— `is_leader`(0x3e5910) 已落码"
-    "（`impl GraphwarRemoteEventHandler::is_leader`，观测档），`handle_{client,server}_remote_event` 的落码情况见 docs/06 §161/§163；"
-    "**升的只是档位、判据一个字没动**（`观测` 要求'有 src/ 实现 + 能指到地址'，两条都满足）。仍缺的证据：arm64 2.0.60 对照、0x46d8c0 是哪个单态化实例、调用点分析（docs/06 §80 遗留 2）")
+    "（`impl GraphwarRemoteEventHandler::is_leader`，观测档），`handle_{client,server}_remote_event` 的落码情况见 docs/06-verification.md (6-161/6-163)；"
+    "**升的只是档位、判据一个字没动**（`观测` 要求'有 src/ 实现 + 能指到地址'，两条都满足）。仍缺的证据：arm64 2.0.60 对照、0x46d8c0 是哪个单态化实例、调用点分析（docs/06-verification.md (6-80) 遗留 2）")
 mod("graphwar_replay_control.rs", "graphwar", ("src/graphwar_replay_control.rs",), "观测",
     "4：回放控制；时钟字段仍未解（docs/16 §32.7）")
 mod("graphwar_replay_player.rs", "graphwar", ("src/graphwar_replay_player.rs",), "观测",
@@ -802,7 +802,7 @@ mod("graphwar_root_node.rs", "graphwar", ("src/graphwar_root_node.rs",), "观测
 mod("graphwar_server_broker_handler.rs", "graphwar", ("src/graphwar_server_broker_handler.rs",), "观测",
     "6/6（含线程体；get_game_info/new 无锚不给地址）。Global 一路无 TTL 扫描——疑靠 GameRemoved，该报文从未抓到（docs/09 §12）")
 mod("graphwar_server_connection_handler.rs", "graphwar", ("src/graphwar_server_connection_handler.rs",), "逐位",
-    "docs/33：新连接的状态同步与真实客户端逐字节一致。**2026-11-26 T30 切出同名文件**：0x45a560/6b0/7b0/ab0/ad0/b020 六条 panic::Location 全落本文件（fixtures/boundary_audit.tsv），故 RoomState/on_new_connection/to_wire 从 src/server.rs 搬入（server.rs 只留 tick 薄封装 + pub use 再导出）；⚠ 那 6 个有锚函数的**函数体**仍未落码（docs/06 §80）")
+    "docs/33：新连接的状态同步与真实客户端逐字节一致。**2026-11-26 T30 切出同名文件**：0x45a560/6b0/7b0/ab0/ad0/b020 六条 panic::Location 全落本文件（fixtures/boundary_audit.tsv），故 RoomState/on_new_connection/to_wire 从 src/server.rs 搬入（server.rs 只留 tick 薄封装 + pub use 再导出）；⚠ 那 6 个有锚函数的**函数体**仍未落码（docs/06-verification.md (6-80)）")
 mod("graphwar_setup_control.rs", "graphwar", ("src/graphwar_setup_control.rs",), "观测",
     "70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），"
     "18 个 gdext 薄壳与 3 个事件回呼语义未知")
@@ -831,7 +831,7 @@ mod("graphwar_ban_list.rs", "graphwar", ("src/graphwar_ban_list.rs",), "观测",
     "**Android 2.0.60 `.symtab`: 2 FUNC**（`GraphwarBanList::new` 0x4086a0 / `is_connection_banned` 0x408460）。"
     "96 字节值 + 120 B `RcInner<RefCell<…>>`；两张表 ctrl+0x00/mask+0x08/items+0x18/hasher+0x20。"
     "Linux `.so` 里 `src/graphwar_ban_list.rs` 串 **0 次** ⇒ 旧 Location 口径**整模块看不见**（T109 落码，T112 补行）。"
-    "封禁的可见效果 = 入队 `\"You have been kicked.\"`（docs/06 §153.3/§153.5）")
+    "封禁的可见效果 = 入队 `\"You have been kicked.\"`（docs/06-verification.md (6-153.3/6-153.5)）")
 mod("graphwar_version.rs", "graphwar", ("src/graphwar_version.rs",), "观测",
     "**Android 2.0.60 `.symtab`: 1 FUNC**（`graphwar_version_get_full_version` 0x3913e4）。返回**编译期常量** "
     "\"2.0.60\"（4 处立即数拼 6 字节 + sret 3 字）。Linux `.so` 里该模块的 Location 串 **0 次**（T109 落码，T112 补行）")
@@ -840,7 +840,7 @@ mod("graphwar_id_maker.rs", "graphwar", (), "未做",
     "`graphwarrust::graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID`（4 字节 @ arm64 `0x8b4378`）。"
     "`get_unique_id` 本体**被内联**（无独立 FUNC 边界），所以 T109 的「只看 FUNC」扫法数出 65 个模块时漏了它。"
     "我方**没有** `src/graphwar_id_maker.rs` ⇒ 未做；缺的证据：`CURRENT_ID` 的初值/步进（读 .data 段）+ 调用点"
-    "（`get_unique_id` 被谁内联进去）。**这是本轮模块级完成度从 100 % 掉下来的 2 个之一，不许含糊**（docs/06 §157）")
+    "（`get_unique_id` 被谁内联进去）。**这是本轮模块级完成度从 100 % 掉下来的 2 个之一，不许含糊**（docs/06-verification.md (6-157)）")
 
 # ---- 非 graphwar_ 前缀：同样是原版 src/ 里的文件，但只有 math_function 等少数是真游戏模块 ----
 mod("math_function.rs", "other", ("src/math_function.rs", "src/math_function/to_text.rs"), "逐位",
@@ -848,7 +848,7 @@ mod("math_function.rs", "other", ("src/math_function.rs", "src/math_function/to_
     "文件上**（math_function.rs:75）⇒ 函数语言的解析器属于本模块，不属于 graphwar_function_input")
 mod("polish_notation_converter.rs", "other", ("src/polish_notation_converter.rs",), "逐位",
     "**是活代码**：唯一调用者 0x4edd1f（在 MathFunction::new 0x4ed670 内），另有两条自递归。分词产物是**中缀**且含 tag 18/19 括号；括号/优先级/补 CONST 0 全在这里=> docs/03 §13「解析器自己就做分词」只对了一半。原版正则 77B、优先级表 18 项已逐字节拿到（docs/16 §33）。"
-    "**2026-11-26 升档（T13）**：本模块唯一可归属函数 0x4f5450 `reorder_recursive` 在 unicorn 下对真二进制跑 18 组输入 **18/18 逐位相同**（正对照：求值器 20/20、采样器 4/4、解析器 tag 流 14/14；±1 ulp 变异必报差异）⇒ 观测→逐位，见 `docs/06` §64 与 `fixtures/bit_exact_sweep.tsv`")
+    "**2026-11-26 升档（T13）**：本模块唯一可归属函数 0x4f5450 `reorder_recursive` 在 unicorn 下对真二进制跑 18 组输入 **18/18 逐位相同**（正对照：求值器 20/20、采样器 4/4、解析器 tag 流 14/14；±1 ulp 变异必报差异）⇒ 观测→逐位，见 `docs/06-verification.md` (6-64) 与 `fixtures/bit_exact_sweep.tsv`")
 mod("entity_drawer.rs", "other", ("src/entity_drawer.rs",), "观测",
     "10 个函数全解：draw/ready/process/update_sprite/update_name_label/draw_offset_triangle/get_entity_{hat,name_label,face,skin}。**士兵/靶子不是图元而是子节点**——3 个 Sprite2D"
     "（skin/face/hat 贴图）+ 1 个 RichTextLabel（res://name_label.tscn），懒建缓存于 4 张 HashMap，"
@@ -891,7 +891,7 @@ mod("time_probe.rs", "other", (), "未做",
     "`core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>`（即 `TimeProbe` 是会被 drop 的值类型）。"
     "`docs/02` §18.3 在 2024-07-30 版上记的同样是「0 函数 / 0 方法，只在 impl / 泛型实参里露面」⇒ 两版一致。"
     "我方没有 `src/time_probe.rs` ⇒ 未做；缺的证据：`TimeProbe` 的字段与用途（既无 Location、也无自有符号，"
-    "静态侧只能拿到类型名）。判为**模块存在、但要还原的内容未知**（docs/06 §157）")
+    "静态侧只能拿到类型名）。判为**模块存在、但要还原的内容未知**（docs/06-verification.md (6-157)）")
 mod("weak_caller.rs", "other", ("src/weak_caller.rs",), "观测",
     "40 个符号定位：x86 目标 39/39 个单态化（23 个 call + 16 个 call_0，两块各自无空洞）+ 第 40 个 "
     "0x3d4fa0 查明是内联了 call 的 GraphwarGameRecorder 方法。结构 = Weak<RefCell<T>>，一个类型参数、8 字节、"

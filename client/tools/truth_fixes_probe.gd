@@ -10,13 +10,13 @@ extends SceneTree
 ## # 期望：T42PROBE 23 passed, 0 failed
 ## ```
 ##
-## 断言三组（每组都指到出处，见 `docs/06` §92 / `docs/16` §81）：
+## 断言三组（每组都指到出处，见 `docs/06-verification.md` (6-92) / `docs/16` §81）：
 ## ① `GwNetLink.connect_timeout` = **30 s**（Rust `CONNECT_TIMEOUT_SECS`，arm64 `0x48dccc mov w1,#0x1e`）
 ## ② `GwLanDiscovery.room_ttl_ms` = **10000 ms**（Rust `ENTRY_TTL_SECS`，arm64 `0x3de6e4 cmp x0,#0xa`）
 ## ③ `GwFunctionEdit` 的编辑/按键规则（`Buffer` `0x4f3210`/`0x4f44c0` + 折叠跳转表 `0x1c3d5c`），
 ##    并逐条核对改前 `selftest.gd` 那 9 条键盘断言的行为没变。
 ##
-## ⚠️ 本脚本**不在** `docs/06` §49.6 那 14 个 `*_check.gd` 的 headless 门槛清单里
+## ⚠️ 本脚本**不在** `docs/06-verification.md` (6-49.6) 那 14 个 `*_check.gd` 的 headless 门槛清单里
 ## （T42 的门槛读数要求"14 脚本 / 1935"，加进去会改口径），所以单列成 `*_probe.gd`。
 
 var _checks := 0

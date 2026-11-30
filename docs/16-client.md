@@ -188,7 +188,7 @@
 - **结论**：箭头是**向心三角**：`P0 = C + r·(cosθ, sinθ)`、`P1 = C + (r+0.5)·(cos(θ−12°), sin(θ−12°))`、`P2 = C + (r+0.5)·(cos(θ+12°), sin(θ+12°))`；颜色**不是常量**：从哈希表取打包 `u32`（低字节 = R），三通道各 `/255`（`divps` 槽 `0x19c7c0 = {255,255,255,1}`），每个箭头 push 同一颜色 3 份。
 - **证据**：`tools/ptr_slots.py 0x9bc020`（GOT 槽 → 包装）；立即数 `0x1bb2b4`、`0x19c7c0`；调用点逐条见上。
 - **档位**：观测（原语、线宽、顶点、颜色来源）/ **未知**（第三个箭头 `0x198` 的来历：疑似 `A0 + 4π/3` 的另一路中间量或差 2π，`0x180` 来源没追出）/ 推断（箭头顶点形状，两条证据同向）。
-- **否证**：`docs/06` 旧结论"弹道是 `draw_line` 画的"作废（见 §23.4 的有界穷举）。
+- **否证**：`docs/06-verification.md` 早期结论"弹道是 `draw_line` 画的"作废（见本篇 §23.4 的有界穷举）。
 
 ### 12.3 实体绘制：`EntityDrawer::draw` 的图元清单（已进 Rust）
 
@@ -646,7 +646,7 @@
 ## 35. 三个「基类不是 `Control`」的类成了真节点（`Node` / `VBoxContainer` / `GraphwarAdSwitch`）
 
 - **结论**：12 个类的基类（arm64 2.0.60 `.symtab` 定名）：`GraphwarLanVBox` = **`VBoxContainer`**（`init 0x450a90`、`process 0x450c20`）；`GraphwarRootNode` = **`Node`**（`init 0x399dd0`、`ready 0x39a6f0`、`process 0x39c8a0`）；**其余 10 个（含 `GraphwarAdSwitch`）= `Control` 一族**。
-- **结论**：`GraphwarAdSwitch` 是 Godot 类，且原版基类已由 arm64 `.symtab` 证实为 **`Control`**（`0x38c07c <Control as GodotClass>::class_id`，见 `docs/19-android.md` 与 `docs/CONFLICTS.md` C-14）；但当前客户端代码仍暂按 `Node` 落码（待统一）。
+- **结论**：`GraphwarAdSwitch` 是 Godot 类，且原版基类已由 arm64 `.symtab` 证实为 **`Control`**（`0x38c07c <Control as GodotClass>::class_id`，见 `docs/19-android.md` 与 `docs/CONFLICTS.md` C-18）；但当前客户端代码仍暂按 `Node` 落码（待统一）。
 - **证据**：`client/tools/base_classes_check.gd`；arm64 `.symtab` 中 `GraphwarAdSwitch` 的 6 条注册符号与 `<Control as GodotClass>::class_id` 证据。
 - **档位**：观测（12 类基类）。
 
@@ -658,7 +658,7 @@
 ### 35.4 `GraphwarAdSwitch` 到底是不是 Godot 类
 
 - **结论一（观测）**：是 —— arm64 `.symtab` 含 6 条注册符号：`class_id::CLASS_ID`（`.data 0x8b40c0`）、`__register_methods`（`0x43fb5c`）、`__register_constants`（`0x43fcec`）、`__virtual_call`（`0x4410f4`）、`__default_virtual_call`（`0x438194`）、`__registration_storage::STORAGE`（`.data 0x8b41e8`）。
-- **结论二（观测）**：原版基类已确认为 **`Control`**（arm64 `0x38c07c`，见 `docs/19-android.md`）。我方当前代码仍按 `Node` 占位，差异登记在 `docs/CONFLICTS.md` C-14。
+- **结论二（观测）**：原版基类已确认为 **`Control`**（arm64 `0x38c07c`，见 `docs/19-android.md`）。我方当前代码仍按 `Node` 占位，差异登记在 `docs/CONFLICTS.md` C-18。
 
 ### 35.5 `GraphwarRootNode` 只做骨架也能转发
 
@@ -1134,7 +1134,7 @@
 - **结论**：`EntityDrawer::draw`（`0x4b2890`）**不画弹道**：只画 `draw_arc` ×3 + 实心多边形 ×3（走 `0x4b9a70`），**零** `draw_line`/`add_point`。
 - **证据**：`# 绘图原语字面量`：`draw_line 0x29ef7a` / `draw_rect 0x29ef83` / `draw_circle 0x29ef8c` / `draw_polygon 0x29ef97` / `draw_texture_rect 0x29efd8` / `draw_set_transform 0x29efe9` / `draw_arc 0x19f9d0`（单独一片）/ `Line2D: add_point 0x29f39f, set_width 0x29f346, set_default_color 0x29f3c5, set_joint_mode 0x29f3a8, get_point_count 0x29f3b6`。
 - **档位**：观测（全部 vaddr）/ 推断（30 这个揭示步长在 ODE 局是否同样）。
-- **否证**：`docs/06` 与 §12 早期"弹道由 `draw_line` 画"作废（有界穷举，正对照用已知槽 `0x9bc020`）。
+- **否证**：本篇 §12 与 `docs/06-verification.md` 早期"弹道由 `draw_line` 画"作废（有界穷举，正对照用已知槽 `0x9bc020`）。
 
 ### 69.5 仍未证的（照实写）
 

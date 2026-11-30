@@ -2,7 +2,7 @@
 """posy_unicorn.py —— 用**真二进制**（unicorn 直调 `.so`）复算回放的弹道，回答
 "回放里那个 `EffectInfo.pos_y` 到底能不能由采样器产出来"。
 
-背景（docs/06 §33 / dispatch/60）：顺序回合那发 `1794158844` 批#0 的 `pos_y`
+背景（docs/06-verification.md (6-33) / dispatch/60）：顺序回合那发 `1794158844` 批#0 的 `pos_y`
 我方与真二进制都算 `-14.998302430429845`（末位 `6d50`），回放记 `…844`（`6d4f`）。
 
 本脚本做三件事：
@@ -14,7 +14,7 @@
   ③ **回代**：用真求值器（`0x4eb9d0`）在末点附近找使 `f(x) == 回放 pos_y` 的 `x`，
      看它在不在 `x0 + k·step` 的格点上 —— 判断"回放那个 y 是不是在另一个 x 上求出来的"。
 
-用法（二进制 sha256 `9a538115…`，见 `docs/06` §35）：
+用法（二进制 sha256 `9a538115…`，见 `docs/06-verification.md` (6-35)）：
     ../.venv/bin/python tools/posy_unicorn.py --replay R.json --batch 0
     ../.venv/bin/python tools/posy_unicorn.py --replay R.json --batch 0 --variants
     ../.venv/bin/python tools/posy_unicorn.py --replay R.json --batch 0 --solve

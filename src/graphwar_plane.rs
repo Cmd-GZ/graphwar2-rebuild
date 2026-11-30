@@ -630,7 +630,7 @@ pub const UNKNOWNS: [&str; 5] = [
 // `#[godot_api]` 属性，不是手写 fn（`tools/function_coverage.py` 的 R3 判法）。本仓把每条
 // **机器函数**落成一个 fn：文档给该机器函数的 FDE / `panic::Location` / `.data` 静态槽 /
 // 重定位槽 / 调用链，函数体复述它的**可观测动作**（遍历登记表 / 依次调用胶水）。
-// 台账：`fixtures/f3_rest_anchors.tsv`；审计：`docs/06` §122。
+// 台账：`fixtures/f3_rest_anchors.tsv`；审计：`docs/06-verification.md` (6-122)。
 //
 // ## `__registration_storage::STORAGE`（arm64 每类一份 56 B）
 //
@@ -1189,7 +1189,7 @@ mod tests {
 
     /// `on_resized` 的引擎调用链：`get_size` 1 次 + `set_size` 3 次，都是 `Control` 的方法。
     ///
-    /// 槽→thunk→`(类名, 方法名)` 三对字面量是**逐位**（`docs/06` §148.2 的 C2 自校验：
+    /// 槽→thunk→`(类名, 方法名)` 三对字面量是**逐位**（`docs/06-verification.md` (6-148.2) 的 C2 自校验：
     /// gdext 助手 thunk 必须解不出名字，引擎方法 thunk 必须解得出来）。
     #[test]
     fn on_resized_slots_resolve_to_control_methods() {
@@ -1681,13 +1681,13 @@ pub struct GraphwarPlane {
     /// 都挂在这条闸门上：跳过区间 `0x4b6155..0x4b6a69`；`0x4b6a6a` 起是 gdext `upcast_ref`
     /// 的 drop 循环（`@0x1c21a7 "upcast_ref"`），与绘制无关 ⇒ 闸门关掉时**只剩**收尾。
     ///
-    /// **动态读数**（`docs/06` §161.3.2）：frida 只读探针挂 `libgraphwarrust.so+0x4b614c`
+    /// **动态读数**（`docs/06-verification.md` (6-161.3.2)）：frida 只读探针挂 `libgraphwarrust.so+0x4b614c`
     /// 读 `rbx`，整个"对局 → 断线"窗口里**只有 2 条值变化**：
     /// `0x53a91140`（对局中）→ `0x0`（服务端关连接那一刻），此后不再变。
     /// ⇒ 原版断线后**不再画棋盘框**（白底仍由 `AxisDrawer::draw` 画，那是另一个节点）。
     ///
     /// 我方没有那格容器 ⇒ 用一个显式输入替身：播放屏进对局时置 `true`、**断线**时置 `false`
-    /// （**我方接线**，见 `docs/06` §161.3.4）。默认 `true` = 与改前逐像素一致（框照画），
+    /// （**我方接线**，见 `docs/06-verification.md` (6-161.3.4)）。默认 `true` = 与改前逐像素一致（框照画），
     /// 既有断言（"每次 `_draw` 发 1 条 `draw_rect`"）因此不受影响。
     #[export]
     game_client_present: bool,
@@ -1774,7 +1774,7 @@ pub struct GraphwarPlane {
     /// （`0x51849f call rbp`，`rbp = [GOT 0x9baef8] = 0x3d3630`，其 `panic::Location` =
     /// `src/graphwar_event_handler.rs:467`）⇒ `tick()` 推进发件箱的那两条**被取走**。
     /// 我方没有事件队列，改前是 `outbox.clear()` 直接丢（= 与 0x518400 不符）；
-    /// 现在 drain 成计数，交给联机侧那唯一一台时钟的消费者（`docs/06` §150 P3-*）。
+    /// 现在 drain 成计数，交给联机侧那唯一一台时钟的消费者（`docs/06-verification.md` (6-150) P3-*）。
     frame_tick_requests: i64,
     /// 累计发出过几条 `TickRequest`（`current_tick % 60 == 0` 的那些 tick）。
     tick_requests_total: i64,
@@ -2123,7 +2123,7 @@ impl GraphwarPlane {
     ///
     /// **T88**：这是"把时钟**对齐**到某个 tick"的入口（= 原版客户端收到
     /// `TickReply{current_tick}` 后把 `GraphwarTickHandler` 拨到服务端 tick 轴那件事，
-    /// 观测依据 `docs/06` §60.2.1：原版不回 `TickReply` 时 S8 里**没有弹道**——客户端
+    /// 观测依据 `docs/06-verification.md` (6-60.2.1)：原版不回 `TickReply` 时 S8 里**没有弹道**——客户端
     /// 刚连上时 tick ≈ 0，够不到 `FunctionActive.active_tick=615`）。
     /// **每帧推进**走 [`GraphwarPlane::drive_frame`]，不要拿这个入口当帧驱动。
     #[func]
@@ -2165,7 +2165,7 @@ impl GraphwarPlane {
     /// ```
     ///
     /// `tick()` 是**定步**的：每 `16_666_666 ns` 一个 tick（`0x51986c` 的 `add eax,0xfe502a`，
-    /// `docs/06` §63 的真机读数也是 60.00 tick/s）。所以这里按帧间隔 `delta` 攒纳秒，
+    /// `docs/06-verification.md` (6-63) 的真机读数也是 60.00 tick/s）。所以这里按帧间隔 `delta` 攒纳秒，
     /// 攒够一个 tick 就叫一次 [`GraphwarTickHandler::tick`]（一帧最多补
     /// [`GraphwarPlane::MAX_CATCHUP_TICKS`] 个，防长卡顿后一次追几千个 tick）。
     ///
@@ -2176,7 +2176,7 @@ impl GraphwarPlane {
     /// 返回推进后的 `get_fractional_tick()`。
     ///
     /// ⚠️ 本方法**不**喂点、不重画：喂点仍是原版那条路（`draw` 尾部 → [`feed_functions`]），
-    /// 由 GDScript 侧每帧调 `queue_redraw`（`docs/06` §137）。
+    /// 由 GDScript 侧每帧调 `queue_redraw`（`docs/06-verification.md` (6-137)）。
     #[func]
     fn drive_frame(&mut self, delta: f64) -> f64 {
         /// 一帧最多补几个 tick（10 s @ 60 Hz）：长卡顿后不让一帧追几千个。
@@ -3018,7 +3018,7 @@ pub use node_class::*;
 
 #[cfg(all(test, feature = "gdext-bindings"))]
 mod tick_outbox_tests {
-    //! `drive_frame` 的**发件箱转发**（`docs/06` §150 P3-*）。
+    //! `drive_frame` 的**发件箱转发**（`docs/06-verification.md` (6-150) P3-*）。
     //!
     //! 判据（逐位）：原版 `GraphwarGameClient::process`（x86 **`0x518400`**）每 tick 之后
     //! **立刻**泵一次事件（`0x51849f call rbp`，`rbp = [GOT 0x9baef8] = 0x3d3630`，

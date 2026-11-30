@@ -337,7 +337,7 @@ impl GraphwarFunctionManager {
 //
 // ⚠️ **类型名不是原版的**：原版把行为写成 `GraphwarFunctionManager` 自己的 6 个方法
 // （`impl` 就在本文件）。我方历史上写成了 `_scaffold/root_wiring.rs` 里的一张"表"，
-// 违反 `AGENTS.md` §4「文件名就是证据」——T36 审计（`docs/06` §86.4）把这列为第 ② 处。
+// 违反 `AGENTS.md` §4「文件名就是证据」——T36 审计（`docs/06-verification.md` (6-86.4)）把这列为第 ② 处。
 //
 // 搬过来时**没有原样搬迁**，按指令改了一处最要紧的：
 //
@@ -360,7 +360,7 @@ impl GraphwarFunctionManager {
 //
 // ⚠️ 档位字符串仍是 `layout`（`root_wiring::slot_status("GraphwarFunctionManager")`）：
 // 它被 `client/tools/assemble_check.gd`（`:144` 与 `TIER_TALLY`）钉死，而本任务禁止改
-// `client/**` ⇒ **两边要同时改才能升档**，登记在 `docs/06` §99 的遗留里。
+// `client/**` ⇒ **两边要同时改才能升档**，登记在 `docs/06-verification.md` (6-99) 的遗留里。
 
 /// 函数槽表：**我方形状**的行为层，接的是原版 `GraphwarFunctionManager` 的 6 个入口。
 ///

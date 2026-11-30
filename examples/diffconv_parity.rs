@@ -1,4 +1,4 @@
-//! **两条路径的逐位一致性**对拍入口（`docs/06-verification.md` §30.5，任务 16 的核心验收）。
+//! **两条路径的逐位一致性**对拍入口（`docs/06-verification.md` (6-30.5)，任务 16 的核心验收）。
 //!
 //! ```text
 //! cargo run --release --offline --example diffconv_parity -- \
@@ -15,7 +15,7 @@
 //! 比的是**中间结果**，不是"报文对上回放"：**点序列**（逐坐标 `to_bits`）/ **stop** /
 //! **blocked** / **killed**（含顺序）/ 命中弧长 / 修正文本。另单列挖洞点与爆炸点。
 //!
-//! ⚠️ **DiffEq 批 2026-11-08 起计入分母**（`docs/06` §33）：内核开火路径补上了
+//! ⚠️ **DiffEq 批 2026-11-08 起计入分母**（`docs/06-verification.md` (6-33)）：内核开火路径补上了
 //! `Mode`（`game::Match::fire_functions` 读 `self.sampling_mode()`），两条路径在 Ode 局
 //! 也走同一套坐标。此前这里是"只计数、不比"，那正是 515 批 / 550 发"不可比"的那一段。
 //!
@@ -80,7 +80,7 @@ fn main() {
         p.explosion_equal, p.explosion_compared
     );
     println!(
-        "  DiffEq 批 {} / {} 发：**已计入上面的分母**（内核开火路径补了 `Mode`，`docs/06` §33）",
+        "  DiffEq 批 {} / {} 发：**已计入上面的分母**（内核开火路径补了 `Mode`，`docs/06-verification.md` (6-33)）",
         p.diff_eq_batches, p.diff_eq_shots
     );
     if p.mismatches_total == 0 && p.shots_identical == p.shots {

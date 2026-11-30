@@ -805,7 +805,7 @@ mod lifecycle_tests {
     //        → `fixtures/test_expectation_truth2.tsv` 的 `L/*` 段（`--check` 只比对不写）。
     // 语料指纹：`fixtures/guardrails.json` 的 `corpus`（403 份逐份 sha256，names_sha256 = c3325c0b…）。
     //
-    // 本节此前是 S-self（期望值由我方模型给，`docs/06` §85 的 341 条之一）：下面每个真值常量
+    // 本节此前是 S-self（期望值由我方模型给，`docs/06-verification.md` (6-85) 的 341 条之一）：下面每个真值常量
     // 都换成"真机那一次运行长什么样"，改错实现就会红。
 
     /// 六档时长的**真值**：`EndOfTurnInfo.end_of_turn_tick − 记录 tick` 的**中位数**，按最近一次
@@ -1304,7 +1304,7 @@ mod lifecycle_tests {
     /// 60 Hz 的帧余量不许丢：60 × (1/60) 秒 = 恰 60 tick。
     ///
     /// T59 真值（观测/派生）：真语料 60 s 档 = **3600 tick**（n=108 的中位数）⇒ 1 s = 60 tick，
-    /// 与 `docs/06` §44 实测的 59.94–60.01 tick/s 独立一致。
+    /// 与 `docs/06-verification.md` (6-44) 实测的 59.94–60.01 tick/s 独立一致。
     #[test]
     fn clock_keeps_fractional_ticks() {
         let mut c = TurnClock::new(3);
@@ -1382,7 +1382,7 @@ mod lifecycle_tests {
 // `fixtures/function_coverage.tsv` 里本模块 10 行有 **6 条 F3**（全是 `register-only`：
 // "地址有登记（注释里写了）但没有贴到任何函数体"）。本节把其中**两条能逐指令读完的**落成
 // 独立 `fn`，其余 4 条（`0x3db3e0` / `0x3dc470` / `0x3dc630` / `0x522070`）没落，
-// 缺什么写在 `docs/06` §111 的遗留清单里。
+// 缺什么写在 `docs/06-verification.md` (6-111) 的遗留清单里。
 //
 // 这一对孪生函数（`0x3d9b50` / `0x3d9e40`）的形状**已经在本文件 §2 建立**：
 // 5 个节点名、取节点的调用链、`(0,0,0,1,1)` 与 `(1,1,1,0,0)` 两组布尔值、逐条指令地址

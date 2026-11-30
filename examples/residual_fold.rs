@@ -20,7 +20,7 @@
 //! | `pos_x` | 同批 `EffectInfo(ExplosionEffect).pos_x` |
 //!
 //! ⇒ 复算 = `eval(parse(corrected_function), flip ? -pos_x : pos_x)`，与
-//! `graphwar_shot_calculator::settle::explosion_point` **同一条式子**（`docs/06` §28/§30），
+//! `graphwar_shot_calculator::settle::explosion_point` **同一条式子**（`docs/06-verification.md` (6-28/6-30)），
 //! 所以"我方实现对不对"与这条判据**无关**：它只问回放自身是否闭合。
 //!
 //! `Normal` 模式 `y` 是 `x` 的函数，上面这条直接成立。
@@ -35,9 +35,9 @@
 //!
 //! ## 顺带导出的一条**纯回放内部**判据
 //!
-//! `FunctionPoints.end_x` 与 `EffectInfo(Explosion).pos_x` 按 `docs/06` §27 与 §43 都是
+//! `FunctionPoints.end_x` 与 `EffectInfo(Explosion).pos_x` 按 `docs/06-verification.md` (6-27 与 6-43) 都是
 //! `pts[len-1].x`（同一个点、同一次读）⇒ **两者必须逐位相等**。本工具逐发记 `pos_eq_endx`，
-//! 不需要任何实现参与。这一项在 `X` 桶上是 0/91（`docs/06` §39），本工具复算它。
+//! 不需要任何实现参与。这一项在 `X` 桶上是 0/91（`docs/06-verification.md` (6-39)），本工具复算它。
 //!
 //! 口径照抄 `examples/posy_mech.rs`（同一个 `split_batches` / 模式时刻表 / `is_dead`），
 //! **不重写**：本文件只把"复算"从"我方管线的停点"换成"回放自己的 `pos_x`"，

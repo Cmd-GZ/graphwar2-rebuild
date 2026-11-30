@@ -22,7 +22,7 @@ extends GwScreen
 ## **`bot_N` ↔ 六档难度的对应关系没有观测**（`docs/92` §4.6）⇒ 只按顺序摆放，并在 tooltip 里
 ## 明写"对应关系未证实"。tooltip 是**我方加的**（原版没有 tooltip），纯提示、不参与像素。
 ##
-## 我方这一层现在只剩补 tooltip；布局/字号全由原版 `.tscn` 与其挂的脚本决定（docs/06 §92）。
+## 我方这一层现在只剩补 tooltip；布局/字号全由原版 `.tscn` 与其挂的脚本决定（docs/06-verification.md (6-92)）。
 
 func _ready() -> void:
 	font_divisor = 40        # `IpPopUpMargin.gd`（Cancel 那一层）

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""heavy2_s10.py —— `0x3c2bc0` 里 **S10 主循环**（`0x3c3cd0..0x3c4848`）的专用分析器（T129，`docs/06` §176 用）。
+"""heavy2_s10.py —— `0x3c2bc0` 里 **S10 主循环**（`0x3c3cd0..0x3c4848`）的专用分析器（T129，`docs/06-verification.md` (6-176) 用）。
 
 为什么单独写：`tools/heavy2_bbmap.py` 只给**整函数**的块图 + 14 个 SCC，
 而 T129 的任务是把 S10（604 条 / 112 块 / 14 个 SCC 里最大的那个）**逐块过一遍**，

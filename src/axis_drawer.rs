@@ -180,13 +180,13 @@ pub enum Primitive {
 /// test  al, al  / je   …          ; != 0 才画两条主轴
 /// ```
 ///
-/// 4 个变体名出自 `docs/06-verification.md` §18.2（`EveryUnit`、`EveryFive`、
+/// 4 个变体名出自 `docs/06-verification.md` (6-18.2)（`EveryUnit`、`EveryFive`、
 /// `OnlyMain`、`NoAxis`）。**"判别值 = 变体声明顺序"是推断**：`.rodata` 的 serde
 /// 字符串块（`0x1c642b` 起）按 `NoAxis`、`EveryFive`、`EveryUnit` 排列，
 /// `OnlyMain` 被常量去重到别处（`0x19f3a0`）；所以 `0=NoAxis … 3=EveryUnit`
 /// 是从**代码行为**（0 一条线都不画、3 画最细的网格）反推的，缺的是
 /// `AxisMode::deserialize` 的跳表到判别值的直接映射。
-// # 收敛：本模块**不再定义** `AxisMode`（T78，`docs/06` §120，lead 授权改本文件）
+// # 收敛：本模块**不再定义** `AxisMode`（T78，`docs/06-verification.md` (6-120)，lead 授权改本文件）
 //
 // 本轮之前这里有**第二份** `AxisMode` 定义（4 变体、`#[repr(u8)]`、derive
 // `Clone/Copy/Debug/PartialEq/Eq`），与规范位置
@@ -398,7 +398,7 @@ const _: () = {
 };
 
 // ---------------------------------------------------------------------------
-// T78 收敛的 pin 测试（`docs/06` §120，lead 授权改本文件）
+// T78 收敛的 pin 测试（`docs/06-verification.md` (6-120)，lead 授权改本文件）
 //
 // 本轮把本模块那份 `pub enum AxisMode` 删了、改成 `pub use crate::graphwar_mode_manager::AxisMode;`，
 // 同时把 `graphwar_setup_control.rs` 里重复的 `const ALL` 删掉（只留本模块这份）。

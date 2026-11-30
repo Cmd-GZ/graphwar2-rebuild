@@ -28,7 +28,7 @@
 //!    （**64/64 有字段事件**）。这条串共 **67** 条 = 64 个事件结构体 + 3 个非事件负载
 //!    （`GameInfo`9 / `GraphwarColor`3 / `EventInfo`2）；另 **10** 个事件是空体 `{}`，
 //!    0 字段结构体只产出短形式 `struct <Name>Event`，没有这条串（2026-11-26 复核，见
-//!    `docs/07` §3.2 就地更正 / `docs/06` §66）。
+//!    `docs/07` §3.2 就地更正 / `docs/06-verification.md` (6-66)）。
 //! 2. **反序列化侧**：`Deserialize` 的 `visit_map` 里能找到同名键的字节比较
 //!    （有字段的 64 个事件全部字段）。
 //! 3. **抓包**：本文件 [`capture_key_order_matches_binary`] 逐行验证。
