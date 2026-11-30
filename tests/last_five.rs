@@ -231,11 +231,16 @@ fn fhr_three_functions_and_three_locations() {
 fn fhr_record_layout_is_32_bytes() {
     assert_eq!(fhr::RECORD_SIZE, 32);
     assert_eq!(fhr::TEXT_OFFSET, 0);
-    assert_eq!(fhr::COLOR_OFFSET, 24);
-    assert_eq!(fhr::PLAYER_OFFSET, 28);
-    assert_eq!(fhr::TEXT_OFFSET + 24, fhr::COLOR_OFFSET);
-    assert_eq!(fhr::COLOR_OFFSET + 4, fhr::PLAYER_OFFSET);
-    assert_eq!(fhr::PLAYER_OFFSET + 4, fhr::RECORD_SIZE);
+    // 期望值改自 COLOR_OFFSET/PLAYER_OFFSET → PLAYER_ID_OFFSET/SOLDIER_ID_OFFSET：
+    // 原版 `GraphwarFunctionHistoryRecorder` 的 writer 在 0x1801023c1 写 entry+0x18 = player_id、
+    // 0x1801023c6 写 entry+0x1c = soldier_id（Windows DLL sha256 ab490af6…b69fb8；本机 objdump 复核）。
+    // 旧名把 0x18 当成"颜色"、0x1c 当成 "player id"，是被新证据证伪的推断⇒两格**偏移值不变**（24/28），
+    // 只改名字；下面四条关系的断言强度与条数一模一样。
+    assert_eq!(fhr::PLAYER_ID_OFFSET, 24);
+    assert_eq!(fhr::SOLDIER_ID_OFFSET, 28);
+    assert_eq!(fhr::TEXT_OFFSET + 24, fhr::PLAYER_ID_OFFSET);
+    assert_eq!(fhr::PLAYER_ID_OFFSET + 4, fhr::SOLDIER_ID_OFFSET);
+    assert_eq!(fhr::SOLDIER_ID_OFFSET + 4, fhr::RECORD_SIZE);
 }
 
 /// 事件闸：判别值 `0x8000_0000_0000_0023`（`0x3f0e40` 开头的 `cmp` 立即数），
@@ -260,14 +265,17 @@ fn fhr_no_cap_and_no_dedup() {
 
     let mut h = fhr::History::new();
     assert!(h.is_empty());
-    assert!(h.on_function_fire("sin(x)", 0x00ff_0000, 1));
-    assert!(h.on_function_fire("sin(x)", 0x00ff_0000, 1)); // 重复也照收
-    assert!(h.on_function_fire("x^2", 0x0000_ff00, 2));
+    // 期望值改自 `(0x00ff_0000/0x0000_ff00, 1/2)` → `(player_id 229/231, soldier_id 230/232)`：
+    // 原版 writer（0x1801023c1 写 +0x18、0x1801023c6 写 +0x1c）证明这两格是**玩家 id 与士兵 id**，
+    // 不是 RGB 颜色 ⇒ 旧期望值是被证伪的推断。条目数/去重/文本三条断言**一字未改**。
+    assert!(h.on_function_fire("sin(x)", 229, 230));
+    assert!(h.on_function_fire("sin(x)", 229, 230)); // 重复也照收
+    assert!(h.on_function_fire("x^2", 231, 232));
     assert_eq!(h.len(), 3);
     assert_eq!(h.count_of("sin(x)"), 2);
     assert_eq!(h.entries()[2].text, "x^2");
-    assert_eq!(h.entries()[2].color, 0x0000_ff00);
-    assert_eq!(h.entries()[2].player, 2);
+    assert_eq!(h.entries()[2].player_id, 231);
+    assert_eq!(h.entries()[2].soldier_id, 232);
 }
 
 // ---------------------------------------------------------------------------

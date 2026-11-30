@@ -1878,10 +1878,16 @@ impl RootWiring {
             let mut m = history.borrow_mut();
             m.clear_for_probe();
             let _ = m.take_outbox();
+            // Windows 0x180102230 的两道闸：先判 `corrected_function` 是 `Some`，再用
+            // SoldierManager 的实际归属把 `soldier_id` 换成 `player_id`（查不到直接返回 false）。
+            // 这条**探针**的第三实参仍是固定 double：它的输出 `history.first=x,0xff0000,9045`
+            // 被 `client/tools/assemble_check.gd` 逐字钉住（client/ 不在本任务可改范围），
+            // 所以探针不能换成真表；生产路径见 `net_events_class` 的事件接线，不在这里。
+            let probe_owner = |_soldier_id: u32| Some(0x00ff_0000u32);
             let ok = m.handle_function_info_event(
                 9045,
                 Some("x".to_string()),
-                0x00ff_0000,
+                probe_owner,
                 crate::function_history_recorder::EVENT_FUNCTION_INFO_TAG,
             );
             out.push(("history.recorded", ok.to_string()));
@@ -1889,7 +1895,9 @@ impl RootWiring {
             out.push((
                 "history.first",
                 match m.entries().first() {
-                    Some(e) => format!("{},{:#08x},{}", e.text, e.color, e.player),
+                    // `player_id`/`soldier_id` 就是 Windows 写进 entry+0x18/+0x1c 的两格；
+                    // 旧名 `color`/`player` 是推断错的（见 function_history_recorder 模块文档）。
+                    Some(e) => format!("{},{:#08x},{}", e.text, e.player_id, e.soldier_id),
                     None => "none".to_string(),
                 },
             ));
@@ -1898,7 +1906,7 @@ impl RootWiring {
                 m.handle_function_info_event(
                     9045,
                     Some("x".to_string()),
-                    0,
+                    probe_owner,
                     0x8000_0000_0000_0021,
                 )
                 .to_string(),
@@ -1908,7 +1916,7 @@ impl RootWiring {
                 m.handle_function_info_event(
                     9045,
                     None,
-                    0,
+                    probe_owner,
                     crate::function_history_recorder::EVENT_FUNCTION_INFO_TAG,
                 )
                 .to_string(),
