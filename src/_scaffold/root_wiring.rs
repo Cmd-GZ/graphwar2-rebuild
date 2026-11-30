@@ -1386,6 +1386,16 @@ impl RootWiring {
             let mut life = life.borrow_mut();
             life.set_alive(9001, true);
             out.push(("life.alive", life.get_alive(9001).to_string()));
+            // 2026-11-30（T150）：原版把「已发生的死亡记录」与「未来的待执行死亡队列」分开放
+            // （Windows `GraphwarLifeManager` `set_queued_death` 0x18011b2e0 **不调** `set_alive`；
+            // 提交在 `handle_tick_event` 0x18011b530 的精确 tick 上）。所以这个探针要**两张表都走一遍**
+            // 才能同时给出旧的四个读数：
+            //   ① `set(..., Some(42))` 写 **actual_death_tick**（mode1 提交路径）⇒ `life.death_tick=42`；
+            //   ② `set_queued_death` 只进 **pending[42]**（预告路径）⇒ `life.due_at_42=1`；
+            //   ③ `handle_tick_event` 按等值 tick 消费 pending 并再写一次 actual ⇒ 值仍是 42；
+            //   ④ `take_death_record` 取走 ⇒ `life.death_tick_after=none`。
+            // 四个 key/值**逐字不变**（`client/tools/assemble_check.gd` 钉住它们，而 client/ 不在可改范围）。
+            life.set(9001, crate::graphwar_life_manager::Status::Alive, Some(42));
             life.set_queued_death(9001, 42);
             out.push((
                 "life.death_tick",
@@ -1396,6 +1406,7 @@ impl RootWiring {
             ));
             let due = life.handle_tick_event(TICK_EVENT_TAG, 42).map(|v| v.len()).unwrap_or(0);
             out.push(("life.due_at_42", due.to_string()));
+            let _ = life.take_death_record(9001);
             out.push((
                 "life.death_tick_after",
                 match life.get_death_tick(9001) {
@@ -3079,11 +3090,19 @@ mod tests {
             assert_eq!(l.get_alive(9011), 0, "写 false 就该读回 0");
             l.set_alive(9011, true);
             assert_eq!(l.get_alive(9011), 1, "写 true 就该读回 1");
+            // 期望值改自「`set_queued_death` 之后 `get_death_tick` **立刻** == Some(7)」→
+            // 「排队只进 pending 表 ⇒ 已发生记录仍是 None；到点提交后才是 Some(7)」。
+            // 依据：原版 `set_queued_death`（0x18011b2e0）**全函数不调** `set_alive`，
+            // 提交发生在 `handle_tick_event`（0x18011b530）用事件 tick 做等值 `remove_entry` 之后
+            // 才 `call set_alive`(0x18011b5bd)（本机 objdump 复核，见 `docs/06` §185）。
+            // 下面三条断言（没到点不取 / 到点取回 (id, tick) / 值随写入变）一条没删。
             l.set_queued_death(9011, 7);
-            assert_eq!(l.get_death_tick(9011), Some(7));
+            assert_eq!(l.get_death_tick(9011), None, "预告阶段不写「已发生」记录");
+            assert_eq!(l.pending_count(), 1, "预告进的是 pending 表");
             // 没到点不取
             assert_eq!(l.handle_tick_event(TICK_EVENT_TAG, 6), Ok(vec![]));
             assert_eq!(l.handle_tick_event(TICK_EVENT_TAG, 7), Ok(vec![(9011, 7)]));
+            assert_eq!(l.get_death_tick(9011), Some(7), "到点提交后才写「已发生」记录");
         }
 
         // TargetManager：加两个、删一个
