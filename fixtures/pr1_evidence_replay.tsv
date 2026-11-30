@@ -1,0 +1,23 @@
+# PR #1「证据层」16 份真值/静态锚的本机（Linux x86-64）复跑台账
+# 生成口径：fixtures/pr1_evidence_absorb_plan.txt §1 的 R1–R7 判据（预注册，先写死再跑）
+# 标本：.reference/windows/graphwarrust-2.0.60.dll，sha256 ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8（= 每份夹具登记值，R1）
+# 工具：tools/windows_pe_check.py（PE 解析 + unicorn 直跑原版机器码；只读，不写文件）
+# status 语义：MATCH=值/字节级全部对上；PARTIAL=值级对上且有已分类的不可复跑部分；STRUCT=结构性/RVA 落点对上但值未复跑；NOT_REPLAYED=本机无复跑手段
+# 汇总：16 份 = 8 MATCH + 1 PARTIAL + 5 STRUCT + 2 NOT_REPLAYED（= 14 份跑出结论）；锚点合计 298/298 逐字节全中，另 540 条 RVA 落点
+fixture	category	criterion	command	local_result	status
+windows_math_truth.tsv	probe 生成	R3 值级	$PWD/.reference/venv/bin/python tools/windows_pe_check.py math	30 106 行：18 422 行逐行 MATCH（15 318 行走过 x87 仍逐位相同）+ 3 834 行 x87 不可比 + 7 850 行 tan/log10 不可复跑；diff 0 / exc 0	PARTIAL
+windows_execution_timing_truth.json	probe 生成	R4 静态	python3 -I -X utf8 tools/windows_execution_timing_probe.py --static-only --original .reference/windows/graphwarrust-2.0.60.dll	rc=0：98 条指令锚 + 区间 SHA256 + 146 项检查 + 8 条 hole/explosion 边界全 PASS	MATCH
+windows_path.tsv	probe 生成	R5 结构	python3 tools/windows_pe_check.py tables	前 8 列与既有 fixtures/path.tsv 224/224 行相同	STRUCT
+windows_eval.tsv	probe 生成	R5 结构	python3 tools/windows_pe_check.py tables	70 行、6 列（与 probe 的 70/104/224 行数闸一致）	STRUCT
+windows_simplify_truth.tsv	probe 生成	R5 结构	python3 tools/windows_pe_check.py tables	104 行、9 列（原注解列保留）	STRUCT
+windows_effect_construction.json	probe 生成	R2 锚	python3 tools/windows_pe_check.py anchors	84/84 条 (rva,bytes) 锚逐字节全中 + 235 条 RVA 落点	MATCH
+windows_effect_runtime_contract.json	静态证据	R2 锚	python3 tools/windows_pe_check.py anchors	16/16 锚全中 + 55 条 RVA 落点	MATCH
+windows_connection_acceptance.json	静态证据	R2 锚	python3 tools/windows_pe_check.py anchors	80/80 条 (va,bytes) 锚全中（VA=image_base+RVA）+ 3 条 RVA	MATCH
+windows_campaign_target_reset.json	静态证据	R2 锚	python3 tools/windows_pe_check.py anchors	6/6 锚全中 + 6 条 RVA	MATCH
+windows_function_history_evidence.json	静态证据	R2 锚	python3 tools/windows_pe_check.py anchors	5/5 锚全中 + 55 条 RVA	MATCH
+windows_provider_activation.json	静态证据	R2 锚	python3 tools/windows_pe_check.py anchors	9/9 锚全中	MATCH
+windows_ode_fitness_evidence.json	静态证据	R2 RVA	python3 tools/windows_pe_check.py anchors	该夹具无 bytes 列：44 条 RVA 全部落在文件字节上	STRUCT
+windows_normal_fitness_truth.json	probe 生成（改路径）	R2 RVA	python3 tools/windows_pe_check.py anchors	25 条 RVA 全部落点；**尾段输出值未复跑**	STRUCT
+windows_effect_dependency_versions.json	静态证据	R6	python3 tools/windows_pe_check.py versions	6 个 (file_offset, ascii) 逐字节全中；openh264-0.6.1 / minimp4 rev f528d5d 存在	MATCH
+windows_effect_mixed_uniform_truth.json	probe 生成	—	（无：需 win32 x64 进程内 ctypes.CDLL(PE)）	未复跑	NOT_REPLAYED
+windows_effect_step_truth.json	probe 生成	—	（无：同上）	未复跑	NOT_REPLAYED

@@ -14314,3 +14314,32 @@ grep -c 'ModuleEntry { name: ' src/graphwar_module_container.rs                #
 - **证据**：`docs/guide/*.md` · `docs/21-guide-manual.md`（元文档 / 矛盾台账）· `fixtures/guide_debt.tsv`（逐条欠账与取证命令）
 
 
+
+## 185. T55 PR #1「证据层」部分合并：10 个 probe + 16 份可复跑真值落地，**本机（Linux）复跑 14/16 份**，其中数学真值 30 106 行有 18 422 行用 unicorn 直跑原版机器码逐行对上（2026-11-30，任务 `task-132` / 分支 `agent/pr1-evidence`）
+
+**来源与判据。** PR #1（`origin/pr/1`，base master `7162747`）未整包合并（审核结论见 lead 的 2026-11-30 审核记录；它曾以 `docs/PR-1-REVIEW.md` 入过 master，随后被 `5e20699` revert，当前 master 上没有这份文件）。本任务只挑**证据层**，判据三条（**跑之前就预注册**在 `fixtures/pr1_evidence_absorb_plan.txt`）：来源可指（DLL sha256 `ab490af6…b69fb8` + RVA + 输入）/ 生成可指（有入库 probe 或机读 `(rva,bytes)` 锚）/ 本机能核（核不了就标未复跑）。结果：**收 10 份工具 + 16 份真值/静态锚 + 2 处文档，不收 74 份**（probe 单次 stdout 收据 3、手写汇总含自测条数 2、Windows 客户端运行时收据 69 —— 产生它们的 `client/**` 不在吸收域，且绑定 PR 作者本机现场）。
+
+**关键前提：PR 的 8 个 probe 本机一个都跑不了**（全部 `ctypes.CDLL(原版 PE)`，`sys.platform != "win32"` 直接拒跑）。只搬真值不搬核对路径，它们就成了手抄汇总 ⇒ 随证据层落了 `tools/windows_pe_check.py`（PE32+ 解析 + unicorn x86-64 直跑原版机器码；**只读**），五个子命令 `dll` / `anchors` / `tables` / `versions` / `math`。
+
+**复跑结果**（逐份命令与读数在 `fixtures/pr1_evidence_replay.tsv`，16 行一户一行）：
+
+| 判据 | 命令 | 实测 |
+|---|---|---|
+| R1 标本指纹 | `sha256sum .reference/windows/graphwarrust-2.0.60.dll` | `ab490af6…b69fb8` = 全部夹具登记值 |
+| R2 静态锚 | `python3 tools/windows_pe_check.py anchors` | **298 条 (rva/va, bytes) 锚逐字节全中，0 例外**；另 540 条只有 RVA 的锚全部落在文件字节上 |
+| R3 数学真值 | `$PWD/.reference/venv/bin/python tools/windows_pe_check.py math` | 30 106 行 = **18 422 MATCH** + 3 834 x87 不可比 + 7 850 不可复跑；**diff 0 / exception 0** |
+| R4 时序真值 | `python3 -I -X utf8 tools/windows_execution_timing_probe.py --static-only --original .reference/windows/graphwarrust-2.0.60.dll` | **rc=0**：98 条指令锚 + 区间 SHA256 + 146 项检查 + 8 条边界全 PASS |
+| R5 三件表 | `python3 tools/windows_pe_check.py tables` | `windows_path.tsv` 前 8 列与既有 `fixtures/path.tsv` **224/224 行相同**；eval 70 行、simplify 104 行（9 列） |
+| R6 依赖版本 | `python3 tools/windows_pe_check.py versions` | 6 个 `(file_offset, ascii)` **逐字节全中**；`openh264-0.6.1`、`minimp4` rev `f528d5d` 在 DLL 内存在 |
+
+**两处精确化（不是「PR 错了」，是把它的说法落成可核事实）。**
+① `tan`(RVA `0x1374bd0`) 与 `log10`(`0x1374b78`) **不是这个 DLL 的实现**，两条入口只有一条 `jmp qword ptr [IAT]`，目标是 `msvcrt.dll!tan`(槽 `0x19c21b0`) / `!log10`(槽 `0x19c2128`) ⇒ 真值里这 **7 850 行是 msvcrt 的输出**，本机不可能靠执行 DLL 字节复现（PR 的 `docs/WINDOWS-OPEN-STATUS.md` 原本就写了「tan/log10 走 MSVCRT 路径」，本轮给出 VA/RVA/槽/导入名）。
+② 其余 5 个入口是 x87 实现（`fsin`/`fcos`/`fyl2x`/`f2xm1`/`fprem1`/`fscale`），unicorn 的超越单元与真硅片不逐位一致：19 152 行走过 x87，其中 15 318 行仍逐位相同、3 834 行不同 ⇒ 后者**既不算 MATCH 也不算 DIFF**、单列「不可比」。**非 x87 路径上的差异是 0**，没有解释不了的差异被藏起来。
+
+**含本机绝对路径的 receipt 三档处置**：69 份运行时收据**一律不收**（无生成方式）；唯一「既收又含绝对路径」的 `fixtures/windows_normal_fitness_truth.json` 只删 `reproduce.argv[0]` 里的 `C:/Users/…/python.exe`（换成 `"python"` + 一行说明 + `interpreter_note`，**夹具正文一字未动**，`diff` 只有 3 行）；文档里 PR 作者的两个独立包目录改成「PR 作者本机的目录（本仓库没有这条路径）」。自查：16 份夹具 + 该文档 `grep -rn 'C:/Users'` = **0 命中**。
+
+**两处文档。** ① `docs/WINDOWS-OPEN-STATUS.md` 收（它如实登记未 1:1 的范围），并**就地改三处会被读成比证据更硬的措辞**：「30 106 个值 0 差异」补三条边界（那是 Windows 上原版 vs PR 候选、候选未进 master、tan/log10 是 msvcrt）、效果的「逐位一致」补「本机未复跑」、自测条数补「§0.2 回归保护不是进度；PR 树实测 1985/2/2、master 基线 1875/0/1，不可比」；另加来源/适用范围横幅（那棵 Windows 树不在本仓库）、18 处悬空链接就地标注、文末加复跑状态表。② `docs/16-client.md` 那次**撤回**收录（本条落在该文件 §36 的「2026-11-29 更正」条里，旧编号是 36.5「发现 1」）：原文「原版这条 `connect` 在 4.x 上必然失败」+「Godot 3→4 迁移残留」两句撤回，换成 Windows COFF 证据（`0x180041c3f → 0x180041c6f → 0x180041cc0` = `get_tree`→`get_root`→`connect`，**`size_changed` 的发射者是根 Window 而不是输入框**）；该文件 §36 的「我方差异」条同步登记「我方 `SIGNAL_WIRING` 仍三条都连自身 ⇒ 与证据不符、已登记差异」——**实现一行未改**（按 `AGENTS.md` §0.5）。
+
+**门槛读数**（本分支实跑）：`cargo test --offline` **1875 passed / 0 failed / 1 ignored**；三轴内容命中 **fire 647 / batch 647 / batch_conv 637**（`replay_attrib --drive fire|batch --policy default`、`batch_conv --policy strict`）；`check_doc_refs.py` **rc=0**；`docsec.py check` 对本文件与 `docs/16-client.md` 均通过（本节即本轮新节）；`guardrails.json` / `boundary_audit.tsv` / `f3_triage.tsv` / `na_ledger_full.tsv` / `denom_outside.tsv` / `docs/coverage-matrix.tsv` **一字未动**；`coverage_matrix.py --check` = **OK**、`function_coverage.py --check` = **全过**（C1/C2/C3 + M1–M8；F1=350 F2=70 F3=107，与本分支零 `src/` 改动一致）。
+
+**遗留。** ① 2 份真值未复跑（`windows_effect_mixed_uniform_truth.json`、`windows_effect_step_truth.json`）——缺的条件只有一个：一个 **win32 x64 的 Python**，探针自带 DLL sha 校验与页保护还原，跑一条命令即可补齐这 2 份 + 7 850 行 tan/log10；② 3 834 行 x87 不可比，若要全对得上需绕开 unicorn 的 x87（按 Intel SDM 自实现 80-bit 软浮点或上真机）；③ 本轮**只落证据、没把 Windows 指令迁回 `src/`**（那是 `agent/pr1-src` 那一刀），落地时请引用本节夹具与 `fixtures/pr1_evidence_replay.tsv` 的命令，**不要**引用 PR 里未入库的 `_scaffold/windows_math.rs`。
