@@ -40,7 +40,7 @@ graphwar_game_recorder.rs	yes	graphwar	yes	一致	FUNC=3,OBJECT=0	1	2	3
 graphwar_game_server.rs	yes	graphwar	yes	一致	FUNC=7,OBJECT=0	5	3	7	
 graphwar_game_state_manager.rs	yes	graphwar	yes	一致	FUNC=44,OBJECT=0	1	33	44	
 graphwar_graphics_manager.rs	yes	graphwar	yes	一致	FUNC=8,OBJECT=0	1	6	8	
-graphwar_id_maker.rs	yes	graphwar	no	T112 补行：**未实现**（我方无文件，未做）	FUNC=0,OBJECT=1	0	0	0	
+graphwar_id_maker.rs	yes	graphwar	yes	T112 补行：**已实现**（T109 落码，观测）	FUNC=0,OBJECT=1	0	0	0	
 graphwar_lan_broadcaster_v6.rs	yes	graphwar	yes	一致	FUNC=5,OBJECT=0	5	4	5	
 graphwar_lan_vbox.rs	yes	graphwar	yes	一致	FUNC=5,OBJECT=5	1	11	5	
 graphwar_level_generator.rs	yes	graphwar	yes	一致	FUNC=6,OBJECT=0	1	4	6	
@@ -95,5 +95,5 @@ obstacle_drawer.rs	yes	other	yes	一致	FUNC=1,OBJECT=0	1	2	1
 player_showcase.rs	yes	other	yes	一致	FUNC=7,OBJECT=5	1	10	7	
 polish_notation_converter.rs	yes	other	yes	一致	FUNC=1,OBJECT=0	1	1	1	
 server_broker_request_connection.rs	yes	other	yes	一致	FUNC=1,OBJECT=0	2	0	1	
-time_probe.rs	yes	other	no	T112 补行：**未实现**（我方无文件，未做）	-（只在 impl/泛型实参里露面）	0	0	0	
+time_probe.rs	yes	other	yes	T112 补行：**已实现**（T109 落码，观测）	-（只在 impl/泛型实参里露面）	0	0	0	
 weak_caller.rs	yes	other	yes	一致	FUNC=35,OBJECT=0	1	39	35	

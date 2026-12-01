@@ -12,7 +12,7 @@
 //! | 哪一半 | 在哪 | 内容 |
 //! |---|---|---|
 //! | 运行实体（状态 + 结算） | [`crate::game`]（`Match`） | 房间/士兵/靶子/队伍/回合/生命/函数槽 + `fire_functions` / `execute_results` / `begin_next_turn` … |
-//! | **事件层（订阅 + 处理器）** | **本文件**（`impl Match`） | `SUBSCRIBED_EVENTS[7]` + [`GsmEvents`]（`subscribed` / `outbox` / `delivered`）+ 3 个已实现的处理器 |
+//! | **事件层（订阅 + 处理器）** | **本文件**（`impl Match`） | `SUBSCRIBED_EVENTS[7]` + [`GsmEvents`]（`subscribed` / `outbox` / `delivered`）+ 7 个处理器（3 个读写 `Match`，4 个读写 [`ManagerBytes`]） |
 //!
 //! ⇒ `Match` 的**类型定义仍在 `crate::game`**（容器里装的还是 `Match`，22 槽的
 //! `get_module::<Match>` 判据一个字没动），本文件只放**方法实现**与事件层。这也是
@@ -89,25 +89,29 @@
 //!   方法返回，发件箱只记"发了哪一类"）。当前唯一会写的是 `handle_tick` 里到期的
 //!   `DestroyObstacle`(41)。
 //!
-//! ⚠️ **为什么不把 10 处 `add_event` 都写进 `outbox`**：那样等于把"原版有这处调用"
-//! 直接写成"我方发了这条报文"，而 4 个处理器在我方**根本没有实现**（见 §4）。
-//! `dispatch/86` §2.4 已经否掉过"另起旁表"这条路 —— 发件箱只记真发出去的。
+//! ⚠️ **`outbox` 只记我方真的发出去的类别**：原版 10 处 `add_event` 里，
+//! `new_connection`（`GameStateInfo` / `GameNameInfo` / `ConnectionRemoved`）、
+//! `connection_removed`（`EntityRemoved` / `ClearBansRequest`）、`function_points`
+//! （`FunctionsCalculated`）这 6 类由 §4 的处理器真发；`handle_entity_removed`（tag 44）与
+//! `note_skin_graphics`（tag 56）两处**没发**；`handle_tick` 只发到期的 `DestroyObstacle`。
+//! `dispatch/86` §2.4 否掉过"另起旁表"这条路 —— 发件箱只记真发出去的。
 //!
-//! ## 4. 4 个处理器**搬不了**：不是耦合，是**本仓库没有实现**（本轮结论）
+//! ## 4. 另外 4 个处理器：由 `ManagerBytes` + 入参承接（T94–T128 落码）
 //!
-//! `dispatch/95` 的前提是"`src/game.rs` 里现有 7 处实现"。复核后**只有 3 处**
-//! （`grep -cE "fn .*handle" src/game.rs` = 2 + `note_skin_graphics` 1 处，见上表）。
-//! 另外 4 个处理器在 `src/` 里**一行都没有**，它们不是"写在别处的同一个逻辑"：
+//! 这 4 个处理器读写的是原版 `GraphwarGameStateManager` 实例数据里 `Match` 没有的那些字段
+//! （锁位、`is_server`、连接表、投票表、待开火表……），所以我方把这些字段收进纯数据块
+//! [`ManagerBytes`]，由调用方持有并传入；`GameState` 与玩家表同理。
 //!
-//! | 处理器 | 原版体内做什么（反汇编直读） | 我方为什么不能"搬" |
-//! |---|---|---|
-//! | `new_connection` `0x477140` | 先比事件 tag（`cmp [rsi], 0x8000000000000005`）、按 `[self+0x120]==1` / `[self+0x11e]` 两个状态位分两路，每路 1 条 `add_event`；再 1 次 `get_module_wk`（`0x46d8c0`，`0x47720f`）与 2 条 `add_event`（其中一条 **tag 30 `GameStateInfo{1}`**，另一条在 `GET_MODULE` 之后；这两条的载荷形状**未解**） | 这段是**整表重播**：我方没有"把当前局面重播给新连接"的入口，也没有那两个状态位 ⇒ 要写就是**新行为**（`dispatch/95` 红线：不许顺手加） |
-//! | `connection_removed` `0x477540` | 删连接相关表项 + **调 `execute_results`（`0x472470`）** + 2 条 `add_event` | 我方 `Match` 没有"连接 → 实体"的映射（连接是 `_scaffold` 的概念），也没有 `connection_removed` 的入口 |
-//! | `function_points` `0x4758b0` | 只转发（体内 1 条 `add_event`，`docs/161` §2 已记"无调用，锚 1129/1135"） | `game.rs:1096` 的横幅早已登记：我方**不存提交**（收集阶段在 `graphwar_game_server`），这一条没有落点 |
-//! | `chat_message` `0x473d00` | 体内 **0** 条 `add_event`（纯转发给订阅者） | 聊天链在 `graphwar_setup_control.rs` 的节点类（`chat_message` 信号；T63 已从 `_scaffold` 搬回），不在本模块 |
+//! | 处理器 | 原版 | 我方 | 与原版的差异（照实记） |
+//! |---|---|---|---|
+//! | `new_connection` | x86 `0x477140` | [`Match::handle_new_connection_event`] | 发 `GameStateInfo` / `GameNameInfo` / `ConnectionRemoved`；载荷只落"哪一类" |
+//! | `connection_removed` | x86 `0x477540` | [`Match::handle_connection_removed_event`] | `execute_results` 只落**触发条件**（`ConnectionRemovedPlan::settle`），不直接调用 |
+//! | `function_points` | x86 `0x4758b0` | [`Match::handle_function_points`] | 摘 `pending_fire`，摘空发 `FunctionsCalculated`（38） |
+//! | `chat_message` | x86 `0x473d00` | [`Match::handle_chat_message`] | `-skip` 全员投票；返回 [`SkipVote`] 判决，不直接调 `setup_and_start_game` |
 //!
-//! ⇒ 这一格**没有升到 `wired`**：订阅方向 7/7 已落地、发方向只有 1 类报文落地，
-//! 而 4/7 个处理器缺的是**行为**（要新写，不是搬移）。缺什么写在 `docs/161` §2.4。
+//! ⇒ 7/7 处理器都有函数体。**仍未落地**的只有：`handle_tick` 的第 ①③ 段、`entity_removed` /
+//! `skin_graphics_info` 两处的发布方向（见 §2），以及上表两处"只给判决"的调用。
+//! 没有值级对拍：这几个函数依赖事件队列 + 模块容器 + 玩家表三样活状态，无法隔离执行。
 //!
 //! ## 5. 复跑（每条都能原地跑）
 //!
@@ -130,6 +134,7 @@ use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, 
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamEvent, TeamTable};
+use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 use crate::turnstate::GameState;
 
 /// `tick_event` 的判别值（订阅 1；也是 [`Event::TickEvent`]）。
@@ -162,7 +167,7 @@ pub struct Subscription {
     pub entry: u64,
     /// 处理器**体内**（不含被调函数）的 `add_event` 处数。
     pub add_event: usize,
-    /// 我方是否真的实现了这个处理器（`false` 见模块文档 §4）。
+    /// 我方是否真的实现了这个处理器（7/7 均已落码，见模块文档 §4）。
     pub landed: bool,
 }
 
@@ -184,7 +189,7 @@ pub const SUBSCRIBED_EVENTS: [Subscription; 7] = [
         site: 0x477ce8,
         entry: 0x477140,
         add_event: 4,
-        landed: false,
+        landed: true,
     },
     Subscription {
         name: "entity_removed_event",
@@ -202,7 +207,7 @@ pub const SUBSCRIBED_EVENTS: [Subscription; 7] = [
         site: 0x477d94,
         entry: 0x477540,
         add_event: 2,
-        landed: false,
+        landed: true,
     },
     Subscription {
         name: "function_points_event",
@@ -211,7 +216,7 @@ pub const SUBSCRIBED_EVENTS: [Subscription; 7] = [
         site: 0x477dea,
         entry: 0x4758b0,
         add_event: 1,
-        landed: false,
+        landed: true,
     },
     Subscription {
         name: "skin_graphics_info_event",
@@ -229,7 +234,7 @@ pub const SUBSCRIBED_EVENTS: [Subscription; 7] = [
         site: 0x477e96,
         entry: 0x473d00,
         add_event: 0,
-        landed: false,
+        landed: true,
     },
 ];
 
@@ -696,6 +701,7 @@ impl GraphwarGameStateManager {
         players: &GraphwarPlayerManager,
         connection_id: u32,
     ) -> Vec<Event> {
+        self.events.deliver(Event::NewConnection);
         let mut events = Vec::new();
         // ③ 闸门 A（`0x477169`）：只有 Setup 态才可能接纳；否则落到分支 ②。
         // ④ 闸门 B（`0x477172`）：Setup 里还要看房间锁位。
@@ -805,6 +811,7 @@ impl GraphwarGameStateManager {
         players: &GraphwarPlayerManager,
         connection_id: u32,
     ) -> ConnectionRemovedPlan {
+        self.events.deliver(Event::ConnectionRemoved);
         let mut plan = ConnectionRemovedPlan::default();
         // ④/⑤：`items`（`+0x30`）与"全表 connection_id 最小值"（`0x4775a1..0x477603`）
         let has_players = players.len() != 0;
@@ -973,6 +980,26 @@ impl GraphwarGameStateManager {
         modes.time_mode = TIME_MODE_CHANGE[modes.time_mode as usize];
         self.events.publish(Event::TimeModeInfo);
         vec![Event::TimeModeInfo]
+    }
+
+    /// **观测**（x86 `0x476730`）：`0x476734` 限定 Setup，`0x476744` 取 TurnManager，
+    /// `0x476776` 读回合模式，`0x47678a` 异或 1，`0x47679b` 写回。
+    pub fn request_turn_mode_change(
+        &mut self,
+        state: GameState,
+        turns: &mut TurnManager,
+    ) -> Vec<Event> {
+        if state != GameState::Setup {
+            return Vec::new();
+        }
+        let next = match turns.turn_mode() {
+            TurnMode::SequentialTurns => TurnMode::SimultaneousTurns,
+            TurnMode::SimultaneousTurns => TurnMode::SequentialTurns,
+        };
+        // 原版由 set_turn_mode 发出 tag 47。我方 setter 写入 TurnManager 发件箱，
+        // 返回值供调用者查看本次产生的事件。
+        turns.set_turn_mode(next);
+        vec![Event::TurnModeInfo]
     }
 
     /// 原版 `GraphwarGameStateManager::request_function_mode_change`（**`0x477410`**，`0x130` 字节）。
@@ -1505,6 +1532,7 @@ impl GraphwarGameStateManager {
         state: GameState,
         owner_id: u32,
     ) -> Option<Event> {
+        self.events.deliver(Event::FunctionPoints);
         // ② 闸门：`sub w9,w9,#3 / cmp w9,#2 / b.hs ret` ⇒ 只有 3=CalculatingResults
         //            与 4=SynchronizingResults 两个状态做（其余一个字都不改）
         if state != GameState::CalculatingResults && state != GameState::SynchronizingResults {
@@ -1809,32 +1837,27 @@ mod inline_tests {
         assert_eq!(SUBSCRIBED_EVENTS[6].tag, Event::ChatMessage.wire_tag() as u16);
     }
 
-    /// 7 条里我方**真的实现**了 3 个（`handle_tick` / `handle_entity_removed` /
-    /// `handle_graphics_info`），另外 4 个是**缺行为**（模块文档 §4）。
-    /// 这一条是防止下一轮把"搬完"写成"7 个都搬完了"。
+    /// 7 条订阅的处理器我方都有函数体（模块文档 §4）；**入方向**每个处理器被调到时都记一条
+    /// `delivered`，所以"订阅了 7 条"与"7 条都能收到"在这里一一对应。
     #[test]
-    fn only_three_handlers_have_a_body_in_this_repo() {
-        let landed: Vec<&str> = SUBSCRIBED_EVENTS
-            .iter()
-            .filter(|s| s.landed)
-            .map(|s| s.name)
-            .collect();
+    fn all_seven_handlers_have_a_body_and_record_delivery() {
+        assert!(SUBSCRIBED_EVENTS.iter().all(|s| s.landed), "7/7 处理器都已落码");
+
+        let mut m = Match::new(room(), vec![], vec![], (0, 0));
+        let mut bits = ManagerBytes::default();
+        let players = GraphwarPlayerManager::new();
+        let before = m.delivered_events().len();
+        let _ = m.handle_new_connection_event(&mut bits, GameState::Setup, &players, 1);
+        let _ = m.handle_connection_removed_event(&mut bits, &players, 1);
+        let _ = m.handle_function_points(&mut bits, GameState::CalculatingResults, 1);
+        let _ = m.handle_chat_message(&mut bits, GameState::Setup, true, 1, "hi");
         assert_eq!(
-            landed,
-            vec!["tick_event", "entity_removed_event", "skin_graphics_info_event"]
-        );
-        let missing: Vec<&str> = SUBSCRIBED_EVENTS
-            .iter()
-            .filter(|s| !s.landed)
-            .map(|s| s.name)
-            .collect();
-        assert_eq!(
-            missing,
-            vec![
-                "new_connection_event",
-                "connection_removed_event",
-                "function_points_event",
-                "chat_message_event"
+            &m.delivered_events()[before..],
+            &[
+                Event::NewConnection,
+                Event::ConnectionRemoved,
+                Event::FunctionPoints,
+                Event::ChatMessage
             ]
         );
     }
@@ -2673,6 +2696,38 @@ mod gap_f3_tests {
         let n = m.outbox_len();
         assert!(m.request_time_mode_change(GameState::WaitingForFunctions, &mut modes).is_empty());
         assert_eq!(m.outbox_len(), n);
+    }
+
+    #[test]
+    fn request_turn_mode_change_toggles_and_emits_in_setup() {
+        let mut m = match_with("gw2");
+        let mut turns = TurnManager::new();
+        let outbox_len = m.outbox_len();
+        assert_eq!(turns.turn_mode(), TurnMode::SequentialTurns);
+        for next in [TurnMode::SimultaneousTurns, TurnMode::SequentialTurns] {
+            assert_eq!(
+                m.request_turn_mode_change(GameState::Setup, &mut turns),
+                vec![Event::TurnModeInfo]
+            );
+            assert_eq!(turns.turn_mode(), next);
+            assert_eq!(turns.take_outbox(), vec![Event::TurnModeInfo]);
+        }
+        assert_eq!(m.outbox_len(), outbox_len);
+    }
+
+    #[test]
+    fn request_turn_mode_change_leaves_mode_and_outboxes_alone_outside_setup() {
+        let mut m = match_with("gw2");
+        let mut turns = TurnManager::new();
+        turns.set_turn_mode(TurnMode::SimultaneousTurns);
+        let outbox_len = m.outbox_len();
+        for state in GameState::VARIANTS.into_iter().filter(|&state| state != GameState::Setup) {
+            assert!(m.request_turn_mode_change(state, &mut turns).is_empty());
+            assert_eq!(turns.turn_mode(), TurnMode::SimultaneousTurns);
+            assert_eq!(turns.outbox_len(), 1);
+            assert_eq!(m.outbox_len(), outbox_len);
+        }
+        assert_eq!(turns.take_outbox(), vec![Event::TurnModeInfo]);
     }
 
     /// `request_function_mode_change`（`0x477410`）：**异或 1** 的 2 态互翻（不是查表）。

@@ -1418,6 +1418,7 @@ mod conn_facade_tests {
 // 它们只把"函数体真正依赖的几件事"抽出来，好让语义单独可验。
 
 use crate::graphwar_game_recorder::GraphwarGameRecorder;
+use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use crate::graphwar_replay_player::ReplayPlayer;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 
@@ -1432,6 +1433,7 @@ use crate::graphwar_tick_handler::GraphwarTickHandler;
 /// | [`EventPayload::Lock`] | `LockRequest` | `+0x08` 一个 bool |
 /// | [`EventPayload::Name`] | `GameNameRequest` | `+0x08` 一个 `String`（24 B） |
 /// | [`EventPayload::TextAndId`] | `FunctionUpdateRequest` / `ChatMessageRequest` | `+0x08` `String`（24 B）+ `+0x20` i64 |
+/// | [`EventPayload::NewBot`] | `NewBotRequest` | 两个 u32（8 B） |
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EventPayload {
     /// 一个 i32（原版 `mov %eax,0x8(%rsp)` / `mov %dword,%dword ptr [%rsp+0x18]`）。
@@ -1442,6 +1444,8 @@ pub enum EventPayload {
     Name(String),
     /// `String` + i64 id（`FunctionUpdateRequest` / `ChatMessageRequest`）。
     TextAndId { text: String, id: i64 },
+    /// `NewBotRequest` 的本地队列载荷。
+    NewBot { connection_id: u32, level: u32 },
 }
 
 impl EventPayload {
@@ -1452,6 +1456,7 @@ impl EventPayload {
             EventPayload::Lock(_) => 1,
             EventPayload::Name(_) => 24,
             EventPayload::TextAndId { .. } => 32,
+            EventPayload::NewBot { .. } => 8,
         }
     }
 }
@@ -1860,6 +1865,28 @@ impl GraphwarGameClient {
         // 0x5164b0 本函数起点；FDE 0x5164b0..0x51650b
         // 0x5164d3 call 0x46aea0 = get_module::<GraphwarGameRecorder>()
         modules.get_module()
+    }
+
+    /// **观测**（x86 `0x516970`）：原版通过模块容器获取本地玩家管理器。
+    /// `0x5169d7` 检查连接状态的低字节，`0x5169eb` 读取连接 ID，
+    /// `0x5169fa..0x516a10` 将连接 ID 和等级作为 tag 9 的载荷入队。
+    pub fn request_add_bot<Q>(
+        queue: &mut Q,
+        local_players: &GraphwarLocalPlayerManager,
+        level: u32,
+    ) where
+        Q: EventQueue + ?Sized,
+    {
+        if local_players.connected as u8 == 0 {
+            return;
+        }
+        queue.push(QueuedEvent {
+            event: Event::NewBotRequest,
+            payload: EventPayload::NewBot {
+                connection_id: local_players.connection_id,
+                level,
+            },
+        });
     }
 
     /// `0x5175b0` —— `GraphwarGameClient::request_game_name_change`（真名来自 v2 符号锚）
@@ -2294,6 +2321,31 @@ mod f3_landing_tests {
             recorder_calls: Cell::new(0),
         };
         let _ = GraphwarGameClient::get_module_tick_handler(&mut c);
+    }
+
+    #[test]
+    fn add_bot_request_does_not_push_when_disconnected() {
+        let local_players = GraphwarLocalPlayerManager::new(Default::default());
+        let mut queue = Recorder::default();
+        GraphwarGameClient::request_add_bot(&mut queue, &local_players, 7);
+        assert!(queue.events.is_empty());
+    }
+
+    #[test]
+    fn add_bot_request_carries_connection_id_and_level_when_connected() {
+        let mut local_players = GraphwarLocalPlayerManager::new(Default::default());
+        let mut queue = Recorder::default();
+        let connection_id = 0xf123_4567;
+        let level = 0x89ab_cdef;
+        local_players.handle_connected_to_server(connection_id);
+        GraphwarGameClient::request_add_bot(&mut queue, &local_players, level);
+
+        assert_eq!(queue.events.len(), 1);
+        let event = &queue.events[0];
+        assert_eq!(event.event, Event::NewBotRequest);
+        assert_eq!(event.tag_word(), 0x8000_0000_0000_0009);
+        assert_eq!(event.payload, EventPayload::NewBot { connection_id, level });
+        assert_eq!(event.payload.record_bytes(), 8);
     }
 
     // -- 12.3 request_game_name_change --------------------------------------

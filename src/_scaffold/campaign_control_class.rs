@@ -200,7 +200,7 @@ impl GwCampaignControl {
         );
         let mut lens = VarArray::new();
         for l in cc::LEVEL_INFO.iter() {
-            lens.push((l.description_len() as i64));
+            lens.push(l.description_len() as i64);
         }
         d.set("description_lens", &lens);
         d.set("evidence_grade", &GString::from("逐位（+ 运行时 21/21）"));

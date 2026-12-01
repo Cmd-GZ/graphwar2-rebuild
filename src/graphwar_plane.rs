@@ -556,6 +556,11 @@ pub struct PlaneIntent {
     pub partial_updates: Vec<PixelRect>,
     /// `ready` 之后的标志位。**推断**：`ready` 里确有写字段的指令，但偏移与真名未定。
     pub ready: bool,
+    /// 平面持有的 `EntityDrawer`（原版字段 `+0xe0`，**观测**：`update_entities` 用
+    /// `self + 0xe0` 取到它；字段名 = 推断）。我方只存不透明 id。
+    pub entity_drawer: Option<NodeRef>,
+    /// [`PlaneIntent::update_entities`] 被调过几次（**我方计数**，验收用）。
+    pub entity_update_requests: u32,
 }
 
 impl PlaneIntent {
@@ -596,6 +601,21 @@ impl PlaneIntent {
     /// 收一个障碍/士兵的脏矩形（`obstacle_partial_update_event` 的纯数据入口）。
     pub fn on_obstacle_partial_update(&mut self, tag: u32, x: f64, y: f64, size: f64) -> PixelRect {
         obstacle_partial_update_event(&mut self.partial_updates, tag, x, y, size)
+    }
+
+    /// `GraphwarPlane::update_entities`（x86 **`0x4be270`** / arm64 `0x4c378c`，332 B，**观测**）。
+    ///
+    /// 原版函数体（arm64 逐条读过）只做一件事：以可变借用取 `self + 0xe0` 的 `EntityDrawer`，
+    /// 把它的 `+0x108` 字节写成 `1`（`strb 1,[drawer,#0x108]`）。`EntityDrawer` 那一侧的
+    /// `+0x108` 是**脏标志**（见 `entity_drawer::READY_FLAG_OFFSET`；`process` 末尾清 0），
+    /// 所以这个函数的语义 = **"请 `EntityDrawer` 下一帧按当前实体表重建节点"**。
+    /// 唯一调用者是 `GraphwarRootNode::process_button_pressed`（见 [`PLANE_FUNCS`] 的证据列）。
+    ///
+    /// 纯逻辑模型：返回**应当被置脏的绘制器 id**（没有绑定则 `None`，调用方什么都不做）；
+    /// 真正写 `+0x108` 的是持有那个节点的一侧。
+    pub fn update_entities(&mut self) -> Option<NodeRef> {
+        self.entity_update_requests += 1;
+        self.entity_drawer
     }
 }
 
@@ -995,6 +1015,15 @@ pub const INNER_INIT_L68B_CALLS: &[GlueCall] = &[
 mod tests {
     use super::*;
 
+    #[test]
+    fn update_entities_marks_the_bound_entity_drawer() {
+        let mut plane = PlaneIntent::new();
+        assert_eq!(plane.update_entities(), None, "没绑定绘制器 ⇒ 无处可置脏");
+        plane.entity_drawer = Some(42);
+        assert_eq!(plane.update_entities(), Some(42));
+        assert_eq!(plane.entity_update_requests, 2);
+    }
+
     // ---- T80：gdext 宏产物落码的自校验（期望值全部来自反汇编）-----------------
 
     /// 记录宿主：把收到的调用按顺序存下来。
@@ -1272,7 +1301,8 @@ mod node_class {
 //! | `process` 每帧 | `ObstacleDrawer::update` ×2 + 读一次队色（`process_plan` ⇒ `(2, true)`） | 用 `process_plan()` 的 `2` 当"本帧刷几次"并计数；**没有** `ObstacleDrawer` 节点、**没有**队色 | 数字**观测**；刷的是空操作 |
 //! | `on_resized` 里那 3 次 `Control::set_*` | **T102 已解**：3 × `Control::set_size(size)` + 1 × `Control::get_size`（槽 0x9bc0c8/0x9bb000 → thunk 里 (类名,方法名) 字面量） | 现在**真调** `set_size` 三次 + 脏矩形队列重置（`reset_partial_updates`）；`queue_redraw()` 是我方接线 | **逐位**（方法名/实参）；对象是不是那 3 个 FunctionDrawer = **推断** |
 //! | `obstacle_partial_update_event` 的坏 tag | **`panic!()`**（消息是 `.rodata` 的 `"explicit panic"`） | **先拦**：`is_partial_update_tag` 为假就 `godot_warn!` + 返回空数组 | 原版**观测**；本类**故意不同**（panic 穿过 FFI 会 abort 整个进程） |
-//! | `clear_state` / `update_entities` | 两个方法存在（`0x4bded0` / `0x4be270`），语义未解 | **不实现**（`UNKNOWNS` 第 4 条：`clear_state` 引用 `EntityDrawer` / `EffectDrawer` 类名的用途未知） | **未知** |
+//! | `update_entities` | `0x4be270`：取 `self+0xe0` 的 `EntityDrawer`，写其 `+0x108` = 1（置脏） | [`PlaneIntent::update_entities`]：返回应置脏的绘制器 id；本类还没有把它接到 `EntityDrawer` 节点 | **观测**（逐指令）；接线**未做** |
+//! | `clear_state` | 方法存在（`0x4bded0`），语义未解 | **不实现**（`UNKNOWNS` 第 4 条：引用 `EntityDrawer` / `EffectDrawer` 类名的用途未知） | **未知** |
 //! | 曲线的点从哪来 | `GraphwarFunctionManager` 里存的采样点（bucket+0x58/+0x60），由 `set_function_points`（`0x456810`）写入 | **本类自己存一份**（`FunctionEntry`）+ 调用方注入；那个模块还没有 `src/` 文件 | 原版**观测**；存储是**替身**（§41.4） |
 //! | 曲线的上场速率 | `new_len = min(len, trunc(30*(fractional_tick - active_tick)))`，`30.0` = `.rodata 0x19ef90` | 同（[`revealed_points`]） | **逐位**（常量）/ **观测**（算式） |
 //! | tick 从哪来 | 每帧从 `GraphwarTickHandler` 读：u32 tick（`0x4b6317` 的 `mov 0x58(%rbp),%ebx`）+ `get_fractional_tick`（`0x4b631a` → `0x519530`） | **本类自己持有一个 [`GraphwarTickHandler`]**，调它的 `get_fractional_tick()`；[`GraphwarPlane::set_fractional_tick`] 只是把这台虚拟时钟摆到指定读数的**接线口** | 算式**观测**（`docs/16-client.md` §48.1）；时钟摆位是**我方接线** |
@@ -2771,6 +2801,12 @@ impl GraphwarPlane {
 
 /// 不走 `#[godot_api]` 的内部小工具（`#[godot_api]` 块里只能放 `#[func]` / signal / constant）。
 impl GraphwarPlane {
+    /// `GraphwarPlane::update_entities`（x86 `0x4be270`）：转交纯逻辑 [`gp::PlaneIntent::update_entities`]，
+    /// 返回应被置脏的 `EntityDrawer` id。节点侧的置脏（写 `EntityDrawer` 的 `+0x108`）**还没接**。
+    pub fn update_entities(&mut self) -> Option<u64> {
+        self.plane.update_entities()
+    }
+
     /// 整数 tick：原版是 `[tick_handler+0x58]` 的 **u32**（`0x4b6317` 的 `mov 0x58(%rbp),%ebx`
     /// = `GraphwarTickHandler` 的 `M+0x40`，`tick()` 里 `inc` 的那个计数）——
     /// 所以这里读 [`GraphwarTickHandler::current_tick`]，**不**从 f64 取整（`tick 177.9` 时

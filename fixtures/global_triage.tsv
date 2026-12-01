@@ -3,7 +3,7 @@
 # 重算：.reference/venv/bin/python tools/global_triage.py
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
-#   证据 fixtures/gap_modcontainer.tsv + docs/06 §139、§142.3；表在 tools/global_triage.py::T93_MANUAL_NA
+#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA
 addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x37b940		0x170	0x16b	—	—	na:other	prop:third	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x37bab0		0x160	0x156	—	—	na:other	prop:third	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
@@ -203,14 +203,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3afb00	graphwar_root_node.rs::GraphwarRootNode::purchase_denied	0x1f0	0x1e6	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3afcf0	graphwar_root_node.rs::GraphwarRootNode::check_save_level	0x1a0	0x19d	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3afe90	graphwar_root_node.rs::GraphwarRootNode::purchase_confirmed	0x240	0x23c	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3b00d0	graphwar_root_node.rs::GraphwarRootNode::get_media_storage_path	0x760	0x754	src/graphwar_root_node.rs	hard	real-missing	T82	L1-t82	3	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3b00d0	graphwar_root_node.rs::GraphwarRootNode::get_media_storage_path	0x760	0x754	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b0830	graphwar_root_node.rs::GraphwarRootNode::process_button_pressed	0x4690	0x4688	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b4ec0	graphwar_root_node.rs::GraphwarRootNode::request_permissions_result	0x3d0	0x3c8	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b5290		0x100	0xff	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3b5390		0x330	0x328	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3b56c0	axis_drawer::?::_	0x250	0x24f	src/graphwar_root_node.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x3b5910	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_root_node.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3b5ac0	graphwar_root_node.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3b5ac0	graphwar_root_node.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_root_node.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x220 ≤ 上限 0x721；调用点 0、表槽 1）
 0x3b5ce0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_root_node.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x3b5e90		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
 0x3b5f50		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
@@ -254,7 +254,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3b7920		0x160	0x156	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3b7a80		0x40	0x37	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3b7ac0		0x730	0x157	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3b81f0		0x110	0x41	—	—	unknown	no-evidence	L-none	4	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x3b81f0		0x110	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3b8300		0x4e0	0x434	—	—	na:gdext-glue	prop:gdext	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3b87e0		0xb0	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3b8890		0xe0	0xe0	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -324,7 +324,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3c2120	graphwar_team_manager.rs::GraphwarTeamManager::get_team	0x1f0	0x1e2	src/graphwar_team_manager.rs	hard	implemented	F1	L1-location	22	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3c2310		0x220	0x217	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3c2530		0x690	0x689	—	—	na:std-mono	struct:sortmono	L2-struct	0	1	std 单态化特征 B：自递归 0/步长 /比较器 10+2/搬运 6/cmov 2/尺寸成对 True（0x690 字节）
-0x3c2bc0	graphwar_shot_calculator.rs::GraphwarShotCalculator::calculate_shot_results	0x3090	0x308d	src/graphwar_shot_calculator.rs	hard	real-missing	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3c2bc0	graphwar_shot_calculator.rs::GraphwarShotCalculator::calculate_shot_results	0x3090	0x308d	src/graphwar_shot_calculator.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3c5c50		0x320	0x318	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3c5f70		0x340	0x337	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3c62b0	graphwar_plane_pos_manager.rs::GraphwarPlanePosManager::get_position	0x210	0x203	src/graphwar_plane_pos_manager.rs	hard	implemented	F1	L1-location	35	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -454,17 +454,17 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3d3530		0x100	0xf8	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3d3630	graphwar_event_handler.rs::GraphwarEventHandler::process_events	0x2c0	0x2b7	src/graphwar_event_handler.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d38f0	graphwar_event_handler.rs::GraphwarEventHandler::subscribe_to_event	0x16b0	0x16a7	src/graphwar_event_handler.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3d4fa0	graphwar_game_recorder.rs::GraphwarGameRecorder::subscribe_to_events::{{closure}}	0x2c0	0x2b8	src/graphwar_game_recorder.rs	hard	real-missing	T82	L1-t82	1	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3d4fa0	graphwar_game_recorder.rs::GraphwarGameRecorder::subscribe_to_events::{{closure}}	0x2c0	0x2b8	src/graphwar_game_recorder.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d5260		0x4e0	0x4d8	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3d5740	graphwar_game_recorder.rs::GraphwarGameRecorder::save_game	0x940	0x936	src/graphwar_game_recorder.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d6080	graphwar_replay_player.rs::GraphwarReplayPlayer::toggle_pause	0x120	0x11e	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3d61a0	graphwar_replay_player.rs::GraphwarReplayPlayer::inject_events	0x710	0x70b	src/graphwar_replay_player.rs	hard	real-missing	T82	L1-t82	4	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3d68b0	graphwar_replay_player.rs::GraphwarReplayPlayer::go_to_next_checkpoint	0x190	0x186	src/graphwar_replay_player.rs	hard	real-missing	T82	L1-t82	3	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3d6a40	graphwar_replay_player.rs::GraphwarReplayPlayer::go_to_first_checkpoint	0x170	0x162	src/graphwar_replay_player.rs	hard	real-missing	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3d6bb0	graphwar_replay_player.rs::GraphwarReplayPlayer::go_to_previous_checkpoint	0x1c0	0x1bc	src/graphwar_replay_player.rs	hard	real-missing	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3d61a0	graphwar_replay_player.rs::GraphwarReplayPlayer::inject_events	0x710	0x70b	src/graphwar_replay_player.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d68b0	graphwar_replay_player.rs::GraphwarReplayPlayer::go_to_next_checkpoint	0x190	0x186	src/graphwar_replay_player.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d6a40	graphwar_replay_player.rs::GraphwarReplayPlayer::go_to_first_checkpoint	0x170	0x162	src/graphwar_replay_player.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d6bb0	graphwar_replay_player.rs::GraphwarReplayPlayer::go_to_previous_checkpoint	0x1c0	0x1bc	src/graphwar_replay_player.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d6d70		0x500	0x4f3	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3d7270	graphwar_replay_player.rs::GraphwarReplayPlayer::pause	0x110	0x10e	src/graphwar_replay_player.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3d7380	graphwar_replay_player.rs::GraphwarReplayPlayer::process	0x2b0	0x2a4	src/graphwar_game_client.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x3d7380	graphwar_replay_player.rs::GraphwarReplayPlayer::process	0x2b0	0x2a4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d7630	graphwar_replay_player.rs::GraphwarReplayPlayer::is_paused	0xc0	0xbf	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d76f0		0x260	0x254	—	—	na:gdext-glue	prop:gdext	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3d7950		0xd50	0xd4d	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refMessage too largeFailed to write to tcp_stream）⇒ gdext 侧产物
@@ -477,14 +477,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3d9b50	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::enable_replay_buttons	0x2f0	0x2ed	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	7	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d9e40	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::disable_replay_buttons	0x2f0	0x2ea	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3da130	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::update_end_game_pop_up	0x12b0	0x12ae	src/graphwar_play_screen_control.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3db3e0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::add_player_victory_icon	0x1090	0x108e	src/graphwar_play_screen_control.rs	hard	real-missing	T82	L1-t82	3	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3dc470	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::update_names_button_texture	0x1c0	0x1c0	src/graphwar_play_screen_control.rs	hard	real-missing	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3dc630	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::update_view_function_button_texture	0x1c0	0x1c0	src/graphwar_play_screen_control.rs	hard	real-missing	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3db3e0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::add_player_victory_icon	0x1090	0x108e	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3dc470	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::update_names_button_texture	0x1c0	0x1c0	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3dc630	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::update_view_function_button_texture	0x1c0	0x1c0	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3dc7f0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::new	0x3c0	0x398	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3dcbb0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::process	0x2250	0x2242	src/graphwar_play_screen_control.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3dee00	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::handle_client_remote_event	0x3a30	0x3a24	src/graphwar_remote_event_handler.rs	hard	implemented	F2	L1-location	2	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3e2830	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::handle_server_remote_event	0x30e0	0x30d9	src/graphwar_remote_event_handler.rs	hard	implemented	F2	L1-location	6	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3e5910	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::is_leader	0x170	0x168	src/graphwar_remote_event_handler.rs	hard	real-missing	T82	L1-t82	12	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3dee00	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::handle_client_remote_event	0x3a30	0x3a24	src/graphwar_remote_event_handler.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3e2830	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::handle_server_remote_event	0x30e0	0x30d9	src/graphwar_remote_event_handler.rs	hard	implemented	F1	L1-location	6	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3e5910	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::is_leader	0x170	0x168	src/graphwar_remote_event_handler.rs	hard	implemented	F1	L1-location	12	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3e5a80		0x350	0x32d	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（struct EventInfo）⇒ 源码层只需写 struct + derive
 0x3e5dd0		0x1a0	0x196	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x3e5f70		0x1c0	0x19b	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
@@ -1478,9 +1478,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x462b50		0xc0	0xb7	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x462c10	graphwar_turn_manager.rs::GraphwarTurnManager::get_turn_mode	0x110	0x104	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x462d20	graphwar_turn_manager.rs::GraphwarTurnManager::set_turn_mode	0x1a0	0x19e	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	6	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x462ec0	graphwar_turn_manager.rs::GraphwarTurnManager::get_end_of_turn_tick	0x120	0x111	src/graphwar_turn_manager.rs	hard	real-missing	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x462ec0	graphwar_turn_manager.rs::GraphwarTurnManager::get_end_of_turn_tick	0x120	0x111	src/graphwar_turn_manager.rs	hard	implemented	F2	L1-location	2	0	Location src/… 硬归属；T38 台账 F2（已实现）
 0x462fe0	graphwar_turn_manager.rs::GraphwarTurnManager::send_all_info_events	0x190	0x18e	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x463170	graphwar_turn_manager.rs::GraphwarTurnManager::set_end_of_turn_tick	0x1d0	0x1c9	src/graphwar_turn_manager.rs	hard	real-missing	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x463170	graphwar_turn_manager.rs::GraphwarTurnManager::set_end_of_turn_tick	0x1d0	0x1c9	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x463340	graphwar_turn_manager.rs::GraphwarTurnManager::get_current_turn_players	0x120	0x11f	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x463460	graphwar_turn_manager.rs::GraphwarTurnManager::get_current_turn_soldiers	0x120	0x11f	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	7	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x463580	graphwar_turn_manager.rs::GraphwarTurnManager::handle_entity_removed_event	0x1d0	0x1ca	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1503,10 +1503,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4658d0		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4658f0		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x465910	graphwar_target_manager.rs::GraphwarTargetManager::new	0x160	0x159	src/graphwar_target_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x465a70	graphwar_level_generator.rs::GraphwarLevelGenerator::place_entity	0x730	0x72c	src/graphwar_level_generator.rs	hard	real-missing	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x465a70	graphwar_level_generator.rs::GraphwarLevelGenerator::place_entity	0x730	0x72c	src/graphwar_level_generator.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4661a0	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_level::{{closure}}	0xa80	0xa75	src/graphwar_level_generator.rs	hard	real-missing	T82	L1-t82	1	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x466c20		0x20	0x1e	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x466c40	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_terrain	0xe0	0xdc	src/graphwar_level_generator.rs	hard	real-missing	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x466c40	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_terrain	0xe0	0xdc	src/graphwar_level_generator.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x466d20	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_level_custom	0x810	0x806	src/graphwar_level_generator.rs	hard	implemented	F1	L1-location	22	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x467530	graphwar_path_calculator.rs::GraphwarPathCalculator::calculate_paths	0x1520	0x1517	src/graphwar_path_calculator.rs	hard	real-missing	T82	L1-t82	17	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x468a50	graphwar_graphics_manager.rs::GraphwarGraphicsManager::set_hat_graphics	0x110	0x107	src/graphwar_graphics_manager.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1517,54 +1517,54 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x469350		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x469370		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x469390	graphwar_graphics_manager.rs::GraphwarGraphicsManager::new	0x160	0x159	src/graphwar_graphics_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4694f0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarLocalPlayerManager）
-0x469590		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarColorManager）
-0x469630		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarEffectManager）
-0x4696d0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarServerConnectionHandler）
-0x469770		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarTeamManager）
-0x469810		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarTickHandler）
-0x4698b0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarGraphicsManager）
-0x469950		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarClientConnectionHandler）
-0x4699f0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarBanList）
-0x469a90		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarModeManager）
-0x469b30		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarLifeManager）
-0x469bd0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=FunctionHistoryRecorder）
-0x469c70		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarGameRecorder）
-0x469d10		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarEntityEffectManager）
-0x469db0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarFunctionManager）
-0x469e50		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarComputerPlayerManager）
-0x469ef0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarRankManager）
-0x469f90		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarPlayerManager）
-0x46a030		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarTurnManager）
-0x46a0d0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarPlanePosManager）
-0x46a170		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarSoldierManager）
-0x46a210		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarGameStateManager）
-0x46a2b0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarNameManager）
-0x46a350		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarTargetManager）
-0x46a3f0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarObstacleManager）
-0x46a490		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	30	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarPlayerManager）
-0x46a600		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarEffectManager）
-0x46a770		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	26	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarSoldierManager）
-0x46a8e0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	5	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarGraphicsManager）
-0x46aa50		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	31	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarTickHandler）
-0x46abc0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	30	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarModeManager）
-0x46ad30		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	17	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarPlanePosManager）
-0x46aea0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarGameRecorder）
-0x46b010		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=FunctionHistoryRecorder）
-0x46b180		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	6	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarClientConnectionHandler）
-0x46b2f0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	4	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarServerConnectionHandler）
-0x46b460		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	5	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarComputerPlayerManager）
-0x46b5d0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	5	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarColorManager）
-0x46b740		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	14	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarTurnManager）
-0x46b8b0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	27	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarTeamManager）
-0x46ba20		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	4	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarNameManager）
-0x46bb90		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	5	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarFunctionManager）
-0x46bd00		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	15	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarObstacleManager）
-0x46be70		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	40	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarGameStateManager）
-0x46bfe0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarRankManager）
-0x46c150		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	12	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarTargetManager）
-0x46c2c0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarLifeManager）
-0x46c430		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	6	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarLocalPlayerManager）
+0x4694f0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarLocalPlayerManager）
+0x469590		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarColorManager）
+0x469630		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarEffectManager）
+0x4696d0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarServerConnectionHandler）
+0x469770		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarTeamManager）
+0x469810		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarTickHandler）
+0x4698b0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarGraphicsManager）
+0x469950		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarClientConnectionHandler）
+0x4699f0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarBanList）
+0x469a90		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarModeManager）
+0x469b30		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarLifeManager）
+0x469bd0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=FunctionHistoryRecorder）
+0x469c70		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarGameRecorder）
+0x469d10		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarEntityEffectManager）
+0x469db0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarFunctionManager）
+0x469e50		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarComputerPlayerManager）
+0x469ef0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarRankManager）
+0x469f90		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarPlayerManager）
+0x46a030		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarTurnManager）
+0x46a0d0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarPlanePosManager）
+0x46a170		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarSoldierManager）
+0x46a210		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarGameStateManager）
+0x46a2b0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarNameManager）
+0x46a350		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarTargetManager）
+0x46a3f0		0xa0	0x97	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（A M=GraphwarObstacleManager）
+0x46a490		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	30	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarPlayerManager）
+0x46a600		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarEffectManager）
+0x46a770		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	26	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarSoldierManager）
+0x46a8e0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	5	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarGraphicsManager）
+0x46aa50		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	31	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarTickHandler）
+0x46abc0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	30	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarModeManager）
+0x46ad30		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	17	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarPlanePosManager）
+0x46aea0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarGameRecorder）
+0x46b010		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=FunctionHistoryRecorder）
+0x46b180		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	6	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarClientConnectionHandler）
+0x46b2f0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	4	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarServerConnectionHandler）
+0x46b460		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	5	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarComputerPlayerManager）
+0x46b5d0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	5	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarColorManager）
+0x46b740		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	14	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarTurnManager）
+0x46b8b0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	27	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarTeamManager）
+0x46ba20		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	4	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarNameManager）
+0x46bb90		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	5	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarFunctionManager）
+0x46bd00		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	15	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarObstacleManager）
+0x46be70		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	40	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarGameStateManager）
+0x46bfe0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	1	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarRankManager）
+0x46c150		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	12	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarTargetManager）
+0x46c2c0		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	2	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarLifeManager）
+0x46c430		0x170	0x163	—	—	na:other	own-generic-mono	L1-t93	6	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（B M=GraphwarLocalPlayerManager）
 0x46c5a0	graphwar_module_container::GraphwarModuleContainer::get_module_wk	0x220	0x214	src/graphwar_module_container.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x46c7c0	graphwar_module_container::GraphwarModuleContainer::get_module_wk	0x220	0x214	src/graphwar_module_container.rs	hard	implemented	F1	L1-location	25	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x46c9e0	graphwar_module_container::GraphwarModuleContainer::get_module_wk	0x220	0x214	src/graphwar_module_container.rs	hard	implemented	F1	L1-location	11	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1595,27 +1595,27 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x472400	graphwar_game_state_manager::GraphwarGameStateManager::set_turn_limit	0x70	0x70	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x472470	graphwar_game_state_manager.rs::GraphwarGameStateManager::execute_results	0x10b0	0x10a3	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x473520	graphwar_game_state_manager.rs::GraphwarGameStateManager::get_alive_teams	0x280	0x27d	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4737a0	graphwar_game_state_manager.rs::GraphwarGameStateManager::remove_all_players	0x220	0x214	src/graphwar_game_state_manager.rs	hard	real-missing	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4737a0	graphwar_game_state_manager.rs::GraphwarGameStateManager::remove_all_players	0x220	0x214	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4739c0	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_new_player	0x340	0x337	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x473d00	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_chat_message	0x150	0x145	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x473e50	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_change_team	0x350	0x343	src/graphwar_game_state_manager.rs	hard	real-missing	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x473e50	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_change_team	0x350	0x343	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4741a0	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_graphics_info	0x2f0	0x2e8	src/graphwar_game_state_manager.rs	hard	implemented	F2	L1-location	0	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x474490	graphwar_game_state_manager.rs::GraphwarGameStateManager::setup_and_start_game	0x580	0x574	src/graphwar_game_state_manager.rs	hard	real-missing	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x474490	graphwar_game_state_manager.rs::GraphwarGameStateManager::setup_and_start_game	0x580	0x574	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x474a10	graphwar_game_state_manager.rs::GraphwarGameStateManager::add_soldier_to_player	0xab0	0xaaf	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	6	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4754c0	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_fire_function	0xd0	0xc5	src/graphwar_game_state_manager.rs	hard	real-missing	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x475590	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_remove_player	0x320	0x316	src/graphwar_game_state_manager.rs	hard	real-missing	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4754c0	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_fire_function	0xd0	0xc5	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x475590	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_remove_player	0x320	0x316	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4758b0	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_function_points	0x140	0x13c	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4759f0	graphwar_game_state_manager.rs::GraphwarGameStateManager::queue_end_turn_trigger::{{closure}}	0x560	0x560	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x475f50	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_update_function	0x3d0	0x3c8	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x476320	graphwar_game_state_manager.rs::GraphwarGameStateManager::set_player_num_soldiers	0x190	0x18e	src/graphwar_game_state_manager.rs	hard	real-missing	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x476320	graphwar_game_state_manager.rs::GraphwarGameStateManager::set_player_num_soldiers	0x190	0x18e	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4764b0	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_axis_mode_change	0x140	0x139	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4765f0	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_time_mode_change	0x140	0x13f	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x476730	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_turn_mode_change	0x100	0xf6	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x476830	graphwar_game_state_manager.rs::GraphwarGameStateManager::remove_soldier_from_player	0x1f0	0x1e7	src/graphwar_game_state_manager.rs	hard	real-missing	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x476830	graphwar_game_state_manager.rs::GraphwarGameStateManager::remove_soldier_from_player	0x1f0	0x1e7	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x476a20	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_entity_removed_event	0x720	0x720	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x477140	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_new_connection_event	0x2d0	0x2c7	src/graphwar_game_state_manager.rs	hard	real-missing	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x477140	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_new_connection_event	0x2d0	0x2c7	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x477410	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_function_mode_change	0x130	0x12e	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x477540	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_connection_removed_event	0x5a0	0x59b	src/graphwar_game_state_manager.rs	hard	real-missing	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x477540	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_connection_removed_event	0x5a0	0x59b	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x477ae0		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x477b00		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x477b20		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
@@ -2015,9 +2015,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4b9530	entity_drawer.rs::EntityDrawer::update_sprite	0x2e0	0x2df	src/entity_drawer.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b9810		0x260	0x25f	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
 0x4b9a70		0x400	0x3f3	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4b9e70	entity_drawer.rs::EntityDrawer::get_entity_hat_sprite	0x630	0x62c	src/entity_drawer.rs	hard	real-missing	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4ba4a0	entity_drawer.rs::EntityDrawer::get_entity_name_label	0xc00	0xbf9	src/entity_drawer.rs	hard	real-missing	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bb0a0	entity_drawer.rs::EntityDrawer::get_entity_face_sprite	0x610	0x60d	src/entity_drawer.rs	hard	real-missing	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4b9e70	entity_drawer.rs::EntityDrawer::get_entity_hat_sprite	0x630	0x62c	src/entity_drawer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4ba4a0	entity_drawer.rs::EntityDrawer::get_entity_name_label	0xc00	0xbf9	src/entity_drawer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4bb0a0	entity_drawer.rs::EntityDrawer::get_entity_face_sprite	0x610	0x60d	src/entity_drawer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bb6b0	entity_drawer.rs::EntityDrawer::get_entity_skin_sprite	0x610	0x60d	src/entity_drawer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bbcc0	axis_drawer::?::_	0x220	0x219	src/entity_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4bbee0	axis_drawer::?::_	0x1b0	0x1a6	src/entity_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
@@ -2027,11 +2027,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4bc6b0	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_plane.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4bc860	axis_drawer::?::_	0x250	0x24f	src/graphwar_plane.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4bcab0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_plane.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bcc60	graphwar_setup_control.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4bce80	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4bd030	axis_drawer::?::_	0x250	0x24f	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4bd280	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4bd430	graphwar_long_press_animation.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_long_press_animation.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4bcc60	graphwar_setup_control.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_setup_control.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x220 ≤ 上限 0x721；调用点 0、表槽 1）
+0x4bce80	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_setup_control.rs	hard	na:gdext-glue	struct:G1	L2-struct	0	1	结构证据 G1（体积 0x1b0 ≤ 上限 0x721；调用点 0、表槽 1）
+0x4bd030	axis_drawer::?::_	0x250	0x24f	src/graphwar_setup_control.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x250 ≤ 上限 0x721；调用点 0、表槽 1）
+0x4bd280	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_setup_control.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x1b0 ≤ 上限 0x721；调用点 0、表槽 1）
+0x4bd430	graphwar_long_press_animation.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x220 ≤ 上限 0x721；调用点 0、表槽 1）
 0x4bd650	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4bd800	axis_drawer::?::_	0x250	0x24f	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4bda50	axis_drawer::?::_	0x1b0	0x1aa	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
@@ -2045,9 +2045,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4be5f0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4be6e0	graphwar_draw_util.rs::GraphwarDrawUtil::get_team_overview	0x690	0x68d	src/graphwar_draw_util.rs	hard	implemented	F2	L1-location	8	0	Location src/… 硬归属；T38 台账 F2（已实现）
 0x4bed70		0x1b0	0x1a7	—	—	na:gdext-glue	str-godot	L3-str	6	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
-0x4bef20	graphwar_audio_control.rs::GraphwarAudioControl::game_state_event	0xe0	0xd4	src/graphwar_audio_control.rs	hard	real-missing	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4bef20	graphwar_audio_control.rs::GraphwarAudioControl::game_state_event	0xe0	0xd4	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bf000		0x90	0x86	—	—	na:gdext-glue	str-godot	L3-str	5	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4bf090	graphwar_audio_control.rs::GraphwarAudioControl::effect_info_event	0x2b0	0x2a9	src/graphwar_audio_control.rs	hard	real-missing	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4bf090	graphwar_audio_control.rs::GraphwarAudioControl::effect_info_event	0x2b0	0x2a9	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bf340		0xc0	0xbc	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
 0x4bf400		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4bf420		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2076,9 +2076,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4c4ba0		0x80	0x7d	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
 0x4c4c20	graphwar_setup_control.rs::GraphwarSetupControl::connect_entry_buttons	0xf30	0xf23	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c5b50	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4c5c00	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	unknown	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4c5cb0	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	unknown	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4c5d60	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	unknown	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4c5c00	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4c5cb0	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4c5d60	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c5e10		0x50	0x48	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
 0x4c5e60		0x140	0x132	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4c5fa0		0x580	0x575	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
@@ -2126,7 +2126,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d8e30		0x1c0	0x1bf	—	—	na:gdext-glue	loc-gdext	L1-location	0	2	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
 0x4d8ff0	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xef	0xf0	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d90df		0x61	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4d9140		0x50	0x4c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4d9140		0x50	0x4c	—	—	na:gdext-glue	prop:gdext	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x4d9190		0x22	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d91b2		0x4e	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d9200		0x6	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2146,7 +2146,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d9c90		0xc0	0xc0	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d9d50		0x10	0x1	—	—	unknown	no-evidence	L-none	0	13	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d9d60		0x480	0x2fb	—	—	real-missing	prop:game	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4da1e0		0xb0	0x41	—	—	unknown	no-evidence	L-none	15	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4da1e0		0xb0	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	15	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x4da290		0xb	0x9a	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4da29b		0x95	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4da330		0x50	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
@@ -2297,9 +2297,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4e76c0	axis_drawer::?::_	0x1b0	0x1aa	src/axis_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4e7870	axis_drawer::?::_	0x1b0	0x1aa	src/effect_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4e7a20	graphwar_root_node::?::_	0x1a0	0x19c	src/effect_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e7bc0	effect_drawer.rs::_::__init::__inner_init	0x250	0x245	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4e7bc0	effect_drawer.rs::_::__init::__inner_init	0x250	0x245	src/effect_drawer.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x250 ≤ 上限 0x721；调用点 0、表槽 1）
 0x4e7e10	graphwar_root_node::?::_	0x210	0x20f	src/effect_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e8020	graphwar_button.rs::_::__init::__inner_init	0x210	0x20f	src/graphwar_button.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4e8020	graphwar_button.rs::_::__init::__inner_init	0x210	0x20f	src/graphwar_button.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x210 ≤ 上限 0x721；调用点 0、表槽 1）
 0x4e8230	graphwar_root_node::?::_	0x1a0	0x19c	src/graphwar_button.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4e83d0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_button.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4e8580	graphwar_root_node::?::_	0x250	0x245	src/graphwar_button.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
@@ -2314,11 +2314,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4e9730	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_ad_switch.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4e98e0	graphwar_root_node::?::_	0x210	0x20f	src/graphwar_ad_switch.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4e9af0	graphwar_root_node::?::_	0x1a0	0x19c	src/graphwar_ad_switch.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e9c90	graphwar_ad_switch.rs::_::__init::__inner_init	0x250	0x245	src/graphwar_ad_switch.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4e9c90	graphwar_ad_switch.rs::_::__init::__inner_init	0x250	0x245	src/graphwar_ad_switch.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x250 ≤ 上限 0x721；调用点 0、表槽 1）
 0x4e9ee0	graphwar_root_node::?::_	0x1a0	0x19c	src/graphwar_function_input.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4ea080	graphwar_root_node::?::_	0x250	0x245	src/graphwar_function_input.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4ea2d0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_function_input.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4ea480	graphwar_function_input.rs::_::__init::__inner_init	0x210	0x20f	src/graphwar_function_input.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4ea480	graphwar_function_input.rs::_::__init::__inner_init	0x210	0x20f	src/graphwar_function_input.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x210 ≤ 上限 0x721；调用点 0、表槽 1）
 0x4ea690		0x4c	0xc2d	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ea6dc		0x1c4	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ea8a0		0x11c	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2338,36 +2338,36 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4eb80e		0x6	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4eb814		0x1c	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4eb830		0x3a	0xf0	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb86a	math_function.rs::MathFunction::remove_offset	0xb6	—	src/math_function.rs	hard	unknown	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4eb86a	math_function.rs::MathFunction::remove_offset	0xb6	—	src/math_function.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4eb920		0x2b	0xab	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4eb94b	—	0x85	—	src/math_function.rs	hard	unknown	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x4eb9d0		0x131	0x210	—	—	real-missing	prop:game	L4-prop	16	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x4ebb01		0x58	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ebb59		0xf	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ebb68	—	0x78	—	src/math_function.rs	hard	unknown	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4ebbe0	math_function::MathFunction::simplify_recursive	0x4fd	0x574	src/math_function.rs	hard	real-missing	T82	L1-t82	4	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4ebbe0	math_function::MathFunction::simplify_recursive	0x4fd	0x574	src/math_function.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4ec0dd		0xd	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ec0ea		0x2f	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ec119		0x47	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec160		0x5b	0x150e	—	—	unknown	no-evidence	L-none	21	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4ec160		0x5b	0x150e	—	—	real-missing	prop:game	L4-prop	21	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x4ec1bb		0xa6	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec261		0x9f	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec300		0xbd	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4ec261		0x9f	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x4ec300		0xbd	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x4ec3bd		0xd	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ec3ca		0x2f	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ec3f9		0xb7	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec4b0		0x130	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec5e0		0x11e	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec6fe		0x1d1	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec8cf		0xbd	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4ec4b0		0x130	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x4ec5e0		0x11e	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x4ec6fe		0x1d1	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x4ec8cf		0xbd	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x4ec98c		0xd	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ec999		0x46	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ec9df		0x6c	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eca4b		0x145	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4eca4b		0x145	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x4ecb90		0x5b	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ecbeb		0x6f	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ecc5a		0x59	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eccb3	math_function.rs::MathFunction::to_string_recursive	0x224	—	src/math_function.rs	hard	unknown	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4eccb3	math_function.rs::MathFunction::to_string_recursive	0x224	—	src/math_function.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4eced7		0x7	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ecede		0xaa	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ecf88		0x1c8	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2747,65 +2747,65 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x50fb90		0x1d0	0x1ce	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x50fd60		0x1d0	0x1ce	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x50ff30		0x1d0	0x1ce	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（game_infoTickRequestTickReplySubscribeNewConnect）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x510100		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5102d0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5104c0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x510690		0x210	0x20c	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5108a0		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x510a90		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x510c00		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x510d70		0x210	0x20c	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x510f80		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511150		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511320		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511510		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5116e0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5118b0		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511a20		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511c10		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511de0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511fb0		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x512120		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x512310		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5124e0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5126d0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5128c0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x512a90		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x512c80		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x512e50		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513020		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513210		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513400		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5135d0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5137c0		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513930		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513b00		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513cd0		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513ec0		0x112	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513fd2		0xde	—	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5140b0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5142a0		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x514490		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x514600		0x190	0x185	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x514790		0x20	0x14	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5147b0		0x40	0x40	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5147f0		0x70	0x6e	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x514860		0x40	0x39	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5148a0		0x170	0x161	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x510100		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5102d0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5104c0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x510690		0x210	0x20c	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5108a0		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x510a90		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x510c00		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x510d70		0x210	0x20c	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x510f80		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x511150		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x511320		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x511510		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5116e0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5118b0		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x511a20		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x511c10		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x511de0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x511fb0		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x512120		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x512310		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5124e0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5126d0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5128c0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x512a90		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x512c80		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x512e50		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x513020		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x513210		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x513400		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5135d0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5137c0		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x513930		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x513b00		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x513cd0		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x513ec0		0x112	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x513fd2		0xde	—	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5140b0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5142a0		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x514490		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x514600		0x190	0x185	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x514790		0x20	0x14	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5147b0		0x40	0x40	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5147f0		0x70	0x6e	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x514860		0x40	0x39	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5148a0		0x170	0x161	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x514a10	graphwar_backend.rs::GraphwarBackend::button_pressed	0x130	0x12e	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x514b40	graphwar_backend.rs::GraphwarBackend::subscribe_to_event	0x1e0	0x1d7	src/graphwar_backend.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x514d20		0x60	0x53	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x514d80	graphwar_backend.rs::GraphwarBackend::resubscribe_to_events	0x120	0x112	src/graphwar_backend.rs	hard	real-missing	T82	L1-t82	3	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x514ea0		0x80	0x71	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x514f20	graphwar_backend.rs::GraphwarBackend::start_client_to_replay	0x220	0x213	src/graphwar_backend.rs	hard	real-missing	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x515140		0x70	0x70	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5151b0		0x170	0x169	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x515320		0xd0	0xc9	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5153f0	graphwar_backend::GraphwarBackend::subscribe_to_event_with_id::{{closure}}	0x110	0x10a	src/graphwar_backend.rs	hard	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x515500		0x90	0x85	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x514d20		0x60	0x53	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x514d80	graphwar_backend.rs::GraphwarBackend::resubscribe_to_events	0x120	0x112	src/graphwar_backend.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x514ea0		0x80	0x71	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x514f20	graphwar_backend.rs::GraphwarBackend::start_client_to_replay	0x220	0x213	src/graphwar_backend.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x515140		0x70	0x70	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5151b0		0x170	0x169	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x515320		0xd0	0xc9	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5153f0	graphwar_backend::GraphwarBackend::subscribe_to_event_with_id::{{closure}}	0x110	0x10a	src/graphwar_backend.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x515500		0x90	0x85	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x515590	graphwar_backend::GraphwarBackend::start_client_to_local_server	0x410	0x406	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5159a0	graphwar_backend::GraphwarBackend::start_client_to_remote_server	0x190	0x184	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x515b30		0x290	0x28b	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x515b30		0x290	0x28b	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x515dc0	graphwar_backend.rs::GraphwarBackend::process	0x5b0	0x5a9	src/graphwar_backend.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
 0x516370	graphwar_game_client.rs::GraphwarGameClient::disconnect	0xe0	0xdb	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x516450	graphwar_game_client::GraphwarGameClient::get_module	0x60	0x5b	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2822,46 +2822,46 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x518320	graphwar_game_client.rs::GraphwarGameClient::connect	0xe0	0xdb	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x518400	graphwar_game_client.rs::GraphwarGameClient::process	0x130	0x127	src/graphwar_game_client.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
 0x518530	graphwar_mode_manager::GraphwarModeManager::set_time_mode	0x70	0x62	src/graphwar_mode_manager.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
-0x5185a0	graphwar_mode_manager.rs::GraphwarModeManager::send_all_info_events	0x100	0xfd	src/graphwar_mode_manager.rs	hard	real-missing	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x5186a0		0x20	0x1d	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5186c0		0x130	0x12e	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5187f0		0x220	0x217	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x518a10		0x90	0x83	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x518aa0		0x230	0x22f	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x518cd0		0x240	0x23e	—	—	real-missing	region:game	L5-region	4	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5185a0	graphwar_mode_manager.rs::GraphwarModeManager::send_all_info_events	0x100	0xfd	src/graphwar_mode_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x5186a0		0x20	0x1d	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5186c0		0x130	0x12e	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5187f0		0x220	0x217	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x518a10		0x90	0x83	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x518aa0		0x230	0x22f	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x518cd0		0x240	0x23e	—	—	real-missing	region:game	L5-region	4	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x518f10	graphwar_name_manager.rs::GraphwarNameManager::send_all_info_events	0x120	0x11d	src/graphwar_name_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x519030	graphwar_name_manager.rs::GraphwarNameManager::handle_entity_removed_event	0x90	0x8d	src/graphwar_name_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x5190c0		0x20	0x1d	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5190e0		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x519100		0x250	0x242	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5190c0		0x20	0x1d	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5190e0		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x519100		0x250	0x242	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x519350	graphwar_name_manager.rs::GraphwarNameManager::set_name	0x100	0xf5	src/graphwar_name_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x519450		0xe0	0xd9	—	—	na:std-mono	std:	L1-location	3	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x519530		0x100	0xf5	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x519630	graphwar_tick_handler.rs::GraphwarTickHandler::handle_connected_to_server_event	0x60	0x59	src/graphwar_tick_handler.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x519690		0x190	0x181	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x519820		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x519690		0x190	0x181	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x519820		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x519840	graphwar_tick_handler::GraphwarTickHandler::tick	0x110	0x10b	src/graphwar_tick_handler.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x519950		0x230	0x22f	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x519b80		0x20	0x1d	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x519ba0		0x1e0	0x1de	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x519950		0x230	0x22f	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x519b80		0x20	0x1d	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x519ba0		0x1e0	0x1de	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x519d80	graphwar_effect_manager.rs::GraphwarEffectManager::tick	0x1c0	0x1ba	src/graphwar_effect_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x519f40	graphwar_local_player_manager.rs::GraphwarLocalPlayerManager::handle_player_info	0x630	0x62c	src/graphwar_local_player_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x51a570	graphwar_local_player_manager.rs::GraphwarLocalPlayerManager::handle_connected_to_server	0xa0	0x97	src/graphwar_local_player_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x51a610	graphwar_local_player_manager.rs::GraphwarLocalPlayerManager::handle_entity_removed_event	0xe0	0xd6	src/graphwar_local_player_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x51a6f0		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x51a710		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x51a730		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x51a6f0		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x51a710		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x51a730		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x51a750	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::score_function	0xcf0	0xcf0	src/graphwar_function_evolutionator.rs	hard	implemented	F2	L1-location	8	0	Location src/… 硬归属；T38 台账 F2（已实现）
 0x51b440	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::calculate_functions	0x1c40	0x1c37	src/graphwar_function_evolutionator.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
 0x51d080	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::calculate_functions_old	0x1b10	0x1b06	src/graphwar_function_evolutionator.rs	hard	real-missing	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
 0x51eb90	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::new	0x10a0	0x1079	src/graphwar_function_evolutionator.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x51fc30		0xc0	0xbf	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x51fcf0		0xf0	0xe5	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x51fde0		0xf0	0xec	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x51fed0		0x140	0x49	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 39 条里 36 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x51fc30		0xc0	0xbf	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x51fcf0		0xf0	0xe5	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x51fde0		0xf0	0xec	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x51fed0		0x140	0x49	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x520010		0x10	0x10	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x520020		0xe0	0x6c	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x520100	graphwar_backend::GraphwarBackend::subscribe_to_event_with_id::{{closure}}	0x400	0x152	src/graphwar_backend.rs	hard	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x520100	graphwar_backend::GraphwarBackend::subscribe_to_event_with_id::{{closure}}	0x400	0x152	src/graphwar_backend.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x520500		0x120	0x8e	—	—	real-missing	prop:game	L4-prop	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x520620		0x130	0x124	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x520750		0x90	0x86	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -3022,7 +3022,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x527e40		0x20	0x13	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x527e60		0x10	0x10	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x527e70		0x10	0x10	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x527e80		0x60	0x20	—	—	na:other	drop-glue	L1-t93	54	0	T93 逐行证据（docs/06 §139.2–§139.4 + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（D M=GraphwarModuleContainer）
+0x527e80		0x60	0x20	—	—	na:other	drop-glue	L1-t93	54	0	T93 逐行证据（docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv）：本 crate 泛型方法的单态化副本 / 编译器 drop glue，原版源码里没有独立 `fn` ⇒ 不算缺口（D M=GraphwarModuleContainer）
 0x527ee0		0x20	0x20	—	—	real-missing	prop:game	L4-prop	25	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x527f00		0x6	0x20	—	—	real-missing	prop:game	L4-prop	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x527f06		0x24	—	—	—	real-missing	prop:game	L4-prop	57	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**

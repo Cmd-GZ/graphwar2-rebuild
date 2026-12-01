@@ -114,6 +114,9 @@ pub const FN_UNLOCK: u64 = 0x4f_8990;
 /// `pending`：内购挂起（`SkinBlock` 隐藏、`PendingBlock` 显示）。**观测**（锚 `260:107`）。
 pub const FN_PENDING: u64 = 0x4f_8ad0;
 
+/// 一行最多几个按钮：`insert_button_in_vbox` 里 `cmp x0,#3 / b.lo`（arm64 `0x44fb28`）。**观测**。
+pub const BUTTONS_PER_ROW: usize = 3;
+
 /// 8 个可归属函数的 `(名字, x86 vaddr, size)`，**按 x86 地址升序**。
 pub const ATTRIBUTED: [(&str, u64, u32); 8] = [
     ("load_items", FN_LOAD_ITEMS, 0x1fa0),
@@ -730,6 +733,30 @@ impl GraphwarPlayerScreenControl {
         true
     }
 
+    /// `insert_button_in_vbox`（arm64 `0x44fa48`，1012 B，**观测**；x86 地址未定，见 [`UNANCHORED_ARM64`]）。
+    ///
+    /// 把一个按钮塞进容器 `vbox` 的**第一个还没满的行**（`HBoxContainer`），行宽上限
+    /// [`BUTTONS_PER_ROW`] = 3（arm64 `0x44fb28 cmp x0,#3 / b.lo`：行的子节点数 `< 3` 就往里加）。
+    /// 原版逐条：
+    ///
+    /// 1. `Node::get_children` 取 `vbox` 的全部子节点（`0x44faa0`），顺序扫描；
+    /// 2. 对每个子节点转成行容器、再 `get_children` 数它的子节点（`0x44fb20`）；
+    ///    `< 3` ⇒ `Node::add_child` 把按钮加进这一行（`0x44fbf4`），**返回**；
+    /// 3. 扫完都满 ⇒ `construct_engine_object` 造一个新的 `HBoxContainer`（`0x44fb70`），
+    ///    先把按钮加进新行（`0x44fcd0`），再把新行加进 `vbox`（`0x44fd48`）。
+    ///
+    /// 纯逻辑模型：`rows` 是 `vbox` 的行（每行一个 `Vec`），返回按钮落入的行下标。
+    pub fn insert_button_in_vbox<T>(rows: &mut Vec<Vec<T>>, button: T) -> usize {
+        for (idx, row) in rows.iter_mut().enumerate() {
+            if row.len() < BUTTONS_PER_ROW {
+                row.push(button);
+                return idx;
+            }
+        }
+        rows.push(vec![button]);
+        rows.len() - 1
+    }
+
     /// `load_items` —— **`0x4f57d0`**（`0x1fa0` = 8096 字节，本模块最大的函数）。
     ///
     /// **观测**（外骨架，逐条给地址）：
@@ -837,6 +864,29 @@ pub const NAME_ROWS: usize = 13;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn insert_button_in_vbox_packs_three_per_row() {
+        let mut rows: Vec<Vec<u32>> = Vec::new();
+        for b in 0..7 {
+            GraphwarPlayerScreenControl::insert_button_in_vbox(&mut rows, b);
+        }
+        let lens: Vec<usize> = rows.iter().map(Vec::len).collect();
+        assert_eq!(lens, vec![3, 3, 1], "7 个按钮 ⇒ 3 + 3 + 1");
+        assert_eq!(rows[0], vec![0, 1, 2], "顺序保持");
+        assert_eq!(BUTTONS_PER_ROW, 3);
+    }
+
+    #[test]
+    fn insert_button_in_vbox_fills_the_first_non_full_row() {
+        let mut rows: Vec<Vec<u32>> = vec![vec![1, 2], vec![3, 4, 5]];
+        let at = GraphwarPlayerScreenControl::insert_button_in_vbox(&mut rows, 9);
+        assert_eq!(at, 0, "第一个未满行先补");
+        assert_eq!(rows[0], vec![1, 2, 9]);
+        // 满了才开新行
+        let at = GraphwarPlayerScreenControl::insert_button_in_vbox(&mut rows, 10);
+        assert_eq!((at, rows.len()), (2, 3));
+    }
+
     use super::*;
 
     /// 8 个可归属函数地址升序、互不相同，且 `ATTRIBUTED_FUNCS` 对得上。

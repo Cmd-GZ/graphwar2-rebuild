@@ -227,6 +227,10 @@ pub mod graphwar_ban_list;
 /// 版本串 `graphwar_version.rs`（原版模块，同样**此前不在任何模块清单里**）。
 /// T109 落码：`graphwar_version_get_full_version`(arm64 `0x3913e4`) = `"2.0.60"`。
 pub mod graphwar_version;
+/// 全局唯一 ID 发生器 `graphwar_id_maker.rs`：函数内静态 `CURRENT_ID`（初值 1，`lock xadd`）。
+pub mod graphwar_id_maker;
+/// 作用域计时探针 `time_probe.rs`：`Drop` 时 `always_print || dt > 0.005` 才打印。
+pub mod time_probe;
 
 // ---- 我方自造：桥接层 / 工具层 / 装配层（原版没有对应物）----
 /// ⚠ **不是原版的东西**：GDExtension / C ABI 外壳、报文装配、对拍工具、ChaCha12 重写。

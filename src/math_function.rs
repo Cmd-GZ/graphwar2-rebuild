@@ -666,6 +666,168 @@ impl FunctionRandomizer {
         // 返回 Vec 的按值副本（`0x4ee303..0x4ee30e` 拷 {cap,ptr,len} 到 sret）
         tokens.clone()
     }
+
+    /// `FunctionRandomizer::create_random_region`（Linux **`0x4ef020`** / arm64 `0x448160`，784 B）
+    ///
+    /// 随机生成一段 token（**不保证语法完整**，之后由 `adjust_tokens` 补全）。
+    ///
+    /// * 长度 = `Normal(10.0, 5.0)` 取样后截断成 `i32`（`.rodata` 槽存 `(10.0, 5.0)`，**逐位**）；
+    ///   `< 1` 返回空 `Vec`；
+    /// * 每个 token：`r = rand_u32 % 85`，按累计区间分档（**观测**，arm64 `0xc0c0c0c1` 乘法取模序列）：
+    ///
+    /// | `r` | token |
+    /// |---|---|
+    /// | `0..=10` | `Const(Normal(0.0, 10.2))`（槽存 `(0.0, 10.2)`，**逐位**） |
+    /// | `11..=16` | `VarX` |
+    /// | `17..=20` | `flag ? VarY : VarX` |
+    /// | `21..=30` / `31..=35` / `36..=46` / `47..=53` / `54..=55` | `Add` / `Sub` / `Mul` / `Divide` / `Pow` |
+    /// | `56` / `57` / `58` | `Sqrt` / `Log` / `Ln`（`r - 47`） |
+    /// | `59..=64` / `65..=71` | `Exp` / `Abs` |
+    /// | `72..=78` / `79..=83` / `84` | `Sin` / `Cos` / `Tan` |
+    ///
+    /// 随机源在原版是 `rand` 的线程 RNG（不可复现），这里注入：`rand_u32` 给整数、
+    /// `rand_normal(mean, std_dev)` 给正态分布样本。
+    pub fn create_random_region<U, N>(flag: bool, mut rand_u32: U, mut rand_normal: N) -> Vec<Token>
+    where
+        U: FnMut() -> u32,
+        N: FnMut(f64, f64) -> f64,
+    {
+        let len = rand_normal(10.0, 5.0) as i32;
+        let mut out = Vec::new();
+        if len < 1 {
+            return out;
+        }
+        for _ in 0..len {
+            let r = rand_u32() % 85;
+            let tok = match r {
+                0..=10 => Token::constant(rand_normal(0.0, ADJUST_CONST_RANGE)),
+                11..=16 => Token::op(Function::VarX),
+                17..=20 => Token::op(if flag { Function::VarY } else { Function::VarX }),
+                21..=30 => Token::op(Function::Add),
+                31..=35 => Token::op(Function::Sub),
+                36..=46 => Token::op(Function::Mul),
+                47..=53 => Token::op(Function::Divide),
+                54..=55 => Token::op(Function::Pow),
+                56 => Token::op(Function::Sqrt),
+                57 => Token::op(Function::Log),
+                58 => Token::op(Function::Ln),
+                59..=64 => Token::op(Function::Exp),
+                65..=71 => Token::op(Function::Abs),
+                72..=78 => Token::op(Function::Sin),
+                79..=83 => Token::op(Function::Cos),
+                _ => Token::op(Function::Tan),
+            };
+            out.push(tok);
+        }
+        out
+    }
+
+    /// `FunctionRandomizer::mutate_fine_tune`（Linux **`0x4ee720`** / arm64 `0x4478bc`，704 B 量级）
+    ///
+    /// 微调：在**叶子 token**（`VarX` / `VarY` / `Const`）里随机挑一个下手（**观测**）。
+    ///
+    /// * 没有叶子 ⇒ 原样返回；
+    /// * 挑中 `Const`：`rand_u32` 符号位为 0（50 %）⇒ `v × (1 + Normal(0, 1))`（缩放），
+    ///   否则换成 `Normal(0, 10.2)` 的新常量；
+    /// * 挑中变量：先在该位置**前插**一个 `Const(Normal(0, 10.2))`，再在**更前面**插一个二元算子
+    ///   （前缀式 ⇒ 得到 `op const var`）。算子选择：符号位为 0 ⇒ `Add`；否则再抽一次，
+    ///   符号位为 0 ⇒ `Divide`，否则 `Mul`。
+    ///
+    /// 随机源注入（原版是线程 RNG）：`rand_usize` 选叶子，`rand_u32` 判符号位，`rand_normal` 取正态样本。
+    pub fn mutate_fine_tune<U, S, N>(
+        tokens: &mut Vec<Token>,
+        mut rand_u32: U,
+        mut rand_usize: S,
+        mut rand_normal: N,
+    ) -> Vec<Token>
+    where
+        U: FnMut() -> u32,
+        S: FnMut() -> usize,
+        N: FnMut(f64, f64) -> f64,
+    {
+        let is_leaf =
+            |t: &Token| matches!(t.tag, Function::VarX | Function::VarY | Function::Const);
+        let count = tokens.iter().filter(|t| is_leaf(t)).count();
+        if count == 0 {
+            return tokens.clone();
+        }
+        let k = rand_usize() % count;
+        let idx = tokens
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| is_leaf(t))
+            .nth(k)
+            .map(|(i, _)| i)
+            .expect("k < count");
+        if tokens[idx].tag == Function::Const {
+            let v = tokens[idx].value;
+            if rand_u32() & 0x8000_0000 == 0 {
+                let n = rand_normal(0.0, 1.0);
+                tokens[idx] = Token::constant(v * (1.0 + n));
+            } else {
+                tokens[idx] = Token::constant(rand_normal(0.0, ADJUST_CONST_RANGE));
+            }
+        } else {
+            let c = rand_normal(0.0, ADJUST_CONST_RANGE);
+            tokens.insert(idx, Token::constant(c));
+            let op = if rand_u32() & 0x8000_0000 == 0 {
+                Function::Add
+            } else if rand_u32() & 0x8000_0000 == 0 {
+                Function::Divide
+            } else {
+                Function::Mul
+            };
+            tokens.insert(idx, Token::op(op));
+        }
+        tokens.clone()
+    }
+
+    /// `FunctionRandomizer::mutate_function`（Linux **`0x4ee3a0`** / arm64 `0x4475fc`，704 B）
+    ///
+    /// 子代变异的总入口（**观测**）：
+    ///
+    /// 1. 抽一个 `u32`，**符号位为 1（50 %）** ⇒ 走 [`Self::mutate_fine_tune`] 直接返回；
+    /// 2. 否则「换一段」：`tokens.len() < 20` 时先 [`Self::create_random_region`] 生成替换段，
+    ///    否则替换段为空（= 纯删除）；
+    ///    * `tokens` 为空 ⇒ 整个换成替换段；
+    ///    * 否则 `start = rand % len`、`end = start + rand % (len - start)`，
+    ///      `splice(start..end, 替换段)`（`end` 取不到 `len`，所以右端至少留一个）；
+    /// 3. 最后交给 [`Self::adjust_tokens`] 补全缺的操作数并返回。
+    ///
+    /// 随机源注入；`rand_u64` / `rand_f64` 只给 `adjust_tokens` 用。
+    pub fn mutate_function<U, S, N, F, G>(
+        tokens: &mut Vec<Token>,
+        flag: bool,
+        mut rand_u32: U,
+        mut rand_usize: S,
+        rand_normal: N,
+        rand_u64: F,
+        rand_f64: G,
+    ) -> Vec<Token>
+    where
+        U: FnMut() -> u32,
+        S: FnMut() -> usize,
+        N: FnMut(f64, f64) -> f64,
+        F: FnMut() -> u64,
+        G: FnMut() -> f64,
+    {
+        if rand_u32() & 0x8000_0000 != 0 {
+            return Self::mutate_fine_tune(tokens, rand_u32, rand_usize, rand_normal);
+        }
+        let replacement = if tokens.len() < 20 {
+            Self::create_random_region(flag, rand_u32, rand_normal)
+        } else {
+            Vec::new()
+        };
+        if tokens.is_empty() {
+            *tokens = replacement;
+        } else {
+            let start = rand_usize() % tokens.len();
+            let end = start + rand_usize() % (tokens.len() - start);
+            tokens.splice(start..end, replacement);
+        }
+        Self::adjust_tokens(tokens, flag, rand_u64, rand_f64)
+    }
 }
 
 pub(crate) use m_hypot as hypot;
@@ -1628,5 +1790,234 @@ mod simplify_tests {
         assert_eq!(i, 4);
         assert_eq!(got.iter().map(|t| t.tag).collect::<Vec<_>>(), vec![Add, Const]);
         assert_eq!(got[1].value.to_bits(), 3.0f64.to_bits());
+    }
+}
+
+#[cfg(test)]
+mod randomizer_region_tests {
+    //! `create_random_region` / `mutate_fine_tune` / `mutate_function` 的控制流（随机源注入）。
+    use super::*;
+
+    /// 把一串预置整数喂给 `rand_u32`。
+    fn u32s(v: Vec<u32>) -> impl FnMut() -> u32 {
+        let mut it = v.into_iter();
+        move || it.next().expect("rand_u32 用尽")
+    }
+    fn usizes(v: Vec<usize>) -> impl FnMut() -> usize {
+        let mut it = v.into_iter();
+        move || it.next().expect("rand_usize 用尽")
+    }
+    /// 预置正态样本序列，并记录每次被问的 `(mean, std)`。
+    fn normals(v: Vec<f64>) -> impl FnMut(f64, f64) -> f64 {
+        let mut it = v.into_iter();
+        move |_, _| it.next().expect("rand_normal 用尽")
+    }
+
+    #[test]
+    fn region_length_comes_from_normal_10_5_and_truncates() {
+        let mut asked = Vec::new();
+        let toks = FunctionRandomizer::create_random_region(false, u32s(vec![11, 11]), |m, s| {
+            asked.push((m, s));
+            2.9
+        });
+        assert_eq!(asked, vec![(10.0, 5.0)]);
+        assert_eq!(toks.len(), 2, "2.9 as i32 = 2");
+        // 非正长度 ⇒ 空
+        assert!(FunctionRandomizer::create_random_region(false, u32s(vec![]), |_, _| 0.9).is_empty());
+        assert!(FunctionRandomizer::create_random_region(false, u32s(vec![]), |_, _| -3.0).is_empty());
+    }
+
+    #[test]
+    fn region_buckets_cover_all_85_values() {
+        use Function::*;
+        let cases: [(u32, Function); 16] = [
+            (0, Const),
+            (11, VarX),
+            (17, VarX),
+            (21, Add),
+            (31, Sub),
+            (36, Mul),
+            (47, Divide),
+            (54, Pow),
+            (56, Sqrt),
+            (57, Log),
+            (58, Ln),
+            (59, Exp),
+            (65, Abs),
+            (72, Sin),
+            (79, Cos),
+            (84, Tan),
+        ];
+        for (r, want) in cases {
+            // 各档边界两端 + `% 85` 回绕
+            let toks = FunctionRandomizer::create_random_region(false, u32s(vec![r + 85]), |m, _| {
+                if m == 10.0 { 1.0 } else { 7.5 }
+            });
+            assert_eq!(toks.len(), 1);
+            assert_eq!(toks[0].tag, want, "r={r}");
+            if want == Const {
+                assert_eq!(toks[0].value, 7.5);
+            }
+        }
+        // 档位边界：每一档的最后一个值
+        let edge: [(u32, Function); 8] = [
+            (10, Const),
+            (16, VarX),
+            (30, Add),
+            (35, Sub),
+            (46, Mul),
+            (53, Divide),
+            (55, Pow),
+            (83, Cos),
+        ];
+        for (r, want) in edge {
+            let toks = FunctionRandomizer::create_random_region(false, u32s(vec![r]), |_, _| 1.0);
+            assert_eq!(toks[0].tag, want, "r={r}");
+        }
+        // 17..=20 档由 flag 决定
+        let y = FunctionRandomizer::create_random_region(true, u32s(vec![20]), |_, _| 1.0);
+        assert_eq!(y[0].tag, Function::VarY);
+        let x = FunctionRandomizer::create_random_region(false, u32s(vec![20]), |_, _| 1.0);
+        assert_eq!(x[0].tag, Function::VarX);
+    }
+
+    #[test]
+    fn fine_tune_without_leaves_is_identity() {
+        let mut toks = vec![Token::op(Function::Add), Token::op(Function::Sin)];
+        let out = FunctionRandomizer::mutate_fine_tune(
+            &mut toks,
+            u32s(vec![]),
+            usizes(vec![]),
+            normals(vec![]),
+        );
+        assert_eq!(out, vec![Token::op(Function::Add), Token::op(Function::Sin)]);
+    }
+
+    #[test]
+    fn fine_tune_const_scales_or_replaces() {
+        // 叶子：[Const 2.0]；符号位 0 ⇒ 缩放 2 × (1 + 0.5) = 3
+        let mut a = vec![Token::constant(2.0)];
+        FunctionRandomizer::mutate_fine_tune(&mut a, u32s(vec![0]), usizes(vec![0]), normals(vec![0.5]));
+        assert_eq!(a, vec![Token::constant(3.0)]);
+        // 符号位 1 ⇒ 换成新的 Normal(0, 10.2) 样本
+        let mut b = vec![Token::constant(2.0)];
+        FunctionRandomizer::mutate_fine_tune(
+            &mut b,
+            u32s(vec![0x8000_0000]),
+            usizes(vec![0]),
+            normals(vec![-4.25]),
+        );
+        assert_eq!(b, vec![Token::constant(-4.25)]);
+    }
+
+    #[test]
+    fn fine_tune_picks_the_kth_leaf() {
+        // 叶子下标 0 / 2 / 3；`rand_usize % 3` = 2 ⇒ 第三个叶子（下标 3，Const）
+        let mut t = vec![
+            Token::op(Function::VarX),
+            Token::op(Function::Add),
+            Token::constant(1.0),
+            Token::constant(5.0),
+        ];
+        FunctionRandomizer::mutate_fine_tune(&mut t, u32s(vec![0]), usizes(vec![5]), normals(vec![1.0]));
+        assert_eq!(t[3], Token::constant(10.0), "5 × (1 + 1)");
+        assert_eq!(t[2], Token::constant(1.0));
+    }
+
+    #[test]
+    fn fine_tune_variable_inserts_op_then_const_before_it() {
+        let run = |signs: Vec<u32>| {
+            let mut t = vec![Token::op(Function::VarX)];
+            let out = FunctionRandomizer::mutate_fine_tune(
+                &mut t,
+                u32s(signs),
+                usizes(vec![0]),
+                normals(vec![3.5]),
+            );
+            out
+        };
+        // 第一次符号位 0 ⇒ Add
+        assert_eq!(
+            run(vec![0]),
+            vec![Token::op(Function::Add), Token::constant(3.5), Token::op(Function::VarX)]
+        );
+        // 第一次 1、第二次 0 ⇒ Divide
+        assert_eq!(run(vec![0x8000_0000, 0])[0], Token::op(Function::Divide));
+        // 两次都是 1 ⇒ Mul
+        assert_eq!(run(vec![0x8000_0000, 0x8000_0000])[0], Token::op(Function::Mul));
+    }
+
+    #[test]
+    fn mutate_function_sign_bit_set_delegates_to_fine_tune() {
+        let mut t = vec![Token::constant(2.0)];
+        // 1) 符号位 1 → fine_tune；2) fine_tune 里再抽符号位 0 ⇒ 缩放
+        let out = FunctionRandomizer::mutate_function(
+            &mut t,
+            false,
+            u32s(vec![0x8000_0000, 0]),
+            usizes(vec![0]),
+            normals(vec![1.0]),
+            || unreachable!("fine_tune 路径不碰 adjust_tokens"),
+            || unreachable!(),
+        );
+        assert_eq!(out, vec![Token::constant(4.0)]);
+    }
+
+    #[test]
+    fn mutate_function_splices_a_random_region_when_short() {
+        // [x, +, 1]（len 3 < 20）：start = 1 % 3 = 1，end = 1 + 0 % 2 = 1 ⇒ 在下标 1 处插入替换段
+        let mut t = vec![Token::op(Function::VarX), Token::op(Function::Add), Token::constant(1.0)];
+        let out = FunctionRandomizer::mutate_function(
+            &mut t,
+            false,
+            // 符号位 0；region 一个 token：r = 11 ⇒ VarX
+            u32s(vec![0, 11]),
+            usizes(vec![1, 0]),
+            normals(vec![1.0]), // 长度 1
+            || 0,
+            || 0.0,
+        );
+        // 插入 VarX 后：[x, x, +, 1]；Σ = -1-1+1-1 = -2 ⇒ 不补
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[1], Token::op(Function::VarX));
+    }
+
+    #[test]
+    fn mutate_function_long_input_just_deletes_a_slice() {
+        // len = 20 ⇒ 替换段为空：start = 2 % 20 = 2，end = 2 + 3 % 18 = 5 ⇒ 删 3 个
+        let mut t: Vec<Token> = (0..20).map(|_| Token::op(Function::VarX)).collect();
+        // 原 Σ = -20；删 3 个 VarX 后 Σ = -17 ⇒ `adjust_tokens` 不补
+        let out = FunctionRandomizer::mutate_function(
+            &mut t,
+            false,
+            u32s(vec![0]),
+            usizes(vec![2, 3]),
+            |_, _| unreachable!("len >= 20 时不生成新区域"),
+            || 0,
+            || 0.0,
+        );
+        assert_eq!(out.len(), 17);
+    }
+
+    #[test]
+    fn mutate_function_empty_input_becomes_the_region() {
+        let mut t: Vec<Token> = Vec::new();
+        let out = FunctionRandomizer::mutate_function(
+            &mut t,
+            false,
+            u32s(vec![0, 21]), // 符号位 0；region: Add
+            usizes(vec![]),
+            normals(vec![1.0]), // 长度 1
+            // 单个 Add：Σ = +1 ⇒ 补 2 个；两次 r%50 = 30 ⇒ VarX
+            {
+                let mut it = [30_u64, 30].into_iter();
+                move || it.next().unwrap()
+            },
+            || 0.0,
+        );
+        assert_eq!(
+            out,
+            vec![Token::op(Function::Add), Token::op(Function::VarX), Token::op(Function::VarX)]
+        );
     }
 }

@@ -23,12 +23,12 @@ python3 tools/function_coverage.py --stats
 | **A**（全量 `Location` 分母 527） | `351 / 527 = 66.6%` | 保守口径，分母包含标准库单态化与宏生成胶水（`na`） |
 | **B**（剔除 `na`，分母 426） | `351 / 426 = 82.4%` | 主要参考口径，分子分母同步剔除 `na:*` |
 | **B′**（仅剔强 `na`，分母 433） | `351 / 433 = 81.1%` | 区间下界，将 7 条 `na:other` 保留在分母中 |
-| **D_A**（分母 527 + 132 = 659） | `351 / 659 = 53.3%` | 计入通过符号表发现的分母外 132 个源码函数（194 条机器码，其中真实缺失 4 个） |
+| **D_A**（分母 527 + 132 = 659） | `351 / 659 = 53.3%` | 计入通过符号表发现的分母外 132 个源码函数（194 条机器码，真实缺失已清零：0 个） |
 | **D_B / D_B′** | `351 / 558 = 62.9%` / `351 / 565 = 62.1%` | 含分母外函数的去 `na` 口径 |
-| **`M1_strict` / `M1_1to1`** | `265 / 527 = 50.3%` / `281 / 527 = 53.3%` | 真名与 impl 类型均吻合 / 1:1 映射上限（32 个我方函数被多个原版函数共用） |
+| **`M1_strict` / `M1_1to1`** | `268 / 527 = 50.9%` / `282 / 527 = 53.5%` | 真名与 impl 类型均吻合 / 1:1 映射上限（31 个我方函数被多个原版函数共用） |
 
 - **缺口分档（分母 527）**：`F1 = 351`（有实现且有物证）、`F2 = 69`（有实现但未锚定）、`F3 = 107`（仅骨架或无独立函数体，含确证缺边界 12 条、无法判定 36 条、`na` 59 条）、`F4 = 0`；总 `na = 101`（gdext 胶水 74、std 单态化 18、Ghidra 拆分 2、other 7）。
-- **已知虚高待清账**：人工审计发现 `pin=addr` 的 53 条中有 12 条落点并非对应原版函数（`fixtures/impl_mismatch_fake.tsv`），清账后预计 A 降至 ~63.9%、B 降至 ~79.1%（详见 [CONFLICTS.md](CONFLICTS.md) C-14）。
+- **已知虚高待清账**：人工审计登记的 12 条 `pin=addr` 假抬（`fixtures/impl_mismatch_fake.tsv`）中，`0x476730`（`request_turn_mode_change`）与 `0x516970`（`request_add_bot`）已按反汇编真实落码并转为 `pin=name`，剩余 10 条待清理（详见 [CONFLICTS.md](CONFLICTS.md) C-14）。
 
 ### 2.2 模块级进度
 
@@ -40,8 +40,7 @@ COVERAGE_MATRIX_PYTHON=$PWD/.reference/venv/bin/python \
 python3 tools/coverage_matrix.py --check
 ```
 
-- 原版共有 **82 个模块**（以未 strip 的 Android 2.0.60 `.symtab` 为基准：66 个 `scope=graphwar` + 16 个 `scope=other`），**已实现 80 / 82**。
-- 尚未实现的 2 个模块为 `graphwar_id_maker` 与 `time_probe`（均在 Linux `.so` 中有 0 个 `Location` 归属函数）。
+- 原版共有 **82 个模块**（以未 strip 的 Android 2.0.60 `.symtab` 为基准：66 个 `scope=graphwar` + 16 个 `scope=other`），**已实现 82 / 82**（`graphwar_id_maker` 为 `逐位`，`time_probe` 为 `观测`，均在 Linux `.so` 中有 0 个 `Location` 归属函数）。
 - Linux `.so` 中带有 `panic::Location` 锚点的函数共 **527 个**，仅占 Ghidra 全部 **13,263** 个 `.text` 函数的 **4.0%**；其余 12,736 个函数无 `Location` 引用，无法靠 panic 字符串直接归属。
 
 ### 2.3 多维进度拆解
@@ -106,5 +105,5 @@ python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline
 ## 6. 交付侧剩余工作
 
 - **客户端控制器迁回 Rust**：当前 `client/src/screens/*.gd` 仍承载大量仿制流程代码，是源码级还原的首要任务。
-- **管理器槽位接线**：22 个 `GraphwarGameClient` 管理器槽位已完成 `19 wired / 2 layout / 1 assembled / 0 stub`，剩余 1 格为 `GraphwarGameStateManager`（缺 4/7 个事件处理器实现，见 [161-manager-gaps.md](161-manager-gaps.md)）。
+- **管理器槽位接线**：22 个 `GraphwarGameClient` 管理器槽位已完成 `20 wired / 2 layout / 0 assembled / 0 stub`（`#7 GraphwarGameStateManager` 已补全 7 个处理器入方向记录与 11 条交互断言并升至 `wired`，剩余窄缺口见 [161-manager-gaps.md](161-manager-gaps.md)）。
 - **无内置媒体资产**：构建可玩客户端仍需使用者本地提供正版 `Graphwar.pck` 提取资源。

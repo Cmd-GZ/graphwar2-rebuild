@@ -69,14 +69,11 @@
 use godot::classes::RefCounted;
 use godot::prelude::*;
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::_scaffold::root_wiring::{install_kernel_bus, kernel_bus};
 #[cfg(test)]
 use crate::_scaffold::root_wiring::{KernelBus, RootWiring};
-#[cfg(test)]
-use crate::events::Event;
 #[cfg(test)]
 use crate::graphwar_color_manager::GraphwarColor;
 #[cfg(test)]
@@ -565,6 +562,7 @@ impl GwNetEvents {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
 
     /// 装一条**新的**内核通道（每个测试一条，互不干扰）。
     fn fresh_bus() -> Rc<RefCell<KernelBus>> {

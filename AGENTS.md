@@ -69,57 +69,45 @@ HOME=$PWD/.agent-work/fakehome bash client/run.sh selftest
 - **冻结语料只读**：三轴基线基于 `.reference/replays/gw2-replays-snapshot/replays`（401 份回放 + `MANIFEST.tsv` + `SHA256SUMS`，共 403 条目，sha256 登记在 `fixtures/guardrails.json`）。严禁混入新回放，新样本须另放目录。
 - **worktree 与 `/tmp` 隔离**：每棵 worktree 必须使用独立的 `CARGO_TARGET_DIR`，共用会导致增量编译静默跳过或测试计数漂移。`/tmp` 为逐命令 tmpfs，跨命令临时文件请放入 `.agent-work/`（且勿在正式文档中引用 `.agent-work/` 路径）。
 
-## 5. 合并纪律（强制）
+## 5. 提交前检查（强制）
 
-### A. 合并前检查（在分支侧执行）
+修改代码或文档后，提交前必须在本机实跑以下校验：
 
-1. **运行机器检查**：
+1. **单元测试与 GDExtension 构建**：
    ```bash
-   python3 tools/merge_check.py --branch agent/<topic> --base master --no-report
+   export CARGO_HOME=$PWD/.reference/cargo-home
+   export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+
+   cargo test --offline
+   cargo test --offline --features gdext-bindings
    ```
-   检查大文件三档限制（代码/文档 ≤ 100 KB；`fixtures/` 文本真值表默认 ≤ 8 MB；二进制任何大小均拦截）、禁区文件与临时目录污染。
-2. **重跑三份派生台账**：若修改了 `src/`，必须在分支内重跑并提交以下三份生成物：
-   - `python3 tools/coverage_matrix.py`（更新 `docs/coverage-matrix.tsv`、`docs/149-coverage-matrix.md`）
-   - `python3 tools/function_coverage.py`（更新 `fixtures/function_coverage.tsv`）
-   - `.reference/venv/bin/python tools/global_triage.py --denom-outside`（更新 `fixtures/denom_outside.tsv`）
-3. **核对变更与复算数据**：检查 `git diff --name-only`，审阅核心代码改动与遗留项清单，亲自复跑报告中的关键数字，不得未经复算直接采信。
-4. **文档结构校验**：若修改了 `docs/06-verification.md` 或 `docs/16-client.md`，必须通过：
+2. **重跑三份派生台账**：若修改了 `src/`，必须重跑并同步提交以下生成物（需要 `capstone` 的脚本请用 `.reference/venv/bin/python`）：
+   ```bash
+   .reference/venv/bin/python tools/coverage_matrix.py
+   python3 tools/function_coverage.py
+   .reference/venv/bin/python tools/global_triage.py --denom-outside
+   ```
+   并校验：`coverage_matrix.py --check` 与 `global_triage.py --check-ledger`。
+3. **文档结构与引用校验**：若修改了文档或 `docs/guide/`，必须通过：
    ```bash
    python3 tools/docsec.py check docs/06-verification.md
    python3 tools/docsec.py check docs/16-client.md
    python3 tools/check_doc_refs.py
+   python3 fixtures/guide_debt_recount.py --check
    ```
-5. **保护 `docs/HANDOVER.md`**：合并后确认 `docs/HANDOVER.md` 未被其他分支的局部交接文档意外覆盖。
-
-### B. 合并后验证（在 master 侧执行）
-
-```bash
-export CARGO_HOME=$PWD/.reference/cargo-home
-export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-
-cargo test --offline
-cargo test --offline --features gdext-bindings
-python3 tools/coverage_matrix.py --check
-python3 tools/check_doc_refs.py
-# 三轴回放护栏必须分别运行、分别汇报轴名与命令
-R=.reference/replays/gw2-replays-snapshot/replays
-cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fire  --policy default --json .agent-work/f.jsonl
-cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json .agent-work/b.jsonl
-cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch
-```
-
-涉及客户端改动时，同步运行 `client/tools/*.gd` 全部检查脚本。
-
-### C. 禁止事项
-
-- 禁止仅凭 `cargo test` 通过即合并分支；
-- 禁止手工解冲突后不跑 `docsec.py` 直接提交；
-- 禁止只报数字不带驱动轴名、口径与可复跑命令；
-- 禁止未在本机复算即把他人或他机的数字直接写入文档。
+4. **三轴回放护栏**（修改对局/物理/结算逻辑时必须分别运行并分别汇报轴名与结果）：
+   ```bash
+   R=.reference/replays/gw2-replays-snapshot/replays
+   cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fire  --policy default --json .agent-work/f.jsonl
+   cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json .agent-work/b.jsonl
+   cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch
+   ```
+   涉及客户端改动时，同步运行 `client/tools/*.gd` 全部检查脚本。
+5. **汇报纪律**：禁止只凭 `cargo test` 通过即宣布完成；禁止只报数字不带驱动轴名、口径与可复跑命令；禁止未在本机复算即把数字直接写入文档。
 
 ## 6. Git 提交与推送规范
 
-- **分支**：主线分支为 `master`；子 agent 推送至 `agent/<topic>` 分支，不直接推送 `master`。
+- **分支**：可直接在 `master` 或特性分支工作，由协作者自行决定；提交前须通过 §5 校验。
 - **推送命令**（绕过本机 ssh 配置权限问题）：
   ```bash
   GIT_SSH_COMMAND="ssh -F /dev/null" git push origin master

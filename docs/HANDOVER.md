@@ -11,11 +11,9 @@
 1. **P1 — 清理假抬与搬迁客户端控制器**：
    - 先清理 `fixtures/impl_mismatch_fake.tsv` 中的 12 条 `pin=addr` 假抬条目，再按 `fixtures/impl_mismatch.tsv` 的 T1/T2/T4 顺序整理自由函数与类型名。
    - 持续将 `client/src/screens/*.gd` 中的流程控制器逻辑迁回对应的 Rust 原版模块，保持“状态机归 Rust、视图属性留原版 `.tscn`/`.gd`”的边界。
-2. **P2 — 补齐管理器与函数边界缺口**：
-   - `GraphwarGameStateManager` 是 22 个管理器中唯一停留在 `assembled` 的槽位（缺 `new_connection` / `connection_removed` / `function_points` / `chat_message` 四个处理器实现，见 [161-manager-gaps.md](161-manager-gaps.md)）。
+2. **P2 — 补齐剩余函数边界缺口**：
    - F3「缺函数边界」剩余 6 条真目标（`clear_state`、两条闭包、`start`、`calculate_paths`、`calculate_functions_old`）。
-   - 分母外真实缺失 4 条（`insert_button_in_vbox`、`mutate_function`、`create_random_region`、`update_entities`，台账见 `fixtures/denom_outside.tsv`）。
-   - 两个未实现模块：`graphwar_id_maker`、`time_probe`。
+   - 22 个管理器槽位已达 `20 wired / 2 layout / 0 assembled / 0 stub`；82 个原版模块已达 `82/82`；分母外真实缺失已清零（`0/132`）。剩余窄缺口为 `GraphwarGameStateManager` 的 2 处发布事件（`entity_removed` tag 44 与 `skin_graphics_info` tag 56）、`handle_tick` 第 ①③ 段，以及 `GraphwarFunctionManager` 的发方向事件流（`layout` 态）。
 3. **P3 — 解决跨平台与机制冲突**：按 [CONFLICTS.md](CONFLICTS.md) 逐项补齐 Linux/Windows 联合指令对拍（重点是 C-01 `game.rs` 时序、C-03 Normal AI 复杂度、C-04 `[self+0x11d]` 写点）。
 4. **P4 — 符号命名与手册证据补全**：179 个无真名可归属函数与 `docs/guide/` 剩余的推断/未知条目（需补真机样本或运行时观测，单纯重读反汇编收益极低）。
 
@@ -105,4 +103,4 @@ python3 tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/c
 6. **避免注释写裸地址导致假抬**：`function_coverage.py` 会抓取源码注释里的裸地址作为 `pin=addr` 锚点，记录证据时应写清函数名与夹具行号，并在改完后检查生成物 diff。
 7. **冻结语料只读**：`.reference/replays/gw2-replays-snapshot/replays`（401 份回放 + `MANIFEST.tsv` + `SHA256SUMS`）严禁混入新样本；新录制样本统一另放临时目录。
 8. **临时产物与 `/tmp`**：`.agent-work/` 为可丢弃临时工作区，文档中不得引用其中的路径作为长期证据；跨命令文件不要放在逐命令隔离的 `/tmp`。
-9. **合并流程**：分支合并前执行 `python3 tools/merge_check.py --branch agent/<topic> --base master --no-report`，合并优先使用 `tools/merge_agent.sh`，避免手工解决大文档冲突吞掉正文。
+9. **提交前校验**：修改 `src/` 后需同步重跑三份派生台账与文档引用校验，确保无悬空引用与未同步台账（详见 `AGENTS.md` §5）。

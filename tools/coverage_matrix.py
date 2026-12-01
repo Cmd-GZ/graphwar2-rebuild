@@ -667,7 +667,7 @@ def graphwar_prefixed():
 
     T112（2026-11-28）为什么从 62 变 66：
       +3 个**整模块缺行**的（`graphwar_ban_list` / `graphwar_version` / `graphwar_id_maker`，
-          前两个 T109 已落码、第三个未做）
+          三个均已落码）
       +1 个**scope 记错**的（`graphwar_texture_loader`：带 `graphwar_` 前缀，旧表记成 `other`）
     ⇒ 分母 78 = 62+16 修成 **82 = 66+16**；口径与正负对照见 `fixtures/module_denom_plan.txt`。
     """
@@ -835,12 +835,12 @@ mod("graphwar_ban_list.rs", "graphwar", ("src/graphwar_ban_list.rs",), "观测",
 mod("graphwar_version.rs", "graphwar", ("src/graphwar_version.rs",), "观测",
     "**Android 2.0.60 `.symtab`: 1 FUNC**（`graphwar_version_get_full_version` 0x3913e4）。返回**编译期常量** "
     "\"2.0.60\"（4 处立即数拼 6 字节 + sret 3 字）。Linux `.so` 里该模块的 Location 串 **0 次**（T109 落码，T112 补行）")
-mod("graphwar_id_maker.rs", "graphwar", (), "未做",
-    "**T112 新发现：整模块缺行，而且 `FUNC = 0`** —— Android `.symtab` 里只剩 **1 个 LOCAL OBJECT** "
-    "`graphwarrust::graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID`（4 字节 @ arm64 `0x8b4378`）。"
-    "`get_unique_id` 本体**被内联**（无独立 FUNC 边界），所以 T109 的「只看 FUNC」扫法数出 65 个模块时漏了它。"
-    "我方**没有** `src/graphwar_id_maker.rs` ⇒ 未做；缺的证据：`CURRENT_ID` 的初值/步进（读 .data 段）+ 调用点"
-    "（`get_unique_id` 被谁内联进去）。**这是本轮模块级完成度从 100 % 掉下来的 2 个之一，不许含糊**（docs/06-verification.md (6-157)）")
+mod("graphwar_id_maker.rs", "graphwar", ("src/graphwar_id_maker.rs",), "逐位",
+    "**Android `.symtab` 里 `FUNC = 0`，只剩 1 个 LOCAL OBJECT** "
+    "`graphwarrust::graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID`（4 字节 @ arm64 `0x8b4378`），"
+    "`get_unique_id` 本体被内联 ⇒ 只数 FUNC 会漏它。已落码：初值 `1`（arm64 `.data` 与 Linux `0x474b50` 的 `mov ebx,1`）、"
+    "取值 = `lock xadd`（先返回旧值再 +1，计数器槽 Linux `0x9c10c0`）⇒ `AtomicU32::new(1).fetch_add(1)`。"
+    "内存序在 x86 上无法区分（取 SeqCst）；调用者清单未解")
 
 # ---- 非 graphwar_ 前缀：同样是原版 src/ 里的文件，但只有 math_function 等少数是真游戏模块 ----
 mod("math_function.rs", "other", ("src/math_function.rs", "src/math_function/to_text.rs"), "逐位",
@@ -886,12 +886,11 @@ mod("graphwar_replay_reader.rs", "graphwar", ("src/graphwar_replay_reader.rs",),
     "2/2：文件归它（FileAccess::open + get_buffer + GzDecoder + StrSearcher 逐行 -> Vec<EventInfo>，被调者里**零时间函数**）；时钟归 replay_player（tick += dt*60*speed）（docs/09 §12）")
 mod("graphwar_stream_buffer.rs", "graphwar", ("src/graphwar_stream_buffer.rs",), "观测",
     "2/2：**不是 TCP 拆包队列**——内部无字节队列，靠 TcpStream::peek 前瞻：写侧 u16 大端(len)+两段 write_all（限 0xffff）；读侧 peek 2 -> 校验 <=0x1000 -> peek(len+2) 不足即 Ok(None) **一个字节都不消费** -> read_exact 整帧取走。顺带结掉 docs/09 §11.7#4：0x…4a 是「整帧未到」，不是 EOF（docs/09 §12）")
-mod("time_probe.rs", "other", (), "未做",
-    "**T112 新发现：整模块缺行，`FUNC = 0` 且 `OBJECT = 0`** —— 该模块在 Android 2.0.60 里只剩一条泛型实例化"
-    "`core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>`（即 `TimeProbe` 是会被 drop 的值类型）。"
-    "`docs/02` §18.3 在 2024-07-30 版上记的同样是「0 函数 / 0 方法，只在 impl / 泛型实参里露面」⇒ 两版一致。"
-    "我方没有 `src/time_probe.rs` ⇒ 未做；缺的证据：`TimeProbe` 的字段与用途（既无 Location、也无自有符号，"
-    "静态侧只能拿到类型名）。判为**模块存在、但要还原的内容未知**（docs/06-verification.md (6-157)）")
+mod("time_probe.rs", "other", ("src/time_probe.rs",), "观测",
+    "**`FUNC = 0` 且 `OBJECT = 0`**，静态侧只剩泛型实例化 `core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>`"
+    "（arm64 `0x3eabcc`，208 B）。已落码：字段 `+0x00 name: String` / `+0x18 start_time: Instant` / `+0x28 always_print: bool`；"
+    "`Drop` = `dt = elapsed().as_secs_f64()`，`always_print || dt > 0.005` 时 `println!(\"{}: dt:{}\", name, dt)`"
+    "（阈值 `.rodata 0x179fa0` 逐位；格式串 `.rodata 0x1918de`）。构造点内联、`always_print` 的调用点未解")
 mod("weak_caller.rs", "other", ("src/weak_caller.rs",), "观测",
     "40 个符号定位：x86 目标 39/39 个单态化（23 个 call + 16 个 call_0，两块各自无空洞）+ 第 40 个 "
     "0x3d4fa0 查明是内联了 call 的 GraphwarGameRecorder 方法。结构 = Weak<RefCell<T>>，一个类型参数、8 字节、"
@@ -1070,8 +1069,9 @@ AUDIT_COLUMNS = ["module", "android", "matrix", "src_top", "verdict",
                  "android_j1", "loc_lit", "orig_funcs", "sym_funcs", "note"]
 
 # T112 本轮**改了矩阵**的模块（判定列要能说清"这条是这轮新补的"）
-T112_ADDED_IMPLEMENTED = {"graphwar_ban_list.rs", "graphwar_version.rs"}
-T112_ADDED_MISSING = {"graphwar_id_maker.rs", "time_probe.rs"}
+T112_ADDED_IMPLEMENTED = {"graphwar_ban_list.rs", "graphwar_version.rs",
+                          "graphwar_id_maker.rs", "time_probe.rs"}
+T112_ADDED_MISSING = set()
 T112_SCOPE_FIXED = {"graphwar_texture_loader.rs"}
 
 # 负对照：这些**不许**出现在模块集合里（crate 名 / 类型名 / 静态项名 / 外部 crate / 闭包）
@@ -1381,21 +1381,19 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
         A("|---|---|---|")
         A("| `graphwar_ban_list.rs` | **补行**：已实现（T109 落码，观测） | Android `.symtab` FUNC=2 |")
         A("| `graphwar_version.rs` | **补行**：已实现（T109 落码，观测） | Android `.symtab` FUNC=1 |")
-        A("| `graphwar_id_maker.rs` | **补行**：**未实现**（我方无文件） | Android 只剩 1 个 "
+        A("| `graphwar_id_maker.rs` | **补行**：已实现（逐位） | Android 只剩 1 个 "
           "`LOCAL OBJECT`（`get_unique_id::CURRENT_ID`），`get_unique_id` 已被内联 ⇒ "
-          "只数 FUNC 会漏（T109 数出 65 而非 66 就是这里） |")
-        A("| `time_probe.rs` | **补行**：**未实现**（0 函数 / 0 方法） | Android 只剩 "
-          "`core::ptr::drop_in_place<…TimeProbe>`；2024 版记录相同 |")
+          "只数 FUNC 会漏它 |")
+        A("| `time_probe.rs` | **补行**：已实现（观测） | Android 只剩 "
+          "`core::ptr::drop_in_place<…TimeProbe>`，字段与 Drop 逻辑从这条 drop glue 读出 |")
         A("| `graphwar_texture_loader.rs` | **改 scope**：`other` → `graphwar`（分类错，不是新模块） "
           "| 名字带 `graphwar_` 前缀 |")
         A("")
-        A("⚠️ **诚实读法**：分母变大让**模块级完成度从 100 %% 掉到 %d/%d = %s** ——"
-          " 但新增的 4 个里 **2 个是早就做完的**（`ban_list` / `version`，只是不在分母里，"
-          "等于旧读数里白送了两个模块），**真正没做的是 %d 个**（`graphwar_id_maker` / `time_probe`）。"
-          "别读成「突然多出 4 个模块的活」——真正要动手的只有这 2 个。\n"
+        A("读法：只按 FUNC 数模块会漏掉这两个「FUNC = 0」的模块（分母 78 → 82）；"
+          "补行后**模块级完成度 %d/%d = %s**，未实现模块 %d 个。\n"
           % (grand["done_modules"], grand["modules"],
-             fmt_pct(grand["done_modules"], grand["modules"]), su["n_matrix"] and
-             (su["n_matrix"] - grand["done_modules"])))
+             fmt_pct(grand["done_modules"], grand["modules"]),
+             su["n_matrix"] - grand["done_modules"]))
         A("`sym_funcs` 列合计 **%d**（Android 符号表 FUNC）—— 这是**另一条轴**，"
           "**不并入** 527（Location 可归属），两者不可混报。\n"
           % (grand.get("sym_funcs") or 0))

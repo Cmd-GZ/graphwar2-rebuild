@@ -1599,7 +1599,6 @@ mod tests {
         use super::{register_fresh_online_match_modules, register_fresh_online_turn_manager};
         use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
         use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
-        use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
         use crate::graphwar_player_manager::GraphwarPlayerManager;
         use crate::graphwar_tick_handler::GraphwarTickHandler;
         use crate::_scaffold::root_wiring::{PlanePosManagerSlot, TickHandlerSlot};
