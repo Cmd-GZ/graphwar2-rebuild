@@ -52,6 +52,7 @@ use crate::graphwar_turn_manager::{SkipReason, Team};
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc;
 use std::time::Instant;
 
 /// 服务端可调项。
@@ -937,5 +938,257 @@ impl ServerPortSlot {
             // 断开/失败两条臂都只打日志，返回 (false, 端口)
             Err(_) => (false, self.port),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. 服务端启动（F3 复原：`GraphwarGameServer::start`）
+//
+// 原版：x86 `0x44f990` / arm64 `0x483090`（1,252 B）。
+// 档位：**观测**（符号名 + `.symtab` 地址 + `st_size`；线程名字面量与 panic 文案在
+// `.rodata` 里逐字节核对）。三通道的**元素类型**只到"两条双向 + 一条端口结果"这一层，
+// 线上载荷的精确 Rust 类型**未知**（见 [`RxTxData`] 的注释）。
+// ---------------------------------------------------------------------------
+
+/// 没有房间号（自动分配端口）时，服务端线程的名字。
+///
+/// 档位：**观测**（arm64 `.rodata 0x1a013f` = `"room-auto"`，长度 9）。
+pub const AUTO_THREAD_NAME: &str = "room-auto";
+
+/// 有房间号时，服务端线程名的前缀。
+///
+/// 档位：**观测**（arm64 `.rodata 0x18f34e` = `"room-"`；完整名 = 前缀 + 十进制 id）。
+pub const THREAD_NAME_PREFIX: &str = "room-";
+
+/// `Builder::spawn` 失败时 `.expect(...)` 的 panic 文案（34 字节）。
+///
+/// 档位：**观测**（arm64 `.rodata 0x1a0148` / x86 `0x1c0ebf`，长度立即数 34）。
+pub const SPAWN_FAILED_MSG: &str = "Failed to spawn game server thread";
+
+/// 服务端线程与外部之间两条定向通道的**载荷**。
+///
+/// 原版把游戏服务端放在独立线程里，用两条 `std::sync::mpmc` 通道做双向收发
+/// （**观测**：`start` 建 3 条通道；本文件 [`ServerPortSlot`] 一侧的端口通道在
+/// arm64 `0x482a98` 被 `mpmc::Receiver::recv` 消费）。
+///
+/// # 未观测到的细节（如实登记）
+///
+/// * 通道元素在二进制里**没有类型名**，只能确认是"一个可搬移的载荷"⇒ 本枚举的
+///   [`RxTxData::Text`] / [`RxTxData::Bytes`] 两个变体是 **推断**，不是原版结论；
+/// * 哪条通道承载请求、哪条承载应答由**方向**决定（两条通道各自单向），不是由变体决定
+///   （**推断**：原版两条对称通道的最自然用法）；
+/// * 原版是否有更多变体 / 是否为 `enum` 本身 **未知**。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RxTxData {
+    /// 文本帧（JSON / 控制台文本）。档位：**推断**（载荷类型未从二进制读出）。
+    Text(String),
+    /// 原始字节帧（线上二进制报文）。档位：**推断**（同上）。
+    Bytes(Vec<u8>),
+}
+
+/// 服务端线程侧的**双向端点**：一条出站发送端 + 一条入站接收端。
+///
+/// 这两端来自 `start` 里创建的两条**不同** `mpsc` 通道（**观测**：原版建 3 条通道，
+/// 其中两条用于双向收发）；外部的互补两端由 [`GraphwarGameServer`] 持有。
+pub struct RxTxEndpoints {
+    /// 服务端线程 → 外部（写进"出站"通道）。
+    pub outbound: mpsc::Sender<RxTxData>,
+    /// 外部 → 服务端线程（从"入站"通道读）。
+    pub inbound: mpsc::Receiver<RxTxData>,
+}
+
+/// 原版 `GraphwarGameServer` 的**启动/线程部分**。
+///
+/// 本结构只承载 [`GraphwarGameServer::start`] 会建立的状态：线程名、外部侧的两条
+/// 双向通道端点、以及后台线程的 `JoinHandle`。原版对象还有端口缓存与配置字段，
+/// 分别由本文件的 [`ServerPortSlot`] / [`Config`] 建模（**观测** + **我方拆分**）。
+///
+/// 生命周期：`start` 返回后线程已在跑；调用 [`Self::join`] 等它结束。
+pub struct GraphwarGameServer {
+    /// 实际使用的线程名：`"room-auto"` 或 `"room-{id}"`（**观测**，见 [`Self::thread_name`]）。
+    pub thread_name: String,
+    /// 外部 → 服务端线程的发送端（与 [`RxTxEndpoints::inbound`] 同一条通道）。
+    pub to_server: mpsc::Sender<RxTxData>,
+    /// 服务端线程 → 外部的接收端（与 [`RxTxEndpoints::outbound`] 同一条通道）。
+    pub from_server: mpsc::Receiver<RxTxData>,
+    /// 后台线程句柄；[`Self::join`] 取走后为 `None`。
+    pub thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl GraphwarGameServer {
+    /// 由房间号（= 监听端口标识）算线程名。
+    ///
+    /// * `Some(id)` ⇒ `format!("room-{}", id)`（前缀 `.rodata 0x18f34e`，**观测**）；
+    /// * `None` ⇒ `"room-auto"`（`.rodata 0x1a013f`，长度 9，**观测**）。
+    pub fn thread_name(room_id: Option<u16>) -> String {
+        match room_id {
+            Some(id) => format!("{THREAD_NAME_PREFIX}{id}"),
+            None => AUTO_THREAD_NAME.to_owned(),
+        }
+    }
+
+    /// `GraphwarGameServer::start` —— **x86 `0x44f990` / arm64 `0x483090`**（1,252 B）。
+    ///
+    /// 档位：**观测**（以下每条都指到指令/字面量）：
+    ///
+    /// 1. **先建 3 条通道**：
+    ///    * 两条 [`RxTxData`] 通道，一条"外部 → 服务端线程"、一条"服务端线程 → 外部"
+    ///      （`std::sync::mpsc` 单生产者/单消费者与 arm64 侧 `mpmc` 的用法等价；换类型是
+    ///      **推断**，理由同 [`ServerPortSlot`] 的注释）；
+    ///    * 一条 `Result<u16, String>` 通道：服务端线程报告**实际绑定端口**，或启动错误。
+    /// 2. **线程名**：`Builder::new().name(Self::thread_name(room_id))`
+    ///    （`Some(id)` ⇒ `room-{id}`，`None` ⇒ `room-auto`；**观测**）。
+    /// 3. **`Builder::spawn(...)` 失败** ⇒ `.expect(SPAWN_FAILED_MSG)`，
+    ///    即 panic 文案 `"Failed to spawn game server thread"`（**观测**）。
+    ///
+    /// `runner` 在后台线程里拿到服务端侧的双向端点与端口上报发送端；外部拿返回的
+    /// `Receiver<Result<u16, String>>` 等端口，拿返回的 [`GraphwarGameServer`] 收发数据。
+    ///
+    /// # 与原版的差异
+    ///
+    /// * 原版 `start` 是 `&mut self` 方法（由 `graphwar_backend::start_server` 在栈上
+    ///   `new` 后调用，**观测**：arm64 `0x406c90 mov x0,sp / bl 0x483090`）；本仓尚无
+    ///   对应的 `GraphwarGameServer::new` 装配，故按 F3 验收接口落成**关联函数**并返回新对象。
+    /// * 原版 1,252 B 里还包含配置字段搬运/错误日志等收尾；本函数只落**已观测到的**
+    ///   通道、线程名、spawn 失败文案三件事，其余细节**未知**。
+    pub fn start<F>(
+        room_id: Option<u16>,
+        runner: F,
+    ) -> (Self, mpsc::Receiver<Result<u16, String>>)
+    where
+        F: FnOnce(RxTxEndpoints, mpsc::Sender<Result<u16, String>>) + Send + 'static,
+    {
+        // ① 两条定向的 RxTxData 通道（外部 → 线程、线程 → 外部）。
+        let (to_server_tx, to_server_rx) = mpsc::channel::<RxTxData>();
+        let (from_server_tx, from_server_rx) = mpsc::channel::<RxTxData>();
+        // ② 一条端口/启动结果通道。
+        let (port_tx, port_rx) = mpsc::channel::<Result<u16, String>>();
+
+        // ③ 命名线程；spawn 失败按原版文案 panic。
+        let thread_name = Self::thread_name(room_id);
+        let builder_name = thread_name.clone();
+        let thread = std::thread::Builder::new()
+            .name(builder_name)
+            .spawn(move || {
+                runner(
+                    RxTxEndpoints {
+                        outbound: from_server_tx,
+                        inbound: to_server_rx,
+                    },
+                    port_tx,
+                );
+            })
+            .expect(SPAWN_FAILED_MSG);
+
+        (
+            Self {
+                thread_name,
+                to_server: to_server_tx,
+                from_server: from_server_rx,
+                thread: Some(thread),
+            },
+            port_rx,
+        )
+    }
+
+    /// 等后台服务端线程结束（原版对象析构时同样会 join/drop 线程，**推断**）。
+    ///
+    /// 已经 join 过 ⇒ 直接返回 `Ok(())`（幂等）。
+    pub fn join(&mut self) -> std::thread::Result<()> {
+        match self.thread.take() {
+            Some(handle) => handle.join(),
+            None => Ok(()),
+        }
+    }
+
+    /// 后台线程句柄还在（尚未 join）⇒ `true`。
+    pub fn is_running(&self) -> bool {
+        self.thread.is_some()
+    }
+}
+
+#[cfg(test)]
+mod f3_start_tests {
+    use super::*;
+
+    /// 线程名与 `.rodata` 字面量：`Some(id)` ⇒ `room-{id}`；`None` ⇒ `room-auto`。
+    #[test]
+    fn thread_name_matches_the_rodata_literals() {
+        assert_eq!(GraphwarGameServer::thread_name(None), "room-auto");
+        assert_eq!(GraphwarGameServer::thread_name(Some(7)), "room-7");
+        assert_eq!(GraphwarGameServer::thread_name(Some(0)), "room-0");
+        // 长度自校验：9 / 34（见两个常量的文档）。
+        assert_eq!(AUTO_THREAD_NAME.len(), 9);
+        assert_eq!(THREAD_NAME_PREFIX, "room-");
+        assert_eq!(SPAWN_FAILED_MSG.len(), 34);
+    }
+
+    /// `start` 真的拉起命名线程，三条通道全部接通：端口结果、双向收发、正常 join。
+    #[test]
+    fn start_spawns_a_named_thread_and_wires_three_channels() {
+        let (mut server, port_rx) = GraphwarGameServer::start(Some(7), |endpoints, port_tx| {
+            assert_eq!(std::thread::current().name(), Some("room-7"));
+            // 外部 → 服务端线程
+            let inbound = endpoints.inbound.recv().expect("外部 → 服务端消息");
+            assert_eq!(inbound, RxTxData::Text("ping".into()));
+            // 服务端线程 → 外部
+            endpoints
+                .outbound
+                .send(RxTxData::Text("pong".into()))
+                .expect("服务端 → 外部消息");
+            // 端口结果
+            port_tx.send(Ok(40404)).expect("端口上报");
+        });
+
+        assert_eq!(server.thread_name, "room-7");
+        server
+            .to_server
+            .send(RxTxData::Text("ping".into()))
+            .expect("外部发送");
+        assert_eq!(port_rx.recv().expect("端口结果"), Ok(40404));
+        assert_eq!(
+            server.from_server.recv().expect("服务端应答"),
+            RxTxData::Text("pong".into())
+        );
+        assert!(server.is_running());
+        server.join().expect("服务端线程正常退出");
+        assert!(!server.is_running());
+        // 幂等。
+        server.join().expect("重复 join 不 panic");
+    }
+
+    /// `room_id = None` ⇒ 线程名就是 `room-auto`，字节帧也能原样过通道。
+    #[test]
+    fn start_with_none_names_the_thread_room_auto() {
+        let (mut server, port_rx) = GraphwarGameServer::start(None, |endpoints, port_tx| {
+            assert_eq!(std::thread::current().name(), Some(AUTO_THREAD_NAME));
+            endpoints
+                .outbound
+                .send(RxTxData::Bytes(vec![1, 2, 3]))
+                .expect("字节帧");
+            port_tx.send(Ok(0)).expect("端口上报");
+        });
+
+        assert_eq!(
+            server.from_server.recv().expect("字节帧"),
+            RxTxData::Bytes(vec![1, 2, 3])
+        );
+        assert_eq!(port_rx.recv().expect("端口结果"), Ok(0));
+        server.join().expect("join");
+    }
+
+    /// 启动错误也走同一条结果通道（`Err(String)` 原样到达外部）。
+    #[test]
+    fn start_forwards_the_bind_error_over_the_port_channel() {
+        let (mut server, port_rx) = GraphwarGameServer::start(Some(9), |_endpoints, port_tx| {
+            port_tx
+                .send(Err("Server failed to bind: address in use".into()))
+                .expect("错误上报");
+        });
+        assert_eq!(
+            port_rx.recv().expect("结果"),
+            Err("Server failed to bind: address in use".into())
+        );
+        server.join().expect("join");
     }
 }

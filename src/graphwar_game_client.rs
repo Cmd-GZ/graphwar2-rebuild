@@ -192,6 +192,7 @@
 //! | 屏名表 / 命令总线的 12 条键 | **不在本模块**：那些在 `graphwar_root_node.rs`（`docs/16` §15.6/§15.10）。本模块只拿到总线**兜底转发**的两条键（§2）与 `add_bot_N` 六条（§4） |
 
 use crate::events::Event;
+use crate::graphwar_backend::GraphwarBackend;
 
 // ---------------------------------------------------------------------------
 // 1. 函数清单（36 条可归属函数）
@@ -375,24 +376,31 @@ pub enum CommandAction {
     Ignored,
 }
 
-/// `0x514a10` 的纯逻辑等价：`(name) -> 动作`。
-///
-/// 判据全部是**指令立即数**（见模块文档 §2）：
-///
-/// * `name == "start_game"`（len 10）→ [`CommandAction::Queue`]`(Event::GameStartRequest)`；
-///   二进制里写进去的 tag 是 `0x800000000000001f`，低位 `0x1f` = 31 =
-///   `GameStartRequest`（`docs/07` §7.2 第 31 行）。
-/// * `name == "fire"`（len 4）→ [`CommandAction::FireRequest`]。
-/// * 其它一律 [`CommandAction::Ignored`]。
-///
-/// ⚠️ 二进制是**先比长度再比字节**，本函数用 `&str` 比较得到同一张真值表；
-/// 测试同时钉住长度与字节两个层面。
-pub fn on_command(name: &str) -> CommandAction {
-    match name.len() {
-        10 if name == CMD_START_GAME => CommandAction::Queue(Event::GameStartRequest),
-        4 if name == CMD_FIRE => CommandAction::FireRequest,
-        _ => CommandAction::Ignored,
+impl GraphwarBackend {
+    /// `0x514a10` 的纯逻辑等价：`(name) -> 动作`。
+    ///
+    /// 判据全部是**指令立即数**（见模块文档 §2）：
+    ///
+    /// * `name == "start_game"`（len 10）→ [`CommandAction::Queue`]`(Event::GameStartRequest)`；
+    ///   二进制里写进去的 tag 是 `0x800000000000001f`，低位 `0x1f` = 31 =
+    ///   `GameStartRequest`（`docs/07` §7.2 第 31 行）。
+    /// * `name == "fire"`（len 4）→ [`CommandAction::FireRequest`]。
+    /// * 其它一律 [`CommandAction::Ignored`]。
+    ///
+    /// ⚠️ 二进制是**先比长度再比字节**，本函数用 `&str` 比较得到同一张真值表；
+    /// 测试同时钉住长度与字节两个层面。
+    pub fn button_pressed(name: &str) -> CommandAction {
+        match name.len() {
+            10 if name == CMD_START_GAME => CommandAction::Queue(Event::GameStartRequest),
+            4 if name == CMD_FIRE => CommandAction::FireRequest,
+            _ => CommandAction::Ignored,
+        }
     }
+}
+
+/// 命令入口的兼容封装。
+pub fn on_command(name: &str) -> CommandAction {
+    GraphwarBackend::button_pressed(name)
 }
 
 // ---------------------------------------------------------------------------
@@ -1731,48 +1739,65 @@ pub trait BackendStartSteps {
     fn request_game_name(&mut self, game_name: &str);
 }
 
-/// `0x515590` —— `GraphwarBackend::start_client_to_local_server`（真名 `hyb:高置信`）
-/// （FDE `0x515590..0x5159a0`，0x410）。
-///
-/// 调用者：`0x3b2b84` / `0x3b363a`（root_node 命令总线，JoinLevelPopUp 路径先收串再进来）。
-/// 返回 `false` = 被 `0x51559c`/`0x5155ad` 那道前置条件挡住（**推断**：两道守卫的语义未证）。
-/// 档位：**观测**（步骤顺序与每一跳的地址）。
+impl GraphwarBackend {
+    /// `0x515590` —— `GraphwarBackend::start_client_to_local_server`（真名 `hyb:高置信`）
+    /// （FDE 长度 0x410）。
+    ///
+    /// 调用者：`0x3b2b84` / `0x3b363a`（root_node 命令总线，JoinLevelPopUp 路径先收串再进来）。
+    /// 返回 `false` = 被 `0x51559c`/`0x5155ad` 那道前置条件挡住（**推断**：两道守卫的语义未证）。
+    /// 档位：**观测**（步骤顺序与每一跳的地址）。
+    pub fn start_client_to_local_server<S>(steps: &mut S, game_name: &str) -> bool
+    where
+        S: BackendStartSteps + ?Sized,
+    {
+        if !steps.start_precondition() {
+            // 0x5155b4 je 0x5157f3
+            return false;
+        }
+        steps.assemble_event_wiring(); // 0x51560b → 0x517690
+        steps.reset_event_handler(); // 0x51564c → 0x3d5260
+        steps.create_game_recorder(); // 0x515658 → 0x469c70
+        steps.connect(); // 0x515666 → 0x518320
+        steps.install_assembled(); // 0x5156be → self+0x1e0
+        steps.resubscribe_to_events(); // 0x5156eb → graphwar_backend 的 resubscribe_to_events
+        steps.request_game_name(game_name); // 0x5157d3 → tag 22
+        true
+    }
+
+    /// `0x5159a0` —— `GraphwarBackend::start_client_to_remote_server`（`hyb:高置信` 真名）
+    /// （FDE `0x5159a0..0x515b30`，0x190）。
+    ///
+    /// 与 [`Self::start_client_to_local_server`] 的**共尾**逐条相同，少掉两道前置守卫与那条
+    /// `GameNameRequest`（`0x515aaa` 之后直接收尾）。调用者：`0x3b3333`（命令总线）、`0x4f923c`
+    /// （`graphwar_lan_vbox`）。档位：**观测**。
+    pub fn start_client_to_remote_server<S>(steps: &mut S)
+    where
+        S: BackendStartSteps + ?Sized,
+    {
+        // 0x5159a0 本函数起点；FDE 0x5159a0..0x515b30
+        steps.assemble_event_wiring(); // 0x5159c2 → 0x517690
+        steps.reset_event_handler(); // 0x515a03 → 0x3d5260
+        steps.create_game_recorder(); // 0x515a0f → 0x469c70
+        steps.connect(); // 0x515a1d → 0x518320
+        steps.install_assembled(); // 0x515a73 → self+0x1e0
+        steps.resubscribe_to_events(); // 0x515aa5 → 同上一跳
+    }
+}
+
+/// 本地启动入口的兼容封装。
 pub fn start_client_to_local_server<S>(steps: &mut S, game_name: &str) -> bool
 where
     S: BackendStartSteps + ?Sized,
 {
-    // 0x515590 本函数起点；FDE 0x515590..0x5159a0
-    if !steps.start_precondition() {
-        // 0x5155b4 je 0x5157f3
-        return false;
-    }
-    steps.assemble_event_wiring(); // 0x51560b → 0x517690
-    steps.reset_event_handler(); // 0x51564c → 0x3d5260
-    steps.create_game_recorder(); // 0x515658 → 0x469c70
-    steps.connect(); // 0x515666 → 0x518320
-    steps.install_assembled(); // 0x5156be → self+0x1e0
-    steps.resubscribe_to_events(); // 0x5156eb → graphwar_backend 的 resubscribe_to_events
-    steps.request_game_name(game_name); // 0x5157d3 → tag 22
-    true
+    GraphwarBackend::start_client_to_local_server(steps, game_name)
 }
 
-/// `0x5159a0` —— `GraphwarBackend::start_client_to_remote_server`（`hyb:高置信` 真名）
-/// （FDE `0x5159a0..0x515b30`，0x190）。
-///
-/// 与 [`start_client_to_local_server`] 的**共尾**逐条相同，少掉两道前置守卫与那条
-/// `GameNameRequest`（`0x515aaa` 之后直接收尾）。调用者：`0x3b3333`（命令总线）、`0x4f923c`
-/// （`graphwar_lan_vbox`）。档位：**观测**。
+/// 远程启动入口的兼容封装。
 pub fn start_client_to_remote_server<S>(steps: &mut S)
 where
     S: BackendStartSteps + ?Sized,
 {
-    // 0x5159a0 本函数起点；FDE 0x5159a0..0x515b30
-    steps.assemble_event_wiring(); // 0x5159c2 → 0x517690
-    steps.reset_event_handler(); // 0x515a03 → 0x3d5260
-    steps.create_game_recorder(); // 0x515a0f → 0x469c70
-    steps.connect(); // 0x515a1d → 0x518320
-    steps.install_assembled(); // 0x515a73 → self+0x1e0
-    steps.resubscribe_to_events(); // 0x515aa5 → 同上一跳
+    GraphwarBackend::start_client_to_remote_server(steps)
 }
 
 // ---------------------------------------------------------------------------
@@ -2663,6 +2688,41 @@ mod f3_landing_tests {
             s.log,
             vec!["assemble", "reset", "recorder", "connect", "install", "resubscribe"]
         );
+    }
+
+    #[test]
+    fn backend_button_pressed_matches_legacy_command_entry() {
+        for (name, expected) in [
+            ("start_game", CommandAction::Queue(Event::GameStartRequest)),
+            ("fire", CommandAction::FireRequest),
+            ("", CommandAction::Ignored),
+            ("Fire", CommandAction::Ignored),
+            ("fire ", CommandAction::Ignored),
+            ("Start_game", CommandAction::Ignored),
+            ("start_game_", CommandAction::Ignored),
+        ] {
+            assert_eq!(GraphwarBackend::button_pressed(name), expected);
+            assert_eq!(on_command(name), expected);
+        }
+    }
+
+    #[test]
+    fn backend_start_methods_match_legacy_entry_points() {
+        for precondition in [false, true] {
+            let mut direct = FakeStart { precondition, ..Default::default() };
+            let mut legacy = FakeStart { precondition, ..Default::default() };
+            assert_eq!(
+                GraphwarBackend::start_client_to_local_server(&mut direct, "room"),
+                start_client_to_local_server(&mut legacy, "room")
+            );
+            assert_eq!(direct.log, legacy.log);
+
+            direct.log.clear();
+            legacy.log.clear();
+            GraphwarBackend::start_client_to_remote_server(&mut direct);
+            start_client_to_remote_server(&mut legacy);
+            assert_eq!(direct.log, legacy.log);
+        }
     }
 
     // -- 12.9 回放时钟 ------------------------------------------------------

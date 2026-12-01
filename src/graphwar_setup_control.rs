@@ -855,6 +855,58 @@ pub const FN_CLEAR_STATE_ARM64: u64 = 0x4c_6878;
 /// 见 [`FN_CLEAR_STATE_ARM64`]：`.symtab` 的 `st_size`。
 pub const FN_CLEAR_STATE_ARM64_SIZE: u32 = 804;
 
+/// `clear_state` 清空的聊天框字段偏移：**`+0x118`**（`Option<Gd<RichTextLabel>>`）。
+///
+/// 档位：**观测**（x86 `0x4c1b18` / arm64 `0x4c68b8` 的 `RichTextLabel::clear()` 作用于
+/// `self+0x118`）。
+pub const CLEAR_STATE_CHAT_OFFSET: usize = 0x118;
+
+/// `clear_state` 复位图标键的两个按钮字段偏移：**`+0xc0` / `+0xe0`**（`Option<Gd<Button>>`）。
+///
+/// 档位：**观测**（x86 `0x4c1c3f` / `0x4c1c98` 与 arm64 `0x4c699c` / `0x4c6adc` 两次
+/// `Button::set_button_icon` 的接收者偏移）。两个按钮的**节点名未解**（`fixtures/gap_setup.tsv`
+/// 判 `real-missing`）⇒ 这里只钉偏移，不编名字。
+pub const CLEAR_STATE_ICON_BUTTON_OFFSETS: [usize; 2] = [0xc0, 0xe0];
+
+/// `clear_state` 查询默认图标时用的贴图表键：**`0_u8`**。
+///
+/// 档位：**观测**（x86 `0x4c1b46` / `0x4c1c98` 的 `mov byte [rsp+0x18],0`；arm64
+/// `0x4c68e0 strb wzr,[sp,#0x10]` 后进 `BuildHasher::hash_one`）。贴图表本身经
+/// `GraphwarTextureLoader` 的哈希表查（**观测**：调用点落在本模块 `clear_state` 体内，
+/// 表类型未从二进制完整解出）。
+pub const CLEAR_STATE_DEFAULT_ICON_KEY: u8 = 0;
+
+/// 聊天框节点的**候选**名字（11 个 `get_node` 串表里的 `ChatBox`）。
+///
+/// 档位：**推断**（名字是观测；它与 `+0x118` 的对应未逐条证 —— 同一缺口见
+/// [`FN_CLEAR_STATE_ARM64`] 的文档）。找不到该子节点时 [`clear_state_pure`] 仍然工作，
+/// 节点侧只跳过、不 panic。
+pub const CLEAR_STATE_CHAT_NODE: &str = "ChatBox";
+
+/// `clear_state` 的**纯状态清理**（无 Godot 依赖）。
+///
+/// 原版逐条动作（x86 `0x4c1ae0` / arm64 `0x4c6878`，**观测**）：
+///
+/// ```text
+/// +0x118  RichTextLabel::clear()                 ; 聊天框（x86 0x4c1b18）
+/// +0xc0   Button::set_button_icon(<key 0_u8>)    ; 第一个图标按钮（x86 0x4c1c3f）
+/// +0xe0   Button::set_button_icon(<key 0_u8>)    ; 第二个图标按钮（x86 0x4c1c98）
+/// ```
+///
+/// 本函数落其中**可无引擎执行**的部分：清空聊天日志、把两个图标键复位成 `0_u8`。
+/// 引擎侧的 `RichTextLabel::clear()` 与贴图查询留在 `mod node_class` 的
+/// [`GraphwarSetupControl::clear_state`]；`Button::set_button_icon` 需要的
+/// `bool → Texture2D` 表类型**未解**，故只复位键、不伪造贴图。
+///
+/// 返回：本函数复位的图标键个数（= [`CLEAR_STATE_ICON_BUTTON_OFFSETS`] 的长度）。
+pub fn clear_state_pure(chat_log: &mut Vec<String>, icon_keys: &mut [u8; 2]) -> usize {
+    // 1) +0x118：聊天记录先清空。
+    chat_log.clear();
+    // 2)+3) +0xc0 / +0xe0：两个图标键复位为默认键 0_u8。
+    *icon_keys = [CLEAR_STATE_DEFAULT_ICON_KEY; 2];
+    CLEAR_STATE_ICON_BUTTON_OFFSETS.len()
+}
+
 /// `GraphwarSetupControl::enable_play_chat_button` —— **arm64 `0x4ca2f4`**（`st_size` = **76 B**，本模块最小）。
 ///
 /// 体（**观测**，全读 = 12 条指令）：
@@ -1897,7 +1949,7 @@ mod node_class {
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use godot::classes::{Control, IControl, LineEdit};
+use godot::classes::{Control, IControl, LineEdit, RichTextLabel};
 use godot::obj::WithUserSignals;
 use godot::prelude::*;
 
@@ -1955,6 +2007,13 @@ pub struct GraphwarSetupControl {
     /// 聊天记录（[`ChatMessage`] 的落点）。
     chat_log: Vec<String>,
 
+    /// 两个图标按钮（`+0xc0` / `+0xe0`）当前使用的**贴图表键**。
+    ///
+    /// 原版这两个字段是 `Option<Gd<Button>>`，`clear_state` 会把键重置成
+    /// [`setup::CLEAR_STATE_DEFAULT_ICON_KEY`]（`0_u8`，**观测**）。本仓没有
+    /// `bool → Texture2D` 贴图表，故只保留键状态（**推断**的等价建模）。
+    icon_keys: [u8; 2],
+
     /// `_ready` 里真连上了几条信号（期望 = 3）。
     wired: i64,
 
@@ -1983,6 +2042,7 @@ impl IControl for GraphwarSetupControl {
             room_name: GString::new(),
             title: GString::new(),
             chat_log: Vec::new(),
+            icon_keys: [setup::CLEAR_STATE_DEFAULT_ICON_KEY; 2],
             wired: 0,
             missing: Rc::new(RefCell::new(Vec::new())),
             ready_calls: 0,
@@ -2177,6 +2237,47 @@ impl GraphwarSetupControl {
             return;
         };
         button.set_disabled(setup::play_chat_button_disabled(enabled));
+    }
+
+    /// `GraphwarSetupControl::clear_state` —— **x86 `0x4c1ae0` / arm64 `0x4c6878`**
+    /// （`st_size` = **804 B**）。
+    ///
+    /// 档位：**观测**（逐条见 [`setup::FN_CLEAR_STATE_ARM64`] 的文档）：
+    ///
+    /// 1. `+0x118`：聊天框 `RichTextLabel::clear()`（x86 `0x4c1b18`）；
+    /// 2. `+0xc0`：第一个图标按钮按键 `0_u8`（x86 `0x4c1b46`）查默认图标后
+    ///    `set_button_icon`（x86 `0x4c1c3f`）；
+    /// 3. `+0xe0`：第二个图标按钮同样按键 `0_u8`（`0x4c1c98`）查默认图标并
+    ///    `set_button_icon`（arm64 `0x4c6adc`）。
+    ///
+    /// # 本仓的落点与缺口（不假装一样）
+    ///
+    /// * 聊天日志与两个图标键走纯逻辑函数 [`setup::clear_state_pure`]（无 Godot 依赖、可单测）；
+    /// * 聊天框子节点按候选名 [`setup::CLEAR_STATE_CHAT_NODE`]（`ChatBox`，**推断**）递归找，
+    ///   找到 `RichTextLabel` 就 `clear()`；**找不到就跳过、不 panic**（原版字段为 `None`
+    ///   时同样不动作）；
+    /// * `Button::set_button_icon` 需要 `bool → Texture2D` 表（**类型未解**，
+    ///   `fixtures/gap_setup.tsv` 记 `real-missing`）⇒ 本实现只把两个键复位成
+    ///   [`setup::CLEAR_STATE_DEFAULT_ICON_KEY`]，不伪造贴图、不猜按钮节点名。
+    pub fn clear_state(&mut self) {
+        // 1) +0x118：聊天框。节点名是推断；缺席时静默跳过。
+        if let Some(node) = self
+            .base()
+            .find_child_ex(setup::CLEAR_STATE_CHAT_NODE)
+            .owned(false)
+            .done()
+        {
+            match node.try_cast::<RichTextLabel>() {
+                Ok(mut label) => label.clear(),
+                Err(_) => self.missing.borrow_mut().push(format!(
+                    "{}: not a RichTextLabel",
+                    setup::CLEAR_STATE_CHAT_NODE
+                )),
+            }
+        }
+        // 2)+3) +0xc0 / +0xe0：两个图标键复位成 0_u8（贴图查询见上面的缺口说明）。
+        let reset = setup::clear_state_pure(&mut self.chat_log, &mut self.icon_keys);
+        assert_eq!(reset, setup::CLEAR_STATE_ICON_BUTTON_OFFSETS.len());
     }
 
     /// 标题：四格的线上名字拼起来（原版 `force_title_update` **写哪个节点未知**）。
@@ -2773,6 +2874,27 @@ mod f3_landing_tests {
         let mut e = FakeEngine { fail_upcast: true, ..Default::default() };
         let mut m = FakeModules::default();
         SetupControlIntent::update_name(&mut e, &mut m, 0, GdHandle::new(0x10, 0x20));
+    }
+
+    /// `clear_state` 的**纯逻辑**部分：聊天日志清空 + 两个图标键复位到 `0_u8`。
+    ///
+    /// 期望值来自指令：`0x4c1b46`/`0x4c1c98` 的 `mov byte [rsp+0x18],0`（键 = 0），
+    /// `+0xc0`/`+0xe0` 两个按钮字段（`0x4c1c3f`/`0x4c6adc`）。
+    #[test]
+    fn clear_state_clears_chat_log_and_resets_both_icon_keys() {
+        let mut chat_log = vec!["hello".to_owned(), "world".to_owned()];
+        let mut icon_keys = [7_u8, 9_u8];
+        let reset = clear_state_pure(&mut chat_log, &mut icon_keys);
+        assert!(chat_log.is_empty(), "聊天记录必须清空");
+        assert_eq!(icon_keys, [CLEAR_STATE_DEFAULT_ICON_KEY; 2]);
+        assert_eq!(CLEAR_STATE_DEFAULT_ICON_KEY, 0);
+        assert_eq!(reset, 2, "+0xc0 / +0xe0 两个按钮各复位一次");
+        // 偏移与键值都是指令证据，不许改。
+        assert_eq!(CLEAR_STATE_CHAT_OFFSET, 0x118);
+        assert_eq!(CLEAR_STATE_ICON_BUTTON_OFFSETS, [0xc0, 0xe0]);
+        // 幂等：已经空了再清一次也不 panic。
+        assert_eq!(clear_state_pure(&mut chat_log, &mut icon_keys), 2);
+        assert!(chat_log.is_empty());
     }
 
     /// **T98**：`clear_state` / `enable_play_chat_button` / `on_visibility_change` 三条**只在 arm64

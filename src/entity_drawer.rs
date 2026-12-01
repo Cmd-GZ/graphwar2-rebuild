@@ -607,7 +607,7 @@ pub struct SpriteTransform {
     pub flip_h: bool,
 }
 
-/// `update_sprite`（x86 `0x4b9530` / arm64 `0x4bf418`，632 B）的全部算术。
+/// `update_sprite` 的算术计算，供默认特性和 Godot 节点共用。
 ///
 /// 入参：`self` 的 `Control` 尺寸 `size`（`Control::get_size`，返回两个 `f32`）、
 /// 队伍色 `packed`（[`team_mirror`]）、贴图宽度 `tex_width`（`Texture2D::get_width`，
@@ -627,7 +627,7 @@ pub struct SpriteTransform {
 /// `128 × (1/60) ≈ 2.13 px` 宽（而真机帧里是 **46–54 px 量级**），看起来像"根本没画"。
 /// 这个错是**客户端像素对拍**发现的（`docs/06-verification.md` (6-55)：回放屏 8.07% 差异里最重的一块就是士兵）。
 ///
-/// 指令级复核（x86，`0x4b9530` 的尾部；常量都是我读 `.rodata` 验过的）：
+/// 指令级复核（x86，常量从 `.rodata` 核验）：
 /// ```text
 /// 4b9674  movss  xmm3,[rsp]        ; size.x
 /// 4b9679  divss  xmm3,[0x1b9fc8]   ; k = size.x / 50.0        （50.0f）
@@ -653,7 +653,7 @@ pub struct SpriteTransform {
 /// （`fmul s0,s0,s1` / `fmul s1,s2,s1`），即两个分量都带 `k`。
 /// ⇒ 旧公式是**复原错误**，不是实现选择；已按指令改回。
 ///
-/// 逐条指令对应见 [`sprite_transform`]。**观测**（除"这套变换的含义"是 **推断**）
+/// **观测**（除"这套变换的含义"是 **推断**）
 pub fn sprite_transform(
     size: Vec2,
     packed: u32,
@@ -1966,6 +1966,20 @@ impl IControl for EntityDrawer {
 //    三次 `movupd [r14]` = 同一个 16 B 颜色 push 三份）；xmm0/xmm1=环心 Vec2（16 B 打包），
 //    xmm2=半径，xmm3=角度（`0x4b9ab2 movaps xmm0,xmm3` 直接送 sincos）。
 impl EntityDrawer {
+    /// `EntityDrawer::update_sprite`（x86 `0x4b9530` / arm64 `0x4bf418`，632 B）。
+    ///
+    /// **观测**。复用 [`entity_drawer::sprite_transform`] 的算术片段。
+    /// `position`、`scale` 和 `flip_h` 仍由调用侧写回精灵。
+    pub fn update_sprite(
+        size: BoardVec2,
+        packed: u32,
+        tex_width: u32,
+        x: f64,
+        y: f64,
+    ) -> entity_drawer::SpriteTransform {
+        entity_drawer::sprite_transform(size, packed, tex_width, x, y)
+    }
+
     /// `EntityDrawer::update_name_label`（Linux **`0x4b9810`** / arm64 `0x4bf690`，496 B）
     ///
     /// 把名字标签摆到士兵头上（越界就翻到下方）并给不透明度。
@@ -2181,14 +2195,14 @@ impl EntityDrawer {
                 None => entity.board,
             };
             let dead_ticks = entity.dead_ticks;
-            // 三个贴图层：位置 / 缩放 / 水平翻面全部来自 `entity_drawer::sprite_transform`。
+            // 三个贴图层：用 update_sprite 计算位置、缩放和水平翻面。
             for sprite in sprites.iter_mut().flatten() {
                 // 原版每一层都读自己贴图的宽度（`Texture2D::get_width`）。
                 let tex_width = sprite
                     .get_texture()
                     .map(|t| t.get_width().max(1) as u32)
                     .unwrap_or(1);
-                let transform = entity_drawer::sprite_transform(
+                let transform = Self::update_sprite(
                     control_size,
                     packed,
                     tex_width,

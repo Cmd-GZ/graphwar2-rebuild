@@ -12,7 +12,7 @@
    - 先清理 `fixtures/impl_mismatch_fake.tsv` 中的 12 条 `pin=addr` 假抬条目，再按 `fixtures/impl_mismatch.tsv` 的 T1/T2/T4 顺序整理自由函数与类型名。
    - 持续将 `client/src/screens/*.gd` 中的流程控制器逻辑迁回对应的 Rust 原版模块，保持“状态机归 Rust、视图属性留原版 `.tscn`/`.gd`”的边界。
 2. **P2 — 补齐剩余函数边界缺口**：
-   - F3「缺函数边界」剩余 6 条真目标（`clear_state`、两条闭包、`start`、`calculate_paths`、`calculate_functions_old`）。
+   - F3「缺函数边界」剩余 4 条具名真目标（两条闭包 `subscribe_to_room_info_updates::{{closure}}` / `generate_level::{{closure}}`、`calculate_paths`、`calculate_functions_old`；`GraphwarGameServer::start` 与 `GraphwarSetupControl::clear_state` 已落码）。
    - 22 个管理器槽位已达 `20 wired / 2 layout / 0 assembled / 0 stub`；82 个原版模块已达 `82/82`；分母外真实缺失已清零（`0/132`）。剩余窄缺口为 `GraphwarGameStateManager` 的 2 处发布事件（`entity_removed` tag 44 与 `skin_graphics_info` tag 56）、`handle_tick` 第 ①③ 段，以及 `GraphwarFunctionManager` 的发方向事件流（`layout` 态）。
 3. **P3 — 解决跨平台与机制冲突**：按 [CONFLICTS.md](CONFLICTS.md) 逐项补齐 Linux/Windows 联合指令对拍（重点是 C-01 `game.rs` 时序、C-03 Normal AI 复杂度、C-04 `[self+0x11d]` 写点）。
 4. **P4 — 符号命名与手册证据补全**：179 个无真名可归属函数与 `docs/guide/` 剩余的推断/未知条目（需补真机样本或运行时观测，单纯重读反汇编收益极低）。
