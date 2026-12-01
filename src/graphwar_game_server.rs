@@ -42,17 +42,27 @@
 //! 客户端 `TickRequest` 节拍（这里由服务端自己推进）。
 
 use crate::graphwar_function_evolutionator::VarMode;
-use crate::game::{AiConfig, Match, PopScope, TurnStart};
+use crate::game::{AiConfig, GraphwarGameStateManager, Match, PopScope, TurnStart};
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_game_info::GameInfo;
+use crate::graphwar_game_state_manager::ManagerBytes;
 use crate::graphwar_level_generator;
+use crate::graphwar_mode_manager::GraphwarModeManager;
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::_scaffold::protocol::{parse_message, Frame, RawMessage};
 use crate::_scaffold::rng::ChaCha12;
 use crate::server::{on_new_connection, on_tick_request, RoomState};
 use crate::graphwar_shot_calculator::settle::Target;
-use crate::graphwar_turn_manager::{SkipReason, Team};
+use crate::graphwar_turn_manager::{SkipReason, Team, TurnManager};
+use crate::turnstate::GameState;
 
+use std::cell::RefCell;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::sync::mpsc;
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::rc::Rc;
+use std::str::FromStr;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
 /// 服务端可调项。
@@ -1107,6 +1117,298 @@ impl GraphwarGameServer {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 8. 房间信息整播（F3：闭包 0x44e8f0 / arm64 0x4820a8）
+// ---------------------------------------------------------------------------
+//
+// 原版 `GameServerData::subscribe_to_room_info_updates` 的父函数**没有独立边界**：
+//
+// * x86：`0x44e8f0` 只被一个 vtable shim `0x45df60` 直接调用；`0x45df60` 是
+//   `FnOnce::call_once` 的 shim，父函数体被内联进 `game_server_thread` 大构造函数。
+// * arm64：`.symtab` 只有 `...subscribe_to_room_info_updates::_{{closure}}`
+//   （`0x4820a8`，`0x8d4` 字节），没有父函数符号；父同样是内联体。
+//
+// 父在 arm64 `0x484624..0x484a3c` 有 **9 条** `GraphwarEventHandler::subscribe_to_event`
+// （`0x486bc8`）调用，事件名与长度逐条可读（见 [`ROOM_INFO_UPDATE_EVENTS`]）；
+// x86 的同一段在 `0x451560..0x451913`，9 条事件名在 `.rodata 0x1c0d84..0x1c0e35`。
+// ⇒ **父函数源码级存在（`观测`）**，只是两个 build 都把它内联掉了。
+
+/// 闭包在 x86（Steam 2026-08-28 构建）的入口：`0x44e8f0`，`0x8f9` 字节。
+///
+/// 档位：**观测**（`addr_probe.py dis 0x44e8f0`；FDE `0x44e8f0..0x44f1e9`）。
+pub const ROOM_INFO_UPDATE_CLOSURE_X86: u64 = 0x44e8f0;
+
+/// 闭包在 Android ARM64 2.0.60 的入口：`0x4820a8`，`0x8d4` = 2,260 字节。
+///
+/// 档位：**观测**（arm64 `.symtab` 的
+/// `graphwarrust::graphwar_game_server::GameServerData::subscribe_to_room_info_updates::{{closure}}`；
+/// `llvm-objdump --start-address=0x4820a8 --stop-address=0x48297c`）。
+pub const ROOM_INFO_UPDATE_CLOSURE_ARM64: u64 = 0x4820a8;
+
+/// 闭包在 x86 的字节数（FDE 区间长度）。
+///
+/// 档位：**观测**（`0x44e8f0..0x44f1e9`，`fixtures/f3_heavy3_list.tsv` 同值）。
+pub const ROOM_INFO_UPDATE_CLOSURE_X86_SIZE: usize = 0x8f9;
+
+/// 闭包在 arm64 的字节数（`st_size`）。
+///
+/// 档位：**观测**（`fixtures/denom_outside.tsv` 的 `0x4820a8` 行：`2260 = 0x8d4`）。
+pub const ROOM_INFO_UPDATE_CLOSURE_ARM64_SIZE: usize = 0x8d4;
+
+/// 闭包拼 `address` 时解析的字面量：**`::1`**（3 字节）。
+///
+/// 档位：**逐位**（x86 `0x44ec0d lea rsi,[rip-0x28dddf]` → `.rodata 0x1c0e35`；
+/// arm64 `0x482370 adrp 0x1a0000 + add #0xb5` → `.rodata 0x1a00b5`；两侧同一段字面量池、
+/// 同一相对位置）。`IpAddr::from_str` 之后与端口拼成 `[::1]:<port>`。
+pub const ROOM_INFO_LOCAL_ADDR: &str = "::1";
+
+/// 父函数注册的 **9 条**事件名（顺序 = 注册顺序，`观测`）。
+///
+/// 档位：**观测**（arm64 `0x484624..0x484a3c` 的 `adrp 0x1a0000 + add #imm` 与
+/// `mov w2,#len`；x86 `0x451560..0x451913` 的 `lea rsi`/`mov edx`。两侧 9 条同序）。
+///
+/// 闭包体读的 5 个管理器正好覆盖这 9 条事件的信息来源：
+/// `game_name`/`game_state`/`lock` → `GraphwarGameStateManager`；
+/// `player` → `GraphwarPlayerManager`；`axis`/`function`/`time` → `GraphwarModeManager`；
+/// `turn` → `GraphwarTurnManager`；第 5 个 `get_module` 取
+/// `GraphwarServerConnectionHandler`（`+0x94` 的本地端口，见 [`RoomInfoState::local_port`]）。
+pub const ROOM_INFO_UPDATE_EVENTS: [&str; 9] = [
+    "game_name_info_event",
+    "player_info_event",
+    "game_state_info_event",
+    "axis_mode_info_event",
+    "function_mode_info_event",
+    "turn_mode_info_event",
+    "time_mode_info_event",
+    "entity_removed_event",
+    "lock_info_event",
+];
+
+/// 闭包捕获的第二个句柄（`GameServerData +0x08`）所指向的状态。
+///
+/// 闭包在写 `GameInfo` 之前先锁它，并把数据首字节写成 **1**
+/// （x86 `0x44eb8e mov byte ptr [rbx+0x15],1`；arm64 `0x48230c strb w8,[x20,#0x15]`
+/// 的同一形状）⇒ 每次房间信息整播都置一次"有更新"。
+///
+/// 本仓的 `GraphwarGameStateManager` 把原版 `+0x136`/`+0x138` 两格切在
+/// [`ManagerBytes`] 里（见该类型的偏移表），`GraphwarServerConnectionHandler`
+/// 模型又只落了 6 个有锚函数用到的字段、**没有** `+0x90`/`+0x94`
+/// ⇒ 这三格由本结构承接：
+///
+/// | 本字段 | 原版对象偏移 | 原版含义 | 档位 |
+/// |---|---|---|---|
+/// | [`Self::manager_bytes`]`.lock` | `GraphwarGameStateManager +0x136` | 房间已锁 | **观测** |
+/// | [`Self::local_port`] | `GraphwarServerConnectionHandler +0x94` | 本地监听端口（`u16`） | **观测**（偏移/类型）/ **推断**（类型名） |
+/// | [`Self::dirty`] | 捕获 `+0x08` 的 `Mutex` 数据首字节 `+0x15` | "房间信息已更新"标志 | **推断**（写入的字节值 = 1 是观测；布尔语义是推断） |
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoomInfoState {
+    /// 原版 `GraphwarGameStateManager` 数据 `+0x11e`（对象 `+0x136`）的锁位。
+    ///
+    /// 闭包读的是对象 `+0x136`（x86 `0x44e9ee movzx ecx,byte ptr [r15+0x136]`），
+    /// 写进 `GameInfo.locked`（`0x44ecc6`）。本仓同一格在 [`ManagerBytes::lock`]。
+    pub manager_bytes: ManagerBytes,
+    /// 原版 `GraphwarServerConnectionHandler +0x94` 的 `u16` 本地端口。
+    ///
+    /// 闭包读的是 `word ptr [rax+0x94]`（x86 `0x44ea90`；arm64 `0x48221c ldrh w9,[x0,#0x94]`）。
+    /// 这个管理器的 `drop_slow` 会 `close([+0x90])` 并遍历连接表逐条 `close`
+    /// （arm64 `0x41a320`、`0x41a378`）⇒ "监听 fd 在 `+0x90`、端口在 `+0x94`"的
+    /// 形状与 `GraphwarServerConnectionHandler` 吻合；**类型名本身是推断**。
+    pub local_port: u16,
+    /// 每次整播置 1 的"有更新"标志（原版捕获 `+0x08` 的 `Mutex` 数据首字节）。
+    pub dirty: bool,
+}
+
+/// 原版 `GameServerData` 的**房间信息整播部分**。
+///
+/// 闭包捕获三个句柄（arm64 `0x4820c8 ldr x20,[x0]`、`0x4822b8 ldr x20,[x23,#0x8]`、
+/// `0x482300 ldr x23,[x23,#0x10]`）：
+///
+/// | 捕获 | 原版类型（观测） | 本字段 |
+/// |---|---|---|
+/// | `+0x00` | `Rc<RefCell<GraphwarModuleContainer>>`（`+0x10` 是 `RefCell` 借用位） | [`Self::modules`] |
+/// | `+0x08` | `Arc<Mutex<…>>`（数据首字节 `+0x15` 被写成 1） | [`Self::state`] |
+/// | `+0x10` | `Arc<Mutex<GameInfo>>`（`drop_in_place<MutexGuard<GameInfo>>` 的符号直读） | [`Self::room_info`] |
+///
+/// 原版 `GameServerData` 还有别的字段（`GraphwarEventHandler` 等），本任务只落
+/// 这条闭包需要的部分；**没有**把它当成原版完整对象。
+pub struct GameServerData {
+    /// 模块容器（原版闭包用 5 次 `get_module` 从这里取管理器；本仓的
+    /// `GraphwarServerConnectionHandler` 模型缺 `+0x94`，所以第 5 个的端口
+    /// 由 [`RoomInfoState::local_port`] 承接，其余 4 个仍走真实 `get_module`）。
+    pub modules: Rc<RefCell<GraphwarModuleContainer>>,
+    /// 捕获 `+0x08`：锁位 + 端口 + "有更新"标志。
+    pub state: Arc<Mutex<RoomInfoState>>,
+    /// 捕获 `+0x10`：被整播写入的共享房间信息。
+    pub room_info: Arc<Mutex<GameInfo>>,
+    /// 原版 `GameServerData +0x20` 的 `GraphwarEventHandler`（drop glue
+    /// `0x493948` 里 `+0x20` 处直接调 `drop_in_place<GraphwarEventHandler>`）。
+    pub event_handler: GraphwarEventHandler,
+}
+
+impl GameServerData {
+    /// 用三个句柄建一个 `GameServerData`。
+    ///
+    /// **构造函数本身没有独立符号**（原版 `new` 内联在 `game_server_thread` 里）；
+    /// 这里只做字段装配，不做任何管理器注册。管理器由调用方先
+    /// `GraphwarModuleContainer::add_module` 进来。
+    pub fn new(
+        modules: Rc<RefCell<GraphwarModuleContainer>>,
+        state: Arc<Mutex<RoomInfoState>>,
+        room_info: Arc<Mutex<GameInfo>>,
+    ) -> Self {
+        Self {
+            modules,
+            state,
+            room_info,
+            event_handler: GraphwarEventHandler::new(),
+        }
+    }
+
+    /// `GameServerData::subscribe_to_room_info_updates` —— 父函数**已被内联**，
+    /// 源码级证据是闭包 mangled 名与 9 条订阅点。
+    ///
+    /// * 闭包本体：x86 [`ROOM_INFO_UPDATE_CLOSURE_X86`] / arm64 [`ROOM_INFO_UPDATE_CLOSURE_ARM64`]。
+    /// * 9 条订阅：见 [`ROOM_INFO_UPDATE_EVENTS`]；本函数把它们逐条登记进
+    ///   [`Self::event_handler`]，并返回一份**捕获了三个句柄的闭包替身**
+    ///   （[`RoomInfoUpdate`]），调用 [`RoomInfoUpdate::call`] 就是闭包体。
+    ///
+    /// 原版每个事件各 `Box` 一份闭包（x86 `0x4514d9` / `0x451514` 的
+    /// `mov $0x18,%edi` + `mov $0x8,%esi` = 每次分配 24 字节、三个捕获字；
+    /// arm64 侧的分配序列同形）；本层只保留**一份**可复用的闭包替身，
+    /// 因为 9 份的捕获物与函数体逐字相同（**推断**：原版是按事件各存一份的
+    /// `Box<dyn Fn()>`，本层不模拟重复分配）。
+    pub fn subscribe_to_room_info_updates(&mut self) -> RoomInfoUpdate {
+        for name in ROOM_INFO_UPDATE_EVENTS {
+            assert!(
+                self.event_handler.subscribe_to_event(name),
+                "ROOM_INFO_UPDATE_EVENTS 里的 {name} 必须在 GraphwarEventHandler 的 72 条分派表里"
+            );
+        }
+        RoomInfoUpdate {
+            modules: Rc::clone(&self.modules),
+            state: Arc::clone(&self.state),
+            room_info: Arc::clone(&self.room_info),
+        }
+    }
+
+    /// 某个房间信息事件上挂了几个订阅者（验收用；原版没有这个 getter）。
+    pub fn room_info_subscriber_count(&self, name: &str) -> usize {
+        self.event_handler.subscriber_count(name)
+    }
+}
+
+/// 闭包 `GameServerData::subscribe_to_room_info_updates::{{closure}}` 的替身。
+///
+/// 捕获物 = [`GameServerData`] 的 `+0x00` / `+0x08` / `+0x10` 三个句柄；
+/// [`Self::call`] 是闭包体，逐字段对齐 `0x44e8f0` / `0x4820a8`。
+///
+/// # 闭包体读到的 5 个管理器（`观测`）
+///
+/// | # | `get_module` x86 | arm64 | 管理器 | 读的字段 |
+/// |---|---|---|---|---|
+/// | 1 | `0x46be70` | `0x4a0094` | `GraphwarGameStateManager` | 房名 `+0x20/+0x28`、锁位 `+0x136`、`game_state` `+0x138` |
+/// | 2 | `0x46a490` | `0x4a0244` | `GraphwarPlayerManager` | 玩家数 `u32 +0x48` |
+/// | 3 | `0x46b2f0` | `0x4a1ef4` | `GraphwarServerConnectionHandler` | 本地端口 `u16 +0x94` |
+/// | 4 | `0x46abc0` | `0x4a0754` | `GraphwarModeManager` | `time_mode +0x30`、`axis_mode +0x31`、`function_mode +0x32` |
+/// | 5 | `0x46b740` | `0x49fd34` | `GraphwarTurnManager` | `get_turn_mode()`（x86 `0x462c10`） |
+///
+/// 第 3 个的类型名是**推断**：`get_module` 的泛型实例名只带 hash；判据是
+/// ① 它只被 `GameServerData` 的闭包/父构造函数调用（`callers` 4 处）；
+/// ② 读 `+0x94` 的 `u16`；③ 对应 `Rc::drop_slow` 在 `+0x90` 上 `close(fd)`
+/// 并遍历 40 字节表项逐条 `close`（arm64 `0x41a2dc`）⇒ 服务端连接管理器。
+#[derive(Clone)]
+pub struct RoomInfoUpdate {
+    modules: Rc<RefCell<GraphwarModuleContainer>>,
+    state: Arc<Mutex<RoomInfoState>>,
+    room_info: Arc<Mutex<GameInfo>>,
+}
+
+impl RoomInfoUpdate {
+    /// 这份闭包替身被注册到哪 9 个事件上（顺序 = 原版注册顺序）。
+    pub fn event_names(&self) -> &'static [&'static str] {
+        &ROOM_INFO_UPDATE_EVENTS
+    }
+
+    /// 闭包体：从 5 个管理器快照整播一次 `GameInfo`。
+    ///
+    /// 字段对应（x86 写点 → [`GameInfo`] 字段）：
+    ///
+    /// ```text
+    /// 0x44ebeb..0x44ec01  room_name            ← GameStateManager（克隆 String）
+    /// 0x44ec09            current_player_count ← PlayerManager.len()（u32）
+    /// 0x44ec76..0x44ec95  address              ← IpAddr::from_str("::1") + ServerConnectionHandler 端口
+    /// 0x44ecab            time_mode            ← ModeManager +0x30
+    /// 0x44ecb0            axis_mode            ← ModeManager +0x31
+    /// 0x44ecb4            function_mode        ← ModeManager +0x32
+    /// 0x44ecbd            turn_mode            ← TurnManager::get_turn_mode()
+    /// 0x44ecc6            locked               ← GameStateManager +0x136
+    /// 0x44ecb8/0x44ecc1   game_state           ← GameStateManager +0x138
+    /// ```
+    ///
+    /// `game_state` 原版是 `u8` 判别值；本仓的 `GraphwarGameStateManager` 把它
+    /// 存成 `RoomState.game_state` 的协议名字符串，这里用
+    /// [`GameState::from_str`] 还原。名字不在 8 个变体里时回落到 `Connecting`
+    /// （原版这一格永远合法，这条回落是**我方防御**，不是原版路径）。
+    ///
+    /// ⚠️ **本仓的模型缺口**：`GraphwarServerConnectionHandler` 只落了 6 个有锚
+    /// 函数用到的字段，没有 `+0x94` 的 `u16` 端口 ⇒ `call` 从上表的第 3 个
+    /// `get_module` 拿不到端口，改用 [`RoomInfoState::local_port`]（同一格的原版
+    /// 观测值）。其余 4 个管理器都是真实 `get_module` 取出的。
+    pub fn call(&self) {
+        let (room_name, game_state, current_player_count, axis_mode, function_mode, time_mode, turn_mode) = {
+            let modules = self.modules.borrow();
+            let game_state_manager = modules
+                .get_module::<GraphwarGameStateManager>()
+                .expect("GameServerData: GraphwarGameStateManager 未注册");
+            let game_state_manager = game_state_manager.borrow();
+            let player_manager = modules
+                .get_module::<GraphwarPlayerManager>()
+                .expect("GameServerData: GraphwarPlayerManager 未注册");
+            let player_manager = player_manager.borrow();
+            let mode_manager = modules
+                .get_module::<GraphwarModeManager>()
+                .expect("GameServerData: GraphwarModeManager 未注册");
+            let mode_manager = mode_manager.borrow();
+            let turn_manager = modules
+                .get_module::<TurnManager>()
+                .expect("GameServerData: GraphwarTurnManager 未注册");
+            let turn_manager = turn_manager.borrow();
+            (
+                game_state_manager.room.room_name.clone(),
+                GameState::from_str(&game_state_manager.room.game_state)
+                    .unwrap_or(GameState::Connecting),
+                u32::try_from(player_manager.len()).unwrap_or(u32::MAX),
+                mode_manager.axis_mode,
+                mode_manager.function_mode,
+                mode_manager.time_mode,
+                turn_manager.turn_mode(),
+            )
+        };
+
+        // 捕获 `+0x08`：锁、把数据首字节写 1、读锁位与端口（原版先锁它、后锁 GameInfo）。
+        let (locked, local_port) = {
+            let mut state = self.state.lock().expect("RoomInfoState mutex poisoned");
+            state.dirty = true;
+            (state.manager_bytes.lock, state.local_port)
+        };
+
+        // `IpAddr::from_str("::1")` + 端口 ⇒ `[::1]:<port>`。
+        let ip = IpAddr::from_str(ROOM_INFO_LOCAL_ADDR).expect("\"::1\" 是合法 IpAddr");
+        let address = SocketAddr::new(ip, local_port).to_string();
+
+        let mut info = self.room_info.lock().expect("GameInfo mutex poisoned");
+        info.room_name = room_name;
+        info.game_state = game_state;
+        info.current_player_count = current_player_count;
+        info.address = address;
+        info.axis_mode = axis_mode;
+        info.function_mode = function_mode;
+        info.turn_mode = turn_mode;
+        info.time_mode = time_mode;
+        info.locked = locked;
+    }
+}
+
 #[cfg(test)]
 mod f3_start_tests {
     use super::*;
@@ -1190,5 +1492,195 @@ mod f3_start_tests {
             Err("Server failed to bind: address in use".into())
         );
         server.join().expect("join");
+    }
+}
+
+#[cfg(test)]
+mod f3_room_info_update_tests {
+    use super::*;
+    use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use crate::graphwar_turn_manager::TurnMode;
+
+    /// 一个装好 4 个真实管理器 + [`RoomInfoState`] 的夹具。
+    ///
+    /// 第 5 个管理器（`GraphwarServerConnectionHandler`）的 `+0x94` 端口在当前
+    /// 模型里没有字段，由 [`RoomInfoState::local_port`] 承接（见该类型文档）。
+    struct Fixture {
+        data: GameServerData,
+        update: RoomInfoUpdate,
+        game_state_manager: Rc<RefCell<GraphwarGameStateManager>>,
+        player_manager: Rc<RefCell<GraphwarPlayerManager>>,
+        mode_manager: Rc<RefCell<GraphwarModeManager>>,
+        turn_manager: Rc<RefCell<TurnManager>>,
+        state: Arc<Mutex<RoomInfoState>>,
+        room_info: Arc<Mutex<GameInfo>>,
+    }
+
+    fn fixture() -> Fixture {
+        let game_state_manager = Rc::new(RefCell::new(GraphwarGameStateManager::new(
+            RoomState {
+                room_name: "Alpha".into(),
+                game_state: "WaitingForFunctions".into(),
+                axis_mode: "NoAxis".into(),
+                function_mode: "NormalFunction".into(),
+                turn_mode: "SequentialTurns".into(),
+                time_mode: "Timer1m".into(),
+            },
+            Vec::new(),
+            Vec::new(),
+            (0, 0),
+        )));
+        let player_manager = Rc::new(RefCell::new(GraphwarPlayerManager::new()));
+        player_manager.borrow_mut().add_player(1, 10);
+        player_manager.borrow_mut().add_player(2, 20);
+        let mode_manager = Rc::new(RefCell::new(GraphwarModeManager::new(
+            AxisMode::OnlyMain,
+            FunctionMode::DiffEqFunction,
+            TimeMode::Timer2m,
+        )));
+        let turn_manager = Rc::new(RefCell::new(TurnManager::new()));
+        turn_manager
+            .borrow_mut()
+            .set_turn_mode(TurnMode::SimultaneousTurns);
+
+        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        {
+            let mut container = modules.borrow_mut();
+            container.add_module(Rc::clone(&game_state_manager));
+            container.add_module(Rc::clone(&player_manager));
+            container.add_module(Rc::clone(&mode_manager));
+            container.add_module(Rc::clone(&turn_manager));
+        }
+
+        let state = Arc::new(Mutex::new(RoomInfoState {
+            manager_bytes: ManagerBytes {
+                lock: true,
+                ..ManagerBytes::default()
+            },
+            local_port: 35245,
+            dirty: false,
+        }));
+        let room_info = Arc::new(Mutex::new(GameInfo::default()));
+        let mut data = GameServerData::new(
+            Rc::clone(&modules),
+            Arc::clone(&state),
+            Arc::clone(&room_info),
+        );
+        let update = data.subscribe_to_room_info_updates();
+
+        Fixture {
+            data,
+            update,
+            game_state_manager,
+            player_manager,
+            mode_manager,
+            turn_manager,
+            state,
+            room_info,
+        }
+    }
+
+    /// 闭包体把 `GameInfo` 的 **9 个字段**逐项写成管理器快照：
+    /// `::1` 地址、房名、锁位、玩家数、`game_state`、四项模式。
+    #[test]
+    fn closure_syncs_all_nine_game_info_fields_from_manager_snapshots() {
+        let f = fixture();
+        f.update.call();
+
+        let info = f.room_info.lock().expect("GameInfo");
+        assert_eq!(info.room_name, "Alpha");
+        assert_eq!(info.game_state, GameState::WaitingForFunctions);
+        assert_eq!(info.current_player_count, 2);
+        assert_eq!(info.address, "[::1]:35245");
+        assert_eq!(info.axis_mode, AxisMode::OnlyMain);
+        assert_eq!(info.function_mode, FunctionMode::DiffEqFunction);
+        assert_eq!(info.turn_mode, TurnMode::SimultaneousTurns);
+        assert_eq!(info.time_mode, TimeMode::Timer2m);
+        assert!(info.locked);
+        drop(info);
+
+        // 捕获 `+0x08` 的"有更新"字节：每次整播都置 1。
+        let state = f.state.lock().expect("RoomInfoState");
+        assert!(state.dirty);
+        assert_eq!(state.local_port, 35245);
+        assert!(
+            state.manager_bytes.lock,
+            "锁位只从 GameStateManager 的同一格（ManagerBytes.lock）读"
+        );
+    }
+
+    /// 管理器状态改了之后再触发一次，`GameInfo` **整份覆盖**（不是只改变化的字段）。
+    #[test]
+    fn second_trigger_overwrites_the_whole_game_info() {
+        let f = fixture();
+        f.update.call();
+        assert_eq!(f.room_info.lock().unwrap().room_name, "Alpha");
+
+        // ① 改 4 个管理器。
+        {
+            let mut gsm = f.game_state_manager.borrow_mut();
+            gsm.room.room_name = "Beta".into();
+            gsm.room.game_state = "ExecutingResults".into();
+        }
+        f.player_manager.borrow_mut().add_player(3, 30);
+        f.player_manager.borrow_mut().add_player(4, 40);
+        f.player_manager.borrow_mut().add_player(5, 50);
+        {
+            let mut modes = f.mode_manager.borrow_mut();
+            modes.axis_mode = AxisMode::EveryFive;
+            modes.function_mode = FunctionMode::NormalFunction;
+            modes.time_mode = TimeMode::TimerInf;
+        }
+        f.turn_manager
+            .borrow_mut()
+            .set_turn_mode(TurnMode::SequentialTurns);
+
+        // ② 改捕获 `+0x08` 的状态（锁位 + 端口），并把 dirty 先清掉。
+        {
+            let mut state = f.state.lock().expect("RoomInfoState");
+            state.manager_bytes.lock = false;
+            state.local_port = 40000;
+            state.dirty = false;
+        }
+
+        // ③ 第二次触发。
+        f.update.call();
+
+        let info = f.room_info.lock().expect("GameInfo");
+        assert_eq!(info.room_name, "Beta");
+        assert_eq!(info.game_state, GameState::ExecutingResults);
+        assert_eq!(info.current_player_count, 5);
+        assert_eq!(info.address, "[::1]:40000");
+        assert_eq!(info.axis_mode, AxisMode::EveryFive);
+        assert_eq!(info.function_mode, FunctionMode::NormalFunction);
+        assert_eq!(info.turn_mode, TurnMode::SequentialTurns);
+        assert_eq!(info.time_mode, TimeMode::TimerInf);
+        assert!(!info.locked);
+        drop(info);
+
+        assert!(f.state.lock().expect("RoomInfoState").dirty);
+    }
+
+    /// 9 条事件名逐条登记（与 arm64 `0x484624..0x484a3c` / x86 `0x451560..0x451913` 同序）。
+    #[test]
+    fn subscription_registers_the_nine_observed_events_in_order() {
+        let f = fixture();
+        assert_eq!(f.update.event_names(), &ROOM_INFO_UPDATE_EVENTS[..]);
+        assert_eq!(ROOM_INFO_UPDATE_EVENTS.len(), 9);
+        for name in ROOM_INFO_UPDATE_EVENTS {
+            assert_eq!(
+                f.data.room_info_subscriber_count(name),
+                1,
+                "{name} 应恰好注册一次"
+            );
+        }
+        // 事件名长度 = 反汇编里 `mov w2,#imm` / `mov edx,imm` 的立即数。
+        let expected = [20usize, 17, 21, 20, 24, 20, 20, 20, 15];
+        for (name, len) in ROOM_INFO_UPDATE_EVENTS.iter().zip(expected) {
+            assert_eq!(name.len(), len, "{name}");
+        }
+        assert_eq!(ROOM_INFO_LOCAL_ADDR, "::1");
+        assert_eq!(ROOM_INFO_UPDATE_CLOSURE_X86_SIZE, 0x8f9);
+        assert_eq!(ROOM_INFO_UPDATE_CLOSURE_ARM64_SIZE, 0x8d4);
     }
 }

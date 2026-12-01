@@ -57,7 +57,7 @@ Linux 目标二进制 `libgraphwarrust.so` 已经过 `strip`（无符号表）�
 
 1. **纯算法层**（已逐位验证）：函数解析与求值、等弦长二分采样与 RK4、障碍光栅化与点测、ChaCha12 关卡生成。
 2. **规则与协议层**（已逐位/观测验证）：74 种协议事件编解码、60 Hz tick 时钟、回合状态机、同时回合制结算、统一胜负规则与 AI 进化。
-3. **管理器与客户端控制器层**（进行中）：`GraphwarGameClient` 22 个管理器槽位接线（现 19 wired / 2 layout / 1 assembled），以及将 `client/src/screens/*.gd` 的仿制流程迁回 Rust 原版模块。
+3. **管理器与客户端控制器层**（进行中）：`GraphwarGameClient` 22 个管理器槽位接线（现 20 wired / 2 layout / 0 assembled），以及将 `client/src/screens/*.gd` 的仿制流程迁回 Rust 原版模块。
 
 ## 6. 当前仍待完全解开的架构边界
 

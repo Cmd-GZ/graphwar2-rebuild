@@ -238,13 +238,12 @@ MANUAL = {
     "0x514a10": ("move", "ok",
                  "自由函数 `on_command` 明写「`0x514a10` 的纯逻辑等价：(name) -> 动作」= 真实现",
                  "impl GraphwarBackend::button_pressed（类型**已存在** ⇒ 低成本）"),
-    "0x515590": ("move", "ok", "自由函数 `start_client_to_local_server` 即真实现（8 步串行编排）",
-                 "impl GraphwarBackend::start_client_to_local_server（类型**已存在** ⇒ 低成本）"),
-    "0x5159a0": ("move", "wrong",
-                 "落点贴到 **local** 版（0x515590）；真实现是另一个自由函数 "
-                 "`start_client_to_remote_server`（src/graphwar_game_client.rs:1760）",
-                 "impl GraphwarBackend::start_client_to_remote_server（类型**已存在**）；"
-                 "另需把 pin 改到 `start_client_to_remote_server`"),
+    "0x515590": ("keep", "ok",
+                 "已归入 `impl GraphwarBackend::start_client_to_local_server`（`src/graphwar_game_client.rs:1749`）；"
+                 "T_orig=`GraphwarBackend` = 我方 impl ⇒ 类型与落点均对（因名字来源 `hyb:高置信` 走 `pin=addr`）", "—"),
+    "0x5159a0": ("keep", "ok",
+                 "已归入 `impl GraphwarBackend::start_client_to_remote_server`（`src/graphwar_game_client.rs:1773`），"
+                 "原 `pin=wrong` 已修至对应方法；T_orig=`GraphwarBackend` = 我方 impl ⇒ 类型与落点均对（因名字来源 `hyb:推断` 走 `pin=addr`）", "—"),
     # ---- 不该搬 -----------------------------------------------------------
     "0x438880": ("keep", "ok",
                  "落点 `connect_thread`（`impl GraphwarClientConnectionHandler`）注释明写"
@@ -274,6 +273,10 @@ MANUAL = {
                  "落点 `setup_level_16`，T_orig=`GraphwarLevelManager` ⇒ **类型对**；"
                  "⚠ 但 boundary 的**名字错**（写成 `setup_level_0`，`hyb:歧义`）：注释与 FDE 都表明它是"
                  "`setup_level_16` 的第二闭包 ⇒ 要修的是名字不是类型", "—"),
+    "0x4c1ae0": ("keep", "ok",
+                 "同名 `GraphwarSetupControl::clear_state`（arm64 `.symtab` `0x4c6878`）；"
+                 "T_orig=`GraphwarSetupControl` = 我方 impl ⇒ 类型与文件均对"
+                 "（Location 锚仅因内联贴图调用落 `graphwar_texture_loader.rs`，故走 `pin=addr`）", "—"),
     "0x4c5c00": ("keep", "ok",
                  "原版是 `connect_entry_buttons::{{closure}}`（闭包，匿名类型）；我方落地为自由函数 "
                  "`add_soldier_request_event_a` + trait 接缝，是**结构选择**不是挂错类型。"

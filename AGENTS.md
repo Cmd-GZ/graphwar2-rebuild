@@ -81,13 +81,14 @@ HOME=$PWD/.agent-work/fakehome bash client/run.sh selftest
    cargo test --offline
    cargo test --offline --features gdext-bindings
    ```
-2. **重跑三份派生台账**：若修改了 `src/`，必须重跑并同步提交以下生成物（需要 `capstone` 的脚本请用 `.reference/venv/bin/python`）：
+2. **重跑四份派生台账**：若修改了 `src/`，必须重跑并同步提交以下生成物（需要 `capstone` 的脚本请用 `.reference/venv/bin/python`）：
    ```bash
    .reference/venv/bin/python tools/coverage_matrix.py
    python3 tools/function_coverage.py
    .reference/venv/bin/python tools/global_triage.py --denom-outside
+   python3 tools/impl_audit.py
    ```
-   并校验：`coverage_matrix.py --check` 与 `global_triage.py --check-ledger`。
+   并校验：`coverage_matrix.py --check`、`function_coverage.py --check`、`global_triage.py --denom-outside --check-ledger` 与 `impl_audit.py --check`。
 3. **文档结构与引用校验**：若修改了文档或 `docs/guide/`，必须通过：
    ```bash
    python3 tools/docsec.py check docs/06-verification.md

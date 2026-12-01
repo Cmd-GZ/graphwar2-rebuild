@@ -161,12 +161,14 @@ pub fn generate_center(next: &mut dyn FnMut() -> u64) -> Vec<Obstacle> {
 /// 原版 ③ 的第一件事是**清空障碍管理器里的表**，而我们这一层不持有障碍表
 /// （`ObstacleTable` 在接线层）⇒ 本函数只产出列表，"清表"由接线层在落表前做
 /// （就是 [`crate::graphwar_obstacle_manager`] 里 `clear_obstacles` 那一条 F1）。
-/// 原版 `GraphwarLevelGenerator` 这个类本身 = **8 字节**：只有一个
-/// `Weak<RefCell<GraphwarModuleContainer>>`。
+/// 早期按本入口推定整个类为 8 字节，仅有模块容器 Weak；这条尺寸结论应撤回。
 ///
 /// 依据（`观测`）：`generate_terrain` 的第一条指令把 `self` 一整个 8 字节字拷到栈上
 /// （`0x466c4d mov qword ptr [rsp+8], rdi`）再把那个栈位的地址交给模块容器的弱句柄取值，
-/// 说明 `self` 只有那一个句柄、没有别的状态。
+/// 只能说明本入口使用一个句柄，不能推出整个类型的字段数。
+/// 本轮 `generate_level_custom` 的两平台入口都读取 `self+8` 的事件队列
+/// （arm64 `0x3dc2bc` / x86 `0x466d40`），因此完整对象至少还有这一字段。
+/// 完整布局尚未复核（**未知**），此处保留零大小的注入式适配门面。
 ///
 /// 我方**没有模块容器**（与 T94/T111 对 `GraphwarGameStateManager` 的处理同款）
 /// ⇒ 这里落成零大小类型；`generate_terrain` 要的障碍管理器由**入参**给出。
@@ -175,6 +177,128 @@ pub fn generate_center(next: &mut dyn FnMut() -> u64) -> Vec<Obstacle> {
 pub struct GraphwarLevelGenerator;
 
 impl GraphwarLevelGenerator {
+    /// 原版 `generate_level_custom`：Linux **`0x466d20`** / arm64 **`0x3dc29c`**。
+    ///
+    /// **观测**（两平台指令闭环）：开启队列缓冲，清掉旧缓冲，再调用地形闭包；
+    /// 每份地形最多 **5** 次布局尝试（x86 `0x466e10`、arm64 `0x3dc360`）。
+    /// 每次先清空位置表，按士兵管理器的迭代顺序放士兵，再按靶子管理器顺序放靶子。
+    /// `place_entity == true` 是放置失败，立即重排；全放完才调用验收闭包。
+    /// 验收 false 同样重排。第 5 次失败后清缓冲并重生地形，**无全局重试上限**。
+    /// 布局重试之间不清缓冲：同一份地形的失败尝试仍留有 PosInfo。
+    /// 成功后 `send_buffer`（x86 `0x4671e1`）然后关闭缓冲。
+    ///
+    /// 适配差异：原版从容器取士兵/靶子管理器与队列；此处传入两份 id 序列，
+    /// 使用位置管理器已有的共享队列，返回成功冲刷的事件批供调用者发送。
+    /// 障碍管理器独立的 outbox 在地形回调后汇入共享队列。原版网络发送失败
+    /// 语义仍为 **未知**，此处只调用现有 `send_buffer` 的取批接口；未做整函数逐位对拍。
+    pub fn generate_level_custom<T, A>(
+        &self,
+        soldiers: &[u32],
+        targets: &[u32],
+        teams: &TeamTable,
+        positions: &GraphwarPlanePosManager,
+        obstacles: &mut ObstacleTable,
+        next: &mut dyn FnMut() -> u64,
+        mut terrain: T,
+        mut accept: A,
+    ) -> Vec<crate::events::Event>
+    where
+        T: FnMut(&mut ObstacleTable, &mut dyn FnMut() -> u64),
+        A: FnMut(&GraphwarPlanePosManager, &ObstacleTable) -> bool,
+    {
+        loop {
+            positions.event_queue.borrow_mut().send_buffer();
+            obstacles.take_outbox();
+            terrain(obstacles, next);
+            for event in obstacles.take_outbox() {
+                positions.event_queue.borrow_mut().add_event(event);
+            }
+            for _ in 0..5 {
+                positions.data.lock().expect("position data poisoned").positions.clear();
+                let failed = soldiers.iter().chain(targets).any(|&id| {
+                    self.place_entity(id, teams, positions, obstacles, next)
+                });
+                if !failed && accept(positions, obstacles) {
+                    return positions.event_queue.borrow_mut().send_buffer();
+                }
+            }
+        }
+    }
+
+    /// 原版默认 `generate_level`（arm64 **`0x3db780`**）串联两条闭包。
+    ///
+    /// **观测**：地形闭包 arm64 `0x3dc138` 把 **5** 传给障碍生成；验收闭包
+    /// arm64 `0x3db8a8` / Linux **`0x4661a0`** 调路径探查并检查队伍可达性。
+    /// 注意：Linux 此地址是**验收闭包**，不是外层入口（外层 x86 真名地址仍
+    /// **未知**）；`boundary_audit.tsv` 的闭包归属与 arm64 符号/指令相符。
+    ///
+    /// 验收先要求每个有队伍的路径表项能到达**全部**异队士兵（靶子不加入这两组
+    /// 士兵名单）。若两队士兵数相同，还统计两队各自的有向队内可达对数，包含
+    /// 自己；要求 `abs(a-b) <= max(a,b)/100`（整数除法，arm64 `0x3dbdf0`，
+    /// `csel ...,lo` 选择较大值；x86 `0x4668ff` 的 `cmova` 交叉确认）。
+    /// 不同人数时跳过平衡检查。无队伍的实体跳过；未建路径表项不补造失败项。
+    /// 返回的是冲刷事件批，参见 `generate_level_custom` 的适配边界。整体 **观测**。
+    pub fn generate_level(
+        &self,
+        soldiers: &[u32],
+        targets: &[u32],
+        teams: &TeamTable,
+        positions: &GraphwarPlanePosManager,
+        obstacles: &mut ObstacleTable,
+        next: &mut dyn FnMut() -> u64,
+    ) -> Vec<crate::events::Event> {
+        self.generate_level_custom(
+            soldiers, targets, teams, positions, obstacles, next,
+            |obstacles, next| {
+                obstacles.clear_obstacles();
+                for o in self.generate_terrain(next, 5) {
+                    obstacles.add_obstacle(o.x, o.y, o.r);
+                }
+            },
+            |positions, obstacles| {
+                let paths = crate::graphwar_path_calculator::GraphwarPathCalculator::calculate_paths(
+                    positions, obstacles,
+                );
+                Self::accept_level_paths(soldiers, teams, &paths)
+            },
+        )
+    }
+
+    // 默认验收闭包的纯表部分。不是新增的原版独立函数边界。
+    fn accept_level_paths(
+        soldiers: &[u32],
+        teams: &TeamTable,
+        paths: &std::collections::HashMap<u32, Vec<u32>>,
+    ) -> bool {
+        let team1: Vec<_> = soldiers.iter().copied()
+            .filter(|&id| teams.get_team(id) == Some(GraphwarTeam::Team1)).collect();
+        let team2: Vec<_> = soldiers.iter().copied()
+            .filter(|&id| teams.get_team(id) == Some(GraphwarTeam::Team2)).collect();
+        for (&id, reachable) in paths {
+            let opponents = match teams.get_team(id) {
+                Some(GraphwarTeam::Team1) => &team2,
+                Some(GraphwarTeam::Team2) => &team1,
+                None => continue,
+            };
+            if opponents.iter().any(|other| !reachable.contains(other)) {
+                return false;
+            }
+        }
+        if team1.len() == team2.len() {
+            let count = |ids: &[u32]| -> u32 {
+                ids.iter().filter_map(|id| paths.get(id))
+                    .map(|reachable| ids.iter().filter(|id| reachable.contains(id)).count() as u32)
+                    .fold(0u32, u32::wrapping_add)
+            };
+            let a = count(&team1);
+            let b = count(&team2);
+            if a.abs_diff(b) > a.max(b) / 100 {
+                return false;
+            }
+        }
+        true
+    }
+
     /// 见上一条函数的文档（`0x466c40`，220 B）：整条只是"取管理器 + 转手一次"。
     pub fn generate_terrain(
         &self,
@@ -714,6 +838,160 @@ pub fn generate_disk_pattern(
     push_disk_pattern(&mut out, next, 64, 7.5, 1, type_code, centre);
     push_disk_pattern(&mut out, next, 16, 3.0, 0, type_code, centre);
     out
+}
+
+#[cfg(test)]
+mod generation_flow_tests {
+    use super::*;
+    use crate::{events::Event, graphwar_event_queue::GraphwarEventQueue};
+    use std::{cell::RefCell, rc::Rc};
+
+    fn positions() -> Rc<RefCell<GraphwarPlanePosManager>> {
+        GraphwarPlanePosManager::new(Rc::new(RefCell::new(GraphwarEventQueue::new())))
+    }
+
+    #[test]
+    fn custom_success_places_soldiers_then_targets_and_flushes_once() {
+        let p = positions();
+        p.borrow().set_position(99, [0.0, 0.0, 0.5]);
+        let mut teams = TeamTable::new();
+        teams.add_to_team(1, GraphwarTeam::Team1);
+        teams.add_to_team(2, GraphwarTeam::Team2);
+        let mut obstacles = ObstacleTable::new();
+        let mut rng = ChaCha12::from_seed(&[7; 32]);
+        let batch = GraphwarLevelGenerator.generate_level_custom(
+            &[1], &[2], &teams, &p.borrow(), &mut obstacles, &mut || rng.next_u64(),
+            |o, _| o.clear_obstacles(),
+            |p, _| {
+                assert!(p.get_position(99).is_none());
+                assert!(p.get_position(1).unwrap()[0] < 0.0);
+                assert!(p.get_position(2).unwrap()[0] > 0.0);
+                assert_eq!(p.event_queue.borrow().len(), 3);
+                true
+            },
+        );
+        assert_eq!(batch, [Event::ClearObstacles, Event::PosInfo, Event::PosInfo]);
+        assert!(p.borrow().event_queue.borrow().is_empty());
+    }
+
+    #[test]
+    fn rejected_connectivity_repositions_without_regenerating_terrain() {
+        let p = positions();
+        let mut teams = TeamTable::new();
+        teams.add_to_team(1, GraphwarTeam::Team1);
+        let mut obstacles = ObstacleTable::new();
+        let mut rng = ChaCha12::from_seed(&[9; 32]);
+        let mut terrain_calls = 0;
+        let mut candidates = Vec::new();
+        let batch = GraphwarLevelGenerator.generate_level_custom(
+            &[1], &[], &teams, &p.borrow(), &mut obstacles, &mut || rng.next_u64(),
+            |o, _| { terrain_calls += 1; o.clear_obstacles(); },
+            |p, _| {
+                assert_eq!(p.get_all_positions().len(), 1);
+                candidates.push(p.get_position(1).unwrap());
+                candidates.len() == 3
+            },
+        );
+        assert_eq!(terrain_calls, 1);
+        assert_ne!(candidates[0], candidates[1]);
+        // 原版同一地形内不清失败布局的缓冲。
+        assert_eq!(batch, [Event::ClearObstacles, Event::PosInfo, Event::PosInfo, Event::PosInfo]);
+    }
+
+    #[test]
+    fn fifth_rejected_layout_regenerates_and_discards_old_events() {
+        let p = positions();
+        let mut obstacles = ObstacleTable::new();
+        let mut terrain_calls = 0;
+        let mut accepted_calls = 0;
+        let batch = GraphwarLevelGenerator.generate_level_custom(
+            &[], &[], &TeamTable::new(), &p.borrow(), &mut obstacles,
+            &mut || panic!("empty entity lists consume no placement RNG"),
+            |o, _| { terrain_calls += 1; o.clear_obstacles(); },
+            |_, _| { accepted_calls += 1; accepted_calls == 6 },
+        );
+        assert_eq!((terrain_calls, accepted_calls), (2, 6));
+        assert_eq!(batch, [Event::ClearObstacles]);
+    }
+
+    #[test]
+    fn placement_failure_skips_acceptance_and_event_batch_is_replaced() {
+        let p = positions();
+        let mut teams = TeamTable::new();
+        teams.add_to_team(1, GraphwarTeam::Team1);
+        let mut obstacles = ObstacleTable::new();
+        let mut terrain_calls = 0;
+        let mut accept_calls = 0;
+        let mut draws = 0;
+        let half = 1u64 << 63;
+        let batch = GraphwarLevelGenerator.generate_level_custom(
+            &[1], &[], &teams, &p.borrow(), &mut obstacles,
+            &mut || { draws += 1; half },
+            |o, _| {
+                terrain_calls += 1;
+                o.clear_obstacles();
+                if terrain_calls == 1 { o.add_obstacle(0.0, 0.0, 100.0); }
+            },
+            |_, _| { accept_calls += 1; true },
+        );
+        assert_eq!((terrain_calls, accept_calls, draws), (2, 1, 5 * 100 * 2 + 2));
+        assert_eq!(batch, [Event::ClearObstacles, Event::PosInfo]);
+    }
+
+    #[test]
+    fn default_checks_all_opponents_and_equal_team_internal_balance() {
+        use std::collections::HashMap;
+        let mut teams = TeamTable::new();
+        for id in [1, 2] { teams.add_to_team(id, GraphwarTeam::Team1); }
+        for id in [3, 4] { teams.add_to_team(id, GraphwarTeam::Team2); }
+        let mut paths = HashMap::from([
+            (1, vec![1, 2, 3, 4]), (2, vec![1, 2, 3, 4]),
+            (3, vec![1, 2, 3, 4]), (4, vec![1, 2, 3, 4]),
+        ]);
+        assert!(GraphwarLevelGenerator::accept_level_paths(&[1, 2, 3, 4], &teams, &paths));
+        paths.get_mut(&1).unwrap().retain(|&id| id != 2);
+        assert!(!GraphwarLevelGenerator::accept_level_paths(&[1, 2, 3, 4], &teams, &paths));
+        paths.get_mut(&3).unwrap().retain(|&id| id != 4);
+        assert!(GraphwarLevelGenerator::accept_level_paths(&[1, 2, 3, 4], &teams, &paths));
+        paths.get_mut(&1).unwrap().retain(|&id| id != 3);
+        assert!(!GraphwarLevelGenerator::accept_level_paths(&[1, 2, 3, 4], &teams, &paths));
+    }
+
+    #[test]
+    fn default_generation_runs_both_callbacks() {
+        let p = positions();
+        let mut teams = TeamTable::new();
+        teams.add_to_team(1, GraphwarTeam::Team1);
+        teams.add_to_team(2, GraphwarTeam::Team2);
+        let mut obstacles = ObstacleTable::new();
+        let mut rng = ChaCha12::from_seed(&[13; 32]);
+        let batch = GraphwarLevelGenerator.generate_level(
+            &[1, 2], &[], &teams, &p.borrow(), &mut obstacles, &mut || rng.next_u64(),
+        );
+        assert_eq!(batch[0], Event::ClearObstacles);
+        assert!(batch.iter().filter(|&&ev| ev == Event::AddObstacle).count() >= 5);
+        let paths = crate::graphwar_path_calculator::GraphwarPathCalculator::calculate_paths(
+            &p.borrow(), &obstacles,
+        );
+        assert!(paths[&1].contains(&2) && paths[&2].contains(&1));
+        assert!(p.borrow().event_queue.borrow().is_empty());
+    }
+
+    #[test]
+    fn equal_team_balance_allows_one_percent_of_the_larger_count() {
+        use std::collections::HashMap;
+        let mut teams = TeamTable::new();
+        let soldiers: Vec<u32> = (0..20).collect();
+        for &id in &soldiers {
+            teams.add_to_team(id, if id < 10 { GraphwarTeam::Team1 } else { GraphwarTeam::Team2 });
+        }
+        let mut paths: HashMap<_, _> = soldiers.iter().map(|&id| (id, soldiers.clone())).collect();
+        paths.get_mut(&0).unwrap().retain(|&id| id != 1);
+        // 两队队内有向可达对数为 99 / 100：abs=1 <= max/100=1。
+        assert!(GraphwarLevelGenerator::accept_level_paths(&soldiers, &teams, &paths));
+        paths.get_mut(&0).unwrap().retain(|&id| id != 2);
+        assert!(!GraphwarLevelGenerator::accept_level_paths(&soldiers, &teams, &paths));
+    }
 }
 
 #[cfg(test)]

@@ -1009,27 +1009,27 @@ pub const VARIANT_B_STEP_COARSE: f64 = 0.5;
 /// 见 [`VARIANT_B_STEP_COARSE`]。
 pub const VARIANT_B_STEP_FINE: f64 = 0.01;
 
-/// 变体 B 的**收敛/终止判据**。**观测**档（6 条指令逐条对得上）。
+/// 变体 B 的**粗精评一致/选中判据**。**观测**档（6 条指令逐条对得上）。
 ///
 /// 真机器码（`0x51dcd3` 起，紧跟在精评 `0x51dcc6 call score_function` 之后）：
 ///
 /// ```text
 /// 0x51dcd3  mov  eax, [rsp+0x250]     ; 精评回来的"计数/标签"分量
 /// 0x51dcda  cmp  eax, [rsp+0x38]      ; 与上一轮的同一个分量比
-/// 0x51dcde  jne  0x51dd09             ; 不一致 ⇒ 不判收敛，继续爬山
-/// 0x51dce0  movsd xmm0, [rsp+0x248]   ; 精评回来的分数
-/// 0x51dce9  subsd xmm0, [rsp+0x30]    ; 减上一轮分数
+/// 0x51dcde  jne  0x51dd09             ; 不一致 ⇒ 继续检查下个候选
+/// 0x51dce0  movsd xmm0, [rsp+0x248]   ; 精评四元组 +8 = dist
+/// 0x51dce9  subsd xmm0, [rsp+0x30]    ; 减候选粗评的 dist
 /// 0x51dcef  andpd xmm0, [abs 掩码]    ; |Δ|（符号位清零）
 /// 0x51dcf7  movsd xmm1, [0.5]
 /// 0x51dcff  ucomisd xmm1, xmm0        ; 0.5  vs  |Δ|
-/// 0x51dd03  ja   0x51e2d7             ; |Δ| < 0.5 ⇒ 收敛，跳收尾
+/// 0x51dd03  ja   0x51e2d7             ; |Δ| < 0.5 ⇒ 接受候选，进入本轮收尾
 /// ```
 ///
-/// ⇒ **收敛 = 计数分量相等 ∧ |Δscore| < 0.5**（严格小于；NaN 时 `ucomisd` 置 CF=ZF=1，
+/// ⇒ **一致 = hits 相等 ∧ |Δdist| < 0.5**（严格小于；NaN 时 `ucomisd` 置 CF=ZF=1，
 /// `ja` 不成立 ⇒ 不收敛，与 Rust 的 `<` 对 NaN 为 false 同义）。
 ///
 /// 阈值 0.5 与上面的粗评步长**同为 0.5**，但**是两个不同的用途**（一个是采样步长、
-/// 一个是分数容差）：`.rodata 0x19f6d0` 那一份 f64 被 3 处引用，`0x51dcf7` 是容差那处。
+/// 一个是距离容差）：`.rodata 0x19f6d0` 那一份 f64 被 3 处引用，`0x51dcf7` 是容差那处。
 #[must_use]
 pub fn variant_b_converged(
     prev_count: u32,
@@ -1084,6 +1084,338 @@ pub fn initial_population(p: &Params, mode: VarMode, next: &mut dyn FnMut() -> u
     (0..p.population)
         .map(|_| Individual::new(random_individual_w(&mut w, mode)))
         .collect()
+}
+
+/// 旧进化入口的纯计算门面。原版对象持有管理器/配置句柄，此门面把状态作为实参
+/// 注入，不声称复原了原版对象布局；现行自由函数接口保持不变。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct GraphwarFunctionEvolutionator;
+
+impl GraphwarFunctionEvolutionator {
+    /// 原版 `calculate_functions_old`：Linux **`0x51d080`**，arm64 **`0x413da0`**。
+    ///
+    /// **观测**（两平台全循环对照，尚无整函数机器码值级对拍）：
+    ///
+    /// * 从函数表取当前候选；仅 `None` 才调用 FunctionRandomizer 的
+    ///   `create_random_region → adjust_tokens → mutate_fine_tune`。`Some([])` 不重生。
+    ///   本模块对应 `random_individual_w` + `mutate_w`，复用连续 u32 随机字流。
+    /// * Normal 入口先 `remove_offset`；循环开始前启动计时，每轮顶部检查
+    ///   `elapsed > Duration::from_secs(25)`，等于 25 秒仍执行。代数参数用
+    ///   `p.generations`，候选数用 `p.population`；旧算法不使用 `per_slot`。
+    /// * 每轮简化当前候选的一份副本；第 0 个候选为未简化当前候选，
+    ///   槽 1..=20 为随机新生+微调，21..=35 为当前候选 `mutate_function`，
+    ///   36 起为简化副本 `mutate_function`（arm64 `0x414798` / `0x4147e4`）。
+    /// * 每个候选按 0.5 粗评。Normal 评分临时串 = `[ADD] + tokens +
+    ///   [CONST(y0 - evaluate_recursive(tokens, ±x0, 0, 0))]`，不经打印舍入；
+    ///   存入候选表的仍是未修正 tokens。DiffEq 不加修正常数。
+    /// * 按 score 降序稳定排序；原版 len<21 用插入排序，否则 driftsort。
+    ///   本实现使用 Rust 稳定 `sort_by`，同分保持槽顺序，NaN 比较 panic。
+    /// * 依次按 0.01 精评，首个 `hits` 相同且 `abs(精.dist-粗.dist)<0.5`
+    ///   的候选替换当前候选，并保留**粗评**四元组。不是比较 score！
+    ///   全部失败则保留原当前候选，不提前终止外层代循环。
+    /// * 最后再简化并返回长度 **1** 的 Vec<Individual>；尚未选中候选时
+    ///   四元组全零（x86 `0x51d2c4`），不是距离哨兵。
+    ///
+    /// `now` 为可注入的单调时钟读数，单位 Duration；本函数自行取起点。
+    /// `score` 是原版 `score_function` 的注入口，接收**已经修正**的 tokens
+    /// 与采样阶段；不能再给 Normal tokens 添加第二次修正。管理器快照、评分器
+    /// 和 RNG/时钟通过实参替代原版对象句柄。这是接口适配，非原版签名声明。
+    /// 随机子段复用已验证的生成/补齐/微调；本次 `mutate_function` 子段通过
+    /// 现有 40 条同流机器码夹具（token 标签、CONST 有效载荷逐位；非 CONST
+    /// 未初始化载荷不比较）。旧进化入口本身仍缺完整同流 oracle，整体只标 **观测**。
+    pub fn calculate_functions_old<F>(
+        initial: Option<Vec<Token>>,
+        p: &Params,
+        mode: VarMode,
+        origin: (f64, f64),
+        flip: bool,
+        next: &mut dyn FnMut() -> u64,
+        now: &mut dyn FnMut() -> std::time::Duration,
+        mut score: F,
+    ) -> Vec<Individual>
+    where
+        F: FnMut(&[Token], Phase) -> Evaluation,
+    {
+        use crate::math_function::MathFunction;
+        let mut w = Words::new(next);
+        let tokens = initial.unwrap_or_else(|| old_random_candidate(mode, &mut w));
+        let mut function = MathFunction::from_tokens(tokens);
+        if mode == VarMode::Normal {
+            function.remove_offset();
+        }
+        let mut best = Individual::with_evaluation(
+            function.into_tokens(), Evaluation { score: 0.0, dist: 0.0, hits: 0, esi: 0 },
+        );
+        let started = now();
+        for _ in 0..p.generations {
+            if now().saturating_sub(started) > std::time::Duration::from_secs(25) {
+                break;
+            }
+            let simplified = MathFunction::simplify_recursive(&best.tokens, &mut 0);
+            let mut candidates = Vec::new();
+            for slot in 0..p.population {
+                let tokens = match slot {
+                    0 => best.tokens.clone(),
+                    1..=20 => old_random_candidate(mode, &mut w),
+                    21..=35 => old_mutate_candidate(&best.tokens, mode, &mut w),
+                    _ => old_mutate_candidate(&simplified, mode, &mut w),
+                };
+                let corrected = old_score_tokens(&tokens, mode, origin, flip);
+                let evaluation = score(&corrected, Phase::Coarse);
+                candidates.push(Individual::with_evaluation(tokens, evaluation));
+            }
+            candidates.sort_by(|a, b| score_ordering(b.score, a.score));
+            for candidate in candidates {
+                let corrected = old_score_tokens(&candidate.tokens, mode, origin, flip);
+                let fine = score(&corrected, Phase::Fine);
+                if variant_b_converged(candidate.hits, fine.hits, candidate.dist, fine.dist) {
+                    best = candidate;
+                    break;
+                }
+            }
+        }
+        best.tokens = MathFunction::simplify_recursive(&best.tokens, &mut 0);
+        vec![best]
+    }
+}
+
+// 下列都是入口内子段的抽取，不宣称为原版独立函数。
+fn old_random_candidate(mode: VarMode, w: &mut Words<'_>) -> Vec<Token> {
+    let mut tokens = random_individual_w(w, mode);
+    mutate_w(&mut tokens, w);
+    tokens
+}
+
+fn old_mutate_candidate(parent: &[Token], mode: VarMode, w: &mut Words<'_>) -> Vec<Token> {
+    let mut tokens = parent.to_vec();
+    if w.sign() < 0 {
+        mutate_w(&mut tokens, w);
+        return tokens;
+    }
+    // FunctionRandomizer::mutate_function 的 splice 臂。这里复用本模块完整的
+    // assemble_w；math_function 中同名 adjust_tokens 仍登记有截断边界缺口。
+    let replacement = if tokens.len() < 20 { gen_tokens_w(w, mode) } else { Vec::new() };
+    if tokens.is_empty() {
+        tokens = replacement;
+    } else {
+        let first = w.u64();
+        let second = w.u64();
+        let start = (first % tokens.len() as u64) as usize;
+        let end = start + (second % (tokens.len() - start) as u64) as usize;
+        tokens.splice(start..end, replacement);
+    }
+    assemble_w(&mut tokens, mode, w);
+    tokens
+}
+
+fn old_score_tokens(tokens: &[Token], mode: VarMode, origin: (f64, f64), flip: bool) -> Vec<Token> {
+    if mode == VarMode::DiffEq {
+        return tokens.to_vec();
+    }
+    let x = if flip { -origin.0 } else { origin.0 };
+    let offset = origin.1 - crate::math_function::eval(tokens, x, 0.0, 0.0);
+    let mut corrected = Vec::with_capacity(tokens.len() + 2);
+    corrected.push(Token::op(Function::Add));
+    corrected.extend_from_slice(tokens);
+    corrected.push(Token::constant(offset));
+    corrected
+}
+
+#[cfg(test)]
+mod old_evolution_tests {
+    use super::*;
+    use crate::{_scaffold::rng::ChaCha12, math_function::{parse, MathFunction}};
+    use std::time::Duration;
+
+    fn config(generations: u32, population: u32) -> Params {
+        Params { generations, population, per_slot: 5, limit: 10 }
+    }
+
+    #[test]
+    fn initialization_distinguishes_missing_from_empty_and_simplifies_at_return() {
+        let zero = Evaluation { score: 0.0, dist: 0.0, hits: 0, esi: 0 };
+        for input in [Some(Vec::new()), Some(parse("2+3"))] {
+            let expected = MathFunction::simplify_recursive(input.as_ref().unwrap(), &mut 0);
+            let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+                input, &config(0, 40), VarMode::DiffEq, (0.0, 0.0), false,
+                &mut || panic!("Some must not initialize randomly"), &mut || Duration::ZERO,
+                |_, _| panic!("zero generations must not score"),
+            );
+            assert_eq!(out, [Individual::with_evaluation(expected, zero)]);
+        }
+        let mut rng = ChaCha12::from_seed(&[7; 32]);
+        let mut draws = 0;
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+            None, &config(0, 40), VarMode::Normal, (0.0, 0.0), false,
+            &mut || { draws += 1; rng.next_u64() }, &mut || Duration::ZERO,
+            |_, _| panic!("zero generations must not score"),
+        );
+        assert_eq!(out.len(), 1);
+        assert!(draws > 0 && is_well_formed(&out[0].tokens));
+        assert_eq!(out[0].evaluation(), zero);
+    }
+
+    #[test]
+    fn normal_strips_old_offset_then_uses_unrounded_mirrored_correction() {
+        let mut phases = Vec::new();
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+            Some(parse("x+7")), &config(1, 1), VarMode::Normal, (2.0, 3.1256789), true,
+            &mut || panic!("one incumbent consumes no RNG"), &mut || Duration::ZERO,
+            |tokens, phase| {
+                phases.push(phase.step());
+                assert_eq!(tokens, [Token::op(Function::Add), Token::op(Function::VarX),
+                    // 两个 f64 相减的舍入值；不是十进制 5.1256789 的最近数。
+                    Token::constant(5.1256789000000005)]);
+                // 精评的 score 故意不同；判据只比较 hits/dist，且不写回精评四元组。
+                Evaluation { score: if phase == Phase::Coarse { 10.0 } else { -999.0 },
+                    dist: 4.0, hits: 2, esi: 3 }
+            },
+        );
+        assert_eq!(phases, [0.5, 0.01]);
+        assert_eq!(out[0].tokens, parse("x"));
+        assert_eq!(out[0].evaluation(), Evaluation { score: 10.0, dist: 4.0, hits: 2, esi: 3 });
+    }
+
+    #[test]
+    fn stable_sort_and_fine_rejection_select_next_candidate() {
+        let mut rng = ChaCha12::from_seed(&[11; 32]);
+        let mut coarse = Vec::new();
+        let mut fine_calls = 0;
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+            Some(parse("x")), &config(1, 3), VarMode::DiffEq, (0.0, 0.0), false,
+            &mut || rng.next_u64(), &mut || Duration::ZERO,
+            |tokens, phase| {
+                match phase {
+                    Phase::Coarse => {
+                        coarse.push(tokens.to_vec());
+                        Evaluation { score: if coarse.len() == 1 { -1.0 } else { 100.0 },
+                            dist: 2.0, hits: 1, esi: 0 }
+                    }
+                    Phase::Fine => {
+                        assert_eq!(tokens, coarse[fine_calls + 1]);
+                        fine_calls += 1;
+                        // 并列的槽 1 先被精评；0.5 边界拒绝，然后槽 2 通过。
+                        Evaluation { score: -1000.0, dist: if fine_calls == 1 { 2.5 } else { 2.25 },
+                            hits: 1, esi: 0 }
+                    }
+                }
+            },
+        );
+        assert_eq!(fine_calls, 2);
+        assert_eq!(out[0].score, 100.0);
+        assert_eq!(out[0].dist, 2.0);
+        let expected = MathFunction::simplify_recursive(&coarse[2], &mut 0);
+        assert_eq!(out[0].tokens.len(), expected.len());
+        for (a, b) in out[0].tokens.iter().zip(expected) {
+            assert_eq!(a.tag, b.tag);
+            assert_eq!(a.value.to_bits(), b.value.to_bits());
+        }
+    }
+
+    #[test]
+    fn all_fine_failures_keep_incumbent_and_continue_next_generation() {
+        let mut coarse_calls = 0;
+        let mut fine_calls = 0;
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+            Some(parse("x")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
+            &mut || panic!("no mutation slots"), &mut || Duration::ZERO,
+            |_, phase| match phase {
+                Phase::Coarse => { coarse_calls += 1;
+                    Evaluation { score: 5.0, dist: 2.0, hits: 0, esi: 0 } }
+                Phase::Fine => { fine_calls += 1;
+                    Evaluation { score: 5.0, dist: 2.0, hits: 1, esi: 0 } }
+            },
+        );
+        assert_eq!((coarse_calls, fine_calls), (3, 3));
+        assert_eq!(out[0].tokens, parse("x"));
+        assert_eq!(out[0].evaluation(), Evaluation { score: 0.0, dist: 0.0, hits: 0, esi: 0 });
+    }
+
+    #[test]
+    fn exact_25_seconds_is_allowed_one_nanosecond_more_stops_next_generation() {
+        let mut clock = [Duration::from_secs(100), Duration::from_secs(125),
+                         Duration::new(125, 1)].into_iter();
+        let mut scores = 0;
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+            Some(parse("x")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
+            &mut || panic!("no mutation slots"), &mut || clock.next().unwrap(),
+            |_, _| { scores += 1; Evaluation::scalar(4.0) },
+        );
+        assert_eq!(scores, 2);
+        assert_eq!(out[0].score, 4.0);
+        let mut clock = [Duration::ZERO, Duration::from_secs(26)].into_iter();
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+            Some(parse("2+3")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
+            &mut || panic!("no mutation slots"), &mut || clock.next().unwrap(),
+            |_, _| panic!("budget checked before scoring"),
+        );
+        assert_eq!(out[0].tokens, [Token::constant(5.0)]);
+        assert_eq!(out[0].dist, 0.0);
+    }
+
+    #[test]
+    fn all_mutation_bands_run_deterministically_and_remain_well_formed() {
+        let run = || {
+            let mut rng = ChaCha12::from_seed(&[27; 32]);
+            let mut coarse_calls = 0;
+            let mut fine_calls = 0;
+            let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+                Some(parse("x+2*3")), &config(2, 40), VarMode::DiffEq, (0.0, 0.0), false,
+                &mut || rng.next_u64(), &mut || Duration::ZERO,
+                |tokens, phase| {
+                    assert!(is_well_formed(tokens));
+                    match phase {
+                        Phase::Coarse => coarse_calls += 1,
+                        Phase::Fine => fine_calls += 1,
+                    }
+                    Evaluation { score: -(tokens.len() as f64), dist: 1.0, hits: 0, esi: 0 }
+                },
+            );
+            (out, coarse_calls, fine_calls)
+        };
+        let first = run();
+        assert_eq!(first, run());
+        assert_eq!((first.1, first.2), (80, 2));
+        assert_eq!(first.0.len(), 1);
+    }
+
+    #[test]
+    fn mutation_subsegment_matches_existing_machine_code_fixture() {
+        // 现有夹具由 ai_gen_parity 的 unicorn 原版调用生成；不改夹具来迁就实现。
+        use Function::*;
+        let tags = [VarX, VarY, VarDy, Add, Sub, UnaryMinus, Mul, Divide, Pow,
+                    Sqrt, Log, Ln, Exp, Abs, Sin, Cos, Tan, Const];
+        let decode = |text: &str| -> Vec<Token> {
+            text.split(',').filter(|s| !s.is_empty()).map(|entry| {
+                let (tag, bits) = entry.split_once(':').unwrap();
+                Token { tag: tags[tag.parse::<usize>().unwrap()],
+                    value: f64::from_bits(u64::from_str_radix(bits, 16).unwrap()) }
+            }).collect()
+        };
+        let mut checked = 0;
+        for line in include_str!("../fixtures/ai_gen_parity.tsv").lines().skip(1) {
+            let fields: Vec<_> = line.split('\t').collect();
+            if fields[1] != "factory" { continue; }
+            let mut key = [0u8; 32];
+            for (i, byte) in key.iter_mut().enumerate() {
+                *byte = u8::from_str_radix(&fields[3][i * 2..i * 2 + 2], 16).unwrap();
+            }
+            let mut rng = ChaCha12::from_seed(&key);
+            let mut next = || rng.next_u64();
+            let mode = if fields[4] == "0" { VarMode::Normal } else { VarMode::DiffEq };
+            let got = old_mutate_candidate(&decode(fields[5]), mode, &mut Words::new(&mut next));
+            let expected = decode(fields[6]);
+            assert_eq!(got.len(), expected.len(), "{} length", fields[0]);
+            for (a, b) in got.iter().zip(expected) {
+                assert_eq!(a.tag, b.tag, "{} tag", fields[0]);
+                if a.tag == Const {
+                    assert_eq!(a.value.to_bits(), b.value.to_bits(), "{} constant", fields[0]);
+                }
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 40);
+    }
 }
 
 // ---------------------------------------------------------------------------
