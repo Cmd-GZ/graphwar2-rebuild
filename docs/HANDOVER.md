@@ -10,7 +10,7 @@
 
 1. **P1 — 从真实缺口恢复客户端控制器**：
    - F1 地址审计已清账（`fake=0`、`move=0`）；原缺失函数并未因此消失。当前 F3 确证缺边界 14 条（含两个远端处理器、主命令总线、游戏服线程和四个节点泛型实例），另有 7 条合并/片段模型明确记为 F2。
-   - **下一项选择 `GraphwarRemoteEventHandler::handle_client_remote_event`（Linux `0x3dee00`）**：先逐 tag 对账原版入口的分派表、前置校验、manager 调用及发布顺序，再将现有 `dispatch` 中的观测/推断项逐个闭环；不通过加壳或改名把局部模型升成完整函数。
+   - **当前推进 `GraphwarRemoteEventHandler::handle_client_remote_event`（Linux `0x3dee00`）**：两侧逐 tag 入口已固化于 `fixtures/remote_dispatch_entries.tsv`，复跑 `.reference/venv/bin/python tools/remote_dispatch_audit.py --check`。该入口在服务端处理客户端请求（25 个专用分支）；现有 `dispatch` 是相反方向的广播局部实现。下一步从已核对的 `LockRequest` 权限链展开，逐条闭合 25 个分支的载荷、身份/房主校验、manager 调用与发布顺序；完整处理器仍为 F3。
    - 持续将 `client/src/screens/*.gd` 的流程迁回对应 Rust 模块，保留原版视图边界。`0x4c5b50` 换队闭包已由机器码语料验收，但父函数到闭包的 Godot 信号绑定仍待取证。
 2. **P2 — 补齐剩余函数边界与接线**：
    - `GraphwarTeamManager::get_most_empty_team` 与 `GraphwarTurnManager::get_turn_mode` 已恢复类型/方法真名，旧类型名仅作兼容别名；GSM 的部分同类型模型仍非完整原函数，详见 `fixtures/function_coverage.tsv` 的 F2 判词。

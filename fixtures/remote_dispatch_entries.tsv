@@ -1,0 +1,152 @@
+# Original Linux ELF sha256=9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
+# Routing entries only; no claim about complete payload validation or manager side effects.
+# Event names from original serde VARIANTS @0x961608; each table has exactly 70 entries (cmp index,0x45).
+handler	direction	tag	event	index	case_entry	route	first_block_call_site	first_block_call_target	grade
+handle_client_remote_event	client_to_server	0	Tick	-1	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	1	TickRequest	0	0x3dee62	explicit	0x3dee6d	0x46d040	观测
+handle_client_remote_event	client_to_server	2	TickReply	1	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	3	Subscribe	2	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	4	NewConnectionRequest	3	0x3df87c	explicit	0x3df8b4	0x46d260	观测
+handle_client_remote_event	client_to_server	5	NewConnection	4	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	6	ConnectionRemoved	5	0x3df2b8	explicit	-	-	观测
+handle_client_remote_event	client_to_server	7	ConnectedToServer	6	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	8	NewPlayerRequest	7	0x3df7c6	explicit	-	-	观测
+handle_client_remote_event	client_to_server	9	NewBotRequest	8	0x3df364	explicit	0x3df397	0x3e5910	观测
+handle_client_remote_event	client_to_server	10	BotAdded	9	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	11	ChangeTeamRequest	10	0x3df6ca	explicit	0x3df6e3	0x3e5910	观测
+handle_client_remote_event	client_to_server	12	RemovePlayerRequest	11	0x3dface	explicit	0x3dfae7	0x3e5910	观测
+handle_client_remote_event	client_to_server	13	PlayerInfo	12	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	14	EntityRemoved	13	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	15	SoldierInfo	14	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	16	AddSoldierRequest	15	0x3dfb55	explicit	0x3dfb6e	0x3e5910	观测
+handle_client_remote_event	client_to_server	17	RemoveSoldierRequest	16	0x3dfdbc	explicit	0x3dfdd5	0x3e5910	观测
+handle_client_remote_event	client_to_server	18	AxisModeChangeRequest	17	0x3dfd47	explicit	0x3dfd54	0x3e5910	观测
+handle_client_remote_event	client_to_server	19	FunctionModeChangeRequest	18	0x3df243	explicit	0x3df250	0x3e5910	观测
+handle_client_remote_event	client_to_server	20	TurnModeChangeRequest	19	0x3df751	explicit	0x3df75e	0x3e5910	观测
+handle_client_remote_event	client_to_server	21	TimeModeChangeRequest	20	0x3df53a	explicit	0x3df547	0x3e5910	观测
+handle_client_remote_event	client_to_server	22	GameNameRequest	21	0x3df113	explicit	0x3df12c	0x3e5910	观测
+handle_client_remote_event	client_to_server	23	TargetInfo	22	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	24	TeamInfo	23	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	25	RemoveTeam	24	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	26	PosInfo	25	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	27	LifeInfo	26	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	28	LifeQueuedDeath	27	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	29	GameNameInfo	28	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	30	GameStateInfo	29	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	31	GameStartRequest	30	0x3dfbd5	explicit	0x3dfbe2	0x3e5910	观测
+handle_client_remote_event	client_to_server	32	FunctionFireRequest	31	0x3dfc46	explicit	0x3dfc69	0x46d8c0	观测
+handle_client_remote_event	client_to_server	33	FunctionFire	32	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	34	FunctionUpdateRequest	33	0x3dfeb6	explicit	0x3dfeed	0x46d8c0	观测
+handle_client_remote_event	client_to_server	35	FunctionInfo	34	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	36	FunctionActive	35	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	37	FunctionPoints	36	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	38	FunctionsCalculated	37	0x3dfe3c	explicit	0x3dfe47	0x46c7c0	观测
+handle_client_remote_event	client_to_server	39	ClearObstacles	38	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	40	AddObstacle	39	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	41	DestroyObstacle	40	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	42	QueueDestroyObstacle	41	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	43	TurnInfo	42	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	44	EffectInfo	43	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	45	AxisModeInfo	44	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	46	FunctionModeInfo	45	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	47	TurnModeInfo	46	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	48	TimeModeInfo	47	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	49	EndOfTurnInfo	48	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	50	SkinGraphicsRequest	49	0x3deee3	explicit	0x3def20	0x46d8c0	观测
+handle_client_remote_event	client_to_server	51	SkinGraphicsInfo	50	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	52	FaceGraphicsRequest	51	0x3df5af	explicit	0x3df5ec	0x46d8c0	观测
+handle_client_remote_event	client_to_server	53	FaceGraphicsInfo	52	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	54	HatGraphicsRequest	53	0x3dffc6	explicit	0x3e0003	0x46d8c0	观测
+handle_client_remote_event	client_to_server	55	HatGraphicsInfo	54	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	56	EntityEffectInfo	55	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	57	TurnLimitInfo	56	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	58	TurnCountInfo	57	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	59	NameRequest	58	0x3deffe	explicit	0x3df035	0x46d8c0	观测
+handle_client_remote_event	client_to_server	60	NameInfo	59	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	61	ColorInfo	60	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	62	GameInfo	61	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	63	GameHeartbeat	62	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	64	GameRemoved	63	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	65	VersionInfo	64	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	66	RankRequest	65	0x3df437	explicit	0x3df461	0x46d8c0	观测
+handle_client_remote_event	client_to_server	67	RankInfo	66	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	68	LockRequest	67	0x3df1bf	explicit	0x3df1d8	0x3e5910	观测
+handle_client_remote_event	client_to_server	69	LockInfo	68	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	70	ChatMessageRequest	69	0x3dfa00	explicit	-	-	观测
+handle_client_remote_event	client_to_server	71	ChatMessage	70	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	72	BanConnectionRequest	71	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_client_remote_event	client_to_server	73	ClearBansRequest	72	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	0	Tick	-2	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	1	TickRequest	-1	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	2	TickReply	0	0x3e288a	explicit	0x3e2893	0x46d040	观测
+handle_server_remote_event	server_to_client	3	Subscribe	1	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	4	NewConnectionRequest	2	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	5	NewConnection	3	0x3e3847	explicit	-	-	观测
+handle_server_remote_event	server_to_client	6	ConnectionRemoved	4	0x3e39b5	explicit	0x3e39d4	0x46c7c0	观测
+handle_server_remote_event	server_to_client	7	ConnectedToServer	5	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	8	NewPlayerRequest	6	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	9	NewBotRequest	7	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	10	BotAdded	8	0x3e3d75	explicit	0x3e3d7f	0x46c5a0	观测
+handle_server_remote_event	server_to_client	11	ChangeTeamRequest	9	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	12	RemovePlayerRequest	10	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	13	PlayerInfo	11	0x3e36e1	explicit	0x3e36eb	0x46d8c0	观测
+handle_server_remote_event	server_to_client	14	EntityRemoved	12	0x3e3464	explicit	-	-	观测
+handle_server_remote_event	server_to_client	15	SoldierInfo	13	0x3e34b2	explicit	0x3e34bc	0x46e580	观测
+handle_server_remote_event	server_to_client	16	AddSoldierRequest	14	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	17	RemoveSoldierRequest	15	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	18	AxisModeChangeRequest	16	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	19	FunctionModeChangeRequest	17	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	20	TurnModeChangeRequest	18	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	21	TimeModeChangeRequest	19	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	22	GameNameRequest	20	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	23	TargetInfo	21	0x3e3197	explicit	0x3e319d	0x46ee00	观测
+handle_server_remote_event	server_to_client	24	TeamInfo	22	0x3e33fc	explicit	0x3e3407	0x46e7a0	观测
+handle_server_remote_event	server_to_client	25	RemoveTeam	23	0x3e2d64	explicit	0x3e2d6a	0x46e7a0	观测
+handle_server_remote_event	server_to_client	26	PosInfo	24	0x3e32d4	explicit	0x3e32f4	0x46c9e0	观测
+handle_server_remote_event	server_to_client	27	LifeInfo	25	0x3e38dd	explicit	0x3e38eb	0x46d6a0	观测
+handle_server_remote_event	server_to_client	28	LifeQueuedDeath	26	0x3e3787	explicit	0x3e3791	0x46d6a0	观测
+handle_server_remote_event	server_to_client	29	GameNameInfo	27	0x3e2f9d	explicit	0x3e2fb8	0x46c7c0	观测
+handle_server_remote_event	server_to_client	30	GameStateInfo	28	0x3e3dd3	explicit	0x3e3dda	0x46c7c0	观测
+handle_server_remote_event	server_to_client	31	GameStartRequest	29	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	32	FunctionFireRequest	30	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	33	FunctionFire	31	0x3e3e36	explicit	0x3e3e3c	0x46c7c0	观测
+handle_server_remote_event	server_to_client	34	FunctionUpdateRequest	32	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	35	FunctionInfo	33	0x3e3ffe	explicit	0x3e403c	0x46e9c0	观测
+handle_server_remote_event	server_to_client	36	FunctionActive	34	0x3e3f93	explicit	0x3e3f9d	0x46e9c0	观测
+handle_server_remote_event	server_to_client	37	FunctionPoints	35	0x3e2ba9	explicit	0x3e2be9	0x46e9c0	观测
+handle_server_remote_event	server_to_client	38	FunctionsCalculated	36	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	39	ClearObstacles	37	0x3e37ed	explicit	0x3e37f0	0x46ebe0	观测
+handle_server_remote_event	server_to_client	40	AddObstacle	38	0x3e40e4	explicit	0x3e4101	0x46ebe0	观测
+handle_server_remote_event	server_to_client	41	DestroyObstacle	39	0x3e2e6b	explicit	0x3e2e88	0x46ebe0	观测
+handle_server_remote_event	server_to_client	42	QueueDestroyObstacle	40	0x3e364d	explicit	0x3e366d	0x46ebe0	观测
+handle_server_remote_event	server_to_client	43	TurnInfo	41	0x3e3131	explicit	0x3e313b	0x46ce20	观测
+handle_server_remote_event	server_to_client	44	EffectInfo	42	0x3e3b39	explicit	0x3e3b5c	0x46cc00	观测
+handle_server_remote_event	server_to_client	45	AxisModeInfo	43	0x3e30a3	explicit	0x3e30aa	0x46e140	观测
+handle_server_remote_event	server_to_client	46	FunctionModeInfo	44	0x3e2b1b	explicit	0x3e2b22	0x46e140	观测
+handle_server_remote_event	server_to_client	47	TurnModeInfo	45	0x3e4173	explicit	0x3e417a	0x46ce20	观测
+handle_server_remote_event	server_to_client	48	TimeModeInfo	46	0x3e336e	explicit	0x3e3375	0x46e140	观测
+handle_server_remote_event	server_to_client	49	EndOfTurnInfo	47	0x3e3558	explicit	0x3e3569	0x46ce20	观测
+handle_server_remote_event	server_to_client	50	SkinGraphicsRequest	48	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	51	SkinGraphicsInfo	49	0x3e3cf0	explicit	0x3e3cfe	0x46d480	观测
+handle_server_remote_event	server_to_client	52	FaceGraphicsRequest	50	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	53	FaceGraphicsInfo	51	0x3e35c8	explicit	0x3e35d6	0x46d480	观测
+handle_server_remote_event	server_to_client	54	HatGraphicsRequest	52	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	55	HatGraphicsInfo	53	0x3e2910	explicit	0x3e291e	0x46d480	观测
+handle_server_remote_event	server_to_client	56	EntityEffectInfo	54	0x3e2dc3	explicit	0x3e2dce	0x46dae0	观测
+handle_server_remote_event	server_to_client	57	TurnLimitInfo	55	0x3e3eed	explicit	0x3e3ef7	0x46c7c0	观测
+handle_server_remote_event	server_to_client	58	TurnCountInfo	56	0x3e41d5	explicit	0x3e41db	0x46c7c0	观测
+handle_server_remote_event	server_to_client	59	NameRequest	57	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	60	NameInfo	58	0x3e2a96	explicit	0x3e2aa4	0x46df20	观测
+handle_server_remote_event	server_to_client	61	ColorInfo	59	0x3e3c3d	explicit	0x3e3c44	0x46dd00	观测
+handle_server_remote_event	server_to_client	62	GameInfo	60	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	63	GameHeartbeat	61	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	64	GameRemoved	62	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	65	VersionInfo	63	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	66	RankRequest	64	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	67	RankInfo	65	0x3e2a29	explicit	0x3e2a37	0x46e360	观测
+handle_server_remote_event	server_to_client	68	LockRequest	66	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	69	LockInfo	67	0x3e2995	explicit	0x3e299c	0x46c7c0	观测
+handle_server_remote_event	server_to_client	70	ChatMessageRequest	68	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	71	ChatMessage	69	0x3e322d	explicit	-	-	观测
+handle_server_remote_event	server_to_client	72	BanConnectionRequest	70	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测
+handle_server_remote_event	server_to_client	73	ClearBansRequest	71	0x3e4267	diagnostic-default	0x3e427a	slot 0x9ba768 -> 0x74b510	观测

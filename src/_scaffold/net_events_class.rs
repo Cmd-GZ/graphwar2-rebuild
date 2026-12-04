@@ -3,12 +3,12 @@
 //! # 这一份补的是什么
 //!
 //! 原版客户端收到服务端事件后，由 **`GraphwarRemoteEventHandler::handle_server_remote_event`**
-//! （x86 **`0x3e6df0`** / arm64 **`0x3e2830`**，分派落在 `tag - 2` 上）按判别值调到各个 manager 的
+//! （Linux x86-64 **`0x3e2830`**，分派落在 `tag - 2` 上）按判别值调到各个 manager 的
 //! setter（每个 manager 的模块文档里都记着自己那几个调用点，见下表）。
-//! 我方**这个模块没有复元**（`docs/02-module-map.md` §17 把 `graphwar_remote_event_handler.rs`
-//! 记成"只落了枚举与名字表，171 个锚点的分发/订阅行为未实现"），于是客户端侧这条链路是**断的**：
-//! 界面层（`client/src/net/session.gd::_apply`）只把少数事件落到自己的 `room` 字典上，
-//! 复原出来的 22 个 manager 一个字节都收不到 —— 靶子/名字/外观/特效/实体删除全都到不了绘制层。
+//! 我方仍未完整复原这个处理器；当前由下方外壳调用原版同名模块中的局部分派。
+//! 两个方向的入口矩阵见 `fixtures/remote_dispatch_entries.tsv`，不能把已接通的局部链路
+//! 当成完整原版控制流。界面层（`client/src/net/session.gd::_apply`）还维护自己的 `room` 字典，
+//! 并通过本桥把已支持的广播送给复原 manager；各事件证据强弱见下表。
 //!
 //! 本文件就是那条**断链的接线**（scaffold，不是复原物）：
 //!
@@ -87,8 +87,8 @@ use crate::graphwar_team_manager::GraphwarTeam;
 use crate::graphwar_turn_manager::TurnMode;
 
 /// **T49**：派发层的语义已经搬回
-/// [`crate::graphwar_remote_event_handler`]（原版 `GraphwarRemoteEventHandler::handle_client_remote_event`
-/// `0x3dee00`）。本文件现在只剩 **GDExtension 外壳**（`GwNetEvents`，原版没有）。
+/// [`crate::graphwar_remote_event_handler`]（原版 `GraphwarRemoteEventHandler::handle_server_remote_event`
+/// Linux `0x3e2830` 的局部候选）。本文件现在只剩 **GDExtension 外壳**（`GwNetEvents`，原版没有）。
 ///
 /// 下面这行 `pub use` 保证老路径 `_scaffold::net_events_class::{WireEvent, Calls, dispatch, parse_*, is_bot_skin}`
 /// **一个字都不用改** ⇒ 调用方零改动（`client/src/net/session.gd` 经 `GwNetEvents` 间接用）。

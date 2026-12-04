@@ -237,8 +237,8 @@ def macro_name_tags(name):
 ADDR_MANUAL = {
     # Batch 4：已审计的元数据/调用点不能算函数实现。保留地址证据，不靠改写注释避开扫描。
     "0x3b0830": ("F3", "register-only", "Command::evidence 只是元数据；主命令总线没有完整函数体"),
-    "0x3dee00": ("F3", "register-only", "连接 tick 的被调者注释不是远端处理器；dispatch 仍是混合证据的局部模型"),
-    "0x3e2830": ("F3", "register-only", "kernel_push_position 是验收生产端；服务端远端事件处理器未落码"),
+    "0x3dee00": ("F3", "register-only", "服务端 tick 的被调者注释不是实现；该入口处理客户端请求，现有 dispatch 处理相反方向的广播"),
+    "0x3e2830": ("F3", "register-only", "kernel_push_position 是验收生产端；客户端接收服务端广播的完整处理器仍未落码"),
     "0x4500c0": ("F3", "register-only", "gate_set_turn_mode 是验收生产端；game_server_thread 未落码"),
     **{addr: ("F3", "register-only", "unknowns 是未知清单；泛型本体存在，但该单态化边界未落码")
        for addr in ("0x3aafa0", "0x3ab0a0", "0x3ab190", "0x3ab590")},

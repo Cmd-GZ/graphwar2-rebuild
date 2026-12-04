@@ -26,16 +26,16 @@
 //!
 //! | 原版函数 | 我方状态 | 说明 |
 //! |---|---|---|
-//! | `0x3dee00` `handle_client_remote_event` | **未落码（0 个函数体）** | 原版这一条就有 80 个 Location 锚、反编译约 2449 行：它是"客户端/服务端收到一条事件 → 落到对应 manager"的大分派体，体内还内联了大批别的模块的 setter |
+//! | `0x3dee00` `handle_client_remote_event` | **未落码（0 个函数体）** | 原版这一条就有 80 个 Location 锚、反编译约 2449 行：它在服务端处理来自客户端的请求：跳表有 25 个专用分支，不能用下方服务端广播的 `dispatch` 冒充 |
 //! | `0x3e5910` `is_leader` | **已落码（T114）** | 见 §3 的逐条证据 + `impl GraphwarRemoteEventHandler::is_leader`（单测在 `mod leader_tests`）；语义 = **"连接 id 最小的那个玩家是 leader"** |
-//! | `0x3e2830` `handle_server_remote_event`（第三个别名函数） | 不搬 | 台账判 **`multi`**（主文件 88 锚 + 另 8 个模块各 1–5 锚，`docs/06-verification.md` (6-74.5)）⇒ `AGENTS.md` §4「边界无证据不猜不搬」，**只登记、不碰** |
+//! | `0x3e2830` `handle_server_remote_event`（处理服务端广播） | 未完整落码 | 台账判 **`multi`**（主文件 88 锚 + 另 8 个模块各 1–5 锚）；入口路由已观测，完整对象图与各分支副作用仍待复原 |
 //!
 //! ⚠️ **T49 更正**：这段派发层的**语义**已经搬回本文件（§5）——`WireEvent` / `dispatch` /
 //! `parse_*` / `is_bot_skin` 现在住在这里，`_scaffold/net_events_class.rs` 只剩 GDExtension 外壳。
 //!
 //! 我方现在能指到"远端事件"这条链路的只有**自造桥接**，按 §4 不进复原层：
 //! `src/_scaffold/net_events_class.rs`（`GwNetEvents`：线上事件 → 复原 manager 的派发桥，
-//! 文件头自述"**不是复原物**"，因为本模块没复原所以客户端这条链路是断的）。
+//! 文件头自述"**不是复原物**"，该桥已有局部实现，但不等于原版完整处理器）。
 //! 枚举/判别值侧的证据在 `src/events.rs`（`enum Event`，74 变体）与
 //! `src/graphwar_event_handler.rs`（`DISPATCH_NAME_TAGS`，72 条名字→判别值）。
 //!
@@ -105,10 +105,9 @@ pub enum Link {
 
 /// 一个已归属的函数（证据行，不是行为实现）。
 ///
-/// ⚠️ 为什么没有 arm64 列：本机 checkout 的 `.reference/upstream/` 只有 x86 的
-/// `libgraphwarrust.so` 与 `analysis/funcstarts_ghidra_va.pkl`，**没有** arm64 `.so`；
-/// 别的文档里引用的 arm64 地址在本 checkout 无法复算 ⇒ 宁可不给，也不抄二手数字
-/// （`AGENTS.md` §0.3「每条结论必须标证据等级」）。
+/// 本表只记录 Linux 的可归属函数及锚点；Android 交叉命名见
+/// `fixtures/naming_android.tsv`，并不表示本机缺少 Android 原版二进制。
+
 #[derive(Debug, Clone, Copy)]
 pub struct Func {
     pub name: &'static str,
@@ -123,8 +122,8 @@ pub struct Func {
 
 /// 本模块**这两条**（= 台账里判 `mismatch` 的那两条）函数的证据行。
 ///
-/// 第三个别名函数 `handle_server_remote_event`（`0x3e2830`，主文件 88 锚 + 另 8 个模块各 1–5 锚）
-/// 台账判 `multi` ⇒ 按 `AGENTS.md` §4 **只登记、不搬、不列进本表**（`docs/06-verification.md` (6-74.5)）。
+/// 另一个处理器 `handle_server_remote_event`（`0x3e2830`，主文件 88 锚 + 另 8 个模块各 1–5 锚）
+/// 台账判 `multi`（内联引用多个文件）；本简表未列该行，完整入口矩阵另见分派台账。
 pub const FUNCTIONS: &[Func] = &[
     Func {
         name: "GraphwarRemoteEventHandler::handle_client_remote_event",
@@ -151,7 +150,7 @@ pub const FUNCTIONS: &[Func] = &[
 /// 弱句柄取值 —— x86 `0x3e591a call 0x46d8c0` 之前**没有**任何 `add rdi, offset`；
 /// arm64 `0x3e9970 bl 0x4a3c50` 同样直接传 `x0`）。
 ///
-/// 我方没有模块容器 ⇒ 落成零大小类型，被查的 manager 由**入参**给出
+/// 本类型尚未持有模块容器弱句柄 ⇒ 暂为零大小类型，所需 manager 由**入参**给出
 /// （与 T94 §140、T111 §159、T114 对 `GraphwarLevelGenerator` 的处理同款）。
 /// 尺寸差异是**架构差异**，已登记在 `docs/06-verification.md` (6-161.5)。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -200,9 +199,10 @@ impl GraphwarRemoteEventHandler {
 //
 // # 为什么这段属于本模块
 //
-// 原版客户端收到服务端事件后由 **`GraphwarRemoteEventHandler::handle_client_remote_event`**
-// （x86 **`0x3dee00`**，`panic::Location` 在本文件 **80 个锚**、首锚 `:143:99`；见 §1 的表）
-// 分派到各 manager 的 setter。我方历史上把这段——"一条线上事件落到哪个 manager 的哪个方法"
+// 原版客户端收到服务端广播后进入 `handle_server_remote_event`（Linux `0x3e2830`）。
+// `handle_client_remote_event`（Linux `0x3dee00`）反而在服务端处理客户端请求；
+// 两侧逐 tag 跳表与真实机器码前缀验收见 `fixtures/remote_dispatch_entries.tsv`。
+// 我方历史上把下行广播的局部分派——"一条线上事件落到哪个 manager 的哪个方法"
 // ——写在了 `src/_scaffold/net_events_class.rs`（文件头自述"**不是复原物**"），
 // 违反 `AGENTS.md` §4「文件名就是证据」。T36 审计（`docs/06-verification.md` (6-86.4)）把这列为第 ④ 处。
 //

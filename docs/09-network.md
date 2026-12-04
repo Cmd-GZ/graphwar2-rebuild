@@ -76,6 +76,23 @@
   - `exit_lan_lobby`（arm64 `0x3a9520`）：`stop_lan_broadcaster` + `stop_server_broker_handler`；
   - `ok_disconnected`（arm64 `0x3a9484`）：`stop_client` + `stop_server`。
 
+### 3.3 两个远端处理器的方向与分派边界
+
+两个方法名描述的是**事件来自哪一端**，不是方法运行在哪一端〔观测〕。`handle_client_remote_event`（Linux `0x3dee00`）由服务端连接循环在 `0x45b480` / `0x45b4fd` 调用；`handle_server_remote_event`（`0x3e2830`）则由客户端连接循环（如 `0x45a13f` / `0x45a19c`）及回放路径调用。
+
+| 方法 / 运行侧 | 跳表与索引 | 74 种事件的入口分布 | 证据等级 |
+|---|---|---|---|
+| `handle_client_remote_event` / 服务端 | `0x1bea60[tag-1]`；索引上界由 `0x3dee46 cmp r8,0x45` 确定，恰好 70 格 | 25 个事件进入专用分支；49 个进入 `0x3e00e1` 诊断默认分支 | 观测 |
+| `handle_server_remote_event` / 客户端、回放 | `0x1beda8[tag-2]`；`0x3e286b cmp r12,0x45`，恰好 70 格 | 41 个事件进入专用分支；33 个进入 `0x3e4267` 诊断默认分支 | 观测 |
+
+逐事件入口和首基本块中的第一个调用点见 [`fixtures/remote_dispatch_entries.tsv`](../fixtures/remote_dispatch_entries.tsv)。名字直接取原版 serde `VARIANTS` 重定位表 `0x961608`，不以我方枚举或分派代码作真值。复跑 `.reference/venv/bin/python tools/remote_dispatch_audit.py --check`，在原版机器码上分别执行两侧 74 种 tag 前缀，并检查 6 组非负 `GameInfo` niche 编码，共 154 组入口探测；另有 2 个索引偏移反面对照。
+
+这里**只验收到达哪个分支**，在执行 manager 或日志之前停止；不证明载荷校验、权限、发布顺序或完整处理器已复原。默认分支包含 “can't handle event” 诊断，不能称为静默忽略。非负首字在两个入口都被归一化为 tag 62（`GameInfo`）；探测使用首字构造，不把它当作完整合法 `Event`。
+
+已独立核对的一个后续分支是 `LockRequest`（68）：入口 `0x3df1bf` 从事件 `+8` 读布尔，`0x3df1d8` 调 `is_leader(connection_id)`；失败跳公共收尾，成功经 `0x46c7c0` 取 GSM，再由 `0x3df21b` 的 GOT 槽 `0x9bb058 → 0x477fa0` 调 `set_lock`〔观测〕。这条权限路径不应从现有客户端广播 `dispatch` 推导。
+
+当前 `src/graphwar_remote_event_handler.rs::dispatch` 只承载服务端广播的局部分派，因此属于 `handle_server_remote_event` 的复原候选；此前将它归为 `0x3dee00` 局部模型的说法已撤回。两个完整处理器仍记为 F3，未据入口矩阵升档。
+
 ---
 
 ## 4. LAN 发现、Global Broker 与命令行参数
