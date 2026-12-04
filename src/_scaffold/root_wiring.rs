@@ -1579,7 +1579,7 @@ impl RootWiring {
             out.push(("team.counts", format!("{t1},{t2}")));
             out.push((
                 "team.pick",
-                match team.pick_team() {
+                match team.get_most_empty_team() {
                     GraphwarTeam::Team1 => "Team1".to_string(),
                     GraphwarTeam::Team2 => "Team2".to_string(),
                 },

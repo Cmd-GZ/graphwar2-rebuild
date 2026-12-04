@@ -1315,8 +1315,8 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
     A(grand_line(grand))
     A("```")
     A("")
-    A("拆成两个口径（下面的数字全部由脚本算出，重跑即复现）：\n")
-    A("| 口径 | 模块数 | 可归属函数 | 已实现 | 逐位 | 观测 | 推断 | 未做 | 未知模块 |")
+    A("以下按模块状态对所属函数数加权，**不是函数级复原率**；模块有实现不代表其中每个函数已复原。函数级判档见 `fixtures/function_coverage.tsv` 与 `tools/function_coverage.py --stats`。\n")
+    A("| 口径 | 模块数 | 可归属函数 | 所属模块已有实现 | 逐位模块内函数 | 观测模块内函数 | 推断模块内函数 | 未做模块内函数 | 未知模块 |")
     A("|---|---|---|---|---|---|---|---|---|")
     other_prefixed = sum(1 for r in rows if r["scope"] == "other" and r["module"].startswith("graphwar_"))
     for name, t in (("%d 个有同名 `graphwar_*.rs` 文件的模块（`scope=graphwar` 共 %d 个）" % (graphwar_prefixed(), g["modules"]), g),
@@ -1332,9 +1332,10 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
     A("`weak_caller.rs` 在上表里算进 **scope=`other`** 那一档（39 个 `orig_funcs`，TSV 里单列一行）。"
       "**审计 2026-11-08 更正**：旧文写「40 个归属函数 …… **不计入**任何合计」，两处都不对——"
       "① 表值是 **39**（`docs/coverage-matrix.tsv` 的 `orig_funcs` 列，另 1 个符号查明是内联进 "
-      "`GraphwarGameRecorder` 的方法，不是本模块的函数）；② 它**确实**计入 `other` 的 97 与总数的 527"
-      "（430 + 97 = 527）。它也不是第三方依赖：`docs/02` §34 已按符号表判它是 crate 内模块"
-      "（`graphwarrust::weak_caller`），只是文件名不带 `graphwar_` 前缀。\n")
+      "`GraphwarGameRecorder` 的方法，不是本模块的函数）；② 它**确实**计入 `other` 的 %d 与总数的 %d"
+      "（%d + %d = %d）。它也不是第三方依赖：`docs/02` §34 已按符号表判它是 crate 内模块"
+      "（`graphwarrust::weak_caller`），只是文件名不带 `graphwar_` 前缀。\n"
+      % (o["attributed"], grand["attributed"], g["attributed"], o["attributed"], grand["attributed"]))
     A("### 0.1 这个分母有多大、有多可信\n")
     A("| 事实 | 值 |")
     A("|---|---|")
@@ -1725,7 +1726,7 @@ def main(argv):
              fmt_pct(meta["attributed_funcs"], meta["funcstarts_n"]),
              meta["contested_funcs"], meta["loc_structs"], meta["loc_files"]))
     for scope, t in (("graphwar", totals["graphwar"]), ("other", totals["other"])):
-        print("  %-9s 模块 %2d，可归属 %3d，已实现 %3d（逐位 %d / 观测 %d / 推断 %d），"
+        print("  %-9s 模块 %2d，可归属 %3d，所属模块已有实现 %3d（按模块档位：逐位 %d / 观测 %d / 推断 %d），"
               "未做 %d，未知模块 %d"
               % (scope, t["modules"], t["attributed"], t["implemented"],
                  t["by_status"]["逐位"], t["by_status"]["观测"], t["by_status"]["推断"],
@@ -1735,8 +1736,8 @@ def main(argv):
 
 def grand_line(grand):
     return ("原版可归属函数 %d 个（Location 口径），分布在 %d 个模块（scope=graphwar %d + other %d；"
-            "其中 %d 个有同名 `graphwar_*.rs` 文件）；我们已实现 %d 个函数，其中 逐位 %d / 观测 %d / "
-            "推断 %d；未做 %d；完全未知的模块 %d 个（graphwar 里 %d 个）；"
+            "其中 %d 个有同名 `graphwar_*.rs` 文件）；所属模块已有实现的函数 %d 个（按模块状态加权，非函数级复原率）；按模块档位分布：逐位 %d / 观测 %d / "
+            "推断 %d；未做模块内函数 %d；完全未知的模块 %d 个（graphwar 里 %d 个）；"
             "**没实现的模块 %d 个**（`未做`/`未知`；这里的「未做 %d」是**函数**条数，别混）"
             "；`sym_funcs` 合计 %d（Android 符号表 FUNC，**另一条轴，不进上面的分母**）。"
             % (grand["attributed"], grand["modules"],

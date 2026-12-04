@@ -1,49 +1,17 @@
 #!/usr/bin/env python3
-"""T136 —— `impl` 类型归属审计：哪些 F1 行"函数做出来了，但挂在错的 `impl` / 错的文件下"？
+"""Audit F1/address pins against original types and reviewed function boundaries.
 
-## 为什么需要它（口径洞）
+Recompute all 527 coverage rows first and require exact agreement with the
+committed function ledger. Resolve the implementation selected by that ledger
+(rather than reattaching the first documentary citation), collect symbol and
+Location evidence, and apply explicit manual judgments. Current output never
+includes historical projected scores. --check compares all three generated
+files without writing; stale outputs cause a nonzero exit.
 
-`tools/function_coverage.py` 的 `type_check`（`function_coverage.py:1176`）：
-
-    elif pin in ("name", "name-other", "addr") and hit:
-        base.update(type_check=("ok" if hit.impl_type else "ok-free"), ...)
-
-⇒ `pin=addr`（P2 地址指认）的行，只要我方落点"住在某个 `impl` 块里"就记 `ok`，
-**工具从不比较 `impl` 类型与真名里的类型是否一致**。这类行是"看得见 F1、看不见挂错"的盲区。
-`pin=name` / `pin=name-other` 不受影响（`_match()` 里要求 `f.impl_type == exp_type`）。
-
-## 本工具做什么（只审计、不改码）
-
-判据见 **预注册** `fixtures/impl_mismatch_plan.txt`（先于本文件提交）。核心四件事：
-
-1. **复算一致性闸**：用 `function_coverage.build()` 重算 527 行，逐行与已提交的
-   `fixtures/function_coverage.tsv` 比对 `判档 / 指认方式 / 类型核对 / 我方实现位置` 四列，
-   不一致 ⇒ 立刻退出（说明树或工具状态已变，读数不可比）。
-2. **S-A = F1 且 `pin=addr` 的 53 行**逐行取证据：
-   * 原版类型（真名类型段）+ `docs/02-module-map.md` §17 的**逐模块 symtab 方法表**交叉核对（L1 两腿）；
-   * `fixtures/boundary_audit.tsv` 的 `panic::Location` 主文件（L2，决定"搬到哪个文件"）；
-   * 我方落点 fn（名 / `impl` 类型 / 文件:行）+ **哪条注释把地址贴上去的**（原文截断）。
-3. **link 分类**（决定"挂错类型"这个问题是否成立）：
-   `same-name`（同名同函数）/ `declared-merge`（注释明确声明承接该 vaddr 的语义，只是换了名字）/
-   `mention-only`（**假抬**：我方落点根本不是那个原版函数）。
-4. **判定**：`move`（该搬）/ `keep`（不该搬）/ `unjudged`（判不了）/ `fake`（假抬）。
-
-判词的最终责任人 = 本文件底部的 `MANUAL` 表（逐条 addr → 判定 + 理由 + 前置条件），
-机判只做**证据汇总**与**规则初判**；`MANUAL` 与规则冲突时**以 MANUAL 为准并打印冲突**
-（这样"人工改判"永远可见，不会被静默掉）。
-
-## 口径
-
-* 地址一律 ELF vaddr。
-* **只读**：`src/**`、`fixtures/function_coverage.tsv`、`fixtures/boundary_audit.tsv`、
-  `docs/02-module-map.md`。**只写** `fixtures/impl_mismatch*.{tsv,txt}`。
-  **不写** `fixtures/function_coverage.tsv`（那是 `tools/function_coverage.py` 的产物，t133 在改）。
-* 不 import 私有函数以外的行为：`build()/SrcIndex()/expected_type()/name_candidates()/load_*` 都是
-  被测工具自己的实现 ⇒ 本工具的 `impl` 类型来源与计分工具**同一套**，不会各说各话。
-
-复跑：
-    python3 tools/impl_audit.py            # 写三个产物
-    python3 tools/impl_audit.py --check    # 只自校验 + 正/反面对照，不写文件
+Type agreement alone does not establish full reconstruction. Known documentary
+pins and partial/merged models are rejected by function_coverage.ADDR_MANUAL;
+they stay visible in that ledger with the evidence gap. Historical decisions
+remain here for provenance but do not enter the current F1/address audit.
 """
 
 from __future__ import annotations
@@ -300,6 +268,14 @@ MANUAL = {
 }
 
 
+# Batch 4：同类型的已落地方法不再沿用 T132「Match 尚未改名」的 move 判词。
+for _addr in ("0x472400", "0x477fa0", "0x478010"):
+    MANUAL[_addr] = ("keep", "ok", "实现已位于 GraphwarGameStateManager；类型边界吻合", "—")
+MANUAL["0x4c5b50"] = (
+    "keep", "ok", "换队闭包已按原版指令落码；18 条机器码语料覆盖队列判空、载荷与两级借用闸门；对象布局仍为字段投影",
+    "父函数到闭包的 Godot 信号绑定仍需独立取证，不据此宣称完整控制器已复原")
+
+
 # ---------------------------------------------------------------------------
 # 证据收集
 # ---------------------------------------------------------------------------
@@ -442,9 +418,14 @@ def build_audit():
             continue
         r = o["row"]
         addr_int = r["addr_int"]
-        a = (idx.attach_addr(addr_int, (r["ours_file"],)) if r["ours_file"] else None) \
-            or idx.attach_addr(addr_int, ("__ALL__",))
-        fn, rel, cln = a if a else (None, r["ours_file"], 0)
+        # 复核计分器真正选中的落点；重跑「首个地址提及」会重新制造邻居误钉。
+        match = re.match(r"(src/[\w/]+\.rs):(\d+)", o["pin_where"])
+        if not match:
+            raise ValueError(f"无效实现落点：{o['pin_where']}")
+        rel, line = match.group(1), int(match.group(2))
+        fn = next((f for f in idx.fns_by_file[rel] if f.line == line), None)
+        if fn is None:
+            raise ValueError(f"落点没有函数体：{o['pin_where']}")
         exp_type = fc.expected_type(r["name"])
         cands, kind, _note = fc.name_candidates(r["name"], r["name_src"])
         orig_method = cands[0] if cands else ""
@@ -532,7 +513,7 @@ def adjudicate(rows):
         sys.exit(2)
     extra = sorted(set(MANUAL) - {r["addr"] for r in rows})
     if extra:
-        print(f"⚠ MANUAL 有 {len(extra)} 个地址不在 S-A 里：{extra}")
+        print(f"历史人工判词中 {len(extra)} 个地址已离开 S-A；不参与本次判定")
     for r in rows:
         v, pin_ok, why, dest = MANUAL[r["addr"]]
         assert v in VERDICTS, (r["addr"], v)
@@ -610,11 +591,21 @@ def m1_tight(rows_all, idx):
     return n_snip, n_tool, snip_says_free, snip_bad_free, snip_bad_other
 
 
-def write_outputs(rows, rows_all, idx):
+def write_outputs(rows, rows_all, idx, check=False):
+    def save(path, content):
+        target = os.path.join(ROOT, path)
+        if check:
+            with open(target, encoding="utf-8") as fh:
+                if fh.read() != content:
+                    raise SystemExit(f"{path} 过时；请先运行 python3 tools/impl_audit.py")
+        else:
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(content)
+
     # ---- 1) 主表 --------------------------------------------------------
-    head = ("# impl_mismatch.tsv —— T136 `impl` 类型归属审计（**只审计、未搬码**）\n"
+    head = ("# impl_mismatch.tsv —— T136 `impl` 类型归属审计（当前函数落点与类型审计）\n"
             "# 生成：python3 tools/impl_audit.py ｜ 预注册：fixtures/impl_mismatch_plan.txt\n"
-            "# 集合 S-A = fixtures/function_coverage.tsv 里 `F1` 且 `指认方式=addr` 的 **53 行**\n"
+            "# 集合 S-A = fixtures/function_coverage.tsv 里 `F1` 且 `指认方式=addr` 的当前行集\n"
             "# 判定：move=该搬（真实现存在，impl 类型/落点错）/ keep=不该搬 / unjudged=判不了 /\n"
             "#       fake=假抬（我方落点不是那个原版函数 ⇒ 「挂错类型」这个问题不成立）\n"
             "# pin_ok：ok=落点就是该原版函数的实现 / wrong=落点不是（tsv 的`我方实现位置`列是错的）\n"
@@ -655,8 +646,7 @@ def write_outputs(rows, rows_all, idx):
             ("源码注释内有 [rdi+0x..] 样本" if r["addr"] in L3_SAMPLED
              else "未做（结论强度=两腿：L1+L2）"),
         ]))
-    with open(os.path.join(ROOT, OUT_TSV), "w", encoding="utf-8") as fh:
-        fh.write("\n".join(lines) + "\n")
+    save(OUT_TSV, "\n".join(lines) + "\n")
 
     # ---- 2) 假抬报警表 --------------------------------------------------
     fakes = [r for r in rows if r["verdict"] == "fake"]
@@ -678,148 +668,35 @@ def write_outputs(rows, rows_all, idx):
                              f'{r["our_impl"] or "（自由函数）"}::{r["our_fn"]}',
                              r["our_impl"] or "（自由函数）",
                              r["fake_class"], ev]))
-    with open(os.path.join(ROOT, OUT_FAKE), "w", encoding="utf-8") as f:
-        f.write("\n".join(fh) + "\n")
+    save(OUT_FAKE, "\n".join(fh) + "\n")
 
-    # ---- 3) 统计 + 排序 --------------------------------------------------
-    import collections as _c
-    n = len(rows)
-    vc = _c.Counter(r["verdict"] for r in rows)
-    fc_ = _c.Counter(r["fake_class"] for r in rows if r["verdict"] == "fake")
-    a1 = [r for r in rows if r["in_impl"]]
-    a2 = [r for r in rows if not r["in_impl"]]
-    bad = [r for r in rows if r["exp_type"] and r["our_impl"] != r["exp_type"]]
-    bad_a1 = [r for r in a1 if r["exp_type"] and r["our_impl"] != r["exp_type"]]
-    bad_a2 = [r for r in a2 if r["exp_type"]]
-    ok_n = [r for r in rows if r["exp_type"] and r["our_impl"] == r["exp_type"]]
-    ccap = [r for r in rows if r["exp_type"] and r["our_impl"] == ""]
-    n_snip, n_tool, snip_free, snip_bad_free, snip_bad_other = m1_tight(rows_all, idx)
-    naive_bad = [r for r in rows if r["exp_type"] and r["our_impl"] != r["exp_type"]]
-    out = []
-    A = out.append
-    A("=" * 78)
-    A("fixtures/impl_mismatch_summary.txt —— T136 `impl` 类型归属审计：统计 / 复算 / 执行顺序")
-    A("=" * 78)
-    A(f"集合 S-A = F1 且 pin=addr = **{n} 行**（= T132 §7 的 53 条，可复算："
-      f"`grep -P '\\tF1\\t.*\\taddr\\t' fixtures/function_coverage.tsv | wc -l`）")
-    A("")
-    A("§1 两个「35」不是一个东西（任务书的判据集合 ≠ T132 的「对不上」计数）")
-    A("-" * 78)
-    noname = [r for r in rows if not r["exp_type"]]
-    known = [r for r in rows if r["exp_type"]]
-    A(f"  S-A = {n} 行；其中**真名带类型段**（T_orig 已知）= {len(known)} 行，"
-      f"名字是 `—`（T_orig 未知）= {len(noname)} 行"
-      f"（{', '.join(r['addr'] for r in noname)}）")
-    A(f"  A1 = 落点在 impl 块里（impl_type 非空）= **{len(a1)}** 行  ← 任务书写的判据集合")
-    A(f"       其中 T_orig 已知 {len([r for r in a1 if r['exp_type']])} 行："
-      f"类型对 {len([r for r in a1 if r['exp_type'] and r['our_impl'] == r['exp_type']])} / "
-      f"**类型错 {len(bad_a1)}**；"
-      f"另 {len([r for r in a1 if not r['exp_type']])} 行无名（不是「有 impl 就 ok」的证据）")
-    A(f"  A2 = 落点是自由函数 = **{len(a2)}** 行；原版都是方法/单态化 ⇒ **全部类型错 {len(bad_a2)}**")
-    A(f"  ⇒ **类型对不上合计 = {len(bad_a1)+len(bad_a2)} 行**（在 T_orig 已知的 {len(known)} 行里）"
-      f"；类型对得上 = {len([r for r in known if r['our_impl'] == r['exp_type']])} 行")
-    A(f"  ⇒ 任务书的「落点有 impl_type」= 35 行，但**其中只有 {len(bad_a1)} 行类型错**；"
-      f"T132 报的「35 条对不上」= {len(bad_a1)}+{len(bad_a2)} ⇒ **同一个数、两个不同集合**（巧合）")
-    A("§2 判定（四档互斥）")
-    A("-" * 78)
-    A(f"  move（该搬）   = **{vc['move']}**")
-    A(f"  keep（不该搬） = **{vc['keep']}**")
-    A(f"  unjudged（判不了）= **{vc['unjudged']}**")
-    A(f"  fake（假抬）   = **{vc['fake']}**   ← 其中 no-impl {fc_['no-impl']} / "
-      f"generic-only {fc_['generic-only']}")
-    A("")
-    A("§3 假抬（pin 落点**不是**那个原版函数）—— 本轮最要紧的发现")
-    A("-" * 78)
-    A(f"  pin_ok=wrong 合计 **{len(wrong_pin)}** 行：")
-    A(f"    · 假抬（没有实现 / 只有泛型本体）= **{len(fakes)}** 行 ⇒ 见 fixtures/impl_mismatch_fake.tsv；"
-      f"这些行的 **F1 站不住**")
-    A(f"    · 落点错但**真实现另有**（F1 大致成立、但 tsv 的`我方实现位置`列是错的）= "
-      f"**{len(wrong_pin)-len(fakes)}** 行："
-      + ", ".join(r["addr"] for r in sorted(wrong_pin, key=lambda x: x["addr"])
-                  if r["verdict"] != "fake"))
-    A(f"  ⇒ **结论：「挂错 impl 类型」这个问题只覆盖 {len([r for r in rows if r['verdict']=='move'])} 行；"
-      f"另有 {len(fakes)} 行根本不是类型问题**")
-    A("")
-    A("§4 M1_tight 复算（T132 §7 定义的并列口径；本工具**只算不写**）")
-    A("-" * 78)
-    A(f"  (a) T132 §11.2 片段原样复现（片段自己的 `expected()` + `impl_of()`）"
-      f"= **{n_snip} / 527 = {n_snip/527*100:.1f}%** ⇒ 与 T132 报的 182 一致，片段可复现")
-    A(f"  (b) 用 `function_coverage` 的 `FnDef.impl_type`（与 tsv 的 `type_check` 同源）"
-      f"= **{n_tool} / 527 = {n_tool/527*100:.1f}%**")
-    A(f"  ⇒ 差 **+{n_tool-n_snip}** 行：片段的 `impl_of()` 只认「行首 `}}` 收尾的 `impl`」，"
-      f"认不出 `impl<T> Foo<T>` / trait impl 头。这 {n_tool-n_snip} 行里 "
-      f"**{snip_bad_free}** 行被片段当成「自由函数」、**{snip_bad_other}** 行被解析成别的类型名")
-    A("  ⇒ **T132 的 M1_tight=182 系统性偏低 {0} 行**；t133 若照抄片段落地，读数会偏低。".format(
-        n_tool - n_snip))
-    A("    建议 t133 用工具自己的 `FnDef.impl_type`（**那是 t133 的文件，本轮只报不改**）。")
-    A(f"  机械口径的残留误差：3 条无名行（{', '.join(r['addr'] for r in noname)}）按"
-      f"「原版自由函数」规则也被记成不一致，但其中 2 条（0x438880 / 0x444fd0）我方类型其实是对的"
-      f"⇒ **语义口径应再 +2（{n_tool} → {n_tool+2}）**，本轮按机械口径不调数、只登记。")
-    A(f"  M1_strict（工具原样）= 267 = `type_check` ok(249) + ok-free(18)")
-    A(f"  F1 里**看得见**的类型不一致 = 82（`renamed`，tsv 有独立列）")
-    A(f"  F1 里**看不见**的类型不一致 = {len(bad_a1)+len(bad_a2)}（全在 `pin=addr`，tsv 记 `ok`/`ok-free`）")
-    A(f"  349 − 82 − {len(bad_a1)+len(bad_a2)} = {349-82-len(bad_a1)-len(bad_a2)}"
-      f"（{n_tool} + 3 条无名行按机械规则记不一致）")
-    A("§5 下一轮执行顺序（成本 × 收益）")
-    A("-" * 78)
-    A("  T0 **零成本**：T132 §5 P1（`Match` → `GraphwarGameStateManager` 别名方案，改 6~7 行、"
-      "逻辑 0 行）⇒ `M1_tight` **+31**（本审计集合内 10 条 + **不在 S-A 里的 21 条 `renamed`** 行，"
-      "后 21 条 T132 已单独算过）：229 → **260**")
-    gsm = [r for r in rows if r["verdict"] == "move" and r["our_impl"] == "Match"]
-    A(f"      顺带变对 **{len(gsm)} 条**（" + ", ".join(r["addr"] for r in sorted(gsm, key=lambda x: x["addr"]))
-      + "）")
-    A("      ⚠ 其中 0x46f690 的**落点列要先修**（现在贴的是 `set_turn_count`，真实现是 `begin_turn`）")
-    A("  T1 **低成本**（目标 `impl` 类型已存在，只需把自由函数包进 `impl` + 改回原名）= 5 条：")
-    for r in sorted([r for r in rows if r["verdict"] == "move" and r["tgt_impl_exists"]
-                     and r["our_impl"] != "Match"], key=lambda x: x["addr"]):
-        A(f"      {r['addr']}  {r['exp_type']}::{r['orig_method']}  ← 现 {r['our_impl'] or '自由函数'}::"
-          f"{r['our_fn']} @{r['our_file']}:{r['our_line']}")
-    A("  T2 **中成本**（要先立/改类型名，同 T132 §4-A 手法）= 2 条：")
-    for r in sorted([r for r in rows if r["verdict"] == "move" and not r["tgt_impl_exists"]
-                     and r["our_impl"] != "Match"], key=lambda x: x["addr"]):
-        A(f"      {r['addr']}  {r['exp_type']}::{r['orig_method']}  ← 现 {r['our_impl']}::{r['our_fn']} "
-          f"@{r['our_file']}:{r['our_line']}")
-    A("  T3 **清账（不是搬）**：把 12 条假抬的 F1 撤掉 / 补实现（改判 F3 或补真 fn），"
-      "预计 A 66.2%→63.9%、B 81.9%→79.1%——**读数会掉，但那是把虚报去掉**")
-    A("  T4 修三项**登记**类问题（不改读数，改证据质量）：")
-    A("      ① 15 条 pin_ok=wrong 里有 3 条的落点列要改（0x46f690→begin_turn / "
-      "0x4ee720→mutate / 0x5159a0→start_client_to_remote_server）")
-    A("      ② 0x4a91b0 的 boundary **名字错**（写成 setup_level_0，实为 setup_level_16 的第二闭包）")
-    A("      ③ 1:N 与 partial 需要登记：0x4739c0+0x474a10（一条 fn 顶两条）、"
-      "0x4759f0/0x4780c0/0x4b9530（片段实现）")
-    A("")
-    A("§6 预注册对照结果（`fixtures/impl_mismatch_plan.txt` §7）")
-    A("-" * 78)
-    A("  ① 复算一致性闸：✓ 527 行逐行与已提交 tsv 相符（判档/指认方式/类型核对/我方实现位置）")
-    A("  ② 正对照 3 条：")
-    A("     · 0x465870 必须 keep  → " + _ctl(rows, "0x465870", "keep"))
-    A("     · 0x4ebbe0 必须 keep  → " + _ctl(rows, "0x4ebbe0", "keep"))
-    A("     · 0x476730 预注册写「必须 move」→ " + _ctl(rows, "0x476730", "move")
-      + "  ⚠ **预注册被证伪**：T132 §3.2 把它当「挂错到 impl EntityDrawer」，"
-        "实为**没实现**（落点是验收用生产者 fn 的注释）。以 MANUAL 为准，并把这条纠正写进 docs/06-verification.md (6-180)")
-    A("     · 必须有 ≥1 条 link=mention-only → " +
-      (f"✓ {sum(1 for r in rows if r['link']=='mention-only')} 条" if any(
-          r['link'] == 'mention-only' for r in rows) else "✗ 没有"))
-    A("")
-    A("§7 复跑命令")
-    A("-" * 78)
-    A("  python3 tools/impl_audit.py            # 重算三份产物")
-    A("  python3 tools/impl_audit.py --dump     # 打印 53 行证据（人工判词用）")
-    A("  python3 tools/impl_audit.py --check    # 只做闸 + 对照，不写文件")
-    A("")
-    A("§8 本审计**没做**的（缺什么写清）")
-    A("-" * 78)
-    A("  · **L3（ABI `self`）没有逐条做**（本轮未跑反汇编）。已有现成 L3 样本 3 条落在源码注释里："
-      "`set_lock 0x477fa0` / `set_name 0x478010` / `set_state 0x4780c0`（`[rdi+0x??]` 字段读，"
-      "见 `fixtures/gsm_type_plan.txt` §2）；其余 50 条**只靠 L1（真名类型段 + symtab 方法表交叉核对）"
-      "+ L2（Location 主文件）** ⇒ 结论强度标注为「两腿」而非「三腿」")
-    A("  · 没有为 12 条假抬补实现（本轮只审计、不搬码）；也没有改 "
-      "`tools/function_coverage.py`（t133 在改）")
-    A("  · 「T0+T1+T2 全做完」后的 `M1_tight` 只是**投影**：229 +31(T0) +5(T1) +2(T2) = "
-      "**267 / 527 = 50.7%**，未落地验证（其中 T0 的 +31 含 21 条不在 S-A 里的 `renamed` 行）")
-    with open(os.path.join(ROOT, OUT_SUMMARY), "w", encoding="utf-8") as f:
-        f.write("\n".join(out) + "\n")
-    return vc, fc_, n, len(bad_a1), len(bad_a2), len(wrong_pin), n_snip, n_tool, snip_free
+    # 当前结果全部从本次复算生成，不混入旧轮次投影与已失效的执行队列。
+    vc = collections.Counter(r["verdict"] for r in rows)
+    fc_ = collections.Counter(r["fake_class"] for r in fakes)
+    bad_a1 = [r for r in rows if r["in_impl"] and r["exp_type"] and r["our_impl"] != r["exp_type"]]
+    bad_a2 = [r for r in rows if not r["in_impl"] and r["exp_type"]]
+    n_snip, n_tool, snip_free, _, _ = m1_tight(rows_all, idx)
+    counts = collections.Counter(o["bucket"] for o in rows_all)
+    text = [
+        "impl 类型归属审计（当前复算；历史判词见 git log）",
+        f"S-A = F1 且 pin=addr：{len(rows)} 行；不是全部 F1 的审计。",
+        f"判定：move {vc['move']} / keep {vc['keep']} / unjudged {vc['unjudged']} / fake {vc['fake']}",
+        f"假抬：no-impl {fc_['no-impl']} / generic-only {fc_['generic-only']}",
+        f"pin_ok=wrong：{len(wrong_pin)} 行；类型不一致：impl 内 {len(bad_a1)} / 自由函数 {len(bad_a2)}。",
+        "闭包与泛型实例仍可能挂在父类型或自由函数下；上述机械类型差异不等于行为错误。",
+        f"全 527 行：F1 {counts['F1']} / F2 {counts['F2']} / F3 {counts['F3']} / F4 {counts['F4']}",
+        f"M1_strict（同名同 impl 类型）：{n_tool}/527；旧简化解析器对照 {n_snip}/527。",
+        "类型名吻合不证明完整函数边界；合并/片段实现见 function_coverage.tsv 的 F2 判词。",
+        "已撤销的假抬保留在 tools/function_coverage.py ADDR_MANUAL，不再列为当前 F1 假抬。",
+        "剩余 move：",
+    ]
+    for r in rows:
+        if r["verdict"] == "move":
+            text.append(f"  {r['addr']} {r['our_impl']}::{r['our_fn']} -> {r['dest']}")
+    text += ["证据边界：L1=符号/类型，L2=Location；本工具不替代机器码行为对拍。",
+             "复跑：python3 tools/impl_audit.py；只读校验：python3 tools/impl_audit.py --check"]
+    save(OUT_SUMMARY, "\n".join(text) + "\n")
+    return vc, fc_, len(rows), len(bad_a1), len(bad_a2), len(wrong_pin), n_snip, n_tool, snip_free
 
 
 def _ctl(rows, addr, want):
@@ -832,7 +709,7 @@ def _ctl(rows, addr, want):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="只自校验与正/反面对照，不写文件")
-    ap.add_argument("--dump", action="store_true", help="打印 S-A 全 53 行证据（人工判词用）")
+    ap.add_argument("--dump", action="store_true", help="打印 S-A 当前行集证据（人工判词用）")
     args = ap.parse_args()
     out, rows, idx, sym, impl_types = build_audit()
     print("闸① 复算一致性：✓ 通过（527 行逐行与已提交 fixtures/function_coverage.tsv 相符）")
@@ -866,15 +743,13 @@ if __name__ == "__main__":
     else:
         print("闸④ 反面对照：✗ S-A 里没有 same-name 行（分类器没被反向测到）")
 
-    vc, fcc, n, bad_a1, bad_a2, badpin, n_snip, n_tool, snip_free = write_outputs(rows, out, idx)
-    print(f"闸⑤ 正对照 0x476730：预注册写「必须 move」，实际判 {MANUAL['0x476730'][0]} "
-          "⇒ **预注册被证伪**（T132 §3.2 的「挂错到 EntityDrawer」不成立：那条是没实现）")
+    vc, fcc, n, bad_a1, bad_a2, badpin, n_snip, n_tool, snip_free = write_outputs(rows, out, idx, check=args.check)
     print(f"\n判定：move {vc['move']} / keep {vc['keep']} / unjudged {vc['unjudged']} / "
           f"fake {vc['fake']}（no-impl {fcc['no-impl']} + generic-only {fcc['generic-only']}）")
     print(f"类型不一致 {bad_a1 + bad_a2} 行 = A1(有 impl){bad_a1} + A2(自由函数){bad_a2}；"
           f"pin 落点错 {badpin} 行")
     print(f"M1_tight：T132 片段 {n_snip} / 本工具口径 {n_tool}（差 +{n_tool-n_snip}）")
-    print(f"\n写出 {OUT_TSV} / {OUT_FAKE} / {OUT_SUMMARY}（{n} 行审计）")
+    print(f"\n{'校验' if args.check else '写出'} {OUT_TSV} / {OUT_FAKE} / {OUT_SUMMARY}（{n} 行审计）")
     if args.check:
-        print("（--check：以上为只读自校验，产物已写但内容即校验输出）")
+        print("（--check：重算与已提交产物一致；未写文件）")
     sys.exit(0)

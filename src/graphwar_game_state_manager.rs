@@ -992,7 +992,7 @@ impl GraphwarGameStateManager {
         if state != GameState::Setup {
             return Vec::new();
         }
-        let next = match turns.turn_mode() {
+        let next = match turns.get_turn_mode() {
             TurnMode::SequentialTurns => TurnMode::SimultaneousTurns,
             TurnMode::SimultaneousTurns => TurnMode::SequentialTurns,
         };
@@ -2703,13 +2703,13 @@ mod gap_f3_tests {
         let mut m = match_with("gw2");
         let mut turns = TurnManager::new();
         let outbox_len = m.outbox_len();
-        assert_eq!(turns.turn_mode(), TurnMode::SequentialTurns);
+        assert_eq!(turns.get_turn_mode(), TurnMode::SequentialTurns);
         for next in [TurnMode::SimultaneousTurns, TurnMode::SequentialTurns] {
             assert_eq!(
                 m.request_turn_mode_change(GameState::Setup, &mut turns),
                 vec![Event::TurnModeInfo]
             );
-            assert_eq!(turns.turn_mode(), next);
+            assert_eq!(turns.get_turn_mode(), next);
             assert_eq!(turns.take_outbox(), vec![Event::TurnModeInfo]);
         }
         assert_eq!(m.outbox_len(), outbox_len);
@@ -2723,7 +2723,7 @@ mod gap_f3_tests {
         let outbox_len = m.outbox_len();
         for state in GameState::VARIANTS.into_iter().filter(|&state| state != GameState::Setup) {
             assert!(m.request_turn_mode_change(state, &mut turns).is_empty());
-            assert_eq!(turns.turn_mode(), TurnMode::SimultaneousTurns);
+            assert_eq!(turns.get_turn_mode(), TurnMode::SimultaneousTurns);
             assert_eq!(turns.outbox_len(), 1);
             assert_eq!(m.outbox_len(), outbox_len);
         }

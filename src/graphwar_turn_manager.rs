@@ -98,11 +98,11 @@
 //! | `== 0`（顺序回合） | **单元素**：玩家表 `[+0x8]` 那个 `Vec` 的第 `[+0x18]` 个（当前玩家） | **单元素**：该玩家 entry 的 `soldiers[cursor]` | `0x462846`–`0x46286f` / `0x4629de`–`0x462ab0` |
 //! | `!= 0`（同时回合） | 玩家表 `[+0x28]` 哈希表的**全部键**（`0x46282c call 0x3c03b0` 是 collect 适配器，取键在 `0x3c0484 mov eax,[r13+rax*8-0x28]`） | 每个 entry 的 `soldiers[cursor]`（`0x4629bc mov ebx,[rax+rdi*4]`；空 `Vec` 跳过 `0x46299f`） | `0x4627e9`–`0x462844` / `0x46290b`–`0x4629d3` |
 //!
-//! ⚠️ 任务 46 当时**只实现"同时回合"那一支**（[`TurnManager`] 是"每玩家一个游标"那张表，
+//! ⚠️ 任务 46 当时**只实现"同时回合"那一支**（[`GraphwarTurnManager`] 是"每玩家一个游标"那张表，
 //! 没有 `+0x58` mode 字段、也没有顺序回合那条"当前玩家游标"）⇒ 那时
-//! [`TurnManager::is_on_turn`] 在 `SequentialTurns` 下是原版的**超集**。
+//! [`GraphwarTurnManager::is_on_turn`] 在 `SequentialTurns` 下是原版的**超集**。
 //! **任务 50 补上了那一支**：[`TurnMode`]（`+0x58` 那个字节）+ 玩家**出场序表** +
-//! 当前玩家游标 + [`TurnManager::set_turn`]（`0x4638f0`），见下面的 §7。
+//! 当前玩家游标 + [`GraphwarTurnManager::set_turn`]（`0x4638f0`），见下面的 §7。
 //!
 //! ## 7. `TurnData[+0x58]` = `TurnMode` 字节；顺序支用"出场序表 + 当前玩家游标"（任务 50，`观测`）
 //!
@@ -112,7 +112,7 @@
 //!
 //! | 字节 | 变体 | 谁读 | 谁写 |
 //! |---|---|---|---|
-//! | `0` | `SequentialTurns` | 两个 getter：`0x4627e3` / `0x4628fc` `cmp byte [rsi+0x58],0` + `je` 进顺序支 | [`TurnManager::set_turn`] 不写它；`set_turn_mode` 写 |
+//! | `0` | `SequentialTurns` | 两个 getter：`0x4627e3` / `0x4628fc` `cmp byte [rsi+0x58],0` + `je` 进顺序支 | [`GraphwarTurnManager::set_turn`] 不写它；`set_turn_mode` 写 |
 //! | `1` | `SimultaneousTurns` | 同上（`!= 0` 进同时支） | 同上 |
 //!
 //! 证据链（全部 x86 2026-08-28，vaddr）：
@@ -195,9 +195,9 @@
 //!   不含那个模块，所以没有合并成一个类型 —— 这是**我方结构差异**，不是证据。
 //!   Windows 符号里只有 `graphwar_turn_manager..TurnMode` 的 serde impl（`level_manager`
 //!   没有），**旁证**该类型原本定义在本模块。
-//! * [`TurnManager`] 加 `order`（出场序表）/`current`（游标）/`mode`（`+0x58`）。
-//!   `order`/`current` **只由 [`TurnManager::set_turn`] 喂**（照二进制）；
-//!   [`TurnManager::add_player`]（我方的轮转模型入口，二进制没有这个函数）**不喂它们**。
+//! * [`GraphwarTurnManager`] 加 `order`（出场序表）/`current`（游标）/`mode`（`+0x58`）。
+//!   `order`/`current` **只由 [`GraphwarTurnManager::set_turn`] 喂**（照二进制）；
+//!   [`GraphwarTurnManager::add_player`]（我方的轮转模型入口，二进制没有这个函数）**不喂它们**。
 //! * **回落开关** `sequential_fallback`（默认 `true`）：顺序支拿不到"当前玩家"
 //!   （出场序表空 / 游标越界，即 `set_turn` 还没被调用过）时，回落到同时支的全集
 //!   = 任务 46 之前的旧行为。原版在这条状态上是**空集**（`0x46284d je` 直接返回空 Vec），
@@ -449,7 +449,7 @@ impl PlayerTurns {
     /// * `Some(id)`，`id != 0`：发 `TurnInfo{player_id, id}`；
     /// * `Some(`[`SOLDIER_ID_NONE`]`)` = `Some(0)`：**全灭**，仍要发
     ///   `TurnInfo{player_id, 0}`（`0x463fd0`，replay `1793884702` 实测到）；
-    /// * `None`：`Vec` 为空 ⇒ 没有"当前士兵"。**广播与否由 [`TurnManager`] 决定**
+    /// * `None`：`Vec` 为空 ⇒ 没有"当前士兵"。**广播与否由 [`GraphwarTurnManager`] 决定**
     ///   （见 [`EmptyRoster`]）；这一层只如实回答"取不到"。
     ///
     /// `alive` 是"能开火吗"的谓词；要直接用 `life_manager` 的原始状态字节，
@@ -607,11 +607,11 @@ pub struct PlayerEntry {
 /// ⇒ **整条玩家记录被删掉**（值里的 `Vec<soldier_id>` 一起释放），
 /// 不是"从某个 Vec 里摘一个士兵"（`观测`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TurnManager {
+pub struct GraphwarTurnManager {
     players: BTreeMap<i64, PlayerEntry>,
     /// 玩家**出场序表**（`TurnData[+0x8]` 指针 / `[+0x10]` len，x86 `0x462858` / `0x462846`）。
     ///
-    /// 只由 [`TurnManager::set_turn`] 追加（二进制同：`0x463997` 写入、`0x46399f` 加 len），
+    /// 只由 [`GraphwarTurnManager::set_turn`] 追加（二进制同：`0x463997` 写入、`0x46399f` 加 len），
     /// **去重**、保持 first-seen 顺序。`add_player` 不碰它（见我方的模型差异，模块文档 §7.4）。
     order: Vec<i64>,
     /// **当前玩家游标**（`TurnData[+0x18]`）：`order` 的下标，`set_turn` 每次都写它
@@ -641,13 +641,16 @@ pub struct TurnManager {
 /// `new`（`0x463790`）订阅的两条事件名。
 pub const SUBSCRIBED_EVENTS: [&str; 2] = ["new_connection_event", "entity_removed_event"];
 
-impl Default for TurnManager {
+impl Default for GraphwarTurnManager {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl TurnManager {
+/// 兼容旧调用方的类型别名；原版类型名为 `GraphwarTurnManager`。
+pub type TurnManager = GraphwarTurnManager;
+
+impl GraphwarTurnManager {
     pub fn new() -> Self {
         Self {
             players: BTreeMap::new(),
@@ -743,7 +746,7 @@ impl TurnManager {
 
     /// `GraphwarTurnManager::get_turn_mode`（x86 **`0x462c10`**）：读 `TurnData[+0x58]`
     /// （`0x462c4e movzx eax, byte ptr [r14+0x70]`，`r14` = `ArcInner` ⇒ data+`0x58`）。
-    pub fn turn_mode(&self) -> TurnMode {
+    pub fn get_turn_mode(&self) -> TurnMode {
         self.mode
     }
 
@@ -766,7 +769,7 @@ impl TurnManager {
     /// 写两个 `u32` 进 `TurnData`，然后发一条 **tag 49 = [`Event::EndOfTurnInfo`]**。
     ///
     /// ```text
-    /// 46317e  mov  r14,[rdi+0x18]              ; TurnManager 的数据在 ArcInner 里（见下）
+    /// 46317e  mov  r14,[rdi+0x18]              ; GraphwarTurnManager 的数据在 ArcInner 里（见下）
     /// 463182  lea  rbx,[r14+0x10]
     /// 46318d  lock cmpxchg dword ptr [r14+0x10], 1   ; 期望 0 ⇒ Mutex::lock（0=未锁 1=已锁 2=争用）
     /// 463193  jne  463255                       ; 争用 ⇒ 慢路径（463260 call 0x8f5cc0 futex）
@@ -814,7 +817,7 @@ impl TurnManager {
         self.outbox.push(Event::EndOfTurnInfo); // 0x463212 tag 49 / 0x46321d add_event
     }
 
-    /// 上一次 [`TurnManager::set_end_of_turn_tick`] 要发的 `EndOfTurnInfo` 载荷：
+    /// 上一次 [`GraphwarTurnManager::set_end_of_turn_tick`] 要发的 `EndOfTurnInfo` 载荷：
     /// `(end_of_turn_tick, time_mode)`。
     ///
     /// 两个格子都按指令算（`0x4631fe`–`0x46320d`），不是我方猜的：
@@ -827,7 +830,7 @@ impl TurnManager {
         (tick, mode as u8)
     }
 
-    /// 玩家**出场序表**（`TurnData[+0x8]/[+0x10]`，只由 [`TurnManager::set_turn`] 追加）。
+    /// 玩家**出场序表**（`TurnData[+0x8]/[+0x10]`，只由 [`GraphwarTurnManager::set_turn`] 追加）。
     pub fn turn_order(&self) -> &[i64] {
         &self.order
     }
@@ -910,7 +913,7 @@ impl TurnManager {
     /// * **`!= 0`（同时回合，`0x4627e9`–`0x462844`）**：玩家表（HashMap）的**全部键**
     ///   （collect 适配器 `0x46282c call 0x3c03b0`，取键在 `0x3c0484`）。
     ///
-    /// 顺序支缺状态（没人 `set_turn` 过）时本层按 [`TurnManager::sequential_fallback`]
+    /// 顺序支缺状态（没人 `set_turn` 过）时本层按 [`GraphwarTurnManager::sequential_fallback`]
     /// 决定回落（默认回落到同时支全集）——原版那里是**空集**。模块文档 §7.4。
     pub fn get_current_turn_players(&self) -> Vec<i64> {
         if !self.mode.is_sequential() {
@@ -1194,7 +1197,7 @@ mod tests {
     // `RoundCollection` 的**超时兜底**（`docs/06-verification.md` (6-150)，P1-1…P1-6）
     //
     // 判据出处（逐位）：`Match::handle_tick`（x86 **0x470840**）第二段
-    //   0x4709ce  call 0x462ec0              ; TurnManager::get_end_of_turn_tick → Option<u32>
+    //   0x4709ce  call 0x462ec0              ; GraphwarTurnManager::get_end_of_turn_tick → Option<u32>
     //   0x4709d7  cmp  eax, 1 / jne          ; None（TimerInf）⇒ 不结算
     //   0x4709dc  cmp  ebp, edx              ; now_tick vs end_of_turn_tick
     //   0x4709de  jb   0x4709f1              ; now < end ⇒ 跳过 ⇒ **continue ⇔ now >= end**
@@ -1505,14 +1508,14 @@ mod tests {
     #[test]
     fn some_zero_broadcasts_but_none_does_not() {
         // 全灭：Some(0) → 仍然广播
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(621, Team::One, vec![622, 623]);
         let dead = manager.begin_turn(621, alive_set(&[]), false);
         assert_eq!(dead, TurnDecision::Announce { player_id: 621, soldier_id: 0, flip: false });
         assert_eq!(dead.broadcast(), Some((621, 0)), "全灭仍要广播 soldier_id = 0");
 
         // 空表 + Skip 策略：None → 不广播
-        let mut skip = TurnManager::new().with_empty_roster(EmptyRoster::Skip);
+        let mut skip = GraphwarTurnManager::new().with_empty_roster(EmptyRoster::Skip);
         skip.add_player(621, Team::One, vec![]);
         let none = skip.begin_turn(621, alive_set(&[]), false);
         assert_eq!(none, TurnDecision::Skip { player_id: 621, reason: SkipReason::NoSoldiers });
@@ -1526,7 +1529,7 @@ mod tests {
             // file:tick:player
             let (file, tick, player) = (&row[0], &row[1], &row[2]);
             let pid: i64 = player.parse().expect("player id");
-            let mut manager = TurnManager::new(); // 默认策略 = AnnounceZero
+            let mut manager = GraphwarTurnManager::new(); // 默认策略 = AnnounceZero
             manager.add_player(pid, Team::One, vec![]); // 该玩家**没有**士兵（真 replay 就是这样）
             let d = manager.begin_turn(pid, alive_set(&[]), false);
             assert_eq!(
@@ -1611,7 +1614,7 @@ mod tests {
     /// 广播层：默认（`0x463fd0` 观测）空表也发 `soldier_id = 0`。
     #[test]
     fn empty_roster_announces_zero_by_default() {
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(1, Team::Two, vec![]);
         assert_eq!(manager.empty_roster(), EmptyRoster::AnnounceZero);
         let d = manager.begin_turn(1, alive_set(&[]), false);
@@ -1622,7 +1625,7 @@ mod tests {
     /// 反过来显式选 `Skip` 也能拿到"不发"的语义。
     #[test]
     fn empty_roster_skip_does_not_broadcast() {
-        let mut manager = TurnManager::new().with_empty_roster(EmptyRoster::Skip);
+        let mut manager = GraphwarTurnManager::new().with_empty_roster(EmptyRoster::Skip);
         manager.add_player(1, Team::Two, vec![]);
         assert_eq!(manager.begin_turn(1, alive_set(&[]), false).broadcast(), None);
     }
@@ -1635,7 +1638,7 @@ mod tests {
     /// 玩家 id 命中 `get_current_turn_players`（`0x462bac` 那一段）。
     #[test]
     fn is_on_turn_is_soldiers_union_players() {
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(1, Team::One, vec![10, 11]);
         manager.add_player(2, Team::Two, vec![20]);
         assert_eq!(manager.get_current_turn_soldiers(), vec![10, 20], "每玩家取游标处那一个");
@@ -1651,7 +1654,7 @@ mod tests {
     /// 读的是**当前游标**：游标一动，集合跟着动（不是初始表快照）。
     #[test]
     fn is_on_turn_follows_the_cursor() {
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(1, Team::One, vec![10, 11, 12]);
         assert!(manager.is_on_turn(10) && !manager.is_on_turn(11));
         assert_eq!(manager.next_shooter(1, all_alive), Some(11));
@@ -1663,12 +1666,12 @@ mod tests {
     /// 空玩家表 ⇒ 两个集合都空；空士兵表的玩家**玩家 id 仍为真**（players 分支取键）。
     #[test]
     fn empty_tables_make_is_on_turn_false_except_player_ids() {
-        let empty = TurnManager::new();
+        let empty = GraphwarTurnManager::new();
         assert!(empty.get_current_turn_players().is_empty());
         assert!(empty.get_current_turn_soldiers().is_empty());
         assert!(!empty.is_on_turn(1));
 
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(7, Team::Two, vec![]);
         assert_eq!(manager.get_current_turn_players(), vec![7]);
         assert!(manager.get_current_turn_soldiers().is_empty(), "空 Vec 不 push（0x46299f）");
@@ -1684,9 +1687,9 @@ mod tests {
     /// 读它的是 `get_turn_mode`（`0x462c10`）。
     #[test]
     fn turn_mode_defaults_to_sequential_turns() {
-        let manager = TurnManager::new();
-        assert_eq!(manager.turn_mode(), TurnMode::SequentialTurns);
-        assert_eq!(manager.turn_mode().byte(), 0, "写进 +0x58 的那个字节");
+        let manager = GraphwarTurnManager::new();
+        assert_eq!(manager.get_turn_mode(), TurnMode::SequentialTurns);
+        assert_eq!(manager.get_turn_mode().byte(), 0, "写进 +0x58 的那个字节");
         assert_eq!(TurnMode::SimultaneousTurns.byte(), 1);
         assert_eq!(TurnMode::from_byte(0), TurnMode::SequentialTurns);
         assert_eq!(TurnMode::from_byte(1), TurnMode::SimultaneousTurns);
@@ -1697,11 +1700,11 @@ mod tests {
     /// `set_turn_mode`（`0x462d20`）：写字节 + 发一条 `TurnModeInfo`（tag 47）。
     #[test]
     fn set_turn_mode_writes_the_byte_and_emits_turn_mode_info() {
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(1, Team::One, vec![10]);
         manager.take_outbox();
         manager.set_turn_mode(TurnMode::SimultaneousTurns);
-        assert_eq!(manager.turn_mode(), TurnMode::SimultaneousTurns);
+        assert_eq!(manager.get_turn_mode(), TurnMode::SimultaneousTurns);
         assert_eq!(manager.get_current_turn_players(), vec![1], "同时支：玩家表全部键");
         assert_eq!(manager.get_current_turn_soldiers(), vec![10]);
         assert_eq!(manager.take_outbox(), vec![Event::TurnModeInfo], "0x462dae add_event");
@@ -1710,7 +1713,7 @@ mod tests {
     /// 顺序支：**只有当前玩家 + 它当前那个士兵**（`0x462846` / `0x4629de`）。
     #[test]
     fn sequential_branch_narrows_to_the_current_player() {
-        let mut manager = TurnManager::new().with_sequential_fallback(false);
+        let mut manager = GraphwarTurnManager::new().with_sequential_fallback(false);
         manager.add_player(1, Team::One, vec![10, 11]);
         manager.add_player(2, Team::Two, vec![20, 21]);
         // 还没人 set_turn ⇒ 出场序表空 ⇒ 原版返回空集（0x46284d je）
@@ -1730,7 +1733,7 @@ mod tests {
     /// 回落开关（我方）：顺序支缺状态时默认回落到同时支的全集 —— 任务 46 的旧行为。
     #[test]
     fn sequential_falls_back_to_the_union_when_no_turn_was_announced() {
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(1, Team::One, vec![10]);
         manager.add_player(2, Team::Two, vec![20]);
         assert!(manager.sequential_fallback(), "默认开");
@@ -1757,7 +1760,7 @@ mod tests {
     /// `set_turn`（`0x4638f0`）把**当前玩家游标**移到被公告的那个人身上（出场序 = first-seen）。
     #[test]
     fn set_turn_moves_the_current_player_cursor() {
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(1, Team::One, vec![10, 11]);
         manager.add_player(2, Team::Two, vec![20, 21]);
         manager.take_outbox();
@@ -1796,7 +1799,7 @@ mod tests {
     /// 但出场序表里那一格**不删** ⇒ 两个 getter 在这一点上不对称（`观测`）。
     #[test]
     fn set_turn_with_zero_removes_the_record_but_keeps_the_order_slot() {
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(1, Team::One, vec![10]);
         manager.add_player(2, Team::Two, vec![20]);
         manager.set_turn(1, 10);
@@ -1814,7 +1817,7 @@ mod tests {
     /// 同时回合那一支不受顺序游标影响：全员 + 每人当前士兵（`0x46290b`–`0x4629d3`）。
     #[test]
     fn simultaneous_branch_ignores_the_sequential_cursor() {
-        let mut manager = TurnManager::new().with_sequential_fallback(false);
+        let mut manager = GraphwarTurnManager::new().with_sequential_fallback(false);
         manager.add_player(1, Team::One, vec![10, 11]);
         manager.add_player(2, Team::Two, vec![20]);
         manager.set_turn(2, 20);
@@ -1846,7 +1849,7 @@ mod tests {
     /// 所以"用起点/终点 x 比大小去猜方向"在结构上就不可能（`docs/105` §3）。
     #[test]
     fn begin_turn_carries_team_flip() {
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(229, Team::One, vec![230, 231]);
         manager.add_player(232, Team::Two, vec![233, 234]);
         assert_eq!(manager.flip_for(229), Some(false));
@@ -1868,7 +1871,7 @@ mod tests {
     fn captured_sequence_is_reachable_with_per_player_cursors() {
         let captured = [230, 234, 231, 233, 230, 234, 231, 233, 230];
         let player_of = |s: i64| if s == 230 || s == 231 { 229 } else { 232 };
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(229, Team::One, vec![230, 231]);
         manager.add_player(232, Team::Two, vec![233, 234]);
         // 抓包里 229 的首发是 230 ⇒ 该玩家初值 1；232 的首发是 234 ⇒ 初值 0。
@@ -1890,7 +1893,7 @@ mod tests {
     /// 超时 ⇒ `Skip(TurnTimeout)`，且**不推进游标**（这一条是实现选择，游戏里未知）。
     #[test]
     fn timeout_skips_the_player_without_advancing_the_cursor() {
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         manager.add_player(1, Team::One, vec![10, 20, 30]);
 
         let timed_out = manager.begin_turn(1, all_alive, true);
@@ -1907,7 +1910,7 @@ mod tests {
 
     #[test]
     fn unknown_player_is_reported() {
-        let mut manager = TurnManager::new();
+        let mut manager = GraphwarTurnManager::new();
         let d = manager.begin_turn(999, all_alive, false);
         assert_eq!(d, TurnDecision::Skip { player_id: 999, reason: SkipReason::UnknownPlayer });
         assert_eq!(manager.flip_for(999), None);
@@ -1967,17 +1970,17 @@ mod event_flow_tests {
     /// 订阅方向：`new`（`0x463790`）订阅的就是那两条。
     #[test]
     fn new_registers_the_two_observed_subscriptions() {
-        let tm = TurnManager::new();
+        let tm = GraphwarTurnManager::new();
         assert_eq!(tm.subscribed, vec!["new_connection_event", "entity_removed_event"]);
         assert_eq!(SUBSCRIBED_EVENTS.len(), 2);
-        assert_eq!(TurnManager::default().subscribed, tm.subscribed);
+        assert_eq!(GraphwarTurnManager::default().subscribed, tm.subscribed);
         assert_eq!(tm.outbox_len(), 0);
     }
 
     /// 发方向：`begin_turn` 落到 `Announce` 就发一条 `TurnInfo`(43)；`Skip` 一条都不发。
     #[test]
     fn begin_turn_emits_turn_info_only_when_announcing() {
-        let mut tm = TurnManager::new();
+        let mut tm = GraphwarTurnManager::new();
         tm.add_player(1, Team::One, vec![1, 2]);
         let alive = |_id: i64| 1u8;
         // 观测（0x463f40–0x463f58）：先自增再取 ⇒ 第一次拿到 soldiers[1] = 2
@@ -1998,7 +2001,7 @@ mod event_flow_tests {
     /// 全灭：`AnnounceZero` 策略下发的是 `{player, 0}`（观测 0x464016–0x464021）。
     #[test]
     fn empty_roster_still_announces_zero() {
-        let mut tm = TurnManager::new();
+        let mut tm = GraphwarTurnManager::new();
         tm.add_player(1, Team::Two, vec![7]);
         let dead = |_id: i64| 0u8;
         let decided = tm.begin_turn(1, dead, false);
@@ -2009,7 +2012,7 @@ mod event_flow_tests {
     /// `entity_removed_event`（`0x463580`）：整条玩家记录被删，**不发**事件。
     #[test]
     fn entity_removed_drops_the_player_entry_without_emitting() {
-        let mut tm = TurnManager::new();
+        let mut tm = GraphwarTurnManager::new();
         tm.add_player(1, Team::One, vec![1, 2]);
         tm.add_player(2, Team::Two, vec![3]);
         assert!(tm.handle_entity_removed_event(1));
@@ -2025,7 +2028,7 @@ mod event_flow_tests {
     /// ⚠️ 载荷是**我方形状**（`发送` 的载荷未解），所以这条只钉"每人一条 + 进发件箱"。
     #[test]
     fn new_connection_replays_one_turn_info_per_player() {
-        let mut tm = TurnManager::new();
+        let mut tm = GraphwarTurnManager::new();
         tm.add_player(1, Team::One, vec![1, 2]);
         tm.add_player(2, Team::Two, vec![3]);
         let replayed = tm.handle_new_connection_event();
@@ -2044,7 +2047,7 @@ mod event_flow_tests {
     /// `0x4631e7 shl sil,2` → `0x4631eb inc sil`（`sil = 1` 当且仅当 arg1 是奇数）。
     #[test]
     fn set_end_of_turn_tick_keeps_the_tick_when_timed() {
-        let mut tm = TurnManager::new();
+        let mut tm = GraphwarTurnManager::new();
         tm.set_end_of_turn_tick(1, 3685); // Timer1m 档 + 真实报文里的那个 tick
         assert_eq!(tm.end_of_turn_payload(), (3685, 1));
         assert_eq!(tm.outbox_len(), 1);
@@ -2059,7 +2062,7 @@ mod event_flow_tests {
     /// 的样本一致（`src/_scaffold/protocol.rs` 的 `emit_end_of_turn` 用例）。
     #[test]
     fn set_end_of_turn_tick_zeroes_the_tick_when_untimed() {
-        let mut tm = TurnManager::new();
+        let mut tm = GraphwarTurnManager::new();
         tm.set_end_of_turn_tick(0, 3685);
         assert_eq!(tm.end_of_turn_payload(), (0, 5), "无限时 ⇒ tick 记 0、判别值 5");
         assert_eq!(tm.outbox[0], Event::EndOfTurnInfo);
@@ -2072,7 +2075,7 @@ mod event_flow_tests {
     /// 用的是**最低位**，两条判据在 `arg1 = 2` 上**不同**。
     #[test]
     fn set_end_of_turn_tick_uses_the_low_bit_for_the_mode_but_byte_zero_for_the_tick() {
-        let mut tm = TurnManager::new();
+        let mut tm = GraphwarTurnManager::new();
         tm.set_end_of_turn_tick(2, 100);
         assert_eq!(tm.end_of_turn_payload(), (100, 5), "偶 ⇒ 判别值 5，但第 1 格非 0 ⇒ tick 保留");
         tm.set_end_of_turn_tick(3, 200);

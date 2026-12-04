@@ -462,7 +462,7 @@ fn register_fresh_online_turn_manager() -> (TurnMode, i64, Result<(), String>) {
         match guard.get_module::<TurnManager>() {
             Some(tm) => {
                 let tm = tm.borrow();
-                (tm.turn_mode(), tm.get_current_turn_players().len() as i64)
+                (tm.get_turn_mode(), tm.get_current_turn_players().len() as i64)
             }
             None => (TurnMode::default(), 0),
         }
@@ -502,7 +502,7 @@ fn read_online_turn_snapshot() -> Option<OnlineTurnSnapshot> {
         soldiers: tm.get_current_turn_soldiers(),
         order: tm.turn_order().to_vec(),
         current_player: tm.current_player().unwrap_or(-1),
-        mode_byte: tm.turn_mode().byte(),
+        mode_byte: tm.get_turn_mode().byte(),
     })
 }
 

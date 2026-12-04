@@ -8,12 +8,13 @@
 
 当前任务优先级：
 
-1. **P1 — 清理假抬与搬迁客户端控制器**：
-   - 先清理 `fixtures/impl_mismatch_fake.tsv` 中剩余 9 条 `pin=addr` 假抬条目（12 条中 `0x466d20` / `0x476730` / `0x516970` 已真实落码转 `pin=name`），再按 `fixtures/impl_mismatch.tsv` 的 T1/T2/T4 顺序整理自由函数与类型名。
-   - 持续将 `client/src/screens/*.gd` 中的流程控制器逻辑迁回对应的 Rust 原版模块，保持“状态机归 Rust、视图属性留原版 `.tscn`/`.gd`”的边界。
-2. **P2 — 补齐剩余函数边界缺口**：
-   - F3「缺函数边界」中的**具名真目标已全部清零**（余下 6 条均为无名 `register-only`：`graphwar_lan_vbox` 4 条、`graphwar_audio_control` 1 条、`graphwar_play_screen_control` 1 条）。
-   - 22 个管理器槽位已达 `20 wired / 2 layout / 0 assembled / 0 stub`；82 个原版模块已达 `82/82`；分母外真实缺失已清零（`0/132`）。剩余窄缺口为 `GraphwarGameStateManager` 的 2 处发布事件（`entity_removed` tag 44 与 `skin_graphics_info` tag 56）、`handle_tick` 第 ①③ 段，以及 `GraphwarFunctionManager` 的发方向事件流（`layout` 态）。
+1. **P1 — 从真实缺口恢复客户端控制器**：
+   - F1 地址审计已清账（`fake=0`、`move=0`）；原缺失函数并未因此消失。当前 F3 确证缺边界 14 条（含两个远端处理器、主命令总线、游戏服线程和四个节点泛型实例），另有 7 条合并/片段模型明确记为 F2。
+   - **下一项选择 `GraphwarRemoteEventHandler::handle_client_remote_event`（Linux `0x3dee00`）**：先逐 tag 对账原版入口的分派表、前置校验、manager 调用及发布顺序，再将现有 `dispatch` 中的观测/推断项逐个闭环；不通过加壳或改名把局部模型升成完整函数。
+   - 持续将 `client/src/screens/*.gd` 的流程迁回对应 Rust 模块，保留原版视图边界。`0x4c5b50` 换队闭包已由机器码语料验收，但父函数到闭包的 Godot 信号绑定仍待取证。
+2. **P2 — 补齐剩余函数边界与接线**：
+   - `GraphwarTeamManager::get_most_empty_team` 与 `GraphwarTurnManager::get_turn_mode` 已恢复类型/方法真名，旧类型名仅作兼容别名；GSM 的部分同类型模型仍非完整原函数，详见 `fixtures/function_coverage.tsv` 的 F2 判词。
+   - 22 个管理器槽位为 `20 wired / 2 layout / 0 assembled / 0 stub`；82 个模块已有覆盖；分母外按名字检测的真实缺失为 `0/132`。仍须补 GSM 发布事件（tag 44 `EffectInfo`、tag 56 `EntityEffectInfo`）、`handle_tick` 第 ①③ 段及 FunctionManager 的发方向路径。
 3. **P3 — 解决跨平台与机制冲突**：按 [CONFLICTS.md](CONFLICTS.md) 逐项补齐 Linux/Windows 联合指令对拍（重点是 C-01 `game.rs` 时序、C-03 Normal AI 复杂度、C-04 `[self+0x11d]` 写点）。
 4. **P4 — 符号命名与手册证据补全**：179 个无真名可归属函数与 `docs/guide/` 剩余的推断/未知条目（需补真机样本或运行时观测，单纯重读反汇编收益极低）。
 
@@ -33,6 +34,7 @@ cargo test --offline --features gdext-bindings
 # 2. 函数级与模块级覆盖率台账
 python3 tools/function_coverage.py --stats
 python3 tools/function_coverage.py --check
+python3 tools/impl_audit.py --check
 COVERAGE_MATRIX_UPSTREAM=$PWD/.reference/upstream \
 COVERAGE_MATRIX_PYTHON=$PWD/.reference/venv/bin/python \
 python3 tools/coverage_matrix.py --check
@@ -99,8 +101,8 @@ python3 tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/c
    - `cargo build` 后未将新的 `libgw2_rebuild.so` 复制覆盖到 `client/`；
    - 仓库根残留旧的 `target/debug/examples/serve_match`。
 4. **worktree 隔离**：每棵 worktree 必须使用独立的 `CARGO_TARGET_DIR`，共用会导致增量编译静默跳过或测试计数漂移。
-5. **三份派生台账随 `src/` 同步更新**：修改 `src/` 后必须在同分支重跑 `coverage_matrix.py`、`function_coverage.py` 与 `global_triage.py --denom-outside`，勿手动编辑派生文件。
+5. **四份派生台账随 `src/` 同步更新**：修改 `src/` 后必须在同分支重跑 `coverage_matrix.py`、`function_coverage.py` 与 `global_triage.py --denom-outside` 与 `impl_audit.py`，勿手动编辑派生文件。
 6. **避免注释写裸地址导致假抬**：`function_coverage.py` 会抓取源码注释里的裸地址作为 `pin=addr` 锚点，记录证据时应写清函数名与夹具行号，并在改完后检查生成物 diff。
 7. **冻结语料只读**：`.reference/replays/gw2-replays-snapshot/replays`（401 份回放 + `MANIFEST.tsv` + `SHA256SUMS`）严禁混入新样本；新录制样本统一另放临时目录。
 8. **临时产物与 `/tmp`**：`.agent-work/` 为可丢弃临时工作区，文档中不得引用其中的路径作为长期证据；跨命令文件不要放在逐命令隔离的 `/tmp`。
-9. **提交前校验**：修改 `src/` 后需同步重跑三份派生台账与文档引用校验，确保无悬空引用与未同步台账（详见 `AGENTS.md` §5）。
+9. **提交前校验**：修改 `src/` 后需同步重跑四份派生台账与文档引用校验，确保无悬空引用与未同步台账（详见 `AGENTS.md` §5）。

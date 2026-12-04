@@ -90,15 +90,18 @@ $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
 
 ## 7. 函数级与模块级覆盖率校验
 
-仓库维护三份从 `src/` 自动派生的覆盖率台账，修改 `src/` 后必须同步重跑：
+仓库按 `AGENTS.md` §5 同步重生成四组派生台账：模块矩阵、函数覆盖、分母外函数与 impl 审计。下列清单另含函数边界审计及证据索引：
 
 1. `docs/coverage-matrix.tsv` 与 `docs/149-coverage-matrix.md`：模块级覆盖矩阵（82 个原版模块，由 `tools/coverage_matrix.py` 生成与校验）。
 2. `fixtures/function_coverage.tsv`：函数级覆盖率台账（分母 527，区分 `F1/F2/F3/F4` 与 `na:*`，由 `tools/function_coverage.py --check` 校验 C1/C2/C3 不变式）。
 3. `fixtures/boundary_audit.tsv`：函数边界与模块硬归属台账（527 行，`match 441 / multi 86 / mismatch 0`，由 `tools/boundary_audit.py --check` 校验）。配合 **R0 FDE 起点闸门**：527 条中 523 条为 `.eh_frame` FDE 起点，仅 4 条非 FDE 起点（2 条由独立符号锚豁免，另 2 条 `0x4eb94b`/`0x4ebb68` 实为 `evaluate_token`/`evaluate_recursive` 函数体内地址，不计为独立函数）。
 4. `fixtures/denom_outside.tsv`：分母外真实源码函数台账（132 组源码函数 / 194 条机器码，由 `tools/global_triage.py --denom-outside --check-ledger` 校验）。
-5. `fixtures/evidence_index.tsv`：由历史 185 节 `docs/06-verification.md`（提交 `61c122f`）抽取的机器可读证据索引表，保留全部历史节号、关联反汇编地址与夹具指针，便于查阅原始轮次取证位置而不污染正文可读性。
+5. `fixtures/impl_mismatch*.{tsv,txt}`：F1 地址指认的 impl 与落点审计，由 `python3 tools/impl_audit.py` 重生成；`--check` 只读比较三份产物。
+6. `fixtures/evidence_index.tsv`：由历史 185 节 `docs/06-verification.md`（提交 `61c122f`）抽取的机器可读证据索引表，保留全部历史节号、关联反汇编地址与夹具指针，便于查阅原始轮次取证位置而不污染正文可读性。
 
-> **防止假抬**：`function_coverage.py` 会识别源码注释中的裸地址（P2）以及同名同类型 `fn new`（P1）。提交代码后应检查生成物 diff，确认未因注释写法导致 F1 虚增。
+> **防止假抬**：地址注释只提供候选，人工否决见 `tools/function_coverage.py` 的 `ADDR_MANUAL`。已知缺失记 F3，合并/片段模型记 F2；`ADDR_TARGETS` 对重名引用指定已复核函数体，落点失效时硬失败。审计必须复用覆盖表选中的真实落点，不能再次取首条地址提及。回归检查：`python3 tools/test_batch4_accounting.py`。
+
+换队闭包 `0x4c5b50` 的新增外部验收可用 `.reference/venv/bin/python tools/entry_change_team_oracle.py --check` 复跑：在 Unicorn 中执行原版机器码，只截获 `add_event` 的输入与 panic 入口，18 组覆盖可选队列、i32 载荷、两级借用冲突和正常借用归还。Rust 回归入口为 `cargo test --offline --test entry_change_team`。证据档为〔观测〕：对象布局仍是字段投影，panic 展开与 Godot 信号连接未在此验收。
 
 ## 8. 两类非确定性与可验证边界
 

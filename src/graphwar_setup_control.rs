@@ -820,6 +820,28 @@ pub const FN_UPDATE_SOLDIERS: u64 = 0x4c_2ef0;
 /// 名字来源：唯一锚（`257:133`）。既有常量 [`FN_PLAYER_ROW`]。
 pub const FN_CONNECT_ENTRY_BUTTONS: u64 = 0x4c_4c20;
 
+/// `connect_entry_buttons` 的换队闭包（x86 **`0x4c5b50`**）。证据档：观测。
+///
+/// 原版先可变借用捕获的客户端状态（`0x4c5b5a..0x4c5b68`），从
+/// `RcInner+0x1f8` 取可选队列（`0x4c5b69..0x4c5b73`）；存在时再借队列，
+/// 将捕获的 i32 与 tag 11 入队（`0x4c5b7c..0x4c5ba0`）。两级借用依次归还。
+///
+/// `state` 仅投影原对象中的可选队列字段，未复原完整客户端布局；`Q` 是队列接缝。
+/// 返回 `()`：机器码中的 rax 是归还借用时的临时值，不能当成成功标志。
+/// 原版机器码验收语料与复跑入口见 `tools/entry_change_team_oracle.py`。
+pub fn change_team_request_event_a<Q: crate::graphwar_game_client::EventQueue>(
+    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
+    player_id: i32,
+) {
+    let state = state.borrow_mut();
+    if let Some(queue) = state.as_ref() {
+        queue.borrow_mut().push(crate::graphwar_game_client::QueuedEvent {
+            event: crate::events::Event::ChangeTeamRequest,
+            payload: crate::graphwar_game_client::EventPayload::Id(player_id),
+        });
+    }
+}
+
 // ===========================================================================
 // 1b. **arm64 2.0.60 侧**的三条手写方法（T98 / `docs/06-verification.md` (6-144)）
 // ===========================================================================

@@ -53,7 +53,7 @@ fn first_player_is_team1() {
     let mut table = TeamTable::new();
     let mut order = Vec::new();
     for player in 1..=10u32 {
-        let team = table.pick_team();
+        let team = table.get_most_empty_team();
         order.push(team);
         table.add_to_team(player, team);
         let (c1, c2) = table.counts();

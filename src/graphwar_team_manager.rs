@@ -80,7 +80,7 @@
 //! 第一个进房的人一定进 **Team1**（与 `docs/10` §10"Team1 是暖色/左侧"一致，
 //! 也与"打靶关只有人类、人类队是 Team1"一致）。
 //!
-//! 本模块把这段算术**照抄**进 [`TeamTable::pick_team`]，而不是抄结论，这样即使
+//! 本模块把这段算术**照抄**进 [`GraphwarTeamManager::get_most_empty_team`]，而不是抄结论，这样即使
 //! 将来发现 `GraphwarTeam` 的判别值不是 0/1，实现也不用改。
 //!
 //! **调用点**（观测）：`0x4739c0`（`graphwar_player_manager` 的
@@ -92,7 +92,7 @@
 //! entity = GLOBAL_COUNTER++                          // 0xac10c0，全局实体号自增
 //! players.insert(entity, connection_id)
 //! send PlayerInfo{entity, connection_id}             // tag 13
-//! team = team_manager.pick_team()                    // ← 0x3c1b40
+//! team = team_manager.get_most_empty_team()                    // ← 0x3c1b40
 //! team_manager.add_to_team(entity, team)             // ← 0x3c17d0
 //! color_manager.assign(entity, team)                 // 颜色：用同一 team 值查表
 //! ```
@@ -272,7 +272,7 @@ impl TeamEvent {
 /// `GraphwarEventQueue::add_event`——**只记判别值**，载荷仍由 [`TeamEvent`] 返回，
 /// 两者分工与 `GraphwarEntityEffectManager` 一致。
 #[derive(Debug, Clone)]
-pub struct TeamTable {
+pub struct GraphwarTeamManager {
     teams: HashMap<u32, GraphwarTeam>,
     /// 订阅名（`new` 的两条 `subscribe`，顺序 = 调用序，`观测`）。
     pub subscribed: Vec<&'static str>,
@@ -280,14 +280,17 @@ pub struct TeamTable {
     pub outbox: Vec<TeamEventKind>,
 }
 
-impl Default for TeamTable {
+impl Default for GraphwarTeamManager {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl TeamTable {
-    /// 空表 + 两条订阅。第一个进房的人会拿到 [`GraphwarTeam::Team1`]（见 [`Self::pick_team`]）。
+/// 兼容旧调用方的类型别名；原版类型名为 `GraphwarTeamManager`。
+pub type TeamTable = GraphwarTeamManager;
+
+impl GraphwarTeamManager {
+    /// 空表 + 两条订阅。第一个进房的人会拿到 [`GraphwarTeam::Team1`]（见 [`Self::get_most_empty_team`]）。
     pub fn new() -> Self {
         Self {
             teams: HashMap::new(),
@@ -297,7 +300,7 @@ impl TeamTable {
     }
 
     /// `new_connection_event` 的处理（跳板 `0x3c1fa0` → `0x3c1cf0`，
-    /// 见 [`TeamTable`] 的类型文档）：**整表重播**。
+    /// 见 [`GraphwarTeamManager`] 的类型文档）：**整表重播**。
     ///
     /// 返回值 = 重播出去的载荷（顺序 = `HashMap` 迭代序，原版同样不可复现）。
     pub fn handle_new_connection_event(&mut self) -> Vec<TeamEvent> {
@@ -373,11 +376,11 @@ impl TeamTable {
     ///
     /// 在 `team ∈ {0,1}` 上 `sum = #Team2`、`flipped = #Team1`，于是
     /// **Team2 人数严格少于 Team1 时才进 Team2，否则进 Team1**（平手 → Team1）。
-    pub fn pick_team(&self) -> GraphwarTeam {
+    pub fn get_most_empty_team(&self) -> GraphwarTeam {
         Self::pick_team_from(self.teams.values().map(|t| t.as_byte()))
     }
 
-    /// [`Self::pick_team`] 的内核，直接吃字节流（便于逐值测试）。
+    /// [`Self::get_most_empty_team`] 的内核，直接吃字节流（便于逐值测试）。
     pub fn pick_team_from<I: IntoIterator<Item = u8>>(bytes: I) -> GraphwarTeam {
         let mut sum: u32 = 0;
         let mut flipped: u32 = 0;
@@ -431,7 +434,7 @@ mod tests {
                 let mut bytes = Vec::new();
                 bytes.extend(std::iter::repeat(0u8).take(c1 as usize));
                 bytes.extend(std::iter::repeat(1u8).take(c2 as usize));
-                let got = TeamTable::pick_team_from(bytes);
+                let got = GraphwarTeamManager::pick_team_from(bytes);
                 let want = if c2 < c1 {
                     GraphwarTeam::Team2
                 } else {
@@ -445,15 +448,15 @@ mod tests {
     /// 空表 ⇒ Team1；第一个人一定进 Team1。
     #[test]
     fn first_player_joins_team1() {
-        let table = TeamTable::new();
-        assert_eq!(table.pick_team(), GraphwarTeam::Team1);
+        let table = GraphwarTeamManager::new();
+        assert_eq!(table.get_most_empty_team(), GraphwarTeam::Team1);
         assert_eq!(table.counts(), (0, 0));
     }
 
     /// 写表 → 广播；删表 → **只有删到了才**广播。
     #[test]
     fn add_and_remove_broadcast_shapes() {
-        let mut table = TeamTable::new();
+        let mut table = GraphwarTeamManager::new();
         assert_eq!(
             table.add_to_team(7, GraphwarTeam::Team1),
             vec![TeamEvent::TeamInfo {
@@ -474,7 +477,7 @@ mod tests {
     /// `entity_removed_event` 就是 `remove_from_team`；查不到时返回 `None` 而非 2。
     #[test]
     fn entity_removed_drops_the_team_row() {
-        let mut table = TeamTable::new();
+        let mut table = GraphwarTeamManager::new();
         table.add_to_team(3, GraphwarTeam::Team2);
         assert_eq!(
             table.handle_entity_removed_event(3),
@@ -493,10 +496,10 @@ mod tests {
     /// 进房的人落在 Team1"。
     #[test]
     fn roster_fills_alternately() {
-        let mut table = TeamTable::new();
+        let mut table = GraphwarTeamManager::new();
         let mut names = Vec::new();
         for player in 0..8u32 {
-            let team = table.pick_team();
+            let team = table.get_most_empty_team();
             names.push(if team == GraphwarTeam::Team1 { 1 } else { 2 });
             table.add_to_team(player, team);
         }
@@ -509,7 +512,7 @@ mod tests {
     /// 整表重发的条数 = 表长；tag 与载荷长度钉死。
     #[test]
     fn send_all_info_replays_the_whole_table() {
-        let mut table = TeamTable::new();
+        let mut table = GraphwarTeamManager::new();
         table.add_to_team(1, GraphwarTeam::Team1);
         table.add_to_team(2, GraphwarTeam::Team2);
         let events = table.send_all_info_events();
@@ -534,10 +537,10 @@ mod tests {
     /// 订阅方向：`new` 之后 `subscribed` 就是 `0x3c1fc0` 里那两条（顺序 = 调用序）。
     #[test]
     fn new_registers_the_two_observed_subscriptions() {
-        let table = TeamTable::new();
+        let table = GraphwarTeamManager::new();
         assert_eq!(table.subscribed, vec!["new_connection_event", "entity_removed_event"]);
-        // `Default` 与 `new` 必须同一个形状（否则 `TeamTable::default()` 会静默丢订阅）
-        assert_eq!(TeamTable::default().subscribed, table.subscribed);
+        // `Default` 与 `new` 必须同一个形状（否则 `GraphwarTeamManager::default()` 会静默丢订阅）
+        assert_eq!(GraphwarTeamManager::default().subscribed, table.subscribed);
         assert_eq!(table.outbox_len(), 0);
     }
 
@@ -546,7 +549,7 @@ mod tests {
     /// 期望的判别值不是数出来的，是 `docs/07` §3.3 全表里的那两个行号（24 / 25）。
     #[test]
     fn outbox_tracks_the_two_emitters() {
-        let mut table = TeamTable::new();
+        let mut table = GraphwarTeamManager::new();
         table.add_to_team(7, GraphwarTeam::Team1);
         assert_eq!(table.outbox, vec![u16::from(EVENT_TEAM_INFO)]);
         assert_eq!(table.outbox[0], 24, "TeamInfo 的判别值见 docs/07 §3.3 全表");
@@ -563,7 +566,7 @@ mod tests {
     /// `new_connection_event` 的处理 = 整表重播（跳板 `0x3c1fa0` → `0x3c1cf0`）。
     #[test]
     fn new_connection_replays_the_whole_table() {
-        let mut table = TeamTable::new();
+        let mut table = GraphwarTeamManager::new();
         table.add_to_team(1, GraphwarTeam::Team1);
         table.add_to_team(2, GraphwarTeam::Team2);
         let _ = table.take_outbox();

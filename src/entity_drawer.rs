@@ -2690,7 +2690,7 @@ impl EntityDrawer {
     #[func]
     fn gate_turn_mode(&self) -> i64 {
         match &self.gate_managers {
-            Some(gate) => i64::from(gate.turn.borrow().turn_mode().byte()),
+            Some(gate) => i64::from(gate.turn.borrow().get_turn_mode().byte()),
             None => -1,
         }
     }

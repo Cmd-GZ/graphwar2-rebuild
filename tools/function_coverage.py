@@ -231,10 +231,27 @@ def macro_name_tags(name):
 #
 # 预注册 M2 的机制判据是"地址出现在注释里且能贴到一个 fn 上 ⇒ 有实现"。机制判据
 # 抓不到一种情况：引用出现在**邻居函数**的 doc 里（调用者/被调用者/测试投影），
-# 于是把"邻居"当成了"实现"。P2 一共命中 39 条，39 条**逐条读过源码**，
-# 下面 7 条机制上命中但语义不成立，按实际改判（理由逐条写死，可复核）：
+# 于是把"邻居"当成了"实现"。以下记录人工复核中否决的命中，
+# 按实际改判（包括 Batch 4 的缺失/片段边界，理由逐条写明，可复核）：
 # ---------------------------------------------------------------------------
 ADDR_MANUAL = {
+    # Batch 4：已审计的元数据/调用点不能算函数实现。保留地址证据，不靠改写注释避开扫描。
+    "0x3b0830": ("F3", "register-only", "Command::evidence 只是元数据；主命令总线没有完整函数体"),
+    "0x3dee00": ("F3", "register-only", "连接 tick 的被调者注释不是远端处理器；dispatch 仍是混合证据的局部模型"),
+    "0x3e2830": ("F3", "register-only", "kernel_push_position 是验收生产端；服务端远端事件处理器未落码"),
+    "0x4500c0": ("F3", "register-only", "gate_set_turn_mode 是验收生产端；game_server_thread 未落码"),
+    **{addr: ("F3", "register-only", "unknowns 是未知清单；泛型本体存在，但该单态化边界未落码")
+       for addr in ("0x3aafa0", "0x3ab0a0", "0x3ab190", "0x3ab590")},
+    # 类型相同不代表完整边界：合并模型与原函数片段单列 F2，不能靠改名升级。
+    **{addr: ("F2", "addr-neighbor", reason) for addr, reason in {
+        "0x46f690": "begin_turn 仅复现 start_game 的报文组，不包含完整 start_game 控制流",
+        "0x4739c0": "register_player 合并两条边界，仅登记队伍/函数槽/生命，缺创建玩家的完整流程",
+        "0x474a10": "register_player 与 request_new_player 共用落点，缺 add_soldier_to_player 的图形等完整流程",
+        "0x4759f0": "begin_next_turn/end_turn/ending 分别承接片段，没有完整 queue_end_turn_trigger 边界",
+        "0x475f50": "ai_function_text 只是读取 AI 文本，不是 request_update_function 的提交写表流程",
+        "0x476a20": "kill_target 是错误落点；handle_entity_removed 也仍缺 EffectInfo 发布，只有局部实现",
+        "0x4780c0": "ending 只计算结束分支；完整 set_state 状态迁移与副作用尚缺",
+    }.items()},
     # 地址 → (改判档, 子类, 理由)
     "0x3f0e40": ("F2", "addr-neighbor",
                  "注释写的是「`0x3f0e40` 的可判定模型」，贴在 function_history_recorder.rs:295 的"
@@ -257,6 +274,12 @@ ADDR_MANUAL = {
     "0x476320": ("F3", "register-only",
                  "贴到 setup_control.rs:701 `campaign_soldier_count`，注释说地址只给出 "
                  "`edx` 立即数（**常量出处**）；原版的 setter 函数体没有实现"),
+}
+
+# 地址重名/注释多处提及时，只采用经人工验证的函数体；禁止选择第一个提及该地址的邻居。
+# 这里只指定落点，不指定 F 档，后续 na/模块证据与类型检查照常执行。
+ADDR_TARGETS = {
+    "0x4c5b50": ("src/graphwar_setup_control.rs", "change_team_request_event_a"),
 }
 
 # 正对照（T30 三个新文件，形态已知）；期望写在预注册文件 §3
@@ -1120,7 +1143,15 @@ def judge(row, matrix, idx, na=None):
     # ---- P2 ADDR（地址引用，强）-------------------------------------------
     p2_hit = False
     if not hit:
-        a = idx.attach_addr(row["addr_int"], tuple(ours_present)) or idx.attach_addr(row["addr_int"], all_files)
+        target = ADDR_TARGETS.get(row["addr"])
+        if target:
+            rel, name = target
+            f = idx.find_fn(name, (rel,))
+            a = idx.attach_addr(row["addr_int"], (rel,))
+            if not f or not a or a[0] != f:
+                raise ValueError(f"审计落点失效：{row['addr']} -> {rel}::{name}")
+        else:
+            a = idx.attach_addr(row["addr_int"], tuple(ours_present)) or idx.attach_addr(row["addr_int"], all_files)
         if a:
             p2_hit = True
             f, rel, ln = a

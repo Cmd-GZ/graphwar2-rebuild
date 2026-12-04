@@ -1381,7 +1381,7 @@ impl RoomInfoUpdate {
                 mode_manager.axis_mode,
                 mode_manager.function_mode,
                 mode_manager.time_mode,
-                turn_manager.turn_mode(),
+                turn_manager.get_turn_mode(),
             )
         };
 

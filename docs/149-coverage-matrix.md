@@ -5,17 +5,17 @@
 ## 0. 一句话总账
 
 ```
-原版可归属函数 527 个（Location 口径），分布在 82 个模块（scope=graphwar 66 + other 16；其中 65 个有同名 `graphwar_*.rs` 文件）；我们已实现 527 个函数，其中 逐位 89 / 观测 438 / 推断 0；未做 0；完全未知的模块 0 个（graphwar 里 0 个）；**没实现的模块 0 个**（`未做`/`未知`；这里的「未做 0」是**函数**条数，别混）；`sym_funcs` 合计 740（Android 符号表 FUNC，**另一条轴，不进上面的分母**）。
+原版可归属函数 527 个（Location 口径），分布在 82 个模块（scope=graphwar 66 + other 16；其中 65 个有同名 `graphwar_*.rs` 文件）；所属模块已有实现的函数 527 个（按模块状态加权，非函数级复原率）；按模块档位分布：逐位 89 / 观测 438 / 推断 0；未做模块内函数 0；完全未知的模块 0 个（graphwar 里 0 个）；**没实现的模块 0 个**（`未做`/`未知`；这里的「未做 0」是**函数**条数，别混）；`sym_funcs` 合计 740（Android 符号表 FUNC，**另一条轴，不进上面的分母**）。
 ```
 
-拆成两个口径（下面的数字全部由脚本算出，重跑即复现）：
+以下按模块状态对所属函数数加权，**不是函数级复原率**；模块有实现不代表其中每个函数已复原。函数级判档见 `fixtures/function_coverage.tsv` 与 `tools/function_coverage.py --stats`。
 
-| 口径 | 模块数 | 可归属函数 | 已实现 | 逐位 | 观测 | 推断 | 未做 | 未知模块 |
+| 口径 | 模块数 | 可归属函数 | 所属模块已有实现 | 逐位模块内函数 | 观测模块内函数 | 推断模块内函数 | 未做模块内函数 | 未知模块 |
 |---|---|---|---|---|---|---|---|---|
 | 65 个有同名 `graphwar_*.rs` 文件的模块（`scope=graphwar` 共 66 个） | 66 | 431 | 431 | 81 | 350 | 0 | 0 | 0 |
 | 16 个 `scope=other` 的模块（16 个不带 `graphwar_` 前缀；带 `graphwar_` 前缀的已于 T112 全部归回 graphwar） | 16 | 96 | 96 | 8 | 88 | 0 | 0 | 0 |
 
-`weak_caller.rs` 在上表里算进 **scope=`other`** 那一档（39 个 `orig_funcs`，TSV 里单列一行）。**审计 2026-11-08 更正**：旧文写「40 个归属函数 …… **不计入**任何合计」，两处都不对——① 表值是 **39**（`docs/coverage-matrix.tsv` 的 `orig_funcs` 列，另 1 个符号查明是内联进 `GraphwarGameRecorder` 的方法，不是本模块的函数）；② 它**确实**计入 `other` 的 97 与总数的 527（430 + 97 = 527）。它也不是第三方依赖：`docs/02` §34 已按符号表判它是 crate 内模块（`graphwarrust::weak_caller`），只是文件名不带 `graphwar_` 前缀。
+`weak_caller.rs` 在上表里算进 **scope=`other`** 那一档（39 个 `orig_funcs`，TSV 里单列一行）。**审计 2026-11-08 更正**：旧文写「40 个归属函数 …… **不计入**任何合计」，两处都不对——① 表值是 **39**（`docs/coverage-matrix.tsv` 的 `orig_funcs` 列，另 1 个符号查明是内联进 `GraphwarGameRecorder` 的方法，不是本模块的函数）；② 它**确实**计入 `other` 的 96 与总数的 527（431 + 96 = 527）。它也不是第三方依赖：`docs/02` §34 已按符号表判它是 crate 内模块（`graphwarrust::weak_caller`），只是文件名不带 `graphwar_` 前缀。
 
 ### 0.1 这个分母有多大、有多可信
 
@@ -153,7 +153,7 @@
 | `graphwar_root_node.rs` | 23 | 178 | `src/graphwar_root_node.rs` | 156 | 观测 |
 | `graphwar_server_broker_handler.rs` | 3 | 5 | `src/graphwar_server_broker_handler.rs` | 19 | 观测 |
 | `graphwar_server_connection_handler.rs` | 6 | 24 | `src/graphwar_server_connection_handler.rs` | 31 | 逐位 |
-| `graphwar_setup_control.rs` | 21 | 70 | `src/graphwar_setup_control.rs` | 194 | 观测 |
+| `graphwar_setup_control.rs` | 21 | 70 | `src/graphwar_setup_control.rs` | 195 | 观测 |
 | `graphwar_shot_calculator.rs` | 1 | 12 | `src/graphwar_shot_calculator.rs+src/graphwar_shot_calculator/settle.rs` | 98 | 逐位 |
 | `graphwar_soldier_manager.rs` | 4 | 5 | `src/graphwar_soldier_manager.rs` | 21 | 观测 |
 | `graphwar_stream_buffer.rs` | 0 | 0 | `src/graphwar_stream_buffer.rs` | 22 | 观测 |
@@ -260,5 +260,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（126 个文件、4749 条 `fn`） | `623c9211acc25680bd9d01a94f644df0fcbadf892fc8dee22debdb9fb16e34ab` |
+| `src/` 树（126 个文件、4750 条 `fn`） | `3637eaff4a43ec68ab9a807e873106ca7c7160a932ba6bbe9850855e42841fa7` |
 

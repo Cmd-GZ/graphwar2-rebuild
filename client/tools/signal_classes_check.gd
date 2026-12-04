@@ -278,16 +278,16 @@ func _check_function_input() -> void:
 	for pair in [["text_changed", "on_text_change"], ["text_submitted", "on_text_submitted"]]:
 		ok(inp.is_connected(pair[0], Callable(inp, pair[1])),
 			"ready 把 %s 连到了 %s（is_connected 为真）" % [pair[0], pair[1]])
-	# 第 3 条（原版字面量 `size_changed`，`.rodata 0x1c46d2`）在 Godot 4.6/4.7 上**不是信号**：
-	# `connect` 返回 `ERR_INVALID_PARAMETER`。这不是本文件的笔误，是原版自己的问题。
-	print("      size_changed 的连接结果: \"%s\"（wired=%d）"
+	# 原版发射者是 SceneTree.root Window，不是 LineEdit 本身；Windows
+	# VA 0x180041c3f..0x180041cc0 与 src/graphwar_function_input.rs::ready 对应。
+	print("      size_changed 的连接结果: %s（wired=%d）"
 		% [inp.call("connect_errors"), int(inp.call("wired_count"))])
-	ok(int(inp.call("wired_count")) == 2,
-		"ready 只连上 2 条（第 3 条 size_changed 在 Godot 4.6+ 上没有这条信号）")
-	ok(String(inp.call("connect_errors")).begins_with("size_changed"),
-		"connect_errors() 记下了 size_changed 的失败（实测证据）")
+	ok(int(inp.call("wired_count")) == 3, "ready 连上根 Window 尺寸信号与两条文本信号")
+	ok(String(inp.call("connect_errors")).is_empty(), "三条原生信号连接均无错误")
+	ok(root.is_connected("size_changed", Callable(inp, "on_size_changed")),
+		"根 Window 的 size_changed 连到输入框")
 	ok(not inp.is_connected("size_changed", Callable(inp, "on_size_changed")),
-		"size_changed 确实没连上（is_connected 为假）")
+		"尺寸信号的发射者是根 Window，自身不连接同名信号")
 
 	# --- 预处理：只有"删空格"这一步 ---
 	var edit: LineEdit = inp
