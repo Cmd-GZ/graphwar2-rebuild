@@ -735,19 +735,19 @@
 
 ## 41. 容器里从 3 个到 22 个：`GraphwarGameClient::new` 的注册序逐条定死
 
-- **结论**：`GraphwarGameClient::new` 往容器里注册 **22 个模块**，顺序与类型全部逐条定死；22 个槽 = **17 个真类型 + 5 个空占位**（`TickHandlerSlot` / `ClientConnectionHandler` / `PlanePosManager` / `FunctionManager` 等占位）。
+- **结论**：`GraphwarGameClient::new` 往容器里注册 **22 个模块**，顺序与类型全部逐条定死；当前接线为 **20 wired / 2 layout / 0 assembled / 0 stub**；具备接线档位不代表完整原版对象图或控制器已复原，详见 `docs/161-manager-gaps.md`。
 - **结论**：注册序（前 8 条，`模块 / 大小 / new / vtable / arm64 符号`）：`GraphwarTickHandler` 72 / `0x40b528` / `0x858b28` / `0x49e870`；`GraphwarClientConnectionHandler` 112 / `0x48b048`；`GraphwarLocalPlayerManager` 64 / 内联（`0x409eac alloc(0x58,8)`）；`GraphwarPlayerManager` 72 / `0x49d170`；`GraphwarSoldierManager` 72 / `0x49d590`；`GraphwarPlanePosManager` **24** / `0x3b89a0`；`GraphwarGameStateManager` **296** / `0x4ade6c`；`GraphwarFunctionManager` 32 / 内联（`Rc::new_cyclic_in 0x40a158`）。
 - **证据**：调用点 = `0x4694f0 + k*160`（k = 0…24）里的 22 个，每条里的 `lea rip+disp` 给 vtable；按地址聚簇：`0x45035d..0x45143f`（20 条，服务端线程，含 `BanList`/`ServerConnectionHandler`）、`0x515658..0x517ee6`（24 条，其中 2 条是 `GraphwarBackend::start_*` 各注册一次）。
 - **复算**（不依赖本仓库脚本）：`llvm-objdump -d --no-show-raw-insn --start-address=0x409c70 --stop-address=0x40a9bc …` 与 `--start-address=0x49e520 --stop-address=0x49f9d4 …`。
-- **档位**：观测（型、大小、注册序）/ 未知（5 个空占位的真实类型、`0x516fd0` 归属）。
+- **档位**：观测（型、大小、注册序）；尚未完全接通的事件路径以 `docs/161-manager-gaps.md` 为准。
 
 ### 41.2 22 条注册序（逐条证据）
 
 - 每条包含「模块名 / 结构体字节数 / `new` 地址（或内联点）/ vtable 槽 / arm64 Location 符号 / 我方落码」；前 8 条见上文，其余 14 条见 `docs/161-manager-gaps.md` 与 `fixtures/` 中的注册序表。
 
-### 41.4 落码：22 个槽 = 17 个真类型 + 5 个空占位
+### 41.4 当前接线：20 wired / 2 layout
 
-- 空占位是有意的：没有证据的槽不放猜测类型（`AGENTS.md` §4）。
+- 早期“17 个真类型 + 5 个空占位”是已过时的装配快照；当前无 stub 槽。两个 layout 槽与其余零星事件缺口见 `docs/161-manager-gaps.md`，不据接线档位宣称完整源码已复原。
 
 ## 42. 历史接线记录索引
 

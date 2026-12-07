@@ -16,12 +16,10 @@
 //! | `set_face` | `0x392b10` | 216 | （未观测到直接调用者） |
 //! | `set_hat` | `0x392a38` | 216 | （未观测到直接调用者） |
 //!
-//! **`set_*` 没有直接调用者**不是"死代码"：`lock` 的调用者里有
-//! `godot_core::private::handle_fallible_call` —— 那是 gdext **导出方法**的分发入口，
-//! `set_skin`/`set_face`/`set_hat` 是**暴露给 GDScript 的**（`.gd` 里点按钮调），
-//! 所以走的是函数指针/导出表，`bl` 图看不见。这与 `AGENTS.md` 的"调用图会骗人"完全吻合。
+//! **缺少直接调用者不代表死代码**：玩家页按钮回调经 GOT 调到 setter，
+//! 例如帽子回调通过槽 `0x9bb6e0` 调入。不能只凭 `bl` 图判断导出方式或完整调用链。
 //!
-//! ## 落盘（`逐位`：`FileAccess` 调用序列）
+//! ## 落盘（`观测`：`FileAccess` 调用序列，非完整文件协议验收）
 //!
 //! * `load` → `Os::singleton` ×4、`FileAccess::open` 1 次、`get_as_text` 1 次、
 //!   `str::trim_matches` ×2、`String::clone` ×7、`check_rtti` ×8、`unwrap_failed` ×3；
@@ -81,8 +79,10 @@ impl GraphwarPlayerConfig {
         loaded.unwrap_or_default() // 原版 load 失败时的兜底未观测，标 `推断`
     }
 
-    /// 对应 `set_skin` / `set_face` / `set_hat`：改一个字段、计数 +1、
-    /// 然后**立刻 `save`**（三个 setter 都 `bl` 到 `save`，这是 `观测`）。
+    /// 当前仅实现字段替换与计数递增，不是完整原版 setter。
+    /// 原版帽子 setter 在写帽子前还按 `self+0xac` 进入另一字符串更新/调用分支；
+    /// 该分支及其持久化含义尚未建模，见 `docs/CONFLICTS.md` C-19。
+    /// 脸/皮肤对应分支需独立复核；不能概括成“赋值后立即保存”。
     pub fn set_skin(&mut self, skin: impl Into<String>) {
         self.skin = skin.into();
         self.change_counter = self.change_counter.wrapping_add(1);
@@ -114,10 +114,9 @@ impl GraphwarPlayerConfig {
         }
     }
 
-    /// 对应 `save`：**一次性 `store_string`**（`逐位`，见模块文档）。
+    /// 自建档案文本模型；不是原版 `save` 的完整复原。
     ///
-    /// 这里输出成每行 `键=值` 的形态；真实分隔符**未知**，
-    /// 不要拿它去和原版存档对拍。
+    /// 这里输出每行 `键=值`，尚未对齐原版读写协议；不得写入原版存档或作为其真值。
     pub fn save(&self) -> String {
         let mut out = String::new();
         out.push_str(&format!("name={}\n", self.name));
@@ -130,7 +129,7 @@ impl GraphwarPlayerConfig {
         out
     }
 
-    /// 对应 `load`：`get_as_text` 后按行 `trim_matches` 切。
+    /// 读取上述自建 `=` 文本模型；原版载入行为仍须独立复原。
     pub fn load(text: &str) -> Self {
         let mut cfg = GraphwarPlayerConfig::default();
         for line in text.lines() {

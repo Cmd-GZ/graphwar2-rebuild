@@ -4,7 +4,7 @@
 
 ## 1. 范围与诚实边界
 
-1. **`client/` 控制器并非原版源码**：原版界面控制器全部位于 Rust `.so` 中。当前 `client/src/screens/*.gd`（共 17 个文件，约 6,111 行）是依据 `.tscn` 和真机截图重写的 GDScript 实现，其交互流程与时序缺少完整原版证据，需逐步迁回 Rust。
+1. **`client/` 控制器并非原版源码**：原版界面控制器全部位于 Rust `.so` 中。当前 `client/src/screens/*.gd`是依据 `.tscn` 和真机截图重写的 GDScript 实现，其交互流程与时序缺少完整原版证据，需逐步迁回 Rust。
 2. **测试通过数不代表复原进度**：`cargo test` 与 `client/run.sh selftest` 仅作回归保护（`selftest` 有效判据为 `missing=0` 且 `silent=0`）。复原完成度只按原版二进制的函数/模块分母以及外部物证判定。
 3. **本页不写死易变计数**：测试条数随提交变化，不作为固定指标录入文档。
 
@@ -104,6 +104,6 @@ python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline
 
 ## 6. 交付侧剩余工作
 
-- **客户端控制器迁回 Rust**：当前 `client/src/screens/*.gd` 仍承载大量仿制流程代码，是源码级还原的首要任务。
+- **当前主线：客户端控制器源码复原与替换**。先调查玩家外观页的控制器—共享档案—状态更新/持久化链；当前 Rust 仍含未闭环模型（见 [CONFLICTS.md](CONFLICTS.md) C-19）。按原版函数边界补证、实现、外部验收后，才删除对应 `client/src/screens/*.gd` 业务段。未能复原的部分暂留，原版视图与小控件脚本保留；具体准入条件和暂缓项见 [HANDOVER.md](HANDOVER.md)。
 - **管理器槽位接线**：22 个 `GraphwarGameClient` 管理器槽位已完成 `20 wired / 2 layout / 0 assembled / 0 stub`（`#7 GraphwarGameStateManager` 已补全 7 个处理器入方向记录与 11 条交互断言并升至 `wired`，剩余窄缺口见 [161-manager-gaps.md](161-manager-gaps.md)）。
 - **无内置媒体资产**：构建可玩客户端仍需使用者本地提供正版 `Graphwar.pck` 提取资源。
