@@ -4,7 +4,7 @@
 > 原版 `libgraphwarrust.so` 里**没有**对应模块。**不要**把它们当成复原成果，也不要给它们起
 > `graphwar_*.rs` 这种原版名（`AGENTS.md` 铁律 3 / §0 第 3 条）。
 
-原版 `src/` 只有 **58 个 `graphwar_*.rs` + 12 个非 `graphwar_` 前缀的游戏模块**
+原版符号表归属范围为 **82 个模块（66 scope=graphwar + 16 scope=other）**
 （名单在 [`docs/coverage-matrix.tsv`](../../docs/coverage-matrix.tsv)）。
 `src/` 根目录下的其它文件都能指到其中某个模块（对照表见
 [`docs/02-module-map.md` §17](../../docs/02-module-map.md)）；
@@ -14,10 +14,11 @@
 
 | 文件 | 是什么 | 为什么不在复原层 | 证据 / 说明 |
 |---|---|---|---|
-| `gdext.rs` | GDExtension 入口（`gdext_rust_init`，唯一的动态导出符号） | 原版的入口在 Godot 模块侧，不在这 58+12 个文件里 | 导出符号名是从 `.so` 里读出来的（`nm -D`），但**入口代码**本身无法归属到某个 `src/*.rs` |
+| `gdext.rs` | GDExtension 入口（`gdext_rust_init`，唯一的动态导出符号） | 原版的入口在 Godot 模块侧，不在原版模块归属范围内 | 导出符号名是从 `.so` 里读出来的（`nm -D`），但**入口代码**本身无法归属到某个 `src/*.rs` |
 | `gdext_class.rs` | `classdb_register_extension_class4` 等 ABI 封装 | 同上：注册动作不是游戏逻辑 | `docs/116-kernel-api.md` §3 |
 | `capi.rs` | 对外 C ABI，供 Python `ctypes` 对拍 | 纯为验证而加，原版没有 | — |
 | `api.rs` | 内核 → GDScript / JSON 的对外 API（`GW2Rebuild.path_calculate` …） | 原版把"给脚本用"这件事直接交给 Godot 模块反射，没有这一层 | `docs/108` §2.3、`docs/116`、`docs/138`（ODE 口径） |
+| `player_config_file.rs` | 玩家档案的 FileAccess 接缝 trait | 自建测试/宿主接口，不是原版类型；真实 Godot I/O 尚待接入 | `docs/16-client.md` §26.4 |
 | `protocol.rs` | 报文编解码装配层（`Frame` / `parse_message` / `emit_*`） | 原版没有同名模块：它的事件编解码分散在 `graphwar_event.rs` 与各 handler 里（我方还没按那些边界拆） | 线格式来自真实抓包：`docs/07`、`docs/33`、`fixtures/protocol*.jsonl` |
 | `broker.rs` | **我们自己的一台** broker（房间列表）服务端 | 原版只有**连** broker 的客户端，没有服务端 | `docs/115` |
 | `rng.rs` | ChaCha12 的重写 | 原版用的是 `rand_chacha` crate（第三方依赖），不是游戏模块 | 状态布局 `docs/53` |
@@ -40,3 +41,5 @@
 * `graphwar_game_server.rs` / `game.rs` 等复原文件用 `crate::_scaffold::protocol` 产出报文字节
   —— 因为"把结构体写成线上 JSON"这一层的原版模块边界还没解，先用装配层顶着。
   这是一处**已知的桥接**，等 `graphwar_event.rs` 的 serde 边界拆出来就该去掉。
+
+* `graphwar_player_config.rs` 暂用 `player_config_file::PlayerConfigFile` 隔离引擎接缝；档案状态与文本格式留在原版同名模块，trait 不计复原成果。

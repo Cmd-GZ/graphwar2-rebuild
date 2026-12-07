@@ -19,6 +19,7 @@ mod graphwar_nodes;
 // 独立 crate 里同样要 `#[path]` 引进来（该文件自己不再引用 `crate::`）。
 #[path = "../src/graphwar_player_config.rs"]
 mod graphwar_player_config;
+pub use gw2_rebuild::_scaffold;
 
 use graphwar_player_screen_control::*;
 

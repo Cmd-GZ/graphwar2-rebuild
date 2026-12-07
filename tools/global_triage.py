@@ -1652,6 +1652,26 @@ def _denom_fn_index(rows):
     return idx
 
 
+def _denom_typed_lookup(module, owner, method, own_idx, all_idx):
+    """经审计的类型边界：同名 new/load 必须词法上属于原 owner。
+
+    玩家档案旧伪入口移除后，裸名查找曾误命中 AxisDrawer::new 和
+    GraphwarReplayPlayer::load。只收紧本次已审计边界，不据此宣称其余行已验真。
+    """
+    pat = re.compile(r"\bfn\s+" + re.escape(method) + r"\s*(?:<|\()")
+    candidates = [("own-module", own_idx.get(module, []))]
+    candidates += [("elsewhere", rows) for mod, rows in all_idx.items() if mod != module]
+    for how, rows in candidates:
+        for path, line, text in rows:
+            if text.lstrip().startswith(("//", "#[")) or not pat.search(text):
+                continue
+            relative = os.path.relpath(path, ROOT)
+            ty, _, proven = _denom_enclosing_impl(relative, line)
+            if proven and ty == owner:
+                return how, "%s:%d" % (relative, line)
+    return "missing", ""
+
+
 def _denom_ours_lookup(module, method, own_idx, all_idx, own_fn=None, all_fn=None):
     """三级：①本模块映射文件里（强）②别的 src 文件里同名 fn（弱，跨模块同名）③_scaffold。
 
@@ -1660,6 +1680,8 @@ def _denom_ours_lookup(module, method, own_idx, all_idx, own_fn=None, all_fn=Non
     """
     if not method or method == "_":
         return "missing", ""
+    if module == "graphwar_player_config" and method in ("new", "load"):
+        return _denom_typed_lookup(module, "GraphwarPlayerConfig", method, own_idx, all_idx)
     if own_fn is not None and all_fn is not None:
         hit = own_fn.get(module, {}).get(method)
         if hit:
@@ -1762,6 +1784,8 @@ def _denom_verdicts(rows, own_idx, all_idx):
             r["note"] = ("组内全部地址 gameLOC=0（**观测**）⇒ 结构上进不了 527 分母"
                          "（Linux 侧亦无 = **推断**，缺跨构建键）"
                          + ("；我方 %s: %s" % (how, where) if where else ""))
+            if r["ident"][0] == "graphwar_player_config" and r["ident"][2] in ("new", "load"):
+                r["note"] += "；类型边界已审计：排除其他类型裸名碰撞，只接受 GraphwarPlayerConfig 的 impl 方法（docs/16 §26.4）"
         if r["st_size"] > DENOM_VOL_CAP:
             r["note"] += "；st_size 0x%x > VOL_CAP（business 不受体积闸约束，只登记）" % r["st_size"]
     return rows, grp_loc, grp_ours
@@ -1972,7 +1996,8 @@ _DENOM_FN_DEF = re.compile(r"\bfn\s+([A-Za-z0-9_]+)\s*(?:<|\()")
 
 
 def _denom_read_src(path):
-    return open(os.path.join(ROOT, path), encoding="utf-8", errors="replace").read().splitlines()
+    with open(os.path.join(ROOT, path), encoding="utf-8", errors="replace") as source:
+        return source.read().splitlines()
 
 
 def _denom_enclosing_impl(path, lineno):

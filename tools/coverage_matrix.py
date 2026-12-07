@@ -881,7 +881,7 @@ mod("graphwar_event_queue.rs", "graphwar", ("src/graphwar_event_queue.rs",), "�
 mod("graphwar_game_info.rs", "graphwar", ("src/graphwar_game_info.rs",), "观测",
     "GameInfo 结构体（9 字段）在此模块，**不在** graphwar_event.rs；我方只做 pub use 复用（docs/16 §33）")
 mod("graphwar_player_config.rs", "graphwar", ("src/graphwar_player_config.rs",), "观测",
-    "PlayerShowcase 读的 config（名字+0x00/皮肤+0x60/脸+0x78/帽+0x90/变更计数+0xa8）；存档分隔符未解（docs/16 §33）")
+    "七个 String/计数/双 bool；六函数状态及存档文本经原版机器码夹具验收；new/load 与 Godot 宿主待复原（docs/16 §26.4）")
 mod("graphwar_replay_reader.rs", "graphwar", ("src/graphwar_replay_reader.rs",), "观测",
     "2/2：文件归它（FileAccess::open + get_buffer + GzDecoder + StrSearcher 逐行 -> Vec<EventInfo>，被调者里**零时间函数**）；时钟归 replay_player（tick += dt*60*speed）（docs/09 §12）")
 mod("graphwar_stream_buffer.rs", "graphwar", ("src/graphwar_stream_buffer.rs",), "观测",

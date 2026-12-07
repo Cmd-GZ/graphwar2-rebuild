@@ -592,7 +592,7 @@ pub const HAT_ITEMS: &[&str] = &[
 ///
 /// 归属：这些都是 gdext 调用（原版经 GOT 槽 `call *[rip+…]` 或单态化包装），
 /// 宿主侧真实转发见 `src/_scaffold/*_class.rs`；本 trait 只声明意图。
-pub trait PlayerScreenHost {
+pub trait PlayerScreenHost: crate::_scaffold::player_config_file::PlayerConfigFile {
     /// `get_node_by_name::<T>(name)`（`0x3a_afa0` 容器 / `0x3a_b190` 控件 / `0x3a_b590` 根节点）。
     /// 返回 `false` 表示取节点失败 ⇒ 原版走 `unwrap` 的 panic 臂（例如 `0x4f82ec`），
     /// 这里选择提前返回（**推断**：不 panic 是为可测；原版行为是 panic）。
@@ -652,15 +652,15 @@ impl GraphwarPlayerScreenControl {
     /// （= `GraphwarPlayerConfig` 的 `set_hat`，写 `+0x90` 并 `inc dword [+0xa8]`）。
     /// 体内**没有**第二次调用 ⇒ 帽子按钮不改按钮底色（`update_buttons_background` 只被
     /// `skin_button_pressed` 与 `load_items` 调用：全 `.text` 仅 `0x4f7ac0` / `0x4f6fc7` 两处 `call`）。
-    pub fn hat_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, _host: &mut H, value: &str) {
-        self.config.borrow_mut().set_hat(value);
+    pub fn hat_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
+        self.config.borrow_mut().set_hat(value, host);
     }
 
     /// `face_button_pressed` —— **`0x4f7870`**（`0xd0` 字节）。
     ///
     /// **观测**：`0x4f7903 call *[0x9bb6e8]` → `0x417d50`（`set_face`，写 `+0x78` + 计数）。
-    pub fn face_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, _host: &mut H, value: &str) {
-        self.config.borrow_mut().set_face(value);
+    pub fn face_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
+        self.config.borrow_mut().set_face(value, host);
     }
 
     /// `skin_button_pressed` —— **`0x4f7940`**（`0x270` 字节，三个回调里最长的那个）。
@@ -673,7 +673,7 @@ impl GraphwarPlayerScreenControl {
     /// 3. `0x4f7ac0 call 0x4f8050` = [`Self::update_buttons_background`] ——
     ///    **这就是"换皮肤之后 Faces/Hats 按钮底色跟着变"的实现位置**。
     pub fn skin_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
-        self.config.borrow_mut().set_skin(value); // ① 0x417e20
+        self.config.borrow_mut().set_skin(value, host); // ① 0x417e20
         if host.has_node(ROOT_NODE) {
             // ②③ 取根节点、借用档案、刷底色（`0x4f7a1a` → `0x4f7ac0`）
             self.update_buttons_background(host, value);
@@ -1059,6 +1059,12 @@ mod tests {
                 ..Default::default()
             }
         }
+    }
+
+    impl crate::_scaffold::player_config_file::PlayerConfigFile for Recorder {
+        fn open_write(&mut self, _: &str) -> bool { true }
+        fn store_string(&mut self, _: &str) {}
+        fn close(&mut self) {}
     }
 
     impl PlayerScreenHost for Recorder {

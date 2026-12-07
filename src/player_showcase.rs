@@ -1632,8 +1632,8 @@ impl IControl for PlayerShowcase {
             skin: ps::DEFAULT_SKIN.to_string(),
             face: ps::DEFAULT_FACE.to_string(),
             hat: ps::DEFAULT_HAT.to_string(),
-            unlocked: Vec::new(),
             change_counter: 0,
+            ..GraphwarPlayerConfig::default()
         };
         Self {
             base,

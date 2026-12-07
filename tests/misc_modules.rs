@@ -9,6 +9,7 @@
 
 // ---- 让 `#[path]` 进来的源码能解析 `crate::…` ----
 pub use gw2_rebuild::{Function, Token, E, PI};
+pub use gw2_rebuild::_scaffold;
 
 pub mod events {
     pub use gw2_rebuild::events::{Event, GameInfo, GAME_INFO_FIELD_COUNT};
@@ -733,43 +734,9 @@ mod logger_draw_tests {
 mod config_campaign_tests {
     use super::graphwar_campaign_control::{get_level_as_int, CampaignProgress, CAMPAIGN_LEVEL_COUNT};
     use super::graphwar_game_info::{GAME_INFO_FIELD_COUNT, GAME_INFO_FIELDS, GAME_INFO_EVENT_TAG};
-    use super::graphwar_player_config::GraphwarPlayerConfig;
 
-    #[test]
-    fn setters_bump_the_change_counter() {
-        let mut cfg = GraphwarPlayerConfig::default();
-        cfg.set_skin("blue");
-        cfg.set_face("cat_eyes");
-        cfg.set_hat("crown");
-        assert_eq!(cfg.change_counter, 3);
-        assert_eq!(cfg.skin, "blue");
-        assert_eq!(cfg.face, "cat_eyes");
-        assert_eq!(cfg.hat, "crown");
-    }
-
-    #[test]
-    fn lock_and_unlock_are_idempotent() {
-        let mut cfg = GraphwarPlayerConfig::default();
-        cfg.unlock("crown");
-        cfg.unlock("crown");
-        assert_eq!(cfg.unlocked, vec!["crown".to_string()]);
-        assert!(cfg.lock("crown"));
-        assert!(!cfg.lock("crown"));
-        assert!(cfg.unlocked.is_empty());
-    }
-
-    #[test]
-    fn save_then_load_round_trips() {
-        let mut cfg = GraphwarPlayerConfig::default();
-        cfg.name = "lucas".into();
-        cfg.set_skin("red");
-        cfg.unlock("top_hat");
-        let text = cfg.save();
-        let back = GraphwarPlayerConfig::load(&text);
-        assert_eq!(back.name, "lucas");
-        assert_eq!(back.skin, "red");
-        assert_eq!(back.unlocked, vec!["top_hat".to_string()]);
-    }
+    // PlayerConfig 状态/保存验收已迁到 tests/player_config_truth.rs，
+    // 真值由原版机器码产生；不再断言旧的解锁集合与自建文本协议。
 
     #[test]
     fn campaign_level_number_is_scraped_from_text() {

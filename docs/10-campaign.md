@@ -43,7 +43,9 @@
 |---|---|---|
 | 路径常量 | `.rodata 0x1bfe12`（长度 20）`"user://player.config"` | 逐位 |
 | 读 / 写函数 | 读 `0x4166b0`（按 `:` 切分，分隔符长度 1）；写 `0x417560`（逐行写 `key: value\n`，字段名由立即数拼写进缓冲） | 观测 |
-| 字段集 | `name`、`skin`、`face`、`hat`、`muted`（无 `[section]` 头，非 Godot `ConfigFile`） | 观测 / 推断 |
+| 字段集 | 固定次序 `name`、`skin`、`face`、`hat`、`muted`，末尾有换行；外观取保存用三项（无 `[section]` 头，非 Godot `ConfigFile`） | 逐位（`fixtures/player_config_truth.jsonl`） |
+
+状态切换、保存条件及原版机器码复跑命令见 [16-client.md](16-client.md) §26.4。读取与 OS 名字回退仍待复原。
 
 ### 2.3 `user://local_ip.config`
 

@@ -10,14 +10,14 @@
 
 1. **P1 — 复原客户端控制器源码，并按已验收边界替换仿制 GDScript**：
    - 以 `client/src/screens/*.gd` 的业务职责定位原版同名 Rust 模块；具体实现取自原版指令、报文或真机帧。原版视图 `.tscn` / 小控件 `.gd` 保留；自建 Godot 适配属于 `_scaffold/`。不能由删减 GDScript 行数、Rust 模型存在或测试通过推导复原完成。
-   - **首批调查玩家外观页**：先核对 `GraphwarPlayerScreenControl` 三个外观回调、`GraphwarPlayerConfig` 的共享档案、条件分支与载入/持久化链，再接入实际场景并删除已替换的 `.gd` 业务段。当前 `PlayerScreenHost` 只有测试 Recorder；Rust setter 只改内存，`save/load` 的 `=` 格式是自建模型。原版帽子 setter 还存在 `+0xac` 条件分支（见 [CONFLICTS.md](CONFLICTS.md) C-19）；这些缺口未闭合前，不迁移整条外观选择链。
+   - **玩家外观页，先修档案依赖**：已用原版机器码验收三套 setter、档案 `lock/unlock` 与保存文本；保存用/当前显示两组三字段、`+0xac` 条件及调用时序已落 Rust（[16-client.md](16-client.md) §26.4）。删去无调用者的自建 `=` 载入器与装配 `new`，不再冒充原版入口。**下一步先复原 `new 0x416350` / `load 0x4166b0` 的读盘及 OS 名字回退，再还原共享 `Rc<RefCell<GraphwarPlayerConfig>>` 的实际 Godot 宿主、`PlayerShowcase::on_text_change` 的真实保存调用和原版场景接线**。当前 `PlayerScreenHost` 仍只有测试 Recorder，尚未删除任何玩家页 GDScript 业务；C-19 保留未完成链路。
    - **每段替换的准入条件**：原版函数/模块身份与证据等级明确；调用顺序、状态归属及本段必需依赖闭环；有原版外部真值验收，并通过客户端回归。依赖未知的分支保留当前实现及未知标记，转向另一个有证据的边界；不填猜测逻辑，也不宣布整屏完成。
    - **暂缓整屏切换**：玩家页的条目完整列表/顺序、贴图及对象接线；战役解锁的具体 UI 属性（C-17）；主命令总线与对局/回放完整时序，分别按证据缺口处理。`0x4c5b50` 换队闭包的父函数信号绑定仍待取证。
    - **远端事件取证作为客户端主线的依赖工作**：`handle_server_remote_event`（Linux `0x3e2830`，下行广播）直接关联客户端状态消费；`handle_client_remote_event`（`0x3dee00`，服务端处理上行请求）按迁移所需补齐权限/发布链，不再先行清完其全部分支。两侧入口矩阵见 `fixtures/remote_dispatch_entries.tsv`，复跑 `.reference/venv/bin/python tools/remote_dispatch_audit.py --check`；入口验收不代表完整处理器已复原。
    - F1 地址审计已清账（`fake=0`、`move=0`）；未据此消除真实源码缺口。函数边界与片段模型仍以 `fixtures/function_coverage.tsv` 的逐行判词为准。
 2. **P2 — 补齐剩余函数边界与接线**：
    - `GraphwarTeamManager::get_most_empty_team` 与 `GraphwarTurnManager::get_turn_mode` 已恢复类型/方法真名，旧类型名仅作兼容别名；GSM 的部分同类型模型仍非完整原函数，详见 `fixtures/function_coverage.tsv` 的 F2 判词。
-   - 22 个管理器槽位为 `20 wired / 2 layout / 0 assembled / 0 stub`；82 个模块已有覆盖；分母外按名字检测的真实缺失为 `0/132`。仍须补 GSM 发布事件（tag 44 `EffectInfo`、tag 56 `EntityEffectInfo`）、`handle_tick` 第 ①③ 段及 FunctionManager 的发方向路径。
+   - 22 个管理器槽位为 `20 wired / 2 layout / 0 assembled / 0 stub`；82 个模块已有覆盖；分母外经本轮类型边界复核的真实缺失为 `2/132`（玩家档案 `new/load`；其他仅名字命中的条目仍非完整性证据）。仍须补 GSM 发布事件（tag 44 `EffectInfo`、tag 56 `EntityEffectInfo`）、`handle_tick` 第 ①③ 段及 FunctionManager 的发方向路径。
 3. **P3 — 解决跨平台与机制冲突**：按 [CONFLICTS.md](CONFLICTS.md) 逐项补齐 Linux/Windows 联合指令对拍（重点是 C-01 `game.rs` 时序、C-03 Normal AI 复杂度、C-04 `[self+0x11d]` 写点）。
 4. **P4 — 符号命名与手册证据补全**：179 个无真名可归属函数与 `docs/guide/` 剩余的推断/未知条目（需补真机样本或运行时观测，单纯重读反汇编收益极低）。
 

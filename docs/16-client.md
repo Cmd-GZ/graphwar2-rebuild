@@ -500,6 +500,15 @@
 
 - `load_items` 调三个 loader（已内联）；`update_buttons_background` 调 `set_self_modulate` 一族；`lock`/`unlock`/`pending` 只调 `call *0x9ba978`。
 
+### 26.4 外观页迁移前置：原版档案状态与写出协议
+
+- **〔观测〕布局**：Linux 构造器 `0x416350` 形成 `0xb0` 字节对象，七个 String 为名字 `+0x00`、保存用皮肤/脸/帽 `+0x18/+0x30/+0x48`、当前显示皮肤/脸/帽 `+0x60/+0x78/+0x90`；计数 `u32 +0xa8`，开关 `bool +0xac`，静音 `bool +0xad`。两组外观初值均为 `yellow / regular_eyes / soldier_helmet`，计数 0，开关 true，静音 false；原版随后调用 `load 0x4166b0`。字段名 `saved_*` / `selection_unlocked` 是按行为起的〔推断〕名称，不是恢复出的原名；`+0x18..+0x5f` 不是旧 Rust 模型的解锁集合。
+- **〔逐位：夹具覆盖的状态〕**：`set_hat 0x417c70` / `set_face 0x417d50` / `set_skin 0x417e20` 在开关为真时，先替换对应保存用字段并调用 `save 0x417560`，再替换当前显示字段、计数 wrapping 加一。打开失败也继续更新当前值与计数。开关为假只改当前值与计数。档案 `lock 0x4173f0` 将开关置 false、保存用三项重置默认，当前三项不变；`unlock 0x417ba0` 将开关置 true、当前三项复制到保存用三项。两者都递增计数、不写文件，也不是按项解锁或幂等操作；这里的档案方法与 §26.3 的控制器可见性方法不同。
+- **〔逐位：FileAccess 接缝处文本字节〕**：`save` 以 WRITE=2 打开 `user://player.config`，失败即返回；成功写出 `name: {名字}\nskin: {保存用皮肤}\nface: {保存用脸}\nhat: {保存用帽}\nmuted: {true或false}\n` 再 close。字段顺序、小写布尔、最后换行及不转义名字内换行均由原版机器码产出，不能沿用旧 `=` 格式。
+- **证据及复跑**：固定 Linux `.so` SHA256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`；运行 `.reference/venv/bin/python tools/player_config_oracle.py --check` 重新执行原版六个函数并校验 `fixtures/player_config_truth.jsonl`，再用 `cargo test --offline --test player_config_truth` 验收 Rust 状态、写出字节及观测字段偏移。夹具覆盖两种开关、空串/Unicode/长串、打开失败、计数溢出、静音和连续操作。分配器及 FileAccess/RTTI/refcount 接缝被替换，不包含异常展开或真实 Godot 文件系统等价性；保存入口快照另留在夹具的 `at_save` 字段，Rust 测试只比其调用次数，不声称动态验证了入口处全部内存时序。
+- **本批回归（非复原进度）**：本机已通过 `cargo test --offline`、`cargo test --offline --features gdext-bindings`、更新扩展后的 `client/tools/*_check.gd` 各脚本及 `HOME=$PWD/.agent-work/fakehome GW2_NET_SERVER=$PWD/.reference/cargo-home/target/debug/examples/serve_match bash client/run.sh selftest`；四份派生台账与文档检查通过。回收脚本检查会刻意暴露移动端插件缺失，客户端自检另有未生成靶子的跳过项及既有退出清理告警；零断言失败不等于真实插件/整屏链路已复原。
+- **〔未知 / 待复原〕**：`new/load` 的读盘与 OS 名字回退、真实引擎对象所有权、共享档案在 Godot 树中的接线。无调用者的旧装配 `new` 和 `=` 解析器已删除，Default 仅表示读盘前初值。台账裸名扫描随即误命中 `AxisDrawer::new` / `GraphwarReplayPlayer::load`；`global_triage.py` 已对这两个入口要求 `impl GraphwarPlayerConfig` 身份，并以正反对照测试防止回退，真实缺失如实记为 2/132。其余裸名扫描仍有弱证据局限，本轮未泛化为全表类型验真。文件接口 `PlayerConfigFile` 属自建 `_scaffold/`。尚未迁移或删除 `player_screen.gd`；不能由这次档案对拍宣称外观页或完整模块已复原。后续顺序见 [HANDOVER.md](HANDOVER.md) P1，未闭合链路记 [CONFLICTS.md](CONFLICTS.md) C-19。
+
 ## 27. `graphwar_audio_control.rs` 规格（音效 ↔ 游戏事件已解）
 
 - **结论**：事件 → 音效是逐位确定的（见 `docs/17-resources.md`）：三个处理方法按资源槽选音，槽 = `self+0x80/+0x90/+0xa0/+0xb0/+0xc0`；`effect_info_event` 按 payload `+0x20` 的 u8 分四臂落三槽；`game_state_info_event` 的 payload `+0x8 == 1` 时清空待播队列。
@@ -570,7 +579,7 @@
 
 ### 30.7 剩下 5 个：logger / draw_util / player_config / campaign_control / game_info
 
-- 五个小模块各 1–3 个函数；`draw_util` 是 `GraphwarButton` 一族的绘制助手、`player_config` 是档案结构、`campaign_control` 是关卡选择、`game_info` 是房间信息、`logger` 是日志门面。
+- 五个模块的体量与已落源码边界不同；`draw_util` 是 `GraphwarButton` 一族的绘制助手、`player_config` 是档案结构、`campaign_control` 是关卡选择、`game_info` 是房间信息、`logger` 是日志门面。
 
 ### 30.8 这 6 个 0 锚模块在 x86 目标上的落点（证据等级不同，别一锅端）
 
