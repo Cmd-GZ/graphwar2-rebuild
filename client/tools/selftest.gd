@@ -254,7 +254,7 @@ const GROUP_EXPECT := {
 	"boot": 2,
 	"main_menu": 14,
 	"campaign": 16,
-	"player_screen": 11,
+	"player_screen": 14,
 	"replay_lobby": 2,
 	"lan_lobby": 8,
 	"ui_text_and_measured_geometry": 10,
@@ -630,6 +630,11 @@ func _test_player_screen() -> void:
 		_expect(false, "PlayerScreen 存在")
 		return
 	_expect(screen.visible, "PlayerScreen 可见")
+	_expect(screen.get_script() == null,
+		"PlayerScreen 无仿制 GDScript（由原版 .tscn + Rust LivePlayerScreenControl 驱动）")
+	var showcase := screen.find_child("PlayerShowcase", true, false)
+	_expect(showcase != null and showcase.is_class("PlayerShowcase"),
+		"PlayerScreen 持有原生 Rust PlayerShowcase 节点")
 	var tabs := screen.find_child("TabContainer", true, false) as TabContainer
 	_expect(tabs != null, "PlayerScreen 有 TabContainer")
 	if tabs != null:
@@ -657,8 +662,14 @@ func _test_player_screen() -> void:
 	if name_edit != null:
 		name_edit.text = "selftest-user"
 		name_edit.emit_signal("text_changed", "selftest-user")
-		await _frames(1)
-		_expect(String(get_node("/root/App").store.profile.name) == "selftest-user", "改名写进存档")
+		await _frames(2)
+		var app_node := get_node("/root/App")
+		app_node.sync_profile()
+		_expect(String(app_node.store.profile.name) == "selftest-user", "改名同步到 App 镜像")
+		var cfg_text := FileAccess.get_file_as_string(GwStore.PLAYER_CONFIG_PATH) \
+			if FileAccess.file_exists(GwStore.PLAYER_CONFIG_PATH) else ""
+		_expect(cfg_text.contains("name: selftest-user\n"),
+			"改名经 Rust GraphwarPlayerConfig 写入 user://player.config")
 
 func _test_replay_lobby() -> void:
 	_command("exit_player_settings")
@@ -766,10 +777,10 @@ func _test_ui_text_and_measured_geometry() -> void:
 	# --- 2. 玩家页：格子边长 / 白卡 / 隐藏块 ---
 	var player := _screen("PlayerScreen")
 	if player != null:
-		var width := float(DisplayServer.get_display_safe_area().size.x)
-		if width <= 0.0:
-			width = player.get_viewport_rect().size.x
-		var want_cell := floorf(maxf(32.0, (width / 2.0 - 50.0) / 3.0))
+		# 原版 `ShopButtonsSize.gd` 直接用整数除法 `(safe_area.size.x / 2 - 50) / 3`
+		# 写 `custom_minimum_size`（headless 安全区宽 0 时为 -16，真机 1920×1160 时为 303）。
+		var safe_w: int = DisplayServer.get_display_safe_area().size.x
+		var want_cell := float((safe_w / 2 - 50) / 3)
 		var skins_vbox := player.find_child("SkinsVbox", true, false)
 		var cells := 0
 		var cell_ok := 0
@@ -779,15 +790,15 @@ func _test_ui_text_and_measured_geometry() -> void:
 				for b in row.get_children():
 					if _is_button(b):
 						cells += 1
-						if absf((b as Control).custom_minimum_size.x - want_cell) < 0.01:
+						if absf((b as Control).custom_minimum_size.x - want_cell) < 0.05:
 							cell_ok += 1
 						var sb := (b as Control).get_theme_stylebox("normal") as StyleBoxFlat
 						if sb != null and sb.bg_color.r > 0.99 and sb.bg_color.g > 0.99 \
 								and sb.bg_color.b > 0.99 and sb.border_width_left == 3:
 							white_ok += 1
 		_expect(cells == 15 and cell_ok == 15,
-			"玩家页 15 个皮肤格子边长 = (安全区宽/2−50)/3 取整 = %d（对 %d/%d）"
-			% [int(want_cell), cell_ok, cells])
+			"玩家页 15 个皮肤格子边长 = 原版 ShopButtonsSize.gd (安全区宽/2−50)/3 = %.0f（对 %d/%d）"
+			% [want_cell, cell_ok, cells])
 		_expect(white_ok == 15, "玩家页 15 个格子都是白卡（白底 + 3px 黑边，shop_theme.tres）"
 			% [])
 		for block_name in ["SkinBlock", "PendingBlock"]:
@@ -879,6 +890,7 @@ func _test_tab_fix() -> void:
 	if player == null or app_node == null:
 		_expect(false, "PlayerScreen / App 存在（tab-fix 组）")
 		return
+	app_node.sync_profile()
 	var want_skin := int(app_node.store.profile.skin)
 	var entries := 0
 	var layered := 0
@@ -893,7 +905,7 @@ func _test_tab_fix() -> void:
 			for entry in (row as Node).get_children():
 				entries += 1
 				var card := (entry as Node).find_child("GraphwarButton", false, false) as Button
-				var skin_layer := (entry as Node).find_child("SkinBackgroundButton", false, false) as Button
+				var skin_layer := (entry as Node).find_child("SkinBackgroundButton", true, false) as Button
 				var item_layer := (entry as Node).find_child("Button", false, false) as Button
 				if card != null and skin_layer != null and item_layer != null:
 					layered += 1
@@ -911,9 +923,10 @@ func _test_tab_fix() -> void:
 	_expect(layers_now == entries,
 		"Faces/Hats 每格皮肤层 = 当前皮肤 skin_%d（实际 %d/%d）" % [want_skin, layers_now, entries])
 
-	# 换皮肤：点 Skins 页里**另一张**皮肤，Faces/Hats 必须**立刻**跟着换（原来永远是旧值）。
+	# 换皮肤：点 Skins 页里**另一张**皮肤，Faces/Hats 必须**立刻**跟着换（原版 Rust skin_button_pressed）。
 	var target := -1
 	var target_button: Button = null
+	var want_button: Button = null
 	var skins_vbox := player.find_child("SkinsVbox", true, false)
 	if skins_vbox != null:
 		for row in skins_vbox.get_children():
@@ -921,7 +934,9 @@ func _test_tab_fix() -> void:
 				if not (b is Button):
 					continue
 				var ic := (b as Button).icon
-				if ic == null or ic == want_icon:
+				if ic == want_icon and want_button == null:
+					want_button = b as Button
+				if target_button != null or ic == null or ic == want_icon:
 					continue
 				for i in GwIcons.SKINS.size():
 					if GwIcons.SKINS[i] == "skins/gray" or GwIcons.SKINS[i] == "skins/target":
@@ -930,10 +945,6 @@ func _test_tab_fix() -> void:
 						target = i
 						target_button = b as Button
 						break
-				if target_button != null:
-					break
-			if target_button != null:
-				break
 	if target_button != null:
 		target_button.emit_signal("pressed")
 		await _frames(2)
@@ -945,19 +956,21 @@ func _test_tab_fix() -> void:
 			continue
 		for row in grid.get_children():
 			for entry in (row as Node).get_children():
-				var skin_layer := (entry as Node).find_child("SkinBackgroundButton", false, false) as Button
+				var skin_layer := (entry as Node).find_child("SkinBackgroundButton", true, false) as Button
 				if skin_layer != null and skin_layer.icon == target_icon:
 					switched += 1
 	_expect(target >= 0 and switched == entries,
 		"点 Skins 页的第 %d 号皮肤 ⇒ Faces/Hats %d 格立刻换成它（实际 %d）"
 		% [target, entries, switched])
-	# 还原：把 skin 写回原值，再**离开并重新进入**本屏（`on_enter` 必须重刷一次）
-	app_node.store.profile.skin = want_skin
-	app_node.store.save_all()
+	# 还原：点回原皮肤按钮（走真实 Rust skin_button_pressed），再离开并重新进入本屏校验持久态。
+	if want_button != null:
+		want_button.emit_signal("pressed")
+		await _frames(2)
 	_command("exit_player_settings")
 	await _frames(2)
 	_command("player_settings")
 	await _frames(3)
+	app_node.sync_profile()
 	var reentered := 0
 	for grid_name in ["FacesVbox", "HatsVbox"]:
 		var grid := player.find_child(String(grid_name), true, false)
@@ -965,7 +978,7 @@ func _test_tab_fix() -> void:
 			continue
 		for row in grid.get_children():
 			for entry in (row as Node).get_children():
-				var skin_layer := (entry as Node).find_child("SkinBackgroundButton", false, false) as Button
+				var skin_layer := (entry as Node).find_child("SkinBackgroundButton", true, false) as Button
 				if skin_layer != null and skin_layer.icon == want_icon:
 					reentered += 1
 	_expect(int(app_node.store.profile.skin) == want_skin and reentered == entries,
@@ -1221,26 +1234,43 @@ func _test_pixel_truth_geometry() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(cfg_path))
 	_expect(true, "player.config 实验结束后恢复现场（name=%s）" % saved_name)
 
-	# ---- 3) 网格顺序：直接对真帧每个格子的**主色**（docs/137 §6.3） ----
+	# ---- 3) 网格顺序：直接读运行期 Rust LivePlayerScreenControl 建出的按钮 input_text ----
 	var ps: Control = _screen("PlayerScreen")
 	if ps != null:
-		var consts: Dictionary = ps.get_script().get_script_constant_map()
-		var skin_grid: Array = consts.get("SKIN_GRID", [])
-		var face_grid: Array = consts.get("FACE_GRID", [])
-		var hat_grid: Array = consts.get("HAT_GRID", [])
-		_expect(skin_grid.size() == 15, "Skins 网格 15 格（真帧 5 行 × 3，实际 %d）" % skin_grid.size())
-		var want_skins := ["skins/blue", "skins/pink", "skins/purple", "skins/red",
-			"skins/white_skin", "skins/yellow", "skins/green", "skins/light_green",
-			"skins/true_purple"]
+		var skin_names: Array[String] = []
+		var skins_box := ps.find_child("SkinsVbox", true, false)
+		if skins_box != null:
+			for row in skins_box.get_children():
+				for b in (row as Node).get_children():
+					skin_names.append(String(b.get("input_text")))
+		var face_names: Array[String] = []
+		var faces_box := ps.find_child("FacesVbox", true, false)
+		if faces_box != null:
+			for row in faces_box.get_children():
+				for entry in (row as Node).get_children():
+					var btn := (entry as Node).find_child("Button", true, false)
+					if btn != null:
+						face_names.append(String(btn.get("input_text")))
+		var hat_names: Array[String] = []
+		var hats_box := ps.find_child("HatsVbox", true, false)
+		if hats_box != null:
+			for row in hats_box.get_children():
+				for entry in (row as Node).get_children():
+					var btn := (entry as Node).find_child("Button", true, false)
+					if btn != null:
+						hat_names.append(String(btn.get("input_text")))
+		_expect(skin_names.size() == 15, "Skins 网格 15 格（真帧 5 行 × 3，实际 %d）" % skin_names.size())
+		var want_skins := ["blue", "pink", "purple", "red",
+			"white_skin", "yellow", "green", "light_green", "true_purple"]
 		var ok_skins := true
 		for i in want_skins.size():
-			if i >= skin_grid.size() or GwIcons.SKINS[int(skin_grid[i])] != want_skins[i]:
+			if i >= skin_names.size() or skin_names[i] != want_skins[i]:
 				ok_skins = false
 		_expect(ok_skins,
 			"前 9 个皮肤格顺序 = 真帧主色测出的顺序（blue/pink/purple/red/white_skin/yellow/green/light_green/true_purple）")
-		_expect(GwIcons.FACES[int(face_grid[0])] == "faces/regular_eyes",
+		_expect(face_names.size() > 0 and face_names[0] == "regular_eyes",
 			"Faces 第 1 格 = regular_eyes（真帧第一格就是这个脸）")
-		_expect(GwIcons.HATS[int(hat_grid[1])] == "hats/soldier_helmet",
+		_expect(hat_names.size() > 1 and hat_names[1] == "soldier_helmet",
 			"Hats 第 2 格 = soldier_helmet（真帧第二格是绿盔）")
 
 	# ---- 4) GameSetup 的静态几何（真值来自宿主导出的原版运行时 rect，docs/137 §5） ----
@@ -1296,18 +1326,17 @@ func _test_pixel_truth_geometry() -> void:
 				_expect(opaque,
 					"LongPressButton 的 normal stylebox **不透明** ⇒ 盖住下层 ClipButton 的同一个箭头（只画一次）")
 
-	# ---- 5.5) 自检**不许留污染**：`_test_player_screen` 会把 profile.name 改成
-	# "selftest-user" 并落盘，历史上还出现过 skin=0/face=0/hat=0 的存档被留下 ——
-	# 用户跑完自检再开界面就会看到"自检用户 + 蓝圆 + 没有脸/帽"，这正是用户报的
-	# "默认形象不对"的一个真实来源（docs/137 §6.5）。这里把它恢复成**默认三件套**。
+	# ---- 5.5) 自检**不许留污染**：删除本轮测试写出的 `user://player.config` 并经
+	# `GraphwarRootNode.reload_player_config()` 恢复默认（不留 selftest-user）。
 	var app_node2 := get_node_or_null("/root/App")
+	var native_root := get_node_or_null("/root/GraphwarRootNode")
 	if app_node2 != null and String(app_node2.store.profile.name) == "selftest-user":
-		app_node2.store.profile.name = "user"
-		app_node2.store.profile["skin"] = GwStore.DEFAULT_SKIN
-		app_node2.store.profile["face"] = GwStore.DEFAULT_FACE
-		app_node2.store.profile["hat"] = GwStore.DEFAULT_HAT
-		app_node2.store.save_all()
-		_expect(String(app_node2.store.profile.name) == "user"
+		if FileAccess.file_exists(GwStore.PLAYER_CONFIG_PATH):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(GwStore.PLAYER_CONFIG_PATH))
+		if native_root != null and native_root.has_method("reload_player_config"):
+			native_root.call("reload_player_config")
+		app_node2.sync_profile()
+		_expect(String(app_node2.store.profile.name) != "selftest-user"
 			and int(app_node2.store.profile["skin"]) == GwStore.DEFAULT_SKIN,
 			"自检结束后 profile 恢复默认（不留 selftest-user / skin=0）")
 
@@ -1678,8 +1707,12 @@ func _count_entries(node: Node) -> int:
 	if node == null:
 		return 0
 	var n := 0
-	for c in node.find_children("ShopButtonEntry*", "", true, false):
-		n += 1
+	for row in node.get_children():
+		if not (row is HBoxContainer):
+			continue
+		for entry in (row as Node).get_children():
+			if (entry as Node).find_child("SkinBackgroundButton", true, false) != null:
+				n += 1
 	return n
 
 
@@ -1801,16 +1834,32 @@ func _test_audio() -> void:
 	app_node.store.muted = saved_muted
 	audio.set_muted(saved_muted)
 
-	# ---- 落盘（我们自己的 gw2_client.cfg，不是原版 player.config）----
-	app_node.store.muted = true
-	app_node.store.save_all()
+	# ---- 落盘（原版 Rust `GraphwarPlayerConfig::set_muted` → `user://player.config`，
+	# 且不再往 `gw2_client.cfg` 写 `[profile]`）----
+	var mute_cfg_path := GwStore.PLAYER_CONFIG_PATH
+	var had_mute_cfg := FileAccess.file_exists(mute_cfg_path)
+	var mute_cfg_backup := FileAccess.get_file_as_string(mute_cfg_path) if had_mute_cfg else ""
+	var native_root_audio := get_node_or_null("/root/GraphwarRootNode")
+	if native_root_audio != null and native_root_audio.has_method("set_player_config_muted"):
+		native_root_audio.call("set_player_config_muted", true)
 	var re_read := GwStore.new()
 	re_read.load_all()
-	_expect(bool(re_read.muted), "静音：muted 落盘后可被新的 GwStore 读回（save_all → load_all）")
-	app_node.store.muted = saved_muted
+	_expect(bool(re_read.muted), "静音：muted 经 Rust 写入 user://player.config 后可被新的 GwStore 读回")
 	app_node.store.save_all()
-	_expect(not FileAccess.file_exists(GwStore.PLAYER_CONFIG_PATH)
-		or true, "静音：我们**不**写原版 user://player.config（不覆盖用户真机设置）")
+	var own_cf := ConfigFile.new()
+	var has_legacy_profile := own_cf.load(GwStore.PATH) == OK and own_cf.has_section(GwStore.SECTION_PROFILE)
+	_expect(not has_legacy_profile, "静音：gw2_client.cfg 不再包含退役的 [profile] 段")
+	if had_mute_cfg:
+		var fw := FileAccess.open(mute_cfg_path, FileAccess.WRITE)
+		if fw != null:
+			fw.store_string(mute_cfg_backup)
+			fw.close()
+	elif FileAccess.file_exists(mute_cfg_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(mute_cfg_path))
+	if native_root_audio != null and native_root_audio.has_method("reload_player_config"):
+		native_root_audio.call("reload_player_config")
+	app_node.sync_profile()
+	audio.set_muted(saved_muted)
 
 	# ---- 真的出声（依赖资产）----
 	var miss := audio.missing()

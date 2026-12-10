@@ -2974,18 +2974,22 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use godot::classes::{Control, INode, Node};
+use godot::classes::{AudioServer, Button, Control, INode, LineEdit, Node, VBoxContainer};
 use godot::prelude::*;
 
+use crate::_scaffold::player_config_file::{GodotPlayerConfigEnv, GodotPlayerConfigFile};
 use crate::graphwar_logger::GraphwarLogger;
 use crate::graphwar_module_container::{self, MODULES};
 use crate::graphwar_nodes::GraphwarNodes;
+use crate::graphwar_player_config::GraphwarPlayerConfig;
+use crate::graphwar_player_screen_control::{LivePlayerScreenControl, SKINS_VBOX};
 use crate::graphwar_root_node::{
     apply_show_screen, encode_optional_game_state, process_button_pressed as dispatch_button_pressed,
     show_pop_up as apply_show_pop_up, ButtonCommand, CommandBusHost, PopUpHost, RootControlState,
     Screen, ScreenHost, ALL_SCREENS, READY_NODES,
 };
 use crate::graphwar_texture_loader::GodotTextureLoader;
+use crate::player_showcase::NODE_NAME_EDIT;
 
 use crate::entity_drawer::EntityDrawer;
 use crate::graphwar_ad_switch::GraphwarAdSwitch;
@@ -3139,6 +3143,12 @@ pub struct GraphwarRootNode {
 
     /// 贴图加载器共享句柄（原版 `+0x16a0`：`Rc<RefCell<GraphwarTextureLoader>>`，在 `init` 中构造）。
     texture_loader: Rc<RefCell<GodotTextureLoader>>,
+
+    /// 玩家配置共享句柄（原版 `+0x16a8`：`Rc<RefCell<GraphwarPlayerConfig>>`，在 `init` 中读取 `user://player.config`）。
+    player_config: Rc<RefCell<GraphwarPlayerConfig>>,
+
+    /// 玩家选项屏控制器（原版 `+0x16e0`：`Option<Rc<RefCell<GraphwarPlayerScreenControl>>>`，在 `ready` 中挂载）。
+    player_screen_control: Option<Rc<RefCell<LivePlayerScreenControl>>>,
 
     /// 控制面状态（`AppMode`、`previous_game_state`、`selected_level` 与捕获闸门）。
     control_state: RootControlState,
@@ -3317,6 +3327,64 @@ impl GraphwarRootNode {
     /// 供下游 Rust 节点/控制器借用的贴图加载器共享句柄（原版 `+0x16a0`）。
     pub fn texture_loader(&self) -> Rc<RefCell<GodotTextureLoader>> {
         self.texture_loader.clone()
+    }
+
+    /// 供下游 Rust 节点/控制器借用的玩家档案共享句柄（原版 `+0x16a8`）。
+    pub fn player_config(&self) -> Rc<RefCell<GraphwarPlayerConfig>> {
+        self.player_config.clone()
+    }
+
+    /// 同步 Master 总线静音状态与（若存在）`MuteButton` 图标。
+    fn apply_mute_state(&self, muted: bool) {
+        let mut audio = AudioServer::singleton();
+        let bus = audio.get_bus_index("Master");
+        if bus >= 0 {
+            audio.set_bus_mute(bus, muted);
+        }
+        let self_node = self.to_gd().upcast::<Node>();
+        if let Some(mut mute_btn) =
+            GraphwarNodes::get_node_by_name_rec::<Button>(self_node, "MuteButton")
+        {
+            if let Some(tex) = self.texture_loader.borrow().get_mute_button_texture(muted) {
+                mute_btn.set_button_icon(&tex);
+            }
+        }
+    }
+
+    /// 真场景模式下挂载 `LivePlayerScreenControl`、填充商品网格、同步静音并连接 `IAP_holder` 信号。
+    fn mount_player_screen_if_present(&mut self) {
+        if self.player_screen_control.is_some() {
+            return;
+        }
+        let self_node = self.to_gd().upcast::<Node>();
+        if GraphwarNodes::get_node_by_name_rec::<VBoxContainer>(self_node.clone(), SKINS_VBOX)
+            .is_none()
+        {
+            return;
+        }
+        let psc = LivePlayerScreenControl::new(self_node.clone(), self.player_config.clone());
+        {
+            let loader = self.texture_loader.borrow();
+            psc.borrow().load_items(&loader);
+        }
+        self.player_screen_control = Some(psc);
+
+        let initial_muted = self.player_config.borrow().muted;
+        self.apply_mute_state(initial_muted);
+
+        if let Some(mut iap) =
+            GraphwarNodes::get_node_by_name_rec::<Node>(self_node, HOLDER_NAMES[1])
+        {
+            let myself = self.to_gd();
+            for sig in ["purchase_confirmed", "purchase_denied", "purchase_pending"] {
+                if iap.has_signal(sig) {
+                    let cb = myself.callable(sig);
+                    if !iap.is_connected(sig, &cb) {
+                        let _ = iap.connect(sig, &cb);
+                    }
+                }
+            }
+        }
     }
 
     /// 只读访问控制面核心状态（`AppMode` / `previous_game_state` / `selected_level`）。
@@ -3544,12 +3612,17 @@ impl GraphwarRootNode {
 #[godot_api]
 impl INode for GraphwarRootNode {
     fn init(base: Base<Node>) -> Self {
+        let mut cfg_file = GodotPlayerConfigFile::default();
+        let mut cfg_env = GodotPlayerConfigEnv;
+        let player_config = GraphwarPlayerConfig::new(&mut cfg_file, &mut cfg_env);
         Self {
             base,
             ads_slot: false,
             screens: BTreeMap::new(),
             screen_order: Vec::new(),
             texture_loader: Rc::new(RefCell::new(GodotTextureLoader::new())),
+            player_config: Rc::new(RefCell::new(player_config)),
+            player_screen_control: None,
             control_state: RootControlState::new(),
             ad_holder: None,
             wiring: None,
@@ -3573,6 +3646,7 @@ impl INode for GraphwarRootNode {
     fn ready(&mut self) {
         self.ready_calls += 1;
         self.ensure_scene_graph();
+        self.mount_player_screen_if_present();
     }
 
     /// `_process`（原版是 `0x3a5760` 那 20288 字节状态机的一部分，**形状未解**）。
@@ -3772,13 +3846,16 @@ impl GraphwarRootNode {
         }
     }
 
-    /// `GraphwarRootNode::purchase_confirmed()`：把 `Ad_holder` 的 `owned` 写成 `true`
-    /// （arm64 `0x3a658c` `strb w10(=1),[x8,#0x18]`，**观测**）。
+    /// `GraphwarRootNode::purchase_confirmed()`：解锁玩家外观提交与遮罩块，并将 `Ad_holder` 置 `owned = true`。
     ///
     /// 返回写完之后 `are_ads_enabled()` 的值（买断 ⇒ 关广告 ⇒ `false`）。
     #[func]
     fn purchase_confirmed(&mut self) -> bool {
         self.ensure_scene_graph();
+        if let Some(psc) = &self.player_screen_control {
+            psc.borrow().unlock();
+        }
+        self.player_config.borrow_mut().unlock();
         let Some(mut holder) = self.ad_holder.clone() else {
             return self.ads_enabled();
         };
@@ -3786,16 +3863,106 @@ impl GraphwarRootNode {
         self.ads_enabled()
     }
 
-    /// `GraphwarRootNode::purchase_denied()`：`owned = false`（arm64 `0x3a61b0`
-    /// `strb wzr,[x8,#0x18]`，**观测**）。
+    /// `GraphwarRootNode::purchase_denied()`：锁定玩家外观提交与遮罩块，并将 `Ad_holder` 置 `owned = false`。
     #[func]
     fn purchase_denied(&mut self) -> bool {
         self.ensure_scene_graph();
+        if let Some(psc) = &self.player_screen_control {
+            psc.borrow().lock();
+        }
+        self.player_config.borrow_mut().lock();
         let Some(mut holder) = self.ad_holder.clone() else {
             return self.ads_enabled();
         };
         holder.bind_mut().write_owned(false);
         self.ads_enabled()
+    }
+
+    /// `GraphwarRootNode::purchase_pending()`：显示 `PendingBlock` 并锁定外观提交。
+    #[func]
+    fn purchase_pending(&mut self) {
+        self.ensure_scene_graph();
+        if let Some(psc) = &self.player_screen_control {
+            psc.borrow().pending();
+        }
+        self.player_config.borrow_mut().lock();
+    }
+
+    /// 当前共享玩家档案的名字（供未迁回 Rust 的 GDScript 屏读取）。
+    #[func]
+    fn player_config_name(&self) -> GString {
+        GString::from(self.player_config.borrow().name.as_str())
+    }
+
+    /// 当前共享玩家档案的皮肤名。
+    #[func]
+    fn player_config_skin(&self) -> GString {
+        GString::from(self.player_config.borrow().skin.as_str())
+    }
+
+    /// 当前共享玩家档案的脸名。
+    #[func]
+    fn player_config_face(&self) -> GString {
+        GString::from(self.player_config.borrow().face.as_str())
+    }
+
+    /// 当前共享玩家档案的帽子名。
+    #[func]
+    fn player_config_hat(&self) -> GString {
+        GString::from(self.player_config.borrow().hat.as_str())
+    }
+
+    /// 当前共享玩家档案的静音状态。
+    #[func]
+    fn player_config_muted(&self) -> bool {
+        self.player_config.borrow().muted
+    }
+
+    /// 当前共享玩家档案的变更计数器。
+    #[func]
+    fn player_config_change_counter(&self) -> i64 {
+        self.player_config.borrow().change_counter as i64
+    }
+
+    /// 当前共享玩家档案是否允许提交外观选择。
+    #[func]
+    fn player_config_selection_unlocked(&self) -> bool {
+        self.player_config.borrow().selection_unlocked
+    }
+
+    /// 更新共享玩家档案的静音状态，写盘 `user://player.config`，并同步总线与 `MuteButton`。
+    #[func]
+    fn set_player_config_muted(&mut self, muted: bool) -> bool {
+        let mut file = GodotPlayerConfigFile::default();
+        self.player_config.borrow_mut().set_muted(muted, &mut file);
+        self.apply_mute_state(muted);
+        muted
+    }
+
+    /// 重新从 `user://player.config` 加载共享玩家档案，并同步 `PlayerNameLineEdit`、网格底图与静音态。
+    #[func]
+    fn reload_player_config(&mut self) {
+        let mut cfg_file = GodotPlayerConfigFile::default();
+        let mut cfg_env = GodotPlayerConfigEnv;
+        let fresh = GraphwarPlayerConfig::new(&mut cfg_file, &mut cfg_env);
+        let (name, saved_skin, muted) = {
+            let mut cfg = self.player_config.borrow_mut();
+            let next_counter = cfg.change_counter.wrapping_add(1);
+            *cfg = fresh;
+            cfg.change_counter = next_counter;
+            (cfg.name.clone(), cfg.saved_skin.clone(), cfg.muted)
+        };
+        let self_node = self.to_gd().upcast::<Node>();
+        if let Some(mut edit) =
+            GraphwarNodes::get_node_by_name_rec::<LineEdit>(self_node, NODE_NAME_EDIT)
+        {
+            edit.set_text(&GString::from(name.as_str()));
+        }
+        if let Some(psc) = &self.player_screen_control {
+            let loader = self.texture_loader.borrow();
+            psc.borrow().update_buttons_background(&saved_skin, &loader);
+        }
+        self.apply_mute_state(muted);
     }
 
     /// 模块容器里有多少个**槽**（`graphwar_module_container::MODULES`，25 个模块类型）。

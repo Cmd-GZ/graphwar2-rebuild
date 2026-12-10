@@ -8,20 +8,8 @@
 //! 这里同时引 `graphwar_nodes`，因为本模块**全部**节点都是经它取的——
 //! 那条跨模块接缝本身就是判据之一。
 
-#[path = "../src/graphwar_player_screen_control.rs"]
-mod graphwar_player_screen_control;
-
-#[path = "../src/graphwar_nodes.rs"]
-mod graphwar_nodes;
-
-// T45：本模块的 `load_items` / 三个按钮回调落码后要摸档案
-// （原版 `+0x00` = `Rc<RefCell<GraphwarPlayerConfig>>`），
-// 独立 crate 里同样要 `#[path]` 引进来（该文件自己不再引用 `crate::`）。
-#[path = "../src/graphwar_player_config.rs"]
-mod graphwar_player_config;
-pub use gw2_rebuild::_scaffold;
-
-use graphwar_player_screen_control::*;
+use gw2_rebuild::graphwar_nodes;
+use gw2_rebuild::graphwar_player_screen_control::*;
 
 /// 判据 1：8 个可归属函数，8 条 `唯一锚`（`fixtures/name_to_addr.tsv`）。
 ///
@@ -231,11 +219,86 @@ fn judgement_10_setters_do_not_cross() {
     assert!(!has("lock / unlock / pending", "set_skin"));
 }
 
-/// 判据 11：诚实清单在（`AGENTS.md` §0.3）。
+/// 判据 11：诚实清单在（`AGENTS.md` §0.3），并验证三平台 2.0.60 静态条目表（15/15/27）。
 #[test]
 fn judgement_11_unknowns_are_declared() {
     let u = unknowns();
-    assert_eq!(u.len(), 6);
-    assert!(u.iter().any(|s| s.contains("insert_button_in_vbox")));
+    assert_eq!(u.len(), 1);
+    assert!(u.iter().any(|s| s.contains("间接调用")));
     assert_eq!(NAME_ROWS, 13);
+    assert_eq!(SKIN_ITEMS.len(), 15);
+    assert_eq!(FACE_ITEMS.len(), 15);
+    assert_eq!(HAT_ITEMS.len(), 27);
+    assert_eq!(
+        SKIN_ITEMS,
+        &[
+            "blue",
+            "pink",
+            "purple",
+            "red",
+            "white_skin",
+            "yellow",
+            "green",
+            "light_green",
+            "true_purple",
+            "brown",
+            "calico",
+            "wargod",
+            "arrow",
+            "face_paint_1",
+            "face_paint_2",
+        ]
+    );
+    assert_eq!(
+        FACE_ITEMS,
+        &[
+            "regular_eyes",
+            "blue_eyes",
+            "green_eyes",
+            "purple_eyes",
+            "anime_eyes",
+            "aviator_glare",
+            "cute_eyes",
+            "nerd_glasses",
+            "mustache",
+            "baggy_eyes",
+            "asian",
+            "cat_eyes",
+            "eye_patch",
+            "baby_eyes",
+            "alien_eyes",
+        ]
+    );
+    assert_eq!(
+        HAT_ITEMS,
+        &[
+            "no_hat",
+            "soldier_helmet",
+            "mohawk",
+            "cowboy",
+            "straw_hat",
+            "blonde_boy",
+            "blonde_girl",
+            "brunette_girl",
+            "powdered_wig",
+            "brown_boy",
+            "ponytail",
+            "cat_ears",
+            "witch_hat",
+            "mohawk_red",
+            "hood",
+            "horned_helmet",
+            "hair_band",
+            "unicorn",
+            "roman_helmet",
+            "chef_hat",
+            "anime_hair",
+            "top_hat",
+            "tricone",
+            "asian_hat",
+            "mad_hair",
+            "baseball_cap",
+            "crown",
+        ]
+    );
 }

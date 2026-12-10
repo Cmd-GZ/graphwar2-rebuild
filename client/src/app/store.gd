@@ -1,12 +1,13 @@
 extends RefCounted
 class_name GwStore
-## 本地存档：**原版战役进度** + 我们自己的客户端档案。
+## 本地存档：**原版战役进度** + 原版 `user://player.config` 玩家档案镜像。
 ##
-## 两个文件，来源完全不同，别混：
+## 两个文件：
 ##
-## 1. `user://campaign.save` —— **原版的战役存档**（格式已确认，逐位要求，见下）。
-## 2. `user://gw2_client.cfg` —— 本客户端自己的（名字/外观/内购位）。原版没有这个文件，
-##    我们也不假装它是原版的（`docs/108` §7 第 19 条）。
+## 1. `user://player.config` —— **原版玩家档案**（由 Rust `GraphwarPlayerConfig` 直接读写，
+##    本脚本只作镜像读回，不再往 `gw2_client.cfg` 写 `[profile]`）。
+## 2. `user://campaign.save` —— **原版战役存档**（格式已确认，逐位要求，见下）；
+##    `user://gw2_client.cfg` 仅暂存 `[campaign] completed` 打勾列表（待战役切回 Rust 后退役）。
 ##
 ## 原版 `campaign.save` 的格式（**代码 + 用户实测双重确认**，docs/124 §3.2）
 ## ------------------------------------------------------------------
@@ -71,24 +72,13 @@ static func resolve_look(dir: String, short_name: String) -> int:
 		_: return -1
 	return table.find("%s/%s" % [dir, short_name])
 
-## 玩家的**默认名字 = OS 登录名**（不是自造的 `user`）。
-##
-## 依据：真帧（1920×1160，两侧同一次采集、`HOME` 都指向新建空目录 ⇒ 两边都没有存档）
-## 玩家页 NAME 输入框里原版写的是 **`CG`**，我方写的是 `user`；`CG` 就是本机 `USER`
-## （`whoami` / `$USER` / `id -un` 三者都是 `CG`）。见 `docs/06-verification.md` (6-75)。
-##
-## 取法与证据边界：
-##   * 用环境变量而不是 libc 的 `getpwuid`：Godot 4 的 `OS` 单例**没有** `get_login_name`，
-##     只有 `get_environment()`；而 `USER`/`LOGNAME` 与 login name 在本机一致（实测三者同值）。
-##   * 顺序 `USER` → `LOGNAME` → `USERNAME`（后两个是 BSD/macOS 与 Windows 的写法）。
-##   * **拿不到就留空串**，不退回自造值 —— 原版在拿不到时显示什么**未知**，
-##     与其编一个 `user`，不如把"拿不到"暴露出来。
+## 玩家的**默认名字**：原版 `GraphwarPlayerConfig::load` 逐位顺序 `USERNAME` → `USER` → `"player"`。
 static func os_login_name() -> String:
-	for key in ["USER", "LOGNAME", "USERNAME"]:
-		var v := OS.get_environment(key).strip_edges()
-		if v != "":
-			return v
-	return ""
+	if OS.has_environment("USERNAME"):
+		return OS.get_environment("USERNAME")
+	if OS.has_environment("USER"):
+		return OS.get_environment("USER")
+	return "player"
 
 var profile := {
 	"name": DEFAULT_NAME,
@@ -123,34 +113,40 @@ var campaign_loaded := false
 const LEVEL_COUNT := 21
 
 func load_all() -> void:
+	# [profile] 已迁回原版 Rust `GraphwarPlayerConfig`（user://player.config），
+	# `gw2_client.cfg` 仅保留 `[campaign] completed`（待战役切回 Rust 后一并退役）。
 	var cf := ConfigFile.new()
-	var have_own := cf.load(PATH) == OK
-	if have_own:
-		profile.name = String(cf.get_value(SECTION_PROFILE, "name", profile.name))
-		profile.skin = clampi(int(cf.get_value(SECTION_PROFILE, "skin", DEFAULT_SKIN)), 0, SKIN_COUNT - 1)
-		profile.face = clampi(int(cf.get_value(SECTION_PROFILE, "face", DEFAULT_FACE)), 0, FACE_COUNT - 1)
-		profile.hat = clampi(int(cf.get_value(SECTION_PROFILE, "hat", DEFAULT_HAT)), 0, HAT_COUNT - 1)
-		skins_unlocked = bool(cf.get_value(SECTION_PROFILE, "skins_unlocked", false))
-		muted = bool(cf.get_value(SECTION_PROFILE, "muted", false))
+	if cf.load(PATH) == OK:
 		var done: Array = cf.get_value(SECTION_CAMPAIGN, "completed", [])
 		completed_levels.clear()
 		for v in done:
 			completed_levels.append(int(v))
-	# 我们自己还没有档案（第一次跑本客户端）⇒ 把**原版** `player.config` 套上来。
-	# 有了我们自己的档案就不再套：用户在本客户端里的选择优先（两种情况都写进 docs/137 §6）。
-	if not have_own:
-		apply_original_player_config()
+	profile.name = os_login_name()
+	profile.skin = DEFAULT_SKIN
+	profile.face = DEFAULT_FACE
+	profile.hat = DEFAULT_HAT
+	muted = false
+	apply_original_player_config()
 	# 原版存档：**只读，不创建**（原版删掉后重启不会重建，docs/124 §3.2）。
 	campaign_progress = read_campaign_progress()
 
-## 把原版 `user://player.config` 的三项外观套到 `profile` 上（**只读，不写回**）。
-##
-## 实测语义（正版二进制三组实验，`docs/137` §6.2）：
-##   * 文件不存在 ⇒ 三项全用默认；
-##   * 只写 `skin: red` ⇒ 皮肤 red、脸/帽仍默认 ⇒ **逐键兜底**；
-##   * 值是**名字**（`asian` / `asian_hat` 这种），不是下标 ⇒ 按名字解析成我们的表下标；
-##   * 未知名字（实验 `skin: bogus`）在原版下会让那一层**不画**（皮肤整个消失）。
-##     我们这里保留默认值并告警 —— 那是坏配置下的原版行为，不照抄（理由见 docs/137 §6.4）。
+## 从运行期 `/root/GraphwarRootNode` 的共享 `GraphwarPlayerConfig` 同步镜像。
+func sync_from_root(root_node: Node) -> bool:
+	if root_node == null or not root_node.has_method("player_config_name"):
+		return false
+	profile.name = String(root_node.call("player_config_name"))
+	var skin_idx := resolve_look("skins", String(root_node.call("player_config_skin")))
+	var face_idx := resolve_look("faces", String(root_node.call("player_config_face")))
+	var hat_idx := resolve_look("hats", String(root_node.call("player_config_hat")))
+	profile.skin = skin_idx if skin_idx >= 0 else DEFAULT_SKIN
+	profile.face = face_idx if face_idx >= 0 else DEFAULT_FACE
+	profile.hat = hat_idx if hat_idx >= 0 else DEFAULT_HAT
+	muted = bool(root_node.call("player_config_muted"))
+	if root_node.has_method("player_config_selection_unlocked"):
+		skins_unlocked = bool(root_node.call("player_config_selection_unlocked"))
+	return true
+
+## 把原版 `user://player.config` 的字段读进本地镜像（写盘由 Rust `GraphwarPlayerConfig` 负责）。
 func apply_original_player_config() -> void:
 	if not FileAccess.file_exists(PLAYER_CONFIG_PATH):
 		return
@@ -159,8 +155,11 @@ func apply_original_player_config() -> void:
 		push_warning("[gw2] 读不到 %s" % PLAYER_CONFIG_PATH)
 		return
 	var kv := parse_player_config(f.get_as_text())
+	f.close()
 	if kv.has("name") and String(kv["name"]) != "":
 		profile.name = String(kv["name"])
+	if kv.has("muted"):
+		muted = String(kv["muted"]) == "true"
 	# 逐键：键在就解析，键不在就保持默认（原版实测语义，docs/137 §6.2）。
 	for pair in [["skin", "skins"], ["face", "faces"], ["hat", "hats"]]:
 		var key := String(pair[0])
@@ -246,13 +245,9 @@ func is_level_unlocked(level_index: int) -> bool:
 	return level_index <= highest_unlocked_level()
 
 func save_all() -> void:
+	# `[profile]` 持久化已退役至 Rust `GraphwarPlayerConfig`（`user://player.config`）；
+	# `gw2_client.cfg` 仅保留 `[campaign] completed`。
 	var cf := ConfigFile.new()
-	cf.set_value(SECTION_PROFILE, "name", profile.name)
-	cf.set_value(SECTION_PROFILE, "skin", profile.skin)
-	cf.set_value(SECTION_PROFILE, "face", profile.face)
-	cf.set_value(SECTION_PROFILE, "hat", profile.hat)
-	cf.set_value(SECTION_PROFILE, "skins_unlocked", skins_unlocked)
-	cf.set_value(SECTION_PROFILE, "muted", muted)
 	cf.set_value(SECTION_CAMPAIGN, "completed", completed_levels)
 	var err := cf.save(PATH)
 	if err != OK:

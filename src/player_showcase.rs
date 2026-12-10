@@ -1519,11 +1519,18 @@ mod node_class {
 
 
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use godot::classes::image::Format;
 use godot::classes::{Control, IControl, Image, ImageTexture, LineEdit, Node, Sprite2D, Texture2D};
 use godot::prelude::*;
 
+use crate::_scaffold::player_config_file::GodotPlayerConfigFile;
+use crate::graphwar_nodes::GraphwarNodes;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
+use crate::graphwar_root_node::GraphwarRootNode;
+use crate::graphwar_texture_loader::GodotTextureLoader;
 use crate::player_showcase::{self as ps, TextureKind};
 
 /// 程序生成贴图的默认边长（像素）。**我方选择**（原版贴图在 pck 里）。
@@ -1595,11 +1602,17 @@ pub struct PlayerShowcase {
     #[export]
     texture_size: i64,
 
-    /// 玩家外观档案（原版在根节点 `+0x16a8` 的 `Rc<RefCell<…>>` 里）。
+    /// 玩家外观档案（独立模式回退用；真场景模式下优先使用 `live_config`）。
     ///
     /// 默认值 = [`ps::DEFAULT_SKIN`] / [`ps::DEFAULT_FACE`] / [`ps::DEFAULT_HAT`]
     /// （`GraphwarPlayerConfig::new` 写进去的三条字面量，**观测**），名字留空。
     config: GraphwarPlayerConfig,
+
+    /// 真场景模式下从 `GraphwarRootNode` 借来的共享玩家档案句柄。
+    live_config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
+
+    /// 真场景模式下从 `GraphwarRootNode` 借来的共享贴图加载器句柄。
+    live_textures: Option<Rc<RefCell<GodotTextureLoader>>>,
 
     /// `process` 的闸门状态：只有**一个** `u32`（原版 `+0x18`）。
     showcase: ps::Showcase,
@@ -1639,6 +1652,8 @@ impl IControl for PlayerShowcase {
             base,
             texture_size: DEFAULT_TEXTURE_SIZE as i64,
             config,
+            live_config: None,
+            live_textures: None,
             showcase: ps::Showcase::new(),
             edit_created: false,
             draw_calls: 0,
@@ -1653,51 +1668,71 @@ impl IControl for PlayerShowcase {
 
     /// `_ready`：照 [`ps::READY_PLAN`] 的 6 步走（顺序**观测**）。
     ///
-    /// 第 1 步真的会失败（本类没有 `GraphwarRootNode`）；第 3/5 步真的查两次
-    /// `PlayerNameLineEdit`；第 6 步真的连 `text_changed`。
+    /// * 真场景模式（树内存在 `GraphwarRootNode`）：直接借用根节点的共享 `GraphwarPlayerConfig`
+    ///   与 `GodotTextureLoader`，通过 `GraphwarNodes::get_node_by_name` 查找真实的
+    ///   `PlayerNameLineEdit`，写入初始名并连接 `text_changed` → `on_text_change`；
+    /// * 独立测试模式（无 `GraphwarRootNode`，例如 `draw_classes_check.gd`）：保留回退行为
+    ///   （`root_lookup_failures += 1`、自建本地 `PlayerNameLineEdit`、纯色贴图、不写盘）。
     fn ready(&mut self) {
         self.ready_calls += 1;
 
-        // 场景本来该提供 `PlayerNameLineEdit`；本类没有场景 ⇒ 自己建一个（我方选择）。
-        // 必须在第 3 步**之前**建，否则那一步查不到东西。
-        self.ensure_name_edit();
+        let self_node = self.to_gd().upcast::<Node>();
+        let root_node = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(self_node.clone(), ps::NODE_ROOT);
+        if let Some(root) = root_node {
+            let (cfg_rc, tex_rc) = {
+                let bound = root.bind();
+                (bound.player_config(), bound.texture_loader())
+            };
+            let name = cfg_rc.borrow().name.clone();
+            self.live_config = Some(cfg_rc);
+            self.live_textures = Some(tex_rc);
 
-        // ① LookupRoot：`get_node_by_name::<RootNode>("GraphwarRootNode")` + `.expect()`。
-        //    本类没有那个节点 ⇒ 真的拿不到。原版在这里 `.expect()` 会 panic，本类记数后继续
-        //    （headless 验收不该因为"整棵场景树还没做出来"而挂）。
-        let root = self
-            .base()
-            .get_node_or_null(&NodePath::from(ps::NODE_ROOT));
-        if root.is_none() {
-            self.root_lookup_failures += 1;
+            if let Some(mut first) =
+                GraphwarNodes::get_node_by_name::<LineEdit>(self_node.clone(), ps::NODE_NAME_EDIT)
+            {
+                first.set_text(&GString::from(name.as_str()));
+            }
+            if let Some(mut second) =
+                GraphwarNodes::get_node_by_name::<LineEdit>(self_node, ps::NODE_NAME_EDIT)
+            {
+                let (signal, handler) = ps::TEXT_CHANGED_LINK;
+                let myself = self.to_gd();
+                let callable = myself.callable(handler);
+                if !second.is_connected(signal, &callable) {
+                    let err = second.connect(signal, &callable);
+                    if err != godot::global::Error::OK {
+                        godot_warn!("PlayerShowcase::ready 连接 {signal} 失败: {err:?}");
+                    }
+                }
+            }
+            return;
         }
 
-        // ② ReadName：原版从根节点单元 `+0x16a8` 的载荷上共享借一次取名字。
-        //    本类直接读自己持有的档案（化简，见文件头对照表）。
+        // 独立模式回退：场景树中无 `GraphwarRootNode`（例如 `draw_classes_check.gd`）。
+        self.ensure_name_edit();
+        self.root_lookup_failures += 1;
         let name = self.config.name.clone();
 
-        // ③ LookupNameEdit + ④ SetEditText：`LineEdit::set_text(名字)`。
         let first = self.lookup_name_edit();
         if let Some(mut edit) = first {
             edit.set_text(&GString::from(name.as_str()));
         }
 
-        // ⑤ LookupNameEditAgain：原版**再取一次**同一个控件（为什么两次未知，`UNKNOWNS`）。
         let second = self.lookup_name_edit();
-
-        // ⑥ ConnectTextChanged：`text_changed` → `on_text_change`（名字见 `TEXT_CHANGED_LINK`）。
         if let Some(mut edit) = second {
             let (signal, handler) = ps::TEXT_CHANGED_LINK;
             let myself = self.to_gd();
             let callable = myself.callable(handler);
-            let err = edit.connect(signal, &callable);
-            if err != godot::global::Error::OK {
-                godot_warn!("PlayerShowcase::ready 连接 {signal} 失败: {err:?}");
+            if !edit.is_connected(signal, &callable) {
+                let err = edit.connect(signal, &callable);
+                if err != godot::global::Error::OK {
+                    godot_warn!("PlayerShowcase::ready 连接 {signal} 失败: {err:?}");
+                }
             }
         }
     }
 
-    /// `_process`：原版 `PlayerShowcase::process`（`0x4e68f0`）。
+    /// `_process`：原版 `PlayerShowcase::process`。
     ///
     /// 闸门 + 计数器轮询整个在 [`ps::Showcase::tick`] 里（不可见 ⇒ `NotVisible`，
     /// 计数器没变 ⇒ `Unchanged`，变了 ⇒ `QueueRedraw`）。
@@ -1705,34 +1740,52 @@ impl IControl for PlayerShowcase {
         self.process_calls += 1;
 
         let visible = self.base().is_visible_in_tree();
-        let counter = self.config.change_counter;
+        let counter = self
+            .live_config
+            .as_ref()
+            .map(|cfg| cfg.borrow().change_counter)
+            .unwrap_or(self.config.change_counter);
         if self.showcase.tick(visible, counter) == ps::ProcessOutcome::QueueRedraw {
             self.redraw_requests += 1;
             self.base_mut().queue_redraw();
         }
     }
 
-    /// `_draw`：原版 `PlayerShowcase::draw`（`0x4e5400`）——皮肤 → 脸 → 帽子**三层贴图**。
+    /// `_draw`：原版 `PlayerShowcase::draw` —— 皮肤 → 脸 → 帽子**三层贴图**。
     ///
-    /// 三次 `draw_texture_rect_full` 的实参逐个来自 [`ps::draw_plan`]：
-    /// `rect = Rect2((0,0), get_size())`、`tile = false`、`modulate = 纯白`、`transpose = false`。
-    /// 没有贴图的层**不画**（`if let Some(t)`），本类也不画任何占位矩形（原版就没有）。
+    /// 真场景模式下从 `GraphwarRootNode` 的 `GodotTextureLoader` 查真 `Texture2D`；
+    /// 独立测试模式下回退为纯色程序生成贴图。没有贴图的层**不画**。
     fn draw(&mut self) {
         self.draw_calls += 1;
 
         let size = self.base().get_size();
-        let available = self.available_flags();
-        let plan = ps::draw_plan(size.x, size.y, available);
+        let (available, textures): ([bool; 3], [Option<Gd<Texture2D>>; 3]) =
+            if let (Some(cfg_rc), Some(tex_rc)) = (&self.live_config, &self.live_textures) {
+                let cfg = cfg_rc.borrow();
+                let loader = tex_rc.borrow();
+                let skin = loader.get_skin_texture(&cfg.skin);
+                let face = loader.get_face_texture(&cfg.face);
+                let hat = loader.get_hat_texture(&cfg.hat);
+                (
+                    [skin.is_some(), face.is_some(), hat.is_some()],
+                    [skin, face, hat],
+                )
+            } else {
+                let flags = self.available_flags();
+                let texs = [
+                    self.texture_for(TextureKind::Skin),
+                    self.texture_for(TextureKind::Face),
+                    self.texture_for(TextureKind::Hat),
+                ];
+                (flags, texs)
+            };
 
+        let plan = ps::draw_plan(size.x, size.y, available);
         let mut drawn = 0i64;
-        // 贴图必须在 `base_mut()` **之前**全部取好：`BaseMut<'_, Self>` 握着 `&mut self`，
-        // 那段里连 `self.texture_for(..)`（`&self`）都借不到（`E0502`，文件头第 2 条）。
-        let textures: Vec<Option<Gd<Texture2D>>> =
-            plan.iter().map(|call| self.texture_for(call.kind)).collect();
         {
             let mut base = self.base_mut();
-            for (call, texture) in plan.iter().zip(textures.iter()) {
-                let Some(texture) = texture else {
+            for call in &plan {
+                let Some(texture) = &textures[layer_index(call.kind)] else {
                     continue;
                 };
                 let rect = Rect2::new(
@@ -1802,30 +1855,45 @@ impl PlayerShowcase {
     /// 玩家名字（档案 `+0x00`）。
     #[func]
     fn player_name(&self) -> GString {
+        if let Some(cfg) = &self.live_config {
+            return GString::from(cfg.borrow().name.as_str());
+        }
         GString::from(self.config.name.as_str())
     }
 
     /// 皮肤名（档案 `+0x60`）。
     #[func]
     fn skin(&self) -> GString {
+        if let Some(cfg) = &self.live_config {
+            return GString::from(cfg.borrow().skin.as_str());
+        }
         GString::from(self.config.skin.as_str())
     }
 
     /// 脸名（档案 `+0x78`）。
     #[func]
     fn face(&self) -> GString {
+        if let Some(cfg) = &self.live_config {
+            return GString::from(cfg.borrow().face.as_str());
+        }
         GString::from(self.config.face.as_str())
     }
 
     /// 帽子名（档案 `+0x90`）。
     #[func]
     fn hat(&self) -> GString {
+        if let Some(cfg) = &self.live_config {
+            return GString::from(cfg.borrow().hat.as_str());
+        }
         GString::from(self.config.hat.as_str())
     }
 
     /// 变更计数器（档案 `+0xa8`）。
     #[func]
     fn change_counter(&self) -> i64 {
+        if let Some(cfg) = &self.live_config {
+            return cfg.borrow().change_counter as i64;
+        }
         self.config.change_counter as i64
     }
 
@@ -1853,11 +1921,16 @@ impl PlayerShowcase {
     /// 返回新的 `change_counter()`。
     #[func]
     fn on_text_change(&mut self, text: GString) -> i64 {
+        if let Some(cfg_rc) = &self.live_config {
+            let mut file = GodotPlayerConfigFile::default();
+            let mut cfg = cfg_rc.borrow_mut();
+            cfg.set_name(text.to_string(), &mut file);
+            return cfg.change_counter as i64;
+        }
         let effect = ps::on_text_change_effect(&text.to_string());
         self.config.name = effect.new_name;
         if effect.saved {
-            // 原版经内联的 `GraphwarPlayerConfig::set_name` 调用 `GraphwarPlayerConfig::save(&config)`。
-            // 本独立预览节点尚无共享根节点档案与真实 FileAccess 宿主，暂不写盘 —— 见文件头。
+            // 独立验收节点无 `GraphwarRootNode` 宿主，不写盘 —— 见文件头。
         }
         // 原版更新 `name` → `save()` → 回绕递增 `change_counter`，不直接调 `queue_redraw()`
         // （重画由 `process` 轮询 `change_counter` 变化触发）。

@@ -547,10 +547,8 @@ pub const HATS_VBOX: &str = "HatsVbox";
 /// * 容器名与长度：**观测**（上面三个常量各自的 `lea` + `mov r8d,<len>`）；
 /// * **顺序**（Skins → Faces → Hats）：**观测** —— `load_items` 里三次
 ///   `get_node_by_name` 的地址升序跟三次 `0x4f7bb0` 调用点（`0x4f5d1b` / `0x4f6359` / `0x4f6a20`）同序；
-/// * 条目名表：**推断** —— 内容取自 `.rodata` 的拼接串（`0x1c44bb` 起：`regular_eyes…`、
-///   `SkinsVbox` 之后的 `purple…`、`no_hat` 之后的 `soldier_helmet…`），
-///   与 `client/src/ui/icons.gd` 已登记的 `.rodata` 顺序表一致；
-///   **缺的证据**：本函数给每条 `String` 的长度立即数没有逐条核对 ⇒ 每条边界仍可能是"拼错一两个字母"。
+/// * 条目名表：**逐位** —— 跨 Linux / Android arm64 / Windows 三份 2.0.60 二进制 `.data.rel.ro`/`.rdata`
+///   静态 `&[&str]` 表逐字节一致（Skins 15、Faces 15、Hats 27）。
 pub const VBOXES: [VboxSpec; 3] = [
     VboxSpec { node: SKINS_VBOX, name_len: 9, items: SKIN_ITEMS },
     VboxSpec { node: FACES_VBOX, name_len: 9, items: FACE_ITEMS },
@@ -564,28 +562,29 @@ pub struct VboxSpec {
     pub node: &'static str,
     /// 该名字的字节数（原版是 `mov r8d,<len>` 立即数）。
     pub name_len: usize,
-    /// 要造按钮的条目名（原版从 `.rodata` 取，见 [`VBOXES`] 的档位说明）。
+    /// 要造按钮的条目名（原版静态 `&[&str]` 表，见 [`VBOXES`]）。
     pub items: &'static [&'static str],
 }
 
-/// 皮肤条目表。**推断**（内容见 [`VBOXES`]），长度 = `.rodata` 里 `SkinsVbox` 之后那一段。
+/// 皮肤条目表（15 项，逐位：三份 2.0.60 二进制静态表逐项一致）。
 pub const SKIN_ITEMS: &[&str] = &[
-    "purple", "red", "white_skin", "yellow", "green", "light_green", "true_purple", "brown",
-    "calico", "wargod", "arrow", "face_paint_1", "face_paint_2",
+    "blue", "pink", "purple", "red", "white_skin", "yellow", "green", "light_green",
+    "true_purple", "brown", "calico", "wargod", "arrow", "face_paint_1", "face_paint_2",
 ];
 
-/// 脸条目表。**推断**（见 [`VBOXES`]）。
+/// 脸条目表（15 项，逐位：三份 2.0.60 二进制静态表逐项一致）。
 pub const FACE_ITEMS: &[&str] = &[
     "regular_eyes", "blue_eyes", "green_eyes", "purple_eyes", "anime_eyes", "aviator_glare",
-    "cute_eyes", "nerd_glasses", "baggy_eyes", "asian", "eye_patch", "baby_eyes", "alien_eyes",
+    "cute_eyes", "nerd_glasses", "mustache", "baggy_eyes", "asian", "cat_eyes", "eye_patch",
+    "baby_eyes", "alien_eyes",
 ];
 
-/// 帽子条目表。**推断**（见 [`VBOXES`]）。
+/// 帽子条目表（27 项，逐位：三份 2.0.60 二进制静态表逐项一致）。
 pub const HAT_ITEMS: &[&str] = &[
     "no_hat", "soldier_helmet", "mohawk", "cowboy", "straw_hat", "blonde_boy", "blonde_girl",
-    "brunette_girl", "powdered_wig", "brown_boy", "witch_hat", "mohawk_red", "horned_helmet",
-    "hair_band", "unicorn", "roman_helmet", "anime_hair", "top_hat", "tricone", "asian_hat",
-    "baseball_cap", "crown",
+    "brunette_girl", "powdered_wig", "brown_boy", "ponytail", "cat_ears", "witch_hat",
+    "mohawk_red", "hood", "horned_helmet", "hair_band", "unicorn", "roman_helmet", "chef_hat",
+    "anime_hair", "top_hat", "tricone", "asian_hat", "mad_hair", "baseball_cap", "crown",
 ];
 
 /// 玩家页在 Godot 侧要做的动作。**一个方法 = 一条能指到指令的动作**。
@@ -666,12 +665,12 @@ impl GraphwarPlayerScreenControl {
     /// `skin_button_pressed` —— **`0x4f7940`**（`0x270` 字节，三个回调里最长的那个）。
     ///
     /// **观测**，三步：
-    /// 1. `0x4f79e1 call *[0x9bb6f0]` → `0x417e20`（`set_skin`，写 `+0x60` + 计数）；
+    /// 1. `0x4f79e1 call *[0x9bb6f0]` → `0x417e20`（`set_skin`，写 `+0x60` + 计数；解锁态先保存）；
     /// 2. `0x4f7a1a..0x4f7a32`：取节点 `GraphwarRootNode`（`0x19e490`，`r8d=0x10`）→
-    ///    `0x3a_b590`；再 `[root+0x16a0]` 取**同一个档案 Rc 的另一份克隆**并借用
-    ///    （`0x4f7aa3..0x4f7aaf` 的 `0x7fff…` 上限检查 + `+0x10` 借用计数）；
+    ///    `0x3a_b590`；再从 `[root+0x16a0]` 取 **`Rc<RefCell<GraphwarTextureLoader>>`** 克隆并释放
+    ///    根节点的 `GdRef` 借用（GOT 槽即 `BorrowState::decrement_shared`）；
     /// 3. `0x4f7ac0 call 0x4f8050` = [`Self::update_buttons_background`] ——
-    ///    **这就是"换皮肤之后 Faces/Hats 按钮底色跟着变"的实现位置**。
+    ///    把点击到的皮肤名对应的贴图刷到 Faces/Hats 所有 `SkinBackgroundButton` 上。
     pub fn skin_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
         self.config.borrow_mut().set_skin(value, host); // ① 0x417e20
         if host.has_node(ROOT_NODE) {
@@ -714,9 +713,8 @@ impl GraphwarPlayerScreenControl {
     /// * `0x4f8077 lea rdi,[rcx+0x170]` + `0x4f8081 call 0x47daa0` = 用 `rdx`（皮肤名）查表；
     /// * 命中后 `0x41ce80` 取贴图，然后 `FacesVbox`（`0x1c44bb`，`r8d=9`，`0x3a_afa0`）
     ///   → `0x4f820f call 0x4f8330`；`HatsVbox`（`0x19f0b0`，`r8d=8`）→ `0x4f8287 call 0x4f8330`；
-    /// * 之后 `0x4f8296..0x4f82d7` 还有一段 gdext 收尾（`0x405d20` / `*0x9ba8b8 → 0x88d750` /
-    ///   静态 `0x9c18f0` 的 `[+0x14f0]` 开关 → `[+0x418]` 虚调用）。**推断**：那是
-    ///   "标脏 / 请求重绘"一类；缺的证据：`0x88d750` 与 `[0x9c18f0+0x418]` 的成员名。
+    /// * 之后收尾段是 `Drop for Gd<Texture2D>`（`check_rtti` + `RefCounted::unreference` + `object_destroy`），
+    ///   而非额外的脏标记或重绘请求（已由三平台反汇编确认）。
     ///
     /// 返回 `false` = 贴图表里没有这个皮肤（原版早退），`true` = 刷了两个容器。
     pub fn update_buttons_background<H: PlayerScreenHost + ?Sized>(
@@ -784,8 +782,8 @@ impl GraphwarPlayerScreenControl {
             }
         }
         self.built = counts;
-        // ④ 0x4f6fc7：用**当前**皮肤刷一次底色
-        let skin = self.config.borrow().skin.clone();
+        // ④ 0x4f6fc7：用 `saved_skin`（档案保存态皮肤）刷一次底色
+        let skin = self.config.borrow().saved_skin.clone();
         let background_updated = self.update_buttons_background(host, &skin);
         LoadItemsReport {
             buttons: counts,
@@ -847,13 +845,13 @@ pub struct LoadItemsReport {
 ///    仍缺：条目名表里**每条**的长度立即数（[`VBOXES`] 的 `items` 是 `推断`）。
 pub fn unknowns() -> &'static [&'static str] {
     &[
-        // T113：x86 入口已配对上（0x4f8330 观测 / 0x4f7bb0 推断），不再算未知
-        "insert_button_in_vbox 的**分支布局**：3 条 add_child 各属哪条路径（类名/append 语义/>=3 判据都已证）",
-        "+0x10/+0x18 两字宽句柄的确切类型",
+        // 以下 5 项已由三平台 2.0.60 反汇编关闭（观测/逐位）：
+        // - insert_button_in_vbox 3 条 add_child 路径（现有行 <3 / 新建 HBox / 追加到 vbox）
+        // - +0x10/+0x18 两字宽句柄 = Gd<Node>（16 B RawGd，传入 GraphwarRootNode）
+        // - 0x9bb7c0 = godot_cell::borrow_state::BorrowState::decrement_shared
+        // - save() 5 处穷举调用点（set_skin/set_face/set_hat/set_name/set_muted）
+        // - 3 组内联块顺序与 15/15/27 静态条目表逐项一致
         "三个 setter 为什么走间接调用（语义不受影响）",
-        "0x9bb7c0（addend 0x8cac40）是什么",
-        "改外观之后谁来调 save()（本模块不调）",
-        "3 组内联块的行号与三个 Vbox 的先后未对齐",
     ]
 }
 
@@ -1028,10 +1026,27 @@ mod tests {
         assert_eq!(NAME_ROWS, 13);
     }
 
-    /// 诚实清单不许空着（`AGENTS.md` §0.3）。
+    /// 诚实清单只保留尚未解释的 1 项（`AGENTS.md` §0.3）。
     #[test]
     fn unknowns_are_listed() {
-        assert_eq!(unknowns().len(), 6);
+        assert_eq!(unknowns().len(), 1);
+    }
+
+    /// 静态条目表精确计数与顺序（逐位：跨三平台 2.0.60 一致）。
+    #[test]
+    fn item_tables_match_binary_counts_and_order() {
+        assert_eq!(SKIN_ITEMS.len(), 15);
+        assert_eq!(FACE_ITEMS.len(), 15);
+        assert_eq!(HAT_ITEMS.len(), 27);
+        assert_eq!(SKIN_ITEMS[0], "blue");
+        assert_eq!(SKIN_ITEMS[5], "yellow");
+        assert_eq!(SKIN_ITEMS[14], "face_paint_2");
+        assert_eq!(FACE_ITEMS[0], "regular_eyes");
+        assert_eq!(FACE_ITEMS[8], "mustache");
+        assert_eq!(FACE_ITEMS[11], "cat_eyes");
+        assert_eq!(HAT_ITEMS[0], "no_hat");
+        assert_eq!(HAT_ITEMS[1], "soldier_helmet");
+        assert_eq!(HAT_ITEMS[26], "crown");
     }
 
     // ---------------------------------------------------------------------
@@ -1457,3 +1472,286 @@ mod vbox_tests {
         }
     }
 }
+
+// ===========================================================================
+// 10. 真实 Godot 宿主控制器（`#[cfg(feature = "gdext-bindings")]`）
+//
+// 对应原版 `GraphwarPlayerScreenControl` 的运行期结构与全部方法：
+// - 字段布局：`config: Rc<RefCell<GraphwarPlayerConfig>>`、`weak_self`、`node: Gd<Node>`；
+// - 桌面构建 `new` 构造后立即调用 `unlock()` 隐藏 `SkinBlock` / `PendingBlock`；
+// - `load_items` 为 `SkinsVbox` 创建 15 个裸 `GraphwarButton`，为 `FacesVbox`（15）与
+//   `HatsVbox`（27）实例化 `res://shop_button_entry.tscn` 并绑定顶层 `"Button"` 回调，
+//   全部经 `WeakCaller` 回调至 `skin/face/hat_button_pressed`，末尾按 `saved_skin` 刷底图；
+// - `skin_button_pressed` 更新配置并在 `GraphwarRootNode` 借用 `GodotTextureLoader` 刷新
+//   `FacesVbox` 与 `HatsVbox` 下全部 `SkinBackgroundButton` 图标。
+// ===========================================================================
+#[cfg(feature = "gdext-bindings")]
+pub mod live {
+    use std::cell::RefCell;
+    use std::rc::{Rc, Weak};
+
+    use godot::classes::control::MouseFilter;
+    use godot::classes::{
+        Button, Control, HBoxContainer, Node, PackedScene, ResourceLoader, Texture2D,
+        VBoxContainer,
+    };
+    use godot::prelude::*;
+
+    use crate::_scaffold::player_config_file::GodotPlayerConfigFile;
+    use crate::graphwar_button::GraphwarButton;
+    use crate::graphwar_nodes::GraphwarNodes;
+    use crate::graphwar_player_config::GraphwarPlayerConfig;
+    use crate::graphwar_player_screen_control::{
+        BlockState, BUTTON_CHILD, FACES_VBOX, FACE_ITEMS, HATS_VBOX, HAT_ITEMS,
+        INSERT_ROW_CAPACITY, ROOT_NODE, SHOP_BUTTON_ENTRY_SCENE, SKINS_VBOX,
+        SKIN_BACKGROUND_BUTTON, SKIN_ITEMS,
+    };
+    use crate::graphwar_root_node::GraphwarRootNode;
+    use crate::graphwar_texture_loader::GodotTextureLoader;
+    use crate::weak_caller::WeakCaller;
+
+    /// 原版 `GraphwarPlayerScreenControl` 的运行期 Godot 控制器实现。
+    pub struct LivePlayerScreenControl {
+        config: Rc<RefCell<GraphwarPlayerConfig>>,
+        weak_self: Weak<RefCell<Self>>,
+        node: Gd<Node>,
+    }
+
+    impl LivePlayerScreenControl {
+        /// 构造控制器（`Rc::new_cyclic` 存弱自句柄）；桌面端立即调用 `unlock()` 隐藏内购遮罩块。
+        pub fn new(node: Gd<Node>, config: Rc<RefCell<GraphwarPlayerConfig>>) -> Rc<RefCell<Self>> {
+            let ctrl = Rc::new_cyclic(|weak| {
+                RefCell::new(Self {
+                    config,
+                    weak_self: weak.clone(),
+                    node,
+                })
+            });
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                ctrl.borrow().unlock();
+            }
+            ctrl
+        }
+
+        /// 填充 `SkinsVbox`（15）、`FacesVbox`（15）、`HatsVbox`（27），并以 `saved_skin` 刷底图。
+        pub fn load_items(&self, texture_loader: &GodotTextureLoader) {
+            self.load_skins(texture_loader);
+            self.load_faces(texture_loader);
+            self.load_hats(texture_loader);
+            let saved_skin = self.config.borrow().saved_skin.clone();
+            self.update_buttons_background(&saved_skin, texture_loader);
+        }
+
+        fn load_skins(&self, texture_loader: &GodotTextureLoader) {
+            let Some(mut skins_vbox) =
+                GraphwarNodes::get_node_by_name::<VBoxContainer>(self.node.clone(), SKINS_VBOX)
+            else {
+                return;
+            };
+            for &name in SKIN_ITEMS {
+                let mut button = GraphwarButton::new_alloc();
+                let tex = texture_loader.get_skin_texture(name);
+                self.configure_shop_button(
+                    &mut button,
+                    name,
+                    tex,
+                    Self::skin_button_pressed,
+                );
+                Self::insert_button_in_vbox(&mut skins_vbox, button.upcast::<Control>());
+            }
+        }
+
+        fn load_faces(&self, texture_loader: &GodotTextureLoader) {
+            let Some(mut faces_vbox) =
+                GraphwarNodes::get_node_by_name::<VBoxContainer>(self.node.clone(), FACES_VBOX)
+            else {
+                return;
+            };
+            let Some(scene) = Self::load_shop_entry_scene() else {
+                return;
+            };
+            for &name in FACE_ITEMS {
+                let Some(entry) = scene
+                    .instantiate()
+                    .and_then(|node| node.try_cast::<Control>().ok())
+                else {
+                    continue;
+                };
+                if let Some(mut button) = GraphwarNodes::get_node_by_name_rec::<GraphwarButton>(
+                    entry.clone().upcast::<Node>(),
+                    BUTTON_CHILD,
+                ) {
+                    let tex = texture_loader.get_face_texture(name);
+                    self.configure_shop_button(
+                        &mut button,
+                        name,
+                        tex,
+                        Self::face_button_pressed,
+                    );
+                }
+                Self::insert_button_in_vbox(&mut faces_vbox, entry);
+            }
+        }
+
+        fn load_hats(&self, texture_loader: &GodotTextureLoader) {
+            let Some(mut hats_vbox) =
+                GraphwarNodes::get_node_by_name::<VBoxContainer>(self.node.clone(), HATS_VBOX)
+            else {
+                return;
+            };
+            let Some(scene) = Self::load_shop_entry_scene() else {
+                return;
+            };
+            for &name in HAT_ITEMS {
+                let Some(entry) = scene
+                    .instantiate()
+                    .and_then(|node| node.try_cast::<Control>().ok())
+                else {
+                    continue;
+                };
+                if let Some(mut button) = GraphwarNodes::get_node_by_name_rec::<GraphwarButton>(
+                    entry.clone().upcast::<Node>(),
+                    BUTTON_CHILD,
+                ) {
+                    let tex = texture_loader.get_hat_texture(name);
+                    self.configure_shop_button(
+                        &mut button,
+                        name,
+                        tex,
+                        Self::hat_button_pressed,
+                    );
+                }
+                Self::insert_button_in_vbox(&mut hats_vbox, entry);
+            }
+        }
+
+        fn load_shop_entry_scene() -> Option<Gd<PackedScene>> {
+            let mut loader = ResourceLoader::singleton();
+            let res = loader.load(&GString::from(SHOP_BUTTON_ENTRY_SCENE))?;
+            res.try_cast::<PackedScene>().ok()
+        }
+
+        fn configure_shop_button(
+            &self,
+            button: &mut Gd<GraphwarButton>,
+            name: &str,
+            tex: Option<Gd<Texture2D>>,
+            handler: fn(&mut Self, &str),
+        ) {
+            {
+                let mut base_btn = button.clone().upcast::<Button>();
+                if let Some(tex) = tex {
+                    base_btn.set_button_icon(&tex);
+                }
+                base_btn.set_expand_icon(true);
+                base_btn.set_mouse_filter(MouseFilter::PASS);
+                base_btn.set_force_pass_scroll_events(true);
+            }
+            let weak = self.weak_self.clone();
+            let mut bound = button.bind_mut();
+            bound.set_input_text_native(name);
+            bound.push_subscriber(Box::new(move |text: &str| {
+                WeakCaller::new(weak.clone()).call(handler, text);
+            }));
+        }
+
+        /// 每行最多 3 个控件：塞进第一个未满行，否则追加新 `HBoxContainer`。
+        pub fn insert_button_in_vbox(vbox: &mut Gd<VBoxContainer>, button: Gd<Control>) {
+            for child in vbox.get_children().iter_shared() {
+                if child.get_children().len() < INSERT_ROW_CAPACITY {
+                    let mut row = child;
+                    row.add_child(&button.upcast::<Node>());
+                    return;
+                }
+            }
+            let mut hbox = HBoxContainer::new_alloc();
+            hbox.add_child(&button.upcast::<Node>());
+            vbox.add_child(&hbox.upcast::<Node>());
+        }
+
+        /// 皮肤按钮回调：写 `set_skin`（解锁态落盘），再借 `GraphwarRootNode` 贴图加载器刷新底图。
+        pub fn skin_button_pressed(&mut self, skin: &str) {
+            let mut file = GodotPlayerConfigFile::default();
+            self.config.borrow_mut().set_skin(skin, &mut file);
+            if let Some(root) =
+                GraphwarNodes::get_node_by_name::<GraphwarRootNode>(self.node.clone(), ROOT_NODE)
+            {
+                let loader = root.bind().texture_loader();
+                self.update_buttons_background(skin, &loader.borrow());
+            }
+        }
+
+        /// 脸按钮回调：写 `set_face`（解锁态落盘）。
+        pub fn face_button_pressed(&mut self, face: &str) {
+            let mut file = GodotPlayerConfigFile::default();
+            self.config.borrow_mut().set_face(face, &mut file);
+        }
+
+        /// 帽子按钮回调：写 `set_hat`（解锁态落盘）。
+        pub fn hat_button_pressed(&mut self, hat: &str) {
+            let mut file = GodotPlayerConfigFile::default();
+            self.config.borrow_mut().set_hat(hat, &mut file);
+        }
+
+        /// 用 `skin` 对应贴图依次刷新 `FacesVbox` 与 `HatsVbox` 的全部 `SkinBackgroundButton`。
+        pub fn update_buttons_background(&self, skin: &str, texture_loader: &GodotTextureLoader) {
+            let Some(tex) = texture_loader.get_skin_texture(skin) else {
+                return;
+            };
+            if let Some(faces_vbox) =
+                GraphwarNodes::get_node_by_name::<VBoxContainer>(self.node.clone(), FACES_VBOX)
+            {
+                Self::update_buttons_background_in_vbox(faces_vbox, tex.clone());
+            }
+            if let Some(hats_vbox) =
+                GraphwarNodes::get_node_by_name::<VBoxContainer>(self.node.clone(), HATS_VBOX)
+            {
+                Self::update_buttons_background_in_vbox(hats_vbox, tex);
+            }
+        }
+
+        /// 遍历 `vbox -> row -> entry`，递归查 `SkinBackgroundButton` 并写入图标。
+        pub fn update_buttons_background_in_vbox(vbox: Gd<VBoxContainer>, tex: Gd<Texture2D>) {
+            for row in vbox.get_children().iter_shared() {
+                for entry in row.get_children().iter_shared() {
+                    if let Some(bg_btn) = GraphwarNodes::get_node_by_name_rec::<GraphwarButton>(
+                        entry,
+                        SKIN_BACKGROUND_BUTTON,
+                    ) {
+                        let mut base_btn = bg_btn.upcast::<Button>();
+                        base_btn.set_button_icon(&tex);
+                    }
+                }
+            }
+        }
+
+        fn apply_block_state(&self, state: BlockState) {
+            for (block_name, visible) in state.blocks() {
+                if let Some(mut ctrl) =
+                    GraphwarNodes::get_node_by_name::<Control>(self.node.clone(), block_name)
+                {
+                    ctrl.set_visible(visible);
+                }
+            }
+        }
+
+        /// 锁定内购态：`SkinBlock=true, PendingBlock=false`。
+        pub fn lock(&self) {
+            self.apply_block_state(BlockState::Locked);
+        }
+
+        /// 解锁态：`SkinBlock=false, PendingBlock=false`。
+        pub fn unlock(&self) {
+            self.apply_block_state(BlockState::Unlocked);
+        }
+
+        /// 支付挂起态：`SkinBlock=false, PendingBlock=true`。
+        pub fn pending(&self) {
+            self.apply_block_state(BlockState::Pending);
+        }
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+pub use live::LivePlayerScreenControl;

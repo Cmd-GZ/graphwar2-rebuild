@@ -289,6 +289,7 @@ func command(cmd: String) -> void:
 				net.browse_global()
 			_refresh("LanLobby")
 		GwCommands.CREATE_GAME:
+			sync_profile()
 			state.reset_lan()
 			state.add_human(store.profile.name, store.profile.skin, store.profile.face, store.profile.hat)
 			# 原版这一支是 `start_server() + start_lan_broadcaster() + start_server_broker_handler()`
@@ -444,6 +445,7 @@ func _start_game() -> void:
 	_begin_match()
 
 func _start_level() -> void:
+	sync_profile()
 	var lv := GwCampaign.level(campaign_selected_level)
 	if not store.is_level_unlocked(int(lv.index)):
 		notify("第 %d 关尚未解锁" % int(lv.index))
@@ -720,6 +722,7 @@ func _on_net_rooms_changed(_mode: String) -> void:
 
 ## 把 `GwNetSession.room` 搬到 `state`（并留一份快照给 PlayScreen 侧）。
 func _sync_state_from_net() -> void:
+	sync_profile()
 	if net == null or net.session == null:
 		return
 	var room: Dictionary = net.session.room
@@ -847,16 +850,43 @@ func _apply_mute_to_screen() -> void:
 	if play.has_method("set_muted"):
 		play.call("set_muted", is_muted())
 
-## 总线 → store 的**另一半**同步。每帧做一次极便宜的布尔比较：
-## 任何人（界面 / 未来的设置面板 / 外部脚本）直接调 `AudioServer.set_bus_mute`，
-## 下一帧就会被 `store.muted` 吸收并落盘，`mute_changed` 也会冒出去。
+## 原版共享 `GraphwarRootNode`（`/root/GraphwarRootNode`）上的玩家档案同步状态。
+var _profile_synced := false
+var _last_profile_counter := -1
+
+func _native_root() -> Node:
+	var root := get_node_or_null("/root/GraphwarRootNode")
+	if root != null and root.has_method("player_config_change_counter"):
+		return root
+	return null
+
+## 把 `/root/GraphwarRootNode` 持有的共享 `GraphwarPlayerConfig` 同步到 `store.profile`/`store.muted`。
+func sync_profile() -> void:
+	var root := _native_root()
+	if root == null:
+		return
+	var counter := int(root.call("player_config_change_counter"))
+	if _profile_synced and counter == _last_profile_counter:
+		return
+	_profile_synced = true
+	_last_profile_counter = counter
+	store.sync_from_root(root)
+	if audio != null:
+		audio.set_muted(bool(store.muted))
+		_apply_mute_to_screen()
+
+## 总线 → store 的**另一半**同步 + 根节点档案计数器轮询。
 func _process(_delta: float) -> void:
+	sync_profile()
 	if audio != null and audio.adopt_bus():
 		_apply_mute_to_screen()
 
 func _on_mute_changed(muted: bool) -> void:
 	store.muted = muted
-	store.save_all()
+	var root := _native_root()
+	if root != null and bool(root.call("player_config_muted")) != muted:
+		root.call("set_player_config_muted", muted)
+		_last_profile_counter = int(root.call("player_config_change_counter"))
 
 # ------------------------------------------------------------------ 对局结果
 
