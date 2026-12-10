@@ -27,16 +27,16 @@
 //!
 //! | vaddr | 大小 | 本文件的记号 | 已解出的角色 | 档位 |
 //! |---|---|---|---|---|
-//! | `0x3d9000` | `0x3c0` | [`FN_READY_LABELS`] | 取 `VictoryPlayerContainer1` / `SkinIcon`，`set_texture`，写 `f(x) = ` 标签 | 观测 |
-//! | `0x3d9b50` | `0x2f0` | [`FN_SET_WIDGETS_A`] | 5 个节点的可见性置 `(0,0,0,1,1)` → **回放视图** | 观测 |
+//! | `0x3d9000` | `0x3c0` | [`GraphwarPlayScreenControl::add_tie_icon`] / [`FN_ADD_TIE_ICON`] | **Wave 2A 更正并落码**：取 `VictoryPlayerContainer1` / `SkinIcon`，置可见并对 `SkinIcon` 调 `set_texture(empty_set.svg)`（旧版误记为"写 `f(x) = ` 标签"） | 观测 |
+//! | `0x3d9b50` | `0x2f0` | [`FN_SET_WIDGETS_A`] | 5 个节点的 `CanvasItem::set_visible` 置 `(0,0,0,1,1)` → **回放视图** | 观测 |
 //! | `0x3d9e40` | `0x2f0` | [`FN_SET_WIDGETS_B`] | 同 5 个节点置 `(1,1,1,0,0)` → **对局视图** | 观测 |
-//! | `0x3da130` | `0x12b0` | [`FN_SHOW_VICTORY`] | 胜负横幅：`TeamVictoryLabel` / `SelfVictoryLabel` / 头像纹理 | 观测 |
+//! | `0x3da130` | `0x12b0` | [`GraphwarPlayScreenControl::update_end_game_pop_up`] / [`FN_SHOW_VICTORY`] | **Wave 2A 落码**：`get_team_overview` + 胜负横幅（含旁观/回放空串）+ 1..=10 槽复位 + 玩家/靶子兜底 + 平局 `add_tie_icon` | 观测 |
 //! | `0x3db3e0` | `0x1090` | [`GraphwarPlayScreenControl::add_player_victory_icon`] | **T95 已落码**：取 `VictoryPlayerContainer{index}` 一格 → 三个图标节点 → 皮肤/脸/帽子三张贴图 `set_texture` + `set_visible(true)` | 观测 |
 //! | `0x3dc470` | `0x1c0` | [`GraphwarPlayScreenControl::update_names_button_texture`] | **T95 已落码**：按 `self+0x89` 的 u8 键查图标表（`+0x120`）→ `Button::set_button_icon`（`self+0x58`） | 观测 |
 //! | `0x3dc630` | `0x1c0` | [`GraphwarPlayScreenControl::update_view_function_button_texture`] | **T95 已落码**：同形，键 `self+0x88`、表 `+0xf0`、按钮 `self+0x48` | 观测 |
-//! | `0x3dc7f0` | `0x3c0` | [`SUBSCRIBED_SIGNALS`] | **订阅**：`function_info_event` + `function_fire_event` | 观测 |
-//! | `0x3dcbb0` | `0x2250` | — | 被 `0x3a5760` 调 1 次；含 `f(x) = ` 与 `LeftButtonGrid` 串 | 未知 |
-//! | `0x522070` | `0x480` | [`ACTION_NODES`] | 取 `TimerLabel` / `ViewFunctionButton` / … + `player_info_event` | 观测（角色推断） |
+//! | `0x3dc7f0` | `0x3c0` | [`GraphwarPlayScreenControl::new`] / [`SUBSCRIBED_SIGNALS`] | **Wave 2A 更正并落码**：通过 `GraphwarBackend::subscribe_to_event` 订阅 `function_info_event` + `function_fire_event` 并初始化 144 B 字段 | 观测 |
+//! | `0x3dcbb0` | `0x2250` | [`GraphwarPlayScreenControl::process`] | **Wave 2A 落码**：4 段每帧同步（A `TimerLabel` / B `ViewFunctionsLabel` 逆序历史 / C `PlayPauseButton` / D `YButton` 微分方程模式） | 观测 |
+//! | `0x522070` | `0x480` | [`ACTION_NODES`] | `new` 内部 `Rc::new_cyclic_in`：取 `TimerLabel` / `ViewFunctionsLabel`(z=10) / `ViewFunctionButton` / `ShowNames` / `PlayPauseButton` / `YButton` | 观测 |
 //!
 //! # 调用关系（直接调用，`analysis/insns.pkl` 全量扫）
 //!
@@ -163,11 +163,15 @@ pub const FN_SET_WIDGETS_B: u64 = 0x3d9e_40;
 // 3. 订阅的信号
 // ---------------------------------------------------------------------------
 
-/// `0x3dc7f0` 里 `Object::connect`（`call *0x9bb030`，GOT 槽）用的信号名。档位：**观测**。
+/// `0x3dc7f0` 里通过 `GraphwarBackend::subscribe_to_event` 订阅的两条事件名。档位：**观测**。
 ///
-/// 两个信号名都从 `.rodata` 的**同一段连续串**里取，长度立即数都是 `0x13 = 19`：
+/// 更正说明（Wave 2A，arm64 `.symtab` 实证）：早期静态分析将 `call *0x9bb030` 误认作
+/// `Object::connect`，arm64 符号表证实其真实目标为 `GraphwarBackend::subscribe_to_event`，
+/// 两条订阅共用同一闭包（仅置 `self.function_event_dirty = true`，即 `+0x8b = 1`）。
 ///
-/// | 信号 | 串地址 | `connect` 调用点 |
+/// 两个事件名都从 `.rodata` 的**同一段连续串**里取，长度立即数都是 `0x13 = 19`：
+///
+/// | 信号 | 串地址 | 订阅调用点 |
 /// |---|---|---|
 /// | `function_info_event` | `0x1bf61a` | `0x3dc98b`（`lea ...%rsi`）→ `0x3dc9a1`（`call *0x9bb030`） |
 /// | `function_fire_event` | `0x1bf607` | `0x3dca26` → `0x3dca3c` |
@@ -176,10 +180,10 @@ pub const FN_SET_WIDGETS_B: u64 = 0x3d9e_40;
 ///
 /// 15 条远程事件名（[`REMOTE_EVENT_NAMES`]）在 `.rodata` 里是**一段连续的字面量**，
 /// 整段只被 **`0x3d5260`** 一个函数引用（那是"名字 → 分派"的表，不在本模块）。
-/// 本模块内部**只有** `0x3dc7f0` 引用了其中两个名字，而且是以 `connect` 的形式。
+/// 本模块内部**只有** `0x3dc7f0` 订阅了其中两个名字。
 ///
 /// ⇒ 静态上，`play_screen_control` **没有**把自己挂到 `function_active_event` /
-/// `function_points_event` 上（直接调用口径；函数指针派发见末尾未知）。
+/// `function_points_event` 上。
 pub const SUBSCRIBED_SIGNALS: [&str; 2] = ["function_info_event", "function_fire_event"];
 
 /// `0x3dc7f0` 取节点的那个名字（`get_node` 的路径实参）。档位：**观测**。
@@ -231,13 +235,30 @@ pub fn subscribed_remote_events() -> Vec<&'static str> {
 // 4. 胜负横幅（0x3da130）
 // ---------------------------------------------------------------------------
 
-/// `0x3da130`：胜负横幅。档位：**观测**（函数地址、引用的串、长度），
-/// 具体"什么条件下显示哪一条"**未知**（见 [`VictoryBanner`]）。
+/// `0x3da130`：`GraphwarPlayScreenControl::update_end_game_pop_up`（胜负横幅与头像位填充）。
+/// 档位：**观测**（三平台指令完全闭合，见 [`GraphwarPlayScreenControl::update_end_game_pop_up`]）。
 pub const FN_SHOW_VICTORY: u64 = 0x3da_130;
 
-/// `0x3d9000`：被 `0x3da130` 调 2 次，取 `VictoryPlayerContainer1` / `SkinIcon`、
-/// 调 `set_texture`、写 `f(x) = ` 标签。档位：**观测**（串与调用点）。
+/// `0x3d9000`：历史旧名保留以兼容 `_scaffold/endgame_class.rs` 与既有单测；
+/// 真实符号为 **`GraphwarPlayScreenControl::add_tie_icon`**（见 [`FN_ADD_TIE_ICON`]）。
+///
+/// 更正说明（Wave 2A，arm64 `.symtab` + Win COFF 实证）：旧注误认为本函数"写 `f(x) = ` 标签"，
+/// 原因是 `.rodata` 中 `"set_texture"` 紧邻 `"     "` 与 `"f(x) = "`。实际它取
+/// `VictoryPlayerContainer1` 与其子节点 `SkinIcon`，将容器置可见，并对 `SkinIcon`
+/// 调用 `set_texture(TextureLoader[+0x290])`（即 `res://empty_set.svg`）。档位：**观测**。
 pub const FN_READY_LABELS: u64 = 0x3d_9000;
+
+/// `0x3d9000` 的真实语义别名：`GraphwarPlayScreenControl::add_tie_icon`。档位：**观测**。
+pub const FN_ADD_TIE_ICON: u64 = FN_READY_LABELS;
+
+/// `add_tie_icon` 所使用的平局图标资源路径（`TextureLoader+0x290` / RcBox `+0x2a8`）。档位：**观测**。
+pub const EMPTY_SET_ICON_PATH: &str = "res://empty_set.svg";
+
+/// `add_tie_icon` 取用的固定槽位容器名。档位：**观测**。
+pub const TIE_SLOT_CONTAINER: &str = "VictoryPlayerContainer1";
+
+/// `update_end_game_pop_up` 复位循环 `1..=10` 的槽位总数。档位：**观测**。
+pub const VICTORY_SLOT_COUNT: u32 = 10;
 
 /// 胜负横幅的全部字面量，**按 `.rodata` 里的先后顺序**（`0x1bf91e` 起）。
 ///
@@ -1445,14 +1466,128 @@ where
 /// 取节点失败时原版走的那条 `unwrap` 臂（`0x3d9dfc` / `0x3d9e09`）的 std 文案。
 pub const MSG_NO_NODE: &str = "called `Option::unwrap()` on a `None` value";
 
-/// 原版这个"对局界面控制器"类型的**标记**。
+/// 原版 `GraphwarPlayScreenControl` 结构体布局常量（大小 `0x90` = 144 B，RcBox `0xa8` = 168 B）。
+/// 档位：**观测**（arm64 `new`/`process`/`update_*_button_texture` 与 `weak_caller` 144 B 互相印证）。
+pub const STRUCT_SIZE: usize = 0x90;
+/// `RcBox<RefCell<GraphwarPlayScreenControl>>` 总尺寸（`0x18 + 0x90 = 0xa8`）。档位：**观测**。
+pub const RCBOX_SIZE: usize = 0xa8;
+/// 字段偏移：`Option<u32>` 刷新 tick（在 `process` 中读取，写入点 `未知`）。档位：**观测**。
+pub const REFRESH_TICK_OFFSET: usize = 0x00;
+/// 字段偏移：`view_functions: bool`（二态开关，初值 `false`）。档位：**观测**。
+pub const VIEW_FUNCTIONS_OFFSET: usize = 0x88;
+/// 字段偏移：`show_names: bool`（初值 `true`）。档位：**观测**。
+pub const SHOW_NAMES_OFFSET: usize = 0x89;
+/// 字段偏移：`view_functions_toggle_dirty: bool`（初值 `false`）。档位：**观测**。
+pub const VIEW_FUNCTIONS_TOGGLE_DIRTY_OFFSET: usize = 0x8a;
+/// 字段偏移：`function_event_dirty: bool`（初值 `false`）。档位：**观测**。
+pub const FUNCTION_EVENT_DIRTY_OFFSET: usize = 0x8b;
+/// 字段偏移：`last_game_state: u8`（初值 `7`）。档位：**观测**。
+pub const LAST_GAME_STATE_OFFSET: usize = 0x8c;
+/// `last_game_state` 构造初值：`7`（非 `0..=5` 有效态，保证首帧 `process` 必刷）。档位：**观测**。
+pub const INITIAL_LAST_GAME_STATE: u8 = 7;
+/// `new` 中对 `ViewFunctionsLabel` 设置的 `z_index`。档位：**观测**。
+pub const VIEW_FUNCTIONS_LABEL_Z_INDEX: i32 = 10;
+/// `GraphwarTickHandler+0x28` 的暂停哨兵值（`1_000_000_000` ns = 1s）。档位：**观测**。
+pub const PAUSED_TICK_SENTINEL: u32 = 1_000_000_000;
+/// 无截止 tick 且无回合上限时 `TimerLabel` 的 5 个空格占位串。档位：**逐位**。
+pub const TIMER_BLANK_TEXT: &str = "     ";
+/// `GameState::WaitingForFunctions` 判别值。档位：**观测**。
+pub const WAITING_FOR_FUNCTIONS_STATE: u8 = 2;
+/// `FunctionMode::DiffEqFunction` 判别值。档位：**观测**。
+pub const DIFF_EQ_FUNCTION_MODE: u8 = 1;
+/// 玩家在 `ColorManager` 中缺色时 `process` 使用的默认 RGB `(50, 50, 50)` 归一化色。
+/// 档位：**观测**（`fmov 50.0` 再除以 `255.0`）。
+pub const DEFAULT_ENTRY_COLOR: [f32; 4] = [50.0 / 255.0, 50.0 / 255.0, 50.0 / 255.0, 1.0];
+
+/// 原版对局界面控制器 `GraphwarPlayScreenControl`（144 B 状态机核心）。
 ///
-/// 原版是 gdext 类 `GraphwarPlayScreenControl`（`docs/02` 的模块表）；本文件只放
-/// **已被反汇编证据支持**的那部分逻辑，节点/引擎侧一律走 [`WidgetSink`]。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GraphwarPlayScreenControl;
+/// 字段布局对应原版 `0x90` 字节结构体中的全部纯状态位（Godot 节点句柄与 `TextureLoader`
+/// 借用由宿主 trait 或 `#[cfg(feature = "gdext-bindings")] pub mod godot_host` 注入，
+/// 保证纯 Rust 单元测试与实时 Godot 挂载共用同一套逻辑、零重复实现）。
+///
+/// * `+0x00` `refresh_tick: Option<u32>` — 在 `process` B 段被读取（`now_tick >= t` 触发重绘），
+///   写入点在当前静态分析中为**未知**；
+/// * `+0x88` `view_functions: bool` — 二态开关（`false` = 隐藏函数历史，`true` = 显示）；
+/// * `+0x89` `show_names: bool` — 是否显示实体名字（构造初值 `true`）；
+/// * `+0x8a` `view_functions_toggle_dirty: bool` — `toggle_view_functions` 置脏；
+/// * `+0x8b` `function_event_dirty: bool` — `function_info_event`/`function_fire_event` 回调置脏；
+/// * `+0x8c` `last_game_state: u8` — 上次刷新时的游戏状态（构造初值 `7`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GraphwarPlayScreenControl {
+    /// `+0x00` 定时刷新 tick（`process` 读取，`now_tick >= t` 触发重绘；写点`未知`）。
+    pub refresh_tick: Option<u32>,
+    /// `+0x88` 是否展示函数历史/当前函数（二态 `bool`，初值 `false`）。
+    pub view_functions: bool,
+    /// `+0x89` 是否展示士兵名字标签（初值 `true`）。
+    pub show_names: bool,
+    /// `+0x8a` 切换 `view_functions` 后的脏标记（初值 `false`）。
+    pub view_functions_toggle_dirty: bool,
+    /// `+0x8b` 收到 `function_info_event` / `function_fire_event` 后的脏标记（初值 `false`）。
+    pub function_event_dirty: bool,
+    /// `+0x8c` 上一次 `ViewFunctionsLabel` 刷新时的状态字节（初值 `7`）。
+    pub last_game_state: u8,
+}
+
+impl Default for GraphwarPlayScreenControl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl GraphwarPlayScreenControl {
+    /// `GraphwarPlayScreenControl::new`（Linux `0x3dc7f0` / arm64 + Win COFF 实证）。
+    ///
+    /// 初始化 144 B 控制器状态位：`refresh_tick = None`、`view_functions = false`、
+    /// `show_names = true`、`view_functions_toggle_dirty = false`、
+    /// `function_event_dirty = false`、`last_game_state = 7`。
+    /// 宿主侧（见 `godot_host`）同步将 `ViewFunctionsLabel.set_z_index(10)` 并通过
+    /// `GraphwarBackend::subscribe_to_event` 订阅 [`SUBSCRIBED_SIGNALS`] 两条事件。
+    /// 档位：**观测**。
+    pub fn new() -> Self {
+        Self {
+            refresh_tick: None,
+            view_functions: false,
+            show_names: true,
+            view_functions_toggle_dirty: false,
+            function_event_dirty: false,
+            last_game_state: INITIAL_LAST_GAME_STATE,
+        }
+    }
+
+    /// 收到 `function_info_event` 或 `function_fire_event` 时的事件回调体（`+0x8b = 1`）。
+    /// 档位：**观测**。
+    pub fn on_function_event(&mut self) {
+        self.function_event_dirty = true;
+    }
+
+    /// `GraphwarPlayScreenControl::toggle_names`（Win COFF 实证；Linux/arm64 内联）。
+    ///
+    /// 翻转 `self.show_names`（`+0x89 ^= 1`），并按新值刷新 `ShowNames` 按钮图标。
+    /// 档位：**观测**。
+    pub fn toggle_names<S>(&mut self, sink: &mut S) -> bool
+    where
+        S: ButtonIconSink + ?Sized,
+    {
+        self.show_names = !self.show_names;
+        Self::update_names_button_texture(sink, u8::from(self.show_names));
+        self.show_names
+    }
+
+    /// `GraphwarPlayScreenControl::toggle_view_functions`（Win COFF 实证；Linux/arm64 内联）。
+    ///
+    /// 原版是**二态 `bool` 开关**（`+0x88 ^= 1`），不是仿制客户端里的三态枚举：
+    /// 翻转 `self.view_functions`，刷新 `ViewFunctionButton` 图标，并置
+    /// `self.view_functions_toggle_dirty = true`（`+0x8a = 1`）。档位：**观测**。
+    pub fn toggle_view_functions<S>(&mut self, sink: &mut S) -> bool
+    where
+        S: ButtonIconSink + ?Sized,
+    {
+        self.view_functions = !self.view_functions;
+        Self::update_view_function_button_texture(sink, u8::from(self.view_functions));
+        self.view_functions_toggle_dirty = true;
+        self.view_functions
+    }
+
     /// `0x3d9b50` —— `GraphwarPlayScreenControl::enable_replay_buttons`
     /// （真名 `v2唯一锚`；FDE `0x3d9b50..0x3d9e40`，0x2f0）。
     ///
@@ -1461,7 +1596,8 @@ impl GraphwarPlayScreenControl {
     /// `RightReplaysButtonsGrid`）打开 ⇒ **进回放视图**。
     ///
     /// 逐条指令：`0x3d9be2`/`0x3d9c64`/`0x3d9ce6` 是 `xor %esi,%esi`（false），
-    /// `0x3d9d65`/`0x3d9de3` 是 `mov $0x1,%esi`（true）。档位：**观测**。
+    /// `0x3d9d65`/`0x3d9de3` 是 `mov $0x1,%esi`（true），arm64 `.symtab` 实证目标为
+    /// `CanvasItem::set_visible`。档位：**观测**。
     pub fn enable_replay_buttons<S>(sink: &mut S) -> usize
     where
         S: WidgetSink + ?Sized,
@@ -2528,5 +2664,1228 @@ mod append_text_tests {
         assert_eq!(ENTRY_LABEL_SUFFIX, ": ");
         assert_eq!(ENTRY_LABEL_SUFFIX.as_bytes(), &[0x3a, 0x20]); // strh #0x203a
         assert_eq!(NEWLINE.as_bytes(), &[0x0a]);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 14. `add_tie_icon` + `update_end_game_pop_up`（Wave 2A 完整还原）
+// ---------------------------------------------------------------------------
+
+/// `GraphwarPlayScreenControl::add_tie_icon` 所需的宿主接缝（纯逻辑可测 + Godot 宿主复用）。
+pub trait TieIconSink {
+    /// 节点句柄。
+    type Node: Copy;
+    /// 贴图句柄。
+    type Texture: Copy;
+
+    /// 按节点名递归查找（`VictoryPlayerContainer1` / `SkinIcon`）。
+    fn get_node_by_name_rec(&mut self, name: &str) -> Option<Self::Node>;
+    /// `CanvasItem::set_visible(node, visible)`。
+    fn set_visible(&mut self, node: Self::Node, visible: bool);
+    /// 取 `TextureLoader` 中的 `empty_set.svg` 贴图（`TextureLoader+0x290`）。
+    fn empty_set_texture(&mut self) -> Option<Self::Texture>;
+    /// `Object::call(node, "set_texture", [texture.to_variant()])`。
+    fn call_set_texture(&mut self, node: Self::Node, texture: Self::Texture);
+}
+
+/// `GraphwarDrawUtil::get_team_overview` 返回的 4 布尔总览（对应压缩 `u32` 的 4 个字节）。
+///
+/// 档位：**观测**（`update_end_game_pop_up` 按位读取 `has_local_team1` / `has_local_team2`，
+/// 并显式跳过 `ComputerPlayerManager` 中的电脑玩家）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TeamOverview {
+    /// bit 0：本地连接上是否存在属于 Team1 的人类玩家。
+    pub has_local_team1: bool,
+    /// bit 8：本地连接上是否存在属于 Team2 的人类玩家。
+    pub has_local_team2: bool,
+    /// bit 16：当前回合轮到 Team1。
+    pub team1_on_turn: bool,
+    /// bit 24：当前回合轮到 Team2。
+    pub team2_on_turn: bool,
+}
+
+/// 结算弹窗读取的玩家摘要行（供 [`compute_team_overview`] 与 [`EndGamePopUpHost`] 共用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndGamePlayer {
+    /// 玩家实体 id（`GraphwarPlayerManager` 键）。
+    pub player_id: u32,
+    /// 玩家所属连接 id（与 `GraphwarLocalPlayerManager` 比对）。
+    pub connection_id: u32,
+    /// 队伍判别值（`Some(0)` = Team1，`Some(1)` = Team2，`None` = 无队/哨兵 2）。
+    pub team: Option<u8>,
+    /// 是否由 `GraphwarComputerPlayerManager` 接管（机器人不计入本地人类阵营）。
+    pub is_bot: bool,
+}
+
+/// 计算与原版 `GraphwarDrawUtil::get_team_overview` 同口径的 4 布尔总览。
+///
+/// 关键规则（**观测**）：
+/// * `is_bot == true` 的玩家被跳过，不置 `has_local_team1` / `has_local_team2`；
+/// * 仅当 `Some(p.connection_id) == local_connection_id` 时才置对应队伍的本地人类标志；
+/// * 回放/旁观模式（`local_connection_id == None`）给出 `has_local_team1 = false, has_local_team2 = false`。
+pub fn compute_team_overview(
+    players: &[EndGamePlayer],
+    local_connection_id: Option<u32>,
+    current_turn_players: &[u32],
+) -> TeamOverview {
+    let mut out = TeamOverview::default();
+    for p in players {
+        let Some(team) = p.team else {
+            continue;
+        };
+        if !p.is_bot && local_connection_id == Some(p.connection_id) {
+            match team {
+                0 => out.has_local_team1 = true,
+                1 => out.has_local_team2 = true,
+                _ => {}
+            }
+        }
+        if current_turn_players.contains(&p.player_id) {
+            match team {
+                0 => out.team1_on_turn = true,
+                1 => out.team2_on_turn = true,
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// 按原版 `update_end_game_pop_up` 的精确分支计算 `(TeamVictoryLabel, SelfVictoryLabel)`。
+///
+/// 档位：**观测**（三平台指令逐分支闭合）：
+/// * `winner_byte == 0`（Team1 胜）：
+///   - `has_local_team1 && !has_local_team2` ⇒ `("Team 1 Victory!", "YOU WON")`
+///   - `!has_local_team1 && has_local_team2` ⇒ `("Team 1 Victory!", "YOU lOST")`（小写 `l`）
+///   - `has_local_team1 == has_local_team2`（旁观 / 回放 / 本机双人热座）⇒ `("Team 1 Victory!", "")`
+/// * `winner_byte == 1`（Team2 胜）：对称；
+/// * `winner_byte == 2`（平局 / 其余）⇒ `("Tie!", "YOU DID NOT WIN")`。
+pub const fn end_game_banner_texts(
+    winner_byte: u8,
+    overview: TeamOverview,
+) -> (&'static str, &'static str) {
+    match winner_byte {
+        0 => {
+            let self_text = if overview.has_local_team1 && !overview.has_local_team2 {
+                VICTORY_TEXTS[2] // "YOU WON"
+            } else if !overview.has_local_team1 && overview.has_local_team2 {
+                VICTORY_TEXTS[4] // "YOU lOST"
+            } else {
+                ""
+            };
+            (VICTORY_TEXTS[0], self_text) // "Team 1 Victory!"
+        }
+        1 => {
+            let self_text = if overview.has_local_team2 && !overview.has_local_team1 {
+                VICTORY_TEXTS[2] // "YOU WON"
+            } else if !overview.has_local_team2 && overview.has_local_team1 {
+                VICTORY_TEXTS[4] // "YOU lOST"
+            } else {
+                ""
+            };
+            (VICTORY_TEXTS[1], self_text) // "Team 2 Victory!"
+        }
+        _ => (VICTORY_TEXTS[5], VICTORY_TEXTS[3]), // ("Tie!", "YOU DID NOT WIN")
+    }
+}
+
+/// `GraphwarPlayScreenControl::update_end_game_pop_up` 所需的完整宿主能力。
+///
+/// 设计原则：本 trait 只提供节点查找、文案/可见性/贴图写入与 manager 只读查询，
+/// 不重复任何胜负分支或槽位循环逻辑，Wave 2B 可直接为真实 Godot 场景树实现本 trait。
+pub trait EndGamePopUpHost {
+    /// 节点句柄。
+    type Node: Copy;
+    /// 贴图句柄。
+    type Texture: Copy;
+
+    /// `GraphwarNodes::get_node_by_name_rec`。
+    fn get_node_by_name_rec(&mut self, name: &str) -> Option<Self::Node>;
+    /// 在指定容器子树内按名查找图标子节点（`SkinIcon` / `FaceIcon` / `HatIcon`）。
+    fn get_child_icon(&mut self, container: Self::Node, name: &str) -> Option<Self::Node> {
+        let _ = container;
+        self.get_node_by_name_rec(name)
+    }
+    /// `Label::set_text`。
+    fn set_label_text(&mut self, label: Self::Node, text: &str);
+    /// `CanvasItem::set_visible`。
+    fn set_visible(&mut self, node: Self::Node, visible: bool);
+    /// `Object::call(node, "set_texture", [Variant::nil()])`（清空 1..=10 槽旧贴图）。
+    fn clear_texture(&mut self, node: Self::Node);
+    /// `Object::call(node, "set_texture", [texture.to_variant()])`。
+    fn call_set_texture(&mut self, node: Self::Node, texture: Self::Texture);
+    /// 皮肤/脸/帽贴图缓存是否有该实体记录。
+    fn has_cached_texture(&self, kind: VictoryTextureKind, entity_id: u32) -> bool;
+    /// `GraphwarTextureLoader::get_*_texture`。
+    fn get_texture(&mut self, kind: VictoryTextureKind, entity_id: u32) -> Option<Self::Texture>;
+    /// `TextureLoader` 中的 `empty_set.svg` 贴图（平局图标）。
+    fn empty_set_texture(&mut self) -> Option<Self::Texture>;
+
+    /// `GraphwarDrawUtil::get_team_overview`。
+    fn team_overview(&self) -> TeamOverview;
+    /// `GraphwarGameStateManager` 的胜方字节（`+0x11f`：`0`=Team1，`1`=Team2，`2`=Tie）。
+    fn winner_byte(&self) -> u8;
+    /// `GraphwarPlayerManager` 玩家 id 列表。
+    fn player_ids(&self) -> Vec<u32>;
+    /// `GraphwarPlanePosManager::get_all_positions()` 实体 id 列表（用于无玩家匹配时的靶子兜底）。
+    fn all_position_entity_ids(&self) -> Vec<u32>;
+    /// `GraphwarTeamManager::get_team(entity_id)`（`Some(0)`=Team1，`Some(1)`=Team2，`None`=2）。
+    fn team_of(&self, entity_id: u32) -> Option<u8>;
+}
+
+/// `update_end_game_pop_up` 执行结果摘要（供调用方与外部真值测试校验）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndGamePopUpResult {
+    /// 写入 `TeamVictoryLabel` 的文本。
+    pub team_text: &'static str,
+    /// 写入 `SelfVictoryLabel` 的文本（旁观/回放/双人热座为 `""`）。
+    pub self_text: &'static str,
+    /// 复位清理的 `VictoryPlayerContainer1..=10` 槽位数（恒为 10）。
+    pub slots_reset: usize,
+    /// 已填充的 `(entity_id, slot_index)` 列表（1 基槽位序号）。
+    pub victory_icons_added: Vec<(u32, u32)>,
+    /// 是否触发了 `PlanePosManager::get_all_positions()` 兜底循环（例如纯靶子关 Team2 获胜）。
+    pub used_position_fallback: bool,
+    /// 是否调用了 `add_tie_icon`。
+    pub tie_icon_added: bool,
+}
+
+struct EndGameTieAdapter<'a, H: ?Sized>(&'a mut H);
+
+impl<H: EndGamePopUpHost + ?Sized> TieIconSink for EndGameTieAdapter<'_, H> {
+    type Node = H::Node;
+    type Texture = H::Texture;
+
+    fn get_node_by_name_rec(&mut self, name: &str) -> Option<Self::Node> {
+        self.0.get_node_by_name_rec(name)
+    }
+
+    fn set_visible(&mut self, node: Self::Node, visible: bool) {
+        self.0.set_visible(node, visible);
+    }
+
+    fn empty_set_texture(&mut self) -> Option<Self::Texture> {
+        self.0.empty_set_texture()
+    }
+
+    fn call_set_texture(&mut self, node: Self::Node, texture: Self::Texture) {
+        self.0.call_set_texture(node, texture);
+    }
+}
+
+struct EndGameVictoryAdapter<'a, H: EndGamePopUpHost + ?Sized> {
+    host: &'a mut H,
+    last_container: Option<H::Node>,
+}
+
+impl<H: EndGamePopUpHost + ?Sized> VictoryIconSink for EndGameVictoryAdapter<'_, H> {
+    type Node = H::Node;
+    type Texture = H::Texture;
+
+    fn get_node_by_name_rec(&mut self, name: &str) -> Option<Self::Node> {
+        if name.starts_with(VICTORY_SLOT_PREFIX) {
+            let node = self.host.get_node_by_name_rec(name);
+            self.last_container = node;
+            node
+        } else if let Some(container) = self.last_container {
+            self.host.get_child_icon(container, name)
+        } else {
+            self.host.get_node_by_name_rec(name)
+        }
+    }
+
+    fn set_visible(&mut self, node: Self::Node, visible: bool) {
+        self.host.set_visible(node, visible);
+    }
+
+    fn has_cached_texture(&self, kind: VictoryTextureKind, graphics_id: u32) -> bool {
+        self.host.has_cached_texture(kind, graphics_id)
+    }
+
+    fn get_texture(&mut self, kind: VictoryTextureKind, graphics_id: u32) -> Option<Self::Texture> {
+        self.host.get_texture(kind, graphics_id)
+    }
+
+    fn call_set_texture(&mut self, node: Self::Node, texture: Self::Texture) {
+        self.host.call_set_texture(node, texture);
+    }
+}
+
+impl GraphwarPlayScreenControl {
+    /// `GraphwarPlayScreenControl::add_tie_icon`（Linux `0x3d9000` / arm64 + Win COFF 实证）。
+    ///
+    /// 1. 查找 `VictoryPlayerContainer1` 及其子节点 `SkinIcon`；
+    /// 2. 将 `VictoryPlayerContainer1` 设为可见（`set_visible(true)`）；
+    /// 3. 对 `SkinIcon` 调用 `set_texture(empty_set.svg)`。
+    ///
+    /// 档位：**观测**。
+    pub fn add_tie_icon<S>(&self, sink: &mut S) -> bool
+    where
+        S: TieIconSink + ?Sized,
+    {
+        let container = sink
+            .get_node_by_name_rec(TIE_SLOT_CONTAINER)
+            .expect("VictoryPlayerContainer1");
+        let skin_icon = sink
+            .get_node_by_name_rec(VICTORY_ICON_NODES[0])
+            .expect("SkinIcon");
+        sink.set_visible(container, true);
+        if let Some(tex) = sink.empty_set_texture() {
+            sink.call_set_texture(skin_icon, tex);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// `GraphwarPlayScreenControl::update_end_game_pop_up`（Linux `0x3da130` / arm64 + Win COFF 实证）。
+    ///
+    /// 逐段与原版二进制等价（**观测**）：
+    /// 1. 取 `TeamVictoryLabel` 与 `SelfVictoryLabel`；
+    /// 2. 调 `team_overview` + 读 `winner_byte`（`0`=Team1 / `1`=Team2 / `2`=Tie），写入两条文案；
+    /// 3. 复位槽位 `1..=10`：`set_visible(false)` 并清空 `SkinIcon`/`FaceIcon`/`HatIcon` 贴图
+    ///    （原版**不**修改 `custom_minimum_size`，不存在仿制品的 `SLOT_ROW_FRACTION`）；
+    /// 4. 遍历 `PlayerManager`：将属于胜方的玩家按 `1, 2, ...` 顺序写入 `add_player_victory_icon`；
+    ///    若为平局（`winner_byte >= 2`）则立即调 `add_tie_icon` 并返回；
+    /// 5. 若第 4 步未写入任何玩家（例如纯打靶关 Team2 获胜或空玩家表回放），回退遍历
+    ///    `PlanePosManager::get_all_positions()`，找到首个匹配实体写入 `add_player_victory_icon`
+    ///    （或平局时 `add_tie_icon`）后立即结束。
+    pub fn update_end_game_pop_up<H>(&self, host: &mut H) -> EndGamePopUpResult
+    where
+        H: EndGamePopUpHost + ?Sized,
+    {
+        let team_label = host
+            .get_node_by_name_rec(VICTORY_LABELS[0])
+            .expect("TeamVictoryLabel");
+        let self_label = host
+            .get_node_by_name_rec(VICTORY_LABELS[1])
+            .expect("SelfVictoryLabel");
+
+        let overview = host.team_overview();
+        let winner = host.winner_byte();
+        let (team_text, self_text) = end_game_banner_texts(winner, overview);
+        host.set_label_text(team_label, team_text);
+        host.set_label_text(self_label, self_text);
+
+        // 复位槽位 1..=10：隐藏容器并将三层图标贴图置 nil（不改 custom_minimum_size）。
+        let mut slots_reset = 0usize;
+        for slot in 1..=VICTORY_SLOT_COUNT {
+            let container_name = format!("{}{}", VICTORY_SLOT_PREFIX, slot);
+            let container = host
+                .get_node_by_name_rec(&container_name)
+                .expect("VictoryPlayerContainer{1..=10}");
+            let skin = host.get_child_icon(container, VICTORY_ICON_NODES[0]).expect("SkinIcon");
+            let face = host.get_child_icon(container, VICTORY_ICON_NODES[1]).expect("FaceIcon");
+            let hat = host.get_child_icon(container, VICTORY_ICON_NODES[2]).expect("HatIcon");
+            host.set_visible(container, false);
+            host.clear_texture(skin);
+            host.clear_texture(face);
+            host.clear_texture(hat);
+            slots_reset += 1;
+        }
+
+        let mut slot_index: u32 = 1;
+        let mut added_any = false;
+        let mut victory_icons_added = Vec::new();
+        let mut used_position_fallback = false;
+        let mut tie_icon_added = false;
+
+        // 循环 1：遍历 PlayerManager。
+        for player_id in host.player_ids() {
+            let Some(team) = host.team_of(player_id) else {
+                continue;
+            };
+            match winner {
+                0 => {
+                    if team == 0 {
+                        let mut adapter = EndGameVictoryAdapter { host, last_container: None };
+                        Self::add_player_victory_icon(&mut adapter, player_id, slot_index);
+                        victory_icons_added.push((player_id, slot_index));
+                        slot_index += 1;
+                        added_any = true;
+                    }
+                }
+                1 => {
+                    if team == 1 {
+                        let mut adapter = EndGameVictoryAdapter { host, last_container: None };
+                        Self::add_player_victory_icon(&mut adapter, player_id, slot_index);
+                        victory_icons_added.push((player_id, slot_index));
+                        slot_index += 1;
+                        added_any = true;
+                    }
+                }
+                _ => {
+                    let mut adapter = EndGameTieAdapter(host);
+                    self.add_tie_icon(&mut adapter);
+                    tie_icon_added = true;
+                    return EndGamePopUpResult {
+                        team_text,
+                        self_text,
+                        slots_reset,
+                        victory_icons_added,
+                        used_position_fallback,
+                        tie_icon_added,
+                    };
+                }
+            }
+        }
+
+        // 循环 2：PlayerManager 中未命中任何胜方玩家时，回退至 PlanePosManager（例如打靶关 Team2 胜）。
+        if !added_any {
+            used_position_fallback = true;
+            for entity_id in host.all_position_entity_ids() {
+                let Some(team) = host.team_of(entity_id) else {
+                    continue;
+                };
+                match winner {
+                    0 => {
+                        if team == 0 {
+                            let mut adapter = EndGameVictoryAdapter { host, last_container: None };
+                            Self::add_player_victory_icon(&mut adapter, entity_id, slot_index);
+                            victory_icons_added.push((entity_id, slot_index));
+                            break;
+                        }
+                    }
+                    1 => {
+                        if team == 1 {
+                            let mut adapter = EndGameVictoryAdapter { host, last_container: None };
+                            Self::add_player_victory_icon(&mut adapter, entity_id, slot_index);
+                            victory_icons_added.push((entity_id, slot_index));
+                            break;
+                        }
+                    }
+                    _ => {
+                        let mut adapter = EndGameTieAdapter(host);
+                        self.add_tie_icon(&mut adapter);
+                        tie_icon_added = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        EndGamePopUpResult {
+            team_text,
+            self_text,
+            slots_reset,
+            victory_icons_added,
+            used_position_fallback,
+            tie_icon_added,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 15. `process`（Linux `0x3dcbb0` / arm64 + Win COFF 完整 4 段还原）
+// ---------------------------------------------------------------------------
+
+/// `PlayPauseButton` 的目标图标状态（`process` C 段）。档位：**观测**。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayPauseIcon {
+    /// 暂停态（`tick_override_nanos == 1_000_000_000`）⇒ 显示 `play_option.svg`（`TextureLoader+0x250`）。
+    Play,
+    /// 播放态 ⇒ 显示 `pause_option.svg`（`TextureLoader+0x240`）。
+    Pause,
+}
+
+/// `process` A 段：`TimerLabel` 格式化（**逐位**验证 `core::fmt` 模板）。
+///
+/// * `end_of_turn_tick == Some(end)` ⇒ `rem = end.saturating_sub(now_tick)`，
+///   `format!("{:02}:{:02}", rem / 3600, (rem / 60) % 60)`（向下取整，解释了 3m 首刻即显示 `02:59`）；
+/// * `end_of_turn_tick == None` 且 `turn_limit == Some(limit)` ⇒
+///   `format!("{:^5}", limit.saturating_sub(turn_count))`（居中宽 5，空格填充）；
+/// * 两者皆 `None`（无限时且无回合上限）⇒ `"     "`（**5 个 ASCII 空格**，非空串）。
+pub fn format_timer_label(
+    now_tick: u32,
+    end_of_turn_tick: Option<u32>,
+    turn_limit: Option<u32>,
+    turn_count: u32,
+) -> String {
+    if let Some(end) = end_of_turn_tick {
+        let rem = end.saturating_sub(now_tick);
+        let mins = rem / 3600;
+        let secs = (rem / 60) % 60;
+        format!("{:02}:{:02}", mins, secs)
+    } else if let Some(limit) = turn_limit {
+        let rem_turns = limit.saturating_sub(turn_count);
+        format!("{:^5}", rem_turns)
+    } else {
+        TIMER_BLANK_TEXT.to_string()
+    }
+}
+
+/// `process` C 段：由 `GraphwarTickHandler+0x28` 的纳秒覆盖哨兵判断是否处于暂停态。档位：**观测**。
+pub const fn play_pause_is_paused(tick_override_nanos: u32) -> bool {
+    tick_override_nanos == PAUSED_TICK_SENTINEL
+}
+
+/// `process` D 段：`YButton` 的禁用判据（`function_mode ^ 1`）。
+///
+/// * `function_mode == 0`（`NormalFunction`）⇒ `disabled = true`；
+/// * `function_mode == 1`（`DiffEqFunction`）⇒ `disabled = false`（允许输入 `y`）。
+///
+/// 档位：**观测**（驳斥仿制客户端恒定禁用的旧实现）。
+pub const fn y_button_disabled_for_function_mode(function_mode: u8) -> bool {
+    (function_mode & 1) ^ 1 != 0
+}
+
+/// `process` B 段：将 `ColorManager` 的 RGB 三字节转为 Godot `Color` 浮点四元组；
+/// 缺省色为 `(50/255, 50/255, 50/255, 1.0)`。档位：**观测**。
+pub fn rgb_to_entry_color(rgb: Option<[u8; 3]>) -> [f32; 4] {
+    match rgb {
+        Some([r, g, b]) => [
+            f32::from(r) / 255.0,
+            f32::from(g) / 255.0,
+            f32::from(b) / 255.0,
+            1.0,
+        ],
+        None => DEFAULT_ENTRY_COLOR,
+    }
+}
+
+/// `GraphwarPlayScreenControl::process` 所需的完整宿主能力（涵盖 A/B/C/D 四段）。
+pub trait PlayScreenProcessHost {
+    /// `ViewFunctionsLabel` 句柄。
+    type Label: Copy;
+
+    /// `[backend+0x1e0] != 0`：当前是否存在活跃的 `GraphwarGameClient`。
+    fn has_game_client(&self) -> bool;
+
+    // --- Section A: TimerLabel ---
+    /// `GraphwarTickHandler` 当前整数 tick（`+0x40`）。
+    fn now_tick(&self) -> u32;
+    /// `GraphwarTurnManager::get_end_of_turn_tick()`。
+    fn end_of_turn_tick(&self) -> Option<u32>;
+    /// `GraphwarGameStateManager` 回合上限（`+0xc8` 标志 + 数值）。
+    fn turn_limit(&self) -> Option<u32>;
+    /// `GraphwarGameStateManager` 已进行回合数。
+    fn turn_count(&self) -> u32;
+    /// `TimerLabel::set_text`。
+    fn set_timer_text(&mut self, text: &str);
+
+    // --- Section B: ViewFunctionsLabel ---
+    /// `GraphwarGameStateManager` 当前状态字节（`2` = `WaitingForFunctions`）。
+    fn game_state(&self) -> u8;
+    /// `GraphwarModeManager+0x1a`（`0` = `NormalFunction`，`1` = `DiffEqFunction`）。
+    fn function_mode(&self) -> u8;
+    /// `GraphwarTurnManager::get_current_turn_soldiers()`。
+    fn current_turn_soldiers(&self) -> Vec<u32>;
+    /// `GraphwarSoldierManager` 士兵所属玩家 id。
+    fn soldier_owner(&self, soldier_id: u32) -> Option<u32>;
+    /// `GraphwarFunctionManager::get_function_text(soldier_id)`。
+    fn function_text(&self, soldier_id: u32) -> Option<String>;
+    /// `GraphwarNameManager` 玩家名字。
+    fn player_name(&self, player_id: u32) -> Option<String>;
+    /// `GraphwarColorManager` 玩家颜色（RGB 三字节）。
+    fn player_color(&self, player_id: u32) -> Option<[u8; 3]>;
+    /// `FunctionHistoryRecorder` 历史列表（`process` 以**逆序**遍历）。
+    fn function_history(&self) -> &[crate::function_history_recorder::FunctionData];
+
+    /// `ViewFunctionsLabel` 节点句柄。
+    fn view_functions_label(&mut self) -> Self::Label;
+    /// `RichTextLabel::clear`。
+    fn rich_text_clear(&mut self, label: Self::Label);
+    /// `RichTextLabel::push_color`。
+    fn rich_text_push_color(&mut self, label: Self::Label, color: [f32; 4]);
+    /// `Control::get_size`。
+    fn rich_text_get_size(&mut self, label: Self::Label) -> (f32, f32);
+    /// `RichTextLabel::push_font_size`。
+    fn rich_text_push_font_size(&mut self, label: Self::Label, size: i32);
+    /// `RichTextLabel::push_outline_size`。
+    fn rich_text_push_outline_size(&mut self, label: Self::Label, size: i32);
+    /// `RichTextLabel::push_outline_color`。
+    fn rich_text_push_outline_color(&mut self, label: Self::Label, color: [f32; 4]);
+    /// `RichTextLabel::append_text`。
+    fn rich_text_append_text(&mut self, label: Self::Label, text: &str);
+    /// `RichTextLabel::pop`。
+    fn rich_text_pop(&mut self, label: Self::Label);
+
+    // --- Section C: PlayPauseButton ---
+    /// `GraphwarTickHandler+0x28` 覆盖纳秒值（`1_000_000_000` 表示暂停）。
+    fn tick_override_nanos(&self) -> u32;
+    /// 当前 `PlayPauseButton` 上显示的图标态（若相同则不重复调用 `set_button_icon`）。
+    fn current_play_pause_icon(&self) -> Option<PlayPauseIcon>;
+    /// `PlayPauseButton::set_button_icon`。
+    fn set_play_pause_icon(&mut self, icon: PlayPauseIcon);
+
+    // --- Section D: YButton ---
+    /// `YButton::is_disabled()`。
+    fn y_button_is_disabled(&self) -> bool;
+    /// `YButton::set_disabled(disabled)`。
+    fn set_y_button_disabled(&mut self, disabled: bool);
+}
+
+/// 单帧 `GraphwarPlayScreenControl::process` 的执行摘要（诊断/测试观测用）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProcessReport {
+    /// 是否越过了 `[backend+0x1e0] != 0` 闸门。
+    pub ran: bool,
+    /// A 段写入 `TimerLabel` 的文本。
+    pub timer_text: Option<String>,
+    /// B 段是否因脏闸门触发了 `ViewFunctionsLabel` 刷新。
+    pub view_functions_refreshed: bool,
+    /// B 段追加的待开火条目数（`WaitingForFunctions`）。
+    pub pending_entries_appended: usize,
+    /// B 段逆序追加的历史条目数（`FunctionHistoryRecorder`）。
+    pub history_entries_appended: usize,
+    /// C 段是否更新了 `PlayPauseButton` 图标。
+    pub play_pause_icon_updated: Option<PlayPauseIcon>,
+    /// D 段是否更新了 `YButton.disabled`。
+    pub y_button_disabled_updated: Option<bool>,
+}
+
+struct ProcessRichTextAdapter<'a, H: ?Sized>(&'a mut H);
+
+impl<H: PlayScreenProcessHost + ?Sized> DebugLabelSink for ProcessRichTextAdapter<'_, H> {
+    type Label = H::Label;
+
+    fn debug_text_label(&mut self) -> Self::Label {
+        self.0.view_functions_label()
+    }
+
+    fn rich_text_clear(&mut self, label: Self::Label) {
+        self.0.rich_text_clear(label);
+    }
+}
+
+impl<H: PlayScreenProcessHost + ?Sized> RichTextDebugSink for ProcessRichTextAdapter<'_, H> {
+    type Label = H::Label;
+
+    fn debug_text_label(&mut self) -> Self::Label {
+        self.0.view_functions_label()
+    }
+
+    fn push_color(&mut self, label: Self::Label, color: [f32; 4]) {
+        self.0.rich_text_push_color(label, color);
+    }
+
+    fn get_size(&mut self, label: Self::Label) -> (f32, f32) {
+        self.0.rich_text_get_size(label)
+    }
+
+    fn push_font_size(&mut self, label: Self::Label, size: i32) {
+        self.0.rich_text_push_font_size(label, size);
+    }
+
+    fn push_outline_size(&mut self, label: Self::Label, size: i32) {
+        self.0.rich_text_push_outline_size(label, size);
+    }
+
+    fn push_outline_color(&mut self, label: Self::Label, color: [f32; 4]) {
+        self.0.rich_text_push_outline_color(label, color);
+    }
+
+    fn append_text(&mut self, label: Self::Label, text: &str) {
+        self.0.rich_text_append_text(label, text);
+    }
+
+    fn pop(&mut self, label: Self::Label) {
+        self.0.rich_text_pop(label);
+    }
+}
+
+impl GraphwarPlayScreenControl {
+    /// `GraphwarPlayScreenControl::process`（Linux `0x3dcbb0` / arm64 + Win COFF 实证）。
+    ///
+    /// 以 `[backend+0x1e0] != 0` 为总闸门，顺序执行四段同步：
+    /// * **A 段 `TimerLabel`**：`{:02}:{:02}` / `{:^5}` / `"     "`（5 空格）；
+    /// * **B 段 `ViewFunctionsLabel`**：脏闸门（事件脏 / 状态变更 / 开关脏 / `refresh_tick` 到点）→
+    ///   清空标签 → 若 `view_functions == true`，先在 `WaitingForFunctions(2)` 下追加当前回合士兵函数，
+    ///   再在**所有状态**下逆序遍历 `FunctionHistoryRecorder` 追加历史函数；
+    /// * **C 段 `PlayPauseButton`**：依据 `tick_override_nanos == 1_000_000_000` 切换播放/暂停图标；
+    /// * **D 段 `YButton`**：依据 `ModeManager+0x1a` 同步 `set_disabled(function_mode ^ 1)`。
+    ///
+    /// 档位：**观测**（A 段格式串为**逐位**；`refresh_tick` 写点为**未知**）。
+    pub fn process<H>(&mut self, host: &mut H) -> ProcessReport
+    where
+        H: PlayScreenProcessHost + ?Sized,
+    {
+        let mut report = ProcessReport::default();
+        if !host.has_game_client() {
+            return report;
+        }
+        report.ran = true;
+
+        // --- Section A: TimerLabel ---
+        let now_tick = host.now_tick();
+        let timer_text = format_timer_label(
+            now_tick,
+            host.end_of_turn_tick(),
+            host.turn_limit(),
+            host.turn_count(),
+        );
+        host.set_timer_text(&timer_text);
+        report.timer_text = Some(timer_text);
+
+        // --- Section B: ViewFunctionsLabel ---
+        let game_state = host.game_state();
+        let refresh_due = self.refresh_tick.is_some_and(|t| now_tick >= t);
+        let dirty = self.function_event_dirty
+            || game_state != self.last_game_state
+            || self.view_functions_toggle_dirty
+            || refresh_due;
+
+        if dirty {
+            report.view_functions_refreshed = true;
+            self.last_game_state = game_state;
+            self.view_functions_toggle_dirty = false;
+            self.function_event_dirty = false;
+
+            let mut rt = ProcessRichTextAdapter(host);
+            Self::clear_state(&mut rt);
+
+            if self.view_functions {
+                let is_derivative = host.function_mode() == DIFF_EQ_FUNCTION_MODE;
+
+                if game_state == WAITING_FOR_FUNCTIONS_STATE {
+                    let soldiers = host.current_turn_soldiers();
+                    for sid in soldiers {
+                        let Some(owner) = host.soldier_owner(sid) else {
+                            continue;
+                        };
+                        let Some(fn_text) = host.function_text(sid) else {
+                            continue;
+                        };
+                        let Some(name) = host.player_name(owner) else {
+                            continue;
+                        };
+                        let color = rgb_to_entry_color(host.player_color(owner));
+                        let mut rt = ProcessRichTextAdapter(host);
+                        append_function_entry(&mut rt, &name, &fn_text, is_derivative, color);
+                        report.pending_entries_appended += 1;
+                    }
+                }
+
+                // 在所有状态下逆序遍历 FunctionHistoryRecorder。
+                let history_snapshot: Vec<crate::function_history_recorder::FunctionData> =
+                    host.function_history().to_vec();
+                for entry in history_snapshot.iter().rev() {
+                    let Some(name) = host.player_name(entry.player_id) else {
+                        continue;
+                    };
+                    let color = rgb_to_entry_color(host.player_color(entry.player_id));
+                    let mut rt = ProcessRichTextAdapter(host);
+                    append_function_entry(&mut rt, &name, &entry.text, is_derivative, color);
+                    report.history_entries_appended += 1;
+                }
+            }
+        }
+
+        // --- Section C: PlayPauseButton ---
+        let desired_icon = if play_pause_is_paused(host.tick_override_nanos()) {
+            PlayPauseIcon::Play
+        } else {
+            PlayPauseIcon::Pause
+        };
+        if host.current_play_pause_icon() != Some(desired_icon) {
+            host.set_play_pause_icon(desired_icon);
+            report.play_pause_icon_updated = Some(desired_icon);
+        }
+
+        // --- Section D: YButton ---
+        let desired_disabled = y_button_disabled_for_function_mode(host.function_mode());
+        if host.y_button_is_disabled() != desired_disabled {
+            host.set_y_button_disabled(desired_disabled);
+            report.y_button_disabled_updated = Some(desired_disabled);
+        }
+
+        report
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 16. 实时 Godot 宿主接缝（Wave 2B 挂载用，仅 `gdext-bindings` 启用）
+// ---------------------------------------------------------------------------
+
+/// `GraphwarPlayScreenControl` 的实时 Godot 宿主实现（非 `GodotClass`；原版由
+/// `GraphwarRootNode` 以 `Rc<RefCell<GraphwarPlayScreenControl>>` 持有）。
+#[cfg(feature = "gdext-bindings")]
+pub mod godot_host {
+    use godot::classes::{Button, CanvasItem, Control, Label, Node, RichTextLabel, Texture2D};
+    use godot::prelude::*;
+
+    use super::{
+        ButtonIconSink, ButtonSlot, DebugLabelSink, GraphwarPlayScreenControl, IconTable,
+        PlayPauseIcon, RichTextDebugSink, TieIconSink, WidgetSink, ICON_SET_TEXTURE,
+        VIEW_FUNCTIONS_LABEL_Z_INDEX,
+    };
+
+    /// 在子树内按节点名深度优先查找（与原版 `GraphwarNodes::get_node_by_name_rec` 同语义）。
+    pub fn find_node_rec(root: &Gd<Node>, name: &str) -> Option<Gd<Node>> {
+        if root.get_name().to_string() == name {
+            return Some(root.clone());
+        }
+        let count = root.get_child_count();
+        for i in 0..count {
+            if let Some(child) = root.get_child(i) {
+                if let Some(found) = find_node_rec(&child, name) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    /// 供按钮图标刷新使用的贴图组（由 `GraphwarTextureLoader` 提供）。
+    #[derive(Clone, Default)]
+    pub struct PlayScreenButtonTextures {
+        /// `(hide_names, view_names)` 对应 `show_names = false / true`。
+        pub names: (Option<Gd<Texture2D>>, Option<Gd<Texture2D>>),
+        /// `(view_recent_functions, view_all_functions)` 对应 `view_functions = false / true`。
+        pub view_functions: (Option<Gd<Texture2D>>, Option<Gd<Texture2D>>),
+        /// `(pause_option, play_option)` 对应 `paused = false / true`。
+        pub play_pause: (Option<Gd<Texture2D>>, Option<Gd<Texture2D>>),
+        /// 平局图标 `res://empty_set.svg`。
+        pub empty_set: Option<Gd<Texture2D>>,
+    }
+
+    /// 绑定到 `play_screen.tscn`（及可选 `endgame_pop_up.tscn`）真实节点的宿主。
+    pub struct GodotPlayScreenHost {
+        /// 核心状态机（144 B 控制器语义）。
+        pub core: GraphwarPlayScreenControl,
+        /// `PlayScreen` 根节点。
+        pub play_screen: Gd<Control>,
+        /// 可选 `EndGamePopUp` 根节点（平局/胜负弹窗节点查找起点）。
+        pub end_game_pop_up: Option<Gd<Control>>,
+        /// `TimerLabel`（`+0x28`）。
+        pub timer_label: Gd<Label>,
+        /// `ViewFunctionsLabel`（`+0x38`，`z_index = 10`）。
+        pub view_functions_label: Gd<RichTextLabel>,
+        /// `ViewFunctionButton`（`+0x48`）。
+        pub view_function_button: Gd<Button>,
+        /// `ShowNames`（`+0x58`）。
+        pub show_names_button: Gd<Button>,
+        /// `PlayPauseButton`（`+0x68`）。
+        pub play_pause_button: Gd<Button>,
+        /// `YButton`（`+0x78`）。
+        pub y_button: Gd<Button>,
+        /// 按钮与平局贴图句柄。
+        pub textures: PlayScreenButtonTextures,
+    }
+
+    impl GodotPlayScreenHost {
+        /// 从已挂载的 `PlayScreen` 节点树构造宿主，并设置 `ViewFunctionsLabel.z_index = 10`。
+        pub fn bind_from_play_screen(
+            play_screen: Gd<Control>,
+            end_game_pop_up: Option<Gd<Control>>,
+            textures: PlayScreenButtonTextures,
+        ) -> Option<Self> {
+            let root: Gd<Node> = play_screen.clone().upcast();
+            let timer_label = find_node_rec(&root, "TimerLabel")?.try_cast::<Label>().ok()?;
+            let mut view_functions_label = find_node_rec(&root, "ViewFunctionsLabel")?
+                .try_cast::<RichTextLabel>()
+                .ok()?;
+            view_functions_label.set_z_index(VIEW_FUNCTIONS_LABEL_Z_INDEX);
+            let view_function_button = find_node_rec(&root, "ViewFunctionButton")?
+                .try_cast::<Button>()
+                .ok()?;
+            let show_names_button = find_node_rec(&root, "ShowNames")?
+                .try_cast::<Button>()
+                .ok()?;
+            let play_pause_button = find_node_rec(&root, "PlayPauseButton")?
+                .try_cast::<Button>()
+                .ok()?;
+            let y_button = find_node_rec(&root, "YButton")?.try_cast::<Button>().ok()?;
+            Some(Self {
+                core: GraphwarPlayScreenControl::new(),
+                play_screen,
+                end_game_pop_up,
+                timer_label,
+                view_functions_label,
+                view_function_button,
+                show_names_button,
+                play_pause_button,
+                y_button,
+                textures,
+            })
+        }
+
+        /// 切换 5 个回放/对局布局节点可见性（直接调用 `CanvasItem::set_visible`）。
+        pub fn set_replay_buttons(&mut self, replay: bool) -> usize {
+            let mut sink = LiveWidgetSink {
+                root: self.play_screen.clone().upcast(),
+                nodes: Vec::new(),
+            };
+            if replay {
+                GraphwarPlayScreenControl::enable_replay_buttons(&mut sink)
+            } else {
+                GraphwarPlayScreenControl::disable_replay_buttons(&mut sink)
+            }
+        }
+
+        /// 清空 `ViewFunctionsLabel`。
+        pub fn clear_view_functions_label(&mut self) {
+            let mut sink = LiveRichTextSink {
+                label: self.view_functions_label.clone(),
+            };
+            GraphwarPlayScreenControl::clear_state(&mut sink);
+        }
+
+        /// 切换名字显示并同步 `ShowNames` 图标。
+        pub fn toggle_names(&mut self) -> bool {
+            let mut sink = LiveButtonIconSink {
+                show_names_button: self.show_names_button.clone(),
+                view_function_button: self.view_function_button.clone(),
+                textures: self.textures.clone(),
+                cache: Vec::new(),
+            };
+            self.core.toggle_names(&mut sink)
+        }
+
+        /// 切换函数历史面板（二态 `bool`）并同步 `ViewFunctionButton` 图标与脏标记。
+        pub fn toggle_view_functions(&mut self) -> bool {
+            let mut sink = LiveButtonIconSink {
+                show_names_button: self.show_names_button.clone(),
+                view_function_button: self.view_function_button.clone(),
+                textures: self.textures.clone(),
+                cache: Vec::new(),
+            };
+            self.core.toggle_view_functions(&mut sink)
+        }
+
+        /// 在 `EndGamePopUp` 上执行 `add_tie_icon`。
+        pub fn add_tie_icon(&mut self) -> bool {
+            let Some(popup) = self.end_game_pop_up.as_ref() else {
+                return false;
+            };
+            let mut sink = LiveTieIconSink {
+                root: popup.clone().upcast(),
+                container: None,
+                empty_set: self.textures.empty_set.clone(),
+                nodes: Vec::new(),
+            };
+            self.core.add_tie_icon(&mut sink)
+        }
+
+        /// 写入 `TimerLabel`。
+        pub fn set_timer_text(&mut self, text: &str) {
+            self.timer_label.set_text(text);
+        }
+
+        /// 同步 `PlayPauseButton` 图标（与当前图标一致时跳过）。
+        pub fn sync_play_pause_icon(&mut self, icon: PlayPauseIcon) {
+            let target = match icon {
+                PlayPauseIcon::Pause => self.textures.play_pause.0.as_ref(),
+                PlayPauseIcon::Play => self.textures.play_pause.1.as_ref(),
+            };
+            if let Some(tex) = target {
+                let same = self
+                    .play_pause_button
+                    .get_button_icon()
+                    .is_some_and(|cur| cur.instance_id() == tex.instance_id());
+                if !same {
+                    self.play_pause_button.set_button_icon(tex);
+                }
+            }
+        }
+
+        /// 同步 `YButton.disabled`。
+        pub fn sync_y_button_disabled(&mut self, disabled: bool) {
+            if self.y_button.is_disabled() != disabled {
+                self.y_button.set_disabled(disabled);
+            }
+        }
+    }
+
+    struct LiveWidgetSink {
+        root: Gd<Node>,
+        nodes: Vec<Gd<CanvasItem>>,
+    }
+
+    impl WidgetSink for LiveWidgetSink {
+        type Node = usize;
+
+        fn get_node(&mut self, name: &str) -> Option<usize> {
+            let node = find_node_rec(&self.root, name)?.try_cast::<CanvasItem>().ok()?;
+            let idx = self.nodes.len();
+            self.nodes.push(node);
+            Some(idx)
+        }
+
+        fn upcast_ref(&mut self, node: usize) -> usize {
+            node
+        }
+
+        fn set_flag(&mut self, node: usize, value: bool) {
+            if let Some(ci) = self.nodes.get_mut(node) {
+                ci.set_visible(value);
+            }
+        }
+    }
+
+    struct LiveRichTextSink {
+        label: Gd<RichTextLabel>,
+    }
+
+    impl DebugLabelSink for LiveRichTextSink {
+        type Label = ();
+
+        fn debug_text_label(&mut self) -> () {}
+
+        fn rich_text_clear(&mut self, _label: ()) {
+            self.label.clear();
+        }
+    }
+
+    impl RichTextDebugSink for LiveRichTextSink {
+        type Label = ();
+
+        fn debug_text_label(&mut self) -> () {}
+
+        fn push_color(&mut self, _label: (), color: [f32; 4]) {
+            self.label
+                .push_color(Color::from_rgba(color[0], color[1], color[2], color[3]));
+        }
+
+        fn get_size(&mut self, _label: ()) -> (f32, f32) {
+            let sz = self.label.get_size();
+            (sz.x, sz.y)
+        }
+
+        fn push_font_size(&mut self, _label: (), size: i32) {
+            self.label.push_font_size(size);
+        }
+
+        fn push_outline_size(&mut self, _label: (), size: i32) {
+            self.label.push_outline_size(size);
+        }
+
+        fn push_outline_color(&mut self, _label: (), color: [f32; 4]) {
+            self.label
+                .push_outline_color(Color::from_rgba(color[0], color[1], color[2], color[3]));
+        }
+
+        fn append_text(&mut self, _label: (), text: &str) {
+            self.label.append_text(text);
+        }
+
+        fn pop(&mut self, _label: ()) {
+            self.label.pop();
+        }
+    }
+
+    struct LiveButtonIconSink {
+        show_names_button: Gd<Button>,
+        view_function_button: Gd<Button>,
+        textures: PlayScreenButtonTextures,
+        cache: Vec<Gd<Texture2D>>,
+    }
+
+    impl ButtonIconSink for LiveButtonIconSink {
+        type Texture = usize;
+
+        fn icon_table_is_empty(&self, table: IconTable) -> bool {
+            match table {
+                IconTable::Names => self.textures.names.0.is_none() && self.textures.names.1.is_none(),
+                IconTable::ViewFunction => {
+                    self.textures.view_functions.0.is_none()
+                        && self.textures.view_functions.1.is_none()
+                }
+            }
+        }
+
+        fn icon_for_index(&mut self, table: IconTable, index: u8) -> Option<usize> {
+            let tex = match (table, index != 0) {
+                (IconTable::Names, false) => self.textures.names.0.clone(),
+                (IconTable::Names, true) => self.textures.names.1.clone(),
+                (IconTable::ViewFunction, false) => self.textures.view_functions.0.clone(),
+                (IconTable::ViewFunction, true) => self.textures.view_functions.1.clone(),
+            }?;
+            let idx = self.cache.len();
+            self.cache.push(tex);
+            Some(idx)
+        }
+
+        fn set_button_icon(&mut self, button: ButtonSlot, icon: usize) {
+            if let Some(tex) = self.cache.get(icon) {
+                match button {
+                    ButtonSlot::Names => self.show_names_button.set_button_icon(tex),
+                    ButtonSlot::ViewFunction => self.view_function_button.set_button_icon(tex),
+                }
+            }
+        }
+    }
+
+    struct LiveTieIconSink {
+        root: Gd<Node>,
+        container: Option<Gd<Node>>,
+        empty_set: Option<Gd<Texture2D>>,
+        nodes: Vec<Gd<Node>>,
+    }
+
+    impl TieIconSink for LiveTieIconSink {
+        type Node = usize;
+        type Texture = ();
+
+        fn get_node_by_name_rec(&mut self, name: &str) -> Option<usize> {
+            let search_root = if name == super::TIE_SLOT_CONTAINER {
+                &self.root
+            } else {
+                self.container.as_ref().unwrap_or(&self.root)
+            };
+            let node = find_node_rec(search_root, name)?;
+            if name == super::TIE_SLOT_CONTAINER {
+                self.container = Some(node.clone());
+            }
+            let idx = self.nodes.len();
+            self.nodes.push(node);
+            Some(idx)
+        }
+
+        fn set_visible(&mut self, node: usize, visible: bool) {
+            if let Some(n) = self.nodes.get(node) {
+                if let Ok(mut ci) = n.clone().try_cast::<CanvasItem>() {
+                    ci.set_visible(visible);
+                }
+            }
+        }
+
+        fn empty_set_texture(&mut self) -> Option<()> {
+            self.empty_set.as_ref().map(|_| ())
+        }
+
+        fn call_set_texture(&mut self, node: usize, _texture: ()) {
+            if let (Some(n), Some(tex)) = (self.nodes.get_mut(node), self.empty_set.as_ref()) {
+                n.call(ICON_SET_TEXTURE, &[tex.to_variant()]);
+            }
+        }
+    }
+
+    /// 将真实 `EndGamePopUp` 节点树适配为 [`super::EndGamePopUpHost`]，供 Wave 2B 直接调用
+    /// `core.update_end_game_pop_up(&mut host)`，零逻辑重复。
+    pub struct GodotEndGamePopUpHost<F> {
+        root: Gd<Node>,
+        nodes: Vec<Gd<Node>>,
+        textures: Vec<Gd<Texture2D>>,
+        empty_set: Option<Gd<Texture2D>>,
+        overview: super::TeamOverview,
+        winner_byte: u8,
+        players: Vec<u32>,
+        positions: Vec<u32>,
+        teams: std::collections::HashMap<u32, u8>,
+        lookup_texture: F,
+    }
+
+    impl<F> GodotEndGamePopUpHost<F>
+    where
+        F: FnMut(super::VictoryTextureKind, u32) -> Option<Gd<Texture2D>>,
+    {
+        #[allow(clippy::too_many_arguments)]
+        pub fn new(
+            end_game_pop_up: Gd<Control>,
+            empty_set: Option<Gd<Texture2D>>,
+            overview: super::TeamOverview,
+            winner_byte: u8,
+            players: Vec<u32>,
+            positions: Vec<u32>,
+            teams: std::collections::HashMap<u32, u8>,
+            lookup_texture: F,
+        ) -> Self {
+            Self {
+                root: end_game_pop_up.upcast(),
+                nodes: Vec::new(),
+                textures: Vec::new(),
+                empty_set,
+                overview,
+                winner_byte,
+                players,
+                positions,
+                teams,
+                lookup_texture,
+            }
+        }
+    }
+
+    impl<F> super::EndGamePopUpHost for GodotEndGamePopUpHost<F>
+    where
+        F: FnMut(super::VictoryTextureKind, u32) -> Option<Gd<Texture2D>>,
+    {
+        type Node = usize;
+        type Texture = usize;
+
+        fn get_node_by_name_rec(&mut self, name: &str) -> Option<usize> {
+            let node = find_node_rec(&self.root, name)?;
+            let idx = self.nodes.len();
+            self.nodes.push(node);
+            Some(idx)
+        }
+
+        fn get_child_icon(&mut self, container: usize, name: &str) -> Option<usize> {
+            let parent = self.nodes.get(container)?;
+            let node = find_node_rec(parent, name)?;
+            let idx = self.nodes.len();
+            self.nodes.push(node);
+            Some(idx)
+        }
+
+        fn set_label_text(&mut self, label: usize, text: &str) {
+            if let Some(n) = self.nodes.get(label) {
+                if let Ok(mut lbl) = n.clone().try_cast::<Label>() {
+                    lbl.set_text(text);
+                }
+            }
+        }
+
+        fn set_visible(&mut self, node: usize, visible: bool) {
+            if let Some(n) = self.nodes.get(node) {
+                if let Ok(mut ci) = n.clone().try_cast::<CanvasItem>() {
+                    ci.set_visible(visible);
+                }
+            }
+        }
+
+        fn clear_texture(&mut self, node: usize) {
+            if let Some(n) = self.nodes.get_mut(node) {
+                n.call(ICON_SET_TEXTURE, &[Variant::nil()]);
+            }
+        }
+
+        fn call_set_texture(&mut self, node: usize, texture: usize) {
+            if let (Some(n), Some(tex)) = (self.nodes.get_mut(node), self.textures.get(texture)) {
+                n.call(ICON_SET_TEXTURE, &[tex.to_variant()]);
+            }
+        }
+
+        fn has_cached_texture(&self, _kind: super::VictoryTextureKind, _entity_id: u32) -> bool {
+            true
+        }
+
+        fn get_texture(
+            &mut self,
+            kind: super::VictoryTextureKind,
+            entity_id: u32,
+        ) -> Option<usize> {
+            let tex = (self.lookup_texture)(kind, entity_id)?;
+            let idx = self.textures.len();
+            self.textures.push(tex);
+            Some(idx)
+        }
+
+        fn empty_set_texture(&mut self) -> Option<usize> {
+            let tex = self.empty_set.clone()?;
+            let idx = self.textures.len();
+            self.textures.push(tex);
+            Some(idx)
+        }
+
+        fn team_overview(&self) -> super::TeamOverview {
+            self.overview
+        }
+
+        fn winner_byte(&self) -> u8 {
+            self.winner_byte
+        }
+
+        fn player_ids(&self) -> Vec<u32> {
+            self.players.clone()
+        }
+
+        fn all_position_entity_ids(&self) -> Vec<u32> {
+            self.positions.clone()
+        }
+
+        fn team_of(&self, entity_id: u32) -> Option<u8> {
+            self.teams.get(&entity_id).copied()
+        }
     }
 }
