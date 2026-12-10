@@ -1,0 +1,1135 @@
+//! `GraphwarSetupControl` Wave 2 Core 外部真值验收测试。
+//!
+//! 每条断言均对齐 Linux `libgraphwarrust.so`、Windows 2.0.60 DLL（COFF 符号表）与
+//! Android arm64 2.0.60 `.so`（`.symtab`）交叉验证后的指令级真值（`逐位`/`观测`）。
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::rc::Rc;
+
+use gw2_rebuild::events::Event;
+use gw2_rebuild::graphwar_game_client::{EventPayload, EventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_level_manager::{AxisMode, FunctionMode, TurnMode};
+use gw2_rebuild::graphwar_setup_control::{
+    add_soldier_request_event, axis_mode_change_request_event, change_team_request_event_a,
+    chat_font_size_for_width, function_mode_change_request_event, is_leader_local_from_players,
+    lock_change_request_event, lock_option_icon_path, make_chat_message_event_callback,
+    make_chat_toggle_callback, make_entry_button_callback, make_game_state_event_callback,
+    make_lock_button_callback, make_mode_button_callback, remove_player_request_event,
+    remove_soldier_request_event, resolve_rank_icon, soldier_slot_visibility,
+    time_mode_change_request_event, turn_mode_change_request_event, ChatButtonSlot, ChatIconState,
+    EntryButtonKind, LockChangeClient, PlayerGraphicsNames, SetupBoundNodes, SetupButtonCallback,
+    SetupButtonTarget, SetupControlCore, SetupControlHost, SetupEventPayload, SetupModeButton,
+    SetupOptions, SetupQueuedEvent, SetupSignalSource, Team, TimeMode, CHAT_BODY_COLOR,
+    CHAT_FALLBACK_SENDER_RGB, CHAT_ICON_PATHS, CHAT_OUTLINE_COLOR, CHAT_OUTLINE_SIZE,
+    DEFERRED_FORCE_TITLE_UPDATE, EMPTY_RANK_FALLBACK_ICON_PATH, GAME_STATE_INFO_EVENT_NAME,
+    CHAT_MESSAGE_EVENT_NAME, LOCAL_IP_CONFIG_PATH, LOCK_ICON_PATH, READY_SIGNAL_WIRINGS,
+    TEAM1_ENTRY_SCENE_PATH, TEAM2_ENTRY_SCENE_PATH, UNLOCK_ICON_PATH,
+};
+
+// ---------------------------------------------------------------------------
+// 通用测试桩
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct RecordingEventQueue(Vec<QueuedEvent>);
+
+impl EventQueue for RecordingEventQueue {
+    fn push(&mut self, ev: QueuedEvent) {
+        self.0.push(ev);
+    }
+}
+
+#[derive(Default)]
+struct RecordingLockClient {
+    calls: usize,
+}
+
+impl LockChangeClient for RecordingLockClient {
+    fn inner_unit(&mut self) -> Option<()> {
+        Some(())
+    }
+
+    fn request_lock_change(&mut self, _inner: ()) {
+        self.calls += 1;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum ChatOp {
+    Clear,
+    PushFontSize(i32),
+    PushOutlineSize(i32),
+    PushOutlineColor([f32; 4]),
+    PushColor([f32; 4]),
+    AppendText(String),
+    Pop,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SlotWrite {
+    team: Team,
+    player_id: u32,
+    slot_index: usize,
+    visible: bool,
+    skin_tex: Option<String>,
+    face_tex: Option<String>,
+    hat_tex: Option<String>,
+}
+
+struct FakeSetupHost {
+    bound_nodes: SetupBoundNodes,
+    has_game_client: bool,
+    has_local_server: bool,
+    visible_in_tree: bool,
+    control_size_x: f32,
+    players: Vec<(u32, u32)>,
+    local_player_ids: Vec<u32>,
+    teams: HashMap<u32, Team>,
+    soldier_counts: HashMap<u32, usize>,
+    names: HashMap<u32, String>,
+    ranks: HashMap<u32, u32>,
+    rank_textures: HashMap<u32, String>,
+    graphics: HashMap<u32, PlayerGraphicsNames>,
+    skin_textures: HashMap<String, String>,
+    face_textures: HashMap<String, String>,
+    hat_textures: HashMap<String, String>,
+    colors: HashMap<u32, [u8; 3]>,
+    modes: SetupOptions,
+    game_name: String,
+    locked: bool,
+    connection_addr: Option<SocketAddr>,
+    has_game_ip_label: bool,
+    chat_pop_up_visible: bool,
+    local_ip_config: Option<String>,
+    local_ip_probe_result: Result<IpAddr, String>,
+
+    // 记录轨迹
+    signals: Vec<(SetupSignalSource, String, String)>,
+    setup_button_targets: Vec<SetupButtonTarget>,
+    subscribed_events: Vec<&'static str>,
+    deferred_calls: Vec<String>,
+    backend_game_names: Vec<String>,
+    game_name_requests: Vec<String>,
+    sent_chat_messages: Vec<String>,
+    chat_line_clears: usize,
+    instantiated_entries: Vec<(Team, String, u32)>,
+    freed_entries: Vec<(Team, u32)>,
+    bound_entry_buttons: Vec<(Team, u32, EntryButtonKind)>,
+    slot_writes: Vec<SlotWrite>,
+    name_writes: Vec<(Team, u32, String)>,
+    rank_writes: Vec<(Team, u32, String)>,
+    player_list_disabled_writes: Vec<bool>,
+    mode_icon_writes: Vec<(SetupModeButton, String)>,
+    room_name_editable_writes: Vec<bool>,
+    room_name_text_writes: Vec<String>,
+    lock_icon_writes: Vec<String>,
+    chat_icon_writes: Vec<(ChatButtonSlot, String)>,
+    play_chat_disabled_writes: Vec<bool>,
+    chat_pop_up_visibility_writes: Vec<bool>,
+    chat_ops: Vec<ChatOp>,
+    game_ip_writes: Vec<String>,
+    ip_canary_log: Vec<String>,
+    action_order: Vec<String>,
+}
+
+impl Default for FakeSetupHost {
+    fn default() -> Self {
+        Self {
+            bound_nodes: SetupBoundNodes::all(),
+            has_game_client: true,
+            has_local_server: true,
+            visible_in_tree: true,
+            control_size_x: 1280.0,
+            players: Vec::new(),
+            local_player_ids: Vec::new(),
+            teams: HashMap::new(),
+            soldier_counts: HashMap::new(),
+            names: HashMap::new(),
+            ranks: HashMap::new(),
+            rank_textures: HashMap::new(),
+            graphics: HashMap::new(),
+            skin_textures: HashMap::new(),
+            face_textures: HashMap::new(),
+            hat_textures: HashMap::new(),
+            colors: HashMap::new(),
+            modes: SetupOptions::room_default(),
+            game_name: "Graphwar Room".to_owned(),
+            locked: false,
+            connection_addr: Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 41234)),
+            has_game_ip_label: true,
+            chat_pop_up_visible: false,
+            local_ip_config: None,
+            local_ip_probe_result: Ok(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42))),
+            signals: Vec::new(),
+            setup_button_targets: Vec::new(),
+            subscribed_events: Vec::new(),
+            deferred_calls: Vec::new(),
+            backend_game_names: Vec::new(),
+            game_name_requests: Vec::new(),
+            sent_chat_messages: Vec::new(),
+            chat_line_clears: 0,
+            instantiated_entries: Vec::new(),
+            freed_entries: Vec::new(),
+            bound_entry_buttons: Vec::new(),
+            slot_writes: Vec::new(),
+            name_writes: Vec::new(),
+            rank_writes: Vec::new(),
+            player_list_disabled_writes: Vec::new(),
+            mode_icon_writes: Vec::new(),
+            room_name_editable_writes: Vec::new(),
+            room_name_text_writes: Vec::new(),
+            lock_icon_writes: Vec::new(),
+            chat_icon_writes: Vec::new(),
+            play_chat_disabled_writes: Vec::new(),
+            chat_pop_up_visibility_writes: Vec::new(),
+            chat_ops: Vec::new(),
+            game_ip_writes: Vec::new(),
+            ip_canary_log: Vec::new(),
+            action_order: Vec::new(),
+        }
+    }
+}
+
+impl SetupControlHost for FakeSetupHost {
+    fn bind_setup_nodes(&mut self) -> SetupBoundNodes {
+        self.bound_nodes
+    }
+    fn connect_signal(&mut self, source: SetupSignalSource, signal_name: &str, handler_name: &str) {
+        self.signals
+            .push((source, signal_name.to_owned(), handler_name.to_owned()));
+    }
+    fn bind_setup_button_target(&mut self, target: SetupButtonTarget) {
+        self.setup_button_targets.push(target);
+    }
+    fn subscribe_backend_event(&mut self, event_name: &'static str) {
+        self.subscribed_events.push(event_name);
+    }
+    fn call_deferred(&mut self, method_name: &str) {
+        self.deferred_calls.push(method_name.to_owned());
+    }
+    fn set_backend_game_name(&mut self, name: &str) {
+        self.backend_game_names.push(name.to_owned());
+    }
+    fn request_game_name_change(&mut self, name: &str) {
+        self.game_name_requests.push(name.to_owned());
+    }
+    fn send_chat_message(&mut self, message: &str) {
+        self.sent_chat_messages.push(message.to_owned());
+    }
+    fn clear_chat_line_edit(&mut self) {
+        self.chat_line_clears += 1;
+    }
+    fn has_game_client(&self) -> bool {
+        self.has_game_client
+    }
+    fn has_local_server(&self) -> bool {
+        self.has_local_server
+    }
+    fn is_visible_in_tree(&self) -> bool {
+        self.visible_in_tree
+    }
+    fn control_size_x(&self) -> f32 {
+        self.control_size_x
+    }
+    fn all_players(&self) -> Vec<(u32, u32)> {
+        self.players.clone()
+    }
+    fn local_player_ids(&self) -> Vec<u32> {
+        self.local_player_ids.clone()
+    }
+    fn player_team(&self, player_id: u32) -> Option<Team> {
+        self.teams.get(&player_id).copied()
+    }
+    fn player_soldier_count(&self, player_id: u32) -> usize {
+        self.soldier_counts.get(&player_id).copied().unwrap_or(0)
+    }
+    fn player_name(&self, player_id: u32) -> Option<String> {
+        self.names.get(&player_id).cloned()
+    }
+    fn player_rank(&self, player_id: u32) -> Option<u32> {
+        self.ranks.get(&player_id).copied()
+    }
+    fn rank_texture_path(&self, rank: u32) -> Option<String> {
+        self.rank_textures.get(&rank).cloned()
+    }
+    fn player_graphics(&self, player_id: u32) -> PlayerGraphicsNames {
+        self.graphics.get(&player_id).cloned().unwrap_or_default()
+    }
+    fn skin_texture_path(&self, name: &str) -> Option<String> {
+        self.skin_textures.get(name).cloned()
+    }
+    fn face_texture_path(&self, name: &str) -> Option<String> {
+        self.face_textures.get(name).cloned()
+    }
+    fn hat_texture_path(&self, name: &str) -> Option<String> {
+        self.hat_textures.get(name).cloned()
+    }
+    fn player_color_rgb(&self, player_id: u32) -> Option<[u8; 3]> {
+        self.colors.get(&player_id).copied()
+    }
+    fn current_modes(&self) -> SetupOptions {
+        self.modes
+    }
+    fn game_name(&self) -> String {
+        self.game_name.clone()
+    }
+    fn is_game_locked(&self) -> bool {
+        self.locked
+    }
+    fn connection_socket_addr(&self) -> Option<SocketAddr> {
+        self.connection_addr
+    }
+    fn instantiate_entry(&mut self, team: Team, scene_path: &str, player_id: u32) {
+        self.instantiated_entries
+            .push((team, scene_path.to_owned(), player_id));
+    }
+    fn queue_free_entry(&mut self, team: Team, player_id: u32) {
+        self.freed_entries.push((team, player_id));
+    }
+    fn entry_soldier_slot_count(&self, _team: Team, _player_id: u32) -> usize {
+        5
+    }
+    fn bind_entry_button(&mut self, team: Team, player_id: u32, kind: EntryButtonKind) {
+        self.bound_entry_buttons.push((team, player_id, kind));
+    }
+    fn set_entry_soldier_slot(
+        &mut self,
+        team: Team,
+        player_id: u32,
+        slot_index: usize,
+        visible: bool,
+        skin_tex: Option<&str>,
+        face_tex: Option<&str>,
+        hat_tex: Option<&str>,
+    ) {
+        self.slot_writes.push(SlotWrite {
+            team,
+            player_id,
+            slot_index,
+            visible,
+            skin_tex: skin_tex.map(str::to_owned),
+            face_tex: face_tex.map(str::to_owned),
+            hat_tex: hat_tex.map(str::to_owned),
+        });
+    }
+    fn set_entry_player_name(&mut self, team: Team, player_id: u32, name: &str) {
+        self.name_writes.push((team, player_id, name.to_owned()));
+    }
+    fn set_entry_rank_texture(&mut self, team: Team, player_id: u32, texture_path: &str) {
+        self.rank_writes
+            .push((team, player_id, texture_path.to_owned()));
+    }
+    fn set_player_list_buttons_disabled(&mut self, disabled: bool) {
+        self.player_list_disabled_writes.push(disabled);
+    }
+    fn set_mode_button_icon(&mut self, button: SetupModeButton, icon_path: &str) {
+        self.mode_icon_writes.push((button, icon_path.to_owned()));
+    }
+    fn set_room_name_editable(&mut self, editable: bool) {
+        self.room_name_editable_writes.push(editable);
+    }
+    fn set_room_name_text(&mut self, text: &str) {
+        self.room_name_text_writes.push(text.to_owned());
+    }
+    fn set_lock_button_icon(&mut self, icon_path: &str) {
+        self.lock_icon_writes.push(icon_path.to_owned());
+    }
+    fn set_chat_button_icon(&mut self, slot: ChatButtonSlot, icon_path: &str) {
+        self.chat_icon_writes.push((slot, icon_path.to_owned()));
+        self.action_order
+            .push(format!("chat_icon:{:?}:{}", slot, icon_path));
+    }
+    fn set_play_chat_button_disabled(&mut self, disabled: bool) {
+        self.play_chat_disabled_writes.push(disabled);
+    }
+    fn is_chat_pop_up_visible(&self) -> bool {
+        self.chat_pop_up_visible
+    }
+    fn set_chat_pop_up_visible(&mut self, visible: bool) {
+        self.chat_pop_up_visible = visible;
+        self.chat_pop_up_visibility_writes.push(visible);
+        self.action_order.push(format!("popup_visible:{visible}"));
+    }
+    fn chat_box_clear(&mut self) {
+        self.chat_ops.push(ChatOp::Clear);
+        self.action_order.push("chat_box_clear".to_owned());
+    }
+    fn chat_box_push_font_size(&mut self, size: i32) {
+        self.chat_ops.push(ChatOp::PushFontSize(size));
+    }
+    fn chat_box_push_outline_size(&mut self, size: i32) {
+        self.chat_ops.push(ChatOp::PushOutlineSize(size));
+    }
+    fn chat_box_push_outline_color(&mut self, rgba: [f32; 4]) {
+        self.chat_ops.push(ChatOp::PushOutlineColor(rgba));
+    }
+    fn chat_box_push_color(&mut self, rgba: [f32; 4]) {
+        self.chat_ops.push(ChatOp::PushColor(rgba));
+    }
+    fn chat_box_append_text(&mut self, text: &str) {
+        self.chat_ops.push(ChatOp::AppendText(text.to_owned()));
+    }
+    fn chat_box_pop(&mut self) {
+        self.chat_ops.push(ChatOp::Pop);
+    }
+    fn has_game_ip_label(&self) -> bool {
+        self.has_game_ip_label
+    }
+    fn set_game_ip_label_text(&mut self, text: &str) {
+        self.game_ip_writes.push(text.to_owned());
+        self.ip_canary_log.push(format!("set_ip:{text}"));
+    }
+    fn read_local_ip_config(&self, path: &str) -> Option<String> {
+        assert_eq!(path, LOCAL_IP_CONFIG_PATH);
+        self.local_ip_config.clone()
+    }
+    fn write_local_ip_config(&mut self, path: &str, contents: &str) {
+        assert_eq!(path, LOCAL_IP_CONFIG_PATH);
+        self.local_ip_config = Some(contents.to_owned());
+        self.ip_canary_log.push(format!("write:{contents}"));
+    }
+    fn probe_local_ip(&self) -> Result<IpAddr, String> {
+        self.local_ip_probe_result.clone()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. 4 个玩家行按钮原生 +0x40 闭包（tag 11 / 12 / 16 / 17 与双层 RefCell 守卫）
+// ---------------------------------------------------------------------------
+
+#[test]
+fn all_four_entry_button_closures_match_oracle_tags_payloads_and_refcell_guards() {
+    let cases = [
+        (EntryButtonKind::ChangeTeam, "ChangeTeamButton", Event::ChangeTeamRequest, 0x8000_0000_0000_000b_u64),
+        (EntryButtonKind::RemovePlayer, "RemovePlayerButton", Event::RemovePlayerRequest, 0x8000_0000_0000_000c_u64),
+        (EntryButtonKind::AddSoldier, "AddSoldierButton", Event::AddSoldierRequest, 0x8000_0000_0000_0010_u64),
+        (EntryButtonKind::RemoveSoldier, "RemoveSoldierButton", Event::RemoveSoldierRequest, 0x8000_0000_0000_0011_u64),
+    ];
+
+    assert_eq!(EntryButtonKind::ALL.len(), 4);
+    for (idx, &(kind, node_name, expected_event, expected_tag_word)) in cases.iter().enumerate() {
+        assert_eq!(EntryButtonKind::ALL[idx], kind);
+        assert_eq!(kind.node_name(), node_name);
+        assert_eq!(kind.event(), expected_event);
+
+        // 对拍 entry_change_team_truth.tsv 的全部 18 组双层 RefCell 借用场景
+        for line in include_str!("../fixtures/entry_change_team_truth.tsv").lines() {
+            if line.starts_with('#') || line.starts_with("present") {
+                continue;
+            }
+            let c: Vec<_> = line.split('\t').collect();
+            let present = c[0] == "1";
+            let outer: i32 = c[1].parse().unwrap();
+            let inner: i32 = c[2].parse().unwrap();
+            let player_id: i32 = c[3].parse().unwrap();
+
+            let queue = Rc::new(RefCell::new(RecordingEventQueue::default()));
+            let state = Rc::new(RefCell::new(present.then(|| queue.clone())));
+            let mut callbacks: Vec<SetupButtonCallback> =
+                vec![make_entry_button_callback(kind, state.clone(), player_id)];
+
+            let outer_r = (outer > 0).then(|| state.borrow());
+            let outer_w = (outer < 0).then(|| state.borrow_mut());
+            let inner_r = (inner > 0).then(|| queue.borrow());
+            let inner_w = (inner < 0).then(|| queue.borrow_mut());
+
+            let res = catch_unwind(AssertUnwindSafe(|| {
+                callbacks[0]("");
+            }));
+            assert_eq!(res.is_err(), c[4] == "panic", "{kind:?} / {line}");
+            drop((outer_r, outer_w, inner_r, inner_w));
+
+            let q = queue.borrow();
+            assert_eq!(q.0.len(), usize::from(c[5] != "-"), "{kind:?} / {line}");
+            if let Some(ev) = q.0.first() {
+                assert_eq!(ev.event, expected_event);
+                assert_eq!(ev.tag_word(), expected_tag_word);
+                assert_eq!(ev.payload, EventPayload::Id(player_id));
+            }
+        }
+    }
+
+    // 直接具名辅助函数也覆盖一次
+    let queue = Rc::new(RefCell::new(RecordingEventQueue::default()));
+    let state = RefCell::new(Some(queue.clone()));
+    change_team_request_event_a(&state, 10);
+    remove_player_request_event(&state, 20);
+    add_soldier_request_event(&state, 30);
+    remove_soldier_request_event(&state, 40);
+    let q = queue.borrow();
+    assert_eq!(
+        q.0,
+        vec![
+            QueuedEvent { event: Event::ChangeTeamRequest, payload: EventPayload::Id(10) },
+            QueuedEvent { event: Event::RemovePlayerRequest, payload: EventPayload::Id(20) },
+            QueuedEvent { event: Event::AddSoldierRequest, payload: EventPayload::Id(30) },
+            QueuedEvent { event: Event::RemoveSoldierRequest, payload: EventPayload::Id(40) },
+        ]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 2. ready：3 条 Godot 信号、7 个按钮回调、2 条后端事件订阅
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ready_wires_three_signals_seven_buttons_and_two_backend_events_in_order() {
+    let mut core = SetupControlCore::new();
+    let mut host = FakeSetupHost::default();
+    core.ready(&mut host);
+
+    assert_eq!(
+        host.signals,
+        vec![
+            (
+                SetupSignalSource::Child("RoomNameLineEdit"),
+                "text_changed".to_owned(),
+                "on_text_change".to_owned()
+            ),
+            (
+                SetupSignalSource::SelfNode,
+                "visibility_changed".to_owned(),
+                "on_visibility_change".to_owned()
+            ),
+            (
+                SetupSignalSource::ParentDescendant("ChatLineEdit"),
+                "text_submitted".to_owned(),
+                "on_chat_submitted".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(READY_SIGNAL_WIRINGS.len(), 3);
+    assert_eq!(host.setup_button_targets, SetupButtonTarget::ALL.to_vec());
+    assert_eq!(
+        host.subscribed_events,
+        vec![GAME_STATE_INFO_EVENT_NAME, CHAT_MESSAGE_EVENT_NAME]
+    );
+}
+
+#[test]
+fn signal_callbacks_match_binary_guards_and_deferred_semantics() {
+    let mut core = SetupControlCore::new();
+    let mut host = FakeSetupHost::default();
+    core.ready(&mut host);
+
+    // 1. on_text_change：有客户端时写 backend.game_name 并 request_game_name_change
+    core.on_text_change(&mut host, "Algebra Arena");
+    assert_eq!(host.backend_game_names, vec!["Algebra Arena"]);
+    assert_eq!(host.game_name_requests, vec!["Algebra Arena"]);
+
+    // 无客户端时只写 backend.game_name，不发请求
+    host.has_game_client = false;
+    core.on_text_change(&mut host, "Offline Name");
+    assert_eq!(host.backend_game_names, vec!["Algebra Arena", "Offline Name"]);
+    assert_eq!(host.game_name_requests, vec!["Algebra Arena"]);
+
+    // 2. on_visibility_change：延迟调用 force_title_update（不直接改文本框）
+    core.on_visibility_change(&mut host);
+    assert_eq!(host.deferred_calls, vec![DEFERRED_FORCE_TITLE_UPDATE]);
+    assert!(host.room_name_text_writes.is_empty());
+
+    // force_title_update：无客户端时不写文本框；有客户端时写回当前房间名
+    core.force_title_update(&mut host);
+    assert!(host.room_name_text_writes.is_empty());
+    host.has_game_client = true;
+    host.game_name = "Synced Room".to_owned();
+    core.force_title_update(&mut host);
+    assert_eq!(host.room_name_text_writes, vec!["Synced Room"]);
+
+    // 3. on_chat_submitted：有客户端发消息并清空；无客户端不发消息但依然清空 ChatLineEdit！
+    core.on_chat_submitted(&mut host, "gl hf");
+    assert_eq!(host.sent_chat_messages, vec!["gl hf"]);
+    assert_eq!(host.chat_line_clears, 1);
+
+    host.has_game_client = false;
+    core.on_chat_submitted(&mut host, "dropped");
+    assert_eq!(host.sent_chat_messages, vec!["gl hf"]);
+    assert_eq!(host.chat_line_clears, 2);
+}
+
+// ---------------------------------------------------------------------------
+// 3. 4 个模式按钮（单元载荷 tag 18..=21）、LockButton 与 enable_play_chat_button
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mode_and_lock_button_closures_enforce_unit_payloads_and_refcell_guards() {
+    let queue = Rc::new(RefCell::new(Vec::<SetupQueuedEvent>::new()));
+    let state = Rc::new(RefCell::new(Some(queue.clone())));
+
+    let mut mode_cbs: Vec<SetupButtonCallback> = SetupModeButton::ALL
+        .iter()
+        .map(|&btn| make_mode_button_callback(btn, state.clone()))
+        .collect();
+    for cb in &mut mode_cbs {
+        cb("");
+    }
+
+    {
+        let q = queue.borrow();
+        assert_eq!(q.len(), 4);
+        assert_eq!(q[0], SetupQueuedEvent { event: Event::AxisModeChangeRequest, payload: SetupEventPayload::Unit });
+        assert_eq!(q[0].tag_word(), 0x8000_0000_0000_0012);
+        assert_eq!(q[1], SetupQueuedEvent { event: Event::FunctionModeChangeRequest, payload: SetupEventPayload::Unit });
+        assert_eq!(q[1].tag_word(), 0x8000_0000_0000_0013);
+        assert_eq!(q[2], SetupQueuedEvent { event: Event::TurnModeChangeRequest, payload: SetupEventPayload::Unit });
+        assert_eq!(q[2].tag_word(), 0x8000_0000_0000_0014);
+        assert_eq!(q[3], SetupQueuedEvent { event: Event::TimeModeChangeRequest, payload: SetupEventPayload::Unit });
+        assert_eq!(q[3].tag_word(), 0x8000_0000_0000_0015);
+    }
+
+    // 具名模式辅助函数 + None 队列时不碰内层借用
+    let none_state: RefCell<Option<Rc<RefCell<Vec<SetupQueuedEvent>>>>> = RefCell::new(None);
+    let _inner_guard = queue.borrow_mut();
+    axis_mode_change_request_event(&none_state);
+    function_mode_change_request_event(&none_state);
+    turn_mode_change_request_event(&none_state);
+    time_mode_change_request_event(&none_state);
+    // 外层 Some + 内层已借 ⇒ panic
+    let inner_conflict = catch_unwind(AssertUnwindSafe(|| {
+        axis_mode_change_request_event(&state);
+    }));
+    assert!(inner_conflict.is_err());
+    drop(_inner_guard);
+
+    // 外层已借 ⇒ panic
+    let _outer_guard = state.borrow();
+    let outer_conflict = catch_unwind(AssertUnwindSafe(|| {
+        mode_cbs[0]("");
+    }));
+    assert!(outer_conflict.is_err());
+    drop(_outer_guard);
+
+    // LockButton 闭包
+    let lock_state = Rc::new(RefCell::new(Some(RecordingLockClient::default())));
+    let mut lock_cb = make_lock_button_callback(lock_state.clone());
+    lock_cb("");
+    lock_change_request_event(&lock_state);
+    assert_eq!(lock_state.borrow().as_ref().unwrap().calls, 2);
+
+    let none_lock: RefCell<Option<RecordingLockClient>> = RefCell::new(None);
+    lock_change_request_event(&none_lock);
+
+    let _lock_borrow = lock_state.borrow();
+    assert!(catch_unwind(AssertUnwindSafe(|| lock_cb(""))).is_err());
+    drop(_lock_borrow);
+
+    // enable_play_chat_button 极性：set_disabled(!enabled)
+    let mut core = SetupControlCore::new();
+    let mut host = FakeSetupHost::default();
+    core.ready(&mut host);
+    core.enable_play_chat_button(&mut host, false);
+    core.enable_play_chat_button(&mut host, true);
+    assert_eq!(host.play_chat_disabled_writes, vec![true, false]);
+}
+
+// ---------------------------------------------------------------------------
+// 4. 三态聊天图标状态机、后端事件订阅与外部隐藏同步
+// ---------------------------------------------------------------------------
+
+#[test]
+fn chat_icon_three_state_machine_and_backend_events_match_binary() {
+    let core = Rc::new(RefCell::new(SetupControlCore::new()));
+    let host = Rc::new(RefCell::new(FakeSetupHost::default()));
+    core.borrow_mut().ready(&mut *host.borrow_mut());
+
+    let mut setup_chat_cb = make_chat_toggle_callback(core.clone(), host.clone(), ChatButtonSlot::Setup);
+    let mut play_chat_cb = make_chat_toggle_callback(core.clone(), host.clone(), ChatButtonSlot::Play);
+    let mut state_ev_cb = make_game_state_event_callback(core.clone());
+    let mut chat_ev_cb = make_chat_message_event_callback(core.clone(), host.clone());
+
+    // game_state_info_event：只响应 Setup(1)，其它忽略，错误 tag panic
+    core.borrow_mut().ip_dirty = false;
+    state_ev_cb(Event::GameStateInfo, 2); // WaitingForFunctions
+    assert!(!core.borrow().ip_dirty);
+    state_ev_cb(Event::GameStateInfo, 1); // Setup
+    assert!(core.borrow().ip_dirty);
+    assert!(catch_unwind(AssertUnwindSafe(|| state_ev_cb(Event::ChatMessage, 1))).is_err());
+
+    // chat_message_event 错误 tag panic
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        chat_ev_cb(Event::GameStateInfo, 1, "bad".to_owned());
+    }))
+    .is_err());
+
+    // 状态 0 (ClosedNoUnread) 收到聊天 ⇒ 变 2 (ClosedUnread)，两个按钮同时切 no_chat_new_chat.svg
+    assert_eq!(core.borrow().chat_icon_state, ChatIconState::ClosedNoUnread);
+    chat_ev_cb(Event::ChatMessage, 100, "hello".to_owned());
+    assert_eq!(core.borrow().chat_icon_state, ChatIconState::ClosedUnread);
+    assert!(core.borrow().chat_dirty);
+    assert_eq!(
+        host.borrow().chat_icon_writes,
+        vec![
+            (ChatButtonSlot::Setup, CHAT_ICON_PATHS[2].to_owned()),
+            (ChatButtonSlot::Play, CHAT_ICON_PATHS[2].to_owned()),
+        ]
+    );
+
+    // 状态 2 再收到聊天 ⇒ 不重复改图标，仅入队 + chat_dirty
+    host.borrow_mut().chat_icon_writes.clear();
+    chat_ev_cb(Event::ChatMessage, 100, "second".to_owned());
+    assert_eq!(core.borrow().chat_icon_state, ChatIconState::ClosedUnread);
+    assert!(host.borrow().chat_icon_writes.is_empty());
+
+    // 状态 2 点 ChatButtonSetup ⇒ 2 -> 1 (Open)，仅改被点击按钮图标 + 显示 ChatPopUp
+    setup_chat_cb("");
+    assert_eq!(core.borrow().chat_icon_state, ChatIconState::Open);
+    assert!(host.borrow().chat_pop_up_visible);
+    assert_eq!(
+        host.borrow().chat_icon_writes,
+        vec![(ChatButtonSlot::Setup, CHAT_ICON_PATHS[1].to_owned())]
+    );
+
+    // 状态 1 (Open) 收到聊天 ⇒ 保持 Open，不切未读图标
+    host.borrow_mut().chat_icon_writes.clear();
+    chat_ev_cb(Event::ChatMessage, 100, "while open".to_owned());
+    assert_eq!(core.borrow().chat_icon_state, ChatIconState::Open);
+    assert!(host.borrow().chat_icon_writes.is_empty());
+
+    // 状态 1 点 ChatButtonPlay ⇒ 1 -> 0 (ClosedNoUnread)，仅改被点击按钮图标 + 隐藏 ChatPopUp
+    play_chat_cb("");
+    assert_eq!(core.borrow().chat_icon_state, ChatIconState::ClosedNoUnread);
+    assert!(!host.borrow().chat_pop_up_visible);
+    assert_eq!(
+        host.borrow().chat_icon_writes,
+        vec![(ChatButtonSlot::Play, CHAT_ICON_PATHS[0].to_owned())]
+    );
+
+    // 状态 0 点 ChatButtonSetup ⇒ 0 -> 1 (Open)，随后外部把 ChatPopUp 藏掉 → process 自动复位两个按钮到 0
+    setup_chat_cb("");
+    assert_eq!(core.borrow().chat_icon_state, ChatIconState::Open);
+    host.borrow_mut().chat_icon_writes.clear();
+    host.borrow_mut().chat_pop_up_visible = false;
+    host.borrow_mut().visible_in_tree = false; // 即使 Setup 屏隐藏，步骤 8 仍执行
+    core.borrow_mut().process(&mut *host.borrow_mut());
+    assert_eq!(core.borrow().chat_icon_state, ChatIconState::ClosedNoUnread);
+    assert_eq!(
+        host.borrow().chat_icon_writes,
+        vec![
+            (ChatButtonSlot::Setup, CHAT_ICON_PATHS[0].to_owned()),
+            (ChatButtonSlot::Play, CHAT_ICON_PATHS[0].to_owned()),
+        ]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 5. is_leader_local 最小 connection_id 判据、房主门控与房间名编辑权限
+// ---------------------------------------------------------------------------
+
+#[test]
+fn is_leader_local_uses_min_connection_id_and_gates_buttons_and_room_name() {
+    // 空表 ⇒ false
+    assert!(!is_leader_local_from_players(&[], &[1]));
+    // 玩家 (pid=50, conn=1) 与 (pid=10, conn=2)：最小 conn=1 对应 pid=50（不是最小 pid=10！）
+    assert!(is_leader_local_from_players(&[(10, 2), (50, 1)], &[50]));
+    assert!(!is_leader_local_from_players(&[(10, 2), (50, 1)], &[10]));
+
+    let mut core = SetupControlCore::new();
+    let mut host = FakeSetupHost::default();
+    core.ready(&mut host);
+    host.players = vec![(10, 2), (50, 1)];
+    host.teams.insert(10, Team::One);
+    host.teams.insert(50, Team::Two);
+    host.local_player_ids = vec![10]; // 本机不是房主（conn=2 > conn=1）
+    host.game_name = "Host Room".to_owned();
+
+    // 第 1 帧：新建 2 行（connect_entry_buttons 重置 prev_is_leader_local=None）⇒ 禁用按钮 + 锁定不可编辑 + 同步房名
+    core.process(&mut host);
+    assert_eq!(core.prev_is_leader_local, Some(false));
+    assert_eq!(host.player_list_disabled_writes, vec![true]);
+    assert_eq!(host.room_name_editable_writes, vec![false]);
+    assert_eq!(host.room_name_text_writes, vec!["Host Room"]);
+
+    // 第 2 帧无变化：PlayerListContainer 不重复刷，但非房主每帧维持 set_editable(false) + 同步房名
+    core.process(&mut host);
+    assert_eq!(host.player_list_disabled_writes, vec![true]);
+    assert_eq!(host.room_name_editable_writes, vec![false, false]);
+    assert_eq!(host.room_name_text_writes, vec!["Host Room", "Host Room"]);
+
+    // 房主（pid=50, conn=1）离开，本机（pid=10, conn=2）成为新房主！
+    host.players = vec![(10, 2)];
+    core.process(&mut host);
+    assert_eq!(host.freed_entries, vec![(Team::Two, 50)]);
+    assert_eq!(core.prev_is_leader_local, Some(true));
+    assert_eq!(host.player_list_disabled_writes, vec![true, false]);
+    assert_eq!(host.room_name_editable_writes, vec![false, false, true]);
+    // 成为房主后不再覆盖 RoomNameLineEdit 文本！
+    assert_eq!(host.room_name_text_writes, vec!["Host Room", "Host Room"]);
+
+    // 新玩家加入 ⇒ connect_entry_buttons 使 prev_is_leader_local 失效，下一帧立即对新行重刷门控！
+    host.players = vec![(10, 2), (60, 3)];
+    host.teams.insert(60, Team::Two);
+    core.process(&mut host);
+    assert_eq!(host.player_list_disabled_writes, vec![true, false, false]);
+}
+
+// ---------------------------------------------------------------------------
+// 6. 队伍行生命周期、update_soldiers 方向、update_name 与 update_rank 三支单次调用
+// ---------------------------------------------------------------------------
+
+#[test]
+fn team_sync_soldier_direction_name_and_single_rank_texture_match_binary() {
+    // 逐数量核对 Team1 右对齐（counter = n - 4, step = +1）与 Team2 左对齐（counter = n, step = -1）
+    assert_eq!(soldier_slot_visibility(Some(Team::One), 0, 5), vec![false, false, false, false, false]);
+    assert_eq!(soldier_slot_visibility(Some(Team::One), 1, 5), vec![false, false, false, false, true]);
+    assert_eq!(soldier_slot_visibility(Some(Team::One), 2, 5), vec![false, false, false, true, true]);
+    assert_eq!(soldier_slot_visibility(Some(Team::One), 5, 5), vec![true, true, true, true, true]);
+
+    assert_eq!(soldier_slot_visibility(Some(Team::Two), 0, 5), vec![false, false, false, false, false]);
+    assert_eq!(soldier_slot_visibility(Some(Team::Two), 1, 5), vec![true, false, false, false, false]);
+    assert_eq!(soldier_slot_visibility(Some(Team::Two), 2, 5), vec![true, true, false, false, false]);
+    assert_eq!(soldier_slot_visibility(Some(Team::Two), 5, 5), vec![true, true, true, true, true]);
+
+    // update_rank 三支互斥单次解析
+    assert_eq!(
+        resolve_rank_icon(Some(5), |r| (r == 5).then(|| "res://ranks/rank_5.svg".to_owned())),
+        "res://ranks/rank_5.svg"
+    );
+    assert_eq!(resolve_rank_icon(Some(99), |_| None), EMPTY_RANK_FALLBACK_ICON_PATH);
+    assert_eq!(resolve_rank_icon(None, |_| Some("unused".to_owned())), EMPTY_RANK_FALLBACK_ICON_PATH);
+
+    let mut core = SetupControlCore::new();
+    let mut host = FakeSetupHost::default();
+    core.ready(&mut host);
+    host.players = vec![(1, 1), (2, 2), (3, 3)];
+    host.local_player_ids = vec![1];
+    host.teams.insert(1, Team::One);
+    host.teams.insert(2, Team::Two);
+    // 玩家 3 无队伍（None）⇒ 跳过不建行
+    host.soldier_counts.insert(1, 2);
+    host.soldier_counts.insert(2, 3);
+    host.names.insert(1, "Alice".to_owned());
+    // 玩家 2 无名字 ⇒ 不写 PlayerNameLabel
+    host.ranks.insert(1, 7);
+    host.rank_textures.insert(7, "res://ranks/rank_7.svg".to_owned());
+    host.ranks.insert(2, 999); // 未命中贴图 ⇒ 回退 no_hat.svg
+    host.graphics.insert(
+        1,
+        PlayerGraphicsNames {
+            skin: Some("blue".to_owned()),
+            face: Some("happy".to_owned()),
+            hat: Some("crown".to_owned()),
+        },
+    );
+    host.skin_textures.insert("blue".to_owned(), "res://skins/blue.svg".to_owned());
+    host.face_textures.insert("happy".to_owned(), "res://faces/happy.svg".to_owned());
+    host.hat_textures.insert("crown".to_owned(), "res://hats/crown.svg".to_owned());
+
+    core.process(&mut host);
+
+    assert_eq!(
+        host.instantiated_entries,
+        vec![
+            (Team::One, TEAM1_ENTRY_SCENE_PATH.to_owned(), 1),
+            (Team::Two, TEAM2_ENTRY_SCENE_PATH.to_owned(), 2),
+        ]
+    );
+    // 每行连 4 个按钮，共 8 次
+    assert_eq!(host.bound_entry_buttons.len(), 8);
+    assert_eq!(host.name_writes, vec![(Team::One, 1, "Alice".to_owned())]);
+    // 每行 RankIcon 只 set_texture 一次（不是 3 次！）
+    assert_eq!(
+        host.rank_writes,
+        vec![
+            (Team::One, 1, "res://ranks/rank_7.svg".to_owned()),
+            (Team::Two, 2, EMPTY_RANK_FALLBACK_ICON_PATH.to_owned()),
+        ]
+    );
+    // 校验玩家 1（Team1, 2 兵）右对齐与贴图
+    let p1_vis: Vec<bool> = host
+        .slot_writes
+        .iter()
+        .filter(|w| w.player_id == 1)
+        .map(|w| w.visible)
+        .collect();
+    assert_eq!(p1_vis, vec![false, false, false, true, true]);
+    assert_eq!(
+        host.slot_writes[0].skin_tex.as_deref(),
+        Some("res://skins/blue.svg")
+    );
+    // 校验玩家 2（Team2, 3 兵）左对齐
+    let p2_vis: Vec<bool> = host
+        .slot_writes
+        .iter()
+        .filter(|w| w.player_id == 2)
+        .map(|w| w.visible)
+        .collect();
+    assert_eq!(p2_vis, vec![true, true, true, false, false]);
+
+    // 玩家 1 换到 Team2 ⇒ 释放 Team1 行并在 Team2 新建
+    host.teams.insert(1, Team::Two);
+    core.process(&mut host);
+    assert_eq!(host.freed_entries, vec![(Team::One, 1)]);
+    assert_eq!(
+        host.instantiated_entries.last(),
+        Some(&(Team::Two, TEAM2_ENTRY_SCENE_PATH.to_owned(), 1))
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 7. 4 模式按钮 + LockButton 初值缓存与差异同步
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mode_and_lock_buttons_use_exact_init_cache_and_diff_gating() {
+    let mut core = SetupControlCore::new();
+    // 原版 init 9 字节初值：EveryUnit / NormalFunction / SimultaneousTurns / Timer1m / unlocked
+    assert_eq!(core.prev_axis_mode, AxisMode::EveryUnit);
+    assert_eq!(core.prev_function_mode, FunctionMode::NormalFunction);
+    assert_eq!(core.prev_turn_mode, TurnMode::SimultaneousTurns);
+    assert_eq!(core.prev_time_mode, TimeMode::Timer1m);
+    assert!(!core.prev_locked);
+    assert!(!core.chat_dirty);
+    assert!(core.ip_dirty);
+    assert_eq!(core.prev_is_leader_local, None);
+    assert_eq!(core.chat_icon_state, ChatIconState::ClosedNoUnread);
+
+    assert_eq!(lock_option_icon_path(true), LOCK_ICON_PATH);
+    assert_eq!(lock_option_icon_path(false), UNLOCK_ICON_PATH);
+
+    let mut host = FakeSetupHost::default();
+    core.ready(&mut host);
+    // room_default() 中 turns = SequentialTurns（与 init 缓存 SimultaneousTurns 不同），其余三格与锁相同
+    core.process(&mut host);
+    assert_eq!(
+        host.mode_icon_writes,
+        vec![(SetupModeButton::Turn, "res://turns_sequential.svg".to_owned())]
+    );
+    assert!(host.lock_icon_writes.is_empty());
+
+    // 稳态帧：零冗余写入
+    host.mode_icon_writes.clear();
+    core.process(&mut host);
+    assert!(host.mode_icon_writes.is_empty());
+    assert!(host.lock_icon_writes.is_empty());
+
+    // 全部 4 格 + 锁变化
+    host.modes = SetupOptions {
+        axis: AxisMode::NoAxis,
+        function: FunctionMode::DiffEqFunction,
+        turns: TurnMode::SimultaneousTurns,
+        time: TimeMode::Timer5m,
+    };
+    host.locked = true;
+    core.process(&mut host);
+    assert_eq!(
+        host.mode_icon_writes,
+        vec![
+            (SetupModeButton::Axis, "res://axis_option_0.svg".to_owned()),
+            (SetupModeButton::Function, "res://dx_dy_option.svg".to_owned()),
+            (SetupModeButton::Turn, "res://turns_simultaneous.svg".to_owned()),
+            (SetupModeButton::Time, "res://turn_5m.svg".to_owned()),
+        ]
+    );
+    assert_eq!(host.lock_icon_writes, vec![LOCK_ICON_PATH.to_owned()]);
+
+    // 解锁回到 unlock.svg
+    host.locked = false;
+    core.process(&mut host);
+    assert_eq!(
+        host.lock_icon_writes,
+        vec![LOCK_ICON_PATH.to_owned(), UNLOCK_ICON_PATH.to_owned()]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 8. ChatBox 倒序富文本渲染（字号、描边、颜色、min player_id、离线灰名回退）
+// ---------------------------------------------------------------------------
+
+#[test]
+fn chat_box_renders_reverse_order_with_exact_richtext_calls_and_disconnected_fallback() {
+    assert_eq!(chat_font_size_for_width(1280.0), 25);
+    assert_eq!(chat_font_size_for_width(1920.0), 38);
+    assert_eq!(chat_font_size_for_width(f32::NAN), 0);
+    assert_eq!(chat_font_size_for_width(f32::INFINITY), i32::MAX);
+
+    let mut core = SetupControlCore::new();
+    let mut host = FakeSetupHost::default();
+    core.ready(&mut host);
+    host.visible_in_tree = false; // PlayScreen 期间隐藏 Setup 屏，聊天仍照常渲染
+    host.control_size_x = 1280.0; // font_size = 25
+
+    // 连接 10 上有房主玩家 pid=2 与房主添加的 Bot pid=9：聊天必须取 min(pid)=2 的名字与颜色！
+    host.players = vec![(9, 10), (2, 10), (5, 20)];
+    host.names.insert(2, "Alice".to_owned());
+    host.names.insert(9, "BotZero".to_owned());
+    host.names.insert(5, "Bob".to_owned());
+    host.colors.insert(2, [255, 0, 128]);
+    host.colors.insert(9, [0, 255, 0]);
+    host.colors.insert(5, [0, 100, 200]);
+
+    core.on_chat_message_event(&mut host, Event::ChatMessage, 10, "first".to_owned());
+    core.on_chat_message_event(&mut host, Event::ChatMessage, 20, "second".to_owned());
+    core.process(&mut host);
+
+    let bob_rgba = [0.0, 100.0 / 255.0, 200.0 / 255.0, 1.0];
+    let alice_rgba = [1.0, 0.0, 128.0 / 255.0, 1.0];
+    // 倒序渲染：先 Bob ("second")，后 Alice ("first")
+    assert_eq!(
+        host.chat_ops,
+        vec![
+            ChatOp::Clear,
+            // Message 2 (Bob, newest)
+            ChatOp::PushFontSize(25),
+            ChatOp::PushOutlineSize(CHAT_OUTLINE_SIZE),
+            ChatOp::PushOutlineColor(CHAT_OUTLINE_COLOR),
+            ChatOp::PushColor(bob_rgba),
+            ChatOp::AppendText("Bob: ".to_owned()),
+            ChatOp::Pop,
+            ChatOp::PushColor(CHAT_BODY_COLOR),
+            ChatOp::AppendText("second".to_owned()),
+            ChatOp::AppendText("\n".to_owned()),
+            ChatOp::Pop,
+            ChatOp::Pop,
+            ChatOp::Pop,
+            ChatOp::Pop,
+            // Message 1 (Alice, min_pid=2 on conn 10)
+            ChatOp::PushFontSize(25),
+            ChatOp::PushOutlineSize(CHAT_OUTLINE_SIZE),
+            ChatOp::PushOutlineColor(CHAT_OUTLINE_COLOR),
+            ChatOp::PushColor(alice_rgba),
+            ChatOp::AppendText("Alice: ".to_owned()),
+            ChatOp::Pop,
+            ChatOp::PushColor(CHAT_BODY_COLOR),
+            ChatOp::AppendText("first".to_owned()),
+            ChatOp::AppendText("\n".to_owned()),
+            ChatOp::Pop,
+            ChatOp::Pop,
+            ChatOp::Pop,
+            ChatOp::Pop,
+        ]
+    );
+    // 名字已缓存
+    assert_eq!(core.chat_messages[0].cached_sender_name.as_deref(), Some("Alice"));
+    assert_eq!(core.chat_messages[1].cached_sender_name.as_deref(), Some("Bob"));
+
+    // Bob (conn 20) 断线，且出现一条来自从未缓存名字的幽灵连接 99 的消息：
+    // Bob 保留缓存名字并使用灰字 [128, 128, 128] 渲染；连接 99 被静默跳过！
+    host.players = vec![(2, 10)];
+    host.chat_ops.clear();
+    core.on_chat_message_event(&mut host, Event::ChatMessage, 99, "ghost".to_owned());
+    core.process(&mut host);
+
+    let grey_rgba = [
+        CHAT_FALLBACK_SENDER_RGB[0] as f32 / 255.0,
+        CHAT_FALLBACK_SENDER_RGB[1] as f32 / 255.0,
+        CHAT_FALLBACK_SENDER_RGB[2] as f32 / 255.0,
+        1.0,
+    ];
+    let appended: Vec<&str> = host
+        .chat_ops
+        .iter()
+        .filter_map(|op| match op {
+            ChatOp::AppendText(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(appended, vec!["Bob: ", "second", "\n", "Alice: ", "first", "\n"]);
+    assert!(host.chat_ops.contains(&ChatOp::PushColor(grey_rgba)));
+}
+
+// ---------------------------------------------------------------------------
+// 9. GameIpLabel 与 user://local_ip.config 崩溃金丝雀全路径
+// ---------------------------------------------------------------------------
+
+#[test]
+fn game_ip_label_local_ip_canary_handles_fresh_crash_error_ipv6_and_remote() {
+    // (a) 首次建房（无文件）：写 "0" → probe_local_ip() → 替换 IP 保留端口 → 写 "1" → set_text
+    let mut core = SetupControlCore::new();
+    let mut host = FakeSetupHost::default();
+    core.ready(&mut host);
+    host.connection_addr = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 50001));
+    host.local_ip_probe_result = Ok(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 7)));
+    core.process(&mut host);
+    assert!(!core.ip_dirty);
+    assert_eq!(host.local_ip_config.as_deref(), Some("1"));
+    assert_eq!(
+        host.ip_canary_log,
+        vec!["write:0", "write:1", "set_ip:10.0.0.7:50001"]
+    );
+
+    // (b) 上次探测崩溃（配置文件残留 "0"）：跳过 probe_local_ip 且不覆写文件，直接回退原地址！
+    host.ip_canary_log.clear();
+    host.local_ip_config = Some("0".to_owned());
+    host.local_ip_probe_result = Ok(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 99)));
+    core.on_game_state_info_event(Event::GameStateInfo, 1);
+    core.process(&mut host);
+    assert_eq!(host.local_ip_config.as_deref(), Some("0"));
+    assert_eq!(host.ip_canary_log, vec!["set_ip:127.0.0.1:50001"]);
+
+    // (c) probe_local_ip 返回 Err：依然先写 "0" 再写 "1"，保留原地址
+    host.ip_canary_log.clear();
+    host.local_ip_config = Some("1".to_owned());
+    host.local_ip_probe_result = Err("no interface".to_owned());
+    core.on_game_state_info_event(Event::GameStateInfo, 1);
+    core.process(&mut host);
+    assert_eq!(
+        host.ip_canary_log,
+        vec!["write:0", "write:1", "set_ip:127.0.0.1:50001"]
+    );
+
+    // (d) IPv6 地址替换：保留端口并按 SocketAddr Display 格式化 [ipv6]:port
+    host.ip_canary_log.clear();
+    host.local_ip_config = Some("1".to_owned());
+    host.connection_addr = Some(SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 50002));
+    host.local_ip_probe_result = Ok(IpAddr::V6("fe80::1".parse().unwrap()));
+    core.on_game_state_info_event(Event::GameStateInfo, 1);
+    core.process(&mut host);
+    assert_eq!(
+        host.ip_canary_log,
+        vec!["write:0", "write:1", "set_ip:[fe80::1]:50002"]
+    );
+
+    // (e) 远端客户端（has_local_server = false）：完全跳过 local_ip.config 与 probe_local_ip
+    host.ip_canary_log.clear();
+    host.has_local_server = false;
+    host.local_ip_config = Some("1".to_owned());
+    host.connection_addr = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 5)), 7777));
+    core.on_game_state_info_event(Event::GameStateInfo, 1);
+    core.process(&mut host);
+    assert_eq!(host.ip_canary_log, vec!["set_ip:203.0.113.5:7777"]);
+
+    // (f) 无客户端时 ip_dirty 仍被清除
+    host.ip_canary_log.clear();
+    host.has_game_client = false;
+    core.on_game_state_info_event(Event::GameStateInfo, 1);
+    assert!(core.ip_dirty);
+    core.process(&mut host);
+    assert!(!core.ip_dirty);
+    assert!(host.ip_canary_log.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// 10. clear_state 精确动作顺序与状态复位
+// ---------------------------------------------------------------------------
+
+#[test]
+fn clear_state_executes_exact_binary_order_and_preserves_chat_messages_vec() {
+    let mut core = SetupControlCore::new();
+    let mut host = FakeSetupHost::default();
+    core.ready(&mut host);
+    core.on_chat_message_event(&mut host, Event::ChatMessage, 1, "keep me".to_owned());
+    core.on_chat_button_pressed(&mut host, ChatButtonSlot::Setup);
+    assert_eq!(core.chat_icon_state, ChatIconState::Open);
+    assert!(host.chat_pop_up_visible);
+
+    host.action_order.clear();
+    core.clear_state(&mut host);
+
+    assert_eq!(core.chat_icon_state, ChatIconState::ClosedNoUnread);
+    assert!(!host.chat_pop_up_visible);
+    // 严格按原版顺序：ChatBox::clear → ChatButtonSetup icon 0 → ChatButtonPlay icon 0 → ChatPopUp::set_visible(false)
+    assert_eq!(
+        host.action_order,
+        vec![
+            "chat_box_clear".to_owned(),
+            format!("chat_icon:{:?}:{}", ChatButtonSlot::Setup, CHAT_ICON_PATHS[0]),
+            format!("chat_icon:{:?}:{}", ChatButtonSlot::Play, CHAT_ICON_PATHS[0]),
+            "popup_visible:false".to_owned(),
+        ]
+    );
+    // 原版 clear_state 不清空内部 chat_messages 向量（Linux / Windows 两构建逐位证实）
+    assert_eq!(core.chat_messages.len(), 1);
+}

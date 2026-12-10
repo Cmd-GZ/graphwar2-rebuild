@@ -1842,6 +1842,1289 @@ mod axis_mode_convergence_tests {
     }
 }
 
+// ===========================================================================
+// 12. Wave 2 控制器核心：`SetupControlCore`、按钮闭包、信号接线与宿主接口
+// ===========================================================================
+//
+// 证据口径（Linux / Windows 2.0.60 / Android arm64 三构建交叉核验）：
+// * `connect_entry_buttons` 的 4 条行按钮闭包向 `GraphwarButton.callbacks` 压入
+//   `Box<dyn FnMut(&str)>`（并非 Godot `pressed` 信号），对应 Event 判别值
+//   11 / 12 / 16 / 17，载荷均为 `EventPayload::Id(player_id)`，并带双层 `RefCell`
+//   可变借用守卫（逐位）。
+// * `ready` 绑定 11 个场景节点、连 3 条 Godot 信号（`RoomNameLineEdit.text_changed`、
+//   `self.visibility_changed`、`ChatLineEdit.text_submitted`）、向 7 个
+//   `GraphwarButton.callbacks` 压入原生闭包（4 个模式键 tag 18..=21 单元载荷 +
+//   `LockButton` + `ChatButtonSetup` + `ChatButtonPlay`），并订阅 2 条后端事件
+//   （`game_state_info_event` tag 30 与 `chat_message_event` tag 71）（逐位/观测）。
+// * `process` 负责队伍行增删同步、`is_leader_local` 房主门控、四模式与锁图标差异刷新、
+//   `ChatBox` 倒序富文本渲染、`ChatPopUp` 外部隐藏同步以及 `GameIpLabel` 的
+//   `user://local_ip.config` 崩溃金丝雀探测（逐位/观测）。
+// * `clear_state` 清空 `ChatBox` 控件、将两个聊天按钮图标与状态字节复位为 0、隐藏
+//   `ChatPopUp`；原版三构建均不清空内部 `chat_messages` 向量（逐位）。
+
+/// 队伍 1 玩家行场景路径（`GraphwarSetupControl::init` 加载，逐位）。
+pub const TEAM1_ENTRY_SCENE_PATH: &str = "res://team1_entry.tscn";
+/// 队伍 2 玩家行场景路径（`GraphwarSetupControl::init` 加载，逐位）。
+pub const TEAM2_ENTRY_SCENE_PATH: &str = "res://team2_entry.tscn";
+
+/// `GameIpLabel` 本地局域网 IP 探测崩溃金丝雀文件路径（`GraphwarSetupControl::process`，逐位）。
+pub const LOCAL_IP_CONFIG_PATH: &str = "user://local_ip.config";
+
+/// `LockButton` 锁定态图标路径（`GraphwarTextureLoader::get_lock_option_texture(true)`，逐位）。
+pub const LOCK_ICON_PATH: &str = "res://lock.svg";
+/// `LockButton` 未锁定态图标路径（`GraphwarTextureLoader::get_lock_option_texture(false)`，逐位）。
+pub const UNLOCK_ICON_PATH: &str = "res://unlock.svg";
+
+/// `update_rank` 缺段位或未命中段位贴图时的回退路径（`GraphwarTextureLoader::get_empty_texture`，逐位）。
+pub const EMPTY_RANK_FALLBACK_ICON_PATH: &str = "res://hats//no_hat.svg";
+
+/// 三态聊天按钮图标路径表（下标 0 = 关闭无未读、1 = 打开、2 = 关闭有未读，逐位）。
+pub const CHAT_ICON_PATHS: [&str; 3] = [
+    "res://no_chat.svg",
+    "res://view_chat.svg",
+    "res://no_chat_new_chat.svg",
+];
+
+/// `ChatBox` 字体大小除数：`font_size = (control_size.x / 50.0) as i32`（逐位）。
+pub const CHAT_FONT_SIZE_DIVISOR: f32 = 50.0;
+/// `ChatBox` 文字描边宽度（`RichTextLabel::push_outline_size(4)`，逐位）。
+pub const CHAT_OUTLINE_SIZE: i32 = 4;
+/// `ChatBox` 文字描边颜色（纯黑不透明 `Color(0, 0, 0, 1)`，逐位）。
+pub const CHAT_OUTLINE_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+/// `ChatBox` 消息正文颜色（纯白不透明 `Color(1, 1, 1, 1)`，逐位）。
+pub const CHAT_BODY_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+/// `ChatBox` 发言连接已无玩家时的回退发件人 RGB（灰色 `[128, 128, 128]`，逐位）。
+pub const CHAT_FALLBACK_SENDER_RGB: [u8; 3] = [128, 128, 128];
+
+/// `GraphwarGameState::Setup` 的字节判别值（`game_state_info_event` 回调判等 `1`，逐位）。
+pub const GAME_STATE_SETUP_BYTE: u8 = 1;
+
+/// `ready` 订阅的局态后端事件名（tag 30 `GameStateInfo`，逐位）。
+pub const GAME_STATE_INFO_EVENT_NAME: &str = "game_state_info_event";
+/// `ready` 订阅的聊天后端事件名（tag 71 `ChatMessage`，逐位）。
+pub const CHAT_MESSAGE_EVENT_NAME: &str = "chat_message_event";
+
+/// 原版 `GraphwarButton.callbacks` 向量元素类型（原生回调闭包，观测）。
+pub type SetupButtonCallback = Box<dyn FnMut(&str)>;
+
+/// `connect_entry_buttons` 绑定的 4 个玩家行按钮种类（顺序与二进制查找顺序一致，逐位）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EntryButtonKind {
+    /// `ChangeTeamButton` → `Event::ChangeTeamRequest`（tag 11）。
+    ChangeTeam,
+    /// `RemovePlayerButton` → `Event::RemovePlayerRequest`（tag 12）。
+    RemovePlayer,
+    /// `AddSoldierButton` → `Event::AddSoldierRequest`（tag 16）。
+    AddSoldier,
+    /// `RemoveSoldierButton` → `Event::RemoveSoldierRequest`（tag 17）。
+    RemoveSoldier,
+}
+
+impl EntryButtonKind {
+    /// 4 个行按钮在 `connect_entry_buttons` 中的查找与接线顺序（逐位）。
+    pub const ALL: [EntryButtonKind; 4] = [
+        EntryButtonKind::ChangeTeam,
+        EntryButtonKind::RemovePlayer,
+        EntryButtonKind::AddSoldier,
+        EntryButtonKind::RemoveSoldier,
+    ];
+
+    /// 场景节点名（逐位）。
+    pub const fn node_name(self) -> &'static str {
+        match self {
+            EntryButtonKind::ChangeTeam => "ChangeTeamButton",
+            EntryButtonKind::RemovePlayer => "RemovePlayerButton",
+            EntryButtonKind::AddSoldier => "AddSoldierButton",
+            EntryButtonKind::RemoveSoldier => "RemoveSoldierButton",
+        }
+    }
+
+    /// 按下后投递的 `Event` 变体（逐位）。
+    pub const fn event(self) -> crate::events::Event {
+        match self {
+            EntryButtonKind::ChangeTeam => crate::events::Event::ChangeTeamRequest,
+            EntryButtonKind::RemovePlayer => crate::events::Event::RemovePlayerRequest,
+            EntryButtonKind::AddSoldier => crate::events::Event::AddSoldierRequest,
+            EntryButtonKind::RemoveSoldier => crate::events::Event::RemoveSoldierRequest,
+        }
+    }
+}
+
+/// `ready` 绑定的 4 个模式切换按钮种类（顺序与二进制一致，逐位）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SetupModeButton {
+    /// `AxisModeButton` → `Event::AxisModeChangeRequest`（tag 18，单元载荷）。
+    Axis,
+    /// `FunctionModeButton` → `Event::FunctionModeChangeRequest`（tag 19，单元载荷）。
+    Function,
+    /// `TurnModeButton` → `Event::TurnModeChangeRequest`（tag 20，单元载荷）。
+    Turn,
+    /// `TurnTimeButton` → `Event::TimeModeChangeRequest`（tag 21，单元载荷）。
+    Time,
+}
+
+impl SetupModeButton {
+    /// 4 个模式键在 `ready` 中的接线顺序（逐位）。
+    pub const ALL: [SetupModeButton; 4] = [
+        SetupModeButton::Axis,
+        SetupModeButton::Function,
+        SetupModeButton::Turn,
+        SetupModeButton::Time,
+    ];
+
+    /// 场景节点名（逐位）。
+    pub const fn node_name(self) -> &'static str {
+        match self {
+            SetupModeButton::Axis => "AxisModeButton",
+            SetupModeButton::Function => "FunctionModeButton",
+            SetupModeButton::Turn => "TurnModeButton",
+            SetupModeButton::Time => "TurnTimeButton",
+        }
+    }
+
+    /// 按下后投递的 `Event` 变体（逐位）。
+    pub const fn event(self) -> crate::events::Event {
+        match self {
+            SetupModeButton::Axis => crate::events::Event::AxisModeChangeRequest,
+            SetupModeButton::Function => crate::events::Event::FunctionModeChangeRequest,
+            SetupModeButton::Turn => crate::events::Event::TurnModeChangeRequest,
+            SetupModeButton::Time => crate::events::Event::TimeModeChangeRequest,
+        }
+    }
+}
+
+/// 两个聊天切换按钮槽位（`ChatButtonSetup` 与 `ChatButtonPlay`，逐位）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChatButtonSlot {
+    /// GameSetup 屏幕上的 `ChatButtonSetup`。
+    Setup,
+    /// PlayScreen 屏幕上的 `ChatButtonPlay`。
+    Play,
+}
+
+impl ChatButtonSlot {
+    /// 场景节点名（逐位）。
+    pub const fn node_name(self) -> &'static str {
+        match self {
+            ChatButtonSlot::Setup => "ChatButtonSetup",
+            ChatButtonSlot::Play => "ChatButtonPlay",
+        }
+    }
+}
+
+/// `ready` 中写入原生 `GraphwarButton.callbacks` 闭包的全部 7 个按钮目标（逐位）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SetupButtonTarget {
+    Mode(SetupModeButton),
+    Lock,
+    Chat(ChatButtonSlot),
+}
+
+impl SetupButtonTarget {
+    /// `ready` 绑定 7 个原生回调按钮的顺序（逐位）。
+    pub const ALL: [SetupButtonTarget; 7] = [
+        SetupButtonTarget::Mode(SetupModeButton::Axis),
+        SetupButtonTarget::Mode(SetupModeButton::Function),
+        SetupButtonTarget::Mode(SetupModeButton::Turn),
+        SetupButtonTarget::Mode(SetupModeButton::Time),
+        SetupButtonTarget::Lock,
+        SetupButtonTarget::Chat(ChatButtonSlot::Setup),
+        SetupButtonTarget::Chat(ChatButtonSlot::Play),
+    ];
+
+    /// 场景节点名（逐位）。
+    pub const fn node_name(self) -> &'static str {
+        match self {
+            SetupButtonTarget::Mode(m) => m.node_name(),
+            SetupButtonTarget::Lock => "LockButton",
+            SetupButtonTarget::Chat(c) => c.node_name(),
+        }
+    }
+}
+
+/// `ready` 中 3 条 Godot 信号的发送者来源（逐位）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupSignalSource {
+    /// 从当前控制器/树按名查找的子节点（`RoomNameLineEdit`）。
+    Child(&'static str),
+    /// 控制器自身节点（`self.visibility_changed`，纠正旧壳误连 `ChatPopUp` 的缺口）。
+    SelfNode,
+    /// 从父节点 `ScreensControl` 向下按名查找的兄弟子树节点（`ChatLineEdit`）。
+    ParentDescendant(&'static str),
+}
+
+/// `ready` 的 3 条 Godot 信号接线表（源节点、信号名、处理器名，逐位）。
+pub const READY_SIGNAL_WIRINGS: [(SetupSignalSource, &str, &str); 3] = [
+    (
+        SetupSignalSource::Child("RoomNameLineEdit"),
+        "text_changed",
+        "on_text_change",
+    ),
+    (
+        SetupSignalSource::SelfNode,
+        "visibility_changed",
+        "on_visibility_change",
+    ),
+    (
+        SetupSignalSource::ParentDescendant("ChatLineEdit"),
+        "text_submitted",
+        "on_chat_submitted",
+    ),
+];
+
+/// 聊天按钮三态图标状态（原版单字节字段 `chat_icon_state`：0 / 1 / 2，逐位）。
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChatIconState {
+    /// 弹窗关闭且无未读消息（键 0：`res://no_chat.svg`）。
+    #[default]
+    ClosedNoUnread = 0,
+    /// 弹窗打开（键 1：`res://view_chat.svg`）。
+    Open = 1,
+    /// 弹窗关闭且有未读消息（键 2：`res://no_chat_new_chat.svg`）。
+    ClosedUnread = 2,
+}
+
+impl ChatIconState {
+    /// 对应 `GraphwarTextureLoader::get_chat_texture` 的键（0 / 1 / 2，逐位）。
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// 对应聊天图标资源路径（逐位）。
+    pub const fn icon_path(self) -> &'static str {
+        CHAT_ICON_PATHS[self as usize]
+    }
+
+    /// 按下聊天按钮后的目标可见态：原版 `prev != 1`（0→true, 2→true, 1→false，逐位）。
+    pub const fn toggled_open(self) -> bool {
+        !matches!(self, ChatIconState::Open)
+    }
+
+    /// 按下聊天按钮后的新图标状态（打开→`Open`，关闭→`ClosedNoUnread`，逐位）。
+    pub const fn toggled_state(self) -> ChatIconState {
+        if self.toggled_open() {
+            ChatIconState::Open
+        } else {
+            ChatIconState::ClosedNoUnread
+        }
+    }
+}
+
+/// 单元载荷或 `i32` 载荷的本地队列事件（用于覆盖 4 个带参行按钮与 4 个无参模式按钮，逐位）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupEventPayload {
+    /// 无载荷（4 个模式按钮 tag 18..=21：只写 8 字节事件头，不写载荷字段，逐位）。
+    Unit,
+    /// `i32` 玩家 id 载荷（4 个行按钮 tag 11 / 12 / 16 / 17，逐位）。
+    Id(i32),
+}
+
+/// Setup 按钮闭包入队的事件记录（逐位）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupQueuedEvent {
+    pub event: crate::events::Event,
+    pub payload: SetupEventPayload,
+}
+
+impl SetupQueuedEvent {
+    /// 64 位事件判别字（最高位为 1，低 16 位为 `Event` 判别值，逐位）。
+    pub const fn tag_word(&self) -> u64 {
+        (1_u64 << 63) | (self.event as u64)
+    }
+}
+
+/// 接受单元载荷与 `i32` 载荷的 Setup 事件队列接缝（观测）。
+pub trait SetupEventQueue {
+    fn push_setup_event(&mut self, ev: SetupQueuedEvent);
+}
+
+impl SetupEventQueue for Vec<SetupQueuedEvent> {
+    fn push_setup_event(&mut self, ev: SetupQueuedEvent) {
+        self.push(ev);
+    }
+}
+
+/// `connect_entry_buttons` 4 条行按钮闭包的统一执行体（逐位）。
+///
+/// 与 [`change_team_request_event_a`] 共享同一双层 `RefCell` 借用语义：
+/// 1. 先对最外层 `state` 可变借用（已借则 panic）；
+/// 2. 外层为 `None` 时直接归还，不碰内层队列；
+/// 3. 外层为 `Some(queue)` 时对内层可变借用（已借则 panic）并压入 `(kind.event(), Id(player_id))`。
+pub fn entry_button_request_event<Q: crate::graphwar_game_client::EventQueue>(
+    kind: EntryButtonKind,
+    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
+    player_id: i32,
+) {
+    let state = state.borrow_mut();
+    if let Some(queue) = state.as_ref() {
+        queue.borrow_mut().push(crate::graphwar_game_client::QueuedEvent {
+            event: kind.event(),
+            payload: crate::graphwar_game_client::EventPayload::Id(player_id),
+        });
+    }
+}
+
+/// `RemovePlayerButton` 行按钮闭包（tag 12 `RemovePlayerRequest`，逐位）。
+pub fn remove_player_request_event<Q: crate::graphwar_game_client::EventQueue>(
+    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
+    player_id: i32,
+) {
+    entry_button_request_event(EntryButtonKind::RemovePlayer, state, player_id);
+}
+
+/// `AddSoldierButton` 行按钮闭包（tag 16 `AddSoldierRequest`，逐位）。
+pub fn add_soldier_request_event<Q: crate::graphwar_game_client::EventQueue>(
+    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
+    player_id: i32,
+) {
+    entry_button_request_event(EntryButtonKind::AddSoldier, state, player_id);
+}
+
+/// `RemoveSoldierButton` 行按钮闭包（tag 17 `RemoveSoldierRequest`，逐位）。
+pub fn remove_soldier_request_event<Q: crate::graphwar_game_client::EventQueue>(
+    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
+    player_id: i32,
+) {
+    entry_button_request_event(EntryButtonKind::RemoveSoldier, state, player_id);
+}
+
+/// 构造压入 `GraphwarButton.callbacks` 的玩家行按钮原生闭包（捕获 16 B `{ backend, player_id }`，逐位）。
+pub fn make_entry_button_callback<Q: crate::graphwar_game_client::EventQueue + 'static>(
+    kind: EntryButtonKind,
+    state: std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>>,
+    player_id: i32,
+) -> SetupButtonCallback {
+    Box::new(move |_input_text: &str| {
+        entry_button_request_event(kind, &state, player_id);
+    })
+}
+
+/// `ready` 4 条模式按钮闭包的统一执行体（单元载荷 + 双层 `RefCell` 守卫，逐位）。
+pub fn mode_button_request_event<Q: SetupEventQueue>(
+    button: SetupModeButton,
+    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
+) {
+    let state = state.borrow_mut();
+    if let Some(queue) = state.as_ref() {
+        queue.borrow_mut().push_setup_event(SetupQueuedEvent {
+            event: button.event(),
+            payload: SetupEventPayload::Unit,
+        });
+    }
+}
+
+/// `AxisModeButton` 闭包（tag 18 `AxisModeChangeRequest`，单元载荷，逐位）。
+pub fn axis_mode_change_request_event<Q: SetupEventQueue>(
+    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
+) {
+    mode_button_request_event(SetupModeButton::Axis, state);
+}
+
+/// `FunctionModeButton` 闭包（tag 19 `FunctionModeChangeRequest`，单元载荷，逐位）。
+pub fn function_mode_change_request_event<Q: SetupEventQueue>(
+    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
+) {
+    mode_button_request_event(SetupModeButton::Function, state);
+}
+
+/// `TurnModeButton` 闭包（tag 20 `TurnModeChangeRequest`，单元载荷，逐位）。
+pub fn turn_mode_change_request_event<Q: SetupEventQueue>(
+    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
+) {
+    mode_button_request_event(SetupModeButton::Turn, state);
+}
+
+/// `TurnTimeButton` 闭包（tag 21 `TimeModeChangeRequest`，单元载荷，逐位）。
+pub fn time_mode_change_request_event<Q: SetupEventQueue>(
+    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
+) {
+    mode_button_request_event(SetupModeButton::Time, state);
+}
+
+/// 构造压入 `GraphwarButton.callbacks` 的模式按钮原生闭包（捕获 8 B `{ backend }`，逐位）。
+pub fn make_mode_button_callback<Q: SetupEventQueue + 'static>(
+    button: SetupModeButton,
+    state: std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>>,
+) -> SetupButtonCallback {
+    Box::new(move |_input_text: &str| {
+        mode_button_request_event(button, &state);
+    })
+}
+
+/// `LockButton` 闭包执行体：可变借用外层后端并在客户端存在时调 `request_lock_change`（逐位）。
+pub fn lock_change_request_event<C: LockChangeClient>(
+    state: &std::cell::RefCell<Option<C>>,
+) {
+    let mut state = state.borrow_mut();
+    if let Some(client) = state.as_mut() {
+        client.request_lock_change(());
+    }
+}
+
+/// 构造压入 `LockButton.callbacks` 的原生闭包（逐位）。
+pub fn make_lock_button_callback<C: LockChangeClient + 'static>(
+    state: std::rc::Rc<std::cell::RefCell<Option<C>>>,
+) -> SetupButtonCallback {
+    Box::new(move |_input_text: &str| {
+        lock_change_request_event(&state);
+    })
+}
+
+/// 根据锁定态返回 `LockButton` 图标路径（`locked=true`→`res://lock.svg`，`false`→`res://unlock.svg`，逐位）。
+pub const fn lock_option_icon_path(locked: bool) -> &'static str {
+    if locked {
+        LOCK_ICON_PATH
+    } else {
+        UNLOCK_ICON_PATH
+    }
+}
+
+/// `ChatBox` 字体大小计算：`(width / 50.0) as i32`（NaN→0，正溢→`i32::MAX`，逐位）。
+pub fn chat_font_size_for_width(width: f32) -> i32 {
+    (width / CHAT_FONT_SIZE_DIVISOR) as i32
+}
+
+/// `update_soldiers` 士兵槽位可见性计算（逐位）。
+///
+/// 原版算法：
+/// * `Team::One`（`team == 0`）：初值 `counter = soldier_count - 4`，步长 `+1`（右对齐填充）；
+/// * `Team::Two` 或 `None`（`team != 0`）：初值 `counter = soldier_count`，步长 `-1`（左对齐填充）；
+/// * 每个槽位：`SkinIcon`/`FaceIcon`/`HatIcon` 可见性 = `counter > 0`，`EmptyIcon` 可见性 = `counter <= 0`，
+///   随后 `counter = counter.saturating_add(step)`。
+pub fn soldier_slot_visibility(
+    team: Option<Team>,
+    soldier_count: usize,
+    slot_count: usize,
+) -> Vec<bool> {
+    let is_team1 = matches!(team, Some(Team::One));
+    let n = soldier_count as i32;
+    let mut counter = if is_team1 { n.wrapping_sub(4) } else { n };
+    let step: i32 = if is_team1 { 1 } else { -1 };
+    let mut out = Vec::with_capacity(slot_count);
+    for _ in 0..slot_count {
+        out.push(counter > 0);
+        counter = counter.saturating_add(step);
+    }
+    out
+}
+
+/// `is_leader_local` 真值计算（逐位）。
+///
+/// 原版读取 `GraphwarPlayerManager`（`player_id -> connection_id` 映射）与
+/// `GraphwarLocalPlayerManager`（本地 `player_id` 列表）：
+/// 1. 若玩家表为空返回 `false`；
+/// 2. 求全部记录中最小的 `connection_id`（房主/最早连接）；
+/// 3. 取出归属该最小 `connection_id` 的首个玩家 id，判断它是否在 `local_player_ids` 中。
+pub fn is_leader_local_from_players(players: &[(u32, u32)], local_player_ids: &[u32]) -> bool {
+    let Some(min_conn) = players.iter().map(|&(_, conn)| conn).min() else {
+        return false;
+    };
+    let Some((first_player_id, _)) = players.iter().copied().find(|&(_, conn)| conn == min_conn) else {
+        return false;
+    };
+    local_player_ids.contains(&first_player_id)
+}
+
+/// `update_rank` 单次 `set_texture` 路径解析（三支互斥合并，逐位）。
+///
+/// 1. `rank` 为 `None`（玩家不在 `RankManager`）→ `EMPTY_RANK_FALLBACK_ICON_PATH`；
+/// 2. `rank` 对应贴图未命中 `TextureLoader` → `EMPTY_RANK_FALLBACK_ICON_PATH`；
+/// 3. 命中 → 返回对应段位贴图路径。
+pub fn resolve_rank_icon(
+    rank: Option<u32>,
+    lookup: impl FnOnce(u32) -> Option<String>,
+) -> String {
+    match rank.and_then(lookup) {
+        Some(path) => path,
+        None => EMPTY_RANK_FALLBACK_ICON_PATH.to_owned(),
+    }
+}
+
+/// 玩家三层外观资源名（来自 `GraphwarGraphicsManager`，逐位）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayerGraphicsNames {
+    pub skin: Option<String>,
+    pub face: Option<String>,
+    pub hat: Option<String>,
+}
+
+/// 聊天缓冲区单条消息（对应原版 `Vec<(u32, (Option<String>, String))>`，逐位）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMessageEntry {
+    /// 发言者连接 id（`ChatMessage` 事件载荷）。
+    pub sender_connection_id: u32,
+    /// 首次渲染时按该连接最小 `player_id` 从 `NameManager` 缓存下来的名字。
+    pub cached_sender_name: Option<String>,
+    /// 聊天消息正文。
+    pub text: String,
+}
+
+/// `ready` 阶段绑定的 11 个场景控件句柄是否就绪（逐位）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SetupBoundNodes {
+    pub room_name_line_edit: bool,
+    pub axis_mode_button: bool,
+    pub function_mode_button: bool,
+    pub turn_mode_button: bool,
+    pub turn_time_button: bool,
+    pub lock_button: bool,
+    pub chat_button_setup: bool,
+    pub chat_button_play: bool,
+    pub chat_pop_up: bool,
+    pub chat_box: bool,
+    pub chat_line_edit: bool,
+}
+
+impl SetupBoundNodes {
+    /// 全部 11 个节点都已绑定（便捷构造，供完整场景或测试使用）。
+    pub const fn all() -> Self {
+        Self {
+            room_name_line_edit: true,
+            axis_mode_button: true,
+            function_mode_button: true,
+            turn_mode_button: true,
+            turn_time_button: true,
+            lock_button: true,
+            chat_button_setup: true,
+            chat_button_play: true,
+            chat_pop_up: true,
+            chat_box: true,
+            chat_line_edit: true,
+        }
+    }
+}
+
+/// `GraphwarSetupControl` 宿主机接口（无 Godot 类型依赖，供单测与 Wave 3 真场景共用，观测）。
+pub trait SetupControlHost {
+    /// 绑定 `ready` 所需的 11 个场景节点句柄。
+    fn bind_setup_nodes(&mut self) -> SetupBoundNodes;
+
+    /// 连接一条 Godot 信号（`ready` 中的 3 条接线）。
+    fn connect_signal(&mut self, source: SetupSignalSource, signal_name: &str, handler_name: &str);
+
+    /// 记录/挂载 `ready` 中 7 个 `GraphwarButton` 的原生回调目标。
+    fn bind_setup_button_target(&mut self, target: SetupButtonTarget);
+
+    /// 向 `GraphwarBackend` 订阅事件名（`game_state_info_event` 与 `chat_message_event`）。
+    fn subscribe_backend_event(&mut self, event_name: &'static str);
+
+    /// 对应 `Object::call_deferred(method_name)`（`on_visibility_change` → `"force_title_update"`）。
+    fn call_deferred(&mut self, method_name: &str);
+
+    /// 写入 `backend.game_name` 字段（`on_text_change` 无条件写入）。
+    fn set_backend_game_name(&mut self, name: &str);
+
+    /// 客户端存在时调用 `GraphwarGameClient::request_game_name_change`。
+    fn request_game_name_change(&mut self, name: &str);
+
+    /// 客户端存在时调用 `GraphwarGameClient::send_chat_message`。
+    fn send_chat_message(&mut self, message: &str);
+
+    /// 对应 `ChatLineEdit::clear()`（`on_chat_submitted` 无条件清空）。
+    fn clear_chat_line_edit(&mut self);
+
+    /// `backend.game_client.is_some()`。
+    fn has_game_client(&self) -> bool;
+
+    /// `backend.game_server.is_some()`（本地主机建房为 true，远端客户端为 false）。
+    fn has_local_server(&self) -> bool;
+
+    /// `CanvasItem::is_visible_in_tree()`。
+    fn is_visible_in_tree(&self) -> bool;
+
+    /// `Control::get_size().x`（供 `ChatBox` 字号计算）。
+    fn control_size_x(&self) -> f32;
+
+    /// `GraphwarPlayerManager` 全部 `(player_id, connection_id)` 条目。
+    fn all_players(&self) -> Vec<(u32, u32)>;
+
+    /// `GraphwarLocalPlayerManager` 本地 `player_id` 列表。
+    fn local_player_ids(&self) -> Vec<u32>;
+
+    /// `GraphwarTeamManager::get_team(player_id)`。
+    fn player_team(&self, player_id: u32) -> Option<Team>;
+
+    /// `GraphwarSoldierManager::get_soldiers_from_owner(player_id).len()`。
+    fn player_soldier_count(&self, player_id: u32) -> usize;
+
+    /// `GraphwarNameManager::get_name(player_id)`。
+    fn player_name(&self, player_id: u32) -> Option<String>;
+
+    /// `GraphwarRankManager::get_rank(player_id)`。
+    fn player_rank(&self, player_id: u32) -> Option<u32>;
+
+    /// `GraphwarTextureLoader::get_rank_texture(rank)`。
+    fn rank_texture_path(&self, rank: u32) -> Option<String>;
+
+    /// `GraphwarGraphicsManager` 玩家外观名（skin / face / hat）。
+    fn player_graphics(&self, player_id: u32) -> PlayerGraphicsNames;
+
+    /// `GraphwarTextureLoader::get_skin_texture(name)`。
+    fn skin_texture_path(&self, name: &str) -> Option<String>;
+
+    /// `GraphwarTextureLoader::get_face_texture(name)`。
+    fn face_texture_path(&self, name: &str) -> Option<String>;
+
+    /// `GraphwarTextureLoader::get_hat_texture(name)`。
+    fn hat_texture_path(&self, name: &str) -> Option<String>;
+
+    /// `GraphwarColorManager::get_color(player_id)`（RGB 字节）。
+    fn player_color_rgb(&self, player_id: u32) -> Option<[u8; 3]>;
+
+    /// `GraphwarModeManager` + `GraphwarTurnManager` 当前四格模式。
+    fn current_modes(&self) -> SetupOptions;
+
+    /// `GraphwarGameStateManager` 当前房间名。
+    fn game_name(&self) -> String;
+
+    /// `GraphwarGameStateManager` 当前锁定标志。
+    fn is_game_locked(&self) -> bool;
+
+    /// `GraphwarClientConnectionHandler` 当前连接地址。
+    fn connection_socket_addr(&self) -> Option<std::net::SocketAddr>;
+
+    /// 实例化玩家行并加入对应队伍容器（`Team1Container` / `Team2Container`）。
+    fn instantiate_entry(&mut self, team: Team, scene_path: &str, player_id: u32);
+
+    /// 对过期或换队的玩家行调用 `Node::queue_free()`。
+    fn queue_free_entry(&mut self, team: Team, player_id: u32);
+
+    /// 玩家行内 `SoldierIconContainer.get_children().len()`。
+    fn entry_soldier_slot_count(&self, team: Team, player_id: u32) -> usize;
+
+    /// 为新建玩家行的单个按钮挂载原生回调（`connect_entry_buttons`）。
+    fn bind_entry_button(&mut self, team: Team, player_id: u32, kind: EntryButtonKind);
+
+    /// 更新玩家行第 `slot_index` 个士兵槽位的可见性与贴图。
+    ///
+    /// `visible` 同时决定 `SkinIcon`/`FaceIcon`/`HatIcon` 可见性与 `EmptyIcon` 的反极性 `!visible`。
+    #[allow(clippy::too_many_arguments)]
+    fn set_entry_soldier_slot(
+        &mut self,
+        team: Team,
+        player_id: u32,
+        slot_index: usize,
+        visible: bool,
+        skin_tex: Option<&str>,
+        face_tex: Option<&str>,
+        hat_tex: Option<&str>,
+    );
+
+    /// 对应 `PlayerNameLabel::set_text(name)`。
+    fn set_entry_player_name(&mut self, team: Team, player_id: u32, name: &str);
+
+    /// 对应 `RankIcon.call("set_texture", texture)`（每行只调一次）。
+    fn set_entry_rank_texture(&mut self, team: Team, player_id: u32, texture_path: &str);
+
+    /// 对应遍历 `PlayerListContainer` 下全部 `Button` 子孙节点并调 `BaseButton::set_disabled(disabled)`。
+    fn set_player_list_buttons_disabled(&mut self, disabled: bool);
+
+    /// 更新 4 个模式按钮图标（`Button::set_button_icon`）。
+    fn set_mode_button_icon(&mut self, button: SetupModeButton, icon_path: &str);
+
+    /// 对应 `RoomNameLineEdit::set_editable(editable)`。
+    fn set_room_name_editable(&mut self, editable: bool);
+
+    /// 对应 `RoomNameLineEdit::set_text(text)`。
+    fn set_room_name_text(&mut self, text: &str);
+
+    /// 对应 `LockButton::set_button_icon(icon_path)`。
+    fn set_lock_button_icon(&mut self, icon_path: &str);
+
+    /// 对应 `ChatButtonSetup` / `ChatButtonPlay` 的 `Button::set_button_icon`。
+    fn set_chat_button_icon(&mut self, slot: ChatButtonSlot, icon_path: &str);
+
+    /// 对应 `ChatButtonPlay::set_disabled(disabled)`。
+    fn set_play_chat_button_disabled(&mut self, disabled: bool);
+
+    /// 对应 `ChatPopUp::is_visible()`。
+    fn is_chat_pop_up_visible(&self) -> bool;
+
+    /// 对应 `ChatPopUp::set_visible(visible)`。
+    fn set_chat_pop_up_visible(&mut self, visible: bool);
+
+    /// 对应 `ChatBox::clear()`。
+    fn chat_box_clear(&mut self);
+    /// 对应 `ChatBox::push_font_size(size)`。
+    fn chat_box_push_font_size(&mut self, size: i32);
+    /// 对应 `ChatBox::push_outline_size(size)`。
+    fn chat_box_push_outline_size(&mut self, size: i32);
+    /// 对应 `ChatBox::push_outline_color(rgba)`。
+    fn chat_box_push_outline_color(&mut self, rgba: [f32; 4]);
+    /// 对应 `ChatBox::push_color(rgba)`。
+    fn chat_box_push_color(&mut self, rgba: [f32; 4]);
+    /// 对应 `ChatBox::append_text(text)`。
+    fn chat_box_append_text(&mut self, text: &str);
+    /// 对应 `ChatBox::pop()`。
+    fn chat_box_pop(&mut self);
+
+    /// 场景中是否存在 `GameIpLabel`。
+    fn has_game_ip_label(&self) -> bool;
+    /// 对应 `GameIpLabel::set_text(text)`。
+    fn set_game_ip_label_text(&mut self, text: &str);
+    /// 读取 `user://local_ip.config`（文件不存在返回 `None`）。
+    fn read_local_ip_config(&self, path: &str) -> Option<String>;
+    /// 覆写 `user://local_ip.config` 并立即关闭（对应 `store_string` + `close`）。
+    fn write_local_ip_config(&mut self, path: &str, contents: &str);
+    /// 对应 `local_ip_address::local_ip()`。
+    fn probe_local_ip(&self) -> Result<std::net::IpAddr, String>;
+}
+
+/// 原版 `GraphwarSetupControl` 的纯 Rust 状态机与控制器核心（逐位/观测）。
+///
+/// 全部 9 个缓存/脏标记字节的初值均对齐原版 `init`（Linux / Windows 2.0.60 逐位）：
+/// * `prev_axis_mode = EveryUnit` (3)
+/// * `prev_function_mode = NormalFunction` (0)
+/// * `prev_turn_mode = SimultaneousTurns` (1，匹配 `GameSetup.tscn` 默认图标)
+/// * `prev_time_mode = Timer1m` (1，匹配 `GameSetup.tscn` 默认图标)
+/// * `prev_locked = false` (0，匹配 `GameSetup.tscn` 默认 `unlock.svg`)
+/// * `chat_dirty = false` (0)
+/// * `ip_dirty = true` (1)
+/// * `prev_is_leader_local = None` (2)
+/// * `chat_icon_state = ClosedNoUnread` (0)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupControlCore {
+    pub bound_nodes: SetupBoundNodes,
+    pub team1_entries: std::collections::BTreeSet<u32>,
+    pub team2_entries: std::collections::BTreeSet<u32>,
+    pub chat_messages: Vec<ChatMessageEntry>,
+    pub prev_axis_mode: AxisMode,
+    pub prev_function_mode: FunctionMode,
+    pub prev_turn_mode: TurnMode,
+    pub prev_time_mode: TimeMode,
+    pub prev_locked: bool,
+    pub chat_dirty: bool,
+    pub ip_dirty: bool,
+    pub prev_is_leader_local: Option<bool>,
+    pub chat_icon_state: ChatIconState,
+}
+
+impl Default for SetupControlCore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SetupControlCore {
+    /// 对齐原版 `GraphwarSetupControl::init` 构造初始状态（逐位）。
+    pub fn new() -> Self {
+        Self {
+            bound_nodes: SetupBoundNodes::default(),
+            team1_entries: std::collections::BTreeSet::new(),
+            team2_entries: std::collections::BTreeSet::new(),
+            chat_messages: Vec::new(),
+            prev_axis_mode: AxisMode::EveryUnit,
+            prev_function_mode: FunctionMode::NormalFunction,
+            prev_turn_mode: TurnMode::SimultaneousTurns,
+            prev_time_mode: TimeMode::Timer1m,
+            prev_locked: false,
+            chat_dirty: false,
+            ip_dirty: true,
+            prev_is_leader_local: None,
+            chat_icon_state: ChatIconState::ClosedNoUnread,
+        }
+    }
+
+    /// 对应 `GraphwarSetupControl::ready`：绑定 11 个节点、连 3 条信号、挂 7 个原生按钮回调、订阅 2 条后端事件（逐位）。
+    pub fn ready<H: SetupControlHost>(&mut self, host: &mut H) {
+        self.bound_nodes = host.bind_setup_nodes();
+
+        // 1. 3 条 Godot 信号接线（严格按原版顺序：RoomNameLineEdit → self → ChatLineEdit）
+        if self.bound_nodes.room_name_line_edit {
+            let (src, sig, handler) = READY_SIGNAL_WIRINGS[0];
+            host.connect_signal(src, sig, handler);
+        }
+        {
+            let (src, sig, handler) = READY_SIGNAL_WIRINGS[1];
+            host.connect_signal(src, sig, handler);
+        }
+
+        // 2. 7 个原生 GraphwarButton.callbacks 按钮目标
+        if self.bound_nodes.axis_mode_button {
+            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Axis));
+        }
+        if self.bound_nodes.function_mode_button {
+            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Function));
+        }
+        if self.bound_nodes.turn_mode_button {
+            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Turn));
+        }
+        if self.bound_nodes.turn_time_button {
+            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Time));
+        }
+        if self.bound_nodes.lock_button {
+            host.bind_setup_button_target(SetupButtonTarget::Lock);
+        }
+        if self.bound_nodes.chat_button_setup {
+            host.bind_setup_button_target(SetupButtonTarget::Chat(ChatButtonSlot::Setup));
+        }
+        if self.bound_nodes.chat_button_play {
+            host.bind_setup_button_target(SetupButtonTarget::Chat(ChatButtonSlot::Play));
+        }
+
+        // ChatLineEdit 位于父节点子树（ChatPopUp 下）
+        if self.bound_nodes.chat_line_edit {
+            let (src, sig, handler) = READY_SIGNAL_WIRINGS[2];
+            host.connect_signal(src, sig, handler);
+        }
+
+        // 3. 2 条后端事件订阅
+        host.subscribe_backend_event(GAME_STATE_INFO_EVENT_NAME);
+        host.subscribe_backend_event(CHAT_MESSAGE_EVENT_NAME);
+    }
+
+    /// 对应 `GraphwarSetupControl::on_text_change`（逐位）。
+    ///
+    /// 无条件更新 `backend.game_name`；仅当 `game_client` 存在时发送 `request_game_name_change`。
+    pub fn on_text_change<H: SetupControlHost>(&mut self, host: &mut H, new_text: &str) {
+        host.set_backend_game_name(new_text);
+        if host.has_game_client() {
+            host.request_game_name_change(new_text);
+        }
+    }
+
+    /// 对应 `GraphwarSetupControl::on_visibility_change`（逐位）。
+    ///
+    /// 通过 `call_deferred("force_title_update")` 延迟刷新房间名输入框。
+    pub fn on_visibility_change<H: SetupControlHost>(&mut self, host: &mut H) {
+        host.call_deferred(DEFERRED_FORCE_TITLE_UPDATE);
+    }
+
+    /// 对应 `GraphwarSetupControl::force_title_update`（逐位）。
+    ///
+    /// 仅当 `RoomNameLineEdit` 已绑定且 `game_client` 存在时，从 `GraphwarGameStateManager`
+    /// 读取房间名并写回 `RoomNameLineEdit::set_text`。
+    pub fn force_title_update<H: SetupControlHost>(&mut self, host: &mut H) {
+        if self.bound_nodes.room_name_line_edit && host.has_game_client() {
+            let name = host.game_name();
+            host.set_room_name_text(&name);
+        }
+    }
+
+    /// 对应 `GraphwarSetupControl::on_chat_submitted`（逐位）。
+    ///
+    /// 客户端存在时发送聊天消息；无论客户端是否存在，只要 `ChatLineEdit` 已绑定就清空输入框。
+    pub fn on_chat_submitted<H: SetupControlHost>(&mut self, host: &mut H, message: &str) {
+        if host.has_game_client() {
+            host.send_chat_message(message);
+        }
+        if self.bound_nodes.chat_line_edit {
+            host.clear_chat_line_edit();
+        }
+    }
+
+    /// 对应 `GraphwarSetupControl::enable_play_chat_button`（逐位）。
+    pub fn enable_play_chat_button<H: SetupControlHost>(&self, host: &mut H, enabled: bool) {
+        if self.bound_nodes.chat_button_play {
+            host.set_play_chat_button_disabled(play_chat_button_disabled(enabled));
+        }
+    }
+
+    /// 对应 `ChatButtonSetup` / `ChatButtonPlay` 按下时的原生回调闭包（逐位）。
+    ///
+    /// * 计算 `new_open = (self.chat_icon_state != Open)`（`0→1`, `2→1`, `1→0`）；
+    /// * 更新被点击按钮图标为 `new_open` 对应的聊天图标；
+    /// * 更新 `self.chat_icon_state` 为 `Open` 或 `ClosedNoUnread`；
+    /// * 若 `ChatPopUp` 已绑定，调用 `set_visible(new_open)`。
+    pub fn on_chat_button_pressed<H: SetupControlHost>(
+        &mut self,
+        host: &mut H,
+        slot: ChatButtonSlot,
+    ) {
+        let new_open = self.chat_icon_state.toggled_open();
+        let next_state = self.chat_icon_state.toggled_state();
+        let slot_bound = match slot {
+            ChatButtonSlot::Setup => self.bound_nodes.chat_button_setup,
+            ChatButtonSlot::Play => self.bound_nodes.chat_button_play,
+        };
+        if slot_bound {
+            host.set_chat_button_icon(slot, next_state.icon_path());
+        }
+        self.chat_icon_state = next_state;
+        if self.bound_nodes.chat_pop_up {
+            host.set_chat_pop_up_visible(new_open);
+        }
+    }
+
+    /// 对应 `ready` 订阅的 `game_state_info_event` 后端回调（逐位）。
+    ///
+    /// 断言事件为 `Event::GameStateInfo`（tag 30，否则 panic）；当状态为 `Setup`（1）时
+    /// 置 `ip_dirty = true`，其它状态忽略。
+    pub fn on_game_state_info_event(&mut self, event: crate::events::Event, state_byte: u8) {
+        assert_eq!(
+            event,
+            crate::events::Event::GameStateInfo,
+            "game_state_info_event expects Event::GameStateInfo (tag 30)"
+        );
+        if state_byte == GAME_STATE_SETUP_BYTE {
+            self.ip_dirty = true;
+        }
+    }
+
+    /// 对应 `ready` 订阅的 `chat_message_event` 后端回调（逐位）。
+    ///
+    /// 断言事件为 `Event::ChatMessage`（tag 71，否则 panic）；将 `(sender_connection_id, None, message)`
+    /// 压入 `chat_messages`，置 `chat_dirty = true`；若当前聊天图标态为 `ClosedNoUnread`（0），
+    /// 同时将 `ChatButtonSetup` 与 `ChatButtonPlay` 图标切换为 `ClosedUnread`（2）并置状态为 2。
+    pub fn on_chat_message_event<H: SetupControlHost>(
+        &mut self,
+        host: &mut H,
+        event: crate::events::Event,
+        sender_connection_id: u32,
+        message: String,
+    ) {
+        assert_eq!(
+            event,
+            crate::events::Event::ChatMessage,
+            "chat_message_event expects Event::ChatMessage (tag 71)"
+        );
+        self.chat_messages.push(ChatMessageEntry {
+            sender_connection_id,
+            cached_sender_name: None,
+            text: message,
+        });
+        self.chat_dirty = true;
+        if self.chat_icon_state == ChatIconState::ClosedNoUnread {
+            let unread_icon = ChatIconState::ClosedUnread.icon_path();
+            if self.bound_nodes.chat_button_setup {
+                host.set_chat_button_icon(ChatButtonSlot::Setup, unread_icon);
+            }
+            if self.bound_nodes.chat_button_play {
+                host.set_chat_button_icon(ChatButtonSlot::Play, unread_icon);
+            }
+            self.chat_icon_state = ChatIconState::ClosedUnread;
+        }
+    }
+
+    /// 对应 `GraphwarSetupControl::is_leader_local`（逐位）。
+    pub fn is_leader_local<H: SetupControlHost>(&self, host: &H) -> bool {
+        let players = host.all_players();
+        let locals = host.local_player_ids();
+        is_leader_local_from_players(&players, &locals)
+    }
+
+    /// 对应 `GraphwarSetupControl::connect_entry_buttons`（逐位）。
+    ///
+    /// 依次为 4 个行按钮挂载原生回调，并在末尾将 `prev_is_leader_local` 置为 `None`（强制下一次
+    /// 房主门控遍历刷新新建行的按钮禁用状态）。
+    pub fn connect_entry_buttons<H: SetupControlHost>(
+        &mut self,
+        host: &mut H,
+        team: Team,
+        player_id: u32,
+    ) {
+        for kind in EntryButtonKind::ALL {
+            host.bind_entry_button(team, player_id, kind);
+        }
+        self.prev_is_leader_local = None;
+    }
+
+    /// 对应 `GraphwarSetupControl::update_soldiers`（逐位）。
+    pub fn update_soldiers<H: SetupControlHost>(
+        &self,
+        host: &mut H,
+        team: Team,
+        player_id: u32,
+    ) {
+        let actual_team = host.player_team(player_id);
+        let soldier_count = host.player_soldier_count(player_id);
+        let slot_count = host.entry_soldier_slot_count(team, player_id);
+        let visibility = soldier_slot_visibility(actual_team, soldier_count, slot_count);
+        let gfx = host.player_graphics(player_id);
+        let skin_tex = gfx.skin.as_deref().and_then(|s| host.skin_texture_path(s));
+        let face_tex = gfx.face.as_deref().and_then(|f| host.face_texture_path(f));
+        let hat_tex = gfx.hat.as_deref().and_then(|h| host.hat_texture_path(h));
+        for (slot_index, visible) in visibility.into_iter().enumerate() {
+            host.set_entry_soldier_slot(
+                team,
+                player_id,
+                slot_index,
+                visible,
+                skin_tex.as_deref(),
+                face_tex.as_deref(),
+                hat_tex.as_deref(),
+            );
+        }
+    }
+
+    /// 对应 `GraphwarSetupControl::update_name`（逐位）。
+    pub fn update_name<H: SetupControlHost>(&self, host: &mut H, team: Team, player_id: u32) {
+        if let Some(name) = host.player_name(player_id) {
+            host.set_entry_player_name(team, player_id, &name);
+        }
+    }
+
+    /// 对应 `GraphwarSetupControl::update_rank`（逐位）。
+    pub fn update_rank<H: SetupControlHost>(&self, host: &mut H, team: Team, player_id: u32) {
+        let rank = host.player_rank(player_id);
+        let texture = resolve_rank_icon(rank, |r| host.rank_texture_path(r));
+        host.set_entry_rank_texture(team, player_id, &texture);
+    }
+
+    /// 对应 `GraphwarSetupControl::process`（9 段完整每帧同步，逐位/观测）。
+    pub fn process<H: SetupControlHost>(&mut self, host: &mut H) {
+        if host.has_game_client() {
+            if host.is_visible_in_tree() {
+                let players = host.all_players();
+                let active_ids: std::collections::BTreeSet<u32> =
+                    players.iter().map(|&(pid, _)| pid).collect();
+
+                // 1. 清理过期或换队的 Team1 / Team2 玩家行
+                let stale_t1: Vec<u32> = self
+                    .team1_entries
+                    .iter()
+                    .copied()
+                    .filter(|&pid| !active_ids.contains(&pid) || host.player_team(pid) != Some(Team::One))
+                    .collect();
+                for pid in stale_t1 {
+                    host.queue_free_entry(Team::One, pid);
+                    self.team1_entries.remove(&pid);
+                }
+
+                let stale_t2: Vec<u32> = self
+                    .team2_entries
+                    .iter()
+                    .copied()
+                    .filter(|&pid| !active_ids.contains(&pid) || host.player_team(pid) != Some(Team::Two))
+                    .collect();
+                for pid in stale_t2 {
+                    host.queue_free_entry(Team::Two, pid);
+                    self.team2_entries.remove(&pid);
+                }
+
+                // 2. 同步或新建两队玩家行
+                for &(pid, _conn) in &players {
+                    match host.player_team(pid) {
+                        Some(Team::One) => {
+                            if !self.team1_entries.contains(&pid) {
+                                host.instantiate_entry(Team::One, TEAM1_ENTRY_SCENE_PATH, pid);
+                                self.team1_entries.insert(pid);
+                                self.connect_entry_buttons(host, Team::One, pid);
+                            }
+                            self.update_soldiers(host, Team::One, pid);
+                            self.update_name(host, Team::One, pid);
+                            self.update_rank(host, Team::One, pid);
+                        }
+                        Some(Team::Two) => {
+                            if !self.team2_entries.contains(&pid) {
+                                host.instantiate_entry(Team::Two, TEAM2_ENTRY_SCENE_PATH, pid);
+                                self.team2_entries.insert(pid);
+                                self.connect_entry_buttons(host, Team::Two, pid);
+                            }
+                            self.update_soldiers(host, Team::Two, pid);
+                            self.update_name(host, Team::Two, pid);
+                            self.update_rank(host, Team::Two, pid);
+                        }
+                        None => {}
+                    }
+                }
+
+                // 3. 房主门控：变化或失效时批量设置 PlayerListContainer 下按钮禁用态
+                let leader = self.is_leader_local(host);
+                if self.prev_is_leader_local != Some(leader) {
+                    self.prev_is_leader_local = Some(leader);
+                    host.set_player_list_buttons_disabled(!leader);
+                }
+
+                // 4. 4 个模式图标差异刷新
+                let modes = host.current_modes();
+                if self.bound_nodes.axis_mode_button && modes.axis != self.prev_axis_mode {
+                    self.prev_axis_mode = modes.axis;
+                    host.set_mode_button_icon(SetupModeButton::Axis, modes.axis.icon_path());
+                }
+                if self.bound_nodes.function_mode_button && modes.function != self.prev_function_mode {
+                    self.prev_function_mode = modes.function;
+                    host.set_mode_button_icon(SetupModeButton::Function, modes.function.icon_path());
+                }
+                if self.bound_nodes.turn_mode_button && modes.turns != self.prev_turn_mode {
+                    self.prev_turn_mode = modes.turns;
+                    host.set_mode_button_icon(SetupModeButton::Turn, modes.turns.icon_path());
+                }
+                if self.bound_nodes.turn_time_button && modes.time != self.prev_time_mode {
+                    self.prev_time_mode = modes.time;
+                    host.set_mode_button_icon(SetupModeButton::Time, modes.time.icon_path());
+                }
+
+                // 5. RoomNameLineEdit 可编辑态与非房主房间名同步
+                if self.bound_nodes.room_name_line_edit {
+                    let leader_now = self.is_leader_local(host);
+                    host.set_room_name_editable(leader_now);
+                    if !leader_now {
+                        let room_name = host.game_name();
+                        host.set_room_name_text(&room_name);
+                    }
+                }
+
+                // 6. LockButton 图标差异刷新
+                if self.bound_nodes.lock_button {
+                    let locked = host.is_game_locked();
+                    if locked != self.prev_locked {
+                        self.prev_locked = locked;
+                        host.set_lock_button_icon(lock_option_icon_path(locked));
+                    }
+                }
+            }
+
+            // 7. ChatBox 倒序富文本渲染（隐藏时仍执行，保证对局中聊天更新）
+            if self.chat_dirty {
+                self.chat_dirty = false;
+                let width = host.control_size_x();
+                let font_size = chat_font_size_for_width(width);
+                if self.bound_nodes.chat_box {
+                    host.chat_box_clear();
+                    let players = host.all_players();
+                    for entry in self.chat_messages.iter_mut().rev() {
+                        let min_pid = players
+                            .iter()
+                            .filter(|&&(_, conn)| conn == entry.sender_connection_id)
+                            .map(|&(pid, _)| pid)
+                            .min();
+
+                        let sender_rgb = match min_pid {
+                            None => {
+                                if entry.cached_sender_name.is_some() {
+                                    Some(CHAT_FALLBACK_SENDER_RGB)
+                                } else {
+                                    None
+                                }
+                            }
+                            Some(pid) => {
+                                if entry.cached_sender_name.is_none() {
+                                    entry.cached_sender_name = host.player_name(pid);
+                                }
+                                if entry.cached_sender_name.is_some() {
+                                    host.player_color_rgb(pid)
+                                } else {
+                                    None
+                                }
+                            }
+                        };
+
+                        if let (Some(rgb), Some(name)) = (sender_rgb, entry.cached_sender_name.as_deref()) {
+                            let sender_rgba = [
+                                rgb[0] as f32 / 255.0,
+                                rgb[1] as f32 / 255.0,
+                                rgb[2] as f32 / 255.0,
+                                1.0,
+                            ];
+                            host.chat_box_push_font_size(font_size);
+                            host.chat_box_push_outline_size(CHAT_OUTLINE_SIZE);
+                            host.chat_box_push_outline_color(CHAT_OUTLINE_COLOR);
+                            host.chat_box_push_color(sender_rgba);
+                            host.chat_box_append_text(&format!("{name}: "));
+                            host.chat_box_pop();
+                            host.chat_box_push_color(CHAT_BODY_COLOR);
+                            host.chat_box_append_text(&entry.text);
+                            host.chat_box_append_text("\n");
+                            host.chat_box_pop();
+                            host.chat_box_pop();
+                            host.chat_box_pop();
+                            host.chat_box_pop();
+                        }
+                    }
+                }
+            }
+
+            // 8. ChatPopUp 外部隐藏同步（例如切换屏幕把弹窗藏掉后复位两个聊天图标）
+            if self.bound_nodes.chat_pop_up
+                && !host.is_chat_pop_up_visible()
+                && self.chat_icon_state == ChatIconState::Open
+            {
+                let closed_icon = ChatIconState::ClosedNoUnread.icon_path();
+                if self.bound_nodes.chat_button_setup {
+                    host.set_chat_button_icon(ChatButtonSlot::Setup, closed_icon);
+                }
+                if self.bound_nodes.chat_button_play {
+                    host.set_chat_button_icon(ChatButtonSlot::Play, closed_icon);
+                }
+                self.chat_icon_state = ChatIconState::ClosedNoUnread;
+            }
+        }
+
+        // 9. GameIpLabel + user://local_ip.config 崩溃金丝雀（无客户端时同样清脏位）
+        if self.ip_dirty {
+            if host.has_game_ip_label() && host.has_game_client() {
+                if let Some(mut addr) = host.connection_socket_addr() {
+                    if host.has_local_server() {
+                        let prev_crashed =
+                            host.read_local_ip_config(LOCAL_IP_CONFIG_PATH).as_deref() == Some("0");
+                        if !prev_crashed {
+                            host.write_local_ip_config(LOCAL_IP_CONFIG_PATH, "0");
+                            if let Ok(local_ip) = host.probe_local_ip() {
+                                addr.set_ip(local_ip);
+                            }
+                            host.write_local_ip_config(LOCAL_IP_CONFIG_PATH, "1");
+                        }
+                    }
+                    host.set_game_ip_label_text(&addr.to_string());
+                }
+            }
+            self.ip_dirty = false;
+        }
+    }
+
+    /// 对应 `GraphwarSetupControl::clear_state`（逐位）。
+    ///
+    /// 严格按原版顺序：
+    /// 1. `ChatBox::clear()`；
+    /// 2. `ChatButtonSetup` 图标复位为键 0；
+    /// 3. `ChatButtonPlay` 图标复位为键 0；
+    /// 4. `chat_icon_state = ClosedNoUnread` (0)；
+    /// 5. `ChatPopUp::set_visible(false)`。
+    /// 注：原版不清空 `chat_messages` 向量（Linux / Windows 两端逐位核实）。
+    pub fn clear_state<H: SetupControlHost>(&mut self, host: &mut H) {
+        if self.bound_nodes.chat_box {
+            host.chat_box_clear();
+        }
+        let closed_icon = ChatIconState::ClosedNoUnread.icon_path();
+        if self.bound_nodes.chat_button_setup {
+            host.set_chat_button_icon(ChatButtonSlot::Setup, closed_icon);
+        }
+        if self.bound_nodes.chat_button_play {
+            host.set_chat_button_icon(ChatButtonSlot::Play, closed_icon);
+        }
+        self.chat_icon_state = ChatIconState::ClosedNoUnread;
+        if self.bound_nodes.chat_pop_up {
+            host.set_chat_pop_up_visible(false);
+        }
+    }
+}
+
+/// 构造共享 `SetupControlCore` 的聊天按钮切换原生闭包（可压入 `GraphwarButton.callbacks`，逐位）。
+pub fn make_chat_toggle_callback<H: SetupControlHost + 'static>(
+    core: std::rc::Rc<std::cell::RefCell<SetupControlCore>>,
+    host: std::rc::Rc<std::cell::RefCell<H>>,
+    slot: ChatButtonSlot,
+) -> SetupButtonCallback {
+    Box::new(move |_input_text: &str| {
+        let mut core = core.borrow_mut();
+        let mut host = host.borrow_mut();
+        core.on_chat_button_pressed(&mut *host, slot);
+    })
+}
+
+/// 构造 `game_state_info_event` 后端订阅闭包（tag 30，逐位）。
+pub fn make_game_state_event_callback(
+    core: std::rc::Rc<std::cell::RefCell<SetupControlCore>>,
+) -> Box<dyn FnMut(crate::events::Event, u8)> {
+    Box::new(move |event, state_byte| {
+        core.borrow_mut().on_game_state_info_event(event, state_byte);
+    })
+}
+
+/// 构造 `chat_message_event` 后端订阅闭包（tag 71，逐位）。
+pub fn make_chat_message_event_callback<H: SetupControlHost + 'static>(
+    core: std::rc::Rc<std::cell::RefCell<SetupControlCore>>,
+    host: std::rc::Rc<std::cell::RefCell<H>>,
+) -> Box<dyn FnMut(crate::events::Event, u32, String)> {
+    Box::new(move |event, sender_connection_id, message| {
+        let mut core = core.borrow_mut();
+        let mut host = host.borrow_mut();
+        core.on_chat_message_event(&mut *host, event, sender_connection_id, message);
+    })
+}
+
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
 // ---------------------------------------------------------------------------
@@ -2042,6 +3325,9 @@ pub struct GraphwarSetupControl {
     /// 没找到 / 连不上的节点名（记账，不 panic）。
     missing: Rc<RefCell<Vec<String>>>,
 
+    /// Wave 2 原版控制器核心状态机（无引擎依赖、供 Wave 3 场景挂载复用）。
+    core: setup::SetupControlCore,
+
     ready_calls: i64,
     text_change_calls: i64,
     visibility_change_calls: i64,
@@ -2067,6 +3353,7 @@ impl IControl for GraphwarSetupControl {
             icon_keys: [setup::CLEAR_STATE_DEFAULT_ICON_KEY; 2],
             wired: 0,
             missing: Rc::new(RefCell::new(Vec::new())),
+            core: setup::SetupControlCore::new(),
             ready_calls: 0,
             text_change_calls: 0,
             visibility_change_calls: 0,
@@ -2259,6 +3546,66 @@ impl GraphwarSetupControl {
             return;
         };
         button.set_disabled(setup::play_chat_button_disabled(enabled));
+    }
+
+    /// 取得内部 Wave 2 纯逻辑核心引用（供 Wave 3 挂载与验收复用）。
+    pub fn core(&self) -> &setup::SetupControlCore {
+        &self.core
+    }
+
+    /// 取得内部 Wave 2 纯逻辑核心可变引用。
+    pub fn core_mut(&mut self) -> &mut setup::SetupControlCore {
+        &mut self.core
+    }
+
+    /// 对应 `GraphwarSetupControl::is_leader_local`（委托给 [`setup::SetupControlCore`]）。
+    pub fn is_leader_local<H: setup::SetupControlHost>(&self, host: &H) -> bool {
+        self.core.is_leader_local(host)
+    }
+
+    /// 对应 `GraphwarSetupControl::update_name`（委托给 [`setup::SetupControlCore`]）。
+    pub fn update_name<H: setup::SetupControlHost>(&self, host: &mut H, team: Team, player_id: u32) {
+        self.core.update_name(host, team, player_id);
+    }
+
+    /// 对应 `GraphwarSetupControl::update_rank`（委托给 [`setup::SetupControlCore`]）。
+    pub fn update_rank<H: setup::SetupControlHost>(&self, host: &mut H, team: Team, player_id: u32) {
+        self.core.update_rank(host, team, player_id);
+    }
+
+    /// 对应 `GraphwarSetupControl::update_soldiers`（委托给 [`setup::SetupControlCore`]）。
+    pub fn update_soldiers<H: setup::SetupControlHost>(
+        &self,
+        host: &mut H,
+        team: Team,
+        player_id: u32,
+    ) {
+        self.core.update_soldiers(host, team, player_id);
+    }
+
+    /// 对应 `GraphwarSetupControl::connect_entry_buttons`（委托给 [`setup::SetupControlCore`]）。
+    pub fn connect_entry_buttons<H: setup::SetupControlHost>(
+        &mut self,
+        host: &mut H,
+        team: Team,
+        player_id: u32,
+    ) {
+        self.core.connect_entry_buttons(host, team, player_id);
+    }
+
+    /// 对应 `GraphwarSetupControl::process`（9 段每帧同步，委托给 [`setup::SetupControlCore::process`]）。
+    pub fn process<H: setup::SetupControlHost>(&mut self, host: &mut H) {
+        self.core.process(host);
+    }
+
+    /// 驱动完整 9 段 `GraphwarSetupControl::process` 逻辑（[`Self::process`] 的显式宿主别名）。
+    pub fn process_with_host<H: setup::SetupControlHost>(&mut self, host: &mut H) {
+        self.process(host);
+    }
+
+    /// 驱动完整 `GraphwarSetupControl::clear_state` 逻辑。
+    pub fn clear_state_with_host<H: setup::SetupControlHost>(&mut self, host: &mut H) {
+        self.core.clear_state(host);
     }
 
     /// `GraphwarSetupControl::clear_state` —— **x86 `0x4c1ae0` / arm64 `0x4c6878`**
@@ -2709,6 +4056,178 @@ mod tests {
 
 #[cfg(feature = "gdext-bindings")]
 pub use node_class::*;
+
+/// Wave 3 真 Godot 场景宿主适配层（挂接 `game_setup.tscn` + `chat_pop_up.tscn`，观测）。
+///
+/// 提供场景节点句柄缓存、RichTextLabel 富文本写入与 `user://local_ip.config` 的
+/// `FileAccess` 读写辅助，供 Wave 3 直接替换 `game_setup.gd` 与 `chat_pop_up.gd`。
+#[cfg(feature = "gdext-bindings")]
+pub mod godot_host {
+    use godot::builtin::{Color, GString};
+    use godot::classes::file_access::ModeFlags;
+    use godot::classes::{
+        BaseButton, Button, Control, FileAccess, Label, LineEdit, Node, ResourceLoader,
+        RichTextLabel, Texture2D,
+    };
+    use godot::obj::{Gd, Singleton};
+
+    use super::{
+        ChatButtonSlot, SetupBoundNodes, SetupModeButton,
+    };
+
+    /// `game_setup.tscn` + `chat_pop_up.tscn` 上与原版结构体字段一一对应的 Godot 节点句柄集合。
+    #[derive(Default)]
+    pub struct GodotSetupSceneNodes {
+        pub room_name_line_edit: Option<Gd<LineEdit>>,
+        pub axis_mode_button: Option<Gd<Button>>,
+        pub function_mode_button: Option<Gd<Button>>,
+        pub turn_mode_button: Option<Gd<Button>>,
+        pub turn_time_button: Option<Gd<Button>>,
+        pub lock_button: Option<Gd<Button>>,
+        pub chat_button_setup: Option<Gd<Button>>,
+        pub chat_button_play: Option<Gd<Button>>,
+        pub chat_pop_up: Option<Gd<Control>>,
+        pub chat_box: Option<Gd<RichTextLabel>>,
+        pub chat_line_edit: Option<Gd<LineEdit>>,
+        pub team1_container: Option<Gd<Control>>,
+        pub team2_container: Option<Gd<Control>>,
+        pub player_list_container: Option<Gd<Control>>,
+        pub game_ip_label: Option<Gd<Label>>,
+    }
+
+    impl GodotSetupSceneNodes {
+        /// 从 `GraphwarSetupControl` 节点与其父节点（`ScreensControl`）及根节点（`GraphwarRootNode`）发现全部节点。
+        pub fn bind_from_scene(setup_control: &Gd<Control>, root_scope: &Gd<Node>) -> Self {
+            let setup_node = setup_control.clone().upcast::<Node>();
+            let parent_scope = setup_node
+                .get_parent()
+                .unwrap_or_else(|| root_scope.clone());
+
+            Self {
+                room_name_line_edit: find_typed(&setup_node, "RoomNameLineEdit"),
+                axis_mode_button: find_typed(&setup_node, "AxisModeButton"),
+                function_mode_button: find_typed(&setup_node, "FunctionModeButton"),
+                turn_mode_button: find_typed(&setup_node, "TurnModeButton"),
+                turn_time_button: find_typed(&setup_node, "TurnTimeButton"),
+                lock_button: find_typed(&setup_node, "LockButton"),
+                chat_button_setup: find_typed(root_scope, "ChatButtonSetup"),
+                chat_button_play: find_typed(root_scope, "ChatButtonPlay"),
+                chat_pop_up: find_typed(&parent_scope, "ChatPopUp"),
+                chat_box: find_typed(&parent_scope, "ChatBox"),
+                chat_line_edit: find_typed(&parent_scope, "ChatLineEdit"),
+                team1_container: find_typed(&setup_node, "Team1Container"),
+                team2_container: find_typed(&setup_node, "Team2Container"),
+                player_list_container: find_typed(&setup_node, "PlayerListContainer"),
+                game_ip_label: find_typed(&setup_node, "GameIpLabel"),
+            }
+        }
+
+        /// 生成供 [`super::SetupControlCore`] 使用的绑定摘要。
+        pub fn bound_summary(&self) -> SetupBoundNodes {
+            SetupBoundNodes {
+                room_name_line_edit: self.room_name_line_edit.is_some(),
+                axis_mode_button: self.axis_mode_button.is_some(),
+                function_mode_button: self.function_mode_button.is_some(),
+                turn_mode_button: self.turn_mode_button.is_some(),
+                turn_time_button: self.turn_time_button.is_some(),
+                lock_button: self.lock_button.is_some(),
+                chat_button_setup: self.chat_button_setup.is_some(),
+                chat_button_play: self.chat_button_play.is_some(),
+                chat_pop_up: self.chat_pop_up.is_some(),
+                chat_box: self.chat_box.is_some(),
+                chat_line_edit: self.chat_line_edit.is_some(),
+            }
+        }
+
+        /// 按路径设置模式按钮图标。
+        pub fn set_mode_button_icon(&mut self, button: SetupModeButton, icon_path: &str) {
+            let slot = match button {
+                SetupModeButton::Axis => self.axis_mode_button.as_mut(),
+                SetupModeButton::Function => self.function_mode_button.as_mut(),
+                SetupModeButton::Turn => self.turn_mode_button.as_mut(),
+                SetupModeButton::Time => self.turn_time_button.as_mut(),
+            };
+            if let (Some(btn), Some(tex)) = (slot, load_texture(icon_path)) {
+                btn.set_button_icon(&tex);
+            }
+        }
+
+        /// 按路径设置锁按钮图标。
+        pub fn set_lock_button_icon(&mut self, icon_path: &str) {
+            if let (Some(btn), Some(tex)) = (self.lock_button.as_mut(), load_texture(icon_path)) {
+                btn.set_button_icon(&tex);
+            }
+        }
+
+        /// 按路径设置聊天按钮图标。
+        pub fn set_chat_button_icon(&mut self, slot: ChatButtonSlot, icon_path: &str) {
+            let target = match slot {
+                ChatButtonSlot::Setup => self.chat_button_setup.as_mut(),
+                ChatButtonSlot::Play => self.chat_button_play.as_mut(),
+            };
+            if let (Some(btn), Some(tex)) = (target, load_texture(icon_path)) {
+                btn.set_button_icon(&tex);
+            }
+        }
+
+        /// 递归禁用/启用 `PlayerListContainer` 下的全部 `Button` 子孙节点。
+        pub fn set_player_list_buttons_disabled(&self, disabled: bool) {
+            if let Some(container) = self.player_list_container.as_ref() {
+                set_descendant_buttons_disabled(&container.clone().upcast::<Node>(), disabled);
+            }
+        }
+
+        /// 将富文本颜色数组转换为 Godot `Color`。
+        pub fn rgba_to_color(rgba: [f32; 4]) -> Color {
+            Color::from_rgba(rgba[0], rgba[1], rgba[2], rgba[3])
+        }
+    }
+
+    /// 读取 `user://local_ip.config` 金丝雀文件（`FileAccess::open(..., READ)`）。
+    pub fn read_local_ip_config(path: &str) -> Option<String> {
+        let mut file = FileAccess::open(&GString::from(path), ModeFlags::READ)?;
+        let text = file.get_as_text().to_string();
+        file.close();
+        Some(text)
+    }
+
+    /// 写入 `user://local_ip.config` 金丝雀文件（`FileAccess::open(..., WRITE)` + `store_string` + `close`）。
+    pub fn write_local_ip_config(path: &str, contents: &str) {
+        if let Some(mut file) = FileAccess::open(&GString::from(path), ModeFlags::WRITE) {
+            file.store_string(&GString::from(contents));
+            file.close();
+        }
+    }
+
+    fn find_typed<T>(root: &Gd<Node>, name: &str) -> Option<Gd<T>>
+    where
+        T: godot::obj::Inherits<Node>,
+    {
+        root.find_child_ex(name)
+            .owned(false)
+            .done()
+            .and_then(|n| n.try_cast::<T>().ok())
+    }
+
+    fn load_texture(path: &str) -> Option<Gd<Texture2D>> {
+        let mut loader = ResourceLoader::singleton();
+        loader
+            .load(&GString::from(path))
+            .and_then(|res| res.try_cast::<Texture2D>().ok())
+    }
+
+    fn set_descendant_buttons_disabled(node: &Gd<Node>, disabled: bool) {
+        let count = node.get_child_count();
+        for idx in 0..count {
+            if let Some(child) = node.get_child(idx) {
+                if let Ok(mut btn) = child.clone().try_cast::<Button>() {
+                    btn.upcast_mut::<BaseButton>().set_disabled(disabled);
+                }
+                set_descendant_buttons_disabled(&child, disabled);
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod f3_landing_tests {
