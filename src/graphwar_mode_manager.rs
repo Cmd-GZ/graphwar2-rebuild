@@ -349,6 +349,21 @@ impl GraphwarModeManager {
         ModeInfoEvent::TimeModeInfo(mode)
     }
 
+    /// 读取当前坐标轴模式（对应原版结构体中的 `axis_mode` 字节）。
+    pub const fn get_axis_mode(&self) -> AxisMode {
+        self.axis_mode
+    }
+
+    /// 读取当前函数模式（对应原版 `FunctionPoints` 等路径读取的 `function_mode` 字节）。
+    pub const fn get_function_mode(&self) -> FunctionMode {
+        self.function_mode
+    }
+
+    /// 读取当前时间模式（对应原版结构体中的 `time_mode` 字节）。
+    pub const fn get_time_mode(&self) -> TimeMode {
+        self.time_mode
+    }
+
     /// 对应 `0x497f3c`：三个事件按 `45 / 46 / 48` 顺序全量广播。
     pub fn send_all_info_events(&self) -> ModeInfoEvents {
         [

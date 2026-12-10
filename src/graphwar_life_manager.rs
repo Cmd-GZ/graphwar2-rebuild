@@ -133,6 +133,11 @@ impl LifeState {
         self.pending_deaths.values().any(|ids| ids.contains(&entity_id))
     }
 
+    /// 对应原版 `GraphwarLifeManager::is_death_queued` 符号名别名。
+    pub fn is_death_queued(&self, entity_id: u32) -> bool {
+        self.has_pending_entity(entity_id)
+    }
+
     // ---- 接线层：原版那几个入口的落地（都是对上面 `set` / `status` 的一层包装）----
 
     /// `new`（x86 `0x454790`）：空表 + 三个订阅名。
@@ -140,12 +145,27 @@ impl LifeState {
         Self { subscribed: SUBSCRIPTIONS.to_vec(), ..Self::default() }
     }
 
+    /// 对应原版三参 `GraphwarLifeManager::set_alive(entity_id, alive, death_tick)`：
+    /// 写入存活表，按 `death_tick` 写入或移除实际死亡 tick 记录，随后广播 `LifeInfo`。
+    pub fn set_alive_with_death_tick(
+        &mut self,
+        soldier_id: u32,
+        alive: bool,
+        death_tick: Option<u32>,
+    ) {
+        self.set(
+            soldier_id,
+            if alive { Status::Alive } else { Status::Dead },
+            death_tick,
+        );
+        self.outbox.push(Event::LifeInfo);
+    }
+
     /// 普通 mode0 存活更新：写 alive，删除旧实际死亡记录，再广播 LifeInfo。
     /// Windows RVA 0x11c0de 是非 mode1 的 remove_entry 分支；mode1 的
     /// 记录写入由精确 tick 提交调用 set(.., Some(actual_tick))。
     pub fn set_alive(&mut self, soldier_id: u32, alive: bool) {
-        self.set(soldier_id, if alive { Status::Alive } else { Status::Dead }, None);
-        self.outbox.push(Event::LifeInfo);
+        self.set_alive_with_death_tick(soldier_id, alive, None);
     }
 
     /// 只追加 pending[death_tick] 并发 LifeQueuedDeath；不提前写 alive 或实际记录。
@@ -161,8 +181,7 @@ impl LifeState {
     pub fn handle_tick(&mut self, tick: u32) -> Vec<u32> {
         let due = self.pending_deaths.remove(&tick).unwrap_or_default();
         for &id in &due {
-            self.set(id, Status::Dead, Some(tick));
-            self.outbox.push(Event::LifeInfo);
+            self.set_alive_with_death_tick(id, false, Some(tick));
         }
         due
     }

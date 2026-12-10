@@ -246,13 +246,22 @@ impl GraphwarEntityEffectManager {
         }
     }
 
-    /// 登记一个实体的特效（原版 `add_entity_effect`，arm64 内联；
-    /// x86 的内联副本在 `0x4741a0` / `0x474a10` / `0x46f310`，Location `:57:26`）。
-    ///
-    /// 语义：写表 + 广播 `EntityEffectInfo`（判别值 56）。
-    pub fn add_entity_effect(&mut self, entity_id: u32, effect_type: EffectType) {
+    /// 登记一个实体的特效（原版符号 `GraphwarEntityEffectManager::set_entity_effect`）：
+    /// 写表并广播 `EntityEffectInfo`（判别值 56）。
+    pub fn set_entity_effect(&mut self, entity_id: u32, effect_type: EffectType) {
         self.effects.insert(entity_id, effect_type);
         self.outbox.push(Event::EntityEffectInfo);
+    }
+
+    /// 历史兼容别名，等价于 [`Self::set_entity_effect`]（原版 `add_entity_effect` 旧称，
+    /// x86 内联副本见模块文档 §6）。
+    pub fn add_entity_effect(&mut self, entity_id: u32, effect_type: EffectType) {
+        self.set_entity_effect(entity_id, effect_type);
+    }
+
+    /// 对应原版符号 `GraphwarEntityEffectManager::get_entity_effect`。
+    pub fn get_entity_effect(&self, entity_id: u32) -> Option<EffectType> {
+        self.get(entity_id)
     }
 
     /// 查表：**死亡结算就是查这一下**（§5）。

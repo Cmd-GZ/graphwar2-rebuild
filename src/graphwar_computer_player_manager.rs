@@ -365,9 +365,12 @@ impl BotProfile {
 }
 
 /// `bot_added_event` 落到 `add_computer_player` 之后要写进 `BotData` 的两组数。
+///
+/// 注：字段名 `connection_id` 为历史兼容保留，实际语义与原版一致为该 Bot 的 **`player_id`**
+/// （键为 `player_id`，见模块文档 §6 及 `handle_server_remote_event` `BotAdded` 臂）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewBot {
-    /// 这条 Bot 用的连接号（同时是 Bot 表的键）。
+    /// 历史兼容字段名；实际语义为该 Bot 的 `player_id`（同时是 Bot 表的键）。
     pub connection_id: u32,
     /// 原始难度参数（= "最多跑几代"）。
     pub level: u32,
@@ -380,15 +383,37 @@ pub struct NewBot {
 }
 
 impl NewBot {
-    /// 复刻调用点：`level` 进，其余两个表算出来。
-    pub const fn from_level(connection_id: u32, level: u32) -> Self {
+    /// 复刻调用点：`level` 进，其余两个表算出来（首参为该 Bot 的 `player_id`）。
+    pub const fn from_level(player_id: u32, level: u32) -> Self {
         Self {
-            connection_id,
+            connection_id: player_id,
             level,
             elite_count: elite_for_level(level),
             per_slot_individuals: PER_SLOT_INDIVIDUALS,
             limit: limit_for_level(level),
         }
+    }
+
+    /// 使用显式五参数（对应原版 `add_computer_player(player_id, level, elite_count, 5, limit)`）构造。
+    pub const fn with_params(
+        player_id: u32,
+        level: u32,
+        elite_count: u32,
+        per_slot_individuals: u32,
+        limit: u32,
+    ) -> Self {
+        Self {
+            connection_id: player_id,
+            level,
+            elite_count,
+            per_slot_individuals,
+            limit,
+        }
+    }
+
+    /// 返回该 Bot 的真实键 `player_id`。
+    pub const fn player_id(&self) -> u32 {
+        self.connection_id
     }
 
     /// 档号。
@@ -531,10 +556,33 @@ impl ComputerPlayers {
         Self::default()
     }
 
-    /// `add_computer_player`：写表。身份事件由
+    /// `add_computer_player`：写表（以 `player_id` 为键）。身份事件由
     /// [`add_computer_player_events`] 单独给（二进制里是插表**之后**才发）。
     pub fn add_computer_player(&mut self, new_bot: NewBot) {
-        self.bots.insert(new_bot.connection_id, BotData::new(new_bot));
+        self.bots.insert(new_bot.player_id(), BotData::new(new_bot));
+    }
+
+    /// 对齐原版五参签名 `GraphwarComputerPlayerManager::add_computer_player(player_id, level, elite, 5, limit)`。
+    pub fn add_computer_player_params(
+        &mut self,
+        player_id: u32,
+        level: u32,
+        elite_count: u32,
+        per_slot_individuals: u32,
+        limit: u32,
+    ) {
+        self.add_computer_player(NewBot::with_params(
+            player_id,
+            level,
+            elite_count,
+            per_slot_individuals,
+            limit,
+        ));
+    }
+
+    /// 对应原版 `GraphwarComputerPlayerManager::is_computer_player`。
+    pub fn is_computer_player(&self, player_id: u32) -> bool {
+        self.bots.contains_key(&player_id)
     }
 
     /// `handle_entity_removed_event`（`0x47a520`）：断言 tag=14，然后 erase。
@@ -542,14 +590,14 @@ impl ComputerPlayers {
         self.bots.remove(&entity_id).is_some()
     }
 
-    /// 查一个 Bot。
-    pub fn get(&self, connection_id: u32) -> Option<&BotData> {
-        self.bots.get(&connection_id)
+    /// 按 `player_id` 查一个 Bot。
+    pub fn get(&self, player_id: u32) -> Option<&BotData> {
+        self.bots.get(&player_id)
     }
 
-    /// 可变的查一个 Bot（给状态机用）。
-    pub fn get_mut(&mut self, connection_id: u32) -> Option<&mut BotData> {
-        self.bots.get_mut(&connection_id)
+    /// 按 `player_id` 可变地查一个 Bot（给状态机用）。
+    pub fn get_mut(&mut self, player_id: u32) -> Option<&mut BotData> {
+        self.bots.get_mut(&player_id)
     }
 
     /// `handle_turn_info_event` 的三道门（观测）。过了门返回一次思考请求。

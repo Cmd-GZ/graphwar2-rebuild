@@ -523,6 +523,21 @@ pub struct ManagerBytes {
     ///   `request_fire_function` 的"全员到齐就开火"、`handle_chat_message` 的 `-skip` 计票、
     ///   `handle_entity_removed_event` ×1、`handle_connection_removed_event` ×2（arm64 符号表口径）。
     pub is_server: bool,
+    /// 原版 `GraphwarGameStateManager` 断开连接原因（`Option<String>`，由 `set_disconnect_reason`
+    /// 与下行 `ConnectionRemoved` 臂写入，由 `get_disconnect_reason` 读取）。
+    pub disconnection_reason: Option<String>,
+}
+
+impl ManagerBytes {
+    /// 读取已记录的断开连接原因。
+    pub fn disconnection_reason(&self) -> Option<&str> {
+        self.disconnection_reason.as_deref()
+    }
+
+    /// 写入断开连接原因（不发事件，与原版 `set_disconnect_reason` 一致）。
+    pub fn set_disconnection_reason(&mut self, reason: Option<String>) {
+        self.disconnection_reason = reason;
+    }
 }
 
 /// 轴档的**换档表**（`request_axis_mode_change`，`0x4764b0`）。
@@ -570,6 +585,108 @@ pub enum SkipVote {
 }
 
 impl GraphwarGameStateManager {
+    /// 读取当前类型化的对局状态 [`GameState`]。
+    ///
+    /// 从 `self.room.game_state` 解析，未识别时回退为 `GameState::Connecting`。
+    pub fn game_state(&self) -> GameState {
+        GameState::from_str(&self.room.game_state).unwrap_or(GameState::Connecting)
+    }
+
+    /// [`Self::game_state`] 的别名。
+    pub fn get_state(&self) -> GameState {
+        self.game_state()
+    }
+
+    /// 仅更新状态字符串并广播 `GameStateInfo` 的简化入口（不触及 `ManagerBytes`）。
+    pub fn set_game_state_only(&mut self, state: GameState) -> Vec<Event> {
+        self.room.game_state = state.as_str().to_string();
+        self.events.publish(Event::GameStateInfo);
+        vec![Event::GameStateInfo]
+    }
+
+    /// 对应原版完整 `GraphwarGameStateManager::set_state`（三向二进制逐条指令验证）：
+    /// 1. 写入当前状态并向事件发件箱广播 `GameStateInfo`（判别值 30）；
+    /// 2. 进入 `WaitingForFunctions`(2) 或 `SynchronizingResults`(4) 时，以
+    ///    `GraphwarTurnManager::get_current_turn_soldiers()` 的结果 `turn_soldiers`
+    ///    替换 `bits.pending_fire`；
+    /// 3. 进入 `EndingGame`(6) 时，调用 `get_alive_teams` 与 `turn_limit.is_some()`
+    ///    经 `winner_byte` 计算并写入 `bits.winner` 字节。
+    pub fn set_state(
+        &mut self,
+        bits: &mut ManagerBytes,
+        state: GameState,
+        turn_soldiers: &[u32],
+    ) -> Vec<Event> {
+        let alive_teams = if state == GameState::EndingGame {
+            self.get_alive_teams()
+        } else {
+            (false, false)
+        };
+        self.set_state_with_alive_teams(bits, state, turn_soldiers, alive_teams)
+    }
+
+    /// 供容器装配宿主调用的 `set_state` 变体：当存活与阵营表存放在容器中的
+    /// `LifeState` 与 `GraphwarTeamManager` 时，直接传入外部计算好的 `(team1_alive, team2_alive)`。
+    pub fn set_state_with_alive_teams(
+        &mut self,
+        bits: &mut ManagerBytes,
+        state: GameState,
+        turn_soldiers: &[u32],
+        alive_teams: (bool, bool),
+    ) -> Vec<Event> {
+        let events = self.set_game_state_only(state);
+        match state {
+            GameState::WaitingForFunctions | GameState::SynchronizingResults => {
+                bits.pending_fire = turn_soldiers.to_vec();
+            }
+            GameState::EndingGame => {
+                bits.winner = crate::turnstate::winner_byte(
+                    alive_teams.0,
+                    alive_teams.1,
+                    self.turn_limit.is_some(),
+                );
+            }
+            _ => {}
+        }
+        events
+    }
+
+    /// 对应原版 `GraphwarGameStateManager::set_disconnect_reason`：写入断开原因，不发事件。
+    pub fn set_disconnect_reason(&mut self, bits: &mut ManagerBytes, reason: Option<String>) {
+        bits.set_disconnection_reason(reason);
+    }
+
+    /// 对应原版 `GraphwarGameStateManager::get_disconnect_reason`：读取断开原因。
+    pub fn get_disconnect_reason<'a>(&self, bits: &'a ManagerBytes) -> Option<&'a str> {
+        bits.disconnection_reason()
+    }
+
+    /// 对应原版 `GraphwarGameStateManager::set_turn_limit(Option<u32>)`：
+    /// 支持 `None` 清除上限或 `Some(n)` 设置上限，并向事件发件箱推送 `TurnLimitInfo`。
+    pub fn set_turn_limit_opt(&mut self, limit: Option<u32>) -> Vec<Event> {
+        self.turn_limit = limit.map(i64::from);
+        self.events.publish(Event::TurnLimitInfo);
+        vec![Event::TurnLimitInfo]
+    }
+
+    /// 以 `Option<u32>` 口径读取当前回合上限。
+    pub fn turn_limit_opt(&self) -> Option<u32> {
+        self.turn_limit.and_then(|v| u32::try_from(v).ok())
+    }
+
+    /// 对应原版 `GraphwarGameStateManager::set_turn_count(u32)`：
+    /// 写入当前回合计数并向事件发件箱推送 `TurnCountInfo`。
+    pub fn set_turn_count_u32(&mut self, count: u32) -> Vec<Event> {
+        self.turn_count = i64::from(count);
+        self.events.publish(Event::TurnCountInfo);
+        vec![Event::TurnCountInfo]
+    }
+
+    /// 以 `u32` 口径读取当前回合计数。
+    pub fn turn_count_u32(&self) -> u32 {
+        u32::try_from(self.turn_count).unwrap_or(0)
+    }
+
     /// 原版 `GraphwarGameStateManager::set_lock`（**`0x477fa0`**，`0x68` 字节）。
     ///
     /// 全函数只有三步（逐条指令）：
@@ -1578,10 +1695,9 @@ impl GraphwarGameStateManager {
     /// 证据档：**逐位**（tag `0x21`/`movk 0x8000`、偏移 `+0x58`/`+0x50`、载荷寄存器 `w1`、
     /// 被调者 `GraphwarEventQueue::add_event` 的符号名）。
     pub fn report_fired_function(&mut self, bits: &mut ManagerBytes, soldier_id: u32) -> Vec<Event> {
-        // ①② 摘掉**第一个** == soldier_id 的元素（真值同样是线性扫 + 压实）
-        if let Some(pos) = bits.pending_fire.iter().position(|&x| x == soldier_id) {
-            bits.pending_fire.remove(pos);
-        }
+        // ①② 三向二进制（Linux / arm64 / Windows）均执行 `Vec::retain(|&x| x != soldier_id)`，
+        //      压实移除全部等于 `soldier_id` 的元素。
+        bits.pending_fire.retain(|&x| x != soldier_id);
         // ④ 无条件发一条 33（载荷 = 士兵 id）
         self.events.publish(Event::FunctionFire);
         vec![Event::FunctionFire]
@@ -3037,12 +3153,13 @@ mod gap_f3_tests {
         assert_eq!(bits.pending_fire, vec![2], "不在表里 ⇒ 表一格不动");
         assert_eq!(m.take_outbox(), vec![Event::FunctionFire], "但 33 无条件发");
 
-        // ③ 重复项：报两次 ⇒ 第一次摘一个、第二次摘最后一个，两次各发一条 33
-        let mut dup = ManagerBytes { pending_fire: vec![4, 4], ..Default::default() };
+        // ③ 重复项：三向二进制均为 `Vec::retain(|&x| x != soldier_id)`，一次摘除全部重复项；
+        //    但再次上报仍无条件发一条 33（不幂等）
+        let mut dup = ManagerBytes { pending_fire: vec![4, 5, 4], ..Default::default() };
         let _ = m.report_fired_function(&mut dup, 4);
-        assert_eq!(dup.pending_fire, vec![4], "只摘第一个");
+        assert_eq!(dup.pending_fire, vec![5], "Vec::retain 摘除全部匹配项并保序");
         let _ = m.report_fired_function(&mut dup, 4);
-        assert!(dup.pending_fire.is_empty());
+        assert_eq!(dup.pending_fire, vec![5]);
         assert_eq!(m.take_outbox().len(), 2, "两次调用 = 两条 33（不幂等）");
 
         // ④ 空表：表仍是空，33 照发

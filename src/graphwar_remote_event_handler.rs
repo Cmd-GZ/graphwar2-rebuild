@@ -476,6 +476,47 @@ impl QueuedRemoteEvent {
             QueuedRemoteEvent::ChatMessage { .. } => Event::ChatMessage,
         }
     }
+
+    /// 转换为队列载荷事件 [`crate::graphwar_event_queue::QueuedEvent`]。
+    pub fn into_queued_event(self) -> crate::graphwar_event_queue::QueuedEvent {
+        use crate::graphwar_event_queue::QueuedEvent;
+        match self {
+            QueuedRemoteEvent::ConnectedToServer { connection_id } => {
+                QueuedEvent::ConnectedToServer { connection_id }
+            }
+            QueuedRemoteEvent::EntityRemoved { entity_id } => {
+                QueuedEvent::EntityRemoved { entity_id }
+            }
+            QueuedRemoteEvent::ChatMessage { entity_id, message } => {
+                QueuedEvent::ChatMessage { entity_id, message }
+            }
+        }
+    }
+
+    /// 转换为携带完整载荷的 [`crate::graphwar_event::GraphwarEvent`]。
+    pub fn into_graphwar_event(self) -> crate::graphwar_event::GraphwarEvent {
+        use crate::graphwar_event::{
+            ChatMessageEvent, ConnectedToServerEvent, EntityRemovedEvent, GraphwarEvent,
+        };
+        match self {
+            QueuedRemoteEvent::ConnectedToServer { connection_id } => {
+                GraphwarEvent::ConnectedToServer(ConnectedToServerEvent {
+                    connection_id: i64::from(connection_id),
+                })
+            }
+            QueuedRemoteEvent::EntityRemoved { entity_id } => {
+                GraphwarEvent::EntityRemoved(EntityRemovedEvent {
+                    entity_id: i64::from(entity_id),
+                })
+            }
+            QueuedRemoteEvent::ChatMessage { entity_id, message } => {
+                GraphwarEvent::ChatMessage(ChatMessageEvent {
+                    entity_id: i64::from(entity_id),
+                    message,
+                })
+            }
+        }
+    }
 }
 
 /// 原版 `GraphwarRemoteEventHandler::handle_server_remote_event` 的完整类型化下行事件入参。
@@ -628,6 +669,513 @@ impl ServerRemoteEvent {
     pub const fn tag(&self) -> u16 {
         self.event().wire_tag()
     }
+
+    /// 将完整线格式 [`crate::graphwar_event::GraphwarEvent`] 解包为类型化的下行 [`ServerRemoteEvent`]。
+    ///
+    /// 41 个显式下行判别值转换为对应变体；其余 33 个判别值转换为 `ServerRemoteEvent::Unhandled`。
+    pub fn from_graphwar_event(
+        event: crate::graphwar_event::GraphwarEvent,
+    ) -> Result<Self, &'static str> {
+        use crate::graphwar_event::GraphwarEvent;
+
+        fn to_u32(v: i64) -> Result<u32, &'static str> {
+            u32::try_from(v).map_err(|_| "integer field out of u32 range")
+        }
+
+        match event {
+            GraphwarEvent::TickReply(e) => Ok(ServerRemoteEvent::TickReply {
+                current_tick: to_u32(e.current_tick)?,
+            }),
+            GraphwarEvent::NewConnection(e) => Ok(ServerRemoteEvent::NewConnection {
+                connection_id: to_u32(e.connection_id)?,
+            }),
+            GraphwarEvent::ConnectionRemoved(e) => Ok(ServerRemoteEvent::ConnectionRemoved {
+                connection_id: to_u32(e.connection_id)?,
+                reason: e.reason,
+            }),
+            GraphwarEvent::BotAdded(e) => Ok(ServerRemoteEvent::BotAdded {
+                connection_id: to_u32(e.connection_id)?,
+                player_id: to_u32(e.player_id)?,
+                level: to_u32(e.level)?,
+            }),
+            GraphwarEvent::PlayerInfo(e) => Ok(ServerRemoteEvent::PlayerInfo {
+                player_id: to_u32(e.player_id)?,
+                connection_id: to_u32(e.connection_id)?,
+            }),
+            GraphwarEvent::EntityRemoved(e) => Ok(ServerRemoteEvent::EntityRemoved {
+                entity_id: to_u32(e.entity_id)?,
+            }),
+            GraphwarEvent::SoldierInfo(e) => Ok(ServerRemoteEvent::SoldierInfo {
+                soldier_id: to_u32(e.soldier_id)?,
+                player_id: to_u32(e.player_id)?,
+            }),
+            GraphwarEvent::TargetInfo(e) => Ok(ServerRemoteEvent::TargetInfo {
+                target_id: to_u32(e.target_id)?,
+            }),
+            GraphwarEvent::TeamInfo(e) => Ok(ServerRemoteEvent::TeamInfo {
+                entity_id: to_u32(e.entity_id)?,
+                team: parse_team(&e.team).ok_or("unknown TeamInfo.team variant")?,
+            }),
+            GraphwarEvent::RemoveTeam(e) => Ok(ServerRemoteEvent::RemoveTeam {
+                entity_id: to_u32(e.entity_id)?,
+            }),
+            GraphwarEvent::PosInfo(e) => Ok(ServerRemoteEvent::PosInfo {
+                entity_id: to_u32(e.entity_id)?,
+                pos_x: e.pos_x,
+                pos_y: e.pos_y,
+                radius: e.radius,
+            }),
+            GraphwarEvent::LifeInfo(e) => Ok(ServerRemoteEvent::LifeInfo {
+                entity_id: to_u32(e.entity_id)?,
+                alive: e.alive,
+            }),
+            GraphwarEvent::LifeQueuedDeath(e) => Ok(ServerRemoteEvent::LifeQueuedDeath {
+                entity_id: to_u32(e.entity_id)?,
+                tick: to_u32(e.tick)?,
+            }),
+            GraphwarEvent::GameNameInfo(e) => Ok(ServerRemoteEvent::GameNameInfo {
+                game_name: e.game_name,
+            }),
+            GraphwarEvent::GameStateInfo(e) => Ok(ServerRemoteEvent::GameStateInfo {
+                game_state: parse_game_state(&e.game_state)
+                    .ok_or("unknown GameStateInfo.game_state variant")?,
+            }),
+            GraphwarEvent::FunctionFire(e) => Ok(ServerRemoteEvent::FunctionFire {
+                soldier_id: to_u32(e.soldier_id)?,
+            }),
+            GraphwarEvent::FunctionInfo(e) => Ok(ServerRemoteEvent::FunctionInfo {
+                owner_id: to_u32(e.owner_id)?,
+                function: e.function,
+                corrected_function: e.corrected_function,
+            }),
+            GraphwarEvent::FunctionActive(e) => Ok(ServerRemoteEvent::FunctionActive {
+                owner_id: to_u32(e.owner_id)?,
+                active_tick: to_u32(e.active_tick)?,
+            }),
+            GraphwarEvent::FunctionPoints(e) => Ok(ServerRemoteEvent::FunctionPoints {
+                owner_id: to_u32(e.owner_id)?,
+                start_x: e.start_x,
+                start_y: e.start_y,
+                end_x: e.end_x,
+            }),
+            GraphwarEvent::ClearObstacles(_) => Ok(ServerRemoteEvent::ClearObstacles),
+            GraphwarEvent::AddObstacle(e) => Ok(ServerRemoteEvent::AddObstacle {
+                pos_x: e.pos_x,
+                pos_y: e.pos_y,
+                radius: e.radius,
+            }),
+            GraphwarEvent::DestroyObstacle(e) => Ok(ServerRemoteEvent::DestroyObstacle {
+                pos_x: e.pos_x,
+                pos_y: e.pos_y,
+                radius: e.radius,
+            }),
+            GraphwarEvent::QueueDestroyObstacle(e) => Ok(ServerRemoteEvent::QueueDestroyObstacle {
+                pos_x: e.pos_x,
+                pos_y: e.pos_y,
+                radius: e.radius,
+                tick: to_u32(e.tick)?,
+            }),
+            GraphwarEvent::TurnInfo(e) => Ok(ServerRemoteEvent::TurnInfo {
+                player_id: to_u32(e.player_id)?,
+                soldier_id: to_u32(e.soldier_id)?,
+            }),
+            GraphwarEvent::EffectInfo(e) => Ok(ServerRemoteEvent::EffectInfo {
+                effect_id: to_u32(e.effect_id)?,
+                pos_x: e.pos_x,
+                pos_y: e.pos_y,
+                effect_type: parse_effect_type(&e.effect_type)
+                    .ok_or("unknown EffectInfo.effect_type variant")?,
+                start_tick: to_u32(e.start_tick)?,
+            }),
+            GraphwarEvent::AxisModeInfo(e) => Ok(ServerRemoteEvent::AxisModeInfo {
+                axis_mode: parse_axis_mode(&e.axis_mode)
+                    .ok_or("unknown AxisModeInfo.axis_mode variant")?,
+            }),
+            GraphwarEvent::FunctionModeInfo(e) => Ok(ServerRemoteEvent::FunctionModeInfo {
+                function_mode: parse_function_mode(&e.function_mode)
+                    .ok_or("unknown FunctionModeInfo.function_mode variant")?,
+            }),
+            GraphwarEvent::TurnModeInfo(e) => Ok(ServerRemoteEvent::TurnModeInfo {
+                turn_mode: parse_turn_mode(&e.turn_mode)
+                    .ok_or("unknown TurnModeInfo.turn_mode variant")?,
+            }),
+            GraphwarEvent::TimeModeInfo(e) => Ok(ServerRemoteEvent::TimeModeInfo {
+                time_mode: parse_time_mode(&e.time_mode)
+                    .ok_or("unknown TimeModeInfo.time_mode variant")?,
+            }),
+            GraphwarEvent::EndOfTurnInfo(e) => Ok(ServerRemoteEvent::EndOfTurnInfo {
+                end_of_turn_tick: to_u32(e.end_of_turn_tick)?,
+                time_mode: parse_time_mode(&e.time_mode)
+                    .ok_or("unknown EndOfTurnInfo.time_mode variant")?,
+            }),
+            GraphwarEvent::SkinGraphicsInfo(e) => Ok(ServerRemoteEvent::SkinGraphicsInfo {
+                entity_id: to_u32(e.entity_id)?,
+                graphics_str: e.graphics_str,
+            }),
+            GraphwarEvent::FaceGraphicsInfo(e) => Ok(ServerRemoteEvent::FaceGraphicsInfo {
+                entity_id: to_u32(e.entity_id)?,
+                graphics_str: e.graphics_str,
+            }),
+            GraphwarEvent::HatGraphicsInfo(e) => Ok(ServerRemoteEvent::HatGraphicsInfo {
+                entity_id: to_u32(e.entity_id)?,
+                graphics_str: e.graphics_str,
+            }),
+            GraphwarEvent::EntityEffectInfo(e) => Ok(ServerRemoteEvent::EntityEffectInfo {
+                entity_id: to_u32(e.entity_id)?,
+                effect_type: parse_effect_type(&e.effect_type)
+                    .ok_or("unknown EntityEffectInfo.effect_type variant")?,
+            }),
+            GraphwarEvent::TurnLimitInfo(e) => Ok(ServerRemoteEvent::TurnLimitInfo {
+                turn_limit: match e.turn_limit {
+                    Some(v) => Some(to_u32(v)?),
+                    None => None,
+                },
+            }),
+            GraphwarEvent::TurnCountInfo(e) => Ok(ServerRemoteEvent::TurnCountInfo {
+                turn_count: to_u32(e.turn_count)?,
+            }),
+            GraphwarEvent::NameInfo(e) => Ok(ServerRemoteEvent::NameInfo {
+                entity_id: to_u32(e.entity_id)?,
+                name: e.name,
+            }),
+            GraphwarEvent::ColorInfo(e) => Ok(ServerRemoteEvent::ColorInfo {
+                entity_id: to_u32(e.entity_id)?,
+                color: GraphwarColor::new(e.color.r, e.color.g, e.color.b),
+            }),
+            GraphwarEvent::RankInfo(e) => Ok(ServerRemoteEvent::RankInfo {
+                entity_id: to_u32(e.entity_id)?,
+                rank: match e.rank {
+                    Some(v) => Some(to_u32(v)?),
+                    None => None,
+                },
+            }),
+            GraphwarEvent::LockInfo(e) => Ok(ServerRemoteEvent::LockInfo { lock: e.lock }),
+            GraphwarEvent::ChatMessage(e) => Ok(ServerRemoteEvent::ChatMessage {
+                entity_id: to_u32(e.entity_id)?,
+                message: e.message,
+            }),
+            other => Ok(ServerRemoteEvent::Unhandled(graphwar_event_to_event(&other))),
+        }
+    }
+}
+
+/// 将完整 74 变体 [`crate::graphwar_event::GraphwarEvent`] 映射为判别值 [`Event`]。
+pub const fn graphwar_event_to_event(event: &crate::graphwar_event::GraphwarEvent) -> Event {
+    use crate::graphwar_event::GraphwarEvent;
+    match event {
+        GraphwarEvent::Tick(_) => Event::TickEvent,
+        GraphwarEvent::TickRequest(_) => Event::TickRequest,
+        GraphwarEvent::TickReply(_) => Event::TickReply,
+        GraphwarEvent::Subscribe(_) => Event::Subscribe,
+        GraphwarEvent::NewConnectionRequest(_) => Event::NewConnectionRequest,
+        GraphwarEvent::NewConnection(_) => Event::NewConnection,
+        GraphwarEvent::ConnectionRemoved(_) => Event::ConnectionRemoved,
+        GraphwarEvent::ConnectedToServer(_) => Event::ConnectedToServer,
+        GraphwarEvent::NewPlayerRequest(_) => Event::NewPlayerRequest,
+        GraphwarEvent::NewBotRequest(_) => Event::NewBotRequest,
+        GraphwarEvent::BotAdded(_) => Event::BotAdded,
+        GraphwarEvent::ChangeTeamRequest(_) => Event::ChangeTeamRequest,
+        GraphwarEvent::RemovePlayerRequest(_) => Event::RemovePlayerRequest,
+        GraphwarEvent::PlayerInfo(_) => Event::PlayerInfo,
+        GraphwarEvent::EntityRemoved(_) => Event::EntityRemoved,
+        GraphwarEvent::SoldierInfo(_) => Event::SoldierInfo,
+        GraphwarEvent::AddSoldierRequest(_) => Event::AddSoldierRequest,
+        GraphwarEvent::RemoveSoldierRequest(_) => Event::RemoveSoldierRequest,
+        GraphwarEvent::AxisModeChangeRequest(_) => Event::AxisModeChangeRequest,
+        GraphwarEvent::FunctionModeChangeRequest(_) => Event::FunctionModeChangeRequest,
+        GraphwarEvent::TurnModeChangeRequest(_) => Event::TurnModeChangeRequest,
+        GraphwarEvent::TimeModeChangeRequest(_) => Event::TimeModeChangeRequest,
+        GraphwarEvent::GameNameRequest(_) => Event::GameNameRequest,
+        GraphwarEvent::TargetInfo(_) => Event::TargetInfo,
+        GraphwarEvent::TeamInfo(_) => Event::TeamInfo,
+        GraphwarEvent::RemoveTeam(_) => Event::RemoveTeam,
+        GraphwarEvent::PosInfo(_) => Event::PosInfo,
+        GraphwarEvent::LifeInfo(_) => Event::LifeInfo,
+        GraphwarEvent::LifeQueuedDeath(_) => Event::LifeQueuedDeath,
+        GraphwarEvent::GameNameInfo(_) => Event::GameNameInfo,
+        GraphwarEvent::GameStateInfo(_) => Event::GameStateInfo,
+        GraphwarEvent::GameStartRequest(_) => Event::GameStartRequest,
+        GraphwarEvent::FunctionFireRequest(_) => Event::FunctionFireRequest,
+        GraphwarEvent::FunctionFire(_) => Event::FunctionFire,
+        GraphwarEvent::FunctionUpdateRequest(_) => Event::FunctionUpdateRequest,
+        GraphwarEvent::FunctionInfo(_) => Event::FunctionInfo,
+        GraphwarEvent::FunctionActive(_) => Event::FunctionActive,
+        GraphwarEvent::FunctionPoints(_) => Event::FunctionPoints,
+        GraphwarEvent::FunctionsCalculated(_) => Event::FunctionsCalculated,
+        GraphwarEvent::ClearObstacles(_) => Event::ClearObstacles,
+        GraphwarEvent::AddObstacle(_) => Event::AddObstacle,
+        GraphwarEvent::DestroyObstacle(_) => Event::DestroyObstacle,
+        GraphwarEvent::QueueDestroyObstacle(_) => Event::QueueDestroyObstacle,
+        GraphwarEvent::TurnInfo(_) => Event::TurnInfo,
+        GraphwarEvent::EffectInfo(_) => Event::EffectInfo,
+        GraphwarEvent::AxisModeInfo(_) => Event::AxisModeInfo,
+        GraphwarEvent::FunctionModeInfo(_) => Event::FunctionModeInfo,
+        GraphwarEvent::TurnModeInfo(_) => Event::TurnModeInfo,
+        GraphwarEvent::TimeModeInfo(_) => Event::TimeModeInfo,
+        GraphwarEvent::EndOfTurnInfo(_) => Event::EndOfTurnInfo,
+        GraphwarEvent::SkinGraphicsRequest(_) => Event::SkinGraphicsRequest,
+        GraphwarEvent::SkinGraphicsInfo(_) => Event::SkinGraphicsInfo,
+        GraphwarEvent::FaceGraphicsRequest(_) => Event::FaceGraphicsRequest,
+        GraphwarEvent::FaceGraphicsInfo(_) => Event::FaceGraphicsInfo,
+        GraphwarEvent::HatGraphicsRequest(_) => Event::HatGraphicsRequest,
+        GraphwarEvent::HatGraphicsInfo(_) => Event::HatGraphicsInfo,
+        GraphwarEvent::EntityEffectInfo(_) => Event::EntityEffectInfo,
+        GraphwarEvent::TurnLimitInfo(_) => Event::TurnLimitInfo,
+        GraphwarEvent::TurnCountInfo(_) => Event::TurnCountInfo,
+        GraphwarEvent::NameRequest(_) => Event::NameRequest,
+        GraphwarEvent::NameInfo(_) => Event::NameInfo,
+        GraphwarEvent::ColorInfo(_) => Event::ColorInfo,
+        GraphwarEvent::GameInfo(_) => Event::GameInfo,
+        GraphwarEvent::GameHeartbeat(_) => Event::GameHeartbeat,
+        GraphwarEvent::GameRemoved(_) => Event::GameRemoved,
+        GraphwarEvent::VersionInfo(_) => Event::VersionInfo,
+        GraphwarEvent::RankRequest(_) => Event::RankRequest,
+        GraphwarEvent::RankInfo(_) => Event::RankInfo,
+        GraphwarEvent::LockRequest(_) => Event::LockRequest,
+        GraphwarEvent::LockInfo(_) => Event::LockInfo,
+        GraphwarEvent::ChatMessageRequest(_) => Event::ChatMessageRequest,
+        GraphwarEvent::ChatMessage(_) => Event::ChatMessage,
+        GraphwarEvent::BanConnectionRequest(_) => Event::BanConnectionRequest,
+        GraphwarEvent::ClearBansRequest(_) => Event::ClearBansRequest,
+    }
+}
+
+/// 将队列中的 [`crate::graphwar_event_queue::QueuedEvent`] 转换为完整线格式 [`crate::graphwar_event::GraphwarEvent`]。
+///
+/// 仅当输入为 [`crate::graphwar_event_queue::QueuedEvent::TagOnly`] 时返回 `None`。
+pub fn queued_event_to_graphwar_event(
+    event: &crate::graphwar_event_queue::QueuedEvent,
+) -> Option<crate::graphwar_event::GraphwarEvent> {
+    use crate::graphwar_event::*;
+    use crate::graphwar_event_queue::QueuedEvent;
+
+    Some(match event {
+        QueuedEvent::TagOnly(_) => return None,
+        QueuedEvent::TickEvent { current_tick } => {
+            GraphwarEvent::Tick(TickEvent { current_tick: i64::from(*current_tick) })
+        }
+        QueuedEvent::TickRequest => GraphwarEvent::TickRequest(TickRequestEvent {}),
+        QueuedEvent::ConnectedToServer { connection_id } => {
+            GraphwarEvent::ConnectedToServer(ConnectedToServerEvent {
+                connection_id: i64::from(*connection_id),
+            })
+        }
+        QueuedEvent::PlayerInfo { player_id, connection_id } => {
+            GraphwarEvent::PlayerInfo(PlayerInfoEvent {
+                player_id: i64::from(*player_id),
+                connection_id: i64::from(*connection_id),
+            })
+        }
+        QueuedEvent::EntityRemoved { entity_id } => {
+            GraphwarEvent::EntityRemoved(EntityRemovedEvent { entity_id: i64::from(*entity_id) })
+        }
+        QueuedEvent::SoldierInfo { soldier_id, player_id } => {
+            GraphwarEvent::SoldierInfo(SoldierInfoEvent {
+                soldier_id: i64::from(*soldier_id),
+                player_id: i64::from(*player_id),
+            })
+        }
+        QueuedEvent::TargetInfo { target_id } => {
+            GraphwarEvent::TargetInfo(TargetInfoEvent { target_id: i64::from(*target_id) })
+        }
+        QueuedEvent::TeamInfo { entity_id, team } => GraphwarEvent::TeamInfo(TeamInfoEvent {
+            entity_id: i64::from(*entity_id),
+            team: team.clone(),
+        }),
+        QueuedEvent::RemoveTeam { entity_id } => {
+            GraphwarEvent::RemoveTeam(RemoveTeamEvent { entity_id: i64::from(*entity_id) })
+        }
+        QueuedEvent::PosInfo { entity_id, pos_x, pos_y, radius } => {
+            GraphwarEvent::PosInfo(PosInfoEvent {
+                entity_id: i64::from(*entity_id),
+                pos_x: *pos_x,
+                pos_y: *pos_y,
+                radius: *radius,
+            })
+        }
+        QueuedEvent::LifeInfo { entity_id, alive } => GraphwarEvent::LifeInfo(LifeInfoEvent {
+            entity_id: i64::from(*entity_id),
+            alive: *alive,
+        }),
+        QueuedEvent::LifeQueuedDeath { entity_id, tick } => {
+            GraphwarEvent::LifeQueuedDeath(LifeQueuedDeathEvent {
+                entity_id: i64::from(*entity_id),
+                tick: i64::from(*tick),
+            })
+        }
+        QueuedEvent::GameNameInfo { game_name } => {
+            GraphwarEvent::GameNameInfo(GameNameInfoEvent { game_name: game_name.clone() })
+        }
+        QueuedEvent::GameStateInfo { game_state } => {
+            GraphwarEvent::GameStateInfo(GameStateInfoEvent { game_state: game_state.clone() })
+        }
+        QueuedEvent::FunctionFire { soldier_id } => {
+            GraphwarEvent::FunctionFire(FunctionFireEvent { soldier_id: i64::from(*soldier_id) })
+        }
+        QueuedEvent::FunctionInfo { owner_id, function, corrected_function } => {
+            GraphwarEvent::FunctionInfo(FunctionInfoEvent {
+                owner_id: i64::from(*owner_id),
+                function: function.clone(),
+                corrected_function: corrected_function.clone(),
+            })
+        }
+        QueuedEvent::FunctionActive { owner_id, active_tick } => {
+            GraphwarEvent::FunctionActive(FunctionActiveEvent {
+                owner_id: i64::from(*owner_id),
+                active_tick: i64::from(*active_tick),
+            })
+        }
+        QueuedEvent::FunctionPoints { owner_id, start_x, start_y, end_x } => {
+            GraphwarEvent::FunctionPoints(FunctionPointsEvent {
+                owner_id: i64::from(*owner_id),
+                start_x: *start_x,
+                start_y: *start_y,
+                end_x: *end_x,
+            })
+        }
+        QueuedEvent::FunctionsCalculated => {
+            GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {})
+        }
+        QueuedEvent::ClearObstacles => GraphwarEvent::ClearObstacles(ClearObstaclesEvent {}),
+        QueuedEvent::AddObstacle { pos_x, pos_y, radius } => {
+            GraphwarEvent::AddObstacle(AddObstacleEvent {
+                pos_x: *pos_x,
+                pos_y: *pos_y,
+                radius: *radius,
+            })
+        }
+        QueuedEvent::DestroyObstacle { pos_x, pos_y, radius } => {
+            GraphwarEvent::DestroyObstacle(DestroyObstacleEvent {
+                pos_x: *pos_x,
+                pos_y: *pos_y,
+                radius: *radius,
+            })
+        }
+        QueuedEvent::QueueDestroyObstacle { pos_x, pos_y, radius, tick } => {
+            GraphwarEvent::QueueDestroyObstacle(QueueDestroyObstacleEvent {
+                pos_x: *pos_x,
+                pos_y: *pos_y,
+                radius: *radius,
+                tick: i64::from(*tick),
+            })
+        }
+        QueuedEvent::TurnInfo { player_id, soldier_id } => GraphwarEvent::TurnInfo(TurnInfoEvent {
+            player_id: i64::from(*player_id),
+            soldier_id: i64::from(*soldier_id),
+        }),
+        QueuedEvent::EffectInfo { effect_id, pos_x, pos_y, effect_type, start_tick } => {
+            GraphwarEvent::EffectInfo(EffectInfoEvent {
+                effect_id: i64::from(*effect_id),
+                pos_x: *pos_x,
+                pos_y: *pos_y,
+                effect_type: effect_type.clone(),
+                start_tick: i64::from(*start_tick),
+            })
+        }
+        QueuedEvent::AxisModeInfo { axis_mode } => {
+            GraphwarEvent::AxisModeInfo(AxisModeInfoEvent { axis_mode: axis_mode.clone() })
+        }
+        QueuedEvent::FunctionModeInfo { function_mode } => {
+            GraphwarEvent::FunctionModeInfo(FunctionModeInfoEvent {
+                function_mode: function_mode.clone(),
+            })
+        }
+        QueuedEvent::TurnModeInfo { turn_mode } => {
+            GraphwarEvent::TurnModeInfo(TurnModeInfoEvent { turn_mode: turn_mode.clone() })
+        }
+        QueuedEvent::TimeModeInfo { time_mode } => {
+            GraphwarEvent::TimeModeInfo(TimeModeInfoEvent { time_mode: time_mode.clone() })
+        }
+        QueuedEvent::EndOfTurnInfo { end_of_turn_tick, time_mode } => {
+            GraphwarEvent::EndOfTurnInfo(EndOfTurnInfoEvent {
+                end_of_turn_tick: i64::from(*end_of_turn_tick),
+                time_mode: time_mode.clone(),
+            })
+        }
+        QueuedEvent::SkinGraphicsRequest { entity_id, graphics_str } => {
+            GraphwarEvent::SkinGraphicsRequest(SkinGraphicsRequestEvent {
+                entity_id: i64::from(*entity_id),
+                graphics_str: graphics_str.clone(),
+            })
+        }
+        QueuedEvent::SkinGraphicsInfo { entity_id, graphics_str } => {
+            GraphwarEvent::SkinGraphicsInfo(SkinGraphicsInfoEvent {
+                entity_id: i64::from(*entity_id),
+                graphics_str: graphics_str.clone(),
+            })
+        }
+        QueuedEvent::FaceGraphicsRequest { entity_id, graphics_str } => {
+            GraphwarEvent::FaceGraphicsRequest(FaceGraphicsRequestEvent {
+                entity_id: i64::from(*entity_id),
+                graphics_str: graphics_str.clone(),
+            })
+        }
+        QueuedEvent::FaceGraphicsInfo { entity_id, graphics_str } => {
+            GraphwarEvent::FaceGraphicsInfo(FaceGraphicsInfoEvent {
+                entity_id: i64::from(*entity_id),
+                graphics_str: graphics_str.clone(),
+            })
+        }
+        QueuedEvent::HatGraphicsRequest { entity_id, graphics_str } => {
+            GraphwarEvent::HatGraphicsRequest(HatGraphicsRequestEvent {
+                entity_id: i64::from(*entity_id),
+                graphics_str: graphics_str.clone(),
+            })
+        }
+        QueuedEvent::HatGraphicsInfo { entity_id, graphics_str } => {
+            GraphwarEvent::HatGraphicsInfo(HatGraphicsInfoEvent {
+                entity_id: i64::from(*entity_id),
+                graphics_str: graphics_str.clone(),
+            })
+        }
+        QueuedEvent::EntityEffectInfo { entity_id, effect_type } => {
+            GraphwarEvent::EntityEffectInfo(EntityEffectInfoEvent {
+                entity_id: i64::from(*entity_id),
+                effect_type: effect_type.clone(),
+            })
+        }
+        QueuedEvent::TurnLimitInfo { turn_limit } => {
+            GraphwarEvent::TurnLimitInfo(TurnLimitInfoEvent {
+                turn_limit: turn_limit.map(i64::from),
+            })
+        }
+        QueuedEvent::TurnCountInfo { turn_count } => {
+            GraphwarEvent::TurnCountInfo(TurnCountInfoEvent {
+                turn_count: i64::from(*turn_count),
+            })
+        }
+        QueuedEvent::NameRequest { entity_id, name } => {
+            GraphwarEvent::NameRequest(NameRequestEvent {
+                entity_id: i64::from(*entity_id),
+                name: name.clone(),
+            })
+        }
+        QueuedEvent::NameInfo { entity_id, name } => GraphwarEvent::NameInfo(NameInfoEvent {
+            entity_id: i64::from(*entity_id),
+            name: name.clone(),
+        }),
+        QueuedEvent::ColorInfo { entity_id, r, g, b } => GraphwarEvent::ColorInfo(ColorInfoEvent {
+            entity_id: i64::from(*entity_id),
+            color: crate::graphwar_event::GraphwarColor { r: *r, g: *g, b: *b },
+        }),
+        QueuedEvent::RankRequest { entity_id, rank } => {
+            GraphwarEvent::RankRequest(RankRequestEvent {
+                entity_id: i64::from(*entity_id),
+                rank: rank.map(i64::from),
+            })
+        }
+        QueuedEvent::RankInfo { entity_id, rank } => GraphwarEvent::RankInfo(RankInfoEvent {
+            entity_id: i64::from(*entity_id),
+            rank: rank.map(i64::from),
+        }),
+        QueuedEvent::LockInfo { lock } => GraphwarEvent::LockInfo(LockInfoEvent { lock: *lock }),
+        QueuedEvent::ChatMessage { entity_id, message } => {
+            GraphwarEvent::ChatMessage(ChatMessageEvent {
+                entity_id: i64::from(*entity_id),
+                message: message.clone(),
+            })
+        }
+    })
 }
 
 /// `GraphwarRemoteEventHandler::handle_server_remote_event` 所需的模块容器与事件队列接缝。
@@ -733,6 +1281,789 @@ pub trait ServerRemoteHost {
     fn name_set(&mut self, entity_id: u32, name: String);
     fn color_set(&mut self, entity_id: u32, color: GraphwarColor);
     fn rank_set(&mut self, entity_id: u32, rank: Option<u32>);
+}
+
+// ---------------------------------------------------------------------------
+// 4.8 真实模块容器与事件队列宿主：`ModuleContainerRemoteHost`
+// ---------------------------------------------------------------------------
+
+/// 将全部 19 个被下行远端分派访问的真实 Rust 管理器注册进一个 [`crate::graphwar_module_container::GraphwarModuleContainer`]。
+///
+/// 共享同一份 `Rc<RefCell<GraphwarEventQueue>>`（对齐原版 `GraphwarGameClient::new` 的对象图）；
+/// `GraphwarFunctionManager` 持有容器的弱引用以读取 `GraphwarTickHandler::current_tick`。
+pub fn assemble_remote_modules(
+    event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
+) -> std::rc::Rc<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::game::GraphwarGameStateManager;
+    use crate::graphwar_color_manager::GraphwarColorManager;
+    use crate::graphwar_computer_player_manager::ComputerPlayers;
+    use crate::graphwar_effect_manager::GraphwarEffectManager;
+    use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
+    use crate::graphwar_function_manager::GraphwarFunctionManager;
+    use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+    use crate::graphwar_life_manager::LifeState;
+    use crate::graphwar_mode_manager::GraphwarModeManager;
+    use crate::graphwar_module_container::GraphwarModuleContainer;
+    use crate::graphwar_name_manager::GraphwarNameManager;
+    use crate::graphwar_obstacle_manager::ObstacleTable;
+    use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+    use crate::graphwar_player_manager::GraphwarPlayerManager;
+    use crate::graphwar_rank_manager::GraphwarRankManager;
+    use crate::graphwar_soldier_manager::SoldierTable;
+    use crate::graphwar_target_manager::GraphwarTargetManager;
+    use crate::graphwar_team_manager::GraphwarTeamManager;
+    use crate::graphwar_tick_handler::GraphwarTickHandler;
+    use crate::graphwar_turn_manager::GraphwarTurnManager;
+    use crate::server::RoomState;
+
+    let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+    let weak_container = Rc::downgrade(&container);
+
+    let default_room = RoomState {
+        room_name: String::new(),
+        game_state: GameState::Connecting.as_str().to_string(),
+        axis_mode: AxisMode::NoAxis.as_str().to_string(),
+        function_mode: FunctionMode::NormalFunction.as_str().to_string(),
+        turn_mode: TurnMode::SequentialTurns.as_str().to_string(),
+        time_mode: TimeMode::Timer30s.as_str().to_string(),
+    };
+
+    let func_mgr = GraphwarFunctionManager::new(Rc::clone(&event_queue), weak_container);
+    let pos_mgr = GraphwarPlanePosManager::new(Rc::clone(&event_queue));
+
+    {
+        let mut c = container.borrow_mut();
+        c.add_module(Rc::new(RefCell::new(GraphwarTickHandler::new(0, 0))));
+        c.add_module(Rc::new(RefCell::new(GraphwarGameStateManager::new(
+            default_room,
+            Vec::new(),
+            Vec::new(),
+            (0, 0),
+        ))));
+        c.add_module(Rc::new(RefCell::new(ComputerPlayers::new())));
+        c.add_module(Rc::new(RefCell::new(GraphwarPlayerManager::new())));
+        c.add_module(Rc::new(RefCell::new(SoldierTable::new())));
+        c.add_module(Rc::new(RefCell::new(GraphwarTargetManager::new())));
+        c.add_module(Rc::new(RefCell::new(GraphwarTeamManager::new())));
+        c.add_module(pos_mgr);
+        c.add_module(Rc::new(RefCell::new(LifeState::new())));
+        c.add_module(func_mgr);
+        c.add_module(Rc::new(RefCell::new(ObstacleTable::new())));
+        c.add_module(Rc::new(RefCell::new(GraphwarTurnManager::new())));
+        c.add_module(Rc::new(RefCell::new(GraphwarEffectManager::new())));
+        c.add_module(Rc::new(RefCell::new(GraphwarModeManager::default())));
+        c.add_module(Rc::new(RefCell::new(GraphwarGraphicsManager::new())));
+        c.add_module(Rc::new(RefCell::new(GraphwarEntityEffectManager::new())));
+        c.add_module(Rc::new(RefCell::new(GraphwarNameManager::new())));
+        c.add_module(Rc::new(RefCell::new(GraphwarColorManager::new())));
+        c.add_module(Rc::new(RefCell::new(GraphwarRankManager::new())));
+    }
+
+    container
+}
+
+/// 绑定真实 [`crate::graphwar_module_container::GraphwarModuleContainer`] 与
+/// [`crate::graphwar_event_queue::GraphwarEventQueue`] 的 [`ServerRemoteHost`] 实现。
+///
+/// 每次分派都通过 `GraphwarModuleContainer::get_module_wk::<M>(&self.modules)` 查找真实管理器，
+/// 并把所有直接事件与管理器广播事件以完整 [`crate::graphwar_event::GraphwarEvent`] 载荷写入共享事件队列。
+pub struct ModuleContainerRemoteHost {
+    event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
+    modules: std::rc::Weak<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
+    gsm_bits: crate::graphwar_game_state_manager::ManagerBytes,
+    bot_name_index: u64,
+    pub connection_removed_logs: Vec<Option<String>>,
+    pub unhandled_events: Vec<Event>,
+}
+
+impl ModuleContainerRemoteHost {
+    /// 绑定既有共享事件队列与模块容器弱句柄。
+    pub fn new(
+        event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
+        modules: std::rc::Weak<
+            std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>,
+        >,
+    ) -> Self {
+        Self {
+            event_queue,
+            modules,
+            gsm_bits: crate::graphwar_game_state_manager::ManagerBytes::default(),
+            bot_name_index: 0,
+            connection_removed_logs: Vec::new(),
+            unhandled_events: Vec::new(),
+        }
+    }
+
+    /// 构造默认共享事件队列 + 装配全部 19 个真实管理器的容器 + 对应的 [`Self`]。
+    ///
+    /// 返回 `(container, host)`：调用方持有容器强引用，宿主按原版对象图仅持有弱引用。
+    pub fn with_default_modules() -> (
+        std::rc::Rc<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
+        Self,
+    ) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let event_queue = Rc::new(RefCell::new(
+            crate::graphwar_event_queue::GraphwarEventQueue::new(),
+        ));
+        let container = assemble_remote_modules(Rc::clone(&event_queue));
+        let host = Self::new(event_queue, Rc::downgrade(&container));
+        (container, host)
+    }
+
+    /// 获取共享事件队列引用。
+    pub fn event_queue(
+        &self,
+    ) -> &std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>> {
+        &self.event_queue
+    }
+
+    /// 获取模块容器弱引用。
+    pub fn modules(
+        &self,
+    ) -> &std::rc::Weak<
+        std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>,
+    > {
+        &self.modules
+    }
+
+    /// 只读访问 `GraphwarGameStateManager` 控制位块（锁位、胜方字节、断开原因、`pending_fire` 等）。
+    pub fn gsm_bits(&self) -> &crate::graphwar_game_state_manager::ManagerBytes {
+        &self.gsm_bits
+    }
+
+    /// 可变访问 `GraphwarGameStateManager` 控制位块。
+    pub fn gsm_bits_mut(&mut self) -> &mut crate::graphwar_game_state_manager::ManagerBytes {
+        &mut self.gsm_bits
+    }
+
+    /// 设定 Bot 建档时的确定性名字池索引（默认 `0`）。
+    pub fn set_bot_name_index(&mut self, index: u64) {
+        self.bot_name_index = index;
+    }
+
+    /// 直接把线格式 [`crate::graphwar_event::GraphwarEvent`] 解包并交给
+    /// [`GraphwarRemoteEventHandler::handle_server_remote_event`] 处理。
+    pub fn dispatch_graphwar_event(
+        &mut self,
+        event: crate::graphwar_event::GraphwarEvent,
+    ) -> Result<(), &'static str> {
+        let typed = ServerRemoteEvent::from_graphwar_event(event)?;
+        GraphwarRemoteEventHandler::handle_server_remote_event(typed, self);
+        Ok(())
+    }
+
+    fn get_module<M: 'static>(&self) -> std::rc::Rc<std::cell::RefCell<M>> {
+        crate::graphwar_module_container::GraphwarModuleContainer::get_module_wk::<M>(&self.modules)
+            .and_then(|wk| wk.upgrade())
+            .expect("required manager module missing from GraphwarModuleContainer")
+    }
+
+    fn emit(&self, event: crate::graphwar_event_queue::QueuedEvent) {
+        self.event_queue.borrow_mut().add_payload_event(event);
+    }
+}
+
+fn team_wire_name(team: GraphwarTeam) -> &'static str {
+    match team {
+        GraphwarTeam::Team1 => "Team1",
+        GraphwarTeam::Team2 => "Team2",
+    }
+}
+
+impl ServerRemoteHost for ModuleContainerRemoteHost {
+    fn push_event(&mut self, event: QueuedRemoteEvent) {
+        self.emit(event.into_queued_event());
+    }
+
+    fn log_connection_removed(&mut self, reason: Option<&str>) {
+        self.connection_removed_logs.push(reason.map(str::to_string));
+    }
+
+    fn log_unhandled_event(&mut self, event: Event) {
+        self.unhandled_events.push(event);
+    }
+
+    fn tick_handler_get_current_tick(&mut self) -> u32 {
+        let m = self.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>();
+        let tick = m.borrow().current_tick();
+        tick
+    }
+
+    fn tick_handler_set_current_tick(&mut self, tick: u32) {
+        let m = self.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>();
+        m.borrow_mut().set_tick(tick);
+    }
+
+    fn gsm_get_state(&mut self) -> GameState {
+        let m = self.get_module::<crate::game::GraphwarGameStateManager>();
+        let state = m.borrow().game_state();
+        state
+    }
+
+    fn gsm_set_state(&mut self, state: GameState) {
+        let turn_soldiers: Vec<u32> = if matches!(
+            state,
+            GameState::WaitingForFunctions | GameState::SynchronizingResults
+        ) {
+            let tm = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
+            let soldiers = tm
+                .borrow()
+                .get_current_turn_soldiers()
+                .into_iter()
+                .filter_map(|id| u32::try_from(id).ok())
+                .collect();
+            soldiers
+        } else {
+            Vec::new()
+        };
+        let alive_teams = if state == GameState::EndingGame {
+            let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
+            let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
+            let life = lm.borrow();
+            let team_mgr = tm.borrow();
+            let mut t1_alive = false;
+            let mut t2_alive = false;
+            for entity_id in life.get_all_entities() {
+                if crate::graphwar_life_manager::is_alive_byte(life.get_alive(entity_id)) {
+                    match team_mgr.get_team(entity_id) {
+                        Some(GraphwarTeam::Team1) => t1_alive = true,
+                        Some(GraphwarTeam::Team2) => t2_alive = true,
+                        None => {}
+                    }
+                }
+            }
+            (t1_alive, t2_alive)
+        } else {
+            (false, false)
+        };
+        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
+        {
+            let mut g = gsm.borrow_mut();
+            let _ =
+                g.set_state_with_alive_teams(&mut self.gsm_bits, state, &turn_soldiers, alive_teams);
+            let _ = g.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::GameStateInfo {
+            game_state: state.as_str().to_string(),
+        });
+    }
+
+    fn gsm_set_disconnection_reason(&mut self, reason: Option<String>) {
+        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
+        gsm.borrow_mut()
+            .set_disconnect_reason(&mut self.gsm_bits, reason);
+    }
+
+    fn gsm_set_name(&mut self, name: String) {
+        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
+        {
+            let mut g = gsm.borrow_mut();
+            let _ = g.set_name(&name);
+            let _ = g.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::GameNameInfo { game_name: name });
+    }
+
+    fn gsm_report_fired_function(&mut self, soldier_id: u32) {
+        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
+        {
+            let mut g = gsm.borrow_mut();
+            let _ = g.report_fired_function(&mut self.gsm_bits, soldier_id);
+            let _ = g.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::FunctionFire { soldier_id });
+    }
+
+    fn gsm_set_turn_limit(&mut self, turn_limit: Option<u32>) {
+        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
+        {
+            let mut g = gsm.borrow_mut();
+            let _ = g.set_turn_limit_opt(turn_limit);
+            let _ = g.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::TurnLimitInfo { turn_limit });
+    }
+
+    fn gsm_set_turn_count(&mut self, turn_count: u32) {
+        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
+        {
+            let mut g = gsm.borrow_mut();
+            let _ = g.set_turn_count_u32(turn_count);
+            let _ = g.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::TurnCountInfo { turn_count });
+    }
+
+    fn gsm_set_lock(&mut self, lock: bool) {
+        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
+        {
+            let mut g = gsm.borrow_mut();
+            let _ = g.set_lock(&mut self.gsm_bits, lock);
+            let _ = g.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::LockInfo { lock });
+    }
+
+    fn computer_player_add(
+        &mut self,
+        player_id: u32,
+        level: u32,
+        elite_count: u32,
+        per_slot_individuals: u32,
+        limit: u32,
+    ) {
+        use crate::graphwar_computer_player_manager::{
+            add_computer_player_events, BotEvent, BotProfile, ComputerPlayers,
+        };
+        use crate::graphwar_event_queue::QueuedEvent;
+
+        let bots = self.get_module::<ComputerPlayers>();
+        bots.borrow_mut().add_computer_player_params(
+            player_id,
+            level,
+            elite_count,
+            per_slot_individuals,
+            limit,
+        );
+        let profile = BotProfile::new(level, self.bot_name_index);
+        for ev in add_computer_player_events(player_id, &profile) {
+            let queued = match ev {
+                BotEvent::NameRequest { player_id, name } => QueuedEvent::NameRequest {
+                    entity_id: player_id,
+                    name: name.to_string(),
+                },
+                BotEvent::SkinGraphicsRequest { player_id, graphics } => {
+                    QueuedEvent::SkinGraphicsRequest {
+                        entity_id: player_id,
+                        graphics_str: graphics.to_string(),
+                    }
+                }
+                BotEvent::FaceGraphicsRequest { player_id, graphics } => {
+                    QueuedEvent::FaceGraphicsRequest {
+                        entity_id: player_id,
+                        graphics_str: graphics.to_string(),
+                    }
+                }
+                BotEvent::HatGraphicsRequest { player_id, graphics } => {
+                    QueuedEvent::HatGraphicsRequest {
+                        entity_id: player_id,
+                        graphics_str: graphics.to_string(),
+                    }
+                }
+                BotEvent::RankRequest { player_id } => QueuedEvent::RankRequest {
+                    entity_id: player_id,
+                    rank: None,
+                },
+            };
+            self.emit(queued);
+        }
+    }
+
+    fn player_add(&mut self, player_id: u32, connection_id: u32) {
+        let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
+        {
+            let mut m = pm.borrow_mut();
+            let _ = m.add_player(player_id, connection_id);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::PlayerInfo {
+            player_id,
+            connection_id,
+        });
+    }
+
+    fn soldier_add(&mut self, soldier_id: u32, player_id: u32) {
+        let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
+        {
+            let mut m = sm.borrow_mut();
+            let _ = m.add_soldier(soldier_id, player_id);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::SoldierInfo {
+            soldier_id,
+            player_id,
+        });
+    }
+
+    fn target_add(&mut self, target_id: u32) {
+        let tm = self.get_module::<crate::graphwar_target_manager::GraphwarTargetManager>();
+        {
+            let mut m = tm.borrow_mut();
+            m.add_target(target_id);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::TargetInfo { target_id });
+    }
+
+    fn team_add(&mut self, entity_id: u32, team: GraphwarTeam) {
+        let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
+        {
+            let mut m = tm.borrow_mut();
+            let _ = m.add_to_team(entity_id, team);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::TeamInfo {
+            entity_id,
+            team: team_wire_name(team).to_string(),
+        });
+    }
+
+    fn team_remove(&mut self, entity_id: u32) {
+        let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
+        let removed = {
+            let mut m = tm.borrow_mut();
+            let r = m.remove_from_team(entity_id);
+            let _ = m.take_outbox();
+            !r.is_empty()
+        };
+        if removed {
+            self.emit(crate::graphwar_event_queue::QueuedEvent::RemoveTeam { entity_id });
+        }
+    }
+
+    fn team_get(&mut self, entity_id: u32) -> Option<GraphwarTeam> {
+        let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
+        let team = tm.borrow().get_team(entity_id);
+        team
+    }
+
+    fn plane_pos_set(&mut self, entity_id: u32, pos: [f64; 3]) {
+        let pm = self.get_module::<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>();
+        pm.borrow().set_position(entity_id, pos);
+        let payload = crate::graphwar_event_queue::QueuedEvent::PosInfo {
+            entity_id,
+            pos_x: pos[0],
+            pos_y: pos[1],
+            radius: pos[2],
+        };
+        let mut q = self.event_queue.borrow_mut();
+        if !q.upgrade_last_tag_only(Event::PosInfo, payload.clone()) {
+            q.add_payload_event(payload);
+        }
+    }
+
+    fn life_has_pending_death(&mut self, entity_id: u32) -> bool {
+        let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
+        let queued = lm.borrow().has_pending_entity(entity_id);
+        queued
+    }
+
+    fn life_set_alive(&mut self, entity_id: u32, alive: bool, death_tick: Option<u32>) {
+        let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
+        {
+            let mut m = lm.borrow_mut();
+            m.set_alive_with_death_tick(entity_id, alive, death_tick);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::LifeInfo { entity_id, alive });
+    }
+
+    fn life_set_queued_death(&mut self, entity_id: u32, tick: u32) {
+        let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
+        {
+            let mut m = lm.borrow_mut();
+            m.set_queued_death(entity_id, tick);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::LifeQueuedDeath { entity_id, tick });
+    }
+
+    fn function_set(&mut self, owner_id: u32, function: &str, corrected_function: Option<&str>) {
+        let fm = self.get_module::<crate::graphwar_function_manager::GraphwarFunctionManager>();
+        fm.borrow_mut()
+            .set_function(owner_id, function, corrected_function);
+    }
+
+    fn function_get(&mut self, owner_id: u32) -> Option<Vec<crate::Token>> {
+        let fm = self.get_module::<crate::graphwar_function_manager::GraphwarFunctionManager>();
+        let tokens = fm.borrow().get_function(owner_id);
+        tokens
+    }
+
+    fn function_set_active_tick(&mut self, owner_id: u32, active_tick: Option<u32>) {
+        let fm = self.get_module::<crate::graphwar_function_manager::GraphwarFunctionManager>();
+        fm.borrow_mut()
+            .set_function_active_tick(owner_id, active_tick);
+    }
+
+    fn function_set_points(&mut self, owner_id: u32, points: Vec<(f64, f64)>) {
+        let fm = self.get_module::<crate::graphwar_function_manager::GraphwarFunctionManager>();
+        fm.borrow_mut().set_function_points(owner_id, Some(points));
+    }
+
+    fn obstacle_clear(&mut self) {
+        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
+        {
+            let mut m = om.borrow_mut();
+            m.clear_obstacles();
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::ClearObstacles);
+    }
+
+    fn obstacle_add(&mut self, pos_x: f64, pos_y: f64, radius: f64) {
+        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
+        {
+            let mut m = om.borrow_mut();
+            m.add_obstacle(pos_x, pos_y, radius);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::AddObstacle {
+            pos_x,
+            pos_y,
+            radius,
+        });
+    }
+
+    fn obstacle_has_queued_destruction(&mut self, pos_x: f64, pos_y: f64, radius: f64) -> bool {
+        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
+        let queued = om.borrow().has_queued_destruction(pos_x, pos_y, radius);
+        queued
+    }
+
+    fn obstacle_destroy(&mut self, pos_x: f64, pos_y: f64, radius: f64) {
+        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
+        {
+            let mut m = om.borrow_mut();
+            m.destroy_obstacle(pos_x, pos_y, radius);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::DestroyObstacle {
+            pos_x,
+            pos_y,
+            radius,
+        });
+    }
+
+    fn obstacle_queue_destroy(&mut self, pos_x: f64, pos_y: f64, radius: f64, tick: u32) {
+        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
+        {
+            let mut m = om.borrow_mut();
+            m.queue_destroy_obstacle(tick, pos_x, pos_y, radius);
+            let _ = m.take_outbox();
+        }
+        self.emit(
+            crate::graphwar_event_queue::QueuedEvent::QueueDestroyObstacle {
+                pos_x,
+                pos_y,
+                radius,
+                tick,
+            },
+        );
+    }
+
+    fn turn_set(&mut self, player_id: u32, soldier_id: u32) {
+        let tm = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
+        {
+            let mut m = tm.borrow_mut();
+            m.set_turn(i64::from(player_id), i64::from(soldier_id));
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::TurnInfo {
+            player_id,
+            soldier_id,
+        });
+    }
+
+    fn turn_set_mode(&mut self, mode: TurnMode) {
+        let tm = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
+        {
+            let mut m = tm.borrow_mut();
+            m.set_turn_mode(mode);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::TurnModeInfo {
+            turn_mode: mode.as_str().to_string(),
+        });
+    }
+
+    fn turn_set_end_of_turn_tick(&mut self, end_of_turn_tick: Option<u32>) {
+        let tm = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
+        let (payload_tick, mode_code) = {
+            let mut m = tm.borrow_mut();
+            match end_of_turn_tick {
+                Some(t) => m.set_end_of_turn_tick(1, t),
+                None => m.set_end_of_turn_tick(0, 0),
+            }
+            let _ = m.take_outbox();
+            m.end_of_turn_payload()
+        };
+        let time_mode = if mode_code == TimeMode::TimerInf as u8 {
+            TimeMode::TimerInf
+        } else {
+            TimeMode::Timer1m
+        };
+        self.emit(crate::graphwar_event_queue::QueuedEvent::EndOfTurnInfo {
+            end_of_turn_tick: payload_tick,
+            time_mode: time_mode.as_str().to_string(),
+        });
+    }
+
+    fn effect_add(
+        &mut self,
+        effect_id: u32,
+        pos: (f64, f64),
+        effect_type: EffectType,
+        start_tick: u32,
+    ) {
+        let em = self.get_module::<crate::graphwar_effect_manager::GraphwarEffectManager>();
+        {
+            let mut m = em.borrow_mut();
+            m.add_effect(effect_id, pos, effect_type, start_tick);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::EffectInfo {
+            effect_id,
+            pos_x: pos.0,
+            pos_y: pos.1,
+            effect_type: effect_type.name().to_string(),
+            start_tick,
+        });
+    }
+
+    fn mode_set_axis(&mut self, mode: AxisMode) {
+        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
+        {
+            let mut m = mm.borrow_mut();
+            let _ = m.set_axis_mode(mode);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::AxisModeInfo {
+            axis_mode: mode.as_str().to_string(),
+        });
+    }
+
+    fn mode_set_function(&mut self, mode: FunctionMode) {
+        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
+        {
+            let mut m = mm.borrow_mut();
+            let _ = m.set_function_mode(mode);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::FunctionModeInfo {
+            function_mode: mode.as_str().to_string(),
+        });
+    }
+
+    fn mode_get_function(&mut self) -> FunctionMode {
+        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
+        let mode = mm.borrow().get_function_mode();
+        mode
+    }
+
+    fn mode_set_time(&mut self, mode: TimeMode) {
+        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
+        {
+            let mut m = mm.borrow_mut();
+            let _ = m.set_time_mode(mode);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::TimeModeInfo {
+            time_mode: mode.as_str().to_string(),
+        });
+    }
+
+    fn graphics_set_skin(&mut self, entity_id: u32, graphics_str: String) {
+        let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
+        {
+            let mut m = gm.borrow_mut();
+            let _ = m.set_skin_graphics(entity_id, &graphics_str);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::SkinGraphicsInfo {
+            entity_id,
+            graphics_str,
+        });
+    }
+
+    fn graphics_set_face(&mut self, entity_id: u32, graphics_str: String) {
+        let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
+        {
+            let mut m = gm.borrow_mut();
+            let _ = m.set_face_graphics(entity_id, &graphics_str);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::FaceGraphicsInfo {
+            entity_id,
+            graphics_str,
+        });
+    }
+
+    fn graphics_set_hat(&mut self, entity_id: u32, graphics_str: String) {
+        let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
+        {
+            let mut m = gm.borrow_mut();
+            let _ = m.set_hat_graphics(entity_id, &graphics_str);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::HatGraphicsInfo {
+            entity_id,
+            graphics_str,
+        });
+    }
+
+    fn entity_effect_set(&mut self, entity_id: u32, effect_type: EffectType) {
+        let eem =
+            self.get_module::<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>();
+        {
+            let mut m = eem.borrow_mut();
+            m.set_entity_effect(entity_id, effect_type);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::EntityEffectInfo {
+            entity_id,
+            effect_type: effect_type.name().to_string(),
+        });
+    }
+
+    fn name_set(&mut self, entity_id: u32, name: String) {
+        let nm = self.get_module::<crate::graphwar_name_manager::GraphwarNameManager>();
+        {
+            let mut m = nm.borrow_mut();
+            let _ = m.set_name(entity_id, &name);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::NameInfo { entity_id, name });
+    }
+
+    fn color_set(&mut self, entity_id: u32, color: GraphwarColor) {
+        let cm = self.get_module::<crate::graphwar_color_manager::GraphwarColorManager>();
+        {
+            let mut m = cm.borrow_mut();
+            let _ = m.set_color(entity_id, color);
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::ColorInfo {
+            entity_id,
+            r: color.r,
+            g: color.g,
+            b: color.b,
+        });
+    }
+
+    fn rank_set(&mut self, entity_id: u32, rank: Option<u32>) {
+        use crate::graphwar_rank_manager::{GraphwarRankManager, SET_RANK_INSERT};
+
+        let rm = self.get_module::<GraphwarRankManager>();
+        {
+            let mut m = rm.borrow_mut();
+            match rank {
+                Some(r) => {
+                    let _ = m.set_rank(entity_id, SET_RANK_INSERT, r);
+                }
+                None => {
+                    let _ = m.set_rank(entity_id, 0, 0);
+                }
+            }
+            let _ = m.take_outbox();
+        }
+        self.emit(crate::graphwar_event_queue::QueuedEvent::RankInfo { entity_id, rank });
+    }
 }
 
 // ---------------------------------------------------------------------------

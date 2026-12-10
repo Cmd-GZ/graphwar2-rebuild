@@ -529,6 +529,16 @@ impl GraphwarTickHandler {
         self.get_time_to_tick().1 == NANOS_PER_SECOND
     }
 
+    /// 对应服务端 `TickReply` 下行同步：直接覆盖 `current_tick`，不改动累加器也不发事件。
+    pub fn set_tick(&mut self, tick: u32) {
+        self.current_tick = tick;
+    }
+
+    /// 读取当前 tick 计数。
+    pub const fn current_tick(&self) -> u32 {
+        self.current_tick
+    }
+
     /// `handle_connected_to_server_event`（x86 `0x519630`）：**不看**事件载荷，
     /// 直接发一条 `TickRequest`（判别值 1）。
     pub fn handle_connected_to_server_event(&mut self) {

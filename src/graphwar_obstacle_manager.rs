@@ -204,6 +204,18 @@ impl GraphwarObstacleManager {
             pending_destroy: HashMap::new(),
         }
     }
+
+    /// 检查待销毁队列中是否存在精确相等（IEEE-754 `==`）的 `(x, y, radius)` 记录。
+    pub fn has_queued_destruction(&self, x: f64, y: f64, radius: f64) -> bool {
+        self.pending_destroy
+            .values()
+            .any(|entries| entries.iter().any(|&[px, py, pr]| px == x && py == y && pr == radius))
+    }
+
+    /// 对应原版 `GraphwarObstacleManager::is_destruction_queued` 符号名别名。
+    pub fn is_destruction_queued(&self, x: f64, y: f64, radius: f64) -> bool {
+        self.has_queued_destruction(x, y, radius)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -353,6 +365,20 @@ impl ObstacleTable {
         let mut ticks: Vec<u32> = self.pending.keys().copied().collect();
         ticks.sort_unstable();
         ticks
+    }
+
+    /// 对应原版 `GraphwarObstacleManager::is_destruction_queued`（下行 `DestroyObstacle` 守卫）：
+    /// 扫描全部待销毁桶，使用 IEEE-754 精确 `==` 比较 `(x, y, radius)`（与原版 `ucomisd` 一致，
+    /// `NaN` 恒不等、`-0.0 == 0.0`）。
+    pub fn has_queued_destruction(&self, x: f64, y: f64, radius: f64) -> bool {
+        self.pending
+            .values()
+            .any(|entries| entries.iter().any(|&[px, py, pr]| px == x && py == y && pr == radius))
+    }
+
+    /// 原版符号名别名（见 `GraphwarObstacleManager::is_destruction_queued`）。
+    pub fn is_destruction_queued(&self, x: f64, y: f64, radius: f64) -> bool {
+        self.has_queued_destruction(x, y, radius)
     }
 
     /// 取走发件箱。

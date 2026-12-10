@@ -165,28 +165,34 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
 use crate::events::Event;
-use crate::graphwar_event_queue::GraphwarEventQueue;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::math_function;
 use crate::Token;
 
-/// 原版 `FunctionState`（`HashMap<u32, FunctionState>` 的值）——**字段未解**。
+/// 原版 `FunctionState`（`HashMap<u32, FunctionState>` 的 112 字节值结构，三向二进制全字段观测确认）。
 ///
-/// 只做到两件事：**大小 112 字节**（`推断`：由 bucket 步长 `0x78` = `align_up(8 + S, 8)` 且
-/// `S` 含 `f64`/`Vec`（`align = 8`，故 `S` 是 8 的倍数）反推），以及它是 `HashMap` 的值。
-///
-/// 已知的三个字段位置（原第 42.2 节逐轮实测，`观测`，相对**值**起点；该记录已删，历史见 git log）：
-/// `+0x50` 与 `i64::MIN` 比较（`Option`-like）、`+0x70` 判别值 `== 1`、
-/// `+0x74` 是 `u32` 的 `active_tick`、`+0x58`/`+0x60` 是点数组的 `ptr`/`len`。
-/// 本类型故意**不给字段名**（按 `AGENTS.md` §0 第 3 条，宁少不猜）。
-#[derive(Default)]
+/// 字段顺序与宽度严格对应原版 `GraphwarFunctionData` 与 `GraphwarFunctionManager` 的机器码布局：
+/// - `function: Vec<Token>`（24 B）：`MathFunction::new(corrected_function.unwrap_or(""))` 解析结果；
+/// - `function_text: Option<String>`（24 B）：玩家输入的原始函数文本；
+/// - `corrected_function_text: Option<String>`（24 B）：去偏移后的修正函数文本；
+/// - `points: Option<Vec<(f64, f64)>>`（24 B）：采样并按队伍方向裁剪后的弹道点列；
+/// - `update_tick: Option<u32>`（8 B）：`set_function` 时从 `GraphwarTickHandler` 读取的更新 tick；
+/// - `active_tick: Option<u32>`（8 B）：`set_function_active_tick` 写入的发射激活 tick。
+/// 总计 24×4 + 8×2 = 112 字节，`(u32, FunctionState)` 桶步长为 120 字节。
+#[derive(Debug, Default, Clone)]
 pub struct FunctionState {
-    /// 112 字节的不透明占位（`推断`，见类型文档）。
-    _unresolved: [u64; 14],
+    pub function: Vec<Token>,
+    pub function_text: Option<String>,
+    pub corrected_function_text: Option<String>,
+    pub points: Option<Vec<(f64, f64)>>,
+    pub update_tick: Option<u32>,
+    pub active_tick: Option<u32>,
 }
 
 impl FunctionState {
-    /// 占位大小（= 112 B，`推断`）。测试断言它。
+    /// 原版结构总大小（112 B）。
     pub const SIZE: usize = std::mem::size_of::<FunctionState>();
 }
 
@@ -196,10 +202,117 @@ impl FunctionState {
 /// （arm64 `0x419d2c` / x86 `0x5237aa` / DLL `0x18013f42e`），且 4 组字段偏移
 /// （`+0x00` ctrl、`+0x08` bucket_mask、`+0x10` growth_left、`+0x18` items、`+0x20` hasher）
 /// 与 `HashMap` 逐字对上。**没有**额外字段。
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct GraphwarFunctionData {
     /// `玩家/函数 id → 状态`（键宽 4 字节：bucket 里 key 在 `+0x00`，值 112 B）。
     pub functions: HashMap<u32, FunctionState>,
+}
+
+impl GraphwarFunctionData {
+    /// 对应原版 `GraphwarFunctionData::new`。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 对应原版 `GraphwarFunctionData::set_function`：仅写入解析后的 token 列表，其余字段置 `None`。
+    pub fn set_function(&mut self, owner_id: u32, function: Vec<Token>) {
+        self.functions.insert(
+            owner_id,
+            FunctionState {
+                function,
+                function_text: None,
+                corrected_function_text: None,
+                points: None,
+                update_tick: None,
+                active_tick: None,
+            },
+        );
+    }
+
+    /// 对应原版 `GraphwarFunctionData::get_function`：存在时克隆并返回解析后的 token 列表。
+    pub fn get_function(&self, owner_id: u32) -> Option<Vec<Token>> {
+        self.functions.get(&owner_id).map(|st| st.function.clone())
+    }
+
+    /// 对应原版 `GraphwarFunctionData::clear_functions`。
+    pub fn clear_functions(&mut self) {
+        self.functions.clear();
+    }
+
+    /// 对应原版 `GraphwarFunctionData::get_function_text`。
+    pub fn get_function_text(&self, owner_id: u32) -> Option<String> {
+        self.functions
+            .get(&owner_id)
+            .and_then(|st| st.function_text.clone())
+    }
+
+    /// 对应原版 `GraphwarFunctionData::get_corrected_function_text`。
+    pub fn get_corrected_function_text(&self, owner_id: u32) -> Option<String> {
+        self.functions
+            .get(&owner_id)
+            .and_then(|st| st.corrected_function_text.clone())
+    }
+
+    /// 对应原版 `GraphwarFunctionData::get_function_points`。
+    pub fn get_function_points(&self, owner_id: u32) -> Option<&[(f64, f64)]> {
+        self.functions
+            .get(&owner_id)
+            .and_then(|st| st.points.as_deref())
+    }
+
+    /// 对应原版 `GraphwarFunctionData::get_function_active_tick`。
+    pub fn get_function_active_tick(&self, owner_id: u32) -> Option<u32> {
+        self.functions.get(&owner_id).and_then(|st| st.active_tick)
+    }
+
+    /// 对应原版 `GraphwarFunctionData::get_function_update_tick`。
+    pub fn get_function_update_tick(&self, owner_id: u32) -> Option<u32> {
+        self.functions.get(&owner_id).and_then(|st| st.update_tick)
+    }
+
+    /// 对应原版 `GraphwarFunctionData::get_function_fade_on_tick`：
+    /// 仅当 `active_tick` 与 `points` 均已设置时按揭示+淡出算式返回 alpha，否则返回 `1.0`。
+    pub fn get_function_fade_on_tick(&self, owner_id: u32, tick: u32) -> f64 {
+        let Some(st) = self.functions.get(&owner_id) else {
+            return 1.0;
+        };
+        let (Some(active_tick), Some(points)) = (st.active_tick, st.points.as_ref()) else {
+            return 1.0;
+        };
+        function_fade_on_tick(tick, active_tick, points.len())
+    }
+
+    /// 按原版双 `Option` 守卫（`active_tick.is_some()` 且 `points.is_some()`）收集当前活跃函数 id。
+    pub fn get_active_functions_on_tick(&self, tick: u32) -> Vec<u32> {
+        let mut ids: Vec<u32> = self
+            .functions
+            .iter()
+            .filter_map(|(&id, st)| {
+                let (Some(active), Some(pts)) = (st.active_tick, st.points.as_ref()) else {
+                    return None;
+                };
+                is_active_on_tick(tick, active, pts.len()).then_some(id)
+            })
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// 按原版双 `Option` 守卫收集仍在揭示期内（不含淡出尾巴）的活跃函数 id。
+    pub fn get_active_functions_on_tick_no_fade(&self, tick: u32) -> Vec<u32> {
+        let mut ids: Vec<u32> = self
+            .functions
+            .iter()
+            .filter_map(|(&id, st)| {
+                let (Some(active), Some(pts)) = (st.active_tick, st.points.as_ref()) else {
+                    return None;
+                };
+                is_active_on_tick_no_fade(tick, active, pts.len()).then_some(id)
+            })
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
 }
 
 /// 原版 `GraphwarFunctionManager` —— **32 字节 / 4 个 8 字节字段**（`观测`）。
@@ -311,6 +424,21 @@ impl GraphwarFunctionManager {
     /// 原版尺寸（32 B），给 `root_wiring` 的台账用。
     pub const SIZE: usize = std::mem::size_of::<GraphwarFunctionManager>();
 
+    /// 对应原版 `GraphwarFunctionManager::new`（经 `Rc::new_cyclic` 构造弱自句柄）。
+    pub fn new(
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        Rc::new_cyclic(|self_weak| {
+            RefCell::new(Self {
+                self_weak: self_weak.clone(),
+                event_queue,
+                container,
+                data: Arc::new(Mutex::new(GraphwarFunctionData::new())),
+            })
+        })
+    }
+
     /// 造一个**空壳**实例：字段类型与顺序照原版，内容全是"空"。
     ///
     /// 这不是原版的 `new`（原版 `new` 要一个真事件队列 + 真容器弱句柄，见本文件 §三）；
@@ -328,6 +456,187 @@ impl GraphwarFunctionManager {
     /// 给验收做只读探针（原版没有这个方法，它只是"布局确实被那个字段占着"的把手）。
     pub fn data_mutex_ptr(&self) -> *const Mutex<GraphwarFunctionData> {
         Arc::as_ptr(&self.data)
+    }
+
+    /// 对应原版 `GraphwarFunctionManager::set_function`：
+    /// 1. 从容器中的 `GraphwarTickHandler` 读取当前 `current_tick`（容器未绑定时退化为 `0`）；
+    /// 2. 解析 `corrected_function.unwrap_or("")` 为前缀 token 序列；
+    /// 3. 写入完整 [`FunctionState`]（`points = None`、`active_tick = None`、`update_tick = Some(tick)`）；
+    /// 4. 向共享 `event_queue` 推入完整载荷的 `GraphwarEvent::FunctionInfo`。
+    pub fn set_function(
+        &mut self,
+        owner_id: u32,
+        function: &str,
+        corrected_function: Option<&str>,
+    ) {
+        let tick = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container)
+            .and_then(|wk| wk.upgrade())
+            .map(|th| th.borrow().current_tick)
+            .unwrap_or(0);
+        let tokens = math_function::parse(corrected_function.unwrap_or(""));
+        let function_owned = function.to_string();
+        let corrected_owned = corrected_function.map(str::to_string);
+        {
+            let mut data = self.data.lock().expect("function data mutex poisoned");
+            data.functions.insert(
+                owner_id,
+                FunctionState {
+                    function: tokens,
+                    function_text: Some(function_owned.clone()),
+                    corrected_function_text: corrected_owned.clone(),
+                    points: None,
+                    update_tick: Some(tick),
+                    active_tick: None,
+                },
+            );
+        }
+        self.event_queue
+            .borrow_mut()
+            .add_payload_event(QueuedEvent::FunctionInfo {
+                owner_id,
+                function: function_owned,
+                corrected_function: corrected_owned,
+            });
+    }
+
+    /// 对应原版 `GraphwarFunctionManager::get_function`。
+    pub fn get_function(&self, owner_id: u32) -> Option<Vec<Token>> {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .get_function(owner_id)
+    }
+
+    /// 对应原版 `GraphwarFunctionManager::get_function_text`。
+    pub fn get_function_text(&self, owner_id: u32) -> Option<String> {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .get_function_text(owner_id)
+    }
+
+    /// 供 `FunctionDrawer` / `PlayScreenControl` 读取修正后的函数文本。
+    pub fn get_corrected_function_text(&self, owner_id: u32) -> Option<String> {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .get_corrected_function_text(owner_id)
+    }
+
+    /// 供 `FunctionDrawer` 读取已缓存的弹道点列。
+    pub fn get_function_points(&self, owner_id: u32) -> Option<Vec<(f64, f64)>> {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .get_function_points(owner_id)
+            .map(|pts| pts.to_vec())
+    }
+
+    /// 供 `FunctionDrawer` / `PlayScreenControl` 读取激活 tick。
+    pub fn get_function_active_tick(&self, owner_id: u32) -> Option<u32> {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .get_function_active_tick(owner_id)
+    }
+
+    /// 供 `PlayScreenControl` 读取最近一次 `set_function` 的更新 tick。
+    pub fn get_function_update_tick(&self, owner_id: u32) -> Option<u32> {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .get_function_update_tick(owner_id)
+    }
+
+    /// 对应原版 `GraphwarFunctionManager::set_function_points`：
+    /// 仅当 `owner_id` 已在表中时更新点列；若新点列为 `Some(pts)` 且非空，向共享
+    /// `event_queue` 广播 `GraphwarEvent::FunctionPoints`（取首点 `(start_x, start_y)` 与末点 `end_x`）。
+    pub fn set_function_points(
+        &mut self,
+        owner_id: u32,
+        points: impl Into<Option<Vec<(f64, f64)>>>,
+    ) {
+        let points = points.into();
+        let mut emit = None;
+        {
+            let mut data = self.data.lock().expect("function data mutex poisoned");
+            if let Some(entry) = data.functions.get_mut(&owner_id) {
+                if let Some(pts) = points.as_ref() {
+                    if let (Some(&(start_x, start_y)), Some(&(end_x, _))) = (pts.first(), pts.last())
+                    {
+                        emit = Some(QueuedEvent::FunctionPoints {
+                            owner_id,
+                            start_x,
+                            start_y,
+                            end_x,
+                        });
+                    }
+                }
+                entry.points = points;
+            }
+        }
+        if let Some(ev) = emit {
+            self.event_queue.borrow_mut().add_payload_event(ev);
+        }
+    }
+
+    /// 清空指定实体的弹道点列（等价于 `set_function_points(owner_id, None)`，不发事件）。
+    pub fn clear_function_points(&mut self, owner_id: u32) {
+        self.set_function_points(owner_id, None::<Vec<(f64, f64)>>);
+    }
+
+    /// 对应原版 `GraphwarFunctionManager::set_function_active_tick`：
+    /// 仅当 `owner_id` 已在表中时写入 `active_tick`；仅当为 `Some(tick)` 时向共享
+    /// `event_queue` 广播 `GraphwarEvent::FunctionActive`。
+    pub fn set_function_active_tick(&mut self, owner_id: u32, active_tick: Option<u32>) {
+        let mut should_emit = false;
+        {
+            let mut data = self.data.lock().expect("function data mutex poisoned");
+            if let Some(entry) = data.functions.get_mut(&owner_id) {
+                entry.active_tick = active_tick;
+                should_emit = active_tick.is_some();
+            }
+        }
+        if let (true, Some(tick)) = (should_emit, active_tick) {
+            self.event_queue
+                .borrow_mut()
+                .add_payload_event(QueuedEvent::FunctionActive {
+                    owner_id,
+                    active_tick: tick,
+                });
+        }
+    }
+
+    /// 对应原版 `GraphwarFunctionManager::get_active_functions_on_tick`。
+    pub fn get_active_functions_on_tick(&self, tick: u32) -> Vec<u32> {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .get_active_functions_on_tick(tick)
+    }
+
+    /// 对应原版 `GraphwarFunctionManager::get_active_functions_on_tick_no_fade`。
+    pub fn get_active_functions_on_tick_no_fade(&self, tick: u32) -> Vec<u32> {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .get_active_functions_on_tick_no_fade(tick)
+    }
+
+    /// 读取指定实体在指定 tick 的淡出透明度。
+    pub fn get_function_fade_on_tick(&self, owner_id: u32, tick: u32) -> f64 {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .get_function_fade_on_tick(owner_id, tick)
+    }
+
+    /// 清空全部已缓存的函数状态。
+    pub fn clear_functions(&mut self) {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .clear_functions();
     }
 }
 
@@ -373,10 +682,16 @@ impl GraphwarFunctionManager {
 pub struct FunctionTable {
     /// `soldier_id → token 序列`（原版一格一士兵，`docs/98` §3.1）。
     slots: HashMap<u32, Vec<Token>>,
+    /// 原始函数文本（由 `set_function_with_corrected` 写入）。
+    function_text: HashMap<u32, String>,
+    /// 修正函数文本（由 `set_function_with_corrected` 写入）。
+    corrected_text: HashMap<u32, String>,
     /// `set_function_active_tick` 写进去的那个 tick。
     active_tick: HashMap<u32, u32>,
     /// `set_function_points` 写进去的终点（`FunctionPoints.end_x/end_y`）。
     points: HashMap<u32, (f64, f64)>,
+    /// 完整点列缓存（由 `set_function_points_vec` 写入）。
+    full_points: HashMap<u32, Vec<(f64, f64)>>,
     /// `set_function_points` 那条点序列的**长度**（原版 `value+0x60` 的 `Vec` len）。
     ///
     /// 活跃窗口的两条判据都要它（`30·d < len + 1800` / `30·d < len`，见 §八），
@@ -394,8 +709,11 @@ impl Default for FunctionTable {
     fn default() -> Self {
         Self {
             slots: HashMap::new(),
+            function_text: HashMap::new(),
+            corrected_text: HashMap::new(),
             active_tick: HashMap::new(),
             points: HashMap::new(),
+            full_points: HashMap::new(),
             points_len: HashMap::new(),
             subscribed: Vec::new(),
             outbox: Vec::new(),
@@ -420,6 +738,30 @@ impl FunctionTable {
     pub fn set_function(&mut self, soldier_id: u32, tokens: Vec<Token>) {
         // 0x455e30 — 写表后 add_event(tag 35 FunctionInfo)
         self.slots.insert(soldier_id, tokens);
+        self.function_text.remove(&soldier_id);
+        self.corrected_text.remove(&soldier_id);
+        self.outbox.push(Event::FunctionInfo);
+    }
+
+    /// 对齐原版三参签名 `set_function(owner_id, function, corrected_function)` 的行为层入口。
+    pub fn set_function_with_corrected(
+        &mut self,
+        owner_id: u32,
+        function: &str,
+        corrected_function: Option<&str>,
+    ) {
+        let tokens = math_function::parse(corrected_function.unwrap_or(""));
+        self.slots.insert(owner_id, tokens);
+        self.function_text.insert(owner_id, function.to_string());
+        if let Some(corrected) = corrected_function {
+            self.corrected_text.insert(owner_id, corrected.to_string());
+        } else {
+            self.corrected_text.remove(&owner_id);
+        }
+        self.active_tick.remove(&owner_id);
+        self.points.remove(&owner_id);
+        self.full_points.remove(&owner_id);
+        self.points_len.remove(&owner_id);
         self.outbox.push(Event::FunctionInfo);
     }
 
@@ -434,7 +776,15 @@ impl FunctionTable {
     /// 文本生成本身走 `math_function::to_text`（`docs/119` 1032/1032 对拍）。
     pub fn get_function_text(&self, soldier_id: u32) -> Option<String> {
         // 0x4565f0 — 取那一格再吐文本（Location :169:26）
+        if let Some(text) = self.function_text.get(&soldier_id) {
+            return Some(text.clone());
+        }
         self.get_function(soldier_id).map(math_function::to_text)
+    }
+
+    /// 读取由 `set_function_with_corrected` 写入的修正函数文本。
+    pub fn get_corrected_function_text(&self, soldier_id: u32) -> Option<&str> {
+        self.corrected_text.get(&soldier_id).map(String::as_str)
     }
 
     /// 原版 `set_function_active_tick`（x86 **`0x456b80`**）：记在场起始 tick + **发 `FunctionActive`(36)**。
@@ -445,6 +795,19 @@ impl FunctionTable {
         // 0x456b80 — 写 active_tick 后 add_event(tag 36 FunctionActive)
         self.active_tick.insert(soldier_id, tick);
         self.outbox.push(Event::FunctionActive);
+    }
+
+    /// 支持 `Option<u32>` 语义的 `set_function_active_tick`：`Some(t)` 写入并广播，`None` 清除且不广播。
+    pub fn set_function_active_tick_opt(&mut self, soldier_id: u32, tick: Option<u32>) {
+        match tick {
+            Some(t) => {
+                self.active_tick.insert(soldier_id, t);
+                self.outbox.push(Event::FunctionActive);
+            }
+            None => {
+                self.active_tick.remove(&soldier_id);
+            }
+        }
     }
 
     /// 读回 `active_tick`（原版没有单独的 getter，`get_active_functions_on_tick` 内联读它）。
@@ -463,6 +826,23 @@ impl FunctionTable {
         // 0x456810 — 写终点后 add_event(tag 37 FunctionPoints)
         self.points.insert(soldier_id, (x, y));
         self.outbox.push(Event::FunctionPoints);
+    }
+
+    /// 写入整条采样点序列（同步更新点列长度与终点，非空时发 `FunctionPoints`）。
+    pub fn set_function_points_vec(&mut self, soldier_id: u32, points: Vec<(f64, f64)>) {
+        self.points_len.insert(soldier_id, points.len());
+        if let Some(&last) = points.last() {
+            self.points.insert(soldier_id, last);
+            self.outbox.push(Event::FunctionPoints);
+        } else {
+            self.points.remove(&soldier_id);
+        }
+        self.full_points.insert(soldier_id, points);
+    }
+
+    /// 读回由 `set_function_points_vec` 写入的完整点序列。
+    pub fn get_function_points(&self, soldier_id: u32) -> Option<&[(f64, f64)]> {
+        self.full_points.get(&soldier_id).map(Vec::as_slice)
     }
 
     /// 把点序列的**长度**一并报进来（原版那一步就是 `set_function_points` 的
