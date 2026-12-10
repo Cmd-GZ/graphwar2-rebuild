@@ -238,6 +238,11 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::sync::mpsc::{self, Receiver, Sender};
+
+use crate::events::GameInfo;
+use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+use crate::graphwar_turn_manager::TurnMode;
 
 // ---------------------------------------------------------------------------
 // 1. 常量与字面量
@@ -575,14 +580,22 @@ pub struct RoomEntry {
     pub time_mode: &'static str,
 }
 
+/// 按原版 `PlayerCount` 标签格式把人数格式化成 `"  {n}  "`（前后各两个 ASCII 空格）。
+///
+/// 档位：**逐位**（Linux/Windows/arm64 均在十进制 `u32` 文本前后各写入 2 字节 ASCII 空格 `0x20`，
+/// 与真机 dump 的 `"  0  "` / `"  1  "` 逐字符相符）。
+pub fn format_player_count(count: u32) -> String {
+    let pad = " ".repeat(PLAYER_COUNT_PAD);
+    format!("{pad}{count}{pad}")
+}
+
 impl RoomEntry {
     /// `PlayerCount` 标签的文本：`"  {n}  "`（前后各 [`PLAYER_COUNT_PAD`] 个空格）。
     ///
-    /// 档位：**观测**（`0x4517bc` 写 `0x2020` = 两个空格字节；真机 dump `"  0  "`，
+    /// 档位：**逐位**（前后各写入 2 字节 ASCII 空格 `0x20`；真机 dump `"  0  "`，
     /// `docs/16-client.md` §160）。
     pub fn player_count_text(&self) -> String {
-        let pad = " ".repeat(PLAYER_COUNT_PAD);
-        format!("{pad}{}{pad}", self.player_count)
+        format_player_count(self.player_count)
     }
 
     /// `JoinButton` 是否可点 = `!locked`。
@@ -740,12 +753,27 @@ impl LanVBox {
         self.show_global
     }
 
-    /// 切换 Local / Global。
+    /// 切换 Local / Global（低层 setter，不清理行缓存；保留给既有单测兼容）。
     ///
-    /// ⚠️ **谁写这个字段未定**：`process` 只读它，本模块的 [`FUNCTIONS`] 里没有任何写点，
-    /// 2.0.60 也没有对应的对外方法证据（[`UNKNOWNS`] 第 3 条）。
+    /// 原版切换房间源请用 [`LanVBox::set_room_source`] 或 [`LanVBoxCore::set_room_source`]：
+    /// 仅当 `show_global` 发生变化时才更新标志并 `queue_free` 清空全部行。
     pub fn set_show_global(&mut self, v: bool) {
         self.show_global = v;
+    }
+
+    /// 原版 `GraphwarLanVBox::set_room_source(show_global: bool)` 的纯模型实现（**逐位**）。
+    ///
+    /// 与 Windows 2.0.60 符号 `GraphwarLanVBox::set_room_source` 及内联到
+    /// `GraphwarLobbyControl::{show_local_button, show_global_button}` 的机器码逐指令一致：
+    /// * 若 `self.show_global == show_global`：直接返回空列表，**保留全部现有行不释放**；
+    /// * 若 `self.show_global != show_global`：写入新的 `show_global`，并对 `self.rows` 中
+    ///   每一行执行 `queue_free`（此处返回待释放的 [`RowId`]）并清空行表。
+    pub fn set_room_source(&mut self, show_global: bool) -> Vec<RowId> {
+        if self.show_global == show_global {
+            return Vec::new();
+        }
+        self.show_global = show_global;
+        self.rows.drain().map(|(_, id)| id).collect()
     }
 
     /// 这一帧用哪个源（= [`Source::from_show_global`]）。
@@ -816,6 +844,329 @@ impl LanVBox {
     /// 某地址的行 id（没有则 `None`）。
     pub fn row_of(&self, addr: &SocketAddr) -> Option<RowId> {
         self.rows.get(addr).copied()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6b. 宿主驱动的完整原版核心（`LanVBoxHost` + `LanVBoxCore`）
+// ---------------------------------------------------------------------------
+
+/// `GraphwarLanVBox::process` 与 `JoinButton` 闭包从 `GameInfo` 中读取的完整房间快照。
+///
+/// 档位：**逐位**（字段集合与 `GameInfo` 内存布局逐偏移对齐：
+/// `room_name`、`address: Option<SocketAddr>`、`current_player_count: u32`、
+/// `function_mode`、`turn_mode`、`locked`、`axis_mode`、`time_mode`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomSnapshot {
+    pub room_name: String,
+    pub current_player_count: u32,
+    /// 原版 `GameInfo::address` 为 `Option<SocketAddr>`（discriminant `2` 表示 `None`）。
+    /// `JoinButton` 闭包仅在该字段为 `Some(addr)` 时投递到内部通道（**逐位**）。
+    pub address: Option<SocketAddr>,
+    pub axis_mode: AxisMode,
+    pub function_mode: FunctionMode,
+    pub turn_mode: TurnMode,
+    pub time_mode: TimeMode,
+    pub locked: bool,
+}
+
+impl RoomSnapshot {
+    /// 生成这一帧要写入行场景 7 个子节点的投影视图。
+    pub fn to_row_view(&self) -> RoomRowView {
+        RoomRowView {
+            join_disabled: self.locked,
+            room_name: self.room_name.clone(),
+            player_count_text: format_player_count(self.current_player_count),
+            axis_mode: self.axis_mode,
+            function_mode: self.function_mode,
+            turn_mode: self.turn_mode,
+            time_mode: self.time_mode,
+        }
+    }
+
+    /// `PlayerCount` 标签文本（`"  {n}  "`，**逐位**）。
+    pub fn player_count_text(&self) -> String {
+        format_player_count(self.current_player_count)
+    }
+}
+
+impl From<&GameInfo> for RoomSnapshot {
+    fn from(info: &GameInfo) -> Self {
+        Self {
+            room_name: info.room_name.clone(),
+            current_player_count: info.current_player_count,
+            address: info.address.trim().parse::<SocketAddr>().ok(),
+            axis_mode: info.axis_mode,
+            function_mode: info.function_mode,
+            turn_mode: info.turn_mode,
+            time_mode: info.time_mode,
+            locked: info.locked,
+        }
+    }
+}
+
+/// 每帧写入 `res://game_room_entry.tscn` 7 个子节点的精确视图（**逐位**）。
+///
+/// 原版对新建行与复用行均无条件按以下顺序刷新：
+/// 1. `JoinButton.set_disabled(join_disabled)`
+/// 2. `RoomName.set_text(&room_name)`
+/// 3. `PlayerCount.set_text(&player_count_text)`（`"  {n}  "`）
+/// 4. `AxisModeButton.set_button_icon(texture_loader[axis_mode])`
+/// 5. `FunctionModeButton.set_button_icon(texture_loader[function_mode])`
+/// 6. `TurnModeButton.set_button_icon(texture_loader[turn_mode])`
+/// 7. `TimeModeButton.set_button_icon(texture_loader[time_mode])`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomRowView {
+    pub join_disabled: bool,
+    pub room_name: String,
+    pub player_count_text: String,
+    pub axis_mode: AxisMode,
+    pub function_mode: FunctionMode,
+    pub turn_mode: TurnMode,
+    pub time_mode: TimeMode,
+}
+
+/// 单帧 [`LanVBoxCore::process`] 的可观测执行摘要（供验收与诊断使用）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LanVBoxFrameSummary {
+    /// 第 ① 步从 Join 通道排空并派发到 `start_client_to_remote_server` 的地址序列。
+    pub drained_joins: Vec<SocketAddr>,
+    /// 本帧是否通过了第 ② 步 `is_visible_in_tree()` 闸门。
+    pub visible: bool,
+    /// 本帧当前源（LAN 或 Broker）的后端处理器是否存在（`None` 时直接返回，不触碰行表）。
+    pub source_present: bool,
+    /// 第 ④ 步按源表原始迭代顺序新建的行地址。
+    pub created: Vec<SocketAddr>,
+    /// 第 ④ 步按源表原始迭代顺序复用的行地址。
+    pub refreshed: Vec<SocketAddr>,
+    /// 第 ⑤ 步因 `get_game_info(addr)` 返回 `None` 而 `queue_free` 移除的行地址。
+    pub removed: Vec<SocketAddr>,
+}
+
+/// Godot 宿主桥接 trait：供 Wave 2B/3 把 [`LanVBoxCore`] 挂载到真实
+/// `res://lan_lobby.tscn` / `res://game_room_entry.tscn` 节点树上，同时允许纯 Rust 单元测试完整验证。
+pub trait LanVBoxHost {
+    /// 行节点句柄类型（纯测试可用 `RowId`，Godot 侧可用 `Gd<Node>`）。
+    type RowHandle;
+
+    /// `CanvasItem::is_visible_in_tree()`（`process` 第 ② 步）。
+    fn is_visible_in_tree(&self) -> bool;
+
+    /// `GraphwarBackend::start_client_to_remote_server(&addr)`（`process` 第 ① 步）。
+    fn start_client_to_remote_server(&mut self, addr: SocketAddr);
+
+    /// 读取 LAN 广播器当前房间表（原始迭代顺序，**无排序**）。
+    ///
+    /// 返回 `None` 表示 `backend.lan_broadcaster` 为 `None`：原版直接提前返回，不修改也不清理现有行。
+    /// 返回 `Some(vec)`（哪怕为空切片）表示广播器存在：原版会执行投影并在第 ⑤ 步清理过期行。
+    fn lan_rooms(&self) -> Option<Vec<(SocketAddr, RoomSnapshot)>>;
+
+    /// 读取 Server Broker 处理器当前房间表（原始迭代顺序，**无排序**）。
+    ///
+    /// `None` / `Some` 语义与 [`LanVBoxHost::lan_rooms`] 完全一致。
+    fn broker_rooms(&self) -> Option<Vec<(SocketAddr, RoomSnapshot)>>;
+
+    /// `GraphwarLanBroadcasterV6::get_game_info(addr)`（用于第 ⑤ 步 `retain` 与 `JoinButton` 回调）。
+    fn get_lan_game_info(&self, addr: &SocketAddr) -> Option<RoomSnapshot>;
+
+    /// `GraphwarServerBrokerHandler::get_game_info(addr)`（用于第 ⑤ 步 `retain` 与 `JoinButton` 回调）。
+    fn get_broker_game_info(&self, addr: &SocketAddr) -> Option<RoomSnapshot>;
+
+    /// 仅在 `self.rows` 缺行（`Vacant`）时调用：加载 `res://game_room_entry.tscn`、
+    /// `instantiate_as()`、`add_child()`，并把 `JoinButton` 回调（携带 `join_tx.clone()` 与 `addr`）
+    /// 挂到新行的 `JoinButton` 上。
+    fn instantiate_room_row(
+        &mut self,
+        addr: SocketAddr,
+        join_tx: Sender<SocketAddr>,
+    ) -> Self::RowHandle;
+
+    /// 无条件刷新行节点里的 7 个子控件（`JoinButton.disabled`、`RoomName`、`PlayerCount`、4 个模式图标）。
+    fn update_room_row(&mut self, row: &mut Self::RowHandle, view: &RoomRowView);
+
+    /// 对被移除或切源清空的行调用 `Node::queue_free()`。
+    fn queue_free_row(&mut self, row: Self::RowHandle);
+}
+
+/// 原版 `GraphwarLanVBox` 逻辑核心（逐指令对齐 Linux / Windows / arm64 2.0.60）。
+///
+/// 持有内部 `Sender`/`Receiver<SocketAddr>` 通道、按键缓存的行表 `HashMap<SocketAddr, R>`、
+/// 以及 `show_global: bool`（初值 `false` = Local LAN）。
+pub struct LanVBoxCore<R = RowId> {
+    join_tx: Sender<SocketAddr>,
+    join_rx: Receiver<SocketAddr>,
+    rows: HashMap<SocketAddr, R>,
+    show_global: bool,
+}
+
+impl<R> Default for LanVBoxCore<R> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<R> LanVBoxCore<R> {
+    /// 对应 `IVBoxContainer::init`：建通道、空行表、`show_global = false`（**逐位**）。
+    pub fn new() -> Self {
+        let (join_tx, join_rx) = mpsc::channel();
+        Self {
+            join_tx,
+            join_rx,
+            rows: HashMap::new(),
+            show_global: DEFAULT_SHOW_GLOBAL,
+        }
+    }
+
+    /// 当前 `show_global` 标志（`false` = LAN，`true` = Broker）。
+    pub fn show_global(&self) -> bool {
+        self.show_global
+    }
+
+    /// 当前源枚举。
+    pub fn source(&self) -> Source {
+        Source::from_show_global(self.show_global)
+    }
+
+    /// 克隆发送端供 `JoinButton` 原生回调捕获（与原版闭包捕获 `mpmc::Sender<SocketAddr>` 一致）。
+    pub fn join_sender(&self) -> Sender<SocketAddr> {
+        self.join_tx.clone()
+    }
+
+    /// 当前缓存中的行数量。
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// 查询某地址是否已有缓存行。
+    pub fn contains_row(&self, addr: &SocketAddr) -> bool {
+        self.rows.contains_key(addr)
+    }
+
+    /// 获取某地址对应的行句柄只读引用。
+    pub fn row(&self, addr: &SocketAddr) -> Option<&R> {
+        self.rows.get(addr)
+    }
+
+    /// 原版 `GraphwarLanVBox::set_room_source(show_global: bool)`（**逐位**）。
+    ///
+    /// * 当 `self.show_global == show_global` 时：无操作，返回 `false`，**不释放也不清空现有行**；
+    /// * 当 `self.show_global != show_global` 时：更新 `self.show_global`，对所有已缓存行调用
+    ///   `host.queue_free_row(row)` 并清空 `self.rows`，返回 `true`。
+    pub fn set_room_source<H>(&mut self, show_global: bool, host: &mut H) -> bool
+    where
+        H: LanVBoxHost<RowHandle = R>,
+    {
+        if self.show_global == show_global {
+            return false;
+        }
+        self.show_global = show_global;
+        for (_, row) in self.rows.drain() {
+            host.queue_free_row(row);
+        }
+        true
+    }
+
+    /// 原版 `JoinButton` 点击闭包（`update_game_list::{{closure}}::{{closure}}`，**逐位**）。
+    ///
+    /// 按下时实时重查两张源表：
+    /// 1. 先查 `lan_broadcaster.get_game_info(&addr)`；
+    /// 2. 若未命中再查 `server_broker_handler.get_game_info(&addr)`；
+    /// 3. 命中且 `info.address` 为 `Some(target)` 时把 `target` 投进 `join_tx` 并返回 `Some(target)`；
+    ///    若房间已消失或 `info.address` 为 `None`，则不投递并返回 `None`。
+    pub fn handle_join_button_click<H>(
+        addr: SocketAddr,
+        join_tx: &Sender<SocketAddr>,
+        host: &H,
+    ) -> Option<SocketAddr>
+    where
+        H: LanVBoxHost,
+    {
+        let info = host
+            .get_lan_game_info(&addr)
+            .or_else(|| host.get_broker_game_info(&addr))?;
+        let target = info.address?;
+        let _ = join_tx.send(target);
+        Some(target)
+    }
+
+    /// 原版 `GraphwarLanVBox::process` 的精确五步主流程（**逐位/观测**）。
+    ///
+    /// 1. **无条件**排空内部 Join 通道并逐条调 `host.start_client_to_remote_server(addr)`
+    ///    （即使控件当前 `!is_visible_in_tree()` 也照样排空）；
+    /// 2. 检查 `host.is_visible_in_tree()`，不可见则直接返回；
+    /// 3. 按 `self.show_global` 选择 LAN 或 Broker 源；若对应处理器为 `None`，直接返回且不触碰行表；
+    /// 4. 按源表原始迭代顺序（**不排序**）执行 `entry(addr)`：缺行才 `instantiate_room_row`（并挂 Join 回调），
+    ///    随后无论新建还是复用都无条件调用 `update_room_row` 刷新全部 7 个字段；
+    /// 5. 遍历 `self.rows`，按当前活动源调用 `get_game_info(addr)`；返回 `None` 的过期行调用
+    ///    `host.queue_free_row(row)` 并从表中移除。
+    pub fn process<H>(&mut self, host: &mut H) -> LanVBoxFrameSummary
+    where
+        H: LanVBoxHost<RowHandle = R>,
+    {
+        let mut summary = LanVBoxFrameSummary::default();
+
+        // 第 ① 步：排空 Join 通道（在 is_visible_in_tree 闸门之前执行）
+        while let Ok(addr) = self.join_rx.try_recv() {
+            host.start_client_to_remote_server(addr);
+            summary.drained_joins.push(addr);
+        }
+
+        // 第 ② 步：可见性闸门
+        if !host.is_visible_in_tree() {
+            return summary;
+        }
+        summary.visible = true;
+
+        // 第 ③ 步：按 show_global 选源；处理器为 None 时直接返回，不清理现有行
+        let rooms = if self.show_global {
+            host.broker_rooms()
+        } else {
+            host.lan_rooms()
+        };
+        let Some(rooms) = rooms else {
+            return summary;
+        };
+        summary.source_present = true;
+
+        // 第 ④ 步：按源表迭代序同步每一行（Vacant 创建并挂回调，Occupied 复用，均刷新 7 字段）
+        for (addr, snapshot) in rooms {
+            let view = snapshot.to_row_view();
+            let join_tx = self.join_tx.clone();
+            let mut is_new = false;
+            let row = self.rows.entry(addr).or_insert_with(|| {
+                is_new = true;
+                host.instantiate_room_row(addr, join_tx)
+            });
+            if is_new {
+                summary.created.push(addr);
+            } else {
+                summary.refreshed.push(addr);
+            }
+            host.update_room_row(row, &view);
+        }
+
+        // 第 ⑤ 步：按活动源重查 get_game_info，清理已消失的过期行并 queue_free
+        let stale_addrs: Vec<SocketAddr> = self
+            .rows
+            .keys()
+            .copied()
+            .filter(|addr| {
+                let present = if self.show_global {
+                    host.get_broker_game_info(addr).is_some()
+                } else {
+                    host.get_lan_game_info(addr).is_some()
+                };
+                !present
+            })
+            .collect();
+        for addr in stale_addrs {
+            if let Some(row) = self.rows.remove(&addr) {
+                host.queue_free_row(row);
+                summary.removed.push(addr);
+            }
+        }
+
+        summary
     }
 }
 
@@ -1553,6 +1904,24 @@ impl GraphwarLanVBox {
             return false;
         };
         row.join_button.set_disabled(locked);
+        true
+    }
+
+    /// 切换房间列表源（原版 `GraphwarLanVBox::set_room_source(show_global: bool)`，**逐位**）。
+    ///
+    /// 仅当 `show_global` 相对当前值发生变化时才更新字段并 `queue_free` 清空全部已有行；
+    /// 重复切到同一源时直接返回 `false`、保留现有行不变。
+    #[func]
+    fn set_room_source(&mut self, show_global: bool) -> bool {
+        if self.show_global == show_global && self.model.show_global() == show_global {
+            return false;
+        }
+        self.show_global = show_global;
+        let _ = self.model.set_room_source(show_global);
+        let old_rows = std::mem::take(&mut self.rows);
+        for (_, mut row) in old_rows {
+            row.root.queue_free();
+        }
         true
     }
 

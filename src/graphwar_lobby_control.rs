@@ -11,8 +11,8 @@
 //! | 函数 | x86 vaddr / 字节 | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
 //! | `new` | `0x3ef990` / 1760 | `0x423de4` / 1624 | 28/29/30/42/47/52 | 取 3 个节点 + 注册 2 个回调 + 立刻调一次 `show_local_button` | 逐位 |
-//! | `show_local_button` | **已内联进 `new`** | `0x4237e0` / 768 | — | 本地按钮按下：`set_pressed(true/false)` + 清 LAN 列表 | 逐位 |
-//! | `show_global_button` | **已内联进 `new`** | `0x423ae0` / 772 | — | 镜像 | 逐位 |
+//! | `show_local_button` | **已内联进 `new`（另有独立体）** | `0x4237e0` / 768 | — | 本地按钮按下：`set_pressed(true/false)` + `lan_vbox.set_room_source(false)` | 逐位 |
+//! | `show_global_button` | **已内联进 `new`（另有独立体）** | `0x423ae0` / 772 | — | 全球按钮按下：`set_pressed(false/true)` + `lan_vbox.set_room_source(true)` | 逐位 |
 //!
 //! x86 侧 6 条 `panic::Location`（`:28:122/:29:124/:30:110/:42:37/:47:37/:52:23`）
 //! **全部落在 `0x3ef990` 一个函数体内** ⇒ 两个 `show_*` 在 x86 上是内联的，
@@ -48,33 +48,29 @@
 //! `show_local_button`（`show_global_button` 完全镜像）：
 //!
 //! ```text
-//! self+0x18 -> set_pressed(true)      ; BaseButton::set_pressed
-//! self+0x30 -> set_pressed(false)     ; ← 互斥（单选对）
-//! self+0x48 -> bind_mut()             ; 取 GraphwarLanVBox 的 Rust 侧
-//!   for 每一行（entry 步长 0x30）:
-//!         Node::queue_free()          ; 0x7c9338 ← 把列表行节点**释放**
-//!         <hashmap erase: ctrl 写 0xff，items -= 1>
+//! self+0x18 -> set_pressed(true)      ; BaseButton::set_pressed (ShowLocalButton)
+//! self+0x30 -> set_pressed(false)     ; BaseButton::set_pressed (ShowGlobalButton)
+//! self+0x48 -> bind_mut().set_room_source(false)
+//!   if self.show_global != show_global {          ; +0x68 比较，同源时直接跳过不清空！
+//!       self.show_global = show_global;
+//!       self.rows.retain(|_, row| { row.queue_free(); false });  ; 步长 0x30
+//!   }
 //! ```
 //!
 //! ⇒ 分工：
 //!
-//! * `lobby_control` = **"我方"大厅的开关**：两个按钮互斥 + 在切模式时**清掉 LAN 列表**；
-//! * `lan_vbox` = **列表本体**：它持有 `HashMap<_, 48 字节行>`（每行一个 `Gd<Node>`），
-//!   负责行的增删与 `queue_free`。`show_*` 在这里做的是**直接调用它的清空路径**
-//!   （被内联进 `show_*` 的 40 余条指令），而不是发事件。
+//! * `lobby_control` = **"我方"大厅的开关**：两个按钮互斥 + 调用 `GraphwarLanVBox::set_room_source(bool)`；
+//! * `lan_vbox` = **列表本体**：它持有 `show_global: bool`（`+0x68`）与 `HashMap<SocketAddr, Gd<Node>>`（桶步长 `0x30`），
+//!   `set_room_source` 在**源确实变化时**写 `+0x68` 并对每一行执行 `queue_free` 后清空，**重复点击同一源时保持现有行不动**（**逐位**：Windows 2.0.60 独立符号 `GraphwarLanVBox::set_room_source` 与 Linux/arm64 内联体逐指令一致）。
 //! * `setup_control` 不属于本模块：本模块只处理"本地/全球"这一个开关，不管开局流程。
-//!
-//! ⚠️ 被内联的那段在清空前先读 `ldrb w8, [binding+0x68]` 并 `cbz` 跳过
-//! ⇒ 列表对象里有一个"已初始化/非空"标志，字段语义**未知**（只观测到存在）。
 //!
 //! ## 4. 未确定
 //!
 //! * 两个按钮回调收到的 `&str` 是什么（`FnMut(&str)` 的形状是逐位的，实参由
 //!   `GraphwarButton` 的派发方决定，不在本模块）。
-//! * `+0x68` 那个标志位的语义（§3 末）。
 //! * 两个按钮的**图标/文本**：`docs/112` §8 记过"设文本/图标（推断）"；
-//!   本轮在 arm64 上**只看到** `set_pressed`，没有任何 `set_text`/`set_texture` 调用
-//!   ⇒ 该推断**降级为未观测**（`docs/112` §8 那一句应删）。
+//!   在 Linux / Windows / arm64 上**只看到** `set_pressed`，没有任何 `set_text`/`set_texture` 调用
+//!   ⇒ 该推断**降级为未观测**。
 
 /// 节点名：本地大厅按钮。
 pub const NODE_SHOW_LOCAL: &str = "ShowLocalButton";
@@ -104,45 +100,113 @@ pub struct LobbyButtons {
     pub show_global_pressed: bool,
 }
 
+/// Godot 宿主桥接 trait：供 Wave 2B/3 将 [`GraphwarLobbyControl`] 挂载到真实
+/// `lan_lobby.tscn` 节点树上（不依赖本 crate 其它模块，保持 `#[path]` 独立可编译）。
+pub trait LobbyControlHost {
+    /// 往 `ShowLocalButton` 的回调表注册 `show_local_button` 闭包。
+    fn register_show_local_callback(&mut self);
+    /// 往 `ShowGlobalButton` 的回调表注册 `show_global_button` 闭包。
+    fn register_show_global_callback(&mut self);
+    /// 调用 `ShowLocalButton` 的 `BaseButton::set_pressed(pressed)`。
+    fn set_show_local_pressed(&mut self, pressed: bool);
+    /// 调用 `ShowGlobalButton` 的 `BaseButton::set_pressed(pressed)`。
+    fn set_show_global_pressed(&mut self, pressed: bool);
+    /// 调用 `GraphwarLanVBox::set_room_source(show_global)`：
+    /// 仅当 `show_global` 发生变化时更新标志并对现有行 `queue_free` 后清空。
+    fn set_lan_vbox_room_source(&mut self, show_global: bool);
+}
+
 /// `GraphwarLobbyControl` 的可判定状态。
 ///
-/// 原版三个字段都是 `Gd<...>`（`+0x18` 按钮、`+0x30` 按钮、`+0x48` `GraphwarLanVBox`）；
-/// 这里用"按钮状态 + LAN 列表行 id"表达同一件事，不引 Godot。
+/// 原版三个字段都是 `Gd<...>`（`+0x18` `ShowLocalButton`、`+0x30` `ShowGlobalButton`、
+/// `+0x48` `GraphwarLanVBox`）；这里同步追踪 `buttons`、`show_global` 与模拟行列表 `lan_rows`，
+/// 并通过 [`LobbyControlHost`] 驱动真实 Godot 控件或测试桩。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GraphwarLobbyControl {
     /// 两个按钮的 `pressed` 状态。
     pub buttons: LobbyButtons,
-    /// `GraphwarLanVBox` 里的行（`queue_free` 时按 id 释放）。
+    /// `GraphwarLanVBox` 当前的 `show_global` 标志（`+0x68`；初值 `false` = Local）。
+    pub show_global: bool,
+    /// `GraphwarLanVBox` 里的行（`set_room_source` 切源变化时按 id 释放）。
     pub lan_rows: Vec<u32>,
 }
 
 impl GraphwarLobbyControl {
     /// `new`：装配（取节点 + 注册回调）之后**立刻**执行一次 `show_local_button`。
     ///
-    /// 原版这一步是 `bl 0x4237e0`（`0x42413c`），即"默认停在本地方案"。
+    /// 原版构造末尾直接调用 `show_local_button`，即"默认停在 Local 源"。
     pub fn new() -> Self {
         let mut me = Self::default();
         me.show_local_button();
         me
     }
 
-    /// `show_local_button`：本地 `true` / 全球 `false`，然后清 LAN 列表。
-    ///
-    /// 返回被 `queue_free` 掉的行 id（原版的 `Node::queue_free`）。
+    /// 宿主驱动版 `new`（**逐位**）：
+    /// 1. 向 `ShowLocalButton` 注册 `show_local_button` 回调；
+    /// 2. 向 `ShowGlobalButton` 注册 `show_global_button` 回调；
+    /// 3. 立即调用一次 [`Self::show_local_button_with_host`]。
+    pub fn new_with_host<H: LobbyControlHost>(host: &mut H) -> Self {
+        let mut me = Self::default();
+        host.register_show_local_callback();
+        host.register_show_global_callback();
+        me.show_local_button_with_host(host);
+        me
+    }
+
+    /// `show_local_button`（**逐位**）：
+    /// `ShowLocalButton.set_pressed(true)` → `ShowGlobalButton.set_pressed(false)` →
+    /// `lan_vbox.set_room_source(false)`（仅当先前为 Global 源时才 `queue_free` 清空行）。
     pub fn show_local_button(&mut self) -> Vec<u32> {
         self.buttons.show_local_pressed = true;
         self.buttons.show_global_pressed = false;
-        self.clear_lan_list()
+        self.set_lan_room_source(false)
     }
 
-    /// `show_global_button`：镜像。
+    /// 宿主驱动版 `show_local_button`（**逐位**）：严格按原版顺序调用宿主接口。
+    pub fn show_local_button_with_host<H: LobbyControlHost>(&mut self, host: &mut H) -> Vec<u32> {
+        self.buttons.show_local_pressed = true;
+        host.set_show_local_pressed(true);
+        self.buttons.show_global_pressed = false;
+        host.set_show_global_pressed(false);
+        host.set_lan_vbox_room_source(false);
+        self.set_lan_room_source(false)
+    }
+
+    /// `show_global_button`（**逐位**）：
+    /// `ShowLocalButton.set_pressed(false)` → `ShowGlobalButton.set_pressed(true)` →
+    /// `lan_vbox.set_room_source(true)`（仅当先前为 Local 源时才 `queue_free` 清空行）。
     pub fn show_global_button(&mut self) -> Vec<u32> {
         self.buttons.show_local_pressed = false;
         self.buttons.show_global_pressed = true;
+        self.set_lan_room_source(true)
+    }
+
+    /// 宿主驱动版 `show_global_button`（**逐位**）：严格按原版顺序调用宿主接口。
+    pub fn show_global_button_with_host<H: LobbyControlHost>(&mut self, host: &mut H) -> Vec<u32> {
+        self.buttons.show_local_pressed = false;
+        host.set_show_local_pressed(false);
+        self.buttons.show_global_pressed = true;
+        host.set_show_global_pressed(true);
+        host.set_lan_vbox_room_source(true);
+        self.set_lan_room_source(true)
+    }
+
+    /// 镜像 `GraphwarLanVBox::set_room_source(show_global: bool)`（**逐位**）：
+    /// 仅当 `show_global` 发生变化时更新标志并清空 `lan_rows`，同源重复点击不清空现有行。
+    pub fn set_lan_room_source(&mut self, show_global: bool) -> Vec<u32> {
+        if self.show_global == show_global {
+            return Vec::new();
+        }
+        self.show_global = show_global;
         self.clear_lan_list()
     }
 
-    /// 两个 `show_*` 共用的那段（`GraphwarLanVBox` 的清空路径，被内联进两者）。
+    /// 当前对应的 `GraphwarLanVBox` 源标志（`false` = Local，`true` = Global）。
+    pub fn show_global(&self) -> bool {
+        self.show_global
+    }
+
+    /// 无条件清空并释放 `lan_rows`（供 `set_lan_room_source` 在切源时调用）。
     pub fn clear_lan_list(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.lan_rows)
     }

@@ -1,26 +1,88 @@
-//! `graphwar_replay_control` 的验收：**列表异步加载 + 按 tick 播放**。
+//! `graphwar_replay_control` 的验收：**主线程每帧加载 1 份回放 + 点击回调发送事件流**。
 //!
-//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。T66 把本文件原来的 `#[path]` 包含换成真
-//! crate 引用（`src/lib.rs` 的 `pub mod` 早已落地；**断言行一条没动**，只改取源方式）。
+//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。
+//!
+//! 说明：本文件早期两条测试（`worker_loads_every_name_in_order`、`process_advances_only_when_playing`）
+//! 断言的是被三平台反汇编否证的旧推断（「后台线程解析」与「60 tick/s 播放游标」）。
+//! 现已同步更新为 Linux / Windows 2.0.60 / arm64 逐指令确认的真值行为（更多细粒度外部真值测试见
+//! `tests/lobby_replay_control_truth.rs`）。
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
 //! | `four_mode_buttons` | 四个按钮名 | **逐位**（`.rodata` 相邻字面量） |
-//! | `entry_scene_and_label` | `res://replay_entry.tscn` / `ReplayName` | **逐位** |
-//! | `update_rebuilds_the_list` | 重建条目 + 选中项失效清空 | **观测**（`0x4caeec`） |
-//! | `worker_loads_every_name_in_order` | 逐份解析后送回 | **观测**（`0x4cac88` 的 `load_games`/`load_game`/`send`） |
-//! | `process_advances_only_when_playing` | 60 tick/秒、floor | **推断**（时钟字段未解，口径同 replay_player） |
+//! | `entry_scene_and_label` | `res://replay_entry.tscn` / `ReplayName` / `GameName` / `PlayReplayButton` / `ReplaysContainer` | **逐位** |
+//! | `update_clears_rows_and_queues_reversed_order` | `update` 释放旧行、清空并按 `games.iter().rev()` 压入 `VecDeque` | **逐位**（Linux `0x4c6ce0` / Win `0x180175f30` / arm64 `0x4caeec`） |
+//! | `play_replay_callback_reloads_and_sends_events` | `PlayReplayButton` 回调重读并发送到通道 | **逐位**（Linux `0x4c69a0` / Win `0x180175c20` / arm64 `0x4cac88`） |
+//! | `process_pops_one_replay_per_frame_on_main_thread` | `process` 主线程每帧只弹 1 份回放 | **逐位**（Linux `0x4c6f40` / Win `0x180176190` / arm64 `0x4cb138`） |
 #![allow(dead_code)]
 
-use gw2_rebuild::events;
+use std::collections::HashMap;
+use std::sync::mpsc::Sender;
 
-use gw2_rebuild::graphwar_event_handler;
-use gw2_rebuild::turnstate;
-use gw2_rebuild::graphwar_game_recorder;
-use gw2_rebuild::graphwar_replay_control;
+use gw2_rebuild::graphwar_game_recorder::{EventInfo, GraphwarEvent};
+use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+use gw2_rebuild::graphwar_replay_control::{self, *};
+use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
-use graphwar_game_recorder::{EventInfo, GraphwarEvent};
-use graphwar_replay_control::*;
+#[derive(Default)]
+struct MiniReplayHost {
+    games: Vec<String>,
+    files: HashMap<String, LoadedGame>,
+    freed: Vec<ReplayRowId>,
+    instantiated: Vec<(ReplayRowId, String)>,
+    callbacks: HashMap<String, Sender<LoadedGame>>,
+    load_games_calls: usize,
+    load_game_calls: Vec<String>,
+}
+
+impl ReplayScreenHost for MiniReplayHost {
+    fn load_games(&mut self) -> Vec<String> {
+        self.load_games_calls += 1;
+        self.games.clone()
+    }
+
+    fn load_game(&mut self, file_name: &str) -> LoadedGame {
+        self.load_game_calls.push(file_name.to_string());
+        self.files.get(file_name).cloned().unwrap_or_default()
+    }
+
+    fn queue_free_row(&mut self, row_id: ReplayRowId) {
+        self.freed.push(row_id);
+    }
+
+    fn instantiate_replay_row(
+        &mut self,
+        row_id: ReplayRowId,
+        file_name: &str,
+        replay_tx: Sender<LoadedGame>,
+    ) {
+        self.instantiated.push((row_id, file_name.to_string()));
+        self.callbacks.insert(file_name.to_string(), replay_tx);
+    }
+
+    fn set_replay_name(&mut self, _row_id: ReplayRowId, _text: &str) {}
+    fn set_game_name(&mut self, _row_id: ReplayRowId, _text: &str) {}
+    fn set_axis_mode_icon(&mut self, _row_id: ReplayRowId, _mode: AxisMode) {}
+    fn set_function_mode_icon(&mut self, _row_id: ReplayRowId, _mode: FunctionMode) {}
+    fn set_turn_mode_icon(&mut self, _row_id: ReplayRowId, _mode: TurnMode) {}
+
+    fn time_mode_button_text(&self, _row_id: ReplayRowId) -> String {
+        String::new()
+    }
+
+    fn set_time_mode_icon(&mut self, _row_id: ReplayRowId, _mode: TimeMode) {}
+    fn clear_time_mode_icon_and_set_text(&mut self, _row_id: ReplayRowId, _text: &str) {}
+}
+
+fn game_name_event(name: &str) -> EventInfo {
+    EventInfo {
+        event: GraphwarEvent {
+            name: "GameNameInfo".to_string(),
+            body: format!("\"game_name\":\"{name}\""),
+        },
+        tick: 2,
+    }
+}
 
 #[test]
 fn four_mode_buttons() {
@@ -35,74 +97,106 @@ fn four_mode_buttons() {
 fn entry_scene_and_label() {
     assert_eq!(ENTRY_SCENE, "res://replay_entry.tscn");
     assert_eq!(ENTRY_NAME_LABEL, "ReplayName");
+    assert_eq!(ENTRY_GAME_NAME_LABEL, "GameName");
+    assert_eq!(PLAY_REPLAY_BUTTON, "PlayReplayButton");
+    assert_eq!(REPLAYS_CONTAINER, "ReplaysContainer");
     assert_eq!(SET_BUTTON_ICON, "set_button_icon");
+    assert_eq!(TIMESTAMP_FORMAT, "%Y-%m-%d %H:%M:%S");
 }
 
 #[test]
-fn update_rebuilds_the_list() {
+fn update_clears_rows_and_queues_reversed_order() {
+    let mut host = MiniReplayHost {
+        games: vec!["1782640919".into(), "1782642754".into()],
+        files: HashMap::from([
+            ("1782640919".into(), vec![game_name_event("Older")]),
+            ("1782642754".into(), vec![game_name_event("Newer")]),
+        ]),
+        ..Default::default()
+    };
     let mut c = GraphwarReplayScreenControl::new();
-    c.update(vec!["1782642754".into(), "1782640919".into()]);
-    assert_eq!(c.entries.len(), 2);
-    assert_eq!(c.entries[0].name, "1782642754");
+    assert!(c.update(&mut host).is_empty());
+    // `update` 按 `games.iter().rev()` 压入队列：最新的排队首
+    let queued: Vec<String> = c.pending_replays().iter().cloned().collect();
+    assert_eq!(queued, vec!["1782642754", "1782640919"]);
 
-    c.selected = Some(1);
-    // 重建后下标越界 ⇒ 选择清空（原版先 queue_free 再重建）
-    c.update(vec!["1782642754".into()]);
-    assert_eq!(c.entries.len(), 1);
-    assert_eq!(c.selected, None);
+    // 加载 2 帧后两行都上屏；再次 `update` 必须 `queue_free` 旧行并重建队列
+    assert!(matches!(c.process(&mut host), ReplayProcessStep::Added { .. }));
+    assert!(matches!(c.process(&mut host), ReplayProcessStep::Added { .. }));
+    assert_eq!(c.entry_count(), 2);
 
-    // 下标仍有效 ⇒ 保留
-    let mut c = GraphwarReplayScreenControl::new();
-    c.update(vec!["a".into(), "b".into()]);
-    c.selected = Some(0);
-    c.update(vec!["x".into(), "y".into()]);
-    assert_eq!(c.selected, Some(0));
+    host.games = vec!["1782642754".into()];
+    let freed = c.update(&mut host);
+    assert_eq!(freed.len(), 2);
+    assert_eq!(host.freed.len(), 2);
+    assert_eq!(c.entry_count(), 0);
+    assert_eq!(c.pending_replays().len(), 1);
 }
 
 #[test]
-fn worker_loads_every_name_in_order() {
-    let mut c = GraphwarReplayScreenControl::new();
-    let names = vec!["a".to_string(), "b".to_string()];
-    let mut seen: Vec<String> = Vec::new();
+fn play_replay_callback_reloads_and_sends_events() {
+    let mut host = MiniReplayHost {
+        games: vec!["1782640919".into(), "1782642754".into()],
+        files: HashMap::from([
+            ("1782640919".into(), vec![game_name_event("Match A")]),
+            ("1782642754".into(), vec![game_name_event("Match B")]),
+        ]),
+        ..Default::default()
+    };
+    let (mut c, rx) = GraphwarReplayScreenControl::new_with_host(&mut host);
+    c.update(&mut host);
+    assert!(matches!(c.process(&mut host), ReplayProcessStep::Added { .. }));
 
-    c.update_replay_list(&names, |name| {
-        seen.push(name.to_string());
-        vec![EventInfo {
-            event: GraphwarEvent {
-                name: "TurnInfo".to_string(),
-                body: format!("{{\"name\":\"{}\"}}", name),
-            },
-            tick: 1,
-        }]
-    });
+    let tx = host.callbacks.get("1782642754").unwrap().clone();
+    let loads_before = host.load_games_calls;
+    assert!(graphwar_replay_control::GraphwarReplayScreenControl::play_replay_clicked(
+        "1782642754",
+        &tx,
+        &mut host,
+    ));
+    assert_eq!(host.load_games_calls, loads_before + 1);
 
-    assert_eq!(seen, names, "顺序 = load_games 返回的顺序");
-    assert_eq!(c.ready.len(), 2);
-
-    // 主线程按到达顺序取
-    let first = c.take_ready().unwrap();
-    assert!(first[0].event.body.contains("\"a\""));
-    let second = c.take_ready().unwrap();
-    assert!(second[0].event.body.contains("\"b\""));
-    assert!(c.take_ready().is_none());
+    let received = rx.try_recv().expect("PlayReplayButton 回调应发送事件流");
+    assert_eq!(received.len(), 1);
+    assert!(received[0].event.body.contains("Match B"));
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]
-fn process_advances_only_when_playing() {
+fn process_pops_one_replay_per_frame_on_main_thread() {
+    let mut host = MiniReplayHost {
+        games: vec!["1700000001".into(), "1700000002".into()],
+        files: HashMap::from([
+            ("1700000001".into(), vec![game_name_event("G1")]),
+            ("1700000002".into(), vec![game_name_event("G2")]),
+        ]),
+        ..Default::default()
+    };
     let mut c = GraphwarReplayScreenControl::new();
-    c.process(1.0);
-    assert_eq!(c.cursor_tick, 0, "没在播放就不该动");
+    // 队列为空时 `process` 不工作
+    assert_eq!(c.process(&mut host), ReplayProcessStep::Idle);
+    assert!(host.load_game_calls.is_empty());
 
-    c.playing = true;
-    c.process(0.5); // 0.5s * 60 = 30 tick
-    assert_eq!(c.cursor_tick, 30);
-    c.process(0.016); // 0.96 -> floor 0
-    assert_eq!(c.cursor_tick, 30);
-    c.process(2.0);
-    assert_eq!(c.cursor_tick, 150);
-    assert!(c.is_playing());
+    c.update(&mut host);
+    // 第 1 帧只弹 1 份（逆序队首 1700000002）
+    match c.process(&mut host) {
+        ReplayProcessStep::Added { info, .. } => {
+            assert_eq!(info.file_name, "1700000002");
+            assert_eq!(info.game_name, "G2");
+        }
+        other => panic!("expected Added, got {other:?}"),
+    }
+    assert_eq!(host.load_game_calls, vec!["1700000002"]);
+    assert_eq!(c.pending_replays().len(), 1);
 
-    // 负的 dt 不倒带
-    c.process(-1.0);
-    assert_eq!(c.cursor_tick, 150);
+    // 第 2 帧弹第 2 份
+    match c.process(&mut host) {
+        ReplayProcessStep::Added { info, .. } => {
+            assert_eq!(info.file_name, "1700000001");
+            assert_eq!(info.game_name, "G1");
+        }
+        other => panic!("expected Added, got {other:?}"),
+    }
+    assert_eq!(c.pending_replays().len(), 0);
+    assert_eq!(c.process(&mut host), ReplayProcessStep::Idle);
 }
