@@ -2,7 +2,9 @@
 //!
 //! # 这个模块是什么
 //!
-//! 一个只有 **2 个导出方法**、**1 个字段**的 `Node` 派生类：
+//! 一个只有 **2 个导出方法**、**1 个字段**的 `Control` 派生类（C-18 已定案：原版
+//! `recovered-src/main.tscn` 中 `[node name="GraphwarAdSwitch" type="GraphwarAdSwitch" parent="Ad_holder"]`
+//! 带有 `layout_mode = 3` / `anchors_preset = 0` / `offset_*` 等 `Control` 专有属性）：
 //!
 //! * `are_ads_enabled() -> bool` —— **`!owned`**；
 //! * `get_ad_unit_id() -> GString` —— 返回一个 **38 字节** 的 AdMob 单元 id 字面量。
@@ -434,13 +436,15 @@ mod node_class {
 //! * 它不覆写虚方法 ⇒ 基类只影响 `classdb_register_extension_class` 的父类名与
 //!   「能不能挂到某个父节点下」。`Node` 是这一族里最宽的基类，**行为上没有可观测差别**。
 //!
-//! ⇒ 定档：**`Node` = 推断**；`GraphwarAdSwitch` 是否需要注册 = **需要**（它不是纯 Rust 模块）。
+//! ⇒ 原先暂定 `Node`（推断）；**C-18 已定案**：原版 `recovered-src/main.tscn` 中 `GraphwarAdSwitch`
+//! 带 `layout_mode = 3` / `anchors_preset = 0` / `offset_*` 等 `Control` 专有属性，故已切回
+//! **`Control`（`IControl`，观测）**；`GraphwarAdSwitch` 是否需要注册 = **需要**（它不是纯 Rust 模块）。
 //!
 //! # 与原版的差别（逐条，别当成"已复原"）
 //!
 //! | 项 | 原版 | 本文件 | 档位 |
 //! |---|---|---|---|
-//! | 基类 | 未知 | `Node` | **推断**（见上） |
+//! | 基类 | `Control`（`recovered-src/main.tscn` 中带 `layout_mode = 3` / `offset_*`） | `Control`（`IControl`） | **观测**（C-18 已关闭） |
 //! | `are_ads_enabled` | `!owned`（arm64 `0x377cf4` 的 `ldrb`/`eor`） | 调 `graphwar_ad_switch::ads_enabled_from_owned` | 观测（arm64 逐指令） |
 //! | `get_ad_unit_id` | 返回 `.rodata` 的 38 字节字面量 | 返回 [`graphwar_ad_switch::AD_UNIT_ID`] | 观测 |
 //! | `owned` 的可见性 | 只有 2 个**读**方法；写点只有 `GraphwarRootNode::purchase_confirmed` / `purchase_denied` | 导出一个 `bool` **属性** `owned`；另给 [`GraphwarAdSwitch::set_owned`]（Rust 侧，给根节点转发用） | **推断**（见下） |
@@ -465,7 +469,7 @@ mod node_class {
 //! # 暴露给 GDScript 的契约
 //!
 //! ```text
-//! GraphwarAdSwitch : Node
+//! GraphwarAdSwitch : Control
 //!   @export owned : bool          # +0x18（推断：属性可写）
 //!
 //!   are_ads_enabled() -> bool     # = !owned（原版）
@@ -479,7 +483,7 @@ mod node_class {
 //! `ready` / `process`）与 [`crate::graphwar_lan_vbox::GraphwarLanVBox`]
 //! （它有 `IVBoxContainer` 的 `process`）。
 
-use godot::classes::{INode, Node};
+use godot::classes::{Control, IControl};
 use godot::prelude::*;
 
 use crate::graphwar_ad_switch::{self, AdSwitch};
@@ -489,14 +493,14 @@ use crate::graphwar_ad_switch::{self, AdSwitch};
 /// 档位：**观测**（arm64 `create` 里往 `+0x18` 写 `1`，`docs/19` §2.10②）。
 pub const DEFAULT_OWNED: bool = graphwar_ad_switch::DEFAULT_OWNED;
 
-/// `GraphwarAdSwitch`：只有 2 个只读 getter + 1 个 bool 字段的 `Node`。
+/// `GraphwarAdSwitch`：只有 2 个只读 getter + 1 个 bool 字段的 `Control`。
 ///
-/// 字段形状照 `docs/19` §2.10 的实例布局：`Base<…>`（24 B）在前、`owned` 在 `+0x18`。
+/// 字段形状照 `docs/19` §2.10 的实例布局：`Base<Control>`（24 B）在前、`owned` 在 `+0x18`。
 /// gdext 里 `base` 字段必须叫 `base`，它会自动被识别成基类持有者。
 #[derive(GodotClass)]
-#[class(base = Node)]
+#[class(base = Control)]
 pub struct GraphwarAdSwitch {
-    base: Base<Node>,
+    base: Base<Control>,
 
     /// `self + 0x18` 那个 bool。档位：**观测（arm64 逐位）** 偏移 / 初值；
     /// 「它是个**可写属性**」是**推断**（见文件头的说明）。
@@ -519,9 +523,9 @@ impl GraphwarAdSwitch {
 }
 
 #[godot_api]
-impl INode for GraphwarAdSwitch {
+impl IControl for GraphwarAdSwitch {
     /// `#[class(init)]` 的等价物：唯一的字段取 [`DEFAULT_OWNED`]。
-    fn init(base: Base<Node>) -> Self {
+    fn init(base: Base<Control>) -> Self {
         Self {
             base,
             owned: DEFAULT_OWNED,

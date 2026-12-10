@@ -21,10 +21,10 @@ fn fifteen_screens_with_verified_rodata_addresses() {
         ("PlayScreen", 0x1bd92b, 10),
         ("ReplayLobby", 0x1bdaec, 11),
         ("PlayerScreen", 0x1bdb2f, 12),
+        ("ChatPopUp", 0x1c39ee, 9),
         ("JoinIpPopUp", 0x1bdaf7, 11),
         ("AddBotPopUp", 0x1bdb02, 11),
-        ("ConfirmPlay", 0x1bdb0d, 11),
-        ("ExitPopUp", 0x1bdb18, 9),
+        ("ConfirmPlayExitPopUp", 0x1bdb0d, 20),
         ("JoinLevelPopUp", 0x1bdb21, 14),
         ("ConnectingPopUp", 0x1bda23, 15),
         ("EndGamePopUp", 0x1bda3b, 12),
@@ -163,16 +163,21 @@ fn show_screen_makes_exactly_one_screen_visible() {
 /// `PlayScreen` 被单列：进出对局要点不同的广告动作；`background` 完全不动。
 #[test]
 fn play_screen_and_background_are_special_cased() {
-    // 进入对局：拆广告
+    // 进入对局（原先不可见 → 变为可见）：拆广告
     assert_eq!(
-        screen_swap("PlayScreen", "PlayScreen", true, true),
+        screen_swap("PlayScreen", "PlayScreen", true, false),
         ScreenSwap::ShowAndDestroyAdView
     );
     assert_eq!(
-        screen_swap("PlayScreen", "PlayScreen", true, true).deferred_method(),
+        screen_swap("PlayScreen", "PlayScreen", true, false).deferred_method(),
         Some("destroy_ad_view")
     );
-    // 离开对局：建广告
+    // 已在 PlayScreen 上再次命中：只保持显示，不重复拆广告
+    assert_eq!(
+        screen_swap("PlayScreen", "PlayScreen", true, true),
+        ScreenSwap::Show
+    );
+    // 离开对局（原先可见 → 变为不可见）：建广告
     assert_eq!(
         screen_swap("PlayScreen", "MainMenu", true, true),
         ScreenSwap::HideAndCreateAdView
@@ -183,7 +188,7 @@ fn play_screen_and_background_are_special_cased() {
     );
     // 闸门没开就只做显隐
     assert_eq!(
-        screen_swap("PlayScreen", "PlayScreen", false, true),
+        screen_swap("PlayScreen", "PlayScreen", false, false),
         ScreenSwap::Show
     );
     assert_eq!(

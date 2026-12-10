@@ -809,6 +809,26 @@ pub struct GraphwarButton {
     input_selected_emits: i64,
 }
 
+impl GraphwarButton {
+    /// Rust 侧设置按钮的 `input_text` 并同步到纯逻辑状态机（供动态造按钮的控制器使用）。
+    pub fn set_input_text_native(&mut self, text: &str) {
+        self.input_text = GString::from(text);
+        self.state.input_text = text.to_owned();
+    }
+
+    /// Rust 侧向原版原生回调表 `subscribers`（`Vec<Box<dyn FnMut(&str)>>`）压入一条闭包。
+    /// `ButtonManager`、`PlayerScreenControl`、`SetupControl`、`LobbyControl`、`ReplayControl` 均经此接线。
+    pub fn push_subscriber(&mut self, cb: Box<dyn FnMut(&str)>) {
+        self.subscribers.push(cb);
+        self.state.subscribers = self.subscribers.len() + self.callables.len();
+    }
+
+    /// Rust 侧读取当前 `input_text`。
+    pub fn input_text_native(&self) -> String {
+        self.input_text.to_string()
+    }
+}
+
 #[godot_api]
 impl IButton for GraphwarButton {
     fn init(base: Base<Button>) -> Self {

@@ -102,13 +102,17 @@ pub const FN_READY: u64 = 0x3a_2e10;
 /// 不是「一个业务函数」）。
 pub const FN_STATE_MACHINE: u64 = 0x3a_5760;
 
-/// 按名字查屏表里的节点。档位：**观测**。
+/// 按名字在屏表里查节点并置可见（`GraphwarRootNode::show_pop_up`，**不隐藏其它屏**，叠层弹窗模型）。
+/// 保留旧常量名 `FN_SCREEN_GET` 兼容既有测试，同时提供真名别名 [`FN_SHOW_POP_UP`]。档位：**观测**。
 ///
 /// 判据：`cmpq $0x0,0x18(%rdi)`（表空闸门）@`0x3af70e` → `call 0x47daa0`（求哈希）
 /// @`0x3af729` → `and` 掩码 @`0x3af75b` → `pcmpeqb` 探测 @`0x3af768`。
 /// 屏表指针出现在 `0x3b2d61`（`add $0x1638,%rbx`）+ 调用 `0x3b2d77`
 /// `("AddBotPopUp", 11)`，以及尾调用 `0x3b377c`/`0x3b37a3`。
 pub const FN_SCREEN_GET: u64 = 0x3a_f700;
+
+/// [`FN_SCREEN_GET`] 的真名别名：`GraphwarRootNode::show_pop_up`（叠层显示弹窗，不隐藏底层基础屏）。
+pub const FN_SHOW_POP_UP: u64 = FN_SCREEN_GET;
 
 /// **切屏**：按名字决定屏表里每个节点的可见性，并对 `PlayScreen` 额外
 /// `call_deferred("create_ad_view" | "destroy_ad_view")`。
@@ -133,21 +137,18 @@ pub const FN_COMMAND_BUS: u64 = 0x3b_0830;
 // 2. 屏名表：15 个值（`docs/16-client.md` §15.2）
 // ---------------------------------------------------------------------------
 
-/// 15 个界面屏名。**顺序 = `docs/16` §15.2 的表序**（不是 `.rodata` 里的物理顺序，
-/// 也不是任何执行顺序 —— 屏表是 `HashMap`，迭代序未解）。
+/// 15 个界面屏名，与原版 `recovered-src/main.tscn` 中 `ScreensControl` 的 15 个子节点逐一对应
+/// （7 个基础屏 + 8 个弹窗；`GraphwarRootNode::ready` 运行时遍历 `ScreensControl.get_children()`
+/// 动态填入屏表）。
 ///
-/// 每个变体的字面量是 `.rodata` 里**不以 NUL 结尾**的 `&'static str`
-/// （相邻字面量直接粘在一起，`strings` 会连成一长条）。
-/// 档位：**逐位**（名字与 [`Screen::addr`] 处的字节逐字节相同；长度 = 字节数）。
-///
-/// **观测**：15 个里有 13 个的「代码里用的长度」能在使用点的 `mov $imm,%edx`/`%r8d`
-/// 里量到，见 [`Screen::len_immediate_site`]；`ConfirmPlay` / `ExitPopUp` 两个量不到。
+/// 更正旧误读：原版 `.rodata` 里 `ConfirmPlayExitPopUp` 是一个 20 字节连续字面量（曾被误拆为
+/// `ConfirmPlay` + `ExitPopUp` 两槽）；第 15 槽是 `ChatPopUp`（`recovered-src/main.tscn` 中
+/// `ScreensControl` 的子节点，由 `GraphwarSetupControl` 按名查找并切换显隐，同时也被
+/// `GraphwarRootNode::show_screen` 统一隐藏）。
+/// 档位：**逐位**（名字与 [`Screen::addr`] 处的 `.rodata` 字节逐字节相同；长度 = 字节数）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Screen {
     /// `.rodata` `0x19fc70`，8 字节。
-    ///
-    /// **推断**：启动默认屏。依据 = 构造期把 `[+0x1704]` 写成 1（[`constructor_init_fields`]）
-    /// 且游戏启动进主菜单。缺的证据：5 个写点与 5 个 `get_node` 目标一一对上。
     MainMenu,
     /// `0x19fcc0`，8 字节。
     Campaign,
@@ -155,32 +156,32 @@ pub enum Screen {
     LanLobby,
     /// `0x1bda32`，9 字节。
     GameSetup,
-    /// `0x1bd92b`，10 字节。**被单列处理**（见 [`ScreenSwap`]）：切到它要拆广告，
-    /// 离开它要建广告。
+    /// `0x1bd92b`，10 字节。**被单列处理**（见 [`ScreenSwap`]）：进入时（原不可见）拆广告，
+    /// 离开时（原可见）建广告。
     PlayScreen,
     /// `0x1bdaec`，11 字节。
     ReplayLobby,
     /// `0x1bdb2f`，12 字节。
     PlayerScreen,
+    /// `0x1c39ee`，9 字节（`ScreensControl` 子节点；按钮切换由 `GraphwarSetupControl` 接管）。
+    ChatPopUp,
     /// `0x1bdaf7`，11 字节。
     JoinIpPopUp,
     /// `0x1bdb02`，11 字节。
     AddBotPopUp,
-    /// `0x1bdb0d`，11 字节。
-    ConfirmPlay,
-    /// `0x1bdb18`，9 字节。
-    ExitPopUp,
+    /// `0x1bdb0d`，20 字节（长度立即数 `0x14` = 20；原为单节点，非拆开的 `ConfirmPlay` + `ExitPopUp`）。
+    ConfirmPlayExitPopUp,
     /// `0x1bdb21`，14 字节。
     JoinLevelPopUp,
     /// `0x1bda23`，15 字节。
     ConnectingPopUp,
-    /// `0x1bda3b`，**12** 字节（`docs/16` §15.2 的旧表写 11，见 §15.10 更正 ①）。
+    /// `0x1bda3b`，12 字节。
     EndGamePopUp,
     /// `0x1bda73`，17 字节。
     DisconnectedPopUp,
 }
 
-/// 全部 15 个屏，顺序同 [`Screen`] 的声明序（= `docs/16` §15.2 表序）。
+/// 全部 15 个屏（7 个基础屏 + 8 个弹窗，与 `recovered-src/main.tscn` 的 `ScreensControl` 子节点全集一致）。
 pub const ALL_SCREENS: [Screen; 15] = [
     Screen::MainMenu,
     Screen::Campaign,
@@ -189,20 +190,20 @@ pub const ALL_SCREENS: [Screen; 15] = [
     Screen::PlayScreen,
     Screen::ReplayLobby,
     Screen::PlayerScreen,
+    Screen::ChatPopUp,
     Screen::JoinIpPopUp,
     Screen::AddBotPopUp,
-    Screen::ConfirmPlay,
-    Screen::ExitPopUp,
+    Screen::ConfirmPlayExitPopUp,
     Screen::JoinLevelPopUp,
     Screen::ConnectingPopUp,
     Screen::EndGamePopUp,
     Screen::DisconnectedPopUp,
 ];
 
-/// 屏名的对照表：`(名字, .rodata 地址, 字节长度, 长度立即数所在指令)`。
+/// 屏名的对照表：`(名字, .rodata 地址, 字节长度, 本模块内长度立即数所在指令)`。
 ///
-/// 第 4 项 `None` 表示「本次没量到代码里用的长度」，**不**表示长度未知
-/// （长度就是名字的字节数，已逐位钉住），只表示没有第二个独立来源。
+/// 第 4 项 `None`（仅 `ChatPopUp`）表示该屏由 `GraphwarSetupControl` 直接按名切换，
+/// `GraphwarRootNode` 通过遍历 `ScreensControl.get_children()` 动态收进屏表。
 const SCREEN_TABLE: [(&str, u64, u32, Option<u64>); 15] = [
     ("MainMenu", 0x19_fc70, 8, Some(0x3b_3f23)),
     ("Campaign", 0x19_fcc0, 8, Some(0x3a_8993)),
@@ -211,10 +212,10 @@ const SCREEN_TABLE: [(&str, u64, u32, Option<u64>); 15] = [
     ("PlayScreen", 0x1b_d92b, 10, Some(0x3a_57d6)),
     ("ReplayLobby", 0x1b_daec, 11, Some(0x3b_3ef0)),
     ("PlayerScreen", 0x1b_db2f, 12, Some(0x3b_11fd)),
+    ("ChatPopUp", 0x1c_39ee, 9, None),
     ("JoinIpPopUp", 0x1b_daf7, 11, Some(0x3b_0a94)),
     ("AddBotPopUp", 0x1b_db02, 11, Some(0x3b_2d6f)),
-    ("ConfirmPlay", 0x1b_db0d, 11, None),
-    ("ExitPopUp", 0x1b_db18, 9, None),
+    ("ConfirmPlayExitPopUp", 0x1b_db0d, 20, Some(0x3b_3783)),
     ("JoinLevelPopUp", 0x1b_db21, 14, Some(0x3b_0df8)),
     ("ConnectingPopUp", 0x1b_da23, 15, Some(0x3a_6c58)),
     ("EndGamePopUp", 0x1b_da3b, 12, Some(0x3a_8122)),
@@ -232,10 +233,10 @@ impl Screen {
             Screen::PlayScreen => "PlayScreen",
             Screen::ReplayLobby => "ReplayLobby",
             Screen::PlayerScreen => "PlayerScreen",
+            Screen::ChatPopUp => "ChatPopUp",
             Screen::JoinIpPopUp => "JoinIpPopUp",
             Screen::AddBotPopUp => "AddBotPopUp",
-            Screen::ConfirmPlay => "ConfirmPlay",
-            Screen::ExitPopUp => "ExitPopUp",
+            Screen::ConfirmPlayExitPopUp => "ConfirmPlayExitPopUp",
             Screen::JoinLevelPopUp => "JoinLevelPopUp",
             Screen::ConnectingPopUp => "ConnectingPopUp",
             Screen::EndGamePopUp => "EndGamePopUp",
@@ -254,10 +255,10 @@ impl Screen {
             Screen::PlayScreen => 0x1b_d92b,
             Screen::ReplayLobby => 0x1b_daec,
             Screen::PlayerScreen => 0x1b_db2f,
+            Screen::ChatPopUp => 0x1c_39ee,
             Screen::JoinIpPopUp => 0x1b_daf7,
             Screen::AddBotPopUp => 0x1b_db02,
-            Screen::ConfirmPlay => 0x1b_db0d,
-            Screen::ExitPopUp => 0x1b_db18,
+            Screen::ConfirmPlayExitPopUp => 0x1b_db0d,
             Screen::JoinLevelPopUp => 0x1b_db21,
             Screen::ConnectingPopUp => 0x1b_da23,
             Screen::EndGamePopUp => 0x1b_da3b,
@@ -275,10 +276,10 @@ impl Screen {
             Screen::PlayScreen => 10,
             Screen::ReplayLobby => 11,
             Screen::PlayerScreen => 12,
+            Screen::ChatPopUp => 9,
             Screen::JoinIpPopUp => 11,
             Screen::AddBotPopUp => 11,
-            Screen::ConfirmPlay => 11,
-            Screen::ExitPopUp => 9,
+            Screen::ConfirmPlayExitPopUp => 20,
             Screen::JoinLevelPopUp => 14,
             Screen::ConnectingPopUp => 15,
             Screen::EndGamePopUp => 12,
@@ -286,13 +287,10 @@ impl Screen {
         }
     }
 
-    /// 代码里**用到的**长度立即数所在指令（`mov $len,%edx` 或 `%r8d`）。档位：**观测**。
+    /// 本模块代码里**用到的**长度立即数所在指令（`mov $len,%edx` 或 `%r8d`）。档位：**观测**。
     ///
-    /// 两个 `None`：
-    /// * `ConfirmPlay` —— 全库只有一处 `lea 0x1bdb0d`（@`0x3b3783`），紧跟的长度是
-    ///   `0x14 = 20`，正好是 `"ConfirmPlayExitPopUp"` 的长度，见 §15.10 更正 ②；
-    /// * `ExitPopUp` —— 全库**没有** `lea 0x1bdb18`；它的地址只能由 `0x1bdb0d + 11` 得到
-    ///   （两个名字在 `.rodata` 里紧邻），所以拿不到独立的长度证据。
+    /// 仅 `ChatPopUp` 为 `None`：它在 `GraphwarSetupControl` 内按名查找，在 `GraphwarRootNode` 中
+    /// 由 `ScreensControl.get_children()` 动态注册进屏表。
     pub const fn len_immediate_site(self) -> Option<u64> {
         match self {
             Screen::MainMenu => Some(0x3b_3f23),
@@ -302,10 +300,10 @@ impl Screen {
             Screen::PlayScreen => Some(0x3a_57d6),
             Screen::ReplayLobby => Some(0x3b_3ef0),
             Screen::PlayerScreen => Some(0x3b_11fd),
+            Screen::ChatPopUp => None,
             Screen::JoinIpPopUp => Some(0x3b_0a94),
             Screen::AddBotPopUp => Some(0x3b_2d6f),
-            Screen::ConfirmPlay => None,
-            Screen::ExitPopUp => None,
+            Screen::ConfirmPlayExitPopUp => Some(0x3b_3783),
             Screen::JoinLevelPopUp => Some(0x3b_0df8),
             Screen::ConnectingPopUp => Some(0x3a_6c58),
             Screen::EndGamePopUp => Some(0x3a_8122),
@@ -325,18 +323,15 @@ impl Screen {
             .ok_or(UnknownScreenName)
     }
 
-    /// **推断**：是否属于「弹窗」那一组。
-    ///
-    /// 依据 = `docs/16` §15.2 的「7 个基础屏 + 8 个弹窗」计数 + 名字后缀 `PopUp`；
-    /// `ConfirmPlay` 是按那个**计数**归进来的（它的名字没有 `PopUp`）。
-    /// 缺的证据：屏表里没有任何「基础屏 / 弹窗」判别字段 —— 这个分组只是名字学的。
+    /// 是否属于「弹窗」那一组（8 个叠层弹窗，均通过 `show_pop_up` / `set_visible(true)` 叠在基础屏上，
+    /// 并在调用 `show_screen` 时被统一隐藏）。档位：**观测**。
     pub const fn is_popup_by_name(self) -> bool {
         matches!(
             self,
-            Screen::JoinIpPopUp
+            Screen::ChatPopUp
+                | Screen::JoinIpPopUp
                 | Screen::AddBotPopUp
-                | Screen::ConfirmPlay
-                | Screen::ExitPopUp
+                | Screen::ConfirmPlayExitPopUp
                 | Screen::JoinLevelPopUp
                 | Screen::ConnectingPopUp
                 | Screen::EndGamePopUp
@@ -729,6 +724,18 @@ pub const fn decode_init_word(word: u32) -> InitFields {
     }
 }
 
+impl InitFields {
+    /// 将 `+0x1704` 字节解码为 [`AppMode`]。
+    pub const fn app_mode(self) -> Option<AppMode> {
+        AppMode::from_u8(self.current_screen)
+    }
+
+    /// 将 `+0x1705` 字节按 Rust `Option<GraphwarGameState>` 1 字节 niche 规则解码（`8 => Ok(None)`）。
+    pub const fn previous_game_state(self) -> Result<Option<GraphwarGameState>, u8> {
+        decode_optional_game_state(self.game_state)
+    }
+}
+
 /// 构造期真正写下去的那组初值。档位：**观测**（`0x3a2b30`）。
 pub const fn constructor_init_fields() -> InitFields {
     decode_init_word(INIT_WORD_1702)
@@ -775,8 +782,8 @@ pub enum ScreenSwap {
     /// 都为真（`0x3af9c7` → `0x3af9d1` → `0x3af9d7`）。
     HideAndCreateAdView,
     /// 先 `call_deferred("destroy_ad_view")`（`0x3afad5`），再 `set_visible(entry, true)`。
-    /// 触发条件：条目是 `PlayScreen`、**被**点名、且 `ads_slot` 与 `play_screen_visible`
-    /// 都为真（`0x3afa7d` → `0x3afa83` → `0x3afa8e`）。
+    /// 触发条件：条目是 `PlayScreen`、**被**点名、`ads_slot` 为真且 `play_screen_visible` 为 **false**
+    /// （隐藏 → 可见边沿触发；原版 `test al, al; jne skip` 在已可见时跳过拆广告）。
     ShowAndDestroyAdView,
 }
 
@@ -849,11 +856,11 @@ pub const SPECIAL_MAP_KEYS: [&str; 2] = ["background", "PlayScreen"];
 /// |---|---|---|---|---|
 /// | 任意（非 `PlayScreen`） | 命中 | — | — | [`ScreenSwap::Show`]（`0x3afa54`） |
 /// | `PlayScreen` | 命中 | 0 | — | [`ScreenSwap::Show`]（`0x3afa8e`） |
-/// | `PlayScreen` | 命中 | 1 | false | [`ScreenSwap::Show`]（`0x3afa8e`） |
-/// | `PlayScreen` | 命中 | 1 | true | [`ScreenSwap::ShowAndDestroyAdView`]（`0x3afab5`） |
+/// | `PlayScreen` | 命中 | 1 | true（已可见） | [`ScreenSwap::Show`]（`0x3afa8e`） |
+/// | `PlayScreen` | 命中 | 1 | false（隐藏→可见） | [`ScreenSwap::ShowAndDestroyAdView`]（`0x3afab5`） |
 /// | `PlayScreen` | 未命中 | 0 | — | [`ScreenSwap::Hide`]（`0x3af9d1`） |
-/// | `PlayScreen` | 未命中 | 1 | false | [`ScreenSwap::Hide`]（`0x3af9d1`） |
-/// | `PlayScreen` | 未命中 | 1 | true | [`ScreenSwap::HideAndCreateAdView`]（`0x3af9fe`） |
+/// | `PlayScreen` | 未命中 | 1 | false（已隐藏） | [`ScreenSwap::Hide`]（`0x3af9d1`） |
+/// | `PlayScreen` | 未命中 | 1 | true（可见→隐藏） | [`ScreenSwap::HideAndCreateAdView`]（`0x3af9fe`） |
 /// | `background` | 未命中 | — | — | [`ScreenSwap::Leave`]（`0x3af980`） |
 /// | 其它 | 未命中 | — | — | [`ScreenSwap::Hide`]（`0x3af8a0`） |
 pub fn screen_swap(
@@ -867,7 +874,7 @@ pub fn screen_swap(
     let is_background = entry == SPECIAL_MAP_KEYS[0];
 
     if hit {
-        if is_play && ads_slot && play_screen_visible {
+        if is_play && ads_slot && !play_screen_visible {
             ScreenSwap::ShowAndDestroyAdView
         } else {
             ScreenSwap::Show
@@ -944,6 +951,724 @@ pub fn apply_show_screen<H: ScreenHost + ?Sized>(
         let swap = screen_swap(entry, queried, ads_slot, play_visible);
         apply_screen_swap(host, entry, swap);
     }
+}
+
+// ---------------------------------------------------------------------------
+// 6b. `AppMode`（+0x1704）、`GraphwarGameState`（+0x1705, C-09 结案）与完整 39+2 命令总线
+// ---------------------------------------------------------------------------
+
+/// 原版主模式枚举（`GraphwarRootNode` 字段 `+0x1704`）。
+///
+/// 档位：**观测**（Linux 与 Windows 命令总线全分支写入点交叉核对；构造期初值字节为 `1`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum AppMode {
+    MainMenu = 0,
+    Campaign = 1,
+    Multiplayer = 2,
+    PlayerSettings = 3,
+    Replay = 4,
+}
+
+impl AppMode {
+    /// 构造期写入 `[+0x1704]` 的初值（`1`；启动后由菜单命令覆写）。
+    pub const DEFAULT_INIT: Self = Self::Campaign;
+
+    /// 原始字节值（`0..=4`）。
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// 原始字节 → 枚举。
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::MainMenu),
+            1 => Some(Self::Campaign),
+            2 => Some(Self::Multiplayer),
+            3 => Some(Self::PlayerSettings),
+            4 => Some(Self::Replay),
+            _ => None,
+        }
+    }
+
+    /// 退出对局 / 退出设置 / 断线确认时的返回目标屏（`exit_play`/`exit_game_setup`/`ok_disconnected` 共用）。
+    pub const fn exit_screen(self) -> Screen {
+        match self {
+            Self::Campaign => Screen::Campaign,
+            Self::Multiplayer => Screen::LanLobby,
+            Self::Replay => Screen::ReplayLobby,
+            Self::MainMenu | Self::PlayerSettings => Screen::MainMenu,
+        }
+    }
+}
+
+/// 原版 8 态客户端/对局状态（`0..=7`）。
+///
+/// 在 `GraphwarRootNode` 中，`[+0x1705]` 存的是 `Option<GraphwarGameState>`：
+/// Rust 对 8 变体 `u8` 枚举采用 1 字节 niche 编码，**`8` 即 `Option::None`**（当
+/// `backend.game_client` 为 `None` 时）。这一结论完整关闭了 `CONFLICTS.md` C-09。
+/// 档位：**逐位/观测**。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum GraphwarGameState {
+    Connecting = 0,
+    Setup = 1,
+    WaitingForFunctions = 2,
+    CalculatingResults = 3,
+    SynchronizingResults = 4,
+    ExecutingResults = 5,
+    EndingGame = 6,
+    Disconnected = 7,
+}
+
+/// `Option<GraphwarGameState>::None` 的 1 字节 niche 编码值（构造期写入 `+0x1705` 的 `0x08`）。
+pub const GAME_STATE_NONE_NICHE: u8 = 8;
+
+/// 全部 8 个有效对局状态（按判别值升序）。
+pub const ALL_GAME_STATES: [GraphwarGameState; 8] = [
+    GraphwarGameState::Connecting,
+    GraphwarGameState::Setup,
+    GraphwarGameState::WaitingForFunctions,
+    GraphwarGameState::CalculatingResults,
+    GraphwarGameState::SynchronizingResults,
+    GraphwarGameState::ExecutingResults,
+    GraphwarGameState::EndingGame,
+    GraphwarGameState::Disconnected,
+];
+
+impl GraphwarGameState {
+    /// 原始判别值（`0..=7`）。
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// 原始判别值 → 枚举（`0..=7`）。
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Connecting),
+            1 => Some(Self::Setup),
+            2 => Some(Self::WaitingForFunctions),
+            3 => Some(Self::CalculatingResults),
+            4 => Some(Self::SynchronizingResults),
+            5 => Some(Self::ExecutingResults),
+            6 => Some(Self::EndingGame),
+            7 => Some(Self::Disconnected),
+            _ => None,
+        }
+    }
+
+    /// 是否处于对局进行态（`WaitingForFunctions..=ExecutingResults`，即 `2..=5`）。
+    pub const fn is_in_match(self) -> bool {
+        matches!(
+            self,
+            Self::WaitingForFunctions
+                | Self::CalculatingResults
+                | Self::SynchronizingResults
+                | Self::ExecutingResults
+        )
+    }
+}
+
+/// 按 Rust 1 字节 niche 编码解码 `[+0x1705]`：`0..=7 => Ok(Some(_))`、`8 => Ok(None)`。
+pub const fn decode_optional_game_state(raw: u8) -> Result<Option<GraphwarGameState>, u8> {
+    match GraphwarGameState::from_u8(raw) {
+        Some(st) => Ok(Some(st)),
+        None if raw == GAME_STATE_NONE_NICHE => Ok(None),
+        None => Err(raw),
+    }
+}
+
+/// 将 `Option<GraphwarGameState>` 编码为原始字节（`None => 8`）。
+pub const fn encode_optional_game_state(state: Option<GraphwarGameState>) -> u8 {
+    match state {
+        Some(st) => st.as_u8(),
+        None => GAME_STATE_NONE_NICHE,
+    }
+}
+
+/// 默认断线提示文案（`GameStateManager` 未提供具体原因时的兜底）。档位：**观测**。
+pub const DEFAULT_DISCONNECT_REASON: &str = "You have been disconnected.";
+
+/// `GraphwarRootNode` 控制面核心状态（对应 `+0xb0`、`+0x15c8`、`+0x15cc`、`+0x1702..+0x1705`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootControlState {
+    /// `[+0x1704]`：当前主模式（初值 `AppMode::Campaign = 1`）。
+    pub app_mode: AppMode,
+    /// `[+0x1705]`：上一帧观察到的客户端对局状态（初值 `None`，niche 编码 `8`）。
+    pub previous_game_state: Option<GraphwarGameState>,
+    /// `[+0xb0]`：当前选中的战役关卡键（例如 `"level_0"`；`None` 对应哨兵）。
+    pub selected_level: Option<String>,
+    /// `[+0x1702]`：是否正在导出摘要视频（`save_summary` 置位）。
+    pub is_saving_summary: bool,
+    /// `[+0x1703]`：是否正在等待权限回调（`request_permissions` 返回 `false` 时置位）。
+    pub waiting_for_permissions: bool,
+    /// `[+0x15c8]`：截图/录制捕获闸门。
+    pub capture_active: bool,
+    /// `[+0x15cc]`：捕获前等待帧数倒计数。
+    pub capture_countdown: u32,
+}
+
+impl RootControlState {
+    /// 构造期初值（与 `constructor_init_fields()` 逐字节对应：`00 / 00 / 01 / 08`）。
+    pub fn new() -> Self {
+        Self {
+            app_mode: AppMode::DEFAULT_INIT,
+            previous_game_state: None,
+            selected_level: None,
+            is_saving_summary: false,
+            waiting_for_permissions: false,
+            capture_active: false,
+            capture_countdown: 0,
+        }
+    }
+}
+
+impl Default for RootControlState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `GraphwarRootNode::process` 状态迁移（`current != previous_game_state`）的宿主回调接口。
+pub trait GameStateTransitionHost {
+    fn on_show_screen(&mut self, screen: Screen);
+    fn on_show_pop_up(&mut self, popup: Screen);
+    fn on_check_save_level(&mut self) {}
+    fn on_stop_client(&mut self) {}
+    fn on_stop_server(&mut self) {}
+    fn on_stop_lan_broadcaster(&mut self) {}
+    fn on_stop_server_broker_handler(&mut self) {}
+    fn on_drop_replay_player(&mut self) {}
+    fn on_plane_clear_state(&mut self) {}
+    fn on_update_end_game_pop_up(&mut self) {}
+    fn on_save_game(&mut self) {}
+    fn on_disconnect_reason(&self) -> Option<String> {
+        None
+    }
+    fn on_set_disconnected_label(&mut self, _text: &str) {}
+}
+
+/// 执行一次 `GraphwarRootNode::process` 的对局状态迁移（8 态 + `None` 跳表语义）。
+/// 返回是否触发了状态变化并写回 `state.previous_game_state`。档位：**观测**。
+pub fn process_game_state_transition<H: GameStateTransitionHost + ?Sized>(
+    state: &mut RootControlState,
+    host: &mut H,
+    current: Option<GraphwarGameState>,
+) -> bool {
+    let prev = state.previous_game_state;
+    if current == prev {
+        return false;
+    }
+    match current {
+        Some(GraphwarGameState::Connecting) => {
+            host.on_show_pop_up(Screen::ConnectingPopUp);
+        }
+        Some(GraphwarGameState::Setup) => {
+            match state.app_mode {
+                AppMode::Campaign => {
+                    host.on_check_save_level();
+                    if prev == Some(GraphwarGameState::EndingGame) {
+                        host.on_stop_client();
+                        host.on_stop_server();
+                        host.on_show_screen(Screen::Campaign);
+                    }
+                }
+                AppMode::Multiplayer => {
+                    host.on_show_screen(Screen::GameSetup);
+                }
+                AppMode::Replay => {
+                    host.on_show_screen(Screen::PlayScreen);
+                }
+                AppMode::MainMenu | AppMode::PlayerSettings => {}
+            }
+            host.on_plane_clear_state();
+        }
+        Some(st) if st.is_in_match() => {
+            if prev.is_some() || state.app_mode == AppMode::Replay {
+                host.on_show_screen(Screen::PlayScreen);
+            }
+        }
+        Some(GraphwarGameState::EndingGame) => {
+            host.on_update_end_game_pop_up();
+            host.on_show_pop_up(Screen::EndGamePopUp);
+        }
+        Some(GraphwarGameState::Disconnected) => {
+            let in_playable_mode = matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer);
+            if in_playable_mode {
+                host.on_save_game();
+            }
+            let reason = host
+                .on_disconnect_reason()
+                .unwrap_or_else(|| DEFAULT_DISCONNECT_REASON.to_owned());
+            host.on_stop_client();
+            host.on_drop_replay_player();
+            host.on_stop_server();
+            host.on_stop_lan_broadcaster();
+            host.on_stop_server_broker_handler();
+            host.on_set_disconnected_label(&reason);
+            if in_playable_mode {
+                host.on_show_pop_up(Screen::DisconnectedPopUp);
+            }
+        }
+        None => {}
+        Some(_) => {}
+    }
+    state.previous_game_state = current;
+    true
+}
+
+/// `add_bot_0..=add_bot_5` 对应的 6 档 AI 强度（档位：**逐位**）。
+pub const ADD_BOT_STRENGTHS: [u32; 6] = [3, 10, 25, 100, 250, 1000];
+
+/// 回放下一检查点命令键（UTF-8 3 字节 `\xe2\x8f\xad`）。档位：**逐位**。
+pub const CMD_NEXT_CHECKPOINT: &str = "\u{23ed}";
+
+/// 回放上一检查点命令键（UTF-8 6 字节 `\xe2\x8f\xae\xef\xb8\x8e`，含 U+FE0E 文本变体选择器）。档位：**逐位**。
+pub const CMD_PREV_CHECKPOINT: &str = "\u{23ee}\u{fe0e}";
+
+/// 除 `contains("level_")` 外的全部 38 条固定 `process_button_pressed` 命令键 + 2 条
+/// `GraphwarBackend::button_pressed` 兜底键（合计 40 条固定键 + 1 条 `"level_"` 子串匹配 = 39 + 2 臂）。
+pub const STATIC_BUTTON_COMMAND_KEYS: [&str; 40] = [
+    "player_settings",
+    "exit_player_settings",
+    "campaign",
+    CMD_NEXT_CHECKPOINT,
+    "replay",
+    CMD_PREV_CHECKPOINT,
+    "add_bot",
+    "join_ip",
+    "exit_play",
+    "add_bot_0",
+    "add_bot_1",
+    "add_bot_2",
+    "add_bot_3",
+    "add_bot_4",
+    "add_bot_5",
+    "save_clip",
+    "play_pause",
+    "start_level",
+    "multiplayer",
+    "create_game",
+    "toggle_mute",
+    "cancel_level",
+    "join_join_ip",
+    "toggle_names",
+    "save_summary",
+    "unlock_skins",
+    "exit_campaign",
+    "ask_exit_play",
+    "cancel_add_bot",
+    "exit_lan_lobby",
+    "cancel_join_ip",
+    "exit_game_setup",
+    "ok_disconnected",
+    "save_screenshot",
+    "cancel_exit_play",
+    "exit_replay_lobby",
+    "cancel_connecting",
+    "toggle_view_functions",
+    "start_game",
+    "fire",
+];
+
+/// `GraphwarRootNode::process_button_pressed` + `GraphwarBackend::button_pressed` 的完整穷举分派枚举
+/// （39 + 2 条已验证分支 + 1 条未命中兜底）。档位：**逐位/观测**。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonCommand<'a> {
+    PlayerSettings,
+    ExitPlayerSettings,
+    Campaign,
+    Level(&'a str),
+    NextCheckpoint,
+    Replay,
+    PrevCheckpoint,
+    AddBot,
+    JoinIp,
+    ExitPlay,
+    AddBotTier(u8),
+    SaveClip,
+    PlayPause,
+    StartLevel,
+    Multiplayer,
+    CreateGame,
+    ToggleMute,
+    CancelLevel,
+    JoinJoinIp,
+    ToggleNames,
+    SaveSummary,
+    UnlockSkins,
+    ExitCampaign,
+    AskExitPlay,
+    CancelAddBot,
+    ExitLanLobby,
+    CancelJoinIp,
+    ExitGameSetup,
+    OkDisconnected,
+    SaveScreenshot,
+    CancelExitPlay,
+    ExitReplayLobby,
+    CancelConnecting,
+    ToggleViewFunctions,
+    BackendStartGame,
+    BackendFire,
+    Unhandled(&'a str),
+}
+
+/// 按原版 `process_button_pressed`（含前置检查、`contains("level_")`、长度跳表与后端兜底）
+/// 的确切优先级分类一条命令键。档位：**逐位/观测**。
+pub fn classify_button_command(cmd: &str) -> ButtonCommand<'_> {
+    // 前置三分支：player_settings (15) / exit_player_settings (20) / campaign (8)
+    match cmd {
+        "player_settings" => return ButtonCommand::PlayerSettings,
+        "exit_player_settings" => return ButtonCommand::ExitPlayerSettings,
+        "campaign" => return ButtonCommand::Campaign,
+        _ => {}
+    }
+    // Two-Way 子串匹配：contains("level_")（start_level / cancel_level 不含尾下划线，不冲突）
+    if cmd.contains("level_") {
+        return ButtonCommand::Level(cmd);
+    }
+    // 长度跳表 3..=21（35 条固定命令）
+    match cmd {
+        CMD_NEXT_CHECKPOINT => ButtonCommand::NextCheckpoint,
+        "replay" => ButtonCommand::Replay,
+        CMD_PREV_CHECKPOINT => ButtonCommand::PrevCheckpoint,
+        "add_bot" => ButtonCommand::AddBot,
+        "join_ip" => ButtonCommand::JoinIp,
+        "exit_play" => ButtonCommand::ExitPlay,
+        "add_bot_0" => ButtonCommand::AddBotTier(0),
+        "add_bot_1" => ButtonCommand::AddBotTier(1),
+        "add_bot_2" => ButtonCommand::AddBotTier(2),
+        "add_bot_3" => ButtonCommand::AddBotTier(3),
+        "add_bot_4" => ButtonCommand::AddBotTier(4),
+        "add_bot_5" => ButtonCommand::AddBotTier(5),
+        "save_clip" => ButtonCommand::SaveClip,
+        "play_pause" => ButtonCommand::PlayPause,
+        "start_level" => ButtonCommand::StartLevel,
+        "multiplayer" => ButtonCommand::Multiplayer,
+        "create_game" => ButtonCommand::CreateGame,
+        "toggle_mute" => ButtonCommand::ToggleMute,
+        "cancel_level" => ButtonCommand::CancelLevel,
+        "join_join_ip" => ButtonCommand::JoinJoinIp,
+        "toggle_names" => ButtonCommand::ToggleNames,
+        "save_summary" => ButtonCommand::SaveSummary,
+        "unlock_skins" => ButtonCommand::UnlockSkins,
+        "exit_campaign" => ButtonCommand::ExitCampaign,
+        "ask_exit_play" => ButtonCommand::AskExitPlay,
+        "cancel_add_bot" => ButtonCommand::CancelAddBot,
+        "exit_lan_lobby" => ButtonCommand::ExitLanLobby,
+        "cancel_join_ip" => ButtonCommand::CancelJoinIp,
+        "exit_game_setup" => ButtonCommand::ExitGameSetup,
+        "ok_disconnected" => ButtonCommand::OkDisconnected,
+        "save_screenshot" => ButtonCommand::SaveScreenshot,
+        "cancel_exit_play" => ButtonCommand::CancelExitPlay,
+        "exit_replay_lobby" => ButtonCommand::ExitReplayLobby,
+        "cancel_connecting" => ButtonCommand::CancelConnecting,
+        "toggle_view_functions" => ButtonCommand::ToggleViewFunctions,
+        // 兜底：GraphwarBackend::button_pressed 仅处理 start_game 与 fire
+        "start_game" => ButtonCommand::BackendStartGame,
+        "fire" => ButtonCommand::BackendFire,
+        other => ButtonCommand::Unhandled(other),
+    }
+}
+
+/// 命令总线宿主回调：下游尚未全量接活的控制器通过 trait 挂钩表达，不猜实现。
+pub trait CommandBusHost {
+    fn on_show_screen(&mut self, screen: Screen);
+    fn on_show_pop_up(&mut self, popup: Screen);
+    fn on_populate_join_level_popup(&mut self, _level_key: &str) {}
+    fn on_is_leader_local(&self) -> bool {
+        false
+    }
+    fn on_start_server(&mut self) {}
+    fn on_stop_server(&mut self) {}
+    fn on_start_client_to_local_server(&mut self) {}
+    fn on_start_client_to_remote_server(&mut self, _addr: std::net::SocketAddr) {}
+    fn on_stop_client(&mut self) {}
+    fn on_setup_level(&mut self, _level_key: &str) {}
+    fn on_check_save_level(&mut self) {}
+    fn on_save_game(&mut self) {}
+    fn on_start_lan_broadcaster(&mut self) {}
+    fn on_stop_lan_broadcaster(&mut self) {}
+    fn on_start_server_broker_handler(&mut self) {}
+    fn on_stop_server_broker_handler(&mut self) {}
+    fn on_request_add_bot(&mut self, _strength: u32) {}
+    fn on_read_join_ip_text(&self) -> String {
+        String::new()
+    }
+    fn on_toggle_mute(&mut self) {}
+    fn on_set_hidden_muted(&mut self, _muted: bool) {}
+    fn on_toggle_names(&mut self) {}
+    fn on_toggle_view_functions(&mut self) {}
+    fn on_replay_update(&mut self) {}
+    fn on_replay_toggle_pause(&mut self) {}
+    fn on_replay_is_paused(&self) -> bool {
+        false
+    }
+    fn on_replay_next_checkpoint(&mut self) {}
+    fn on_replay_prev_checkpoint(&mut self) {}
+    fn on_replay_first_checkpoint(&mut self) {}
+    fn on_enable_replay_buttons(&mut self) {}
+    fn on_disable_replay_buttons(&mut self) {}
+    fn on_enable_play_chat_button(&mut self, _enabled: bool) {}
+    fn on_setup_clear_state(&mut self) {}
+    fn on_plane_clear_state(&mut self) {}
+    fn on_plane_update_entities(&mut self) {}
+    fn on_plane_queue_redraw(&mut self) {}
+    fn on_play_screen_clear_state(&mut self) {}
+    fn on_play_screen_queue_redraw(&mut self) {}
+    fn on_request_permissions(&mut self) -> bool {
+        true
+    }
+    fn on_start_video_clip(&mut self) {}
+    fn on_start_video_summary(&mut self) {}
+    fn on_drop_video_writer(&mut self) {}
+    fn on_iap_unlock_skins(&mut self) {}
+    fn on_backend_button_pressed(&mut self, _cmd: &str) {}
+}
+
+fn show_exit_screen_for_mode<H: CommandBusHost + ?Sized>(app_mode: AppMode, host: &mut H) {
+    match app_mode {
+        AppMode::Campaign => host.on_show_screen(Screen::Campaign),
+        AppMode::Multiplayer => {
+            host.on_start_lan_broadcaster();
+            host.on_start_server_broker_handler();
+            host.on_show_screen(Screen::LanLobby);
+        }
+        AppMode::Replay => host.on_show_screen(Screen::ReplayLobby),
+        AppMode::MainMenu | AppMode::PlayerSettings => host.on_show_screen(Screen::MainMenu),
+    }
+}
+
+/// 执行完整 `GraphwarRootNode::process_button_pressed`（39 臂 + 2 后端兜底臂）。
+/// 返回实际命中的 [`ButtonCommand`]。档位：**逐位/观测**。
+pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
+    state: &mut RootControlState,
+    host: &mut H,
+    cmd: &'a str,
+) -> ButtonCommand<'a> {
+    let parsed = classify_button_command(cmd);
+    match parsed {
+        ButtonCommand::PlayerSettings => {
+            state.app_mode = AppMode::PlayerSettings;
+            host.on_show_screen(Screen::PlayerScreen);
+        }
+        ButtonCommand::ExitPlayerSettings => {
+            state.app_mode = AppMode::MainMenu;
+            host.on_show_screen(Screen::MainMenu);
+        }
+        ButtonCommand::Campaign => {
+            state.app_mode = AppMode::Campaign;
+            host.on_show_screen(Screen::Campaign);
+        }
+        ButtonCommand::Level(level_key) => {
+            state.selected_level = Some(level_key.to_owned());
+            host.on_populate_join_level_popup(level_key);
+            host.on_show_pop_up(Screen::JoinLevelPopUp);
+        }
+        ButtonCommand::NextCheckpoint => {
+            if state.app_mode == AppMode::Replay {
+                host.on_replay_next_checkpoint();
+            }
+        }
+        ButtonCommand::Replay => {
+            host.on_replay_update();
+            host.on_enable_replay_buttons();
+            host.on_enable_play_chat_button(false);
+            state.app_mode = AppMode::Replay;
+            host.on_show_screen(Screen::ReplayLobby);
+        }
+        ButtonCommand::PrevCheckpoint => {
+            if state.app_mode == AppMode::Replay {
+                host.on_plane_clear_state();
+                host.on_play_screen_clear_state();
+                host.on_replay_prev_checkpoint();
+                host.on_plane_queue_redraw();
+            }
+        }
+        ButtonCommand::AddBot => {
+            if host.on_is_leader_local() {
+                host.on_show_pop_up(Screen::AddBotPopUp);
+            }
+        }
+        ButtonCommand::JoinIp => {
+            host.on_show_pop_up(Screen::JoinIpPopUp);
+        }
+        ButtonCommand::ExitPlay => {
+            match state.app_mode {
+                AppMode::Campaign => {
+                    host.on_check_save_level();
+                    host.on_show_screen(Screen::Campaign);
+                }
+                AppMode::Multiplayer => {
+                    host.on_start_lan_broadcaster();
+                    host.on_start_server_broker_handler();
+                    host.on_show_screen(Screen::LanLobby);
+                }
+                AppMode::Replay => {
+                    host.on_show_screen(Screen::ReplayLobby);
+                }
+                AppMode::MainMenu | AppMode::PlayerSettings => {
+                    host.on_show_screen(Screen::MainMenu);
+                }
+            }
+            if matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
+                host.on_save_game();
+            }
+            host.on_set_hidden_muted(false);
+            state.selected_level = None;
+            host.on_stop_client();
+            host.on_stop_server();
+            host.on_drop_video_writer();
+        }
+        ButtonCommand::AddBotTier(tier) => {
+            let strength = ADD_BOT_STRENGTHS[tier as usize];
+            host.on_request_add_bot(strength);
+            host.on_show_screen(Screen::GameSetup);
+        }
+        ButtonCommand::SaveClip => {
+            host.on_start_video_clip();
+            host.on_disable_replay_buttons();
+            host.on_play_screen_queue_redraw();
+            host.on_plane_queue_redraw();
+        }
+        ButtonCommand::PlayPause => {
+            if state.app_mode == AppMode::Replay {
+                host.on_replay_toggle_pause();
+                let paused = host.on_replay_is_paused();
+                host.on_set_hidden_muted(paused);
+            }
+        }
+        ButtonCommand::StartLevel => {
+            if let Some(level_key) = state.selected_level.clone() {
+                host.on_start_server();
+                host.on_start_client_to_local_server();
+                host.on_setup_level(&level_key);
+            }
+        }
+        ButtonCommand::Multiplayer => {
+            host.on_start_lan_broadcaster();
+            host.on_start_server_broker_handler();
+            state.app_mode = AppMode::Multiplayer;
+            host.on_show_screen(Screen::LanLobby);
+        }
+        ButtonCommand::CreateGame => {
+            host.on_start_server();
+            host.on_start_client_to_local_server();
+        }
+        ButtonCommand::ToggleMute => {
+            host.on_toggle_mute();
+        }
+        ButtonCommand::CancelLevel => {
+            state.selected_level = None;
+            host.on_show_screen(Screen::Campaign);
+        }
+        ButtonCommand::JoinJoinIp => {
+            let text = host.on_read_join_ip_text();
+            if let Ok(addr) = text.parse::<std::net::SocketAddr>() {
+                host.on_start_client_to_remote_server(addr);
+            }
+        }
+        ButtonCommand::ToggleNames => {
+            host.on_toggle_names();
+            host.on_plane_update_entities();
+        }
+        ButtonCommand::SaveSummary => {
+            state.capture_active = true;
+            state.capture_countdown = 1;
+            state.is_saving_summary = true;
+            if !host.on_request_permissions() {
+                state.waiting_for_permissions = true;
+            }
+            host.on_start_video_summary();
+            host.on_replay_first_checkpoint();
+            host.on_plane_clear_state();
+            host.on_disable_replay_buttons();
+        }
+        ButtonCommand::UnlockSkins => {
+            host.on_iap_unlock_skins();
+        }
+        ButtonCommand::ExitCampaign => {
+            state.selected_level = None;
+            state.app_mode = AppMode::MainMenu;
+            host.on_show_screen(Screen::MainMenu);
+        }
+        ButtonCommand::AskExitPlay => match state.app_mode {
+            AppMode::Campaign | AppMode::Multiplayer => {
+                host.on_show_pop_up(Screen::ConfirmPlayExitPopUp);
+            }
+            AppMode::Replay => {
+                host.on_show_screen(Screen::ReplayLobby);
+                host.on_set_hidden_muted(false);
+                state.selected_level = None;
+                host.on_stop_client();
+                host.on_stop_server();
+                host.on_drop_video_writer();
+            }
+            AppMode::MainMenu | AppMode::PlayerSettings => {}
+        },
+        ButtonCommand::CancelAddBot => {
+            host.on_show_screen(Screen::GameSetup);
+        }
+        ButtonCommand::ExitLanLobby => {
+            host.on_stop_lan_broadcaster();
+            host.on_stop_server_broker_handler();
+            state.app_mode = AppMode::MainMenu;
+            host.on_show_screen(Screen::MainMenu);
+        }
+        ButtonCommand::CancelJoinIp => {
+            host.on_start_lan_broadcaster();
+            host.on_start_server_broker_handler();
+            host.on_show_screen(Screen::LanLobby);
+        }
+        ButtonCommand::ExitGameSetup => {
+            host.on_stop_client();
+            host.on_stop_server();
+            host.on_setup_clear_state();
+            show_exit_screen_for_mode(state.app_mode, host);
+        }
+        ButtonCommand::OkDisconnected => {
+            host.on_stop_client();
+            host.on_stop_server();
+            show_exit_screen_for_mode(state.app_mode, host);
+        }
+        ButtonCommand::SaveScreenshot => {
+            state.capture_active = true;
+            state.capture_countdown = 1;
+            if !host.on_request_permissions() {
+                state.waiting_for_permissions = true;
+            }
+            host.on_disable_replay_buttons();
+            host.on_play_screen_queue_redraw();
+            host.on_plane_queue_redraw();
+        }
+        ButtonCommand::CancelExitPlay => {
+            host.on_show_screen(Screen::PlayScreen);
+        }
+        ButtonCommand::ExitReplayLobby => {
+            host.on_disable_replay_buttons();
+            host.on_enable_play_chat_button(true);
+            state.app_mode = AppMode::MainMenu;
+            host.on_show_screen(Screen::MainMenu);
+        }
+        ButtonCommand::CancelConnecting => {
+            host.on_stop_client();
+            host.on_stop_server();
+            host.on_start_lan_broadcaster();
+            host.on_start_server_broker_handler();
+            host.on_show_screen(Screen::LanLobby);
+        }
+        ButtonCommand::ToggleViewFunctions => {
+            host.on_toggle_view_functions();
+            host.on_plane_update_entities();
+        }
+        ButtonCommand::BackendStartGame
+        | ButtonCommand::BackendFire
+        | ButtonCommand::Unhandled(_) => {
+            host.on_backend_button_pressed(cmd);
+        }
+    }
+    parsed
 }
 
 // ---------------------------------------------------------------------------
@@ -1529,10 +2254,10 @@ mod tests {
             ("PlayScreen", 0x1bd92b, 10),
             ("ReplayLobby", 0x1bdaec, 11),
             ("PlayerScreen", 0x1bdb2f, 12),
+            ("ChatPopUp", 0x1c39ee, 9),
             ("JoinIpPopUp", 0x1bdaf7, 11),
             ("AddBotPopUp", 0x1bdb02, 11),
-            ("ConfirmPlay", 0x1bdb0d, 11),
-            ("ExitPopUp", 0x1bdb18, 9),
+            ("ConfirmPlayExitPopUp", 0x1bdb0d, 20),
             ("JoinLevelPopUp", 0x1bdb21, 14),
             ("ConnectingPopUp", 0x1bda23, 15),
             ("EndGamePopUp", 0x1bda3b, 12),
@@ -1555,9 +2280,8 @@ mod tests {
             (Screen::GameSetup, "EndGamePopUp", 0x1bda3bu64),
             (Screen::ReplayLobby, "JoinIpPopUp", 0x1bdaf7u64),
             (Screen::JoinIpPopUp, "AddBotPopUp", 0x1bdb02u64),
-            (Screen::AddBotPopUp, "ConfirmPlay", 0x1bdb0du64),
-            (Screen::ConfirmPlay, "ExitPopUp", 0x1bdb18u64),
-            (Screen::ExitPopUp, "JoinLevelPopUp", 0x1bdb21u64),
+            (Screen::AddBotPopUp, "ConfirmPlayExitPopUp", 0x1bdb0du64),
+            (Screen::ConfirmPlayExitPopUp, "JoinLevelPopUp", 0x1bdb21u64),
             (Screen::JoinLevelPopUp, "PlayerScreen", 0x1bdb2fu64),
             (Screen::PlayerScreen, "LevelTitleLabel", 0x1bdb3bu64),
         ];
@@ -1625,7 +2349,7 @@ mod tests {
                 );
             } else {
                 assert!(
-                    matches!(s, Screen::ConfirmPlay | Screen::ExitPopUp),
+                    matches!(s, Screen::ChatPopUp),
                     "{} 不该缺长度证据",
                     s.name()
                 );
@@ -1636,9 +2360,10 @@ mod tests {
     #[test]
     fn popup_grouping_is_7_plus_8() {
         let popups = ALL_SCREENS.iter().filter(|s| s.is_popup_by_name()).count();
-        assert_eq!(popups, 8, "docs/16 §15.2：8 个弹窗");
+        assert_eq!(popups, 8, "8 个叠层弹窗");
         assert_eq!(ALL_SCREENS.len() - popups, 7, "=> 7 个基础屏");
-        assert!(Screen::ConfirmPlay.is_popup_by_name());
+        assert!(Screen::ConfirmPlayExitPopUp.is_popup_by_name());
+        assert!(Screen::ChatPopUp.is_popup_by_name());
         assert!(!Screen::PlayScreen.is_popup_by_name());
         assert!(!Screen::MainMenu.is_popup_by_name());
     }
@@ -1819,11 +2544,12 @@ mod tests {
         // 命中且不是 PlayScreen -> Show
         assert_eq!(screen_swap("Campaign", "Campaign", false, false), Show);
         assert_eq!(screen_swap("MainMenu", "MainMenu", true, true), Show);
-        // PlayScreen 命中
+        // PlayScreen 命中：仅当隐藏 → 可见（play_screen_visible == false）且 ads_slot 为真才拆广告
+        assert_eq!(screen_swap("PlayScreen", "PlayScreen", false, false), Show);
         assert_eq!(screen_swap("PlayScreen", "PlayScreen", false, true), Show);
-        assert_eq!(screen_swap("PlayScreen", "PlayScreen", true, false), Show);
+        assert_eq!(screen_swap("PlayScreen", "PlayScreen", true, true), Show);
         assert_eq!(
-            screen_swap("PlayScreen", "PlayScreen", true, true),
+            screen_swap("PlayScreen", "PlayScreen", true, false),
             ShowAndDestroyAdView
         );
         // PlayScreen 未命中
@@ -2244,14 +2970,22 @@ mod node_class {
 
 
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use godot::classes::{Control, INode, Node};
 use godot::prelude::*;
 
 use crate::graphwar_logger::GraphwarLogger;
 use crate::graphwar_module_container::{self, MODULES};
-use crate::graphwar_root_node::{apply_show_screen, Screen, ScreenHost, ALL_SCREENS, READY_NODES};
+use crate::graphwar_nodes::GraphwarNodes;
+use crate::graphwar_root_node::{
+    apply_show_screen, encode_optional_game_state, process_button_pressed as dispatch_button_pressed,
+    show_pop_up as apply_show_pop_up, ButtonCommand, CommandBusHost, PopUpHost, RootControlState,
+    Screen, ScreenHost, ALL_SCREENS, READY_NODES,
+};
+use crate::graphwar_texture_loader::GodotTextureLoader;
 
 use crate::entity_drawer::EntityDrawer;
 use crate::graphwar_ad_switch::GraphwarAdSwitch;
@@ -2314,8 +3048,8 @@ pub const VIEWPORT_SIZE: (f32, f32) = (1600.0, 900.0);
 ///
 /// 三条 GOT 槽的**引擎成员名至今未定名**（`docs/16` §15.9），所以这里只写意图结构。
 struct NodeScreenHost<'a> {
-    /// 屏名 → 真 `Control` 节点（屏表 `+0x1638`）。
-    screens: &'a mut BTreeMap<Screen, Gd<Control>>,
+    /// 屏名 → 真 `Control` 节点（屏表 `+0x1638`，动态收录 `ScreensControl` 子节点）。
+    screens: &'a mut BTreeMap<String, Gd<Control>>,
     /// `call_deferred` 的方法名流水（`Ad_holder` 上根本没有这两个方法，只记名字）。
     deferred: &'a mut Vec<GString>,
     /// 真的写出了多少次 `set_visible`（观测点）。
@@ -2323,34 +3057,48 @@ struct NodeScreenHost<'a> {
 }
 
 impl ScreenHost for NodeScreenHost<'_> {
-    /// `set_visible(entry, visible)`。
-    ///
-    /// 屏表里只有 [`Screen`] 的 15 个名字；`background` 这类键不在枚举里 ⇒ 跳过
-    /// （原版里 `background` 命中的分支本来也是 `Leave`，不调 `set_visible`）。
     fn set_visible(&mut self, screen: &str, visible: bool) {
-        let Ok(key) = Screen::from_name(screen) else {
-            return;
-        };
-        if let Some(node) = self.screens.get_mut(&key) {
+        if let Some(node) = self.screens.get_mut(screen) {
             node.set_visible(visible);
             *self.writes += 1;
         }
     }
 
-    /// `Ad_holder.call_deferred(method)` —— **只记账**。
-    ///
-    /// 原版这两个方法由 Android 的 AdMob 插件提供（`docs/19-android.md`），
-    /// 本仓库没有那个插件；调一个不存在的方法只会往 stderr 喷错误。
     fn call_deferred(&mut self, method: &str) {
         self.deferred.push(GString::from(method));
     }
 
-    /// `PlayScreen` 当前可见性（原版只对它取这一个 bool，`0x3af9c7` / `0x3afa7d`）。
     fn play_screen_visible(&self) -> bool {
         self.screens
-            .get(&Screen::PlayScreen)
+            .get(GAME_SCREEN_NAME)
             .map(|node| node.is_visible())
             .unwrap_or(false)
+    }
+}
+
+/// 将纯逻辑 [`crate::graphwar_root_node::show_pop_up`] 落到真实屏表上的适配器：
+/// 仅把目标节点 `set_visible(true)`，不隐藏任何其他屏（叠层弹窗语义）。
+struct NodePopUpHost<'a> {
+    screens: &'a mut BTreeMap<String, Gd<Control>>,
+    writes: &'a mut i64,
+}
+
+impl PopUpHost for NodePopUpHost<'_> {
+    type Node = usize;
+
+    fn popup_by_name(&mut self, name: &str) -> Option<Self::Node> {
+        self.screens.keys().position(|k| k == name)
+    }
+
+    fn upcast_canvas_item(&mut self, node: Self::Node) -> Self::Node {
+        node
+    }
+
+    fn set_visible(&mut self, node: Self::Node, visible: bool) {
+        if let Some((_, ctrl)) = self.screens.iter_mut().nth(node) {
+            ctrl.set_visible(visible);
+            *self.writes += 1;
+        }
     }
 }
 
@@ -2383,11 +3131,19 @@ pub struct GraphwarRootNode {
     #[export]
     ads_slot: bool,
 
-    /// 屏表（原版 `self+0x1638` 的 `HashMap<&'static str, Gd<Node>>`；这里按枚举键排，
-    /// 因为原版的**迭代序未知**，见 [`crate::graphwar_root_node::screen_swap_plan`] 的注）。
-    screens: BTreeMap<Screen, Gd<Control>>,
+    /// 屏表（原版 `self+0x1638` 的 `HashMap<String, Gd<Control>>`，动态从 `ScreensControl` 子节点填充）。
+    screens: BTreeMap<String, Gd<Control>>,
 
-    /// `Ad_holder` 那个子对象（**推断**它是 [`GraphwarAdSwitch`]）。
+    /// 屏表的插入顺序（独立骨架下保持 `ALL_SCREENS` 顺序；真场景下保持 `ScreensControl` 子节点顺序）。
+    screen_order: Vec<String>,
+
+    /// 贴图加载器共享句柄（原版 `+0x16a0`：`Rc<RefCell<GraphwarTextureLoader>>`，在 `init` 中构造）。
+    texture_loader: Rc<RefCell<GodotTextureLoader>>,
+
+    /// 控制面状态（`AppMode`、`previous_game_state`、`selected_level` 与捕获闸门）。
+    control_state: RootControlState,
+
+    /// `Ad_holder` 子对象（`GraphwarAdSwitch`，基类为 `Control`，C-18 已定案）。
     ad_holder: Option<Gd<GraphwarAdSwitch>>,
 
     /// **已装配的模块容器**（22 个 manager，顺序 = 原版注册序，见 [`crate::_scaffold::root_wiring`]）。
@@ -2444,11 +3200,40 @@ pub struct GraphwarRootNode {
 }
 
 impl GraphwarRootNode {
-    /// 建出节点骨架（幂等）。原版在 `_ready`（`0x3a2e10`）里装配；这里 `ready` 与每个
-    /// `#[func]` 入口都会先调一次，理由同 `graphwar_lan_vbox_class`：`--script` 模式下
-    /// 节点可能先进树后建树，验收脚本要在同一帧里断言。
+    /// 建出或挂载节点骨架（幂等）。
+    ///
+    /// * 真场景模式（如 `client/scenes/main.tscn` 中已存在 `ScreensControl`）：直接扫描真实
+    ///   `ScreensControl` 的全部 `Control` 子节点填入动态屏表，并绑定已有 `Ad_holder`，**绝不**
+    ///   重复构造占位节点；
+    /// * 独立测试模式（`base_classes_check.gd` / `assemble_check.gd` 等单独实例化根节点、树内尚无
+    ///   `ScreensControl`）：保留原有的 4 子节点骨架 + 22-manager `RootWiring::assemble_demo()`。
     fn ensure_scene_graph(&mut self) -> i64 {
         if self.built {
+            return self.child_slot_count();
+        }
+
+        let self_node = self.to_gd().upcast::<Node>();
+        if let Some(existing_screens) =
+            GraphwarNodes::get_node_by_name_rec::<Node>(self_node.clone(), HOLDER_NAMES[0])
+        {
+            self.screens.clear();
+            self.screen_order.clear();
+            for child in existing_screens.get_children().iter_shared() {
+                if let Ok(ctrl) = child.try_cast::<Control>() {
+                    let name = ctrl.get_name().to_string();
+                    if !self.screens.contains_key(&name) {
+                        self.screen_order.push(name.clone());
+                    }
+                    self.screens.insert(name, ctrl);
+                }
+            }
+            if self.ad_holder.is_none() {
+                self.ad_holder = GraphwarNodes::get_node_by_name_rec::<GraphwarAdSwitch>(
+                    self_node,
+                    HOLDER_NAMES[2],
+                );
+            }
+            self.built = true;
             return self.child_slot_count();
         }
 
@@ -2463,6 +3248,7 @@ impl GraphwarRootNode {
         let mut screens_control = Node::new_alloc();
         screens_control.set_name(&StringName::from(HOLDER_NAMES[0]));
         for screen in ALL_SCREENS {
+            let screen_name = screen.name().to_owned();
             if screen == Screen::GameSetup {
                 // Setup 屏：**真节点类** `GraphwarSetupControl`（`docs/16` §35 那个类）。
                 // 原版这一屏在 `.tscn` 里，我们这里由这个类自己建替身子节点。
@@ -2473,7 +3259,8 @@ impl GraphwarRootNode {
                 screens_control.add_child(&node.clone().upcast::<Node>());
                 self.setup_screen = Some(node.clone());
                 // 屏表装的是 `Control`（屏的基类），`GraphwarSetupControl` 是它的子类。
-                self.screens.insert(screen, node.upcast::<Control>());
+                self.screen_order.push(screen_name.clone());
+                self.screens.insert(screen_name, node.upcast::<Control>());
                 continue;
             }
             if screen == Screen::PlayScreen {
@@ -2485,16 +3272,17 @@ impl GraphwarRootNode {
                 node.set_visible(false);
                 self.build_game_screen(&mut node);
                 screens_control.add_child(&node.clone().upcast::<Node>());
-                self.screens.insert(screen, node);
+                self.screen_order.push(screen_name.clone());
+                self.screens.insert(screen_name, node);
                 continue;
             }
-            // 其余 13 个屏仍是 `Control` 占位：原版对它们调的是「收一个 bool」的可见性成员
-            // （`0x9ba978`，**推断** = `CanvasItem::set_visible`）⇒ 必须是 `CanvasItem` 系。
+            // 其余 13 个屏仍是 `Control` 占位。
             let mut node = Control::new_alloc();
             node.set_name(&StringName::from(screen.name()));
             node.set_visible(false);
             screens_control.add_child(&node.clone().upcast::<Node>());
-            self.screens.insert(screen, node);
+            self.screen_order.push(screen_name.clone());
+            self.screens.insert(screen_name, node);
         }
         self.base_mut()
             .add_child(&screens_control.upcast::<Node>());
@@ -2504,7 +3292,7 @@ impl GraphwarRootNode {
         iap.set_name(&StringName::from(HOLDER_NAMES[1]));
         self.base_mut().add_child(&iap.upcast::<Node>());
 
-        // ③ Ad_holder：**另一个扩展类** —— 这就是"持有子对象并转发一次调用"的那条链路
+        // ③ Ad_holder：`GraphwarAdSwitch`（`Control` 子类，C-18 已定案）
         let mut ad = GraphwarAdSwitch::new_alloc();
         ad.set_name(&StringName::from(HOLDER_NAMES[2]));
         self.base_mut().add_child(&ad.clone().upcast::<Node>());
@@ -2524,6 +3312,30 @@ impl GraphwarRootNode {
 
         self.built = true;
         self.child_slot_count()
+    }
+
+    /// 供下游 Rust 节点/控制器借用的贴图加载器共享句柄（原版 `+0x16a0`）。
+    pub fn texture_loader(&self) -> Rc<RefCell<GodotTextureLoader>> {
+        self.texture_loader.clone()
+    }
+
+    /// 只读访问控制面核心状态（`AppMode` / `previous_game_state` / `selected_level`）。
+    pub fn control_state(&self) -> &RootControlState {
+        &self.control_state
+    }
+
+    /// 可变访问控制面核心状态。
+    pub fn control_state_mut(&mut self) -> &mut RootControlState {
+        &mut self.control_state
+    }
+
+    /// `GraphwarRootNode::process_button_pressed`（完整 39 + 2 臂命令分发入口，关联函数形态）。
+    pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
+        state: &mut RootControlState,
+        host: &mut H,
+        cmd: &'a str,
+    ) -> ButtonCommand<'a> {
+        dispatch_button_pressed(state, host, cmd)
     }
 
     /// Game 屏（`PlayScreen`）的内容：棋盘 + 实体绘制器 + 3 个假实体。
@@ -2736,6 +3548,9 @@ impl INode for GraphwarRootNode {
             base,
             ads_slot: false,
             screens: BTreeMap::new(),
+            screen_order: Vec::new(),
+            texture_loader: Rc::new(RefCell::new(GodotTextureLoader::new())),
+            control_state: RootControlState::new(),
             ad_holder: None,
             wiring: None,
             setup_screen: None,
@@ -2793,12 +3608,12 @@ impl GraphwarRootNode {
         self.screens.len() as i64
     }
 
-    /// 屏名（按枚举序 = `docs/16` §15.2 的表序；原版是 `HashMap` 迭代序，**未知**）。
+    /// 屏名（保持插入序：独立骨架下为 `ALL_SCREENS` 顺序，真场景下为 `ScreensControl` 子节点顺序）。
     #[func]
     fn screen_names(&self) -> PackedStringArray {
         let mut out = PackedStringArray::new();
-        for screen in self.screens.keys() {
-            out.push(&GString::from(screen.name()));
+        for name in &self.screen_order {
+            out.push(&GString::from(name.as_str()));
         }
         out
     }
@@ -2807,21 +3622,16 @@ impl GraphwarRootNode {
     /// [`crate::graphwar_root_node::apply_show_screen`]），把 `set_visible` 转发到真子节点。
     ///
     /// 返回真的写出了多少次 `set_visible`（`background` / 不在屏表里的键不算，也不写）。
-    ///
-    /// 原版这条路的两个单列分支（`PlayScreen` 进出口要动广告）由
-    /// [`graphwar_root_node::ScreenSwap`] 决定，`call_deferred` 的方法名进
-    /// [`GraphwarRootNode::deferred_log`]。
     #[func]
     fn show_screen(&mut self, name: GString) -> i64 {
         self.ensure_scene_graph();
 
         let queried = name.to_string();
-        let entries: Vec<&'static str> = self.screens.keys().map(|s| s.name()).collect();
+        let entry_names: Vec<String> = self.screen_order.clone();
+        let entries: Vec<&str> = entry_names.iter().map(String::as_str).collect();
         let ads_slot = self.ads_slot;
         let mut writes = 0i64;
 
-        // `deferred_log` 先取出来再放回去：`NodeScreenHost` 同时要 `&mut screens` 与
-        // `&mut deferred`，而后者是 `self` 的一个字段 —— 不能同时从 `self` 借两次。
         let mut deferred = std::mem::take(&mut self.deferred_log);
         {
             let mut host = NodeScreenHost {
@@ -2838,13 +3648,34 @@ impl GraphwarRootNode {
         writes
     }
 
-    /// 当前可见的屏名（按枚举序）。
+    /// **叠层弹窗**：按名字置 `set_visible(true)`，**不隐藏**任何其它屏（对应原版 `show_pop_up`）。
+    /// 关闭弹窗时原版通过 `show_screen(<底层基础屏>)` 统一隐藏其余屏。
+    #[func]
+    fn show_pop_up(&mut self, name: GString) -> bool {
+        self.ensure_scene_graph();
+
+        let queried = name.to_string();
+        let mut writes = 0i64;
+        let shown = {
+            let mut host = NodePopUpHost {
+                screens: &mut self.screens,
+                writes: &mut writes,
+            };
+            apply_show_pop_up(&mut host, &queried)
+        };
+        self.visibility_writes += writes;
+        shown
+    }
+
+    /// 当前可见的屏名（按插入序）。
     #[func]
     fn visible_screens(&self) -> PackedStringArray {
         let mut out = PackedStringArray::new();
-        for (screen, node) in self.screens.iter() {
-            if node.is_visible() {
-                out.push(&GString::from(screen.name()));
+        for name in &self.screen_order {
+            if let Some(node) = self.screens.get(name) {
+                if node.is_visible() {
+                    out.push(&GString::from(name.as_str()));
+                }
             }
         }
         out
@@ -2854,14 +3685,30 @@ impl GraphwarRootNode {
     #[func]
     fn set_screen_visible(&mut self, name: GString, visible: bool) -> bool {
         self.ensure_scene_graph();
-        let Ok(key) = Screen::from_name(&name.to_string()) else {
-            return false;
-        };
+        let key = name.to_string();
         let Some(node) = self.screens.get_mut(&key) else {
             return false;
         };
         node.set_visible(visible);
         true
+    }
+
+    /// 贴图加载器当前成功载入的 `Texture2D` 总数（无 `client/assets/` 时为 0）。
+    #[func]
+    fn texture_loader_loaded_count(&self) -> i64 {
+        self.texture_loader.borrow().loaded_count() as i64
+    }
+
+    /// 当前主模式编码（`AppMode`：`0=MainMenu, 1=Campaign, 2=Multiplayer, 3=PlayerSettings, 4=Replay`）。
+    #[func]
+    fn app_mode(&self) -> i64 {
+        self.control_state.app_mode.as_u8() as i64
+    }
+
+    /// 上一帧客户端对局状态的 1 字节编码（`0..=7` 对应 8 态，`8` 表示 `Option::None`）。
+    #[func]
+    fn previous_game_state_raw(&self) -> i64 {
+        encode_optional_game_state(self.control_state.previous_game_state) as i64
     }
 
     /// `call_deferred` 的方法名流水（顺序 = 原版的先后：`call_deferred` 先于 `set_visible`）。
@@ -3299,10 +4146,12 @@ mod tests {
             screen_swap("Campaign", "Campaign", false, false).visible(),
             Some(true)
         );
-        // PlayScreen 命中 + ads_slot + 可见 ⇒ 先 destroy_ad_view 再显示
-        let hit = screen_swap("PlayScreen", "PlayScreen", true, true);
+        // PlayScreen 命中 + ads_slot + 原先不可见（隐藏 → 可见）⇒ 先 destroy_ad_view 再显示
+        let hit = screen_swap("PlayScreen", "PlayScreen", true, false);
         assert_eq!(hit, ScreenSwap::ShowAndDestroyAdView);
         assert_eq!(hit.deferred_method(), Some("destroy_ad_view"));
+        // PlayScreen 已可见再次命中 ⇒ 不重复拆广告
+        assert_eq!(screen_swap("PlayScreen", "PlayScreen", true, true), ScreenSwap::Show);
         // PlayScreen 未命中 + ads_slot + 可见 ⇒ 先 create_ad_view 再隐藏
         let miss = screen_swap("PlayScreen", "Campaign", true, true);
         assert_eq!(miss, ScreenSwap::HideAndCreateAdView);

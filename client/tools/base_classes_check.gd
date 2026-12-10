@@ -11,7 +11,7 @@ extends SceneTree
 ## 它验证的是**三件本批特有的事**，不验证复原出来的算法本身：
 ##
 ## 1. **换基类**：`GraphwarRootNode`(`Node`) / `GraphwarLanVBox`(`VBoxContainer`) /
-##    `GraphwarAdSwitch`(基类未定，按 `Node` 落) 三个类都能 `class_exists` + `instantiate`，
+##    `GraphwarAdSwitch`(`Control`，C-18 已定案) 三个类都能 `class_exists` + `instantiate`，
 ##    `is_class()` 认对了父类，`#[func]` 方法表与 `@export` 属性在三套基类下**行为一致**；
 ##    `_ready` / `_process` 在 `Node` 与 `VBoxContainer` 两种基类下都真的被引擎调到
 ##    （⚠️ 不写 `set_process(true)`：Godot 4.7 自己开，`docs/16` §37.4 第 5 条）。
@@ -34,12 +34,12 @@ const VBOX_CLASS := "GraphwarLanVBox"
 const AD_CLASS := "GraphwarAdSwitch"
 const EXTENSION_PATH := "res://gw2rebuild.gdextension"
 
-## 15 个屏名，顺序 = `docs/16-client.md` §15.2 的表序（`graphwar_root_node::ALL_SCREENS`）。
+## 15 个屏名，顺序 = `graphwar_root_node::ALL_SCREENS`（7 基础屏 + 8 叠层弹窗，与原版 main.tscn 一致）。
 ## 这里**手抄一份**：脚本要独立于 Rust 侧算期望值。
 const SCREENS := [
 	"MainMenu", "Campaign", "LanLobby", "GameSetup", "PlayScreen",
-	"ReplayLobby", "PlayerScreen", "JoinIpPopUp", "AddBotPopUp", "ConfirmPlay",
-	"ExitPopUp", "JoinLevelPopUp", "ConnectingPopUp", "EndGamePopUp", "DisconnectedPopUp",
+	"ReplayLobby", "PlayerScreen", "ChatPopUp", "JoinIpPopUp", "AddBotPopUp",
+	"ConfirmPlayExitPopUp", "JoinLevelPopUp", "ConnectingPopUp", "EndGamePopUp", "DisconnectedPopUp",
 ]
 
 ## `_ready` 里 `get_node` 过的三个 holder（`graphwar_root_node::READY_NODES`）。
@@ -100,7 +100,7 @@ func _initialize() -> void:
 			break
 
 	# ------------------------------------------------------------------
-	# 1) 三个类都注册了、都能实例化，父类分别是 Node / VBoxContainer / Node
+	# 1) 三个类都注册了、都能实例化，父类分别是 Node / VBoxContainer / Control
 	# ------------------------------------------------------------------
 	for cls in [ROOT_CLASS, VBOX_CLASS, AD_CLASS]:
 		ok(ClassDB.class_exists(cls), "ClassDB.class_exists(\"%s\")" % cls)
@@ -114,7 +114,7 @@ func _initialize() -> void:
 	var ad: Node = ClassDB.instantiate(AD_CLASS)
 	ok(root_node != null and root_node is Node, "%s 能实例化且是 Node" % ROOT_CLASS)
 	ok(vbox != null and vbox is VBoxContainer, "%s 能实例化且是 VBoxContainer" % VBOX_CLASS)
-	ok(ad != null and ad is Node, "%s 能实例化且是 Node" % AD_CLASS)
+	ok(ad != null and ad is Control, "%s 能实例化且是 Control（C-18）" % AD_CLASS)
 	if root_node == null or vbox == null or ad == null:
 		_finish()
 		return
@@ -126,7 +126,9 @@ func _initialize() -> void:
 	ok(vbox.is_class("VBoxContainer"), "GraphwarLanVBox.is_class(\"VBoxContainer\")")
 	ok(vbox.is_class("Container"), "GraphwarLanVBox.is_class(\"Container\")（继承链）")
 	ok(vbox.is_class("Control"), "GraphwarLanVBox.is_class(\"Control\")（继承链）")
-	ok(ad.is_class("Node"), "GraphwarAdSwitch.is_class(\"Node\")")
+	ok(ad.is_class("Control"), "GraphwarAdSwitch.is_class(\"Control\")（C-18）")
+	ok(ad.is_class("CanvasItem"), "GraphwarAdSwitch.is_class(\"CanvasItem\")（继承链）")
+	ok(ad.is_class("Node"), "GraphwarAdSwitch.is_class(\"Node\")（继承链）")
 
 	# ------------------------------------------------------------------
 	# 2) `#[func]` 方法表：同一套宏在三套基类下都生成了方法
@@ -328,9 +330,10 @@ func _initialize() -> void:
 	ok(String(root_node.call("last_queried_screen")) == "Campaign",
 		"last_queried_screen() == Campaign")
 
-	# PlayScreen 进出口要动广告（`0x3af850` 的两个单列分支）
-	# 前置：PlayScreen **先可见**（`0x3af850` 的两个广告分支都要求
-	# `ads_slot && play_screen_visible`，见 `graphwar_root_node::ScreenSwap` 的决策表）
+	# PlayScreen 进出口要动广告（`0x3af850` 的两个单列分支）：
+	#   * 离开 PlayScreen（可见 → 隐藏）⇒ create_ad_view；
+	#   * 进入 PlayScreen（隐藏 → 可见）⇒ destroy_ad_view；
+	#   * 已可见再次 show_screen("PlayScreen") ⇒ 不重复拆广告。
 	root_node.call("set_screen_visible", "PlayScreen", true)
 	root_node.set("ads_slot", true)
 	root_node.call("show_screen", "Campaign")
@@ -339,17 +342,58 @@ func _initialize() -> void:
 	var deferred := PackedStringArray(root_node.call("deferred_log"))
 	print("      deferred_log = %s" % deferred)
 	ok(deferred.size() >= 1 and deferred[deferred.size() - 1] == "create_ad_view",
-		"离开 PlayScreen ⇒ call_deferred(\"create_ad_view\") 被记下")
-	# 再摆一次前置：进入 PlayScreen 时要「它本来就可见」才会拆广告
-	root_node.call("set_screen_visible", "PlayScreen", true)
+		"离开 PlayScreen（可见→隐藏）⇒ call_deferred(\"create_ad_view\") 被记下")
+	# PlayScreen 此时为隐藏态 ⇒ 进入 PlayScreen（隐藏→可见）拆广告
 	var before := deferred.size()
 	root_node.call("show_screen", "PlayScreen")
 	var deferred2 := PackedStringArray(root_node.call("deferred_log"))
 	ok(deferred2.size() == before + 1 and deferred2[deferred2.size() - 1] == "destroy_ad_view",
-		"进入 PlayScreen ⇒ call_deferred(\"destroy_ad_view\")")
+		"进入 PlayScreen（隐藏→可见）⇒ call_deferred(\"destroy_ad_view\")")
 	ok(screens_control.get_node("PlayScreen").visible == true, "PlayScreen 现在可见")
 	var visible2 := PackedStringArray(root_node.call("visible_screens"))
 	ok(visible2 == PackedStringArray(["PlayScreen"]), "只剩 PlayScreen 可见（实际 %s）" % visible2)
+	# 已可见时再次切到 PlayScreen 不重复拆广告
+	root_node.call("show_screen", "PlayScreen")
+	var deferred3 := PackedStringArray(root_node.call("deferred_log"))
+	ok(deferred3.size() == deferred2.size(), "PlayScreen 已可见再次进入不重复 destroy_ad_view")
+
+	# 叠层弹窗：show_pop_up 只打开弹窗不隐藏底层基础屏；show_screen 关闭弹窗
+	ok(bool(root_node.call("show_pop_up", "ConfirmPlayExitPopUp")),
+		"show_pop_up(\"ConfirmPlayExitPopUp\") 成功")
+	var stacked := PackedStringArray(root_node.call("visible_screens"))
+	ok(stacked == PackedStringArray(["PlayScreen", "ConfirmPlayExitPopUp"]),
+		"show_pop_up 叠层显示，不隐藏 PlayScreen（实际 %s）" % stacked)
+	root_node.set("ads_slot", false)
+	root_node.call("show_screen", "PlayScreen")
+	ok(PackedStringArray(root_node.call("visible_screens")) == PackedStringArray(["PlayScreen"]),
+		"show_screen(\"PlayScreen\") 关掉弹窗只留底层屏")
+
+	# 控制面初始状态（C-09：app_mode=1, previous_game_state=None -> 8）
+	ok(int(root_node.call("app_mode")) == 1, "GraphwarRootNode 初始 app_mode == 1")
+	ok(int(root_node.call("previous_game_state_raw")) == 8,
+		"GraphwarRootNode 初始 previous_game_state_raw == 8（Option::None niche）")
+
+	# 真场景守卫：若树里已有 ScreensControl，不重复构造 4 个占位子节点
+	var live_root: Node = ClassDB.instantiate(ROOT_CLASS)
+	var live_sc := Control.new()
+	live_sc.name = "ScreensControl"
+	var live_main := Control.new()
+	live_main.name = "MainMenu"
+	live_main.visible = false
+	var live_popup := Control.new()
+	live_popup.name = "ChatPopUp"
+	live_popup.visible = false
+	live_sc.add_child(live_main)
+	live_sc.add_child(live_popup)
+	live_root.add_child(live_sc)
+	var live_children: int = int(live_root.call("build_scene_graph"))
+	ok(live_children == 1, "已有 ScreensControl 时不生成占位子节点（实际 %d）" % live_children)
+	ok(int(live_root.call("screen_count")) == 2,
+		"真场景模式动态收录 ScreensControl 的 2 个子节点（实际 %d）" % int(live_root.call("screen_count")))
+	live_root.call("show_screen", "MainMenu")
+	live_root.call("show_pop_up", "ChatPopUp")
+	ok(live_main.visible and live_popup.visible, "真场景模式 show_screen + show_pop_up 生效")
+	live_root.free()
 
 	# 非屏名（原版 `background` 那条单列分支）不写可见性、也不报错
 	root_node.set("ads_slot", false)

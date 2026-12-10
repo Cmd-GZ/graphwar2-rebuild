@@ -13,10 +13,7 @@
 //! | `miss_returns_none_no_fallback` | 未命中直接 `None` | **逐位**（`0x40c068` 写 0） |
 #![allow(dead_code)]
 
-#[path = "../src/graphwar_texture_loader.rs"]
-mod graphwar_texture_loader;
-
-use graphwar_texture_loader::*;
+use gw2_rebuild::graphwar_texture_loader::*;
 
 #[test]
 fn three_maps_are_thirty_bytes_apart() {

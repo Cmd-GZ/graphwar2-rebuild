@@ -916,6 +916,84 @@ where
     rec_impl(node, &cast)
 }
 
+// ---------------------------------------------------------------------------
+// Godot 场景树实现（`#[cfg(feature = "gdext-bindings")]`）
+//
+// 原版命名空间为 `graphwar_nodes::GraphwarNodes::{get_node_by_name,
+// get_node_by_name_rec, get_node_by_type_rec}`。保留上方无引擎纯逻辑函数不动，
+// 在此提供真 Godot 树版本供各界面控制器直接调用。
+// ---------------------------------------------------------------------------
+
+/// 原版 `GraphwarNodes` 场景树查找命名空间（真 Godot `Node` 版本）。
+#[cfg(feature = "gdext-bindings")]
+pub struct GraphwarNodes;
+
+#[cfg(feature = "gdext-bindings")]
+impl GraphwarNodes {
+    /// 原版 `GraphwarNodes::get_node_by_name::<T>`：
+    /// 先通过 `node.get_tree().get_root()` 取场景根，再递归查找子树中第一个名字等于 `name`
+    /// 且能 `try_cast::<T>()` 的节点；若 `node` 不在树里或未命中返回 `None`。
+    pub fn get_node_by_name<T>(
+        node: godot::obj::Gd<godot::classes::Node>,
+        name: &str,
+    ) -> Option<godot::obj::Gd<T>>
+    where
+        T: godot::obj::Inherits<godot::classes::Node>,
+    {
+        if !node.is_inside_tree() {
+            return None;
+        }
+        let root = node
+            .get_tree()
+            .get_root()?
+            .upcast::<godot::classes::Node>();
+        Self::get_node_by_name_rec::<T>(root, name)
+    }
+
+    /// 原版 `GraphwarNodes::get_node_by_name_rec::<T>`：
+    /// 先序 DFS 遍历 `root.get_children()`（不检查 `root` 自身），按 `StringName` 的
+    /// `Display` 文本逐字节比较；名字命中后 `try_cast::<T>()`，若 cast 失败则继续递归该子树。
+    pub fn get_node_by_name_rec<T>(
+        root: godot::obj::Gd<godot::classes::Node>,
+        name: &str,
+    ) -> Option<godot::obj::Gd<T>>
+    where
+        T: godot::obj::Inherits<godot::classes::Node>,
+    {
+        let children = root.get_children();
+        for child in children.iter_shared() {
+            if child.get_name().to_string() == name {
+                if let Ok(casted) = child.clone().try_cast::<T>() {
+                    return Some(casted);
+                }
+            }
+            if let Some(found) = Self::get_node_by_name_rec::<T>(child, name) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// 原版 `GraphwarNodes::get_node_by_type_rec::<T>`：
+    /// 先序 DFS 收集 `root` 子树中所有可 `try_cast::<T>()` 的节点（不检查 `root` 自身）。
+    pub fn get_node_by_type_rec<T>(
+        root: godot::obj::Gd<godot::classes::Node>,
+    ) -> Vec<godot::obj::Gd<T>>
+    where
+        T: godot::obj::Inherits<godot::classes::Node>,
+    {
+        let mut out = Vec::new();
+        let children = root.get_children();
+        for child in children.iter_shared() {
+            if let Ok(casted) = child.clone().try_cast::<T>() {
+                out.push(casted);
+            }
+            out.extend(Self::get_node_by_type_rec::<T>(child));
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
