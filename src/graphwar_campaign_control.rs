@@ -1,47 +1,41 @@
 //! 原版 `src/graphwar_campaign_control.rs` —— **战役模式的关卡进度 + `campaign.save`**
 //! + **21 关的参数表**（`level_info()` 的形状）。
 //!
-//! ## 定性（2026-11-07，`docs/16-client.md` §30.8，`观测`）
+//! ## 定性（2026-12-11，Linux / arm64 / Windows 三平台反汇编 + Unicorn 真机对拍，`逐位`）
 //!
-//! 4 个函数（2.0.60 arm64 符号表，名字与 `docs/02-module-map.md` §18.5 完全一致）：
+//! 原版 `GraphwarCampaignControl` 为单字段结构（`root_node: Gd<Node>`，16 字节，外层包
+//! `Rc<RefCell<GraphwarCampaignControl>>` 挂在 `GraphwarRootNode` 下），共 5 个方法
+//! （Linux / arm64 将 `load_current_level` 内联进 `GraphwarRootNode::ready`，Windows 独立导出）：
 //!
-//! | 符号 | arm64 | 字节 | 谁调 | 干什么（`逐位`：`FileAccess` 调用序列） |
+//! | 符号 | arm64 | 字节 | 谁调 | 行为（`逐位`：三平台反汇编 + `tools/campaign_control_oracle.py` 91 场景） |
 //! |---|---|---|---|---|
-//! | `get_current_level` | `0x392f18` | 528 | `RootNode::ready`、`LocalPlayerManager::handle_player_info` | `FileAccess::open` → `get_as_text` → `close` → `unreference`，再 `get_level_as_int` |
-//! | `save_current_level` | `0x393128` | 1072 | `RootNode::check_save_level` | `open`/`get_as_text`/`store_string`/`close` **×2 组**，中间 `get_level_as_int` ×3 |
-//! | `get_level_as_int` | `0x392cc0` | 600 | `get_current_level`、`save_current_level` | `StrSearcher::new` + `SpecFromIterNested::from_iter` ⇒ 用 `str::split`/`matches` 从关卡名里抠整数 |
-//! | `show_hide_campaign_levels` | `0x393558` | 660 | `RootNode::ready`、`save_current_level` | `GraphwarNodes::get_node_by_name` ×1 + `<u32 as Display>::_fmt` ⇒ 拼节点名，按键显隐 |
+//! | `get_level_as_int` | `0x392cc0` | 600 | `get_current_level`、`save_current_level` | `str::split('_')` 取末段再 `<u32 as FromStr>::from_str`；无效返回 `None`（**不 panic**） |
+//! | `get_current_level` | `0x392f18` | 528 | `load_current_level`、`LocalPlayerManager::handle_player_info` | `open(READ=1)` → `get_as_text` → `get_level_as_int` → `close`；打不开直接返回 `None`（不 `close`） |
+//! | `load_current_level` | （内联） | — | `GraphwarRootNode::ready` | 调 `get_current_level()`；`Some(n)` 传 `n.wrapping_add(1)`、`None` 传 `0` 给 `show_hide_campaign_levels` |
+//! | `save_current_level` | `0x393128` | 1072 | 仅 `GraphwarRootNode::check_save_level`（无间接调用者） | 返回 `()`（非 `bool`）；先 `open(READ=1)` 单调判定，再 `open(WRITE=2)` + `store_string`（**无尾换行**）+ `close`；即使写打开失败仍解析 `level_name` 并调 `show_hide_campaign_levels(n.wrapping_add(1))` |
+//! | `show_hide_campaign_levels` | `0x393558` | 660 | `load_current_level`、`save_current_level` | 循环 `i in 0..=20` 查 `level_{i}`（缺节点走 `Option::unwrap()` panic），仅调 **`CanvasItem::set_visible(i <= max_visible_level)`**（不改 `BaseButton::disabled`，也不钳位入参） |
 //!
 //! ## 它怎么表示"当前关卡"
 //!
 //! **存的是字符串，不是整数**：`get_current_level` 把整个存档文本读出来当关卡名用，
 //! `get_level_as_int` 再从里面**抠最后一个 `_` 之后的十进制数**（`0x417ef0` 的
 //! `str::split('_')` + `FromStr for u32` 内联，见 `docs/10` §1，`逐位`）。
-//! 所以存档里就是 `level_<n>`，**0 基**。
+//! 所以存档里就是 `level_<n>`，**0 基**、**无尾换行**（唯一调用方 `check_save_level` 传入的键来自
+//! `CampaingLevelsButtons.gd` 写入的 `"level_" + str(i)`）。
 //!
-//! ## 本文件现在落了什么（2026-11-07，`dispatch/04-campaign-data.md`）
+//! ## 本文件现在落了什么
 //!
-//! | 项 | 对应原版地址 | 证据档 |
+//! | 项 | 对应原版 | 证据档 |
 //! |---|---|---|
-//! | [`LEVEL_INFO`]：21 关 × （障碍模式 / `min_count` / 士兵数 / 目标数 / Bot 难度 / 回合上限 / 标题+描述 / 模式四字节） | `level_info()` = `0x4ad380` 的 21 分支 `match`；数值参数在 `start_level` 各分支（`0x499740` 内联 8 关 + 13 个独立函数） | **逐位 + 运行时**（`docs/10` §1 的 `S`/`C` 与 385 份回放 `R` 三源一致，21/21） |
-//! | [`parse_level_key`] / [`encode_save`] / [`save_action`] / [`refresh_index`] | `0x417ef0` / `0x4183b0` / `0x418820` | **逐位**（`save_action` 的分支极性见 `docs/10-campaign.md` §12.4） |
-//! | [`CampaignProgress`] / [`get_level_as_int`] | `0x417ef0` 的读语义 | **逐位** |
+//! | [`GraphwarCampaignControl`] + [`CampaignFileAccess`] / [`CampaignLevelNodes`]（5 个原版方法） | Linux `0x417ef0` / `0x418170` / `load_current_level` 内联 / `0x4183b0` / `0x418820` | **逐位**（`tools/campaign_control_oracle.py` 91 场景 vs `tests/campaign_control_truth.rs`） |
+//! | [`LEVEL_INFO`]：21 关 × （障碍模式 / `min_count` / 士兵数 / 目标数 / Bot 难度 / 回合上限 / 标题+描述 / 模式四字节） + [`CampaignLevel::popup_turn_limit`] | `level_info()` = `0x4ad380` 的 21 分支 `match`；数值参数在 `start_level` 各分支 | **逐位 + 运行时**（`docs/10` §1 的 `S`/`C` 与 385 份回放 `R` 三源一致，21/21；`level_10` 弹窗 `LevelData` 回合上限为 `Some(4)` 而对局内为 `Some(6)`） |
+//! | [`parse_level_key`] / [`encode_save`] / [`save_action`] / [`save_level`] / [`refresh_index`] / [`CampaignSave`] / [`CampaignProgress`] | 既有纯函数与兼容层 | **逐位**（兼容既有单测；与原版细节差异在各函数文档注明） |
 //!
 //! ⚠️ **与 `graphwar_level_manager.rs` 的重复**：`docs/10-campaign.md` §12.6 记着
 //! `level_info()` 与 `campaign.save` 那一簇**没有 `panic::Location` 锚**，暂时挂在
 //! `graphwar_level_manager.rs` 名下，并写明"`graphwar_campaign_control.rs` 落地时必须搬走"。
-//! 本轮落地了本文件的版本，但**没有**删 `level_manager` 里那份（本轮只允许改本文件）——
-//! 两份由 `tests/campaign_data.rs` 钉住：`table_matches_level_manager_copy`（表）
-//! + `save_cluster_matches_level_manager_copy`（`campaign.save` 那一簇，**2026-11-26 补写** ——
-//! 这条测试在本注释写下时并不存在，全库零命中，见 `docs/02` §17.4「判不清」第 6 条）。
-//! 搬迁（删旧副本）留给下一次能改 `level_manager.rs` 的任务。
-//!
-//! ## 缺的两处归属（沿用旧结论，不重推）
-//!
-//! `docs/02-module-map.md` §17.4 记过：`level_info`(`0x4ad380`) 与 `campaign.save` 簇
-//! (`0x417ef0`/`0x418170`/`0x4183b0`) **没有 `Location` 锚**，暂时挂在
-//! `graphwar_level_manager.rs` 名下。本轮**没有**给它们找到新锚点，
-//! 所以那条"待拆"状态**不变**（不多也不少一件事）。
+//! 两份由 `tests/campaign_data.rs` 的 `table_matches_level_manager_copy` 与
+//! `save_cluster_matches_level_manager_copy` 钉住，删旧副本留待允许修改 `graphwar_level_manager.rs` 的任务。
 
 /// 战役关卡数（`docs/10` §1 的三处独立证据，`逐位`）。
 pub const CAMPAIGN_LEVEL_COUNT: u32 = 21;
@@ -136,8 +130,11 @@ pub struct BotOpponent {
 
 /// `level_info()` 的一条记录（21 条）。
 ///
-/// 原版记录里还有 `+0x30` 一个 u32（部分关是常量、部分是运行期算的）——它**没有**
-/// 已知消费者，`docs/10` §1 判**未知**，故**不建模**。
+/// 原版 72 字节 `LevelData` 在 `+0x30..+0x38` 存放 `Option<u32>`（判别字 `+0x30`、
+/// 载荷 `+0x34`），由 `GraphwarRootNode::process_button_pressed` 填充 `JoinLevelPopUp`
+/// 的 `TimeModeButton` 消费（`逐位`）。其中 20 关与对局内 [`Self::turn_limit`] 一致，
+/// 唯独 `level_10` 原版弹窗字段写死 `Some(4)` 而对局 `start_level` 给 `Some(6)`；
+/// 弹窗渲染请调用 [`Self::popup_turn_limit`] / [`Self::join_level_time_display`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CampaignLevel {
     /// 0 基下标：同时是 `level_<index>` 与 `Level <index>` 里的那个数字。
@@ -171,6 +168,17 @@ pub struct CampaignLevel {
     pub modes: LevelModes,
 }
 
+/// `JoinLevelPopUp` 的 `TimeModeButton` 显示状态（`GraphwarRootNode::process_button_pressed`，`逐位`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinLevelTimeDisplay {
+    /// `LevelData.turn_limit = Some(n)`：先 `Object::call("set_button_icon", &[Variant::nil()])`
+    /// 清空图标，再 `Button::set_text(&n.to_string())`（由原版 `TurnLimitText.gd` 格式化显示）。
+    TurnLimit(u32),
+    /// `LevelData.turn_limit = None`：`Button::set_button_icon(texture_loader.time[mode_time])`，
+    /// 再 `Button::set_text("")`。
+    TimeIcon(u8),
+}
+
 impl CampaignLevel {
     /// 描述的字节数。原版每关分支里 `mov qword ptr [rsp + 0x38], <len>` 的立即数
     /// 必须等于它 —— 21/21 的**逐位**自校验（§4.2 的长度列、§9 的判据）。
@@ -181,6 +189,26 @@ impl CampaignLevel {
     /// 该关是否有对手（8 关：`level_5/9/11/14/15/18/19/20`）。
     pub fn has_opponent(&self) -> bool {
         self.bot.is_some()
+    }
+
+    /// `JoinLevelPopUp` 弹窗读取的 `LevelData.turn_limit`（`+0x30..+0x38`，`逐位`）。
+    ///
+    /// Linux 与 Windows 原版二进制在 `level_10` 上均写入 `Some(4)`（与对局 `start_level`
+    /// 的 `Some(6)` 不同）；其余 20 关与 [`Self::turn_limit`] 完全一致。
+    pub const fn popup_turn_limit(&self) -> Option<u32> {
+        if self.index == 10 {
+            Some(4)
+        } else {
+            self.turn_limit
+        }
+    }
+
+    /// 按原版 `GraphwarRootNode::process_button_pressed` 规则返回 `TimeModeButton` 渲染动作（`逐位`）。
+    pub const fn join_level_time_display(&self) -> JoinLevelTimeDisplay {
+        match self.popup_turn_limit() {
+            Some(n) => JoinLevelTimeDisplay::TurnLimit(n),
+            None => JoinLevelTimeDisplay::TimeIcon(((self.modes.mode_word >> 24) & 0xff) as u8),
+        }
     }
 }
 
@@ -571,15 +599,14 @@ pub fn parse_level_key(text: &str) -> Option<u32> {
     text.rsplit('_').next()?.parse::<u32>().ok()
 }
 
-/// 从关卡标识里抠整数（`get_level_as_int`，`0x392cc0` / x86 的 `0x417ef0`）。
+/// 从关卡标识里抠整数（`get_level_as_int`，`0x392cc0` / x86 的 `0x417ef0`，`逐位`）。
 ///
-/// 与 [`parse_level_key`] 同语义（取最后一个 `_` 之后的十进制数）。
-/// 保留这个名字是因为它是原版的函数名、也是既有验收在用的入口。
-///
-/// 原版在解析失败时走 `unwrap_failed`（`get_current_level` 里 3 次），也就是**会 panic**；
-/// 这里返回 `None`，把"原版会炸"这句话留在文档里而不是留在代码里。
+/// 与 [`parse_level_key`] 及 [`GraphwarCampaignControl::get_level_as_int`] 同语义
+/// （取最后一个 `_` 之后的十进制 `u32`）。解析失败在原版同样返回 `None`（**不 panic**；
+/// `get_current_level` / `save_current_level` 中的 `unwrap_failed` 属于 `GString::to_string()` 的
+/// `Display::fmt`）。保留自由函数名以兼容既有验收。
 pub fn get_level_as_int(level: &str) -> Option<u32> {
-    parse_level_key(level)
+    GraphwarCampaignControl::get_level_as_int(level)
 }
 
 /// 生成存档内容（`0x4183b0` 交给 `store_string` 的那个串）。
@@ -644,12 +671,16 @@ pub fn save_level(existing: Option<&str>, level: u32) -> Option<String> {
     }
 }
 
-/// 写完之后传给刷新函数的下标：`0x4186c8` 重新解析刚写的串、`inc edx`、再
-/// `call 0x418820(self, n+1)`（`0x4186d9`）。`0x418820` 内部有 `cmp ebp, 0x14`（= 20）
-/// 的钳位，所以 20 之后再 +1 会被夹住。
+/// 兼容既有逻辑的"饱和钳位到最后一关"刷新下标：`min(n.saturating_add(1), 20)`。
 ///
-/// ⚠️ `0x418820` 到底把按钮改成什么属性（`disabled`? 换图?）**未证**，`docs/10-campaign.md`
-/// §5 判**推断**。本函数只还原"传什么数"。
+/// **与原版机器码的精确差异（`逐位`）**：
+/// 原版 `save_current_level` 与 `load_current_level` 实际向 `show_hide_campaign_levels`
+/// 传入未钳位的 `n.wrapping_add(1)`；`show_hide_campaign_levels` 内部循环 `i in 0..=20`
+/// （`cmp ebp, 20` 是 `RangeInclusive` 循环上界而非入参钳位），对每个按钮调用
+/// **`CanvasItem::set_visible(i <= max_visible_level)`**（不调用 `BaseButton::set_disabled`）。
+/// 对于 `0..=20` 范围内的有效关卡，`min(n + 1, 20)` 给出最高可玩关卡下标，保留本函数以兼容
+/// [`CampaignSave::highest_playable_level`] 与 `tests/campaign_data.rs`；原版逐位控制器请用
+/// [`GraphwarCampaignControl::show_hide_campaign_levels`]。
 pub fn refresh_index(new_level: u32) -> u32 {
     new_level.saturating_add(1).min(CAMPAIGN_LEVEL_COUNT - 1)
 }
@@ -695,14 +726,13 @@ impl CampaignSave {
 
     /// 解锁到的最靠后的关卡下标（0 基，**含**）。
     ///
-    /// `last_cleared = n` ⇒ `0..=n` 都通关了；再往下一关（`n+1`）是"当前要打的那一关"。
-    /// ⚠️ `+1` 判**推断**：文件只给了"最后通关的那一关"，"下一关自动可玩"这一点没有
-    /// 直接观测；依据是 `0x418820(self, n+1)` 这个 `+1`（§3.1.3）与客户端
-    /// `client/src/app/store.gd::highest_unlocked_level()` 的同一选择。
+    /// `last_cleared = n` ⇒ `0..=n` 都通关了；`load_current_level` / `save_current_level`
+    /// 均以 `n + 1` 调用 `show_hide_campaign_levels`，把 `level_0..=level_(n+1)` 的
+    /// `CanvasItem::set_visible` 设为 `true`（`逐位`）。
     pub fn highest_playable_level(&self) -> u32 {
         match self.last_cleared {
             Some(n) => refresh_index(n),
-            // 没有存档：第 0 关可玩（`0x418820` 的 `cmove` 钳位下限是 0）。
+            // 没有存档：`load_current_level` 传入 0，只显示 `level_0`。
             None => 0,
         }
     }
@@ -731,12 +761,11 @@ impl CampaignProgress {
         }
     }
 
-    /// `show_hide_campaign_levels` 的判据：第 `level` 关（1 起）是否显示。
+    /// 兼容既有验收 `campaign_visibility_follows_progress` 的 1 基可见性判据。
     ///
-    /// 现有实现（**未改动**，既有验收 `campaign_visibility_follows_progress` 在用）：
-    /// `level <= unlocked_through + 1`。
-    /// ⚠️ 那个 `+1`（"下一关也放出来"）是**推断**：`docs/10-campaign.md` §5 记着
-    /// `0x418820` 里节点访问器的落点未证；旁证是写入后 `0x418820(self, n+1)` 传的是 `n+1`。
+    /// 原版 `show_hide_campaign_levels` 为 **0 基**（`level_0..=level_20`，`i <= max_visible_level`，
+    /// 其中 `max_visible_level = last_cleared.map(|n| n.wrapping_add(1)).unwrap_or(0)`），
+    /// 直接调用 `CanvasItem::set_visible`（`逐位`）。
     pub fn is_level_visible(&self, level: u32) -> bool {
         level >= 1 && level <= CAMPAIGN_LEVEL_COUNT && level <= self.unlocked_through + 1
     }
@@ -775,24 +804,161 @@ pub fn get_current_level(existing: Option<&str>) -> Option<u32> {
     get_level_as_int(text) // 0x392fb8
 }
 
-/// `save_current_level`（arm64 **`0x393128`** / **1072** B）：把关卡进度写回存档。
+/// `save_current_level` 的纯函数写盘判定兼容入口（保留给 `tests/denom_rest_p4.rs`）。
 ///
-/// 三个可读的结构（全部指得到指令）：
-///
-/// * **两次 `open` 的模式实参不同**：`0x393160 mov w1,#0x14 (=20 路径长) / 0x393164 mov w2,#0x1`
-///   = 先 `open(READ=1)` 读旧内容；`0x393318/0x39331c` 再 `mov w2,#0x2` = `open(WRITE=2)` 写。
-///   ⇒ 与 x86 侧 `0x41860f` 的 `open mode=2` **跨架构同值**（`docs/10-campaign.md` §12.4）。
-/// * **判定用两次 `get_level_as_int`**：`0x3932a0`（旧内容）与 `0x3932b4`（要写的新串），
-///   规则与 [`save_action`] 同一条（新 ≤ 旧不写、旧值无效必写、新串无效而旧值有效不写）。
-/// * **写的那条臂**：`0x393354 bl FileAccess::store_string` + `0x393370 bl close`
-///   + `0x393390 bl unreference`；**只写字符串本身**（无换行），与 [`encode_save`] 一致。
-///
-/// `new_text` = 要落盘的内容（原版从第 2 个实参里取 `(ptr,len)` 直接交给 `store_string`，
-/// 见 `0x39334c ldp x1,x2,[x20,#0x8]`）⇒ 本函数**只判定"要不要写"**，
-/// 返回 `true` 时调用方执行 `open(WRITE=2)` + 写 `new_text`。
-///
-/// ⚠️ 返回值的**极性**是**推断**：`0x393308 eor w21, w26, #0x1` 把某个比较结果取反后
-/// 作为返回值（`w0`），而 `w26` 的来源在 0x39324c 之前的那段借用检查里，本轮没有逐位追完。
+/// **与原版签名的精确关系（`逐位`）**：
+/// 原版 `GraphwarCampaignControl::save_current_level(&mut self, level_name: &String)`
+/// 返回 **`()`** 而非 `bool`（arm64 `eor w21, w26, #1` / x86 `xor $1, %bpl` 是
+/// `Option<GString>` 的栈 drop 标志，不作为返回值）。
+/// 完整的原版读→判定→写→刷按钮控制器实现见 [`GraphwarCampaignControl::save_current_level`]。
 pub fn save_current_level(existing: Option<&str>, new_text: &str) -> bool {
     save_action(existing, new_text) == SaveAction::Write
+}
+
+// ===========================================================================
+// 3. 原版 `GraphwarCampaignControl` 控制器与 5 个原版方法（`逐位`）
+// ===========================================================================
+
+/// `FileAccess::open` 模式实参（Godot `ModeFlags` 数值，`逐位`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum CampaignFileMode {
+    Read = 1,
+    Write = 2,
+}
+
+/// `FileAccess` 边界接缝：供纯 `std` 真值对拍与 `gdext` 控制器共用。
+pub trait CampaignFileAccess {
+    /// 对应 `FileAccess::open(path, mode)`，返回是否成功拿到句柄。
+    fn open(&mut self, path: &str, mode: CampaignFileMode) -> bool;
+    /// 对应 `FileAccess::get_as_text()`（仅在 `open(Read)` 成功且尚未 `close` 时调用）。
+    fn get_as_text(&mut self) -> String;
+    /// 对应 `FileAccess::store_string(text)`（仅在 `open(Write)` 成功且尚未 `close` 时调用，**不附尾换行**）。
+    fn store_string(&mut self, text: &str);
+    /// 对应 `FileAccess::close()`（仅在 `open` 成功时成对调用）。
+    fn close(&mut self);
+}
+
+/// 战役选关按钮树接缝：对应原版 `GraphwarNodes::get_node_by_name` + `CanvasItem::set_visible`。
+pub trait CampaignLevelNodes {
+    /// 查找名为 `node_name`（`level_0`..`level_20`）的按钮并调用 `CanvasItem::set_visible(visible)`。
+    ///
+    /// 节点不存在时返回 `None`，与原版 `GraphwarNodes::get_node_by_name -> Option<Gd<Node>>` 对齐；
+    /// [`GraphwarCampaignControl::show_hide_campaign_levels`] 对返回值执行 `.unwrap()`，缺节点即 panic。
+    fn set_level_visible(&mut self, node_name: &str, visible: bool) -> Option<()>;
+}
+
+/// 原版 `GraphwarCampaignControl` 控制器。
+///
+/// 原版在 Linux / arm64 / Windows 上均为单字段结构（`root_node: Gd<Node>`，16 字节，
+/// 外层包 `Rc<RefCell<GraphwarCampaignControl>>` 挂在 `GraphwarRootNode` 下）。
+/// 为保持本模块可不依赖 `godot` 独立编译，用泛型 `N` 承载 `root_node` 接缝；
+/// 缺省参数 `()` 允许无泛型实参直接调用静态方法 [`Self::get_level_as_int`] 与 [`Self::get_current_level`]。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GraphwarCampaignControl<N = ()> {
+    pub root_node: N,
+}
+
+impl GraphwarCampaignControl {
+    /// 原版 `GraphwarCampaignControl::get_level_as_int`（`逐位`）。
+    ///
+    /// 按 `'_'` 切分后取最后一段，交由标准库 `<u32 as FromStr>::from_str` 解析：
+    /// 接受前导 `+` 与前导零（如 `"level_+5"` → `Some(5)`），拒绝尾部空白/换行
+    /// （如 `"level_20\n"` → `None`）及 `u32` 溢出；解析失败返回 `None`（不 panic）。
+    pub fn get_level_as_int(level_name: &str) -> Option<u32> {
+        level_name.split('_').next_back()?.parse::<u32>().ok()
+    }
+
+    /// 原版 `GraphwarCampaignControl::get_current_level`（`逐位`）。
+    ///
+    /// 以 `READ(1)` 打开 `user://campaign.save`：打开失败直接返回 `None`（不调用 `close`）；
+    /// 成功则 `get_as_text()` → `get_level_as_int` → `close()` 并返回 `Option<u32>`。
+    pub fn get_current_level(fs: &mut impl CampaignFileAccess) -> Option<u32> {
+        if !fs.open(CAMPAIGN_SAVE_PATH, CampaignFileMode::Read) {
+            return None;
+        }
+        let text = fs.get_as_text();
+        let level = Self::get_level_as_int(&text);
+        fs.close();
+        level
+    }
+}
+
+impl<N> GraphwarCampaignControl<N> {
+    /// 构造绑定 `root_node` 接缝的 `GraphwarCampaignControl`。
+    pub const fn new(root_node: N) -> Self {
+        Self { root_node }
+    }
+}
+
+impl<N: CampaignLevelNodes> GraphwarCampaignControl<N> {
+    /// 原版 `GraphwarCampaignControl::load_current_level`（`逐位`）。
+    ///
+    /// Windows 为独立导出函数，Linux / arm64 内联于 `GraphwarRootNode::ready`：
+    /// 调用 `get_current_level()`，命中 `Some(n)` 则以 `n.wrapping_add(1)`、
+    /// 否则以 `0` 调用 [`Self::show_hide_campaign_levels`]。
+    pub fn load_current_level(&mut self, fs: &mut impl CampaignFileAccess) {
+        let max_visible = GraphwarCampaignControl::get_current_level(fs)
+            .map(|n| n.wrapping_add(1))
+            .unwrap_or(0);
+        self.show_hide_campaign_levels(max_visible);
+    }
+
+    /// 原版 `GraphwarCampaignControl::save_current_level`（`逐位`）。
+    ///
+    /// 完整机器码流程：
+    /// 1. `open("user://campaign.save", Read)`：成功则 `get_as_text()` + `close()`；
+    /// 2. 若旧文本存在，分别解析 `level_name` 与旧文本：
+    ///    - `(Some(n), Some(o))` 且 `n <= o` → 立即返回；
+    ///    - `(None, Some(_))` → 立即返回（不用无效串覆盖有效存档）；
+    ///    - `(Some(n), Some(o))` 且 `n > o`，或 `(_, None)` → 继续写盘；
+    /// 3. `open("user://campaign.save", Write)`：成功则按原样 `store_string(level_name)`
+    ///    （**无尾换行**）并 `close()`；
+    /// 4. **无论第 3 步写打开是否成功**，再次调用 `get_level_as_int(level_name)`：
+    ///    命中 `Some(n)` 即调用 `show_hide_campaign_levels(n.wrapping_add(1))`。
+    pub fn save_current_level(&mut self, level_name: &str, fs: &mut impl CampaignFileAccess) {
+        let existing = if fs.open(CAMPAIGN_SAVE_PATH, CampaignFileMode::Read) {
+            let text = fs.get_as_text();
+            fs.close();
+            Some(text)
+        } else {
+            None
+        };
+
+        if let Some(existing_text) = existing {
+            let new_level = GraphwarCampaignControl::get_level_as_int(level_name);
+            let old_level = GraphwarCampaignControl::get_level_as_int(&existing_text);
+            let should_skip = match (new_level, old_level) {
+                (Some(n), Some(o)) => n <= o,
+                (None, Some(_)) => true,
+                (_, None) => false,
+            };
+            if should_skip {
+                return;
+            }
+        }
+
+        if fs.open(CAMPAIGN_SAVE_PATH, CampaignFileMode::Write) {
+            fs.store_string(level_name);
+            fs.close();
+        }
+
+        if let Some(level) = GraphwarCampaignControl::get_level_as_int(level_name) {
+            self.show_hide_campaign_levels(level.wrapping_add(1));
+        }
+    }
+
+    /// 原版 `GraphwarCampaignControl::show_hide_campaign_levels`（`逐位`）。
+    ///
+    /// 按 `0..=20` 顺序构造 `"level_{i}"`：找到节点后仅调用
+    /// `CanvasItem::set_visible(i <= max_visible_level)`（不调用 `BaseButton::set_disabled`，
+    /// 也不钳位 `max_visible_level`）；节点缺失时经 `Option::unwrap()` panic。
+    pub fn show_hide_campaign_levels(&mut self, max_visible_level: u32) {
+        for i in 0..CAMPAIGN_LEVEL_COUNT {
+            let node_name = format!("level_{i}");
+            self.root_node
+                .set_level_visible(&node_name, i <= max_visible_level)
+                .unwrap();
+        }
+    }
 }
