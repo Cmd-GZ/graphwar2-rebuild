@@ -28,7 +28,7 @@
 //! |---|---|---|
 //! | `0x3dee00` `handle_client_remote_event` | **未落码（0 个函数体）** | 原版这一条就有 80 个 Location 锚、反编译约 2449 行：它在服务端处理来自客户端的请求：跳表有 25 个专用分支，不能用下方服务端广播的 `dispatch` 冒充 |
 //! | `0x3e5910` `is_leader` | **已落码（T114）** | 见 §3 的逐条证据 + `impl GraphwarRemoteEventHandler::is_leader`（单测在 `mod leader_tests`）；语义 = **"连接 id 最小的那个玩家是 leader"** |
-//! | `0x3e2830` `handle_server_remote_event`（处理服务端广播） | 未完整落码 | 台账判 **`multi`**（主文件 88 锚 + 另 8 个模块各 1–5 锚）；入口路由已观测，完整对象图与各分支副作用仍待复原 |
+//! | `0x3e2830` `handle_server_remote_event`（处理服务端广播） | **已落码（全 41 显式臂 + 33 默认臂）** | 三向（Linux / Android arm64 / Windows 2.0.60）与 Unicorn 机器码对拍（`tools/remote_dispatch_oracle.py`、`fixtures/remote_dispatch_truth.jsonl` 133 例）逐位验收，见 [`GraphwarRemoteEventHandler::handle_server_remote_event`]；对象图接线经 [`ServerRemoteHost`] 抽象，另有若干跨模块 manager 方法缺口留待后续波次补齐 |
 //!
 //! ⚠️ **T49 更正**：这段派发层的**语义**已经搬回本文件（§5）——`WireEvent` / `dispatch` /
 //! `parse_*` / `is_bot_skin` 现在住在这里，`_scaffold/net_events_class.rs` 只剩 GDExtension 外壳。
@@ -191,6 +191,548 @@ impl GraphwarRemoteEventHandler {
         // 表空时 `min()` = None ≠ Some(_) ⇒ false，与 `test r14,r14 / setne cl` 同结果。
         players.players.values().copied().min() == Some(connection_id)
     }
+
+    /// 原版 `GraphwarRemoteEventHandler::handle_server_remote_event`（服务端 → 客户端下行分派）：
+    /// 覆盖全部 **41 条显式事件臂** 与 **33 条默认诊断臂**（总计 74 个 `GraphwarEvent` 判别值）。
+    ///
+    /// 证据档：**逐位**（全部 41 显式臂 + 全部守卫条件 + 全部 33 默认臂及 `GameInfo` niche 编码均由
+    /// `tools/remote_dispatch_oracle.py` 直接在 Unicorn 中执行 Linux 机器码产生
+    /// `fixtures/remote_dispatch_truth.jsonl` 133 条真值，并与 Android arm64 `.symtab` 与
+    /// Windows 2.0.60 COFF 符号三向核对一致）。
+    ///
+    /// # 与旧桥接 `dispatch(&WireEvent)` 的关键更正（二进制真值）
+    ///
+    /// 1. `NewConnection`(5) **不是空操作**：转为 `ConnectedToServer`(7) 并直接入本地 `GraphwarEventQueue`；
+    /// 2. `EntityRemoved`(14) 与 `ChatMessage`(71) 直接入本地 `GraphwarEventQueue`，不由本函数直接扇出；
+    /// 3. `TickReply`(2) 先读 `GraphwarGameStateManager` 状态，仅在非 `SynchronizingResults`(4) 且非
+    ///    `ExecutingResults`(5) 时更新 `GraphwarTickHandler::current_tick`；
+    /// 4. `ConnectionRemoved`(6) 置状态为 `Disconnected`(7)、记录日志、并写入断开原因；
+    /// 5. `BotAdded`(10) 忽略 `connection_id`，按 6 档 `level` 计算 `(elite_count, 5, limit)` 后调用
+    ///    `GraphwarComputerPlayerManager::add_computer_player`（键为 `player_id`）；
+    /// 6. `LifeInfo`(27) 先查 `GraphwarLifeManager` 待死亡表，命中则跳过；未命中再取当前 tick 调
+    ///    `set_alive(entity_id, alive, if alive { None } else { Some(current_tick) })`；
+    /// 7. `DestroyObstacle`(41) 先按三 `f64` 精确相等扫待销毁表，命中则跳过，未命中才调 `destroy_obstacle`；
+    /// 8. `FunctionFire`(33) 并非未知：调用 `GraphwarGameStateManager::report_fired_function(soldier_id)`；
+    /// 9. `FunctionPoints`(37) 并非只存起点：先取 `get_function` 与 `get_team`，两者均 `Some` 时取
+    ///    `function_mode`、以步长 `0.01` 调 `GraphwarShotCalculator::calculate_function`，按队伍方向裁剪
+    ///    （`Team1` 保留 `[start_x, end_x]`，`Team2` 保留 `[end_x, start_x]`），再交 `set_function_points`；
+    /// 10. `EndOfTurnInfo`(49) 在 `TimeMode::TimerInf` 时传 `None`，其余传 `Some(end_of_turn_tick)`；
+    /// 11. `SkinGraphicsInfo`(51) 仅调 `GraphwarGraphicsManager::set_skin_graphics`（不直接写 `EntityEffectManager`）。
+    ///
+    /// 架构差异：原版函数签名为 `(GraphwarEvent, &Rc<RefCell<GraphwarEventQueue>>, &Weak<RefCell<GraphwarModuleContainer>>)`，
+    /// 本实现通过 [`ServerRemoteHost`] 抽象容器查找、队列写入与诊断输出，保证无引擎依赖下可与真值逐位对拍。
+    pub fn handle_server_remote_event<H: ServerRemoteHost>(event: ServerRemoteEvent, host: &mut H) {
+        match event {
+            ServerRemoteEvent::TickReply { current_tick } => {
+                let state = host.gsm_get_state();
+                if tick_reply_updates_tick(state) {
+                    host.tick_handler_set_current_tick(current_tick);
+                }
+            }
+            ServerRemoteEvent::NewConnection { connection_id } => {
+                host.push_event(QueuedRemoteEvent::ConnectedToServer { connection_id });
+            }
+            ServerRemoteEvent::ConnectionRemoved { connection_id: _, reason } => {
+                host.gsm_set_state(GameState::Disconnected);
+                host.log_connection_removed(reason.as_deref());
+                host.gsm_set_disconnection_reason(reason);
+            }
+            ServerRemoteEvent::BotAdded { connection_id: _, player_id, level } => {
+                let (elite_count, per_slot_individuals, limit) = bot_difficulty_params(level);
+                host.computer_player_add(player_id, level, elite_count, per_slot_individuals, limit);
+            }
+            ServerRemoteEvent::PlayerInfo { player_id, connection_id } => {
+                host.player_add(player_id, connection_id);
+            }
+            ServerRemoteEvent::EntityRemoved { entity_id } => {
+                host.push_event(QueuedRemoteEvent::EntityRemoved { entity_id });
+            }
+            ServerRemoteEvent::SoldierInfo { soldier_id, player_id } => {
+                host.soldier_add(soldier_id, player_id);
+            }
+            ServerRemoteEvent::TargetInfo { target_id } => {
+                host.target_add(target_id);
+            }
+            ServerRemoteEvent::TeamInfo { entity_id, team } => {
+                host.team_add(entity_id, team);
+            }
+            ServerRemoteEvent::RemoveTeam { entity_id } => {
+                host.team_remove(entity_id);
+            }
+            ServerRemoteEvent::PosInfo { entity_id, pos_x, pos_y, radius } => {
+                host.plane_pos_set(entity_id, [pos_x, pos_y, radius]);
+            }
+            ServerRemoteEvent::LifeInfo { entity_id, alive } => {
+                if !host.life_has_pending_death(entity_id) {
+                    let current_tick = host.tick_handler_get_current_tick();
+                    let death_tick = if alive { None } else { Some(current_tick) };
+                    host.life_set_alive(entity_id, alive, death_tick);
+                }
+            }
+            ServerRemoteEvent::LifeQueuedDeath { entity_id, tick } => {
+                host.life_set_queued_death(entity_id, tick);
+            }
+            ServerRemoteEvent::GameNameInfo { game_name } => {
+                host.gsm_set_name(game_name);
+            }
+            ServerRemoteEvent::GameStateInfo { game_state } => {
+                host.gsm_set_state(game_state);
+            }
+            ServerRemoteEvent::FunctionFire { soldier_id } => {
+                host.gsm_report_fired_function(soldier_id);
+            }
+            ServerRemoteEvent::FunctionInfo { owner_id, function, corrected_function } => {
+                host.function_set(owner_id, &function, corrected_function.as_deref());
+            }
+            ServerRemoteEvent::FunctionActive { owner_id, active_tick } => {
+                host.function_set_active_tick(owner_id, Some(active_tick));
+            }
+            ServerRemoteEvent::FunctionPoints { owner_id, start_x, start_y, end_x } => {
+                let func = host.function_get(owner_id);
+                let team = host.team_get(owner_id);
+                if let (Some(team), Some(tokens)) = (team, func) {
+                    let mode = host.mode_get_function();
+                    let mut points = host.calculate_function(
+                        &tokens,
+                        team,
+                        mode,
+                        start_x,
+                        start_y,
+                        FUNCTION_POINTS_STEP,
+                    );
+                    clip_function_points(&mut points, team, start_x, end_x);
+                    host.function_set_points(owner_id, points);
+                }
+            }
+            ServerRemoteEvent::ClearObstacles => {
+                host.obstacle_clear();
+            }
+            ServerRemoteEvent::AddObstacle { pos_x, pos_y, radius } => {
+                host.obstacle_add(pos_x, pos_y, radius);
+            }
+            ServerRemoteEvent::DestroyObstacle { pos_x, pos_y, radius } => {
+                if !host.obstacle_has_queued_destruction(pos_x, pos_y, radius) {
+                    host.obstacle_destroy(pos_x, pos_y, radius);
+                }
+            }
+            ServerRemoteEvent::QueueDestroyObstacle { pos_x, pos_y, radius, tick } => {
+                host.obstacle_queue_destroy(pos_x, pos_y, radius, tick);
+            }
+            ServerRemoteEvent::TurnInfo { player_id, soldier_id } => {
+                host.turn_set(player_id, soldier_id);
+            }
+            ServerRemoteEvent::EffectInfo {
+                effect_id,
+                pos_x,
+                pos_y,
+                effect_type,
+                start_tick,
+            } => {
+                host.effect_add(effect_id, (pos_x, pos_y), effect_type, start_tick);
+            }
+            ServerRemoteEvent::AxisModeInfo { axis_mode } => {
+                host.mode_set_axis(axis_mode);
+            }
+            ServerRemoteEvent::FunctionModeInfo { function_mode } => {
+                host.mode_set_function(function_mode);
+            }
+            ServerRemoteEvent::TurnModeInfo { turn_mode } => {
+                host.turn_set_mode(turn_mode);
+            }
+            ServerRemoteEvent::TimeModeInfo { time_mode } => {
+                host.mode_set_time(time_mode);
+            }
+            ServerRemoteEvent::EndOfTurnInfo { end_of_turn_tick, time_mode } => {
+                let tick = if time_mode == TimeMode::TimerInf {
+                    None
+                } else {
+                    Some(end_of_turn_tick)
+                };
+                host.turn_set_end_of_turn_tick(tick);
+            }
+            ServerRemoteEvent::SkinGraphicsInfo { entity_id, graphics_str } => {
+                host.graphics_set_skin(entity_id, graphics_str);
+            }
+            ServerRemoteEvent::FaceGraphicsInfo { entity_id, graphics_str } => {
+                host.graphics_set_face(entity_id, graphics_str);
+            }
+            ServerRemoteEvent::HatGraphicsInfo { entity_id, graphics_str } => {
+                host.graphics_set_hat(entity_id, graphics_str);
+            }
+            ServerRemoteEvent::EntityEffectInfo { entity_id, effect_type } => {
+                host.entity_effect_set(entity_id, effect_type);
+            }
+            ServerRemoteEvent::TurnLimitInfo { turn_limit } => {
+                host.gsm_set_turn_limit(turn_limit);
+            }
+            ServerRemoteEvent::TurnCountInfo { turn_count } => {
+                host.gsm_set_turn_count(turn_count);
+            }
+            ServerRemoteEvent::NameInfo { entity_id, name } => {
+                host.name_set(entity_id, name);
+            }
+            ServerRemoteEvent::ColorInfo { entity_id, color } => {
+                host.color_set(entity_id, color);
+            }
+            ServerRemoteEvent::RankInfo { entity_id, rank } => {
+                host.rank_set(entity_id, rank);
+            }
+            ServerRemoteEvent::LockInfo { lock } => {
+                host.gsm_set_lock(lock);
+            }
+            ServerRemoteEvent::ChatMessage { entity_id, message } => {
+                host.push_event(QueuedRemoteEvent::ChatMessage { entity_id, message });
+            }
+            ServerRemoteEvent::Unhandled(ev) => {
+                host.log_unhandled_event(ev);
+            }
+        }
+    }
+}
+
+/// `handle_server_remote_event` 跳表中的全部 41 个显式下行事件判别值（按升序）。
+///
+/// 其余 33 个 `GraphwarEvent` 判别值全部落入诊断默认臂（三向二进制 + `fixtures/remote_dispatch_entries.tsv` 逐位确认）。
+pub const EXPLICIT_SERVER_TAGS: [u16; 41] = [
+    2, 5, 6, 10, 13, 14, 15, 23, 24, 25, 26, 27, 28, 29, 30, 33, 35, 36, 37, 39, 40, 41, 42, 43,
+    44, 45, 46, 47, 48, 49, 51, 53, 55, 56, 57, 58, 60, 61, 67, 69, 71,
+];
+
+/// `FunctionPoints`(37) 调用 `GraphwarShotCalculator::calculate_function` 时传入的固定步长。
+pub const FUNCTION_POINTS_STEP: f64 = crate::SERVER_STEP;
+
+/// `TickReply`(2) 的状态守卫：仅当状态既不是 `SynchronizingResults`(4) 也不是
+/// `ExecutingResults`(5) 时允许写回 `GraphwarTickHandler::current_tick`。
+///
+/// 逐位等价于原版 `(game_state & 6) != 4`（见 `fixtures/remote_dispatch_truth.jsonl` 全部 8 态对拍）。
+pub const fn tick_reply_updates_tick(state: GameState) -> bool {
+    let disc = match state {
+        GameState::Connecting => 0u8,
+        GameState::Setup => 1,
+        GameState::WaitingForFunctions => 2,
+        GameState::CalculatingResults => 3,
+        GameState::SynchronizingResults => 4,
+        GameState::ExecutingResults => 5,
+        GameState::EndingGame => 6,
+        GameState::Disconnected => 7,
+    };
+    (disc & 6) != 4
+}
+
+/// `BotAdded`(10) 的 6 档难度参数映射：`level -> (elite_count, per_slot_individuals, limit)`。
+///
+/// `fixtures/remote_dispatch_truth.jsonl` 已按 12 个边界值与原版 Linux 机器码逐位对拍。
+pub const fn bot_difficulty_params(level: u32) -> (u32, u32, u32) {
+    (
+        crate::graphwar_computer_player_manager::elite_for_level(level),
+        crate::graphwar_computer_player_manager::PER_SLOT_INDIVIDUALS,
+        crate::graphwar_computer_player_manager::limit_for_level(level),
+    )
+}
+
+/// `FunctionPoints`(37) 的按队方向点裁剪（原版 `Vec::retain`）：
+/// - `Team1`（从左向右）：保留 `start_x <= p.x && p.x <= end_x`；
+/// - `Team2`（从右向左）：保留 `end_x <= p.x && p.x <= start_x`；
+/// - `NaN` 坐标因比较为假而被剔除（与原版 `ucomisd` 一致）。
+pub fn clip_function_points(
+    points: &mut Vec<(f64, f64)>,
+    team: GraphwarTeam,
+    start_x: f64,
+    end_x: f64,
+) {
+    let (lo, hi) = match team {
+        GraphwarTeam::Team1 => (start_x, end_x),
+        GraphwarTeam::Team2 => (end_x, start_x),
+    };
+    points.retain(|&(x, _)| lo <= x && x <= hi);
+}
+
+/// `handle_server_remote_event` 直接推入本地 `GraphwarEventQueue` 的三条事件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueuedRemoteEvent {
+    /// tag 7：由下行 `NewConnection`(5) 转换生成。
+    ConnectedToServer { connection_id: u32 },
+    /// tag 14：原样转发，由订阅该事件的各 manager 在 `process_events` 消费。
+    EntityRemoved { entity_id: u32 },
+    /// tag 71：原样转发，供 `GraphwarGameStateManager::handle_chat_message` 与界面消费。
+    ChatMessage { entity_id: u32, message: String },
+}
+
+impl QueuedRemoteEvent {
+    /// 对应 `GraphwarEvent` 判别值。
+    pub const fn tag(&self) -> u16 {
+        match self {
+            QueuedRemoteEvent::ConnectedToServer { .. } => 7,
+            QueuedRemoteEvent::EntityRemoved { .. } => 14,
+            QueuedRemoteEvent::ChatMessage { .. } => 71,
+        }
+    }
+
+    /// 对应 `Event` 枚举值。
+    pub const fn event(&self) -> Event {
+        match self {
+            QueuedRemoteEvent::ConnectedToServer { .. } => Event::ConnectedToServer,
+            QueuedRemoteEvent::EntityRemoved { .. } => Event::EntityRemoved,
+            QueuedRemoteEvent::ChatMessage { .. } => Event::ChatMessage,
+        }
+    }
+}
+
+/// 原版 `GraphwarRemoteEventHandler::handle_server_remote_event` 的完整类型化下行事件入参。
+///
+/// 41 个显式下行变体（字段名与类型与二进制载荷逐位一致）+ `Unhandled(Event)`（覆盖其余 33 个判别值）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ServerRemoteEvent {
+    /// tag 2
+    TickReply { current_tick: u32 },
+    /// tag 5
+    NewConnection { connection_id: u32 },
+    /// tag 6
+    ConnectionRemoved { connection_id: u32, reason: Option<String> },
+    /// tag 10
+    BotAdded { connection_id: u32, player_id: u32, level: u32 },
+    /// tag 13
+    PlayerInfo { player_id: u32, connection_id: u32 },
+    /// tag 14
+    EntityRemoved { entity_id: u32 },
+    /// tag 15
+    SoldierInfo { soldier_id: u32, player_id: u32 },
+    /// tag 23
+    TargetInfo { target_id: u32 },
+    /// tag 24
+    TeamInfo { entity_id: u32, team: GraphwarTeam },
+    /// tag 25
+    RemoveTeam { entity_id: u32 },
+    /// tag 26
+    PosInfo { entity_id: u32, pos_x: f64, pos_y: f64, radius: f64 },
+    /// tag 27
+    LifeInfo { entity_id: u32, alive: bool },
+    /// tag 28
+    LifeQueuedDeath { entity_id: u32, tick: u32 },
+    /// tag 29
+    GameNameInfo { game_name: String },
+    /// tag 30
+    GameStateInfo { game_state: GameState },
+    /// tag 33
+    FunctionFire { soldier_id: u32 },
+    /// tag 35
+    FunctionInfo { owner_id: u32, function: String, corrected_function: Option<String> },
+    /// tag 36
+    FunctionActive { owner_id: u32, active_tick: u32 },
+    /// tag 37
+    FunctionPoints { owner_id: u32, start_x: f64, start_y: f64, end_x: f64 },
+    /// tag 39
+    ClearObstacles,
+    /// tag 40
+    AddObstacle { pos_x: f64, pos_y: f64, radius: f64 },
+    /// tag 41
+    DestroyObstacle { pos_x: f64, pos_y: f64, radius: f64 },
+    /// tag 42
+    QueueDestroyObstacle { pos_x: f64, pos_y: f64, radius: f64, tick: u32 },
+    /// tag 43
+    TurnInfo { player_id: u32, soldier_id: u32 },
+    /// tag 44
+    EffectInfo {
+        effect_id: u32,
+        pos_x: f64,
+        pos_y: f64,
+        effect_type: EffectType,
+        start_tick: u32,
+    },
+    /// tag 45
+    AxisModeInfo { axis_mode: AxisMode },
+    /// tag 46
+    FunctionModeInfo { function_mode: FunctionMode },
+    /// tag 47
+    TurnModeInfo { turn_mode: TurnMode },
+    /// tag 48
+    TimeModeInfo { time_mode: TimeMode },
+    /// tag 49
+    EndOfTurnInfo { end_of_turn_tick: u32, time_mode: TimeMode },
+    /// tag 51
+    SkinGraphicsInfo { entity_id: u32, graphics_str: String },
+    /// tag 53
+    FaceGraphicsInfo { entity_id: u32, graphics_str: String },
+    /// tag 55
+    HatGraphicsInfo { entity_id: u32, graphics_str: String },
+    /// tag 56
+    EntityEffectInfo { entity_id: u32, effect_type: EffectType },
+    /// tag 57
+    TurnLimitInfo { turn_limit: Option<u32> },
+    /// tag 58
+    TurnCountInfo { turn_count: u32 },
+    /// tag 60
+    NameInfo { entity_id: u32, name: String },
+    /// tag 61
+    ColorInfo { entity_id: u32, color: GraphwarColor },
+    /// tag 67
+    RankInfo { entity_id: u32, rank: Option<u32> },
+    /// tag 69
+    LockInfo { lock: bool },
+    /// tag 71
+    ChatMessage { entity_id: u32, message: String },
+    /// 其余 33 个非下行 `GraphwarEvent` 判别值（进入诊断默认臂）。
+    Unhandled(Event),
+}
+
+impl ServerRemoteEvent {
+    /// 对应的 `Event` 枚举值。
+    pub const fn event(&self) -> Event {
+        match self {
+            ServerRemoteEvent::TickReply { .. } => Event::TickReply,
+            ServerRemoteEvent::NewConnection { .. } => Event::NewConnection,
+            ServerRemoteEvent::ConnectionRemoved { .. } => Event::ConnectionRemoved,
+            ServerRemoteEvent::BotAdded { .. } => Event::BotAdded,
+            ServerRemoteEvent::PlayerInfo { .. } => Event::PlayerInfo,
+            ServerRemoteEvent::EntityRemoved { .. } => Event::EntityRemoved,
+            ServerRemoteEvent::SoldierInfo { .. } => Event::SoldierInfo,
+            ServerRemoteEvent::TargetInfo { .. } => Event::TargetInfo,
+            ServerRemoteEvent::TeamInfo { .. } => Event::TeamInfo,
+            ServerRemoteEvent::RemoveTeam { .. } => Event::RemoveTeam,
+            ServerRemoteEvent::PosInfo { .. } => Event::PosInfo,
+            ServerRemoteEvent::LifeInfo { .. } => Event::LifeInfo,
+            ServerRemoteEvent::LifeQueuedDeath { .. } => Event::LifeQueuedDeath,
+            ServerRemoteEvent::GameNameInfo { .. } => Event::GameNameInfo,
+            ServerRemoteEvent::GameStateInfo { .. } => Event::GameStateInfo,
+            ServerRemoteEvent::FunctionFire { .. } => Event::FunctionFire,
+            ServerRemoteEvent::FunctionInfo { .. } => Event::FunctionInfo,
+            ServerRemoteEvent::FunctionActive { .. } => Event::FunctionActive,
+            ServerRemoteEvent::FunctionPoints { .. } => Event::FunctionPoints,
+            ServerRemoteEvent::ClearObstacles => Event::ClearObstacles,
+            ServerRemoteEvent::AddObstacle { .. } => Event::AddObstacle,
+            ServerRemoteEvent::DestroyObstacle { .. } => Event::DestroyObstacle,
+            ServerRemoteEvent::QueueDestroyObstacle { .. } => Event::QueueDestroyObstacle,
+            ServerRemoteEvent::TurnInfo { .. } => Event::TurnInfo,
+            ServerRemoteEvent::EffectInfo { .. } => Event::EffectInfo,
+            ServerRemoteEvent::AxisModeInfo { .. } => Event::AxisModeInfo,
+            ServerRemoteEvent::FunctionModeInfo { .. } => Event::FunctionModeInfo,
+            ServerRemoteEvent::TurnModeInfo { .. } => Event::TurnModeInfo,
+            ServerRemoteEvent::TimeModeInfo { .. } => Event::TimeModeInfo,
+            ServerRemoteEvent::EndOfTurnInfo { .. } => Event::EndOfTurnInfo,
+            ServerRemoteEvent::SkinGraphicsInfo { .. } => Event::SkinGraphicsInfo,
+            ServerRemoteEvent::FaceGraphicsInfo { .. } => Event::FaceGraphicsInfo,
+            ServerRemoteEvent::HatGraphicsInfo { .. } => Event::HatGraphicsInfo,
+            ServerRemoteEvent::EntityEffectInfo { .. } => Event::EntityEffectInfo,
+            ServerRemoteEvent::TurnLimitInfo { .. } => Event::TurnLimitInfo,
+            ServerRemoteEvent::TurnCountInfo { .. } => Event::TurnCountInfo,
+            ServerRemoteEvent::NameInfo { .. } => Event::NameInfo,
+            ServerRemoteEvent::ColorInfo { .. } => Event::ColorInfo,
+            ServerRemoteEvent::RankInfo { .. } => Event::RankInfo,
+            ServerRemoteEvent::LockInfo { .. } => Event::LockInfo,
+            ServerRemoteEvent::ChatMessage { .. } => Event::ChatMessage,
+            ServerRemoteEvent::Unhandled(ev) => *ev,
+        }
+    }
+
+    /// 对应的 `GraphwarEvent` 线上判别值（`0..=73`）。
+    pub const fn tag(&self) -> u16 {
+        self.event().wire_tag()
+    }
+}
+
+/// `GraphwarRemoteEventHandler::handle_server_remote_event` 所需的模块容器与事件队列接缝。
+///
+/// 每个方法严格对应原版 `handle_server_remote_event` 中通过 `get_module_wk::<M>()` 或
+/// `GraphwarEventQueue` 参数调用的一个操作（不引入原版不存在的旁路）。
+pub trait ServerRemoteHost {
+    fn push_event(&mut self, event: QueuedRemoteEvent);
+    fn log_connection_removed(&mut self, reason: Option<&str>);
+    fn log_unhandled_event(&mut self, event: Event);
+
+    fn tick_handler_get_current_tick(&mut self) -> u32;
+    fn tick_handler_set_current_tick(&mut self, tick: u32);
+
+    fn gsm_get_state(&mut self) -> GameState;
+    fn gsm_set_state(&mut self, state: GameState);
+    fn gsm_set_disconnection_reason(&mut self, reason: Option<String>);
+    fn gsm_set_name(&mut self, name: String);
+    fn gsm_report_fired_function(&mut self, soldier_id: u32);
+    fn gsm_set_turn_limit(&mut self, turn_limit: Option<u32>);
+    fn gsm_set_turn_count(&mut self, turn_count: u32);
+    fn gsm_set_lock(&mut self, lock: bool);
+
+    fn computer_player_add(
+        &mut self,
+        player_id: u32,
+        level: u32,
+        elite_count: u32,
+        per_slot_individuals: u32,
+        limit: u32,
+    );
+    fn player_add(&mut self, player_id: u32, connection_id: u32);
+    fn soldier_add(&mut self, soldier_id: u32, player_id: u32);
+    fn target_add(&mut self, target_id: u32);
+
+    fn team_add(&mut self, entity_id: u32, team: GraphwarTeam);
+    fn team_remove(&mut self, entity_id: u32);
+    fn team_get(&mut self, entity_id: u32) -> Option<GraphwarTeam>;
+
+    fn plane_pos_set(&mut self, entity_id: u32, pos: [f64; 3]);
+
+    fn life_has_pending_death(&mut self, entity_id: u32) -> bool;
+    fn life_set_alive(&mut self, entity_id: u32, alive: bool, death_tick: Option<u32>);
+    fn life_set_queued_death(&mut self, entity_id: u32, tick: u32);
+
+    fn function_set(&mut self, owner_id: u32, function: &str, corrected_function: Option<&str>);
+    fn function_get(&mut self, owner_id: u32) -> Option<Vec<crate::Token>>;
+    fn function_set_active_tick(&mut self, owner_id: u32, active_tick: Option<u32>);
+    fn function_set_points(&mut self, owner_id: u32, points: Vec<(f64, f64)>);
+
+    /// 默认直接调用已逐位复原的 `GraphwarShotCalculator::calculate_function`。
+    fn calculate_function(
+        &mut self,
+        tokens: &[crate::Token],
+        team: GraphwarTeam,
+        mode: FunctionMode,
+        start_x: f64,
+        start_y: f64,
+        step: f64,
+    ) -> Vec<(f64, f64)> {
+        let calc_mode = match mode {
+            FunctionMode::NormalFunction => crate::graphwar_path_calculator::Mode::Normal,
+            FunctionMode::DiffEqFunction => crate::graphwar_path_calculator::Mode::Ode,
+        };
+        crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function(
+            tokens,
+            team == GraphwarTeam::Team2,
+            calc_mode,
+            start_x,
+            start_y,
+            step,
+        )
+    }
+
+    fn obstacle_clear(&mut self);
+    fn obstacle_add(&mut self, pos_x: f64, pos_y: f64, radius: f64);
+    fn obstacle_has_queued_destruction(&mut self, pos_x: f64, pos_y: f64, radius: f64) -> bool;
+    fn obstacle_destroy(&mut self, pos_x: f64, pos_y: f64, radius: f64);
+    fn obstacle_queue_destroy(&mut self, pos_x: f64, pos_y: f64, radius: f64, tick: u32);
+
+    fn turn_set(&mut self, player_id: u32, soldier_id: u32);
+    fn turn_set_mode(&mut self, mode: TurnMode);
+    fn turn_set_end_of_turn_tick(&mut self, end_of_turn_tick: Option<u32>);
+
+    fn effect_add(
+        &mut self,
+        effect_id: u32,
+        pos: (f64, f64),
+        effect_type: EffectType,
+        start_tick: u32,
+    );
+
+    fn mode_set_axis(&mut self, mode: AxisMode);
+    fn mode_set_function(&mut self, mode: FunctionMode);
+    fn mode_get_function(&mut self) -> FunctionMode;
+    fn mode_set_time(&mut self, mode: TimeMode);
+
+    fn graphics_set_skin(&mut self, entity_id: u32, graphics_str: String);
+    fn graphics_set_face(&mut self, entity_id: u32, graphics_str: String);
+    fn graphics_set_hat(&mut self, entity_id: u32, graphics_str: String);
+
+    fn entity_effect_set(&mut self, entity_id: u32, effect_type: EffectType);
+    fn name_set(&mut self, entity_id: u32, name: String);
+    fn color_set(&mut self, entity_id: u32, color: GraphwarColor);
+    fn rank_set(&mut self, entity_id: u32, rank: Option<u32>);
 }
 
 // ---------------------------------------------------------------------------
@@ -229,10 +771,12 @@ impl GraphwarRemoteEventHandler {
 //    是把语义放回它该在的文件之后仍然缺少的对象图（登记在 `docs/06-verification.md` (6-99) 遗留）。
 
 use crate::events::Event;
+use crate::graphwar_color_manager::GraphwarColor;
 use crate::graphwar_effect_manager::EffectType;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_team_manager::GraphwarTeam;
 use crate::graphwar_turn_manager::TurnMode;
+use crate::turnstate::GameState;
 
 // ⚠️ 下面这几个只在客户端特性下存在：派发体要取 22 个 manager，靠的是 scaffold 的容器接线
 // （原版的对象图是 节点→backend→容器 `GraphwarBackend +0x220`，本层没有）⇒ 这部分是**接线**，
@@ -244,8 +788,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 #[cfg(feature = "gdext-bindings")]
 use crate::_scaffold::root_wiring::{kernel_bus, KernelBus, RootWiring};
-#[cfg(feature = "gdext-bindings")]
-use crate::graphwar_color_manager::GraphwarColor;
 #[cfg(feature = "gdext-bindings")]
 use crate::graphwar_graphics_manager::GraphicsKind;
 
@@ -519,9 +1061,12 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
         WireEvent::LifeInfo { entity_id, alive } => {
             if let Ok(id) = u32::try_from(entity_id) {
                 if let Some(m) = manager(&bus, |w| w.life_manager()) {
-                    m.borrow_mut().set_alive(id, alive);
-                    drain(&bus, m.borrow_mut().take_outbox());
-                    calls.push("life_manager::set_alive");
+                    // 原版守卫：实体已在待死亡表时跳过（见 `handle_server_remote_event`）。
+                    if !m.borrow().has_pending_entity(id) {
+                        m.borrow_mut().set_alive(id, alive);
+                        drain(&bus, m.borrow_mut().take_outbox());
+                        calls.push("life_manager::set_alive");
+                    }
                 }
             }
         }
@@ -731,20 +1276,29 @@ pub fn parse_turn_mode(s: &str) -> Option<TurnMode> {
     }
 }
 
-/// `AxisModeInfo.axis_mode`：只观测到 `"EveryUnit"`（其余拼写**未知** ⇒ `None`）。
+/// `AxisModeInfo.axis_mode`：全部 4 个变体由 `tools/wire_enums.py --verify` 逐位确认。
 pub fn parse_axis_mode(s: &str) -> Option<AxisMode> {
     match s {
+        "NoAxis" => Some(AxisMode::NoAxis),
+        "OnlyMain" => Some(AxisMode::OnlyMain),
+        "EveryFive" => Some(AxisMode::EveryFive),
         "EveryUnit" => Some(AxisMode::EveryUnit),
         _ => None,
     }
 }
 
-/// `FunctionModeInfo.function_mode`：只观测到 `"NormalFunction"`。
+/// `FunctionModeInfo.function_mode`：全部 2 个变体由 `tools/wire_enums.py --verify` 逐位确认。
 pub fn parse_function_mode(s: &str) -> Option<FunctionMode> {
     match s {
         "NormalFunction" => Some(FunctionMode::NormalFunction),
+        "DiffEqFunction" => Some(FunctionMode::DiffEqFunction),
         _ => None,
     }
+}
+
+/// `GameStateInfo.game_state`：全部 8 个变体由 `tools/wire_enums.py --verify` 逐位确认。
+pub fn parse_game_state(s: &str) -> Option<GameState> {
+    GameState::from_str(s)
 }
 
 /// `TimeModeInfo.time_mode`：`Timer30s` / `Timer1m` / `Timer2m` / `Timer3m` / `Timer5m` / `TimerInf`
