@@ -94,7 +94,7 @@ def render():
     event_names = names(ctx)
     lines = ['# Original Linux ELF sha256=' + SHA256,
              '# Routing entries only; no claim about complete payload validation or manager side effects.',
-             '# Event names from original serde VARIANTS @0x961608; each table has exactly 70 entries (cmp index,0x45).',
+             '# Event names from original serde VARIANTS @0x961608; each binary jump table has 70 entries (index 0..=69, cmp index,0x45), while this TSV lists all 74 tags (4 out-of-range per handler route to diagnostic-default).',
              'handler\tdirection\ttag\tevent\tindex\tcase_entry\troute\tfirst_block_call_site\tfirst_block_call_target\tgrade']
     counts = []
     for config in HANDLERS:

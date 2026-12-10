@@ -1,6 +1,6 @@
 # Original Linux ELF sha256=9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # Routing entries only; no claim about complete payload validation or manager side effects.
-# Event names from original serde VARIANTS @0x961608; each table has exactly 70 entries (cmp index,0x45).
+# Event names from original serde VARIANTS @0x961608; each binary jump table has 70 entries (index 0..=69, cmp index,0x45), while this TSV lists all 74 tags (4 out-of-range per handler route to diagnostic-default).
 handler	direction	tag	event	index	case_entry	route	first_block_call_site	first_block_call_target	grade
 handle_client_remote_event	client_to_server	0	Tick	-1	0x3e00e1	diagnostic-default	0x3e00f9	slot 0x9ba768 -> 0x74b510	观测
 handle_client_remote_event	client_to_server	1	TickRequest	0	0x3dee62	explicit	0x3dee6d	0x46d040	观测
