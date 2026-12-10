@@ -214,7 +214,7 @@
 
 ## 15. `graphwar_root_node.rs` 规格（屏表 / 命令总线 / 状态分派）
 
-12 个 GDExtension 类中最大的一个；`fixtures/module_funcs.tsv` 记 23 个可归属函数（`docs/149-coverage-matrix.md`），7 个主干已解：构造 `0x3a22f0`（`0xb20`，无 panic 锚）/ `_ready` `0x3a2e10`（`0x26d0`）/ 状态机 `0x3a5760`（`0x4f40`，20 288 B / 339 比较 / 64 直接调用，疑为 `_process`/`notification` 级入口+内联）/ 广告闸门 `0x3af850`（`0x2b0`）/ 对局中判定 `0x3afcf0`（`0x1a0`）/ 命令总线 `0x3b0830`（`0x4690`）/ 按名查屏 `0x3af700`。注：`0x3a5ea8`/`0x3a6038`/`0x3a60dc` 均非函数入口，广告控制链为命令总线/状态机 → `0x3af850` → `call_deferred("create_ad_view"|"destroy_ad_view")`。（观测；命名与 `0x3a5760` 源码形状为推断/未知）
+12 个 GDExtension 类中最大的一个；`fixtures/module_funcs.tsv` 记 23 个可归属函数（`docs/149-coverage-matrix.md`），7 个主干已解：构造 `0x3a22f0`（`0xb20`，无 panic 锚）/ `_ready` `0x3a2e10`（`0x26d0`）/ 状态机 `0x3a5760`（`0x4f40`，20 288 B / 339 比较 / 64 直接调用，疑为 `_process`/`notification` 级入口+内联）/ 独占切屏与广告闸门 `show_screen 0x3af850`（`0x2b0`）/ 对局中判定 `0x3afcf0`（`0x1a0`）/ 命令总线 `process_button_pressed 0x3b0830`（`0x4690`，39+2 条命令全解，已升至 F1）/ 叠加弹窗 **`show_pop_up 0x3af700`**（仅将目标弹窗设可见，不隐藏底层屏）。注：`0x3a5ea8`/`0x3a6038`/`0x3a60dc` 均非函数入口，广告控制链为命令总线/状态机 → `0x3af850` → `call_deferred("create_ad_view"|"destroy_ad_view")`。（观测；`0x3a5760` 完整源码形状仍为部分观测）
 
 ### 15.1 模块函数清单（`fixtures/module_funcs.tsv`，23 条 vaddr）
 
@@ -222,24 +222,24 @@
 
 ### 15.2 屏名表：15 个 `&'static str`，地址全部量到
 
-按 `lea rsi,[rip±X]` + `mov edx,len` 读取（观测）：`MainMenu 0x19fc70/8` · `Campaign 0x19fcc0/8` · `LanLobby 0x19f380/8` · `GameSetup 0x1bda32/9` · `PlayScreen 0x1bd92b/10` · `ReplayLobby 0x1bdaec/11` · `PlayerScreen 0x1bdb2f/12` · `JoinIpPopUp 0x1bdaf7/11` · `AddBotPopUp 0x1bdb02/11` · `ConfirmPlay 0x1bdb0d/11` · `ExitPopUp 0x1bdb18/9` · `JoinLevelPopUp 0x1bdb21/14` · `ConnectingPopUp 0x1bda23/15` · `EndGamePopUp 0x1bda3b/12` · `DisconnectedPopUp 0x1bda73/17`。
+按 `lea rsi,[rip±X]` + `mov edx,len` 读取（观测，已纠正早期将 `ConfirmPlayExitPopUp` 误拆成 `ConfirmPlay` + `ExitPopUp` 且漏计 `ChatPopUp` 的记录）：`MainMenu 0x19fc70/8` · `Campaign 0x19fcc0/8` · `LanLobby 0x19f380/8` · `GameSetup 0x1bda32/9` · `PlayScreen 0x1bd92b/10` · `ReplayLobby 0x1bdaec/11` · `PlayerScreen 0x1bdb2f/12` · `ChatPopUp 0x1c39ee/9` · `JoinIpPopUp 0x1bdaf7/11` · `AddBotPopUp 0x1bdb02/11` · `ConfirmPlayExitPopUp 0x1bdb0d/20`（紧邻 `JoinLevelPopUp 0x1bdb21/14`） · `JoinLevelPopUp 0x1bdb21/14` · `ConnectingPopUp 0x1bda23/15` · `EndGamePopUp 0x1bda3b/12` · `DisconnectedPopUp 0x1bda73/17`。
 
 ### 15.3 `[self+0xNN]` 字段表（写入点全列）
 
-- `+0x1704` u8 = 当前屏枚举（观测值 0–4），仅在 `0x3b0830` 写入（`0x3b0931`(0)/`0x3b0996`(1)/`0x3b3168`(2)/`0x3b08ac`(3)/`0x3b237f`(4)），`0x3a5760` 在 `0x3a6fdc` 按 `{1,2,4}` 分支。构造初值 `0x3a2b30 mov dword [r15+0x1702], 0x8010000`（`+0x1702=0, +0x1703=0, +0x1704=1, +0x1705=8`），推断 `1 = MainMenu`。
-- **未知**：`+0x1705` 枚举定义未解（与 `6`、`8` 比较，而 `GameState` 仅有 0..7 八态，见 `docs/14-turn.md`；缺 `0x3a8a09` 的 `r15b` 来源）。其余：`+0x15c8` 主开关、`+0x15cc` 倒计数、`+0x1638`/`+0x1650` 屏表、`+0x1668`/`+0x16c8` 控制器、`+0x18` holder。
+- `+0x1704` u8 = `AppMode`（观测值 `0..=4`，构造初值 `1 = Campaign`），在 `0x3b0830` 写入（`0x3b0931`(0)/`0x3b0996`(1)/`0x3b3168`(2)/`0x3b08ac`(3)/`0x3b237f`(4)），`0x3a5760` 在 `0x3a6fdc` 按 `{1,2,4}` 分支。构造初值 `0x3a2b30 mov dword [r15+0x1702], 0x8010000`（`+0x1702=0, +0x1703=0, +0x1704=1, +0x1705=8`）。
+- **`+0x1705` 已闭环（`逐位`/`观测`，C-09 已关闭）**：为 `Option<GraphwarGameState>`（`0..=7` 对应 8 态，niche 值 `8 = None`），状态机对 `6` 与 `8` 的比较分别对应状态 `6`（`GameFinished`）与 `None`。其余：`+0x15c8` 主开关、`+0x15cc` 倒计数、`+0x1638`/`+0x1650` 屏表、`+0x1668`/`+0x16c8` 控制器、`+0x16a0` `Rc<RefCell<GraphwarTextureLoader>>`、`+0x18` holder。
 
 ### 15.4 `0x3a2e10` `_ready()`（观测）
 
 `get_node` 取 `"ScreensControl"`（`0x1bd935`）、`"IAP_holder"`（`0x1bd943`）、`"Ad_holder"`（`0x1bd94d`），并 `upcast_ref` 至 `GraphwarButton`/`GraphwarFunctionInput`/`GraphwarAdSwitch`；连接权限、内购及事件信号并写入 `+0x1638`/`+0x1668`/`+0x16c8`（`0x9bb030` 槽名未定，信号连接为强推断）。
 
-### 15.5 `0x3af850` 广告可见性闸门（观测）
+### 15.5 `0x3af850` 广告可见性闸门与 `0x3af700` `show_pop_up`（观测）
 
-无 `Ad_holder`（`[rdi+0x18]`）直接返回；长度比对后调 `call *0x9baa10`（memcmp），含 `background` 与 `PlayScreen` 两个特例（与 `docs/19-android.md` 一致）；经 `upcast_ref` 调 `0x9ba978`（`CanvasItem::set_visible`，§86）。`create_ad_view`/`destroy_ad_view` 仅在此函数引用；调用者位于 `0x3a5760`（×2）与 `0x3b0830`（×3）。
+无 `Ad_holder`（`[rdi+0x18]`）直接返回；长度比对后调 `call *0x9baa10`（memcmp），含 `background` 与 `PlayScreen` 两个特例（与 `docs/19-android.md` 一致）；经 `upcast_ref` 调 `0x9ba978`（`CanvasItem::set_visible`，§86）。`PlayScreen` 广告极性已逐指令核实：`0x3afa83 jne` 进入 `PlayScreen` 且原先 `!visible` 时调用 `destroy_ad_view`（已可见则不重复调用）；`0x3af9cf je` 离开 `PlayScreen` 且原先 `visible` 时调用 `create_ad_view`。`create_ad_view`/`destroy_ad_view` 仅在此函数引用；调用者位于 `0x3a5760`（×2）与 `0x3b0830`（×3）。`0x3af700` 为 `show_pop_up`（仅将指定弹窗置 `visible=true`，保留底层屏可见）。
 
-### 15.6 `0x3b0830` 命令总线（观测：12 条键逐条量到）
+### 15.6 `0x3b0830` 命令总线（逐位 / 观测：39+2 条命令全解）
 
-唯一入口 `0x3a6d7d`（`0x3a5760` 循环内）。已量到 12 键（按长度+8 字节立即数）：`player_settings`/15、`start_level`/11、`multiplayer`/11、`create_game`/11、`toggle_mute`/11、`exit_campaign`/13、`ask_exit_play`/13、`cancel_add_bot`/14、`exit_lan_lobby`/14、`cancel_join_ip`/14、`add_bot`/7、`join_ip`/7（另有 8/0x14/0xf/6/3 长度分支未穷举，推断总数 >12）。副作用：写 `+0x1704`/`+0x1702`/`+0x1703`，32 处查屏表，调 `0x3af850`×3 与 `0x3afcf0`，更新 `PlayerScreen` 图标，并处理 6 个 16 字节事件名池。
+唯一入口 `0x3a6d7d`（`0x3a5760` 循环内）。已穷举全部 39 条精确命令与 2 条前缀/子串命令（`level_*`、`add_bot_*`），并在 `src/graphwar_root_node.rs` 复原为 `GraphwarRootNode::process_button_pressed`（`ButtonCommand` / `classify_button_command` / `CommandBusHost`，`0x3b0830` 已由 F3 升至 F1，见 `tests/root_foundation_truth.rs`）。副作用涵盖 `+0x1704`/`+0x1702`/`+0x1703`、32 处屏表查找、`show_screen 0x3af850` 与 `show_pop_up 0x3af700`、`0x3afcf0`、`PlayerScreen` 图标更新与事件名池分派；旧 12 变体 `Command` 暂保留以兼容 `src/_scaffold/root_node_class.rs`。
 
 ### 15.7 `0x3a5760`：状态机骨架 + 三条外部接线（部分观测）
 
@@ -247,11 +247,11 @@
 
 ### 15.9 本节没解出来的
 
-`+0x1705` 枚举定义、`0x9baa10` 引擎成员名、`Vec` 屏名数为 12 还是 15（`docs/19-android.md` 统计带 `AdContainer` 为 12）、`0x3a5760` 源码边界、`+0x15d8` 语义（未知）。
+`0x9baa10` 引擎成员名、`Vec` 屏名数为 12 还是 15（`docs/19-android.md` 统计带 `AdContainer` 为 12）、`0x3a5760` 完整源码边界、`+0x15d8` 语义（未知）。
 
 ### 15.10 实现侧（落码清单）
 
-`src/graphwar_root_node.rs` 已落入 `FN_CONSTRUCT`、`FN_READY`、`FN_SHOW_SCREEN`、`FN_COMMAND_BUS`、`FN_SCREEN_GET`、`FN_BUSY_CHECK`、`FN_STATE_MACHINE`（仅 `PlayScreen` 路径）。
+`src/graphwar_root_node.rs` 已落入 `FN_CONSTRUCT`、`FN_READY`、`FN_SHOW_SCREEN`、`show_pop_up`（`0x3af700`）、`GraphwarRootNode::process_button_pressed`（`0x3b0830` 39+2 命令总线，F1）、`AppMode`/`Option<GraphwarGameState>`（C-09）、`FN_BUSY_CHECK`、`FN_STATE_MACHINE`，以及节点类 `node_class::GraphwarRootNode` 的动态 `ScreensControl` 表与 `Rc<RefCell<GodotTextureLoader>>`（118/118 纹理）。
 
 #### 15.10.1 落码清单（与原版分母对照）
 
@@ -654,7 +654,7 @@
 ## 35. 三个「基类不是 `Control`」的类成了真节点（`Node` / `VBoxContainer` / `GraphwarAdSwitch`）
 
 - **结论**：12 个类的基类（arm64 2.0.60 `.symtab` 定名）：`GraphwarLanVBox` = **`VBoxContainer`**（`init 0x450a90`、`process 0x450c20`）；`GraphwarRootNode` = **`Node`**（`init 0x399dd0`、`ready 0x39a6f0`、`process 0x39c8a0`）；**其余 10 个（含 `GraphwarAdSwitch`）= `Control` 一族**。
-- **结论**：`GraphwarAdSwitch` 是 Godot 类，且原版基类已由 arm64 `.symtab` 证实为 **`Control`**（`0x38c07c <Control as GodotClass>::class_id`，见 `docs/19-android.md` 与 `docs/CONFLICTS.md` C-18）；但当前客户端代码仍暂按 `Node` 落码（待统一）。
+- **结论**：`GraphwarAdSwitch` 是 Godot 类，原版基类已由 arm64 `.symtab` 证实为 **`Control`**（`0x38c07c <Control as GodotClass>::class_id`，见 `docs/19-android.md`）；`src/graphwar_ad_switch.rs` 与 `client/tools/base_classes_check.gd` 均已同步改为 `Control`/`IControl` 并通过无头验证（`BASE_CLASSES 128 passed, 0 failed`，`docs/CONFLICTS.md` C-18 已关闭）。
 - **证据**：`client/tools/base_classes_check.gd`；arm64 `.symtab` 中 `GraphwarAdSwitch` 的 6 条注册符号与 `<Control as GodotClass>::class_id` 证据。
 - **档位**：观测（12 类基类）。
 
@@ -666,7 +666,7 @@
 ### 35.4 `GraphwarAdSwitch` 到底是不是 Godot 类
 
 - **结论一（观测）**：是 —— arm64 `.symtab` 含 6 条注册符号：`class_id::CLASS_ID`（`.data 0x8b40c0`）、`__register_methods`（`0x43fb5c`）、`__register_constants`（`0x43fcec`）、`__virtual_call`（`0x4410f4`）、`__default_virtual_call`（`0x438194`）、`__registration_storage::STORAGE`（`.data 0x8b41e8`）。
-- **结论二（观测）**：原版基类已确认为 **`Control`**（arm64 `0x38c07c`，见 `docs/19-android.md`）。我方当前代码仍按 `Node` 占位，差异登记在 `docs/CONFLICTS.md` C-18。
+- **结论二（观测）**：原版基类已确认为 **`Control`**（arm64 `0x38c07c`，见 `docs/19-android.md`）。`src/graphwar_ad_switch.rs` 与 `client/tools/base_classes_check.gd` 均已统一改为 `Control`（`docs/CONFLICTS.md` C-18 已关闭）。
 
 ### 35.5 `GraphwarRootNode` 只做骨架也能转发
 
@@ -685,7 +685,7 @@
 - **档位**：观测（机制 1/2、形状）/ 部分观测（机制 3：只有一半能）。
 
 - **结论（2026-11-29 更正，撤回一条旧说）**：`GraphwarFunctionInput::ready` 的三条连接里，**`size_changed` 的发射者是根 Window、不是输入框自身** —— Windows 原版 `ILineEdit::ready`（VA `0x180041bc0`，RVA `0x41bc0`）中 `0x180041c3f → 0x180041c6f → 0x180041cc0` 是 `Node::get_tree` → `SceneTree::get_root` 取**返回的根对象**再 `Object::connect`；另两条（`0x180041d40` = self 的 `text_changed`、`0x180041dc2` = self 的 `text_submitted`）才走 `WithBaseField::base_mut` 取自身。信号名字节 VA `0x1814ca370`（12 B）、处理函数名 VA `0x1814c96e0`（15 B）。⇒ 旧记录里「原版这条 `connect` 在 4.x 上必然失败」与「这是 Godot 3→4 迁移的残留」**两句都撤回**：`LineEdit` 上没有 `size_changed` 是真的，但原版根本没从 `LineEdit` 上连它。**档位**：观测（Windows 原版指令 + COFF 符号；标本 sha256 `ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8`）。
-- **我方差异（已登记，本轮未改实现）**：`src/graphwar_function_input.rs` 的 `SIGNAL_WIRING` 三条仍都挂在输入框自身（模块头也这么写）⇒ 与上一条证据不符；按 `AGENTS.md` §0.5，改行为要另有指令级依据 + 第二人复核，属 src 域。
+- **实现已同步（`src/graphwar_function_input.rs`）**：`GraphwarFunctionInput::ready` 已按 Windows 原版指令将 `size_changed` 连接至 `get_tree().get_root()`（根 Window）并在连接后调用 `update_sizes()`，仅将 `text_changed` / `text_submitted` 连接在自身 `base_mut()` 上，已通过 `client/tools/signal_classes_check.gd`（`SIGNAL_CLASSES 156 passed, 0 failed`）验证。
 
 ## 37. 四个「只多一个 `_draw`」的类成了真 Godot 节点
 

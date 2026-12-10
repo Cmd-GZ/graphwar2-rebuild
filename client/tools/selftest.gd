@@ -284,7 +284,7 @@ const GROUP_EXPECT := {
 	"play_online_real_server": 40,
 	"play_online_lifeinfo_fake_server": 11,
 	"lobby_fixes": 24,
-	"controller_migration": 25,
+	"controller_migration": 26,
 }
 
 var _group := ""
@@ -4951,11 +4951,11 @@ func _test_controller_migration() -> void:
 	_expect(all_screens.size() == 15 and GwRootNode.screen_addr("PlayScreen") == 0x1bd92b,
 		"屏表：15 个名字 + PlayScreen 的 .rodata 地址 0x1bd92b（实际 0x%x）"
 			% GwRootNode.screen_addr("PlayScreen"))
-	# 原版屏表 vs 我方屏表的两处**已知不一致**（`docs/06-verification.md` (6-118.6)）：钉住它们，
-	# 免得哪天改好了却没人知道台账要更新。
-	_expect(all_screens.has("ConfirmPlay") and all_screens.has("ExitPopUp")
-		and not all_screens.has("ChatPopUp"),
-		"屏表：原版 15 槽是 ConfirmPlay + ExitPopUp 两项、且没有 ChatPopUp（我方屏表不同 ⇒ 台账 §118.6）")
+	# 原版 15 屏表已由 Linux `.rodata` 二次核实：`ConfirmPlayExitPopUp`（0x1bdb0d/20 B）+ `ChatPopUp`（0x1c39ee/9 B），
+	# 纠正早期误拆成的 `ConfirmPlay` + `ExitPopUp`。
+	_expect(all_screens.has("ConfirmPlayExitPopUp") and all_screens.has("ChatPopUp")
+		and not all_screens.has("ConfirmPlay") and not all_screens.has("ExitPopUp"),
+		"屏表：原版 15 槽含 ConfirmPlayExitPopUp + ChatPopUp（实际 %s）" % str(all_screens))
 	# 切屏决策：命中 ⇒ 显示、其余 ⇒ 隐藏（4 个条目，两条臂都验）。
 	var plan := GwRootNode.show_plan("LanLobby", false, false)
 	var shown := 0
@@ -4968,16 +4968,21 @@ func _test_controller_migration() -> void:
 			hidden += 1
 	_expect(shown == 1 and hidden == plan.size() - 1,
 		"切屏：1 显示 / %d 隐藏（实际 %d / %d）" % [plan.size() - 1, shown, hidden])
-	# `PlayScreen` 的广告臂：`ads_slot = true` 且该屏可见 ⇒ 进/出各要一条 call_deferred
-	# （原版 `create_ad_view` `0x3af9fe` / `destroy_ad_view` `0x3afab5`）。
-	var ads_plan := GwRootNode.show_plan_for(PackedStringArray(["PlayScreen"]), "PlayScreen", true, true)
+	# `PlayScreen` 的广告臂（原版 `0x3af850`：`0x3afa83 jne` / `0x3af9cf je`）：
+	# 进 PlayScreen 时原先不可见（visible=false）⇒ destroy_ad_view；已可见则不重复调用；
+	# 出 PlayScreen 时原先可见（visible=true）⇒ create_ad_view。
+	var ads_plan := GwRootNode.show_plan_for(PackedStringArray(["PlayScreen"]), "PlayScreen", true, false)
 	var ads_deferred := String(ads_plan[0]["deferred"]) if ads_plan.size() > 0 else ""
 	_expect(ads_deferred == "destroy_ad_view",
-		"切屏：进 PlayScreen（ads_slot=1 且可见）⇒ destroy_ad_view（实际 '%s'）" % ads_deferred)
+		"切屏：进 PlayScreen（ads_slot=1 且原不可见）⇒ destroy_ad_view（实际 '%s'）" % ads_deferred)
+	var ads_plan_noop := GwRootNode.show_plan_for(PackedStringArray(["PlayScreen"]), "PlayScreen", true, true)
+	var ads_deferred_noop := String(ads_plan_noop[0]["deferred"]) if ads_plan_noop.size() > 0 else ""
+	_expect(ads_deferred_noop == "",
+		"切屏：已在 PlayScreen（原已可见）不重复拆广告（实际 '%s'）" % ads_deferred_noop)
 	var ads_plan2 := GwRootNode.show_plan_for(PackedStringArray(["PlayScreen"]), "MainMenu", true, true)
 	var ads_deferred2 := String(ads_plan2[0]["deferred"]) if ads_plan2.size() > 0 else ""
 	_expect(ads_deferred2 == "create_ad_view",
-		"切屏：出 PlayScreen ⇒ create_ad_view（实际 '%s'）" % ads_deferred2)
+		"切屏：出 PlayScreen（原可见）⇒ create_ad_view（实际 '%s'）" % ads_deferred2)
 	# `background` 这一条**连 set_visible 都不调**（visible = -1 表示不碰）。
 	var bg_plan := GwRootNode.show_plan_for(PackedStringArray(["background"]), "MainMenu", false, false)
 	_expect(int(bg_plan[0]["visible"]) == -1,

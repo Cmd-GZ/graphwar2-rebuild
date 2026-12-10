@@ -20,14 +20,14 @@ python3 tools/function_coverage.py --stats
 
 | 口径 | 当前读数 | 说明 |
 |---|---|---|
-| **A**（全量 `Location` 分母 527） | `344 / 527 = 65.3%` | 保守口径，分母包含标准库单态化与宏生成胶水（`na`） |
-| **B**（剔除 `na`，分母 426） | `344 / 426 = 80.8%` | 主要参考口径，分子分母同步剔除 `na:*` |
-| **B′**（仅剔强 `na`，分母 433） | `344 / 433 = 79.4%` | 区间下界，将 7 条 `na:other` 保留在分母中 |
-| **D_A**（分母 527 + 132 = 659） | `344 / 659 = 52.2%` | 计入通过符号表发现的分母外 132 个源码函数（194 条机器码，玩家档案 `new`/`load` 已补齐，`real-missing` 为 `0/132`；其余裸名命中不等于完整复原） |
-| **D_B / D_B′** | `344 / 558 = 61.6%` / `344 / 565 = 60.9%` | 含分母外函数的去 `na` 口径 |
-| **`M1_strict` / `M1_1to1`** | `290 / 527 = 55.0%` / `282 / 527 = 53.5%` | 真名与 impl 类型均吻合 / 1:1 映射上限（26 个我方函数被多个原版函数共用） |
+| **A**（全量 `Location` 分母 527） | `349 / 527 = 66.2%` | 保守口径，分母包含标准库单态化与宏生成胶水（`na`） |
+| **B**（剔除 `na`，分母 426） | `349 / 426 = 81.9%` | 主要参考口径，分子分母同步剔除 `na:*` |
+| **B′**（仅剔强 `na`，分母 433） | `349 / 433 = 80.6%` | 区间下界，将 7 条 `na:other` 保留在分母中 |
+| **D_A**（分母 527 + 132 = 659） | `349 / 659 = 53.0%` | 计入通过符号表发现的分母外 132 个源码函数（194 条机器码，玩家档案 `new`/`load` 已补齐，`real-missing` 为 `0/132`；其余裸名命中不等于完整复原） |
+| **D_B / D_B′** | `349 / 558 = 62.5%` / `349 / 565 = 61.8%` | 含分母外函数的去 `na` 口径 |
+| **`M1_strict` / `M1_1to1`** | `296 / 527 = 56.2%` / `287 / 527 = 54.5%` | 真名与 impl 类型均吻合 / 1:1 映射上限（26 个我方函数被多个原版函数共用） |
 
-- **缺口分档（分母 527）**：`F1 = 344`（有实现且有物证）、`F2 = 75`（含未锚定与已确证仅承接片段的模型）、`F3 = 108`（仅骨架或无独立函数体，含确证缺边界 13 条、无法判定 36 条、`na` 59 条）、`F4 = 0`；总 `na = 101`（gdext 胶水 74、std 单态化 18、Ghidra 拆分 2、other 7）。
+- **缺口分档（分母 527）**：`F1 = 349`（有实现且有物证）、`F2 = 71`（含未锚定与已确证仅承接片段的模型）、`F3 = 107`（仅骨架或无独立函数体，含确证缺边界 12 条、无法判定 36 条、`na` 59 条）、`F4 = 0`；总 `na = 101`（gdext 胶水 74、std 单态化 18、Ghidra 拆分 2、other 7）。
 - **假抬清账**：当前 `fixtures/impl_mismatch_fake.tsv` 为 0 条（仅指 F1 地址审计的误计）。原 9 条中，换队闭包 `0x4c5b50` 已独立落码并由 18 条原版机器码语料验收〔观测；对象布局为字段投影〕；另外 4 条 `no-impl` 与 4 条 `generic-only` 撤销 F1，改记 F3。另有 7 条合并/片段模型降为 F2。清账使统计更保守，不能解读为这些缺失函数已经复原。复跑：`python3 tools/function_coverage.py --stats`、`python3 tools/impl_audit.py --check`。
 
 ### 2.2 模块级进度
@@ -104,6 +104,6 @@ python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline
 
 ## 6. 交付侧剩余工作
 
-- **当前主线：客户端控制器源码复原与替换**。玩家外观档案 10 方法（含 `new`/`load`/`set_name`/`set_muted`）、战役控制器 5 方法（`GraphwarCampaignControl`，C-16/C-17 已闭环）及服务端下行分发 `handle_server_remote_event`（`0x3e2830` 74/74 判别值）已完成原版机器码对拍；下一步推进实际 Godot 宿主、共享对象图接线与对应 `client/src/screens/*.gd` 切换（仍未闭环链路见 [CONFLICTS.md](CONFLICTS.md) C-19）。按原版函数边界补证、实现、外部验收后，才删除对应 `client/src/screens/*.gd` 业务段。未能复原的部分暂留，原版视图与小控件脚本保留；具体准入条件和暂缓项见 [HANDOVER.md](HANDOVER.md)。
+- **当前主线：客户端控制器源码复原与替换**。Wave 1 已完成玩家外观档案 10 方法、战役控制器 5 方法（C-16/C-17 已闭环）及服务端下行分发 `handle_server_remote_event`（`0x3e2830` 74/74 判别值）；Wave 2A 已落地基础控制面（`GraphwarAdSwitch` C-18 改 `Control`、`GraphwarNodes`、`GraphwarButton` 原生回调表、`GodotTextureLoader` 118/118、`GraphwarRootNode` 39+2 命令总线与 C-09 闭环）及对局/音频核心（`GraphwarPlayScreenControl` `add_tie_icon`/`update_end_game_pop_up`/`process` 4 段、`GraphwarAudioControl` `process` 3 段与 `humm` PCM 合成器，均带 `godot_host` 接缝）。下一步（Wave 2B）补齐下游管理器接线并把已验收的 Rust 宿主挂入真实 Godot 场景树，验证通过后才删除对应 `client/src/screens/*.gd` 业务段（仍未闭环链路见 [CONFLICTS.md](CONFLICTS.md) C-19）。未能复原的部分暂留，原版视图与小控件脚本保留；具体准入条件和暂缓项见 [HANDOVER.md](HANDOVER.md)。
 - **管理器槽位接线**：22 个 `GraphwarGameClient` 管理器槽位已完成 `20 wired / 2 layout / 0 assembled / 0 stub`（`#7 GraphwarGameStateManager` 已补全 7 个处理器入方向记录与 11 条交互断言并升至 `wired`，剩余窄缺口见 [161-manager-gaps.md](161-manager-gaps.md)）。
 - **无内置媒体资产**：构建可玩客户端仍需使用者本地提供正版 `Graphwar.pck` 提取资源。
