@@ -273,9 +273,13 @@
 
 - 复算三步：① 取 `addend == 0x1a4a55` 的 `R_X86_64_RELATIVE` 槽（70 个，全库只有这一份字面量）② 每槽 `+8` = 长度（必须 29）、`+16` = `(line,col)` ③ 按 `(line,col)` 归函数 → 与 fixture 逐条相同。
 
-### 16.2 37 个函数的分工（观测，逐个量过）
+### 16.2 37 个函数的分工（逐位 / 观测，核心链路已复原）
 
-- 6 个是 gdext 虚方法/属性胶水（槽 `0x9bb670`/`0x9bb678`/`0x9ba278`/`0x9ba280`/`0x9ba288`/`0x9ba290`，语义**未知**）；核心 6 个：`0x4c1e40`（`PlayerNameLabel`）、`0x4c2140`（`RankIcon` + `set_texture`）、`0x4c2b90`（**模式面板同步**）、`0x4c2ef0`（**士兵图标槽**，5568 B，8 个 Location）、`0x4c27f0`/`0x4c44b0`（事件/属性回调，哪个事件**未知**）。
+- 6 个是 gdext 虚方法/属性胶水（槽 `0x9bb670`/`0x9bb678`/`0x9ba278`/`0x9ba280`/`0x9ba288`/`0x9ba290`）；核心方法已跨 Linux/Win/arm64 逐一闭环并落入 `src/graphwar_setup_control.rs`（`SetupControlCore`、`SetupControlHost`、`godot_host`，见 `tests/setup_control_truth.rs`）：
+  - `0x4c1e40`（`update_name`：`PlayerNameLabel`）、`0x4c2140`（`update_rank`：`RankIcon` 三互斥分支，缺省 `"res://hats//no_hat.svg"`）、`0x4c2b90`（**`is_leader_local`**，非早期误记的“模式面板同步”——对 `GraphwarPlayerManager` 取最小 `connection_id` 首个玩家并核对 `local_player_ids`）、`0x4c2ef0`（`update_soldiers`：Team1 右到左 `n-4, +1`、Team2 左到右 `n, -1`）、`0x4c1ae0`（`clear_state`：清 `ChatBox`/重置聊天图标/隐藏 `ChatPopUp`，保留 `chat_messages`）。
+  - **4 条玩家条目按钮原生 `+0x40` 闭包（`connect_entry_buttons 0x4c4c20`）**：直接压入 `GraphwarButton.callbacks`（`+0x40`，不走 Godot 信号）——`ChangeTeamButton`（tag 11，`0x4c5b50`，18 场景对拍 `tools/entry_change_team_oracle.py --check`）、`RemovePlayerButton`（tag 12，`0x4c5d60`）、`AddSoldierButton`（tag 16，`0x4c5c00`）、`RemoveSoldierButton`（tag 17，`0x4c5cb0`），结束时重置 `prev_is_leader_local = None`。
+  - **3 个 Godot 信号回调 + 7 个设置按钮原生 `+0x40` 闭包 + 2 个事件订阅（`ready 0x4cf670`）**：`RoomNameLineEdit.text_changed -> on_text_change 0x4c27f0`、`self.visibility_changed -> on_visibility_change -> call_deferred("force_title_update") 0x4c4850`、`ChatLineEdit.text_submitted -> on_chat_submitted 0x4c44b0`；4 模式按钮（tag 18..21）+ `LockButton` + `ChatButtonSetup`/`ChatButtonPlay`（3 态 `ChatIconState`：`0=no_chat.svg`, `1=view_chat.svg`, `2=no_chat_new_chat.svg`）；订阅 `game_state_info_event`（`Setup=1` 置 `ip_dirty`）与 `chat_message_event`（状态 0 时双按钮切未读 `2`）。
+  - **9 段主循环 `process`（`0x4d3180`，已由 F2 升至 F1）**：Team1/Team2 条目增删、房主差分按钮门控、4 模式+锁按钮差分刷新、房名可编辑态与非房主同步、`ChatBox` 逆序 RichText 渲染、`ChatPopUp` 外部关闭复位、以及 **`GameIpLabel` + `user://local_ip.config` 崩溃金丝雀**（当 `game_server` 存在时读 `user://local_ip.config`：若为 `"0"` 跳过 `local_ip()`，否则写 `"0"` → 调 `local_ip()` 保端口 → 写 `"1"`）。
 
 #### 16.2.1 `0x4cf670` 的 11 个 `get_node` 实参（观测）
 
@@ -1102,10 +1106,10 @@
 
 ## 65. 原版回放播放时钟的指令级形状：`ReplayDriver` 该照什么写
 
-- **结论**：**`0x4c6f40`（`graphwar_replay_control::process`，8784 B）里没有时钟** —— 188 个 call 无一指向时基/播放器（91/94 个间接调用能解 GOT 目标）；旧文档"时钟在这个函数里"**证伪**。
-- **结论**：原版时基 = **墙钟**（`Instant::now()`）驱动的定步，`delta` **从不被读**；一 tick = **`16_666_666 ns`**（与我方 `TICK_PERIOD_NS` 一致）。
-- **证据**：`0x4c6f40` 的 call 全表 + GOT 解析；`0x4b5df0` 那边 `get_fractional_tick 0x519530` 喂点。
-- **档位**：观测（无时钟、定步形状）/ 推断（回放界面控件）。
+- **结论**：**`0x4c6f40`（`GraphwarReplayScreenControl::process`，8784 B）里没有播放时钟，也没有后台线程** —— 它是**主线程每帧加载 1 条回放条目**的列表构建器（`update 0x4c6ce0` 清理旧行、调用 `load_games()` 并逆序压入 `pending_replays: VecDeque<String>`；`process` 每帧 `pop_front` 1 份，调用 `load_game()` 扫描 6 类事件生成 `ReplayEntryInfo`〔默认 `0x01030000`：`EveryUnit`/`NormalFunction`/`SequentialTurns`/`Timer1m`/`turn_limit=None`，UTC `"%Y-%m-%d %H:%M:%S"`，失败回退 `""`〕，经空名与去重守卫后实例化 `res://replay_entry.tscn` 并挂 `PlayReplayButton` 回调，有 `TurnLimitInfo(Some(n))` 时清图标并覆写文本）。已于 `src/graphwar_replay_control.rs` 复原并由 `tests/lobby_replay_control_truth.rs` 验收；旧文档“时钟/后台线程在这个函数里”**证伪**。
+- **结论**：原版播放时基 = `GraphwarTickHandler` 墙钟（`Instant::now()`）驱动的定步，`delta` **从不被读**；一 tick = **`16_666_666 ns`**（与我方 `TICK_PERIOD_NS` 一致）。
+- **证据**：Linux `0x4c6f40`/`0x4c6ce0`/`0x4c69a0`、Win `0x180175db0`/`0x180175f30`/`0x180176190`、arm64 `0x4cadfc`/`0x4caeec`/`0x4cb138` 三平台核对；`0x4b5df0` 侧 `get_fractional_tick 0x519530` 喂点。
+- **档位**：逐位 / 观测（主线程每帧 1 条列表加载器、无时钟、定步形状）。
 - **不要照抄的三件**：① 读引擎 `dt`（我方偏离并保留理由：headless 没有墙钟）② 把驱动塞进视图层（长期方向是并回 `graphwar_replay_control`）③ 用 `_replay_tick` 递 `dt`。
 
 ## 66. 视图层的现状：27 份是原版字节、25 份仍是我们写的

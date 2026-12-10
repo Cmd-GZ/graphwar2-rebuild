@@ -49,7 +49,7 @@
 
 ### 2.3 `user://local_ip.config`
 
-- 路径常量 `.rodata 0x1c2dce`（长度 22），由 `0x4d3180` 读写，默认值字面量 `"1"`（`0x1c2de4`）〔观测〕。具体语义（网卡索引或启用开关）尚属〔未知〕。
+- 路径常量 `.rodata 0x1c2dce`（长度 22），由 `GraphwarSetupControl::process`（`0x4d3180`）作为 **`local_ip()` 崩溃金丝雀**读写：建房开启服务端时先读文件，若内容为 `"0"`（上次探测未正常返回）则跳过 `local_ip()`；否则先写入 `"0"`，调用 `local_ip()`（保留端口更新 `GameIpLabel`），正常返回后再写回 `"1"`（`0x1c2de4`）〔逐位 / 观测〕。
 
 ---
 
@@ -238,7 +238,7 @@
 
 1. **`turn_limit_info` 首个恒为 1 的 `u32` 字段**语义〔未知〕（注：`level_info()` 结构体 `+0x30..+0x38` 已逐位确认为 `Option<u32>` 弹窗回合上限，见 §4.1）。
 2. **闭包 B（20 个布局谓词）**的具体几何判定条件与重试语义〔未知〕。
-3. **`user://local_ip.config`** 中 `"1"` 的用途〔未知〕。
+3. **`user://local_ip.config`** 已解出为 `GraphwarSetupControl::process`（`0x4d3180`）的 `local_ip()` 崩溃金丝雀（见 §2.3）〔逐位 / 观测〕。
 4. **`rank` 字段的值域**（是否严格限定在 0..=21 对应 `rank_0..21.svg`）〔未知〕。
 5. **`graphwar_soldier_manager::add_soldier`** 的 x86 地址（可能被内联）及 `get_soldiers_from_owner`（`0x455660`，92 B）的返回形态〔未知〕。
 6. **`start_level` / `cancel_level` / `exit_campaign`** 等战役按钮命令已定位至 `GraphwarRootNode::process_button_pressed`（Linux `0x3b0d46..0x3b35bb` / Win `0x1801d2195..0x1801d4c69`），其真实 Godot 场景宿主接线留待 Wave 2 完成〔观测〕。
