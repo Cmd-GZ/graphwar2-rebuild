@@ -406,7 +406,7 @@
 
 ### 22.6 `on_text_change`（`0x4efd70`，672 B）
 
-- 文本变更 → 写档案 `+0x00`（名字）并 `+0xa8` 加一；`process` 靠这个计数判断"要不要重建三层贴图"。
+- 文本变更 → 写档案 `+0x00`（名字）、调用 `save 0x417560`（内联 `set_name`，Win `0x180175550`），随后 `+0xa8` wrapping 加一（不受 `+0xac` 开关影响，且**不调用 `queue_redraw()`**）；`process` 靠这个计数判断"要不要重建三层贴图"。穷举直接与 GOT 调用确认其为全局唯一写盘保存 `name` 的路径（见 §26.4）。
 
 ### 22.9 它读谁：根节点两个"持有单元"，与颜色表**无关**
 
@@ -500,14 +500,13 @@
 
 - `load_items` 调三个 loader（已内联）；`update_buttons_background` 调 `set_self_modulate` 一族；`lock`/`unlock`/`pending` 只调 `call *0x9ba978`。
 
-### 26.4 外观页迁移前置：原版档案状态与写出协议
+### 26.4 外观页迁移前置：原版档案状态与读写协议
 
-- **〔观测〕布局**：Linux 构造器 `0x416350` 形成 `0xb0` 字节对象，七个 String 为名字 `+0x00`、保存用皮肤/脸/帽 `+0x18/+0x30/+0x48`、当前显示皮肤/脸/帽 `+0x60/+0x78/+0x90`；计数 `u32 +0xa8`，开关 `bool +0xac`，静音 `bool +0xad`。两组外观初值均为 `yellow / regular_eyes / soldier_helmet`，计数 0，开关 true，静音 false；原版随后调用 `load 0x4166b0`。字段名 `saved_*` / `selection_unlocked` 是按行为起的〔推断〕名称，不是恢复出的原名；`+0x18..+0x5f` 不是旧 Rust 模型的解锁集合。
-- **〔逐位：夹具覆盖的状态〕**：`set_hat 0x417c70` / `set_face 0x417d50` / `set_skin 0x417e20` 在开关为真时，先替换对应保存用字段并调用 `save 0x417560`，再替换当前显示字段、计数 wrapping 加一。打开失败也继续更新当前值与计数。开关为假只改当前值与计数。档案 `lock 0x4173f0` 将开关置 false、保存用三项重置默认，当前三项不变；`unlock 0x417ba0` 将开关置 true、当前三项复制到保存用三项。两者都递增计数、不写文件，也不是按项解锁或幂等操作；这里的档案方法与 §26.3 的控制器可见性方法不同。
-- **〔逐位：FileAccess 接缝处文本字节〕**：`save` 以 WRITE=2 打开 `user://player.config`，失败即返回；成功写出 `name: {名字}\nskin: {保存用皮肤}\nface: {保存用脸}\nhat: {保存用帽}\nmuted: {true或false}\n` 再 close。字段顺序、小写布尔、最后换行及不转义名字内换行均由原版机器码产出，不能沿用旧 `=` 格式。
-- **证据及复跑**：固定 Linux `.so` SHA256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`；运行 `.reference/venv/bin/python tools/player_config_oracle.py --check` 重新执行原版六个函数并校验 `fixtures/player_config_truth.jsonl`，再用 `cargo test --offline --test player_config_truth` 验收 Rust 状态、写出字节及观测字段偏移。夹具覆盖两种开关、空串/Unicode/长串、打开失败、计数溢出、静音和连续操作。分配器及 FileAccess/RTTI/refcount 接缝被替换，不包含异常展开或真实 Godot 文件系统等价性；保存入口快照另留在夹具的 `at_save` 字段，Rust 测试只比其调用次数，不声称动态验证了入口处全部内存时序。
-- **本批回归（非复原进度）**：本机已通过 `cargo test --offline`、`cargo test --offline --features gdext-bindings`、更新扩展后的 `client/tools/*_check.gd` 各脚本及 `HOME=$PWD/.agent-work/fakehome GW2_NET_SERVER=$PWD/.reference/cargo-home/target/debug/examples/serve_match bash client/run.sh selftest`；四份派生台账与文档检查通过。回收脚本检查会刻意暴露移动端插件缺失，客户端自检另有未生成靶子的跳过项及既有退出清理告警；零断言失败不等于真实插件/整屏链路已复原。
-- **〔未知 / 待复原〕**：`new/load` 的读盘与 OS 名字回退、真实引擎对象所有权、共享档案在 Godot 树中的接线。无调用者的旧装配 `new` 和 `=` 解析器已删除，Default 仅表示读盘前初值。台账裸名扫描随即误命中 `AxisDrawer::new` / `GraphwarReplayPlayer::load`；`global_triage.py` 已对这两个入口要求 `impl GraphwarPlayerConfig` 身份，并以正反对照测试防止回退，真实缺失如实记为 2/132。其余裸名扫描仍有弱证据局限，本轮未泛化为全表类型验真。文件接口 `PlayerConfigFile` 属自建 `_scaffold/`。尚未迁移或删除 `player_screen.gd`；不能由这次档案对拍宣称外观页或完整模块已复原。后续顺序见 [HANDOVER.md](HANDOVER.md) P1，未闭合链路记 [CONFLICTS.md](CONFLICTS.md) C-19。
+- **〔观测〕布局与构造**：Linux 构造器 `new 0x416350`（Win `0x180173a90`、arm64 `0x3914f4`；唯一调用方 `<GraphwarRootNode as INode>::init` `0x3a2311` 经 GOT `0x9ba760`）形成 `0xb0` 字节对象：七个 String 为名字 `+0x00`、保存用皮肤/脸/帽 `+0x18/+0x30/+0x48`、当前显示皮肤/脸/帽 `+0x60/+0x78/+0x90`；计数 `u32 +0xa8`，开关 `bool +0xac`，静音 `bool +0xad`。两组外观初值均为 `yellow / regular_eyes / soldier_helmet`，计数 0，开关桌面端（Linux/Win）为 `true`（Android arm64 `0x391678` 为 `false`），静音 `false`；随后调用 `load`（GOT `0x9bb6c8 -> 0x4166b0`）。字段名 `saved_*` / `selection_unlocked` 是按行为起的〔推断〕名称，不是恢复出的原名；`+0x18..+0x5f` 不是旧 Rust 模型的解锁集合。
+- **〔逐位：读盘 `load 0x4166b0` 与 OS 名字回退〕**：`load`（Win `0x180173de0`、arm64 `0x3917d4`）以 `READ=1` 打开 `user://player.config`。打开成功时读取 `get_as_text()`，按 `str::lines()` 逐行遍历，对每行执行无界 `line.split(':').collect::<Vec<&str>>()`（多冒号行丢弃 `parts[2..]`）；当 `parts.len() >= 2` 时对 `parts[0]`/`parts[1]` 做 Unicode `str::trim()`，精确匹配小写键 `name` / `skin` / `face` / `hat` / `muted`（`muted` 按 `value.parse::<bool>().unwrap_or(false)` 覆写，任意非 `"true"` 均置 `false`）。循环结束后（仍在 `if Some(file)` 内）：若 `selection_unlocked`（`+0xac`）为真则将当前 `skin/face/hat` 克隆回 `saved_*`（即使文件为空也执行），随后调用 `file.close()`；打开失败则同时跳过克隆与 `close()`。文件处理后若 `name.is_empty()`，按序查询 `Os::singleton()`：`has_environment("USERNAME") -> get_environment("USERNAME")`，否则 `has_environment("USER") -> get_environment("USER")`，否则 `"player"`（不对环境变量值做 `trim` 或二次判空，`USERNAME=""` 即止步）。`load` 从不调用 `save()`，不修改 `change_counter` 或 `selection_unlocked`。
+- **〔逐位：写盘 `save 0x417560`、5 处调用方与状态变更〕**：穷举直接调用与 GOT 槽（阳性对照 `0x9bac98` = 2 命中）确认 `save`（`0x417560`）全库恰有 5 处调用方：`set_hat 0x417c70` / `set_face 0x417d50` / `set_skin 0x417e20`、`PlayerShowcase::on_text_change 0x4efd70`（内联 `set_name`，Win `0x180175550`）与 `GraphwarRootNode::process_button_pressed` 的 `"toggle_mute"` 分支 `0x3b17c9`（内联 `set_muted`，Win `0x180175670`）。`set_hat/face/skin` 在 `+0xac` 为真时先更新对应 `saved_*` 并调用 `save`，再更新当前字段与计数 wrapping 加一（打开失败仍更新当前值与计数；`+0xac` 为假只改当前值与计数）。`set_name`（`on_text_change`）与 `set_muted`（`toggle_mute`）均不受 `+0xac` 影响，先写字段并调用 `save()` 再将 `+0xa8` wrapping 加一，且 `on_text_change` 不调用 `queue_redraw()`（`src/player_showcase.rs` 已删除多余的 `queue_redraw()`）。档案 `lock 0x4173f0` 置 `+0xac=false` 并把 `saved_*` 重置默认、当前三项不变；`unlock 0x417ba0` 置 `+0xac=true` 并将当前三项复制到 `saved_*`；两者均递增计数且不写文件，与 §26.3 的控制器可见性方法不同。`save` 以 `WRITE=2` 打开 `user://player.config`，失败即返回；成功写出 `name: {名字}\nskin: {保存用皮肤}\nface: {保存用脸}\nhat: {保存用帽}\nmuted: {true或false}\n` 后 `close`。
+- **证据及复跑**：固定 Linux `.so` SHA256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`；运行 `.reference/venv/bin/python tools/player_config_oracle.py --check` 重新执行全部 10 个入口（`new`/`load`/`on_text_change`/`toggle_mute`/`set_hat`/`set_face`/`set_skin`/`lock`/`unlock`/`save`）的 **110 条**原版机器码场景并校验 `fixtures/player_config_truth.jsonl`（含状态、写出字节、`read_opens`/`write_opens`/`closes`/`env_calls` 调用序列、Rc/RefCell 平衡与零 GString 泄漏），再用 `cargo test --offline --test player_config_truth` 验收 Rust 实现。分配器及 FileAccess/Os/RTTI/refcount 接缝在机器码对拍中被替换，不包含异常展开或真实 Godot 文件系统等价性。
+- **〔Wave 2 待复原〕**：真实引擎对象所有权、共享 `Rc<RefCell<GraphwarPlayerConfig>>` 在 Godot 场景树中的宿主接线及 `player_screen.gd` 业务段切换。`GraphwarPlayerConfig::new`/`load` 补齐后，`global_triage.py --denom-outside` 的 `real-missing` 已降至 **`0/132`**（`graphwar_player_config` 8/8，继续由 `tools/test_player_config_accounting.py` 防回归；其余仅裸名命中条目仍有弱证据局限）。接缝 trait（`PlayerConfigFile` / `PlayerConfigReadFile` / `PlayerConfigEnv`）归属 `src/_scaffold/`。尚未迁移或删除 `player_screen.gd`；后续顺序见 [HANDOVER.md](HANDOVER.md) P1，未闭合链路记 [CONFLICTS.md](CONFLICTS.md) C-19。
 
 ## 27. `graphwar_audio_control.rs` 规格（音效 ↔ 游戏事件已解）
 
@@ -1167,9 +1166,13 @@
 
 ## 71. 客户端收到线上事件之后干什么：`GraphwarRemoteEventHandler` 是原版那一层
 
-- **结论**：原版收到线上事件后的分发层是 **`GraphwarRemoteEventHandler`**（按 tag 分派到 22 个 manager 的 setter，switch 落在 `tag-2`）；我方此前**没有这一层**，现补成 `GwNetEvents` 桥（三段职责单一）+ `session.gd` 的实体模型修正。
-- **证据**：arm64 符号 `GraphwarRemoteEventHandler::process` = **`0x3e2830`**；x86 侧两个读数并存（§47 记 `0x3e2830`、本节早期记 `0x3e6df0`）⇒ **以 arm64 符号为准，x86 侧待复核**（这是一处未结的口径冲突，不要照抄任一地址）。
-- **档位**：观测（分发层存在、tag 规律）/ 未知（x86 精确入口）。
+- **结论**：原版收到服务端下行事件后的分发层是关联函数 **`GraphwarRemoteEventHandler::handle_server_remote_event`**（签名 `(event: GraphwarEvent, event_queue: &Rc<RefCell<GraphwarEventQueue>>, modules: &Weak<RefCell<GraphwarModuleContainer>>)`，6 处调用方位于 `ReplayPlayer` 与 `ClientConnectionHandler`），按 `tag - 2` 跳表分派到 41 条显式分支（3 条直接入队：`5 NewConnection -> 7 ConnectedToServer`、`14 EntityRemoved`、`71 ChatMessage`；8 条带守卫/复合分支：`2/6/10/27/33/37/41/49`；30 条管理器直写）与 33 条默认诊断日志分支（74/74 闭合，0 未知）。原版不存在 `GraphwarRemoteEventHandler::process` 符号。
+- **证据与地址勘误**：早期记录将 Linux 与 Android 地址写反。跨三平台实核如下：
+  - **Linux x86-64**：`handle_server_remote_event` = **`0x3e2830..0x3e5909`**（12,505 B），`handle_client_remote_event` = `0x3dee00..0x3e2824`，`is_leader` = `0x3e5910..0x3e5a35`（Linux `0x3e6df0..0x3e6fcb` 为无关的 475 B 函数）；
+  - **Android arm64 2.0.60（`.symtab`）**：`handle_server_remote_event` = **`0x3e6df0..0x3e995c`**（11,116 B），`handle_client_remote_event` = `0x3e3ad0`，`is_leader` = `0x3e995c`（arm64 `0x3e2830` 落在 `GraphwarPlayScreenControl::process + 0x990`）；
+  - **Windows 2.0.60 DLL（COFF）**：`handle_server_remote_event` = RVA **`0x19b180..0x19def0`**（11,632 B），`handle_client_remote_event` = `0x197680`，`is_leader` = `0x19def0`。
+  - **机器码对拍复跑**：`.reference/venv/bin/python tools/remote_dispatch_oracle.py --check`（**133 条** Linux `0x3e2830` 机器码场景匹配 `fixtures/remote_dispatch_truth.jsonl`）、`cargo test --offline --test remote_dispatch_truth` 与 `.reference/venv/bin/python tools/remote_dispatch_audit.py --check`（入口矩阵 `client_to_server 25/74`、`server_to_client 41/74`）。`src/graphwar_remote_event_handler.rs` 已复原完整 `handle_server_remote_event`（`0x3e2830` 由 F3 升至 F1），同时暂保留旧 `dispatch(&WireEvent)` 供 `src/_scaffold/net_events_class.rs` 过渡，待 Wave 2 补齐下游管理器签名缺口后统一替换。
+- **档位**：逐位（`handle_server_remote_event` 74/74 判别值、守卫条件与派发序列）/ 观测（跨三平台入口地址与 6 处调用方）。
 - **改了像素的一处**：`session.gd` 的实体模型修正（id/队伍/存活判断的建法）。
 
 ## 72. 剩余 13 屏第一次有像素真值：四个小弹窗几乎逐像素相同

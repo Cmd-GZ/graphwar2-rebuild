@@ -29,8 +29,8 @@
 | 路径常量 | `.rodata 0x1bfe28`（长度 20）`"user://campaign.save"` | 逐位 |
 | 编码格式 | 纯文本单行 `level_<n>`（0 基，**末尾严禁换行或空白**） | 逐位 |
 | 读路径 | `0x418170`：`FileAccess::open(..., READ=1)` → 整文件读入 `String` → `0x417ef0` 执行 `split('_').last().parse::<u32>()` | 逐位 |
-| 写路径 | `0x4183b0`：先读旧值，仅当「旧值解析失败」或「新旧均有效且 `new > old`」时以 `WRITE=2` 调用 `FileAccess::store_string`（`0x3ea720`）落盘 | 逐位 |
-| 刷新解锁 | 写入成功后以 `n + 1` 调用 `0x418820(self, n + 1)` | 观测 |
+| 写路径 | `0x4183b0`：返回 `()`（非 `bool`）；先读旧值，仅当「旧值解析失败」或「新旧均有效且 `new > old`」时以 `WRITE=2` 调用 `FileAccess::store_string`（`0x3ea720`，无尾换行）落盘；全三平台唯一调用方 `GraphwarRootNode::check_save_level`（Linux `0x3afdde`，0 处间接调用） | 逐位 |
+| 刷新解锁 | 无论 `open(WRITE)` 是否成功，均重解析 `level_name` 并以 `n.wrapping_add(1)` 调用 `0x418820(self, n + 1)`；91 场景机器码对拍见 `tools/campaign_control_oracle.py --check` | 逐位 |
 
 **关键细节**：
 - 存档只记录**已通关的最高关卡下标**（打完第 1 关写入 `level_0`，8 字节无尾换行），不存星级或分数〔观测〕。
@@ -45,7 +45,7 @@
 | 读 / 写函数 | 读 `0x4166b0`（按 `:` 切分，分隔符长度 1）；写 `0x417560`（逐行写 `key: value\n`，字段名由立即数拼写进缓冲） | 观测 |
 | 字段集 | 固定次序 `name`、`skin`、`face`、`hat`、`muted`，末尾有换行；外观取保存用三项（无 `[section]` 头，非 Godot `ConfigFile`） | 逐位（`fixtures/player_config_truth.jsonl`） |
 
-状态切换、保存条件及原版机器码复跑命令见 [16-client.md](16-client.md) §26.4。读取与 OS 名字回退仍待复原。
+状态切换、读盘/OS 名字回退（`USERNAME -> USER -> "player"`）、保存条件及 110 场景原版机器码复跑命令见 [16-client.md](16-client.md) §26.4。
 
 ### 2.3 `user://local_ip.config`
 
@@ -55,9 +55,9 @@
 
 ## 3. 解锁规则
 
-1. **关卡总数 = 21**：三处独立证据一致——`CampaingLevelsButtons.gdc` 的 `for i in 21:` 循环、`level_info()` 的 21 个分支、`0x418820` 内的上界钳位 `cmp ebp, 0x14`（20）〔逐位〕。
-2. **解锁谓词**：`0x418820(self, limit)` 遍历 0..=20 号按钮，计算无符号比较 `setbe sil`（即 `i <= limit`，`0x418a10`..`0x418a14`）并传给 `*0x9ba978`〔观测〕。
-3. **语义**：通关第 `n` 关（存档为 `level_<n>`）后，写路径以 `n + 1` 调用 `0x418820`，使 `0..=(n + 1)` 号按钮进入可玩状态，即已通关关卡与下一关均可进入〔观测〕。`*0x9ba978` 的确切 Godot 属性名（强推断为 `CanvasItem::set_visible`）见 [`16-client.md`](16-client.md)。
+1. **关卡总数 = 21**：三处独立证据一致——`CampaingLevelsButtons.gdc` 的 `for i in 21:` 循环、`level_info()` 的 21 个分支、`0x418820` 内的 `0..=20` 循环上界 `cmp ebp, 0x14`（`RangeInclusive` 迭代边界，不对入参 `max_visible` 钳位；缺节点在 Linux `Location 0x955598` 触发 `Option::unwrap` panic）〔逐位〕。
+2. **解锁谓词与 UI 属性（C-16 / C-17 已闭环）**：`0x418820(self, limit)` 遍历 `0..=20` 号按钮，计算无符号比较 `setbe sil`（即 `i <= limit`，`0x418a10`..`0x418a14`），并仅经 `*0x9ba978 -> 0x8ab200`（绑定 `CanvasItem` / `set_visible` / hash `0x9a2976c2`，与 arm64 `0x393700` 及 Win `0x18015dcf5` 一致）调用 **`CanvasItem::set_visible(i <= limit)`**，绝不调用 `BaseButton::set_disabled`〔逐位〕。
+3. **语义与开机载入**：开机时 `load_current_level`（Win `0x18015d670`，Linux 内联于 `RootNode::ready` `0x3a3ec5..0x3a3edf`）取 `get_current_level().map(|n| n.wrapping_add(1)).unwrap_or(0)` 并刷新可见性；通关第 `n` 关（存档为无尾换行 `level_<n>`）后，写路径以 `n.wrapping_add(1)` 调用 `0x418820`，使 `0..=(n + 1)` 号按钮可见，即已通关关卡与下一关均可进入（详见 [CONFLICTS.md](CONFLICTS.md) C-16/C-17 与 `fixtures/campaign_control_truth.jsonl`）〔逐位〕。
 
 ---
 
@@ -98,6 +98,7 @@
   - `axis`：`3 = EveryUnit`、`2 = EveryFive`、`1 = OnlyMain`、`0 = NoAxis`（21/21 与运行时 `AxisModeInfo` 一一对应）〔逐位 + 观测〕；
   - `byte3`：21 关恒为 `0x05`，运行时 `TimeModeInfo` 21/21 为 `TimerInf`〔观测〕。
 - **Bot 难度值**：即 `bot_added_event` 载荷中的代数上限 `level`（`3/25/50/100/250`）。其分档与皮肤映射见 [`13-ai.md`](13-ai.md) §1（`Level 11` 的 `50` 落入 `26..=100` 区间，对应 `bot_3`、种群 200、`limit = 15`，跑 50 代）〔逐位〕。
+- **弹窗回合上限（`LevelData +0x30..+0x38`，`Option<u32>`）与 `level_10` 原版差异**：`JoinLevelPopUp` 预览框的 `TimeModeButton` 读取 `LevelData +0x30..+0x38`：为 `Some(n)` 时清空按钮图标并设置文本为 `n`（`TurnLimitText.gd`），为 `None` 时显示 `texture_loader.time[mode]` 并清空文本。**原版二进制特异点**：`level_10` 在 `level_info()`（Linux `0x4ae240` / Win `0x18007de29`）中 `LevelData.turn_limit = Some(4)`，而实际开局回合上限为 `Some(6)`；代码已通过 `CampaignLevel::popup_turn_limit()` 与 `join_level_time_display()` 区分保留〔逐位〕。
 - **单发全清关卡**：`Level 6/8/10/13/17` 的单发复位机制见 [`15-target-life.md`](15-target-life.md) §4。
 - **障碍公式**：散布式先取 `n = max(trunc(normal() * 7.0 + 15.0), min_count)`，再按 `r = max(normal() * 1.6 + 2.6, 0.8)` 生成；中心单障碍在 `(0, 0)` 生成 1 颗半径 `u * 5.0 + 3.0` 的圆〔逐位〕。详情见 [`11-levelgen.md`](11-levelgen.md)。
 
@@ -235,12 +236,12 @@
 
 ## 9. 仍未确定项
 
-1. **`level_info()` 结构体 `+0x30` 的 `u32` 字段**与 **`turn_limit_info` 首个恒为 1 的 `u32` 字段**语义〔未知〕。
+1. **`turn_limit_info` 首个恒为 1 的 `u32` 字段**语义〔未知〕（注：`level_info()` 结构体 `+0x30..+0x38` 已逐位确认为 `Option<u32>` 弹窗回合上限，见 §4.1）。
 2. **闭包 B（20 个布局谓词）**的具体几何判定条件与重试语义〔未知〕。
 3. **`user://local_ip.config`** 中 `"1"` 的用途〔未知〕。
 4. **`rank` 字段的值域**（是否严格限定在 0..=21 对应 `rank_0..21.svg`）〔未知〕。
 5. **`graphwar_soldier_manager::add_soldier`** 的 x86 地址（可能被内联）及 `get_soldiers_from_owner`（`0x455660`，92 B）的返回形态〔未知〕。
-6. **`start_level` / `cancel_level` / `exit_campaign`** 等场景按钮命令在 Rust 侧的具体分派点〔未知〕。
+6. **`start_level` / `cancel_level` / `exit_campaign`** 等战役按钮命令已定位至 `GraphwarRootNode::process_button_pressed`（Linux `0x3b0d46..0x3b35bb` / Win `0x1801d2195..0x1801d4c69`），其真实 Godot 场景宿主接线留待 Wave 2 完成〔观测〕。
 
 复算命令：
 
