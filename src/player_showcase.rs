@@ -1856,14 +1856,15 @@ impl PlayerShowcase {
         let effect = ps::on_text_change_effect(&text.to_string());
         self.config.name = effect.new_name;
         if effect.saved {
-            // 原版在这里 `GraphwarPlayerConfig::save(&载荷.名字)`。本类不写盘 —— 见文件头。
+            // 原版经内联的 `GraphwarPlayerConfig::set_name` 调用 `GraphwarPlayerConfig::save(&config)`。
+            // 本独立预览节点尚无共享根节点档案与真实 FileAccess 宿主，暂不写盘 —— 见文件头。
         }
-        // 原版是 `[载荷+0xa8] += 1`：`add w8,w8,#1` 是**回绕**加法。
+        // 原版更新 `name` → `save()` → 回绕递增 `change_counter`，不直接调 `queue_redraw()`
+        // （重画由 `process` 轮询 `change_counter` 变化触发）。
         self.config.change_counter = self
             .config
             .change_counter
             .wrapping_add(effect.counter_delta);
-        self.base_mut().queue_redraw();
         self.config.change_counter as i64
     }
 

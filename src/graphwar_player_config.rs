@@ -5,9 +5,9 @@
 //! 原字段名未恢复；`saved_*` / `selection_unlocked` 为按行为命名，字段作用为观测。
 //! 此处不是按项维护的“解锁列表”。原版 lock/unlock 不接收外观名。
 //!
-//! 状态与保存字节真值来自 `tools/player_config_oracle.py`，原版机器码运行时只替换
-//! 分配器和 Godot FileAccess 接缝，见 `fixtures/player_config_truth.jsonl`。
-//! 尚未替换 GDScript：原版载入的 OS 名字回退、Godot 对象图仍待复原。
+//! 构造、读盘、OS 名字回退、状态转换与保存字节真值来自 `tools/player_config_oracle.py`，
+//! 原版机器码运行时只替换分配器和 Godot FileAccess / OS 接缝，见 `fixtures/player_config_truth.jsonl`。
+//! 尚未替换 GDScript：共享档案的真实 Godot 宿主与场景接线仍待复原。
 
 pub const CHANGE_COUNTER_OFFSET: usize = 0xa8;
 pub const NAME_OFFSET: usize = 0x00;
@@ -16,7 +16,9 @@ pub const FACE_OFFSET: usize = 0x78;
 pub const HAT_OFFSET: usize = 0x90;
 pub const PLAYER_CONFIG_PATH: &str = "user://player.config";
 
-use crate::_scaffold::player_config_file::PlayerConfigFile;
+use crate::_scaffold::player_config_file::{
+    PlayerConfigEnv, PlayerConfigFile, PlayerConfigReadFile,
+};
 
 /// 字段顺序按 Linux 观测布局排列；String 内部布局仍由 Rust 工具链决定。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +37,7 @@ pub struct GraphwarPlayerConfig {
 }
 
 impl Default for GraphwarPlayerConfig {
-    /// 原版 new 的读盘前初值（Linux 构造器，arm64 同名字面量交叉观测）。
+    /// 原版 new 的读盘前初值（Linux/Windows 桌面构造器；Android arm64 初值 selection_unlocked 为 false）。
     fn default() -> Self {
         Self {
             name: String::new(),
@@ -53,6 +55,90 @@ impl Default for GraphwarPlayerConfig {
 }
 
 impl GraphwarPlayerConfig {
+    /// 原版 `GraphwarPlayerConfig::new`（桌面版默认值 + 立即调用 `load`）。
+    ///
+    /// 状态与 FileAccess / OS 接缝调用序经 `tools/player_config_oracle.py` 逐位验收，
+    /// 见 `fixtures/player_config_truth.jsonl`。
+    pub fn new<F: PlayerConfigReadFile + ?Sized, E: PlayerConfigEnv + ?Sized>(
+        file: &mut F,
+        env: &mut E,
+    ) -> Self {
+        let mut config = Self::default();
+        config.load(file, env);
+        config
+    }
+
+    /// 原版 `GraphwarPlayerConfig::load`：以 READ 打开 `user://player.config`，按行以 `:` 拆分
+    /// 并取前两段 Unicode `trim()` 更新 `name`/当前外观/`muted`；成功打开且 `selection_unlocked`
+    /// 为真时把当前三项外观复制到 `saved_*` 并关闭文件；若结束后 `name` 仍为空，按
+    /// `USERNAME` → `USER` → `"player"` 顺序经 OS 环境变量回退（环境变量值不做 trim，也不二次判空）。
+    /// 不调用 `save()`，也不递增 `change_counter`。
+    ///
+    /// 行为与接缝调用序经 `tools/player_config_oracle.py` 逐位验收，见 `fixtures/player_config_truth.jsonl`。
+    pub fn load<F: PlayerConfigReadFile + ?Sized, E: PlayerConfigEnv + ?Sized>(
+        &mut self,
+        file: &mut F,
+        env: &mut E,
+    ) {
+        if file.open_read(PLAYER_CONFIG_PATH) {
+            let content = file.get_as_text();
+            for line in content.lines() {
+                let parts: Vec<&str> = line.split(':').collect();
+                if parts.len() >= 2 {
+                    let key = parts[0].trim();
+                    let value = parts[1].trim().to_string();
+                    match key {
+                        "name" => self.name = value,
+                        "skin" => self.skin = value,
+                        "face" => self.face = value,
+                        "hat" => self.hat = value,
+                        "muted" => self.muted = value.parse().unwrap_or(false),
+                        _ => {}
+                    }
+                }
+            }
+            if self.selection_unlocked {
+                self.saved_skin = self.skin.clone();
+                self.saved_face = self.face.clone();
+                self.saved_hat = self.hat.clone();
+            }
+            file.close();
+        }
+
+        if self.name.is_empty() {
+            if env.has_environment("USERNAME") {
+                self.name = env.get_environment("USERNAME");
+            } else if env.has_environment("USER") {
+                self.name = env.get_environment("USER");
+            } else {
+                self.name = "player".to_string();
+            }
+        }
+    }
+
+    /// 原版 `GraphwarPlayerConfig::set_name`（Linux 经 `PlayerShowcase::on_text_change` 内联调用，
+    /// 行为与写盘字节经 `tools/player_config_oracle.py` 逐位验收；Windows 2.0.60 保留同名独立符号）：
+    /// 替换 `name`，立即调用 `save`，再回绕递增 `change_counter`；不受 `selection_unlocked` 限制。
+    pub fn set_name<F: PlayerConfigFile + ?Sized>(
+        &mut self,
+        name: impl Into<String>,
+        file: &mut F,
+    ) {
+        self.name = name.into();
+        self.save(file);
+        self.change_counter = self.change_counter.wrapping_add(1);
+    }
+
+    /// 原版 `GraphwarPlayerConfig::set_muted`（Linux 经 `GraphwarRootNode::process_button_pressed`
+    /// `"toggle_mute"` 分支内联调用，行为与写盘字节经 `tools/player_config_oracle.py` 逐位验收；
+    /// Windows 2.0.60 保留同名独立符号）：写 `muted`，立即调用 `save`，再回绕递增 `change_counter`；
+    /// 不受 `selection_unlocked` 限制。
+    pub fn set_muted<F: PlayerConfigFile + ?Sized>(&mut self, muted: bool, file: &mut F) {
+        self.muted = muted;
+        self.save(file);
+        self.change_counter = self.change_counter.wrapping_add(1);
+    }
+
     /// Linux `0x417e20`：允许提交时先保存，再改当前皮肤并递增计数。
     pub fn set_skin<F: PlayerConfigFile + ?Sized>(
         &mut self,
@@ -126,7 +212,4 @@ impl GraphwarPlayerConfig {
         file.store_string(&text);
         file.close();
     }
-
-    // 原版 new (0x416350) / load (0x4166b0) 的 Godot/OS 路径待还原。
-    // 已删除不符合原版协议、且没有调用者的旧 `=` 解析器及装配用 new。
 }
