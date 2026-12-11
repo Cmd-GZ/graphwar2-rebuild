@@ -531,17 +531,17 @@ impl DisconnectCause {
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::rc::Weak;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::events::Event;
+use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::graphwar_stream_buffer::{
-    GraphwarStreamBuffer, PeekRead, ReadError, StreamRead, WriteError,
-};
+use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError, StreamRead};
+use crate::turnstate::GameState;
 
 impl PeekRead for TcpStream {
     /// 我方接缝：`graphwar_stream_buffer::PeekRead` 只给了 `&[u8]` 实现，而原版的传输层
@@ -662,6 +662,67 @@ const fn read_error_is_would_block(e: ReadError) -> bool {
 /// 让 `0x46c7c0`+`0x45a000` 这条控制流（`198` 的 `unwrap`、`199` 的 `borrow_mut`）落下来。
 /// `set_state` 本身是接缝，落 `requested_game_state`。
 pub struct GameStateManagerMarker;
+
+impl<S: Send + 'static> GraphwarClientConnectionHandler<S> {
+    /// 原版 `GraphwarClientConnectionHandler::new`（三平台唯一锚恢复）。
+    ///
+    /// 逐指令语义（证据档：**观测/逐位**）：
+    /// 1. 在 `Rc<RefCell<Self>>` 中初始化全部字段：`connected = 0`、`connection_id = 0`、
+    ///    `addr`、`stream = None`、`event_queue`、`modules`、`state = Disconnected`、
+    ///    `join_handle = None`、`latched = false`；
+    /// 2. 按精确二进制顺序向 `GraphwarEventHandler` 注册全部 26 条事件订阅：
+    ///    先 `"connected_to_server_event"`（长度 25）、再 `"tick_event"`（长度 10），
+    ///    最后循环注册 24 条 `FORWARDED_REQUEST_EVENTS`。
+    pub fn new(
+        event_handler: &mut GraphwarEventHandler,
+        addr: SocketAddr,
+        event_queue: Arc<RefCell<GraphwarEventQueue>>,
+        modules: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let handler = Rc::new(RefCell::new(Self {
+            connected: 0,
+            connection_id: 0,
+            addr,
+            stream: Arc::new(Mutex::new(None)),
+            event_queue,
+            modules,
+            state: Arc::new(Mutex::new(ConnectionState::Disconnected)),
+            join_handle: None,
+            latched: false,
+            local_dispatch: Vec::new(),
+            requested_game_state: None,
+        }));
+        Self::subscribe_to_events_event_handler(event_handler);
+        handler
+    }
+
+    /// 按原版顺序向事件总线注册全部 26 条订阅（1 连接成功 + 1 节拍 + 24 请求转发）。
+    pub fn subscribe_to_events_event_handler(event_handler: &mut GraphwarEventHandler) -> usize {
+        let mut count = 0;
+        if event_handler.subscribe_to_event(EVENT_CONNECTED_TO_SERVER_NAME) {
+            count += 1;
+        }
+        if event_handler.subscribe_to_event(EVENT_TICK) {
+            count += 1;
+        }
+        for name in FORWARDED_REQUEST_EVENTS {
+            if event_handler.subscribe_to_event(name) {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// 取走已接收并本地排队的原始事件负载帧。
+    pub fn drain_local_dispatch(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.local_dispatch)
+    }
+
+    /// 取走连接失败路径请求写入的 `GameState` 判别值（失败时为 7 = `Disconnected`）。
+    pub fn take_requested_game_state(&mut self) -> Option<u8> {
+        self.requested_game_state.take()
+    }
+}
 
 impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// `GraphwarClientConnectionHandler::connect` —— **x86 `0x45a340`**
@@ -884,19 +945,35 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
             } else {
                 self.latched = true; // 0x459fc6
                 self.join_thread(); // 206:32（与上面**同一个** Location ⇒ 源码只有一处 .expect）
-                // 198:119 —— 全函数唯一一处 `.unwrap()` 落在这一行
-                let manager = GraphwarModuleContainer::get_module_wk::<GameStateManagerMarker>(
-                    &self.modules,
-                )
-                .and_then(|w| w.upgrade())
-                .unwrap();
-                let _borrowed = manager.borrow_mut(); // 199:31
-                // 接缝：原版 0x45a035 call *[0x9bb0b8] → 0x4780c0 `set_state(7)`；
-                // 我方 `GraphwarGameStateManager::set_state` 尚未落码 ⇒ 记下"要求设成 7"。
+                // 优先尝试真实 GraphwarGameStateManager；若容器仅装有兼容占位 GameStateManagerMarker 则走占位，
+                // 两者均缺失时按原版 unwrap panic。
+                if let Some(gsm_rc) =
+                    GraphwarModuleContainer::get_module_wk::<crate::game::GraphwarGameStateManager>(
+                        &self.modules,
+                    )
+                    .and_then(|w| w.upgrade())
+                {
+                    let mut gsm = gsm_rc.borrow_mut();
+                    let _ = gsm.set_game_state_only(GameState::Disconnected);
+                } else {
+                    // 198:119 —— 全函数唯一一处 `.unwrap()` 落在这一行
+                    let manager = GraphwarModuleContainer::get_module_wk::<GameStateManagerMarker>(
+                        &self.modules,
+                    )
+                    .and_then(|w| w.upgrade())
+                    .unwrap();
+                    let _borrowed = manager.borrow_mut(); // 199:31
+                }
                 self.requested_game_state = Some(GAME_STATE_ON_CONNECT_FAILED);
             }
         }
         self.read_loop();
+    }
+
+    /// 非阻塞榨干当前 TCP 流中已到达的完整帧并立即返回全部负载（不触发状态机闩锁以外的副作用）。
+    pub fn try_receive_events(&mut self) -> Vec<Vec<u8>> {
+        self.read_loop();
+        self.drain_local_dispatch()
     }
 
     /// `tick` 的两处 `.expect("Failed to join connection thread.")` 是**同一个** `Location`

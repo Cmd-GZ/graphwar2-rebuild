@@ -1409,6 +1409,888 @@ impl RoomInfoUpdate {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 9. 内嵌服务端主线程（`game_server_thread` 20-manager 60 Hz 事件循环）
+// ---------------------------------------------------------------------------
+
+/// 控制通道停止命令字面量（长度 4，三平台一致，证据档：**逐位**）。
+pub const SERVER_STOP_CMD: &str = "stop";
+/// 控制通道模式复位命令字面量（长度 11，三平台一致，证据档：**逐位**）。
+pub const SERVER_RESET_MODES_CMD: &str = "reset_modes";
+/// 控制通道战役关卡命令前缀（长度 6，匹配 `level_0`..`level_20`，证据档：**逐位**）。
+pub const SERVER_LEVEL_PREFIX: &str = "level_";
+/// 控制通道房名修改命令前缀（长度 5，证据档：**逐位**）。
+pub const SERVER_NAME_PREFIX: &str = "name_";
+/// 服务端默认监听地址（IPv6 任意地址 + 系统自动分配端口，证据档：**观测**）。
+pub const SERVER_DEFAULT_BIND_ADDR: &str = "[::]:0";
+/// 正常退出日志原文（65 字节，Android/Linux/Windows `.rodata` 一致，证据档：**逐位**）。
+pub const SERVER_STOP_LOG_MSG: &str =
+    "Game server thread stopping normally (self.running set to false).";
+/// `GraphwarGameServer::stop` 线程 join 失败日志原文（29 字节，证据档：**逐位**）。
+pub const SERVER_JOIN_FAILED_MSG: &str = "Failed to join server thread.";
+/// 服务端设置非阻塞监听失败时的文案（对比客户端的 `tpc` 拼写错，服务端拼写正确，证据档：**观测**）。
+pub const SERVER_NONBLOCKING_ERR_MSG: &str = "Cannot set server tcp stream non-blocking";
+/// 主循环周期性维护的 tick 模数（300 tick = 60 Hz 下 5 秒，三平台魔数除法一致，证据档：**逐位**）。
+pub const SERVER_PERIODIC_TICK_MODULO: u32 = 300;
+/// `game_server_thread` 装配进 `GraphwarModuleContainer` 的管理器总数（证据档：**观测**）。
+pub const SERVER_MANAGER_COUNT: usize = 20;
+
+/// 原版 `game_server_thread` 逐一构造并装入 `GraphwarModuleContainer` 的 20 个管理器顺序（证据档：**观测**）。
+pub const SERVER_MANAGER_NAMES: [&str; SERVER_MANAGER_COUNT] = [
+    "GraphwarTickHandler",
+    "GraphwarBanList",
+    "GraphwarServerConnectionHandler",
+    "GraphwarPlayerManager",
+    "GraphwarSoldierManager",
+    "GraphwarPlanePosManager",
+    "GraphwarGameStateManager",
+    "GraphwarFunctionManager",
+    "GraphwarTargetManager",
+    "GraphwarTeamManager",
+    "GraphwarLifeManager",
+    "GraphwarObstacleManager",
+    "GraphwarTurnManager",
+    "GraphwarEffectManager",
+    "GraphwarModeManager",
+    "GraphwarGraphicsManager",
+    "GraphwarEntityEffectManager",
+    "GraphwarNameManager",
+    "GraphwarColorManager",
+    "GraphwarRankManager",
+];
+
+/// `game_server_thread` 的启动配置。
+#[derive(Debug, Clone)]
+pub struct ServerThreadConfig {
+    /// 监听地址（原版默认 `"[::]:0"`；支持指定端口或 `"127.0.0.1:0"`）。
+    pub bind_addr: String,
+    /// 若宿主禁用 IPv6 且默认地址绑定失败时，允许回落到 `"127.0.0.1:0"`。
+    pub fallback_ipv4: bool,
+    /// 初始房间名（默认 `"Graphwar Game"`，`reset_modes` 时也会恢复到最后一次 `name_` 设定的默认名）。
+    pub room_name: String,
+    /// 关卡障碍生成使用的确定性种子。
+    pub seed: [u8; 32],
+    /// 若为 `true`，使用虚拟时钟步进（每次循环按 1 tick 推进且不 sleep），用于确定性测试；
+    /// 若为 `false`，按原版 60 Hz 实时单调时钟驱动。
+    pub virtual_clock: bool,
+    /// 可选 tick 上限：达到该 tick 计数后自动结束循环（`None` 表示一直运行直至收到 `"stop"`）。
+    pub max_ticks: Option<u32>,
+    /// 实时模式下每轮轮询命令/新连接的最大休眠上限（毫秒），默认 2 ms 以兼顾 60 Hz 节拍与停机响应。
+    pub max_sleep_ms: u64,
+}
+
+impl Default for ServerThreadConfig {
+    fn default() -> Self {
+        Self {
+            bind_addr: SERVER_DEFAULT_BIND_ADDR.to_string(),
+            fallback_ipv4: true,
+            room_name: "Graphwar Game".to_string(),
+            seed: [0u8; 32],
+            virtual_clock: false,
+            max_ticks: None,
+            max_sleep_ms: 2,
+        }
+    }
+}
+
+/// `game_server_thread` 与外部线程之间的通道集合（对齐 `GraphwarGameServer::start` 的 3 条通道 + 共享状态）。
+pub struct ServerThreadChannels {
+    /// 外部 → 服务端线程的控制/消息输入通道。
+    pub inbound: mpsc::Receiver<RxTxData>,
+    /// 服务端线程 → 外部的状态/事件输出通道。
+    pub outbound: mpsc::Sender<RxTxData>,
+    /// 服务端线程 → 主线程的监听端口上报通道。
+    pub port_tx: mpsc::Sender<Result<u16, String>>,
+    /// 与 `GameServerData` 共享的房间信息快照。
+    pub room_info: Arc<Mutex<GameInfo>>,
+    /// 与 `GameServerData` 共享的锁位/本地端口/脏标志状态。
+    pub room_state: Arc<Mutex<RoomInfoState>>,
+}
+
+/// `game_server_thread` 退出时返回的运行摘要（便于主线程与外部真值测试校验）。
+#[derive(Debug, Clone)]
+pub struct ServerThreadSummary {
+    /// 实际绑定的监听端口（绑定失败时为 `None`）。
+    pub bound_port: Option<u16>,
+    /// 实际绑定的套接字地址。
+    pub bound_addr: Option<SocketAddr>,
+    /// 装配到 `GraphwarModuleContainer` 中的管理器数量（正常路径恒为 20）。
+    pub assembled_managers: usize,
+    /// `GameServerData::subscribe_to_room_info_updates` 注册的事件数（恒为 9）。
+    pub room_info_subscriptions: usize,
+    /// 执行的总 tick 数。
+    pub ticks_executed: u32,
+    /// 命中 `current_tick % 300 == 0` 周期检查的次数。
+    pub periodic_checks: u32,
+    /// 已处理的控制命令（按执行顺序）。
+    pub commands_handled: Vec<String>,
+    /// 最后一次成功加载的关卡名（若有）。
+    pub last_level: Option<String>,
+    /// 退出前执行的 `remove_all_players` 移除玩家计数。
+    pub removed_players_on_shutdown: usize,
+    /// 已接受的 TCP 连接数。
+    pub accepted_connections: u32,
+    /// 正常停机日志文案（匹配 `SERVER_STOP_LOG_MSG`）。
+    pub stop_log: String,
+    /// 退出时的 `GameInfo` 快照。
+    pub final_room_info: GameInfo,
+}
+
+struct LiveTcpPeer {
+    connection_id: u32,
+    stream: TcpStream,
+    read_buf: Vec<u8>,
+}
+
+fn try_drain_peer_frames(peer: &mut LiveTcpPeer) -> (Vec<RawMessage>, bool) {
+    let mut frames = Vec::new();
+    let mut disconnected = false;
+    let mut tmp = [0u8; 2048];
+    loop {
+        match peer.stream.read(&mut tmp) {
+            Ok(0) => {
+                disconnected = true;
+                break;
+            }
+            Ok(n) => {
+                peer.read_buf.extend_from_slice(&tmp[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(_) => {
+                disconnected = true;
+                break;
+            }
+        }
+    }
+    while peer.read_buf.len() >= 2 {
+        let len = u16::from_be_bytes([peer.read_buf[0], peer.read_buf[1]]) as usize;
+        if peer.read_buf.len() < 2 + len {
+            break;
+        }
+        let chunk: Vec<u8> = peer.read_buf.drain(..2 + len).collect();
+        if let Some((frame, _)) = Frame::decode(&chunk) {
+            if let Some(msg) = parse_message(&frame.payload) {
+                frames.push(msg);
+            }
+        }
+    }
+    (frames, disconnected)
+}
+
+/// 原版 `graphwar_game_server::game_server_thread`（独立自由函数，三平台反汇编恢复）。
+///
+/// 逐段语义（证据档：**观测/逐位**）：
+/// 1. 按原版 20-manager 装配序构造并向 `GraphwarModuleContainer` 注册全部 20 个管理器
+///    （`GraphwarTickHandler` 至 `GraphwarRankManager`，`GraphwarGameStateManager` 侧 `is_server = true`）；
+/// 2. 构造 `GameServerData` 并注册全部 9 条 `ROOM_INFO_UPDATE_EVENTS`；
+/// 3. 绑定非阻塞 TCP 监听套接字，向 `port_tx` 发送 `Ok(port)`（失败则发送 `Err` 并退出）；
+/// 4. 60 Hz 主循环（`while running`）：
+///    - 检查 `GraphwarTickHandler::get_time_to_tick()`：到期时推进 `tick()`、经
+///      `GraphwarEventHandler::process_events` 泵送事件、每 300 tick（5 秒）执行周期检查；
+///    - 未到期时排空全部控制命令：`"stop"`（置 `running = false`）、`"level_..."`（分派
+///      `GraphwarLevelManager::execute_setup_level`）、`"name_..."`（更新默认房名并广播
+///      `GameNameInfo`）、`"reset_modes"`（复位模式/回合/时钟/状态/锁位），并轮询非阻塞 TCP 连接；
+/// 5. 退出循环后记录 `SERVER_STOP_LOG_MSG`，调用 `remove_all_players` 并最后泵一次事件队列完成收尾。
+pub fn game_server_thread(
+    config: ServerThreadConfig,
+    channels: ServerThreadChannels,
+) -> ServerThreadSummary {
+    use crate::events::Event;
+    use crate::graphwar_ban_list::GraphwarBanList;
+    use crate::graphwar_color_manager::GraphwarColorManager;
+    use crate::graphwar_effect_manager::GraphwarEffectManager;
+    use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
+    use crate::graphwar_event_queue::GraphwarEventQueue;
+    use crate::graphwar_function_manager::GraphwarFunctionManager;
+    use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+    use crate::graphwar_life_manager::LifeState;
+    use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use crate::graphwar_name_manager::GraphwarNameManager;
+    use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+    use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+    use crate::graphwar_rank_manager::GraphwarRankManager;
+    use crate::graphwar_server_connection_handler::GraphwarServerConnectionHandler;
+    use crate::graphwar_soldier_manager::SoldierTable;
+    use crate::graphwar_target_manager::GraphwarTargetManager;
+    use crate::graphwar_team_manager::GraphwarTeamManager;
+    use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND, NANOS_PER_TICK};
+    use std::time::Duration;
+
+    // 1. 绑定非阻塞 TCP 监听套接字（原版在构造 ServerConnectionHandler 时执行）
+    let bind_res = TcpListener::bind(&config.bind_addr).or_else(|err| {
+        if config.fallback_ipv4 && config.bind_addr == SERVER_DEFAULT_BIND_ADDR {
+            TcpListener::bind("127.0.0.1:0")
+        } else {
+            Err(err)
+        }
+    });
+    let listener = match bind_res {
+        Ok(l) => l,
+        Err(e) => {
+            let msg = format!("{SERVER_BIND_FAILED_PREFIX}{e}");
+            let _ = channels.port_tx.send(Err(msg));
+            let final_room_info = channels
+                .room_info
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            return ServerThreadSummary {
+                bound_port: None,
+                bound_addr: None,
+                assembled_managers: 0,
+                room_info_subscriptions: 0,
+                ticks_executed: 0,
+                periodic_checks: 0,
+                commands_handled: Vec::new(),
+                last_level: None,
+                removed_players_on_shutdown: 0,
+                accepted_connections: 0,
+                stop_log: String::new(),
+                final_room_info,
+            };
+        }
+    };
+    let local_addr = listener
+        .local_addr()
+        .expect("bound TcpListener must have local_addr");
+    let local_port = local_addr.port();
+    listener
+        .set_nonblocking(true)
+        .expect(SERVER_NONBLOCKING_ERR_MSG);
+
+    // 2. 装配 20 个原版管理器进 GraphwarModuleContainer（顺序严格对齐 SERVER_MANAGER_NAMES）
+    let event_queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+    let weak_modules = Rc::downgrade(&modules);
+
+    let tick_handler = Rc::new(RefCell::new(GraphwarTickHandler::new(0, 0)));
+    let ban_list = Rc::new(RefCell::new(GraphwarBanList::new()));
+    let server_conn_handler = Rc::new(RefCell::new(GraphwarServerConnectionHandler::default()));
+    let player_manager = Rc::new(RefCell::new(GraphwarPlayerManager::new()));
+    let soldier_manager = Rc::new(RefCell::new(SoldierTable::new()));
+    let plane_pos_manager = GraphwarPlanePosManager::new(Rc::clone(&event_queue));
+    let initial_room = RoomState {
+        room_name: config.room_name.clone(),
+        game_state: "Setup".into(),
+        axis_mode: "EveryUnit".into(),
+        function_mode: "NormalFunction".into(),
+        turn_mode: "SequentialTurns".into(),
+        time_mode: "Timer1m".into(),
+    };
+    let game_state_manager = Rc::new(RefCell::new(GraphwarGameStateManager::new(
+        initial_room,
+        Vec::new(),
+        Vec::new(),
+        (0, 0),
+    )));
+    let function_manager =
+        GraphwarFunctionManager::new(Rc::clone(&event_queue), weak_modules.clone());
+    let target_manager = Rc::new(RefCell::new(GraphwarTargetManager::new()));
+    let team_manager = Rc::new(RefCell::new(GraphwarTeamManager::new()));
+    let life_manager = Rc::new(RefCell::new(LifeState::new()));
+    let obstacle_manager = Rc::new(RefCell::new(GraphwarObstacleManager::skeleton()));
+    let turn_manager = Rc::new(RefCell::new(TurnManager::new()));
+    let effect_manager = Rc::new(RefCell::new(GraphwarEffectManager::new()));
+    let mode_manager = Rc::new(RefCell::new(GraphwarModeManager::new(
+        AxisMode::EveryUnit,
+        FunctionMode::NormalFunction,
+        TimeMode::Timer1m,
+    )));
+    let graphics_manager = Rc::new(RefCell::new(GraphwarGraphicsManager::new()));
+    let entity_effect_manager = Rc::new(RefCell::new(GraphwarEntityEffectManager::new()));
+    let name_manager = Rc::new(RefCell::new(GraphwarNameManager::new()));
+    let color_manager = Rc::new(RefCell::new(GraphwarColorManager::new()));
+    let rank_manager = Rc::new(RefCell::new(GraphwarRankManager::new()));
+
+    {
+        let mut container = modules.borrow_mut();
+        container.add_module(Rc::clone(&tick_handler));
+        container.add_module(Rc::clone(&ban_list));
+        container.add_module(Rc::clone(&server_conn_handler));
+        container.add_module(Rc::clone(&player_manager));
+        container.add_module(Rc::clone(&soldier_manager));
+        container.add_module(Rc::clone(&plane_pos_manager));
+        container.add_module(Rc::clone(&game_state_manager));
+        container.add_module(Rc::clone(&function_manager));
+        container.add_module(Rc::clone(&target_manager));
+        container.add_module(Rc::clone(&team_manager));
+        container.add_module(Rc::clone(&life_manager));
+        container.add_module(Rc::clone(&obstacle_manager));
+        container.add_module(Rc::clone(&turn_manager));
+        container.add_module(Rc::clone(&effect_manager));
+        container.add_module(Rc::clone(&mode_manager));
+        container.add_module(Rc::clone(&graphics_manager));
+        container.add_module(Rc::clone(&entity_effect_manager));
+        container.add_module(Rc::clone(&name_manager));
+        container.add_module(Rc::clone(&color_manager));
+        container.add_module(Rc::clone(&rank_manager));
+    }
+    let assembled_managers = modules.borrow().len();
+
+    // 3. 初始化 GameServerData + 订阅 9 条房间信息更新事件 + 汇报本地端口
+    let mut server_bits = ManagerBytes {
+        is_server: true,
+        winner: 3,
+        ..ManagerBytes::default()
+    };
+    {
+        let mut st = channels
+            .room_state
+            .lock()
+            .expect("RoomInfoState mutex poisoned");
+        st.local_port = local_port;
+        st.manager_bytes = server_bits.clone();
+    }
+    let mut server_data = GameServerData::new(
+        Rc::clone(&modules),
+        Arc::clone(&channels.room_state),
+        Arc::clone(&channels.room_info),
+    );
+    let room_info_update = server_data.subscribe_to_room_info_updates();
+    // 同步订阅 tick_event 与控制核心事件，让 event_handler.process_events 完整记录泵送
+    let _ = server_data.event_handler.subscribe_to_event("tick_event");
+    let _ = server_data
+        .event_handler
+        .subscribe_to_event("new_connection_event");
+    let _ = server_data
+        .event_handler
+        .subscribe_to_event("connection_removed_event");
+    room_info_update.call();
+
+    let _ = channels.port_tx.send(Ok(local_port));
+
+    // 4. 60 Hz 主循环
+    let mut running = true;
+    let mut default_name = config.room_name.clone();
+    let mut ticks_executed: u32 = 0;
+    let mut periodic_checks: u32 = 0;
+    let mut commands_handled: Vec<String> = Vec::new();
+    let mut last_level: Option<String> = None;
+    let mut rng = ChaCha12::from_seed(&config.seed);
+    let mut next_entity_id: u32 = 100;
+    let mut next_connection_id: u32 = 1;
+    let mut accepted_connections: u32 = 0;
+    let mut peers: Vec<LiveTcpPeer> = Vec::new();
+    let started_at = Instant::now();
+    let mut virtual_nanos: u64 = 0;
+    let sleep_cap = Duration::from_millis(config.max_sleep_ms.max(1));
+
+    let drain_events = |queue: &Rc<RefCell<GraphwarEventQueue>>,
+                        handler: &mut GraphwarEventHandler,
+                        update: &RoomInfoUpdate,
+                        state_slot: &Arc<Mutex<RoomInfoState>>,
+                        bits: &ManagerBytes| {
+        let batch = queue.borrow_mut().send_buffer();
+        if batch.is_empty() {
+            return;
+        }
+        let delivered = handler.process_events(batch);
+        let touches_room_info = delivered.iter().any(|ev| {
+            matches!(
+                ev,
+                Event::GameNameInfo
+                    | Event::PlayerInfo
+                    | Event::GameStateInfo
+                    | Event::AxisModeInfo
+                    | Event::FunctionModeInfo
+                    | Event::TurnModeInfo
+                    | Event::TimeModeInfo
+                    | Event::EntityRemoved
+                    | Event::LockInfo
+            )
+        });
+        if touches_room_info {
+            if let Ok(mut st) = state_slot.lock() {
+                st.manager_bytes = bits.clone();
+            }
+            update.call();
+        }
+    };
+
+    while running {
+        // 4a. 接受新到达的非阻塞 TCP 客户端连接
+        loop {
+            match listener.accept() {
+                Ok((stream, _peer_addr)) => {
+                    let _ = stream.set_nonblocking(true);
+                    let cid = next_connection_id;
+                    next_connection_id = next_connection_id.wrapping_add(1);
+                    accepted_connections = accepted_connections.wrapping_add(1);
+                    peers.push(LiveTcpPeer {
+                        connection_id: cid,
+                        stream,
+                        read_buf: Vec::new(),
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            }
+        }
+
+        // 4b. 轮询已连接 TCP 客户端的入站帧
+        let mut disconnected_indices = Vec::new();
+        for (idx, peer) in peers.iter_mut().enumerate() {
+            let (frames, closed) = try_drain_peer_frames(peer);
+            for frame in frames {
+                match frame.kind.as_str() {
+                    "NewConnectionRequest" => {
+                        let state_now = game_state_manager.borrow().game_state();
+                        let reply_events = game_state_manager
+                            .borrow_mut()
+                            .handle_new_connection_event(
+                                &mut server_bits,
+                                state_now,
+                                &player_manager.borrow(),
+                                peer.connection_id,
+                            );
+                        for ev in reply_events {
+                            event_queue.borrow_mut().add_event(ev);
+                        }
+                        let room_snap = game_state_manager.borrow().room.clone();
+                        let msgs = on_new_connection(&room_snap, i64::from(peer.connection_id));
+                        let _ = send(&mut peer.stream, &msgs);
+                    }
+                    "TickRequest" => {
+                        let cur_tick = i64::from(tick_handler.borrow().current_tick);
+                        let now_ms = started_at.elapsed().as_millis() as i64;
+                        let msg = on_tick_request(cur_tick, 0, now_ms);
+                        let _ = send(&mut peer.stream, &[msg]);
+                    }
+                    "ConnectionRemoved" => {
+                        disconnected_indices.push(idx);
+                    }
+                    _ => {}
+                }
+            }
+            if closed && !disconnected_indices.contains(&idx) {
+                disconnected_indices.push(idx);
+            }
+        }
+        for idx in disconnected_indices.into_iter().rev() {
+            let removed = peers.remove(idx);
+            let plan = game_state_manager
+                .borrow_mut()
+                .handle_connection_removed_event(
+                    &mut server_bits,
+                    &player_manager.borrow(),
+                    removed.connection_id,
+                );
+            for ev in plan.events {
+                event_queue.borrow_mut().add_event(ev);
+            }
+        }
+
+        // 4c. 判断下一个 60 Hz tick 是否到期（nanos == NANOS_PER_SECOND 即原版 Option::None）
+        if config.virtual_clock {
+            virtual_nanos = virtual_nanos.saturating_add(u64::from(NANOS_PER_TICK) + 1);
+            tick_handler.borrow_mut().set_clock_override(Some((
+                virtual_nanos / u64::from(NANOS_PER_SECOND),
+                (virtual_nanos % u64::from(NANOS_PER_SECOND)) as u32,
+            )));
+        }
+
+        let time_to_tick = tick_handler.borrow().get_time_to_tick();
+        let tick_due = time_to_tick.1 == NANOS_PER_SECOND;
+
+        if tick_due {
+            let current_tick = tick_handler.borrow_mut().tick();
+            ticks_executed = ticks_executed.wrapping_add(1);
+            for ev in tick_handler.borrow_mut().take_outbox() {
+                event_queue.borrow_mut().add_event(ev);
+            }
+
+            // 推进受 tick 驱动的核心管理器
+            let _ = life_manager.borrow_mut().handle_tick(current_tick);
+            for ev in life_manager.borrow_mut().take_outbox() {
+                event_queue.borrow_mut().add_event(ev);
+            }
+            let _ = effect_manager.borrow_mut().tick(current_tick);
+            let step = game_state_manager.borrow_mut().handle_tick_segments(
+                &mut server_bits,
+                current_tick,
+                None,
+            );
+            for ev in step.emitted_events {
+                event_queue.borrow_mut().add_event(ev);
+            }
+
+            drain_events(
+                &event_queue,
+                &mut server_data.event_handler,
+                &room_info_update,
+                &channels.room_state,
+                &server_bits,
+            );
+
+            // 每 300 tick（5 秒）执行一次周期维护检查
+            if current_tick % SERVER_PERIODIC_TICK_MODULO == 0 {
+                periodic_checks = periodic_checks.wrapping_add(1);
+                if let Ok(mut st) = channels.room_state.lock() {
+                    st.manager_bytes = server_bits.clone();
+                }
+                room_info_update.call();
+            }
+
+            // 虚拟时钟或有界 tick 模式下也在每 tick 后排空控制命令，确保 stop/level 及时响应
+            if config.virtual_clock {
+                while let Ok(item) = channels.inbound.try_recv() {
+                    if let RxTxData::Text(cmd) = item {
+                        handle_server_control_command(
+                            &cmd,
+                            &mut running,
+                            &mut default_name,
+                            &mut commands_handled,
+                            &mut last_level,
+                            &peers,
+                            &mut next_entity_id,
+                            &mut rng,
+                            &game_state_manager,
+                            &mut server_bits,
+                            &player_manager,
+                            &team_manager,
+                            &soldier_manager,
+                            &target_manager,
+                            &life_manager,
+                            &entity_effect_manager,
+                            &mode_manager,
+                            &turn_manager,
+                            &tick_handler,
+                            &event_queue,
+                            &channels.outbound,
+                        );
+                    }
+                }
+                drain_events(
+                    &event_queue,
+                    &mut server_data.event_handler,
+                    &room_info_update,
+                    &channels.room_state,
+                    &server_bits,
+                );
+            }
+
+            if config.max_ticks.is_some_and(|limit| ticks_executed >= limit) {
+                running = false;
+            }
+        } else {
+            // 未到期分支：排空全部控制命令（"stop" / "level_..." / "name_..." / "reset_modes"）
+            while let Ok(item) = channels.inbound.try_recv() {
+                if let RxTxData::Text(cmd) = item {
+                    handle_server_control_command(
+                        &cmd,
+                        &mut running,
+                        &mut default_name,
+                        &mut commands_handled,
+                        &mut last_level,
+                        &peers,
+                        &mut next_entity_id,
+                        &mut rng,
+                        &game_state_manager,
+                        &mut server_bits,
+                        &player_manager,
+                        &team_manager,
+                        &soldier_manager,
+                        &target_manager,
+                        &life_manager,
+                        &entity_effect_manager,
+                        &mode_manager,
+                        &turn_manager,
+                        &tick_handler,
+                        &event_queue,
+                        &channels.outbound,
+                    );
+                }
+            }
+            drain_events(
+                &event_queue,
+                &mut server_data.event_handler,
+                &room_info_update,
+                &channels.room_state,
+                &server_bits,
+            );
+
+            if !running {
+                break;
+            }
+
+            // 再次查询剩余等待时间并按需休眠
+            let (secs, nanos) = tick_handler.borrow().get_time_to_tick();
+            if nanos != NANOS_PER_SECOND {
+                let wait = Duration::new(secs, nanos).min(sleep_cap);
+                if !wait.is_zero() {
+                    std::thread::sleep(wait);
+                }
+            }
+        }
+    }
+
+    // 5. 优雅停机：记录停止日志、调用 remove_all_players、最后泵一次事件并刷新房间信息
+    let removed = game_state_manager
+        .borrow_mut()
+        .remove_all_players(&mut server_bits, &player_manager.borrow());
+    let removed_players_on_shutdown = removed.len();
+    for ev in removed {
+        event_queue.borrow_mut().add_event(ev);
+    }
+    drain_events(
+        &event_queue,
+        &mut server_data.event_handler,
+        &room_info_update,
+        &channels.room_state,
+        &server_bits,
+    );
+    let _ = channels
+        .outbound
+        .send(RxTxData::Text(SERVER_STOP_LOG_MSG.to_string()));
+    let final_room_info = channels
+        .room_info
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+
+    ServerThreadSummary {
+        bound_port: Some(local_port),
+        bound_addr: Some(local_addr),
+        assembled_managers,
+        room_info_subscriptions: ROOM_INFO_UPDATE_EVENTS.len(),
+        ticks_executed,
+        periodic_checks,
+        commands_handled,
+        last_level,
+        removed_players_on_shutdown,
+        accepted_connections,
+        stop_log: SERVER_STOP_LOG_MSG.to_string(),
+        final_room_info,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_server_control_command(
+    cmd: &str,
+    running: &mut bool,
+    default_name: &mut String,
+    commands_handled: &mut Vec<String>,
+    last_level: &mut Option<String>,
+    peers: &[LiveTcpPeer],
+    next_entity_id: &mut u32,
+    rng: &mut ChaCha12,
+    game_state_manager: &Rc<RefCell<GraphwarGameStateManager>>,
+    server_bits: &mut ManagerBytes,
+    player_manager: &Rc<RefCell<crate::graphwar_player_manager::GraphwarPlayerManager>>,
+    team_manager: &Rc<RefCell<crate::graphwar_team_manager::GraphwarTeamManager>>,
+    soldier_manager: &Rc<RefCell<crate::graphwar_soldier_manager::SoldierTable>>,
+    target_manager: &Rc<RefCell<crate::graphwar_target_manager::GraphwarTargetManager>>,
+    life_manager: &Rc<RefCell<crate::graphwar_life_manager::LifeState>>,
+    entity_effect_manager: &Rc<
+        RefCell<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>,
+    >,
+    mode_manager: &Rc<RefCell<GraphwarModeManager>>,
+    turn_manager: &Rc<RefCell<TurnManager>>,
+    tick_handler: &Rc<RefCell<crate::graphwar_tick_handler::GraphwarTickHandler>>,
+    event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
+    outbound: &mpsc::Sender<RxTxData>,
+) {
+    use crate::graphwar_level_manager::GraphwarLevelManager;
+    use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use crate::graphwar_turn_manager::TurnMode;
+
+    commands_handled.push(cmd.to_string());
+
+    if cmd == SERVER_STOP_CMD {
+        *running = false;
+        return;
+    }
+
+    if cmd.starts_with(SERVER_LEVEL_PREFIX) {
+        let first_conn_id = peers.first().map_or(1, |p| p.connection_id);
+        let human_pid = *next_entity_id;
+        *next_entity_id = next_entity_id.wrapping_add(1);
+        let mut next_rng = || rng.next_u64();
+        let exec = GraphwarLevelManager::execute_setup_level(
+            cmd,
+            first_conn_id,
+            human_pid,
+            next_entity_id,
+            &mut game_state_manager.borrow_mut(),
+            server_bits,
+            &mut player_manager.borrow_mut(),
+            &mut team_manager.borrow_mut(),
+            &mut soldier_manager.borrow_mut(),
+            &mut target_manager.borrow_mut(),
+            &mut life_manager.borrow_mut(),
+            &mut entity_effect_manager.borrow_mut(),
+            &mut mode_manager.borrow_mut(),
+            &mut turn_manager.borrow_mut(),
+            &mut next_rng,
+        );
+        if let Some(done) = exec {
+            for ev in done.emitted_events {
+                event_queue.borrow_mut().add_event(ev);
+            }
+            *last_level = Some(cmd.to_string());
+            let _ = outbound.send(RxTxData::Text(format!("level_ready:{cmd}")));
+        }
+        return;
+    }
+
+    if let Some(new_name) = cmd.strip_prefix(SERVER_NAME_PREFIX) {
+        *default_name = new_name.to_string();
+        let events = game_state_manager.borrow_mut().set_name(new_name);
+        for ev in events {
+            event_queue.borrow_mut().add_event(ev);
+        }
+        return;
+    }
+
+    if cmd == SERVER_RESET_MODES_CMD {
+        {
+            let mut mm = mode_manager.borrow_mut();
+            let _ = mm.set_time_mode(TimeMode::Timer1m);
+            let _ = mm.set_axis_mode(AxisMode::EveryUnit);
+            let _ = mm.set_function_mode(FunctionMode::NormalFunction);
+            for ev in mm.take_outbox() {
+                event_queue.borrow_mut().add_event(ev);
+            }
+        }
+        {
+            let mut tm = turn_manager.borrow_mut();
+            tm.set_turn_mode(TurnMode::SequentialTurns);
+            for ev in tm.take_outbox() {
+                event_queue.borrow_mut().add_event(ev);
+            }
+        }
+        {
+            let mut th = tick_handler.borrow_mut();
+            th.current_tick = 0;
+            th.elapsed_nanos = 0;
+        }
+        server_bits.reset_targets_on_partial_hit = false;
+        server_bits.return_to_setup_tick = None;
+        let mut gsm = game_state_manager.borrow_mut();
+        gsm.room.time_mode = "Timer1m".to_string();
+        gsm.room.axis_mode = "EveryUnit".to_string();
+        gsm.room.function_mode = "NormalFunction".to_string();
+        gsm.room.turn_mode = "SequentialTurns".to_string();
+        let mut emitted = gsm.set_state(server_bits, GameState::Setup, &[]);
+        emitted.extend(gsm.set_name(default_name));
+        emitted.extend(gsm.set_lock(server_bits, false));
+        for ev in emitted {
+            event_queue.borrow_mut().add_event(ev);
+        }
+    }
+}
+
+/// 托管内嵌 `game_server_thread` 的高层句柄（供 Wave 4 Slice 3 战役/LAN 房主路径使用）。
+pub struct EmbeddedServerHandle {
+    pub server: GraphwarGameServer,
+    port_rx: Option<mpsc::Receiver<Result<u16, String>>>,
+    cached_port: Option<u16>,
+    pub room_info: Arc<Mutex<GameInfo>>,
+    pub room_state: Arc<Mutex<RoomInfoState>>,
+    pub summary: Arc<Mutex<Option<ServerThreadSummary>>>,
+}
+
+impl GraphwarGameServer {
+    /// 以原版 `start` 线程模型拉起真实的 `game_server_thread`（含 20-manager 装配与 60 Hz 循环）。
+    pub fn spawn_embedded(
+        room_id: Option<u16>,
+        config: ServerThreadConfig,
+    ) -> EmbeddedServerHandle {
+        let room_info = Arc::new(Mutex::new(GameInfo::default()));
+        let room_state = Arc::new(Mutex::new(RoomInfoState::default()));
+        let summary = Arc::new(Mutex::new(None));
+
+        let ri = Arc::clone(&room_info);
+        let rs = Arc::clone(&room_state);
+        let sum = Arc::clone(&summary);
+
+        let (server, port_rx) = Self::start(room_id, move |endpoints, port_tx| {
+            let channels = ServerThreadChannels {
+                inbound: endpoints.inbound,
+                outbound: endpoints.outbound,
+                port_tx,
+                room_info: ri,
+                room_state: rs,
+            };
+            let result = game_server_thread(config, channels);
+            if let Ok(mut slot) = sum.lock() {
+                *slot = Some(result);
+            }
+        });
+
+        EmbeddedServerHandle {
+            server,
+            port_rx: Some(port_rx),
+            cached_port: None,
+            room_info,
+            room_state,
+            summary,
+        }
+    }
+}
+
+impl EmbeddedServerHandle {
+    /// 首次调用时阻塞读取 `game_server_thread` 上报的端口并缓存（与 `ServerPortSlot::get_server_port` 同口径）。
+    pub fn get_server_port(&mut self) -> Result<u16, String> {
+        if let Some(p) = self.cached_port {
+            return Ok(p);
+        }
+        let Some(rx) = self.port_rx.take() else {
+            return Err(SERVER_THREAD_DIED.to_string());
+        };
+        match rx.recv() {
+            Ok(Ok(port)) => {
+                self.cached_port = Some(port);
+                Ok(port)
+            }
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(SERVER_THREAD_DIED.to_string()),
+        }
+    }
+
+    /// 向服务端线程下发战役关卡命令（如 `"level_6"`）。
+    pub fn setup_level(&self, level_name: &str) -> bool {
+        self.server
+            .to_server
+            .send(RxTxData::Text(level_name.to_string()))
+            .is_ok()
+    }
+
+    /// 向服务端线程下发改名命令（自动加 `"name_"` 前缀）。
+    pub fn set_room_name(&self, name: &str) -> bool {
+        self.server
+            .to_server
+            .send(RxTxData::Text(format!("{SERVER_NAME_PREFIX}{name}")))
+            .is_ok()
+    }
+
+    /// 向服务端线程下发 `"reset_modes"` 命令。
+    pub fn reset_modes(&self) -> bool {
+        self.server
+            .to_server
+            .send(RxTxData::Text(SERVER_RESET_MODES_CMD.to_string()))
+            .is_ok()
+    }
+
+    /// 读取当前共享的 `GameInfo` 快照。
+    pub fn room_info_snapshot(&self) -> GameInfo {
+        self.room_info
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    /// 发送 `"stop"` 命令并 join 后台服务端线程（失败按 `SERVER_JOIN_FAILED_MSG` 报错），返回退出摘要。
+    pub fn stop(&mut self) -> Option<ServerThreadSummary> {
+        let _ = self
+            .server
+            .to_server
+            .send(RxTxData::Text(SERVER_STOP_CMD.to_string()));
+        self.server.join().expect(SERVER_JOIN_FAILED_MSG);
+        self.summary.lock().ok().and_then(|s| s.clone())
+    }
+}
+
 #[cfg(test)]
 mod f3_start_tests {
     use super::*;

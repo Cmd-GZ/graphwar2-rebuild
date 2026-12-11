@@ -130,12 +130,33 @@ use crate::game::GraphwarGameStateManager;
 #[cfg(test)]
 use crate::game::Match;
 use crate::graphwar_color_manager::{ColorInfo, ColorRng, GraphwarColorManager};
+use crate::graphwar_effect_manager::{EffectInfo, EffectType, GraphwarEffectManager};
+use crate::graphwar_entity_effect_manager::{EntityEffectInfo, BOT_SKIN_PREFIX};
+use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
+use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_soldier_manager::SoldierTable;
+use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamEvent, TeamTable};
 use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 use crate::turnstate::GameState;
+use std::collections::BTreeMap;
+
+/// `EndingGame` 状态下等待自动返回 `Setup` 的延迟 tick 数（300 tick = 60 Hz 下 5.0 秒）。
+///
+/// 证据档：**逐位**（三平台 `queue_end_turn_trigger` 闭包立即数 300 写入回大厅截止 tick，
+/// `handle_tick` 第 ③ 段在服务端侧判 `now_tick > return_to_setup_tick` 后清零并回 `Setup`）。
+pub const ENDING_TO_SETUP_DELAY_TICKS: u32 = 300;
+
+/// 挂在 `handle_tick` 第 ① 段（按 tick 索引的触发器表）中的延迟触发项。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TickTrigger {
+    /// 由 `queue_end_turn_trigger` 排入的回合结束触发器。
+    EndTurn,
+    /// 调用方自定义的按 tick 触发标记（供上层编排与测试使用）。
+    Custom(u32),
+}
 
 /// `tick_event` 的判别值（订阅 1；也是 [`Event::TickEvent`]）。
 pub const EVENT_TICK: u16 = 0;
@@ -526,6 +547,19 @@ pub struct ManagerBytes {
     /// 原版 `GraphwarGameStateManager` 断开连接原因（`Option<String>`，由 `set_disconnect_reason`
     /// 与下行 `ConnectionRemoved` 臂写入，由 `get_disconnect_reason` 读取）。
     pub disconnection_reason: Option<String>,
+    /// 靶子部分命中回合末全复原标志（数据偏移 285 / RcInner 偏移 309，C-04 三平台裁决）。
+    ///
+    /// 构造默认 `false`；仅第 6 / 8 / 10 / 13 / 17 关由对应 `setup_level_*` 置为 `true`。
+    pub reset_targets_on_partial_hit: bool,
+    /// `EndingGame` 进入后排定的自动返回 `Setup` 截止 tick（数据偏移 192..200）。
+    ///
+    /// 由 `queue_end_turn_trigger` 闭包在进入 `EndingGame` 时设为 `Some(current_tick + 300)`；
+    /// `handle_tick` 第 ③ 段在服务端侧判 `now_tick > target` 时清为 `None` 并回 `Setup`。
+    pub return_to_setup_tick: Option<u32>,
+    /// 按精确触发 tick 索引的待执行触发器表（数据偏移 232，`handle_tick` 第 ① 段消费）。
+    pub pending_tick_triggers: BTreeMap<u32, Vec<TickTrigger>>,
+    /// 服务端在 `handle_entity_removed_event` 中发布 `EffectInfo` 时分配的递增特效 id。
+    pub next_effect_id: u32,
 }
 
 impl ManagerBytes {
@@ -582,6 +616,37 @@ pub enum SkipVote {
     Recorded,
     /// 全员都投过 ⇒ 原版尾跳 `setup_and_start_game`（`0x473e1e`/`0x473e22`）。
     AllVoted,
+}
+
+/// [`GraphwarGameStateManager::handle_entity_removed_event`] 的执行回执。
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntityRemovedPlan {
+    pub removed_id: u32,
+    pub death_effects: Vec<EffectInfo>,
+    pub events: Vec<Event>,
+    pub auto_fire: bool,
+}
+
+/// [`GraphwarGameStateManager::handle_tick_segments`] 的三段执行结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TickStepOutcome {
+    pub now_tick: u32,
+    pub fired_triggers: Vec<TickTrigger>,
+    pub auto_fire: bool,
+    pub returned_to_setup: bool,
+    pub emitted_events: Vec<Event>,
+}
+
+/// [`GraphwarGameStateManager::execute_end_turn_trigger`] 的执行结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndTurnOutcome {
+    pub turn_count: u32,
+    pub ended: bool,
+    pub winner: Option<u8>,
+    pub return_to_setup_tick: Option<u32>,
+    pub reset_targets: Vec<u32>,
+    pub next_state: GameState,
+    pub emitted_events: Vec<Event>,
 }
 
 impl GraphwarGameStateManager {
@@ -724,6 +789,236 @@ impl GraphwarGameStateManager {
         self.room.room_name = name.to_string();
         self.events.publish(Event::GameNameInfo);
         vec![Event::GameNameInfo]
+    }
+
+    /// 完整 `GraphwarGameStateManager::handle_graphics_info`（订阅 6：`skin_graphics_info_event`，
+    /// 判别值 51；发布方向补齐判别值 56 `EntityEffectInfo`）。
+    ///
+    /// 逐指令语义（**逐位**，Linux / ARM64 / Windows 三平台一致）：
+    /// 1. 仅接受 `graphics_str.len() >= 4 && graphics_str.starts_with("bot_")`，其余直接返回空；
+    /// 2. 通过 `SoldierTable::get_soldiers_from_owner(entity_id)` 枚举该玩家名下全部士兵；
+    /// 3. 对每名士兵将 `GraphwarEntityEffectManager` 改写为 `EffectType::Ash`（判别值 3），
+    ///    并广播一条 `EntityEffectInfo`（判别值 56）。
+    pub fn handle_graphics_info(
+        &mut self,
+        soldiers: &SoldierTable,
+        entity_id: u32,
+        graphics_str: &str,
+    ) -> Vec<EntityEffectInfo> {
+        self.events.deliver(Event::SkinGraphicsInfo);
+        if graphics_str.len() < BOT_SKIN_PREFIX.len() || !graphics_str.starts_with(BOT_SKIN_PREFIX) {
+            return Vec::new();
+        }
+        let owned = soldiers.get_soldiers_from_owner(entity_id);
+        let mut emitted = Vec::with_capacity(owned.len());
+        for sid in owned {
+            self.entity_effects.set_entity_effect(sid, EffectType::Ash);
+            self.events.publish(Event::EntityEffectInfo);
+            emitted.push(EntityEffectInfo {
+                entity_id: sid,
+                effect_type: EffectType::Ash,
+            });
+        }
+        emitted
+    }
+
+    /// 完整 `GraphwarGameStateManager::handle_entity_removed_event`（订阅 3：`entity_removed_event`，
+    /// 判别值 14；发布方向补齐判别值 44 `EffectInfo` 与 `removed_entities`/`pending_fire` 清理）。
+    ///
+    /// 逐指令语义（**观测/逐位**，Linux / ARM64 交叉验证）：
+    /// 1. 从 `bits.removed_entities` 中摘除 `entity_id`（闭合待移除表的消费点）；
+    /// 2. 清理 `entity_effects` 表项；
+    /// 3. 枚举 `soldiers.get_soldiers_from_owner(entity_id)`：对每名仍存活（`get_alive & 1 != 0`，
+    ///    跳过 `Dead=0` 与 `Missing=2`）且有位置记录的士兵，分配递增 `effect_id`，写入
+    ///    `GraphwarEffectManager` 并广播 `EffectInfo`（判别值 44，`EffectType::Death`，`start_tick = current_tick`）；
+    /// 4. 从 `bits.pending_fire` 中摘除 `entity_id`；若表变空且处于服务端 `WaitingForFunctions`，
+    ///    置 `auto_fire = true` 通知调用方触发 `fire_functions`。
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_entity_removed_event(
+        &mut self,
+        bits: &mut ManagerBytes,
+        state: GameState,
+        soldiers: &SoldierTable,
+        life: &LifeState,
+        positions: &GraphwarPlanePosManager,
+        effects: &mut GraphwarEffectManager,
+        current_tick: u32,
+        entity_id: u32,
+    ) -> EntityRemovedPlan {
+        self.events.deliver(Event::EntityRemoved);
+        let _ = self.entity_effects.handle_entity_removed_event(
+            crate::graphwar_entity_effect_manager::ENTITY_REMOVED_TAG,
+            entity_id,
+        );
+        bits.removed_entities.retain(|&id| id != entity_id);
+
+        let owned = soldiers.get_soldiers_from_owner(entity_id);
+        let mut death_effects = Vec::new();
+        let mut events = Vec::new();
+        for sid in owned {
+            let alive_byte = life.get_alive(sid);
+            if (alive_byte & 1) == 0 {
+                continue;
+            }
+            if let Some(pos) = positions.get_position(sid) {
+                let effect_id = bits.next_effect_id;
+                bits.next_effect_id = bits.next_effect_id.wrapping_add(1);
+                effects.add_effect(effect_id, (pos[0], pos[1]), EffectType::Death, current_tick);
+                self.events.publish(Event::EffectInfo);
+                events.push(Event::EffectInfo);
+                death_effects.push(EffectInfo {
+                    pos_x: pos[0],
+                    pos_y: pos[1],
+                    effect_id,
+                    start_tick: current_tick,
+                    effect_type: EffectType::Death,
+                });
+            }
+        }
+
+        bits.pending_fire.retain(|&id| id != entity_id);
+        let auto_fire =
+            bits.pending_fire.is_empty() && bits.is_server && state == GameState::WaitingForFunctions;
+
+        EntityRemovedPlan {
+            removed_id: entity_id,
+            death_effects,
+            events,
+            auto_fire,
+        }
+    }
+
+    /// 原版 `GraphwarGameStateManager::queue_end_turn_trigger`：将回合结束闭包按精确 `trigger_tick`
+    /// 登记到 `bits.pending_tick_triggers`，供 `handle_tick` 第 ① 段在到达该 tick 时取出执行。
+    ///
+    /// 证据档：**观测/逐位**（三平台 `handle_tick` 第 ① 段 + `queue_end_turn_trigger` 闭包）。
+    pub fn queue_end_turn_trigger(&mut self, bits: &mut ManagerBytes, trigger_tick: u32) {
+        bits.pending_tick_triggers
+            .entry(trigger_tick)
+            .or_default()
+            .push(TickTrigger::EndTurn);
+    }
+
+    /// 执行 `queue_end_turn_trigger` 闭包本体（三平台逐指令核验）：
+    ///
+    /// 1. `turn_count += 1`，广播 `TurnCountInfo`（判别值 58）；
+    /// 2. 判定 `limit_reached || !team1_alive || !team2_alive`：
+    ///    - 命中结束条件 ⇒ 转 `EndingGame`（广播 `GameStateInfo` + 按 `winner_byte` 写 `bits.winner`），
+    ///      并设置 `bits.return_to_setup_tick = Some(current_tick.wrapping_add(300))`；
+    ///    - 未结束 ⇒ 若 `bits.reset_targets_on_partial_hit` 为真（C-04 开关）且目标集合中仍有任一靶子存活
+    ///      （`get_alive & 1 != 0`），则将全部靶子经 `LifeState::set_alive(id, true)` 复原（广播 `LifeInfo`）；
+    ///      随后转 `WaitingForFunctions`（刷新 `bits.pending_fire` 并广播 `GameStateInfo`）。
+    pub fn execute_end_turn_trigger(
+        &mut self,
+        bits: &mut ManagerBytes,
+        targets: &GraphwarTargetManager,
+        life: &mut LifeState,
+        alive_teams: (bool, bool),
+        current_tick: u32,
+        next_turn_soldiers: &[u32],
+    ) -> EndTurnOutcome {
+        let mut emitted = Vec::new();
+        let new_count = self.turn_count_u32().wrapping_add(1);
+        emitted.extend(self.set_turn_count_u32(new_count));
+
+        let limit_reached = self.turn_limit_opt().is_some_and(|lim| new_count >= lim);
+        let (team1_alive, team2_alive) = alive_teams;
+
+        if limit_reached || !team1_alive || !team2_alive {
+            emitted.extend(self.set_state_with_alive_teams(
+                bits,
+                GameState::EndingGame,
+                &[],
+                alive_teams,
+            ));
+            let return_tick = current_tick.wrapping_add(ENDING_TO_SETUP_DELAY_TICKS);
+            bits.return_to_setup_tick = Some(return_tick);
+            return EndTurnOutcome {
+                turn_count: new_count,
+                ended: true,
+                winner: Some(bits.winner),
+                return_to_setup_tick: Some(return_tick),
+                reset_targets: Vec::new(),
+                next_state: GameState::EndingGame,
+                emitted_events: emitted,
+            };
+        }
+
+        let mut reset_targets = Vec::new();
+        if bits.reset_targets_on_partial_hit {
+            let mut ids: Vec<u32> = targets.targets().collect();
+            ids.sort_unstable();
+            let any_target_alive = ids.iter().any(|&id| (life.get_alive(id) & 1) != 0);
+            if any_target_alive {
+                for id in ids {
+                    life.set_alive(id, true);
+                    emitted.extend(life.take_outbox());
+                    reset_targets.push(id);
+                }
+            }
+        }
+
+        emitted.extend(self.set_state_with_alive_teams(
+            bits,
+            GameState::WaitingForFunctions,
+            next_turn_soldiers,
+            alive_teams,
+        ));
+        EndTurnOutcome {
+            turn_count: new_count,
+            ended: false,
+            winner: None,
+            return_to_setup_tick: None,
+            reset_targets,
+            next_state: GameState::WaitingForFunctions,
+            emitted_events: emitted,
+        }
+    }
+
+    /// 完整 `handle_tick` 三段控制流（段 ① 定时触发器 / 段 ② 超时自动开火 / 段 ③ 局末回大厅）。
+    ///
+    /// 逐指令语义（**逐位**，Linux / ARM64 / Windows 三平台一致）：
+    /// - 段 ①：从 `bits.pending_tick_triggers` 按精确键 `now_tick` 取出并移除全部到期触发器；
+    /// - 段 ②：若当前状态为 `WaitingForFunctions`、`end_of_turn_tick == Some(end)` 且
+    ///   `now_tick >= end` 且 `bits.is_server == true`，返回 `auto_fire = true`；
+    /// - 段 ③：若 `bits.return_to_setup_tick == Some(target)` 且 `now_tick > target`（严格大于）
+    ///   且 `bits.is_server == true`，清空截止 tick、将状态置回 `Setup` 并广播 `GameStateInfo`（判别值 30）。
+    pub fn handle_tick_segments(
+        &mut self,
+        bits: &mut ManagerBytes,
+        now_tick: u32,
+        end_of_turn_tick: Option<u32>,
+    ) -> TickStepOutcome {
+        self.events.deliver(Event::TickEvent);
+
+        // 段 ①：精确 tick 触发器出队
+        let fired_triggers = bits
+            .pending_tick_triggers
+            .remove(&now_tick)
+            .unwrap_or_default();
+
+        // 段 ②：回合超时自动开火闸门（state == WaitingForFunctions && now >= end && is_server）
+        let state = self.game_state();
+        let auto_fire = state == GameState::WaitingForFunctions
+            && end_of_turn_tick.is_some_and(|end| now_tick >= end)
+            && bits.is_server;
+
+        // 段 ③：局末倒计时（严格大于 + 仅服务端）⇒ 清零、回 Setup、广播 GameStateInfo (tag 30)
+        let mut emitted_events = Vec::new();
+        let mut returned_to_setup = false;
+        if bits.return_to_setup_tick.is_some_and(|target| now_tick > target) && bits.is_server {
+            bits.return_to_setup_tick = None;
+            emitted_events.extend(self.set_game_state_only(GameState::Setup));
+            returned_to_setup = true;
+        }
+
+        TickStepOutcome {
+            now_tick,
+            fired_triggers,
+            auto_fire,
+            returned_to_setup,
+            emitted_events,
+        }
     }
 
     /// 原版 `GraphwarGameStateManager::handle_new_connection_event`

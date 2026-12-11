@@ -1308,6 +1308,239 @@ impl GraphwarBackend {
         steps.push(ReplayStartStep::GoToNextCheckpoint);
         steps
     }
+
+    /// 原版 `GraphwarBackend::process`（60 Hz 每帧主循环驱动，三平台反汇编核验）。
+    ///
+    /// 逐指令执行顺序（证据档：**逐位/观测**）：
+    /// 1. 门控检查客户端槽（偏移 480，`self.client.is_some()`）：
+    ///    - 若回放播放器槽非空（`replay_slot_tag != PLAYER_SLOT_EMPTY`），先调用 `host.process_replay_player()`；
+    ///    - 随后调用 `host.process_game_client()`；
+    /// 2. 若 `lan_broadcaster.is_some()`：
+    ///    - 当 `server.is_some() && client.is_some()` 且 GSM 当前处于 `Setup` 状态且服务端端口已就绪时，
+    ///      先调用 `host.set_lan_room_info(port)` 刷新局域网广播房间信息；
+    ///    - 随后调用 `host.process_lan_broadcaster()`；
+    /// 3. 若 `broker.is_some()`，尾调用 `host.process_broker()`。
+    pub fn process(&mut self, host: &mut dyn BackendProcessHost) -> Vec<ProcessStep> {
+        let mut steps = Vec::new();
+        if self.client.is_some() {
+            if self.replay_slot_tag != PLAYER_SLOT_EMPTY {
+                host.process_replay_player();
+                steps.push(ProcessStep::ReplayPlayer);
+            }
+            host.process_game_client();
+            steps.push(ProcessStep::GameClient);
+        }
+        if self.lan_broadcaster.is_some() {
+            let lan_ready = self.server.is_some()
+                && self.client.is_some()
+                && host.gsm_game_state() == crate::turnstate::GameState::Setup;
+            if lan_ready {
+                if let Some(port) = host.server_port() {
+                    host.set_lan_room_info(port);
+                    steps.push(ProcessStep::LanRoomInfo);
+                }
+            }
+            host.process_lan_broadcaster();
+            steps.push(ProcessStep::LanBroadcaster);
+        }
+        if self.broker.is_some() {
+            host.process_broker();
+            steps.push(ProcessStep::Broker);
+        }
+        steps
+    }
+
+    /// 宿主侧有状态入口：对应原版 `start_client_to_local_server`（观测）。
+    ///
+    /// 双前置守卫：必须先启动本机服务端（`self.server.is_some()`）且拿到有效端口 `Some(port)`。
+    /// 随后构造 IPv6 环回地址 `[::1]:port`、装入客户端槽（旧客户端先替换）、清回放槽判别字为
+    /// `PLAYER_SLOT_EMPTY`、重订阅全部已登记事件并下发默认房名 `"Graphwar Game"` 的命名请求。
+    pub fn connect_local_server(
+        &mut self,
+        server_port: Option<u16>,
+    ) -> Vec<LocalClientStartStep> {
+        let mut steps = Vec::new();
+        if self.server.is_none() {
+            return steps;
+        }
+        let Some(port) = server_port else {
+            return steps;
+        };
+
+        self.shared_refs += 1;
+        self.client_addr = Some((LOCAL_SERVER_IP, port));
+        steps.push(LocalClientStartStep::NewClient);
+        steps.push(LocalClientStartStep::AttachRecorder);
+        steps.push(LocalClientStartStep::Connect);
+
+        if self.client.is_some() {
+            steps.push(LocalClientStartStep::DropOldClient);
+        }
+        self.client = Some(ReplayClientSlot::default());
+        self.replay = None;
+        self.replay_slot_tag = PLAYER_SLOT_EMPTY;
+        steps.push(LocalClientStartStep::InstallClient);
+
+        self.resubscribe_to_events();
+        steps.push(LocalClientStartStep::Resubscribe);
+        steps.push(LocalClientStartStep::QueueGameNameRequest);
+        steps
+    }
+
+    /// 宿主侧有状态入口：对应原版 `start_client_to_remote_server(&SocketAddr)`（观测）。
+    ///
+    /// 使用调用方已解析好的 `SocketAddr`（不执行 DNS 解析）创建客户端、连接、替换旧客户端槽、
+    /// 清空回放槽并重订阅全部已登记事件。
+    pub fn connect_remote_server(
+        &mut self,
+        addr: &std::net::SocketAddr,
+    ) -> Vec<RemoteClientStartStep> {
+        let mut steps = Vec::new();
+        let ip_bytes = match addr.ip() {
+            std::net::IpAddr::V6(v6) => v6.octets(),
+            std::net::IpAddr::V4(v4) => v4.to_ipv6_mapped().octets(),
+        };
+        self.shared_refs += 1;
+        self.client_addr = Some((ip_bytes, addr.port()));
+        steps.push(RemoteClientStartStep::NewClient);
+        steps.push(RemoteClientStartStep::AttachRecorder);
+        steps.push(RemoteClientStartStep::Connect);
+
+        if self.client.is_some() {
+            steps.push(RemoteClientStartStep::DropOldClient);
+        }
+        self.client = Some(ReplayClientSlot::default());
+        self.replay = None;
+        self.replay_slot_tag = PLAYER_SLOT_EMPTY;
+        steps.push(RemoteClientStartStep::InstallClient);
+
+        self.resubscribe_to_events();
+        steps.push(RemoteClientStartStep::Resubscribe);
+        steps
+    }
+
+    /// 宿主侧有状态入口：对应原版 `button_pressed`（观测）。
+    ///
+    /// 仅识别两枚按钮名且要求客户端槽非空：
+    /// - `"start_game"`（10 字节）⇒ 请求发送 `GameStartRequest`（判别值 31）；
+    /// - `"fire"`（4 字节）⇒ 转发函数文本给 `GraphwarGameClient::fire_function`。
+    pub fn dispatch_button_pressed(
+        &mut self,
+        button_name: &str,
+        function_text: &str,
+    ) -> BackendButtonAction {
+        if self.client.is_none() {
+            return BackendButtonAction::Ignored;
+        }
+        match button_name {
+            "start_game" => BackendButtonAction::GameStartRequest,
+            "fire" => BackendButtonAction::FireFunction(function_text.to_string()),
+            _ => BackendButtonAction::Ignored,
+        }
+    }
+
+    /// 客户端槽（偏移 480）是否已装配。
+    pub fn has_client(&self) -> bool {
+        self.client.is_some()
+    }
+
+    /// 当前是否处于活体回放模式（客户端槽非空且回放槽判别字不等于 `PLAYER_SLOT_EMPTY`）。
+    pub fn is_replay_active(&self) -> bool {
+        self.client.is_some() && self.replay_slot_tag != PLAYER_SLOT_EMPTY
+    }
+}
+
+/// [`GraphwarBackend::process`] 的运行时宿主回调接口（解耦 60 Hz 编排逻辑与具体子系统实现）。
+pub trait BackendProcessHost {
+    fn gsm_game_state(&self) -> crate::turnstate::GameState;
+    fn server_port(&self) -> Option<u16>;
+    fn process_replay_player(&mut self);
+    fn process_game_client(&mut self);
+    fn set_lan_room_info(&mut self, port: u16);
+    fn process_lan_broadcaster(&mut self);
+    fn process_broker(&mut self);
+}
+
+/// 记录每次调用轨迹的轻量 [`BackendProcessHost`] 实现，便于控制器接线与真值测试。
+#[derive(Debug, Clone)]
+pub struct RecordingBackendHost {
+    pub game_state: crate::turnstate::GameState,
+    pub server_port: Option<u16>,
+    pub calls: Vec<ProcessStep>,
+    pub last_lan_port: Option<u16>,
+}
+
+impl Default for RecordingBackendHost {
+    fn default() -> Self {
+        Self {
+            game_state: crate::turnstate::GameState::Setup,
+            server_port: None,
+            calls: Vec::new(),
+            last_lan_port: None,
+        }
+    }
+}
+
+impl BackendProcessHost for RecordingBackendHost {
+    fn gsm_game_state(&self) -> crate::turnstate::GameState {
+        self.game_state
+    }
+
+    fn server_port(&self) -> Option<u16> {
+        self.server_port
+    }
+
+    fn process_replay_player(&mut self) {
+        self.calls.push(ProcessStep::ReplayPlayer);
+    }
+
+    fn process_game_client(&mut self) {
+        self.calls.push(ProcessStep::GameClient);
+    }
+
+    fn set_lan_room_info(&mut self, port: u16) {
+        self.last_lan_port = Some(port);
+        self.calls.push(ProcessStep::LanRoomInfo);
+    }
+
+    fn process_lan_broadcaster(&mut self) {
+        self.calls.push(ProcessStep::LanBroadcaster);
+    }
+
+    fn process_broker(&mut self) {
+        self.calls.push(ProcessStep::Broker);
+    }
+}
+
+/// [`GraphwarBackend::start_client_to_local_server`] 的装配步骤。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalClientStartStep {
+    NewClient,
+    AttachRecorder,
+    Connect,
+    DropOldClient,
+    InstallClient,
+    Resubscribe,
+    QueueGameNameRequest,
+}
+
+/// [`GraphwarBackend::start_client_to_remote_server`] 的装配步骤。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteClientStartStep {
+    NewClient,
+    AttachRecorder,
+    Connect,
+    DropOldClient,
+    InstallClient,
+    Resubscribe,
+}
+
+/// [`GraphwarBackend::button_pressed`] 的动作分派结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackendButtonAction {
+    Ignored,
+    GameStartRequest,
+    FireFunction(String),
 }
 
 #[cfg(test)]

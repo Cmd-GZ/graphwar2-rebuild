@@ -450,6 +450,11 @@ pub struct LevelSetup {
     ///
     /// 载荷第一个 u32 恒为 `1`，含义**未知**（`docs/10` §7 第 14 条），故不建模。
     pub turn_limit: Option<u32>,
+    /// 部分击中靶子回合末全部复原开关（C-04 三平台逐位裁决）。
+    ///
+    /// 仅第 6 / 8 / 10 / 13 / 17 关由对应开场臂写为 `true`，其余 16 关保留构造默认值 `false`；
+    /// 详见 `fixtures/windows_campaign_target_reset.json` 与 `C04_TARGET_RESET_FLAGS`。
+    pub target_reset: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -575,6 +580,7 @@ impl GraphwarLevelManager {
             targets: 1,
             bot: None,
             turn_limit: None,
+            target_reset: false,
         }
     }
 
@@ -613,6 +619,7 @@ impl GraphwarLevelManager {
             targets: 1,
             bot: None,
             turn_limit: Some(5),
+            target_reset: false,
         }
     }
 
@@ -651,6 +658,7 @@ impl GraphwarLevelManager {
             targets: 1,
             bot: None,
             turn_limit: Some(5),
+            target_reset: false,
         }
     }
 
@@ -689,6 +697,7 @@ impl GraphwarLevelManager {
             targets: 3,
             bot: None,
             turn_limit: Some(10),
+            target_reset: false,
         }
     }
 
@@ -723,6 +732,7 @@ impl GraphwarLevelManager {
             targets: 1,
             bot: None,
             turn_limit: Some(10),
+            target_reset: false,
         }
     }
 
@@ -757,6 +767,7 @@ impl GraphwarLevelManager {
             targets: 0,
             bot: Some(3),
             turn_limit: None,
+            target_reset: false,
         }
     }
 
@@ -791,6 +802,7 @@ impl GraphwarLevelManager {
             targets: 2,
             bot: None,
             turn_limit: Some(6),
+            target_reset: true,
         }
     }
 
@@ -825,6 +837,7 @@ impl GraphwarLevelManager {
             targets: 1,
             bot: None,
             turn_limit: Some(1),
+            target_reset: false,
         }
     }
 
@@ -859,6 +872,7 @@ impl GraphwarLevelManager {
             targets: 3,
             bot: None,
             turn_limit: Some(6),
+            target_reset: true,
         }
     }
 
@@ -893,6 +907,7 @@ impl GraphwarLevelManager {
             targets: 0,
             bot: Some(25),
             turn_limit: None,
+            target_reset: false,
         }
     }
 
@@ -931,6 +946,7 @@ impl GraphwarLevelManager {
             targets: 2,
             bot: None,
             turn_limit: Some(6),
+            target_reset: true,
         }
     }
 
@@ -969,6 +985,7 @@ impl GraphwarLevelManager {
             targets: 0,
             bot: Some(50),
             turn_limit: None,
+            target_reset: false,
         }
     }
 
@@ -1007,6 +1024,7 @@ impl GraphwarLevelManager {
             targets: 1,
             bot: None,
             turn_limit: Some(5),
+            target_reset: false,
         }
     }
 
@@ -1045,6 +1063,7 @@ impl GraphwarLevelManager {
             targets: 2,
             bot: None,
             turn_limit: Some(5),
+            target_reset: true,
         }
     }
 
@@ -1079,6 +1098,7 @@ impl GraphwarLevelManager {
             targets: 0,
             bot: Some(100),
             turn_limit: None,
+            target_reset: false,
         }
     }
 
@@ -1113,6 +1133,7 @@ impl GraphwarLevelManager {
             targets: 0,
             bot: Some(250),
             turn_limit: None,
+            target_reset: false,
         }
     }
 
@@ -1147,6 +1168,7 @@ impl GraphwarLevelManager {
             targets: 1,
             bot: None,
             turn_limit: None,
+            target_reset: false,
         }
     }
 
@@ -1181,6 +1203,7 @@ impl GraphwarLevelManager {
             targets: 2,
             bot: None,
             turn_limit: Some(6),
+            target_reset: true,
         }
     }
 
@@ -1215,6 +1238,7 @@ impl GraphwarLevelManager {
             targets: 0,
             bot: Some(100),
             turn_limit: None,
+            target_reset: false,
         }
     }
 
@@ -1249,6 +1273,7 @@ impl GraphwarLevelManager {
             targets: 0,
             bot: Some(100),
             turn_limit: None,
+            target_reset: false,
         }
     }
 
@@ -1283,9 +1308,238 @@ impl GraphwarLevelManager {
             targets: 0,
             bot: Some(250),
             turn_limit: None,
+            target_reset: false,
         }
     }
 
+    /// 按原版关卡键名（`level_0`..`level_20`）分派，返回 `(index, LevelSetup)`。
+    ///
+    /// 原版 `GraphwarLevelManager::setup_level` 以 `&str` 精确比对 21 个键名
+    /// （7 字节与 8 字节两条分派链），非法键名直接返回无操作。
+    /// 证据档：**逐位**。
+    pub fn setup_level_by_name(level_name: &str) -> Option<(usize, LevelSetup)> {
+        let info = level_by_key(level_name)?;
+        let index = info.index as usize;
+        Self::setup_level(index).map(|setup| (index, setup))
+    }
+
+    /// 获取指定关卡的完整运行时配置（合并 UI 模式四元组与开场臂参数 + C-04 复原标志）。
+    ///
+    /// 证据档：**逐位**（三平台 21 关逐臂核验）。
+    pub fn runtime_config(index: usize) -> Option<CampaignLevelRuntimeConfig> {
+        let info = level_info(index)?;
+        let setup = Self::setup_level(index)?;
+        let bot_soldiers = if setup.bot.is_some() { setup.soldiers } else { 0 };
+        Some(CampaignLevelRuntimeConfig {
+            index,
+            key: info.key,
+            title: info.title,
+            preset: setup.preset,
+            human_soldiers: setup.soldiers,
+            bot_soldiers,
+            targets: setup.targets,
+            bot_difficulty: setup.bot,
+            turn_limit: setup.turn_limit,
+            target_reset: setup.target_reset,
+            modes: info.modes,
+        })
+    }
+
+    /// 按关卡键名（`level_0`..`level_20`）获取完整运行时配置。
+    pub fn runtime_config_by_name(level_name: &str) -> Option<CampaignLevelRuntimeConfig> {
+        let info = level_by_key(level_name)?;
+        Self::runtime_config(info.index as usize)
+    }
+
+    /// 对活体管理器容器执行原版 `setup_level(level_name)` 的完整开场序列（观测/逐位）。
+    ///
+    /// 执行顺序对齐三平台反汇编：
+    /// 1. `gsm.set_name(title)` 广播 `GameNameInfo`；
+    /// 2. 人类玩家分至 `Team1` 并生成 `human_soldiers` 名士兵；
+    /// 3. 打靶关添加 `targets` 个 `Team2` 靶子（`SparkEffect`），在 C-04 五关写入
+    ///    `bits.reset_targets_on_partial_hit = true`，按需写入 `turn_limit`；
+    /// 4. 对战关创建 Bot 玩家分至 `Team2`，发送 `BotAdded` 并生成同数 `bot_soldiers` 名士兵；
+    /// 5. 写入 `TimeMode::TimerInf`、`AxisMode`、`FunctionMode`、`TurnMode`；
+    /// 6. 按关卡预设生成障碍物。
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_setup_level(
+        level_name: &str,
+        connection_id: u32,
+        human_player_id: u32,
+        next_entity_id: &mut u32,
+        gsm: &mut crate::game::GraphwarGameStateManager,
+        bits: &mut crate::graphwar_game_state_manager::ManagerBytes,
+        players: &mut crate::graphwar_player_manager::GraphwarPlayerManager,
+        teams: &mut crate::graphwar_team_manager::TeamTable,
+        soldiers: &mut crate::graphwar_soldier_manager::SoldierTable,
+        targets: &mut crate::graphwar_target_manager::GraphwarTargetManager,
+        life: &mut crate::graphwar_life_manager::LifeState,
+        entity_effects: &mut crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager,
+        modes: &mut crate::graphwar_mode_manager::GraphwarModeManager,
+        turns: &mut crate::graphwar_turn_manager::TurnManager,
+        rng_next: &mut dyn FnMut() -> u64,
+    ) -> Option<LevelSetupExecution> {
+        use crate::events::Event;
+        use crate::graphwar_mode_manager::TimeMode;
+        use crate::graphwar_team_manager::GraphwarTeam;
+
+        let config = Self::runtime_config_by_name(level_name)?;
+        let mut emitted = Vec::new();
+
+        // 1. 设置房间标题 -> GameNameInfo (tag 29)
+        emitted.extend(gsm.set_name(config.title));
+
+        // 2. 人类玩家加入 Team1 并生成士兵
+        players.add_player(human_player_id, connection_id);
+        emitted.extend(players.take_outbox());
+        let _ = teams.add_to_team(human_player_id, GraphwarTeam::Team1);
+        emitted.push(Event::TeamInfo);
+
+        let mut human_soldier_ids = Vec::with_capacity(config.human_soldiers as usize);
+        for _ in 0..config.human_soldiers {
+            let sid = *next_entity_id;
+            *next_entity_id = next_entity_id.wrapping_add(1);
+            soldiers.add_soldier(sid, human_player_id);
+            let _ = teams.add_to_team(sid, GraphwarTeam::Team1);
+            life.set_alive(sid, true);
+            entity_effects.register_soldier(sid, None);
+            emitted.push(Event::SoldierInfo);
+            emitted.push(Event::TeamInfo);
+            emitted.extend(life.take_outbox());
+            emitted.extend(entity_effects.take_outbox());
+            human_soldier_ids.push(sid);
+        }
+
+        // 3. 打靶关：生成 Team2 靶子 + C-04 复原开关 + 回合上限
+        let mut target_ids = Vec::with_capacity(config.targets as usize);
+        for _ in 0..config.targets {
+            let tid = *next_entity_id;
+            *next_entity_id = next_entity_id.wrapping_add(1);
+            targets.add_target(tid);
+            let _ = teams.add_to_team(tid, GraphwarTeam::Team2);
+            life.set_alive(tid, true);
+            entity_effects.register_target(tid);
+            emitted.push(Event::TargetInfo);
+            emitted.push(Event::TeamInfo);
+            emitted.extend(life.take_outbox());
+            emitted.extend(entity_effects.take_outbox());
+            target_ids.push(tid);
+        }
+        // C-04 三平台一致语义：仅 5 个启用关写入 true；原版每次新局新建 GSM，其余 16 关保留 false。
+        if config.target_reset {
+            bits.reset_targets_on_partial_hit = true;
+        }
+        if let Some(limit) = config.turn_limit {
+            emitted.extend(gsm.set_turn_limit_opt(Some(limit)));
+        }
+
+        // 4. 对战关：生成 Bot 玩家 + Team2 + BotAdded (tag 10) + 同数士兵
+        let mut bot_player_id = None;
+        let mut bot_soldier_ids = Vec::with_capacity(config.bot_soldiers as usize);
+        if config.bot_difficulty.is_some() {
+            let bpid = *next_entity_id;
+            *next_entity_id = next_entity_id.wrapping_add(1);
+            players.add_player(bpid, connection_id);
+            emitted.extend(players.take_outbox());
+            let _ = teams.add_to_team(bpid, GraphwarTeam::Team2);
+            emitted.push(Event::TeamInfo);
+            emitted.push(Event::BotAdded);
+            for _ in 0..config.bot_soldiers {
+                let sid = *next_entity_id;
+                *next_entity_id = next_entity_id.wrapping_add(1);
+                soldiers.add_soldier(sid, bpid);
+                let _ = teams.add_to_team(sid, GraphwarTeam::Team2);
+                life.set_alive(sid, true);
+                entity_effects.register_soldier(sid, Some("bot_0"));
+                emitted.push(Event::SoldierInfo);
+                emitted.push(Event::TeamInfo);
+                emitted.extend(life.take_outbox());
+                emitted.extend(entity_effects.take_outbox());
+                bot_soldier_ids.push(sid);
+            }
+            bot_player_id = Some(bpid);
+        }
+
+        // 5. 模式设置：21 关全部写入 TimerInf + 对应 AxisMode / FunctionMode / TurnMode
+        modes.set_time_mode(TimeMode::TimerInf);
+        modes.set_axis_mode(config.modes.axis);
+        modes.set_function_mode(config.modes.function);
+        emitted.extend(modes.take_outbox());
+        turns.set_turn_mode(config.modes.turns);
+        emitted.extend(turns.take_outbox());
+        gsm.room.time_mode = "TimerInf".to_string();
+        gsm.room.axis_mode = match config.modes.axis {
+            AxisMode::NoAxis => "NoAxis",
+            AxisMode::OnlyMain => "OnlyMain",
+            AxisMode::EveryFive => "EveryFive",
+            AxisMode::EveryUnit => "EveryUnit",
+        }
+        .to_string();
+        gsm.room.function_mode = match config.modes.function {
+            FunctionMode::NormalFunction => "NormalFunction",
+            FunctionMode::DiffEqFunction => "DiffEqFunction",
+        }
+        .to_string();
+        gsm.room.turn_mode = match config.modes.turns {
+            TurnMode::SequentialTurns => "SequentialTurns",
+            TurnMode::SimultaneousTurns => "SimultaneousTurns",
+        }
+        .to_string();
+
+        // 6. 按关卡预设生成障碍物
+        let obstacles = generate_obstacles(config.index, rng_next).unwrap_or_default();
+
+        Some(LevelSetupExecution {
+            config,
+            human_player_id,
+            bot_player_id,
+            human_soldier_ids,
+            bot_soldier_ids,
+            target_ids,
+            obstacles,
+            emitted_events: emitted,
+        })
+    }
+}
+
+/// C-04 三平台（Linux x86-64 / Android ARM64 / Windows x86-64）逐位一致的靶子部分命中复原开关表。
+///
+/// 仅索引 6 / 8 / 10 / 13 / 17 为 `true`，其余 16 关保留构造默认值 `false`。
+pub const C04_TARGET_RESET_FLAGS: [bool; LEVEL_COUNT] = [
+    false, false, false, false, false, false, true, false, true, false, true, false, false, true,
+    false, false, false, true, false, false, false,
+];
+
+/// 启用靶子部分命中复原的 5 个战役关索引（C-04 裁决集合）。
+pub const C04_TARGET_RESET_LEVELS: [usize; 5] = [6, 8, 10, 13, 17];
+
+/// 单个战役关卡的完整运行时开场配置（合并 `LEVELS` 与 `SETUPS`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CampaignLevelRuntimeConfig {
+    pub index: usize,
+    pub key: &'static str,
+    pub title: &'static str,
+    pub preset: ObstaclePreset,
+    pub human_soldiers: u32,
+    pub bot_soldiers: u32,
+    pub targets: u32,
+    pub bot_difficulty: Option<u32>,
+    pub turn_limit: Option<u32>,
+    pub target_reset: bool,
+    pub modes: LevelModes,
+}
+
+/// [`GraphwarLevelManager::execute_setup_level`] 的执行回执。
+#[derive(Debug, Clone)]
+pub struct LevelSetupExecution {
+    pub config: CampaignLevelRuntimeConfig,
+    pub human_player_id: u32,
+    pub bot_player_id: Option<u32>,
+    pub human_soldier_ids: Vec<u32>,
+    pub bot_soldier_ids: Vec<u32>,
+    pub target_ids: Vec<u32>,
+    pub obstacles: Vec<Obstacle>,
+    pub emitted_events: Vec<crate::events::Event>,
 }
 /// 21 关的开局参数，按关卡下标排列。
 ///
