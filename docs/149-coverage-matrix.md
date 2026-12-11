@@ -103,7 +103,7 @@
 | `graphwar_backend.rs` | 6 | 12 | `src/graphwar_backend.rs` | 65 | 观测 |
 | `graphwar_ban_list.rs` | 0 | 0 | `src/graphwar_ban_list.rs` | 2 | 观测 |
 | `graphwar_button.rs` | 6 | 3 | `src/graphwar_button.rs` | 70 | 观测 |
-| `graphwar_campaign_control.rs` | 1 | 1 | `src/graphwar_campaign_control.rs` | 38 | 观测 |
+| `graphwar_campaign_control.rs` | 1 | 1 | `src/graphwar_campaign_control.rs` | 52 | 观测 |
 | `graphwar_client_connection_handler.rs` | 8 | 16 | `src/graphwar_client_connection_handler.rs` | 49 | 观测 |
 | `graphwar_color_manager.rs` | 4 | 6 | `src/graphwar_color_manager.rs` | 32 | 观测 |
 | `graphwar_computer_player_manager.rs` | 5 | 27 | `src/graphwar_computer_player_manager.rs` | 38 | 观测 |
@@ -150,7 +150,7 @@
 | `graphwar_replay_control.rs` | 2 | 9 | `src/graphwar_replay_control.rs` | 32 | 观测 |
 | `graphwar_replay_player.rs` | 5 | 18 | `src/graphwar_replay_player.rs` | 125 | 观测 |
 | `graphwar_replay_reader.rs` | 0 | 0 | `src/graphwar_replay_reader.rs` | 12 | 观测 |
-| `graphwar_root_node.rs` | 23 | 178 | `src/graphwar_root_node.rs` | 252 | 观测 |
+| `graphwar_root_node.rs` | 23 | 178 | `src/graphwar_root_node.rs` | 294 | 观测 |
 | `graphwar_server_broker_handler.rs` | 3 | 5 | `src/graphwar_server_broker_handler.rs` | 19 | 观测 |
 | `graphwar_server_connection_handler.rs` | 6 | 24 | `src/graphwar_server_connection_handler.rs` | 31 | 逐位 |
 | `graphwar_setup_control.rs` | 21 | 70 | `src/graphwar_setup_control.rs` | 327 | 观测 |
@@ -171,7 +171,7 @@
 |---|---|---|---|---|---|
 | `axis_drawer.rs` | 6 | 3 | `src/axis_drawer.rs` | 30 | 观测 |
 | `backtracer.rs` | 0 | 0 | `src/backtracer.rs` | 13 | 观测 |
-| `button_manager.rs` | 2 | 3 | `src/button_manager.rs` | 7 | 观测 |
+| `button_manager.rs` | 2 | 3 | `src/button_manager.rs` | 11 | 观测 |
 | `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 106 | 观测 |
 | `entity_drawer.rs` | 14 | 36 | `src/entity_drawer.rs` | 165 | 观测 |
 | `function_button_manager.rs` | 2 | 3 | `src/function_button_manager.rs` | 6 | 观测 |
@@ -260,5 +260,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（127 个文件、5779 条 `fn`） | `d9ca8f533c87e6e9d769eeff08d06ce7c7c8f9be5e0e945719e398fa791ebf95` |
+| `src/` 树（127 个文件、5842 条 `fn`） | `212c413cca321d843cb50b968c9cbadbacfb703d676b9b9d1adf7e427a61e6de` |
 

@@ -253,6 +253,8 @@
 
 `src/graphwar_root_node.rs` 已落入 `FN_CONSTRUCT`、`FN_READY`、`FN_SHOW_SCREEN`、`show_pop_up`（`0x3af700`）、`GraphwarRootNode::process_button_pressed`（`0x3b0830` 39+2 命令总线，F1）、`AppMode`/`Option<GraphwarGameState>`（C-09）、`FN_BUSY_CHECK`、`FN_STATE_MACHINE`，以及节点类 `node_class::GraphwarRootNode` 的动态 `ScreensControl` 表与 `Rc<RefCell<GodotTextureLoader>>`（118/118 纹理）。
 
+- **〔Wave 3 Batch 3A 已完成：MainMenu / Campaign / JoinLevelPopUp / 小弹窗整屏切换〕**：`GraphwarRootNode::ready` 按原版序挂载活体 `GraphwarCampaignControl`（`GodotCampaignFileAccess` 读写 `user://campaign.save` 无尾换行且开机不自动建文件；`GodotCampaignLevelNodes` 仅调用 `CanvasItem::set_visible`）与 `ButtonManager`（DFS 前序 `find_buttons` + `+0x40` 原生闭包推入 `mpsc` 通道，由 `GraphwarRootNode::process` 排空并分派 39+2 命令总线；`0x3aae60`/`0x3b70b0` 升至 F1），直接填充 `VersionLabel`（`"2.0.60"`）与 `JoinLevelPopUp`（含 `level_10` 弹窗 `Some(4)` 清图标特异点），经可重入安全的 `AppBridgeAction` 桥接尚未迁移的 Batch 3B/3C/Wave 4 屏。已删除 10 个仿制 GDScript 文件共 **599 行**（`campaign.gd`、`join_level_pop_up.gd`、`app/campaign.gd`、`main_menu.gd`、`add_bot_pop_up.gd`、`confirm_exit_pop_up.gd`、`connect_popups.gd`、`connecting_pop_up.gd`、`disconnected_pop_up.gd`、`join_ip_pop_up.gd`），并从 `store.gd` 退役 `[campaign]`/`campaign.save` 与从 `app.gd` 退役命令分发。Xvfb 1920×1160 实测 `MainMenu` / `Campaign`（空档与 `level_9` 预置）/ `JoinLevelPopUp`（`level_0` 与 `level_10`）全屏 `tol>32: 0 px`，`JoinIpPopUp`/`ConnectingPopUp`/`DisconnectedPopUp`/`AddBotPopUp` 弹窗面板内 `tol>32: 0 px`，`user://campaign.save` 与原版 2.0.60 逐字节一致（验收见 `tests/campaign_cutover_truth.rs`）。
+
 #### 15.10.1 落码清单（与原版分母对照）
 
 23 条可归属中已落 7 条（分布在 `src/_scaffold/root_node_class.rs` 与 `src/graphwar_root_node.rs`）；最新分母与覆盖数以 `python3 tools/function_coverage.py` 为准。

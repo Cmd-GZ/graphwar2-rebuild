@@ -16,7 +16,7 @@
 - **元数据表**：`level_info()`（`0x4ad380`..`0x4af100`）是一个 21 分支的 `match`，为每关构造 `level_<n>` 键、`Level <n>` 标题、`.rodata` 英文描述文本，以及 4 字节模式字（`+0x38..+0x3b`），交由 `0x442aa0` 组装记录〔逐位〕。
 - **开场配置与命令分派**：`0x499740` 接收按钮的 `level_<n>` 命令键（7 字节键 `level_0..9` 在 `0x49976d`..`0x49983e`，8 字节键 `level_10..20` 在 `0x499865`..`0x49992d`），内联了 8 关（0/10/1/11/2/12/3/13），其余 13 关为独立开场函数〔逐位〕。
 - **生成驱动**：每关开场调用 `0x466d20` 并传入两个闭包（fat pointer：data + `.data.rel.ro` vtable），分别对应障碍生成预设（闭包 A）与布局接受谓词（闭包 B）〔观测〕。
-- **代码落点**：`src/graphwar_campaign_control.rs::LEVEL_INFO`（以及 `src/graphwar_level_manager.rs`、`client/src/app/campaign.gd` 中与内核逐字段对齐的副本）。
+- **代码落点**：`src/graphwar_campaign_control.rs::LEVEL_INFO`（以及 `src/graphwar_level_manager.rs` 中与内核逐字段对齐的 21 关配置；旧仿制 `client/src/app/campaign.gd` 已于 Wave 3 Batch 3A 退役删除）。
 
 ---
 
