@@ -115,7 +115,7 @@
 | `graphwar_event_handler.rs` | 2 | 4 | `src/graphwar_event_handler.rs` | 9 | 观测 |
 | `graphwar_event_queue.rs` | 0 | 0 | `src/graphwar_event_queue.rs` | 26 | 观测 |
 | `graphwar_function_evolutionator.rs` | 16 | 25 | `src/graphwar_function_evolutionator.rs` | 142 | 观测 |
-| `graphwar_function_input.rs` | 13 | 33 | `src/graphwar_function_input.rs` | 109 | 观测 |
+| `graphwar_function_input.rs` | 13 | 33 | `src/graphwar_function_input.rs` | 137 | 观测 |
 | `graphwar_function_manager.rs` | 7 | 12 | `src/graphwar_function_manager.rs` | 63 | 观测 |
 | `graphwar_game_client.rs` | 36 | 59 | `src/graphwar_game_client.rs` | 153 | 观测 |
 | `graphwar_game_info.rs` | 0 | 0 | `src/graphwar_game_info.rs` | 0 | 观测 |
@@ -139,7 +139,7 @@
 | `graphwar_nodes.rs` | 11 | 1 | `src/graphwar_nodes.rs` | 53 | 观测 |
 | `graphwar_obstacle_manager.rs` | 8 | 14 | `src/graphwar_obstacle_manager.rs` | 24 | 逐位 |
 | `graphwar_path_calculator.rs` | 1 | 9 | `src/graphwar_path_calculator.rs` | 9 | 逐位 |
-| `graphwar_plane.rs` | 10 | 19 | `src/graphwar_plane.rs+src/plane.rs` | 137 | 观测 |
+| `graphwar_plane.rs` | 10 | 19 | `src/graphwar_plane.rs+src/plane.rs` | 161 | 观测 |
 | `graphwar_plane_pos_manager.rs` | 6 | 9 | `src/graphwar_plane_pos_manager.rs` | 20 | 观测 |
 | `graphwar_play_screen_control.rs` | 10 | 64 | `src/graphwar_play_screen_control.rs` | 252 | 观测 |
 | `graphwar_player_config.rs` | 0 | 0 | `src/graphwar_player_config.rs` | 11 | 观测 |
@@ -169,17 +169,17 @@
 
 | module | orig_funcs | anchors | ours_file | ours_funcs | status |
 |---|---|---|---|---|---|
-| `axis_drawer.rs` | 6 | 3 | `src/axis_drawer.rs` | 21 | 观测 |
+| `axis_drawer.rs` | 6 | 3 | `src/axis_drawer.rs` | 30 | 观测 |
 | `backtracer.rs` | 0 | 0 | `src/backtracer.rs` | 13 | 观测 |
 | `button_manager.rs` | 2 | 3 | `src/button_manager.rs` | 7 | 观测 |
-| `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 94 | 观测 |
-| `entity_drawer.rs` | 14 | 36 | `src/entity_drawer.rs` | 143 | 观测 |
+| `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 106 | 观测 |
+| `entity_drawer.rs` | 14 | 36 | `src/entity_drawer.rs` | 165 | 观测 |
 | `function_button_manager.rs` | 2 | 3 | `src/function_button_manager.rs` | 6 | 观测 |
-| `function_drawer.rs` | 1 | 1 | `src/function_drawer.rs` | 32 | 观测 |
+| `function_drawer.rs` | 1 | 1 | `src/function_drawer.rs` | 57 | 观测 |
 | `function_history_recorder.rs` | 1 | 3 | `src/function_history_recorder.rs` | 20 | 观测 |
 | `function_token.rs` | 0 | 0 | `src/function_token.rs` | 9 | 观测 |
 | `math_function.rs` | 7 | 15 | `src/math_function.rs+src/math_function/to_text.rs` | 112 | 逐位 |
-| `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 34 | 观测 |
+| `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 43 | 观测 |
 | `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 82 | 观测 |
 | `polish_notation_converter.rs` | 1 | 2 | `src/polish_notation_converter.rs` | 6 | 逐位 |
 | `server_broker_request_connection.rs` | 0 | 1 | `src/server_broker_request_connection.rs` | 10 | 观测 |
@@ -260,5 +260,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（127 个文件、5650 条 `fn`） | `2c366a20b04a7f8aa6a32d3f83f573a104a05a6ecdbcf8d7153719d7189beb57` |
+| `src/` 树（127 个文件、5779 条 `fn`） | `d9ca8f533c87e6e9d769eeff08d06ce7c7c8f9be5e0e945719e398fa791ebf95` |
 

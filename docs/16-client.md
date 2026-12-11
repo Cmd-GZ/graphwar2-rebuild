@@ -424,10 +424,10 @@
 
 ## 23. `graphwar_plane.rs` 规格（最后一个 GDExtension 类）+ 弹道的画法
 
-- **结论**：7 个函数全定位（x86 vaddr / arm64 / 判据）：`draw` **`0x4b5df0`**（`0x1590`，键集 9/9）/ `init` **`0x4b7380`**（`0x6f0`，`obstacle_drawer.rs:37:97` 双向唯一）/ `ready` **`0x4b7a70`**（`0x5a0`，键集 4/4 + 3× subscribe）/ `ready::{{closure}}` **`0x4b8210`**（`0x1e0`）/ `process` **`0x4b83f0`**（`0x3f0`，2× `ObstacleDrawer::update`）/ `on_resized` **`0x4bddb0`**（`0x120`）/ `clear_state` **`0x4bded0`**（`0x3a0`）。
-- **结论**：**弹道不是 `draw_line` 画的** —— 有界穷举全 `.text`，`draw_line` 的 GOT 槽在本类没有任何调用点；实际是 `Line2D` 子节点 + 逐帧 `add_point`（见 §69）。⇒ 否证 §12 早期与 `docs/06` 的旧说。
-- **证据**：函数**首尾相接**是硬判据 —— `0x4bddb0 + 0x120 = 0x4bded0`（`on_resized`→`clear_state`）、`0x4bded0 + 0x3a0 = 0x4be270`（→`update_entities`）、`0x4be270 + 0x170 = 0x4be3e0`（→`obstacle_partial_update_event`）；arm64 侧同样相接（`0x4c3308`+256=`0x4c3408`，+900=+0x3a0、+332）。
-- **档位**：观测（地址/大小/键集）/ 未知（实体 tag `0x28`/`0x29` 的语义、`draw` 里 5 个无锚被调者、`on_resized` 的三个 setter、字段真名）。
+- **结论**：7 个函数全定位（x86 vaddr / arm64 / 判据）：`draw` **`0x4b5df0`**（`0x1590`，键集 9/9）/ `init` **`0x4b7380`**（`0x6f0`，`obstacle_drawer.rs:37:97` 双向唯一，挂载 3 个 `Control` 子节点 `["AxisDrawer", "EntityDrawer", "EffectDrawer"]`，设 `clip_contents = true`，相对 `z_index` 为 `Axis = z-1`、`Obstacle = z`、`Function (Line2D) = z+1`、`Entity = z+2`、`Effect = z+3`，并初始化 `partial_updates = [(0, 0, 1000, 600)]`）/ `ready` **`0x4b7a70`**（`0x5a0`，键集 4/4 + 3× subscribe）/ `ready::{{closure}}` **`0x4b8210`**（`0x1e0`）/ `process` **`0x4b83f0`**（`0x3f0`，无条件 `queue_redraw()` 并全量刷完 `partial_updates`，旧“2/帧”读法为 LLVM 循环拆分）/ `on_resized` **`0x4bddb0`**（`0x120`，重设为 `FULL_CANVAS_RECT = (0, 0, 1000, 600)`，Linux `.rodata 0x19c0e0` / Win `0x14d4590`）/ `clear_state` **`0x4bded0`**（`0x3a0`，同样重置为 `FULL_CANVAS_RECT` 并清空 `EntityDrawer`/`EffectDrawer`/`FunctionDrawer`）。
+- **结论**：**弹道不是 `draw_line` 画的** —— 有界穷举全 `.text`，`draw_line` 的 GOT 槽在本类没有任何调用点；实际是 `Line2D` 子节点 + 逐帧 `add_point` + `FunctionDrawer::draw`（`0x4993c0`）彗星头圆（见 §69）。⇒ 否证 §12 早期与 `docs/06` 的旧说。
+- **证据**：函数**首尾相接**是硬判据 —— `0x4bddb0 + 0x120 = 0x4bded0`（`on_resized`→`clear_state`）、`0x4bded0 + 0x3a0 = 0x4be270`（→`update_entities`）、`0x4be270 + 0x170 = 0x4be3e0`（→`obstacle_partial_update_event`，仅接收 tag `0x28`/`0x29`，其余 panic，按 `r = (size.ceil() * 1000.0 / 50.0) as i32` 算脏区，Linux `0x4be41f -> GOT 0x9bb288 -> 0x930650 libm::ceil` / Win `0xcc602`）；arm64 侧同样相接（`0x4c3308`+256=`0x4c3408`，+900=+0x3a0、+332）。
+- **档位**：逐位（`init` 子节点序与 `z_index` `z-1..z+3`、`FULL_CANVAS_RECT (0,0,1000,600)`、`obstacle_partial_update_event` `0x28`/`0x29` + `libm::ceil`、`process` 全量刷脏与 `draw` 逻辑）/ 观测（地址/大小/键集）。
 - **注意**：`2026-08-28` 那份 `.so` **不是同一次构建**（同一行号 `:274:129` 它归 `0x4b7a70`）⇒ 跨版本对地址必须先定构建。
 
 ### 23.1 名字从哪来，地址怎么钉的（三类指纹）
@@ -441,7 +441,7 @@
 
 ### 23.3 四个方法体（观测）
 
-- `draw`：每帧驱动 `FunctionDrawer::update_function`（§32.3）与脏矩形；`init`：建 **3 个** `FunctionDrawer` + `add_child`（x86 `0x4db030`×3）；`ready`：3 条 `subscribe`；`process`：2× `ObstacleDrawer::update`。
+- `init`：三平台（Linux `0x4b7380` / arm64 `0x4bd73c` / Win `0xc43d0`）证实挂载 **3 个** `Control` 子节点（顺序 `["AxisDrawer", "EntityDrawer", "EffectDrawer"]`；`ObstacleDrawer` 与 `FunctionDrawer` 为普通 Rust 字段而非 `GodotClass`），设 `set_clip_contents(true)` 与相对 `z_index`（`Axis = z-1`、`Obstacle = z`、`Function = z+1`、`Entity = z+2`、`Effect = z+3`），初始化 `partial_updates = [(0, 0, 1000, 600)]`；`ready`：3 条 `subscribe`；`process`：无条件 `queue_redraw()` 并遍历全部 `partial_updates` 调 `ObstacleDrawer::update` 后清空；`draw`：无条件 `draw_set_transform` + `function_drawer.update_transform`，未连接时 `clear_functions()` 返回，已连接时画黑框 `(-25,-15,50,30)` 宽 `0.2`、同步 `FunctionManager`、调 `FunctionDrawer::draw`（`0x4993c0`）并推送 `ModeManager::axis_mode` 至 `AxisDrawer`；`on_resized`/`clear_state` 将 `partial_updates` 复位为 `FULL_CANVAS_RECT = (0, 0, 1000, 600)`；`obstacle_partial_update_event`（`0x4be3e0`）仅收 tag `0x28`/`0x29` 并用 `libm::ceil` 计算脏区半径。
 
 ### 23.4 悬案结案：弹道不是 `draw_line` 画的（有界穷举）
 
@@ -453,7 +453,7 @@
 
 ### 23.7 落码清单
 
-- `src/graphwar_plane.rs`：7 个 `FN_*`（`draw`/`init`/`ready`/`closure`/`process`/`on_resized`/`clear_state`）。
+- `src/graphwar_plane.rs`：7 个 `FN_*`（`draw`/`init`/`ready`/`closure`/`process`/`on_resized`/`clear_state`）与活体 `GraphwarPlaneCore` / `PlaneHost`；配套 5 个绘制器核（`axis_drawer` / `obstacle_drawer` / `function_drawer` / `entity_drawer` / `effect_drawer`）与 `graphwar_function_input::FunctionInputCore`，验收见 `tests/plane_drawers_slice2_truth.rs`。
 
 ## 24. 工具修订：`class_probe.py` 归属列已修复（新扫描器 `tools/loc_xrefs.py`）
 
@@ -1149,16 +1149,16 @@
 ## 69. 弹道不是绘图原语画的：`Line2D` 子节点 + 逐点 `add_point`
 
 - **结论**：弹道 = **`Line2D` 子节点 + 逐点 `add_point`**：`Line2D::add_point` 全 `.text` **只有 1 处引用**（`0x498f6e`），在 `FunctionDrawer::update_function`（**`0x498c70`**，Location 唯一锚）里。
-- **结论**：喂它的是 `GraphwarPlane::draw`（**`0x4b5df0`**）每帧调 `0x498c70` **+** `0x499050`（`update_transform`）/ `0x4992b0`（`update_function_fade`）/ `0x4993c0`（三者都只有它一个直接调用者）。
+- **结论**：喂它的是 `GraphwarPlane::draw`（**`0x4b5df0`**）每帧调 `0x498c70` **+** `0x499050`（`update_transform`）/ `0x4992b0`（`update_function_fade`）/ **`0x4993c0`（已解出 = `FunctionDrawer::draw`，Win `0x15c030` / arm64 `0x3911b4`）**（三者都只有它一个直接调用者）。`FunctionDrawer::draw` 为每条弹道在索引 `count - 1 - 5*i`（`i = 0..5`，`< 0` 停止）处绘制最多 **5 枚彗星头实心圆**，半径依次 `[0.13, 0.12, 0.11, 0.10, 0.09]`、`filled = true`、`width = -1.0`、`antialiased = false`，继承曲线淡出 RGBA〔逐位〕。
 - **结论**：**揭示量 = `(fractional_tick − active_tick) × 30`**（`0x4b5df0` 内 `0x4b67a0`–`0x4b6815`，即每 tick 揭示 30 个点）；线宽 `Line2D::set_width(**0.125**)`（f32 槽 `0x1baff8`）、`set_joint_mode(**2** = ROUND)`、颜色 = 打包 u32 三通道 `/255`。
 - **结论**：`EntityDrawer::draw`（`0x4b2890`）**不画弹道**：只画 `draw_arc` ×3 + 实心多边形 ×3（走 `0x4b9a70`），**零** `draw_line`/`add_point`。
 - **证据**：`# 绘图原语字面量`：`draw_line 0x29ef7a` / `draw_rect 0x29ef83` / `draw_circle 0x29ef8c` / `draw_polygon 0x29ef97` / `draw_texture_rect 0x29efd8` / `draw_set_transform 0x29efe9` / `draw_arc 0x19f9d0`（单独一片）/ `Line2D: add_point 0x29f39f, set_width 0x29f346, set_default_color 0x29f3c5, set_joint_mode 0x29f3a8, get_point_count 0x29f3b6`。
-- **档位**：观测（全部 vaddr）/ 推断（30 这个揭示步长在 ODE 局是否同样）。
+- **档位**：逐位（`0x4993c0` `FunctionDrawer::draw` 5 枚彗星头圆半径与参数）/ 观测（全部 vaddr）/ 推断（30 这个揭示步长在 ODE 局是否同样）。
 - **否证**：本篇 §12 与 `docs/06-verification.md` 早期"弹道由 `draw_line` 画"作废（有界穷举，正对照用已知槽 `0x9bc020`）。
 
 ### 69.5 仍未证的（照实写）
 
-- `0x4993c0` 的身份（第三个被调者）；ODE（`DiffEqFunction`）局里的揭示步长；`0x4b67a0` 那段在"弹道被打断"时的等价性。
+- ODE（`DiffEqFunction`）局里的揭示步长；`0x4b67a0` 那段在"弹道被打断"时的等价性（注：`0x4993c0` 身份已解出为 `FunctionDrawer::draw`，见本节主结论）。
 
 ## 70. `EndingGame` 之后没有结算弹窗：联机模式下这条链当时不存在
 
