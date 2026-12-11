@@ -804,6 +804,9 @@ pub struct FunctionDrawer {
     /// 迭代顺序不参与任何判定）。key 是玩家 id，**没排序**也照样工作。
     lines: BTreeMap<i32, Curve>,
 
+    /// 曲线节点层序（独立模式默认 0，活体平面挂载时同步为平面层序加一）。
+    line_z_index: i32,
+
     /// 累计调了几次 `Line2D::add_point`（我方计数，见文件头契约那一段）。
     add_point_total: i64,
     /// 累计建了几条 `Line2D`。
@@ -835,6 +838,7 @@ impl IControl for FunctionDrawer {
         Self {
             base,
             lines: BTreeMap::new(),
+            line_z_index: 0,
             add_point_total: 0,
             created_line_total: 0,
             removed_line_total: 0,
@@ -918,9 +922,10 @@ impl FunctionDrawer {
         let color = color_from_packed(packed_color);
 
         let mut line = Line2D::new_alloc();
-        // `0x498e30`：`set_default_color(Color)`。
         line.set_default_color(color);
-        // `0x498e93`：`add_child_full`。子节点归本节点所有（文件头第 2 条）。
+        if self.line_z_index != 0 {
+            line.set_z_index(self.line_z_index);
+        }
         let node: Gd<Node> = line.clone().upcast();
         self.base_mut().add_child(&node);
 
@@ -954,6 +959,45 @@ impl FunctionDrawer {
         line.queue_free();
         self.removed_line_total += 1;
         true
+    }
+
+    /// 设置曲线子节点层序，并同步更新当前所有已建 `Line2D`。
+    #[func]
+    pub fn set_line_z_index(&mut self, z_index: i64) {
+        let z = z_index.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        self.line_z_index = z;
+        for curve in self.lines.values_mut() {
+            curve.line.set_z_index(z);
+        }
+    }
+
+    /// 清空并释放全部曲线子节点，返回清掉的条数。
+    #[func]
+    pub fn clear_functions(&mut self) -> i64 {
+        let mut removed = 0i64;
+        for (_, mut curve) in std::mem::take(&mut self.lines) {
+            curve.line.queue_free();
+            removed += 1;
+        }
+        self.removed_line_total += removed;
+        removed
+    }
+
+    /// 读回某条曲线当前已落到 `Line2D` 上的全部点（棋盘坐标）。
+    #[func]
+    pub fn points_of(&self, player_id: i64) -> PackedVector2Array {
+        let mut out = PackedVector2Array::new();
+        let Ok(id) = i32::try_from(player_id) else {
+            return out;
+        };
+        let Some(curve) = self.lines.get(&id) else {
+            return out;
+        };
+        let count = curve.line.get_point_count();
+        for i in 0..count {
+            out.push(curve.line.get_point_position(i));
+        }
+        out
     }
 
     /// 每条线摆位置 + 设宽度 / 缩放 / 接点样式（原版 `update_transform`，x86 `0x499050`）。

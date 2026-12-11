@@ -25,91 +25,24 @@ extends GwScreen
 ##     │    └ RightControls/{FireContainer/FireButton, RightButtonGrid, RightReplaysButtonsGrid}
 ##     └ HBoxContainer2{TimerContainer · 弹性间隔 · FxContainer · GraphwarFunctionInput · OffsetContainer}
 
-## 键盘（`docs/92` §4.10，顺序即原版 GridContainer 里子节点的顺序）
-const LEFT_KEYS := [
-	{"cmd": "C", "text": "C"}, {"cmd": "π", "text": "π"}, {"cmd": "e", "text": "e"},
-	{"cmd": "1", "text": "1"}, {"cmd": "2", "text": "2"}, {"cmd": "3", "text": "3"},
-	{"cmd": "4", "text": "4"}, {"cmd": "5", "text": "5"}, {"cmd": "6", "text": "6"},
-	{"cmd": "7", "text": "7"}, {"cmd": "8", "text": "8"}, {"cmd": "9", "text": "9"},
-	{"cmd": "(", "text": "("}, {"cmd": "0", "text": "0"}, {"cmd": ".", "text": "."},
-	{"cmd": GwCommands.KEY_HOME, "icon": "arrow_left_bar"},
-	{"cmd": GwCommands.KEY_LEFT, "icon": "arrow_left"},
-	{"cmd": GwCommands.KEY_BACKSPACE, "icon": "delete_left"},
-]
-
-const RIGHT_KEYS := [
-	{"cmd": "abs(", "text": "abs"}, {"cmd": "ln(", "text": "ln"}, {"cmd": "sqrt(", "text": "√"},
-	{"cmd": "sin(", "text": "sin"}, {"cmd": "cos(", "text": "cos"}, {"cmd": "tan(", "text": "tan"},
-	{"cmd": "*", "text": "*"}, {"cmd": "/", "text": "/"}, {"cmd": "exp(", "text": "exp"},
-	{"cmd": "+", "text": "+"}, {"cmd": "-", "text": "-"}, {"cmd": "^", "text": "^"},
-	{"cmd": "x", "text": "x"}, {"cmd": "y", "text": "y"}, {"cmd": ")", "text": ")"},
-	{"cmd": GwCommands.KEY_DELETE, "icon": "delete_right"},
-	{"cmd": GwCommands.KEY_RIGHT, "icon": "arrow_right"},
-	{"cmd": GwCommands.KEY_END, "icon": "arrow_right_bar"},
-]
-
 ## 原版 `PlaneContainer/AspectRatioContainer.ratio = 1.6667`（= 50:30）。
 const BOARD_ASPECT := 50.0 / 30.0
 
-# ---------------------------------------------------------------- 真节点（6 个 Rust 扩展类，docs/16 §48）
-#
-# 战场**不再由 GDScript 自绘**：`client/src/play/plane_view.gd`（`GwPlaneView`）与
-# `client/src/play/fire_fx.gd`（`GwFireFx`）已删除，六个节点位置换成了 `.so` 里的
-# GDExtension 类（`ClassDB.instantiate`，与 `client/src/core/core_bridge.gd` 同一条路径）：
-#
-# ```text
-# PlaneCanvas (Control, 1000×600 画布)
-#   └ GraphwarPlane            ← 棋盘框（`_draw`：draw_set_transform + draw_rect，§43）
-#       ├ FunctionDrawer ×3     ← 曲线（每 player 一条 Line2D；平面 `_draw` 里的喂点循环）
-#       ├ AxisDrawer            ← 白底 + 网格（`axis_primitives`，§35）
-#       ├ ObstacleDrawer        ← 障碍掩膜贴图（`ObstacleDrawer::update`，§45）
-#       ├ EntityDrawer          ← 士兵 / 名字（每实体 3 sprite + 1 标签，§33）
-#       ├ EffectDrawer          ← 爆炸/火花（`frame_primitives`，§34）
-#       └ EffectLayer           ← 只剩"按种类记账 + 派给 EffectDrawer"的适配层
-# ```
-#
-# **画布模型是我方选择**（§43.6(d) 第 3 条：原版那次 `draw_set_transform` 的三个实参没解出来）：
-# 六个类各自按"自己控件的尺寸"换算（`size.x/50`、`size/2`、`size.x/1000`），所以本屏把它们
-# 统一摆在 **1000×600 的固定画布**上（`graphwar_plane::CANVAS_W/H` = 内核常数），再由
-# `Control.scale` 缩放到 `AspectRatioContainer` 给的那块 5:3 矩形。这样六个类的换算落在
-# **同一个坐标系**里，且与 `client/tools/plane_on_screen.tscn` 的摆法逐值相同。
-
 ## **参考画布**尺寸（`src/plane.rs::CANVAS_W/CANVAS_H`，逐位；= 50×30 棋盘 × 20 px/单位）。
-##
-## ⚠️ T44 起它**不再是渲染坐标系**：原版 `.tscn` 的 `AspectRatioContainer` 直接把
-## `GraphwarPlane` 铺成棋盘矩形（@1920×1160 = 1279×767.4），绘制层拿**那块矩形**的 `size`。
-## 这个常量现在只用于 ① 等效缩放（`plane_state()["plane_scale"]`）② 当 `src/plane.rs`
-## 定标关系的对照。等价性证明见 `fixtures/board_geometry_equiv.tsv`。
 const CANVAS_SIZE := Vector2(1000.0, 600.0)
 ## `graphwar_plane::PX_PER_UNIT`（= CANVAS_W / BOARD_W = 1000/50）。
 const PX_PER_UNIT := 20.0
 ## `graphwar_plane::PIXEL_OFFSET`（`to_pixel` 的加法项，逐位）：`px = 20x + 500`、`py = 300 - 20y`。
 const PIXEL_OFFSET := Vector2(500.0, 300.0)
-## `FunctionDrawer::update_transform` 的两个实参里我们自己选的那一对（§42.5 第 4 条：原版实参未解）。
-## `scale = (20, -20)` 就是 `to_pixel` 的换算；`set_width(0.125)`（逐位）在它下面 = 2.5 px 宽。
-const CURVE_SCALE := Vector2(20.0, -20.0)
-## 每 tick 露几个点（`graphwar_plane_class::REVEAL_POINTS_PER_TICK` = `.rodata 0x19ef90` = 30.0）。
-## 这里只用来算"几 tick 揭完"；**判定**在 Rust 侧（`revealed_points()`）。
+## 每 tick 露几个点（`REVEAL_POINTS_PER_TICK` = 30.0）。
 const CURVE_POINTS_PER_TICK := 30.0
-## tick 频率（**观测**，`docs/35` §2：113 个 `TickReply` 样本拟合出 60 ticks/秒）。
-## 原版这个数由 `GraphwarTickHandler::get_fractional_tick`（`0x519530`）给，那个模块还没接 ⇒
-## 本屏按帧间隔自己推（`advance_shot_for_test()` 是给自检的确定性入口）。
+## tick 频率（60 ticks/秒）。
 const CURVE_TICKS_PER_SECOND := 60.0
 
-## 靶子的实体 id 从 1000 起（士兵用它在 `_soldiers` 里的下标）。`EntityDrawer` 只认
-## i32 id，没有"种类"概念 ⇒ 两个编号空间靠这个基数分开。
+## 靶子的实体 id 从 1000 起（士兵用它在 `_soldiers` 里的下标）。
 const TARGET_ID_BASE := 1000
-## 阵亡士兵的"死了多少刻"（`EntityDrawer.set_entity_dead_ticks` → `death_alpha = 1 - t/60`）。
-## 45 刻 = alpha 0.25。**自定值**：原版淡出曲线逐位在 `entity_drawer::death_alpha` 里，
-## 但"画面上死人是多淡"取决于 `LifeQueuedDeath.tick` 与实际时刻之差，本屏没有那个 tick 源。
+## 阵亡士兵淡出刻数（`EntityDrawer.set_entity_dead_ticks`）。
 const ENTITY_DEAD_TICKS := 45
-
-## 图层顺序（`CanvasItem.z_index`，子节点按 z 从小到大画）。同 z 时按加入顺序。
-const Z_AXIS := -1          # AxisDrawer 的白底 + 网格在棋盘框**之下**（框是平面的 `_draw`）
-const Z_OBSTACLE := 1
-const Z_CURVE := 2
-const Z_ENTITY := 3
-const Z_FX := 4
 
 ## 玩家颜色表（`docs/102` §1.1，逐条从 `.so` 的调色板表解出）：
 ## Team1 暖色 / Team2 冷色，各 6 个，分配算法是"随机起点 + 线性探测"。
@@ -164,9 +97,7 @@ var _curve_player := -1
 var _curve_total := 0
 var _curve_tick := 0.0
 var _curve_final_tick := 0.0
-var _input: GwFunctionInput
-var _offset_label: Label
-var _fx_button: Button
+var _input: LineEdit
 var _extra_vbox: VBoxContainer
 var _extra_hbox: HBoxContainer
 var _show_extra_button: Button
@@ -205,7 +136,7 @@ var _target_entity_ids: Array[int] = []
 var _rules: GwLevelRules = null
 ## 本次结算里被摧毁的靶子 id（保序）。用于"打不全就全部复原"这条推断规则。
 ## （**已结算的回合数**不在本屏：`_flow.turns_used()`，见 `docs/16` §53。）
-var _destroyed_this_shot: Array[int] = []
+var _destroyed_this_shot: Array = []
 ## 上一次胜负判定结果（诊断/自检用；不参与逻辑）。
 var _last_verdict := {}
 ## 自检用：注入确定的靶子/障碍布局。原版这两样都是**每局随机**的
@@ -271,8 +202,6 @@ var _round_ticks := 0
 var _match_state := GwTurnState.new()
 ## AI 回合闸门（**我方自定**：原版 AI 时序未观测）。
 var _bot := GwBotTurn.new()
-## 效果层（`docs/143` §1）。由 `build()` 挂到棋盘上。
-var _effects: GwEffectLayer = null
 ## 本轮收到/发出的效果事件流水（诊断与自检用；不影响绘制）。
 var _fx_log: Array = []
 ## 回合轮转（`docs/143` §6）。**规则在 Rust**：`GwTurnDriver`（扩展类）→
@@ -405,31 +334,12 @@ func build() -> void:
 	_replay_left = _node(L + "/LeftReplaysButtonsGrid")
 	_fire_button = _node(R + "/HBoxContainer/FireContainer/FireButton")
 	_right_grid = _node(R + "/RightButtonGrid")
-	_fx_button = _node(B + "/FxContainer/AspectRatioContainer/FxTextureButton")
-	_offset_label = _node(B + "/OffsetContainer/OffsetLabel")
 
-	# 函数输入框：`.tscn` 里这个节点是**原版类型** `GraphwarFunctionInput`（Rust 类，自绘）。
-	# ⚠️ **遗留**：`client/tools/selftest.gd:1352` 对它有既有断言（`as GwFunctionInput` +
-	# `.text`），断言不在本任务可改范围 ⇒ 这里**原位**换成我方同名控件（节点名/路径不变）。
-	# 这条是"半原版"的一处，已登记在 docs/06-verification.md (6-94.7)。
-	var native_input := _node(B + "/GraphwarFunctionInput")
-	_input = GwFunctionInput.new()
-	_input.name = "GraphwarFunctionInput"
-	_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_input.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	if native_input != null and native_input.get_parent() != null:
-		var holder := native_input.get_parent()
-		var idx := native_input.get_index()
-		_input.size_flags_horizontal = native_input.size_flags_horizontal
-		_input.size_flags_vertical = native_input.size_flags_vertical
-		holder.remove_child(native_input)
-		native_input.queue_free()
-		holder.add_child(_input)
-		holder.move_child(_input, idx)
-	elif _node(B) != null:
-		(_node(B) as Control).add_child(_input)
-	_input.text_changed.connect(_on_function_text_changed)
-	_input.text_submitted.connect(_on_function_text_submitted)
+	# 活体原生 `GraphwarFunctionInput`（Rust `LineEdit` 子类，直接复用 `.tscn` 节点）。
+	_input = _node(B + "/GraphwarFunctionInput") as LineEdit
+	if _input != null:
+		_input.text_changed.connect(_on_function_text_changed)
+		_input.text_submitted.connect(_on_function_text_submitted)
 
 	# 键盘/回放键的句柄（禁用态用）。`YButton.disabled` 由 Rust `GraphwarPlayScreenControl::process`
 	# 按 `function_mode` 实时驱动（Normal 禁用，DiffEq 启用）。
@@ -441,17 +351,15 @@ func build() -> void:
 			if c is Button:
 				_keys.append(c as Button)
 
-	# 装 6 个真节点（平面本身是 `.tscn` 里的节点 ⇒ 这里只装它下面的绘制层）。
-	_install_plane_nodes()
-	# 效果层：**只剩适配**（按种类记账 + 派给真 `EffectDrawer`）。名字保留 `EffectLayer`，
-	# 因为自检按名字找它（`docs/143` §1）。
-	_effects = GwEffectLayer.new()
-	_effects.name = "EffectLayer"
-	_effects.bind(_fx)
+	# 活体原生 `GraphwarPlane` 负责挂载并排布 AxisDrawer / EntityDrawer / EffectDrawer / ObstacleDrawer / FunctionDrawer。
 	if _plane != null:
-		_plane.add_child(_effects)
-	if _plane != null:
-		_plane.resized.connect(_layout_plane_children)
+		if not bool(_plane.call("mount_live_drawers")):
+			_nodes_error = "GraphwarPlane.mount_live_drawers 失败"
+			push_error("[gw2] " + _nodes_error)
+		_axis = _plane.call("axis_drawer") as Control
+		_entities = _plane.call("entity_drawer") as Control
+		_fx = _plane.call("effect_drawer") as Control
+		_obstacle_layer = _plane.call("obstacle_drawer") as Control
 	if _plane_container != null:
 		_plane_container.resized.connect(_update_view_geometry)
 	_isolate_extra_options_feedback()
@@ -560,7 +468,7 @@ func _set_replay_layout(on: bool) -> void:
 		_chat_button.disabled = on
 	_refresh_show_extra_button()
 	if _input != null:
-		_input.read_only = on
+		_input.editable = not on
 	_sync_widgets_to_root(false)
 	if OS.get_environment("GW2_REPLAY_LAYOUT_DUMP") == "1" and is_inside_tree():
 		_dump_replay_layout(on)
@@ -619,17 +527,8 @@ func apply_font_scale() -> void:
 				(child as RichTextLabel).remove_theme_font_size_override("normal_font_size")
 	if not _built:
 		return
-	var w := get_viewport_rect().size.x
-	if w <= 0.0:
-		return
-	var key := w * 0.15 / 3.0
 	if _input != null:
-		# **只给宽度**：高度必须由 `GwFunctionInput._get_minimum_size()` 按 LineEdit 的规则
-		# 算（字体高 + 样式盒上下 content_margin ⇒ 只读 98 / 可编辑 96）。改前这里写死 `key`
-		# (=96)，于是回放屏底栏比原版矮 2 px、`PlayMainHBox` 高 1060 而不是 1058、
-		# 棋盘整体下移 2 px（`docs/06-verification.md` (6-58.3) 的竖直分量）。
-		_input.custom_minimum_size = Vector2(key * 2.0, 0.0)
-		_input.call("refresh_minimum_size")
+		_input.call("on_size_changed")
 	_update_view_geometry()
 
 ## `ExtraOptionPad.gd` / `ExtraOptionsHBox.gd` / `ViewFunctionPad.gd` / `ShowExtraButtons.gd`
@@ -915,107 +814,7 @@ func _refresh_plane() -> void:
 	if _plane != null:
 		_plane.queue_redraw()
 
-# ---------------------------------------------------------------- 六个真节点（docs/16 §48）
-
-## 装 5 个绘制层节点到**原版 `.tscn` 的那个 `GraphwarPlane`** 下面。
-##
-## 平面本身不再是 `ClassDB.instantiate` 出来的：它就是 `.tscn` 的静态节点
-## （`.../GamePlane/PlaneContainer/GraphwarPlane`），`AspectRatioContainer` 直接把它铺成
-## 棋盘矩形（1279×767.4 @1920×1160，与真帧黑框逐项相同）。
-## 三个 `FunctionDrawer` 由平面自己在 `_ready` 里建（原版 `init_children`），这里只 `build_children()`
-## 补调一次；`AxisDrawer` / `EntityDrawer` / `EffectDrawer` / `ObstacleDrawer` 原版是控制器建的
-## （`docs/16` §48.5），我方还没复原那条路径 ⇒ 由本函数造，**按平面矩形铺满**。
-##
-## 换算为什么成立（T44 §2① 的等价性证明，`fixtures/board_geometry_equiv.tsv`）：
-## 六个类都是**按自己控件的 `size` 换算**（`unit = size.x/50`、中心 `size/2`）。以前它们统一
-## 摆在 1000×600 画布上、由父节点 `Control.scale = size.x/1000` 缩放；现在直接把 `size` 给成
-## 平面矩形。两条链在 `size = 1279×767.4` 上**逐值相同**（差 ≤0.02 px = `ratio 1.6667` 的取整）。
-func _install_plane_nodes() -> void:
-	if _plane == null:
-		return
-	# `#[export]` 属性：原版 `GraphwarPlane` 的默认值就是这两个（`board_scale` 只在
-	# `size.x/50` 算不出来时当兜底；`flip_y` = 原版"棋盘 y 向上"那条永远取负）。
-	_plane.set("board_scale", PX_PER_UNIT)
-	_plane.set("flip_y", true)
-	# 棋盘黑框的**半边在矩形外面**（`draw_rect` 的 0.2 单位描边以边线为中心，@1279 宽 = 5.12 px）
-	# ⇒ 真帧上只看见矩形内侧那 ~3 px（`docs/06-verification.md` (6-94.5) 的两侧逐像素扫描：原版黑框 300..302、
-	# 外侧 297..299 是背景色）。剪到平面矩形上就是把外半边去掉，与真帧同形。
-	_plane.clip_contents = true
-	# 3 个 `FunctionDrawer`：原版在 `init` 里建，本类在 `ready`；显式调一次（幂等），
-	# 这样 `set_function_points()` 当场就有节点可喂（§40）。
-	# ⚠️ **不给它们设 size**：原版这 3 个节点的 `size` 就是 `(0,0)`（T44 实测：原版 tscn
-	# 实例化后 `@FunctionDrawer@N size=(0,0)`），变换由平面把 `(size×0.5, size.x/50, flip)`
-	# 喂给 `update_transform()`（`0x4b6147`）。
-	_plane.call("build_children")
-
-	# ① `AxisDrawer`：白底 + 网格。`z_as_relative = false` + `z_index = -1` ⇒ 画在
-	#    棋盘框**之下**（框是平面自己的 `_draw`，引擎先画父再画子）。
-	_axis = _make_node("AxisDrawer")
-	if _axis != null:
-		_axis.name = "AxisDrawer"
-		_plane.add_child(_axis)
-		_axis.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_axis.z_as_relative = false
-		_axis.z_index = Z_AXIS
-		_axis.set("axis_mode", int(GwModes.AXIS_DEFAULT))
-
-	# ② `ObstacleDrawer`：由平面建（原版这一层是平面的字段，`§45.5` 说明为什么不自动建）。
-	_plane.call("build_obstacle_drawer")
-	for ch in _plane.get_children():
-		if String(ch.get_class()) == "ObstacleDrawer":
-			_obstacle_layer = ch as Control
-	if _obstacle_layer != null:
-		_obstacle_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_obstacle_layer.z_index = Z_OBSTACLE
-
-	# ③ `EntityDrawer`：士兵 / 名字 / 靶子。
-	_entities = _make_node("EntityDrawer")
-	if _entities != null:
-		_entities.name = "EntityDrawer"
-		_plane.add_child(_entities)
-		_entities.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_entities.z_index = Z_ENTITY
-
-	# ④ `EffectDrawer`：特效。`flip_y = true` 与棋盘 y 向上一致
-	#    （`effect_drawer::draw_transform` 的第二个实参就是它）。
-	_fx = _make_node("EffectDrawer")
-	if _fx != null:
-		_fx.name = "EffectDrawer"
-		_plane.add_child(_fx)
-		_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_fx.z_index = Z_FX
-		_fx.set("flip_y", true)
-	_layout_plane_children()
-
-## 按类名造一个扩展类节点；扩展没加载时返回 `null` 并记下原因。
-func _make_node(cls: String) -> Control:
-	if not ClassDB.class_exists(cls):
-		_nodes_error = "%s 不在 ClassDB（GDExtension 没加载：先 cargo build --features gdext-bindings → cp 覆盖 client/*.so → --import）" % cls
-		push_error("[gw2] " + _nodes_error)
-		return null
-	var node: Object = ClassDB.instantiate(cls)
-	if node == null:
-		_nodes_error = "ClassDB.instantiate(%s) 返回空" % cls
-		push_error("[gw2] " + _nodes_error)
-		return null
-	return node as Control
-
-## 把四个绘制层铺成**平面矩形**（`GraphwarPlane` 的 `size`）。
-##
-## 以前这里是 `_fit_canvas()`：把 1000×600 的画布用 `Control.scale` 缩进
-## `AspectRatioContainer` 给的矩形。装原版 `.tscn` 之后不需要缩放了 —— 平面自己就是那块矩形，
-## 绘制层跟着它走同一组 `size`（各类的换算式都是 `size.x/50`、`size/2`，见 `docs/16` §48.2）。
-## 判据：`fixtures/board_geometry_equiv.tsv`（两套公式在同一块矩形上逐值相同）。
-func _layout_plane_children() -> void:
-	if _plane == null:
-		return
-	var sz := _plane.size
-	if sz.x <= 1.0 or sz.y <= 1.0:
-		return
-	for n in [_axis, _obstacle_layer, _entities, _fx]:
-		if n != null:
-			(n as Control).position = Vector2.ZERO
-			(n as Control).size = sz
+# ---------------------------------------------------------------- 活体 GraphwarPlane 委托
 
 ## 棋盘绘制层铺出来的矩形（诊断 / 自检用）。
 func plane_rect() -> Vector2:
@@ -1025,7 +824,7 @@ func plane_rect() -> Vector2:
 
 ## 真节点装上了没有（`null` = 扩展没加载；诊断/自检用）。
 func plane_nodes_ready() -> bool:
-	return _plane != null and _axis != null and _entities != null and _fx != null
+	return _plane != null and bool(_plane.call("live_drawers_ready"))
 
 func plane_nodes_error() -> String:
 	return _nodes_error
@@ -1119,26 +918,11 @@ func _replay_advance_curve() -> void:
 	_plane.call("set_fractional_tick", _curve_tick)
 	_feed_curve()
 
-## 喂一次点 + 摆一次 `Line2D` 的变换。
-##
-## `feed_functions()` 平时由平面的 `_draw` 调（原版就是这样），这里**再显式调一次**：
-## headless 下不保证每帧都进 `_draw`，自检要的是确定的揭示点数。
-## `update_transform()` 只对**已经建出来**的 `Line2D` 生效 ⇒ 每次喂完都要补一次。
+## 喂一次点并同步活体 `GraphwarPlane` 的棋盘变换。
 func _feed_curve() -> void:
 	if _plane == null:
 		return
-	_plane.call("feed_functions")
-	# 变换的四个实参**从平面矩形派生**（原版 `update_transform` `0x4b6147`：`x = size.x×0.5`、
-	# `y = size.y×0.5`、`s = size.x/50.0`、`flip`），不再写死 `(500, 300, 20, -20)`
-	# —— 那组数只在参考画布 1000×600 上成立。
-	var sz := _plane.size
-	if sz.x <= 1.0:
-		return
-	var unit := sz.x / 50.0
-	for fd in _plane.get_children():
-		if String(fd.get_class()) == "FunctionDrawer":
-			fd.call("update_transform", sz.x * 0.5, sz.y * 0.5, Vector2(unit, -unit), false)
-	_plane.queue_redraw()
+	_plane.call("feed_and_sync_transform")
 
 ## 按秒推进曲线（`ticks = 秒 × 60`），到"揭完"那个 tick 就停住（不越过后面的淡出窗口）。
 func _advance_curve(seconds: float) -> void:
@@ -1210,34 +994,19 @@ func _online_poll_tick() -> void:
 		_online_tick_synced = cur
 		_plane.call("set_fractional_tick", float(cur))
 
-## 画到第几个点 —— **读 `Line2D` 本身**（原版 `FunctionDrawer` 的 value 里那个"已写入数"，
-## `docs/16` §40.3a），不是我们这边另记的账。
+## 画到第几个点 —— 委托活体 `GraphwarPlane.curve_point_count`。
 func _curve_reveal() -> int:
 	if _plane == null or _curve_player < 0:
 		return 0
-	for fd in _plane.get_children():
-		if String(fd.get_class()) == "FunctionDrawer":
-			return maxi(0, int(fd.call("point_count", _curve_player)))
-	return 0
+	return int(_plane.call("curve_point_count", _curve_player))
 
-## 已经揭到末端（= 旧 `GwFireFx.shot_state()["finished"]`）。
+## 已经揭到末端。
 func _curve_finished() -> bool:
 	if _curve_total < 2:
 		return true
 	return _curve_reveal() >= _curve_total
 
-## 清掉曲线（一发结算完 / 换局）。
-##
-## **两件事都要做**（实测踩过）：
-## 1. `clear_function_points()` 只清平面里那张登记表，**不**删 `Line2D`；
-## 2. `Line2D` 是 `FunctionDrawer` 的私有表（`lines: BTreeMap`）里的，只有
-##    `remove_function`（原版 `0x498b70`：`queue_free` + 删表）能删它。
-##
-## 只做第 1 步的后果不是"看着没删"，而是**下一条曲线画不出来**：同一 player id 再
-## `update_function` 时那一侧还记着"已写入 N 点"，`append_window` 判 `new_len <= N`
-## 直接 return（`0x498d5a` 的 `ja`）⇒ 新曲线一个点都不加，旧线还留在屏幕上。
-## 平面的 `_draw` 里那条 `remove_function`（`0x4b6418`）只在"这条函数已经离开活跃窗口"
-## 时才跑，而这里登记表已经空了 ⇒ 必须自己调。
+## 清掉曲线：委托活体 `GraphwarPlane.clear_curve`。
 func _clear_curve() -> void:
 	var player_id := _curve_player
 	_curve_total = 0
@@ -1246,32 +1015,13 @@ func _clear_curve() -> void:
 	_curve_final_tick = 0.0
 	if _plane == null:
 		return
-	_plane.call("clear_function_points")
-	if player_id >= 0:
-		for fd in _plane.get_children():
-			if String(fd.get_class()) == "FunctionDrawer":
-				fd.call("remove_function", player_id)
-	_plane.queue_redraw()
+	_plane.call("clear_curve", player_id)
 
-## 棋盘上那条曲线**实际画出来的点**（读 `Line2D`，棋盘坐标）。诊断/自检用。
+## 棋盘上那条曲线实际画出来的点（委托活体 `GraphwarPlane.curve_points`）。
 func plane_points() -> PackedVector2Array:
-	var out := PackedVector2Array()
 	if _plane == null or _curve_player < 0:
-		return out
-	for fd in _plane.get_children():
-		if String(fd.get_class()) != "FunctionDrawer":
-			continue
-		var lid := int(fd.call("line_instance_id", _curve_player))
-		if lid == 0:
-			continue
-		var line: Object = instance_from_id(lid)
-		if line == null:
-			continue
-		var n := int(line.call("get_point_count"))
-		for i in n:
-			out.append(line.call("get_point_position", i))
-		return out
-	return out
+		return PackedVector2Array()
+	return _plane.call("curve_points", _curve_player) as PackedVector2Array
 
 ## `Color` → `0x00RRGGBB`（`FunctionDrawer::color_from_packed` 的逆：低字节 = R）。
 static func _packed_color(c: Color) -> int:
@@ -1281,32 +1031,18 @@ static func _packed_color(c: Color) -> int:
 
 # ---------------------------------------------------------------- 网格 / 障碍 / 名字
 
-## 网格档位（`AxisMode` 的 4 档，`docs/118` §7.1）：0 = 没有、1 = 只主轴、2 = 每 5、3 = 每 1。
+## 网格档位：委托活体 `GraphwarPlane.set_axis_mode`。
 func _set_axis_mode(v: int) -> void:
-	if _axis == null:
+	if _plane == null:
 		return
-	_axis.set("axis_mode", clampi(v, 0, 3))
-	# `#[export]` 字段改值不会自己重画（gdext 不替我们发 `queue_redraw`）。
-	_axis.queue_redraw()
+	_plane.call("set_axis_mode", v)
 
-## 障碍：清空掩膜再一个个光栅化（`plane::rasterize`，与 `GraphwarObstacleManager::
-## add_obstacle`（`0x3f17a0`）同构，已 unicorn 对拍）。贴图由平面每帧刷 2 次
-## （`ObstacleDrawer::update`，`0x3ee190`）。
-##
-## ⚠️ **坐标要传棋盘单位**，不要自己换成像素：`plane::raster_params()`
-## （`0x3f17a0` 那条光栅化路径的入口）自己就做那次换算 ——
-## `px = x*1000/50 + 500`、`py = y*1000/50 + 300`、`r = size*1000/50`。
-## （本轮踩过：先换成像素再传，等于换了两次 ⇒ 圆心被推到 (10500, 6300)、半径 800，
-## 一个像素都画不出来。自检里"注入 1 个障碍 ⇒ 掩膜里有像素"那条就是为它加的。）
+## 障碍：委托活体 `GraphwarPlane.sync_obstacles`。
 func _set_obstacles(list: Array) -> void:
 	_obstacles = list
-	if _obstacle_layer == null:
+	if _plane == null:
 		return
-	_obstacle_layer.call("clear_obstacles")
-	for o in list:
-		var p: Vector2 = o.get("pos", Vector2.ZERO)
-		var r: float = float(o.get("size", 0.0))
-		_obstacle_layer.call("add_obstacle", float(p.x), float(p.y), r)
+	_plane.call("sync_obstacles", list)
 
 ## 名字开关（`toggle_names`）。真 `EntityDrawer` 没有这个开关 ⇒ 用**空文本**表达"不显示"：
 ## 它每帧 `relayout()` 会把标签的 `visible` 按死亡 alpha 重写，从外面改 `visible` 会被覆盖。
@@ -1571,139 +1307,48 @@ func _refresh_mode_indicators() -> void:
 	if app_node == null:
 		return
 	var st = app_node.state
-	if int(st.function_mode) == 0:
-		_fx_button.icon = GwIcons.get_icon("fx_option")
-	else:
-		# DiffEq：同位置换成 dy/dx 图标（原版 FxTextureButton 的图标切换，docs/92 §4.10）
-		_fx_button.icon = GwIcons.get_icon("dx_dy_option")
+	if _input != null:
+		_input.call("sync_fx_button", int(st.function_mode))
 	_sync_widgets_to_root(false)
 
-# ---------------------------------------------------------------- 输入与开火
+# ---------------------------------------------------------------- 输入与开火（委托活体 Rust GraphwarFunctionInput）
 
 func key_input(cmd: String) -> void:
-	if not _running:
+	if not _running or _replay_mode or _input == null:
 		return
-	if _replay_mode:
-		return          # 回放不接管输入（docs/133 §4.1）
-	_input.key_input(cmd)
+	_input.call("apply_button_command", cmd)
 	_functions[_active] = _input.text
 
-## 物理键盘（`docs/135` §1）—— **屏幕级接管**，不用先点输入框。
-##
-## 映射表在 `GwKeyInput`（那张表里逐条写了哪几条是观测、哪几条是自定）；
-## 这里只做三件事：挡住"不该接管"的情形、把命令喂给屏上键盘用的同一条 `key_input()`、
-## 把事件标记为已处理（否则同一次按键会被别的控件再吃一遍）。
-##
-## 为什么不挂在 `GwFunctionInput._gui_input`：原版确实是"控件聚焦后接管"
-## （`GraphwarFunctionInput` 是 `LineEdit` 子类且实现了 `gui_input`，见 `GwKeyInput` 文件头），
-## 但"进对局后会不会自动抢焦点"**没有观测**；屏幕级接管对"自动聚焦"和"要点一下"
-## 两种情形都成立。代价与升级路径写在 `docs/135` §1.3。
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not _running or not is_visible_in_tree() or not (event is InputEventKey):
 		return
-	# 聊天框之类的**真**文本控件拿到焦点时不抢键（原版这时会由 LineEdit 自己处理）。
 	var focused := get_viewport().gui_get_focus_owner() if get_viewport() != null else null
 	if focused != null and (focused is LineEdit or focused is TextEdit):
 		return
-	var cmd := GwKeyInput.command_for(event as InputEventKey)
-	if cmd == "":
-		return
-	if cmd == GwKeyInput.SUBMIT:
-		_input.submit()          # 与 Fire 按钮同一条链：text_submitted → fire()
-	else:
-		key_input(cmd)
-	get_viewport().set_input_as_handled()
+	if _input != null and bool(_input.call("handle_unhandled_key", event as InputEventKey)):
+		_functions[_active] = _input.text
+		get_viewport().set_input_as_handled()
 
-# ---------------------------------------------------------------- 准备圈：几何已复原，**触发还没接**
-##
-## 原版的准备圈是 **`EntityDrawer::draw`**（vaddr `0x4b2890`）里 3 次 `draw_arc` +
-## 3 个外凸箭头画的（`docs/140` §2 逐条立即数）。**这一段已经落地**：
-## `src/_scaffold/entity_drawer_class.rs` 的 `_draw` 把 `entity_drawer::entity_primitives`
-## 的 6 条图元逐条发成 `draw_arc` / `draw_polygon`（`docs/16` §50；
-## `client/tools/entity_drawer_check.gd` 有 46 条断言钉住半径 / 起止角 / 线宽 / 折点 / 箭头顶点）。
-##
-## **但画面上暂时仍然看不到它**，卡的是**触发**而不是绘制：
-##
-## * `_draw` 只画 **`prep` 表里**的实体（原版也只遍历自己那两张 `HashMap`）。这张表要由
-##   调用方填 —— `EntityDrawer.set_ring(id, x, y, pos_radius, v)`（配 `set_ring_base`）。
-##   原版填它的是 `ready` 里订的 `pos_info_event`（`entity_drawer::READY_EVENTS` 第 1 个），
-##   而 `GraphwarBackend` 还没接到节点层 ⇒ **本文件里也没有任何一处调 `set_ring`**。
-## * 补它的最小改法（**下一轮**，本轮任务书不许动本文件的逻辑）：在 `_sync_entities()`
-##   的循环里只对"当前行动的那具士兵"调
-##   `_entities.call("set_ring", id, p.x, p.y, radius, v)`，其余实体
-##   `_entities.call("clear_ring", id)`；`v` 取 tick 源（`get_fractional_tick`，§48 已接）。
-##   `pos_radius` 是 `PosInfo` 的第 3 个 f64，**语义仍未标定**（`docs/140` §3.1 那 14% 的缺口）。
-## * 先删掉的 `fire_fx.gd` 那条"假圈"路**不要再造一遍**：圈必须由 `EntityDrawer::draw` 画。
-##
-## `docs/16` §49.5 第 1 条与 §50 是这条缺口的正式记录。
 func _on_function_text_changed(new_text: String) -> void:
 	_functions[_active] = new_text
-	# 右下修正常数**跟着当前输入重算**（旧实现是"手改就清空"，那样 S7 空函数一开始就永远是空的，
-	# 而原版 S7 常显 `- 9.890` = `y0 − f(x0)` 在 `f ≡ 0` 时的值）。
-	# 旧实现里那个 `_suppress_offset_clear` 开关（"程序化改写时别把刚算出来的修正抹掉"）
-	# 随之一并删掉：现在**唯一**来源是"当前输入 + 当前射手"，重算不会抹掉任何东西。
 	_refresh_offset_label()
 	_sync_widgets_to_root(true)
 
 func _on_function_text_submitted(_new_text: String) -> void:
 	fire()
 
-## 修正文本的**显示串**：`" - 9.890"` —— **串首一个空格**。
-##
-## 那个空格不是我们挑的：内核自己的格式函数 `src/graphwar_shot_calculator.rs::correction_text()`
-## 返回的就是 `format!(" - {:.3}", c)` / `format!(" + {:.3}", c)`；同一个函数喂
-## `corrected_text()` 才拼得出 `x+2sin(20x) - 3.694` 这种"函数 + 空格 + 修正"的形态
-## （`docs/24` §6.2、`docs/127` §2.1）。
-##
-## 而 `GwCore.format_offset()` 是 scaffold 侧的**数值**格式（`"- 9.890"`，不带那个空格），
-## 所以显示前在这里补。真帧判据（**观测**，`docs/06-verification.md` (6-79.4)(a)）：原版右下修正文本墨迹
-## `x1764..1883`（1200 ink px）；`Label` 内容矩形左边界 1745.4、fs=32 一个空格 advance = 14、
-## `-` 的左侧 bearing ≈ 4.6 ⇒ 四个候选里只有"**LEFT 对齐 + 前导空格**"落在 **1764.0**
-## （CENTER+空格 1780 / CENTER 无空格 1773 / LEFT 无空格 1750）。
-static func _offset_display(offset: float) -> String:
-	var txt := GwCore.format_offset(offset)
-	return (" " + txt) if txt != "" else ""
-
-## 右下 `OffsetLabel` = **当前输入对应的修正常数** `c`。常显（不是"开火后才写"、也不是"手改就清空"）。
-##
-## ## 公式（有真值）
-## `c = y0 − f(x0)`：`(x0, y0)` = 射手位置，`f` = 当前输入框里的函数。
-## 来源是内核自己的实现 `src/graphwar_shot_calculator.rs::correction_text`
-## （`docs/24` §6.2 的格式样本 + 抓包帧 143/144 的空函数负样本 `- 3.420` = 当时那个 `y0`），
-## 并且在本样本上能用**三个数**独立复核（全部逐位）：
-##   * 空函数（S7）：`f ≡ 0` ⇒ `c = y0 = −9.889980889…` ⇒ `format_offset(c)` = **`- 9.890`**
-##     —— 正是原版 S7 真帧上那一串；
-##   * 函数 `x+2sin(20x)`（S8 服务端下发的第一发）：`c = y0 − f(x0) = −3.694413988…`
-##     ⇒ **`- 3.694`**，与服务端 `corrected_function = "x+2sin(20x) - 3.694"` 的常数项一致；
-##   * 同一发的落点：`f(end_x) + c = 0.8236080576`，与 `EffectInfo{pos_y: 0.8236080576517795}`
-##     逐位相同 ⇒ 说明 `c` 的定义就是"让曲线过射手"的那个平移量。
-##
-## ## 为什么原版 S8 显示的仍是 `- 9.890`
-## 原版的输入框里**没有人打字**（线上事件不回填输入框）⇒ `f ≡ 0` ⇒ `c = y0`。
-## 旧实现是"开火后把内核按**收到的**函数串算出来的修正写进标签" ⇒ S8 显示 `- 3.694`、S7 空，
-## 数值与出现时机都与原版不同（`docs/06-verification.md` (6-60.5) 表最后一行）。现在只有**一个**来源。
-##
-## 回放屏不在这里：那边的修正文本来自录像（`_replay_draw_shot()`，还带一个前导空格，
-## 是"从 `corrected_function` 里切出来的后缀"，见那段注释）。
+## 右下 `OffsetLabel`：直接委托活体 `GraphwarFunctionInput.sync_offset_label`。
 func _refresh_offset_label() -> void:
-	if _offset_label == null or _replay_mode:
+	if _input == null or _replay_mode:
 		return
 	var app_node := app()
-	if app_node != null and int(app_node.state.function_mode) != 0:
-		_offset_label.text = ""     # DiffEq 局没有修正常数（观测：原版那一格为空）
-		return
+	var fn_mode := int(app_node.state.function_mode) if app_node != null else 0
 	var shooter := _active_soldier()
 	if shooter.is_empty():
+		_input.call("sync_offset_label", 0.0, 0.0, 0, fn_mode, false)
 		return
-	var c := float(shooter.pos.y)   # 空函数 ⇒ f ≡ 0 ⇒ c = y0
-	var expr := String(_input.text).strip_edges() if _input != null else ""
-	if expr != "":
-		var direction := 1.0 if int(shooter.get("team", 0)) == 0 else -1.0
-		var res := GwCore.calculate_path(expr, shooter.pos, direction)
-		if not bool(res.get("ok", false)):
-			return                  # 半截表达式（如 `sin(`）算不出来：保持上一次的值，不写 0
-		c = float(res.get("offset", c))
-	_offset_label.text = _offset_display(c)
+	_input.call("sync_offset_label", float(shooter.pos.x), float(shooter.pos.y),
+		int(shooter.get("team", 0)), fn_mode, true)
 
 ## 开火：算一条弹道并**开始播放**它。结算在弹道飞完时（`_on_shot_arrived()`）。
 ##
@@ -1855,8 +1500,8 @@ func _reset_shot_state() -> void:
 	_bot.disarm()                     # AI 闸门（Rust）
 	_turn_driver.round_reset()        # 同时回合制的收集器（Rust 侧）
 	_fx_log.clear()
-	if _effects != null:
-		_effects.clear()
+	if _fx != null:
+		_fx.call("clear_effects")
 	_clear_curve()                    # 曲线 + tick 一起归零（幂等）
 	# tick 对齐状态跟着新局重置（`_online_poll_tick`）。原版连上服务器时会**立刻**发一条
 	# `TickRequest`（`handle_connected_to_server_event` **`0x519630`**，不看载荷）。
@@ -2014,10 +1659,10 @@ func _finish_round() -> void:
 	_next_turn(true)
 	_settle_round()
 
-## 生成一条效果 + 通过 `/root/GraphwarRootNode.audio_effect_info_event` 触发实时 Rust `GodotAudioControl`。
+## 生成一条效果：直接委托活体 `EffectDrawer.spawn_named_effect` + Rust `GodotAudioControl`。
 func _spawn_effect(kind: String, pos: Vector2) -> void:
-	if _effects != null:
-		_effects.spawn(kind, pos)
+	if _fx != null:
+		_fx.call("spawn_named_effect", kind, float(pos.x), float(pos.y))
 	_fx_log.append({"kind": kind, "x": float(pos.x), "y": float(pos.y)})
 	if not EFFECT_KIND_CODE.has(kind):
 		return
@@ -2314,8 +1959,7 @@ func _next_turn(advance: bool) -> void:
 func _load_active_function() -> void:
 	if _input == null:
 		return
-	_input.text = String(_functions.get(_active, ""))
-	# 换手 = 换射手 ⇒ 修正常数也要重算（原版换手时右下那串**不消失**，它跟着"当前输入 + 当前射手"变）。
+	_input.call("set_text_and_sync", String(_functions.get(_active, "")), true)
 	_refresh_offset_label()
 
 ## 判一局结束没有 —— **按关卡类型**（`docs/131` §2），不再只看两队士兵的存活数。
@@ -2404,8 +2048,8 @@ func level_state() -> Dictionary:
 		"targets_landed": _flow.targets_landed(),
 		"lifecycle": _flow.snapshot(),
 		"turn_clock": _turn_clock.snapshot(),
-		"effects": (_effects.count() if _effects != null else -1),
-		"effects_spawned": (_effects.spawned() if _effects != null else {}),
+		"effects": (int(_fx.call("effect_count")) if _fx != null else -1),
+		"effects_spawned": (_fx.call("spawned_counts") if _fx != null else {}),
 		"fx_log": _fx_log.duplicate(true),
 		"active_player": _active,
 		"active_soldier": ({} if shooter.is_empty() else {
@@ -2616,9 +2260,7 @@ func _replay_sync_bottom_text() -> void:
 	var text := String(shot.get("function", ""))
 	if text == "" and _replay != null:
 		text = String(_replay.function_of(int(shot.get("owner", -1))))
-	if _input.text != text:
-		_input.text = text
-	_input.key_input(GwCommands.KEY_END)      # 光标到末尾（原版载入态光标就在末尾）
+	_input.call("set_text_and_sync", text, true)
 
 ## 主循环里的回放推进（`_process` 的回放分支）。
 ##
@@ -2770,17 +2412,10 @@ func _replay_draw_shot(d: Dictionary) -> void:
 	if _replay.has_color(pid):
 		col = _replay.color_of(pid)
 	_set_curve(drawn.points, col, owner)
-	# 修正常数：只有 Normal 有。ODE 下内核给的是 `NaN` ⇒ `format_offset()` 出空串，
-	# 正好是原版 DiffEq 局右下角不显示修正文本的样子（`docs/92` §4.10、`docs/138`）。
-	# 修正常数文本的前导空格由 `_offset_display()` 给（= 内核 `correction_text` 的格式
-	# `" - {:.3}"`），这里**不再**手工加第二个。
-	#
-	# ⚠️ **2026-11-26（T29）更正**：上一轮在这里记的是"加一个前导空格（居中 ⇒ 左移 7 px）
-	# 后与真帧差 1.9 px，档位推断"。**不是**——`Label` 还该是 **LEFT 对齐**（原版 `.tscn`
-	# 没有写 `horizontal_alignment` ⇒ Label 默认 LEFT）。四个候选一起算只有
-	# "LEFT + 前导空格" 落在真帧的 1764（其余 1750 / 1773 / 1780），改后整串墨迹
-	# `(1764,1100)-(1883,1125)`、1200 ink px，与原版**逐像素相同**（`docs/06-verification.md` (6-79.4)）。
-	_offset_label.text = _offset_display(float(result.offset))
+	if _input != null:
+		var fn_mode_i := 1 if mode == "ode" else 0
+		var team_i := 1 if direction < 0.0 else 0
+		_input.call("sync_offset_label_for_expr", expr, float(start.x), float(start.y), team_i, fn_mode_i, true)
 	var mode_name := "Ode(dy/dx)" if mode == "ode" else "Normal(y=f(x))"
 	_replay_shot_status = "内核重算（%s）：函数 %s ／ 修正 %s（回放记录：%s）／ %d 点%s" % [
 		mode_name, expr, GwCore.format_offset(float(result.offset)),
@@ -2850,10 +2485,10 @@ func _set_replay_input_enabled(enabled: bool) -> void:
 		b.disabled = not enabled
 	if _fire_button != null:
 		_fire_button.disabled = not enabled
-	if _input != null and not enabled:
-		# `GwFunctionInput` 不是 LineEdit（自绘，没有 `editable`），禁用的做法是清空 +
-		# `key_input()`/`fire()` 两个入口直接 return。
-		_input.text = ""
+	if _input != null:
+		_input.editable = enabled
+		if not enabled:
+			_input.call("set_text_and_sync", "", false)
 
 # ---- 自检 / 诊断用的只读入口（不参与游戏逻辑） ----
 

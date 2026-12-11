@@ -1879,10 +1879,22 @@ mod node_class {
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use godot::classes::{ILineEdit, InputEvent, InputEventKey, LineEdit};
+use godot::classes::{Button, ILineEdit, InputEvent, InputEventKey, Label, LineEdit, Node, Texture2D};
+use godot::global::Key;
 use godot::prelude::*;
 
 use crate::graphwar_function_input::{self as finput};
+use crate::graphwar_mode_manager::FunctionMode;
+use crate::graphwar_nodes::GraphwarNodes;
+use crate::graphwar_team_manager::GraphwarTeam;
+use crate::graphwar_texture_loader::GodotTextureLoader;
+
+/// 物理键盘回车提交哨兵。
+const KEY_SUBMIT_SENTINEL: &str = "\n";
+/// 本地键盘命令长度保护上限（与旧输入框一致）。
+const MAX_INPUT_LENGTH: usize = 128;
+/// 物理键盘可插入基础字符白名单（大小写折成小写后校验）。
+const PRINTABLE_ASCII_AND_PI: &str = "0123456789.()+-*/^abcdefghijklmnopqrstuvwxyzπ√";
 
 /// 最多留多少条派发/提交流水。
 const LOG_LIMIT: usize = 32;
@@ -1936,6 +1948,10 @@ pub struct GraphwarFunctionInput {
     connect_errors: Vec<String>,
     /// `_ready` 里真连上几条（根 Window 一条、自身两条，预期 3）。
     wired: i64,
+    /// 缓存的同级 `FxTextureButton` 两态图标（Normal / DiffEq），由根节点预加载注入。
+    fx_textures: (Option<Gd<Texture2D>>, Option<Gd<Texture2D>>),
+    /// 上一次写入 `FxTextureButton` 的函数模式，避免重复替换图标。
+    last_fx_mode: Option<u8>,
 }
 
 #[godot_api]
@@ -1962,6 +1978,8 @@ impl ILineEdit for GraphwarFunctionInput {
             emit_errors: Vec::new(),
             connect_errors: Vec::new(),
             wired: 0,
+            fx_textures: (None, None),
+            last_fx_mode: None,
         }
     }
 
@@ -2002,26 +2020,29 @@ impl ILineEdit for GraphwarFunctionInput {
         self.force_update_cb();
     }
 
-    /// 原版 `gui_input`（`0x4fedc0`，**推断**归属）：只处理 `InputEventKey` 的 `unicode`，
-    /// 28 条死键/上标折回 ASCII，`'^'` 单独先判。
-    ///
-    /// 判定本体是 [`finput::intent_for_key`]；这里只负责"从引擎事件里拿 `unicode`"
-    /// 与"把结论落到 `LineEdit` 上"。
+    /// 活体按键拦截：采用完整 43 项脱字符/上标表与死键脱字符判定，不处理上下方向键历史浏览。
     fn gui_input(&mut self, event: Gd<InputEvent>) {
         self.gui_input_calls += 1;
 
-        // `try_cast` 消费 `event`，所以先判类型再取字段。
         let Ok(key) = event.try_cast::<InputEventKey>() else {
             return;
         };
-        if !key.is_pressed() {
-            return;
-        }
-        let Some(ch) = char::from_u32(key.get_unicode()) else {
-            // `char::from_u32` 失败 = 代理区码位（原版 `0x4fef2b`–`0x4fef3d` 直接返回）。
+        let key_label = key.get_key_label().ord() as u32;
+        let unicode = key.get_unicode();
+        let Some(inserted) =
+            finput::gui_input_key_action(key.is_pressed(), key.is_echo(), key_label, unicode)
+        else {
             return;
         };
-        self.apply_key(ch);
+        if !self.base().is_editable() {
+            return;
+        }
+        let payload = GString::from(inserted.as_str());
+        self.base_mut().insert_text_at_caret(&payload);
+        self.insert_count += 1;
+        self.base_mut().accept_event();
+        self.base_mut().call_deferred("force_update_cb", &[]);
+        self.base_mut().queue_redraw();
     }
 }
 
@@ -2048,11 +2069,271 @@ impl GraphwarFunctionInput {
     }
 
     /// 根 Window 的 `size_changed` 回调，无参数。
-    /// 原版 Windows RVA `0x377c0` 直接跳到 update_sizes（`0x35b00`）。
     #[func]
-    fn on_size_changed(&mut self) {
+    pub fn on_size_changed(&mut self) {
         self.size_changed_calls += 1;
         self.update_sizes();
+    }
+
+    /// 由根节点预注入 `FxTextureButton` 的 Normal / DiffEq 两态图标，避免运行期重复加载。
+    pub fn set_fx_textures(
+        &mut self,
+        normal: Option<Gd<Texture2D>>,
+        diffeq: Option<Gd<Texture2D>>,
+    ) {
+        self.fx_textures = (normal, diffeq);
+        self.last_fx_mode = None;
+    }
+
+    /// 返回回车提交命令哨兵，供调用方或测试脚本比对。
+    #[func]
+    pub fn submit_sentinel(&self) -> GString {
+        GString::from(KEY_SUBMIT_SENTINEL)
+    }
+
+    /// 将光标移至当前文本末尾（含只读回放态）。
+    #[func]
+    pub fn move_caret_end(&mut self) {
+        let end = self.base().get_text().to_string().chars().count() as i32;
+        self.base_mut().set_caret_column(end);
+        self.base_mut().queue_redraw();
+    }
+
+    /// 编程式更新输入框文本并同步光标、表达式缓存与自适应字号。
+    #[func]
+    pub fn set_text_and_sync(&mut self, text: GString, move_end: bool) {
+        if self.base().get_text() != text {
+            self.base_mut().set_text(&text);
+        }
+        if move_end {
+            self.move_caret_end();
+        }
+        self.force_update_cb();
+    }
+
+    /// 触发与回车等价的提交流程：向 `text_submitted` 信号派发当前文本原文。
+    #[func]
+    pub fn submit_current(&mut self) {
+        let text = self.base().get_text();
+        if self.wired > 0 {
+            let _ = self
+                .base_mut()
+                .emit_signal("text_submitted", &[text.to_variant()]);
+        } else {
+            self.on_text_submitted(text);
+        }
+    }
+
+    /// 执行一条虚拟键盘或物理键盘编辑命令，修改 `LineEdit` 文本与光标并同步信号。
+    #[func]
+    pub fn apply_button_command(&mut self, command: GString) -> bool {
+        if !self.base().is_editable() {
+            return false;
+        }
+        let cmd = command.to_string();
+        if cmd.is_empty() {
+            return false;
+        }
+        let current = self.base().get_text().to_string();
+        let caret = self.base().get_caret_column().max(0) as usize;
+        let mut buf = finput::Buffer::new(&current);
+        buf.move_caret_right(caret);
+        match cmd.as_str() {
+            "C" => {
+                buf = finput::Buffer::new("");
+            }
+            "⌫" => {
+                buf.delete_chars_at_caret(1);
+            }
+            "⌦" => {
+                if buf.caret() < buf.len() {
+                    buf.move_caret_right(1);
+                    buf.delete_chars_at_caret(1);
+                }
+            }
+            "←" => buf.move_caret_left(1),
+            "→" => buf.move_caret_right(1),
+            "⇤" => buf.move_caret_home(),
+            "⇥" => buf.move_caret_end(),
+            _ => {
+                let add = cmd.chars().count();
+                if buf.len() + add > MAX_INPUT_LENGTH {
+                    return false;
+                }
+                buf.insert_text_at_caret(&cmd);
+            }
+        }
+        let next_text = buf.text();
+        let next_caret = buf.caret() as i32;
+        let changed = next_text != current;
+        if changed {
+            let gtext = GString::from(next_text.as_str());
+            self.base_mut().set_text(&gtext);
+            self.base_mut().set_caret_column(next_caret);
+            let _ = self
+                .base_mut()
+                .emit_signal("text_changed", &[gtext.to_variant()]);
+            if self.wired == 0 {
+                self.force_update_cb();
+            }
+        } else {
+            self.base_mut().set_caret_column(next_caret);
+            self.base_mut().queue_redraw();
+        }
+        true
+    }
+
+    /// 将物理按键事件映射为输入框命令字符串（空串表示不接管，换行符表示提交）。
+    ///
+    /// 遵循完整 43 项脱字符/上标表与死键脱字符判定，不响应上下方向键历史浏览。
+    #[func]
+    pub fn command_for_key(&self, event: Option<Gd<InputEventKey>>) -> GString {
+        let Some(key) = event else {
+            return GString::new();
+        };
+        if !key.is_pressed()
+            || key.is_ctrl_pressed()
+            || key.is_alt_pressed()
+            || key.is_meta_pressed()
+        {
+            return GString::new();
+        }
+        let kc = key.get_keycode();
+        match kc {
+            Key::BACKSPACE => return GString::from("⌫"),
+            Key::DELETE => return GString::from("⌦"),
+            Key::LEFT => return GString::from("←"),
+            Key::RIGHT => return GString::from("→"),
+            Key::HOME => return GString::from("⇤"),
+            Key::END => return GString::from("⇥"),
+            Key::ENTER | Key::KP_ENTER => return GString::from(KEY_SUBMIT_SENTINEL),
+            Key::UP | Key::DOWN => return GString::new(),
+            _ => {}
+        }
+        let key_label = key.get_key_label().ord() as u32;
+        let unicode = key.get_unicode();
+        if let Some(folded) =
+            finput::gui_input_key_action(true, key.is_echo(), key_label, unicode)
+        {
+            return GString::from(folded.as_str());
+        }
+        let raw_kc = if kc != Key::NONE {
+            kc.ord() as i64
+        } else {
+            key.get_physical_keycode().ord() as i64
+        };
+        let ch = if unicode > 0 {
+            char::from_u32(unicode)
+        } else if (32..=126).contains(&raw_kc) {
+            char::from_u32(raw_kc as u32)
+        } else {
+            None
+        };
+        let Some(ch) = ch else {
+            return GString::new();
+        };
+        if ch == '√' {
+            return GString::from("sqrt(");
+        }
+        let lower = ch.to_lowercase().next().unwrap_or(ch);
+        if PRINTABLE_ASCII_AND_PI.contains(lower) {
+            let mut s = String::new();
+            s.push(lower);
+            GString::from(s.as_str())
+        } else {
+            GString::new()
+        }
+    }
+
+    /// 屏幕级未处理按键路由：在输入框可编辑时执行对应命令或提交。
+    #[func]
+    pub fn handle_unhandled_key(&mut self, event: Option<Gd<InputEventKey>>) -> bool {
+        if !self.base().is_editable() {
+            return false;
+        }
+        let cmd = self.command_for_key(event);
+        if cmd.is_empty() {
+            return false;
+        }
+        if cmd.to_string() == KEY_SUBMIT_SENTINEL {
+            self.submit_current();
+            return true;
+        }
+        self.apply_button_command(cmd)
+    }
+
+    /// 按原版公式刷新同级 `OffsetLabel`（使用当前输入框文本）。
+    #[func]
+    pub fn sync_offset_label(
+        &mut self,
+        pos_x: f64,
+        pos_y: f64,
+        team: i64,
+        function_mode: i64,
+        has_shooter: bool,
+    ) -> GString {
+        let expr = self.base().get_text();
+        self.sync_offset_label_for_expr(expr, pos_x, pos_y, team, function_mode, has_shooter)
+    }
+
+    /// 按原版 `format_offset_label` 公式刷新同级 `OffsetLabel`（可指定表达式文本，供回放同步用）。
+    #[func]
+    pub fn sync_offset_label_for_expr(
+        &mut self,
+        expr: GString,
+        pos_x: f64,
+        pos_y: f64,
+        team: i64,
+        function_mode: i64,
+        has_shooter: bool,
+    ) -> GString {
+        let mode = if function_mode == 1 {
+            FunctionMode::DiffEqFunction
+        } else {
+            FunctionMode::NormalFunction
+        };
+        let pos = if has_shooter {
+            Some([pos_x, pos_y, 0.0])
+        } else {
+            None
+        };
+        let team_opt = if !has_shooter {
+            None
+        } else if team == 1 {
+            Some(GraphwarTeam::Team2)
+        } else {
+            Some(GraphwarTeam::Team1)
+        };
+        let formatted = finput::format_offset_label(&expr.to_string(), pos, team_opt, mode);
+        let out = GString::from(formatted.as_str());
+        if let Some(mut label) = self.find_sibling_offset_label() {
+            label.set_text(&out);
+        }
+        out
+    }
+
+    /// 按函数模式同步同级 `FxTextureButton` 图标（0 = Normal，1 = DiffEq）。
+    #[func]
+    pub fn sync_fx_button(&mut self, function_mode: i64) -> bool {
+        let mode = if function_mode == 1 { 1u8 } else { 0u8 };
+        if self.last_fx_mode == Some(mode) {
+            return true;
+        }
+        let Some(mut button) = self.find_sibling_fx_button() else {
+            return false;
+        };
+        let tex = match mode {
+            0 => self.fx_textures.0.clone(),
+            _ => self.fx_textures.1.clone(),
+        }
+        .or_else(|| GodotTextureLoader::new().get_function_mode_texture(mode));
+        if let Some(texture) = tex {
+            button.set_button_icon(&texture);
+            self.last_fx_mode = Some(mode);
+            true
+        } else {
+            false
+        }
     }
 
     /// 原版 `on_text_submitted`（导出方法，`0x427070`）：把文本**原样**交给 `"fire"` 回调。
@@ -2236,13 +2517,25 @@ impl GraphwarFunctionInput {
     // 内部
     // -----------------------------------------------------------------------
 
-    /// Windows RVA `0x35b00`：尺寸、viewport 和字号 override 的接收者都是自身。
+    fn find_sibling_offset_label(&self) -> Option<Gd<Label>> {
+        let parent: Gd<Node> = self.base().get_parent()?;
+        GraphwarNodes::get_node_by_name_rec::<Label>(parent, finput::OFFSET_LABEL_NODE_NAME)
+    }
+
+    fn find_sibling_fx_button(&self) -> Option<Gd<Button>> {
+        let parent: Gd<Node> = self.base().get_parent()?;
+        GraphwarNodes::get_node_by_name_rec::<Button>(parent, finput::FX_BUTTON_NODE_NAME)
+    }
+
+    /// 尺寸、viewport 和字号 override 的接收者都是自身。
     fn update_sizes(&mut self) {
         let text = self.base().get_text().to_string();
         let input_width = self.base().get_size().x;
         let viewport_width = self.base().get_viewport_rect().size.x;
         let font_size = finput::update_sizes(&text, input_width, viewport_width);
-        self.base_mut().add_theme_font_size_override("font_size", font_size);
+        if font_size > 0 {
+            self.base_mut().add_theme_font_size_override("font_size", font_size);
+        }
     }
 
     /// 去空格并把结果写进 `self.expression`；**变了才**发信号（原版 `force_update_cb` 的语义）。

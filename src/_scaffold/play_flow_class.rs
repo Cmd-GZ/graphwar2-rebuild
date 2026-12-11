@@ -2575,3 +2575,208 @@ impl GwBotTurn {
         GString::from(expr.as_str())
     }
 }
+
+// ---------------------------------------------------------------------------
+// GwTargetSet —— 靶子集合（退役 client/src/game/target_set.gd，由 Rust 持有）
+// ---------------------------------------------------------------------------
+
+/// 一局里的靶子集合：位置、存活位与回合末部分命中全量复原计划。
+#[derive(GodotClass)]
+#[class(base = RefCounted)]
+pub struct GwTargetSet {
+    base: Base<RefCounted>,
+    manager: GraphwarTargetManager,
+    positions: Vec<Vector2>,
+    alive: Vec<bool>,
+    hit_radius: f64,
+}
+
+#[godot_api]
+impl IRefCounted for GwTargetSet {
+    fn init(base: Base<RefCounted>) -> Self {
+        Self {
+            base,
+            manager: GraphwarTargetManager::new(),
+            positions: Vec::new(),
+            alive: Vec::new(),
+            hit_radius: 0.5,
+        }
+    }
+}
+
+#[godot_api]
+impl GwTargetSet {
+    /// 靶子所属队伍号（Team2 = 1）。
+    #[func]
+    fn team(&self) -> i64 {
+        TARGET_TEAM
+    }
+
+    /// 靶子默认致死半径（棋盘单位 0.5）。
+    #[func]
+    fn hit_radius(&self) -> f64 {
+        self.hit_radius
+    }
+
+    /// 装入本局靶子位置表（数组下标即靶子编号），全部初始化为存活。
+    #[func]
+    fn setup(&mut self, positions: VarArray) {
+        self.manager = GraphwarTargetManager::new();
+        self.positions.clear();
+        self.alive.clear();
+        for i in 0..positions.len() {
+            let Some(v) = positions.get(i) else { continue };
+            let pos = v.try_to::<Vector2>().unwrap_or(Vector2::ZERO);
+            self.manager.add_target(i as u32);
+            self.positions.push(pos);
+            self.alive.push(true);
+        }
+    }
+
+    /// 靶子总数。
+    #[func]
+    fn total(&self) -> i64 {
+        self.positions.len() as i64
+    }
+
+    /// 当前存活靶子数。
+    #[func]
+    fn alive_count(&self) -> i64 {
+        self.alive.iter().filter(|&&a| a).count() as i64
+    }
+
+    /// 当前已摧毁靶子数。
+    #[func]
+    fn destroyed_count(&self) -> i64 {
+        self.total() - self.alive_count()
+    }
+
+    /// 指定下标靶子是否存活。
+    #[func]
+    fn is_alive(&self, id: i64) -> bool {
+        usize::try_from(id)
+            .ok()
+            .and_then(|idx| self.alive.get(idx).copied())
+            .unwrap_or(false)
+    }
+
+    /// 全部靶子是否均已被清除。
+    #[func]
+    fn is_cleared(&self) -> bool {
+        self.alive_count() == 0
+    }
+
+    /// 返回所有存活靶子的位置数组。
+    #[func]
+    fn alive_positions(&self) -> VarArray {
+        let mut out = VarArray::new();
+        for (pos, &alive) in self.positions.iter().zip(self.alive.iter()) {
+            if alive {
+                out.push(&pos.to_variant());
+            }
+        }
+        out
+    }
+
+    /// 返回供碰撞检测使用的存活靶子实体列表。
+    #[func]
+    fn entities(&self) -> VarArray {
+        let mut out = VarArray::new();
+        for (idx, (pos, &alive)) in self.positions.iter().zip(self.alive.iter()).enumerate() {
+            if alive {
+                let mut d = VarDictionary::new();
+                d.set("pos", *pos);
+                d.set("radius", self.hit_radius);
+                d.set("target_id", idx as i64);
+                out.push(&d.to_variant());
+            }
+        }
+        out
+    }
+
+    /// 标记指定靶子被摧毁（幂等，仅首次由活转死返回 true）。
+    #[func]
+    fn destroy(&mut self, id: i64) -> bool {
+        let Ok(idx) = usize::try_from(id) else {
+            return false;
+        };
+        let Some(slot) = self.alive.get_mut(idx) else {
+            return false;
+        };
+        if !*slot {
+            return false;
+        }
+        *slot = false;
+        true
+    }
+
+    /// 将指定编号的已摧毁靶子翻回存活态，返回实际复原的编号列表。
+    #[func]
+    fn restore(&mut self, ids: VarArray) -> VarArray {
+        let mut back = VarArray::new();
+        for i in 0..ids.len() {
+            let Some(v) = ids.get(i) else { continue };
+            let id = v.to::<i64>();
+            let Ok(idx) = usize::try_from(id) else {
+                continue;
+            };
+            if let Some(slot) = self.alive.get_mut(idx) {
+                if !*slot {
+                    *slot = true;
+                    back.push(&id.to_variant());
+                }
+            }
+        }
+        back
+    }
+
+    /// 单发结算计划：未打完且本发有命中时返回全部已摧毁靶子编号以便复原。
+    #[func]
+    fn settle_shot(&self, destroyed_this_shot: VarArray) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if self.total() == 0 {
+            let empty = VarArray::new();
+            out.set("reset", false);
+            out.set("ids", &empty);
+            out.set("reason", &GString::from("no_targets"));
+            return out;
+        }
+        if destroyed_this_shot.is_empty() {
+            let empty = VarArray::new();
+            out.set("reset", false);
+            out.set("ids", &empty);
+            out.set("reason", &GString::from("nothing_destroyed"));
+            return out;
+        }
+        if self.is_cleared() {
+            let empty = VarArray::new();
+            out.set("reset", false);
+            out.set("ids", &empty);
+            out.set("reason", &GString::from("all_destroyed"));
+            return out;
+        }
+        let mut ids = VarArray::new();
+        for (idx, &alive) in self.alive.iter().enumerate() {
+            if !alive {
+                ids.push(&(idx as i64).to_variant());
+            }
+        }
+        out.set("reset", true);
+        out.set("ids", &ids);
+        out.set("reason", &GString::from("partial"));
+        out
+    }
+
+    /// 返回靶子集合只读诊断快照。
+    #[func]
+    fn snapshot(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let positions = self.alive_positions();
+        d.set("total", self.total());
+        d.set("alive", self.alive_count());
+        d.set("destroyed", self.destroyed_count());
+        d.set("radius", self.hit_radius);
+        d.set("positions", &positions);
+        d
+    }
+}

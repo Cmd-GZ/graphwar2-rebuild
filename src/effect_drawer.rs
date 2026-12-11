@@ -1037,12 +1037,16 @@ fn shared_integer_tick() -> Option<u32> {
 pub struct EffectDrawer {
     base: Base<Control>,
 
-    /// `draw` 时 y 轴是否翻转。
-    ///
-    /// 原版是 `self+0x1f8` 的位掩码（`and 0x101` / `test 0x10000` / `cmp 0x1000000`，
-    /// 三个标志的**语义未知**，见 [`effect_drawer::draw_transform`] 的文档）⇒ 这里由调用方给。
+    /// 绘制时是否翻转纵轴。
     #[export]
     flip_y: bool,
+
+    /// 绘制时是否水平镜像（对应原版队伍总览镜像标志）。
+    #[export]
+    mirror_x: bool,
+
+    /// 按特效种类累计的本局生成次数（爆炸、死亡、火花、灰烬）。
+    spawned_counts: [i64; 4],
 
     /// 特效组（统一存储为 56 字节 [`EffectGroup`]；`spawn_effect` 构造单粒子组以兼容既有探针契约）。
     effects: Vec<EffectGroup>,
@@ -1085,8 +1089,9 @@ impl IControl for EffectDrawer {
     fn init(base: Base<Control>) -> Self {
         Self {
             base,
-            // 原版那三个标志的语义未知 ⇒ 默认不翻（y 轴朝下，与 `axis_drawer` 的默认一致）。
             flip_y: false,
+            mirror_x: false,
+            spawned_counts: [0; 4],
             effects: Vec::new(),
             scheduled: Vec::new(),
             runtime: Rc::new(RefCell::new(EffectRuntime::default())),
@@ -1166,6 +1171,11 @@ impl IControl for EffectDrawer {
             self.flip_y,
             (size.x, size.y),
         );
+        if self.mirror_x {
+            if let Some(Primitive::SetTransform(t)) = primitives.first_mut() {
+                t.scale.0 = -t.scale.0;
+            }
+        }
         for group in self.runtime.borrow().groups.values() {
             primitives.extend(group.data.primitives(self.now_tick));
         }
@@ -1272,18 +1282,39 @@ impl IControl for EffectDrawer {
 
 impl EffectDrawer {
     fn process_groups(&mut self) {
-        let Some(bus) = crate::_scaffold::root_wiring::kernel_bus() else { return };
+        let now = self.now_tick;
+        let Some(bus) = crate::_scaffold::root_wiring::kernel_bus() else {
+            self.runtime
+                .borrow_mut()
+                .groups
+                .retain(|_, group| group.data.is_retained_at(now));
+            return;
+        };
         let (manager, obstacle, clock) = {
             let bus = bus.borrow();
-            (bus.wiring().effect_manager(), bus.wiring().obstacle_manager(), bus.wiring().tick_handler())
+            (
+                bus.wiring().effect_manager(),
+                bus.wiring().obstacle_manager(),
+                bus.wiring().tick_handler(),
+            )
         };
-        let (Some(manager), Some(obstacle), Some(clock)) = (manager, obstacle, clock) else { return };
-        let now = self.now_tick;
+        let (Some(manager), Some(obstacle), Some(clock)) = (manager, obstacle, clock) else {
+            self.runtime
+                .borrow_mut()
+                .groups
+                .retain(|_, group| group.data.is_retained_at(now));
+            return;
+        };
         let paused = self.shared_clock && clock.borrow().0.is_paused();
         let obstacle = obstacle.borrow();
         let mut rng = rand::thread_rng();
-        self.runtime.borrow_mut().process(now, paused, &manager.borrow(),
-            |p| obstacle.table.is_obstacle(p.x, p.y), || rng.gen::<f64>());
+        self.runtime.borrow_mut().process(
+            now,
+            paused,
+            &manager.borrow(),
+            |p| obstacle.table.is_obstacle(p.x, p.y),
+            || rng.gen::<f64>(),
+        );
     }
 
     fn visible_data(&self, index: i64) -> Option<&Particle> {
@@ -1431,12 +1462,40 @@ impl EffectDrawer {
         self.effects.len() as i64
     }
 
+    /// 按原版协议特效名生成统一粒子组，同时维护按种类统计的计数。
+    #[func]
+    pub fn spawn_named_effect(&mut self, kind: GString, x: f64, y: f64) -> i64 {
+        let code = match kind.to_string().as_str() {
+            "ExplosionEffect" => 0usize,
+            "DeathEffect" => 1usize,
+            "SparkEffect" => 2usize,
+            "AshEffect" => 3usize,
+            _ => return -1,
+        };
+        self.spawned_counts[code] += 1;
+        self.spawn_group(x, y, code as i64)
+    }
+
+    /// 返回本局按种类累计的特效生成次数快照。
+    #[func]
+    pub fn spawned_counts(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let total: i64 = self.spawned_counts.iter().sum();
+        d.set("total", total);
+        d.set("ExplosionEffect", self.spawned_counts[0]);
+        d.set("DeathEffect", self.spawned_counts[1]);
+        d.set("SparkEffect", self.spawned_counts[2]);
+        d.set("AshEffect", self.spawned_counts[3]);
+        d
+    }
+
     /// 清空所有特效元素。
     #[func]
-    fn clear_effects(&mut self) {
+    pub fn clear_effects(&mut self) {
         self.effects.clear();
         self.scheduled.clear();
         self.runtime.borrow_mut().clear();
+        self.spawned_counts = [0; 4];
         self.base_mut().queue_redraw();
     }
 
@@ -1483,8 +1542,15 @@ impl EffectDrawer {
         if let Some(obstacle) = obstacle {
             let obstacle = obstacle.borrow();
             for group in self.runtime.borrow_mut().groups.values_mut() {
-                group.data.step_effect(now, delta_seconds,
-                    |p| obstacle.table.is_obstacle(p.x, p.y));
+                group.data.step_effect(
+                    now,
+                    delta_seconds,
+                    |p| obstacle.table.is_obstacle(p.x, p.y),
+                );
+            }
+        } else {
+            for group in self.runtime.borrow_mut().groups.values_mut() {
+                group.data.step_effect(now, delta_seconds, |_| false);
             }
         }
         now as i64

@@ -75,42 +75,51 @@ func _initialize() -> void:
 		ok(String(c.call("key_text", 0x0177, 0)) == "y", "ŷ（0x177）⇒ 折叠成 y")
 		ok(int(c.call("provenance").get("composed_fold_count", 0)) == 28, "折叠表 28 条")
 
-	print("== ③' GwKeyInput 行为与改前逐条相同（selftest 的 9 条断言口径） ==")
+	print("== ③' 活体 Rust GraphwarFunctionInput 按键映射（keyboard_input.gd / function_input.gd 已随 Wave 4 Slice 2 退役） ==")
+	ok(not FileAccess.file_exists("res://src/play/keyboard_input.gd"), "旧仿制 keyboard_input.gd 已退役")
+	ok(not FileAccess.file_exists("res://src/play/function_input.gd"), "旧仿制 function_input.gd 已退役")
+	var fi: Object = ClassDB.instantiate("GraphwarFunctionInput")
+	var submit_token := String(fi.call("submit_sentinel"))
 	var ev := InputEventKey.new()
 	ev.keycode = KEY_S
 	ev.physical_keycode = KEY_S
 	ev.pressed = true
 	ev.unicode = KEY_S
-	ok(GwKeyInput.command_for(ev) == "s", "S ⇒ s（实际 '%s'）" % GwKeyInput.command_for(ev))
+	ok(String(fi.call("command_for_key", ev)) == "s", "S ⇒ s（实际 '%s'）" % String(fi.call("command_for_key", ev)))
 	var ev9 := InputEventKey.new()
 	ev9.keycode = KEY_9
 	ev9.pressed = true
 	ev9.unicode = 40
-	ok(GwKeyInput.command_for(ev9) == "(", "Shift+9 ⇒ (")
+	ok(String(fi.call("command_for_key", ev9)) == "(", "Shift+9 ⇒ (")
 	var evp := InputEventKey.new()
 	evp.keycode = KEY_P
 	evp.pressed = true
 	evp.unicode = 0x3C0
-	ok(GwKeyInput.command_for(evp) == "π", "π ⇒ π")
+	ok(String(fi.call("command_for_key", evp)) == "π", "π ⇒ π")
 	var evb := InputEventKey.new()
 	evb.keycode = KEY_BACKSPACE
 	evb.pressed = true
-	ok(GwKeyInput.command_for(evb) == GwCommands.KEY_BACKSPACE, "退格 ⇒ ⌫")
+	ok(String(fi.call("command_for_key", evb)) == GwCommands.KEY_BACKSPACE, "退格 ⇒ ⌫")
 	var evs := InputEventKey.new()
 	evs.keycode = KEY_SPACE
 	evs.pressed = true
 	evs.unicode = 32
-	ok(GwKeyInput.command_for(evs) == "", "空格不插入")
+	ok(String(fi.call("command_for_key", evs)) == "", "空格不插入")
 	var eve := InputEventKey.new()
 	eve.keycode = KEY_ENTER
 	eve.pressed = true
-	ok(GwKeyInput.command_for(eve) == GwKeyInput.SUBMIT, "回车 ⇒ SUBMIT")
-	# 新能力：死键合成字符（改前被 .gd 的 PRINTABLE 白名单丢掉）
+	ok(String(fi.call("command_for_key", eve)) == submit_token, "回车 ⇒ SUBMIT")
+	# 43 项完整脱字符/上标表：â ⇒ ^a，死键 '^' ⇒ ^，上下方向键 ⇒ 空串（C-07 无历史浏览）
 	var eva := InputEventKey.new()
 	eva.keycode = KEY_A
 	eva.pressed = true
 	eva.unicode = 0x00E2
-	ok(GwKeyInput.command_for(eva) == "a", "â ⇒ a（改前会返回 ''，这是本轮升上来的保真度；实际 '%s'）" % GwKeyInput.command_for(eva))
+	ok(String(fi.call("command_for_key", eva)) == "^a", "â ⇒ ^a（43 项原版折叠表；实际 '%s'）" % String(fi.call("command_for_key", eva)))
+	var evu := InputEventKey.new()
+	evu.keycode = KEY_UP
+	evu.pressed = true
+	ok(String(fi.call("command_for_key", evu)) == "", "C-07：Up 方向键不触发历史浏览")
+	fi.free()
 
 	print("T42PROBE %d passed, %d failed" % [_checks - _fail, _fail])
 	quit(1 if _fail > 0 else 0)

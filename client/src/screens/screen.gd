@@ -112,7 +112,7 @@ func _apply_size_recursive(node: Node, size: int, width: float) -> void:
 	# 原版视图脚本（`client/src/views/*.gd`）驱动的子树**整棵跳过**：字号由原版自己算。
 	# 原版 105 个脚本里 `maxi`/`max(` 出现 0 次 ⇒ 没有下限，我们那套 `maxi(10, 宽/N)` 是自加的
 	# （`docs/16` §39.6）。两边都写就会变成"谁后连 size_changed 谁赢"，等于没换。
-	if _is_view_owned(node):
+	if _is_view_owned(node) or node.is_class("GraphwarFunctionInput"):
 		return
 	var local_size := size
 	var div := int(node.get_meta("font_divisor", 0)) if node.has_meta("font_divisor") else 0

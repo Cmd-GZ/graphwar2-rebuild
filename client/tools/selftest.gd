@@ -1566,8 +1566,8 @@ func _test_play_screen() -> void:
 	for cmd in ["sin(", "x", ")"]:
 		_command(cmd)
 		await _frames(1)
-	var input := play.find_child("GraphwarFunctionInput", true, false) as GwFunctionInput
-	_expect(input != null, "有 GraphwarFunctionInput")
+	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
+	_expect(input != null and input.is_class("GraphwarFunctionInput"), "有活体 Rust GraphwarFunctionInput")
 	_expect(input != null and input.text == "sin(x)", "键盘敲出 'sin(x)'（实际 '%s'）"
 		% (input.text if input != null else "<null>"))
 
@@ -2332,10 +2332,11 @@ func _test_level_rules() -> void:
 	# 靶子集合：只翻 alive、不重建实体（docs/123 §2.2）；半径 0.5 是**推断**（docs/131 §3.2）
 	var ts := GwTargetSet.new()
 	ts.setup([Vector2(1.0, 2.0), Vector2(3.0, 4.0)])
+	var hit_r := float(ts.call("hit_radius"))
 	_expect(ts.total() == 2 and ts.alive_count() == 2, "靶子：setup 后 2 个都活着")
 	_expect(ts.entities().size() == 2
-		and is_equal_approx(float(ts.entities()[0]["radius"]), GwTargetSet.HIT_RADIUS),
-		"靶子：进 hit_test 的半径 = %.2f（**推断**，docs/131 §3.2）" % GwTargetSet.HIT_RADIUS)
+		and is_equal_approx(float(ts.entities()[0]["radius"]), hit_r),
+		"靶子：进 hit_test 的半径 = %.2f（Rust GwTargetSet）" % hit_r)
 	ts.destroy(0)
 	_expect(ts.destroy(0) == false and ts.alive_count() == 1, "靶子：重复 destroy 幂等")
 	var plan := ts.settle_shot([0])
@@ -2524,7 +2525,7 @@ func _begin_versus_for_test() -> Node:
 ## 走**真实开火路径**打一发：把函数写进输入框（与 `_load_active_function()` 同一种写法），
 ## 再按 Fire —— 后面的解析/采样/命中/结算全都是生产代码。
 func _fire_function(play: Node, expr_text: String) -> void:
-	var input := play.find_child("GraphwarFunctionInput", true, false) as GwFunctionInput
+	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
 	if input != null:
 		input.text = expr_text
 	play.call("fire")
@@ -2647,27 +2648,30 @@ func _press(play: Node, keycode: int, unicode: int = -1) -> void:
 func _test_fire_fx() -> void:
 	var app_node := get_node("/root/App")
 
-	# ---------------- ① 键盘：映射表本体（纯函数，不依赖界面） ----------------
-	_expect(GwKeyInput.command_for(_key_event(KEY_S)) == "s",
+	# ---------------- ① 键盘：活体 Rust GraphwarFunctionInput 映射表本体 ----------------
+	var fi: Object = ClassDB.instantiate("GraphwarFunctionInput")
+	var submit_token := String(fi.call("submit_sentinel"))
+	_expect(String(fi.call("command_for_key", _key_event(KEY_S))) == "s",
 		"键盘：字母键 S ⇒ 插入 's'（大写折成小写，词法器本来就整串 to_lowercase）")
-	_expect(GwKeyInput.command_for(_key_event(KEY_9, 40)) == "(",
+	_expect(String(fi.call("command_for_key", _key_event(KEY_9, 40))) == "(",
 		"键盘：Shift+9 ⇒ 插入 '('（按 unicode，不按物理键）")
-	_expect(GwKeyInput.command_for(_key_event(KEY_P, 0x3C0)) == "π",
+	_expect(String(fi.call("command_for_key", _key_event(KEY_P, 0x3C0))) == "π",
 		"键盘：输入法上屏的 'π' ⇒ 插入 'π'（文法里 π = π）")
-	_expect(GwKeyInput.command_for(_key_event(KEY_BACKSPACE)) == GwCommands.KEY_BACKSPACE,
+	_expect(String(fi.call("command_for_key", _key_event(KEY_BACKSPACE))) == GwCommands.KEY_BACKSPACE,
 		"键盘：退格 ⇒ ⌫（删光标左，与屏上键同一条命令）")
-	_expect(GwKeyInput.command_for(_key_event(KEY_END)) == GwCommands.KEY_END,
+	_expect(String(fi.call("command_for_key", _key_event(KEY_END))) == GwCommands.KEY_END,
 		"键盘：End ⇒ ⇥（光标到行尾）")
-	_expect(GwKeyInput.command_for(_key_event(KEY_ENTER)) == GwKeyInput.SUBMIT,
+	_expect(String(fi.call("command_for_key", _key_event(KEY_ENTER))) == submit_token,
 		"键盘：回车 ⇒ 提交（SUBMIT 哨兵，不当作字符插入）")
-	_expect(GwKeyInput.command_for(_key_event(KEY_SPACE)) == "",
+	_expect(String(fi.call("command_for_key", _key_event(KEY_SPACE))) == "",
 		"键盘：空格不插入（文法里没有这个字符；词法器会跳过它）")
-	_expect(GwKeyInput.command_for(_key_event(KEY_S, -1, false)) == "",
+	_expect(String(fi.call("command_for_key", _key_event(KEY_S, -1, false))) == "",
 		"键盘：按键抬起（pressed=false）不插入")
 	var ctrl_ev := _key_event(KEY_S)
 	ctrl_ev.ctrl_pressed = true
-	_expect(GwKeyInput.command_for(ctrl_ev) == "",
+	_expect(String(fi.call("command_for_key", ctrl_ev)) == "",
 		"键盘：Ctrl+字母不接管（留给系统快捷键）")
+	fi.free()
 
 	# ---------------- ① 键盘：端到端敲进输入框 ----------------
 	# 先把 PlayScreen 真的切到前台：屏幕级接管**只在它可见时**吃键
@@ -2676,8 +2680,8 @@ func _test_fire_fx() -> void:
 	var play = _begin_campaign_for_test(0, [Vector2(12.0, 2.0)], [])
 	await _frames(1)
 	app_node.close_all_popups()
-	var input := play.find_child("GraphwarFunctionInput", true, false) as GwFunctionInput
-	_expect(input != null, "键盘：有 GraphwarFunctionInput")
+	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
+	_expect(input != null and input.is_class("GraphwarFunctionInput"), "键盘：有活体 GraphwarFunctionInput")
 	if input == null:
 		return
 	input.text = ""
@@ -2804,29 +2808,27 @@ func _test_fire_fx() -> void:
 	_expect(int(ps_obs.get("obstacle_pixels", 0)) > 0,
 		"障碍：注入 1 个障碍 ⇒ 掩膜里 %d 个像素被占（`rasterize` 是内核那份实现）"
 			% int(ps_obs.get("obstacle_pixels", 0)))
-	# 特效：真 EffectDrawer 真的建了元素、真的进了 `_draw`
+	# 特效：真 EffectDrawer 由 GraphwarPlane 活体挂载并生成统一 56B EffectGroup（GwEffectLayer 已退役）
 	var fx_node := plane.get_node_or_null("EffectDrawer") as Control
-	_expect(fx_node != null, "真节点：特效层是独立的 EffectDrawer 子节点")
-	var fx_layer := play.find_child("EffectLayer", true, false) as GwEffectLayer
-	_expect(fx_layer != null and fx_layer.drawer == fx_node,
-		"特效：`EffectLayer` 已经绑定到真 EffectDrawer（适配层不再自绘）")
+	_expect(fx_node != null and fx_node.is_class("EffectDrawer"), "真节点：特效层是独立的 EffectDrawer 子节点")
+	_expect(play.find_child("EffectLayer", true, false) == null
+		and not FileAccess.file_exists("res://src/game/effect_layer.gd"),
+		"特效：仿制 EffectLayer / effect_layer.gd 已彻底退役，直连真 EffectDrawer")
 	if fx_node != null:
 		var before_fx := int(fx_node.call("effect_count"))
 		play.call("_spawn_effect", "ExplosionEffect", Vector2(3.0, 2.0))
-		# 相位要在**当刻**读：`step_effects` 会把 `CircleLargeA`(2) 推进成 `CircleLargeB`(3)
-		# （`effect_drawer::step_effects` 的"到期换相位"，2→3 / 其余→6），隔几帧就已经变了。
-		var newest := int(fx_node.call("effect_count")) - 1
-		_expect(int(fx_node.call("effect_phase", newest)) == int(GwEffectLayer.PHASE_FOR_KIND["ExplosionEffect"]),
-			"特效：名字 → 相位是我方选择，但**真的**照那张表派过去了（当刻相位 %d）"
-				% int(fx_node.call("effect_phase", newest)))
+		var gids: PackedInt64Array = fx_node.call("group_ids")
+		var newest_gid := int(gids[gids.size() - 1]) if gids.size() > 0 else -1
+		_expect(newest_gid >= 0 and int(fx_node.call("group_kind", newest_gid)) == 0,
+			"特效：ExplosionEffect 在真 EffectDrawer 中创建 kind=0 粒子组（id=%d）" % newest_gid)
 		await _frames(2)
 		_expect(int(fx_node.call("effect_count")) == before_fx + 1,
-			"特效：`ExplosionEffect` ⇒ 真节点多 1 个元素（%d → %d）"
+			"特效：`ExplosionEffect` ⇒ 真节点多 1 个粒子组（%d → %d）"
 				% [before_fx, int(fx_node.call("effect_count"))])
 		_expect(int(fx_node.call("draw_call_count")) > 0,
 			"特效：EffectDrawer 的 `_draw` 真被调过（%d 次）" % int(fx_node.call("draw_call_count")))
 		_expect(int(fx_node.call("drawn_circle_total")) > 0,
-			"特效：真发过 `draw_circle`（%d 个，半径/颜色取自 `.so` 立即数）"
+			"特效：真发过 `draw_circle`（%d 个，来自统一 56B EffectGroup 粒子）"
 				% int(fx_node.call("drawn_circle_total")))
 	# 曲线：真 FunctionDrawer 建了 Line2D，且**在画布坐标系里**（`update_transform`）
 	var fd: Object = null
@@ -2835,8 +2837,12 @@ func _test_fire_fx() -> void:
 			fd = ch
 			break
 	_expect(fd != null, "真节点：曲线载体是 FunctionDrawer 子节点")
-	_expect(int(GwEffectLayer.LIFETIME_TICKS["ExplosionEffect"]) > 0,
-		"特效：时长仍是我方选择（原版 `EffectInfo` 只带 start_tick），表里有值")
+	var plane_child_names: Array[String] = []
+	for ci in mini(3, plane.get_child_count()):
+		plane_child_names.append(String(plane.get_child(ci).name))
+	_expect(plane_child_names == ["AxisDrawer", "EntityDrawer", "EffectDrawer"],
+		"真节点：GraphwarPlane 前三子节点顺序 = [AxisDrawer, EntityDrawer, EffectDrawer]（实际 %s）"
+			% [plane_child_names])
 	_expect(is_equal_approx(pts_per_tick, 30.0),
 		"曲线：每 tick 30 点（`.rodata 0x19ef90`，Rust 侧 `REVEAL_POINTS_PER_TICK`）")
 	_expect(is_equal_approx(px_per_unit, 20.0)
@@ -2926,7 +2932,7 @@ func _test_fire_fx() -> void:
 	play = _begin_campaign_for_test(0, [Vector2(12.0, 2.0)], [])
 	await _frames(1)
 	app_node.close_all_popups()
-	input = play.find_child("GraphwarFunctionInput", true, false) as GwFunctionInput
+	input = play.find_child("GraphwarFunctionInput", true, false) as LineEdit
 	input.text = "0"
 	var turns0 := int(play.call("level_state")["turns_used"])
 	_press(play, KEY_ENTER)
@@ -3188,7 +3194,7 @@ func _test_replay_player() -> void:
 
 	# 输入不接管：按键不改变函数框、开火什么都不做
 	var canon_before := String(rs.get("canonical", ""))
-	var input := play.find_child("GraphwarFunctionInput", true, false) as GwFunctionInput
+	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
 	_command("sin(")
 	await _frames(1)
 	# 回放模式确实**会**在函数框里显示录下来的函数（原版底部那一行），所以判据从
@@ -4948,8 +4954,9 @@ func _test_replay_ode() -> void:
 	var status := String(play.call("replay_state").get("shot_status", ""))
 	_expect(status.contains("Ode"), "状态行说明这一发走的是 Ode(dy/dx)（实际 '%s'）" % status)
 	var offset_label := play.find_child("OffsetLabel", true, false) as Label
-	_expect(offset_label != null and offset_label.text == "",
-		"DiffEq 局不显示修正常数（观测：corrected_function 与 function 相同）")
+	_expect(offset_label != null and offset_label.text.strip_edges() == "",
+		"DiffEq 局不显示修正常数（原版 OFFSET_EMPTY_TEXT 单空格占位，实际 '%s'）"
+		% (offset_label.text if offset_label != null else "<null>"))
 
 	# 死亡事件：靶子 3683 在 tick 1291 阵亡
 	play.call("replay_seek_for_test", 1290)
@@ -5019,10 +5026,11 @@ func _test_play_flow() -> void:
 	if native_root_pf != null and native_root_pf.has_method("audio_clear_played_log"):
 		native_root_pf.call("audio_clear_played_log")
 	var plane := play.find_child("GraphwarPlane", true, false) as Control
-	var fx_layer := play.find_child("EffectLayer", true, false) as GwEffectLayer
-	_expect(fx_layer != null, "① 棋盘上有特效层 `GwEffectLayer`（docs/143 §1）")
-	_expect(fx_layer != null and fx_layer.drawer != null,
-		"① 特效层已经绑到**真** `EffectDrawer` 节点（§48.3：适配层不再自绘）")
+	var fx_drawer := plane.get_node_or_null("EffectDrawer") as Control
+	_expect(fx_drawer != null and fx_drawer.is_class("EffectDrawer"),
+		"① 棋盘上直接挂载活体 Rust `EffectDrawer`（GwEffectLayer 已退役）")
+	_expect(play.find_child("EffectLayer", true, false) == null,
+		"① 棋盘上已无仿制 `EffectLayer` 过渡节点")
 
 	_flow_fire(play, "0")
 	var flying: Dictionary = play.call("level_state")
@@ -5218,7 +5226,7 @@ func _begin_versus_live() -> Node:
 
 ## 只按 Fire（**不**等结算）：把函数写进输入框再调 `fire()`，与生产路径同一个入口。
 func _flow_fire(play: Node, expr_text: String) -> void:
-	var input := play.find_child("GraphwarFunctionInput", true, false) as GwFunctionInput
+	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
 	if input != null:
 		input.text = expr_text
 	play.call("fire")

@@ -3967,8 +3967,7 @@ impl GraphwarRootNode {
         self.audio_control.clone()
     }
 
-    /// 真场景模式下挂载 `GodotPlayScreenHost`（`TimerLabel` / `ViewFunctionsLabel` /
-    /// `ViewFunctionButton` / `ShowNames` / `PlayPauseButton` / `YButton` + `EndGamePopUp`）。
+    /// 真场景模式下挂载 `GodotPlayScreenHost`、活体 `GraphwarPlane`（及其 5 个绘制器）与 `GraphwarFunctionInput`。
     fn mount_play_screen_control_if_present(&mut self) {
         if self.play_screen_control.is_some() || self.wiring.is_some() {
             return;
@@ -3976,6 +3975,26 @@ impl GraphwarRootNode {
         let Some(play_screen) = self.screens.get(Screen::PlayScreen.name()).cloned() else {
             return;
         };
+        if let Some(mut plane) = GraphwarNodes::get_node_by_name_rec::<crate::graphwar_plane::GraphwarPlane>(
+            play_screen.clone().upcast::<Node>(),
+            "GraphwarPlane",
+        ) {
+            plane.bind_mut().mount_live_drawers();
+        }
+        if let Some(mut func_input) =
+            GraphwarNodes::get_node_by_name_rec::<crate::graphwar_function_input::GraphwarFunctionInput>(
+                play_screen.clone().upcast::<Node>(),
+                "GraphwarFunctionInput",
+            )
+        {
+            let loader = self.texture_loader.borrow();
+            let normal_tex = loader.get_function_mode_texture(0);
+            let diffeq_tex = loader.get_function_mode_texture(1);
+            drop(loader);
+            let mut input_bind = func_input.bind_mut();
+            input_bind.set_fx_textures(normal_tex, diffeq_tex);
+            input_bind.on_size_changed();
+        }
         let end_game_pop_up = self.screens.get(Screen::EndGamePopUp.name()).cloned();
         let textures = PlayScreenButtonTextures::from_texture_loader(&self.texture_loader.borrow());
         if let Some(host) =
