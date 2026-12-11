@@ -131,15 +131,22 @@ use crate::game::GraphwarGameStateManager;
 use crate::game::Match;
 use crate::graphwar_color_manager::{ColorInfo, ColorRng, GraphwarColorManager};
 use crate::graphwar_effect_manager::{EffectInfo, EffectType, GraphwarEffectManager};
-use crate::graphwar_entity_effect_manager::{EntityEffectInfo, BOT_SKIN_PREFIX};
-use crate::graphwar_life_manager::LifeState;
+use crate::graphwar_entity_effect_manager::{
+    EntityEffectInfo, GraphwarEntityEffectManager, BOT_SKIN_PREFIX,
+};
+use crate::graphwar_function_manager::GraphwarFunctionManager;
+use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+use crate::graphwar_life_manager::{is_alive_byte, LifeState};
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
+use crate::graphwar_obstacle_manager::ObstacleTable;
+use crate::graphwar_path_calculator::Mode as CalcMode;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
+use crate::graphwar_shot_calculator::{settle, GraphwarShotCalculator};
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamEvent, TeamTable};
-use crate::graphwar_turn_manager::{TurnManager, TurnMode};
+use crate::graphwar_turn_manager::{Team as TurnTeam, TurnManager, TurnMode};
 use crate::turnstate::GameState;
 use std::collections::BTreeMap;
 
@@ -148,6 +155,112 @@ use std::collections::BTreeMap;
 /// 证据档：**逐位**（三平台 `queue_end_turn_trigger` 闭包立即数 300 写入回大厅截止 tick，
 /// `handle_tick` 第 ③ 段在服务端侧判 `now_tick > return_to_setup_tick` 后清零并回 `Setup`）。
 pub const ENDING_TO_SETUP_DELAY_TICKS: u32 = 300;
+
+/// 房间最大玩家数上限（`request_new_player` 与 `handle_new_connection_event` 共享门限）。
+///
+/// 证据档：**逐位**（Linux / Android arm64 / Windows 2.0.60 三平台均以无符号比较 `< 10` 门控）。
+pub const MAX_PLAYERS: usize = 10;
+
+/// 单名玩家最大士兵数上限（`add_soldier_to_player` 门限）。
+///
+/// 证据档：**逐位**（Linux / Android arm64 / Windows 2.0.60 三平台均以无符号比较 `< 5` 门控）。
+pub const MAX_SOLDIERS_PER_PLAYER: usize = 5;
+
+/// `execute_results` 弹道激活与命中/销毁前摇 tick 数（60 tick = 60 Hz 下 1.0 秒）。
+///
+/// 证据档：**逐位**（三平台 `execute_results` 中 `FunctionActive`、`QueueDestroyObstacle`、
+/// `LifeQueuedDeath`、`EffectInfo` 均加立即数 60）。
+pub const EXECUTION_LEAD_IN_TICKS: u32 = 60;
+
+/// `execute_results` 回合结束触发器相对当前 tick 的基础偏移（120 tick = 60 前摇 + 60 淡出）。
+///
+/// 证据档：**逐位**（三平台 `execute_results` 计算 `current_tick + 120 + points.len() / 30`）。
+pub const EXECUTION_END_TURN_OFFSET_TICKS: u32 = 120;
+
+/// 弹道每 tick 揭示点数（30 点/tick，三平台以无符号魔数除法 `/ 30` 计算）。
+///
+/// 证据档：**逐位**。
+pub const EXECUTION_POINTS_PER_TICK: u32 = 30;
+
+/// `execute_results` 排队销毁障碍的默认炸坑半径（0.5 棋盘单位）。
+///
+/// 证据档：**逐位**（Linux / Android arm64 / Windows 2.0.60 三平台加载双精度常量 0.5）。
+pub const OBSTACLE_HOLE_RADIUS: f64 = 0.5;
+
+/// `fire_functions` 构造 `GraphwarShotCalculator` 时使用的采样步长（0.01 棋盘单位）。
+///
+/// 证据档：**逐位**（三平台向 `calculate_shot_results` 传入双精度常量 0.01 与 `dig_holes = true`）。
+pub const SHOT_STEP: f64 = 0.01;
+
+/// `TimeMode` 到单回合时限 tick 数的映射（60 Hz）。
+///
+/// 证据档：**逐位**（Android arm64 `GraphwarTurnManager::next_turn` 六分支立即数：
+/// `Timer30s = 1800`、`Timer1m = 3600`、`Timer2m = 7200`、`Timer3m = 10800`、
+/// `Timer5m = 18000`、`TimerInf = None`）。
+pub const fn time_mode_turn_ticks(mode: TimeMode) -> Option<u32> {
+    match mode {
+        TimeMode::Timer30s => Some(1800),
+        TimeMode::Timer1m => Some(3600),
+        TimeMode::Timer2m => Some(7200),
+        TimeMode::Timer3m => Some(10800),
+        TimeMode::Timer5m => Some(18000),
+        TimeMode::TimerInf => None,
+    }
+}
+
+/// 原版 `GraphwarShotCalculator::calculate_shot_results` 产出、存入 `GraphwarGameStateManager`
+/// 并在 `execute_results` 中消费的三变体结算项。
+///
+/// 证据档：**逐位**（Linux / Android arm64 / Windows 2.0.60 三平台 `fire_functions` 与
+/// `execute_results` 共享同一 32 字节枚举布局）。
+#[derive(Debug, Clone)]
+pub enum ShotResult {
+    /// 一条已裁剪弹道：`owner_id` 为开火士兵 id，`points` 为保留到首个阻塞点（含）的采样点列。
+    FunctionResult {
+        owner_id: u32,
+        points: Vec<(f64, f64)>,
+    },
+    /// 障碍物被弹道击中，需在 `current_tick + step_index / 30 + 60` 挖出半径 0.5 的孔洞。
+    ObstacleDestroyed {
+        pos_x: f64,
+        pos_y: f64,
+        step_index: u32,
+    },
+    /// 实体被弹道扫过，需在 `current_tick + step_index / 30 + 60` 排入死亡与死亡特效。
+    EntityHit {
+        entity_id: u32,
+        step_index: u32,
+    },
+}
+
+impl PartialEq for ShotResult {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                ShotResult::FunctionResult { owner_id: a_id, points: a_pts },
+                ShotResult::FunctionResult { owner_id: b_id, points: b_pts },
+            ) => {
+                a_id == b_id
+                    && a_pts.len() == b_pts.len()
+                    && a_pts
+                        .iter()
+                        .zip(b_pts.iter())
+                        .all(|(&(ax, ay), &(bx, by))| ax.to_bits() == bx.to_bits() && ay.to_bits() == by.to_bits())
+            }
+            (
+                ShotResult::ObstacleDestroyed { pos_x: ax, pos_y: ay, step_index: as_ },
+                ShotResult::ObstacleDestroyed { pos_x: bx, pos_y: by, step_index: bs },
+            ) => ax.to_bits() == bx.to_bits() && ay.to_bits() == by.to_bits() && as_ == bs,
+            (
+                ShotResult::EntityHit { entity_id: ae, step_index: as_ },
+                ShotResult::EntityHit { entity_id: be, step_index: bs },
+            ) => ae == be && as_ == bs,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ShotResult {}
 
 /// 挂在 `handle_tick` 第 ① 段（按 tick 索引的触发器表）中的延迟触发项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -560,6 +673,12 @@ pub struct ManagerBytes {
     pub pending_tick_triggers: BTreeMap<u32, Vec<TickTrigger>>,
     /// 服务端在 `handle_entity_removed_event` 中发布 `EffectInfo` 时分配的递增特效 id。
     pub next_effect_id: u32,
+    /// 实体/特效全局自增计数器（原版静态原子计数器初值为 1，每次 `fetch_add(1)` 分配新 id；
+    /// 此处默认 0 并在首次 [`Self::allocate_entity_id`] 时从 1 起递增，以保持 `Default` 兼容）。
+    pub next_entity_id: u32,
+    /// `fire_functions` 产出的待执行结算项列表（原版 `GraphwarGameStateManager` 实例内 Vec 字段），
+    /// 在 `execute_results_on_container` 中被逐条取出并消费。
+    pub shot_results: Vec<ShotResult>,
 }
 
 impl ManagerBytes {
@@ -571,6 +690,16 @@ impl ManagerBytes {
     /// 写入断开连接原因（不发事件，与原版 `set_disconnect_reason` 一致）。
     pub fn set_disconnection_reason(&mut self, reason: Option<String>) {
         self.disconnection_reason = reason;
+    }
+
+    /// 分配下一个全局唯一实体/特效 id（初值为 1，逐次加 1，对齐三平台静态原子计数器）。
+    pub fn allocate_entity_id(&mut self) -> u32 {
+        if self.next_entity_id == 0 {
+            self.next_entity_id = 1;
+        }
+        let id = self.next_entity_id;
+        self.next_entity_id = self.next_entity_id.wrapping_add(1);
+        id
     }
 }
 
@@ -2089,6 +2218,809 @@ impl GraphwarGameStateManager {
             soldiers: owned,
         }
     }
+
+    /// 原版 `GraphwarGameStateManager::request_new_player`（Linux / Android arm64 / Windows 2.0.60
+    /// 三平台逐指令核验，证据档：**逐位**）。
+    ///
+    /// 逐条规则：
+    /// 1. 仅在 `state == GameState::Setup` 时执行，否则返回 `None`（不检查 `bits.lock`，房间锁只在
+    ///    `handle_new_connection_event` 中生效）；
+    /// 2. 仅当当前玩家总数 `players.len() < MAX_PLAYERS`（10）时执行，否则不分配 id、不发事件并返回 `None`；
+    /// 3. 从全局实体计数器分配新 `player_id`（初值 1，递增 1）；
+    /// 4. 依次写入 `GraphwarPlayerManager::add_player`（发 tag 13 `PlayerInfo`）、
+    ///    `TeamTable::get_most_empty_team` + `add_to_team`（发 tag 24 `TeamInfo`）、
+    ///    `GraphwarColorManager::add_team_color`（发 tag 61 `ColorInfo`）；
+    /// 5. 返回包含分配结果与事件序列的 [`NewPlayerPlan`]。
+    #[allow(clippy::too_many_arguments)]
+    pub fn request_new_player<R: ColorRng>(
+        &mut self,
+        bits: &mut ManagerBytes,
+        state: GameState,
+        players: &mut GraphwarPlayerManager,
+        teams: &mut TeamTable,
+        colors: &mut GraphwarColorManager,
+        connection_id: u32,
+        rng: &mut R,
+    ) -> Option<NewPlayerPlan> {
+        self.request_new_player_with_id(bits, state, players, teams, colors, connection_id, None, rng)
+    }
+
+    /// 带可选外部指定 `forced_player_id` 的 [`Self::request_new_player`] 变体（供测试预设 id 或
+    /// 外部同步分配器复用同一份真实创建流程；传 `None` 时走全局递增分配器）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn request_new_player_with_id<R: ColorRng>(
+        &mut self,
+        bits: &mut ManagerBytes,
+        state: GameState,
+        players: &mut GraphwarPlayerManager,
+        teams: &mut TeamTable,
+        colors: &mut GraphwarColorManager,
+        connection_id: u32,
+        forced_player_id: Option<u32>,
+        rng: &mut R,
+    ) -> Option<NewPlayerPlan> {
+        if state != GameState::Setup {
+            return None;
+        }
+        if players.len() >= MAX_PLAYERS {
+            return None;
+        }
+        let player_id = forced_player_id.unwrap_or_else(|| bits.allocate_entity_id());
+        let _ = players.add_player(player_id, connection_id);
+        let team = teams.get_most_empty_team();
+        let _ = teams.add_to_team(player_id, team);
+        let color = colors.add_team_color(player_id, team.as_byte(), rng);
+        let events = vec![Event::PlayerInfo, Event::TeamInfo, Event::ColorInfo];
+        for &ev in &events {
+            self.events.publish(ev);
+        }
+        Some(NewPlayerPlan {
+            player_id,
+            connection_id,
+            team,
+            color,
+            events,
+        })
+    }
+
+    /// 原版 `GraphwarGameStateManager::add_soldier_to_player`（Linux / Android arm64 / Windows 2.0.60
+    /// 三平台逐指令核验，证据档：**逐位**）。
+    ///
+    /// 逐条规则：
+    /// 1. 方法自身**不**检查 `GameState`（状态门控由上层调用方负责），也**不**写入 `LifeState`
+    ///    （存活统一在开局 `set_all_alive` 置位）；
+    /// 2. 枚举该玩家名下已有士兵，若人数已达 `MAX_SOLDIERS_PER_PLAYER`（5），立即返回 `None`；
+    /// 3. 分配新 `soldier_id` 并写入 `SoldierTable::add_soldier`（发 tag 15 `SoldierInfo`）；
+    /// 4. 若 `teams.get_team(player_id)` 存在，为新士兵加入同队（发 tag 24 `TeamInfo`）；
+    /// 5. 从 `GraphwarGraphicsManager` 依次继承玩家的皮肤、脸部、帽子外观到新士兵（存在才写并发
+    ///    tag 51 / 53 / 55）；
+    /// 6. 若继承到的皮肤满足长度不少于 4 且以 `bot_` 开头，则死亡特效设为 `EffectType::Ash`（3），
+    ///    否则设为 `EffectType::Death`（1），写入 `GraphwarEntityEffectManager` 并发 tag 56 `EntityEffectInfo`。
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_soldier_to_player(
+        &mut self,
+        bits: &mut ManagerBytes,
+        soldiers: &mut SoldierTable,
+        teams: &mut TeamTable,
+        graphics: &mut GraphwarGraphicsManager,
+        entity_effects: &mut GraphwarEntityEffectManager,
+        player_id: u32,
+    ) -> Option<AddSoldierPlan> {
+        if soldiers.get_soldiers_from_owner(player_id).len() >= MAX_SOLDIERS_PER_PLAYER {
+            return None;
+        }
+        let soldier_id = bits.allocate_entity_id();
+        let mut events = Vec::with_capacity(6);
+
+        let _ = soldiers.add_soldier(soldier_id, player_id);
+        events.push(Event::SoldierInfo);
+
+        let team = teams.get_team(player_id);
+        if let Some(t) = team {
+            let _ = teams.add_to_team(soldier_id, t);
+            events.push(Event::TeamInfo);
+        }
+
+        let skin = graphics.skins.get(&player_id).cloned();
+        if let Some(ref s) = skin {
+            let _ = graphics.set_skin_graphics(soldier_id, s);
+            events.push(Event::SkinGraphicsInfo);
+        }
+        let face = graphics.faces.get(&player_id).cloned();
+        if let Some(ref f) = face {
+            let _ = graphics.set_face_graphics(soldier_id, f);
+            events.push(Event::FaceGraphicsInfo);
+        }
+        let hat = graphics.hats.get(&player_id).cloned();
+        if let Some(ref h) = hat {
+            let _ = graphics.set_hat_graphics(soldier_id, h);
+            events.push(Event::HatGraphicsInfo);
+        }
+
+        let entity_effect = if skin
+            .as_deref()
+            .is_some_and(|s| s.len() >= BOT_SKIN_PREFIX.len() && s.starts_with(BOT_SKIN_PREFIX))
+        {
+            EffectType::Ash
+        } else {
+            EffectType::Death
+        };
+        entity_effects.set_entity_effect(soldier_id, entity_effect);
+        self.entity_effects.set_entity_effect(soldier_id, entity_effect);
+        events.push(Event::EntityEffectInfo);
+
+        for &ev in &events {
+            self.events.publish(ev);
+        }
+
+        Some(AddSoldierPlan {
+            soldier_id,
+            player_id,
+            team,
+            skin,
+            face,
+            hat,
+            entity_effect,
+            events,
+        })
+    }
+
+    /// 原版 `GraphwarGameStateManager::request_update_function`（Linux / Android arm64 / Windows 2.0.60
+    /// 三平台逐指令核验，证据档：**逐位**）。
+    ///
+    /// 逐条规则：
+    /// 1. 仅在 `state == GameState::WaitingForFunctions` 时执行，否则直接返回空；
+    /// 2. 读取 `turns.get_current_turn_soldiers()`；
+    /// 3. 对每个归属 `player_id`（`soldiers.owner_of(sid) == Some(player_id)`）的当前回合士兵，
+    ///    调用 `functions.set_function(sid, function, None)`（不做额外语法预检，也不修改 `pending_fire`）；
+    ///    `GraphwarFunctionManager::set_function` 会直接向共享 `GraphwarEventQueue` 广播 tag 35 `FunctionInfo`。
+    pub fn request_update_function(
+        &mut self,
+        state: GameState,
+        turns: &TurnManager,
+        soldiers: &SoldierTable,
+        functions: &mut GraphwarFunctionManager,
+        player_id: u32,
+        function: &str,
+    ) -> Vec<u32> {
+        if state != GameState::WaitingForFunctions {
+            return Vec::new();
+        }
+        let mut updated = Vec::new();
+        for sid_i64 in turns.get_current_turn_soldiers() {
+            let Ok(sid) = u32::try_from(sid_i64) else {
+                continue;
+            };
+            if soldiers.owner_of(sid) == Some(player_id) {
+                functions.set_function(sid, function, None);
+                self.events.publish(Event::FunctionInfo);
+                updated.push(sid);
+            }
+        }
+        updated
+    }
+
+    /// 容器装配版 `set_all_alive`（三平台逐指令核验，证据档：**逐位**）：
+    /// 将所有已登记士兵与靶子在 `LifeState` 中置为存活（`true`），并返回被置位的实体 id 列表。
+    pub fn set_all_alive_on_container(
+        &mut self,
+        soldiers: &SoldierTable,
+        targets: &GraphwarTargetManager,
+        life: &mut LifeState,
+    ) -> Vec<u32> {
+        use crate::graphwar_soldier_manager::SoldierEvent;
+
+        let mut ids: Vec<u32> = soldiers
+            .send_all_info_events()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                SoldierEvent::SoldierInfo { first, .. } => Some(first),
+                SoldierEvent::EntityRemoved { .. } => None,
+            })
+            .collect();
+        ids.sort_unstable();
+        let mut target_ids: Vec<u32> = targets.targets().collect();
+        target_ids.sort_unstable();
+        ids.extend(target_ids);
+
+        for &id in &ids {
+            life.set_alive(id, true);
+            let _ = life.take_outbox();
+            self.events.publish(Event::LifeInfo);
+        }
+        ids
+    }
+
+    /// 原版 `GraphwarGameStateManager::start_game` 容器驱动复原（Linux / Android arm64 / Windows 2.0.60
+    /// 三平台逐指令核验，证据档：**逐位**/**观测**）。
+    ///
+    /// 逐条步骤：
+    /// 1. 分配一次性同步连接 id，广播 `NewConnection`(5) + `ConnectionRemoved{reason: None}`(6)；
+    /// 2. 清空 `bits.skip_votes`，将 `bits.winner` 置为未定值 3；
+    /// 3. 调用 `set_all_alive_on_container` 置活全部士兵与靶子（tag 27 `LifeInfo`）；
+    /// 4. 对全部士兵调用 `functions.set_function(sid, "", None)` 清空函数槽（tag 35 `FunctionInfo`）；
+    /// 5. 将 `turn_count` 重置为 0（tag 58 `TurnCountInfo`）并重播 `GameNameInfo`(29)；
+    /// 6. 按 Team1 / Team2 交替序装配 `TurnManager` 并推进首回合（发出 `TurnInfo`(43) 与按 `TimeMode`
+    ///    计算的 `EndOfTurnInfo`(49)）；
+    /// 7. 调用 `set_state(GameState::WaitingForFunctions)` 写入 `bits.pending_fire` 并广播 `GameStateInfo`(30)。
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_game(
+        &mut self,
+        bits: &mut ManagerBytes,
+        players: &GraphwarPlayerManager,
+        soldiers: &SoldierTable,
+        targets: &GraphwarTargetManager,
+        teams: &TeamTable,
+        life: &mut LifeState,
+        functions: &mut GraphwarFunctionManager,
+        modes: &GraphwarModeManager,
+        turns: &mut TurnManager,
+        current_tick: u32,
+    ) -> StartGamePlan {
+        use crate::graphwar_soldier_manager::SoldierEvent;
+
+        let sync_connection_id = bits.allocate_entity_id();
+        self.events.publish(Event::NewConnection);
+        self.events.publish(Event::ConnectionRemoved);
+
+        bits.skip_votes.clear();
+        bits.winner = 3;
+
+        let alive_entities = self.set_all_alive_on_container(soldiers, targets, life);
+
+        let mut soldier_ids: Vec<u32> = soldiers
+            .send_all_info_events()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                SoldierEvent::SoldierInfo { first, .. } => Some(first),
+                SoldierEvent::EntityRemoved { .. } => None,
+            })
+            .collect();
+        soldier_ids.sort_unstable();
+        for &sid in &soldier_ids {
+            functions.set_function(sid, "", None);
+            self.events.publish(Event::FunctionInfo);
+        }
+
+        let _ = self.set_turn_count_u32(0);
+        let game_name = self.room.room_name.clone();
+        self.events.publish(Event::GameNameInfo);
+
+        // 重建回合表：保留当前 TurnMode，按 Team1 / Team2 交替编排玩家出场序。
+        let saved_mode = turns.get_turn_mode();
+        let saved_fallback = turns.sequential_fallback();
+        *turns = TurnManager::new().with_sequential_fallback(saved_fallback);
+        turns.set_turn_mode(saved_mode);
+        let _ = turns.take_outbox();
+
+        let mut team1_players = Vec::new();
+        let mut team2_players = Vec::new();
+        let mut other_players = Vec::new();
+        for &pid in players.players.keys() {
+            match teams.get_team(pid) {
+                Some(GraphwarTeam::Team1) => team1_players.push(pid),
+                Some(GraphwarTeam::Team2) => team2_players.push(pid),
+                None => other_players.push(pid),
+            }
+        }
+        let mut interleaved_players = Vec::with_capacity(players.len());
+        let max_len = team1_players.len().max(team2_players.len());
+        for i in 0..max_len {
+            if let Some(&pid) = team1_players.get(i) {
+                interleaved_players.push(pid);
+            }
+            if let Some(&pid) = team2_players.get(i) {
+                interleaved_players.push(pid);
+            }
+        }
+        interleaved_players.extend(other_players);
+
+        for &pid in &interleaved_players {
+            let owned_i64: Vec<i64> = soldiers
+                .get_soldiers_from_owner(pid)
+                .into_iter()
+                .map(i64::from)
+                .collect();
+            let turn_team = match teams.get_team(pid) {
+                Some(GraphwarTeam::Team2) => TurnTeam::Two,
+                _ => TurnTeam::One,
+            };
+            turns.add_player(i64::from(pid), turn_team, owned_i64);
+        }
+
+        // 推进首回合（顺序回合选首位有存活士兵的玩家；同时回合为全部玩家选首个存活士兵）。
+        let mut announced_turns = Vec::new();
+        match saved_mode {
+            TurnMode::SequentialTurns => {
+                for &pid in &interleaved_players {
+                    let first_alive = soldiers
+                        .get_soldiers_from_owner(pid)
+                        .into_iter()
+                        .find(|&sid| is_alive_byte(life.get_alive(sid)));
+                    if let Some(sid) = first_alive {
+                        turns.set_turn(i64::from(pid), i64::from(sid));
+                        let _ = turns.take_outbox();
+                        announced_turns.push((pid, sid));
+                        self.events.publish(Event::TurnInfo);
+                        break;
+                    }
+                }
+            }
+            TurnMode::SimultaneousTurns => {
+                for &pid in &interleaved_players {
+                    let sid = soldiers
+                        .get_soldiers_from_owner(pid)
+                        .into_iter()
+                        .find(|&s| is_alive_byte(life.get_alive(s)))
+                        .unwrap_or(0);
+                    turns.set_turn(i64::from(pid), i64::from(sid));
+                    let _ = turns.take_outbox();
+                    announced_turns.push((pid, sid));
+                    self.events.publish(Event::TurnInfo);
+                }
+            }
+        }
+
+        let end_of_turn_tick = time_mode_turn_ticks(modes.time_mode)
+            .map(|delta| current_tick.wrapping_add(delta));
+        match end_of_turn_tick {
+            Some(deadline) => turns.set_end_of_turn_tick(1, deadline),
+            None => turns.set_end_of_turn_tick(0, 0),
+        }
+        let _ = turns.take_outbox();
+        self.events.publish(Event::EndOfTurnInfo);
+
+        let turn_soldiers: Vec<u32> = turns
+            .get_current_turn_soldiers()
+            .into_iter()
+            .filter_map(|id| u32::try_from(id).ok())
+            .collect();
+        let _ = self.set_state_with_alive_teams(
+            bits,
+            GameState::WaitingForFunctions,
+            &turn_soldiers,
+            (true, true),
+        );
+
+        StartGamePlan {
+            sync_connection_id,
+            alive_entities,
+            cleared_soldier_functions: soldier_ids,
+            game_name,
+            announced_turns,
+            end_of_turn_tick,
+            time_mode: modes.time_mode,
+            pending_fire: turn_soldiers,
+        }
+    }
+
+    /// 原版 `GraphwarGameStateManager::execute_results` 容器驱动复原（Linux / Android arm64 /
+    /// Windows 2.0.60 三平台逐指令核验，证据档：**逐位**）。
+    ///
+    /// 逐条步骤：
+    /// 1. 清空 `bits.pending_tick_triggers`；
+    /// 2. 计算 `end_turn_tick = max(current_tick + 1, max_i(current_tick + 120 + points_i.len() / 30))`
+    ///    并排入 `TickTrigger::EndTurn`；
+    /// 3. 按原序取出并消费 `bits.shot_results`：
+    ///    - `FunctionResult`：写入 `active_tick = current_tick + 60`（发 tag 36 `FunctionActive`）；
+    ///      点列非空时取末点并在 `active_tick + points.len() / 30` 分配新 `effect_id` 写入
+    ///      `EffectType::Explosion`（发 tag 44 `EffectInfo`）；
+    ///    - `ObstacleDestroyed`：在 `current_tick + step_index / 30 + 60` 排入半径 `0.5` 的障碍销毁
+    ///      （发 tag 42 `QueueDestroyObstacle`）；
+    ///    - `EntityHit`：在 `current_tick + step_index / 30 + 60` 写入 `LifeState::set_queued_death`
+    ///      （发 tag 28 `LifeQueuedDeath`）；仅当位置表与实体特效表均有登记时分配 `effect_id` 并写入
+    ///      对应死亡特效（无回退默认值，发 tag 44 `EffectInfo`）；
+    /// 4. 切换状态至 `GameState::ExecutingResults` 并广播 `GameStateInfo`(30)。
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_results_on_container(
+        &mut self,
+        bits: &mut ManagerBytes,
+        current_tick: u32,
+        functions: &mut GraphwarFunctionManager,
+        obstacles: &mut ObstacleTable,
+        life: &mut LifeState,
+        positions: &GraphwarPlanePosManager,
+        entity_effects: &GraphwarEntityEffectManager,
+        effects: &mut GraphwarEffectManager,
+    ) -> ExecuteResultsPlan {
+        bits.pending_tick_triggers.clear();
+
+        let mut end_turn_tick = current_tick.wrapping_add(1);
+        for res in &bits.shot_results {
+            if let ShotResult::FunctionResult { points, .. } = res {
+                let candidate = current_tick
+                    .wrapping_add(EXECUTION_END_TURN_OFFSET_TICKS)
+                    .wrapping_add((points.len() as u32) / EXECUTION_POINTS_PER_TICK);
+                if candidate > end_turn_tick {
+                    end_turn_tick = candidate;
+                }
+            }
+        }
+        self.queue_end_turn_trigger(bits, end_turn_tick);
+
+        let drained = std::mem::take(&mut bits.shot_results);
+        let mut active_functions = Vec::new();
+        let mut emitted_effects = Vec::new();
+        let mut destroyed_obstacles = Vec::new();
+        let mut queued_deaths = Vec::new();
+        let mut events = Vec::new();
+
+        for item in drained {
+            match item {
+                ShotResult::FunctionResult { owner_id, points } => {
+                    let active_tick = current_tick.wrapping_add(EXECUTION_LEAD_IN_TICKS);
+                    functions.set_function_active_tick(owner_id, Some(active_tick));
+                    active_functions.push((owner_id, active_tick));
+                    self.events.publish(Event::FunctionActive);
+                    events.push(Event::FunctionActive);
+
+                    if let Some(&(end_x, end_y)) = points.last() {
+                        let explosion_tick = active_tick
+                            .wrapping_add((points.len() as u32) / EXECUTION_POINTS_PER_TICK);
+                        let effect_id = bits.allocate_entity_id();
+                        effects.add_effect(
+                            effect_id,
+                            (end_x, end_y),
+                            EffectType::Explosion,
+                            explosion_tick,
+                        );
+                        let _ = effects.take_outbox();
+                        emitted_effects.push(EffectInfo {
+                            pos_x: end_x,
+                            pos_y: end_y,
+                            effect_id,
+                            start_tick: explosion_tick,
+                            effect_type: EffectType::Explosion,
+                        });
+                        self.events.publish(Event::EffectInfo);
+                        events.push(Event::EffectInfo);
+                    }
+                }
+                ShotResult::ObstacleDestroyed {
+                    pos_x,
+                    pos_y,
+                    step_index,
+                } => {
+                    let destroy_tick = current_tick
+                        .wrapping_add(step_index / EXECUTION_POINTS_PER_TICK)
+                        .wrapping_add(EXECUTION_LEAD_IN_TICKS);
+                    obstacles.queue_destroy_obstacle(
+                        destroy_tick,
+                        pos_x,
+                        pos_y,
+                        OBSTACLE_HOLE_RADIUS,
+                    );
+                    let _ = obstacles.take_outbox();
+                    destroyed_obstacles.push(QueuedObstacleDestruction {
+                        pos_x,
+                        pos_y,
+                        radius: OBSTACLE_HOLE_RADIUS,
+                        tick: destroy_tick,
+                    });
+                    self.events.publish(Event::QueueDestroyObstacle);
+                    events.push(Event::QueueDestroyObstacle);
+                }
+                ShotResult::EntityHit {
+                    entity_id,
+                    step_index,
+                } => {
+                    let death_tick = current_tick
+                        .wrapping_add(step_index / EXECUTION_POINTS_PER_TICK)
+                        .wrapping_add(EXECUTION_LEAD_IN_TICKS);
+                    life.set_queued_death(entity_id, death_tick);
+                    let _ = life.take_outbox();
+                    queued_deaths.push(QueuedLifeDeath {
+                        entity_id,
+                        tick: death_tick,
+                    });
+                    self.events.publish(Event::LifeQueuedDeath);
+                    events.push(Event::LifeQueuedDeath);
+
+                    if let Some(pos) = positions.get_position(entity_id) {
+                        if let Some(effect_type) = entity_effects.get_entity_effect(entity_id) {
+                            let effect_id = bits.allocate_entity_id();
+                            effects.add_effect(
+                                effect_id,
+                                (pos[0], pos[1]),
+                                effect_type,
+                                death_tick,
+                            );
+                            let _ = effects.take_outbox();
+                            emitted_effects.push(EffectInfo {
+                                pos_x: pos[0],
+                                pos_y: pos[1],
+                                effect_id,
+                                start_tick: death_tick,
+                                effect_type,
+                            });
+                            self.events.publish(Event::EffectInfo);
+                            events.push(Event::EffectInfo);
+                        }
+                    }
+                }
+            }
+        }
+
+        let _ = self.set_game_state_only(GameState::ExecutingResults);
+        events.push(Event::GameStateInfo);
+
+        ExecuteResultsPlan {
+            current_tick,
+            end_turn_tick,
+            active_functions,
+            effects: emitted_effects,
+            destroyed_obstacles,
+            queued_deaths,
+            events,
+        }
+    }
+
+    /// 原版 `GraphwarGameStateManager::fire_functions` 容器驱动复原（Linux / Android arm64 /
+    /// Windows 2.0.60 三平台逐指令核验，证据档：**逐位**）。
+    ///
+    /// 逐条步骤：
+    /// 1. 切入 `GameState::CalculatingResults` 并广播 `GameStateInfo`(30)；
+    /// 2. 将 `bits.pending_fire` 中剩余士兵逐个广播 `FunctionFire`(33) 后清空；
+    /// 3. 对 `turns.get_current_turn_soldiers()` 中的每名士兵生成修正函数并写回
+    ///    `GraphwarFunctionManager::set_function`（`DiffEqFunction` 直接复写原文，
+    ///    `NormalFunction` 调用 `GraphwarShotCalculator::calculate_corrected_function`）；
+    /// 4. 以步长 `0.01`、`dig_holes = true` 计算交错弹道截断、炸坑与致死命中，写入 `bits.shot_results`；
+    /// 5. 若 `bits.shot_results` 为空则直接调用 [`Self::execute_results_on_container`]；
+    ///    否则对每条 `FunctionResult` 调用 `functions.set_function_points`（广播 tag 37 `FunctionPoints`），
+    ///    将当前连接列表 `bits.players` 克隆到 `bits.sync_waiting`，最后调用
+    ///    `set_state(GameState::SynchronizingResults)`（刷新 `bits.pending_fire` 并广播 tag 30）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn fire_functions_on_container(
+        &mut self,
+        bits: &mut ManagerBytes,
+        current_tick: u32,
+        turns: &TurnManager,
+        teams: &TeamTable,
+        positions: &GraphwarPlanePosManager,
+        obstacles: &mut ObstacleTable,
+        life: &mut LifeState,
+        functions: &mut GraphwarFunctionManager,
+        modes: &GraphwarModeManager,
+        entity_effects: &GraphwarEntityEffectManager,
+        effects: &mut GraphwarEffectManager,
+    ) -> FireFunctionsPlan {
+        let _ = self.set_game_state_only(GameState::CalculatingResults);
+
+        let flushed_fires = std::mem::take(&mut bits.pending_fire);
+        for _ in &flushed_fires {
+            self.events.publish(Event::FunctionFire);
+        }
+
+        let turn_soldiers: Vec<u32> = turns
+            .get_current_turn_soldiers()
+            .into_iter()
+            .filter_map(|id| u32::try_from(id).ok())
+            .collect();
+
+        for &sid in &turn_soldiers {
+            let pos = positions.get_position(sid);
+            let team = teams.get_team(sid);
+            let raw_text = functions.get_function_text(sid).unwrap_or_default();
+            match modes.function_mode {
+                FunctionMode::DiffEqFunction => {
+                    functions.set_function(sid, &raw_text, Some(&raw_text));
+                    self.events.publish(Event::FunctionInfo);
+                }
+                FunctionMode::NormalFunction => {
+                    if let (Some(team), Some(pos)) = (team, pos) {
+                        let corrected = GraphwarShotCalculator::calculate_corrected_function(
+                            &raw_text,
+                            pos[0],
+                            pos[1],
+                            team == GraphwarTeam::Team2,
+                        );
+                        functions.set_function(sid, &raw_text, Some(&corrected));
+                        self.events.publish(Event::FunctionInfo);
+                    }
+                }
+            }
+        }
+
+        let calc_mode = match modes.function_mode {
+            FunctionMode::NormalFunction => CalcMode::Normal,
+            FunctionMode::DiffEqFunction => CalcMode::Ode,
+        };
+
+        let alive_targets: Vec<settle::Target> = positions
+            .positions_sorted()
+            .into_iter()
+            .filter(|&(id, _)| is_alive_byte(life.get_alive(id)))
+            .map(|(id, pos)| settle::Target {
+                id: i64::from(id),
+                x: pos[0],
+                y: pos[1],
+                radius: pos[2],
+            })
+            .collect();
+
+        let mut sampled_shots: Vec<(u32, Vec<(f64, f64)>)> = Vec::new();
+        for &sid in &turn_soldiers {
+            let (Some(team), Some(pos)) = (teams.get_team(sid), positions.get_position(sid)) else {
+                continue;
+            };
+            let Some(tokens) = functions.get_function(sid) else {
+                continue;
+            };
+            let pts = GraphwarShotCalculator::calculate_function(
+                &tokens,
+                team == GraphwarTeam::Team2,
+                calc_mode,
+                pos[0],
+                pos[1],
+                SHOT_STEP,
+            );
+            sampled_shots.push((sid, pts));
+        }
+
+        let path_refs: Vec<(&[(f64, f64)], Option<i64>)> = sampled_shots
+            .iter()
+            .map(|(sid, pts)| (pts.as_slice(), Some(i64::from(*sid))))
+            .collect();
+        let outcomes =
+            settle::resolve_points_interleaved(obstacles.mask(), &alive_targets, &path_refs, true);
+
+        let mut shot_results = Vec::new();
+        let mut all_hits: Vec<(usize, u32)> = Vec::new();
+        for ((sid, _), outcome) in sampled_shots.into_iter().zip(outcomes.into_iter()) {
+            let clipped = outcome.points[..outcome.retained_len].to_vec();
+            shot_results.push(ShotResult::FunctionResult {
+                owner_id: sid,
+                points: clipped,
+            });
+            if outcome.blocked {
+                if let Some(stop_index) = outcome.stop_index {
+                    shot_results.push(ShotResult::ObstacleDestroyed {
+                        pos_x: outcome.stop.0,
+                        pos_y: outcome.stop.1,
+                        step_index: stop_index as u32,
+                    });
+                }
+            }
+            for hit in outcome.hits {
+                if let Ok(eid) = u32::try_from(hit.id) {
+                    all_hits.push((hit.index, eid));
+                }
+            }
+        }
+        all_hits.sort_by_key(|&(step_index, _)| step_index);
+        let mut seen_hits = Vec::new();
+        for (step_index, entity_id) in all_hits {
+            if !seen_hits.contains(&entity_id) {
+                seen_hits.push(entity_id);
+                shot_results.push(ShotResult::EntityHit {
+                    entity_id,
+                    step_index: step_index as u32,
+                });
+            }
+        }
+
+        bits.shot_results = shot_results;
+
+        if bits.shot_results.is_empty() {
+            let exec = self.execute_results_on_container(
+                bits,
+                current_tick,
+                functions,
+                obstacles,
+                life,
+                positions,
+                entity_effects,
+                effects,
+            );
+            return FireFunctionsPlan {
+                flushed_fires,
+                shot_count: 0,
+                sync_waiting: Vec::new(),
+                next_state: GameState::ExecutingResults,
+                executed_immediately: Some(exec),
+            };
+        }
+
+        let mut shot_count = 0usize;
+        for res in &bits.shot_results {
+            if let ShotResult::FunctionResult { owner_id, points } = res {
+                shot_count += 1;
+                functions.set_function_points(*owner_id, Some(points.clone()));
+                self.events.publish(Event::FunctionPoints);
+            }
+        }
+
+        bits.sync_waiting = bits.players.clone();
+        let sync_waiting = bits.sync_waiting.clone();
+        let _ = self.set_state_with_alive_teams(
+            bits,
+            GameState::SynchronizingResults,
+            &turn_soldiers,
+            (true, true),
+        );
+
+        FireFunctionsPlan {
+            flushed_fires,
+            shot_count,
+            sync_waiting,
+            next_state: GameState::SynchronizingResults,
+            executed_immediately: None,
+        }
+    }
+}
+
+/// [`GraphwarGameStateManager::request_new_player`] 的执行回执。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPlayerPlan {
+    pub player_id: u32,
+    pub connection_id: u32,
+    pub team: GraphwarTeam,
+    pub color: ColorInfo,
+    pub events: Vec<Event>,
+}
+
+/// [`GraphwarGameStateManager::add_soldier_to_player`] 的执行回执。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddSoldierPlan {
+    pub soldier_id: u32,
+    pub player_id: u32,
+    pub team: Option<GraphwarTeam>,
+    pub skin: Option<String>,
+    pub face: Option<String>,
+    pub hat: Option<String>,
+    pub entity_effect: EffectType,
+    pub events: Vec<Event>,
+}
+
+/// [`GraphwarGameStateManager::start_game`] 的执行回执。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartGamePlan {
+    pub sync_connection_id: u32,
+    pub alive_entities: Vec<u32>,
+    pub cleared_soldier_functions: Vec<u32>,
+    pub game_name: String,
+    pub announced_turns: Vec<(u32, u32)>,
+    pub end_of_turn_tick: Option<u32>,
+    pub time_mode: TimeMode,
+    pub pending_fire: Vec<u32>,
+}
+
+/// `execute_results_on_container` 排入的障碍销毁记录。
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueuedObstacleDestruction {
+    pub pos_x: f64,
+    pub pos_y: f64,
+    pub radius: f64,
+    pub tick: u32,
+}
+
+/// `execute_results_on_container` 排入的实体死亡记录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedLifeDeath {
+    pub entity_id: u32,
+    pub tick: u32,
+}
+
+/// [`GraphwarGameStateManager::execute_results_on_container`] 的执行回执。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExecuteResultsPlan {
+    pub current_tick: u32,
+    pub end_turn_tick: u32,
+    pub active_functions: Vec<(u32, u32)>,
+    pub effects: Vec<EffectInfo>,
+    pub destroyed_obstacles: Vec<QueuedObstacleDestruction>,
+    pub queued_deaths: Vec<QueuedLifeDeath>,
+    pub events: Vec<Event>,
+}
+
+/// [`GraphwarGameStateManager::fire_functions_on_container`] 的执行回执。
+#[derive(Debug, Clone, PartialEq)]
+pub struct FireFunctionsPlan {
+    pub flushed_fires: Vec<u32>,
+    pub shot_count: usize,
+    pub sync_waiting: Vec<u32>,
+    pub next_state: GameState,
+    pub executed_immediately: Option<ExecuteResultsPlan>,
 }
 
 /// `request_change_team`（`0x473e50`）的判决 + 发出去的东西。

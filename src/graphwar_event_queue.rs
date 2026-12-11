@@ -70,8 +70,14 @@ pub enum QueuedEvent {
     TickEvent { current_tick: u32 },
     /// tag 1 `TickRequest`
     TickRequest,
+    /// tag 5 `NewConnection`（客户端接入或服务端开局同步连接通知）
+    NewConnection { connection_id: u32 },
+    /// tag 6 `ConnectionRemoved`（断开连接或服务端拒绝连接通知）
+    ConnectionRemoved { connection_id: u32, reason: Option<String> },
     /// tag 7 `ConnectedToServer`（由下行 `NewConnection`(5) 转换生成）
     ConnectedToServer { connection_id: u32 },
+    /// tag 10 `BotAdded`（由服务端处理 `NewBotRequest`(9) 后广播）
+    BotAdded { connection_id: u32, player_id: u32, level: u32 },
     /// tag 13 `PlayerInfo`
     PlayerInfo { player_id: u32, connection_id: u32 },
     /// tag 14 `EntityRemoved`
@@ -167,7 +173,10 @@ impl QueuedEvent {
             QueuedEvent::TagOnly(ev) => *ev,
             QueuedEvent::TickEvent { .. } => Event::TickEvent,
             QueuedEvent::TickRequest => Event::TickRequest,
+            QueuedEvent::NewConnection { .. } => Event::NewConnection,
+            QueuedEvent::ConnectionRemoved { .. } => Event::ConnectionRemoved,
             QueuedEvent::ConnectedToServer { .. } => Event::ConnectedToServer,
+            QueuedEvent::BotAdded { .. } => Event::BotAdded,
             QueuedEvent::PlayerInfo { .. } => Event::PlayerInfo,
             QueuedEvent::EntityRemoved { .. } => Event::EntityRemoved,
             QueuedEvent::SoldierInfo { .. } => Event::SoldierInfo,
@@ -492,6 +501,56 @@ mod tests {
                 pos_y: 4.0,
                 radius: 0.5,
             }]
+        );
+        assert!(q.is_empty());
+    }
+
+    #[test]
+    fn c2s_structured_events_round_trip_and_keep_tag_compat() {
+        let mut q = GraphwarEventQueue::new();
+        let ev_conn = QueuedEvent::NewConnection { connection_id: 11 };
+        let ev_drop_reason = QueuedEvent::ConnectionRemoved {
+            connection_id: 12,
+            reason: Some("Incompatible version".to_string()),
+        };
+        let ev_drop_none = QueuedEvent::ConnectionRemoved {
+            connection_id: 13,
+            reason: None,
+        };
+        let ev_bot = QueuedEvent::BotAdded {
+            connection_id: 11,
+            player_id: 201,
+            level: 4,
+        };
+
+        assert_eq!(ev_conn.event(), Event::NewConnection);
+        assert_eq!(ev_conn.wire_tag(), 5);
+        assert!(ev_conn.has_payload());
+        assert_eq!(ev_drop_reason.event(), Event::ConnectionRemoved);
+        assert_eq!(ev_drop_reason.wire_tag(), 6);
+        assert!(ev_drop_reason.has_payload());
+        assert_eq!(ev_drop_none.event(), Event::ConnectionRemoved);
+        assert_eq!(ev_bot.event(), Event::BotAdded);
+        assert_eq!(ev_bot.wire_tag(), 10);
+        assert!(ev_bot.has_payload());
+
+        q.add_payload_event(ev_conn.clone());
+        q.add_payload_event(ev_drop_reason.clone());
+        q.add_payload_event(ev_drop_none.clone());
+        q.add_payload_event(ev_bot.clone());
+        assert_eq!(q.len(), 4);
+        assert_eq!(q.payload_len(), 4);
+        assert_eq!(
+            q.drain_payload_events(),
+            vec![ev_conn.clone(), ev_drop_reason.clone(), ev_drop_none.clone(), ev_bot.clone()]
+        );
+
+        q.add_payload_event(ev_conn);
+        q.add_payload_event(ev_drop_none);
+        q.add_payload_event(ev_bot);
+        assert_eq!(
+            q.send_buffer(),
+            vec![Event::NewConnection, Event::ConnectionRemoved, Event::BotAdded]
         );
         assert!(q.is_empty());
     }
