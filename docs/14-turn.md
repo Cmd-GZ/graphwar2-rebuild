@@ -4,7 +4,7 @@
 
 - 事件枚举与完整字段见 [`07-protocol.md`](07-protocol.md)
 - 致死、靶子与胜负判定见 [`15-target-life.md`](15-target-life.md)
-- 跨版本/实现时序差异见 [`CONFLICTS.md`](CONFLICTS.md) C-01（C-02 障碍销毁动态延迟已三平台逐位关闭）
+- 跨版本/实现时序差异闭环记录见 [`CONFLICTS.md`](CONFLICTS.md)（C-01 执行时序与 `SampleInterleaved`、C-02 动态挖洞延迟、C-11 严格并列规则均已三平台逐位关闭）
 - 地址统一为 **ELF vaddr**（Ghidra 地址 = ELF vaddr + `0x100000`）。
 
 ---
@@ -57,8 +57,8 @@ Setup
 在 `SimultaneousTurns` 模式下〔观测〕：
 1. **几何并行**：每发弹道以回合开始时的存活表各自独立计算（同一回合所有发的 `FunctionActive.active_tick` 相同，13/13 回合验证）。
 2. **到达序唯一死亡**：弹丸沿弹道飞行，命中任意士兵时记录其到达时刻；**每个士兵每回合最多死一次，归属最早到达的那一发**（152/152 死亡并集一致，38/38 可判别例按最早到达获胜）。
-3. **同批掩膜更新**：先爆炸的弹道在掩膜上挖出的洞，对同批中后到达该区域的弹道可见（按停点弧长升序结算，见 [`05-shot-pipeline.md`](05-shot-pipeline.md)）。
-4. **真并列规则**：样本中同一士兵两发到达最小间隔为 4.0 tick，无真并列样本，并列平手规则〔未知〕（我方以 `(弧长, 发序号, id)` 兜底）。
+3. **同批掩膜更新**：先爆炸的弹道在临时掩膜上挖出的洞，对同批中后到达该区域的弹道可见；三平台原版 `calculate_shot_results`（Linux `0x3c2bc0` / Win `0x11d640` / Android `0x3b5770`）均为外层采样索引 `I`、内层 `get_current_turn_soldiers` 顺序的 `SampleInterleaved` 交错推进（见 [`05-shot-pipeline.md`](05-shot-pipeline.md)）〔逐位〕。
+4. **真并列规则**：三平台稳定排序器（Linux `0x3c53da→0x41b660` / `0x480a70`、Android `0x396880`、Win `0x1801b0430`）严格仅比较无符号 `u32` `step_index`、**无次级比较键**，随后按 `entity_id` 保留首次出现，因此两发同采样索引 `I` 命中同一士兵时保留外层 `get_current_turn_soldiers` 顺序，靠前的一发确定性获胜（[`CONFLICTS.md`](CONFLICTS.md) C-11 已关闭）〔逐位〕。
 
 ### 3.2 三段流程与广播分组（130/130 多发批验证）
 
@@ -116,7 +116,7 @@ Setup
 - `execute_results` 中死亡块（`0x472aad`）与挖洞块（`0x472ce6`）使用同一条整数除法魔术数 `0x88888889 / shr 0x24`（即 `/ 30`）：
   $$\text{tick} = T + 60 + \lfloor I_{\text{stop}} / 30 \rfloor$$
   （记录 `+0x18` 的 `u64` 为 `(u32 soldier_id, u32 point_index)`；Windows 2.0.60 DLL 同步验证 `A = T + 60`，`D = T + 60 + floor(I/30)`，`H = T + 60 + floor(I_stop/30)`，`E = T + 60 + floor(L/30)`）〔逐位 + 观测〕。
-- 早期 3 对 Linux 抓包测得的 `≈ 165 tick`（约 2.75 s）并非固定常量，而是动态公式在 `Istop ≈ 3,150..3,179` 时的具体值：**C-02 已关闭（`逐位` + `观测`）**——Linux（`0x472ce6..0x472cf7`）、Android arm64（`0x4a8874..0x4a8898`）与 Windows（`0x1800581ea..0x1800581fb`）指令完全一致，401 份冻结回放 342 发匹配挖洞样本中 `H - T` 跨 `65..723`（215 值）、`342/342` 满足 `E - H ∈ {0, 1}`，精确 `H - T = 165` 的回放 `1782760707`/`1793906306` 实测 `Istop = 3153`/`3157`；我方 `src/game.rs:299` 遗留常量 `165` 的替换归入 [`CONFLICTS.md`](CONFLICTS.md) C-01 联合时序清理（容器侧 `execute_results_on_container` 已按动态公式实现）。
+- 早期 3 对 Linux 抓包测得的 `≈ 165 tick`（约 2.75 s）并非固定常量，而是动态公式在 `Istop ≈ 3,150..3,179` 时的具体值：**C-02 与 C-01 均已关闭（`逐位` + `观测`）**——Linux（`0x472ce6..0x472cf7`）、Android arm64（`0x4a8874..0x4a8898`）与 Windows（`0x1800581ea..0x1800581fb`）指令完全一致，401 份冻结回放 342 发匹配挖洞样本中 `H - T` 跨 `65..723`（215 值）、`342/342` 满足 `E - H ∈ {0, 1}`，精确 `H - T = 165` 的回放 `1782760707`/`1793906306` 实测 `Istop = 3153`/`3157`；我方容器侧 `execute_results_on_container` 与 `src/game.rs` 均已按精确动态公式延迟提交，生产路径中的遗留常量 `DESTROY_DELAY_TICKS = 165` 已退役。
 
 ---
 
@@ -207,7 +207,7 @@ Setup
 ## 7. 仍未确定项
 
 1. **`DeathEffect` 与 `AshEffect`** 的选择条件〔未知〕。
-2. **同时回合制收集阶段的超时规则**及**真并列到达**时的胜出顺序〔未知〕。
+2. **同时回合制收集阶段的超时规则**〔未知〕（注：真并列到达规则已按三平台排序器指令闭环，见 §3.1 与 [`CONFLICTS.md`](CONFLICTS.md) C-11）。
 3. **`handle_tick` 第 3 段（`[+0xc0]/[+0xc4]` → 回 `Setup`）**与 **`[+0x11c]` 标志**的写入点〔未知〕。
 4. **`0x3da130` 胜负横幅选择逻辑**（6 条文案分别对应何种输入分支）以及 **`0x3dcbb0` 入参 `[T_b+0x1e0]/[+0x220]`** 的具体类型〔未知〕。
 5. **`QueueDestroyObstacle` 在同时回合批内的精确排序位置**〔未知〕。

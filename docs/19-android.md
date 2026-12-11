@@ -3,7 +3,7 @@
 本篇记录官方三平台包（Linux x86-64 / Android arm64 / Windows x86-64）的二进制结构与资产比对、广告与内购（AdMob / IAP）的真实调用链、跨架构数学核心的逐位验证结果，以及 Windows 2.0.60 PE 的独立指令核对成果。
 
 - 跨平台交叉编译方法见 [`18-build.md`](18-build.md) §4
-- 跨版本/跨平台尚未闭合的行为冲突见 [`CONFLICTS.md`](CONFLICTS.md)（C-01、C-12；C-02、C-03、C-04、C-05 已三平台逐位关闭）
+- 跨版本/跨平台尚未闭合的行为冲突见 [`CONFLICTS.md`](CONFLICTS.md)（C-12；C-01、C-02、C-03、C-04、C-05、C-07、C-11 已三平台逐位关闭）
 
 ---
 
@@ -107,4 +107,4 @@
   - 建房路径：普通 Create 路径不激活 broker room provider（`fixtures/windows_provider_activation.json`）
   - 字体恢复：可经 Godot `FontFile.data` 提取 `EraserRegular`（128,312 B）与 `ComicRelief-Bold`（80,704 B）两套 TTF。
 
-跨平台未闭合项（如 C-01 联合时序、C-12 Windows `msvcrt.dll` 超越函数与真机加载等；C-02/C-03/C-04/C-05 已三平台逐位关闭）统一登记在 [`CONFLICTS.md`](CONFLICTS.md)。
+跨平台未闭合项（如 C-12 Windows `msvcrt.dll` 超越函数与真机加载等；C-01/C-02/C-03/C-04/C-05/C-07/C-11 已三平台逐位关闭）统一登记在 [`CONFLICTS.md`](CONFLICTS.md)。

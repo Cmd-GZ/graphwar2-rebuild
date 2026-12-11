@@ -62,7 +62,7 @@ $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
 | `batch` | 整批调用 `Match::fire_batch` | `replay_attrib --drive batch --policy default` |
 | `batch_conv` | 收敛层 `ConvPredictor::fire_batch` | `batch_conv --policy strict --drive batch` |
 
-权威基线与逐文件 sha256 登记在 `fixtures/guardrails.json`。当前基线为：内容命中 `fire 647 / batch 647 / batch_conv 637`（共 1,080 批），事件种类序列 `1075 / 1080`，死亡集合 `366/385`（收敛层 `347/385`），挖洞点 `207/294`。
+权威基线与逐文件 sha256 登记在 `fixtures/guardrails.json`。当前基线为：内容命中 `fire 647 / batch 647 / batch_conv 647`（共 1,080 批），事件种类序列 `1075 / 1080`，死亡集合 `366/385`（收敛层 `347/385`），挖洞点 `207/294`。
 
 **为什么离线回放口径到不了 100%**：
 - 失败的 433 批（`fire` 轴）可分为三类：**A 档 211 批**为回放文件自身值级互斥（界面修正常数按 3 位小数有损落盘，以及 `end_x` 与 `pos_x` 双读点不一致，任何忠实实现都无法同时命中）；**B 档 210 批**为已定位的机制差异；**C 档 12 批**为开放残差线。

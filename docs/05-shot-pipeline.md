@@ -66,11 +66,9 @@ FunctionPointsEvent {
 
 在同时回合制（`SimultaneousTurns`）中，同一批次的多发齐射并非共用“批开始时刻”的静态掩膜：同一批内先爆炸的弹道在掩膜上挖出的洞，对同批后到达该区域的弹道可见。因此**报文公告顺序 ≠ 实际结算顺序**。
 
-- **当前 master 默认实现（`S3ArrivalHoles`，`src/game.rs::Match::fire_functions`）**：
-  1. 第一遍在批初掩膜拷贝上解算全部弹道，得到各发到停点的弧长作为到达序；
-  2. 第二遍按到达序逐发重解，每发命中障碍后立即在工作掩膜拷贝上挖洞（半径 `0.5`、`fill = 0xFF`），避免重复混合写入持久化掩膜 `self.mask`。
-  3. 仅在 `shots.len() >= 2` 时启用；单发 `Match::fire` 与顺序回合制完全不受影响。
-- **跨平台分歧说明**：Windows 2.0.60 DLL 的 `calculate_shot_results` 指令显示其外层按采样点索引交错推进、内层按回合函数顺序遍历（`SampleInterleaved`，已在 `src/graphwar_shot_calculator/settle.rs::resolve_points_interleaved` 中实现为可选策略），但将该整包时序直接并入 master 会导致冻结回放三轴命中从 647 降至 604。该分歧已登记至 [CONFLICTS.md](CONFLICTS.md) C-01。
+- **当前 master 默认实现（`SampleInterleaved`，`src/game.rs::Match::fire_batch` / `src/graphwar_shot_calculator/settle.rs::resolve_points_interleaved`）〔逐位〕**：
+  1. 三平台原版 `calculate_shot_results`（Linux `0x3c2bc0` / Windows `0x11d640` / Android `0x3b5770`）完全一致：在批初克隆的临时掩膜上，外层按采样点索引 `I = 0..max_len` 交错推进、内层按 `get_current_turn_soldiers` 顺序遍历各发弹道；任一发遇障碍/越界时立即记录原样 `points[I]` 并在临时掩膜挖洞（半径 `0.5`、`fill = 0xFF`），随后截断路径至 `Istop + 1`，再扫存活实体并按无符号 `u32` `step_index` 稳定排序（无次键，C-11 已闭环）+ 首次出现去重，最后按 **`Hole` → `Death` → `FunctionResult`** 顺序输出。
+  2. 执行阶段按三平台精确公式（`A=T+60`、`D=T+60+⌊I/30⌋`、`H=T+60+⌊Istop/30⌋`、`E=T+60+⌊L/30⌋`、`F=max_u32(T+1, max_i(T+120+⌊L_i/30⌋))`）延迟至精确 tick 再写回持久化掩膜与存活表；旧 `S3ArrivalHoles` 仅保留作 `GW2_SETTLE_ORDER=s3` 可选对照策略（[CONFLICTS.md](CONFLICTS.md) C-01 已三平台逐位关闭，三轴回放 `647 / 647 / 647`）。
 
 ## 6. 独立装配校验
 
