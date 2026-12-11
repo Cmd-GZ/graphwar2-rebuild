@@ -4,7 +4,7 @@
 
 - 事件枚举与完整字段见 [`07-protocol.md`](07-protocol.md)
 - 致死、靶子与胜负判定见 [`15-target-life.md`](15-target-life.md)
-- 跨版本时序差异见 [`CONFLICTS.md`](CONFLICTS.md) C-01 / C-02
+- 跨版本/实现时序差异见 [`CONFLICTS.md`](CONFLICTS.md) C-01（C-02 障碍销毁动态延迟已三平台逐位关闭）
 - 地址统一为 **ELF vaddr**（Ghidra 地址 = ELF vaddr + `0x100000`）。
 
 ---
@@ -103,8 +103,9 @@ Setup
 - 401 份回放的 **503/503** 条 `DestroyObstacle` 坐标与同批 `ExplosionEffect` **逐位相同**〔观测〕。
 - 真游戏带障碍动态实测（`fixtures/obstacle_destroy_pairs.jsonl`，8/8 撞障碍样本）证实：弹道点数组在撞到障碍点时被截断（`len == index + 1`），`calculate_shot_results`（`0x3c37e8` / `0x3c38ee`）将末点原样写入挖洞指令；`ExplosionEffect` 亦取同一点数组末点〔观测〕。
 - `execute_results`（`0x472470`）消费 0x20 字节结果记录（跳表基址 `.rodata 0x1c1800`）：
-  - `idx 0`（`0x472814`）：死亡块 → `set_queued_death`（`0x456b80`）+ 死亡特效；
-  - `idx 1`（判别值 `0x8000000000000000`，`0x472c61`）：挖洞块 → 调用 `ObstacleManager::queue_destroy_obstacle`（`0x3f20f0`，写 `tag 42` 载荷 `(pos_x, pos_y, radius=0.5, tick)`）〔观测〕。
+  - `idx 0`（`0x472814`）：`FunctionResult` 块 → 调度 `FunctionActive`（`T + 60`，`0x4728ae`）与非空末点 `ExplosionEffect`（`T + 60 + ⌊L/30⌋`，`0x472902..0x47291e`）〔逐位〕；
+  - `idx 1`（`0x472c61`）：`ObstacleDestroyed`（挖洞）块 → 计算 `H = wrapping_u32(T + 60 + ⌊Istop/30⌋)`（`0x472ce6..0x472cf7`），调用 `ObstacleManager::queue_destroy_obstacle`（`0x3f20f0`，写 `tag 42` 载荷 `(pos_x, pos_y, radius=0.5, tick=H)`）〔逐位〕；
+  - `idx 2`（`0x472a53`）：`EntityHit`（死亡）块 → 计算 `D = wrapping_u32(T + 60 + ⌊I/30⌋)`（`0x472aad..0x472ac0`），调用 `set_queued_death`（`0x456b80`）+ `EntityEffect` 门控死亡特效〔逐位〕。
 
 ### 4.2 重复两条 `DestroyObstacle` 的成因
 
@@ -115,7 +116,7 @@ Setup
 - `execute_results` 中死亡块（`0x472aad`）与挖洞块（`0x472ce6`）使用同一条整数除法魔术数 `0x88888889 / shr 0x24`（即 `/ 30`）：
   $$\text{tick} = T + 60 + \lfloor I_{\text{stop}} / 30 \rfloor$$
   （记录 `+0x18` 的 `u64` 为 `(u32 soldier_id, u32 point_index)`；Windows 2.0.60 DLL 同步验证 `A = T + 60`，`D = T + 60 + floor(I/30)`，`H = T + 60 + floor(I_stop/30)`，`E = T + 60 + floor(L/30)`）〔逐位 + 观测〕。
-- 早期 3 对 Linux 抓包测得的 `≈ 165 tick`（约 2.75 s）并非固定常量，而是对应约 3,000 个采样点时的动态结果；Linux/Windows 时序与我方 `src/game.rs` 常量 `165` 的未决差异登记在 [`CONFLICTS.md`](CONFLICTS.md) C-01 / C-02。
+- 早期 3 对 Linux 抓包测得的 `≈ 165 tick`（约 2.75 s）并非固定常量，而是动态公式在 `Istop ≈ 3,150..3,179` 时的具体值：**C-02 已关闭（`逐位` + `观测`）**——Linux（`0x472ce6..0x472cf7`）、Android arm64（`0x4a8874..0x4a8898`）与 Windows（`0x1800581ea..0x1800581fb`）指令完全一致，401 份冻结回放 342 发匹配挖洞样本中 `H - T` 跨 `65..723`（215 值）、`342/342` 满足 `E - H ∈ {0, 1}`，精确 `H - T = 165` 的回放 `1782760707`/`1793906306` 实测 `Istop = 3153`/`3157`；我方 `src/game.rs:299` 遗留常量 `165` 的替换归入 [`CONFLICTS.md`](CONFLICTS.md) C-01 联合时序清理（容器侧 `execute_results_on_container` 已按动态公式实现）。
 
 ---
 

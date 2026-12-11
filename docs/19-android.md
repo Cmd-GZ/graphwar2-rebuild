@@ -3,7 +3,7 @@
 本篇记录官方三平台包（Linux x86-64 / Android arm64 / Windows x86-64）的二进制结构与资产比对、广告与内购（AdMob / IAP）的真实调用链、跨架构数学核心的逐位验证结果，以及 Windows 2.0.60 PE 的独立指令核对成果。
 
 - 跨平台交叉编译方法见 [`18-build.md`](18-build.md) §4
-- 跨版本/跨平台尚未闭合的行为冲突见 [`CONFLICTS.md`](CONFLICTS.md)（C-01、C-02、C-03、C-12；C-04、C-05 已三平台逐位关闭）
+- 跨版本/跨平台尚未闭合的行为冲突见 [`CONFLICTS.md`](CONFLICTS.md)（C-01、C-03、C-12；C-02、C-04、C-05 已三平台逐位关闭）
 
 ---
 
