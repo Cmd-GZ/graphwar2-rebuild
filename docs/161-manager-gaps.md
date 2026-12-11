@@ -3,7 +3,7 @@
 `GraphwarGameClient::new`（x86 `0x517690`）在模块容器中按固定顺序注册 **22 个 manager**。本篇记录这 22 个槽位的当前接线档位、原版指令级订阅/发布依据，以及各槽位剩余的零星行为缺口。
 
 - 槽位注册顺序与全模块清单见 [`02-module-map.md`](02-module-map.md)
-- 代码实现位于 `src/_scaffold/root_wiring.rs`，运行时验证脚本位于 `client/tools/assemble_check.gd`
+- 槽位装配台账位于 `src/_scaffold/root_wiring.rs`，对应验证脚本为 `client/tools/assemble_check.gd`；Wave 2–4 的活体运行时还涉及 `src/graphwar_game_client.rs`、`src/graphwar_game_server.rs` 与 `src/graphwar_remote_event_handler.rs`，不能仅凭旧装配档位判断当前业务链是否存在。
 - 地址统一为 **ELF vaddr**（Ghidra 地址 = ELF vaddr + `0x100000`）。
 
 ---
@@ -14,7 +14,7 @@
 
 四个档位在 `src/_scaffold/root_wiring.rs` 与 `client/tools/assemble_check.gd` 中受编译期与运行时双向约束：
 - **`wired`（20 槽）**：已接入模块容器 + 订阅与发布双方向均已指到原版指令 + 具备 `interaction_selftest` 最小交互断言；
-- **`layout`（2 槽）**：已完成内存布局与结构体对齐复原，不涉及完整事件总线交互（`#2 GraphwarClientConnectionHandler`、`#8 GraphwarFunctionManager`）；
+- **`layout`（2 槽）**：旧装配验收中尚保留该档位（`#2 GraphwarClientConnectionHandler`、`#8 GraphwarFunctionManager`）。Wave 2–4 已加入活体连接处理及载荷化函数事件；这个档位不能再解读为当前实现只有内存布局，亦不能替代函数级原版验收。
 - **`assembled`（0 槽）**：已装入我方复原类型但未接全事件流/断言的槽位，已清零；
 - **`stub`（0 槽）**：占位空壳，已清零。
 
@@ -38,7 +38,7 @@
 |---:|---|---|---|---|---|---|
 | 3 | `GraphwarLocalPlayerManager` (64 B) | `wired` | 内联进 `0x517690` / `0x409eac` | `connected_to_server`(7) `0x5179d4→0x51a570`；`player_info`(13) `0x517a27→0x519f40`；`entity_removed`(14) `0x517a77→0x51a610` | `0x519f40` 发 59/50/52/54/66（基址 `isize::MAX` `0x519f4e`）；`0x51a570` 发 **8**（`0x51a5bb`） | `+0x20` = 自句柄、`+0x30` = 模块容器弱句柄；5 连发受 5 道门保护，第 5 道门查 `ComputerPlayerManager` Bot 表命中则跳过 |
 | 5 | `GraphwarSoldierManager` (72 B) | `wired` | `0x455760` / `0x49d590` | `new_connection`(5) `0x4557e5→0x455570`；`entity_removed`(14) `0x455836→0x4556d0` | `SoldierInfo`(15) `@0x455616` & `@0x474ba5`（内联进 `add_soldier_to_player` `0x474a10`）；级联 `EntityRemoved`(14) `@0x444fd0` | `+0x10` 为 `RefCell` 借用字（非 Mutex）；键值极性确认为 `soldier_id → owner_id` |
-| 7 | **`GraphwarGameStateManager`** (296 B) | **`wired`** | `0x477bc0`（虚调槽 `0x9bbce8`）/ `0x4ade6c` | **7 条**：`tick`(0) `0x470840`、`new_connection`(5) `0x477140`、`entity_removed`(14) `0x476a20`、`connection_removed`(6) `0x477540`、`function_points`(37) `0x4758b0`、`skin_graphics_info`(51) `0x4741a0`、`chat_message`(71) `0x473d00` | 7 处理器体内共 10 处 `add_event`（tick 1 / new_conn 4 / entity_rem 1 / conn_rem 2 / fn_pts 1 / skin 1 / chat 0） | 见 §3：3 个处理器读写 `Match`，另 4 个处理器通过 `ManagerBytes` 落码并接入 `delivered`/交互断言 |
+| 7 | **`GraphwarGameStateManager`** (296 B) | **`wired`** | `0x477bc0`（虚调槽 `0x9bbce8`）/ `0x4ade6c` | **7 条**：`tick`(0) `0x470840`、`new_connection`(5) `0x477140`、`entity_removed`(14) `0x476a20`、`connection_removed`(6) `0x477540`、`function_points`(37) `0x4758b0`、`skin_graphics_info`(51) `0x4741a0`、`chat_message`(71) `0x473d00` | 7 处理器体内共 10 处 `add_event`（tick 1 / new_conn 4 / entity_rem 1 / conn_rem 2 / fn_pts 1 / skin 1 / chat 0） | 见 §3：保留早期 `Match` 投影，并已增加容器/GSM 处理器、载荷化发布与活体生命周期；旧投影的局限不等于当前运行时未接入 |
 | 16 | `GraphwarGraphicsManager` (168 B) | `wired` | `0x469390` / `0x49e394` | `new_connection`(5) `0x469415→0x468d80`；`entity_removed`(14) `0x469466→0x469220` | setter 发 51/53/55；重播 `0x468d80` 发 51(`0x468e93`) / 53(`0x468ef8 +2`) / 55(`0x469035 \|4`) | 168 B = `0x18` 头（自句柄 / 通道 / 容器 Weak）+ 3×`0x30` 哈希表，无尾部空洞 |
 | 18 | `GraphwarComputerPlayerManager` (72 B) | `wired` | `0x47a720` / `0x4b02a4` | `tick`(0) `0x4785f0`、`turn_info`(43) `0x479520`、`entity_removed`(14) `0x47a520` | `add_computer_player`（`0x478fc0`）发 59/50/52/54/66 | Bot 表键为 `player_id`（非 `connection_id`）；`BotData` 状态仅 `3`（空闲）↔ `1`（后台思考中），收尾 panic 为 `"Failed to join computer player thread."` |
 | 19 | `FunctionHistoryRecorder` (48 B) | `wired` | `0x3f10a0` / `0x49d9a0` | `function_info_event`(35) `0x3f115a→0x3f0e40`（判别值闸 35） | **0 条**（只收不发） | 48 B = `Vec` 三字 + `0x18` 头；三平台闭环：22 个 manager 经 `0x9bac88` 中 0 订阅 `function_fire_event`(33)、仅本模块订阅 `function_info_event`(35)；22 manager 之外，UI 侧 `GraphwarPlayScreenControl`（经 `0x9bb030`）与 `GraphwarGameRecorder`（`0x3d5260`）有订阅 tag 33（见 [`CONFLICTS.md`](CONFLICTS.md) C-07） |
@@ -48,23 +48,24 @@
 
 ---
 
-## 3. `GraphwarGameStateManager`（#7）落地情况与剩余窄缺口
+## 3. `GraphwarGameStateManager`（#7）当前链路与旧缺口勘误
 
-`src/graphwar_game_state_manager.rs` 已建立事件订阅表 `SUBSCRIBED_EVENTS[7]` 与 `GsmEvents` 发件箱，7 个订阅处理器均已落码并接入入方向记录（`delivered`）与 11 条交互断言（`#7` 已升至 `wired`）：
-- 读写 `Match` 的 3 个处理器：`handle_tick`（`0x470840`）、`note_skin_graphics`（`0x4741a0`）、`handle_entity_removed`（`0x476a20`）；
-- 读写 `ManagerBytes` 的 4 个处理器：`handle_new_connection_event`（`0x477140`，发 `GameStateInfo` / `GameNameInfo` / `ConnectionRemoved`）、`handle_connection_removed_event`（`0x477540`，发 `EntityRemoved` / `ClearBansRequest` 并返回 `settle`）、`handle_function_points`（`0x4758b0`，摘空 `pending_fire` 发 `FunctionsCalculated`）、`handle_chat_message`（`0x473d00`，`-skip` 全员投票返回 `SkipVote`）。
+`SUBSCRIBED_EVENTS[7]` 与 `GsmEvents` 仍保存原版订阅/发布依据。早期 `impl Match` 的 `handle_tick` / `note_skin_graphics` / `handle_entity_removed` 是局部投影，不能再用它们的限制描述 Wave 2–4 的完整运行时。
 
-仍保留的窄缺口（不影响 `wired` 档位）：
-- `handle_entity_removed` 体内的 `EffectInfo`(44) 与 `note_skin_graphics` 体内的 `EntityEffectInfo`(56) 发布方向尚未接入；
-- `handle_tick` 的第 ① 段总线转发与第 ③ 段超时回 `Setup` 尚未落地；
-- `handle_connection_removed_event` 的 `execute_results` 与 `handle_chat_message` 的 `setup_and_start_game` 仅返回判决标志，不直接调用。
+以下为本轮源码与集成测试核对结果〔观测：仓库实现状态；不是新增的原版逐位验收〕：
+
+- **特效核心已有实现，宿主接线须分开判断**：`GraphwarGameStateManager::handle_graphics_info` 返回并记录 tag 56 `EntityEffectInfo`，`ModuleContainerClientRemoteHost::handle_server_skin_graphics_info` 将其写入共享队列，活体服务端亦有调用。`handle_entity_removed_event` 已实现 tag 44 `EffectInfo` 与 `auto_fire` 计划，`tests/server_gsm_slice3_truth.rs` 有直接调用验收；但当前活体服务端的 `drain_events` 对 `EntityRemoved` 只调用 `fanout_server_entity_removed`，其参数与函数体均未接 GSM 处理器或消费上述计划〔观测：源码调用链〕。因此应保留的缺口是**移除事件的 GSM 活体接线**，而不是重写已存在的处理器。对死亡特效与自动开火的实局影响仍需定向运行验证〔推断〕。原版入口依据为 `0x4741a0` / `0x476a20`。
+- **tick 段已接入活体服务端**：`handle_tick_segments` 取出精确 tick 的 `pending_tick_triggers`，并按严格 `now_tick > target` 处理返回 `Setup`；`graphwar_game_server.rs` 消费其结果、发布状态并执行 `execute_end_turn_trigger`。早期“第 ①/③ 段未落地”的描述已过时。
+- **生命周期后续动作已有调用者**：`ModuleContainerClientRemoteHost::handle_server_connection_removed` 在 `live_lifecycle`、`SynchronizingResults` 且等待集合清空时调用 `gsm_execute_results`；`handle_server_chat_message` 在全员 `-skip` 且 `live_lifecycle` 时调用 `gsm_setup_and_start_game`。处理器返回计划与宿主执行计划是当前拆分，不能据返回值接口断言后续动作未实现。
+
+验收入口为 `tests/remote_manager_wiring.rs`、`tests/gsm_c2s_e2e_truth.rs`、`tests/server_gsm_slice3_truth.rs` 与 `tests/c01_c07_timing_truth.rs`。既有原版证据等级以各测试引用的指令/夹具及 `fixtures/function_coverage.tsv` 为准；本次文档勘误不提高任何函数或槽位档位。下一步优先验证并补齐 `EntityRemoved` 的 GSM 活体接线，特别是清理其他管理器之前所需的士兵、生命与位置快照。
 
 ---
 
 ## 4. 不阻塞升档的零星遗留项
 
 1. **`GraphwarComputerPlayerManager` 细节**：`handle_tick` 线程收尾段的逐句指令语义，以及 `computer_function_thread` 的 x86 精确地址（当前按区间夹逼推断为 `0x47a300`）〔推断 / 未知〕。
-2. **`GraphwarGameStateManager` 与 `GraphwarFunctionManager` 零星发布路径**：见 §3 窄缺口，以及 `GraphwarFunctionManager`（`layout` 槽）的发方向事件流。
+2. **`GraphwarFunctionManager` 发布链边界复核**：`set_function` / `set_function_points` / `set_function_active_tick` 已向共享队列写入 tag 35/37/36 的完整载荷，`tests/remote_manager_wiring.rs` 已断言三类队列事件。后续应复核原版函数身份、条件分支与总线传播等价性，以及旧槽位验收是否需要更新；不再以“没有发方向实现”为前提重复补代码。
 3. **`fixtures/name_to_addr.tsv` 两处旧条目待更新**：`graphwar_name_manager::new`（真值 `0x519100`）与 `function_history_recorder::new`（真值 `0x3f10a0`）在旧表中仍标歧义/未知。
 
 （注：原第 1 项 `FunctionHistoryRecorder` 消费点已随 [`CONFLICTS.md`](CONFLICTS.md) C-07 闭环——唯一消费端为 `GraphwarPlayScreenControl::process` `0x3dcbb0` 内的 `ViewFunctionsLabel` 逆序遍历，`GraphwarFunctionInput` 零上下键与零 `FunctionHistoryRecorder` 引用〔逐位〕。）
