@@ -63,4 +63,4 @@ Linux 目标二进制 `libgraphwarrust.so` 已经过 `strip`（无符号表）�
 
 - 12,736 个不引用 `panic::Location` 的 `.text` 函数的精确源码归属与命名。
 - 客户端屏幕控制器在 Rust 侧（特别是 `GraphwarRootNode`、`GraphwarPlayScreenControl` 与 `GraphwarGameStateManager`）的完整状态流转与未定字段（见 [16-client.md](16-client.md) 与 [CONFLICTS.md](CONFLICTS.md)）。
-- 官方远程服务端（撮合、段位计算等不随客户端分发的逻辑）。
+- 官方远程服务端（撮合 / Global Broker 等不随客户端分发的逻辑；注：玩家段位实际由客户端 `GraphwarLocalPlayerManager` 读取本地 `user://campaign.save` 发出 `RankRequest`(66)）。

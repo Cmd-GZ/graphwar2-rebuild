@@ -99,7 +99,7 @@ python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline
 | 25 s 墙钟截断 / 多客户端竞态 | **B 类非确定性**：本质受宿主机负载与网络到达时序影响，无法按输入完全复现。 | [06-verification.md](06-verification.md) |
 | 1 ulp 残差来源 | 已暂停追查：四条路线（含 LAN+AI 实测）均未复现，现有打印级观测无判别力。 | [06-verification.md](06-verification.md) |
 | 12,736 个无 `Location` 函数名 | 静态无符号，结构指纹仅能给出同源候选（留出半预注册 76.4%）；需借助运行时观测按需确认。 | [02-module-map.md](02-module-map.md) |
-| 官方服务端撮合逻辑与段位算法 | 不在客户端二进制内；`rank_manager` 4 个函数算术指令为 0，段位由服务端下发。 | [10-campaign.md](10-campaign.md) |
+| 官方远程服务端（撮合 / Broker）逻辑 | 不在客户端二进制内（注：玩家「段位」并非远程服务端算法，已逐位证实由本地 `GraphwarLocalPlayerManager::handle_player_info` `0x51a408..0x51a451` 调 `0x418170` 读 `user://campaign.save` 发出 `RankRequest`(66) = `Some(level.unwrap_or(0))`，服务端 `0x3dee00` 仅校验归属后广播 `RankInfo`(67)，`GraphwarSetupControl::update_rank` `0x4c2140` 渲染 `res://ranks/rank_<n>.svg`）。 | [09-network.md](09-network.md)、[10-campaign.md](10-campaign.md) |
 | 美术 `.svg` / `.ttf` 原始工程文件 | `.pck` 内仅含导出产物（167 `.ctex`、7 `.fontdata` 等；Windows 侧可从 `FontFile.data` 提取两份 TTF 字节）。 | [17-resources.md](17-resources.md)、[19-android.md](19-android.md) |
 | 跨平台真机完整运行验证 | 数值核心已跨架构验证（175 组中 168 组逐位相等，7 组仅差 NaN 符号位）；Windows/Android 真机完整流程尚未全部验收。 | [19-android.md](19-android.md) |
 
