@@ -876,13 +876,23 @@ pub mod godot_host {
         pub points: Vec<(f64, f64)>,
     }
 
+    /// 单次音效触发记录（供诊断与自检读取）。
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct AudioPlayedRecord {
+        pub slot: SoundSlot,
+        pub event: &'static str,
+        pub start_tick: u32,
+        pub volume_db: f32,
+        pub loaded: bool,
+    }
+
     /// 实时 Godot 音频控制器宿主。
     pub struct GodotAudioControl {
         /// 核心状态与队列（与纯 Rust 单元测试共用同一状态机）。
         pub core: GraphwarAudioControl,
-        /// 动态 `AudioStreamPlayer` 的父节点（原版 `self+0x60`）。
+        /// 动态 `AudioStreamPlayer` 的父节点。
         parent: Gd<Node>,
-        /// `MuteButton` 句柄（原版 `self+0x70`）。
+        /// `MuteButton` 句柄。
         mute_button: Option<Gd<Button>>,
         /// `(unmute_icon, mute_icon)`（来自 `GraphwarTextureLoader`）。
         mute_icons: (Option<Gd<Texture2D>>, Option<Gd<Texture2D>>),
@@ -896,6 +906,8 @@ pub mod godot_host {
         humm_players: BTreeMap<u32, LiveHummPlayer>,
         /// 加载失败的资源路径（用于诊断，缺资产时静默降级不崩）。
         missing_assets: Vec<String>,
+        /// 已触发的事件音频日志（仅作诊断观测）。
+        played_log: Vec<AudioPlayedRecord>,
     }
 
     impl GodotAudioControl {
@@ -909,7 +921,7 @@ pub mod godot_host {
             for (idx, slot) in SoundSlot::ALL.iter().enumerate() {
                 let mut loaded = None;
                 for candidate in audio_asset_candidates(root, slot.path()) {
-                    if loader.exists(&candidate) {
+                    if FileAccess::file_exists(&candidate) && loader.exists(&candidate) {
                         if let Some(res) = loader.load(&candidate) {
                             if let Ok(stream) = res.try_cast::<AudioStream>() {
                                 loaded = Some(stream);
@@ -948,6 +960,7 @@ pub mod godot_host {
                 effect_players: Vec::new(),
                 humm_players: BTreeMap::new(),
                 missing_assets,
+                played_log: Vec::new(),
             }
         }
 
@@ -967,6 +980,78 @@ pub mod godot_host {
             &self.missing_assets
         }
 
+        /// 指定资源槽是否成功载入 `AudioStream`。
+        pub fn slot_loaded(&self, slot: SoundSlot) -> bool {
+            self.slot_streams[Self::slot_index(slot)].is_some()
+        }
+
+        /// `humm.wav` PCM 是否已加载。
+        pub fn humm_loaded(&self) -> bool {
+            !self.humm_pcm.is_empty()
+        }
+
+        /// `humm.wav` 解码后的单声道采样点数。
+        pub fn humm_sample_count(&self) -> usize {
+            self.humm_pcm.len()
+        }
+
+        /// 成功加载的原版音频资产总数（最多 6 条：5 槽 MP3 + `humm.wav`）。
+        pub fn loaded_asset_count(&self) -> usize {
+            let slots = self.slot_streams.iter().filter(|s| s.is_some()).count();
+            slots + usize::from(!self.humm_pcm.is_empty())
+        }
+
+        /// 当前是否存在活跃的 `humm` 生成器播放器。
+        pub fn has_active_humm_players(&self) -> bool {
+            !self.humm_players.is_empty()
+        }
+
+        /// 诊断：读取当前队列中各有效 `AudioStreamPlayer` 的真实 `(slot, volume_db)`。
+        pub fn active_effect_player_volumes(&self) -> Vec<(SoundSlot, f32)> {
+            self.core
+                .queue
+                .iter()
+                .zip(self.effect_players.iter())
+                .filter_map(|(data, opt)| {
+                    let p = opt.as_ref()?;
+                    if p.is_instance_valid() {
+                        Some((data.slot, p.get_volume_db()))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        }
+
+        /// 已触发的事件音频记录列表。
+        pub fn played_log(&self) -> &[AudioPlayedRecord] {
+            &self.played_log
+        }
+
+        /// 清空已触发的事件音频记录。
+        pub fn clear_played_log(&mut self) {
+            self.played_log.clear();
+        }
+
+        /// 立即停止并 `queue_free()` 全部一次性音效与 `humm` 生成器播放器。
+        pub fn stop_all(&mut self) {
+            self.core.queue.clear();
+            for mut p in self.effect_players.drain(..).flatten() {
+                if p.is_instance_valid() {
+                    p.stop();
+                    p.queue_free();
+                }
+            }
+            let humm_entries: Vec<LiveHummPlayer> =
+                std::mem::take(&mut self.humm_players).into_values().collect();
+            for mut entry in humm_entries {
+                if entry.player.is_instance_valid() {
+                    entry.player.stop();
+                    entry.player.queue_free();
+                }
+            }
+        }
+
         fn slot_index(slot: SoundSlot) -> usize {
             match slot {
                 SoundSlot::Explosion => 0,
@@ -977,37 +1062,46 @@ pub mod godot_host {
             }
         }
 
-        fn spawn_effect_player(&mut self, data: EffectAudioData) {
+        fn spawn_effect_player(&mut self, data: EffectAudioData, event: &'static str) -> bool {
             let stream = self.slot_streams[Self::slot_index(data.slot)].clone();
+            let loaded = stream.is_some();
+            self.played_log.push(AudioPlayedRecord {
+                slot: data.slot,
+                event,
+                start_tick: data.value,
+                volume_db: data.volume_db(),
+                loaded,
+            });
             let Some(stream) = stream else {
                 self.effect_players.push(None);
-                return;
+                return false;
             };
             let mut player = AudioStreamPlayer::new_alloc();
             self.parent.add_child(&player);
             player.set_stream(&stream);
             player.set_volume_db(data.volume_db());
             self.effect_players.push(Some(player));
+            true
         }
 
         /// `effect_info_event`（44）：入队并创建对应槽位与 `-15 dB` 音量的 `AudioStreamPlayer`。
         pub fn effect_info_event(&mut self, kind: u8, start_tick: u32) -> EffectAudioData {
             let data = self.core.effect_info_event(kind, start_tick);
-            self.spawn_effect_player(data);
+            self.spawn_effect_player(data, "effect_info_event");
             data
         }
 
         /// `soldier_info_event`（15）：入队 `pop.mp3`（`0 dB`）。
         pub fn soldier_info_event(&mut self) -> EffectAudioData {
             let data = self.core.soldier_info_event();
-            self.spawn_effect_player(data);
+            self.spawn_effect_player(data, "soldier_info_event");
             data
         }
 
         /// `entity_removed_event`（14）：入队 `unpop.mp3`（`-5 dB`）。
         pub fn entity_removed_event(&mut self) -> EffectAudioData {
             let data = self.core.entity_removed_event();
-            self.spawn_effect_player(data);
+            self.spawn_effect_player(data, "entity_removed_event");
             data
         }
 

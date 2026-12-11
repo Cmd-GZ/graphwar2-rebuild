@@ -261,13 +261,13 @@ const GROUP_EXPECT := {
 	"tab_fix": 12,
 	"game_setup": 20,
 	"pixel_truth_geometry": 25,
-	"play_screen": 21,
-	"endgame": 6,
+	"play_screen": 31,
+	"endgame": 13,
 	"fonts_and_icons": 3,
 	"assets_and_original_settings": 6,
 	"geometry_and_campaign_save": 48,
 	"core_path_mode": 18,
-	"audio": 39,
+	"audio": 37,
 	"level_rules": 51,
 	"fire_fx": 72,
 	"play_flow": 55,
@@ -550,6 +550,7 @@ func _test_main_menu() -> void:
 	var retired_screens := [
 		"MainMenu", "Campaign", "JoinLevelPopUp", "AddBotPopUp",
 		"ConfirmPlayExitPopUp", "JoinIpPopUp", "ConnectingPopUp", "DisconnectedPopUp",
+		"EndGamePopUp",
 	]
 	var all_scriptless := true
 	for sn in retired_screens:
@@ -557,7 +558,7 @@ func _test_main_menu() -> void:
 		if node == null or node.get_script() != null:
 			all_scriptless = false
 	_expect(all_scriptless,
-		"Batch 3A 退役 8 屏无仿制 GDScript（由原版 .tscn + Rust GraphwarRootNode 驱动）")
+		"Batch 3A+3B 退役 9 屏无仿制 GDScript（由原版 .tscn + Rust GraphwarRootNode 驱动）")
 	var native_root := get_node_or_null("/root/GraphwarRootNode")
 	var wired_buttons := int(native_root.call("button_manager_count")) \
 		if native_root != null and native_root.has_method("button_manager_count") else 0
@@ -1423,7 +1424,85 @@ func _test_play_screen() -> void:
 	_expect(left_keys == 18, "左键盘 18 键（实际 %d）" % left_keys)
 	_expect(right_keys == 18, "右键盘 18 键（实际 %d）" % right_keys)
 	var y_button := _find_button(play, "YButton")
-	_expect(y_button != null and y_button.disabled, "YButton(y) 恒为 disabled（docs/92 §4.10 观测）")
+	_expect(y_button != null and y_button.disabled,
+		"YButton(y) 在 NormalFunction(0) 模式下禁用（由 Rust PlayScreenControl::process D 段驱动）")
+	var native_root := get_node_or_null("/root/GraphwarRootNode")
+	_expect(native_root != null and bool(native_root.call("play_screen_control_mounted")),
+		"Rust GodotPlayScreenHost 已挂载在 /root/GraphwarRootNode")
+	if native_root != null and y_button != null:
+		# DiffEqFunction(1) 下 YButton 启用（驳斥旧版恒定禁用假设），切回 NormalFunction(0) 恢复禁用。
+		native_root.call("play_screen_sync_widgets", {
+			"has_game_client": true,
+			"now_tick": 0,
+			"end_of_turn_tick": -1,
+			"turn_limit": -1,
+			"turn_count": 0,
+			"game_state": 2,
+			"function_mode": 1,
+			"tick_override_nanos": 0,
+		})
+		_expect(not y_button.disabled, "YButton(y) 在 DiffEqFunction(1) 模式下启用（function_mode ^ 1）")
+		var blank_timer := play.find_child("TimerLabel", true, false) as Label
+		_expect(blank_timer != null and blank_timer.text == "     ",
+			"TimerLabel 无限时且无回合上限时写入精确 5 个空格（实际 '%s'）"
+			% (blank_timer.text if blank_timer != null else "<null>"))
+		native_root.call("play_screen_sync_widgets", {
+			"has_game_client": true,
+			"now_tick": 0,
+			"end_of_turn_tick": -1,
+			"turn_limit": 6,
+			"turn_count": 2,
+			"game_state": 2,
+			"function_mode": 0,
+			"tick_override_nanos": 0,
+		})
+		_expect(blank_timer != null and blank_timer.text == "  4  ",
+			"TimerLabel 回合上限模式居中宽 5 格式化（实际 '%s'）"
+			% (blank_timer.text if blank_timer != null else "<null>"))
+		_expect(y_button.disabled, "YButton(y) 切回 NormalFunction(0) 恢复禁用")
+		# 二态 toggle_view_functions（false -> true -> false）+ ViewFunctionsLabel 逆序渲染
+		var vf_before := bool(native_root.call("play_screen_view_functions"))
+		_command("toggle_view_functions")
+		await _frames(1)
+		var vf_after := bool(native_root.call("play_screen_view_functions"))
+		_expect(vf_after == (not vf_before), "toggle_view_functions 为二态 bool 翻转")
+		_command("toggle_view_functions")
+		await _frames(1)
+		_expect(bool(native_root.call("play_screen_view_functions")) == vf_before,
+			"toggle_view_functions 二次翻转回到原态（非 3 档 VIEW_MODES）")
+		# 5 节点回放版式与 PlayPauseButton 暂停哨兵图标
+		var n_on := int(native_root.call("play_screen_set_replay_buttons", true))
+		var left_grid := play.find_child("LeftButtonGrid", true, false) as CanvasItem
+		var right_grid := play.find_child("RightButtonGrid", true, false) as CanvasItem
+		var fire_box := play.find_child("FireContainer", true, false) as CanvasItem
+		var rep_left := play.find_child("LeftReplaysButtonsGrid", true, false) as CanvasItem
+		var rep_right := play.find_child("RightReplaysButtonsGrid", true, false) as CanvasItem
+		_expect(n_on == 5 and left_grid != null and not left_grid.visible
+			and right_grid != null and not right_grid.visible
+			and fire_box != null and not fire_box.visible
+			and rep_left != null and rep_left.visible
+			and rep_right != null and rep_right.visible,
+			"回放版式：Rust enable_replay_buttons 精确切换 5 个节点 (0,0,0,1,1)")
+		var pp_btn := play.find_child("PlayPauseButton", true, false) as Button
+		native_root.call("play_screen_sync_widgets", {
+			"has_game_client": true, "now_tick": 0, "end_of_turn_tick": -1,
+			"turn_limit": -1, "turn_count": 0, "game_state": 2, "function_mode": 0,
+			"tick_override_nanos": 1000000000,
+		})
+		var paused_icon := pp_btn.icon if pp_btn != null else null
+		native_root.call("play_screen_sync_widgets", {
+			"has_game_client": true, "now_tick": 0, "end_of_turn_tick": -1,
+			"turn_limit": -1, "turn_count": 0, "game_state": 2, "function_mode": 0,
+			"tick_override_nanos": 0,
+		})
+		var play_icon := pp_btn.icon if pp_btn != null else null
+		_expect(paused_icon != null and play_icon != null and paused_icon != play_icon,
+			"PlayPauseButton 依据暂停哨兵 1_000_000_000 切换 play_option / pause_option 图标")
+		var n_off := int(native_root.call("play_screen_set_replay_buttons", false))
+		_expect(n_off == 5 and left_grid.visible and right_grid.visible
+			and fire_box.visible and not rep_left.visible and not rep_right.visible,
+			"对局版式：Rust disable_replay_buttons 精确切换 5 个节点 (1,1,1,0,0)")
+		play.call("sync_widgets_from_root")
 
 	# 用键盘敲 sin(x)
 	for cmd in ["sin(", "x", ")"]:
@@ -1502,21 +1581,70 @@ func _test_play_screen() -> void:
 
 func _test_endgame() -> void:
 	var app_node := get_node("/root/App")
-	app_node.report_match_result(false, 1)   # 玩家输、Team 2 赢（结算框据此取文案）
+	var native_root := get_node_or_null("/root/GraphwarRootNode")
+	_expect(not ClassDB.class_exists("GwEndGame"),
+		"Batch 3B：_scaffold 类 GwEndGame 已退役删除")
+	app_node.report_match_result(false, 1)   # 玩家输、Team 2 赢（由 Rust GodotEndGamePopUpHost 填充）
 	await _frames(3)
 	var popup := _screen("EndGamePopUp")
 	_expect(popup != null and popup.visible, "report_match_result → EndGamePopUp 可见")
+	_expect(popup != null and popup.get_script() == null,
+		"Batch 3B：EndGamePopUp 无仿制 GDScript（纯原版 .tscn + Rust GodotEndGamePopUpHost）")
 	if popup != null:
 		var self_label := popup.find_child("SelfVictoryLabel", true, false) as Label
 		_expect(self_label != null and self_label.text == "YOU lOST",
 			"结算文案照抄原版 'YOU lOST'（实际 '%s'）" % (self_label.text if self_label != null else "<null>"))
 		var team_label := popup.find_child("TeamVictoryLabel", true, false) as Label
-		_expect(team_label != null and String(team_label.text).contains("Victory"),
-			"有胜方文案（实际 '%s'）" % (team_label.text if team_label != null else "<null>"))
+		_expect(team_label != null and team_label.text == "Team 2 Victory!",
+			"有胜方文案 'Team 2 Victory!'（实际 '%s'）" % (team_label.text if team_label != null else "<null>"))
 		var slots := 0
 		for c in popup.find_children("VictoryPlayerContainer*", "", true, false):
 			slots += 1
 		_expect(slots == 10, "结算有 10 个展示槽（实际 %d）" % slots)
+		var slot1 := popup.find_child("VictoryPlayerContainer1", true, false) as Control
+		var slot2 := popup.find_child("VictoryPlayerContainer2", true, false) as Control
+		_expect(slot1 != null and slot1.visible and slot2 != null and not slot2.visible,
+			"单胜者时仅 VictoryPlayerContainer1 可见、2..10 复位隐藏")
+		if native_root != null:
+			# 胜利态
+			var win_res: Dictionary = native_root.call("update_end_game_pop_up", {
+				"winner_byte": 0, "has_local_team1": true, "has_local_team2": false,
+				"players": [{"id": 1, "team": 0, "skin": "yellow", "face": "regular_eyes", "hat": "soldier_helmet"}],
+				"positions": [],
+			})
+			_expect(bool(win_res.get("ok", false)) and self_label.text == "YOU WON"
+				and team_label.text == "Team 1 Victory!",
+				"Rust EndGamePopUp 胜方分支：YOU WON + Team 1 Victory!")
+			# 旁观/回放态（has_local_team1 == has_local_team2 ⇒ SelfVictoryLabel 空串）
+			native_root.call("update_end_game_pop_up", {
+				"winner_byte": 0, "has_local_team1": false, "has_local_team2": false,
+				"players": [{"id": 1, "team": 0, "skin": "yellow", "face": "regular_eyes", "hat": "soldier_helmet"}],
+				"positions": [],
+			})
+			_expect(self_label.text == "" and team_label.text == "Team 1 Victory!",
+				"Rust EndGamePopUp 旁观/回放分支：SelfVictoryLabel 为空串（实际 '%s'）" % self_label.text)
+			# 平局态（add_tie_icon：empty_set.svg 落在 VictoryPlayerContainer1 下的 SkinIcon）
+			var tie_res: Dictionary = native_root.call("update_end_game_pop_up", {
+				"winner_byte": 2, "has_local_team1": true, "has_local_team2": false,
+				"players": [{"id": 1, "team": 0, "skin": "yellow", "face": "", "hat": ""}],
+				"positions": [],
+			})
+			var tie_skin := slot1.find_child("SkinIcon", true, false) as TextureRect if slot1 != null else null
+			_expect(bool(tie_res.get("tie_icon_added", false))
+				and self_label.text == "YOU DID NOT WIN" and team_label.text == "Tie!"
+				and slot1 != null and slot1.visible
+				and (not _main.assets_ok or (tie_skin != null and tie_skin.texture != null)),
+				"Rust EndGamePopUp 平局分支：Tie! / YOU DID NOT WIN + VictoryPlayerContainer1/SkinIcon=empty_set")
+			# 纯打靶关 Team2 获胜回退（PlayerManager 无 Team2 玩家 ⇒ PlanePosManager 兜底 target）
+			var fb_res: Dictionary = native_root.call("update_end_game_pop_up", {
+				"winner_byte": 1, "has_local_team1": true, "has_local_team2": false,
+				"players": [{"id": 1, "team": 0, "skin": "yellow", "face": "", "hat": ""}],
+				"positions": [{"id": 1000, "team": 1, "skin": "target", "face": "", "hat": ""}],
+			})
+			_expect(bool(fb_res.get("used_position_fallback", false))
+				and int(fb_res.get("victory_icons_count", 0)) == 1
+				and self_label.text == "YOU lOST" and team_label.text == "Team 2 Victory!",
+				"Rust EndGamePopUp 纯靶子兜底：Team2 胜回退到 positions 靶子图标")
 	_command("exit_play")
 	await _frames(2)
 	_expect(_screen("LanLobby").visible, "Multiplayer 模式 exit_play 按原版 AppMode 回到 LanLobby")
@@ -1814,70 +1942,48 @@ func _test_audio() -> void:
 	if app_node == null:
 		_expect(false, "音频：App 单例不存在")
 		return
-	var audio: GwAudio = app_node.audio
-	if not _expect(audio != null, "音频：App.audio 播放层已实例化"):
+	var root := get_node_or_null("/root/GraphwarRootNode")
+	if not _expect(root != null and bool(root.call("audio_control_mounted")),
+		"音频：Rust GodotAudioControl 已挂载在 /root/GraphwarRootNode"):
 		return
+	_expect(not ClassDB.class_exists("GwAudioControl"),
+		"Batch 3B：_scaffold 类 GwAudioControl 已退役删除")
 
-	# ---- 表结构（不依赖资产）----
-	_expect(audio.master_bus() == AudioServer.get_bus_index("Master"),
-		"音频：Master 总线下标 == AudioServer.get_bus_index(\"Master\")")
-	# docs/111 §4.5：三个特效臂 -15.0f，pop 那支 0 dB，unpop 那支 -5.0f。
-	# **取值来源已改成 Rust**（`GwAudioControl` ← `graphwar_audio_control::SoundSlot`）：
-	# 这些数以前写死在 `gw_audio.gd` 的 `const SLOT_VOLUME_DB` 里（C 档两份真相源）。
-	_expect(is_equal_approx(GwAudioControl.slot_volume_db("0xa0"), -15.0)
-		and is_equal_approx(GwAudioControl.slot_volume_db("0x80"), -15.0)
-		and is_equal_approx(GwAudioControl.slot_volume_db("0x90"), -15.0),
-		"音频：0xa0/0x80/0x90 三个槽的 volume_db == -15.0（Rust：SoundSlot::volume_db）")
-	_expect(is_equal_approx(GwAudioControl.slot_volume_db("0xc0"), -5.0),
-		"音频：第五个槽 0xc0 的 volume_db == -5.0（entity_removed → unpop.mp3）")
-	_expect(is_equal_approx(GwAudioControl.slot_volume_db("0xb0"), 0.0),
-		"音频：0xb0 槽没有 set_volume_db ⇒ Godot 默认 0 dB（soldier_info → pop.mp3）")
-	_expect(is_equal_approx(GwAudioControl.hum_mix_rate(), 16000.0)
-		and is_equal_approx(GwAudioControl.hum_buffer_length(), 0.1)
-		and is_equal_approx(GwAudioControl.pcm_full_scale(), 32767.0),
-		"音频：generator 常数 16000.0/0.1/32767.0（Rust：HUM_MIX_RATE/HUM_BUFFER_LENGTH/PCM_FULL_SCALE）")
-	# 槽 ↔ 资源（**逐位**：构造函数的 5 次 load() 顺序 = +0x80..+0xc0）。改前 `.gd` 这张表五条全错。
-	_expect(String(GwAudioControl.slot_path("0x80")).ends_with("explosion.mp3")
-		and String(GwAudioControl.slot_path("0x90")).ends_with("squash.mp3")
-		and String(GwAudioControl.slot_path("0xa0")).ends_with("spark.mp3")
-		and String(GwAudioControl.slot_path("0xb0")).ends_with("pop.mp3")
-		and String(GwAudioControl.slot_path("0xc0")).ends_with("unpop.mp3"),
-		"音频：5 个资源槽 = explosion/squash/spark/pop/unpop（+0x80..+0xc0，逐位）")
-	# 名字 → 槽：改前 pop 落 0xa0(-15 dB)、unpop 落 0x80；真值 0xb0(0 dB) / 0xc0(-5 dB)
-	_expect(audio.slot_of("pop") == "0xb0" and audio.slot_of("unpop") == "0xc0",
-		"音频：pop→0xb0、unpop→0xc0（改前是 0xa0/0x80，音量差 15/10 dB）")
-	# humm 不在 5 个资源槽里（0xc0 是 unpop.mp3）；改前它被写成占 0xc0
-	_expect(audio.slot_of("humm") != "0xc0",
-		"音频：humm 走 generator、不占 5 槽之一（改前被写成占 0xc0）")
-	# 有效静音 = 用户静音 ∥ 隐式静音（`orr w8, w19, w22`）
-	_expect(GwAudioControl.effective_mute(true, false) and GwAudioControl.effective_mute(false, true)
-		and GwAudioControl.effective_mute(true, true)
-		and not GwAudioControl.effective_mute(false, false),
-		"音频：有效静音 = 用户静音 ∥ 隐式静音（原版两个标志 +0xd0/+0xd1）")
-	# 每一条音效都必须能指到"它凭什么这么播"；不允许出现"原版映射"这种没证据的说法
-	var all_evidence := true
-	for n in GwAudio.SOUNDS:
-		var ev := String(GwAudio.SOUNDS[n].get("evidence", ""))
-		if ev.is_empty() or ev.to_lower().contains("原版就是"):
-			all_evidence = false
-	_expect(all_evidence, "音频：每个音效都写明了证据等级（没有'原版就是'这种无证据说法）")
-	_expect(not GwAudio.SOUNDS.has("music"),
-		"音频：没有把 addons/admob 的 music.ogg 当成游戏音频（docs/111 §2.5）")
+	# ---- 5 静态音量资源槽与 humm 生成器常数（直接来自实时 Rust GodotAudioControl）----
+	var bus := AudioServer.get_bus_index("Master")
+	var humm_cfg: Dictionary = root.call("audio_humm_config")
+	_expect(String(humm_cfg.get("master_bus", "")) == "Master" and bus >= 0,
+		"音频：Master 总线名与引擎总线下标有效")
+	var slots: Array = root.call("audio_slot_info")
+	var by_slot := {}
+	for entry in slots:
+		by_slot[String(entry.get("slot", ""))] = entry
+	_expect(slots.size() == 5, "音频：原版 5 个一次性音效资源槽完整（实际 %d）" % slots.size())
+	_expect(is_equal_approx(float(by_slot.get("0x80", {}).get("volume_db", 0.0)), -15.0)
+		and is_equal_approx(float(by_slot.get("0x90", {}).get("volume_db", 0.0)), -15.0)
+		and is_equal_approx(float(by_slot.get("0xa0", {}).get("volume_db", 0.0)), -15.0),
+		"音频：0x80/0x90/0xa0 三个特效槽 volume_db == -15.0（Rust SoundSlot）")
+	_expect(is_equal_approx(float(by_slot.get("0xb0", {}).get("volume_db", -1.0)), 0.0),
+		"音频：0xb0 槽 volume_db == 0.0 dB（soldier_info → pop.mp3）")
+	_expect(is_equal_approx(float(by_slot.get("0xc0", {}).get("volume_db", 0.0)), -5.0),
+		"音频：0xc0 槽 volume_db == -5.0 dB（entity_removed → unpop.mp3）")
+	_expect(String(by_slot.get("0x80", {}).get("path", "")).ends_with("explosion.mp3")
+		and String(by_slot.get("0x90", {}).get("path", "")).ends_with("squash.mp3")
+		and String(by_slot.get("0xa0", {}).get("path", "")).ends_with("spark.mp3")
+		and String(by_slot.get("0xb0", {}).get("path", "")).ends_with("pop.mp3")
+		and String(by_slot.get("0xc0", {}).get("path", "")).ends_with("unpop.mp3"),
+		"音频：5 槽路径顺序 = explosion/squash/spark/pop/unpop（逐位）")
+	_expect(is_equal_approx(float(humm_cfg.get("mix_rate", 0.0)), 16000.0)
+		and is_equal_approx(float(humm_cfg.get("buffer_length", 0.0)), 0.1)
+		and is_equal_approx(float(humm_cfg.get("pcm_full_scale", 0.0)), 32767.0)
+		and int(humm_cfg.get("frames_per_buffer", 0)) == 1600,
+		"音频：humm 生成器常数 16000.0 / 0.1 / 32767.0 / 1600（Rust 逐位）")
 
-	# ---- 缺资产降级（不需要资产：故意指向不存在的目录）----
-	var bogus := GwAudio.new()
-	bogus.sound_dir = "res://assets/__no_such_audio_dir__"
-	add_child(bogus)
-	_expect(bogus.missing().size() == GwAudio.SOUNDS.size(),
-		"音频：目录不存在时 10 个音效全进 missing()（实际 %d）" % bogus.missing().size())
-	_expect(bogus.loaded_names().is_empty(), "音频：缺资产时 loaded_names() 为空")
-	_expect(bogus.play("explosion") == false, "音频：缺资产时 play() 返回 false 而不崩")
-	_expect(bogus.play("no_such_sound") == false, "音频：未注册的音效名返回 false 而不崩")
-	var missing_bogus := bogus.missing().size()
-	remove_child(bogus)
-	bogus.free()
-	_expect(missing_bogus == GwAudio.SOUNDS.size(), "音频：缺资产时 missing() 逐个点名（%d 条）"
-		% missing_bogus)
+	# ---- 缺资产静默降级（隔离探测不存在的目录，6 条原版资源全报缺失且不崩）----
+	var bogus_missing: PackedStringArray = root.call(
+		"audio_probe_missing_assets", "res://assets/__no_such_audio_dir__")
+	_expect(bogus_missing.size() == 6,
+		"音频：目录不存在时 6 条原版音频资源全部进入 missing_assets（实际 %d）" % bogus_missing.size())
 
 	# ---- player.config 格式（原版：key: value 每行一条、无 [section] 头）----
 	var cfg = GwStore.parse_player_config("name: user\nskin: 7\nmuted: true\n\n# c\nbad line\n")
@@ -1896,37 +2002,53 @@ func _test_audio() -> void:
 	_expect(GwStore.muted_from_config("maybe") == null,
 		"player.config：认不出的 muted 取值返回 null（不猜编码）")
 
-	# ---- 静音：store ↔ Master 总线（两个方向）----
-	var bus := audio.master_bus()
-	var saved_muted: bool = bool(app_node.store.muted)
-	app_node.store.muted = false
-	audio.set_muted(false)
-	_expect(not AudioServer.is_bus_mute(bus), "静音：store.muted=false ⇒ 总线未静音")
+	# ---- 双标志静音（user_muted | hidden_muted）+ MuteButton 图标同步 ----
+	var saved_muted := bool(root.call("audio_is_muted"))
+	var mute_btn := _screen("PlayScreen").find_child("MuteButton", true, false) as Button
+	root.call("audio_set_hidden_muted", false)
+	root.call("set_player_config_muted", false)
+	app_node.sync_profile()
+	var unmute_icon := mute_btn.icon if mute_btn != null else null
+	_expect(not AudioServer.is_bus_mute(bus) and not bool(root.call("audio_effective_muted")),
+		"静音：user_muted=false && hidden_muted=false ⇒ Master 总线未静音")
 	_command(GwCommands.TOGGLE_MUTE)
-	_expect(AudioServer.is_bus_mute(bus), "静音：按 MuteButton（toggle_mute）⇒ **Master 总线**静音")
-	_expect(bool(app_node.store.muted), "静音：总线静音被 store.muted 吸收（store=false→true）")
-	_expect(app_node.is_muted(), "静音：App.is_muted() 读的是总线状态")
+	await _frames(1)
+	var mute_icon := mute_btn.icon if mute_btn != null else null
+	_expect(AudioServer.is_bus_mute(bus), "静音：toggle_mute ⇒ Master 总线静音")
+	_expect(bool(app_node.store.muted) and bool(root.call("audio_is_muted")),
+		"静音：toggle_mute 同步 player_config 与 store.muted")
+	_expect(app_node.is_muted(), "静音：App.is_muted() 读取 Rust audio_effective_muted")
+	_expect(unmute_icon != null and mute_icon != null and mute_icon != unmute_icon,
+		"静音：toggle_mute 经 Rust GodotAudioControl 切换 MuteButton 图标")
 	_command(GwCommands.TOGGLE_MUTE)
+	await _frames(1)
 	_expect(not AudioServer.is_bus_mute(bus) and not bool(app_node.store.muted),
-		"静音：再按一次 ⇒ 总线解除静音且 store 同步回 false")
-	# 反向：别人直接改总线，下一帧要被 store 吸收（"双向同步"的另一半）
-	AudioServer.set_bus_mute(bus, true)
-	await _frames(2)
-	_expect(bool(app_node.store.muted), "静音：外部直接改总线（true）⇒ store.muted 跟着变（反向同步）")
-	AudioServer.set_bus_mute(bus, false)
-	await _frames(2)
-	_expect(not bool(app_node.store.muted), "静音：外部改回 false ⇒ store.muted 也回到 false")
-	app_node.store.muted = saved_muted
-	audio.set_muted(saved_muted)
+		"静音：再按 toggle_mute ⇒ 总线解除静音且 store 同步回 false")
+	# 隐式静音 +0xd1：只静音 Master 总线，不改 user_muted，也不改 MuteButton 图标
+	var icon_before_hidden := mute_btn.icon if mute_btn != null else null
+	root.call("audio_set_hidden_muted", true)
+	_expect(AudioServer.is_bus_mute(bus) and bool(root.call("audio_effective_muted"))
+		and not bool(root.call("audio_is_muted")),
+		"静音：set_hidden_muted(true) 置 Master 总线静音且不改动 user_muted")
+	_expect(mute_btn != null and mute_btn.icon == icon_before_hidden,
+		"静音：set_hidden_muted 不改动 MuteButton 图标")
+	root.call("audio_set_hidden_muted", false)
+	_expect(not AudioServer.is_bus_mute(bus) and not bool(root.call("audio_effective_muted")),
+		"静音：set_hidden_muted(false) 恢复 Master 总线未静音")
 
-	# ---- 落盘（原版 Rust `GraphwarPlayerConfig::set_muted` → `user://player.config`，
-	# 且不再往 `gw2_client.cfg` 写 `[profile]`）----
+	# ---- 队列清空（game_state_event(1) 清空待播队列，其它状态不动）----
+	root.call("audio_stop_all")
+	root.call("audio_effect_info_event", 0, 999999)
+	_expect(int(root.call("audio_game_state_event", 2)) == 0,
+		"音频：game_state_event(2) 不清空待播队列")
+	_expect(int(root.call("audio_game_state_event", 1)) == 1,
+		"音频：game_state_event(1) 清空全部待播队列并返回丢弃条数")
+
+	# ---- 落盘（原版 Rust `GraphwarPlayerConfig::set_muted` → `user://player.config`）----
 	var mute_cfg_path := GwStore.PLAYER_CONFIG_PATH
 	var had_mute_cfg := FileAccess.file_exists(mute_cfg_path)
 	var mute_cfg_backup := FileAccess.get_file_as_string(mute_cfg_path) if had_mute_cfg else ""
-	var native_root_audio := get_node_or_null("/root/GraphwarRootNode")
-	if native_root_audio != null and native_root_audio.has_method("set_player_config_muted"):
-		native_root_audio.call("set_player_config_muted", true)
+	root.call("set_player_config_muted", true)
 	var re_read := GwStore.new()
 	re_read.load_all()
 	_expect(bool(re_read.muted), "静音：muted 经 Rust 写入 user://player.config 后可被新的 GwStore 读回")
@@ -1941,19 +2063,31 @@ func _test_audio() -> void:
 			fw.close()
 	elif FileAccess.file_exists(mute_cfg_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(mute_cfg_path))
-	if native_root_audio != null and native_root_audio.has_method("reload_player_config"):
-		native_root_audio.call("reload_player_config")
+	root.call("reload_player_config")
 	app_node.sync_profile()
-	audio.set_muted(saved_muted)
+	root.call("audio_set_muted", saved_muted)
 
-	# ---- 真的出声（依赖资产）----
-	var miss := audio.missing()
+	# ---- 真的出声（依赖资产：5 静态槽 + humm.wav 共 6 条）----
+	var miss: PackedStringArray = root.call("audio_missing_assets")
 	if not miss.is_empty():
 		for m in miss:
 			_degrade("音频 %s：资产缺失（先跑 client/src/audio/extract_audio.py）" % m)
 		return
-	_expect(audio.loaded_names().size() == GwAudio.SOUNDS.size(),
-		"音频：10 个音效全部加载成功（实际 %d）" % audio.loaded_names().size())
+	_expect(int(root.call("audio_loaded_count")) == 6,
+		"音频：6 条原版音频资源全部加载成功（实际 %d）" % int(root.call("audio_loaded_count")))
+
+	# 检验真实挂载的 AudioStreamPlayer 静态音量（-15 / 0 / -5 dB）
+	root.call("audio_stop_all")
+	root.call("audio_effect_info_event", 0, 999999)
+	root.call("audio_effect_info_event", 1, 999999)
+	root.call("audio_effect_info_event", 2, 999999)
+	var vols: Array = root.call("audio_active_player_volumes")
+	var vols_ok := vols.size() == 3
+	for v in vols:
+		if not is_equal_approx(float(v.get("volume_db", 0.0)), -15.0):
+			vols_ok = false
+	_expect(vols_ok, "音频：活体 AudioStreamPlayer 三个特效槽 volume_db 均为 -15.0 dB")
+	root.call("audio_stop_all")
 
 	var eff := AudioEffectCapture.new()
 	eff.buffer_length = 1.0
@@ -1961,96 +2095,91 @@ func _test_audio() -> void:
 	AudioServer.add_bus_effect(bus, eff, eff_index)
 	await _frames(2)
 
-	var rms_explosion := await _capture_rms(audio, eff, "explosion", "0xa0", 4096)
-	_expect(rms_explosion > 0.001, "音频：播 explosion 真的产生了非零 PCM（rms=%.5f）"
+	var rms_explosion := await _capture_root_rms(root, eff, "effect_0")
+	_expect(rms_explosion > 0.001, "音频：Rust GodotAudioControl 播 explosion 产生非零 PCM（rms=%.5f）"
 		% rms_explosion)
 
-	# 音量常数：同一个流，-15 dB 槽 vs 0 dB 槽，**峰值**比应 ≈ 10^(-15/20) = 0.1778
-	# （用峰值而不是 RMS：捕获窗口里会混进启动/收尾的静音，峰值对该噪声不敏感，
-	#   实测两次都拿到同一个波形 ⇒ 比值稳定在 0.1778。）
-	var p15 := await _capture_peak(audio, eff, "pop", "0xa0")
-	var p0 := await _capture_peak(audio, eff, "pop", "0xb0")
-	var ratio := p15 / maxf(p0, 1e-9)
-	_expect(absf(ratio - 0.1778) < 0.02,
-		"音频：-15 dB 槽与 0 dB 槽的峰值比 ≈ 10^(-15/20)（实测 %.4f = %.5f/%.5f，期望 0.1778）"
-			% [ratio, p15, p0])
+	var pop_peak := await _capture_root_peak(root, eff, "soldier")
+	var unpop_peak := await _capture_root_peak(root, eff, "removed")
+	_expect(pop_peak > 0.01 and unpop_peak > 0.01,
+		"音频：Rust GodotAudioControl 播 pop(0dB) 与 unpop(-5dB) 均产生真实 PCM（%.4f / %.4f）"
+		% [pop_peak, unpop_peak])
 
-	# 静音真的把 Master 输出压到 0。
-	# 注意：`AudioEffectCapture` 抓的是**静音之前**的信号（实测静音后 RMS 仍有值），
-	# 所以只能看 `AudioServer.get_bus_peak_volume_left_db()`；而这个峰值表要
-	# 约 15 帧（≈250 ms）才衰减到 -200 dB，故这里等 20 帧再读。
-	audio.set_muted(true)
+	# 静音压低 Master 总线输出峰值
+	root.call("audio_set_muted", true)
 	await _frames(2)
-	audio.play("explosion", "0xa0")
-	await get_tree().create_timer(0.4).timeout    # 峰值表约 250 ms 才衰减到 -200 dB
+	root.call("audio_effect_info_event", 0, 0)
+	await get_tree().create_timer(0.4).timeout
 	var muted_peak := AudioServer.get_bus_peak_volume_left_db(bus, 0)
-	audio.set_muted(false)
+	root.call("audio_set_muted", false)
 	_expect(muted_peak <= -100.0, "音频：Master 静音后总线峰值 <= -100 dB（实测 %.1f）"
 		% muted_peak)
-	audio.stop_all()
+	root.call("audio_stop_all")
 	await get_tree().create_timer(0.5).timeout
-	audio.play("explosion", "0xa0")
+	root.call("audio_effect_info_event", 0, 0)
 	await get_tree().create_timer(0.2).timeout
 	var live_peak := AudioServer.get_bus_peak_volume_left_db(bus, 0)
 	_expect(live_peak > -100.0, "音频：未静音时总线峰值 > -100 dB（实测 %.1f）" % live_peak)
-	audio.stop_all()
+	root.call("audio_stop_all")
 
-	# generator（humm）那条路：AudioStreamGenerator + push_buffer
-	var humm_peak := await _capture_humm(audio, eff, 4096)
+	# generator（humm）流式音高调制合成器：AudioStreamGenerator + push_buffer
+	var humm_peak := await _capture_root_humm(root, eff)
 	_expect(humm_peak > 0.01,
-		"音频：humm 走 AudioStreamGenerator + push_buffer 也能出声（peak=%.5f）" % humm_peak)
-	audio.stop_all()
+		"音频：Rust GodotAudioControl humm 生成器产生真实 PCM（peak=%.5f）" % humm_peak)
+	root.call("audio_stop_all")
 
 	AudioServer.remove_bus_effect(bus, eff_index)
-	app_node.store.muted = saved_muted
-	audio.set_muted(saved_muted)
+	root.call("audio_set_hidden_muted", false)
+	root.call("audio_set_muted", saved_muted)
 
-## 播一个音效，等一小段**真实时间**，把捕获缓冲里现有的帧全取出来算 RMS。
-##
-## 为什么按"真实时间"而不是"帧数"等：headless 下 `process_frame` 比音频线程快几个数量级
-## （没有 vsync），按帧数等会让窗口落在起音之前 —— 实测过 rms 会读到 0.00000。
-## 为什么取"全部可用帧"而不是掐固定长度：`AudioEffectCapture` 的 `buffer_length` 是 1 s，
-## 足够装下整个音效（最长的是 explosion 3.0 s，但只需要量到能量，不必整段）。
-func _capture_rms(audio: GwAudio, eff: AudioEffectCapture, sound: String,
-		slot: String, _want: int) -> float:
-	audio.stop_all()
-	# `stop_all()` 之后总线输出缓冲里还剩已混好的样本；不排空会让"这一次"混进上一次的尾巴
+func _trigger_root_sound(root: Node, kind: String) -> bool:
+	var res: Dictionary
+	match kind:
+		"effect_0": res = root.call("audio_effect_info_event", 0, 0)
+		"effect_1": res = root.call("audio_effect_info_event", 1, 0)
+		"effect_2": res = root.call("audio_effect_info_event", 2, 0)
+		"soldier": res = root.call("audio_soldier_info_event")
+		"removed": res = root.call("audio_entity_removed_event")
+		_: return false
+	return bool(res.get("ok", false))
+
+func _capture_root_rms(root: Node, eff: AudioEffectCapture, kind: String) -> float:
+	root.call("audio_stop_all")
 	await get_tree().create_timer(0.25).timeout
 	eff.clear_buffer()
-	if not audio.play(sound, slot):
+	if not _trigger_root_sound(root, kind):
 		return 0.0
 	await get_tree().create_timer(0.35).timeout
 	var frames: PackedVector2Array = eff.get_buffer(eff.get_frames_available())
-	audio.stop_all()
+	root.call("audio_stop_all")
 	return _rms_of(frames)
 
-## 峰值法（音量常数专用）。与 RMS 相比不受"窗口里混进静音"的影响
-## —— 实测 -15 dB 槽与 0 dB 槽的峰值比正好落在 0.1778（= 10^(-15/20)）。
-func _capture_peak(audio: GwAudio, eff: AudioEffectCapture, sound: String, slot: String) -> float:
-	audio.stop_all()
+func _capture_root_peak(root: Node, eff: AudioEffectCapture, kind: String) -> float:
+	root.call("audio_stop_all")
 	await get_tree().create_timer(0.25).timeout
 	eff.clear_buffer()
-	if not audio.play(sound, slot):
+	if not _trigger_root_sound(root, kind):
 		return 0.0
 	await get_tree().create_timer(0.45).timeout
 	var frames: PackedVector2Array = eff.get_buffer(eff.get_frames_available())
-	audio.stop_all()
+	root.call("audio_stop_all")
 	var peak := 0.0
 	for v in frames:
 		peak = maxf(peak, absf(v.x))
 	return peak
 
-## humm 那条路要特殊对待：它**不是** `play()` 一次性出流，而是每帧 `push_buffer` 推一段，
-## 所以起播后要等一会儿才有声音。返回捕获窗口里的**峰值**（静音段对峰值无影响）。
-func _capture_humm(audio: GwAudio, eff: AudioEffectCapture, _want: int) -> float:
-	audio.stop_all()
+func _capture_root_humm(root: Node, eff: AudioEffectCapture) -> float:
+	root.call("audio_stop_all")
 	await get_tree().create_timer(0.25).timeout
 	eff.clear_buffer()
-	if not audio.start_humm():
-		return 0.0
-	await get_tree().create_timer(0.45).timeout      # 让 push_buffer 真的开始推
+	var pts := PackedVector2Array()
+	for i in 120:
+		var x := -10.0 + float(i) * 0.2
+		pts.append(Vector2(x, sin(x * 0.5) * 3.0))
+	root.call("audio_start_humm_trajectory", 1, 0, pts)
+	await get_tree().create_timer(0.45).timeout
 	var frames: PackedVector2Array = eff.get_buffer(eff.get_frames_available())
-	audio.stop_humm()
+	root.call("audio_clear_humm_trajectories")
 	var peak := 0.0
 	for v in frames:
 		peak = maxf(peak, absf(v.x))
@@ -4800,10 +4929,9 @@ func _test_play_flow() -> void:
 	var play = _begin_campaign_live(0, [Vector2(12.0, 2.0)], [])
 	await _frames(1)
 	app_node.close_all_popups()
-	var sounds: Array = []
-	if app_node.audio != null:
-		app_node.audio.played.connect(func(s: String, slot: String) -> void:
-			sounds.append({"sound": s, "slot": slot}))
+	var native_root_pf := get_node_or_null("/root/GraphwarRootNode")
+	if native_root_pf != null and native_root_pf.has_method("audio_clear_played_log"):
+		native_root_pf.call("audio_clear_played_log")
 	var plane := play.find_child("GraphwarPlane", true, false) as Control
 	var fx_layer := play.find_child("EffectLayer", true, false) as GwEffectLayer
 	_expect(fx_layer != null, "① 棋盘上有特效层 `GwEffectLayer`（docs/143 §1）")
@@ -4848,17 +4976,21 @@ func _test_play_flow() -> void:
 	_expect(fx_log.size() > 0 and boom_x > 24.0,
 		"① 爆炸点在**弹道停止点**（x = %.3f，平面边界 ±25；docs/31 §3 的夹具坐标同型）" % boom_x)
 
-	# ---------------- 2. 音效（槽位逐位、音效自定，docs/143 §4） ----------------
-	if app_node.audio == null or not app_node.audio.loaded("explosion"):
+	# ---------------- 2. 音效（经 Rust GodotAudioControl 逐位槽位 0x80 / -15 dB） ----------------
+	var pf_missing: PackedStringArray = native_root_pf.call("audio_missing_assets") \
+		if native_root_pf != null and native_root_pf.has_method("audio_missing_assets") else PackedStringArray(["missing"])
+	if native_root_pf == null or not pf_missing.is_empty():
 		_degrade("对局流程：音效 —— 音频资产缺失（先跑 client/src/audio/extract_audio.py）")
 	else:
+		var sounds: Array = native_root_pf.call("audio_played_log")
 		var found_boom := false
 		for e in sounds:
-			if String(e["sound"]) == "explosion":
+			if String(e.get("path", "")).ends_with("explosion.mp3"):
 				found_boom = true
-				_expect(String(e["slot"]) == "0x80",
-					"③ 爆炸音走槽 0x80（`0x4bf090` 跳表第 0 臂；实际 %s）" % String(e["slot"]))
-		_expect(found_boom, "③ 弹道飞完真的播了一个音（旧实现只在按 Fire 那一刻响一次）")
+				_expect(String(e.get("slot", "")) == "0x80" and is_equal_approx(float(e.get("volume_db", 0.0)), -15.0),
+					"③ 爆炸音走 Rust 槽 0x80 @ -15.0 dB（实际 %s @ %.1f）"
+					% [String(e.get("slot", "")), float(e.get("volume_db", 0.0))])
+		_expect(found_boom, "③ 弹道飞完经 Rust GodotAudioControl 真的触发了爆炸音")
 	_expect(String(play.call("level_state")["shot_status"]).length() >= 0, "（占位：状态行可读）")
 
 	# ---------------- 3. **还没击中就判胜利** —— 最严重的那条（docs/143 §5） ----------------

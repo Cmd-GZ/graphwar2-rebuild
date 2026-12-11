@@ -2850,26 +2850,37 @@ pub struct EndGamePopUpResult {
     pub tie_icon_added: bool,
 }
 
-struct EndGameTieAdapter<'a, H: ?Sized>(&'a mut H);
+struct EndGameTieAdapter<'a, H: EndGamePopUpHost + ?Sized> {
+    host: &'a mut H,
+    container: Option<H::Node>,
+}
 
 impl<H: EndGamePopUpHost + ?Sized> TieIconSink for EndGameTieAdapter<'_, H> {
     type Node = H::Node;
     type Texture = H::Texture;
 
     fn get_node_by_name_rec(&mut self, name: &str) -> Option<Self::Node> {
-        self.0.get_node_by_name_rec(name)
+        if name == TIE_SLOT_CONTAINER {
+            let node = self.host.get_node_by_name_rec(name);
+            self.container = node;
+            node
+        } else if let Some(container) = self.container {
+            self.host.get_child_icon(container, name)
+        } else {
+            self.host.get_node_by_name_rec(name)
+        }
     }
 
     fn set_visible(&mut self, node: Self::Node, visible: bool) {
-        self.0.set_visible(node, visible);
+        self.host.set_visible(node, visible);
     }
 
     fn empty_set_texture(&mut self) -> Option<Self::Texture> {
-        self.0.empty_set_texture()
+        self.host.empty_set_texture()
     }
 
     fn call_set_texture(&mut self, node: Self::Node, texture: Self::Texture) {
-        self.0.call_set_texture(node, texture);
+        self.host.call_set_texture(node, texture);
     }
 }
 
@@ -3015,7 +3026,7 @@ impl GraphwarPlayScreenControl {
                     }
                 }
                 _ => {
-                    let mut adapter = EndGameTieAdapter(host);
+                    let mut adapter = EndGameTieAdapter { host, container: None };
                     self.add_tie_icon(&mut adapter);
                     tie_icon_added = true;
                     return EndGamePopUpResult {
@@ -3055,7 +3066,7 @@ impl GraphwarPlayScreenControl {
                         }
                     }
                     _ => {
-                        let mut adapter = EndGameTieAdapter(host);
+                        let mut adapter = EndGameTieAdapter { host, container: None };
                         self.add_tie_icon(&mut adapter);
                         tie_icon_added = true;
                         break;
@@ -3401,13 +3412,16 @@ impl GraphwarPlayScreenControl {
 /// `GraphwarRootNode` 以 `Rc<RefCell<GraphwarPlayScreenControl>>` 持有）。
 #[cfg(feature = "gdext-bindings")]
 pub mod godot_host {
+    use std::collections::HashMap;
+
     use godot::classes::{Button, CanvasItem, Control, Label, Node, RichTextLabel, Texture2D};
     use godot::prelude::*;
 
     use super::{
-        ButtonIconSink, ButtonSlot, DebugLabelSink, GraphwarPlayScreenControl, IconTable,
-        PlayPauseIcon, RichTextDebugSink, TieIconSink, WidgetSink, ICON_SET_TEXTURE,
-        VIEW_FUNCTIONS_LABEL_Z_INDEX,
+        ButtonIconSink, ButtonSlot, DebugLabelSink, EndGamePopUpResult, GraphwarPlayScreenControl,
+        IconTable, PlayPauseIcon, PlayScreenProcessHost, ProcessReport, RichTextDebugSink,
+        TeamOverview, TieIconSink, VictoryTextureKind, WidgetSink, ICON_SET_TEXTURE,
+        INITIAL_LAST_GAME_STATE, VIEW_FUNCTIONS_LABEL_Z_INDEX,
     };
 
     /// 在子树内按节点名深度优先查找（与原版 `GraphwarNodes::get_node_by_name_rec` 同语义）。
@@ -3439,6 +3453,54 @@ pub mod godot_host {
         pub empty_set: Option<Gd<Texture2D>>,
     }
 
+    impl PlayScreenButtonTextures {
+        /// 从已初始化的 `GodotTextureLoader` 填充全部对局控件贴图句柄。
+        pub fn from_texture_loader(
+            loader: &crate::graphwar_texture_loader::GodotTextureLoader,
+        ) -> Self {
+            Self {
+                names: (
+                    loader.get_names_button_texture(false),
+                    loader.get_names_button_texture(true),
+                ),
+                view_functions: (
+                    loader.get_view_functions_button_texture(false),
+                    loader.get_view_functions_button_texture(true),
+                ),
+                play_pause: (
+                    loader.get_play_pause_texture(false),
+                    loader.get_play_pause_texture(true),
+                ),
+                empty_set: loader.get_empty_set_texture(),
+            }
+        }
+    }
+
+    /// `WaitingForFunctions` 阶段单条待开火士兵函数快照（供 `process_snapshot` B 段使用）。
+    #[derive(Debug, Clone)]
+    pub struct PendingFunctionEntry {
+        pub soldier_id: u32,
+        pub player_id: u32,
+        pub text: String,
+    }
+
+    /// 供 `GodotPlayScreenHost::process_snapshot` 驱动核心 4 段 `process` 的帧快照。
+    #[derive(Debug, Clone, Default)]
+    pub struct PlayScreenFrameSnapshot {
+        pub has_game_client: bool,
+        pub now_tick: u32,
+        pub end_of_turn_tick: Option<u32>,
+        pub turn_limit: Option<u32>,
+        pub turn_count: u32,
+        pub game_state: u8,
+        pub function_mode: u8,
+        pub tick_override_nanos: u32,
+        pub pending: Vec<PendingFunctionEntry>,
+        pub player_names: HashMap<u32, String>,
+        pub player_colors: HashMap<u32, [u8; 3]>,
+        pub history: Vec<crate::function_history_recorder::FunctionData>,
+    }
+
     /// 绑定到 `play_screen.tscn`（及可选 `endgame_pop_up.tscn`）真实节点的宿主。
     pub struct GodotPlayScreenHost {
         /// 核心状态机（144 B 控制器语义）。
@@ -3447,24 +3509,25 @@ pub mod godot_host {
         pub play_screen: Gd<Control>,
         /// 可选 `EndGamePopUp` 根节点（平局/胜负弹窗节点查找起点）。
         pub end_game_pop_up: Option<Gd<Control>>,
-        /// `TimerLabel`（`+0x28`）。
+        /// `TimerLabel`。
         pub timer_label: Gd<Label>,
-        /// `ViewFunctionsLabel`（`+0x38`，`z_index = 10`）。
+        /// `ViewFunctionsLabel`（`z_index = 10`）。
         pub view_functions_label: Gd<RichTextLabel>,
-        /// `ViewFunctionButton`（`+0x48`）。
+        /// `ViewFunctionButton`。
         pub view_function_button: Gd<Button>,
-        /// `ShowNames`（`+0x58`）。
+        /// `ShowNames`。
         pub show_names_button: Gd<Button>,
-        /// `PlayPauseButton`（`+0x68`）。
+        /// `PlayPauseButton`。
         pub play_pause_button: Gd<Button>,
-        /// `YButton`（`+0x78`）。
+        /// `YButton`。
         pub y_button: Gd<Button>,
         /// 按钮与平局贴图句柄。
         pub textures: PlayScreenButtonTextures,
     }
 
     impl GodotPlayScreenHost {
-        /// 从已挂载的 `PlayScreen` 节点树构造宿主，并设置 `ViewFunctionsLabel.z_index = 10`。
+        /// 从已挂载的 `PlayScreen` 节点树构造宿主，设置 `ViewFunctionsLabel.z_index = 10`，
+        /// 清空场景占位文本并按初始状态同步 `ShowNames` / `ViewFunctionButton` 图标。
         pub fn bind_from_play_screen(
             play_screen: Gd<Control>,
             end_game_pop_up: Option<Gd<Control>>,
@@ -3486,7 +3549,7 @@ pub mod godot_host {
                 .try_cast::<Button>()
                 .ok()?;
             let y_button = find_node_rec(&root, "YButton")?.try_cast::<Button>().ok()?;
-            Some(Self {
+            let mut host = Self {
                 core: GraphwarPlayScreenControl::new(),
                 play_screen,
                 end_game_pop_up,
@@ -3497,7 +3560,55 @@ pub mod godot_host {
                 play_pause_button,
                 y_button,
                 textures,
-            })
+            };
+            host.clear_view_functions_label();
+            host.sync_initial_button_icons();
+            Some(host)
+        }
+
+        /// 按原版 `new` 初始化顺序同步 `ViewFunctionButton` 与 `ShowNames` 图标。
+        pub fn sync_initial_button_icons(&mut self) {
+            let mut sink = LiveButtonIconSink {
+                show_names_button: self.show_names_button.clone(),
+                view_function_button: self.view_function_button.clone(),
+                textures: self.textures.clone(),
+                cache: Vec::new(),
+            };
+            GraphwarPlayScreenControl::update_view_function_button_texture(
+                &mut sink,
+                u8::from(self.core.view_functions),
+            );
+            GraphwarPlayScreenControl::update_names_button_texture(
+                &mut sink,
+                u8::from(self.core.show_names),
+            );
+        }
+
+        /// 更新 `EndGamePopUp` 节点引用（若挂接时弹窗后创建）。
+        pub fn set_end_game_pop_up(&mut self, popup: Gd<Control>) {
+            self.end_game_pop_up = Some(popup);
+        }
+
+        /// 当前名字显示开关状态。
+        pub fn show_names(&self) -> bool {
+            self.core.show_names
+        }
+
+        /// 当前二态函数历史开关状态。
+        pub fn view_functions(&self) -> bool {
+            self.core.view_functions
+        }
+
+        /// 标记函数信息/开火事件脏位，触发下一帧 `ViewFunctionsLabel` 刷新。
+        pub fn on_function_event(&mut self) {
+            self.core.on_function_event();
+        }
+
+        /// 新开局/退局时复位 `ViewFunctionsLabel` 与状态脏位。
+        pub fn reset_for_match(&mut self) {
+            self.core.last_game_state = INITIAL_LAST_GAME_STATE;
+            self.core.function_event_dirty = true;
+            self.clear_view_functions_label();
         }
 
         /// 切换 5 个回放/对局布局节点可见性（直接调用 `CanvasItem::set_visible`）。
@@ -3557,6 +3668,48 @@ pub mod godot_host {
             self.core.add_tie_icon(&mut sink)
         }
 
+        /// 在真实的 `EndGamePopUp` 节点树上执行完整 `update_end_game_pop_up`（重置 1..=10 槽、
+        /// 写入胜负横幅与胜利者/靶子/平局图标，零逻辑重复）。
+        #[allow(clippy::too_many_arguments)]
+        pub fn update_end_game_pop_up<F>(
+            &self,
+            overview: TeamOverview,
+            winner_byte: u8,
+            players: Vec<u32>,
+            positions: Vec<u32>,
+            teams: HashMap<u32, u8>,
+            lookup_texture: F,
+        ) -> Option<EndGamePopUpResult>
+        where
+            F: FnMut(VictoryTextureKind, u32) -> Option<Gd<Texture2D>>,
+        {
+            let popup = self.end_game_pop_up.clone()?;
+            let mut host = GodotEndGamePopUpHost::new(
+                popup,
+                self.textures.empty_set.clone(),
+                overview,
+                winner_byte,
+                players,
+                positions,
+                teams,
+                lookup_texture,
+            );
+            Some(self.core.update_end_game_pop_up(&mut host))
+        }
+
+        /// 驱动核心 4 段 `GraphwarPlayScreenControl::process`（A `TimerLabel` /
+        /// B `ViewFunctionsLabel` / C `PlayPauseButton` / D `YButton`）落地至真实 Godot 节点。
+        pub fn process_snapshot(&mut self, snapshot: &PlayScreenFrameSnapshot) -> ProcessReport {
+            let mut core = std::mem::replace(&mut self.core, GraphwarPlayScreenControl::new());
+            let mut adapter = LivePlayScreenProcessAdapter {
+                host: self,
+                snapshot,
+            };
+            let report = core.process(&mut adapter);
+            self.core = core;
+            report
+        }
+
         /// 写入 `TimerLabel`。
         pub fn set_timer_text(&mut self, text: &str) {
             self.timer_label.set_text(text);
@@ -3584,6 +3737,159 @@ pub mod godot_host {
             if self.y_button.is_disabled() != disabled {
                 self.y_button.set_disabled(disabled);
             }
+        }
+    }
+
+    struct LivePlayScreenProcessAdapter<'a> {
+        host: &'a mut GodotPlayScreenHost,
+        snapshot: &'a PlayScreenFrameSnapshot,
+    }
+
+    impl PlayScreenProcessHost for LivePlayScreenProcessAdapter<'_> {
+        type Label = ();
+
+        fn has_game_client(&self) -> bool {
+            self.snapshot.has_game_client
+        }
+
+        fn now_tick(&self) -> u32 {
+            self.snapshot.now_tick
+        }
+
+        fn end_of_turn_tick(&self) -> Option<u32> {
+            self.snapshot.end_of_turn_tick
+        }
+
+        fn turn_limit(&self) -> Option<u32> {
+            self.snapshot.turn_limit
+        }
+
+        fn turn_count(&self) -> u32 {
+            self.snapshot.turn_count
+        }
+
+        fn set_timer_text(&mut self, text: &str) {
+            self.host.set_timer_text(text);
+        }
+
+        fn game_state(&self) -> u8 {
+            self.snapshot.game_state
+        }
+
+        fn function_mode(&self) -> u8 {
+            self.snapshot.function_mode
+        }
+
+        fn current_turn_soldiers(&self) -> Vec<u32> {
+            self.snapshot.pending.iter().map(|p| p.soldier_id).collect()
+        }
+
+        fn soldier_owner(&self, soldier_id: u32) -> Option<u32> {
+            self.snapshot
+                .pending
+                .iter()
+                .find(|p| p.soldier_id == soldier_id)
+                .map(|p| p.player_id)
+        }
+
+        fn function_text(&self, soldier_id: u32) -> Option<String> {
+            self.snapshot
+                .pending
+                .iter()
+                .find(|p| p.soldier_id == soldier_id)
+                .map(|p| p.text.clone())
+        }
+
+        fn player_name(&self, player_id: u32) -> Option<String> {
+            self.snapshot.player_names.get(&player_id).cloned()
+        }
+
+        fn player_color(&self, player_id: u32) -> Option<[u8; 3]> {
+            self.snapshot.player_colors.get(&player_id).copied()
+        }
+
+        fn function_history(&self) -> &[crate::function_history_recorder::FunctionData] {
+            &self.snapshot.history
+        }
+
+        fn view_functions_label(&mut self) -> () {}
+
+        fn rich_text_clear(&mut self, _label: ()) {
+            self.host.view_functions_label.clear();
+        }
+
+        fn rich_text_push_color(&mut self, _label: (), color: [f32; 4]) {
+            self.host
+                .view_functions_label
+                .push_color(Color::from_rgba(color[0], color[1], color[2], color[3]));
+        }
+
+        fn rich_text_get_size(&mut self, _label: ()) -> (f32, f32) {
+            let sz = self.host.view_functions_label.get_size();
+            (sz.x, sz.y)
+        }
+
+        fn rich_text_push_font_size(&mut self, _label: (), size: i32) {
+            self.host.view_functions_label.push_font_size(size);
+        }
+
+        fn rich_text_push_outline_size(&mut self, _label: (), size: i32) {
+            self.host.view_functions_label.push_outline_size(size);
+        }
+
+        fn rich_text_push_outline_color(&mut self, _label: (), color: [f32; 4]) {
+            self.host
+                .view_functions_label
+                .push_outline_color(Color::from_rgba(color[0], color[1], color[2], color[3]));
+        }
+
+        fn rich_text_append_text(&mut self, _label: (), text: &str) {
+            self.host.view_functions_label.append_text(text);
+        }
+
+        fn rich_text_pop(&mut self, _label: ()) {
+            self.host.view_functions_label.pop();
+        }
+
+        fn tick_override_nanos(&self) -> u32 {
+            self.snapshot.tick_override_nanos
+        }
+
+        fn current_play_pause_icon(&self) -> Option<PlayPauseIcon> {
+            let cur_id = self.host.play_pause_button.get_button_icon()?.instance_id();
+            if self
+                .host
+                .textures
+                .play_pause
+                .1
+                .as_ref()
+                .is_some_and(|tex| tex.instance_id() == cur_id)
+            {
+                Some(PlayPauseIcon::Play)
+            } else if self
+                .host
+                .textures
+                .play_pause
+                .0
+                .as_ref()
+                .is_some_and(|tex| tex.instance_id() == cur_id)
+            {
+                Some(PlayPauseIcon::Pause)
+            } else {
+                None
+            }
+        }
+
+        fn set_play_pause_icon(&mut self, icon: PlayPauseIcon) {
+            self.host.sync_play_pause_icon(icon);
+        }
+
+        fn y_button_is_disabled(&self) -> bool {
+            self.host.y_button.is_disabled()
+        }
+
+        fn set_y_button_disabled(&mut self, disabled: bool) {
+            self.host.sync_y_button_disabled(disabled);
         }
     }
 

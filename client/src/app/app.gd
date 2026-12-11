@@ -6,17 +6,13 @@ extends Node
 ##     分发命令、维护房间/玩家/模式状态。
 ##   * 本项目：`App` 做同一件事，只不过用 GDScript + 明写的命令表（`commands.gd`）。
 ##     真正的规则计算仍然交给 Rust 内核（`core_bridge.gd` 是接缝）。
-##   * 音频：`GwAudio`（`client/src/audio/gw_audio.gd`）是本节点的子节点，`App.audio`。
-##     `App` 负责两件事：**静音的双向同步**（`store.muted` ↔ Master 总线）和
-##     **把已知的时机分发给播放层**。事件↔音效的原版映射**仍未确定**（`docs/111` §5.1、
-##     `docs/128` §3），所以下面凡是"哪个动作放哪个音"的接线都打了
-##     `PENDING_MAPPING` 标记并在 `docs/128` §4 逐条注明"**自定，非原版**"。
+##   * 音频：由 `/root/GraphwarRootNode` 持有的实时 Rust `GodotAudioControl` 直接接管
+##     （5 个静态音量资源槽 `-15/-15/-15/0/-5 dB`、`humm.wav` 流式生成器与 `Master` 总线
+##     `muted | hidden_muted` 静音和 `MuteButton` 图标同步）。
 
 signal screen_shown(screen_name: String)
 signal toast(text: String)
 signal state_changed
-## 播放层真的播出了一个音效（自检/证据链用；不代表原版在这里放过这个音）。
-signal sfx_played(sound: String, slot: String)
 
 ## 7 个"基础界面"：同一时刻只显示一个。
 ## **屏名从 Rust 取**（T67 台账 A02）：`graphwar_root_node::Screen` 的 15 个名字带 `.rodata`
@@ -36,8 +32,6 @@ var POPUPS := [
 
 var store: GwStore
 var state: GwGameState
-## 播放层（`client/src/audio/gw_audio.gd`）。全局只有这一个实例。
-var audio: GwAudio
 
 var screens := {}
 var current_screen := ""
@@ -89,28 +83,12 @@ var net_error := ""
 ## 是**对局状态**、退出对局时不清 ⇒ 上一把的房间一直挂在列表里（用户实测 bug）。
 var local_room := {}
 
-# ---------------------------------------------------------------- 音频接线
-#
-# ⚠️ **原版的"事件↔音效"映射是未知的**（`docs/111` §5.1）。本轮的补充证据只到
-# "`0x4bf090` 是 `effect_info_event`（tag 44）的处理函数，按 `event[+0x20]`（= `effect_type`）
-# 四臂分派"（`docs/128` §3），**证不到**哪个 `effect_type` 落哪个音效。
-#
-# 所以下面这三条是**本客户端自己的接线**（`docs/128` §4 表里逐条标 "自定/推断，非原版"）：
-# 它们只为"让音频链路真的跑起来并可被验证"，一旦原版映射解出来就按表替换。
-# 任何一条都不许在文档里写成"原版行为"。
-const PENDING_MAPPING := true         # 恒为 true：提醒读者这些接线还没有原版依据
-const SFX_FIRE := "explosion"         # 开火（一次 fire 内就结算完，命中/爆炸都在里面）
-const SFX_WIN := "unpop"
-const SFX_LOSE := "squash"
-
-
 func _ready() -> void:
 	store = GwStore.new()
 	store.load_all()
 	state = GwGameState.new()
 	state.reset_lan()
 	automation = OS.get_cmdline_user_args().has("--selftest") or OS.get_cmdline_user_args().has("--dump-tree")
-	_install_audio()
 	_install_net()
 
 # ------------------------------------------------------------------ 联机层
@@ -179,6 +157,8 @@ func open_popup(screen_name: String) -> void:
 	if not screens.has(screen_name):
 		push_error("[gw2] 未知弹窗：%s" % screen_name)
 		return
+	if screen_name == "EndGamePopUp":
+		_update_native_endgame_popup()
 	var root := _native_root()
 	if root != null and root.has_method("show_pop_up"):
 		root.call("show_pop_up", screen_name)
@@ -204,9 +184,6 @@ func _on_screen_entered(screen_name: String) -> void:
 	var node: Control = screens.get(screen_name)
 	if node != null and node.has_method("on_enter"):
 		node.call("on_enter")
-	if screen_name == "PlayScreen":
-		_apply_mute_to_screen()
-		_align_play_mute_once()
 
 ## 用户可见文本里**不许**出现内部标记。这类事故已经出现过三次
 ## （`advertisement slot — disabled in this build`、`战役第 0 关（占位关卡数据…）`、
@@ -341,13 +318,14 @@ func _apply_root_actions(actions: Array) -> void:
 				var root := _native_root()
 				if root != null:
 					_last_profile_counter = int(root.call("player_config_change_counter"))
-				if audio != null:
-					audio.set_muted(muted)
-				_apply_mute_to_screen()
 			"toggle_names":
-				_play_toggle("toggle_names")
+				var play: Control = screens.get("PlayScreen")
+				if play != null and play.has_method("sync_show_names_from_root"):
+					play.call("sync_show_names_from_root", bool(action.get("show_names", true)))
 			"toggle_view_functions":
-				_play_toggle("toggle_view_functions")
+				var play: Control = screens.get("PlayScreen")
+				if play != null and play.has_method("sync_widgets_from_root"):
+					play.call("sync_widgets_from_root")
 			"replay_update":
 				pass
 			"backend_button":
@@ -381,9 +359,6 @@ func _dispatch_backend_button(cmd: String) -> void:
 				open_popup("ChatPopUp")
 		GwCommands.FIRE:
 			_play_call("fire")
-			# PENDING_MAPPING：原版在 `EffectInfo(ExplosionEffect)` 时播某个音效
-			# （`0x3a5760` → `0x4bfe10`），但**哪个音**未知；这里先用我们自己的选择。
-			_sfx(SFX_FIRE)
 		GwCommands.PLAY_REPLAY:
 			_play_replay()
 		_:
@@ -591,29 +566,16 @@ func _on_net_ended(reason: String) -> void:
 		bool(last_result.get("alive_team1", false)), bool(last_result.get("alive_team2", false)),
 		int(last_result.get("winner_byte", -1)), int(last_result.get("human_team", -1)),
 		"我方获胜" if bool(last_result.get("human_won", false)) else "我方未获胜"])
-	_sfx(SFX_WIN if bool(last_result.get("human_won", false)) else SFX_LOSE)
 	open_popup("EndGamePopUp")
 
-## 联机收场的胜负 —— **唯一判据是内核那张四行表**
-## （`src/turnstate.rs::winner_byte`，`0x478133`–`0x478236`；`docs/14` §11.4）。
-## 本函数只做两件 GDScript 该做的事：① 从会话模型里读出"每队还有没有活实体"；
-## ② 把胜方字节翻成界面队伍号。**不重算**胜负规则，也不借用本地的 `GwLevelRules`
-## （那是**战役关**的判据：靶子数/回合上限/两边有没有对手，`docs/131` §2）。
-##
-## 存活口径 = **生命表里的活实体**（原版 `get_alive_teams` `0x473520`：`get_all_entities`
-## → `get_alive` → `get_team`）⇒ 士兵与靶子**同表**（靶子有 `LifeInfo`、玩家实体没有；
-## `docs/14` §11.5、`docs/150` §Q2）。`room["entities"]` 就是那张表的镜像
-## （`SoldierInfo` 建行 / `LifeInfo` 翻 alive 位 / `EntityRemoved` 删行）。
-##
-## `turn_limit_set` 传"**两边都还有人**"：真值那一格是"设过回合上限"（`[+0xc8] == 1`），
-## 两者只在"两边都活着却进了 `EndingGame`"这一种收场上分叉，而那种收场**只可能由上限
-## 触发** ⇒ 可达输入上等价（`docs/14` §11.4 的注）。服务端不发这一格，我方没有别的来源。
 func online_result() -> Dictionary:
 	var room := {}
 	var my_pid := -1
+	var my_conn := -1
 	if net != null and net.session != null:
 		room = net.session.room
 		my_pid = net.session.my_player_id
+		my_conn = net.session.my_connection_id
 	var alive := {0: false, 1: false}
 	var entities: Dictionary = room.get("entities", {})
 	for eid in entities:
@@ -626,44 +588,47 @@ func online_result() -> Dictionary:
 	var t1 := bool(alive[0])
 	var t2 := bool(alive[1])
 	var byte := _winner_byte(t1, t2, t1 and t2)
-	var team := _winner_team_of(byte)
+	var team := byte if (byte == 0 or byte == 1) else -1
 	var human_team := _online_human_team(room, my_pid)
+	var has_local_t1 := false
+	var has_local_t2 := false
+	var players: Dictionary = room.get("players", {})
+	if my_pid >= 0 and players.has(my_pid):
+		var pt := int((players[my_pid] as Dictionary).get("team", -1))
+		if pt == 0:
+			has_local_t1 = true
+		elif pt == 1:
+			has_local_t2 = true
+	elif my_conn >= 0:
+		for pid in players:
+			var p: Dictionary = players[pid]
+			if int(p.get("connection_id", -1)) != my_conn:
+				continue
+			var pt := int(p.get("team", -1))
+			if pt == 0:
+				has_local_t1 = true
+			elif pt == 1:
+				has_local_t2 = true
 	return {
 		"human_won": team >= 0 and team == human_team,
 		"winner_team": team,
 		"winner_byte": byte,
 		"human_team": human_team,
+		"has_local_team1": has_local_t1,
+		"has_local_team2": has_local_t2,
 		"tie": byte == 2,
 		"online": true,
 		"alive_team1": t1,
 		"alive_team2": t2,
 	}
 
-## 内核结算数学（`GwEndGame`，`src/_scaffold/endgame_class.rs`）。缺内核 ⇒ `null`，
-## 调用方退化成"判不出"（`-1`），**不**在这里补一份表。
-var _endgame_math: RefCounted = null
-
-func endgame_math() -> RefCounted:
-	if _endgame_math == null:
-		if not ClassDB.class_exists("GwEndGame"):
-			return null
-		_endgame_math = ClassDB.instantiate("GwEndGame") as RefCounted
-	return _endgame_math
-
-## 胜方字节（`0` = Team1、`1` = Team2、`2` = 没人赢）。见 `turnstate::winner_byte`。
+## 胜方字节（`0` = Team1、`1` = Team2、`2` = 没人赢），直接委托 `/root/GraphwarRootNode`（`turnstate::winner_byte`）。
 func _winner_byte(t1_alive: bool, t2_alive: bool, turn_limit_set: bool) -> int:
-	var m := endgame_math()
-	if m == null:
-		push_error("[gw2] 缺内核类 GwEndGame（没编 gdext-bindings / .so 没覆盖）")
-		return -1
-	return int(m.call("winner_byte", t1_alive, t2_alive, turn_limit_set))
-
-## 胜方字节 → 界面队伍号（字节 `2` ⇒ `-1`）。
-func _winner_team_of(byte: int) -> int:
-	var m := endgame_math()
-	if m == null:
-		return -1
-	return int(m.call("winner_team", byte))
+	var root := _native_root()
+	if root != null and root.has_method("end_game_winner_byte"):
+		return int(root.call("end_game_winner_byte", t1_alive, t2_alive, turn_limit_set))
+	push_error("[gw2] 缺 /root/GraphwarRootNode.end_game_winner_byte")
+	return -1
 
 ## "我在哪一队"。`PlayerInfo{player_id, connection_id}` 给了我方自己的 player id
 ## （本剧本 229 / Team1，`fixtures/frame_endgame_events.txt` 的 phase1），拿它在玩家表里
@@ -725,59 +690,19 @@ func _sync_state_from_net() -> void:
 		state.add_human(store.profile.name, store.profile.skin, store.profile.face, store.profile.hat)
 	changed()
 
-# ------------------------------------------------------------------ 音频
+# ------------------------------------------------------------------ 音频（全部委托 Rust GodotAudioControl）
 
-## 建播放层，并把**存档里的静音**应用上去（`docs/128` §5）。
-##
-## 原版启动时也做这件事：`0x3a2e10` → `0x4bf550`（载资源）→ `0x4c11d0`（静音初始化，
-## `0x3a4413`）。顺序一样：先建播放层，再设静音。
-func _install_audio() -> void:
-	audio = GwAudio.new()
-	audio.name = "Audio"
-	add_child(audio)
-	audio.played.connect(_on_sfx_played)
-	audio.mute_changed.connect(_on_mute_changed)
-	# store → bus（原版语义：静音就是 **Master 总线**静音，不是逐 player 调音量）
-	audio.set_muted(bool(store.muted))
-	_apply_mute_to_screen()
-
-func _on_sfx_played(sound: String, slot: String) -> void:
-	sfx_played.emit(sound, slot)
-
-## 播放一个音效。缺资产时 `GwAudio.play()` 返回 false —— 这里**不**提示用户、
-## **不**崩（缺资产的入口在 `main.gd` 的硬检查里已经报过）。
-func _sfx(sound: String) -> bool:
-	if audio == null:
-		return false
-	return audio.play(sound)
-
-## 当前是否静音（读的是**总线**，不是某个界面里的私有标志）。
+## 当前是否有效静音（直接读 `/root/GraphwarRootNode.audio_effective_muted()`，即 `muted | hidden_muted`）。
 func is_muted() -> bool:
-	return audio != null and audio.is_muted()
+	var root := _native_root()
+	if root != null and root.has_method("audio_effective_muted"):
+		return bool(root.call("audio_effective_muted"))
+	var bus := AudioServer.get_bus_index("Master")
+	return bus >= 0 and AudioServer.is_bus_mute(bus)
 
 ## 切静音：直接委派给原生 Rust `GraphwarRootNode` 命令总线（`toggle_mute`）。
 func toggle_mute() -> void:
 	command(GwCommands.TOGGLE_MUTE)
-
-## 是否已经跟 PlayScreen 的静音显示对齐过（原版 Rust `apply_mute_to_tree` 已直接更新 `MuteButton` 图标）。
-var _play_mute_aligned := false
-
-func _align_play_mute_once() -> void:
-	var play: Control = screens.get("PlayScreen")
-	if play == null or _play_mute_aligned:
-		return
-	_play_mute_aligned = true
-	if play.has_method("set_muted"):
-		play.call("set_muted", is_muted())
-
-## 把静音状态推给界面（只对**主动提供** `set_muted` 的界面生效；没有就不管，
-## 因为不能要求每个界面都实现它 —— 原版也只有 PlayScreen 顶栏有这个开关）。
-func _apply_mute_to_screen() -> void:
-	var play: Control = screens.get("PlayScreen")
-	if play == null:
-		return
-	if play.has_method("set_muted"):
-		play.call("set_muted", is_muted())
 
 ## 原版共享 `GraphwarRootNode`（`/root/GraphwarRootNode`）上的玩家档案同步状态。
 var _profile_synced := false
@@ -800,150 +725,128 @@ func sync_profile() -> void:
 	_profile_synced = true
 	_last_profile_counter = counter
 	store.sync_from_root(root)
-	if audio != null:
-		audio.set_muted(bool(store.muted))
-		_apply_mute_to_screen()
 
-## 总线 → store 的**另一半**同步 + 根节点档案计数器轮询。
+## 根节点档案计数器轮询（音频静音已由 Rust `GodotAudioControl` 单一权威驱动）。
 func _process(_delta: float) -> void:
 	sync_profile()
-	if audio != null and audio.adopt_bus():
-		_apply_mute_to_screen()
 
-func _on_mute_changed(muted: bool) -> void:
-	store.muted = muted
-	var root := _native_root()
-	if root != null and bool(root.call("player_config_muted")) != muted:
-		root.call("set_player_config_muted", muted)
-		_last_profile_counter = int(root.call("player_config_change_counter"))
+# ------------------------------------------------------------------ 对局结果（委托 Rust GodotEndGamePopUpHost）
 
-# ------------------------------------------------------------------ 对局结果
-
-## 由 PlayScreen 在"一方全灭"时调用；战役模式下推进解锁。
+## 由 PlayScreen 在"一方全灭"时调用；战役模式下推进解锁并经 Rust `GodotEndGamePopUpHost` 填充 `EndGamePopUp`。
 func report_match_result(human_won: bool, team_won: int) -> void:
-	last_result = {"human_won": human_won, "winner_team": team_won}
-	# PENDING_MAPPING：原版的播放层订阅了 `game_state_info_event`（docs/128 §3.3），
-	# 说明对局状态变化**会**触发音频；具体哪个音未知。下面两个是我们自己的选择。
-	_sfx(SFX_WIN if human_won else SFX_LOSE)
+	var byte := team_won if (team_won == 0 or team_won == 1) else 2
+	last_result = {
+		"human_won": human_won,
+		"winner_team": team_won,
+		"winner_byte": byte,
+	}
 	if state.kind == GwGameState.Kind.CAMPAIGN and human_won:
 		store.mark_completed(state.level_index)
 		notify("第 %d 关通关，已解锁第 %d 关" % [state.level_index, state.level_index + 1])
 	open_popup("EndGamePopUp")
 
-## 结算框里的展示数据（EndGamePopUp 读它）。
-##
-## 2026-11-26（`docs/06-verification.md` (6-77)）：多了三项，都是**联机收场**要用、而以前只能靠界面自己猜的：
-## `winner_byte`（内核那张四行表的结果，`2` = 没人赢 ⇒ 文案 `Tie!`）、`human_team`
-## （`online_result()` 已经从 `PlayerInfo` 查过，别再按"第一个非 Bot"重猜）、
-## `winners`（胜利者展示位，一个士兵一格；三层贴图给**资产相对路径**）。
-func match_summary() -> Dictionary:
-	var human_team := int(last_result.get("human_team", -1))
-	if human_team < 0:
-		human_team = 0
-		for p in state.players:
-			if not p.is_bot:
-				human_team = int(p.team)
-				break
+## 组装原版 `update_end_game_pop_up` 所需的最小玩家/实体表并交由 `/root/GraphwarRootNode` 落地到 `EndGamePopUp` 节点树。
+func _update_native_endgame_popup() -> void:
+	var root := _native_root()
+	if root == null or not root.has_method("update_end_game_pop_up"):
+		return
+	root.call("update_end_game_pop_up", _endgame_payload())
+
+func _endgame_payload() -> Dictionary:
 	var winner_team := int(last_result.get("winner_team", 0))
+	var default_byte := winner_team if (winner_team == 0 or winner_team == 1) else 2
+	var winner_byte := int(last_result.get("winner_byte", default_byte))
+	var is_online_end := net != null and net.session != null and bool(last_result.get("online", false))
+	var players_arr: Array = []
+	var positions_arr: Array = []
+	var has_local_t1 := false
+	var has_local_t2 := false
+
+	if is_online_end:
+		var room: Dictionary = net.session.room
+		var players_map: Dictionary = room.get("players", {})
+		var look: Dictionary = room.get("look", {})
+		var ids: Array = players_map.keys()
+		ids.sort()
+		for pid in ids:
+			var p: Dictionary = players_map[pid]
+			var soldiers: Array = p.get("soldiers", [])
+			var got := {}
+			for eid in soldiers:
+				if look.has(int(eid)):
+					got = look[int(eid)]
+					break
+			if got.is_empty() and look.has(int(pid)):
+				got = look[int(pid)]
+			players_arr.append({
+				"id": int(pid),
+				"team": int(p.get("team", 0)),
+				"skin": _short_look_name(String(got.get("skin", "")), "skins/", "yellow"),
+				"face": _short_look_name(String(got.get("face", "")), "faces/", "regular_eyes"),
+				"hat": _short_look_name(String(got.get("hat", "")), "hats/", "soldier_helmet"),
+			})
+		var entities_map: Dictionary = room.get("entities", {})
+		var eids: Array = entities_map.keys()
+		eids.sort()
+		for eid in eids:
+			var e: Dictionary = entities_map[eid]
+			var got: Dictionary = look.get(int(eid), {})
+			var is_target := String(e.get("kind", "")) == "target"
+			positions_arr.append({
+				"id": int(eid),
+				"team": int(e.get("team", 0)),
+				"skin": _short_look_name(String(got.get("skin", "")), "skins/", "target" if is_target else "yellow"),
+				"face": _short_look_name(String(got.get("face", "")), "faces/", "" if is_target else "regular_eyes"),
+				"hat": _short_look_name(String(got.get("hat", "")), "hats/", "" if is_target else "soldier_helmet"),
+			})
+		has_local_t1 = bool(last_result.get("has_local_team1", false))
+		has_local_t2 = bool(last_result.get("has_local_team2", false))
+	else:
+		for i in state.players.size():
+			var p: Dictionary = state.players[i]
+			var t := int(p.get("team", 0))
+			if not bool(p.get("is_bot", false)):
+				if t == 0:
+					has_local_t1 = true
+				elif t == 1:
+					has_local_t2 = true
+			var skin_short := ""
+			if int(p.get("skin", -1)) >= 0:
+				skin_short = _short_look_name(GwIcons.path_for("skin_%d" % int(p.skin)), "skins/", "yellow")
+			else:
+				skin_short = "bot_%d" % int(p.get("bot_tier", 0))
+			var face_short := _short_look_name(GwIcons.path_for("face_%d" % int(p.face)), "faces/", "") if int(p.get("face", -1)) >= 0 else ""
+			var hat_short := _short_look_name(GwIcons.path_for("hat_%d" % int(p.hat)), "hats/", "") if int(p.get("hat", -1)) >= 0 else ""
+			players_arr.append({
+				"id": i + 1,
+				"team": t,
+				"skin": skin_short,
+				"face": face_short,
+				"hat": hat_short,
+			})
+		if state.kind == GwGameState.Kind.CAMPAIGN:
+			positions_arr.append({
+				"id": 1000,
+				"team": 1,
+				"skin": "target",
+				"face": "",
+				"hat": "",
+			})
+		if last_result.has("has_local_team1"):
+			has_local_t1 = bool(last_result.get("has_local_team1", false))
+		if last_result.has("has_local_team2"):
+			has_local_t2 = bool(last_result.get("has_local_team2", false))
+
 	return {
-		"players": state.players,
-		"human_team": human_team,
-		"human_won": bool(last_result.get("human_won", false)),
-		"winner_team": winner_team,
-		# 本地/战役没有字节（`report_match_result()` 只给队伍号）⇒ 用队伍号当字节：
-		# 字节的语义就是"哪一队赢"，两者在这条路上是同一个事实。
-		"winner_byte": int(last_result.get("winner_byte", winner_team)),
-		"kind": state.kind,
-		"level": state.level_index,
-		"room_name": state.room_name,
-		"winners": _victory_winners(winner_team),
+		"winner_byte": winner_byte,
+		"has_local_team1": has_local_t1,
+		"has_local_team2": has_local_t2,
+		"players": players_arr,
+		"positions": positions_arr,
 	}
 
-## 结算框的"胜利者展示位"：**一个士兵一格**（原版真帧：Team1 只有玩家 229 一具士兵
-## ⇒ 1 个格子；`docs/06-verification.md` (6-68.4) 的合并墨迹 376×281）。每格三层贴图：
-##
-## | 层 | 联机（线上外观事件） | 本地/战役（玩家档案下标） | 缺省 |
-## |---|---|---|---|
-## | `SkinIcon` | `SkinGraphicsInfo` → `res://skins/<名>.svg` | `p.skin` 下标 | `skins/yellow` |
-## | `FaceIcon` | `FaceGraphicsInfo` → `res://faces/<名>.svg` | `p.face` 下标 | `faces/regular_eyes` |
-## | `HatIcon` | `HatGraphicsInfo` → `res://hats/<名>.svg` | `p.hat` 下标 | `hats/soldier_helmet` |
-##
-## ⚠️ **"一格 = 一个士兵"是推断**：本样本里"Team1 的玩家数（1）"与"其士兵数（1）"相等，
-## 真帧分不开这两种口径（`docs/06-verification.md` (6-77) 遗留）。
-func _victory_winners(team: int) -> Array:
-	if team < 0:
-		return []
-	# ⚠️ 判"这一局是不是联机"**不能**看 `online`：`_on_net_ended()` 先把它置 false
-	# （`GwNet.is_online()` 也会随 `phase="ended"` 变成 false），而 `match_summary()` 是
-	# 在 `open_popup()` 之后才被调的 ⇒ 那个时刻 `online` 已经是 false 了（§77 踩过）。
-	# 用"会话对象还在 + 收场记录说是联机"。
-	if net != null and net.session != null and bool(last_result.get("online", false)):
-		return _online_victory_winners(team)
-	# 本地/战役：沿用老口径（玩家 × 士兵数），贴图从玩家档案的三个下标来；
-	# 下标 `-1` = 该层不画（与老实现一致，别改成"补默认"—— 那会让档案为空的人突然有脸）。
-	var out := []
-	for p in state.players:
-		if int(p.team) != team:
-			continue
-		# 皮肤：档案里的 `skin` 下标；Bot 的 `skin` 是 `-1`（`state.add_bot()` 的约定）⇒
-		# 回到老口径 `skins/bot_<tier>`，**不改**局部路径的既有行为。
-		var skin_rel := ""
-		if int(p.skin) >= 0:
-			skin_rel = GwIcons.path_for("skin_%d" % int(p.skin))
-		else:
-			skin_rel = GwIcons.path_for("bot_%d" % int(p.get("bot_tier", 0)))
-		# 脸/帽子：`-1` = 该层不画（老行为；与原版"Bot 是 no_face/no_hat 两张透明图"是同一视觉效果）。
-		var face_rel := GwIcons.path_for("face_%d" % int(p.face)) if int(p.face) >= 0 else ""
-		var hat_rel := GwIcons.path_for("hat_%d" % int(p.hat)) if int(p.hat) >= 0 else ""
-		for i in int(p.soldiers):
-			out.append({
-				"name": String(p.name),
-				"skin": skin_rel,
-				"face": face_rel,
-				"hat": hat_rel,
-			})
-	return out
-
-## 联机的胜利者展示位：外观取**线上外观事件**（与对局屏同一个来源，`play_screen._look_for()`）。
-## 实体 id 优先（士兵 = 画面上那个人），其次玩家自己那个实体；两处都没有 ⇒ 补默认三件套
-## （原版 `EntityDrawer::spawn_entity` 的默认 `yellow/regular_eyes/soldier_helmet`）。
-func _online_victory_winners(team: int) -> Array:
-	var room: Dictionary = net.session.room
-	var players: Dictionary = room.get("players", {})
-	var look: Dictionary = room.get("look", {})
-	var names: Dictionary = room.get("names", {})
-	var out := []
-	var ids: Array = players.keys()
-	ids.sort()
-	for pid in ids:
-		var p: Dictionary = players[pid]
-		if int(p.get("team", 0)) != team:
-			continue
-		var soldiers: Array = p.get("soldiers", [])
-		var got := {}
-		for eid in soldiers:
-			if look.has(int(eid)):
-				got = look[int(eid)]
-				break
-		if got.is_empty() and look.has(int(pid)):
-			got = look[int(pid)]
-		var count := maxi(soldiers.size(), 1)
-		for i in count:
-			out.append({
-				"name": String(names.get(int(pid), "Player %d" % int(pid))),
-				"skin": _graphics_path("skins", String(got.get("skin", "")), GwIcons.DEFAULT_SKIN),
-				"face": _graphics_path("faces", String(got.get("face", "")), GwIcons.DEFAULT_FACE),
-				"hat": _graphics_path("hats", String(got.get("hat", "")), GwIcons.DEFAULT_HAT),
-			})
-	return out
-
-## 线上外观名（`"asian_hat"` 这种，不带目录/扩展名）→ 资产相对路径（`"hats/asian_hat"`）。
-## 这个名字口径与 `play_screen._look_for()` 喂给 `EntityDrawer.set_entity_look()` 的**同一批**。
-## 资产里查不到 ⇒ 该层用默认值（**不编路径**，`GwAssets` 只返回真资产）。
-static func _graphics_path(dir_name: String, name: String, fallback: String) -> String:
-	if name == "":
-		return fallback
-	var rel := "%s/%s" % [dir_name, name]
-	if GwAssets.find(rel, GwAssets.TEXTURE_EXTS) != "":
-		return rel
-	return fallback
+static func _short_look_name(raw: String, prefix: String, fallback: String) -> String:
+	var s := raw.strip_edges()
+	if s.begins_with(prefix):
+		s = s.substr(prefix.length())
+	return s if not s.is_empty() else fallback

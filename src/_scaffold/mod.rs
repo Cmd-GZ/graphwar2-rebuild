@@ -65,12 +65,7 @@ pub mod diffconv;
 
 // T57：`effect_drawer_class` 的 gdext 节点类已搬回 `src/effect_drawer.rs` —— 原版把 `#[derive(GodotClass)]`
 // struct 与方法体写在同一个 `effect_drawer.rs` 里（`panic::Location` 为证）。
-// 结算弹窗（`EndGamePopUp`）的**数据桥**（`docs/06-verification.md` (6-77)）：把胜方字节
-// （`turnstate::winner_byte`，`0x478133`–`0x478236`）与 `.rodata` 里那 6 条胜负横幅
-// （`graphwar_play_screen_control::VICTORY_TEXTS`，`0x3da130`）接给 GDScript。
-// 本文件**没有第二份判据**，只搬运算好的东西。只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
-pub mod endgame_class;
+// Batch 3B 已退役：`endgame_class` 已由实时 `GodotEndGamePopUpHost` + `GraphwarRootNode` 接管。
 // 手写入口与 gdext 入口都导出 `gdext_rust_init`，一个 .so 里只能有一个：
 // 打开 `gdext-bindings` 时用官方 gdext 那份（`gdext_mod.rs`），关掉手写这份。
 #[cfg(not(feature = "gdext-bindings"))]
@@ -117,12 +112,7 @@ pub mod stream_buffer_class;
 // 只在 `gdext-bindings` 下编译。
 #[cfg(feature = "gdext-bindings")]
 pub mod function_input_rules_class;
-// 音频规则出口（T58 / `docs/06-verification.md` (6-90) C 档第 2 段）：把 `client/src/audio/gw_audio.gd`
-// 里的**槽位/音量/事件→音效/generator 常数/静音双标志**换成问 `graphwar_audio_control` 要 ——
-// 改前那份 `.gd` 的槽位表**五条全错**（`pop` 应 `0xb0`=0 dB、`unpop` 应 `0xc0`=-5 dB、`0xc0`
-// 不是 humm）。`.gd` 只留"加载资源/建 player/推缓冲/调 AudioServer"。只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
-pub mod audio_control_class;
+// Batch 3B 已退役：`audio_control_class` 已由实时 `GodotAudioControl` + `GraphwarRootNode` 接管。
 // 选色规则出口（T58 / §90 C 档第 9 段）：`play_screen.gd` 的 `TEAM_COLORS` + `assign_colors()`
 // 换成 `graphwar_color_manager::add_team_color`（`0x464d10`，逐位：两池各 6 色、`%6` 起点、
 // 线性探测、`%180` 兜底）。只在 `gdext-bindings` 下编译。

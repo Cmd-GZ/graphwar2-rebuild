@@ -143,10 +143,6 @@ static func assign_colors(team_keys: Array[int], seed_value: int) -> Array[Color
 		out.append(picked)
 	return out
 
-## 顶栏三个「查看函数」档位（原版三张图，`docs/121` §4.3：`view_single_function` 在
-## `.tscn`/`.so` 里都没有引用点，但图标确实存在；顺序按语义排 single→recent→all）。
-const VIEW_MODES := ["view_single_function", "view_recent_functions", "view_all_functions"]
-
 ## 真 `GraphwarPlane`（`src/_scaffold/graphwar_plane_class.rs`）。类型是 `Control`：
 ## 它是**运行时注册**的扩展类，GDScript 里写 `GraphwarPlane` 会在解析期就要求扩展已加载。
 var _plane: Control = null
@@ -169,29 +165,21 @@ var _curve_total := 0
 var _curve_tick := 0.0
 var _curve_final_tick := 0.0
 var _input: GwFunctionInput
-var _timer_label: Label
 var _offset_label: Label
 var _fx_button: Button
-var _view_functions_label: RichTextLabel
 var _extra_vbox: VBoxContainer
 var _extra_hbox: HBoxContainer
 var _show_extra_button: Button
-var _names_button: Button
-var _view_func_button: Button
-var _mute_button: Button
 var _chat_button: Button
 var _fire_button: Button
 var _status_label: Label
 var _replay_left: Control
-var _replay_right: Control
 var _plane_container: Control
 var _extra_pad: MarginContainer
 var _plane_aspect: AspectRatioContainer
 var _left_grid: GridContainer
 var _right_grid: GridContainer
 var _keys: Array[Button] = []
-var _view_mode := 1
-var _muted := false
 
 # --- 对局状态（界面侧） ---
 var _running := false
@@ -225,10 +213,10 @@ var _last_verdict := {}
 ## 只是把随机量钉住，好让端到端用例可复现。空字典 = 用本关自己的值。
 var _layout_override := {}
 var _functions := {}                            # player_index -> String
+var _function_history: Array[Dictionary] = []     # [{soldier_id, player_id, name, text, color}]
 var _active := 0
 var _shot_queue: Array[Dictionary] = []         # 同时回合制下本轮的弹道
 var _show_names := true
-var _show_function_overlay := false
 var _last_result := {}
 ## 状态行的"本轮"部分（这一行**不显示**，只给 selftest / `--dump` 当诊断，`docs/125` §5）。
 var _shot_status := ""
@@ -299,20 +287,13 @@ var _active_soldier_idx := 0
 ## 闸门本体在 Rust（`GwBotTurn` → `graphwar_play_screen_control::BotTurn`）。
 const BOT_THINK_SECONDS := 0.6
 
-## 效果 → 音效。**槽位有逐位证据**（`0x4bf090` 的 4 臂跳表：0→0x80、1→0x90、
-## 2/3→0xa0，见 `docs/143` §4.1），**音效身份一条证据都没有**（`docs/128` §4.1）
-## ⇒ 音是**自定**的，只有槽位是复原的。
-const SLOT_FOR_EFFECT := {
-	"ExplosionEffect": "0x80",
-	"DeathEffect": "0x90",
-	"SparkEffect": "0xa0",
-	"AshEffect": "0xa0",
-}
-const SFX_FOR_EFFECT := {
-	"ExplosionEffect": "explosion",
-	"DeathEffect": "squash",
-	"SparkEffect": "spark",
-	"AshEffect": "pop",
+## 原版 `EffectType` 判别值（`0=ExplosionEffect, 1=DeathEffect, 2=SparkEffect, 3=AshEffect`），
+## 直接投递给 `/root/GraphwarRootNode.audio_effect_info_event`（Rust `GodotAudioControl`）。
+const EFFECT_KIND_CODE := {
+	"ExplosionEffect": 0,
+	"DeathEffect": 1,
+	"SparkEffect": 2,
+	"AshEffect": 3,
 }
 
 # --- 回放模式（`docs/133`；这是本文件里唯一为回放新增的分叉） ---
@@ -328,30 +309,8 @@ var _replay_progress: ProgressBar = null
 var _replay_label: Label = null
 ## 回放里的"当前这一发"（诊断 / 状态行用）。
 var _replay_shot_status := ""
-## 回放版式是否已应用（`_set_replay_layout()`）。
+## 回放版式是否已应用（`_set_replay_layout()` 委托 Rust 5 节点 `CanvasItem::set_visible`）。
 var _replay_layout := false
-## 左侧 ⏮▶⏭ / 右侧三键所在的容器（只在回放模式可见）。
-var _replay_play_btn: Button = null
-## 键盘 `RightButtonGrid` 的**天然最小宽**（@1920 = 337）。回放模式把它藏起来之后，右列宽度
-## 就靠这个数钉住（真帧右三键 x1583..1919 = 337）—— **机制未知 + 我方补丁**，
-## 见 `_set_replay_layout()` 里那段注。
-var _right_grid_natural_w := 0.0
-## `RightControls/HBoxContainer`（`Fire!` 那一**行**）与其中的 `FireContainer`。
-##
-## 回放屏藏的是 **`FireContainer` 这一个 `MarginContainer`**，**不是**那一行、也**不是**行里的
-## 两颗按钮 —— 这条有指令级证据：原版 `0x3d9b50`（回放视图）按名字表
-## `LeftButtonGrid|RightButtonGrid|FireContainer|LeftReplaysButtonsGrid|RightReplaysButtonsGrid`
-## 取 5 个节点、依次 `CanvasItem::set_visible(false,false,false,true,true)`：
-## `FireContainer` 那一条是 `0x3d9ce6 xor %esi,%esi` → `0x3d9ce8 call *[0x9ba978]`，
-## 而 `0x9ba978 → 0x8ab200` 正是 `set_visible` 的 ptrcall 包装（class 串 `0x29ef2d`
-## 'CanvasItem' 长 `0xa`、method 串 `0x29ef4c` 'set_visible' 长 `0xb`）。见 `docs/06-verification.md` (6-103)。
-##
-## ⇒ 那一行的最小高变成 **0**（VBox 里仍占一个 separation），右三键组的居中量因此与
-## 原版一致（真帧 y=433/533/633）。**不要**给这一行 `custom_minimum_size.y`：
-## T4 时代手搭树时补过 `(0, 96)`，装真 `.tscn` 之后它正好把右三键列压下 48 px（= 96/2，
-## 两个 `size_flags_vertical = 3` 的间隔把余量均分）。
-var _fire_row: Control = null
-var _fire_container: Control = null
 
 # --- 联机模式（`docs/139`；落实 `docs/134` §7.1 的交接清单） ---
 #
@@ -438,31 +397,16 @@ func build() -> void:
 	_extra_pad = _node(PL + "/GamePlane/ExtraOptionPad")
 	_plane_aspect = _node(PL + "/GamePlane/PlaneContainer")
 	_plane = _node(PL + "/GamePlane/PlaneContainer/GraphwarPlane")
-	_view_functions_label = _node(PL + "/GamePlane/PlaneContainer/VBoxContainer/HBoxContainer/ViewFunctionsLabel")
 	_extra_vbox = _node(PL + "/ExtraOptionsVBox")
 	_extra_hbox = _node(EO)
-	_view_func_button = _node(EO + "/ViewFunctionButton")
-	_names_button = _node(EO + "/ShowNames")
 	_chat_button = _node(EO + "/ChatButtonPlay")
-	_mute_button = _node(EO + "/MuteButton")
 	_show_extra_button = _node(L + "/LeftTopButtonsContainer/MarginContainer/ShowExtraButtons")
 	_left_grid = _node(L + "/LeftButtonGrid")
 	_replay_left = _node(L + "/LeftReplaysButtonsGrid")
-	_replay_play_btn = _node(L + "/LeftReplaysButtonsGrid/AspectRatioContainer/PlayPauseButton")
-	_fire_row = _node(R + "/HBoxContainer")
-	_fire_container = _node(R + "/HBoxContainer/FireContainer")
 	_fire_button = _node(R + "/HBoxContainer/FireContainer/FireButton")
 	_right_grid = _node(R + "/RightButtonGrid")
-	_replay_right = _node(R + "/RightReplaysButtonsGrid")
-	_timer_label = _node(B + "/TimerContainer/TimerLabel")
 	_fx_button = _node(B + "/FxContainer/AspectRatioContainer/FxTextureButton")
 	_offset_label = _node(B + "/OffsetContainer/OffsetLabel")
-
-	# `ViewFunctionsLabel` 在 `.tscn` 里带着一段**示例文本**（原版控制器运行时会改）。
-	# 原版对局屏默认不显示它（`_show_function_overlay == false`）；实例化后必须自己关掉，
-	# 否则棋盘上会印着 "player 1: f(x) = 3x+234"（那是 `.tscn` 里的占位串）。
-	if _view_functions_label != null:
-		_view_functions_label.visible = false
 
 	# 函数输入框：`.tscn` 里这个节点是**原版类型** `GraphwarFunctionInput`（Rust 类，自绘）。
 	# ⚠️ **遗留**：`client/tools/selftest.gd:1352` 对它有既有断言（`as GwFunctionInput` +
@@ -487,7 +431,8 @@ func build() -> void:
 	_input.text_changed.connect(_on_function_text_changed)
 	_input.text_submitted.connect(_on_function_text_submitted)
 
-	# 键盘/回放键的句柄（禁用态、回放版式用）。它们都是 `.tscn` 的**原生 `GraphwarButton`**。
+	# 键盘/回放键的句柄（禁用态用）。`YButton.disabled` 由 Rust `GraphwarPlayScreenControl::process`
+	# 按 `function_mode` 实时驱动（Normal 禁用，DiffEq 启用）。
 	_keys.clear()
 	for g in [_left_grid, _right_grid]:
 		if g == null:
@@ -495,12 +440,6 @@ func build() -> void:
 		for c in g.get_children():
 			if c is Button:
 				_keys.append(c as Button)
-	# `YButton(y)`：原版 Normal/DiffEq 两种模式下都恒为 disabled（`docs/92` §4.10 观测）。
-	if _right_grid != null:
-		var y := _right_grid.get_node_or_null("YButton") as Button
-		if y != null:
-			y.disabled = true
-			y.tooltip_text = "原版里这颗键在 Normal/DiffEq 两种模式下都恒为 disabled（原因未知，docs/92 §8）"
 
 	# 装 6 个真节点（平面本身是 `.tscn` 里的节点 ⇒ 这里只装它下面的绘制层）。
 	_install_plane_nodes()
@@ -607,78 +546,22 @@ func _plane_container_path() -> String:
 func _on_fire_pressed() -> void:
 	fire()
 
-## 回放版式：**原版回放屏长什么样，就摆成什么样**（`fixtures/replay_screen_targets.txt` §三）。
-##
-## 原版 `play_screen.tscn` 里这几块是**静态节点**，靠运行时 `visible` 切换
-## （`LeftButtonGrid` / `RightButtonGrid` / `FireContainer` 那一行 / `*ReplaysButtonsGrid`）；
-## 底部的 `TimerLabel` 不隐藏而是**空文本**（真帧上 `f(x) =` 仍在 x169..249，
-## 说明 TimerContainer 那 140 px 还在，只是没有字符）。
-##
-## 我方自造的 `ReplayStatusBar` 一律不显示：原版底部只有 `f(x) =` + 大号函数文本 +
-## 修正常数**一行**（§53.4 ③），读数改走 `replay_state()`（不画任何东西）。
+## 回放版式：直接委托 `/root/GraphwarRootNode.play_screen_set_replay_buttons(on)`，
+## 执行原版 `GraphwarPlayScreenControl::{enable,disable}_replay_buttons` 精确 5 次 `CanvasItem::set_visible`
+##（`LeftButtonGrid` / `RightButtonGrid` / `FireContainer` / `LeftReplaysButtonsGrid` / `RightReplaysButtonsGrid`）。
 func _set_replay_layout(on: bool) -> void:
 	_replay_layout = on
-	# 原版这几块都是 `.tscn` 里的**静态节点**，靠运行时 `visible` 切（`docs/06-verification.md` (6-53.4)）：
-	# 对局屏 = 键盘 + Fire + 隐藏的回放键组；回放屏 = 反过来。
-	if _left_grid != null:
-		_left_grid.visible = not on
-	if _right_grid != null and _replay_right != null:
-		# ⚠️ **机制未知 + 我方补丁**：把 `RightButtonGrid` 藏掉之后，Godot 的 `Container`
-		# 会把整根子节点从最小宽里剔掉 ⇒ 右列缩到回放组自己的天然宽（@1920 = 230），
-		# 棋盘列因此变宽、整块版式崩塌（本机实测过）。原版回放屏右列仍是 **337**
-		# （= 键盘 grid 的天然最小宽），但"宽度还在、高度不在"这一步**没有源码证据**。
-		# 这里如实复现观测：藏键盘之前量一次它的天然最小宽，回放时把同一个宽度钉在
-		# **可见的**回放组上。
-		if on:
-			if _right_grid_natural_w <= 0.0:
-				_right_grid_natural_w = _right_grid.get_combined_minimum_size().x
-			_right_grid.visible = false
-			_replay_right.custom_minimum_size = Vector2(_right_grid_natural_w, 0.0)
-		else:
-			_right_grid.visible = true
-			_replay_right.custom_minimum_size = Vector2.ZERO
-	# Fire 行：**原版藏的是 `FireContainer` 这个 `MarginContainer`**（`0x3d9b50` 的第 3 个节点，
-	# `esi=0` @ `0x3d9ce6`；见 `_fire_container` 的注），不是整行、也不是行里那两颗按钮。
-	# ⇒ 那一行的最小高 = 0（`FireContainer` 没有可见子节点 ⇒ 自己 min = (0,0)），而它**仍然
-	# 是 VBox 的一个可见子节点**（占掉一个 separation）—— 这一点决定右三键组的居中量：
-	#   三键组 y = f + sep + (H − f − G − 3·sep)/2 + sep   （f = Fire 行高、H = 列高 1058、G = 396）
-	#   f = 0   ⇒ y = 333（组顶）⇒ 三颗 433/533/633  ← 原版真帧
-	#   f = 96  ⇒ y = 381（组顶）⇒ 三颗 481/581/681  ← 我方改前（差 48 = 96/2）★ 已修
-	# 所以这里**不许**再写 `custom_minimum_size.y`（那正是 +96 的来源；`docs/06-verification.md` (6-103)）。
-	if _fire_container != null:
-		_fire_container.visible = not on
-	if _fire_row != null:
-		_fire_row.visible = true
-		_fire_row.custom_minimum_size = Vector2.ZERO
-	if _replay_left != null:
-		_replay_left.visible = on        # `.tscn` 里默认 `visible = false`（对局屏不显示）
-	if _replay_right != null:
-		_replay_right.visible = on
-		_replay_right.size_flags_vertical = Control.SIZE_FILL
+	var root := _native_root()
+	if root != null and root.has_method("play_screen_set_replay_buttons"):
+		root.call("play_screen_set_replay_buttons", on)
 	if _replay_bar != null:
-		_replay_bar.visible = false      # 原版没有这条（我方自造，永不显示）
-	# 回放模式下 `ChatButton` 是**禁用态**（观测：真帧上它是灰面 `#383838` + 暗图标
-	# `#888888`，而另外几颗是绿面 `#1A3B2D` + 白图标 ⇒ 只有它 disabled）。
-	# 语义也说得通（**推断**）：回放里没有聊天会话。
+		_replay_bar.visible = false
 	if _chat_button != null:
 		_chat_button.disabled = on
-	# ⚠️ `ShowExtraButtons`(∨) **不在这里写死** —— 它的 `disabled` 只有**一条**判据，
-	# 见 [`_refresh_show_extra_button()`]。这里曾经是 `disabled = on`，退出回放版式时
-	# （`on = false`）就把它写成"启用"，是**我方自造**的第二个写者：断线路径
-	# `App._on_net_disconnected → end_match() → _set_replay_layout(false)` 正好走到它 ⇒
-	# ∨ 在断线那一刻由灰翻绿 = 12 552 px（`docs/06-verification.md` (6-161.2)，T100 6-146.4.2 只取证未改）。
 	_refresh_show_extra_button()
-	if _timer_label != null and on:
-		_timer_label.text = ""             # 原版回放屏底部没有 00:00
 	if _input != null:
-		# 回放屏的函数框是**只读**的（原版按不可编辑态画文字：灰 0.875×α0.5）
 		_input.read_only = on
-	_update_replay_pause_icon()
-	# 布局诊断（`docs/16` §86）：`GW2_REPLAY_LAYOUT_DUMP=1` 时把右列那 5 个节点的真实矩形 +
-	# 最小尺寸打到 stdout（→ `game.log`）。**默认关闭、不参与任何判定**，只给"量版式"用。
-	# 为什么要它：`--headless --script` 的根窗口不是 1920×1160（量不到真布局），
-	# 走 `tools/frame_capture.py --flow replay --seed-replays` 这条**真窗口**路径才与真帧同口径；
-	# 本轮的定案数据就是这么来的（存成 `fixtures/replay_layout_dump.tsv`）。
+	_sync_widgets_to_root(false)
 	if OS.get_environment("GW2_REPLAY_LAYOUT_DUMP") == "1" and is_inside_tree():
 		_dump_replay_layout(on)
 
@@ -716,15 +599,6 @@ func _dump_replay_layout(on: bool) -> void:
 			n.custom_minimum_size.x, n.custom_minimum_size.y,
 			n.size_flags_vertical, n.size_flags_horizontal])
 
-## 播放/暂停键的图标：原版 `PlayPauseButton` 的 `icon` 在 `play_option`（▶）与
-## `pause_option`（⏸）之间切（`docs/121` §4 的资产名映射；`GwIcons.FIXED` 里
-## `play_pause → pause_option`、`play_option → play_option`）。
-func _update_replay_pause_icon() -> void:
-	if _replay_play_btn == null:
-		return
-	var playing := (_replay != null and bool(_replay.playing()))
-	_replay_play_btn.icon = GwIcons.get_icon("play_pause" if playing else "play_option")
-
 # ---------------------------------------------------------------- 尺寸（照原版脚本的比例）
 
 ## 字号：**几乎全在原版脚本里**（`ButtonGrid.gd` = 宽/30、`ExtraOptionsHBox.gd` = 宽/30、
@@ -757,11 +631,6 @@ func apply_font_scale() -> void:
 		_input.custom_minimum_size = Vector2(key * 2.0, 0.0)
 		_input.call("refresh_minimum_size")
 	_update_view_geometry()
-	if _timer_label != null:
-		# 观测：原版**无限时限**时 TimerLabel 也占 140 px @1920（0.0729·x）宽度，只是没有字符
-		# （`orig_campaign_play.png` 左下角一片空白，但 GEOM 里 TimerContainer = 140 px）。
-		# 这里同样保留宽度，否则整条底栏会整体左移 ~140 px（docs/125 §4）。
-		_timer_label.custom_minimum_size = Vector2(w * 0.0729, 0)
 
 ## `ExtraOptionPad.gd` / `ExtraOptionsHBox.gd` / `ViewFunctionPad.gd` / `ShowExtraButtons.gd`
 ## 的**同一个判据**（`docs/10` §11）：
@@ -855,7 +724,14 @@ func begin_match() -> void:
 	_set_replay_layout(false)
 	_set_replay_input_enabled(true)
 	_functions.clear()
+	_function_history.clear()
 	_shot_queue.clear()
+	var root_on_begin := _native_root()
+	if root_on_begin != null:
+		if root_on_begin.has_method("play_screen_clear_state"):
+			root_on_begin.call("play_screen_clear_state")
+		if root_on_begin.has_method("audio_game_state_event"):
+			root_on_begin.call("audio_game_state_event", 1)
 	_round_ticks = 0
 	_last_result = {}
 	_soldiers.clear()
@@ -907,10 +783,7 @@ func begin_match() -> void:
 	_refresh_mode_indicators()
 	_refresh_plane()
 	_load_active_function()
-	_update_timer_label()
 	_apply_layout_sizes()
-	_replay_left.visible = st.kind == GwGameState.Kind.REPLAY
-	_replay_right.visible = st.kind == GwGameState.Kind.REPLAY
 	# 靶子：**数目**来自 `docs/118` §7.1（13 个打靶关），**位置是我们的自定值** ——
 	# 原版由关卡生成器随机放置，§8 #16 明确"本来就没有每关固定坐标"这回事。
 	# 障碍：**模式 + min_count 来自 `docs/118` §7.1，坐标/半径由内核的生成器算**（`docs/126`）。
@@ -944,6 +817,7 @@ func begin_match() -> void:
 	# 原版这一步在 `root_node` 那侧把状态字节写成 2（`0x475bac` 是同族的写点，
 	# 收场写 6）；我们没有那台 root_node，开局点就是这里。
 	_match_state.apply("game_started")
+	_sync_widgets_to_root(true)
 	_status("关卡规则：%s ／ 靶子 %d ／ 回合上限 %s" % [_rules.kind_name(), _targets.total(),
 		"∞" if _rules.turn_limit() <= 0 else str(_rules.turn_limit())])
 
@@ -951,8 +825,15 @@ func end_match() -> void:
 	_running = false
 	_replay_mode = false
 	_replay = null
+	_function_history.clear()
 	if _replay_bar != null:
 		_replay_bar.visible = false
+	var root_on_end := _native_root()
+	if root_on_end != null:
+		if root_on_end.has_method("audio_stop_all"):
+			root_on_end.call("audio_stop_all")
+		if root_on_end.has_method("play_screen_clear_state"):
+			root_on_end.call("play_screen_clear_state")
 	_set_replay_layout(false)
 	_set_replay_input_enabled(true)
 	_clear_curve()
@@ -1695,7 +1576,7 @@ func _refresh_mode_indicators() -> void:
 	else:
 		# DiffEq：同位置换成 dy/dx 图标（原版 FxTextureButton 的图标切换，docs/92 §4.10）
 		_fx_button.icon = GwIcons.get_icon("dx_dy_option")
-	_names_button.icon = GwIcons.get_icon("view_names" if _show_names else "hide_names")
+	_sync_widgets_to_root(false)
 
 # ---------------------------------------------------------------- 输入与开火
 
@@ -1762,7 +1643,7 @@ func _on_function_text_changed(new_text: String) -> void:
 	# 旧实现里那个 `_suppress_offset_clear` 开关（"程序化改写时别把刚算出来的修正抹掉"）
 	# 随之一并删掉：现在**唯一**来源是"当前输入 + 当前射手"，重算不会抹掉任何东西。
 	_refresh_offset_label()
-	_refresh_function_list()
+	_sync_widgets_to_root(true)
 
 func _on_function_text_submitted(_new_text: String) -> void:
 	fire()
@@ -1895,7 +1776,15 @@ func fire() -> bool:
 
 	var shot := {"points": pts, "drawn": drawn.points, "team": team,
 		"shooter": _active, "soldier": active_soldier, "phase": "local"}
+	_function_history.append({
+		"soldier_id": _active_soldier_idx,
+		"player_id": _active,
+		"name": String(active_soldier.get("name", "")),
+		"text": expr,
+		"color": active_soldier.get("color", Color(0.196, 0.196, 0.196, 1.0)),
+	})
 	_commit_shot(shot)
+	_sync_widgets_to_root(true)
 	return true
 
 ## 把一发（或同时回合的一批）弹道交给结算，然后走**回合结算**（`docs/131` §2、§4）。
@@ -2125,17 +2014,16 @@ func _finish_round() -> void:
 	_next_turn(true)
 	_settle_round()
 
-## 生成一条效果 + 播它那个槽位的音效（`docs/143` §4）。
+## 生成一条效果 + 通过 `/root/GraphwarRootNode.audio_effect_info_event` 触发实时 Rust `GodotAudioControl`。
 func _spawn_effect(kind: String, pos: Vector2) -> void:
 	if _effects != null:
 		_effects.spawn(kind, pos)
 	_fx_log.append({"kind": kind, "x": float(pos.x), "y": float(pos.y)})
-	var sound := String(SFX_FOR_EFFECT.get(kind, ""))
-	if sound == "":
+	if not EFFECT_KIND_CODE.has(kind):
 		return
-	var a := app()
-	if a != null and a.audio != null:
-		a.audio.play(sound, String(SLOT_FOR_EFFECT.get(kind, "")))
+	var root := _native_root()
+	if root != null and root.has_method("audio_effect_info_event"):
+		root.call("audio_effect_info_event", int(EFFECT_KIND_CODE[kind]), 0)
 
 ## 把在飞的那一发**直接跑完**（生产里由"弹道到点"触发；自检/诊断用它把时序走完）。
 ## 返回是否真的推进了一发。
@@ -2421,8 +2309,7 @@ func _next_turn(advance: bool) -> void:
 	if not shooter.is_empty() and bool(shooter.get("is_bot", false)):
 		_bot.arm()
 	_load_active_function()
-	_update_timer_label()
-	_refresh_function_list()
+	_sync_widgets_to_root(true)
 
 func _load_active_function() -> void:
 	if _input == null:
@@ -2626,7 +2513,14 @@ func _begin_replay(path: String) -> void:
 	_running = false
 	_replay_shot_status = ""
 	_functions.clear()
+	_function_history.clear()
 	_shot_queue.clear()
+	var root_on_begin := _native_root()
+	if root_on_begin != null:
+		if root_on_begin.has_method("play_screen_clear_state"):
+			root_on_begin.call("play_screen_clear_state")
+		if root_on_begin.has_method("audio_game_state_event"):
+			root_on_begin.call("audio_game_state_event", 1)
 	_round_ticks = 0
 	_last_result = {}
 	_soldiers.clear()
@@ -2636,9 +2530,7 @@ func _begin_replay(path: String) -> void:
 	_reset_shot_state()
 	_clear_curve()
 	_set_replay_input_enabled(false)
-	_replay_left.visible = true
-	_replay_right.visible = true
-	_replay_bar.visible = true
+	_replay_bar.visible = false
 
 	var drv := GwReplayDriver.new()
 	# `user://` / `res://` 是 **Godot** 的路径方案，内核只认真路径 ⇒ 换算留在视图层
@@ -2923,7 +2815,7 @@ func _update_replay_ui() -> void:
 		String(snap.game_name), String(snap.summary),
 		"（已到结尾）" if bool(snap.finished) else "",
 	]
-	_update_replay_pause_icon()
+	_sync_widgets_to_root(false)
 
 ## 左侧三颗播放键（prev / play_pause / next）。**我们自定的接线**，见 `docs/133` §4.3。
 ##
@@ -2949,11 +2841,10 @@ func _on_replay_button(cmd: String) -> void:
 
 ## 回放模式下把输入类控件**显式禁用**（而不是"按了没反应"）。
 func _set_replay_input_enabled(enabled: bool) -> void:
+	# `YButton.disabled` 由 Rust `GraphwarPlayScreenControl::process` 按 `function_mode` 实时驱动。
 	for b in _keys:
 		if b == null:
 			continue
-		# YButton(y) 在原版**两种模式下都恒为 disabled**（docs/92 §4.10 观测），
-		# 恢复输入时不能把它一起开回来（自检有这条断言）。
 		if String(b.name) == "YButton":
 			continue
 		b.disabled = not enabled
@@ -3067,7 +2958,14 @@ func _begin_online(app_node) -> void:
 	_my_player_id = int(_online_session.my_player_id) if _online_session != null else -1
 
 	_functions.clear()
+	_function_history.clear()
 	_shot_queue.clear()
+	var root_on_begin := _native_root()
+	if root_on_begin != null:
+		if root_on_begin.has_method("play_screen_clear_state"):
+			root_on_begin.call("play_screen_clear_state")
+		if root_on_begin.has_method("audio_game_state_event"):
+			root_on_begin.call("audio_game_state_event", 1)
 	_round_ticks = 0
 	_last_result = {}
 	_soldiers.clear()
@@ -3097,11 +2995,9 @@ func _begin_online(app_node) -> void:
 	_refresh_mode_indicators()
 	_refresh_plane()
 	_load_active_function()
-	_update_timer_label()
 	_apply_layout_sizes()
-	_replay_left.visible = false
-	_replay_right.visible = false
 	_running = true
+	_sync_widgets_to_root(true)
 	_refresh_offset_label()
 	_status(_online_status_text())
 
@@ -3319,8 +3215,7 @@ func _apply_online_turn(room: Dictionary) -> void:
 		if not s.is_empty():
 			_functions[int(s.player)] = String(fns[owner].get("function", ""))
 	_load_active_function()
-	_update_timer_label()
-	_refresh_function_list()
+	_sync_widgets_to_root(true)
 
 ## **读核对**（T117 / `docs/06-verification.md` (6-161)）：容器里那一台 `TurnManager` 的两个 getter
 ## （`get_current_turn_players` `0x4627c0` / `get_current_turn_soldiers` `0x4628d0`）
@@ -3389,7 +3284,7 @@ func _online_tick(_delta: float) -> void:
 	_online_seconds_left = float(GwFlowClock.seconds_left_in_turn(
 		int(_online_room().get("end_of_turn_tick", 0)),
 		int(_plane.call("integer_tick_now")) if _plane != null else 0))
-	_update_timer_label()
+	_sync_widgets_to_root(false)
 
 ## 联机开火：**只发两条请求**，弹道与服务端算。判定/生死/回合全在服务端
 ## （`src/graphwar_game_server.rs`；`docs/134` §7.1 第 3 条）。
@@ -3487,7 +3382,7 @@ func _on_online_message(kind: String, body: Dictionary) -> void:
 			var so := _online_soldier_by_entity(owner_id)
 			if not so.is_empty():
 				_functions[int(so.player)] = GwNetFrame.body_str(body, "function")
-				_refresh_function_list()
+				_sync_widgets_to_root(true)
 		"FunctionPoints":
 			# **弹道的唯一来源**：服务端只广播起点与终点 x（`docs/24` §6.1）。
 			_draw_online_shot(GwNetFrame.body_int(body, "owner_id", -1),
@@ -3732,7 +3627,7 @@ func _process(delta: float) -> void:
 	# 回合时钟 + 超时谓词都在 Rust（`GwTurnClock` → `handle_tick` 的三个合取项，
 	# `0x470989`–`0x4709ec`）：状态（在等开火）、截止 tick、"有人在等"。
 	if not _turn_clock.has_deadline():
-		_update_timer_label()      # `TimerInf`：没有截止时刻（战役关 21/21 都是这一档）
+		_sync_widgets_to_root(false)      # `TimerInf`：Rust 写 5 空格或回合上限
 		return
 	var ticks := int(_turn_clock.advance(delta))
 	# 同时回合的收集阶段：本帧推进的 tick 记进 `_round_ticks`（deadline 的 now 轴），
@@ -3742,7 +3637,7 @@ func _process(delta: float) -> void:
 		_round_ticks += ticks
 		if _turn_driver.round_should_resolve(_round_ticks):
 			_resolve_simultaneous_round()
-			_update_timer_label()
+			_sync_widgets_to_root(true)
 			return
 	if String(_turn_clock.decide(_shot_in_flight, _running)) == "auto_fire":
 		# 原版到点做的**不是**换手，而是 `call fire_functions`（`0x4709ec`）：
@@ -3751,79 +3646,120 @@ func _process(delta: float) -> void:
 		if not fire():
 			_status("回合时限到，没有可提交的函数 ⇒ 换手")
 			_next_turn(true)
-	_update_timer_label()
+	_sync_widgets_to_root(false)
 
-## 倒计时。**无限时限时原版是空白**（观测：`orig_campaign_play.png` 左下角没有任何字符，
-## 而 LAN 局同样位置显示 `00:58`）—— 所以这里给空串，不给 `∞`。
-func _update_timer_label() -> void:
-	if _timer_label == null:
+# ---------------------------------------------------------------- 实时 Rust PlayScreenControl 委托
+
+func _native_root() -> Node:
+	return get_node_or_null("/root/GraphwarRootNode")
+
+## 由 `App._apply_root_actions` 在 Rust `GraphwarPlayScreenControl::toggle_names` 后调用，
+## 同步 `EntityDrawer` 名字显示（`ShowNames` 按钮图标已由 Rust 直接更新）。
+func sync_show_names_from_root(show_names: bool) -> void:
+	_set_show_names(show_names)
+
+## 由 `App._apply_root_actions` 在 Rust `GraphwarPlayScreenControl::toggle_view_functions` 后调用，
+## 立即驱动一次 4 段 `process`（`ViewFunctionButton` 图标与二态开关已由 Rust 直接更新）。
+func sync_widgets_from_root() -> void:
+	_sync_widgets_to_root(false)
+
+## 将当前对局/回放/联机快照交给 `/root/GraphwarRootNode.play_screen_sync_widgets`，
+## 由实时 Rust `GraphwarPlayScreenControl::process` 统一驱动 `TimerLabel` / `ViewFunctionsLabel` /
+## `PlayPauseButton` / `YButton` 四段。
+func _sync_widgets_to_root(mark_fn_dirty := false) -> void:
+	var root := _native_root()
+	if root == null or not root.has_method("play_screen_sync_widgets"):
 		return
+	if mark_fn_dirty and root.has_method("play_screen_on_function_event"):
+		root.call("play_screen_on_function_event")
 	var app_node := app()
-	if app_node == null:
-		return
-	# 两条路径，**两条不同的轴**（原版就是这样，见 `docs/06-verification.md` (6-150)）：
-	# * 联机 = 服务端绝对 tick 轴（`end_of_turn_tick − 平面 tick`，`0x3dcd47`）；
-	# * 本地局 = `GwTurnClock`（时长 − 本回合已过 tick；本地没有服务端的 `EndOfTurnInfo`）。
-	# 两者 `-1.0` 都表示"这一档没有截止" ⇒ 标签空白（`TimerInf`）。
-	var left := _online_seconds_left if _online_mode else _turn_clock.seconds_left()
-	_timer_label.text = "" if left < 0.0 else GwModes.format_clock(left)
+	var fn_mode := int(app_node.state.function_mode) if app_node != null else 0
+	var now_tick := 0
+	var end_of_turn_tick := -1
+	var turn_limit := -1
+	var turn_count := 0
+	var game_state := 2
+	var tick_override_nanos := 0
+	var pending_entries: Array = []
+	var history_entries: Array = []
 
-# ---------------------------------------------------------------- 附加按钮与显示开关
-
-## 复刻 `ShowExtraButtons.gd`：按下 → 取反 force_show、切图标、重排顶上留白。
-func toggle_names() -> void:
-	_show_names = not _show_names
-	_set_show_names(_show_names)
-	_names_button.icon = GwIcons.get_icon("view_names" if _show_names else "hide_names")
-
-## 原版 `toggle_view_functions`：三张图标 = 三种「查看函数」档位。
-func toggle_view_functions() -> void:
-	_view_mode = (_view_mode + 1) % VIEW_MODES.size()
-	_view_func_button.icon = GwIcons.get_icon(VIEW_MODES[_view_mode])
-	_show_function_overlay = _view_mode != 0
-	_view_functions_label.visible = _show_function_overlay
-	_refresh_function_list()
-
-## 原版 `toggle_mute`：`AudioServer.set_bus_mute`（`docs/111`/`docs/118` §2 的字段集里
-## 有 `muted`，与这条调用对得上）。本项目没有音频资源，但总线静音是真实生效的。
-func toggle_mute() -> void:
-	_muted = not _muted
-	_mute_button.icon = GwIcons.get_icon("mute" if _muted else "unmute")
-	var bus := AudioServer.get_bus_index("Master")
-	if bus >= 0:
-		AudioServer.set_bus_mute(bus, _muted)
-
-func _refresh_function_list() -> void:
-	if _view_functions_label == null:
-		return
-	var app_node := app()
-	if app_node == null:
-		return
-	var lines: Array[String] = []
 	if _replay_mode and _replay != null:
-		# 回放里的函数表在事件里（`FunctionInfo.owner_id` = 士兵号，`docs/79` §1），
-		# 不在 `state.players` 里 —— 那张表在回放模式下是空的。
+		var snap: Dictionary = _replay.snapshot()
+		now_tick = int(snap.get("tick", 0))
+		turn_count = int(snap.get("turn_count", 0))
+		fn_mode = 1 if String(snap.get("function_mode", "")) == "DiffEqFunction" else 0
+		tick_override_nanos = 0 if bool(snap.get("playing", false)) else 1000000000
+		var gs_name := String(snap.get("game_state", "WaitingForFunctions"))
+		game_state = _game_state_byte(gs_name)
 		var funcs: Dictionary = _replay.functions()
 		for owner in funcs.keys():
-			lines.append("[color=white]soldier %d: f(x) = %s[/color]"
-				% [int(owner), String(funcs[owner])])
-		_view_functions_label.clear()
-		_view_functions_label.append_text(
-			"[outline_size=4][outline_color=black]%s[/outline_color][/outline_size]"
-			% "\n".join(lines))
-		return
-	for pi in app_node.state.players.size():
-		var p: Dictionary = app_node.state.players[pi]
-		if _view_mode == 0 and int(pi) != int(_active):
-			continue
-		var fn := String(_functions.get(pi, ""))
-		if fn == "":
-			fn = "—"
-		var color := "green" if int(pi) == int(_active) else "white"
-		lines.append("[color=%s]%s: f(x) = %s[/color]" % [color, String(p.name), fn])
-	_view_functions_label.clear()
-	_view_functions_label.append_text(
-		"[outline_size=4][outline_color=black]%s[/outline_color][/outline_size]" % "\n".join(lines))
+			var oid := int(owner)
+			history_entries.append({
+				"soldier_id": oid,
+				"player_id": oid,
+				"name": "soldier %d" % oid,
+				"text": String(funcs[owner]),
+			})
+	elif _online_mode:
+		var room := _online_room()
+		var eot := int(room.get("end_of_turn_tick", 0))
+		var tmode := String(room.get("time_mode", ""))
+		now_tick = int(_plane.call("integer_tick_now")) if _plane != null else 0
+		if eot > 0 and tmode != "TimerInf":
+			end_of_turn_tick = eot
+		game_state = 6 if _online_ending else (5 if _shot_in_flight else 2)
+		history_entries = _function_history
+	else:
+		if _turn_clock.has_deadline():
+			now_tick = int(_turn_clock.elapsed_ticks())
+			end_of_turn_tick = int(_turn_clock.duration_ticks())
+		elif _rules != null and int(_rules.turn_limit()) > 0:
+			turn_limit = int(_rules.turn_limit())
+			turn_count = int(_flow.turns_used())
+		game_state = 5 if _shot_in_flight else (2 if _running else 6)
+		history_entries = _function_history
+	if app_node != null and not _replay_mode:
+		for pi in app_node.state.players.size():
+			var fn_text := String(_functions.get(pi, ""))
+			if fn_text == "":
+				continue
+			var p: Dictionary = app_node.state.players[pi]
+			var col := Color(50.0 / 255.0, 50.0 / 255.0, 50.0 / 255.0, 1.0)
+			for s in _soldiers:
+				if int(s.get("player", -1)) == pi:
+					col = s.get("color", col)
+					break
+			pending_entries.append({
+				"soldier_id": pi,
+				"player_id": pi,
+				"name": String(p.get("name", "")),
+				"text": fn_text,
+				"color": col,
+			})
+
+	root.call("play_screen_sync_widgets", {
+		"has_game_client": true,
+		"now_tick": now_tick,
+		"end_of_turn_tick": end_of_turn_tick,
+		"turn_limit": turn_limit,
+		"turn_count": turn_count,
+		"game_state": game_state,
+		"function_mode": fn_mode,
+		"tick_override_nanos": tick_override_nanos,
+		"pending_entries": pending_entries,
+		"history_entries": history_entries,
+	})
+
+static func _game_state_byte(name: String) -> int:
+	match name:
+		"Setup": return 0
+		"StartingGame": return 1
+		"WaitingForFunctions": return 2
+		"CalculatingResults": return 3
+		"SynchronizingResults": return 4
+		"ExecutingResults": return 5
+		"EndingGame": return 6
+		_: return 2
 
 ## 诊断用（**不显示**）。原版没有这行字，用户实测明确指出多了一行说明。
 func _status(text_: String) -> void:

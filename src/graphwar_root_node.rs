@@ -2971,7 +2971,7 @@ mod node_class {
 
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -2983,6 +2983,12 @@ use godot::prelude::*;
 
 use crate::_scaffold::player_config_file::{GodotPlayerConfigEnv, GodotPlayerConfigFile};
 use crate::button_manager::ButtonManager;
+use crate::function_history_recorder::FunctionData;
+use crate::graphwar_audio_control::{
+    godot_host::{ActiveFunctionSnapshot, GodotAudioControl},
+    GraphwarAudioControl, SoundSlot, HUMM_PAUSED_SENTINEL, HUM_BUFFER_LENGTH, HUM_MIX_RATE,
+    MASTER_BUS, MUTE_BUTTON_NODE, PCM_FULL_SCALE, SFX_HUMM,
+};
 use crate::graphwar_campaign_control::{
     level_info_by_key, CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl,
     JoinLevelTimeDisplay, LiveCampaignControl, CAMPAIGN_LEVEL_COUNT,
@@ -2990,6 +2996,13 @@ use crate::graphwar_campaign_control::{
 use crate::graphwar_logger::GraphwarLogger;
 use crate::graphwar_module_container::{self, MODULES};
 use crate::graphwar_nodes::GraphwarNodes;
+use crate::graphwar_play_screen_control::{
+    godot_host::{
+        GodotPlayScreenHost, PendingFunctionEntry, PlayScreenButtonTextures,
+        PlayScreenFrameSnapshot,
+    },
+    PlayPauseIcon, TeamOverview, VictoryTextureKind,
+};
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_player_screen_control::{LivePlayerScreenControl, SKINS_VBOX};
 use crate::graphwar_root_node::{
@@ -3141,8 +3154,8 @@ enum AppBridgeAction {
     StopLanAndBroker,
     AddBot(u32),
     ToggleMute(bool),
-    ToggleNames,
-    ToggleViewFunctions,
+    ToggleNames(bool),
+    ToggleViewFunctions(bool),
     ReplayUpdate,
     BackendButton(String),
 }
@@ -3191,11 +3204,13 @@ impl AppBridgeAction {
                 d.set("op", &GString::from("toggle_mute"));
                 d.set("muted", *muted);
             }
-            Self::ToggleNames => {
+            Self::ToggleNames(show_names) => {
                 d.set("op", &GString::from("toggle_names"));
+                d.set("show_names", *show_names);
             }
-            Self::ToggleViewFunctions => {
+            Self::ToggleViewFunctions(view_functions) => {
                 d.set("op", &GString::from("toggle_view_functions"));
+                d.set("view_functions", *view_functions);
             }
             Self::ReplayUpdate => {
                 d.set("op", &GString::from("replay_update"));
@@ -3308,6 +3323,8 @@ struct LiveCommandBusHost<'a> {
     last_queried: &'a mut GString,
     texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
     player_config: &'a Rc<RefCell<GraphwarPlayerConfig>>,
+    play_screen_control: Option<&'a Rc<RefCell<GodotPlayScreenHost>>>,
+    audio_control: Option<&'a Rc<RefCell<GodotAudioControl>>>,
     logger: &'a mut GraphwarLogger,
     is_leader_local: bool,
     actions: Vec<AppBridgeAction>,
@@ -3416,16 +3433,31 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
         let next = !self.player_config.borrow().muted;
         let mut file = GodotPlayerConfigFile::default();
         self.player_config.borrow_mut().set_muted(next, &mut file);
-        apply_mute_to_tree(&self.self_node, self.texture_loader, next);
+        if let Some(audio) = self.audio_control {
+            audio.borrow_mut().set_muted(next);
+        } else {
+            apply_mute_to_tree(&self.self_node, self.texture_loader, next);
+        }
         self.actions.push(AppBridgeAction::ToggleMute(next));
     }
 
     fn on_toggle_names(&mut self) {
-        self.actions.push(AppBridgeAction::ToggleNames);
+        let show_names = if let Some(psc) = self.play_screen_control {
+            psc.borrow_mut().toggle_names()
+        } else {
+            true
+        };
+        self.actions.push(AppBridgeAction::ToggleNames(show_names));
     }
 
     fn on_toggle_view_functions(&mut self) {
-        self.actions.push(AppBridgeAction::ToggleViewFunctions);
+        let view_functions = if let Some(psc) = self.play_screen_control {
+            psc.borrow_mut().toggle_view_functions()
+        } else {
+            false
+        };
+        self.actions
+            .push(AppBridgeAction::ToggleViewFunctions(view_functions));
     }
 
     fn on_replay_update(&mut self) {
@@ -3538,6 +3570,17 @@ pub struct GraphwarRootNode {
 
     /// 战役控制器（原版 `GraphwarCampaignControl`，在 `ready` 中挂载并执行 `load_current_level`）。
     campaign_control: Option<Rc<RefCell<LiveCampaignControl>>>,
+
+    /// 对局界面控件控制器（原版 `GraphwarPlayScreenControl`，在 `ready` 中挂载）。
+    play_screen_control: Option<Rc<RefCell<GodotPlayScreenHost>>>,
+
+    /// 音频控制器（原版 `GraphwarAudioControl`，在 `ready` 中挂载）。
+    audio_control: Option<Rc<RefCell<GodotAudioControl>>>,
+
+    /// 供实时音频宿主推进 `process` 的帧时钟与活跃弹道快照。
+    audio_tick: u32,
+    audio_tick_override_nanos: u32,
+    audio_active_functions: Vec<ActiveFunctionSnapshot>,
 
     /// 按钮管理器（原版 `ButtonManager`，在 `ready` 中先于 `PlayerScreenControl::load_items` 挂载）。
     button_manager: Option<ButtonManager>,
@@ -3737,8 +3780,80 @@ impl GraphwarRootNode {
 
     /// 同步 Master 总线静音状态与（若存在）`MuteButton` 图标。
     fn apply_mute_state(&self, muted: bool) {
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_muted(muted);
+        } else {
+            let self_node = self.to_gd().upcast::<Node>();
+            apply_mute_to_tree(&self_node, &self.texture_loader, muted);
+        }
+    }
+
+    /// 供下游 Rust 节点/控制器借用的对局界面控制器共享句柄。
+    pub fn play_screen_control(&self) -> Option<Rc<RefCell<GodotPlayScreenHost>>> {
+        self.play_screen_control.clone()
+    }
+
+    /// 供下游 Rust 节点/控制器借用的音频控制器共享句柄。
+    pub fn audio_control(&self) -> Option<Rc<RefCell<GodotAudioControl>>> {
+        self.audio_control.clone()
+    }
+
+    /// 真场景模式下挂载 `GodotPlayScreenHost`（`TimerLabel` / `ViewFunctionsLabel` /
+    /// `ViewFunctionButton` / `ShowNames` / `PlayPauseButton` / `YButton` + `EndGamePopUp`）。
+    fn mount_play_screen_control_if_present(&mut self) {
+        if self.play_screen_control.is_some() || self.wiring.is_some() {
+            return;
+        }
+        let Some(play_screen) = self.screens.get(Screen::PlayScreen.name()).cloned() else {
+            return;
+        };
+        let end_game_pop_up = self.screens.get(Screen::EndGamePopUp.name()).cloned();
+        let textures = PlayScreenButtonTextures::from_texture_loader(&self.texture_loader.borrow());
+        if let Some(host) =
+            GodotPlayScreenHost::bind_from_play_screen(play_screen, end_game_pop_up, textures)
+        {
+            self.play_screen_control = Some(Rc::new(RefCell::new(host)));
+        }
+    }
+
+    /// 真场景模式下挂载 `GodotAudioControl`（加载 5 静态音量槽 + `humm.wav`，绑定 `MuteButton`
+    /// 并应用 `user://player.config` 中的初始静音状态）。
+    fn mount_audio_control_if_present(&mut self) {
+        if self.audio_control.is_some() || self.wiring.is_some() {
+            return;
+        }
+        if !self.screens.contains_key(Screen::PlayScreen.name()) {
+            return;
+        }
         let self_node = self.to_gd().upcast::<Node>();
-        apply_mute_to_tree(&self_node, &self.texture_loader, muted);
+        let mut audio = GodotAudioControl::new(self_node.clone(), None);
+        if let Some(mute_btn) =
+            GraphwarNodes::get_node_by_name_rec::<Button>(self_node, MUTE_BUTTON_NODE)
+        {
+            let loader = self.texture_loader.borrow();
+            audio.attach_mute_button(
+                mute_btn,
+                loader.get_mute_button_texture(false),
+                loader.get_mute_button_texture(true),
+            );
+        }
+        let initial_muted = self.player_config.borrow().muted;
+        audio.set_muted(initial_muted);
+        self.audio_control = Some(Rc::new(RefCell::new(audio)));
+    }
+
+    /// 推动一次 `GodotAudioControl::process`（播放到期音效、维护活跃 `humm` 通道并释放已完成节点）。
+    fn pump_audio_frame(&mut self) {
+        let Some(audio) = &self.audio_control else {
+            return;
+        };
+        audio.borrow_mut().process(
+            true,
+            self.audio_tick,
+            self.audio_tick as f32,
+            self.audio_tick_override_nanos,
+            &self.audio_active_functions,
+        );
     }
 
     /// 查找全局 `/root/App` 过渡桥节点（仅客户端运行期存在，独立单测场景下为 `None`）。
@@ -3838,6 +3953,8 @@ impl GraphwarRootNode {
                 last_queried: &mut self.last_queried,
                 texture_loader: &self.texture_loader,
                 player_config: &self.player_config,
+                play_screen_control: self.play_screen_control.as_ref(),
+                audio_control: self.audio_control.as_ref(),
                 logger: &mut self.logger,
                 is_leader_local,
                 actions: Vec::new(),
@@ -4128,6 +4245,11 @@ impl INode for GraphwarRootNode {
             player_config: Rc::new(RefCell::new(player_config)),
             player_screen_control: None,
             campaign_control: None,
+            play_screen_control: None,
+            audio_control: None,
+            audio_tick: 0,
+            audio_tick_override_nanos: 0,
+            audio_active_functions: Vec::new(),
             button_manager: None,
             button_tx,
             button_rx,
@@ -4148,39 +4270,63 @@ impl INode for GraphwarRootNode {
         }
     }
 
-    /// `_ready`：扫描 `ScreensControl`、先挂载 `ButtonManager`、再挂载 `GraphwarCampaignControl`
-    /// 与 `LivePlayerScreenControl`，最后设置 `VersionLabel`。
+    /// `_ready`：扫描 `ScreensControl`、先挂载 `ButtonManager`、再挂载 `GraphwarCampaignControl`、
+    /// `GodotPlayScreenHost`、`GodotAudioControl` 与 `LivePlayerScreenControl`，最后设置 `VersionLabel`。
     fn ready(&mut self) {
         self.ready_calls += 1;
         self.ensure_scene_graph();
         self.mount_button_manager_if_present();
         self.mount_campaign_control_if_present();
+        self.mount_play_screen_control_if_present();
+        self.mount_audio_control_if_present();
         self.mount_player_screen_if_present();
         self.apply_version_label_if_present();
     }
 
-    /// `_process`：排空 `ButtonManager` 推送到命令通道的按钮命令并派发给 `process_button_pressed`。
+    /// `_process`：排空 `ButtonManager` 命令通道并派发至 `process_button_pressed`，
+    /// 同时驱动实时 `GodotAudioControl::process`。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
         let mut pending = Vec::new();
         while let Ok(cmd) = self.button_rx.try_recv() {
             pending.push(cmd);
         }
-        if pending.is_empty() {
-            return;
-        }
-        let mut all_actions = VarArray::new();
-        for cmd in pending {
-            let actions = self.dispatch_command_collecting_actions(&cmd);
-            for action in actions.iter_shared() {
-                all_actions.push(&action);
+        if !pending.is_empty() {
+            let mut all_actions = VarArray::new();
+            for cmd in pending {
+                let actions = self.dispatch_command_collecting_actions(&cmd);
+                for action in actions.iter_shared() {
+                    all_actions.push(&action);
+                }
+            }
+            if !all_actions.is_empty() {
+                if let Some(mut app) = self.app_node() {
+                    if app.has_method("_apply_root_actions") {
+                        app.call_deferred("_apply_root_actions", &[all_actions.to_variant()]);
+                    }
+                }
             }
         }
-        if !all_actions.is_empty() {
-            if let Some(mut app) = self.app_node() {
-                if app.has_method("_apply_root_actions") {
-                    app.call_deferred("_apply_root_actions", &[all_actions.to_variant()]);
+        if let Some(audio) = &self.audio_control {
+            let needs_pump = {
+                let a = audio.borrow();
+                a.core.pending() > 0
+                    || !self.audio_active_functions.is_empty()
+                    || a.has_active_humm_players()
+            };
+            if needs_pump {
+                if !self.audio_active_functions.is_empty()
+                    && self.audio_tick_override_nanos != HUMM_PAUSED_SENTINEL
+                {
+                    self.audio_tick = self.audio_tick.wrapping_add(1);
                 }
+                audio.borrow_mut().process(
+                    true,
+                    self.audio_tick,
+                    self.audio_tick as f32,
+                    self.audio_tick_override_nanos,
+                    &self.audio_active_functions,
+                );
             }
         }
     }
@@ -4607,6 +4753,661 @@ impl GraphwarRootNode {
             psc.borrow().update_buttons_background(&saved_skin, &loader);
         }
         self.apply_mute_state(muted);
+    }
+
+    /// 剥离可选资产目录前缀并返回短名（空串返回 `None`）。
+    fn strip_asset_prefix<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let short = trimmed.strip_prefix(prefix).unwrap_or(trimmed);
+        if short.is_empty() {
+            None
+        } else {
+            Some(short)
+        }
+    }
+
+    fn sound_slot_hex_label(slot: SoundSlot) -> String {
+        format!("0x{:02x}", slot.offset())
+    }
+
+    fn dict_i64(dict: &VarDictionary, key: &str, default: i64) -> i64 {
+        dict.get(key)
+            .and_then(|v| v.try_to::<i64>().ok())
+            .unwrap_or(default)
+    }
+
+    fn dict_bool(dict: &VarDictionary, key: &str, default: bool) -> bool {
+        dict.get(key)
+            .and_then(|v| v.try_to::<bool>().ok())
+            .unwrap_or(default)
+    }
+
+    fn dict_string(dict: &VarDictionary, key: &str) -> String {
+        dict.get(key)
+            .and_then(|v| v.try_to::<GString>().ok())
+            .map(|s| s.to_string())
+            .unwrap_or_default()
+    }
+
+    fn dict_color_rgb(dict: &VarDictionary, key: &str) -> Option<[u8; 3]> {
+        let c = dict.get(key)?.try_to::<Color>().ok()?;
+        Some([
+            (c.r * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c.g * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c.b * 255.0).round().clamp(0.0, 255.0) as u8,
+        ])
+    }
+
+    // -----------------------------------------------------------------------
+    // Wave 3 Batch 3B：实时 `GodotPlayScreenHost` + `GodotEndGamePopUpHost` 入口
+    // -----------------------------------------------------------------------
+
+    /// `GodotPlayScreenHost` 是否已在真场景树中挂载。
+    #[func]
+    fn play_screen_control_mounted(&self) -> bool {
+        self.play_screen_control.is_some()
+    }
+
+    /// 切换 5 个对局/回放布局节点的可见性（直接走 `CanvasItem::set_visible`）。
+    #[func]
+    fn play_screen_set_replay_buttons(&mut self, replay: bool) -> i64 {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        let Some(psc) = &self.play_screen_control else {
+            return 0;
+        };
+        psc.borrow_mut().set_replay_buttons(replay) as i64
+    }
+
+    /// 对局屏当前名字显示开关态（原版初值 `true`）。
+    #[func]
+    fn play_screen_show_names(&self) -> bool {
+        self.play_screen_control
+            .as_ref()
+            .map(|p| p.borrow().show_names())
+            .unwrap_or(true)
+    }
+
+    /// 对局屏当前二态函数历史开关态（原版初值 `false`）。
+    #[func]
+    fn play_screen_view_functions(&self) -> bool {
+        self.play_screen_control
+            .as_ref()
+            .map(|p| p.borrow().view_functions())
+            .unwrap_or(false)
+    }
+
+    /// 清空 `ViewFunctionsLabel` 并复位状态脏位（新开局/退出对局时调用）。
+    #[func]
+    fn play_screen_clear_state(&mut self) {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        if let Some(psc) = &self.play_screen_control {
+            psc.borrow_mut().reset_for_match();
+        }
+    }
+
+    /// 标记函数信息/开火事件脏位，触发 `ViewFunctionsLabel` 刷新。
+    #[func]
+    fn play_screen_on_function_event(&mut self) {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        if let Some(psc) = &self.play_screen_control {
+            psc.borrow_mut().on_function_event();
+        }
+    }
+
+    /// 驱动实时 `GraphwarPlayScreenControl::process` 四段同步：
+    /// A `TimerLabel`（含 5 空格空白）、B `ViewFunctionsLabel`（二态 + 逆序历史）、
+    /// C `PlayPauseButton`（暂停哨兵图标）、D `YButton`（微分方程模式启用）。
+    #[func]
+    fn play_screen_sync_widgets(&mut self, state: VarDictionary) -> VarDictionary {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        let mut out = VarDictionary::new();
+        let Some(psc) = &self.play_screen_control else {
+            out.set("ran", false);
+            return out;
+        };
+
+        let end_raw = Self::dict_i64(&state, "end_of_turn_tick", -1);
+        let limit_raw = Self::dict_i64(&state, "turn_limit", -1);
+        let mut snap = PlayScreenFrameSnapshot {
+            has_game_client: Self::dict_bool(&state, "has_game_client", true),
+            now_tick: Self::dict_i64(&state, "now_tick", 0).max(0) as u32,
+            end_of_turn_tick: (end_raw >= 0).then_some(end_raw as u32),
+            turn_limit: (limit_raw >= 0).then_some(limit_raw as u32),
+            turn_count: Self::dict_i64(&state, "turn_count", 0).max(0) as u32,
+            game_state: Self::dict_i64(&state, "game_state", 2).clamp(0, 255) as u8,
+            function_mode: Self::dict_i64(&state, "function_mode", 0).clamp(0, 255) as u8,
+            tick_override_nanos: Self::dict_i64(&state, "tick_override_nanos", 0).max(0) as u32,
+            pending: Vec::new(),
+            player_names: HashMap::new(),
+            player_colors: HashMap::new(),
+            history: Vec::new(),
+        };
+
+        if let Some(arr) = state
+            .get("pending_entries")
+            .and_then(|v| v.try_to::<VarArray>().ok())
+        {
+            for item in arr.iter_shared() {
+                if let Ok(d) = item.try_to::<VarDictionary>() {
+                    let soldier_id = Self::dict_i64(&d, "soldier_id", 0).max(0) as u32;
+                    let player_id = Self::dict_i64(&d, "player_id", soldier_id as i64).max(0) as u32;
+                    let name = Self::dict_string(&d, "name");
+                    let text = Self::dict_string(&d, "text");
+                    if !name.is_empty() {
+                        snap.player_names.insert(player_id, name);
+                    }
+                    if let Some(rgb) = Self::dict_color_rgb(&d, "color") {
+                        snap.player_colors.insert(player_id, rgb);
+                    }
+                    snap.pending.push(PendingFunctionEntry {
+                        soldier_id,
+                        player_id,
+                        text,
+                    });
+                }
+            }
+        }
+
+        if let Some(arr) = state
+            .get("history_entries")
+            .and_then(|v| v.try_to::<VarArray>().ok())
+        {
+            for item in arr.iter_shared() {
+                if let Ok(d) = item.try_to::<VarDictionary>() {
+                    let soldier_id = Self::dict_i64(&d, "soldier_id", 0).max(0) as u32;
+                    let player_id = Self::dict_i64(&d, "player_id", 0).max(0) as u32;
+                    let name = Self::dict_string(&d, "name");
+                    let text = Self::dict_string(&d, "text");
+                    if !name.is_empty() {
+                        snap.player_names.insert(player_id, name);
+                    }
+                    if let Some(rgb) = Self::dict_color_rgb(&d, "color") {
+                        snap.player_colors.insert(player_id, rgb);
+                    }
+                    snap.history.push(FunctionData {
+                        soldier_id,
+                        player_id,
+                        text,
+                    });
+                }
+            }
+        }
+
+        let report = psc.borrow_mut().process_snapshot(&snap);
+        out.set("ran", report.ran);
+        out.set(
+            "timer_text",
+            &GString::from(report.timer_text.as_deref().unwrap_or("")),
+        );
+        out.set("view_functions_refreshed", report.view_functions_refreshed);
+        out.set(
+            "pending_entries_appended",
+            report.pending_entries_appended as i64,
+        );
+        out.set(
+            "history_entries_appended",
+            report.history_entries_appended as i64,
+        );
+        out.set(
+            "play_pause_paused",
+            matches!(report.play_pause_icon_updated, Some(PlayPauseIcon::Play)),
+        );
+        out.set(
+            "y_button_disabled",
+            psc.borrow().y_button.is_disabled(),
+        );
+        out
+    }
+
+    /// 胜方字节真值表（直接转发至 `crate::turnstate::winner_byte`：`0`=Team1、`1`=Team2、`2`=Tie）。
+    #[func]
+    fn end_game_winner_byte(
+        &self,
+        team1_alive: bool,
+        team2_alive: bool,
+        turn_limit_set: bool,
+    ) -> i64 {
+        i64::from(crate::turnstate::winner_byte(
+            team1_alive,
+            team2_alive,
+            turn_limit_set,
+        ))
+    }
+
+    /// 驱动实时 `GodotEndGamePopUpHost` 填充 `EndGamePopUp` 节点树：
+    /// 重置 1..=10 槽、写入胜负横幅（含旁观/回放空串）、填充胜方玩家或靶子兜底或平局 `empty_set.svg`。
+    #[func]
+    fn update_end_game_pop_up(&mut self, payload: VarDictionary) -> VarDictionary {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        let mut out = VarDictionary::new();
+        let Some(psc) = &self.play_screen_control else {
+            out.set("ok", false);
+            return out;
+        };
+        if psc.borrow().end_game_pop_up.is_none() {
+            if let Some(popup) = self.screens.get(Screen::EndGamePopUp.name()).cloned() {
+                psc.borrow_mut().set_end_game_pop_up(popup);
+            }
+        }
+
+        let winner_byte = Self::dict_i64(&payload, "winner_byte", 2).clamp(0, 2) as u8;
+        let overview = TeamOverview {
+            has_local_team1: Self::dict_bool(&payload, "has_local_team1", false),
+            has_local_team2: Self::dict_bool(&payload, "has_local_team2", false),
+            team1_on_turn: Self::dict_bool(&payload, "team1_on_turn", false),
+            team2_on_turn: Self::dict_bool(&payload, "team2_on_turn", false),
+        };
+
+        let mut players: Vec<u32> = Vec::new();
+        let mut positions: Vec<u32> = Vec::new();
+        let mut teams: HashMap<u32, u8> = HashMap::new();
+        let mut looks: HashMap<u32, (String, String, String)> = HashMap::new();
+
+        if let Some(arr) = payload
+            .get("players")
+            .and_then(|v| v.try_to::<VarArray>().ok())
+        {
+            for (idx, item) in arr.iter_shared().enumerate() {
+                if let Ok(d) = item.try_to::<VarDictionary>() {
+                    let id = Self::dict_i64(&d, "id", (idx as i64) + 1).max(0) as u32;
+                    let team = Self::dict_i64(&d, "team", -1);
+                    players.push(id);
+                    if team == 0 || team == 1 {
+                        teams.insert(id, team as u8);
+                    }
+                    looks.insert(
+                        id,
+                        (
+                            Self::dict_string(&d, "skin"),
+                            Self::dict_string(&d, "face"),
+                            Self::dict_string(&d, "hat"),
+                        ),
+                    );
+                }
+            }
+        }
+
+        if let Some(arr) = payload
+            .get("positions")
+            .and_then(|v| v.try_to::<VarArray>().ok())
+        {
+            for (idx, item) in arr.iter_shared().enumerate() {
+                if let Ok(d) = item.try_to::<VarDictionary>() {
+                    let id = Self::dict_i64(&d, "id", 1000 + idx as i64).max(0) as u32;
+                    let team = Self::dict_i64(&d, "team", -1);
+                    positions.push(id);
+                    if team == 0 || team == 1 {
+                        teams.insert(id, team as u8);
+                    }
+                    looks.entry(id).or_insert_with(|| {
+                        (
+                            Self::dict_string(&d, "skin"),
+                            Self::dict_string(&d, "face"),
+                            Self::dict_string(&d, "hat"),
+                        )
+                    });
+                }
+            }
+        }
+
+        let loader = self.texture_loader.borrow();
+        let result = psc.borrow().update_end_game_pop_up(
+            overview,
+            winner_byte,
+            players,
+            positions,
+            teams,
+            |kind, entity_id| {
+                let (skin, face, hat) = looks.get(&entity_id)?;
+                match kind {
+                    VictoryTextureKind::Skin => {
+                        let short = Self::strip_asset_prefix(skin, "skins/")?;
+                        loader.get_skin_texture(short)
+                    }
+                    VictoryTextureKind::Face => {
+                        let short = Self::strip_asset_prefix(face, "faces/")?;
+                        loader.get_face_texture(short)
+                    }
+                    VictoryTextureKind::Hat => {
+                        let short = Self::strip_asset_prefix(hat, "hats/")?;
+                        loader.get_hat_texture(short)
+                    }
+                }
+            },
+        );
+        drop(loader);
+
+        if let Some(res) = result {
+            out.set("ok", true);
+            out.set("team_text", &GString::from(res.team_text));
+            out.set("self_text", &GString::from(res.self_text));
+            out.set("slots_reset", res.slots_reset as i64);
+            out.set("victory_icons_count", res.victory_icons_added.len() as i64);
+            out.set("used_position_fallback", res.used_position_fallback);
+            out.set("tie_icon_added", res.tie_icon_added);
+        } else {
+            out.set("ok", false);
+        }
+        out
+    }
+
+    // -----------------------------------------------------------------------
+    // Wave 3 Batch 3B：实时 `GodotAudioControl` 入口
+    // -----------------------------------------------------------------------
+
+    /// `GodotAudioControl` 是否已在真场景树中挂载。
+    #[func]
+    fn audio_control_mounted(&self) -> bool {
+        self.audio_control.is_some()
+    }
+
+    /// 缺失的原版音频资源列表（全齐时为空数组）。
+    #[func]
+    fn audio_missing_assets(&self) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        if let Some(audio) = &self.audio_control {
+            for p in audio.borrow().missing_assets() {
+                out.push(&GString::from(p.as_str()));
+            }
+        }
+        out
+    }
+
+    /// 成功载入的原版音频资产总数（5 槽 MP3 + `humm.wav` = 6）。
+    #[func]
+    fn audio_loaded_count(&self) -> i64 {
+        self.audio_control
+            .as_ref()
+            .map(|a| a.borrow().loaded_asset_count() as i64)
+            .unwrap_or(0)
+    }
+
+    /// 5 个静态音量资源槽的元数据与加载状态。
+    #[func]
+    fn audio_slot_info(&self) -> VarArray {
+        let mut arr = VarArray::new();
+        let audio_ref = self.audio_control.as_ref().map(|a| a.borrow());
+        for slot in SoundSlot::ALL {
+            let mut d = VarDictionary::new();
+            let label = Self::sound_slot_hex_label(slot);
+            d.set("slot", &GString::from(label.as_str()));
+            d.set("offset", slot.offset() as i64);
+            d.set("path", &GString::from(slot.path()));
+            d.set("volume_db", slot.volume_db() as f64);
+            d.set(
+                "loaded",
+                audio_ref.as_ref().is_some_and(|a| a.slot_loaded(slot)),
+            );
+            arr.push(&d);
+        }
+        arr
+    }
+
+    /// `humm.wav` 流式生成器常数与加载状态。
+    #[func]
+    fn audio_humm_config(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        d.set("path", &GString::from(SFX_HUMM));
+        d.set("master_bus", &GString::from(MASTER_BUS));
+        d.set("mix_rate", HUM_MIX_RATE as f64);
+        d.set("buffer_length", HUM_BUFFER_LENGTH as f64);
+        d.set("pcm_full_scale", PCM_FULL_SCALE as f64);
+        d.set(
+            "frames_per_buffer",
+            GraphwarAudioControl::hum_frames_per_buffer() as i64,
+        );
+        if let Some(audio) = &self.audio_control {
+            let a = audio.borrow();
+            d.set("loaded", a.humm_loaded());
+            d.set("samples", a.humm_sample_count() as i64);
+        } else {
+            d.set("loaded", false);
+            d.set("samples", 0i64);
+        }
+        d
+    }
+
+    /// 触发 `effect_info_event`（4 臂落 3 槽，音量 `-15.0 dB`），若已到期立即驱动播放。
+    #[func]
+    fn audio_effect_info_event(&mut self, kind: i64, start_tick: i64) -> VarDictionary {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        let mut d = VarDictionary::new();
+        let Some(audio) = &self.audio_control else {
+            d.set("ok", false);
+            return d;
+        };
+        let tick_u32 = start_tick.max(0) as u32;
+        let data = audio
+            .borrow_mut()
+            .effect_info_event(kind.clamp(0, 255) as u8, tick_u32);
+        let loaded = audio.borrow().slot_loaded(data.slot);
+        if tick_u32 <= self.audio_tick {
+            self.pump_audio_frame();
+        }
+        let label = Self::sound_slot_hex_label(data.slot);
+        d.set("ok", loaded);
+        d.set("slot", &GString::from(label.as_str()));
+        d.set("path", &GString::from(data.path()));
+        d.set("volume_db", data.volume_db() as f64);
+        d.set("start_tick", data.value as i64);
+        d
+    }
+
+    /// 触发 `soldier_info_event`（`pop.mp3`，`0.0 dB`）。
+    #[func]
+    fn audio_soldier_info_event(&mut self) -> VarDictionary {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        let mut d = VarDictionary::new();
+        let Some(audio) = &self.audio_control else {
+            d.set("ok", false);
+            return d;
+        };
+        let data = audio.borrow_mut().soldier_info_event();
+        let loaded = audio.borrow().slot_loaded(data.slot);
+        self.pump_audio_frame();
+        let label = Self::sound_slot_hex_label(data.slot);
+        d.set("ok", loaded);
+        d.set("slot", &GString::from(label.as_str()));
+        d.set("path", &GString::from(data.path()));
+        d.set("volume_db", data.volume_db() as f64);
+        d
+    }
+
+    /// 触发 `entity_removed_event`（`unpop.mp3`，`-5.0 dB`）。
+    #[func]
+    fn audio_entity_removed_event(&mut self) -> VarDictionary {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        let mut d = VarDictionary::new();
+        let Some(audio) = &self.audio_control else {
+            d.set("ok", false);
+            return d;
+        };
+        let data = audio.borrow_mut().entity_removed_event();
+        let loaded = audio.borrow().slot_loaded(data.slot);
+        self.pump_audio_frame();
+        let label = Self::sound_slot_hex_label(data.slot);
+        d.set("ok", loaded);
+        d.set("slot", &GString::from(label.as_str()));
+        d.set("path", &GString::from(data.path()));
+        d.set("volume_db", data.volume_db() as f64);
+        d
+    }
+
+    /// 触发 `game_state_event`（`state == 1` 时清空待播队列并释放播放器）。
+    #[func]
+    fn audio_game_state_event(&mut self, state: i64) -> i64 {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        let Some(audio) = &self.audio_control else {
+            return 0;
+        };
+        audio.borrow_mut().game_state_event(state.clamp(0, 255) as u8) as i64
+    }
+
+    /// 设置用户静音（更新 `MuteButton` 图标并同步 Master 总线为 `muted | hidden_muted`）。
+    #[func]
+    fn audio_set_muted(&mut self, muted: bool) -> bool {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_muted(muted)
+        } else {
+            self.apply_mute_state(muted);
+            muted
+        }
+    }
+
+    /// 设置隐式静音（仅同步 Master 总线为 `muted | hidden_muted`，绝不改动 `MuteButton` 图标）。
+    #[func]
+    fn audio_set_hidden_muted(&mut self, hidden: bool) -> bool {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_hidden_muted(hidden)
+        } else {
+            hidden
+        }
+    }
+
+    /// 读取用户静音标志。
+    #[func]
+    fn audio_is_muted(&self) -> bool {
+        self.audio_control
+            .as_ref()
+            .map(|a| a.borrow().core.muted)
+            .unwrap_or_else(|| self.player_config.borrow().muted)
+    }
+
+    /// 读取隐式静音标志。
+    #[func]
+    fn audio_is_hidden_muted(&self) -> bool {
+        self.audio_control
+            .as_ref()
+            .map(|a| a.borrow().core.hidden_muted)
+            .unwrap_or(false)
+    }
+
+    /// 读取有效静音（`muted | hidden_muted`）。
+    #[func]
+    fn audio_effective_muted(&self) -> bool {
+        self.audio_control
+            .as_ref()
+            .map(|a| a.borrow().core.effective_mute())
+            .unwrap_or_else(|| self.player_config.borrow().muted)
+    }
+
+    /// 注册一条活跃飞行弹道以驱动 `humm.wav` 音高调制流式合成器。
+    #[func]
+    fn audio_start_humm_trajectory(
+        &mut self,
+        id: i64,
+        active_tick: i64,
+        points: PackedVector2Array,
+    ) {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        let fid = id.max(0) as u32;
+        let atick = active_tick.max(0) as u32;
+        let pts: Vec<(f64, f64)> = points
+            .as_slice()
+            .iter()
+            .map(|p| (f64::from(p.x), f64::from(p.y)))
+            .collect();
+        self.audio_active_functions.retain(|f| f.id != fid);
+        self.audio_active_functions.push(ActiveFunctionSnapshot {
+            id: fid,
+            active_tick: atick,
+            points: pts,
+        });
+        if self.audio_tick <= atick {
+            self.audio_tick = atick.saturating_add(1);
+        }
+        self.pump_audio_frame();
+    }
+
+    /// 清除所有活跃 `humm` 弹道并释放对应生成器节点。
+    #[func]
+    fn audio_clear_humm_trajectories(&mut self) {
+        self.audio_active_functions.clear();
+        self.pump_audio_frame();
+    }
+
+    /// 停止并释放所有活跃的一次性音效与 `humm` 播放器。
+    #[func]
+    fn audio_stop_all(&mut self) {
+        self.audio_active_functions.clear();
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().stop_all();
+        }
+    }
+
+    /// 诊断：读取已触发事件音效日志。
+    #[func]
+    fn audio_played_log(&self) -> VarArray {
+        let mut arr = VarArray::new();
+        if let Some(audio) = &self.audio_control {
+            for rec in audio.borrow().played_log() {
+                let mut d = VarDictionary::new();
+                let label = Self::sound_slot_hex_label(rec.slot);
+                d.set("slot", &GString::from(label.as_str()));
+                d.set("path", &GString::from(rec.slot.path()));
+                d.set("event", &GString::from(rec.event));
+                d.set("start_tick", rec.start_tick as i64);
+                d.set("volume_db", rec.volume_db as f64);
+                d.set("loaded", rec.loaded);
+                arr.push(&d);
+            }
+        }
+        arr
+    }
+
+    /// 清空事件音效诊断日志。
+    #[func]
+    fn audio_clear_played_log(&mut self) {
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().clear_played_log();
+        }
+    }
+
+    /// 诊断：读取当前挂载在场景树上的活跃 `AudioStreamPlayer` 的真实 `(slot, volume_db)`。
+    #[func]
+    fn audio_active_player_volumes(&self) -> VarArray {
+        let mut arr = VarArray::new();
+        if let Some(audio) = &self.audio_control {
+            for (slot, db) in audio.borrow().active_effect_player_volumes() {
+                let mut d = VarDictionary::new();
+                let label = Self::sound_slot_hex_label(slot);
+                d.set("slot", &GString::from(label.as_str()));
+                d.set("volume_db", db as f64);
+                arr.push(&d);
+            }
+        }
+        arr
+    }
+
+    /// 诊断：在隔离空父节点上探测指定资产目录缺失的音频列表（验证缺资产静默降级不崩）。
+    #[func]
+    fn audio_probe_missing_assets(&self, bogus_assets_root: GString) -> PackedStringArray {
+        let dummy = Node::new_alloc();
+        let probe = GodotAudioControl::new(dummy.clone(), Some(&bogus_assets_root.to_string()));
+        let mut out = PackedStringArray::new();
+        for p in probe.missing_assets() {
+            out.push(&GString::from(p.as_str()));
+        }
+        drop(probe);
+        dummy.free();
+        out
     }
 
     /// 模块容器里有多少个**槽**（`graphwar_module_container::MODULES`，25 个模块类型）。
