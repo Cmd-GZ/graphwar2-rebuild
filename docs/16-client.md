@@ -253,7 +253,19 @@
 
 `src/graphwar_root_node.rs` 已落入 `FN_CONSTRUCT`、`FN_READY`、`FN_SHOW_SCREEN`、`show_pop_up`（`0x3af700`）、`GraphwarRootNode::process_button_pressed`（`0x3b0830` 39+2 命令总线，F1）、`AppMode`/`Option<GraphwarGameState>`（C-09）、`FN_BUSY_CHECK`、`FN_STATE_MACHINE`，以及节点类 `node_class::GraphwarRootNode` 的动态 `ScreensControl` 表与 `Rc<RefCell<GodotTextureLoader>>`（118/118 纹理）。
 
-- **〔Wave 3 Batch 3A 已完成：MainMenu / Campaign / JoinLevelPopUp / 小弹窗整屏切换〕**：`GraphwarRootNode::ready` 按原版序挂载活体 `GraphwarCampaignControl`（`GodotCampaignFileAccess` 读写 `user://campaign.save` 无尾换行且开机不自动建文件；`GodotCampaignLevelNodes` 仅调用 `CanvasItem::set_visible`）与 `ButtonManager`（DFS 前序 `find_buttons` + `+0x40` 原生闭包推入 `mpsc` 通道，由 `GraphwarRootNode::process` 排空并分派 39+2 命令总线；`0x3aae60`/`0x3b70b0` 升至 F1），直接填充 `VersionLabel`（`"2.0.60"`）与 `JoinLevelPopUp`（含 `level_10` 弹窗 `Some(4)` 清图标特异点），经可重入安全的 `AppBridgeAction` 桥接尚未迁移的 Batch 3B/3C/Wave 4 屏。已删除 10 个仿制 GDScript 文件共 **599 行**（`campaign.gd`、`join_level_pop_up.gd`、`app/campaign.gd`、`main_menu.gd`、`add_bot_pop_up.gd`、`confirm_exit_pop_up.gd`、`connect_popups.gd`、`connecting_pop_up.gd`、`disconnected_pop_up.gd`、`join_ip_pop_up.gd`），并从 `store.gd` 退役 `[campaign]`/`campaign.save` 与从 `app.gd` 退役命令分发。Xvfb 1920×1160 实测 `MainMenu` / `Campaign`（空档与 `level_9` 预置）/ `JoinLevelPopUp`（`level_0` 与 `level_10`）全屏 `tol>32: 0 px`，`JoinIpPopUp`/`ConnectingPopUp`/`DisconnectedPopUp`/`AddBotPopUp` 弹窗面板内 `tol>32: 0 px`，`user://campaign.save` 与原版 2.0.60 逐字节一致（验收见 `tests/campaign_cutover_truth.rs`）。
+- **〔Wave 3 Batch 3A 已完成：MainMenu / Campaign / JoinLevelPopUp / 小弹窗整屏切换〕**：`GraphwarRootNode::ready` 按原版序挂载活体 `GraphwarCampaignControl`（`GodotCampaignFileAccess` 读写 `user://campaign.save` 无尾换行且开机不自动建文件；`GodotCampaignLevelNodes` 仅调用 `CanvasItem::set_visible`）与 `ButtonManager`（DFS 前序 `find_buttons` + `+0x40` 原生闭包推入 `mpsc` 通道，由 `GraphwarRootNode::process` 排空并分派 39+2 命令总线；`0x3aae60`/`0x3b70b0` 升至 F1），直接填充 `VersionLabel`（`"2.0.60"`）与 `JoinLevelPopUp`（含 `level_10` 弹窗 `Some(4)` 清图标特异点），经可重入安全的 `AppBridgeAction` 桥接尚未迁移的屏。已删除 10 个仿制 GDScript 文件共 **599 行**（`campaign.gd`、`join_level_pop_up.gd`、`app/campaign.gd`、`main_menu.gd`、`add_bot_pop_up.gd`、`confirm_exit_pop_up.gd`、`connect_popups.gd`、`connecting_pop_up.gd`、`disconnected_pop_up.gd`、`join_ip_pop_up.gd`），并从 `store.gd` 退役 `[campaign]`/`campaign.save` 与从 `app.gd` 退役命令分发。Xvfb 1920×1160 实测 `MainMenu` / `Campaign`（空档与 `level_9` 预置）/ `JoinLevelPopUp`（`level_0` 与 `level_10`）全屏 `tol>32: 0 px`，`JoinIpPopUp`/`ConnectingPopUp`/`DisconnectedPopUp`/`AddBotPopUp` 弹窗面板内 `tol>32: 0 px`，`user://campaign.save` 与原版 2.0.60 逐字节一致（验收见 `tests/campaign_cutover_truth.rs`）。
+- **〔Wave 3 Batch 3C 已完成：LanLobby / ReplayLobby / GameSetup / ChatPopUp + LAN UDP / Broker TCP 整屏切换〕**：已迁入纯文本 `recovered-src/{game_room_entry,team1_entry,team2_entry}.tscn` 与 `SoldierIconMarginContainer.gd`（及 `.remap`/`.svg.import`），删除 **13 个文件共 1,852 行**（`lan_lobby.gd 358`、`replay_lobby.gd 205`、`game_setup.gd 392`、`chat_pop_up.gd 75`、`net/discovery.gd 165`、`net/broker.gd 165`、`app/replay_index.gd 50`、`src/_scaffold/lan_v6_class.rs 437` 及 5 份 `.uid`；`src/_scaffold/replay_meta_class.rs` 因 Wave 4 `replay_file.gd:194` 暂留）；在 `GraphwarRootNode` 上挂载活体 `LiveLobbyControl` + `GraphwarLanVBox`（`res://game_room_entry.tscn`、`"  {n}  "` 计数、原生 `JoinButton` `+0x40` 闭包、`GraphwarBackend` 活体 UDP `42968` + Broker TCP `Setup` 过滤）、`LiveReplayScreenControl`（主线程每帧 1 条 `res://replay_entry.tscn` 加载器）与 `LiveSetupControl`（`team1_entry`/`team2_entry`、4 条目按钮闭包、3 信号、7 设置按钮、3 态聊天图标 + 逆序 `ChatBox`、`user://local_ip.config` 金丝雀、`RankRequest(66)->RankInfo(67)->res://ranks/rank_<n>.svg` / `res://hats//no_hat.svg`），并将 `GwThemeFactory.build()` 从 `Main` 移回 toast/debug 标签对齐 `recovered-src/main.tscn`（验收见 `tests/wave3c_cutover_truth.rs`）。Xvfb 1920×1160 对原版 Linux 2.0.60（`--rendering-driver opengl3`）实测：
+
+| 流（flow） | 画面 | 原始像素差（占比） | 掩膜 / 备注 | L2 Over |
+|---|---|---:|---|---:|
+| `lobby` | `lan_lobby_local` | **0 (0.000%)** | `max\|Δ\|=0`，PASS（活体 UDP 房间行） | 0 |
+| `lobby` | `lan_lobby_global` | 144,015 (6.466%) | `285,171,1919,474`：原版连外部实网 `graphwar.com:21121`（4 房），重建默认不连外部 broker | 12 |
+| `setup` | `game_setup` | **718 (0.032%)** | `160,1130,217,1150`（5 位随机端口数字）；剔除 `160,1130,218,1151` 后 **`0 px (0.000%)`** | 0 |
+| `setup` | `add_bot` | **718 (0.032%)** | 剔除 `160,1130,218,1151` 后 **`0 px (0.000%)`** | 0 |
+| `matchpop` | `chat_popup` | **1,675 (0.075%)** | `265,782,1738,1156`（仅背景 PlayScreen 动画相位；ChatPopUp 浮层与顶栏图标 `0 px`） | 0 |
+| `matchpop` | `confirm_exit` | 2,391 (0.107%) | 仅背景 PlayScreen 动画相位 | 0 |
+| `replay --seed-replays` | `menu` / `replay_lobby` | **0 (0.000%)** | `max\|Δ\|=0`，PASS（2 份回放经 Rust 每帧 1 条加载器渲染） | 0 |
+| `replay --seed-replays` | `replay_play` / `replay_end` | 856 (0.038%) / 1,126 (0.051%) | Wave 4 回放播放基线零退步 | 0 |
 
 #### 15.10.1 落码清单（与原版分母对照）
 
@@ -282,6 +294,7 @@
   - **4 条玩家条目按钮原生 `+0x40` 闭包（`connect_entry_buttons 0x4c4c20`）**：直接压入 `GraphwarButton.callbacks`（`+0x40`，不走 Godot 信号）——`ChangeTeamButton`（tag 11，`0x4c5b50`，18 场景对拍 `tools/entry_change_team_oracle.py --check`）、`RemovePlayerButton`（tag 12，`0x4c5d60`）、`AddSoldierButton`（tag 16，`0x4c5c00`）、`RemoveSoldierButton`（tag 17，`0x4c5cb0`），结束时重置 `prev_is_leader_local = None`。
   - **3 个 Godot 信号回调 + 7 个设置按钮原生 `+0x40` 闭包 + 2 个事件订阅（`ready 0x4cf670`）**：`RoomNameLineEdit.text_changed -> on_text_change 0x4c27f0`、`self.visibility_changed -> on_visibility_change -> call_deferred("force_title_update") 0x4c4850`、`ChatLineEdit.text_submitted -> on_chat_submitted 0x4c44b0`；4 模式按钮（tag 18..21）+ `LockButton` + `ChatButtonSetup`/`ChatButtonPlay`（3 态 `ChatIconState`：`0=no_chat.svg`, `1=view_chat.svg`, `2=no_chat_new_chat.svg`）；订阅 `game_state_info_event`（`Setup=1` 置 `ip_dirty`）与 `chat_message_event`（状态 0 时双按钮切未读 `2`）。
   - **9 段主循环 `process`（`0x4d3180`，已由 F2 升至 F1）**：Team1/Team2 条目增删、房主差分按钮门控、4 模式+锁按钮差分刷新、房名可编辑态与非房主同步、`ChatBox` 逆序 RichText 渲染、`ChatPopUp` 外部关闭复位、以及 **`GameIpLabel` + `user://local_ip.config` 崩溃金丝雀**（当 `game_server` 存在时读 `user://local_ip.config`：若为 `"0"` 跳过 `local_ip()`，否则写 `"0"` → 调 `local_ip()` 保端口 → 写 `"1"`）。
+  - **〔Wave 3 Batch 3C 已活体切换〕**：`LiveSetupControl` 已挂载至 `GraphwarRootNode` 并接管 `game_setup.tscn` 与 `chat_pop_up.tscn`（`team1_entry.tscn`/`team2_entry.tscn` 原版场景），旧仿制 `client/src/screens/game_setup.gd`（392 行）与 `chat_pop_up.gd`（75 行）已删除，Xvfb 1920×1160 实测 `game_setup`/`add_bot` 剔除随机端口后 `0 px`、`chat_popup` 浮层 `0 px`（见 §15.10）。
 
 #### 16.2.1 `0x4cf670` 的 11 个 `get_node` 实参（观测）
 
@@ -1117,7 +1130,7 @@
 
 ## 65. 原版回放播放时钟的指令级形状：`ReplayDriver` 该照什么写
 
-- **结论**：**`0x4c6f40`（`GraphwarReplayScreenControl::process`，8784 B）里没有播放时钟，也没有后台线程** —— 它是**主线程每帧加载 1 条回放条目**的列表构建器（`update 0x4c6ce0` 清理旧行、调用 `load_games()` 并逆序压入 `pending_replays: VecDeque<String>`；`process` 每帧 `pop_front` 1 份，调用 `load_game()` 扫描 6 类事件生成 `ReplayEntryInfo`〔默认 `0x01030000`：`EveryUnit`/`NormalFunction`/`SequentialTurns`/`Timer1m`/`turn_limit=None`，UTC `"%Y-%m-%d %H:%M:%S"`，失败回退 `""`〕，经空名与去重守卫后实例化 `res://replay_entry.tscn` 并挂 `PlayReplayButton` 回调，有 `TurnLimitInfo(Some(n))` 时清图标并覆写文本）。已于 `src/graphwar_replay_control.rs` 复原并由 `tests/lobby_replay_control_truth.rs` 验收；旧文档“时钟/后台线程在这个函数里”**证伪**。
+- **结论**：**`0x4c6f40`（`GraphwarReplayScreenControl::process`，8784 B）里没有播放时钟，也没有后台线程** —— 它是**主线程每帧加载 1 条回放条目**的列表构建器（`update 0x4c6ce0` 清理旧行、调用 `load_games()` 并逆序压入 `pending_replays: VecDeque<String>`；`process` 每帧 `pop_front` 1 份，调用 `load_game()` 扫描 6 类事件生成 `ReplayEntryInfo`〔默认 `0x01030000`：`EveryUnit`/`NormalFunction`/`SequentialTurns`/`Timer1m`/`turn_limit=None`，UTC `"%Y-%m-%d %H:%M:%S"`，失败回退 `""`〕，经空名与去重守卫后实例化 `res://replay_entry.tscn` 并挂 `PlayReplayButton` 回调，有 `TurnLimitInfo(Some(n))` 时清图标并覆写文本）。已于 `src/graphwar_replay_control.rs` 复原并于 **Wave 3 Batch 3C 活体挂载**至 `GraphwarRootNode`（退役 `client/src/screens/replay_lobby.gd` 205 行与 `app/replay_index.gd` 50 行，Xvfb `replay_lobby` 实测 `0 px` 差，验收见 `tests/lobby_replay_control_truth.rs` / `tests/wave3c_cutover_truth.rs`）；旧文档“时钟/后台线程在这个函数里”**证伪**。
 - **结论**：原版播放时基 = `GraphwarTickHandler` 墙钟（`Instant::now()`）驱动的定步，`delta` **从不被读**；一 tick = **`16_666_666 ns`**（与我方 `TICK_PERIOD_NS` 一致）。
 - **证据**：Linux `0x4c6f40`/`0x4c6ce0`/`0x4c69a0`、Win `0x180175db0`/`0x180175f30`/`0x180176190`、arm64 `0x4cadfc`/`0x4caeec`/`0x4cb138` 三平台核对；`0x4b5df0` 侧 `get_fractional_tick 0x519530` 喂点。
 - **档位**：逐位 / 观测（主线程每帧 1 条列表加载器、无时钟、定步形状）。
@@ -1222,7 +1235,7 @@
 - **结论**：修的三处里有**三处是时序/取值错**（不是版式）：例如"该在哪一刻取实体表"、"队色从哪取"、"名字标签在什么时机建"；**一处结构性列宽**（表头比例 1:0.1:1，§7）；GameSetup 的玩家行按 `.tscn` 结构 + 真帧尺寸重做（5 槽 + 4 按钮）。
 - **证据**：真帧 + `recovered-src/` 的 `.tscn`；`frame_capture.py` 差值。
 - **档位**：观测。
-- **没做**：`lan_lobby.gd::GLOBAL_ROOMS` 仍为 5 条静态占位（原版公网列表来自 broker，见 `docs/09-network.md`）；`_entry_card()` 的 faces/hats 1176 px 试过又回退。
+- **后续进展**：`lan_lobby.gd::GLOBAL_ROOMS` 5 条静态占位已随 **Wave 3 Batch 3C** 整份删除，现由活体 Rust `LiveLobbyControl` + `GraphwarLanVBox` + `GraphwarBackend`（UDP `42968` LAN 发现 + TCP Broker `Setup` 门控）接管（Xvfb `lan_lobby_local` `0 px`，见 §15.10）；`_entry_card()` 的 faces/hats 1176 px 历史记录留存备查。
 
 ## 75. 对局屏 S7/S8 的消费端接线 + 回放光标的节奏
 
