@@ -266,6 +266,7 @@
 | `matchpop` | `confirm_exit` | 2,391 (0.107%) | 仅背景 PlayScreen 动画相位 | 0 |
 | `replay --seed-replays` | `menu` / `replay_lobby` | **0 (0.000%)** | `max\|Δ\|=0`，PASS（2 份回放经 Rust 每帧 1 条加载器渲染） | 0 |
 | `replay --seed-replays` | `replay_play` / `replay_end` | 856 (0.038%) / 1,126 (0.051%) | Wave 4 回放播放基线零退步 | 0 |
+- **〔Wave 4 Slice 2 已完成〕**：活体 `GraphwarPlane`（5 绘制器 + `GwTargetSet`）与 `GraphwarFunctionInput` 已挂载至 `play_screen.tscn` / `GraphwarRootNode`，删除 5 文件 644 行并精简 `play_screen.gd` −365 行（合 −1,009 行 GDScript），Xvfb 对拍明细见 §23.7。
 
 #### 15.10.1 落码清单（与原版分母对照）
 
@@ -469,6 +470,14 @@
 ### 23.7 落码清单
 
 - `src/graphwar_plane.rs`：7 个 `FN_*`（`draw`/`init`/`ready`/`closure`/`process`/`on_resized`/`clear_state`）与活体 `GraphwarPlaneCore` / `PlaneHost`；配套 5 个绘制器核（`axis_drawer` / `obstacle_drawer` / `function_drawer` / `entity_drawer` / `effect_drawer`）与 `graphwar_function_input::FunctionInputCore`，验收见 `tests/plane_drawers_slice2_truth.rs`。
+- **〔Wave 4 Slice 2 活体切换〕**：`GraphwarPlane`（5 绘制器 + `GwTargetSet`）与 `GraphwarFunctionInput`（43 项折字表、死键 `^`、`OffsetLabel`/`FxTextureButton` 同步、C-07 零上下键）已全量活体挂载至 `play_screen.tscn` 与 `GraphwarRootNode`，删除 **5 个文件共 644 行**（`play/{function_input.gd 264 + .uid, keyboard_input.gd 80}`、`game/{effect_layer.gd 151, target_set.gd 149}`），`play_screen.gd` 由 3,772 行精简至 **3,407 行（−365 行，总计 −1,009 行 GDScript，零命令式画布绘制残留）**；13 项 Godot 无头检查 **1,926/0** 与三轴回放 `647/647/647` 全过。Xvfb 1920×1160 对原版 Linux 2.0.60（`--rendering-driver opengl3`）实测：
+
+| 画面 | L1 / L2 | 掩膜像素差（占比） | 原始像素差（占比） | 备注 |
+|---|---|---:|---:|---|
+| `menu` / `replay_lobby` | PASS / 0 块 | **0 (0.0000%)** | **0 (0.0000%)** | `max\|Δ\|=0`，完全逐位 |
+| `replay_play` / `replay_end` | PASS / 0 块 | **856 (0.0384%)** | **1,126 (0.0506%)** | 掩膜剔除真 `LineEdit` 3×90 光标区 `1179,1062,1188,1160` |
+| `match_ready` | PASS / 0 块 | **1,822 (0.0818%)** | **2,092 (0.0939%)** | 底栏 / 虚拟键盘 / `OffsetLabel` / 网格 `0 px` 差 |
+| `match_play` | PASS / 0 块 | **2,050 (0.0921%)** | **2,050 (0.0920%)** | 显著优于历史 `0.370–0.442%` 区间 |
 
 ## 24. 工具修订：`class_probe.py` 归属列已修复（新扫描器 `tools/loc_xrefs.py`）
 
