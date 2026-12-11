@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: f7e33c2702599db3939a38b931a37db3c964964fdf424aaddef11e19b7e7d0f8
+# src_tree_sha256: 42b37c0ee6b1136972794f7dd5d5a8296da2696e086e56eaa447c111f17504ac
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 127
-# src_fns: 5916
+# src_fns: 5942
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -35,7 +35,7 @@ graphwar_effect_manager.rs	graphwar	1	0	3	src/graphwar_effect_manager.rs	16	观�
 graphwar_entity_effect_manager.rs	graphwar	3	0	4	src/graphwar_entity_effect_manager.rs	19	观测	3 + 内联 add_entity_effect。登记表 = u32->u8 的 entity_effect_map（全库唯一，桶距 8）；**死亡特效照抄出生登记**：execute_results 用 effect_type=map[entity_id]，查不到就一条都不发（0x4a8c38）=> Ash/Death 的分界在出生登记处，正是 docs/141 那 19 例的成因（docs/16 §32）	3
 graphwar_event.rs	graphwar	0	0	0	src/events.rs	2	观测	docs/114：72 个判别值实测；但 serde 键序只在 41 行抓包上同序，仍是推断（docs/96 §9.1）	5
 graphwar_event_handler.rs	graphwar	2	0	4	src/graphwar_event_handler.rs	9	观测	docs/114：0x3d38f0 的「事件名 → 判别值」表逐条解出（四道自校验）；表 + 查表端已落码。**2026-11-26 T30 切出同名文件**：0x3d3630/0x3d38f0 两条 panic::Location 全落 src/graphwar_event_handler.rs（fixtures/boundary_audit.tsv），故从 src/events.rs 搬入 `DISPATCH_NAME_TAGS` / `NAMED_VARIANT_COUNT` / `Event::from_dispatch_name`，老路径由 pub use 保持；⚠ process_events 仍**无独立函数体**（泵在 _scaffold/root_wiring.rs，docs/06-verification.md (6-80)）	2
-graphwar_event_queue.rs	graphwar	0	0	0	src/graphwar_event_queue.rs	26	观测	**不是 manager**：GraphwarGameClient 以 Rc<RefCell<>> 持有（new+0xcdc），其余 manager 拿 Weak；add_event 有 200 余个直接调用点 => 全游戏发件箱。反常：send_buffer 只 1 个直接调用者（docs/16 §33）	2
+graphwar_event_queue.rs	graphwar	0	0	0	src/graphwar_event_queue.rs	27	观测	**不是 manager**：GraphwarGameClient 以 Rc<RefCell<>> 持有（new+0xcdc），其余 manager 拿 Weak；add_event 有 200 余个直接调用点 => 全游戏发件箱。反常：send_buffer 只 1 个直接调用者（docs/16 §33）	2
 graphwar_function_evolutionator.rs	graphwar	16	0	25	src/graphwar_function_evolutionator.rs	142	观测	docs/AI.md：权重/长度/装配/交叉/变异/适应度全部从反汇编 + 40 万次运行时抽样得出；无逐字节对拍	4
 graphwar_function_input.rs	graphwar	13	2	33	src/graphwar_function_input.rs	137	观测	17 条函数；7 个原版名 + gui_input 0x4fedc0；**输入框只做一步预处理：删空格**（docs/03 §13）	24
 graphwar_function_manager.rs	graphwar	7	0	12	src/graphwar_function_manager.rs	63	观测	docs/112 §2.1：7 个函数的存取结构逐条读出（HashMap<u32, 112 字节>、Vec<Token>）；我方 Match::functions 同构，但没有逐字节对拍	10
@@ -43,7 +43,7 @@ graphwar_game_client.rs	graphwar	36	19	59	src/graphwar_game_client.rs	153	观测
 graphwar_game_info.rs	graphwar	0	0	0	src/graphwar_game_info.rs	0	观测	GameInfo 结构体（9 字段）在此模块，**不在** graphwar_event.rs；我方只做 pub use 复用（docs/16 §33）	1
 graphwar_game_recorder.rs	graphwar	2	1	4	src/graphwar_game_recorder.rs	37	观测	3：订 32 条服务端广播事件（24 条 *_info_event + 8 条不带 info 的；*_request_event 一条不订）；GameStateInfo==6 EndingGame 上升沿落盘 user://replays/<unix 秒>（gzip + 每行 {event,tick}），==1 Setup 且上一条是 6 时清缓冲（docs/16 §32）	3
 graphwar_game_server.rs	graphwar	3	1	86	src/graphwar_game_server.rs+src/server.rs	47	逐位	docs/43/46：一回合 12 条报文与抓包逐字节一致；docs/62 真实 TCP 跑到 EndingGame	7
-graphwar_game_state_manager.rs	graphwar	33	10	207	src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs	242	逐位	docs/41：6 状态 7 事件、13 次迁移在真实对局里逐个相同；**任务 95** 起事件层（7 条订阅 + 3 个处理器）在 src/graphwar_game_state_manager.rs（文件名 = 原版模块名）	44
+graphwar_game_state_manager.rs	graphwar	33	10	207	src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs	253	逐位	docs/41：6 状态 7 事件、13 次迁移在真实对局里逐个相同；**任务 95** 起事件层（7 条订阅 + 3 个处理器）在 src/graphwar_game_state_manager.rs（文件名 = 原版模块名）	44
 graphwar_graphics_manager.rs	graphwar	6	0	8	src/graphwar_graphics_manager.rs	25	观测	6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）	8
 graphwar_id_maker.rs	graphwar	0	0	0	src/graphwar_id_maker.rs	3	逐位	**Android `.symtab` 里 `FUNC = 0`，只剩 1 个 LOCAL OBJECT** `graphwarrust::graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID`（4 字节 @ arm64 `0x8b4378`），`get_unique_id` 本体被内联 ⇒ 只数 FUNC 会漏它。已落码：初值 `1`（arm64 `.data` 与 Linux `0x474b50` 的 `mov ebx,1`）、取值 = `lock xadd`（先返回旧值再 +1，计数器槽 Linux `0x9c10c0`）⇒ `AtomicU32::new(1).fetch_add(1)`。内存序在 x86 上无法区分（取 SeqCst）；调用者清单未解	0
 graphwar_lan_broadcaster_v6.rs	graphwar	4	0	4	src/graphwar_lan_broadcaster_v6.rs	39	观测	5/5（get_game_info 两侧都无锚，不给 x86 地址）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）	5
@@ -68,7 +68,7 @@ graphwar_player_config.rs	graphwar	0	0	0	src/graphwar_player_config.rs	11	观测
 graphwar_player_manager.rs	graphwar	3	0	6	src/graphwar_player_manager.rs	19	观测	4/4（旧记 3，add_player 在 x86 被内联、arm64 有独立符号）：player_id -> connection_id；该连接最后一人被删时级联 ConnectionRemoved(6)（docs/10 §15）	6
 graphwar_player_screen_control.rs	graphwar	8	0	22	src/graphwar_player_screen_control.rs	82	观测	8/8：**就是写 GraphwarPlayerConfig 的地方**——set_skin/set_face/set_hat 三条具名 bl 直证，三个 setter 写 +0x60/+0x78/+0x90 且 inc dword [+0xa8]，与 docs/16 §22.9 布局逐字段吻合（§29）	13
 graphwar_rank_manager.rs	graphwar	4	0	4	src/graphwar_rank_manager.rs	17	观测	4 函数。段位**只从远端事件进**（RemoteEventHandler::handle_{client,server}_remote_event 各一处 set_rank），模块内零换算；RankInfo(67) = 三个 dword（+8 标志 / +0xc 段位 / +0x10 player_id）；66 由 local_player_manager 发（推断）（docs/10 §14）	6
-graphwar_remote_event_handler.rs	graphwar	3	1	171	src/graphwar_remote_event_handler.rs	225	观测	docs/110/96：远端事件名与判别值已解。**2026-11-26 T30 切出同名文件**：0x3dee00/0x3e5910 两条 panic::Location 全落本文件（fixtures/boundary_audit.tsv）。**2026-11-28 T114 升档 `推断 → 观测`**：原来写「两个函数体仍未落码（0 个 fn）」，该理由已被 T114 证伪 —— `is_leader`(0x3e5910) 已落码（`impl GraphwarRemoteEventHandler::is_leader`，观测档），`handle_{client,server}_remote_event` 的落码情况见 docs/06-verification.md (6-161/6-163)；**升的只是档位、判据一个字没动**（`观测` 要求'有 src/ 实现 + 能指到地址'，两条都满足）。仍缺的证据：arm64 2.0.60 对照、0x46d8c0 是哪个单态化实例、调用点分析（docs/06-verification.md (6-80) 遗留 2）	3
+graphwar_remote_event_handler.rs	graphwar	3	1	171	src/graphwar_remote_event_handler.rs	239	观测	docs/110/96：远端事件名与判别值已解。**2026-11-26 T30 切出同名文件**：0x3dee00/0x3e5910 两条 panic::Location 全落本文件（fixtures/boundary_audit.tsv）。**2026-11-28 T114 升档 `推断 → 观测`**：原来写「两个函数体仍未落码（0 个 fn）」，该理由已被 T114 证伪 —— `is_leader`(0x3e5910) 已落码（`impl GraphwarRemoteEventHandler::is_leader`，观测档），`handle_{client,server}_remote_event` 的落码情况见 docs/06-verification.md (6-161/6-163)；**升的只是档位、判据一个字没动**（`观测` 要求'有 src/ 实现 + 能指到地址'，两条都满足）。仍缺的证据：arm64 2.0.60 对照、0x46d8c0 是哪个单态化实例、调用点分析（docs/06-verification.md (6-80) 遗留 2）	3
 graphwar_replay_control.rs	graphwar	2	0	9	src/graphwar_replay_control.rs	32	观测	4：回放控制；时钟字段仍未解（docs/16 §32.7）	4
 graphwar_replay_player.rs	graphwar	5	5	18	src/graphwar_replay_player.rs	125	观测	docs/136/142：消息级对拍 400 份回放里 71 份完全一致 ⇒ 已实现但未到逐位	9
 graphwar_replay_reader.rs	graphwar	0	0	0	src/graphwar_replay_reader.rs	12	观测	2/2：文件归它（FileAccess::open + get_buffer + GzDecoder + StrSearcher 逐行 -> Vec<EventInfo>，被调者里**零时间函数**）；时钟归 replay_player（tick += dt*60*speed）（docs/09 §12）	2
