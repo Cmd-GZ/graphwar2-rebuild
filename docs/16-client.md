@@ -266,7 +266,7 @@
 | `matchpop` | `confirm_exit` | 2,391 (0.107%) | 仅背景 PlayScreen 动画相位 | 0 |
 | `replay --seed-replays` | `menu` / `replay_lobby` | **0 (0.000%)** | `max\|Δ\|=0`，PASS（2 份回放经 Rust 每帧 1 条加载器渲染） | 0 |
 | `replay --seed-replays` | `replay_play` / `replay_end` | 856 (0.038%) / 1,126 (0.051%) | Wave 4 回放播放基线零退步 | 0 |
-- **〔Wave 4 Slice 2 已完成〕**：活体 `GraphwarPlane`（5 绘制器 + `GwTargetSet`）与 `GraphwarFunctionInput` 已挂载至 `play_screen.tscn` / `GraphwarRootNode`，删除 5 文件 644 行并精简 `play_screen.gd` −365 行（合 −1,009 行 GDScript），Xvfb 对拍明细见 §23.7。
+- **〔Wave 4 Slice 2 / Slice 3A 已完成〕**：活体 `GraphwarPlane`（5 绘制器 + `GwTargetSet`）与 `GraphwarFunctionInput` 已挂载（§23.7），随后 60 Hz `GraphwarBackend::process` 全四模式运行时已启用并清零 `client/src/{screens,play,game,net}/` 全部 8 份仿制 GDScript（§58）。
 
 #### 15.10.1 落码清单（与原版分母对照）
 
@@ -477,7 +477,7 @@
 | `menu` / `replay_lobby` | PASS / 0 块 | **0 (0.0000%)** | **0 (0.0000%)** | `max\|Δ\|=0`，完全逐位 |
 | `replay_play` / `replay_end` | PASS / 0 块 | **856 (0.0384%)** | **1,126 (0.0506%)** | 掩膜剔除真 `LineEdit` 3×90 光标区 `1179,1062,1188,1160` |
 | `match_ready` | PASS / 0 块 | **1,822 (0.0818%)** | **2,092 (0.0939%)** | 底栏 / 虚拟键盘 / `OffsetLabel` / 网格 `0 px` 差 |
-| `match_play` | PASS / 0 块 | **2,050 (0.0921%)** | **2,050 (0.0920%)** | 显著优于历史 `0.370–0.442%` 区间 |
+| `match_play` | PASS / 0 块 | **2,050 (0.0921%)** | **2,050 (0.0920%)** | 显著优于历史 `0.370–0.442%` 区间（Slice 3A 迁入彗星头 `z+1` 后进一步收敛至 `1,643 px / 0.0738%`，见 §58） |
 
 ## 24. 工具修订：`class_probe.py` 归属列已修复（新扫描器 `tools/loc_xrefs.py`）
 
@@ -959,9 +959,9 @@
 - **证据**：`0x463f40`–`0x463f58`（先自增再取）、`0x463fc7`–`0x463fca`；实体 id 的 `0` 是"全灭"哨兵（`0x464016`）。
 - **档位**：逐位（轮转）/ 观测（收集阶段）。
 
-### 52.5 `KernelBus::drive_frame` 能不能接到播放屏 `_process`？—— 能，但**决定不接**
+### 52.5 `KernelBus::drive_frame` 与 60 Hz 运行时接线（已于 Wave 4 Slice 3A 接通）
 
-- 见 §58：接上去会与回放驱动抢 tick 源，触发条件写在 §58.3。
+- 历史暂缓门禁已于 **Wave 4 Slice 3A** 解除（见 §58）：`GraphwarRootNode` 现直接驱动 60 Hz `GraphwarBackend::process`（全四模式含 `GraphwarReplayPlayer` 共用同一时基），旧仿制 `play_screen.gd` / `replay_file.gd` / `net/*` 已整段删除。
 
 ### 52.6 诚实清单（还留在 GDScript 的流程 + 缺什么证据）
 
@@ -1060,16 +1060,24 @@
 
 - 21 个键的对拍表逐行相同（`fixtures/replay_player84.txt`）。
 
-## 58. 此处故意不接：`KernelBus::drive_frame` 不进播放屏
+## 58. 60 Hz 活体运行时切换（Wave 4 Slice 3A：解除历史门禁并接通四模式）
 
-- **结论**：**决策 = 不接**，理由是两个 tick 源会打架（回放局里 `GwReplayDriver` 自己按 tick 推，接上 `drive_frame` 就有两个源）；把这条决策钉成**会红的断言**（谁接上去谁红）。
-- **结论**：触发条件（三条，可执行）：① `EntityDrawer` 位置表出现**生产写入者**（`kernel_push_position`，原版在 `0x3e3347`）② 在联机局与回放局各量一次 `0x518400` 的每秒次数（原版门 = `0x515dd1` 判 `[backend+0x1e0]`）③ 位置表非空 **且** 时钟一致。
-- **证据**：`src/_scaffold/root_wiring.rs` 的断言；`entity_drawer_class.rs:1288`（`kernel_clock()` → `KernelBus::fractional_tick()`，原版 `0x4b2e10`）。
-- **档位**：决策（我方）/ 观测（原版喂点循环 = `get_fractional_tick 0x519530` 每帧喂 `GraphwarPlane::draw`）。
+- **结论（已于 Wave 4 Slice 3A 切换）**：历史“故意不接 `KernelBus::drive_frame`”门禁已解除，现由 `GraphwarRootNode` 直接驱动 60 Hz **`GraphwarBackend::process`**（`LiveGameClient` + 内嵌双栈 `[::]:0` `GraphwarGameServer` + 活体 TCP `GraphwarClientConnectionHandler` + `GraphwarReplayPlayer`），战役 / 双栈主机 / 联机加入 / 回放全四模式统一在同一 Rust 时基下运行。
+- **退役与升档**：删除 **8 份仿制 GDScript + 2 `.uid`（−5,359 行：`play_screen.gd`、`screen.gd`、`replay_file.gd`、`net/{session,link,net,frame,wire_samples}.gd`）** 与 **4 份无用 `_scaffold/*_class.rs`（−1,421 行）**，`app.gd` 压薄至 361 行，`client/src/{screens,play,game,net}/` 均已清零（0 份 `.gd`）；`FunctionDrawer` 彗星头迁至 `z+1`（高于 `ObstacleDrawer`）、Bot 后台线程按未钳位 `difficulty_params(level)` 与 25.0 s 墙钟运行、`GraphwarFunctionInput` 实时同步对齐原版 `process()`；`GraphwarGameClient::process` 与 `GraphwarTurnManager::get_end_of_turn_tick` 升至 F1（`F1 = 366/527`）。
+- **验证与 Xvfb 1920×1160 对拍（vs 原版 Linux 2.0.60 `opengl3`）**：`tests/wave4_slice3a_truth.rs`（含双栈 `[::1]` + `127.0.0.1` 对端回环）、15/15 Godot 无头检查（1,933/0 + `join_handshake_probe` PASS）、`selftest` 34/34 组 742/0（0 泄漏）、三轴回放 `647/647/647` 全过：
 
-### 58.3 触发条件（三条 + 一条会红的断言）
+| 流（flow） | 画面 | 跨侧像素差（占比） | L2 Over | 结论 / 备注 |
+|---|---|---:|---:|---|
+| `endgame` | `endgame_popup` | **0 (0.000%)** | 0 | `max\|Δ\|=0`，PASS（含函数回填与 `OffsetLabel`） |
+| `endgame` | `match_ready` | **1,350 (0.0606%)** | 0 | 原版自身噪声 0.049% |
+| `endgame` | `match_play` | **1,643 (0.0738%)** | 0 | 活体 60 Hz 弹道；低于原版自身噪声 `0.6993%`（9.5×） |
+| `replay --seed-replays` | `menu` / `replay_lobby` | **0 (0.000%)** | 0 | PASS |
+| `replay --seed-replays` | `replay_play` / `replay_end` | **856 (0.0384%)** / **1,126 (0.0506%)** | 0 | 4.7.0 vs 4.7.2 字形微调 / 光标闪烁 |
+| `setup` / `lobby` | `game_setup` / `add_bot` / `lan_lobby_local` | **695 (0.0312%)** / **0 (0.000%)** | 0 | `game_setup`/`add_bot` 仅左下角随机端口；`lan_lobby_local` 0 px |
 
-- 见上条；另两条遗留：`entity_removed` 的消费端、回放里两个 tick 源是否打架（**推断**：不打架，因为驱动方只有一个）。
+### 58.3 历史触发条件结案
+
+- 原三条触发条件已全部满足：`ModuleContainerRemoteHost` 生产写位置表、`GraphwarBackend::process` 统一 60 Hz 驱动且 `GraphwarReplayPlayer` 共享同一 `GraphwarTickHandler` 时基（单时钟源，无冲突）；`process_loop_check.gd`（67/0）已转为活体循环验收。
 
 ## 59. 退役收尾：`replay_player.gd` 整份删除
 
