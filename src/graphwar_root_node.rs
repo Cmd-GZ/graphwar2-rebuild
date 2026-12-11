@@ -4032,6 +4032,7 @@ pub struct GraphwarRootNode {
     last_synced_function_events: u64,
     last_sent_func_text: String,
     last_local_turn_key: Option<(u32, u32, u32)>,
+    last_func_input_turn: Option<u32>,
     last_disconnect_reason: String,
     campaign_seed_counter: u64,
     backend_process_calls: i64,
@@ -4647,6 +4648,7 @@ impl GraphwarRootNode {
         self.last_synced_function_events = 0;
         self.last_sent_func_text.clear();
         self.last_local_turn_key = None;
+        self.last_func_input_turn = None;
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().reset_for_match();
         }
@@ -4862,7 +4864,7 @@ impl GraphwarRootNode {
         self.control_state.selected_level = None;
 
         let cfg = ServerThreadConfig {
-            bind_addr: "127.0.0.1:0".to_owned(),
+            bind_addr: crate::graphwar_game_server::SERVER_DEFAULT_BIND_ADDR.to_owned(),
             fallback_ipv4: true,
             room_name: "Graphwar Game".to_owned(),
             virtual_clock: false,
@@ -4870,14 +4872,11 @@ impl GraphwarRootNode {
             ..ServerThreadConfig::default()
         };
         let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
-        let Ok(port) = srv.get_server_port() else {
+        let Ok(addr) = srv.local_connect_addr() else {
             let _ = srv.stop();
             return false;
         };
-        let addr = std::net::SocketAddr::new(
-            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-            port,
-        );
+        let port = addr.port();
         let profile = self.current_local_profile();
         let rank = LiveCampaignControl::get_current_level_from_disk();
         let client = LiveGameClient::connect_network(
@@ -5387,6 +5386,7 @@ impl GraphwarRootNode {
             last_fired_expr,
             local_turn,
             display_soldier,
+            func_input_turn,
             entities,
             turn_soldiers,
             scheduled_fns,
@@ -5438,6 +5438,7 @@ impl GraphwarRootNode {
                 client.last_fired_expression.clone(),
                 client.active_local_human_turn(),
                 client.active_display_soldier(),
+                client.function_input_turn_info(),
                 client.entities_snapshot(),
                 client.current_turn_soldiers(),
                 client.all_scheduled_functions(),
@@ -5652,9 +5653,12 @@ impl GraphwarRootNode {
             }
         }
 
-        // 2. 函数输入框、偏移标签与 FxTextureButton
-        let shooter_ent = display_soldier
-            .and_then(|(_pid, sid)| entities.iter().find(|e| e.entity_id == sid));
+        // 2. 函数输入框、偏移标签与 FxTextureButton（对齐 GraphwarFunctionInput::process 规则）
+        let (func_active_soldier, func_is_local_human, func_target_text) = func_input_turn;
+        let _ = last_fired_expr;
+        let shooter_ent = func_active_soldier
+            .or_else(|| display_soldier.map(|(_pid, sid)| sid))
+            .and_then(|sid| entities.iter().find(|e| e.entity_id == sid));
         let (sx, sy, steam, has_shooter) = match shooter_ent {
             Some(e) => (e.pos_x, e.pos_y, i64::from(e.team), true),
             None => (0.0, 0.0, 0, false),
@@ -5664,40 +5668,61 @@ impl GraphwarRootNode {
         let mut edited_update_to_send: Option<String> = None;
         if let Some(input) = &mut self.play_func_input {
             input.bind_mut().sync_fx_button(fmode_i64);
-            if is_replay {
-                input.set_editable(false);
-                if input.has_focus() {
-                    input.release_focus();
+            if !func_is_local_human {
+                if func_active_soldier.is_some() {
+                    let gexpr = GString::from(func_target_text.as_str());
+                    if input.get_text() != gexpr {
+                        input.bind_mut().set_text_and_sync(gexpr.clone(), true);
+                    }
+                    input.set_editable(false);
+                    if input.has_focus() {
+                        input.release_focus();
+                    }
+                    let text_len = input.get_text().len() as i32;
+                    input.set_caret_column(text_len);
+                    input.bind_mut().sync_offset_label_for_expr(
+                        gexpr,
+                        sx,
+                        sy,
+                        steam,
+                        fmode_i64,
+                        has_shooter,
+                    );
+                } else {
+                    input.set_editable(false);
+                    if input.has_focus() {
+                        input.release_focus();
+                    }
+                    input
+                        .bind_mut()
+                        .sync_offset_label(sx, sy, steam, fmode_i64, has_shooter);
                 }
-                let gexpr = GString::from(last_fired_expr.as_str());
-                if input.get_text() != gexpr {
-                    input.bind_mut().set_text_and_sync(gexpr.clone(), true);
-                }
-                input.bind_mut().sync_offset_label_for_expr(
-                    gexpr,
-                    sx,
-                    sy,
-                    steam,
-                    fmode_i64,
-                    has_shooter,
-                );
-            } else if let Some((pid, sid)) = local_turn {
-                input.set_editable(true);
-                let turn_key = (pid, sid, turn_count);
-                if self.last_local_turn_key != Some(turn_key) {
-                    self.last_local_turn_key = Some(turn_key);
-                    self.last_sent_func_text = input.get_text().to_string();
-                }
-                let cur_text = input.get_text().to_string();
-                if cur_text != self.last_sent_func_text {
-                    self.last_sent_func_text = cur_text.clone();
-                    edited_update_to_send = Some(cur_text);
-                }
-                input
-                    .bind_mut()
-                    .sync_offset_label(sx, sy, steam, fmode_i64, has_shooter);
             } else {
-                input.set_editable(true);
+                let should_enable_for_new_turn = game_state == GameState::WaitingForFunctions
+                    && self.last_func_input_turn != Some(turn_count);
+                if should_enable_for_new_turn {
+                    self.last_func_input_turn = Some(turn_count);
+                    let gexpr = GString::from(func_target_text.as_str());
+                    if input.get_text() != gexpr {
+                        input.bind_mut().set_text_and_sync(gexpr, false);
+                    }
+                    self.last_sent_func_text = input.get_text().to_string();
+                    input.set_editable(false);
+                    input.set_editable(true);
+                    input.grab_focus();
+                }
+                if let Some((pid, sid)) = local_turn {
+                    let turn_key = (pid, sid, turn_count);
+                    if self.last_local_turn_key != Some(turn_key) {
+                        self.last_local_turn_key = Some(turn_key);
+                        self.last_sent_func_text = input.get_text().to_string();
+                    }
+                    let cur_text = input.get_text().to_string();
+                    if cur_text != self.last_sent_func_text {
+                        self.last_sent_func_text = cur_text.clone();
+                        edited_update_to_send = Some(cur_text);
+                    }
+                }
                 input
                     .bind_mut()
                     .sync_offset_label(sx, sy, steam, fmode_i64, has_shooter);
@@ -6238,6 +6263,7 @@ impl INode for GraphwarRootNode {
             last_synced_function_events: 0,
             last_sent_func_text: String::new(),
             last_local_turn_key: None,
+            last_func_input_turn: None,
             last_disconnect_reason: String::new(),
             campaign_seed_counter: 0,
             backend_process_calls: 0,

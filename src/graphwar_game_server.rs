@@ -1997,6 +1997,14 @@ pub fn game_server_thread(
     config: ServerThreadConfig,
     channels: ServerThreadChannels,
 ) -> ServerThreadSummary {
+    game_server_thread_inner(config, channels, None)
+}
+
+fn game_server_thread_inner(
+    config: ServerThreadConfig,
+    channels: ServerThreadChannels,
+    bound_addr_slot: Option<Arc<Mutex<Option<std::net::SocketAddr>>>>,
+) -> ServerThreadSummary {
     use crate::events::Event;
     use crate::graphwar_ban_list::GraphwarBanList;
     use crate::graphwar_color_manager::{GraphwarColorManager, SeqRng};
@@ -2028,7 +2036,7 @@ pub fn game_server_thread(
     // 1. 绑定非阻塞 TCP 监听套接字（原版在构造 ServerConnectionHandler 时执行）
     let bind_res = TcpListener::bind(&config.bind_addr).or_else(|err| {
         if config.fallback_ipv4 && config.bind_addr == SERVER_DEFAULT_BIND_ADDR {
-            TcpListener::bind("127.0.0.1:0")
+            TcpListener::bind("0.0.0.0:0")
         } else {
             Err(err)
         }
@@ -2063,6 +2071,11 @@ pub fn game_server_thread(
         .local_addr()
         .expect("bound TcpListener must have local_addr");
     let local_port = local_addr.port();
+    if let Some(slot) = &bound_addr_slot {
+        if let Ok(mut guard) = slot.lock() {
+            *guard = Some(local_addr);
+        }
+    }
     listener
         .set_nonblocking(true)
         .expect(SERVER_NONBLOCKING_ERR_MSG);
@@ -3311,6 +3324,7 @@ pub struct EmbeddedServerHandle {
     pub server: GraphwarGameServer,
     port_rx: Option<mpsc::Receiver<Result<u16, String>>>,
     cached_port: Option<u16>,
+    bound_addr: Arc<Mutex<Option<std::net::SocketAddr>>>,
     pub room_info: Arc<Mutex<GameInfo>>,
     pub room_state: Arc<Mutex<RoomInfoState>>,
     pub summary: Arc<Mutex<Option<ServerThreadSummary>>>,
@@ -3325,10 +3339,12 @@ impl GraphwarGameServer {
         let room_info = Arc::new(Mutex::new(GameInfo::default()));
         let room_state = Arc::new(Mutex::new(RoomInfoState::default()));
         let summary = Arc::new(Mutex::new(None));
+        let bound_addr = Arc::new(Mutex::new(None));
 
         let ri = Arc::clone(&room_info);
         let rs = Arc::clone(&room_state);
         let sum = Arc::clone(&summary);
+        let ba = Arc::clone(&bound_addr);
 
         let (server, port_rx) = Self::start(room_id, move |endpoints, port_tx| {
             let channels = ServerThreadChannels {
@@ -3338,7 +3354,7 @@ impl GraphwarGameServer {
                 room_info: ri,
                 room_state: rs,
             };
-            let result = game_server_thread(config, channels);
+            let result = game_server_thread_inner(config, channels, Some(ba));
             if let Ok(mut slot) = sum.lock() {
                 *slot = Some(result);
             }
@@ -3348,6 +3364,7 @@ impl GraphwarGameServer {
             server,
             port_rx: Some(port_rx),
             cached_port: None,
+            bound_addr,
             room_info,
             room_state,
             summary,
@@ -3372,6 +3389,23 @@ impl EmbeddedServerHandle {
             Ok(Err(e)) => Err(e),
             Err(_) => Err(SERVER_THREAD_DIED.to_string()),
         }
+    }
+
+    /// 返回实际监听地址（在 `get_server_port()` 成功后可用）。
+    pub fn bound_addr(&self) -> Option<std::net::SocketAddr> {
+        self.bound_addr.lock().ok().and_then(|g| *g)
+    }
+
+    /// 返回本机客户端应连向此内嵌服务端的环回地址（IPv6 双栈优先 `[::1]:port`，IPv4 回退 `127.0.0.1:port`）。
+    pub fn local_connect_addr(&mut self) -> Result<std::net::SocketAddr, String> {
+        let port = self.get_server_port()?;
+        let is_v6 = self.bound_addr().is_some_and(|a| a.is_ipv6());
+        let ip = if is_v6 {
+            std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+        } else {
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+        };
+        Ok(std::net::SocketAddr::new(ip, port))
     }
 
     /// 向服务端线程下发战役关卡命令（如 `"level_6"`）。

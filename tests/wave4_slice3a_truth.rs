@@ -12,7 +12,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use gw2_rebuild::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameClient};
-use gw2_rebuild::graphwar_game_server::{GraphwarGameServer, ServerThreadConfig};
+use gw2_rebuild::graphwar_game_server::{
+    GraphwarGameServer, ServerThreadConfig, SERVER_DEFAULT_BIND_ADDR,
+};
 use gw2_rebuild::graphwar_local_player_manager::LocalPlayerProfile;
 use gw2_rebuild::graphwar_mode_manager::FunctionMode;
 use gw2_rebuild::graphwar_replay_player::ReplayEvent;
@@ -231,7 +233,7 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
 #[test]
 fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
     let cfg = ServerThreadConfig {
-        bind_addr: "127.0.0.1:0".to_string(),
+        bind_addr: SERVER_DEFAULT_BIND_ADDR.to_string(),
         fallback_ipv4: true,
         room_name: "Graphwar Game".to_string(),
         seed: make_seed(0x0000_0008),
@@ -240,12 +242,13 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
         ..ServerThreadConfig::default()
     };
     let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
-    let port = srv.get_server_port().expect("host server port");
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+    let host_addr = srv.local_connect_addr().expect("host dual-stack connect addr");
+    let port = host_addr.port();
+    let v4_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
 
     let mut host = LiveGameClient::connect_network(
         LiveClientMode::MultiplayerHost,
-        addr,
+        host_addr,
         test_profile("HostPlayer"),
         true,
         Some(3),
@@ -254,12 +257,12 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
         pump_until(&mut [&mut host], 3000, |cs| {
             cs[0].game_state() == GameState::Setup && !cs[0].local_player_ids().is_empty()
         }),
-        "host must join Setup room with local player"
+        "host must join Setup room over dual-stack bind addr ({host_addr})"
     );
 
     let mut peer = LiveGameClient::connect_network(
         LiveClientMode::MultiplayerJoin,
-        addr,
+        v4_addr,
         test_profile("RemotePeer"),
         true,
         Some(1),
@@ -270,7 +273,7 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
                 && cs[1].players_snapshot().len() == 2
                 && !cs[1].local_player_ids().is_empty()
         }),
-        "both host and remote peer should observe 2 players in Setup"
+        "both host ({host_addr}) and IPv4 peer ({v4_addr}) should observe 2 players in Setup"
     );
 
     // Host mutates room name (truncated to 12 chars per original binary), lock, and sends chat
@@ -296,6 +299,18 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
                 && cs[1].entities_snapshot().len() >= 2
         }),
         "both host and peer should enter WaitingForFunctions with live entities"
+    );
+
+    // Active human client sees is_local_human=true while opponent sees is_local_human=false
+    let (_, host_is_local, _) = host.function_input_turn_info();
+    let (_, peer_is_local, _) = peer.function_input_turn_info();
+    assert_ne!(
+        host_is_local, peer_is_local,
+        "in SequentialTurns exactly one side owns the active human turn"
+    );
+    assert!(
+        host.end_of_turn_tick().is_some(),
+        "Timer1m match must report Some(end_of_turn_tick) via GraphwarTurnManager::get_end_of_turn_tick"
     );
 
     // Whichever client holds the active human turn fires -> both receive FunctionPoints

@@ -842,6 +842,12 @@ impl GraphwarTurnManager {
         (tick, mode as u8)
     }
 
+    /// 读取当前回合截止 tick（定时模式开启时返回 `Some(tick)`，无限时模式返回 `None`）。
+    pub fn get_end_of_turn_tick(&self) -> Option<u32> {
+        let (tick, mode) = self.end_of_turn_payload();
+        (mode == 1).then_some(tick)
+    }
+
     /// 玩家**出场序表**（`TurnData[+0x8]/[+0x10]`，只由 [`GraphwarTurnManager::set_turn`] 追加）。
     pub fn turn_order(&self) -> &[i64] {
         &self.order

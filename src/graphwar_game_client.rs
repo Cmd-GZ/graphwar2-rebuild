@@ -2806,7 +2806,7 @@ pub mod live_runtime {
     use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
     use crate::graphwar_function_evolutionator::{
         difficulty_params, evolve_with_budget, initial_population, ScoringContext, VarMode,
-        COARSE_STEP,
+        COARSE_STEP, GAME_TIME_BUDGET_SECS,
     };
     use crate::graphwar_function_manager::GraphwarFunctionManager;
     use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
@@ -2837,7 +2837,6 @@ pub mod live_runtime {
 
     const SYNTHETIC_ORIGIN_MS: i64 = 1_000_000_000;
     const MAX_CATCHUP_TICKS_PER_FRAME: u32 = 12;
-    const BOT_WALL_BUDGET_SECS: f64 = 0.45;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum LiveClientMode {
@@ -3249,8 +3248,10 @@ pub mod live_runtime {
         }
 
         pub fn end_of_turn_tick(&self) -> Option<u32> {
-            let (tick, mode) = self.module::<TurnManager>().borrow().end_of_turn_payload();
-            (mode == 1 && tick > 0).then_some(tick)
+            self.module::<TurnManager>()
+                .borrow()
+                .get_end_of_turn_tick()
+                .filter(|&tick| tick > 0)
         }
 
         pub fn winner_byte(&self) -> u8 {
@@ -3389,6 +3390,44 @@ pub mod live_runtime {
             conn.borrow_mut().forward_event(&raw);
             self.frames_sent = self.frames_sent.wrapping_add(1);
             true
+        }
+
+        /// 对应 `GraphwarFunctionInput::process` 的在场射手判定（独立于 `GameState`）：
+        /// 返回 `(active_soldier, is_local_human, function_text)`。
+        pub fn function_input_turn_info(&self) -> (Option<u32>, bool, String) {
+            let turns = self.module::<TurnManager>();
+            let soldiers = self.module::<SoldierTable>();
+            let bots = self.module::<ComputerPlayers>();
+            let pm = self.module::<GraphwarPlayerManager>();
+            let fm = self.module::<GraphwarFunctionManager>();
+
+            let sm = soldiers.borrow();
+            let bm = bots.borrow();
+            let p_ref = pm.borrow();
+
+            let mut active_soldier: Option<u32> = None;
+            let mut is_local_human = false;
+            for sid_i64 in turns.borrow().get_current_turn_soldiers() {
+                let Ok(sid) = u32::try_from(sid_i64) else {
+                    continue;
+                };
+                active_soldier = Some(sid);
+                if !self.is_replay() {
+                    if let Some(owner) = sm.owner_of(sid) {
+                        let is_local = self.local_player_mgr.player_ids.contains(&owner)
+                            || (self.local_connection_id.is_some()
+                                && p_ref.connection_of(owner) == self.local_connection_id);
+                        if is_local && !bm.is_computer_player(owner) {
+                            is_local_human = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            let text = active_soldier
+                .and_then(|sid| fm.borrow().get_function_text(sid))
+                .unwrap_or_default();
+            (active_soldier, is_local_human, text)
         }
 
         /// 返回当前处于本回合的本地人类 `(player_id, soldier_id)`（若无返回 `None`）。
@@ -4223,9 +4262,7 @@ pub mod live_runtime {
 
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
-                let mut params = difficulty_params(level);
-                params.generations = params.generations.min(25);
-                params.population = params.population.min(100);
+                let params = difficulty_params(level);
                 let mut rng = ChaCha12::from_seed(&seed);
                 let mut next = || rng.next_u64();
                 let ctx = ScoringContext {
@@ -4246,7 +4283,7 @@ pub mod live_runtime {
                     var_mode,
                     &mut next,
                     |tokens, phase| ctx.evaluate_mode(tokens, var_mode, phase),
-                    Some(BOT_WALL_BUDGET_SECS),
+                    Some(GAME_TIME_BUDGET_SECS),
                 );
                 let expr = best
                     .first()
