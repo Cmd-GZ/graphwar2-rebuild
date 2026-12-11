@@ -63,13 +63,23 @@ impl IRefCounted for GwCampaignControl {
     }
 }
 
+/// 确定性客户端回退种子（非原版：原版由服务端运行时 ChaCha 生成；供尚未切入 Wave 4
+/// 嵌入服务端的本地 `play_screen.gd` 与 `selftest.gd` 可复现生成障碍）。
+fn deterministic_level_seed(index: i64) -> i64 {
+    let clamped = index.clamp(0, (cc::LEVEL_INFO.len() as i64) - 1) as u64;
+    (0x9E37_79B9u64.wrapping_mul(clamped + 1) & 0xFFFF_FFFF) as i64
+}
+
 /// 一关 → GDScript `Dictionary`。
 ///
 /// 键名与改前 `campaign.gd` 的 `LEVELS` 行**逐字一致**（调用方零改动）：
-/// `title / description / axis / function / turn / time / soldiers / targets /
-///  bot_tier / turn_limit / obstacles / obstacle_min`。
+/// `index / key / seed / title / description / axis / function / turn / time / soldiers /
+///  targets / bot_tier / turn_limit / popup_turn_limit / obstacles / obstacle_min`。
 fn level_dict(l: &cc::CampaignLevel) -> VarDictionary {
     let mut d = VarDictionary::new();
+    d.set("index", l.index as i64);
+    d.set("key", &GString::from(l.key));
+    d.set("seed", deterministic_level_seed(l.index as i64));
     d.set("title", &GString::from(l.title));
     d.set("description", &GString::from(l.description));
     d.set("axis", l.modes.axis() as i64);
@@ -82,6 +92,10 @@ fn level_dict(l: &cc::CampaignLevel) -> VarDictionary {
     d.set("bot_tier", l.bot.map(|b| b.tier as i64).unwrap_or(-1));
     // 改前 `.gd` 用 `0` 表示"无回合上限"；内核是 `Option<u32>`。
     d.set("turn_limit", l.turn_limit.map(|n| n as i64).unwrap_or(0));
+    d.set(
+        "popup_turn_limit",
+        l.popup_turn_limit().map(|n| n as i64).unwrap_or(0),
+    );
     d.set("obstacles", obstacle_code(l.obstacles));
     d.set("obstacle_min", l.min_count as i64);
     d
@@ -120,7 +134,7 @@ impl GwCampaignControl {
         cc::LEVEL_INFO.len() as i64
     }
 
-    /// 第 `index` 关（0 基，`0..=20`）。越界返回 `{}`（调用方 `GwCampaign.level()` 会夹取）。
+    /// 第 `index` 关（0 基，`0..=20`）。越界返回 `{}`。
     #[func]
     fn level(index: i64) -> VarDictionary {
         let Ok(i) = usize::try_from(index) else {
@@ -130,6 +144,22 @@ impl GwCampaignControl {
             Some(l) => level_dict(l),
             None => VarDictionary::new(),
         }
+    }
+
+    /// 第 `index` 关（自动夹取到 `0..=20`，供退役 `client/src/app/campaign.gd` 后的过渡调用方使用）。
+    #[func]
+    fn clamped_level(index: i64) -> VarDictionary {
+        let clamped = index.clamp(0, (cc::LEVEL_INFO.len() as i64) - 1) as usize;
+        match cc::level_info(clamped) {
+            Some(l) => level_dict(l),
+            None => VarDictionary::new(),
+        }
+    }
+
+    /// 关卡确定性种子（非原版；供尚未切入 Wave 4 嵌入服务端的本地 `play_screen.gd` 使用）。
+    #[func]
+    fn level_seed(index: i64) -> i64 {
+        deterministic_level_seed(index)
     }
 
     /// 21 关全表（顺序 = `level_0` … `level_20`）。

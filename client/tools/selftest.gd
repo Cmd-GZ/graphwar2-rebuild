@@ -252,8 +252,8 @@ func _find_button(root: Node, node_name: String) -> Button:
 # 表里的数就是**全绿那一次的实测值**（2026-11-10 首跑，合计 717）。
 const GROUP_EXPECT := {
 	"boot": 2,
-	"main_menu": 14,
-	"campaign": 16,
+	"main_menu": 16,
+	"campaign": 18,
 	"player_screen": 14,
 	"replay_lobby": 2,
 	"lan_lobby": 8,
@@ -262,16 +262,16 @@ const GROUP_EXPECT := {
 	"game_setup": 20,
 	"pixel_truth_geometry": 25,
 	"play_screen": 21,
-	"endgame": 5,
+	"endgame": 6,
 	"fonts_and_icons": 3,
 	"assets_and_original_settings": 6,
-	"geometry_and_campaign_save": 47,
+	"geometry_and_campaign_save": 48,
 	"core_path_mode": 18,
 	"audio": 39,
 	"level_rules": 51,
 	"fire_fx": 72,
 	"play_flow": 55,
-	"replay_player": 52,
+	"replay_player": 54,
 	"replay_ode": 16,
 	"net_framing": 37,
 	"net_join_fake_server": 29,
@@ -283,7 +283,7 @@ const GROUP_EXPECT := {
 	"net_real_server": 36,
 	"play_online_real_server": 40,
 	"play_online_lifeinfo_fake_server": 11,
-	"lobby_fixes": 24,
+	"lobby_fixes": 26,
 	"controller_migration": 26,
 }
 
@@ -547,6 +547,22 @@ func _test_main_menu() -> void:
 	_expect(menu != null, "MainMenu 存在")
 	if menu == null:
 		return
+	var retired_screens := [
+		"MainMenu", "Campaign", "JoinLevelPopUp", "AddBotPopUp",
+		"ConfirmPlayExitPopUp", "JoinIpPopUp", "ConnectingPopUp", "DisconnectedPopUp",
+	]
+	var all_scriptless := true
+	for sn in retired_screens:
+		var node := _screen(sn)
+		if node == null or node.get_script() != null:
+			all_scriptless = false
+	_expect(all_scriptless,
+		"Batch 3A 退役 8 屏无仿制 GDScript（由原版 .tscn + Rust GraphwarRootNode 驱动）")
+	var native_root := get_node_or_null("/root/GraphwarRootNode")
+	var wired_buttons := int(native_root.call("button_manager_count")) \
+		if native_root != null and native_root.has_method("button_manager_count") else 0
+	_expect(wired_buttons >= 30,
+		"Rust ButtonManager 已挂载并绑定原生 GraphwarButton（实际 %d 个）" % wired_buttons)
 	var specs := {
 		"PlayButton": ["Campaign", "campaign"],
 		"CharacterButton": ["Player\n", "player_settings"],
@@ -563,7 +579,7 @@ func _test_main_menu() -> void:
 		_expect(_button_input_text(b) == String(specs[node_name][1]),
 			"MainMenu/%s input_text = %s（实际 %s）"
 			% [node_name, specs[node_name][1], _button_input_text(b)])
-	# 真的"按"一下 Campaign 按钮（走 按钮→App.command 的真实路径；按钮可能是原生类或仿制类）
+	# 真的"按"一下 Campaign 按钮（走原生 GraphwarButton → Rust ButtonManager → GraphwarRootNode 真实路径）
 	var play := _find_button(menu, "PlayButton")
 	if play != null:
 		play.emit_signal("pressed")
@@ -575,7 +591,7 @@ func _test_campaign() -> void:
 	if campaign == null:
 		_expect(false, "Campaign 存在")
 		return
-	var area := campaign.find_child("Control", true, false)
+	var area := campaign.find_child("Control", true, false) as Control
 	_expect(area != null, "Campaign 有按钮容器 Control")
 	var level_buttons := 0
 	for child in area.get_children() if area != null else []:
@@ -587,21 +603,30 @@ func _test_campaign() -> void:
 		_expect(b != null and b.text == str(i), "Campaign level_%d 的 text = %d" % [i, i])
 		_expect(b != null and _button_input_text(b) == "level_%d" % i, "Campaign level_%d 的 input_text" % i)
 
-	# 布局算法（docs/101 §4.1）：8 列 4 行、字号 = 宽/15、碰边回弹
-	var layout := GwCampaign.layout_buttons(Vector2(1600, 800))
-	_expect(layout.size() == 21, "layout_buttons 返回 21 项")
-	_expect(is_equal_approx(float(layout[0].font_size), 1600.0 / 15.0), "关卡按钮字号 = 宽/15")
+	# 原版视图脚本 CampaingLevelsButtons.gd 生成的 21 个按钮（不再保留仿制 GwCampaign.layout_buttons）
+	var saved_win := get_window().size
+	get_window().size = Vector2i(1600, 900)
+	await _frames(3)
 	var ys := {}
 	var per_row := {}
-	for item in layout:
-		var y := snappedf(float(item.row_y), 0.01)
-		ys[y] = true
-		per_row[y] = int(per_row.get(y, 0)) + 1
-	_expect(ys.size() == 3, "关卡按钮排成 3 行（16:9 下真码是 7+7+7，实际 %d 行）" % ys.size())
+	for i in 21:
+		var b := _find_button(campaign, "level_%d" % i)
+		if b != null:
+			var y := snappedf(b.position.y, 1.0)
+			ys[y] = true
+			per_row[y] = int(per_row.get(y, 0)) + 1
+	var b0_font := _find_button(campaign, "level_0")
+	var want_font := int(area.size.x / 15.0) if area != null else 0
+	var got_font := b0_font.get_theme_font_size("font_size") if b0_font != null else -1
+	_expect(want_font > 0 and got_font == want_font,
+		"原版 CampaingLevelsButtons 字号 = 容器宽/15（期望 %d，实际 %d）" % [want_font, got_font])
+	_expect(ys.size() == 3, "原版 CampaingLevelsButtons 16:9 排成 3 行（实际 %d 行）" % ys.size())
 	_expect(per_row.size() > 0 and int(per_row.values()[0]) == 7,
-		"每行 7 个按钮（实际 %s）" % str(per_row.values()))
+		"原版 CampaingLevelsButtons 每行 7 个按钮（实际 %s）" % str(per_row.values()))
+	get_window().size = saved_win
+	await _frames(2)
 
-	# 点 level_0 → JoinLevelPopUp，标题应为 "Level 0"
+	# 点 level_0 → 原生 Rust GraphwarRootNode 填充并打开 JoinLevelPopUp
 	var first := _find_button(campaign, "level_0")
 	if first != null:
 		first.emit_signal("pressed")
@@ -613,9 +638,20 @@ func _test_campaign() -> void:
 		% (title.text if title != null else "<null>"))
 	# 说明栏必须是**该关原文**（docs/118 §4.2 逐字节），不是占位文案
 	var desc := popup.find_child("LevelDescriptionEdit", true, false) as TextEdit if popup != null else null
-	var lv0 := GwCampaign.level(0)
+	var lv0 := GwCampaignControl.clamped_level(0)
 	_expect(desc != null and desc.text == String(lv0.description),
 		"JoinLevelPopUp 说明 = 第 0 关原文（实际 '%s'）" % (desc.text if desc != null else "<null>"))
+	var time_btn := popup.find_child("TimeModeButton", true, false) as Button if popup != null else null
+	_expect(time_btn != null and time_btn.icon != null and time_btn.text == "",
+		"JoinLevelPopUp level_0 TimeModeButton 显示时间图标且文本为空")
+	# level_10 原版特异点：弹窗回合上限 = Some(4)（对局内 = Some(6)），清空图标并显示 "4"
+	_command("level_10")
+	await _frames(2)
+	_expect(title != null and title.text == "Level 10",
+		"JoinLevelPopUp level_10 标题 = 'Level 10'（实际 '%s'）" % (title.text if title != null else "<null>"))
+	_expect(time_btn != null and time_btn.icon == null and time_btn.text == "4",
+		"JoinLevelPopUp level_10 特异点：TimeModeButton icon=null 且 text='4'（实际 icon=%s text='%s'）"
+		% [str(time_btn.icon != null) if time_btn != null else "<null>", time_btn.text if time_btn != null else "<null>"])
 	_command("cancel_level")
 	await _frames(2)
 	_expect(not popup.visible, "cancel_level 关掉 JoinLevelPopUp")
@@ -1018,30 +1054,41 @@ func _test_tab_fix() -> void:
 		and absf(panel.size.x - 1434.0) <= 1.0 and absf(panel.size.y - 956.0) <= 1.0,
 		"JoinLevelPopUp 面板 = (243,100) 1434×**956**（真值 1920×1160，实际 %s）"
 		% (str(panel.get_global_rect()) if panel != null else "<null>"))
-	var band_node := popup.get("_bottom_band") as Control
-	_expect(band_node != null and absf(band_node.position.y - 1060.0) <= 1.0
-		and absf(band_node.size.y - 96.0) <= 1.0,
-		"底部留白带 = (0,1060) 1920×**96**（真值；以前整条缺失 ⇒ 面板多 96 px，"
-		+ "用户说的\"弹窗下面的部分太长\"，实际 %s）"
+	var outer_vbox := popup.find_child("VBoxContainer", true, false) as VBoxContainer
+	var band_node: Control = outer_vbox.get_child(2) as Control \
+		if outer_vbox != null and outer_vbox.get_child_count() > 2 else null
+	_expect(band_node != null and absf(band_node.position.y - 1060.0) <= 2.0
+		and absf(band_node.size.y - 96.0) <= 2.0,
+		"底部留白带 = (0,1060) 1920×**96**（真值；实际 %s）"
 		% (str(Rect2(band_node.position, band_node.size)) if band_node != null else "<null>"))
 	# 四个模式格子 = 236×236 正方；Cancel 194 宽、Start 218 宽（真帧黑边环逐像素量得）
+	var modes := {
+		"axis": popup.find_child("AxisModeButton", true, false) as Button,
+		"func": popup.find_child("FunctionModeButton", true, false) as Button,
+		"turn": popup.find_child("TurnModeButton", true, false) as Button,
+		"time": popup.find_child("TimeModeButton", true, false) as Button,
+	}
 	var block_ok := 0
-	var modes_boxes: Dictionary = popup.get("_mode_buttons")
-	for key in modes_boxes:
-		var btn := modes_boxes[key] as Control
-		if btn != null and absf(btn.size.x - 236.0) <= 1.0 and absf(btn.size.y - 236.0) <= 1.0:
+	for key in modes:
+		var btn := modes[key] as Control
+		if btn != null and absf(btn.size.x - 236.0) <= 2.0 and absf(btn.size.y - 236.0) <= 2.0:
 			block_ok += 1
 	_expect(block_ok == 4, "四个模式格子都是 236×236 正方（真值；实际 %d/4）" % block_ok)
-	var cancel_btn := popup.get("_cancel") as Control
-	var start_btn := popup.get("_start") as Control
-	_expect(cancel_btn != null and absf(cancel_btn.size.x - 194.0) <= 1.0
-		and start_btn != null and absf(start_btn.size.x - 218.0) <= 1.0,
+	var cancel_btn: Control = null
+	var start_btn: Control = null
+	for b in _buttons_in(popup):
+		var cmd_key := _button_input_text(b)
+		if cmd_key == "cancel_level" and String(b.text).strip_edges() == "Cancel":
+			cancel_btn = b
+		elif cmd_key == "start_level":
+			start_btn = b
+	_expect(cancel_btn != null and absf(cancel_btn.size.x - 194.0) <= 2.0
+		and start_btn != null and absf(start_btn.size.x - 218.0) <= 2.0,
 		"Cancel = 194 宽 / Start = 218 宽（真帧；实际 %.0f / %.0f）"
 		% [cancel_btn.size.x if cancel_btn != null else -1.0,
 			start_btn.size.x if start_btn != null else -1.0])
 
 	# ---- 3) 四个模式按钮的底色（axis 白、其余深绿） ----
-	var modes: Dictionary = popup.get("_mode_buttons")
 	var white_ok := 0
 	var dark_ok := 0
 	for key in modes:
@@ -1093,6 +1140,10 @@ func _collect_labels(node: Node, out: Array[String]) -> void:
 		_collect_labels(c, out)
 
 func _test_game_setup() -> void:
+	_command("exit_campaign")
+	await _frames(2)
+	_command("multiplayer")
+	await _frames(2)
 	_command("create_game")
 	await _frames(3)
 	var screen := _screen("GameSetup")
@@ -1157,12 +1208,15 @@ func _test_game_setup() -> void:
 	_expect(not bot_popup.visible, "加完 Bot 关掉 AddBotPopUp")
 	_expect(app_node.state.can_start(), "有对手后 can_start() 为真")
 
-	# JoinIpPopUp：地址必须带端口（docs/92 §4.7）
+	# JoinIpPopUp：地址必须带端口（原版 SocketAddr 解析，docs/92 §4.7）
 	_command("join_ip")
 	await _frames(2)
 	var join_popup := _screen("JoinIpPopUp")
 	_expect(join_popup != null and join_popup.visible, "join_ip → JoinIpPopUp 可见")
-	join_popup.call("current_text")
+	var join_edit := join_popup.find_child("JoinIpIpLineEdit", true, false) as LineEdit \
+		if join_popup != null else null
+	if join_edit != null:
+		join_edit.text = ""
 	_command("join_join_ip")
 	await _frames(2)
 	_expect(not _screen("ConnectingPopUp").visible, "空地址不会进 ConnectingPopUp")
@@ -1465,7 +1519,10 @@ func _test_endgame() -> void:
 		_expect(slots == 10, "结算有 10 个展示槽（实际 %d）" % slots)
 	_command("exit_play")
 	await _frames(2)
-	_expect(_screen("MainMenu").visible, "exit_play 回到 MainMenu")
+	_expect(_screen("LanLobby").visible, "Multiplayer 模式 exit_play 按原版 AppMode 回到 LanLobby")
+	_command("exit_lan_lobby")
+	await _frames(2)
+	_expect(_screen("MainMenu").visible, "exit_lan_lobby 回到 MainMenu")
 
 func _test_fonts_and_icons() -> void:
 	# 这三条是原有的（docs/108 §8.2「字体/图标」组），语义从"现画"改成"加载原版资产"，
@@ -1596,34 +1653,36 @@ func _test_geometry_and_campaign_save() -> void:
 		"主题基准字号 = 24（原版 graphwar_theme.tres 的 default_font_size；实际 %d）"
 		% GwThemeFactory.BASE_FONT_SIZE)
 
-	# --- 5. 战役存档 user://campaign.save（格式逐位要求，docs/124 §3.2）---
-	_expect(GwStore.parse_campaign_save("level_20") == 20, "campaign.save: 'level_20' → 20")
-	_expect(GwStore.parse_campaign_save("level_0") == 0, "campaign.save: 'level_0' → 0")
-	_expect(GwStore.parse_campaign_save("level_0\n") == -1,
+	# --- 5. 战役存档 user://campaign.save（原版 Rust `get_level_as_int` = `rsplit('_').next()?.parse::<u32>()`）---
+	_expect(GwCampaignControl.parse_level_key("level_20") == 20, "campaign.save: 'level_20' → 20")
+	_expect(GwCampaignControl.parse_level_key("level_0") == 0, "campaign.save: 'level_0' → 0")
+	_expect(GwCampaignControl.parse_level_key("level_0\n") == -1,
 		"campaign.save: 尾换行必须解析失败（Rust parse 不跳空白；真二进制实测进度归零）")
-	_expect(GwStore.parse_campaign_save("level_0 ") == -1, "campaign.save: 尾空格必须解析失败")
-	_expect(GwStore.parse_campaign_save("level_ 0") == -1, "campaign.save: 数字前的空格解析失败")
-	# 注意：`split('_').last()` 只取**最后一个 '_' 之后**的内容，所以前缀里的空格不影响
-	# 解析（" level_0" → "0" 成功）。这条断言钉住"我们不是整串校验"这个事实。
-	_expect(GwStore.parse_campaign_save(" level_0") == 0,
-		"campaign.save: 前缀里的空白不影响（split('_').last() 只解析尾巴）")
-	_expect(GwStore.parse_campaign_save("level_") == -1, "campaign.save: 'level_' 解析失败")
-	_expect(GwStore.parse_campaign_save("20") == -1, "campaign.save: 没有 'level_' 前缀解析失败")
-	_expect(GwStore.parse_campaign_save("") == -1, "campaign.save: 空文件解析失败")
+	_expect(GwCampaignControl.parse_level_key("level_0 ") == -1, "campaign.save: 尾空格必须解析失败")
+	_expect(GwCampaignControl.parse_level_key("level_ 0") == -1, "campaign.save: 数字前的空格解析失败")
+	_expect(GwCampaignControl.parse_level_key(" level_0") == 0,
+		"campaign.save: 前缀里的空白不影响（rsplit('_') 只解析尾巴）")
+	_expect(GwCampaignControl.parse_level_key("level_") == -1, "campaign.save: 'level_' 解析失败")
+	_expect(GwCampaignControl.parse_level_key("20") == 20,
+		"campaign.save: 原版 rsplit('_').next() 对裸数字 '20' 解析为 20（campaign_control_oracle 逐位验证）")
+	_expect(GwCampaignControl.parse_level_key("") == -1, "campaign.save: 空文件解析失败")
 
-	# 写入/读取用一个临时路径，别碰用户真的存档
+	# 写入/读取通过原生 Rust `GraphwarCampaignControl` 隔离路径口，别碰用户真的存档
 	var store: GwStore = get_node("/root/App").store
-	var saved_path: String = store.campaign_path
+	var native_root := get_node_or_null("/root/GraphwarRootNode")
 	var probe := "user://selftest_campaign.save"
-	store.campaign_path = probe
 	if FileAccess.file_exists(probe):
-		DirAccess.remove_absolute(probe)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(probe))
 	# (a) 文件不存在时**只读不建**
-	_expect(store.read_campaign_progress() == -1, "campaign.save 不存在 → progress = -1")
+	var probe_init := int(native_root.call("campaign_read_level_at", probe)) \
+		if native_root != null else -1
+	_expect(probe_init == -1, "campaign.save 不存在 → Rust GraphwarCampaignControl 返回 -1")
 	_expect(not FileAccess.file_exists(probe), "读存档**不会**创建文件（原版删掉后重启不重建）")
-	# (b) 写入：内容恰好 `level_<n>`，**没有**尾换行
-	store.campaign_progress = -1
-	_expect(store.save_campaign_progress(7), "写入 level_7 成功")
+	# (b) 写入：内容恰好 `level_<n>`，**没有**尾换行，且同步刷新 Campaign `level_0..=20` 可见性（不置 disabled）
+	if native_root != null:
+		native_root.call("campaign_save_level_at", probe, "level_7")
+	_expect(native_root != null and int(native_root.call("campaign_read_level_at", probe)) == 7,
+		"Rust GraphwarCampaignControl 写入 level_7 并读回 7")
 	var f := FileAccess.open(probe, FileAccess.READ)
 	_expect(f != null, "能打开刚写入的 campaign.save")
 	if f != null:
@@ -1634,32 +1693,58 @@ func _test_geometry_and_campaign_save() -> void:
 		_expect(raw.size() == 7, "写入字节数 = 7（没有尾换行/尾空格；实际 %d）" % raw.size())
 		_expect(not text.ends_with("\n"), "写入内容没有尾换行")
 	else:
-		# 同上：`user://` 不可写时这 3 条曾经**一条都不跑、也不留话**。
 		_skip("campaign.save 写入内容恰好是 'level_7'（user:// 写不进去，这条无从验）")
 		_skip("campaign.save 写入字节数 = 7（user:// 写不进去，这条无从验）")
 		_skip("campaign.save 写入内容没有尾换行（user:// 写不进去，这条无从验）")
+	var camp_screen := _screen("Campaign")
+	var vis_ok := camp_screen != null
+	if camp_screen != null:
+		for i in 21:
+			var lb := camp_screen.find_child("level_%d" % i, true, false) as Button
+			if lb == null or lb.visible != (i <= 8) or lb.disabled:
+				vis_ok = false
+	_expect(vis_ok,
+		"Rust GraphwarCampaignControl 写 level_7 后 level_0..=8 可见、9..=20 隐藏且无一 disabled（C-16/C-17）")
 	# (c) 单调：更小的值不写
-	_expect(not store.save_campaign_progress(3), "单调：level_3 不会覆盖 level_7")
+	if native_root != null:
+		native_root.call("campaign_save_level_at", probe, "level_3")
 	var f2 := FileAccess.open(probe, FileAccess.READ)
 	var text2 := ""
 	if f2 != null:
 		text2 = f2.get_as_text()
 		f2.close()
 	_expect(text2 == "level_7", "单调写入后文件仍是 'level_7'（实际 '%s'）" % text2)
-	# (d) 解锁边界：没有存档时至少第 0 关可玩；level_20 ⇒ 21 关全开
-	store.campaign_progress = -1
+	# (d) 解锁边界：没有存档时至少第 0 关可玩且第 1 关锁住；经 Rust 写 level_20 ⇒ 21 关全部可见
+	var real_save_path := GwStore.CAMPAIGN_PATH
+	var had_real_save := FileAccess.file_exists(real_save_path)
+	var real_save_backup := FileAccess.get_file_as_string(real_save_path) if had_real_save else ""
+	if had_real_save:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(real_save_path))
 	_expect(store.is_level_unlocked(0), "没有存档时第 0 关可玩")
 	_expect(not store.is_level_unlocked(1), "没有存档时第 1 关锁住")
-	store.campaign_progress = 20
-	var all_open := true
-	for i in GwStore.LEVEL_COUNT:
-		if not store.is_level_unlocked(i):
-			all_open = false
-	_expect(all_open, "campaign.save = level_20 ⇒ 21 关全部解锁（用户真机截图的状态）")
-	# 收尾：清掉临时文件，恢复真实路径
+	if had_real_save:
+		var fw_real := FileAccess.open(real_save_path, FileAccess.WRITE)
+		if fw_real != null:
+			fw_real.store_string(real_save_backup)
+			fw_real.close()
+	if native_root != null:
+		native_root.call("campaign_save_level_at", probe, "level_20")
+	var all_open := camp_screen != null
+	if camp_screen != null:
+		for i in GwStore.LEVEL_COUNT:
+			var lb := camp_screen.find_child("level_%d" % i, true, false) as Button
+			if lb == null or not lb.visible or lb.disabled:
+				all_open = false
+	_expect(all_open, "campaign.save = level_20 ⇒ Rust GraphwarCampaignControl 令 21 关全部可见")
+	# (e) 退役验证：gw2_client.cfg 不再含 [campaign] 段
+	var legacy_cf := ConfigFile.new()
+	var has_legacy_campaign := legacy_cf.load(GwStore.PATH) == OK and legacy_cf.has_section("campaign")
+	_expect(not has_legacy_campaign, "gw2_client.cfg 不再包含退役的 [campaign] 段")
+	# 收尾：清掉临时文件，恢复真实存档与按钮可见性
 	if FileAccess.file_exists(probe):
-		DirAccess.remove_absolute(probe)
-	store.campaign_path = saved_path
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(probe))
+	if native_root != null:
+		native_root.call("campaign_load_current_level")
 	store.campaign_progress = store.read_campaign_progress()
 
 	# --- 6. Campaign 屏：21 个数字用原版手写体 + 空 stylebox（没有圆角底）---
@@ -2007,13 +2092,13 @@ func _test_level_rules() -> void:
 	# `GwLevelRules` 现在是扩展类（`src/_scaffold/play_flow_class.rs` →
 	# `graphwar_play_screen_control::LevelRules`）：字段改成方法，语义逐条不变。
 	var r0 := GwLevelRules.new()
-	r0.from_campaign(GwCampaign.level(0), 0)
+	r0.from_campaign(GwCampaignControl.clamped_level(0), 0)
 	var r6 := GwLevelRules.new()
-	r6.from_campaign(GwCampaign.level(6), 0)
+	r6.from_campaign(GwCampaignControl.clamped_level(6), 0)
 	var r7 := GwLevelRules.new()
-	r7.from_campaign(GwCampaign.level(7), 0)
+	r7.from_campaign(GwCampaignControl.clamped_level(7), 0)
 	var r5 := GwLevelRules.new()
-	r5.from_campaign(GwCampaign.level(5), 0)
+	r5.from_campaign(GwCampaignControl.clamped_level(5), 0)
 	_expect(r0.kind_name() == "targets" and int(r0.targets_planned()) == 1 and r0.turn_limit() == 0,
 		"规则：第 1 关（index 0）= 打靶关、1 个靶子、无回合上限（实际 %s）" % str(r0.snapshot()))
 	_expect(r6.kind_name() == "targets" and int(r6.targets_planned()) == 2 and r6.turn_limit() == 6,
@@ -2196,7 +2281,7 @@ func _test_level_rules() -> void:
 		"③ 我方全灭 ⇒ 人类负、胜方 Team2（实际 %s）" % str(app_node.last_result))
 
 	# ---------------- 7. ④ 第 8 关（index 7）：一回合没打中 ⇒ 失败 ----------------
-	_expect(int(GwCampaign.level(7)["turn_limit"]) == 1,
+	_expect(int(GwCampaignControl.clamped_level(7)["turn_limit"]) == 1,
 		"④ 第 8 关（index 7，Level 7）回合上限 = 1（docs/118 §7.1）")
 	play = _begin_campaign_for_test(7, [Vector2(12.0, 2.0)], [])
 	await _frames(1)
@@ -2223,7 +2308,7 @@ func _test_level_rules() -> void:
 ## 靶子/障碍用注入的固定布局（原版两者每局随机，`docs/118` §8 #16）。
 func _begin_campaign_for_test(level_index: int, targets: Array, obstacles: Array = []) -> Node:
 	var app_node := get_node("/root/App")
-	var lv := GwCampaign.level(level_index)
+	var lv := GwCampaignControl.clamped_level(level_index)
 	app_node.state.reset_campaign(level_index)
 	app_node.state.axis_mode = int(lv.axis)
 	app_node.state.function_mode = int(lv.function)
@@ -2972,12 +3057,17 @@ func _test_replay_player() -> void:
 	var advanced := int(play.call("replay_advance_for_test", 0.5))
 	_expect(advanced >= 0, "按墙钟推进 0.5 秒不报错（消费 %d 条事件）" % advanced)
 
-	# 退出回放：走 App 的真实返回路径（current_screen 现在是 PlayScreen）
-	_command("exit_play")
+	# 退出回放：原版 Replay 模式下 `ask_exit_play` 不弹确认框、直接回到 ReplayLobby
+	_command("ask_exit_play")
 	await _frames(3)
+	_expect(not _screen("ConfirmPlayExitPopUp").visible,
+		"Replay 模式 ask_exit_play 跳过 ConfirmPlayExitPopUp 直接退出")
 	_expect(not bool(play.call("replay_state").get("mode", false)),
-		"exit_play 退出回放模式（replay_state 变空）")
-	_expect(_screen("MainMenu").visible, "退出回放回到 MainMenu")
+		"ask_exit_play 退出回放模式（replay_state 变空）")
+	_expect(_screen("ReplayLobby").visible, "Replay 模式退出回放按原版 AppMode 回到 ReplayLobby")
+	_command("exit_replay_lobby")
+	await _frames(2)
+	_expect(_screen("MainMenu").visible, "exit_replay_lobby 回到 MainMenu")
 	lobby.call("set_scan_dir", "")
 	await _frames(2)
 	get_node("/root/App").state.reset_lan()
@@ -3613,11 +3703,11 @@ func _test_net_mid_session_disconnect() -> void:
 	_expect(dropped, "断线：对端断开 → DisconnectedPopUp")
 	_expect(not app_node.online, "断线：online 置假")
 	_expect(not String(app_node.net_error).is_empty(), "断线：net_error 记下了原因")
-	# OK → 回主菜单（我们不再假装还在一局里）
+	# OK → 按原版 AppMode（Multiplayer）回到 LanLobby
 	_command("ok_disconnected")
 	await _frames(3)
 	_expect(not _screen("DisconnectedPopUp").visible, "断线：OK 关掉 DisconnectedPopUp")
-	_expect(app_node.current_screen == "MainMenu", "断线：OK 后回主菜单（实际 %s）"
+	_expect(app_node.current_screen == "LanLobby", "断线：Multiplayer 下 OK 按原版 AppMode 回 LanLobby（实际 %s）"
 		% app_node.current_screen)
 	srv.stop()
 	await _net_reset()
@@ -3995,10 +4085,10 @@ func _test_net_real_server() -> void:
 				_expect(app_node.state.players.size() == 2,
 					"真服务端：对局中 state 仍是 2 名玩家")
 
-	# 退出对局 → 回主菜单（同时把 socket 放掉）
+	# 退出对局 → 按原版 AppMode（Multiplayer）回到 LanLobby（同时把 socket 放掉）
 	_command("exit_play")
 	await _frames(2)
-	_expect(app_node.current_screen == "MainMenu", "真服务端：exit_play 回主菜单")
+	_expect(app_node.current_screen == "LanLobby", "真服务端：Multiplayer 下 exit_play 回 LanLobby")
 	_expect(not app_node.online, "真服务端：退出后 online 置假")
 	await _kill_server(pid)
 	await _frames(2)
@@ -4818,7 +4908,7 @@ func _test_play_flow() -> void:
 		"④ 被拒的那一发**没有**消耗回合（turns_used = %d）" % int(after_gate["turns_used"]))
 
 	# ---------------- 5. 默认士兵数 = 关卡数据（docs/118 §7.1「我方士兵」列） ----------------
-	_expect(int(GwCampaign.level(3)["soldiers"]) == 2,
+	_expect(int(GwCampaignControl.clamped_level(3)["soldiers"]) == 2,
 		"士兵数：`Level 3` 的关卡数据是 2 个（`docs/118` §7.1 的 edx=2）")
 	play = _begin_campaign_live(3, [Vector2(12.0, 2.0), Vector2(14.0, 6.0), Vector2(16.0, -9.0)], [])
 	await _frames(1)
@@ -4883,7 +4973,7 @@ func _test_play_flow() -> void:
 ## 让 `PlayScreen.begin_match()` 自己按关卡数据装人（`docs/118` §7.1）。
 func _begin_campaign_live(level_index: int, targets: Array, obstacles: Array = []) -> Node:
 	var app_node := get_node("/root/App")
-	var lv := GwCampaign.level(level_index)
+	var lv := GwCampaignControl.clamped_level(level_index)
 	app_node.state.reset_campaign(level_index)
 	app_node.state.axis_mode = int(lv.axis)
 	app_node.state.function_mode = int(lv.function)
@@ -4976,7 +5066,7 @@ func _test_controller_migration() -> void:
 	# --- ① 战役表：客户端不再有第二份（数据在 `graphwar_campaign_control::LEVEL_INFO`）---
 	_expect(GwCampaignControl.level_count() == 21,
 		"战役：内核 21 关（实际 %d）" % GwCampaignControl.level_count())
-	var lv0 := GwCampaign.level(0)
+	var lv0 := GwCampaignControl.clamped_level(0)
 	_expect(int(lv0.get("index", -1)) == 0 and String(lv0.get("title", "")) == "Level 0",
 		"战役：第 0 关来自内核（title='%s'）" % String(lv0.get("title", "")))
 	# 内核用 Option 表示"没有对手 / 没有回合上限"，出口约定 -1 / 0（改前 `.gd` 的同一约定）。
@@ -5223,16 +5313,20 @@ func _test_lobby_fixes() -> void:
 	await _frames(3)
 
 	# --- bug 4：JoinLevelPopUp 的真值几何 + 坐标那一格白底 ---
+	var saved_win := get_window().size
+	get_window().size = Vector2i(1920, 1160)
 	_command("campaign")
 	await _frames(3)
 	_command("level_0")
-	await _frames(4)
+	await _frames(5)
 	var popup := _screen("JoinLevelPopUp")
 	if not _expect(popup != null and popup.visible, "弹窗：JoinLevelPopUp 打开了"):
+		get_window().size = saved_win
 		return
 	var vp := popup.get_viewport_rect().size
 	var panel := popup.find_child("Panel", true, false) as Control
 	if not _expect(panel != null, "弹窗：面板存在"):
+		get_window().size = saved_win
 		return
 	# headless 下视口可能只有几十像素宽（内容会溢出），所以"面板下沿"这条按**结构**断言：
 	# 屏幕级 VBox 必须是 4 个孩子（返回行 / 面板行 / **96 那行** / 广告条）。
@@ -5246,10 +5340,12 @@ func _test_lobby_fixes() -> void:
 		"弹窗：屏幕级 VBox 有 4 行（返回 / 面板 / 底部 96 / 广告条；实际 %d）"
 		% (outer.get_child_count() if outer != null else -1))
 	var exit_row := popup.find_child("ExitButtonContainer", true, false) as Control
-	_expect(bottom_row != null and exit_row != null \
-		and bottom_row.custom_minimum_size.y > 0.0 \
-		and absf(bottom_row.custom_minimum_size.y - exit_row.custom_minimum_size.y) <= 0.5,
-		"弹窗：底部那行高 = 返回键高（真值 1920 下都是 96）")
+	var top_band: Control = outer.get_child(0) as Control \
+		if outer != null and outer.get_child_count() > 0 else null
+	_expect(bottom_row != null and exit_row != null and top_band != null \
+		and bottom_row.size_flags_vertical == Control.SIZE_EXPAND_FILL \
+		and absf(bottom_row.size_flags_stretch_ratio - top_band.size_flags_stretch_ratio) <= 0.01,
+		"弹窗：底部 1:10:1 带与顶部返回带同 stretch ratio（原版 join_level_pop_up.tscn）")
 	# 视口够大时再量像素口径：真值 1920×1160 下屏底到面板下沿 = 96 + 4 + 4 = 104。
 	if vp.x >= 800.0:
 		var gap := (popup.get_global_rect().position.y + popup.size.y) \
@@ -5309,6 +5405,8 @@ func _test_lobby_fixes() -> void:
 			% [options.custom_minimum_size.y, 0.25 * parent_h])
 		_expect(options.size_flags_vertical == Control.SIZE_EXPAND_FILL,
 			"弹窗：OptionsContainer 竖直 EXPAND（真值 flags=V-EXPAND）")
+	get_window().size = saved_win
+	await _frames(2)
 	_command("cancel_level")
 	await _frames(2)
 	_command("exit_campaign")

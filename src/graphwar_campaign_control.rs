@@ -962,3 +962,150 @@ impl<N: CampaignLevelNodes> GraphwarCampaignControl<N> {
         }
     }
 }
+
+// ===========================================================================
+// 4. 真 Godot 宿主实现（`#[cfg(feature = "gdext-bindings")]`）
+// ===========================================================================
+
+#[cfg(feature = "gdext-bindings")]
+#[allow(dead_code)]
+mod godot_host {
+    use godot::classes::file_access::ModeFlags;
+    use godot::classes::{CanvasItem, FileAccess, Node};
+    use godot::prelude::*;
+
+    use super::{
+        CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, GraphwarCampaignControl,
+    };
+
+    /// 与 `GraphwarNodes::get_node_by_name_rec::<CanvasItem>` 同构的先序 DFS 查找（避免跨 crate
+    /// 路径依赖，使 `#[path]` 独立集成测试在 `--features gdext-bindings` 下同样可编译）。
+    fn find_canvas_item_rec(root: Gd<Node>, name: &str) -> Option<Gd<CanvasItem>> {
+        let children = root.get_children();
+        for child in children.iter_shared() {
+            if child.get_name().to_string() == name {
+                if let Ok(casted) = child.clone().try_cast::<CanvasItem>() {
+                    return Some(casted);
+                }
+            }
+            if let Some(found) = find_canvas_item_rec(child, name) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn find_canvas_item(node: Gd<Node>, name: &str) -> Option<Gd<CanvasItem>> {
+        if node.is_inside_tree() {
+            let tree_root = node.get_tree().get_root()?.upcast::<Node>();
+            find_canvas_item_rec(tree_root, name)
+        } else {
+            find_canvas_item_rec(node, name)
+        }
+    }
+
+    /// 真实 Godot `FileAccess` 宿主：直接读写 `user://campaign.save`（无尾换行）。
+    #[derive(Default)]
+    pub struct GodotCampaignFileAccess {
+        file: Option<Gd<FileAccess>>,
+        path_override: Option<String>,
+    }
+
+    impl GodotCampaignFileAccess {
+        /// 使用默认原版路径 `user://campaign.save`。
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        /// 仅用于隔离路径自检：覆盖目标存档路径而不触碰玩家真实存档。
+        pub fn with_path(path: impl Into<String>) -> Self {
+            Self {
+                file: None,
+                path_override: Some(path.into()),
+            }
+        }
+    }
+
+    impl CampaignFileAccess for GodotCampaignFileAccess {
+        fn open(&mut self, path: &str, mode: CampaignFileMode) -> bool {
+            let target = self.path_override.as_deref().unwrap_or(path);
+            let flags = match mode {
+                CampaignFileMode::Read => ModeFlags::READ,
+                CampaignFileMode::Write => ModeFlags::WRITE,
+            };
+            self.file = FileAccess::open(&GString::from(target), flags);
+            self.file.is_some()
+        }
+
+        fn get_as_text(&mut self) -> String {
+            self.file
+                .as_ref()
+                .map(|file| file.get_as_text().to_string())
+                .unwrap_or_default()
+        }
+
+        fn store_string(&mut self, text: &str) {
+            if let Some(file) = self.file.as_mut() {
+                file.store_string(&GString::from(text));
+            }
+        }
+
+        fn close(&mut self) {
+            if let Some(mut file) = self.file.take() {
+                file.close();
+            }
+        }
+    }
+
+    /// 真实 Godot 节点宿主：按原版 `GraphwarNodes::get_node_by_name` 语义定位 `level_0..=level_20`，
+    /// 仅调用 `CanvasItem::set_visible`（绝不调用 `BaseButton::set_disabled`）。
+    pub struct GodotCampaignLevelNodes {
+        root_node: Gd<Node>,
+    }
+
+    impl GodotCampaignLevelNodes {
+        pub fn new(root_node: Gd<Node>) -> Self {
+            Self { root_node }
+        }
+    }
+
+    impl CampaignLevelNodes for GodotCampaignLevelNodes {
+        fn set_level_visible(&mut self, node_name: &str, visible: bool) -> Option<()> {
+            let mut item = find_canvas_item(self.root_node.clone(), node_name)?;
+            item.set_visible(visible);
+            Some(())
+        }
+    }
+
+    /// 绑定真实场景根节点的 `GraphwarCampaignControl` 实例（挂在 `GraphwarRootNode` 下）。
+    pub type LiveCampaignControl = GraphwarCampaignControl<GodotCampaignLevelNodes>;
+
+    impl LiveCampaignControl {
+        /// 使用真实场景根节点构造活体战役控制器。
+        pub fn new_live(root_node: Gd<Node>) -> Self {
+            Self::new(GodotCampaignLevelNodes::new(root_node))
+        }
+
+        /// 读取默认 `user://campaign.save` 并刷新 21 个关卡按钮的 `CanvasItem::set_visible`。
+        pub fn load_current_level_from_disk(&mut self) {
+            let mut fs = GodotCampaignFileAccess::new();
+            self.load_current_level(&mut fs);
+        }
+
+        /// 单调保存通关记录至 `user://campaign.save`（无尾换行）并刷新 21 个关卡按钮可见性。
+        pub fn save_current_level_to_disk(&mut self, level_name: &str) {
+            let mut fs = GodotCampaignFileAccess::new();
+            self.save_current_level(level_name, &mut fs);
+        }
+
+        /// 从默认 `user://campaign.save` 读取当前已通关最高关下标（不存在或解析失败返回 `None`）。
+        pub fn get_current_level_from_disk() -> Option<u32> {
+            let mut fs = GodotCampaignFileAccess::new();
+            GraphwarCampaignControl::get_current_level(&mut fs)
+        }
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+#[allow(unused_imports)]
+pub use godot_host::{GodotCampaignFileAccess, GodotCampaignLevelNodes, LiveCampaignControl};

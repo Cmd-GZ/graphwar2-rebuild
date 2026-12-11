@@ -2973,11 +2973,20 @@ mod node_class {
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, Sender};
 
-use godot::classes::{AudioServer, Button, Control, INode, LineEdit, Node, VBoxContainer};
+use godot::classes::{
+    AudioServer, Button, CanvasItem, Control, INode, Label, LineEdit, Node, ProjectSettings,
+    TextEdit, VBoxContainer,
+};
 use godot::prelude::*;
 
 use crate::_scaffold::player_config_file::{GodotPlayerConfigEnv, GodotPlayerConfigFile};
+use crate::button_manager::ButtonManager;
+use crate::graphwar_campaign_control::{
+    level_info_by_key, CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl,
+    JoinLevelTimeDisplay, LiveCampaignControl, CAMPAIGN_LEVEL_COUNT,
+};
 use crate::graphwar_logger::GraphwarLogger;
 use crate::graphwar_module_container::{self, MODULES};
 use crate::graphwar_nodes::GraphwarNodes;
@@ -3106,6 +3115,383 @@ impl PopUpHost for NodePopUpHost<'_> {
     }
 }
 
+/// 无真战役按钮树时的空节点接收器（仅用于未挂载场景树的隔离写盘路径）。
+struct NoopCampaignNodes;
+
+impl CampaignLevelNodes for NoopCampaignNodes {
+    fn set_level_visible(&mut self, _node_name: &str, _visible: bool) -> Option<()> {
+        Some(())
+    }
+}
+
+/// 供尚未迁回 Rust 的过渡屏（Batch 3B/3C 与 Wave 4）消费的桥接动作。
+///
+/// 由 `GraphwarRootNode` 在完成全部原生 Rust 节点/状态更新后统一产出，
+/// 再在释放借用后交给 `/root/App._apply_root_actions`，彻底杜绝 gdext 重入借用 panic。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AppBridgeAction {
+    ShowScreen(&'static str),
+    ShowPopUp(&'static str),
+    SelectLevel(String),
+    StartLevel(String),
+    CreateGame,
+    ConnectRemote(String),
+    StopMatch,
+    StartLanAndBroker,
+    StopLanAndBroker,
+    AddBot(u32),
+    ToggleMute(bool),
+    ToggleNames,
+    ToggleViewFunctions,
+    ReplayUpdate,
+    BackendButton(String),
+}
+
+impl AppBridgeAction {
+    fn to_variant_dict(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        match self {
+            Self::ShowScreen(screen) => {
+                d.set("op", &GString::from("show_screen"));
+                d.set("screen", &GString::from(*screen));
+            }
+            Self::ShowPopUp(popup) => {
+                d.set("op", &GString::from("show_pop_up"));
+                d.set("popup", &GString::from(*popup));
+            }
+            Self::SelectLevel(key) => {
+                d.set("op", &GString::from("select_level"));
+                d.set("key", &GString::from(key.as_str()));
+            }
+            Self::StartLevel(key) => {
+                d.set("op", &GString::from("start_level"));
+                d.set("key", &GString::from(key.as_str()));
+            }
+            Self::CreateGame => {
+                d.set("op", &GString::from("create_game"));
+            }
+            Self::ConnectRemote(addr) => {
+                d.set("op", &GString::from("connect_remote"));
+                d.set("addr", &GString::from(addr.as_str()));
+            }
+            Self::StopMatch => {
+                d.set("op", &GString::from("stop_match"));
+            }
+            Self::StartLanAndBroker => {
+                d.set("op", &GString::from("start_lan_and_broker"));
+            }
+            Self::StopLanAndBroker => {
+                d.set("op", &GString::from("stop_lan_and_broker"));
+            }
+            Self::AddBot(strength) => {
+                d.set("op", &GString::from("add_bot"));
+                d.set("strength", *strength as i64);
+            }
+            Self::ToggleMute(muted) => {
+                d.set("op", &GString::from("toggle_mute"));
+                d.set("muted", *muted);
+            }
+            Self::ToggleNames => {
+                d.set("op", &GString::from("toggle_names"));
+            }
+            Self::ToggleViewFunctions => {
+                d.set("op", &GString::from("toggle_view_functions"));
+            }
+            Self::ReplayUpdate => {
+                d.set("op", &GString::from("replay_update"));
+            }
+            Self::BackendButton(cmd) => {
+                d.set("op", &GString::from("backend_button"));
+                d.set("cmd", &GString::from(cmd.as_str()));
+            }
+        }
+        d
+    }
+}
+
+/// 将静音状态同步到 Master 音频总线与场景中存在的 `MuteButton` 图标。
+fn apply_mute_to_tree(
+    self_node: &Gd<Node>,
+    texture_loader: &Rc<RefCell<GodotTextureLoader>>,
+    muted: bool,
+) {
+    let mut audio = AudioServer::singleton();
+    let bus = audio.get_bus_index("Master");
+    if bus >= 0 {
+        audio.set_bus_mute(bus, muted);
+    }
+    if let Some(mut mute_btn) =
+        GraphwarNodes::get_node_by_name_rec::<Button>(self_node.clone(), "MuteButton")
+    {
+        if let Some(tex) = texture_loader.borrow().get_mute_button_texture(muted) {
+            mute_btn.set_button_icon(&tex);
+        }
+    }
+}
+
+/// 按原版 `GraphwarRootNode::process_button_pressed` 填充 `JoinLevelPopUp` 内的标题、说明、
+/// 四格模式图标与 `TimeModeButton` 回合上限显示（含 `level_10` 弹窗 `Some(4)` 特异点）。
+fn populate_join_level_popup_nodes(
+    screens: &BTreeMap<String, Gd<Control>>,
+    texture_loader: &Rc<RefCell<GodotTextureLoader>>,
+    level_key: &str,
+) -> bool {
+    let Some(level) = level_info_by_key(level_key) else {
+        return false;
+    };
+    let Some(popup_ctrl) = screens.get(Screen::JoinLevelPopUp.name()) else {
+        return false;
+    };
+    let popup_node = popup_ctrl.clone().upcast::<Node>();
+
+    if let Some(mut title) =
+        GraphwarNodes::get_node_by_name_rec::<Label>(popup_node.clone(), "LevelTitleLabel")
+    {
+        title.set_text(&GString::from(level.title));
+    }
+    if let Some(mut desc) =
+        GraphwarNodes::get_node_by_name_rec::<TextEdit>(popup_node.clone(), "LevelDescriptionEdit")
+    {
+        desc.set_text(&GString::from(level.description));
+    }
+
+    let loader = texture_loader.borrow();
+    if let Some(mut axis_btn) =
+        GraphwarNodes::get_node_by_name_rec::<Button>(popup_node.clone(), "AxisModeButton")
+    {
+        if let Some(tex) = loader.get_axis_mode_texture(level.modes.axis()) {
+            axis_btn.set_button_icon(&tex);
+        }
+    }
+    if let Some(mut func_btn) =
+        GraphwarNodes::get_node_by_name_rec::<Button>(popup_node.clone(), "FunctionModeButton")
+    {
+        if let Some(tex) = loader.get_function_mode_texture(level.modes.function()) {
+            func_btn.set_button_icon(&tex);
+        }
+    }
+    if let Some(mut turn_btn) =
+        GraphwarNodes::get_node_by_name_rec::<Button>(popup_node.clone(), "TurnModeButton")
+    {
+        if let Some(tex) = loader.get_turn_mode_texture(level.modes.turn()) {
+            turn_btn.set_button_icon(&tex);
+        }
+    }
+    if let Some(mut time_btn) =
+        GraphwarNodes::get_node_by_name_rec::<Button>(popup_node, "TimeModeButton")
+    {
+        match level.join_level_time_display() {
+            JoinLevelTimeDisplay::TurnLimit(n) => {
+                time_btn.call("set_button_icon", &[Variant::nil()]);
+                let text = n.to_string();
+                time_btn.set_text(&GString::from(text.as_str()));
+            }
+            JoinLevelTimeDisplay::TimeIcon(mode) => {
+                if let Some(tex) = loader.get_time_mode_texture(mode) {
+                    time_btn.set_button_icon(&tex);
+                }
+                time_btn.set_text(&GString::new());
+            }
+        }
+    }
+    true
+}
+
+/// 将 39 + 2 命令总线 [`CommandBusHost`] 接到真实 `GraphwarRootNode` 场景与控制器上的活体宿主。
+struct LiveCommandBusHost<'a> {
+    self_node: Gd<Node>,
+    screens: &'a mut BTreeMap<String, Gd<Control>>,
+    screen_order: &'a [String],
+    ads_slot: bool,
+    deferred_log: &'a mut Vec<GString>,
+    visibility_writes: &'a mut i64,
+    last_queried: &'a mut GString,
+    texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
+    player_config: &'a Rc<RefCell<GraphwarPlayerConfig>>,
+    logger: &'a mut GraphwarLogger,
+    is_leader_local: bool,
+    actions: Vec<AppBridgeAction>,
+}
+
+impl LiveCommandBusHost<'_> {
+    fn push_stop_match_once(&mut self) {
+        if !matches!(self.actions.last(), Some(AppBridgeAction::StopMatch)) {
+            self.actions.push(AppBridgeAction::StopMatch);
+        }
+    }
+}
+
+impl CommandBusHost for LiveCommandBusHost<'_> {
+    fn on_show_screen(&mut self, screen: Screen) {
+        let entries: Vec<&str> = self.screen_order.iter().map(String::as_str).collect();
+        let mut writes = 0i64;
+        {
+            let mut host = NodeScreenHost {
+                screens: self.screens,
+                deferred: self.deferred_log,
+                writes: &mut writes,
+            };
+            apply_show_screen(&mut host, &entries, screen.name(), self.ads_slot);
+        }
+        *self.visibility_writes += writes;
+        *self.last_queried = GString::from(screen.name());
+        self.actions.push(AppBridgeAction::ShowScreen(screen.name()));
+    }
+
+    fn on_show_pop_up(&mut self, popup: Screen) {
+        let mut writes = 0i64;
+        {
+            let mut host = NodePopUpHost {
+                screens: self.screens,
+                writes: &mut writes,
+            };
+            apply_show_pop_up(&mut host, popup.name());
+        }
+        *self.visibility_writes += writes;
+        self.actions.push(AppBridgeAction::ShowPopUp(popup.name()));
+    }
+
+    fn on_populate_join_level_popup(&mut self, level_key: &str) {
+        populate_join_level_popup_nodes(self.screens, self.texture_loader, level_key);
+        self.actions
+            .push(AppBridgeAction::SelectLevel(level_key.to_owned()));
+    }
+
+    fn on_is_leader_local(&self) -> bool {
+        self.is_leader_local
+    }
+
+    fn on_start_client_to_local_server(&mut self) {
+        self.actions.push(AppBridgeAction::CreateGame);
+    }
+
+    fn on_setup_level(&mut self, level_key: &str) {
+        if matches!(self.actions.last(), Some(AppBridgeAction::CreateGame)) {
+            self.actions.pop();
+        }
+        self.actions
+            .push(AppBridgeAction::StartLevel(level_key.to_owned()));
+    }
+
+    fn on_read_join_ip_text(&self) -> String {
+        let found = if self.self_node.is_inside_tree() {
+            GraphwarNodes::get_node_by_name::<LineEdit>(self.self_node.clone(), "JoinIpIpLineEdit")
+        } else {
+            GraphwarNodes::get_node_by_name_rec::<LineEdit>(
+                self.self_node.clone(),
+                "JoinIpIpLineEdit",
+            )
+        };
+        found
+            .map(|edit| edit.get_text().to_string())
+            .unwrap_or_default()
+    }
+
+    fn on_start_client_to_remote_server(&mut self, addr: std::net::SocketAddr) {
+        self.actions
+            .push(AppBridgeAction::ConnectRemote(addr.to_string()));
+    }
+
+    fn on_stop_client(&mut self) {
+        self.push_stop_match_once();
+    }
+
+    fn on_stop_server(&mut self) {
+        self.push_stop_match_once();
+    }
+
+    fn on_start_lan_broadcaster(&mut self) {
+        self.actions.push(AppBridgeAction::StartLanAndBroker);
+    }
+
+    fn on_stop_lan_broadcaster(&mut self) {
+        self.actions.push(AppBridgeAction::StopLanAndBroker);
+    }
+
+    fn on_request_add_bot(&mut self, strength: u32) {
+        self.actions.push(AppBridgeAction::AddBot(strength));
+    }
+
+    fn on_toggle_mute(&mut self) {
+        let next = !self.player_config.borrow().muted;
+        let mut file = GodotPlayerConfigFile::default();
+        self.player_config.borrow_mut().set_muted(next, &mut file);
+        apply_mute_to_tree(&self.self_node, self.texture_loader, next);
+        self.actions.push(AppBridgeAction::ToggleMute(next));
+    }
+
+    fn on_toggle_names(&mut self) {
+        self.actions.push(AppBridgeAction::ToggleNames);
+    }
+
+    fn on_toggle_view_functions(&mut self) {
+        self.actions.push(AppBridgeAction::ToggleViewFunctions);
+    }
+
+    fn on_replay_update(&mut self) {
+        self.actions.push(AppBridgeAction::ReplayUpdate);
+    }
+
+    fn on_iap_unlock_skins(&mut self) {
+        self.logger.log("unlock_skins".to_owned());
+        if let Some(mut iap) =
+            GraphwarNodes::get_node_by_name_rec::<Node>(self.self_node.clone(), HOLDER_NAMES[1])
+        {
+            if iap.has_method("purchase_graphwar_support") {
+                iap.call_deferred("purchase_graphwar_support", &[]);
+            }
+        }
+    }
+
+    fn on_backend_button_pressed(&mut self, cmd: &str) {
+        self.actions
+            .push(AppBridgeAction::BackendButton(cmd.to_owned()));
+    }
+}
+
+/// 命令枚举的诊断短名（供 `last_button_command()` 观测）。
+fn button_command_tag(cmd: ButtonCommand<'_>) -> &'static str {
+    match cmd {
+        ButtonCommand::PlayerSettings => "player_settings",
+        ButtonCommand::ExitPlayerSettings => "exit_player_settings",
+        ButtonCommand::Campaign => "campaign",
+        ButtonCommand::Level(_) => "level",
+        ButtonCommand::NextCheckpoint => "next_checkpoint",
+        ButtonCommand::Replay => "replay",
+        ButtonCommand::PrevCheckpoint => "prev_checkpoint",
+        ButtonCommand::AddBot => "add_bot",
+        ButtonCommand::JoinIp => "join_ip",
+        ButtonCommand::ExitPlay => "exit_play",
+        ButtonCommand::AddBotTier(_) => "add_bot_tier",
+        ButtonCommand::SaveClip => "save_clip",
+        ButtonCommand::PlayPause => "play_pause",
+        ButtonCommand::StartLevel => "start_level",
+        ButtonCommand::Multiplayer => "multiplayer",
+        ButtonCommand::CreateGame => "create_game",
+        ButtonCommand::ToggleMute => "toggle_mute",
+        ButtonCommand::CancelLevel => "cancel_level",
+        ButtonCommand::JoinJoinIp => "join_join_ip",
+        ButtonCommand::ToggleNames => "toggle_names",
+        ButtonCommand::SaveSummary => "save_summary",
+        ButtonCommand::UnlockSkins => "unlock_skins",
+        ButtonCommand::ExitCampaign => "exit_campaign",
+        ButtonCommand::AskExitPlay => "ask_exit_play",
+        ButtonCommand::CancelAddBot => "cancel_add_bot",
+        ButtonCommand::ExitLanLobby => "exit_lan_lobby",
+        ButtonCommand::CancelJoinIp => "cancel_join_ip",
+        ButtonCommand::ExitGameSetup => "exit_game_setup",
+        ButtonCommand::OkDisconnected => "ok_disconnected",
+        ButtonCommand::SaveScreenshot => "save_screenshot",
+        ButtonCommand::CancelExitPlay => "cancel_exit_play",
+        ButtonCommand::ExitReplayLobby => "exit_replay_lobby",
+        ButtonCommand::CancelConnecting => "cancel_connecting",
+        ButtonCommand::ToggleViewFunctions => "toggle_view_functions",
+        ButtonCommand::BackendStartGame => "start_game",
+        ButtonCommand::BackendFire => "fire",
+        ButtonCommand::Unhandled(_) => "unhandled",
+    }
+}
+
 /// `GraphwarRootNode` 的节点骨架。
 ///
 /// 子节点树（建好之后）：
@@ -3147,8 +3533,20 @@ pub struct GraphwarRootNode {
     /// 玩家配置共享句柄（原版 `+0x16a8`：`Rc<RefCell<GraphwarPlayerConfig>>`，在 `init` 中读取 `user://player.config`）。
     player_config: Rc<RefCell<GraphwarPlayerConfig>>,
 
-    /// 玩家选项屏控制器（原版 `+0x16e0`：`Option<Rc<RefCell<GraphwarPlayerScreenControl>>>`，在 `ready` 中挂载）。
+    /// 玩家选项屏控制器（原版 `GraphwarPlayerScreenControl`，在 `ready` 中挂载）。
     player_screen_control: Option<Rc<RefCell<LivePlayerScreenControl>>>,
+
+    /// 战役控制器（原版 `GraphwarCampaignControl`，在 `ready` 中挂载并执行 `load_current_level`）。
+    campaign_control: Option<Rc<RefCell<LiveCampaignControl>>>,
+
+    /// 按钮管理器（原版 `ButtonManager`，在 `ready` 中先于 `PlayerScreenControl::load_items` 挂载）。
+    button_manager: Option<ButtonManager>,
+
+    /// 按钮命令发送端（交给 `ButtonManager` 闭包推入命令）。
+    button_tx: Sender<String>,
+
+    /// 按钮命令接收端（`process` 每帧排空并派发给 `process_button_pressed`）。
+    button_rx: Receiver<String>,
 
     /// 控制面状态（`AppMode`、`previous_game_state`、`selected_level` 与捕获闸门）。
     control_state: RootControlState,
@@ -3207,6 +3605,9 @@ pub struct GraphwarRootNode {
     logger: GraphwarLogger,
     /// 最近一次 [`GraphwarRootNode::show_screen`] 的屏名。
     last_queried: GString,
+
+    /// 最近一次经 39 + 2 命令总线派发的命令分类短名。
+    last_command: GString,
 }
 
 impl GraphwarRootNode {
@@ -3336,19 +3737,121 @@ impl GraphwarRootNode {
 
     /// 同步 Master 总线静音状态与（若存在）`MuteButton` 图标。
     fn apply_mute_state(&self, muted: bool) {
-        let mut audio = AudioServer::singleton();
-        let bus = audio.get_bus_index("Master");
-        if bus >= 0 {
-            audio.set_bus_mute(bus, muted);
+        let self_node = self.to_gd().upcast::<Node>();
+        apply_mute_to_tree(&self_node, &self.texture_loader, muted);
+    }
+
+    /// 查找全局 `/root/App` 过渡桥节点（仅客户端运行期存在，独立单测场景下为 `None`）。
+    fn app_node(&self) -> Option<Gd<Node>> {
+        let self_node = self.to_gd().upcast::<Node>();
+        if !self_node.is_inside_tree() {
+            return None;
+        }
+        let root = self_node.get_tree().get_root()?;
+        root.get_node_or_null("App")
+    }
+
+    /// 真场景模式下挂载 `ButtonManager`：递归收集所有子孙 `GraphwarButton` 并压入原生回调闭包。
+    /// 按原版启动顺序在 `PlayerScreenControl::load_items` 之前执行。
+    fn mount_button_manager_if_present(&mut self) {
+        if self.button_manager.is_some() || self.wiring.is_some() {
+            return;
         }
         let self_node = self.to_gd().upcast::<Node>();
-        if let Some(mut mute_btn) =
-            GraphwarNodes::get_node_by_name_rec::<Button>(self_node, "MuteButton")
-        {
-            if let Some(tex) = self.texture_loader.borrow().get_mute_button_texture(muted) {
-                mute_btn.set_button_icon(&tex);
-            }
+        let tx = self.button_tx.clone();
+        let manager = ButtonManager::new::<crate::graphwar_button::GraphwarButton, _>(
+            self_node,
+            |button| {
+                let tx_clone = tx.clone();
+                button.bind_mut().push_subscriber(Box::new(move |cmd: &str| {
+                    if !cmd.is_empty() {
+                        let _ = tx_clone.send(cmd.to_owned());
+                    }
+                }));
+            },
+        );
+        if manager.wired_button_count() > 0 {
+            self.button_manager = Some(manager);
         }
+    }
+
+    /// 真场景模式下挂载 `LiveCampaignControl` 并立即执行 `load_current_level`（刷新 `level_0..=20` 可见性）。
+    fn mount_campaign_control_if_present(&mut self) {
+        if self.campaign_control.is_some() {
+            return;
+        }
+        let self_node = self.to_gd().upcast::<Node>();
+        if GraphwarNodes::get_node_by_name_rec::<CanvasItem>(self_node.clone(), "level_0").is_none()
+        {
+            return;
+        }
+        let ctrl = Rc::new(RefCell::new(LiveCampaignControl::new_live(self_node)));
+        ctrl.borrow_mut().load_current_level_from_disk();
+        self.campaign_control = Some(ctrl);
+    }
+
+    /// 真场景模式下将主菜单 `VersionLabel` 设置为工程版本号（缺省回退 `"2.0.60"`）。
+    fn apply_version_label_if_present(&self) {
+        let self_node = self.to_gd().upcast::<Node>();
+        let Some(mut label) =
+            GraphwarNodes::get_node_by_name_rec::<Label>(self_node, "VersionLabel")
+        else {
+            return;
+        };
+        let setting = ProjectSettings::singleton()
+            .get_setting_ex("application/config/version")
+            .default_value(&"2.0.60".to_variant())
+            .done();
+        let text = setting.to_string();
+        let version = if text.is_empty() { "2.0.60" } else { &text };
+        label.set_text(&GString::from(version));
+    }
+
+    /// 经由原版 39 + 2 命令总线派发一条命令，立即落地全部原生 Rust 节点与状态更新，
+    /// 并收集待交由 `/root/App._apply_root_actions` 的过渡桥动作数组。
+    fn dispatch_command_collecting_actions(&mut self, cmd: &str) -> VarArray {
+        self.ensure_scene_graph();
+        if cmd.is_empty() {
+            return VarArray::new();
+        }
+        let is_leader_local = self
+            .app_node()
+            .and_then(|mut app| {
+                if app.has_method("_on_root_is_leader_local") {
+                    app.call("_on_root_is_leader_local", &[]).try_to::<bool>().ok()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(true);
+
+        let self_node = self.to_gd().upcast::<Node>();
+        let ads_slot = self.ads_slot;
+        let (matched_tag, actions) = {
+            let mut host = LiveCommandBusHost {
+                self_node,
+                screens: &mut self.screens,
+                screen_order: &self.screen_order,
+                ads_slot,
+                deferred_log: &mut self.deferred_log,
+                visibility_writes: &mut self.visibility_writes,
+                last_queried: &mut self.last_queried,
+                texture_loader: &self.texture_loader,
+                player_config: &self.player_config,
+                logger: &mut self.logger,
+                is_leader_local,
+                actions: Vec::new(),
+            };
+            let matched = dispatch_button_pressed(&mut self.control_state, &mut host, cmd);
+            (button_command_tag(matched), host.actions)
+        };
+        self.last_command = GString::from(matched_tag);
+
+        let mut out = VarArray::new();
+        for action in actions {
+            out.push(&action.to_variant_dict());
+        }
+        out
     }
 
     /// 真场景模式下挂载 `LivePlayerScreenControl`、填充商品网格、同步静音并连接 `IAP_holder` 信号。
@@ -3615,6 +4118,7 @@ impl INode for GraphwarRootNode {
         let mut cfg_file = GodotPlayerConfigFile::default();
         let mut cfg_env = GodotPlayerConfigEnv;
         let player_config = GraphwarPlayerConfig::new(&mut cfg_file, &mut cfg_env);
+        let (button_tx, button_rx) = mpsc::channel();
         Self {
             base,
             ads_slot: false,
@@ -3623,6 +4127,10 @@ impl INode for GraphwarRootNode {
             texture_loader: Rc::new(RefCell::new(GodotTextureLoader::new())),
             player_config: Rc::new(RefCell::new(player_config)),
             player_screen_control: None,
+            campaign_control: None,
+            button_manager: None,
+            button_tx,
+            button_rx,
             control_state: RootControlState::new(),
             ad_holder: None,
             wiring: None,
@@ -3636,25 +4144,45 @@ impl INode for GraphwarRootNode {
             visibility_writes: 0,
             logger: GraphwarLogger::new(0),
             last_queried: GString::new(),
+            last_command: GString::new(),
         }
     }
 
-    /// `_ready`（原版 `0x3a2e10`，**观测**：3 个 `get_node` + 14 次 `upcast_ref` + 一批 `connect`）。
-    ///
-    /// 本骨架只做那 3 个 `get_node` 对应的**节点形状**；`connect`（6 个信号 / 事件）**没做**
-    /// —— `connect` 用的 GOT 槽 `0x9bb030` 至今未定名（`docs/14` §9.2）。
+    /// `_ready`：扫描 `ScreensControl`、先挂载 `ButtonManager`、再挂载 `GraphwarCampaignControl`
+    /// 与 `LivePlayerScreenControl`，最后设置 `VersionLabel`。
     fn ready(&mut self) {
         self.ready_calls += 1;
         self.ensure_scene_graph();
+        self.mount_button_manager_if_present();
+        self.mount_campaign_control_if_present();
         self.mount_player_screen_if_present();
+        self.apply_version_label_if_present();
     }
 
-    /// `_process`（原版是 `0x3a5760` 那 20288 字节状态机的一部分，**形状未解**）。
-    ///
-    /// 骨架里只计数：**不猜**状态机做了什么（`graphwar_root_node` 的未知清单第 8 条）。
-    /// 不写 `set_process(true)`：Godot 4.7 自动开（`docs/16` §33.4 第 5 条，本轮再次实测）。
+    /// `_process`：排空 `ButtonManager` 推送到命令通道的按钮命令并派发给 `process_button_pressed`。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
+        let mut pending = Vec::new();
+        while let Ok(cmd) = self.button_rx.try_recv() {
+            pending.push(cmd);
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let mut all_actions = VarArray::new();
+        for cmd in pending {
+            let actions = self.dispatch_command_collecting_actions(&cmd);
+            for action in actions.iter_shared() {
+                all_actions.push(&action);
+            }
+        }
+        if !all_actions.is_empty() {
+            if let Some(mut app) = self.app_node() {
+                if app.has_method("_apply_root_actions") {
+                    app.call_deferred("_apply_root_actions", &[all_actions.to_variant()]);
+                }
+            }
+        }
     }
 }
 
@@ -3777,6 +4305,122 @@ impl GraphwarRootNode {
     #[func]
     fn app_mode(&self) -> i64 {
         self.control_state.app_mode.as_u8() as i64
+    }
+
+    /// 同步执行一条 39 + 2 命令总线指令，返回待过渡桥 `/root/App` 消费的动作数组。
+    #[func]
+    fn dispatch_button_command(&mut self, cmd: GString) -> VarArray {
+        self.dispatch_command_collecting_actions(&cmd.to_string())
+    }
+
+    /// `ButtonManager` 已绑定原生闭包的 `GraphwarButton` 总数。
+    #[func]
+    fn button_manager_count(&self) -> i64 {
+        self.button_manager
+            .as_ref()
+            .map(|m| m.wired_button_count() as i64)
+            .unwrap_or(0)
+    }
+
+    /// 最近一次命令总线分类短名。
+    #[func]
+    fn last_button_command(&self) -> GString {
+        self.last_command.clone()
+    }
+
+    /// 从 `user://campaign.save` 读取已通关最高关下标（不存在或解析失败返回 `-1`）。
+    #[func]
+    fn campaign_current_level(&self) -> i64 {
+        LiveCampaignControl::get_current_level_from_disk()
+            .map(|n| n as i64)
+            .unwrap_or(-1)
+    }
+
+    /// 当前最高可玩关卡下标（无存档返回 `0`，否则 `min(current + 1, 20)`）。
+    #[func]
+    fn campaign_highest_unlocked_level(&self) -> i64 {
+        match LiveCampaignControl::get_current_level_from_disk() {
+            Some(n) => n.saturating_add(1).min(CAMPAIGN_LEVEL_COUNT - 1) as i64,
+            None => 0,
+        }
+    }
+
+    /// 重新从 `user://campaign.save` 载入并刷新 21 个关卡按钮的 `CanvasItem::set_visible`。
+    #[func]
+    fn campaign_load_current_level(&mut self) -> i64 {
+        self.ensure_scene_graph();
+        self.mount_campaign_control_if_present();
+        if let Some(ctrl) = &self.campaign_control {
+            ctrl.borrow_mut().load_current_level_from_disk();
+        }
+        self.campaign_current_level()
+    }
+
+    /// 单调保存通关记录至 `user://campaign.save`（无尾换行）并刷新 21 个关卡按钮可见性。
+    #[func]
+    fn campaign_save_current_level(&mut self, level_name: GString) {
+        self.ensure_scene_graph();
+        self.mount_campaign_control_if_present();
+        let name = level_name.to_string();
+        if let Some(ctrl) = &self.campaign_control {
+            ctrl.borrow_mut().save_current_level_to_disk(&name);
+        } else {
+            let mut fs = GodotCampaignFileAccess::new();
+            let mut noop = GraphwarCampaignControl::new(NoopCampaignNodes);
+            noop.save_current_level(&name, &mut fs);
+        }
+    }
+
+    /// 隔离路径读取测试口：使用与 `user://campaign.save` 完全相同的原版读路径读取 `path`。
+    #[func]
+    fn campaign_read_level_at(&self, path: GString) -> i64 {
+        let mut fs = GodotCampaignFileAccess::with_path(path.to_string());
+        GraphwarCampaignControl::get_current_level(&mut fs)
+            .map(|n| n as i64)
+            .unwrap_or(-1)
+    }
+
+    /// 隔离路径写入测试口：使用与 `user://campaign.save` 完全相同的原版单调写路径写入 `path`。
+    #[func]
+    fn campaign_save_level_at(&mut self, path: GString, level_name: GString) {
+        self.ensure_scene_graph();
+        self.mount_campaign_control_if_present();
+        let mut fs = GodotCampaignFileAccess::with_path(path.to_string());
+        let name = level_name.to_string();
+        if let Some(ctrl) = &self.campaign_control {
+            ctrl.borrow_mut().save_current_level(&name, &mut fs);
+        } else {
+            let mut noop = GraphwarCampaignControl::new(NoopCampaignNodes);
+            noop.save_current_level(&name, &mut fs);
+        }
+    }
+
+    /// 当前选中的战役关卡键（如 `"level_0"`；未选中返回空串）。
+    #[func]
+    fn campaign_selected_level(&self) -> GString {
+        GString::from(self.control_state.selected_level.as_deref().unwrap_or(""))
+    }
+
+    /// 当前选中的战役关卡下标（未选中或非法键返回 `-1`）。
+    #[func]
+    fn campaign_selected_level_index(&self) -> i64 {
+        self.control_state
+            .selected_level
+            .as_deref()
+            .and_then(GraphwarCampaignControl::get_level_as_int)
+            .map(|n| n as i64)
+            .unwrap_or(-1)
+    }
+
+    /// 按原版规则直接填充 `JoinLevelPopUp`（供诊断或外部测试调用）。
+    #[func]
+    fn populate_join_level_popup(&mut self, level_key: GString) -> bool {
+        self.ensure_scene_graph();
+        populate_join_level_popup_nodes(
+            &self.screens,
+            &self.texture_loader,
+            &level_key.to_string(),
+        )
     }
 
     /// 上一帧客户端对局状态的 1 字节编码（`0..=7` 对应 8 态，`8` 表示 `Option::None`）。

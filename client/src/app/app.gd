@@ -142,11 +142,9 @@ func register_screen(screen_name: String, node: Control) -> void:
 func is_popup(screen_name: String) -> bool:
 	return POPUPS.has(screen_name)
 
-## 切到某个基础界面。**决策在 Rust**（T67 台账 A04）：原版 `FN_SHOW_SCREEN`（`0x3af850`）
-## 的循环体 = `graphwar_root_node::apply_show_screen`（命中项 `set_visible(true)`、其余 false、
-## `PlayScreen` 进出动广告、`background` 不碰）。`GwRootNode.show_plan` 给每项
-## `{name, visible(-1/0/1), deferred}`，本函数只落到节点上。
-## `ads_slot` 恒 false（我方没有 `AdHolder` 节点；原版只在 `0x3a7bed` 传 true）。
+## 切到某个基础界面。**决策与节点可见性写入在 Rust**：
+## `/root/GraphwarRootNode.show_screen` 直接执行原版 `0x3af850`（`apply_show_screen`）
+## 遍历 `ScreensControl` 屏表写 `set_visible`；仅在无原生根节点的独立测试下退回 `GwRootNode.show_plan`。
 func show_screen(screen_name: String) -> bool:
 	if not screens.has(screen_name):
 		push_error("[gw2] 未知界面：%s" % screen_name)
@@ -154,24 +152,25 @@ func show_screen(screen_name: String) -> bool:
 	if not BASE_SCREENS.has(screen_name):
 		push_error("[gw2] %s 不是基础界面，用 open_popup()" % screen_name)
 		return false
-	var play_node: Control = screens.get("PlayScreen")
-	var plan := GwRootNode.show_plan(screen_name, false, play_node != null and play_node.visible)
-	for item in plan:
-		var node: Control = screens.get(String(item["name"]))
-		if node == null:
-			continue
-		if int(item["visible"]) >= 0:
-			node.visible = int(item["visible"]) == 1
-		if String(item["deferred"]) != "":
-			# 原版把这两条 `call_deferred` 打在 `Ad_holder` 上；我方没有该节点，
-			# 它们只在 `ads_slot = true` 时出现（自检覆盖），真机路径恒为空。
-			call_deferred(String(item["deferred"]))
+	var root := _native_root()
+	if root != null and root.has_method("show_screen"):
+		root.call("show_screen", screen_name)
+	else:
+		var play_node: Control = screens.get("PlayScreen")
+		var plan := GwRootNode.show_plan(screen_name, false, play_node != null and play_node.visible)
+		for item in plan:
+			var node: Control = screens.get(String(item["name"]))
+			if node == null:
+				continue
+			if int(item["visible"]) >= 0:
+				node.visible = int(item["visible"]) == 1
+			if String(item["deferred"]) != "":
+				call_deferred(String(item["deferred"]))
+		for p in open_popups.duplicate():
+			if screens.has(p):
+				(screens[p] as Control).visible = false
 	current_screen = screen_name
-	# 换基础界面时把弹窗全关掉。⚠️ **模型分叉**（T67 发现，`docs/06-verification.md` (6-118.6)）：原版是
-	# **单可见**（弹窗也走 `0x3af850` ⇒ 显示弹窗会把基础屏置不可见），我方是叠层。
-	# 像素上目前等价（弹窗面板不透明），但节点 visible 不同；本轮不改，登记为下一步。
-	for p in open_popups.duplicate():
-		close_popup(p)
+	open_popups.clear()
 	_on_screen_entered(screen_name)
 	screen_shown.emit(screen_name)
 	return true
@@ -180,14 +179,20 @@ func open_popup(screen_name: String) -> void:
 	if not screens.has(screen_name):
 		push_error("[gw2] 未知弹窗：%s" % screen_name)
 		return
-	var node: Control = screens[screen_name]
-	node.visible = true
+	var root := _native_root()
+	if root != null and root.has_method("show_pop_up"):
+		root.call("show_pop_up", screen_name)
+	else:
+		(screens[screen_name] as Control).visible = true
 	if not open_popups.has(screen_name):
 		open_popups.append(screen_name)
 	_on_screen_entered(screen_name)
 
 func close_popup(screen_name: String) -> void:
-	if screens.has(screen_name):
+	var root := _native_root()
+	if root != null and root.has_method("set_screen_visible"):
+		root.call("set_screen_visible", screen_name, false)
+	elif screens.has(screen_name):
 		(screens[screen_name] as Control).visible = false
 	open_popups.erase(screen_name)
 
@@ -238,23 +243,11 @@ func goto(screen_name: String) -> bool:
 
 # ------------------------------------------------------------------ 命令总线
 
-## 唯一的命令入口。所有 `GwButton.input_text` 都灌到这里。
-## 命令键清单与实现状态见 `commands.gd`（✅/🔶/❌ 三档）。
+## 唯一的命令入口。原生 `GraphwarButton` 已由 Rust `ButtonManager` 直接投递给
+## `/root/GraphwarRootNode` 并在 `_process` 中经 39 + 2 命令总线派发；本方法供尚未迁回
+## Rust 的界面与自检脚本以同步方式调用同一条原生 Rust 命令总线。
 func command(cmd: String) -> void:
 	if cmd == "":
-		return
-	if cmd.begins_with(GwCommands.ADD_BOT_PREFIX):
-		_add_bot(int(cmd.substr(GwCommands.ADD_BOT_PREFIX.length())))
-		return
-	if cmd.begins_with(GwCommands.LEVEL_PREFIX):
-		# 关卡号解析在 Rust（原版 `0x417ef0` 的 `rsplit('_')` + 严格 `parse::<u32>()`）。
-		# 改前这里用 `int(substr)`: 宽容 —— `"level_x"` 会静默选中第 0 关；真值是**解析失败**
-		# （原版在 `get_current_level` 里直接 `unwrap` ⇒ 会 panic）。见 docs/06-verification.md (6-118.4)。
-		var n := GwCampaignControl.parse_level_key(cmd)
-		if n < 0:
-			push_error("[gw2] 关卡命令键解析失败：%s" % cmd)
-			return
-		_select_level(n)
 		return
 	# 键盘：只在 PlayScreen 有意义（原版由 Rust 的 GraphwarFunctionInput 处理）
 	if current_screen == "PlayScreen" and _is_keypad_key(cmd):
@@ -262,65 +255,123 @@ func command(cmd: String) -> void:
 		if play != null and play.has_method("key_input"):
 			play.call("key_input", cmd)
 		return
+	var root := _native_root()
+	if root != null and root.has_method("dispatch_button_command"):
+		var actions: Array = root.call("dispatch_button_command", cmd)
+		_apply_root_actions(actions)
+		return
+	_dispatch_backend_button(cmd)
 
+## 供 Rust `GraphwarRootNode::LiveCommandBusHost::on_is_leader_local` 同步查询：
+## 纯字段读，绝不回查 `/root/GraphwarRootNode`（杜绝 gdext 重入借用）。
+func _on_root_is_leader_local() -> bool:
+	return not online
+
+const _ADD_BOT_STRENGTHS := [3, 10, 25, 100, 250, 1000]
+
+## 消费由 Rust `GraphwarRootNode` 在释放借用后产出的过渡桥动作（Batch 3B/3C 与 Wave 4 未迁屏）。
+func _apply_root_actions(actions: Array) -> void:
+	for item in actions:
+		if not (item is Dictionary):
+			continue
+		var action: Dictionary = item
+		var op := String(action.get("op", ""))
+		match op:
+			"show_screen":
+				var screen := String(action.get("screen", ""))
+				if screens.has(screen):
+					current_screen = screen
+					open_popups.clear()
+					_on_screen_entered(screen)
+					screen_shown.emit(screen)
+			"show_pop_up":
+				var popup := String(action.get("popup", ""))
+				if screens.has(popup):
+					if not open_popups.has(popup):
+						open_popups.append(popup)
+					_on_screen_entered(popup)
+			"select_level":
+				var n := GwCampaignControl.parse_level_key(String(action.get("key", "")))
+				if n >= 0:
+					campaign_selected_level = clampi(n, 0, GwCampaignControl.level_count() - 1)
+			"start_level":
+				var n := GwCampaignControl.parse_level_key(String(action.get("key", "")))
+				if n >= 0:
+					campaign_selected_level = clampi(n, 0, GwCampaignControl.level_count() - 1)
+				_start_level()
+			"create_game":
+				sync_profile()
+				state.reset_lan()
+				state.add_human(store.profile.name, store.profile.skin, store.profile.face, store.profile.hat)
+				_open_local_room()
+				changed()
+				show_screen("GameSetup")
+			"connect_remote":
+				var addr := String(action.get("addr", ""))
+				if not addr.is_empty():
+					pending_join_ip = addr
+					close_popup("JoinIpPopUp")
+					connect_to(addr)
+			"stop_match":
+				var play: Control = screens.get("PlayScreen")
+				if play != null and play.has_method("end_match"):
+					play.call("end_match")
+				if net != null:
+					net.leave()
+				online = false
+				online_room = {}
+				close_local_room()
+				if current_screen == "LanLobby":
+					_refresh("LanLobby")
+			"start_lan_and_broker":
+				if current_screen == "LanLobby":
+					_refresh("LanLobby")
+			"stop_lan_and_broker":
+				if net != null:
+					net.stop_broker()
+				close_local_room()
+			"add_bot":
+				var strength := int(action.get("strength", 3))
+				var tier := _ADD_BOT_STRENGTHS.find(strength)
+				if tier >= 0:
+					_add_bot(tier)
+			"toggle_mute":
+				var muted := bool(action.get("muted", false))
+				store.muted = muted
+				var root := _native_root()
+				if root != null:
+					_last_profile_counter = int(root.call("player_config_change_counter"))
+				if audio != null:
+					audio.set_muted(muted)
+				_apply_mute_to_screen()
+			"toggle_names":
+				_play_toggle("toggle_names")
+			"toggle_view_functions":
+				_play_toggle("toggle_view_functions")
+			"replay_update":
+				pass
+			"backend_button":
+				_dispatch_backend_button(String(action.get("cmd", "")))
+
+## 处理由原版命令总线兜底给未迁后端/过渡屏的按钮命令（Wave 4 迁完后随过渡层一起退役）。
+func _dispatch_backend_button(cmd: String) -> void:
+	if current_screen == "PlayScreen" and _is_keypad_key(cmd):
+		var play: Control = screens.get("PlayScreen")
+		if play != null and play.has_method("key_input"):
+			play.call("key_input", cmd)
+		return
 	match cmd:
-		# --- 主菜单 ---
-		GwCommands.CAMPAIGN:
-			_enter("Campaign")
-		GwCommands.PLAYER_SETTINGS:
-			_enter("PlayerScreen")
-		GwCommands.MULTIPLAYER:
-			_enter("LanLobby")
-		GwCommands.REPLAY:
-			_enter("ReplayLobby")
-		# --- 返回 ---
-		GwCommands.EXIT_CAMPAIGN, GwCommands.EXIT_LAN_LOBBY, GwCommands.EXIT_GAME_SETUP, \
-		GwCommands.EXIT_PLAYER_SETTINGS, GwCommands.EXIT_REPLAY_LOBBY, GwCommands.EXIT_PLAY:
-			_leave_to_main_menu()
-		# --- 联机大厅 ---
 		GwCommands.SHOW_LOCAL:
 			room_list_mode = "local"
 			_refresh("LanLobby")
 		GwCommands.SHOW_GLOBAL:
 			room_list_mode = "global"
-			# 公网列表 = broker 的房间表（`docs/115`）。地址没配就**不连**
-			# （原版默认从 graphwar.com 取，本项目不发外网请求），此时页面仍显示占位行。
 			if net != null:
 				net.browse_global()
 			_refresh("LanLobby")
-		GwCommands.CREATE_GAME:
-			sync_profile()
-			state.reset_lan()
-			state.add_human(store.profile.name, store.profile.skin, store.profile.face, store.profile.hat)
-			# 原版这一支是 `start_server() + start_lan_broadcaster() + start_server_broker_handler()`
-			# （`GraphwarRootNode::process_button_pressed` 的 create_game 分支，docs/144 §1）：
-			# 房间从这一刻开始存在，并进 LAN 表/公网表。
-			_open_local_room()
-			changed()
-			_enter("GameSetup")
-		GwCommands.JOIN_IP:
-			open_popup("JoinIpPopUp")
-		GwCommands.JOIN_JOIN_IP:
-			_submit_join_ip()
-		GwCommands.CANCEL_JOIN_IP:
-			close_popup("JoinIpPopUp")
-		GwCommands.CANCEL_CONNECTING:
-			# 取消 = 真的把那条 TCP 连接放掉（`docs/134` §4）。以前这里只是关窗。
-			_cancel_connect()
-		GwCommands.OK_DISCONNECTED:
-			close_popup("DisconnectedPopUp")
-			# 断线后还留在对局界面是没有意义的（那边没有任何服务器数据可显示）：
-			# 回主菜单。**本轮自定**，原版断线后停在哪一屏未观测。
-			if current_screen == "PlayScreen" and not online:
-				_leave_to_main_menu()
-		# --- 对局设置 ---
 		GwCommands.LOCK_GAME:
 			state.locked = not state.locked
 			_refresh("GameSetup")
-		GwCommands.ADD_BOT:
-			open_popup("AddBotPopUp")
-		GwCommands.CANCEL_ADD_BOT:
-			close_popup("AddBotPopUp")
 		GwCommands.START_GAME:
 			_start_game()
 		GwCommands.TOGGLE_CHAT:
@@ -328,22 +379,6 @@ func command(cmd: String) -> void:
 				close_popup("ChatPopUp")
 			else:
 				open_popup("ChatPopUp")
-		# --- 关卡 ---
-		GwCommands.START_LEVEL:
-			_start_level()
-		GwCommands.CANCEL_LEVEL:
-			close_popup("JoinLevelPopUp")
-		# --- 对局中 ---
-		GwCommands.ASK_EXIT_PLAY:
-			open_popup("ConfirmPlayExitPopUp")
-		GwCommands.CANCEL_EXIT_PLAY:
-			close_popup("ConfirmPlayExitPopUp")
-		GwCommands.TOGGLE_NAMES:
-			_play_toggle("toggle_names")
-		GwCommands.TOGGLE_VIEW_FUNCTIONS:
-			_play_toggle("toggle_view_functions")
-		GwCommands.TOGGLE_MUTE:
-			toggle_mute()
 		GwCommands.FIRE:
 			_play_call("fire")
 			# PENDING_MAPPING：原版在 `EffectInfo(ExplosionEffect)` 时播某个音效
@@ -351,16 +386,6 @@ func command(cmd: String) -> void:
 			_sfx(SFX_FIRE)
 		GwCommands.PLAY_REPLAY:
 			_play_replay()
-		GwCommands.PLAY_PAUSE:
-			# 回放已能播（docs/133）；播放/暂停由 GwReplayPlayer 自己接管，
-			# 这里不再弹"未实现"的假提示。
-			pass
-		GwCommands.KEY_PREV, GwCommands.KEY_NEXT:
-			notify("回放跳转未实现")
-		GwCommands.SAVE_SCREENSHOT, GwCommands.SAVE_SUMMARY, GwCommands.SAVE_CLIP:
-			notify("这个按钮还没有接上")
-		GwCommands.UNLOCK_SKINS:
-			notify("内购在本构建里不可用")
 		_:
 			notify("这个按钮还没有接上")
 
@@ -373,28 +398,6 @@ func _is_keypad_key(cmd: String) -> bool:
 	return keys.has(cmd)
 
 # ------------------------------------------------------------------ 各命令的实现
-
-func _enter(screen_name: String) -> void:
-	show_screen(screen_name)
-
-func _leave_to_main_menu() -> void:
-	if current_screen == "PlayScreen":
-		var play: Control = screens.get("PlayScreen")
-		if play != null and play.has_method("end_match"):
-			play.call("end_match")
-		# 离开对局 = 放掉那条联机连接（不然服务端会一直等我们的 `FunctionFireRequest`）。
-		if net != null:
-			net.leave()
-		online = false
-		online_room = {}
-	if current_screen == "LanLobby" and net != null:
-		# 出大厅就不该继续占着 broker 连接（LAN 监听留着，代价只是收包）。
-		net.stop_broker()
-	# 本机房间跟着大厅一起收掉。原版 `exit_lan_lobby` 那一支就是
-	# `stop_lan_broadcaster() + stop_server_broker_handler()`（docs/144 §1）：
-	# 广播停了 ⇒ 自己那一行从 LAN 表里消失 ⇒ 下一次进大厅列表是空的。
-	close_local_room()
-	show_screen("MainMenu")
 
 ## 开一间本机房间。`create_game` 调它。
 func _open_local_room() -> void:
@@ -422,10 +425,6 @@ func _refresh(screen_name: String) -> void:
 	if node != null and node.has_method("on_enter"):
 		node.call("on_enter")
 
-func _select_level(index: int) -> void:
-	campaign_selected_level = clampi(index, 0, GwCampaign.level_count() - 1)
-	open_popup("JoinLevelPopUp")
-
 func _add_bot(tier: int) -> void:
 	if state.players.size() >= (GwGameState.MAX_PLAYERS_PER_TEAM * 2):
 		notify("玩家/机器人已满（每队 %d）" % GwGameState.MAX_PLAYERS_PER_TEAM)
@@ -446,7 +445,7 @@ func _start_game() -> void:
 
 func _start_level() -> void:
 	sync_profile()
-	var lv := GwCampaign.level(campaign_selected_level)
+	var lv := GwCampaignControl.clamped_level(campaign_selected_level)
 	if not store.is_level_unlocked(int(lv.index)):
 		notify("第 %d 关尚未解锁" % int(lv.index))
 		return
@@ -489,33 +488,10 @@ func _play_replay() -> void:
 
 # ------------------------------------------------------------------ 联机：加入一台服务器
 
-## `JoinIpPopUp` 的"Join"：校验 → 关窗 → `ConnectingPopUp` → **真的连**。
-##
-## 以前这里是模拟的（校验通过后 `await create_timer(1.2)` 再弹断线框）。现在的路径：
-##
-## ```text
-## JoinIpPopUp  →（host:port 校验，观测 docs/92 §4.7）→ ConnectingPopUp
-##   → GwNetSession.start() → TCP → NewConnectionRequest
-##      → 7 条状态同步到齐 ⇒ _on_net_joined() ⇒ PlayScreen（联机模式）
-##      → 连不上 / 握手超时 ⇒ _on_net_join_failed() ⇒ DisconnectedPopUp
-## ```
-func _submit_join_ip() -> void:
-	var popup: Control = screens.get("JoinIpPopUp")
-	var raw := pending_join_ip.strip_edges()
-	if popup != null and popup.has_method("current_text"):
-		raw = String(popup.call("current_text")).strip_edges()
-	# 观测（docs/92 §4.7）：地址**必须带端口**，只写 IP 时原版毫无反应。
-	if not _looks_like_host_port(raw):
-		notify("地址要写成 host:port")
-		return
-	pending_join_ip = raw
-	close_popup("JoinIpPopUp")
-	connect_to(raw)
-
-
 ## 连一台对局服务器（`host:port`）。返回 false = 地址不合法或联机层没建起来。
 ##
-## 大厅里点房间条目的 Join 也走这里（那一条的地址来自 LAN 广播）。
+## 大厅里点房间条目的 Join 以及 `JoinIpPopUp`（Rust 校验 `SocketAddr` 后发出的
+## `connect_remote` 动作）都走这里。
 func connect_to(address: String) -> bool:
 	var parsed := GwNet.split_host_port(address)
 	if parsed.is_empty():
@@ -533,17 +509,6 @@ func connect_to(address: String) -> bool:
 	open_popup("ConnectingPopUp")
 	net.join(String(parsed["host"]), int(parsed["port"]))
 	return true
-
-
-## 取消连接：关窗 + 放掉 socket。已经加入的对局不会被这个命令关掉
-## （那时 `ConnectingPopUp` 早就关了，取消键在该屏不可见）。
-func _cancel_connect() -> void:
-	if net != null:
-		net.leave()
-	online = false
-	online_room = {}
-	close_popup("ConnectingPopUp")
-	close_popup("DisconnectedPopUp")
 
 
 # ---------------------------------------------------------------- 联机：信号处理
@@ -760,18 +725,6 @@ func _sync_state_from_net() -> void:
 		state.add_human(store.profile.name, store.profile.skin, store.profile.face, store.profile.hat)
 	changed()
 
-static func _looks_like_host_port(s: String) -> bool:
-	var idx := s.rfind(":")
-	if idx <= 0 or idx == s.length() - 1:
-		return false
-	var port := s.substr(idx + 1)
-	if not port.is_valid_int():
-		return false
-	var p := port.to_int()
-	if p < 1 or p > 65535:
-		return false
-	return not s.substr(0, idx).strip_edges().is_empty()
-
 # ------------------------------------------------------------------ 音频
 
 ## 建播放层，并把**存档里的静音**应用上去（`docs/128` §5）。
@@ -802,35 +755,13 @@ func _sfx(sound: String) -> bool:
 func is_muted() -> bool:
 	return audio != null and audio.is_muted()
 
-## 切静音。**总线是唯一真相**：界面可以自己翻图标（原版 `play_screen` 就是这么做的），
-## 我们以总线的实际变化为准，然后把新状态同步到 `store.muted` 并落盘。
-##
-## 这个顺序对两种界面实现都成立：
-##   * 界面自己写了 `set_bus_mute`（当前 `play_screen.toggle_mute` 的写法）⇒ 总线变了 ⇒ 采纳；
-##   * 界面只翻图标、不碰总线（重构后可能出现）⇒ 总线没变 ⇒ 由 `App` 翻转。
+## 切静音：直接委派给原生 Rust `GraphwarRootNode` 命令总线（`toggle_mute`）。
 func toggle_mute() -> void:
-	if audio == null:
-		return
-	var before := audio.bus_muted()
-	var play: Control = screens.get("PlayScreen")
-	if play != null and play.has_method("toggle_mute"):
-		play.call("toggle_mute")
-	if audio.bus_muted() == before:
-		audio.set_muted(not before)
-	else:
-		audio.adopt_bus()
-	_apply_mute_to_screen()
+	command(GwCommands.TOGGLE_MUTE)
 
-## 是否已经跟 PlayScreen 的静音显示对齐过（见 `_align_play_mute_once()`）。
+## 是否已经跟 PlayScreen 的静音显示对齐过（原版 Rust `apply_mute_to_tree` 已直接更新 `MuteButton` 图标）。
 var _play_mute_aligned := false
 
-## 旧 `play_screen.gd` 只有 `toggle_mute()`、没有 `set_muted()`，它的私有 `_muted` 初值是
-## false。所以"存档里 muted=true"时，必须在**第一次进 PlayScreen** 时替它翻一次，
-## 否则用户按第一下静音键时总线已经是静音的 —— 看起来像没反应。
-##
-## 这个对齐**只做一次**，而且只在 `is_muted()` 为真时才翻（翻完总线仍是静音，无副作用）。
-## 等 `play_screen` 提供 `set_muted()`（另一个 agent 正在重写那四个开关）之后，
-## 这段会自动失效（`_apply_mute_to_screen()` 优先用 setter）。
 func _align_play_mute_once() -> void:
 	var play: Control = screens.get("PlayScreen")
 	if play == null or _play_mute_aligned:
@@ -838,8 +769,6 @@ func _align_play_mute_once() -> void:
 	_play_mute_aligned = true
 	if play.has_method("set_muted"):
 		play.call("set_muted", is_muted())
-	elif is_muted() and play.has_method("toggle_mute"):
-		play.call("toggle_mute")
 
 ## 把静音状态推给界面（只对**主动提供** `set_muted` 的界面生效；没有就不管，
 ## 因为不能要求每个界面都实现它 —— 原版也只有 PlayScreen 顶栏有这个开关）。

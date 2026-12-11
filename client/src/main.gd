@@ -113,12 +113,13 @@ func _instantiate_screens() -> void:
 				node.set_script(load(script_path))
 		node.name = screen_name
 		node.set_anchors_preset(Control.PRESET_FULL_RECT)
+		# 原生 `GraphwarButton` 命令派发已全部迁回 Rust `GraphwarRootNode` 的 `ButtonManager`
+		# （`+0x40` 回调表 → `mpsc` 通道 → `process_button_pressed`）。
+		# 在 `add_child` 之前给原生按钮标上 `gw2_command_bound`，防止尚未退役的 `play_screen.gd`
+		# `_ready()` 再次调用 `GwButton.bind_native(self)` 造成双重派发。
+		for b in GwButton.native_buttons(node):
+			b.set_meta("gw2_command_bound", true)
 		screens_control.add_child(node)
-		# 原版 `.tscn` 的按钮是**原生 `GraphwarButton`**（GDExtension 类），它们不认我方
-		# `GwButton` 那套 `App.command` 派发 ⇒ 进树之后统一接一次（幂等）。
-		# 必须在 `add_child` 之后：子脚本（如 `CampaingLevelsButtons.gd`）在 `_ready` 里
-		# 才把按钮造出来（docs/06-verification.md (6-92.2)）。
-		GwButton.bind_native(node)
 		App.register_screen(screen_name, node)
 
 func _build_toast() -> void:

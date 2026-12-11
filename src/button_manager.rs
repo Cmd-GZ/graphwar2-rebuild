@@ -204,3 +204,68 @@ pub fn size_ratio(f: &Func) -> Option<f64> {
         _ => None,
     }
 }
+
+// ===========================================================================
+// 真 Godot `ButtonManager`（`#[cfg(feature = "gdext-bindings")]`）
+// ===========================================================================
+
+#[cfg(feature = "gdext-bindings")]
+#[allow(dead_code)]
+mod godot_host {
+    use godot::classes::Node as GodotNode;
+    use godot::obj::Inherits;
+    use godot::prelude::*;
+
+    /// 原版 `ButtonManager`：递归收集 `root` 子树中的全部按钮节点（先序 DFS，
+    /// 不检查 `root` 自身），并为每颗按钮挂载原生回调闭包。
+    #[derive(Debug)]
+    pub struct ButtonManager {
+        wired_buttons: usize,
+    }
+
+    impl ButtonManager {
+        /// 原版 `find_buttons`：先序 DFS 收集 `root` 子树中所有可 `try_cast::<T>()` 的节点。
+        pub fn find_buttons<T>(root: Gd<GodotNode>) -> Vec<Gd<T>>
+        where
+            T: Inherits<GodotNode>,
+        {
+            fn rec<T: Inherits<GodotNode>>(node: Gd<GodotNode>, out: &mut Vec<Gd<T>>) {
+                let children = node.get_children();
+                for child in children.iter_shared() {
+                    if let Ok(casted) = child.clone().try_cast::<T>() {
+                        out.push(casted);
+                    }
+                    rec(child, out);
+                }
+            }
+            let mut out = Vec::new();
+            rec(root, &mut out);
+            out
+        }
+
+        /// 遍历 `root` 下的全部 `T`（原版 `GraphwarButton`）节点并逐个挂载原生订阅者闭包。
+        ///
+        /// 按原版启动顺序须在 `PlayerScreenControl::load_items` 与动态行创建之前调用。
+        pub fn new<T, F>(root: Gd<GodotNode>, mut attach: F) -> Self
+        where
+            T: Inherits<GodotNode>,
+            F: FnMut(&mut Gd<T>),
+        {
+            let mut buttons = Self::find_buttons::<T>(root);
+            let wired_buttons = buttons.len();
+            for button in &mut buttons {
+                attach(button);
+            }
+            Self { wired_buttons }
+        }
+
+        /// 已挂载原生闭包的按钮总数。
+        pub fn wired_button_count(&self) -> usize {
+            self.wired_buttons
+        }
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+#[allow(unused_imports)]
+pub use godot_host::ButtonManager;

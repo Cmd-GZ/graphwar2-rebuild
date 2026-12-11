@@ -845,75 +845,26 @@ fn campaign_progress_resets_to_zero_on_a_bad_file() {
 //
 // ⚠️ 按 `AGENTS.md` §0 第 2 条：这些断言是**回归保护**，不是复原证据。
 
-fn campaign_gd_source() -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("client/src/app/campaign.gd");
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("读不到 {}：{e}", path.display()))
-}
-
 #[test]
 fn client_campaign_table_is_gone_and_reads_the_kernel() {
-    let src = campaign_gd_source();
-
-    // ① 那 21 条数据（标题 + 描述）不许再出现在客户端。
-    // 只看**声明**（`const LEVELS := [`），不看注释里对历史的引用。
-    assert!(
-        !src
-            .lines()
-            .any(|l| l.trim_start().starts_with("const LEVELS")),
-        "client/src/app/campaign.gd 里不许再有 `const LEVELS` 声明（表已搬进 Rust，T67）"
-    );
-    for lv in cc::LEVEL_INFO.iter() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let retired = [
+        "client/src/app/campaign.gd",
+        "client/src/screens/campaign.gd",
+        "client/src/screens/join_level_pop_up.gd",
+        "client/src/screens/main_menu.gd",
+        "client/src/screens/add_bot_pop_up.gd",
+        "client/src/screens/confirm_exit_pop_up.gd",
+        "client/src/screens/connect_popups.gd",
+        "client/src/screens/connecting_pop_up.gd",
+        "client/src/screens/disconnected_pop_up.gd",
+        "client/src/screens/join_ip_pop_up.gd",
+    ];
+    for rel in retired {
+        let path = manifest_dir.join(rel);
         assert!(
-            !src.contains(lv.description),
-            "campaign.gd 里还留着 level_{} 的描述原文 —— 那是内核 `LEVEL_INFO` 的第二份拷贝",
-            lv.index
-        );
-        assert!(
-            !src.contains(&format!("\"title\": \"{}\"", lv.title)),
-            "campaign.gd 里还留着 level_{} 的标题条目",
-            lv.index
-        );
-    }
-    assert!(
-        !src.contains("PLACEHOLDER"),
-        "client/src/app/campaign.gd 里不许再有 PLACEHOLDER（验收：grep -c == 0）"
-    );
-
-    // ② 数据必须从内核类来。
-    for needle in [
-        "GwCampaignControl.level(",
-        "GwCampaignControl.level_count()",
-    ] {
-        assert!(
-            src.contains(needle),
-            "campaign.gd 必须经 `{needle}` 向 Rust 取关卡数据（T67 的接线）"
-        );
-    }
-
-    // ③ 关卡数不许写死：定义必须是一行 `static func level_count()`，里面问内核。
-    //    （`const` 不行：GDScript 的 `const` 要求常量表达式，跨语言调 GDExtension 静态方法
-    //    会让引用方在**解析期**报 "Could not resolve external class member"。）
-    assert!(
-        !src
-            .lines()
-            .any(|l| l.trim_start().starts_with("const LEVEL_COUNT")),
-        "campaign.gd 里不许再写死 `const LEVEL_COUNT`（要问内核）"
-    );
-    let count_fn = src
-        .split("static func level_count()")
-        .nth(1)
-        .expect("campaign.gd 里必须有 `static func level_count()`");
-    let body: String = count_fn.lines().take(3).collect::<Vec<_>>().join("\n");
-    assert!(
-        body.contains("GwCampaignControl.level_count()"),
-        "`level_count()` 必须来自内核（`LEVEL_INFO` 的长度），实际是：{body}"
-    );
-
-    // ④ 视图层那两样（自造种子 + 原版布局算法）必须留着。
-    for needle in ["static func level_seed(", "static func layout_buttons("] {
-        assert!(
-            src.contains(needle),
-            "campaign.gd 应当保留 `{needle}`（不属于内核：前者自造、后者是原版视图 .gd）"
+            !path.exists(),
+            "{rel} 已在 Wave 3 Batch 3A 退役（由原版 .tscn + Rust GraphwarCampaignControl / GraphwarRootNode 驱动），不应再存在"
         );
     }
 }

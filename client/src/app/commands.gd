@@ -3,9 +3,8 @@ class_name GwCommands
 ## 命令键清单 —— **这是从恢复出的 `.tscn` 里观测到的 Rust 侧契约**。
 ##
 ## 每个 `GraphwarButton.input_text` 就是 Rust `GraphwarRootNode` 的一个命令键；
-## 原版的点击处理、切屏、加 Bot、开火全在 Rust 里（`docs/92` §2.3、`docs/104` §6）。
-## 这份清单是把 31 个 `.tscn` 里的 `input_text` / `long_press_input_text` 全量提取后
-## 去重得到的（提取脚本见 docs/108 §9），本项目的 `App.command()` 按它分发。
+## 原版的 39 + 2 臂命令总线（`process_button_pressed`）与 `ButtonManager` 已在 Rust 侧接活，
+## 本清单仅作为未迁回屏与自检脚本的命名常量表保留。
 ##
 ## 标记：✅ = 本项目已实现行为；🔶 = 已接线但行为是占位（明写）；❌ = 键存在但我们不做。
 

@@ -863,7 +863,7 @@ func begin_match() -> void:
 	_destroyed_this_shot.clear()
 	_last_verdict = {}
 	_reset_shot_state()
-	var level := GwCampaign.level(int(st.level_index)) if st.kind == GwGameState.Kind.CAMPAIGN else {}
+	var level := GwCampaignControl.clamped_level(int(st.level_index)) if st.kind == GwGameState.Kind.CAMPAIGN else {}
 	var team_counts := {0: 0, 1: 0}
 	# 玩家颜色（`docs/102` §1.2：本队 6 色表 + 随机起点 + 线性探测）。真值是 RNG 抽的，
 	# 这里用确定性种子，保证同一局每次配色一致。
@@ -993,7 +993,7 @@ func _target_positions(level_index: int, count: int) -> Array:
 	if count <= 0:
 		return out
 	var rng := RandomNumberGenerator.new()
-	rng.seed = GwCampaign.level_seed(level_index) + 7
+	rng.seed = GwCampaignControl.level_seed(level_index) + 7
 	for i in count:
 		var x := rng.randf_range(12.0, 22.0)
 		var y := rng.randf_range(-10.0, 10.0)
@@ -1667,7 +1667,7 @@ func _build_online_targets(room: Dictionary) -> void:
 ## * 但 `--selftest` / `--dump-tree` / `--shots=` 这三种"要可复现"的运行**固定**用
 ##   `GwCampaign.level_seed()` —— 否则自检与截图基准每跑一次变一张图。
 func _level_obstacles(level_index: int) -> Array:
-	var base := int(GwCampaign.level_seed(level_index))
+	var base := int(GwCampaignControl.level_seed(level_index))
 	var seed_value := base if _reproducible_run() else (base ^ int(randi()))
 	var gen := GwCore.level_obstacles(level_index, seed_value)
 	if not bool(gen.get("ok", false)):
