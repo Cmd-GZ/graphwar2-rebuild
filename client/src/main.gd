@@ -58,6 +58,11 @@ const ASSET_HELP := """[gw2] 缺少媒体资源目录：client/assets/
 func _ready() -> void:
 	if not _require_assets():
 		return
+	# Headless dummy DisplayServer starts at 64x64, where the recovered
+	# ExtraOptionsHBox/ExtraOptionPad item_rect_changed feedback loop oscillates
+	# and overflows Godot's message queue. Real windows open at 1600x900/1920x1160.
+	if DisplayServer.get_name() == "headless":
+		get_window().size = Vector2i(1920, 1160)
 	# 原版 recovered-src/main.tscn 不在根容器/ScreensControl 挂全局 Theme：
 	# 15 个回收 .tscn 各自持有原版 theme 资源，未挂 theme 的占位控件（如 GameSetup
 	# 的 GhostButton 与 team1_entry 的空格 Label）须沿用引擎默认字体，避免偏移。
@@ -106,13 +111,6 @@ func _instantiate_screens() -> void:
 			continue
 		var scene: PackedScene = load(path)
 		var node: Control = scene.instantiate()
-		# 原版 `.tscn` 的根节点**没有** script（原版的界面控制器在 Rust 里，见 AGENTS §0.4）。
-		# 我方把这屏的 GDScript 控制器在进树之前挂上去 —— 必须在 `add_child` 之前，
-		# 否则 `_ready` 不会补发。已经带 script 的场景（还没换上的那几屏存根）这里是空操作。
-		if node.get_script() == null:
-			var script_path := "res://src/screens/%s.gd" % file
-			if ResourceLoader.exists(script_path):
-				node.set_script(load(script_path))
 		node.name = screen_name
 		node.set_anchors_preset(Control.PRESET_FULL_RECT)
 		# 对齐原版 `recovered-src/main.tscn` 弹窗层级：`ChatPopUp` z=10，
@@ -121,10 +119,7 @@ func _instantiate_screens() -> void:
 			node.z_index = 10
 		elif screen_name in ["DisconnectedPopUp", "EndGamePopUp", "ConfirmPlayExitPopUp"]:
 			node.z_index = 20
-		# 原生 `GraphwarButton` 命令派发已全部迁回 Rust `GraphwarRootNode` 的 `ButtonManager`
-		# （`+0x40` 回调表 → `mpsc` 通道 → `process_button_pressed`）。
-		# 在 `add_child` 之前给原生按钮标上 `gw2_command_bound`，防止尚未退役的 `play_screen.gd`
-		# `_ready()` 再次调用 `GwButton.bind_native(self)` 造成双重派发。
+		# 原生 `GraphwarButton` 命令派发全部由 Rust `GraphwarRootNode` 的 `ButtonManager` 接管。
 		for b in GwButton.native_buttons(node):
 			b.set_meta("gw2_command_bound", true)
 		screens_control.add_child(node)
@@ -205,6 +200,14 @@ func _on_toast(text: String) -> void:
 	_toast_label.text = text
 	_toast_timer = 5.0
 	print("[toast] %s" % text)
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var root := get_node_or_null("/root/GraphwarRootNode")
+	if root != null and root.has_method("live_handle_unhandled_key"):
+		if bool(root.call("live_handle_unhandled_key", event as InputEventKey)):
+			get_viewport().set_input_as_handled()
 
 func _process(delta: float) -> void:
 	if _toast_timer > 0.0:

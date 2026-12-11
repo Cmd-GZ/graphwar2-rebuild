@@ -80,12 +80,7 @@ pub mod gdext_mod;
 // struct 与方法体写在同一个 `graphwar_long_press_animation.rs` 里（`panic::Location` 为证）。
 // T57：`obstacle_drawer_class` 的 gdext 节点类已搬回 `src/obstacle_drawer.rs` —— 原版把 `#[derive(GodotClass)]`
 // struct 与方法体写在同一个 `obstacle_drawer.rs` 里（`panic::Location` 为证）。
-// 客户端侧「线上事件 → 复原 manager」的**派发桥**（`docs/06-verification.md` (6-67) 那一轮）：
-// 原版 `GraphwarRemoteEventHandler::handle_server_remote_event`（x86 `0x3e6df0`）那个模块
-// 我方**没有复元**，客户端收到事件后 22 个 manager 一个字节都拿不到。本模块按"线上事件 →
-// manager 方法"的证据表把那条断链接上（`GwNetEvents`），只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
-pub mod net_events_class;
+// Wave 4 Slice 3A 已退役：`net_events_class` 已由实时 `LiveGameClient` + `ModuleContainerRemoteHost` 接管。
 // 两个**原版 Rust 模块里本来就有**的时间常量的取值口（T42）：连接超时
 // `graphwar_client_connection_handler::CONNECT_TIMEOUT_SECS = 30`（arm64 `0x48dccc mov w1,#0x1e`）
 // 与 LAN 房间 TTL `graphwar_lan_broadcaster_v6::ENTRY_TTL_SECS = 10`（arm64 `0x3de6e4 cmp x0,#0xa`）。
@@ -113,11 +108,7 @@ pub mod stream_buffer_class;
 #[cfg(feature = "gdext-bindings")]
 pub mod function_input_rules_class;
 // Batch 3B 已退役：`audio_control_class` 已由实时 `GodotAudioControl` + `GraphwarRootNode` 接管。
-// 选色规则出口（T58 / §90 C 档第 9 段）：`play_screen.gd` 的 `TEAM_COLORS` + `assign_colors()`
-// 换成 `graphwar_color_manager::add_team_color`（`0x464d10`，逐位：两池各 6 色、`%6` 起点、
-// 线性探测、`%180` 兜底）。只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
-pub mod color_manager_class;
+// Wave 4 Slice 3A 已退役：`color_manager_class` 已由实时 `GraphwarGameServer` + `LiveGameClient` 接管。
 // 战役关卡表的出口（T67 / `docs/06-verification.md` (6-90) C 档第 10 段）：`client/src/app/campaign.gd`（157 行）
 // 改前有 21 条全参数表的**第二份拷贝**（`const LEVELS`）。真值在
 // `graphwar_campaign_control::LEVEL_INFO`（= 原版 `level_info()` `0x4ad380`；描述/标题逐字节、
@@ -148,15 +139,7 @@ pub mod root_node_class;
 // `gdext-bindings` 下编译。
 #[cfg(feature = "gdext-bindings")]
 pub mod play_flow_class;
-// 联机**时序**的两件真值出口（T99 / `docs/06-verification.md` (6-144)）：`play_screen.gd` 改前自己攒
-// 墙钟累加器来决定 `TickRequest` 的 1 Hz 节奏，而真值是 `GraphwarTickHandler::tick`
-// （`0x519840` 的 `tick % 60 == 0`）与 `handle_connected_to_server_event`（`0x519630`）；
-// `session.gd` 改前手抄 7 条状态同步名单与 `NewConnectionRequest` 的两个版本串，
-// 真值分别在 `graphwar_server_connection_handler::on_new_connection`（逐字节）与
-// `graphwar_client_connection_handler::{NEW_CONNECTION_REQUEST_MAJOR, _MINOR}`。
-// 只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
-pub mod flow_clock_class;
+// Wave 4 Slice 3A 已退役：`flow_clock_class` 已由实时 `GraphwarGameClient` + `GraphwarTickHandler` 接管。
 pub mod protocol;
 // 模块容器装载器 + 3 个 manager 的真装配（`docs/16-client.md` §38）：按 `TypeId` 把
 // `GameStateManager` / `TurnManager` / `PlayerManager` 装进 `GraphwarModuleContainer`。
@@ -173,9 +156,7 @@ pub mod replay_driver;
 pub mod replay_driver_class;
 pub mod replay_inflate;
 // 回放**列表行**的元数据（关卡名 / 四个模式 / 文件名时间戳），纯逻辑，
-// `cargo test` 直接测（`docs/06-verification.md` (6-56)）。GDExtension 外壳在 `replay_meta_class.rs`。
+// `cargo test` 直接测。Wave 4 Slice 3A 已退役 `replay_meta_class`（实时 `LiveReplayScreenControl` 已接管）。
 pub mod replay_meta;
-#[cfg(feature = "gdext-bindings")]
-pub mod replay_meta_class;
 pub mod replaydiff;
 pub mod rng;

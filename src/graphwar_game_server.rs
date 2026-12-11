@@ -1554,12 +1554,41 @@ struct LiveTcpPeer {
     connection_id: u32,
     stream: TcpStream,
     read_buf: Vec<u8>,
+    write_buf: Vec<u8>,
+    handshaked: bool,
 }
 
-fn try_drain_peer_frames(peer: &mut LiveTcpPeer) -> (Vec<RawMessage>, bool) {
-    let mut frames = Vec::new();
+impl LiveTcpPeer {
+    fn queue_graphwar_event(&mut self, ev: &crate::graphwar_event::GraphwarEvent) {
+        if let Ok(raw) = ev.serialize() {
+            if let Ok(len) = u16::try_from(raw.len()) {
+                self.write_buf.extend_from_slice(&len.to_be_bytes());
+                self.write_buf.extend_from_slice(&raw);
+            }
+        }
+    }
+
+    fn flush_writes(&mut self) -> bool {
+        while !self.write_buf.is_empty() {
+            match self.stream.write(&self.write_buf) {
+                Ok(0) => return false,
+                Ok(n) => {
+                    self.write_buf.drain(..n);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+}
+
+fn try_drain_peer_events(
+    peer: &mut LiveTcpPeer,
+) -> (Vec<crate::graphwar_event::GraphwarEvent>, bool) {
+    let mut events = Vec::new();
     let mut disconnected = false;
-    let mut tmp = [0u8; 2048];
+    let mut tmp = [0u8; 4096];
     loop {
         match peer.stream.read(&mut tmp) {
             Ok(0) => {
@@ -1583,12 +1612,369 @@ fn try_drain_peer_frames(peer: &mut LiveTcpPeer) -> (Vec<RawMessage>, bool) {
         }
         let chunk: Vec<u8> = peer.read_buf.drain(..2 + len).collect();
         if let Some((frame, _)) = Frame::decode(&chunk) {
-            if let Some(msg) = parse_message(&frame.payload) {
-                frames.push(msg);
+            if let Ok(ev) =
+                crate::graphwar_event::GraphwarEvent::deserialize(frame.payload.as_bytes())
+            {
+                events.push(ev);
             }
         }
     }
-    (frames, disconnected)
+    (events, disconnected)
+}
+
+fn server_should_broadcast(ev: &crate::graphwar_event_queue::QueuedEvent) -> bool {
+    use crate::graphwar_event_queue::QueuedEvent;
+    !matches!(
+        ev,
+        QueuedEvent::TagOnly(_)
+            | QueuedEvent::TickEvent { .. }
+            | QueuedEvent::TickRequest
+            | QueuedEvent::NewConnection { .. }
+            | QueuedEvent::ConnectionRemoved { .. }
+            | QueuedEvent::ConnectedToServer { .. }
+            | QueuedEvent::FunctionsCalculated
+            | QueuedEvent::SkinGraphicsRequest { .. }
+            | QueuedEvent::FaceGraphicsRequest { .. }
+            | QueuedEvent::HatGraphicsRequest { .. }
+            | QueuedEvent::NameRequest { .. }
+            | QueuedEvent::RankRequest { .. }
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fanout_server_entity_removed(
+    entity_id: u32,
+    gsm_bits: &mut ManagerBytes,
+    player_manager: &Rc<RefCell<GraphwarPlayerManager>>,
+    soldier_manager: &Rc<RefCell<crate::graphwar_soldier_manager::SoldierTable>>,
+    target_manager: &Rc<RefCell<crate::graphwar_target_manager::GraphwarTargetManager>>,
+    team_manager: &Rc<RefCell<crate::graphwar_team_manager::GraphwarTeamManager>>,
+    plane_pos_manager: &Rc<RefCell<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>>,
+    life_manager: &Rc<RefCell<crate::graphwar_life_manager::LifeState>>,
+    graphics_manager: &Rc<RefCell<crate::graphwar_graphics_manager::GraphwarGraphicsManager>>,
+    entity_effect_manager: &Rc<
+        RefCell<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>,
+    >,
+    name_manager: &Rc<RefCell<crate::graphwar_name_manager::GraphwarNameManager>>,
+    color_manager: &Rc<RefCell<crate::graphwar_color_manager::GraphwarColorManager>>,
+    rank_manager: &Rc<RefCell<crate::graphwar_rank_manager::GraphwarRankManager>>,
+    turn_manager: &Rc<RefCell<TurnManager>>,
+    event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
+) {
+    use crate::events::Event;
+    use crate::graphwar_event_queue::QueuedEvent;
+    use crate::graphwar_plane_pos_manager::ENTITY_REMOVED_EVENT_TAG;
+
+    gsm_bits.removed_entities.retain(|&id| id != entity_id);
+    gsm_bits.pending_fire.retain(|&id| id != entity_id);
+
+    let removed_tag = Event::EntityRemoved.wire_tag();
+    let owned_soldiers = soldier_manager
+        .borrow()
+        .get_soldiers_from_owner(entity_id);
+    let _ = player_manager
+        .borrow_mut()
+        .handle_entity_removed_event(entity_id);
+    let _ = soldier_manager
+        .borrow_mut()
+        .handle_entity_removed_event(entity_id);
+    let _ = soldier_manager.borrow_mut().remove_soldier(entity_id);
+    let _ = target_manager
+        .borrow_mut()
+        .handle_entity_removed_event(removed_tag, entity_id);
+    let _ = team_manager
+        .borrow_mut()
+        .handle_entity_removed_event(entity_id);
+    let _ = plane_pos_manager
+        .borrow()
+        .handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, entity_id);
+    let _ = life_manager
+        .borrow_mut()
+        .handle_entity_removed_event(removed_tag, entity_id);
+    let _ = graphics_manager
+        .borrow_mut()
+        .handle_entity_removed_event(entity_id);
+    let _ = entity_effect_manager
+        .borrow_mut()
+        .handle_entity_removed_event(removed_tag, entity_id);
+    let _ = name_manager
+        .borrow_mut()
+        .handle_entity_removed_event(entity_id);
+    let _ = color_manager
+        .borrow_mut()
+        .handle_entity_removed_event(entity_id);
+    let _ = rank_manager
+        .borrow_mut()
+        .handle_entity_removed_event(entity_id);
+    let _ = turn_manager
+        .borrow_mut()
+        .handle_entity_removed_event(i64::from(entity_id));
+    for sid in owned_soldiers {
+        if sid != entity_id {
+            event_queue
+                .borrow_mut()
+                .add_payload_event(QueuedEvent::EntityRemoved { entity_id: sid });
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_room_snapshot_events(
+    joining_cid: u32,
+    game_state_manager: &Rc<RefCell<GraphwarGameStateManager>>,
+    server_bits: &ManagerBytes,
+    mode_manager: &Rc<RefCell<GraphwarModeManager>>,
+    turn_manager: &Rc<RefCell<TurnManager>>,
+    player_manager: &Rc<RefCell<GraphwarPlayerManager>>,
+    soldier_manager: &Rc<RefCell<crate::graphwar_soldier_manager::SoldierTable>>,
+    target_manager: &Rc<RefCell<crate::graphwar_target_manager::GraphwarTargetManager>>,
+    team_manager: &Rc<RefCell<crate::graphwar_team_manager::GraphwarTeamManager>>,
+    color_manager: &Rc<RefCell<crate::graphwar_color_manager::GraphwarColorManager>>,
+    name_manager: &Rc<RefCell<crate::graphwar_name_manager::GraphwarNameManager>>,
+    graphics_manager: &Rc<RefCell<crate::graphwar_graphics_manager::GraphwarGraphicsManager>>,
+    rank_manager: &Rc<RefCell<crate::graphwar_rank_manager::GraphwarRankManager>>,
+    life_manager: &Rc<RefCell<crate::graphwar_life_manager::LifeState>>,
+    entity_effect_manager: &Rc<
+        RefCell<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>,
+    >,
+    plane_pos_manager: &Rc<RefCell<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>>,
+    obstacle_list: &[crate::graphwar_level_generator::Obstacle],
+    bot_records: &[(u32, u32, u32)],
+) -> Vec<crate::graphwar_event::GraphwarEvent> {
+    use crate::graphwar_event::*;
+    use crate::graphwar_soldier_manager::SoldierEvent;
+    use crate::graphwar_team_manager::GraphwarTeam;
+
+    let mut out = Vec::new();
+    let gsm = game_state_manager.borrow();
+    let mm = mode_manager.borrow();
+    let tm = turn_manager.borrow();
+    let pm = player_manager.borrow();
+    let sm = soldier_manager.borrow();
+    let tgt = target_manager.borrow();
+    let teams = team_manager.borrow();
+    let colors = color_manager.borrow();
+    let names = name_manager.borrow();
+    let graphics = graphics_manager.borrow();
+    let ranks = rank_manager.borrow();
+    let life = life_manager.borrow();
+    let ee = entity_effect_manager.borrow();
+    let pos = plane_pos_manager.borrow();
+
+    out.push(GraphwarEvent::NewConnection(NewConnectionEvent {
+        connection_id: i64::from(joining_cid),
+    }));
+    out.push(GraphwarEvent::GameStateInfo(GameStateInfoEvent {
+        game_state: gsm.game_state().as_str().to_string(),
+    }));
+    out.push(GraphwarEvent::GameNameInfo(GameNameInfoEvent {
+        game_name: gsm.room.room_name.clone(),
+    }));
+    out.push(GraphwarEvent::AxisModeInfo(AxisModeInfoEvent {
+        axis_mode: mm.axis_mode.as_str().to_string(),
+    }));
+    out.push(GraphwarEvent::FunctionModeInfo(FunctionModeInfoEvent {
+        function_mode: mm.function_mode.as_str().to_string(),
+    }));
+    out.push(GraphwarEvent::TurnModeInfo(TurnModeInfoEvent {
+        turn_mode: tm.get_turn_mode().as_str().to_string(),
+    }));
+    out.push(GraphwarEvent::TimeModeInfo(TimeModeInfoEvent {
+        time_mode: mm.time_mode.as_str().to_string(),
+    }));
+    out.push(GraphwarEvent::LockInfo(LockInfoEvent {
+        lock: server_bits.lock,
+    }));
+
+    if let Some(limit) = gsm.turn_limit_opt() {
+        out.push(GraphwarEvent::TurnLimitInfo(TurnLimitInfoEvent {
+            turn_limit: Some(i64::from(limit)),
+        }));
+    }
+    if gsm.turn_count_u32() > 0 {
+        out.push(GraphwarEvent::TurnCountInfo(TurnCountInfoEvent {
+            turn_count: i64::from(gsm.turn_count_u32()),
+        }));
+    }
+
+    // Bots owned by the joining connection must be announced before PlayerInfo so
+    // the local client classifies them as computer players rather than local humans.
+    for &(bcid, bpid, blevel) in bot_records {
+        if bcid == joining_cid {
+            out.push(GraphwarEvent::BotAdded(BotAddedEvent {
+                connection_id: i64::from(bcid),
+                player_id: i64::from(bpid),
+                level: i64::from(blevel),
+            }));
+        }
+    }
+
+    let mut player_ids: Vec<(u32, u32)> = pm.players.iter().map(|(&p, &c)| (p, c)).collect();
+    player_ids.sort_by_key(|&(p, _)| p);
+    for (pid, cid) in player_ids {
+        out.push(GraphwarEvent::PlayerInfo(PlayerInfoEvent {
+            player_id: i64::from(pid),
+            connection_id: i64::from(cid),
+        }));
+        if let Some(team) = teams.get_team(pid) {
+            out.push(GraphwarEvent::TeamInfo(TeamInfoEvent {
+                entity_id: i64::from(pid),
+                team: match team {
+                    GraphwarTeam::Team1 => "Team1",
+                    GraphwarTeam::Team2 => "Team2",
+                }
+                .to_string(),
+            }));
+        }
+        if let Some(c) = colors.color_of(pid) {
+            out.push(GraphwarEvent::ColorInfo(ColorInfoEvent {
+                entity_id: i64::from(pid),
+                color: crate::graphwar_event::GraphwarColor {
+                    r: c.r,
+                    g: c.g,
+                    b: c.b,
+                },
+            }));
+        }
+        if let Some(name) = names.name_of(pid) {
+            out.push(GraphwarEvent::NameInfo(NameInfoEvent {
+                entity_id: i64::from(pid),
+                name: name.to_string(),
+            }));
+        }
+        if let Some(skin) = graphics.skins.get(&pid) {
+            out.push(GraphwarEvent::SkinGraphicsInfo(SkinGraphicsInfoEvent {
+                entity_id: i64::from(pid),
+                graphics_str: skin.clone(),
+            }));
+        }
+        if let Some(face) = graphics.faces.get(&pid) {
+            out.push(GraphwarEvent::FaceGraphicsInfo(FaceGraphicsInfoEvent {
+                entity_id: i64::from(pid),
+                graphics_str: face.clone(),
+            }));
+        }
+        if let Some(hat) = graphics.hats.get(&pid) {
+            out.push(GraphwarEvent::HatGraphicsInfo(HatGraphicsInfoEvent {
+                entity_id: i64::from(pid),
+                graphics_str: hat.clone(),
+            }));
+        }
+        if let Some(&rank) = ranks.ranks.get(&pid) {
+            out.push(GraphwarEvent::RankInfo(RankInfoEvent {
+                entity_id: i64::from(pid),
+                rank: Some(i64::from(rank)),
+            }));
+        }
+    }
+
+    let mut soldiers: Vec<(u32, u32)> = sm
+        .send_all_info_events()
+        .into_iter()
+        .filter_map(|ev| match ev {
+            SoldierEvent::SoldierInfo { first, second } => Some((first, second)),
+            SoldierEvent::EntityRemoved { .. } => None,
+        })
+        .collect();
+    soldiers.sort_by_key(|&(sid, _)| sid);
+    for (sid, pid) in soldiers {
+        out.push(GraphwarEvent::SoldierInfo(SoldierInfoEvent {
+            soldier_id: i64::from(sid),
+            player_id: i64::from(pid),
+        }));
+        if let Some(team) = teams.get_team(sid) {
+            out.push(GraphwarEvent::TeamInfo(TeamInfoEvent {
+                entity_id: i64::from(sid),
+                team: match team {
+                    GraphwarTeam::Team1 => "Team1",
+                    GraphwarTeam::Team2 => "Team2",
+                }
+                .to_string(),
+            }));
+        }
+        let alive_byte = life.get_alive(sid);
+        if alive_byte != crate::graphwar_life_manager::MISSING_STATE {
+            out.push(GraphwarEvent::LifeInfo(LifeInfoEvent {
+                entity_id: i64::from(sid),
+                alive: crate::graphwar_life_manager::is_alive_byte(alive_byte),
+            }));
+        }
+        if let Some(eff) = ee.get_entity_effect(sid) {
+            out.push(GraphwarEvent::EntityEffectInfo(EntityEffectInfoEvent {
+                entity_id: i64::from(sid),
+                effect_type: eff.name().to_string(),
+            }));
+        }
+    }
+
+    let mut targets: Vec<u32> = tgt.targets().collect();
+    targets.sort_unstable();
+    for tid in targets {
+        out.push(GraphwarEvent::TargetInfo(TargetInfoEvent {
+            target_id: i64::from(tid),
+        }));
+        if let Some(team) = teams.get_team(tid) {
+            out.push(GraphwarEvent::TeamInfo(TeamInfoEvent {
+                entity_id: i64::from(tid),
+                team: match team {
+                    GraphwarTeam::Team1 => "Team1",
+                    GraphwarTeam::Team2 => "Team2",
+                }
+                .to_string(),
+            }));
+        }
+        let alive_byte = life.get_alive(tid);
+        if alive_byte != crate::graphwar_life_manager::MISSING_STATE {
+            out.push(GraphwarEvent::LifeInfo(LifeInfoEvent {
+                entity_id: i64::from(tid),
+                alive: crate::graphwar_life_manager::is_alive_byte(alive_byte),
+            }));
+        }
+        if let Some(eff) = ee.get_entity_effect(tid) {
+            out.push(GraphwarEvent::EntityEffectInfo(EntityEffectInfoEvent {
+                entity_id: i64::from(tid),
+                effect_type: eff.name().to_string(),
+            }));
+        }
+    }
+
+    if !obstacle_list.is_empty() {
+        out.push(GraphwarEvent::ClearObstacles(ClearObstaclesEvent {}));
+        for o in obstacle_list {
+            out.push(GraphwarEvent::AddObstacle(AddObstacleEvent {
+                pos_x: o.x,
+                pos_y: o.y,
+                radius: o.r,
+            }));
+        }
+    }
+
+    for (eid, coords) in pos.positions_sorted() {
+        out.push(GraphwarEvent::PosInfo(PosInfoEvent {
+            entity_id: i64::from(eid),
+            pos_x: coords[0],
+            pos_y: coords[1],
+            radius: coords[2],
+        }));
+    }
+
+    if gsm.game_state() != GameState::Setup {
+        let cur_players = tm.get_current_turn_players();
+        let cur_soldiers = tm.get_current_turn_soldiers();
+        for (p, s) in cur_players.into_iter().zip(cur_soldiers.into_iter()) {
+            out.push(GraphwarEvent::TurnInfo(TurnInfoEvent {
+                player_id: p,
+                soldier_id: s,
+            }));
+        }
+        let (eot_tick, _) = tm.end_of_turn_payload();
+        out.push(GraphwarEvent::EndOfTurnInfo(EndOfTurnInfoEvent {
+            end_of_turn_tick: i64::from(eot_tick),
+            time_mode: mm.time_mode.as_str().to_string(),
+        }));
+    }
+
+    out
 }
 
 /// 原版 `graphwar_game_server::game_server_thread`（独立自由函数，三平台反汇编恢复）。
@@ -1599,11 +1985,13 @@ fn try_drain_peer_frames(peer: &mut LiveTcpPeer) -> (Vec<RawMessage>, bool) {
 /// 2. 构造 `GameServerData` 并注册全部 9 条 `ROOM_INFO_UPDATE_EVENTS`；
 /// 3. 绑定非阻塞 TCP 监听套接字，向 `port_tx` 发送 `Ok(port)`（失败则发送 `Err` 并退出）；
 /// 4. 60 Hz 主循环（`while running`）：
-///    - 检查 `GraphwarTickHandler::get_time_to_tick()`：到期时推进 `tick()`、经
-///      `GraphwarEventHandler::process_events` 泵送事件、每 300 tick（5 秒）执行周期检查；
+///    - 接受新 TCP 连接并通过 `ModuleContainerClientRemoteHost` 分派全部 25 种 C2S 请求，
+///      将完整载荷 S2C 事件经非阻塞写缓冲广播给全部已握手客户端；
+///    - 检查 `GraphwarTickHandler::get_time_to_tick()`：到期时推进 `tick()`、驱动障碍/生命/特效/
+///      回合触发器与超时自动开火、泵送事件、每 300 tick（5 秒）执行周期检查；
 ///    - 未到期时排空全部控制命令：`"stop"`（置 `running = false`）、`"level_..."`（分派
-///      `GraphwarLevelManager::execute_setup_level`）、`"name_..."`（更新默认房名并广播
-///      `GameNameInfo`）、`"reset_modes"`（复位模式/回合/时钟/状态/锁位），并轮询非阻塞 TCP 连接；
+///      `GraphwarLevelManager::execute_setup_level` + 关卡布阵与开局）、`"name_..."`（更新默认房名并广播
+///      `GameNameInfo`）、`"reset_modes"`（复位模式/回合/时钟/状态/锁位）；
 /// 5. 退出循环后记录 `SERVER_STOP_LOG_MSG`，调用 `remove_all_players` 并最后泵一次事件队列完成收尾。
 pub fn game_server_thread(
     config: ServerThreadConfig,
@@ -1611,23 +1999,30 @@ pub fn game_server_thread(
 ) -> ServerThreadSummary {
     use crate::events::Event;
     use crate::graphwar_ban_list::GraphwarBanList;
-    use crate::graphwar_color_manager::GraphwarColorManager;
+    use crate::graphwar_color_manager::{GraphwarColorManager, SeqRng};
     use crate::graphwar_effect_manager::GraphwarEffectManager;
     use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
-    use crate::graphwar_event_queue::GraphwarEventQueue;
+    use crate::graphwar_event::{GraphwarEvent, TickReplyEvent};
+    use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
     use crate::graphwar_function_manager::GraphwarFunctionManager;
+    use crate::graphwar_game_state_manager::{time_mode_turn_ticks, TickTrigger};
     use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
-    use crate::graphwar_life_manager::LifeState;
+    use crate::graphwar_level_generator::Obstacle;
+    use crate::graphwar_life_manager::{is_alive_byte, LifeState};
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
     use crate::graphwar_name_manager::GraphwarNameManager;
-    use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+    use crate::graphwar_obstacle_manager::ObstacleTable;
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
     use crate::graphwar_rank_manager::GraphwarRankManager;
+    use crate::graphwar_remote_event_handler::{
+        queued_event_to_graphwar_event, ClientQueuedRemoteEvent, ModuleContainerClientRemoteHost,
+    };
     use crate::graphwar_server_connection_handler::GraphwarServerConnectionHandler;
     use crate::graphwar_soldier_manager::SoldierTable;
     use crate::graphwar_target_manager::GraphwarTargetManager;
-    use crate::graphwar_team_manager::GraphwarTeamManager;
+    use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
     use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND, NANOS_PER_TICK};
+    use crate::graphwar_turn_manager::{life_state_of, TurnMode};
     use std::time::Duration;
 
     // 1. 绑定非阻塞 TCP 监听套接字（原版在构造 ServerConnectionHandler 时执行）
@@ -1702,7 +2097,7 @@ pub fn game_server_thread(
     let target_manager = Rc::new(RefCell::new(GraphwarTargetManager::new()));
     let team_manager = Rc::new(RefCell::new(GraphwarTeamManager::new()));
     let life_manager = Rc::new(RefCell::new(LifeState::new()));
-    let obstacle_manager = Rc::new(RefCell::new(GraphwarObstacleManager::skeleton()));
+    let obstacle_manager = Rc::new(RefCell::new(ObstacleTable::new()));
     let turn_manager = Rc::new(RefCell::new(TurnManager::new()));
     let effect_manager = Rc::new(RefCell::new(GraphwarEffectManager::new()));
     let mode_manager = Rc::new(RefCell::new(GraphwarModeManager::new(
@@ -1741,19 +2136,21 @@ pub fn game_server_thread(
     }
     let assembled_managers = modules.borrow().len();
 
+    let mut client_remote_host =
+        ModuleContainerClientRemoteHost::new(Rc::clone(&event_queue), weak_modules.clone())
+            .with_live_lifecycle(true);
+    client_remote_host.set_level_rng_seed(config.seed);
+    client_remote_host.gsm_bits_mut().is_server = true;
+    client_remote_host.gsm_bits_mut().winner = 3;
+
     // 3. 初始化 GameServerData + 订阅 9 条房间信息更新事件 + 汇报本地端口
-    let mut server_bits = ManagerBytes {
-        is_server: true,
-        winner: 3,
-        ..ManagerBytes::default()
-    };
     {
         let mut st = channels
             .room_state
             .lock()
             .expect("RoomInfoState mutex poisoned");
         st.local_port = local_port;
-        st.manager_bytes = server_bits.clone();
+        st.manager_bytes = client_remote_host.gsm_bits().clone();
     }
     let mut server_data = GameServerData::new(
         Rc::clone(&modules),
@@ -1761,7 +2158,6 @@ pub fn game_server_thread(
         Arc::clone(&channels.room_info),
     );
     let room_info_update = server_data.subscribe_to_room_info_updates();
-    // 同步订阅 tick_event 与控制核心事件，让 event_handler.process_events 完整记录泵送
     let _ = server_data.event_handler.subscribe_to_event("tick_event");
     let _ = server_data
         .event_handler
@@ -1781,11 +2177,13 @@ pub fn game_server_thread(
     let mut commands_handled: Vec<String> = Vec::new();
     let mut last_level: Option<String> = None;
     let mut rng = ChaCha12::from_seed(&config.seed);
+    let mut level_color_rng = SeqRng::default();
+    let mut current_obstacles: Vec<Obstacle> = Vec::new();
+    let mut bot_records: Vec<(u32, u32, u32)> = Vec::new();
     let mut next_entity_id: u32 = 100;
     let mut next_connection_id: u32 = 1;
     let mut accepted_connections: u32 = 0;
     let mut peers: Vec<LiveTcpPeer> = Vec::new();
-    let started_at = Instant::now();
     let mut virtual_nanos: u64 = 0;
     let sleep_cap = Duration::from_millis(config.max_sleep_ms.max(1));
 
@@ -1793,12 +2191,92 @@ pub fn game_server_thread(
                         handler: &mut GraphwarEventHandler,
                         update: &RoomInfoUpdate,
                         state_slot: &Arc<Mutex<RoomInfoState>>,
-                        bits: &ManagerBytes| {
-        let batch = queue.borrow_mut().send_buffer();
-        if batch.is_empty() {
+                        bits: &mut ManagerBytes,
+                        peers: &mut Vec<LiveTcpPeer>,
+                        obstacles_cache: &mut Vec<Obstacle>,
+                        bots_cache: &mut Vec<(u32, u32, u32)>,
+                        player_manager: &Rc<RefCell<GraphwarPlayerManager>>,
+                        soldier_manager: &Rc<RefCell<SoldierTable>>,
+                        target_manager: &Rc<RefCell<GraphwarTargetManager>>,
+                        team_manager: &Rc<RefCell<GraphwarTeamManager>>,
+                        plane_pos_manager: &Rc<RefCell<GraphwarPlanePosManager>>,
+                        life_manager: &Rc<RefCell<LifeState>>,
+                        graphics_manager: &Rc<RefCell<GraphwarGraphicsManager>>,
+                        entity_effect_manager: &Rc<RefCell<GraphwarEntityEffectManager>>,
+                        name_manager: &Rc<RefCell<GraphwarNameManager>>,
+                        color_manager: &Rc<RefCell<GraphwarColorManager>>,
+                        rank_manager: &Rc<RefCell<GraphwarRankManager>>,
+                        turn_manager: &Rc<RefCell<TurnManager>>| {
+        let mut all_tags = Vec::new();
+        loop {
+            let entries = queue.borrow_mut().drain_entries();
+            if entries.is_empty() {
+                break;
+            }
+            let mut removed_ids = Vec::new();
+            for entry in entries {
+                all_tags.push(entry.event());
+                match &entry {
+                    QueuedEvent::ClearObstacles => obstacles_cache.clear(),
+                    QueuedEvent::AddObstacle {
+                        pos_x,
+                        pos_y,
+                        radius,
+                    } => {
+                        obstacles_cache.push(Obstacle {
+                            x: *pos_x,
+                            y: *pos_y,
+                            r: *radius,
+                        });
+                    }
+                    QueuedEvent::BotAdded {
+                        connection_id,
+                        player_id,
+                        level,
+                    } => {
+                        bots_cache.retain(|&(_, pid, _)| pid != *player_id);
+                        bots_cache.push((*connection_id, *player_id, *level));
+                    }
+                    QueuedEvent::EntityRemoved { entity_id } => {
+                        bots_cache.retain(|&(_, pid, _)| pid != *entity_id);
+                        removed_ids.push(*entity_id);
+                    }
+                    _ => {}
+                }
+                if server_should_broadcast(&entry) {
+                    if let Some(wire_ev) = queued_event_to_graphwar_event(&entry) {
+                        for peer in peers.iter_mut() {
+                            if peer.handshaked {
+                                peer.queue_graphwar_event(&wire_ev);
+                            }
+                        }
+                    }
+                }
+            }
+            for entity_id in removed_ids {
+                fanout_server_entity_removed(
+                    entity_id,
+                    bits,
+                    player_manager,
+                    soldier_manager,
+                    target_manager,
+                    team_manager,
+                    plane_pos_manager,
+                    life_manager,
+                    graphics_manager,
+                    entity_effect_manager,
+                    name_manager,
+                    color_manager,
+                    rank_manager,
+                    turn_manager,
+                    queue,
+                );
+            }
+        }
+        if all_tags.is_empty() {
             return;
         }
-        let delivered = handler.process_events(batch);
+        let delivered = handler.process_events(all_tags);
         let touches_room_info = delivered.iter().any(|ev| {
             matches!(
                 ev,
@@ -1834,6 +2312,8 @@ pub fn game_server_thread(
                         connection_id: cid,
                         stream,
                         read_buf: Vec::new(),
+                        write_buf: Vec::new(),
+                        handshaked: false,
                     });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
@@ -1841,58 +2321,171 @@ pub fn game_server_thread(
             }
         }
 
-        // 4b. 轮询已连接 TCP 客户端的入站帧
+        // 4b. 轮询已连接 TCP 客户端的入站 GraphwarEvent 帧
         let mut disconnected_indices = Vec::new();
-        for (idx, peer) in peers.iter_mut().enumerate() {
-            let (frames, closed) = try_drain_peer_frames(peer);
-            for frame in frames {
-                match frame.kind.as_str() {
-                    "NewConnectionRequest" => {
-                        let state_now = game_state_manager.borrow().game_state();
-                        let reply_events = game_state_manager
-                            .borrow_mut()
-                            .handle_new_connection_event(
-                                &mut server_bits,
-                                state_now,
-                                &player_manager.borrow(),
-                                peer.connection_id,
-                            );
-                        for ev in reply_events {
-                            event_queue.borrow_mut().add_event(ev);
-                        }
-                        let room_snap = game_state_manager.borrow().room.clone();
-                        let msgs = on_new_connection(&room_snap, i64::from(peer.connection_id));
-                        let _ = send(&mut peer.stream, &msgs);
-                    }
-                    "TickRequest" => {
+        let peer_count = peers.len();
+        for idx in 0..peer_count {
+            let (events, closed) = try_drain_peer_events(&mut peers[idx]);
+            let peer_cid = peers[idx].connection_id;
+            let mut drop_peer = false;
+            for ev in events {
+                match ev {
+                    GraphwarEvent::TickRequest(_) => {
                         let cur_tick = i64::from(tick_handler.borrow().current_tick);
-                        let now_ms = started_at.elapsed().as_millis() as i64;
-                        let msg = on_tick_request(cur_tick, 0, now_ms);
-                        let _ = send(&mut peer.stream, &[msg]);
+                        peers[idx].queue_graphwar_event(&GraphwarEvent::TickReply(
+                            TickReplyEvent {
+                                current_tick: cur_tick,
+                            },
+                        ));
                     }
-                    "ConnectionRemoved" => {
-                        disconnected_indices.push(idx);
+                    GraphwarEvent::NewConnectionRequest(_) => {
+                        let prev_pushed = client_remote_host.pushed_client_events.len();
+                        let _ = client_remote_host.dispatch_graphwar_event(peer_cid, ev);
+                        let pushed_slice =
+                            client_remote_host.pushed_client_events[prev_pushed..].to_vec();
+                        // 消费刚才由 NewConnectionRequest 压入的队列事件，避免向旧客户端重复广播。
+                        let _ = event_queue.borrow_mut().drain_entries();
+
+                        let rejected = pushed_slice.iter().find_map(|e| match e {
+                            ClientQueuedRemoteEvent::ConnectionRemoved {
+                                connection_id,
+                                reason,
+                            } if *connection_id == peer_cid => Some(reason.clone()),
+                            _ => None,
+                        });
+                        if let Some(reason) = rejected {
+                            peers[idx].queue_graphwar_event(&GraphwarEvent::ConnectionRemoved(
+                                crate::graphwar_event::ConnectionRemovedEvent {
+                                    connection_id: i64::from(peer_cid),
+                                    reason,
+                                },
+                            ));
+                            let _ = peers[idx].flush_writes();
+                            drop_peer = true;
+                            break;
+                        }
+
+                        // 战役首连允许在预加载关卡后接入；联机房间走原版 handle_server_new_connection 门控。
+                        let preloaded_campaign_first =
+                            last_level.is_some() && peers.len() == 1 && !peers[idx].handshaked;
+                        let accepted = if preloaded_campaign_first {
+                            if !client_remote_host.gsm_bits().players.contains(&peer_cid) {
+                                client_remote_host.gsm_bits_mut().players.push(peer_cid);
+                            }
+                            true
+                        } else {
+                            let evs = client_remote_host.handle_server_new_connection(peer_cid);
+                            let _ = event_queue.borrow_mut().drain_entries();
+                            !evs.contains(&Event::ConnectionRemoved)
+                        };
+
+                        if !accepted {
+                            peers[idx].queue_graphwar_event(&GraphwarEvent::ConnectionRemoved(
+                                crate::graphwar_event::ConnectionRemovedEvent {
+                                    connection_id: i64::from(peer_cid),
+                                    reason: None,
+                                },
+                            ));
+                            let _ = peers[idx].flush_writes();
+                            drop_peer = true;
+                            break;
+                        }
+
+                        peers[idx].handshaked = true;
+                        let snap = build_room_snapshot_events(
+                            peer_cid,
+                            &game_state_manager,
+                            client_remote_host.gsm_bits(),
+                            &mode_manager,
+                            &turn_manager,
+                            &player_manager,
+                            &soldier_manager,
+                            &target_manager,
+                            &team_manager,
+                            &color_manager,
+                            &name_manager,
+                            &graphics_manager,
+                            &rank_manager,
+                            &life_manager,
+                            &entity_effect_manager,
+                            &plane_pos_manager,
+                            &current_obstacles,
+                            &bot_records,
+                        );
+                        for snap_ev in &snap {
+                            peers[idx].queue_graphwar_event(snap_ev);
+                        }
+                        // 向其它已握手连接广播新连接通知。
+                        let join_notice = GraphwarEvent::NewConnection(
+                            crate::graphwar_event::NewConnectionEvent {
+                                connection_id: i64::from(peer_cid),
+                            },
+                        );
+                        for (other_idx, other) in peers.iter_mut().enumerate() {
+                            if other_idx != idx && other.handshaked {
+                                other.queue_graphwar_event(&join_notice);
+                            }
+                        }
                     }
-                    _ => {}
+                    GraphwarEvent::ConnectionRemoved(_) => {
+                        drop_peer = true;
+                        break;
+                    }
+                    GraphwarEvent::SkinGraphicsRequest(ref req) => {
+                        let eid = u32::try_from(req.entity_id).ok();
+                        let gstr = req.graphics_str.clone();
+                        let _ = client_remote_host.dispatch_graphwar_event(peer_cid, ev);
+                        if let Some(entity_id) = eid {
+                            if player_manager.borrow().connection_of(entity_id) == Some(peer_cid) {
+                                let _ = client_remote_host
+                                    .handle_server_skin_graphics_info(entity_id, &gstr);
+                            }
+                        }
+                    }
+                    GraphwarEvent::ChatMessageRequest(ref req) => {
+                        let eid = u32::try_from(req.entity_id).ok();
+                        let msg = req.message.clone();
+                        let _ = client_remote_host.dispatch_graphwar_event(peer_cid, ev);
+                        if eid == Some(peer_cid) {
+                            let _ = client_remote_host.handle_server_chat_message(peer_cid, &msg);
+                        }
+                    }
+                    other => {
+                        let _ = client_remote_host.dispatch_graphwar_event(peer_cid, other);
+                    }
                 }
             }
-            if closed && !disconnected_indices.contains(&idx) {
+            if (closed || drop_peer) && !disconnected_indices.contains(&idx) {
                 disconnected_indices.push(idx);
             }
         }
         for idx in disconnected_indices.into_iter().rev() {
             let removed = peers.remove(idx);
-            let plan = game_state_manager
-                .borrow_mut()
-                .handle_connection_removed_event(
-                    &mut server_bits,
-                    &player_manager.borrow(),
-                    removed.connection_id,
-                );
-            for ev in plan.events {
-                event_queue.borrow_mut().add_event(ev);
-            }
+            let _ = client_remote_host.handle_server_connection_removed(removed.connection_id);
         }
+
+        drain_events(
+            &event_queue,
+            &mut server_data.event_handler,
+            &room_info_update,
+            &channels.room_state,
+            client_remote_host.gsm_bits_mut(),
+            &mut peers,
+            &mut current_obstacles,
+            &mut bot_records,
+            &player_manager,
+            &soldier_manager,
+            &target_manager,
+            &team_manager,
+            &plane_pos_manager,
+            &life_manager,
+            &graphics_manager,
+            &entity_effect_manager,
+            &name_manager,
+            &color_manager,
+            &rank_manager,
+            &turn_manager,
+        );
 
         // 4c. 判断下一个 60 Hz tick 是否到期（nanos == NANOS_PER_SECOND 即原版 Option::None）
         if config.virtual_clock {
@@ -1913,19 +2506,191 @@ pub fn game_server_thread(
                 event_queue.borrow_mut().add_event(ev);
             }
 
-            // 推进受 tick 驱动的核心管理器
-            let _ = life_manager.borrow_mut().handle_tick(current_tick);
-            for ev in life_manager.borrow_mut().take_outbox() {
-                event_queue.borrow_mut().add_event(ev);
+            // 推进受 tick 驱动的核心管理器（障碍延迟销毁、延迟死亡、特效、回合触发器）
+            let destroyed_now = obstacle_manager
+                .borrow_mut()
+                .handle_tick_event(Event::TickEvent.wire_tag(), current_tick)
+                .unwrap_or_default();
+            let _ = obstacle_manager.borrow_mut().take_outbox();
+            for (hx, hy) in destroyed_now {
+                event_queue
+                    .borrow_mut()
+                    .add_payload_event(QueuedEvent::DestroyObstacle {
+                        pos_x: hx,
+                        pos_y: hy,
+                        radius: 0.5,
+                    });
             }
+
+            let killed_now = life_manager.borrow_mut().handle_tick(current_tick);
+            let _ = life_manager.borrow_mut().take_outbox();
+            for entity_id in killed_now {
+                event_queue
+                    .borrow_mut()
+                    .add_payload_event(QueuedEvent::LifeInfo {
+                        entity_id,
+                        alive: false,
+                    });
+            }
+
             let _ = effect_manager.borrow_mut().tick(current_tick);
+
+            let (eot_tick, eot_mode) = turn_manager.borrow().end_of_turn_payload();
+            let end_of_turn_opt = (eot_mode == 1).then_some(eot_tick);
             let step = game_state_manager.borrow_mut().handle_tick_segments(
-                &mut server_bits,
+                client_remote_host.gsm_bits_mut(),
                 current_tick,
-                None,
+                end_of_turn_opt,
             );
-            for ev in step.emitted_events {
-                event_queue.borrow_mut().add_event(ev);
+            let _ = game_state_manager.borrow_mut().take_outbox();
+
+            if step.returned_to_setup {
+                event_queue
+                    .borrow_mut()
+                    .add_payload_event(QueuedEvent::GameStateInfo {
+                        game_state: GameState::Setup.as_str().to_string(),
+                    });
+            }
+
+            if step.fired_triggers.contains(&TickTrigger::EndTurn) {
+                let alive_teams = {
+                    let life = life_manager.borrow();
+                    let teams = team_manager.borrow();
+                    let mut t1 = false;
+                    let mut t2 = false;
+                    for eid in life.get_all_entities() {
+                        if is_alive_byte(life.get_alive(eid)) {
+                            match teams.get_team(eid) {
+                                Some(GraphwarTeam::Team1) => t1 = true,
+                                Some(GraphwarTeam::Team2) => t2 = true,
+                                None => {}
+                            }
+                        }
+                    }
+                    (t1, t2)
+                };
+
+                let outcome = {
+                    let mut gsm = game_state_manager.borrow_mut();
+                    let tgt = target_manager.borrow();
+                    let mut life = life_manager.borrow_mut();
+                    let out = gsm.execute_end_turn_trigger(
+                        client_remote_host.gsm_bits_mut(),
+                        &tgt,
+                        &mut life,
+                        alive_teams,
+                        current_tick,
+                        &[],
+                    );
+                    let _ = gsm.take_outbox();
+                    out
+                };
+
+                event_queue
+                    .borrow_mut()
+                    .add_payload_event(QueuedEvent::TurnCountInfo {
+                        turn_count: outcome.turn_count,
+                    });
+
+                if outcome.ended {
+                    if last_level.is_some() {
+                        client_remote_host.gsm_bits_mut().return_to_setup_tick = None;
+                    }
+                    event_queue
+                        .borrow_mut()
+                        .add_payload_event(QueuedEvent::GameStateInfo {
+                            game_state: GameState::EndingGame.as_str().to_string(),
+                        });
+                } else {
+                    for tid in outcome.reset_targets {
+                        event_queue
+                            .borrow_mut()
+                            .add_payload_event(QueuedEvent::LifeInfo {
+                                entity_id: tid,
+                                alive: true,
+                            });
+                    }
+
+                    // 推进到下一回合的存活射手并广播 TurnInfo / EndOfTurnInfo / GameStateInfo
+                    let mut announced: Vec<(u32, u32)> = Vec::new();
+                    {
+                        let mut tm = turn_manager.borrow_mut();
+                        let life = life_manager.borrow();
+                        let order: Vec<i64> = {
+                            let reg = tm.registered_order();
+                            if reg.is_empty() {
+                                tm.turn_order().to_vec()
+                            } else {
+                                reg.to_vec()
+                            }
+                        };
+                        match tm.get_turn_mode() {
+                            TurnMode::SequentialTurns => {
+                                if !order.is_empty() {
+                                    let cur_idx = tm
+                                        .current_player()
+                                        .and_then(|cp| order.iter().position(|&p| p == cp))
+                                        .unwrap_or(order.len() - 1);
+                                    for step_off in 1..=order.len() {
+                                        let pid = order[(cur_idx + step_off) % order.len()];
+                                        if let Some(sid) = tm.next_shooter(pid, life_state_of(&life)) {
+                                            tm.set_turn(pid, sid);
+                                            let _ = tm.take_outbox();
+                                            announced.push((pid as u32, sid as u32));
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            TurnMode::SimultaneousTurns => {
+                                for pid in order {
+                                    if let Some(sid) = tm.next_shooter(pid, life_state_of(&life)) {
+                                        tm.set_turn(pid, sid);
+                                        let _ = tm.take_outbox();
+                                        announced.push((pid as u32, sid as u32));
+                                    }
+                                }
+                            }
+                        }
+                        let mode_time = mode_manager.borrow().time_mode;
+                        let deadline = time_mode_turn_ticks(mode_time)
+                            .map(|d| current_tick.wrapping_add(d));
+                        match deadline {
+                            Some(d) => tm.set_end_of_turn_tick(1, d),
+                            None => tm.set_end_of_turn_tick(0, 0),
+                        }
+                        let _ = tm.take_outbox();
+                    }
+
+                    let pending_soldiers: Vec<u32> = announced.iter().map(|&(_, s)| s).collect();
+                    client_remote_host.gsm_bits_mut().pending_fire = pending_soldiers;
+
+                    for (pid, sid) in announced {
+                        event_queue
+                            .borrow_mut()
+                            .add_payload_event(QueuedEvent::TurnInfo {
+                                player_id: pid,
+                                soldier_id: sid,
+                            });
+                    }
+                    let mode_time = mode_manager.borrow().time_mode;
+                    let (new_eot, _) = turn_manager.borrow().end_of_turn_payload();
+                    event_queue
+                        .borrow_mut()
+                        .add_payload_event(QueuedEvent::EndOfTurnInfo {
+                            end_of_turn_tick: new_eot,
+                            time_mode: mode_time.as_str().to_string(),
+                        });
+                    event_queue
+                        .borrow_mut()
+                        .add_payload_event(QueuedEvent::GameStateInfo {
+                            game_state: GameState::WaitingForFunctions.as_str().to_string(),
+                        });
+                }
+            }
+
+            if step.auto_fire {
+                let _ = client_remote_host.execute_fire_functions();
             }
 
             drain_events(
@@ -1933,19 +2698,33 @@ pub fn game_server_thread(
                 &mut server_data.event_handler,
                 &room_info_update,
                 &channels.room_state,
-                &server_bits,
+                client_remote_host.gsm_bits_mut(),
+                &mut peers,
+                &mut current_obstacles,
+                &mut bot_records,
+                &player_manager,
+                &soldier_manager,
+                &target_manager,
+                &team_manager,
+                &plane_pos_manager,
+                &life_manager,
+                &graphics_manager,
+                &entity_effect_manager,
+                &name_manager,
+                &color_manager,
+                &rank_manager,
+                &turn_manager,
             );
 
             // 每 300 tick（5 秒）执行一次周期维护检查
             if current_tick % SERVER_PERIODIC_TICK_MODULO == 0 {
                 periodic_checks = periodic_checks.wrapping_add(1);
                 if let Ok(mut st) = channels.room_state.lock() {
-                    st.manager_bytes = server_bits.clone();
+                    st.manager_bytes = client_remote_host.gsm_bits().clone();
                 }
                 room_info_update.call();
             }
 
-            // 虚拟时钟或有界 tick 模式下也在每 tick 后排空控制命令，确保 stop/level 及时响应
             if config.virtual_clock {
                 while let Ok(item) = channels.inbound.try_recv() {
                     if let RxTxData::Text(cmd) = item {
@@ -1958,14 +2737,18 @@ pub fn game_server_thread(
                             &peers,
                             &mut next_entity_id,
                             &mut rng,
+                            &mut level_color_rng,
+                            &mut client_remote_host,
                             &game_state_manager,
-                            &mut server_bits,
                             &player_manager,
                             &team_manager,
+                            &color_manager,
                             &soldier_manager,
                             &target_manager,
                             &life_manager,
                             &entity_effect_manager,
+                            &obstacle_manager,
+                            &plane_pos_manager,
                             &mode_manager,
                             &turn_manager,
                             &tick_handler,
@@ -1979,7 +2762,22 @@ pub fn game_server_thread(
                     &mut server_data.event_handler,
                     &room_info_update,
                     &channels.room_state,
-                    &server_bits,
+                    client_remote_host.gsm_bits_mut(),
+                    &mut peers,
+                    &mut current_obstacles,
+                    &mut bot_records,
+                    &player_manager,
+                    &soldier_manager,
+                    &target_manager,
+                    &team_manager,
+                    &plane_pos_manager,
+                    &life_manager,
+                    &graphics_manager,
+                    &entity_effect_manager,
+                    &name_manager,
+                    &color_manager,
+                    &rank_manager,
+                    &turn_manager,
                 );
             }
 
@@ -1999,14 +2797,18 @@ pub fn game_server_thread(
                         &peers,
                         &mut next_entity_id,
                         &mut rng,
+                        &mut level_color_rng,
+                        &mut client_remote_host,
                         &game_state_manager,
-                        &mut server_bits,
                         &player_manager,
                         &team_manager,
+                        &color_manager,
                         &soldier_manager,
                         &target_manager,
                         &life_manager,
                         &entity_effect_manager,
+                        &obstacle_manager,
+                        &plane_pos_manager,
                         &mode_manager,
                         &turn_manager,
                         &tick_handler,
@@ -2020,8 +2822,35 @@ pub fn game_server_thread(
                 &mut server_data.event_handler,
                 &room_info_update,
                 &channels.room_state,
-                &server_bits,
+                client_remote_host.gsm_bits_mut(),
+                &mut peers,
+                &mut current_obstacles,
+                &mut bot_records,
+                &player_manager,
+                &soldier_manager,
+                &target_manager,
+                &team_manager,
+                &plane_pos_manager,
+                &life_manager,
+                &graphics_manager,
+                &entity_effect_manager,
+                &name_manager,
+                &color_manager,
+                &rank_manager,
+                &turn_manager,
             );
+
+            // 冲刷所有待发送 TCP 帧
+            let mut broken_peers = Vec::new();
+            for (idx, peer) in peers.iter_mut().enumerate() {
+                if !peer.flush_writes() {
+                    broken_peers.push(idx);
+                }
+            }
+            for idx in broken_peers.into_iter().rev() {
+                let removed = peers.remove(idx);
+                let _ = client_remote_host.handle_server_connection_removed(removed.connection_id);
+            }
 
             if !running {
                 break;
@@ -2036,12 +2865,17 @@ pub fn game_server_thread(
                 }
             }
         }
+
+        // 在 tick 分支末尾同样冲刷写缓冲
+        for peer in &mut peers {
+            let _ = peer.flush_writes();
+        }
     }
 
     // 5. 优雅停机：记录停止日志、调用 remove_all_players、最后泵一次事件并刷新房间信息
     let removed = game_state_manager
         .borrow_mut()
-        .remove_all_players(&mut server_bits, &player_manager.borrow());
+        .remove_all_players(client_remote_host.gsm_bits_mut(), &player_manager.borrow());
     let removed_players_on_shutdown = removed.len();
     for ev in removed {
         event_queue.borrow_mut().add_event(ev);
@@ -2051,7 +2885,22 @@ pub fn game_server_thread(
         &mut server_data.event_handler,
         &room_info_update,
         &channels.room_state,
-        &server_bits,
+        client_remote_host.gsm_bits_mut(),
+        &mut peers,
+        &mut current_obstacles,
+        &mut bot_records,
+        &player_manager,
+        &soldier_manager,
+        &target_manager,
+        &team_manager,
+        &plane_pos_manager,
+        &life_manager,
+        &graphics_manager,
+        &entity_effect_manager,
+        &name_manager,
+        &color_manager,
+        &rank_manager,
+        &turn_manager,
     );
     let _ = channels
         .outbound
@@ -2088,24 +2937,33 @@ fn handle_server_control_command(
     peers: &[LiveTcpPeer],
     next_entity_id: &mut u32,
     rng: &mut ChaCha12,
+    color_rng: &mut crate::graphwar_color_manager::SeqRng,
+    client_remote_host: &mut crate::graphwar_remote_event_handler::ModuleContainerClientRemoteHost,
     game_state_manager: &Rc<RefCell<GraphwarGameStateManager>>,
-    server_bits: &mut ManagerBytes,
     player_manager: &Rc<RefCell<crate::graphwar_player_manager::GraphwarPlayerManager>>,
     team_manager: &Rc<RefCell<crate::graphwar_team_manager::GraphwarTeamManager>>,
+    color_manager: &Rc<RefCell<crate::graphwar_color_manager::GraphwarColorManager>>,
     soldier_manager: &Rc<RefCell<crate::graphwar_soldier_manager::SoldierTable>>,
     target_manager: &Rc<RefCell<crate::graphwar_target_manager::GraphwarTargetManager>>,
     life_manager: &Rc<RefCell<crate::graphwar_life_manager::LifeState>>,
     entity_effect_manager: &Rc<
         RefCell<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>,
     >,
+    obstacle_manager: &Rc<RefCell<crate::graphwar_obstacle_manager::ObstacleTable>>,
+    plane_pos_manager: &Rc<RefCell<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>>,
     mode_manager: &Rc<RefCell<GraphwarModeManager>>,
     turn_manager: &Rc<RefCell<TurnManager>>,
     tick_handler: &Rc<RefCell<crate::graphwar_tick_handler::GraphwarTickHandler>>,
     event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     outbound: &mpsc::Sender<RxTxData>,
 ) {
-    use crate::graphwar_level_manager::GraphwarLevelManager;
+    use crate::events::Event;
+    use crate::graphwar_event_queue::QueuedEvent;
+    use crate::graphwar_level_generator::{GraphwarLevelGenerator, Obstacle};
+    use crate::graphwar_level_manager::{generate_obstacles, GraphwarLevelManager};
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use crate::graphwar_path_calculator::GraphwarPathCalculator;
+    use crate::graphwar_team_manager::GraphwarTeam;
     use crate::graphwar_turn_manager::TurnMode;
 
     commands_handled.push(cmd.to_string());
@@ -2126,7 +2984,7 @@ fn handle_server_control_command(
             human_pid,
             next_entity_id,
             &mut game_state_manager.borrow_mut(),
-            server_bits,
+            client_remote_host.gsm_bits_mut(),
             &mut player_manager.borrow_mut(),
             &mut team_manager.borrow_mut(),
             &mut soldier_manager.borrow_mut(),
@@ -2138,9 +2996,236 @@ fn handle_server_control_command(
             &mut next_rng,
         );
         if let Some(done) = exec {
-            for ev in done.emitted_events {
-                event_queue.borrow_mut().add_event(ev);
+            // 为人类与（若为对战关）机器人分配队伍颜色
+            let human_color =
+                color_manager
+                    .borrow_mut()
+                    .add_team_color(done.human_player_id, 0, color_rng);
+            let _ = color_manager.borrow_mut().take_outbox();
+            let bot_color = done.bot_player_id.map(|bpid| {
+                let c = color_manager.borrow_mut().add_team_color(bpid, 1, color_rng);
+                let _ = color_manager.borrow_mut().take_outbox();
+                (bpid, c)
+            });
+
+            // 关卡地形与实体布阵（优先满足可达性检查，同时带重试上限以防死循环）
+            let mut all_soldiers: Vec<u32> = done.human_soldier_ids.clone();
+            all_soldiers.extend_from_slice(&done.bot_soldier_ids);
+            all_soldiers.sort_unstable();
+            let mut all_targets: Vec<u32> = done.target_ids.clone();
+            all_targets.sort_unstable();
+
+            let scratch_queue = Rc::new(RefCell::new(crate::graphwar_event_queue::GraphwarEventQueue::new()));
+            let scratch_pos = crate::graphwar_plane_pos_manager::GraphwarPlanePosManager::new(scratch_queue);
+            let mut final_obstacles: Vec<Obstacle> = done.obstacles.clone();
+            let level_idx = done.config.index;
+            let mut attempts: u32 = 0;
+            {
+                let teams = team_manager.borrow();
+                let mut obs = obstacle_manager.borrow_mut();
+                let scratch_ref = scratch_pos.borrow();
+                let mut next_u64 = || rng.next_u64();
+                let _ = GraphwarLevelGenerator.generate_level_custom(
+                    &all_soldiers,
+                    &all_targets,
+                    &teams,
+                    &scratch_ref,
+                    &mut obs,
+                    &mut next_u64,
+                    |o_tbl, next| {
+                        o_tbl.clear_obstacles();
+                        let terrain = generate_obstacles(level_idx, next).unwrap_or_default();
+                        for o in &terrain {
+                            o_tbl.add_obstacle(o.x, o.y, o.r);
+                        }
+                        final_obstacles = terrain;
+                    },
+                    |pos, o_tbl| {
+                        attempts += 1;
+                        if attempts >= 24 {
+                            return true;
+                        }
+                        let paths = GraphwarPathCalculator::calculate_paths(pos, o_tbl);
+                        let team2_ids: Vec<u32> = all_soldiers
+                            .iter()
+                            .copied()
+                            .filter(|&id| teams.get_team(id) == Some(GraphwarTeam::Team2))
+                            .chain(all_targets.iter().copied())
+                            .collect();
+                        for &sid in &done.human_soldier_ids {
+                            let Some(reach) = paths.get(&sid) else {
+                                return false;
+                            };
+                            if team2_ids.iter().any(|other| !reach.contains(other)) {
+                                return false;
+                            }
+                        }
+                        true
+                    },
+                );
+                let _ = obs.take_outbox();
             }
+
+            let placed = scratch_pos.borrow().positions_sorted();
+            {
+                let pos_mgr = plane_pos_manager.borrow();
+                pos_mgr
+                    .data
+                    .lock()
+                    .expect("position data poisoned")
+                    .positions
+                    .clear();
+                for &(eid, coords) in &placed {
+                    pos_mgr.set_position(eid, coords);
+                    let payload = QueuedEvent::PosInfo {
+                        entity_id: eid,
+                        pos_x: coords[0],
+                        pos_y: coords[1],
+                        radius: coords[2],
+                    };
+                    let mut q = event_queue.borrow_mut();
+                    let _ = q.upgrade_last_tag_only(Event::PosInfo, payload);
+                }
+            }
+            // 清掉 set_position 写入后按原版顺序补齐完整载荷事件流
+            let _ = event_queue.borrow_mut().drain_entries();
+
+            {
+                let mut q = event_queue.borrow_mut();
+                q.add_payload_event(QueuedEvent::GameNameInfo {
+                    game_name: done.config.title.to_string(),
+                });
+                q.add_payload_event(QueuedEvent::AxisModeInfo {
+                    axis_mode: done.config.modes.axis.as_str().to_string(),
+                });
+                q.add_payload_event(QueuedEvent::FunctionModeInfo {
+                    function_mode: done.config.modes.function.as_str().to_string(),
+                });
+                q.add_payload_event(QueuedEvent::TurnModeInfo {
+                    turn_mode: done.config.modes.turns.as_str().to_string(),
+                });
+                q.add_payload_event(QueuedEvent::TimeModeInfo {
+                    time_mode: TimeMode::TimerInf.as_str().to_string(),
+                });
+                if let Some(lim) = done.config.turn_limit {
+                    q.add_payload_event(QueuedEvent::TurnLimitInfo {
+                        turn_limit: Some(lim),
+                    });
+                }
+
+                // 人类玩家
+                q.add_payload_event(QueuedEvent::PlayerInfo {
+                    player_id: done.human_player_id,
+                    connection_id: first_conn_id,
+                });
+                q.add_payload_event(QueuedEvent::TeamInfo {
+                    entity_id: done.human_player_id,
+                    team: "Team1".to_string(),
+                });
+                q.add_payload_event(QueuedEvent::ColorInfo {
+                    entity_id: done.human_player_id,
+                    r: human_color.color.r,
+                    g: human_color.color.g,
+                    b: human_color.color.b,
+                });
+                for &sid in &done.human_soldier_ids {
+                    q.add_payload_event(QueuedEvent::SoldierInfo {
+                        soldier_id: sid,
+                        player_id: done.human_player_id,
+                    });
+                    q.add_payload_event(QueuedEvent::TeamInfo {
+                        entity_id: sid,
+                        team: "Team1".to_string(),
+                    });
+                    q.add_payload_event(QueuedEvent::LifeInfo {
+                        entity_id: sid,
+                        alive: true,
+                    });
+                    q.add_payload_event(QueuedEvent::EntityEffectInfo {
+                        entity_id: sid,
+                        effect_type: "DeathEffect".to_string(),
+                    });
+                }
+
+                // 靶子
+                for &tid in &done.target_ids {
+                    q.add_payload_event(QueuedEvent::TargetInfo { target_id: tid });
+                    q.add_payload_event(QueuedEvent::TeamInfo {
+                        entity_id: tid,
+                        team: "Team2".to_string(),
+                    });
+                    q.add_payload_event(QueuedEvent::LifeInfo {
+                        entity_id: tid,
+                        alive: true,
+                    });
+                    q.add_payload_event(QueuedEvent::EntityEffectInfo {
+                        entity_id: tid,
+                        effect_type: "SparkEffect".to_string(),
+                    });
+                }
+
+                // 对战关 Bot（先发 BotAdded 再发 PlayerInfo，防止客户端把 Bot 当作本地人类玩家）
+                if let (Some(bpid), Some(diff)) = (done.bot_player_id, done.config.bot_difficulty) {
+                    q.add_payload_event(QueuedEvent::BotAdded {
+                        connection_id: first_conn_id,
+                        player_id: bpid,
+                        level: diff,
+                    });
+                    q.add_payload_event(QueuedEvent::PlayerInfo {
+                        player_id: bpid,
+                        connection_id: first_conn_id,
+                    });
+                    q.add_payload_event(QueuedEvent::TeamInfo {
+                        entity_id: bpid,
+                        team: "Team2".to_string(),
+                    });
+                    if let Some((_, c)) = bot_color {
+                        q.add_payload_event(QueuedEvent::ColorInfo {
+                            entity_id: bpid,
+                            r: c.color.r,
+                            g: c.color.g,
+                            b: c.color.b,
+                        });
+                    }
+                    for &sid in &done.bot_soldier_ids {
+                        q.add_payload_event(QueuedEvent::SoldierInfo {
+                            soldier_id: sid,
+                            player_id: bpid,
+                        });
+                        q.add_payload_event(QueuedEvent::TeamInfo {
+                            entity_id: sid,
+                            team: "Team2".to_string(),
+                        });
+                        q.add_payload_event(QueuedEvent::LifeInfo {
+                            entity_id: sid,
+                            alive: true,
+                        });
+                        q.add_payload_event(QueuedEvent::EntityEffectInfo {
+                            entity_id: sid,
+                            effect_type: "AshEffect".to_string(),
+                        });
+                    }
+                }
+
+                q.add_payload_event(QueuedEvent::ClearObstacles);
+                for o in &final_obstacles {
+                    q.add_payload_event(QueuedEvent::AddObstacle {
+                        pos_x: o.x,
+                        pos_y: o.y,
+                        radius: o.r,
+                    });
+                }
+                for &(eid, coords) in &placed {
+                    q.add_payload_event(QueuedEvent::PosInfo {
+                        entity_id: eid,
+                        pos_x: coords[0],
+                        pos_y: coords[1],
+                        radius: coords[2],
+                    });
+                }
+            }
+
+            let _ = client_remote_host.execute_start_game();
             *last_level = Some(cmd.to_string());
             let _ = outbound.send(RxTxData::Text(format!("level_ready:{cmd}")));
         }
@@ -2149,10 +3234,13 @@ fn handle_server_control_command(
 
     if let Some(new_name) = cmd.strip_prefix(SERVER_NAME_PREFIX) {
         *default_name = new_name.to_string();
-        let events = game_state_manager.borrow_mut().set_name(new_name);
-        for ev in events {
-            event_queue.borrow_mut().add_event(ev);
-        }
+        let _ = game_state_manager.borrow_mut().set_name(new_name);
+        let _ = game_state_manager.borrow_mut().take_outbox();
+        event_queue
+            .borrow_mut()
+            .add_payload_event(QueuedEvent::GameNameInfo {
+                game_name: new_name.to_string(),
+            });
         return;
     }
 
@@ -2162,35 +3250,59 @@ fn handle_server_control_command(
             let _ = mm.set_time_mode(TimeMode::Timer1m);
             let _ = mm.set_axis_mode(AxisMode::EveryUnit);
             let _ = mm.set_function_mode(FunctionMode::NormalFunction);
-            for ev in mm.take_outbox() {
-                event_queue.borrow_mut().add_event(ev);
-            }
+            let _ = mm.take_outbox();
         }
         {
             let mut tm = turn_manager.borrow_mut();
             tm.set_turn_mode(TurnMode::SequentialTurns);
-            for ev in tm.take_outbox() {
-                event_queue.borrow_mut().add_event(ev);
-            }
+            let _ = tm.take_outbox();
         }
         {
             let mut th = tick_handler.borrow_mut();
             th.current_tick = 0;
             th.elapsed_nanos = 0;
         }
-        server_bits.reset_targets_on_partial_hit = false;
-        server_bits.return_to_setup_tick = None;
+        {
+            let bits = client_remote_host.gsm_bits_mut();
+            bits.reset_targets_on_partial_hit = false;
+            bits.return_to_setup_tick = None;
+            bits.pending_fire.clear();
+            bits.pending_tick_triggers.clear();
+            bits.shot_results.clear();
+            bits.sync_waiting.clear();
+        }
         let mut gsm = game_state_manager.borrow_mut();
         gsm.room.time_mode = "Timer1m".to_string();
         gsm.room.axis_mode = "EveryUnit".to_string();
         gsm.room.function_mode = "NormalFunction".to_string();
         gsm.room.turn_mode = "SequentialTurns".to_string();
-        let mut emitted = gsm.set_state(server_bits, GameState::Setup, &[]);
-        emitted.extend(gsm.set_name(default_name));
-        emitted.extend(gsm.set_lock(server_bits, false));
-        for ev in emitted {
-            event_queue.borrow_mut().add_event(ev);
-        }
+        let _ = gsm.set_turn_limit_opt(None);
+        let _ = gsm.set_state(client_remote_host.gsm_bits_mut(), GameState::Setup, &[]);
+        let _ = gsm.set_name(default_name);
+        let _ = gsm.set_lock(client_remote_host.gsm_bits_mut(), false);
+        let _ = gsm.take_outbox();
+        drop(gsm);
+
+        let mut q = event_queue.borrow_mut();
+        q.add_payload_event(QueuedEvent::TimeModeInfo {
+            time_mode: "Timer1m".to_string(),
+        });
+        q.add_payload_event(QueuedEvent::AxisModeInfo {
+            axis_mode: "EveryUnit".to_string(),
+        });
+        q.add_payload_event(QueuedEvent::FunctionModeInfo {
+            function_mode: "NormalFunction".to_string(),
+        });
+        q.add_payload_event(QueuedEvent::TurnModeInfo {
+            turn_mode: "SequentialTurns".to_string(),
+        });
+        q.add_payload_event(QueuedEvent::GameStateInfo {
+            game_state: GameState::Setup.as_str().to_string(),
+        });
+        q.add_payload_event(QueuedEvent::GameNameInfo {
+            game_name: default_name.clone(),
+        });
+        q.add_payload_event(QueuedEvent::LockInfo { lock: false });
     }
 }
 

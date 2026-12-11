@@ -4442,6 +4442,18 @@ pub mod godot_host {
     }
 
     /// 挂在 `LiveSetupControl` 内的权威房间/玩家/段位状态。
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum SetupOutboundC2S {
+        CycleMode(SetupModeButton),
+        ToggleLock(bool),
+        EntryButton {
+            player_id: u32,
+            kind: EntryButtonKind,
+        },
+        SetRoomName(String),
+        SendChat(String),
+    }
+
     struct LiveSetupState {
         local_player_mgr: GraphwarLocalPlayerManager,
         rank_mgr: GraphwarRankManager,
@@ -4451,6 +4463,7 @@ pub mod godot_host {
         locked: bool,
         active_client: bool,
         has_local_server: bool,
+        live_network_bound: bool,
         connection_addr: Option<SocketAddr>,
         next_player_id: u32,
         bot_name_counter: u64,
@@ -4459,6 +4472,7 @@ pub mod godot_host {
         last_rank_value: Option<u32>,
         app_sync_dirty: bool,
         pending_chat_echo: Vec<(u32, String)>,
+        outbound_c2s: Vec<SetupOutboundC2S>,
         subscribed_events: Vec<&'static str>,
     }
 
@@ -4576,17 +4590,33 @@ pub mod godot_host {
 
         fn set_backend_game_name(&mut self, name: &str) {
             self.state.room_name = name.to_owned();
+            if self.state.live_network_bound {
+                self.state
+                    .outbound_c2s
+                    .push(SetupOutboundC2S::SetRoomName(name.to_owned()));
+            }
             self.state.app_sync_dirty = true;
         }
 
         fn request_game_name_change(&mut self, name: &str) {
             self.state.room_name = name.to_owned();
+            if self.state.live_network_bound {
+                self.state
+                    .outbound_c2s
+                    .push(SetupOutboundC2S::SetRoomName(name.to_owned()));
+            }
             self.state.app_sync_dirty = true;
         }
 
         fn send_chat_message(&mut self, message: &str) {
             let trimmed = message.trim();
             if trimmed.is_empty() {
+                return;
+            }
+            if self.state.live_network_bound {
+                self.state
+                    .outbound_c2s
+                    .push(SetupOutboundC2S::SendChat(trimmed.to_owned()));
                 return;
             }
             let conn_id = self.state.local_player_mgr.connection_id.max(1);
@@ -5014,6 +5044,7 @@ pub mod godot_host {
                     locked: false,
                     active_client: false,
                     has_local_server: false,
+                    live_network_bound: false,
                     connection_addr: None,
                     next_player_id: 1,
                     bot_name_counter: 0,
@@ -5022,6 +5053,7 @@ pub mod godot_host {
                     last_rank_value: None,
                     app_sync_dirty: false,
                     pending_chat_echo: Vec::new(),
+                    outbound_c2s: Vec::new(),
                     subscribed_events: Vec::new(),
                 },
             }));
@@ -5114,6 +5146,8 @@ pub mod godot_host {
             self.state.locked = false;
             self.state.active_client = true;
             self.state.has_local_server = true;
+            self.state.live_network_bound = false;
+            self.state.outbound_c2s.clear();
             self.state.connection_addr = Some(SocketAddr::new(
                 IpAddr::V6(Ipv6Addr::LOCALHOST),
                 server_port,
@@ -5135,8 +5169,117 @@ pub mod godot_host {
             self.state.players.clear();
             self.state.active_client = false;
             self.state.has_local_server = false;
+            self.state.live_network_bound = false;
             self.state.connection_addr = None;
+            self.state.outbound_c2s.clear();
             self.state.app_sync_dirty = true;
+        }
+
+        /// 绑定或解除绑定至实时网络客户端（开启后操作转发为 C2S 请求，由 S2C 权威回写）。
+        pub fn set_live_network_bound(&mut self, bound: bool) {
+            self.state.live_network_bound = bound;
+            if !bound {
+                self.state.outbound_c2s.clear();
+            }
+        }
+
+        /// 取出待由 `GraphwarRootNode` 发往实时 `LiveGameClient` 的 C2S 房间/聊天请求。
+        pub fn drain_outbound_c2s(&mut self) -> Vec<SetupOutboundC2S> {
+            std::mem::take(&mut self.state.outbound_c2s)
+        }
+
+        /// 从权威实时 `LiveGameClient` 同步玩家行、模式、锁态、房名、段位与连接地址。
+        pub fn sync_from_live_client(
+            &mut self,
+            client: &crate::graphwar_game_client::live_runtime::LiveGameClient,
+            has_local_server: bool,
+            server_port: u16,
+        ) {
+            let prev_name = self.state.room_name.clone();
+            let was_active = self.state.active_client;
+
+            self.state.live_network_bound = true;
+            self.state.active_client = true;
+            self.state.has_local_server = has_local_server;
+            self.state.connection_addr = client.remote_addr.or_else(|| {
+                if has_local_server && server_port > 0 {
+                    Some(SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), server_port))
+                } else {
+                    None
+                }
+            });
+            self.state.local_player_mgr.connection_id = client.local_connection_id.unwrap_or(0);
+            self.state.local_player_mgr.player_ids = client.local_player_ids().to_vec();
+
+            self.state.rank_mgr.ranks.clear();
+            let rank_map = client.rank_map();
+            for (&pid, &rank) in &rank_map {
+                self.state.rank_mgr.ranks.insert(pid, rank);
+            }
+            let local_first_rank = self
+                .state
+                .local_player_mgr
+                .player_ids
+                .first()
+                .and_then(|pid| rank_map.get(pid).copied());
+            self.state.last_rank_value = local_first_rank;
+            self.state.last_rank_requests_sent =
+                if self.state.local_player_mgr.player_ids.is_empty() {
+                    0
+                } else {
+                    1
+                };
+
+            self.state.modes = SetupOptions {
+                axis: client.axis_mode(),
+                function: client.function_mode(),
+                turns: client.turn_mode(),
+                time: client.time_mode(),
+            };
+            let live_room_name = client.room_name();
+            if !live_room_name.is_empty() {
+                self.state.room_name = live_room_name;
+            }
+            self.state.locked = client.is_locked();
+
+            let snaps = client.players_snapshot();
+            self.state.players = snaps
+                .into_iter()
+                .map(|p| LiveSetupPlayer {
+                    player_id: p.player_id,
+                    connection_id: p.connection_id,
+                    name: if p.name.is_empty() {
+                        format!("Player {}", p.player_id)
+                    } else {
+                        p.name
+                    },
+                    team: if p.team == 1 { Team::Two } else { Team::One },
+                    soldiers: p.soldiers,
+                    is_bot: p.is_bot,
+                    bot_tier: p.bot_tier,
+                    skin: p.skin,
+                    face: p.face,
+                    hat: p.hat,
+                    color_rgb: [p.color.r, p.color.g, p.color.b],
+                })
+                .collect();
+
+            self.state.app_sync_dirty = true;
+            if !was_active {
+                self.core.prev_is_leader_local = None;
+                self.core
+                    .on_game_state_info_event(Event::GameStateInfo, super::GAME_STATE_SETUP_BYTE);
+                self.force_title_update();
+            } else if self.state.room_name != prev_name {
+                let is_editing = self
+                    .nodes
+                    .room_name_line_edit
+                    .as_ref()
+                    .is_some_and(|e| e.has_focus());
+                if !is_editing {
+                    self.force_title_update();
+                }
+            }
         }
 
         fn free_all_entry_rows(&mut self) {
@@ -5234,6 +5377,12 @@ pub mod godot_host {
             if !self.is_leader_local() {
                 return;
             }
+            if self.state.live_network_bound {
+                self.state
+                    .outbound_c2s
+                    .push(SetupOutboundC2S::ToggleLock(!self.state.locked));
+                return;
+            }
             self.state.locked = !self.state.locked;
             self.state.app_sync_dirty = true;
         }
@@ -5241,6 +5390,12 @@ pub mod godot_host {
         /// 循环切换 4 个对局模式之一。
         pub fn cycle_mode(&mut self, button: SetupModeButton) {
             if !self.is_leader_local() {
+                return;
+            }
+            if self.state.live_network_bound {
+                self.state
+                    .outbound_c2s
+                    .push(SetupOutboundC2S::CycleMode(button));
                 return;
             }
             match button {
@@ -5262,6 +5417,12 @@ pub mod godot_host {
 
         fn apply_entry_button(&mut self, player_id: u32, kind: EntryButtonKind) {
             if !self.is_leader_local() {
+                return;
+            }
+            if self.state.live_network_bound {
+                self.state
+                    .outbound_c2s
+                    .push(SetupOutboundC2S::EntryButton { player_id, kind });
                 return;
             }
             match kind {

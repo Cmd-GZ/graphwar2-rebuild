@@ -848,8 +848,55 @@ impl IControl for FunctionDrawer {
         }
     }
 
-    // 原版的 `draw`（arm64 `0x3911b4`）在 x86 侧**没有落点**（`FunctionDrawer::FUNCTIONS`
-    // 里 `x86: None`，§36.3 的有界否定）⇒ 本类不覆写 `_draw`：它本来也不画图元。
+    fn draw(&mut self) {
+        if self.line_z_index == 0 || self.lines.is_empty() {
+            return;
+        }
+        let tail_span =
+            1 + function_drawer::COMET_CIRCLE_STEP * (function_drawer::COMET_CIRCLE_COUNT - 1);
+        let mut draw_batches: Vec<(Vector2, Vector2, Vec<function_drawer::CometCircle>)> =
+            Vec::new();
+        for curve in self.lines.values() {
+            let count = curve.line.get_point_count();
+            if count <= 0 {
+                continue;
+            }
+            let count_usize = count as usize;
+            let start = count_usize.saturating_sub(tail_span);
+            let mut tail = Vec::with_capacity(count_usize - start);
+            for i in start..count_usize {
+                let p = curve.line.get_point_position(i as i32);
+                tail.push((p.x, p.y));
+            }
+            let rgba = [curve.color.r, curve.color.g, curve.color.b, curve.color.a];
+            let circles = function_drawer::comet_head_circles(&tail, rgba);
+            if !circles.is_empty() {
+                draw_batches.push((curve.line.get_position(), curve.line.get_scale(), circles));
+            }
+        }
+        if draw_batches.is_empty() {
+            return;
+        }
+        let mut base = self.base_mut();
+        for (pos, scale, circles) in draw_batches {
+            base.draw_set_transform_ex(pos)
+                .rotation(0.0)
+                .scale(scale)
+                .done();
+            for c in circles {
+                let color = Color::from_rgba(c.color[0], c.color[1], c.color[2], c.color[3]);
+                base.draw_circle_ex(Vector2::new(c.pos.0, c.pos.1), c.radius, color)
+                    .filled(function_drawer::COMET_FILLED)
+                    .width(function_drawer::COMET_WIDTH)
+                    .antialiased(function_drawer::COMET_ANTIALIASED)
+                    .done();
+            }
+        }
+        base.draw_set_transform_ex(Vector2::ZERO)
+            .rotation(0.0)
+            .scale(Vector2::ONE)
+            .done();
+    }
 }
 
 #[godot_api]
@@ -910,6 +957,9 @@ impl FunctionDrawer {
         }
         curve.written = new_len;
         self.add_point_total += appended;
+        if self.line_z_index != 0 && appended > 0 {
+            self.base_mut().queue_redraw();
+        }
         appended
     }
 
@@ -958,10 +1008,13 @@ impl FunctionDrawer {
         let mut line = curve.line;
         line.queue_free();
         self.removed_line_total += 1;
+        if self.line_z_index != 0 {
+            self.base_mut().queue_redraw();
+        }
         true
     }
 
-    /// 设置曲线子节点层序，并同步更新当前所有已建 `Line2D`。
+    /// 设置曲线绘制层与子节点层序，并同步更新当前所有已建 `Line2D`。
     #[func]
     pub fn set_line_z_index(&mut self, z_index: i64) {
         let z = z_index.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
@@ -969,6 +1022,8 @@ impl FunctionDrawer {
         for curve in self.lines.values_mut() {
             curve.line.set_z_index(z);
         }
+        self.base_mut().set_z_index(z);
+        self.base_mut().queue_redraw();
     }
 
     /// 清空并释放全部曲线子节点，返回清掉的条数。
@@ -980,6 +1035,9 @@ impl FunctionDrawer {
             removed += 1;
         }
         self.removed_line_total += removed;
+        if self.line_z_index != 0 {
+            self.base_mut().queue_redraw();
+        }
         removed
     }
 
@@ -1035,6 +1093,9 @@ impl FunctionDrawer {
             touched += 1;
         }
         self.transform_line_total += touched;
+        if self.line_z_index != 0 && touched > 0 {
+            self.base_mut().queue_redraw();
+        }
         touched
     }
 
@@ -1061,6 +1122,9 @@ impl FunctionDrawer {
         let mut line = curve.line.clone();
         line.set_default_color(color);
         self.fade_call_total += 1;
+        if self.line_z_index != 0 {
+            self.base_mut().queue_redraw();
+        }
         color.a as f64
     }
 

@@ -294,6 +294,11 @@ impl SoldierTable {
         events
     }
 
+    /// 从表中移除指定士兵条目的归属记录（用于实时房间实体删除同步）。
+    pub fn remove_soldier(&mut self, soldier_id: u32) -> bool {
+        self.owners.remove(&soldier_id).is_some()
+    }
+
     /// `handle_entity_removed_event`（`0x4556d0` + `0x444fd0`）：级联。
     ///
     /// 值等于被删实体的每一行，都把它的**键**作为 `EntityRemoved` 再播一次；

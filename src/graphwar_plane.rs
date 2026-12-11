@@ -2279,9 +2279,6 @@ impl IControl for GraphwarPlane {
         // （喂点循环整段落在 `je 0x4b6a6a` 跳过的那 0x4915 字节里）。
         if draw_frame {
             self.feed_functions();
-            if self.live_mounted {
-                self.draw_live_comet_heads();
-            }
         }
     }
 }
@@ -3434,53 +3431,6 @@ impl GraphwarPlane {
                 ctrl.set_position(Vector2::ZERO);
                 ctrl.set_size(size);
             }
-        }
-    }
-
-    /// 活体模式下按原版曲线彗星头公式在活跃轨迹末端绘制最多五个递减半径实心圆。
-    fn draw_live_comet_heads(&mut self) {
-        if self.functions.is_empty() {
-            return;
-        }
-        let tick = self.integer_tick();
-        let ftick = self.fractional_tick();
-        let mut circles = Vec::new();
-        for entry in self.functions.values() {
-            if entry.line_removed
-                || !is_active_function(tick, entry.active_tick, entry.points.len())
-            {
-                continue;
-            }
-            let revealed = revealed_points(ftick, entry.active_tick, entry.points.len());
-            if revealed == 0 {
-                continue;
-            }
-            let tail_span =
-                1 + crate::function_drawer::COMET_CIRCLE_STEP * (crate::function_drawer::COMET_CIRCLE_COUNT - 1);
-            let start = revealed.saturating_sub(tail_span);
-            let tail: Vec<(f32, f32)> = entry.points[start..revealed]
-                .iter()
-                .map(|&(px, py)| (px as f32, py as f32))
-                .collect();
-            let mut rgba = crate::function_drawer::unpack_rgb_color(entry.color);
-            rgba[3] = crate::graphwar_function_manager::function_fade_on_tick(
-                tick as u32,
-                entry.active_tick as u32,
-                entry.points.len(),
-            ) as f32;
-            circles.extend(crate::function_drawer::comet_head_circles(&tail, rgba));
-        }
-        if circles.is_empty() {
-            return;
-        }
-        let mut base = self.base_mut();
-        for c in circles {
-            let color = Color::from_rgba(c.color[0], c.color[1], c.color[2], c.color[3]);
-            base.draw_circle_ex(Vector2::new(c.pos.0, c.pos.1), c.radius, color)
-                .filled(crate::function_drawer::COMET_FILLED)
-                .width(crate::function_drawer::COMET_WIDTH)
-                .antialiased(crate::function_drawer::COMET_ANTIALIASED)
-                .done();
         }
     }
 

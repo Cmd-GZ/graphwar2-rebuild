@@ -228,9 +228,9 @@ fn wave3c_retired_imitations_removed_and_recovered_assets_intact() {
         );
     }
 
-    // Wave 4 play_screen / replay_file dependency must remain intact.
-    assert!(root.join("src/_scaffold/replay_meta_class.rs").exists());
-    assert!(root.join("client/src/screens/play_screen.gd").exists());
+    // Wave 4 Slice 3A retired play_screen.gd and replay_meta_class.rs as well.
+    assert!(!root.join("src/_scaffold/replay_meta_class.rs").exists());
+    assert!(!root.join("client/src/screens/play_screen.gd").exists());
 
     // Recovered entry scenes match recovered-src verbatim and have .tscn.remap entries.
     for scene in [
@@ -284,8 +284,8 @@ fn wave3c_retired_imitations_removed_and_recovered_assets_intact() {
         );
     }
 
-    // No executable references to retired scripts or GwLanV6 in client runtime scripts.
-    for rel in ["client/src/net/net.gd", "client/src/app/app.gd", "client/src/main.gd"] {
+    // No executable references to retired scripts or GwLanV6 in remaining client shell scripts.
+    for rel in ["client/src/app/app.gd", "client/src/main.gd"] {
         let body = fs::read_to_string(root.join(rel)).expect("read runtime script");
         for (idx, line) in body.lines().enumerate() {
             let trimmed = line.trim_start();

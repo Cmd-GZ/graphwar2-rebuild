@@ -39,7 +39,7 @@ func run(_main: Control, out_dir: String) -> int:
 		var name := String(t.name)
 		var after := String(t.get("after", ""))
 		if after != "":
-			_prepare(app_node, after)
+			await _prepare(app_node, after)
 		var target := String(t.get("target", name))
 		if String(t.kind) == "screen":
 			app_node.show_screen(target)
@@ -62,41 +62,37 @@ func run(_main: Control, out_dir: String) -> int:
 		print("shot %s -> %s (%d)" % [name, path, err])
 	return 0
 
-## 把状态铺到"看得出内容"的样子（空表截出来没意义）。
+## 把状态铺到"看得出内容"的样子（全部走原生 Rust /root/GraphwarRootNode 运行时）。
 func _prepare(app_node: Node, screen: String) -> void:
+	var root := get_node_or_null("/root/GraphwarRootNode")
+	if root == null:
+		return
 	if screen == "PlayScreen":
-		app_node.state.reset_lan()
-		app_node.state.add_human(app_node.store.profile.name, 0, 0, 0)
-		app_node.state.add_bot(2)
-		app_node.show_screen("PlayScreen")
-		var play: Control = app_node.screens["PlayScreen"]
-		if play.has_method("begin_match"):
-			play.call("begin_match")
-		if play.has_method("key_input"):
-			for cmd in ["sin(", "x", ")"]:
-				play.call("key_input", cmd)
+		root.call("live_create_host")
+		await _frames(6)
+		root.call("live_send_add_bot", 25)
+		await _frames(6)
+		root.call("live_send_start_game")
+		await _frames(10)
+		for cmd in ["sin(", "x", ")"]:
+			root.call("live_key_input", cmd)
 	elif screen == "PlayScreenCampaign":
-		# 战役第 0 关：1 士兵 / 1 靶子 / 无对手 / 无回合时限（docs/118 §7.1）
-		app_node.campaign_selected_level = 0
-		app_node.call("_start_level")
+		root.call("live_start_campaign", 0)
+		await _frames(10)
 	elif screen == "PlayScreenOffset":
-		# 打一发，展示右下角的修正常数（`+ 4.638` 形状，见 docs/24 §6.2）
-		app_node.campaign_selected_level = 0
-		app_node.call("_start_level")
-		var play: Control = app_node.screens["PlayScreen"]
+		root.call("live_start_campaign", 0)
+		await _frames(10)
 		for cmd in ["-", "1", "0", "*", "x", "+", "5"]:
-			play.call("key_input", cmd)
-		play.call("fire")
-		# 弹道现在按 tick 逐点揭示（`docs/135` §3）：截图是"一张定格"，所以把这一发
-		# 直接推到飞完，否则截到的是动画第 1 帧（几乎没有弹道），基准图就没法比了。
-		var fx = play.find_child("FireFx", true, false)
-		if fx != null:
-			fx.advance_seconds(600.0)
+			root.call("live_key_input", cmd)
+		root.call("live_fire_current")
+		await _frames(30)
 	elif screen == "GameSetup":
 		app_node.command("multiplayer")
 		app_node.command("create_game")
+		await _frames(6)
 		app_node.command("add_bot_2")
 		app_node.command("add_bot_4")
+		await _frames(6)
 
 ## 打印控件几何：`GEOM|snapshot|class|path|visible|x|y|w|h`。
 ## 用来和原版真帧的同一批节点逐项比（docs/125 §4 的数值表就是这么生成的）。

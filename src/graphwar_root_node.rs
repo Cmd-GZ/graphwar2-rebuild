@@ -2971,13 +2971,13 @@ mod node_class {
 
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use godot::classes::{
-    AudioServer, Button, CanvasItem, Control, INode, Label, LineEdit, Node, ProjectSettings,
-    TextEdit, VBoxContainer,
+    AudioServer, Button, CanvasItem, Control, INode, InputEventKey, Label, LineEdit, Node,
+    ProjectSettings, TextEdit, VBoxContainer,
 };
 use godot::prelude::*;
 
@@ -2990,14 +2990,20 @@ use crate::graphwar_audio_control::{
     GraphwarAudioControl, SoundSlot, HUMM_PAUSED_SENTINEL, HUM_BUFFER_LENGTH, HUM_MIX_RATE,
     MASTER_BUS, MUTE_BUTTON_NODE, PCM_FULL_SCALE, SFX_HUMM,
 };
-use crate::graphwar_backend::GraphwarBackend;
+use crate::graphwar_backend::{BackendProcessHost, GraphwarBackend};
 use crate::graphwar_campaign_control::{
     level_info_by_key, CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl,
     JoinLevelTimeDisplay, LiveCampaignControl, CAMPAIGN_LEVEL_COUNT,
 };
+use crate::graphwar_function_input::GraphwarFunctionInput;
+use crate::graphwar_game_client::live_runtime::{
+    LiveAudioEvent, LiveClientMode, LiveEffectSpawn, LiveGameClient, ObstacleDirtyOp,
+};
+use crate::graphwar_game_server::{EmbeddedServerHandle, GraphwarGameServer, ServerThreadConfig};
 use crate::graphwar_lan_broadcaster_v6::{local_broadcast_address, DEFAULT_BROADCAST_PORT};
 use crate::graphwar_lan_vbox::{LiveLanVBoxBinding, RoomSnapshot};
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
+use crate::graphwar_local_player_manager::LocalPlayerProfile;
 use crate::graphwar_logger::GraphwarLogger;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_module_container::{self, MODULES};
@@ -3012,14 +3018,17 @@ use crate::graphwar_play_screen_control::{
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_player_screen_control::{LivePlayerScreenControl, SKINS_VBOX};
 use crate::graphwar_replay_control::{godot_host::LiveReplayScreenControl, LoadedGame};
+use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayEvent};
+use crate::graphwar_replay_reader::{load_game_at, parse_event_lines};
 use crate::graphwar_root_node::{
     apply_show_screen, encode_optional_game_state, process_button_pressed as dispatch_button_pressed,
-    show_pop_up as apply_show_pop_up, ButtonCommand, CommandBusHost, PopUpHost, RootControlState,
+    process_game_state_transition, show_pop_up as apply_show_pop_up, AppMode, ButtonCommand,
+    CommandBusHost, GameStateTransitionHost, GraphwarGameState, PopUpHost, RootControlState,
     Screen, ScreenHost, ALL_SCREENS, READY_NODES,
 };
 use crate::graphwar_setup_control::{
-    godot_host::{LiveSetupControl, DEFAULT_LOCAL_SERVER_PORT},
-    ChatButtonSlot, GraphwarSetupControl,
+    godot_host::{LiveSetupControl, SetupOutboundC2S, DEFAULT_LOCAL_SERVER_PORT},
+    ChatButtonSlot, EntryButtonKind, GraphwarSetupControl, SetupModeButton,
 };
 use crate::graphwar_texture_loader::GodotTextureLoader;
 use crate::graphwar_turn_manager::TurnMode;
@@ -3146,6 +3155,208 @@ struct NoopCampaignNodes;
 impl CampaignLevelNodes for NoopCampaignNodes {
     fn set_level_visible(&mut self, _node_name: &str, _visible: bool) -> Option<()> {
         Some(())
+    }
+}
+
+/// 供命令总线执行完毕后在 `GraphwarRootNode` 主体上直接落地的实时运行期操作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RootRuntimeOp {
+    StartServer,
+    ConnectLocalServer,
+    SetupLevel(String),
+    ConnectRemote(std::net::SocketAddr),
+    StopSession,
+    AddBot(u32),
+    ReplayNextCheckpoint,
+    ReplayPrevCheckpoint,
+    ReplayTogglePause,
+    EnableReplayButtons(bool),
+    PlaneClearState,
+    PlayScreenClearState,
+    PlaneQueueRedraw,
+    PlaneUpdateEntities,
+    SetHiddenMuted(bool),
+    CheckSaveLevel,
+    StartGame,
+    FireFunction,
+    KeypadKey(String),
+}
+
+fn is_play_keypad_command(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "C" | "π"
+            | "e"
+            | "0"
+            | "1"
+            | "2"
+            | "3"
+            | "4"
+            | "5"
+            | "6"
+            | "7"
+            | "8"
+            | "9"
+            | "."
+            | "("
+            | ")"
+            | "+"
+            | "-"
+            | "*"
+            | "/"
+            | "^"
+            | "x"
+            | "y"
+            | "y'"
+            | "abs("
+            | "ln("
+            | "sqrt("
+            | "sin("
+            | "cos("
+            | "tan("
+            | "exp("
+            | "⌫"
+            | "⌦"
+            | "←"
+            | "→"
+            | "⇤"
+            | "⇥"
+    )
+}
+
+/// 打包实体准备圈颜色并确保 `team_mirror` 位与当前棋盘水平翻转方向一致。
+fn pack_entity_ring_color(r: u8, g: u8, b: u8, mirror_x: bool) -> i64 {
+    let mut packed = u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16);
+    let current_mirror = crate::entity_drawer::team_mirror(packed);
+    if current_mirror != mirror_x {
+        if mirror_x {
+            packed = (packed & !1u32) | (1u32 << 8);
+        } else {
+            packed &= !(1u32 << 8);
+        }
+    }
+    i64::from(packed)
+}
+
+/// 将 `GraphwarBackend::process` 接到 `GraphwarRootNode` 的实时客户端与本地房源广播上。
+struct LiveRootBackendHost<'a> {
+    live_client: &'a mut Option<LiveGameClient>,
+    embedded_server_port: Option<u16>,
+    room_info: Option<Broadcast>,
+    ticks_stepped: u32,
+    replay_steps: u32,
+    lan_pumps: u32,
+    broker_pumps: u32,
+    last_lan_port: Option<u16>,
+}
+
+impl BackendProcessHost for LiveRootBackendHost<'_> {
+    fn gsm_game_state(&self) -> GameState {
+        self.live_client
+            .as_ref()
+            .map(|c| c.game_state())
+            .unwrap_or(GameState::Setup)
+    }
+
+    fn server_port(&self) -> Option<u16> {
+        self.embedded_server_port
+    }
+
+    fn process_replay_player(&mut self) {
+        if let Some(client) = self.live_client.as_mut() {
+            client.pump_replay_events_only();
+            self.replay_steps = self.replay_steps.saturating_add(1);
+        }
+    }
+
+    fn process_game_client(&mut self) {
+        if let Some(client) = self.live_client.as_mut() {
+            self.ticks_stepped = client.process();
+        }
+    }
+
+    fn set_lan_room_info(&mut self, port: u16) {
+        self.last_lan_port = Some(port);
+    }
+
+    fn process_lan_broadcaster(&mut self) {
+        self.lan_pumps = self.lan_pumps.saturating_add(1);
+    }
+
+    fn process_broker(&mut self) {
+        self.broker_pumps = self.broker_pumps.saturating_add(1);
+    }
+
+    fn lan_room_info(&self, _port: u16) -> Option<Broadcast> {
+        self.room_info.clone()
+    }
+}
+
+/// 在 `process_game_state_transition` 期间收集延迟落地动作，避免同时可变借用多个子系统。
+#[derive(Default)]
+struct TransitionCollector {
+    disconnect_reason: Option<String>,
+    show_screens: Vec<Screen>,
+    show_popups: Vec<Screen>,
+    check_save_level: bool,
+    stop_session: bool,
+    stop_lan_and_broker: bool,
+    plane_clear_state: bool,
+    update_endgame_popup: bool,
+    disconnected_label: Option<String>,
+}
+
+impl GameStateTransitionHost for TransitionCollector {
+    fn on_show_screen(&mut self, screen: Screen) {
+        self.show_screens.push(screen);
+    }
+
+    fn on_show_pop_up(&mut self, popup: Screen) {
+        self.show_popups.push(popup);
+    }
+
+    fn on_check_save_level(&mut self) {
+        self.check_save_level = true;
+    }
+
+    fn on_stop_client(&mut self) {
+        self.stop_session = true;
+    }
+
+    fn on_stop_server(&mut self) {
+        self.stop_session = true;
+    }
+
+    fn on_stop_lan_broadcaster(&mut self) {
+        self.stop_lan_and_broker = true;
+    }
+
+    fn on_stop_server_broker_handler(&mut self) {
+        self.stop_lan_and_broker = true;
+    }
+
+    fn on_drop_replay_player(&mut self) {
+        self.stop_session = true;
+    }
+
+    fn on_plane_clear_state(&mut self) {
+        self.plane_clear_state = true;
+    }
+
+    fn on_update_end_game_pop_up(&mut self) {
+        self.update_endgame_popup = true;
+    }
+
+    fn on_save_game(&mut self) {
+        self.check_save_level = true;
+    }
+
+    fn on_disconnect_reason(&self) -> Option<String> {
+        self.disconnect_reason.clone()
+    }
+
+    fn on_set_disconnected_label(&mut self, text: &str) {
+        self.disconnected_label = Some(text.to_owned());
     }
 }
 
@@ -3353,9 +3564,12 @@ struct LiveCommandBusHost<'a> {
     lan_listen_port: u16,
     broker_addr: Option<std::net::SocketAddr>,
     from_button_channel: bool,
+    has_live_client: bool,
+    live_replay_paused: bool,
     logger: &'a mut GraphwarLogger,
     is_leader_local: bool,
     actions: Vec<AppBridgeAction>,
+    runtime_ops: Vec<RootRuntimeOp>,
 }
 
 impl LiveCommandBusHost<'_> {
@@ -3426,32 +3640,16 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
 
     fn on_start_server(&mut self) {
         let _ = self.backend.borrow_mut().start_server(0, 0);
+        self.runtime_ops.push(RootRuntimeOp::StartServer);
     }
 
     fn on_start_client_to_local_server(&mut self) {
-        let _ = self
-            .backend
-            .borrow_mut()
-            .connect_local_server(Some(DEFAULT_LOCAL_SERVER_PORT));
-        if let Some(setup) = self.setup_control {
-            setup.borrow_mut().create_local_room(DEFAULT_LOCAL_SERVER_PORT);
-        }
-        self.sync_local_room_broadcast();
-        self.actions.push(AppBridgeAction::CreateGame);
-        self.actions.push(AppBridgeAction::SyncSetupState);
+        self.runtime_ops.push(RootRuntimeOp::ConnectLocalServer);
     }
 
     fn on_setup_level(&mut self, level_key: &str) {
-        while matches!(
-            self.actions.last(),
-            Some(AppBridgeAction::CreateGame | AppBridgeAction::SyncSetupState)
-        ) {
-            self.actions.pop();
-        }
-        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
-        if let Some(setup) = self.setup_control {
-            setup.borrow_mut().stop_session();
-        }
+        self.runtime_ops
+            .push(RootRuntimeOp::SetupLevel(level_key.to_owned()));
         self.actions
             .push(AppBridgeAction::StartLevel(level_key.to_owned()));
     }
@@ -3471,30 +3669,18 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_start_client_to_remote_server(&mut self, addr: std::net::SocketAddr) {
-        let _ = self.backend.borrow_mut().connect_remote_server(&addr);
-        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
-        if let Some(setup) = self.setup_control {
-            setup.borrow_mut().stop_session();
-        }
+        self.runtime_ops.push(RootRuntimeOp::ConnectRemote(addr));
         self.actions
             .push(AppBridgeAction::ConnectRemote(addr.to_string()));
     }
 
     fn on_stop_client(&mut self) {
-        let _ = self.backend.borrow_mut().stop_client();
-        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
-        if let Some(setup) = self.setup_control {
-            setup.borrow_mut().stop_session();
-        }
+        self.runtime_ops.push(RootRuntimeOp::StopSession);
         self.push_stop_match_once();
     }
 
     fn on_stop_server(&mut self) {
-        let _ = self.backend.borrow_mut().stop_server();
-        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
-        if let Some(setup) = self.setup_control {
-            setup.borrow_mut().stop_session();
-        }
+        self.runtime_ops.push(RootRuntimeOp::StopSession);
         self.push_stop_match_once();
     }
 
@@ -3540,10 +3726,12 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_request_add_bot(&mut self, strength: u32) {
-        if let Some(setup) = self.setup_control {
+        if self.has_live_client {
+            self.runtime_ops.push(RootRuntimeOp::AddBot(strength));
+        } else if let Some(setup) = self.setup_control {
             let _ = setup.borrow_mut().add_bot_with_strength(strength);
+            self.sync_local_room_broadcast();
         }
-        self.sync_local_room_broadcast();
         self.actions.push(AppBridgeAction::AddBot(strength));
         self.actions.push(AppBridgeAction::SyncSetupState);
     }
@@ -3586,6 +3774,57 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
         self.actions.push(AppBridgeAction::ReplayUpdate);
     }
 
+    fn on_enable_replay_buttons(&mut self) {
+        self.runtime_ops
+            .push(RootRuntimeOp::EnableReplayButtons(true));
+    }
+
+    fn on_disable_replay_buttons(&mut self) {
+        self.runtime_ops
+            .push(RootRuntimeOp::EnableReplayButtons(false));
+    }
+
+    fn on_replay_next_checkpoint(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::ReplayNextCheckpoint);
+    }
+
+    fn on_replay_prev_checkpoint(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::ReplayPrevCheckpoint);
+    }
+
+    fn on_replay_toggle_pause(&mut self) {
+        self.live_replay_paused = !self.live_replay_paused;
+        self.runtime_ops.push(RootRuntimeOp::ReplayTogglePause);
+    }
+
+    fn on_replay_is_paused(&self) -> bool {
+        self.live_replay_paused
+    }
+
+    fn on_plane_clear_state(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::PlaneClearState);
+    }
+
+    fn on_play_screen_clear_state(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::PlayScreenClearState);
+    }
+
+    fn on_plane_queue_redraw(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::PlaneQueueRedraw);
+    }
+
+    fn on_plane_update_entities(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::PlaneUpdateEntities);
+    }
+
+    fn on_set_hidden_muted(&mut self, hidden: bool) {
+        self.runtime_ops.push(RootRuntimeOp::SetHiddenMuted(hidden));
+    }
+
+    fn on_check_save_level(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::CheckSaveLevel);
+    }
+
     fn on_enable_play_chat_button(&mut self, enabled: bool) {
         if let Some(setup) = self.setup_control {
             setup.borrow_mut().enable_play_chat_button(enabled);
@@ -3618,8 +3857,22 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
         {
             return;
         }
-        self.actions
-            .push(AppBridgeAction::BackendButton(cmd.to_owned()));
+        match cmd {
+            "start_game" => {
+                self.runtime_ops.push(RootRuntimeOp::StartGame);
+            }
+            "fire" => {
+                self.runtime_ops.push(RootRuntimeOp::FireFunction);
+            }
+            other if is_play_keypad_command(other) => {
+                self.runtime_ops
+                    .push(RootRuntimeOp::KeypadKey(other.to_owned()));
+            }
+            _ => {
+                self.actions
+                    .push(AppBridgeAction::BackendButton(cmd.to_owned()));
+            }
+        }
     }
 }
 
@@ -3750,6 +4003,39 @@ pub struct GraphwarRootNode {
     audio_tick: u32,
     audio_tick_override_nanos: u32,
     audio_active_functions: Vec<ActiveFunctionSnapshot>,
+    manual_audio_functions: Vec<ActiveFunctionSnapshot>,
+
+    /// 实时嵌入式对局服务端线程句柄（战役与房主局共用）。
+    embedded_server: Option<EmbeddedServerHandle>,
+
+    /// 实时 60 Hz 游戏客户端内核（覆盖战役、房主、客机联机与回放四种模式）。
+    live_client: Option<LiveGameClient>,
+
+    /// 当前嵌入式服务端的实际 TCP 监听端口（未启动时为 0）。
+    live_server_port: u16,
+
+    /// 真场景 `PlayScreen` 内的活体棋盘与函数输入框句柄。
+    play_plane: Option<Gd<GraphwarPlane>>,
+    play_func_input: Option<Gd<GraphwarFunctionInput>>,
+
+    /// `GraphwarFunctionInput` 原生提交回调投递通道（避免跨 FFI 重入借用）。
+    func_fire_tx: Sender<String>,
+    func_fire_rx: Receiver<String>,
+
+    /// 活体对局渲染同步状态（避免重复建节点/覆盖未完成的编辑文本/重放旧特效）。
+    synced_entities: BTreeSet<u32>,
+    synced_looks: HashMap<u32, (String, String, String)>,
+    synced_functions: HashMap<u32, (u32, usize)>,
+    live_ring_bases: HashMap<u32, f64>,
+    deferred_effects: Vec<LiveEffectSpawn>,
+    last_effect_tick: u32,
+    last_synced_function_events: u64,
+    last_sent_func_text: String,
+    last_local_turn_key: Option<(u32, u32, u32)>,
+    last_disconnect_reason: String,
+    campaign_seed_counter: u64,
+    backend_process_calls: i64,
+    live_ticks_total: i64,
 
     /// 按钮管理器（原版 `ButtonManager`，在 `ready` 中先于 `PlayerScreenControl::load_items` 挂载）。
     button_manager: Option<ButtonManager>,
@@ -3980,6 +4266,7 @@ impl GraphwarRootNode {
             "GraphwarPlane",
         ) {
             plane.bind_mut().mount_live_drawers();
+            self.play_plane = Some(plane);
         }
         if let Some(mut func_input) =
             GraphwarNodes::get_node_by_name_rec::<crate::graphwar_function_input::GraphwarFunctionInput>(
@@ -3991,9 +4278,16 @@ impl GraphwarRootNode {
             let normal_tex = loader.get_function_mode_texture(0);
             let diffeq_tex = loader.get_function_mode_texture(1);
             drop(loader);
-            let mut input_bind = func_input.bind_mut();
-            input_bind.set_fx_textures(normal_tex, diffeq_tex);
-            input_bind.on_size_changed();
+            let fire_tx = self.func_fire_tx.clone();
+            {
+                let mut input_bind = func_input.bind_mut();
+                input_bind.set_fx_textures(normal_tex, diffeq_tex);
+                input_bind.set_fire_callback(Box::new(move |text: &str| {
+                    let _ = fire_tx.send(text.to_owned());
+                }));
+                input_bind.on_size_changed();
+            }
+            self.play_func_input = Some(func_input);
         }
         let end_game_pop_up = self.screens.get(Screen::EndGamePopUp.name()).cloned();
         let textures = PlayScreenButtonTextures::from_texture_loader(&self.texture_loader.borrow());
@@ -4035,12 +4329,14 @@ impl GraphwarRootNode {
         let Some(audio) = &self.audio_control else {
             return;
         };
+        let mut combined = self.audio_active_functions.clone();
+        combined.extend(self.manual_audio_functions.iter().cloned());
         audio.borrow_mut().process(
             true,
             self.audio_tick,
             self.audio_tick as f32,
             self.audio_tick_override_nanos,
-            &self.audio_active_functions,
+            &combined,
         );
     }
 
@@ -4204,26 +4500,22 @@ impl GraphwarRootNode {
             return VarArray::new();
         }
         let is_leader_local = self
-            .setup_control
+            .live_client
             .as_ref()
-            .map(|s| s.borrow().is_leader_local())
-            .unwrap_or_else(|| {
-                self.app_node()
-                    .and_then(|mut app| {
-                        if app.has_method("_on_root_is_leader_local") {
-                            app.call("_on_root_is_leader_local", &[]).try_to::<bool>().ok()
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or(true)
-            });
+            .map(|c| c.is_leader_local())
+            .or_else(|| self.setup_control.as_ref().map(|s| s.borrow().is_leader_local()))
+            .unwrap_or(true);
 
         let self_node = self.to_gd().upcast::<Node>();
         let ads_slot = self.ads_slot;
         let lan_listen_port = self.lan_listen_port;
         let broker_addr = self.broker_addr;
-        let (matched_tag, actions) = {
+        let has_live_client = self.live_client.is_some();
+        let live_replay_paused = self
+            .live_client
+            .as_ref()
+            .is_some_and(|c| c.is_paused());
+        let (matched_tag, actions, runtime_ops) = {
             let mut host = LiveCommandBusHost {
                 self_node,
                 screens: &mut self.screens,
@@ -4243,20 +4535,1395 @@ impl GraphwarRootNode {
                 lan_listen_port,
                 broker_addr,
                 from_button_channel,
+                has_live_client,
+                live_replay_paused,
                 logger: &mut self.logger,
                 is_leader_local,
                 actions: Vec::new(),
+                runtime_ops: Vec::new(),
             };
             let matched = dispatch_button_pressed(&mut self.control_state, &mut host, cmd);
-            (button_command_tag(matched), host.actions)
+            (button_command_tag(matched), host.actions, host.runtime_ops)
         };
         self.last_command = GString::from(matched_tag);
+        self.apply_runtime_ops(runtime_ops);
 
         let mut out = VarArray::new();
         for action in actions {
             out.push(&action.to_variant_dict());
         }
         out
+    }
+
+    fn current_local_profile(&self) -> LocalPlayerProfile {
+        let cfg = self.player_config.borrow();
+        LocalPlayerProfile {
+            name: cfg.name.clone(),
+            skin: cfg.skin.clone(),
+            face: cfg.face.clone(),
+            hat: cfg.hat.clone(),
+        }
+    }
+
+    fn show_screen_internal(&mut self, screen: Screen) {
+        let entry_names: Vec<String> = self.screen_order.clone();
+        let entries: Vec<&str> = entry_names.iter().map(String::as_str).collect();
+        let ads_slot = self.ads_slot;
+        let mut writes = 0i64;
+        let mut deferred = std::mem::take(&mut self.deferred_log);
+        {
+            let mut host = NodeScreenHost {
+                screens: &mut self.screens,
+                deferred: &mut deferred,
+                writes: &mut writes,
+            };
+            apply_show_screen(&mut host, &entries, screen.name(), ads_slot);
+        }
+        self.deferred_log = deferred;
+        self.visibility_writes += writes;
+        self.last_queried = GString::from(screen.name());
+        if let Some(mut app) = self.app_node() {
+            if app.has_method("_on_root_screen_changed") {
+                app.call_deferred(
+                    "_on_root_screen_changed",
+                    &[GString::from(screen.name()).to_variant(), false.to_variant()],
+                );
+            }
+        }
+    }
+
+    fn show_pop_up_internal(&mut self, popup: Screen) {
+        let mut writes = 0i64;
+        {
+            let mut host = NodePopUpHost {
+                screens: &mut self.screens,
+                writes: &mut writes,
+            };
+            let _ = apply_show_pop_up(&mut host, popup.name());
+        }
+        self.visibility_writes += writes;
+        if let Some(mut app) = self.app_node() {
+            if app.has_method("_on_root_screen_changed") {
+                app.call_deferred(
+                    "_on_root_screen_changed",
+                    &[GString::from(popup.name()).to_variant(), true.to_variant()],
+                );
+            }
+        }
+    }
+
+    fn set_disconnected_label_text(&mut self, reason: &str) {
+        self.last_disconnect_reason = reason.to_owned();
+        if let Some(popup) = self.screens.get(Screen::DisconnectedPopUp.name()).cloned() {
+            if let Some(mut label) =
+                GraphwarNodes::get_node_by_name_rec::<Label>(popup.upcast::<Node>(), "DisconnectedLabel")
+            {
+                label.set_text(&GString::from(reason));
+            }
+        }
+    }
+
+    fn clear_live_play_visuals(&mut self) {
+        if let Some(plane) = &mut self.play_plane {
+            let entity_drawer = plane.bind().entity_drawer();
+            let obstacle_drawer = plane.bind().obstacle_drawer();
+            plane.bind_mut().clear_live_state();
+            if let Some(mut ed) = entity_drawer {
+                for &eid in &self.synced_entities {
+                    ed.call("clear_ring", &[i64::from(eid).to_variant()]);
+                    ed.call("remove_entity", &[i64::from(eid).to_variant()]);
+                }
+            }
+            if let Some(mut obs) = obstacle_drawer {
+                obs.call("clear_obstacles", &[]);
+            }
+        }
+        self.synced_entities.clear();
+        self.synced_looks.clear();
+        self.synced_functions.clear();
+        self.live_ring_bases.clear();
+        self.deferred_effects.clear();
+        self.last_effect_tick = 0;
+        self.last_synced_function_events = 0;
+        self.last_sent_func_text.clear();
+        self.last_local_turn_key = None;
+        if let Some(psc) = &self.play_screen_control {
+            psc.borrow_mut().reset_for_match();
+        }
+        if let Some(input) = &mut self.play_func_input {
+            input.bind_mut().set_text_and_sync(GString::new(), false);
+            input
+                .bind_mut()
+                .sync_offset_label_for_expr(GString::new(), 0.0, 0.0, 0, 0, false);
+        }
+    }
+
+    fn stop_live_session(&mut self) {
+        if let Some(mut client) = self.live_client.take() {
+            client.disconnect();
+        }
+        if let Some(mut srv) = self.embedded_server.take() {
+            let _ = srv.stop();
+        }
+        self.live_server_port = 0;
+        {
+            let mut backend = self.backend.borrow_mut();
+            let _ = backend.stop_client();
+            let _ = backend.stop_server();
+            let _ = backend.clear_live_lan_room_info();
+        }
+        if let Some(setup) = &self.setup_control {
+            setup.borrow_mut().stop_session();
+        }
+        self.audio_active_functions.clear();
+        self.manual_audio_functions.clear();
+        self.audio_tick_override_nanos = 0;
+        if let Some(audio) = &self.audio_control {
+            let mut a = audio.borrow_mut();
+            a.stop_all();
+            a.set_hidden_muted(false);
+        }
+        if let Some(plane) = &mut self.play_plane {
+            plane.set("game_client_present", &false.to_variant());
+        }
+        if let Some(mut app) = self.app_node() {
+            app.set("online", &false.to_variant());
+        }
+        self.clear_live_play_visuals();
+        self.control_state.previous_game_state = None;
+    }
+
+    fn build_campaign_seed(&mut self, level_idx: usize) -> [u8; 32] {
+        let clamped = (level_idx as u64).min((CAMPAIGN_LEVEL_COUNT as u64).saturating_sub(1));
+        let base = 0x9e37_79b9u64.wrapping_mul(clamped + 1) & 0xffff_ffff;
+        let deterministic = godot::classes::Os::singleton()
+            .get_cmdline_user_args()
+            .as_slice()
+            .iter()
+            .any(|a| {
+                let s = a.to_string();
+                s == "--selftest" || s == "--dump-tree" || s.starts_with("--shots=")
+            });
+        let mixed = if deterministic {
+            base
+        } else {
+            self.campaign_seed_counter = self.campaign_seed_counter.wrapping_add(1);
+            let now_ns = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0);
+            base ^ now_ns.rotate_left(13) ^ self.campaign_seed_counter.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        };
+        let mut seed = [0u8; 32];
+        for chunk in seed.chunks_exact_mut(8) {
+            chunk.copy_from_slice(&mixed.to_le_bytes());
+        }
+        seed
+    }
+
+    fn start_live_campaign_level(&mut self, level_key: &str) -> bool {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        self.mount_audio_control_if_present();
+        self.mount_setup_control_if_present();
+        self.mount_campaign_control_if_present();
+
+        let Some(level_idx) = GraphwarCampaignControl::get_level_as_int(level_key) else {
+            return false;
+        };
+        self.stop_live_session();
+        self.control_state.app_mode = AppMode::Campaign;
+        self.control_state.selected_level = Some(level_key.to_owned());
+
+        let cfg = ServerThreadConfig {
+            bind_addr: "127.0.0.1:0".to_owned(),
+            fallback_ipv4: true,
+            room_name: format!("Level {level_idx}"),
+            seed: self.build_campaign_seed(level_idx as usize),
+            virtual_clock: false,
+            max_sleep_ms: 1,
+            ..ServerThreadConfig::default()
+        };
+        let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
+        let Ok(port) = srv.get_server_port() else {
+            let _ = srv.stop();
+            return false;
+        };
+        let _ = srv.setup_level(level_key);
+        let addr = std::net::SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            port,
+        );
+        let profile = self.current_local_profile();
+        let rank = LiveCampaignControl::get_current_level_from_disk();
+        let client = LiveGameClient::connect_network(
+            LiveClientMode::Campaign {
+                level_key: level_key.to_owned(),
+            },
+            addr,
+            profile,
+            false,
+            rank,
+        );
+
+        {
+            let mut backend = self.backend.borrow_mut();
+            let _ = backend.start_server(0, 0);
+            let _ = backend.connect_local_server(Some(port));
+            let _ = backend.clear_live_lan_room_info();
+        }
+        if let Some(psc) = &self.play_screen_control {
+            psc.borrow_mut().set_replay_buttons(false);
+        }
+        if let Some(setup) = &self.setup_control {
+            setup.borrow_mut().enable_play_chat_button(false);
+        }
+
+        self.embedded_server = Some(srv);
+        self.live_server_port = port;
+        self.live_client = Some(client);
+        self.control_state.previous_game_state = Some(GraphwarGameState::WaitingForFunctions);
+        if let Some(plane) = &mut self.play_plane {
+            plane.set("game_client_present", &true.to_variant());
+        }
+        self.settle_local_loopback(|c| {
+            c.game_state() == GameState::WaitingForFunctions && !c.entities_snapshot().is_empty()
+        });
+        self.show_screen_internal(Screen::PlayScreen);
+        self.sync_live_client_to_scene();
+        true
+    }
+
+    fn settle_local_loopback<F>(&mut self, ready: F)
+    where
+        F: Fn(&LiveGameClient) -> bool,
+    {
+        if self.embedded_server.is_none() {
+            return;
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        while std::time::Instant::now() < deadline {
+            let done = match self.live_client.as_mut() {
+                Some(c) => {
+                    let _ = c.process();
+                    ready(c)
+                }
+                None => true,
+            };
+            if done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    fn sync_setup_control_now(&mut self) {
+        let Some(setup_ctrl) = &self.setup_control else {
+            return;
+        };
+        if let Some(client) = self.live_client.as_mut() {
+            client.setup_state_dirty = false;
+            setup_ctrl.borrow_mut().sync_from_live_client(
+                client,
+                self.embedded_server.is_some(),
+                self.live_server_port,
+            );
+        }
+        let _ = setup_ctrl.borrow_mut().process();
+        let port = if self.live_server_port > 0 {
+            self.live_server_port
+        } else {
+            DEFAULT_LOCAL_SERVER_PORT
+        };
+        {
+            let mut backend = self.backend.borrow_mut();
+            if backend.is_live_lan_running() {
+                if let Some(info) = setup_ctrl.borrow().to_broadcast(port) {
+                    let _ = backend.set_live_lan_room_info(info, port);
+                }
+            }
+        }
+        let snapshot = setup_ctrl.borrow().snapshot_dict();
+        if let Some(mut app) = self.app_node() {
+            if app.has_method("_sync_setup_state_from_root") {
+                app.call("_sync_setup_state_from_root", &[snapshot.to_variant()]);
+            }
+        }
+    }
+
+    fn start_live_host_session(&mut self) -> bool {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        self.mount_audio_control_if_present();
+        self.mount_setup_control_if_present();
+
+        self.stop_live_session();
+        self.control_state.app_mode = AppMode::Multiplayer;
+        self.control_state.selected_level = None;
+
+        let cfg = ServerThreadConfig {
+            bind_addr: "127.0.0.1:0".to_owned(),
+            fallback_ipv4: true,
+            room_name: "Graphwar Game".to_owned(),
+            virtual_clock: false,
+            max_sleep_ms: 1,
+            ..ServerThreadConfig::default()
+        };
+        let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
+        let Ok(port) = srv.get_server_port() else {
+            let _ = srv.stop();
+            return false;
+        };
+        let addr = std::net::SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            port,
+        );
+        let profile = self.current_local_profile();
+        let rank = LiveCampaignControl::get_current_level_from_disk();
+        let client = LiveGameClient::connect_network(
+            LiveClientMode::MultiplayerHost,
+            addr,
+            profile,
+            true,
+            rank,
+        );
+
+        {
+            let mut backend = self.backend.borrow_mut();
+            let _ = backend.start_server(0, 0);
+            let _ = backend.connect_local_server(Some(port));
+        }
+        if let Some(psc) = &self.play_screen_control {
+            psc.borrow_mut().set_replay_buttons(false);
+        }
+        if let Some(setup) = &self.setup_control {
+            let mut s = setup.borrow_mut();
+            s.set_live_network_bound(true);
+            s.enable_play_chat_button(true);
+        }
+
+        self.embedded_server = Some(srv);
+        self.live_server_port = port;
+        self.live_client = Some(client);
+        self.control_state.previous_game_state = Some(GraphwarGameState::Setup);
+        self.settle_local_loopback(|c| {
+            c.game_state() == GameState::Setup
+                && !c.local_player_ids().is_empty()
+                && !c.rank_map().is_empty()
+        });
+        self.sync_setup_control_now();
+        self.show_screen_internal(Screen::GameSetup);
+        true
+    }
+
+    fn start_live_remote_session(
+        &mut self,
+        addr: std::net::SocketAddr,
+        request_player: bool,
+    ) -> bool {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        self.mount_audio_control_if_present();
+        self.mount_setup_control_if_present();
+
+        self.stop_live_session();
+        self.control_state.app_mode = AppMode::Multiplayer;
+        self.control_state.selected_level = None;
+
+        let profile = self.current_local_profile();
+        let rank = LiveCampaignControl::get_current_level_from_disk();
+        let client = LiveGameClient::connect_network(
+            LiveClientMode::MultiplayerJoin,
+            addr,
+            profile,
+            request_player,
+            rank,
+        );
+
+        {
+            let mut backend = self.backend.borrow_mut();
+            let _ = backend.connect_remote_server(&addr);
+            let _ = backend.clear_live_lan_room_info();
+        }
+        if let Some(psc) = &self.play_screen_control {
+            psc.borrow_mut().set_replay_buttons(false);
+        }
+        if let Some(setup) = &self.setup_control {
+            let mut s = setup.borrow_mut();
+            s.set_live_network_bound(true);
+            s.enable_play_chat_button(true);
+        }
+
+        self.live_client = Some(client);
+        self.control_state.previous_game_state = Some(GraphwarGameState::Connecting);
+        if let Some(join_popup) = self.screens.get_mut(Screen::JoinIpPopUp.name()) {
+            join_popup.set_visible(false);
+        }
+        if let Some(disc_popup) = self.screens.get_mut(Screen::DisconnectedPopUp.name()) {
+            disc_popup.set_visible(false);
+        }
+        self.show_pop_up_internal(Screen::ConnectingPopUp);
+        true
+    }
+
+    fn start_live_replay_events(&mut self, events: LoadedGame, path: Option<String>) -> bool {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        self.mount_audio_control_if_present();
+        self.mount_setup_control_if_present();
+
+        if events.is_empty() {
+            return false;
+        }
+        self.stop_live_session();
+        self.control_state.app_mode = AppMode::Replay;
+        self.control_state.selected_level = None;
+        if let Some(p) = &path {
+            self.last_selected_replay_path = p.clone();
+        }
+
+        let replay_events: Vec<ReplayEvent> = events
+            .into_iter()
+            .map(|ev| {
+                let trimmed = ev.event.body.trim();
+                let inner = trimmed
+                    .strip_prefix('{')
+                    .and_then(|s| s.strip_suffix('}'))
+                    .unwrap_or(trimmed);
+                ReplayEvent {
+                    tick: i64::from(ev.tick),
+                    kind: ev.event.name,
+                    body: inner.to_owned(),
+                }
+            })
+            .collect();
+        let profile = self.current_local_profile();
+        let client = LiveGameClient::from_replay(replay_events, path, profile);
+        {
+            let mut backend = self.backend.borrow_mut();
+            let _ = backend.start_client_to_replay(GraphwarReplayPlayer::from_events(Vec::new()));
+            let _ = backend.clear_live_lan_room_info();
+        }
+        if let Some(psc) = &self.play_screen_control {
+            psc.borrow_mut().set_replay_buttons(true);
+        }
+        if let Some(setup) = &self.setup_control {
+            setup.borrow_mut().enable_play_chat_button(false);
+        }
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_hidden_muted(client.is_paused());
+        }
+
+        let cur_state = GraphwarGameState::from_u8(client.game_state_byte());
+        self.live_client = Some(client);
+        self.control_state.previous_game_state = cur_state;
+        if let Some(plane) = &mut self.play_plane {
+            plane.set("game_client_present", &true.to_variant());
+        }
+        self.show_screen_internal(Screen::PlayScreen);
+        self.sync_live_client_to_scene();
+        true
+    }
+
+    fn start_live_replay_path(&mut self, path: &str) -> bool {
+        let global = ProjectSettings::singleton()
+            .globalize_path(&GString::from(path))
+            .to_string();
+        let Ok(bytes) = std::fs::read(&global).or_else(|_| std::fs::read(path)) else {
+            return false;
+        };
+        let Ok(events) = load_game_at(&global, &bytes) else {
+            return false;
+        };
+        self.start_live_replay_events(events, Some(path.to_owned()))
+    }
+
+    fn apply_runtime_ops(&mut self, ops: Vec<RootRuntimeOp>) {
+        let mut wants_start_server = false;
+        let mut wants_connect_local = false;
+        let mut setup_level_key: Option<String> = None;
+
+        for op in ops {
+            match op {
+                RootRuntimeOp::StartServer => {
+                    wants_start_server = true;
+                }
+                RootRuntimeOp::ConnectLocalServer => {
+                    wants_connect_local = true;
+                }
+                RootRuntimeOp::SetupLevel(key) => {
+                    setup_level_key = Some(key);
+                }
+                RootRuntimeOp::ConnectRemote(addr) => {
+                    let _ = self.start_live_remote_session(addr, true);
+                }
+                RootRuntimeOp::StopSession => {
+                    self.stop_live_session();
+                }
+                RootRuntimeOp::AddBot(strength) => {
+                    let prev_players = self
+                        .live_client
+                        .as_ref()
+                        .map(|c| c.players_snapshot().len())
+                        .unwrap_or(0);
+                    let sent = self
+                        .live_client
+                        .as_mut()
+                        .is_some_and(|c| c.send_add_bot(strength));
+                    if sent && self.embedded_server.is_some() {
+                        self.settle_local_loopback(|c| c.players_snapshot().len() > prev_players);
+                        self.sync_setup_control_now();
+                    }
+                }
+                RootRuntimeOp::ReplayNextCheckpoint => {
+                    if let Some(client) = self.live_client.as_mut() {
+                        client.replay_next_checkpoint();
+                    }
+                    self.sync_live_client_to_scene();
+                }
+                RootRuntimeOp::ReplayPrevCheckpoint => {
+                    self.clear_live_play_visuals();
+                    if let Some(client) = self.live_client.as_mut() {
+                        client.replay_prev_checkpoint();
+                    }
+                    self.sync_live_client_to_scene();
+                }
+                RootRuntimeOp::ReplayTogglePause => {
+                    let paused = self
+                        .live_client
+                        .as_mut()
+                        .map(|c| c.replay_toggle_pause())
+                        .unwrap_or(false);
+                    if let Some(audio) = &self.audio_control {
+                        audio.borrow_mut().set_hidden_muted(paused);
+                    }
+                    self.sync_live_client_to_scene();
+                }
+                RootRuntimeOp::EnableReplayButtons(enabled) => {
+                    if let Some(psc) = &self.play_screen_control {
+                        psc.borrow_mut().set_replay_buttons(enabled);
+                    }
+                }
+                RootRuntimeOp::PlaneClearState => {
+                    self.clear_live_play_visuals();
+                }
+                RootRuntimeOp::PlayScreenClearState => {
+                    if let Some(psc) = &self.play_screen_control {
+                        psc.borrow_mut().reset_for_match();
+                    }
+                }
+                RootRuntimeOp::PlaneQueueRedraw => {
+                    if let Some(plane) = &mut self.play_plane {
+                        plane.queue_redraw();
+                    }
+                }
+                RootRuntimeOp::PlaneUpdateEntities => {
+                    self.sync_live_client_to_scene();
+                }
+                RootRuntimeOp::SetHiddenMuted(hidden) => {
+                    if let Some(audio) = &self.audio_control {
+                        audio.borrow_mut().set_hidden_muted(hidden);
+                    }
+                }
+                RootRuntimeOp::CheckSaveLevel => {
+                    self.check_and_save_live_campaign_level();
+                }
+                RootRuntimeOp::StartGame => {
+                    let can_start_local = self.embedded_server.is_some()
+                        && self.live_client.as_ref().is_some_and(|c| {
+                            let players = c.players_snapshot();
+                            let has_t1 = players.iter().any(|p| p.team == 0);
+                            let has_t2 = players.iter().any(|p| p.team == 1);
+                            has_t1 && has_t2
+                        });
+                    let sent = self
+                        .live_client
+                        .as_mut()
+                        .is_some_and(|c| c.send_start_game());
+                    if sent && can_start_local {
+                        self.settle_local_loopback(|c| {
+                            c.game_state() == GameState::WaitingForFunctions
+                                && !c.entities_snapshot().is_empty()
+                        });
+                    }
+                }
+                RootRuntimeOp::FireFunction => {
+                    let expr = self
+                        .play_func_input
+                        .as_ref()
+                        .map(|i| i.get_text().to_string())
+                        .unwrap_or_default();
+                    if let Some(client) = self.live_client.as_mut() {
+                        let _ = client.send_function_fire(&expr);
+                    }
+                }
+                RootRuntimeOp::KeypadKey(key) => {
+                    if let Some(input) = &mut self.play_func_input {
+                        let _ = input.bind_mut().apply_button_command(GString::from(key.as_str()));
+                    }
+                }
+            }
+        }
+
+        if let Some(level_key) = setup_level_key {
+            let _ = self.start_live_campaign_level(&level_key);
+        } else if wants_start_server && wants_connect_local {
+            let _ = self.start_live_host_session();
+        }
+    }
+
+    fn build_live_broadcast(&self, port: u16) -> Option<Broadcast> {
+        if let Some(client) = &self.live_client {
+            if self.embedded_server.is_some() && client.game_state() == GameState::Setup {
+                let name = client.room_name();
+                return Some(Broadcast {
+                    room_name: if name.is_empty() {
+                        "Graphwar Game".to_owned()
+                    } else {
+                        name
+                    },
+                    game_state: GameState::Setup,
+                    current_player_count: client.players_snapshot().len() as u32,
+                    address: local_broadcast_address(port),
+                    axis_mode: client.axis_mode(),
+                    function_mode: client.function_mode(),
+                    turn_mode: client.turn_mode(),
+                    time_mode: client.time_mode(),
+                    locked: client.is_locked(),
+                });
+            }
+        }
+        self.setup_control
+            .as_ref()
+            .and_then(|s| s.borrow().to_broadcast(port))
+    }
+
+    fn check_and_save_live_campaign_level(&mut self) {
+        if self.control_state.app_mode != AppMode::Campaign {
+            return;
+        }
+        let Some(level_key) = self.control_state.selected_level.clone() else {
+            return;
+        };
+        let Some(client) = &self.live_client else {
+            return;
+        };
+        let winner = client.winner_byte();
+        let state_byte = client.game_state_byte();
+        let inputs = SaveLevelInputs {
+            level_key_word: 0,
+            game_state: state_byte,
+            play_control_gate: true,
+            module_flag: Some(winner != 0),
+            campaign_control: self.campaign_control.is_some(),
+        };
+        if Self::check_save_level(&inputs) == SaveLevelDecision::SaveCurrentLevel {
+            if let Some(ctrl) = &self.campaign_control {
+                ctrl.borrow_mut().save_current_level_to_disk(&level_key);
+            }
+        }
+    }
+
+    fn populate_live_endgame_popup(&mut self) {
+        let Some(client) = &self.live_client else {
+            return;
+        };
+        let Some(psc) = &self.play_screen_control else {
+            return;
+        };
+        if psc.borrow().end_game_pop_up.is_none() {
+            if let Some(popup) = self.screens.get(Screen::EndGamePopUp.name()).cloned() {
+                psc.borrow_mut().set_end_game_pop_up(popup);
+            }
+        }
+
+        let winner_byte = client.winner_byte();
+        let overview = client.team_overview();
+        let player_snaps = client.players_snapshot();
+        let entity_snaps = client.entities_snapshot();
+
+        let mut players = Vec::with_capacity(player_snaps.len());
+        let mut positions = Vec::with_capacity(entity_snaps.len());
+        let mut teams: HashMap<u32, u8> = HashMap::new();
+        let mut looks: HashMap<u32, (String, String, String)> = HashMap::new();
+
+        for p in &player_snaps {
+            players.push(p.player_id);
+            teams.insert(p.player_id, p.team);
+            looks.insert(
+                p.player_id,
+                (p.skin.clone(), p.face.clone(), p.hat.clone()),
+            );
+        }
+        for e in &entity_snaps {
+            positions.push(e.entity_id);
+            teams.insert(e.entity_id, e.team);
+            looks
+                .entry(e.entity_id)
+                .or_insert_with(|| (e.skin.clone(), e.face.clone(), e.hat.clone()));
+            if let Some(owner) = e.owner_player_id {
+                looks
+                    .entry(owner)
+                    .or_insert_with(|| (e.skin.clone(), e.face.clone(), e.hat.clone()));
+            }
+        }
+
+        let loader = self.texture_loader.borrow();
+        let _ = psc.borrow().update_end_game_pop_up(
+            overview,
+            winner_byte,
+            players,
+            positions,
+            teams,
+            |kind, entity_id| {
+                let (skin, face, hat) = looks.get(&entity_id)?;
+                match kind {
+                    VictoryTextureKind::Skin => {
+                        let short = Self::strip_asset_prefix(skin, "skins/")?;
+                        loader.get_skin_texture(short)
+                    }
+                    VictoryTextureKind::Face => {
+                        let short = Self::strip_asset_prefix(face, "faces/")?;
+                        loader.get_face_texture(short)
+                    }
+                    VictoryTextureKind::Hat => {
+                        let short = Self::strip_asset_prefix(hat, "hats/")?;
+                        loader.get_hat_texture(short)
+                    }
+                }
+            },
+        );
+        let human_won = match winner_byte {
+            0 => overview.has_local_team1 && !overview.has_local_team2,
+            1 => overview.has_local_team2 && !overview.has_local_team1,
+            _ => false,
+        };
+        let winner_team = if winner_byte <= 1 {
+            i64::from(winner_byte)
+        } else {
+            -1
+        };
+        if let Some(mut app) = self.app_node() {
+            if app.has_method("_on_root_match_ended") {
+                app.call_deferred(
+                    "_on_root_match_ended",
+                    &[
+                        human_won.to_variant(),
+                        winner_team.to_variant(),
+                        i64::from(winner_byte).to_variant(),
+                    ],
+                );
+            }
+        }
+    }
+
+    fn dispatch_setup_outbound_c2s(&mut self) {
+        let Some(setup_ctrl) = &self.setup_control else {
+            return;
+        };
+        let outbound = setup_ctrl.borrow_mut().drain_outbound_c2s();
+        if outbound.is_empty() {
+            return;
+        }
+        let prev_rx = self
+            .live_client
+            .as_ref()
+            .map(|c| c.frames_received)
+            .unwrap_or(0);
+        let Some(client) = self.live_client.as_mut() else {
+            return;
+        };
+        let mut sent_any = false;
+        for req in outbound {
+            let ok = match req {
+                SetupOutboundC2S::CycleMode(SetupModeButton::Axis) => client.send_axis_mode_change(),
+                SetupOutboundC2S::CycleMode(SetupModeButton::Function) => {
+                    client.send_function_mode_change()
+                }
+                SetupOutboundC2S::CycleMode(SetupModeButton::Turn) => client.send_turn_mode_change(),
+                SetupOutboundC2S::CycleMode(SetupModeButton::Time) => client.send_time_mode_change(),
+                SetupOutboundC2S::ToggleLock(lock) => client.send_lock(lock),
+                SetupOutboundC2S::EntryButton { player_id, kind } => match kind {
+                    EntryButtonKind::ChangeTeam => client.send_change_team(player_id),
+                    EntryButtonKind::RemovePlayer => client.send_remove_player(player_id),
+                    EntryButtonKind::AddSoldier => client.send_add_soldier(player_id),
+                    EntryButtonKind::RemoveSoldier => client.send_remove_soldier(player_id),
+                },
+                SetupOutboundC2S::SetRoomName(name) => client.send_game_name(&name),
+                SetupOutboundC2S::SendChat(msg) => client.send_chat(&msg),
+            };
+            sent_any |= ok;
+        }
+        if sent_any && self.embedded_server.is_some() {
+            self.settle_local_loopback(|c| c.frames_received > prev_rx);
+            self.sync_setup_control_now();
+        }
+    }
+
+    fn sync_live_client_to_scene(&mut self) {
+        if self.live_client.is_none() {
+            return;
+        }
+        let show_names = self
+            .play_screen_control
+            .as_ref()
+            .map(|p| p.borrow().show_names())
+            .unwrap_or(true);
+
+        let (
+            now_tick,
+            ftick,
+            tick_override,
+            is_replay,
+            game_state,
+            game_state_byte,
+            axis_mode,
+            func_mode,
+            mirror_x,
+            end_of_turn_tick,
+            turn_limit,
+            turn_count,
+            fn_events,
+            last_fired_expr,
+            local_turn,
+            display_soldier,
+            entities,
+            turn_soldiers,
+            scheduled_fns,
+            active_audio_fns,
+            pending_fns,
+            player_names,
+            player_colors,
+            history,
+            obstacle_ops,
+            new_effects,
+            audio_events,
+        ) = {
+            let client = self.live_client.as_mut().expect("checked above");
+            let obs_ops: Vec<ObstacleDirtyOp> = client.pending_obstacle_dirty.drain(..).collect();
+            let fx_spawns: Vec<LiveEffectSpawn> = client.pending_effect_spawns.drain(..).collect();
+            let aud_evs: Vec<LiveAudioEvent> = client.pending_audio_events.drain(..).collect();
+            let active_audio: Vec<ActiveFunctionSnapshot> = client
+                .active_functions_snapshot()
+                .into_iter()
+                .map(|(id, active_tick, _color, points)| ActiveFunctionSnapshot {
+                    id,
+                    active_tick,
+                    points,
+                })
+                .collect();
+            let pending_entries: Vec<PendingFunctionEntry> = client
+                .pending_function_entries()
+                .into_iter()
+                .map(|(soldier_id, player_id, text)| PendingFunctionEntry {
+                    soldier_id,
+                    player_id,
+                    text,
+                })
+                .collect();
+            (
+                client.current_tick(),
+                client.fractional_tick(),
+                client.ui_pause_override_nanos(),
+                client.is_replay(),
+                client.game_state(),
+                client.game_state_byte(),
+                client.axis_mode(),
+                client.function_mode(),
+                client.mirror_x(),
+                client.end_of_turn_tick(),
+                client.turn_limit(),
+                client.turn_count(),
+                client.function_event_counter,
+                client.last_fired_expression.clone(),
+                client.active_local_human_turn(),
+                client.active_display_soldier(),
+                client.entities_snapshot(),
+                client.current_turn_soldiers(),
+                client.all_scheduled_functions(),
+                active_audio,
+                pending_entries,
+                client.player_names_map(),
+                client.player_colors_map(),
+                client.function_history.clone(),
+                obs_ops,
+                fx_spawns,
+                aud_evs,
+            )
+        };
+
+        // 1. 棋盘与五大绘制层（Axis / Obstacle / Entity / Function / Effect）
+        if let Some(plane) = &mut self.play_plane {
+            let client_present = game_state != GameState::Disconnected;
+            plane.set("game_client_present", &client_present.to_variant());
+            plane.set("mirror_x", &mirror_x.to_variant());
+            {
+                let mut pb = plane.bind_mut();
+                pb.set_axis_mode(i64::from(axis_mode.as_u8()));
+            }
+            plane.call("set_fractional_tick", &[ftick.to_variant()]);
+
+            let obs_drawer = plane.bind().obstacle_drawer();
+            let ent_drawer = plane.bind().entity_drawer();
+            let fx_drawer = plane.bind().effect_drawer();
+
+            if let Some(mut obs) = obs_drawer {
+                for op in obstacle_ops {
+                    match op {
+                        ObstacleDirtyOp::Clear => {
+                            obs.call("clear_obstacles", &[]);
+                            plane.bind_mut().clear_live_state();
+                            self.synced_functions.clear();
+                        }
+                        ObstacleDirtyOp::Add { x, y, radius } => {
+                            obs.call(
+                                "add_obstacle",
+                                &[x.to_variant(), y.to_variant(), radius.to_variant()],
+                            );
+                            plane
+                                .bind_mut()
+                                .on_obstacle_partial_update_ceil(29, x, y, radius);
+                        }
+                        ObstacleDirtyOp::Destroy { x, y, radius } => {
+                            obs.call(
+                                "carve_hole",
+                                &[x.to_variant(), y.to_variant(), radius.to_variant()],
+                            );
+                            plane
+                                .bind_mut()
+                                .on_obstacle_partial_update_ceil(30, x, y, radius);
+                        }
+                    }
+                }
+            }
+
+            if let Some(mut ed) = ent_drawer {
+                ed.set("show_ring_arrows", &(!is_replay).to_variant());
+                let present_ids: BTreeSet<u32> = entities.iter().map(|e| e.entity_id).collect();
+                let removed: Vec<u32> = self
+                    .synced_entities
+                    .iter()
+                    .copied()
+                    .filter(|id| !present_ids.contains(id))
+                    .collect();
+                for id in removed {
+                    ed.call("clear_ring", &[i64::from(id).to_variant()]);
+                    ed.call("remove_entity", &[i64::from(id).to_variant()]);
+                    self.synced_entities.remove(&id);
+                    self.synced_looks.remove(&id);
+                    self.live_ring_bases.remove(&id);
+                }
+
+                for e in &entities {
+                    let id_i64 = i64::from(e.entity_id);
+                    ed.call(
+                        "spawn_entity",
+                        &[id_i64.to_variant(), e.pos_x.to_variant(), e.pos_y.to_variant()],
+                    );
+                    self.synced_entities.insert(e.entity_id);
+
+                    let look_key = (e.skin.clone(), e.face.clone(), e.hat.clone());
+                    if self.synced_looks.get(&e.entity_id) != Some(&look_key) {
+                        ed.call(
+                            "set_entity_look",
+                            &[
+                                id_i64.to_variant(),
+                                GString::from(e.skin.as_str()).to_variant(),
+                                GString::from(e.face.as_str()).to_variant(),
+                                GString::from(e.hat.as_str()).to_variant(),
+                            ],
+                        );
+                        self.synced_looks.insert(e.entity_id, look_key);
+                    }
+
+                    let shown_name = if !e.is_target && show_names {
+                        e.name.as_str()
+                    } else {
+                        ""
+                    };
+                    ed.call(
+                        "set_entity_name",
+                        &[id_i64.to_variant(), GString::from(shown_name).to_variant()],
+                    );
+                    let name_col = Color::from_rgba(
+                        f32::from(e.color.r) / 255.0,
+                        f32::from(e.color.g) / 255.0,
+                        f32::from(e.color.b) / 255.0,
+                        1.0,
+                    );
+                    ed.call(
+                        "set_entity_name_color",
+                        &[id_i64.to_variant(), name_col.to_variant()],
+                    );
+
+                    let dead_ticks: i64 = if e.alive {
+                        -1
+                    } else {
+                        let since = e.dead_since_tick.unwrap_or(now_tick);
+                        i64::from(now_tick.saturating_sub(since).max(1))
+                    };
+                    ed.call(
+                        "set_entity_dead_ticks",
+                        &[id_i64.to_variant(), dead_ticks.to_variant()],
+                    );
+
+                    let on_turn_ring =
+                        e.alive && !e.is_target && turn_soldiers.contains(&e.entity_id);
+                    if on_turn_ring {
+                        let packed =
+                            pack_entity_ring_color(e.color.r, e.color.g, e.color.b, mirror_x);
+                        ed.set("team_color", &packed.to_variant());
+                        ed.call(
+                            "set_ring",
+                            &[
+                                id_i64.to_variant(),
+                                e.pos_x.to_variant(),
+                                e.pos_y.to_variant(),
+                                e.radius.to_variant(),
+                                ftick.to_variant(),
+                            ],
+                        );
+                        let base_v = if is_replay {
+                            ftick
+                        } else {
+                            *self.live_ring_bases.entry(e.entity_id).or_insert(ftick)
+                        };
+                        ed.call(
+                            "set_ring_base",
+                            &[id_i64.to_variant(), base_v.to_variant()],
+                        );
+                    } else {
+                        ed.call("clear_ring", &[id_i64.to_variant()]);
+                        self.live_ring_bases.remove(&e.entity_id);
+                    }
+                }
+            }
+
+            // 活跃与待飞曲线同步至 GraphwarPlane -> FunctionDrawer
+            for (fid, atick, packed_color, pts) in &scheduled_fns {
+                let sig = (*atick, pts.len());
+                if self.synced_functions.get(fid) != Some(&sig) {
+                    let mut flat = PackedFloat64Array::new();
+                    for &(px, py) in pts {
+                        flat.push(px);
+                        flat.push(py);
+                    }
+                    plane.call(
+                        "set_function_points",
+                        &[
+                            i64::from(*fid).to_variant(),
+                            flat.to_variant(),
+                            i64::from(*atick).to_variant(),
+                            i64::from(*packed_color).to_variant(),
+                        ],
+                    );
+                    self.synced_functions.insert(*fid, sig);
+                }
+            }
+            plane.bind_mut().feed_and_sync_transform();
+
+            // 特效定时落点与逐 tick 推进
+            if let Some(mut fx) = fx_drawer {
+                for sp in new_effects {
+                    self.deferred_effects.push(sp);
+                }
+                fx.call("set_now_tick", &[i64::from(now_tick).to_variant()]);
+                let mut remaining = Vec::new();
+                for sp in self.deferred_effects.drain(..) {
+                    if sp.start_tick <= now_tick {
+                        fx.call(
+                            "spawn_group",
+                            &[
+                                sp.pos_x.to_variant(),
+                                sp.pos_y.to_variant(),
+                                i64::from(sp.effect_type.code()).to_variant(),
+                            ],
+                        );
+                    } else {
+                        remaining.push(sp);
+                    }
+                }
+                self.deferred_effects = remaining;
+                if now_tick > self.last_effect_tick {
+                    let dt = f64::from(now_tick - self.last_effect_tick) / 60.0;
+                    fx.call("step", &[dt.to_variant()]);
+                    self.last_effect_tick = now_tick;
+                }
+            }
+        }
+
+        // 2. 函数输入框、偏移标签与 FxTextureButton
+        let shooter_ent = display_soldier
+            .and_then(|(_pid, sid)| entities.iter().find(|e| e.entity_id == sid));
+        let (sx, sy, steam, has_shooter) = match shooter_ent {
+            Some(e) => (e.pos_x, e.pos_y, i64::from(e.team), true),
+            None => (0.0, 0.0, 0, false),
+        };
+        let fmode_i64 = i64::from(func_mode.as_u8());
+
+        let mut edited_update_to_send: Option<String> = None;
+        if let Some(input) = &mut self.play_func_input {
+            input.bind_mut().sync_fx_button(fmode_i64);
+            if is_replay {
+                input.set_editable(false);
+                if input.has_focus() {
+                    input.release_focus();
+                }
+                let gexpr = GString::from(last_fired_expr.as_str());
+                if input.get_text() != gexpr {
+                    input.bind_mut().set_text_and_sync(gexpr.clone(), true);
+                }
+                input.bind_mut().sync_offset_label_for_expr(
+                    gexpr,
+                    sx,
+                    sy,
+                    steam,
+                    fmode_i64,
+                    has_shooter,
+                );
+            } else if let Some((pid, sid)) = local_turn {
+                input.set_editable(true);
+                let turn_key = (pid, sid, turn_count);
+                if self.last_local_turn_key != Some(turn_key) {
+                    self.last_local_turn_key = Some(turn_key);
+                    self.last_sent_func_text = input.get_text().to_string();
+                }
+                let cur_text = input.get_text().to_string();
+                if cur_text != self.last_sent_func_text {
+                    self.last_sent_func_text = cur_text.clone();
+                    edited_update_to_send = Some(cur_text);
+                }
+                input
+                    .bind_mut()
+                    .sync_offset_label(sx, sy, steam, fmode_i64, has_shooter);
+            } else {
+                input.set_editable(true);
+                input
+                    .bind_mut()
+                    .sync_offset_label(sx, sy, steam, fmode_i64, has_shooter);
+            }
+        }
+        if let (Some(expr), Some(client)) = (edited_update_to_send, self.live_client.as_mut()) {
+            let _ = client.send_function_update(&expr);
+        }
+
+        if let Some(play_node) = self.screens.get(GAME_SCREEN_NAME).cloned() {
+            if let Some(mut fire_btn) = GraphwarNodes::get_node_by_name_rec::<
+                godot::classes::BaseButton,
+            >(play_node.upcast::<Node>(), "FireButton")
+            {
+                fire_btn.set_disabled(is_replay);
+            }
+        }
+
+        // 3. PlayScreen 顶栏与复盘控件（Timer / ViewFunctions / PlayPause / YButton）
+        if let Some(psc) = &self.play_screen_control {
+            if fn_events != self.last_synced_function_events {
+                self.last_synced_function_events = fn_events;
+                psc.borrow_mut().on_function_event();
+            }
+            let snap = PlayScreenFrameSnapshot {
+                has_game_client: game_state != GameState::Disconnected,
+                now_tick,
+                end_of_turn_tick,
+                turn_limit,
+                turn_count,
+                game_state: game_state_byte,
+                function_mode: func_mode.as_u8(),
+                tick_override_nanos: tick_override,
+                pending: pending_fns,
+                player_names,
+                player_colors,
+                history,
+            };
+            let _ = psc.borrow_mut().process_snapshot(&snap);
+        }
+
+        // 4. 实时音频控制器（事件音效 + 飞行 humm 流式音高调制）
+        self.audio_tick = now_tick;
+        self.audio_tick_override_nanos = tick_override;
+        self.audio_active_functions = active_audio_fns;
+        if let Some(audio) = &self.audio_control {
+            let mut a = audio.borrow_mut();
+            for ev in audio_events {
+                match ev {
+                    LiveAudioEvent::EffectInfo {
+                        kind_code,
+                        start_tick,
+                    } => {
+                        let _ = a.effect_info_event(kind_code, start_tick);
+                    }
+                    LiveAudioEvent::SoldierInfo => {
+                        let _ = a.soldier_info_event();
+                    }
+                    LiveAudioEvent::EntityRemoved => {
+                        let _ = a.entity_removed_event();
+                    }
+                    LiveAudioEvent::GameStateReset(st) => {
+                        let _ = a.game_state_event(st);
+                    }
+                }
+            }
+            let mut combined = self.audio_active_functions.clone();
+            combined.extend(self.manual_audio_functions.iter().cloned());
+            let (aud_tick, aud_ftick, aud_override) = if !self.manual_audio_functions.is_empty() {
+                (self.audio_tick, self.audio_tick as f32, 0)
+            } else {
+                (now_tick, ftick as f32, tick_override)
+            };
+            a.process(true, aud_tick, aud_ftick, aud_override, &combined);
+        }
+    }
+
+    fn pump_live_backend_frame(&mut self) -> u32 {
+        let embedded_port = if self.embedded_server.is_some() && self.live_server_port > 0 {
+            Some(self.live_server_port)
+        } else {
+            None
+        };
+        let room_info = embedded_port.and_then(|p| self.build_live_broadcast(p));
+        let mut host = LiveRootBackendHost {
+            live_client: &mut self.live_client,
+            embedded_server_port: embedded_port,
+            room_info,
+            ticks_stepped: 0,
+            replay_steps: 0,
+            lan_pumps: 0,
+            broker_pumps: 0,
+            last_lan_port: None,
+        };
+        let _steps = self.backend.borrow_mut().process(&mut host);
+        let ticks_stepped = host.ticks_stepped;
+        self.backend_process_calls += 1;
+        self.live_ticks_total += i64::from(ticks_stepped);
+
+        // 1. 驱动原版对局状态迁移表（Connecting / Setup / Match / EndingGame / Disconnected）
+        let current_state = self
+            .live_client
+            .as_ref()
+            .and_then(|c| GraphwarGameState::from_u8(c.game_state_byte()));
+        let mut collector = TransitionCollector {
+            disconnect_reason: self
+                .live_client
+                .as_ref()
+                .and_then(|c| c.disconnect_reason()),
+            ..TransitionCollector::default()
+        };
+        let transitioned = process_game_state_transition(
+            &mut self.control_state,
+            &mut collector,
+            current_state,
+        );
+        if transitioned {
+            if collector.plane_clear_state {
+                self.clear_live_play_visuals();
+            }
+            if collector.update_endgame_popup {
+                self.populate_live_endgame_popup();
+                self.check_and_save_live_campaign_level();
+            }
+            if collector.check_save_level {
+                self.check_and_save_live_campaign_level();
+            }
+            if let Some(reason) = collector.disconnected_label {
+                self.set_disconnected_label_text(&reason);
+            }
+            if collector.stop_session {
+                self.stop_live_session();
+            }
+            if collector.stop_lan_and_broker {
+                let mut backend = self.backend.borrow_mut();
+                let _ = backend.stop_lan_broadcaster();
+                let _ = backend.stop_server_broker_handler();
+            }
+            for scr in collector.show_screens {
+                self.show_screen_internal(scr);
+            }
+            for pop in collector.show_popups {
+                if pop == Screen::DisconnectedPopUp {
+                    if let Some(cp) = self.screens.get_mut(Screen::ConnectingPopUp.name()) {
+                        cp.set_visible(false);
+                    }
+                }
+                self.show_pop_up_internal(pop);
+            }
+        }
+
+        // 2. 同步 LiveSetupControl 与聊天流，并排空待发 C2S 请求
+        let mut chat_incoming: Vec<(u32, String)> = Vec::new();
+        let mut sync_setup = false;
+        if let Some(client) = self.live_client.as_mut() {
+            chat_incoming.extend(client.pending_chat_messages.drain(..));
+            if client.setup_state_dirty {
+                client.setup_state_dirty = false;
+                sync_setup = true;
+            }
+        }
+        if let Some(setup_ctrl) = &self.setup_control {
+            if sync_setup {
+                if let Some(client) = &self.live_client {
+                    setup_ctrl.borrow_mut().sync_from_live_client(
+                        client,
+                        self.embedded_server.is_some(),
+                        self.live_server_port,
+                    );
+                }
+            }
+            for (cid, msg) in chat_incoming {
+                setup_ctrl.borrow_mut().push_chat_message(cid, msg);
+            }
+            let dirty = setup_ctrl.borrow_mut().process();
+            if dirty {
+                let port = if self.live_server_port > 0 {
+                    self.live_server_port
+                } else {
+                    DEFAULT_LOCAL_SERVER_PORT
+                };
+                {
+                    let mut backend = self.backend.borrow_mut();
+                    if backend.is_live_lan_running() {
+                        if let Some(info) = setup_ctrl.borrow().to_broadcast(port) {
+                            let _ = backend.set_live_lan_room_info(info, port);
+                        }
+                    }
+                }
+                let snapshot = setup_ctrl.borrow().snapshot_dict();
+                if let Some(mut app) = self.app_node() {
+                    if app.has_method("_sync_setup_state_from_root") {
+                        app.call("_sync_setup_state_from_root", &[snapshot.to_variant()]);
+                    }
+                }
+            }
+        }
+        self.dispatch_setup_outbound_c2s();
+
+        // 3. 同步对局界面、五大绘制层与音频
+        if self.live_client.is_some() {
+            self.sync_live_client_to_scene();
+        } else if let Some(audio) = &self.audio_control {
+            let has_funcs =
+                !self.audio_active_functions.is_empty() || !self.manual_audio_functions.is_empty();
+            let needs_pump = {
+                let a = audio.borrow();
+                a.core.pending() > 0 || has_funcs || a.has_active_humm_players()
+            };
+            if needs_pump {
+                if has_funcs && self.audio_tick_override_nanos != HUMM_PAUSED_SENTINEL {
+                    self.audio_tick = self.audio_tick.wrapping_add(1);
+                }
+                let mut combined = self.audio_active_functions.clone();
+                combined.extend(self.manual_audio_functions.iter().cloned());
+                audio.borrow_mut().process(
+                    true,
+                    self.audio_tick,
+                    self.audio_tick as f32,
+                    self.audio_tick_override_nanos,
+                    &combined,
+                );
+            }
+        }
+
+        ticks_stepped
     }
 
     /// 真场景模式下挂载 `LivePlayerScreenControl`、填充商品网格、同步静音并连接 `IAP_holder` 信号。
@@ -4525,6 +6192,7 @@ impl INode for GraphwarRootNode {
         let player_config = GraphwarPlayerConfig::new(&mut cfg_file, &mut cfg_env);
         let (button_tx, button_rx) = mpsc::channel();
         let (lan_connect_tx, lan_connect_rx) = mpsc::channel();
+        let (func_fire_tx, func_fire_rx) = mpsc::channel();
         let broker_addr = std::env::var("GW2_BROKER_ADDR")
             .ok()
             .and_then(|s| s.trim().parse::<std::net::SocketAddr>().ok());
@@ -4553,6 +6221,27 @@ impl INode for GraphwarRootNode {
             audio_tick: 0,
             audio_tick_override_nanos: 0,
             audio_active_functions: Vec::new(),
+            manual_audio_functions: Vec::new(),
+            embedded_server: None,
+            live_client: None,
+            live_server_port: 0,
+            play_plane: None,
+            play_func_input: None,
+            func_fire_tx,
+            func_fire_rx,
+            synced_entities: BTreeSet::new(),
+            synced_looks: HashMap::new(),
+            synced_functions: HashMap::new(),
+            live_ring_bases: HashMap::new(),
+            deferred_effects: Vec::new(),
+            last_effect_tick: 0,
+            last_synced_function_events: 0,
+            last_sent_func_text: String::new(),
+            last_local_turn_key: None,
+            last_disconnect_reason: String::new(),
+            campaign_seed_counter: 0,
+            backend_process_calls: 0,
+            live_ticks_total: 0,
             button_manager: None,
             button_tx,
             button_rx,
@@ -4590,11 +6279,13 @@ impl INode for GraphwarRootNode {
         self.apply_version_label_if_present();
     }
 
-    /// `_process`：排空 `ButtonManager` 命令通道、驱动实时 `GraphwarBackend` LAN/Broker 网络、
-    /// 消费 `GraphwarLanVBox` Join 通道、驱动 `LiveReplayScreenControl` 主线程每帧 1 条加载、
-    /// 驱动 `LiveSetupControl` 9 段房间与聊天同步，以及驱动实时 `GodotAudioControl::process`。
+    /// `_process`：排空 `ButtonManager` 命令与 `GraphwarFunctionInput` 提交通道、
+    /// 消费 `GraphwarLanVBox` Join 与 `LiveReplayScreenControl` 回放通道、
+    /// 驱动原版 60 Hz `GraphwarBackend::process`（含回放/对局客户端/LAN/Broker）、
+    /// 执行对局状态迁移与 `LiveSetupControl` / `PlayScreen` 五大绘制层 / `GodotAudioControl` 同步。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
+
         let mut pending = Vec::new();
         while let Ok(cmd) = self.button_rx.try_recv() {
             pending.push(cmd);
@@ -4616,86 +6307,51 @@ impl INode for GraphwarRootNode {
             }
         }
 
-        // 驱动实时 LAN UDP 广播与 Global Broker TCP 连接。
-        let _ = self.backend.borrow_mut().process_live_network();
-
-        // 排空 GraphwarLanVBox 投递的远端 Join 请求，以及 ReplayScreenControl 投递的回放选择。
-        let mut direct_actions = VarArray::new();
-        while let Ok(addr) = self.lan_connect_rx.try_recv() {
-            let _ = self.backend.borrow_mut().connect_remote_server(&addr);
-            let _ = self.backend.borrow_mut().clear_live_lan_room_info();
-            if let Some(setup) = &self.setup_control {
-                setup.borrow_mut().stop_session();
+        let mut pending_fires = Vec::new();
+        while let Ok(expr) = self.func_fire_rx.try_recv() {
+            pending_fires.push(expr);
+        }
+        for expr in pending_fires {
+            if let Some(client) = self.live_client.as_mut() {
+                let _ = client.send_function_fire(&expr);
             }
-            direct_actions.push(&AppBridgeAction::ConnectRemote(addr.to_string()).to_variant_dict());
         }
 
+        // 排空 GraphwarLanVBox 投递的远端 Join 请求，直接启动实时 Rust TCP 客户端。
+        let mut pending_joins = Vec::new();
+        while let Ok(addr) = self.lan_connect_rx.try_recv() {
+            pending_joins.push(addr);
+        }
+        for addr in pending_joins {
+            let _ = self.start_live_remote_session(addr, true);
+        }
+
+        // 驱动主线程每帧 1 条回放扫描，并直接启动实时 Rust GraphwarReplayPlayer。
         if let Some(replay_ctrl) = &self.replay_screen_control {
             let _ = replay_ctrl.borrow_mut().process();
         }
+        let mut pending_replay_events: Option<LoadedGame> = None;
         if let Some(events_rx) = &self.replay_events_rx {
-            while events_rx.try_recv().is_ok() {}
+            while let Ok(evs) = events_rx.try_recv() {
+                pending_replay_events = Some(evs);
+            }
         }
+        let mut pending_replay_path: Option<String> = None;
         if let Some(path_rx) = &self.replay_path_rx {
             while let Ok(path) = path_rx.try_recv() {
                 self.last_selected_replay_path = path.clone();
-                direct_actions.push(&AppBridgeAction::PlayReplay(path).to_variant_dict());
+                pending_replay_path = Some(path);
             }
         }
-
-        if !direct_actions.is_empty() {
-            if let Some(mut app) = self.app_node() {
-                if app.has_method("_apply_root_actions") {
-                    app.call_deferred("_apply_root_actions", &[direct_actions.to_variant()]);
-                }
-            }
+        if let Some(events) = pending_replay_events {
+            let _ = self.start_live_replay_events(events, pending_replay_path);
+        } else if let Some(path) = pending_replay_path {
+            let _ = self.start_live_replay_path(&path);
         }
 
-        // 驱动实时 SetupControl 9 段同步（含玩家行、RankIcon、4 模式图标、ChatPopUp、GameIpLabel）。
-        if let Some(setup_ctrl) = &self.setup_control {
-            let dirty = setup_ctrl.borrow_mut().process();
-            if dirty {
-                {
-                    let mut backend = self.backend.borrow_mut();
-                    if backend.is_live_lan_running() {
-                        if let Some(info) =
-                            setup_ctrl.borrow().to_broadcast(DEFAULT_LOCAL_SERVER_PORT)
-                        {
-                            let _ =
-                                backend.set_live_lan_room_info(info, DEFAULT_LOCAL_SERVER_PORT);
-                        }
-                    }
-                }
-                let snapshot = setup_ctrl.borrow().snapshot_dict();
-                if let Some(mut app) = self.app_node() {
-                    if app.has_method("_sync_setup_state_from_root") {
-                        app.call("_sync_setup_state_from_root", &[snapshot.to_variant()]);
-                    }
-                }
-            }
-        }
-
-        if let Some(audio) = &self.audio_control {
-            let needs_pump = {
-                let a = audio.borrow();
-                a.core.pending() > 0
-                    || !self.audio_active_functions.is_empty()
-                    || a.has_active_humm_players()
-            };
-            if needs_pump {
-                if !self.audio_active_functions.is_empty()
-                    && self.audio_tick_override_nanos != HUMM_PAUSED_SENTINEL
-                {
-                    self.audio_tick = self.audio_tick.wrapping_add(1);
-                }
-                audio.borrow_mut().process(
-                    true,
-                    self.audio_tick,
-                    self.audio_tick as f32,
-                    self.audio_tick_override_nanos,
-                    &self.audio_active_functions,
-                );
-            }
+        // 驱动原版 60 Hz GraphwarBackend::process（回放/游戏客户端/LAN/Broker）及全套实时控制器同步。
+        if self.wiring.is_none() {
+            let _ = self.pump_live_backend_frame();
         }
     }
 }
@@ -6068,8 +7724,8 @@ impl GraphwarRootNode {
             .iter()
             .map(|p| (f64::from(p.x), f64::from(p.y)))
             .collect();
-        self.audio_active_functions.retain(|f| f.id != fid);
-        self.audio_active_functions.push(ActiveFunctionSnapshot {
+        self.manual_audio_functions.retain(|f| f.id != fid);
+        self.manual_audio_functions.push(ActiveFunctionSnapshot {
             id: fid,
             active_tick: atick,
             points: pts,
@@ -6084,6 +7740,8 @@ impl GraphwarRootNode {
     #[func]
     fn audio_clear_humm_trajectories(&mut self) {
         self.audio_active_functions.clear();
+        self.manual_audio_functions.clear();
+        self.audio_tick_override_nanos = 0;
         self.pump_audio_frame();
     }
 
@@ -6091,6 +7749,8 @@ impl GraphwarRootNode {
     #[func]
     fn audio_stop_all(&mut self) {
         self.audio_active_functions.clear();
+        self.manual_audio_functions.clear();
+        self.audio_tick_override_nanos = 0;
         if let Some(audio) = &self.audio_control {
             audio.borrow_mut().stop_all();
         }
@@ -6458,6 +8118,456 @@ impl GraphwarRootNode {
                 None => GString::new(),
             },
             None => GString::new(),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Wave 4 Slice 3A：实时 60 Hz Rust 对局/联机/回放运行时控制与观测接口
+    // -----------------------------------------------------------------------
+
+    #[func]
+    fn live_client_active(&self) -> bool {
+        self.live_client.is_some()
+    }
+
+    #[func]
+    fn live_server_active(&self) -> bool {
+        self.embedded_server.is_some()
+    }
+
+    #[func]
+    fn live_server_port(&self) -> i64 {
+        i64::from(self.live_server_port)
+    }
+
+    #[func]
+    fn live_game_state(&self) -> GString {
+        let name = self
+            .live_client
+            .as_ref()
+            .map(|c| c.game_state().as_str())
+            .unwrap_or("None");
+        GString::from(name)
+    }
+
+    #[func]
+    fn live_game_state_byte(&self) -> i64 {
+        self.live_client
+            .as_ref()
+            .map(|c| i64::from(c.game_state_byte()))
+            .unwrap_or(-1)
+    }
+
+    #[func]
+    fn live_process_ticks_total(&self) -> i64 {
+        self.live_ticks_total
+    }
+
+    #[func]
+    fn live_backend_process_calls(&self) -> i64 {
+        self.backend_process_calls
+    }
+
+    #[func]
+    fn live_last_disconnect_reason(&self) -> GString {
+        GString::from(self.last_disconnect_reason.as_str())
+    }
+
+    #[func]
+    fn live_state_snapshot(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let Some(client) = &self.live_client else {
+            d.set("active", false);
+            return d;
+        };
+        d.set("active", true);
+        d.set("game_state", &GString::from(client.game_state().as_str()));
+        d.set("game_state_byte", i64::from(client.game_state_byte()));
+        d.set("is_replay", client.is_replay());
+        d.set("paused", client.is_paused());
+        d.set("tick", i64::from(client.current_tick()));
+        d.set("fractional_tick", client.fractional_tick());
+        d.set("replay_end_tick", i64::from(client.replay_end_tick()));
+        d.set("replay_event_count", client.replay_event_count() as i64);
+        d.set("turn_count", i64::from(client.turn_count()));
+        d.set(
+            "turn_limit",
+            client.turn_limit().map(i64::from).unwrap_or(-1),
+        );
+        d.set(
+            "end_of_turn_tick",
+            client.end_of_turn_tick().map(i64::from).unwrap_or(-1),
+        );
+        d.set("room_name", &GString::from(client.room_name().as_str()));
+        d.set("locked", client.is_locked());
+        d.set("axis_mode", i64::from(client.axis_mode().as_u8()));
+        d.set("function_mode", i64::from(client.function_mode().as_u8()));
+        d.set("turn_mode", i64::from(client.turn_mode().as_u8()));
+        d.set("time_mode", i64::from(client.time_mode().as_u8()));
+        d.set(
+            "connection_id",
+            client.local_connection_id.map(i64::from).unwrap_or(-1),
+        );
+        d.set("winner_byte", i64::from(client.winner_byte()));
+        d.set("mirror_x", client.mirror_x());
+        d.set("frames_sent", client.frames_sent as i64);
+        d.set("frames_received", client.frames_received as i64);
+        d.set("server_port", i64::from(self.live_server_port));
+        d.set("can_fire", client.active_local_human_turn().is_some());
+        d.set("state_sync_count", client.state_sync_progress() as i64);
+        d.set(
+            "show_names",
+            self.play_screen_control
+                .as_ref()
+                .map(|p| p.borrow().show_names())
+                .unwrap_or(true),
+        );
+        d.set(
+            "last_fired_expression",
+            &GString::from(client.last_fired_expression.as_str()),
+        );
+        d.set(
+            "last_corrected_function",
+            &GString::from(client.last_corrected_function.as_str()),
+        );
+        d.set("obstacle_count", client.current_obstacles.len() as i64);
+        let mut obs_arr = VarArray::new();
+        for &(ox, oy, orad) in &client.current_obstacles {
+            let mut od = VarDictionary::new();
+            od.set("x", ox);
+            od.set("y", oy);
+            od.set("r", orad);
+            obs_arr.push(&od);
+        }
+        d.set("obstacles", &obs_arr);
+
+        let mut ev_counts = VarDictionary::new();
+        for (k, &v) in &client.event_counts {
+            ev_counts.set(k.as_str(), i64::from(v));
+        }
+        d.set("event_counts", &ev_counts);
+
+        let mut eff_counts = VarDictionary::new();
+        for (k, &v) in &client.effect_spawn_counts {
+            eff_counts.set(k.as_str(), i64::from(v));
+        }
+        d.set("effect_counts", &eff_counts);
+        if let Some((ex, ey)) = client.last_effect_pos {
+            d.set("last_effect_x", ex);
+            d.set("last_effect_y", ey);
+        }
+        if let Some((owner_id, sx, sy, ex)) = client.last_function_points {
+            let mut fp_d = VarDictionary::new();
+            fp_d.set("owner_id", i64::from(owner_id));
+            fp_d.set("start_x", sx);
+            fp_d.set("start_y", sy);
+            fp_d.set("end_x", ex);
+            d.set("last_function_points", &fp_d);
+        }
+        d.set("history_count", client.function_history.len() as i64);
+        d.set(
+            "active_function_count",
+            client.active_functions_snapshot().len() as i64,
+        );
+
+        let mut local_ids = PackedInt64Array::new();
+        for &pid in client.local_player_ids() {
+            local_ids.push(i64::from(pid));
+        }
+        d.set("local_player_ids", &local_ids);
+
+        let mut turn_ids = PackedInt64Array::new();
+        for sid in client.current_turn_soldiers() {
+            turn_ids.push(i64::from(sid));
+        }
+        d.set("turn_soldiers", &turn_ids);
+
+        let mut checkpoints = PackedInt64Array::new();
+        for cp in client.replay_checkpoints() {
+            checkpoints.push(i64::from(cp));
+        }
+        d.set("replay_checkpoints", &checkpoints);
+
+        let mut ents = VarArray::new();
+        for e in client.entities_snapshot() {
+            let mut ed = VarDictionary::new();
+            ed.set("id", i64::from(e.entity_id));
+            ed.set(
+                "owner_id",
+                e.owner_player_id.map(i64::from).unwrap_or(-1),
+            );
+            ed.set("is_target", e.is_target);
+            ed.set("team", i64::from(e.team));
+            ed.set("x", e.pos_x);
+            ed.set("y", e.pos_y);
+            ed.set("radius", e.radius);
+            ed.set("alive", e.alive);
+            ed.set("name", &GString::from(e.name.as_str()));
+            ed.set("skin", &GString::from(e.skin.as_str()));
+            ed.set("face", &GString::from(e.face.as_str()));
+            ed.set("hat", &GString::from(e.hat.as_str()));
+            ents.push(&ed);
+        }
+        d.set("entities", &ents);
+
+        let mut players = VarArray::new();
+        for p in client.players_snapshot() {
+            let mut pd = VarDictionary::new();
+            pd.set("player_id", i64::from(p.player_id));
+            pd.set("connection_id", i64::from(p.connection_id));
+            pd.set("is_bot", p.is_bot);
+            pd.set("bot_tier", i64::from(p.bot_tier));
+            pd.set("team", i64::from(p.team));
+            pd.set("soldiers", i64::from(p.soldiers));
+            pd.set("name", &GString::from(p.name.as_str()));
+            pd.set("skin", &GString::from(p.skin.as_str()));
+            pd.set("face", &GString::from(p.face.as_str()));
+            pd.set("hat", &GString::from(p.hat.as_str()));
+            pd.set("rank", p.rank.map(i64::from).unwrap_or(-1));
+            players.push(&pd);
+        }
+        d.set("players", &players);
+        d
+    }
+
+    #[func]
+    fn live_start_campaign(&mut self, level_index: i64) -> bool {
+        let clamped = level_index.clamp(0, (CAMPAIGN_LEVEL_COUNT as i64) - 1);
+        let key = format!("level_{clamped}");
+        self.start_live_campaign_level(&key)
+    }
+
+    #[func]
+    fn live_create_host(&mut self) -> i64 {
+        if self.start_live_host_session() {
+            i64::from(self.live_server_port)
+        } else {
+            -1
+        }
+    }
+
+    #[func]
+    fn live_connect_remote(&mut self, addr: GString, request_player: bool) -> bool {
+        let raw = addr.to_string();
+        let Ok(parsed) = raw.trim().parse::<std::net::SocketAddr>() else {
+            return false;
+        };
+        self.start_live_remote_session(parsed, request_player)
+    }
+
+    #[func]
+    fn live_start_replay_path(&mut self, path: GString) -> bool {
+        self.start_live_replay_path(&path.to_string())
+    }
+
+    #[func]
+    fn live_start_replay_text(&mut self, text: GString) -> bool {
+        let events = parse_event_lines(&text.to_string());
+        self.start_live_replay_events(events, None)
+    }
+
+    #[func]
+    fn live_replay_toggle_pause(&mut self) -> bool {
+        let paused = self
+            .live_client
+            .as_mut()
+            .map(|c| c.replay_toggle_pause())
+            .unwrap_or(false);
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_hidden_muted(paused);
+        }
+        self.sync_live_client_to_scene();
+        paused
+    }
+
+    #[func]
+    fn live_replay_set_paused(&mut self, paused: bool) -> bool {
+        let now_paused = self
+            .live_client
+            .as_mut()
+            .map(|c| c.replay_set_paused(paused))
+            .unwrap_or(false);
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_hidden_muted(now_paused);
+        }
+        self.sync_live_client_to_scene();
+        now_paused
+    }
+
+    #[func]
+    fn live_replay_next_checkpoint(&mut self) -> i64 {
+        if let Some(client) = self.live_client.as_mut() {
+            client.replay_next_checkpoint();
+        }
+        self.sync_live_client_to_scene();
+        self.live_client
+            .as_ref()
+            .map(|c| i64::from(c.current_tick()))
+            .unwrap_or(-1)
+    }
+
+    #[func]
+    fn live_replay_prev_checkpoint(&mut self) -> i64 {
+        self.clear_live_play_visuals();
+        if let Some(client) = self.live_client.as_mut() {
+            client.replay_prev_checkpoint();
+        }
+        self.sync_live_client_to_scene();
+        self.live_client
+            .as_ref()
+            .map(|c| i64::from(c.current_tick()))
+            .unwrap_or(-1)
+    }
+
+    #[func]
+    fn live_replay_seek(&mut self, target_tick: i64) -> i64 {
+        let target = target_tick.max(0) as u32;
+        let rewind = self
+            .live_client
+            .as_ref()
+            .is_some_and(|c| target < c.current_tick());
+        if rewind {
+            self.clear_live_play_visuals();
+        }
+        if let Some(client) = self.live_client.as_mut() {
+            client.replay_seek_tick(target);
+        }
+        self.sync_live_client_to_scene();
+        self.live_client
+            .as_ref()
+            .map(|c| i64::from(c.current_tick()))
+            .unwrap_or(-1)
+    }
+
+    #[func]
+    fn live_replay_step_ticks(&mut self, ticks: i64) -> i64 {
+        let count = ticks.clamp(0, 10_000) as u32;
+        let ran = self
+            .live_client
+            .as_mut()
+            .map(|c| c.replay_advance_ticks(count))
+            .unwrap_or(0);
+        self.sync_live_client_to_scene();
+        i64::from(ran)
+    }
+
+    #[func]
+    fn live_key_input(&mut self, cmd: GString) -> bool {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        let Some(input) = &mut self.play_func_input else {
+            return false;
+        };
+        let ok = input.bind_mut().apply_button_command(cmd);
+        if ok {
+            self.sync_live_client_to_scene();
+        }
+        ok
+    }
+
+    #[func]
+    fn live_handle_unhandled_key(&mut self, event: Option<Gd<InputEventKey>>) -> bool {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        let play_visible = self
+            .screens
+            .get(GAME_SCREEN_NAME)
+            .is_some_and(|n| n.is_visible());
+        if !play_visible {
+            return false;
+        }
+        let Some(input) = &mut self.play_func_input else {
+            return false;
+        };
+        input.bind_mut().handle_unhandled_key(event)
+    }
+
+    #[func]
+    fn live_fire_expression(&mut self, expr: GString) -> bool {
+        let s = expr.to_string();
+        if let Some(input) = &mut self.play_func_input {
+            input.bind_mut().set_text_and_sync(expr, true);
+        }
+        let sent = self
+            .live_client
+            .as_mut()
+            .is_some_and(|c| c.send_function_fire(&s));
+        self.sync_live_client_to_scene();
+        sent
+    }
+
+    #[func]
+    fn live_fire_current(&mut self) -> bool {
+        let expr = self
+            .play_func_input
+            .as_ref()
+            .map(|i| i.get_text().to_string())
+            .unwrap_or_default();
+        self.live_client
+            .as_mut()
+            .is_some_and(|c| c.send_function_fire(&expr))
+    }
+
+    #[func]
+    fn live_send_start_game(&mut self) -> bool {
+        self.live_client
+            .as_mut()
+            .is_some_and(|c| c.send_start_game())
+    }
+
+    #[func]
+    fn live_send_add_bot(&mut self, strength: i64) -> bool {
+        self.live_client
+            .as_mut()
+            .is_some_and(|c| c.send_add_bot(strength.max(0) as u32))
+    }
+
+    #[func]
+    fn live_send_chat(&mut self, message: GString) -> bool {
+        self.live_client
+            .as_mut()
+            .is_some_and(|c| c.send_chat(&message.to_string()))
+    }
+
+    #[func]
+    fn live_disconnect(&mut self) {
+        self.stop_live_session();
+    }
+
+    #[func]
+    fn live_pump_once(&mut self) -> i64 {
+        i64::from(self.pump_live_backend_frame())
+    }
+
+    #[func]
+    fn live_plane_points(&self) -> PackedVector2Array {
+        let Some(plane) = &self.play_plane else {
+            return PackedVector2Array::new();
+        };
+        let mut out = PackedVector2Array::new();
+        for child in plane.get_children().iter_shared() {
+            if child.get_class().to_string() != "FunctionDrawer" {
+                continue;
+            }
+            for sub in child.get_children().iter_shared() {
+                if let Ok(line) = sub.try_cast::<godot::classes::Line2D>() {
+                    let pts = line.get_points();
+                    if !pts.is_empty() {
+                        out = pts;
+                        return out;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[func]
+    fn live_set_axis_mode(&mut self, mode: i64) {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        if let Some(plane) = &mut self.play_plane {
+            plane.bind_mut().set_axis_mode(mode);
         }
     }
 }

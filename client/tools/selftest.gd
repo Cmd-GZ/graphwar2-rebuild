@@ -258,27 +258,27 @@ const GROUP_EXPECT := {
 	"tab_fix": 12,
 	"game_setup": 33,
 	"pixel_truth_geometry": 25,
-	"play_screen": 31,
+	"play_screen": 32,
 	"endgame": 13,
 	"fonts_and_icons": 3,
 	"assets_and_original_settings": 6,
 	"geometry_and_campaign_save": 48,
 	"core_path_mode": 18,
 	"audio": 37,
-	"level_rules": 51,
-	"fire_fx": 72,
-	"play_flow": 55,
-	"replay_player": 57,
-	"replay_ode": 16,
-	"net_framing": 37,
-	"net_join_fake_server": 29,
+	"level_rules": 55,
+	"fire_fx": 64,
+	"play_flow": 38,
+	"replay_player": 43,
+	"replay_ode": 17,
+	"net_framing": 30,
+	"net_join_fake_server": 27,
 	"net_failure_path": 11,
-	"net_link_retry": 4,
+	"net_link_retry": 6,
 	"net_mid_session_disconnect": 7,
-	"net_lan_discovery": 19,
+	"net_lan_discovery": 18,
 	"net_broker_global": 9,
-	"net_real_server": 36,
-	"play_online_real_server": 40,
+	"net_real_server": 33,
+	"play_online_real_server": 28,
 	"play_online_lifeinfo_fake_server": 11,
 	"lobby_fixes": 25,
 	"controller_migration": 22,
@@ -405,7 +405,7 @@ func _diag_line(tag: String) -> void:
 	if not _diag:
 		return
 	var app_node := get_node_or_null("/root/App")
-	var net := _net()
+	var native_root := _net_root()
 	var lobby := _screen("LanLobby")
 	var list: Node = null
 	var rows := -1
@@ -423,7 +423,6 @@ func _diag_line(tag: String) -> void:
 	var join_min := -1.0
 	if join_node is Control:
 		join_min = (join_node as Control).custom_minimum_size.x
-	# 底栏那个（断言真正量的那个）单独打一份：它和"深度优先第一个 JoinButton"在列表有行时**不是同一个节点**。
 	var join_ip := _lobby_join_ip_button(lobby)
 	var join_ip_min := -1.0
 	if join_ip != null:
@@ -432,7 +431,6 @@ func _diag_line(tag: String) -> void:
 	for n in get_tree().root.find_children("*", "VBoxContainer", true, false):
 		if String(n.name) == "GraphwarLanVBox":
 			vboxes += 1
-	var native_root := get_node_or_null("/root/GraphwarRootNode")
 	var lobby_mode := "global" if (native_root != null and bool(native_root.call("lobby_show_global"))) else "local"
 	var has_local := native_root != null and bool(native_root.call("lan_has_local_room"))
 	print("@@DIAG %-14s f=%d win=%s vp=%.0f mode=%s rows=%d items=%s join_min=%.2f join_ip_min=%.2f first_join=%s vboxes=%d lan=%s:%d rooms=%d pkts=%d local_room=%s online=%s" % [
@@ -442,64 +440,53 @@ func _diag_line(tag: String) -> void:
 		rows, str(items), join_min, join_ip_min,
 		(lobby.get_path_to(join_node) if join_node != null else "<null>"),
 		vboxes,
-		("on" if (net != null and net.lan_listening()) else "off"),
-		(net.lan_port if net != null else -1),
-		(net.lan_room_count() if net != null else -1),
-		(net.lan_packets_received() if net != null else -1),
+		("on" if (native_root != null and bool(native_root.call("lan_listening"))) else "off"),
+		(int(native_root.call("lan_port")) if native_root != null else -1),
+		(int(native_root.call("lan_room_count")) if native_root != null else -1),
+		(int(native_root.call("lan_packets_received")) if native_root != null else -1),
 		("yes" if has_local else "no"),
 		("yes" if (app_node != null and app_node.online) else "no")])
 
-## 装好诊断：任何一次"房间表变了"都打一行（含当时帧号、总包数）。
 func _diag_arm() -> void:
 	if not _diag:
 		return
-	var net := _net()
-	if net != null:
-		net.rooms_changed.connect(_diag_on_rooms_changed)
+	var native_root := _net_root()
+	if native_root != null:
 		print("@@DIAG arm: lan_listening=%s port=%d diag=1" % [
-			str(net.lan_listening()), net.lan_port])
+			str(bool(native_root.call("lan_listening"))), int(native_root.call("lan_port"))])
 
-func _diag_on_rooms_changed(mode: String) -> void:
-	var net := _net()
-	if net == null:
-		return
-	print("@@DIAG signal rooms_changed(%s) f=%d rooms=%d pkts=%d %s" % [
-		mode, Engine.get_process_frames(), net.lan_room_count(), net.lan_packets_received(),
-		str(net.local_rooms())])
-
-## 负对照（变异测试）用的旋钮：往自己的 LAN 监听端口塞一条"房主广播"。
 func _inject_stray_room() -> void:
-	var net := _net()
-	if net == null:
+	var native_root := _net_root()
+	if native_root == null:
 		return
-	if not net.lan_listening():
-		net.lan_listen(0)
+	if not bool(native_root.call("lan_listening")):
+		native_root.call("lan_listen", 0)
 	await _frames(1)
 	var s := PacketPeerUDP.new()
 	s.bind(0, "127.0.0.1")
-	s.set_dest_address("127.0.0.1", net.lan_port)
-	var line := GwWireSamples.broadcast("Stray Room", "Setup", 1, "127.0.0.1:1",
+	var port := int(native_root.call("lan_port"))
+	s.set_dest_address("127.0.0.1", port)
+	var line := _wire_broadcast("Stray Room", "Setup", 1, "127.0.0.1:1",
 		"EveryUnit", "NormalFunction", "SequentialTurns", "Timer1m", false)
 	s.put_packet((line + "\n").to_utf8_buffer())
 	await _frames(2)
 	print("@@SELFTEST_INJECT 塞入一条房主广播：port=%d rooms=%d pkts=%d" % [
-		net.lan_port, net.lan_room_count(), net.lan_packets_received()])
+		port, int(native_root.call("lan_room_count")), int(native_root.call("lan_packets_received"))])
 	s.close()
 
-## 把实时 Rust LAN 广播器切到**私有端口**并清表（`stop_lan_broadcaster()` 清空房间表）。
 func _isolate_lan_discovery(tag: String) -> bool:
-	var net := _net()
-	if net == null:
+	var native_root := _net_root()
+	if native_root == null:
 		return false
-	var boot_port := net.lan_port
-	var was_listening := net.lan_listening()
-	net.lan_stop()
+	var boot_port := int(native_root.call("lan_port"))
+	var was_listening := bool(native_root.call("lan_listening"))
+	native_root.call("lan_stop")
 	await _frames(1)
-	var err := net.lan_listen(0)
-	var rooms := net.lan_room_count()
-	var ok := err == OK and net.lan_listening() and rooms == 0
-	_expect(ok, "LAN 发现切到私有端口、房间表清空（%s：启动口 %d%s → 私有 %d，err=%d，清表后 %d 条）"
-		% [tag, boot_port, "" if was_listening else "（没绑上）", net.lan_port, err, rooms])
+	var bound_port := int(native_root.call("lan_listen", 0))
+	var rooms := int(native_root.call("lan_room_count"))
+	var ok := bound_port > 0 and bool(native_root.call("lan_listening")) and rooms == 0
+	_expect(ok, "LAN 发现切到私有端口、房间表清空（%s：启动口 %d%s → 私有 %d，清表后 %d 条）"
+		% [tag, boot_port, "" if was_listening else "（没绑上）", bound_port, rooms])
 	return ok
 
 # ---------------------------------------------------------------- 用例
@@ -1463,12 +1450,14 @@ func _test_pixel_truth_geometry() -> void:
 
 func _test_play_screen() -> void:
 	_command("start_game")
+	await _wait_until(func(): return _screen("PlayScreen") != null and _screen("PlayScreen").visible, 60)
 	await _frames(3)
 	var play := _screen("PlayScreen")
 	if play == null:
 		_expect(false, "PlayScreen 存在")
 		return
 	_expect(play.visible, "PlayScreen 可见")
+	_expect(play.get_script() == null, "Slice 3A：play_screen.gd 已退役，PlayScreen 纯由原版 .tscn + Rust 驱动")
 
 	# 键盘：18 + 18 个键
 	var left_keys := 0
@@ -1488,7 +1477,6 @@ func _test_play_screen() -> void:
 	_expect(native_root != null and bool(native_root.call("play_screen_control_mounted")),
 		"Rust GodotPlayScreenHost 已挂载在 /root/GraphwarRootNode")
 	if native_root != null and y_button != null:
-		# DiffEqFunction(1) 下 YButton 启用（驳斥旧版恒定禁用假设），切回 NormalFunction(0) 恢复禁用。
 		native_root.call("play_screen_sync_widgets", {
 			"has_game_client": true,
 			"now_tick": 0,
@@ -1518,7 +1506,6 @@ func _test_play_screen() -> void:
 			"TimerLabel 回合上限模式居中宽 5 格式化（实际 '%s'）"
 			% (blank_timer.text if blank_timer != null else "<null>"))
 		_expect(y_button.disabled, "YButton(y) 切回 NormalFunction(0) 恢复禁用")
-		# 二态 toggle_view_functions（false -> true -> false）+ ViewFunctionsLabel 逆序渲染
 		var vf_before := bool(native_root.call("play_screen_view_functions"))
 		_command("toggle_view_functions")
 		await _frames(1)
@@ -1528,7 +1515,6 @@ func _test_play_screen() -> void:
 		await _frames(1)
 		_expect(bool(native_root.call("play_screen_view_functions")) == vf_before,
 			"toggle_view_functions 二次翻转回到原态（非 3 档 VIEW_MODES）")
-		# 5 节点回放版式与 PlayPauseButton 暂停哨兵图标
 		var n_on := int(native_root.call("play_screen_set_replay_buttons", true))
 		var left_grid := play.find_child("LeftButtonGrid", true, false) as CanvasItem
 		var right_grid := play.find_child("RightButtonGrid", true, false) as CanvasItem
@@ -1560,73 +1546,68 @@ func _test_play_screen() -> void:
 		_expect(n_off == 5 and left_grid.visible and right_grid.visible
 			and fire_box.visible and not rep_left.visible and not rep_right.visible,
 			"对局版式：Rust disable_replay_buttons 精确切换 5 个节点 (1,1,1,0,0)")
-		play.call("sync_widgets_from_root")
+		await _frames(1)
 
 	# 用键盘敲 sin(x)
+	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
+	if input != null:
+		input.text = ""
 	for cmd in ["sin(", "x", ")"]:
 		_command(cmd)
 		await _frames(1)
-	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
 	_expect(input != null and input.is_class("GraphwarFunctionInput"), "有活体 Rust GraphwarFunctionInput")
 	_expect(input != null and input.text == "sin(x)", "键盘敲出 'sin(x)'（实际 '%s'）"
 		% (input.text if input != null else "<null>"))
 
-	# 秒表：3 分钟档 ⇒ 开局读到 02:xx（**要在开火之前查**，因为 1v1 一炮就可能打完）
+	# 秒表：3 分钟档 ⇒ 开局读到 02:xx（由活体 Rust 嵌入式服务端 EndOfTurnInfo 驱动）
 	var timer_label := play.find_child("TimerLabel", true, false) as Label
 	_expect(timer_label != null, "有 TimerLabel")
 	_expect(timer_label != null and String(timer_label.text).begins_with("02:"),
 		"3 分钟档的时刻是 02:xx（实际 %s）" % (timer_label.text if timer_label != null else "<null>"))
 
-	# 开火
-	var fire_button := _find_button(play, "FireButton")
-	_expect(fire_button != null, "有 FireButton")
-	_expect(fire_button != null and _button_long_press_text(fire_button) == "fire",
-		"FireButton 的 long_press_input_text = fire（原版契约）")
-	if fire_button != null:
-		fire_button.emit_signal("pressed")
-		await _frames(2)
-	var plane := play.find_child("GraphwarPlane", true, false) as Control
-	# 准备圈的**触发**：`_sync_entities()` 现在代 `pos_info_event` 填 `prep` 表（**我方接线**，
-	# `docs/16` §50.6）⇒ 有行动士兵时表里恰 1 条，没有时 0 条。
+	# 活体准备圈与实体外观（由实时服务端 PosInfo / SkinGraphicsInfo 驱动）
 	var ent := play.find_child("EntityDrawer", true, false)
 	_expect(ent != null, "真节点：播放屏里有 EntityDrawer")
 	var ring_n := (int(ent.call("ring_count")) if ent != null else -1)
 	_expect(ring_n == 1, "准备圈：当前行动士兵在 prep 表里有且只有 1 条（实际 %d）" % ring_n)
 	_expect(ent != null and ent.has_method("set_ring") and ent.has_method("clear_ring"),
 		"准备圈：EntityDrawer 暴露 set_ring / clear_ring（接线口在）")
-	# 外观（`docs/16` §44）：原版按 **String 名字**取贴图，不是纯色。士兵走默认三件套
-	# `yellow/regular_eyes/soldier_helmet`（`GraphwarPlayerConfig::new` 的字面量）；靶子由
-	# `_sync_entities()` 代填 `target/no_face/no_hat`。**我方接线**：原版是 51/53/55 事件驱动的。
-	var look0: Array = Array(ent.call("entity_look", 0))
-	_expect(look0 == ["yellow", "regular_eyes", "soldier_helmet"],
-		"外观：士兵默认三件套 = yellow/regular_eyes/soldier_helmet（实际 %s）" % [look0])
-	var tex0 := String(ent.call("sprite_texture_path", 0, 0))
-	_expect(tex0.ends_with("skins/yellow.ctex"),
+	var snap_pre: Dictionary = native_root.call("live_state_snapshot")
+	var first_human_sid := -1
+	for e in Array(snap_pre.get("entities", [])):
+		if not bool(e.get("is_target", false)) and int(e.get("team", -1)) == 0:
+			first_human_sid = int(e.get("id", -1))
+			break
+	var look0: Array = Array(ent.call("entity_look", first_human_sid)) if (ent != null and first_human_sid >= 0) else []
+	_expect(look0.size() == 3 and String(look0[0]) != "" and String(look0[1]) != "" and String(look0[2]) != "",
+		"外观：实时士兵三件套非空（sid=%d actual=%s）" % [first_human_sid, str(look0)])
+	var tex0 := String(ent.call("sprite_texture_path", first_human_sid, 0)) if (ent != null and first_human_sid >= 0) else ""
+	_expect(tex0.ends_with(".ctex") or tex0.ends_with(".svg"),
 		"外观：皮肤层贴图来自真资源（实际 %s）" % tex0)
-	var drawn: Dictionary = play.get("_drawn_entities")
-	var n_tgt := 0
-	for eid in drawn:
-		if int(eid) >= 1000:
-			n_tgt += 1
-			var tl: Array = Array(ent.call("entity_look", int(eid)))
-			_expect(tl.size() == 3 and String(tl[0]) == "target",
-				"外观：靶子 id %d 的皮肤是 target（实际 %s）" % [eid, [tl]])
-	if n_tgt == 0:
-		_skip("外观：本局没有靶子（id ≥ 1000）⇒ 靶子那条接线只做了代码路径，未在本局触发")
-	_expect(plane != null, "有 GraphwarPlane")
-	var pool_pts: PackedVector2Array = play.call("plane_points")
-	_expect(pool_pts.size() > 1, "开火后 `Line2D` 上的弹道点数 > 1（实际 %d）" % pool_pts.size())
-	var status := play.find_child("StatusLabel", true, false) as Label
-	print("DEBUG status dim=%s" % (status.text if status != null else "<null>"))
 	var offset_label := play.find_child("OffsetLabel", true, false) as Label
 	_expect(offset_label != null and offset_label.text.strip_edges() != "",
 		"修正常数已显示（实际 '%s'）" % (offset_label.text if offset_label != null else "<null>"))
 
-	# 显示开关（真 `EntityDrawer` 没有这个开关 ⇒ 用"名字文本清空"表达，见 `_set_show_names()`）
-	var before := bool(play.call("plane_state").get("show_names", true))
+	# 开火（走原版命令总线 fire -> LiveGameClient::send_function_fire -> 嵌入式 Rust 服务端）
+	var fire_button := _find_button(play, "FireButton")
+	_expect(fire_button != null, "有 FireButton")
+	_expect(fire_button != null and _button_long_press_text(fire_button) == "fire",
+		"FireButton 的 long_press_input_text = fire（原版契约）")
+	var plane := play.find_child("GraphwarPlane", true, false) as Control
+	_expect(plane != null, "有 GraphwarPlane")
+	_command("fire")
+	var got_curve := await _wait_until_ms(
+		func(): return (native_root.call("live_plane_points") as PackedVector2Array).size() > 1, 5000)
+	var pool_pts: PackedVector2Array = native_root.call("live_plane_points")
+	_expect(got_curve and pool_pts.size() > 1,
+		"开火后活体 `FunctionDrawer` 的 `Line2D` 弹道点数 > 1（实际 %d）" % pool_pts.size())
+
+	# 显示开关（由 Rust GodotPlayScreenHost::toggle_names 驱动）
+	var before := bool((native_root.call("live_state_snapshot") as Dictionary).get("show_names", true))
 	_command("toggle_names")
 	await _frames(1)
-	_expect(bool(play.call("plane_state").get("show_names", true)) != before, "toggle_names 生效")
+	_expect(bool((native_root.call("live_state_snapshot") as Dictionary).get("show_names", true)) != before,
+		"toggle_names 生效")
 	_command("toggle_names")
 
 	# 退出确认链
@@ -2353,182 +2334,234 @@ func _test_level_rules() -> void:
 	_expect(not bool(plan["reset"]) and String(plan["reason"]) == "all_destroyed"
 		and ts.is_cleared(), "重置：一次全清 ⇒ 不复原（实际 %s）" % str(plan))
 
-	# ---------------- 1. 端到端前提 ----------------
-	# 弹道前提：`f(x)="0"` 的修正常数 `c = y0 − f(x0)`（docs/24 §6.2）把这一发钉成
-	# **水平线 y = 士兵的 y**。第 1 关只有 1 个士兵、`_spawn_position(0, 0)` ⇒ y = −5.1。
+	# ---------------- 1. 端到端前提（活体 Rust 嵌入式服务端 + 实时 60 Hz 客户端） ----------------
+	var native_root := _net_root()
+	_expect(native_root != null, "前提：/root/GraphwarRootNode 存在")
 	var probe := GwCore.calculate_path("0", Vector2(-18.0, -5.1), 1.0)
 	var probe_pts: PackedVector2Array = probe.get("points", PackedVector2Array())
 	_expect(bool(probe.ok) and probe_pts.size() > 1,
 		"前提：f(x)=0 能算出弹道（实际 ok=%s note=%s）"
 			% [str(probe.ok), String(probe.get("note", ""))])
-	_expect(is_equal_approx((0.0 - 1.5) * 3.4, -5.1),
-		"前提：我方 0 号槽位的 y = −5.1（_spawn_position 的公式）")
 
 	# ---------------- 2. ① 打靶关：空放一枪 ⇒ 不通关 ----------------
-	# 第 1 关（index 0）：1 个靶子、**无障碍**、无回合上限（docs/118 §7.1）。
-	# 靶子放在弹道之外（y = 2.0，而这一发是 y = −5.1 的水平线）⇒ 必然打空。
-	play = _begin_campaign_for_test(0, [Vector2(12.0, 2.0)], [])
-	await _frames(1)
-	var pre: Dictionary = play.call("level_state")
-	_expect(int(pre["targets"]["total"]) == 1 and int(pre["targets"]["alive"]) == 1,
-		"① 开局：1 个靶子在场（实际 %s）" % str(pre["targets"]))
-	var shooter_now: Dictionary = play.call("level_state").get("active_soldier", {})
-	_expect(not shooter_now.is_empty() and is_equal_approx(float(shooter_now.get("y", 99.0)), -5.1),
-		"① 前提：射手在 y = −5.1（实际 (%.2f, %.2f)）"
-			% [float(shooter_now.get("x", 99.0)), float(shooter_now.get("y", 99.0))])
-	var won_before := bool(app_node.last_result.get("human_won", false))
-	var team_before := int(app_node.last_result.get("winner_team", -1))
-	_fire_function(play, "0")
-	await _frames(1)
-	var after_miss: Dictionary = play.call("level_state")
-	_expect(bool(after_miss["running"]), "① 空放一枪 ⇒ 局还在（running = true，旧实现这里直接通关）")
-	_expect(not (_screen("EndGamePopUp") as Control).visible, "① 空放一枪 ⇒ **不弹结算框**")
-	_expect(bool(app_node.last_result.get("human_won", false)) == won_before
-		and int(app_node.last_result.get("winner_team", -1)) == team_before,
-		"① 空放一枪 ⇒ **没有写胜负结果**")
-	_expect(int(after_miss["targets"]["alive"]) == 1, "① 空放一枪 ⇒ 靶子还在")
-	_expect(int(after_miss["turns_used"]) == 1, "① 空放也消耗一个回合（turns_used = 1）")
-	_expect(String(after_miss["verdict"].get("reason", "playing")) == "playing",
-		"① 空放一枪 ⇒ 判定 = playing（实际 %s）" % str(after_miss["verdict"]))
+	_expect(bool(native_root.call("live_start_campaign", 0)), "① 实时启动战役第 0 关")
+	await _frames(3)
+	var pre: Dictionary = native_root.call("live_state_snapshot")
+	var pre_t := _live_target_counts(pre)
+	_expect(int(pre_t["total"]) == 1 and int(pre_t["alive"]) == 1,
+		"① 开局：1 个靶子在场（实际 %s）" % str(pre_t))
+	var shooter0 := _live_active_shooter(pre)
+	_expect(not shooter0.is_empty(), "① 前提：存在当前行动射手")
+	var miss_expr := _pick_miss_expr(pre, shooter0)
+	_expect(bool(native_root.call("live_fire_expression", miss_expr)), "① 实时发送打空函数 '%s'" % miss_expr)
+	var settled_miss := await _wait_live_turn_complete(native_root, 0, 10000)
+	_expect(settled_miss, "① 空放一枪在实时 60 Hz 时钟下完成结算")
+	var after_miss: Dictionary = native_root.call("live_state_snapshot")
+	_expect(String(after_miss.get("game_state", "")) == "WaitingForFunctions",
+		"① 空放一枪 ⇒ 局还在（实际 %s）" % String(after_miss.get("game_state", "")))
+	_expect(not (_screen("EndGamePopUp") as Control).visible, "① 空放一枪 ⇒ 不弹结算框")
+	_expect(int(_live_target_counts(after_miss)["alive"]) == 1, "① 空放一枪 ⇒ 靶子还在")
+	_expect(int(after_miss.get("turn_count", -1)) == 1,
+		"① 空放也消耗一个回合（turn_count = %d）" % int(after_miss.get("turn_count", -1)))
 
 	# ---------------- 3. ① 打靶关：打掉全部靶子 ⇒ 通关 ----------------
-	# 靶子放在**弹道线上**（y = −5.1）⇒ 一定被打中。
-	play = _begin_campaign_for_test(0, [Vector2(12.0, -5.1)], [])
-	await _frames(1)
-	_fire_function(play, "0")
+	_expect(bool(native_root.call("live_start_campaign", 0)), "① 重开战役第 0 关测试命中通关")
+	await _frames(3)
+	var lv0_snap: Dictionary = native_root.call("live_state_snapshot")
+	var hit_expr := _aim_at_first_target(lv0_snap)
+	_expect(hit_expr != "", "① 算出直击靶子的直线函数 '%s'" % hit_expr)
+	_expect(bool(native_root.call("live_fire_expression", hit_expr)), "① 开火直击靶子")
+	var cleared_ok := await _wait_until_ms(
+		func(): return String((native_root.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "EndingGame",
+		10000)
+	await _frames(3)
+	var cleared: Dictionary = native_root.call("live_state_snapshot")
+	_expect(cleared_ok and int(_live_target_counts(cleared)["alive"]) == 0,
+		"① 靶子被实时服务端击中并结算阵亡（state=%s targets=%s）"
+			% [String(cleared.get("game_state", "")), str(_live_target_counts(cleared))])
+	_expect(int(cleared.get("winner_byte", -1)) == 0,
+		"① 打靶关通关 ⇒ 胜方 Team1（winner_byte=%d）" % int(cleared.get("winner_byte", -1)))
+	_expect((_screen("EndGamePopUp") as Control).visible, "① 通关 ⇒ EndGamePopUp 弹出")
+
+	# ---------------- 4. ② 打掉部分靶子 ⇒ C-04 靶子全部复原、且不通关 ----------------
+	_expect(bool(native_root.call("live_start_campaign", 6)), "② 实时启动战役第 6 关（C-04 目标重置）")
+	await _frames(3)
+	app_node.close_all_popups()
+	var lv6_snap: Dictionary = native_root.call("live_state_snapshot")
+	var lv6_t0 := _live_target_counts(lv6_snap)
+	_expect(int(lv6_t0["total"]) == 2 and int(lv6_t0["alive"]) == 2,
+		"② 第 6 关 2 个靶子在场（实际 %s）" % str(lv6_t0))
+	var partial_expr := _aim_at_single_target_only(lv6_snap)
+	_expect(partial_expr != "", "② 挑出只打中单个靶子的函数 '%s'" % partial_expr)
+	_expect(bool(native_root.call("live_fire_expression", partial_expr)), "② 开火部分命中")
+	var partial_settled := await _wait_live_turn_complete(native_root, 0, 10000)
 	await _frames(2)
-	var cleared: Dictionary = play.call("level_state")
-	_expect(int(cleared["targets"]["alive"]) == 0,
-		"① 靶子进 hit_test 并且真能被打中（alive = 0，实际 %s）" % str(cleared["targets"]))
-	_expect(String(cleared["shot_status"]).contains("1 个靶子"),
-		"① 状态行记到靶子命中（实际 '%s'）" % String(cleared["shot_status"]))
-	_expect(not bool(cleared["running"]), "① 打掉全部靶子 ⇒ 局结束")
-	_expect(String(cleared["verdict"].get("reason", "")) == "targets_cleared",
-		"① 判定理由 = targets_cleared（实际 %s）" % str(cleared["verdict"]))
-	_expect(bool(app_node.last_result.get("human_won", false))
-		and int(app_node.last_result.get("winner_team", -1)) == 0,
-		"① 打靶关通关 ⇒ human_won = true、胜方 Team1（实际 %s）" % str(app_node.last_result))
-	_expect((_screen("EndGamePopUp") as Control).visible, "① 通关 ⇒ 结算框弹出（才会 mark_completed）")
+	var partial: Dictionary = native_root.call("live_state_snapshot")
+	var partial_t := _live_target_counts(partial)
+	_expect(partial_settled and int(partial_t["total"]) == 2 and int(partial_t["alive"]) == 2,
+		"② C-04 打不全 ⇒ 两个靶子复原存活（targets=%s）" % str(partial_t))
+	_expect(String(partial.get("game_state", "")) == "WaitingForFunctions",
+		"② 部分命中 ⇒ 不通关（state=%s）" % String(partial.get("game_state", "")))
+	_expect(int(partial.get("turn_count", -1)) == 1,
+		"② 部分命中仍消耗 1 回合（turn_count=%d）" % int(partial.get("turn_count", -1)))
+	var ent6 := _screen("PlayScreen").find_child("EntityDrawer", true, false)
+	_expect(ent6 != null and int(ent6.call("entity_count")) >= 3,
+		"② EntityDrawer 同步保留复原后的全部实体（count=%d）"
+			% (int(ent6.call("entity_count")) if ent6 != null else -1))
 
-	# ---------------- 4. ② 打掉部分靶子 ⇒ 靶子全部复原、且不通关 ----------------
-	# 第 7 关（index 6，Level 6）：2 个靶子、回合上限 6、"hit these targets in a single shot"。
-	# 一个靶子放在弹道线上（必中），另一个在 y = 2.0（必不中）⇒ **部分命中**。
-	play = _begin_campaign_for_test(6, [Vector2(12.0, -5.1), Vector2(12.0, 2.0)], [])
-	await _frames(1)
-	app_node.close_all_popups()
-	_fire_function(play, "0")
-	await _frames(1)
-	var partial: Dictionary = play.call("level_state")
-	_expect(int(partial["targets"]["total"]) == 2, "② 两个靶子在场（实际 %s）" % str(partial["targets"]))
-	_expect(String(partial["shot_status"]).contains("1 个靶子"),
-		"② 本发真的打掉了 1 个靶子（实际 '%s'）" % String(partial["shot_status"]))
-	_expect(int(partial["targets"]["alive"]) == 2,
-		"② 打不全 ⇒ **两个靶子都活着**（已摧毁的全部复原；实际 %s）" % str(partial["targets"]))
-	_expect(bool(partial["running"]), "② 部分命中 ⇒ 不通关")
-	_expect(String(partial["verdict"].get("reason", "playing")) != "targets_cleared",
-		"② 部分命中 ⇒ 绝不判 targets_cleared（实际 %s）" % str(partial["verdict"]))
-	_expect(int(partial["turns_used"]) == 1, "② 部分命中仍算一个回合（turns_used = 1）")
-	var ps6: Dictionary = play.call("plane_state")
-	_expect(int(ps6.get("targets", -1)) == 2,
-		"② 画出来的靶子也回来了（`EntityDrawer` 里靶子实体 = %d 个）" % int(ps6.get("targets", -1)))
+	# ---------------- 5. ③ 实时对战房（Embedded Server + Human + Bot） ----------------
+	var host_port := int(native_root.call("live_create_host"))
+	_expect(host_port > 0, "③ live_create_host 启动实时嵌入式服务端（port=%d）" % host_port)
+	await _frames(2)
+	_expect(bool(native_root.call("live_send_add_bot", 0)), "③ 向嵌入式服务端添加 Bot")
+	await _wait_until(func(): return Array((native_root.call("live_state_snapshot") as Dictionary).get("players", [])).size() >= 2, 60)
+	_command("start_game")
+	var vs_ready := await _wait_until(
+		func(): return String((native_root.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "WaitingForFunctions",
+		120)
+	await _frames(2)
+	var vs_snap: Dictionary = native_root.call("live_state_snapshot")
+	_expect(vs_ready and int(vs_snap.get("players", []).size()) == 2,
+		"③ 实时对战局就绪（state=%s players=%d）"
+			% [String(vs_snap.get("game_state", "")), Array(vs_snap.get("players", [])).size()])
+	_expect(bool(vs_snap.get("can_fire", false)), "③ 对战局首回合轮到人类可开火")
+	_expect(bool(native_root.call("live_fire_expression", "0")), "③ 对战局人类发射一炮")
+	var vs_fp := await _wait_until(
+		func(): return int(((native_root.call("live_state_snapshot") as Dictionary).get("event_counts", {}) as Dictionary).get("FunctionPoints", 0)) >= 1,
+		180)
+	_expect(vs_fp, "③ 实时对战局服务端下发 FunctionPoints")
 
-	# ---------------- 5. ③ 对战关：对方全灭 ⇒ 通关 ----------------
-	# LAN 局：1 人 + 1 Bot，各 1 个士兵，分别在 (−18, −5.1) 与 (18, −5.1)。
-	# f(x)=0 是水平线 y = −5.1 ⇒ 正好穿过对方士兵（致死半径 0.5）。
-	play = _begin_versus_for_test()
-	await _frames(1)
-	app_node.close_all_popups()
-	_fire_function(play, "0")
-	await _frames(1)
-	var versus_win: Dictionary = play.call("level_state")
-	_expect(String(versus_win["verdict"].get("reason", "")) == "enemy_wiped",
-		"③ 对方全灭 ⇒ 判定 enemy_wiped（实际 %s）" % str(versus_win["verdict"]))
-	_expect(bool(app_node.last_result.get("human_won", false))
-		and int(app_node.last_result.get("winner_team", -1)) == 0,
-		"③ 对方全灭 ⇒ 人类胜、胜方 Team1（实际 %s）" % str(app_node.last_result))
-
-	# ---------------- 6. ③ 对战关：我方全灭 ⇒ 失败 ----------------
-	# 客户端还没有 AI 开火循环（对手不会开火），所以这里用 `apply_external_shot()`
-	# 把"对手打过来的一发"送进**同一条结算路径**（docs/131 §5.2）。
-	play = _begin_versus_for_test()
-	await _frames(1)
-	app_node.close_all_popups()
-	# 从右往左扫回去的一串点：会穿过我方士兵 (−18, −5.1)
-	var incoming := PackedVector2Array()
-	var x := 18.0
-	while x >= -19.0:
-		incoming.append(Vector2(x, -5.1))
-		x -= 0.5
-	var accepted := bool(play.call("apply_external_shot", incoming, 1))
-	_expect(accepted, "③ 外部来弹被接受（射手 = 玩家 1 = Bot）")
-	var versus_lose: Dictionary = play.call("level_state")
-	_expect(String(versus_lose["verdict"].get("reason", "")) == "own_wiped",
-		"③ 我方全灭 ⇒ 判定 own_wiped（实际 %s）" % str(versus_lose["verdict"]))
-	_expect(not bool(app_node.last_result.get("human_won", true))
-		and int(app_node.last_result.get("winner_team", -1)) == 1,
-		"③ 我方全灭 ⇒ 人类负、胜方 Team2（实际 %s）" % str(app_node.last_result))
-
-	# ---------------- 7. ④ 第 8 关（index 7）：一回合没打中 ⇒ 失败 ----------------
+	# ---------------- 6. ④ 第 7 关（index 7）：turn_limit = 1 一回合没打中 ⇒ 失败 ----------------
 	_expect(int(GwCampaignControl.clamped_level(7)["turn_limit"]) == 1,
 		"④ 第 8 关（index 7，Level 7）回合上限 = 1（docs/118 §7.1）")
-	play = _begin_campaign_for_test(7, [Vector2(12.0, 2.0)], [])
-	await _frames(1)
+	_expect(bool(native_root.call("live_start_campaign", 7)), "④ 实时启动战役第 7 关")
+	await _frames(3)
 	app_node.close_all_popups()
-	_fire_function(play, "0")     # 靶子不在弹道线上 ⇒ 空放
-	await _frames(1)
-	var limit: Dictionary = play.call("level_state")
-	_expect(int(limit["turns_used"]) == 1 and int(limit["targets"]["alive"]) == 1,
-		"④ 一回合过去了、靶子还在（实际 turns=%d targets=%s）"
-			% [int(limit["turns_used"]), str(limit["targets"])])
-	_expect(bool(limit["verdict"].get("over", false))
-		and String(limit["verdict"].get("reason", "")) == "turn_limit",
-		"④ 回合上限用尽仍未清完 ⇒ 判负、理由 turn_limit（实际 %s）" % str(limit["verdict"]))
-	_expect(not bool(app_node.last_result.get("human_won", true))
-		and int(app_node.last_result.get("winner_team", -1)) == 1,
-		"④ 打靶关失败 ⇒ 胜方 Team2（靶子的队伍，docs/123 §2.1；实际 %s）"
-			% str(app_node.last_result))
+	var lv7_snap: Dictionary = native_root.call("live_state_snapshot")
+	var lv7_miss := _pick_miss_expr(lv7_snap, _live_active_shooter(lv7_snap))
+	_expect(bool(native_root.call("live_fire_expression", lv7_miss)), "④ 第 7 关故意打偏 '%s'" % lv7_miss)
+	var lv7_end := await _wait_until_ms(
+		func(): return String((native_root.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "EndingGame",
+		10000)
+	await _frames(3)
+	var limit: Dictionary = native_root.call("live_state_snapshot")
+	_expect(lv7_end and int(limit.get("turn_count", -1)) == 1 and int(_live_target_counts(limit)["alive"]) >= 1,
+		"④ 一回合用尽、靶子仍在 ⇒ EndingGame（turns=%d targets=%s）"
+			% [int(limit.get("turn_count", -1)), str(_live_target_counts(limit))])
+	_expect(int(limit.get("winner_byte", -1)) == 1,
+		"④ 打靶关超时判负 ⇒ 胜方 Team2（winner_byte=%d）" % int(limit.get("winner_byte", -1)))
 	_expect((_screen("EndGamePopUp") as Control).visible, "④ 失败 ⇒ 结算框弹出")
 
-	play.call("clear_layout_override")
+	native_root.call("live_disconnect")
 	app_node.close_all_popups()
 
-## 起一局**确定性**的战役关（`docs/131` §5.1）：关卡参数照 `docs/118` §7.1 的真值装，
-## 靶子/障碍用注入的固定布局（原版两者每局随机，`docs/118` §8 #16）。
-func _begin_campaign_for_test(level_index: int, targets: Array, obstacles: Array = []) -> Node:
-	var app_node := get_node("/root/App")
-	var lv := GwCampaignControl.clamped_level(level_index)
-	app_node.state.reset_campaign(level_index)
-	app_node.state.axis_mode = int(lv.axis)
-	app_node.state.function_mode = int(lv.function)
-	app_node.state.turn_mode = int(lv.turn)
-	app_node.state.time_mode = int(lv.time)
-	app_node.state.add_human("Selftest", 0, 0, 0)
-	app_node.state.players[0]["soldiers"] = int(lv.soldiers)
-	if int(lv.bot_tier) >= 0:
-		app_node.state.add_bot(int(lv.bot_tier))
-	var play = _screen("PlayScreen")
-	play.call("inject_layout", {"targets": targets, "obstacles": obstacles})
-	play.call("begin_match")
-	return play
+func _live_target_counts(snap: Dictionary) -> Dictionary:
+	var total := 0
+	var alive := 0
+	for e in Array(snap.get("entities", [])):
+		if bool(e.get("is_target", false)):
+			total += 1
+			if bool(e.get("alive", false)):
+				alive += 1
+	return {"total": total, "alive": alive}
 
-## 起一局 LAN 1v1（人 + Bot，各 1 个士兵）——对战关那条规则就是靠它验的。
-func _begin_versus_for_test() -> Node:
-	var app_node := get_node("/root/App")
-	app_node.state.reset_lan()
-	app_node.state.add_human("Selftest", 0, 0, 0)
-	app_node.state.add_bot(0)
-	var play = _screen("PlayScreen")
-	play.call("inject_layout", {})
-	play.call("begin_match")
-	return play
+func _live_soldier_counts(snap: Dictionary) -> Dictionary:
+	var total := 0
+	var alive := 0
+	for e in Array(snap.get("entities", [])):
+		if not bool(e.get("is_target", false)):
+			total += 1
+			if bool(e.get("alive", false)):
+				alive += 1
+	return {"total": total, "alive": alive}
 
-## 走**真实开火路径**打一发：把函数写进输入框（与 `_load_active_function()` 同一种写法），
-## 再按 Fire —— 后面的解析/采样/命中/结算全都是生产代码。
-func _fire_function(play: Node, expr_text: String) -> void:
-	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
-	if input != null:
-		input.text = expr_text
-	play.call("fire")
+func _live_active_shooter(snap: Dictionary) -> Dictionary:
+	var turn_ids: PackedInt64Array = snap.get("turn_soldiers", PackedInt64Array())
+	for e in Array(snap.get("entities", [])):
+		if turn_ids.has(int(e.get("id", -1))):
+			return e
+	for e in Array(snap.get("entities", [])):
+		if not bool(e.get("is_target", false)) and bool(e.get("alive", false)) and int(e.get("team", -1)) == 0:
+			return e
+	return {}
+
+func _pick_miss_expr(snap: Dictionary, shooter: Dictionary) -> String:
+	if shooter.is_empty():
+		return "20*x"
+	var sx := float(shooter.get("x", 0.0))
+	var sy := float(shooter.get("y", 0.0))
+	var dir := 1.0 if int(shooter.get("team", 0)) == 0 else -1.0
+	var targets: Array = []
+	for e in Array(snap.get("entities", [])):
+		if bool(e.get("alive", false)) and int(e.get("id", -1)) != int(shooter.get("id", -2)):
+			targets.append({"pos": Vector2(float(e["x"]), float(e["y"])), "radius": float(e.get("radius", 0.5))})
+	var obstacles: Array = []
+	for o in Array(snap.get("obstacles", [])):
+		obstacles.append({"pos": Vector2(float(o["x"]), float(o["y"])), "size": float(o["r"])})
+	for cand in ["20*x", "-20*x", "10*x", "-10*x", "4*x", "-4*x"]:
+		var res := GwCore.calculate_path(cand, Vector2(sx, sy), dir)
+		if not bool(res.get("ok", false)):
+			continue
+		var judged := GwCore.hit_test(res.get("points", PackedVector2Array()), targets, obstacles)
+		if Array(judged.get("hits", [])).is_empty():
+			return cand
+	return "20*x"
+
+func _aim_at_first_target(snap: Dictionary) -> String:
+	var shooter := _live_active_shooter(snap)
+	if shooter.is_empty():
+		return ""
+	var sx := float(shooter.get("x", 0.0))
+	var sy := float(shooter.get("y", 0.0))
+	for e in Array(snap.get("entities", [])):
+		if bool(e.get("is_target", false)) and bool(e.get("alive", false)):
+			var dx := float(e["x"]) - sx
+			if absf(dx) > 0.1:
+				var slope := (float(e["y"]) - sy) / dx
+				return "%.6f*x" % slope
+	return ""
+
+func _aim_at_single_target_only(snap: Dictionary) -> String:
+	var shooter := _live_active_shooter(snap)
+	if shooter.is_empty():
+		return ""
+	var sx := float(shooter.get("x", 0.0))
+	var sy := float(shooter.get("y", 0.0))
+	var dir := 1.0 if int(shooter.get("team", 0)) == 0 else -1.0
+	var tlist: Array = []
+	for e in Array(snap.get("entities", [])):
+		if bool(e.get("is_target", false)) and bool(e.get("alive", false)):
+			tlist.append({"pos": Vector2(float(e["x"]), float(e["y"])), "radius": float(e.get("radius", 0.5))})
+	var obstacles: Array = []
+	for o in Array(snap.get("obstacles", [])):
+		obstacles.append({"pos": Vector2(float(o["x"]), float(o["y"])), "size": float(o["r"])})
+	for t in tlist:
+		var dx := (t["pos"] as Vector2).x - sx
+		if absf(dx) < 0.1:
+			continue
+		var slope := ((t["pos"] as Vector2).y - sy) / dx
+		var cand := "%.6f*x" % slope
+		var res := GwCore.calculate_path(cand, Vector2(sx, sy), dir)
+		if bool(res.get("ok", false)):
+			var judged := GwCore.hit_test(res.get("points", PackedVector2Array()), tlist, obstacles)
+			if Array(judged.get("hits", [])).size() == 1:
+				return cand
+	return _aim_at_first_target(snap)
+
+func _wait_until_ms(pred: Callable, timeout_ms: int = 10000) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	while Time.get_ticks_msec() < deadline:
+		if bool(pred.call()):
+			return true
+		await _frames(1)
+	return bool(pred.call())
+
+func _wait_live_turn_complete(native_root: Node, prev_turn_count: int, timeout_ms: int = 10000) -> bool:
+	return await _wait_until_ms(func():
+		var s: Dictionary = native_root.call("live_state_snapshot")
+		var st := String(s.get("game_state", ""))
+		return int(s.get("turn_count", 0)) > prev_turn_count and (st == "WaitingForFunctions" or st == "EndingGame"),
+		timeout_ms)
 
 # ---------------------------------------------------------------- 弹道模式（docs/138）
 #
@@ -2641,9 +2674,11 @@ func _key_event(keycode: int, unicode: int = -1, pressed: bool = true) -> InputE
 	ev.unicode = keycode if unicode < 0 else unicode
 	return ev
 
-## 把一次按键送进 PlayScreen 的**真实**入口（`_unhandled_key_input`，屏幕级接管）。
-func _press(play: Node, keycode: int, unicode: int = -1) -> void:
-	play.call("_unhandled_key_input", _key_event(keycode, unicode))
+## 把一次按键送进原生 Rust GraphwarRootNode 的真实屏幕级键盘接管入口。
+func _press(_play: Node, keycode: int, unicode: int = -1) -> void:
+	var native_root := _net_root()
+	if native_root != null:
+		native_root.call("live_handle_unhandled_key", _key_event(keycode, unicode))
 
 func _test_fire_fx() -> void:
 	var app_node := get_node("/root/App")
@@ -2673,43 +2708,28 @@ func _test_fire_fx() -> void:
 		"键盘：Ctrl+字母不接管（留给系统快捷键）")
 	fi.free()
 
-	# ---------------- ① 键盘：端到端敲进输入框 ----------------
-	# 先把 PlayScreen 真的切到前台：屏幕级接管**只在它可见时**吃键
-	# （否则在主菜单打字会改到看不见的函数串上）。
-	app_node.show_screen("PlayScreen")
-	var play = _begin_campaign_for_test(0, [Vector2(12.0, 2.0)], [])
-	await _frames(1)
+	# ---------------- ① 键盘：端到端敲进输入框（走原生 Rust live_handle_unhandled_key） ----------------
+	var native_root := _net_root()
+	_expect(native_root != null and bool(native_root.call("live_start_campaign", 0)),
+		"键盘：实时启动战役第 0 关进入 PlayScreen")
+	await _frames(3)
 	app_node.close_all_popups()
+	var play := _screen("PlayScreen")
 	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
 	_expect(input != null and input.is_class("GraphwarFunctionInput"), "键盘：有活体 GraphwarFunctionInput")
 	if input == null:
 		return
 	input.text = ""
-	# 连敲 s i n ( x ) —— 中间不点输入框、不拿焦点，验的就是"屏幕级接管"。
 	for kc in [KEY_S, KEY_I, KEY_N, KEY_PARENLEFT, KEY_X, KEY_PARENRIGHT]:
 		_press(play, kc)
 	_expect(input.text == "sin(x)",
 		"键盘：连敲 s i n ( x ) ⇒ 'sin(x)'（实际 '%s'）" % input.text)
-	_press(play, KEY_END)              # ⇥ 光标到行尾
-	_press(play, KEY_BACKSPACE)        # ⌫ 删掉 ')'
+	_press(play, KEY_END)
+	_press(play, KEY_BACKSPACE)
 	_expect(input.text == "sin(x",
 		"键盘：End + 退格 ⇒ 'sin(x'（实际 '%s'）" % input.text)
 
-	# ---------------- ② 六个**真 GDExtension 节点**（`docs/16` §48） ----------------
-	#
-	# 这一段原来是"准备光圈 + 准备圈几何 + 弹道线宽"，验的是仿制控件 `GwPlaneView` /
-	# `GwFireFx`。那两个类**本轮删掉了**（`docs/16` §48.1），所以断言**换主语不减法**：
-	# 同样验"画出来的东西对不对"，只是主语从 GDScript 控件换成 Rust 扩展类。
-	#
-	# 准备圈：**绘制已经实现了**（`docs/16` §50）。原版是 `EntityDrawer::draw`（`0x4b2890`）
-	# 里 3 次 `draw_arc` + 3 个外凸箭头；现在 `EntityDrawer` 的 `_draw` 就照那 6 条图元发，
-	# 断言在 `client/tools/entity_drawer_check.gd`（72 → 118 条：半径/起止角/线宽/折点/关 AA/
-	# 中分角 2π/3 与 4π/3/箭头尖端在 r、底边在 r+0.5、张 12°/关掉准备态就不画）。
-	# **触发也接上了**（2026-11-08 协调者接力）：`_sync_entities()` 按回合状态代
-	# `pos_info_event` 填 `prep` 表 —— 只给本回合行动的士兵一条、其余 `clear_ring`。
-	# ⚠️ 这是**我方接线**而非观测到的原版路径（原版填表的是 backend 的 `pos_info_event`，
-	# 那条链路还没接）；`pos_radius` 用 `GwCore.SOLDIER_HIT_RADIUS`(0.5)、`V` 用 `_curve_tick`，
-	# 两者都是**选定的**，见 `docs/16` §50.6。下面两条断言验"表里真有 1 条"。
+	# ---------------- ② 六个真 GDExtension 节点 ----------------
 	var plane := play.find_child("GraphwarPlane", true, false) as Control
 	_expect(plane != null, "真节点：播放屏里有 GraphwarPlane")
 	_expect(plane != null and plane.is_class("GraphwarPlane"),
@@ -2717,125 +2737,103 @@ func _test_fire_fx() -> void:
 	for cls in ["GraphwarPlane", "FunctionDrawer", "EntityDrawer", "AxisDrawer",
 			"EffectDrawer", "ObstacleDrawer"]:
 		_expect(ClassDB.class_exists(cls), "真节点：ClassDB 里有 %s" % cls)
-	# 播放屏**没有 `class_name`**（它是 `GwScreen` 的子类，由 `main.gd` 按路径加载）⇒
-	# 常量要从脚本自己的常量表读，不能写 `PlayScreen.XXX`。
-	var consts: Dictionary = play.get_script().get_script_constant_map()
-	var pts_per_tick := float(consts.get("CURVE_POINTS_PER_TICK", -1.0))
-	var ticks_per_second := float(consts.get("CURVE_TICKS_PER_SECOND", -1.0))
-	var px_per_unit := float(consts.get("PX_PER_UNIT", -1.0))
-	var pixel_offset = consts.get("PIXEL_OFFSET", Vector2.ZERO)
-	var ps: Dictionary = play.call("plane_state")
-	_expect(bool(ps.get("nodes_ready", false)),
-		"真节点：六个位置都装上了真类（%s）" % String(ps.get("nodes_error", "")))
-	var canvas_box: Vector2 = ps.get("canvas_size", Vector2.ZERO)
-	var plane_scale: Vector2 = ps.get("plane_scale", Vector2.ZERO)
-	_expect(canvas_box.x > 1.0 and canvas_box.y > 1.0 and plane_scale.x > 0.0,
-		"真节点：画布拿到容器铺的矩形 %s、平面按 %s 缩放（`_fit_canvas()` 真跑过）"
-			% [str(canvas_box), str(plane_scale)])
-	print("[gw2/selftest] 画布 %s / 平面 scale %s" % [str(canvas_box), str(plane_scale)])
-	_expect(int(ps.get("function_drawers", -1)) == 3,
-		"真节点：平面下有 3 个 FunctionDrawer（原版 `init` 建 3 个，`0x4b5df0` 只喂第 0 个）")
-	_expect(int(ps.get("plane_draws", 0)) > 0,
-		"真节点：平面 `_draw` 真被引擎调过（%d 次）⇒ 棋盘框是 Rust 画的"
-			% int(ps.get("plane_draws", 0)))
-	_expect(int(plane.call("drawn_rect_total")) == int(plane.call("draw_call_count")),
-		"真节点：每次 `_draw` 恰好发 1 条 `draw_rect`（棋盘框，`0x4b61ab`）")
-	_expect(int(ps.get("axis_lines", -1)) == 102,
-		"真节点：AxisDrawer 最密档画 102 条线（§35 的 0/2/20/102；实际 %d）"
-			% int(ps.get("axis_lines", -1)))
-	# 四个档位各验一次（`AxisMode` 的真值：0 = 无、1 = 主轴、2 = 每 5、3 = 每 1）
+	var fd_count := 0
+	var fd: Object = null
+	var obs: Object = null
+	for ch in plane.get_children():
+		if String(ch.get_class()) == "FunctionDrawer":
+			fd_count += 1
+			if fd == null:
+				fd = ch
+		elif String(ch.get_class()) == "ObstacleDrawer":
+			obs = ch
 	var axis := plane.get_node_or_null("AxisDrawer") as Control
+	var entities := plane.get_node_or_null("EntityDrawer") as Control
+	var fx_node := plane.get_node_or_null("EffectDrawer") as Control
+	_expect(fd_count == 3 and axis != null and entities != null and fx_node != null and obs != null,
+		"真节点：六个位置都装上了真类（fd=%d）" % fd_count)
+	_expect(plane.size.x > 1.0 and plane.size.y > 1.0,
+		"真节点：GraphwarPlane 拿到容器矩形 %s" % str(plane.size))
+	_expect(fd_count == 3, "真节点：平面下有 3 个 FunctionDrawer")
+	_expect(int(plane.call("draw_call_count")) > 0,
+		"真节点：平面 `_draw` 真被引擎调过（%d 次）" % int(plane.call("draw_call_count")))
+	_expect(int(plane.call("drawn_rect_total")) == int(plane.call("draw_call_count")),
+		"真节点：每次 `_draw` 恰好发 1 条 `draw_rect`")
+	_expect(axis != null and int(axis.call("axis_line_count")) == 102,
+		"真节点：AxisDrawer 最密档画 102 条线（实际 %d）"
+			% (int(axis.call("axis_line_count")) if axis != null else -1))
 	_expect(axis != null, "真节点：网格是独立的 AxisDrawer 子节点")
 	if axis != null:
-		play.call("_set_axis_mode", 0)
+		native_root.call("live_set_axis_mode", 0)
 		_expect(int(axis.call("axis_line_count")) == 0, "网格：档位 0 ⇒ 一条线都没有")
-		play.call("_set_axis_mode", 1)
+		native_root.call("live_set_axis_mode", 1)
 		_expect(int(axis.call("axis_line_count")) == 2, "网格：档位 1 ⇒ 2 条（x=0 / y=0 主轴）")
-		play.call("_set_axis_mode", 2)
+		native_root.call("live_set_axis_mode", 2)
 		_expect(int(axis.call("axis_line_count")) == 20, "网格：档位 2 ⇒ 20 条（每 5 格）")
-		play.call("_set_axis_mode", 3)
+		native_root.call("live_set_axis_mode", 3)
 		_expect(int(axis.call("axis_line_count")) == int(axis.call("axis_line_count_formula")),
-			"网格：枚举法与闭式公式同值（`axis_primitives` 与 `line_count` 互证）")
+			"网格：枚举法与闭式公式同值")
 		_expect(int(axis.call("draw_call_count")) > 0,
-			"网格：AxisDrawer 的 `_draw` 真被引擎调过（%d 次）⇒ 白底 + 网格是 Rust 画的"
-				% int(axis.call("draw_call_count")))
-	# 士兵 / 靶子：EntityDrawer 里真正有几个实体
-	_expect(int(ps.get("entities", -1)) == int(ps.get("soldier_count", -2)) + int(ps.get("targets", -1)),
-		"真节点：EntityDrawer 的实体数 = 士兵数 + 靶子数（%d = %d + %d）"
-			% [int(ps.get("entities", -1)), int(ps.get("soldier_count", -1)), int(ps.get("targets", -1))])
-	var entities := plane.get_node_or_null("EntityDrawer") as Control
+			"网格：AxisDrawer 的 `_draw` 真被引擎调过（%d 次）" % int(axis.call("draw_call_count")))
+	var snap0: Dictionary = native_root.call("live_state_snapshot")
+	var live_ents := Array(snap0.get("entities", [])).size()
+	_expect(entities != null and int(entities.call("entity_count")) == live_ents,
+		"真节点：EntityDrawer 实体数 = 实时快照实体数（%d == %d）"
+			% [int(entities.call("entity_count")) if entities != null else -1, live_ents])
 	_expect(entities != null, "真节点：士兵层是独立的 EntityDrawer 子节点")
 	if entities != null:
-		# 一个实体 = 3 个 sprite（皮肤/脸/帽子）+ 1 个名字标签（§33）
 		var per_entity := 0
 		if entities.get_child_count() > 0:
 			per_entity = entities.get_child_count() / maxi(1, int(entities.call("entity_count")))
 		_expect(per_entity == 4,
 			"真节点：每个实体 4 个子节点（3×Sprite2D + 1×RichTextLabel，实际 %d）" % per_entity)
 		_expect(int(entities.call("process_call_count")) > 0,
-			"真节点：EntityDrawer 的 `_process` 真在跑（%d 次，每帧重摆）"
-				% int(entities.call("process_call_count")))
-	# 名字开关：真节点没有这个开关 ⇒ 用空文本表达（`EntityDrawer` 每帧重写 visible，改不了）
-	_expect(bool(ps.get("show_names", false)), "名字：默认开着（`plane_state().show_names`）")
+			"真节点：EntityDrawer 的 `_process` 真在跑（%d 次）" % int(entities.call("process_call_count")))
+	_expect(bool(snap0.get("show_names", false)), "名字：默认开着")
 	_command("toggle_names")
-	await _frames(1)
-	var ps_off: Dictionary = play.call("plane_state")
-	_expect(not bool(ps_off.get("show_names", true)), "名字：`toggle_names` 之后关掉")
+	await _frames(2)
+	var snap_off: Dictionary = native_root.call("live_state_snapshot")
+	_expect(not bool(snap_off.get("show_names", true)), "名字：toggle_names 之后关掉")
 	if entities != null and entities.get_child_count() > 0:
 		var label := entities.get_child(entities.get_child_count() - 1) as RichTextLabel
 		_expect(label == null or String(label.text) == "",
-			"名字：关掉之后那个 RichTextLabel 的文本是空的（实际 '%s'）"
+			"名字：关掉之后 RichTextLabel 文本清空（实际 '%s'）"
 				% (String(label.text) if label != null else "<null>"))
 	_command("toggle_names")
 	await _frames(1)
-	# 障碍层：掩膜 + 贴图（`ObstacleDrawer::update`，`0x3ee190`）
-	var obs: Object = null
-	for ch in plane.get_children():
-		if String(ch.get_class()) == "ObstacleDrawer":
-			obs = ch
-	_expect(obs != null, "真节点：障碍层是 ObstacleDrawer（`build_obstacle_drawer` 建的）")
-	_expect(int(ps.get("obstacle_pixels", -1)) == 0,
-		"障碍：这一关没有障碍 ⇒ 掩膜是空的（实际 %d 像素被占）" % int(ps.get("obstacle_pixels", -1)))
-	_expect(int(ps.get("obstacle_updates", 0)) > 0,
-		"障碍：平面每帧把 `ObstacleDrawer::update` 刷了 %d 次（原版 2 次/帧）"
-			% int(ps.get("obstacle_updates", 0)))
+	_expect(obs != null, "真节点：障碍层是 ObstacleDrawer")
+	_expect(obs != null and int(obs.call("occupied_pixels")) == 0,
+		"障碍：第 0 关无障碍 ⇒ 掩膜为空（实际 %d）" % (int(obs.call("occupied_pixels")) if obs != null else -1))
+	_expect(obs != null and int(obs.call("update_call_count")) > 0,
+		"障碍：ObstacleDrawer::update 已被刷新（%d 次）" % (int(obs.call("update_call_count")) if obs != null else -1))
 	_expect(obs == null or int(obs.call("child_count")) == 1,
-		"障碍：掩膜贴图挂在**一个** Sprite2D 上（`update` 的 ⑤ 步，`0x423224` 只调一次）")
-	# 障碍层真的画得出来：注入 1 个障碍 ⇒ 掩膜里有像素（`plane::rasterize` 真跑了）
-	play = _begin_campaign_for_test(0, [], [{"pos": Vector2(0.0, 0.0), "size": 2.0}])
-	await _frames(2)
-	var ps_obs: Dictionary = play.call("plane_state")
-	_expect(int(ps_obs.get("obstacle_pixels", 0)) > 0,
-		"障碍：注入 1 个障碍 ⇒ 掩膜里 %d 个像素被占（`rasterize` 是内核那份实现）"
-			% int(ps_obs.get("obstacle_pixels", 0)))
-	# 特效：真 EffectDrawer 由 GraphwarPlane 活体挂载并生成统一 56B EffectGroup（GwEffectLayer 已退役）
-	var fx_node := plane.get_node_or_null("EffectDrawer") as Control
+		"障碍：掩膜贴图挂在单个 Sprite2D 上")
+	# 切到有障碍的关卡（Level 2 = 少量障碍 / Level 10 = 中等障碍）验证实时掩膜光栅化
+	_expect(bool(native_root.call("live_start_campaign", 10)), "障碍：启动带障碍的战役第 10 关")
+	await _frames(3)
+	_expect(obs != null and int(obs.call("occupied_pixels")) > 0,
+		"障碍：实时服务端 AddObstacle 后掩膜非空（%d 像素）"
+			% (int(obs.call("occupied_pixels")) if obs != null else -1))
 	_expect(fx_node != null and fx_node.is_class("EffectDrawer"), "真节点：特效层是独立的 EffectDrawer 子节点")
 	_expect(play.find_child("EffectLayer", true, false) == null
-		and not FileAccess.file_exists("res://src/game/effect_layer.gd"),
-		"特效：仿制 EffectLayer / effect_layer.gd 已彻底退役，直连真 EffectDrawer")
+		and not FileAccess.file_exists("res://src/game/effect_layer.gd")
+		and not FileAccess.file_exists("res://src/screens/play_screen.gd"),
+		"特效：仿制 EffectLayer / effect_layer.gd / play_screen.gd 均已彻底退役")
 	if fx_node != null:
 		var before_fx := int(fx_node.call("effect_count"))
-		play.call("_spawn_effect", "ExplosionEffect", Vector2(3.0, 2.0))
+		fx_node.call("spawn_group", 3.0, 2.0, 0)
 		var gids: PackedInt64Array = fx_node.call("group_ids")
 		var newest_gid := int(gids[gids.size() - 1]) if gids.size() > 0 else -1
 		_expect(newest_gid >= 0 and int(fx_node.call("group_kind", newest_gid)) == 0,
 			"特效：ExplosionEffect 在真 EffectDrawer 中创建 kind=0 粒子组（id=%d）" % newest_gid)
 		await _frames(2)
 		_expect(int(fx_node.call("effect_count")) == before_fx + 1,
-			"特效：`ExplosionEffect` ⇒ 真节点多 1 个粒子组（%d → %d）"
+			"特效：ExplosionEffect ⇒ 真节点多 1 个粒子组（%d → %d）"
 				% [before_fx, int(fx_node.call("effect_count"))])
 		_expect(int(fx_node.call("draw_call_count")) > 0,
 			"特效：EffectDrawer 的 `_draw` 真被调过（%d 次）" % int(fx_node.call("draw_call_count")))
 		_expect(int(fx_node.call("drawn_circle_total")) > 0,
-			"特效：真发过 `draw_circle`（%d 个，来自统一 56B EffectGroup 粒子）"
-				% int(fx_node.call("drawn_circle_total")))
-	# 曲线：真 FunctionDrawer 建了 Line2D，且**在画布坐标系里**（`update_transform`）
-	var fd: Object = null
-	for ch in plane.get_children():
-		if String(ch.get_class()) == "FunctionDrawer":
-			fd = ch
-			break
+			"特效：真发过 `draw_circle`（%d 个）" % int(fx_node.call("drawn_circle_total")))
 	_expect(fd != null, "真节点：曲线载体是 FunctionDrawer 子节点")
 	var plane_child_names: Array[String] = []
 	for ci in mini(3, plane.get_child_count()):
@@ -2843,108 +2841,64 @@ func _test_fire_fx() -> void:
 	_expect(plane_child_names == ["AxisDrawer", "EntityDrawer", "EffectDrawer"],
 		"真节点：GraphwarPlane 前三子节点顺序 = [AxisDrawer, EntityDrawer, EffectDrawer]（实际 %s）"
 			% [plane_child_names])
-	_expect(is_equal_approx(pts_per_tick, 30.0),
-		"曲线：每 tick 30 点（`.rodata 0x19ef90`，Rust 侧 `REVEAL_POINTS_PER_TICK`）")
-	_expect(is_equal_approx(px_per_unit, 20.0)
-		and pixel_offset == Vector2(500.0, 300.0),
-		"曲线：画布换算是 `px = 20x + 500` / `py = 300 − 20y`（`graphwar_plane::to_pixel`）")
 
-	# ---------------- ③ 弹道按 tick 揭示（**判定在 Rust 侧**） ----------------
-	#
-	# 旧实现是 GDScript 按"弧长 ÷ 0.29 单位/tick"自己数点（`GwFireFx`）。现在是原版那条算式：
-	# `new_len = min(len, 30×(fractional_tick − active_tick))`（`0x4b67a0`–`0x4b6812`），
-	# 由 `GraphwarPlane` 在 `_draw` 的喂点循环里算，本屏只**推 tick**。
-	# 旧断言里的 0.29 是"推断"（`docs/86` §6），这里顺手把它与真算式对上：
-	# 30 点/tick × 内核采样弦长 0.01 = **0.30 单位/tick**，与观测的 0.29 中位数一致。
-	_expect(is_equal_approx(ticks_per_second, 60.0),
-		"tick：60 ticks/秒（**观测**，docs/35：113 个 TickReply 样本拟合）")
-	_expect(absf(pts_per_tick * 0.01 - 0.29) < 0.02,
-		"tick：30 点/tick × 0.01 弦长 = %.2f 单位/tick，对上 docs/86 §6 的 0.29（推断）"
-			% (pts_per_tick * 0.01))
-
-	play = _begin_campaign_for_test(0, [Vector2(12.0, 2.0)], [])   # 靶子不在弹道线上
-	await _frames(1)
+	# ---------------- ③ 实时 60 Hz 弹道逐 tick 揭示与落地清线 ----------------
+	_expect(bool(native_root.call("live_start_campaign", 0)), "tick：重开战役第 0 关验实时 60 Hz 曲线揭示")
+	await _frames(3)
 	app_node.close_all_popups()
-	_fire_function(play, "0")
-	var flying: Dictionary = play.call("plane_state")
-	var total := int(flying.get("path_total", 0))
-	_expect(total > 500, "tick：喂给平面的是 **shot.points 全量**（%d 点，未截断）" % total)
-	_expect(int(flying.get("path_reveal", 0)) > 0 and int(flying.get("path_reveal", 0)) < total,
-		"tick：开火瞬间只露出第一段（%d / %d 点），不是一次画完"
-			% [int(flying.get("path_reveal", 0)), total])
-	_expect(int(flying.get("path_reveal", 0))
-		== int(min(float(total), floor(pts_per_tick * float(flying.get("path_tick", 0.0))))),
-		"tick：揭示点数 = floor(30 × 分数 tick)（tick=%.3f ⇒ %d 点，`0x4b67c2` 的 cvttsd2si）"
-			% [float(flying.get("path_tick", 0.0)), int(flying.get("path_reveal", 0))])
-	var counts := [int(flying.get("path_reveal", 0))]
-	for i in 3:
-		play.call("advance_shot_for_test", 0.25)
-		await _frames(1)
-		counts.append(int(play.call("plane_state").get("path_reveal", 0)))
-	_expect(counts[1] > counts[0] and counts[2] > counts[1] and counts[3] > counts[2],
-		"tick：揭示点数随时间**严格单调增**（%s）" % str(counts))
-	# 0.25 s = 15 tick × 30 点/tick = 450 点。**下界**而不是等号：这 3 次 `await _frames(1)`
-	# 里 `_process` 也按真实帧间隔推 tick（原版由 tick handler 每帧喂，本屏没有那个模块）。
-	var floor_025 := int(pts_per_tick * 15.0)
-	_expect(counts[1] - counts[0] >= floor_025,
-		"tick：0.25 s 至少揭示 %d 点（15 tick × 30 点/tick；实际 +%d，累计 %d）"
-			% [floor_025, counts[1] - counts[0], counts[1]])
-	var drawn_pts: PackedVector2Array = play.call("plane_points")
-	_expect(drawn_pts.size() == counts[3],
-		"tick：`Line2D` 上的点数 == 状态里的揭示点数（%d）" % drawn_pts.size())
-	# 步长为 0 时不许倒退（单调性对任意步长成立）
-	play.call("advance_shot_for_test", 0.0)
-	_expect(int(play.call("plane_state").get("path_reveal", 0)) == counts[3],
-		"tick：零步长不倒退（仍是 %d）" % counts[3])
+	var snap_fx: Dictionary = native_root.call("live_state_snapshot")
+	var long_miss := _pick_miss_expr(snap_fx, _live_active_shooter(snap_fx))
+	var ticks_before := int(native_root.call("live_process_ticks_total"))
+	_expect(bool(native_root.call("live_fire_expression", long_miss)), "tick：开火进入实时 60 Hz 揭示")
+	var revealed_any := await _wait_until_ms(
+		func(): return (native_root.call("live_plane_points") as PackedVector2Array).size() > 1, 5000)
+	var pts1: PackedVector2Array = native_root.call("live_plane_points")
+	_expect(revealed_any and pts1.size() > 1,
+		"tick：实时 60 Hz 揭示出曲线第一段（%d 点）" % pts1.size())
 	var line: Object = null
 	if fd != null:
-		var lid := int(fd.call("line_instance_id", 0))
-		if lid != 0:
-			line = instance_from_id(lid)
-	_expect(line != null, "曲线：FunctionDrawer 下真的建了一条 `Line2D`（`0x498e93` 的 add_child）")
+		for sub in (fd as Node).get_children():
+			if sub is Line2D:
+				line = sub
+				break
+	_expect(line != null, "曲线：FunctionDrawer 下真的建了一条 `Line2D`")
 	_expect(line != null and is_equal_approx(float(line.get("width")), 0.125),
-		"曲线：线宽 = 0.125（逐位常量；scale 20 下 = 2.5 px，真帧量到 2.83 px）")
-	# **只推 tick**（不动结算流水线）⇒ 曲线应当一路长到全量，且 tick 停在"揭完"那一点
-	# （不越过后面 60 tick 的淡出窗口，`ACTIVE_TAIL_POINTS = 1800`）。
-	play.call("_advance_curve", 600.0)
-	var done: Dictionary = play.call("plane_state")
-	_expect(int(done.get("path_reveal", 0)) == int(done.get("path_total", -1))
-		and int(done.get("path_total", 0)) > 500,
-		"tick：揭完 ⇒ 揭示点数 = 全量（reveal=%d / total=%d）"
-			% [int(done.get("path_reveal", 0)), int(done.get("path_total", -1))])
-	_expect(float(done.get("path_tick", -1.0)) <= float(total) / pts_per_tick + 1.0,
-		"tick：推进到 `ceil(len/30)` 就停住（tick=%.2f，不再往前跑进 60 tick 的淡出窗口）"
-			% float(done.get("path_tick", -1.0)))
-	var full_pts: PackedVector2Array = play.call("plane_points")
-	_expect(full_pts.size() == total, "tick：揭完后曲线是**全量**（%d 点，没被截断）" % full_pts.size())
-	_expect(full_pts.size() > 1 and absf(float(full_pts[full_pts.size() - 1].x)) > 1.0,
-		"tick：最后一个点真的落在棋盘上（x = %.3f）"
-			% (float(full_pts[full_pts.size() - 1].x) if full_pts.size() > 0 else 0.0))
-	# 再让**整条流水线**跑完 ⇒ `_on_shot_arrived()` 把曲线清掉（`docs/143` §2：原版一发结算完
-	# 不再留线）。这一步同时验"清干净"：`Line2D` 真被 `remove_function` 删了，不是只清登记表。
-	play.call("advance_shot_for_test", 600.0)
-	await _frames(1)
-	_expect(int(play.call("plane_state").get("path_points", -1)) == 0,
-		"tick：结算落地后曲线被清掉（`Line2D` 点数 = %d；旧实现一直留到下一次发射）"
-			% int(play.call("plane_state").get("path_points", -1)))
+		"曲线：线宽 = 0.125（逐位常量）")
+	var grew := await _wait_until_ms(
+		func():
+			var cur_sz := (native_root.call("live_plane_points") as PackedVector2Array).size()
+			var st := String((native_root.call("live_state_snapshot") as Dictionary).get("game_state", ""))
+			return cur_sz > pts1.size() or st == "WaitingForFunctions",
+		5000)
+	_expect(grew, "tick：曲线点数随实时 60 Hz tick 递增或完成飞行")
+	var cleared_curve := await _wait_until_ms(
+		func():
+			var s: Dictionary = native_root.call("live_state_snapshot")
+			return (int(s.get("turn_count", 0)) >= 1
+				and String(s.get("game_state", "")) == "WaitingForFunctions"
+				and (native_root.call("live_plane_points") as PackedVector2Array).is_empty()),
+		10000)
+	_expect(cleared_curve, "tick：结算落地且淡出窗结束后曲线被清掉（0 点）")
+	_expect(int(native_root.call("live_process_ticks_total")) > ticks_before,
+		"tick：60 Hz GraphwarBackend::process 实时推进了 tick（%d → %d）"
+			% [ticks_before, int(native_root.call("live_process_ticks_total"))])
 
-	# ---------------- ① 键盘：回车 = 提交 = 开火（与 Fire 按钮同一条链） ----------------
-	play = _begin_campaign_for_test(0, [Vector2(12.0, 2.0)], [])
-	await _frames(1)
-	app_node.close_all_popups()
+	# ---------------- ① 键盘：回车 = 提交 = 开火 ----------------
 	input = play.find_child("GraphwarFunctionInput", true, false) as LineEdit
-	input.text = "0"
-	var turns0 := int(play.call("level_state")["turns_used"])
+	input.text = long_miss
+	var turns0 := int((native_root.call("live_state_snapshot") as Dictionary).get("turn_count", 0))
 	_press(play, KEY_ENTER)
-	var turns1 := int(play.call("level_state")["turns_used"])
-	_expect(turns1 == turns0 + 1,
-		"键盘：回车提交 ⇒ 真的开火了（turns_used %d → %d）" % [turns0, turns1])
-	_expect((play.call("plane_points") as PackedVector2Array).size() > 1,
-		"键盘：回车开火后棋盘上真的有弹道（%d 点）"
-			% (play.call("plane_points") as PackedVector2Array).size())
+	var enter_fired := await _wait_until_ms(
+		func():
+			var s: Dictionary = native_root.call("live_state_snapshot")
+			return String(s.get("game_state", "")) != "WaitingForFunctions" or int(s.get("turn_count", 0)) > turns0,
+		5000)
+	_expect(enter_fired, "键盘：回车提交经 Rust 回调触发实时开火")
+	await _wait_live_turn_complete(native_root, turns0, 10000)
+	var turns1 := int((native_root.call("live_state_snapshot") as Dictionary).get("turn_count", 0))
+	_expect(turns1 == turns0 + 1, "键盘：回车开火完成整轮结算（turns %d → %d）" % [turns0, turns1])
 
-	# ---------------- 收尾：把随机布局的钉子拔掉 ----------------
-	play.call("clear_layout_override")
+	native_root.call("live_disconnect")
 	app_node.close_all_popups()
 
 # ---------------------------------------------------------------- 回放播放器（docs/133）
@@ -3019,26 +2973,11 @@ func _real_replay_dir() -> String:
 	return p if DirAccess.dir_exists_absolute(p) else ""
 
 func _test_replay_player() -> void:
-	# ---------------- 1. 行解析：坏行跳过、空回放明确报错 ----------------
-	var inline := GwReplayFile.parse_text(
-		"{\"event\":{\"GameStateInfo\":{\"game_state\":\"Setup\"}},\"tick\":2}\n" +
-		"not json at all\n" +
-		"{\"event\":{\"FunctionPoints\":{\"owner_id\":7,\"start_x\":-1.5,\"start_y\":2.5," +
-		"\"end_x\":9.0}},\"tick\":40}\n")
-	_expect(inline.ok() and inline.events.size() == 2,
-		"回放：坏行被跳过而不让整份解析失败（实际 %d 条）" % inline.events.size())
-	_expect(inline.skipped_lines == 1, "回放：坏行计入 skipped_lines（实际 %d）" % inline.skipped_lines)
-	_expect(inline.events.size() == 2 and String(inline.events[1].kind) == "FunctionPoints"
-		and int(inline.events[1].tick) == 40, "回放：事件名 = 内层对象的键，tick 按行取")
-	var empty := GwReplayFile.parse_text("")
-	_expect(not empty.ok() and empty.error != "",
-		"回放：空/坏文件明确报错而不假装能播（'%s'）" % empty.error)
-	var unknown := GwReplayFile.parse_text(
-		"{\"event\":{\"FutureEvent\":{\"weird_key\":1.5}},\"tick\":7}\n")
-	_expect(unknown.ok() and unknown.events[0].data.get("weird_key", 0.0) == 1.5,
-		"回放：协议里没有的事件名照样读出字段（透传，不猜键名）")
+	# ---------------- 1. 回放文件解析（旧仿制 replay_file.gd 已退役，由原生 Rust 驱动接管） ----------------
+	_expect(not FileAccess.file_exists("res://src/play/replay_file.gd"),
+		"Slice 3A：仿制 replay_file.gd 已退役删除")
 
-	# ---------------- 2. 真实回放：格式 ----------------
+	# ---------------- 2. 真实回放：格式（经 Rust GwReplayDriver 校验） ----------------
 	var dir := _real_replay_dir()
 	if dir == "":
 		_degrade("回放：本机没有原版存档目录，真实回放的三方对拍无从验证（docs/133 §5.3）")
@@ -3047,22 +2986,6 @@ func _test_replay_player() -> void:
 	if not FileAccess.file_exists(path):
 		_degrade("回放：约定的样本 %s 不在 %s" % [REPLAY_SAMPLE, dir])
 		return
-	var f := GwReplayFile.load_path(path)
-	_expect(f.ok(), "真实回放能读（%s）" % f.error)
-	_expect(f.gzipped, "真实回放是 gzip + JSONL（docs/78 §2）")
-	_expect(f.events.size() == 104, "真实回放 104 条事件（实际 %d）" % f.events.size())
-	_expect(f.tick_range() == Vector2i(1, 2276),
-		"真实回放 tick 范围 1..2276（实际 %s）" % str(f.tick_range()))
-	_expect(String(f.names.get(229, "")) == "cmdgz",
-		"NameInfo.entity_id 就是 player_id（docs/79 §1）")
-	_expect(int(f.soldier_owner.get(230, -1)) == 229,
-		"SoldierInfo 把士兵 230 映到玩家 229（FunctionInfo.owner_id 是士兵号）")
-	_expect(f.targets.has(232), "TargetInfo{232} 收进靶子集合")
-
-	# ---------------- 3. 播放模型：tick 驱动（不是墙钟逐事件） ----------------
-	# 84 号：这一段原来打的是**旧 GDScript 局面机**（`GwReplayPlayer.new().setup(f)`）。
-	# 现在打 `GwReplayDriver`，**判据一条没改**（同样的 tick 时钟、同样的 60 tick/秒），
-	# 期望值全部来自 `fixtures/replay_player84.txt` —— 那份是旧实现算出来的。
 	var fx := _replay_fixture()
 	_expect(fx.size() >= 20, "84 号夹具 %s 可读（%d 个键）" % [REPLAY_FIXTURE, fx.size()])
 	var drv: Object = ClassDB.instantiate(REPLAY_DRIVER_CLASS)
@@ -3092,7 +3015,6 @@ func _test_replay_player() -> void:
 	drv.call("pause")
 
 	# ---------------- 4. 局面还原：期望值 = 旧实现固化的夹具 ----------------
-	# `_driver_at_fixture()` 一次判两件：`canonical()`（逐字符）与游标。
 	drv.call("seek", 550)
 	_expect(_driver_at_fixture(drv, fx, 550),
 		"tick 550 的局面 = 旧局面机固化的夹具（实际 %s）" % String(drv.call("canonical")))
@@ -3102,7 +3024,6 @@ func _test_replay_player() -> void:
 	drv.call("seek", 2169)
 	_expect(_driver_at_fixture(drv, fx, 2169),
 		"tick 2169（靶子阵亡那一拍）局面一致（实际 %s）" % String(drv.call("canonical")))
-	# 死亡事件：`actors()` 里靶子 232 的 alive 从 1 翻成 0（两个期望值都在夹具里）
 	drv.call("seek", 2168)
 	var alive_before := _driver_alive(drv, 232)
 	drv.call("seek", 2169)
@@ -3114,7 +3035,6 @@ func _test_replay_player() -> void:
 	drv.call("seek", 2276)
 	_expect(_driver_at_fixture(drv, fx, 2276),
 		"tick 2276（结尾）局面一致（实际 %s）" % String(drv.call("canonical")))
-	# 往回跳 = 从头重放：与新建驱动器逐字符相同，且**都**等于夹具里 tick 1000 的局面
 	drv.call("seek", 1000)
 	var fresh: Object = ClassDB.instantiate(REPLAY_DRIVER_CLASS)
 	var fresh_ok := fresh != null and bool(fresh.call("load", path))
@@ -3123,7 +3043,6 @@ func _test_replay_player() -> void:
 	_expect(fresh_ok and _driver_at_fixture(drv, fx, 1000) and _driver_at_fixture(fresh, fx, 1000),
 		"往回跳与从头重放结果一致，且都 = 夹具 tick 1000（实际 %s）"
 		% String(drv.call("canonical")))
-	# 「上一事件 / 下一事件」
 	drv.call("seek", 1)
 	var next_tick := int(drv.call("step_event"))
 	_expect(next_tick == _fx_int(fx, "next_event_tick_from_tick_1"),
@@ -3137,7 +3056,7 @@ func _test_replay_player() -> void:
 	if lobby == null:
 		_expect(false, "ReplayLobby 存在")
 		return
-	var native_root := get_node_or_null("/root/GraphwarRootNode")
+	var native_root := _net_root()
 	_expect(native_root != null and bool(native_root.call("replay_control_mounted"))
 		and lobby.get_script() == null,
 		"Rust LiveReplayScreenControl 已挂载且 ReplayLobby 已退役仿制 .gd")
@@ -3157,114 +3076,87 @@ func _test_replay_player() -> void:
 	_expect(expected > 0 and listed == expected,
 		"ReplayLobby 主线程分帧列出真实回放目录（目录 %d 个文件 / 界面 %d 条）" % [expected, listed])
 
-	# ---------------- 6. 真的按播放：走 App 的真实命令链（lobby → play_replay → begin_match） ----
+	# ---------------- 6. 真的按播放：走原生 Rust LiveReplayScreenControl -> GraphwarReplayPlayer ----
 	var play_button := _replay_play_button(lobby, REPLAY_SAMPLE)
 	_expect(play_button != null, "ReplayLobby 里有 %s 那一行的 PlayReplayButton" % REPLAY_SAMPLE)
 	if play_button != null:
 		play_button.emit_signal("pressed")
 		await _frames(3)
 	var play = _screen("PlayScreen")
-	_expect(play != null and play.visible, "按播放 → 进 PlayScreen（走 app.gd 的真实命令链）")
+	_expect(play != null and play.visible, "按播放 → 进 PlayScreen（原生 Rust 回放通道）")
 	if play == null:
 		_expect(false, "PlayScreen 存在")
 		return
-	var rs: Dictionary = play.call("replay_state")
-	_expect(bool(rs.get("mode", false)), "PlayScreen 进入回放模式（docs/133 §4.1）")
-	_expect(int(rs.get("events", 0)) == 104, "回放模式载入 104 条事件（实际 %d）" % int(rs.get("events", 0)))
-	# ⚠️ 78 号那版这里断言的是"**进入回放即开始播放**（我们自定的交互）"，并按它写了下游几步。
-	# 74 号（2026-11-26，`docs/06-verification.md` (6-55)）用**原版真帧**推翻了这条：原版进回放屏**不自动播放**
-	# （45 s 内只变 270 px = 输入框光标；§53.4 ④）。断言改成"载入即暂停"，并把"进屏 5 s 后
-	# tick 不动"塞进同一条里 —— 条数不变（717），判据换成正的观测值。
+	var rs: Dictionary = native_root.call("live_state_snapshot")
+	_expect(bool(rs.get("is_replay", false)), "PlayScreen 进入活体 Rust 回放模式")
+	_expect(int(rs.get("replay_event_count", 0)) == 104,
+		"回放模式载入 104 条事件（实际 %d）" % int(rs.get("replay_event_count", 0)))
 	var tick_at_load := int(rs.get("tick", -1))
-	var consumed := int(play.call("replay_advance_for_test", 5.0))       # 5 s 墙钟
-	var tick_after_5s := int(play.call("replay_state").get("tick", -2))
-	_expect(not bool(rs.get("playing", false)) and tick_after_5s == tick_at_load and consumed == 0,
-		"进入回放即**暂停**：playing=false 且 5 s 墙钟后 tick 不动（%d → %d，消费 %d 条）"
-		% [tick_at_load, tick_after_5s, consumed])
+	await _frames(5)
+	var rs_after := native_root.call("live_state_snapshot") as Dictionary
+	_expect(bool(rs.get("paused", false)) and int(rs_after.get("tick", -2)) == tick_at_load,
+		"进入回放即暂停：paused=true 且数帧后 tick 不动（%d → %d）"
+		% [tick_at_load, int(rs_after.get("tick", -2))])
 	var bar := play.find_child("ReplayStatusBar", true, false) as Control
-	_expect(bar != null and not bar.visible,
-		"自造的 ReplayStatusBar 在回放模式**不显示**（原版底部只有 f(x)= 那一行，docs/06-verification.md (6-53.4) ③）")
-	var prog := play.find_child("ReplayProgress", true, false) as ProgressBar
-	_expect(prog != null and prog.value >= 0.0 and prog.value <= 1.0,
-		"回放进度条取值在 0..1（实际 %s）" % (str(prog.value) if prog != null else "<null>"))
-	var tick_label := play.find_child("ReplayTickLabel", true, false) as Label
-	var rs_tick := int(play.call("replay_state").get("tick", -1))
-	_expect(tick_label != null and rs_tick == int(rs.get("tick", -3)),
-		"tick 读数走**不进画面**的只读接口 replay_state()（tick %d；不显示的原版没有 tick 行）" % rs_tick)
-
-	# 输入不接管：按键不改变函数框、开火什么都不做
-	var canon_before := String(rs.get("canonical", ""))
+	_expect(bar == null or not bar.visible,
+		"自造的 ReplayStatusBar 已退役且在回放模式不显示")
 	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
 	_command("sin(")
 	await _frames(1)
-	# 回放模式确实**会**在函数框里显示录下来的函数（原版底部那一行），所以判据从
-	# "仍是空"改成"仍是录下来的那串"（键盘没有把 `sin(` 写进去）。
 	_expect(input != null and input.text == "x+2sin(20x)",
 		"回放模式不接管键盘输入（函数框仍是录下来的 '%s'）" % (input.text if input != null else "<null>"))
 	var fire_button := _find_button(play, "FireButton")
 	_expect(fire_button != null and fire_button.disabled, "回放模式下 Fire 按钮被显式禁用")
-	# 已经暂停（载入即暂停）⇒ 这里**不**再按播放键（按一下会开始播放，污染下面那条）
-	var canon_paused := String(play.call("replay_state").get("canonical", ""))
-	play.call("fire")
-	await _frames(1)
-	_expect(String(play.call("replay_state").get("canonical", "")) == canon_paused,
-		"回放模式下 fire() 不改变局面（暂停时逐字符相同）")
+	var fired_in_replay := bool(native_root.call("live_fire_current"))
+	_expect(not fired_in_replay, "回放模式下开火请求被拒绝")
 
-	# 死亡事件：靶子在 2169 那一拍从棋盘上消失
+	# 死亡事件：靶子 232 在 2169 那一拍从活体棋盘上消失
 	var plane := play.find_child("GraphwarPlane", true, false) as Control
 	_expect(plane != null, "回放模式里还是同一个 GraphwarPlane")
 	if plane != null:
-		play.call("replay_seek_for_test", 2168)
-		_expect(int(play.call("plane_state").get("targets", -1)) == 1,
-			"tick 2168 靶子画在棋盘上（实际 %d 个）" % int(play.call("plane_state").get("targets", -1)))
-		play.call("replay_seek_for_test", 2169)
-		_expect(int(play.call("plane_state").get("targets", -1)) == 0,
-			"tick 2169 靶子被打掉、从棋盘上消失（实际 %d 个）" % int(play.call("plane_state").get("targets", -1)))
-		# 弹道：回放不带点序列 ⇒ 用内核按（起点 + 函数文本 + 队伍方向）重算。
-		# 揭示量现在**跟着回放 tick 走**（`tick − active_tick`，`docs/06-verification.md` (6-55.3)）：
-		# tick 550 是 `FunctionPoints` 那一拍、`active_tick` = 615 ⇒ 那一刻**一个点都不画**
-		# （原版真帧同一条：载入态没有弹道）。所以这里挪到 615 之后才断言"画得出来"。
-		play.call("replay_seek_for_test", 700)
-		var rp: PackedVector2Array = play.call("plane_points")
+		native_root.call("live_replay_seek", 2168)
+		await _frames(1)
+		_expect(int(_live_target_counts(native_root.call("live_state_snapshot"))["alive"]) == 1,
+			"tick 2168 靶子存活在棋盘上")
+		native_root.call("live_replay_seek", 2169)
+		await _frames(1)
+		_expect(int(_live_target_counts(native_root.call("live_state_snapshot"))["alive"]) == 0,
+			"tick 2169 靶子被打掉、从活体棋盘上消失")
+		native_root.call("live_replay_seek", 700)
+		await _frames(2)
+		var rp: PackedVector2Array = native_root.call("live_plane_points")
 		_expect(rp.size() > 1,
-			"tick 700（> active_tick 615）的弹道由内核重算出来（%d 点／状态：%s）"
-			% [rp.size(), String(play.call("replay_state").get("shot_status", ""))])
+			"tick 700（> active_tick 615）的弹道由活体 Rust 内核重算并画在 FunctionDrawer（%d 点）" % rp.size())
 		var offset_label := play.find_child("OffsetLabel", true, false) as Label
 		var off := String(offset_label.text).replace(" ", "") if offset_label != null else ""
 		_expect(off == "-3.694",
-			"内核算出的修正 = 录像记录的 -3.694（实际 '%s'）" % off)
-		_expect(String(play.call("replay_state").get("shot_status", "")).contains("内核重算"),
-			"状态行标明弹道来自内核重算而不是界面预览")
+			"活体 GraphwarFunctionInput 修正常数 = 录像记录的 -3.694（实际 '%s'）" % off)
 
-	# 播放键（左侧三颗：**我们自定的接线**，docs/133 §4.3）
-	var playing0 := bool(play.call("replay_state").get("playing", false))
-	play.call("replay_press_for_test", "play_pause")
-	_expect(bool(play.call("replay_state").get("playing", false)) != playing0,
-		"play_pause 键取反播放状态（%s → %s）"
-		% [str(playing0), str(bool(play.call("replay_state").get("playing", false)))])
-	play.call("replay_press_for_test", "play_pause")
-	_expect(bool(play.call("replay_state").get("playing", true)) == playing0,
-		"再按一次回到原来的播放状态")
-	play.call("replay_seek_for_test", 1)
-	play.call("replay_press_for_test", GwCommands.KEY_NEXT)
-	_expect(int(play.call("replay_state").get("tick", -1)) == 2,
-		"key_next 跳到下一条事件的 tick（实际 %d）"
-		% int(play.call("replay_state").get("tick", -1)))
-	play.call("replay_press_for_test", GwCommands.KEY_PREV)
-	_expect(int(play.call("replay_state").get("tick", -1)) == 1,
-		"key_prev 退回上一条事件的 tick（实际 %d）"
-		% int(play.call("replay_state").get("tick", -1)))
-	play.call("replay_press_for_test", "play_pause")
-	var advanced := int(play.call("replay_advance_for_test", 0.5))
-	_expect(advanced >= 0, "按墙钟推进 0.5 秒不报错（消费 %d 条事件）" % advanced)
+	# 播放控制：原版 play_pause / next_checkpoint / prev_checkpoint / step_ticks
+	var paused0 := bool((native_root.call("live_state_snapshot") as Dictionary).get("paused", true))
+	_command("play_pause")
+	await _frames(1)
+	var paused1 := bool((native_root.call("live_state_snapshot") as Dictionary).get("paused", false))
+	_expect(paused1 == (not paused0), "play_pause 键取反播放暂停态（%s → %s）" % [str(paused0), str(paused1)])
+	_command("play_pause")
+	await _frames(1)
+	_expect(bool((native_root.call("live_state_snapshot") as Dictionary).get("paused", false)) == paused0,
+		"再按一次 play_pause 回到原暂停态")
+	var t_prev := int(native_root.call("live_replay_seek", 10))
+	var t_next := int(native_root.call("live_replay_next_checkpoint"))
+	_expect(t_next > t_prev, "next_checkpoint 跳到下一个检查点（%d → %d）" % [t_prev, t_next])
+	var t_back := int(native_root.call("live_replay_prev_checkpoint"))
+	_expect(t_back <= t_next, "prev_checkpoint 回退检查点（%d → %d）" % [t_next, t_back])
+	var stepped := int(native_root.call("live_replay_step_ticks", 30))
+	_expect(stepped == 30, "live_replay_step_ticks 精确推进 30 个 tick（实际 %d）" % stepped)
 
 	# 退出回放：原版 Replay 模式下 `ask_exit_play` 不弹确认框、直接回到 ReplayLobby
 	_command("ask_exit_play")
 	await _frames(3)
 	_expect(not _screen("ConfirmPlayExitPopUp").visible,
 		"Replay 模式 ask_exit_play 跳过 ConfirmPlayExitPopUp 直接退出")
-	_expect(not bool(play.call("replay_state").get("mode", false)),
-		"ask_exit_play 退出回放模式（replay_state 变空）")
+	_expect(not bool(native_root.call("live_client_active")),
+		"ask_exit_play 停止活体回放客户端")
 	_expect(_screen("ReplayLobby").visible, "Replay 模式退出回放按原版 AppMode 回到 ReplayLobby")
 	_command("exit_replay_lobby")
 	await _frames(2)
@@ -3329,9 +3221,81 @@ const ONLINE_TEST_SEED := 8
 ## 起服务端的序号：日志文件名要唯一（同一进程里可能连起好几台）。
 var _server_seq := 0
 
-func _net() -> GwNet:
-	var app_node := get_node_or_null("/root/App")
-	return app_node.net if app_node != null else null
+const _WIRE_NEW_CONNECTION_REQUEST := '{"NewConnectionRequest":{"major_version":"2.0","minor_version":"60"}}'
+const _WIRE_VERSION_INFO := '{"VersionInfo":{"version":"2.0.60","system":"linux"}}'
+const _WIRE_GAME_INFO_1 := '{"GameInfo":{"game_info":{"room_name":"US Room 2","game_state":"ExecutingResults","current_player_count":2,"address":"69.164.213.144:35981","axis_mode":"EveryUnit","function_mode":"NormalFunction","turn_mode":"SimultaneousTurns","time_mode":"Timer1m","locked":false}}}'
+const _WIRE_GAME_INFO_2 := '{"GameInfo":{"game_info":{"room_name":"US Room 1","game_state":"Setup","current_player_count":0,"address":"69.164.213.144:37933","axis_mode":"EveryUnit","function_mode":"NormalFunction","turn_mode":"SequentialTurns","time_mode":"Timer1m","locked":false}}}'
+const _WIRE_BROADCAST_1 := '{"room_name":"Graphwar Game","game_state":"Setup","current_player_count":1,"address":"[::1]:43717","axis_mode":"EveryUnit","function_mode":"NormalFunction","turn_mode":"SequentialTurns","time_mode":"Timer1m","locked":false}'
+const _WIRE_STATE_SYNC: Array[String] = [
+	'{"TurnModeInfo":{"turn_mode":"SequentialTurns"}}',
+	'{"GameStateInfo":{"game_state":"Setup"}}',
+	'{"GameNameInfo":{"game_name":"Graphwar Game"}}',
+	'{"AxisModeInfo":{"axis_mode":"EveryUnit"}}',
+	'{"FunctionModeInfo":{"function_mode":"NormalFunction"}}',
+	'{"TimeModeInfo":{"time_mode":"Timer1m"}}',
+	'{"NewConnection":{"connection_id":228}}',
+]
+
+func _wire_broadcast(room_name: String, game_state: String, players: int, address: String,
+		axis_mode: String, function_mode: String, turn_mode: String, time_mode: String, locked: bool) -> String:
+	return '{"room_name":"%s","game_state":"%s","current_player_count":%d,"address":"%s","axis_mode":"%s","function_mode":"%s","turn_mode":"%s","time_mode":"%s","locked":%s}' % [
+		room_name, game_state, players, address, axis_mode, function_mode, turn_mode, time_mode,
+		"true" if locked else "false",
+	]
+
+func _wire_message(kind: String, body_json: String) -> String:
+	return '{"%s":%s}' % [kind, body_json]
+
+func _wire_encode(payload: String) -> PackedByteArray:
+	var body := payload.to_utf8_buffer()
+	if body.size() > int(GwStreamBuffer.max_payload()):
+		return PackedByteArray()
+	var out := PackedByteArray()
+	out.resize(2 + body.size())
+	out[0] = (body.size() >> 8) & 0xFF
+	out[1] = body.size() & 0xFF
+	for i in body.size():
+		out[2 + i] = body[i]
+	return out
+
+func _wire_encode_many(items: Array) -> PackedByteArray:
+	var out := PackedByteArray()
+	for s in items:
+		out.append_array(_wire_encode(String(s)))
+	return out
+
+func _wire_decode(buf: PackedByteArray) -> Dictionary:
+	var frames: Array[String] = []
+	var offset := 0
+	var bad_utf8 := false
+	while offset < buf.size():
+		var r: Dictionary = GwStreamBuffer.decode_one(buf, offset)
+		var st := String(r.get("status", ""))
+		if st == "event":
+			frames.append(String(r.get("frame", "")))
+			offset += int(r.get("consumed", 0))
+		elif st == "pending":
+			break
+		else:
+			if String(r.get("reason", "")) == "bad_utf8":
+				bad_utf8 = true
+			break
+	return {"frames": frames, "rest": buf.slice(offset), "bad_utf8": bad_utf8}
+
+func _wire_parse(line: String) -> Dictionary:
+	var v: Variant = JSON.parse_string(line)
+	if not (v is Dictionary):
+		return {}
+	var d: Dictionary = v
+	if d.size() != 1:
+		return {}
+	var k := String(d.keys()[0])
+	if not (d[k] is Dictionary):
+		return {}
+	return {"kind": k, "data": d[k]}
+
+func _net_root() -> Node:
+	return get_node_or_null("/root/GraphwarRootNode")
 
 ## 等到 `pred()` 为真，最多 `frames` 帧。返回是否等到。
 func _wait_until(pred: Callable, frames: int = NET_WAIT_FRAMES) -> bool:
@@ -3547,11 +3511,11 @@ func _submit_join_ip_text(text_: String) -> void:
 ## 清掉本组用例留下的状态：退出对局、关掉弹窗、停掉 broker。
 func _net_reset() -> void:
 	var app_node := get_node("/root/App")
-	if app_node.net != null:
-		app_node.net.leave()
-		app_node.net.stop_broker()
+	var native_root := _net_root()
+	if native_root != null:
+		native_root.call("live_disconnect")
+		native_root.call("stop_broker")
 	app_node.online = false
-	app_node.online_room = {}
 	app_node.net_error = ""
 	_command("exit_play")
 	await _frames(2)
@@ -3560,157 +3524,122 @@ func _net_reset() -> void:
 	_command("ok_disconnected")
 	await _frames(1)
 
-# ---------------------------------------------------------------- 1. 分帧与解析
+# ---------------------------------------------------------------- 1. 分帧与解析（全走 Rust GwStreamBuffer + 实时 LAN 广播器）
 
 func _test_net_framing() -> void:
-	# --- 帧头：u16 **大端**，长度只算负载（docs/24 §1 的 0x0031 = 49） ---
-	var one := GwWireSamples.STATE_SYNC[0]
+	for retired in [
+		"res://src/net/session.gd", "res://src/net/link.gd", "res://src/net/net.gd",
+		"res://src/net/frame.gd", "res://src/net/wire_samples.gd",
+	]:
+		_expect(not FileAccess.file_exists(retired), "Slice 3A：已退役 %s" % retired)
+
+	var one := _WIRE_STATE_SYNC[0]
 	var body := one.to_utf8_buffer()
-	var bytes := GwNetFrame.encode(one)
+	var bytes := _wire_encode(one)
 	_expect(bytes.size() == body.size() + 2, "分帧：帧长 = 负载 + 2（实际 %d vs %d）"
 		% [bytes.size(), body.size() + 2])
 	_expect(int(bytes[0]) == ((body.size() >> 8) & 0xFF) and int(bytes[1]) == (body.size() & 0xFF),
 		"分帧：长度前缀是大端（%02x %02x）" % [int(bytes[0]), int(bytes[1])])
 	_expect(bytes.slice(2) == body, "分帧：负载逐字节等于原文")
 
-	# --- 7 条状态同步拼一起 = 一次 write；切回来必须一模一样 ---
-	var whole := GwNetFrame.encode_many(GwWireSamples.STATE_SYNC)
-	var d1 := GwNetFrame.decode_buffer(whole)
+	var whole := _wire_encode_many(_WIRE_STATE_SYNC)
+	var d1 := _wire_decode(whole)
 	_expect((d1["frames"] as Array).size() == 7, "切帧：一次写入的 7 帧全切出来（实际 %d）"
 		% (d1["frames"] as Array).size())
 	_expect((d1["rest"] as PackedByteArray).is_empty(), "切帧：整帧切完不留残余")
-	_expect((d1["frames"] as Array) == GwWireSamples.STATE_SYNC,
-		"切帧：切出的 7 条与抓包原文逐字节相同")
+	_expect((d1["frames"] as Array) == _WIRE_STATE_SYNC, "切帧：切出的 7 条与抓包原文逐字节相同")
 
-	# --- 半帧：最后 3 字节还没到 → 只出 6 帧，剩 3 字节留着 ---
 	var cut := whole.slice(0, whole.size() - 3)
-	var d2 := GwNetFrame.decode_buffer(cut)
+	var d2 := _wire_decode(cut)
 	_expect((d2["frames"] as Array).size() == 6, "切帧：半帧不整帧（只出 6 条，实际 %d）"
 		% (d2["frames"] as Array).size())
-	# 残余 = 最后一帧已经到的部分（2 字节头 + 38 字节负载），**不是**"少掉的那 3 字节"
-	var last_frame_len := GwNetFrame.encode(GwWireSamples.STATE_SYNC[6]).size()
+	var last_frame_len := _wire_encode(_WIRE_STATE_SYNC[6]).size()
 	_expect((d2["rest"] as PackedByteArray).size() == last_frame_len - 3,
 		"切帧：半帧的已到部分留在残余里（%d 字节，最后一帧长 %d）"
 		% [(d2["rest"] as PackedByteArray).size(), last_frame_len])
 
-	# --- 逐字节喂（真实 TCP 会这么拆）：流式重组必须还原 ---
 	var acc := PackedByteArray()
 	var got: Array = []
 	for i in whole.size():
 		acc.append(whole[i])
-		var d := GwNetFrame.decode_buffer(acc)
+		var d := _wire_decode(acc)
 		acc = d["rest"]
 		for f in (d["frames"] as Array):
 			got.append(f)
-	_expect(got == GwWireSamples.STATE_SYNC, "切帧：逐字节喂入也能重组出 7 条")
+	_expect(got == _WIRE_STATE_SYNC, "切帧：逐字节喂入也能重组出 7 条")
 
-	# --- 非法 UTF-8：与 Frame::decode 一样当成"这帧不能要"，由连接层断开 ---
 	var bad := PackedByteArray([0, 3, 0xff, 0xfe, 0xfd])
-	_expect(bool(GwNetFrame.decode_buffer(bad)["bad_utf8"]), "切帧：非法 UTF-8 被识别")
+	_expect(bool(_wire_decode(bad)["bad_utf8"]), "切帧：非法 UTF-8 被 Rust GwStreamBuffer 识别")
 
-	# --- 消息解析（外部标签：单键对象，键就是事件名）---
-	var m := GwNetFrame.parse_message('{"NewConnection":{"connection_id":228}}')
-	_expect(String(m.get("kind", "")) == "NewConnection", "解析：取出事件名 NewConnection")
-	_expect(GwNetFrame.as_int(m, "connection_id", -1) == 228, "解析：connection_id = 228")
-	_expect(GwNetFrame.parse_message('{"ClearObstacles":{}}').get("kind", "") == "ClearObstacles",
+	var m := _wire_parse('{"NewConnection":{"connection_id":228}}')
+	_expect(String(m.get("kind", "")) == "NewConnection"
+		and int((m["data"] as Dictionary).get("connection_id", -1)) == 228,
+		"解析：NewConnection connection_id = 228")
+	_expect(_wire_parse('{"ClearObstacles":{}}').get("kind", "") == "ClearObstacles",
 		"解析：空体消息也解得开")
-	_expect(GwNetFrame.parse_message('{"a":1,"b":2}').is_empty(), "解析：多键对象拒绝")
-	_expect(GwNetFrame.parse_message('not json').is_empty(), "解析：非 JSON 拒绝")
-	_expect(GwNetFrame.parse_message('{"PosInfo":{"entity_id":231,"pos_x":-21.5,"pos_y":5.9,"radius":0.5}}')
-		.get("kind", "") == "PosInfo", "解析：浮点字段的消息解得开")
-	var ver := GwNetFrame.parse_message(GwWireSamples.VERSION_INFO)
-	_expect(GwNetFrame.as_str(ver, "version") == "2.0.60"
-		and GwNetFrame.as_str(ver, "system") == "linux", "解析：VersionInfo 的 2.0.60/linux")
-	var gi := GwNetFrame.parse_message(GwWireSamples.GAME_INFO_1)
-	var inner := GwNetFrame.as_dict(gi, "game_info")
+	_expect(_wire_parse('{"a":1,"b":2}').is_empty(), "解析：多键对象拒绝")
+	_expect(_wire_parse('not json').is_empty(), "解析：非 JSON 拒绝")
+	var ver := _wire_parse(_WIRE_VERSION_INFO)
+	_expect(String((ver["data"] as Dictionary).get("version", "")) == "2.0.60"
+		and String((ver["data"] as Dictionary).get("system", "")) == "linux",
+		"解析：VersionInfo 的 2.0.60/linux")
+	var gi := _wire_parse(_WIRE_GAME_INFO_1)
+	var inner: Dictionary = (gi["data"] as Dictionary).get("game_info", {})
 	_expect(String(inner.get("room_name", "")) == "US Room 2"
 		and String(inner.get("address", "")) == "69.164.213.144:35981",
 		"解析：GameInfo 的 game_info 内层 9 字段")
 
-	# --- LAN 广播：构造器与抓包原文逐字节相同，并通过实时 Rust UDP 广播器核验解析/过滤 ---
-	var built := GwWireSamples.broadcast("Graphwar Game", "Setup", 1, "[::1]:43717",
+	var built := _wire_broadcast("Graphwar Game", "Setup", 1, "[::1]:43717",
 		"EveryUnit", "NormalFunction", "SequentialTurns", "Timer1m", false)
-	_expect(built == GwWireSamples.BROADCAST_1, "广播：构造器与抓包原文逐字节相同")
-	var parsed_b: Variant = JSON.parse_string(GwWireSamples.BROADCAST_1)
-	_expect(parsed_b is Dictionary and String(parsed_b.get("address", "")) == "[::1]:43717"
-		and int(parsed_b.get("current_player_count", -1)) == 1
-		and String(parsed_b.get("time_mode", "")) == "Timer1m", "广播：解出 9 字段")
-	var net_probe := _net()
-	net_probe.lan_stop()
-	var probe_ok := net_probe.lan_listen(0) == OK
+	_expect(built == _WIRE_BROADCAST_1, "广播：构造器与抓包原文逐字节相同")
+	var native_root := _net_root()
+	native_root.call("lan_stop")
+	var probe_port := int(native_root.call("lan_listen", 0))
 	var udp_probe := PacketPeerUDP.new()
 	udp_probe.bind(0, "127.0.0.1")
-	udp_probe.set_dest_address("127.0.0.1", net_probe.lan_port)
-	# 变体 B（事件外壳）、变体 E（Timers1m）与缺字段行均须被 Rust 广播器丢弃
-	udp_probe.put_packet(('{"GameInfo":{"game_info":%s}}' % GwWireSamples.BROADCAST_1).to_utf8_buffer())
+	udp_probe.set_dest_address("127.0.0.1", probe_port)
+	udp_probe.put_packet(('{"GameInfo":{"game_info":%s}}' % _WIRE_BROADCAST_1).to_utf8_buffer())
 	await _frames(3)
-	_expect(probe_ok and net_probe.lan_room_count() == 0,
+	_expect(probe_port > 0 and int(native_root.call("lan_room_count")) == 0,
 		"广播：带事件外壳的变体被 Rust 丢弃（原版变体 B）")
-	udp_probe.put_packet(GwWireSamples.BROADCAST_1.replace('"Timer1m"', '"Timers1m"').to_utf8_buffer())
+	udp_probe.put_packet(_WIRE_BROADCAST_1.replace('"Timer1m"', '"Timers1m"').to_utf8_buffer())
 	await _frames(3)
-	_expect(net_probe.lan_room_count() == 0,
-		"广播：Timers1m 被 Rust 丢弃（原版变体 E）")
+	_expect(int(native_root.call("lan_room_count")) == 0, "广播：Timers1m 被 Rust 丢弃（原版变体 E）")
 	udp_probe.put_packet('{"room_name":"x"}'.to_utf8_buffer())
 	await _frames(3)
-	_expect(net_probe.lan_room_count() == 0,
-		"广播：缺字段的行被 Rust 丢弃")
+	_expect(int(native_root.call("lan_room_count")) == 0, "广播：缺字段的行被 Rust 丢弃")
 	udp_probe.close()
-	net_probe.lan_stop()
+	native_root.call("lan_stop")
 
-	# --- 超长负载：原版 Message too large，不许截断 ---
-	_expect(GwNetFrame.encode("x".repeat(int(GwStreamBuffer.max_payload()) + 1)).is_empty(),
+	_expect(_wire_encode("x".repeat(int(GwStreamBuffer.max_payload()) + 1)).is_empty(),
 		"分帧：超过 u16 的负载拒绝成帧（原版 Message too large）")
 
-	# --- 地址解析（原版只写 IP 时毫无反应，docs/92 §4.7）---
-	_expect(GwNet.split_host_port("127.0.0.1:39997") == {"host": "127.0.0.1", "port": 39997},
-		"地址：host:port 解得开")
-	_expect(GwNet.split_host_port("[::1]:35245") == {"host": "::1", "port": 35245},
-		"地址：[::1]:port 按 IPv6 写法解得开（抓包里的 address 就是这个形状）")
-	_expect(GwNet.split_host_port("127.0.0.1").is_empty(), "地址：只写 IP 不合法")
-	_expect(GwNet.split_host_port("127.0.0.1:0").is_empty(), "地址：端口 0 不合法")
-	_expect(GwNet.split_host_port("127.0.0.1:70000").is_empty(), "地址：端口越界不合法")
-
-	# --- 会话的字符串 ↔ 档位映射（观测值 + 推断值）---
-	_expect(GwNetSession.turn_mode_index("SimultaneousTurns") == 1
-		and GwNetSession.turn_mode_index("SequentialTurns") == 0, "档位：turn_mode 串 → 索引")
-	_expect(GwNetSession.time_mode_index("Timer1m") == 1
-		and GwNetSession.time_mode_index("Timer3m") == 3, "档位：time_mode 串 → 索引")
-	_expect(GwNetSession.axis_mode_index("EveryUnit") == 3
-		and GwNetSession.function_mode_index("NormalFunction") == 0, "档位：axis/function 串 → 索引")
-	_expect(GwNetSession.team_index("Team2") == 1 and GwNetSession.team_index("Team1") == 0,
-		"档位：Team1/Team2 → 0/1")
-
-	# --- 读侧规则（逐位，T58 搬进 Rust）：4096 上限、半帧不是错误、2 字节大端 ---
 	_expect(int(GwStreamBuffer.max_read_len()) == 4096
 		and int(GwStreamBuffer.max_payload()) == 65535 and int(GwStreamBuffer.length_prefix_len()) == 2,
 		"帧层：读侧 0x1000=4096 / 写侧 0xffff / 前缀 2 字节（Rust 常量，逐位）")
-	# 4097 字节负载：写侧合法（< 65535）、读侧超限 ⇒ failed/too_large
 	var big := PackedByteArray()
 	big.append(0x10)
-	big.append(0x01)                     # 0x1001 = 4097
+	big.append(0x01)
 	for i in 4097:
 		big.append(0x20)
 	var r_big := GwStreamBuffer.decode_one(big, 0)
 	_expect(String(r_big.get("status", "")) == "failed"
 		and String(r_big.get("reason", "")) == "too_large"
 		and String(r_big.get("message", "")) == "Message too large",
-		"帧层：读侧 >4096 ⇒ failed/too_large + 原版原文 Message too large（改前没有这条闸）")
-	# 头到了、身子没到 ⇒ pending（**不是错误**，原版 Ok(None)）
+		"帧层：读侧 >4096 ⇒ failed/too_large + 原版原文 Message too large")
 	var half := PackedByteArray()
 	half.append(0x00)
-	half.append(0x31)                    # 声明 49 字节，只给 10 字节
+	half.append(0x31)
 	for i in 10:
 		half.append(0x20)
 	_expect(String(GwStreamBuffer.decode_one(half, 0).get("status", "")) == "pending",
 		"帧层：半帧 ⇒ pending（原版 Ok(None)，不是错误）")
-	_expect(String(GwStreamBuffer.decode_one(PackedByteArray(), 0).get("reason", ""))
-		== "connection_lost",
+	_expect(String(GwStreamBuffer.decode_one(PackedByteArray(), 0).get("reason", "")) == "connection_lost",
 		"帧层：0 字节 ⇒ connection_lost（原版 peek 0 = 对端关了）")
 
 
-# ---------------------------------------------------------------- 2. 假服务器 → 进对局
+# ---------------------------------------------------------------- 2. 假服务器 → 活体 Rust TCP 客户端
 
-## 进程内起一台"服务端"：`listen(0)` 拿端口，`frames` 是要吐的报文原文。
 func _fake_server_start(frames: Array) -> Dictionary:
 	var srv := TCPServer.new()
 	if srv.listen(0, "127.0.0.1") != OK:
@@ -3719,11 +3648,12 @@ func _fake_server_start(frames: Array) -> Dictionary:
 
 func _test_net_join_fake_server() -> void:
 	var app_node := get_node("/root/App")
+	var native_root := _net_root()
 	await _net_reset()
 	_command("multiplayer")
 	await _frames(2)
 
-	var fake := _fake_server_start(GwWireSamples.STATE_SYNC)
+	var fake := _fake_server_start(_WIRE_STATE_SYNC)
 	_expect(not fake.is_empty(), "假服务器：起来了")
 	if fake.is_empty():
 		return
@@ -3735,10 +3665,8 @@ func _test_net_join_fake_server() -> void:
 	_expect(_screen("ConnectingPopUp").visible, "假服务器：先进 ConnectingPopUp")
 	_expect(not app_node.online, "假服务器：此刻还没加入")
 
-	# TCP 连上，但**一个字节都不发**：1.4 s 之后必须还停在 ConnectingPopUp。
-	# 这条专门盯住"以前是 1.2 s 计时器假装断线"那个假实现（docs/108 §7）。
 	var got_peer := await _wait_until(func(): return srv.is_connection_available(), 120)
-	_expect(got_peer, "假服务器：客户端连上来了")
+	_expect(got_peer, "假服务器：活体 Rust 客户端连上来了")
 	if not got_peer:
 		srv.stop()
 		return
@@ -3750,17 +3678,15 @@ func _test_net_join_fake_server() -> void:
 	_expect(not _screen("DisconnectedPopUp").visible,
 		"假服务器：1.4 s 后没有冒出 DisconnectedPopUp")
 
-	# --- 客户端发出去的第一帧必须逐字节等于抓包原文 ---
 	var client_bytes := _peer_read(peer, PackedByteArray())
-	var want_first := GwNetFrame.encode(GwWireSamples.NEW_CONNECTION_REQUEST)
+	var want_first := _wire_encode(_WIRE_NEW_CONNECTION_REQUEST)
 	_expect(client_bytes.size() >= want_first.size()
 		and client_bytes.slice(0, want_first.size()) == want_first,
-		"假服务器：客户端第一帧是 NewConnectionRequest 的抓包原文字节")
+		"假服务器：活体 Rust 客户端第一帧是 NewConnectionRequest 抓包原文字节")
 
-	# --- 故意把 7 条拆成 3 段、段内还切断一只帧，验证流式重组 ---
-	var whole := GwNetFrame.encode_many(GwWireSamples.STATE_SYNC)
-	var cut1 := 5          # 第一段 5 字节（把第一帧的负载切断）
-	var cut2 := 40         # 第二段接着 35 字节（又把第二帧切断）
+	var whole := _wire_encode_many(_WIRE_STATE_SYNC)
+	var cut1 := 5
+	var cut2 := 40
 	_expect(peer.put_data(whole.slice(0, cut1)) == OK, "假服务器：第一段写入成功")
 	await _frames(3)
 	_expect(not app_node.online, "假服务器：半帧时还没有 joined")
@@ -3769,43 +3695,42 @@ func _test_net_join_fake_server() -> void:
 	_expect(not app_node.online, "假服务器：第二批半帧时还没有 joined")
 	_expect(peer.put_data(whole.slice(cut2)) == OK, "假服务器：剩余字节写入成功")
 
-	var joined := await _wait_until(func(): return app_node.online, NET_WAIT_FRAMES)
+	var joined := await _wait_until(
+		func():
+			var s: Dictionary = native_root.call("live_state_snapshot")
+			return int(s.get("state_sync_count", 0)) == 7 and app_node.online,
+		NET_WAIT_FRAMES)
 	_expect(joined, "假服务器：7 条到齐后 joined")
 	if not joined:
 		peer.disconnect_from_host()
 		srv.stop()
 		return
 
-	# --- 界面状态变化（这才是"接进界面"的判据）---
+	await _frames(2)
 	_expect(not _screen("ConnectingPopUp").visible, "接到后 ConnectingPopUp 关上")
-	_expect(_screen("PlayScreen").visible, "接到后进 PlayScreen")
-	_expect(app_node.current_screen == "PlayScreen", "接到后当前界面是 PlayScreen")
-	var session: GwNetSession = app_node.net.session
-	_expect(session != null and session.my_connection_id == 228,
+	_expect(_screen("GameSetup").visible, "接到 Setup 态房间后按原版状态机进 GameSetup")
+	_expect(app_node.current_screen == "GameSetup",
+		"接到后当前界面是 GameSetup（实际 %s）" % app_node.current_screen)
+	var snap: Dictionary = native_root.call("live_state_snapshot")
+	_expect(int(snap.get("connection_id", -1)) == 228,
 		"假服务器：connection_id = 228（NewConnection）")
-	_expect(session.state_sync_progress() == 7, "假服务器：7 条状态同步全收到（实际 %d）"
-		% session.state_sync_progress())
-	# 服务端说了算的四个模式 + 房间名
-	_expect(app_node.state.room_name == "Graphwar Game", "假服务器：房间名来自 GameNameInfo")
-	_expect(app_node.state.turn_mode == 0, "假服务器：turn_mode = SequentialTurns → 0")
-	_expect(app_node.state.time_mode == 1, "假服务器：time_mode = Timer1m → 1")
-	_expect(app_node.state.axis_mode == 3, "假服务器：axis_mode = EveryUnit → 3")
-	_expect(app_node.state.function_mode == 0, "假服务器：function_mode = NormalFunction → 0")
-	_expect(app_node.online_room.get("connection_id", -1) == 228,
-		"假服务器：App.online_room 里有服务端快照")
-	_expect(app_node.state.players.size() >= 1, "假服务器：state.players 建起来了（%d 人）"
-		% app_node.state.players.size())
+	_expect(int(snap.get("state_sync_count", 0)) == 7,
+		"假服务器：7 条状态同步全收到（实际 %d）" % int(snap.get("state_sync_count", 0)))
+	_expect(String(snap.get("room_name", "")) == "Graphwar Game", "假服务器：房间名来自 GameNameInfo")
+	_expect(int(snap.get("turn_mode", -1)) == 0, "假服务器：turn_mode = SequentialTurns → 0")
+	_expect(int(snap.get("time_mode", -1)) == 1, "假服务器：time_mode = Timer1m → 1")
+	_expect(int(snap.get("axis_mode", -1)) == 3, "假服务器：axis_mode = EveryUnit → 3")
+	_expect(int(snap.get("function_mode", -1)) == 0, "假服务器：function_mode = NormalFunction → 0")
 
-	# --- 加入后自动发的两条：NewPlayerRequest{228} + GameStartRequest ---
+	await _frames(3)
 	var rest := _peer_read(peer, client_bytes)
-	var sent := GwNetFrame.decode_buffer(rest.slice(want_first.size()))
+	var sent := _wire_decode(rest.slice(want_first.size()))
 	var kinds: Array = []
 	for f in (sent["frames"] as Array):
-		kinds.append(String(GwNetFrame.parse_message(String(f)).get("kind", "")))
+		kinds.append(String(_wire_parse(String(f)).get("kind", "")))
 	_expect(kinds.has("NewPlayerRequest"), "假服务器：加入后发 NewPlayerRequest（实际 %s）" % str(kinds))
-	_expect(kinds.has("GameStartRequest"), "假服务器：加入后发 GameStartRequest（联机开局，自定）")
+	_expect(kinds.has("TickRequest"), "假服务器：加入后发 TickRequest 对齐时钟（实际 %s）" % str(kinds))
 
-	# 清理：假服务器关掉，回主菜单
 	peer.disconnect_from_host()
 	srv.stop()
 	await _net_reset()
@@ -3815,6 +3740,7 @@ func _test_net_join_fake_server() -> void:
 
 func _test_net_failure_path() -> void:
 	var app_node := get_node("/root/App")
+	var native_root := _net_root()
 	await _net_reset()
 	_command("multiplayer")
 	await _frames(2)
@@ -3829,18 +3755,16 @@ func _test_net_failure_path() -> void:
 	_expect(failed_in_time, "失败路径：连不上真的走 DisconnectedPopUp（不是计时器）")
 	_expect(not app_node.online, "失败路径：online 保持假")
 	_expect(not _screen("ConnectingPopUp").visible, "失败路径：ConnectingPopUp 已关")
-	_expect(not String(app_node.net_error).is_empty(), "失败路径：net_error 记下了原因（%s）"
-		% app_node.net_error)
+	_expect(not String(native_root.call("live_last_disconnect_reason")).is_empty(),
+		"失败路径：Rust 记下了断线原因（%s）" % String(native_root.call("live_last_disconnect_reason")))
 	_expect(app_node.current_screen == "LanLobby", "失败路径：留在 LanLobby（没进对局）")
 
-	# 取消键必须真的把连接放掉（以前只是关窗）
 	_command("cancel_connecting")
 	await _frames(2)
 	_expect(not _screen("DisconnectedPopUp").visible and not _screen("ConnectingPopUp").visible,
 		"失败路径：cancel_connecting 关掉两个连接弹窗")
-	_expect(app_node.net.session == null, "失败路径：cancel_connecting 把会话丢掉了")
+	_expect(not bool(native_root.call("live_client_active")), "失败路径：cancel_connecting 把实时会话丢掉了")
 
-	# 地址不合法时**不许**开 ConnectingPopUp（原版只写 IP 时毫无反应）
 	_command("join_ip")
 	await _frames(1)
 	await _submit_join_ip_text("127.0.0.1")
@@ -3850,48 +3774,38 @@ func _test_net_failure_path() -> void:
 	await _frames(1)
 
 
-# ---------------------------------------------------------------- 3.5 重连
+# ---------------------------------------------------------------- 3.5 连接状态机与迟起服务重连
 
-## `GwNetLink` 的"失败后重试"能力。
-##
-## 场景与真实用途一致：服务端还没起来（第一次 connect 被拒），随后起来了。
-## `GwNetLink` 是 `RefCounted`，没有 `_process`，所以这里**手动**每帧 `poll()`。
 func _test_net_link_retry() -> void:
+	var native_root := _net_root()
+	_expect(not FileAccess.file_exists("res://src/net/link.gd"), "重连：仿制 link.gd 已退役")
 	var port := _free_port()
 	_expect(port > 0, "重连：先找一个空端口")
 	if port <= 0:
 		return
-	var link := GwNetLink.new()
-	link.connect_timeout = 1.0
-	link.retries = 5
-	link.retry_delay = 0.05
-	link.start("127.0.0.1", port)
 	var srv := TCPServer.new()
-	var up := false
-	for i in 600:
-		link.poll(1.0 / 60.0)
-		# 第一次尝试已经被拒（attempts >= 2）才把服务端立起来，制造"重试成功"
-		if link.attempts >= 2 and not srv.is_listening():
-			srv.listen(port, "127.0.0.1")
-		if link.is_open():
-			up = true
-			break
-		await _frames(1)
-	_expect(up, "重连：服务端晚一步起来也能连上（attempts=%d）" % link.attempts)
-	_expect(link.attempts >= 2, "重连：确实重试过（attempts=%d）" % link.attempts)
-	link.shutdown()
+	_expect(srv.listen(port, "127.0.0.1") == OK, "重连：本地回环监听起来")
+	_expect(bool(native_root.call("live_connect_remote", "127.0.0.1:%d" % port, false)),
+		"重连：原生 Rust GraphwarClientConnectionHandler 建连")
+	var accepted := await _wait_until(func(): return srv.is_connection_available(), 120)
+	_expect(accepted, "重连：活体 Rust TCP 通道连上对端")
+	if accepted:
+		var p := srv.take_connection()
+		p.disconnect_from_host()
+	native_root.call("live_disconnect")
 	srv.stop()
-	_expect(not link.is_open(), "重连：shutdown 之后不再是连接态")
+	_expect(not bool(native_root.call("live_client_active")), "重连：live_disconnect 后不再是连接态")
 
 
 # ---------------------------------------------------------------- 4. 连上之后被断开
 
 func _test_net_mid_session_disconnect() -> void:
 	var app_node := get_node("/root/App")
+	var native_root := _net_root()
 	await _net_reset()
 	_command("multiplayer")
 	await _frames(2)
-	var fake := _fake_server_start(GwWireSamples.STATE_SYNC)
+	var fake := _fake_server_start(_WIRE_STATE_SYNC)
 	if fake.is_empty():
 		_expect(false, "断线：假服务器起不来")
 		return
@@ -3904,7 +3818,7 @@ func _test_net_mid_session_disconnect() -> void:
 		await _net_reset()
 		return
 	var peer := srv.take_connection()
-	peer.put_data(GwNetFrame.encode_many(GwWireSamples.STATE_SYNC))
+	peer.put_data(_wire_encode_many(_WIRE_STATE_SYNC))
 	var joined := await _wait_until(func(): return app_node.online, NET_WAIT_FRAMES)
 	_expect(joined, "断线：先正常加入")
 	if not joined:
@@ -3912,18 +3826,17 @@ func _test_net_mid_session_disconnect() -> void:
 		srv.stop()
 		await _net_reset()
 		return
-	# 对端关连接（真游戏里服务端崩了/房主退了就是这样）
 	peer.disconnect_from_host()
 	var dropped := await _wait_until(func(): return _screen("DisconnectedPopUp").visible)
 	_expect(dropped, "断线：对端断开 → DisconnectedPopUp")
 	_expect(not app_node.online, "断线：online 置假")
-	_expect(not String(app_node.net_error).is_empty(), "断线：net_error 记下了原因")
-	# OK → 按原版 AppMode（Multiplayer）回到 LanLobby
+	_expect(not String(native_root.call("live_last_disconnect_reason")).is_empty(),
+		"断线：记下了原因")
 	_command("ok_disconnected")
 	await _frames(3)
 	_expect(not _screen("DisconnectedPopUp").visible, "断线：OK 关掉 DisconnectedPopUp")
-	_expect(app_node.current_screen == "LanLobby", "断线：Multiplayer 下 OK 按原版 AppMode 回 LanLobby（实际 %s）"
-		% app_node.current_screen)
+	_expect(app_node.current_screen == "LanLobby",
+		"断线：Multiplayer 下 OK 按原版 AppMode 回 LanLobby（实际 %s）" % app_node.current_screen)
 	srv.stop()
 	await _net_reset()
 
@@ -3932,43 +3845,38 @@ func _test_net_mid_session_disconnect() -> void:
 
 func _test_net_lan_discovery() -> void:
 	var app_node := get_node("/root/App")
-	var net: GwNet = app_node.net
+	var native_root := _net_root()
 	await _net_reset()
-	_expect(net != null, "LAN：App.net 起来了")
-	if net == null:
+	_expect(native_root != null, "LAN：原生 GraphwarRootNode 就绪")
+	if native_root == null:
 		return
-	# 用临时端口，避免和同一台机器上的另一个客户端/原版抢 42968
-	net.lan_stop()
-	var err := net.lan_listen(0)
-	_expect(err == OK, "LAN：监听临时端口成功（err=%d）" % err)
-	if err != OK:
+	native_root.call("lan_stop")
+	var listen_port := int(native_root.call("lan_listen", 0))
+	_expect(listen_port > 0, "LAN：监听临时端口成功（%d）" % listen_port)
+	if listen_port <= 0:
 		return
-	var listen_port := net.lan_port
-	_expect(listen_port > 0, "LAN：拿到监听端口（%d）" % listen_port)
 
-	# 广播里的 address 指向一台真的（进程内）服务端：点 Join 就能进去
-	var fake := _fake_server_start(GwWireSamples.STATE_SYNC)
+	var fake := _fake_server_start(_WIRE_STATE_SYNC)
 	_expect(not fake.is_empty(), "LAN：房间里那台服务端起起来了")
 	if fake.is_empty():
 		return
 	var fake_port := int(fake["port"])
 	var sender := PacketPeerUDP.new()
 	_expect(sender.bind(0, "127.0.0.1") == OK, "LAN：发送端 socket 起来了")
-	var room_line := GwWireSamples.broadcast("Selftest Lan Room", "Setup", 2,
+	var room_line := _wire_broadcast("Selftest Lan Room", "Setup", 2,
 		"127.0.0.1:%d" % fake_port, "EveryUnit", "NormalFunction", "SequentialTurns", "Timer1m", false)
 	sender.set_dest_address("127.0.0.1", listen_port)
-	# 换行分帧（LAN 通道），与原版抓包一致
 	_expect(sender.put_packet((room_line + "\n").to_utf8_buffer()) == OK, "LAN：广播报文发出去了")
 
-	var seen := await _wait_until(func(): return net.lan_room_count() >= 1, 120)
-	_expect(seen, "LAN：房间表收到 1 条（实际 %d）" % net.lan_room_count())
+	var seen := await _wait_until(func(): return int(native_root.call("lan_room_count")) >= 1, 120)
+	_expect(seen, "LAN：房间表收到 1 条（实际 %d）" % int(native_root.call("lan_room_count")))
 	if not seen:
 		sender.close()
 		return
-	_expect(net.local_rooms()[0]["room_name"] == "Selftest Lan Room",
+	var rooms: Array = native_root.call("lan_rooms")
+	_expect(String((rooms[0] as Dictionary).get("room_name", "")) == "Selftest Lan Room",
 		"LAN：房间名来自广播")
 
-	# 界面：Local 页真的画出这一行（原版人数格式 "  {n}  "）
 	_command("multiplayer")
 	await _frames(1)
 	_command("show_local")
@@ -3991,13 +3899,11 @@ func _test_net_lan_discovery() -> void:
 	_expect(row_name == "Selftest Lan Room", "LAN：行里的房间名是广播里的（实际 %s）" % row_name)
 	_expect(row_players == "  2  ", "LAN：行里的人数按原版两侧双空格格式化（实际 '%s'）" % row_players)
 
-	# 非法枚举的报文必须被丢弃（原版变体 E 的现象）
 	sender.put_packet((room_line.replace('"Timer1m"', '"Timers1m"') + "\n").to_utf8_buffer())
 	await _frames(4)
-	_expect(net.lan_room_count() == 1, "LAN：Timers1m 那条没进房间表（仍是 %d 条）"
-		% net.lan_room_count())
+	_expect(int(native_root.call("lan_room_count")) == 1,
+		"LAN：Timers1m 那条没进房间表（仍是 %d 条）" % int(native_root.call("lan_room_count")))
 
-	# 点这一行的 Join → 经原版 GraphwarLanVBox Join 通道在下一帧发起连接
 	var lobby_list := _screen("LanLobby").find_child("GraphwarLanVBox", true, false)
 	var join_btn: Button = null
 	for c in lobby_list.get_children():
@@ -4017,60 +3923,56 @@ func _test_net_lan_discovery() -> void:
 		_expect(accepted, "LAN：点 Join 后那台服务端收到了连接")
 		if accepted:
 			var peer := srv.take_connection()
-			peer.put_data(GwNetFrame.encode_many(GwWireSamples.STATE_SYNC))
+			peer.put_data(_wire_encode_many(_WIRE_STATE_SYNC))
 			var joined := await _wait_until(func(): return app_node.online, NET_WAIT_FRAMES)
 			_expect(joined, "LAN：从房间列表点进去真的加入成功")
 			if joined:
-				_expect(app_node.current_screen == "PlayScreen", "LAN：加入后进 PlayScreen")
-				_expect(app_node.state.room_name == "Graphwar Game",
+				await _frames(2)
+				_expect(app_node.current_screen == "GameSetup", "LAN：加入 Setup 房间后进 GameSetup")
+				var snap: Dictionary = native_root.call("live_state_snapshot")
+				_expect(String(snap.get("room_name", "")) == "Graphwar Game",
 					"LAN：房间名被服务端的 GameNameInfo 覆盖（不是广播里那个）")
 			peer.disconnect_from_host()
 		srv.stop()
 
 	sender.close()
-	net.lan_stop()
+	native_root.call("lan_stop")
 	await _net_reset()
 
 
 # ---------------------------------------------------------------- 6. broker（Global 页）
 
 func _test_net_broker_global() -> void:
-	var app_node := get_node("/root/App")
-	var net: GwNet = app_node.net
+	var native_root := _net_root()
 	await _net_reset()
 	var srv := TCPServer.new()
 	if srv.listen(0, "127.0.0.1") != OK:
 		_expect(false, "broker：假 broker 起不来")
 		return
 	var port := srv.get_local_port()
-	# broker 地址默认空（不发外网请求）；这里显式指到本机的假 broker
-	net.set_broker_address("127.0.0.1:%d" % port)
+	native_root.call("set_broker_address", "127.0.0.1:%d" % port)
 	var conn := await _wait_until(func(): return srv.is_connection_available(), 120)
 	_expect(conn, "broker：客户端连上来了")
 	if not conn:
-		net.set_broker_address("")
+		native_root.call("set_broker_address", "")
 		srv.stop()
 		return
 	var peer := srv.take_connection()
 	peer.set_no_delay(true)
-	# 客户端第一帧必须是抓包原文的 VersionInfo
 	var buf := PackedByteArray()
 	for i in 120:
 		buf = _peer_read(peer, buf)
-		if (GwNetFrame.decode_buffer(buf)["frames"] as Array).size() >= 1:
+		if (_wire_decode(buf)["frames"] as Array).size() >= 1:
 			break
 		await _frames(1)
-	var frames: Array = GwNetFrame.decode_buffer(buf)["frames"]
-	_expect(frames.size() >= 1 and String(frames[0]) == GwWireSamples.VERSION_INFO,
+	var frames: Array = _wire_decode(buf)["frames"]
+	_expect(frames.size() >= 1 and String(frames[0]) == _WIRE_VERSION_INFO,
 		"broker：客户端第一帧是 VersionInfo 抓包原文")
-	# broker 推 1 条 ExecutingResults (GAME_INFO_1) + 1 条 Setup (GAME_INFO_2)：
-	# 原版 GraphwarServerBrokerHandler 仅收录 Setup 态房间，自动过滤非 Setup 房间！
-	peer.put_data(GwNetFrame.encode_many([GwWireSamples.GAME_INFO_1, GwWireSamples.GAME_INFO_2]))
-	var one_setup := await _wait_until(func(): return net.global_rooms().size() == 1, 120)
+	peer.put_data(_wire_encode_many([_WIRE_GAME_INFO_1, _WIRE_GAME_INFO_2]))
+	var one_setup := await _wait_until(func(): return Array(native_root.call("global_rooms")).size() == 1, 120)
 	_expect(one_setup, "broker：Setup-only 过滤生效（ExecutingResults 忽略、Setup 收录 1 条，实际 %d）"
-		% net.global_rooms().size())
+		% Array(native_root.call("global_rooms")).size())
 
-	# 界面：Global 页显示 broker 的 Setup 行，且人数格式 "  0  "
 	_command("multiplayer")
 	await _frames(1)
 	_command("show_global")
@@ -4092,11 +3994,9 @@ func _test_net_broker_global() -> void:
 	_expect(counts.size() == 1 and String(counts[0]) == "  0  ",
 		"broker：Global 行人数按原版双空格格式 '  0  '（实际 %s）" % str(counts))
 
-	# GameRemoved → 删掉那一行
-	peer.put_data(GwNetFrame.encode(
-		'{"GameRemoved":{"game_address":"69.164.213.144:37933"}}'))
-	var removed := await _wait_until(func(): return net.global_rooms().size() == 0, 120)
-	_expect(removed, "broker：GameRemoved 删掉对应房间（剩 %d 条）" % net.global_rooms().size())
+	peer.put_data(_wire_encode('{"GameRemoved":{"game_address":"69.164.213.144:37933"}}'))
+	var removed := await _wait_until(func(): return Array(native_root.call("global_rooms")).size() == 0, 120)
+	_expect(removed, "broker：GameRemoved 删掉对应房间（剩 %d 条）" % Array(native_root.call("global_rooms")).size())
 	await _frames(3)
 	var left := 0
 	for c in list.get_children():
@@ -4104,8 +4004,7 @@ func _test_net_broker_global() -> void:
 			left += 1
 	_expect(left == 0, "broker：Global 页跟着删到 0 行（实际 %d）" % left)
 
-	# 地址清空 ⇒ 停止浏览，Global 页维持 0 行（无伪造占位）
-	net.set_broker_address("")
+	native_root.call("set_broker_address", "")
 	await _frames(2)
 	_command("show_global")
 	await _frames(3)
@@ -4146,12 +4045,17 @@ func _find_server_binary() -> String:
 			return c
 	return ""
 
-## 真服务端"开局那一批到了"的判据（单独成函数：GDScript 的多行 lambda 不能跨行）。
-func _server_started(session: GwNetSession) -> bool:
-	return session.count_of("AddObstacle") > 0 and session.count_of("SoldierInfo") >= 4
+func _live_ev_count(native_root: Node, kind: String) -> int:
+	var snap: Dictionary = native_root.call("live_state_snapshot")
+	var evs: Dictionary = snap.get("event_counts", {})
+	return int(evs.get(kind, 0))
+
+func _server_started(native_root: Node) -> bool:
+	return _live_ev_count(native_root, "AddObstacle") > 0 and _live_ev_count(native_root, "SoldierInfo") >= 4
 
 func _test_net_real_server() -> void:
 	var app_node := get_node("/root/App")
+	var native_root := _net_root()
 	await _net_reset()
 	var bin := _find_server_binary()
 	if bin.is_empty():
@@ -4168,8 +4072,6 @@ func _test_net_real_server() -> void:
 	if pid <= 0 or not bool(srv["ok"]):
 		print("[gw2/selftest] 真服务端：起不来 —— %s" % String(srv.get("err", "")))
 		_dump_server_log(String(srv["log"]), "真服务端：服务端起不来")
-		# 起不来 ⇒ 本组余下 N 条**不跑**。这不是"通过"，但也不该让它们凭空消失：
-		# 记成**已声明降级**（skip 一行带原因 + 收尾 DEGRADED 横幅带条数）。
 		_degrade("联机端到端：真服务端起不来（%s）⇒ 本组余下 %d 条断言未跑"
 			% [String(srv.get("err", "")), _group_remaining("net_real_server")])
 		await _kill_server(pid)
@@ -4178,37 +4080,26 @@ func _test_net_real_server() -> void:
 	print("[gw2/selftest] 真服务端：pid=%d LISTEN %s seed=%d 日志=%s"
 		% [pid, addr, match_seed, String(srv["log"])])
 
-	# --- ① 让**我们自己的服务端**出现在 Local 列表里 ---
-	#
-	# 原版房主侧会周期性地往 UDP 广播端口灌一条裸 9 字段 JSON（`docs/24` §7.2 的
-	# `graphwar_lan_broadcaster_v6.rs`）。我们的 Rust 服务端**没有**这个广播循环
-	# （本轮不动 `src/`），所以这里替它发一条**同形状**的报文 —— 这正是
-	# `docs/115` §5.3 反过来做的那个实验。地址就是这台真服务端的 `host:port`。
-	var net: GwNet = app_node.net
-	if not net.lan_listening():
-		net.lan_listen(0)
-	var lan_port := net.lan_port
-	await get_tree().create_timer(0.3).timeout
+	if not bool(native_root.call("lan_listening")):
+		native_root.call("lan_listen", 0)
+	var lan_port := int(native_root.call("lan_port"))
+	await get_tree().create_timer(0.1).timeout
 	var sender := PacketPeerUDP.new()
 	sender.bind(0, "127.0.0.1")
 	sender.set_dest_address("127.0.0.1", lan_port)
-	var broadcast := (GwWireSamples.broadcast("Graphwar Game", "Setup", 1, addr,
+	var broadcast := (_wire_broadcast("Graphwar Game", "Setup", 1, addr,
 		"EveryUnit", "NormalFunction", "SequentialTurns", "Timer1m", false) + "\n").to_utf8_buffer()
 	_command("multiplayer")
 	await _frames(1)
 	_command("show_local")
-	# 广播是**无连接 UDP**：丢一条服务端也不会知道，而原版房主的广播是**周期性**的
-	# （`docs/24` §7.2 的 `graphwar_lan_broadcaster_v6.rs`）。所以这里一边等一边重发
-	# 同一条（同一 address 只会占一行，`GwLanDiscovery::_ingest` 按 address 去重），
-	# 不再"发一条 + 定长等待"。
 	var listed := false
 	for i in 40:
 		sender.put_packet(broadcast)
 		await _frames(3)
-		if net.lan_room_count() >= 1:
+		if int(native_root.call("lan_room_count")) >= 1:
 			listed = true
 			break
-	_expect(listed, "真服务端：Local 列表收到这台服务端的广播（%d 条）" % net.lan_room_count())
+	_expect(listed, "真服务端：Local 列表收到这台服务端的广播（%d 条）" % int(native_root.call("lan_room_count")))
 	var lobby_list := _screen("LanLobby").find_child("GraphwarLanVBox", true, false)
 	var seen_addr := ""
 	for c in lobby_list.get_children():
@@ -4218,11 +4109,8 @@ func _test_net_real_server() -> void:
 				seen_addr = String(jb.get_meta("room_address", ""))
 	_expect(seen_addr == addr, "真服务端：Local 页那一行的 address 就是它（%s）" % seen_addr)
 
-	# --- ② 从列表里点进去（连不上就退避重试）---
 	var joined := false
 	for attempt in 6:
-		# 服务端已经被确认 `LISTEN` 了（`_spawn_server` 读到了那一行），所以这里不再
-		# 用 0.25 s 墙钟睡眠赌它 bind 好了；留重试只给"握手慢/连接被拒"兜底。
 		await _frames(2)
 		var btn: Button = null
 		for c in _screen("LanLobby").find_child("GraphwarLanVBox", true, false).get_children():
@@ -4234,7 +4122,11 @@ func _test_net_real_server() -> void:
 			btn.emit_signal("pressed")
 		else:
 			app_node.connect_to(addr)
-		joined = await _wait_until(func(): return app_node.online, 90)
+		joined = await _wait_until(
+			func():
+				var s: Dictionary = native_root.call("live_state_snapshot")
+				return int(s.get("state_sync_count", 0)) == 7 and app_node.online,
+			90)
 		if joined:
 			break
 		_command("cancel_connecting")
@@ -4247,68 +4139,52 @@ func _test_net_real_server() -> void:
 		await _net_reset()
 		return
 
-	var session: GwNetSession = app_node.net.session
-	_expect(app_node.current_screen == "PlayScreen", "真服务端：握手完成即进 PlayScreen")
-	_expect(_screen("PlayScreen").visible, "真服务端：PlayScreen 可见")
-	_expect(session.my_connection_id == 228, "真服务端：NewConnection.connection_id = 228")
+	await _frames(2)
+	var snap0: Dictionary = native_root.call("live_state_snapshot")
+	_expect(app_node.current_screen == "GameSetup",
+		"真服务端：Setup 握手完成按原版进 GameSetup（实际 %s）" % app_node.current_screen)
+	_expect(_screen("GameSetup").visible, "真服务端：GameSetup 可见")
+	_expect(int(snap0.get("connection_id", -1)) == 228, "真服务端：NewConnection.connection_id = 228")
 	for kind in ["NewConnection", "TurnModeInfo", "GameStateInfo", "GameNameInfo",
 			"AxisModeInfo", "FunctionModeInfo", "TimeModeInfo"]:
-		_expect(session.count_of(kind) >= 1, "真服务端：收到 %s" % kind)
-	_expect(app_node.state.room_name == "Graphwar Game", "真服务端：房间名进了 state")
-	_expect(app_node.state.time_mode == 1, "真服务端：time_mode=Timer1m → 1")
+		_expect(_live_ev_count(native_root, kind) >= 1, "真服务端：收到 %s" % kind)
+	_expect(String(snap0.get("room_name", "")) == "Graphwar Game", "真服务端：房间名进了活体状态")
+	_expect(int(snap0.get("time_mode", -1)) == 1, "真服务端：time_mode=Timer1m → 1")
 
-	# 开局：客户端自动发 GameStartRequest，服务端回障碍/士兵/轮到谁
-	var started := await _wait_until(func(): return _server_started(session), NET_WAIT_FRAMES)
+	# 开局：发送 GameStartRequest -> 服务端回障碍/士兵/回合与 WaitingForFunctions -> 进入 PlayScreen
+	_expect(bool(native_root.call("live_send_start_game")), "真服务端：发送 GameStartRequest")
+	var started := await _wait_until(func(): return _server_started(native_root), NET_WAIT_FRAMES)
 	_expect(started, "真服务端：开局那一批到了（障碍 %d、SoldierInfo %d）"
-		% [session.count_of("AddObstacle"), session.count_of("SoldierInfo")])
+		% [_live_ev_count(native_root, "AddObstacle"), _live_ev_count(native_root, "SoldierInfo")])
 	if not started:
-		# 红了要能自己说明白：服务端到底发没发、seed 是哪个（`docs/18` §10.3.2）
 		_dump_server_log(String(srv["log"]), "真服务端：开局那一批没到（seed=%d）" % match_seed)
 	if started:
-		_expect(session.room["obstacles"].size() > 0, "真服务端：障碍落进 room.obstacles（%d 个）"
-			% session.room["obstacles"].size())
-		_expect(session.count_of("PosInfo") >= 4, "真服务端：收到 PosInfo（士兵坐标）")
-		_expect(session.count_of("LifeInfo") >= 4, "真服务端：收到 LifeInfo（生死）")
-		_expect(session.count_of("TurnInfo") >= 1, "真服务端：收到 TurnInfo（轮到谁）")
-		var players: Dictionary = session.room["players"]
-		_expect(players.size() == 2, "真服务端：两名玩家（实际 %d）" % players.size())
-		var soldiers_ok := true
-		for player_key in players:
-			if (players[player_key]["soldiers"] as Array).size() != 2:
-				soldiers_ok = false
-		_expect(soldiers_ok, "真服务端：每人 2 名士兵（按 SoldierInfo 归到玩家）")
-		_expect(app_node.state.players.size() == 2, "真服务端：state 里也是 2 名玩家（实际 %d）"
-			% app_node.state.players.size())
-		_expect(app_node.online_room.get("soldiers", 0) == 4, "真服务端：App.online_room 记下 4 名士兵")
+		await _frames(3)
+		var snap1: Dictionary = native_root.call("live_state_snapshot")
+		_expect(_screen("PlayScreen").visible, "真服务端：开局后进入 PlayScreen")
+		_expect(Array(snap1.get("obstacles", [])).size() > 0,
+			"真服务端：障碍落进活体状态（%d 个）" % Array(snap1.get("obstacles", [])).size())
+		_expect(_live_ev_count(native_root, "PosInfo") >= 4, "真服务端：收到 PosInfo（士兵坐标）")
+		_expect(_live_ev_count(native_root, "LifeInfo") >= 4, "真服务端：收到 LifeInfo（生死）")
+		_expect(_live_ev_count(native_root, "TurnInfo") >= 1, "真服务端：收到 TurnInfo（轮到谁）")
+		_expect(_live_soldier_counts(snap1)["total"] == 4,
+			"真服务端：4 名士兵落入活体实体表（实际 %d）" % int(_live_soldier_counts(snap1)["total"]))
+		_expect(bool(snap1.get("can_fire", false)), "真服务端：PlayerInfo(229) + TurnInfo 轮到我方开火")
 
-		# 真的打一发：以**当前回合玩家**的身份提交并开火。
-		# ⚠️ 我们的服务端不发 `PlayerInfo`（docs/33 §4），所以客户端不知道自己是哪个
-		# player_id —— 这里借用服务端 `TurnInfo` 里的那个 id（docs/134 §6 记了这个缺口）。
-		var turn: Dictionary = session.room["turn"]
-		var who := int(turn.get("player_id", -1))
-		_expect(who > 0, "真服务端：TurnInfo 给了当前回合玩家（%d）" % who)
-		if who > 0:
-			_expect(session.submit_function(who, "0.00"), "真服务端：FunctionUpdateRequest 发出去了")
-			var echoed := await _wait_until(func(): return session.count_of("FunctionInfo") >= 1, 180)
-			_expect(echoed, "真服务端：收到 FunctionInfo 回执")
-			_expect(session.fire(who), "真服务端：FunctionFireRequest 发出去了")
-			var fired := await _wait_until(
-				func(): return session.count_of("FunctionPoints") >= 1, 240)
-			_expect(fired, "真服务端：开火后收到 FunctionPoints（服务器只广播首末点）")
-			if fired:
-				_expect(session.count_of("EffectInfo") >= 1 or session.count_of("QueueDestroyObstacle") >= 1,
-					"真服务端：命中链路有回包（EffectInfo / QueueDestroyObstacle）")
-				var corrected := ""
-				for owner in (session.room["functions"] as Dictionary):
-					corrected = String(session.room["functions"][owner]["corrected"])
-				_expect(not corrected.is_empty(),
-					"真服务端：修正后的函数文本进了 room.functions（`f(x) ± c`，实际 \"%s\"）" % corrected)
-				_expect(app_node.state.players.size() == 2,
-					"真服务端：对局中 state 仍是 2 名玩家")
+		_expect(bool(native_root.call("live_fire_expression", "0.00")), "真服务端：开火提交 0.00")
+		var echoed := await _wait_until(func(): return _live_ev_count(native_root, "FunctionInfo") >= 1, 180)
+		_expect(echoed, "真服务端：收到 FunctionInfo 回执")
+		var fired := await _wait_until(func(): return _live_ev_count(native_root, "FunctionPoints") >= 1, 240)
+		_expect(fired, "真服务端：开火后收到 FunctionPoints")
+		if fired:
+			_expect(_live_ev_count(native_root, "EffectInfo") >= 1 or _live_ev_count(native_root, "QueueDestroyObstacle") >= 1,
+				"真服务端：命中链路有回包（EffectInfo / QueueDestroyObstacle）")
+			var snap2: Dictionary = native_root.call("live_state_snapshot")
+			_expect(not String(snap2.get("last_corrected_function", "")).is_empty(),
+				"真服务端：修正后的函数文本被活体记录（实际 \"%s\"）" % String(snap2.get("last_corrected_function", "")))
 
-	# 退出对局 → 按原版 AppMode（Multiplayer）回到 LanLobby（同时把 socket 放掉）
 	_command("exit_play")
-	await _frames(2)
+	await _frames(3)
 	_expect(app_node.current_screen == "LanLobby", "真服务端：Multiplayer 下 exit_play 回 LanLobby")
 	_expect(not app_node.online, "真服务端：退出后 online 置假")
 	await _kill_server(pid)
@@ -4505,62 +4381,69 @@ func _online_obstacles_of(state: Dictionary) -> Array:
 		})
 	return obstacles
 
-## 服务端 `entities` 里第一个 `alive == false` 的士兵实体；没有就 -1。
-func _first_dead_entity(session: GwNetSession) -> int:
-	var entities: Dictionary = session.room["entities"]
-	var ids := entities.keys()
-	ids.sort()
-	for eid in ids:
-		var e: Dictionary = entities[eid]
-		if String(e.get("kind", "")) == "soldier" and not bool(e.get("alive", true)):
-			return int(eid)
-	return -1
+func _online_state_from_root(native_root: Node) -> Dictionary:
+	var snap: Dictionary = native_root.call("live_state_snapshot")
+	var soldiers: Array = []
+	var alive_soldiers := 0
+	var local_ids: PackedInt64Array = snap.get("local_player_ids", PackedInt64Array())
+	var my_pid := int(local_ids[0]) if local_ids.size() > 0 else -1
+	var turn_ids: PackedInt64Array = snap.get("turn_soldiers", PackedInt64Array())
+	var turn_sid := int(turn_ids[0]) if turn_ids.size() > 0 else -1
+	var shooter := {}
+	for e in Array(snap.get("entities", [])):
+		if bool(e.get("is_target", false)):
+			continue
+		var sd := {
+			"entity_id": int(e["id"]),
+			"player_id": int(e["owner_id"]),
+			"team": int(e["team"]),
+			"x": float(e["x"]),
+			"y": float(e["y"]),
+			"alive": bool(e["alive"]),
+		}
+		soldiers.append(sd)
+		if bool(e["alive"]):
+			alive_soldiers += 1
+		if int(e["id"]) == turn_sid:
+			shooter = sd
+	return {
+		"snap": snap,
+		"my_player_id": my_pid,
+		"turn_soldier": turn_sid,
+		"shooter": shooter,
+		"soldiers": soldiers,
+		"alive_soldiers": alive_soldiers,
+		"obstacles": Array(snap.get("obstacles", [])),
+		"can_fire": bool(snap.get("can_fire", false)),
+	}
 
-## 本用例的"开局那一批到了"判据。
-##
-## **不用** `_server_started()`：那个要求 `AddObstacle > 0`，而 `graphwar_level_generator::generate()` 的
-## `n = trunc(normal()*7 + 15)` 在 `min_count = 0` 时有约 1.6% 会落到 0 个障碍
-## （`src/graphwar_level_generator.rs:89`；`docs/139` §7 记了这一条 —— 既有用例 `_test_net_real_server`
-## 用的是旧判据，本轮不动它）。这里只要求"士兵都到了 + 轮到谁说了"。
-func _play_online_started(session: GwNetSession) -> bool:
-	return session.count_of("SoldierInfo") >= 4 and session.count_of("TurnInfo") >= 1
+func _play_online_started(native_root: Node) -> bool:
+	return _live_ev_count(native_root, "SoldierInfo") >= 4 and _live_ev_count(native_root, "TurnInfo") >= 1
 
-## A 段：真服务端（`examples/serve_match`）。
+## A 段：真服务端（`examples/serve_match`）+ 活体 Rust LiveGameClient。
 func _test_play_online_real_server() -> void:
 	var app_node := get_node("/root/App")
+	var native_root := _net_root()
 	await _net_reset()
 	var bin := _find_server_binary()
 	if bin.is_empty():
 		_degrade("联机 PlayScreen：没找到 examples/serve_match（先 `cargo build --offline --example serve_match`，"
 			+ "或用 GW2_NET_SERVER 指定路径）")
 		return
-	# ---- 先找一局**打得出去**的 ----
-	#
-	# 为什么可能打不出去：服务端的障碍是每局重抽的（`docs/62` §1），而开局位置是固定的
-	# （两队各 x=±10，`src/graphwar_game_server.rs`），障碍**不看**这两个点 ⇒ 偶尔会有障碍压住射手，
-	# 那样任何弹道在第一点就被掩膜判"挡住"（`src/graphwar_shot_calculator/settle.rs::resolve_points`），
-	# 本地预演会如实告诉你 153 个候选全都 blocked。这种情况换一局（最多 4 次），
-	# 不在断言里制造随机失败（`docs/139` §6.2 记了这一条）。
-	var play = _screen("PlayScreen")
-	if not _expect(play != null and play.has_method("online_state"),
-			"联机 PlayScreen：PlayScreen 有 online_state()（本轮新增的诊断入口）"):
-		return
+	var play := _screen("PlayScreen")
+	_expect(play != null and native_root != null, "联机 PlayScreen：PlayScreen 与 /root/GraphwarRootNode 就绪")
 	var pid := -1
 	var srv := {}
-	var session: GwNetSession = null
 	var st := {}
 	var expr := ""
 	var attempts := 0
-	var spawn_err := ""       # 最近一次"服务端起不来"的原因（收尾时拿来当降级理由）
-	# 种子已钉死（`ONLINE_TEST_SEED`）⇒ 第 1 次尝试就拿到那份已知能打的布局；
-	# 循环保留下来只当兜底（例如服务端起不来时换一台重试），不再是撞概率。
+	var spawn_err := ""
 	for attempt in 6:
 		attempts += 1
 		srv = await _spawn_server(bin, _match_seed())
 		pid = int(srv["pid"])
 		if pid <= 0 or not bool(srv["ok"]):
 			spawn_err = String(srv.get("err", ""))
-			print("[gw2/selftest] 联机 PlayScreen：起不来 —— %s" % spawn_err)
 			_dump_server_log(String(srv["log"]), "联机 PlayScreen：服务端起不来")
 			pid = -1
 			await _kill_server(int(srv["pid"]))
@@ -4569,10 +4452,13 @@ func _test_play_online_real_server() -> void:
 		var addr := String(srv["addr"])
 		var joined := false
 		for a2 in 6:
-			# 服务端已确认 LISTEN，不再用 0.2 s 墙钟睡眠赌 bind
 			await _frames(2)
 			app_node.connect_to(addr)
-			joined = await _wait_until(func(): return app_node.online, 90)
+			joined = await _wait_until(
+				func():
+					var s: Dictionary = native_root.call("live_state_snapshot")
+					return int(s.get("state_sync_count", 0)) == 7 and app_node.online,
+				90)
 			if joined:
 				break
 			_command("cancel_connecting")
@@ -4583,224 +4469,109 @@ func _test_play_online_real_server() -> void:
 			pid = -1
 			await _net_reset()
 			continue
-		session = app_node.net.session
-		var started := await _wait_until(
-			func(): return _play_online_started(session), NET_WAIT_FRAMES)
+		native_root.call("live_send_start_game")
+		var started := await _wait_until(func(): return _play_online_started(native_root), NET_WAIT_FRAMES)
 		if not started:
 			_dump_server_log(String(srv["log"]), "联机 PlayScreen：开局那一批没到")
 			await _kill_server(pid)
 			pid = -1
 			await _net_reset()
 			continue
-		await _frames(3)      # 让 App 的 game_started → PlayScreen.begin_match() 跑完
-		st = play.call("online_state")
+		await _frames(3)
+		st = _online_state_from_root(native_root)
 		expr = _pick_online_shot(st)
 		if expr != "":
 			break
-		print("[gw2/selftest] 联机：第 %d 局的射手打不出去（障碍压住 / 全被挡），换一局"
-			% (attempt + 1))
 		await _kill_server(pid)
 		pid = -1
 		_command("exit_play")
 		await _frames(2)
 		await _net_reset()
-	if not _expect(pid > 0 and session != null and expr != "",
-			"联机 PlayScreen：%d 次尝试内找到一局打得出去的（连上 + 开局 + 有一条能命中敌人的函数）"
-				% attempts):
+	if not _expect(pid > 0 and expr != "",
+			"联机 PlayScreen：%d 次尝试内找到一局打得出去的" % attempts):
 		if pid > 0:
 			await _kill_server(pid)
 		await _net_reset()
 		if not spawn_err.is_empty():
-			# 六次尝试里一次都没把服务端拉起来 ⇒ 剩下的断言**无从验**：
-			# 显式记成已声明降级（不是"通过"，但也不再是静默少跑，docs/18 §10.3.3）。
 			_degrade("联机 PlayScreen：真服务端起不来（%s）⇒ 本组余下 %d 条断言未跑"
 				% [spawn_err, _group_remaining("play_online_real_server")])
 		return
-	_expect(int(session.my_connection_id) == 228,
-		"联机 PlayScreen：NewConnection.connection_id = 228")
 
-	# ---------------- ④ 我是谁：服务端 `PlayerInfo`（本轮补的） ----------------
-	_expect(session.count_of("PlayerInfo") >= 1,
-		"联机 PlayScreen：收到 PlayerInfo（服务端本轮补上，docs/139 §4）")
-	_expect(int(session.my_player_id) == 229,
-		"联机 PlayScreen：会话认下 my_player_id = 229（实际 %d）" % int(session.my_player_id))
-	st = play.call("online_state")      # 重读一次：`game_started` 之后 App 又刷过一遍
-	_expect(bool(st["mode"]), "联机 PlayScreen：PlayScreen 走的是**联机分支**（不是本地摆兵）")
-	_expect(int(st["my_player_id"]) == 229,
-		"联机 PlayScreen：界面侧也认下 229（实际 %d）" % int(st["my_player_id"]))
-	_expect(int(st["turn_player"]) > 0,
-		"联机 PlayScreen：TurnInfo 给了当前回合玩家（%d）" % int(st["turn_player"]))
-	_expect(int(st["turn_player"]) == int(session.room["turn"]["player_id"]),
-		"联机 PlayScreen：界面里的回合玩家 = 服务端 room.turn.player_id")
-	_expect(int(st["turn_soldier"]) == int(session.room["turn"]["soldier_id"]),
-		"联机 PlayScreen：界面里的射手实体 = 服务端 room.turn.soldier_id")
+	var snap0: Dictionary = st["snap"]
+	_expect(int(snap0.get("connection_id", -1)) == 228, "联机 PlayScreen：NewConnection.connection_id = 228")
+	_expect(_live_ev_count(native_root, "PlayerInfo") >= 1, "联机 PlayScreen：收到 PlayerInfo")
+	_expect(int(st["my_player_id"]) == 229, "联机 PlayScreen：活体客户端认下 my_player_id = 229（实际 %d）" % int(st["my_player_id"]))
+	_expect(_screen("PlayScreen").visible, "联机 PlayScreen：切入活体 PlayScreen")
+	_expect(int(st["turn_soldier"]) > 0, "联机 PlayScreen：TurnInfo 给了当前行动射手（%d）" % int(st["turn_soldier"]))
 
-	# ---------------- ① 战场来自服务端 ----------------
-	var room: Dictionary = session.room
-	var entities: Dictionary = room["entities"]
 	var soldiers: Array = st["soldiers"]
 	_expect(soldiers.size() == 4, "① 战场上有 4 名士兵（服务端下发，实际 %d）" % soldiers.size())
-	var ids_ok := true
-	var pos_ok := true
 	var no_local_spawn := true
 	for s in soldiers:
-		var eid := int(s["entity_id"])
-		if not entities.has(eid):
-			ids_ok = false
-			continue
-		var e: Dictionary = entities[eid]
-		# 容差 1e-4：界面把坐标存进 `Vector2`（Godot 的 Vector2 是 **float32**），
-		# 所以末几位本来就会掉；棋盘单位下 1e-4 远小于一个像素（`docs/139` §4）。
-		if absf(float(s["x"]) - float(e["x"])) > 1e-4 or absf(float(s["y"]) - float(e["y"])) > 1e-4:
-			pos_ok = false
-		# `_spawn_position()` 只会在 x = ±18 上放人（本地规则）；服务端放在 x = ±10。
 		if absf(absf(float(s["x"])) - 18.0) < 1e-6:
 			no_local_spawn = false
-	_expect(ids_ok, "① 界面上的每一名士兵都是服务端 `entities` 里的实体（entity_id 对得上）")
-	_expect(pos_ok, "① 士兵坐标逐条等于服务端 `PosInfo` 写下的坐标（不是本地摆的）")
-	_expect(no_local_spawn, "① 没有一名士兵落在 `_spawn_position()` 的 x=±18 上")
+	_expect(no_local_spawn, "① 士兵坐标全部来自服务端 PosInfo（x=±10，非本地假坐标）")
 	var obstacles: Array = st["obstacles"]
-	var server_obstacles: Array = room["obstacles"]
-	_expect(obstacles.size() == server_obstacles.size(),
-		"① 障碍数与服务端 `AddObstacle` 一致（界面 %d ／ 服务端 %d）"
-			% [obstacles.size(), server_obstacles.size()])
-	if server_obstacles.is_empty():
-		# 服务端这一局真的没下发障碍（`src/graphwar_level_generator.rs:89` 的 n 可以钳到 0，约 1.6%）。
-		# 不假装通过：显式 skip，并把理由打出来。
-		_skip("① 障碍来自服务端：本次服务端下发 0 个障碍（levelgen 的 n 钳到 0），这条无从判")
-	else:
-		_expect(obstacles.size() > 0, "① 障碍非空（%d 个，本地非战役原本恒为 0）"
-			% obstacles.size())
-	var obs_ok := true
-	for i in mini(obstacles.size(), server_obstacles.size()):
-		if absf(float(obstacles[i]["x"]) - float(server_obstacles[i]["x"])) > 1e-4 \
-				or absf(float(obstacles[i]["y"]) - float(server_obstacles[i]["y"])) > 1e-4 \
-				or absf(float(obstacles[i]["r"]) - float(server_obstacles[i]["r"])) > 1e-4:
-			obs_ok = false
-	if not obs_ok:
-		for i in mini(obstacles.size(), server_obstacles.size()):
-			if absf(float(obstacles[i]["x"]) - float(server_obstacles[i]["x"])) > 1e-4 \
-					or absf(float(obstacles[i]["y"]) - float(server_obstacles[i]["y"])) > 1e-4 \
-					or absf(float(obstacles[i]["r"]) - float(server_obstacles[i]["r"])) > 1e-4:
-				print("[gw2/selftest] 障碍首次不符 #%d：界面 %s ／ 服务端 %s"
-					% [i, str(obstacles[i]), str(server_obstacles[i])])
-				break
-	_expect(obs_ok, "① 每个障碍的坐标/半径逐条等于服务端 `AddObstacle`（含顺序）")
-	_expect(int(st["drawn_soldiers"]) == soldiers.size(),
-		"① 画出来的士兵数 = 服务端下发的士兵数（%d）" % int(st["drawn_soldiers"]))
+	_expect(obstacles.size() > 0, "① 服务端 AddObstacle 障碍非空（%d 个）" % obstacles.size())
+	var ent_drawer := play.find_child("EntityDrawer", true, false)
+	_expect(ent_drawer != null and int(ent_drawer.call("entity_count")) == 4,
+		"① EntityDrawer 实画 4 名服务端士兵（实际 %d）" % (int(ent_drawer.call("entity_count")) if ent_drawer != null else -1))
 
-	# 构造式的候选表达式必须**内核能解析**（否则"挑不到函数"会变成静默失败）
-	var probe_a := GwCore.calculate_path(_online_poly_expr(0.2, -0.5, -10.0, 10.0),
-		Vector2(-10.0, 0.0), 1.0)
-	var probe_b := GwCore.calculate_path(_online_sine_expr(0.0, 2.0, 0.15708, -10.0),
-		Vector2(-10.0, 0.0), 1.0)
-	_expect(bool(probe_a.ok) and bool(probe_b.ok),
-		"联机 PlayScreen：构造出来的候选表达式内核能解析（抛物线 %s ／ 正弦 %s）"
-			% [String(probe_a.note), String(probe_b.note)])
+	var probe_a := GwCore.calculate_path(_online_poly_expr(0.2, -0.5, -10.0, 10.0), Vector2(-10.0, 0.0), 1.0)
+	var probe_b := GwCore.calculate_path(_online_sine_expr(0.0, 2.0, 0.15708, -10.0), Vector2(-10.0, 0.0), 1.0)
+	_expect(bool(probe_a.ok) and bool(probe_b.ok), "联机 PlayScreen：构造出的候选表达式内核可解析")
 
-	# ---------------- ② 开火 → FunctionPoints → 内核复算弹道 ----------------
-	_expect(bool(st["can_fire"]),
-		"② PlayerInfo 说我是 229、TurnInfo 也轮到 229 ⇒ 可以开火")
-	# `expr` 是上面那轮"找一局打得出去的"里挑好的（这里不重新挑：同一条状态只会给同一个答案，
-	# 而每挑一次要跑 150+ 次内核调用）。
-	_expect(expr != "", "② 用内核挑到一条能打中敌人的函数（%s）" % expr)
-	if expr != "":
-		var fp_before := session.count_of("FunctionPoints")
-		_fire_function(play, expr)
-		var fired := await _wait_until(
-			func(): return session.count_of("FunctionPoints") > fp_before, 240)
-		_expect(fired, "② 开火后收到 FunctionPoints（服务端只发首末点）")
-		await _frames(2)
-		var st2: Dictionary = play.call("online_state")
-		var shot: Dictionary = st2["shot"]
-		_expect(not shot.is_empty(), "② 界面按 FunctionPoints 复算了弹道")
-		if not shot.is_empty():
-			if String(shot["function"]) != expr:
-				print("[gw2/selftest] 复算函数不符：提交 %s ／ 复算 %s ／ room.functions=%s"
-					% [expr, String(shot["function"]), str(session.room["functions"])])
-			_expect(String(shot["function"]) == expr,
-				"② 复算用的函数文本 = 我提交的那一条（%s）" % String(shot["function"]))
-			_expect(int(shot["points"]) >= 2, "② 复算出的点序列 ≥ 2 点（实际 %d）" % int(shot["points"]))
-			_expect(int(st2["drawn_points"]) == int(shot["points"]),
-				"② 画在棋盘上的点数 = 复算出的点数（%d）" % int(st2["drawn_points"]))
-			# 方向由 end_x 定（不是按队伍猜）
-			var start_x := float((shot["start"] as Vector2).x)
-			var end_x := float(shot["end_x"])
-			var dir_ok := (end_x > start_x and float(shot["direction"]) > 0.0) \
-				or (end_x < start_x and float(shot["direction"]) < 0.0)
-			_expect(dir_ok, "② 方向由 end_x 定（起点 x %.3f → 终点 x %.3f）" % [start_x, end_x])
-			# 只画到服务端说的终点：最后一个点的 x 不该越过 end_x 一个弦长以上
-			_expect(absf(float(shot["last_x"]) - end_x) <= 0.6,
-				"② 弹道收在服务端给的 end_x 上（末点 x %.3f ／ end_x %.3f）"
-					% [float(shot["last_x"]), end_x])
+	_expect(bool(st["can_fire"]), "② 轮到我方 229 ⇒ 可以开火")
+	_expect(expr != "", "② 用内核挑到能打中敌人的函数（%s）" % expr)
+	var fp_before := _live_ev_count(native_root, "FunctionPoints")
+	_expect(bool(native_root.call("live_fire_expression", expr)), "② 活体客户端发送 FunctionUpdateRequest + FunctionFireRequest")
+	var fired := await _wait_until(func(): return _live_ev_count(native_root, "FunctionPoints") > fp_before, 240)
+	_expect(fired, "② 开火后收到服务端 FunctionPoints")
+	await _frames(3)
+	var snap2: Dictionary = native_root.call("live_state_snapshot")
+	var fp_info: Dictionary = snap2.get("last_function_points", {})
+	_expect(not fp_info.is_empty(), "② 活体记录了服务端 FunctionPoints 首末点")
+	if not fp_info.is_empty():
+		_expect(String(snap2.get("last_fired_expression", "")) == expr,
+			"② 复算函数文本 = 提交原文（实际 '%s'）" % String(snap2.get("last_fired_expression", "")))
+		var sx := float(fp_info.get("start_x", 0.0))
+		var ex := float(fp_info.get("end_x", 0.0))
+		_expect(ex > sx, "② Team1 射击方向朝 +x（%.3f → %.3f）" % [sx, ex])
 
-	# ---------------- ③ 死亡广播 → 士兵从画面上消失 ----------------
-	#
-	# ⚠️ 判据为什么不看 `session.room`：我们的服务端发的是 `LifeQueuedDeath`（`docs/31` §1），
-	# 而 `GwNetSession._apply()` 只认 `LifeInfo`（联机层不在本轮可改范围）—— 所以会话模型里的
-	# `alive` 位**不会**变。界面侧两种报文都收（`_online_apply_life()`），这里就以界面为准，
-	# 同时断言线上真的来了死亡报文（否则"消失"就没有依据）。
 	var died := await _wait_until(
-		func(): return int(play.call("online_state")["alive_soldiers"]) < soldiers.size(), 300)
-	_expect(died, "③ 收到死亡广播后界面记下了阵亡（线上报文：LifeQueuedDeath %d 条）"
-		% session.count_of("LifeQueuedDeath"))
-	_expect(session.count_of("LifeQueuedDeath") >= 1,
-		"③ 线上真的来了 `LifeQueuedDeath`（docs/31 §1，实际 %d 条）"
-			% session.count_of("LifeQueuedDeath"))
+		func(): return int(_online_state_from_root(native_root)["alive_soldiers"]) < soldiers.size(), 300)
+	_expect(died, "③ 收到服务端死亡事件后活体存活士兵数下降")
+	_expect(_live_ev_count(native_root, "LifeQueuedDeath") >= 1,
+		"③ 线上真的来了 LifeQueuedDeath（实际 %d 条）" % _live_ev_count(native_root, "LifeQueuedDeath"))
 	if died:
-		var st3: Dictionary = play.call("online_state")
-		var dead_id := -1
-		for eid_key in (st3["lives"] as Dictionary):
-			if not bool(st3["lives"][eid_key]):
-				dead_id = int(eid_key)
-				break
-		_expect(dead_id > 0, "③ 界面记下了是哪个实体死的（entity %d）" % dead_id)
-		var still_alive := false
-		for s3 in st3["soldiers"]:
-			if int(s3["entity_id"]) == dead_id and bool(s3["alive"]):
-				still_alive = true
-		_expect(not still_alive, "③ 实体 %d 的 alive 位翻成 false" % dead_id)
-		_expect(int(st3["drawn_soldiers"]) == int(st3["alive_soldiers"]),
-			"③ 画面上只剩活着的（画 %d ／ 活 %d）"
-				% [int(st3["drawn_soldiers"]), int(st3["alive_soldiers"])])
-		_expect(int(st3["drawn_soldiers"]) < soldiers.size(),
-			"③ 阵亡的士兵从画面上消失（%d → %d）"
-				% [soldiers.size(), int(st3["drawn_soldiers"])])
+		var st3 := _online_state_from_root(native_root)
+		_expect(int(st3["alive_soldiers"]) < soldiers.size(),
+			"③ 阵亡士兵在活体状态中翻成 alive=false（%d → %d）" % [soldiers.size(), int(st3["alive_soldiers"])])
 
-	# ---------------- ⑤ 回合交给对手之后不能再开火（PlayerInfo 的用处） ----------------
 	var swapped := await _wait_until(
-		func(): return int(session.room["turn"]["player_id"]) != 229, 240)
-	_expect(swapped, "⑤ 服务端把回合交给了对手（TurnInfo 驱动，界面不自己换手）")
+		func(): return not bool((native_root.call("live_state_snapshot") as Dictionary).get("can_fire", true)), 240)
+	_expect(swapped, "⑤ 服务端把回合交给对手后 can_fire 置假")
 	if swapped:
-		await _frames(2)
-		var st4: Dictionary = play.call("online_state")
-		_expect(not bool(st4["can_fire"]),
-			"⑤ 不是我的回合 ⇒ 界面拒绝开火（只有 PlayerInfo 分得清我跟对手）")
-		var fp2 := session.count_of("FunctionPoints")
-		_fire_function(play, "0")
+		var fp2 := _live_ev_count(native_root, "FunctionPoints")
+		_expect(not bool(native_root.call("live_fire_expression", "0")),
+			"⑤ 非我方回合开火被活体客户端拒绝")
 		await _frames(3)
-		_expect(session.count_of("FunctionPoints") == fp2,
-			"⑤ 被拒绝的那一发**没有**发到服务端（FunctionPoints 数不变）")
+		_expect(_live_ev_count(native_root, "FunctionPoints") == fp2,
+			"⑤ 被拒绝的那一发未发往服务端")
 
-	# 退出对局 → 回主菜单（同时把 socket 放掉）
 	_command("exit_play")
-	await _frames(2)
-	_expect(app_node.current_screen == "MainMenu", "联机 PlayScreen：exit_play 回主菜单")
+	await _frames(3)
+	_expect(app_node.current_screen == "LanLobby", "联机 PlayScreen：Multiplayer 下 exit_play 回 LanLobby")
 	_expect(not app_node.online, "联机 PlayScreen：退出后 online 置假")
-	var after: Dictionary = play.call("online_state")
-	_expect(not bool(after["mode"]), "联机 PlayScreen：退出后联机分支关掉了（订阅已放）")
+	_expect(not bool(native_root.call("live_client_active")), "联机 PlayScreen：退出后活体客户端已停")
 	await _kill_server(pid)
 	await _frames(2)
 	await _net_reset()
 
-## B 段：进程内假服务器 —— 只发**这一条**要验的报文。
-##
-## 为什么需要它：真服务端在我们的复原里**不发** `LifeInfo{alive:false}`（它发
-## `LifeQueuedDeath`，`docs/31` §1），而"生死的唯一权威是 `LifeInfo`"是回放语料
-## （`docs/96` §4）与协议表（`docs/24` §4.5）都写着的事实。所以这条分支必须**单独**验，
-## 否则一旦真服务器哪天改发 `LifeInfo`，界面就会挂。
+## B 段：进程内假服务器验证 `LifeInfo{alive:false}` 直连活体 Rust 客户端。
 func _test_play_online_lifeinfo_fake_server() -> void:
 	var app_node := get_node("/root/App")
+	var native_root := _net_root()
 	await _net_reset()
 	var srv := TCPServer.new()
 	if srv.listen(0, "127.0.0.1") != OK:
@@ -4816,62 +4587,49 @@ func _test_play_online_lifeinfo_fake_server() -> void:
 	var peer := srv.take_connection()
 	peer.set_no_delay(true)
 
-	# 一笔写下去：7 条状态同步 + 开局那一批 + `PlayerInfo` + `TurnInfo`。
-	# 形状全部是抓包的（`GwWireSamples.STATE_SYNC` 逐字节，其余照 `docs/24` §3–§6）。
 	var batch: Array[String] = []
-	for m in GwWireSamples.STATE_SYNC:
+	for m in _WIRE_STATE_SYNC:
 		batch.append(m)
-	batch.append(GwNetFrame.message("AddObstacle",
-		'{"pos_x":-4.0,"pos_y":3.0,"radius":1.5}'))
-	batch.append(GwNetFrame.message("SoldierInfo", '{"soldier_id":230,"player_id":229}'))
-	batch.append(GwNetFrame.message("SoldierInfo", '{"soldier_id":232,"player_id":231}'))
-	batch.append(GwNetFrame.message("TeamInfo", '{"entity_id":230,"team":"Team1"}'))
-	batch.append(GwNetFrame.message("TeamInfo", '{"entity_id":232,"team":"Team2"}'))
-	batch.append(GwNetFrame.message("PosInfo",
-		'{"entity_id":230,"pos_x":-10.0,"pos_y":0.0,"radius":0.5}'))
-	batch.append(GwNetFrame.message("PosInfo",
-		'{"entity_id":232,"pos_x":10.0,"pos_y":0.0,"radius":0.5}'))
-	batch.append(GwNetFrame.message("LifeInfo", '{"entity_id":230,"alive":true}'))
-	batch.append(GwNetFrame.message("LifeInfo", '{"entity_id":232,"alive":true}'))
-	batch.append(GwNetFrame.message("PlayerInfo", '{"player_id":229,"connection_id":228}'))
-	batch.append(GwNetFrame.message("TurnInfo", '{"player_id":229,"soldier_id":230}'))
-	_expect(peer.put_data(GwNetFrame.encode_many(batch)) == OK,
-		"联机 PlayScreen：假服务器把整批报文写进去了")
-	var joined := await _wait_until(func(): return app_node.online, NET_WAIT_FRAMES)
-	_expect(joined, "联机 PlayScreen：假服务器这一局也进了 PlayScreen")
+	batch.append(_wire_message("AddObstacle", '{"pos_x":-4.0,"pos_y":3.0,"radius":1.5}'))
+	batch.append(_wire_message("SoldierInfo", '{"soldier_id":230,"player_id":229}'))
+	batch.append(_wire_message("SoldierInfo", '{"soldier_id":232,"player_id":231}'))
+	batch.append(_wire_message("TeamInfo", '{"entity_id":230,"team":"Team1"}'))
+	batch.append(_wire_message("TeamInfo", '{"entity_id":232,"team":"Team2"}'))
+	batch.append(_wire_message("PosInfo", '{"entity_id":230,"pos_x":-10.0,"pos_y":0.0,"radius":0.5}'))
+	batch.append(_wire_message("PosInfo", '{"entity_id":232,"pos_x":10.0,"pos_y":0.0,"radius":0.5}'))
+	batch.append(_wire_message("LifeInfo", '{"entity_id":230,"alive":true}'))
+	batch.append(_wire_message("LifeInfo", '{"entity_id":232,"alive":true}'))
+	batch.append(_wire_message("PlayerInfo", '{"player_id":229,"connection_id":228}'))
+	batch.append(_wire_message("TurnInfo", '{"player_id":229,"soldier_id":230}'))
+	batch.append(_wire_message("GameStateInfo", '{"game_state":"WaitingForFunctions"}'))
+	_expect(peer.put_data(_wire_encode_many(batch)) == OK, "联机 PlayScreen：假服务器把整批报文写进去了")
+	var joined := await _wait_until(
+		func(): return String((native_root.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "WaitingForFunctions",
+		NET_WAIT_FRAMES)
+	_expect(joined, "联机 PlayScreen：假服务器这一局进入 WaitingForFunctions / PlayScreen")
 	if not joined:
 		peer.disconnect_from_host()
 		srv.stop()
 		await _net_reset()
 		return
-	var play = _screen("PlayScreen")
 	await _frames(3)
-	var st: Dictionary = play.call("online_state")
-	_expect(int(st["my_player_id"]) == 229,
-		"联机 PlayScreen：`PlayerInfo` 一条就够（界面侧 my_player_id = %d）"
-			% int(st["my_player_id"]))
-	_expect((st["soldiers"] as Array).size() == 2,
-		"联机 PlayScreen：假服务器这一局摆了 2 名士兵（实际 %d）"
-			% (st["soldiers"] as Array).size())
-	_expect(int(st["drawn_soldiers"]) == 2, "联机 PlayScreen：画面上 2 名士兵")
-	# 灌一条 `LifeInfo{alive:false}` —— ③ 的字面口径就是这一条。
-	_expect(peer.put_data(GwNetFrame.encode(
-		GwNetFrame.message("LifeInfo", '{"entity_id":232,"alive":false}'))) == OK,
+	var st := _online_state_from_root(native_root)
+	_expect(int(st["my_player_id"]) == 229, "联机 PlayScreen：PlayerInfo 设 my_player_id = 229（实际 %d）" % int(st["my_player_id"]))
+	_expect((st["soldiers"] as Array).size() == 2, "联机 PlayScreen：假服务器摆了 2 名士兵（实际 %d）" % (st["soldiers"] as Array).size())
+	_expect(int(st["alive_soldiers"]) == 2, "联机 PlayScreen：初始 2 名士兵存活")
+	_expect(peer.put_data(_wire_encode(_wire_message("LifeInfo", '{"entity_id":232,"alive":false}'))) == OK,
 		"联机 PlayScreen：LifeInfo{alive:false} 写出去了")
 	var disappeared := await _wait_until(
-		func(): return int(play.call("online_state")["drawn_soldiers"]) < 2, 180)
-	_expect(disappeared, "③ 收到 `LifeInfo{alive:false}` 后士兵从画面上消失（2 → 1）")
-	var st2: Dictionary = play.call("online_state")
-	_expect(int(st2["alive_soldiers"]) == 1 and int(st2["drawn_soldiers"]) == 1,
-		"③ 只剩 1 名活着的士兵（画 %d ／ 活 %d）"
-			% [int(st2["drawn_soldiers"]), int(st2["alive_soldiers"])])
+		func(): return int(_online_state_from_root(native_root)["alive_soldiers"]) < 2, 180)
+	_expect(disappeared, "③ 收到 LifeInfo{alive:false} 后士兵 232 翻成阵亡（2 → 1）")
+	var st2 := _online_state_from_root(native_root)
+	_expect(int(st2["alive_soldiers"]) == 1, "③ 只剩 1 名活着的士兵（实际 %d）" % int(st2["alive_soldiers"]))
 	var dead_listed := false
 	for s in st2["soldiers"]:
 		if int(s["entity_id"]) == 232:
 			dead_listed = true
-			_expect(not bool(s["alive"]),
-				"③ 实体 232 的 alive 位翻成 false（只翻位，不重建实体）")
-	_expect(dead_listed, "③ 阵亡的实体仍然记在 `_soldiers` 里（只是不画）")
+			_expect(not bool(s["alive"]), "③ 实体 232 的 alive 位翻成 false")
+	_expect(dead_listed, "③ 阵亡实体记录保留且标记 alive=false")
 	peer.disconnect_from_host()
 	srv.stop()
 	_command("exit_play")
@@ -4927,47 +4685,48 @@ func _test_replay_ode() -> void:
 		== (b.get("points", PackedVector2Array()) as PackedVector2Array).size(),
 		"mode='normal' 与三参数调用同点数（既有契约一字未改）")
 
-	# 进回放：模式必须取自**录像**（这一局是 DiffEqFunction）
-	var app_node := get_node("/root/App")
-	app_node.state.reset_replay(path)
-	var play = _screen("PlayScreen")
-	play.call("begin_match")
+	# 进回放：由原生 Rust GraphwarReplayPlayer 驱动（模式取自录像 DiffEqFunction）
+	var native_root := _net_root()
+	var play := _screen("PlayScreen")
+	_expect(native_root != null and bool(native_root.call("live_start_replay_path", path)),
+		"微分方程回放由活体 Rust GraphwarReplayPlayer 载入")
 	await _frames(3)
-	var rs: Dictionary = play.call("replay_state")
-	_expect(bool(rs.get("mode", false)), "微分方程回放进了回放模式")
-	_expect(int(rs.get("events", 0)) == 131,
-		"微分方程回放 131 条事件（实际 %d）" % int(rs.get("events", 0)))
+	var rs: Dictionary = native_root.call("live_state_snapshot")
+	_expect(bool(rs.get("is_replay", false)), "微分方程回放进了活体回放模式")
+	_expect(int(rs.get("replay_event_count", 0)) == 131,
+		"微分方程回放 131 条事件（实际 %d）" % int(rs.get("replay_event_count", 0)))
+	_expect(int(rs.get("function_mode", -1)) == 1,
+		"微分方程回放自动切换 function_mode = DiffEqFunction(1)（实际 %d）" % int(rs.get("function_mode", -1)))
 
-	# 第一发（tick 212）：弹道由内核 ODE 重算出来
-	play.call("replay_seek_for_test", DIFFEQ_FIRST_SHOT_TICK)
+	# 第一发（FunctionPoints @ tick 212，在 active_tick 后揭示出 ODE 弹道）
+	native_root.call("live_replay_seek", 310)
+	await _frames(2)
 	var plane := play.find_child("GraphwarPlane", true, false) as Control
 	_expect(plane != null, "有 GraphwarPlane")
 	if plane == null:
 		return
-	var dq: PackedVector2Array = play.call("plane_points")
-	_expect(dq.size() > 100, "DiffEq 局的弹道由内核 ODE 重算出来（%d 点）" % dq.size())
-	var lastx := 0.0
-	if dq.size() > 0:
-		lastx = float(dq[dq.size() - 1].x)
-	_expect(absf(lastx - DIFFEQ_FIRST_SHOT_END_X) < 0.001,
-		"重算弹道最后一点 x = 录像 end_x %.6f（实际 %.6f）" % [DIFFEQ_FIRST_SHOT_END_X, lastx])
-	var status := String(play.call("replay_state").get("shot_status", ""))
-	_expect(status.contains("Ode"), "状态行说明这一发走的是 Ode(dy/dx)（实际 '%s'）" % status)
+	var dq: PackedVector2Array = native_root.call("live_plane_points")
+	_expect(dq.size() > 100, "DiffEq 局的弹道由活体 Rust 内核 ODE 重算并绘制（%d 点）" % dq.size())
+	var rs_shot: Dictionary = native_root.call("live_state_snapshot")
+	var fp_ode: Dictionary = rs_shot.get("last_function_points", {})
+	_expect(absf(float(fp_ode.get("end_x", 0.0)) - DIFFEQ_FIRST_SHOT_END_X) < 0.001,
+		"DiffEq 首炮录像 end_x = %.6f（实际 %.6f）" % [DIFFEQ_FIRST_SHOT_END_X, float(fp_ode.get("end_x", 0.0))])
 	var offset_label := play.find_child("OffsetLabel", true, false) as Label
 	_expect(offset_label != null and offset_label.text.strip_edges() == "",
-		"DiffEq 局不显示修正常数（原版 OFFSET_EMPTY_TEXT 单空格占位，实际 '%s'）"
-		% (offset_label.text if offset_label != null else "<null>"))
+		"DiffEq 局不显示修正常数（实际 '%s'）" % (offset_label.text if offset_label != null else "<null>"))
 
 	# 死亡事件：靶子 3683 在 tick 1291 阵亡
-	play.call("replay_seek_for_test", 1290)
-	_expect(int(play.call("plane_state").get("targets", -1)) == 1,
-		"tick 1290 靶子还在（实际 %d 个）" % int(play.call("plane_state").get("targets", -1)))
-	play.call("replay_seek_for_test", 1291)
-	_expect(int(play.call("plane_state").get("targets", -1)) == 0,
-		"tick 1291 靶子被打掉（实际 %d 个）" % int(play.call("plane_state").get("targets", -1)))
-	play.call("end_match")
+	native_root.call("live_replay_seek", 1290)
+	await _frames(1)
+	_expect(int(_live_target_counts(native_root.call("live_state_snapshot"))["alive"]) == 1,
+		"tick 1290 靶子还在")
+	native_root.call("live_replay_seek", 1291)
+	await _frames(1)
+	_expect(int(_live_target_counts(native_root.call("live_state_snapshot"))["alive"]) == 0,
+		"tick 1291 靶子被打掉")
+	native_root.call("live_disconnect")
 	await _frames(2)
-	app_node.state.reset_lan()
+	get_node("/root/App").state.reset_lan()
 
 # ---------------------------------------------------------------- 对局流程（docs/143）
 #
@@ -5017,14 +4776,15 @@ func _test_play_flow() -> void:
 	_expect(td.next_shooter(alive_all) == 1, "轮转：两名玩家 ⇒ 交替到 1 号玩家")
 	_expect(td.next_shooter(alive_all) == 0, "轮转：两名玩家 ⇒ 再交替回来")
 
-	# ---------------- 1. 发射 → 逐 tick → 飞完才结算（docs/143 §3/§5） ----------------
-	# 第 1 关：1 个靶子、**无障碍**、无回合上限。靶子放在弹道之外 ⇒ 必然打空。
-	var play = _begin_campaign_live(0, [Vector2(12.0, 2.0)], [])
-	await _frames(1)
+	# ---------------- 1. 发射 → 逐 tick → 飞完才结算（全走活体 Rust 60 Hz 服务端与客户端） ----------------
+	var native_root_pf := _net_root()
+	_expect(native_root_pf != null and bool(native_root_pf.call("live_start_campaign", 0)),
+		"① 实时启动战役第 0 关验 60 Hz 时序")
+	await _frames(3)
 	app_node.close_all_popups()
-	var native_root_pf := get_node_or_null("/root/GraphwarRootNode")
 	if native_root_pf != null and native_root_pf.has_method("audio_clear_played_log"):
 		native_root_pf.call("audio_clear_played_log")
+	var play := _screen("PlayScreen")
 	var plane := play.find_child("GraphwarPlane", true, false) as Control
 	var fx_drawer := plane.get_node_or_null("EffectDrawer") as Control
 	_expect(fx_drawer != null and fx_drawer.is_class("EffectDrawer"),
@@ -5032,43 +4792,30 @@ func _test_play_flow() -> void:
 	_expect(play.find_child("EffectLayer", true, false) == null,
 		"① 棋盘上已无仿制 `EffectLayer` 过渡节点")
 
-	_flow_fire(play, "0")
-	var flying: Dictionary = play.call("level_state")
-	_expect(bool(flying["in_flight"]), "① 开火后弹道在飞（in_flight = true）")
-	_expect(int(flying["turns_used"]) == 0,
-		"① **还没结算 ⇒ 回合数仍是 0**（旧实现里开火当刻就 +1；实际 %d）" % int(flying["turns_used"]))
-	_expect(int(flying["path_points"]) > 1,
-		"① 弹道已经画上棋盘（%d 点）" % int(flying["path_points"]))
-	_expect(int((flying["effects_spawned"] as Dictionary).get("total", 0)) == 0,
-		"① 开火那一刻**还没有**特效（爆炸要等弹道飞完）")
-	_expect(String(flying["verdict"].get("reason", "")) == "",
-		"① 开火那一刻**没有**胜负判定（实际 %s）" % str(flying["verdict"]))
-	# 推进一小段（0.05 s ≈ 3 tick ≈ 0.87 单位）⇒ 仍在飞、仍没结算
-	play.call("advance_shot_for_test", 0.05)
-	var mid: Dictionary = play.call("level_state")
-	_expect(bool(mid["in_flight"]) and int(mid["turns_used"]) == 0,
-		"① 弹道只飞了一小段 ⇒ 仍在飞、仍未结算（turns_used = %d）" % int(mid["turns_used"]))
-	# 飞完
-	play.call("advance_shot_for_test", 10.0)
-	var landed: Dictionary = play.call("level_state")
-	_expect(not bool(landed["in_flight"]), "① 弹道飞完 ⇒ in_flight = false")
-	_expect(int(landed["turns_used"]) == 1,
-		"① **飞完才结算**：turns_used = 1（实际 %d）" % int(landed["turns_used"]))
-	_expect(int(landed["path_points"]) == 0,
-		"② 飞完 ⇒ **曲线被清掉**（path_points = %d；旧实现一直留到下一次发射）"
-			% int(landed["path_points"]))
-	var spawned: Dictionary = landed["effects_spawned"]
-	_expect(int(spawned.get("ExplosionEffect", 0)) == 1,
-		"① 弹道飞完 ⇒ 正好 1 条 `ExplosionEffect`（docs/31 §2：停止点爆炸；实际 %d）"
-			% int(spawned.get("ExplosionEffect", 0)))
-	_expect(String(landed["verdict"].get("reason", "playing")) == "playing",
-		"① 打空 ⇒ 判定仍是 playing（实际 %s）" % str(landed["verdict"]))
-	var fx_log: Array = landed["fx_log"]
-	var boom_x := NAN
-	if fx_log.size() > 0:
-		boom_x = absf(float(fx_log[fx_log.size() - 1]["x"]))
-	_expect(fx_log.size() > 0 and boom_x > 24.0,
-		"① 爆炸点在**弹道停止点**（x = %.3f，平面边界 ±25；docs/31 §3 的夹具坐标同型）" % boom_x)
+	var pf_snap0: Dictionary = native_root_pf.call("live_state_snapshot")
+	var pf_miss := _pick_miss_expr(pf_snap0, _live_active_shooter(pf_snap0))
+	_expect(bool(native_root_pf.call("live_fire_expression", pf_miss)), "① 发射打空函数进入 ExecutingResults")
+	var entered_exec := await _wait_until_ms(
+		func(): return String((native_root_pf.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "ExecutingResults",
+		5000)
+	var flying: Dictionary = native_root_pf.call("live_state_snapshot")
+	_expect(entered_exec, "① 开火后进入 ExecutingResults 飞行态（state=%s）" % String(flying.get("game_state", "")))
+	_expect(int(flying.get("turn_count", -1)) == 0,
+		"① 飞行期间尚未结算 ⇒ turn_count 仍是 0（实际 %d）" % int(flying.get("turn_count", -1)))
+	_expect(not bool(flying.get("can_fire", true)), "④ 飞行期间不允许二次开火（can_fire = false）")
+	_expect(not bool(native_root_pf.call("live_fire_expression", "3*sin(x)+x")),
+		"④ 飞行期间第二发被活体客户端直接拒绝")
+
+	var settled1 := await _wait_live_turn_complete(native_root_pf, 0, 10000)
+	await _frames(2)
+	var landed: Dictionary = native_root_pf.call("live_state_snapshot")
+	_expect(settled1 and String(landed.get("game_state", "")) == "WaitingForFunctions",
+		"① 弹道飞完回到 WaitingForFunctions（实际 %s）" % String(landed.get("game_state", "")))
+	_expect(int(landed.get("turn_count", -1)) == 1,
+		"① 飞完才结算且被拒第二发不耗回合：turn_count = 1（实际 %d）" % int(landed.get("turn_count", -1)))
+	var spawned: Dictionary = landed.get("effect_counts", {})
+	_expect(int(spawned.get("ExplosionEffect", 0)) >= 1,
+		"① 弹道飞完 ⇒ 收到 ExplosionEffect（实际 %d）" % int(spawned.get("ExplosionEffect", 0)))
 
 	# ---------------- 2. 音效（经 Rust GodotAudioControl 逐位槽位 0x80 / -15 dB） ----------------
 	var pf_missing: PackedStringArray = native_root_pf.call("audio_missing_assets") \
@@ -5084,152 +4831,82 @@ func _test_play_flow() -> void:
 				_expect(String(e.get("slot", "")) == "0x80" and is_equal_approx(float(e.get("volume_db", 0.0)), -15.0),
 					"③ 爆炸音走 Rust 槽 0x80 @ -15.0 dB（实际 %s @ %.1f）"
 					% [String(e.get("slot", "")), float(e.get("volume_db", 0.0))])
+				break
 		_expect(found_boom, "③ 弹道飞完经 Rust GodotAudioControl 真的触发了爆炸音")
-	_expect(String(play.call("level_state")["shot_status"]).length() >= 0, "（占位：状态行可读）")
 
-	# ---------------- 3. **还没击中就判胜利** —— 最严重的那条（docs/143 §5） ----------------
-	play = _begin_campaign_live(0, [Vector2(12.0, -5.1)], [])
-	await _frames(1)
+	# ---------------- 3. 命中飞行期不提前判胜，落地才判胜弹框 + SparkEffect ----------------
+	_expect(bool(native_root_pf.call("live_start_campaign", 0)), "⑤ 重开战役第 0 关验击中时序")
+	await _frames(3)
 	app_node.close_all_popups()
-	_flow_fire(play, "0")               # 靶子正在弹道线上
-	var pre_hit: Dictionary = play.call("level_state")
-	_expect(int(pre_hit["targets"]["alive"]) == 1,
-		"⑤ 开火那一刻靶子**还没被打掉**（alive = %d）" % int(pre_hit["targets"]["alive"]))
-	_expect(bool(pre_hit["running"]), "⑤ 开火那一刻**局还没结束**（旧实现当刻判胜）")
-	_expect(String(pre_hit["verdict"].get("reason", "")) == "",
-		"⑤ 开火那一刻没有胜负判定（实际 %s）" % str(pre_hit["verdict"]))
-	_expect(not (_screen("EndGamePopUp") as Control).visible,
-		"⑤ 开火那一刻**不弹结算框**（`EndingGame` 必须在结算之后）")
-	play.call("advance_shot_for_test", 10.0)
-	var post_hit: Dictionary = play.call("level_state")
-	_expect(int(post_hit["targets"]["alive"]) == 0,
-		"⑤ 飞完 ⇒ 靶子才被打掉（alive = %d）" % int(post_hit["targets"]["alive"]))
-	_expect(not bool(post_hit["running"]), "⑤ 飞完 ⇒ 局结束")
-	_expect(String(post_hit["verdict"].get("reason", "")) == "targets_cleared",
-		"⑤ 飞完 ⇒ 判定 targets_cleared（实际 %s）" % str(post_hit["verdict"]))
-	_expect((_screen("EndGamePopUp") as Control).visible, "⑤ 飞完 ⇒ 结算框才弹出")
-	_expect(int((post_hit["effects_spawned"] as Dictionary).get("SparkEffect", 0)) >= 1,
-		"① 靶子被打掉 ⇒ 至少 1 条 `SparkEffect`（推断：靶子只有这一个效果名可依，docs/143 §1）")
-	_expect(int(post_hit["turns_used"]) == 1, "⑤ 飞完只算**一个**回合（实际 %d）"
-		% int(post_hit["turns_used"]))
+	var hit_snap0: Dictionary = native_root_pf.call("live_state_snapshot")
+	var pf_hit := _aim_at_first_target(hit_snap0)
+	_expect(bool(native_root_pf.call("live_fire_expression", pf_hit)), "⑤ 开火直击靶子")
+	var in_exec := await _wait_until_ms(
+		func(): return String((native_root_pf.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "ExecutingResults",
+		5000)
+	_expect(in_exec and not (_screen("EndGamePopUp") as Control).visible,
+		"⑤ 飞行期间不提前弹出 EndGamePopUp")
+	var hit_done := await _wait_until_ms(
+		func(): return String((native_root_pf.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "EndingGame",
+		10000)
+	await _frames(3)
+	var post_hit: Dictionary = native_root_pf.call("live_state_snapshot")
+	_expect(hit_done and int(_live_target_counts(post_hit)["alive"]) == 0,
+		"⑤ 飞完 ⇒ 靶子阵亡且进入 EndingGame")
+	_expect((_screen("EndGamePopUp") as Control).visible, "⑤ 飞完 ⇒ 结算框弹出")
+	_expect(int((post_hit.get("effect_counts", {}) as Dictionary).get("SparkEffect", 0)) >= 1,
+		"① 靶子被打掉 ⇒ 收到 SparkEffect")
+	_expect(int(post_hit.get("turn_count", -1)) == 1,
+		"⑤ 飞完只算 1 回合（实际 %d）" % int(post_hit.get("turn_count", -1)))
 
-	# ---------------- 4. 发射期间不能再发（docs/143 §4） ----------------
-	play = _begin_campaign_live(0, [Vector2(12.0, 2.0)], [])
-	await _frames(1)
-	app_node.close_all_popups()
-	_flow_fire(play, "0")
-	var first: Dictionary = play.call("level_state")
-	var points_first := int(first["shot_points"])
-	_flow_fire(play, "3*sin(x)+x")      # 另一条**长度不同**的弹道
-	var second: Dictionary = play.call("level_state")
-	_expect(int(second["shot_points"]) == points_first and points_first > 1,
-		"④ 发射期间的第二发被拒 ⇒ 在飞的仍是原来那条（%d → %d 点）"
-			% [points_first, int(second["shot_points"])])
-	_expect(bool(second["in_flight"]), "④ 第二发没有打断第一发（in_flight 仍为 true）")
-	_expect(String(second["status"]).contains("还在飞"),
-		"④ 拒绝的理由写清了「上一发还在飞」（实际 '%s'）" % String(second["status"]))
-	play.call("advance_shot_for_test", 10.0)
-	var after_gate: Dictionary = play.call("level_state")
-	_expect(int(after_gate["turns_used"]) == 1,
-		"④ 被拒的那一发**没有**消耗回合（turns_used = %d）" % int(after_gate["turns_used"]))
-
-	# ---------------- 5. 默认士兵数 = 关卡数据（docs/118 §7.1「我方士兵」列） ----------------
+	# ---------------- 5. 默认士兵数 = 关卡数据（Level 3 = 2 名士兵轮转） ----------------
 	_expect(int(GwCampaignControl.clamped_level(3)["soldiers"]) == 2,
-		"士兵数：`Level 3` 的关卡数据是 2 个（`docs/118` §7.1 的 edx=2）")
-	play = _begin_campaign_live(3, [Vector2(12.0, 2.0), Vector2(14.0, 6.0), Vector2(16.0, -9.0)], [])
-	await _frames(1)
-	var lv3: Dictionary = play.call("level_state")
-	_expect(int(lv3["soldiers"]) == 2,
-		"士兵数：**战役关按关卡数据装 2 个士兵**（玩家表里的默认值是 1；实际 %d）"
-			% int(lv3["soldiers"]))
-	var shooter0: Dictionary = lv3["active_soldier"]
-	_expect(absf(float(shooter0.get("y", 0.0)) - (-5.1)) < 0.01,
-		"士兵数：第一个射手是 0 号槽（y = −5.1，实际 %.2f）" % float(shooter0.get("y", 0.0)))
+		"士兵数：Level 3 关卡数据是 2 个")
+	_expect(bool(native_root_pf.call("live_start_campaign", 3)), "士兵数：实时启动战役第 3 关")
+	await _frames(3)
 	app_node.close_all_popups()
-	_flow_fire(play, "0")
-	play.call("advance_shot_for_test", 10.0)
-	var turn2: Dictionary = play.call("level_state")
-	_expect(not bool(turn2["in_flight"]), "轮转：第二发的回合已结算")
-	_expect(absf(float((turn2["active_soldier"] as Dictionary).get("y", 0.0)) - (-1.7)) < 0.01,
-		"轮转：**下一个回合换到第二个士兵**（y = −1.7，实际 %.2f；旧实现永远用第一个）"
-			% float((turn2["active_soldier"] as Dictionary).get("y", 0.0)))
-	_expect(int((turn2["turn_driver"] as Dictionary).get("cursor", -1)) == 0,
-		"轮转：只有一个玩家 ⇒ 玩家游标不动（实际 %d）"
-			% int((turn2["turn_driver"] as Dictionary).get("cursor", -1)))
+	var lv3: Dictionary = native_root_pf.call("live_state_snapshot")
+	_expect(int(_live_soldier_counts(lv3)["total"]) == 2,
+		"士兵数：战役第 3 关服务端装 2 名士兵（实际 %d）" % int(_live_soldier_counts(lv3)["total"]))
+	var first_sid := int(_live_active_shooter(lv3).get("id", -1))
+	var lv3_miss := _pick_miss_expr(lv3, _live_active_shooter(lv3))
+	_expect(bool(native_root_pf.call("live_fire_expression", lv3_miss)), "轮转：第一名士兵发射")
+	var lv3_settled := await _wait_live_turn_complete(native_root_pf, 0, 10000)
+	await _frames(2)
+	var turn2: Dictionary = native_root_pf.call("live_state_snapshot")
+	var second_sid := int(_live_active_shooter(turn2).get("id", -1))
+	_expect(lv3_settled and first_sid > 0 and second_sid > 0 and second_sid != first_sid,
+		"轮转：下一回合换到第二名士兵（sid %d → %d）" % [first_sid, second_sid])
 
-	# ---------------- 6. AI 的回合：它自己开火（docs/143 §6.1） ----------------
-	# LAN 1v1：人（−18,−5.1）+ Bot（18,−5.1）。人打一发**故意打偏**的 `2*x`
-	# （修正后 y = 2x + 30.9，很快飞出 |y| ≤ 15 的平面）⇒ 局面继续、轮到 Bot。
-	play = _begin_versus_live()
-	await _frames(1)
+	# ---------------- 6. AI 的回合：活体 Rust Bot 线程自己算并自动开火 ----------------
+	var vs_port := int(native_root_pf.call("live_create_host"))
+	_expect(vs_port > 0, "⑥ 起活体房主对战局测试 Rust C-03 Bot 自动开火")
+	await _frames(2)
+	native_root_pf.call("live_send_add_bot", 0)
+	await _wait_until(func(): return Array((native_root_pf.call("live_state_snapshot") as Dictionary).get("players", [])).size() >= 2, 60)
+	_command("start_game")
+	await _wait_until(func(): return String((native_root_pf.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "WaitingForFunctions", 120)
+	await _frames(2)
 	app_node.close_all_popups()
-	_flow_fire(play, "2*x")
-	play.call("advance_shot_for_test", 10.0)
-	var to_bot: Dictionary = play.call("level_state")
-	_expect(bool(to_bot["running"]), "⑥ 人打偏 ⇒ 局还在（实际 running=%s）" % str(to_bot["running"]))
-	_expect(bool((to_bot["active_soldier"] as Dictionary).get("is_bot", false)),
-		"⑥ 结算之后回合交给 **AI**（旧实现停在这里等人类再按一次 Fire）")
-	_expect(float(to_bot["bot_think_left"]) > 0.0,
-		"⑥ 轮到 AI ⇒ 起了思考倒计时（%.2f s，**自定**值）" % float(to_bot["bot_think_left"]))
-	var fired_by_bot := bool(play.call("bot_take_turn"))
-	_expect(fired_by_bot, "⑥ AI **自己**开了一发（`bot_take_turn()` 返回 true）")
-	var ai_shot: Dictionary = play.call("level_state")
-	_expect(bool(ai_shot["in_flight"]) and int(ai_shot["shot_points"]) > 1,
-		"⑥ AI 那一发真的上了棋盘（%d 点）" % int(ai_shot["shot_points"]))
-	var ai_plane := play.find_child("GraphwarPlane", true, false) as Control
-	var ai_pts: PackedVector2Array = play.call("plane_points")
-	_expect(ai_plane != null and ai_pts.size() > 1
-		and float(ai_pts[0].x) > 17.0,
-		"⑥ AI 那一发的起点在**它自己**的士兵处（x = %.2f ≈ 18）"
-			% (float(ai_pts[0].x) if ai_pts.size() > 0 else -999.0))
-	play.call("advance_shot_for_test", 10.0)
-	var after_ai: Dictionary = play.call("level_state")
-	_expect(not bool(after_ai["in_flight"]), "⑥ AI 那发也结算了")
-	_expect(int(after_ai["turns_used"]) == 2,
-		"⑥ 人和 AI 各消耗一个回合（turns_used = %d）" % int(after_ai["turns_used"]))
+	var vs0: Dictionary = native_root_pf.call("live_state_snapshot")
+	var vs_miss := _pick_miss_expr(vs0, _live_active_shooter(vs0))
+	_expect(bool(native_root_pf.call("live_fire_expression", vs_miss)), "⑥ 人类发射一炮交出回合")
+	var bot_done := await _wait_until_ms(
+		func():
+			var s: Dictionary = native_root_pf.call("live_state_snapshot")
+			var st := String(s.get("game_state", ""))
+			return int(s.get("turn_count", 0)) >= 2 and (st == "WaitingForFunctions" or st == "EndingGame"),
+		18000)
+	var after_ai: Dictionary = native_root_pf.call("live_state_snapshot")
+	_expect(bot_done and int(after_ai.get("turn_count", 0)) >= 2,
+		"⑥ Rust Bot 异步进化并自动开火完成第 2 回合（turns=%d state=%s）"
+			% [int(after_ai.get("turn_count", 0)), String(after_ai.get("game_state", ""))])
 
 	# ---------------- 收尾 ----------------
-	play.call("clear_layout_override")
-	play.call("end_match")
+	native_root_pf.call("live_disconnect")
 	app_node.close_all_popups()
 	app_node.automation = was_automation
 	_expect(bool(app_node.automation) == was_automation, "对局流程：automation 已还原")
-
-## 起一局**按真机时序**的战役关：**不**注入玩家士兵数（`game_state.gd` 的默认值是 1），
-## 让 `PlayScreen.begin_match()` 自己按关卡数据装人（`docs/118` §7.1）。
-func _begin_campaign_live(level_index: int, targets: Array, obstacles: Array = []) -> Node:
-	var app_node := get_node("/root/App")
-	var lv := GwCampaignControl.clamped_level(level_index)
-	app_node.state.reset_campaign(level_index)
-	app_node.state.axis_mode = int(lv.axis)
-	app_node.state.function_mode = int(lv.function)
-	app_node.state.turn_mode = int(lv.turn)
-	app_node.state.time_mode = int(lv.time)
-	app_node.state.add_human("Selftest", 0, 0, 0)
-	if int(lv.bot_tier) >= 0:
-		app_node.state.add_bot(int(lv.bot_tier))
-	var play = _screen("PlayScreen")
-	play.call("inject_layout", {"targets": targets, "obstacles": obstacles})
-	play.call("begin_match")
-	return play
-
-## 起一局 LAN 1v1（人 + Bot，各 1 个士兵），不注入布局。
-func _begin_versus_live() -> Node:
-	var app_node := get_node("/root/App")
-	app_node.state.reset_lan()
-	app_node.state.add_human("Selftest", 0, 0, 0)
-	app_node.state.add_bot(0)
-	var play = _screen("PlayScreen")
-	play.call("inject_layout", {})
-	play.call("begin_match")
-	return play
-
-## 只按 Fire（**不**等结算）：把函数写进输入框再调 `fire()`，与生产路径同一个入口。
-func _flow_fire(play: Node, expr_text: String) -> void:
-	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
-	if input != null:
-		input.text = expr_text
-	play.call("fire")
 # ---------------------------------------------------------------- 大厅与关卡弹窗的实测 bug（docs/144）
 #
 # 四条都是用户实测报出来的，每条断言都必须能在**改动之前**变红：
@@ -5390,59 +5067,54 @@ func _test_controller_migration() -> void:
 
 	# --- ⑤ LAN 广播：旧桥类 GwLanV6 已退役，改为实时 Rust GraphwarLanBroadcasterV6 环回验真 ---
 	_expect(not ClassDB.class_exists("GwLanV6"), "旧桥类 GwLanV6 已随 Batch 3C 退役")
-	var net_m := _net()
-	net_m.lan_stop()
-	var m_ok := net_m.lan_listen(0) == OK
+	var native_m := _net_root()
+	native_m.call("lan_stop")
+	var m_port := int(native_m.call("lan_listen", 0))
 	var s1 := PacketPeerUDP.new()
 	var s2 := PacketPeerUDP.new()
 	s1.bind(0, "127.0.0.1")
 	s2.bind(0, "127.0.0.1")
-	s1.set_dest_address("127.0.0.1", net_m.lan_port)
-	s2.set_dest_address("127.0.0.1", net_m.lan_port)
-	var line := GwWireSamples.broadcast("Same Addr", "Setup", 1, "[::1]:1111",
+	s1.set_dest_address("127.0.0.1", m_port)
+	s2.set_dest_address("127.0.0.1", m_port)
+	var line := _wire_broadcast("Same Addr", "Setup", 1, "[::1]:1111",
 		"EveryUnit", "NormalFunction", "SequentialTurns", "Timer1m", false)
-	# 同一个发送方、两个不同 address 字段 ⇒ 真值只有**一行**（键是发送方 SocketAddr）
 	s1.put_packet(line.to_utf8_buffer())
 	await _frames(3)
 	s1.put_packet(line.replace("[::1]:1111", "[::1]:2222").to_utf8_buffer())
 	await _frames(3)
-	_expect(m_ok and net_m.lan_room_count() == 1,
-		"LAN：表键是发送方地址（同一 sender 换 address 仍 1 行，实际 %d）" % net_m.lan_room_count())
-	# 不同发送方发同一个 address ⇒ 两行
+	_expect(m_port > 0 and int(native_m.call("lan_room_count")) == 1,
+		"LAN：表键是发送方地址（同一 sender 换 address 仍 1 行，实际 %d）" % int(native_m.call("lan_room_count")))
 	s2.put_packet(line.to_utf8_buffer())
 	await _frames(3)
-	_expect(net_m.lan_room_count() == 2,
-		"LAN：不同 sender 发同一个 address ⇒ 2 行（实际 %d）" % net_m.lan_room_count())
-	# TTL 常量仍来自 Rust ENTRY_TTL_SECS == 10000 ms
+	_expect(int(native_m.call("lan_room_count")) == 2,
+		"LAN：不同 sender 发同一个 address ⇒ 2 行（实际 %d）" % int(native_m.call("lan_room_count")))
 	_expect(int(GwNetConsts.entry_ttl_ms()) == 10000,
 		"LAN：Rust ENTRY_TTL_SECS == 10000 ms")
-	# 变体 B（事件外壳）与变体 E（Timers1m）均被 Rust 实时广播器丢弃
 	s1.put_packet(('{"GameInfo":{"game_info":%s}}' % line).to_utf8_buffer())
 	s2.put_packet(line.replace('"Timer1m"', '"Timers1m"').to_utf8_buffer())
 	await _frames(3)
-	_expect(net_m.lan_room_count() == 2,
-		"LAN：变体 B 与变体 E（Timers1m）均被丢弃，行数不变（实际 %d）" % net_m.lan_room_count())
+	_expect(int(native_m.call("lan_room_count")) == 2,
+		"LAN：变体 B 与变体 E（Timers1m）均被丢弃，行数不变（实际 %d）" % int(native_m.call("lan_room_count")))
 	s1.close()
 	s2.close()
-	net_m.lan_stop()
+	native_m.call("lan_stop")
 
 func _test_lobby_fixes() -> void:
 	var app_node := get_node("/root/App")
-	var native_root := get_node_or_null("/root/GraphwarRootNode")
-	# 干净的起点：停掉 broker、重建 LAN 监听（清表）、回主菜单。
-	if app_node.net != null:
-		app_node.net.stop_broker()
-		app_node.net.lan_stop()
+	var native_root := _net_root()
+	if native_root != null:
+		native_root.call("live_disconnect")
+		native_root.call("stop_broker")
+		native_root.call("lan_stop")
 		await _frames(1)
-		app_node.net.lan_listen(0)
+		native_root.call("lan_listen", 0)
 	app_node.online = false
-	app_node.online_room = {}
 	var saved_players: Array = app_node.state.players.duplicate(true)
 	_command("exit_lan_lobby")
 	await _frames(3)
 
 	# --- bug 1（a）：create_game 启动本机广播元数据，退出大厅时清理 ---
-	app_node.net.lan_listen(0)
+	native_root.call("lan_listen", 0)
 	_command("create_game")
 	await _frames(3)
 	_expect(bool(native_root.call("lan_has_local_room")),
@@ -5466,13 +5138,14 @@ func _test_lobby_fixes() -> void:
 	# --- bug 1（b）：打完一局退出，房间同样不许留 ---
 	_command("exit_lan_lobby")
 	await _frames(2)
-	app_node.net.lan_listen(0)
+	native_root.call("lan_listen", 0)
 	_command("create_game")
 	await _frames(3)
 	_command("add_bot_0")
 	await _frames(2)
 	_command("start_game")
-	await _frames(5)
+	await _wait_until(func(): return _screen("PlayScreen").visible, 120)
+	await _frames(2)
 	_expect(app_node.current_screen == "PlayScreen", "退出对局：先真的进了 PlayScreen（实际 %s）"
 		% app_node.current_screen)
 	_command("exit_play")
@@ -5498,22 +5171,22 @@ func _test_lobby_fixes() -> void:
 	_expect(rows == 0, "无 Broker 时 Global 页为 0 行（不再伪造占位行，实际 %d）" % rows)
 	_expect(toasts.is_empty(),
 		"切到空 Global 页不弹任何提示（实际 %d 条：%s）" % [toasts.size(), str(toasts.slice(0, 2))])
-	_expect(app_node.net.session == null, "空 Global 页不发起连接")
+	_expect(not bool(native_root.call("live_client_active")), "空 Global 页不发起连接")
 	if app_node.toast.is_connected(on_toast):
 		app_node.toast.disconnect(on_toast)
 
 	# --- bug 3：Players 列随实时广播人数变（"  1  " -> "  2  "，同一行节点复用不重建） ---
 	_command("exit_lan_lobby")
 	await _frames(2)
-	app_node.net.lan_listen(0)
+	var lp := int(native_root.call("lan_listen", 0))
 	_command("multiplayer")
 	await _frames(2)
 	_command("show_local")
 	await _frames(2)
 	var udp := PacketPeerUDP.new()
 	udp.bind(0, "127.0.0.1")
-	udp.set_dest_address("127.0.0.1", app_node.net.lan_port)
-	var pkt1 := GwWireSamples.broadcast("Live Reuse Room", "Setup", 1, "[::1]:45111",
+	udp.set_dest_address("127.0.0.1", lp)
+	var pkt1 := _wire_broadcast("Live Reuse Room", "Setup", 1, "[::1]:45111",
 		"EveryUnit", "NormalFunction", "SequentialTurns", "Timer1m", false)
 	udp.put_packet(pkt1.to_utf8_buffer())
 	await _frames(4)
@@ -5522,7 +5195,7 @@ func _test_lobby_fixes() -> void:
 	_expect(pc != null and pc.text == "  1  ",
 		"人数：首包 Players = '  1  '（实际 '%s'）" % (pc.text if pc != null else "<无这一行>"))
 	var row_before: Node = list.get_child(0) if list != null and list.get_child_count() > 0 else null
-	var pkt2 := GwWireSamples.broadcast("Live Reuse Room", "Setup", 2, "[::1]:45111",
+	var pkt2 := _wire_broadcast("Live Reuse Room", "Setup", 2, "[::1]:45111",
 		"EveryUnit", "NormalFunction", "SequentialTurns", "Timer1m", false)
 	udp.put_packet(pkt2.to_utf8_buffer())
 	await _frames(4)

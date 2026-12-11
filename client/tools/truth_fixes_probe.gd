@@ -45,10 +45,11 @@ func _initialize() -> void:
 		ok(absf(float(ClassDB.instantiate("GwNetConsts").call("broadcast_period_secs")) - 1.0) < 0.0001,
 			"broadcast_period_secs = 1")
 
-	print("== ① GwNetLink.connect_timeout 从 Rust 取 ==")
-	var link := GwNetLink.new()
-	print("     link.connect_timeout = ", link.connect_timeout, " s")
-	ok(absf(link.connect_timeout - 30.0) < 0.0001, "GwNetLink.connect_timeout == 30 s（不再是 3 s）")
+	print("== ① 连接超时从 Rust 真值取（link.gd 已随 Wave 4 Slice 3A 退役）==")
+	ok(not FileAccess.file_exists("res://src/net/link.gd"), "旧仿制 link.gd 已退役")
+	var clink: Object = ClassDB.instantiate("GwClientLink")
+	ok(clink != null and absf(float(clink.call("timeout_secs")) - 30.0) < 0.0001,
+		"GwClientLink.timeout_secs == 30 s（不再是 3 s）")
 
 	print("== ② LAN 广播 TTL 从 Rust 真值取（discovery.gd 与 GwLanV6 已随 Batch 3C 退役）==")
 	ok(not ClassDB.class_exists("GwLanV6"), "旧桥类 GwLanV6 已退役，不再注册在 ClassDB")

@@ -2085,6 +2085,11 @@ impl GraphwarFunctionInput {
         self.last_fx_mode = None;
     }
 
+    /// 注册原生 Rust 提交回调（由 `GraphwarRootNode` 注入通道转发，避免跨 FFI 重入借用）。
+    pub fn set_fire_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
+        self.fire_native = Some(callback);
+    }
+
     /// 返回回车提交命令哨兵，供调用方或测试脚本比对。
     #[func]
     pub fn submit_sentinel(&self) -> GString {

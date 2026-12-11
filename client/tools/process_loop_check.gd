@@ -233,28 +233,23 @@ func _initialize() -> void:
 	ok(absf(frac - 60.0) < 1e-6,
 		"`get_fractional_tick()`（EntityDrawer 的 V）== 60.0（同一台 tick handler，实际 %.6f）" % frac)
 
-	# 9) **决策：生产路径不接驱动**（`docs/16-client.md` §58，任务 85）
-	#
-	# 80 号量到的节奏真值（`docs/06-verification.md` (6-44)）说明**原版**是"每帧一次 `drive_frame` + 泵跟着 tick"。
-	# 本轮**决定不接**：理由与可执行触发条件在 §58.3。这一组把决策变成断言 ——
-	#
-	#   ① 生产客户端源码里**没有**驱动/通道符号（只有 `tools/*_check.gd` 用）；
-	#   ② 没有订阅者时，泵照跑、队列被抽干、**投递 0 条** ⇒ 就算接上也没有收件人；
-	#   ③ 接上之后那 5 个读数**会变成什么**（65 帧 / 1 秒，对齐 §44.7.3 的 +65/+60/+125）。
-	#
-	# ⚠️ ① 是**负结论**，所以先做正对照：本脚本自己就在调 `drive_frame`
-	#    （扫描器不是"永远返回空"）。`AGENTS.md` 合并纪律 A.4。
-	var play_src: String = FileAccess.get_file_as_string(PLAY_SCREEN_SRC)
-	ok(play_src.length() > 20000, "读到播放屏源码（%d 字符）" % play_src.length())
-	# T88 改判：**接上了**（原版那条链：`0x518400` → `0x518240` → `0x519840`）。判据从
-	# "没有调用"翻成"确实调了"，并钉住它调的是**平面**的入口（不是 `KernelProcessHost`）。
-	ok(play_src.contains("\"drive_frame\", delta"),
-		"播放屏**每帧**调 `GraphwarPlane::drive_frame(delta)`（决策已改判：接了，`docs/06-verification.md` (6-137)）")
-	ok(not play_src.contains("KernelProcessHost"),
-		"播放屏仍**没有** `KernelProcessHost`（内核队列那条通道依旧不接）")
+	# 9) **Wave 4 Slice 3A 改判：`play_screen.gd` 已整份退役，60 Hz 主循环已迁回原生 Rust `GraphwarRootNode`**
+	ok(not FileAccess.file_exists(PLAY_SCREEN_SRC),
+		"旧仿制播放屏 `%s` 已随 Wave 4 Slice 3A 整份退役" % PLAY_SCREEN_SRC)
+	ok(not FileAccess.file_exists("res://src/net/session.gd"),
+		"旧仿制联机会话 `client/src/net/session.gd` 已退役")
+	var live_root: Object = ClassDB.instantiate("GraphwarRootNode")
+	ok(live_root != null
+		and live_root.has_method("live_backend_process_calls")
+		and live_root.has_method("live_process_ticks_total")
+		and live_root.has_method("live_start_replay_text")
+		and live_root.has_method("live_pump_once"),
+		"原生 `GraphwarRootNode` 已承接 60 Hz `GraphwarBackend::process` 实时运行时")
+	if live_root != null:
+		live_root.free()
 	var hits: PackedStringArray = _scan_client_sources(PRODUCTION_FORBIDDEN)
 	ok(_scan_files > 20, "扫描器扫到 `client/src/**` 的 %d 个 .gd（正对照：不是空目录）" % _scan_files)
-	ok(hits.is_empty(), "生产客户端里没有驱动/通道符号（命中：%s）" % [hits])
+	ok(hits.is_empty(), "生产客户端里没有测试专用驱动/通道符号（命中：%s）" % [hits])
 	ok(FileAccess.get_file_as_string("res://tools/process_loop_check.gd").contains("drive_frame"),
 		"正对照：**本脚本**在调 `drive_frame` ⇒ 上一条不是\"扫描器永远返回空\"")
 

@@ -638,6 +638,20 @@ impl GraphwarFunctionManager {
             .expect("function data mutex poisoned")
             .clear_functions();
     }
+
+    /// 列出当前已登记函数的全部实体编号（按升序排列）。
+    pub fn all_owner_ids(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self
+            .data
+            .lock()
+            .expect("function data mutex poisoned")
+            .functions
+            .keys()
+            .copied()
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
 }
 
 // ---------------------------------------------------------------------------

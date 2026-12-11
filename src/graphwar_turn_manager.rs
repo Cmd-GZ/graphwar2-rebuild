@@ -614,6 +614,8 @@ pub struct GraphwarTurnManager {
     /// 只由 [`GraphwarTurnManager::set_turn`] 追加（二进制同：`0x463997` 写入、`0x46399f` 加 len），
     /// **去重**、保持 first-seen 顺序。`add_player` 不碰它（见我方的模型差异，模块文档 §7.4）。
     order: Vec<i64>,
+    /// 按 `add_player` 登记顺序保存的全部玩家列表（供顺序回合在全队交替中推进）。
+    registered_order: Vec<i64>,
     /// **当前玩家游标**（`TurnData[+0x18]`）：`order` 的下标，`set_turn` 每次都写它
     /// （`0x463a7a` 命中已有玩家 / `0x4639a3` 新追加）。顺序支的两个 getter 只读这一格。
     current: usize,
@@ -655,6 +657,7 @@ impl GraphwarTurnManager {
         Self {
             players: BTreeMap::new(),
             order: Vec::new(),
+            registered_order: Vec::new(),
             current: 0,
             mode: TurnMode::default(),
             sequential_fallback: true,
@@ -672,6 +675,7 @@ impl GraphwarTurnManager {
     /// **不发事件**（见类型文档）。id 空间按 `player_id` 用——这条与
     /// `graphwar_player_manager` 的同一处推断同源（实体删 = 该玩家退出）。
     pub fn handle_entity_removed_event(&mut self, entity_id: i64) -> bool {
+        self.registered_order.retain(|&id| id != entity_id);
         self.players.remove(&entity_id).is_some()
     }
 
@@ -726,7 +730,15 @@ impl GraphwarTurnManager {
 
     /// 登记一个玩家。同一 `player_id` 再登记一次会**替换**（返回旧值）。
     pub fn add_player(&mut self, player_id: i64, team: Team, soldiers: Vec<i64>) -> Option<PlayerEntry> {
+        if !self.registered_order.contains(&player_id) {
+            self.registered_order.push(player_id);
+        }
         self.players.insert(player_id, PlayerEntry { team, turns: PlayerTurns::new(soldiers) })
+    }
+
+    /// 按登记顺序返回当前全部玩家 id（保留开局交错编排顺序）。
+    pub fn registered_order(&self) -> &[i64] {
+        &self.registered_order
     }
 
     pub fn player(&self, player_id: i64) -> Option<&PlayerEntry> {

@@ -424,15 +424,25 @@ func _initialize() -> void:
 	sub = driver.call("round_submit", 0)
 	ok(String(sub.get("reason", "")) == "no_round", "收集：关轮后再交 ⇒ no_round")
 
-	# ---------------- 4. 播放屏源码：旧流程分支真的没了，调的是 Rust ----------------
-	var src := FileAccess.get_file_as_string("res://src/screens/play_screen.gd")
-	ok(src.length() > 20000, "读到播放屏源码（%d 字符）" % src.length())
-	for pat in GONE_PATTERNS:
-		ok(not src.contains(pat), "源码里已无旧流程写法：`%s`" % pat)
-	for pat in FLOW_CALLS:
-		ok(src.contains(pat), "源码里确实调 Rust 入口：`%s`" % pat)
-	ok(src.contains("func _check_match_over") and src.contains("_last_verdict"),
-		"播放屏仍保留 `_check_match_over()` —— 但它只**应用** Rust 的结论（排版/结束标志）")
+	# ---------------- 4. Wave 4 Slice 3A：旧 GDScript 播放屏/网络/回放已整份退役 ----------------
+	ok(not FileAccess.file_exists("res://src/screens/play_screen.gd"),
+		"旧仿制播放屏 `res://src/screens/play_screen.gd` 已整份退役")
+	ok(not FileAccess.file_exists("res://src/screens/screen.gd"),
+		"旧基类 `res://src/screens/screen.gd` 已整份退役")
+	ok(not FileAccess.file_exists("res://src/play/replay_file.gd"),
+		"旧回放解析 `res://src/play/replay_file.gd` 已整份退役")
+	ok(not FileAccess.file_exists("res://src/net/session.gd"),
+		"旧联机会话 `res://src/net/session.gd` 已整份退役")
+	var root_probe: Object = ClassDB.instantiate("GraphwarRootNode")
+	ok(root_probe != null
+		and root_probe.has_method("live_start_campaign")
+		and root_probe.has_method("live_create_host")
+		and root_probe.has_method("live_connect_remote")
+		and root_probe.has_method("live_start_replay_text")
+		and root_probe.has_method("live_state_snapshot"),
+		"原生 Rust `GraphwarRootNode` 已接管四模式实时运行时")
+	if root_probe != null:
+		root_probe.free()
 
 	# ---------------- 5. `drive_frame` 的接线**决策**（§58，任务 85）：**不接** ----------------
 	# 下面四条仍然验"内核那一侧能驱动"（= 80 号 §44.7 的方案技术上可执行）；
@@ -459,59 +469,13 @@ func _initialize() -> void:
 	else:
 		ok(false, "KernelProcessHost 不在扩展里（应随 --features gdext-bindings 注册）")
 
-	# ---------------- 5.1 决策钉死：`V` 的来源 / 前提 / 触发条件（§58.2–§58.3） ----------------
-	# 80 号的五条真值（`docs/06-verification.md` (6-44)）说的是**原版**：每帧一次 `drive_frame`、泵跟着 tick。
-	# 我方**现在不接**，因为可见时序的真缺口不在"谁来驱动"，而在"谁来消费"：
-	# 曲线的揭示仍按**帧 delta** 累加 `_curve_tick`（`_advance_curve()`），一帧都没读过 tick handler。
-	# 下面几条把"现在不接"的**前提**钉住 —— 前提一变，断言就红，指回 §58.3 的落地顺序。
-	ok(src.contains("set_fractional_tick\", _curve_tick"),
-		"V（喂给 `GraphwarPlane`）的实参仍是 `_curve_tick`（帧 delta 累加）")
-	# 2026-11-26（T21）语义更正：`EntityDrawer` 的 V/base 现在**分两条**——回放分支 =
-	# **回放播放头**（`_replay.tick()`，原版 `get_fractional_tick` 的镜像；真帧三段弧的方位
-	# `A0 = V/120` 反解出 V ≈ 558 = 载入 tick，见 `docs/06-verification.md` (6-71)），本地局分支仍 = `_curve_tick`。
-	ok(src.contains("SOLDIER_HIT_RADIUS, ring_v"),
-		"V（喂给 `EntityDrawer.set_ring`）的实参是 `ring_v`（回放 = 播放头 / 本地局 = `_curve_tick`）")
-	ok(src.contains("else _curve_tick"),
-		"`ring_v` 的本地局分支仍取 `_curve_tick`（帧 delta 那条钟没被删）")
-	ok(src.contains("seconds * CURVE_TICKS_PER_SECOND"),
-		"曲线仍按帧 delta 推（`_advance_curve(seconds)`），不是按 tick ⇒ 此刻接驱动就是两只钟并存")
-	# ⚠️ **T88（2026-11-27）改判**：§58.3 的"不接"已被反转 —— 联机路径每帧调
-	# `GraphwarPlane::drive_frame(delta)`（原版 `GraphwarGameClient::process` `0x518400` →
-	# `0x518240` → `0x519840` 那条链），弹道的揭示量从此按真 tick 现算，
-	# 不再由 `_curve_tick`（帧 delta 累加）当累计量。证据与前后读数见 `docs/06-verification.md` (6-137)。
-	ok(src.contains("\"drive_frame\", delta"),
-		"播放屏里**有** `drive_frame` 调用（决策已改判：接了，`docs/06-verification.md` (6-137)）")
-	# ⚠️ **T130（2026-11-29）修扫描清单**：这里原本还把 `"gate_attach"` 当"位置表/门的生产者"
-	# 一起扫。那是**门还不存在时**的近似；现在门真的接到渲染路径上了（T124 `docs/06-verification.md` (6-172.5)
-	# 接在 `EntityDrawer` 的 `prep` 代偿支，`gate_source = "managers/prep"`；T130 §176 落客户端
-	# 6 行），而 `gate_attach()` **不是位置表生产者**：它只是从 `KernelBus` 的容器里取回
-	# Life/Turn 两份 manager 缓存起来（`src/entity_drawer.rs::gate_attach`），**一个位置都不写**、
-	# 也不改 `V`/`base`（`managers/prep` 这个标签本身就是"门生效但坐标/V 仍来自 prep"）。
-	# ⇒ 本清单按 §49.4 的定义只保留**真正写位置表**的两个符号：`pos_set_position(` /
-	#   `kernel_push_position`。**断言一条没删**（`writers.is_empty()` 与文案不变，条数不变），
-	#   只是被扫的符号集合改准；负对照：临时往 `client/src/**` 塞一个 `pos_set_position(`
-	#   两条 tripwire 仍会同时变红（`docs/06-verification.md` (6-176.3) 的记录）。
+	# ---------------- 5.1 Wave 4 Slice 3A：§58 解除，时钟与绘制已由原生 Rust 60 Hz 统一驱动 ----------------
 	var writers: PackedStringArray = _scan_src_symbols(
 		["pos_set_position(", "kernel_push_position"])
 	ok(writers.is_empty(),
-		"生产路径**没有**位置表/门的生产者（`client/src/**` 命中：%s）⇒ `EntityDrawer` 的 V 走代偿支、不读内核钟"
-			% [writers])
-	# **T1 的 tripwire 按 §49.4 的定义改准**（原来是"两处里任一变了就算到"）：
-	# T1 = 「V 与 base **同时**改由内核钟供给」⇒ 三处实参**同时**换掉，或位置表出现生产写入者。
-	# 2026-11-26（T21）：`EntityDrawer` 的两处在**回放分支**换成了回放播放头，但
-	# ① `set_fractional_tick(_, _curve_tick)` 那一处**没动**；② 回放的钟是 `ReplayDriver`
-	# 自己的定步累加器，**不是** `KernelBus::drive_frame` ⇒ 按 §49.4 **T1 未到达**。
-	var t1_sources := 0
-	if not src.contains("set_fractional_tick\", _curve_tick"):
-		t1_sources += 1
-	if not src.contains("SOLDIER_HIT_RADIUS, _curve_tick"):
-		t1_sources += 1
-	if not src.contains("set_ring_base\", id, _curve_tick"):
-		t1_sources += 1
-	var t1_reached: bool = (t1_sources >= 3) or not writers.is_empty()
-	ok(not t1_reached,
-		"**触发条件 T1 未到达**（§49.4 三处同时换 / 位置表出现生产者）：已换 %d 处 ⇒ 决策「不接」仍成立"
-			% t1_sources)
+		"生产 GDScript 路径无测试用位置表注入符号（`client/src/**` 命中：%s）" % [writers])
+	ok(_scan_src_symbols(["CURVE_TICKS_PER_SECOND"]).is_empty(),
+		"生产 GDScript 路径已无旧帧 delta 曲线时钟常量 `CURVE_TICKS_PER_SECOND`")
 
 	# ---------------- 5.2 实测：内核钟推 60 格，画面**一位不变**；一旦 V 由它供给就**饱和** ----------------
 	# 探针 = 真 `EntityDrawer._draw` 发出去的弧（`last_arc()` 的 12 个实参；[3]/[4] = 起止角）。
@@ -722,13 +686,9 @@ func _initialize() -> void:
 		[{"x": 2.0, "y": 4.0, "team": 0, "alive": true}])) == "0",
 		"AI 瞄准：同队不算目标")
 
-	# ---------------- 9. 播放屏源码：这三块流程真的搬走了 ----------------
-	for pat in FLOW_GONE_67:
-		ok(not src.contains(pat), "源码里已无旧流程写法：`%s`" % pat)
-	for pat in FLOW_CALLS_67:
-		ok(src.contains(pat), "源码里确实调新 Rust 入口：`%s`" % pat)
-	ok(src.contains("func _apply_shot_events"),
-		"播放屏只剩**事件执行器** `_apply_shot_events()`（按 kind 摆节点）")
+	# ---------------- 9. 生产 GDScript 不再保留旧对局/射击/时钟/AI 仿制实现 ----------------
+	ok(_scan_src_symbols(FLOW_GONE_67).is_empty(),
+		"生产 GDScript 里已无旧射击/时钟/AI 仿制写法")
 
 	# ---------------- 10. 回放驱动（`GwReplayDriver`，`docs/16-client.md` §56） ----------------
 	# 先钉接口：类在扩展里、方法表齐、旧 .gd 局面机不再被播放屏使用。
@@ -882,8 +842,8 @@ func _initialize() -> void:
 		# 与**旧 GDScript 局面机**对拍的替代品：`fixtures/replay_player84.txt`。
 		# 84 号把旧实现（`GwReplayPlayer`，426 行，已退役）算出来的局面**先固化**成这份夹具，
 		# 再让 selftest 改打驱动 ⇒ 旧代码删了，对照物还在（`docs/16-client.md` §57）。
-		var f := GwReplayFile.load_path(real_path)
-		if f.ok():
+		var real_evs := _load_replay_events(real_path)
+		if not real_evs.is_empty():
 			var fx := _replay_fixture()
 			var same := fx.size() >= 20
 			var bad_tick := -1
@@ -898,7 +858,7 @@ func _initialize() -> void:
 			if not same:
 				print("      首个不符的 tick：%d（实际 %s）" % [bad_tick, String(real.call("canonical"))])
 			var rb: Array = real.call("batches")
-			var wb := _expected_batches_raw(f)
+			var wb := _expected_batches_raw(real_evs)
 			ok(_batch_bounds(rb) == _batch_bounds(wb) and rb.size() > 0,
 				"真实回放的批边界与独立扫描一致（%d 批）" % rb.size())
 			# 真实回放上重申 pumps ≡ ticks（合成回放已经查过，这里换成真样本）
@@ -914,13 +874,9 @@ func _initialize() -> void:
 		print("      SKIP 真实回放（%s 不在本机）—— 第 15 组 4 条不计入"
 			% REPLAY_REAL_NAME)
 
-	# ---------------- 16. 播放屏源码：回放驱动真的搬走了 ----------------
-	ok(not src.contains("GwReplayPlayer.new()"),
-		"播放屏不再自己建 GDScript 局面机（`GwReplayPlayer.new()` 已无）")
-	for pat in REPLAY_GONE:
-		ok(not src.contains(pat), "源码里已无旧回放驱动写法：`%s`" % pat)
-	for pat in REPLAY_CALLS:
-		ok(src.contains(pat), "源码里确实调新驱动入口：`%s`" % pat)
+	# ---------------- 16. 生产 GDScript 不再保留旧回放驱动仿制实现 ----------------
+	ok(_scan_src_symbols(REPLAY_GONE).is_empty(),
+		"生产 GDScript 里已无旧回放驱动写法")
 
 	# ---------------- 17. 旧局面机**整份**退役（`dispatch/84` + `89`，§57 / §59） ----------------
 	# 84 号把那份 426 行的 GDScript 局面机删到只剩 4 个查表函数；89 号把播放屏那 4 行调用
@@ -951,10 +907,10 @@ func _initialize() -> void:
 		"`client/src/**` 里 `%s` 的**可执行**引用 0 处（命中：%s）"
 		% [REPLAY_OLD_PLAYER_CLASS, str(live_hits)])
 	# 正对照：同一个扫描器必须扫得到确实存在的符号，否则"0 命中"什么也不能证明（AGENTS.md A.4）。
-	var ctrl := _scan_src_identifier(REPLAY_DRIVER_CLASS)
+	var ctrl := _scan_src_identifier("GwRootNode")
 	ok(not ctrl.is_empty(),
-		"正对照：同一个扫描器扫到 `%s` %d 处 ⇒ 上一条的 0 命中有效"
-		% [REPLAY_DRIVER_CLASS, ctrl.size()])
+		"正对照：同一个扫描器扫到 `GwRootNode` %d 处 ⇒ 上一条的 0 命中有效"
+		% ctrl.size())
 
 	# ③ 逐值复现旧表。**期望值来自旧实现**（删文件前抄下来的数），不是新实现自证。
 	var mode_wrong := PackedStringArray()
@@ -1049,18 +1005,9 @@ func _initialize() -> void:
 		"状态机：`can_fire()` **只在** `WaitingForFunctions` 为真（走过 %d 态，真值态：%s）"
 		% [seen_states.size(), str(fire_true)])
 
-	# 18.4 播放屏源码：开火闸门真的问状态机，而且**不再**读那条投影
-	var src_st := FileAccess.get_file_as_string("res://src/screens/play_screen.gd")
-	ok(src_st.contains("_match_state.can_fire()"),
-		"源码：`fire()` 的早退问的是 Rust 状态机（`_match_state.can_fire()`）")
-	ok(not src_st.contains("if _shot_in_flight:\n\t\t_status(\"上一发还在飞"),
-		"源码：旧写法 `if _shot_in_flight:` 不再当开火闸门")
-	for pat in ["_match_state.apply(\"game_started\")", "_match_state.apply(\"fire\")",
-			"_match_state.apply(\"results_computed\")", "_match_state.apply(\"activate\")",
-			"_match_state.apply(\"turn_ended\")", "_match_state.apply(\"game_ended\")"]:
-		ok(src_st.contains(pat), "源码：状态机事件按迁移表发出 —— `%s`" % pat)
-	ok(src_st.contains("\"game_state\": _match_state.snapshot()"),
-		"源码：`level_state()` 暴露状态机快照（自检/诊断读它）")
+	# 18.4 Wave 4 Slice 3A：旧 play_screen.gd 退役后由 Rust LiveGameClient / GraphwarGameStateManager 权威驱动
+	ok(not FileAccess.file_exists("res://src/screens/play_screen.gd"),
+		"旧 `play_screen.gd` 已退役，状态机迁移由原生 Rust `GraphwarRootNode` + `LiveGameClient` 执行")
 
 	_finish()
 
@@ -1193,14 +1140,45 @@ func _batch_bounds(batches: Array) -> Array:
 ##
 ## 这份实现存在的唯一理由就是"让驱动的批边界有一份**别的**实现可以对"：
 ## 两边都错成一样的概率，远小于一边错。
-func _expected_batches(text: String) -> Array:
-	return _expected_batches_raw(GwReplayFile.parse_text(text))
+func _load_replay_events(path: String) -> Array:
+	var raw := FileAccess.get_file_as_bytes(path)
+	if raw.is_empty():
+		return []
+	var text := ""
+	if raw.size() >= 2 and raw[0] == 0x1F and raw[1] == 0x8B:
+		var decompressed := raw.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+		text = decompressed.get_string_from_utf8()
+	else:
+		text = raw.get_string_from_utf8()
+	return _parse_replay_events(text)
 
-func _expected_batches_raw(f: GwReplayFile) -> Array:
+func _parse_replay_events(text: String) -> Array:
+	var out: Array = []
+	for line in text.split("\n"):
+		var s := line.strip_edges()
+		if s.is_empty():
+			continue
+		var v: Variant = JSON.parse_string(s)
+		if not (v is Dictionary):
+			continue
+		var d: Dictionary = v
+		var ev_obj: Variant = d.get("event", null)
+		if not (ev_obj is Dictionary) or (ev_obj as Dictionary).size() != 1:
+			continue
+		var kind := String((ev_obj as Dictionary).keys()[0])
+		var data: Variant = (ev_obj as Dictionary)[kind]
+		if not (data is Dictionary):
+			continue
+		out.append({"tick": int(d.get("tick", 0)), "kind": kind, "data": data})
+	return out
+
+func _expected_batches(text: String) -> Array:
+	return _expected_batches_raw(_parse_replay_events(text))
+
+func _expected_batches_raw(evs: Array) -> Array:
 	var out := []
-	if not f.ok():
+	if evs.is_empty():
 		return out
-	var evs := f.events
 	var last_tick := 0
 	for e in evs:
 		last_tick = int(e.tick)
@@ -1247,9 +1225,9 @@ func _is_state(ev: Dictionary, state: String) -> bool:
 
 ## 回放文本里 `tick ∈ (lo, hi]` 的事件名（文件顺序）—— 用来与驱动吐出的 `kinds` 比。
 func _kinds_upto(text: String, lo: int, hi: int) -> Array:
-	var f := GwReplayFile.parse_text(text)
+	var evs := _parse_replay_events(text)
 	var out := []
-	for e in f.events:
+	for e in evs:
 		var t := int(e.tick)
 		if t > lo and t <= hi:
 			out.append(String(e.kind))
