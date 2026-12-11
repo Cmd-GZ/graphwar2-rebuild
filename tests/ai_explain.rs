@@ -154,13 +154,13 @@ fn shooting_a_teammate_costs_exactly_as_much_as_a_kill_gains() {
     sit.entities.push(Entity::soldier(2, 20.0, 0.0, 0.5, 0)); // 自己人
     let line = const_fn(0.0); // f ≡ 0 ⇒ 弹道就是 y = 0
 
-    // 只打到敌人
+    // 只打到敌人（Normal 模式先插修正常数，V = 1 + 2 = 3，V²/100 = 0.09）
     let mut only_enemy = sit.clone();
     only_enemy.entities.retain(|e| e.id == 1);
     let s = evaluate(&line, &only_enemy, 0.5);
     assert_eq!((s.kills, s.friendly), (1, 0));
-    assert!((s.score - (1_000_000.0 - 0.01)).abs() < 1.0,
-        "命中一个敌人 ≈ +1e6（2e6 − dist 1e6 − V²/100），实得 {}", s.score);
+    assert!((s.score - (1_000_000.0 - 0.09)).abs() < 1e-6,
+        "命中一个敌人 = +1e6 − (source_len+2)²/100（2e6 − dist 1e6 − 0.09），实得 {}", s.score);
 
     // 只打到自己人：同样的 2e6，符号相反
     let mut only_friend = sit.clone();
@@ -169,10 +169,10 @@ fn shooting_a_teammate_costs_exactly_as_much_as_a_kill_gains() {
     assert_eq!((s.kills, s.friendly), (0, 1));
     assert!(s.score < -1_000_000.0, "误伤必须低于'什么都没打到'的基准分，实得 {}", s.score);
 
-    // 两个都打到 ⇒ 净命中 0，只剩 −1e6 的基准
+    // 两个都打到 ⇒ 净命中 0，只剩 −1e6 − (source_len+2)²/100 的基准
     let s = evaluate(&line, &sit, 0.5);
     assert_eq!((s.kills, s.friendly, s.net_hits()), (1, 1, 0));
-    assert!((s.score - (-1_000_000.0 - 0.01)).abs() < 1e-6, "净 0 时应当只剩基准价，实得 {}", s.score);
+    assert!((s.score - (-1_000_000.0 - 0.09)).abs() < 1e-6, "净 0 时应当只剩基准价，实得 {}", s.score);
 }
 
 #[test]

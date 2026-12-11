@@ -1209,16 +1209,7 @@ fn old_mutate_candidate(parent: &[Token], mode: VarMode, w: &mut Words<'_>) -> V
 }
 
 fn old_score_tokens(tokens: &[Token], mode: VarMode, origin: (f64, f64), flip: bool) -> Vec<Token> {
-    if mode == VarMode::DiffEq {
-        return tokens.to_vec();
-    }
-    let x = if flip { -origin.0 } else { origin.0 };
-    let offset = origin.1 - crate::math_function::eval(tokens, x, 0.0, 0.0);
-    let mut corrected = Vec::with_capacity(tokens.len() + 2);
-    corrected.push(Token::op(Function::Add));
-    corrected.extend_from_slice(tokens);
-    corrected.push(Token::constant(offset));
-    corrected
+    prepare_score_tokens(tokens, mode, origin, flip)
 }
 
 #[cfg(test)]
@@ -1612,7 +1603,8 @@ impl<'a> SoldierEvolver<'a> {
         next: &mut dyn FnMut() -> u64,
     ) -> SoldierTurn {
         let ctx = &self.ctx;
-        let mut score = |tokens: &[Token], phase: Phase| ctx.evaluate(tokens, phase);
+        let mode = self.mode;
+        let mut score = |tokens: &[Token], phase: Phase| ctx.evaluate_mode(tokens, mode, phase);
         let survivors = evolve_with_budget(pop, &self.params, self.mode, next, &mut score, self.budget_secs);
         // evolve/next_generation 的返回是"按分数降序"的存活者，第 0 个就是本回合要发的函数。
         let tokens = survivors.first().map(|ind| ind.tokens.clone()).unwrap_or_default();
@@ -1735,12 +1727,20 @@ impl<'a> ScoringContext<'a> {
         }
     }
 
-    /// 按阶段评分：`Phase::Coarse` → 0.5、`Phase::Fine` → 0.01。
+    /// 按指定模式与阶段评分：`Phase::Coarse` → 0.5、`Phase::Fine` → 0.01。
+    ///
+    /// - `VarMode::Normal`：先插入修正常数（`[Add, ..source, Const(offset)]`）再评分，`V = source_len + 2`；
+    /// - `VarMode::DiffEq`：不插修正常数、走 ODE 路径，`V = source_len`。
+    pub fn evaluate_mode(&self, tokens: &[Token], mode: VarMode, phase: Phase) -> Evaluation {
+        let ctx = self.with_step(phase.step());
+        fitness_eval_mode(tokens, mode, &ctx)
+    }
+
+    /// 按阶段评分（Normal 模式）：`Phase::Coarse` → 0.5、`Phase::Fine` → 0.01。
     ///
     /// 直接当两阶段评分器用：`|tokens, phase| ctx.evaluate(tokens, phase)`。
     pub fn evaluate(&self, tokens: &[Token], phase: Phase) -> Evaluation {
-        let ctx = self.with_step(phase.step());
-        fitness_eval(tokens, &ctx)
+        self.evaluate_mode(tokens, VarMode::Normal, phase)
     }
 }
 
@@ -1847,32 +1847,55 @@ pub fn score_from_terms(
     (score, eax as u32)
 }
 
-/// 真值 `0x51a750`（`GraphwarFunctionEvolutionator::score_function`）的**成绩汇总段**。
-pub fn fitness_eval(tokens: &[Token], ctx: &ScoringContext) -> Evaluation {
+/// 按函数模式为评分核心准备临时 token 序列（与原版全部 8 处直接调用点逐位一致）：
+///
+/// - `VarMode::Normal`：头部插入 `Add`、尾部追加 `Const(y0 - eval(tokens, ±x0, 0, 0))`，
+///   临时序列长度为 `source_len + 2`；调用方写回种群时保留未修正序列。
+/// - `VarMode::DiffEq`：原样拷贝未修正序列，长度为 `source_len`。
+pub fn prepare_score_tokens(
+    tokens: &[Token],
+    mode: VarMode,
+    origin: (f64, f64),
+    flip: bool,
+) -> Vec<Token> {
+    if mode == VarMode::DiffEq {
+        return tokens.to_vec();
+    }
+    let x = if flip { -origin.0 } else { origin.0 };
+    let offset = origin.1 - crate::math_function::eval(tokens, x, 0.0, 0.0);
+    let mut corrected = Vec::with_capacity(tokens.len() + 2);
+    corrected.push(Token::op(Function::Add));
+    corrected.extend_from_slice(tokens);
+    corrected.push(Token::constant(offset));
+    corrected
+}
+
+/// 对**已准备好的** token 序列直接评分（不附加修正常数），`V = tokens.len()`。
+///
+/// 对应原版底层评分核心语义：复杂度惩罚 `-V²/100` 与超限判定 `V > ctx.limit`
+/// 均直接读取入参 token 向量长度。对未修正的候选函数评分应先经
+/// [`prepare_score_tokens`]，或直接调用 [`fitness_eval`] / [`fitness_eval_mode`]。
+pub fn score_prepared_tokens(tokens: &[Token], mode: VarMode, ctx: &ScoringContext) -> Evaluation {
     use crate::graphwar_path_calculator::{calculate, Mode};
     use crate::plane::is_occupied;
-    use crate::graphwar_shot_calculator::{correction, shifted_tokens};
 
     let v = tokens.len();
-    if tokens.is_empty() {
-        // 空函数：真值走 `0x51afb7`（esi=0、dist=1e6、命中数 0）直接进尾段，
-        // ⇒ `2e6·0 − 1e6 − 0 − 0` = −1e6（与 V=0 的 `−V²/100` 一致）。
+    if tokens.is_empty() && mode == VarMode::Normal {
+        let (score, hits) = score_from_terms(0, 0, DIST_SENTINEL, ctx.step, ctx.limit, 0);
         return Evaluation {
-            score: -DIST_SENTINEL,
+            score,
             dist: DIST_SENTINEL,
-            hits: 0,
+            hits,
             esi: 0,
         };
     }
 
-    // 射手的队伍字节：真值 `0x51a9fa lea rdi,[r14+0x38]` + `0x51aa06 call 0x47dec0`
-    // 拿 `ecx` 去射手表查；查不到 ⇒ `bpl` 保持初值 2（`0x51a9ec mov bpl,0x2`）。
     let shooter_team = team_of(ctx.teams, ctx.shooter_id);
-
-    // 修正后沿弹道走一遍：先判致死（穿过即死、不挡弹道），再判障碍阻挡
-    let c = correction(tokens, ctx.x0, ctx.y0, ctx.flip);
-    let shifted = shifted_tokens(tokens, c);
-    let points = calculate(&shifted, ctx.x0, ctx.y0, ctx.step, ctx.flip, Mode::Normal);
+    let path_mode = match mode {
+        VarMode::Normal => Mode::Normal,
+        VarMode::DiffEq => Mode::Ode,
+    };
+    let points = calculate(tokens, ctx.x0, ctx.y0, ctx.step, ctx.flip, path_mode);
 
     let mut killed: Vec<i64> = Vec::new();
     let mut dist = DIST_SENTINEL;
@@ -1885,14 +1908,11 @@ pub fn fitness_eval(tokens: &[Token], ctx: &ScoringContext) -> Evaluation {
             let d = ((px - t.x).powi(2) + (py - t.y).powi(2)).sqrt();
             if d <= t.radius {
                 killed.push(t.id);
-                // 两个命中分支（`0x51ae4c dec` / `0x51ae5d inc`）：队伍字节从 `ctx+8`
-                // 那张表里查（`0x51ac21 call 0x47dec0`），查不到 ⇒ 2。
                 let team = team_of(ctx.teams, t.id);
                 if is_friendly(team, shooter_team) {
                     net -= 1;
                 } else {
                     net += 1;
-                    // 距离项只对敌人取 min（`0x51aed6`–`0x51aee2`）
                     if d < dist {
                         dist = d;
                     }
@@ -1904,11 +1924,22 @@ pub fn fitness_eval(tokens: &[Token], ctx: &ScoringContext) -> Evaluation {
         }
     }
 
-    // 二进制里 `esi` 来自"结果项 payload>>32"的累加（唯一累加点 `0x51acc8`），
-    // 本实现不造那种结果项 ⇒ 恒 0，与实测一致（`docs/06-verification.md` (6-78.3)）。
     let esi = 0;
     let (score, hits) = score_from_terms(v, net, dist, ctx.step, ctx.limit, esi);
     Evaluation { score, dist, hits, esi }
+}
+
+/// 按指定模式评估未修正的候选函数：
+/// - `VarMode::Normal`：先通过 [`prepare_score_tokens`] 插入偏移（`V = source_len + 2`）再评分；
+/// - `VarMode::DiffEq`：跳过偏移插入（`V = source_len`），按 ODE 路径评分。
+pub fn fitness_eval_mode(tokens: &[Token], mode: VarMode, ctx: &ScoringContext) -> Evaluation {
+    let prepared = prepare_score_tokens(tokens, mode, (ctx.x0, ctx.y0), ctx.flip);
+    score_prepared_tokens(&prepared, mode, ctx)
+}
+
+/// Normal 模式候选函数评分：先插入修正常数再送入评分核心（`V = source_len + 2`）。
+pub fn fitness_eval(tokens: &[Token], ctx: &ScoringContext) -> Evaluation {
+    fitness_eval_mode(tokens, VarMode::Normal, ctx)
 }
 
 #[cfg(test)]
@@ -2770,13 +2801,20 @@ mod tests {
                 shooter_id,
                 teams: &teams,
             };
+            let raw = score_prepared_tokens(&tokens, VarMode::Normal, &ctx);
+            assert_eq!(raw.score.to_bits(), t_score.to_bits(), "{case}: raw score 与真值不同");
+            assert_eq!(raw.dist.to_bits(), t_dist.to_bits(), "{case}: raw dist 与真值不同");
+            assert_eq!(raw.hits, t_hits, "{case}: raw hits 与真值不同");
+            assert_eq!(raw.esi, t_esi, "{case}: raw esi 与真值不同");
+
+            // Normal 模式调用方会先插偏移（V = source_len + 2）再调底层评分核心：
             let ev = fitness_eval(&tokens, &ctx);
-            assert_eq!(ev.score.to_bits(), t_score.to_bits(), "{case}: score 与真值不同");
-            assert_eq!(ev.dist.to_bits(), t_dist.to_bits(), "{case}: dist 与真值不同");
-            assert_eq!(ev.hits, t_hits, "{case}: hits 与真值不同");
-            // esi 项：真值里只有 `kind == i64::MIN+3` 的结果项能累加（`0x51acc8`），
-            // 我方不产那种项 ⇒ 两侧都应是 0（`docs/06-verification.md` (6-128.2) 末尾）。
-            assert_eq!(ev.esi, t_esi, "{case}: esi 与真值不同");
+            let net = (t_hits as i32) as i64;
+            let (shifted_score, shifted_hits) = score_from_terms(v + 2, net, t_dist, step, limit, t_esi);
+            assert_eq!(ev.score.to_bits(), shifted_score.to_bits(), "{case}: Normal shifted score 与 V=source_len+2 不一致");
+            assert_eq!(ev.dist.to_bits(), t_dist.to_bits(), "{case}: Normal shifted dist 与真值不同");
+            assert_eq!(ev.hits, shifted_hits, "{case}: Normal shifted hits 与真值不同");
+            assert_eq!(ev.esi, t_esi, "{case}: Normal shifted esi 与真值不同");
             n += 1;
         }
         assert_eq!(n, 17, "夹具应有用例 17 条（少一条就是漏读）");
@@ -2829,7 +2867,7 @@ mod tests {
         let tokens = crate::math_function::parse("0");
         let target_at = |x: f64, y: f64| vec![Target { id: 201, x, y, radius: 0.5 }];
 
-        // ① 敌人（队 1，射手队 0）：命中 ⇒ 2e6 − d − V²/100
+        // ① 敌人（队 1，射手队 0）：Normal 模式先偏移（V = 1 + 2 = 3）⇒ 2e6 − d − 3²/100
         let t_enemy = target_at(10.0, 0.0);
         let enemy_ctx = ScoringContext {
             x0: 0.0,
@@ -2846,20 +2884,26 @@ mod tests {
         assert_eq!(enemy.hits, 1);
         assert!(enemy.dist <= 0.5, "命中时 dist 应是命中点距离，实测 {}", enemy.dist);
         assert!(
-            (enemy.score - (2_000_000.0 - enemy.dist - 0.01)).abs() < 1e-9,
-            "命中一人的分数应是 2e6 − d − V²/100，实测 {}",
+            (enemy.score - (2_000_000.0 - enemy.dist - 0.09)).abs() < 1e-9,
+            "Normal 模式命中一人的分数应是 2e6 − d − (source_len+2)²/100，实测 {}",
             enemy.score
         );
+        let enemy_raw = score_prepared_tokens(&tokens, VarMode::Normal, &enemy_ctx);
+        assert!(
+            (enemy_raw.score - (2_000_000.0 - enemy_raw.dist - 0.01)).abs() < 1e-9,
+            "未偏移原始输入 V=1 的分数应是 2e6 − d − 1²/100，实测 {}",
+            enemy_raw.score
+        );
 
-        // ② 自己人（队 0）：命中 ⇒ −2e6 − 1e6 − V²/100（距离项**不更新**）
+        // ② 自己人（队 0）：命中 ⇒ −2e6 − 1e6 − (source_len+2)²/100（距离项**不更新**）
         let t_friend = target_at(10.0, 0.0);
         let friend_ctx = ScoringContext { teams: &[(101, 0), (201, 0)], ..enemy_ctx };
         let friend = fitness_eval(&tokens, &friend_ctx);
         assert_eq!(friend.hits, u32::MAX, "−1 的 32 位补码");
         assert_eq!(friend.dist, DIST_SENTINEL, "自己人的距离不进距离项");
         assert!(
-            (friend.score - (-2_000_000.0 - DIST_SENTINEL - 0.01)).abs() < 1e-9,
-            "误伤应是负分，实测 {}",
+            (friend.score - (-2_000_000.0 - DIST_SENTINEL - 0.09)).abs() < 1e-9,
+            "Normal 模式误伤应按 V=source_len+2 计分，实测 {}",
             friend.score
         );
     }

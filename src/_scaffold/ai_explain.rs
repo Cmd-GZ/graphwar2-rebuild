@@ -44,7 +44,6 @@ use crate::math_function::to_text;
 use crate::graphwar_path_calculator::{calculate, Mode};
 use crate::plane::{is_occupied, rasterize, EMPTY};
 use crate::_scaffold::rng::ChaCha12;
-use crate::graphwar_shot_calculator::{correction, shifted_tokens};
 use crate::{Function, Token};
 
 /// 队伍字节"查不到"时的哨兵 —— **转发**模块侧的唯一一份
@@ -171,25 +170,37 @@ impl Score {
 /// `graphwar_function_evolutionator::is_friendly` 的注释）。
 pub use crate::graphwar_function_evolutionator::is_friendly;
 
-/// 按给定步长评一次分（`step` = [`COARSE_STEP`] 或 [`FINE_STEP`]）。
+/// 按给定步长评一次分（Normal 模式，`step` = [`COARSE_STEP`] 或 [`FINE_STEP`]）。
 ///
-/// 分数算术**不再在这里重写一遍**：尾段（`0x51b063`–`0x51b108`）调
+/// Normal 模式下调用方会先插入修正常数（临时长度 `V = source_len + 2`）再送入
+/// 评分核心；DiffEq 模式见 [`evaluate_in_mode`]（不插修正常数，`V = source_len`）。
+///
+/// 分数算术**不再在这里重写一遍**：尾段调
 /// [`graphwar_function_evolutionator::score_from_terms`]（唯一一份实现，
 /// `fixtures/score_truth_synth.tsv` 的 22 条合成结果项逐位对拍过）。
 /// 本函数保留的是**实体 → 结果项**的映射（`Entity::is_target` 决定它进命中数还是只进距离项），
 /// 那不是公式而是模型选择（`docs/06-verification.md` (6-128.4)：模型本身仍是未决项）。
 pub fn evaluate(tokens: &[Token], sit: &Situation, step: f64) -> Score {
-    let v = tokens.len();
-    if tokens.is_empty() {
-        let (score, _) = graphwar_function_evolutionator::score_from_terms(
-            v, 0, DIST_SENTINEL, step, sit.limit, 0,
-        );
-        return Score { score, dist: DIST_SENTINEL, kills: 0, friendly: 0 };
-    }
+    evaluate_in_mode(tokens, sit, step, VarMode::Normal)
+}
 
-    let c = correction(tokens, sit.x0, sit.y0, sit.flip);
-    let shifted = shifted_tokens(tokens, c);
-    let points = calculate(&shifted, sit.x0, sit.y0, step, sit.flip, Mode::Normal);
+/// 按给定步长与函数模式评一次分：
+/// - `VarMode::Normal`：先通过 [`graphwar_function_evolutionator::prepare_score_tokens`]
+///   插入偏移（`V = source_len + 2`）再按 Normal 路径采样与评分；
+/// - `VarMode::DiffEq`：不插偏移（`V = source_len`），按 ODE 路径采样与评分。
+pub fn evaluate_in_mode(tokens: &[Token], sit: &Situation, step: f64, mode: VarMode) -> Score {
+    let prepared = graphwar_function_evolutionator::prepare_score_tokens(
+        tokens,
+        mode,
+        (sit.x0, sit.y0),
+        sit.flip,
+    );
+    let v = prepared.len();
+    let path_mode = match mode {
+        VarMode::Normal => Mode::Normal,
+        VarMode::DiffEq => Mode::Ode,
+    };
+    let points = calculate(&prepared, sit.x0, sit.y0, step, sit.flip, path_mode);
 
     let mut dist = DIST_SENTINEL;
     let mut kills = 0u32;
@@ -207,7 +218,7 @@ pub fn evaluate(tokens: &[Token], sit: &Situation, step: f64) -> Score {
             }
             done.push(e.id);
             if e.is_target {
-                // tag 3：只有"不是自己人"的目标才更新距离项（`0x51aec3`–`0x51aed4`）
+                // tag 3：只有"不是自己人"的目标才更新距离项
                 if !is_friendly(e.team, sit.shooter_team) && d < dist {
                     dist = d;
                 }
@@ -218,7 +229,7 @@ pub fn evaluate(tokens: &[Token], sit: &Situation, step: f64) -> Score {
             }
         }
         if is_occupied(&sit.mask, px, py) {
-            break; // `0x3c3957` 光栅化进来的障碍把弹道截断
+            break; // 光栅化进来的障碍把弹道截断
         }
     }
 
@@ -276,9 +287,18 @@ impl Candidate {
         Self { tokens, text, score, origin, slot }
     }
 
-    /// 是否超复杂度上限（吃 −5e7）。
+    /// 是否超复杂度上限（吃 −5e7；Normal 模式下评分长度为 `source_len + 2`）。
     pub fn over_limit(&self, limit: u32) -> bool {
-        self.tokens.len() as u32 > limit
+        self.over_limit_in_mode(limit, VarMode::Normal)
+    }
+
+    /// 按模式判断是否超复杂度上限（Normal: `source_len + 2 > limit`；DiffEq: `source_len > limit`）。
+    pub fn over_limit_in_mode(&self, limit: u32, mode: VarMode) -> bool {
+        let scored_len = match mode {
+            VarMode::Normal => self.tokens.len() + 2,
+            VarMode::DiffEq => self.tokens.len(),
+        };
+        scored_len as u32 > limit
     }
 }
 
@@ -321,7 +341,11 @@ impl Report {
     pub fn why(&self) -> String {
         let w = &self.winner;
         let net = w.score.net_hits();
-        let over = if w.over_limit(self.params.limit) { "（超上限，吃了 −5e7）" } else { "" };
+        let over = if w.over_limit_in_mode(self.params.limit, self.mode) {
+            "（超上限，吃了 −5e7）"
+        } else {
+            ""
+        };
         if net > 0 {
             format!(
                 "打死 {} 名敌人、误伤 {} 名自己人（净 {}），距离项 {:.3}，{} 个 token{}",
@@ -428,7 +452,7 @@ pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
                 (t, Origin::RandomParent)
             };
 
-            let score = evaluate(&parent_tokens, sit, COARSE_STEP);
+            let score = evaluate_in_mode(&parent_tokens, sit, COARSE_STEP, mode);
             evaluations += 1;
             born.push(Candidate::new(parent_tokens.clone(), score, parent_origin, slot));
 
@@ -443,7 +467,7 @@ pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
                     Origin::Factory
                 };
                 let tokens = factory_child(&parent_tokens, mode, &mut next);
-                let score = evaluate(&tokens, sit, COARSE_STEP);
+                let score = evaluate_in_mode(&tokens, sit, COARSE_STEP, mode);
                 evaluations += 1;
                 born.push(Candidate::new(tokens, score, origin, slot));
             }
@@ -460,7 +484,7 @@ pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
         let mut replaced = Vec::new();
         let mut fine_disagreements = Vec::new();
         for rank in 0..FINE_RANKS.min(born.len()) {
-            let fine = evaluate(&born[rank].tokens, sit, FINE_STEP);
+            let fine = evaluate_in_mode(&born[rank].tokens, sit, FINE_STEP, mode);
             evaluations += 1;
             let coarse = born[rank].score;
             let ok_hits = fine.net_hits() == coarse.net_hits();
