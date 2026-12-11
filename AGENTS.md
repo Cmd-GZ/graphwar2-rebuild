@@ -8,7 +8,7 @@
 1. **所有原版模块都在复原范围内**：原版 Linux `libgraphwarrust.so` 包含 **13,503** 个函数（Ghidra `.text` 侧 **13,263** 个）、**82 个模块**（以未 strip 的 Android 2.0.60 `.symtab` 为准：`66 scope=graphwar + 16 scope=other`）。界面细节（如准备圈、弹窗尺寸、图标底色）均属于原版 Rust 控制器源码的一部分，不是可忽略的外观细枝末节。
 2. **进度按原版分母计算，不按测试条数计算**：`cargo test` 与客户端 `selftest` 仅作回归保护，不构成复原证据。复原进度看原版可归属函数与模块中已还原并验证的比例。
 3. **结论必须标注四档证据等级**：`逐位`（与真二进制逐字节/逐位对拍）/ `观测`（反汇编地址、真实报文、真机渲染帧）/ `推断`（有间接依据但未证，必须写清缺口）/ `未知`。严禁将推断写成确定结论，诚实标明未知优于强行凑数。
-4. **`client/` 中的屏幕控制器尚非原版源码**：原版界面控制器位于 Rust `.so` 中（`play_screen_control`、`entity_drawer`、`player_screen_control` 等）；原版 `.pck` 内的 105 个 `.gdc` 仅含小控件与 AdMob 插件。当前 `client/src/screens/*.gd` 是对照 `.tscn` 与截图重写的仿制控制器，其流程与时序缺少原版证据。正确演进方向是**将控制器迁回原版同名 Rust 模块，视图层使用回收的原版 `.tscn`/`.gd`**。
+4. **`client/` 控制器层已完成原版化切换，但源码级复原仍以 Rust 函数分母为准**：原版界面控制器全部位于 Rust `.so` 中（`graphwar_root_node`、`play_screen_control`、`entity_drawer`、`player_screen_control` 等）；原版 `.pck` 内的 105 个 `.gdc` 仅含小控件与 AdMob 插件。经过 Wave 2–4 切换，**`client/scenes/main.tscn` 已与 `recovered-src/main.tscn` 逐字节一致、`client/src/` 仅保留回收的原版视图脚本 `views/*.gd`（0 份仿制 GDScript 控制器或外壳脚本），全部 15 屏与四模式 60 Hz 运行时均由原版同名 Rust 控制器驱动**（C-15 已关闭）。切勿将客户端可运行或整端切完等同于全部 13,503 个原版函数复原完成——函数级缺口仍以 `fixtures/function_coverage.tsv` 与 `docs/161-manager-gaps.md` 为准。
 5. **外部物证裁判原则**：每项行为必须指向反汇编地址、真实报文或真机渲染帧，否则不得标注为“已复原”。测试断言由实现者自行编写时只能证明自洽，不能证明与原版等价。
 6. **文档保持真实同步**：发现文档存在过时描述或与代码/台账不符时，应就地修正；无法当场裁决的冲突登记至 `docs/CONFLICTS.md`。
 
@@ -30,7 +30,7 @@ tests/          对齐真二进制与回放夹具的验收测试（条目动态�
 fixtures/       纯文本真值夹具与覆盖率台账（生成脚本见 tools/gen_fixtures.py 等）
 examples/       命令行工具（serve_match / replay_attrib / batch_conv / ai_explain 等）
 tools/          静态分析、对拍、解包与校验脚本
-client/         Godot 4.7 客户端（控制器层仍为 GDScript 仿制品，见 §0.4）
+client/         Godot 4.7 客户端（`scenes/main.tscn` 等 20 份 `.tscn` 与 `src/views/*.gd` 44 份原版视图已回收；全部界面与四模式由 Rust 控制器驱动，`client/src/` 零仿制控制器，见 §0.4）
 docs/           按主题组织的技术文档（总索引见 docs/INDEX.md，冲突表见 docs/CONFLICTS.md）
 docs/guide/     面向攻略作者的机制手册（每条结论附四档证据标记）
 recovered-src/  由 tools/pck_extract.py 从正版 .pck 回收的原始文本文件（164 个）

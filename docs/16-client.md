@@ -2,7 +2,7 @@
 
 > **说明**：本篇是客户端技术台账，记录 `client/` 的当前结构、原版暴露的 GDExtension 接口面/节点树/布局数值，以及每条结论的证据指针与档位。变更过程请查 `git log`。
 >
-> **边界**：`client/` 不是原版源码，而是对照 `.tscn` 与真帧重写的仿制品。`recovered-src/` 中的 105 个原版 `.gd` 全是小控件与 AdMob 插件，没有 `play_screen` / `lan_lobby` 等界面控制器；原版控制器位于 Rust（`play_screen_control`、`entity_drawer` 等）。因此仿制品的流程与时序（回合推进、准备态、弹道生命周期、胜负时机）与原版存在多处差异（见 §13）。`cargo test` / `selftest` 的条数仅作回归保护，不构成复原证据（`AGENTS.md` §0.2）。
+> **边界与现状**：`recovered-src/` 中的 105 个原版 `.gd` 全是小控件与 AdMob 插件，全部界面控制器位于 Rust（`graphwar_root_node`、`play_screen_control`、`entity_drawer` 等）。经过 Wave 2–4（含最终 Slice 3B），**`client/scenes/main.tscn` 已替换为与 `recovered-src/main.tscn` 逐字节一致的原版入口场景，`client/src/` 中所有仿制 GDScript 控制器与外壳脚本已全部清零（仅保留 44 份原版视图 `views/*.gd`，C-15 已关闭）**；下文早期章节保留历史对比与逆向取证记录。`cargo test` / `selftest` 的条数仅作回归保护，不构成复原证据（`AGENTS.md` §0.2）。
 >
 > **口径**：地址一律为 ELF vaddr（= 模块内偏移 = RVA），Ghidra/REA 地址 = 本值 + `0x100000`。证据四档：`逐位` / `观测` / `推断` / `未知`。全篇 `§N` 指本篇节号；跨文档引用写文件名。
 
@@ -266,7 +266,7 @@
 | `matchpop` | `confirm_exit` | 2,391 (0.107%) | 仅背景 PlayScreen 动画相位 | 0 |
 | `replay --seed-replays` | `menu` / `replay_lobby` | **0 (0.000%)** | `max\|Δ\|=0`，PASS（2 份回放经 Rust 每帧 1 条加载器渲染） | 0 |
 | `replay --seed-replays` | `replay_play` / `replay_end` | 856 (0.038%) / 1,126 (0.051%) | Wave 4 回放播放基线零退步 | 0 |
-- **〔Wave 4 Slice 2 / Slice 3A 已完成〕**：活体 `GraphwarPlane`（5 绘制器 + `GwTargetSet`）与 `GraphwarFunctionInput` 已挂载（§23.7），随后 60 Hz `GraphwarBackend::process` 全四模式运行时已启用并清零 `client/src/{screens,play,game,net}/` 全部 8 份仿制 GDScript（§58）。
+- **〔Wave 4 Slice 2 / 3A / 3B 全面收官（C-15 关闭）〕**：活体 `GraphwarPlane` 5 绘制器与 `GraphwarFunctionInput`（§23.7）、60 Hz `GraphwarBackend::process` 全四模式运行时以及纯原版 `recovered-src/main.tscn` 入口切换均已落地，`client/src/` 零仿制 GDScript（最终 Xvfb 全量对拍表见 §58）。
 
 #### 15.10.1 落码清单（与原版分母对照）
 
@@ -1060,24 +1060,22 @@
 
 - 21 个键的对拍表逐行相同（`fixtures/replay_player84.txt`）。
 
-## 58. 60 Hz 活体运行时切换（Wave 4 Slice 3A：解除历史门禁并接通四模式）
+## 58. 60 Hz 活体运行时与纯原版 `main.tscn` 最终切换（Wave 4 Slice 3A / 3B，C-15 关闭）
 
-- **结论（已于 Wave 4 Slice 3A 切换）**：历史“故意不接 `KernelBus::drive_frame`”门禁已解除，现由 `GraphwarRootNode` 直接驱动 60 Hz **`GraphwarBackend::process`**（`LiveGameClient` + 内嵌双栈 `[::]:0` `GraphwarGameServer` + 活体 TCP `GraphwarClientConnectionHandler` + `GraphwarReplayPlayer`），战役 / 双栈主机 / 联机加入 / 回放全四模式统一在同一 Rust 时基下运行。
-- **退役与升档**：删除 **8 份仿制 GDScript + 2 `.uid`（−5,359 行：`play_screen.gd`、`screen.gd`、`replay_file.gd`、`net/{session,link,net,frame,wire_samples}.gd`）** 与 **4 份无用 `_scaffold/*_class.rs`（−1,421 行）**，`app.gd` 压薄至 361 行，`client/src/{screens,play,game,net}/` 均已清零（0 份 `.gd`）；`FunctionDrawer` 彗星头迁至 `z+1`（高于 `ObstacleDrawer`）、Bot 后台线程按未钳位 `difficulty_params(level)` 与 25.0 s 墙钟运行、`GraphwarFunctionInput` 实时同步对齐原版 `process()`；`GraphwarGameClient::process` 与 `GraphwarTurnManager::get_end_of_turn_tick` 升至 F1（`F1 = 366/527`）。
-- **验证与 Xvfb 1920×1160 对拍（vs 原版 Linux 2.0.60 `opengl3`）**：`tests/wave4_slice3a_truth.rs`（含双栈 `[::1]` + `127.0.0.1` 对端回环）、15/15 Godot 无头检查（1,933/0 + `join_handshake_probe` PASS）、`selftest` 34/34 组 742/0（0 泄漏）、三轴回放 `647/647/647` 全过：
+- **Slice 3A（活体 60 Hz 运行时）**：解除历史“不接 `KernelBus::drive_frame`”门禁，由 `GraphwarRootNode` 直接驱动 60 Hz **`GraphwarBackend::process`**（`LiveGameClient` + 内嵌双栈 `[::]:0` `GraphwarGameServer` + 活体 TCP `GraphwarClientConnectionHandler` + `GraphwarReplayPlayer`），全四模式共用同一时基；删除 8 份仿制 GDScript（−5,359 行）与 4 份无用 `_scaffold/*_class.rs`（−1,421 行），`FunctionDrawer` 彗星头迁至 `z+1`、Bot 未钳位 `difficulty_params(level)` 与 25.0 s 墙钟、`GraphwarFunctionInput` 对齐原版 `process()`；`GraphwarGameClient::process` 与 `GraphwarTurnManager::get_end_of_turn_tick` 升至 F1（`F1 = 366/527`）。
+- **Slice 3B（纯原版 `main.tscn` 切换，关闭 C-15）**：`client/scenes/main.tscn` 替换为与 `recovered-src/main.tscn` **逐字节一致**的原版入口场景（配套 15 份 `*.tscn.remap` 含 `GameSetup.tscn.remap` 与 6 份平台 holder 链接），从 `client/project.godot` 移除 `[autoload] App`，删除最后 **14 份仿制 GDScript（2,698 行）+ 12 `.uid`**（`main.gd`、`app/*`、`core/*`、`ui/*`），**`client/src/` 现仅含 44 份原版视图 `views/*.gd`（非视图 `.gd` = 0）**；`client/tools/selftest_runner.gd` 直接加载纯原版 `main.tscn` 跑通全部 34 组自检（`742/0, 0 ObjectDB leaks`），15/15 无头检查 `1,933/0` + `join_handshake_probe` PASS，三轴回放 `647/647/647` 全过。
+- **最终 Xvfb 1920×1160 对拍（纯原版 `main.tscn` vs 原版 Linux 2.0.60 `opengl3`）**：
 
-| 流（flow） | 画面 | 跨侧像素差（占比） | L2 Over | 结论 / 备注 |
-|---|---|---:|---:|---|
-| `endgame` | `endgame_popup` | **0 (0.000%)** | 0 | `max\|Δ\|=0`，PASS（含函数回填与 `OffsetLabel`） |
-| `endgame` | `match_ready` | **1,350 (0.0606%)** | 0 | 原版自身噪声 0.049% |
-| `endgame` | `match_play` | **1,643 (0.0738%)** | 0 | 活体 60 Hz 弹道；低于原版自身噪声 `0.6993%`（9.5×） |
-| `replay --seed-replays` | `menu` / `replay_lobby` | **0 (0.000%)** | 0 | PASS |
-| `replay --seed-replays` | `replay_play` / `replay_end` | **856 (0.0384%)** / **1,126 (0.0506%)** | 0 | 4.7.0 vs 4.7.2 字形微调 / 光标闪烁 |
-| `setup` / `lobby` | `game_setup` / `add_bot` / `lan_lobby_local` | **695 (0.0312%)** / **0 (0.000%)** | 0 | `game_setup`/`add_bot` 仅左下角随机端口；`lan_lobby_local` 0 px |
+| 流（flow） | 画面 | L1 / L2 Over | 跨侧像素差（占比） | max\|Δ\| | 结论 / 备注 |
+|---|---|---:|---:|---:|---|
+| `static` / `player` / `lobby` / `replay` / `endgame` | **9 屏**：`menu` / `campaign` / `level_popup` / `player_skins` / `player_faces` / `player_hats` / `lan_lobby_local` / `replay_lobby` / `endgame_popup` | PASS / 0 | **0 (0.0000%)** | **0** | **9/9 像素完全逐位一致** |
+| `replay --seed-replays` | `replay_play` / `replay_end` | PASS / 0 | **856 (0.0384%)** / **1,126 (0.0506%)** | 255 | 匹配 856 px 基线 / +270 px 墙钟光标闪烁 |
+| `endgame` | `match_ready` / `match_play` | PASS / 0 | **1,343 (0.0603%)** / **1,611 (0.0723%)** | 255 | 活体 60 Hz 飞行弹道；低于原版自身噪声 `0.698%`（10×） |
+| `setup` | `game_setup` / `add_bot` | PASS / 0 | **986 (0.0443%)** | 241 | 仅左下角随机 TCP 端口数字 `[144,1130,217,1150]` |
 
 ### 58.3 历史触发条件结案
 
-- 原三条触发条件已全部满足：`ModuleContainerRemoteHost` 生产写位置表、`GraphwarBackend::process` 统一 60 Hz 驱动且 `GraphwarReplayPlayer` 共享同一 `GraphwarTickHandler` 时基（单时钟源，无冲突）；`process_loop_check.gd`（67/0）已转为活体循环验收。
+- 原三条触发条件已全部满足：`ModuleContainerRemoteHost` 生产写位置表、`GraphwarBackend::process` 统一 60 Hz 驱动且 `GraphwarReplayPlayer` 共享同一 `GraphwarTickHandler` 时基（单时钟源，无冲突）；`process_loop_check.gd`（67/0）与 `tests/wave4_slice3b_truth.rs` 验收通过。
 
 ## 59. 退役收尾：`replay_player.gd` 整份删除
 
