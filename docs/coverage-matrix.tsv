@@ -10,19 +10,19 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 212c413cca321d843cb50b968c9cbadbacfb703d676b9b9d1adf7e427a61e6de
+# src_tree_sha256: f7e33c2702599db3939a38b931a37db3c964964fdf424aaddef11e19b7e7d0f8
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 127
-# src_fns: 5842
+# src_fns: 5916
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
 graphwar_audio_control.rs	graphwar	7	1	16	src/graphwar_audio_control.rs	85	观测	9 函数 + 4 订阅闭包。订阅 effect_info(44，按 +0x20 的 u8 四臂落三槽) / soldier_info(15) / entity_removed(14) / game_state_info(30)；槽 +0x80/90/a0/b0/c0 = explosion/squash/spark/pop/unpop，音量 -15/-15/-15/0/-5 dB；state==1 清待播队列（docs/16 §30）	13
-graphwar_backend.rs	graphwar	6	1	12	src/graphwar_backend.rs	65	观测	**18 个方法**（旧文记 15，偏少）。LAN 与 broker 是两个独立字段**（+0x110 组播 ff02::1 / +0x228 broker），开房时一起装；「看哪一路」在 GraphwarLanVBox::show_global，不在这层（docs/09 §11）	19
+graphwar_backend.rs	graphwar	6	1	12	src/graphwar_backend.rs	93	观测	**18 个方法**（旧文记 15，偏少）。LAN 与 broker 是两个独立字段**（+0x110 组播 ff02::1 / +0x228 broker），开房时一起装；「看哪一路」在 GraphwarLanVBox::show_global，不在这层（docs/09 §11）	19
 graphwar_ban_list.rs	graphwar	0	0	0	src/graphwar_ban_list.rs	2	观测	**Android 2.0.60 `.symtab`: 2 FUNC**（`GraphwarBanList::new` 0x4086a0 / `is_connection_banned` 0x408460）。96 字节值 + 120 B `RcInner<RefCell<…>>`；两张表 ctrl+0x00/mask+0x08/items+0x18/hasher+0x20。Linux `.so` 里 `src/graphwar_ban_list.rs` 串 **0 次** ⇒ 旧 Location 口径**整模块看不见**（T109 落码，T112 补行）。封禁的可见效果 = 入队 `"You have been kicked."`（docs/06-verification.md (6-153.3/6-153.5)）	2
 graphwar_button.rs	graphwar	6	0	3	src/graphwar_button.rs	70	观测	6/6 方法全解（init/ready/process/button_down/pressed/button_up）+16 条名字分派入口；docs/16 §18	13
 graphwar_campaign_control.rs	graphwar	1	0	1	src/graphwar_campaign_control.rs	52	观测	定性完成；get_current_level 返回 Option 给 local_player_manager 的 RankRequest 用（docs/16 §33）	4
@@ -46,7 +46,7 @@ graphwar_game_server.rs	graphwar	3	1	86	src/graphwar_game_server.rs+src/server.r
 graphwar_game_state_manager.rs	graphwar	33	10	207	src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs	242	逐位	docs/41：6 状态 7 事件、13 次迁移在真实对局里逐个相同；**任务 95** 起事件层（7 条订阅 + 3 个处理器）在 src/graphwar_game_state_manager.rs（文件名 = 原版模块名）	44
 graphwar_graphics_manager.rs	graphwar	6	0	8	src/graphwar_graphics_manager.rs	25	观测	6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）	8
 graphwar_id_maker.rs	graphwar	0	0	0	src/graphwar_id_maker.rs	3	逐位	**Android `.symtab` 里 `FUNC = 0`，只剩 1 个 LOCAL OBJECT** `graphwarrust::graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID`（4 字节 @ arm64 `0x8b4378`），`get_unique_id` 本体被内联 ⇒ 只数 FUNC 会漏它。已落码：初值 `1`（arm64 `.data` 与 Linux `0x474b50` 的 `mov ebx,1`）、取值 = `lock xadd`（先返回旧值再 +1，计数器槽 Linux `0x9c10c0`）⇒ `AtomicU32::new(1).fetch_add(1)`。内存序在 x86 上无法区分（取 SeqCst）；调用者清单未解	0
-graphwar_lan_broadcaster_v6.rs	graphwar	4	0	4	src/graphwar_lan_broadcaster_v6.rs	20	观测	5/5（get_game_info 两侧都无锚，不给 x86 地址）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）	5
+graphwar_lan_broadcaster_v6.rs	graphwar	4	0	4	src/graphwar_lan_broadcaster_v6.rs	39	观测	5/5（get_game_info 两侧都无锚，不给 x86 地址）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）	5
 graphwar_lan_vbox.rs	graphwar	11	1	19	src/graphwar_lan_vbox.rs	88	观测	13 个 FUNC 全登记；process = 0x4f90b0（唯一锚，16 个三元组）。**不消费任何事件**——每帧直读两张表（LAN 广播器 +0x128/+0x1a0 或 broker +0x240/+0x248）；行节点 = 新场景实例 + 按 SocketAddr 缓存复用；Join 走 mpmc 通道下一帧才连；**没有排序**（HashMap 迭代序）（docs/09 §10）	5
 graphwar_level_generator.rs	graphwar	4	1	26	src/graphwar_level_generator.rs+src/graphwar_level_generator/tables.rs	63	逐位	docs/61/56：障碍 x/y/r 的 to_bits() 全等，13/13 逐位复现；docs/55 公式闭合	6
 graphwar_level_manager.rs	graphwar	40	14	590	src/graphwar_level_manager.rs	49	观测	锚点最密（590 个 Location / 40 个函数）；LEVELS[21]+SETUPS[21]+campaign.save 逐位（docs/10 §12），40 个锚函数里 26 个已还原、14 个仅分类；level_info/campaign.save 簇无锚，落地时可能要搬去 campaign_control	47
@@ -73,7 +73,7 @@ graphwar_replay_control.rs	graphwar	2	0	9	src/graphwar_replay_control.rs	32	观�
 graphwar_replay_player.rs	graphwar	5	5	18	src/graphwar_replay_player.rs	125	观测	docs/136/142：消息级对拍 400 份回放里 71 份完全一致 ⇒ 已实现但未到逐位	9
 graphwar_replay_reader.rs	graphwar	0	0	0	src/graphwar_replay_reader.rs	12	观测	2/2：文件归它（FileAccess::open + get_buffer + GzDecoder + StrSearcher 逐行 -> Vec<EventInfo>，被调者里**零时间函数**）；时钟归 replay_player（tick += dt*60*speed）（docs/09 §12）	2
 graphwar_root_node.rs	graphwar	23	3	178	src/graphwar_root_node.rs	294	观测	Screen×15 + Command×12 + 0x3af850 切屏决策表 + 构造初值（docs/16 §15.10）；0x3a5760 主体 20288B 刻意未猜	24
-graphwar_server_broker_handler.rs	graphwar	3	1	5	src/graphwar_server_broker_handler.rs	19	观测	6/6（含线程体；get_game_info/new 无锚不给地址）。Global 一路无 TTL 扫描——疑靠 GameRemoved，该报文从未抓到（docs/09 §12）	5
+graphwar_server_broker_handler.rs	graphwar	3	1	5	src/graphwar_server_broker_handler.rs	37	观测	6/6（含线程体；get_game_info/new 无锚不给地址）。Global 一路无 TTL 扫描——疑靠 GameRemoved，该报文从未抓到（docs/09 §12）	5
 graphwar_server_connection_handler.rs	graphwar	6	0	24	src/graphwar_server_connection_handler.rs	31	逐位	docs/33：新连接的状态同步与真实客户端逐字节一致。**2026-11-26 T30 切出同名文件**：0x45a560/6b0/7b0/ab0/ad0/b020 六条 panic::Location 全落本文件（fixtures/boundary_audit.tsv），故 RoomState/on_new_connection/to_wire 从 src/server.rs 搬入（server.rs 只留 tick 薄封装 + pub use 再导出）；⚠ 那 6 个有锚函数的**函数体**仍未落码（docs/06-verification.md (6-80)）	12
 graphwar_setup_control.rs	graphwar	21	8	70	src/graphwar_setup_control.rs	327	观测	70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），18 个 gdext 薄壳与 3 个事件回呼语义未知	27
 graphwar_shot_calculator.rs	graphwar	1	1	12	src/graphwar_shot_calculator.rs+src/graphwar_shot_calculator/settle.rs	98	逐位	docs/86 §14：82 发并集 152/152、漏报 0、时刻判决 38:0；docs/122 按 id 排除射手是指令级。注意：0x3c2bc0 那个 12 KB 主函数**没有逐条还原**，逐位的是行为不是函数体	4
@@ -99,6 +99,6 @@ math_function.rs	other	7	0	15	src/math_function.rs+src/math_function/to_text.rs	
 obstacle_drawer.rs	other	2	1	7	src/obstacle_drawer.rs	43	观测	2 函数（update + 落在 GraphwarPlane::init 的那条）。**脏矩形由 graphwar_plane 决定并持有**；ObstacleDrawer::update 连矩形参数都没有，只把障碍光栅化成 Image -> ImageTexture -> Sprite2D，每帧被 GraphwarPlane::process 调 2 次（docs/16 §36）	1
 player_showcase.rs	other	10	0	18	src/player_showcase.rs	82	观测	10 个函数全解：ready 0x4e6480 / on_text_change 0x4efd70 / process 0x4e68f0 / draw 0x4e5400 + 6 个 gdext 生成物。**三次 draw_texture_rect_full**（皮肤→脸→帽），与颜色/段位无关；读根节点 +0x16a8 的 GraphwarPlayerConfig（名字+0x00/皮肤+0x60/脸+0x78/帽+0x90/变更计数+0xa8），process 轮询计数才重画（docs/16 §25）	7
 polish_notation_converter.rs	other	1	0	2	src/polish_notation_converter.rs	6	逐位	**是活代码**：唯一调用者 0x4edd1f（在 MathFunction::new 0x4ed670 内），另有两条自递归。分词产物是**中缀**且含 tag 18/19 括号；括号/优先级/补 CONST 0 全在这里=> docs/03 §13「解析器自己就做分词」只对了一半。原版正则 77B、优先级表 18 项已逐字节拿到（docs/16 §33）。**2026-11-26 升档（T13）**：本模块唯一可归属函数 0x4f5450 `reorder_recursive` 在 unicorn 下对真二进制跑 18 组输入 **18/18 逐位相同**（正对照：求值器 20/20、采样器 4/4、解析器 tag 流 14/14；±1 ulp 变异必报差异）⇒ 观测→逐位，见 `docs/06-verification.md` (6-64) 与 `fixtures/bit_exact_sweep.tsv`	1
-server_broker_request_connection.rs	other	0	0	1	src/server_broker_request_connection.rs	10	观测	1/1；process 的 x86 0x3e5a80 是推断（调用指纹+相邻性，非唯一锚）（docs/09 §12）	1
+server_broker_request_connection.rs	other	0	0	1	src/server_broker_request_connection.rs	19	观测	1/1；process 的 x86 0x3e5a80 是推断（调用指纹+相邻性，非唯一锚）（docs/09 §12）	1
 time_probe.rs	other	0	0	0	src/time_probe.rs	7	观测	**`FUNC = 0` 且 `OBJECT = 0`**，静态侧只剩泛型实例化 `core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>`（arm64 `0x3eabcc`，208 B）。已落码：字段 `+0x00 name: String` / `+0x18 start_time: Instant` / `+0x28 always_print: bool`；`Drop` = `dt = elapsed().as_secs_f64()`，`always_print || dt > 0.005` 时 `println!("{}: dt:{}", name, dt)`（阈值 `.rodata 0x179fa0` 逐位；格式串 `.rodata 0x1918de`）。构造点内联、`always_print` 的调用点未解	0
 weak_caller.rs	other	39	0	2	src/weak_caller.rs	8	观测	40 个符号定位：x86 目标 39/39 个单态化（23 个 call + 16 个 call_0，两块各自无空洞）+ 第 40 个 0x3d4fa0 查明是内联了 call 的 GraphwarGameRecorder 方法。结构 = Weak<RefCell<T>>，一个类型参数、8 字节、self 按值消费（尾部自减弱计数，调用方必须 clone）。upgrade()==None => 静默跳过返回 ()；唯一 panic 是 RefCell 已被可变借出。是 call_0<F> / call<A,F> **两个**泛型 x 26 个类型，不是回调派发器。**旧口径全部作废**：scope=dep / 「1 个泛型 27 个符号」/ 「40 个函数」/ 「gdext 胶水」（docs/02 §34）	35

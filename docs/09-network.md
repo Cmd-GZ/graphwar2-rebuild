@@ -101,12 +101,12 @@
 
 x86 函数：`set_room_info`（`0x4572c0`）、`new`（`0x457480`）、`start`（`0x457600`）、`process`（`0x457790`）〔观测〕：
 - **广播周期**：**1 秒**（`elapsed > Duration::from_secs(1)` 才发送）；广播中的 `address` 填 `[::1]:<port>`，发侧不追加换行，但收侧实测对本地自注包接受带换行 JSON〔观测〕。
-- **去重与过期**：接收表为 `HashMap<SocketAddr, (GameInfo, Instant)>`（桶步长 `0x78` = 120 B），按发送方 `SocketAddr` 去重；每帧扫描移除 `elapsed >= 10 s` 的过期房间〔观测〕。
+- **去重、地址改写与过期**：接收表为 `HashMap<SocketAddr, (GameInfo, Instant)>`（桶步长 `0x78` = 120 B），按原 UDP `sender_addr` 建键，并将 `info.address` 改写为 `SocketAddr::new(sender_addr.ip(), advertised.port())`（Linux `0x457b0b..0x457be0` / arm64 `0x3de5a0..0x3de618` / Win `0x18019137b..0x180191454`）供 `LanVBox` 连接宿主机真实 IP 与游戏 TCP 端口；每帧扫描移除 `elapsed >= 10 s` 的过期房间〔逐位 + 观测〕。
 
 ### 4.2 Global Broker（`graphwar_server_broker_handler` & `server_broker_request_connection`）
 
-- **连接线程**（x86 `0x437ce0` / arm64 `0x48e130`）：同步内联了 `ServerBrokerRequestConnection` 的建连与首帧发送——连上 broker 后设置非阻塞并发送 `{"VersionInfo":{"version":"2.0.60","system":"linux"}}`〔逐位 + 观测〕。
-- **房间同步**：`process`（x86 `0x4588d0` / arm64 `0x48a078`）循环读取事件，收到 `GameInfo`(62) 插入/更新 `HashMap<SocketAddr, GameInfo>`（按 `GameInfo.address` 建键），收到 `GameRemoved`(64) 删除对应房间；无本地 TTL，完全依赖服务端下发 `GameRemoved`〔观测〕。
+- **连接线程**（x86 `0x437ce0` / arm64 `0x48e130`）：同步内联了 `ServerBrokerRequestConnection` 的建连（超时 60 s，Linux `0x437d40` / arm64 `0x48e350`）与首帧发送——连上 broker 后设置非阻塞并发送 `{"VersionInfo":{"version":"2.0.60","system":"linux"}}`〔逐位 + 观测〕。
+- **房间同步**：`process`（x86 `0x4588d0` / arm64 `0x48a078`）循环读取事件，收到 `GameInfo`(62) 仅在 `game_state == Setup` 时按 `GameInfo.address` 插入/更新 `HashMap<SocketAddr, GameInfo>`、非 `Setup` 时移除（arm64 `0x48a3f4` / Win `0x18017ff24`），收到 `GameRemoved`(64) 删除对应房间，断连/EOF 时关闭连接并清空房间表（arm64 `0x48a1f8` / Win `0x18017fbf5`）；无本地 TTL，完全依赖服务端下发与断连清表〔逐位 + 观测〕。
 - **房间名来源**：`US Room 1/2/3` 等全球房间名不在二进制或 `.pck` 中，均由官方 broker 运行时下发〔观测〕。
 - **CLI 参数解析**：`GraphwarRootNode::user_args`（arm64 `0x3ab2bc`）仅解析命令行中第一个 `"--"` 之后的参数，且 `broadcast_port` 与 `logger_port` 为必填项（全部 5 个 CLI 参数见 `fixtures/user_args_table.tsv`：`--broker_address`、`--broadcast_port`、`--logger_port`、`--server_port`、`--crash_report_address`）〔观测〕。当 CLI 未传入 `--broker_address` 时，通过内置 `rustls-webpki` 拉取 `https://graphwar.com/graphwar_II_ip.txt`，失败则回退 `user://local_ip.config` 或 `127.0.0.1:8080`。
 
@@ -130,7 +130,7 @@ x86 函数：`set_room_info`（`0x4572c0`）、`new`（`0x457480`）、`start`�
 - **`src/_scaffold/protocol.rs`**：完整 74 事件线格式编解码与 `Frame`（`u16` BE + JSON）。
 - **`src/graphwar_game_server.rs` & `src/game.rs`**：完整对局 TCP 服务端循环（支持顺回合与同时回合、`Match::fire_batch`、AI 进化接入），可通过 `examples/serve_match` 启动并用 `tests/server_match.rs` 验证。
 - **`src/_scaffold/broker.rs` & `examples/serve_broker.rs`**：本地可运行的参考 Broker 实现（`tests/broker.rs` 端到端 TCP 验证）。
-- **`src/graphwar_lan_vbox.rs`、`src/graphwar_client_connection_handler.rs`、`src/graphwar_backend.rs`、`src/graphwar_stream_buffer.rs`、`src/graphwar_lan_broadcaster_v6.rs`、`src/graphwar_server_broker_handler.rs`**：对应原版模块的状态机与结构实现。
+- **`src/graphwar_lan_vbox.rs`、`src/graphwar_client_connection_handler.rs`、`src/graphwar_backend.rs`、`src/graphwar_stream_buffer.rs`、`src/graphwar_lan_broadcaster_v6.rs`、`src/graphwar_server_broker_handler.rs`**：对应原版模块的状态机、活体非阻塞 UDP LAN / TCP Broker 收发及 `GraphwarBackend` 接线实现（环回 UDP/TCP 与 `LanVBoxCore` 验收见 `tests/lan_broker_live_truth.rs`）。
 
 ---
 
