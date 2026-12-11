@@ -54,27 +54,14 @@ fn all_ten_retired_imitation_gdscripts_and_uids_are_deleted() {
 }
 
 #[test]
-fn store_and_app_delegate_campaign_and_command_bus_to_native_root() {
+fn store_and_app_imitation_shells_are_retired() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let store_gd = std::fs::read_to_string(root.join("client/src/app/store.gd")).unwrap();
-    assert!(
-        !store_gd.contains("SECTION_CAMPAIGN"),
-        "store.gd 不应再保留 [campaign] 旧配置段"
-    );
-    assert!(
-        store_gd.contains("campaign_save_current_level"),
-        "store.gd 应委派给 /root/GraphwarRootNode.campaign_save_current_level"
-    );
-
-    let app_gd = std::fs::read_to_string(root.join("client/src/app/app.gd")).unwrap();
-    assert!(
-        app_gd.contains("dispatch_button_command"),
-        "app.gd 应将命令分发委派给 /root/GraphwarRootNode.dispatch_button_command"
-    );
-    assert!(
-        !app_gd.contains("GwCampaign."),
-        "app.gd 不应再引用已退役的 GwCampaign"
-    );
+    for rel in ["client/src/app/store.gd", "client/src/app/app.gd"] {
+        assert!(
+            !root.join(rel).exists(),
+            "Wave 4 Slice 3B 最终壳切换后不应保留仿制脚本：{rel}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

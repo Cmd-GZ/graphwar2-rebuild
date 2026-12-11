@@ -907,9 +907,9 @@ func _initialize() -> void:
 		"`client/src/**` 里 `%s` 的**可执行**引用 0 处（命中：%s）"
 		% [REPLAY_OLD_PLAYER_CLASS, str(live_hits)])
 	# 正对照：同一个扫描器必须扫得到确实存在的符号，否则"0 命中"什么也不能证明（AGENTS.md A.4）。
-	var ctrl := _scan_src_identifier("GwRootNode")
+	var ctrl := _scan_src_identifier("GraphwarRootNode")
 	ok(not ctrl.is_empty(),
-		"正对照：同一个扫描器扫到 `GwRootNode` %d 处 ⇒ 上一条的 0 命中有效"
+		"正对照：同一个扫描器扫到 `GraphwarRootNode` %d 处 ⇒ 上一条的 0 命中有效"
 		% ctrl.size())
 
 	# ③ 逐值复现旧表。**期望值来自旧实现**（删文件前抄下来的数），不是新实现自证。

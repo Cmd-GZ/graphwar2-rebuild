@@ -430,11 +430,9 @@ fn slice3a_retired_gdscript_and_unused_scaffolds_absent() {
         }
     }
 
-    let app_gd = std::fs::read_to_string("client/src/app/app.gd").expect("app.gd readable");
-    for forbidden in ["GwNet", "GwReplayFile", "GwWireSamples", "play_screen.gd"] {
-        assert!(
-            !app_gd.contains(forbidden),
-            "app.gd must not reference retired symbol {forbidden}"
-        );
-    }
+    // Wave 4 Slice 3B retired app.gd completely.
+    assert!(
+        !Path::new("client/src/app/app.gd").exists(),
+        "retired Wave 4 Slice 3B shell script must not exist: client/src/app/app.gd"
+    );
 }

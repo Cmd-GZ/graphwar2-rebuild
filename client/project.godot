@@ -39,10 +39,6 @@ config/features=PackedStringArray("4.7", "GL Compatibility")
 boot_splash/show_image=false
 boot_splash/bg_color=Color(0.054902, 0.145098, 0.109804, 1)
 
-[autoload]
-
-App="*res://src/app/app.gd"
-
 [display]
 
 window/size/viewport_width=1600

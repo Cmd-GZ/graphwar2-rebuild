@@ -62,9 +62,9 @@ func _initialize() -> void:
 		var c = ClassDB.instantiate("GwFunctionEdit")
 		var r: Dictionary = c.call("apply_command", "sin(x)", 4, "(", 128)
 		ok(String(r["text"]) == "sin((x)" and int(r["caret"]) == 5, "插入 '(' @4 ⇒ sin((x), caret 5（实际 %s / %d）" % [r["text"], r["caret"]])
-		r = c.call("apply_command", "sin(x)", 4, GwCommands.KEY_BACKSPACE, 128)
+		r = c.call("apply_command", "sin(x)", 4, "⌫", 128)
 		ok(String(r["text"]) == "sinx)" and int(r["caret"]) == 3, "⌫ @4 ⇒ sinx), caret 3（实际 %s / %d）" % [r["text"], r["caret"]])
-		r = c.call("apply_command", "sin(x)", 4, GwCommands.KEY_DELETE, 128)
+		r = c.call("apply_command", "sin(x)", 4, "⌦", 128)
 		ok(String(r["text"]) == "sin()" and int(r["caret"]) == 4, "⌦ @4 ⇒ sin(), caret 4（实际 %s / %d）" % [r["text"], r["caret"]])
 		r = c.call("apply_command", "sin(x)", 4, "C", 128)
 		ok(String(r["text"]) == "" and int(r["caret"]) == 0, "C ⇒ 清空")
@@ -100,7 +100,7 @@ func _initialize() -> void:
 	var evb := InputEventKey.new()
 	evb.keycode = KEY_BACKSPACE
 	evb.pressed = true
-	ok(String(fi.call("command_for_key", evb)) == GwCommands.KEY_BACKSPACE, "退格 ⇒ ⌫")
+	ok(String(fi.call("command_for_key", evb)) == "⌫", "退格 ⇒ ⌫")
 	var evs := InputEventKey.new()
 	evs.keycode = KEY_SPACE
 	evs.pressed = true

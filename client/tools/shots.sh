@@ -17,5 +17,5 @@ export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$ws/.agent-work/client/config}"
 
 mkdir -p "$out"
 xvfb-run -a "$godot" --path "$client" --rendering-driver opengl3 --resolution 1280x720 \
-    -- --shots="$(cd "$out" && pwd)" 2>&1 | grep -v "^$" | tail -20
+    --script res://tools/selftest_runner.gd -- --shots="$(cd "$out" && pwd)" 2>&1 | grep -v "^$" | tail -20
 echo "screenshots in $out"

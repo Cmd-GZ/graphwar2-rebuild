@@ -2976,8 +2976,8 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use godot::classes::{
-    AudioServer, Button, CanvasItem, Control, INode, InputEventKey, Label, LineEdit, Node,
-    ProjectSettings, TextEdit, VBoxContainer,
+    AudioServer, Button, CanvasItem, Control, DisplayServer, INode, InputEvent, InputEventKey,
+    Label, LineEdit, Node, ProjectSettings, TextEdit, VBoxContainer,
 };
 use godot::prelude::*;
 
@@ -4139,9 +4139,15 @@ impl GraphwarRootNode {
             }
             if self.ad_holder.is_none() {
                 self.ad_holder = GraphwarNodes::get_node_by_name_rec::<GraphwarAdSwitch>(
-                    self_node,
-                    HOLDER_NAMES[2],
-                );
+                    self_node.clone(),
+                    AD_HOLDER_CLASS,
+                )
+                .or_else(|| {
+                    GraphwarNodes::get_node_by_name_rec::<GraphwarAdSwitch>(
+                        self_node,
+                        HOLDER_NAMES[2],
+                    )
+                });
             }
             self.built = true;
             return self.child_slot_count();
@@ -4339,16 +4345,6 @@ impl GraphwarRootNode {
             self.audio_tick_override_nanos,
             &combined,
         );
-    }
-
-    /// 查找全局 `/root/App` 过渡桥节点（仅客户端运行期存在，独立单测场景下为 `None`）。
-    fn app_node(&self) -> Option<Gd<Node>> {
-        let self_node = self.to_gd().upcast::<Node>();
-        if !self_node.is_inside_tree() {
-            return None;
-        }
-        let root = self_node.get_tree().get_root()?;
-        root.get_node_or_null("App")
     }
 
     /// 真场景模式下挂载 `ButtonManager`：递归收集所有子孙 `GraphwarButton` 并压入原生回调闭包。
@@ -4583,14 +4579,6 @@ impl GraphwarRootNode {
         self.deferred_log = deferred;
         self.visibility_writes += writes;
         self.last_queried = GString::from(screen.name());
-        if let Some(mut app) = self.app_node() {
-            if app.has_method("_on_root_screen_changed") {
-                app.call_deferred(
-                    "_on_root_screen_changed",
-                    &[GString::from(screen.name()).to_variant(), false.to_variant()],
-                );
-            }
-        }
     }
 
     fn show_pop_up_internal(&mut self, popup: Screen) {
@@ -4603,14 +4591,6 @@ impl GraphwarRootNode {
             let _ = apply_show_pop_up(&mut host, popup.name());
         }
         self.visibility_writes += writes;
-        if let Some(mut app) = self.app_node() {
-            if app.has_method("_on_root_screen_changed") {
-                app.call_deferred(
-                    "_on_root_screen_changed",
-                    &[GString::from(popup.name()).to_variant(), true.to_variant()],
-                );
-            }
-        }
     }
 
     fn set_disconnected_label_text(&mut self, reason: &str) {
@@ -4687,9 +4667,6 @@ impl GraphwarRootNode {
         }
         if let Some(plane) = &mut self.play_plane {
             plane.set("game_client_present", &false.to_variant());
-        }
-        if let Some(mut app) = self.app_node() {
-            app.set("online", &false.to_variant());
         }
         self.clear_live_play_visuals();
         self.control_state.previous_game_state = None;
@@ -4843,12 +4820,6 @@ impl GraphwarRootNode {
                 if let Some(info) = setup_ctrl.borrow().to_broadcast(port) {
                     let _ = backend.set_live_lan_room_info(info, port);
                 }
-            }
-        }
-        let snapshot = setup_ctrl.borrow().snapshot_dict();
-        if let Some(mut app) = self.app_node() {
-            if app.has_method("_sync_setup_state_from_root") {
-                app.call("_sync_setup_state_from_root", &[snapshot.to_variant()]);
             }
         }
     }
@@ -5292,28 +5263,6 @@ impl GraphwarRootNode {
                 }
             },
         );
-        let human_won = match winner_byte {
-            0 => overview.has_local_team1 && !overview.has_local_team2,
-            1 => overview.has_local_team2 && !overview.has_local_team1,
-            _ => false,
-        };
-        let winner_team = if winner_byte <= 1 {
-            i64::from(winner_byte)
-        } else {
-            -1
-        };
-        if let Some(mut app) = self.app_node() {
-            if app.has_method("_on_root_match_ended") {
-                app.call_deferred(
-                    "_on_root_match_ended",
-                    &[
-                        human_won.to_variant(),
-                        winner_team.to_variant(),
-                        i64::from(winner_byte).to_variant(),
-                    ],
-                );
-            }
-        }
     }
 
     fn dispatch_setup_outbound_c2s(&mut self) {
@@ -5912,12 +5861,6 @@ impl GraphwarRootNode {
                         }
                     }
                 }
-                let snapshot = setup_ctrl.borrow().snapshot_dict();
-                if let Some(mut app) = self.app_node() {
-                    if app.has_method("_sync_setup_state_from_root") {
-                        app.call("_sync_setup_state_from_root", &[snapshot.to_variant()]);
-                    }
-                }
             }
         }
         self.dispatch_setup_outbound_c2s();
@@ -6288,6 +6231,32 @@ impl INode for GraphwarRootNode {
         }
     }
 
+    fn enter_tree(&mut self) {
+        // Headless dummy DisplayServer starts at 64x64, where the recovered
+        // ExtraOptionsHBox/ExtraOptionPad item_rect_changed feedback loop oscillates
+        // and overflows Godot's message queue during full main.tscn boot.
+        if DisplayServer::singleton().get_name().to_string() == "headless"
+            && self.base().get_node_or_null("VBoxContainer").is_some()
+        {
+            if let Some(mut win) = self.base().get_window() {
+                let sz = win.get_size();
+                if sz.x < 100 || sz.y < 100 {
+                    win.set_size(Vector2i::new(1920, 1160));
+                }
+            }
+        }
+    }
+
+    fn unhandled_key_input(&mut self, event: Gd<InputEvent>) {
+        if let Ok(key_ev) = event.try_cast::<InputEventKey>() {
+            if self.live_handle_unhandled_key(Some(key_ev)) {
+                if let Some(mut vp) = self.base().get_viewport() {
+                    vp.set_input_as_handled();
+                }
+            }
+        }
+    }
+
     /// `_ready`：扫描 `ScreensControl`、先挂载 `ButtonManager`、再挂载 `GraphwarCampaignControl`、
     /// `GodotPlayScreenHost`、`GodotAudioControl`、`LivePlayerScreenControl`、`LiveLobbyControl`、
     /// `LiveReplayScreenControl` 与 `LiveSetupControl`，最后设置 `VersionLabel`。
@@ -6316,21 +6285,8 @@ impl INode for GraphwarRootNode {
         while let Ok(cmd) = self.button_rx.try_recv() {
             pending.push(cmd);
         }
-        if !pending.is_empty() {
-            let mut all_actions = VarArray::new();
-            for cmd in pending {
-                let actions = self.dispatch_command_collecting_actions(&cmd, true);
-                for action in actions.iter_shared() {
-                    all_actions.push(&action);
-                }
-            }
-            if !all_actions.is_empty() {
-                if let Some(mut app) = self.app_node() {
-                    if app.has_method("_apply_root_actions") {
-                        app.call_deferred("_apply_root_actions", &[all_actions.to_variant()]);
-                    }
-                }
-            }
+        for cmd in pending {
+            let _ = self.dispatch_command_collecting_actions(&cmd, true);
         }
 
         let mut pending_fires = Vec::new();

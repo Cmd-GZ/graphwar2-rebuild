@@ -82,9 +82,9 @@ case "$mode" in
             echo "[run.sh] 注意：没检测到完整的 client/assets/，图标/字体断言会被显式跳过" >&2
         fi
         if [ "$mode" = "selftest" ]; then
-            exec "$godot" --headless --path "$here" -- --selftest
+            exec "$godot" --headless --path "$here" --script res://tools/selftest_runner.gd -- --selftest
         fi
-        exec "$godot" --headless --path "$here" -- --dump-tree
+        exec "$godot" --headless --path "$here" --script res://tools/selftest_runner.gd -- --dump-tree
         ;;
     *)  echo "unknown mode: $mode (assets|gui|selftest|dump|shots)" >&2; exit 2 ;;
 esac

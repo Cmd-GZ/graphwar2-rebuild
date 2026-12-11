@@ -11,10 +11,60 @@ extends Node
 var _checks := 0
 var _failures: Array[String] = []
 var _skipped: Array[String] = []
-var _main: Control
+var _main: Node
+var _assets_ok := false
 
-func run(main: Control) -> int:
+const _BASE_SCREENS := [
+	"MainMenu", "PlayScreen", "Campaign", "LanLobby", "GameSetup", "PlayerScreen", "ReplayLobby",
+]
+const _POPUP_SCREENS := [
+	"ChatPopUp", "JoinIpPopUp", "ConnectingPopUp", "DisconnectedPopUp",
+	"JoinLevelPopUp", "AddBotPopUp", "EndGamePopUp", "ConfirmPlayExitPopUp",
+]
+const _PLAYER_CONFIG_PATH := "user://player.config"
+const _CAMPAIGN_SAVE_PATH := "user://campaign.save"
+const _LEGACY_CFG_PATH := "user://gw2_client.cfg"
+const _COL_PANEL := Color(0.101961, 0.231373, 0.176471)
+const _KERNEL_CLASS := "GW2Rebuild"
+const _TIME_DEFAULT := 1
+const _TIME_3M := 3
+const _TIME_SECONDS := [30, 60, 120, 180, 300, 0]
+
+const _TEXTURE_EXTS := ["ctex", "png", "webp", "svg"]
+const _FONT_EXTS := ["fontdata", "ttf", "otf", "res", "tres"]
+const _ALL_REFERENCED_ICON_PATHS := [
+	"return", "no_chat", "view_chat", "no_chat_new_chat", "unlock", "lock",
+	"x", "plus", "minus", "arrow_left", "arrow_right", "empty_soldier", "empty_set",
+	"arrow_left_bar", "arrow_right_bar", "delete_left", "delete_right",
+	"show_extra_buttons", "hide_extra_buttons", "view_names", "hide_names",
+	"view_recent_functions", "view_single_function", "view_all_functions",
+	"mute", "unmute", "play_option", "pause_option", "skip_backward_option",
+	"skip_forward_option", "share_screenshot", "share_summary", "share_video",
+	"add_bot_option", "fx_option", "dx_dy_option", "turns_sequential", "turns_simultaneous",
+	"turn_30s", "turn_1m", "turn_2m", "turn_3m", "turn_5m", "turn_inf",
+	"axis_option_0", "axis_option_1", "axis_option_2", "axis_option_3",
+	"skins/blue", "skins/gray", "skins/pink", "skins/purple", "skins/red",
+	"skins/target", "skins/white_skin", "skins/yellow", "skins/green",
+	"skins/light_green", "skins/true_purple", "skins/brown", "skins/calico",
+	"skins/wargod", "skins/arrow", "skins/face_paint_1", "skins/face_paint_2",
+	"skins/bot_0", "skins/bot_1", "skins/bot_2", "skins/bot_3", "skins/bot_4", "skins/bot_5",
+	"faces/no_face", "faces/anime_eyes", "faces/regular_eyes", "faces/blue_eyes",
+	"faces/green_eyes", "faces/purple_eyes", "faces/aviator_glare", "faces/cute_eyes",
+	"faces/nerd_glasses", "faces/mustache", "faces/baggy_eyes", "faces/asian",
+	"faces/cat_eyes", "faces/eye_patch", "faces/baby_eyes", "faces/alien_eyes",
+	"hats/no_hat", "hats/soldier_helmet", "hats/blonde_boy", "hats/blonde_girl",
+	"hats/brunette_girl", "hats/brown_boy", "hats/anime_hair", "hats/mohawk",
+	"hats/mohawk_red", "hats/cowboy", "hats/straw_hat", "hats/powdered_wig",
+	"hats/ponytail", "hats/witch_hat", "hats/hood", "hats/horned_helmet",
+	"hats/hair_band", "hats/cat_ears", "hats/unicorn", "hats/roman_helmet",
+	"hats/chef_hat", "hats/top_hat", "hats/tricone", "hats/asian_hat",
+	"hats/mad_hair", "hats/baseball_cap", "hats/crown", "hats/antenna_0",
+	"ranks/rank_0", "basic_soldier",
+]
+
+func run(main: Node) -> int:
 	_main = main
+	_assets_ok = _check_assets_ready()
 	# 清掉上一次运行留下的服务端日志：残留状态不跨运行存在（`docs/18` §10.3.2）
 	_prune_server_logs()
 	# 让布局至少跑两帧（字号缩放依赖 viewport 尺寸）
@@ -162,49 +212,220 @@ func _expect(cond: bool, what: String) -> bool:
 		_failures.append(what)
 	return cond
 
+func _native_root() -> Node:
+	if _main != null and is_instance_valid(_main):
+		return _main
+	return get_node_or_null("/root/GraphwarRootNode")
+
+func _screens_control() -> Node:
+	var root := _native_root()
+	return root.get_node_or_null("VBoxContainer/ScreensControl") if root != null else null
+
 func _screen(name: String) -> Control:
-	var app_node := get_node_or_null("/root/App")
-	if app_node == null:
-		return null
-	return app_node.screens.get(name)
+	var sc := _screens_control()
+	return sc.get_node_or_null(name) as Control if sc != null else null
+
+func _all_screens() -> Dictionary:
+	var out := {}
+	var sc := _screens_control()
+	if sc != null:
+		for ch in sc.get_children():
+			if ch is Control:
+				out[String(ch.name)] = ch
+	return out
 
 func _command(cmd: String) -> void:
-	get_node("/root/App").command(cmd)
+	if cmd == "":
+		return
+	var root := _native_root()
+	if root != null and root.has_method("dispatch_button_command"):
+		root.call("dispatch_button_command", cmd)
 
-## ---------------------------------------------------------------- 按钮：**两种类都认**
-##
-## 为什么必须认两种（`docs/06-verification.md` (6-92.1)）：原版 `.tscn` 里的按钮是 **GDExtension 原生类
-## `GraphwarButton`**（`recovered-src/*.tscn` 的 `type="GraphwarButton"` 极密：`play_screen`
-## 58 处、`GameSetup` 11、`add_bot_pop_up` 9、`join_level_pop_up` 8、`lan_lobby` 7…），
-## 而 `GwButton` 只是 `extends Button` 的**我方仿制类**（`client/src/ui/gw_button.gd` 自述
-## "复刻原版契约，不是实现"）。原版 `.tscn` 一装进 `client/`，那一屏的按钮就不再是 `GwButton`。
-##
-## ⇒ 下面这几条断言**此前测的是我方仿制品**（而不是原版类）。现在改成"原版类与我方仿制类
-##   都算按钮"，判据（节点名 / `input_text` / 数量 / 布局）一个字都没放松，条数只增不减。
-func _is_button(n: Node) -> bool:
-	if n == null:
+func _close_all_popups() -> void:
+	var root := _native_root()
+	if root == null:
+		return
+	for p in _POPUP_SCREENS:
+		root.call("set_screen_visible", p, false)
+
+func _connect_to(address: String) -> bool:
+	var root := _native_root()
+	if root == null or not root.has_method("live_connect_remote"):
 		return false
-	if n is GwButton:
-		return true
-	return n.get_class() == "GraphwarButton"
+	return bool(root.call("live_connect_remote", address, true))
 
-## 取按钮的 `input_text`：原生类读导出属性（`get("input_text")`），仿制类直接读字段。
-func _button_input_text(n: Node) -> String:
-	if n == null:
+func _is_online() -> bool:
+	var root := _native_root()
+	if root == null or not bool(root.call("live_client_active")):
+		return false
+	var st := int(root.call("live_game_state_byte"))
+	return int(root.call("app_mode")) == 2 and st >= 1 and st <= 6
+
+func _current_base_screen() -> String:
+	for sname in _BASE_SCREENS:
+		var scr := _screen(sname)
+		if scr != null and scr.visible:
+			return sname
+	return ""
+
+# ---------------------------------------------------------------- 测试专用资产/内核辅助（不进运行时）
+
+func _assets_dir() -> String:
+	var override := OS.get_environment("GW2_ASSET_DIR")
+	return override if override.begins_with("res://") else "res://assets"
+
+func _assets_find(rel: String, exts: Array) -> String:
+	var base := _assets_dir().path_join(rel)
+	for ext in exts:
+		var p := "%s.%s" % [base, String(ext)]
+		if FileAccess.file_exists(p):
+			return p
+	return ""
+
+func _assets_check(rels: Array) -> Array[String]:
+	var bad: Array[String] = []
+	for rel in rels:
+		var r := String(rel)
+		if _assets_find(r, _TEXTURE_EXTS) == "" and _assets_find(r, _FONT_EXTS) == "":
+			bad.append(r)
+	return bad
+
+func _check_assets_ready() -> bool:
+	if not FileAccess.file_exists(_assets_dir().path_join("MANIFEST.tsv")):
+		return false
+	var need: Array = []
+	need.append_array(_ALL_REFERENCED_ICON_PATHS)
+	need.append("button_font")
+	need.append("EraserRegular")
+	return _assets_check(need).is_empty()
+
+func _assets_texture(rel: String) -> Texture2D:
+	var p := _assets_find(rel, _TEXTURE_EXTS)
+	if p == "":
+		return null
+	return load(p) as Texture2D
+
+func _assets_font(rel: String) -> Font:
+	var p := _assets_find(rel, _FONT_EXTS)
+	if p == "":
+		return null
+	return load(p) as Font
+
+func _assets_original_settings() -> Dictionary:
+	var p := _assets_dir().path_join("original_project_settings.json")
+	if not FileAccess.file_exists(p):
+		return {}
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(p))
+	return parsed if parsed is Dictionary else {}
+
+func _core_kernel_methods() -> PackedStringArray:
+	var names := PackedStringArray()
+	if not ClassDB.class_exists(_KERNEL_CLASS):
+		return names
+	var obj: Object = ClassDB.instantiate(_KERNEL_CLASS)
+	if obj == null:
+		return names
+	for m in obj.get_method_list():
+		var n := String(m.name)
+		if not n.begins_with("_"):
+			names.append(n)
+	return names
+
+func _core_kernel_available() -> bool:
+	return _core_kernel_methods().has("path_calculate")
+
+func _core_kernel_has_path_calculate_mode() -> bool:
+	return _core_kernel_methods().has("path_calculate_mode")
+
+func _core_format_offset(offset: float) -> String:
+	if is_nan(offset):
 		return ""
-	if n is GwButton:
-		return String((n as GwButton).input_text)
-	if n.get_class() == "GraphwarButton":
+	var sign_str := "+" if offset >= 0.0 else "-"
+	return "%s %.3f" % [sign_str, absf(offset)]
+
+func _core_calculate_path(expr_text: String, start: Vector2, direction: float,
+		mode: String = "normal") -> Dictionary:
+	var mode_name := mode.strip_edges().to_lower()
+	if mode_name != "normal" and mode_name != "ode":
+		return {
+			"ok": false, "points": PackedVector2Array(), "offset": NAN,
+			"mode": mode_name, "source": "mode", "note": "unknown mode",
+		}
+	if not ClassDB.class_exists(_KERNEL_CLASS):
+		return {
+			"ok": false, "points": PackedVector2Array(), "offset": NAN,
+			"mode": mode_name, "source": "none", "note": "kernel unavailable",
+		}
+	var obj: Object = ClassDB.instantiate(_KERNEL_CLASS)
+	if obj == null:
+		return {
+			"ok": false, "points": PackedVector2Array(), "offset": NAN,
+			"mode": mode_name, "source": "none", "note": "kernel instantiate failed",
+		}
+	var res: Variant = obj.call("path_calculate_mode", expr_text, start.x, start.y, direction, mode_name) \
+		if mode_name == "ode" else obj.call("path_calculate", expr_text, start.x, start.y, direction)
+	if res is Dictionary and bool(res.get("ok", false)):
+		return {
+			"ok": true,
+			"points": res.get("points", PackedVector2Array()),
+			"offset": float(res.get("offset", NAN if mode_name == "ode" else 0.0)),
+			"mode": mode_name,
+			"source": "kernel",
+			"note": "kernel",
+		}
+	return {
+		"ok": false, "points": PackedVector2Array(), "offset": NAN,
+		"mode": mode_name, "source": "kernel",
+		"note": String(res.get("error", "unknown")) if res is Dictionary else "non_dict",
+	}
+
+func _core_flat_sizes(items: Array, key: String, fallback: float) -> PackedFloat64Array:
+	var flat := PackedFloat64Array()
+	flat.resize(items.size() * 3)
+	for i in items.size():
+		var it: Dictionary = items[i]
+		var p: Vector2 = it.pos
+		flat[i * 3 + 0] = p.x
+		flat[i * 3 + 1] = p.y
+		flat[i * 3 + 2] = float(it.get(key, fallback))
+	return flat
+
+func _core_hit_test(points: PackedVector2Array, soldiers: Array, obstacles: Array = []) -> Dictionary:
+	if points.size() < 2 or not ClassDB.class_exists(_KERNEL_CLASS):
+		return {"ok": false, "hits": [], "hit_points": PackedVector2Array(),
+			"first_hit": -1, "stop": Vector2.ZERO, "blocked": false, "source": "none"}
+	var obj: Object = ClassDB.instantiate(_KERNEL_CLASS)
+	var res: Variant = obj.call("hit_test", points,
+		_core_flat_sizes(obstacles, "size", 0.0), _core_flat_sizes(soldiers, "radius", 0.5))
+	if res is Dictionary and bool(res.get("ok", false)):
+		var hits: Array[int] = []
+		for v in res.get("hits", []):
+			hits.append(int(v))
+		return {
+			"ok": true, "hits": hits,
+			"hit_points": res.get("hit_points", PackedVector2Array()),
+			"first_hit": int(res.get("first_hit", -1)),
+			"stop": res.get("stop", Vector2.ZERO),
+			"blocked": bool(res.get("blocked", false)),
+			"source": "kernel",
+		}
+	return {"ok": false, "hits": [], "hit_points": PackedVector2Array(),
+		"first_hit": -1, "stop": Vector2.ZERO, "blocked": false, "source": "kernel"}
+
+func _format_clock(seconds_left: float) -> String:
+	var total := int(floor(maxf(seconds_left, 0.0)))
+	return "%02d:%02d" % [total / 60, total % 60]
+
+func _is_button(n: Node) -> bool:
+	return n != null and n.get_class() == "GraphwarButton"
+
+func _button_input_text(n: Node) -> String:
+	if n != null and n.get_class() == "GraphwarButton":
 		return String(n.get("input_text"))
 	return ""
 
-## 取按钮的**长按**命令键（`FireButton` 是 `long_press_input_text = "fire"`）。
 func _button_long_press_text(n: Node) -> String:
-	if n == null:
-		return ""
-	if n is GwButton:
-		return String((n as GwButton).long_press_input_text)
-	if n.get_class() == "GraphwarButton":
+	if n != null and n.get_class() == "GraphwarButton":
 		return String(n.get("long_press_input_text"))
 	return ""
 
@@ -404,7 +625,6 @@ var _diag := OS.get_environment("GW2_SELFTEST_DIAG") == "1"
 func _diag_line(tag: String) -> void:
 	if not _diag:
 		return
-	var app_node := get_node_or_null("/root/App")
 	var native_root := _net_root()
 	var lobby := _screen("LanLobby")
 	var list: Node = null
@@ -445,7 +665,7 @@ func _diag_line(tag: String) -> void:
 		(int(native_root.call("lan_room_count")) if native_root != null else -1),
 		(int(native_root.call("lan_packets_received")) if native_root != null else -1),
 		("yes" if has_local else "no"),
-		("yes" if (app_node != null and app_node.online) else "no")])
+		("yes" if _is_online() else "no")])
 
 func _diag_arm() -> void:
 	if not _diag:
@@ -649,11 +869,11 @@ func _test_player_screen() -> void:
 	var skins_vbox := screen.find_child("SkinsVbox", true, false)
 	var faces_vbox := screen.find_child("FacesVbox", true, false)
 	var hats_vbox := screen.find_child("HatsVbox", true, false)
-	_expect(_count_buttons(skins_vbox) == GwStore.SKIN_COUNT,
+	_expect(_count_buttons(skins_vbox) == 15,
 		"皮肤按钮 15 个（实际 %d）" % _count_buttons(skins_vbox))
-	_expect(_count_entries(faces_vbox) == GwStore.FACE_COUNT,
+	_expect(_count_entries(faces_vbox) == 15,
 		"脸格子 15 个（实际 %d）" % _count_entries(faces_vbox))
-	_expect(_count_entries(hats_vbox) == GwStore.HAT_COUNT,
+	_expect(_count_entries(hats_vbox) == 27,
 		"帽子格子 27 个（实际 %d）" % _count_entries(hats_vbox))
 	# 观测（docs/104 §5.2）：PlayerScreen 运行时比静态多 141 个 GraphwarButton
 	# = 皮肤 15 + Faces 15×3 + Hats 27×3；再加静态的 3 个（返回对 2 + Unlock 1）= 144。
@@ -668,11 +888,11 @@ func _test_player_screen() -> void:
 		name_edit.text = "selftest-user"
 		name_edit.emit_signal("text_changed", "selftest-user")
 		await _frames(2)
-		var app_node := get_node("/root/App")
-		app_node.sync_profile()
-		_expect(String(app_node.store.profile.name) == "selftest-user", "改名同步到 App 镜像")
-		var cfg_text := FileAccess.get_file_as_string(GwStore.PLAYER_CONFIG_PATH) \
-			if FileAccess.file_exists(GwStore.PLAYER_CONFIG_PATH) else ""
+		var root_node := _native_root()
+		_expect(root_node != null and String(root_node.call("player_config_name")) == "selftest-user",
+			"改名同步到 Rust GraphwarPlayerConfig")
+		var cfg_text := FileAccess.get_file_as_string(_PLAYER_CONFIG_PATH) \
+			if FileAccess.file_exists(_PLAYER_CONFIG_PATH) else ""
 		_expect(cfg_text.contains("name: selftest-user\n"),
 			"改名经 Rust GraphwarPlayerConfig 写入 user://player.config")
 
@@ -750,15 +970,16 @@ func _test_ui_text_and_measured_geometry() -> void:
 	# --- 1. 界面文本里不许有内部标记 ---
 	var markers := ["docs/", "§", "TODO", "占位", "未观测"]
 	var bad: Array[String] = []
-	var app_node := get_node_or_null("/root/App")
-	if app_node != null:
-		for screen_name in app_node.screens:
-			_scan_internal_text(app_node.screens[screen_name], markers, bad)
+	var all_scr := _all_screens()
+	for screen_name in all_scr:
+		_scan_internal_text(all_scr[screen_name], markers, bad)
 	_expect(bad.is_empty(), "界面文本里没有内部标记（命中 %d 处：%s）"
 		% [bad.size(), str(bad.slice(0, 3))])
-	var violations: Array = app_node.internal_text_violations if app_node != null else []
-	_expect(violations.is_empty(), "气泡文本里没有内部标记（命中 %d 条：%s）"
-		% [violations.size(), str(violations.slice(0, 3))])
+	var root_n := _native_root()
+	_expect(get_node_or_null("/root/App") == null
+		and root_n != null and root_n.find_child("Toast", true, false) == null
+		and root_n.find_child("DebugOverlay", true, false) == null,
+		"纯原版 main.tscn 无 /root/App 及自造 Toast/DebugOverlay 节点")
 
 	# --- 2. 玩家页：格子边长 / 白卡 / 隐藏块 ---
 	var player := _screen("PlayerScreen")
@@ -862,22 +1083,21 @@ func _test_ui_text_and_measured_geometry() -> void:
 ##   * 模式图标底：`axis_button_theme.tres` 四个态全指向 `axis_menu_icon_theme.tres`
 ##     = **白底** + 3px 黑边 + 圆角 10；另外三个是 `#1A3B2D`（两份 `.tres` 可逐字段读）。
 func _test_tab_fix() -> void:
-	var app_node := get_node_or_null("/root/App")
+	var native_root := _native_root()
 
-	# ---- 1) Faces / Hats：三层结构 + 皮肤层跟着 profile.skin 走 ----
+	# ---- 1) Faces / Hats：三层结构 + 皮肤层跟着 player_config.skin 走 ----
 	_command("player_settings")
 	await _frames(3)
 	var player := _screen("PlayerScreen")
-	if player == null or app_node == null:
-		_expect(false, "PlayerScreen / App 存在（tab-fix 组）")
+	if player == null or native_root == null:
+		_expect(false, "PlayerScreen / GraphwarRootNode 存在（tab-fix 组）")
 		return
-	app_node.sync_profile()
-	var want_skin := int(app_node.store.profile.skin)
+	var want_skin := String(native_root.call("player_config_skin"))
 	var entries := 0
 	var layered := 0
 	var cards_clean := 0
 	var layers_now := 0
-	var want_icon := GwIcons.get_icon("skin_%d" % want_skin)
+	var want_icon := _assets_texture("skins/" + want_skin)
 	for grid_name in ["FacesVbox", "HatsVbox"]:
 		var grid := player.find_child(String(grid_name), true, false)
 		if grid == null:
@@ -897,15 +1117,13 @@ func _test_tab_fix() -> void:
 	# 观测（`docs/104` §5.2）：42 格（Faces 15 + Hats 27），每格 3 个按钮
 	_expect(entries == 42 and layered == 42,
 		"Faces/Hats 42 格都是三层（白卡 + 皮肤层 + 图标层，实际 %d/%d）" % [layered, entries])
-	# `shop_button_entry.tscn` 里根节点 `GraphwarButton` **没有** icon：白卡只画底色，
-	# 皮肤只由 `SkinBackgroundButton` 画一层（两处都画 = 同一个圆叠两次 alpha）。
 	_expect(cards_clean == entries,
 		"白卡层不带皮肤图标（皮肤只画一层，实际 %d/%d 干净）" % [cards_clean, entries])
 	_expect(layers_now == entries,
-		"Faces/Hats 每格皮肤层 = 当前皮肤 skin_%d（实际 %d/%d）" % [want_skin, layers_now, entries])
+		"Faces/Hats 每格皮肤层 = 当前皮肤 %s（实际 %d/%d）" % [want_skin, layers_now, entries])
 
 	# 换皮肤：点 Skins 页里**另一张**皮肤，Faces/Hats 必须**立刻**跟着换（原版 Rust skin_button_pressed）。
-	var target := -1
+	var target_skin := ""
 	var target_button: Button = null
 	var want_button: Button = null
 	var skins_vbox := player.find_child("SkinsVbox", true, false)
@@ -914,23 +1132,17 @@ func _test_tab_fix() -> void:
 			for b in (row as Node).get_children():
 				if not (b is Button):
 					continue
-				var ic := (b as Button).icon
-				if ic == want_icon and want_button == null:
+				var bskin := String(b.get("input_text"))
+				if bskin == want_skin and want_button == null:
 					want_button = b as Button
-				if target_button != null or ic == null or ic == want_icon:
-					continue
-				for i in GwIcons.SKINS.size():
-					if GwIcons.SKINS[i] == "skins/gray" or GwIcons.SKINS[i] == "skins/target":
-						continue      # 这两张不在网格里（`docs/129` §2.2）
-					if GwIcons.get_icon("skin_%d" % i) == ic:
-						target = i
-						target_button = b as Button
-						break
+				if target_button == null and bskin != "" and bskin != want_skin:
+					target_skin = bskin
+					target_button = b as Button
 	if target_button != null:
 		target_button.emit_signal("pressed")
 		await _frames(2)
 	var switched := 0
-	var target_icon := GwIcons.get_icon("skin_%d" % target)
+	var target_icon := _assets_texture("skins/" + target_skin)
 	for grid_name in ["FacesVbox", "HatsVbox"]:
 		var grid := player.find_child(String(grid_name), true, false)
 		if grid == null:
@@ -940,9 +1152,9 @@ func _test_tab_fix() -> void:
 				var skin_layer := (entry as Node).find_child("SkinBackgroundButton", true, false) as Button
 				if skin_layer != null and skin_layer.icon == target_icon:
 					switched += 1
-	_expect(target >= 0 and switched == entries,
-		"点 Skins 页的第 %d 号皮肤 ⇒ Faces/Hats %d 格立刻换成它（实际 %d）"
-		% [target, entries, switched])
+	_expect(target_skin != "" and switched == entries,
+		"点 Skins 页的 %s 皮肤 ⇒ Faces/Hats %d 格立刻换成它（实际 %d）"
+		% [target_skin, entries, switched])
 	# 还原：点回原皮肤按钮（走真实 Rust skin_button_pressed），再离开并重新进入本屏校验持久态。
 	if want_button != null:
 		want_button.emit_signal("pressed")
@@ -951,7 +1163,6 @@ func _test_tab_fix() -> void:
 	await _frames(2)
 	_command("player_settings")
 	await _frames(3)
-	app_node.sync_profile()
 	var reentered := 0
 	for grid_name in ["FacesVbox", "HatsVbox"]:
 		var grid := player.find_child(String(grid_name), true, false)
@@ -962,9 +1173,9 @@ func _test_tab_fix() -> void:
 				var skin_layer := (entry as Node).find_child("SkinBackgroundButton", true, false) as Button
 				if skin_layer != null and skin_layer.icon == want_icon:
 					reentered += 1
-	_expect(int(app_node.store.profile.skin) == want_skin and reentered == entries,
-		"重新进入玩家页后皮肤恢复 skin_%d（实际 %d/%d 格，profile=%d）"
-		% [want_skin, reentered, entries, int(app_node.store.profile.skin)])
+	_expect(String(native_root.call("player_config_skin")) == want_skin and reentered == entries,
+		"重新进入玩家页后皮肤恢复 %s（实际 %d/%d 格，profile=%s）"
+		% [want_skin, reentered, entries, String(native_root.call("player_config_skin"))])
 	_command("exit_player_settings")
 	await _frames(2)
 
@@ -1048,9 +1259,9 @@ func _test_tab_fix() -> void:
 					and sb.border_width_left == 3:
 				white_ok += 1
 		else:
-			if absf(sb.bg_color.r - GwThemeFactory.COL_PANEL.r) < 0.01 \
-					and absf(sb.bg_color.g - GwThemeFactory.COL_PANEL.g) < 0.01 \
-					and absf(sb.bg_color.b - GwThemeFactory.COL_PANEL.b) < 0.01 \
+			if absf(sb.bg_color.r - _COL_PANEL.r) < 0.01 \
+					and absf(sb.bg_color.g - _COL_PANEL.g) < 0.01 \
+					and absf(sb.bg_color.b - _COL_PANEL.b) < 0.01 \
 					and sb.border_width_left == 3:
 				dark_ok += 1
 	_expect(modes.size() == 4 and white_ok == 1,
@@ -1101,11 +1312,11 @@ func _test_game_setup() -> void:
 		"Rust LiveSetupControl 已挂载到 GameSetup + ChatPopUp")
 	_expect(screen.get_script() == null and _screen("ChatPopUp").get_script() == null,
 		"GameSetup 与 ChatPopUp 已退役仿制 .gd，完全由原版 .tscn + Rust 驱动")
-	var app_node := get_node("/root/App")
-	_expect(app_node.state.players.size() == 1, "建房后玩家表 1 人（实际 %d）" % app_node.state.players.size())
+	var snap0: Dictionary = native_root.call("setup_state_snapshot")
+	var players0: Array = Array(snap0.get("players", []))
+	_expect(players0.size() == 1, "建房后玩家表 1 人（实际 %d）" % players0.size())
 
 	# 验证 RankIcon 链（LocalPlayerManager -> CampaignControl -> RankRequest(66) -> RankInfo(67)）
-	var snap0: Dictionary = native_root.call("setup_state_snapshot")
 	_expect(int(snap0.get("rank_requests_sent", 0)) == 1 and int(snap0.get("local_rank", -1)) >= 0,
 		"人类玩家建房触发 RankRequest(66) -> RankInfo(67)（reqs=%d, rank=%d）"
 		% [int(snap0.get("rank_requests_sent", 0)), int(snap0.get("local_rank", -1))])
@@ -1163,12 +1374,13 @@ func _test_game_setup() -> void:
 
 	# LockButton 原生回调切换锁定态
 	var lock_btn := _find_button(screen, "LockButton")
-	var lock_before := bool(app_node.state.locked)
+	var lock_before := bool((native_root.call("setup_state_snapshot") as Dictionary).get("locked", false))
 	if lock_btn != null:
 		lock_btn.emit_signal("pressed")
 		await _frames(2)
-	_expect(app_node.state.locked == (not lock_before),
-		"LockButton 原生回调切换房间锁定态（%s -> %s）" % [str(lock_before), str(app_node.state.locked)])
+	var lock_after := bool((native_root.call("setup_state_snapshot") as Dictionary).get("locked", false))
+	_expect(lock_after == (not lock_before),
+		"LockButton 原生回调切换房间锁定态（%s -> %s）" % [str(lock_before), str(lock_after)])
 	if lock_btn != null:
 		lock_btn.emit_signal("pressed")
 		await _frames(2)
@@ -1176,14 +1388,17 @@ func _test_game_setup() -> void:
 	# 验证 team1_entry 行内按钮原生回调（AddSoldierButton / RemoveSoldierButton）
 	var add_sol_btn: Button = t1_container.find_child("AddSoldierButton", true, false) as Button if t1_container != null else null
 	var rem_sol_btn: Button = t1_container.find_child("RemoveSoldierButton", true, false) as Button if t1_container != null else null
-	var sol_before := int(app_node.state.players[0]["soldiers"])
+	var players_sol: Array = Array((native_root.call("setup_state_snapshot") as Dictionary).get("players", []))
+	var sol_before := int((players_sol[0] as Dictionary).get("soldiers", 0)) if players_sol.size() > 0 else -1
 	if add_sol_btn != null and rem_sol_btn != null:
 		add_sol_btn.emit_signal("pressed")
 		await _frames(2)
-		var sol_after_add := int(app_node.state.players[0]["soldiers"])
+		var p_add: Array = Array((native_root.call("setup_state_snapshot") as Dictionary).get("players", []))
+		var sol_after_add := int((p_add[0] as Dictionary).get("soldiers", 0)) if p_add.size() > 0 else -1
 		rem_sol_btn.emit_signal("pressed")
 		await _frames(2)
-		var sol_after_rem := int(app_node.state.players[0]["soldiers"])
+		var p_rem: Array = Array((native_root.call("setup_state_snapshot") as Dictionary).get("players", []))
+		var sol_after_rem := int((p_rem[0] as Dictionary).get("soldiers", 0)) if p_rem.size() > 0 else -1
 		_expect(sol_after_add == sol_before + 1 and sol_after_rem == sol_before,
 			"team1_entry 原生 Add/RemoveSoldierButton 回调生效（%d -> %d -> %d）"
 			% [sol_before, sol_after_add, sol_after_rem])
@@ -1191,25 +1406,27 @@ func _test_game_setup() -> void:
 		_expect(false, "team1_entry 存在 AddSoldierButton 与 RemoveSoldierButton")
 
 	# 四个选项按钮的循环（数值来自 docs/92 §6 的连点枚举）
-	var t0: int = app_node.state.time_mode
-	_expect(t0 == GwModes.TIME_DEFAULT, "时间档初值 = 1m（实际 index %d）" % t0)
+	var t0: int = int((native_root.call("setup_state_snapshot") as Dictionary).get("time_mode", -1))
+	_expect(t0 == _TIME_DEFAULT, "时间档初值 = 1m（实际 index %d）" % t0)
 	_command("")  # no-op，确认空命令不炸
 	var time_button := _find_button(screen, "TurnTimeButton")
 	if time_button != null:
 		time_button.emit_signal("pressed")
 		time_button.emit_signal("pressed")
-		await _frames(1)
-	_expect(app_node.state.time_mode == GwModes.TimeLimit.T3M,
-		"时间档按 2 次到 3 分钟档（docs/92 §6，实际 index %d）" % app_node.state.time_mode)
-	_expect(GwModes.turn_seconds(app_node.state.time_mode) == 180, "3 分钟档 = 180 秒")
-	_expect(GwModes.format_clock(180.0) == "03:00", "时钟格式 MM:SS")
+		await _frames(2)
+	var t_now: int = int((native_root.call("setup_state_snapshot") as Dictionary).get("time_mode", -1))
+	_expect(t_now == _TIME_3M,
+		"时间档按 2 次到 3 分钟档（docs/92 §6，实际 index %d）" % t_now)
+	_expect(int(_TIME_SECONDS[wrapi(t_now, 0, _TIME_SECONDS.size())]) == 180, "3 分钟档 = 180 秒")
+	_expect(_format_clock(180.0) == "03:00", "时钟格式 MM:SS")
 	var axis_button := _find_button(screen, "AxisModeButton")
-	var axis_start: int = app_node.state.axis_mode
+	var axis_start: int = int((native_root.call("setup_state_snapshot") as Dictionary).get("axis_mode", -1))
 	if axis_button != null:
 		for i in 4:
 			axis_button.emit_signal("pressed")
-		await _frames(1)
-	_expect(app_node.state.axis_mode == axis_start, "Axis 4 档循环回到初值（docs/92 §6）")
+		await _frames(2)
+	var axis_end: int = int((native_root.call("setup_state_snapshot") as Dictionary).get("axis_mode", -1))
+	_expect(axis_end == axis_start, "Axis 4 档循环回到初值（docs/92 §6）")
 
 	# 没有对手时 Start 不开始（原版静默；我们额外给提示）
 	_command("start_game")
@@ -1240,7 +1457,9 @@ func _test_game_setup() -> void:
 	if tier2 != null:
 		tier2.emit_signal("pressed")
 		await _frames(2)
-	_expect(app_node.state.players.size() == 2, "加 Bot 后玩家表 2 人（实际 %d）" % app_node.state.players.size())
+	var snap_bot: Dictionary = native_root.call("setup_state_snapshot")
+	var players_bot: Array = Array(snap_bot.get("players", []))
+	_expect(players_bot.size() == 2, "加 Bot 后玩家表 2 人（实际 %d）" % players_bot.size())
 	var t2_container := screen.find_child("Team2Container", true, false)
 	var bot_rank_rect: TextureRect = t2_container.find_child("RankIcon", true, false) as TextureRect if t2_container != null else null
 	_expect(bot_rank_rect != null
@@ -1248,7 +1467,14 @@ func _test_game_setup() -> void:
 		"Bot 行无段位，RankIcon 回退 res://hats//no_hat.svg（实际 %s）"
 		% (String(bot_rank_rect.get_meta("rank_texture_path", "")) if bot_rank_rect != null else "<null>"))
 	_expect(not bot_popup.visible, "加完 Bot 关掉 AddBotPopUp")
-	_expect(app_node.state.can_start(), "有对手后 can_start() 为真")
+	var has_t1 := false
+	var has_t2 := false
+	for p in players_bot:
+		if int((p as Dictionary).get("team", -1)) == 0:
+			has_t1 = true
+		elif int((p as Dictionary).get("team", -1)) == 1:
+			has_t2 = true
+	_expect(has_t1 and has_t2, "有对手后两队就绪可开局")
 
 	# JoinIpPopUp：地址必须带端口（原版 SocketAddr 解析，docs/92 §4.7）
 	_command("join_ip")
@@ -1268,66 +1494,59 @@ func _test_game_setup() -> void:
 ## 原则：每条断言都要能指到**真帧**里的一个数值（宿主导出的 `@@NODE` rect、或真帧量出的
 ## 墨迹 bbox / 颜色），不写"看起来对"的断言。真值来源见 `docs/137` §1–§2。
 func _test_pixel_truth_geometry() -> void:
-	# ---- 1) 默认外观：**按名字**解析，且三个名字就是真帧里那张合成的三件套 ----
-	_expect(GwIcons.SKINS[GwStore.DEFAULT_SKIN] == "skins/yellow",
-		"默认皮肤 = skins/yellow（真帧预览是黄圆，docs/137 §6）")
-	_expect(GwIcons.FACES[GwStore.DEFAULT_FACE] == "faces/regular_eyes",
-		"默认脸 = faces/regular_eyes（真帧预览眨眼式：白眼球+黑瞳）")
-	_expect(GwIcons.HATS[GwStore.DEFAULT_HAT] == "hats/soldier_helmet",
-		"默认帽子 = hats/soldier_helmet（真帧预览是深绿盔）")
-	_expect(GwStore.resolve_look("skins", "yellow") == GwIcons.SKINS.find("skins/yellow"),
-		"resolve_look() 按名字解析 = 表里 find()（不再有魔法下标）")
-	_expect(GwStore.resolve_look("skins", "no_such_skin") == -1,
-		"resolve_look() 对未知名字返回 -1（不悄悄变成 0 号皮肤）")
+	# ---- 1) 默认外观与原版 player.config 逐键兜底（直接验实时 Rust GraphwarPlayerConfig） ----
+	var native_root_cfg := _native_root()
+	var cfg_path := _PLAYER_CONFIG_PATH
+	var had_cfg := FileAccess.file_exists(cfg_path)
+	var backup := FileAccess.get_file_as_string(cfg_path) if had_cfg else ""
+	if had_cfg:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(cfg_path))
+	native_root_cfg.call("reload_player_config")
+	_expect(String(native_root_cfg.call("player_config_skin")) == "yellow",
+		"默认皮肤 = yellow（真帧预览是黄圆，docs/137 §6）")
+	_expect(String(native_root_cfg.call("player_config_face")) == "regular_eyes",
+		"默认脸 = regular_eyes（真帧预览眨眼式：白眼球+黑瞳）")
+	_expect(String(native_root_cfg.call("player_config_hat")) == "soldier_helmet",
+		"默认帽子 = soldier_helmet（真帧预览是深绿盔）")
+	_expect(_assets_texture("skins/yellow") != null or not _assets_ok,
+		"默认皮肤资产 skins/yellow 可解析")
+	_expect(_assets_texture("skins/no_such_skin") == null,
+		"未知皮肤名 skins/no_such_skin 不回退到 0 号皮肤")
 
 	# ---- 2) 原版 player.config：逐键兜底（用正版二进制实测过，docs/137 §6.2） ----
-	var saved_skin: int = GwStore.DEFAULT_SKIN
-	var saved_face: int = GwStore.DEFAULT_FACE
-	var saved_hat: int = GwStore.DEFAULT_HAT
 	var saved_name: String = "user"
-	var cfg_path := GwStore.PLAYER_CONFIG_PATH
-	var had_cfg := FileAccess.file_exists(cfg_path)
-	var backup := ""
-	if had_cfg:
-		backup = FileAccess.get_file_as_string(cfg_path)
 	var f := FileAccess.open(cfg_path, FileAccess.WRITE)
 	if f != null:
 		f.store_string("skin: red\n")
 		f.close()
-		var probe := GwStore.new()
-		probe.profile["skin"] = saved_skin
-		probe.profile["face"] = saved_face
-		probe.profile["hat"] = saved_hat
-		probe.apply_original_player_config()
-		_expect(int(probe.profile["skin"]) == GwIcons.SKINS.find("skins/red"),
-			"player.config `skin: red` ⇒ 皮肤 red（值是**名字**，按名字解析）")
-		_expect(int(probe.profile["face"]) == saved_face and int(probe.profile["hat"]) == saved_hat,
+		native_root_cfg.call("reload_player_config")
+		_expect(String(native_root_cfg.call("player_config_skin")) == "red",
+			"player.config `skin: red` ⇒ Rust GraphwarPlayerConfig 皮肤 red")
+		_expect(String(native_root_cfg.call("player_config_face")) == "regular_eyes"
+			and String(native_root_cfg.call("player_config_hat")) == "soldier_helmet",
 			"player.config 只写 skin ⇒ 脸/帽子仍是默认（**逐键兜底**，不是整份覆盖）")
-		probe.profile["skin"] = saved_skin
-		probe.profile["face"] = saved_face
-		probe.profile["hat"] = saved_hat
 		var f2 := FileAccess.open(cfg_path, FileAccess.WRITE)
 		if f2 != null:
 			f2.store_string("skin: no_such_skin\n")
 			f2.close()
-			probe.apply_original_player_config()
-			_expect(int(probe.profile["skin"]) == saved_skin,
-				"player.config 里未知皮肤名 ⇒ 保留默认（原版会让那一层不画，我们只告警，docs/137 §6.4）")
+			native_root_cfg.call("reload_player_config")
+			_expect(String(native_root_cfg.call("player_config_skin")) == "no_such_skin"
+				and String(native_root_cfg.call("player_config_face")) == "regular_eyes",
+				"player.config 里未知皮肤名原样读取且不破坏其余默认键（原版 GraphwarPlayerConfig::load 语义）")
 		else:
-			# 没有 else 的话这条断言是**静默消失**的（`docs/18` §10.3.3 的第二种少跑形态）。
-			_skip("player.config 里未知皮肤名 ⇒ 保留默认（user:// 写不进去，这条无从验）")
+			_skip("player.config 里未知皮肤名（user:// 写不进去，这条无从验）")
 	else:
-		# 同理：`user://` 不可写时，上面两条断言曾经**一条都不跑、也不留话**。
 		_skip("player.config `skin: red` ⇒ 皮肤 red（user:// 写不进去，这条无从验）")
 		_skip("player.config 只写 skin ⇒ 脸/帽子仍是默认（user:// 写不进去，这条无从验）")
-		_skip("player.config 里未知皮肤名 ⇒ 保留默认（user:// 写不进去，这条无从验）")
+		_skip("player.config 里未知皮肤名（user:// 写不进去，这条无从验）")
 	if had_cfg:
 		var fr := FileAccess.open(cfg_path, FileAccess.WRITE)
 		if fr != null:
 			fr.store_string(backup)
 			fr.close()
-	else:
+	elif FileAccess.file_exists(cfg_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(cfg_path))
+	native_root_cfg.call("reload_player_config")
 	_expect(true, "player.config 实验结束后恢复现场（name=%s）" % saved_name)
 
 	# ---- 3) 网格顺序：直接读运行期 Rust LivePlayerScreenControl 建出的按钮 input_text ----
@@ -1428,17 +1647,14 @@ func _test_pixel_truth_geometry() -> void:
 
 	# ---- 5.5) 自检**不许留污染**：删除本轮测试写出的 `user://player.config` 并经
 	# `GraphwarRootNode.reload_player_config()` 恢复默认（不留 selftest-user）。
-	var app_node2 := get_node_or_null("/root/App")
-	var native_root := get_node_or_null("/root/GraphwarRootNode")
-	if app_node2 != null and String(app_node2.store.profile.name) == "selftest-user":
-		if FileAccess.file_exists(GwStore.PLAYER_CONFIG_PATH):
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(GwStore.PLAYER_CONFIG_PATH))
-		if native_root != null and native_root.has_method("reload_player_config"):
-			native_root.call("reload_player_config")
-		app_node2.sync_profile()
-		_expect(String(app_node2.store.profile.name) != "selftest-user"
-			and int(app_node2.store.profile["skin"]) == GwStore.DEFAULT_SKIN,
-			"自检结束后 profile 恢复默认（不留 selftest-user / skin=0）")
+	var native_root := _native_root()
+	if native_root != null and String(native_root.call("player_config_name")) == "selftest-user":
+		if FileAccess.file_exists(_PLAYER_CONFIG_PATH):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(_PLAYER_CONFIG_PATH))
+		native_root.call("reload_player_config")
+		_expect(String(native_root.call("player_config_name")) != "selftest-user"
+			and String(native_root.call("player_config_skin")) == "yellow",
+			"自检结束后 profile 恢复默认（不留 selftest-user / skin=yellow）")
 
 	# ---- 6) 渲染键：与原版 project.binary 一致（本轮 0.49%→0.007% 的主因） ----
 	_expect(int(ProjectSettings.get_setting(
@@ -1619,14 +1835,27 @@ func _test_play_screen() -> void:
 	_expect(not _screen("ConfirmPlayExitPopUp").visible, "cancel_exit_play 关掉确认框")
 
 func _test_endgame() -> void:
-	var app_node := get_node("/root/App")
-	var native_root := get_node_or_null("/root/GraphwarRootNode")
+	var native_root := _native_root()
 	_expect(not ClassDB.class_exists("GwEndGame"),
 		"Batch 3B：_scaffold 类 GwEndGame 已退役删除")
-	app_node.report_match_result(false, 1)   # 玩家输、Team 2 赢（由 Rust GodotEndGamePopUpHost 填充）
+	if native_root != null:
+		native_root.call("update_end_game_pop_up", {
+			"winner_byte": 1,
+			"has_local_team1": true,
+			"has_local_team2": false,
+			"players": [
+				{"id": 1, "team": 0, "skin": "yellow", "face": "regular_eyes", "hat": "soldier_helmet"},
+				{"id": 2, "team": 1, "skin": "skins/bot_2", "face": "faces/no_face", "hat": "hats/no_hat"},
+			],
+			"positions": [
+				{"id": 1, "team": 0},
+				{"id": 2, "team": 1},
+			],
+		})
+		native_root.call("show_pop_up", "EndGamePopUp")
 	await _frames(3)
 	var popup := _screen("EndGamePopUp")
-	_expect(popup != null and popup.visible, "report_match_result → EndGamePopUp 可见")
+	_expect(popup != null and popup.visible, "update_end_game_pop_up + show_pop_up → EndGamePopUp 可见")
 	_expect(popup != null and popup.get_script() == null,
 		"Batch 3B：EndGamePopUp 无仿制 GDScript（纯原版 .tscn + Rust GodotEndGamePopUpHost）")
 	if popup != null:
@@ -1672,7 +1901,7 @@ func _test_endgame() -> void:
 			_expect(bool(tie_res.get("tie_icon_added", false))
 				and self_label.text == "YOU DID NOT WIN" and team_label.text == "Tie!"
 				and slot1 != null and slot1.visible
-				and (not _main.assets_ok or (tie_skin != null and tie_skin.texture != null)),
+				and (not _assets_ok or (tie_skin != null and tie_skin.texture != null)),
 				"Rust EndGamePopUp 平局分支：Tie! / YOU DID NOT WIN + VictoryPlayerContainer1/SkinIcon=empty_set")
 			# 纯打靶关 Team2 获胜回退（PlayerManager 无 Team2 玩家 ⇒ PlanePosManager 兜底 target）
 			var fb_res: Dictionary = native_root.call("update_end_game_pop_up", {
@@ -1692,24 +1921,20 @@ func _test_endgame() -> void:
 	_expect(_screen("MainMenu").visible, "exit_lan_lobby 回到 MainMenu")
 
 func _test_fonts_and_icons() -> void:
-	# 这三条是原有的（docs/108 §8.2「字体/图标」组），语义从"现画"改成"加载原版资产"，
-	# 判据不变：字体对象可用、图标能取到、非默认的图标名也能取到。
-	if not _main.assets_ok:
+	if not _assets_ok:
 		_skip("字体资源存在（缺 client/assets/，无从验证原版字体）")
 		_skip("图标可用（缺 client/assets/，无从验证原版图标）")
 		_skip("bot_5 图标可用（缺 client/assets/）")
 		return
-	var font := GwThemeFactory.font()
+	var font := _assets_font("button_font")
 	_expect(font != null, "字体资源存在（原版 button_font，不打包字体文件）")
-	var icon := GwIcons.get_icon("return")
+	var icon := _assets_texture("return")
 	_expect(icon != null and icon.get_width() > 0, "图标可用（原版 return.svg 的导入产物）")
-	var icon2 := GwIcons.get_icon("bot_5")
+	var icon2 := _assets_texture("skins/bot_5")
 	_expect(icon2 != null and icon2.get_width() > 0, "bot_5 图标可用（原版 skins/bot_5.svg）")
 
-## 资产层与"背景色照原版"的验收（docs/121 §3.3、§6）。
-## 这些都是**新增**断言；没有资产目录时显式跳过，绝不假装通过。
 func _test_assets_and_original_settings() -> void:
-	if not _main.assets_ok:
+	if not _assets_ok:
 		_skip("全部引用图标都能从 assets/ 解析（缺 client/assets/）")
 		_skip("assets/original_project_settings.json 可读（缺 client/assets/）")
 		_skip("原版 clear_color 与 boot_splash/bg_color 相同（缺 client/assets/）")
@@ -1718,12 +1943,12 @@ func _test_assets_and_original_settings() -> void:
 		_skip("启动画面不显示 Godot logo，与原版一致（缺 client/assets/）")
 		return
 
-	var need := GwIcons.all_referenced_paths()
-	var bad := GwAssets.check(need)
+	var need := _ALL_REFERENCED_ICON_PATHS
+	var bad := _assets_check(need)
 	_expect(bad.is_empty(), "全部引用图标都能从 assets/ 解析（引用 %d 个，缺 %d 个：%s）"
 		% [need.size(), bad.size(), str(bad.slice(0, 5))])
 
-	var orig := GwAssets.original_settings()
+	var orig := _assets_original_settings()
 	_expect(not orig.is_empty(), "assets/original_project_settings.json 可读")
 
 	# --- 背景色：与原版 project.binary 逐位比对 ---
@@ -1806,19 +2031,21 @@ func _test_geometry_and_campaign_save() -> void:
 		_expect(found.is_empty(), "主菜单不含调试/广告文字（实际命中 %s）" % str(found))
 
 	# --- 3. 内核状态仍在 dump 通道里（只是不画在界面上）---
-	var kline := String(_main.call("kernel_dump_line"))
+	var runner_script: GDScript = load("res://tools/selftest_runner.gd")
+	var kline := String(runner_script.call("kernel_dump_line"))
 	_expect(kline.begins_with("@@KERNEL available="),
 		"dump 通道能查到内核状态（kernel_dump_line = %s）" % kline.substr(0, 60))
-	_expect(kline.contains("available=%d" % int(GwCore.kernel_available())),
-		"dump 的内核状态与 GwCore 一致（%s）" % kline.substr(0, 40))
-	var pline := String(_main.call("project_dump_line"))
+	_expect(kline.contains("available=%d" % int(_core_kernel_available())),
+		"dump 的内核状态与内核探针一致（%s）" % kline.substr(0, 40))
+	var pline := String(runner_script.call("project_dump_line"))
 	_expect(pline.contains("stretch_mode=disabled") and pline.contains("version=2.0.60"),
 		"dump 通道能查到工程设置（%s）" % pline)
 
 	# --- 4. 主题基准字号回到原版 .tres 的 24 ---
-	_expect(GwThemeFactory.BASE_FONT_SIZE == 24,
+	var gw_theme: Theme = load("res://graphwar_theme.tres")
+	_expect(gw_theme != null and gw_theme.default_font_size == 24,
 		"主题基准字号 = 24（原版 graphwar_theme.tres 的 default_font_size；实际 %d）"
-		% GwThemeFactory.BASE_FONT_SIZE)
+		% (gw_theme.default_font_size if gw_theme != null else -1))
 
 	# --- 5. 战役存档 user://campaign.save（原版 Rust `get_level_as_int` = `rsplit('_').next()?.parse::<u32>()`）---
 	_expect(GwCampaignControl.parse_level_key("level_20") == 20, "campaign.save: 'level_20' → 20")
@@ -1835,8 +2062,7 @@ func _test_geometry_and_campaign_save() -> void:
 	_expect(GwCampaignControl.parse_level_key("") == -1, "campaign.save: 空文件解析失败")
 
 	# 写入/读取通过原生 Rust `GraphwarCampaignControl` 隔离路径口，别碰用户真的存档
-	var store: GwStore = get_node("/root/App").store
-	var native_root := get_node_or_null("/root/GraphwarRootNode")
+	var native_root := _native_root()
 	var probe := "user://selftest_campaign.save"
 	if FileAccess.file_exists(probe):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(probe))
@@ -1882,13 +2108,14 @@ func _test_geometry_and_campaign_save() -> void:
 		f2.close()
 	_expect(text2 == "level_7", "单调写入后文件仍是 'level_7'（实际 '%s'）" % text2)
 	# (d) 解锁边界：没有存档时至少第 0 关可玩且第 1 关锁住；经 Rust 写 level_20 ⇒ 21 关全部可见
-	var real_save_path := GwStore.CAMPAIGN_PATH
+	var real_save_path := _CAMPAIGN_SAVE_PATH
 	var had_real_save := FileAccess.file_exists(real_save_path)
 	var real_save_backup := FileAccess.get_file_as_string(real_save_path) if had_real_save else ""
 	if had_real_save:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(real_save_path))
-	_expect(store.is_level_unlocked(0), "没有存档时第 0 关可玩")
-	_expect(not store.is_level_unlocked(1), "没有存档时第 1 关锁住")
+	var highest_no_save := int(native_root.call("campaign_highest_unlocked_level")) if native_root != null else -1
+	_expect(highest_no_save >= 0, "没有存档时第 0 关可玩")
+	_expect(highest_no_save < 1, "没有存档时第 1 关锁住")
 	if had_real_save:
 		var fw_real := FileAccess.open(real_save_path, FileAccess.WRITE)
 		if fw_real != null:
@@ -1898,24 +2125,23 @@ func _test_geometry_and_campaign_save() -> void:
 		native_root.call("campaign_save_level_at", probe, "level_20")
 	var all_open := camp_screen != null
 	if camp_screen != null:
-		for i in GwStore.LEVEL_COUNT:
+		for i in 21:
 			var lb := camp_screen.find_child("level_%d" % i, true, false) as Button
 			if lb == null or not lb.visible or lb.disabled:
 				all_open = false
 	_expect(all_open, "campaign.save = level_20 ⇒ Rust GraphwarCampaignControl 令 21 关全部可见")
 	# (e) 退役验证：gw2_client.cfg 不再含 [campaign] 段
 	var legacy_cf := ConfigFile.new()
-	var has_legacy_campaign := legacy_cf.load(GwStore.PATH) == OK and legacy_cf.has_section("campaign")
+	var has_legacy_campaign := legacy_cf.load(_LEGACY_CFG_PATH) == OK and legacy_cf.has_section("campaign")
 	_expect(not has_legacy_campaign, "gw2_client.cfg 不再包含退役的 [campaign] 段")
 	# 收尾：清掉临时文件，恢复真实存档与按钮可见性
 	if FileAccess.file_exists(probe):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(probe))
 	if native_root != null:
 		native_root.call("campaign_load_current_level")
-	store.campaign_progress = store.read_campaign_progress()
 
 	# --- 6. Campaign 屏：21 个数字用原版手写体 + 空 stylebox（没有圆角底）---
-	if not _main.assets_ok:
+	if not _assets_ok:
 		_degrade("Campaign 关卡数字字体/底色（缺 client/assets/）")
 		return
 	var campaign := _screen("Campaign")
@@ -1930,7 +2156,7 @@ func _test_geometry_and_campaign_save() -> void:
 			var sbs := b0.get_theme_stylebox(state)
 			_expect(sbs is StyleBoxEmpty, "关卡按钮 %s stylebox 也是 StyleBoxEmpty" % state)
 		var lvl_font := b0.get_theme_font("font")
-		_expect(lvl_font != null and lvl_font == GwThemeFactory.title_font(),
+		_expect(lvl_font != null and lvl_font == _assets_font("EraserRegular"),
 			"关卡数字字体 = 原版手写体 Eraser（title_theme 同一套）")
 		# ⚠️ 期望值**不夹下限**：原版 `CampaingLevelsButtons.gd` 写的是裸 `size.x / 15`，
 		# 而原版 105 个 `.gd` 里 `maxi`/`max(` 出现 **0 次** ⇒ 没有 10 px 这种人工下限。
@@ -1977,11 +2203,7 @@ func _count_entries(node: Node) -> int:
 ## 2. **依赖资产**的部分（真的解码出 PCM、音量常数符合 `docs/111` §4.5）
 ##    —— 缺资产时**显式 SKIP 并报原因**，不假装通过。
 func _test_audio() -> void:
-	var app_node := get_node_or_null("/root/App")
-	if app_node == null:
-		_expect(false, "音频：App 单例不存在")
-		return
-	var root := get_node_or_null("/root/GraphwarRootNode")
+	var root := _native_root()
 	if not _expect(root != null and bool(root.call("audio_control_mounted")),
 		"音频：Rust GodotAudioControl 已挂载在 /root/GraphwarRootNode"):
 		return
@@ -2024,45 +2246,68 @@ func _test_audio() -> void:
 	_expect(bogus_missing.size() == 6,
 		"音频：目录不存在时 6 条原版音频资源全部进入 missing_assets（实际 %d）" % bogus_missing.size())
 
-	# ---- player.config 格式（原版：key: value 每行一条、无 [section] 头）----
-	var cfg = GwStore.parse_player_config("name: user\nskin: 7\nmuted: true\n\n# c\nbad line\n")
-	_expect(cfg.get("name", "") == "user" and cfg.get("skin", "") == "7",
-		"player.config：key: value 逐行解析（原版格式，docs/118 §3.2）")
-	_expect(cfg.get("muted", "") == "true", "player.config：muted 字段可读出")
-	_expect(not cfg.has("bad line"), "player.config：没有 ':' 的行被跳过（不猜）")
-	var round_trip := GwStore.format_player_config({"muted": "true", "name": "user"})
-	_expect(round_trip == "muted: true\nname: user\n",
-		"player.config：写回格式 == 'key: value' 每行一条 + 结尾换行（实际 %s）"
-			% round_trip.replace("\n", "\\n"))
-	_expect(not round_trip.contains("["), "player.config：**没有** [section] 头")
-	_expect(GwStore.muted_from_config("1") == true and GwStore.muted_from_config("TRUE") == true
-		and GwStore.muted_from_config("off") == false,
-		"player.config：muted 取值容错（1/true/off）")
-	_expect(GwStore.muted_from_config("maybe") == null,
-		"player.config：认不出的 muted 取值返回 null（不猜编码）")
+	# ---- player.config 格式（原版 Rust GraphwarPlayerConfig：key: value 每行一条、无 [section] 头）----
+	var mute_cfg_path := _PLAYER_CONFIG_PATH
+	var had_mute_cfg := FileAccess.file_exists(mute_cfg_path)
+	var mute_cfg_backup := FileAccess.get_file_as_string(mute_cfg_path) if had_mute_cfg else ""
+	var fcfg := FileAccess.open(mute_cfg_path, FileAccess.WRITE)
+	if fcfg != null:
+		fcfg.store_string("name: user\nskin: yellow\nmuted: true\n\n# c\nbad line\n")
+		fcfg.close()
+	root.call("reload_player_config")
+	_expect(String(root.call("player_config_name")) == "user"
+		and String(root.call("player_config_skin")) == "yellow",
+		"player.config：Rust GraphwarPlayerConfig 逐行解析 name/skin")
+	_expect(bool(root.call("player_config_muted")), "player.config：Rust 解析 muted: true")
+	var fcfg2 := FileAccess.open(mute_cfg_path, FileAccess.WRITE)
+	if fcfg2 != null:
+		fcfg2.store_string("bad line\nname: u2\nmuted: maybe\n")
+		fcfg2.close()
+	root.call("reload_player_config")
+	_expect(String(root.call("player_config_name")) == "u2", "player.config：没有 ':' 的行被跳过")
+	root.call("set_player_config_muted", true)
+	var saved_text := FileAccess.get_file_as_string(mute_cfg_path) if FileAccess.file_exists(mute_cfg_path) else ""
+	_expect(saved_text.contains("name: u2\n") and saved_text.contains("muted: true\n"),
+		"player.config：Rust 写回格式 == 'key: value' 每行一条 + 结尾换行")
+	_expect(not saved_text.contains("["), "player.config：**没有** [section] 头")
+	_expect(bool(root.call("player_config_muted")), "player.config：muted=true 落盘生效")
+	var fcfg3 := FileAccess.open(mute_cfg_path, FileAccess.WRITE)
+	if fcfg3 != null:
+		fcfg3.store_string("muted: maybe\n")
+		fcfg3.close()
+	root.call("reload_player_config")
+	_expect(not bool(root.call("player_config_muted")),
+		"player.config：非法 muted 取值按 Rust bool::parse 回退 false")
+	if had_mute_cfg:
+		var frest := FileAccess.open(mute_cfg_path, FileAccess.WRITE)
+		if frest != null:
+			frest.store_string(mute_cfg_backup)
+			frest.close()
+	elif FileAccess.file_exists(mute_cfg_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(mute_cfg_path))
+	root.call("reload_player_config")
 
 	# ---- 双标志静音（user_muted | hidden_muted）+ MuteButton 图标同步 ----
 	var saved_muted := bool(root.call("audio_is_muted"))
 	var mute_btn := _screen("PlayScreen").find_child("MuteButton", true, false) as Button
 	root.call("audio_set_hidden_muted", false)
 	root.call("set_player_config_muted", false)
-	app_node.sync_profile()
 	var unmute_icon := mute_btn.icon if mute_btn != null else null
 	_expect(not AudioServer.is_bus_mute(bus) and not bool(root.call("audio_effective_muted")),
 		"静音：user_muted=false && hidden_muted=false ⇒ Master 总线未静音")
-	_command(GwCommands.TOGGLE_MUTE)
+	_command("toggle_mute")
 	await _frames(1)
 	var mute_icon := mute_btn.icon if mute_btn != null else null
 	_expect(AudioServer.is_bus_mute(bus), "静音：toggle_mute ⇒ Master 总线静音")
-	_expect(bool(app_node.store.muted) and bool(root.call("audio_is_muted")),
-		"静音：toggle_mute 同步 player_config 与 store.muted")
-	_expect(app_node.is_muted(), "静音：App.is_muted() 读取 Rust audio_effective_muted")
+	_expect(bool(root.call("player_config_muted")) and bool(root.call("audio_is_muted")),
+		"静音：toggle_mute 同步 player_config 与 audio_is_muted")
+	_expect(bool(root.call("audio_effective_muted")), "静音：audio_effective_muted 为真")
 	_expect(unmute_icon != null and mute_icon != null and mute_icon != unmute_icon,
 		"静音：toggle_mute 经 Rust GodotAudioControl 切换 MuteButton 图标")
-	_command(GwCommands.TOGGLE_MUTE)
+	_command("toggle_mute")
 	await _frames(1)
-	_expect(not AudioServer.is_bus_mute(bus) and not bool(app_node.store.muted),
-		"静音：再按 toggle_mute ⇒ 总线解除静音且 store 同步回 false")
+	_expect(not AudioServer.is_bus_mute(bus) and not bool(root.call("player_config_muted")),
+		"静音：再按 toggle_mute ⇒ 总线解除静音且 player_config 同步回 false")
 	# 隐式静音 +0xd1：只静音 Master 总线，不改 user_muted，也不改 MuteButton 图标
 	var icon_before_hidden := mute_btn.icon if mute_btn != null else null
 	root.call("audio_set_hidden_muted", true)
@@ -2084,16 +2329,12 @@ func _test_audio() -> void:
 		"音频：game_state_event(1) 清空全部待播队列并返回丢弃条数")
 
 	# ---- 落盘（原版 Rust `GraphwarPlayerConfig::set_muted` → `user://player.config`）----
-	var mute_cfg_path := GwStore.PLAYER_CONFIG_PATH
-	var had_mute_cfg := FileAccess.file_exists(mute_cfg_path)
-	var mute_cfg_backup := FileAccess.get_file_as_string(mute_cfg_path) if had_mute_cfg else ""
 	root.call("set_player_config_muted", true)
-	var re_read := GwStore.new()
-	re_read.load_all()
-	_expect(bool(re_read.muted), "静音：muted 经 Rust 写入 user://player.config 后可被新的 GwStore 读回")
-	app_node.store.save_all()
+	root.call("reload_player_config")
+	_expect(bool(root.call("player_config_muted")),
+		"静音：muted 经 Rust 写入 user://player.config 后 reload_player_config 读回 true")
 	var own_cf := ConfigFile.new()
-	var has_legacy_profile := own_cf.load(GwStore.PATH) == OK and own_cf.has_section(GwStore.SECTION_PROFILE)
+	var has_legacy_profile := own_cf.load(_LEGACY_CFG_PATH) == OK and own_cf.has_section("profile")
 	_expect(not has_legacy_profile, "静音：gw2_client.cfg 不再包含退役的 [profile] 段")
 	if had_mute_cfg:
 		var fw := FileAccess.open(mute_cfg_path, FileAccess.WRITE)
@@ -2103,7 +2344,6 @@ func _test_audio() -> void:
 	elif FileAccess.file_exists(mute_cfg_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(mute_cfg_path))
 	root.call("reload_player_config")
-	app_node.sync_profile()
 	root.call("audio_set_muted", saved_muted)
 
 	# ---- 真的出声（依赖资产：5 静态槽 + humm.wav 共 6 条）----
@@ -2247,12 +2487,11 @@ func _rms_of(frames: PackedVector2Array) -> float:
 # 内核在时 `judged.source == "kernel"`）。唯一被钉住的是"每局随机的靶子/障碍布局"——
 # `docs/118` §8 #16 明确原版靶子坐标是随机生成的，本来就没有"每关固定坐标"。
 func _test_level_rules() -> void:
-	var app_node := get_node("/root/App")
 	var play = _screen("PlayScreen")
 	if play == null:
 		_expect(false, "PlayScreen 存在（关卡规则用例）")
 		return
-	app_node.close_all_popups()
+	_close_all_popups()
 	await _frames(1)
 
 	# ---------------- 0. 规则本体（**判定在 Rust**，见 docs/16 §52） ----------------
@@ -2337,7 +2576,7 @@ func _test_level_rules() -> void:
 	# ---------------- 1. 端到端前提（活体 Rust 嵌入式服务端 + 实时 60 Hz 客户端） ----------------
 	var native_root := _net_root()
 	_expect(native_root != null, "前提：/root/GraphwarRootNode 存在")
-	var probe := GwCore.calculate_path("0", Vector2(-18.0, -5.1), 1.0)
+	var probe := _core_calculate_path("0", Vector2(-18.0, -5.1), 1.0)
 	var probe_pts: PackedVector2Array = probe.get("points", PackedVector2Array())
 	_expect(bool(probe.ok) and probe_pts.size() > 1,
 		"前提：f(x)=0 能算出弹道（实际 ok=%s note=%s）"
@@ -2386,7 +2625,7 @@ func _test_level_rules() -> void:
 	# ---------------- 4. ② 打掉部分靶子 ⇒ C-04 靶子全部复原、且不通关 ----------------
 	_expect(bool(native_root.call("live_start_campaign", 6)), "② 实时启动战役第 6 关（C-04 目标重置）")
 	await _frames(3)
-	app_node.close_all_popups()
+	_close_all_popups()
 	var lv6_snap: Dictionary = native_root.call("live_state_snapshot")
 	var lv6_t0 := _live_target_counts(lv6_snap)
 	_expect(int(lv6_t0["total"]) == 2 and int(lv6_t0["alive"]) == 2,
@@ -2436,7 +2675,7 @@ func _test_level_rules() -> void:
 		"④ 第 8 关（index 7，Level 7）回合上限 = 1（docs/118 §7.1）")
 	_expect(bool(native_root.call("live_start_campaign", 7)), "④ 实时启动战役第 7 关")
 	await _frames(3)
-	app_node.close_all_popups()
+	_close_all_popups()
 	var lv7_snap: Dictionary = native_root.call("live_state_snapshot")
 	var lv7_miss := _pick_miss_expr(lv7_snap, _live_active_shooter(lv7_snap))
 	_expect(bool(native_root.call("live_fire_expression", lv7_miss)), "④ 第 7 关故意打偏 '%s'" % lv7_miss)
@@ -2453,7 +2692,7 @@ func _test_level_rules() -> void:
 	_expect((_screen("EndGamePopUp") as Control).visible, "④ 失败 ⇒ 结算框弹出")
 
 	native_root.call("live_disconnect")
-	app_node.close_all_popups()
+	_close_all_popups()
 
 func _live_target_counts(snap: Dictionary) -> Dictionary:
 	var total := 0
@@ -2499,10 +2738,10 @@ func _pick_miss_expr(snap: Dictionary, shooter: Dictionary) -> String:
 	for o in Array(snap.get("obstacles", [])):
 		obstacles.append({"pos": Vector2(float(o["x"]), float(o["y"])), "size": float(o["r"])})
 	for cand in ["20*x", "-20*x", "10*x", "-10*x", "4*x", "-4*x"]:
-		var res := GwCore.calculate_path(cand, Vector2(sx, sy), dir)
+		var res := _core_calculate_path(cand, Vector2(sx, sy), dir)
 		if not bool(res.get("ok", false)):
 			continue
-		var judged := GwCore.hit_test(res.get("points", PackedVector2Array()), targets, obstacles)
+		var judged := _core_hit_test(res.get("points", PackedVector2Array()), targets, obstacles)
 		if Array(judged.get("hits", [])).is_empty():
 			return cand
 	return "20*x"
@@ -2541,9 +2780,9 @@ func _aim_at_single_target_only(snap: Dictionary) -> String:
 			continue
 		var slope := ((t["pos"] as Vector2).y - sy) / dx
 		var cand := "%.6f*x" % slope
-		var res := GwCore.calculate_path(cand, Vector2(sx, sy), dir)
+		var res := _core_calculate_path(cand, Vector2(sx, sy), dir)
 		if bool(res.get("ok", false)):
-			var judged := GwCore.hit_test(res.get("points", PackedVector2Array()), tlist, obstacles)
+			var judged := _core_hit_test(res.get("points", PackedVector2Array()), tlist, obstacles)
 			if Array(judged.get("hits", [])).size() == 1:
 				return cand
 	return _aim_at_first_target(snap)
@@ -2573,32 +2812,34 @@ func _wait_live_turn_complete(native_root: Node, prev_turn_count: int, timeout_m
 #   3. ODE 的 `offset` 是 `NaN`（没有修正常数，`format_offset()` 显示空串）；
 #   4. 未知 mode 直接 `ok:false`（不猜默认值）。
 func _test_core_path_mode() -> void:
-	# --- 函数语言的真值（**逐位**；规则在 Rust `math_function`，T58 从 expr.gd 搬走） ---
-	# 改前 expr.gd 那台求值器在四处与真值不同，这里把四条都钉住。
-	var e_neg := GwExpr.compile("sqrt(0-1)")
-	_expect(e_neg.is_ok() and is_nan(e_neg.eval(0.0)),
+	# --- 函数语言的真值（**逐位**；规则在 Rust `math_function`，直调 GwMathExpr） ---
+	var e_neg := GwMathExpr.new()
+	_expect(e_neg.parse("sqrt(0-1)") and is_nan(e_neg.eval_at(0.0)),
 		"函数语言：sqrt(-1) 是 NaN（sqrtsd 给**负** NaN fff8…）")
-	var e_div := GwExpr.compile("1/x")
-	_expect(is_inf(e_div.eval(0.0)) and e_div.eval(0.0) > 0.0,
-		"函数语言：1/0 = +inf（divsd；改前 expr.gd 一律给正 NaN）")
-	var e_zero := GwExpr.compile("x/x")
-	_expect(is_nan(e_zero.eval(0.0)),
+	var e_div := GwMathExpr.new()
+	e_div.parse("1/x")
+	_expect(is_inf(e_div.eval_at(0.0)) and e_div.eval_at(0.0) > 0.0,
+		"函数语言：1/0 = +inf（divsd）")
+	var e_zero := GwMathExpr.new()
+	e_zero.parse("x/x")
+	_expect(is_nan(e_zero.eval_at(0.0)),
 		"函数语言：0/0 = NaN（divsd 给负 NaN；只判 isnan，不判符号位）")
 	# 未匹配字符被**跳过**（不是报错）：`Π` 是 U+03A0，只折 ASCII 大写 ⇒ 不认 ⇒ 空 token 串
-	var e_pi := GwExpr.compile("\u03a0")
-	_expect(not e_pi.is_ok(), "函数语言：未匹配字符被跳过（Π 折不成 π ⇒ 空 token 串）")
-	var e_implicit := GwExpr.compile("2x")
-	_expect(e_implicit.is_ok() and is_equal_approx(e_implicit.eval(3.0), 6.0),
+	var e_pi := GwMathExpr.new()
+	_expect(not e_pi.parse("\u03a0"), "函数语言：未匹配字符被跳过（Π 折不成 π ⇒ 空 token 串）")
+	var e_implicit := GwMathExpr.new()
+	_expect(e_implicit.parse("2x") and is_equal_approx(e_implicit.eval_at(3.0), 6.0),
 		"函数语言：隐式乘法 2x @x=3 = 6（内核怪癖，docs/03）")
-	var e_log := GwExpr.compile("log(x)")
-	_expect(is_equal_approx(e_log.eval(100.0), 2.0),
+	var e_log := GwMathExpr.new()
+	e_log.parse("log(x)")
+	_expect(is_equal_approx(e_log.eval_at(100.0), 2.0),
 		"函数语言：log 是 log10（log(100) = 2，docs/03）")
 	_expect(String(GwMathExpr.new().provenance().get("grade", "")) == "逐位",
 		"函数语言：GwMathExpr 的出处档位是「逐位」（解析 0x4ed670 / 求值 0x4eb9d0）")
 
 	var start := Vector2(5.0, 2.0)
-	var norm_default := GwCore.calculate_path("sin(x)", start, 1.0)
-	var norm_explicit := GwCore.calculate_path("sin(x)", start, 1.0, "normal")
+	var norm_default := _core_calculate_path("sin(x)", start, 1.0)
+	var norm_explicit := _core_calculate_path("sin(x)", start, 1.0, "normal")
 	_expect(String(norm_default.get("mode", "")) == "normal",
 		"弹道模式：默认 mode = normal（实际 %s）" % String(norm_default.get("mode", "<缺失>")))
 	_expect(norm_default.get("points", PackedVector2Array()).size()
@@ -2608,13 +2849,12 @@ func _test_core_path_mode() -> void:
 		"弹道模式：显式 mode=normal 与三参数调用结果相同（%d vs %d 点）"
 			% [norm_default.get("points", PackedVector2Array()).size(),
 				norm_explicit.get("points", PackedVector2Array()).size()])
-	_expect(GwCore.calculate_path("sin(x)", start, 1.0, "nope").get("ok", true) == false,
+	_expect(_core_calculate_path("sin(x)", start, 1.0, "nope").get("ok", true) == false,
 		"弹道模式：未知 mode 直接 ok:false（不猜 normal）")
-	if not GwCore.kernel_has_path_calculate_mode():
+	if not _core_kernel_has_path_calculate_mode():
 		_degrade("弹道模式：内核没有 path_calculate_mode（先 cargo build 并覆盖 client/libgw2_rebuild.so）")
 		return
-	# 同一表达式、同一起点：ODE 与 normal 必须给出不同的点序列
-	var ode := GwCore.calculate_path("sin(x)", start, 1.0, "ode")
+	var ode := _core_calculate_path("sin(x)", start, 1.0, "ode")
 	_expect(bool(ode.get("ok", false)), "弹道模式：mode=ode 能算出弹道（note=%s）"
 		% String(ode.get("note", "")))
 	_expect(String(ode.get("source", "")) == "kernel",
@@ -2626,15 +2866,12 @@ func _test_core_path_mode() -> void:
 			% [ode_pts.size(), norm_pts.size()])
 	_expect(is_nan(float(ode.get("offset", 0.0))),
 		"弹道模式：ODE 没有修正常数 ⇒ offset = NaN（显示为 '%s'）"
-			% GwCore.format_offset(float(ode.get("offset", 0.0))))
-	# ODE 的右端能用 `y`（客户端求值器只认 x，所以这条同时证明 ODE 没走客户端预检）
-	var ode_y := GwCore.calculate_path("y", Vector2(0.0, 1.0), 1.0, "ode")
+			% _core_format_offset(float(ode.get("offset", 0.0))))
+	var ode_y := _core_calculate_path("y", Vector2(0.0, 1.0), 1.0, "ode")
 	_expect(bool(ode_y.get("ok", false)) and ode_y.get("points", PackedVector2Array()).size() > 1,
 		"弹道模式：ODE 的右端能用 y（dy/dx = y 从 y=1 出发；note=%s）"
 			% String(ode_y.get("note", "")))
-	# 下面两条**绕过 GwCore**、直接打内核方法：覆盖 FFI 层的两个分支
-	# （GwCore 自己会先把未知 mode 拦下，所以上面那条测不到内核的 bad_arguments）
-	var kern: Object = ClassDB.instantiate(GwCore.KERNEL_CLASS)
+	var kern: Object = ClassDB.instantiate(_KERNEL_CLASS)
 	_expect(kern != null, "弹道模式：内核类可实例化（供下面两条直调内核）")
 	if kern == null:
 		return
@@ -2681,8 +2918,6 @@ func _press(_play: Node, keycode: int, unicode: int = -1) -> void:
 		native_root.call("live_handle_unhandled_key", _key_event(keycode, unicode))
 
 func _test_fire_fx() -> void:
-	var app_node := get_node("/root/App")
-
 	# ---------------- ① 键盘：活体 Rust GraphwarFunctionInput 映射表本体 ----------------
 	var fi: Object = ClassDB.instantiate("GraphwarFunctionInput")
 	var submit_token := String(fi.call("submit_sentinel"))
@@ -2692,9 +2927,9 @@ func _test_fire_fx() -> void:
 		"键盘：Shift+9 ⇒ 插入 '('（按 unicode，不按物理键）")
 	_expect(String(fi.call("command_for_key", _key_event(KEY_P, 0x3C0))) == "π",
 		"键盘：输入法上屏的 'π' ⇒ 插入 'π'（文法里 π = π）")
-	_expect(String(fi.call("command_for_key", _key_event(KEY_BACKSPACE))) == GwCommands.KEY_BACKSPACE,
+	_expect(String(fi.call("command_for_key", _key_event(KEY_BACKSPACE))) == "⌫",
 		"键盘：退格 ⇒ ⌫（删光标左，与屏上键同一条命令）")
-	_expect(String(fi.call("command_for_key", _key_event(KEY_END))) == GwCommands.KEY_END,
+	_expect(String(fi.call("command_for_key", _key_event(KEY_END))) == "⇥",
 		"键盘：End ⇒ ⇥（光标到行尾）")
 	_expect(String(fi.call("command_for_key", _key_event(KEY_ENTER))) == submit_token,
 		"键盘：回车 ⇒ 提交（SUBMIT 哨兵，不当作字符插入）")
@@ -2713,7 +2948,7 @@ func _test_fire_fx() -> void:
 	_expect(native_root != null and bool(native_root.call("live_start_campaign", 0)),
 		"键盘：实时启动战役第 0 关进入 PlayScreen")
 	await _frames(3)
-	app_node.close_all_popups()
+	_close_all_popups()
 	var play := _screen("PlayScreen")
 	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
 	_expect(input != null and input.is_class("GraphwarFunctionInput"), "键盘：有活体 GraphwarFunctionInput")
@@ -2845,7 +3080,7 @@ func _test_fire_fx() -> void:
 	# ---------------- ③ 实时 60 Hz 弹道逐 tick 揭示与落地清线 ----------------
 	_expect(bool(native_root.call("live_start_campaign", 0)), "tick：重开战役第 0 关验实时 60 Hz 曲线揭示")
 	await _frames(3)
-	app_node.close_all_popups()
+	_close_all_popups()
 	var snap_fx: Dictionary = native_root.call("live_state_snapshot")
 	var long_miss := _pick_miss_expr(snap_fx, _live_active_shooter(snap_fx))
 	var ticks_before := int(native_root.call("live_process_ticks_total"))
@@ -2899,7 +3134,7 @@ func _test_fire_fx() -> void:
 	_expect(turns1 == turns0 + 1, "键盘：回车开火完成整轮结算（turns %d → %d）" % [turns0, turns1])
 
 	native_root.call("live_disconnect")
-	app_node.close_all_popups()
+	_close_all_popups()
 
 # ---------------------------------------------------------------- 回放播放器（docs/133）
 
@@ -3165,7 +3400,6 @@ func _test_replay_player() -> void:
 		"exit_replay_lobby 时 Rust enable_play_chat_button(true) 恢复 ChatButtonPlay")
 	native_root.call("replay_set_scan_dir", "")
 	await _frames(2)
-	get_node("/root/App").state.reset_lan()
 
 ## 在 ReplayLobby 里找"文件名 = `title`"那一行的播放键。
 ##
@@ -3510,13 +3744,10 @@ func _submit_join_ip_text(text_: String) -> void:
 
 ## 清掉本组用例留下的状态：退出对局、关掉弹窗、停掉 broker。
 func _net_reset() -> void:
-	var app_node := get_node("/root/App")
 	var native_root := _net_root()
 	if native_root != null:
 		native_root.call("live_disconnect")
 		native_root.call("stop_broker")
-	app_node.online = false
-	app_node.net_error = ""
 	_command("exit_play")
 	await _frames(2)
 	_command("exit_lan_lobby")
@@ -3647,7 +3878,6 @@ func _fake_server_start(frames: Array) -> Dictionary:
 	return {"srv": srv, "port": srv.get_local_port(), "frames": frames, "peer": null}
 
 func _test_net_join_fake_server() -> void:
-	var app_node := get_node("/root/App")
 	var native_root := _net_root()
 	await _net_reset()
 	_command("multiplayer")
@@ -3659,11 +3889,11 @@ func _test_net_join_fake_server() -> void:
 		return
 	var srv: TCPServer = fake["srv"]
 	var port := int(fake["port"])
-	_expect(app_node.connect_to("127.0.0.1:%d" % port), "假服务器：connect_to 接受合法地址")
+	_expect(_connect_to("127.0.0.1:%d" % port), "假服务器：connect_to 接受合法地址")
 	_expect(_screen("JoinIpPopUp") == null or not _screen("JoinIpPopUp").visible,
 		"假服务器：点 Join 后 JoinIpPopUp 关上")
 	_expect(_screen("ConnectingPopUp").visible, "假服务器：先进 ConnectingPopUp")
-	_expect(not app_node.online, "假服务器：此刻还没加入")
+	_expect(not _is_online(), "假服务器：此刻还没加入")
 
 	var got_peer := await _wait_until(func(): return srv.is_connection_available(), 120)
 	_expect(got_peer, "假服务器：活体 Rust 客户端连上来了")
@@ -3689,16 +3919,16 @@ func _test_net_join_fake_server() -> void:
 	var cut2 := 40
 	_expect(peer.put_data(whole.slice(0, cut1)) == OK, "假服务器：第一段写入成功")
 	await _frames(3)
-	_expect(not app_node.online, "假服务器：半帧时还没有 joined")
+	_expect(not _is_online(), "假服务器：半帧时还没有 joined")
 	_expect(peer.put_data(whole.slice(cut1, cut2)) == OK, "假服务器：第二段写入成功")
 	await _frames(3)
-	_expect(not app_node.online, "假服务器：第二批半帧时还没有 joined")
+	_expect(not _is_online(), "假服务器：第二批半帧时还没有 joined")
 	_expect(peer.put_data(whole.slice(cut2)) == OK, "假服务器：剩余字节写入成功")
 
 	var joined := await _wait_until(
 		func():
 			var s: Dictionary = native_root.call("live_state_snapshot")
-			return int(s.get("state_sync_count", 0)) == 7 and app_node.online,
+			return int(s.get("state_sync_count", 0)) == 7 and _is_online(),
 		NET_WAIT_FRAMES)
 	_expect(joined, "假服务器：7 条到齐后 joined")
 	if not joined:
@@ -3709,8 +3939,8 @@ func _test_net_join_fake_server() -> void:
 	await _frames(2)
 	_expect(not _screen("ConnectingPopUp").visible, "接到后 ConnectingPopUp 关上")
 	_expect(_screen("GameSetup").visible, "接到 Setup 态房间后按原版状态机进 GameSetup")
-	_expect(app_node.current_screen == "GameSetup",
-		"接到后当前界面是 GameSetup（实际 %s）" % app_node.current_screen)
+	_expect(_current_base_screen() == "GameSetup",
+		"接到后当前界面是 GameSetup（实际 %s）" % _current_base_screen())
 	var snap: Dictionary = native_root.call("live_state_snapshot")
 	_expect(int(snap.get("connection_id", -1)) == 228,
 		"假服务器：connection_id = 228（NewConnection）")
@@ -3739,7 +3969,6 @@ func _test_net_join_fake_server() -> void:
 # ---------------------------------------------------------------- 3. 失败路径
 
 func _test_net_failure_path() -> void:
-	var app_node := get_node("/root/App")
 	var native_root := _net_root()
 	await _net_reset()
 	_command("multiplayer")
@@ -3753,11 +3982,11 @@ func _test_net_failure_path() -> void:
 		"失败路径：先进 ConnectingPopUp")
 	var failed_in_time := await _wait_until(func(): return _screen("DisconnectedPopUp").visible)
 	_expect(failed_in_time, "失败路径：连不上真的走 DisconnectedPopUp（不是计时器）")
-	_expect(not app_node.online, "失败路径：online 保持假")
+	_expect(not _is_online(), "失败路径：online 保持假")
 	_expect(not _screen("ConnectingPopUp").visible, "失败路径：ConnectingPopUp 已关")
 	_expect(not String(native_root.call("live_last_disconnect_reason")).is_empty(),
 		"失败路径：Rust 记下了断线原因（%s）" % String(native_root.call("live_last_disconnect_reason")))
-	_expect(app_node.current_screen == "LanLobby", "失败路径：留在 LanLobby（没进对局）")
+	_expect(_current_base_screen() == "LanLobby", "失败路径：留在 LanLobby（没进对局）")
 
 	_command("cancel_connecting")
 	await _frames(2)
@@ -3769,7 +3998,7 @@ func _test_net_failure_path() -> void:
 	await _frames(1)
 	await _submit_join_ip_text("127.0.0.1")
 	_expect(not _screen("ConnectingPopUp").visible, "失败路径：只写 IP 不进 ConnectingPopUp")
-	_expect(not app_node.online, "失败路径：只写 IP 不连")
+	_expect(not _is_online(), "失败路径：只写 IP 不连")
 	_command("cancel_join_ip")
 	await _frames(1)
 
@@ -3800,7 +4029,6 @@ func _test_net_link_retry() -> void:
 # ---------------------------------------------------------------- 4. 连上之后被断开
 
 func _test_net_mid_session_disconnect() -> void:
-	var app_node := get_node("/root/App")
 	var native_root := _net_root()
 	await _net_reset()
 	_command("multiplayer")
@@ -3810,7 +4038,7 @@ func _test_net_mid_session_disconnect() -> void:
 		_expect(false, "断线：假服务器起不来")
 		return
 	var srv: TCPServer = fake["srv"]
-	app_node.connect_to("127.0.0.1:%d" % int(fake["port"]))
+	_connect_to("127.0.0.1:%d" % int(fake["port"]))
 	var ok := await _wait_until(func(): return srv.is_connection_available(), 120)
 	_expect(ok, "断线：客户端连上来了")
 	if not ok:
@@ -3819,7 +4047,7 @@ func _test_net_mid_session_disconnect() -> void:
 		return
 	var peer := srv.take_connection()
 	peer.put_data(_wire_encode_many(_WIRE_STATE_SYNC))
-	var joined := await _wait_until(func(): return app_node.online, NET_WAIT_FRAMES)
+	var joined := await _wait_until(func(): return _is_online(), NET_WAIT_FRAMES)
 	_expect(joined, "断线：先正常加入")
 	if not joined:
 		peer.disconnect_from_host()
@@ -3829,14 +4057,14 @@ func _test_net_mid_session_disconnect() -> void:
 	peer.disconnect_from_host()
 	var dropped := await _wait_until(func(): return _screen("DisconnectedPopUp").visible)
 	_expect(dropped, "断线：对端断开 → DisconnectedPopUp")
-	_expect(not app_node.online, "断线：online 置假")
+	_expect(not _is_online(), "断线：online 置假")
 	_expect(not String(native_root.call("live_last_disconnect_reason")).is_empty(),
 		"断线：记下了原因")
 	_command("ok_disconnected")
 	await _frames(3)
 	_expect(not _screen("DisconnectedPopUp").visible, "断线：OK 关掉 DisconnectedPopUp")
-	_expect(app_node.current_screen == "LanLobby",
-		"断线：Multiplayer 下 OK 按原版 AppMode 回 LanLobby（实际 %s）" % app_node.current_screen)
+	_expect(_current_base_screen() == "LanLobby",
+		"断线：Multiplayer 下 OK 按原版 AppMode 回 LanLobby（实际 %s）" % _current_base_screen())
 	srv.stop()
 	await _net_reset()
 
@@ -3844,7 +4072,6 @@ func _test_net_mid_session_disconnect() -> void:
 # ---------------------------------------------------------------- 5. LAN 房间发现
 
 func _test_net_lan_discovery() -> void:
-	var app_node := get_node("/root/App")
 	var native_root := _net_root()
 	await _net_reset()
 	_expect(native_root != null, "LAN：原生 GraphwarRootNode 就绪")
@@ -3916,7 +4143,7 @@ func _test_net_lan_discovery() -> void:
 			"LAN：Join 按钮带着这一行的 address")
 		join_btn.emit_signal("pressed")
 		await _frames(3)
-		_expect(_screen("ConnectingPopUp").visible or app_node.online,
+		_expect(_screen("ConnectingPopUp").visible or _is_online(),
 			"LAN：点房间 Join → ConnectingPopUp（或已经连上）")
 		var srv: TCPServer = fake["srv"]
 		var accepted := await _wait_until(func(): return srv.is_connection_available(), 120)
@@ -3924,11 +4151,11 @@ func _test_net_lan_discovery() -> void:
 		if accepted:
 			var peer := srv.take_connection()
 			peer.put_data(_wire_encode_many(_WIRE_STATE_SYNC))
-			var joined := await _wait_until(func(): return app_node.online, NET_WAIT_FRAMES)
+			var joined := await _wait_until(func(): return _is_online(), NET_WAIT_FRAMES)
 			_expect(joined, "LAN：从房间列表点进去真的加入成功")
 			if joined:
 				await _frames(2)
-				_expect(app_node.current_screen == "GameSetup", "LAN：加入 Setup 房间后进 GameSetup")
+				_expect(_current_base_screen() == "GameSetup", "LAN：加入 Setup 房间后进 GameSetup")
 				var snap: Dictionary = native_root.call("live_state_snapshot")
 				_expect(String(snap.get("room_name", "")) == "Graphwar Game",
 					"LAN：房间名被服务端的 GameNameInfo 覆盖（不是广播里那个）")
@@ -4054,7 +4281,6 @@ func _server_started(native_root: Node) -> bool:
 	return _live_ev_count(native_root, "AddObstacle") > 0 and _live_ev_count(native_root, "SoldierInfo") >= 4
 
 func _test_net_real_server() -> void:
-	var app_node := get_node("/root/App")
 	var native_root := _net_root()
 	await _net_reset()
 	var bin := _find_server_binary()
@@ -4121,11 +4347,11 @@ func _test_net_real_server() -> void:
 		if btn != null:
 			btn.emit_signal("pressed")
 		else:
-			app_node.connect_to(addr)
+			_connect_to(addr)
 		joined = await _wait_until(
 			func():
 				var s: Dictionary = native_root.call("live_state_snapshot")
-				return int(s.get("state_sync_count", 0)) == 7 and app_node.online,
+				return int(s.get("state_sync_count", 0)) == 7 and _is_online(),
 			90)
 		if joined:
 			break
@@ -4141,8 +4367,8 @@ func _test_net_real_server() -> void:
 
 	await _frames(2)
 	var snap0: Dictionary = native_root.call("live_state_snapshot")
-	_expect(app_node.current_screen == "GameSetup",
-		"真服务端：Setup 握手完成按原版进 GameSetup（实际 %s）" % app_node.current_screen)
+	_expect(_current_base_screen() == "GameSetup",
+		"真服务端：Setup 握手完成按原版进 GameSetup（实际 %s）" % _current_base_screen())
 	_expect(_screen("GameSetup").visible, "真服务端：GameSetup 可见")
 	_expect(int(snap0.get("connection_id", -1)) == 228, "真服务端：NewConnection.connection_id = 228")
 	for kind in ["NewConnection", "TurnModeInfo", "GameStateInfo", "GameNameInfo",
@@ -4185,8 +4411,8 @@ func _test_net_real_server() -> void:
 
 	_command("exit_play")
 	await _frames(3)
-	_expect(app_node.current_screen == "LanLobby", "真服务端：Multiplayer 下 exit_play 回 LanLobby")
-	_expect(not app_node.online, "真服务端：退出后 online 置假")
+	_expect(_current_base_screen() == "LanLobby", "真服务端：Multiplayer 下 exit_play 回 LanLobby")
+	_expect(not _is_online(), "真服务端：退出后 online 置假")
 	await _kill_server(pid)
 	await _frames(2)
 	await _net_reset()
@@ -4326,7 +4552,7 @@ func _online_shot_hits(expr: String, start: Vector2, direction: float, enemies: 
 ## 判定理由（`""` = 可用）。诊断用：全都被否掉时把它按理由计数打出来。
 func _online_shot_reason(expr: String, start: Vector2, direction: float, enemies: Array,
 		obstacles: Array) -> String:
-	var res := GwCore.calculate_path(expr, start, direction)
+	var res := _core_calculate_path(expr, start, direction)
 	if not bool(res.ok):
 		return "parse:" + String(res.note)
 	var pts: PackedVector2Array = res.points
@@ -4337,7 +4563,7 @@ func _online_shot_reason(expr: String, start: Vector2, direction: float, enemies
 		i += 50
 	if coarse.size() < 2:
 		return "too_short"
-	var judged := GwCore.hit_test(coarse, enemies, obstacles)
+	var judged := _core_hit_test(coarse, enemies, obstacles)
 	if not bool(judged.get("ok", false)):
 		return "hit_test_failed"
 	if bool(judged.get("blocked", true)):
@@ -4422,7 +4648,6 @@ func _play_online_started(native_root: Node) -> bool:
 
 ## A 段：真服务端（`examples/serve_match`）+ 活体 Rust LiveGameClient。
 func _test_play_online_real_server() -> void:
-	var app_node := get_node("/root/App")
 	var native_root := _net_root()
 	await _net_reset()
 	var bin := _find_server_binary()
@@ -4453,11 +4678,11 @@ func _test_play_online_real_server() -> void:
 		var joined := false
 		for a2 in 6:
 			await _frames(2)
-			app_node.connect_to(addr)
+			_connect_to(addr)
 			joined = await _wait_until(
 				func():
 					var s: Dictionary = native_root.call("live_state_snapshot")
-					return int(s.get("state_sync_count", 0)) == 7 and app_node.online,
+					return int(s.get("state_sync_count", 0)) == 7 and _is_online(),
 				90)
 			if joined:
 				break
@@ -4517,8 +4742,8 @@ func _test_play_online_real_server() -> void:
 	_expect(ent_drawer != null and int(ent_drawer.call("entity_count")) == 4,
 		"① EntityDrawer 实画 4 名服务端士兵（实际 %d）" % (int(ent_drawer.call("entity_count")) if ent_drawer != null else -1))
 
-	var probe_a := GwCore.calculate_path(_online_poly_expr(0.2, -0.5, -10.0, 10.0), Vector2(-10.0, 0.0), 1.0)
-	var probe_b := GwCore.calculate_path(_online_sine_expr(0.0, 2.0, 0.15708, -10.0), Vector2(-10.0, 0.0), 1.0)
+	var probe_a := _core_calculate_path(_online_poly_expr(0.2, -0.5, -10.0, 10.0), Vector2(-10.0, 0.0), 1.0)
+	var probe_b := _core_calculate_path(_online_sine_expr(0.0, 2.0, 0.15708, -10.0), Vector2(-10.0, 0.0), 1.0)
 	_expect(bool(probe_a.ok) and bool(probe_b.ok), "联机 PlayScreen：构造出的候选表达式内核可解析")
 
 	_expect(bool(st["can_fire"]), "② 轮到我方 229 ⇒ 可以开火")
@@ -4561,8 +4786,8 @@ func _test_play_online_real_server() -> void:
 
 	_command("exit_play")
 	await _frames(3)
-	_expect(app_node.current_screen == "LanLobby", "联机 PlayScreen：Multiplayer 下 exit_play 回 LanLobby")
-	_expect(not app_node.online, "联机 PlayScreen：退出后 online 置假")
+	_expect(_current_base_screen() == "LanLobby", "联机 PlayScreen：Multiplayer 下 exit_play 回 LanLobby")
+	_expect(not _is_online(), "联机 PlayScreen：退出后 online 置假")
 	_expect(not bool(native_root.call("live_client_active")), "联机 PlayScreen：退出后活体客户端已停")
 	await _kill_server(pid)
 	await _frames(2)
@@ -4570,7 +4795,6 @@ func _test_play_online_real_server() -> void:
 
 ## B 段：进程内假服务器验证 `LifeInfo{alive:false}` 直连活体 Rust 客户端。
 func _test_play_online_lifeinfo_fake_server() -> void:
-	var app_node := get_node("/root/App")
 	var native_root := _net_root()
 	await _net_reset()
 	var srv := TCPServer.new()
@@ -4578,7 +4802,7 @@ func _test_play_online_lifeinfo_fake_server() -> void:
 		_expect(false, "联机 PlayScreen：假服务器起不来")
 		return
 	var port := srv.get_local_port()
-	app_node.connect_to("127.0.0.1:%d" % port)
+	_connect_to("127.0.0.1:%d" % port)
 	var got_peer := await _wait_until(func(): return srv.is_connection_available(), 120)
 	if not _expect(got_peer, "联机 PlayScreen：假服务器收到连接"):
 		srv.stop()
@@ -4658,16 +4882,16 @@ func _test_replay_ode() -> void:
 		_degrade("回放（Ode）：样本 %s 不在 %s" % [REPLAY_DIFFEQ_SAMPLE, dir])
 		return
 	# 内核必须真的暴露了带模式的那条路
-	var methods := GwCore.kernel_methods()
+	var methods := _core_kernel_methods()
 	_expect(methods.has("path_calculate_mode"),
 		"内核暴露 path_calculate_mode（%s）" % str(methods.slice(0, 6)))
 	# mode="ode" 要走内核并对上录像的 end_x；`offset` 必须是 NaN（没有修正常数）
-	var ode := GwCore.calculate_path("y", Vector2(-3.954041122927256, -4.543043212675496),
+	var ode := _core_calculate_path("y", Vector2(-3.954041122927256, -4.543043212675496),
 		1.0, "ode")
 	_expect(bool(ode.get("ok", false)) and String(ode.get("source", "")) == "kernel",
-		"GwCore.calculate_path(..., 'ode') 走内核（source=%s ／ %s）"
+		"path_calculate_mode(..., 'ode') 走内核（source=%s ／ %s）"
 		% [String(ode.get("source", "?")), String(ode.get("note", ""))])
-	_expect(is_nan(float(ode.get("offset", 0.0))) and GwCore.format_offset(float(ode.get("offset", 0.0))) == "",
+	_expect(is_nan(float(ode.get("offset", 0.0))) and _core_format_offset(float(ode.get("offset", 0.0))) == "",
 		"ODE 不返回修正常数（offset=NaN ⇒ format_offset 出空串）")
 	var ode_pts: PackedVector2Array = ode.get("points", PackedVector2Array())
 	_expect(ode_pts.size() == 1058, "ODE 弹道点数 1058（实际 %d）" % ode_pts.size())
@@ -4676,11 +4900,11 @@ func _test_replay_ode() -> void:
 			"ODE 弹道最后一点 x = 录像 end_x %.6f（实际 %.6f）"
 			% [DIFFEQ_FIRST_SHOT_END_X, float(ode_pts[ode_pts.size() - 1].x)])
 	# 未知取值一律拒绝（不许静默退回 Normal —— 画错的线比不画更糟）
-	var bad := GwCore.calculate_path("y", Vector2.ZERO, 1.0, "diffeq")
+	var bad := _core_calculate_path("y", Vector2.ZERO, 1.0, "diffeq")
 	_expect(not bool(bad.get("ok", true)), "未知 mode='diffeq' 被拒绝（不静默退回 Normal）")
 	# mode="normal" 与三参数调用等价（既有契约没变）
-	var a := GwCore.calculate_path("sin(x)", Vector2(0.0, 0.0), 1.0)
-	var b := GwCore.calculate_path("sin(x)", Vector2(0.0, 0.0), 1.0, "normal")
+	var a := _core_calculate_path("sin(x)", Vector2(0.0, 0.0), 1.0)
+	var b := _core_calculate_path("sin(x)", Vector2(0.0, 0.0), 1.0, "normal")
 	_expect((a.get("points", PackedVector2Array()) as PackedVector2Array).size()
 		== (b.get("points", PackedVector2Array()) as PackedVector2Array).size(),
 		"mode='normal' 与三参数调用同点数（既有契约一字未改）")
@@ -4726,28 +4950,10 @@ func _test_replay_ode() -> void:
 		"tick 1291 靶子被打掉")
 	native_root.call("live_disconnect")
 	await _frames(2)
-	get_node("/root/App").state.reset_lan()
 
 # ---------------------------------------------------------------- 对局流程（docs/143）
-#
-# ## 这一组为什么把 `App.automation` 关掉
-#
-# `automation`（`--selftest` / `--dump-tree`）下 `PlayScreen` 把"发射 → 结算"的时序
-# **压平**：逻辑当刻落地，动画照放。存在的端到端用例都是这么跑的（它们要"开火后下一帧
-# 就能读到结算结果"）。
-#
-# 真机（`automation == false`）走**逐 tick** 时序：弹道飞到死者那个点，那一次死亡才落地
-# （`LifeQueuedDeath{tick}`，`docs/65`）；飞到尽头才炸、才清曲线、才判胜负
-# （`docs/43` §1 的报文顺序 + `docs/41` 的状态机）。
-#
-# ⇒ 这一组关掉 automation 来**验证先后顺序**，与既有那组"打完之后世界是什么样"互补。
-# 两边走的是**同一条**判定代码（`_judge_shots` / `_apply_kills_up_to` / `_settle_round`），
-# 只有触发时机不同 —— 所以任何一边红了都说明那条规则本身坏了。
 
 func _test_play_flow() -> void:
-	var app_node := get_node("/root/App")
-	var was_automation := bool(app_node.automation)
-	app_node.automation = false          # ← 真机时序（docs/143 §3）
 
 	# ---------------- 0. 回合轮转的**单元**断言（**规则在 Rust**，0x463da0） ----------------
 	# `GwTurnDriver` 现在是扩展类（`src/_scaffold/play_flow_class.rs` →
@@ -4781,7 +4987,7 @@ func _test_play_flow() -> void:
 	_expect(native_root_pf != null and bool(native_root_pf.call("live_start_campaign", 0)),
 		"① 实时启动战役第 0 关验 60 Hz 时序")
 	await _frames(3)
-	app_node.close_all_popups()
+	_close_all_popups()
 	if native_root_pf != null and native_root_pf.has_method("audio_clear_played_log"):
 		native_root_pf.call("audio_clear_played_log")
 	var play := _screen("PlayScreen")
@@ -4837,7 +5043,7 @@ func _test_play_flow() -> void:
 	# ---------------- 3. 命中飞行期不提前判胜，落地才判胜弹框 + SparkEffect ----------------
 	_expect(bool(native_root_pf.call("live_start_campaign", 0)), "⑤ 重开战役第 0 关验击中时序")
 	await _frames(3)
-	app_node.close_all_popups()
+	_close_all_popups()
 	var hit_snap0: Dictionary = native_root_pf.call("live_state_snapshot")
 	var pf_hit := _aim_at_first_target(hit_snap0)
 	_expect(bool(native_root_pf.call("live_fire_expression", pf_hit)), "⑤ 开火直击靶子")
@@ -4864,7 +5070,7 @@ func _test_play_flow() -> void:
 		"士兵数：Level 3 关卡数据是 2 个")
 	_expect(bool(native_root_pf.call("live_start_campaign", 3)), "士兵数：实时启动战役第 3 关")
 	await _frames(3)
-	app_node.close_all_popups()
+	_close_all_popups()
 	var lv3: Dictionary = native_root_pf.call("live_state_snapshot")
 	_expect(int(_live_soldier_counts(lv3)["total"]) == 2,
 		"士兵数：战役第 3 关服务端装 2 名士兵（实际 %d）" % int(_live_soldier_counts(lv3)["total"]))
@@ -4887,7 +5093,7 @@ func _test_play_flow() -> void:
 	_command("start_game")
 	await _wait_until(func(): return String((native_root_pf.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "WaitingForFunctions", 120)
 	await _frames(2)
-	app_node.close_all_popups()
+	_close_all_popups()
 	var vs0: Dictionary = native_root_pf.call("live_state_snapshot")
 	var vs_miss := _pick_miss_expr(vs0, _live_active_shooter(vs0))
 	_expect(bool(native_root_pf.call("live_fire_expression", vs_miss)), "⑥ 人类发射一炮交出回合")
@@ -4904,9 +5110,8 @@ func _test_play_flow() -> void:
 
 	# ---------------- 收尾 ----------------
 	native_root_pf.call("live_disconnect")
-	app_node.close_all_popups()
-	app_node.automation = was_automation
-	_expect(bool(app_node.automation) == was_automation, "对局流程：automation 已还原")
+	_close_all_popups()
+	_expect(not bool(native_root_pf.call("live_client_active")), "对局流程：收尾后 live_client 已停")
 # ---------------------------------------------------------------- 大厅与关卡弹窗的实测 bug（docs/144）
 #
 # 四条都是用户实测报出来的，每条断言都必须能在**改动之前**变红：
@@ -4934,7 +5139,7 @@ func _lobby_join_ip_button(lobby: Node) -> Control:
 	if lobby == null:
 		return null
 	for n in lobby.find_children("JoinButton", "", true, false):
-		if _is_button(n) and _button_input_text(n) == GwCommands.JOIN_IP:
+		if _is_button(n) and _button_input_text(n) == "join_ip":
 			return n as Control
 	return null
 
@@ -5034,10 +5239,10 @@ func _test_controller_migration() -> void:
 	var known := GwRootNode.command_keys()
 	_expect(known.size() == 12, "命令键：0x3b0830 已解 12 条（实际 %d）" % known.size())
 	var client_keys := [
-		GwCommands.PLAYER_SETTINGS, GwCommands.START_LEVEL, GwCommands.MULTIPLAYER,
-		GwCommands.CREATE_GAME, GwCommands.TOGGLE_MUTE, GwCommands.EXIT_CAMPAIGN,
-		GwCommands.ASK_EXIT_PLAY, GwCommands.CANCEL_ADD_BOT, GwCommands.EXIT_LAN_LOBBY,
-		GwCommands.CANCEL_JOIN_IP, GwCommands.ADD_BOT, GwCommands.JOIN_IP,
+		"player_settings", "start_level", "multiplayer",
+		"create_game", "toggle_mute", "exit_campaign",
+		"ask_exit_play", "cancel_add_bot", "exit_lan_lobby",
+		"cancel_join_ip", "add_bot", "join_ip",
 	]
 	var matched := 0
 	for k in known:
@@ -5100,7 +5305,6 @@ func _test_controller_migration() -> void:
 	native_m.call("lan_stop")
 
 func _test_lobby_fixes() -> void:
-	var app_node := get_node("/root/App")
 	var native_root := _net_root()
 	if native_root != null:
 		native_root.call("live_disconnect")
@@ -5108,8 +5312,6 @@ func _test_lobby_fixes() -> void:
 		native_root.call("lan_stop")
 		await _frames(1)
 		native_root.call("lan_listen", 0)
-	app_node.online = false
-	var saved_players: Array = app_node.state.players.duplicate(true)
 	_command("exit_lan_lobby")
 	await _frames(3)
 
@@ -5146,8 +5348,8 @@ func _test_lobby_fixes() -> void:
 	_command("start_game")
 	await _wait_until(func(): return _screen("PlayScreen").visible, 120)
 	await _frames(2)
-	_expect(app_node.current_screen == "PlayScreen", "退出对局：先真的进了 PlayScreen（实际 %s）"
-		% app_node.current_screen)
+	_expect(_current_base_screen() == "PlayScreen", "退出对局：先真的进了 PlayScreen（实际 %s）"
+		% _current_base_screen())
 	_command("exit_play")
 	await _frames(3)
 	_expect(not bool(native_root.call("lan_has_local_room")), "退出对局：本机房间广播被收掉")
@@ -5160,20 +5362,14 @@ func _test_lobby_fixes() -> void:
 		"退出对局再进大厅：Local 页没有残留房间（实际 %d 行）" % _lobby_row_count(list))
 
 	# --- bug 2：无 Broker 时 Global 页画 0 行、不弹提示也不发起连接 ---
-	var toasts: Array[String] = []
-	var on_toast := func(t: String) -> void:
-		toasts.append(t)
-	app_node.toast.connect(on_toast)
 	_command("show_global")
 	await _frames(3)
 	list = _lobby_list()
 	var rows := _lobby_row_count(list)
 	_expect(rows == 0, "无 Broker 时 Global 页为 0 行（不再伪造占位行，实际 %d）" % rows)
-	_expect(toasts.is_empty(),
-		"切到空 Global 页不弹任何提示（实际 %d 条：%s）" % [toasts.size(), str(toasts.slice(0, 2))])
+	_expect(not _screen("ConnectingPopUp").visible and not _screen("DisconnectedPopUp").visible,
+		"切到空 Global 页不弹出连接/断线弹窗")
 	_expect(not bool(native_root.call("live_client_active")), "空 Global 页不发起连接")
-	if app_node.toast.is_connected(on_toast):
-		app_node.toast.disconnect(on_toast)
 
 	# --- bug 3：Players 列随实时广播人数变（"  1  " -> "  2  "，同一行节点复用不重建） ---
 	_command("exit_lan_lobby")
@@ -5210,7 +5406,6 @@ func _test_lobby_fixes() -> void:
 	_expect(list.get_child_count() > 0 and list.get_child(0) == row_before,
 		"同源重复点 show_local 保留现有行节点不重建")
 	udp.close()
-	app_node.state.players = saved_players.duplicate(true)
 	_command("exit_lan_lobby")
 	await _frames(3)
 

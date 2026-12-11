@@ -4,6 +4,11 @@ extends Node
 ## 用途：肉眼核对布局（字号缩放、按钮尺寸、战场比例）。**只用于开发/验收**，不参与运行时逻辑。
 ## 输出文件名 = 界面名。headless（dummy 渲染）拿不到画面，必须给真实渲染后端（Xvfb + OpenGL）。
 
+const POPUPS := [
+	"ChatPopUp", "JoinIpPopUp", "ConnectingPopUp", "DisconnectedPopUp",
+	"JoinLevelPopUp", "AddBotPopUp", "EndGamePopUp", "ConfirmPlayExitPopUp",
+]
+
 const TARGETS := [
 	{"kind": "screen", "name": "MainMenu"},
 	{"kind": "screen", "name": "Campaign"},
@@ -14,47 +19,52 @@ const TARGETS := [
 	{"kind": "screen", "name": "PlayerScreen"},
 	{"kind": "screen", "name": "ReplayLobby"},
 	{"kind": "screen", "name": "PlayScreen", "after": "PlayScreen"},
-	# 战役第 0 关：**验收基准**（原版真帧 `orig_campaign_play.png` 就是这个状态），
-	# 走 App 的真实入口 `_start_level`，数据来自 GwCampaign（docs/118 §7）。
 	{"kind": "screen", "name": "PlayScreenCampaign", "after": "PlayScreenCampaign",
 		"target": "PlayScreen"},
 	{"kind": "screen", "name": "PlayScreenOffset", "after": "PlayScreenOffset",
 		"target": "PlayScreen"},
 	{"kind": "popup", "name": "ConfirmPlayExitPopUp", "after": "PlayScreen"},
 	{"kind": "popup", "name": "ChatPopUp", "after": "PlayScreen"},
-	# 补上剩下的 4 个弹窗，让 15 个界面每一个都有一张 1920×1160 的实渲染截图（docs/124 §4）。
 	{"kind": "popup", "name": "JoinIpPopUp", "after": "LanLobby"},
 	{"kind": "popup", "name": "ConnectingPopUp", "after": "LanLobby"},
 	{"kind": "popup", "name": "DisconnectedPopUp", "after": "LanLobby"},
 	{"kind": "popup", "name": "EndGamePopUp", "after": "PlayScreen"},
 ]
 
-func run(_main: Control, out_dir: String) -> int:
-	var app_node := get_node_or_null("/root/App")
-	if app_node == null:
+func _screen(root_node: Node, screen_name: String) -> Control:
+	var sc := root_node.get_node_or_null("VBoxContainer/ScreensControl")
+	return sc.get_node_or_null(screen_name) as Control if sc != null else null
+
+func _close_all_popups(root_node: Node) -> void:
+	for p in POPUPS:
+		root_node.call("set_screen_visible", p, false)
+
+func run(main_root: Node, out_dir: String) -> int:
+	var root_node := main_root if main_root != null else get_node_or_null("/root/GraphwarRootNode")
+	if root_node == null:
 		return 2
 	await _frames(3)
 	for t in TARGETS:
-		app_node.close_all_popups()
+		_close_all_popups(root_node)
 		var name := String(t.name)
 		var after := String(t.get("after", ""))
 		if after != "":
-			await _prepare(app_node, after)
+			await _prepare(root_node, after)
 		var target := String(t.get("target", name))
 		if String(t.kind) == "screen":
-			app_node.show_screen(target)
+			root_node.call("show_screen", target)
 		else:
-			app_node.show_screen(String(t.after))
-			app_node.open_popup(name)
+			root_node.call("show_screen", String(t.after))
+			root_node.call("show_pop_up", name)
 		await _frames(4)
-		# 战场是自绘的：改尺寸后强刷一次再截，否则会截到旧尺寸那一帧
 		if target == "PlayScreen":
-			var plane = app_node.screens["PlayScreen"].find_child("GraphwarPlane", true, false)
+			var play_scr := _screen(root_node, "PlayScreen")
+			var plane = play_scr.find_child("GraphwarPlane", true, false) if play_scr != null else null
 			if plane != null:
 				plane.queue_redraw()
 				await _frames(2)
 		if target == "PlayScreen" or name == "JoinLevelPopUp":
-			_print_geometry(app_node, name)
+			_print_geometry(root_node, name)
 		await RenderingServer.frame_post_draw
 		var img := get_viewport().get_texture().get_image()
 		var path := out_dir.path_join(name + ".png")
@@ -63,10 +73,7 @@ func run(_main: Control, out_dir: String) -> int:
 	return 0
 
 ## 把状态铺到"看得出内容"的样子（全部走原生 Rust /root/GraphwarRootNode 运行时）。
-func _prepare(app_node: Node, screen: String) -> void:
-	var root := get_node_or_null("/root/GraphwarRootNode")
-	if root == null:
-		return
+func _prepare(root: Node, screen: String) -> void:
 	if screen == "PlayScreen":
 		root.call("live_create_host")
 		await _frames(6)
@@ -87,21 +94,20 @@ func _prepare(app_node: Node, screen: String) -> void:
 		root.call("live_fire_current")
 		await _frames(30)
 	elif screen == "GameSetup":
-		app_node.command("multiplayer")
-		app_node.command("create_game")
+		root.call("dispatch_button_command", "multiplayer")
+		root.call("dispatch_button_command", "create_game")
 		await _frames(6)
-		app_node.command("add_bot_2")
-		app_node.command("add_bot_4")
+		root.call("dispatch_button_command", "add_bot_2")
+		root.call("dispatch_button_command", "add_bot_4")
 		await _frames(6)
 
 ## 打印控件几何：`GEOM|snapshot|class|path|visible|x|y|w|h`。
-## 用来和原版真帧的同一批节点逐项比（docs/125 §4 的数值表就是这么生成的）。
-func _print_geometry(app_node: Node, snapshot: String) -> void:
+func _print_geometry(root_node: Node, snapshot: String) -> void:
 	var screen: Node = null
 	if snapshot == "JoinLevelPopUp":
-		screen = app_node.screens.get("JoinLevelPopUp")
+		screen = _screen(root_node, "JoinLevelPopUp")
 	if screen == null:
-		screen = app_node.screens.get("PlayScreen")
+		screen = _screen(root_node, "PlayScreen")
 	if screen == null:
 		return
 	var stack: Array = [screen]

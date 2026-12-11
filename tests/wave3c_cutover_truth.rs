@@ -284,30 +284,11 @@ fn wave3c_retired_imitations_removed_and_recovered_assets_intact() {
         );
     }
 
-    // No executable references to retired scripts or GwLanV6 in remaining client shell scripts.
+    // Wave 4 Slice 3B retired the final GDScript client shell (`app.gd` and `main.gd`).
     for rel in ["client/src/app/app.gd", "client/src/main.gd"] {
-        let body = fs::read_to_string(root.join(rel)).expect("read runtime script");
-        for (idx, line) in body.lines().enumerate() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with('#') {
-                continue;
-            }
-            for banned in [
-                "discovery.gd",
-                "broker.gd",
-                "replay_index.gd",
-                "lan_lobby.gd",
-                "replay_lobby.gd",
-                "game_setup.gd",
-                "chat_pop_up.gd",
-                "GwLanV6",
-            ] {
-                assert!(
-                    !line.contains(banned),
-                    "{rel}:{} must not reference retired {banned}",
-                    idx + 1
-                );
-            }
-        }
+        assert!(
+            !root.join(rel).exists(),
+            "retired Wave 4 Slice 3B shell script must not exist: {rel}"
+        );
     }
 }

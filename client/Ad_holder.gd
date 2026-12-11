@@ -1,0 +1,1 @@
+tools/recovered_ad_holder_stub.gd
