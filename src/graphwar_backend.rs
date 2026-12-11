@@ -1231,6 +1231,35 @@ impl GraphwarBackend {
             .and_then(|live| live.lock().ok().and_then(|lan| lan.local_addr()))
     }
 
+    /// 活体局域网广播器当前是否已配置本机房间广播信息。
+    pub fn live_lan_has_room_info(&self) -> bool {
+        self.live_lan_broadcaster
+            .as_ref()
+            .and_then(|live| live.lock().ok().map(|lan| lan.has_room_info()))
+            .unwrap_or(false)
+    }
+
+    /// 活体局域网广播器累计收到并入表的 UDP 数据报条数。
+    pub fn live_lan_packets_received(&self) -> u64 {
+        self.live_lan_broadcaster
+            .as_ref()
+            .and_then(|live| live.lock().ok().map(|lan| lan.packets_received()))
+            .unwrap_or(0)
+    }
+
+    /// 活体局域网广播器累计发送的 UDP 广播次数。
+    pub fn live_lan_broadcasts_sent(&self) -> u64 {
+        self.live_lan_broadcaster
+            .as_ref()
+            .and_then(|live| live.lock().ok().map(|lan| lan.broadcasts_sent()))
+            .unwrap_or(0)
+    }
+
+    /// 活体 Global Broker 处理器是否已启动（含正在后台建连或已建连）。
+    pub fn live_broker_running(&self) -> bool {
+        self.live_broker_handler.is_some()
+    }
+
     /// `start_server_broker_handler` —— **原版 arm64 `0x4077bc` / 140 字节**（x86 侧无 Location 锚，527 分母外）。
     ///
     /// 逐指令（arm64 `0x4077bc..0x407848`）：

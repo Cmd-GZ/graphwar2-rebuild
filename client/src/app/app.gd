@@ -37,8 +37,6 @@ var screens := {}
 var current_screen := ""
 var open_popups: Array[String] = []
 
-## 联机大厅的"本地/公网"开关（观测：ShowLocalButton 默认选中，docs/92 §4.4）。
-var room_list_mode := "local"
 ## 当前在 JoinLevelPopUp 里预览的关卡号。
 var campaign_selected_level := 0
 ## JoinIpPopUp 里最后一次输入的地址。
@@ -67,22 +65,6 @@ var online_room := {}
 ## 最近一次联机错误（人话；自检与排障读它，不显示在界面上）。
 var net_error := ""
 
-## 本机开着的房间（`{}` = 没开）。
-##
-## # 为什么要单独一个对象（docs/144 §1）
-##
-## 原版的大厅列表**不是缓存**：`GraphwarLanVBox::process` 每帧从两个活的数据源
-## （`GraphwarLanBroadcasterV6` / `GraphwarServerBrokerHandler` 各自的 `GameInfo` 表）
-## 里重取一次，取不到就把那一行删掉。我们这一侧没有广播器（`src/` 不动，`docs/134`），
-## 所以"自己的房间"只能由这个对象代表；它的生命周期就是原版
-## `start_lan_broadcaster()` / `stop_lan_broadcaster()` 的生命周期：
-## `create_game` 时开、离开大厅或对局时收（`exit_lan_lobby` 那一支会
-## `stop_lan_broadcaster() + stop_server_broker_handler()`，见 docs/144 §1）。
-##
-## **以前没有这个对象**：大厅直接用 `state.players` 拼一行"我的房间"，而 `state.players`
-## 是**对局状态**、退出对局时不清 ⇒ 上一把的房间一直挂在列表里（用户实测 bug）。
-var local_room := {}
-
 func _ready() -> void:
 	store = GwStore.new()
 	store.load_all()
@@ -107,9 +89,6 @@ func _install_net() -> void:
 	net.game_started.connect(_on_net_game_started)
 	net.ended.connect(_on_net_ended)
 	net.rooms_changed.connect(_on_net_rooms_changed)
-	var err := net.lan_listen(GwLanDiscovery.DEFAULT_PORT)
-	if err != OK:
-		print("[gw2/net] LAN 发现未启用：%s" % String(net.lan.last_error))
 
 # ------------------------------------------------------------------ 注册与路由
 
@@ -279,8 +258,9 @@ func _apply_root_actions(actions: Array) -> void:
 			"create_game":
 				sync_profile()
 				state.reset_lan()
-				state.add_human(store.profile.name, store.profile.skin, store.profile.face, store.profile.hat)
-				_open_local_room()
+				_pull_setup_state_from_root()
+				if state.players.is_empty():
+					state.add_human(store.profile.name, store.profile.skin, store.profile.face, store.profile.hat)
 				changed()
 				show_screen("GameSetup")
 			"connect_remote":
@@ -297,21 +277,21 @@ func _apply_root_actions(actions: Array) -> void:
 					net.leave()
 				online = false
 				online_room = {}
-				close_local_room()
-				if current_screen == "LanLobby":
-					_refresh("LanLobby")
 			"start_lan_and_broker":
-				if current_screen == "LanLobby":
-					_refresh("LanLobby")
+				pass
 			"stop_lan_and_broker":
-				if net != null:
-					net.stop_broker()
-				close_local_room()
+				pass
 			"add_bot":
-				var strength := int(action.get("strength", 3))
-				var tier := _ADD_BOT_STRENGTHS.find(strength)
-				if tier >= 0:
-					_add_bot(tier)
+				_pull_setup_state_from_root()
+				changed()
+				close_popup("AddBotPopUp")
+			"sync_setup_state":
+				_pull_setup_state_from_root()
+			"play_replay":
+				var replay_path := String(action.get("path", ""))
+				if not replay_path.is_empty():
+					state.reset_replay(replay_path)
+					_begin_match()
 			"toggle_mute":
 				var muted := bool(action.get("muted", false))
 				store.muted = muted
@@ -331,7 +311,8 @@ func _apply_root_actions(actions: Array) -> void:
 			"backend_button":
 				_dispatch_backend_button(String(action.get("cmd", "")))
 
-## 处理由原版命令总线兜底给未迁后端/过渡屏的按钮命令（Wave 4 迁完后随过渡层一起退役）。
+## 处理由原版命令总线兜底给未迁后端/过渡屏的按钮命令（Batch 3C 起仅保留原版
+## `GraphwarBackend::button_pressed` 的 `start_game` / `fire` 与对局键盘键）。
 func _dispatch_backend_button(cmd: String) -> void:
 	if current_screen == "PlayScreen" and _is_keypad_key(cmd):
 		var play: Control = screens.get("PlayScreen")
@@ -339,28 +320,10 @@ func _dispatch_backend_button(cmd: String) -> void:
 			play.call("key_input", cmd)
 		return
 	match cmd:
-		GwCommands.SHOW_LOCAL:
-			room_list_mode = "local"
-			_refresh("LanLobby")
-		GwCommands.SHOW_GLOBAL:
-			room_list_mode = "global"
-			if net != null:
-				net.browse_global()
-			_refresh("LanLobby")
-		GwCommands.LOCK_GAME:
-			state.locked = not state.locked
-			_refresh("GameSetup")
 		GwCommands.START_GAME:
 			_start_game()
-		GwCommands.TOGGLE_CHAT:
-			if open_popups.has("ChatPopUp"):
-				close_popup("ChatPopUp")
-			else:
-				open_popup("ChatPopUp")
 		GwCommands.FIRE:
 			_play_call("fire")
-		GwCommands.PLAY_REPLAY:
-			_play_replay()
 		_:
 			notify("这个按钮还没有接上")
 
@@ -374,43 +337,65 @@ func _is_keypad_key(cmd: String) -> bool:
 
 # ------------------------------------------------------------------ 各命令的实现
 
-## 开一间本机房间。`create_game` 调它。
-func _open_local_room() -> void:
-	local_room = {
-		"room_name": state.room_name,
-		"address": "",
-		"game_state": "Setup",
-	}
+func _pull_setup_state_from_root() -> void:
+	var root := _native_root()
+	if root == null or not root.has_method("setup_state_snapshot"):
+		return
+	var snap: Dictionary = root.call("setup_state_snapshot")
+	if not snap.is_empty():
+		_sync_setup_state_from_root(snap)
 
-## 收掉本机房间（原版 `stop_lan_broadcaster()` 的等价物）。幂等。
-func close_local_room() -> void:
-	local_room = {}
-
-## 大厅要画的那一行"我的房间"。**人数是实时读的**（原版每帧从 `GameInfo` 重取，
-## 不是建表时拍一张快照 —— docs/144 §3）。返回 `{}` = 没开房间。
-func local_room_row() -> Dictionary:
-	if local_room.is_empty():
-		return {}
-	var row := local_room.duplicate()
-	row["players"] = state.players.size()
-	return row
+## 将实时 Rust `LiveSetupControl` 的权威房间/模式/玩家表同步到过渡层 `state`（供 Wave 4 `PlayScreen` 消费）。
+func _sync_setup_state_from_root(snap: Dictionary) -> void:
+	if not bool(snap.get("active_client", false)):
+		return
+	state.kind = GwGameState.Kind.LAN
+	state.room_name = String(snap.get("room_name", "Graphwar Game"))
+	state.locked = bool(snap.get("locked", false))
+	state.axis_mode = int(snap.get("axis_mode", GwModes.AXIS_DEFAULT))
+	state.function_mode = int(snap.get("function_mode", GwModes.FUNCTION_DEFAULT))
+	state.turn_mode = int(snap.get("turn_mode", GwModes.TURN_DEFAULT))
+	state.time_mode = int(snap.get("time_mode", GwModes.TIME_DEFAULT))
+	var synced_players: Array[Dictionary] = []
+	for item in Array(snap.get("players", [])):
+		if not (item is Dictionary):
+			continue
+		var p: Dictionary = item
+		var is_bot := bool(p.get("is_bot", false))
+		var skin_idx := -1
+		var face_idx := -1
+		var hat_idx := -1
+		if not is_bot:
+			var sk_name := String(p.get("skin_name", ""))
+			var fc_name := String(p.get("face_name", ""))
+			var ht_name := String(p.get("hat_name", ""))
+			skin_idx = GwIcons.SKINS.find("skins/" + sk_name)
+			if skin_idx < 0:
+				skin_idx = store.profile.skin
+			face_idx = GwIcons.FACES.find("faces/" + fc_name) if fc_name != "no_face" else -1
+			hat_idx = GwIcons.HATS.find("hats/" + ht_name) if ht_name != "no_hat" else -1
+		synced_players.append({
+			"player_id": int(p.get("player_id", 0)),
+			"name": String(p.get("name", "Player")),
+			"team": int(p.get("team", 0)),
+			"is_bot": is_bot,
+			"bot_tier": int(p.get("bot_tier", -1)),
+			"soldiers": int(p.get("soldiers", 2)),
+			"skin": skin_idx,
+			"face": face_idx,
+			"hat": hat_idx,
+			"rank": int(p.get("rank", -1)),
+		})
+	state.players = synced_players
+	changed()
 
 func _refresh(screen_name: String) -> void:
 	var node: Control = screens.get(screen_name)
 	if node != null and node.has_method("on_enter"):
 		node.call("on_enter")
 
-func _add_bot(tier: int) -> void:
-	if state.players.size() >= (GwGameState.MAX_PLAYERS_PER_TEAM * 2):
-		notify("玩家/机器人已满（每队 %d）" % GwGameState.MAX_PLAYERS_PER_TEAM)
-		return
-	state.add_bot(tier)
-	changed()
-	close_popup("AddBotPopUp")
-	_refresh("GameSetup")
-	notify("加入 %s（档 %d）" % [GwGameState.BOT_NAMES[clampi(tier, 0, 5)], tier])
-
 func _start_game() -> void:
+	_pull_setup_state_from_root()
 	if not state.can_start():
 		# 原版行为：不加 Bot 直接 Start 会**静默无操作**（docs/22 §5.1）。
 		# 这里保留"不开始"，但额外给一句提示（有意偏离，写在 docs/108 §7）。
@@ -455,12 +440,6 @@ func _play_call(method: String) -> void:
 func _play_toggle(method: String) -> void:
 	_play_call(method)
 
-func _play_replay() -> void:
-	var lobby: Control = screens.get("ReplayLobby")
-	if lobby != null and lobby.has_method("selected_replay"):
-		state.reset_replay(lobby.call("selected_replay"))
-	_begin_match()
-
 # ------------------------------------------------------------------ 联机：加入一台服务器
 
 ## 连一台对局服务器（`host:port`）。返回 false = 地址不合法或联机层没建起来。
@@ -475,9 +454,9 @@ func connect_to(address: String) -> bool:
 	if net == null:
 		notify("联机层不可用")
 		return false
-	# 去连别人的房间 = 自己不再开房（原版 `stop_server()` + `stop_lan_broadcaster()`
-	# 就在 `start_client_to_*` 之前，docs/144 §1）。
-	close_local_room()
+	var root := _native_root()
+	if root != null and root.has_method("lan_clear_local_room"):
+		root.call("lan_clear_local_room")
 	pending_join_ip = address
 	net_error = ""
 	close_popup("DisconnectedPopUp")
@@ -646,8 +625,7 @@ func _online_human_team(room: Dictionary, my_pid: int) -> int:
 
 
 func _on_net_rooms_changed(_mode: String) -> void:
-	if current_screen == "LanLobby":
-		_refresh("LanLobby")
+	pass
 
 
 ## 把 `GwNetSession.room` 搬到 `state`（并留一份快照给 PlayScreen 侧）。

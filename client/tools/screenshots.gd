@@ -93,11 +93,10 @@ func _prepare(app_node: Node, screen: String) -> void:
 		if fx != null:
 			fx.advance_seconds(600.0)
 	elif screen == "GameSetup":
-		app_node.state.reset_lan()
-		app_node.state.add_human(app_node.store.profile.name, 0, 0, 0)
-		app_node.state.add_bot(2)
-		app_node.state.add_bot(4)
-		app_node.show_screen("GameSetup")
+		app_node.command("multiplayer")
+		app_node.command("create_game")
+		app_node.command("add_bot_2")
+		app_node.command("add_bot_4")
 
 ## 打印控件几何：`GEOM|snapshot|class|path|visible|x|y|w|h`。
 ## 用来和原版真帧的同一批节点逐项比（docs/125 §4 的数值表就是这么生成的）。

@@ -318,6 +318,16 @@ impl GraphwarLanBroadcasterV6 {
         self.room_info = None;
     }
 
+    /// 当前是否已配置本机房间广播信息。
+    pub fn has_room_info(&self) -> bool {
+        self.room_info.is_some()
+    }
+
+    /// 返回当前本机房间广播信息的只读引用（若有）。
+    pub fn room_info(&self) -> Option<&Broadcast> {
+        self.room_info.as_ref()
+    }
+
     /// 返回当前实时 UDP socket 绑定的真实本地地址；未启动或已关闭返回 `None`。
     pub fn local_addr(&self) -> Option<SocketAddr> {
         self.socket.as_ref().and_then(|s| s.local_addr().ok())
@@ -404,6 +414,12 @@ impl GraphwarLanBroadcasterV6 {
         let _ = sock.set_nonblocking(true);
         let actual = sock.local_addr()?;
         self.bound_port = Some(actual.port());
+        if self.group.port() == 0 {
+            self.group.set_port(actual.port());
+        }
+        if self.target_addr.port() == 0 {
+            self.target_addr.set_port(actual.port());
+        }
         self.socket = Some(sock);
         self.last_error = None;
         if self.last_broadcast.is_none() {
@@ -483,6 +499,7 @@ impl GraphwarLanBroadcasterV6 {
         let Some(mut info) = Broadcast::parse(text.trim()) else {
             return false;
         };
+        let from = normalize_socket_addr(from);
         if let Ok(advertised) = info.address.trim().parse::<SocketAddr>() {
             info.address = SocketAddr::new(from.ip(), advertised.port()).to_string();
         }
@@ -633,6 +650,18 @@ impl GraphwarLanBroadcasterV6 {
         }
 
         summary
+    }
+}
+
+/// 将双栈 IPv6 套接字收到的 IPv4 映射地址还原为标准 IPv4 地址，
+/// 避免把本机或局域网 IPv4 发送方改写成 IPv4-mapped IPv6 字符串。
+fn normalize_socket_addr(addr: SocketAddr) -> SocketAddr {
+    match addr {
+        SocketAddr::V6(v6) => match v6.ip().to_ipv4_mapped() {
+            Some(v4) => SocketAddr::new(IpAddr::V4(v4), v6.port()),
+            None => addr,
+        },
+        SocketAddr::V4(_) => addr,
     }
 }
 

@@ -58,7 +58,9 @@ const ASSET_HELP := """[gw2] 缺少媒体资源目录：client/assets/
 func _ready() -> void:
 	if not _require_assets():
 		return
-	theme = GwThemeFactory.build()
+	# 原版 recovered-src/main.tscn 不在根容器/ScreensControl 挂全局 Theme：
+	# 15 个回收 .tscn 各自持有原版 theme 资源，未挂 theme 的占位控件（如 GameSetup
+	# 的 GhostButton 与 team1_entry 的空格 Label）须沿用引擎默认字体，避免偏移。
 	screens_control = $VBoxContainer/ScreensControl
 	_build_toast()
 	_instantiate_screens()
@@ -113,6 +115,12 @@ func _instantiate_screens() -> void:
 				node.set_script(load(script_path))
 		node.name = screen_name
 		node.set_anchors_preset(Control.PRESET_FULL_RECT)
+		# 对齐原版 `recovered-src/main.tscn` 弹窗层级：`ChatPopUp` z=10，
+		# `DisconnectedPopUp` / `EndGamePopUp` / `ConfirmPlayExitPopUp` z=20。
+		if screen_name == "ChatPopUp":
+			node.z_index = 10
+		elif screen_name in ["DisconnectedPopUp", "EndGamePopUp", "ConfirmPlayExitPopUp"]:
+			node.z_index = 20
 		# 原生 `GraphwarButton` 命令派发已全部迁回 Rust `GraphwarRootNode` 的 `ButtonManager`
 		# （`+0x40` 回调表 → `mpsc` 通道 → `process_button_pressed`）。
 		# 在 `add_child` 之前给原生按钮标上 `gw2_command_bound`，防止尚未退役的 `play_screen.gd`
@@ -125,6 +133,7 @@ func _instantiate_screens() -> void:
 func _build_toast() -> void:
 	_toast_label = Label.new()
 	_toast_label.name = "Toast"
+	_toast_label.theme = GwThemeFactory.build()
 	_toast_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	_toast_label.offset_top = -36
 	_toast_label.offset_bottom = -6
@@ -152,6 +161,7 @@ func _install_debug_overlay() -> void:
 		return
 	_debug_label = Label.new()
 	_debug_label.name = "DebugOverlay"
+	_debug_label.theme = GwThemeFactory.build()
 	_debug_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_debug_label.offset_left = 8.0
 	_debug_label.offset_top = -30.0

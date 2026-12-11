@@ -6,10 +6,7 @@ extends Node
 ##
 ## 这个脚本是**验收工具**，不是游戏逻辑的一部分（放在 tools/ 里，不进运行时路径）。
 
-## **我们自己的**占位房间条数（`lan_lobby.gd::GLOBAL_ROOMS` 的长度）。
-## 这不是原版事实 —— 原版这一页的条数是服务端给的动态数据，每次都不一样。
-## 写成常量是为了让"这是我们的占位"这件事显式化；断言只检查"画全了"和"每行结构对"。
-const PLACEHOLDER_ROOM_COUNT := 4
+## 联机大厅 Global 页不再伪造任何占位行（原版仅在连上真实/模拟 Broker 且房间为 Setup 时显示行）。
 
 var _checks := 0
 var _failures: Array[String] = []
@@ -256,10 +253,10 @@ const GROUP_EXPECT := {
 	"campaign": 18,
 	"player_screen": 14,
 	"replay_lobby": 2,
-	"lan_lobby": 8,
+	"lan_lobby": 9,
 	"ui_text_and_measured_geometry": 10,
 	"tab_fix": 12,
-	"game_setup": 20,
+	"game_setup": 33,
 	"pixel_truth_geometry": 25,
 	"play_screen": 31,
 	"endgame": 13,
@@ -271,7 +268,7 @@ const GROUP_EXPECT := {
 	"level_rules": 51,
 	"fire_fx": 72,
 	"play_flow": 55,
-	"replay_player": 54,
+	"replay_player": 57,
 	"replay_ode": 16,
 	"net_framing": 37,
 	"net_join_fake_server": 29,
@@ -283,8 +280,8 @@ const GROUP_EXPECT := {
 	"net_real_server": 36,
 	"play_online_real_server": 40,
 	"play_online_lifeinfo_fake_server": 11,
-	"lobby_fixes": 26,
-	"controller_migration": 26,
+	"lobby_fixes": 25,
+	"controller_migration": 22,
 }
 
 var _group := ""
@@ -435,18 +432,21 @@ func _diag_line(tag: String) -> void:
 	for n in get_tree().root.find_children("*", "VBoxContainer", true, false):
 		if String(n.name) == "GraphwarLanVBox":
 			vboxes += 1
+	var native_root := get_node_or_null("/root/GraphwarRootNode")
+	var lobby_mode := "global" if (native_root != null and bool(native_root.call("lobby_show_global"))) else "local"
+	var has_local := native_root != null and bool(native_root.call("lan_has_local_room"))
 	print("@@DIAG %-14s f=%d win=%s vp=%.0f mode=%s rows=%d items=%s join_min=%.2f join_ip_min=%.2f first_join=%s vboxes=%d lan=%s:%d rooms=%d pkts=%d local_room=%s online=%s" % [
 		tag, Engine.get_process_frames(), str(get_window().size),
 		get_window().get_visible_rect().size.x,
-		String(app_node.room_list_mode) if app_node != null else "?",
+		lobby_mode,
 		rows, str(items), join_min, join_ip_min,
 		(lobby.get_path_to(join_node) if join_node != null else "<null>"),
 		vboxes,
-		("on" if (net != null and net.lan != null and net.lan.is_listening()) else "off"),
+		("on" if (net != null and net.lan_listening()) else "off"),
 		(net.lan_port if net != null else -1),
-		(net.lan.room_count() if net != null else -1),
-		(net.lan.packets_seen() if net != null else -1),
-		("yes" if (app_node != null and not app_node.local_room.is_empty()) else "no"),
+		(net.lan_room_count() if net != null else -1),
+		(net.lan_packets_received() if net != null else -1),
+		("yes" if has_local else "no"),
 		("yes" if (app_node != null and app_node.online) else "no")])
 
 ## 装好诊断：任何一次"房间表变了"都打一行（含当时帧号、总包数）。
@@ -457,32 +457,22 @@ func _diag_arm() -> void:
 	if net != null:
 		net.rooms_changed.connect(_diag_on_rooms_changed)
 		print("@@DIAG arm: lan_listening=%s port=%d diag=1" % [
-			str(net.lan.is_listening()), net.lan_port])
+			str(net.lan_listening()), net.lan_port])
 
 func _diag_on_rooms_changed(mode: String) -> void:
 	var net := _net()
 	if net == null:
 		return
 	print("@@DIAG signal rooms_changed(%s) f=%d rooms=%d pkts=%d %s" % [
-		mode, Engine.get_process_frames(), net.lan.room_count(), net.lan.packets_seen(),
-		str(net.lan.rooms())])
+		mode, Engine.get_process_frames(), net.lan_room_count(), net.lan_packets_received(),
+		str(net.local_rooms())])
 
 ## 负对照（变异测试）用的旋钮：往自己的 LAN 监听端口塞一条"房主广播"。
-##
-## 为什么留着：这一组断言在 2026-11-10 之前会**偶发成对红**，根因是"LAN 房间表里多了一行"
-## （`docs/18` §10.3.4）。要证明修好了、而且**断言还真的会红**，就得能把那个"多一行"
-## 确定性地造出来 —— 和 76 号用 `GW2_SELFTEST_MATCH_SEED=89` 造"0 个障碍"是同一套路。
-##
-##   `GW2_SELFTEST_INJECT_LAN_ROOM=1`  ⇒ 启动时塞一行（模拟"这台机器上真有个房主在广播"）
-##                                       修好之后它**不该**再让那两条变红（= 回归判据）；
-##   `GW2_SELFTEST_INJECT_LAN_ROOM=2`  ⇒ 在"本地列表初始为空"检查**之前**塞一行
-##                                       （隔离之后仍然塞得进去）⇒ 那一条**必须**红
-##                                       （= 断言还有牙齿的正对照）。
 func _inject_stray_room() -> void:
 	var net := _net()
-	if net == null or net.lan == null:
+	if net == null:
 		return
-	if not net.lan.is_listening():
+	if not net.lan_listening():
 		net.lan_listen(0)
 	await _frames(1)
 	var s := PacketPeerUDP.new()
@@ -493,30 +483,21 @@ func _inject_stray_room() -> void:
 	s.put_packet((line + "\n").to_utf8_buffer())
 	await _frames(2)
 	print("@@SELFTEST_INJECT 塞入一条房主广播：port=%d rooms=%d pkts=%d" % [
-		net.lan_port, net.lan.room_count(), net.lan.packets_seen()])
+		net.lan_port, net.lan_room_count(), net.lan_packets_received()])
 	s.close()
 
-## 把 LAN 发现切到**私有端口**，并把房间表清空（`GwLanDiscovery.stop()` 就会清表）。
-##
-## 为什么必须这么做（`docs/18` §10.3.4 的原始记录）：
-##   `App._install_net()` 在**启动时**就绑了原版的 `UDP 42968`，而我们这一组断言
-##   （「本地房间列表初始为空」以及后面那条「底部 Join IP 宽度」）**都以"房间表是空的"为前提**。
-##   42968 是**外部输入**：这台机器上任何在广播的房主（`tools/gate5_serve.py`、同机另一个
-##   客户端、局域网里走 IPv4 广播的真房主）灌一条 9 字段 JSON 进来，房间表就多一行，
-##   于是**代码没变**也会红。这条用例要测的是"没有房间数据时这一页画 0 行"，
-##   不是"这台机器的局域网是安静的"。
-##   ⇒ 前提由用例自己拿回来：清表 + 换私有端口（外部广播再也到不了），**并且断言这次隔离成功**。
+## 把实时 Rust LAN 广播器切到**私有端口**并清表（`stop_lan_broadcaster()` 清空房间表）。
 func _isolate_lan_discovery(tag: String) -> bool:
 	var net := _net()
-	if net == null or net.lan == null:
+	if net == null:
 		return false
 	var boot_port := net.lan_port
-	var was_listening := net.lan.is_listening()
+	var was_listening := net.lan_listening()
 	net.lan_stop()
 	await _frames(1)
 	var err := net.lan_listen(0)
-	var rooms := net.lan.room_count()
-	var ok := err == OK and net.lan.is_listening() and rooms == 0
+	var rooms := net.lan_room_count()
+	var ok := err == OK and net.lan_listening() and rooms == 0
 	_expect(ok, "LAN 发现切到私有端口、房间表清空（%s：启动口 %d%s → 私有 %d，err=%d，清表后 %d 条）"
 		% [tag, boot_port, "" if was_listening else "（没绑上）", net.lan_port, err, rooms])
 	return ok
@@ -734,55 +715,36 @@ func _test_lan_lobby() -> void:
 		return
 	_expect(screen.visible, "LanLobby 可见")
 	_diag_line("lan_enter")
+	var native_root := get_node_or_null("/root/GraphwarRootNode")
+	_expect(native_root != null and bool(native_root.call("lobby_control_mounted")),
+		"Rust LiveLobbyControl 已挂载到 LanLobby")
+	_expect(screen.get_script() == null, "LanLobby 已退役仿制 .gd，仅由原版 .tscn + Rust 控制器驱动")
 	_command("show_global")
 	await _frames(2)
 	_diag_line("lan_global")
 	var list := screen.find_child("GraphwarLanVBox", true, false)
 	_expect(list != null, "LanLobby 有 GraphwarLanVBox")
+	var show_local_btn := _find_button(screen, "ShowLocalButton")
+	var show_global_btn := _find_button(screen, "ShowGlobalButton")
+	_expect(show_local_btn != null and show_global_btn != null
+		and not show_local_btn.button_pressed and show_global_btn.button_pressed,
+		"ShowGlobalButton 与 ShowLocalButton 互斥按下态正确（Global=true, Local=false）")
 	var rooms := 0
 	for c in list.get_children():
 		if c is HBoxContainer:
 			rooms += 1
-	# ⚠️ 房间列表是**服务端数据**：条数每次都不一样（上一轮某次快照 5 条、本轮真帧 4 条、
-	# 用户截图里又是另外四个名字）。所以这里**不**钉死条数，只断言"我们确实把占位条目
-	# 全部画出来了"（≥1，且等于常量 `PLACEHOLDER_ROOM_COUNT` 声明的条数）。
-	# 换一台机器/换一天跑原版，这个数字本来就会变 —— 把它写死等于把一张截图的巧合当规格。
-	_expect(rooms == PLACEHOLDER_ROOM_COUNT and rooms >= 1,
-		"公网房间列表画出了全部占位条目（%d 条，实际 %d）" % [PLACEHOLDER_ROOM_COUNT, rooms])
-	# 每行的**内容**才是能被真帧钉住的部分：4 个模式块 + 一个 Join，且 Players 是整数。
-	var rows_ok := 0
-	var join_ok := 0
-	var players_ok := 0
-	for row in list.get_children():
-		if not (row is HBoxContainer):
-			continue
-		var modes := 0
-		var options := (row as Node).find_child("OptionsContainer", true, false)
-		if options != null:
-			for n in options.get_children():
-				if n is AspectRatioContainer:
-					modes += 1
-		if modes == 4:
-			rows_ok += 1
-		if (row as Node).find_child("JoinButton", true, false) is Button:
-			join_ok += 1
-		var pc := (row as Node).find_child("PlayerCount", true, false) as Label
-		if pc != null and pc.text.is_valid_int():
-			players_ok += 1
-	_expect(rows_ok == rooms, "每条房间都有 4 个模式块（实际 %d/%d 行）" % [rows_ok, rooms])
-	_expect(join_ok == rooms, "每条房间都有 Join 按钮（实际 %d/%d 行）" % [join_ok, rooms])
-	_expect(players_ok == rooms, "Players 列是整数而不是 `--`（实际 %d/%d 行）" % [players_ok, rooms])
+	_expect(rooms == 0,
+		"未连接 Broker 时 Global 页画 0 行（不再伪造占位行，实际 %d）" % rooms)
 	_command("show_local")
 	await _frames(2)
 	_diag_line("lan_local")
+	_expect(show_local_btn != null and show_global_btn != null
+		and show_local_btn.button_pressed and not show_global_btn.button_pressed,
+		"切回 ShowLocalButton 互斥按下态正确（Local=true, Global=false）")
 	var local_rooms := 0
 	for c in list.get_children():
 		if c is HBoxContainer:
 			local_rooms += 1
-	# 前提 = 本函数开头那次 `_isolate_lan_discovery()`（房间表已清空、且已切到私有端口）。
-	# 判据**没变**：本地页在没有房间数据时画 **0** 行。它防的是"上一把的房间挂在大厅里"
-	# 那类真回归（`docs/144` §1：`local_room` / `state.players` 泄漏进列表）——
-	# 那一类现在仍然会红（负对照：`GW2_SELFTEST_INJECT_LAN_ROOM=2`，见 docs/18 §10.3.4）。
 	_expect(local_rooms == 0, "本地房间列表初始为空（实际 %d）" % local_rooms)
 
 ## 本轮（docs/129）新增：**界面文本不许泄漏内部说明** + 玩家页/联机大厅的实测几何。
@@ -871,22 +833,17 @@ func _test_ui_text_and_measured_geometry() -> void:
 		_expect(join_btn != null and absf(join_btn.custom_minimum_size.x - vw * 0.2) < 0.01,
 			"底部 Join IP 宽度 = 屏宽×0.2（LobbyButtonContainer.gd，期望 %.1f）"
 			% (vw * 0.2))
-		# 公网列表的 Players 列是 `0` 而不是 `--`（真帧四行都是 0）。
-		# 条数不钉死（服务端数据），只要求"每一行都是 0 且至少一行"。
+		# 未连接 Broker 时 Global 页为 0 行（不再显示自造占位行）。
 		_command("show_global")
 		await _frames(2)
 		var list := lobby.find_child("GraphwarLanVBox", true, false)
-		var zero := 0
-		var rows := 0
+		var global_rows := 0
 		if list != null:
 			for row in list.get_children():
-				var pc := (row as Node).find_child("PlayerCount", true, false) as Label
-				if pc != null:
-					rows += 1
-					if pc.text == "0":
-						zero += 1
-		_expect(rows >= 1 and zero == rows,
-			"公网房间 Players 列全是 0 而不是 --（真帧值，实际 %d/%d）" % [zero, rows])
+				if row is HBoxContainer:
+					global_rows += 1
+		_expect(global_rows == 0,
+			"无 Broker 连接时 Global 列表空（0 行，不再显示伪造占位，实际 %d）" % global_rows)
 		_command("show_local")
 		await _frames(2)
 
@@ -1152,8 +1109,99 @@ func _test_game_setup() -> void:
 		_expect(false, "GameSetup 存在")
 		return
 	_expect(screen.visible, "GameSetup 可见")
+	var native_root := get_node_or_null("/root/GraphwarRootNode")
+	_expect(native_root != null and bool(native_root.call("setup_control_mounted")),
+		"Rust LiveSetupControl 已挂载到 GameSetup + ChatPopUp")
+	_expect(screen.get_script() == null and _screen("ChatPopUp").get_script() == null,
+		"GameSetup 与 ChatPopUp 已退役仿制 .gd，完全由原版 .tscn + Rust 驱动")
 	var app_node := get_node("/root/App")
 	_expect(app_node.state.players.size() == 1, "建房后玩家表 1 人（实际 %d）" % app_node.state.players.size())
+
+	# 验证 RankIcon 链（LocalPlayerManager -> CampaignControl -> RankRequest(66) -> RankInfo(67)）
+	var snap0: Dictionary = native_root.call("setup_state_snapshot")
+	_expect(int(snap0.get("rank_requests_sent", 0)) == 1 and int(snap0.get("local_rank", -1)) >= 0,
+		"人类玩家建房触发 RankRequest(66) -> RankInfo(67)（reqs=%d, rank=%d）"
+		% [int(snap0.get("rank_requests_sent", 0)), int(snap0.get("local_rank", -1))])
+	var t1_container := screen.find_child("Team1Container", true, false)
+	var human_rank_rect: TextureRect = t1_container.find_child("RankIcon", true, false) as TextureRect if t1_container != null else null
+	_expect(human_rank_rect != null
+		and String(human_rank_rect.get_meta("rank_texture_path", "")).begins_with("res://ranks/rank_"),
+		"人类玩家行 RankIcon 绑定真实段位贴图（%s）"
+		% (String(human_rank_rect.get_meta("rank_texture_path", "")) if human_rank_rect != null else "<null>"))
+
+	# 验证 user://local_ip.config 崩溃金丝雀与 GameIpLabel
+	var canary_file := FileAccess.open("user://local_ip.config", FileAccess.READ)
+	var canary_text := canary_file.get_as_text() if canary_file != null else ""
+	if canary_file != null:
+		canary_file.close()
+	var ip_label := screen.find_child("GameIpLabel", true, false) as Label
+	_expect(canary_text == "1" and ip_label != null and ip_label.text.contains(":"),
+		"GameSetup 写出 user://local_ip.config='1' 并填充 GameIpLabel（'%s'）"
+		% (ip_label.text if ip_label != null else "<null>"))
+
+	# 验证 ChatPopUp 三态图标 + 逆序富文本 ChatBox + LockButton
+	var chat_popup := _screen("ChatPopUp")
+	var chat_btn_setup := _find_button(screen, "ChatButtonSetup")
+	_expect(chat_popup != null and not chat_popup.visible and chat_btn_setup != null,
+		"ChatPopUp 初始隐藏，ChatButtonSetup 就绪")
+	# 未打开时收到聊天事件 -> 图标态切 2 (no_chat_new_chat)
+	native_root.call("setup_push_chat_message", 1, "unread hello")
+	await _frames(2)
+	var snap_unread: Dictionary = native_root.call("setup_state_snapshot")
+	_expect(int(snap_unread.get("chat_icon_state", -1)) == 2,
+		"ChatPopUp 关闭时收到消息 -> 聊天图标切未读态 2（实际 %d）" % int(snap_unread.get("chat_icon_state", -1)))
+	# 点击 ChatButtonSetup -> 打开 ChatPopUp 并切态 1 (view_chat)
+	chat_btn_setup.emit_signal("pressed")
+	await _frames(2)
+	var snap_open: Dictionary = native_root.call("setup_state_snapshot")
+	_expect(chat_popup.visible and int(snap_open.get("chat_icon_state", -1)) == 1,
+		"点击 ChatButtonSetup 打开 ChatPopUp 且状态切 1（open=%s state=%d）"
+		% [str(chat_popup.visible), int(snap_open.get("chat_icon_state", -1))])
+	# 通过 ChatLineEdit.text_submitted 发新消息并校验 ChatBox 逆序文本（新消息在前）
+	var chat_edit := chat_popup.find_child("ChatLineEdit", true, false) as LineEdit
+	var chat_box := chat_popup.find_child("ChatBox", true, false) as RichTextLabel
+	if chat_edit != null:
+		chat_edit.text = "second msg"
+		chat_edit.text_submitted.emit("second msg")
+		await _frames(2)
+	var box_txt := chat_box.get_parsed_text() if chat_box != null else ""
+	_expect(chat_edit != null and chat_edit.text == ""
+		and box_txt.find("second msg") >= 0 and box_txt.find("unread hello") > box_txt.find("second msg"),
+		"ChatLineEdit 提交后清空且 ChatBox 按最新在上逆序渲染（'%s'）" % box_txt.replace("\n", "\\n"))
+	# 再次点击关闭 ChatPopUp -> 状态回 0
+	chat_btn_setup.emit_signal("pressed")
+	await _frames(2)
+	_expect(not chat_popup.visible and int((native_root.call("setup_state_snapshot") as Dictionary).get("chat_icon_state", -1)) == 0,
+		"再次点击 ChatButtonSetup 隐藏 ChatPopUp 且状态回 0")
+
+	# LockButton 原生回调切换锁定态
+	var lock_btn := _find_button(screen, "LockButton")
+	var lock_before := bool(app_node.state.locked)
+	if lock_btn != null:
+		lock_btn.emit_signal("pressed")
+		await _frames(2)
+	_expect(app_node.state.locked == (not lock_before),
+		"LockButton 原生回调切换房间锁定态（%s -> %s）" % [str(lock_before), str(app_node.state.locked)])
+	if lock_btn != null:
+		lock_btn.emit_signal("pressed")
+		await _frames(2)
+
+	# 验证 team1_entry 行内按钮原生回调（AddSoldierButton / RemoveSoldierButton）
+	var add_sol_btn: Button = t1_container.find_child("AddSoldierButton", true, false) as Button if t1_container != null else null
+	var rem_sol_btn: Button = t1_container.find_child("RemoveSoldierButton", true, false) as Button if t1_container != null else null
+	var sol_before := int(app_node.state.players[0]["soldiers"])
+	if add_sol_btn != null and rem_sol_btn != null:
+		add_sol_btn.emit_signal("pressed")
+		await _frames(2)
+		var sol_after_add := int(app_node.state.players[0]["soldiers"])
+		rem_sol_btn.emit_signal("pressed")
+		await _frames(2)
+		var sol_after_rem := int(app_node.state.players[0]["soldiers"])
+		_expect(sol_after_add == sol_before + 1 and sol_after_rem == sol_before,
+			"team1_entry 原生 Add/RemoveSoldierButton 回调生效（%d -> %d -> %d）"
+			% [sol_before, sol_after_add, sol_after_rem])
+	else:
+		_expect(false, "team1_entry 存在 AddSoldierButton 与 RemoveSoldierButton")
 
 	# 四个选项按钮的循环（数值来自 docs/92 §6 的连点枚举）
 	var t0: int = app_node.state.time_mode
@@ -1206,6 +1254,12 @@ func _test_game_setup() -> void:
 		tier2.emit_signal("pressed")
 		await _frames(2)
 	_expect(app_node.state.players.size() == 2, "加 Bot 后玩家表 2 人（实际 %d）" % app_node.state.players.size())
+	var t2_container := screen.find_child("Team2Container", true, false)
+	var bot_rank_rect: TextureRect = t2_container.find_child("RankIcon", true, false) as TextureRect if t2_container != null else null
+	_expect(bot_rank_rect != null
+		and String(bot_rank_rect.get_meta("rank_texture_path", "")) == "res://hats//no_hat.svg",
+		"Bot 行无段位，RankIcon 回退 res://hats//no_hat.svg（实际 %s）"
+		% (String(bot_rank_rect.get_meta("rank_texture_path", "")) if bot_rank_rect != null else "<null>"))
 	_expect(not bot_popup.visible, "加完 Bot 关掉 AddBotPopUp")
 	_expect(app_node.state.can_start(), "有对手后 can_start() 为真")
 
@@ -1328,20 +1382,24 @@ func _test_pixel_truth_geometry() -> void:
 		_expect(hat_names.size() > 1 and hat_names[1] == "soldier_helmet",
 			"Hats 第 2 格 = soldier_helmet（真帧第二格是绿盔）")
 
-	# ---- 4) GameSetup 的静态几何（真值来自宿主导出的原版运行时 rect，docs/137 §5） ----
+	# ---- 4) GameSetup 的静态几何（原版 game_setup.tscn + 视图脚本动态几何，docs/137 §5） ----
 	var gs: Control = _screen("GameSetup")
 	if gs != null:
 		# 注意：**不**在这里 create_game —— 会重置玩家表，把后面的 PlayScreen 测试搞挂。
-		# 下面断言的几何（custom_minimum_size / stylebox / 子节点数）都是构建期就固定的。
-		_expect(gs.font_divisor == 30,
-			"GameSetup 字号除数 = 30（RoomName/LanLobbyTitle/LobbyButtonContainer 全是 /30）")
+		var gs_ctrl := gs.find_child("GraphwarSetupControl", true, false)
+		_expect(gs_ctrl != null and gs_ctrl.get_class() == "GraphwarSetupControl",
+			"GameSetup 内嵌原版 Rust 节点 GraphwarSetupControl")
 		var ghost := _find_button(gs, "GhostButton")
-		_expect(ghost != null and int(ghost.custom_minimum_size.x) == 159,
-			"GhostButton 宽 159（原版真值 159 ⇒ 标题从 x=313 开始）")
+		_expect(ghost != null and String(ghost.text) == "         ",
+			"GhostButton 保留原版 9 空格占位宽度（实际 len=%d）"
+			% (String(ghost.text).length() if ghost != null else -1))
 		var start := _find_button(gs, "StartButton")
-		_expect(start != null and int(start.custom_minimum_size.x) == 384,
-			"StartButton 最小宽 384（LobbyButtonContainer 的 屏宽×0.2）")
-		var divider := gs.find_child("ColorRect", true, false)
+		var gs_vw := gs.get_viewport_rect().size.x
+		_expect(start != null and absf(start.custom_minimum_size.x - gs_vw * 0.2) < 0.05,
+			"StartButton 最小宽 = 屏宽×0.2（LobbyButtonContainer.gd，期望 %.1f，实际 %.1f）"
+			% [gs_vw * 0.2, start.custom_minimum_size.x if start != null else -1.0])
+		var player_list := gs.find_child("PlayerListContainer", true, false)
+		var divider := player_list.get_node_or_null("MarginContainer/ColorRect") if player_list != null else null
 		_expect(divider is ColorRect and int((divider as ColorRect).custom_minimum_size.x) == 10
 			and (divider as ColorRect).color == Color(1, 1, 1),
 			"中缝 = 10 px **白色** ColorRect（真帧 x 955..964 纯白）")
@@ -3068,22 +3126,30 @@ func _test_replay_player() -> void:
 	_expect(prev_tick == _fx_int(fx, "prev_event_tick_from_that_tick"),
 		"「上一事件」退回上一条事件的 tick（实际 %d）" % prev_tick)
 
-	# ---------------- 5. ReplayLobby 能列出真实回放目录（只读） ----------------
+	# ---------------- 5. ReplayLobby 能列出真实回放目录（原生 Rust 主线程每帧 1 条） ----------------
 	var lobby := _screen("ReplayLobby")
 	if lobby == null:
 		_expect(false, "ReplayLobby 存在")
 		return
+	var native_root := get_node_or_null("/root/GraphwarRootNode")
+	_expect(native_root != null and bool(native_root.call("replay_control_mounted"))
+		and lobby.get_script() == null,
+		"Rust LiveReplayScreenControl 已挂载且 ReplayLobby 已退役仿制 .gd")
 	_command("replay")
 	await _frames(2)
+	var play_chat_btn := _find_button(_screen("PlayScreen"), "ChatButtonPlay")
+	_expect(play_chat_btn != null and play_chat_btn.disabled,
+		"进入 Replay 模式时 Rust enable_play_chat_button(false) 禁用 ChatButtonPlay")
 	var expected := 0
 	var d := DirAccess.open(dir)
 	if d != null:
 		expected = d.get_files().size()
-	lobby.call("set_scan_dir", dir)
-	await _frames(2)          # queue_free 是延迟删除：不 await 数到的是上一批
-	var listed := int(lobby.call("entry_count"))
+	native_root.call("replay_set_scan_dir", dir)
+	await _wait_until(func(): return int(native_root.call("replay_pending_count")) == 0, 120)
+	await _frames(2)
+	var listed := int(native_root.call("replay_entry_count"))
 	_expect(expected > 0 and listed == expected,
-		"ReplayLobby 列出真实回放目录（目录 %d 个文件 / 界面 %d 条）" % [expected, listed])
+		"ReplayLobby 主线程分帧列出真实回放目录（目录 %d 个文件 / 界面 %d 条）" % [expected, listed])
 
 	# ---------------- 6. 真的按播放：走 App 的真实命令链（lobby → play_replay → begin_match） ----
 	var play_button := _replay_play_button(lobby, REPLAY_SAMPLE)
@@ -3197,7 +3263,9 @@ func _test_replay_player() -> void:
 	_command("exit_replay_lobby")
 	await _frames(2)
 	_expect(_screen("MainMenu").visible, "exit_replay_lobby 回到 MainMenu")
-	lobby.call("set_scan_dir", "")
+	_expect(play_chat_btn != null and not play_chat_btn.disabled,
+		"exit_replay_lobby 时 Rust enable_play_chat_button(true) 恢复 ChatButtonPlay")
+	native_root.call("replay_set_scan_dir", "")
 	await _frames(2)
 	get_node("/root/App").state.reset_lan()
 
@@ -3553,23 +3621,35 @@ func _test_net_framing() -> void:
 		and String(inner.get("address", "")) == "69.164.213.144:35981",
 		"解析：GameInfo 的 game_info 内层 9 字段")
 
-	# --- LAN 广播：构造器与抓包原文逐字节相同（两把尺子互相钉住）---
+	# --- LAN 广播：构造器与抓包原文逐字节相同，并通过实时 Rust UDP 广播器核验解析/过滤 ---
 	var built := GwWireSamples.broadcast("Graphwar Game", "Setup", 1, "[::1]:43717",
 		"EveryUnit", "NormalFunction", "SequentialTurns", "Timer1m", false)
 	_expect(built == GwWireSamples.BROADCAST_1, "广播：构造器与抓包原文逐字节相同")
-	var info := GwLanDiscovery.parse_broadcast(GwWireSamples.BROADCAST_1)
-	_expect(String(info.get("address", "")) == "[::1]:43717"
-		and int(info.get("current_player_count", -1)) == 1
-		and String(info.get("time_mode", "")) == "Timer1m", "广播：解出 9 字段")
-	# 原版受控实验（docs/115 §5.3）：变体 B（事件外壳）与变体 E（Timers1m）都被丢弃。
-	_expect(GwLanDiscovery.parse_broadcast(
-		'{"GameInfo":{"game_info":%s}}' % GwWireSamples.BROADCAST_1).is_empty(),
-		"广播：带事件外壳的变体被丢弃（原版变体 B）")
-	_expect(GwLanDiscovery.parse_broadcast(
-		GwWireSamples.BROADCAST_1.replace('"Timer1m"', '"Timers1m"')).is_empty(),
-		"广播：Timers1m 被丢弃（原版变体 E）")
-	_expect(not GwLanDiscovery.parse_broadcast('{"room_name":"x"}').size() > 0,
-		"广播：缺字段的行被丢弃")
+	var parsed_b: Variant = JSON.parse_string(GwWireSamples.BROADCAST_1)
+	_expect(parsed_b is Dictionary and String(parsed_b.get("address", "")) == "[::1]:43717"
+		and int(parsed_b.get("current_player_count", -1)) == 1
+		and String(parsed_b.get("time_mode", "")) == "Timer1m", "广播：解出 9 字段")
+	var net_probe := _net()
+	net_probe.lan_stop()
+	var probe_ok := net_probe.lan_listen(0) == OK
+	var udp_probe := PacketPeerUDP.new()
+	udp_probe.bind(0, "127.0.0.1")
+	udp_probe.set_dest_address("127.0.0.1", net_probe.lan_port)
+	# 变体 B（事件外壳）、变体 E（Timers1m）与缺字段行均须被 Rust 广播器丢弃
+	udp_probe.put_packet(('{"GameInfo":{"game_info":%s}}' % GwWireSamples.BROADCAST_1).to_utf8_buffer())
+	await _frames(3)
+	_expect(probe_ok and net_probe.lan_room_count() == 0,
+		"广播：带事件外壳的变体被 Rust 丢弃（原版变体 B）")
+	udp_probe.put_packet(GwWireSamples.BROADCAST_1.replace('"Timer1m"', '"Timers1m"').to_utf8_buffer())
+	await _frames(3)
+	_expect(net_probe.lan_room_count() == 0,
+		"广播：Timers1m 被 Rust 丢弃（原版变体 E）")
+	udp_probe.put_packet('{"room_name":"x"}'.to_utf8_buffer())
+	await _frames(3)
+	_expect(net_probe.lan_room_count() == 0,
+		"广播：缺字段的行被 Rust 丢弃")
+	udp_probe.close()
+	net_probe.lan_stop()
 
 	# --- 超长负载：原版 Message too large，不许截断 ---
 	_expect(GwNetFrame.encode("x".repeat(int(GwStreamBuffer.max_payload()) + 1)).is_empty(),
@@ -3874,15 +3954,15 @@ func _test_net_lan_discovery() -> void:
 	# 换行分帧（LAN 通道），与原版抓包一致
 	_expect(sender.put_packet((room_line + "\n").to_utf8_buffer()) == OK, "LAN：广播报文发出去了")
 
-	var seen := await _wait_until(func(): return net.lan.room_count() >= 1, 120)
-	_expect(seen, "LAN：房间表收到 1 条（实际 %d）" % net.lan.room_count())
+	var seen := await _wait_until(func(): return net.lan_room_count() >= 1, 120)
+	_expect(seen, "LAN：房间表收到 1 条（实际 %d）" % net.lan_room_count())
 	if not seen:
 		sender.close()
 		return
 	_expect(net.local_rooms()[0]["room_name"] == "Selftest Lan Room",
 		"LAN：房间名来自广播")
 
-	# 界面：Local 页真的画出这一行
+	# 界面：Local 页真的画出这一行（原版人数格式 "  {n}  "）
 	_command("multiplayer")
 	await _frames(1)
 	_command("show_local")
@@ -3903,15 +3983,15 @@ func _test_net_lan_discovery() -> void:
 				row_players = pc.text
 	_expect(rows == 1, "LAN：Local 页画出 1 行（实际 %d）" % rows)
 	_expect(row_name == "Selftest Lan Room", "LAN：行里的房间名是广播里的（实际 %s）" % row_name)
-	_expect(row_players == "2", "LAN：行里的人数来自广播（实际 %s）" % row_players)
+	_expect(row_players == "  2  ", "LAN：行里的人数按原版两侧双空格格式化（实际 '%s'）" % row_players)
 
 	# 非法枚举的报文必须被丢弃（原版变体 E 的现象）
 	sender.put_packet((room_line.replace('"Timer1m"', '"Timers1m"') + "\n").to_utf8_buffer())
 	await _frames(4)
-	_expect(net.lan.room_count() == 1, "LAN：Timers1m 那条没进房间表（仍是 %d 条）"
-		% net.lan.room_count())
+	_expect(net.lan_room_count() == 1, "LAN：Timers1m 那条没进房间表（仍是 %d 条）"
+		% net.lan_room_count())
 
-	# 点这一行的 Join → 真的去连它广播里的 address
+	# 点这一行的 Join → 经原版 GraphwarLanVBox Join 通道在下一帧发起连接
 	var lobby_list := _screen("LanLobby").find_child("GraphwarLanVBox", true, false)
 	var join_btn: Button = null
 	for c in lobby_list.get_children():
@@ -3922,8 +4002,8 @@ func _test_net_lan_discovery() -> void:
 	if join_btn != null:
 		_expect(String(join_btn.get_meta("room_address", "")) == "127.0.0.1:%d" % fake_port,
 			"LAN：Join 按钮带着这一行的 address")
-		join_btn.pressed.emit()
-		await _frames(1)
+		join_btn.emit_signal("pressed")
+		await _frames(3)
 		_expect(_screen("ConnectingPopUp").visible or app_node.online,
 			"LAN：点房间 Join → ConnectingPopUp（或已经连上）")
 		var srv: TCPServer = fake["srv"]
@@ -3977,52 +4057,58 @@ func _test_net_broker_global() -> void:
 	var frames: Array = GwNetFrame.decode_buffer(buf)["frames"]
 	_expect(frames.size() >= 1 and String(frames[0]) == GwWireSamples.VERSION_INFO,
 		"broker：客户端第一帧是 VersionInfo 抓包原文")
-	# broker 推两条 GameInfo
+	# broker 推 1 条 ExecutingResults (GAME_INFO_1) + 1 条 Setup (GAME_INFO_2)：
+	# 原版 GraphwarServerBrokerHandler 仅收录 Setup 态房间，自动过滤非 Setup 房间！
 	peer.put_data(GwNetFrame.encode_many([GwWireSamples.GAME_INFO_1, GwWireSamples.GAME_INFO_2]))
-	var two := await _wait_until(func(): return net.global_rooms().size() == 2, 120)
-	_expect(two, "broker：房间表收到 2 条（实际 %d）" % net.global_rooms().size())
+	var one_setup := await _wait_until(func(): return net.global_rooms().size() == 1, 120)
+	_expect(one_setup, "broker：Setup-only 过滤生效（ExecutingResults 忽略、Setup 收录 1 条，实际 %d）"
+		% net.global_rooms().size())
 
-	# 界面：Global 页显示 broker 的行，不再是 4 条占位
+	# 界面：Global 页显示 broker 的 Setup 行，且人数格式 "  0  "
 	_command("multiplayer")
 	await _frames(1)
 	_command("show_global")
 	await _frames(3)
 	var list := _screen("LanLobby").find_child("GraphwarLanVBox", true, false)
 	var names: Array = []
+	var counts: Array = []
 	for c in list.get_children():
 		if c is HBoxContainer:
 			var nm := (c as Node).find_child("RoomName", true, false) as Label
+			var pc := (c as Node).find_child("PlayerCount", true, false) as Label
 			if nm != null:
 				names.append(nm.text)
-	_expect(names.size() == 2, "broker：Global 页画出 2 行（实际 %d）" % names.size())
-	_expect(names.has("US Room 2") and names.has("US Room 1"),
-		"broker：行名来自 GameInfo（实际 %s）" % str(names))
-	_expect(not names.has("US Room 3"), "broker：占位行被真数据取代")
+			if pc != null:
+				counts.append(pc.text)
+	_expect(names.size() == 1, "broker：Global 页画出 1 行（实际 %d）" % names.size())
+	_expect(names.has("US Room 1") and not names.has("US Room 2"),
+		"broker：仅保留 Setup 房间 US Room 1，排除 ExecutingResults 房间（实际 %s）" % str(names))
+	_expect(counts.size() == 1 and String(counts[0]) == "  0  ",
+		"broker：Global 行人数按原版双空格格式 '  0  '（实际 %s）" % str(counts))
 
-	# GameRemoved → 删掉那一行（该报文本身从未抓到，格式来自序列化代码）
+	# GameRemoved → 删掉那一行
 	peer.put_data(GwNetFrame.encode(
 		'{"GameRemoved":{"game_address":"69.164.213.144:37933"}}'))
-	var removed := await _wait_until(func(): return net.global_rooms().size() == 1, 120)
+	var removed := await _wait_until(func(): return net.global_rooms().size() == 0, 120)
 	_expect(removed, "broker：GameRemoved 删掉对应房间（剩 %d 条）" % net.global_rooms().size())
-	await _frames(2)
+	await _frames(3)
 	var left := 0
 	for c in list.get_children():
 		if c is HBoxContainer:
 			left += 1
-	_expect(left == 1, "broker：Global 页跟着删到 1 行（实际 %d）" % left)
+	_expect(left == 0, "broker：Global 页跟着删到 0 行（实际 %d）" % left)
 
-	# 地址清空 ⇒ 停止浏览，Global 页回到占位行（真帧口径）
+	# 地址清空 ⇒ 停止浏览，Global 页维持 0 行（无伪造占位）
 	net.set_broker_address("")
 	await _frames(2)
 	_command("show_global")
 	await _frames(3)
-	var placeholder := 0
+	var after_clear := 0
 	for c in list.get_children():
 		if c is HBoxContainer:
-			placeholder += 1
-	_expect(placeholder == PLACEHOLDER_ROOM_COUNT,
-		"broker：没有 broker 数据时 Global 页回到 %d 条占位（实际 %d）"
-		% [PLACEHOLDER_ROOM_COUNT, placeholder])
+			after_clear += 1
+	_expect(after_clear == 0,
+		"broker：清空 broker 地址后 Global 页保持 0 行（实际 %d）" % after_clear)
 	peer.disconnect_from_host()
 	srv.stop()
 	await _net_reset()
@@ -4113,10 +4199,10 @@ func _test_net_real_server() -> void:
 	for i in 40:
 		sender.put_packet(broadcast)
 		await _frames(3)
-		if net.lan.room_count() >= 1:
+		if net.lan_room_count() >= 1:
 			listed = true
 			break
-	_expect(listed, "真服务端：Local 列表收到这台服务端的广播（%d 条）" % net.lan.room_count())
+	_expect(listed, "真服务端：Local 列表收到这台服务端的广播（%d 条）" % net.lan_room_count())
 	var lobby_list := _screen("LanLobby").find_child("GraphwarLanVBox", true, false)
 	var seen_addr := ""
 	for c in lobby_list.get_children():
@@ -4139,7 +4225,7 @@ func _test_net_real_server() -> void:
 				if btn != null:
 					break
 		if btn != null:
-			btn.pressed.emit()
+			btn.emit_signal("pressed")
 		else:
 			app_node.connect_to(addr)
 		joined = await _wait_until(func(): return app_node.online, 90)
@@ -5294,75 +5380,85 @@ func _test_controller_migration() -> void:
 		and GwClientLink.after_connect_attempt(false) == 3,
 		"连接：is_open 只认状态 2；失败态 = 3")
 
-	# --- ⑤ LAN 广播：表键 = 发送方地址、TTL 判据 >= 10 s（两处改前的语义错）---
-	var v6 := GwLanV6.new()
-	v6.start(42968)
+	# --- ⑤ LAN 广播：旧桥类 GwLanV6 已退役，改为实时 Rust GraphwarLanBroadcasterV6 环回验真 ---
+	_expect(not ClassDB.class_exists("GwLanV6"), "旧桥类 GwLanV6 已随 Batch 3C 退役")
+	var net_m := _net()
+	net_m.lan_stop()
+	var m_ok := net_m.lan_listen(0) == OK
+	var s1 := PacketPeerUDP.new()
+	var s2 := PacketPeerUDP.new()
+	s1.bind(0, "127.0.0.1")
+	s2.bind(0, "127.0.0.1")
+	s1.set_dest_address("127.0.0.1", net_m.lan_port)
+	s2.set_dest_address("127.0.0.1", net_m.lan_port)
 	var line := GwWireSamples.broadcast("Same Addr", "Setup", 1, "[::1]:1111",
 		"EveryUnit", "NormalFunction", "SequentialTurns", "Timer1m", false)
-	# 同一个发送方、两个不同 address 字段 ⇒ 真值只有**一行**（键是 SocketAddr）
-	_expect(v6.ingest("127.0.0.1:5001", line.to_utf8_buffer(), 0)
-		and v6.ingest("127.0.0.1:5001", line.replace("[::1]:1111", "[::1]:2222").to_utf8_buffer(), 1000)
-		and v6.room_count() == 1,
-		"LAN：表键是发送方地址（同一 host 换 address 仍一行，实际 %d）" % v6.room_count())
-	v6.stop()
-	v6.start(42968)
-	_expect(v6.ingest("127.0.0.1:5001", line.to_utf8_buffer(), 0)
-		and v6.ingest("127.0.0.1:5002", line.to_utf8_buffer(), 0)
-		and v6.room_count() == 2,
-		"LAN：不同 host 发同一个 address ⇒ 两行（实际 %d）" % v6.room_count())
-	# TTL：真值 `secs >= 10` ⇒ 9999 ms 还在、10000 ms 就删（改前 `.gd` 写 `>` ⇒ 多留一帧）
-	var before := v6.expire_stale(9999)
-	var at_ttl := v6.expire_stale(10000)
-	_expect(before == 0 and at_ttl == 2,
-		"LAN：TTL 判据 >= 10 s（9999 ms 删 %d 条 / 10000 ms 删 %d 条）" % [before, at_ttl])
-	# 变体 B（事件外壳）与变体 E（Timers1m）都必须被丢（`docs/115` §5.3）
-	_expect(GwLanV6.parse_broadcast('{"GameInfo":{"game_info":%s}}' % line).is_empty(),
-		"LAN：带事件外壳的变体被丢弃（原版变体 B）")
-	_expect(GwLanV6.parse_broadcast(line.replace('"Timer1m"', '"Timers1m"')).is_empty(),
-		"LAN：Timers1m 被丢弃（原版变体 E）")
+	# 同一个发送方、两个不同 address 字段 ⇒ 真值只有**一行**（键是发送方 SocketAddr）
+	s1.put_packet(line.to_utf8_buffer())
+	await _frames(3)
+	s1.put_packet(line.replace("[::1]:1111", "[::1]:2222").to_utf8_buffer())
+	await _frames(3)
+	_expect(m_ok and net_m.lan_room_count() == 1,
+		"LAN：表键是发送方地址（同一 sender 换 address 仍 1 行，实际 %d）" % net_m.lan_room_count())
+	# 不同发送方发同一个 address ⇒ 两行
+	s2.put_packet(line.to_utf8_buffer())
+	await _frames(3)
+	_expect(net_m.lan_room_count() == 2,
+		"LAN：不同 sender 发同一个 address ⇒ 2 行（实际 %d）" % net_m.lan_room_count())
+	# TTL 常量仍来自 Rust ENTRY_TTL_SECS == 10000 ms
+	_expect(int(GwNetConsts.entry_ttl_ms()) == 10000,
+		"LAN：Rust ENTRY_TTL_SECS == 10000 ms")
+	# 变体 B（事件外壳）与变体 E（Timers1m）均被 Rust 实时广播器丢弃
+	s1.put_packet(('{"GameInfo":{"game_info":%s}}' % line).to_utf8_buffer())
+	s2.put_packet(line.replace('"Timer1m"', '"Timers1m"').to_utf8_buffer())
+	await _frames(3)
+	_expect(net_m.lan_room_count() == 2,
+		"LAN：变体 B 与变体 E（Timers1m）均被丢弃，行数不变（实际 %d）" % net_m.lan_room_count())
+	s1.close()
+	s2.close()
+	net_m.lan_stop()
 
 func _test_lobby_fixes() -> void:
 	var app_node := get_node("/root/App")
-	# 干净的起点：停掉 broker、重建 LAN 监听（`stop()` 会清空房间表）、收起本机房间、回主菜单。
+	var native_root := get_node_or_null("/root/GraphwarRootNode")
+	# 干净的起点：停掉 broker、重建 LAN 监听（清表）、回主菜单。
 	if app_node.net != null:
 		app_node.net.stop_broker()
-		app_node.net.lan.stop()
+		app_node.net.lan_stop()
 		await _frames(1)
 		app_node.net.lan_listen(0)
 	app_node.online = false
 	app_node.online_room = {}
-	app_node.close_local_room()
 	var saved_players: Array = app_node.state.players.duplicate(true)
 	_command("exit_lan_lobby")
 	await _frames(3)
 
-	# --- bug 1（a）：退出大厅就把房间收掉 ---
+	# --- bug 1（a）：create_game 启动本机广播元数据，退出大厅时清理 ---
+	app_node.net.lan_listen(0)
 	_command("create_game")
 	await _frames(3)
-	_expect(not app_node.local_room.is_empty(),
-		"开房：create_game 之后 App 有本机房间（原版这一支是 start_server + start_lan_broadcaster）")
+	_expect(bool(native_root.call("lan_has_local_room")),
+		"开房：create_game 之后实时 Rust LAN 广播器写入本机房间信息")
+	_command("multiplayer")
+	await _frames(3)
+	_command("show_local")
+	await _frames(3)
+	_command("exit_lan_lobby")
+	await _frames(3)
+	_expect(not bool(native_root.call("lan_has_local_room")),
+		"退出大厅：本机房间广播被收掉（原版 exit_lan_lobby -> stop_lan_broadcaster）")
 	_command("multiplayer")
 	await _frames(3)
 	_command("show_local")
 	await _frames(3)
 	var list := _lobby_list()
-	_expect(_lobby_row_count(list) == 1,
-		"开房：Local 页画出自己那一行（实际 %d 行）" % _lobby_row_count(list))
-	_command("exit_lan_lobby")
-	await _frames(3)
-	_expect(app_node.local_room.is_empty(),
-		"退出大厅：本机房间被收掉（原版 exit_lan_lobby → stop_lan_broadcaster + stop_server_broker_handler）")
-	_command("multiplayer")
-	await _frames(3)
-	_command("show_local")
-	await _frames(3)
-	list = _lobby_list()
 	_expect(_lobby_row_count(list) == 0,
 		"退出大厅再进来：Local 页没有残留房间（实际 %d 行）" % _lobby_row_count(list))
 
 	# --- bug 1（b）：打完一局退出，房间同样不许留 ---
 	_command("exit_lan_lobby")
 	await _frames(2)
+	app_node.net.lan_listen(0)
 	_command("create_game")
 	await _frames(3)
 	_command("add_bot_0")
@@ -5373,7 +5469,7 @@ func _test_lobby_fixes() -> void:
 		% app_node.current_screen)
 	_command("exit_play")
 	await _frames(3)
-	_expect(app_node.local_room.is_empty(), "退出对局：本机房间被收掉")
+	_expect(not bool(native_root.call("lan_has_local_room")), "退出对局：本机房间广播被收掉")
 	_command("multiplayer")
 	await _frames(3)
 	_command("show_local")
@@ -5382,7 +5478,7 @@ func _test_lobby_fixes() -> void:
 	_expect(_lobby_row_count(list) == 0,
 		"退出对局再进大厅：Local 页没有残留房间（实际 %d 行）" % _lobby_row_count(list))
 
-	# --- bug 2：Global 页的占位行不许可点，也不许弹"没有房间地址" ---
+	# --- bug 2：无 Broker 时 Global 页画 0 行、不弹提示也不发起连接 ---
 	var toasts: Array[String] = []
 	var on_toast := func(t: String) -> void:
 		toasts.append(t)
@@ -5391,56 +5487,49 @@ func _test_lobby_fixes() -> void:
 	await _frames(3)
 	list = _lobby_list()
 	var rows := _lobby_row_count(list)
-	_expect(rows == PLACEHOLDER_ROOM_COUNT,
-		"Global 页占位行数 = %d（实际 %d）" % [PLACEHOLDER_ROOM_COUNT, rows])
-	var inert := 0
-	for c in list.get_children():
-		if not (c is HBoxContainer):
-			continue
-		var jb := (c as Node).find_child("JoinButton", true, false) as Button
-		if jb == null:
-			continue
-		var addr := String(jb.get_meta("room_address", ""))
-		if addr.is_empty() and jb.mouse_filter == Control.MOUSE_FILTER_IGNORE:
-			inert += 1
-		jb.pressed.emit()
-	await _frames(3)
-	_expect(rows > 0 and inert == rows,
-		"Global 占位行的 Join 不接受点击（%d/%d 行；原版没有无地址的行，见 docs/144 §2）" % [inert, rows])
+	_expect(rows == 0, "无 Broker 时 Global 页为 0 行（不再伪造占位行，实际 %d）" % rows)
 	_expect(toasts.is_empty(),
-		"点占位行的 Join 不弹任何提示（实际 %d 条：%s）" % [toasts.size(), str(toasts.slice(0, 2))])
-	_expect(app_node.net.session == null, "点占位行的 Join 不发起连接")
+		"切到空 Global 页不弹任何提示（实际 %d 条：%s）" % [toasts.size(), str(toasts.slice(0, 2))])
+	_expect(app_node.net.session == null, "空 Global 页不发起连接")
 	if app_node.toast.is_connected(on_toast):
 		app_node.toast.disconnect(on_toast)
 
-	# --- bug 3：Players 列随人数变（不重建行、不靠信号） ---
+	# --- bug 3：Players 列随实时广播人数变（"  1  " -> "  2  "，同一行节点复用不重建） ---
 	_command("exit_lan_lobby")
 	await _frames(2)
-	_command("create_game")
-	await _frames(3)
+	app_node.net.lan_listen(0)
 	_command("multiplayer")
-	await _frames(3)
+	await _frames(2)
 	_command("show_local")
-	await _frames(3)
+	await _frames(2)
+	var udp := PacketPeerUDP.new()
+	udp.bind(0, "127.0.0.1")
+	udp.set_dest_address("127.0.0.1", app_node.net.lan_port)
+	var pkt1 := GwWireSamples.broadcast("Live Reuse Room", "Setup", 1, "[::1]:45111",
+		"EveryUnit", "NormalFunction", "SequentialTurns", "Timer1m", false)
+	udp.put_packet(pkt1.to_utf8_buffer())
+	await _frames(4)
 	list = _lobby_list()
 	var pc := _lobby_row_players(list, 0)
-	_expect(pc != null and pc.text == "1",
-		"人数：刚开房时 Players = 1（实际 %s）" % (pc.text if pc != null else "<无这一行>"))
+	_expect(pc != null and pc.text == "  1  ",
+		"人数：首包 Players = '  1  '（实际 '%s'）" % (pc.text if pc != null else "<无这一行>"))
 	var row_before: Node = list.get_child(0) if list != null and list.get_child_count() > 0 else null
-	# 模拟"别人加入房间"：原版这时收到 `NewConnection`/`PlayerInfo`，服务端那份 `GameInfo` 的
-	# `current_player_count` 就变了；`GraphwarLanVBox::process` 下一帧把它读出来（docs/144 §3）。
-	app_node.state.players.append({
-		"name": "Peer", "team": 1, "is_bot": false, "bot_tier": -1, "soldiers": 1,
-		"skin": 3, "face": -1, "hat": -1,
-	})
+	var pkt2 := GwWireSamples.broadcast("Live Reuse Room", "Setup", 2, "[::1]:45111",
+		"EveryUnit", "NormalFunction", "SequentialTurns", "Timer1m", false)
+	udp.put_packet(pkt2.to_utf8_buffer())
 	await _frames(4)
 	pc = _lobby_row_players(list, 0)
-	_expect(pc != null and pc.text == "2",
-		"人数：别人加入后 Players 列变 2（实际 %s）" % (pc.text if pc != null else "<无这一行>"))
+	_expect(pc != null and pc.text == "  2  ",
+		"人数：同源更新后 Players 列变 '  2  '（实际 '%s'）" % (pc.text if pc != null else "<无这一行>"))
 	_expect(list.get_child_count() > 0 and list.get_child(0) == row_before,
 		"人数：只改文本，不重建行（同一行节点还在）")
+	# 同源重复点 show_local 保留同一行节点不 queue_free（原版 set_room_source 守卫）
+	_command("show_local")
+	await _frames(2)
+	_expect(list.get_child_count() > 0 and list.get_child(0) == row_before,
+		"同源重复点 show_local 保留现有行节点不重建")
+	udp.close()
 	app_node.state.players = saved_players.duplicate(true)
-	app_node.close_local_room()
 	_command("exit_lan_lobby")
 	await _frames(3)
 

@@ -125,14 +125,7 @@ pub mod color_manager_class;
 // `.gd` 只留"确定性种子（自造）+ 布局算法（原版视图 .gd）"。只在 `gdext-bindings` 下编译。
 #[cfg(feature = "gdext-bindings")]
 pub mod campaign_control_class;
-// LAN 广播流程的出口（T67 / `docs/06-verification.md` (6-90) C 档第 6 段）：`client/src/net/discovery.gd`
-// 改前自己实现了整套"解析 9 字段 GameInfo → 按房间去重 → TTL 过期"，而真值在
-// `graphwar_lan_broadcaster_v6`（`ingest` 的 `insert 0x3de638` / `expire_stale` 的
-// `0x3de6e4 cmp x0,#0xa` / 周期闸 `0x3de7c8`）。`.gd` 只留 `PacketPeerUDP` 与信号。
-// 改前两处语义错随本轮修正：表键应为**发送方 SocketAddr**（不是报文 `address` 字段）、
-// TTL 判据应为 `>= 10 s`（改前写 `>` ⇒ 每行多留一帧）。只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
-pub mod lan_v6_class;
+// Batch 3C 已退役：`lan_v6_class` 已由实时 `GraphwarBackend` + `GraphwarLanVBox` + `GraphwarLobbyControl` 接管。
 // 连接状态机的出口（T67 / `docs/06-verification.md` (6-90) C 档第 5 段）：`client/src/net/link.gd` 改前自己
 // 维护 `idle/connecting/connected/closed/failed` 五态字符串，而真值在
 // `graphwar_client_connection_handler`（`ConnectionState` 4 个写入点、`tick` 闩锁

@@ -3328,6 +3328,9 @@ pub struct GraphwarSetupControl {
     /// Wave 2 原版控制器核心状态机（无引擎依赖、供 Wave 3 场景挂载复用）。
     core: setup::SetupControlCore,
 
+    /// 挂载到真实场景树时的活体控制器弱引用（独立脚本检查模式下为 `None`）。
+    live_host: Option<std::rc::Weak<RefCell<crate::graphwar_setup_control::godot_host::LiveSetupControl>>>,
+
     ready_calls: i64,
     text_change_calls: i64,
     visibility_change_calls: i64,
@@ -3354,6 +3357,7 @@ impl IControl for GraphwarSetupControl {
             wired: 0,
             missing: Rc::new(RefCell::new(Vec::new())),
             core: setup::SetupControlCore::new(),
+            live_host: None,
             ready_calls: 0,
             text_change_calls: 0,
             visibility_change_calls: 0,
@@ -3479,7 +3483,13 @@ impl GraphwarSetupControl {
     #[func]
     fn on_text_change(&mut self, new_text: GString) {
         self.text_change_calls += 1;
+        let text_str = new_text.to_string();
         self.room_name = new_text;
+        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            if let Ok(mut guard) = live.try_borrow_mut() {
+                guard.on_text_change(&text_str);
+            }
+        }
         self.force_title_update();
     }
 
@@ -3505,10 +3515,16 @@ impl GraphwarSetupControl {
     #[func]
     fn on_chat_submitted(&mut self, text: GString) {
         self.chat_submitted_calls += 1;
+        let text_str = text.to_string();
         if self.chat_log.len() >= 8 {
             self.chat_log.remove(0);
         }
-        self.chat_log.push(text.to_string());
+        self.chat_log.push(text_str.clone());
+        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            if let Ok(mut guard) = live.try_borrow_mut() {
+                guard.on_chat_submitted(&text_str);
+            }
+        }
 
         self.emit_chat_message(&text);
     }
@@ -3546,6 +3562,14 @@ impl GraphwarSetupControl {
             return;
         };
         button.set_disabled(setup::play_chat_button_disabled(enabled));
+    }
+
+    /// 挂载真实场景树上的活体控制器（供 `GraphwarRootNode` 调用）。
+    pub fn attach_live_host(
+        &mut self,
+        host: std::rc::Weak<RefCell<crate::graphwar_setup_control::godot_host::LiveSetupControl>>,
+    ) {
+        self.live_host = Some(host);
     }
 
     /// 取得内部 Wave 2 纯逻辑核心引用（供 Wave 3 挂载与验收复用）。
@@ -3649,12 +3673,17 @@ impl GraphwarSetupControl {
         assert_eq!(reset, setup::CLEAR_STATE_ICON_BUTTON_OFFSETS.len());
     }
 
-    /// 标题：四格的线上名字拼起来（原版 `force_title_update` **写哪个节点未知**）。
+    /// 标题：四格的线上名字拼起来（挂载活体控制器后同步刷新 `RoomNameLineEdit` 房间名）。
     #[func]
     fn force_title_update(&mut self) {
         self.title_update_calls += 1;
         let names = self.options.names();
         self.title = GString::from(names.join(" ").as_str());
+        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            if let Ok(mut guard) = live.try_borrow_mut() {
+                guard.force_title_update();
+            }
+        }
     }
 
     /// 标题字符串（`force_title_update` 的产物）。
@@ -4060,20 +4089,92 @@ pub use node_class::*;
 /// Wave 3 真 Godot 场景宿主适配层（挂接 `game_setup.tscn` + `chat_pop_up.tscn`，观测）。
 ///
 /// 提供场景节点句柄缓存、RichTextLabel 富文本写入与 `user://local_ip.config` 的
-/// `FileAccess` 读写辅助，供 Wave 3 直接替换 `game_setup.gd` 与 `chat_pop_up.gd`。
+/// `FileAccess` 读写辅助，以及完整实时控制器 [`LiveSetupControl`]。
 #[cfg(feature = "gdext-bindings")]
 pub mod godot_host {
-    use godot::builtin::{Color, GString};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+    use std::rc::Rc;
+
+    use godot::builtin::{Color, GString, VarArray, VarDictionary};
     use godot::classes::file_access::ModeFlags;
     use godot::classes::{
-        BaseButton, Button, Control, FileAccess, Label, LineEdit, Node, ResourceLoader,
-        RichTextLabel, Texture2D,
+        BaseButton, Button, CanvasItem, Control, FileAccess, Label, LineEdit, Node, PackedScene,
+        ResourceLoader, RichTextLabel, Texture2D, TextureRect,
     };
-    use godot::obj::{Gd, Singleton};
+    use godot::obj::{Gd, NewAlloc, Singleton};
+    use godot::prelude::ToGodot;
 
     use super::{
-        ChatButtonSlot, SetupBoundNodes, SetupModeButton,
+        ChatButtonSlot, ChatIconState, EntryButtonKind, GraphwarSetupControl, PlayerGraphicsNames,
+        SetupBoundNodes, SetupButtonTarget, SetupControlCore, SetupControlHost, SetupModeButton,
+        SetupOptions, SetupSignalSource, Team, MAX_SOLDIERS_PER_PLAYER, ROOM_DEFAULT_OPTIONS,
     };
+    use crate::_scaffold::protocol::Broadcast;
+    use crate::events::Event;
+    use crate::graphwar_button::GraphwarButton;
+    use crate::graphwar_campaign_control::LiveCampaignControl;
+    use crate::graphwar_computer_player_manager::{self, BOT_FACE, BOT_HAT, SKIN_PER_TIER};
+    use crate::graphwar_local_player_manager::{
+        GraphwarLocalPlayerManager, LocalPlayerProfile, MetadataRequest,
+    };
+    use crate::graphwar_player_config::GraphwarPlayerConfig;
+    use crate::graphwar_rank_manager::{GraphwarRankManager, SET_RANK_INSERT};
+    use crate::graphwar_remote_event_handler::INITIAL_PLAYER_SOLDIERS;
+    use crate::graphwar_texture_loader::{
+        load_texture_resource, GodotTextureLoader, DEFAULT_ASSETS_ROOT, FACES, HATS, SKINS,
+    };
+    use crate::turnstate::GameState;
+
+    /// 默认本地局域网服务端展示端口（用于 `GameIpLabel` 与本机房间广播）。
+    pub const DEFAULT_LOCAL_SERVER_PORT: u16 = 35245;
+
+    /// 两队 6 色调色板（对应客户端展示与聊天发送者颜色）。
+    const TEAM1_PALETTE: [[u8; 3]; 6] = [
+        [186, 42, 32],
+        [238, 114, 0],
+        [125, 104, 0],
+        [122, 160, 0],
+        [149, 5, 62],
+        [234, 0, 219],
+    ];
+    const TEAM2_PALETTE: [[u8; 3]; 6] = [
+        [107, 0, 234],
+        [17, 0, 108],
+        [21, 83, 221],
+        [0, 203, 163],
+        [0, 116, 26],
+        [2, 85, 63],
+    ];
+
+    /// 供 `GraphwarSetupControl` 内存态保存的单名房间玩家记录。
+    #[derive(Debug, Clone)]
+    pub struct LiveSetupPlayer {
+        pub player_id: u32,
+        pub connection_id: u32,
+        pub name: String,
+        pub team: Team,
+        pub soldiers: u8,
+        pub is_bot: bool,
+        pub bot_tier: i32,
+        pub skin: String,
+        pub face: String,
+        pub hat: String,
+        pub color_rgb: [u8; 3],
+    }
+
+    /// 原生按钮回调排入的无重入动作队列（由 `LiveSetupControl::process` 统一消费）。
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum SetupQueuedAction {
+        CycleMode(SetupModeButton),
+        ToggleLock,
+        ToggleChat(ChatButtonSlot),
+        EntryButton {
+            player_id: u32,
+            kind: EntryButtonKind,
+        },
+    }
 
     /// `game_setup.tscn` + `chat_pop_up.tscn` 上与原版结构体字段一一对应的 Godot 节点句柄集合。
     #[derive(Default)]
@@ -4096,7 +4197,11 @@ pub mod godot_host {
     }
 
     impl GodotSetupSceneNodes {
-        /// 从 `GraphwarSetupControl` 节点与其父节点（`ScreensControl`）及根节点（`GraphwarRootNode`）发现全部节点。
+        /// 从 `GraphwarSetupControl` 节点与其父节点及根节点（`GraphwarRootNode`）发现全部节点。
+        ///
+        /// 注意 `game_setup.tscn` 的根节点是外层 `Control`（`GameSetup`），`GraphwarSetupControl`
+        /// 作为其子节点存在，而 `ChatPopUp` 位于同级 `ScreensControl` 下；因此 `ChatPopUp` /
+        /// `ChatBox` / `ChatLineEdit` 先查父作用域，未命中时回退至 `root_scope`。
         pub fn bind_from_scene(setup_control: &Gd<Control>, root_scope: &Gd<Node>) -> Self {
             let setup_node = setup_control.clone().upcast::<Node>();
             let parent_scope = setup_node
@@ -4112,9 +4217,12 @@ pub mod godot_host {
                 lock_button: find_typed(&setup_node, "LockButton"),
                 chat_button_setup: find_typed(root_scope, "ChatButtonSetup"),
                 chat_button_play: find_typed(root_scope, "ChatButtonPlay"),
-                chat_pop_up: find_typed(&parent_scope, "ChatPopUp"),
-                chat_box: find_typed(&parent_scope, "ChatBox"),
-                chat_line_edit: find_typed(&parent_scope, "ChatLineEdit"),
+                chat_pop_up: find_typed(&parent_scope, "ChatPopUp")
+                    .or_else(|| find_typed(root_scope, "ChatPopUp")),
+                chat_box: find_typed(&parent_scope, "ChatBox")
+                    .or_else(|| find_typed(root_scope, "ChatBox")),
+                chat_line_edit: find_typed(&parent_scope, "ChatLineEdit")
+                    .or_else(|| find_typed(root_scope, "ChatLineEdit")),
                 team1_container: find_typed(&setup_node, "Team1Container"),
                 team2_container: find_typed(&setup_node, "Team2Container"),
                 player_list_container: find_typed(&setup_node, "PlayerListContainer"),
@@ -4140,32 +4248,45 @@ pub mod godot_host {
         }
 
         /// 按路径设置模式按钮图标。
-        pub fn set_mode_button_icon(&mut self, button: SetupModeButton, icon_path: &str) {
+        pub fn set_mode_button_icon(
+            &mut self,
+            button: SetupModeButton,
+            icon_path: &str,
+            loader: &GodotTextureLoader,
+        ) {
             let slot = match button {
                 SetupModeButton::Axis => self.axis_mode_button.as_mut(),
                 SetupModeButton::Function => self.function_mode_button.as_mut(),
                 SetupModeButton::Turn => self.turn_mode_button.as_mut(),
                 SetupModeButton::Time => self.turn_time_button.as_mut(),
             };
-            if let (Some(btn), Some(tex)) = (slot, load_texture(icon_path)) {
+            if let (Some(btn), Some(tex)) = (slot, resolve_setup_texture(loader, icon_path)) {
                 btn.set_button_icon(&tex);
             }
         }
 
         /// 按路径设置锁按钮图标。
-        pub fn set_lock_button_icon(&mut self, icon_path: &str) {
-            if let (Some(btn), Some(tex)) = (self.lock_button.as_mut(), load_texture(icon_path)) {
+        pub fn set_lock_button_icon(&mut self, icon_path: &str, loader: &GodotTextureLoader) {
+            if let (Some(btn), Some(tex)) = (
+                self.lock_button.as_mut(),
+                resolve_setup_texture(loader, icon_path),
+            ) {
                 btn.set_button_icon(&tex);
             }
         }
 
         /// 按路径设置聊天按钮图标。
-        pub fn set_chat_button_icon(&mut self, slot: ChatButtonSlot, icon_path: &str) {
+        pub fn set_chat_button_icon(
+            &mut self,
+            slot: ChatButtonSlot,
+            icon_path: &str,
+            loader: &GodotTextureLoader,
+        ) {
             let target = match slot {
                 ChatButtonSlot::Setup => self.chat_button_setup.as_mut(),
                 ChatButtonSlot::Play => self.chat_button_play.as_mut(),
             };
-            if let (Some(btn), Some(tex)) = (target, load_texture(icon_path)) {
+            if let (Some(btn), Some(tex)) = (target, resolve_setup_texture(loader, icon_path)) {
                 btn.set_button_icon(&tex);
             }
         }
@@ -4181,6 +4302,39 @@ pub mod godot_host {
         pub fn rgba_to_color(rgba: [f32; 4]) -> Color {
             Color::from_rgba(rgba[0], rgba[1], rgba[2], rgba[3])
         }
+    }
+
+    /// 优先从已饿汉加载的 `GodotTextureLoader` 内存表中按路径取贴图，
+    /// 兼容 `res://hats//no_hat.svg` 双斜杠与 `res://assets/*.ctex` 回退。
+    pub fn resolve_setup_texture(
+        loader: &GodotTextureLoader,
+        res_path: &str,
+    ) -> Option<Gd<Texture2D>> {
+        let stripped = res_path.strip_prefix("res://").unwrap_or(res_path);
+        let without_ext = stripped.strip_suffix(".svg").unwrap_or(stripped);
+        let normalized = without_ext.replace("//", "/");
+        if let Some(key) = normalized.strip_prefix("skins/") {
+            if let Some(tex) = loader.get_skin_texture(key) {
+                return Some(tex);
+            }
+        } else if let Some(key) = normalized.strip_prefix("faces/") {
+            if let Some(tex) = loader.get_face_texture(key) {
+                return Some(tex);
+            }
+        } else if let Some(key) = normalized.strip_prefix("hats/") {
+            if let Some(tex) = loader.get_hat_texture(key) {
+                return Some(tex);
+            }
+        } else if let Some(key) = normalized.strip_prefix("ranks/") {
+            if let Some(tex) = loader.get_rank_texture_by_name(key) {
+                return Some(tex);
+            }
+        } else if !normalized.contains('/') {
+            if let Some(tex) = loader.get_ui_texture(&normalized) {
+                return Some(tex);
+            }
+        }
+        load_texture_resource(DEFAULT_ASSETS_ROOT, res_path)
     }
 
     /// 读取 `user://local_ip.config` 金丝雀文件（`FileAccess::open(..., READ)`）。
@@ -4199,21 +4353,32 @@ pub mod godot_host {
         }
     }
 
+    /// 探测本机出站 IPv4 地址（不发送任何网络分组），无默认路由时安全回退至 `127.0.0.1`。
+    pub fn probe_local_ipv4() -> Result<IpAddr, String> {
+        if let Ok(sock) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)) {
+            if sock
+                .connect(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 80))
+                .is_ok()
+            {
+                if let Ok(local) = sock.local_addr() {
+                    if !local.ip().is_unspecified() {
+                        return Ok(local.ip());
+                    }
+                }
+            }
+        }
+        Ok(IpAddr::V4(Ipv4Addr::LOCALHOST))
+    }
+
     fn find_typed<T>(root: &Gd<Node>, name: &str) -> Option<Gd<T>>
     where
         T: godot::obj::Inherits<Node>,
     {
         root.find_child_ex(name)
+            .recursive(true)
             .owned(false)
             .done()
             .and_then(|n| n.try_cast::<T>().ok())
-    }
-
-    fn load_texture(path: &str) -> Option<Gd<Texture2D>> {
-        let mut loader = ResourceLoader::singleton();
-        loader
-            .load(&GString::from(path))
-            .and_then(|res| res.try_cast::<Texture2D>().ok())
     }
 
     fn set_descendant_buttons_disabled(node: &Gd<Node>, disabled: bool) {
@@ -4225,6 +4390,1078 @@ pub mod godot_host {
                 }
                 set_descendant_buttons_disabled(&child, disabled);
             }
+        }
+    }
+
+    fn team_color_for(team: Team, existing_in_team: usize) -> [u8; 3] {
+        let palette = match team {
+            Team::One => &TEAM1_PALETTE,
+            Team::Two => &TEAM2_PALETTE,
+        };
+        palette[existing_in_team % palette.len()]
+    }
+
+    fn skin_index_by_name(name: &str) -> i64 {
+        SKINS
+            .iter()
+            .position(|&s| s == name)
+            .map(|i| i as i64)
+            .unwrap_or(0)
+    }
+
+    fn face_index_by_name(name: &str) -> i64 {
+        if name == "no_face" || name.is_empty() {
+            return -1;
+        }
+        FACES
+            .iter()
+            .position(|&s| s == name)
+            .map(|i| i as i64)
+            .unwrap_or(-1)
+    }
+
+    fn hat_index_by_name(name: &str) -> i64 {
+        if name == "no_hat" || name.is_empty() {
+            return -1;
+        }
+        HATS.iter()
+            .position(|&s| s == name)
+            .map(|i| i as i64)
+            .unwrap_or(-1)
+    }
+
+    /// 供 `SetupControlCore` 在单帧中操作真实场景树与房间状态的适配器。
+    struct LiveSetupAdapter<'a> {
+        state: &'a mut LiveSetupState,
+        nodes: &'a mut GodotSetupSceneNodes,
+        setup_node: &'a Gd<GraphwarSetupControl>,
+        texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
+        team1_rows: &'a mut HashMap<u32, Gd<Node>>,
+        team2_rows: &'a mut HashMap<u32, Gd<Node>>,
+        action_queue: &'a Rc<RefCell<Vec<SetupQueuedAction>>>,
+    }
+
+    /// 挂在 `LiveSetupControl` 内的权威房间/玩家/段位状态。
+    struct LiveSetupState {
+        local_player_mgr: GraphwarLocalPlayerManager,
+        rank_mgr: GraphwarRankManager,
+        players: Vec<LiveSetupPlayer>,
+        modes: SetupOptions,
+        room_name: String,
+        locked: bool,
+        active_client: bool,
+        has_local_server: bool,
+        connection_addr: Option<SocketAddr>,
+        next_player_id: u32,
+        bot_name_counter: u64,
+        last_game_ip_text: String,
+        last_rank_requests_sent: u64,
+        last_rank_value: Option<u32>,
+        app_sync_dirty: bool,
+        pending_chat_echo: Vec<(u32, String)>,
+        subscribed_events: Vec<&'static str>,
+    }
+
+    impl LiveSetupAdapter<'_> {
+        fn row_map(&self, team: Team) -> &HashMap<u32, Gd<Node>> {
+            match team {
+                Team::One => self.team1_rows,
+                Team::Two => self.team2_rows,
+            }
+        }
+
+        fn row_map_mut(&mut self, team: Team) -> &mut HashMap<u32, Gd<Node>> {
+            match team {
+                Team::One => self.team1_rows,
+                Team::Two => self.team2_rows,
+            }
+        }
+    }
+
+    impl SetupControlHost for LiveSetupAdapter<'_> {
+        fn bind_setup_nodes(&mut self) -> SetupBoundNodes {
+            self.nodes.bound_summary()
+        }
+
+        fn connect_signal(
+            &mut self,
+            source: SetupSignalSource,
+            signal_name: &str,
+            handler_name: &str,
+        ) {
+            let callable = self.setup_node.callable(handler_name);
+            let target_node: Option<Gd<Node>> = match source {
+                SetupSignalSource::Child(name) => {
+                    if name == "RoomNameLineEdit" {
+                        self.nodes
+                            .room_name_line_edit
+                            .as_ref()
+                            .map(|n| n.clone().upcast::<Node>())
+                    } else {
+                        find_typed::<Node>(&self.setup_node.clone().upcast::<Node>(), name)
+                    }
+                }
+                SetupSignalSource::SelfNode => {
+                    Some(self.setup_node.clone().upcast::<Node>())
+                }
+                SetupSignalSource::ParentDescendant(name) => {
+                    if name == "ChatLineEdit" {
+                        self.nodes
+                            .chat_line_edit
+                            .as_ref()
+                            .map(|n| n.clone().upcast::<Node>())
+                    } else {
+                        self.setup_node
+                            .get_parent()
+                            .and_then(|p| find_typed::<Node>(&p, name))
+                    }
+                }
+            };
+            if let Some(mut node) = target_node {
+                if !node.is_connected(signal_name, &callable) {
+                    let _ = node.connect(signal_name, &callable);
+                }
+            }
+        }
+
+        fn bind_setup_button_target(&mut self, target: SetupButtonTarget) {
+            let btn_opt = match target {
+                SetupButtonTarget::Mode(SetupModeButton::Axis) => {
+                    self.nodes.axis_mode_button.as_ref()
+                }
+                SetupButtonTarget::Mode(SetupModeButton::Function) => {
+                    self.nodes.function_mode_button.as_ref()
+                }
+                SetupButtonTarget::Mode(SetupModeButton::Turn) => {
+                    self.nodes.turn_mode_button.as_ref()
+                }
+                SetupButtonTarget::Mode(SetupModeButton::Time) => {
+                    self.nodes.turn_time_button.as_ref()
+                }
+                SetupButtonTarget::Lock => self.nodes.lock_button.as_ref(),
+                SetupButtonTarget::Chat(ChatButtonSlot::Setup) => {
+                    self.nodes.chat_button_setup.as_ref()
+                }
+                SetupButtonTarget::Chat(ChatButtonSlot::Play) => {
+                    self.nodes.chat_button_play.as_ref()
+                }
+            };
+            let Some(btn_base) = btn_opt else {
+                return;
+            };
+            let Ok(mut gw_btn) = btn_base.clone().try_cast::<GraphwarButton>() else {
+                return;
+            };
+            let queue = Rc::clone(self.action_queue);
+            let action = match target {
+                SetupButtonTarget::Mode(mode_btn) => SetupQueuedAction::CycleMode(mode_btn),
+                SetupButtonTarget::Lock => SetupQueuedAction::ToggleLock,
+                SetupButtonTarget::Chat(slot) => SetupQueuedAction::ToggleChat(slot),
+            };
+            gw_btn.bind_mut().push_subscriber(Box::new(move |_text: &str| {
+                queue.borrow_mut().push(action);
+            }));
+        }
+
+        fn subscribe_backend_event(&mut self, event_name: &'static str) {
+            if !self.state.subscribed_events.contains(&event_name) {
+                self.state.subscribed_events.push(event_name);
+            }
+        }
+
+        fn call_deferred(&mut self, method_name: &str) {
+            let callable = self.setup_node.callable(method_name);
+            let _ = callable.call_deferred(&[]);
+        }
+
+        fn set_backend_game_name(&mut self, name: &str) {
+            self.state.room_name = name.to_owned();
+            self.state.app_sync_dirty = true;
+        }
+
+        fn request_game_name_change(&mut self, name: &str) {
+            self.state.room_name = name.to_owned();
+            self.state.app_sync_dirty = true;
+        }
+
+        fn send_chat_message(&mut self, message: &str) {
+            let trimmed = message.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let conn_id = self.state.local_player_mgr.connection_id.max(1);
+            self.state
+                .pending_chat_echo
+                .push((conn_id, trimmed.to_owned()));
+        }
+
+        fn clear_chat_line_edit(&mut self) {
+            if let Some(edit) = self.nodes.chat_line_edit.as_mut() {
+                edit.clear();
+            }
+        }
+
+        fn has_game_client(&self) -> bool {
+            self.state.active_client
+        }
+
+        fn has_local_server(&self) -> bool {
+            self.state.has_local_server
+        }
+
+        fn is_visible_in_tree(&self) -> bool {
+            self.setup_node.is_visible_in_tree()
+        }
+
+        fn control_size_x(&self) -> f32 {
+            let w = self.setup_node.get_size().x;
+            if w > 0.0 {
+                w
+            } else {
+                self.setup_node.get_viewport_rect().size.x
+            }
+        }
+
+        fn all_players(&self) -> Vec<(u32, u32)> {
+            self.state
+                .players
+                .iter()
+                .map(|p| (p.player_id, p.connection_id))
+                .collect()
+        }
+
+        fn local_player_ids(&self) -> Vec<u32> {
+            self.state.local_player_mgr.player_ids.clone()
+        }
+
+        fn player_team(&self, player_id: u32) -> Option<Team> {
+            self.state
+                .players
+                .iter()
+                .find(|p| p.player_id == player_id)
+                .map(|p| p.team)
+        }
+
+        fn player_soldier_count(&self, player_id: u32) -> usize {
+            self.state
+                .players
+                .iter()
+                .find(|p| p.player_id == player_id)
+                .map(|p| usize::from(p.soldiers))
+                .unwrap_or(0)
+        }
+
+        fn player_name(&self, player_id: u32) -> Option<String> {
+            self.state
+                .players
+                .iter()
+                .find(|p| p.player_id == player_id)
+                .map(|p| p.name.clone())
+        }
+
+        fn player_rank(&self, player_id: u32) -> Option<u32> {
+            self.state.rank_mgr.ranks.get(&player_id).copied()
+        }
+
+        fn rank_texture_path(&self, rank: u32) -> Option<String> {
+            let key = format!("rank_{rank}");
+            if self
+                .texture_loader
+                .borrow()
+                .get_rank_texture_by_name(&key)
+                .is_some()
+                || rank <= 21
+            {
+                Some(format!("res://ranks/rank_{rank}.svg"))
+            } else {
+                None
+            }
+        }
+
+        fn player_graphics(&self, player_id: u32) -> PlayerGraphicsNames {
+            self.state
+                .players
+                .iter()
+                .find(|p| p.player_id == player_id)
+                .map(|p| PlayerGraphicsNames {
+                    skin: Some(p.skin.clone()),
+                    face: Some(p.face.clone()),
+                    hat: Some(p.hat.clone()),
+                })
+                .unwrap_or_default()
+        }
+
+        fn skin_texture_path(&self, name: &str) -> Option<String> {
+            Some(format!("res://skins/{name}.svg"))
+        }
+
+        fn face_texture_path(&self, name: &str) -> Option<String> {
+            Some(format!("res://faces/{name}.svg"))
+        }
+
+        fn hat_texture_path(&self, name: &str) -> Option<String> {
+            Some(format!("res://hats/{name}.svg"))
+        }
+
+        fn player_color_rgb(&self, player_id: u32) -> Option<[u8; 3]> {
+            self.state
+                .players
+                .iter()
+                .find(|p| p.player_id == player_id)
+                .map(|p| p.color_rgb)
+        }
+
+        fn current_modes(&self) -> SetupOptions {
+            self.state.modes
+        }
+
+        fn game_name(&self) -> String {
+            self.state.room_name.clone()
+        }
+
+        fn is_game_locked(&self) -> bool {
+            self.state.locked
+        }
+
+        fn connection_socket_addr(&self) -> Option<SocketAddr> {
+            self.state.connection_addr
+        }
+
+        fn instantiate_entry(&mut self, team: Team, scene_path: &str, player_id: u32) {
+            let mut loader = ResourceLoader::singleton();
+            let row = loader
+                .load(&GString::from(scene_path))
+                .and_then(|res| res.try_cast::<PackedScene>().ok())
+                .and_then(|scene| scene.instantiate())
+                .unwrap_or_else(|| Control::new_alloc().upcast::<Node>());
+            let container = match team {
+                Team::One => self.nodes.team1_container.as_mut(),
+                Team::Two => self.nodes.team2_container.as_mut(),
+            };
+            if let Some(container) = container {
+                container.add_child(&row);
+            }
+            self.row_map_mut(team).insert(player_id, row);
+        }
+
+        fn queue_free_entry(&mut self, team: Team, player_id: u32) {
+            if let Some(mut row) = self.row_map_mut(team).remove(&player_id) {
+                row.queue_free();
+            }
+        }
+
+        fn entry_soldier_slot_count(&self, team: Team, player_id: u32) -> usize {
+            self.row_map(team)
+                .get(&player_id)
+                .and_then(|row| find_typed::<Node>(row, "SoldierIconContainer"))
+                .map(|container| container.get_child_count().max(0) as usize)
+                .unwrap_or(0)
+        }
+
+        fn bind_entry_button(&mut self, team: Team, player_id: u32, kind: EntryButtonKind) {
+            let Some(row) = self.row_map(team).get(&player_id).cloned() else {
+                return;
+            };
+            let Some(mut btn) = find_typed::<GraphwarButton>(&row, kind.node_name()) else {
+                return;
+            };
+            let queue = Rc::clone(self.action_queue);
+            btn.bind_mut().push_subscriber(Box::new(move |_text: &str| {
+                queue
+                    .borrow_mut()
+                    .push(SetupQueuedAction::EntryButton { player_id, kind });
+            }));
+        }
+
+        fn set_entry_soldier_slot(
+            &mut self,
+            team: Team,
+            player_id: u32,
+            slot_index: usize,
+            visible: bool,
+            skin_tex: Option<&str>,
+            face_tex: Option<&str>,
+            hat_tex: Option<&str>,
+        ) {
+            let Some(row) = self.row_map(team).get(&player_id).cloned() else {
+                return;
+            };
+            let Some(container) = find_typed::<Node>(&row, "SoldierIconContainer") else {
+                return;
+            };
+            let Some(slot_node) = container.get_child(slot_index as i32) else {
+                return;
+            };
+            let loader = self.texture_loader.borrow();
+            if let Some(mut skin_rect) = find_typed::<TextureRect>(&slot_node, "SkinIcon") {
+                if visible {
+                    if let Some(tex) = skin_tex.and_then(|p| resolve_setup_texture(&loader, p)) {
+                        skin_rect.set_texture(&tex);
+                    }
+                }
+                skin_rect.upcast_mut::<CanvasItem>().set_visible(visible);
+            }
+            if let Some(mut face_rect) = find_typed::<TextureRect>(&slot_node, "FaceIcon") {
+                if visible {
+                    if let Some(tex) = face_tex.and_then(|p| resolve_setup_texture(&loader, p)) {
+                        face_rect.set_texture(&tex);
+                    }
+                }
+                face_rect.upcast_mut::<CanvasItem>().set_visible(visible);
+            }
+            if let Some(mut hat_rect) = find_typed::<TextureRect>(&slot_node, "HatIcon") {
+                if visible {
+                    if let Some(tex) = hat_tex.and_then(|p| resolve_setup_texture(&loader, p)) {
+                        hat_rect.set_texture(&tex);
+                    }
+                }
+                hat_rect.upcast_mut::<CanvasItem>().set_visible(visible);
+            }
+            if let Some(mut empty_rect) = find_typed::<TextureRect>(&slot_node, "EmptyIcon") {
+                empty_rect.upcast_mut::<CanvasItem>().set_visible(!visible);
+            }
+        }
+
+        fn set_entry_player_name(&mut self, team: Team, player_id: u32, name: &str) {
+            if let Some(row) = self.row_map(team).get(&player_id).cloned() {
+                if let Some(mut label) = find_typed::<Label>(&row, "PlayerNameLabel") {
+                    label.set_text(&GString::from(name));
+                }
+            }
+        }
+
+        fn set_entry_rank_texture(&mut self, team: Team, player_id: u32, texture_path: &str) {
+            if let Some(row) = self.row_map(team).get(&player_id).cloned() {
+                if let Some(mut rank_rect) = find_typed::<TextureRect>(&row, "RankIcon") {
+                    let loader = self.texture_loader.borrow();
+                    if let Some(tex) = resolve_setup_texture(&loader, texture_path) {
+                        rank_rect.set_texture(&tex);
+                    }
+                    rank_rect.set_meta(
+                        "rank_texture_path",
+                        &GString::from(texture_path).to_variant(),
+                    );
+                }
+            }
+        }
+
+        fn set_player_list_buttons_disabled(&mut self, disabled: bool) {
+            self.nodes.set_player_list_buttons_disabled(disabled);
+        }
+
+        fn set_mode_button_icon(&mut self, button: SetupModeButton, icon_path: &str) {
+            let loader = self.texture_loader.borrow();
+            self.nodes.set_mode_button_icon(button, icon_path, &loader);
+        }
+
+        fn set_room_name_editable(&mut self, editable: bool) {
+            if let Some(edit) = self.nodes.room_name_line_edit.as_mut() {
+                edit.set_editable(editable);
+            }
+        }
+
+        fn set_room_name_text(&mut self, text: &str) {
+            if let Some(edit) = self.nodes.room_name_line_edit.as_mut() {
+                edit.set_text(&GString::from(text));
+            }
+        }
+
+        fn set_lock_button_icon(&mut self, icon_path: &str) {
+            let loader = self.texture_loader.borrow();
+            self.nodes.set_lock_button_icon(icon_path, &loader);
+        }
+
+        fn set_chat_button_icon(&mut self, slot: ChatButtonSlot, icon_path: &str) {
+            let loader = self.texture_loader.borrow();
+            self.nodes.set_chat_button_icon(slot, icon_path, &loader);
+        }
+
+        fn set_play_chat_button_disabled(&mut self, disabled: bool) {
+            if let Some(btn) = self.nodes.chat_button_play.as_mut() {
+                btn.upcast_mut::<BaseButton>().set_disabled(disabled);
+            }
+        }
+
+        fn is_chat_pop_up_visible(&self) -> bool {
+            self.nodes
+                .chat_pop_up
+                .as_ref()
+                .map(|p| p.is_visible())
+                .unwrap_or(false)
+        }
+
+        fn set_chat_pop_up_visible(&mut self, visible: bool) {
+            if let Some(popup) = self.nodes.chat_pop_up.as_mut() {
+                popup.set_visible(visible);
+            }
+        }
+
+        fn chat_box_clear(&mut self) {
+            if let Some(chat_box) = self.nodes.chat_box.as_mut() {
+                chat_box.clear();
+            }
+        }
+
+        fn chat_box_push_font_size(&mut self, size: i32) {
+            if let Some(chat_box) = self.nodes.chat_box.as_mut() {
+                chat_box.push_font_size(size);
+            }
+        }
+
+        fn chat_box_push_outline_size(&mut self, size: i32) {
+            if let Some(chat_box) = self.nodes.chat_box.as_mut() {
+                chat_box.push_outline_size(size);
+            }
+        }
+
+        fn chat_box_push_outline_color(&mut self, rgba: [f32; 4]) {
+            if let Some(chat_box) = self.nodes.chat_box.as_mut() {
+                chat_box.push_outline_color(GodotSetupSceneNodes::rgba_to_color(rgba));
+            }
+        }
+
+        fn chat_box_push_color(&mut self, rgba: [f32; 4]) {
+            if let Some(chat_box) = self.nodes.chat_box.as_mut() {
+                chat_box.push_color(GodotSetupSceneNodes::rgba_to_color(rgba));
+            }
+        }
+
+        fn chat_box_append_text(&mut self, text: &str) {
+            if let Some(chat_box) = self.nodes.chat_box.as_mut() {
+                chat_box.append_text(&GString::from(text));
+            }
+        }
+
+        fn chat_box_pop(&mut self) {
+            if let Some(chat_box) = self.nodes.chat_box.as_mut() {
+                chat_box.pop();
+            }
+        }
+
+        fn has_game_ip_label(&self) -> bool {
+            self.nodes.game_ip_label.is_some()
+        }
+
+        fn set_game_ip_label_text(&mut self, text: &str) {
+            self.state.last_game_ip_text = text.to_owned();
+            if let Some(label) = self.nodes.game_ip_label.as_mut() {
+                label.set_text(&GString::from(text));
+            }
+        }
+
+        fn read_local_ip_config(&self, path: &str) -> Option<String> {
+            read_local_ip_config(path)
+        }
+
+        fn write_local_ip_config(&mut self, path: &str, contents: &str) {
+            write_local_ip_config(path, contents);
+        }
+
+        fn probe_local_ip(&self) -> Result<IpAddr, String> {
+            probe_local_ipv4()
+        }
+    }
+
+    /// 挂在真实 `game_setup.tscn` + `chat_pop_up.tscn` + `play_screen.tscn` 上的实时控制器。
+    pub struct LiveSetupControl {
+        core: SetupControlCore,
+        nodes: GodotSetupSceneNodes,
+        setup_node: Gd<GraphwarSetupControl>,
+        texture_loader: Rc<RefCell<GodotTextureLoader>>,
+        player_config: Rc<RefCell<GraphwarPlayerConfig>>,
+        team1_rows: HashMap<u32, Gd<Node>>,
+        team2_rows: HashMap<u32, Gd<Node>>,
+        action_queue: Rc<RefCell<Vec<SetupQueuedAction>>>,
+        state: LiveSetupState,
+    }
+
+    impl LiveSetupControl {
+        /// 查找场景中的 `GraphwarSetupControl` 及其关联控件，执行 `SetupControlCore::ready`
+        /// 绑定 3 条信号与 7 枚原生按钮回调，并把弱引用注入 `GraphwarSetupControl`。
+        pub fn mount(
+            root_scope: &Gd<Node>,
+            texture_loader: Rc<RefCell<GodotTextureLoader>>,
+            player_config: Rc<RefCell<GraphwarPlayerConfig>>,
+        ) -> Option<Rc<RefCell<Self>>> {
+            let setup_node = find_typed::<GraphwarSetupControl>(root_scope, "GraphwarSetupControl")?;
+            let setup_as_ctrl = setup_node.clone().upcast::<Control>();
+            let nodes = GodotSetupSceneNodes::bind_from_scene(&setup_as_ctrl, root_scope);
+            let cfg_profile = {
+                let cfg = player_config.borrow();
+                LocalPlayerProfile {
+                    name: cfg.name.clone(),
+                    skin: cfg.skin.clone(),
+                    face: cfg.face.clone(),
+                    hat: cfg.hat.clone(),
+                }
+            };
+
+            let ctrl = Rc::new(RefCell::new(Self {
+                core: SetupControlCore::new(),
+                nodes,
+                setup_node: setup_node.clone(),
+                texture_loader,
+                player_config,
+                team1_rows: HashMap::new(),
+                team2_rows: HashMap::new(),
+                action_queue: Rc::new(RefCell::new(Vec::new())),
+                state: LiveSetupState {
+                    local_player_mgr: GraphwarLocalPlayerManager::new(cfg_profile),
+                    rank_mgr: GraphwarRankManager::new(),
+                    players: Vec::new(),
+                    modes: ROOM_DEFAULT_OPTIONS,
+                    room_name: "Graphwar Game".to_owned(),
+                    locked: false,
+                    active_client: false,
+                    has_local_server: false,
+                    connection_addr: None,
+                    next_player_id: 1,
+                    bot_name_counter: 0,
+                    last_game_ip_text: String::new(),
+                    last_rank_requests_sent: 0,
+                    last_rank_value: None,
+                    app_sync_dirty: false,
+                    pending_chat_echo: Vec::new(),
+                    subscribed_events: Vec::new(),
+                },
+            }));
+
+            {
+                let mut guard = ctrl.borrow_mut();
+                guard.run_ready();
+            }
+            let mut setup_handle = setup_node;
+            setup_handle.bind_mut().attach_live_host(Rc::downgrade(&ctrl));
+            Some(ctrl)
+        }
+
+        fn with_adapter<R>(&mut self, f: impl FnOnce(&mut SetupControlCore, &mut LiveSetupAdapter<'_>) -> R) -> R {
+            let mut adapter = LiveSetupAdapter {
+                state: &mut self.state,
+                nodes: &mut self.nodes,
+                setup_node: &self.setup_node,
+                texture_loader: &self.texture_loader,
+                team1_rows: &mut self.team1_rows,
+                team2_rows: &mut self.team2_rows,
+                action_queue: &self.action_queue,
+            };
+            f(&mut self.core, &mut adapter)
+        }
+
+        fn run_ready(&mut self) {
+            self.with_adapter(|core, adapter| {
+                core.ready(adapter);
+            });
+        }
+
+        /// 创建本机房主对局并执行原版段位请求链：
+        /// `GraphwarLocalPlayerManager::handle_connected_to_server(1)` ->
+        /// `LiveCampaignControl::get_current_level_from_disk()` ->
+        /// `handle_player_info(pid, 1, level)` -> `MetadataRequest::Rank`(66) ->
+        /// `GraphwarRankManager::set_rank`(67) -> `RankIcon`。
+        pub fn create_local_room(&mut self, server_port: u16) {
+            self.free_all_entry_rows();
+            let profile = {
+                let cfg = self.player_config.borrow();
+                LocalPlayerProfile {
+                    name: cfg.name.clone(),
+                    skin: cfg.skin.clone(),
+                    face: cfg.face.clone(),
+                    hat: cfg.hat.clone(),
+                }
+            };
+            let mut local_mgr = GraphwarLocalPlayerManager::new(profile.clone());
+            let _ = local_mgr.handle_connected_to_server(1);
+            let mut rank_mgr = GraphwarRankManager::new();
+
+            let pid = 1u32;
+            let campaign_level = LiveCampaignControl::get_current_level_from_disk();
+            let requests = local_mgr.handle_player_info(pid, 1, campaign_level);
+            let mut applied_rank: Option<u32> = None;
+            let mut rank_reqs: u64 = 0;
+            for req in requests {
+                if let MetadataRequest::Rank {
+                    flag,
+                    level,
+                    player_id,
+                } = req
+                {
+                    rank_reqs += 1;
+                    let info = rank_mgr.set_rank(player_id, flag, level);
+                    if info.flag == SET_RANK_INSERT {
+                        applied_rank = Some(info.rank);
+                    }
+                }
+            }
+
+            self.state.local_player_mgr = local_mgr;
+            self.state.rank_mgr = rank_mgr;
+            self.state.players = vec![LiveSetupPlayer {
+                player_id: pid,
+                connection_id: 1,
+                name: profile.name,
+                team: Team::One,
+                soldiers: INITIAL_PLAYER_SOLDIERS as u8,
+                is_bot: false,
+                bot_tier: -1,
+                skin: profile.skin,
+                face: profile.face,
+                hat: profile.hat,
+                color_rgb: team_color_for(Team::One, 0),
+            }];
+            self.state.modes = ROOM_DEFAULT_OPTIONS;
+            self.state.room_name = "Graphwar Game".to_owned();
+            self.state.locked = false;
+            self.state.active_client = true;
+            self.state.has_local_server = true;
+            self.state.connection_addr = Some(SocketAddr::new(
+                IpAddr::V6(Ipv6Addr::LOCALHOST),
+                server_port,
+            ));
+            self.state.next_player_id = 2;
+            self.state.bot_name_counter = 0;
+            self.state.last_rank_requests_sent = rank_reqs;
+            self.state.last_rank_value = applied_rank;
+            self.state.app_sync_dirty = true;
+
+            self.core.prev_is_leader_local = None;
+            self.core.on_game_state_info_event(Event::GameStateInfo, super::GAME_STATE_SETUP_BYTE);
+            self.force_title_update();
+        }
+
+        /// 结束当前房间会话并释放全部玩家行。
+        pub fn stop_session(&mut self) {
+            self.free_all_entry_rows();
+            self.state.players.clear();
+            self.state.active_client = false;
+            self.state.has_local_server = false;
+            self.state.connection_addr = None;
+            self.state.app_sync_dirty = true;
+        }
+
+        fn free_all_entry_rows(&mut self) {
+            for (_, mut row) in self.team1_rows.drain() {
+                row.queue_free();
+            }
+            for (_, mut row) in self.team2_rows.drain() {
+                row.queue_free();
+            }
+            self.core.team1_entries.clear();
+            self.core.team2_entries.clear();
+            self.core.prev_is_leader_local = None;
+        }
+
+        /// 添加一名 AI 机器人（按原版 `GraphwarComputerPlayerManager` 强度分档与外观规则；
+        /// Bot 不写入 `GraphwarRankManager`，其 `RankIcon` 回退到 `res://hats//no_hat.svg`）。
+        pub fn add_bot_with_strength(&mut self, strength: u32) -> bool {
+            if self.state.players.len() >= 16 {
+                return false;
+            }
+            let tier = graphwar_computer_player_manager::tier_for_level(strength);
+            let name_idx = self.state.bot_name_counter;
+            self.state.bot_name_counter = self.state.bot_name_counter.wrapping_add(1);
+            let bot_display_name = graphwar_computer_player_manager::bot_name(name_idx);
+            let team = if self.state.players.len() % 2 == 1 {
+                Team::Two
+            } else {
+                Team::One
+            };
+            let team_existing = self.state.players.iter().filter(|p| p.team == team).count();
+            let pid = self.state.next_player_id;
+            self.state.next_player_id = self.state.next_player_id.saturating_add(1);
+            self.state.players.push(LiveSetupPlayer {
+                player_id: pid,
+                connection_id: 1,
+                name: bot_display_name.to_owned(),
+                team,
+                soldiers: INITIAL_PLAYER_SOLDIERS as u8,
+                is_bot: true,
+                bot_tier: i32::from(tier),
+                skin: SKIN_PER_TIER[usize::from(tier)].to_owned(),
+                face: BOT_FACE.to_owned(),
+                hat: BOT_HAT.to_owned(),
+                color_rgb: team_color_for(team, team_existing),
+            });
+            self.state.app_sync_dirty = true;
+            true
+        }
+
+        /// 对应 `RoomNameLineEdit.text_changed`。
+        pub fn on_text_change(&mut self, new_text: &str) {
+            self.with_adapter(|core, adapter| {
+                core.on_text_change(adapter, new_text);
+            });
+        }
+
+        /// 对应 `GraphwarSetupControl::force_title_update`。
+        pub fn force_title_update(&mut self) {
+            self.with_adapter(|core, adapter| {
+                core.force_title_update(adapter);
+            });
+        }
+
+        /// 对应 `ChatLineEdit.text_submitted`。
+        pub fn on_chat_submitted(&mut self, message: &str) {
+            self.with_adapter(|core, adapter| {
+                core.on_chat_submitted(adapter, message);
+            });
+            self.flush_pending_chat_echo();
+        }
+
+        /// 注入一条聊天消息事件（测试/远端聊天均可走原版 `on_chat_message_event`）。
+        pub fn push_chat_message(&mut self, sender_connection_id: u32, message: String) {
+            self.with_adapter(|core, adapter| {
+                core.on_chat_message_event(adapter, Event::ChatMessage, sender_connection_id, message);
+            });
+        }
+
+        fn flush_pending_chat_echo(&mut self) {
+            let echoes: Vec<(u32, String)> = self.state.pending_chat_echo.drain(..).collect();
+            for (conn_id, text) in echoes {
+                self.push_chat_message(conn_id, text);
+            }
+        }
+
+        /// 切换聊天弹窗与聊天图标态（支持程序化命令 `toggle_chat` 与原生按钮回调）。
+        pub fn toggle_chat(&mut self, slot: ChatButtonSlot) {
+            self.with_adapter(|core, adapter| {
+                core.on_chat_button_pressed(adapter, slot);
+            });
+        }
+
+        /// 切换房间锁定状态（支持程序化命令 `lock_game` 与原生按钮回调）。
+        pub fn toggle_lock(&mut self) {
+            if !self.is_leader_local() {
+                return;
+            }
+            self.state.locked = !self.state.locked;
+            self.state.app_sync_dirty = true;
+        }
+
+        /// 循环切换 4 个对局模式之一。
+        pub fn cycle_mode(&mut self, button: SetupModeButton) {
+            if !self.is_leader_local() {
+                return;
+            }
+            match button {
+                SetupModeButton::Axis => {
+                    self.state.modes.axis = self.state.modes.axis.prev();
+                }
+                SetupModeButton::Function => {
+                    self.state.modes.function = self.state.modes.function.next();
+                }
+                SetupModeButton::Turn => {
+                    self.state.modes.turns = self.state.modes.turns.next();
+                }
+                SetupModeButton::Time => {
+                    self.state.modes.time = self.state.modes.time.next();
+                }
+            }
+            self.state.app_sync_dirty = true;
+        }
+
+        fn apply_entry_button(&mut self, player_id: u32, kind: EntryButtonKind) {
+            if !self.is_leader_local() {
+                return;
+            }
+            match kind {
+                EntryButtonKind::ChangeTeam => {
+                    if let Some(p) = self
+                        .state
+                        .players
+                        .iter_mut()
+                        .find(|p| p.player_id == player_id)
+                    {
+                        p.team = match p.team {
+                            Team::One => Team::Two,
+                            Team::Two => Team::One,
+                        };
+                        self.state.app_sync_dirty = true;
+                    }
+                }
+                EntryButtonKind::RemovePlayer => {
+                    let before = self.state.players.len();
+                    self.state.players.retain(|p| p.player_id != player_id);
+                    if self.state.players.len() != before {
+                        let _ = self
+                            .state
+                            .local_player_mgr
+                            .handle_entity_removed_event(player_id);
+                        self.state.rank_mgr.handle_entity_removed_event(player_id);
+                        self.state.app_sync_dirty = true;
+                    }
+                }
+                EntryButtonKind::AddSoldier => {
+                    if let Some(p) = self
+                        .state
+                        .players
+                        .iter_mut()
+                        .find(|p| p.player_id == player_id)
+                    {
+                        if p.soldiers < MAX_SOLDIERS_PER_PLAYER {
+                            p.soldiers += 1;
+                            self.state.app_sync_dirty = true;
+                        }
+                    }
+                }
+                EntryButtonKind::RemoveSoldier => {
+                    if let Some(p) = self
+                        .state
+                        .players
+                        .iter_mut()
+                        .find(|p| p.player_id == player_id)
+                    {
+                        if p.soldiers > 0 {
+                            p.soldiers -= 1;
+                            self.state.app_sync_dirty = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        /// 对应 `GraphwarSetupControl::clear_state`（退出房间时清空聊天视图、复位双图标并隐藏弹窗）。
+        pub fn clear_state(&mut self) {
+            self.with_adapter(|core, adapter| {
+                core.clear_state(adapter);
+            });
+            self.stop_session();
+        }
+
+        /// 对应 `GraphwarSetupControl::enable_play_chat_button`。
+        pub fn enable_play_chat_button(&mut self, enabled: bool) {
+            self.with_adapter(|core, adapter| {
+                core.enable_play_chat_button(adapter, enabled);
+            });
+        }
+
+        /// 对应 `GraphwarSetupControl::is_leader_local`。
+        pub fn is_leader_local(&self) -> bool {
+            if !self.state.active_client {
+                return true;
+            }
+            let pairs: Vec<(u32, u32)> = self
+                .state
+                .players
+                .iter()
+                .map(|p| (p.player_id, p.connection_id))
+                .collect();
+            super::is_leader_local_from_players(&pairs, &self.state.local_player_mgr.player_ids)
+        }
+
+        /// 每帧驱动：先排空原生按钮动作队列，再跑原版 9 段 `SetupControlCore::process`。
+        /// 返回本帧是否有状态变化需同步到过渡层 `App.state`。
+        pub fn process(&mut self) -> bool {
+            let queued: Vec<SetupQueuedAction> = self.action_queue.borrow_mut().drain(..).collect();
+            for action in queued {
+                match action {
+                    SetupQueuedAction::CycleMode(mode_btn) => self.cycle_mode(mode_btn),
+                    SetupQueuedAction::ToggleLock => self.toggle_lock(),
+                    SetupQueuedAction::ToggleChat(slot) => self.toggle_chat(slot),
+                    SetupQueuedAction::EntryButton { player_id, kind } => {
+                        self.apply_entry_button(player_id, kind);
+                    }
+                }
+            }
+            self.flush_pending_chat_echo();
+            self.with_adapter(|core, adapter| {
+                core.process(adapter);
+            });
+            let dirty = self.state.app_sync_dirty;
+            self.state.app_sync_dirty = false;
+            dirty
+        }
+
+        /// 供 LAN 广播器构造当前本机房间的 9 字段 `Broadcast`。
+        pub fn to_broadcast(&self, server_port: u16) -> Option<Broadcast> {
+            if !self.state.active_client || !self.state.has_local_server {
+                return None;
+            }
+            Some(Broadcast {
+                room_name: self.state.room_name.clone(),
+                game_state: GameState::Setup,
+                current_player_count: self.state.players.len() as u32,
+                address: crate::graphwar_lan_broadcaster_v6::local_broadcast_address(server_port),
+                axis_mode: self.state.modes.axis,
+                function_mode: self.state.modes.function,
+                turn_mode: self.state.modes.turns,
+                time_mode: self.state.modes.time,
+                locked: self.state.locked,
+            })
+        }
+
+        /// 导出给过渡层 `/root/App.state` 及验收探针的房间状态字典。
+        pub fn snapshot_dict(&self) -> VarDictionary {
+            let mut d = VarDictionary::new();
+            d.set("active_client", self.state.active_client);
+            d.set("has_local_server", self.state.has_local_server);
+            d.set("is_leader_local", self.is_leader_local());
+            d.set("room_name", &GString::from(self.state.room_name.as_str()));
+            d.set("locked", self.state.locked);
+            d.set("axis_mode", i64::from(self.state.modes.axis.as_u8()));
+            d.set("function_mode", i64::from(self.state.modes.function.as_u8()));
+            d.set("turn_mode", i64::from(self.state.modes.turns.as_u8()));
+            d.set("time_mode", i64::from(self.state.modes.time.as_u8()));
+            d.set("chat_icon_state", i64::from(self.core.chat_icon_state as u8));
+            d.set(
+                "chat_open",
+                self.core.chat_icon_state == ChatIconState::Open,
+            );
+            d.set("chat_message_count", self.core.chat_messages.len() as i64);
+            d.set("team1_row_count", self.team1_rows.len() as i64);
+            d.set("team2_row_count", self.team2_rows.len() as i64);
+            d.set(
+                "game_ip_text",
+                &GString::from(self.state.last_game_ip_text.as_str()),
+            );
+            d.set("rank_requests_sent", self.state.last_rank_requests_sent as i64);
+            d.set(
+                "local_rank",
+                self.state.last_rank_value.map(i64::from).unwrap_or(-1),
+            );
+
+            let mut players = VarArray::new();
+            for p in &self.state.players {
+                let mut pd = VarDictionary::new();
+                pd.set("player_id", i64::from(p.player_id));
+                pd.set("name", &GString::from(p.name.as_str()));
+                pd.set(
+                    "team",
+                    match p.team {
+                        Team::One => 0i64,
+                        Team::Two => 1i64,
+                    },
+                );
+                pd.set("is_bot", p.is_bot);
+                pd.set("bot_tier", i64::from(p.bot_tier));
+                pd.set("soldiers", i64::from(p.soldiers));
+                pd.set(
+                    "skin",
+                    if p.is_bot {
+                        -1i64
+                    } else {
+                        skin_index_by_name(&p.skin)
+                    },
+                );
+                pd.set("face", face_index_by_name(&p.face));
+                pd.set("hat", hat_index_by_name(&p.hat));
+                pd.set("skin_name", &GString::from(p.skin.as_str()));
+                pd.set("face_name", &GString::from(p.face.as_str()));
+                pd.set("hat_name", &GString::from(p.hat.as_str()));
+                pd.set(
+                    "rank",
+                    self.state
+                        .rank_mgr
+                        .ranks
+                        .get(&p.player_id)
+                        .copied()
+                        .map(i64::from)
+                        .unwrap_or(-1),
+                );
+                players.push(&pd);
+            }
+            d.set("players", &players);
+            d
         }
     }
 }

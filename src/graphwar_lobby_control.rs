@@ -253,3 +253,148 @@ mod inline_tests {
         assert!(me.show_local_button().is_empty());
     }
 }
+
+#[cfg(feature = "gdext-bindings")]
+pub mod godot_host {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use godot::classes::Node;
+    use godot::prelude::*;
+
+    use super::{
+        GraphwarLobbyControl, LobbyControlHost, NODE_LAN_VBOX, NODE_SHOW_GLOBAL, NODE_SHOW_LOCAL,
+    };
+    use crate::graphwar_button::GraphwarButton;
+    use crate::graphwar_lan_vbox::GraphwarLanVBox;
+
+    struct GodotLobbyAdapter<'a> {
+        show_local_btn: &'a mut Gd<GraphwarButton>,
+        show_global_btn: &'a mut Gd<GraphwarButton>,
+        lan_vbox: &'a mut Gd<GraphwarLanVBox>,
+        local_registered: bool,
+        global_registered: bool,
+    }
+
+    impl LobbyControlHost for GodotLobbyAdapter<'_> {
+        fn register_show_local_callback(&mut self) {
+            self.local_registered = true;
+        }
+
+        fn register_show_global_callback(&mut self) {
+            self.global_registered = true;
+        }
+
+        fn set_show_local_pressed(&mut self, pressed: bool) {
+            self.show_local_btn.set_pressed(pressed);
+        }
+
+        fn set_show_global_pressed(&mut self, pressed: bool) {
+            self.show_global_btn.set_pressed(pressed);
+        }
+
+        fn set_lan_vbox_room_source(&mut self, show_global: bool) {
+            let _ = self.lan_vbox.bind_mut().set_room_source_live(show_global);
+        }
+    }
+
+    /// 挂在真实 `lan_lobby.tscn` 节点树上的实时 `GraphwarLobbyControl` 控制器。
+    pub struct LiveLobbyControl {
+        core: GraphwarLobbyControl,
+        show_local_btn: Gd<GraphwarButton>,
+        show_global_btn: Gd<GraphwarButton>,
+        lan_vbox: Gd<GraphwarLanVBox>,
+    }
+
+    impl LiveLobbyControl {
+        /// 查找 `ShowLocalButton`、`ShowGlobalButton`、`GraphwarLanVBox`，
+        /// 往两枚按钮的原版回调表注册弱引用闭包，并按原版 `new` 约定立即调用一次 `show_local_button`。
+        pub fn mount(root_scope: &Gd<Node>) -> Option<Rc<RefCell<Self>>> {
+            let show_local_btn = root_scope
+                .find_child_ex(NODE_SHOW_LOCAL)
+                .recursive(true)
+                .owned(false)
+                .done()?
+                .try_cast::<GraphwarButton>()
+                .ok()?;
+            let show_global_btn = root_scope
+                .find_child_ex(NODE_SHOW_GLOBAL)
+                .recursive(true)
+                .owned(false)
+                .done()?
+                .try_cast::<GraphwarButton>()
+                .ok()?;
+            let lan_vbox = root_scope
+                .find_child_ex(NODE_LAN_VBOX)
+                .recursive(true)
+                .owned(false)
+                .done()?
+                .try_cast::<GraphwarLanVBox>()
+                .ok()?;
+
+            let ctrl = Rc::new(RefCell::new(Self {
+                core: GraphwarLobbyControl::default(),
+                show_local_btn: show_local_btn.clone(),
+                show_global_btn: show_global_btn.clone(),
+                lan_vbox,
+            }));
+
+            let weak_local = Rc::downgrade(&ctrl);
+            let mut local_btn_handle = show_local_btn;
+            local_btn_handle.bind_mut().push_subscriber(Box::new(move |_text: &str| {
+                if let Some(rc) = weak_local.upgrade() {
+                    if let Ok(mut guard) = rc.try_borrow_mut() {
+                        guard.show_local_button();
+                    }
+                }
+            }));
+
+            let weak_global = Rc::downgrade(&ctrl);
+            let mut global_btn_handle = show_global_btn;
+            global_btn_handle.bind_mut().push_subscriber(Box::new(move |_text: &str| {
+                if let Some(rc) = weak_global.upgrade() {
+                    if let Ok(mut guard) = rc.try_borrow_mut() {
+                        guard.show_global_button();
+                    }
+                }
+            }));
+
+            ctrl.borrow_mut().show_local_button();
+            Some(ctrl)
+        }
+
+        /// 对应原版 `show_local_button`：互斥选中 Local 并切 `GraphwarLanVBox` 至 LAN 源。
+        pub fn show_local_button(&mut self) {
+            let mut adapter = GodotLobbyAdapter {
+                show_local_btn: &mut self.show_local_btn,
+                show_global_btn: &mut self.show_global_btn,
+                lan_vbox: &mut self.lan_vbox,
+                local_registered: true,
+                global_registered: true,
+            };
+            let _ = self.core.show_local_button_with_host(&mut adapter);
+        }
+
+        /// 对应原版 `show_global_button`：互斥选中 Global 并切 `GraphwarLanVBox` 至 Broker 源。
+        pub fn show_global_button(&mut self) {
+            let mut adapter = GodotLobbyAdapter {
+                show_local_btn: &mut self.show_local_btn,
+                show_global_btn: &mut self.show_global_btn,
+                lan_vbox: &mut self.lan_vbox,
+                local_registered: true,
+                global_registered: true,
+            };
+            let _ = self.core.show_global_button_with_host(&mut adapter);
+        }
+
+        /// 返回当前源标志（`false` = Local，`true` = Global）。
+        pub fn show_global(&self) -> bool {
+            self.core.show_global()
+        }
+
+        /// 取得挂载的 `GraphwarLanVBox` 句柄（供后端绑定与清理使用）。
+        pub fn lan_vbox(&self) -> Gd<GraphwarLanVBox> {
+            self.lan_vbox.clone()
+        }
+    }
+}

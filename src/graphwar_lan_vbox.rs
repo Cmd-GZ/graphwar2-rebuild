@@ -1568,15 +1568,168 @@ mod node_class {
 
 
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::rc::Rc;
+use std::sync::mpsc::Sender;
 
-use godot::classes::{Button, Control, IVBoxContainer, Label, VBoxContainer};
+use godot::classes::{
+    BaseButton, Button, Control, IVBoxContainer, Label, Node, PackedScene, ResourceLoader,
+    VBoxContainer,
+};
 use godot::prelude::*;
 
+use crate::graphwar_backend::GraphwarBackend;
+use crate::graphwar_button::GraphwarButton;
 use crate::graphwar_lan_vbox::{
-    self, LanVBox, RowAction, PLAYER_COUNT_PAD, ROW_NODE_NAMES,
+    self, LanVBox, LanVBoxCore, LanVBoxHost, RoomRowView, RoomSnapshot, RowAction,
+    PLAYER_COUNT_PAD, ROW_NODE_NAMES, ROW_SCENE,
 };
+use crate::graphwar_texture_loader::GodotTextureLoader;
+
+/// 挂载到真实 `GraphwarRootNode` 时的后端与贴图上下文。
+#[derive(Clone)]
+pub struct LiveLanVBoxBinding {
+    pub backend: Rc<RefCell<GraphwarBackend>>,
+    pub texture_loader: Rc<RefCell<GodotTextureLoader>>,
+    pub connect_tx: Sender<SocketAddr>,
+}
+
+/// 连接 `LanVBoxCore<Gd<Node>>` 与真实 Godot 场景树（`res://game_room_entry.tscn`）的宿主适配器。
+struct GodotLanVBoxHost {
+    owner: Gd<VBoxContainer>,
+    binding: LiveLanVBoxBinding,
+}
+
+impl GodotLanVBoxHost {
+    fn find_child_node(row: &Gd<Node>, name: &str) -> Option<Gd<Node>> {
+        row.find_child_ex(name)
+            .recursive(true)
+            .owned(false)
+            .done()
+    }
+}
+
+impl LanVBoxHost for GodotLanVBoxHost {
+    type RowHandle = Gd<Node>;
+
+    fn is_visible_in_tree(&self) -> bool {
+        self.owner.is_visible_in_tree()
+    }
+
+    fn start_client_to_remote_server(&mut self, addr: SocketAddr) {
+        let _ = self.binding.connect_tx.send(addr);
+    }
+
+    fn lan_rooms(&self) -> Option<Vec<(SocketAddr, RoomSnapshot)>> {
+        self.binding.backend.borrow().lan_rooms()
+    }
+
+    fn broker_rooms(&self) -> Option<Vec<(SocketAddr, RoomSnapshot)>> {
+        self.binding.backend.borrow().broker_rooms()
+    }
+
+    fn get_lan_game_info(&self, addr: &SocketAddr) -> Option<RoomSnapshot> {
+        self.binding.backend.borrow().get_lan_game_info(addr)
+    }
+
+    fn get_broker_game_info(&self, addr: &SocketAddr) -> Option<RoomSnapshot> {
+        self.binding.backend.borrow().get_broker_game_info(addr)
+    }
+
+    fn instantiate_room_row(
+        &mut self,
+        addr: SocketAddr,
+        join_tx: Sender<SocketAddr>,
+    ) -> Self::RowHandle {
+        let mut loader = ResourceLoader::singleton();
+        let row = loader
+            .load(ROW_SCENE)
+            .and_then(|res| res.try_cast::<PackedScene>().ok())
+            .and_then(|scene| scene.instantiate())
+            .unwrap_or_else(|| {
+                let fallback = Control::new_alloc();
+                fallback.upcast::<Node>()
+            });
+        self.owner.add_child(&row);
+
+        let initial_target = self
+            .get_lan_game_info(&addr)
+            .or_else(|| self.get_broker_game_info(&addr))
+            .and_then(|snap| snap.address)
+            .unwrap_or(addr);
+
+        if let Some(join_node) = Self::find_child_node(&row, ROW_JOIN_BUTTON) {
+            if let Ok(mut join_btn) = join_node.try_cast::<GraphwarButton>() {
+                let addr_str = initial_target.to_string();
+                join_btn.set_meta("room_address", &GString::from(addr_str.as_str()).to_variant());
+                let backend_rc = Rc::clone(&self.binding.backend);
+                join_btn.bind_mut().push_subscriber(Box::new(move |_text: &str| {
+                    let backend = backend_rc.borrow();
+                    let info = backend
+                        .get_lan_game_info(&addr)
+                        .or_else(|| backend.get_broker_game_info(&addr));
+                    if let Some(target) = info.and_then(|snap| snap.address) {
+                        let _ = join_tx.send(target);
+                    }
+                }));
+            }
+        }
+        row
+    }
+
+    fn update_room_row(&mut self, row: &mut Self::RowHandle, view: &RoomRowView) {
+        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[0].0) {
+            if let Ok(mut btn) = node.try_cast::<BaseButton>() {
+                btn.set_disabled(view.join_disabled);
+            }
+        }
+        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[1].0) {
+            if let Ok(mut label) = node.try_cast::<Label>() {
+                label.set_text(&GString::from(view.room_name.as_str()));
+            }
+        }
+        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[2].0) {
+            if let Ok(mut label) = node.try_cast::<Label>() {
+                label.set_text(&GString::from(view.player_count_text.as_str()));
+            }
+        }
+        let tex_loader = self.binding.texture_loader.borrow();
+        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[3].0) {
+            if let Ok(mut btn) = node.try_cast::<Button>() {
+                if let Some(tex) = tex_loader.get_axis_mode_texture(view.axis_mode as u8) {
+                    btn.set_button_icon(&tex);
+                }
+            }
+        }
+        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[4].0) {
+            if let Ok(mut btn) = node.try_cast::<Button>() {
+                if let Some(tex) = tex_loader.get_function_mode_texture(view.function_mode as u8) {
+                    btn.set_button_icon(&tex);
+                }
+            }
+        }
+        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[5].0) {
+            if let Ok(mut btn) = node.try_cast::<Button>() {
+                if let Some(tex) = tex_loader.get_turn_mode_texture(view.turn_mode as u8) {
+                    btn.set_button_icon(&tex);
+                }
+            }
+        }
+        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[6].0) {
+            if let Ok(mut btn) = node.try_cast::<Button>() {
+                if let Some(tex) = tex_loader.get_time_mode_texture(view.time_mode as u8) {
+                    btn.set_button_icon(&tex);
+                }
+            }
+        }
+    }
+
+    fn queue_free_row(&mut self, mut row: Self::RowHandle) {
+        row.queue_free();
+    }
+}
 
 /// 行根节点名的前缀。**不是原版常量**：原版的行是场景实例（根节点名来自 `.tscn`），
 /// 这里手工造节点，需要一个能和源表地址一一对应的名字（见 [`node_name_for`]）。
@@ -1663,6 +1816,11 @@ pub struct GraphwarLanVBox {
     /// 地址 → 行节点。**顺序不靠这张表**（`BTreeMap` 会按地址排），靠子节点顺序。
     rows: Rows,
 
+    /// 活体原版核心（挂载 `GraphwarRootNode` 后接管 `_process` 与 `set_room_source`）。
+    live_core: LanVBoxCore<Gd<Node>>,
+    /// 活体后端绑定；未绑定时回退到既有独立脚本契约（兼容 `base_classes_check.gd`）。
+    live_binding: Option<LiveLanVBoxBinding>,
+
     /// `_process` 被调到几次（观测点）。
     process_calls: i64,
     /// `_ready` 被调到几次（观测点）。
@@ -1672,6 +1830,46 @@ pub struct GraphwarLanVBox {
 }
 
 impl GraphwarLanVBox {
+    /// 注入实时后端与贴图上下文，使本控件直接由 `GraphwarBackend` 驱动 `res://game_room_entry.tscn`。
+    pub fn bind_live_backend(&mut self, binding: LiveLanVBoxBinding) {
+        self.live_binding = Some(binding);
+    }
+
+    /// 是否已绑定实时后端。
+    pub fn is_live_bound(&self) -> bool {
+        self.live_binding.is_some()
+    }
+
+    /// Rust 侧切换房间源（供 `GraphwarLobbyControl` 直接调用）。
+    pub fn set_room_source_live(&mut self, show_global: bool) -> bool {
+        if let Some(binding) = self.live_binding.clone() {
+            self.show_global = show_global;
+            let _ = self.model.set_room_source(show_global);
+            let mut host = GodotLanVBoxHost {
+                owner: self.base().clone(),
+                binding,
+            };
+            return self.live_core.set_room_source(show_global, &mut host);
+        }
+        self.set_room_source(show_global)
+    }
+
+    /// 强制清空当前活体行缓存并释放对应场景子节点（例如 Broker 被外部显式关闭时）。
+    pub fn clear_live_rows(&mut self) {
+        if let Some(binding) = self.live_binding.clone() {
+            let current = self.live_core.show_global();
+            let mut host = GodotLanVBoxHost {
+                owner: self.base().clone(),
+                binding,
+            };
+            // 切源并切回可复用 `set_room_source` 的精确 `queue_free` 释放路径，保持源标志不变。
+            if self.live_core.row_count() > 0 {
+                let _ = self.live_core.set_room_source(!current, &mut host);
+                let _ = self.live_core.set_room_source(current, &mut host);
+            }
+        }
+    }
+
     /// 把 `#[export] show_global` 灌进模型（属性是唯一真源，模型只读它）。
     fn sync_model_from_property(&mut self) {
         self.model.set_show_global(self.show_global);
@@ -1735,6 +1933,8 @@ impl IVBoxContainer for GraphwarLanVBox {
             show_global: graphwar_lan_vbox::DEFAULT_SHOW_GLOBAL,
             model: LanVBox::new(),
             rows: BTreeMap::new(),
+            live_core: LanVBoxCore::new(),
+            live_binding: None,
             process_calls: 0,
             ready_calls: 0,
             drained_total: 0,
@@ -1747,16 +1947,19 @@ impl IVBoxContainer for GraphwarLanVBox {
         self.ready_calls += 1;
     }
 
-    /// `_process`：原版做五步（排空 Join 通道 / 可见性闸门 / 取根节点 / 逐行投影 / 清理过期行）。
-    ///
-    /// 本切片只做**第 ① 步**：排空 Join 通道并记账（没有 `GraphwarBackend`，
-    /// 不能真的 `start_client_to_remote_server`）。②–⑤ 需要源表，
-    /// 由 GDScript 用 [`GraphwarLanVBox::update_game_list`] 显式驱动。
-    ///
-    /// 不写 `set_process(true)`：Godot 4.7 对实现了该虚方法的扩展类自动开
-    /// （`docs/16` §33.4 第 5 条，本轮三份类**再次**实测到同一结论）。
+    /// `_process`：活体绑定后运行原版五步投影（排空 Join 通道、可见性闸门、按源读取后端表、
+    /// 创建/复用 `res://game_room_entry.tscn` 行并刷新 7 个子控件、清理过期行）；未绑定时维持独立模型兼容路径。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
+        if let Some(binding) = self.live_binding.clone() {
+            let mut host = GodotLanVBoxHost {
+                owner: self.base().clone(),
+                binding,
+            };
+            let summary = self.live_core.process(&mut host);
+            self.drained_total += summary.drained_joins.len() as i64;
+            return;
+        }
         let drained = self.model.drain_join_requests();
         self.drained_total += drained.len() as i64;
     }
@@ -1846,6 +2049,9 @@ impl GraphwarLanVBox {
     /// 当前行数。
     #[func]
     fn row_count(&self) -> i64 {
+        if self.live_binding.is_some() {
+            return self.live_core.row_count() as i64;
+        }
         self.rows.len() as i64
     }
 
@@ -1913,6 +2119,15 @@ impl GraphwarLanVBox {
     /// 重复切到同一源时直接返回 `false`、保留现有行不变。
     #[func]
     fn set_room_source(&mut self, show_global: bool) -> bool {
+        if let Some(binding) = self.live_binding.clone() {
+            self.show_global = show_global;
+            let _ = self.model.set_room_source(show_global);
+            let mut host = GodotLanVBoxHost {
+                owner: self.base().clone(),
+                binding,
+            };
+            return self.live_core.set_room_source(show_global, &mut host);
+        }
         if self.show_global == show_global && self.model.show_global() == show_global {
             return false;
         }

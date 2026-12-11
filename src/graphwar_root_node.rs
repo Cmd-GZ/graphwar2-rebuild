@@ -2982,6 +2982,7 @@ use godot::classes::{
 use godot::prelude::*;
 
 use crate::_scaffold::player_config_file::{GodotPlayerConfigEnv, GodotPlayerConfigFile};
+use crate::_scaffold::protocol::Broadcast;
 use crate::button_manager::ButtonManager;
 use crate::function_history_recorder::FunctionData;
 use crate::graphwar_audio_control::{
@@ -2989,11 +2990,16 @@ use crate::graphwar_audio_control::{
     GraphwarAudioControl, SoundSlot, HUMM_PAUSED_SENTINEL, HUM_BUFFER_LENGTH, HUM_MIX_RATE,
     MASTER_BUS, MUTE_BUTTON_NODE, PCM_FULL_SCALE, SFX_HUMM,
 };
+use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_campaign_control::{
     level_info_by_key, CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl,
     JoinLevelTimeDisplay, LiveCampaignControl, CAMPAIGN_LEVEL_COUNT,
 };
+use crate::graphwar_lan_broadcaster_v6::{local_broadcast_address, DEFAULT_BROADCAST_PORT};
+use crate::graphwar_lan_vbox::{LiveLanVBoxBinding, RoomSnapshot};
+use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
 use crate::graphwar_logger::GraphwarLogger;
+use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_module_container::{self, MODULES};
 use crate::graphwar_nodes::GraphwarNodes;
 use crate::graphwar_play_screen_control::{
@@ -3005,23 +3011,29 @@ use crate::graphwar_play_screen_control::{
 };
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_player_screen_control::{LivePlayerScreenControl, SKINS_VBOX};
+use crate::graphwar_replay_control::{godot_host::LiveReplayScreenControl, LoadedGame};
 use crate::graphwar_root_node::{
     apply_show_screen, encode_optional_game_state, process_button_pressed as dispatch_button_pressed,
     show_pop_up as apply_show_pop_up, ButtonCommand, CommandBusHost, PopUpHost, RootControlState,
     Screen, ScreenHost, ALL_SCREENS, READY_NODES,
 };
+use crate::graphwar_setup_control::{
+    godot_host::{LiveSetupControl, DEFAULT_LOCAL_SERVER_PORT},
+    ChatButtonSlot, GraphwarSetupControl,
+};
 use crate::graphwar_texture_loader::GodotTextureLoader;
+use crate::graphwar_turn_manager::TurnMode;
 use crate::player_showcase::NODE_NAME_EDIT;
+use crate::turnstate::GameState;
 
 use crate::entity_drawer::EntityDrawer;
 use crate::graphwar_ad_switch::GraphwarAdSwitch;
 use crate::graphwar_plane::GraphwarPlane;
-use crate::graphwar_setup_control::GraphwarSetupControl;
 use crate::_scaffold::root_wiring::{self, RootWiring, DEMO_SOLDIERS, Wired};
 // T71：`check_save_level` / `request_permissions_result` 的纯逻辑写在本文件的第 8 节
 // （`mod node_class` 之外，这样不带 `gdext-bindings` 也能编），这里把它们抬进来。
 use crate::graphwar_root_node::{
-    compose_media_storage_path, media_path, permissions_result, save_level, MediaPathHost,
+    compose_media_storage_path, permissions_result, save_level, MediaPathHost,
     PermissionsResult, SaveLevelDecision, SaveLevelInputs, SaveLevelSkip,
 };
 
@@ -3157,6 +3169,8 @@ enum AppBridgeAction {
     ToggleNames(bool),
     ToggleViewFunctions(bool),
     ReplayUpdate,
+    PlayReplay(String),
+    SyncSetupState,
     BackendButton(String),
 }
 
@@ -3214,6 +3228,13 @@ impl AppBridgeAction {
             }
             Self::ReplayUpdate => {
                 d.set("op", &GString::from("replay_update"));
+            }
+            Self::PlayReplay(path) => {
+                d.set("op", &GString::from("play_replay"));
+                d.set("path", &GString::from(path.as_str()));
+            }
+            Self::SyncSetupState => {
+                d.set("op", &GString::from("sync_setup_state"));
             }
             Self::BackendButton(cmd) => {
                 d.set("op", &GString::from("backend_button"));
@@ -3323,8 +3344,15 @@ struct LiveCommandBusHost<'a> {
     last_queried: &'a mut GString,
     texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
     player_config: &'a Rc<RefCell<GraphwarPlayerConfig>>,
+    backend: &'a Rc<RefCell<GraphwarBackend>>,
+    lobby_control: Option<&'a Rc<RefCell<LiveLobbyControl>>>,
+    replay_screen_control: Option<&'a Rc<RefCell<LiveReplayScreenControl>>>,
+    setup_control: Option<&'a Rc<RefCell<LiveSetupControl>>>,
     play_screen_control: Option<&'a Rc<RefCell<GodotPlayScreenHost>>>,
     audio_control: Option<&'a Rc<RefCell<GodotAudioControl>>>,
+    lan_listen_port: u16,
+    broker_addr: Option<std::net::SocketAddr>,
+    from_button_channel: bool,
     logger: &'a mut GraphwarLogger,
     is_leader_local: bool,
     actions: Vec<AppBridgeAction>,
@@ -3334,6 +3362,21 @@ impl LiveCommandBusHost<'_> {
     fn push_stop_match_once(&mut self) {
         if !matches!(self.actions.last(), Some(AppBridgeAction::StopMatch)) {
             self.actions.push(AppBridgeAction::StopMatch);
+        }
+    }
+
+    fn sync_local_room_broadcast(&self) {
+        let Some(setup) = self.setup_control else {
+            return;
+        };
+        let mut backend = self.backend.borrow_mut();
+        if !backend.is_live_lan_running() {
+            return;
+        }
+        if let Some(info) = setup.borrow().to_broadcast(DEFAULT_LOCAL_SERVER_PORT) {
+            let _ = backend.set_live_lan_room_info(info, DEFAULT_LOCAL_SERVER_PORT);
+        } else {
+            let _ = backend.clear_live_lan_room_info();
         }
     }
 }
@@ -3375,16 +3418,39 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_is_leader_local(&self) -> bool {
+        if let Some(setup) = self.setup_control {
+            return setup.borrow().is_leader_local();
+        }
         self.is_leader_local
     }
 
+    fn on_start_server(&mut self) {
+        let _ = self.backend.borrow_mut().start_server(0, 0);
+    }
+
     fn on_start_client_to_local_server(&mut self) {
+        let _ = self
+            .backend
+            .borrow_mut()
+            .connect_local_server(Some(DEFAULT_LOCAL_SERVER_PORT));
+        if let Some(setup) = self.setup_control {
+            setup.borrow_mut().create_local_room(DEFAULT_LOCAL_SERVER_PORT);
+        }
+        self.sync_local_room_broadcast();
         self.actions.push(AppBridgeAction::CreateGame);
+        self.actions.push(AppBridgeAction::SyncSetupState);
     }
 
     fn on_setup_level(&mut self, level_key: &str) {
-        if matches!(self.actions.last(), Some(AppBridgeAction::CreateGame)) {
+        while matches!(
+            self.actions.last(),
+            Some(AppBridgeAction::CreateGame | AppBridgeAction::SyncSetupState)
+        ) {
             self.actions.pop();
+        }
+        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
+        if let Some(setup) = self.setup_control {
+            setup.borrow_mut().stop_session();
         }
         self.actions
             .push(AppBridgeAction::StartLevel(level_key.to_owned()));
@@ -3405,28 +3471,81 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_start_client_to_remote_server(&mut self, addr: std::net::SocketAddr) {
+        let _ = self.backend.borrow_mut().connect_remote_server(&addr);
+        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
+        if let Some(setup) = self.setup_control {
+            setup.borrow_mut().stop_session();
+        }
         self.actions
             .push(AppBridgeAction::ConnectRemote(addr.to_string()));
     }
 
     fn on_stop_client(&mut self) {
+        let _ = self.backend.borrow_mut().stop_client();
+        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
+        if let Some(setup) = self.setup_control {
+            setup.borrow_mut().stop_session();
+        }
         self.push_stop_match_once();
     }
 
     fn on_stop_server(&mut self) {
+        let _ = self.backend.borrow_mut().stop_server();
+        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
+        if let Some(setup) = self.setup_control {
+            setup.borrow_mut().stop_session();
+        }
         self.push_stop_match_once();
     }
 
     fn on_start_lan_broadcaster(&mut self) {
+        if !self.backend.borrow().is_live_lan_running() {
+            let _ = self
+                .backend
+                .borrow_mut()
+                .start_lan_broadcaster_live(self.lan_listen_port);
+        }
+        self.sync_local_room_broadcast();
         self.actions.push(AppBridgeAction::StartLanAndBroker);
     }
 
     fn on_stop_lan_broadcaster(&mut self) {
+        let _ = self.backend.borrow_mut().stop_lan_broadcaster();
+        if let Some(lobby) = self.lobby_control {
+            if !lobby.borrow().show_global() {
+                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
+            }
+        }
         self.actions.push(AppBridgeAction::StopLanAndBroker);
     }
 
+    fn on_start_server_broker_handler(&mut self) {
+        if let Some(addr) = self.broker_addr {
+            if !self.backend.borrow().live_broker_running() {
+                let _ = self
+                    .backend
+                    .borrow_mut()
+                    .start_server_broker_handler_live(Some(addr));
+            }
+        }
+    }
+
+    fn on_stop_server_broker_handler(&mut self) {
+        let _ = self.backend.borrow_mut().stop_server_broker_handler();
+        if let Some(lobby) = self.lobby_control {
+            if lobby.borrow().show_global() {
+                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
+            }
+        }
+    }
+
     fn on_request_add_bot(&mut self, strength: u32) {
+        if let Some(setup) = self.setup_control {
+            let _ = setup.borrow_mut().add_bot_with_strength(strength);
+        }
+        self.sync_local_room_broadcast();
         self.actions.push(AppBridgeAction::AddBot(strength));
+        self.actions.push(AppBridgeAction::SyncSetupState);
     }
 
     fn on_toggle_mute(&mut self) {
@@ -3461,7 +3580,22 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_replay_update(&mut self) {
+        if let Some(replay_ctrl) = self.replay_screen_control {
+            let _ = replay_ctrl.borrow_mut().update();
+        }
         self.actions.push(AppBridgeAction::ReplayUpdate);
+    }
+
+    fn on_enable_play_chat_button(&mut self, enabled: bool) {
+        if let Some(setup) = self.setup_control {
+            setup.borrow_mut().enable_play_chat_button(enabled);
+        }
+    }
+
+    fn on_setup_clear_state(&mut self) {
+        if let Some(setup) = self.setup_control {
+            setup.borrow_mut().clear_state();
+        }
     }
 
     fn on_iap_unlock_skins(&mut self) {
@@ -3476,6 +3610,14 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_backend_button_pressed(&mut self, cmd: &str) {
+        if self.from_button_channel
+            && matches!(
+                cmd,
+                "show_local" | "show_global" | "lock_game" | "toggle_chat" | "play_replay"
+            )
+        {
+            return;
+        }
         self.actions
             .push(AppBridgeAction::BackendButton(cmd.to_owned()));
     }
@@ -3576,6 +3718,33 @@ pub struct GraphwarRootNode {
 
     /// 音频控制器（原版 `GraphwarAudioControl`，在 `ready` 中挂载）。
     audio_control: Option<Rc<RefCell<GodotAudioControl>>>,
+
+    /// 后端实时网络与会话容器（LAN UDP 广播器 + Global Broker TCP 处理器）。
+    backend: Rc<RefCell<GraphwarBackend>>,
+
+    /// 大厅源切换控制器（原版 `GraphwarLobbyControl`，绑定 `ShowLocalButton` / `ShowGlobalButton` / `GraphwarLanVBox`）。
+    lobby_control: Option<Rc<RefCell<LiveLobbyControl>>>,
+
+    /// 回放屏主线程分帧加载控制器（原版 `GraphwarReplayScreenControl`）。
+    replay_screen_control: Option<Rc<RefCell<LiveReplayScreenControl>>>,
+
+    /// 房间设置与聊天控制器（原版 `GraphwarSetupControl` + `ChatPopUp` + `RankIcon`）。
+    setup_control: Option<Rc<RefCell<LiveSetupControl>>>,
+
+    /// `GraphwarLanVBox` 点击 Join 后投递到根节点的远端连接通道。
+    lan_connect_tx: Sender<std::net::SocketAddr>,
+    lan_connect_rx: Receiver<std::net::SocketAddr>,
+
+    /// `GraphwarReplayScreenControl` 点击 `PlayReplayButton` 后送回的事件流与路径通道。
+    replay_events_rx: Option<Receiver<LoadedGame>>,
+    replay_path_rx: Option<Receiver<String>>,
+    last_selected_replay_path: String,
+
+    /// 当前局域网 UDP 监听端口（默认 42968；支持运行时改绑临时端口用于隔离测试）。
+    lan_listen_port: u16,
+
+    /// 显式配置的 Global Broker 地址（可选来自环境变量 `GW2_BROKER_ADDR` 或 `set_broker_address`）。
+    broker_addr: Option<std::net::SocketAddr>,
 
     /// 供实时音频宿主推进 `process` 的帧时钟与活跃弹道快照。
     audio_tick: u32,
@@ -3922,26 +4091,119 @@ impl GraphwarRootNode {
         label.set_text(&GString::from(version));
     }
 
+    /// 真场景模式下挂载 `LiveLobbyControl` 并向 `GraphwarLanVBox` 注入实时 `GraphwarBackend` 绑定。
+    fn mount_lobby_control_if_present(&mut self) {
+        if self.lobby_control.is_some() || self.wiring.is_some() {
+            return;
+        }
+        let self_node = self.to_gd().upcast::<Node>();
+        let Some(ctrl) = LiveLobbyControl::mount(&self_node) else {
+            return;
+        };
+        let binding = LiveLanVBoxBinding {
+            backend: Rc::clone(&self.backend),
+            texture_loader: Rc::clone(&self.texture_loader),
+            connect_tx: self.lan_connect_tx.clone(),
+        };
+        ctrl.borrow().lan_vbox().bind_mut().bind_live_backend(binding);
+        self.lobby_control = Some(ctrl);
+        if !self.backend.borrow().is_live_lan_running() {
+            let _ = self
+                .backend
+                .borrow_mut()
+                .start_lan_broadcaster_live(self.lan_listen_port);
+        }
+    }
+
+    /// 真场景模式下挂载 `LiveReplayScreenControl`（主线程每帧加载 1 份回放条目）。
+    fn mount_replay_screen_if_present(&mut self) {
+        if self.replay_screen_control.is_some() || self.wiring.is_some() {
+            return;
+        }
+        let self_node = self.to_gd().upcast::<Node>();
+        let Some((ctrl, events_rx, path_rx)) =
+            LiveReplayScreenControl::mount(&self_node, Rc::clone(&self.texture_loader))
+        else {
+            return;
+        };
+        self.replay_screen_control = Some(ctrl);
+        self.replay_events_rx = Some(events_rx);
+        self.replay_path_rx = Some(path_rx);
+    }
+
+    /// 真场景模式下挂载 `LiveSetupControl`（`game_setup.tscn` + `chat_pop_up.tscn` + `ChatButtonPlay`）。
+    fn mount_setup_control_if_present(&mut self) {
+        if self.setup_control.is_some() || self.wiring.is_some() {
+            return;
+        }
+        let self_node = self.to_gd().upcast::<Node>();
+        if let Some(ctrl) = LiveSetupControl::mount(
+            &self_node,
+            Rc::clone(&self.texture_loader),
+            Rc::clone(&self.player_config),
+        ) {
+            self.setup_control = Some(ctrl);
+        }
+    }
+
+    /// 将单个房间快照转换为 GDScript 侧可读字典（供 `GwNet` 适配层与自检查询）。
+    fn room_snapshot_to_dict(
+        sender_addr: std::net::SocketAddr,
+        snap: &RoomSnapshot,
+    ) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        d.set("room_name", &GString::from(snap.room_name.as_str()));
+        d.set("game_state", &GString::from("Setup"));
+        d.set("current_player_count", i64::from(snap.current_player_count));
+        d.set("players", i64::from(snap.current_player_count));
+        let addr_str = snap
+            .address
+            .map(|a| a.to_string())
+            .unwrap_or_else(|| sender_addr.to_string());
+        d.set("address", &GString::from(addr_str.as_str()));
+        d.set(
+            "sender_address",
+            &GString::from(sender_addr.to_string().as_str()),
+        );
+        d.set("axis_mode", &GString::from(snap.axis_mode.as_str()));
+        d.set("function_mode", &GString::from(snap.function_mode.as_str()));
+        d.set("turn_mode", &GString::from(snap.turn_mode.as_str()));
+        d.set("time_mode", &GString::from(snap.time_mode.as_str()));
+        d.set("locked", snap.locked);
+        d
+    }
+
     /// 经由原版 39 + 2 命令总线派发一条命令，立即落地全部原生 Rust 节点与状态更新，
     /// 并收集待交由 `/root/App._apply_root_actions` 的过渡桥动作数组。
-    fn dispatch_command_collecting_actions(&mut self, cmd: &str) -> VarArray {
+    fn dispatch_command_collecting_actions(
+        &mut self,
+        cmd: &str,
+        from_button_channel: bool,
+    ) -> VarArray {
         self.ensure_scene_graph();
         if cmd.is_empty() {
             return VarArray::new();
         }
         let is_leader_local = self
-            .app_node()
-            .and_then(|mut app| {
-                if app.has_method("_on_root_is_leader_local") {
-                    app.call("_on_root_is_leader_local", &[]).try_to::<bool>().ok()
-                } else {
-                    None
-                }
-            })
-            .unwrap_or(true);
+            .setup_control
+            .as_ref()
+            .map(|s| s.borrow().is_leader_local())
+            .unwrap_or_else(|| {
+                self.app_node()
+                    .and_then(|mut app| {
+                        if app.has_method("_on_root_is_leader_local") {
+                            app.call("_on_root_is_leader_local", &[]).try_to::<bool>().ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(true)
+            });
 
         let self_node = self.to_gd().upcast::<Node>();
         let ads_slot = self.ads_slot;
+        let lan_listen_port = self.lan_listen_port;
+        let broker_addr = self.broker_addr;
         let (matched_tag, actions) = {
             let mut host = LiveCommandBusHost {
                 self_node,
@@ -3953,8 +4215,15 @@ impl GraphwarRootNode {
                 last_queried: &mut self.last_queried,
                 texture_loader: &self.texture_loader,
                 player_config: &self.player_config,
+                backend: &self.backend,
+                lobby_control: self.lobby_control.as_ref(),
+                replay_screen_control: self.replay_screen_control.as_ref(),
+                setup_control: self.setup_control.as_ref(),
                 play_screen_control: self.play_screen_control.as_ref(),
                 audio_control: self.audio_control.as_ref(),
+                lan_listen_port,
+                broker_addr,
+                from_button_channel,
                 logger: &mut self.logger,
                 is_leader_local,
                 actions: Vec::new(),
@@ -4236,6 +4505,10 @@ impl INode for GraphwarRootNode {
         let mut cfg_env = GodotPlayerConfigEnv;
         let player_config = GraphwarPlayerConfig::new(&mut cfg_file, &mut cfg_env);
         let (button_tx, button_rx) = mpsc::channel();
+        let (lan_connect_tx, lan_connect_rx) = mpsc::channel();
+        let broker_addr = std::env::var("GW2_BROKER_ADDR")
+            .ok()
+            .and_then(|s| s.trim().parse::<std::net::SocketAddr>().ok());
         Self {
             base,
             ads_slot: false,
@@ -4247,6 +4520,17 @@ impl INode for GraphwarRootNode {
             campaign_control: None,
             play_screen_control: None,
             audio_control: None,
+            backend: Rc::new(RefCell::new(GraphwarBackend::new())),
+            lobby_control: None,
+            replay_screen_control: None,
+            setup_control: None,
+            lan_connect_tx,
+            lan_connect_rx,
+            replay_events_rx: None,
+            replay_path_rx: None,
+            last_selected_replay_path: String::new(),
+            lan_listen_port: DEFAULT_BROADCAST_PORT,
+            broker_addr,
             audio_tick: 0,
             audio_tick_override_nanos: 0,
             audio_active_functions: Vec::new(),
@@ -4271,7 +4555,8 @@ impl INode for GraphwarRootNode {
     }
 
     /// `_ready`：扫描 `ScreensControl`、先挂载 `ButtonManager`、再挂载 `GraphwarCampaignControl`、
-    /// `GodotPlayScreenHost`、`GodotAudioControl` 与 `LivePlayerScreenControl`，最后设置 `VersionLabel`。
+    /// `GodotPlayScreenHost`、`GodotAudioControl`、`LivePlayerScreenControl`、`LiveLobbyControl`、
+    /// `LiveReplayScreenControl` 与 `LiveSetupControl`，最后设置 `VersionLabel`。
     fn ready(&mut self) {
         self.ready_calls += 1;
         self.ensure_scene_graph();
@@ -4280,11 +4565,15 @@ impl INode for GraphwarRootNode {
         self.mount_play_screen_control_if_present();
         self.mount_audio_control_if_present();
         self.mount_player_screen_if_present();
+        self.mount_lobby_control_if_present();
+        self.mount_replay_screen_if_present();
+        self.mount_setup_control_if_present();
         self.apply_version_label_if_present();
     }
 
-    /// `_process`：排空 `ButtonManager` 命令通道并派发至 `process_button_pressed`，
-    /// 同时驱动实时 `GodotAudioControl::process`。
+    /// `_process`：排空 `ButtonManager` 命令通道、驱动实时 `GraphwarBackend` LAN/Broker 网络、
+    /// 消费 `GraphwarLanVBox` Join 通道、驱动 `LiveReplayScreenControl` 主线程每帧 1 条加载、
+    /// 驱动 `LiveSetupControl` 9 段房间与聊天同步，以及驱动实时 `GodotAudioControl::process`。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
         let mut pending = Vec::new();
@@ -4294,7 +4583,7 @@ impl INode for GraphwarRootNode {
         if !pending.is_empty() {
             let mut all_actions = VarArray::new();
             for cmd in pending {
-                let actions = self.dispatch_command_collecting_actions(&cmd);
+                let actions = self.dispatch_command_collecting_actions(&cmd, true);
                 for action in actions.iter_shared() {
                     all_actions.push(&action);
                 }
@@ -4307,6 +4596,66 @@ impl INode for GraphwarRootNode {
                 }
             }
         }
+
+        // 驱动实时 LAN UDP 广播与 Global Broker TCP 连接。
+        let _ = self.backend.borrow_mut().process_live_network();
+
+        // 排空 GraphwarLanVBox 投递的远端 Join 请求，以及 ReplayScreenControl 投递的回放选择。
+        let mut direct_actions = VarArray::new();
+        while let Ok(addr) = self.lan_connect_rx.try_recv() {
+            let _ = self.backend.borrow_mut().connect_remote_server(&addr);
+            let _ = self.backend.borrow_mut().clear_live_lan_room_info();
+            if let Some(setup) = &self.setup_control {
+                setup.borrow_mut().stop_session();
+            }
+            direct_actions.push(&AppBridgeAction::ConnectRemote(addr.to_string()).to_variant_dict());
+        }
+
+        if let Some(replay_ctrl) = &self.replay_screen_control {
+            let _ = replay_ctrl.borrow_mut().process();
+        }
+        if let Some(events_rx) = &self.replay_events_rx {
+            while events_rx.try_recv().is_ok() {}
+        }
+        if let Some(path_rx) = &self.replay_path_rx {
+            while let Ok(path) = path_rx.try_recv() {
+                self.last_selected_replay_path = path.clone();
+                direct_actions.push(&AppBridgeAction::PlayReplay(path).to_variant_dict());
+            }
+        }
+
+        if !direct_actions.is_empty() {
+            if let Some(mut app) = self.app_node() {
+                if app.has_method("_apply_root_actions") {
+                    app.call_deferred("_apply_root_actions", &[direct_actions.to_variant()]);
+                }
+            }
+        }
+
+        // 驱动实时 SetupControl 9 段同步（含玩家行、RankIcon、4 模式图标、ChatPopUp、GameIpLabel）。
+        if let Some(setup_ctrl) = &self.setup_control {
+            let dirty = setup_ctrl.borrow_mut().process();
+            if dirty {
+                {
+                    let mut backend = self.backend.borrow_mut();
+                    if backend.is_live_lan_running() {
+                        if let Some(info) =
+                            setup_ctrl.borrow().to_broadcast(DEFAULT_LOCAL_SERVER_PORT)
+                        {
+                            let _ =
+                                backend.set_live_lan_room_info(info, DEFAULT_LOCAL_SERVER_PORT);
+                        }
+                    }
+                }
+                let snapshot = setup_ctrl.borrow().snapshot_dict();
+                if let Some(mut app) = self.app_node() {
+                    if app.has_method("_sync_setup_state_from_root") {
+                        app.call("_sync_setup_state_from_root", &[snapshot.to_variant()]);
+                    }
+                }
+            }
+        }
+
         if let Some(audio) = &self.audio_control {
             let needs_pump = {
                 let a = audio.borrow();
@@ -4456,7 +4805,383 @@ impl GraphwarRootNode {
     /// 同步执行一条 39 + 2 命令总线指令，返回待过渡桥 `/root/App` 消费的动作数组。
     #[func]
     fn dispatch_button_command(&mut self, cmd: GString) -> VarArray {
-        self.dispatch_command_collecting_actions(&cmd.to_string())
+        self.ensure_scene_graph();
+        let text = cmd.to_string();
+        match text.as_str() {
+            "show_local" => {
+                self.mount_lobby_control_if_present();
+                if let Some(lobby) = &self.lobby_control {
+                    lobby.borrow_mut().show_local_button();
+                }
+                self.last_command = GString::from("show_local");
+                return VarArray::new();
+            }
+            "show_global" => {
+                self.mount_lobby_control_if_present();
+                if let Some(lobby) = &self.lobby_control {
+                    lobby.borrow_mut().show_global_button();
+                }
+                if let Some(addr) = self.broker_addr {
+                    if !self.backend.borrow().live_broker_running() {
+                        let _ = self
+                            .backend
+                            .borrow_mut()
+                            .start_server_broker_handler_live(Some(addr));
+                    }
+                }
+                self.last_command = GString::from("show_global");
+                return VarArray::new();
+            }
+            "lock_game" => {
+                self.mount_setup_control_if_present();
+                if let Some(setup) = &self.setup_control {
+                    setup.borrow_mut().toggle_lock();
+                }
+                self.last_command = GString::from("lock_game");
+                let mut out = VarArray::new();
+                out.push(&AppBridgeAction::SyncSetupState.to_variant_dict());
+                return out;
+            }
+            "toggle_chat" => {
+                self.mount_setup_control_if_present();
+                let play_visible = self
+                    .screens
+                    .get(GAME_SCREEN_NAME)
+                    .map(|n| n.is_visible())
+                    .unwrap_or(false);
+                let slot = if play_visible {
+                    ChatButtonSlot::Play
+                } else {
+                    ChatButtonSlot::Setup
+                };
+                if let Some(setup) = &self.setup_control {
+                    setup.borrow_mut().toggle_chat(slot);
+                }
+                self.last_command = GString::from("toggle_chat");
+                return VarArray::new();
+            }
+            _ => {}
+        }
+        self.dispatch_command_collecting_actions(&text, false)
+    }
+
+    // -----------------------------------------------------------------------
+    // Wave 3 Batch 3C：实时 Lobby / LAN / Broker / Replay / Setup 控制器入口
+    // -----------------------------------------------------------------------
+
+    #[func]
+    fn lobby_control_mounted(&self) -> bool {
+        self.lobby_control.is_some()
+    }
+
+    #[func]
+    fn lobby_show_global(&self) -> bool {
+        self.lobby_control
+            .as_ref()
+            .map(|c| c.borrow().show_global())
+            .unwrap_or(false)
+    }
+
+    #[func]
+    fn lobby_set_room_source(&mut self, show_global: bool) -> bool {
+        self.ensure_scene_graph();
+        self.mount_lobby_control_if_present();
+        let Some(lobby) = &self.lobby_control else {
+            return false;
+        };
+        if show_global {
+            lobby.borrow_mut().show_global_button();
+        } else {
+            lobby.borrow_mut().show_local_button();
+        }
+        true
+    }
+
+    /// 绑定并启动实时 Rust LAN UDP 广播监听器（`port == 0` 分配临时端口）。返回实际绑定端口，失败返回 `-1`。
+    #[func]
+    fn lan_listen(&mut self, port: i64) -> i64 {
+        let req_port = port.clamp(0, i64::from(u16::MAX)) as u16;
+        let _ = self.backend.borrow_mut().stop_lan_broadcaster();
+        if let Some(lobby) = &self.lobby_control {
+            if !lobby.borrow().show_global() {
+                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
+            }
+        }
+        match self.backend.borrow_mut().start_lan_broadcaster_live(req_port) {
+            Ok(actual) => {
+                self.lan_listen_port = actual.port();
+                i64::from(actual.port())
+            }
+            Err(_) => -1,
+        }
+    }
+
+    #[func]
+    fn lan_stop(&mut self) {
+        let _ = self.backend.borrow_mut().stop_lan_broadcaster();
+        if let Some(lobby) = &self.lobby_control {
+            if !lobby.borrow().show_global() {
+                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
+            }
+        }
+    }
+
+    #[func]
+    fn lan_listening(&self) -> bool {
+        self.backend.borrow().is_live_lan_running()
+    }
+
+    #[func]
+    fn lan_port(&self) -> i64 {
+        self.backend
+            .borrow()
+            .live_lan_local_addr()
+            .map(|a| i64::from(a.port()))
+            .unwrap_or(0)
+    }
+
+    #[func]
+    fn lan_room_count(&self) -> i64 {
+        self.backend
+            .borrow()
+            .lan_rooms()
+            .map(|r| r.len() as i64)
+            .unwrap_or(0)
+    }
+
+    #[func]
+    fn lan_packets_received(&self) -> i64 {
+        self.backend.borrow().live_lan_packets_received() as i64
+    }
+
+    #[func]
+    fn lan_has_local_room(&self) -> bool {
+        self.backend.borrow().live_lan_has_room_info()
+    }
+
+    #[func]
+    fn lan_rooms(&self) -> VarArray {
+        let mut arr = VarArray::new();
+        if let Some(rooms) = self.backend.borrow().lan_rooms() {
+            for (sender, snap) in rooms {
+                arr.push(&Self::room_snapshot_to_dict(sender, &snap));
+            }
+        }
+        arr
+    }
+
+    #[func]
+    fn lan_set_local_room(
+        &mut self,
+        room_name: GString,
+        player_count: i64,
+        server_port: i64,
+        locked: bool,
+    ) -> bool {
+        let port = server_port.clamp(1, i64::from(u16::MAX)) as u16;
+        let info = Broadcast {
+            room_name: room_name.to_string(),
+            game_state: GameState::Setup,
+            current_player_count: player_count.max(0) as u32,
+            address: local_broadcast_address(port),
+            axis_mode: AxisMode::EveryUnit,
+            function_mode: FunctionMode::NormalFunction,
+            turn_mode: TurnMode::SequentialTurns,
+            time_mode: TimeMode::Timer1m,
+            locked,
+        };
+        self.backend.borrow_mut().set_live_lan_room_info(info, port)
+    }
+
+    #[func]
+    fn lan_clear_local_room(&mut self) {
+        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
+    }
+
+    /// 设置或清空显式 Global Broker 地址（空串停止并清空 Global 列表；有效 `ip:port` 立即建连）。
+    #[func]
+    fn set_broker_address(&mut self, addr: GString) -> bool {
+        let trimmed = addr.to_string();
+        let trimmed = trimmed.trim();
+        let _ = self.backend.borrow_mut().stop_server_broker_handler();
+        if let Some(lobby) = &self.lobby_control {
+            if lobby.borrow().show_global() {
+                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
+            }
+        }
+        if trimmed.is_empty() {
+            self.broker_addr = None;
+            return true;
+        }
+        let Ok(parsed) = trimmed.parse::<std::net::SocketAddr>() else {
+            self.broker_addr = None;
+            return false;
+        };
+        self.broker_addr = Some(parsed);
+        self.backend
+            .borrow_mut()
+            .start_server_broker_handler_live(Some(parsed))
+    }
+
+    #[func]
+    fn browse_global(&mut self) -> bool {
+        let Some(addr) = self.broker_addr else {
+            return false;
+        };
+        if self.backend.borrow().live_broker_running() {
+            return true;
+        }
+        self.backend
+            .borrow_mut()
+            .start_server_broker_handler_live(Some(addr))
+    }
+
+    #[func]
+    fn stop_broker(&mut self) {
+        let _ = self.backend.borrow_mut().stop_server_broker_handler();
+        if let Some(lobby) = &self.lobby_control {
+            if lobby.borrow().show_global() {
+                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
+            }
+        }
+    }
+
+    #[func]
+    fn broker_browsing(&self) -> bool {
+        self.backend.borrow().live_broker_running()
+    }
+
+    #[func]
+    fn broker_connected(&self) -> bool {
+        self.backend.borrow().is_live_broker_connected()
+    }
+
+    #[func]
+    fn global_rooms(&self) -> VarArray {
+        let mut arr = VarArray::new();
+        if let Some(rooms) = self.backend.borrow().broker_rooms() {
+            for (addr, snap) in rooms {
+                arr.push(&Self::room_snapshot_to_dict(addr, &snap));
+            }
+        }
+        arr
+    }
+
+    #[func]
+    fn replay_control_mounted(&self) -> bool {
+        self.replay_screen_control.is_some()
+    }
+
+    #[func]
+    fn replay_set_scan_dir(&mut self, dir: GString) {
+        self.ensure_scene_graph();
+        self.mount_replay_screen_if_present();
+        if let Some(ctrl) = &self.replay_screen_control {
+            ctrl.borrow_mut().set_scan_dir(&dir.to_string());
+        }
+    }
+
+    #[func]
+    fn replay_update(&mut self) {
+        self.ensure_scene_graph();
+        self.mount_replay_screen_if_present();
+        if let Some(ctrl) = &self.replay_screen_control {
+            let _ = ctrl.borrow_mut().update();
+        }
+    }
+
+    #[func]
+    fn replay_entry_count(&self) -> i64 {
+        self.replay_screen_control
+            .as_ref()
+            .map(|c| c.borrow().entry_count() as i64)
+            .unwrap_or(0)
+    }
+
+    #[func]
+    fn replay_pending_count(&self) -> i64 {
+        self.replay_screen_control
+            .as_ref()
+            .map(|c| c.borrow().pending_count() as i64)
+            .unwrap_or(0)
+    }
+
+    #[func]
+    fn replay_selected_path(&self) -> GString {
+        GString::from(self.last_selected_replay_path.as_str())
+    }
+
+    #[func]
+    fn setup_control_mounted(&self) -> bool {
+        self.setup_control.is_some()
+    }
+
+    #[func]
+    fn setup_state_snapshot(&self) -> VarDictionary {
+        if let Some(setup) = &self.setup_control {
+            setup.borrow().snapshot_dict()
+        } else {
+            VarDictionary::new()
+        }
+    }
+
+    #[func]
+    fn setup_create_local_room(&mut self, server_port: i64) -> VarDictionary {
+        self.ensure_scene_graph();
+        self.mount_setup_control_if_present();
+        let port = if server_port > 0 && server_port <= i64::from(u16::MAX) {
+            server_port as u16
+        } else {
+            DEFAULT_LOCAL_SERVER_PORT
+        };
+        if let Some(setup) = &self.setup_control {
+            setup.borrow_mut().create_local_room(port);
+            return setup.borrow().snapshot_dict();
+        }
+        VarDictionary::new()
+    }
+
+    #[func]
+    fn setup_push_chat_message(&mut self, connection_id: i64, text: GString) {
+        self.ensure_scene_graph();
+        self.mount_setup_control_if_present();
+        if let Some(setup) = &self.setup_control {
+            setup
+                .borrow_mut()
+                .push_chat_message(connection_id.max(0) as u32, text.to_string());
+        }
+    }
+
+    #[func]
+    fn setup_toggle_chat(&mut self, play_slot: bool) {
+        self.ensure_scene_graph();
+        self.mount_setup_control_if_present();
+        let slot = if play_slot {
+            ChatButtonSlot::Play
+        } else {
+            ChatButtonSlot::Setup
+        };
+        if let Some(setup) = &self.setup_control {
+            setup.borrow_mut().toggle_chat(slot);
+        }
+    }
+
+    #[func]
+    fn setup_clear_state(&mut self) {
+        self.ensure_scene_graph();
+        self.mount_setup_control_if_present();
+        if let Some(setup) = &self.setup_control {
+            setup.borrow_mut().clear_state();
+        }
+    }
+
+    #[func]
+    fn setup_enable_play_chat_button(&mut self, enabled: bool) {
+        self.ensure_scene_graph();
+        self.mount_setup_control_if_present();
+        if let Some(setup) = &self.setup_control {
+            setup.borrow_mut().enable_play_chat_button(enabled);
+        }
     }
 
     /// `ButtonManager` 已绑定原生闭包的 `GraphwarButton` 总数。

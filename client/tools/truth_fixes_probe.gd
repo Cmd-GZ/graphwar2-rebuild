@@ -50,10 +50,10 @@ func _initialize() -> void:
 	print("     link.connect_timeout = ", link.connect_timeout, " s")
 	ok(absf(link.connect_timeout - 30.0) < 0.0001, "GwNetLink.connect_timeout == 30 s（不再是 3 s）")
 
-	print("== ② GwLanDiscovery.room_ttl_ms 从 Rust 取 ==")
-	var lan := GwLanDiscovery.new()
-	print("     lan.room_ttl_ms = ", lan.room_ttl_ms, " ms")
-	ok(lan.room_ttl_ms == 10000, "GwLanDiscovery.room_ttl_ms == 10000 ms（不再是 12000 ms）")
+	print("== ② LAN 广播 TTL 从 Rust 真值取（discovery.gd 与 GwLanV6 已随 Batch 3C 退役）==")
+	ok(not ClassDB.class_exists("GwLanV6"), "旧桥类 GwLanV6 已退役，不再注册在 ClassDB")
+	ok(int(ClassDB.instantiate("GwNetConsts").call("entry_ttl_ms")) == 10000,
+		"Rust LAN ENTRY_TTL_SECS == 10000 ms（不再是旧 .gd 里的 12000 ms）")
 
 
 	print("== ③ 编辑规则（GwFunctionEdit.apply_command ← Rust Buffer） ==")

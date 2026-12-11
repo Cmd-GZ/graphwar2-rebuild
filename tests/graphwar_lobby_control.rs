@@ -12,10 +12,7 @@
 //! | `callbacks_are_button_side` | 两个回调注册在按钮对象里（不是 Godot `connect`） | **逐位**（`Vec<Box<dyn FnMut(&str)>>`，元素 16 字节，偏移 `+0x48`） |
 #![allow(dead_code)]
 
-#[path = "../src/graphwar_lobby_control.rs"]
-mod graphwar_lobby_control;
-
-use graphwar_lobby_control::*;
+use gw2_rebuild::graphwar_lobby_control::*;
 
 /// 模块有 3 个函数：`new` 加上两个 `show_*`（`docs/02` §18.1 只数了 1 个）。
 #[test]

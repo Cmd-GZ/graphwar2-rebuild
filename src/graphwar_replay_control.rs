@@ -530,3 +530,318 @@ impl GraphwarReplayScreenControl {
         replay_tx.send(events).is_ok()
     }
 }
+
+#[cfg(feature = "gdext-bindings")]
+pub mod godot_host {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    use std::sync::mpsc::{self, Receiver, Sender};
+
+    use godot::classes::file_access::ModeFlags;
+    use godot::classes::{
+        Button, Control, DirAccess, FileAccess, Label, Node, PackedScene, ResourceLoader,
+        VBoxContainer,
+    };
+    use godot::prelude::*;
+
+    use super::{
+        GraphwarReplayScreenControl, LoadedGame, ReplayProcessStep, ReplayRowId, ReplayScreenHost,
+        ENTRY_GAME_NAME_LABEL, ENTRY_NAME_LABEL, ENTRY_SCENE, MODE_BUTTONS, PLAY_REPLAY_BUTTON,
+        REPLAYS_CONTAINER, SET_BUTTON_ICON,
+    };
+    use crate::graphwar_button::GraphwarButton;
+    use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use crate::graphwar_replay_reader::{self, FILE_READ_CAP, REPLAY_DIR};
+    use crate::graphwar_texture_loader::GodotTextureLoader;
+    use crate::graphwar_turn_manager::TurnMode;
+
+    fn join_replay_path(dir: &str, file_name: &str) -> String {
+        if dir.ends_with('/') {
+            format!("{dir}{file_name}")
+        } else {
+            format!("{dir}/{file_name}")
+        }
+    }
+
+    fn read_replay_files(dir: &str) -> Vec<String> {
+        let gdir = GString::from(dir);
+        if DirAccess::open(&gdir).is_none() {
+            return Vec::new();
+        }
+        let packed = DirAccess::get_files_at(&gdir);
+        let names = packed.as_slice().iter().map(|s| s.to_string());
+        graphwar_replay_reader::load_games(names)
+    }
+
+    fn read_replay_events(dir: &str, file_name: &str) -> LoadedGame {
+        let full_path = join_replay_path(dir, file_name);
+        let Some(mut file) = FileAccess::open(&GString::from(full_path.as_str()), ModeFlags::READ)
+        else {
+            return Vec::new();
+        };
+        let bytes = file.get_buffer(i64::from(FILE_READ_CAP));
+        graphwar_replay_reader::load_game(file_name, bytes.as_slice())
+    }
+
+    fn find_row_child(row: &Gd<Node>, name: &str) -> Option<Gd<Node>> {
+        row.find_child_ex(name)
+            .recursive(true)
+            .owned(false)
+            .done()
+    }
+
+    struct GodotReplayHost<'a> {
+        replays_container: &'a mut Gd<VBoxContainer>,
+        texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
+        rows: &'a mut HashMap<ReplayRowId, Gd<Node>>,
+        scan_dir: &'a str,
+        selected_path_tx: &'a Sender<String>,
+    }
+
+    impl ReplayScreenHost for GodotReplayHost<'_> {
+        fn load_games(&mut self) -> Vec<String> {
+            read_replay_files(self.scan_dir)
+        }
+
+        fn load_game(&mut self, file_name: &str) -> LoadedGame {
+            read_replay_events(self.scan_dir, file_name)
+        }
+
+        fn queue_free_row(&mut self, row_id: ReplayRowId) {
+            if let Some(mut row) = self.rows.remove(&row_id) {
+                row.queue_free();
+            }
+        }
+
+        fn instantiate_replay_row(
+            &mut self,
+            row_id: ReplayRowId,
+            file_name: &str,
+            replay_tx: Sender<LoadedGame>,
+        ) {
+            let mut loader = ResourceLoader::singleton();
+            let mut row = loader
+                .load(ENTRY_SCENE)
+                .and_then(|res| res.try_cast::<PackedScene>().ok())
+                .and_then(|scene| scene.instantiate())
+                .unwrap_or_else(|| {
+                    let fallback = Control::new_alloc();
+                    fallback.upcast::<Node>()
+                });
+
+            let full_path = join_replay_path(self.scan_dir, file_name);
+            row.set_meta("replay_path", &GString::from(full_path.as_str()).to_variant());
+            row.set_meta("replay_file", &GString::from(file_name).to_variant());
+            self.replays_container.add_child(&row);
+
+            if let Some(btn_node) = find_row_child(&row, PLAY_REPLAY_BUTTON) {
+                if let Ok(mut btn) = btn_node.try_cast::<GraphwarButton>() {
+                    let dir_owned = self.scan_dir.to_owned();
+                    let name_owned = file_name.to_owned();
+                    let full_owned = full_path.clone();
+                    let path_tx = self.selected_path_tx.clone();
+                    btn.bind_mut().push_subscriber(Box::new(move |_text: &str| {
+                        let _ = read_replay_files(&dir_owned);
+                        let events = read_replay_events(&dir_owned, &name_owned);
+                        let _ = replay_tx.send(events);
+                        let _ = path_tx.send(full_owned.clone());
+                    }));
+                }
+            }
+            self.rows.insert(row_id, row);
+        }
+
+        fn set_replay_name(&mut self, row_id: ReplayRowId, text: &str) {
+            if let Some(row) = self.rows.get(&row_id) {
+                if let Some(node) = find_row_child(row, ENTRY_NAME_LABEL) {
+                    if let Ok(mut label) = node.try_cast::<Label>() {
+                        label.set_text(&GString::from(text));
+                    }
+                }
+            }
+        }
+
+        fn set_game_name(&mut self, row_id: ReplayRowId, text: &str) {
+            if let Some(row) = self.rows.get(&row_id) {
+                if let Some(node) = find_row_child(row, ENTRY_GAME_NAME_LABEL) {
+                    if let Ok(mut label) = node.try_cast::<Label>() {
+                        label.set_text(&GString::from(text));
+                    }
+                }
+            }
+        }
+
+        fn set_axis_mode_icon(&mut self, row_id: ReplayRowId, mode: AxisMode) {
+            if let Some(row) = self.rows.get(&row_id) {
+                if let Some(node) = find_row_child(row, MODE_BUTTONS[0]) {
+                    if let Ok(mut btn) = node.try_cast::<Button>() {
+                        if let Some(tex) = self
+                            .texture_loader
+                            .borrow()
+                            .get_axis_mode_texture(mode as u8)
+                        {
+                            btn.set_button_icon(&tex);
+                        }
+                    }
+                }
+            }
+        }
+
+        fn set_function_mode_icon(&mut self, row_id: ReplayRowId, mode: FunctionMode) {
+            if let Some(row) = self.rows.get(&row_id) {
+                if let Some(node) = find_row_child(row, MODE_BUTTONS[1]) {
+                    if let Ok(mut btn) = node.try_cast::<Button>() {
+                        if let Some(tex) = self
+                            .texture_loader
+                            .borrow()
+                            .get_function_mode_texture(mode as u8)
+                        {
+                            btn.set_button_icon(&tex);
+                        }
+                    }
+                }
+            }
+        }
+
+        fn set_turn_mode_icon(&mut self, row_id: ReplayRowId, mode: TurnMode) {
+            if let Some(row) = self.rows.get(&row_id) {
+                if let Some(node) = find_row_child(row, MODE_BUTTONS[2]) {
+                    if let Ok(mut btn) = node.try_cast::<Button>() {
+                        if let Some(tex) = self
+                            .texture_loader
+                            .borrow()
+                            .get_turn_mode_texture(mode as u8)
+                        {
+                            btn.set_button_icon(&tex);
+                        }
+                    }
+                }
+            }
+        }
+
+        fn time_mode_button_text(&self, row_id: ReplayRowId) -> String {
+            self.rows
+                .get(&row_id)
+                .and_then(|row| find_row_child(row, MODE_BUTTONS[3]))
+                .and_then(|node| node.try_cast::<Button>().ok())
+                .map(|btn| btn.get_text().to_string())
+                .unwrap_or_default()
+        }
+
+        fn set_time_mode_icon(&mut self, row_id: ReplayRowId, mode: TimeMode) {
+            if let Some(row) = self.rows.get(&row_id) {
+                if let Some(node) = find_row_child(row, MODE_BUTTONS[3]) {
+                    if let Ok(mut btn) = node.try_cast::<Button>() {
+                        if let Some(tex) = self
+                            .texture_loader
+                            .borrow()
+                            .get_time_mode_texture(mode as u8)
+                        {
+                            btn.set_button_icon(&tex);
+                        }
+                    }
+                }
+            }
+        }
+
+        fn clear_time_mode_icon_and_set_text(&mut self, row_id: ReplayRowId, text: &str) {
+            if let Some(row) = self.rows.get(&row_id) {
+                if let Some(node) = find_row_child(row, MODE_BUTTONS[3]) {
+                    if let Ok(mut btn) = node.try_cast::<Button>() {
+                        btn.call(SET_BUTTON_ICON, &[Variant::nil()]);
+                        btn.set_text(&GString::from(text));
+                    }
+                }
+            }
+        }
+    }
+
+    /// 挂在真实 `replay_lobby.tscn` 节点树上的实时 `GraphwarReplayScreenControl` 控制器。
+    pub struct LiveReplayScreenControl {
+        core: GraphwarReplayScreenControl,
+        replays_container: Gd<VBoxContainer>,
+        texture_loader: Rc<RefCell<GodotTextureLoader>>,
+        rows: HashMap<ReplayRowId, Gd<Node>>,
+        scan_dir: String,
+        selected_path_tx: Sender<String>,
+    }
+
+    impl LiveReplayScreenControl {
+        /// 在场景树中定位 `ReplaysContainer` 并构建主线程每帧 1 条的实时回放列表控制器。
+        pub fn mount(
+            root_scope: &Gd<Node>,
+            texture_loader: Rc<RefCell<GodotTextureLoader>>,
+        ) -> Option<(Rc<RefCell<Self>>, Receiver<LoadedGame>, Receiver<String>)> {
+            let replays_container = root_scope
+                .find_child_ex(REPLAYS_CONTAINER)
+                .recursive(true)
+                .owned(false)
+                .done()?
+                .try_cast::<VBoxContainer>()
+                .ok()?;
+
+            let (core, replay_rx) = GraphwarReplayScreenControl::new_with_channel();
+            let (selected_path_tx, selected_path_rx) = mpsc::channel();
+            let ctrl = Rc::new(RefCell::new(Self {
+                core,
+                replays_container,
+                texture_loader,
+                rows: HashMap::new(),
+                scan_dir: REPLAY_DIR.to_owned(),
+                selected_path_tx,
+            }));
+            Some((ctrl, replay_rx, selected_path_rx))
+        }
+
+        /// 覆盖扫描目录（传入空串恢复默认 `user://replays/`）并立即触发一次 `update()`。
+        pub fn set_scan_dir(&mut self, dir: &str) {
+            let trimmed = dir.trim();
+            self.scan_dir = if trimmed.is_empty() {
+                REPLAY_DIR.to_owned()
+            } else {
+                trimmed.to_owned()
+            };
+            let _ = self.update();
+        }
+
+        /// 对应原版 `update`：清理旧行并把目录文件逆序压入主线程待加载队列。
+        pub fn update(&mut self) -> Vec<ReplayRowId> {
+            let mut host = GodotReplayHost {
+                replays_container: &mut self.replays_container,
+                texture_loader: &self.texture_loader,
+                rows: &mut self.rows,
+                scan_dir: &self.scan_dir,
+                selected_path_tx: &self.selected_path_tx,
+            };
+            self.core.update(&mut host)
+        }
+
+        /// 对应原版 `process`：主线程每帧最多弹出并渲染 1 份回放条目。
+        pub fn process(&mut self) -> ReplayProcessStep {
+            let mut host = GodotReplayHost {
+                replays_container: &mut self.replays_container,
+                texture_loader: &self.texture_loader,
+                rows: &mut self.rows,
+                scan_dir: &self.scan_dir,
+                selected_path_tx: &self.selected_path_tx,
+            };
+            self.core.process(&mut host)
+        }
+
+        /// 已渲染上屏的回放条目数。
+        pub fn entry_count(&self) -> usize {
+            self.core.entry_count()
+        }
+
+        /// 队列中尚未渲染的待加载回放数。
+        pub fn pending_count(&self) -> usize {
+            self.core.pending_replays().len()
+        }
+
+        /// 当前扫描目录路径。
+        pub fn scan_dir(&self) -> &str {
+            &self.scan_dir
+        }
+    }
+}
