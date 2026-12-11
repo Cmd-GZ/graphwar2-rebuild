@@ -137,7 +137,7 @@
 
 ## 9. 音频播放层
 
-- **结论**：播放层 = `client/src/audio/gw_audio.gd`（`GwAudio`，挂在 `App.audio`），10 个音效都能真出声；资产从包内 `.mp3str`/`.sample` 还原到 `client/assets/sounds/`（**不入库**）。
+- **结论**：播放层已于 **Wave 3 Batch 3B** 切至原版活体 Rust **`GodotAudioControl`**（挂载在 `GraphwarRootNode`，退役删除旧仿制 `client/src/audio/gw_audio.gd` 385 行与 `src/_scaffold/audio_control_class.rs` 219 行），10 个音效与 `humm` 合成器均能真出声；资产从包内 `.mp3str`/`.sample` 还原到 `client/assets/sounds/`（**不入库**）。
 - **结论**：音量是**逐 player 的静态常量**：`0x80/0x90/0xa0 = −15.0 dB`、`0xc0 = −5.0 dB`、`0xb0` 未设置（默认 0 dB）；静音走 `AudioServer.set_bus_mute("Master")`（**不是**逐 player 调音量），`store.muted` ↔ 总线**双向**同步。
 - **结论**：事件 → 音效已结案（逐位，见 §27）：按资源槽 `+0x80/+0x90/+0xa0/+0xb0/+0xc0` 选音，`effect_info_event` 按 payload `+0x20` 分四臂；客户端早期 3 条接线带 `PENDING_MAPPING` 标记，属自定（详见 `docs/17-resources.md`）。
 - **证据**：`17-resources.md` §4.5 的音量常量 + 实测峰值比 0.1778 = 10^(-15/20)；`0x4c13a4/0x4c13c7`（静音）+ 总线 −200 dB；端到端 `sfx_played=["explosion@0xa0"]`、32768 帧、峰值 0.20081。
@@ -532,6 +532,7 @@
 ### 27.4 事件 → 音效（详见 `docs/17-resources.md`）
 
 - `effect_info_event` payload `+0x20` u8 四臂 → 三槽；`soldier_info_event` → `+0xb0`(`pop`)；`entity_removed_event` → `+0xc0`(`unpop`, `-5.0f`)；三条 `*_info_event` 走"取得资源 → 入队 → `process` 泵"。
+- **〔Wave 3 Batch 3B 已切换〕**：`GodotAudioControl` 已直接挂载至 `GraphwarRootNode`（由 `/root/GraphwarRootNode` 驱动 `process`、事件 SFX 触发、`user_muted | hidden_muted` 总线静音与 `MuteButton` 图标），旧 `client/src/audio/gw_audio.gd`（385 行）与 `src/_scaffold/audio_control_class.rs`（219 行）已删除（验收见 `tests/wave3b_cutover_truth.rs`）。
 
 ## 28. `graphwar_graphics_manager.rs` 规格 + `GraphwarTextureLoader` 到底在哪
 
@@ -1232,8 +1233,8 @@
 
 ## 76. `EndGamePopUp` 接通：联机收场从"什么都不弹"到面板区 0 px 差
 
-- **结论**：联机收场现在**会弹** `EndGamePopUp`，**面板区 0 px 差**；根因更正：线上事件的**名字不是 `EndingGame`**（是这个弹窗自己的事件名）。
-- **结论**：数据三条来源（逐条标档）：① 从 `room["entities"]` 读每队"还有没有活实体" ② **调内核** `GwEndGame.winner_byte()`（= `turnstate::winner_b…`）③ 文案来自内核 `VICTORY_TEXTS`（6 条，`.rodata 0x1bf91e` 起，如 `"YOU lO…`）。
+- **结论**：联机收场现在**会弹** `EndGamePopUp`，**面板区 0 px 差**（Wave 3 Batch 3B 已切至活体 Rust `GodotEndGamePopUpHost` + `GraphwarRootNode`，删除旧 `client/src/screens/endgame_pop_up.gd` 237 行与 `src/_scaffold/endgame_class.rs` 260 行，`EndGameTieAdapter` 按 `0x3d90aa`/`0x3d9130` 限定在 `VictoryPlayerContainer1` 下查找 `SkinIcon`；Xvfb 1920×1160 实测 `EndGamePopUp` 950×690 面板区 **`0 px (max|Δ|=0)`** 逐位一致）；根因更正：线上事件的**名字不是 `EndingGame`**（是这个弹窗自己的事件名）。
+- **结论**：数据三条来源（逐条标档）：① 队伍存活态 ② 活体 `GraphwarPlayScreenControl::update_end_game_pop_up`（`winner_byte` = `turnstate::winner_b…`）③ 文案来自内核 `VICTORY_TEXTS`（6 条，`.rodata 0x1bf91e` 起，如 `"YOU lO…`）。
 - **结论**：唯一的"版式以外"的坑是 **`z_index = 5`**（不加就被底图盖住）。
 - **证据**：`app/app.gd::online_result()`（新增路径）+ `screens/endgame_pop_up.gd` 的展示位；`SelfVictoryLabel`/`TeamVictoryLabel` 的字面量在 `src/graphwar_play_screen_control.rs::VICTORY_TEXTS`。
 - **档位**：观测（0 px、字面量）/ 自定（关连接的两道闸是我方补的）。
@@ -1398,5 +1399,5 @@
 
 ### 86.3 现在的写法（`client/src/screens/play_screen.gd::_set_replay_layout()`）
 
-- 只写那 5 个节点的 `visible`（值取自上面那张表）；`FireContainer` 必须一起关（否则键盘两半关了、`Fire!` 还留着）。量版式用**真窗口** + `GW2_REPLAY_LAYOUT_DUMP=1`（headless 量不到）。
+- **〔Wave 3 Batch 3B 已切换〕**：5 节点回放版式与 `TimerLabel` / `ViewFunctionsLabel` / `PlayPauseButton` / `YButton` 均已迁入挂载于 `GraphwarRootNode` 的活体 Rust `GodotPlayScreenHost`（`src/graphwar_play_screen_control.rs`），`play_screen.gd` 仅委托 `/root/GraphwarRootNode`；只写那 5 个节点的 `visible`（含 `FireContainer`），Xvfb 1920×1160 `--flow replay --seed-replays` 实测 `replay_play` / `replay_end` 保持 `856 px (0.0384%)` 冻结基线且顶/底/回放栏 `0 px` 差。量版式用**真窗口** + `GW2_REPLAY_LAYOUT_DUMP=1`（headless 量不到）。
 
