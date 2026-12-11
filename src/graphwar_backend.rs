@@ -486,6 +486,22 @@ pub struct GraphwarBackend {
     pub lan_broadcaster: Option<LanBroadcasterSlot>,
     /// `+0x228`：**内联 `GraphwarServerBrokerHandler`**（0x38 字节；空 = 首字 0，见 [`BrokerSlot`]）。
     pub broker: Option<BrokerSlot>,
+    /// 实时非阻塞 UDP 局域网广播器/监听者实例（对应 `GraphwarBackend` 局域网广播槽；
+    /// 以 `Arc<Mutex<...>>` 包装以保持 `GraphwarBackend: Clone`，并供 `GraphwarLanVBox` 直接读表）。
+    live_lan_broadcaster:
+        Option<std::sync::Arc<std::sync::Mutex<crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>>>,
+    /// 实时非阻塞 TCP Global Broker 处理器实例（对应 `GraphwarBackend` 全局 Broker 槽）。
+    live_broker_handler:
+        Option<std::sync::Arc<std::sync::Mutex<crate::graphwar_server_broker_handler::GraphwarServerBrokerHandler>>>,
+}
+
+/// 单帧 [`GraphwarBackend::process_live_network`] / [`GraphwarBackend::process_live_network_at`] 的网络层摘要。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackendNetworkTickSummary {
+    /// 若本帧存在活体局域网广播器，为其单帧 UDP 收发/TTL/广播摘要。
+    pub lan: Option<crate::graphwar_lan_broadcaster_v6::LanTickSummary>,
+    /// 若本帧存在活体全局 Broker 处理器，为其单帧 TCP 轮询摘要。
+    pub broker: Option<crate::graphwar_server_broker_handler::BrokerTickSummary>,
 }
 
 /// `start_client_to_replay` 造的那个 `SocketAddr`：**`[::1]:0`**。
@@ -1085,6 +1101,11 @@ impl GraphwarBackend {
     pub fn stop_lan_broadcaster(&mut self) -> Vec<StopLanBroadcasterStep> {
         let mut steps = Vec::new();
         // 0x407084/0x407088：空槽 ⇒ 一步都不推（但 0x4070cc 的写哨兵是汇合后的，照做）
+        if let Some(live) = self.live_lan_broadcaster.take() {
+            if let Ok(mut lan) = live.lock() {
+                lan.stop();
+            }
+        }
         if let Some(slot) = self.lan_broadcaster {
             // 0x407090 cmn w0,#0x1 / b.eq：fd == -1 就不 close
             if slot.fd != LAN_FD_CLOSED {
@@ -1099,6 +1120,115 @@ impl GraphwarBackend {
         }
         self.lan_broadcaster = None; // 0x4070cc str x21(哨兵),[x19,#0x110]
         steps
+    }
+
+    /// 实时入口：启动真实非阻塞 UDP 局域网广播器/监听者并装入 `GraphwarBackend` 局域网槽。
+    ///
+    /// 遵循原版「空槽才装、栈上 `new` + `start` 成功后才写槽」的幂等与原子语义：
+    /// - 若已装入活体广播器，返回其当前绑定地址；
+    /// - 端口绑定失败（如端口已被占用）时不会留下半开槽位，原样返回 `io::Error`。
+    pub fn start_lan_broadcaster_live(
+        &mut self,
+        port: u16,
+    ) -> std::io::Result<std::net::SocketAddr> {
+        if let Some(ref live) = self.live_lan_broadcaster {
+            if let Ok(lan) = live.lock() {
+                if let Some(addr) = lan.local_addr() {
+                    return Ok(addr);
+                }
+            }
+        }
+        if self.lan_broadcaster.is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "LAN broadcaster slot already occupied",
+            ));
+        }
+        let mut lan = crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6::new(port);
+        let actual = lan.start_live()?;
+        self.lan_broadcaster = Some(LanBroadcasterSlot {
+            port: u32::from(actual.port()),
+            fd: 1,
+            buffer_len: 0,
+        });
+        self.live_lan_broadcaster = Some(std::sync::Arc::new(std::sync::Mutex::new(lan)));
+        Ok(actual)
+    }
+
+    /// 实时入口（显式绑定/发送目标地址版）：供环回/本地沙箱测试启动真实 UDP 广播器。
+    pub fn start_lan_broadcaster_live_with_addrs(
+        &mut self,
+        bind_addr: std::net::SocketAddr,
+        target_addr: std::net::SocketAddr,
+    ) -> std::io::Result<std::net::SocketAddr> {
+        if let Some(ref live) = self.live_lan_broadcaster {
+            if let Ok(lan) = live.lock() {
+                if let Some(addr) = lan.local_addr() {
+                    return Ok(addr);
+                }
+            }
+        }
+        if self.lan_broadcaster.is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "LAN broadcaster slot already occupied",
+            ));
+        }
+        let mut lan = crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6::with_addrs(
+            bind_addr,
+            target_addr,
+        );
+        let actual = lan.start_live()?;
+        self.lan_broadcaster = Some(LanBroadcasterSlot {
+            port: u32::from(actual.port()),
+            fd: 1,
+            buffer_len: 0,
+        });
+        self.live_lan_broadcaster = Some(std::sync::Arc::new(std::sync::Mutex::new(lan)));
+        Ok(actual)
+    }
+
+    /// 向活体局域网广播器写入本机房间信息（`address` 由 `set_room_info` 生成为 `[::1]:server_port`）。
+    pub fn set_live_lan_room_info(
+        &mut self,
+        info: crate::_scaffold::protocol::Broadcast,
+        server_port: u16,
+    ) -> bool {
+        let Some(ref live) = self.live_lan_broadcaster else {
+            return false;
+        };
+        if let Ok(mut lan) = live.lock() {
+            lan.set_room_info(info, server_port);
+            return true;
+        }
+        false
+    }
+
+    /// 清除活体局域网广播器的本机房间信息（保持监听，停止对外发送本机房间）。
+    pub fn clear_live_lan_room_info(&mut self) -> bool {
+        let Some(ref live) = self.live_lan_broadcaster else {
+            return false;
+        };
+        if let Ok(mut lan) = live.lock() {
+            lan.clear_room_info();
+            return true;
+        }
+        false
+    }
+
+    /// 当前活体局域网广播器是否处于已绑定运行状态。
+    pub fn is_live_lan_running(&self) -> bool {
+        self.live_lan_broadcaster
+            .as_ref()
+            .and_then(|live| live.lock().ok().map(|lan| lan.is_live()))
+            .unwrap_or(false)
+    }
+
+    /// 当前活体局域网广播器绑定的真实本地 UDP 地址。
+    pub fn live_lan_local_addr(&self) -> Option<std::net::SocketAddr> {
+        self.live_lan_broadcaster
+            .as_ref()
+            .and_then(|live| live.lock().ok().and_then(|lan| lan.local_addr()))
     }
 
     /// `start_server_broker_handler` —— **原版 arm64 `0x4077bc` / 140 字节**（x86 侧无 Location 锚，527 分母外）。
@@ -1182,6 +1312,11 @@ impl GraphwarBackend {
     pub fn stop_server_broker_handler(&mut self) -> Vec<StopBrokerStep> {
         let mut steps = Vec::new();
         // 0x407510 cbz x20：空槽 ⇒ 一步不推（0x407548 的写 0 仍执行，我方 None 等价）
+        if let Some(live) = self.live_broker_handler.take() {
+            if let Ok(mut handler) = live.lock() {
+                handler.stop_live();
+            }
+        }
         if let Some(slot) = self.broker {
             steps.push(StopBrokerStep::HandlerStop); // 0x40751c
             steps.push(StopBrokerStep::ArcRelease); // 0x407520..0x40752c
@@ -1193,6 +1328,157 @@ impl GraphwarBackend {
         }
         self.broker = None; // 0x407548 str xzr,[x21]
         steps
+    }
+
+    /// 实时入口：启动真实非阻塞 TCP Global Broker 处理器并装入 `GraphwarBackend` Broker 槽。
+    ///
+    /// 遵循原版空槽守卫（已有处理器时返回 `false`）。传入 `Some(addr)` 可直连本地/环回 mock broker；
+    /// 传入 `None` 时保留默认发现 URL 常量而不触发离线外网请求。
+    pub fn start_server_broker_handler_live(
+        &mut self,
+        addr: Option<std::net::SocketAddr>,
+    ) -> bool {
+        if self.broker.is_some() || self.live_broker_handler.is_some() {
+            return false;
+        }
+        let mut handler =
+            crate::graphwar_server_broker_handler::GraphwarServerBrokerHandler::new();
+        if !handler.start_live(addr) {
+            return false;
+        }
+        self.broker = Some(BrokerSlot {
+            arg: addr.map(|a| u32::from(a.port())).unwrap_or(0),
+            arc_strong: 1,
+            map_entries: 0,
+        });
+        self.live_broker_handler = Some(std::sync::Arc::new(std::sync::Mutex::new(handler)));
+        true
+    }
+
+    /// 实时入口（自定义建连超时版）：供环回测试配置较短超时验证失败/重连行为。
+    pub fn start_server_broker_handler_live_with_timeout(
+        &mut self,
+        addr: std::net::SocketAddr,
+        timeout: std::time::Duration,
+    ) -> bool {
+        if self.broker.is_some() || self.live_broker_handler.is_some() {
+            return false;
+        }
+        let mut handler =
+            crate::graphwar_server_broker_handler::GraphwarServerBrokerHandler::with_broker_addr(
+                addr,
+            );
+        handler.set_connect_timeout(timeout);
+        if !handler.start_live(Some(addr)) {
+            return false;
+        }
+        self.broker = Some(BrokerSlot {
+            arg: u32::from(addr.port()),
+            arc_strong: 1,
+            map_entries: 0,
+        });
+        self.live_broker_handler = Some(std::sync::Arc::new(std::sync::Mutex::new(handler)));
+        true
+    }
+
+    /// 活体 Global Broker TCP 连接是否已握手完成。
+    pub fn is_live_broker_connected(&self) -> bool {
+        self.live_broker_handler
+            .as_ref()
+            .and_then(|live| live.lock().ok().map(|h| h.is_live_connected()))
+            .unwrap_or(false)
+    }
+
+    /// 活体 Global Broker 累计收到的 `GameHeartbeat` 帧数。
+    pub fn live_broker_heartbeats(&self) -> u64 {
+        self.live_broker_handler
+            .as_ref()
+            .and_then(|live| live.lock().ok().map(|h| h.heartbeats_received()))
+            .unwrap_or(0)
+    }
+
+    /// 活体 Global Broker 累计检测到断线并清空房间表的次数。
+    pub fn live_broker_disconnects(&self) -> u64 {
+        self.live_broker_handler
+            .as_ref()
+            .and_then(|live| live.lock().ok().map(|h| h.disconnects()))
+            .unwrap_or(0)
+    }
+
+    /// 供 `GraphwarLanVBox` / `LanVBoxCore` 直接读取后端 LAN 房间表（原始迭代顺序，无排序）。
+    ///
+    /// 返回 `None` 表示未安装活体 LAN 广播器（与原版空槽语义一致：`LanVBoxCore` 提前返回不动行表）。
+    pub fn lan_rooms(
+        &self,
+    ) -> Option<Vec<(std::net::SocketAddr, crate::graphwar_lan_vbox::RoomSnapshot)>> {
+        let live = self.live_lan_broadcaster.as_ref()?;
+        let lan = live.lock().ok()?;
+        Some(lan.get_games())
+    }
+
+    /// 供 `GraphwarLanVBox` / `LanVBoxCore` 直接读取后端 Global Broker 房间表（原始迭代顺序，无排序）。
+    ///
+    /// 返回 `None` 表示未安装活体 Broker 处理器。
+    pub fn broker_rooms(
+        &self,
+    ) -> Option<Vec<(std::net::SocketAddr, crate::graphwar_lan_vbox::RoomSnapshot)>> {
+        let live = self.live_broker_handler.as_ref()?;
+        let handler = live.lock().ok()?;
+        Some(handler.get_games())
+    }
+
+    /// 对应 `GraphwarLanBroadcasterV6::get_game_info(addr)` 的快照查询（供 `LanVBoxHost::get_lan_game_info`）。
+    pub fn get_lan_game_info(
+        &self,
+        addr: &std::net::SocketAddr,
+    ) -> Option<crate::graphwar_lan_vbox::RoomSnapshot> {
+        let live = self.live_lan_broadcaster.as_ref()?;
+        let lan = live.lock().ok()?;
+        lan.get_room_snapshot(addr)
+    }
+
+    /// 对应 `GraphwarServerBrokerHandler::get_game_info(addr)` 的快照查询（供 `LanVBoxHost::get_broker_game_info`）。
+    pub fn get_broker_game_info(
+        &self,
+        addr: &std::net::SocketAddr,
+    ) -> Option<crate::graphwar_lan_vbox::RoomSnapshot> {
+        let live = self.live_broker_handler.as_ref()?;
+        let handler = live.lock().ok()?;
+        handler.get_room_snapshot(addr)
+    }
+
+    /// 单独驱动后端已装入的活体 LAN 与 Global Broker 处理器一帧（使用当前单调时钟）。
+    pub fn process_live_network(&mut self) -> BackendNetworkTickSummary {
+        self.process_live_network_at(std::time::Instant::now())
+    }
+
+    /// 使用显式单调时间戳驱动后端已装入的活体 LAN 与 Global Broker 处理器一帧。
+    pub fn process_live_network_at(
+        &mut self,
+        now: std::time::Instant,
+    ) -> BackendNetworkTickSummary {
+        let mut summary = BackendNetworkTickSummary::default();
+        if let Some(ref live) = self.live_lan_broadcaster {
+            if let Ok(mut lan) = live.lock() {
+                let tick = lan.process_live_at(now);
+                if tick.socket_closed_on_error {
+                    if let Some(ref mut slot) = self.lan_broadcaster {
+                        slot.fd = LAN_FD_CLOSED;
+                    }
+                }
+                summary.lan = Some(tick);
+            }
+        }
+        if let Some(ref live) = self.live_broker_handler {
+            if let Ok(mut handler) = live.lock() {
+                let tick = handler.process_live();
+                if let Some(ref mut slot) = self.broker {
+                    slot.map_entries = handler.len();
+                }
+                summary.broker = Some(tick);
+            }
+        }
+        summary
     }
 
     /// `resubscribe_to_events`（x86 **`0x514d80`** / FDE `0x112`；arm64 `0x407114`）。
@@ -1321,6 +1607,15 @@ impl GraphwarBackend {
     ///    - 随后调用 `host.process_lan_broadcaster()`；
     /// 3. 若 `broker.is_some()`，尾调用 `host.process_broker()`。
     pub fn process(&mut self, host: &mut dyn BackendProcessHost) -> Vec<ProcessStep> {
+        self.process_at(host, std::time::Instant::now())
+    }
+
+    /// 使用显式单调时间戳执行原版 `GraphwarBackend::process` 主循环（同步驱动活体 LAN 与 Broker 处理器）。
+    pub fn process_at(
+        &mut self,
+        host: &mut dyn BackendProcessHost,
+        now: std::time::Instant,
+    ) -> Vec<ProcessStep> {
         let mut steps = Vec::new();
         if self.client.is_some() {
             if self.replay_slot_tag != PLAYER_SLOT_EMPTY {
@@ -1336,14 +1631,35 @@ impl GraphwarBackend {
                 && host.gsm_game_state() == crate::turnstate::GameState::Setup;
             if lan_ready {
                 if let Some(port) = host.server_port() {
+                    if let Some(info) = host.lan_room_info(port) {
+                        self.set_live_lan_room_info(info, port);
+                    }
                     host.set_lan_room_info(port);
                     steps.push(ProcessStep::LanRoomInfo);
+                }
+            }
+            if let Some(ref live) = self.live_lan_broadcaster {
+                if let Ok(mut lan) = live.lock() {
+                    let tick = lan.process_live_at(now);
+                    if tick.socket_closed_on_error {
+                        if let Some(ref mut slot) = self.lan_broadcaster {
+                            slot.fd = LAN_FD_CLOSED;
+                        }
+                    }
                 }
             }
             host.process_lan_broadcaster();
             steps.push(ProcessStep::LanBroadcaster);
         }
         if self.broker.is_some() {
+            if let Some(ref live) = self.live_broker_handler {
+                if let Ok(mut handler) = live.lock() {
+                    let _ = handler.process_live();
+                    if let Some(ref mut slot) = self.broker {
+                        slot.map_entries = handler.len();
+                    }
+                }
+            }
             host.process_broker();
             steps.push(ProcessStep::Broker);
         }
@@ -1459,6 +1775,48 @@ pub trait BackendProcessHost {
     fn set_lan_room_info(&mut self, port: u16);
     fn process_lan_broadcaster(&mut self);
     fn process_broker(&mut self);
+    /// 可选：在 `Setup` 状态下向活体 `GraphwarLanBroadcasterV6` 提供本机 9 字段房间广播信息。
+    fn lan_room_info(&self, _port: u16) -> Option<crate::_scaffold::protocol::Broadcast> {
+        None
+    }
+}
+
+/// 轻量级实时网络宿主：用于驱动 `GraphwarBackend::process` 刷新本机房间信息并轮询活体 LAN 与 Broker。
+#[derive(Debug, Clone)]
+pub struct LiveNetworkBackendHost {
+    pub game_state: crate::turnstate::GameState,
+    pub server_port: Option<u16>,
+    pub room_info: Option<crate::_scaffold::protocol::Broadcast>,
+}
+
+impl Default for LiveNetworkBackendHost {
+    fn default() -> Self {
+        Self {
+            game_state: crate::turnstate::GameState::Setup,
+            server_port: None,
+            room_info: None,
+        }
+    }
+}
+
+impl BackendProcessHost for LiveNetworkBackendHost {
+    fn gsm_game_state(&self) -> crate::turnstate::GameState {
+        self.game_state
+    }
+
+    fn server_port(&self) -> Option<u16> {
+        self.server_port
+    }
+
+    fn process_replay_player(&mut self) {}
+    fn process_game_client(&mut self) {}
+    fn set_lan_room_info(&mut self, _port: u16) {}
+    fn process_lan_broadcaster(&mut self) {}
+    fn process_broker(&mut self) {}
+
+    fn lan_room_info(&self, _port: u16) -> Option<crate::_scaffold::protocol::Broadcast> {
+        self.room_info.clone()
+    }
 }
 
 /// 记录每次调用轨迹的轻量 [`BackendProcessHost`] 实现，便于控制器接线与真值测试。

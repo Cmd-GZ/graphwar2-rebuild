@@ -129,10 +129,21 @@
 //! ```
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::time::{Duration, Instant};
 
 use crate::_scaffold::protocol::Broadcast;
+use crate::graphwar_lan_vbox::RoomSnapshot;
+
+/// 原版 `GraphwarRootNode::init` 写入的默认 LAN 广播 UDP 端口。
+///
+/// 档位：**逐位**（Android 2.0.60 arm64 `GraphwarRootNode::init` 写入 `42968` 到
+/// `GraphwarRootNode` 广播端口字段，并由所有 `start_lan_broadcaster` 调用点读出透传）。
+pub const DEFAULT_BROADCAST_PORT: u16 = 42968;
+
+/// 单帧非阻塞收包循环上限（防止突发 UDP 洪泛阻塞 60 Hz 主循环）。
+pub const MAX_DRAIN_PER_TICK: usize = 64;
 
 /// 组播组地址字面量，**7 字节**。档位：**逐位**（arm64 `.rodata 0x19be2e` +
 /// `mov w1,#7`；x86 `0x1c0f0d`）。
@@ -190,10 +201,29 @@ pub struct Room {
     pub seen_at: Instant,
 }
 
-/// `GraphwarLanBroadcasterV6`：广播器本体。
+/// 单次实时 [`GraphwarLanBroadcasterV6::process_live`] / [`GraphwarLanBroadcasterV6::process_live_at`] 的执行摘要。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LanTickSummary {
+    /// 本帧实时 UDP 收包并成功入表/刷新的条数。
+    pub received: usize,
+    /// 本帧因超过 10 秒 TTL 而清理的条数。
+    pub expired: usize,
+    /// 本帧是否触发了 1 秒周期的 UDP 广播发送。
+    pub broadcast_sent: bool,
+    /// 本帧是否因非 `WouldBlock` 的 socket 错误而自动关闭了 UDP socket。
+    pub socket_closed_on_error: bool,
+}
+
+/// `GraphwarLanBroadcasterV6`：广播器本体（同时支持纯逻辑对拍与真实非阻塞 UDP 收发）。
 ///
-/// 原版把 socket 直接放在 `+0xb8`；这里用 `Option<SocketAddr>` 之外的东西不引进来，
-/// 只保留**可判定的状态**：表、组播地址、上次发送时刻、端口、是否 bind 过。
+/// 实机运行语义经 Linux / Android arm64 / Windows 2.0.60 三平台反汇编核验（**逐位**）：
+/// - `start_live()` 绑定 `::` + 端口，尝试 `join_multicast_v6(ff02::1, 0)`，并设置非阻塞；
+///   绑定失败时优雅返回错误且不 panic（端口占用返回 `AddrInUse`；当默认 IPv6 未指定地址因系统禁
+///   用 IPv6 不可用时，回退绑定 IPv4 未指定地址以保证本地环境可优雅降级）；
+/// - `process_live()` 严格按「收包 → 按发送方 IP 覆写房间 `address` 主机部并入表 → 10 秒 TTL
+///   清理 → `elapsed > 1s` 时发送 9 字段明文 JSON」顺序运行；遇到非 `WouldBlock` 的收包错误时
+///   立即关闭 socket 并早退；
+/// - `stop()` 立即释放 UDP socket 与房间表，确保端口可立刻重新绑定且零句柄泄漏。
 #[derive(Debug)]
 pub struct GraphwarLanBroadcasterV6 {
     /// 房间表：键 = **发送方地址**（去重就发生在这里）。
@@ -208,6 +238,24 @@ pub struct GraphwarLanBroadcasterV6 {
     pub room_info: Option<Broadcast>,
     /// 发出去 / 收进来的条数（只用于测试与自检，原版没有这个字段）。
     pub seq: u64,
+    /// 实时非阻塞 UDP socket（`None` 对应原版未绑定或已关闭）。
+    socket: Option<UdpSocket>,
+    /// `start_live()` 绑定用的本地地址（默认 `[::]:port`，可在环回测试中覆写）。
+    bind_addr: SocketAddr,
+    /// `process_live()` 广播发送目标（默认 `[ff02::1]:port`，可在环回测试中覆写）。
+    target_addr: SocketAddr,
+    /// 是否在绑定后尝试加入 IPv6 组播组（默认 `true`，仅对 IPv6 组播目标生效）。
+    join_multicast: bool,
+    /// 最近一次绑定失败或运行时关闭 socket 的错误说明（诊断用）。
+    last_error: Option<String>,
+    /// 最近一次 `send_to` 错误说明（原版静默忽略发送错误，这里仅留诊断文本）。
+    last_broadcast_error: Option<String>,
+    /// 实时模式累计发送的广播次数。
+    broadcasts_sent: u64,
+    /// 实时模式累计收到并成功入表的 UDP 数据报条数。
+    packets_received: u64,
+    /// 线上广播负载是否追加尾随换行（原版二进制为 `false`，发送原始 9 字段 JSON；收侧对两者均兼容）。
+    wire_newline: bool,
 }
 
 impl GraphwarLanBroadcasterV6 {
@@ -221,28 +269,170 @@ impl GraphwarLanBroadcasterV6 {
     /// `GROUP_ADDR_V6` 是编译期常量，解析不可能失败；真失败说明常量被改坏了。
     pub fn new(port: u16) -> Self {
         let ip: Ipv6Addr = GROUP_ADDR_V6.parse().expect("ff02::1 解析失败");
+        let bind_ip: IpAddr = BIND_ADDR.parse().expect(":: 解析失败");
+        let group = SocketAddr::V6(SocketAddrV6::new(ip, port, 0, 0));
         GraphwarLanBroadcasterV6 {
             rooms: HashMap::new(),
-            group: SocketAddr::V6(SocketAddrV6::new(ip, port, 0, 0)),
+            group,
             bound_port: None,
             last_broadcast: None,
             room_info: None,
             seq: 0,
+            socket: None,
+            bind_addr: SocketAddr::new(bind_ip, port),
+            target_addr: group,
+            join_multicast: true,
+            last_error: None,
+            last_broadcast_error: None,
+            broadcasts_sent: 0,
+            packets_received: 0,
+            wire_newline: false,
         }
+    }
+
+    /// 构造带显式本地绑定地址与发送目标的广播器（供环回/沙箱实时 UDP 测试使用）。
+    ///
+    /// 当 `target_addr` 不是 IPv6 组播地址时自动跳过 `join_multicast_v6`，避免在无 IPv6 组播路由的
+    /// 环境中做无意义的组播加入。
+    pub fn with_addrs(bind_addr: SocketAddr, target_addr: SocketAddr) -> Self {
+        let mut b = Self::new(bind_addr.port());
+        b.bind_addr = bind_addr;
+        b.target_addr = target_addr;
+        b.join_multicast = matches!(target_addr, SocketAddr::V6(v6) if v6.ip().is_multicast());
+        b
+    }
+
+    /// 修改实时广播发送目标（例如指向环回接收端动态分配的端口）。
+    pub fn set_broadcast_target(&mut self, target: SocketAddr) {
+        self.target_addr = target;
+        self.join_multicast = matches!(target, SocketAddr::V6(v6) if v6.ip().is_multicast());
+    }
+
+    /// 配置实时发送时是否追加 `\n`（默认 `false`，与三平台原版二进制逐字节一致）。
+    pub fn set_wire_newline(&mut self, append_newline: bool) {
+        self.wire_newline = append_newline;
+    }
+
+    /// 清除本机房间广播信息（保持监听存活，不再发送自身房间广播）。
+    pub fn clear_room_info(&mut self) {
+        self.room_info = None;
+    }
+
+    /// 返回当前实时 UDP socket 绑定的真实本地地址；未启动或已关闭返回 `None`。
+    pub fn local_addr(&self) -> Option<SocketAddr> {
+        self.socket.as_ref().and_then(|s| s.local_addr().ok())
+    }
+
+    /// 是否持有活跃的实时 UDP socket。
+    pub fn is_live(&self) -> bool {
+        self.socket.is_some()
+    }
+
+    /// 最近一次绑定或运行时 socket 关闭错误（若有）。
+    pub fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
+    }
+
+    /// 最近一次广播发送错误（若有）。
+    pub fn last_broadcast_error(&self) -> Option<&str> {
+        self.last_broadcast_error.as_deref()
+    }
+
+    /// 实时模式累计发出的广播报文数。
+    pub fn broadcasts_sent(&self) -> u64 {
+        self.broadcasts_sent
+    }
+
+    /// 实时模式累计接收并入表的 UDP 报文数。
+    pub fn packets_received(&self) -> u64 {
+        self.packets_received
     }
 
     /// `start`（arm64 `0x3de19c`）：bind `::` → `join_multicast_v6(ff02::1)` → `set_nonblocking(true)`。
     ///
-    /// 三步各自 `.unwrap()`（`panic::Location` `:59:74`）。这里只记状态——
-    /// 真 socket 的创建在调用方（Godot/我们的外壳），本模块不碰网络。
-    /// 返回 `true` 表示"从没 bind 到 bind 了"（第二次调用是 no-op，与原版一致：
-    /// 原版 `start` 里没有"已 bind 就退出"的守卫，**推断**由调用方保证只调一次）。
+    /// 纯状态迁移入口（保留给既有纯模型单测与 `GwLanV6` 兼容）；
+    /// 需要打开真实非阻塞 UDP socket 时请调用 [`Self::start_live`] 或 [`Self::start_live_on_port`]。
     pub fn start(&mut self, port: u16) -> bool {
         if self.bound_port.is_some() {
             return false;
         }
         self.bound_port = Some(port);
+        self.bind_addr.set_port(port);
+        self.group.set_port(port);
         true
+    }
+
+    /// 打开真实非阻塞 UDP socket 并按原版顺序初始化（**逐位**）：
+    /// 1. `UdpSocket::bind(bind_addr)`；若绑定默认 IPv6 未指定地址时系统禁用 IPv6（非端口占用），
+    ///    自动降级绑定 `0.0.0.0:port`；其它错误（如 `AddrInUse`）记录 `last_error` 并优雅返回 `Err`；
+    /// 2. 若目标为 IPv6 组播地址，调用 `join_multicast_v6(group, 0)`（与原版一致忽略错误）；
+    /// 3. 调用 `set_nonblocking(true)`。
+    pub fn start_live(&mut self) -> io::Result<SocketAddr> {
+        if let Some(ref sock) = self.socket {
+            return sock.local_addr();
+        }
+        let sock = match UdpSocket::bind(self.bind_addr) {
+            Ok(s) => s,
+            Err(e) if should_fallback_ipv4_bind(self.bind_addr, &e) => {
+                let v4_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), self.bind_addr.port());
+                match UdpSocket::bind(v4_addr) {
+                    Ok(s) => {
+                        self.bind_addr = v4_addr;
+                        s
+                    }
+                    Err(e2) => {
+                        self.last_error = Some(format!("LAN UDP bind failed: {e2}"));
+                        self.bound_port = None;
+                        return Err(e2);
+                    }
+                }
+            }
+            Err(e) => {
+                self.last_error = Some(format!("LAN UDP bind failed: {e}"));
+                self.bound_port = None;
+                return Err(e);
+            }
+        };
+
+        if self.join_multicast {
+            if let SocketAddr::V6(v6) = self.target_addr {
+                if v6.ip().is_multicast() {
+                    let _ = sock.join_multicast_v6(v6.ip(), 0);
+                }
+            }
+        }
+        let _ = sock.set_nonblocking(true);
+        let actual = sock.local_addr()?;
+        self.bound_port = Some(actual.port());
+        self.socket = Some(sock);
+        self.last_error = None;
+        if self.last_broadcast.is_none() {
+            self.last_broadcast = Some(Instant::now());
+        }
+        Ok(actual)
+    }
+
+    /// 指定端口并启动真实非阻塞 UDP socket（端口为 0 时由操作系统分配临时端口）。
+    pub fn start_live_on_port(&mut self, port: u16) -> io::Result<SocketAddr> {
+        let target_was_group = self.target_addr == self.group;
+        self.bind_addr.set_port(port);
+        self.group.set_port(port);
+        if target_was_group {
+            self.target_addr = self.group;
+        }
+        self.start_live()
+    }
+
+    /// 停止广播器并立刻关闭 UDP socket、清空房间表与本机广播状态（零句柄泄漏）。
+    ///
+    /// 档位：**逐位**（对齐 Windows `GraphwarLanBroadcasterV6::stop` 与三平台
+    /// `GraphwarBackend::stop_lan_broadcaster` 关流 + 清表语义）。
+    pub fn stop(&mut self) {
+        self.socket = None;
+        self.bound_port = None;
+        self.rooms.clear();
+        self.last_broadcast = None;
+        self.room_info = None;
     }
 
     /// 这一帧该不该广播（`process` 的时间闸，模块文档 §3.1）。
@@ -278,6 +468,11 @@ impl GraphwarLanBroadcasterV6 {
     ///
     /// 返回 `true` 表示"解析成功并写入/覆盖了表"。**不给 `from` 打任何标记**——
     /// 原版也不区分"自己的回环广播"，只是覆盖同一键。
+    ///
+    /// **三平台逐位语义**：入表前若报文中的 `address` 可解析为 `SocketAddr`，原版将
+    /// `info.address` 的 IP 替换为 `from.ip()` 并保留报文携带的游戏服务端 TCP 端口
+    /// （房间表键仍保持原始 UDP 发送方 `from`），从而客户端点击 Join 时能直连房主真实 IP +
+    /// 游戏端口而非 `[::1]`。收侧 `text.trim()` 同时兼容无换行与 `\n` 结尾的 9 字段 JSON。
     pub fn ingest(&mut self, from: SocketAddr, bytes: &[u8], now: Instant) -> bool {
         if bytes.len() > RECV_BUF {
             return false;
@@ -285,9 +480,12 @@ impl GraphwarLanBroadcasterV6 {
         let Ok(text) = std::str::from_utf8(bytes) else {
             return false;
         };
-        let Some(info) = Broadcast::parse(text.trim()) else {
+        let Some(mut info) = Broadcast::parse(text.trim()) else {
             return false;
         };
+        if let Ok(advertised) = info.address.trim().parse::<SocketAddr>() {
+            info.address = SocketAddr::new(from.ip(), advertised.port()).to_string();
+        }
         self.rooms.insert(from, Room { info, seen_at: now });
         self.seq += 1;
         true
@@ -298,6 +496,25 @@ impl GraphwarLanBroadcasterV6 {
     /// 原版首条指令就是 `ldr x8,[x0,#0x90]`（条目数）+ `cbz` ⇒ 空表直接 `None`。
     pub fn get_game_info(&self, from: &SocketAddr) -> Option<&Broadcast> {
         self.rooms.get(from).map(|r| &r.info)
+    }
+
+    /// 按发送方地址查表并转换为 `LanVBoxCore` 消费的 [`RoomSnapshot`]。
+    pub fn get_room_snapshot(&self, from: &SocketAddr) -> Option<RoomSnapshot> {
+        self.get_game_info(from).map(RoomSnapshot::from)
+    }
+
+    /// 原版 `GraphwarLanBroadcasterV6::get_all_games`：按表内原始迭代顺序遍历全部房间。
+    pub fn get_all_games(&self) -> impl Iterator<Item = (&SocketAddr, &Broadcast)> {
+        self.rooms.iter().map(|(addr, room)| (addr, &room.info))
+    }
+
+    /// 导出全部活跃房间快照列表（原始迭代顺序，无排序），直接对接
+    /// `LanVBoxHost::lan_rooms`。
+    pub fn get_games(&self) -> Vec<(SocketAddr, RoomSnapshot)> {
+        self.rooms
+            .iter()
+            .map(|(addr, room)| (*addr, RoomSnapshot::from(&room.info)))
+            .collect()
     }
 
     /// `set_room_info`（arm64 `0x3ddeb4`）：写本机房间信息。
@@ -320,7 +537,6 @@ impl GraphwarLanBroadcasterV6 {
     /// 一条 `process` 的**纯逻辑骨架**：清理 → 收包 → 到点发。真 IO 在调用方。
     ///
     /// 返回 `(删掉的过期条数, 要发出去的负载)`。
-
     pub fn process(
         &mut self,
         now: Instant,
@@ -336,6 +552,103 @@ impl GraphwarLanBroadcasterV6 {
             (expired, None)
         }
     }
+
+    /// 以当前单调时钟驱动一帧实时非阻塞 UDP 收发、TTL 清理与定时广播。
+    pub fn process_live(&mut self) -> LanTickSummary {
+        self.process_live_at(Instant::now())
+    }
+
+    /// 以显式时间戳 `now` 驱动一帧实时非阻塞 UDP 流程（允许测试用确定性时钟验证 1 秒周期与
+    /// 10 秒 TTL，同时通过真实内核 UDP socket 收发数据报）。
+    ///
+    /// 顺序严格对齐三平台原版 `GraphwarLanBroadcasterV6::process`（**逐位**）：
+    /// 1. 未绑定 socket 直接返回；
+    /// 2. 非阻塞 `recv_from` 收包入表（`WouldBlock` 结束收包；其它错误立即关闭 socket 并返回）；
+    /// 3. 清理年龄 `>= 10s` 的过期房间；
+    /// 4. 若已设置 `room_info` 且距上次发送严格 `> 1s`，发送 9 字段 JSON 到目标地址。
+    pub fn process_live_at(&mut self, now: Instant) -> LanTickSummary {
+        let mut summary = LanTickSummary::default();
+        if self.socket.is_none() {
+            return summary;
+        }
+
+        // Step 1: non-blocking receive (bounded drain to avoid starvation/blocking)
+        let mut buf = [0u8; RECV_BUF];
+        let mut received_packets: Vec<(SocketAddr, Vec<u8>)> = Vec::new();
+        let mut fatal_err: Option<String> = None;
+
+        if let Some(ref sock) = self.socket {
+            for _ in 0..MAX_DRAIN_PER_TICK {
+                match sock.recv_from(&mut buf) {
+                    Ok((n, from)) => {
+                        received_packets.push((from, buf[..n].to_vec()));
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) => {
+                        fatal_err = Some(format!("LAN broadcast socket error, closing: {e}"));
+                        break;
+                    }
+                }
+            }
+        }
+
+        for (from, bytes) in received_packets {
+            if self.ingest(from, &bytes, now) {
+                summary.received += 1;
+                self.packets_received += 1;
+            }
+        }
+
+        if let Some(msg) = fatal_err {
+            self.last_error = Some(msg);
+            self.socket = None;
+            self.bound_port = None;
+            summary.socket_closed_on_error = true;
+            return summary;
+        }
+
+        // Step 2: expire entries with age >= 10s
+        summary.expired = self.expire_stale(now);
+
+        // Step 3: periodic broadcast when room_info is present and elapsed > 1s
+        if self.room_info.is_some() && self.due_to_broadcast(now) {
+            if let Some(mut payload) = self.broadcast_payload() {
+                if self.wire_newline {
+                    payload.push('\n');
+                }
+                if let Some(ref sock) = self.socket {
+                    match sock.send_to(payload.as_bytes(), self.target_addr) {
+                        Ok(_) => {
+                            summary.broadcast_sent = true;
+                            self.broadcasts_sent += 1;
+                            self.last_broadcast_error = None;
+                        }
+                        Err(e) => {
+                            // 原版忽略 send_to 错误，仅记录诊断信息以便观测。
+                            self.last_broadcast_error = Some(e.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        summary
+    }
+}
+
+/// 当尝试绑定默认 IPv6 未指定地址但宿主禁用了 IPv6 协议栈时，允许降级绑定 IPv4 未指定地址；
+/// 若端口已被占用（`AddrInUse`）或调用方指定了具体地址，则绝不吞错。
+fn should_fallback_ipv4_bind(addr: SocketAddr, err: &io::Error) -> bool {
+    if !matches!(addr, SocketAddr::V6(v6) if v6.ip().is_unspecified()) {
+        return false;
+    }
+    if err.kind() == io::ErrorKind::AddrInUse {
+        return false;
+    }
+    matches!(
+        err.kind(),
+        io::ErrorKind::AddrNotAvailable | io::ErrorKind::Unsupported
+    ) || matches!(err.raw_os_error(), Some(97) | Some(99))
 }
 
 /// `"[::1]:<port>"` —— 广播 `address` 字段的唯一形态（模块文档 §3.3）。

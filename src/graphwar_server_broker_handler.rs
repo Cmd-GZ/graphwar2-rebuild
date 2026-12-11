@@ -98,9 +98,42 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::_scaffold::broker::{parse_game_info_event, parse_game_removed_event};
-use crate::_scaffold::protocol::Broadcast;
+use crate::_scaffold::protocol::{parse_frame_message, Broadcast};
+use crate::graphwar_lan_vbox::RoomSnapshot;
+use crate::server_broker_request_connection::{
+    LiveTcpBrokerClient, CONNECT_TIMEOUT_SECS, VERSION,
+};
+use crate::turnstate::GameState;
+
+/// 原版全局 broker 地址发现 URL（当未通过 `--global_server_address` 覆盖时由后台连接线程拉取）。
+///
+/// 档位：**逐位**（三平台 `.rodata` 字面量 39 字节，与 `graphwar_backend::GLOBAL_SERVER_URL` 同源）。
+pub const DEFAULT_BROKER_URL: &str = "https://graphwar.com/graphwar_II_ip.txt";
+
+/// 原版 CLI 帮助文案中的默认示例 broker 端口（`--broker_address`，例如 `127.0.0.1:42970`）。
+///
+/// 档位：**观测**。
+pub const DEFAULT_BROKER_PORT: u16 = 42970;
+
+/// 原版兜底地址字面量（与 `graphwar_backend::FALLBACK_SOCKET_ADDR` 一致）。
+///
+/// 档位：**逐位**。
+pub const FALLBACK_BROKER_ADDR: &str = "127.0.0.1:8080";
+
+/// Broker 连接超时（秒），对齐三平台 `TcpStream::connect_timeout` 的 60 秒参数。
+///
+/// 档位：**逐位**。
+pub const BROKER_CONNECT_TIMEOUT_SECS: u64 = CONNECT_TIMEOUT_SECS;
+
+/// Linux 构建在首帧 `VersionInfo` 中发送的 `system` 字段字面量。
+///
+/// 档位：**逐位**（Linux 连接线程体直接写入 `"linux"` 5 字节）。
+pub const DEFAULT_SYSTEM_NAME: &str = "linux";
 
 /// 模块路径（`.symtab` 的 mangled 前缀）。档位：**观测**。
 pub const MODULE_PATH: &str = "graphwarrust::graphwar_server_broker_handler";
@@ -140,34 +173,99 @@ pub const FUNCTIONS: &[(&str, u64, usize, Option<u64>, Option<usize>)] = &[
     ("start::{{closure}}", 0x48e130, 1984, Some(0x437ce0), Some(1344)),
 ];
 
-/// Global 一路的处理器。
+/// 单次实时 [`GraphwarServerBrokerHandler::process_live`] 的执行摘要。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BrokerTickSummary {
+    /// 本帧从非阻塞 TCP 连接读出的完整帧数。
+    pub frames_read: usize,
+    /// 本帧因 `GameInfo`（处于 `Setup` 状态）新增或更新的房间数。
+    pub inserted: usize,
+    /// 本帧因 `GameRemoved` 或非 `Setup` 的 `GameInfo` 从房间表移除的条数。
+    pub removed: usize,
+    /// 本帧收到的 `GameHeartbeat` 保活帧数。
+    pub heartbeats: usize,
+    /// 本帧是否检测到 broker 连接断开/出错并已按原版语义清空连接与房间表。
+    pub disconnected: bool,
+}
+
+/// Global 一路的处理器（同时支持纯逻辑对拍与真实非阻塞 TCP broker 连接）。
 ///
-/// 原版的两个字段是 `HashMap<SocketAddr, GameInfo>` 与
-/// `Mutex<Option<ServerBrokerRequestConnectionClient>>`；这里用 `Option<BrokerConn>`
-/// 表达"连接是否活着"（单线程语义，锁在真实现里由调用方提供）。
-#[derive(Debug, Default)]
+/// 原版结构体为 `{ Arc<Mutex<Option<ServerBrokerRequestConnectionClient>>>, HashMap<SocketAddr, GameInfo> }`：
+/// - `start_live(addr)` 在后台分离线程里以 60 秒超时连接 broker、设非阻塞、发送首帧
+///   `{"VersionInfo":{"version":"2.0.60","system":"linux"}}`，并将活连接装入共享槽；
+/// - `process_live()` 非阻塞榨取全部完整 `u16` 大端长度前缀 JSON 帧，维护房间表：
+///   - `GameInfo` 且 `game_state == Setup`：按 `GameInfo.address` 插入/更新（**逐位**）；
+///   - `GameInfo` 且 `game_state != Setup`：按 `GameInfo.address` 从大厅表移除（**逐位**）；
+///   - `GameRemoved`：按 `game_address` 移除（**逐位**）；
+///   - `GameHeartbeat`：计数保活且不 panic（**观测**：原版 broker 处理器未对心跳分支做写表）；
+///   - 连接 EOF/错误：关闭连接并**清空房间表**（**逐位**）；
+/// - `stop_live()` / `stop()` / `Drop`：置位取消标志并关闭 TCP 连接，保证后台线程与 socket 零泄漏。
+#[derive(Debug)]
 pub struct GraphwarServerBrokerHandler {
     /// 房间表：键 = **房间地址**（`GameInfo.address` 解析出来的那个）。
     pub rooms: HashMap<SocketAddr, Broadcast>,
     /// 解析失败的地址串计数（原版会打日志；这里只记数，便于测试断言）。
     pub bad_address: usize,
-    /// 活着的 broker 连接（原版 `Mutex<Option<…>>`）。
+    /// 活着的 broker 连接元数据（保留给纯模型接口与既有单测兼容）。
     pub conn: Option<BrokerConn>,
+    /// 真实非阻塞 TCP 连接槽（对齐原版 `Arc<Mutex<Option<ServerBrokerRequestConnectionClient>>>`）。
+    live_conn: Arc<Mutex<Option<LiveTcpBrokerClient>>>,
+    /// 取消标志：调用 `stop`/`stop_live`/`Drop` 后，尚未完成的后台连接线程不会把陈旧连接装回槽内。
+    cancelled: Arc<AtomicBool>,
+    /// 可配置的显式 broker 地址（`None` 表示未覆盖，保留默认发现 URL 常量而不离线外连）。
+    configured_addr: Option<SocketAddr>,
+    /// 实时建连超时（默认 60 秒，测试中可调短以验证超时/重连）。
+    connect_timeout: Duration,
+    /// 最近一次后台建连或运行期错误（诊断用）。
+    last_error: Arc<Mutex<Option<String>>>,
+    /// 累计收到的 `GameHeartbeat` 帧数。
+    heartbeats_received: u64,
+    /// 累计检测到断线并清空房间表的次数。
+    disconnects: u64,
+}
+
+impl Default for GraphwarServerBrokerHandler {
+    fn default() -> Self {
+        Self {
+            rooms: HashMap::new(),
+            bad_address: 0,
+            conn: None,
+            live_conn: Arc::new(Mutex::new(None)),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            configured_addr: None,
+            connect_timeout: Duration::from_secs(BROKER_CONNECT_TIMEOUT_SECS),
+            last_error: Arc::new(Mutex::new(None)),
+            heartbeats_received: 0,
+            disconnects: 0,
+        }
+    }
+}
+
+impl Drop for GraphwarServerBrokerHandler {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+        if let Ok(mut guard) = self.live_conn.lock() {
+            if let Some(mut client) = guard.take() {
+                client.shutdown();
+            }
+        }
+    }
 }
 
 /// [`GraphwarServerBrokerHandler::apply_event`] 的结果。
 ///
-/// 三个状态必须分开：原版 `match` 的臂是 `GameInfo`（增/覆盖）与 `GameRemoved`（删），
-/// 而"删一个不存在的房间"**不是**同一种语义——如果都压成 `bool`，
-/// `process` 的 (增, 删) 计数就会把"删成功"算成"增"。
+/// 区分插入、移除、未命中与心跳保活：原版 `match` 消费 `GameInfo`（`Setup` 增/覆盖，非 `Setup` 删）
+/// 与 `GameRemoved`（删），此处同时识别 `GameHeartbeat` 以便环回模拟 broker 发送保活帧时不出错。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Applied {
-    /// `GameInfo`：插入或覆盖一间房。
+    /// `GameInfo`（`Setup` 状态）：插入或覆盖一间房。
     Inserted,
-    /// `GameRemoved` 且表里确实有这条。
+    /// `GameRemoved`（或非 `Setup` 的 `GameInfo`）且表里确实有这条。
     Removed,
-    /// `GameRemoved` 但这间房本来就不在表里。
+    /// `GameRemoved`（或非 `Setup` 的 `GameInfo`）但这间房本来就不在表里。
     NotFound,
+    /// `GameHeartbeat` 保活事件（不改动房间表，不 panic）。
+    Heartbeat,
 }
 
 /// 一条 broker 连接的最小状态（原版的 `ServerBrokerRequestConnectionClient`）。
@@ -190,20 +288,150 @@ impl GraphwarServerBrokerHandler {
         Self::default()
     }
 
-    /// `start`（arm64 `0x489fa8`）：起一条**分离**线程连 broker。
+    /// 构造并预配置一个显式 broker 地址（供环回/本地 mock broker 测试使用，同时保留原版默认常量）。
+    pub fn with_broker_addr(addr: SocketAddr) -> Self {
+        let mut h = Self::new();
+        h.configured_addr = Some(addr);
+        h
+    }
+
+    /// 设置或清除显式 broker 地址覆盖。
+    pub fn set_broker_addr(&mut self, addr: Option<SocketAddr>) {
+        self.configured_addr = addr;
+    }
+
+    /// 当前配置的显式 broker 地址（`None` 表示未覆写，沿用默认发现 URL 常量）。
+    pub fn broker_addr(&self) -> Option<SocketAddr> {
+        self.configured_addr
+    }
+
+    /// 设置建连超时（默认 60 秒）。
+    pub fn set_connect_timeout(&mut self, timeout: Duration) {
+        self.connect_timeout = timeout;
+    }
+
+    /// 实时 TCP 连接是否已就绪。
+    pub fn is_live_connected(&self) -> bool {
+        self.live_conn
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
+    /// 最近一次后台建连或读流错误说明。
+    pub fn last_error(&self) -> Option<String> {
+        self.last_error
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    /// 累计收到的 `GameHeartbeat` 帧数。
+    pub fn heartbeats_received(&self) -> u64 {
+        self.heartbeats_received
+    }
+
+    /// 累计检测到 broker 断线并清空房间表的次数。
+    pub fn disconnects(&self) -> u64 {
+        self.disconnects
+    }
+
+    /// `start`（arm64 `0x489fa8`）：起一条**分离**线程连 broker（纯模型状态入口）。
     ///
     /// 守卫在 `GraphwarBackend::start_server_broker_handler`（`0x4077d0 cbz x8`）——
     /// 槽里没有才建；这里用"已有连接就返回 `false`"表达同一语义。
+    /// 需要真实非阻塞 TCP 连接时请调用 [`Self::start_live`]。
     pub fn start(&mut self, broker: SocketAddr) -> bool {
         if self.conn.is_some() {
             return false;
         }
+        self.configured_addr = Some(broker);
         self.conn = Some(BrokerConn {
             broker,
             requested: false,
             detached: true,
         });
         true
+    }
+
+    /// 启动真实非阻塞 TCP broker 连接（分离后台线程建连 + 发送 `VersionInfo` 首帧）。
+    ///
+    /// 实参为 `Some(addr)` 时直连该地址；为 `None` 时优先使用预配置的 `configured_addr`。
+    /// 当两者均为 `None` 时不会在离线环境中发外网 HTTP 请求，而是记录错误并返回 `false`。
+    /// 幂等：若当前已有连接或正在建连则返回 `false`。
+    pub fn start_live(&mut self, broker: Option<SocketAddr>) -> bool {
+        if self.conn.is_some() || self.is_live_connected() {
+            return false;
+        }
+        let Some(target) = broker.or(self.configured_addr) else {
+            if let Ok(mut err) = self.last_error.lock() {
+                *err = Some(format!(
+                    "No explicit broker address configured (default discovery URL: {DEFAULT_BROKER_URL})"
+                ));
+            }
+            return false;
+        };
+
+        self.configured_addr = Some(target);
+        self.conn = Some(BrokerConn {
+            broker: target,
+            requested: false,
+            detached: true,
+        });
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let live_conn = Arc::new(Mutex::new(None));
+        let last_error = Arc::new(Mutex::new(None));
+        self.cancelled = Arc::clone(&cancelled);
+        self.live_conn = Arc::clone(&live_conn);
+        self.last_error = Arc::clone(&last_error);
+
+        let timeout = self.connect_timeout;
+        let _ = std::thread::Builder::new()
+            .name("gw2-broker-conn".to_string())
+            .spawn(move || {
+                if cancelled.load(Ordering::Acquire) {
+                    return;
+                }
+                let mut client = match LiveTcpBrokerClient::connect_timeout(target, timeout) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        if let Ok(mut err) = last_error.lock() {
+                            *err = Some(format!("Failed to connect to broker at {target}: {e}"));
+                        }
+                        return;
+                    }
+                };
+                if cancelled.load(Ordering::Acquire) {
+                    client.shutdown();
+                    return;
+                }
+                let _ = client.send_version_info(VERSION, DEFAULT_SYSTEM_NAME);
+                if cancelled.load(Ordering::Acquire) {
+                    client.shutdown();
+                    return;
+                }
+                if let Ok(mut guard) = live_conn.lock() {
+                    if cancelled.load(Ordering::Acquire) {
+                        client.shutdown();
+                    } else {
+                        if let Some(mut old) = guard.replace(client) {
+                            old.shutdown();
+                        }
+                    }
+                } else {
+                    client.shutdown();
+                }
+            });
+
+        true
+    }
+
+    /// 断开并重新发起非阻塞 broker 连接（使用当前 `configured_addr`）。
+    pub fn reconnect_live(&mut self) -> bool {
+        let target = self.configured_addr;
+        self.stop_live();
+        self.start_live(target)
     }
 
     /// 线程体里发的第一帧（`{"VersionInfo":{…}}`），发完把 `requested` 置位。
@@ -216,17 +444,36 @@ impl GraphwarServerBrokerHandler {
         }
         conn.requested = true;
         Some(crate::server_broker_request_connection::version_info_frame(
-            crate::server_broker_request_connection::VERSION,
-            "linux",
+            VERSION,
+            DEFAULT_SYSTEM_NAME,
         ))
     }
 
     /// `stop`（arm64 `0x489e50`）：锁住槽、把连接取走（`Drop` 即关流）。
     ///
-    /// 原版 `Mutex::lock().unwrap()`（`Location :90:52`）——中毒就 panic；
-    /// 这里返回"原来是否有连接"。
+    /// 同时置位取消标志并关闭任何活跃的实时 TCP 连接，确保无 socket/线程泄漏。
     pub fn stop(&mut self) -> bool {
-        self.conn.take().is_some()
+        self.cancelled.store(true, Ordering::Release);
+        let live_had = self
+            .live_conn
+            .lock()
+            .ok()
+            .and_then(|mut guard| {
+                guard.take().map(|mut client| {
+                    client.shutdown();
+                })
+            })
+            .is_some();
+        let meta_had = self.conn.take().is_some();
+        live_had || meta_had
+    }
+
+    /// 停止实时 broker 连接并清空房间表（对应 `GraphwarBackend::stop_server_broker_handler`
+    /// 关流 + 丢弃房间表的完整拆解）。
+    pub fn stop_live(&mut self) -> bool {
+        let had = self.stop();
+        self.rooms.clear();
+        had
     }
 
     /// `get_game_info`（arm64 `0x489b98`）：按**房间地址**查表。
@@ -236,20 +483,44 @@ impl GraphwarServerBrokerHandler {
         self.rooms.get(addr)
     }
 
-    /// 处理一条 broker 推来的事件（`{"GameInfo":{…}}` 或 `{"GameRemoved":{…}}`）。
+    /// 按房间地址查表并转换为 `LanVBoxCore` 消费的 [`RoomSnapshot`]。
+    pub fn get_room_snapshot(&self, addr: &SocketAddr) -> Option<RoomSnapshot> {
+        self.get_game_info(addr).map(RoomSnapshot::from)
+    }
+
+    /// 原版 `GraphwarServerBrokerHandler::get_all_games`：按表内原始迭代顺序遍历全部房间。
+    pub fn get_all_games(&self) -> impl Iterator<Item = (&SocketAddr, &Broadcast)> {
+        self.rooms.iter()
+    }
+
+    /// 导出全部活跃房间快照列表（原始迭代顺序，无排序），直接对接
+    /// `LanVBoxHost::broker_rooms`。
+    pub fn get_games(&self) -> Vec<(SocketAddr, RoomSnapshot)> {
+        self.rooms
+            .iter()
+            .map(|(addr, info)| (*addr, RoomSnapshot::from(info)))
+            .collect()
+    }
+
+    /// 处理一条 broker 推来的事件（`GameInfo` / `GameHeartbeat` / `GameRemoved`）。
     ///
-    /// 返回 [`Applied::Inserted`] / [`Applied::Removed`] / [`Applied::NotFound`]，
-    /// `None` = 不是这两类事件（原版这里是 `match GraphwarEvent`，
-    /// 我们复用 `_scaffold::broker` 的同形解析）。
-    ///
-    /// 键取 `GameInfo.address`（不是发送方地址）——这与 LAN 那一路**不同**，
-    /// 见模块文档 §4 的对照表。
+    /// - `GameInfo` 且 `game_state == Setup`：按 `GameInfo.address` 插入/更新（**逐位**）；
+    /// - `GameInfo` 且 `game_state != Setup`：按 `GameInfo.address` 从大厅表移除（**逐位**）；
+    /// - `GameRemoved`：按 `game_address` 移除（**逐位**）；
+    /// - `GameHeartbeat`：累加心跳计数并返回 `Some(Applied::Heartbeat)`（不改动房间表）。
     pub fn apply_event(&mut self, text: &str) -> Option<Applied> {
         if let Some(info) = parse_game_info_event(text) {
             match info.address.parse::<SocketAddr>() {
                 Ok(a) => {
-                    self.rooms.insert(a, info);
-                    return Some(Applied::Inserted);
+                    if info.game_state == GameState::Setup {
+                        self.rooms.insert(a, info);
+                        return Some(Applied::Inserted);
+                    }
+                    return Some(if self.rooms.remove(&a).is_some() {
+                        Applied::Removed
+                    } else {
+                        Applied::NotFound
+                    });
                 }
                 Err(_) => {
                     self.bad_address += 1;
@@ -272,13 +543,17 @@ impl GraphwarServerBrokerHandler {
                 }
             }
         }
+        if parse_game_heartbeat_event(text) {
+            self.heartbeats_received += 1;
+            return Some(Applied::Heartbeat);
+        }
         None
     }
 
     /// `process`（arm64 `0x48a078`）的纯逻辑：把这一轮的事件全部吃进表。
     ///
     /// 返回 `(插入/覆盖数, 删除数)`。原版还会在这里驱动
-    /// `ServerBrokerRequestConnectionClient::process` 拿事件——那一步在调用方。
+    /// `ServerBrokerRequestConnectionClient::process` 拿事件——真实 TCP 轮询见 [`Self::process_live`]。
     pub fn process<'a, I>(&mut self, events: I) -> (usize, usize)
     where
         I: IntoIterator<Item = &'a str>,
@@ -289,10 +564,68 @@ impl GraphwarServerBrokerHandler {
             match self.apply_event(text) {
                 Some(Applied::Inserted) => added += 1,
                 Some(Applied::Removed) => removed += 1,
-                Some(Applied::NotFound) | None => {}
+                Some(Applied::NotFound) | Some(Applied::Heartbeat) | None => {}
             }
         }
         (added, removed)
+    }
+
+    /// 非阻塞轮询实时 TCP broker 连接并更新房间表（对齐三平台 `GraphwarServerBrokerHandler::process`）。
+    ///
+    /// 若底层连接返回 `None`（EOF 或非 `WouldBlock` 错误），严格按原版逻辑关闭连接并清空 `self.rooms`。
+    pub fn process_live(&mut self) -> BrokerTickSummary {
+        let mut summary = BrokerTickSummary::default();
+
+        let poll_result: Option<(Option<Vec<Vec<u8>>>, bool)> = {
+            let Ok(mut guard) = self.live_conn.lock() else {
+                return summary;
+            };
+            if let Some(ref mut client) = *guard {
+                let requested = client.requested();
+                match client.process() {
+                    Some(frames) => Some((Some(frames), requested)),
+                    None => {
+                        if let Some(mut dead) = guard.take() {
+                            dead.shutdown();
+                        }
+                        Some((None, requested))
+                    }
+                }
+            } else {
+                None
+            }
+        };
+
+        let Some((maybe_frames, requested)) = poll_result else {
+            return summary;
+        };
+
+        if let Some(ref mut meta) = self.conn {
+            meta.requested = requested;
+        }
+
+        let Some(frames) = maybe_frames else {
+            self.conn = None;
+            self.rooms.clear();
+            self.disconnects += 1;
+            summary.disconnected = true;
+            return summary;
+        };
+
+        summary.frames_read = frames.len();
+        for raw in frames {
+            let Ok(text) = std::str::from_utf8(&raw) else {
+                continue;
+            };
+            match self.apply_event(text) {
+                Some(Applied::Inserted) => summary.inserted += 1,
+                Some(Applied::Removed) => summary.removed += 1,
+                Some(Applied::Heartbeat) => summary.heartbeats += 1,
+                Some(Applied::NotFound) | None => {}
+            }
+        }
+
+        summary
     }
 
     /// 表里有多少条（大厅要显示的条数）。
@@ -304,6 +637,11 @@ impl GraphwarServerBrokerHandler {
     pub fn is_empty(&self) -> bool {
         self.rooms.is_empty()
     }
+}
+
+/// 判断一条 broker JSON 事件是否为 `{"GameHeartbeat":{...}}` 保活帧。
+pub fn parse_game_heartbeat_event(text: &str) -> bool {
+    parse_frame_message(text).is_some_and(|raw| raw.kind == "GameHeartbeat")
 }
 
 /// 按名字取 [`FUNCTIONS`] 的一行。

@@ -94,7 +94,23 @@
 //!   `HashMap::insert` / `remove_entry` 与 `hash_one`，**推断**是它消费；
 //! * 断线后的重连：**没有**（与客户端侧一致，`docs/09` §11.4）。
 
-use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError, StreamRead};
+use std::io;
+use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+use crate::graphwar_stream_buffer::{
+    decode_len, GraphwarStreamBuffer, PeekRead, ReadError, StreamRead, WriteError,
+    LEN_PREFIX_LEN, MAX_MESSAGE_LEN,
+};
+
+/// Broker TCP 连接超时（秒）。
+///
+/// 档位：**逐位**（Linux 与 Android arm64 2.0.60 `GraphwarServerBrokerHandler::start` 线程体
+/// 均向 `TcpStream::connect_timeout` 传入 60 秒）。
+pub const CONNECT_TIMEOUT_SECS: u64 = 60;
+
+/// 单帧实时非阻塞读循环的最大帧数上限，防止极端流量阻塞 60 Hz 主线程。
+pub const MAX_FRAMES_PER_TICK: usize = 128;
 
 /// 模块路径（`.symtab` 的 mangled 前缀），用于交叉查证。
 ///
@@ -201,6 +217,120 @@ impl<S: PeekRead> ServerBrokerRequestConnectionClient<S> {
     /// 取走已榨出的事件（原版把 `Vec<GraphwarEvent>` 交出去，自己留空）。
     pub fn take_events(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.events)
+    }
+}
+
+/// 真实非阻塞 TCP 版 `ServerBrokerRequestConnectionClient`。
+///
+/// 与三平台原版 `ServerBrokerRequestConnectionClient` 行为对齐（**逐位**）：
+/// - 持有对端地址、`TcpStream` 与建连时间戳；
+/// - 构造时调用 `set_nonblocking(true)`；
+/// - `send_event` 走 `GraphwarStreamBuffer::write_event`（2 字节大端长度前缀 + JSON 负载）；
+/// - `process` 循环通过非阻塞 `TcpStream::peek` 判定整帧是否到齐：
+///   - `WouldBlock` 或半帧（字节不足）：结束本轮并返回 `Some(events)`（不是错误）；
+///   - `peek == 0`（对端关闭）、超长帧（`> MAX_MESSAGE_LEN`）或其它 IO 错误：返回 `None`，
+///     交由上层 `GraphwarServerBrokerHandler::process_live` 关闭连接并清空房间表。
+#[derive(Debug)]
+pub struct LiveTcpBrokerClient {
+    peer_addr: SocketAddr,
+    stream: TcpStream,
+    connected_at: Instant,
+    requested: bool,
+}
+
+impl LiveTcpBrokerClient {
+    /// 以指定超时建立到 broker 的 TCP 连接并设为非阻塞。
+    pub fn connect_timeout(addr: SocketAddr, timeout: Duration) -> io::Result<Self> {
+        let stream = TcpStream::connect_timeout(&addr, timeout)?;
+        Self::from_stream(stream, addr)
+    }
+
+    /// 接管已建立的 `TcpStream` 并设为非阻塞（对应原版 `ServerBrokerRequestConnectionClient::new`）。
+    pub fn from_stream(stream: TcpStream, peer_addr: SocketAddr) -> io::Result<Self> {
+        stream.set_nonblocking(true)?;
+        Ok(Self {
+            peer_addr,
+            stream,
+            connected_at: Instant::now(),
+            requested: false,
+        })
+    }
+
+    /// 对端 broker 地址。
+    pub fn peer_addr(&self) -> SocketAddr {
+        self.peer_addr
+    }
+
+    /// 建连单调时间戳。
+    pub fn connected_at(&self) -> Instant {
+        self.connected_at
+    }
+
+    /// 是否已经发送过首帧 `VersionInfo`。
+    pub fn requested(&self) -> bool {
+        self.requested
+    }
+
+    /// 发送一帧 `u16` 大端长度前缀 + 原始字节负载（复用 `GraphwarStreamBuffer::write_event`）。
+    pub fn send_event(&mut self, payload: &[u8]) -> Result<(), WriteError> {
+        GraphwarStreamBuffer::new(&mut self.stream).write_event(payload)
+    }
+
+    /// 发送 broker 首帧 `{"VersionInfo":{"version":...,"system":...}}` 并置位 `requested`。
+    pub fn send_version_info(&mut self, version: &str, system: &str) -> Result<(), WriteError> {
+        let frame = version_info_frame(version, system);
+        self.send_event(frame.as_bytes())?;
+        self.requested = true;
+        Ok(())
+    }
+
+    /// 非阻塞榨出当前已完整到达的全部帧。
+    ///
+    /// 返回值语义对齐原版 `ServerBrokerRequestConnectionClient::process`（**逐位**）：
+    /// - `Some(frames)`：连接仍然健康（空 Vec 表示当前无新帧或半帧等待中）；
+    /// - `None`：连接已断开（EOF）、收到超长帧或发生非 `WouldBlock` 的 socket 错误，
+    ///   上层应立即关闭并丢弃连接。
+    pub fn process(&mut self) -> Option<Vec<Vec<u8>>> {
+        let mut out = Vec::new();
+        let mut peek_buf = [0u8; LEN_PREFIX_LEN + MAX_MESSAGE_LEN];
+
+        for _ in 0..MAX_FRAMES_PER_TICK {
+            let mut hdr = [0u8; LEN_PREFIX_LEN];
+            match self.stream.peek(&mut hdr) {
+                Ok(0) => return None,
+                Ok(n) if n < LEN_PREFIX_LEN => break,
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => return None,
+            }
+
+            let msg_len = usize::from(decode_len(hdr));
+            if msg_len > MAX_MESSAGE_LEN {
+                return None;
+            }
+            let total = LEN_PREFIX_LEN + msg_len;
+            match self.stream.peek(&mut peek_buf[..total]) {
+                Ok(0) => return None,
+                Ok(n) if n < total => break,
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => return None,
+            }
+
+            let mut frame = vec![0u8; total];
+            match io::Read::read_exact(&mut self.stream, &mut frame) {
+                Ok(()) => out.push(frame[LEN_PREFIX_LEN..].to_vec()),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => return None,
+            }
+        }
+
+        Some(out)
+    }
+
+    /// 主动半关闭/全关闭底层 TCP 连接，加速对端与本端释放资源。
+    pub fn shutdown(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
     }
 }
 
