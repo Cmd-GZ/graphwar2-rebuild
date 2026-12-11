@@ -282,6 +282,358 @@ pub fn size_ratio(f: &Func) -> Option<f64> {
     f.x86.map(|_| f.x86_len as f64 / f.arm64_len as f64)
 }
 
+// ---------------------------------------------------------------------------
+// 活体纯 Rust 内核与彗星头绘制（Wave 4 Slice 2）
+// ---------------------------------------------------------------------------
+
+/// `Line2D::set_width` 实参（三平台一致）。
+pub const LINE_WIDTH: f32 = 0.125;
+
+/// `Line2D::set_joint_mode` 实参：`2` = `LineJointMode::ROUND`。
+pub const LINE_JOINT_MODE_ROUND: i32 = 2;
+
+/// `FunctionDrawer` 构造时的默认 `z_index`（随后由 `GraphwarPlane::init` 设为 `plane_z + 1`）。
+pub const DEFAULT_Z_INDEX: i32 = 1;
+
+/// `GraphwarPlane::draw` 揭示函数点时的速率（每 tick 30 点）。
+pub const REVEAL_POINTS_PER_TICK: f64 = 30.0;
+
+/// 查不到士兵归属或颜色时的兜底颜色：不透明红色 `(255, 0, 0)`。
+pub const MISSING_OWNER_COLOR_PACKED: u32 = 255;
+
+/// `FunctionDrawer::draw` 在每条曲线末端绘制的彗星头圆数量（5 个）。
+pub const COMET_CIRCLE_COUNT: usize = 5;
+
+/// 相邻两个彗星头圆在点列中的回退步长（5 个点）。
+pub const COMET_CIRCLE_STEP: usize = 5;
+
+/// 5 个彗星头圆从最前端向后的精确半径表（三平台一致）。
+pub const COMET_CIRCLE_RADII: [f32; COMET_CIRCLE_COUNT] = [0.13, 0.12, 0.11, 0.10, 0.09];
+
+/// `FunctionDrawer::draw` 传给 `draw_circle` 的 `filled` 参数。
+pub const COMET_FILLED: bool = true;
+
+/// `FunctionDrawer::draw` 传给 `draw_circle` 的 `width` 参数。
+pub const COMET_WIDTH: f32 = -1.0;
+
+/// `FunctionDrawer::draw` 传给 `draw_circle` 的 `antialiased` 参数。
+pub const COMET_ANTIALIASED: bool = false;
+
+/// 解包低 24 位 RGB 颜色（低字节 R、次字节 G、高字节 B，alpha 恒 1.0）。
+#[inline]
+pub fn unpack_rgb_color(packed: u32) -> [f32; 4] {
+    [
+        (packed & 255) as f32 / 255.0,
+        ((packed >> 8) & 255) as f32 / 255.0,
+        ((packed >> 16) & 255) as f32 / 255.0,
+        1.0,
+    ]
+}
+
+/// 根据小数 tick 与起飞 tick 计算本帧应当揭示的点数：`min(total, trunc((ftick - active_tick) * 30))`。
+#[inline]
+pub fn revealed_point_count(
+    fractional_tick: f64,
+    active_tick: u32,
+    total_points: usize,
+) -> usize {
+    let elapsed = fractional_tick - active_tick as f64;
+    let raw = if elapsed.is_finite() && elapsed > 0.0 {
+        (elapsed * REVEAL_POINTS_PER_TICK) as usize
+    } else {
+        0
+    };
+    raw.min(total_points)
+}
+
+/// `FunctionDrawer::draw` 为单条曲线末端生成的单个彗星头圆原语。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CometCircle {
+    pub pos: (f32, f32),
+    pub radius: f32,
+    pub color: [f32; 4],
+}
+
+/// 从一条 `Line2D` 已写入的点列中提取最多 5 个彗星头圆。
+///
+/// 依次取下标 `count - 1 - 5 * i`（`i = 0..5`），一旦下标小于 0 即提前中止；
+/// 颜色直接复用该曲线当前保存的 RGBA（含 `update_function_fade` 写入的透明度）。
+pub fn comet_head_circles(points: &[(f32, f32)], color: [f32; 4]) -> Vec<CometCircle> {
+    let count = points.len();
+    let mut out = Vec::with_capacity(COMET_CIRCLE_COUNT);
+    for (i, &radius) in COMET_CIRCLE_RADII.iter().enumerate() {
+        let back = 1 + COMET_CIRCLE_STEP * i;
+        if count < back {
+            break;
+        }
+        let idx = count - back;
+        out.push(CometCircle {
+            pos: points[idx],
+            radius,
+            color,
+        });
+    }
+    out
+}
+
+/// `FunctionDrawerCore` 面向引擎（或测试记录器）的宿主接缝。
+pub trait FunctionDrawerHost {
+    /// 构造一条 `Line2D`、设好默认颜色与 `z_index` 并挂入父平面，返回句柄。
+    fn create_line(&mut self, color: [f32; 4], z_index: i32) -> u64;
+    /// 向指定 `Line2D` 追加点（`index` 恒传 [`ADD_POINT_INDEX`] = `-1`）。
+    fn add_line_point(&mut self, line_handle: u64, pos: (f32, f32), index: i32);
+    /// 更新 `Line2D` 默认颜色（供 `update_function_fade` 改写透明度）。
+    fn set_line_default_color(&mut self, line_handle: u64, color: [f32; 4]);
+    /// 更新 `Line2D` 的 `z_index`。
+    fn set_line_z_index(&mut self, line_handle: u64, z_index: i32);
+    /// 更新 `Line2D` 的位置、线宽、缩放与接点样式。
+    fn set_line_transform(
+        &mut self,
+        line_handle: u64,
+        position: (f32, f32),
+        width: f32,
+        scale: (f32, f32),
+        joint_mode: i32,
+    );
+    /// 销毁 `Line2D` 子节点（`queue_free`）。
+    fn queue_free_line(&mut self, line_handle: u64);
+    /// 在父平面画布上绘制彗星头圆（`CanvasItem::draw_circle`）。
+    fn draw_circle(
+        &mut self,
+        pos: (f32, f32),
+        radius: f32,
+        color: [f32; 4],
+        filled: bool,
+        width: f32,
+        antialiased: bool,
+    );
+}
+
+#[derive(Clone, Debug)]
+struct FunctionLineEntry {
+    handle: u64,
+    color: [f32; 4],
+    points: Vec<(f32, f32)>,
+    written: usize,
+}
+
+/// 原版 `FunctionDrawer` 的活体纯 Rust 内核（普通字段结构体，非 `GodotClass`）。
+///
+/// 管理每名士兵的 `Line2D` 句柄、当前颜色（含淡出透明度）与已写入点数，
+/// 并直接对接活体 `GraphwarFunctionManager` / `SoldierTable` / `GraphwarColorManager`。
+#[derive(Clone, Debug)]
+pub struct FunctionDrawerCore {
+    lines: std::collections::BTreeMap<u32, FunctionLineEntry>,
+    z_index: i32,
+}
+
+impl Default for FunctionDrawerCore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FunctionDrawerCore {
+    /// 构造空的 `FunctionDrawerCore`（默认 `z_index = 1`）。
+    pub fn new() -> Self {
+        Self {
+            lines: std::collections::BTreeMap::new(),
+            z_index: DEFAULT_Z_INDEX,
+        }
+    }
+
+    /// 当前保存的 `z_index`。
+    pub fn z_index(&self) -> i32 {
+        self.z_index
+    }
+
+    /// 设置 `z_index` 并同步更新所有已建 `Line2D` 子节点。
+    pub fn set_z_index(&mut self, z_index: i32, host: &mut dyn FunctionDrawerHost) {
+        self.z_index = z_index;
+        for entry in self.lines.values() {
+            host.set_line_z_index(entry.handle, z_index);
+        }
+    }
+
+    /// 当前正在绘制的全部士兵/函数 ID（有序）。
+    pub fn get_all_functions(&self) -> Vec<u32> {
+        self.lines.keys().copied().collect()
+    }
+
+    /// 当前维护的 `Line2D` 数量。
+    pub fn line_count(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// 某条曲线已写入的点数。
+    pub fn written_points(&self, entity_id: u32) -> Option<usize> {
+        self.lines.get(&entity_id).map(|e| e.written)
+    }
+
+    /// 某条曲线当前保存的 RGBA 颜色（含最新淡出透明度）。
+    pub fn color_of(&self, entity_id: u32) -> Option<[f32; 4]> {
+        self.lines.get(&entity_id).map(|e| e.color)
+    }
+
+    /// 增量追加函数曲线点：仅补 `points[written..new_len]`，不变短、不重画。
+    ///
+    /// 若 `new_len > points.len()`，按原版切片越界语义触发 panic。
+    pub fn update_function(
+        &mut self,
+        entity_id: u32,
+        points: &[(f64, f64)],
+        new_len: usize,
+        packed_color: u32,
+        host: &mut dyn FunctionDrawerHost,
+    ) -> usize {
+        if !self.lines.contains_key(&entity_id) {
+            let color = unpack_rgb_color(packed_color);
+            let handle = host.create_line(color, self.z_index);
+            self.lines.insert(
+                entity_id,
+                FunctionLineEntry {
+                    handle,
+                    color,
+                    points: Vec::new(),
+                    written: 0,
+                },
+            );
+        }
+
+        let entry = self.lines.get_mut(&entity_id).expect("line entry ensured");
+        let Some(window) = append_window(entry.written, new_len) else {
+            return 0;
+        };
+
+        let slice = &points[window];
+        for &(x, y) in slice {
+            let pt = (x as f32, y as f32);
+            entry.points.push(pt);
+            host.add_line_point(entry.handle, pt, ADD_POINT_INDEX);
+        }
+        entry.written = new_len;
+        slice.len()
+    }
+
+    /// 更新指定曲线的透明度，同时写回内部颜色缓存（供 `draw` 彗星头继承）与 `Line2D`。
+    pub fn update_function_fade(
+        &mut self,
+        entity_id: u32,
+        alpha: f64,
+        host: &mut dyn FunctionDrawerHost,
+    ) -> bool {
+        let Some(entry) = self.lines.get_mut(&entity_id) else {
+            return false;
+        };
+        entry.color[3] = alpha as f32;
+        host.set_line_default_color(entry.handle, entry.color);
+        true
+    }
+
+    /// 移除并 `queue_free` 单条曲线。
+    pub fn remove_function(
+        &mut self,
+        entity_id: u32,
+        host: &mut dyn FunctionDrawerHost,
+    ) -> bool {
+        let Some(entry) = self.lines.remove(&entity_id) else {
+            return false;
+        };
+        host.queue_free_line(entry.handle);
+        true
+    }
+
+    /// 清空并 `queue_free` 全部曲线（供 `GraphwarPlane::clear_state` 与断线分支调用）。
+    pub fn clear_functions(&mut self, host: &mut dyn FunctionDrawerHost) -> usize {
+        let count = self.lines.len();
+        for (_, entry) in std::mem::take(&mut self.lines) {
+            host.queue_free_line(entry.handle);
+        }
+        count
+    }
+
+    /// 对所有曲线应用棋盘变换：居中 `(cx, cy)`、线宽 `0.125`、缩放 `(±scale, -scale)`、圆角接点 `2`。
+    pub fn update_transform(
+        &self,
+        cx: f32,
+        cy: f32,
+        scale: f32,
+        flip_x: bool,
+        host: &mut dyn FunctionDrawerHost,
+    ) -> usize {
+        let sx = if flip_x { -scale } else { scale };
+        let sy = -scale;
+        for entry in self.lines.values() {
+            host.set_line_transform(
+                entry.handle,
+                (cx, cy),
+                LINE_WIDTH,
+                (sx, sy),
+                LINE_JOINT_MODE_ROUND,
+            );
+        }
+        self.lines.len()
+    }
+
+    /// 执行原版 `FunctionDrawer::draw`：在每条曲线末端绘制最多 5 个递减半径的彗星头圆。
+    pub fn draw(&self, host: &mut dyn FunctionDrawerHost) -> usize {
+        let mut total = 0;
+        for entry in self.lines.values() {
+            for circle in comet_head_circles(&entry.points, entry.color) {
+                host.draw_circle(
+                    circle.pos,
+                    circle.radius,
+                    circle.color,
+                    COMET_FILLED,
+                    COMET_WIDTH,
+                    COMET_ANTIALIASED,
+                );
+                total += 1;
+            }
+        }
+        total
+    }
+
+    /// 按原版 `GraphwarPlane::draw` 的活体容器读取逻辑，从管理器同步活跃曲线、点揭示与淡出。
+    pub fn sync_from_function_manager(
+        &mut self,
+        func_mgr: &crate::graphwar_function_manager::GraphwarFunctionManager,
+        soldiers: &crate::graphwar_soldier_manager::SoldierTable,
+        colors: &crate::graphwar_color_manager::GraphwarColorManager,
+        tick: u32,
+        fractional_tick: f64,
+        host: &mut dyn FunctionDrawerHost,
+    ) -> usize {
+        let active = func_mgr.get_active_functions_on_tick(tick);
+        let existing = self.get_all_functions();
+        for id in existing {
+            if !active.contains(&id) {
+                self.remove_function(id, host);
+            }
+        }
+
+        let mut appended = 0;
+        for id in active {
+            let (Some(points), Some(active_tick)) = (
+                func_mgr.get_function_points(id),
+                func_mgr.get_function_active_tick(id),
+            ) else {
+                continue;
+            };
+            let new_len = revealed_point_count(fractional_tick, active_tick, points.len());
+            let packed_color = soldiers
+                .owner_of(id)
+                .and_then(|owner| colors.color_of(owner))
+                .map(|c| c.to_u32())
+                .unwrap_or(MISSING_OWNER_COLOR_PACKED);
+            appended += self.update_function(id, &points, new_len, packed_color, host);
+            let fade = func_mgr.get_function_fade_on_tick(id, tick);
+            self.update_function_fade(id, fade, host);
+        }
+        appended
+    }
+}
+
 
 // ===========================================================================
 // 原版方法体：原版 `FunctionDrawer` 的 gdext 节点类（`Control` 子类）（T57 从 `src/function_drawer.rs` 搬回）
@@ -405,22 +757,7 @@ use godot::classes::line_2d::LineJointMode;
 use godot::classes::{Control, IControl, Line2D, Node};
 use godot::prelude::*;
 
-use crate::function_drawer::{self, ADD_POINT_INDEX};
-
-/// `Line2D::set_width` 的实参：**0.125**。
-///
-/// 逐位：`update_transform`（x86 `0x499050`）的两个调用点 `0x49911c` / `0x49921c` 都是
-/// `movss xmm0, [rip-…] # 1baff8`，而 `.rodata 0x1baff8` 的 4 个字节是
-/// `00 00 00 3e` = `0x3e000000` = `0.125f32`：
-///
-/// ```text
-/// objdump -s --start-address=0x1baff0 --stop-address=0x1bb000 .reference/steam/2026-08-28/libgraphwarrust.so
-///  1baff0 63616c6c 4e6f6e65 0000003e 504f5354  callNone...>POST
-/// ```
-///
-/// ⚠️ **纯逻辑里没有这个常量**（`src/function_drawer.rs` 只记了"`set_width`×2"，没记实参），
-/// 所以它落在本文件里、带着地址——不是从别处抄的、也不是我方挑的。
-pub const LINE_WIDTH: f32 = 0.125;
+use crate::function_drawer::{self, ADD_POINT_INDEX, LINE_WIDTH};
 
 /// `Line2D::set_joint_mode` 的实参：**2** = `LINE_JOINT_ROUND`。
 ///

@@ -192,6 +192,208 @@ pub fn images_per_frame(create_from_data_per_update: usize) -> usize {
     UPDATE_CALLS_PER_FRAME * create_from_data_per_update
 }
 
+// ---------------------------------------------------------------------------
+// 活体纯 Rust 内核与 LA8 局部更新（Wave 4 Slice 2）
+// ---------------------------------------------------------------------------
+
+/// `Format::LA8` 的枚举值（Godot 4 中 `L8=0, LA8=1`）。
+pub const IMAGE_FORMAT_LA8: i64 = 1;
+
+/// 障碍像素的亮度分量：`0`（黑）。
+pub const OBSTACLE_LUMA: u8 = 0;
+
+/// 空像素的亮度分量：同样为 `0`。
+pub const EMPTY_LUMA: u8 = 0;
+
+/// 掩膜字节 → alpha（`!m`）：障碍字节 0 映射为不透明 255，空字节 255 映射为全透明 0。
+#[inline]
+pub fn alpha_of(mask_byte: u8) -> u8 {
+    !mask_byte
+}
+
+/// `Sprite2D.position = size * 0.5`。
+pub const SPRITE_POSITION_FACTOR: f32 = 0.5;
+
+/// `Sprite2D.scale` 除数：`size.x / 1000.0`。
+pub const SCALE_DIVISOR: f32 = 1000.0;
+
+/// `LA8` 单像素字节数（亮度 1 字节 + 透明度 1 字节）。
+pub const BYTES_PER_PIXEL: usize = 2;
+
+/// 整张 `1000 x 600` `LA8` 图像总字节数（1,200,000 字节）。
+pub const IMAGE_BYTES: usize =
+    crate::plane::CANVAS_W as usize * crate::plane::CANVAS_H as usize * BYTES_PER_PIXEL;
+
+/// 将整张障碍掩膜编码为 `LA8` 像素缓冲：每像素 `(L=0, A=!m)`。
+pub fn fill_pixels(mask: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(mask.len() * BYTES_PER_PIXEL);
+    for &m in mask {
+        out.push(OBSTACLE_LUMA);
+        out.push(alpha_of(m));
+    }
+}
+
+/// 按平面尺寸与左右镜像开关计算 `Sprite2D` 的 `(position, scale)`。
+///
+/// * `position = (size.x * 0.5, size.y * 0.5)`
+/// * `k = size.x / 1000.0`
+/// * `scale = (if flip_x { -k } else { k }, -k)`
+pub fn sprite_transform(size: (f32, f32), flip_x: bool) -> ((f32, f32), (f32, f32)) {
+    let k = size.0 / SCALE_DIVISOR;
+    let position = (
+        size.0 * SPRITE_POSITION_FACTOR,
+        size.1 * SPRITE_POSITION_FACTOR,
+    );
+    let scale = (if flip_x { -k } else { k }, -k);
+    (position, scale)
+}
+
+/// `ObstacleDrawerCore` 面向引擎（或测试记录器）的宿主接缝。
+pub trait ObstacleDrawerHost {
+    /// 首次更新：由整张 `LA8` 像素构建 `Image` / `ImageTexture` / `Sprite2D`，挂载到父平面并摆好变换。
+    fn create_texture_and_sprite(
+        &mut self,
+        width: u32,
+        height: u32,
+        format_la8: i64,
+        pixels: &[u8],
+        position: (f32, f32),
+        scale: (f32, f32),
+    );
+    /// 后续增量更新：仅更新 `Sprite2D` 变换并将修改后的 `LA8` 像素经 `ImageTexture::update` 上传。
+    fn update_texture_and_sprite(
+        &mut self,
+        width: u32,
+        height: u32,
+        format_la8: i64,
+        pixels: &[u8],
+        position: (f32, f32),
+        scale: (f32, f32),
+    );
+}
+
+/// 原版 `ObstacleDrawer` 的活体纯 Rust 内核（普通字段结构体，非 `GodotClass`）。
+///
+/// 首次调用 `update_rect` 时整幅构造 `1000 x 600` `LA8` 缓冲并建 `ImageTexture`/`Sprite2D`；
+/// 后续每次调用仅改写闭区间 `[min_x..=max_x] x [min_y..=max_y]`（裁剪至画布范围）内的
+/// alpha 通道字节，再上传纹理并同步 `Sprite2D` 变换。
+#[derive(Clone, Debug, Default)]
+pub struct ObstacleDrawerCore {
+    initialized: bool,
+    pixels: Vec<u8>,
+    last_position: (f32, f32),
+    last_scale: (f32, f32),
+}
+
+impl ObstacleDrawerCore {
+    /// 构造未初始化的 `ObstacleDrawerCore`。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 是否已完成首次纹理与 `Sprite2D` 初始化。
+    pub fn is_initialized(&self) -> bool {
+        self.initialized
+    }
+
+    /// 当前 CPU 侧 `LA8` 像素缓冲（初始化后长度恒为 `1_200_000`）。
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    /// 最近一次同步给 `Sprite2D` 的 `(position, scale)`。
+    pub fn last_transform(&self) -> ((f32, f32), (f32, f32)) {
+        (self.last_position, self.last_scale)
+    }
+
+    /// 读取指定画布像素的 alpha 通道值（越界或未初始化返回 `None`）。
+    pub fn pixel_alpha(&self, px: u32, py: u32) -> Option<u8> {
+        if !self.initialized || px >= crate::plane::CANVAS_W || py >= crate::plane::CANVAS_H {
+            return None;
+        }
+        let idx = (py as usize * crate::plane::CANVAS_W as usize + px as usize) * BYTES_PER_PIXEL
+            + 1;
+        self.pixels.get(idx).copied()
+    }
+
+    /// 执行一次原版 `ObstacleDrawer::update`：首次全量构建，后续按 `rect` 局部刷新 alpha 并上传。
+    ///
+    /// 返回本次改写的像素个数。
+    pub fn update_rect(
+        &mut self,
+        size: (f32, f32),
+        mask: &[u8],
+        rect: crate::graphwar_plane::PixelRect,
+        flip_x: bool,
+        host: &mut dyn ObstacleDrawerHost,
+    ) -> usize {
+        let w = crate::plane::CANVAS_W as usize;
+        let h = crate::plane::CANVAS_H as usize;
+        let (position, scale) = sprite_transform(size, flip_x);
+        self.last_position = position;
+        self.last_scale = scale;
+
+        if !self.initialized {
+            self.pixels.resize(IMAGE_BYTES, 0);
+            let limit = mask.len().min(w * h);
+            for (i, &m) in mask.iter().take(limit).enumerate() {
+                self.pixels[i * BYTES_PER_PIXEL] = OBSTACLE_LUMA;
+                self.pixels[i * BYTES_PER_PIXEL + 1] = alpha_of(m);
+            }
+            self.initialized = true;
+            host.create_texture_and_sprite(
+                crate::plane::CANVAS_W,
+                crate::plane::CANVAS_H,
+                IMAGE_FORMAT_LA8,
+                &self.pixels,
+                position,
+                scale,
+            );
+            return limit;
+        }
+
+        let y_start = rect.min_y.max(0);
+        let y_end = rect.max_y.min(h as i32 - 1);
+        let x_start = rect.min_x.max(0);
+        let x_end = rect.max_x.min(w as i32 - 1);
+        let mut updated = 0usize;
+        if y_start <= y_end && x_start <= x_end {
+            for y in y_start..=y_end {
+                let row = y as usize * w;
+                for x in x_start..=x_end {
+                    let pixel_idx = row + x as usize;
+                    if let Some(&m) = mask.get(pixel_idx) {
+                        self.pixels[pixel_idx * BYTES_PER_PIXEL + 1] = alpha_of(m);
+                        updated += 1;
+                    }
+                }
+            }
+        }
+        host.update_texture_and_sprite(
+            crate::plane::CANVAS_W,
+            crate::plane::CANVAS_H,
+            IMAGE_FORMAT_LA8,
+            &self.pixels,
+            position,
+            scale,
+        );
+        updated
+    }
+
+    /// 直接从活体 `ObstacleTable` 读取掩膜并按脏矩形刷新纹理。
+    pub fn update_from_table(
+        &mut self,
+        size: (f32, f32),
+        table: &crate::graphwar_obstacle_manager::ObstacleTable,
+        rect: crate::graphwar_plane::PixelRect,
+        flip_x: bool,
+        host: &mut dyn ObstacleDrawerHost,
+    ) -> usize {
+        self.update_rect(size, table.mask(), rect, flip_x, host)
+    }
+}
+
 
 // ===========================================================================
 // 原版方法体：原版 `ObstacleDrawer` 的 gdext 节点类（`Control` 子类）（T57 从 `src/obstacle_drawer.rs` 搬回）
@@ -402,7 +604,11 @@ use godot::classes::{Control, IControl, Image, ImageTexture, Node, Sprite2D, Tex
 use godot::obj::EngineEnum;
 use godot::prelude::*;
 
-use crate::obstacle_drawer as od;
+use crate::obstacle_drawer::{self as od, fill_pixels, sprite_transform};
+#[cfg(test)]
+use crate::obstacle_drawer::{
+    alpha_of, BYTES_PER_PIXEL, EMPTY_LUMA, IMAGE_BYTES, IMAGE_FORMAT_LA8, OBSTACLE_LUMA,
+};
 use crate::plane::{self, CANVAS_H, CANVAS_W, EMPTY};
 
 // ---------------------------------------------------------------------------
@@ -413,71 +619,6 @@ use crate::plane::{self, CANVAS_H, CANVAS_W, EMPTY};
 ///
 /// **逐位**：`0x422770` / `0x422d18` 的 `mov w3, #0x1`（见文件头 (b)）。
 pub const IMAGE_FORMAT: Format = Format::LA8;
-
-/// `Format::LA8` 的枚举值（GDScript 侧看到的就是这个数）。
-///
-/// Godot 4 的 `Image::Format`：`L8 = 0`、`LA8 = 1`、`R8 = 2`、`RG8 = 3`、`RGB8 = 4`、`RGBA8 = 5`。
-/// 验收脚本直接断言 `image_format() == 1`，抄错枚举会立刻红。
-pub const IMAGE_FORMAT_LA8: i64 = 1;
-
-/// 障碍像素的**亮度**分量：`0`（黑）。
-///
-/// **逐位**：`0x422cd4` 的 `sturb wzr, [x29,#-0xa8]`（push 之前那一半被清零），见文件头 (c)。
-pub const OBSTACLE_LUMA: u8 = 0;
-
-/// 空像素的亮度分量：同样是 `0`（那条 `sturb wzr` 对每个像素都执行）。
-pub const EMPTY_LUMA: u8 = 0;
-
-/// 掩膜字节 → alpha（`!m`，即 `255 - m`）。**逐位**：`0x422cd0` 的 `mvn w8, w23`。
-///
-/// 掩膜口径（`plane::rasterize` 的 `fill`）：`0x00` = 障碍、[`EMPTY`]（`0xFF`）= 空
-/// ⇒ 障碍处 alpha = `!0x00` = **255（不透明）**，空处 alpha = `!0xFF` = **0（全透明）**。
-pub fn alpha_of(mask_byte: u8) -> u8 {
-    !mask_byte
-}
-
-/// `Sprite2D.position = 平面尺寸 × 它`。**逐位**：`0x42260c` 的 `fmov s2, #0.5`。
-pub const SPRITE_POSITION_FACTOR: f32 = 0.5;
-
-/// `scale` 的分母：**平面的宽 / 1000**。**逐位**：`0x422630` 的 `mov w8, #0x447a0000`（1000.0f32）。
-pub const SCALE_DIVISOR: f32 = 1000.0;
-
-/// 一个像素几个字节：`LA8` = 亮度 1 + alpha 1。
-pub const BYTES_PER_PIXEL: usize = 2;
-
-/// 一张图多少字节（`1000 × 600 × 2` = 1,200,000）。
-pub const IMAGE_BYTES: usize = CANVAS_W as usize * CANVAS_H as usize * BYTES_PER_PIXEL;
-
-/// 掩膜 → `LA8` 像素（**纯函数**，单测与验收脚本用的是同一份）。
-///
-/// 对每个掩膜字节 `m`：`(L, A) = (0, !m)`（见文件头 (c)）。
-///
-/// `mask` 长度应为 [`CANVAS_W`] × [`CANVAS_H`]；`out` 会被重写成 `2 × mask.len()` 字节。
-/// 长度不匹配时按**较短的**那份算（不 panic：headless 里宁可少画也不 abort 整个进程）。
-pub fn fill_pixels(mask: &[u8], out: &mut Vec<u8>) {
-    out.clear();
-    out.reserve(mask.len() * BYTES_PER_PIXEL);
-    for &m in mask {
-        out.push(OBSTACLE_LUMA);
-        out.push(alpha_of(m));
-    }
-}
-
-/// 平面尺寸 + `flip_x` → `(position, scale)`。
-///
-/// 逐条对应文件头 (d)：
-///
-/// * `position = size * 0.5`；
-/// * `k = size.x / 1000`；
-/// * `scale = (flip_x ? -k : k, -k)`（y **永远**取负——游戏 y 向上、画布 y 向下）。
-///
-/// 返回的是 `Sprite2D` 该设的值（本类直接喂给 `set_position` / `set_scale`）。
-pub fn sprite_transform(size: (f32, f32), flip_x: bool) -> ((f32, f32), (f32, f32)) {
-    let k = size.0 / SCALE_DIVISOR;
-    let position = (size.0 * SPRITE_POSITION_FACTOR, size.1 * SPRITE_POSITION_FACTOR);
-    let scale = (if flip_x { -k } else { k }, -k);
-    (position, scale)
-}
 
 // ---------------------------------------------------------------------------
 // 2. 类本体（注册 + 虚方法 + 属性 + 方法）

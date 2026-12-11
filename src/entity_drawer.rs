@@ -833,6 +833,417 @@ pub const UNKNOWNS: [&str; 5] = [
     "ready 之后 +0x108 那个 bool 的真名",
 ];
 
+// ---------------------------------------------------------------------------
+// 活体容器读取接缝（Wave 4 Slice 2：直接消费 PlanePos/Life/Turn/Graphics/Name/Color/Texture）
+// ---------------------------------------------------------------------------
+
+/// `EntityDrawerCore` 面向引擎（或测试记录器）的宿主接缝。
+pub trait EntityDrawerHost {
+    fn queue_redraw(&mut self);
+    fn create_sprite(
+        &mut self,
+        entity_id: u32,
+        layer: EntityChildNode,
+        texture_path: &str,
+        texture_filter: i32,
+        flip_v: bool,
+    ) -> (u64, u32);
+    fn set_sprite_texture(&mut self, handle: u64, texture_path: &str) -> u32;
+    fn update_sprite(&mut self, handle: u64, transform: SpriteTransform, visible: bool);
+    fn set_sprite_visible(&mut self, handle: u64, visible: bool);
+    fn create_name_label(
+        &mut self,
+        entity_id: u32,
+        scene_path: &str,
+        text: &str,
+        color: Color,
+    ) -> (u64, Vec2);
+    fn get_name_label_min_size(&self, handle: u64) -> Vec2;
+    fn update_name_label(&mut self, handle: u64, layout: NameLabelLayout, visible: bool);
+    fn set_name_label_visible(&mut self, handle: u64, visible: bool);
+    fn queue_free_node(&mut self, handle: u64);
+    fn draw_set_transform(&mut self, position: Vec2, rotation: f32, scale: Vec2);
+    fn draw_arc(
+        &mut self,
+        center: Vec2,
+        radius: f64,
+        start_angle: f64,
+        end_angle: f64,
+        point_count: u32,
+        color: Color,
+        width: f64,
+        antialiased: bool,
+    );
+    fn draw_polygon(&mut self, points: &[Vec2], colors: &[Color]);
+}
+
+/// `EntityDrawerCore::process_live` 的活体管理器上下文。
+pub struct EntityProcessContext<'a> {
+    pub size: Vec2,
+    pub team_overview: u32,
+    pub show_names: bool,
+    pub pos_mgr: &'a crate::graphwar_plane_pos_manager::GraphwarPlanePosManager,
+    pub life: &'a crate::graphwar_life_manager::LifeState,
+    pub graphics: &'a crate::graphwar_graphics_manager::GraphwarGraphicsManager,
+    pub names: &'a crate::graphwar_name_manager::GraphwarNameManager,
+    pub colors: &'a crate::graphwar_color_manager::GraphwarColorManager,
+    pub soldiers: &'a crate::graphwar_soldier_manager::SoldierTable,
+    pub tick_handler: &'a crate::graphwar_tick_handler::GraphwarTickHandler,
+    pub textures: &'a crate::graphwar_texture_loader::GraphwarTextureLoader,
+}
+
+/// `EntityDrawerCore::draw_live` 的活体管理器上下文。
+pub struct EntityDrawContext<'a> {
+    pub size: Vec2,
+    pub team_overview: u32,
+    pub pos_mgr: &'a crate::graphwar_plane_pos_manager::GraphwarPlanePosManager,
+    pub life: &'a crate::graphwar_life_manager::LifeState,
+    pub turns: &'a crate::graphwar_turn_manager::GraphwarTurnManager,
+    pub soldiers: &'a crate::graphwar_soldier_manager::SoldierTable,
+    pub colors: &'a crate::graphwar_color_manager::GraphwarColorManager,
+    pub local_players: &'a [u32],
+    pub ai_players: &'a [u32],
+    pub closing_soldiers: &'a [u32],
+    pub tick_handler: &'a crate::graphwar_tick_handler::GraphwarTickHandler,
+}
+
+#[derive(Clone, Debug)]
+struct SpriteSlot {
+    handle: u64,
+    texture_path: String,
+    tex_width: u32,
+}
+
+/// 原版 `EntityDrawer` 的活体纯 Rust 内核。
+///
+/// 复原了原版 `dirty` 标志、`ready` 六条事件置脏、`process` 的存活精灵与名字标签更新、
+/// 死亡 60 tick 名字标签无条件淡出、4 组缓存随位置表 `retain` 清理与 `queue_free`，
+/// 以及 `draw` 的回合旋转弧与本地人类专属偏移三角绘制。
+#[derive(Clone, Debug)]
+pub struct EntityDrawerCore {
+    pub dirty: bool,
+    turn_start_ticks: std::collections::BTreeMap<u32, f64>,
+    sprites: std::collections::BTreeMap<(u32, u8), SpriteSlot>,
+    name_labels: std::collections::BTreeMap<u32, u64>,
+}
+
+impl Default for EntityDrawerCore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EntityDrawerCore {
+    /// 构造默认内核（`dirty = true`）。
+    pub fn new() -> Self {
+        Self {
+            dirty: true,
+            turn_start_ticks: std::collections::BTreeMap::new(),
+            sprites: std::collections::BTreeMap::new(),
+            name_labels: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// 置脏（供 `GraphwarPlane::clear_state`、`GraphwarPlane::update_entities`、`on_resized` 与后端事件闭包调用）。
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// 处理一条后端事件名：若属于 `READY_EVENTS` 六条之一则置脏并返回 `true`。
+    pub fn on_backend_event(&mut self, event_name: &str) -> bool {
+        if READY_EVENTS.contains(&event_name) {
+            self.dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 当前缓存的 `Sprite2D` 节点数。
+    pub fn sprite_node_count(&self) -> usize {
+        self.sprites.len()
+    }
+
+    /// 当前缓存的 `RichTextLabel` 名字节点数。
+    pub fn name_label_count(&self) -> usize {
+        self.name_labels.len()
+    }
+
+    /// 查询某实体在 `turn_start_ticks` 中记录的起始小数 tick。
+    pub fn turn_start_tick(&self, entity_id: u32) -> Option<f64> {
+        self.turn_start_ticks.get(&entity_id).copied()
+    }
+
+    /// 执行一次活体 `EntityDrawer::process`：同步精灵与名字标签、执行死亡淡出、清理已移除实体并请求重绘。
+    pub fn process_live(
+        &mut self,
+        ctx: &EntityProcessContext<'_>,
+        host: &mut dyn EntityDrawerHost,
+    ) {
+        use crate::graphwar_graphics_manager::GraphicsKind;
+
+        let positions = ctx.pos_mgr.positions_sorted();
+        let mut live_ids = std::collections::BTreeSet::new();
+
+        for (id, pos) in positions {
+            live_ids.insert(id);
+            let alive = ctx.life.get_alive(id) == 1;
+
+            if alive {
+                if self.dirty {
+                    for (layer_idx, (child_kind, gfx_kind)) in [
+                        (EntityChildNode::SkinSprite, GraphicsKind::Skin),
+                        (EntityChildNode::FaceSprite, GraphicsKind::Face),
+                        (EntityChildNode::HatSprite, GraphicsKind::Hat),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let tex_path = ctx
+                            .graphics
+                            .table(gfx_kind)
+                            .get(&id)
+                            .and_then(|name| match gfx_kind {
+                                GraphicsKind::Skin => ctx.textures.get_skin_texture(name),
+                                GraphicsKind::Face => ctx.textures.get_face_texture(name),
+                                GraphicsKind::Hat => ctx.textures.get_hat_texture(name),
+                            })
+                            .map(|s| s.as_str());
+
+                        let Some(tex_path) = tex_path else {
+                            continue;
+                        };
+
+                        let key = (id, layer_idx as u8);
+                        let (handle, tex_width) = match self.sprites.get_mut(&key) {
+                            Some(slot) => {
+                                if slot.texture_path != tex_path {
+                                    slot.tex_width = host.set_sprite_texture(slot.handle, tex_path);
+                                    slot.texture_path = tex_path.to_owned();
+                                }
+                                (slot.handle, slot.tex_width)
+                            }
+                            None => {
+                                let (handle, tex_width) = host.create_sprite(
+                                    id,
+                                    child_kind,
+                                    tex_path,
+                                    SPRITE_TEXTURE_FILTER,
+                                    SPRITE_FLIP_V,
+                                );
+                                self.sprites.insert(
+                                    key,
+                                    SpriteSlot {
+                                        handle,
+                                        texture_path: tex_path.to_owned(),
+                                        tex_width,
+                                    },
+                                );
+                                (handle, tex_width)
+                            }
+                        };
+
+                        let transform = sprite_transform(
+                            ctx.size,
+                            ctx.team_overview,
+                            tex_width,
+                            pos[0],
+                            pos[1],
+                        );
+                        host.update_sprite(handle, transform, true);
+                    }
+
+                    if ctx.show_names {
+                        let owner = ctx.soldiers.owner_of(id);
+                        let label_text = ctx
+                            .names
+                            .name_of(id)
+                            .or_else(|| owner.and_then(|o| ctx.names.name_of(o)));
+                        if let Some(text) = label_text {
+                            let label_color = owner
+                                .and_then(|o| ctx.colors.color_of(o))
+                                .or_else(|| ctx.colors.color_of(id))
+                                .map(|c| Color::from_packed_rgb(c.to_u32()))
+                                .unwrap_or_else(|| Color::from_packed_rgb(255));
+                            let (handle, min_size) = match self.name_labels.get(&id).copied() {
+                                Some(h) => (h, host.get_name_label_min_size(h)),
+                                None => {
+                                    let (h, min_size) = host.create_name_label(
+                                        id,
+                                        NAME_LABEL_SCENE,
+                                        text,
+                                        label_color,
+                                    );
+                                    self.name_labels.insert(id, h);
+                                    (h, min_size)
+                                }
+                            };
+                            let layout = name_label_layout(
+                                ctx.size,
+                                min_size,
+                                ctx.team_overview,
+                                pos[0],
+                                pos[1],
+                                1.0,
+                            );
+                            host.update_name_label(handle, layout, true);
+                        } else if let Some(&handle) = self.name_labels.get(&id) {
+                            host.set_name_label_visible(handle, false);
+                        }
+                    } else if let Some(&handle) = self.name_labels.get(&id) {
+                        host.set_name_label_visible(handle, false);
+                    }
+                }
+            } else {
+                if self.dirty {
+                    for layer_idx in 0u8..3 {
+                        if let Some(slot) = self.sprites.get(&(id, layer_idx)) {
+                            host.set_sprite_visible(slot.handle, false);
+                        }
+                    }
+                }
+                if let Some(&handle) = self.name_labels.get(&id) {
+                    if ctx.show_names {
+                        if let Some(death_tick) = ctx.life.get_death_tick(id) {
+                            let elapsed = ctx
+                                .tick_handler
+                                .current_tick
+                                .saturating_sub(death_tick);
+                            if elapsed < DEATH_FADE_TICKS {
+                                let alpha = death_alpha(elapsed);
+                                if alpha > 0.0 {
+                                    let min_size = host.get_name_label_min_size(handle);
+                                    let layout = name_label_layout(
+                                        ctx.size,
+                                        min_size,
+                                        ctx.team_overview,
+                                        pos[0],
+                                        pos[1],
+                                        alpha,
+                                    );
+                                    host.update_name_label(handle, layout, true);
+                                } else {
+                                    host.set_name_label_visible(handle, false);
+                                }
+                            } else {
+                                host.set_name_label_visible(handle, false);
+                            }
+                        } else {
+                            host.set_name_label_visible(handle, false);
+                        }
+                    } else {
+                        host.set_name_label_visible(handle, false);
+                    }
+                }
+            }
+        }
+
+        self.sprites.retain(|&(id, _), slot| {
+            if live_ids.contains(&id) {
+                true
+            } else {
+                host.queue_free_node(slot.handle);
+                false
+            }
+        });
+        self.name_labels.retain(|&id, &mut handle| {
+            if live_ids.contains(&id) {
+                true
+            } else {
+                host.queue_free_node(handle);
+                false
+            }
+        });
+
+        self.dirty = false;
+        host.queue_redraw();
+    }
+
+    /// 执行一次活体 `EntityDrawer::draw`：发棋盘变换，为存活且当回合实体绘制 3 段旋转弧，
+    /// 并为本地人类玩家的实体额外绘制 3 个偏移三角。
+    ///
+    /// 返回本次发出的弧与多边形原语总数。
+    pub fn draw_live(
+        &mut self,
+        ctx: &EntityDrawContext<'_>,
+        host: &mut dyn EntityDrawerHost,
+    ) -> usize {
+        let k = ctx.size.x as f32 / PIXELS_PER_UNIT_DIVISOR;
+        let sx = team_mirror_sign(ctx.team_overview) * k;
+        host.draw_set_transform(
+            Vec2::new(ctx.size.x * 0.5, ctx.size.y * 0.5),
+            0.0,
+            Vec2::new(sx as f64, (-k) as f64),
+        );
+
+        let ftick = ctx.tick_handler.get_fractional_tick();
+        self.turn_start_ticks
+            .retain(|id, _| ctx.closing_soldiers.contains(id));
+        for &id in ctx.closing_soldiers {
+            self.turn_start_ticks.entry(id).or_insert(ftick);
+        }
+
+        let mut emitted = 0usize;
+        for (id, pos) in ctx.pos_mgr.positions_sorted() {
+            if ctx.life.get_alive(id) != 1 || !ctx.turns.is_on_turn(id as i64) {
+                continue;
+            }
+            let owner = ctx.soldiers.owner_of(id);
+            let color = owner
+                .and_then(|o| ctx.colors.color_of(o))
+                .or_else(|| ctx.colors.color_of(id))
+                .map(|c| Color::from_packed_rgb(c.to_u32()))
+                .unwrap_or_else(|| Color::from_packed_rgb(255));
+            let is_local_human = owner
+                .is_some_and(|o| ctx.local_players.contains(&o) && !ctx.ai_players.contains(&o));
+
+            let input = EntityRingInput {
+                center: Vec2::new(pos[0], pos[1]),
+                pos_radius: pos[2],
+                v: ftick,
+                base: self.turn_start_ticks.get(&id).copied(),
+                color,
+            };
+
+            if is_local_human {
+                for prim in arrow_primitives(input) {
+                    if let Primitive::Polygon { points, colors } = prim {
+                        host.draw_polygon(&points, &colors);
+                        emitted += 1;
+                    }
+                }
+            }
+
+            for prim in ring_primitives(input) {
+                if let Primitive::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                    point_count,
+                    color,
+                    width,
+                    antialiased,
+                } = prim
+                {
+                    host.draw_arc(
+                        center,
+                        radius,
+                        start_angle,
+                        end_angle,
+                        point_count,
+                        color,
+                        width,
+                        antialiased,
+                    );
+                    emitted += 1;
+                }
+            }
+        }
+        emitted
+    }
+}
+
 
 // ===========================================================================
 // 原版方法体：原版 `EntityDrawer` 的 gdext 节点类（`Control` 子类）（T57 从 `src/entity_drawer.rs` 搬回）

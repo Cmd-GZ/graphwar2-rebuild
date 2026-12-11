@@ -2397,3 +2397,372 @@ pub const CLEAR_METHOD: &str = "clear";
 pub fn clear() -> &'static str {
     CLEAR_METHOD
 }
+
+// ---------------------------------------------------------------------------
+// 活体纯 Rust 内核与 FunctionInputHost（Wave 4 Slice 2：三平台逐位复原）
+// ---------------------------------------------------------------------------
+
+/// `OffsetLabel` 切换科学计数法的绝对值阈值（严格大于十万切换为 `{:.1e}`）。
+pub const OFFSET_SCIENTIFIC_THRESHOLD: f64 = 100_000.0;
+
+/// 微分方程模式 / 无队伍 / 无坐标时 `OffsetLabel` 显示的单空格占位文本。
+pub const OFFSET_EMPTY_TEXT: &str = " ";
+
+/// `OffsetLabel` 节点名（在 `force_update_cb` 中按名懒绑定）。
+pub const OFFSET_LABEL_NODE_NAME: &str = "OffsetLabel";
+
+/// `FxTextureButton` 节点名（在 `process` 中按 `FunctionMode` 同步图标）。
+pub const FX_BUTTON_NODE_NAME: &str = "FxTextureButton";
+
+/// `update_sizes` 使用的视口宽度除数。
+pub const FONT_SIZE_VIEWPORT_DIVISOR: i32 = 30;
+
+/// `update_sizes` 使用的单字符宽度估算系数。
+pub const FONT_SIZE_CHAR_WIDTH_FACTOR: f32 = 0.55;
+
+/// `gui_input` 中死键脱字符的 `key_label` 码位（ASCII 94 = `'^'`）。
+pub const KEY_LABEL_CARET: u32 = 94;
+
+/// C-07 上下方向键历史浏览的逐位核实结论：`GraphwarFunctionInput` 不处理上下键，
+/// 且全类对 `FunctionHistoryRecorder` 零引用。
+pub const HAS_ARROW_KEY_HISTORY_NAVIGATION: bool = false;
+
+/// `gui_input` 的完整 43 项死键合成 / Unicode 上标映射表（Linux 与 Windows 逐位一致）：
+/// 28 项拉丁脱字符/上标表 1 + 12 项 Unicode 上标表 2 + 3 项直接比较字符（`˙` / `Ẑ` / `ẑ`）。
+/// 命中任意项后按模板 `"^{}"` 格式化为 `"^<ascii>"` 插入光标处并 `accept_event()`。
+pub const CIRCUMFLEX_SUPERSCRIPT_FOLDS: [(char, char); 43] = [
+    // 表 1（28 项）
+    ('\u{00b2}', '2'), // ²
+    ('\u{00b3}', '3'), // ³
+    ('\u{00b7}', '.'), // ·
+    ('\u{00b9}', '1'), // ¹
+    ('\u{00c2}', 'A'), // Â
+    ('\u{00ca}', 'E'), // Ê
+    ('\u{00ce}', 'I'), // Î
+    ('\u{00d4}', 'O'), // Ô
+    ('\u{00db}', 'U'), // Û
+    ('\u{00e2}', 'a'), // â
+    ('\u{00ea}', 'e'), // ê
+    ('\u{00ee}', 'i'), // î
+    ('\u{00f4}', 'o'), // ô
+    ('\u{00fb}', 'u'), // û
+    ('\u{0108}', 'C'), // Ĉ
+    ('\u{0109}', 'c'), // ĉ
+    ('\u{011c}', 'G'), // Ĝ
+    ('\u{011d}', 'g'), // ĝ
+    ('\u{0124}', 'H'), // Ĥ
+    ('\u{0125}', 'h'), // ĥ
+    ('\u{0134}', 'J'), // Ĵ
+    ('\u{0135}', 'j'), // ĵ
+    ('\u{015c}', 'S'), // Ŝ
+    ('\u{015d}', 's'), // ŝ
+    ('\u{0174}', 'W'), // Ŵ
+    ('\u{0175}', 'w'), // ŵ
+    ('\u{0176}', 'Y'), // Ŷ
+    ('\u{0177}', 'y'), // ŷ
+    // 表 2（12 项）
+    ('\u{2070}', '0'), // ⁰
+    ('\u{2074}', '4'), // ⁴
+    ('\u{2075}', '5'), // ⁵
+    ('\u{2076}', '6'), // ⁶
+    ('\u{2077}', '7'), // ⁷
+    ('\u{2078}', '8'), // ⁸
+    ('\u{2079}', '9'), // ⁹
+    ('\u{207a}', '+'), // ⁺
+    ('\u{207b}', '-'), // ⁻
+    ('\u{207c}', '='), // ⁼
+    ('\u{207d}', '('), // ⁽
+    ('\u{207e}', ')'), // ⁾
+    // 直接比较（3 项）
+    ('\u{02d9}', '.'), // ˙
+    ('\u{1e90}', 'Z'), // Ẑ
+    ('\u{1e91}', 'z'), // ẑ
+];
+
+/// 查询 43 项完整脱字符/上标表。
+pub fn fold_circumflex_or_superscript(c: char) -> Option<char> {
+    CIRCUMFLEX_SUPERSCRIPT_FOLDS
+        .iter()
+        .find(|(from, _)| *from == c)
+        .map(|(_, to)| *to)
+}
+
+/// 原版 `GraphwarFunctionInput::gui_input` 的逐位按键判定：
+/// - 未按下或回声按键直接忽略（`None`）；
+/// - `key_label == '^'` 且 `unicode == 0`（死键脱字符）返回 `Some("^")`；
+/// - 其余按 `char::from_u32(unicode)` 查 43 项表，命中返回 `Some("^<ascii>")`；
+/// - 未命中（含上下方向键与普通 ASCII）返回 `None`，交由基类 `LineEdit` 处理。
+pub fn gui_input_key_action(
+    pressed: bool,
+    echo: bool,
+    key_label: u32,
+    unicode: u32,
+) -> Option<String> {
+    if !pressed || echo {
+        return None;
+    }
+    if key_label == KEY_LABEL_CARET && unicode == 0 {
+        return Some("^".to_owned());
+    }
+    let ch = char::from_u32(unicode)?;
+    fold_circumflex_or_superscript(ch).map(|ascii| format!("^{ascii}"))
+}
+
+/// 原版 `GraphwarFunctionInput::force_update_cb` 的 `OffsetLabel` 完整格式化公式：
+/// - `DiffEqFunction`、无队伍（`None`）或无坐标（`None`）时恒返回单空格 `" "`；
+/// - 否则调用 `GraphwarShotCalculator::calculate_function_offset_str(text, pos.x, pos.y, team == Team2)`；
+/// - 去掉空格后尝试解析为 `f64`，若 `|v| > 100_000.0` 则改写为 `" - {:.1e}"` / `" + {:.1e}"`；
+/// - 最终总是追加一个尾随空格 `' '`。
+pub fn format_offset_label(
+    text: &str,
+    pos: Option<crate::graphwar_plane_pos_manager::PlanePos>,
+    team: Option<crate::graphwar_team_manager::GraphwarTeam>,
+    function_mode: crate::graphwar_mode_manager::FunctionMode,
+) -> String {
+    if function_mode == crate::graphwar_mode_manager::FunctionMode::DiffEqFunction {
+        return OFFSET_EMPTY_TEXT.to_owned();
+    }
+    let (Some(pos), Some(team)) = (pos, team) else {
+        return OFFSET_EMPTY_TEXT.to_owned();
+    };
+    let flip = matches!(team, crate::graphwar_team_manager::GraphwarTeam::Team2);
+    let mut offset = crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function_offset_str(
+        text, pos[0], pos[1], flip,
+    );
+    let cleaned = strip_spaces(&offset);
+    if let Ok(v) = cleaned.parse::<f64>() {
+        if v.abs() > OFFSET_SCIENTIFIC_THRESHOLD {
+            let prefix = if v < 0.0 { " - " } else { " + " };
+            offset = format!("{prefix}{:.1e}", v.abs());
+        }
+    }
+    offset.push(' ');
+    offset
+}
+
+/// `FunctionInputCore::force_update_cb` 所需的活体上下文。
+pub struct FunctionInputForceUpdateContext<'a> {
+    pub text: &'a str,
+    pub input_width: f32,
+    pub viewport_width: f32,
+    pub active_soldier: Option<u32>,
+    pub pos_mgr: Option<&'a crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>,
+    pub soldiers: Option<&'a crate::graphwar_soldier_manager::SoldierTable>,
+    pub teams: Option<&'a crate::graphwar_team_manager::GraphwarTeamManager>,
+    pub modes: Option<&'a crate::graphwar_mode_manager::GraphwarModeManager>,
+}
+
+/// `FunctionInputCore::process` 所需的活体管理器上下文。
+pub struct FunctionInputProcessContext<'a> {
+    /// 当前游戏状态判别值（`2` = `GamePlaying`）。
+    pub game_state: u8,
+    pub turn_number: u32,
+    pub turns: &'a crate::graphwar_turn_manager::GraphwarTurnManager,
+    pub soldiers: &'a crate::graphwar_soldier_manager::SoldierTable,
+    pub functions: &'a crate::graphwar_function_manager::GraphwarFunctionManager,
+    pub modes: &'a crate::graphwar_mode_manager::GraphwarModeManager,
+    pub local_players: &'a [u32],
+    pub ai_players: &'a [u32],
+}
+
+/// `FunctionInputCore` 面向引擎（或测试记录器）的宿主接缝。
+pub trait FunctionInputHost {
+    fn connect_root_size_changed(&mut self, handler: &'static str);
+    fn connect_self_signal(&mut self, signal: &'static str, handler: &'static str);
+    fn get_text(&self) -> String;
+    fn set_text(&mut self, text: &str);
+    fn insert_text_at_caret(&mut self, text: &str);
+    fn set_editable(&mut self, editable: bool);
+    fn grab_focus(&mut self);
+    fn move_caret_end(&mut self);
+    fn accept_event(&mut self);
+    fn queue_redraw(&mut self);
+    fn call_deferred(&mut self, method: &'static str);
+    fn set_font_size_override(&mut self, font_size: i32);
+    fn set_offset_label_text(&mut self, text: &str);
+    fn set_fx_button_icon_mode(&mut self, mode: crate::graphwar_mode_manager::FunctionMode);
+    fn on_update_callback(&mut self, text: &str);
+    fn on_button_callback(&mut self, command: &'static str, text: &str);
+}
+
+/// 原版 `GraphwarFunctionInput` 的活体纯 Rust 内核。
+///
+/// 完整承载 `ready`、`on_size_changed`、`on_text_change`、`on_text_submitted`、
+/// `force_update_cb`、`process` 与 `gui_input` 的逐位控制流。
+#[derive(Clone, Debug, Default)]
+pub struct FunctionInputCore {
+    pub last_turn_number: Option<u32>,
+    pub last_function_mode: Option<crate::graphwar_mode_manager::FunctionMode>,
+    pub last_offset_text: String,
+    pub last_font_size: i32,
+}
+
+impl FunctionInputCore {
+    /// 构造空状态。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 原版 `ready`：连接根窗口 `size_changed`、立即计算字号、连接自身 `text_changed` 与 `text_submitted`。
+    pub fn ready(
+        &mut self,
+        input_width: f32,
+        viewport_width: f32,
+        host: &mut dyn FunctionInputHost,
+    ) {
+        host.connect_root_size_changed("on_size_changed");
+        self.apply_update_sizes(input_width, viewport_width, host);
+        host.connect_self_signal("text_changed", "on_text_change");
+        host.connect_self_signal("text_submitted", "on_text_submitted");
+    }
+
+    /// 原版 `on_size_changed`：直接调用 `update_sizes`。
+    pub fn on_size_changed(
+        &mut self,
+        input_width: f32,
+        viewport_width: f32,
+        host: &mut dyn FunctionInputHost,
+    ) -> i32 {
+        self.apply_update_sizes(input_width, viewport_width, host)
+    }
+
+    /// 原版 `update_sizes`：按当前文本 UTF-8 字节数、控件宽度与视口宽度计算并写入 `font_size`。
+    pub fn apply_update_sizes(
+        &mut self,
+        input_width: f32,
+        viewport_width: f32,
+        host: &mut dyn FunctionInputHost,
+    ) -> i32 {
+        let text = host.get_text();
+        let font_size = update_sizes(&text, input_width, viewport_width);
+        self.last_font_size = font_size;
+        host.set_font_size_override(font_size);
+        font_size
+    }
+
+    /// 原版 `on_text_change`：直接转交 `force_update_cb`。
+    pub fn on_text_change(
+        &mut self,
+        ctx: &FunctionInputForceUpdateContext<'_>,
+        host: &mut dyn FunctionInputHost,
+    ) -> String {
+        self.force_update_cb(ctx, host)
+    }
+
+    /// 原版 `on_text_submitted`：向按钮回调派发 `"fire"`（文本原样传递），随后调用 `grab_focus()`。
+    pub fn on_text_submitted(&mut self, text: &str, host: &mut dyn FunctionInputHost) {
+        let (method, raw) = submit_intent(text);
+        host.on_button_callback(method, raw);
+        host.grab_focus();
+    }
+
+    /// 原版 `force_update_cb`：触发更新回调、按当前士兵位置/队伍/函数模式刷新 `OffsetLabel`，再刷新字号。
+    pub fn force_update_cb(
+        &mut self,
+        ctx: &FunctionInputForceUpdateContext<'_>,
+        host: &mut dyn FunctionInputHost,
+    ) -> String {
+        host.on_update_callback(ctx.text);
+
+        let function_mode = ctx
+            .modes
+            .map(|m| m.function_mode)
+            .unwrap_or(crate::graphwar_mode_manager::FunctionMode::NormalFunction);
+        let pos = ctx
+            .active_soldier
+            .and_then(|sid| ctx.pos_mgr.and_then(|p| p.get_position(sid)));
+        let team = ctx
+            .active_soldier
+            .and_then(|sid| ctx.soldiers.and_then(|s| s.owner_of(sid)))
+            .and_then(|owner| ctx.teams.and_then(|t| t.get_team(owner)));
+
+        let label = format_offset_label(ctx.text, pos, team, function_mode);
+        self.last_offset_text = label.clone();
+        host.set_offset_label_text(&label);
+        self.apply_update_sizes(ctx.input_width, ctx.viewport_width, host);
+        label
+    }
+
+    /// 原版 `process`：
+    /// 1. 当 `FunctionMode` 变化时刷新 `FxTextureButton` 图标（去重缓存）；
+    /// 2. 扫描当前回合士兵，判断是否存在本地人类玩家控制的在场士兵；
+    /// 3. 非本地人类回合：同步对方/AI 文本（仅变化时写入）、`set_editable(false)`、`move_caret_end()`、
+    ///    `call_deferred("force_update_cb")`、`queue_redraw()`（若无在场士兵则仅 `set_editable(false)`）；
+    /// 4. 本地人类回合且进入新回合（`game_state == 2 && last_turn_number != Some(turn_number)`）：
+    ///    更新 `last_turn_number`，同步文本，依次 `set_editable(false)` -> `set_editable(true)` -> `grab_focus()` -> `call_deferred("force_update_cb")`。
+    pub fn process(
+        &mut self,
+        ctx: &FunctionInputProcessContext<'_>,
+        host: &mut dyn FunctionInputHost,
+    ) {
+        let mode = ctx.modes.function_mode;
+        if self.last_function_mode != Some(mode) {
+            host.set_fx_button_icon_mode(mode);
+            self.last_function_mode = Some(mode);
+        }
+
+        let should_enable_for_new_turn =
+            ctx.game_state == 2 && self.last_turn_number != Some(ctx.turn_number);
+
+        let mut active_soldier: Option<u32> = None;
+        let mut is_local_human = false;
+        for sid_i64 in ctx.turns.get_current_turn_soldiers() {
+            let Ok(sid) = u32::try_from(sid_i64) else {
+                continue;
+            };
+            active_soldier = Some(sid);
+            if let Some(owner) = ctx.soldiers.owner_of(sid) {
+                if ctx.local_players.contains(&owner) && !ctx.ai_players.contains(&owner) {
+                    is_local_human = true;
+                    break;
+                }
+            }
+        }
+
+        if !is_local_human {
+            if let Some(sid) = active_soldier {
+                let target_text = ctx.functions.get_function_text(sid).unwrap_or_default();
+                if host.get_text() != target_text {
+                    host.set_text(&target_text);
+                    host.queue_redraw();
+                }
+                host.set_editable(false);
+                host.move_caret_end();
+                host.call_deferred(REFRESH_METHOD);
+                host.queue_redraw();
+            } else {
+                host.set_editable(false);
+            }
+        } else if should_enable_for_new_turn {
+            self.last_turn_number = Some(ctx.turn_number);
+            if let Some(sid) = active_soldier {
+                let target_text = ctx.functions.get_function_text(sid).unwrap_or_default();
+                if host.get_text() != target_text {
+                    host.set_text(&target_text);
+                }
+            }
+            host.set_editable(false);
+            host.set_editable(true);
+            host.grab_focus();
+            host.call_deferred(REFRESH_METHOD);
+        }
+    }
+
+    /// 原版 `gui_input`：死键 `'^'` 或 43 项脱字符/上标字符命中时插入并 `call_deferred("force_update_cb")` + `accept_event()`。
+    pub fn gui_input(
+        &mut self,
+        pressed: bool,
+        echo: bool,
+        key_label: u32,
+        unicode: u32,
+        host: &mut dyn FunctionInputHost,
+    ) -> bool {
+        let Some(inserted) = gui_input_key_action(pressed, echo, key_label, unicode) else {
+            return false;
+        };
+        host.insert_text_at_caret(&inserted);
+        host.call_deferred(REFRESH_METHOD);
+        host.accept_event();
+        true
+    }
+}

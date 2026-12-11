@@ -389,6 +389,91 @@ pub fn line_count(mode: AxisMode) -> usize {
     minor as usize + major as usize + axes
 }
 
+// ---------------------------------------------------------------------------
+// 活体容器读取接缝（Wave 4 Slice 2：供 GraphwarPlane 推送 ModeManager::axis_mode）
+// ---------------------------------------------------------------------------
+
+/// `AxisDrawer` 绘制原语宿主：将 [`axis_primitives`] 的三条 `CanvasItem` 原语落到真实节点或测试记录器。
+pub trait AxisDrawerHost {
+    fn draw_set_transform(&mut self, position: Vec2, rotation: f32, scale: Vec2);
+    fn draw_rect(
+        &mut self,
+        rect: Rect2,
+        color: Color,
+        filled: bool,
+        width: f32,
+        antialiased: bool,
+    );
+    fn draw_line(&mut self, from: Vec2, to: Vec2, color: Color, width: f32, antialiased: bool);
+}
+
+/// 原版 `AxisDrawer` 的活体纯 Rust 内核。
+///
+/// 原版 `AxisDrawer` 仅持有一个 `axis_mode: AxisMode` 字段（由 `GraphwarPlane::draw`
+/// 每帧从 `GraphwarModeManager` 同步写入），并在 `draw` 中按该模式发出白底与网格线。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AxisDrawerCore {
+    pub axis_mode: AxisMode,
+}
+
+impl AxisDrawerCore {
+    /// 构造默认实例（`AxisMode::NoAxis`）。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 写入当前坐标轴模式（对应 `GraphwarPlane::draw` 末尾向 `AxisDrawer` 写模式字段）。
+    pub fn set_axis_mode(&mut self, mode: AxisMode) {
+        self.axis_mode = mode;
+    }
+
+    /// 读取当前坐标轴模式。
+    pub fn axis_mode(&self) -> AxisMode {
+        self.axis_mode
+    }
+
+    /// 直接从活体 `GraphwarModeManager` 拉取 `axis_mode` 并更新自身状态。
+    pub fn sync_from_mode_manager(
+        &mut self,
+        mode_mgr: &crate::graphwar_mode_manager::GraphwarModeManager,
+    ) -> AxisMode {
+        self.axis_mode = mode_mgr.axis_mode;
+        self.axis_mode
+    }
+
+    /// 生成当前模式下的完整图元清单。
+    pub fn draw_primitives(&self, size: Vec2) -> Vec<Primitive> {
+        axis_primitives(self.axis_mode, size)
+    }
+
+    /// 执行一次 `AxisDrawer::draw`，按原版顺序向宿主发出全部图元。
+    pub fn draw(&self, size: Vec2, host: &mut dyn AxisDrawerHost) {
+        for prim in self.draw_primitives(size) {
+            match prim {
+                Primitive::SetTransform {
+                    position,
+                    rotation,
+                    scale,
+                } => host.draw_set_transform(position, rotation, scale),
+                Primitive::Rect {
+                    rect,
+                    color,
+                    filled,
+                    width,
+                    antialiased,
+                } => host.draw_rect(rect, color, filled, width, antialiased),
+                Primitive::Line {
+                    from,
+                    to,
+                    color,
+                    width,
+                    antialiased,
+                } => host.draw_line(from, to, color, width, antialiased),
+            }
+        }
+    }
+}
+
 // 判别值 = 变体声明顺序（见 [`AxisMode`] 的档位说明）。
 const _: () = {
     assert!(AxisMode::NoAxis as u8 == 0);

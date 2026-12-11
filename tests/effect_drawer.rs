@@ -9,14 +9,15 @@
 
 use gw2_rebuild::effect_drawer::{
     alpha_at, draw_transform, effect_data_offset, effect_primitive, frame_primitives,
-    polygon_alpha, step_effects, ticks_for_delta, Color, EffectData, Phase, Primitive, ProcessStep,
-    Vec2D, ALPHA_GAIN, ALPHA_PHASE6, ANTIALIASED, CLASS_NAME, COLOR_PHASE0, COLOR_PHASE23,
-    COLOR_PHASE45, COLOR_PHASE6, DRAW_VADDR, EFFECT_STRIDE, FIXED_STEP_SECONDS, HALF, INFO_CLOSURE_VADDR,
-    PHASE_TICKS, PROCESS_STEPS, PROCESS_VADDR, RADIUS_LARGE, RADIUS_SMALL, READY_SUBSCRIPTIONS,
-    READY_VADDR, SCALE_DIVISOR, STATE_TERMINAL_MASK, STEP_EFFECT_VADDR, SUBSCRIBED_EVENTS,
-    TICK_CLOSURE_VADDR, TICKS_PER_SECOND, TIME_PROBE_LOCATION, TIME_PROBE_THRESHOLD_NS,
-    WIDTH_UNUSED,
+    polygon_alpha, step_effects, ticks_for_delta, Color, EffectData, EffectGroup, Particle, Phase,
+    Primitive, ProcessStep, Vec2D, ALPHA_GAIN, ALPHA_PHASE6, ANTIALIASED, CLASS_NAME,
+    COLOR_PHASE0, COLOR_PHASE23, COLOR_PHASE45, COLOR_PHASE6, DRAW_VADDR, EFFECT_STRIDE,
+    FIXED_STEP_SECONDS, INFO_CLOSURE_VADDR, PHASE_TICKS, PROCESS_STEPS, PROCESS_VADDR,
+    RADIUS_LARGE, RADIUS_SMALL, READY_SUBSCRIPTIONS, READY_VADDR, SCALE_DIVISOR,
+    STATE_TERMINAL_MASK, STEP_EFFECT_VADDR, SUBSCRIBED_EVENTS, TICK_CLOSURE_VADDR,
+    TICKS_PER_SECOND, TIME_PROBE_LOCATION, TIME_PROBE_THRESHOLD_NS, WIDTH_UNUSED,
 };
+use gw2_rebuild::graphwar_effect_manager::EffectType;
 
 // ---------------------------------------------------------------------------
 // 地址与接线
@@ -130,8 +131,21 @@ fn effect_data_layout_is_48_bytes() {
 
 #[test]
 fn effect_data_uses_48_bytes_of_rust() {
-    // 我们的结构体不必须逐位等价，但至少不能比原版大
-    assert!(std::mem::size_of::<EffectData>() <= EFFECT_STRIDE as usize);
+    // C-05 收口：48 B 粒子元素是 `Particle`，56 B 组结构是 `EffectData` (= `EffectGroup`)。
+    assert!(std::mem::size_of::<Particle>() <= EFFECT_STRIDE as usize);
+    assert_eq!(EffectData::GROUP_SIZE_BYTES, 56);
+    assert_eq!(EffectData::PARTICLE_STRIDE_BYTES, 48);
+    // 编译期类型同一性断言：`EffectData` 与 `EffectGroup` 是同一个类型。
+    fn same_type<T>(_: &T, _: &T) {}
+    let g = EffectData::single_particle(
+        Vec2D::ZERO,
+        Particle::new(Vec2D::ZERO, 0, 10, Phase::CircleSmall),
+        0,
+        0,
+        10,
+    );
+    let g2: EffectGroup = g.clone();
+    same_type(&g, &g2);
 }
 
 // ---------------------------------------------------------------------------
@@ -141,7 +155,7 @@ fn effect_data_uses_48_bytes_of_rust() {
 #[test]
 fn lifetime_uses_start_plus_duration() {
     // 0x4e1950：edx = start + duration; cmp edx, now; jb 跳过绘制
-    let e = EffectData::new(Vec2D::new(1.0, 2.0), 100, 30, Phase::CircleSmall);
+    let e = Particle::new(Vec2D::new(1.0, 2.0), 100, 30, Phase::CircleSmall);
     assert!(e.is_alive_at(100));
     assert!(e.is_alive_at(130)); // start + duration 那一刻还画
     assert!(!e.is_alive_at(131)); // 下一秒就不画了
@@ -171,7 +185,7 @@ fn alpha_fades_linearly_to_zero() {
 
 #[test]
 fn step_integrates_with_fixed_1_over_600() {
-    let mut fx = [EffectData {
+    let mut fx = [Particle {
         pos: Vec2D::new(0.0, 0.0),
         vel: Vec2D::new(600.0, -600.0), // 600 单位/秒 ⇒ 每子步 1 单位
         start_tick: 0,
@@ -183,7 +197,7 @@ fn step_integrates_with_fixed_1_over_600() {
     assert!((fx[0].pos.x - 10.0).abs() < 1e-9);
     assert!((fx[0].pos.y + 10.0).abs() < 1e-9);
 
-    let mut fx2 = [EffectData {
+    let mut fx2 = [Particle {
         pos: Vec2D::new(0.0, 0.0),
         vel: Vec2D::new(600.0, 0.0),
         start_tick: 0,
@@ -198,7 +212,7 @@ fn step_integrates_with_fixed_1_over_600() {
 #[test]
 fn step_stops_on_obstacle() {
     // 0x4eb585 call is_obstacle + 0x4eb592 movupd [r13],xmm0（清零速度）
-    let mut fx = [EffectData {
+    let mut fx = [Particle {
         pos: Vec2D::new(0.0, 0.0),
         vel: Vec2D::new(600.0, 0.0),
         start_tick: 0,
@@ -237,14 +251,14 @@ fn step_advances_terminal_and_non_terminal_phases_differently() {
     }
 
     // delta <= 0 的快路径：到期就把 2 推到 3、其余推到 6，并把 start_tick 加 600
-    let mut fx = [EffectData::new(Vec2D::ZERO, 0, 600, Phase::CircleLargeA)];
+    let mut fx = [Particle::new(Vec2D::ZERO, 0, 600, Phase::CircleLargeA)];
     step_effects(&mut fx, 0, 0.0, |_| false);
     assert_eq!(fx[0].phase, Phase::CircleLargeB); // 2 → 3（mov byte [rbx+rax+0x28],3 @ 0x4eb4f6）
     assert!(fx[0].phase.is_terminal(), "3 恰好在 0x5b 掩码里：换到 3 之后就落地不再推进");
     assert_eq!(fx[0].start_tick, PHASE_TICKS); // start += 0x258（add edx,0x258 @ 0x4eb4c2）
 
     // 还没到期（start_tick > elapsed）时什么都不变
-    let mut fx = [EffectData::new(Vec2D::ZERO, 100, 600, Phase::CircleLargeA)];
+    let mut fx = [Particle::new(Vec2D::ZERO, 100, 600, Phase::CircleLargeA)];
     step_effects(&mut fx, 0, 0.0, |_| false);
     assert_eq!(fx[0].phase, Phase::CircleLargeA);
     assert_eq!(fx[0].start_tick, 100);
@@ -257,7 +271,7 @@ fn step_advances_terminal_and_non_terminal_phases_differently() {
 #[test]
 fn per_phase_primitives() {
     let size = (1600.0, 900.0);
-    let mk = |phase: Phase| EffectData::new(Vec2D::new(3.0, -2.0), 0, 100, phase);
+    let mk = |phase: Phase| Particle::new(Vec2D::new(3.0, -2.0), 0, 100, phase);
 
     // 相位 0：小圆 r=0.05，(0.6,0.6,0.1, α)
     match effect_primitive(&mk(Phase::CircleSmall), 0, true, size).unwrap() {
@@ -323,7 +337,7 @@ fn per_phase_primitives() {
 
 #[test]
 fn expired_effects_are_not_drawn() {
-    let e = EffectData::new(Vec2D::ZERO, 10, 20, Phase::CircleSmall);
+    let e = Particle::new(Vec2D::ZERO, 10, 20, Phase::CircleSmall);
     assert!(effect_primitive(&e, 30, true, (1600.0, 900.0)).is_some());
     assert!(effect_primitive(&e, 31, true, (1600.0, 900.0)).is_none());
 }
@@ -332,10 +346,10 @@ fn expired_effects_are_not_drawn() {
 fn frame_starts_with_one_transform() {
     let size = (1600.0, 900.0);
     let fx = [
-        EffectData::new(Vec2D::new(0.0, 0.0), 0, 100, Phase::CircleSmall),
-        EffectData::new(Vec2D::new(1.0, 1.0), 0, 100, Phase::LineA),
+        Particle::new(Vec2D::new(0.0, 0.0), 0, 100, Phase::CircleSmall),
+        Particle::new(Vec2D::new(1.0, 1.0), 0, 100, Phase::LineA),
         // 过期的一条不应该出现在帧里
-        EffectData::new(Vec2D::new(2.0, 2.0), 0, 1, Phase::CircleSmall),
+        Particle::new(Vec2D::new(2.0, 2.0), 0, 1, Phase::CircleSmall),
     ];
     let prims = frame_primitives(&fx, 50, true, size);
     assert_eq!(prims.len(), 1 + 2);
@@ -367,4 +381,184 @@ fn phase_table_has_seven_entries() {
     assert_eq!(circles, 4);
     // antialiased 恒为 false（每个调用点前 xor ecx,ecx）
     assert!(!ANTIALIASED);
+}
+
+// ---------------------------------------------------------------------------
+// C-05 收口真值对拍：56 B `EffectData` (= `EffectGroup`) 构造 + 603 组原生 step 真值
+// ---------------------------------------------------------------------------
+
+fn hex_f64(hex: &str) -> f64 {
+    f64::from_bits(u64::from_str_radix(hex, 16).expect("valid 64-bit hex"))
+}
+
+#[test]
+fn c05_effect_data_construction_matches_windows_truth_fixture() {
+    let raw = std::fs::read_to_string("fixtures/windows_effect_construction.json")
+        .expect("read fixtures/windows_effect_construction.json");
+    let root: serde_json::Value = serde_json::from_str(&raw).expect("parse construction fixture");
+    let probe = &root["native_constructor_probe"];
+    let cx = probe["input"]["center_x"].as_f64().unwrap();
+    let cy = probe["input"]["center_y"].as_f64().unwrap();
+    let source_start_tick = probe["input"]["source_start_tick"].as_u64().unwrap() as u32;
+    let cases = probe["controlled_uniform_cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+
+    for case in cases {
+        let kind_code = case["kind"].as_u64().unwrap() as u8;
+        let kind = EffectType::from_code(kind_code).expect("valid EffectType");
+        let uniform = case["uniform"].as_f64().unwrap();
+        let meta = &case["metadata"];
+
+        let group = EffectData::new(Vec2D::new(cx, cy), kind, source_start_tick, || uniform);
+        assert_eq!(group.particles.len(), meta["particle_count"].as_u64().unwrap() as usize);
+        assert_eq!(group.center.x.to_bits(), hex_f64(meta["center_x_bits"].as_str().unwrap()).to_bits());
+        assert_eq!(group.center.y.to_bits(), hex_f64(meta["center_y_bits"].as_str().unwrap()).to_bits());
+        assert_eq!(group.source_start_tick, meta["source_tick"].as_u64().unwrap() as u32);
+        assert_eq!(group.fade_start_delay(), meta["raw_group_2c"].as_u64().unwrap() as u32);
+        assert_eq!(group.fade_duration(), meta["raw_group_30"].as_u64().unwrap() as u32);
+
+        for sample in case["first_particle_per_group"].as_array().unwrap() {
+            let idx = sample["index"].as_u64().unwrap() as usize;
+            let expected = &sample["particle"];
+            let got = group.particles[idx];
+            assert_eq!(
+                got.pos.x.to_bits(),
+                hex_f64(expected["x_bits"].as_str().unwrap()).to_bits(),
+                "kind={kind_code} u={uniform} idx={idx} pos.x"
+            );
+            assert_eq!(
+                got.pos.y.to_bits(),
+                hex_f64(expected["y_bits"].as_str().unwrap()).to_bits(),
+                "kind={kind_code} u={uniform} idx={idx} pos.y"
+            );
+            let exp_vx = hex_f64(expected["vx_bits"].as_str().unwrap());
+            let exp_vy = hex_f64(expected["vy_bits"].as_str().unwrap());
+            // 注：Windows 原生 `fsincos`（x87 80 位，见 CONFLICTS.md C-12）在 π/2、3π/2 上
+            // 与 IEEE 754 f64 `cos` 存在 ~3e-20 误差；此处用 1e-15 容差对拍速度分量，其余字段全部逐位对拍。
+            assert!(
+                (got.vel.x - exp_vx).abs() < 1e-15,
+                "kind={kind_code} u={uniform} idx={idx} vel.x got={} exp={}",
+                got.vel.x,
+                exp_vx
+            );
+            assert!(
+                (got.vel.y - exp_vy).abs() < 1e-15,
+                "kind={kind_code} u={uniform} idx={idx} vel.y got={} exp={}",
+                got.vel.y,
+                exp_vy
+            );
+            assert_eq!(got.start_tick, expected["start_tick"].as_u64().unwrap() as u32);
+            assert_eq!(got.duration_ticks, expected["duration_ticks"].as_u64().unwrap() as u32);
+            assert_eq!(got.phase as u8, expected["phase"].as_u64().unwrap() as u8);
+        }
+    }
+}
+
+#[test]
+fn c05_effect_data_step_matches_all_603_windows_truth_cases() {
+    let raw = std::fs::read_to_string("fixtures/windows_effect_step_truth.json")
+        .expect("read fixtures/windows_effect_step_truth.json");
+    let root: serde_json::Value = serde_json::from_str(&raw).expect("parse step fixture");
+    let alloc = &root["allocation"];
+    assert_eq!(alloc["root_bytes"].as_u64().unwrap(), EffectData::GROUP_SIZE_BYTES as u64);
+    assert_eq!(alloc["particle_stride"].as_u64().unwrap(), EffectData::PARTICLE_STRIDE_BYTES as u64);
+    let center = Vec2D::new(
+        hex_f64(alloc["center_x_bits"].as_str().unwrap()),
+        hex_f64(alloc["center_y_bits"].as_str().unwrap()),
+    );
+    let raw_group_2c = alloc["original_raw_group_2c"].as_u64().unwrap() as u32;
+    let raw_group_30 = alloc["original_raw_group_30"].as_u64().unwrap() as u32;
+
+    let cases = root["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 603);
+
+    for case in cases {
+        let name = case["case"].as_str().unwrap();
+        let source_tick = case["source_tick"].as_u64().unwrap() as u32;
+        let now = case["now"].as_u64().unwrap() as u32;
+        let delta = hex_f64(case["delta_f64_bits"].as_str().unwrap());
+        let fixed_obstacle = name.starts_with("normal_fixed_true/");
+
+        let input_particles: Vec<Particle> = case["input_particles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| Particle {
+                pos: Vec2D::new(
+                    hex_f64(p["x_bits"].as_str().unwrap()),
+                    hex_f64(p["y_bits"].as_str().unwrap()),
+                ),
+                vel: Vec2D::new(
+                    hex_f64(p["vx_bits"].as_str().unwrap()),
+                    hex_f64(p["vy_bits"].as_str().unwrap()),
+                ),
+                start_tick: p["start_tick"].as_u64().unwrap() as u32,
+                duration_ticks: p["duration_ticks"].as_u64().unwrap() as u32,
+                phase: Phase::from_byte(p["phase"].as_u64().unwrap() as u8).unwrap(),
+            })
+            .collect();
+
+        let mut group = EffectData {
+            particles: input_particles,
+            center,
+            source_start_tick: source_tick,
+            raw_group_2c,
+            raw_group_30,
+        };
+        let mut obstacle_queries = 0usize;
+        group.step_effect(now, delta, |_p| {
+            obstacle_queries += 1;
+            fixed_obstacle
+        });
+
+        if let Some(trace) = case["native_obstacle_trace"].as_object() {
+            assert_eq!(
+                obstacle_queries,
+                trace["count"].as_u64().unwrap() as usize,
+                "case={name} obstacle query count"
+            );
+        } else {
+            assert_eq!(obstacle_queries, 0, "case={name} unhooked S>=now must not query obstacle");
+        }
+
+        let expected_particles = case["native_output_particles"].as_array().unwrap();
+        assert_eq!(group.particles.len(), expected_particles.len());
+        for (i, (got, exp)) in group.particles.iter().zip(expected_particles.iter()).enumerate() {
+            assert_eq!(
+                got.pos.x.to_bits(),
+                hex_f64(exp["x_bits"].as_str().unwrap()).to_bits(),
+                "case={name} p[{i}].pos.x"
+            );
+            assert_eq!(
+                got.pos.y.to_bits(),
+                hex_f64(exp["y_bits"].as_str().unwrap()).to_bits(),
+                "case={name} p[{i}].pos.y"
+            );
+            assert_eq!(
+                got.vel.x.to_bits(),
+                hex_f64(exp["vx_bits"].as_str().unwrap()).to_bits(),
+                "case={name} p[{i}].vel.x"
+            );
+            assert_eq!(
+                got.vel.y.to_bits(),
+                hex_f64(exp["vy_bits"].as_str().unwrap()).to_bits(),
+                "case={name} p[{i}].vel.y"
+            );
+            assert_eq!(
+                got.start_tick,
+                exp["start_tick"].as_u64().unwrap() as u32,
+                "case={name} p[{i}].start_tick"
+            );
+            assert_eq!(
+                got.duration_ticks,
+                exp["duration_ticks"].as_u64().unwrap() as u32,
+                "case={name} p[{i}].duration_ticks"
+            );
+            assert_eq!(
+                got.phase as u8,
+                exp["phase"].as_u64().unwrap() as u8,
+                "case={name} p[{i}].phase"
+            );
+        }
+    }
 }

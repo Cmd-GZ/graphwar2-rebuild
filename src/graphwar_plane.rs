@@ -639,6 +639,272 @@ pub const UNKNOWNS: [&str; 5] = [
 ];
 
 // ---------------------------------------------------------------------------
+// 活体纯 Rust 内核与 PlaneHost（Wave 4 Slice 2：三平台逐位复原）
+// ---------------------------------------------------------------------------
+
+/// 满幅画布脏矩形 `(0, 0, 1000, 600)`：`init`、`on_resized`、`clear_state`、
+/// `clear_obstacles_event` 均将 `partial_updates` 重置为此单元素队列。
+pub const FULL_CANVAS_RECT: PixelRect = PixelRect {
+    min_x: 0,
+    min_y: 0,
+    max_x: CANVAS_W as i32,
+    max_y: CANVAS_H as i32,
+};
+
+/// `GraphwarPlane::init` 按精确顺序 `add_child` 的 3 个 `Control` 子节点类名。
+/// （`ObstacleDrawer` 与 `FunctionDrawer` 在原版中是普通 Rust 字段结构体，非独立子节点类。）
+pub const PLANE_CHILD_CLASSES: [&str; 3] = ["AxisDrawer", "EntityDrawer", "EffectDrawer"];
+
+/// `GraphwarPlane::ready` 按顺序订阅的 3 个后端障碍事件名。
+pub const PLANE_READY_EVENTS: [&str; 3] = [
+    "add_obstacle_event",
+    "destroy_obstacle_event",
+    "clear_obstacles_event",
+];
+
+/// `AxisDrawer` 相对平面 `z_index` 的偏移（`z - 1`）。
+pub const Z_OFFSET_AXIS: i32 = -1;
+/// `ObstacleDrawer` 的 `Sprite2D` 相对平面 `z_index` 的偏移（不单独设置，继承 `z`）。
+pub const Z_OFFSET_OBSTACLE: i32 = 0;
+/// `FunctionDrawer` 管理的所有 `Line2D` 相对平面 `z_index` 的偏移（`z + 1`）。
+pub const Z_OFFSET_FUNCTION: i32 = 1;
+/// `EntityDrawer` 相对平面 `z_index` 的偏移（`z + 2`）。
+pub const Z_OFFSET_ENTITY: i32 = 2;
+/// `EffectDrawer` 相对平面 `z_index` 的偏移（`z + 3`）。
+pub const Z_OFFSET_EFFECT: i32 = 3;
+
+/// `GraphwarPlane::obstacle_partial_update_event` 的精确脏矩形公式（三平台逐位复核）：
+/// 先对半径执行 `size.ceil()`，再按 `size.ceil() * 1000.0 / 50.0` 饱和截断为像素半径。
+pub fn obstacle_partial_update_rect(x: f64, y: f64, size: f64) -> PixelRect {
+    let (px, py) = to_pixel(x, y);
+    let r = (size.ceil() * X_SCALE_MUL / X_SCALE_DIV) as i32;
+    PixelRect {
+        min_x: px - r,
+        min_y: py - r,
+        max_x: px + r,
+        max_y: py + r,
+    }
+}
+
+/// `GraphwarPlaneCore::draw` 在已连接游戏客户端时读取的活体管理器集合。
+pub struct PlaneDrawContext<'a> {
+    pub functions: &'a crate::graphwar_function_manager::GraphwarFunctionManager,
+    pub soldiers: &'a crate::graphwar_soldier_manager::SoldierTable,
+    pub colors: &'a crate::graphwar_color_manager::GraphwarColorManager,
+    pub modes: &'a crate::graphwar_mode_manager::GraphwarModeManager,
+    pub tick_handler: &'a crate::graphwar_tick_handler::GraphwarTickHandler,
+}
+
+/// `GraphwarPlaneCore` 面向引擎（或测试记录器）的宿主接缝。
+pub trait PlaneHost {
+    fn add_child_drawer(&mut self, class_name: &'static str) -> u64;
+    fn set_clip_contents(&mut self, clip: bool);
+    fn set_child_z_index(&mut self, child_handle: u64, z_index: i32);
+    fn set_child_size(&mut self, child_handle: u64, size: (f32, f32));
+    fn connect_signal(&mut self, signal: &'static str, handler: &'static str);
+    fn subscribe_event(&mut self, event_name: &'static str);
+    fn queue_redraw(&mut self);
+    fn draw_set_transform(&mut self, position: (f32, f32), rotation: f32, scale: (f32, f32));
+    fn draw_rect(
+        &mut self,
+        rect: (f32, f32, f32, f32),
+        color: (f32, f32, f32, f32),
+        filled: bool,
+        width: f32,
+        antialiased: bool,
+    );
+    fn obstacle_host(&mut self) -> &mut dyn crate::obstacle_drawer::ObstacleDrawerHost;
+    fn function_host(&mut self) -> &mut dyn crate::function_drawer::FunctionDrawerHost;
+    fn mark_entity_drawer_dirty(&mut self);
+    fn clear_effect_drawer_effects(&mut self);
+    fn set_axis_drawer_mode(&mut self, mode: crate::axis_drawer::AxisMode);
+}
+
+/// 原版 `GraphwarPlane` 的活体纯 Rust 内核。
+///
+/// 完整承载原版结构体字段与全部 8 个生命周期/绘制方法：
+/// `init`、`ready`、`on_resized`、`clear_state`、`update_entities`、
+/// `obstacle_partial_update_event`、`process`、`draw`。
+#[derive(Clone, Debug)]
+pub struct GraphwarPlaneCore {
+    pub obstacle_drawer: crate::obstacle_drawer::ObstacleDrawerCore,
+    pub partial_updates: Vec<PixelRect>,
+    pub function_drawer: crate::function_drawer::FunctionDrawerCore,
+    pub axis_drawer: crate::axis_drawer::AxisDrawerCore,
+    pub axis_drawer_handle: u64,
+    pub entity_drawer_handle: u64,
+    pub effect_drawer_handle: u64,
+    pub plane_z_index: i32,
+}
+
+impl GraphwarPlaneCore {
+    /// 原版 `GraphwarPlane::init`：按顺序挂载 `AxisDrawer` / `EntityDrawer` / `EffectDrawer`，
+    /// 开启 `clip_contents = true`，设置相对层序 `z-1 / z+1 / z+2 / z+3`，并预置满幅脏矩形。
+    pub fn init(plane_z_index: i32, host: &mut dyn PlaneHost) -> Self {
+        let axis_drawer_handle = host.add_child_drawer(PLANE_CHILD_CLASSES[0]);
+        let entity_drawer_handle = host.add_child_drawer(PLANE_CHILD_CLASSES[1]);
+        let effect_drawer_handle = host.add_child_drawer(PLANE_CHILD_CLASSES[2]);
+
+        host.set_clip_contents(true);
+
+        host.set_child_z_index(axis_drawer_handle, plane_z_index + Z_OFFSET_AXIS);
+        let mut function_drawer = crate::function_drawer::FunctionDrawerCore::new();
+        function_drawer.set_z_index(plane_z_index + Z_OFFSET_FUNCTION, host.function_host());
+        host.set_child_z_index(entity_drawer_handle, plane_z_index + Z_OFFSET_ENTITY);
+        host.set_child_z_index(effect_drawer_handle, plane_z_index + Z_OFFSET_EFFECT);
+
+        Self {
+            obstacle_drawer: crate::obstacle_drawer::ObstacleDrawerCore::new(),
+            partial_updates: vec![FULL_CANVAS_RECT],
+            function_drawer,
+            axis_drawer: crate::axis_drawer::AxisDrawerCore::new(),
+            axis_drawer_handle,
+            entity_drawer_handle,
+            effect_drawer_handle,
+            plane_z_index,
+        }
+    }
+
+    /// 原版 `GraphwarPlane::ready`：连接 `resized` -> `on_resized`，立即执行一次 `on_resized`，
+    /// 并按序订阅 3 条后端障碍事件。
+    pub fn ready(&mut self, size: (f32, f32), host: &mut dyn PlaneHost) {
+        host.connect_signal(RESIZED_SIGNAL, RESIZED_HANDLER);
+        self.on_resized(size, host);
+        for event_name in PLANE_READY_EVENTS {
+            host.subscribe_event(event_name);
+        }
+    }
+
+    /// 原版 `GraphwarPlane::on_resized`：同步 3 个子控件尺寸并将脏矩形队列重置为满幅 `(0,0,1000,600)`。
+    pub fn on_resized(&mut self, size: (f32, f32), host: &mut dyn PlaneHost) {
+        host.set_child_size(self.axis_drawer_handle, size);
+        host.set_child_size(self.entity_drawer_handle, size);
+        host.set_child_size(self.effect_drawer_handle, size);
+        self.partial_updates.clear();
+        self.partial_updates.push(FULL_CANVAS_RECT);
+    }
+
+    /// 原版 `GraphwarPlane::clear_state`：置脏 `EntityDrawer`、清空 `EffectDrawer` 特效、
+    /// 清空 `FunctionDrawer` 所有曲线，并将障碍脏矩形重置为满幅 `(0,0,1000,600)`。
+    pub fn clear_state(&mut self, host: &mut dyn PlaneHost) {
+        host.mark_entity_drawer_dirty();
+        host.clear_effect_drawer_effects();
+        self.function_drawer.clear_functions(host.function_host());
+        self.partial_updates.clear();
+        self.partial_updates.push(FULL_CANVAS_RECT);
+    }
+
+    /// 原版 `GraphwarPlane::update_entities`：仅将 `EntityDrawer` 脏标志置真。
+    pub fn update_entities(&mut self, host: &mut dyn PlaneHost) {
+        host.mark_entity_drawer_dirty();
+    }
+
+    /// 原版 `GraphwarPlane::obstacle_partial_update_event`：仅接受 `AddObstacle` / `DestroyObstacle`
+    /// 两个标签（其余触发无参 panic），按 `size.ceil()` 计算像素脏矩形并追加进队列。
+    pub fn on_obstacle_partial_update_event(
+        &mut self,
+        tag: u32,
+        x: f64,
+        y: f64,
+        size: f64,
+    ) -> PixelRect {
+        if !is_partial_update_tag(tag) {
+            panic!();
+        }
+        let rect = obstacle_partial_update_rect(x, y, size);
+        self.partial_updates.push(rect);
+        rect
+    }
+
+    /// 原版 `clear_obstacles_event` 闭包：将脏矩形队列重置为满幅 `(0, 0, 1000, 600)`。
+    pub fn on_clear_obstacles_event(&mut self) {
+        self.partial_updates.clear();
+        self.partial_updates.push(FULL_CANVAS_RECT);
+    }
+
+    /// 原版 `GraphwarPlane::process`：无条件 `queue_redraw`；若存在待刷脏矩形且客户端在线，
+    /// 逐个驱动 `ObstacleDrawer::update` 后清空队列。返回本次冲刷的脏矩形条数。
+    pub fn process(
+        &mut self,
+        size: (f32, f32),
+        team_overview: u32,
+        obstacle_table: Option<&crate::graphwar_obstacle_manager::ObstacleTable>,
+        host: &mut dyn PlaneHost,
+    ) -> usize {
+        host.queue_redraw();
+        if self.partial_updates.is_empty() {
+            return 0;
+        }
+        let Some(table) = obstacle_table else {
+            return 0;
+        };
+        let flip_x = crate::entity_drawer::team_mirror(team_overview);
+        let rects = std::mem::take(&mut self.partial_updates);
+        let count = rects.len();
+        for rect in rects {
+            self.obstacle_drawer
+                .update_from_table(size, table, rect, flip_x, host.obstacle_host());
+        }
+        count
+    }
+
+    /// 原版 `GraphwarPlane::draw`：
+    /// 1. 无条件发出 `draw_set_transform` 并调用 `function_drawer.update_transform`；
+    /// 2. 断线（`live = None`）时清空所有函数曲线并返回；
+    /// 3. 在线时画空心黑棋盘边框，按 `FunctionManager` 增量更新活跃函数与淡出，
+    ///    调用 `function_drawer.draw` 绘制 5 圆彗星头，并向 `AxisDrawer` 同步 `axis_mode`。
+    ///
+    /// 返回本帧新追加到 `Line2D` 的点数。
+    pub fn draw(
+        &mut self,
+        size: (f32, f32),
+        team_overview: u32,
+        live: Option<&PlaneDrawContext<'_>>,
+        host: &mut dyn PlaneHost,
+    ) -> usize {
+        let scale = size.0 / (X_SCALE_DIV as f32);
+        let flip_x = crate::entity_drawer::team_mirror(team_overview);
+        let cx = size.0 * 0.5;
+        let cy = size.1 * 0.5;
+        let sx = if flip_x { -scale } else { scale };
+
+        host.draw_set_transform((cx, cy), 0.0, (sx, -scale));
+        self.function_drawer
+            .update_transform(cx, cy, scale, flip_x, host.function_host());
+
+        let Some(ctx) = live else {
+            self.function_drawer.clear_functions(host.function_host());
+            return 0;
+        };
+
+        host.draw_rect(
+            BOARD_RECT,
+            BOARD_COLOR,
+            BOARD_FILLED,
+            BOARD_WIDTH,
+            BOARD_ANTIALIASED,
+        );
+
+        let tick = ctx.tick_handler.current_tick;
+        let ftick = ctx.tick_handler.get_fractional_tick();
+        let appended = self.function_drawer.sync_from_function_manager(
+            ctx.functions,
+            ctx.soldiers,
+            ctx.colors,
+            tick,
+            ftick,
+            host.function_host(),
+        );
+        self.function_drawer.draw(host.function_host());
+
+        let mode = self.axis_drawer.sync_from_mode_manager(ctx.modes);
+        host.set_axis_drawer_mode(mode);
+
+        appended
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 回归保护（本模块自己的不变量，**不是**复原证据；见 AGENTS.md §0.2）
 // ---------------------------------------------------------------------------
 
