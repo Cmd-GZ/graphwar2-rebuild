@@ -88,9 +88,9 @@
 - 当 **`[rbx + 0x11d] == 1`** 且 **`Team2`（靶子）仍有存活**时，对所有靶子调用 `LifeManager::set_alive(id, alive=true, mode=0)`（`0x454b40`），即把已击毁的靶子全部翻回存活态并广播 `LifeInfo { alive: true }`。
 - **不恢复障碍挖洞**：`ClearObstacles` 在 401 份回放中仅在开局出现，复原过程不触碰障碍掩膜〔观测〕。
 - **不重置 `turn_count`**：回合计数在复位判定前已递增，复位不会退回计数〔逐位〕。
-- **哪些关卡启用该标志**：
-  - **Windows 2.0.60 DLL**（`fixtures/windows_campaign_target_reset.json`）已指令级定位全部 5 处写 `1` 点，恰好对应描述含 *"in a single shot"* 的 **5 关**：`Level 6`（RVA `0x71f48`）、`Level 8`（`0x73f3f`）、`Level 10`（`0x6afee`）、`Level 13`（`0x6ce62`）、`Level 17`（`0x79988`），`Level 3` 不写入 `1`〔逐位（Windows）〕。
-  - **Linux 2.2 `.so`** 中 `[rbx + 0x11d]` 的读取点（`0x475a91`）已逐位确认，但静态写入点尚未定位（可能由闭包或偏移折叠写入）；详见 [`CONFLICTS.md`](CONFLICTS.md) C-04。
+- **哪些关卡启用该标志（C-04 已关闭，三平台 21/21 指令闭环〔逐位〕）**：
+  - `setup_level_*` 持有 `Rc<RefCell<GraphwarGameStateManager>>`（`RcInner` 头占 `0x18`），因此 `gsm + 0x11d == RcInner + 0x135`。构造清零位于 Linux `0x522d44`（`mov word [rbx+0x135], 0`）/ Win RVA `0x1400a2`。
+  - 全 21 关中**恰好 5 关**（描述含 *"in a single shot"*）显式写入 `1`，其余 16 关（含 `Level 3`）零写入，Linux x86-64 / Android arm64 / Windows 2.0.60（`fixtures/windows_campaign_target_reset.json`）完全一致：`Level 6`（Linux `0x4a16c4` / arm64 `0x3f8b70` / Win `0x71f48`）、`Level 8`（`0x4a37cf` / `0x3fac94` / `0x73f3f`）、`Level 10`（内联 `0x49a1b4` / `0x3f10ec` / `0x6afee`）、`Level 13`（内联 `0x49c2e0` / `0x3f2ff8` / `0x6ce62`）、`Level 17`（`0x4a9875` / `0x400d60` / `0x79988`）；详见 [`CONFLICTS.md`](CONFLICTS.md) C-04。
   - 401 份冻结回放语料中 0 次出现“部分命中靶子”样本，因此复位时刻是否伴随额外视觉特效（如 `SparkEffect`）尚属〔未知〕。
 
 ---

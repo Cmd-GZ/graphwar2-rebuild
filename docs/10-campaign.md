@@ -99,7 +99,7 @@
   - `byte3`：21 关恒为 `0x05`，运行时 `TimeModeInfo` 21/21 为 `TimerInf`〔观测〕。
 - **Bot 难度值**：即 `bot_added_event` 载荷中的代数上限 `level`（`3/25/50/100/250`）。其分档与皮肤映射见 [`13-ai.md`](13-ai.md) §1（`Level 11` 的 `50` 落入 `26..=100` 区间，对应 `bot_3`、种群 200、`limit = 15`，跑 50 代）〔逐位〕。
 - **弹窗回合上限（`LevelData +0x30..+0x38`，`Option<u32>`）与 `level_10` 原版差异**：`JoinLevelPopUp` 预览框的 `TimeModeButton` 读取 `LevelData +0x30..+0x38`：为 `Some(n)` 时清空按钮图标并设置文本为 `n`（`TurnLimitText.gd`），为 `None` 时显示 `texture_loader.time[mode]` 并清空文本。**原版二进制特异点**：`level_10` 在 `level_info()`（Linux `0x4ae240` / Win `0x18007de29`）中 `LevelData.turn_limit = Some(4)`，而实际开局回合上限为 `Some(6)`；代码已通过 `CampaignLevel::popup_turn_limit()` 与 `join_level_time_display()` 区分保留〔逐位〕。
-- **单发全清关卡**：`Level 6/8/10/13/17` 的单发复位机制见 [`15-target-life.md`](15-target-life.md) §4。
+- **单发全清关卡（C-04 已关闭）**：三平台 21/21 指令确认仅 `Level 6/8/10/13/17` 经 `RcInner + 0x135`（即 `gsm + 0x11d`）写入 `1`（Linux `0x4a16c4`/`0x4a37cf`/`0x49a1b4`/`0x49c2e0`/`0x4a9875`，构造清零 `0x522d44`），详见 [`15-target-life.md`](15-target-life.md) §4 与 [`CONFLICTS.md`](CONFLICTS.md) C-04〔逐位〕。
 - **障碍公式**：散布式先取 `n = max(trunc(normal() * 7.0 + 15.0), min_count)`，再按 `r = max(normal() * 1.6 + 2.6, 0.8)` 生成；中心单障碍在 `(0, 0)` 生成 1 颗半径 `u * 5.0 + 3.0` 的圆〔逐位〕。详情见 [`11-levelgen.md`](11-levelgen.md)。
 
 ### 4.2 21 关描述原文（`.rodata` 逐字节）
