@@ -9,7 +9,7 @@
 
 在阅读进度数字之前，有两条核心前提需要明确：
 
-1. **`client/` 中的屏幕控制器尚非原版源码**：原版 `.pck` 中的 105 个 `.gdc` 仅包含小控件和移动端 AdMob 插件，所有主要界面控制器（如 `play_screen_control`、`entity_drawer`、`player_screen_control`）都位于 Rust `.so` 中。当前 `client/src/screens/*.gd` 是对照原版 `.tscn` 和运行截图重写的 GDScript 实现，其流程与时序尚未完全迁回 Rust（也是当前最大的工程欠账）。
+1. **客户端控制器层已完成原版化切换，但源码级复原仍按原版函数分母判定**：原版 `.pck` 中的 105 个 `.gdc` 仅包含小控件和移动端 AdMob 插件，所有主要界面控制器（如 `graphwar_root_node`、`play_screen_control`、`entity_drawer`、`player_screen_control`）都位于 Rust `.so` 中。经过 Wave 2–4 切换，**`client/scenes/main.tscn` 已与 `recovered-src/main.tscn` 逐字节一致，`client/src/` 仅保留 44 份原版视图脚本 `views/*.gd`（0 份仿制 GDScript 控制器或外壳脚本），全部 15 屏与四模式 60 Hz 运行时均由原版同名 Rust 控制器驱动**（[docs/CONFLICTS.md](docs/CONFLICTS.md) C-15 已关闭）。切勿将整端切换等同于 13,503 个原版函数全部复原完成，剩余函数边界与管理器细节缺口仍以 `fixtures/function_coverage.tsv` 与 [docs/161-manager-gaps.md](docs/161-manager-gaps.md) 为准。
 2. **测试条数不等于复原进度**：`cargo test` 与客户端 `selftest` 属于回归保护，只能保证改动不破坏既有实现。复原进度以原版二进制函数分母和外部物证（反汇编地址、真实抓包、真机渲染帧、原生机器码对拍）为准。
 
 > 关于文档整理与跨平台证据中尚未裁定的分歧，集中登记在 [docs/CONFLICTS.md](docs/CONFLICTS.md)。
@@ -30,14 +30,14 @@ python3 tools/coverage_matrix.py --check
 
 | 维度 | 当前状态 | 说明 |
 |---|---|---|
-| **函数级复原率** | 口径 A `342/527 (64.9%)`；口径 B（剔除 `na`）`342/426 (80.3%)`；口径 B′ `342/433 (79.0%)`；口径 D_A（含分母外 132 函数）`342/659 (51.9%)` | 严格同名同 impl 类型 `M1_strict = 288/527 (54.6%)`，1:1 边界上限 `280/527 (53.1%)`。已撤销 8 条元数据/泛型实例误计，并将 7 条合并或片段模型降为 F2；换队闭包独立落码。当前 F1 地址审计中 `fake=0`，不代表原版缺口清零。 |
-| **函数缺口分档** | `F1 = 342` / `F2 = 76` / `F3 = 109` / `F4 = 0`，`na = 101` | F3 中确证缺少函数边界 14 条、无法判定 36 条、源码层无独立函数（`na`）59 条；四个大型处理器及四个节点泛型实例仍待复原。 |
+| **函数级复原率** | 口径 A `366/527 (69.4%)`；口径 B（剔除 `na`）`366/426 (85.9%)`；口径 B′ `366/433 (84.5%)`；口径 D_A（含分母外 132 函数）`366/659 (55.5%)` | 严格同名同 impl 类型 `M1_strict = 332/527 (63.0%)`，1:1 边界上限 `295/527 (56.0%)`。已撤销 8 条元数据/泛型实例误计，并将 7 条合并或片段模型降为 F2；换队闭包独立落码。当前 F1 地址审计中 `fake=0`，不代表原版缺口清零。 |
+| **函数缺口分档** | `F1 = 366` / `F2 = 57` / `F3 = 104` / `F4 = 0`，`na = 101` | F3 中确证缺少函数边界 10 条（`graphwar_nodes` 4、`graphwar_lan_vbox` 4、`graphwar_play_screen_control` 1、`graphwar_audio_control` 1）、无法判定 36 条、源码层无独立函数（`na`）58 条。 |
 | **模块级覆盖** | 模块粒度 `82/82`（66 `scope=graphwar` + 16 `other`） | `graphwar_id_maker`（逐位）与 `time_probe`（观测）在原版 `.symtab` 中 `FUNC = 0`，对 527 函数分母贡献为 0 行；527 个可归属函数占 Ghidra 全部 13,263 个 `.text` 函数的 4.0%。 |
 | **管理器接线与分母外缺口** | `20 wired / 2 layout / 0 assembled / 0 stub`。分母外 132 个源码函数中，真实缺失为 `0`。 | 详见 [管理器接线台账](docs/161-manager-gaps.md)与[状态总览](docs/00-status.md)。 |
 | **符号命名** | `348 / 527` 已有原版真名（三份符号表并集） | 其余 179 条中 138 条有族级候选、41 条暂无证据锚定（台账见 `fixtures/name_to_addr.tsv`）。 |
 | **网络协议** | `74 / 74` 事件字段、74 条判别值、7 个线上枚举全集已闭合 | 详见 [docs/07-protocol.md](docs/07-protocol.md)。 |
-| **回放三轴对拍** | 内容命中：`fire` 647 / `batch` 647 / `batch_conv` 637（共 1080 批）；种类序列 1075×3；死亡集合 366/385（收敛层 347/385）；挖洞点 207/294 | 基于 401 份冻结回放语料（`fixtures/guardrails.json`）。离线口径硬上界为 869/1080（80.5%），其余 211 批为回放文件自身有损/字段互斥（见 `docs/CONFLICTS.md` C-13）。 |
-| **客户端像素对拍** | `menu` / `replay_lobby` / `player_skins` 为 `0 px`；`replay_play` / `replay_end` 为 `856 px (0.0384%)`；`campaign` / `level_popup` 为 `0.172%` / `0.101%` | L2 宏观块差异为 0；字体栅格化等 L3 逐像素全等不作硬性追逐。 |
+| **回放三轴对拍** | 内容命中：`fire` 647 / `batch` 647 / `batch_conv` 647（共 1080 批）；种类序列 1075×3；死亡集合 366/385（收敛层 347/385）；挖洞点 207/294 | 基于 401 份冻结回放语料（`fixtures/guardrails.json`）。离线口径硬上界为 869/1080（80.5%），其余 211 批为回放文件自身有损/字段互斥（见 `docs/CONFLICTS.md` C-13）。 |
+| **客户端像素对拍** | 9/9 静态与核心屏（`menu` / `campaign` / `level_popup` / `player_skins` / `player_faces` / `player_hats` / `lan_lobby_local` / `replay_lobby` / `endgame_popup`）为 `0 px`；`replay_play` / `replay_end` 为 `856 px (0.0384%)` / `1,126 px (0.0506%)`；活体 60 Hz 实局 `match_play` 为 `1,611 px (0.0723%)` | L2 宏观块差异全部为 0；字体栅格化等 L3 逐像素全等不作硬性追逐（详见 [docs/16-client.md](docs/16-client.md)）。 |
 
 ## 目标二进制规格
 
@@ -59,15 +59,15 @@ python3 tools/coverage_matrix.py --check
 | 函数语言、求值与 `to_text` | 逐位 | 文法矩阵 7,106 例 + 真实语料 16,821 例全匹配；`to_text` 1,032/1,032 一致 | 仅剩 R1 怪癖的源码级原因未逐块读完（[docs/03](docs/03-function-language.md)） |
 | 弹道采样（等弦长二分 + RK4） | 逐位 | 224 条夹具与原生机器码逐位相等；服务端步长 `0.01` | `chord2 = NaN` 分支等价性未单独实测（[docs/04](docs/04-path-sampling.md)） |
 | 障碍掩膜、碰撞与挖洞 | 逐位 | 光栅化与 `is_occupied` 逐字节一致；摧毁固定挖 `r = 0.5` 圆洞 | 个别圆边像素边界（[docs/08](docs/08-plane.md)） |
-| 命中判定与防自伤 | 逐位 | 统一使用 `settle::resolve_points`；严格 `distance < radius`；按实体 ID 排除射手 | 批内执行时序与 Windows 指令存在分歧（[docs/CONFLICTS.md](docs/CONFLICTS.md) C-01） |
-| 回合状态机、生命与胜负 | 逐位 | 6 状态 7 事件迁移一致；唯一胜负规则为某队无存活实体（含靶子）或回合上限耗尽 | 并发到达并列归属规则未知（[docs/14](docs/14-turn.md)、[docs/15](docs/15-target-life.md)） |
-| 网络协议与事件编解码 | 逐位 / 观测 | 74/74 事件全字段、74 判别值、7 个枚举全集；官服实抓 1,717 帧校验通过 | 个别边界事件未在实战中全部触发（[docs/07](docs/07-protocol.md)） |
-| 服务端循环与 Broker | 逐位 / 观测 | 真实 TCP 跑通完整对局；`_scaffold/broker.rs` 为自建房间列表服务端 | 多客户端竞态与断线重连覆盖不全（[docs/09](docs/09-network.md)） |
-| 关卡生成与 21 关战役 | 逐位 | 散布模式 13/13 逐位复现；21 关标题、描述与参数全部解出 | 中心单障碍样本较少；Linux 侧 `[self+0x11d]` 写点未定位（[docs/10](docs/10-campaign.md)、[docs/11](docs/11-levelgen.md)） |
-| AI 进化与难度映射 | 逐位（参数/抽样） | 71/71 参数逐位；同 ChaCha 密钥下 27 行逐 token 一致；25 s 墙钟截断 | 子代工厂三路选择与 Normal 复杂度口径分歧（[docs/13](docs/13-ai.md)） |
-| GDExtension 与跨平台构建 | 观测 | Godot 4.7.2 注册成功（原版 12 类 + 自建 3 类）；Windows/Android 可交叉编译 | 跨平台真机完整验收与 Windows 宿主机复跑未齐（[docs/18](docs/18-build.md)、[docs/19](docs/19-android.md)） |
-| 资源提取与音频播放 | 观测 / 逐位 | 692 个包内文件 MD5 校验通过；5 条 mp3 与 `humm.wav` 归属事件已定位 | 部分音频播放链路未全部接线（[docs/17](docs/17-resources.md)） |
-| Godot 客户端 | 观测（非原版源码） | 15 个界面可走通完整流程，16 份原版 `.tscn` 已还原接入 | 控制器需从 GDScript 迁回 Rust（[docs/16](docs/16-client.md)） |
+| 命中判定与防自伤 | 逐位 | 统一 `SampleInterleaved` + 原始 `out.stop` + `A/D/H/E/F` 精确延迟提交；严格 `distance < radius`；按实体 ID 排除射手 | C-01 已三平台逐位闭环；离线冻结回放剩余 210 批机制与 12 批开放线（[docs/05](docs/05-shot-pipeline.md)） |
+| 回合状态机、生命与胜负 | 逐位 | 6 状态 7 事件迁移一致；唯一胜负规则为某队无存活实体（含靶子）或回合上限耗尽；并列命中按无符号 `u32` `step_index` 稳定排序去重 | C-02 / C-11 已三平台逐位闭环；缺少全程无 `LifeInfo` 的真机边界样本（[docs/14](docs/14-turn.md)、[docs/15](docs/15-target-life.md)） |
+| 网络协议与事件编解码 | 逐位 / 观测 | 74/74 事件全字段、74 判别值、7 个枚举全集；官服实抓 1,717 帧校验通过；双端远端分发（`0x3dee00` / `0x3e2830`）机器码对拍 310 场景全过 | 个别边界事件未在实战中全部触发（[docs/07](docs/07-protocol.md)） |
+| 服务端循环与 Broker | 逐位 / 观测 | 活体双栈 TCP `game_server_thread` + LAN UDP `42968` + Broker 客户端已接入；`_scaffold/broker.rs` 为自建房间列表服务端 | 多客户端竞态与断线重连覆盖不全（[docs/09](docs/09-network.md)） |
+| 关卡生成与 21 关战役 | 逐位 | 散布模式 13/13 逐位复现；21 关标题、描述、参数与 5 关靶子部分命中复原（C-04）三平台逐位闭环 | 中心单障碍样本较少（[docs/10](docs/10-campaign.md)、[docs/11](docs/11-levelgen.md)） |
+| AI 进化与难度映射 | 逐位（参数/抽样） | 71/71 参数逐位；Normal `V = source_len + 2` / DiffEq `source_len`（C-03）四构建闭环；同 ChaCha 密钥下 27 行逐 token 一致；25 s 墙钟截断 | 子代工厂三路选择细节待补全（[docs/13](docs/13-ai.md)） |
+| GDExtension 与跨平台构建 | 观测 | Godot 4.7.2 注册成功（原版 12 类 + 自建 3 类）；Windows/Android 可交叉编译 | 跨平台真机完整验收与 Windows 宿主机复跑未齐（C-12，[docs/18](docs/18-build.md)、[docs/19](docs/19-android.md)） |
+| 资源提取与音频播放 | 观测 / 逐位 | 692 个包内文件 MD5 校验通过；活体 `GraphwarAudioControl`（5 静态音量槽 + `humm` 合成器 + 总线静音）已挂载 | 剩余音频边角触发点复核（[docs/17](docs/17-resources.md)） |
+| Godot 客户端 | 逐位 / 观测 | 纯原版 `main.tscn`（20 份 `.tscn` + 44 份原版 `views/*.gd`），全部 15 屏与四模式 60 Hz 运行时由原版 Rust 控制器驱动，`client/src/` 0 份仿制 GDScript（C-15 已关闭） | 函数级剩余 10 条 F3 薄壳边界与 `FunctionManager` 发布链等价性复核（[docs/16](docs/16-client.md)、[docs/161-manager-gaps.md](docs/161-manager-gaps.md)） |
 
 ## 常用验证命令
 
@@ -96,7 +96,7 @@ tests/          对齐真二进制与回放夹具的验收测试
 fixtures/       纯文本真值夹具与统计台账
 tools/          静态分析、对拍、资源提取与校验脚本
 examples/       命令行工具（serve_match / replay_attrib / batch_conv / ai_explain 等）
-client/         Godot 4.7 客户端工程（视图层含原版 .tscn/.gd，控制器层仍为 GDScript 实现）
+client/         Godot 4.7 客户端工程（`scenes/main.tscn` 等 20 份 `.tscn` 与 44 份原版 `views/*.gd` 已回收，全部界面与四模式由 Rust 控制器驱动，`client/src/` 0 份仿制 GDScript）
 docs/           按主题组织的技术文档（索引见 docs/INDEX.md，未决冲突见 docs/CONFLICTS.md）
 docs/guide/     面向攻略作者的游戏机制行为手册
 recovered-src/  从正版 .pck 回收的原始文本脚本与场景（164 个文件）

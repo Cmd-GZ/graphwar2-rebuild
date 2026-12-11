@@ -54,11 +54,11 @@
 
 以下为本轮源码与集成测试核对结果〔观测：仓库实现状态；不是新增的原版逐位验收〕：
 
-- **特效核心已有实现，宿主接线须分开判断**：`GraphwarGameStateManager::handle_graphics_info` 返回并记录 tag 56 `EntityEffectInfo`，`ModuleContainerClientRemoteHost::handle_server_skin_graphics_info` 将其写入共享队列，活体服务端亦有调用。`handle_entity_removed_event` 已实现 tag 44 `EffectInfo` 与 `auto_fire` 计划，`tests/server_gsm_slice3_truth.rs` 有直接调用验收；但当前活体服务端的 `drain_events` 对 `EntityRemoved` 只调用 `fanout_server_entity_removed`，其参数与函数体均未接 GSM 处理器或消费上述计划〔观测：源码调用链〕。因此应保留的缺口是**移除事件的 GSM 活体接线**，而不是重写已存在的处理器。对死亡特效与自动开火的实局影响仍需定向运行验证〔推断〕。原版入口依据为 `0x4741a0` / `0x476a20`。
+- **特效核心与活体服务端接线已全部闭合**：`GraphwarGameStateManager::handle_graphics_info` 返回并记录 tag 56 `EntityEffectInfo`，`ModuleContainerClientRemoteHost::handle_server_skin_graphics_info` 将其写入共享队列，活体服务端亦有调用。`handle_entity_removed_event`（原版 `0x476a20`）已接入活体服务端 `src/graphwar_game_server.rs` 的 `fanout_server_entity_removed` / `drain_events`：在 `soldier_manager` / `life_manager` / `plane_pos_manager` 清理目标实体前先行调用，向共享队列发布存活士兵的 tag 44 `EffectInfo(Death)` 并在 `auto_fire == true` 时立即触发 `execute_fire_functions()`；已通过 `tests/wave4_slice3a_truth.rs` 两项定向活体 TCP 断线测试（顺序回合与同时回合）验证死亡特效与免超时自动开火。原版入口依据为 `0x4741a0` / `0x476a20`。
 - **tick 段已接入活体服务端**：`handle_tick_segments` 取出精确 tick 的 `pending_tick_triggers`，并按严格 `now_tick > target` 处理返回 `Setup`；`graphwar_game_server.rs` 消费其结果、发布状态并执行 `execute_end_turn_trigger`。早期“第 ①/③ 段未落地”的描述已过时。
 - **生命周期后续动作已有调用者**：`ModuleContainerClientRemoteHost::handle_server_connection_removed` 在 `live_lifecycle`、`SynchronizingResults` 且等待集合清空时调用 `gsm_execute_results`；`handle_server_chat_message` 在全员 `-skip` 且 `live_lifecycle` 时调用 `gsm_setup_and_start_game`。处理器返回计划与宿主执行计划是当前拆分，不能据返回值接口断言后续动作未实现。
 
-验收入口为 `tests/remote_manager_wiring.rs`、`tests/gsm_c2s_e2e_truth.rs`、`tests/server_gsm_slice3_truth.rs` 与 `tests/c01_c07_timing_truth.rs`。既有原版证据等级以各测试引用的指令/夹具及 `fixtures/function_coverage.tsv` 为准；本次文档勘误不提高任何函数或槽位档位。下一步优先验证并补齐 `EntityRemoved` 的 GSM 活体接线，特别是清理其他管理器之前所需的士兵、生命与位置快照。
+验收入口为 `tests/remote_manager_wiring.rs`、`tests/gsm_c2s_e2e_truth.rs`、`tests/server_gsm_slice3_truth.rs`、`tests/c01_c07_timing_truth.rs` 与 `tests/wave4_slice3a_truth.rs`（含活体服务端 `EntityRemoved` 死亡特效 + 自动开火双模式端到端回归）。既有原版证据等级以各测试引用的指令/夹具及 `fixtures/function_coverage.tsv` 为准；本次接线与文档同步不虚抬任何函数或槽位档位。
 
 ---
 

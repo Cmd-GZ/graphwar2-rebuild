@@ -436,3 +436,203 @@ fn slice3a_retired_gdscript_and_unused_scaffolds_absent() {
         "retired Wave 4 Slice 3B shell script must not exist: client/src/app/app.gd"
     );
 }
+
+#[test]
+fn live_server_entity_removed_emits_death_effect_and_auto_fires_sequential() {
+    use gw2_rebuild::graphwar_effect_manager::EffectType;
+
+    let cfg = ServerThreadConfig {
+        bind_addr: "127.0.0.1:0".to_string(),
+        fallback_ipv4: true,
+        room_name: "EntityRemSeq".to_string(),
+        seed: make_seed(0x0047_6a20),
+        virtual_clock: false,
+        max_sleep_ms: 1,
+        ..ServerThreadConfig::default()
+    };
+    let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
+    let addr = srv.local_connect_addr().expect("embedded server addr");
+
+    let mut host = LiveGameClient::connect_network(
+        LiveClientMode::MultiplayerHost,
+        addr,
+        test_profile("HostSeq"),
+        true,
+        Some(0),
+    );
+    assert!(pump_until(&mut [&mut host], 3000, |cs| {
+        cs[0].game_state() == GameState::Setup && !cs[0].local_player_ids().is_empty()
+    }));
+
+    let mut peer = LiveGameClient::connect_network(
+        LiveClientMode::MultiplayerJoin,
+        addr,
+        test_profile("PeerSeq"),
+        true,
+        Some(0),
+    );
+    assert!(pump_until(&mut [&mut host, &mut peer], 3000, |cs| {
+        cs[0].players_snapshot().len() == 2 && cs[1].players_snapshot().len() == 2
+    }));
+
+    assert!(host.send_start_game());
+    assert!(pump_until(&mut [&mut host, &mut peer], 4000, |cs| {
+        cs[0].game_state() == GameState::WaitingForFunctions
+            && cs[1].game_state() == GameState::WaitingForFunctions
+            && cs[0].entities_snapshot().len() >= 2
+            && cs[1].entities_snapshot().len() >= 2
+    }));
+
+    // 找出当前轮到开火的一方（SequentialTurns 下严格只有一方），记录其士兵精确坐标后直接断线。
+    let host_active = host.active_local_human_turn();
+    let peer_active = peer.active_local_human_turn();
+    assert!(host_active.is_some() ^ peer_active.is_some());
+
+    let (departing_sid, surviving_is_host) = if let Some((_, sid)) = host_active {
+        (sid, false)
+    } else {
+        (peer_active.unwrap().1, true)
+    };
+
+    let (survivor, departing) = if surviving_is_host {
+        (&mut host, &mut peer)
+    } else {
+        (&mut peer, &mut host)
+    };
+
+    let departed_ent = survivor
+        .entities_snapshot()
+        .into_iter()
+        .find(|e| e.entity_id == departing_sid && e.alive)
+        .expect("departing active soldier must be alive and positioned");
+
+    survivor.pending_effect_spawns.clear();
+    departing.disconnect();
+
+    // 默认 Timer1m 为 60 s；在 4 s 内收到 tag 44 DeathEffect 且自动触发开火→EndingGame，
+    // 证明由 GSM::handle_entity_removed_event 的 auto_fire 驱动而非回合超时。
+    assert!(
+        pump_until(&mut [survivor], 4000, |cs| {
+            let has_death = cs[0].pending_effect_spawns.iter().any(|ef| {
+                ef.effect_type == EffectType::Death
+                    && (ef.pos_x - departed_ent.pos_x).abs() < 1e-6
+                    && (ef.pos_y - departed_ent.pos_y).abs() < 1e-6
+            });
+            has_death
+                && cs[0].game_state() == GameState::EndingGame
+                && cs[0].turn_count() >= 1
+                && !cs[0]
+                    .entities_snapshot()
+                    .iter()
+                    .any(|e| e.entity_id == departing_sid)
+        }),
+        "surviving peer must observe DeathEffect at departing soldier pos and immediate auto_fire -> EndingGame (state={:?}, turns={}, effects={:?})",
+        survivor.game_state(),
+        survivor.turn_count(),
+        survivor.pending_effect_spawns,
+    );
+
+    survivor.disconnect();
+    let _ = srv.stop();
+}
+
+#[test]
+fn live_server_entity_removed_simultaneous_auto_fires_remaining_shot() {
+    use gw2_rebuild::graphwar_effect_manager::EffectType;
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+
+    let cfg = ServerThreadConfig {
+        bind_addr: "127.0.0.1:0".to_string(),
+        fallback_ipv4: true,
+        room_name: "EntityRemSim".to_string(),
+        seed: make_seed(0x0047_6a21),
+        virtual_clock: false,
+        max_sleep_ms: 1,
+        ..ServerThreadConfig::default()
+    };
+    let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
+    let addr = srv.local_connect_addr().expect("embedded server addr");
+
+    let mut host = LiveGameClient::connect_network(
+        LiveClientMode::MultiplayerHost,
+        addr,
+        test_profile("HostSim"),
+        true,
+        Some(0),
+    );
+    assert!(pump_until(&mut [&mut host], 3000, |cs| {
+        cs[0].game_state() == GameState::Setup && !cs[0].local_player_ids().is_empty()
+    }));
+
+    // 切到 SimultaneousTurns（双方同一回合都在 pending_fire 中）。
+    assert!(host.send_turn_mode_change());
+    assert!(pump_until(&mut [&mut host], 3000, |cs| {
+        cs[0].turn_mode() == TurnMode::SimultaneousTurns
+    }));
+
+    let mut peer = LiveGameClient::connect_network(
+        LiveClientMode::MultiplayerJoin,
+        addr,
+        test_profile("PeerSim"),
+        true,
+        Some(0),
+    );
+    assert!(pump_until(&mut [&mut host, &mut peer], 3000, |cs| {
+        cs[0].players_snapshot().len() == 2 && cs[1].players_snapshot().len() == 2
+    }));
+
+    assert!(host.send_start_game());
+    assert!(pump_until(&mut [&mut host, &mut peer], 4000, |cs| {
+        cs[0].game_state() == GameState::WaitingForFunctions
+            && cs[1].game_state() == GameState::WaitingForFunctions
+            && cs[0].entities_snapshot().len() >= 2
+            && cs[1].entities_snapshot().len() >= 2
+    }));
+
+    let (_, peer_sid) = peer
+        .active_local_human_turn()
+        .expect("peer should have active soldier in SimultaneousTurns");
+    let peer_ent = host
+        .entities_snapshot()
+        .into_iter()
+        .find(|e| e.entity_id == peer_sid && e.alive)
+        .expect("host sees peer soldier alive and positioned");
+
+    // 房主先交函数，此时仍需等待 peer（处于 WaitingForFunctions）。
+    assert!(host.send_function_fire("20*x"));
+    assert!(pump_until(&mut [&mut host, &mut peer], 1500, |cs| {
+        cs[0].game_state() == GameState::WaitingForFunctions
+    }));
+
+    host.pending_effect_spawns.clear();
+    peer.disconnect();
+
+    // peer 断线后，GSM 移除处理器发 DeathEffect 且摘空 pending_fire 触发 auto_fire，
+    // 房主已提交的 "20*x" 立即计算并执行（产出轨迹点），随后结算至 EndingGame。
+    let mut saw_shot_points = false;
+    let mut saw_death_effect = false;
+    assert!(
+        pump_until(&mut [&mut host], 5000, |cs| {
+            if !cs[0].all_scheduled_functions().is_empty() {
+                saw_shot_points = true;
+            }
+            if cs[0].pending_effect_spawns.iter().any(|ef| {
+                ef.effect_type == EffectType::Death
+                    && (ef.pos_x - peer_ent.pos_x).abs() < 1e-6
+                    && (ef.pos_y - peer_ent.pos_y).abs() < 1e-6
+            }) {
+                saw_death_effect = true;
+            }
+            saw_death_effect
+                && saw_shot_points
+                && cs[0].game_state() == GameState::EndingGame
+                && cs[0].turn_count() >= 1
+        }),
+        "simultaneous disconnect must emit DeathEffect, auto-fire host's queued shot, and end match (saw_death={saw_death_effect}, saw_shot={saw_shot_points}, state={:?}, turns={})",
+        host.game_state(),
+        host.turn_count(),
+    );
+
+    host.disconnect();
+    let _ = srv.stop();
+}

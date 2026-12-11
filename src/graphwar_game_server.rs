@@ -1645,6 +1645,9 @@ fn server_should_broadcast(ev: &crate::graphwar_event_queue::QueuedEvent) -> boo
 fn fanout_server_entity_removed(
     entity_id: u32,
     gsm_bits: &mut ManagerBytes,
+    game_state_manager: &Rc<RefCell<GraphwarGameStateManager>>,
+    effect_manager: &Rc<RefCell<crate::graphwar_effect_manager::GraphwarEffectManager>>,
+    current_tick: u32,
     player_manager: &Rc<RefCell<GraphwarPlayerManager>>,
     soldier_manager: &Rc<RefCell<crate::graphwar_soldier_manager::SoldierTable>>,
     target_manager: &Rc<RefCell<crate::graphwar_target_manager::GraphwarTargetManager>>,
@@ -1660,13 +1663,44 @@ fn fanout_server_entity_removed(
     rank_manager: &Rc<RefCell<crate::graphwar_rank_manager::GraphwarRankManager>>,
     turn_manager: &Rc<RefCell<TurnManager>>,
     event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
-) {
+) -> bool {
     use crate::events::Event;
     use crate::graphwar_event_queue::QueuedEvent;
     use crate::graphwar_plane_pos_manager::ENTITY_REMOVED_EVENT_TAG;
 
-    gsm_bits.removed_entities.retain(|&id| id != entity_id);
-    gsm_bits.pending_fire.retain(|&id| id != entity_id);
+    // 先在士兵、生命与位置快照被后续管理器清理前调用 GSM 移除处理器，
+    // 产出存活士兵的死亡特效（tag 44）并刷新 removed_entities / pending_fire 与 auto_fire 判定。
+    let gsm_state = game_state_manager.borrow().get_state();
+    let gsm_plan = {
+        let mut gsm = game_state_manager.borrow_mut();
+        let soldiers = soldier_manager.borrow();
+        let life = life_manager.borrow();
+        let positions = plane_pos_manager.borrow();
+        let mut effects = effect_manager.borrow_mut();
+        let plan = gsm.handle_entity_removed_event(
+            gsm_bits,
+            gsm_state,
+            &soldiers,
+            &life,
+            &positions,
+            &mut effects,
+            current_tick,
+            entity_id,
+        );
+        let _ = gsm.take_outbox();
+        plan
+    };
+    for eff in &gsm_plan.death_effects {
+        event_queue
+            .borrow_mut()
+            .add_payload_event(QueuedEvent::EffectInfo {
+                effect_id: eff.effect_id,
+                pos_x: eff.pos_x,
+                pos_y: eff.pos_y,
+                effect_type: eff.effect_type.name().to_string(),
+                start_tick: eff.start_tick,
+            });
+    }
 
     let removed_tag = Event::EntityRemoved.wire_tag();
     let owned_soldiers = soldier_manager
@@ -1716,6 +1750,7 @@ fn fanout_server_entity_removed(
                 .add_payload_event(QueuedEvent::EntityRemoved { entity_id: sid });
         }
     }
+    gsm_plan.auto_fire
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2204,10 +2239,13 @@ fn game_server_thread_inner(
                         handler: &mut GraphwarEventHandler,
                         update: &RoomInfoUpdate,
                         state_slot: &Arc<Mutex<RoomInfoState>>,
-                        bits: &mut ManagerBytes,
+                        remote_host: &mut ModuleContainerClientRemoteHost,
                         peers: &mut Vec<LiveTcpPeer>,
                         obstacles_cache: &mut Vec<Obstacle>,
                         bots_cache: &mut Vec<(u32, u32, u32)>,
+                        game_state_manager: &Rc<RefCell<GraphwarGameStateManager>>,
+                        effect_manager: &Rc<RefCell<GraphwarEffectManager>>,
+                        tick_handler: &Rc<RefCell<GraphwarTickHandler>>,
                         player_manager: &Rc<RefCell<GraphwarPlayerManager>>,
                         soldier_manager: &Rc<RefCell<SoldierTable>>,
                         target_manager: &Rc<RefCell<GraphwarTargetManager>>,
@@ -2267,9 +2305,13 @@ fn game_server_thread_inner(
                 }
             }
             for entity_id in removed_ids {
-                fanout_server_entity_removed(
+                let current_tick = tick_handler.borrow().current_tick;
+                let auto_fire = fanout_server_entity_removed(
                     entity_id,
-                    bits,
+                    remote_host.gsm_bits_mut(),
+                    game_state_manager,
+                    effect_manager,
+                    current_tick,
                     player_manager,
                     soldier_manager,
                     target_manager,
@@ -2284,6 +2326,9 @@ fn game_server_thread_inner(
                     turn_manager,
                     queue,
                 );
+                if auto_fire {
+                    let _ = remote_host.execute_fire_functions();
+                }
             }
         }
         if all_tags.is_empty() {
@@ -2306,7 +2351,7 @@ fn game_server_thread_inner(
         });
         if touches_room_info {
             if let Ok(mut st) = state_slot.lock() {
-                st.manager_bytes = bits.clone();
+                st.manager_bytes = remote_host.gsm_bits().clone();
             }
             update.call();
         }
@@ -2482,10 +2527,13 @@ fn game_server_thread_inner(
             &mut server_data.event_handler,
             &room_info_update,
             &channels.room_state,
-            client_remote_host.gsm_bits_mut(),
+            &mut client_remote_host,
             &mut peers,
             &mut current_obstacles,
             &mut bot_records,
+            &game_state_manager,
+            &effect_manager,
+            &tick_handler,
             &player_manager,
             &soldier_manager,
             &target_manager,
@@ -2711,10 +2759,13 @@ fn game_server_thread_inner(
                 &mut server_data.event_handler,
                 &room_info_update,
                 &channels.room_state,
-                client_remote_host.gsm_bits_mut(),
+                &mut client_remote_host,
                 &mut peers,
                 &mut current_obstacles,
                 &mut bot_records,
+                &game_state_manager,
+                &effect_manager,
+                &tick_handler,
                 &player_manager,
                 &soldier_manager,
                 &target_manager,
@@ -2775,10 +2826,13 @@ fn game_server_thread_inner(
                     &mut server_data.event_handler,
                     &room_info_update,
                     &channels.room_state,
-                    client_remote_host.gsm_bits_mut(),
+                    &mut client_remote_host,
                     &mut peers,
                     &mut current_obstacles,
                     &mut bot_records,
+                    &game_state_manager,
+                    &effect_manager,
+                    &tick_handler,
                     &player_manager,
                     &soldier_manager,
                     &target_manager,
@@ -2835,10 +2889,13 @@ fn game_server_thread_inner(
                 &mut server_data.event_handler,
                 &room_info_update,
                 &channels.room_state,
-                client_remote_host.gsm_bits_mut(),
+                &mut client_remote_host,
                 &mut peers,
                 &mut current_obstacles,
                 &mut bot_records,
+                &game_state_manager,
+                &effect_manager,
+                &tick_handler,
                 &player_manager,
                 &soldier_manager,
                 &target_manager,
@@ -2898,10 +2955,13 @@ fn game_server_thread_inner(
         &mut server_data.event_handler,
         &room_info_update,
         &channels.room_state,
-        client_remote_host.gsm_bits_mut(),
+        &mut client_remote_host,
         &mut peers,
         &mut current_obstacles,
         &mut bot_records,
+        &game_state_manager,
+        &effect_manager,
+        &tick_handler,
         &player_manager,
         &soldier_manager,
         &target_manager,
