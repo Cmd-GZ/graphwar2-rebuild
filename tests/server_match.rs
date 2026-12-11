@@ -151,7 +151,9 @@ impl Board {
                         gw2_rebuild::_scaffold::protocol::get_f64(&rm, "radius").unwrap(),
                     ));
                 }
-                "LifeQueuedDeath" => {
+                "LifeInfo"
+                    if gw2_rebuild::_scaffold::protocol::get_bool(&rm, "alive") == Some(false) =>
+                {
                     let id = gw2_rebuild::_scaffold::protocol::get_int(&rm, "entity_id").unwrap();
                     self.alive.remove(&id);
                 }
@@ -528,10 +530,12 @@ fn rotation_and_ai_are_wired_over_tcp() {
         if got.is_empty() {
             break;
         }
-        // 死亡从报文里取（不猜）：本回合谁被打死了，就把他从存活集里去掉。
+        // 死亡从报文里取：只按实际到点的 LifeInfo{alive:false} 更新存活集。
         for m in &got {
             if let Some(rm) = gw2_rebuild::_scaffold::protocol::parse_message(m) {
-                if rm.kind == "LifeQueuedDeath" {
+                if rm.kind == "LifeInfo"
+                    && gw2_rebuild::_scaffold::protocol::get_bool(&rm, "alive") == Some(false)
+                {
                     let id = gw2_rebuild::_scaffold::protocol::get_int(&rm, "entity_id").unwrap();
                     deaths.push(id);
                     alive.remove(&id);

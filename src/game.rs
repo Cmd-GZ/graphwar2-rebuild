@@ -166,10 +166,13 @@ pub struct GraphwarGameStateManager {
     /// `RoomState::function_mode` 是同一个值的**线上视图**（`FunctionModeInfo` 的字符串），
     /// 两者由 [`Match::new`] 与 [`Match::set_function_mode`] 保持同步。
     function_mode: FunctionMode,
-    /// 已排队但还没到期的 `DestroyObstacle`：`(到期 tick, 报文原文)`。
-    ///
-    /// 实测延迟 ≈165 tick（2.75 秒），见 `docs/44`。
-    pending_destroy: Vec<(i64, String)>,
+    /// Original ObstacleManager schedule: exact tick -> ordered circles.
+    /// Calculation uses its own scratch mask; the live mask changes only when
+    /// this tick's bucket is consumed.
+    pending_destroy: std::collections::HashMap<u32, Vec<[f64; 3]>>,
+    /// Current execution's scheduled end-turn bucket, exposed to transport drivers.
+    /// Original GSM keeps callbacks in its tick-keyed map; only one batch is active here.
+    execution_deadline: Option<u32>,
 
     // ---- 接线层：射手轮转 + 按士兵的 AI 进化（`docs/109` §6.1 说的"还没接线"）----
     /// 玩家 → `{队伍, Vec<soldier_id>, 游标}`（`docs/98` §1.1 的 `0x28` 步长表）。
@@ -219,23 +222,55 @@ pub struct GraphwarGameStateManager {
 /// 真值只该有一份 ⇒ 队列扫描规则收在这里，`Match::tick` 与
 /// `ConvPredictor::tick` 都调它，谁都不再自带第二份。
 ///
-/// 判据（两侧当年逐字符相同，不是"语义相近"）：函数体归一空白后完全一致。
-/// 行为：**按队列顺序**把到期项逐个 `remove(i)`（保留未到期项的相对顺序，
-/// 不做 `retain` 那种一次重排），已到期项按"在原队列里的先后"返回。
+/// Exact-tick bucket consumption for queued obstacle destructions.
+///
+/// The original removes only `pending[now_tick]`, then rasterizes each queued
+/// hole onto the live obstacle mask and emits `DestroyObstacle`.
+/// Both `Match::tick` and `ConvPredictor::tick` share this helper.
 pub(crate) fn drain_due_destroy(
-    pending: &mut Vec<(i64, String)>,
-    now_tick: i64,
+    pending: &mut std::collections::HashMap<u32, Vec<[f64; 3]>>,
+    now_tick: u32,
+    mask: &mut [u8],
 ) -> Vec<String> {
-    let mut due = Vec::new();
-    let mut i = 0;
-    while i < pending.len() {
-        if pending[i].0 <= now_tick {
-            due.push(pending.remove(i).1);
-        } else {
-            i += 1;
-        }
-    }
-    due
+    let Some(circles) = pending.remove(&now_tick) else {
+        return Vec::new();
+    };
+    circles
+        .into_iter()
+        .map(|[x, y, radius]| {
+            rasterize(mask, x, y, radius, 0xff);
+            format!(r#"{{"DestroyObstacle":{{"pos_x":{x},"pos_y":{y},"radius":{radius}}}}}"#)
+        })
+        .collect()
+}
+
+/// Inline execute_results timing arithmetic: `A = wrapping_u32(T + 60)`.
+///
+/// Verified across Linux, Android arm64, and Windows 2.0.60 (`fixtures/windows_execution_timing_truth.json`).
+pub fn function_activation_tick(execution_tick: u32) -> u32 {
+    execution_tick.wrapping_add(60)
+}
+
+/// Inline execute_results timing arithmetic: `T + 60 + floor((index_or_count as u32) / 30)`.
+///
+/// Used for death tick `D` (0-based hit sample index), hole tick `H` (0-based stop index),
+/// and explosion tick `E` (retained point count `L`). Truncates to `u32` before unsigned division.
+pub fn indexed_result_tick(execution_tick: u32, index_or_count: usize) -> u32 {
+    function_activation_tick(execution_tick).wrapping_add((index_or_count as u32) / 30)
+}
+
+/// Scheduled end-turn tick `F = max_u32(T + 1, max_i(T + 120 + floor((L_i as u32) / 30)))`.
+///
+/// Uses unsigned `max` after wrapping each addition. A present empty `Vec` contributes
+/// `T + 120`; no result `Vec`s leave the seed `T + 1`.
+pub fn execution_end_tick(execution_tick: u32, outcomes: &[ShotOutcome]) -> u32 {
+    outcomes.iter().fold(execution_tick.wrapping_add(1), |end, out| {
+        end.max(
+            execution_tick
+                .wrapping_add(120)
+                .wrapping_add((out.retained_len as u32) / 30),
+        )
+    })
 }
 
 /// 进化种群的归属（`docs/98` §6-A **未定**）。
@@ -293,32 +328,17 @@ pub struct TurnStart {
     pub evolution: Option<SoldierTurn>,
 }
 
-/// `QueueDestroyObstacle` 到 `DestroyObstacle` 的实测延迟（tick）。
+/// Legacy diagnostic observation retained for source compatibility only (unused in production).
 ///
-/// 三次配对样本为 163.9 / 164.0 / 167.0 tick，取 165。
+/// Per C-02 closure, all three platforms schedule exact `H = wrapping_u32(T + 60 + floor(Istop / 30))`
+/// with zero fixed delay.
 pub const DESTROY_DELAY_TICKS: i64 = 165;
 
-/// **挖洞点 = 爆炸点**，不是弹道的采样停点（`docs/14-turn.md` §12）。
+/// Historical diagnostic re-evaluation of the printed function at the stop x.
 ///
-/// 观测（逐位，全语料）：回放里 **503 / 503** 条 `DestroyObstacle` 的 `(pos_x,pos_y)`
-/// 与**同一批**的 `EffectInfo(ExplosionEffect)` 坐标**逐位相同**。也就是说原版挖洞用的
-/// 是客户端画爆炸图案的那个点，而不是弹道算出来的停点。
-///
-/// 两者的关系：`x` 相同（都等于 `FunctionPoints.end_x`），`y` 不同 ——
-/// 停点是**原始文本**采样出来的 y，而爆炸点是拿**修正文本**（常数只印 3 位小数，
-/// `corrected_text`）在 `x = end_x` 处**重算**的 y，最多差 ~5e-4
-/// （`docs/06-verification.md` (6-24) 的 `Y2` 类就是这个差）。
-/// 用停点当挖洞点会让 200 例"我方挖洞点在回放里不存在"
-/// （`dispatch/14-hole-axis`：x 逐位相同、只差 y）。
-///
-/// ⚠️ `execute_results` 的 ④（`EffectInfo(ExplosionEffect)`）**当前仍用 `out.stop`**，
-/// 那是 `Y` 类（爆炸点 y 末位差，170 批）那根轴，不在本次改动范围内；两处若都用
-/// 本函数，我方报文才与原版"挖洞点 ≡ 爆炸点"的自洽关系一致。
-///
-/// `diff_eq = true`（`DiffEqFunction` 局）时**不重算**、直接返回停点：
-/// 那种局 `corrected_function == function`（不加后缀），爆炸点就是停点本身
-/// （`_scaffold::diffconv::explosion_point` 是同一条规则；§24.7 那 291 个可比批里
-/// **92 批是 DiffEq**，其中 26 批落在 225 个不命中里）。
+/// Retained only for explicit legacy s1..s6 hypotheses and existing unit tests.
+/// Production `execute_results` and `SampleInterleaved` use raw sampled `out.stop`
+/// directly on all three platforms (no printed-function re-evaluation).
 pub(crate) fn hole_point(
     diff_eq: bool,
     function_text: &str,
@@ -600,6 +620,9 @@ pub enum SettleOrder {
     S5OwnerHoles,
     /// S6 报文序 + 逐发挖洞（55 号的 `prefix`）。
     S6MessageHoles,
+    /// Original three-platform loop: outer sample index `I`, inner current-turn function order.
+    /// Scratch holes affect subsequent functions at the same sample index.
+    SampleInterleaved,
 }
 
 /// 弹丸速度（棋盘单位 / tick）。
@@ -609,13 +632,13 @@ pub enum SettleOrder {
 /// 它只影响 S4 的**取整分桶**（同 tick 内怎么排），不影响 S1–S3/S5/S6。
 pub const PROJECTILE_UNITS_PER_TICK: f64 = 0.29;
 
-/// 默认策略 = **扫完矩阵后选出来的那一档**（`docs/06-verification.md` (6-39) 的判决）。
-///
-/// 改这个常量要连 `docs/06-verification.md` (6-39) 的矩阵一起改 —— 它是"我们相信哪一种顺序"的唯一落点。
-pub const DEFAULT_SETTLE_ORDER: SettleOrder = SettleOrder::S3ArrivalHoles;
+/// Production default settlement order: outer sample index `I`, inner function order
+/// (`SampleInterleaved`), matching Linux, Android arm64, and Windows 2.0.60 binaries.
+/// Explicit `s1`..`s6` remain selectable for historical diagnostic matrices.
+pub const DEFAULT_SETTLE_ORDER: SettleOrder = SettleOrder::SampleInterleaved;
 
 impl SettleOrder {
-    /// 六档全表（扫描器与文档都按这个顺序报）。
+    /// Historical six-hypothesis matrix; recovered production order is separate.
     pub const ALL: [SettleOrder; 6] = [
         SettleOrder::S1Message,
         SettleOrder::S2ArrivalFlat,
@@ -625,7 +648,7 @@ impl SettleOrder {
         SettleOrder::S6MessageHoles,
     ];
 
-    /// 环境变量/报告里用的短名（`s1`…`s6`）。
+    /// 环境变量/报告里用的短名（`sample` 或历史 `s1`…`s6`）。
     pub fn name(self) -> &'static str {
         match self {
             SettleOrder::S1Message => "s1",
@@ -634,12 +657,17 @@ impl SettleOrder {
             SettleOrder::S4TickHoles => "s4",
             SettleOrder::S5OwnerHoles => "s5",
             SettleOrder::S6MessageHoles => "s6",
+            SettleOrder::SampleInterleaved => "sample",
         }
     }
 
     /// 短名 → 档（不认识的返回 `None`，由调用方决定怎么报）。
     pub fn parse(s: &str) -> Option<SettleOrder> {
-        Self::ALL.into_iter().find(|o| o.name() == s)
+        if s == "sample" {
+            Some(Self::SampleInterleaved)
+        } else {
+            Self::ALL.into_iter().find(|o| o.name() == s)
+        }
     }
 
     /// 这一档是否**逐发挖洞**（解完一发就把它的洞写进本批的工作掩膜）。
@@ -652,6 +680,7 @@ impl SettleOrder {
                 | SettleOrder::S4TickHoles
                 | SettleOrder::S5OwnerHoles
                 | SettleOrder::S6MessageHoles
+                | SettleOrder::SampleInterleaved
         )
     }
 
@@ -665,7 +694,9 @@ impl SettleOrder {
         let mut perm: Vec<usize> = (0..shots.len()).collect();
         match self {
             // 报文序 = 调用方给的顺序，原样不动
-            SettleOrder::S1Message | SettleOrder::S6MessageHoles => {}
+            SettleOrder::S1Message
+            | SettleOrder::S6MessageHoles
+            | SettleOrder::SampleInterleaved => {}
             SettleOrder::S2ArrivalFlat | SettleOrder::S3ArrivalHoles => {
                 let arcs: Vec<f64> = (0..shots.len())
                     .map(|i| arc_to_stop(&points[i], outcomes[i].stop))
@@ -755,6 +786,18 @@ pub(crate) fn settle_in_order_with_holes(
     points: &[Vec<(f64, f64)>],
     outcomes: &mut [ShotOutcome],
 ) {
+    if strategy == SettleOrder::SampleInterleaved {
+        let paths: Vec<_> = points
+            .iter()
+            .zip(shots)
+            .map(|(pts, shot)| (pts.as_slice(), Some(shot.owner_id)))
+            .collect();
+        let resolved = crate::graphwar_shot_calculator::settle::resolve_points_interleaved(
+            mask, soldiers, &paths, true,
+        );
+        outcomes.clone_from_slice(&resolved);
+        return;
+    }
     if !strategy.digs_holes() || shots.len() < 2 {
         return;
     }
@@ -794,7 +837,7 @@ pub fn settle_order() -> SettleOrder {
                 static WARNED: std::sync::Once = std::sync::Once::new();
                 WARNED.call_once(|| {
                     eprintln!(
-                        "GW2_SETTLE_ORDER={v} 不认识（只认 s1…s6）⇒ 用默认档 {}",
+                        "GW2_SETTLE_ORDER={v} 不认识（只认 sample 或历史 s1…s6）⇒ 用默认档 {}",
                         DEFAULT_SETTLE_ORDER.name()
                     );
                 });
@@ -878,9 +921,11 @@ impl GraphwarGameStateManager {
         // 走的是"皮肤为空"那条分支 ⇒ 全部登记 `DeathEffect`（§6.1 写点 1）。
         // 迟到的 `bot_` 皮肤会把它们改写成 `AshEffect`，见 [`Match::note_skin_graphics`]。
         let mut entity_effects = GraphwarEntityEffectManager::new();
+        let mut life = LifeState::new();
         for s in &soldiers {
             if let Ok(id) = u32::try_from(s.id) {
                 entity_effects.register_soldier(id, None);
+                life.set(id, Status::Alive, None);
             }
         }
         // 函数模式从房间设置取（`RoomState::function_mode` 就是 `FunctionModeInfo` 的字符串），
@@ -893,10 +938,11 @@ impl GraphwarGameStateManager {
             turn_limit: None,
             turn_start_tick: 0, time_mode: "Timer1m".to_string(),
             function_mode,
-            pending_destroy: Vec::new(),
+            pending_destroy: std::collections::HashMap::new(),
+            execution_deadline: None,
             turns: TurnManager::new(),
             functions: SoldierFunctions::new(),
-            life: LifeState::default(),
+            life,
             ai: AiConfig::default(),
             // 默认 seed 全 0：**确定性**优先（端到端测试要可复现），
             // 需要别的流就用 `with_ai_seed`。
@@ -936,6 +982,11 @@ impl GraphwarGameStateManager {
     /// **开火路径实际用的**采样模式：`Mode::Normal`（`y = f(x)`）或 `Mode::Ode`（RK4）。
     pub fn sampling_mode(&self) -> Mode {
         sampling_mode(self.function_mode)
+    }
+
+    /// Read-only snapshot of the live obstacle mask (used by timing verification and drivers).
+    pub fn obstacle_mask(&self) -> &[u8] {
+        &self.mask
     }
 
     /// `FunctionModeInfo`(46) 的落地点：写模式字节（二进制 `0x3e2b1b` 的
@@ -1301,9 +1352,10 @@ impl GraphwarGameStateManager {
     pub fn add_target(&mut self, id: i64, team: u8) {
         self.targets.insert(id, true);
         self.set_team(id, team);
-        // 出生登记：靶子恒 `SparkEffect`（§6.2，`0x4a58d0` 的 `mov w2, #0x2`）。
+        // 出生登记：靶子恒 `SparkEffect`。
         if let Ok(eid) = u32::try_from(id) {
             self.entity_effects.register_target(eid);
+            self.life.set(eid, Status::Alive, None);
         }
     }
 
@@ -1333,13 +1385,16 @@ impl GraphwarGameStateManager {
         match self.targets.get_mut(&id) {
             Some(alive) if *alive => {
                 *alive = false;
+                if let Ok(eid) = u32::try_from(id) {
+                    self.life.set(eid, Status::Dead, None);
+                }
                 true
             }
             _ => false,
         }
     }
 
-    /// 靶子**复原**（等价于一条 `LifeInfo{alive:true}`，真值 `0x454b40(id, true)`）。
+    /// 靶子**复原**（等价于一条 `LifeInfo{alive:true}`）。
     ///
     /// 形状是硬约束（`docs/123` §2.2/§4.3）：**只翻 alive 位**，不新建 id、不发
     /// `TargetInfo`、不碰掩膜。返回是否真的从死翻成活。
@@ -1347,6 +1402,9 @@ impl GraphwarGameStateManager {
         match self.targets.get_mut(&id) {
             Some(alive) if !*alive => {
                 *alive = true;
+                if let Ok(eid) = u32::try_from(id) {
+                    self.life.set(eid, Status::Alive, None);
+                }
                 true
             }
             _ => false,
@@ -1569,6 +1627,7 @@ impl GraphwarGameStateManager {
     // `TurnManager::next_turn` / `set_state`（直接调用表），行号锚 839–906。
     // ─────────────────────────────────────────────────────────────────────
     pub fn end_turn(&mut self) -> Vec<String> {
+        self.execution_deadline = None;
         self.turn_count += 1;
         let mut out = vec![format!(
             r#"{{"TurnCountInfo":{{"turn_count":{}}}}}"#,
@@ -1580,14 +1639,32 @@ impl GraphwarGameStateManager {
         out
     }
 
-    /// 推进到 `now_tick`，返回所有到期的 `DestroyObstacle`。
+    /// 推进到精确 `now_tick` 桶：先提交该 tick 的死亡队列，再提交该 tick 的障碍挖洞。
     // ─────────────────────────────────────────────────────────────────────
-    // 原版边界：`handle_tick`（`0x470840`，816 字节）
-    // 我方：`Match::tick`（到期的 `DestroyObstacle`）+ `Match::handle_tick`（原版名）。
+    // 原版边界：`handle_tick`
+    // 我方：`Match::tick`（精确桶提交死亡与障碍销毁）+ `Match::handle_tick`（原版名）。
     // 真值的三段职责见 `Match::handle_tick` 的文档与 `docs/14` §11.3。
     // ─────────────────────────────────────────────────────────────────────
     pub fn tick(&mut self, now_tick: i64) -> Vec<String> {
-        drain_due_destroy(&mut self.pending_destroy, now_tick)
+        let tick = now_tick as u32;
+        let dead = self.life.handle_tick(tick);
+        let mut out = Vec::with_capacity(dead.len());
+        for id in dead {
+            if let Some(alive) = self.targets.get_mut(&i64::from(id)) {
+                *alive = false;
+            }
+            self.soldiers.retain(|soldier| soldier.id != i64::from(id));
+            out.push(format!(r#"{{"LifeInfo":{{"entity_id":{id},"alive":false}}}}"#));
+        }
+        out.extend(drain_due_destroy(&mut self.pending_destroy, tick, &mut self.mask));
+        // This aggregate already emitted the payload-bearing messages above.
+        self.life.take_outbox();
+        out
+    }
+
+    /// Scheduled end-turn tick `F` for the active execution batch.
+    pub fn execution_deadline(&self) -> Option<u32> {
+        self.execution_deadline
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -1809,31 +1886,28 @@ impl GraphwarGameStateManager {
         outcomes: &[ShotOutcome],
         now_tick: i64,
     ) -> Vec<String> {
-        // ② 合并死亡：按 (弧长, 发序号, 士兵 id) 升序；同一士兵只留最早到达的那一发。
-        //    同一回合所有弹丸的 `active_tick` 相同（13/13 回合），所以弧长序 == 到达时刻序。
-        let mut merged: Vec<(f64, usize, i64)> = Vec::new();
-        for (si, out) in outcomes.iter().enumerate() {
-            for h in &out.hits {
-                merged.push((h.arc, si, h.id));
-            }
-        }
-        merged.sort_by(|a, b| {
-            a.0.partial_cmp(&b.0)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(a.1.cmp(&b.1))
-                .then(a.2.cmp(&b.2))
-        });
-        let mut deaths: Vec<i64> = Vec::with_capacity(merged.len());
-        for (_, _, id) in &merged {
-            if !deaths.contains(id) {
-                deaths.push(*id);
-            }
-        }
+        let execution_tick = now_tick as u32;
+        self.execution_deadline = Some(execution_end_tick(execution_tick, outcomes));
+        // Original stable sort compares the full unsigned u32 sample index only,
+        // preserving input order on ties, then deduplicates first occurrence per entity ID.
+        let mut merged: Vec<(u32, i64)> = outcomes
+            .iter()
+            .flat_map(|out| out.hits.iter().map(|hit| (hit.index as u32, hit.id)))
+            .collect();
+        merged.sort_by_key(|(index, _)| *index);
+        let mut seen = std::collections::HashSet::new();
+        let deaths: Vec<(i64, u32)> = merged
+            .into_iter()
+            .filter_map(|(index, id)| {
+                seen.insert(id)
+                    .then_some((id, indexed_result_tick(execution_tick, index as usize)))
+            })
+            .collect();
 
         // ---- 广播阶段 ----
         // 模式在**本方法里也要读一次**：修正常数只在 `NormalFunction` 局加
-        // （`DiffEq` 局 `corrected_function == function`，550/550，`docs/142` §3），
-        // 挖洞点的重算同理（见 [`hole_point`] 的 `diff_eq` 参数）。
+        // （`DiffEq` 局 `corrected_function == function`，550/550，`docs/142` §3）；
+        // Hole 与 Explosion 坐标直接来自原采样末点 `out.stop`，不在广播阶段重算函数。
         let mode = self.sampling_mode();
         // ① 按类型分组的前缀
         let mut msgs = vec![crate::_scaffold::protocol::emit_game_state("CalculatingResults")];
@@ -1857,85 +1931,70 @@ impl GraphwarGameStateManager {
         }
         msgs.push(crate::_scaffold::protocol::emit_game_state("SynchronizingResults"));
 
-        // ② 死亡块：顺序 = 到达时刻（`docs/86` §6）
+        // ② 死亡块：顺序 = 完整无符号采样下标稳定排序（去重保留首次）
         //
-        // 特效类型**照抄登记表**（arm64 `0x4a8cb0` 一带）：
-        //   `let ty = entity_effect_map.get(&entity_id)?;`  ← `0x4a8b8c`–`0x4a8c50`
-        //   `effect_manager.add_effect(next_effect_id, pos, ty, start_tick)`
-        // **查不到 ⇒ 连 `EffectInfo` 都不发**（`0x4a8c38` 直接跳过 `add_event`）；
-        // 旧实现写死 `"DeathEffect"`，那正是 `docs/141` 那 19 例继续错的原因。
-        // 注意 `next_effect_id` 只在**真的发**的时候自增（原版是 `add_effect` 里自增的）。
-        for id in &deaths {
-            msgs.push(emit_life_queued_death(*id, now_tick));
+        // 特效类型照抄登记表，查不到则不发 EffectInfo；
+        // 仅向 LifeState 入队精确死亡桶 D = T + 60 + floor(I / 30)，不提前标死或移除士兵。
+        for (id, death_tick) in &deaths {
+            if let Ok(entity) = u32::try_from(*id) {
+                self.life.set_queued_death(entity, *death_tick);
+            }
+            msgs.push(emit_life_queued_death(*id, i64::from(*death_tick)));
             let ty = u32::try_from(*id)
                 .ok()
                 .and_then(|eid| self.entity_effects.death_effect_of(eid));
             let Some(ty) = ty else { continue };
             if let Some(t) = self.soldiers.iter().find(|t| t.id == *id) {
                 self.next_effect_id += 1;
-                msgs.push(emit_effect_info(self.next_effect_id, t.x, t.y, ty.name(), now_tick));
+                msgs.push(emit_effect_info(
+                    self.next_effect_id,
+                    t.x,
+                    t.y,
+                    ty.name(),
+                    i64::from(*death_tick),
+                ));
             }
         }
 
-        // ③ 挖洞块（回放不记录 `QueueDestroyObstacle`，位置**无证据**；沿用单发实现的
-        //    "死亡之后、`FunctionActive` 之前"，这样 N=1 时与原实现逐字节相同）
-        //
-        //    位置的**证据**在 `DestroyObstacle` 那侧：挖洞点 = 爆炸点，不是采样停点
-        //    （[`hole_point`]，全语料 503/503 逐位）。
-        for (s, out) in shots.iter().zip(outcomes.iter()) {
+        // ③ 挖洞块：直接使用原始采样停点 `out.stop`，入队精确桶 H = T + 60 + floor(Istop / 30)。
+        // 排队阶段不修改实际掩膜 `self.mask`，仅在 `Match::tick(H)` 消费该桶时真正挖洞。
+        for out in outcomes {
             if !out.blocked {
                 continue;
             }
-            let (hx, hy) = hole_point(
-                mode == Mode::Ode,
-                s.function_text,
-                s.x0,
-                s.y0,
-                s.flip,
-                out.stop,
-            );
+            let (hx, hy) = out.stop;
+            let Some(stop_index) = out.stop_index else { continue };
+            let hole_tick = indexed_result_tick(execution_tick, stop_index);
             msgs.push(format!(
                 r#"{{"QueueDestroyObstacle":{{"pos_x":{},"pos_y":{},"radius":0.5,"tick":{}}}}}"#,
-                hx, hy, now_tick
+                hx, hy, hole_tick
             ));
-            // 真实游戏：在命中点用 fill=0xFF、半径 0.5 挖洞（docs/39）
-            rasterize(&mut self.mask, hx, hy, 0.5, 0xFF);
-            // 真正的删除要延后：实测 ≈165 tick 之后才发 DestroyObstacle
-            self.pending_destroy.push((
-                now_tick + DESTROY_DELAY_TICKS,
-                format!(
-                    r#"{{"DestroyObstacle":{{"pos_x":{},"pos_y":{},"radius":0.5}}}}"#,
-                    hx, hy
-                ),
-            ));
+            self.pending_destroy.entry(hole_tick).or_default().push([hx, hy, 0.5]);
         }
 
-        // ④ 每发一对 `FunctionActive` + `ExplosionEffect`，顺序与①相同（130/130 批实测）
+        // ④ 每发一对 `FunctionActive(A = T + 60)` + `ExplosionEffect(E = T + 60 + floor(L / 30))`
         for (s, out) in shots.iter().zip(outcomes.iter()) {
-            msgs.push(crate::_scaffold::protocol::emit_function_active(s.owner_id, now_tick));
+            msgs.push(crate::_scaffold::protocol::emit_function_active(
+                s.owner_id,
+                i64::from(function_activation_tick(execution_tick)),
+            ));
+            if out.retained_len == 0 {
+                continue;
+            }
             self.next_effect_id += 1;
             msgs.push(emit_effect_info(
                 self.next_effect_id,
                 out.stop.0,
                 out.stop.1,
                 "ExplosionEffect",
-                now_tick,
+                i64::from(indexed_result_tick(execution_tick, out.retained_len)),
             ));
         }
         msgs.push(crate::_scaffold::protocol::emit_game_state("ExecutingResults"));
 
-        // ---- 状态落地（放在报文之后：报文里的坐标与 id 都来自批开始时的快照）----
-        if !deaths.is_empty() {
-            // 记进 `life_manager` 那张表：轮转据此判活，死掉的返回 0（而不是 2「查不到」），
-            // 两者都不可开火（`docs/98` §1.3），但"死过"这件事要留下来。
-            for id in &deaths {
-                if let Ok(v) = u32::try_from(*id) {
-                    self.life.set(v, Status::Dead, None);
-                }
-            }
-            self.soldiers.retain(|t| !deaths.contains(&t.id));
-        }
-
+        // LifeQueuedDeath and future EffectInfo announce the schedule; live life
+        // tables, soldier geometry, and terrain commit only at exact TickEvent buckets.
+        self.life.take_outbox();
         msgs
     }
 }
@@ -1944,6 +2003,17 @@ impl GraphwarGameStateManager {
 mod tests {
     use super::*;
     use crate::_scaffold::protocol::{get_f64, get_int, get_str, parse_message};
+
+    // Deliver every real integer tick through the scheduled deadline.
+    fn finish_execution(game: &mut Match, execution_tick: u32) -> u32 {
+        let end = game.execution_deadline().expect("a shot scheduled its end-turn bucket");
+        let mut tick = execution_tick;
+        while tick != end {
+            tick = tick.wrapping_add(1);
+            game.handle_tick(i64::from(tick));
+        }
+        end
+    }
 
     /// 真值的括号规则（回放 1291 发里的 8 多 / 11 缺，`docs/06-verification.md` (6-29.4)）：
     /// * **发出去**的串只补括号、从不删（多出来的 `)` 原样保留）；
@@ -2210,8 +2280,12 @@ mod tests {
     fn tick_comes_from_the_clock() {
         let mut m = Match::new(room(), vec![], vec![], (5, 0));
         let msgs = m.fire(99, "0.00", 10.0, 0.0, true, 1000);
-        // 基准 tick=5，1000ms 后 = 5 + 60 = 65
-        assert!(msgs.iter().any(|s| s.contains(r#""start_tick":65"#)), "tick 应为 65: {msgs:?}");
+        // Execution tick is 5 + 60 = 65; launch announcement is scheduled at A = T + 60 = 125.
+        assert_eq!(m.tick_now(1000), 65);
+        assert!(
+            msgs.iter().any(|s| s.contains(r#""active_tick":125"#)),
+            "launch should be scheduled at 125: {msgs:?}"
+        );
     }
 
     /// T59 真值（观测）：真语料 294 个批里有 `DestroyObstacle`（503 条），而 `QueueDestroyObstacle`
@@ -2232,6 +2306,7 @@ mod tests {
         let mut all = Vec::new();
         all.extend(m.begin_turn(229, 231, 0, "Timer1m"));
         all.extend(m.fire(231, "0.00", 10.0, 0.0, true, 1000));
+        finish_execution(&mut m, 60);
         all.extend(m.end_turn());
         let kinds: Vec<String> = all.iter()
             .map(|x| parse_message(x).expect("应为合法消息").kind)
@@ -2262,6 +2337,8 @@ mod tests {
         assert!(out[0].contains(r#""turn_count":1"#));
         // 打死 2 号（Team2 全灭）
         m.fire(1, "0.00", 10.0, 0.0, true, 0);
+        assert_eq!(m.soldiers.len(), 2, "queueing alone must leave the victim alive");
+        finish_execution(&mut m, 0);
         assert_eq!(m.soldiers.len(), 1);
         let out = m.end_turn();
         assert_eq!(out.len(), 2, "全灭时应多一条 EndingGame: {out:?}");
@@ -2275,18 +2352,24 @@ mod tests {
         let msgs = m.fire(1, "0.00", 10.0, 0.0, true, 1000);
         assert!(msgs.iter().any(|s| s.starts_with(r#"{"QueueDestroyObstacle""#)));
         let queued_at = 60; // tick_at(0, 0, 1000)
+        let hole = msgs
+            .iter()
+            .filter_map(|s| parse_message(s))
+            .find(|m| m.kind == "QueueDestroyObstacle")
+            .unwrap();
+        let scheduled = get_int(&hole, "tick").unwrap();
+        assert!(scheduled > queued_at);
         assert!(m.tick(queued_at).is_empty(), "刚排队时不该立刻删除");
-        assert!(m.tick(queued_at + DESTROY_DELAY_TICKS - 1).is_empty(), "差一个 tick 时仍不该删除");
-        let due = m.tick(queued_at + DESTROY_DELAY_TICKS);
+        assert!(m.tick(scheduled - 1).is_empty(), "差一个 tick 时仍不该删除");
+        let due = m.tick(scheduled);
         assert_eq!(due.len(), 1, "到期应恰好发出一条");
         assert!(due[0].starts_with(r#"{"DestroyObstacle""#));
         assert!(due[0].contains(r#""radius":0.5"#));
-        assert!(m.tick(queued_at + DESTROY_DELAY_TICKS + 100).is_empty(), "不应重复发出");
-        // T59 真值：真语料 `DestroyObstacle` 相对批开始 tick 的延迟 n=503 / min=69 / median=205；
-        // 本模块的 DESTROY_DELAY_TICKS 必须落在这个量级里（不是"编一个数"）
+        assert!(m.tick(scheduled + 100).is_empty(), "不应重复发出");
+        // Keep the frozen corpus aggregate, comparing the dynamic index-derived delay.
         assert_eq!(REAL_DESTROY_DELAY.0, 503);
         assert!(REAL_DESTROY_DELAY.1 > 0, "真实延迟最小 {} tick", REAL_DESTROY_DELAY.1);
-        let ours = DESTROY_DELAY_TICKS as i64;
+        let ours = scheduled - queued_at;
         assert!(
             ours >= REAL_DESTROY_DELAY.1 && ours <= REAL_DESTROY_DELAY.2 * 2,
             "我方延迟 {ours} 应落在真值区间 [{}…≈{}] 内",
@@ -2322,8 +2405,9 @@ mod tests {
             .filter(|s| s.starts_with(r#"{"FunctionPoints":{"owner_id":1,"#))
             .find_map(|s| end_x_of(s))
             .expect("应能解析终点");
-        // 同一发再打一次：洞口已经挖开，应飞得更远
-        let second = m.fire(1, "0.00", 10.0, 0.0, true, 1000);
+        // Only real due ticks carve the first hole.
+        let end = finish_execution(&mut m, 0);
+        let second = m.fire(1, "0.00", 10.0, 0.0, true, i64::from(end) * 1000 / 60 + 1000);
         let stop2 = second
             .iter()
             .filter(|s| s.starts_with(r#"{"FunctionPoints":{"owner_id":1,"#))
@@ -2368,7 +2452,7 @@ mod tests {
     /// （爆炸特效永远在 `FunctionActive` 之后、死亡在爆炸之前、`DestroyObstacle` 最后）⇒
     /// "先落命中/挖洞、再落到达"这条顺序在真报文里成立。
     #[test]
-    fn settle_order_switch_is_closed_and_defaults_to_s3() {
+    fn settle_order_switch_preserves_historical_matrix_and_defaults_to_original_sample_order() {
         // T59 真值：真语料的批内种类序列（前四名，逐条计数）
         assert_eq!(SettleOrder::ALL.len(), 6);
         for o in SettleOrder::ALL {
@@ -2381,8 +2465,12 @@ mod tests {
             let want = !matches!(o, SettleOrder::S1Message | SettleOrder::S2ArrivalFlat);
             assert_eq!(o.digs_holes(), want, "{} 的挖洞档位", o.name());
         }
-        // 落地档 = 到达序 + 挖洞（`docs/06-verification.md` (6-39.4) 的判决）
-        assert_eq!(DEFAULT_SETTLE_ORDER, SettleOrder::S3ArrivalHoles);
+        assert_eq!(DEFAULT_SETTLE_ORDER, SettleOrder::SampleInterleaved);
+        assert_eq!(
+            SettleOrder::parse(DEFAULT_SETTLE_ORDER.name()),
+            Some(DEFAULT_SETTLE_ORDER)
+        );
+        assert!(DEFAULT_SETTLE_ORDER.digs_holes());
     }
 
     /// **同批更早爆炸那一发挖的洞，对后解算的那一发可见**（`docs/06-verification.md` (6-39.4) 的机制）。
@@ -2457,7 +2545,8 @@ mod tests {
             .find(|s| s.starts_with(r#"{"QueueDestroyObstacle""#))
             .expect("撞障碍应排队销毁");
         let q = parse_message(q).expect("合法 JSON");
-        let due = m.tick(60 + DESTROY_DELAY_TICKS);
+        let scheduled = get_int(&q, "tick").expect("queue message specifies its exact bucket");
+        let due = m.tick(scheduled);
         let d = due
             .iter()
             .find(|s| s.starts_with(r#"{"DestroyObstacle""#))
@@ -2497,6 +2586,8 @@ mod tests {
             .map(|p| get_int(&p, "entity_id").unwrap())
             .collect();
         assert_eq!(killed, vec![2, 3], "应先队友(2)后敌人(3)，且射手(1)不自伤");
+        assert_eq!(m.soldiers.len(), 3, "queued death is not an immediate life change");
+        finish_execution(&mut m, 0);
         assert_eq!(m.soldiers.len(), 1, "两人都应被移除，只剩射手");
     }
 
@@ -2509,8 +2600,9 @@ mod tests {
         ];
         let mut m = Match::new(room(), vec![], soldiers, (0, 0));
         m.fire(1, "0.00", 10.0, 0.0, true, 0);
+        let end = finish_execution(&mut m, 0);
         assert_eq!(m.soldiers.len(), 1, "死者应被移出");
-        let second = m.fire(1, "0.00", 10.0, 0.0, true, 1000);
+        let second = m.fire(1, "0.00", 10.0, 0.0, true, i64::from(end) * 1000 / 60 + 1000);
         assert!(!second.iter().any(|s| s.contains("LifeQueuedDeath")), "不该重复计死");
     }
 
@@ -2583,6 +2675,7 @@ mod tests {
         // 231 在 (-10,0) 朝 +x 打水平线，穿过 (10,0) 的 233。
         let msgs = m.fire(231, "0.00", -10.0, 0.0, false, 0);
         assert!(msgs.iter().any(|s| s.contains(r#""entity_id":233"#)), "233 应被打死");
+        finish_execution(&mut m, 0);
         // 玩家 230 的游标仍是 0 ⇒ 先自增到 1 = 233（死）⇒ 再自增回绕到 0 = 232。
         let d = m.begin_next_turn(230, false, 0, "Timer1m");
         assert_eq!(announced(&d), (230, 232), "死者应被跳过");
@@ -2602,6 +2695,7 @@ mod tests {
         m.register_player(230, crate::graphwar_turn_manager::Team::Two, &[232]);
         m.set_bot(230);
         m.fire(231, "0.00", -10.0, 0.0, false, 0);
+        finish_execution(&mut m, 0);
         assert!(m.soldiers.iter().all(|s| s.id != 232));
         let d = m.begin_next_turn(230, false, 0, "Timer1m");
         // `Some(0)`：**仍然**广播 `TurnInfo{p,0}`（`0x463fd0`，`docs/109` §2.4）。

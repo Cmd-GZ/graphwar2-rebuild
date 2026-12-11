@@ -434,7 +434,24 @@ fn start_sim_round(
     )
 }
 
-/// 结算一个同时回合：`fire_batch` → 到期销毁 → `end_turn`，然后开下一回合。
+/// Legacy single-connection harness fast-forward helper: step every integer tick
+/// from execution tick through the scheduled deadline so exact death/hole buckets
+/// commit before `end_turn()`, then advance `tick_base` to `deadline`.
+fn fast_drive_execution(m: &mut Match, now_ms: i64) -> Vec<String> {
+    let Some(deadline) = m.execution_deadline() else {
+        return Vec::new();
+    };
+    let mut tick = m.tick_now(now_ms) as u32;
+    let mut out = Vec::new();
+    while tick != deadline {
+        tick = tick.wrapping_add(1);
+        out.extend(m.tick(i64::from(tick)));
+    }
+    m.tick_base = (i64::from(deadline), now_ms);
+    out
+}
+
+/// 结算一个同时回合：`fire_batch` → 逐 tick 交付精确执行桶 → `end_turn`，然后开下一回合。
 ///
 /// 三段的分界就是 `docs/141` §1 的"结算 / 广播"：
 /// `fire_batch` 一口气产出**整个结算批**（分组的前缀 + 按到达时刻排的死亡块 +
@@ -460,8 +477,7 @@ fn resolve_sim_round(
         })
         .collect();
     out.extend(m.fire_batch(&subs, now_ms));
-    let tick_now = m.tick_now(now_ms);
-    out.extend(m.tick(tick_now + crate::game::DESTROY_DELAY_TICKS));
+    out.extend(fast_drive_execution(m, now_ms));
     out.extend(m.end_turn());
     if out.iter().any(|s| s.contains("EndingGame")) {
         // 结束：下一回合的收集器留空（调用方据 `EndingGame` 收工）。
@@ -807,9 +823,7 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
                 };
                 let now = now_ms();
                 let mut out = mref.fire(soldier, &function, x0, y0, flip, now);
-                // 推进到销毁到期
-                let tick_now = mref.tick_now(now);
-                out.extend(mref.tick(tick_now + crate::game::DESTROY_DELAY_TICKS));
+                out.extend(fast_drive_execution(mref, now));
                 out.extend(mref.end_turn());
                 let annihilated = out.iter().any(|s| s.contains("EndingGame"));
                 send(sock, &out)?;

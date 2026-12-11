@@ -121,6 +121,19 @@ fn tgt(id: i64, x: f64, y: f64) -> Target {
     Target { id, x, y, radius: 0.5 }
 }
 
+/// 测试辅助：先交付真实整数 tick bucket，再检查执行后的生命/地形状态。
+fn advance_execution(m: &mut Match, now_ms: i64) -> Vec<String> {
+    let deadline = m.execution_deadline().expect("fire_batch 必须记录实际执行截止 tick");
+    let mut tick = m.tick_now(now_ms) as u32;
+    let mut committed = Vec::new();
+    while tick != deadline {
+        tick = tick.wrapping_add(1);
+        committed.extend(m.tick(i64::from(tick)));
+    }
+    m.tick_base = (i64::from(deadline), now_ms);
+    committed
+}
+
 // ---------------------------------------------------------------------------
 // 1. 批结构：前缀按类型分组、后缀每发一对
 // ---------------------------------------------------------------------------
@@ -237,6 +250,11 @@ fn mutual_kill_both_die_in_one_batch() {
     let mut dead = ints(&msgs, "LifeQueuedDeath", "entity_id");
     dead.sort_unstable();
     assert_eq!(dead, vec![10, 11], "两发互相击杀 ⇒ 两个射手都该死: {:?}", kinds(&msgs));
+    assert_eq!(m.soldiers.len(), 2, "LifeQueuedDeath 预告时几何仍应保留两位射手");
+    let committed = advance_execution(&mut m, 0);
+    let mut committed_dead = ints(&committed, "LifeInfo", "entity_id");
+    committed_dead.sort_unstable();
+    assert_eq!(committed_dead, vec![10, 11], "两位射手的死亡必须由真实 tick 提交");
     assert!(m.soldiers.is_empty(), "死掉的士兵必须从场上下桌");
     // 死亡块在 Sync 之后、第一个 FunctionActive 之前（`docs/141` §2，87/87 批）
     let sync = msgs
@@ -324,6 +342,8 @@ fn one_soldier_dies_once_attributed_to_the_earliest_shot() {
     // 顺序 = 弧长升序：24 的弧长 2 最小
     assert_eq!(dead[0], 24, "弧长最小的应当排在最前: {dead:?}");
     assert_eq!(dead.len(), 4, "两个受害者 + 两个射手 = 4: {dead:?}");
+    assert_eq!(m.soldiers.len(), before, "预告不能立即删除 live 士兵");
+    advance_execution(&mut m, 0);
     assert_eq!(m.soldiers.len(), before - 4);
 }
 
@@ -557,7 +577,8 @@ fn a_full_simultaneous_round_runs_all_three_phases() {
     assert_eq!(ks.iter().filter(|k| *k == "FunctionInfo").count(), 2);
     assert_eq!(ks.iter().filter(|k| *k == "FunctionPoints").count(), 2);
 
-    // ---- 回合收尾 ----
+    // ---- 实际执行 tick → 回合收尾 ----
+    advance_execution(&mut m, 2000);
     let bye = m.end_turn();
     assert!(bye[0].contains("TurnCountInfo"));
     assert_eq!(m.turn_count, 1);

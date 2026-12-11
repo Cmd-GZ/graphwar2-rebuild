@@ -16,7 +16,7 @@
 //! > |---|---|---|
 //! > | 订阅名 | `0x3f1141 lea rsi,[0x1bfccd]` + `0x3f114f mov edx,0x13`（19 字节） | 串 `0x1bfccd` = **`function_info_event`**；该串在全 `.text` **只有这一个引用点**（`addr_probe.py callers 0x1bfccd` = 1） |
 //! > | 处理器判别闸 | `0x3f0e4e movabs r12,0x7fff…ffff` + `0x3f0e58 lea rax,[r12+0x24]` + `0x3f0e5d cmp [rsi],rax` | `isize::MAX + 0x24` = `0x8000_0000_0000_0023` = **35** |
-//! > | 反证（33 没有订阅者） | `function_fire_event` 串 `0x1bf607` 的引用点只有 2 个（`0x3d53d4` in `0x3d5260`、`0x3dca26` in `0x3dc7f0`），都不在 `subscribe_to_event` 的调用形态里；tag 33 的 materialize 点只有 3 处（`0x3cab13`/`0x3caba7`/`0x470f3a`），全在 game_state_manager 的邻域 | 客户端 22 个 manager 里**没有**任何槽订阅 33 |
+//! > | tag 33 订阅范围（C-07 核清） | 22 个 manager 经 `GraphwarEventHandler::subscribe_to_event` 均**不**订阅 `function_fire_event`（tag 33），唯独本记录器订阅 `function_info_event`（tag 35）；但在 22 个 manager 之外，UI 侧 `GraphwarPlayScreenControl`（经 `GraphwarBackend::subscribe_to_event`）与 `GraphwarGameRecorder` 均订阅了 `function_fire_event`（tag 33），`GraphwarGameStateManager` 在三处发射 tag 33 | 22 个 manager 中仅本模块订阅 tag 35；tag 33 由 UI 与录像器消费 |
 //! >
 //! > ⇒ **裁决：本记录器订阅的是 `function_info_event`(35)。** 常量改为
 //! > [`EVENT_FUNCTION_INFO_TAG`]（值不变，仍是 35）；[`EVENT_FIRE_TAG`] 保留为**旧名别名**
@@ -97,7 +97,7 @@
 //! `0x180196486..0x1801964d4` 从 `ptr+len*32` 向前遍历到 `ptr`，使用完整历史逆序。
 //! UI 初始模式为 recent(0)，切换 XOR 1 到 all(1)；recent 清空标签，all 在状态 2 时
 //! 先显示当前回合士兵的函数，再显示全历史。没有第三个模式、历史容量或去重规则。
-//! 输入框上下键是否消费同一份历史仍未验证。
+//! 三平台指令已证 `GraphwarFunctionInput` 零上下键历史回忆且零 `FunctionHistoryRecorder` 引用，唯一消费端为 `GraphwarPlayScreenControl` 的 `ViewFunctionsLabel`。
 //!
 //! # 地址约定
 //!

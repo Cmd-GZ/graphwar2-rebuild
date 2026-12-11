@@ -2864,17 +2864,22 @@ impl GraphwarGameStateManager {
         let outcomes =
             settle::resolve_points_interleaved(obstacles.mask(), &alive_targets, &path_refs, true);
 
-        let mut shot_results = Vec::new();
-        let mut all_hits: Vec<(usize, u32)> = Vec::new();
+        // Align append order to original calculate_shot_results: Hole -> Death -> FunctionResult.
+        // Holes follow SampleInterleaved hit order (outer sample index I, inner shot order);
+        // Deaths are stably sorted by u32 sample index only and deduplicated per entity;
+        // FunctionResults follow get_current_turn_soldiers order.
+        let mut holes: Vec<ShotResult> = Vec::new();
+        let mut all_hits: Vec<(u32, u32)> = Vec::new();
+        let mut func_results: Vec<ShotResult> = Vec::new();
         for ((sid, _), outcome) in sampled_shots.into_iter().zip(outcomes.into_iter()) {
             let clipped = outcome.points[..outcome.retained_len].to_vec();
-            shot_results.push(ShotResult::FunctionResult {
+            func_results.push(ShotResult::FunctionResult {
                 owner_id: sid,
                 points: clipped,
             });
             if outcome.blocked {
                 if let Some(stop_index) = outcome.stop_index {
-                    shot_results.push(ShotResult::ObstacleDestroyed {
+                    holes.push(ShotResult::ObstacleDestroyed {
                         pos_x: outcome.stop.0,
                         pos_y: outcome.stop.1,
                         step_index: stop_index as u32,
@@ -2883,21 +2888,30 @@ impl GraphwarGameStateManager {
             }
             for hit in outcome.hits {
                 if let Ok(eid) = u32::try_from(hit.id) {
-                    all_hits.push((hit.index, eid));
+                    all_hits.push((hit.index as u32, eid));
                 }
             }
         }
+        holes.sort_by_key(|res| match res {
+            ShotResult::ObstacleDestroyed { step_index, .. } => *step_index,
+            _ => u32::MAX,
+        });
         all_hits.sort_by_key(|&(step_index, _)| step_index);
         let mut seen_hits = Vec::new();
+        let mut deaths: Vec<ShotResult> = Vec::new();
         for (step_index, entity_id) in all_hits {
             if !seen_hits.contains(&entity_id) {
                 seen_hits.push(entity_id);
-                shot_results.push(ShotResult::EntityHit {
+                deaths.push(ShotResult::EntityHit {
                     entity_id,
-                    step_index: step_index as u32,
+                    step_index,
                 });
             }
         }
+        let mut shot_results = Vec::with_capacity(holes.len() + deaths.len() + func_results.len());
+        shot_results.extend(holes);
+        shot_results.extend(deaths);
+        shot_results.extend(func_results);
 
         bits.shot_results = shot_results;
 

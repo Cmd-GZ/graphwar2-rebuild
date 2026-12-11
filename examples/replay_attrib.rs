@@ -26,7 +26,8 @@
 //!   逐条 diff 的数值幅度、延迟段的两组集合。
 use gw2_rebuild::_scaffold::diffconv::{strict_policy, ConvPredictor};
 use gw2_rebuild::_scaffold::replaydiff::{
-    class_name, compare_batch, split_batches, DiffClass, Inputs, Msg, Policy, Predictor, Replay,
+    captured_execution_tick, class_name, compare_batch, split_batches, DiffClass, Inputs, Msg,
+    Policy, Predictor, Replay,
 };
 use gw2_rebuild::game::{Match, Submission};
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
@@ -299,6 +300,9 @@ fn main() {
                 continue;
             }
             let tick = replay.msgs[b.start].tick;
+            // Capture-derived T = observed A - 60 when present; envelope fallback is content-only.
+            let execution_tick =
+                captured_execution_tick(&replay.msgs[b.start..=b.end]).unwrap_or(tick as u32);
             let mut killed: Vec<i64> = Vec::new();
             let mut blocked_at: Option<(f64, f64)> = None;
 
@@ -311,7 +315,7 @@ fn main() {
                 invalid = p.invalid.len();
                 p.msgs
             } else if let Some(mb) = model_batch.as_mut() {
-                mb.tick_base = (tick, 0);
+                mb.tick_base = (i64::from(execution_tick), 0);
                 let subs: Vec<Submission> = b
                     .shots
                     .iter()
@@ -324,6 +328,13 @@ fn main() {
                     })
                     .collect();
                 let wire = mb.fire_batch(&subs, 0);
+                if let Some(end) = mb.execution_deadline() {
+                    let mut at = execution_tick;
+                    while at != end {
+                        at = at.wrapping_add(1);
+                        mb.tick(i64::from(at));
+                    }
+                }
                 let mut all: Vec<Msg> = Vec::new();
                 for w in &wire {
                     match Msg::parse_wire(w) {
@@ -351,7 +362,15 @@ fn main() {
             } else if let Some(pc) = pred_conv.as_mut() {
                 let mut all: Vec<Msg> = Vec::new();
                 for shot in &b.shots {
-                    let (wire, o) = pc.fire(shot.owner, &shot.text, shot.x0, shot.y0, shot.flip, tick);
+                    let (wire, o) = pc.fire(
+                        shot.owner,
+                        &shot.text,
+                        shot.x0,
+                        shot.y0,
+                        shot.flip,
+                        i64::from(execution_tick),
+                    );
+                    pc.advance_execution(execution_tick);
                     killed.extend(o.killed.iter().copied());
                     if o.blocked {
                         blocked_at = Some(o.stop);

@@ -1083,6 +1083,17 @@ pub struct ShotInput {
     pub text: String,
 }
 
+/// Capture-derived execute_results origin: observed FunctionActive A minus 60,
+/// with u32 wrapping. None leaves timing unproven; content-only drivers may
+/// retain their envelope fallback.
+pub fn captured_execution_tick(messages: &[Msg]) -> Option<u32> {
+    messages
+        .iter()
+        .filter(|message| message.kind == "FunctionActive")
+        .find_map(|message| message.get_i64("active_tick"))
+        .map(|active| (active as u32).wrapping_sub(60))
+}
+
 /// 从回放里切出所有结算批。
 pub fn split_batches(r: &Replay) -> Vec<Batch> {
     let mut out = Vec::new();
@@ -1268,10 +1279,11 @@ impl Inputs {
     }
 }
 
-/// 我方预测器：**一个回放一个 `Match`**，状态自带（含我们自己在 `fire` 里挖的洞）。
+/// 我方预测器：**一个回放一个 `Match`**，状态自带（含精确 H tick 提交的障碍洞）。
 ///
-/// 为什么状态要自带而不是每批从回放重建：`Match::mask` 是私有的、且"挖洞"只发生在
-/// `fire` 里（`DESTROY_DELAY_TICKS` 之后才发 `DestroyObstacle`）。自带状态才是
+/// `fire` 只排队：H = T.wrapping_add(60).wrapping_add((Istop as u32) / 30)。
+/// 驱动逐 tick 调用 `Match::tick`，仅在 H 的精确 bucket 到达时改写 `Match::mask`
+/// 并发出 `DestroyObstacle`；不存在固定的额外延迟。保留自己演变的状态才是
 /// "把输入流喂进我们的实现"（`docs/06-verification.md` (6-17.3) 第 1 步），重建则等于把答案抄进题目。
 pub struct Predictor {
     model: Match,
@@ -1279,12 +1291,13 @@ pub struct Predictor {
     /// 回放里的 `FunctionModeInfo` 时刻表：`(报文下标, 模式)`，按出现顺序。
     ///
     /// 为什么不是"建模型时读一次"：**模式是可以在局中改的**（`FunctionModeInfo` 是设置广播，
-    /// 语料里 125 份回放在同一文件里出现过两种取值）。二进制里写它的是 46 号事件的处理器
-    /// （`0x3e2b1b`），读它的是**每次开火**（`0x4717b8`）⇒ 输入流喂到哪一批，
-    /// 开火就该用那一刻的模式（`docs/06-verification.md` (6-33.3)）。
+    /// 语料里 125 份回放在同一文件里出现过两种取值）。二进制里写它的是 46 号事件的处理器，
+    /// 读它的是**每次开火** ⇒ 输入流喂到哪一批，开火就该用那一刻的模式（`docs/06-verification.md` (6-33.3)）。
     mode_schedule: Vec<(usize, crate::graphwar_mode_manager::FunctionMode)>,
     /// 已经喂进模型的表项游标。
     mode_cursor: usize,
+    /// Derived from captured FunctionActive A, not the CalculatingResults envelope timestamp.
+    execution_origins: std::collections::BTreeMap<usize, u32>,
 }
 
 /// 一批的预测结果。
@@ -1352,7 +1365,14 @@ impl Predictor {
                 }
             }
         }
-        Ok(Predictor { model, policy, mode_schedule, mode_cursor: 0 })
+        let execution_origins = split_batches(r)
+            .iter()
+            .filter_map(|batch| {
+                captured_execution_tick(&r.msgs[batch.start..=batch.end])
+                    .map(|tick| (batch.start, tick))
+            })
+            .collect();
+        Ok(Predictor { model, policy, mode_schedule, mode_cursor: 0, execution_origins })
     }
 
     /// 把模型的状态对齐到"第 `upto` 条报文之前"：目前只有函数模式这一项会随报文变。
@@ -1385,8 +1405,13 @@ impl Predictor {
     pub fn predict(&mut self, batch: &Batch, obs_start_tick: i64) -> BatchPrediction {
         // 本批之前到达的 `FunctionModeInfo` 先喂进去（模式是输入、不是常量）
         self.sync_mode(batch.start);
-        // 把 tick 基准挪到本批，令 `now_tick ≈ 回放信封 tick`（tick 值本身不比）
-        self.model.tick_base = (obs_start_tick, 0);
+        // Derive T from captured A when present; envelope fallback is content-only.
+        let execution_tick = self
+            .execution_origins
+            .get(&batch.start)
+            .copied()
+            .unwrap_or(obs_start_tick as u32);
+        self.model.tick_base = (i64::from(execution_tick), 0);
         // ★ 口径开关：按**批内发数**选驱动。`>= 2` ⇒ 一次 `fire_batch`（一个批一次广播）。
         let wire: Vec<String> = match batch.shots.len() {
             0 => Vec::new(),
@@ -1433,6 +1458,17 @@ impl Predictor {
                     msgs.push(m);
                 }
                 Err(_) => invalid.push(w.clone()),
+            }
+        }
+        // Later state commits sit outside the execution wire window; exact buckets
+        // require stepping every intermediate tick through execution_deadline.
+        if !batch.shots.is_empty() {
+            if let Some(end) = self.model.execution_deadline() {
+                let mut tick = execution_tick;
+                while tick != end {
+                    tick = tick.wrapping_add(1);
+                    self.model.tick(i64::from(tick));
+                }
             }
         }
         BatchPrediction { msgs, invalid, killed, blocked_at }

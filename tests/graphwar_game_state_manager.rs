@@ -275,6 +275,12 @@ fn execute_results_lands_the_deaths() {
     m.set_team(11, 2);
     let msgs = m.fire(10, "0.00", 5.0, 0.0, true, 1000);
     assert!(kinds(&msgs).iter().any(|k| k == "LifeQueuedDeath"));
+    assert_eq!(m.soldiers.len(), 2, "queueing future death must not kill immediately");
+    assert_eq!(m.life().get_alive(11), 1);
+    let end = m.execution_deadline().unwrap();
+    for tick in 66..=end {
+        m.handle_tick(i64::from(tick));
+    }
     assert_eq!(m.soldiers.len(), 1, "死掉的士兵应被摘掉");
     assert_eq!(m.soldiers[0].id, 10);
     assert!(matches!(m.life().status(11), Some(gw2_rebuild::graphwar_life_manager::Status::Dead)));
@@ -293,7 +299,15 @@ fn handle_tick_carries_the_destroy_queue() {
     assert!(msgs.iter().any(|s| s.starts_with(r#"{"QueueDestroyObstacle""#)));
     let queued_at = 60;
     assert!(m.handle_tick(queued_at).is_empty(), "刚排队时不该立刻删除");
-    let due = m.handle_tick(queued_at + gw2_rebuild::game::DESTROY_DELAY_TICKS);
+    let queue: serde_json::Value = serde_json::from_str(
+        msgs.iter()
+            .find(|s| s.starts_with(r#"{"QueueDestroyObstacle""#))
+            .unwrap(),
+    )
+    .unwrap();
+    let scheduled = queue["QueueDestroyObstacle"]["tick"].as_i64().unwrap();
+    assert!(m.handle_tick(scheduled - 1).is_empty());
+    let due = m.handle_tick(scheduled);
     assert_eq!(due.len(), 1);
     assert!(due[0].starts_with(r#"{"DestroyObstacle""#));
 }
