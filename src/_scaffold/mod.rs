@@ -162,6 +162,7 @@ pub mod replay_meta;
 pub mod replaydiff;
 pub mod id_probe;
 pub mod offline_events;
+pub mod offline_handshake;
 
 pub mod rng;
 

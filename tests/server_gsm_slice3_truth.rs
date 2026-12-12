@@ -463,22 +463,16 @@ fn game_server_thread_assembles_20_managers_runs_60hz_and_handles_all_control_co
     assert_eq!(summary.ticks_executed, 605);
     assert_eq!(summary.periodic_checks, 2, "ticks 300 and 600");
     assert_eq!(summary.commands_handled, vec!["name_MyRoom", "level_6"]);
-    assert_eq!(summary.last_level.as_deref(), Some("level_6"));
+    // 0x452379..0x45242a。原始控制通道在连接表为空时跳过 level_6。
+    // 有实际连接的战役加载由 wave4_slice3a_truth 走真实 TCP 验收。
+    assert_eq!(summary.last_level, None);
     assert_eq!(summary.stop_log, SERVER_STOP_LOG_MSG);
-    assert_eq!(summary.removed_players_on_shutdown, 1, "human player removed on shutdown");
-    assert_eq!(summary.final_room_info.room_name, "Level 6");
-    assert_eq!(summary.final_room_info.time_mode, TimeMode::TimerInf);
-    assert!(
-        room_state
-            .lock()
-            .unwrap()
-            .manager_bytes
-            .reset_targets_on_partial_hit,
-        "level_6 must enable C-04 target reset in server RoomInfoState"
-    );
-
+    assert_eq!(summary.removed_players_on_shutdown, 0);
+    assert_eq!(summary.final_room_info.room_name, "MyRoom");
+    assert_eq!(summary.final_room_info.time_mode, TimeMode::Timer1m);
+    assert!(!room_state.lock().unwrap().manager_bytes.reset_targets_on_partial_hit);
     let out_msgs: Vec<RxTxData> = out_rx.try_iter().collect();
-    assert!(out_msgs.contains(&RxTxData::Text("level_ready:level_6".into())));
+    assert!(!out_msgs.contains(&RxTxData::Text("level_ready:level_6".into())));
     assert!(out_msgs.contains(&RxTxData::Text(SERVER_STOP_LOG_MSG.into())));
 }
 

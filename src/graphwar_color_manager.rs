@@ -353,6 +353,18 @@ pub trait ColorRng {
     fn next_u8(&mut self) -> u8;
 }
 
+/// 0x464de3 取 64 位起点。颜色池耗尽时 0x464f2b..0x464f52 连取
+/// 三次 u8，每次消耗同一流的一个 32 位字。见 server_connection_truth 的 palette。
+impl ColorRng for crate::_scaffold::rng::ChaCha12 {
+    fn next_u64(&mut self) -> u64 {
+        crate::_scaffold::rng::ChaCha12::next_u64(self)
+    }
+
+    fn next_u8(&mut self) -> u8 {
+        self.next_u32() as u8
+    }
+}
+
 /// 可复现的替身：按预设序列吐数，只为测试与原版的**判定规则**对齐。
 #[derive(Debug, Clone, Default)]
 pub struct SeqRng {

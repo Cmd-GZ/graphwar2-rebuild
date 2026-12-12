@@ -365,7 +365,7 @@ export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
 .reference/venv/bin/python tools/game_client_oracle.py --check
 cargo test --offline --lib client_subscriptions_follow
-cargo test --offline --test game_client_truth --test graphwar_game_client --test graphwar_local_player_manager
+cargo test --offline --test game_client_truth --test graphwar_game_client --test graphwar_local_player_manager --test server_connection_truth
 cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
 .reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --script res://tools/join_handshake_probe.gd
 ```
@@ -463,3 +463,40 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 〔观测〕`0x470eb0` 交给 `0x3c2bc0` 的配置含步长 0.01、独立复制的网格和共享的五个表。探针核对两个不同的分配和网格指针、网格全内容，以及位置、生命、回合、函数、队伍五个句柄。尾部四字节为 `[1, 函数模式, 1, 0]`。结果直接留在状态管理器 +48 的向量，元素长 32 B，包含未命中距离和被挡轨迹的射手号。同步时克隆连接号，重复确认同一连接不提前结算。执行入口 `0x472470` 安排开火、死亡、挖洞、特效和回合结束时刻。射手没有坐标时结果为空，跳过同步，下一 tick 结束回合。
 
 〔观测〕`0x470840` 从 +232 精确取出触发键。`0x4708b6` 每项读 16 B，`0x47091f` 调用虚表 +32。已见虚表 `0x959350` 的回调大小为 0，目标 `0x4759f0`。进入结束阶段后以模块时钟加 300 记录返回准备室的时刻，事件时钟严格大于该值才切换。〔推断〕用装箱 `FnMut(&mut GraphwarGameStateManager)` 表达调用，原始类型别名未知。
+
+## 24. 服务端装配与连接生命周期
+
+`tools/server_connection_oracle.py` 从本地 Linux ELF 的 `0x4500c0` 执行到 `0x451a72`，随后通过 `0x3d3530` 和 `0x3d3630` 推动事件。底层监听、读写与关闭用内存流模拟，端口取 9876。哈希和随机源给定初值。原版保留了帧层、序列化、管理器、事件订阅与派发。探针不连接外部服务器。
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+.reference/venv/bin/python tools/server_connection_oracle.py --check
+cargo test --offline --test server_connection_truth --test graphwar_ban_list_version
+cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
+```
+
+### 24.1 线程内的对象与订阅
+
+〔观测〕`fixtures/server_connection_truth.jsonl` 前 20 行来自容器插入，下一行是房间订阅。回查 `get_module`、强弱引用计数、队列与容器指针，按订阅号核对回调环境及虚表 +32 的入口。20 个管理器共登记 79 项，房间信息再登记 9 项。独立进程的全局编号从 1 开始时，下一个为 89。内嵌客户端同进程时还会有其他取号。
+
+| 对象 | 数据区内偏移 | 证据 |
+|---|---|---|
+| `GameServerData` 120 B | 名称 +0，队列 +24，事件处理器 +32，容器 +88，房间信息 +96，更新状态 +104，运行位 +112 | `0x451981..0x451a1a` |
+| 房间回调环境 24 B | 容器 +0，更新状态 +8，房间信息 +16 | `0x4514bb`、`0x451560..0x451913`。`0x44e8f0` 读取五个管理器，`0x44ea90` 从第 3 槽的对象 +148 取端口 |
+| 第 2 槽 `GraphwarBanList` 96 B | IP 集合 +0，连接号到 IP 的表 +48，桶宽分别为 17、24 B | Android `0x408460`、Linux `0x45b1a0`、`0x45af72` |
+| 第 3 槽 `GraphwarServerConnectionHandler` 128 B | 自身弱引用 +0，连接表 +8，收包时间表 +56，队列 +104，容器弱引用 +112，监听流 +120，端口 +124，检查单连接的开关 +126 | `0x5229d0`、`0x45b020`。表项宽度 40 B、8 B，连接表保留完整套接字地址和流 |
+
+〔观测〕`0x450810..0x450f29` 登记 43 项，分别是 Tick、37 项广播、两项定向、移除、封禁与清空。由 `0x45acd0` 等六处回调进入 `0x45b020`、`0x45a560`、`0x45aab0`、`0x45a7b0`、`0x45ad30` 与 `0x45a6b0`。转发包含已接入但未完成握手的流。`FunctionsCalculated`(38) 未在这张订阅表中。
+
+### 24.2 帧、计时与连接归属
+
+〔逐位〕其余九条轨迹共 103 步、288 个出队事件。按每步的流编号比较长度头和完整 JSON 字节、收件人和重复次数，另比关闭顺序、四张表、下一个编号和队列内容。新连接回调间的散列顺序可变，按回调分组比较，保留组内固定次序和连续性。表内同类项目按多重集核对。换队只放宽士兵间的次序。复原端各流上收到的广播序列还须与实际队列同序。
+
+- 〔观测〕`equality`、`two_sockets_one_row`、`wrap` 覆盖拆开的长度头与负载、粘帧、单流、两流只有一条计时记录以及 32 位回绕。`0x45b579` 查连接表长度。`0x45b62e..0x45b632` 比较当前 tick 与最后收包 tick 加 600。第 3 tick 收齐两条请求，603 不超时，604 才移除。普通内嵌房走关闭单连接检查的分支。
+- 〔观测〕`disconnect`、`send_error` 覆盖 EOF、超长、定向和广播写失败。一次失败的 TickReply 不排入移除。常规转发失败产生 6，再发送 6 仍失败时又产生一条 6。后续查表为空，流仅关闭一次。`0x3d87c9..0x3d87e2` 用两个重叠的立即数拼出 `Connection Lost`。
+- 〔观测〕`address` 在 IPv4、IPv6 和同一 IP 不同端口间切换。断开清除映射，封禁仍在。新连接用被封 IP 请求加入得到 `You have been kicked.`。清空封禁后同址可加入。
+- 〔观测〕`joining` 把服务端写给 8 号流的原始帧再喂给独立的 Linux 客户端 `0x3e2830`。它先记录玩家 `[91]`，第三个连接加入时收到重发的 `PlayerInfo`，本地编号成为 `[91,91]`，添加电脑后为 `[91,91,95]`。连接号不变。此处保留重复项。
+- 〔逐位〕`palette` 覆盖十人加入和五次换队。比较 `0x464de8` 的 15 个 64 位选色起点与 `0x464f30..0x464f52` 额外抽取的 12 个 8 位颜色分量，及产生的每条色值。
+
+〔推断〕IP 集合用 `HashSet<IpAddr>` 表达，与 `HashMap<IpAddr, ()>` 的区分缺少源码证据。泛型传输层、接受计数、用于对照的随机源及跨线程只读快照属适配。〔未知〕线程调度、真实网络延迟、未观测的系统调用失败，以及原版字段拼写。原版的空连接关卡命令会跳过，复原内嵌入口允许把过早的关卡命令暂存到握手后，见 `graphwar_game_server.rs`。

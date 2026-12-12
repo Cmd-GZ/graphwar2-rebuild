@@ -1,28 +1,7 @@
-//! 服务端侧的**薄封装层**（2026-11-26 T30 起）。
-//!
-//! 本文件现在只剩 **`on_tick_request`**（`TickReply` 应答）—— 一层薄封装：tick 公式本体在
-//! [`crate::graphwar_tick_handler`]（`tick_at`）。`docs/06-verification.md` (6-74.4) 的建议就是
-//! "`server.rs` 只留 tick 薄封装"。
-//!
-//! ## 为什么搬走了一半
-//!
-//! 逐函数边界审计（`fixtures/boundary_audit.tsv`、`docs/06-verification.md` (6-74)）判出本文件里 6 个函数的
-//! `panic::Location` 主文件全是 **`src/graphwar_server_connection_handler.rs`**
-//! （`0x45a560` / `0x45a6b0` / `0x45a7b0` / `0x45aab0` / `0x45ad30` / `0x45b020`）——
-//! 那是原版的一个**独立模块**，而我们此前没有同名文件。按 `AGENTS.md` §4「文件名就是证据」，
-//! 新连接状态的同步（`RoomState` / `on_new_connection` / `to_wire`）已搬进
-//! [`crate::graphwar_server_connection_handler`]（T30 / `task-27`；见 `docs/06-verification.md` (6-80)）。
-//!
-//! 下面三条 `pub use` 让 `crate::server::{RoomState, on_new_connection, to_wire}` 这些
-//! **老路径一个字都不变** —— `src/game.rs` / `src/graphwar_game_server.rs` /
-//! `src/graphwar_game_state_manager.rs` / `src/_scaffold/{root_wiring,diffconv,replaydiff}.rs` /
-//! `tests/*` / `examples/serve_handshake.rs` 全部零改动。
-//!
-//! 还没实现：玩家加入（`NewPlayerRequest`）、图形/名字/段位同步、tick 节拍、
-//! 开火结算的广播（见 `docs/33`）。
+//! 离线示例的握手与时钟入口。实际连接交给 `GraphwarServerConnectionHandler`。
+//! 固定七条报文来自一次空房间抓包，原版订阅者顺序会随散列种子变化。
 
-// ---- 从 graphwar_server_connection_handler.rs 再导出（保老路径，调用方 0 改动）----
-pub use crate::graphwar_server_connection_handler::{on_new_connection, to_wire, RoomState};
+pub use crate::_scaffold::offline_handshake::{on_new_connection, to_wire, RoomState};
 
 /// 对 `TickRequest` 的应答。
 ///
@@ -57,8 +36,3 @@ mod tick_tests {
         }
     }
 }
-
-// ---- 以下为搬迁前的旧测试（`on_tick_request` 之外的部分）已随代码搬走 ----
-// `state_sync_matches_captured_bytes` / `wire_encoding_matches_frame_layout`
-// 两条测试现在在 `src/graphwar_server_connection_handler.rs` 的 `tests` 模块里
-// （断言与期望值**一个字都没改**，只是跟着被测函数走）。

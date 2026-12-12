@@ -9,7 +9,7 @@
 ## 1. 模块分母与函数边界基准
 
 - **模块总数：82 个**（以未 strip 的 Android 2.0.60 `.symtab` 中出现的 `graphwarrust::<module>::` 路径为基准）：
-  - **66 个 `scope=graphwar` 模块**（带 `graphwar_` 前缀，其中 64 个在我方有同名 `src/graphwar_*.rs` 文件，2 个未实现：`graphwar_id_maker`、`time_probe` 属 `other`）。
+  - **66 个 `scope=graphwar` 模块**均有同名 `src/*.rs` 文件，包含仅凭静态对象定位的 `graphwar_id_maker`。另有 `time_probe` 计入 `other`。
   - **16 个 `scope=other` 模块**（不含 `graphwar_` 前缀的 crate 内模块，如 `math_function`、`entity_drawer`、`effect_drawer`、`axis_drawer`、`player_showcase`、`polish_notation_converter`、`function_history_recorder`、`function_randomizer`、`button_manager`、`weak_caller`、`time_probe` 等）。
   - 注意：`src/parser.rs`、`src/uts46.rs`、`src/zio.rs`、`src/time.rs`、`src/socket.rs` 等属于第三方依赖 crate，不计入原版游戏模块。
 - **函数边界基准**：以 Ghidra 识别的 **13,503** 个函数为准，其中 **13,263** 个位于 `.text`。早期基于 `.eh_frame` 导出的 13,430 条记录因 `0x3b` datarel 编码解析错误，与真实指令边界严重错位，已完全废弃。
@@ -77,7 +77,7 @@ pub struct GraphwarModuleContainer {
 | `src/events.rs` | `graphwar_event.rs`（74 个事件变体）+ `GameInfo`（属 `graphwar_game_info.rs`） | 事件派发表已拆至 `src/graphwar_event_handler.rs`，仅余 `GameInfo` 待迁出。 |
 | `src/game.rs` & `src/turnstate.rs` | `graphwar_game_state_manager.rs` 与 `graphwar_function_manager.rs` | 同名文件保存实时 296 B 管理器、七个订阅、结算、`ShotLifecycle` 与 `LevelRules`。`game.rs` 的 `OfflineMatch` 供离线驱动使用，事件计数器在 `_scaffold/offline_events.rs`。阶段和纯判据仍在 `turnstate.rs`。 |
 | `src/plane.rs` | `graphwar_obstacle_manager.rs` 的位图掩膜逻辑 | 像素变换已迁入 `src/graphwar_plane.rs`，布局类型已建独立文件，掩膜实现暂留 `plane.rs`。 |
-| `src/server.rs` | `graphwar_tick_handler.rs` 的 `on_tick_request` 薄封装 | 连接同步主体已迁入 `src/graphwar_server_connection_handler.rs`，保留 `pub use` 兼容。 |
+| `src/server.rs` | `graphwar_tick_handler.rs` 的 `on_tick_request` 薄封装 | 第 3 槽的真实订阅和读写位于 `src/graphwar_server_connection_handler.rs`。固定握手样例移至 `src/_scaffold/offline_handshake.rs`，保留再导出。 |
 | `src/graphwar_function_evolutionator.rs` | 进化器本体 + 自建接线层（`SoldierEvolver`/`FunctionSlot`） | 接线层在原版归 `graphwar_computer_player_manager`，待后续迁出。 |
 | `src/graphwar_replay_player.rs` | 原版回放播放器 + 自定播放时钟 `ReplayPlayer` | 文件读取已拆至 `src/graphwar_replay_reader.rs`；播放时钟待迁入 `_scaffold/`。 |
 | `src/graphwar_level_manager.rs` | 关卡管理器 + 无锚的 `level_info` / `campaign.save` 副本 | `src/graphwar_campaign_control.rs` 已落独立副本并由测试钉住等价性，旧副本待清理。 |

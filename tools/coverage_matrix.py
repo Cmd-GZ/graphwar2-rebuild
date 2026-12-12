@@ -689,7 +689,8 @@ mod("graphwar_button.rs", "graphwar", ("src/graphwar_button.rs",), "观测",
 mod("graphwar_campaign_control.rs", "graphwar", ("src/graphwar_campaign_control.rs",), "观测",
     "定性完成；get_current_level 返回 Option 给 local_player_manager 的 RankRequest 用（docs/16 §33）")
 mod("graphwar_client_connection_handler.rs", "graphwar", ("src/graphwar_client_connection_handler.rs",), "观测",
-    "11 FUNC（8 方法 + 3 订阅闭包 + 连接线程）。ConnectionState 4 个变体（0/1/2/3），**与 GameState(8) 是两套**，唯一交点：失败时 set_state(7)。本机地址是 [::1]:port（**不是 127.0.0.1**）；远端只认 IP 字面量、**无 DNS**；connect_timeout 30s、**无重连**、**不发也不订阅心跳**（docs/09 §11）")
+    "连接状态独立于 GameState，建连失败时设置 GameState=7。本机连接 [::1]，远端按 IP 字面量解析，connect_timeout 30s。"
+    "客户端转发 TickRequest，服务端的收包计时与 broker 的 GameHeartbeat 分开，见 docs/09-network.md §2、§3。")
 mod("graphwar_color_manager.rs", "graphwar", ("src/graphwar_color_manager.rs",), "观测",
     "7/7（含 GraphwarColor::serialize）：两张 6 色表就是 init_team_colors 里的字面量；分配 = **队号选池** -> rand::random::<u64>()%6 起点 -> +1 线性探测跳过 used -> 6 个全占则 (r%180,g%180,b%180)。**不是进房顺序、不是 player_id 取模**（docs/10 §15）")
 mod("graphwar_computer_player_manager.rs", "graphwar", ("src/graphwar_computer_player_manager.rs",), "观测",
@@ -718,7 +719,8 @@ mod("graphwar_game_client.rs", "graphwar", ("src/graphwar_game_client.rs",), "�
 mod("graphwar_game_recorder.rs", "graphwar", ("src/graphwar_game_recorder.rs",), "观测",
     "3：订 32 条服务端广播事件（24 条 *_info_event + 8 条不带 info 的；*_request_event 一条不订）；GameStateInfo==6 EndingGame 上升沿落盘 user://replays/<unix 秒>（gzip + 每行 {event,tick}），==1 Setup 且上一条是 6 时清缓冲（docs/16 §32）")
 mod("graphwar_game_server.rs", "graphwar", ("src/graphwar_game_server.rs", "src/server.rs"), "逐位",
-    "docs/43/46：一回合 12 条报文与抓包逐字节一致；docs/62 真实 TCP 跑到 EndingGame")
+    "0x4500c0 装配 20 个管理器。GameServerData 120 B，管理器订阅 79 条，房间更新订阅 9 条。"
+    "docs/06-verification.md §24 核验原版回调与帧字节，部署、线程调度与传输时序不在逐位口径内。")
 mod("graphwar_game_state_manager.rs", "graphwar",
     ("src/game.rs", "src/turnstate.rs", "src/graphwar_game_state_manager.rs"), "逐位",
     "docs/41：6 状态 7 事件、13 次迁移在真实对局里逐个相同；"
@@ -785,7 +787,8 @@ mod("graphwar_root_node.rs", "graphwar", ("src/graphwar_root_node.rs",), "观测
 mod("graphwar_server_broker_handler.rs", "graphwar", ("src/graphwar_server_broker_handler.rs",), "观测",
     "6/6（含线程体；get_game_info/new 无锚不给地址）。Global 一路无 TTL 扫描——疑靠 GameRemoved，该报文从未抓到（docs/09 §12）")
 mod("graphwar_server_connection_handler.rs", "graphwar", ("src/graphwar_server_connection_handler.rs",), "逐位",
-    "docs/33：新连接的状态同步与真实客户端逐字节一致。**2026-11-26 T30 切出同名文件**：0x45a560/6b0/7b0/ab0/ad0/b020 六条 panic::Location 全落本文件（fixtures/boundary_audit.tsv），故 RoomState/on_new_connection/to_wire 从 src/server.rs 搬入（server.rs 只留 tick 薄封装 + pub use 再导出）；⚠ 那 6 个有锚函数的**函数体**仍未落码（docs/06-verification.md (6-80)）")
+    "Linux 0x45a560/6b0/7b0/ab0/ad0/b020 六个入口与 43 条订阅已接入。128 B 数据区含两张表、监听流、端口与单连接检查位。"
+    "服务端原版队列、帧字节和移除路径见 docs/06-verification.md §24。固定握手样例在 _scaffold/offline_handshake.rs。")
 mod("graphwar_setup_control.rs", "graphwar", ("src/graphwar_setup_control.rs",), "观测",
     "70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），"
     "18 个 gdext 薄壳与 3 个事件回呼语义未知")
@@ -813,8 +816,7 @@ mod("graphwar_video_writer.rs", "graphwar", ("src/graphwar_video_writer.rs",), "
 mod("graphwar_ban_list.rs", "graphwar", ("src/graphwar_ban_list.rs",), "观测",
     "**Android 2.0.60 `.symtab`: 2 FUNC**（`GraphwarBanList::new` 0x4086a0 / `is_connection_banned` 0x408460）。"
     "96 字节值 + 120 B `RcInner<RefCell<…>>`；两张表 ctrl+0x00/mask+0x08/items+0x18/hasher+0x20。"
-    "Linux `.so` 里 `src/graphwar_ban_list.rs` 串 **0 次** ⇒ 旧 Location 口径**整模块看不见**（T109 落码，T112 补行）。"
-    "封禁的可见效果 = 入队 `\"You have been kicked.\"`（docs/06-verification.md (6-153.3/6-153.5)）")
+    "Linux 0x45b1a0 记录地址，0x45af72 写入封禁表，0x45a9e1 解除连接号映射。IPv4、IPv6 及同址不同端口的对照见 docs/06-verification.md §24。")
 mod("graphwar_version.rs", "graphwar", ("src/graphwar_version.rs",), "观测",
     "**Android 2.0.60 `.symtab`: 1 FUNC**（`graphwar_version_get_full_version` 0x3913e4）。返回**编译期常量** "
     "\"2.0.60\"（4 处立即数拼 6 字节 + sret 3 字）。Linux `.so` 里该模块的 Location 串 **0 次**（T109 落码，T112 补行）")

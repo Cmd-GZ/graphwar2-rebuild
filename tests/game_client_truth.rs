@@ -6,9 +6,6 @@ use gw2_rebuild::graphwar_game_client::{GraphwarGameClient, WIRED_MANAGERS};
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use gw2_rebuild::graphwar_module_container::MODULES;
 use gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig;
-use gw2_rebuild::graphwar_server_connection_handler::{
-    Connection, Event as ServerEvent, GraphwarServerConnectionHandler,
-};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -226,56 +223,6 @@ fn client_clock_and_local_player_events_match_the_linux_queue() {
             row["connection"]
         );
         assert!(c.event_queue.borrow().is_empty());
-    }
-}
-
-#[test]
-fn server_routes_only_to_the_elf_selected_connection() {
-    for line in include_str!("../fixtures/connection_route_truth.jsonl").lines() {
-        let row: Value = serde_json::from_str(line).unwrap();
-        let mut h = GraphwarServerConnectionHandler::default();
-        let fail = row["fail"].as_bool().unwrap();
-        for cid in row["ids"].as_array().unwrap() {
-            let id = u32_of(cid) as i32;
-            h.connections.insert(
-                id,
-                Connection {
-                    id,
-                    dead: fail,
-                    ..Default::default()
-                },
-            );
-        }
-        let tag = row["tag"].as_u64().unwrap();
-        let mut ev = ServerEvent::tagged(tag);
-        ev.set_u32_at(8, u32_of(&row["target"]));
-        ev.set_u32_at(12, 99);
-        ev.set_u32_at(16, 5);
-        let attempted = h.forward_connection_specific_event(&ev);
-        let sent: Vec<_> = h
-            .connections
-            .values()
-            .flat_map(|c| {
-                c.sent.iter().map(|e| {
-                    assert_eq!(e, &ev);
-                    c.id as u32
-                })
-            })
-            .collect();
-        let removed: Vec<_> = h
-            .event_bus
-            .iter()
-            .map(|e| {
-                assert_eq!(
-                    e.variant(),
-                    Some(Event::ConnectionRemoved.wire_tag().into())
-                );
-                e.u32_at(32)
-            })
-            .collect();
-        assert_eq!(json!(removed), row["removed"]);
-        assert_eq!(json!(if fail { &removed } else { &sent }), row["attempts"]);
-        assert_eq!(attempted, !row["attempts"].as_array().unwrap().is_empty());
     }
 }
 

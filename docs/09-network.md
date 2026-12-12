@@ -55,6 +55,14 @@
 
 〔观测〕服务端 `0x4509d1`、`0x450a2c` 注册 `NewConnection`(5) 和 `BotAdded`(10)。两者都经 `0x45ac70`、`0x3d21b0` 到 `0x45aab0`，按载荷 +8 的连接号查找流。命中时只向该连接写入，缺失时不发，写失败会入队 `ConnectionRemoved`(6)。其他玩家可以收到同一 Bot 的公开玩家资料，只有拥有者收到 10 并启动对应的计算。把 5 转发给旧连接会导致其重新认领别人的连接号。双客户端测试检查房主身份不变及只有一端驱动 Bot。原版路由与请求帧复跑见 [验证方法 §20](06-verification.md#20-客户端构造事件队列与连接路由)。
 
+### 2.4 服务端读写与移除
+
+〔观测〕第三槽 `0x45b020` 每轮先接收新流，再逐流读完整帧，最后检查超时。接入时记录连接号、完整套接字地址与 IP 映射。能解码的入站事件才记最后收包 tick。流暂时无数据（`WouldBlock`）或只有半帧时，这个时间不变。`TickRequest` 的回复直接写请求流。一次写回复失败未产生移除。37 项广播发给连接表里的所有流，含未完成握手的流。`0x45a560` 转发失败则排入移除。`0x45a7b0` 尝试向目标发送 6 后移除流、时间与地址记录。写 6 也失败时可以再次排入 6，流只关闭一次。
+
+〔观测〕`0x45b579` 的条件是连接数大于一，或第 3 槽数据 +126 的开关为真。它扫描收包时间表，判据为 `now > last.wrapping_add(600)`。连接数和计时记录数可以不同。例如两个连接中只有一个发过包，仍检查这个连接。普通内嵌服单连接不查。时间以服务器的 32 位 tick 计，回绕附近不能改写成先减后比较。开关传递链可从 Android `0x406c88`、`0x482ce4`、`0x482dcc` 和 Linux `0x4504de..0x4504f6`、`0x522aa3` 追踪。
+
+〔观测〕封禁请求的回调 `0x45ad30` 在目标地址已知且与房主地址不同的情况下插入 IP 集合。两连接只差端口会被当成同址。直接投递给回调且房主记录缺失的实验仍会插入目标地址，这不能说明常规上行会通过权限检查。移除连接保留封禁，`0x45a6b0` 清空封禁且保留现有连接映射。新握手被拒时收到 `You have been kicked.`。复跑见 [验证方法 §24](06-verification.md#24-服务端装配与连接生命周期)。
+
 ---
 
 ## 3. 客户端连接状态机与 `GraphwarBackend`
@@ -67,7 +75,7 @@
   - `2 Connected`（TCP 连接并 `set_nonblocking` 后写，arm64 `0x48de18`）
   - `3 Failed`（`connect_timeout` 失败后写，arm64 `0x48dd24`）
 - **单次触发闩锁**（`self+0x68`）：`connect()` 清零；`tick()` 首次见到状态 `2` 发送 `NewConnectionRequest` 并置闩锁，见到状态 `3` 将 `GameState` 置为 `7 (Disconnected)` 并置闩锁〔观测〕。
-- **超时与断线**：唯一超时常量为 **`connect_timeout = 30 s`**（arm64 `0x48dccc`）。**无心跳、无自动重连**（`GameHeartbeat` 全二进制无发送者）；读写返回非 `WouldBlock` 错误时在本地派发 `ConnectionRemoved`(6)，主动断线则先写出 `ConnectionRemoved`(6) 再关流〔观测〕。
+- 〔观测〕`connect_timeout = 30 s`（arm64 `0x48dccc`）限定 TCP 建连。客户端在连接后和每 60 tick 发送 `TickRequest` 作校时（Linux `0x519630`、`0x519840`）。这条消息与 broker 的 `GameHeartbeat` 用途不同。读流暂时无数据时本轮结束，读失败、写失败以及主动断开的处理见 §2.4 与 `graphwar_client_connection_handler.rs`。
 - **事件订阅（26 条）**。〔观测〕依次为 `connected_to_server_event`、`tick_event` 和 24 条上行事件，其中包括 `functions_calculated_event`。〔逐位〕`fixtures/client_request_truth.jsonl` 对照 96 个转发帧和 1 个主动断开帧，覆盖部分写、空串、中文及 JSON 转义。
 - **地址解析限制**：直连调用 `SocketAddr::from_str`，**仅接受 `IP:port` 字面量（不含 DNS 解析）**；本机建房固定连接 IPv6 环回 `[::1]:<port>`〔观测〕。
 

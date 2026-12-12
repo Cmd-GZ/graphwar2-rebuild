@@ -83,7 +83,7 @@ pub enum QueuedEvent {
     ConnectionRemoved { connection_id: u32, reason: Option<String> },
     /// tag 7 `ConnectedToServer`（由下行 `NewConnection`(5) 转换生成）
     ConnectedToServer { connection_id: u32 },
-    /// tag 10 `BotAdded`（由服务端处理 `NewBotRequest`(9) 后广播）
+    /// tag 10 `BotAdded`（服务端处理 `NewBotRequest`(9) 后定向回发给请求者）
     BotAdded { connection_id: u32, player_id: u32, level: u32 },
     /// tag 13 `PlayerInfo`
     PlayerInfo { player_id: u32, connection_id: u32 },

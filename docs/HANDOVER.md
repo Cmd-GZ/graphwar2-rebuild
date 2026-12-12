@@ -32,6 +32,7 @@
    - **1.2 Wave 1–4 全部批次均已完成落地**：`client/scenes/main.tscn`（及共 20 份 `.tscn` / 44 份 `views/*.gd`）均为原版字节，全部 15 个界面/弹窗、5 绘制器、输入框与四模式 60 Hz 运行时由活体 Rust 控制器驱动，`client/src/` **0 份仿制 GDScript**（C-15 已关闭）。
      - **实体编号**。在线取号统一走 `GraphwarIdMaker`。测试线程可用 `IdProbe::install` 指定原版计数起点。靶子创建、原版十处内联取号与预加载边界见 [06-verification.md](06-verification.md) §22。
 
+     - **实际服务端**。20 槽、79 项管理器订阅及 9 项房间更新由 `GameServerData::assemble` 安装，原版证据和复跑见 [06-verification.md](06-verification.md) §24。新连接会让老连接再收到公开玩家资料。原版客户端的本地编号向量允许重复，保留此行为。固定握手样例限离线使用。
      - **实际客户端**。原版 22 槽和 69 条订阅已接回，机器码依据见 `fixtures/game_client_truth.jsonl`。原版第 4、5、7 槽和 18 条房间轨迹见 [06-verification.md](06-verification.md) §21、§23。不要恢复已删除的手工移除或 Tick 分发，否则会重复执行。
 
    - **1.3 后续工作焦点**：P1 客户端切换与活体服务端 `EntityRemoved` GSM 接线均已收官；下一步聚焦下述 **P2（剩余 F2 的源码边界、管理器的真实调用链）**、**P3（需 Windows 宿主机/真机的少量开放冲突）** 与 **P4（179 条无真名函数与攻略手册剩余 `[推断]`/`[未知]` 证据补全）**。

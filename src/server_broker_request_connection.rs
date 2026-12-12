@@ -194,7 +194,7 @@ impl<S: PeekRead> ServerBrokerRequestConnectionClient<S> {
                     self.events.push(payload);
                     drained += 1;
                 }
-                StreamRead::Pending => {
+                StreamRead::Pending | StreamRead::Failed(ReadError::WouldBlock) => {
                     return if drained == 0 {
                         Drain::Idle
                     } else {

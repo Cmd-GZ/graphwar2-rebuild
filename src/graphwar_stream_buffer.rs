@@ -90,9 +90,9 @@
 //!
 //! * 读侧 `0x28` 这个 `ErrorKind` 的**枚举名**：按 Rust 1.8x 的 `ErrorKind` 排布
 //!   `0x28` 落在 `Other` 附近，但本构建用的是 `library/std` 内部顺序，没有符号可证；
-//! * `"Connection Lost"` 在 **x86 构建里搜不到逐字节相同的内容**（整份 `.so` 0 命中，
-//!   `"Message too large"` 却 1 命中）⇒ 两版这条消息**不同**，或者 x86 侧走了别的
-//!   `ErrorKind`。差异**未知**，不影响帧格式结论。
+//!
+//! 〔观测〕Linux `0x3d87c9..0x3d87e2` 用两次重叠的 8 字节立即数写入
+//! `"Connection Lost"`（偏移 7 和 0），与 arm64 的 15 字节消息相同。
 //!
 //! ## 6. 最小复现（线上一帧长什么样）
 //!
@@ -159,6 +159,16 @@ pub trait PeekRead {
 }
 
 /// 转发一层：`&mut T` 只要 `T` 能 `peek`/`read_exact` 就也能用（调用方手里的游标是可变借用）。
+impl PeekRead for std::net::TcpStream {
+    fn peek(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        std::net::TcpStream::peek(self, buf)
+    }
+
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        io::Read::read_exact(self, buf)
+    }
+}
+
 impl<T: PeekRead + ?Sized> PeekRead for &mut T {
     fn peek(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         (**self).peek(buf)
@@ -190,7 +200,9 @@ impl PeekRead for &[u8] {
 /// 读侧的失败原因（对应原版 `Err(io::Error)` 的四个来源）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
-    /// 底层读/看报错（含非阻塞空读的 `WouldBlock`，**原样透传**）。
+    /// 0x45b4b0 / 0x45a156 比较错误种类 13，保留连接，等下次 Tick。
+    WouldBlock,
+    /// 其他底层读错误。
     Io,
     /// peek 到 0 字节：对端关了。
     ConnectionLost,
@@ -206,7 +218,7 @@ impl ReadError {
         match self {
             ReadError::ConnectionLost => Some(MSG_CONNECTION_LOST),
             ReadError::TooLarge(_) => Some(MSG_TOO_LARGE),
-            ReadError::Io | ReadError::Short => None,
+            ReadError::WouldBlock | ReadError::Io | ReadError::Short => None,
         }
     }
 }
@@ -276,6 +288,9 @@ impl<S: PeekRead> GraphwarStreamBuffer<S> {
         let mut head = [0u8; LEN_PREFIX_LEN];
         let got = match self.stream.peek(&mut head) {
             Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                return StreamRead::Failed(ReadError::WouldBlock);
+            }
             Err(_) => return StreamRead::Failed(ReadError::Io),
         };
         if got == 0 {
@@ -298,11 +313,17 @@ impl<S: PeekRead> GraphwarStreamBuffer<S> {
         match self.stream.peek(&mut frame) {
             Ok(n) if n == want => {}
             Ok(_) => return StreamRead::Pending,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                return StreamRead::Failed(ReadError::WouldBlock);
+            }
             Err(_) => return StreamRead::Failed(ReadError::Io),
         }
 
         // ④ 真消费（连头一起，事实 6）
-        if self.stream.read_exact(&mut frame).is_err() {
+        if let Err(e) = self.stream.read_exact(&mut frame) {
+            if e.kind() == io::ErrorKind::WouldBlock {
+                return StreamRead::Failed(ReadError::WouldBlock);
+            }
             return StreamRead::Failed(ReadError::Short);
         }
         StreamRead::Event(frame[LEN_PREFIX_LEN..].to_vec())

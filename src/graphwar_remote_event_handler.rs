@@ -2524,13 +2524,10 @@ pub trait ClientRemoteHost {
 pub fn assemble_server_remote_modules(
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
 ) -> std::rc::Rc<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
     let container = assemble_dispatch_modules(event_queue, true);
     container
         .borrow_mut()
-        .add_module(Rc::new(RefCell::new(crate::graphwar_ban_list::GraphwarBanList::new())));
+        .add_module(crate::graphwar_ban_list::GraphwarBanList::new());
     container
 }
 
@@ -2550,7 +2547,6 @@ pub fn assemble_server_remote_modules(
 pub struct ModuleContainerClientRemoteHost {
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     modules: std::rc::Weak<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
-    color_rng: crate::graphwar_color_manager::SeqRng,
     level_rng: crate::_scaffold::rng::ChaCha12,
     next_new_player_id: Option<u32>,
     live_lifecycle: bool,
@@ -2575,6 +2571,16 @@ pub struct ModuleContainerClientRemoteHost {
 }
 
 impl ModuleContainerClientRemoteHost {
+    /// 实时服务器在一轮读完后释放对拍所用的事件副本，保留随机流状态。
+    pub(crate) fn clear_frame_trace(&mut self) {
+        self.pushed_client_events.clear();
+        self.diagnostics.clear();
+        self.pending_new_player_requests.clear();
+        self.pending_add_soldier_requests.clear();
+        self.pending_function_updates.clear();
+        self.setup_and_start_results.clear();
+    }
+
     /// 绑定既有共享事件队列与模块容器弱句柄（`live_lifecycle` 默认 `false`，兼容单臂测试）。
     pub fn new(
         event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
@@ -2585,7 +2591,6 @@ impl ModuleContainerClientRemoteHost {
         Self {
             event_queue,
             modules,
-            color_rng: crate::graphwar_color_manager::SeqRng::default(),
             level_rng: crate::_scaffold::rng::ChaCha12::from_seed(&[1u8; 32]),
             next_new_player_id: None,
             live_lifecycle: false,
@@ -2878,7 +2883,7 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
                 &mut c,
                 connection_id,
                 forced_id,
-                &mut self.color_rng,
+                &mut self.level_rng,
             );
             plan
         };
@@ -2900,7 +2905,7 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
         let mut g = gsm.borrow_mut();
         let mut c = cm.borrow_mut();
-        g.request_change_team(state, &mut tm.borrow_mut(), &mut c, &sm.borrow(), player_id, &mut self.color_rng);
+        g.request_change_team(state, &mut tm.borrow_mut(), &mut c, &sm.borrow(), player_id, &mut self.level_rng);
     }
 
     fn gsm_request_remove_player(&mut self, player_id: u32) {

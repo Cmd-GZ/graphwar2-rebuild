@@ -543,19 +543,6 @@ use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError, StreamRead};
 use crate::turnstate::GameState;
 
-impl PeekRead for TcpStream {
-    /// 我方接缝：`graphwar_stream_buffer::PeekRead` 只给了 `&[u8]` 实现，而原版的传输层
-    /// 就是 `TcpStream`（`0x3d86a0 read_event` 的 `peek`/`read_exact` 是 `TcpStream` 的）。
-    /// 这里补上唯一缺的那个 impl，语义 = `TcpStream::{peek, read_exact}` 原样转发。
-    fn peek(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        TcpStream::peek(self, buf)
-    }
-
-    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
-        io::Read::read_exact(self, buf)
-    }
-}
-
 /// 传输层要的两件**只有 `TcpStream` 才做得到**的事（连接建立 + 置非阻塞）。
 ///
 /// 二者在原版里都是 `std` 的 `TcpStream` 方法，被调者已定位：
@@ -649,13 +636,9 @@ pub fn encode_connection_removed(connection_id: i64, reason: Option<&str>) -> Ve
 
 /// `0x447470`（`io::Error::kind`）+ `0x45a156 cmp al,0xd`（`ErrorKind::WouldBlock`）的判据。
 ///
-/// **我方差异（语义损失，已登记）**：`graphwar_stream_buffer::ReadError` 只有 4 个变体，
-/// 把"底层 `io::Error`"整个并成 [`ReadError::Io`]、**丢掉了 `ErrorKind`**；而原版正是在
-/// 这里用 `kind()==13` 把"非阻塞空读"与真错误分开。⇒ 本层按"`Io` = 非阻塞空读"近似
-/// （非阻塞 socket 上这是绝大多数情形），近似方向与后果写死在
-/// `docs/06-verification.md` (6-102.6)，并由 `tick_*` 两条测试钉住。
+/// 帧层保留非阻塞空读，其他 I/O 失败仍走断线通知。
 const fn read_error_is_would_block(e: ReadError) -> bool {
-    matches!(e, ReadError::Io)
+    matches!(e, ReadError::WouldBlock)
 }
 
 /// `tick` 里 `get_module_wk::<GraphwarGameStateManager>` 的**类型实参占位**。

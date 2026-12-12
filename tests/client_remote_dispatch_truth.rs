@@ -710,8 +710,8 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             .unwrap();
         {
             let mut b = bl.borrow_mut();
-            b.by_connection.insert(88, BanTarget::Word(0x7f00_0001));
-            b.banned.insert(BanTarget::Word(0x7f00_0001));
+            b.by_connection.insert(88, BanTarget::from([127, 0, 0, 1]));
+            b.banned.insert(BanTarget::from([127, 0, 0, 1]));
         }
 
         let pm = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(host.modules())

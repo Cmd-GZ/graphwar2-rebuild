@@ -412,7 +412,11 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
 
     // Host mutates room name (truncated to 12 chars per original binary), lock, and sends chat
     assert_eq!(host.local_connection_id, Some(host_id));
-    assert_eq!(&*host.local_player_ids(), &host_players);
+    // Linux server 0x45a560 redistributes the host's PlayerInfo when another
+    // peer joins. Feeding those bytes into 0x3e2830 → 0x519f40 appends it again
+    // (server_connection_truth.jsonl, joining). The table remains keyed by ID.
+    assert_eq!(host_players.len(), 1);
+    assert_eq!(&*host.local_player_ids(), &host_players.repeat(2));
     assert_ne!(peer.local_connection_id, Some(host_id));
     assert!(host.send_game_name("Slice3A Live Room"));
     assert!(host.send_lock(true));

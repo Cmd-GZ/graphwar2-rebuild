@@ -3,23 +3,14 @@
 //! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
 //! 地址一律 **arm64 vaddr**（未 strip 的 Android 2.0.60 `.symtab`，符号名就是源码名）。
 //!
-//! ## 0. 这个模块此前不在任何清单里（本轮发现，2026-11-28 T109）
-//!
-//! * `docs/coverage-matrix.tsv`（79 行）里**没有** `graphwar_ban_list`；
-//! * `docs/02-module-map.md` 的 78 模块表里也**没有**它（只有 `docs/02` §22.3 的
-//!   `GraphwarBanList | graphwar_ban_list | size 96` 这一行间接证明它存在）；
-//! * Linux 2.0.60 的 `.so` 里 `"graphwar_ban_list.rs"` 这个 **Location 文件名串出现 0 次**
-//!   ⇒ 该模块**一条 `panic::Location` 都没有** ⇒ 527 分母（Location 口径）结构上看不见它，
-//!   `docs/coverage-matrix.tsv` 的模块清单也一样看不见。
-//!   （对照：Android `.symtab` 里这个名字出现了 2 个函数。）
-//!
-//! ⇒ 模块分母「78 = 62 + 16」**至少少 2 个**（本模块 + `graphwar_version`，见 `docs/06-verification.md` (6-153)）。
+//! Linux 的接入和封禁表写入点分别为 0x45b1a0 和 0x45af72。
+//! Android 的独立函数符号补上了构造和只读查询边界。
 //!
 //! ## 1. 函数清单（Android 侧**只有 2 个**，都没进过 527 分母）
 //!
 //! | 函数 | arm64 vaddr / 字节 | 源码行 | 职责 | 档位 |
 //! |---|---|---|---|---|
-//! | `new` | `0x4086a0` / 348 | — | 建两个空 `HashMap`（各调一次 `RandomState::new` 的 thread-local） | **观测** |
+//! | `new` | `0x4086a0` / 348 | — | 建两张空哈希表（各调一次 `RandomState::new` 的 thread-local） | **观测** |
 //! | `is_connection_banned` | `0x408460` / 576 | — | `u32` 连接号 → 是否封禁 | **观测** |
 //!
 //! 两个函数的地址范围都恰好接到下一个符号（`0x408460 + 0x240 = 0x4086a0`、
@@ -62,10 +53,10 @@
 //! ⇒ `is_connection_banned(c) = 表B[c] 存在 ∧ 表A[表B[c]] 存在`（**观测**）。
 //! 表 A 的元素类型与表 B 的 value 是**同一个类型**（同一块字节被两次 hash/比较）。
 //!
-//! ### 3.1 value 的机器形状（**观测**）与它的**业务含义**（**未知**）
+//! ### 3.1 地址族和载荷（观测）
 //!
 //! 表 B 的元素步长 **24 = 0x18**（`0x40849c mov w11,#0x18` + `mneg x14,x14,x11`），
-//! 槽位 = `键 u32(4) + value(20)`。value 的判别位在 **value+0 的最低位**
+//! 键 u32(4) + IP(17) + 尾部对齐(3)。value 的判别位在 **value+0 的最低位**
 //! （`0x408548 ldurb w8,[x21,#-0x14]` + `0x40854c tbz w8,#0x0`）：
 //!
 //! | 变体（按判别位） | 载荷 | 读它的指令 |
@@ -73,9 +64,9 @@
 //! | LSB = 0 | `u32` @ value+1 | `0x4085e8 ldur w11,[x21,#-0x13]` |
 //! | LSB = 1 | `(u64, u64)` @ value+1 / value+9 | `0x408554` / `0x408550` |
 //!
-//! ⚠️ 这两个变体**叫什么、代表什么**（玩家？IP？原因串？）**没有证据**：
-//! 表里没有字符串、没有写表点的定位（见 §5）。本实现按机器形状命名为
-//! [`BanTarget::Word`] / [`BanTarget::Pair`] 并**明确标成"形状已知、含义未知"**。
+//! 〔观测〕Linux `0x45b13f..0x45b1a0` 在接受连接时把对端地址的族和 4 / 16 字节
+//! 写入表 B。`tools/server_connection_oracle.py` 的 `address` 用例以不同端口和同一 IP
+//! 验证比较只取地址。复原侧使用 `std::net::IpAddr`，不对 IPv4 映射地址额外归一化。
 //!
 //! ## 4. 调用者与它造成的**可见行为**（**观测**，这条比函数本身有用）
 //!
@@ -89,15 +80,12 @@
 //!   ⇒ **封禁的效果 = 往事件队列里塞一条 "You have been kicked."**；
 //! * 返回 false ⇒ `0x3e5a3c` 继续正常处理该客户端事件。
 //!
-//! ## 5. 未知 / 未做
+//! ## 5. 两表的生存期
 //!
-//! * **写表点未定位**：两个表的 `insert` 在哪、`BanConnectionRequest` 变成什么 value，
-//!   本轮没解（要追 `handle_ban_connection_request_event` 那一侧的数据流，
-//!   且它与 `graphwar_server_connection_handler` 里的 `bans` 是不是同一张表**尚未证**）。
-//! * **value 的业务含义未知**（§3.1）。
-//! * 表 A 是 `HashSet<BanTarget>` 还是 `HashMap<BanTarget, V>`：**推断**取 `HashSet`
-//!   （两侧比较的字节完全一致、且没有看到 V 的额外步长），`V != ()` 的情形未排除。
-//! * 本模块**没有** `panic::Location` ⇒ 任何"原版第几行"的说法都不成立。
+//! 〔观测〕Linux `0x45ad30` 分别查玩家和房主的连接号，地址存在且与房主地址不同
+//! 才向表 A 插入。断线 `0x45a9e1` 只从表 B 移除连接。清理 `0x45a6fd` 只清表 A。
+//! 表 A 的桶宽为 17 B，表 B 为 24 B。〔推断〕前者按 `HashSet<IpAddr>` 表达，
+//! 从指令不能区分它和 `HashMap<IpAddr, ()>`。
 
 use std::collections::{HashMap, HashSet};
 
@@ -113,30 +101,11 @@ pub const SIZE: usize = 96;
 /// 收尾 `0x4087f0 bl drop_in_place<RcInner<RefCell<GraphwarBanList>>>`）。
 pub const RC_INNER_SIZE: usize = 0x78;
 
-/// 封禁表里"那一头"的值类型 —— **机器形状是观测，业务含义是未知**。
-///
-/// 形状（`is_connection_banned` 的读法，见模块文档 §3.1）：判定位 = 第 0 字节的最低位；
-/// `Word` 载荷 4 字节、`Pair` 载荷 16 字节（两个 `u64`），整个槽位 20 字节。
-///
-/// ⚠️ `Word` / `Pair` 这两个名字**不是原版名字**（原版名字没有证据），
-/// 只是"一个 4 字节变体 + 一个 16 字节变体"的占位。业务含义（玩家 id？地址？原因？）**未知**。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum BanTarget {
-    /// 判定位 LSB = 0：载荷是 1 个 `u32`（`0x4085e8`）。
-    Word(u32),
-    /// 判定位 LSB = 1：载荷是 2 个 `u64`（`0x408554` / `0x408550`）。
-    Pair(u64, u64),
-}
+/// 兼容既有类型名，Linux `0x45b13f` 的两条分支分别取 IPv4 或 IPv6。
+pub type BanTarget = std::net::IpAddr;
 
-/// 封禁表：**两个** `HashMap`（各 48 字节 = `表 A` + `表 B`）。
-///
-/// 字段顺序 = 原版偏移顺序：`banned` 在 `+0x00`（表 A，先建），
-/// `by_connection` 在 `+0x30`（表 B）。两个都用 `std` 默认的 `RandomState`
-/// （`new` 里两次 `thread_local::Storage::get` + 计数器自增，`0x4086bc` / `0x4086f8`）。
-///
-/// 字段**公开**只是为了测试能造状态：原版的写入点（`insert`）本轮**没有定位**（见模块文档 §5），
-/// 所以这里故意**不提供** `ban()` 之类的方法 —— 那是编语义。
 #[derive(Debug, Default)]
+#[repr(C)]
 pub struct GraphwarBanList {
     /// 表 A（`+0x00`）：被"登记"的那些值本身。
     pub banned: HashSet<BanTarget>,
@@ -147,14 +116,9 @@ pub struct GraphwarBanList {
 impl GraphwarBanList {
     /// `GraphwarBanList::new`（arm64 **`0x4086a0`** / 348 B）。
     ///
-    /// 原版返回 `Rc<RefCell<GraphwarBanList>>`（§2 的 120 字节分配），这里返回裸 `Self`
-    /// —— 所有权包装是**桥接层的事**（`src/_scaffold` 的模块容器），不进原版模块文件。
-    pub fn new() -> Self {
-        // 两个默认 hasher 的构造 = 原版两次 thread-local 取数（0x4086bc / 0x4086f8）。
-        Self {
-            banned: HashSet::new(),
-            by_connection: HashMap::new(),
-        }
+    /// 原版 0x408760 为两张表和引用、借用计数分配 120 B。
+    pub fn new() -> std::rc::Rc<std::cell::RefCell<Self>> {
+        std::rc::Rc::new(std::cell::RefCell::new(Self::default()))
     }
 
     /// `GraphwarBanList::is_connection_banned`（arm64 **`0x408460`** / **576** B）：

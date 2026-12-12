@@ -23,6 +23,10 @@ use gw2_rebuild::graphwar_version::{graphwar_version_get_full_version, FULL_VERS
 fn ban_list_size_matches_module_registry() {
     // 一条来自本模块指令（字段偏移算出 0x60），一条来自注册表 vtable 的 size 字 —— 两条独立证据。
     assert_eq!(SIZE, 96);
+
+    assert_eq!(std::mem::size_of::<GraphwarBanList>(), SIZE);
+    assert_eq!(std::mem::size_of::<BanTarget>(), 17);
+    assert_eq!(std::mem::size_of::<(u32, BanTarget)>(), 24);
     let entry = graphwar_module_container::find("GraphwarBanList").expect("注册表里应有 GraphwarBanList");
     assert_eq!(entry.size as usize, SIZE, "注册表 size 必须与本模块算出的 0x60 相同");
     assert_eq!(entry.module_path, "graphwar_ban_list");
@@ -33,18 +37,27 @@ fn ban_list_size_matches_module_registry() {
 
 #[test]
 fn empty_ban_list_bans_nobody() {
-    let list = GraphwarBanList::new();
+    let shared = GraphwarBanList::new();
+    let list = shared.borrow();
     // 0x408470 ldr x8,[x0,#0x48]; cbz x8 → 0x408678(mov w0,wzr)
     assert!(!list.is_connection_banned(0));
     assert!(!list.is_connection_banned(7));
     assert!(!list.is_connection_banned(u32::MAX));
 }
 
+fn v4(addr:u32) -> BanTarget {
+    addr.to_be_bytes().into()
+}
+
+fn v6(hi:u64,lo:u64) -> BanTarget {
+    ((u128::from(hi) << 64) | u128::from(lo)).to_be_bytes().into()
+}
+
 #[test]
 fn unknown_connection_is_not_banned() {
-    let mut list = GraphwarBanList::new();
-    list.banned.insert(BanTarget::Word(1));
-    list.by_connection.insert(42, BanTarget::Word(1));
+    let mut list = GraphwarBanList::default();
+    list.banned.insert(v4(1));
+    list.by_connection.insert(42, v4(1));
     // 表 B 非空，但查不到 43 ⇒ false（探测循环走到底 → 0x408678）
     assert!(list.is_connection_banned(42));
     assert!(!list.is_connection_banned(43));
@@ -52,39 +65,38 @@ fn unknown_connection_is_not_banned() {
 
 #[test]
 fn connection_known_but_table_a_empty() {
-    let mut list = GraphwarBanList::new();
+    let mut list = GraphwarBanList::default();
     // 只有表 B（`+0x30`）有内容，表 A（`+0x00`）为空 ⇒ 0x408524 的空判直接 false
-    list.by_connection.insert(42, BanTarget::Pair(0x11, 0x22));
+    list.by_connection.insert(42, v6(0x11, 0x22));
     assert!(!list.is_connection_banned(42));
 }
 
 #[test]
 fn banned_only_when_both_tables_hit() {
-    let mut list = GraphwarBanList::new();
-    list.by_connection.insert(42, BanTarget::Pair(0x11, 0x22));
-    list.banned.insert(BanTarget::Pair(0x11, 0x22));
+    let mut list = GraphwarBanList::default();
+    list.by_connection.insert(42, v6(0x11, 0x22));
+    list.banned.insert(v6(0x11, 0x22));
     assert!(list.is_connection_banned(42));
 
     // 表 A 里只有**别的**值 ⇒ 不命中 ⇒ false
-    let mut other = GraphwarBanList::new();
-    other.by_connection.insert(42, BanTarget::Pair(0x11, 0x22));
-    other.banned.insert(BanTarget::Pair(0x11, 0x23));
+    let mut other = GraphwarBanList::default();
+    other.by_connection.insert(42, v6(0x11, 0x22));
+    other.banned.insert(v6(0x11, 0x23));
     assert!(!other.is_connection_banned(42));
 
-    // `Word` 变体同样能命中（两个变体共用同一条"两表都命中"路径）
-    let mut word = GraphwarBanList::new();
-    word.by_connection.insert(7, BanTarget::Word(9));
-    word.banned.insert(BanTarget::Word(9));
+    // IPv4 地址同样能命中（两个变体共用同一条"两表都命中"路径）
+    let mut word = GraphwarBanList::default();
+    word.by_connection.insert(7, v4(9));
+    word.banned.insert(v4(9));
     assert!(word.is_connection_banned(7));
 }
 
 #[test]
 fn ban_target_variants_are_distinct() {
     // 判定位（value+0 的最低位）决定读 4 字节还是 16 字节 ⇒ 两类值不可能相等
-    assert_ne!(BanTarget::Word(0), BanTarget::Pair(0, 0));
-    assert_eq!(BanTarget::Word(5), BanTarget::Word(5));
-    assert_eq!(BanTarget::Pair(1, 2), BanTarget::Pair(1, 2));
-    // 二者的名字**不是原版名字**（原版名字无证据），只是形状占位 —— 见模块文档 §3.1
+    assert_ne!(v4(0), v6(0, 0));
+    assert_eq!(v4(5), v4(5));
+    assert_eq!(v6(1, 2), v6(1, 2));
 }
 
 #[test]

@@ -93,6 +93,7 @@ python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline
 
 | 部件 | 证据等级 | 验收依据 | 对应文档 |
 |---|---|---|---|
+| 服务端连接与房间更新 | 观测 / 逐位 | Linux 20 槽、88 条订阅，九组脚本核对 103 步事件、连接表与每条流的帧字节。系统调用由探针提供 | [06-verification.md §24](06-verification.md#24-服务端装配与连接生命周期) |
 | 函数文法、求值与 `to_text` | 逐位 / 观测 | Linux 原版 CPU 的 7,106 条矩阵与 16,821 条真实语料词元、167,489 次求值全匹配。仅 Unicorn 有 7 个 NaN 位差 | [03-function-language.md](03-function-language.md) |
 | 等弦长采点与 RK4 | 逐位 | 224 条夹具与原生机器码逐位相等 | [04-path-sampling.md](04-path-sampling.md) |
 | 本地视角与障碍刷新 | 逐位 / 观测 | 170 组视角、35 组矩形及错误输入、49 帧回调、16 组 LA8 探针。原版引擎上传未对拍 | [06-verification.md](06-verification.md) §12 |
