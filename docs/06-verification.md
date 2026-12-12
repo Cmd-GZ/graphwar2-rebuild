@@ -271,3 +271,21 @@ cargo test --offline --test server_match
 cargo test --offline --test computer_player_truth --test graphwar_computer_player_manager
 cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_bot_turns
 ```
+
+## 17. 电脑玩家的完整搜索
+
+- **[逐位]** `tools/ai_gen_parity.py` 直接调用 Linux 四个随机化入口。`fixtures/ai_gen_parity.tsv` 的 67 组均比对词元标签和常数位型，包含 40 组 `0x4ee3a0` 子代。非 Const 的载荷无初始化保证。
+- **[逐位]** `tools/evolution_search_oracle.py` 从 §16 的原版捕获块恢复 `0x438780`，经 `0x47a300`、`0x51eb90` 进入 `0x51b440` 或 `0x51d080`，读取全部八处调用点送入 `0x51a750` 的临时公式、步长和返回的 24 B 四元组。再从 `0x3f27d0` 取得完整的有序返回种群。普通模式 19 组、946 次评分、121 个返回个体，微分方程模式 11 组、306 次评分、11 个返回个体。用例、结论和边界见 [13-ai.md §4](13-ai.md#4-代际动力学两阶段评分与时间预算)。
+- **[逐位]** 普通模式所有偏移量另用同一 Linux ELF 的 `0x4eb9d0` 在 x86-64 CPU 上复算。`large` 的零基序号 158 在 `0x4ebb48 addsd xmm5,xmm3` 遇到相反符号的两个 NaN。真 CPU 得 `fff8000000000000`，Unicorn 得 `7ff8000000000000`。夹具保留原始轨迹，`cpu_offsets` 单列真机值。测试逐位要求真机结果，脚本遇到其他差异即失败。
+- **[观测]** 受控输入包括线程时钟、熵、初始公式、前一轮种群、位置和障碍。模拟线程沿用建档后的 TLS，先核对名字消耗的首个 u64。探针记录每次评分时消耗的 u32 字数，Rust 对外提供 u64 并缓存高半字，检查累计读数为 `ceil(words/2)`。精确 25 秒仍进一代，多 1 ns 直接返回。单独探针把零代空种群送回 Tick，停在 `0x925410` 的解包失败入口，验证源码位置。
+- **[未知]** 实际机器为新线程分配的熵和完成时间。这里未对拍自然对局的全部提交，也未比较 Android 与 Windows 的多代随机序列。Rust 解释报告沿用相同的单代循环，仅作复算辅助。
+
+`--check` 需要工作区指定的 Linux x86-64 原版库和 glibc。比较前先核验库的 SHA-256。
+
+```bash
+.reference/venv/bin/python tools/ai_gen_parity.py --out /tmp/gw2-ai-gen.tsv && cmp /tmp/gw2-ai-gen.tsv fixtures/ai_gen_parity.tsv
+.reference/venv/bin/python tools/evolution_search_oracle.py --check
+cargo test --offline --lib token_stream_matches_the_binary_for_an_injected_key
+cargo test --offline --test evolution_search_truth --test computer_player_truth --test ai_complexity_c03_truth --test ai_explain
+cargo test --offline --release --test evolution_search_truth
+```

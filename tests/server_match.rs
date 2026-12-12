@@ -40,7 +40,9 @@
 //!    选种只为覆盖完局、轮换和报文往返。采样依据见 `tools/normal_oracle.py`。
 //! 4. `0x51a750 → 0x3c2bc0` 联跑修正了距离项，Match 的 1/2 队号也须先转为 0/1。
 //!    复跑原 6 个候选均在第 20 回合留下两名士兵，未收场。下一候选 `[12;32]`
-//!    有 4 个障碍，第 18 回合 3 死并触发 EndingGame。原 20 回合上限和断言保持不变。
+//!    有 4 个障碍，当时第 18 回合 3 死并触发 EndingGame。
+//! 5. 0x51b440 的完整代循环和 0x4785f0 的士兵记忆归位后，沿用 [12;32]，
+//!    两条回归均在第 9 回合收场。20 回合上限和断言保持不变。
 use gw2_rebuild::graphwar_game_server::{serve_stream, serve_stream_logged, Config, TurnLog};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};

@@ -69,7 +69,8 @@
 //! （`TurnManager::add_player` 没有 index 入口，见 `docs/98` §6-B）；
 //! 同时回合制没接（房间状态写死 `SequentialTurns`）。
 
-use crate::graphwar_function_evolutionator::{self, Individual, SoldierEvolver, SoldierFunctions, SoldierTurn, VarMode};
+use crate::graphwar_computer_player_manager::SoldierBotData;
+use crate::graphwar_function_evolutionator::{self, SoldierEvolver, SoldierFunctions, SoldierTurn, VarMode};
 use crate::graphwar_life_manager::{LifeState, Status};
 use crate::graphwar_mode_manager::FunctionMode;
 use crate::graphwar_path_calculator::Mode;
@@ -190,8 +191,8 @@ pub struct GraphwarGameStateManager {
     /// 进化用的随机流。**确定性**：同一 seed ⇒ 同一串（`docs/47` §6：真游戏的 AI
     /// 消费主流，这里给一条独立的、可复现的流）。
     ai_rng: ChaCha12,
-    /// 上一代的存活者，键 = 种群归属键（[`PopScope`]，`docs/98` §6-A **未定**）。
-    ai_pops: std::collections::BTreeMap<i64, Vec<Individual>>,
+    /// 与电脑玩家管理器共享士兵记忆的更新规则。首次只留胜者，第二次起保存种群。
+    ai_pops: std::collections::BTreeMap<i64, SoldierBotData>,
     /// 哪些 `player_id` 是**电脑玩家**（`computer_player_manager` 的那张表）：
     /// 只有它们的回合才跑 AI 进化。人类玩家走同一条 `TurnInfo` 路径，但不进化。
     bots: std::collections::BTreeSet<i64>,
@@ -274,12 +275,8 @@ pub fn execution_end_tick(execution_tick: u32, outcomes: &[ShotOutcome]) -> u32 
     })
 }
 
-/// 进化种群的归属（`docs/98` §6-A **未定**）。
-///
-/// 二进制里 `computer_player_manager` 那张 `HashMap<i32, V>` 的键是 `player_id`
-/// 还是 `soldier_id` **没观测到插入点**，所以"种群是每人一份还是每士兵一份"没有结论。
-/// `graphwar_function_evolutionator::SoldierEvolver` 因此**不持有种群**（`docs/109` §4.3）；归属这个决定落在
-/// 接线层，这里做成**显式开关**，默认按士兵，绝不把它写成隐含约定。
+/// 独立对局工具使用的种群缓存策略。原版按玩家查找，再按士兵取旧种群
+/// （`0x479520`，见 `tools/computer_player_oracle.py`）。玩家共享只用于实验。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PopScope {
     /// 每个士兵一份种群（键 = `soldier_id`）。
@@ -293,8 +290,7 @@ pub enum PopScope {
 ///
 /// * `level`：难度档 1..=6（`docs/67` 的六档参数）。**默认 1 是重建版的取值**——
 ///   真游戏里难度是房主设置，我们的 `RoomState` 没有这个字段（`docs/117` §6）；
-/// * `mode`：`graphwar_function_evolutionator::VarMode`（`docs/94`）。**没有**从 `room.function_mode` 推——
-///   那个字符串到 `VarMode` 的对应没有证据，不猜；
+/// * `mode` 显式指定搜索模式。原版按模式字节分派，普通模式 0，微分方程 1。
 /// * `budget_secs`：`Some(25.0)` = 真游戏的墙钟上限（`0x51b7cf` `cmp $0x19`，
 ///   `docs/93`）；`None` = 不限时，测试用（保证可复现）。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1031,7 +1027,7 @@ impl GraphwarGameStateManager {
         &self.life
     }
 
-    /// 缓存里有几份"上一代存活者"。
+    /// 缓存中的记忆条数，包含首次只记录胜者的条目。
     ///
     /// 它是 [`PopScope`] 的可观测后果：按士兵 ⇒ 最多 = 士兵数，按玩家 ⇒ 最多 = 玩家数
     /// （`docs/98` §6-A 的两种读法在这里分叉）。
@@ -1275,7 +1271,9 @@ impl GraphwarGameStateManager {
         let params = graphwar_function_evolutionator::params(self.ai.level);
         let mode = self.ai.mode;
         let budget = self.ai.budget_secs;
-        let pop = self.ai_pops.remove(&key);
+        let (pop, through) = self.ai_pops.get_mut(&key)
+            .map(SoldierBotData::take_population)
+            .unwrap_or_default();
         // 评分上下文借用 mask/soldiers，写回借用 functions/ai_rng —— 拆开借，互不重叠。
         let out = {
             let Match { soldiers, mask, functions, ai_rng, teams, .. } = self;
@@ -1299,18 +1297,20 @@ impl GraphwarGameStateManager {
                 shooter_id: soldier_id,
                 teams: &team_pairs,
             };
-            let evolver = SoldierEvolver::new(params, mode, ctx).with_budget(budget);
+            let mut evolver = SoldierEvolver::new(params, mode, ctx).with_budget(budget);
+            evolver.through_obstacles = through;
             let mut next = || ai_rng.next_u64();
-            // 第 0 代：没有缓存就重抽（`docs/110` 说真游戏 gen-0 走的也是同一个槽循环，
-            // 但那条链路的 `seed_population` 仍用 `initial_population`，见 `docs/117` §6）。
-            let pop = match pop {
-                Some(p) => p,
-                None => evolver.seed_population(&mut next),
-            };
+            // 0x51b82c。空种群直接进入槽循环，每个缺失位置只生成一次父代。
             evolver.evolve_soldier(functions, soldier_id, turn_no, pop, &mut next)
         };
-        // 存活者留给"下一次轮到这个键"当初始种群（归属键见 [`PopScope`]）。
-        self.ai_pops.insert(key, out.survivors.clone());
+        if let Some(winner) = out.survivors.first() {
+            if let Some(memory) = self.ai_pops.get_mut(&key) {
+                let text = crate::math_function::to_text(&winner.tokens);
+                memory.update(out.survivors.clone(), &text);
+            } else {
+                self.ai_pops.insert(key, SoldierBotData::first(winner.clone()));
+            }
+        }
         self.evolutions += 1;
         Some(out)
     }
@@ -2938,9 +2938,20 @@ mod tests {
         assert_eq!(seen, 4);
     }
 
-    /// 进化种群的归属（`docs/98` §6-A **未定**）在缓存条数上分叉 —— 一个显式开关。
     #[test]
-    fn population_scope_is_explicit() {        let mut per_soldier =
+    fn first_population_is_kept_only_after_the_second_turn() {
+        let mut m = wired(replay_ai(), &[229]);
+        let first = m.evolve_for_soldier(229, 230, false, 0).unwrap();
+        assert_eq!(m.ai_pops[&230].winner, first.survivors[0]);
+        assert!(m.ai_pops[&230].population.is_empty());
+        let next = m.evolve_for_soldier(229, 230, false, 2).unwrap();
+        assert_eq!(m.ai_pops[&230].population, next.survivors);
+    }
+
+    /// 独立对局工具的显式缓存选项。原版按玩家下的士兵区分。
+    #[test]
+    fn population_scope_is_explicit() {
+        let mut per_soldier =
             wired(AiConfig { pop_scope: PopScope::Soldier, ..replay_ai() }, &[229, 230]);
         let mut per_player =
             wired(AiConfig { pop_scope: PopScope::Player, ..replay_ai() }, &[229, 230]);

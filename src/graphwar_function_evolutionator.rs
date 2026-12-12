@@ -19,6 +19,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::graphwar_level_generator::normal;
+use crate::math_function::{FunctionRandomizer, FunctionRng, MathFunction};
+
 use crate::{Function, Token};
 
 /// 权重总和，也就是二进制里 `random % 0x55` 的模数。
@@ -149,6 +151,21 @@ impl<'a> Words<'a> {
     }
 }
 
+impl FunctionRng for Words<'_> {
+    fn word(&mut self) -> u32 { Words::word(self) }
+    fn index(&mut self) -> usize { self.u64() as usize }
+    fn normal(&mut self, mean: f64, sigma: f64) -> f64 {
+        let value = Words::normal(self) * sigma;
+        if mean == 0.0 { value } else { value + mean }
+    }
+}
+
+impl From<VarMode> for FunctionRandomizer {
+    fn from(mode: VarMode) -> Self {
+        Self { diff_eq: mode == VarMode::DiffEq }
+    }
+}
+
 /// 抽一个函数长度（token 数）。
 ///
 /// 二进制里是 `trunc(N(0,1) * 5.0 + 10.0)`（`0x4ef08e` 的 `mulsd 5.0` +
@@ -177,16 +194,7 @@ pub fn draw_tag(next: &mut dyn FnMut() -> u64, mode: VarMode) -> Function {
 
 /// [`draw_tag`] 的字流版。
 pub fn draw_tag_w(w: &mut Words<'_>, mode: VarMode) -> Function {
-    let mut idx = w.word() % TOTAL_WEIGHT;
-    for &(tag, weight) in table(mode).iter() {
-        if idx < weight {
-            return tag;
-        }
-        idx -= weight;
-    }
-    // 权重和若不是 85 才会走到这里；保底返回最后一个，便于测试发现表被改坏。
-    debug_assert!(false, "TABLE 权重之和应等于 TOTAL_WEIGHT");
-    Function::Tan
+    FunctionRandomizer::from(mode).draw_tag(w.word())
 }
 
 /// 抽一个完整 token；抽到常数时按 `N(0,1) × 10.2` 取值（常数还要再吃 2 个字）。
@@ -196,12 +204,7 @@ pub fn draw_token(next: &mut dyn FnMut() -> u64, mode: VarMode) -> Token {
 
 /// [`draw_token`] 的字流版。
 pub fn draw_token_w(w: &mut Words<'_>, mode: VarMode) -> Token {
-    let tag = draw_tag_w(w, mode);
-    if tag == Function::Const {
-        Token::constant(w.normal() * CONST_SCALE)
-    } else {
-        Token::op(tag)
-    }
+    FunctionRandomizer::from(mode).draw_token(w)
 }
 
 /// 变异算子（`FUN_004ee720`，见 `docs/73`）。
@@ -227,44 +230,9 @@ pub fn mutate(tokens: &mut Vec<Token>, next: &mut dyn FnMut() -> u64) -> bool {
 
 /// [`mutate`] 的字流版。
 pub fn mutate_w(tokens: &mut Vec<Token>, w: &mut Words<'_>) -> bool {
-    let positions: Vec<usize> = tokens
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| matches!(t.tag, Function::VarX | Function::VarY | Function::Const))
-        .map(|(i, _)| i)
-        .collect();
-    if positions.is_empty() {
-        return false;
-    }
-    let pick = (w.u64() % positions.len() as u64) as usize;
-    let pos = positions[pick];
-    match tokens[pos].tag {
-        Function::Const => {
-            // 二进制里是"抽一个随机 int，看符号"决定走哪条路（`0x4ee99e test %ebp,%ebp`）
-            if w.sign() >= 0 {
-                tokens[pos].value *= 1.0 + w.normal();
-            } else {
-                tokens[pos].value = w.normal() * CONST_SCALE;
-            }
-            true
-        }
-        // `y`、`x` 以及其它：统一"包一层"
-        _ => {
-            let konst = Token::constant(w.normal() * CONST_SCALE);
-            tokens.insert(pos, konst);
-            // 抽随机 int 定算子：>=0 → `+`；<0 再抽一次，<0 → `*`，否则 `/`
-            let first = w.sign();
-            let op = if first >= 0 {
-                Function::Add
-            } else if w.sign() < 0 {
-                Function::Mul
-            } else {
-                Function::Divide
-            };
-            tokens.insert(pos, Token::op(op));
-            true
-        }
-    }
+    let any = tokens.iter().any(|t| matches!(t.tag, Function::VarX | Function::VarY | Function::Const));
+    *tokens = FunctionRandomizer::mutate_fine_tune(std::mem::take(tokens), w);
+    any
 }
 
 // ---------------------------------------------------------------------------
@@ -276,9 +244,8 @@ pub fn mutate_w(tokens: &mut Vec<Token>, w: &mut Words<'_>) -> bool {
 pub struct Params {
     /// 每回合的代数（外层循环次数）。
     pub generations: u32,
-    /// 种群大小 = 实参 `a5` × 5。
+    /// 普通搜索为槽数 × 每槽候选数，旧搜索直接传入槽数。
     pub population: u32,
-    /// 精英个数（栈参数，六档恒为 5）。
     /// **每个槽位的个体数**（反汇编 `cfg+0x78`）：1 个克隆 + 4 个工厂子代。
     ///
     /// 早期文档把它误标为"精英数 5"；`docs/95` 已证明精英是**比例**（每代保留前
@@ -286,6 +253,17 @@ pub struct Params {
     pub per_slot: u32,
     /// 复杂度硬上限（`V > limit` 罚 5e7），六档 5/5/10/15/25/200。
     pub limit: u32,
+}
+
+impl Params {
+    /// 将六档表或关卡表中的普通模式总数换成实际入口的候选数。
+    /// `0x47a3d3` 只取槽数，旧算法不会为每槽再生成四个子代。
+    pub fn for_mode(self, mode: VarMode) -> Self {
+        match mode {
+            VarMode::Normal => self,
+            VarMode::DiffEq => Self { population: self.population / self.per_slot.max(1), ..self },
+        }
+    }
 }
 
 /// 难度 1..=6 → 实测参数。越界按 6 处理。
@@ -656,38 +634,7 @@ pub fn repair(tokens: &mut Vec<Token>, mode: VarMode, next: &mut dyn FnMut() -> 
 
 /// [`repair`] 的字流版。
 pub fn assemble_w(tokens: &mut Vec<Token>, mode: VarMode, w: &mut Words<'_>) {
-    let mut need: i64 = 1;
-    let mut cut = tokens.len();
-    for (i, t) in tokens.iter().enumerate() {
-        need -= 1;
-        need += arity(t.tag);
-        if need == 0 {
-            cut = i + 1;
-            break;
-        }
-    }
-    tokens.truncate(cut);
-    need = 1;
-    for t in tokens.iter() {
-        need -= 1;
-        need += arity(t.tag);
-    }
-    // 反汇编 FUN_004ee0e0（vaddr 0x4ee0e0）：补齐时 rand%50 决定追加什么。
-    while need > 0 {
-        let r = w.word() % 50;
-        let tok = if r < 25 {
-            Token::constant(w.normal() * CONST_SCALE)
-        } else if r < 42 {
-            Token::op(Function::VarX)
-        } else {
-            match mode {
-                VarMode::Normal => Token::op(Function::VarX),
-                VarMode::DiffEq => Token::op(Function::VarY),
-            }
-        };
-        tokens.push(tok);
-        need -= 1;
-    }
+    *tokens = FunctionRandomizer::from(mode).adjust_tokens(std::mem::take(tokens), w);
 }
 
 /// 抽一个随机 token 流：先按 `trunc(N(0,1)×5+10)` 定长度，再抽那么多个 token。
@@ -701,19 +648,13 @@ pub fn random_function(next: &mut dyn FnMut() -> u64, mode: VarMode) -> Vec<Toke
 
 /// [`random_function`] 的字流版（= `0x4ef020`）。
 pub fn gen_tokens_w(w: &mut Words<'_>, mode: VarMode) -> Vec<Token> {
-    let n = random_length_w(w);
-    let mut tokens = Vec::new();
-    for _ in 0..n.max(0) {
-        tokens.push(draw_token_w(w, mode));
-    }
-    tokens
+    FunctionRandomizer::from(mode).create_random_region(w)
 }
 
 /// "造一个随机个体" = 生成（`0x4ef020`）+ 装配（`0x4ee0e0`）两步。
 ///
-/// 二进制里这两步**成对出现在调用方**，例如工厂的重生臂
-/// （`0x4ee470 call 0x4ef020` → `0x4ee61d call 0x4ee0e0`）、
-/// 代内随机新生（`0x51b90f` → `0x51b923`）、代末精评换新（`0x51c3f6` → `0x51c40a`）。
+/// 代内缺槽（`0x51b90f` → `0x51b923`）、代末换新（`0x51c3f6` → `0x51c40a`）
+/// 在这两步之后还会做一次微调。
 pub fn random_individual(next: &mut dyn FnMut() -> u64, mode: VarMode) -> Vec<Token> {
     random_individual_w(&mut Words::new(next), mode)
 }
@@ -725,60 +666,15 @@ pub fn random_individual_w(w: &mut Words<'_>, mode: VarMode) -> Vec<Token> {
     tokens
 }
 
-/// 工厂的**交叉臂**（`FUN_004ee3a0` 里 `0x4ee4d3` 起的那段）：从父代取一段**裸切片**，再装配。
-///
-/// 反汇编（清楚到指令级，`fixtures/ai_src_fix_plan.txt` #3）：
-///
-/// ```text
-/// r1   = next_u64() % N                0x4ee50a  div  %r15      （N = 父代 len）
-/// cut2 = r1 + next_u64() % (N - r1)    0x4ee521 sub / 0x4ee533 div / 0x4ee543 add
-/// 取父代 [r1, cut2)  →  0x4ee574 lea (%rsi,%rdi,?) 起、0x4ee57b 止
-/// 再 call 0x4ee0e0（装配）             0x4ee61d
-/// ```
-///
-/// 三条容易搞错的地方（T23 的清单 #1/#2/#3）：
-///
-/// * **裸切片**，不按 arity 走子树、不 `r2.max(1)`；切片长度就取 `r2`，**可以是 0**
-///   （那时装配会补出一个叶子；夹具里 `factory_cross_kpos` 就是这种情形：len=1）；
-/// * `r2` 的模数是 **`N − r1`**（不是 `N`），所以 `cut2 ∈ [r1, N−1]` 恒成立；
-/// * 两个切点各吃 **2 个字**（`next_u64` = `0x502b20`），不是 1 个。
+/// 单独调用 `0x4ee3a0` 中的片段替换分支，不消耗选分支的第一字。
+/// `0x4ee5c9` 收集的是被移除的区域，送入装配的是替换后的父代。
 pub fn cross_from(parent: &[Token], mode: VarMode, next: &mut dyn FnMut() -> u64) -> Vec<Token> {
     cross_from_w(parent, mode, &mut Words::new(next))
 }
 
 /// [`cross_from`] 的字流版。
-///
-/// ⚠️ **这一段仍是旧的（未按指令复原）**：T23 的清单 #3 说真二进制取的是**裸切片**
-/// `[r1, r1+r2)`（`0x4ee574`/`0x4ee57b` 算 src 起止、`0x4ee5c9` 收集），
-/// 之后再交给装配；而这里走的是"按 arity 走出一棵完整子树 + `r2.max(1)`"。
-/// T28 试着改成裸切片时，与 unicorn 观测对不上（`tools/ai_gen_parity.py` 的 factory 行）：
-/// 反汇编里切片被收集到 `[rsp+0x80]` 后**当场释放**（`0x4ee5ce`），
-/// 真正进装配的是 `[rsp]` 那份"父代 Vec 但 len = r1"的东西 —— 这段数据流没读通，
-/// 按规格"定不下来只登记、不许猜"处理，见 `docs/06-verification.md` (6-77.4)。
 pub fn cross_from_w(parent: &[Token], mode: VarMode, w: &mut Words<'_>) -> Vec<Token> {
-    if parent.is_empty() {
-        return Vec::new();
-    }
-    let n = parent.len();
-    let r1 = (w.u64() % n as u64) as usize;
-    let r2 = (w.u64() % (n - r1) as u64) as usize;
-    let limit = r1 + r2.max(1);
-    let mut need: i64 = 1;
-    let mut end = r1;
-    while end < parent.len() && end < limit {
-        need -= 1;
-        need += arity(parent[end].tag);
-        end += 1;
-        if need == 0 {
-            break;
-        }
-    }
-    if need != 0 {
-        end = limit.min(parent.len());
-    }
-    let mut out = parent[r1..end].to_vec();
-    assemble_w(&mut out, mode, w);
-    out
+    FunctionRandomizer::from(mode).replace_region(parent.to_vec(), w)
 }
 
 /// 旧的两父代交叉，**保留但不再用于工厂**（游戏里没有两个父代，`docs/99` §2）。
@@ -834,41 +730,19 @@ fn fine_pass<F>(
         }
         // 不一致 → 整条换新：生成（0x4ef020）→ 装配（0x4ee0e0）→ 变异（0x4ee720）
         // （三个调用点成对出现：0x51c3f6 / 0x51c40a / 0x51c44c，`docs/97` §3）
-        let mut tokens = random_individual_w(w, mode);
-        mutate_w(&mut tokens, w);
-        survivors[rank].tokens = tokens;
+        survivors[rank].tokens = fresh_candidate(mode, w);
         // 注意：分数字段保持旧值（反汇编只覆盖 Vec 的 ptr/len/cap）。
     }
 }
 
-/// 子代工厂（`FUN_004ee3a0`，vaddr `0x4ee3a0`）—— **本轮没有按指令复原，仍是旧的两路**。
-///
-/// 真二进制是**三路**（T23 清单 #1/#2，指令级证据都在）：
-///
-/// ```text
-/// 0x4ee42a  ebp = 抽 1 个字            ; 游标 +1，32 位读
-/// 0x4ee449  test %ebp,%ebp / js       ; 符号 < 0 ⇒ 纯变异（0x4ee4af call 0x4ee720）
-/// 0x4ee463  cmp 父代 len, 0x14 / jae  ; len < 20 ⇒ 重生（0x4ee470 生成 → 0x4ee61d 装配）
-/// 否则交叉                             ; 0x4ee4d3 起（切点）→ 0x4ee61d 装配，**不再变异**
-/// ```
-///
-/// 本轮**只登记、没改**（理由见 `docs/06-verification.md` (6-77.4)）：把 §3 的裸切片搬进 `cross_from` 之后，
-/// 与 unicorn 侧的观测对不上，且反汇编里"收集出来的切片立刻被释放"这段数据流没读通。
-/// 按规格："定不下来只登记、不许猜"。
+/// `0x4ee3a0`。同一父代的各个子代独立选择微调或片段替换。
 pub fn factory_child(parent: &[Token], mode: VarMode, next: &mut dyn FnMut() -> u64) -> Vec<Token> {
     factory_child_w(parent, mode, &mut Words::new(next))
 }
 
 /// [`factory_child`] 的字流版。
 pub fn factory_child_w(parent: &[Token], mode: VarMode, w: &mut Words<'_>) -> Vec<Token> {
-    if parent.len() < 0x14 {
-        // 父代太短 → 重生（`0x4ee463 cmp $0x14` 这一条是**已证实**的，所以保留）
-        random_individual_w(w, mode)
-    } else {
-        let mut child = cross_from_w(parent, mode, w);
-        mutate_w(&mut child, w);
-        child
-    }
+    FunctionRandomizer::from(mode).mutate_function(parent.to_vec(), w)
 }
 
 /// 走一代。
@@ -886,11 +760,9 @@ pub fn factory_child_w(parent: &[Token], mode: VarMode, w: &mut Words<'_>) -> Ve
 /// —— 二进制里截断之后数组就只剩 s 个，下一代的槽循环按槽号取 `prev[0..s]`。
 /// （改动前这里返回整代 `种群` 个，是本次修正的一部分，见 `docs/97` §6。）
 ///
-/// ⚠️ 仍是假设/未建模的两条（与本次改动无关）：
-/// ① `pop.len() < s` 时二进制会走"随机新生"分支（`0x51b82c jbe 0x51b900`，
-///    那是**第 0 代**的初始化路径）；这里假设调用方给的种群够长
-///    （[`initial_population`] 保证 `len = 种群`），不够时退化为重复最后一条；
-/// ② 初始种群是否也要过一次变异未定（`docs/95` §5）——这里只做"生成 + 装配"。
+/// 开局也通过此循环生成父代。传入上一轮存活者时按原顺序取，不看旧分数。
+/// `score` 接收未修正的候选。带坐标修正的入口见
+/// [`GraphwarFunctionEvolutionator::calculate_functions`]。
 pub fn next_generation<F>(
     pop: &[Individual],
     p: &Params,
@@ -918,39 +790,57 @@ pub fn next_generation_w<F>(
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
-    let mut sorted: Vec<Individual> = pop.to_vec();
-    sorted.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
-    if sorted.is_empty() {
-        return Vec::new();
-    }
+    generation_with_lengths(pop, p, mode, w, score, |_| {})
+}
 
-    let n = p.population as usize;
+/// 解释器仅额外记录替换成常量 0 之前的长度。
+pub(crate) fn generation_with_lengths<F>(
+    pop: &[Individual],
+    p: &Params,
+    mode: VarMode,
+    w: &mut Words<'_>,
+    score: &mut F,
+    mut record_length: impl FnMut(usize),
+) -> Vec<Individual>
+where
+    F: FnMut(&[Token], Phase) -> Evaluation,
+{
+
     let per_slot = p.per_slot.max(1) as usize;
-    let survivors = n / per_slot; // s = 种群 / 每槽个体数 = 20%
-    let mut out: Vec<Individual> = Vec::with_capacity(n);
+    let survivors = p.population as usize / per_slot;
+    let mut out = Vec::with_capacity(survivors * per_slot);
 
     for i in 0..survivors {
-        // ① 克隆头部第 i 个（索引顺序，实测），并**重新粗评**
-        //    （反汇编 0x51b8c5 memcpy → 0x51b8fa → 0x51bc8b call 0x51a750 @0.5）
-        let mut clone = sorted[i.min(sorted.len() - 1)].clone();
-        clone.set_evaluation(score(&clone.tokens, Phase::Coarse));
-        out.push(clone);
-        // ② per_slot − 1 个工厂子代，**全部共用同一个父代** = 本槽的 sorted[i]
-        //    （反汇编 0x51bdd7 折叠 → 0x51be5c 拷一份 → 0x51be93 call 0x4ee3a0，
-        //     后者只有 (out, &mode, &parent) 三个参数 ⇒ 游戏里**没有"两个父代"**；
-        //     见 docs/99 §2）
-        for _ in 1..per_slot {
-            let parent = &sorted[i.min(sorted.len() - 1)];
-            let tokens = factory_child_w(&parent.tokens, mode, w);
-            // 反汇编 0x51c0c1：工厂子代那一份粗评（同一循环体被复制成两块）
+        // 0x51b829 / 0x51b900。空种群与缺少部分槽走同一路径。
+        let fresh;
+        let source = if let Some(previous) = pop.get(i) {
+            &previous.tokens
+        } else {
+            fresh = fresh_candidate(mode, w);
+            &fresh
+        };
+        // 0x51b993 / 0x51bdd7。每个子代都取原父代的简化结果。
+        // simplify_recursive 无随机读，故一槽只需生成一次这份副本。
+        let parent = MathFunction::simplify_recursive(source, &mut 0);
+        for k in 0..per_slot {
+            let mut tokens = if k == 0 {
+                parent.clone()
+            } else {
+                factory_child_w(&parent, mode, w)
+            };
+            // 0x51ba44 / 0x51bea1。先对未修正序列判长，超长改成常量 0。
+            // 评分器还会对修正后的长度独立扣分，两个判断不能合并。
+            record_length(tokens.len());
+            if tokens.len() > p.limit as usize {
+                tokens = vec![Token::constant(0.0)];
+            }
             let eval = score(&tokens, Phase::Coarse);
             out.push(Individual::with_evaluation(tokens, eval));
         }
     }
-    out.truncate(n);
 
     // 代末：降序排序 + 只留前 s 个（0x51c1e2 → 0x51cb6f 分派 → 0x51c208 截断）
-    out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    out.sort_by(|a, b| score_ordering(b.score, a.score));
     out.truncate(survivors);
 
     // 前 3 名精评 + 纠偏（0x51c3ab 起）
@@ -998,7 +888,7 @@ where
 /// ⇒ 25 是**立即数 `0x19`**（整数），不是 `.rodata` 里的 f64 `25.0` —— 所以
 /// `tools/heavy2_xrefs.py --who 0x19fbc8`（唯一一份 f64 25.0）的三处引用
 /// **一处在 AI 链上都没有**（`0x3c2898`/`0x3c2ae1` 是采样器的 `|x|<=25`，`0x3f2002` 是障碍半径）。
-/// 变量名 `*_SECS` 是把 (秒, 次秒) 两段读成"秒"的**推断**：`0x8f3a20` 的符号未知。
+/// `tools/evolution_search_oracle.py` 用 CLOCK_MONOTONIC 复核了秒与纳秒边界。
 ///
 /// **变体 B（`calculate_functions_old`，`0x51d080`）里有同一份判据、同一个时钟槽**：
 /// `0x51d396 call rcx`（`rcx = [GOT 0x8f3a20]`）→ `0x51d398 cmp rax,0x19` →
@@ -1064,7 +954,8 @@ pub fn evolve_with_budget<F>(
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
-    evolve_with_clock(pop, p, mode, next, score, max_secs, std::time::Instant::now)
+    let start = std::time::Instant::now();
+    evolve_with_clock(pop, p, mode, next, score, max_secs, || start.elapsed())
 }
 
 fn evolve_with_clock<F>(
@@ -1074,24 +965,16 @@ fn evolve_with_clock<F>(
     next: &mut dyn FnMut() -> u64,
     mut score: F,
     max_secs: Option<f64>,
-    mut now: impl FnMut() -> std::time::Instant,
+    mut now: impl FnMut() -> std::time::Duration,
 ) -> Vec<Individual>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
-    for ind in pop.iter_mut() {
-        if ind.score == 0.0 {
-            let eval = score(&ind.tokens, Phase::Coarse);
-            ind.set_evaluation(eval);
-        }
-    }
     let start = now();
-    // 一次进化 = 一个连续的字流（二进制全程只有一个 RNG 状态）
     let mut w = Words::new(next);
     for _ in 0..p.generations {
-        // 与游戏一致：**每代顶部**检查一次（不是每次评分都查）
         if let Some(limit) = max_secs {
-            if now().duration_since(start).as_secs_f64() > limit {
+            if now().saturating_sub(start).as_secs_f64() > limit {
                 break;
             }
         }
@@ -1100,12 +983,7 @@ where
     pop
 }
 
-/// 造一个初始种群：每个个体 = 生成（`0x4ef020`）+ 装配（`0x4ee0e0`）。
-///
-/// ⚠️ 初始种群是否还要过一次变异**未定**（`docs/95` §5）：二进制里
-/// "生成 → 装配 → 变异" 三步成对出现在代内随机新生（`0x51b90f`/`0x51b923`/`0x51b95c`）
-/// 与代末精评换新（`0x51c3f6`/`0x51c40a`/`0x51c44c`）两处，但**开局那一批**的生成点
-/// 本轮没有逐条落实 ⇒ 这里只做前两步，不猜第三步。
+/// 供实验生成一批输入。真实开局直接把空向量送入代循环。
 pub fn initial_population(p: &Params, mode: VarMode, next: &mut dyn FnMut() -> u64) -> Vec<Individual> {
     let mut w = Words::new(next);
     (0..p.population)
@@ -1237,17 +1115,49 @@ impl GraphwarFunctionEvolutionator {
         (Evaluation { score, dist, hits, esi }, enemies, allies)
     }
 
-    /// 单个候选的评分入口。每次搜索复用同一张掩膜。
-    pub fn evaluate_candidate(&mut self, tokens: &[Token], owner: u32, phase: Phase) -> Evaluation {
+    pub(crate) fn shooter_origin(&self, owner: u32) -> ((f64, f64), bool) {
         let pos = self.positions.lock().unwrap().positions.get(&owner).copied().unwrap_or_default();
         let flip = self.teams.lock().unwrap().get(&owner) == Some(&GraphwarTeam::Team2);
-        let prepared = prepare_score_tokens(tokens, self.mode, (pos[0], pos[1]), flip);
+        ((pos[0], pos[1]), flip)
+    }
+
+    /// 单个候选的评分入口。每次搜索复用同一张掩膜。
+    pub fn evaluate_candidate(&mut self, tokens: &[Token], owner: u32, phase: Phase) -> Evaluation {
+        let (origin, flip) = self.shooter_origin(owner);
+        let prepared = prepare_score_tokens(tokens, self.mode, origin, flip);
         self.score_function(&prepared, owner, phase.step())
+    }
+
+    /// Linux `0x51b440`，普通模式。由线程移交上一轮存活者，开局为空。
+    /// 原版 `0x51b71e` 先记时，`0x51b7cd` 每代入口判断是否已经超过 25 秒。
+    /// 未跑任何一代时原样返回输入，不重评、不排序、不补槽。
+    ///
+    /// 和旧入口一样，用注入的时钟和随机流复现实验，`score` 接收已修正序列。
+    /// 逐位对拍见 `tools/evolution_search_oracle.py` 和对应测试。
+    #[allow(clippy::too_many_arguments)]
+    pub fn calculate_functions<F>(
+        previous: Vec<Individual>,
+        p: &Params,
+        mode: VarMode,
+        origin: (f64, f64),
+        flip: bool,
+        next: &mut dyn FnMut() -> u64,
+        now: &mut dyn FnMut() -> std::time::Duration,
+        mut score: F,
+    ) -> Vec<Individual>
+    where
+        F: FnMut(&[Token], Phase) -> Evaluation,
+    {
+        evolve_with_clock(
+            previous, p, mode, next,
+            |tokens, phase| score(&prepare_score_tokens(tokens, mode, origin, flip), phase),
+            Some(GAME_TIME_BUDGET_SECS), now,
+        )
     }
 
     /// 原版 `calculate_functions_old`：Linux **`0x51d080`**，arm64 **`0x413da0`**。
     ///
-    /// **观测**（两平台全循环对照，尚无整函数机器码值级对拍）：
+    /// Linux 同流对拍覆盖的序列及评分为**逐位**，跨平台控制流为**观测**。
     ///
     /// * 从函数表取当前候选；仅 `None` 才调用 FunctionRandomizer 的
     ///   `create_random_region → adjust_tokens → mutate_fine_tune`。`Some([])` 不重生。
@@ -1275,7 +1185,7 @@ impl GraphwarFunctionEvolutionator {
     /// 和 RNG/时钟通过实参替代原版对象句柄。这是接口适配，非原版签名声明。
     /// 随机子段复用已验证的生成/补齐/微调；本次 `mutate_function` 子段通过
     /// 现有 40 条同流机器码夹具（token 标签、CONST 有效载荷逐位；非 CONST
-    /// 未初始化载荷不比较）。旧进化入口本身仍缺完整同流 oracle，整体只标 **观测**。
+    /// 未初始化载荷不比较）。完整线程对拍见 `tools/evolution_search_oracle.py`。
     pub fn calculate_functions_old<F>(
         initial: Option<Vec<Token>>,
         p: &Params,
@@ -1289,80 +1199,85 @@ impl GraphwarFunctionEvolutionator {
     where
         F: FnMut(&[Token], Phase) -> Evaluation,
     {
-        use crate::math_function::MathFunction;
-        let mut w = Words::new(next);
-        let tokens = initial.unwrap_or_else(|| old_random_candidate(mode, &mut w));
-        let mut function = MathFunction::from_tokens(tokens);
-        if mode == VarMode::Normal {
-            function.remove_offset();
-        }
-        let mut best = Individual::with_evaluation(
-            function.into_tokens(), Evaluation { score: 0.0, dist: 0.0, hits: 0, esi: 0 },
-        );
-        let started = now();
-        for _ in 0..p.generations {
-            if now().saturating_sub(started) > std::time::Duration::from_secs(25) {
+        evolve_old_with_clock(
+            initial, p, mode, next,
+            |tokens, phase| score(&prepare_score_tokens(tokens, mode, origin, flip), phase),
+            Some(GAME_TIME_BUDGET_SECS), now,
+        )
+    }
+}
+
+fn evolve_old_with_clock<F>(
+    initial: Option<Vec<Token>>,
+    p: &Params,
+    mode: VarMode,
+    next: &mut dyn FnMut() -> u64,
+    mut score: F,
+    max_secs: Option<f64>,
+    mut now: impl FnMut() -> std::time::Duration,
+) -> Vec<Individual>
+where
+    F: FnMut(&[Token], Phase) -> Evaluation,
+{
+    let mut w = Words::new(next);
+    let tokens = initial.unwrap_or_else(|| fresh_candidate(mode, &mut w));
+    let mut function = MathFunction::from_tokens(tokens);
+    if mode == VarMode::Normal {
+        function.remove_offset();
+    }
+    let mut best = Individual::with_evaluation(
+        function.into_tokens(), Evaluation { score: 0.0, dist: 0.0, hits: 0, esi: 0 },
+    );
+    let started = now();
+    for _ in 0..p.generations {
+        if let Some(limit) = max_secs {
+            if now().saturating_sub(started).as_secs_f64() > limit {
                 break;
             }
-            let simplified = MathFunction::simplify_recursive(&best.tokens, &mut 0);
-            let mut candidates = Vec::new();
-            for slot in 0..p.population {
-                let tokens = match slot {
-                    0 => best.tokens.clone(),
-                    1..=20 => old_random_candidate(mode, &mut w),
-                    21..=35 => old_mutate_candidate(&best.tokens, mode, &mut w),
-                    _ => old_mutate_candidate(&simplified, mode, &mut w),
-                };
-                let corrected = old_score_tokens(&tokens, mode, origin, flip);
-                let evaluation = score(&corrected, Phase::Coarse);
-                candidates.push(Individual::with_evaluation(tokens, evaluation));
-            }
-            candidates.sort_by(|a, b| score_ordering(b.score, a.score));
-            for candidate in candidates {
-                let corrected = old_score_tokens(&candidate.tokens, mode, origin, flip);
-                let fine = score(&corrected, Phase::Fine);
-                if variant_b_converged(candidate.hits, fine.hits, candidate.dist, fine.dist) {
-                    best = candidate;
-                    break;
-                }
-            }
         }
-        best.tokens = MathFunction::simplify_recursive(&best.tokens, &mut 0);
-        vec![best]
+        if let Some(accepted) = old_generation_w(&best, p, mode, &mut w, &mut score) {
+            best = accepted;
+        }
     }
+    best.tokens = MathFunction::simplify_recursive(&best.tokens, &mut 0);
+    vec![best]
+}
+
+/// 旧入口的单代循环。所有精评都不一致时保留上代结果。
+pub(crate) fn old_generation_w<F>(
+    best: &Individual,
+    p: &Params,
+    mode: VarMode,
+    w: &mut Words<'_>,
+    score: &mut F,
+) -> Option<Individual>
+where
+    F: FnMut(&[Token], Phase) -> Evaluation,
+{
+    let simplified = MathFunction::simplify_recursive(&best.tokens, &mut 0);
+    let mut candidates = Vec::with_capacity(p.population as usize);
+    for slot in 0..p.population {
+        let tokens = match slot {
+            0 => best.tokens.clone(),
+            1..=20 => fresh_candidate(mode, w),
+            21..=35 => factory_child_w(&best.tokens, mode, w),
+            _ => factory_child_w(&simplified, mode, w),
+        };
+        let evaluation = score(&tokens, Phase::Coarse);
+        candidates.push(Individual::with_evaluation(tokens, evaluation));
+    }
+    candidates.sort_by(|a, b| score_ordering(b.score, a.score));
+    candidates.into_iter().find(|candidate| {
+        let fine = score(&candidate.tokens, Phase::Fine);
+        variant_b_converged(candidate.hits, fine.hits, candidate.dist, fine.dist)
+    })
 }
 
 // 下列都是入口内子段的抽取，不宣称为原版独立函数。
-fn old_random_candidate(mode: VarMode, w: &mut Words<'_>) -> Vec<Token> {
+fn fresh_candidate(mode: VarMode, w: &mut Words<'_>) -> Vec<Token> {
     let mut tokens = random_individual_w(w, mode);
     mutate_w(&mut tokens, w);
     tokens
-}
-
-fn old_mutate_candidate(parent: &[Token], mode: VarMode, w: &mut Words<'_>) -> Vec<Token> {
-    let mut tokens = parent.to_vec();
-    if w.sign() < 0 {
-        mutate_w(&mut tokens, w);
-        return tokens;
-    }
-    // FunctionRandomizer::mutate_function 的 splice 臂。这里复用本模块完整的
-    // assemble_w；math_function 中同名 adjust_tokens 仍登记有截断边界缺口。
-    let replacement = if tokens.len() < 20 { gen_tokens_w(w, mode) } else { Vec::new() };
-    if tokens.is_empty() {
-        tokens = replacement;
-    } else {
-        let first = w.u64();
-        let second = w.u64();
-        let start = (first % tokens.len() as u64) as usize;
-        let end = start + (second % (tokens.len() - start) as u64) as usize;
-        tokens.splice(start..end, replacement);
-    }
-    assemble_w(&mut tokens, mode, w);
-    tokens
-}
-
-fn old_score_tokens(tokens: &[Token], mode: VarMode, origin: (f64, f64), flip: bool) -> Vec<Token> {
-    prepare_score_tokens(tokens, mode, origin, flip)
 }
 
 #[cfg(test)]
@@ -1547,7 +1462,7 @@ mod old_evolution_tests {
             let mut rng = ChaCha12::from_seed(&key);
             let mut next = || rng.next_u64();
             let mode = if fields[4] == "0" { VarMode::Normal } else { VarMode::DiffEq };
-            let got = old_mutate_candidate(&decode(fields[5]), mode, &mut Words::new(&mut next));
+            let got = factory_child_w(&decode(fields[5]), mode, &mut Words::new(&mut next));
             let expected = decode(fields[6]);
             assert_eq!(got.len(), expected.len(), "{} length", fields[0]);
             for (a, b) in got.iter().zip(expected) {
@@ -1589,16 +1504,10 @@ mod old_evolution_tests {
 // 因此"同一玩家的两个士兵"各有各的槽，**不共享**；本模块从类型上保证这一点
 // （[`SoldierFunctions`] 是 `soldier_id → 槽` 的映射，没有"玩家 → 槽"这一层）。
 //
-// ⚠️ **仍未确定**（`docs/98` §6-A）：`computer_player_manager` 的
-// `HashMap<i32, V>` 键是 `player_id` 还是 `soldier_id`——也就是"**进化的种群**是每人一份
-// 还是每士兵一份"。本层因此**不持有种群**：种群由调用方传进来、由调用方决定下一回合
-// 复用给谁（[`SoldierTurn::survivors`] 就是这份"可以传给下一次的种子"）。
+// 0x479520 按玩家取 BotData，再按士兵移动旧种群。0x4785f0 首次只保存胜者。
+// 本模块的 SoldierFunctions 保存当前公式，种群记忆由 SoldierBotData 维护。
 
-/// 一个士兵的函数槽。
-///
-/// 对应协议里的 `FunctionInfo{owner_id, function, corrected_function}`：**一个士兵一格**。
-/// 槽里存的是**前缀 token 序列**，不是文本——token → 文本（`0x4ec160`）还没实现，
-/// 见 `docs/109` §"仍未确定"。
+/// 当前士兵的前缀 token。发送时调用 `math_function::to_text`（`0x4ec160`）。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FunctionSlot {
     /// `owner_id` = `soldier_id`（`docs/98` §3.1）。
@@ -1681,7 +1590,7 @@ impl SoldierFunctions {
 /// 一个士兵"这一回合"的进化结果。
 ///
 /// `tokens` 已经写进 [`SoldierFunctions`] 里该士兵的槽；`survivors` 是这一代留下的
-/// 存活者（按分数降序），交给调用方决定下一回合当谁的初始种群（§6-A 未定）。
+/// 存活者，交给调用方更新该士兵的胜者、种群和穿障碍标志。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SoldierTurn {
     pub soldier_id: i64,
@@ -1695,7 +1604,7 @@ pub struct SoldierTurn {
 
 /// "为一个士兵进化一次"的入口。
 ///
-/// 它是 [`evolve_with_budget`] 外面的一层皮，负责**上下文绑定**：
+/// 为独立对局工具绑定普通或微分方程搜索所需的上下文。
 /// 评分上下文由"本回合这个射手"的位置/朝向决定（`flip` 来自队伍，`docs/105`），
 /// 参数与预算来自难度档（`docs/93`），结果写进这个士兵自己的槽。
 ///
@@ -1720,11 +1629,13 @@ pub struct SoldierEvolver<'a> {
     pub ctx: ScoringContext<'a>,
     /// 墙钟预算：`Some(25.0)` = 真游戏（`docs/93`）；`None` = 不限时（测试用）。
     pub budget_secs: Option<f64>,
+    /// 由上一轮同一士兵的得分和文本决定。首次出手为 false。
+    pub through_obstacles: bool,
 }
 
 impl<'a> SoldierEvolver<'a> {
     pub fn new(params: Params, mode: VarMode, ctx: ScoringContext<'a>) -> Self {
-        Self { params, mode, ctx, budget_secs: None }
+        Self { params, mode, ctx, budget_secs: None, through_obstacles: false }
     }
 
     /// 设墙钟预算。真游戏用 `Some(GAME_TIME_BUDGET_SECS)`；测试传 `None` 保证可复现。
@@ -1733,8 +1644,7 @@ impl<'a> SoldierEvolver<'a> {
         self
     }
 
-    /// 造初始种群（第 0 代）。真实游戏的 gen-0 生成路径**仍未还原**（`docs/95` §5、
-    /// `HANDOVER` §7.11.1），这里用 [`initial_population`]，与旧行为一致。
+    /// 生成实验用的外部输入。对局中开局传空向量。
     pub fn seed_population(&self, next: &mut dyn FnMut() -> u64) -> Vec<Individual> {
         initial_population(&self.params, self.mode, next)
     }
@@ -1745,8 +1655,8 @@ impl<'a> SoldierEvolver<'a> {
     /// * 不共享：同一玩家的另一个士兵的槽**完全不动**；
     /// * 每回合重算：同一士兵第二次调用会**覆盖**上一次的 `tokens`，`updated_turn` 前进。
     ///
-    /// 边界：`pop` 为空时不产生存活者，槽会被写成**空函数**（`updated_turn` 仍前进）。
-    /// 真实链路里种群至少有 1 个个体（[`initial_population`] 保证），这里只是不 panic。
+    /// 普通模式开局 `pop` 为空，每个槽独立生成随机父代。
+    /// 微分方程模式从当前士兵的函数开始，已有空函数和查无此人是两种输入。
     pub fn evolve_soldier(
         &self,
         slots: &mut SoldierFunctions,
@@ -1757,12 +1667,25 @@ impl<'a> SoldierEvolver<'a> {
     ) -> SoldierTurn {
         let ctx = &self.ctx;
         let mode = self.mode;
-        let mut ai = GraphwarFunctionEvolutionator::from_context(ctx, mode, false);
-        let mut score = |tokens: &[Token], phase: Phase| {
-            ai.evaluate_candidate(tokens, ctx.shooter_id as u32, phase)
+        let mut ai = GraphwarFunctionEvolutionator::from_context(ctx, mode, self.through_obstacles);
+        let owner = ctx.shooter_id as u32;
+        let score = |tokens: &[Token], phase: Phase| {
+            let prepared = prepare_score_tokens(tokens, mode, (ctx.x0, ctx.y0), ctx.flip);
+            ai.score_function(&prepared, owner, phase.step())
         };
-        let survivors = evolve_with_budget(pop, &self.params, self.mode, next, &mut score, self.budget_secs);
-        // evolve/next_generation 的返回是"按分数降序"的存活者，第 0 个就是本回合要发的函数。
+        let params = self.params.for_mode(mode);
+        let survivors = match mode {
+            VarMode::Normal => evolve_with_budget(
+                pop, &params, mode, next, score, self.budget_secs,
+            ),
+            VarMode::DiffEq => {
+                let initial = slots.tokens(soldier_id).map(<[Token]>::to_vec);
+                let start = std::time::Instant::now();
+                evolve_old_with_clock(
+                    initial, &params, mode, next, score, self.budget_secs, || start.elapsed(),
+                )
+            }
+        };
         let tokens = survivors.first().map(|ind| ind.tokens.clone()).unwrap_or_default();
         slots.set(soldier_id, tokens.clone(), turn);
         SoldierTurn { soldier_id, turn, tokens, survivors }
@@ -2559,7 +2482,6 @@ mod tests {
         let mut checked = 0usize;
         let mut with_fill = 0usize; // 覆盖到“补齐”的行
         let mut factory_rows = 0usize;
-        let mut factory_same: Vec<String> = Vec::new();
         for line in tsv.lines() {
             let line = line.trim_end();
             if line.is_empty() || line.starts_with("case") {
@@ -2604,20 +2526,6 @@ mod tests {
 
             let got_tags: Vec<u64> = got.iter().map(|t| t.tag as u64).collect();
             let want_tags: Vec<u64> = want.iter().map(|(tag, _)| *tag).collect();
-            let const_bits_ok = got.iter().zip(want.iter()).all(|(g, w2)| {
-                g.tag != Function::Const || g.value.to_bits() == w2.1
-            });
-            let same = got_tags == want_tags && const_bits_ok;
-            if which == "factory" {
-                // 工厂（`0x4ee3a0`）本轮**没有**按指令复原（`docs/06-verification.md` (6-77.4)：三路选择 +
-                // 交叉后不再变异 + 裸切片，指令都在，但"切片→装配"的数据流没读通）。
-                // 所以这几行的判据不是"相等"，而是**登记已知差**：
-                // 对上几行就写死几行，任何一个变化（修好或改坏）都会让这条测试变红。
-                if same {
-                    factory_same.push(name.to_string());
-                }
-                continue;
-            }
             assert!(
                 got_tags == want_tags,
                 "token 流与真二进制不同（{name}，key={key_hex}，mode={mode_s}）：\n  我方 {:?}\n  二进制 {:?}",
@@ -2638,16 +2546,8 @@ mod tests {
             }
             checked += 1;
         }
-        println!(
-            "C3 对拍：{checked} 行逐 token 相同（生成/装配/变异）；\
-             工厂 {factory_rows} 行里对上 {} 行（已知差，见 `docs/06-verification.md` (6-77.4)）：{:?}",
-            factory_same.len(),
-            factory_same
-        );
-        // 工厂行现在**一行都不该对上**（三路选择/裸切片/交叉后不再变异都没搬进来）。
-        // 将来把 `0x4ee3a0` 的数据流读通了，这里会变多 —— 那时改成"必须全部相等"。
-        assert_eq!(factory_same.len(), 0, "工厂行的已知差变了：先更新 docs/06-verification.md (6-77.4)");
-        assert!(checked >= 20, "夹具行数太少（{checked}），对拍覆盖不足");
+        assert!(factory_rows > 0, "夹具缺少 0x4ee3a0 的独立调用");
+        assert!(checked >= 20, "夹具行数太少（{checked}）");
         assert!(with_fill > 0, "夹具没覆盖到补齐");
     }
 
@@ -2676,15 +2576,11 @@ mod tests {
     fn next_generation_keeps_size_and_reuses_head() {
         let p = params(1); // 种群 50 → 存活 s = 10，每个槽 1 克隆 + 4 工厂子代
         let mut next = stream(0xFEED);
-        let mut pop = initial_population(&p, VarMode::Normal, &mut next);
-        for (i, ind) in pop.iter_mut().enumerate() {
-            ind.score = i as f64;
-        }
-        let head: Vec<Vec<Token>> = {
-            let mut s = pop.clone();
-            s.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
-            s.iter().take(10).map(|i| i.tokens.clone()).collect()
-        };
+        let pop: Vec<_> = (0..50)
+            .map(|i| Individual::with_evaluation(
+                vec![Token::constant(i as f64)], Evaluation::scalar(i as f64),
+            ))
+            .collect();
         // 记录评分调用顺序：每槽 = 1 个克隆 + 4 个工厂子代 ⇒ 第 5k 次就是第 k 个克隆。
         let mut seen: Vec<Vec<Token>> = Vec::new();
         let mut score = |t: &[Token], _phase: Phase| {
@@ -2694,9 +2590,9 @@ mod tests {
         let g1 = next_generation(&pop, &p, VarMode::Normal, &mut next, &mut score);
         // 改动后：返回值是**存活者** s = 种群/per_slot（二进制里截断后数组就只剩 s 个）
         assert_eq!(g1.len(), (p.population / p.per_slot) as usize, "应返回 s = 种群/5 个存活者");
-        // 槽 i 的克隆就是上一代排好序的第 i 个（docs/95 §2.1：按槽号递增取 prev[0], prev[1], …）
-        for (k, t) in head.iter().enumerate() {
-            assert_eq!(&seen[k * p.per_slot as usize], t, "第 {k} 个槽的克隆应是头部第 {k} 个");
+        // 来自输入的前 10 个，故意逆序的旧分数不参与预排序。
+        for (k, t) in pop.iter().take(10).enumerate() {
+            assert_eq!(seen[k * p.per_slot as usize], t.tokens, "槽 {k} 应按序继承");
         }
         // 克隆必须**重新粗评**（不是沿用父代分数）
         assert!(g1.iter().any(|i| i.score != 0.0), "克隆/子代都应带着自己的评分");
@@ -3092,12 +2988,12 @@ mod tests {
 
     #[test]
     fn time_budget_stops_early_without_changing_semantics() {
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
 
         let mut next = stream(0xB0D6_u64);
         let p = Params { generations: 50, population: 10, per_slot: 5, limit: 200 };
         let pop = initial_population(&p, VarMode::Normal, &mut next);
-        let t = Instant::now();
+        let t = Duration::from_secs(123);
         let past = t + Duration::from_nanos(1);
         let mut clock = [t, past].into_iter();
         let out = evolve_with_clock(
@@ -3161,7 +3057,7 @@ mod tests {
 
     #[test]
     fn factory_children_share_the_slot_parent() {
-        // 每槽 1 克隆 + (per_slot-1) 个工厂子代，全部来自同一父代 sorted[i]
+        // 每槽 1 克隆 + (per_slot-1) 个工厂子代，全部来自同一父代 pop[i] 的简化结果
         let p = Params { generations: 1, population: 10, per_slot: 5, limit: 200 };
         let mut next = stream(0x5A1E_u64);
         let pop: Vec<Individual> = (0..10)

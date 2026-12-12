@@ -33,6 +33,19 @@ class Math:
         self.new = ct.CFUNCTYPE(None, p, p)(base + 0x4ed670)
         self.evaluate = ct.CFUNCTYPE(d, p, p, d, d, d)(base + 0x4eb9d0)
 
+    def evaluate_tokens(self, tokens, x, y=0., dy=0.):
+        """Evaluate an existing prefix Vec on the host without parsing or formatting it.
+
+        The Linux entry borrows the vector. Const values are raw u64 bit patterns.
+        """
+        data = b''.join(struct.pack('<QQ', tag, payload) for tag, payload in tokens)
+        buf = ct.create_string_buffer(data)
+        vec = (ct.c_size_t * 3)(len(tokens), ct.addressof(buf), len(tokens))
+        pos = ct.c_size_t()
+        result = self.evaluate(vec, ct.byref(pos), x, y, dy)
+        assert pos.value == len(tokens)
+        return result
+
     def parse_eval(self, text):
         data = text.encode()
         size = max(1, len(data))

@@ -30,8 +30,8 @@ python3 tools/coverage_matrix.py --check
 
 | 维度 | 当前状态 | 说明 |
 |---|---|---|
-| **函数级复原率** | A `417/527 (79.1%)`，B（剔除 `na`）`417/426 (97.9%)`，B′（只剔强 `na`）`417/433 (96.3%)`，D_A（含分母外 132 组）`417/659 (63.3%)` | 同 impl 类型 `M1_strict = 398/527 (75.5%)`，按我方落点去重的 1:1 上限 `308/527 (58.4%)`。其中 39 个原版 `WeakCaller` 实例共用两个泛型方法。复算用 `python3 tools/function_coverage.py --stats`。 |
-| **函数缺口分档** | `F1 = 417` / `F2 = 10` / `F3 = 100` / `F4 = 0`，`na = 101` | 按全量台账，F3 的 100 条均已排除，F2 中另含 1 条标准库实例。按名入口 11 个均有类型与原版调用证据，旧台账排除其中 7 个，见 [C-20](docs/CONFLICTS.md)。[验证方法](docs/06-verification.md) 记录证据范围。 |
+| **函数级复原率** | A `418/527 (79.3%)`，B（剔除 `na`）`418/426 (98.1%)`，B′（只剔强 `na`）`418/433 (96.5%)`，D_A（含分母外 132 组）`418/659 (63.4%)` | 同 impl 类型 `M1_strict = 399/527 (75.7%)`，按我方落点去重的 1:1 上限 `309/527 (58.6%)`。其中 39 个原版 `WeakCaller` 实例共用两个泛型方法。复算用 `python3 tools/function_coverage.py --stats`。 |
+| **函数缺口分档** | `F1 = 418` / `F2 = 9` / `F3 = 100` / `F4 = 0`，`na = 101` | 按全量台账，F3 的 100 条均已排除，F2 中另含 1 条标准库实例。按名入口 11 个均有类型与原版调用证据，旧台账排除其中 7 个，见 [C-20](docs/CONFLICTS.md)。[验证方法](docs/06-verification.md) 记录证据范围。 |
 | **模块级覆盖** | 模块粒度 `82/82`（66 `scope=graphwar` + 16 `other`） | `graphwar_id_maker`（逐位）与 `time_probe`（观测）在原版 `.symtab` 中 `FUNC = 0`，对 527 函数分母贡献为 0 行；527 个可归属函数占 Ghidra 全部 13,263 个 `.text` 函数的 4.0%。 |
 | **管理器接线与分母外缺口** | `20 wired / 2 layout / 0 assembled / 0 stub`。分母外 132 个源码函数中，真实缺失为 `0`。 | 详见 [管理器接线台账](docs/161-manager-gaps.md)与[状态总览](docs/00-status.md)。 |
 | **符号命名** | `348 / 527` 已有原版真名（三份符号表并集） | 其余 179 条中 138 条有族级候选、41 条暂无证据锚定（台账见 `fixtures/name_to_addr.tsv`）。 |
@@ -64,7 +64,7 @@ python3 tools/coverage_matrix.py --check
 | 网络协议与事件编解码 | 逐位 / 观测 | 74/74 事件全字段、74 判别值、7 个枚举全集；官服实抓 1,717 帧校验通过；双端远端分发（`0x3dee00` / `0x3e2830`）机器码对拍 310 场景全过 | 个别边界事件未在实战中全部触发（[docs/07](docs/07-protocol.md)） |
 | 服务端循环与 Broker | 逐位 / 观测 | 活体双栈 TCP `game_server_thread` + LAN UDP `42968` + Broker 客户端已接入；`_scaffold/broker.rs` 为自建房间列表服务端 | 多客户端竞态与断线重连覆盖不全（[docs/09](docs/09-network.md)） |
 | 关卡生成与 21 关战役 | 逐位 | 散布模式 13/13 逐位复现；21 关标题、描述、参数与 5 关靶子部分命中复原（C-04）三平台逐位闭环 | 中心单障碍样本较少（[docs/10](docs/10-campaign.md)、[docs/11](docs/11-levelgen.md)） |
-| AI 进化与难度映射 | 逐位（参数/抽样） | 71/71 参数逐位；Normal `V = source_len + 2` / DiffEq `source_len`（C-03）四构建闭环；同 ChaCha 密钥下 27 行逐 token 一致；25 s 墙钟截断 | 子代工厂三路选择细节待补全（[docs/13](docs/13-ai.md)） |
+| AI 进化与难度映射 | 逐位 / 观测 | 71 组参数、67 组随机化输入。两种搜索模式的 30 组受控 Linux 线程输入，逐项核对 1,252 次评分与 132 个返回个体 | 自然对局的熵与调度未知，见 [搜索过程](docs/13-ai.md) 和 [复跑方法](docs/06-verification.md#17-电脑玩家的完整搜索) |
 | GDExtension 与跨平台构建 | 观测 | Godot 4.7.2 注册成功（原版 12 类 + 自建 3 类）；Windows/Android 可交叉编译 | 跨平台真机完整验收与 Windows 宿主机复跑未齐（C-12，[docs/18](docs/18-build.md)、[docs/19](docs/19-android.md)） |
 | 资源提取与音频播放 | 观测 / 逐位 | 692 个包内文件 MD5 校验通过；活体 `GraphwarAudioControl`（5 静态音量槽 + `humm` 合成器 + 总线静音）已挂载 | 剩余音频边角触发点复核（[docs/17](docs/17-resources.md)） |
 | Godot 客户端 | 逐位 / 观测 | 纯原版 `main.tscn`（20 份 `.tscn` + 44 份原版 `views/*.gd`），全部 15 屏与四模式 60 Hz 运行时由原版 Rust 控制器驱动，`client/src/` 0 份仿制 GDScript（C-15 已关闭） | 仍需核验剩余 F2 函数边界与部分管理器的事件派发（[docs/16](docs/16-client.md)、[docs/161-manager-gaps.md](docs/161-manager-gaps.md)） |

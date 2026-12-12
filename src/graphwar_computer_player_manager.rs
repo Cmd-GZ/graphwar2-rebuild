@@ -17,8 +17,7 @@ use crate::_scaffold::rng::{seed_from_os, ChaCha12};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_function_evolutionator::{
-    evolve_with_budget, initial_population, GraphwarFunctionEvolutionator, Individual, Params,
-    VarMode, GAME_TIME_BUDGET_SECS,
+    GraphwarFunctionEvolutionator, Individual, Params, VarMode,
 };
 use crate::graphwar_function_manager::{GraphwarFunctionData, GraphwarFunctionManager};
 use crate::graphwar_life_manager::{GraphwarLifeData, LifeState};
@@ -368,6 +367,30 @@ pub struct SoldierBotData {
     pub through_obstacles: bool,
 }
 
+impl SoldierBotData {
+    /// 0x4787ed..0x478951。首次只保存首个体的克隆。
+    pub(crate) fn first(winner: Individual) -> Self {
+        Self { winner, population: Vec::new(), through_obstacles: false }
+    }
+
+    pub(crate) fn take_population(&mut self) -> (Vec<Individual>, bool) {
+        (std::mem::take(&mut self.population), self.through_obstacles)
+    }
+
+    /// 0x4789b3..0x478b26。按格式化文本比较。不同且有净命中、
+    /// 零障碍计数才清除，其他不同结果沿用旧标志。
+    pub(crate) fn update(&mut self, population: Vec<Individual>, text: &str) {
+        let winner = &population[0];
+        if to_text(&self.winner.tokens) == text {
+            self.through_obstacles = true;
+        } else if (winner.hits as i32) > 0 && winner.esi == 0 {
+            self.through_obstacles = false;
+        }
+        self.winner = winner.clone();
+        self.population = population;
+    }
+}
+
 /// Linux 的 3 是空槽判别值，1 是已创建的无界通道。使用 Option 表达，
 /// 让线程所有权与能否继续思考保持一致。
 #[repr(C)]
@@ -392,7 +415,7 @@ impl BotParams {
         tier_for_level(self.level)
     }
 
-    fn search(&self, mode: VarMode) -> Params {
+    pub fn search(&self, mode: VarMode) -> Params {
         // 0x438796..0x438810 → 0x47a3d3 / 0x47a41e。旧算法只收到 r9d，
         // 0x51e2b3 用它直接比较候选序号。只有普通模式传入每槽个体数。
         let population = match mode {
@@ -451,28 +474,11 @@ impl BotData {
 
     fn remember(&mut self, soldier: u32, population: Vec<Individual>, text: &str) {
         use std::collections::hash_map::Entry;
-        let winner = population[0].clone();
         match self.soldiers.entry(soldier) {
             Entry::Vacant(slot) => {
-                // 0x4787ed..0x478951。首次只保存首个体的克隆。
-                slot.insert(SoldierBotData {
-                    winner,
-                    population: Vec::new(),
-                    through_obstacles: false,
-                });
+                slot.insert(SoldierBotData::first(population[0].clone()));
             }
-            Entry::Occupied(mut slot) => {
-                let old = slot.get_mut();
-                // 0x4789b3..0x478b26。按格式化文本比较。不同且有净命中、
-                // 零障碍计数才清除，其他不同结果沿用旧标志。
-                if to_text(&old.winner.tokens) == text {
-                    old.through_obstacles = true;
-                } else if (winner.hits as i32) > 0 && winner.esi == 0 {
-                    old.through_obstacles = false;
-                }
-                old.winner = winner;
-                old.population = population;
-            }
+            Entry::Occupied(mut slot) => slot.get_mut().update(population, text),
         }
     }
 }
@@ -730,7 +736,7 @@ impl GraphwarComputerPlayerManager {
         let (population, through) = bot
             .soldiers
             .get_mut(&turn.soldier_id)
-            .map(|s| (std::mem::take(&mut s.population), s.through_obstacles))
+            .map(SoldierBotData::take_population)
             .unwrap_or_default();
         let handle = launch(sender, bot.params, population, through);
         bot.thread = Some(ThreadData {
@@ -752,7 +758,8 @@ impl GraphwarComputerPlayerManager {
                 continue;
             };
             let soldier = thread.soldier_id;
-            let winner = population.first().expect("empty bot population");
+            // 0x4786fb → 0x478e84。原版第 221 行在这里对首个体调用 unwrap。
+            let winner = population.first().unwrap();
             let function = to_text(&winner.tokens);
             bot.remember(soldier, population, &function);
             {
@@ -822,21 +829,13 @@ impl ComputerFunctionThread {
                 let mut rng = ChaCha12::from_seed(&seed_from_os());
                 let mut next = || rng.next_u64();
                 let initial = ai.functions.lock().unwrap().get_function(soldier);
-                let pos = ai
-                    .positions
-                    .lock()
-                    .unwrap()
-                    .positions
-                    .get(&soldier)
-                    .copied()
-                    .unwrap_or_default();
-                let flip = ai.teams.lock().unwrap().get(&soldier) == Some(&GraphwarTeam::Team2);
+                let (origin, flip) = ai.shooter_origin(soldier);
                 let start = std::time::Instant::now();
                 GraphwarFunctionEvolutionator::calculate_functions_old(
                     initial,
                     &p,
                     mode,
-                    (pos[0], pos[1]),
+                    origin,
                     flip,
                     &mut next,
                     &mut || start.elapsed(),
@@ -846,18 +845,17 @@ impl ComputerFunctionThread {
             |mut ai| {
                 let mut rng = ChaCha12::from_seed(&seed_from_os());
                 let mut next = || rng.next_u64();
-                let pop = if population.is_empty() {
-                    initial_population(&p, mode, &mut next)
-                } else {
-                    population
-                };
-                evolve_with_budget(
-                    pop,
+                let (origin, flip) = ai.shooter_origin(soldier);
+                let start = std::time::Instant::now();
+                GraphwarFunctionEvolutionator::calculate_functions(
+                    population,
                     &p,
                     mode,
+                    origin,
+                    flip,
                     &mut next,
-                    |tokens, phase| ai.evaluate_candidate(tokens, soldier, phase),
-                    Some(GAME_TIME_BUDGET_SECS),
+                    &mut || start.elapsed(),
+                    |tokens, phase| ai.score_function(tokens, soldier, phase.step()),
                 )
             },
             |result| sender.send(result).is_ok(),

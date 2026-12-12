@@ -259,3 +259,25 @@ fn callbacks_and_channel_match_linux() {
     assert!(pending.borrow().is_empty());
     assert!(bots.borrow().is_empty());
 }
+
+/// tools/evolution_search_oracle.py, check_empty_result. UI tier 0 sends level 3.
+/// A literal 0 skips every generation, so a cold Normal worker sends an empty Vec.
+#[test]
+#[should_panic(expected = "called `Option::unwrap()` on a `None` value")]
+fn zero_generation_empty_result_follows_linux_first_unwrap() {
+    use gw2_rebuild::graphwar_computer_player_manager::TurnInfo;
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let modules = assemble_remote_modules(queue.clone());
+    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let bots = ComputerPlayers::new(&mut handler, queue, Rc::downgrade(&modules));
+    let mut bots = bots.borrow_mut();
+    bots.add_with_name_word(NewBot::from_level(7, 0), 0);
+    let turn = TurnInfo { player_id: 7, soldier_id: 101 };
+    assert!(bots.start_turn(turn, |sender, params, old, _| {
+        assert_eq!(params.level, 0);
+        assert!(old.is_empty());
+        sender.send(old).unwrap();
+        None
+    }));
+    bots.handle_tick();
+}

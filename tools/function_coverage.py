@@ -103,6 +103,7 @@ R4 只有**声明没有函数体**的 fn（trait 方法声明、`fn x();`）不�
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
 import collections
 import os
 import re
@@ -471,15 +472,25 @@ def scan_file(rel):
         src = fh.read()
     stripped, comments = strip_and_comments(src)
 
-    # impl 块范围（用于给 fn 记 impl_type）
-    impls = []  # (start_line, end_line, type_name)
+    # A parameter such as "rng: &mut impl FunctionRng" or a return type
+    # "-> impl Iterator" belongs to the signature, not an impl block.
+    signatures = []
+    for m in FN_RE.finditer(stripped):
+        end, has_body = signature_end(stripped, m.end())
+        if end is not None:
+            signatures.append((m, end, has_body))
+    starts = [m.start() for m, _, _ in signatures]
+    impls = []  # Keep byte-independent character offsets, including one-line impls.
     for m in IMPL_RE.finditer(stripped):
+        i = bisect_right(starts, m.start()) - 1
+        if i >= 0 and m.start() < signatures[i][1]:
+            continue
         ob = stripped.find("{", m.end())
         if ob < 0:
             continue
         header = stripped[m.start():ob]
         cb = brace_match(stripped, ob)
-        impls.append((line_of(stripped, m.start()), line_of(stripped, cb), _last_ident(header)))
+        impls.append((ob, cb, _last_ident(header)))
 
     # #[cfg(test)] mod 块范围
     test_ranges = []
@@ -492,19 +503,15 @@ def scan_file(rel):
         test_ranges.append((line_of(stripped, ob), line_of(stripped, cb)))
 
     fns = []
-    for m in FN_RE.finditer(stripped):
+    for m, end, has_body in signatures:
         name = m.group(1)
-        end, has_body = signature_end(stripped, m.end())
-        if end is None:
-            continue
         end_line = line_of(stripped, brace_match(stripped, end) if has_body else end)
         start_line = line_of(stripped, m.start())
         impl_type = ""
         best = None
-        for (sl, el, ty) in impls:
-            if sl <= start_line <= el:
-                if best is None or sl > best[0]:
-                    best = (sl, ty)
+        for (start, stop, ty) in impls:
+            if start < m.start() < stop and (best is None or start > best[0]):
+                best = (start, ty)
         if best:
             impl_type = best[1]
         is_test = any(sl <= start_line <= el for (sl, el) in test_ranges)

@@ -2653,7 +2653,8 @@ func _test_level_rules() -> void:
 	var host_port := int(native_root.call("live_create_host"))
 	_expect(host_port > 0, "③ live_create_host 启动实时嵌入式服务端（port=%d）" % host_port)
 	await _frames(2)
-	_expect(bool(native_root.call("live_send_add_bot", 0)), "③ 向嵌入式服务端添加 Bot")
+	# live_send_add_bot 直接发送代数。原版 add_bot_0 对应 3，传 0 会返回空种群。
+	_expect(bool(native_root.call("live_send_add_bot", 3)), "③ 向嵌入式服务端添加最低档 Bot")
 	await _wait_until(func(): return Array((native_root.call("live_state_snapshot") as Dictionary).get("players", [])).size() >= 2, 60)
 	_command("start_game")
 	var vs_ready := await _wait_until(
@@ -5133,7 +5134,7 @@ func _test_play_flow() -> void:
 	var vs_port := int(native_root_pf.call("live_create_host"))
 	_expect(vs_port > 0, "⑥ 起活体房主对战局测试 Rust C-03 Bot 自动开火")
 	await _frames(2)
-	native_root_pf.call("live_send_add_bot", 0)
+	_command("add_bot_0")
 	await _wait_until(func(): return Array((native_root_pf.call("live_state_snapshot") as Dictionary).get("players", [])).size() >= 2, 60)
 	_command("start_game")
 	await _wait_until(func(): return String((native_root_pf.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "WaitingForFunctions", 120)

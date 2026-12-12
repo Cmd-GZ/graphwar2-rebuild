@@ -260,3 +260,42 @@ fn evaluations_per_generation_match_the_binary() {
     assert_eq!(r.generations.len(), 3);
     assert_eq!(r.evaluations, 3 * (150 + 3), "每代 种群(150)+3 次");
 }
+
+#[test]
+fn diffeq_reports_the_real_single_winner_loop() {
+    let sit = ai_explain::demo_situation();
+    let settings = Settings {
+        max_generations: Some(2),
+        ..Settings::from_difficulty(3, VarMode::DiffEq)
+    };
+    let report = ai_explain::explain(&sit, &settings, 7);
+    assert_eq!(report.params.population, 10);
+    assert_eq!(report.generations.len(), 2);
+    let mut evaluations = 0;
+    for g in &report.generations {
+        assert_eq!((g.born, g.survivors, g.ranking.len()), (10, 1, 1));
+        assert!(g.replaced.is_empty());
+        evaluations += 10 + (g.fine_disagreements.len() + 1).min(10) as u64;
+    }
+    assert_eq!(report.evaluations, evaluations);
+    let text = ai_explain::render(&sit, &report, true);
+    assert!(text.contains("首个通过者入选"));
+    assert!(!text.contains("精评前 3 名"));
+}
+
+#[test]
+fn a_replaced_champion_keeps_the_score_of_its_predecessor() {
+    use ai_explain::Origin;
+    // Same thin target as the ELF fine_miss case. A coarse point hits at
+    // x=0.998046875. Fine steps miss it. Force all nontrivial sources to 0.
+    let mut sit = Situation::empty(0., 0., false, 0, 1);
+    sit.entities.push(Entity::soldier(102, 0.998046875, 0., 0.001, 1));
+    let mut settings = Settings::from_difficulty(1, VarMode::Normal);
+    settings.params.limit = 1;
+    let report = ai_explain::explain(&sit, &settings, 42);
+    assert_eq!(report.generations[0].replaced, [0, 1, 2]);
+    assert_eq!(report.winner.origin, Origin::Replaced);
+    assert_eq!(report.winner.score.kills, 1);
+    assert_eq!(report.winner.scored_source.as_ref().unwrap().len(), 1);
+    assert!(report.why().contains("新函数未重评"));
+}

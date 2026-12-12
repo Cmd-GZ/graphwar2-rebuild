@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 39611bf186af994cf9c63f824e30daef50ff6a61e3928612fcb6bd1c51890d4b
+# src_tree_sha256: 068d265e71acc40d6139856d3fec48c0f1812853844f4710a7a19e6467391b53
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 125
-# src_fns: 6382
+# src_fns: 6402
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -28,7 +28,7 @@ graphwar_button.rs	graphwar	6	0	3	src/graphwar_button.rs	72	观测	6 个方法�
 graphwar_campaign_control.rs	graphwar	1	0	1	src/graphwar_campaign_control.rs	50	观测	定性完成；get_current_level 返回 Option 给 local_player_manager 的 RankRequest 用（docs/16 §33）	4
 graphwar_client_connection_handler.rs	graphwar	8	0	16	src/graphwar_client_connection_handler.rs	49	观测	11 FUNC（8 方法 + 3 订阅闭包 + 连接线程）。ConnectionState 4 个变体（0/1/2/3），**与 GameState(8) 是两套**，唯一交点：失败时 set_state(7)。本机地址是 [::1]:port（**不是 127.0.0.1**）；远端只认 IP 字面量、**无 DNS**；connect_timeout 30s、**无重连**、**不发也不订阅心跳**（docs/09 §11）	10
 graphwar_color_manager.rs	graphwar	4	0	6	src/graphwar_color_manager.rs	32	观测	7/7（含 GraphwarColor::serialize）：两张 6 色表就是 init_team_colors 里的字面量；分配 = **队号选池** -> rand::random::<u64>()%6 起点 -> +1 线性探测跳过 used -> 6 个全占则 (r%180,g%180,b%180)。**不是进房顺序、不是 player_id 取模**（docs/10 §15）	9
-graphwar_computer_player_manager.rs	graphwar	5	0	27	src/graphwar_computer_player_manager.rs	48	观测	0x47a720 构造、0x478fc0 建档及三订阅。Linux 原版队列和 mpsc 核验 0x4785f0 收件、0x479520 取走士兵种群、0x47a520 移除。0x438780 → 0x47a300 按函数模式分派，搜索整代另验（docs/13 §5）	9
+graphwar_computer_player_manager.rs	graphwar	5	0	27	src/graphwar_computer_player_manager.rs	51	观测	0x47a720 构造、0x478fc0 建档及三订阅。Linux 原版队列和 mpsc 核验 0x4785f0 收件、0x479520 取走士兵种群、0x47a520 移除。0x438780 → 0x47a300 按函数模式分派，搜索整代另验（docs/13 §5）	9
 graphwar_crash_reporter.rs	graphwar	0	0	0	src/graphwar_crash_reporter.rs	18	观测	崩溃日志的**上报端**（与落盘端 backtracer 是两个模块），**不抓栈**。端口 42972（mov w8,#0xa7dc ×2），三级回退：CLI/env --crash_report_address -> 全局地址+42972 -> pending。钩子在 GraphwarRootNode::ready +0x30/+0x44 => 每次进主场景装一次。2024 版 0 符号 0 串 => 后加功能（docs/16 §33）	3
 graphwar_draw_util.rs	graphwar	1	1	4	src/graphwar_draw_util.rs	3	观测	get_team_overview(0x4be6e0) 从本地、电脑、队伍和回合四个模块计算视角。170 组输入的四字节结果逐位核对，见 docs/16 §23.3	1
 graphwar_effect_manager.rs	graphwar	1	0	3	src/graphwar_effect_manager.rs	16	观测	5（含 EffectType::deserialize）：EffectType 4 个取值已穷举（ExplosionEffect/DeathEffect/SparkEffect/AshEffect）（docs/16 §32）	5
@@ -36,14 +36,14 @@ graphwar_entity_effect_manager.rs	graphwar	3	0	4	src/graphwar_entity_effect_mana
 graphwar_event.rs	graphwar	0	0	0	src/events.rs	2	观测	docs/114：72 个判别值实测；但 serde 键序只在 41 行抓包上同序，仍是推断（docs/96 §9.1）	5
 graphwar_event_handler.rs	graphwar	2	0	4	src/graphwar_event_handler.rs	13	观测	0x3d38f0 解析订阅名，0x3d4e15 分配 ID。0x3d3630 经两层哈希桶派发 FnMut(&GraphwarEvent)，回调时主队列借用已归还。历史订阅已接入，其他管理器仍有手动分派，见 docs/06 §10	2
 graphwar_event_queue.rs	graphwar	0	0	0	src/graphwar_event_queue.rs	28	观测	0x3d3530 按 +0x38 分流。0x3d3410 克隆暂存事件到主队尾，清暂存且保留开关。0x4671e1 经重定位槽调用，见 docs/16 §30.5	2
-graphwar_function_evolutionator.rs	graphwar	16	0	25	src/graphwar_function_evolutionator.rs	150	观测	docs/13-ai.md：Linux 0x51eb90 快照与 0x51a750 评分，tools/evolutionator_oracle.py 对拍结果项和 sret。种群演化未全程逐位	4
+graphwar_function_evolutionator.rs	graphwar	16	0	25	src/graphwar_function_evolutionator.rs	158	观测	docs/13-ai.md。Linux 0x51eb90 构造，0x51a750 评分。tools/evolution_search_oracle.py 核对 0x51b440 和 0x51d080 完整多代搜索的候选、评分和返回种群，随机熵和时钟受控	4
 graphwar_function_input.rs	graphwar	13	2	33	src/graphwar_function_input.rs	151	观测	17 条函数；7 个原版名 + gui_input 0x4fedc0；**输入框只做一步预处理：删空格**（docs/03 §13）	24
 graphwar_function_manager.rs	graphwar	7	0	12	src/graphwar_function_manager.rs	65	观测	0x5236e0 构造，0x456165..0x4561db 写 112 B 值。0x45638f / 0x456ce1 / 0x4569e1 发布 35/36/37。七方法、活跃窗口、淡出及事件泵的机器码对拍见 tools/function_manager_oracle.py	10
 graphwar_game_client.rs	graphwar	36	19	59	src/graphwar_game_client.rs	243	观测	36 个函数分 8 类（docs/16 §17）：8 种请求事件判别值 11/12/16/17/18/19/20/21 + 0x48 记录形状 + add_bot_0..5 -> 3/10/25/100/250/1000 + 0x517690 的 3 订阅名/14 manager；6 个入口函数语义未知	14
 graphwar_game_info.rs	graphwar	0	0	0	src/graphwar_game_info.rs	0	观测	GameInfo 结构体（9 字段）在此模块，**不在** graphwar_event.rs；我方只做 pub use 复用（docs/16 §33）	1
 graphwar_game_recorder.rs	graphwar	2	1	4	src/graphwar_game_recorder.rs	37	观测	3：订 32 条服务端广播事件（24 条 *_info_event + 8 条不带 info 的；*_request_event 一条不订）；GameStateInfo==6 EndingGame 上升沿落盘 user://replays/<unix 秒>（gzip + 每行 {event,tick}），==1 Setup 且上一条是 6 时清缓冲（docs/16 §32）	3
 graphwar_game_server.rs	graphwar	3	1	86	src/graphwar_game_server.rs+src/server.rs	57	逐位	docs/43/46：一回合 12 条报文与抓包逐字节一致；docs/62 真实 TCP 跑到 EndingGame	7
-graphwar_game_state_manager.rs	graphwar	33	10	207	src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs	261	逐位	docs/41：6 状态 7 事件、13 次迁移在真实对局里逐个相同；0x46f690 开局按原版玩家桶序洗牌、交替取队、随机旋转，0x470266 进入 next_turn。受控随机字和回合状态见 fixtures/turn_start_truth.jsonl	44
+graphwar_game_state_manager.rs	graphwar	33	10	207	src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs	262	逐位	docs/41：6 状态 7 事件、13 次迁移在真实对局里逐个相同；0x46f690 开局按原版玩家桶序洗牌、交替取队、随机旋转，0x470266 进入 next_turn。受控随机字和回合状态见 fixtures/turn_start_truth.jsonl	44
 graphwar_graphics_manager.rs	graphwar	6	0	8	src/graphwar_graphics_manager.rs	25	观测	6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）	8
 graphwar_id_maker.rs	graphwar	0	0	0	src/graphwar_id_maker.rs	3	逐位	**Android `.symtab` 里 `FUNC = 0`，只剩 1 个 LOCAL OBJECT** `graphwarrust::graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID`（4 字节 @ arm64 `0x8b4378`），`get_unique_id` 本体被内联 ⇒ 只数 FUNC 会漏它。已落码：初值 `1`（arm64 `.data` 与 Linux `0x474b50` 的 `mov ebx,1`）、取值 = `lock xadd`（先返回旧值再 +1，计数器槽 Linux `0x9c10c0`）⇒ `AtomicU32::new(1).fetch_add(1)`。内存序在 x86 上无法区分（取 SeqCst）；调用者清单未解	0
 graphwar_lan_broadcaster_v6.rs	graphwar	4	0	4	src/graphwar_lan_broadcaster_v6.rs	42	观测	5/5（get_game_info 两侧都无锚，不给 x86 地址）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）	5
@@ -95,7 +95,7 @@ function_button_manager.rs	other	2	0	3	src/function_button_manager.rs	6	观测	3
 function_drawer.rs	other	1	0	1	src/function_drawer.rs	61	观测	5 方法（x86 落 4，唯一锚 0x498c70 = update_function）。**自己不画图元**：持 HashMap<i32(player id), (Gd<Line2D>, 已写入点数)>，GraphwarPlane::init 建 3 个并 add_child；update_function 仅在 new_len > 已写入数时，对 points[written..new_len] 逐点 Line2D::add_point（16B/点，两个 f64）=> **增量追加，不是整条重画**；变短时一点不加（docs/16 §36）	5
 function_history_recorder.rs	other	1	0	3	src/function_history_recorder.rs	15	观测	0x3f10a0 订阅 FunctionInfo(35)，0x3f0e40 按士兵查玩家，追加修正文本、玩家 ID 和士兵 ID。PlayScreen 逆序读取，见 docs/16 §32.4	3
 function_token.rs	other	0	0	0	src/function_token.rs	12	逐位	FunctionToken::new 0x47fd60 / 0x3c0da0，42 个片段的 tag 与常量位逐一对拍，含无效值 20。完整公式另受 77 B 正则限制，见 docs/03 §2	1
-math_function.rs	other	7	0	15	src/math_function.rs+src/math_function/to_text.rs	98	逐位	MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。tools/math_function_oracle.py 双平台分词、中缀、前缀、求值游标，含括号错误分支。矩阵 7 个 NaN 位差见 docs/03 §7	10
+math_function.rs	other	7	0	15	src/math_function.rs+src/math_function/to_text.rs	105	逐位	MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。双平台分词、前缀和求值游标。FunctionRandomizer 四个入口同流对拍见 docs/13。模拟器 NaN 与 CPU 差异见 docs/03 §7 和 docs/06 §17	10
 obstacle_drawer.rs	other	2	1	7	src/obstacle_drawer.rs	46	观测	0x3ee190 由 r8 收矩形。首次整幅构造 LA8，后续裁剪闭区间、只改 alpha 并建新图。原版执行到 Image::create_from_data，见 docs/08 §6	1
 player_showcase.rs	other	10	0	18	src/player_showcase.rs	82	观测	10 个函数全解：ready 0x4e6480 / on_text_change 0x4efd70 / process 0x4e68f0 / draw 0x4e5400 + 6 个 gdext 生成物。**三次 draw_texture_rect_full**（皮肤→脸→帽），与颜色/段位无关；读根节点 +0x16a8 的 GraphwarPlayerConfig（名字+0x00/皮肤+0x60/脸+0x78/帽+0x90/变更计数+0xa8），process 轮询计数才重画（docs/16 §25）	7
 polish_notation_converter.rs	other	1	0	2	src/polish_notation_converter.rs	6	逐位	MathFunction::new 在 0x4edd1f / 0x4471b4 调 reorder_recursive。按有符号深度、优先级与二元同级规则选根，只有加减补零。双平台阶段对照见 docs/03 §3，直接转换器对照见 fixtures/bit_exact_sweep.tsv	1

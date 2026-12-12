@@ -300,8 +300,9 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
     // Candidate of length 4: Normal shifted length is 6 > limit(5) (-5e7),
     // whereas candidate of length 3 has shifted length 5 <= limit(5) (no -5e7).
     // Both trace y = 0 from (0, 0) and hit enemy 201 at (10, 0).
-    let short_hit = parse("0*0"); // len 3: [Mul, Const(0), Const(0)] -> shifted len 5 <= 5
-    let long_hit = parse("sin(0*0)"); // len 4: [Sin, Mul, Const(0), Const(0)] -> shifted len 6 > 5
+    // 0x51b993 folds all-constant subtrees before scoring. Keep x to preserve both lengths.
+    let short_hit = parse("0*x");
+    let long_hit = parse("sin(0*x)");
     assert_eq!(short_hit.len(), 3);
     assert_eq!(long_hit.len(), 4);
 
@@ -333,38 +334,34 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
     );
     assert_eq!(out.survivors[1].tokens, long_hit, "stored Normal runner-up must stay uncorrected");
 
-    // 1b) SoldierEvolver (DiffEq mode, limit=5) keeps v = source_len:
-    //     len-5 (0+0+0 -> dy/dx=0 hits (10,0), v=5 <= 5) beats len-6 (sin(0+0+0), v=6 > 5).
-    let d_ok = parse("0+0+0");
-    let d_over = parse("sin(0+0+0)");
-    assert_eq!(d_ok.len(), 5);
-    assert_eq!(d_over.len(), 6);
+    // 1b) DiffEq uses the old loop. One slot scores its current function without a
+    // length reset or offset. Only the returned tokens are folded, keeping the coarse score.
     let d_ctx = empty_ctx(&mask, &targets, 5, &teams);
-    let d_evolver = SoldierEvolver::new(p, VarMode::DiffEq, d_ctx);
-    let d_out = d_evolver.evolve_soldier(
-        &mut slots,
-        102,
-        1,
-        vec![Individual::new(d_over.clone()), Individual::new(d_ok.clone())],
-        &mut next,
-    );
-    assert_eq!(d_out.tokens, d_ok, "DiffEq winner must be uncorrected source_len=5");
-    assert_eq!(
-        d_out.survivors[0].score.to_bits(),
-        (2_000_000.0 - d_out.survivors[0].dist - 0.25).to_bits(),
-        "DiffEq len=5 candidate must be scored with v=5 (-0.25), not v=7"
-    );
-    assert!(
-        d_out.survivors[1].score < -40_000_000.0,
-        "DiffEq len=6 candidate (v=6 > limit=5) must take -5e7 penalty"
-    );
+    let d_evolver = SoldierEvolver::new(Params { population: 1, ..p }, VarMode::DiffEq, d_ctx);
+    for (expr, length, penalty) in [("0+0+0", 5, 0.), ("sin(0+0+0)", 6, 50_000_000.)] {
+        let source = parse(expr);
+        assert_eq!(source.len(), length);
+        slots.set(101, source, 0);
+        let turn = d_evolver.evolve_soldier(
+            &mut slots, 101, 1, Vec::new(), &mut || panic!("one old slot consumes no RNG"),
+        );
+        assert_eq!(turn.survivors.len(), 1);
+        assert_eq!(turn.tokens, vec![Token::constant(0.)]);
+        let best = &turn.survivors[0];
+        assert_eq!(best.hits, 1);
+        assert_eq!(
+            best.score.to_bits(),
+            (2_000_000.0 - best.dist - (length * length) as f64 / 100. - penalty).to_bits(),
+            "DiffEq must score {length} unshifted tokens before final folding",
+        );
+    }
 
     // 2) calculate_functions_old (Normal mode) passes source_len + 2 to raw scorer
     //    and stores uncorrected source tokens.
     let mut seen_lens = Vec::new();
     let old_ctx = empty_ctx(&mask, &targets, 5, &teams);
     let old_out = GraphwarFunctionEvolutionator::calculate_functions_old(
-        Some(short_hit.clone()),
+        Some(parse("0*0")),
         &Params { generations: 1, population: 1, per_slot: 5, limit: 5 },
         VarMode::Normal,
         (0.0, 0.0),

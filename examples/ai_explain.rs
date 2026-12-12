@@ -178,9 +178,8 @@ fn main() {
     print!("{text}");
 
     if !summary && top == 0 {
-        // 默认也把最后一代的前 3 名打出来：那才是"选择"真正发生的地方
         if let Some(last) = report.generations.last() {
-            println!("\n=== 最后一代的前 3 名（选择就在这里发生）===");
+            println!("\n=== 最后一代保留的候选（最多显示三条）===");
             for (rank, c) in last.ranking.iter().enumerate().take(3) {
                 println!(
                     "#{rank} {:>12.1} 分 净命中 {:>3} 长 {:>2} {:<10} {}",

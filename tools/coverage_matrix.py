@@ -707,7 +707,7 @@ mod("graphwar_event_handler.rs", "graphwar", ("src/graphwar_event_handler.rs",),
 mod("graphwar_event.rs", "graphwar", ("src/events.rs",), "观测",
     "docs/114：72 个判别值实测；但 serde 键序只在 41 行抓包上同序，仍是推断（docs/96 §9.1）")
 mod("graphwar_function_evolutionator.rs", "graphwar", ("src/graphwar_function_evolutionator.rs",), "观测",
-    "docs/13-ai.md：Linux 0x51eb90 快照与 0x51a750 评分，tools/evolutionator_oracle.py 对拍结果项和 sret。种群演化未全程逐位")
+    "docs/13-ai.md。Linux 0x51eb90 构造，0x51a750 评分。tools/evolution_search_oracle.py 核对 0x51b440 和 0x51d080 完整多代搜索的候选、评分和返回种群，随机熵和时钟受控")
 mod("graphwar_function_input.rs", "graphwar", ("src/graphwar_function_input.rs",), "观测",
     "17 条函数；7 个原版名 + gui_input 0x4fedc0；**输入框只做一步预处理：删空格**（docs/03 §13）")
 mod("graphwar_function_manager.rs", "graphwar", ("src/graphwar_function_manager.rs",), "观测",
@@ -827,7 +827,7 @@ mod("graphwar_id_maker.rs", "graphwar", ("src/graphwar_id_maker.rs",), "逐位",
 
 # ---- 非 graphwar_ 前缀：同样是原版 src/ 里的文件，但只有 math_function 等少数是真游戏模块 ----
 mod("math_function.rs", "other", ("src/math_function.rs", "src/math_function/to_text.rs"), "逐位",
-    "MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。tools/math_function_oracle.py 双平台分词、中缀、前缀、求值游标，含括号错误分支。矩阵 7 个 NaN 位差见 docs/03 §7")
+    "MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。双平台分词、前缀和求值游标。FunctionRandomizer 四个入口同流对拍见 docs/13。模拟器 NaN 与 CPU 差异见 docs/03 §7 和 docs/06 §17")
 mod("polish_notation_converter.rs", "other", ("src/polish_notation_converter.rs",), "逐位",
     "MathFunction::new 在 0x4edd1f / 0x4471b4 调 reorder_recursive。按有符号深度、优先级与二元同级规则选根，只有加减补零。双平台阶段对照见 docs/03 §3，直接转换器对照见 fixtures/bit_exact_sweep.tsv")
 mod("entity_drawer.rs", "other", ("src/entity_drawer.rs",), "观测",

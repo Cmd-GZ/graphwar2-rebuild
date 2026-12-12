@@ -51,6 +51,24 @@ class Accounting(unittest.TestCase):
             self.assert_body(row, row['row']['name'].split('::')[-1])
         self.assert_body(self.rows['0x4c1ae0'], 'clear_state')
 
+    def test_impl_trait_signatures_do_not_capture_methods(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "impl_trait.rs"
+            source.write_text("""
+                impl Generator {
+                    fn next(rng: &mut impl Rng) -> Vec<u8> { vec![] }
+                    fn values(&self) -> impl Iterator<Item = u8> { 0..1 }
+                } fn other(arg: impl Into<String>) {}
+                impl Trait for Adapter { fn tick(&self) {} }
+            """)
+            fns, _, _ = fc.scan_file(str(source))
+            self.assertEqual([(f.name, f.impl_type) for f in fns], [
+                ("next", "Generator"), ("values", "Generator"),
+                ("other", ""), ("tick", "Adapter"),
+            ])
+        self.assert_body(self.rows['0x4ee720'], 'mutate_fine_tune')
+        self.assert_body(self.rows['0x51b440'], 'calculate_functions')
+
     def test_documentary_citations_are_rejected(self):
         # Since Batch 4 these addresses acquired same-name bodies. Exercise both
         # the live P1 path and a metadata-only fallback with P1 suppressed.

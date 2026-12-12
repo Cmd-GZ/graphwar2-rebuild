@@ -20,14 +20,14 @@ python3 tools/function_coverage.py --stats
 
 | 口径 | 当前读数 | 说明 |
 |---|---|---|
-| **A**（全量 `Location` 分母 527） | `417 / 527 = 79.1%` | 保守口径，分母包含标准库单态化与宏生成胶水（`na`） |
-| **B**（剔除 `na`，分母 426） | `417 / 426 = 97.9%` | 主要参考口径，分子分母同步剔除 `na:*` |
-| **B′**（仅剔强 `na`，分母 433） | `417 / 433 = 96.3%` | 区间下界，将 7 条 `na:other` 保留在分母中 |
-| **D_A**（分母 527 + 132 = 659） | `417 / 659 = 63.3%` | 计入通过符号表发现的分母外 132 个源码函数（194 条机器码，玩家档案 `new`/`load` 已补齐，`real-missing` 为 `0/132`；其余裸名命中不等于完整复原） |
-| **D_B / D_B′** | `417 / 558 = 74.7%` / `417 / 565 = 73.8%` | 含分母外函数的去 `na` 口径 |
-| **`M1_strict` / `M1_1to1`** | `398 / 527 = 75.5%` / `308 / 527 = 58.4%` | F1 中类型检查为 ok 或 ok-free / 按我方落点去重的 1:1 上限（29 个目标由多个原版地址共用） |
+| **A**（全量 `Location` 分母 527） | `418 / 527 = 79.3%` | 保守口径，分母包含标准库单态化与宏生成胶水（`na`） |
+| **B**（剔除 `na`，分母 426） | `418 / 426 = 98.1%` | 主要参考口径，分子分母同步剔除 `na:*` |
+| **B′**（仅剔强 `na`，分母 433） | `418 / 433 = 96.5%` | 区间下界，将 7 条 `na:other` 保留在分母中 |
+| **D_A**（分母 527 + 132 = 659） | `418 / 659 = 63.4%` | 计入通过符号表发现的分母外 132 个源码函数（194 条机器码，玩家档案 `new`/`load` 已补齐，`real-missing` 为 `0/132`；其余裸名命中不等于完整复原） |
+| **D_B / D_B′** | `418 / 558 = 74.9%` / `418 / 565 = 74.0%` | 含分母外函数的去 `na` 口径 |
+| **`M1_strict` / `M1_1to1`** | `399 / 527 = 75.7%` / `309 / 527 = 58.6%` | F1 中类型检查为 ok 或 ok-free / 按我方落点去重的 1:1 上限（29 个目标由多个原版地址共用） |
 
-- **分母 527**。`F1 = 417`，`F2 = 10`，`F3 = 100`，`F4 = 0`。全量台账排除 101 条，含 74 条 gdext 胶水、18 条标准库实例、2 条 Ghidra 拆分、7 条 `na:other`。其中一条 `0x3caa20` 仍落在 F2。F3 的匹配子类分为缺边界 6、未匹配 36、na 子类 58，查全量 `na` 列后 100 条均在排除范围。子类不适合直接当作待手写清单。
+- **分母 527**。`F1 = 418`，`F2 = 9`，`F3 = 100`，`F4 = 0`。全量台账排除 101 条，含 74 条 gdext 胶水、18 条标准库实例、2 条 Ghidra 拆分、7 条 `na:other`。其中一条 `0x3caa20` 仍落在 F2。F3 的匹配子类分为缺边界 6、未匹配 36、na 子类 58，查全量 `na` 列后 100 条均在排除范围。子类不适合直接当作待手写清单。
 - **F1 地址审计**。`python3 tools/impl_audit.py --check` 复算 `S-A = 67`（F1 且 `pin=addr`），`keep 67`，其余判词均为零。此项检查落点，不代替行为对拍。
 - **泛型的计数**。Linux 39 个 `WeakCaller` 函数共用两个泛型方法。11 个 `GraphwarNodes` 按名实例共用一个泛型方法，历史排除仍保留 7 个实例，见 [C-20](CONFLICTS.md)。另外 `0x3f0e40` 已落到函数历史的实际处理器。与切换前相比，增加 44 个 F1 地址、4 个不同的源码落点。相关的原版执行记录、测试替身和复跑命令见 [06-verification.md](06-verification.md) §10。
 
@@ -36,6 +36,8 @@ python3 tools/function_coverage.py --stats
 - **回合与先手**。`GraphwarTurnManager::next_turn` 和 `GraphwarModeManager::set_time_mode` 由服务端与客户端的实际管理器执行。开局洗牌与旋转、换人、倒计时、所有权表删行的原版证据及复跑见 [06-verification.md](06-verification.md) §13。
 
 - **电脑玩家**。`GraphwarComputerPlayerManager` 的 5 个锚点已按同名类型归位。每个玩家独立持有接收端，各士兵分别保存优胜公式、种群和穿障碍评分标志。线程调度与两种模式的真实调用见 [06-verification.md](06-verification.md) §16。
+
+- **AI 搜索**。`GraphwarFunctionEvolutionator::calculate_functions`（`0x51b440`）已从解释工具中的近似流程归位到原版模块。`calculate_functions_old`（`0x51d080`）和普通搜索复用 `math_function::FunctionRandomizer`。同流对拍、模拟器与 CPU 的一处 NaN 差异见 [06-verification.md](06-verification.md) §17。台账扫描排除参数和返回值内的 `impl Trait`，避免把方法误计入返回类型。
 
 - **AI 评分与弹道结算**。`0x51eb90` 已归位到 96 B 的 `GraphwarFunctionEvolutionator`。`0x51a750` 直接使用 `0x3c2bc0` 的命中、未命中距离和穿障计数，解释器共用该实现。Linux 原版的分层对拍与限制见 [06-verification.md §15](06-verification.md#15-ai-结算与评分)。
 
@@ -98,7 +100,7 @@ python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline
 | 协议事件与编解码 | 逐位 / 观测 | 74/74 事件字段与判别值闭合；官服 1,717 真帧核对一致 | [07-protocol.md](07-protocol.md) |
 | 60 Hz tick 时钟与服务端循环 | 逐位 | 113 条真实 `TickReply` 样本一致；真 TCP 跑通整局 | [09-network.md](09-network.md)、[14-turn.md](14-turn.md) |
 | 关卡生成与 21 关战役 | 逐位 | 13/13 障碍坐标逐位预测；21/21 关参数与描述完整 | [10-campaign.md](10-campaign.md)、[11-levelgen.md](11-levelgen.md) |
-| AI 进化（参数与抽样层） | 逐位 | 71/71 参数逐位；注入同 ChaCha key 后 27 行逐 token 一致 | [13-ai.md](13-ai.md) |
+| AI 搜索 | 逐位 / 观测 | 71 组参数、67 组随机化及 30 组 Linux 完整线程输入，覆盖普通和微分方程两种模式 | [13-ai.md](13-ai.md) |
 | GDExtension 15 类注册 | 观测 | Godot 4.7.2 真引擎注册通过，原版 12 类全部节点化 | [18-build.md](18-build.md) |
 | 客户端 15 界面 | 逐位 / 观测（纯原版 `main.tscn` + 全活体 Rust 控制器，0 仿制 GDScript） | 9/9 静态与核心屏 Xvfb `0 px` 逐位一致，回放 `0.0384%`，活体 60 Hz 实局 `0.0723%` | [16-client.md](16-client.md) |
 

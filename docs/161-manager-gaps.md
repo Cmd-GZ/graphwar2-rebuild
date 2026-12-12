@@ -82,7 +82,7 @@
 
 ## 4. 不阻塞升档的零星遗留项
 
-1. **`GraphwarComputerPlayerManager`**。〔观测〕`0x438780 → 0x47a300` 和 Tick 的非阻塞接收、提交、join 已核。生命与队伍管理器暂在主线程提供快照，原版在线程中复制两份共享表。见 [06-verification.md](06-verification.md) §16。
+1. **`GraphwarComputerPlayerManager`**。〔观测〕`0x438780 → 0x47a300`、两种搜索、Tick 收件和空种群失败分支已核。生命与队伍管理器暂在主线程提供快照，原版在线程中复制两份共享表。见 [06-verification.md](06-verification.md) §16、§17。
 2. **`GraphwarFunctionManager` 的发布与派发**。〔观测〕已执行 Linux 七个方法及淡出、暂存刷新、历史订阅与处理器，确认 35/36/37 载荷及写表先后。原版地址、替身范围与复算命令见 [06-verification.md](06-verification.md) §10。其余管理器的订阅迁移与并发顺序需逐条核验。
 3. **`fixtures/name_to_addr.tsv` 两处旧条目待更新**：`graphwar_name_manager::new`（真值 `0x519100`）与 `function_history_recorder::new`（真值 `0x3f10a0`）在旧表中仍标歧义/未知。
 
