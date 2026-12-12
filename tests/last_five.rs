@@ -467,11 +467,10 @@ fn od_literals_and_lengths() {
     );
 }
 
-/// `GraphwarPlane::process` 每帧调 `update` **2 次**；每次体内 `create_from_data` 出现 2 次。
+/// 0x3ee190 只执行与初始化状态匹配的一处建图指令。
 #[test]
-fn od_two_updates_per_frame() {
-    assert_eq!(od::UPDATE_CALLS_PER_FRAME, 2);
-    assert_eq!(od::images_per_frame(2), 4);
+fn od_image_creation_sites() {
+    assert_eq!(od::IMAGE_CREATION_SITES, [0x3ee845, 0x3ee3ca]);
     assert!(od::OBSTACLE_DATA_GUARDED_BY_MUTEX);
     assert!(od::CALLED_API.contains(&"Image::create_from_data"));
     assert!(od::CALLED_API.contains(&"hashbrown::rustc_entry"));

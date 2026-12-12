@@ -362,9 +362,9 @@ func _check_plane() -> void:
 
 	# 脏矩形：角点，不是 Rect2i。
 	var rect: PackedInt32Array = plane.call("on_obstacle_partial_update", 0x28, 5.0, 5.0, 1.5)
-	print("      脏矩形 = %s（期望 [570, 370, 630, 430]）" % str(rect))
-	ok(Array(rect) == [570, 370, 630, 430],
-		"on_obstacle_partial_update(0x28, 5, 5, 1.5) == [570, 370, 630, 430]")
+	print("      脏矩形 = %s（期望 [560, 360, 640, 440]）" % str(rect))
+	ok(Array(rect) == [560, 360, 640, 440],
+		"on_obstacle_partial_update(0x28, 5, 5, 1.5) == [560, 360, 640, 440]")
 	ok(int(plane.call("partial_update_count")) == 1, "partial_update_count() == 1")
 	var bad: PackedInt32Array = plane.call("on_obstacle_partial_update", 0x99, 0.0, 0.0, 1.0)
 	ok(bad.is_empty(), "坏 tag 0x99 返回空数组（原版这里 panic!，本类先拦）")
@@ -373,9 +373,9 @@ func _check_plane() -> void:
 	ok(events.size() == 3 and events[0] == "add_obstacle_event"
 			and events[1] == "destroy_obstacle_event"
 			and events[2] == "clear_obstacles_event",
-		"ready 会订的 3 个事件名（本类没订，只读名字）")
+		"原版 ready 订阅的 3 个事件名（0x4b7c9b / 0x4b7d51 / 0x4b7e03）")
 
-	# 进树：`_draw` 画 1 个框、`_process` 每帧刷 2 次。
+	# 进树：`_draw` 画 1 个框、`_process` 冲掉待更新矩形。
 	root.add_child(c)
 	await process_frame
 	await process_frame
@@ -389,9 +389,8 @@ func _check_plane() -> void:
 		"每次 _draw 发 1 条 draw_rect（%d/%d）" % [int(plane.call("drawn_rect_total")), draws])
 	var procs: int = int(plane.call("process_call_count"))
 	ok(procs >= 1, "_process 被引擎调到（%d 次）" % procs)
-	ok(int(plane.call("obstacle_update_total")) == 2 * procs,
-		"每帧刷 2 次障碍绘制器（%d 次 / %d 帧）"
-			% [int(plane.call("obstacle_update_total")), procs])
+	ok(int(plane.call("obstacle_update_total")) == 0,
+		"此探针未安装障碍层，只消费矩形，不上传纹理")
 	ok(c.get_child_count() == 3, "进树之后 `ready` 没有重复建子节点（还是 3 个）")
 
 	# 脏矩形 → 下一帧被 `_process` 冲掉 + 请求重画。

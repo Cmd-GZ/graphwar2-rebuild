@@ -1,9 +1,7 @@
 //! 最后一批杂项小模块的验收（`docs/16-client.md` §33）。
 //!
-//! 这 11 个模块**还没有**在 `src/lib.rs` 里 `pub mod`（父 agent 待加，见 §33.11），
-//! 所以本文件用 `#[path]` 直接编译源码，并把它们依赖的 `crate::` 项在测试 crate
-//! 根上重导出 —— 这样**不接线也能跑**，接线之后同一份断言仍然成立。
-//!
+//! draw_util 与 campaign_control 从实际库引入，其余保留独立编译的历史用例。
+
 //! ⚠️ 按 `AGENTS.md` §0 第 2 条：这些断言是**回归保护**，不是复原证据。
 //! 复原证据是 `docs/16-client.md` §33 里逐条标的地址与字节。
 
@@ -29,8 +27,7 @@ pub mod graphwar_crash_reporter;
 pub mod backtracer;
 #[path = "../src/graphwar_logger.rs"]
 pub mod graphwar_logger;
-#[path = "../src/graphwar_draw_util.rs"]
-pub mod graphwar_draw_util;
+pub use gw2_rebuild::graphwar_draw_util;
 #[path = "../src/graphwar_player_config.rs"]
 pub mod graphwar_player_config;
 pub use gw2_rebuild::graphwar_campaign_control;
@@ -690,7 +687,7 @@ mod crash_tests {
 // §33.5 logger / §33.6 draw_util
 // ===========================================================================
 mod logger_draw_tests {
-    use super::graphwar_draw_util::{get_team_overview, TeamOverviewEntry};
+    use super::graphwar_draw_util::{GraphwarDrawUtil, TeamOverview};
     use super::graphwar_logger::GraphwarLogger;
 
     #[test]
@@ -705,16 +702,11 @@ mod logger_draw_tests {
     }
 
     #[test]
-    fn team_overview_maps_team_to_color_index() {
-        // team_colors = [1, 0]：先登记 Team2 再登记 Team1
-        let got = get_team_overview(&[(10, 0), (11, 1)], &[1, 0]);
-        assert_eq!(
-            got,
-            vec![
-                TeamOverviewEntry { player_id: 10, team: 0, color_index: 1 },
-                TeamOverviewEntry { player_id: 11, team: 1, color_index: 0 },
-            ]
-        );
+    fn absent_client_returns_four_zero_bytes() {
+        let ov = GraphwarDrawUtil::get_team_overview(None);
+        assert_eq!(std::mem::size_of::<TeamOverview>(), 4);
+        assert_eq!(ov, TeamOverview::default());
+        assert_eq!(ov.packed(), 0);
     }
 }
 

@@ -59,7 +59,7 @@ fn obstacle_rect_is_a_square_dirty_box() {
     assert_eq!(r.height(), 40);
     // 半径 0.5（`QueueDestroyObstacle` 用的那个值）→ 20 px 见方
     let h = obstacle_rect(0.0, 0.0, 0.5);
-    assert_eq!((h.width(), h.height()), (20, 20));
+    assert_eq!((h.width(), h.height()), (40, 40));
 }
 
 #[test]
@@ -184,11 +184,12 @@ fn init_makes_three_function_drawers() {
 }
 
 #[test]
-fn process_updates_obstacles_twice_a_frame() {
-    let p = PlaneIntent::new();
-    let (updates, reads_team_color) = p.process_plan();
-    assert_eq!(updates, 2, "两侧都是 2× ObstacleDrawer::update");
-    assert!(reads_team_color, "0x4be6e0 get_team_overview 每帧一次");
+fn process_reads_overview_only_with_pending_updates() {
+    let mut p = PlaneIntent::new();
+    assert_eq!(p.process_plan(), (0, false));
+    p.on_obstacle_partial_update(40, 5.0, 5.0, 1.5);
+    assert_eq!(p.process_plan(), (1, true));
+    assert_eq!(OBSTACLE_UPDATE_CALL_SITES, [0x4b8649, 0x4b867f]);
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +229,6 @@ fn board_is_drawn_as_a_hollow_black_rect() {
 fn class_name_and_unknowns_are_recorded() {
     assert_eq!(CLASS_NAME, "GraphwarPlane");
     // 未知必须照实留档（不是空表）
-    assert!(UNKNOWNS.len() >= 5);
-    assert!(UNKNOWNS.iter().any(|u| u.contains("0x28")));
+    assert!(UNKNOWNS.iter().any(|u| u.contains("Location")));
+    assert!(UNKNOWNS.iter().all(|u| !u.contains("0x28")));
 }

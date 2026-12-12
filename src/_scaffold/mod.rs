@@ -142,6 +142,7 @@ pub mod root_node_class;
 #[cfg(feature = "gdext-bindings")]
 pub mod play_flow_class;
 // Wave 4 Slice 3A 已退役：`flow_clock_class` 已由实时 `GraphwarGameClient` + `GraphwarTickHandler` 接管。
+pub(crate) mod plane_events;
 pub mod protocol;
 // 模块容器装载器 + 3 个 manager 的真装配（`docs/16-client.md` §38）：按 `TypeId` 把
 // `GameStateManager` / `TurnManager` / `PlayerManager` 装进 `GraphwarModuleContainer`。

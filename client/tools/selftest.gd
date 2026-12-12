@@ -4789,8 +4789,15 @@ func _test_play_online_real_server() -> void:
 		var ex := float(fp_info.get("end_x", 0.0))
 		_expect(ex > sx, "② Team1 射击方向朝 +x（%.3f → %.3f）" % [sx, ex])
 
-	var died := await _wait_until(
-		func(): return int(_online_state_from_root(native_root)["alive_soldiers"]) < soldiers.size(), 300)
+	# 服务端与客户端按实时时钟推进，局部上传后 headless 可在死亡 tick 前跑完 300 帧。
+	var start_ms := Time.get_ticks_msec()
+	var start_frame := Engine.get_process_frames()
+	var died := await _wait_until_ms(
+		func(): return int(_online_state_from_root(native_root)["alive_soldiers"]) < soldiers.size(), 5000)
+	var death_snap: Dictionary = native_root.call("live_state_snapshot")
+	print("[gw2/selftest] 联机死亡等待 %d ms，%d 帧，tick %d → %d，LifeQueuedDeath %d" % [
+		Time.get_ticks_msec() - start_ms, Engine.get_process_frames() - start_frame,
+		int(snap2["tick"]), int(death_snap["tick"]), _live_ev_count(native_root, "LifeQueuedDeath")])
 	_expect(died, "③ 收到服务端死亡事件后活体存活士兵数下降")
 	_expect(_live_ev_count(native_root, "LifeQueuedDeath") >= 1,
 		"③ 线上真的来了 LifeQueuedDeath（实际 %d 条）" % _live_ev_count(native_root, "LifeQueuedDeath"))

@@ -2997,7 +2997,7 @@ use crate::graphwar_campaign_control::{
 };
 use crate::graphwar_function_input::GraphwarFunctionInput;
 use crate::graphwar_game_client::live_runtime::{
-    LiveAudioEvent, LiveClientMode, LiveEffectSpawn, LiveGameClient, ObstacleDirtyOp,
+    LiveAudioEvent, LiveClientMode, LiveEffectSpawn, LiveGameClient,
 };
 use crate::graphwar_game_server::{EmbeddedServerHandle, GraphwarGameServer, ServerThreadConfig};
 use crate::graphwar_lan_broadcaster_v6::{local_broadcast_address, DEFAULT_BROADCAST_PORT};
@@ -3222,20 +3222,6 @@ fn is_play_keypad_command(cmd: &str) -> bool {
             | "⇤"
             | "⇥"
     )
-}
-
-/// 打包实体准备圈颜色并确保 `team_mirror` 位与当前棋盘水平翻转方向一致。
-fn pack_entity_ring_color(r: u8, g: u8, b: u8, mirror_x: bool) -> i64 {
-    let mut packed = u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16);
-    let current_mirror = crate::entity_drawer::team_mirror(packed);
-    if current_mirror != mirror_x {
-        if mirror_x {
-            packed = (packed & !1u32) | (1u32 << 8);
-        } else {
-            packed &= !(1u32 << 8);
-        }
-    }
-    i64::from(packed)
 }
 
 /// 将 `GraphwarBackend::process` 接到 `GraphwarRootNode` 的实时客户端与本地房源广播上。
@@ -5327,7 +5313,8 @@ impl GraphwarRootNode {
             game_state_byte,
             axis_mode,
             func_mode,
-            mirror_x,
+            overview,
+            obstacle_data,
             end_of_turn_tick,
             turn_limit,
             turn_count,
@@ -5349,7 +5336,7 @@ impl GraphwarRootNode {
             audio_events,
         ) = {
             let client = self.live_client.as_mut().expect("checked above");
-            let obs_ops: Vec<ObstacleDirtyOp> = client.pending_obstacle_dirty.drain(..).collect();
+            let obs_ops = client.take_plane_events();
             let fx_spawns: Vec<LiveEffectSpawn> = client.pending_effect_spawns.drain(..).collect();
             let aud_evs: Vec<LiveAudioEvent> = client.pending_audio_events.drain(..).collect();
             let active_audio: Vec<ActiveFunctionSnapshot> = client
@@ -5379,7 +5366,9 @@ impl GraphwarRootNode {
                 client.game_state_byte(),
                 client.axis_mode(),
                 client.function_mode(),
-                client.mirror_x(),
+                client.team_overview().packed(),
+                client.module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>()
+                    .borrow().data.clone(),
                 client.end_of_turn_tick(),
                 client.turn_limit(),
                 client.turn_count(),
@@ -5406,6 +5395,7 @@ impl GraphwarRootNode {
         if let Some(plane) = &mut self.play_plane {
             let client_present = game_state != GameState::Disconnected;
             plane.set("game_client_present", &client_present.to_variant());
+            let mirror_x = crate::entity_drawer::team_mirror(overview);
             plane.set("mirror_x", &mirror_x.to_variant());
             {
                 let mut pb = plane.bind_mut();
@@ -5413,41 +5403,11 @@ impl GraphwarRootNode {
             }
             plane.call("set_fractional_tick", &[ftick.to_variant()]);
 
-            let obs_drawer = plane.bind().obstacle_drawer();
+            plane.bind_mut().sync_obstacle_events(obstacle_data, &obstacle_ops);
             let ent_drawer = plane.bind().entity_drawer();
             let fx_drawer = plane.bind().effect_drawer();
-
-            if let Some(mut obs) = obs_drawer {
-                for op in obstacle_ops {
-                    match op {
-                        ObstacleDirtyOp::Clear => {
-                            obs.call("clear_obstacles", &[]);
-                            plane.bind_mut().clear_live_state();
-                            self.synced_functions.clear();
-                        }
-                        ObstacleDirtyOp::Add { x, y, radius } => {
-                            obs.call(
-                                "add_obstacle",
-                                &[x.to_variant(), y.to_variant(), radius.to_variant()],
-                            );
-                            plane
-                                .bind_mut()
-                                .on_obstacle_partial_update_ceil(29, x, y, radius);
-                        }
-                        ObstacleDirtyOp::Destroy { x, y, radius } => {
-                            obs.call(
-                                "carve_hole",
-                                &[x.to_variant(), y.to_variant(), radius.to_variant()],
-                            );
-                            plane
-                                .bind_mut()
-                                .on_obstacle_partial_update_ceil(30, x, y, radius);
-                        }
-                    }
-                }
-            }
-
             if let Some(mut ed) = ent_drawer {
+                ed.set("team_overview", &i64::from(overview).to_variant());
                 ed.set("show_ring_arrows", &(!is_replay).to_variant());
                 let present_ids: BTreeSet<u32> = entities.iter().map(|e| e.entity_id).collect();
                 let removed: Vec<u32> = self
@@ -5520,9 +5480,6 @@ impl GraphwarRootNode {
                     let on_turn_ring =
                         e.alive && !e.is_target && turn_soldiers.contains(&e.entity_id);
                     if on_turn_ring {
-                        let packed =
-                            pack_entity_ring_color(e.color.r, e.color.g, e.color.b, mirror_x);
-                        ed.set("team_color", &packed.to_variant());
                         ed.call(
                             "set_ring",
                             &[
@@ -5574,6 +5531,7 @@ impl GraphwarRootNode {
 
             // 特效定时落点与逐 tick 推进
             if let Some(mut fx) = fx_drawer {
+                fx.set("mirror_x", &mirror_x.to_variant());
                 for sp in new_effects {
                     self.deferred_effects.push(sp);
                 }
@@ -8257,7 +8215,7 @@ impl GraphwarRootNode {
         );
 
         let mut local_ids = PackedInt64Array::new();
-        for &pid in client.local_player_ids() {
+        for &pid in client.local_player_ids().iter() {
             local_ids.push(i64::from(pid));
         }
         d.set("local_player_ids", &local_ids);

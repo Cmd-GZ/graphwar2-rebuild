@@ -2688,21 +2688,7 @@ pub trait TieIconSink {
     fn call_set_texture(&mut self, node: Self::Node, texture: Self::Texture);
 }
 
-/// `GraphwarDrawUtil::get_team_overview` 返回的 4 布尔总览（对应压缩 `u32` 的 4 个字节）。
-///
-/// 档位：**观测**（`update_end_game_pop_up` 按位读取 `has_local_team1` / `has_local_team2`，
-/// 并显式跳过 `ComputerPlayerManager` 中的电脑玩家）。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TeamOverview {
-    /// bit 0：本地连接上是否存在属于 Team1 的人类玩家。
-    pub has_local_team1: bool,
-    /// bit 8：本地连接上是否存在属于 Team2 的人类玩家。
-    pub has_local_team2: bool,
-    /// bit 16：当前回合轮到 Team1。
-    pub team1_on_turn: bool,
-    /// bit 24：当前回合轮到 Team2。
-    pub team2_on_turn: bool,
-}
+pub use crate::graphwar_draw_util::TeamOverview;
 
 /// 结算弹窗读取的玩家摘要行（供 [`compute_team_overview`] 与 [`EndGamePopUpHost`] 共用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2717,36 +2703,20 @@ pub struct EndGamePlayer {
     pub is_bot: bool,
 }
 
-/// 计算与原版 `GraphwarDrawUtil::get_team_overview` 同口径的 4 布尔总览。
-///
-/// 关键规则（**观测**）：
-/// * `is_bot == true` 的玩家被跳过，不置 `has_local_team1` / `has_local_team2`；
-/// * 仅当 `Some(p.connection_id) == local_connection_id` 时才置对应队伍的本地人类标志；
-/// * 回放/旁观模式（`local_connection_id == None`）给出 `has_local_team1 = false, has_local_team2 = false`。
+/// 离线摘要的适配。运行时从模块容器取本地 ID，见 `GraphwarDrawUtil`。
 pub fn compute_team_overview(
     players: &[EndGamePlayer],
     local_connection_id: Option<u32>,
     current_turn_players: &[u32],
 ) -> TeamOverview {
+    use crate::graphwar_team_manager::GraphwarTeam;
     let mut out = TeamOverview::default();
     for p in players {
-        let Some(team) = p.team else {
+        if p.is_bot || local_connection_id != Some(p.connection_id) {
             continue;
-        };
-        if !p.is_bot && local_connection_id == Some(p.connection_id) {
-            match team {
-                0 => out.has_local_team1 = true,
-                1 => out.has_local_team2 = true,
-                _ => {}
-            }
         }
-        if current_turn_players.contains(&p.player_id) {
-            match team {
-                0 => out.team1_on_turn = true,
-                1 => out.team2_on_turn = true,
-                _ => {}
-            }
-        }
+        let team = p.team.and_then(GraphwarTeam::from_byte);
+        out.include_local(team, current_turn_players.contains(&p.player_id));
     }
     out
 }

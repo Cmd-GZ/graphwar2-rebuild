@@ -943,6 +943,20 @@ func _initialize() -> void:
 		ok(sp0.position.is_equal_approx(Vector2(250.0, 110.0)),
 			"spawn_entity 的 (9,9) 被表里的 (0,4) 覆盖 ⇒ sprite 位置 == (250, 110)（冻结真值）")
 
+		# 0x4b347a 从当前实体取得颜色。两具实体同帧绘制，另一具颜色不能被覆盖。
+		pos_a.call("spawn_entity", 1, 9.0, 9.0)
+		pos_a.call("set_entity_name_color", 0, Color(0.25, 0.5, 0.75))
+		pos_a.call("set_entity_name_color", 1, Color(0.875, 0.125, 0.5))
+		ca.queue_redraw()
+		await process_frame
+		await process_frame
+		var ring_a: PackedFloat64Array = pos_a.call("last_arc", 0)
+		var ring_b: PackedFloat64Array = pos_a.call("last_arc", 3)
+		ok(_near(ring_a[8], 0.25) and _near(ring_a[9], 0.5) and _near(ring_a[10], 0.75),
+			"同帧第一具实体的准备圈保留自己的 RGB")
+		ok(_near(ring_b[8], 0.875) and _near(ring_b[9], 0.125) and _near(ring_b[10], 0.5),
+			"同帧第二具实体的准备圈独立取色")
+
 		# ⑤ 删表：只认 tag 14，返回"原来有没有"
 		ok(bool(pos_a.call("pos_remove", 7)) == true, "pos_remove(7) == true（表里有）")
 		ok(bool(pos_a.call("pos_remove", 7)) == false, "pos_remove(7) 再调一次 == false（不报错）")

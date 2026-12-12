@@ -2846,12 +2846,7 @@ pub mod live_runtime {
         Replay,
     }
 
-    #[derive(Debug, Clone, PartialEq)]
-    pub enum ObstacleDirtyOp {
-        Clear,
-        Add { x: f64, y: f64, radius: f64 },
-        Destroy { x: f64, y: f64, radius: f64 },
-    }
+    use crate::_scaffold::plane_events::PlaneEvents;
 
     #[derive(Debug, Clone, PartialEq)]
     pub struct LiveEffectSpawn {
@@ -2919,7 +2914,7 @@ pub mod live_runtime {
         pub modules: Rc<RefCell<GraphwarModuleContainer>>,
         pub remote_host: ModuleContainerRemoteHost,
         event_handler: GraphwarEventHandler,
-        pub local_player_mgr: GraphwarLocalPlayerManager,
+        pub local_player_mgr: Rc<RefCell<GraphwarLocalPlayerManager>>,
         pub conn_handler: Option<Rc<RefCell<GraphwarClientConnectionHandler<TcpStream>>>>,
         pub replay_player: Option<GraphwarReplayPlayer>,
         pub replay_path: Option<String>,
@@ -2941,7 +2936,7 @@ pub mod live_runtime {
         pub last_fired_expression: String,
         pub last_fired_soldier: Option<u32>,
         pub function_event_counter: u64,
-        pub pending_obstacle_dirty: Vec<ObstacleDirtyOp>,
+        plane_events: PlaneEvents,
         pub pending_effect_spawns: Vec<LiveEffectSpawn>,
         pub pending_audio_events: Vec<LiveAudioEvent>,
         pub pending_chat_messages: Vec<(u32, String)>,
@@ -2956,6 +2951,16 @@ pub mod live_runtime {
     }
 
     impl LiveGameClient {
+        // 槽 #3。绘制与入站消息共用这一份，回放倒带时随容器一起重建。
+        fn register_local_players(
+            modules: &Rc<RefCell<GraphwarModuleContainer>>,
+            profile: LocalPlayerProfile,
+        ) -> Rc<RefCell<GraphwarLocalPlayerManager>> {
+            let local = Rc::new(RefCell::new(GraphwarLocalPlayerManager::new(profile)));
+            modules.borrow_mut().add_module(Rc::clone(&local));
+            local
+        }
+
         fn build_client_container(
             initial_state: GameState,
         ) -> (
@@ -3006,7 +3011,8 @@ pub mod live_runtime {
                 Rc::downgrade(&modules),
             );
             conn.borrow_mut().connect();
-            let local_player_mgr = GraphwarLocalPlayerManager::new(profile.clone());
+            let local_player_mgr = Self::register_local_players(&modules, profile.clone());
+            let plane_events = PlaneEvents::subscribe(&mut event_handler);
 
             Self {
                 mode,
@@ -3035,7 +3041,7 @@ pub mod live_runtime {
                 last_fired_expression: String::new(),
                 last_fired_soldier: None,
                 function_event_counter: 0,
-                pending_obstacle_dirty: vec![ObstacleDirtyOp::Clear],
+                plane_events,
                 pending_effect_spawns: Vec::new(),
                 pending_audio_events: vec![LiveAudioEvent::GameStateReset(1)],
                 pending_chat_messages: Vec::new(),
@@ -3057,9 +3063,10 @@ pub mod live_runtime {
             replay_path: Option<String>,
             profile: LocalPlayerProfile,
         ) -> Self {
-            let (modules, remote_host, event_handler) = Self::build_client_container(GameState::Setup);
+            let (modules, remote_host, mut event_handler) = Self::build_client_container(GameState::Setup);
             let player = GraphwarReplayPlayer::from_events(events);
-            let local_player_mgr = GraphwarLocalPlayerManager::new(profile.clone());
+            let local_player_mgr = Self::register_local_players(&modules, profile.clone());
+            let plane_events = PlaneEvents::subscribe(&mut event_handler);
 
             let mut client = Self {
                 mode: LiveClientMode::Replay,
@@ -3088,7 +3095,7 @@ pub mod live_runtime {
                 last_fired_expression: String::new(),
                 last_fired_soldier: None,
                 function_event_counter: 0,
-                pending_obstacle_dirty: vec![ObstacleDirtyOp::Clear],
+                plane_events,
                 pending_effect_spawns: Vec::new(),
                 pending_audio_events: vec![LiveAudioEvent::GameStateReset(1)],
                 pending_chat_messages: Vec::new(),
@@ -3271,8 +3278,8 @@ pub mod live_runtime {
             crate::turnstate::winner_byte(t1, t2, self.turn_limit().is_some())
         }
 
-        pub fn local_player_ids(&self) -> &[u32] {
-            &self.local_player_mgr.player_ids
+        pub fn local_player_ids(&self) -> std::cell::Ref<'_, [u32]> {
+            std::cell::Ref::map(self.local_player_mgr.borrow(), |local| local.player_ids.as_slice())
         }
 
         pub fn rank_map(&self) -> HashMap<u32, u32> {
@@ -3384,7 +3391,7 @@ pub mod live_runtime {
             }
             crate::graphwar_setup_control::is_leader_local_from_players(
                 &pairs,
-                &self.local_player_mgr.player_ids,
+                &self.local_player_ids(),
             )
         }
 
@@ -3426,7 +3433,7 @@ pub mod live_runtime {
                 active_soldier = Some(sid);
                 if !self.is_replay() {
                     if let Some(owner) = sm.owner_of(sid) {
-                        let is_local = self.local_player_mgr.player_ids.contains(&owner)
+                        let is_local = self.local_player_ids().contains(&owner)
                             || (self.local_connection_id.is_some()
                                 && p_ref.connection_of(owner) == self.local_connection_id);
                         if is_local && !bm.is_computer_player(owner) {
@@ -3472,7 +3479,7 @@ pub mod live_runtime {
                 if bm.is_computer_player(owner) {
                     continue;
                 }
-                let is_local = self.local_player_mgr.player_ids.contains(&owner)
+                let is_local = self.local_player_ids().contains(&owner)
                     || (self.local_connection_id.is_some()
                         && p_ref.connection_of(owner) == self.local_connection_id);
                 if is_local {
@@ -3869,7 +3876,7 @@ pub mod live_runtime {
                 }
                 GraphwarEvent::BotAdded(info) => {
                     if let Ok(pid) = u32::try_from(info.player_id) {
-                        let _ = self.local_player_mgr.handle_entity_removed_event(pid);
+                        let _ = self.local_player_mgr.borrow_mut().handle_entity_removed_event(pid);
                     }
                     self.setup_state_dirty = true;
                 }
@@ -3904,6 +3911,7 @@ pub mod live_runtime {
                             }
                             let _ = self
                                 .local_player_mgr
+                                .borrow_mut()
                                 .handle_connected_to_server(connection_id);
                             if !is_replay {
                                 outbound_requests
@@ -3929,8 +3937,8 @@ pub mod live_runtime {
                                 .module::<ComputerPlayers>()
                                 .borrow()
                                 .is_computer_player(player_id);
-                            if !is_bot && !self.local_player_mgr.player_ids.contains(&player_id) {
-                                let reqs = self.local_player_mgr.handle_player_info(
+                            if !is_bot && !self.local_player_ids().contains(&player_id) {
+                                let reqs = self.local_player_mgr.borrow_mut().handle_player_info(
                                     player_id,
                                     connection_id,
                                     self.campaign_level_rank,
@@ -4004,7 +4012,6 @@ pub mod live_runtime {
                     }
                     QueuedEvent::ClearObstacles => {
                         self.current_obstacles.clear();
-                        self.pending_obstacle_dirty.push(ObstacleDirtyOp::Clear);
                     }
                     QueuedEvent::AddObstacle {
                         pos_x,
@@ -4012,22 +4019,6 @@ pub mod live_runtime {
                         radius,
                     } => {
                         self.current_obstacles.push((pos_x, pos_y, radius));
-                        self.pending_obstacle_dirty.push(ObstacleDirtyOp::Add {
-                            x: pos_x,
-                            y: pos_y,
-                            radius,
-                        });
-                    }
-                    QueuedEvent::DestroyObstacle {
-                        pos_x,
-                        pos_y,
-                        radius,
-                    } => {
-                        self.pending_obstacle_dirty.push(ObstacleDirtyOp::Destroy {
-                            x: pos_x,
-                            y: pos_y,
-                            radius,
-                        });
                     }
                     QueuedEvent::EffectInfo {
                         effect_id,
@@ -4152,7 +4143,7 @@ pub mod live_runtime {
                     .module::<TurnManager>()
                     .borrow_mut()
                     .handle_entity_removed_event(i64::from(entity_id));
-                let _ = self.local_player_mgr.handle_entity_removed_event(entity_id);
+                let _ = self.local_player_mgr.borrow_mut().handle_entity_removed_event(entity_id);
                 self.dead_since_tick.remove(&entity_id);
             }
 
@@ -4318,11 +4309,12 @@ pub mod live_runtime {
         // ---- 回放控制入口 ----
 
         fn reset_managers_for_replay_rewind(&mut self) {
-            let (modules, remote_host, event_handler) = Self::build_client_container(GameState::Setup);
+            let (modules, remote_host, mut event_handler) = Self::build_client_container(GameState::Setup);
             self.modules = modules;
             self.remote_host = remote_host;
+            self.plane_events = PlaneEvents::subscribe(&mut event_handler);
             self.event_handler = event_handler;
-            self.local_player_mgr = GraphwarLocalPlayerManager::new(self.profile.clone());
+            self.local_player_mgr = Self::register_local_players(&self.modules, self.profile.clone());
             self.last_fired_expression.clear();
             self.last_fired_soldier = None;
             self.last_function_points = None;
@@ -4332,8 +4324,6 @@ pub mod live_runtime {
             self.function_event_counter = self.function_event_counter.wrapping_add(1);
             self.dead_since_tick.clear();
             self.current_obstacles.clear();
-            self.pending_obstacle_dirty.clear();
-            self.pending_obstacle_dirty.push(ObstacleDirtyOp::Clear);
             self.pending_effect_spawns.clear();
             self.pending_audio_events
                 .push(LiveAudioEvent::GameStateReset(1));
@@ -4671,45 +4661,16 @@ pub mod live_runtime {
             out
         }
 
-        pub fn team_overview(&self) -> crate::graphwar_play_screen_control::TeamOverview {
-            let tm = self.module::<GraphwarTeamManager>();
-            let turns = self.module::<TurnManager>();
-            let teams = tm.borrow();
-            let mut has_local_team1 = false;
-            let mut has_local_team2 = false;
-            for &pid in &self.local_player_mgr.player_ids {
-                match teams.get_team(pid) {
-                    Some(GraphwarTeam::Team1) => has_local_team1 = true,
-                    Some(GraphwarTeam::Team2) => has_local_team2 = true,
-                    None => {}
-                }
-            }
-            let mut team1_on_turn = false;
-            let mut team2_on_turn = false;
-            for pid_i64 in turns.borrow().get_current_turn_players() {
-                if let Ok(pid) = u32::try_from(pid_i64) {
-                    match teams.get_team(pid) {
-                        Some(GraphwarTeam::Team1) => team1_on_turn = true,
-                        Some(GraphwarTeam::Team2) => team2_on_turn = true,
-                        None => {}
-                    }
-                }
-            }
-            crate::graphwar_play_screen_control::TeamOverview {
-                has_local_team1,
-                has_local_team2,
-                team1_on_turn,
-                team2_on_turn,
-            }
+        pub fn take_plane_events(&self) -> Vec<QueuedEvent> {
+            self.plane_events.take()
+        }
+
+        pub fn team_overview(&self) -> crate::graphwar_draw_util::TeamOverview {
+            crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(self))
         }
 
         pub fn mirror_x(&self) -> bool {
-            let ov = self.team_overview();
-            if ov.has_local_team2 && !ov.has_local_team1 {
-                true
-            } else {
-                false
-            }
+            crate::entity_drawer::team_mirror(self.team_overview().packed())
         }
     }
 

@@ -358,7 +358,7 @@ fn replay_tick_consumes_the_queued_radius_once() {
     use gw2_rebuild::graphwar_event::{
         AddObstacleEvent, DestroyObstacleEvent, GraphwarEvent, QueueDestroyObstacleEvent,
     };
-    use gw2_rebuild::graphwar_game_client::live_runtime::ObstacleDirtyOp;
+    use gw2_rebuild::graphwar_event_queue::QueuedEvent;
     use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 
     let mut client = LiveGameClient::from_replay(Vec::new(), None, test_profile("Viewer"));
@@ -374,20 +374,19 @@ fn replay_tick_consumes_the_queued_radius_once() {
         pos_x: -0.0, pos_y: 0.0, radius: 0.875,
     }));
     client.drain_client_events();
-    assert_eq!(client.pending_obstacle_dirty, [
-        ObstacleDirtyOp::Clear,
-        ObstacleDirtyOp::Add { x: 0.0, y: 0.0, radius: 2.0 },
+    assert_eq!(client.take_plane_events(), [
+        QueuedEvent::ClearObstacles,
+        QueuedEvent::AddObstacle { pos_x: 0.0, pos_y: 0.0, radius: 2.0 },
     ]);
-    client.pending_obstacle_dirty.clear();
     assert_eq!(client.replay_advance_ticks(1), 1);
     assert!(manager.borrow().is_obstacle([0.75, 0.0]));
-    assert!(client.pending_obstacle_dirty.is_empty());
+    assert!(client.take_plane_events().is_empty());
     assert_eq!(client.replay_advance_ticks(2), 2);
     assert!(!manager.borrow().is_obstacle([0.75, 0.0]));
     assert!(manager.borrow().is_obstacle([1.0, 0.0]));
     assert!(manager.borrow().pending_destroy.is_empty());
-    assert_eq!(client.pending_obstacle_dirty, [
-        ObstacleDirtyOp::Destroy { x: 0.0, y: 0.0, radius: 0.875 },
+    assert_eq!(client.take_plane_events(), [
+        QueuedEvent::DestroyObstacle { pos_x: 0.0, pos_y: 0.0, radius: 0.875 },
     ]);
 }
 

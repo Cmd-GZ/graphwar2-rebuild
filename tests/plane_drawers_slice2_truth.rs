@@ -640,12 +640,13 @@ fn plane_process_flushes_every_queued_rect_and_always_queues_redraw() {
     let table = probe.manager.borrow();
     table.add_obstacle([0.0, 0.0], 1.0);
 
-    // 断线时：无条件 queue_redraw，但不消费 partial_updates
+    // 断线时 0x4b8592 → 0x4b8689，重画并丢弃待刷新矩形。
     assert_eq!(plane.process((1000.0, 600.0), 0, None, &mut host), 0);
     assert_eq!(host.queue_redraws, 1);
-    assert_eq!(plane.partial_updates.len(), 1);
+    assert!(plane.partial_updates.is_empty());
 
-    // 首次在线：冲刷 init 预置的 FULL_CANVAS_RECT，初始化贴图
+    // 重新进入对局时的清图事件给出一个全幅矩形。
+    plane.on_clear_obstacles_event();
     assert_eq!(plane.process((1000.0, 600.0), 0, Some(&table), &mut host), 1);
     assert_eq!(host.queue_redraws, 2);
     assert_eq!(host.obstacle.creates.len(), 1);

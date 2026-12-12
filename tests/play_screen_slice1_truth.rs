@@ -124,13 +124,13 @@ fn team_overview_skips_bots_and_distinguishes_local_teams() {
     assert!(ov.has_local_team1);
     assert!(!ov.has_local_team2, "电脑玩家不得置 has_local_team2");
     assert!(!ov.team1_on_turn);
-    assert!(ov.team2_on_turn);
+    assert!(!ov.team2_on_turn, "0x4be6e0 only examines the local roster");
 
     // 回放/旁观模式（local_connection_id == None）⇒ 两队本地人类皆 false
     let replay_ov = compute_team_overview(&players, None, &[1]);
     assert!(!replay_ov.has_local_team1);
     assert!(!replay_ov.has_local_team2);
-    assert!(replay_ov.team1_on_turn);
+    assert!(!replay_ov.team1_on_turn);
 }
 
 #[test]

@@ -467,6 +467,14 @@
 
 - `init`：三平台（Linux `0x4b7380` / arm64 `0x4bd73c` / Win `0xc43d0`）证实挂载 **3 个** `Control` 子节点（顺序 `["AxisDrawer", "EntityDrawer", "EffectDrawer"]`；`ObstacleDrawer` 与 `FunctionDrawer` 为普通 Rust 字段而非 `GodotClass`），设 `set_clip_contents(true)` 与相对 `z_index`（`Axis = z-1`、`Obstacle = z`、`Function = z+1`、`Entity = z+2`、`Effect = z+3`），初始化 `partial_updates = [(0, 0, 1000, 600)]`；`ready`：3 条 `subscribe`；`process`：无条件 `queue_redraw()` 并遍历全部 `partial_updates` 调 `ObstacleDrawer::update` 后清空；`draw`：无条件 `draw_set_transform` + `function_drawer.update_transform`，未连接时 `clear_functions()` 返回，已连接时画黑框 `(-25,-15,50,30)` 宽 `0.2`、同步 `FunctionManager`、调 `FunctionDrawer::draw`（`0x4993c0`）并推送 `ModeManager::axis_mode` 至 `AxisDrawer`；`on_resized`/`clear_state` 将 `partial_updates` 复位为 `FULL_CANVAS_RECT = (0, 0, 1000, 600)`；`obstacle_partial_update_event`（`0x4be3e0`）仅收 tag `0x28`/`0x29` 并用 `libm::ceil` 计算脏区半径。
 
+〔观测〕`ready 0x4b7a70` 连接 `resized → on_resized` 并立即执行一次尺寸同步。`0x4bddb0` 对 `+0xc8/+0xe0/+0xf8` 调 `Control::set_size`。`0x514b40` 保存后端回调，`0x515320` 在当前客户端处理器上注册转发器，`0x5153f0` 再取原来的回调。40、41 的回调入口均为 `0x4b8210`，39 为 `0x4b8010`。`0x4b842b` 无条件请求重画，`0x4b843e` 在队列为空时跳过总览读取，`0x4b8592` 在客户端缺席时直接清队列。逐帧事件与矩形见 [08-plane.md](08-plane.md) §6。
+
+〔逐位〕`graphwar_draw_util::get_team_overview 0x4be6e0` 从客户端容器取本地玩家、电脑玩家、队伍、回合四个模块。`0x4be7f1` 获取当前行动者，`0x4be997` 查本地玩家的队伍，电脑玩家和无队伍的记录都不计入。`0x4beb95..0x4bebb6` 返回四个布尔字节，按低到高依次表示一队有本地真人、二队有本地真人、一队有本地真人在行动、二队有本地真人在行动。空客户端返回 0。
+
+〔观测〕只有二队有本地真人，或只有二队有正在行动的本地真人时，横向镜像生效。平面、精灵、名字、准备圈和特效共享这个判据。准备圈在 `0x4b347a` 另取当前实体颜色。实机桥接按实体传递 RGB，由客户端计算视角并同步至绘制节点。
+
+〔推断〕当前桥接直接在客户端的事件处理器上订阅，等可变借用结束后向平面交付。重建客户端时补一次全幅刷新。订阅的完整跨客户端生命周期仍需与后端转发器对齐。Godot 侧另有曲线和障碍辅助节点，和原版普通字段的结构差异仍在。引擎像素复核范围见 [06-verification.md](06-verification.md) §12。
+
 ### 23.4 悬案结案：弹道不是 `draw_line` 画的（有界穷举）
 
 - 穷举法：`draw_line` 字面量 `0x…` → 包装 → GOT 槽，全 `.text` 无一条落在本类；而 `Line2D` 子节点 + `add_point` 的路（§69）能解释真帧上的所有点。**档位**：观测（有界否定，正对照用已知槽 `0x9bc020` 验扫描器）。

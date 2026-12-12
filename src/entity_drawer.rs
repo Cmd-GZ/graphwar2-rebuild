@@ -536,31 +536,20 @@ pub const SPRITE_TEXTURE_FILTER: i32 = 4;
 pub const SPRITE_FLIP_V: bool = true;
 
 // ---------------------------------------------------------------------------
-// §2.3  共用的"镜像"判据：队伍色决定左右翻面
+// §2.3  镜像取决于本地真人所属队与当前回合。
 // ---------------------------------------------------------------------------
 
-/// `GraphwarDrawUtil::get_team_overview` 返回色里，`x86 0x4be6e0` / `arm64 0x4c3b38`。
-/// 颜色是 packed `u32`（低字节 = R，与 [`Color::from_packed_rgb`] 同一字节序）。
-///
-/// 判据（`update_sprite` 与 `update_name_label` **各算一遍、算式完全相同**）：
-///
-/// ```text
-/// mirror = ((c & 0x101) == 0x100)                         // 绿置位 且 红不置位
-///        | ((c & 0x10000) == 0 && (c >> 24) != 0)         // 蓝不置位 且 alpha != 0
-/// ```
+/// `0x4be6e0` / arm64 `0x4c3b38` 返回四个布尔字节，见 [`crate::graphwar_draw_util`]。
+/// 只有二队有本地真人，或只有二队有本地真人在行动时翻转。
 ///
 /// 指令（x86 `0x4b9892..0x4b98c7`，arm64 `0x4bf548..0x4bf57c`）：
 /// `test eax,0x10000` / `sete cl` / `cmp eax,0x1000000` / `setae dl` / `and dl,cl` /
 /// `and eax,0x101` / `cmp eax,0x100` / `je` ⇒ 负号。**观测（逐条立即数）**
-/// 语义（"按队伍色翻面"）= **推断**。
+/// 0x4b856f..0x4b85ea 读 0x4be6e0 的本地阵营与回合标志。
 pub fn team_mirror(packed: u32) -> bool {
-    let green_bit = packed & 0x101 == 0x100;
-    let alpha = if packed & 0x1_0000 != 0 {
-        0
-    } else {
-        packed >> 24
-    };
-    green_bit || alpha & 1 != 0
+    let only_team2 = packed & 0x101 == 0x100;
+    let only_team2_on_turn = packed & 0x1_0000 == 0 && packed >= 0x100_0000;
+    only_team2 || only_team2_on_turn
 }
 
 /// [`team_mirror`] 的符号形式：`-1.0` / `+1.0`（原版就是 `fneg` + `fcsel`/`xorps`）。
@@ -1297,7 +1286,7 @@ mod node_class {
 //! | `draw` | 三段弧 + 三个箭头（准星）；角度 / 线宽 / 折点 / 抗锯齿全是立即数 | **实现了**：`entity_drawer::entity_primitives` 的 6 条图元 → 3 次 `draw_polygon`（箭头）+ 3 次 `draw_arc`（弧） | 准星几何 **观测**（`docs/16` §12 逐条立即数）；坐标单位是**推断**（见下两行） |
 //! | 准备圈的**输入** | `draw` 从两张哈希表取中心的 x/y、半径、时钟 `V`、`map[i]`（栈槽 `[rsp+0xb0]/[rsp+0xa8]`、`[rsp+0x90]`，`map[i]` 在 `0x4b34d3`–`0x4b35ae` 那段读） | 调用方用 `set_ring()` / `set_ring_base()` 给 | 原版**观测**（`0x4b2e94`–`0x4b35b4`）；本类**我方接线**（`GraphwarBackend` 的 `pos_info_event` 没接） |
 //! | 准备圈的**坐标** | `PosInfo` 的第 1/2/3 个 f64 是否已是画布像素：**未知** | 按 [`ring_center_px`] 那条棋盘 → 像素投影（`k = size.x / 50`，与 sprite 同一条算式），半径乘同一个 `k` | **推断**（缺"PosInfo 的单位"这一条证据） |
-//! | 准备圈的**颜色** | 哈希表里的打包 RGB（`0x4b347a`） | 导出属性 `team_color`（`relayout` 也用它） | **我方接线**（队色表 `get_team_overview` 没接，`docs/16-client.md` §49.5 第 7 条） |
+//! | 准备圈颜色 | `0x4b347a` 取当前实体 RGB | 实机颜色按实体设置，探针后备值为 `team_color` | 观测，颜色传递接口为推断 |
 //! | 准备圈的**实体顺序 / x,y,radius 来源** | `draw` 在 `0x4b2e32` 调 `GraphwarPlanePosManager::get_all_positions`（**散列序**），循环里 `0x4b314b` 逐 id `get_position` 取三份 f64；门是 `get_alive`(`0x454950`) + `is_on_turn`(`0x462b50`)（任务 41 新证） | 读本类持有的那张表：[`GraphwarPlanePosManager::positions_sorted`]（先 `get_all_positions` 再按 **id 升序**）→ `x/y/radius`；**门**：`gate_attach()` 拿到两份真 manager 后就是 `get_alive != 0` ∧ `is_on_turn`（任务 46），拿不到 / 开关关掉 / 表空 ⇒ 回到 `prep` 那条代偿路径 | 原版读表与两个门**观测**（`docs/16` §46/§48；第二处 `process` 在 `0x4b4f24`）；**排序是我方差异**（原版无排序调用）；门回落与开关是**我方接线** |
 //! | 子节点命名 | 3 个 sprite 是引擎自动名 `@Sprite2D@N`；名字标签是场景根名 `RichTextLabel`；本类自己挂在 `GraphwarPlane` 下时也是自动名 `@EntityDrawer@N` | 同：sprite **不命名**、名字标签叫 `RichTextLabel` | **观测**（`docs/16` §2.1.10 的节点树 dump） |
 //!
@@ -1559,8 +1548,7 @@ pub fn asset_candidates(assets_root: &str, res_path: &str) -> Vec<String> {
 
 /// 默认队伍色：纯红（打包 `u32` 的低字节 = R ⇒ `0x000000ff`）。
 ///
-/// 这个值让 [`entity_drawer::team_mirror`] 返回 `false`（镜像符号 `+1`），
-/// 所以验收脚本里所有位置都能手算——**不是**从原版读出来的默认值。
+/// 仅给缺少实体色的探针准备，实机镜像单独读取 team_overview。
 pub const DEFAULT_TEAM_COLOR: i64 = 0x0000_00ff;
 
 /// 三层贴图**退回纯色**时用的颜色（RGBA，`0..=1`）。**我方选择**：真贴图在 `client/assets/`，
@@ -1721,6 +1709,8 @@ fn new_name_label() -> Gd<RichTextLabel> {
 /// 名字是**推断**）——这里合成**一张** `HashMap`，装 4 个句柄。**这是化简，不是原版形态**
 /// （原版 4 张表的插入/删除时机可能不同，我们没证据）。
 struct EntityNodes {
+    /// 活体 ColorInfo 对应的颜色。独立绘制探针可回退到 team_color。
+    ring_color: Option<entity_drawer::Color>,
     /// 三个贴图层，顺序 = `ENTITY_CHILD_NODES` 里的三个 sprite（皮肤 / 脸 / 帽子）。
     sprites: Vec<Gd<Sprite2D>>,
     /// 名字标签。
@@ -1800,7 +1790,7 @@ pub fn ring_canvas_scale(size: BoardVec2) -> f64 {
 /// 4b2a3d  call   get_size()             ; 槽 0x9bb000 ⇒ Control::get_size（w/xmm0、h/xmm1）
 /// 4b2a43  movss  [rsp+0xb8],xmm0        ; w
 /// 4b2a4c  movss  [rsp+0x68],xmm1        ; h
-/// 4b2a5a  call   0x4be6e0               ; get_team_overview ⇒ packed 色（镜像位）
+/// 4b2a5a  call   0x4be6e0               ; get_team_overview ⇒ 四个布尔字节
 /// 4b2a80  divss  xmm1,[0x1b9fc8]        ; k = w / 50.0f           （50.0f 与 update_sprite 同一个槽）
 /// 4b2a88  movss  xmm3,[0x1ba128]        ; 0.5f
 /// 4b2ac0  movss  xmm0,[rsp+0xb8]        ; pos.x = w * 0.5
@@ -1926,10 +1916,13 @@ pub struct EntityDrawer {
 
     /// 打包队伍色（低字节 = R）。默认 [`DEFAULT_TEAM_COLOR`]。
     ///
-    /// 原版这个颜色来自 `GraphwarDrawUtil::get_team_overview`（`docs/16` §21 的镜像判据）；
-    /// 本切片**由调用方给**——队伍管理还没接进来。
+    /// 单独预览未绑定实体颜色时使用。
     #[export]
     team_color: i64,
+
+    /// 0x4be6e0 四个布尔字节。镜像与逐实体的 RGB 分别读取。
+    #[export]
+    team_overview: i64,
 
     /// **兜底**纯色贴图的边长（像素）。
     #[export]
@@ -2088,6 +2081,7 @@ impl IControl for EntityDrawer {
         Self {
             base,
             team_color: DEFAULT_TEAM_COLOR,
+            team_overview: 0,
             texture_size: DEFAULT_TEXTURE_SIZE as i64,
             assets_root: GString::from(DEFAULT_ASSETS_ROOT),
             pos_table_enabled: true,
@@ -2204,8 +2198,8 @@ impl IControl for EntityDrawer {
         // 取负（镜像/上下翻转），角度也跟着翻 —— 预投影时角度原样送进去 ⇒ 三段弧的**方位
         // 是上下镜像的**。两条都在同一处坏，而当时环是"看不见"的（线宽 0.3 px），所以没暴露。
         let size = self.base().get_size();
-        let packed = self.team_color as u32;
-        let ring_color = entity_drawer::Color::from_packed_rgb(packed);
+        let packed = self.team_overview as u32;
+        let fallback_color = entity_drawer::Color::from_packed_rgb(self.team_color as u32);
         let arrows_on = self.show_ring_arrows;
 
         // **位置表就接在这里**：原版 `draw` 的循环头（`0x4b3130`）就是从
@@ -2215,7 +2209,10 @@ impl IControl for EntityDrawer {
         let mut arcs: Vec<ArcRecord> = Vec::new();
         let mut polys: Vec<(Vec<Vector2>, Color)> = Vec::new();
 
-        for (_id, prep) in &rings {
+        for (id, prep) in &rings {
+            let ring_color = self.entities.get(id)
+                .and_then(|entity| entity.ring_color)
+                .unwrap_or(fallback_color);
             let input = entity_drawer::EntityRingInput {
                 center: prep.board,
                 pos_radius: prep.pos_radius,
@@ -2400,7 +2397,7 @@ impl EntityDrawer {
     ///  * `0x4b985d call *[0x9bb000] -> 0x8925f0` ⇒ `Control::get_size`（= 本控件的 `size`）
     ///  * `0x4b987d divss xmm0,[0x1b9fc8]` ⇒ `k = size.x / 50.0f32`（`0x1b9fc8` = `50.0f32`）
     ///  * `0x4b988d call 0x4be6e0` + `0x4b9892 test eax,0x10000` / `0x4b989a cmp eax,0x1000000`
-    ///    ⇒ 打包色里解出**镜像标志 + 队伍**（[`entity_drawer::team_mirror_sign`] 判据）
+    ///    ⇒ 本地阵营和行动状态决定镜像（[`entity_drawer::team_mirror_sign`] 判据）
     ///  * `0x4b990a call *[0x9bc080] -> 0x891640` ⇒ 标签的 `Control::get_minimum_size`
     ///  * `0x4b98b0 xorps xmm0,[0x19e880]`（符号位掩膜）⇒ 镜像时 x 取反
     ///  * 末尾 `0x4b… mov w1,#0x1` = `CanvasItem::set_visible(true)`
@@ -2517,6 +2514,7 @@ impl EntityDrawer {
         self.entities.insert(
             id,
             EntityNodes {
+                ring_color: None,
                 sprites,
                 name_label,
                 look,
@@ -2568,7 +2566,7 @@ impl EntityDrawer {
     fn relayout(&mut self) {
         // 先读尺寸再用：`self.base()` 与 `self.entities` 是**不同字段**，可以同时借。
         let size = self.base().get_size();
-        let packed = self.team_color as u32;
+        let packed = self.team_overview as u32;
         let control_size = BoardVec2::new(size.x as f64, size.y as f64);
 
         // **同一条位置表的第二个消费方**（任务 41）：原版 `EntityDrawer::process`
@@ -2699,9 +2697,10 @@ impl EntityDrawer {
     /// （x86 `0x4bb…`）里对 `RichTextLabel` 的颜色/描边 theme 项的写入指令。
     #[func]
     fn set_entity_name_color(&mut self, id: i64, color: Color) {
-        let Some(entity) = self.entities.get(&id) else {
+        let Some(entity) = self.entities.get_mut(&id) else {
             return;
         };
+        entity.ring_color = Some(entity_drawer::Color::new(color.r, color.g, color.b, 1.0));
         entity.name_label.clone().add_theme_color_override(
             &StringName::from("default_color"),
             color,

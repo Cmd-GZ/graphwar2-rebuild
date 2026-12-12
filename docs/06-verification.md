@@ -189,3 +189,24 @@ cargo test --release --offline --test server_match -- --ignored --nocapture sear
 ```
 
 最后两条用于检查回放接线与选择能完局的回归用例。原版采样器的判据只取自机器码，测试种子不参与推定算法。
+
+## 12. 视角、平面回调与障碍纹理
+
+- 〔逐位〕`tools/draw_util_oracle.py` 执行 Linux `0x4be6e0`，验证空客户端及 170 组本地名册、电脑、队伍和行动者组合。使用原版容器与队伍、回合方法。本地 ID 和电脑键由探针写入，哈希种子固定。
+- 〔观测〕`tools/plane_oracle.py` 执行 `0x4b7a70`、后端订阅、障碍管理器、事件派发、平面回调和 `0x4b83f0`，记录 7 组各 7 帧的尺寸同步、回调顺序、调用点、矩形与镜像。Godot 对象查找及绘制器调用由桩截获。另有 35 组 `0x4be3e0` 输入核对整数角点与异常位置。
+- 〔逐位〕`tools/obstacle_drawer_oracle.py` 另执行 `0x3ee190`。16 组输入覆盖首次编码、两种镜像、闭区间两端、反向角点、空交集与精灵缺席。记录原版索引、字节及可见变换的 f32 位模式。首次用 256 字节缩小掩膜穷举单字节映射，后续使用完整 600,000 字节掩膜。截点在引擎建图入口，整帧渲染结果仍属〔未知〕。
+
+```bash
+.reference/venv/bin/python tools/draw_util_oracle.py --check
+.reference/venv/bin/python tools/plane_oracle.py --check
+.reference/venv/bin/python tools/obstacle_drawer_oracle.py --check
+cargo test --offline --test plane_manager_truth --test plane_drawers_slice2_truth
+cargo test --offline --test wave4_slice3a_truth replay_tick_consumes
+```
+
+重建端另用带渲染器的 Godot 回读纹理。先改变两个区域，只提交第一个矩形，检查另一处仍透明。再分别提交挖洞和第二个区域。此检查验证桥接和纹理更新，不能替代原版帧。需先按 [16-client.md](16-client.md) 的步骤部署本轮动态库。
+
+```bash
+GODOT="$PWD/.reference/godot/Godot_v4.7.2-stable_linux.x86_64"
+LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" "$GODOT" --display-driver x11 --rendering-method gl_compatibility --audio-driver Dummy --path client --script res://tools/obstacle_drawer_check.gd
+```

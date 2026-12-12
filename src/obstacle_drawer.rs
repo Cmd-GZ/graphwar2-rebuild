@@ -58,25 +58,14 @@
 //! | `upcast_ref` | `0x1bfc97` | 10 |
 //! | `clone` | `0x1bfe73` | 5 |
 //!
-//! # 脏矩形怎么配合（任务问的第 4 点）
+//! # 障碍刷新
 //!
-//! **分工（观测 + 推断，分开写）**：
-//!
-//! * **脏矩形在 `graphwar_plane` 手里**，不在本模块：`PixelRect` / `obstacle_rect` /
-//!   `obstacle_partial_update_event` 三个东西的落码与证据见 `docs/16-client.md` §23.7。
-//!   本模块 6 个 Location（`:51 :62 :92 :113 :120 :128`）里**没有一个**在做"矩形运算"
-//!   —— 它们全是 `unwrap`/断言类失败路径。
-//! * **谁决定重画哪块**：`GraphwarPlane::obstacle_partial_update_event`（x86 `0x4be3e0`）
-//!   收到障碍事件后把矩形塞进平面自己的字段（**观测**，见 §26.3/§26.7）；
-//!   `ObstacleDrawer::update` 只负责"按当时的数据把图和纹理刷对"，它自己的入参里
-//!   没有任何矩形（**观测**：它只 `get_size()` 拿整张平面的尺寸）。
-//! * **每帧调几次**：`GraphwarPlane::process`（x86 `0x4b83f0`）每帧调 `update` **2 次**
-//!   （**观测**，§26.3）。为什么是 2 次 —— **未知**（候选：一次整图 + 一次脏区；
-//!   候选：两层障碍各一次）。**缺的证据**：对 `update` 的两次入参做运行时抓取。
-//!
-//! ⇒ 一句话回答：**脏矩形由 `graphwar_plane` 决定并持有，`obstacle_drawer` 只是消费者**；
-//! 而"只重画那一块"这个更强的说法，本轮**没有**逐条读到 —— 标 **未知**。
-//!
+//! 〔观测〕平面接收 40/41 后追加矩形，39 或 resized 复位为全幅。`0x4b8649`
+//! 与 `0x4b867f` 是两个互斥调用点，每个矩形触发一次 `0x3ee190`，r8 指向四个 i32。
+//! 〔逐位〕首次整幅编码 (0, !m)，后续在闭区间与画布的交集写入 alpha，见
+//! `tools/obstacle_drawer_oracle.py`。原版执行截至 `Image::create_from_data`，
+//! 引擎内部上传与首帧最终摆放仍待原版帧核对。
+
 //! # 地址约定
 //!
 //! `x86` 是 **ELF 虚地址**（Ghidra/REA = 本值 + `0x100000`）；`arm64` 只用于定名。
@@ -146,8 +135,8 @@ pub const LITERALS: [(&str, u32, usize, &str); 7] = [
     ("clone", 0x001b_fe73, 5, "x86 0x4ee5cd/0x4ee5e7"),
 ];
 
-/// 一帧里 `ObstacleDrawer::update` 被 `GraphwarPlane::process` 调 **2 次**（§26.3，观测）。
-pub const UPDATE_CALLS_PER_FRAME: usize = 2;
+/// 同一次 update 的首次 / 已初始化分支各有一个建图指令。
+pub const IMAGE_CREATION_SITES: [u32; 2] = [0x3ee845, 0x3ee3ca];
 
 /// 障碍数据来自 `GraphwarObstacleManager` 的 `Mutex<GraphwarObstacleData>`
 /// （arm64 的 `MutexGuard<GraphwarObstacleData>` / `PoisonError<MutexGuard<…>>` drop glue 在
@@ -183,13 +172,6 @@ pub fn literal(text: &str) -> Option<(&'static str, u32, usize, &'static str)> {
 /// x86 与 arm64 的字节数比值（同源闸 `0.61–1.19`）。
 pub fn size_ratio(f: &Func) -> f64 {
     f.x86_len as f64 / f.arm64_len as f64
-}
-
-/// 同一帧里 `update` 会刷几张图 —— 等于调用次数乘以每次的 `create_from_data` 数。
-///
-/// `create_from_data` 在 `update` 体内出现 **2 次**（arm64 `0x422780` / `0x422d1c`）。
-pub fn images_per_frame(create_from_data_per_update: usize) -> usize {
-    UPDATE_CALLS_PER_FRAME * create_from_data_per_update
 }
 
 // ---------------------------------------------------------------------------
@@ -232,6 +214,28 @@ pub fn fill_pixels(mask: &[u8], out: &mut Vec<u8>) {
         out.push(OBSTACLE_LUMA);
         out.push(alpha_of(m));
     }
+}
+
+/// Linux `0x3eefb0..0x3ef086`。闭区间先与画布求交，超出部分跳过。
+/// `0x3ef016` 只寻址 2*i+1 的 alpha，保留亮度和矩形外的旧值。
+pub fn update_alpha(
+    mask: &[u8],
+    pixels: &mut [u8],
+    rect: crate::graphwar_plane::PixelRect,
+) -> usize {
+    let w = crate::plane::CANVAS_W as i32;
+    let h = crate::plane::CANVAS_H as i32;
+    let x0 = rect.min_x.max(0);
+    let x1 = rect.max_x.min(w - 1);
+    let mut count = 0;
+    for y in rect.min_y.max(0)..=rect.max_y.min(h - 1) {
+        for x in x0..=x1 {
+            let i = (y * w + x) as usize;
+            pixels[2 * i + 1] = alpha_of(mask[i]);
+            count += 1;
+        }
+    }
+    count
 }
 
 /// 按平面尺寸与左右镜像开关计算 `Sprite2D` 的 `(position, scale)`。
@@ -328,19 +332,12 @@ impl ObstacleDrawerCore {
         flip_x: bool,
         host: &mut dyn ObstacleDrawerHost,
     ) -> usize {
-        let w = crate::plane::CANVAS_W as usize;
-        let h = crate::plane::CANVAS_H as usize;
         let (position, scale) = sprite_transform(size, flip_x);
         self.last_position = position;
         self.last_scale = scale;
 
         if !self.initialized {
-            self.pixels.resize(IMAGE_BYTES, 0);
-            let limit = mask.len().min(w * h);
-            for (i, &m) in mask.iter().take(limit).enumerate() {
-                self.pixels[i * BYTES_PER_PIXEL] = OBSTACLE_LUMA;
-                self.pixels[i * BYTES_PER_PIXEL + 1] = alpha_of(m);
-            }
+            fill_pixels(mask, &mut self.pixels);
             self.initialized = true;
             host.create_texture_and_sprite(
                 crate::plane::CANVAS_W,
@@ -350,26 +347,9 @@ impl ObstacleDrawerCore {
                 position,
                 scale,
             );
-            return limit;
+            return mask.len();
         }
-
-        let y_start = rect.min_y.max(0);
-        let y_end = rect.max_y.min(h as i32 - 1);
-        let x_start = rect.min_x.max(0);
-        let x_end = rect.max_x.min(w as i32 - 1);
-        let mut updated = 0usize;
-        if y_start <= y_end && x_start <= x_end {
-            for y in y_start..=y_end {
-                let row = y as usize * w;
-                for x in x_start..=x_end {
-                    let pixel_idx = row + x as usize;
-                    if let Some(&m) = mask.get(pixel_idx) {
-                        self.pixels[pixel_idx * BYTES_PER_PIXEL + 1] = alpha_of(m);
-                        updated += 1;
-                    }
-                }
-            }
-        }
+        let updated = update_alpha(mask, &mut self.pixels, rect);
         host.update_texture_and_sprite(
             crate::plane::CANVAS_W,
             crate::plane::CANVAS_H,
@@ -424,7 +404,7 @@ mod node_class {
 //! 纯逻辑模块只留了地址表/常量表（它按约定**不碰引擎**），本文件是那层薄壳：
 //!
 //! ```text
-//! src/obstacle_drawer.rs                 纯逻辑：Location / 字面量 / 调用表 / 每帧 2 次
+//! src/obstacle_drawer.rs                 纯逻辑：Location / 字面量 / 调用表 / 分区写入
 //! src/plane.rs                           纯逻辑：掩膜光栅化（rasterize / empty_mask）
 //! src/obstacle_drawer.rs ← 本文件：真的拼 Image、真的建 ImageTexture 与 Sprite2D
 //! ```
@@ -550,11 +530,9 @@ mod node_class {
 //! |---|---|---|---|
 //! | 基类 | **没有**（不是 Godot 类，是 `GraphwarPlane` 的字段） | `Control`（`add_child` 要求它是节点） | 原版**观测**（负面）；`Control` 是**推断** |
 //! | 像素缓冲 | `PackedByteArray`（+0x30），逐字节 `op_push_back` | 先拼 `Vec<u8>` 再 `PackedByteArray::from(..)` 一次交出去 | 布局**观测**；批量是**我方选择**（逐字节 FFI 每帧 120 万次，不划算） |
-//! | 贴图 | `ImageTexture::create_from_image` 一次 + `update` N 次（+0x00 那个字段就在为 `update` 留着） | 同：首次 `create_from_image`，之后 `Image::set_data` + `ImageTexture::update` | **观测**（两条 API 都在 `CALLED_API` 里） |
-//! | `create_from_data` 每帧 2 次 | 是（`0x422780` / `0x422d1c`，两条路径） | 首次 1 次 + 之后 `set_data` 1 次/次 `update` | 次数**观测**；化简是**我方选择**（原版两条路径各管什么**未知**） |
-//! | 谁喂掩膜 | `GraphwarObstacleManager` 的 `Mutex<GraphwarObstacleData>`（每帧锁一次） | 本类自己持一张掩膜（`add_obstacle` / `carve_hole` 改它），掩膜算法仍是 `plane::rasterize` | 锁**观测**；"自己持"是**化简**（那个 manager 还没节点化） |
-//! | 脏矩形 | 由 `graphwar_plane` 持有；本模块入参里没有矩形 | **同**：本类也不收矩形，每次刷整张图 | 分工**观测**（`src/obstacle_drawer.rs` 的文档已记） |
-//! | 每帧调几次 | 2（`process_plan()` = `(2, true)`） | 由平面调 2 次，本类只计数 | **观测** |
+//! | 贴图 | 首次与后续建图点分别为 0x3ee845 与 0x3ee3ca | 每次建图，复用纹理和精灵 | 观测 |
+//! | 掩膜 | 从模块容器取障碍管理器 | 实机共享 Arc，独立探针使用本地掩膜 | 观测 |
+//! | 逐帧 | 每个待更新矩形一次 | 非空时按队列顺序刷新 | 观测 |
 //! | 名字 | 无（不是节点，没有 `set_name` 的机会） | 不 `set_name` ⇒ 引擎自动名 `@ObstacleDrawer@N` | 我方选择（与 §40 的 `FunctionDrawer` 一致） |
 //!
 //! ⇒ 这个类证明的是「**掩膜能不能真的落成一张上屏的 `LA8` 贴图，并随掩膜变化而更新**」，
@@ -591,7 +569,7 @@ mod node_class {
 //!   image_size() -> Vector2i              # 恒 (1000, 600)
 //!   image_format() -> int                 # 恒 1（LA8）
 //!   sprite_position() / sprite_scale() -> Vector2   # 最近一次摆的值
-//!   update_call_count() / image_build_count() / image_set_data_count() /
+//!   update_call_count() / image_build_count() /
 //!   texture_update_count() / sprite_build_count() -> int
 //! ```
 //!
@@ -609,7 +587,10 @@ use crate::obstacle_drawer::{self as od, fill_pixels, sprite_transform};
 use crate::obstacle_drawer::{
     alpha_of, BYTES_PER_PIXEL, EMPTY_LUMA, IMAGE_BYTES, IMAGE_FORMAT_LA8, OBSTACLE_LUMA,
 };
-use crate::plane::{self, CANVAS_H, CANVAS_W, EMPTY};
+use crate::plane::{CANVAS_H, CANVAS_W, EMPTY};
+use crate::graphwar_plane::{PixelRect, FULL_CANVAS_RECT};
+use crate::graphwar_obstacle_manager::GraphwarObstacleData;
+use std::sync::{Arc, Mutex};
 
 // ---------------------------------------------------------------------------
 // 1. 从指令里读出来的常量（每条都带地址；**不是我方挑的数**）
@@ -631,25 +612,21 @@ pub const IMAGE_FORMAT: Format = Format::LA8;
 /// `Vec<u8>`（拼完一次性交给引擎，见对照表）。
 ///
 /// **本类不实现 `ready` / `process`**：原版 `ObstacleDrawer` 只有 `update` 与 drop glue
-/// （`src/obstacle_drawer.rs` 的 `FUNCTIONS`），调用它的节奏由平面给（每帧 2 次）
+/// （`src/obstacle_drawer.rs` 的 `FUNCTIONS`），按平面的待更新矩形顺序调用
 /// ⇒ 也不写 `set_process(true)`（见 `docs/16` §33.4 第 5 条）。
 #[derive(GodotClass)]
 #[class(base = Control)]
 pub struct ObstacleDrawer {
     base: Base<Control>,
 
-    /// `scale.x` 取负（原版第 5 个入参 `w5`，**语义未知**，见文件头 (d)）。
+    /// `scale.x` 取负（原版入参 `w5`，队伍总览镜像标志，见文件头 (d)）。
     ///
     /// 默认 `false` ⇒ `scale = (k, -k)`，验收脚本按这个手算。
     #[export]
     flip_x: bool,
 
-    /// 障碍掩膜（`CANVAS_W × CANVAS_H`），`0x00` = 障碍、`0xFF` = 空。
-    ///
-    /// 原版这张表在 `GraphwarObstacleManager` 的 `Mutex<GraphwarObstacleData>` 里
-    /// （每帧锁一次，`0x4226e4` 那条 `ldxr`）；那个 manager 还没节点化 ⇒ 本类自己持一张，
-    /// 改它的仍是 `plane::rasterize`（同一份纯逻辑）。
-    mask: Vec<u8>,
+    /// 对局直接绑定管理器持有的 Arc。独立预览的编辑接口只改自己的掩膜。
+    mask: Arc<Mutex<GraphwarObstacleData>>,
 
     /// `LA8` 像素缓冲（原版 `+0x30` 的 `PackedByteArray`；这里是拼完再交出去的 `Vec<u8>`）。
     pixels: Vec<u8>,
@@ -659,7 +636,7 @@ pub struct ObstacleDrawer {
 
     /// 原版 `+0x40`：`Gd<Image>`（cleanup 路径里那条 `drop_in_place<Gd<Image>>`）。
     ///
-    /// 留着它是为了 `Image::set_data` + `ImageTexture::update`（原版 `CALLED_API` 里有 `update`）。
+    /// 保存最近一次上传的图，供无显示器检查读取 alpha。
     image: Option<Gd<Image>>,
 
     /// 原版 `+0x18`：`Gd<Sprite2D>`（drop glue 里**没有**它 —— `Gd<Node>` 不保活）。
@@ -669,12 +646,10 @@ pub struct ObstacleDrawer {
     last_position: Vector2,
     last_scale: Vector2,
 
-    /// `update` 被调用过几次（原版每帧 2 次）。
     update_calls: i64,
-    /// `Image::create_from_data` 调过几次（原版每帧 2 次，见对照表）。
     image_builds: i64,
-    /// `Image::set_data` 调过几次（本类替代"第二次 `create_from_data`"）。
-    image_set_data: i64,
+    frame_updates: i64,
+    frame_images: i64,
     /// `ImageTexture::create_from_image` / `update` 加起来几次。
     texture_uploads: i64,
     /// `Sprite2D::new_alloc` 调过几次（原版只在首次建，`add_child_full` 只在 `0x423224`）。
@@ -689,7 +664,7 @@ impl IControl for ObstacleDrawer {
         Self {
             base,
             flip_x: false,
-            mask: plane::empty_mask(),
+            mask: Arc::default(),
             pixels: Vec::new(),
             texture: None,
             image: None,
@@ -698,13 +673,36 @@ impl IControl for ObstacleDrawer {
             last_scale: Vector2::ZERO,
             update_calls: 0,
             image_builds: 0,
-            image_set_data: 0,
+            frame_updates: 0,
+            frame_images: 0,
             texture_uploads: 0,
             sprite_builds: 0,
             mask_edits: 0,
         }
     }
 
+}
+
+impl ObstacleDrawer {
+    pub(crate) fn bind_live_data(&mut self, data: Arc<Mutex<GraphwarObstacleData>>) {
+        self.mask = data;
+    }
+
+    pub(crate) fn begin_frame(&mut self) {
+        self.frame_updates = 0;
+        self.frame_images = 0;
+    }
+
+    /// 预览编辑不允许回写到对局管理器。
+    fn edit_mask(&mut self, edit: impl FnOnce(&mut GraphwarObstacleData)) -> i64 {
+        if Arc::strong_count(&self.mask) > 1 {
+            let cells = self.mask.lock().unwrap().cells.clone();
+            self.mask = Arc::new(Mutex::new(GraphwarObstacleData { cells }));
+        }
+        edit(&mut self.mask.lock().unwrap());
+        self.mask_edits += 1;
+        self.occupied_pixels()
+    }
 }
 
 #[godot_api]
@@ -715,9 +713,7 @@ impl ObstacleDrawer {
     /// 已 unicorn 对拍）——本类**不重新实现**光栅化。
     #[func]
     fn add_obstacle(&mut self, x: f64, y: f64, radius: f64) -> i64 {
-        plane::rasterize(&mut self.mask, x, y, radius, 0x00);
-        self.mask_edits += 1;
-        self.occupied_pixels()
+        self.edit_mask(|data| data.add_obstacle([x, y], radius))
     }
 
     /// 挖一个洞：同一条光栅化，`fill = [EMPTY]`（`0xFF`）。
@@ -726,79 +722,62 @@ impl ObstacleDrawer {
     /// `rasterize(mask, .., 0xFF)`。
     #[func]
     fn carve_hole(&mut self, x: f64, y: f64, radius: f64) -> i64 {
-        plane::rasterize(&mut self.mask, x, y, radius, EMPTY);
-        self.mask_edits += 1;
-        self.occupied_pixels()
+        self.edit_mask(|data| data.destroy_obstacle([x, y], radius))
     }
 
     /// 清空掩膜（`GraphwarObstacleManager::clear_obstacles` `0x3f19a0`）。返回 `0`。
     #[func]
     fn clear_obstacles(&mut self) -> i64 {
-        self.mask = plane::empty_mask();
+        self.mask = Arc::default();
         self.mask_edits += 1;
         self.occupied_pixels()
     }
 
-    /// 原版 `ObstacleDrawer::update`（`0x3ee190`，5216 B）。
-    ///
-    /// 顺序照原版（文件头 (b)(d)）：
-    ///
-    /// 1. 读平面的 `Control::get_size()`（原版调 2 次，本类 1 次——同值）；
-    /// 2. 掩膜 → `LA8` 像素；
-    /// 3. `Image::create_from_data(1000, 600, false, LA8, ..)`（首次）/ `Image::set_data`（之后）；
-    /// 4. `ImageTexture::create_from_image`（首次）/ `ImageTexture::update`（之后）；
-    /// 5. `Sprite2D`（首次 `new_alloc` + `set_texture` + `add_child`）；
-    /// 6. `set_position(size*0.5)` / `set_scale(±k, -k)`。
-    ///
-    /// 返回：这次**真的**把图刷上去了吗（贴图与 sprite 都在就是 `true`）。
+    /// 脱离对局单独调用时请求全幅更新。
     #[func]
     pub fn update(&mut self, plane: Gd<Control>) -> bool {
+        self.begin_frame();
+        self.update_rect(plane.get_size(), FULL_CANVAS_RECT, self.flip_x)
+    }
+
+    /// Linux 0x3ee190。每个待更新矩形生成一张 LA8 图，复用已有贴图和精灵。
+    pub(crate) fn update_rect(&mut self, size: Vector2, rect: PixelRect, flip_x: bool) -> bool {
         self.update_calls += 1;
-
-        let size = plane.get_size();
+        self.frame_updates += 1;
+        self.flip_x = flip_x;
         let dims = (size.x, size.y);
-
-        // ② 掩膜 → LA8 像素（映射与原版逐位一致：L=0、A=!m）。
-        fill_pixels(&self.mask, &mut self.pixels);
+        {
+            let data = self.mask.lock().unwrap();
+            if self.texture.is_none() {
+                fill_pixels(&data.cells, &mut self.pixels);
+            } else {
+                od::update_alpha(&data.cells, &mut self.pixels, rect);
+            }
+        }
         let data = PackedByteArray::from(&self.pixels[..]);
-
-        // ③④ 图与贴图：首次 create，之后就地更新（原版留着 `Gd<Image>` 就是为了这条）。
-        let first_time = self.image.is_none();
-        if first_time {
-            let Some(image) = Image::create_from_data(
-                CANVAS_W as i32,
-                CANVAS_H as i32,
-                false,
-                IMAGE_FORMAT,
-                &data,
-            ) else {
-                godot_error!("ObstacleDrawer::update Image::create_from_data 返回空（尺寸非法？）");
-                return false;
-            };
-            self.image_builds += 1;
+        let Some(image) = Image::create_from_data(
+            CANVAS_W as i32,
+            CANVAS_H as i32,
+            false,
+            IMAGE_FORMAT,
+            &data,
+        ) else {
+            godot_error!("ObstacleDrawer::update Image::create_from_data 返回空");
+            return false;
+        };
+        self.image_builds += 1;
+        self.frame_images += 1;
+        if let Some(texture) = self.texture.as_mut() {
+            texture.update(&image);
+        } else {
             let Some(texture) = ImageTexture::create_from_image(&image) else {
                 godot_error!("ObstacleDrawer::update ImageTexture::create_from_image 返回空");
                 return false;
             };
-            self.texture_uploads += 1;
             self.texture = Some(texture);
-            self.image = Some(image);
-        } else {
-            if let Some(image) = self.image.as_mut() {
-                image.set_data(
-                    CANVAS_W as i32,
-                    CANVAS_H as i32,
-                    false,
-                    IMAGE_FORMAT,
-                    &data,
-                );
-                self.image_set_data += 1;
-            }
-            if let (Some(texture), Some(image)) = (self.texture.as_mut(), self.image.as_ref()) {
-                texture.update(image);
-                self.texture_uploads += 1;
-            }
         }
+        self.texture_uploads += 1;
+        self.image = Some(image);
 
         // ⑤ sprite：只建一次（原版 `add_child_full` 在 `0x423224`，一条路）。
         if self.sprite.is_none() {
@@ -835,7 +814,7 @@ impl ObstacleDrawer {
         if px < 0 || py < 0 || px >= CANVAS_W as i64 || py >= CANVAS_H as i64 {
             return -1;
         }
-        match self.mask.get(py as usize * CANVAS_W as usize + px as usize) {
+        match self.mask.lock().unwrap().cells.get(py as usize * CANVAS_W as usize + px as usize) {
             Some(&v) => v as i64,
             None => -1,
         }
@@ -844,7 +823,7 @@ impl ObstacleDrawer {
     /// 掩膜里 `!= 0xFF` 的像素数（"有多少个像素被障碍挡住"）。
     #[func]
     fn occupied_pixels(&self) -> i64 {
-        self.mask.iter().filter(|&&b| b != EMPTY).count() as i64
+        self.mask.lock().unwrap().cells.iter().filter(|&&b| b != EMPTY).count() as i64
     }
 
     /// 子节点数（首次 `update` 之后恒 `1`）。
@@ -916,12 +895,6 @@ impl ObstacleDrawer {
         self.image_builds
     }
 
-    /// `Image::set_data` 调过几次。
-    #[func]
-    fn image_set_data_count(&self) -> i64 {
-        self.image_set_data
-    }
-
     /// `ImageTexture` 的 `create_from_image` + `update` 一共几次。
     #[func]
     fn texture_update_count(&self) -> i64 {
@@ -940,20 +913,15 @@ impl ObstacleDrawer {
         self.mask_edits
     }
 
-    /// 原版每帧被 `GraphwarPlane::process` 调几次（来自纯逻辑
-    /// [`obstacle_drawer::UPDATE_CALLS_PER_FRAME`] = 2）。
-    ///
-    /// 暴露它是为了让验收脚本**不写死 2**：数字只有一个出处。
+    /// 最近一次棋盘 process 实际调用次数，空队列为 0。
     #[func]
     fn updates_per_frame(&self) -> i64 {
-        od::UPDATE_CALLS_PER_FRAME as i64
+        self.frame_updates
     }
 
-    /// 一帧里本类会产出几张图（纯逻辑 [`obstacle_drawer::images_per_frame`]，入参按
-    /// 原版 `update` 体内 `create_from_data` 的**2 次**算）。
     #[func]
     fn images_per_frame(&self) -> i64 {
-        od::images_per_frame(2) as i64
+        self.frame_images
     }
 
     /// 贴图上某个像素的 alpha（`0..=255`）。没建图时 `-1`。
@@ -978,7 +946,7 @@ impl ObstacleDrawer {
 // ---------------------------------------------------------------------------
 //
 // 真正的验收在 `client/tools/obstacle_drawer_check.gd`（headless，真引擎）。
-// 这里钉住的是"像素映射 / 摆法 / 每帧次数"这三份**有地址的**常量没被改跑偏。
+// 这里钉住的是"像素映射 / 摆法 / 调用点"这三份**有地址的**常量没被改跑偏。
 
 #[cfg(test)]
 mod tests {
@@ -1006,7 +974,7 @@ mod tests {
         assert_eq!(IMAGE_FORMAT_LA8, 1, "Format::LA8 = 1");
         assert_eq!(IMAGE_BYTES, 1_200_000);
 
-        let mask = plane::empty_mask();
+        let mask = crate::plane::empty_mask();
         assert_eq!(mask.len(), CANVAS_W as usize * CANVAS_H as usize);
         assert!(mask.iter().all(|&b| b == EMPTY), "空掩膜全是 0xFF");
 
@@ -1028,11 +996,9 @@ mod tests {
         assert_eq!((sx2, sy2), (-1.0, -1.0), "flip_x ⇒ scale.x 取负（0x422678 的 fcsel）");
     }
 
-    /// 每帧次数来自纯逻辑（`process_plan()` 说 2 次；`create_from_data` 体内 2 次）。
     #[test]
-    fn per_frame_counts_come_from_the_pure_logic() {
-        assert_eq!(od::UPDATE_CALLS_PER_FRAME, 2);
-        assert_eq!(od::images_per_frame(2), 4);
+    fn image_creation_sites_are_the_two_alternatives_in_update() {
+        assert_eq!(od::IMAGE_CREATION_SITES, [0x3ee845, 0x3ee3ca]);
         // 纯逻辑里 `update` 的 x86 地址就是它唯一的方法符号（`0x3ee190`）。
         assert_eq!(od::func("update").map(|f| f.x86), Some(0x003e_e190));
     }

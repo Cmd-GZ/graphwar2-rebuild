@@ -32,7 +32,7 @@
 //! # 2. 它在游戏里是什么
 //!
 //! `Control` 子类，棋盘本体：**画棋盘框**、**每帧驱动障碍绘制器**、**给障碍/士兵做脏矩形**、
-//! **持有 3 个 `FunctionDrawer` 子节点**（函数曲线画在子节点里，不在 `draw` 里）。
+//! 持有绘制函数曲线的普通 Rust 字段，子节点为 AxisDrawer、EntityDrawer 和 EffectDrawer。
 //!
 //! 一次 `draw`（`0x4b5df0`）只调 **2 个** `CanvasItem` 图元（穷举见 `docs/16-client.md` §23）：
 //!
@@ -58,25 +58,12 @@
 //! （`0x498c70` / `0x4992b0`）。这三个函数**都由 `GraphwarPlane::draw` 调用** ⇒
 //! 平面只负责"驱动"，图元在子节点里。
 //!
-//! # 3. 与 `src/plane.rs` 的关系（本轮搬家）
+//! # 3. 坐标与事件
 //!
-//! `plane.rs` 是历史上的**混装**文件（`plane` + `plane_pos_manager` + 疑似 `obstacle_manager`，
-//! 登记在 `docs/02` §17.4）。本文件是 `graphwar_plane` 的正式归属地。本轮从 `plane.rs`
-//! **只搬走属于本模块的那一部分**：[`to_pixel`]（像素变换）。
-//!
-//! 为什么它属于本模块：`×1000 / 50`、`+500`、`+300` 这三个式子是**逐条**从
-//! `GraphwarPlane::obstacle_partial_update_event`（`0x4be3e0`）里读出来的，该函数的
-//! `panic::Location` 锚是 `src/graphwar_plane.rs:174:18`（唯一定名）。
-//! 掩膜侧（`0x4f11e0` / `0x4f15b0`）**各自**内联了同一个式子，那两处伪代码带的是
-//! `src/graphwar_obstacle_manager.rs` 的锚 ⇒ 掩膜代码留在 `plane.rs`，不搬。
-//!
-//! `plane::to_pixel` 现在是本文件的**再导出**（`pub use`），所以 `_scaffold/` 与
-//! `plane.rs` 的既有断言**一个字都不用改**。
-//!
-//! # 4. 未知（照实写，见 [`UNKNOWNS`]）
-//!
-//! 实体 tag `0x28` / `0x29` 各代表哪一类、`draw` 里那些游戏内被调者各自画什么、
-//! `on_resized` 那三个 `Control::set_*` 设的是哪三个属性 —— 都**没有**证据，一律标「未知」。
+//! 本模块按 `0x4be3e0` 的 `src/graphwar_plane.rs:174:18` 定位刷新矩形。`plane.rs`
+//! 再导出 [`to_pixel`]，障碍掩膜和单点测试属于 `graphwar_obstacle_manager`。
+//! `tools/plane_oracle.py` 从原版 `ready` 经后端转发至 `process` 的调用点，
+//! `tools/obstacle_drawer_oracle.py` 另核对 LA8 写入。游戏内余下缺口见 [`UNKNOWNS`]。
 
 // ---------------------------------------------------------------------------
 // 地址表
@@ -262,7 +249,7 @@ pub const PLANE_TAIL_CHAIN: [u64; 4] = [0x4bddb0, 0x4bded0, 0x4be270, 0x4be3e0];
 // 逐指令对应（`objdump -d --start-address=0x4be3e0 --stop-address=0x4be530`）：
 //
 //   movsd  0x18(%r14),%xmm0        ; size
-//   call   *0x4fce63(%rip)         ; 一次转换（身份未定，见 UNKNOWNS）
+//   call   *0x4fce63(%rip)         ; 0x9bb288 → 0x930650，ceil
 //   mulsd  0x19fbd0(%rip)          ; × 1000.0
 //   divsd  0x19faa8(%rip)          ; ÷ 50.0
 //   maxsd/minsd/cvttsd2si          ; 饱和截断到 i32（界 = ±2^31，槽 0x19fbc0 / 0x19f7e0）
@@ -325,20 +312,16 @@ pub struct PixelRect {
 impl PixelRect {
     /// 宽（像素）。原版不存这个值，纯方便调用方。
     pub const fn width(self) -> i32 {
-        self.max_x - self.min_x
+        self.max_x.wrapping_sub(self.min_x)
     }
     /// 高（像素）。
     pub const fn height(self) -> i32 {
-        self.max_y - self.min_y
+        self.max_y.wrapping_sub(self.min_y)
     }
 }
 
-/// `0x28`：`obstacle_partial_update_event` 只接受的两种实体 tag 之一。
-///
-/// 它是 Rust **niche 优化过的 enum 判别值**（`mov (%rsi),%rax; xor 0x8000…; test; cmovs`），
-/// 不是手写常量。tag ↔ 实体种类（士兵 / 障碍 / 靶子）**未知**，见 [`UNKNOWNS`]。
+/// 加圆与挖洞的事件号。Linux `0x4b7c9b` 与 `0x4b7d51` 注册到同一闭包。
 pub const ENTITY_TAG_A: u32 = 0x28;
-/// `0x29`：另一个被接受的 tag。语义**未知**。
 pub const ENTITY_TAG_B: u32 = 0x29;
 
 /// tag 是否属于 `obstacle_partial_update_event` 接受的那两种。
@@ -347,20 +330,8 @@ pub fn is_partial_update_tag(tag: u32) -> bool {
     tag == ENTITY_TAG_A || tag == ENTITY_TAG_B
 }
 
-/// 实体（`x, y, size`，游戏单位）→ 像素框。
-///
-/// 半径 = `size * 1000 / 50`（同一套饱和转换）；框 = 中心像素 ∓ 半径 —— **正方形**，
-/// 不是圆（与掩膜那边的 [`crate::plane::rasterize`] 不同，这里只是脏矩形）。
-pub fn obstacle_rect(x: f64, y: f64, size: f64) -> PixelRect {
-    let (px, py) = to_pixel(x, y);
-    let r = (size * X_SCALE_MUL / X_SCALE_DIV) as i32;
-    PixelRect {
-        min_x: px - r,
-        min_y: py - r,
-        max_x: px + r,
-        max_y: py + r,
-    }
-}
+/// 兼容原有像素框探针。这里要先按棋盘单位向上取整。
+pub use obstacle_partial_update_rect as obstacle_rect;
 
 /// `GraphwarPlane::obstacle_partial_update_event`（`0x4be3e0`）的**纯数据**版本：
 /// 把实体的像素框推进脏矩形队列。
@@ -386,39 +357,43 @@ pub fn obstacle_partial_update_event(
     rect
 }
 
-/// `GraphwarPlane::on_resized`（**x86 `0x4bddb0` / arm64 `0x4c3308`**）的**尾部语义**（纯逻辑部分）：
-/// 把脏矩形队列重置成「清空 + 一个零矩形」。
-///
-/// 逐位证据（`addr_probe.py dis 0x4bddb0`，函数末 12 条指令）：
-///
-/// ```text
-/// 0x4bde90  mov  qword ptr [rbx+0x60], 0      ; len = 0        ← 先清空
-/// 0x4bde98  cmp  qword ptr [rbx+0x50], 0      ; cap == 0 ?
-/// 0x4bde9d  jne  0x4bdea9
-/// 0x4bde9f  lea  rdi, [rbx+0x50]
-/// 0x4bdea3  call qword ptr [rip+0x4fdf47]     ; 槽 0x9bbdf0 → 0x460e50（RawVec 增长：
-///                                             ;   读 [rdi]=cap、新 cap = max(2·cap, 4)；
-///                                             ;   **min 4** 正是 Rust `RawVec` 对"元素 > 1 字节"的规则）
-/// 0x4bdea9  mov  rax, qword ptr [rbx+0x58]    ; rax = ptr
-/// 0x4bdead  movaps xmm0, [rip-0x321dd4]       ; 16 个 0 字节（.rodata 0x19c0e0）
-/// 0x4bdeb4  movups [rax], xmm0                ; *ptr = (0,0,0,0)
-/// 0x4bdeb7  mov  qword ptr [rbx+0x60], 1      ; len = 1
-/// ```
-///
-/// `+0x50`(cap) / `+0x58`(ptr) / `+0x60`(len) 就是 [`PlaneIntent::partial_updates`] 那个
-/// `Vec<PixelRect>`（本轮独立复核：这条字段恒等是 T88 那一轮钉的，见 [`UNKNOWNS`] 第 5 条），
-/// 16 字节 = [`PixelRect`] 的大小（4 × `i32`）⇒ **`rects = vec![PixelRect::default()]`**。
-/// 档位：指令序列 **逐位**；"那就是 Vec 的 clear+push" = **观测**（cap/ptr/len 三格 + 16 B 写入 + min-cap 4）。
-///
-/// 抽成独立函数的唯一理由：让这条语义能在**不链接引擎**的测试里断言（它不是原版的函数）。
+/// 0x4b829b 把整个事件交给 0x4be3e0。其余变体走原版第 174 行的 panic。
+pub fn queued_obstacle_rect(event: &crate::graphwar_event_queue::QueuedEvent) -> PixelRect {
+    use crate::graphwar_event_queue::QueuedEvent::{AddObstacle, DestroyObstacle};
+    match *event {
+        AddObstacle { pos_x, pos_y, radius } | DestroyObstacle { pos_x, pos_y, radius } => {
+            obstacle_partial_update_rect(pos_x, pos_y, radius)
+        }
+        _ => panic!(),
+    }
+}
+
+/// 0x4b843e 空队列跳过取队伍总览。两个调用点分属互斥循环，每个矩形只交付一次。
+/// 0x4b8592 无客户端也跳到 0x4b8689 清长度，保留 Vec 的分配。
+pub fn flush_obstacle_updates<T>(
+    rects: &mut Vec<PixelRect>,
+    resolve: impl FnOnce() -> Option<(T, bool)>,
+    mut update: impl FnMut(&mut T, PixelRect, bool),
+) -> usize {
+    if rects.is_empty() {
+        return 0;
+    }
+    let mut count = 0;
+    if let Some((mut target, flip)) = resolve() {
+        for &rect in rects.iter() {
+            update(&mut target, rect, flip);
+        }
+        count = rects.len();
+    }
+    rects.clear();
+    count
+}
+
+/// Linux `0x4bde90..0x4bdeb7` 清长度、保留容量，追加 `0x19c0e0` 的四个 i32。
+/// 初始化、清图闭包和清理状态分别在 `0x4b7932/0x4b80b0/0x4be07f` 读同一常量。
 pub fn reset_partial_updates(rects: &mut Vec<PixelRect>) {
     rects.clear();
-    rects.push(PixelRect {
-        min_x: 0,
-        min_y: 0,
-        max_x: 0,
-        max_y: 0,
-    });
+    rects.push(FULL_CANVAS_RECT);
 }
 
 /// `on_resized` 里那 3 次 `Control::set_size` 的**槽链**（本轮把 `docs/16` §23.3 的
@@ -436,8 +411,8 @@ pub fn reset_partial_updates(rects: &mut Vec<PixelRect>) {
 /// `get_size` 的返回值同址）⇒ **三个子节点被设成平面自己的尺寸**。
 ///
 /// 对象字段：`+0xc8` / `+0xe0` / `+0xf8`（三份 `Gd<Control>`，step 0x18 = `Ragd` 24 B）。
-/// 那三个子节点 = `init` 建的 3 个 `FunctionDrawer`（`FUNCTION_DRAWER_CHILDREN`，`docs/16` §23.2）。
-/// 档位：方法名/实参 **逐位**；"对象是那 3 个 FunctionDrawer" = **推断**（缺 0xc8 字段与 init 写入点的逐条对照）。
+/// 三个子节点见 [`PLANE_CHILD_CLASSES`]。
+/// 控件槽 +0xc8 / +0xe0 / +0xf8，见 [`PLANE_CHILD_CLASSES`] 与 plane_frame_truth。
 pub const ON_RESIZED_ENGINE_SLOTS: [(&str, &str, u32, u32); 2] = [
     // (类名, 方法名, GOT 槽, thunk)
     ("Control", "get_size", 0x9bb000, 0x8925f0),
@@ -490,15 +465,15 @@ pub const DRAW_LINE_CALLS_IN_PLANE: usize = 0;
 // `init` / `ready` / `process` 的意图结构
 // ---------------------------------------------------------------------------
 
-/// `init` 里建出来并 `add_child` 的 `FunctionDrawer` 子节点数。
+/// 兼容探针的曲线槽数，独立于原版 [`PLANE_CHILD_CLASSES`]。
 ///
 /// arm64 `init`（`0x4bd73c`）：`Gd::default_instance` ×3、`ExAddChild::new` ×3、
 /// `Node::add_child_f…` ×3；x86 `0x4b7380`：`0x4db030` ×3 + 三组
 /// `0x406d20` / `0x407030` / `0x406520`。**观测**
 pub const FUNCTION_DRAWER_CHILDREN: usize = 3;
 
-/// `process` 每帧调 `ObstacleDrawer::update` 的次数：两侧都是 **2**（`0x3ee190` ×2）。**观测**
-pub const OBSTACLE_DRAWER_UPDATES_PER_FRAME: usize = 2;
+/// Linux `0x4b85f8` 与 `0x4b85fd` 选择两条互斥的循环。每条记录只调用一次。
+pub const OBSTACLE_UPDATE_CALL_SITES: [u32; 2] = [0x4b8649, 0x4b867f];
 
 /// `ready` 里 `Object::connect` 的信号名字面量：`.rodata` `0x1c2a8e`，长 **7**。**观测**
 pub const RESIZED_SIGNAL: &str = "resized";
@@ -507,8 +482,8 @@ pub const RESIZED_HANDLER: &str = "on_resized";
 
 /// `ready` 里按顺序订阅的 3 个后端事件（名字 + `.rodata` 槽）。**观测**
 ///
-/// 三条字面量在 `.rodata` 里**首尾相接**（长 18 / 20 / 19），与 `EntityDrawer::ready`
-/// 是同一套写法：`0x4362f0`(from_object_method) + `0x3a0fb0`(connect) + 3× `0x44b7f0`(subscribe)。
+/// 三条字面量在 `.rodata` 里**首尾相接**（长 18 / 22 / 21），与 `EntityDrawer::ready`
+/// 是同一套写法：`0x4362f0`(from_object_method) + `0x3a0fb0`(connect) + 3× `0x514b40`(subscribe)。
 pub const READY_EVENTS: [(&str, u64); 3] = [
     ("add_obstacle_event", 0x1c2b32),
     ("destroy_obstacle_event", 0x1c2b44),
@@ -545,10 +520,10 @@ pub type NodeRef = u64;
 /// 每组字段都有独立证据（见各自注释）；**字段名都是描述性的**（原版名字未知）。
 #[derive(Clone, Debug, Default)]
 pub struct PlaneIntent {
-    /// 3 个 `FunctionDrawer` 子节点（[`FUNCTION_DRAWER_CHILDREN`]，`init` 观测）。
+    /// 独立探针的曲线节点句柄。
     /// 函数曲线由它们画，**不在** `draw` 里（`docs/16-client.md` §23）。
     pub function_drawers: Vec<NodeRef>,
-    /// 障碍绘制器（每帧 [`OBSTACLE_DRAWER_UPDATES_PER_FRAME`] 次，`process` 观测；
+    /// 障碍绘制器（每个待刷新矩形一次，`process` 观测；
     /// `init` / drop glue 里出现 `ObstacleDrawer` 也印证本类持有它）。
     pub obstacle_drawers: Vec<NodeRef>,
     /// 脏矩形队列（`obstacle_partial_update_event` 往里 push；原版是 `Vec`，
@@ -590,15 +565,12 @@ impl PlaneIntent {
         )
     }
 
-    /// `process` 的意图：每帧把障碍绘制器刷 [`OBSTACLE_DRAWER_UPDATES_PER_FRAME`] 次，
-    /// 并读一次队伍颜色（`GraphwarDrawUtil::get_team_overview`，`0x4be6e0`）。
-    ///
-    /// 返回值 = (刷几次, 是否读队伍颜色)。
+    /// 有客户端时的矩形数与是否需要取队伍总览。空队列在 0x4b843e 提前返回。
     pub fn process_plan(&self) -> (usize, bool) {
-        (OBSTACLE_DRAWER_UPDATES_PER_FRAME, true)
+        (self.partial_updates.len(), !self.partial_updates.is_empty())
     }
 
-    /// 收一个障碍/士兵的脏矩形（`obstacle_partial_update_event` 的纯数据入口）。
+    /// 收一个障碍的脏矩形（`obstacle_partial_update_event` 的纯数据入口）。
     pub fn on_obstacle_partial_update(&mut self, tag: u32, x: f64, y: f64, size: f64) -> PixelRect {
         obstacle_partial_update_event(&mut self.partial_updates, tag, x, y, size)
     }
@@ -623,19 +595,10 @@ impl PlaneIntent {
 // 未解
 // ---------------------------------------------------------------------------
 
-/// 本模块**明确不知道**的东西（照实写；每条都写清缺什么证据）。
-///
-/// ⚠️ **T102 结案了一条**：原来第 3 条是「`on_resized` 里 3 次 `Control::set_*` 设的是哪三个属性
-/// （方法名未解）」—— 本轮把槽→thunk→`(类名, 方法名)` 字面量解出来了，三条都是
-/// **`Control::set_size`**（另 1 次 `Control::get_size`），见 [`ON_RESIZED_ENGINE_SLOTS`]。
-/// 剩下没解的是「那三个对象（字段 `+0xc8/+0xe0/+0xf8`）到底是不是 `init` 建的 3 个
-/// `FunctionDrawer`」——**推断**级，缺的是那两个偏移与 `init` 写入点的逐条对照。
-pub const UNKNOWNS: [&str; 5] = [
-    "实体 tag 0x28 / 0x29 各是哪一类（士兵 / 障碍 / 靶子）：0x4be3e0 只做判别，没有类型名可比",
-    "draw 里那些游戏内被调者的语义：其中 5 个连 Location 锚都没有（无 module 可归）",
-    "obstacle_partial_update_event 开头那次 call *0x9bb288（0x4be41f）是什么转换：入参是 size，出参直接乘 1000",
-    "clear_state 里引用 EntityDrawer / EffectDrawer 类名的用途（只是 cast 目标？还是清子节点？）",
-    "GraphwarPlane 的字段真名与偏移（只确证了那个 Vec 的三个槽 +0x50 / +0x58 / +0x60；on_resized 的三个子节点字段 +0xc8/+0xe0/+0xf8 是推断）",
+/// 另有独立的引擎层验证边界，见 tools/plane_oracle.py。
+pub const UNKNOWNS: [&str; 2] = [
+    "draw 的部分无 Location 被调者仍缺跨构建名称",
+    "GraphwarPlane 的源码字段拼写和未访问区域的布局",
 ];
 
 // ---------------------------------------------------------------------------
@@ -679,10 +642,10 @@ pub fn obstacle_partial_update_rect(x: f64, y: f64, size: f64) -> PixelRect {
     let (px, py) = to_pixel(x, y);
     let r = (size.ceil() * X_SCALE_MUL / X_SCALE_DIV) as i32;
     PixelRect {
-        min_x: px - r,
-        min_y: py - r,
-        max_x: px + r,
-        max_y: py + r,
+        min_x: px.wrapping_sub(r),
+        min_y: py.wrapping_sub(r),
+        max_x: px.wrapping_add(r),
+        max_y: py.wrapping_add(r),
     }
 }
 
@@ -780,8 +743,7 @@ impl GraphwarPlaneCore {
         host.set_child_size(self.axis_drawer_handle, size);
         host.set_child_size(self.entity_drawer_handle, size);
         host.set_child_size(self.effect_drawer_handle, size);
-        self.partial_updates.clear();
-        self.partial_updates.push(FULL_CANVAS_RECT);
+        reset_partial_updates(&mut self.partial_updates);
     }
 
     /// 原版 `GraphwarPlane::clear_state`：置脏 `EntityDrawer`、清空 `EffectDrawer` 特效、
@@ -790,8 +752,7 @@ impl GraphwarPlaneCore {
         host.mark_entity_drawer_dirty();
         host.clear_effect_drawer_effects();
         self.function_drawer.clear_functions(host.function_host());
-        self.partial_updates.clear();
-        self.partial_updates.push(FULL_CANVAS_RECT);
+        reset_partial_updates(&mut self.partial_updates);
     }
 
     /// 原版 `GraphwarPlane::update_entities`：仅将 `EntityDrawer` 脏标志置真。
@@ -808,18 +769,12 @@ impl GraphwarPlaneCore {
         y: f64,
         size: f64,
     ) -> PixelRect {
-        if !is_partial_update_tag(tag) {
-            panic!();
-        }
-        let rect = obstacle_partial_update_rect(x, y, size);
-        self.partial_updates.push(rect);
-        rect
+        obstacle_partial_update_event(&mut self.partial_updates, tag, x, y, size)
     }
 
     /// 原版 `clear_obstacles_event` 闭包：将脏矩形队列重置为满幅 `(0, 0, 1000, 600)`。
     pub fn on_clear_obstacles_event(&mut self) {
-        self.partial_updates.clear();
-        self.partial_updates.push(FULL_CANVAS_RECT);
+        reset_partial_updates(&mut self.partial_updates);
     }
 
     /// 原版 `GraphwarPlane::process`：无条件 `queue_redraw`；若存在待刷脏矩形且客户端在线，
@@ -832,20 +787,13 @@ impl GraphwarPlaneCore {
         host: &mut dyn PlaneHost,
     ) -> usize {
         host.queue_redraw();
-        if self.partial_updates.is_empty() {
-            return 0;
-        }
-        let Some(table) = obstacle_table else {
-            return 0;
-        };
-        let flip_x = crate::entity_drawer::team_mirror(team_overview);
-        let rects = std::mem::take(&mut self.partial_updates);
-        let count = rects.len();
-        for rect in rects {
-            self.obstacle_drawer
-                .update_from_table(size, table, rect, flip_x, host.obstacle_host());
-        }
-        count
+        flush_obstacle_updates(
+            &mut self.partial_updates,
+            || obstacle_table.map(|table| (table, crate::entity_drawer::team_mirror(team_overview))),
+            |table, rect, flip| {
+                self.obstacle_drawer.update_from_table(size, table, rect, flip, host.obstacle_host());
+            },
+        )
     }
 
     /// 原版 `GraphwarPlane::draw`：
@@ -1436,10 +1384,11 @@ mod tests {
         assert_eq!((sig, handler), (RESIZED_SIGNAL, RESIZED_HANDLER));
         assert_eq!(events, READY_EVENTS.iter().map(|(n, _)| *n).collect::<Vec<_>>());
         assert!(p.ready);
-        assert_eq!(p.process_plan(), (OBSTACLE_DRAWER_UPDATES_PER_FRAME, true));
+        assert_eq!(p.process_plan(), (0, false));
         let r = p.on_obstacle_partial_update(ENTITY_TAG_A, 0.0, 0.0, 0.5);
         assert_eq!(p.partial_updates, vec![r]);
-        assert_eq!(r.width(), 20); // 半径 = 0.5*20 = 10 ⇒ 宽 20
+        assert_eq!(r.width(), 40); // 0x4be41f 先取 ceil(0.5)
+        assert_eq!(p.process_plan(), (1, true));
     }
 
     #[test]
@@ -1457,13 +1406,13 @@ mod tests {
     // 不来自我方实现的输出（`AGENTS.md` §0.5）。
     // -----------------------------------------------------------------------
 
-    /// 尾部 = 「清空 + 压一个**全零** 16 字节元素」。
+    /// 尾部 = 「清空 + 压一个覆盖全画布的 16 字节元素」。
     ///
     /// 逐位依据：`0x4bde90 len=0` → `0x4bde98 cmp cap,0` → `0x4bdea3 槽 0x9bbdf0→0x460e50`
-    /// （RawVec 增长，`min cap 4`）→ `0x4bdead movaps 16 个零字节` → `0x4bdeb4 movups [ptr]`
+    /// （RawVec 增长，`min cap 4`）→ `0x4bdead movaps 0x19c0e0 的四个坐标` → `0x4bdeb4 movups [ptr]`
     /// → `0x4bdeb7 len=1`。
     #[test]
-    fn on_resized_tail_resets_partial_updates_to_one_zero_rect() {
+    fn on_resized_tail_resets_partial_updates_to_one_full_canvas_rect() {
         let mut rects = vec![
             PixelRect { min_x: 1, min_y: 2, max_x: 3, max_y: 4 },
             PixelRect { min_x: -9, min_y: -9, max_x: 9, max_y: 9 },
@@ -1472,14 +1421,14 @@ mod tests {
         assert_eq!(rects.len(), 1, "尾部把 len 置 1（0x4bdeb7）");
         assert_eq!(
             rects[0],
-            PixelRect { min_x: 0, min_y: 0, max_x: 0, max_y: 0 },
-            "写进去的是 16 个零字节（0x4bdead/0x4bdeb4）"
+            PixelRect { min_x: 0, min_y: 0, max_x: 1000, max_y: 600 },
+            "写进去的是 0x19c0e0 的四个坐标（0x4bdead/0x4bdeb4）"
         );
         // 元素大小必须是 16 B —— 这是"`movups` 写 16 字节 = 一个元素"的前提
         assert_eq!(std::mem::size_of::<PixelRect>(), 16);
         // 幂等：再调一次还是 1 个
         reset_partial_updates(&mut rects);
-        assert_eq!(rects, vec![PixelRect { min_x: 0, min_y: 0, max_x: 0, max_y: 0 }]);
+        assert_eq!(rects, vec![PixelRect { min_x: 0, min_y: 0, max_x: 1000, max_y: 600 }]);
     }
 
     /// `on_resized` 的引擎调用链：`get_size` 1 次 + `set_size` 3 次，都是 `Control` 的方法。
@@ -1519,64 +1468,21 @@ mod node_class {
 //! `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;` 把对外路径
 //! 抬平 ⇒ `crate::graphwar_plane::<类名>` 这类路径与原版一致。
 //!
-//! ---
-//! 以下是搬运前的原始说明（保留：里面逐条写着与原版的差别与证据档）。
+//! # 节点与引擎边界
 //!
+//! `0x4b7380` 中的三个 Control 为 AxisDrawer、EntityDrawer、EffectDrawer。
+//! 我方实机由 `mount_live_drawers` 挂载，另附用于驱动 Line2D、Sprite2D 的
+//! FunctionDrawer 和 ObstacleDrawer 节点。原版将后两者放在平面字段中。
+//! 单独运行 `build_children` 创建三个曲线槽，是早期探针接口，不代表原版的字段数。
 //!
-//! # 为什么会有这一份
+//! `0x4b7a70` 连接 resized、同步三个尺寸、订阅加圆/挖洞/清图。我方通过
+//! `PlaneEvents` 在客户端事件派发后交给 `sync_obstacle_events`，避开重入借用。
+//! `0x4b83f0` 持续请求重画，按队列刷新。断线时丢弃矩形。
+//! GDScript 探针会先拒绝错误事件，Rust 回调保留 `0x4be510` 的 panic。
+//! `draw` 驱动棋盘黑框、曲线变换、逐刻揭示和淡出。采样数据来自
+//! `graphwar_function_manager`，实机队伍视角来自 `graphwar_draw_util`。
 //!
-//! 原版的 `GraphwarPlane` 是**棋盘本体**（`docs/16-client.md` §23）：它自己只画**一个空心黑框**
-//! （`draw_set_transform` ×1 + `draw_rect` ×1，`Rect2(-25,-15,50,30)`、黑、宽 `0.2`、
-//! **不填充**），曲线**不在**它里面画——它 `init` 里建 **3 个 `FunctionDrawer` 子节点**，
-//! 弹道是 `Line2D` 子节点，由那些子节点画（§26.4 的**有界否定**：`draw_line` 在本类里 0 次）。
-//!
-//! `src/graphwar_plane.rs` 已经把「建几个子节点 / 脏矩形怎么算 / 每帧刷几次 / 画哪个框」
-//! 复原成纯逻辑（`GraphwarPlane::init_children` / `ready_plan` / `process_plan` /
-//! `obstacle_partial_update_event` / `BOARD_*`），但按约定**不碰引擎**。本文件是那层壳：
-//!
-//! ```text
-//! src/graphwar_plane.rs                 纯逻辑：子节点意图 / 脏矩形 / 棋盘框常量 / 信号名
-//! src/graphwar_plane.rs ← 本文件：真的 add_child、真的 draw_rect、真的接 resized
-//! ```
-//!
-//! # 本切片做四件本类自己的事（`FunctionDrawer` 已由 §40 的节点类补上）
-//!
-//! 1. **建 3 个子节点**（`init` 观测）——它们现在是**真的 `FunctionDrawer`**
-//!    （`src/function_drawer.rs`，`docs/16-client.md` §40）；
-//! 2. **脏矩形**：`obstacle_partial_update_event` 的纯数据版 + 每帧冲刷；
-//! 3. **画棋盘框**：`draw_set_transform` + `draw_rect`，常量全取 `graphwar_plane::BOARD_*`；
-//! 4. **喂函数曲线**（`docs/16-client.md` §41）：`draw` 末尾按
-//!    "`get_active_functions_on_tick`（`0x456df0`）给的 id → 每 tick 露 30 个点"往第 0 个
-//!    `FunctionDrawer` 里塞点（`update_function`，`0x4b69ec`）。管理器保存点列，
-//!    本层经 [`GraphwarPlane::set_function_points`] 接收用于绘制的点列。
-//!
-//! 障碍 / 士兵**不在本文件**：它们分别归 `ObstacleDrawer` / `EntityDrawer`。
-//!
-//! # 与原版的差别（逐条，别当成"已复原"）
-//!
-//! | 项 | 原版 | 本文件 | 档位 |
-//! |---|---|---|---|
-//! | 子节点 | `init` 里 `Gd::default_instance::<FunctionDrawer>()` ×3 + `Node::add_child` ×3 | 同样 3 个 `FunctionDrawer`（`FunctionDrawer::new_alloc()`）——**不再是 `Control` 占位**（§42） | **观测**（个数 / 类名） |
-//! | 子节点的名字 | 没 `set_name` ⇒ 引擎自动名 `@FunctionDrawer@N`（`docs/16` §2.1.10 的 dump 里同族的 `@AxisDrawer@N` / `@EntityDrawer@N` 都是自动名） | 也没 `set_name` ⇒ 自动名 `@FunctionDrawer@N`。**运行时观测**的值是 `@FunctionDrawer@N`（`docs/16` §38.2） | 原版**观测**；本类**不伪造**那个名字 |
-//! | 建子节点的时机 | `init` | **`ready`**（`#[func] build_children()` 也能手动调）。理由：gdext 的 `init` 里 `Base` 还没构造完（`InitState::Uninitialized`），`base_mut()` 用不了 | 原版**观测**；时机差是**gdext 约束** |
-//! | `draw` 的图元 | `draw_set_transform` ×1（槽 `0x9bc018`）+ `draw_rect` ×1（槽 `0x9bc028`）；`draw_line` **0** 次 | 同 | **逐位**（常量槽）/ **观测**（调用点） |
-//! | `draw_set_transform` 的**实参** | 只确证了 GOT 槽，**实参没读到** | 用 `to_pixel` 那套换算当默认值（`PIXEL_OFFSET` / `PX_PER_UNIT`），两个导出属性可改 | 原版**未知**；默认值是**我方选择** |
-//! | `ready` 的 3 个订阅 | `add_obstacle_event` / `destroy_obstacle_event` / `clear_obstacles_event`（`READY_EVENTS`） | **没订**（要 `GraphwarBackend`）；只把信号名与事件名**从纯逻辑里取出来用** | 名字与顺序**观测**；订阅**未做** |
-//! | `resized` → `on_resized` | 信号名 `"resized"`、处理者名 `"on_resized"`（`.rodata` 两条字面量） | 真连（信号名与处理者名都取 `graphwar_plane::RESIZED_*`，不另写字符串） | **观测** |
-//! | `process` 每帧 | `ObstacleDrawer::update` ×2 + 读一次队色（`process_plan` ⇒ `(2, true)`） | 用 `process_plan()` 的 `2` 当"本帧刷几次"并计数；**没有** `ObstacleDrawer` 节点、**没有**队色 | 数字**观测**；刷的是空操作 |
-//! | `on_resized` 里那 3 次 `Control::set_*` | **T102 已解**：3 × `Control::set_size(size)` + 1 × `Control::get_size`（槽 0x9bc0c8/0x9bb000 → thunk 里 (类名,方法名) 字面量） | 现在**真调** `set_size` 三次 + 脏矩形队列重置（`reset_partial_updates`）；`queue_redraw()` 是我方接线 | **逐位**（方法名/实参）；对象是不是那 3 个 FunctionDrawer = **推断** |
-//! | `obstacle_partial_update_event` 的坏 tag | **`panic!()`**（消息是 `.rodata` 的 `"explicit panic"`） | **先拦**：`is_partial_update_tag` 为假就 `godot_warn!` + 返回空数组 | 原版**观测**；本类**故意不同**（panic 穿过 FFI 会 abort 整个进程） |
-//! | `update_entities` | `0x4be270`：取 `self+0xe0` 的 `EntityDrawer`，写其 `+0x108` = 1（置脏） | [`PlaneIntent::update_entities`]：返回应置脏的绘制器 id；本类还没有把它接到 `EntityDrawer` 节点 | **观测**（逐指令）；接线**未做** |
-//! | `clear_state` | 方法存在（`0x4bded0`），语义未解 | **不实现**（`UNKNOWNS` 第 4 条：引用 `EntityDrawer` / `EffectDrawer` 类名的用途未知） | **未知** |
-//! | 曲线的点从哪来 | `GraphwarFunctionManager` 里存的采样点（bucket+0x58/+0x60），由 `set_function_points`（`0x456810`）写入 | 本类持有供绘制的 `FunctionEntry` 副本 | **观测**；副本是绑定层接线 |
-//! | 曲线的上场速率 | `new_len = min(len, trunc(30*(fractional_tick - active_tick)))`，`30.0` = `.rodata 0x19ef90` | 同（[`revealed_points`]） | **逐位**（常量）/ **观测**（算式） |
-//! | tick 从哪来 | 每帧从 `GraphwarTickHandler` 读：u32 tick（`0x4b6317` 的 `mov 0x58(%rbp),%ebx`）+ `get_fractional_tick`（`0x4b631a` → `0x519530`） | **本类自己持有一个 [`GraphwarTickHandler`]**，调它的 `get_fractional_tick()`；[`GraphwarPlane::set_fractional_tick`] 只是把这台虚拟时钟摆到指定读数的**接线口** | 算式**观测**（`docs/16-client.md` §48.1）；时钟摆位是**我方接线** |
-//! | 淡出 | `update_function_fade`（`0x4b6a0e`），alpha = `get_function_fade_on_tick` 的返回 | `0x4b69fe` 经 GOT `0x9bbd08` → `0x455a40`。复用管理器的淡出算式 | **观测**；样本 alpha **逐位** |
-//! | `update_transform`（位置/宽度/缩放） | `0x4b6147`：`x = w/2`、`y = h/2`、`scale = w/50`（f32 50.0 = `.rodata 0x1b9fc8`）、`flip` = `get_team_overview` 的位组合 | **接上了**（[`GraphwarPlane::apply_update_transform`]）：最终两个分量 = `flip ? (-s,-s) : (s,-s)`，与 `draw_set_transform` 同一套 | **观测**（§48.2 逐指令） |
-//! | 棋盘内部的底色 | **不是平面画的**：`GraphwarPlane::draw` 只有空心黑框；白底在 `AxisDrawer::draw`（`0x4e069f`–`0x4e06ca`）的 `draw_rect(filled=true, (1,1,1,1))` | [`GraphwarPlane::board_fill`] 导出属性（**默认关**）：打开就照 AxisDrawer 的实参补画那块白底 | 原版**观测**；由平面代画是**我方接线**（`AxisDrawer` 节点还没实现 `draw`） |
-//! | 每帧重画的来源 | `process` 里没有 `queue_redraw` 的直接调用（未解） | `_process` 里"**还有该喂没喂的点**（应喂 > 已喂）就 `queue_redraw`"（§43 修的：原来按"应喂 < 全长"判，最后一小段永远喂不进去） | **我方选择** |
-//!
-//! 本节描述 gdext 节点层。管理器存储和活跃谓词另见 `graphwar_function_manager` §四至六。
+//! `docs/16-client.md` §23 说明原版调用点，§23.3 列出引擎层尚未对拍的范围。
 //!
 //! # 怎么打开
 //!
@@ -1605,7 +1511,7 @@ mod node_class {
 //!                                                 # [min_x, min_y, max_x, max_y]；坏 tag 返回空
 //!   partial_update_count() -> int
 //!   drain_partial_updates() -> int                # 冲刷队列并返回冲掉几个
-//!   ready_event_names() -> PackedStringArray      # 原版 ready 会订的 3 个事件（本类没订）
+//!   ready_event_names() -> PackedStringArray      # 原版 ready 会订的 3 个事件（实机经客户端订阅）
 //!   draw_call_count() / drawn_rect_total() -> int
 //!   process_call_count() / obstacle_update_total() / resized_call_count() / ready_call_count() -> int
 //!
@@ -1885,7 +1791,7 @@ struct FunctionEntry {
     points: Vec<(f64, f64)>,
     /// 起飞 tick（原版 value+0x74，u32）。
     active_tick: i64,
-    /// 队色 `0x00RRGGBB`（原版由 `get_team_overview` 的两张表查出来；本类由调用方给，见 §41.5）。
+    /// 曲线颜色 `0x00RRGGBB`，与本地队伍视角分开传递。
     color: u32,
     /// 这个 id 的 `active_tick` 被 [`GraphwarPlane::set_function_active_tick`] 改过几次
     /// （**我方计数**：验收要证"起飞 tick 真的来自 `FunctionActive` 事件"）。
@@ -1932,16 +1838,11 @@ pub struct GraphwarPlane {
 
     /// 是否把 y 轴翻过来（棋盘 y 向上、Godot 画布 y 向下）。
     ///
-    /// ⚠️ 原版的 `flip` **不是**一个属性：它是 `get_team_overview`（`0x4be6e0`）返回的那
-    /// 4 个位算出来的（见 [`flip_from_overview_bits`]，指令 `0x4b600d`–`0x4b6029`）。
-    /// 本类还没有那条游戏状态接线 ⇒ 用这个导出属性当替身（**我方选择**）。
+    /// 原版 y 固定取负。该属性保留给独立绘制探针。
     #[export]
     flip_y: bool,
 
-    /// **原版的 `flip`**（镜像 x）：`get_team_overview`（`0x4be6e0`）返回的 4 个位算出来的
-    /// （[`flip_from_overview_bits`]，指令 `0x4b600d`–`0x4b6029`）。
-    ///
-    /// 本类还没有游戏状态接线 ⇒ 用这个导出属性当替身（**我方选择**，默认 `false` = 不镜像）。
+    /// 实机从 `get_team_overview` 的四个标志取得，见 [`flip_from_overview_bits`]。
     #[export]
     mirror_x: bool,
 
@@ -1977,7 +1878,7 @@ pub struct GraphwarPlane {
 
     /// 纯逻辑的**意图结构**：3 个 `FunctionDrawer` 的 `NodeRef` + 脏矩形队列 + ready 标志。
     ///
-    /// 原版对应 3 个 `Gd<FunctionDrawer>` 字段 + 一个 `Vec<PixelRect>`（`+0x50/+0x58/+0x60`）；
+    /// 原版 Vec<PixelRect> 位于 +0x50 / +0x58 / +0x60，
     /// 本类只存 id（文件头第 1 条）。
     plane: gp::PlaneIntent,
 
@@ -1995,7 +1896,7 @@ pub struct GraphwarPlane {
     rect_total: i64,
     /// `_process` 被引擎调用过几次。
     process_calls: i64,
-    /// 累计"刷了 ObstacleDrawer 几次"（`process_plan()` 说每帧 2 次）。
+    /// 累计交给 ObstacleDrawer 的矩形数。
     obstacle_update_total: i64,
     /// `ready` 被引擎调用过几次。
     ready_calls: i64,
@@ -2106,68 +2007,50 @@ impl IControl for GraphwarPlane {
         }
     }
 
-    /// `_ready`：原版在这里连 `resized` + 订 3 个事件。
-    ///
-    /// 本类：① 建 3 个 `FunctionDrawer` 子节点（原版在 `init`，见文件头对照表）；② 用纯逻辑给的
-    /// **信号名 / 处理者名**连 `resized`；③ 3 个事件**没订**（事件名照样能从
-    /// [`GraphwarPlane::ready_event_names`] 读到，只是没真的订阅）。
+    /// 0x4b7a70 连接 resized 后立即同步尺寸。事件由客户端创建及倒带时
+    /// 的 PlaneEvents 订阅，场景同步时再交给这里，避免 Godot 可变借用重入。
     fn ready(&mut self) {
         self.ready_calls += 1;
-
-        // ① 子节点（原版 `init` 观测：3 个 FunctionDrawer）。
         self.build_children();
-
-        // ② `ready_plan()` 同时把纯逻辑的 `ready` 标志置 true，并给出 (信号名, 处理者名)。
         let ((signal, handler), _events) = self.plane.ready_plan();
-        let myself = self.to_gd();
-        let callable = myself.callable(handler);
+        let callable = self.to_gd().callable(handler);
         let err = self.base_mut().connect(signal, &callable);
         if err != godot::global::Error::OK {
             godot_warn!("GraphwarPlane::ready 连接 {signal} 失败: {err:?}");
         }
+        self.on_resized();
     }
 
-    /// `_process`：原版每帧把 `ObstacleDrawer::update` 刷 **2** 次并读一次队色
-    /// （`process_plan() -> (2, true)`）。
-    ///
-    /// 本类：照 `2` 计数（没有 `ObstacleDrawer` 节点可刷），
-    /// 再把脏矩形队列冲掉——冲掉过东西才 `queue_redraw()`。
+    /// Linux 0x4b83f0。0x4b842b 总是请求重画，0x4b843e 空队列提前返回。
+    /// 0x4b8649 与 0x4b867f 是两条互斥循环。0x4b8689 只将长度写零。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
-
-        let (updates, _reads_team) = self.plane.process_plan();
-        self.obstacle_update_total += updates as i64;
-
-        // 原版 `process` 每帧真的把 `ObstacleDrawer::update` 刷 **2** 次（`process_plan()` 的
-        // `2`）。本类照做——**有障碍层就真刷**，没有就只有计数（§45）。同一帧刷 2 次是原版
-        // 观测到的事实，不是我们的节流；为什么 2 次仍然**未知**。
-        if let Some(drawer) = self.obstacle_drawer.clone() {
-            let plane: Gd<Control> = self.to_gd().upcast::<Control>();
-            for _ in 0..updates {
-                drawer.clone().bind_mut().update(plane.clone());
-            }
-        }
-
-        let flushed = self.plane.partial_updates.len() as i64;
-        if flushed > 0 {
-            self.plane.partial_updates.clear();
-            self.flushed_total += flushed;
-            self.dirty_redraws += 1;
-            self.base_mut().queue_redraw();
-        }
-
-        // 曲线是**在 `_draw` 里**一帧一帧长出来的（原版：`0x4b69ec` 落在 `draw` 体内），
-        // 而引擎只在"队列里有重画请求"时才调 `_draw` ⇒ 有曲线正在揭示就必须请求重画，
-        // 否则那条线一帧都长不出来。
-        //
-        // ⚠️ **证据缺口（推断）**：原版 `process`（`0x4b83f0`）里只有
-        // `ObstacleDrawer::update` ×2 + `get_team_overview`，**没有** `queue_redraw` 的直接调用，
-        // 所以"谁让平面每帧重画"**没解出来**。本类按"还有该喂没喂的点就重画"补上
-        // （判据与那个死角见 `has_revealing_function` 的文档），档位：我方选择。
+        self.base_mut().queue_redraw();
         if self.has_revealing_function() {
             self.reveal_redraws += 1;
-            self.base_mut().queue_redraw();
         }
+        if let Some(drawer) = self.obstacle_drawer.as_mut() {
+            drawer.bind_mut().begin_frame();
+        }
+        let count = self.plane.partial_updates.len();
+        if count == 0 {
+            return;
+        }
+        let size = self.base().get_size();
+        self.obstacle_update_total += gp::flush_obstacle_updates(
+            &mut self.plane.partial_updates,
+            || {
+                if !self.game_client_present {
+                    return None;
+                }
+                Some((self.obstacle_drawer.as_mut()?.bind_mut(), self.mirror_x))
+            },
+            |drawer, rect, flip| {
+                drawer.update_rect(size, rect, flip);
+            },
+        ) as i64;
+        self.flushed_total += count as i64;
+        self.dirty_redraws += 1;
     }
 
     /// `_draw`：原版 `GraphwarPlane::draw`（vaddr `0x4b5df0`）。
@@ -2184,9 +2067,7 @@ impl IControl for GraphwarPlane {
         // **我方兜底**（原版无此分支）：尺寸还没定下来（树外 / 第一次 `_draw` 之前
         // `get_size()` 可能是 0）时退回导出属性，否则 `_transform` 会把整条线缩成 0。
         let s = if s > 0.0 { s } else { self.board_scale as f32 };
-        // 原版 `flip`（镜像 x）来自 `get_team_overview` 的位组合；本类还没有那条接线 ⇒
-        // 用导出属性 `mirror_x` 当替身（**我方选择**）。`flip_y` 是另一件事（y 取负，
-        // 原版**永远**取负），只为本类复现工具留的开关。
+        // 实机路径从 LiveGameClient::team_overview 取镜像位，独立探针可直接设置。
         let flip = self.mirror_x;
         let (sx, sy) = board_scale_xy(s, flip, self.flip_y);
         let draw_fill = self.board_fill;
@@ -2270,6 +2151,31 @@ impl IControl for GraphwarPlane {
     }
 }
 
+impl GraphwarPlane {
+    /// Linux 0x4be3e0，0x4b829b 从加圆与挖洞的同一回调传入完整事件。
+    fn obstacle_partial_update_event(&mut self, event: &crate::graphwar_event_queue::QueuedEvent) {
+        self.plane.partial_updates.push(gp::queued_obstacle_rect(event));
+    }
+
+    pub(crate) fn sync_obstacle_events(
+        &mut self,
+        data: std::sync::Arc<std::sync::Mutex<crate::graphwar_obstacle_manager::GraphwarObstacleData>>,
+        events: &[crate::graphwar_event_queue::QueuedEvent],
+    ) {
+        if let Some(drawer) = self.obstacle_drawer.as_mut() {
+            drawer.bind_mut().bind_live_data(data);
+        }
+        for event in events {
+            if matches!(event, crate::graphwar_event_queue::QueuedEvent::ClearObstacles) {
+                // 0x4b8010。清障碍只重置待刷新范围，不能在这里清弹道和特效。
+                gp::reset_partial_updates(&mut self.plane.partial_updates);
+            } else {
+                self.obstacle_partial_update_event(event);
+            }
+        }
+    }
+}
+
 #[godot_api]
 impl GraphwarPlane {
     /// 活体对局挂载入口：开启剪裁、按原版顺序挂载三个子控件并配置相对层序与障碍及曲线绘制层。
@@ -2327,8 +2233,7 @@ impl GraphwarPlane {
             obs.set_z_index(plane_z + gp::Z_OFFSET_OBSTACLE);
         }
 
-        self.plane.partial_updates.clear();
-        self.plane.partial_updates.push(gp::FULL_CANVAS_RECT);
+        gp::reset_partial_updates(&mut self.plane.partial_updates);
         self.sync_live_drawer_sizes();
         self.live_drawers_ready()
     }
@@ -2381,8 +2286,7 @@ impl GraphwarPlane {
         if let Some(mut fx) = self.effect_drawer.clone() {
             fx.call("clear_effects", &[]);
         }
-        self.plane.partial_updates.clear();
-        self.plane.partial_updates.push(gp::FULL_CANVAS_RECT);
+        gp::reset_partial_updates(&mut self.plane.partial_updates);
         self.base_mut().queue_redraw();
     }
 
@@ -2403,8 +2307,7 @@ impl GraphwarPlane {
             return;
         };
         obs.call("clear_obstacles", &[]);
-        self.plane.partial_updates.clear();
-        self.plane.partial_updates.push(gp::FULL_CANVAS_RECT);
+        gp::reset_partial_updates(&mut self.plane.partial_updates);
         for i in 0..list.len() {
             let Some(item) = list.get(i) else { continue };
             let Ok(dict) = item.try_to::<VarDictionary>() else {
@@ -2450,9 +2353,7 @@ impl GraphwarPlane {
         if !gp::is_partial_update_tag(tag) {
             return PackedInt32Array::new();
         }
-        let rect = gp::obstacle_partial_update_rect(x, y, size);
-        self.plane.partial_updates.push(rect);
-        pixels_of(rect)
+        pixels_of(self.plane.on_obstacle_partial_update(tag, x, y, size))
     }
 
     /// 清空当前曲线登记表并同步移除对应玩家的线段节点。
@@ -2555,7 +2456,7 @@ impl GraphwarPlane {
     /// 返回：平面上现在有几个 `ObstacleDrawer` 子节点（`0` / `1`）。
     ///
     /// **为什么是显式调用而不是 `ready` 里自动建**：见字段 `obstacle_drawer` 的注释
-    /// （既有脚本断言过子节点数）。建完由 [`GraphwarPlane::process`] 每帧刷 2 次。
+    /// 建完由 [`GraphwarPlane::process`] 按实际矩形队列刷新。
     #[func]
     fn build_obstacle_drawer(&mut self) -> i64 {
         if self.obstacle_drawer.is_some() {
@@ -2859,11 +2760,8 @@ impl GraphwarPlane {
 
     /// 注入一条函数的采样点。
     ///
-    /// ⚠️ **这不是原版 `GraphwarPlane` 的方法**：原版这三件事分别属于
-    /// `GraphwarFunctionManager::set_function_points`（`0x456810`）、
-    /// `set_function_active_tick`（`0x456b80`）与队色（`GraphwarDrawUtil::get_team_overview`，
-    /// `0x4be6e0`，`draw` 里调 2 次）。那个模块**还没有 `src/` 文件**，而本轮只许改这个文件 ⇒
-    /// 先在这里放一份最小存储 + 入口，好让原版**唯一的**喂点路径能真的跑起来（§41.4）。
+    /// 探针可直接注入点、起飞 tick 和线色。实机由函数表与颜色表提供。
+    /// [`crate::graphwar_draw_util::GraphwarDrawUtil`] 只计算视角相关的四个布尔值。
     ///
     /// * `points`：**扁平 f64 数组** `[x0, y0, x1, y1, …]`。原版的点是 `(f64, f64)`（16 B/点，
     ///   `x` 在 `+0`、`y` 在 `+8`）——用 f64 而不是 `PackedVector2Array` 是为了不在入口就掉精度；
@@ -3171,7 +3069,7 @@ impl GraphwarPlane {
         n
     }
 
-    /// 原版 `ready` 会按顺序订阅的 3 个事件名（`READY_EVENTS`）——**本类没订**，只读名字。
+    /// 实机经客户端订阅的三个障碍事件名，顺序见 `0x4b7a70`。
     #[func]
     fn ready_event_names(&self) -> PackedStringArray {
         let mut out = PackedStringArray::new();
@@ -3196,7 +3094,7 @@ impl GraphwarPlane {
     /// ```text
     /// size = Control::get_size()                ; 槽 0x9bb000 → thunk 0x8925f0 ('Control','get_size')
     /// 3 × child(+0xc8/+0xe0/+0xf8).set_size(size)  ; 槽 0x9bc0c8 → thunk 0x8910e0 ('Control','set_size')
-    /// partial_updates = vec![PixelRect::default()] ; +0x50(cap)/+0x58(ptr)/+0x60(len) 重置
+    /// partial_updates = vec![FULL_CANVAS_RECT] ; +0x50(cap)/+0x58(ptr)/+0x60(len) 重置
     /// ```
     ///
     /// ⚠️ **`queue_redraw()` 是我方接线**：原版 `0x4bddb0` 的 12 个调用目标里**没有** `queue_redraw`
@@ -3212,10 +3110,9 @@ impl GraphwarPlane {
         if self.live_mounted {
             // 活体模式：同步原始三子控件与障碍层矩形，曲线容器保持零尺寸，重置满幅脏矩形。
             self.sync_live_drawer_sizes();
-            self.plane.partial_updates.clear();
-            self.plane.partial_updates.push(gp::FULL_CANVAS_RECT);
+            gp::reset_partial_updates(&mut self.plane.partial_updates);
         } else {
-            // 独立单测模式：保持既有的按前三子节点同步尺寸与零矩形重置行为。
+            // 独立探针同步三个曲线槽，复位为全幅矩形。
             let children = self
                 .plane
                 .function_drawers
@@ -3257,7 +3154,7 @@ impl GraphwarPlane {
         self.process_calls
     }
 
-    /// 累计"刷了障碍绘制器几次"（每帧 `OBSTACLE_DRAWER_UPDATES_PER_FRAME` = 2 次）。
+    /// 实际调用障碍绘制器的累计次数。
     #[func]
     fn obstacle_update_total(&self) -> i64 {
         self.obstacle_update_total
@@ -3480,19 +3377,20 @@ mod tests {
 
     /// 脏矩形的换算与手算一致，且**只接受两个 tag**。
     #[test]
-    fn partial_update_rect_matches_the_hand_computed_pixels() {        // (5, 5) → (600, 400)；半径 = size*1000/50 = 1.5*20 = 30。
+    fn partial_update_rect_matches_the_hand_computed_pixels() {
+        // (5, 5) → (600, 400)；半宽 = ceil(1.5)*20 = 40。
         let mut plane = gp::PlaneIntent::new();
         let r = plane.on_obstacle_partial_update(gp::ENTITY_TAG_A, 5.0, 5.0, 1.5);
         assert_eq!(
             r,
             PixelRect {
-                min_x: 570,
-                min_y: 370,
-                max_x: 630,
-                max_y: 430
+                min_x: 560,
+                min_y: 360,
+                max_x: 640,
+                max_y: 440
             }
         );
-        assert_eq!((r.width(), r.height()), (60, 60), "正方形，不是圆");
+        assert_eq!((r.width(), r.height()), (80, 80), "0x4be41f");
         assert_eq!(plane.partial_updates.len(), 1);
         // 第二个合法 tag 也收。
         plane.on_obstacle_partial_update(gp::ENTITY_TAG_B, -5.0, -5.0, 0.5);
@@ -3515,15 +3413,14 @@ mod tests {
         assert!(plane.ready, "ready_plan() 会把标志置 true");
     }
 
-    /// `process_plan()` 说每帧刷 2 次、读一次队色；本类只用了那个 2。
     #[test]
-    fn process_plan_reports_two_obstacle_updates_per_frame() {
-        let plane = gp::PlaneIntent::new();
-        assert_eq!(
-            plane.process_plan(),
-            (gp::OBSTACLE_DRAWER_UPDATES_PER_FRAME, true)
-        );
-        assert_eq!(gp::OBSTACLE_DRAWER_UPDATES_PER_FRAME, 2);
+    fn process_plan_counts_rectangles_instead_of_static_call_sites() {
+        let mut plane = gp::PlaneIntent::new();
+        assert_eq!(plane.process_plan(), (0, false));
+        for count in 1..=3 {
+            plane.on_obstacle_partial_update(gp::ENTITY_TAG_A, 0., 0., 0.5);
+            assert_eq!(plane.process_plan(), (count, true));
+        }
     }
 
     // -----------------------------------------------------------------------
