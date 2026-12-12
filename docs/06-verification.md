@@ -305,3 +305,24 @@ cargo test --offline --test life_team_truth --test computer_player_truth --test 
 cargo test --offline --lib turn_captures_handles_and_worker_copies_current_state
 cargo test --offline --features gdext-bindings --test wave4_slice3a_truth replay_life_events
 ```
+
+## 19. 函数键盘、输入框与后端回调
+
+在仓库根执行。原版运行需要本地 `.reference/game/Graphwar.pck`、Linux 动态库及 `.reference/godot/` 下的 Godot 4.7.2。先确保客户端已完成资源导入，原版日志器还需要本机套接字权限。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home"
+export CARGO_TARGET_DIR="$CARGO_HOME/target"
+P=.reference/venv/bin/python
+"$P" tools/function_button_oracle.py --check
+cargo test --offline --test function_button_truth --test last_five
+cargo test --offline --features gdext-bindings --test function_button_truth
+cargo test --release --offline --features gdext-bindings --test function_button_truth
+cargo build --offline --features gdext-bindings
+cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
+"$P" tools/function_button_live.py
+```
+
+〔观测〕`tools/function_button_oracle.py` 执行固定哈希 Linux ELF 的 `ready` 片段，包括通道构造、两套管理器、真实 `pressed` / 长按循环和发送、接收函数。`fixtures/function_button_truth.jsonl` 包含三种树的路径与引用计数、1,299 组回调序列、单独的长按与回车链。在两次处理 `fire` 之间改变缓存文本，可区分调用时取值和延迟取值。Godot 类型、借用守卫与部分引擎方法由探针提供，客户端在 `0x516ad0` / `0x516510` 的入口截获。`force_update_cb` 在实际更新回调返回时截断，偏移标签的排版不在该探针内。
+
+〔观测〕`tools/function_button_live.py` 检查原版库和 PCK 的哈希，用同一份 `tools/function_button_live.gd` 实例化两边主场景。禁用根节点的逐帧处理以隔离信号与延迟调用。原版 `PlayScreen` 有 58 颗 `GraphwarButton`，47 种非空普通键。1,238 组单键与连续键在触发当下和随后两帧分别比较文本、光标，另测回车后的焦点。这里只比较两端的引擎观测值。启用逐帧处理、真实服务端和绘制器的整端回归见 `client/tools/selftest.gd` 的 `play_screen` 组。

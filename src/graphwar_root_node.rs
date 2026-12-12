@@ -2984,18 +2984,20 @@ use godot::prelude::*;
 use crate::_scaffold::player_config_file::{GodotPlayerConfigEnv, GodotPlayerConfigFile};
 use crate::_scaffold::protocol::Broadcast;
 use crate::button_manager::ButtonManager;
+use crate::function_button_manager::FunctionButtonManager;
+use crate::graphwar_button::GraphwarButton;
 use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use crate::graphwar_audio_control::{
     godot_host::{ActiveFunctionSnapshot, GodotAudioControl},
     GraphwarAudioControl, SoundSlot, HUMM_PAUSED_SENTINEL, HUM_BUFFER_LENGTH, HUM_MIX_RATE,
     MASTER_BUS, MUTE_BUTTON_NODE, PCM_FULL_SCALE, SFX_HUMM,
 };
-use crate::graphwar_backend::{BackendProcessHost, GraphwarBackend};
+use crate::graphwar_backend::{BackendButtonAction, BackendProcessHost, GraphwarBackend};
 use crate::graphwar_campaign_control::{
     level_info_by_key, CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl,
     JoinLevelTimeDisplay, LiveCampaignControl, CAMPAIGN_LEVEL_COUNT,
 };
-use crate::graphwar_function_input::GraphwarFunctionInput;
+use crate::graphwar_function_input::{GraphwarFunctionInput, InputTurn};
 use crate::graphwar_game_client::live_runtime::{
     LiveAudioEvent, LiveClientMode, LiveEffectSpawn, LiveGameClient,
 };
@@ -3158,6 +3160,12 @@ impl CampaignLevelNodes for NoopCampaignNodes {
     }
 }
 
+/// FFI 接缝。输入信号可能发生在根节点持有客户端可变借用时，按触发顺序暂存文本。
+enum FunctionRequest {
+    Update(String),
+    Fire(String),
+}
+
 /// 供命令总线执行完毕后在 `GraphwarRootNode` 主体上直接落地的实时运行期操作。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RootRuntimeOp {
@@ -3179,49 +3187,6 @@ enum RootRuntimeOp {
     CheckSaveLevel,
     StartGame,
     FireFunction,
-    KeypadKey(String),
-}
-
-fn is_play_keypad_command(cmd: &str) -> bool {
-    matches!(
-        cmd,
-        "C" | "π"
-            | "e"
-            | "0"
-            | "1"
-            | "2"
-            | "3"
-            | "4"
-            | "5"
-            | "6"
-            | "7"
-            | "8"
-            | "9"
-            | "."
-            | "("
-            | ")"
-            | "+"
-            | "-"
-            | "*"
-            | "/"
-            | "^"
-            | "x"
-            | "y"
-            | "y'"
-            | "abs("
-            | "ln("
-            | "sqrt("
-            | "sin("
-            | "cos("
-            | "tan("
-            | "exp("
-            | "⌫"
-            | "⌦"
-            | "←"
-            | "→"
-            | "⇤"
-            | "⇥"
-    )
 }
 
 /// 将 `GraphwarBackend::process` 接到 `GraphwarRootNode` 的实时客户端与本地房源广播上。
@@ -3850,10 +3815,6 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
             "fire" => {
                 self.runtime_ops.push(RootRuntimeOp::FireFunction);
             }
-            other if is_play_keypad_command(other) => {
-                self.runtime_ops
-                    .push(RootRuntimeOp::KeypadKey(other.to_owned()));
-            }
             _ => {
                 self.actions
                     .push(AppBridgeAction::BackendButton(cmd.to_owned()));
@@ -4004,9 +3965,9 @@ pub struct GraphwarRootNode {
     play_plane: Option<Gd<GraphwarPlane>>,
     play_func_input: Option<Gd<GraphwarFunctionInput>>,
 
-    /// `GraphwarFunctionInput` 原生提交回调投递通道（避免跨 FFI 重入借用）。
-    func_fire_tx: Sender<String>,
-    func_fire_rx: Receiver<String>,
+    /// 原版更新和提交回调在引擎线程上依次触发。
+    function_tx: Sender<FunctionRequest>,
+    function_rx: Receiver<FunctionRequest>,
 
     /// 活体对局渲染同步状态（避免重复建节点/覆盖未完成的编辑文本/重放旧特效）。
     synced_entities: BTreeSet<u32>,
@@ -4016,16 +3977,15 @@ pub struct GraphwarRootNode {
     deferred_effects: Vec<LiveEffectSpawn>,
     last_effect_tick: u32,
     last_synced_function_events: u64,
-    last_sent_func_text: String,
-    last_local_turn_key: Option<(u32, u32, u32)>,
-    last_func_input_turn: Option<u32>,
     last_disconnect_reason: String,
     campaign_seed_counter: u64,
     backend_process_calls: i64,
     live_ticks_total: i64,
 
     /// 按钮管理器（原版 `ButtonManager`，在 `ready` 中先于 `PlayerScreenControl::load_items` 挂载）。
-    button_manager: Option<ButtonManager>,
+    button_manager: Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>,
+    /// 0x3a3aa8 写入 root +0x16c0。仅订阅 PlayScreen 的后代。
+    function_button_manager: Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>,
 
     /// 按钮命令发送端（交给 `ButtonManager` 闭包推入命令）。
     button_tx: Sender<String>,
@@ -4271,14 +4231,38 @@ impl GraphwarRootNode {
             let normal_tex = loader.get_function_mode_texture(0);
             let diffeq_tex = loader.get_function_mode_texture(1);
             drop(loader);
-            let fire_tx = self.func_fire_tx.clone();
+            // 0x3a54e0 先保存更新回调收到的原文。0x3a55e0 / 0x3a5620 各经
+            // 独立闭包转发 fire。发送端只保存命令触发时的文本，避免重借用根节点。
+            let make_fire = || {
+                let backend = Rc::clone(&self.backend);
+                let tx = self.function_tx.clone();
+                move |command: &str| {
+                    if let BackendButtonAction::FireFunction(expr) =
+                        backend.borrow().current_button_action(command)
+                    {
+                        let _ = tx.send(FunctionRequest::Fire(expr));
+                    }
+                }
+            };
             {
                 let mut input_bind = func_input.bind_mut();
                 input_bind.set_fx_textures(normal_tex, diffeq_tex);
-                input_bind.set_fire_callback(Box::new(move |text: &str| {
-                    let _ = fire_tx.send(text.to_owned());
+                let backend = Rc::clone(&self.backend);
+                let tx = self.function_tx.clone();
+                input_bind.set_update_callback(Box::new(move |text| {
+                    if let Some(expr) = backend.borrow_mut().update_function_text(text) {
+                        let _ = tx.send(FunctionRequest::Update(expr));
+                    }
                 }));
+                input_bind.set_fire_callback(Box::new(make_fire()));
                 input_bind.on_size_changed();
+            }
+            if self.function_button_manager.is_none() {
+                self.function_button_manager = Some(FunctionButtonManager::new(
+                    play_screen.clone().upcast::<Node>(),
+                    func_input.clone(),
+                    Box::new(make_fire()),
+                ));
             }
             self.play_func_input = Some(func_input);
         }
@@ -4341,20 +4325,12 @@ impl GraphwarRootNode {
         }
         let self_node = self.to_gd().upcast::<Node>();
         let tx = self.button_tx.clone();
-        let manager = ButtonManager::new::<crate::graphwar_button::GraphwarButton, _>(
+        self.button_manager = Some(ButtonManager::new(
             self_node,
-            |button| {
-                let tx_clone = tx.clone();
-                button.bind_mut().push_subscriber(Box::new(move |cmd: &str| {
-                    if !cmd.is_empty() {
-                        let _ = tx_clone.send(cmd.to_owned());
-                    }
-                }));
-            },
-        );
-        if manager.wired_button_count() > 0 {
-            self.button_manager = Some(manager);
-        }
+            Box::new(move |command| {
+                let _ = tx.send(command.to_owned());
+            }),
+        ));
     }
 
     /// 真场景模式下挂载 `LiveCampaignControl` 并立即执行 `load_current_level`（刷新 `level_0..=20` 可见性）。
@@ -4612,18 +4588,18 @@ impl GraphwarRootNode {
         self.deferred_effects.clear();
         self.last_effect_tick = 0;
         self.last_synced_function_events = 0;
-        self.last_sent_func_text.clear();
-        self.last_local_turn_key = None;
-        self.last_func_input_turn = None;
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().reset_for_match();
         }
         if let Some(input) = &mut self.play_func_input {
+            input.bind_mut().set_turn(None);
             input.bind_mut().set_text_and_sync(GString::new(), false);
             input
                 .bind_mut()
                 .sync_offset_label_for_expr(GString::new(), 0.0, 0.0, 0, 0, false);
         }
+        // 清场时的空文本刷新和上一客户端遗留的提交都不能跨局。
+        while self.function_rx.try_recv().is_ok() {}
     }
 
     fn stop_live_session(&mut self) {
@@ -5104,18 +5080,11 @@ impl GraphwarRootNode {
                     }
                 }
                 RootRuntimeOp::FireFunction => {
-                    let expr = self
-                        .play_func_input
-                        .as_ref()
-                        .map(|i| i.get_text().to_string())
-                        .unwrap_or_default();
-                    if let Some(client) = self.live_client.as_mut() {
+                    let action = self.backend.borrow().current_button_action("fire");
+                    if let (BackendButtonAction::FireFunction(expr), Some(client)) =
+                        (action, self.live_client.as_mut())
+                    {
                         let _ = client.send_function_fire(&expr);
-                    }
-                }
-                RootRuntimeOp::KeypadKey(key) => {
-                    if let Some(input) = &mut self.play_func_input {
-                        let _ = input.bind_mut().apply_button_command(GString::from(key.as_str()));
                     }
                 }
             }
@@ -5319,8 +5288,6 @@ impl GraphwarRootNode {
             turn_limit,
             turn_count,
             fn_events,
-            last_fired_expr,
-            local_turn,
             display_soldier,
             func_input_turn,
             entities,
@@ -5373,8 +5340,6 @@ impl GraphwarRootNode {
                 client.turn_limit(),
                 client.turn_count(),
                 client.function_event_counter,
-                client.last_fired_expression.clone(),
-                client.active_local_human_turn(),
                 client.active_display_soldier(),
                 client.function_input_turn_info(),
                 client.entities_snapshot(),
@@ -5560,83 +5525,21 @@ impl GraphwarRootNode {
             }
         }
 
-        // 2. 函数输入框、偏移标签与 FxTextureButton（对齐 GraphwarFunctionInput::process 规则）
-        let (func_active_soldier, func_is_local_human, func_target_text) = func_input_turn;
-        let _ = last_fired_expr;
-        let shooter_ent = func_active_soldier
-            .or_else(|| display_soldier.map(|(_pid, sid)| sid))
-            .and_then(|sid| entities.iter().find(|e| e.entity_id == sid));
-        let (sx, sy, steam, has_shooter) = match shooter_ent {
-            Some(e) => (e.pos_x, e.pos_y, i64::from(e.team), true),
-            None => (0.0, 0.0, 0, false),
-        };
-        let fmode_i64 = i64::from(func_mode.as_u8());
-
-        let mut edited_update_to_send: Option<String> = None;
+        // 输入节点自行处理回合切换与延迟刷新。这里仅提取当帧读取的对局数据。
         if let Some(input) = &mut self.play_func_input {
-            input.bind_mut().sync_fx_button(fmode_i64);
-            if !func_is_local_human {
-                if func_active_soldier.is_some() {
-                    let gexpr = GString::from(func_target_text.as_str());
-                    if input.get_text() != gexpr {
-                        input.bind_mut().set_text_and_sync(gexpr.clone(), true);
-                    }
-                    input.set_editable(false);
-                    if input.has_focus() {
-                        input.release_focus();
-                    }
-                    let text_len = input.get_text().len() as i32;
-                    input.set_caret_column(text_len);
-                    input.bind_mut().sync_offset_label_for_expr(
-                        gexpr,
-                        sx,
-                        sy,
-                        steam,
-                        fmode_i64,
-                        has_shooter,
-                    );
-                } else {
-                    input.set_editable(false);
-                    if input.has_focus() {
-                        input.release_focus();
-                    }
-                    input
-                        .bind_mut()
-                        .sync_offset_label(sx, sy, steam, fmode_i64, has_shooter);
-                }
-            } else {
-                let should_enable_for_new_turn = game_state == GameState::WaitingForFunctions
-                    && self.last_func_input_turn != Some(turn_count);
-                if should_enable_for_new_turn {
-                    self.last_func_input_turn = Some(turn_count);
-                    let gexpr = GString::from(func_target_text.as_str());
-                    if input.get_text() != gexpr {
-                        input.bind_mut().set_text_and_sync(gexpr, false);
-                    }
-                    self.last_sent_func_text = input.get_text().to_string();
-                    input.set_editable(false);
-                    input.set_editable(true);
-                    input.grab_focus();
-                }
-                if let Some((pid, sid)) = local_turn {
-                    let turn_key = (pid, sid, turn_count);
-                    if self.last_local_turn_key != Some(turn_key) {
-                        self.last_local_turn_key = Some(turn_key);
-                        self.last_sent_func_text = input.get_text().to_string();
-                    }
-                    let cur_text = input.get_text().to_string();
-                    if cur_text != self.last_sent_func_text {
-                        self.last_sent_func_text = cur_text.clone();
-                        edited_update_to_send = Some(cur_text);
-                    }
-                }
-                input
-                    .bind_mut()
-                    .sync_offset_label(sx, sy, steam, fmode_i64, has_shooter);
-            }
-        }
-        if let (Some(expr), Some(client)) = (edited_update_to_send, self.live_client.as_mut()) {
-            let _ = client.send_function_update(&expr);
+            let (active, local, text) = func_input_turn;
+            let shooter = active
+                .or_else(|| display_soldier.map(|(_, sid)| sid))
+                .and_then(|sid| entities.iter().find(|e| e.entity_id == sid))
+                .map(|e| (e.pos_x, e.pos_y, i64::from(e.team)));
+            input.bind_mut().set_turn(Some(InputTurn {
+                local,
+                number: turn_count,
+                waiting: game_state == GameState::WaitingForFunctions,
+                text: active.map(|_| text),
+                mode: i64::from(func_mode.as_u8()),
+                shooter,
+            }));
         }
 
         if let Some(play_node) = self.screens.get(GAME_SCREEN_NAME).cloned() {
@@ -6119,7 +6022,7 @@ impl INode for GraphwarRootNode {
         let player_config = GraphwarPlayerConfig::new(&mut cfg_file, &mut cfg_env);
         let (button_tx, button_rx) = mpsc::channel();
         let (lan_connect_tx, lan_connect_rx) = mpsc::channel();
-        let (func_fire_tx, func_fire_rx) = mpsc::channel();
+        let (function_tx, function_rx) = mpsc::channel();
         let broker_addr = std::env::var("GW2_BROKER_ADDR")
             .ok()
             .and_then(|s| s.trim().parse::<std::net::SocketAddr>().ok());
@@ -6154,8 +6057,8 @@ impl INode for GraphwarRootNode {
             live_server_port: 0,
             play_plane: None,
             play_func_input: None,
-            func_fire_tx,
-            func_fire_rx,
+            function_tx,
+            function_rx,
             synced_entities: BTreeSet::new(),
             synced_looks: HashMap::new(),
             synced_functions: HashMap::new(),
@@ -6163,14 +6066,12 @@ impl INode for GraphwarRootNode {
             deferred_effects: Vec::new(),
             last_effect_tick: 0,
             last_synced_function_events: 0,
-            last_sent_func_text: String::new(),
-            last_local_turn_key: None,
-            last_func_input_turn: None,
             last_disconnect_reason: String::new(),
             campaign_seed_counter: 0,
             backend_process_calls: 0,
             live_ticks_total: 0,
             button_manager: None,
+            function_button_manager: None,
             button_tx,
             button_rx,
             control_state: RootControlState::new(),
@@ -6240,22 +6141,18 @@ impl INode for GraphwarRootNode {
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
 
-        let mut pending = Vec::new();
-        while let Ok(cmd) = self.button_rx.try_recv() {
-            pending.push(cmd);
-        }
-        for cmd in pending {
-            let _ = self.dispatch_command_collecting_actions(&cmd, true);
-        }
-
-        let mut pending_fires = Vec::new();
-        while let Ok(expr) = self.func_fire_rx.try_recv() {
-            pending_fires.push(expr);
-        }
-        for expr in pending_fires {
+        // 按钮/回车的直接回调先取快照。0x3a6d7d 再消费普通命令，并由
+        // 0x3b2266 转发给同一个后端。长按 fire 会经过这两条独立路径。
+        while let Ok(request) = self.function_rx.try_recv() {
             if let Some(client) = self.live_client.as_mut() {
-                let _ = client.send_function_fire(&expr);
+                match request {
+                    FunctionRequest::Update(expr) => client.send_function_update(&expr),
+                    FunctionRequest::Fire(expr) => client.send_function_fire(&expr),
+                };
             }
+        }
+        while let Ok(cmd) = self.button_rx.try_recv() {
+            let _ = self.dispatch_command_collecting_actions(&cmd, true);
         }
 
         // 排空 GraphwarLanVBox 投递的远端 Join 请求，直接启动实时 Rust TCP 客户端。
@@ -6805,7 +6702,7 @@ impl GraphwarRootNode {
     fn button_manager_count(&self) -> i64 {
         self.button_manager
             .as_ref()
-            .map(|m| m.wired_button_count() as i64)
+            .map(|m| m.borrow().wired_button_count() as i64)
             .unwrap_or(0)
     }
 

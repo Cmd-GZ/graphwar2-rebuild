@@ -164,13 +164,13 @@ fn insertion_refreshes_via_force_update_cb() {
     assert_eq!(fi::intent_for_key('!', true), fi::InputIntent::Delegate);
 }
 
-/// 判据 8：提交路径**不清洗**文本。
+/// 判据 8：原生回调只收 fire，额外 GDScript 信号单独保留原文。
 ///
 /// 真值：`on_text_submitted` 的 ptrcall 实例 `0x427070` 在 `0x4270eb` 调
 /// `0x4f4250`，后者 `0x4f4269` 取 `"fire"`（`.rodata` `0x1b97c8`，长度 4）后
 /// `0x4f4275 call *0x20(%rax)`（dyn 回调）。整条路径上没有字符串变换。
 #[test]
-fn submit_path_passes_the_text_through_verbatim() {
+fn submit_separates_the_native_command_and_signal_payload() {
     assert_eq!(fi::submit_intent("sin( x )"), ("fire", "sin( x )"));
     assert_eq!(fi::submit_intent("π"), ("fire", "π"));
 }
@@ -245,7 +245,7 @@ fn four_exports_and_three_virtuals() {
 /// 判据 12：未知项必须写成未知（防止后人把推断当结论）。
 #[test]
 fn unknowns_are_declared() {
-    assert_eq!(fi::UNKNOWNS.len(), 6);
+    assert_eq!(fi::UNKNOWNS.len(), 3);
     for u in fi::UNKNOWNS.iter() {
         assert!(u.contains("未知") || u.contains("没有") || u.contains("未"));
     }

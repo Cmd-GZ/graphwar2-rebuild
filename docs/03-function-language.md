@@ -3,7 +3,7 @@
 输入框把文本交给 `MathFunction::new`。本页区分玩家输入、单个片段和已经构造好的前缀序列。三个入口接受的内容不同。
 
 - **解析与求值**由 `src/math_function.rs` 调用 `src/function_token.rs` 和 `src/polish_notation_converter.rs`。Linux 原版入口为解析 `0x4ed670`、递归求值 `0x4eb9d0`、去偏移 `0x4eb830`、简化 `0x4ebbe0` 和转文本 `0x4ec160`。
-- **输入框**：`src/graphwar_function_input.rs`（`GraphwarFunctionInput`，`LineEdit` 子类，仅做 28 条死键字符折叠与刷新期去空格）。
+- **输入框**见 `src/graphwar_function_input.rs`，屏幕键盘接线见 `src/function_button_manager.rs`。
 
 ## 1. Token 内存表示
 
@@ -101,11 +101,11 @@
 
 ## 6. 输入框行为（`graphwar_function_input.rs`）
 
-`GraphwarFunctionInput` 对文本仅做两处变换，其余全部交由 Godot 基类 `LineEdit` 或下游 `math_function` 处理（观测）：
+输入框有三个独立的入口。物理键盘、屏幕键盘和提交信号使用不同的处理路径。
 
 1. **键盘输入层（`gui_input` `0x4fedc0`）**：跳转表 `0x1c3d5c`（198 项，覆盖 `U+00B2..=U+0177`）将 28 个死键合成字母与上标折回 ASCII（`¹²³`→`123`、`·`→`.`、`ÂÊÎÔÛâêîôûĈĉĜĝĤĥĴĵŜŝŴŵŶŷ`→对应 ASCII 字母）。ASCII 字符不在表内，无字符白名单。`'^'` 在进表前有三次属性判断（具体条件未知）。
-2. **刷新层（`force_update_cb` `0x4f2200`）**：移除所有空格（`text.replace(' ', "")`）。提交回调 `on_text_submitted` 直接传递文本，不做变换。
-3. **Token 级编辑**：`move_caret_{left,right}` 与 `delete_token_{at,after}_caret` 通过循环调用基类 `delete_char_at_caret` 实现（具体步长计算逻辑未逐指令还原，未知）。
+2. **刷新与提交** [观测]。`force_update_cb` 在 `0x4f231c` 先将原文交给更新回调。`0x3a5570` 写入后端 `+0xe0` 的 String。`0x4f28dc` 的去空格发生在后面。回车回调 `0x4f4275` 只发出 `fire`，后端从缓存取文本，输入框随后重新取得焦点。
+3. **屏幕键盘** [观测]。左移与退格匹配光标前的函数名前缀，右移与向右删除匹配光标后的函数片段。按 5、4、3、2 个字符依次试，未命中再按单字符处理。`0x4f4410` 每次只排入一个字符的延迟退格。完整匹配表、末尾边界与命令例外见 [客户端](16-client.md) §32.2。
 4. **字号自适应与信号**：Windows COFF 符号 RVA `0x35b00`（`update_sizes`）证实字号按视口宽整数除 30、文本宽度按 `UTF-8 字节数 × 0.55f32` 估算超宽缩小；`ready` 连接根 Window 的 `size_changed` 与自身的 `text_changed`、`text_submitted`。
 
 ## 7. 离线差分验证

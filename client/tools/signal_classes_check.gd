@@ -322,6 +322,7 @@ func _check_function_input() -> void:
 	ok(int(inp.call("expression_emit_count")) == 1, "同一文本再发一次 text_changed ⇒ 不重复发信号")
 
 	# 输入框**不**做 π 规范化 / 不大写转小写（那是解析器的事）
+	edit.text = "PI + π"
 	inp.emit_signal("text_changed", "PI + π")
 	ok(String(inp.call("expression")) == "PI+π",
 		"PI 与 π 原样保留（π→n 在 MathFunction::new 里，不在输入框）")
@@ -330,12 +331,12 @@ func _check_function_input() -> void:
 	inp.call("on_size_changed")
 	ok(int(inp.call("size_changed_count")) == 1, "直接调 on_size_changed() ⇒ 计数 1（方法本身没问题）")
 
-	# --- 提交路径：文本**原样**交给回调 ---
+	# 0x4f4275 只传 fire。额外的 Callable 与信号保留 text_submitted 原文。
 	var hits_before: int = _callable_hits.size()
 	inp.emit_signal("text_submitted", " s in ( x ) ")
 	ok(int(inp.call("submit_count")) == 1, "emit_signal(\"text_submitted\") ⇒ on_text_submitted 被调到 1 次")
-	ok(String(inp.call("fire_captured")) == " s in ( x ) ",
-		"机制 3 原版形态：单 dyn 回调收到**带空格的原文**（实际 \"%s\"）" % inp.call("fire_captured"))
+	ok(String(inp.call("fire_captured")) == "fire",
+		"机制 3 原版形态：单 dyn 回调只收 fire（实际 \"%s\"）" % inp.call("fire_captured"))
 	ok(_callable_hits.size() == hits_before + 1
 			and String(_callable_hits[hits_before]) == " s in ( x ) ",
 		"机制 3 替代方案：GDScript 的 Callable 收到**带空格的原文**（实际 \"%s\"）"

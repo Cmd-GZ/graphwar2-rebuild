@@ -423,7 +423,7 @@ struct RecordingInputHost {
     offset_labels: Vec<String>,
     fx_modes: Vec<FunctionMode>,
     update_cbs: Vec<String>,
-    button_cbs: Vec<(&'static str, String)>,
+    button_cbs: Vec<&'static str>,
 }
 
 impl FunctionInputHost for RecordingInputHost {
@@ -473,8 +473,8 @@ impl FunctionInputHost for RecordingInputHost {
     fn on_update_callback(&mut self, text: &str) {
         self.update_cbs.push(text.to_owned());
     }
-    fn on_button_callback(&mut self, command: &'static str, text: &str) {
-        self.button_cbs.push((command, text.to_owned()));
+    fn on_button_callback(&mut self, command: &'static str) {
+        self.button_cbs.push(command);
     }
 }
 
@@ -1296,7 +1296,7 @@ fn function_input_ready_submit_process_editable_gating_and_fx_button_sync() {
 
     // on_text_submitted：原样派发 "fire" 并 grab_focus()
     core.on_text_submitted(" s in ( x ) ", &mut host);
-    assert_eq!(host.button_cbs, vec![("fire", " s in ( x ) ".to_owned())]);
+    assert_eq!(host.button_cbs, vec!["fire"]);
     assert_eq!(host.focus_grabs, 1);
 
     // 搭建活体管理器测 process 与 force_update_cb

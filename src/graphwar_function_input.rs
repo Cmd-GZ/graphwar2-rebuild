@@ -41,16 +41,12 @@
 //! ⇒ `fixtures/name_to_addr.tsv` 与本模块的反汇编**没有冲突**。
 //! 复核口径与一处**工具**冲突见 [`VERIFICATION_NOTE`]。
 //!
-//! # 全模块 17 个 x86 函数
+//! # 入口和处理顺序
 //!
-//! `docs/02-module-map.md` §18 A 表按 **2024-07-30 版**给出 15 个函数；本文件针对
-//! **2.0.60**。用「引用了本文件 `panic::Location`」这条硬证据定出 **13 个**，
-//! 另外 **4 个**没有任何 Location 锚（没有 panic 路径），靠**调用关系 + 虚拟方法注册链**
-//! 定位，档位 **推断（强）**。合计 17 条，见 [`FUNCTIONS`]。
+//! [`FUNCTIONS`] 收录含 Location 的入口及部分无锚助手。另有直接调用链
+//! 0x3f06b0 → 0x4f2010 / 0x4f31a0 / 0x4f53d0 等，见函数管理器探针。
 //!
-//! # 本轮的两个核心结论
-//!
-//! ## 1. 输入框到底有没有"预处理"？—— **只有一步：删空格**
+//! ## 1. 更新回调先收到原文，后续才去掉 ASCII 空格
 //!
 //! `force_update_cb`（`0x4f2200`）在 `0x4f28be`–`0x4f28dc` 调 `str::replace`
 //! （`0x502d20`；全二进制只有 3 个调用者，另两个在 `MathFunction::new`）：
@@ -98,10 +94,8 @@
 //! [0-9]*\.?[0-9]+|\(|\)|x|y'|y|\+|-|\*|/|\^|sqrt|log|abs|sin|cos|tan|ln|n|exp|e
 //! ```
 //!
-//! ⚠️ **推断**：这条模式交给的是**引擎**的 `RegEx`（Godot 4 `RegEx.new()`），
-//! 不是 Rust 的 `regex` crate —— `0x4ed898` 是 `call *0x9bc280(%rip)`，该槽是
-//! `R_X86_64_RELATIVE` → `0x7547f0`（GDExtension 接口包装器），不是本地 Rust 函数。
-//! 缺的证据：`0x7547f0` 对应的 `GDExtensionInterface` 成员名。
+//! `tools/math_function_oracle.py` 在无 Godot 的环境运行 0x4ed670，
+//! 匹配边界和词元输出见 `math_function.rs` 与 docs/03-function-language.md。
 //!
 //! # 键盘模型（`gui_input`）：28 个"死键合成 / 上标"字符折回 ASCII
 //!
@@ -141,21 +135,15 @@
 //! ⇒ "token 有多长"这个**判据本身**内联在四个方法里（各自调 `0x3e90f0` 若干次，
 //! 那是 `str`/`String` 的字符迭代辅助）。**T80 已解开**：判据是四张写死在立即数里的
 //! 字符串表（[`DELETE_TOKEN_TOKENS_AT_CARET`] / [`DELETE_TOKEN_TOKENS_AFTER_CARET`]），
-//! 见本文件第 7 节；`move_caret_*` 用的是同一套表（未逐条落码，见 UNKNOWNS 第 1 条）。
+//! 见本文件第 7 节。光标移动与同方向的删除共用匹配表。
 //!
-//! # 提交路径：`on_text_submitted` → 弱回调 `"fire"`
+//! # 提交路径
 //!
-//! `on_text_submitted` 的 ptrcall 实例（`0x427070`；方法体被内联进 gdext 的
-//! `handle_fallible_call` 单态化）在 `bind_mut()` 之后调 [`FN_CALL_FIRE`]（`0x4f4250`）：
-//!
-//! ```text
-//! 0x4270eb  call 4f4250                ; (self, 提交的文本)
-//! 0x4f425c  mov  [rdi+0x68],%rdi       ; 字段 0x68：一个 dyn 回调
-//! 0x4f4269  lea  "fire"(4),%rsi        ; .rodata 0x1b97c8
-//! 0x4f4275  call *0x20(%rax)           ; dyn Trait::call("fire", <文本>)
-//! ```
-//!
-//! ⇒ 提交文本**原样**交给回调，中间没有任何字符串变换。见 [`submit_intent`]。
+//! 观测：0x4f2200 读取 LineEdit 原文，0x4f231c 调用 +0x58 回调，
+//! 0x3a54e0 将文本写到后端 +0xe0。0x4270eb 调用 0x4f4250，后者
+//! 只传入四字节的 `fire`（0x4f4269..0x4f4275），随后调用 grab_focus(false)。
+//! 提交信号自带的 GString 在 0x4f42c8 释放。0x3a55e0 转调后端
+//! 0x514a10，此时才克隆缓存文本。见 tools/function_button_oracle.py。
 
 // ---------------------------------------------------------------------------
 // 1. 函数表
@@ -247,11 +235,11 @@ pub const FN_PROCESS: u64 = 0x4fd4_a0;
 /// 3. `0x425a20` 里 `0x425c04` 处 `call *0x9bb7c8` → `R_X86_64_RELATIVE` 槽
 ///    `0x9bb7c8` 的 addend = **`0x4fedc0`**。
 pub const FN_GUI_INPUT: u64 = 0x4fed_c0;
-/// 无锚助手：插入文本 + `call("force_update_cb")`。**推断（强）**。
+/// 观测：立即插入文本，延迟调用 `force_update_cb`。
 pub const FN_INSERT_TEXT: u64 = 0x4f43_20;
-/// 无锚助手：把提交的文本交给 `dyn` 回调的 `"fire"`。**推断（强）**。
+/// 观测：向 dyn 回调传 `fire`，再调用 `grab_focus`。
 pub const FN_CALL_FIRE: u64 = 0x4f42_50;
-/// 无锚助手：循环 N 次 `call("delete_char_at_caret")`。**观测**。
+/// 观测：循环 N 次 `call_deferred("delete_char_at_caret")`。
 pub const FN_DELETE_CHARS_AT_CARET: u64 = 0x4f44_10;
 
 /// 17 条函数记录（13 有锚 + 4 无锚），**按地址升序**。
@@ -333,16 +321,16 @@ pub const FUNCTIONS: [FunctionEntry; 17] = [
         span: 0xd0,
         name: None,
         marker: "FN_CALL_FIRE",
-        role: "把文本交给 dyn 回调的 \"fire\"（on_text_submitted 唯一的项目级调用）",
-        grade: Grade::Inferred,
+        role: "派发 fire，随后调用 grab_focus",
+        grade: Grade::Observed,
     },
     FunctionEntry {
         vaddr: FN_INSERT_TEXT,
         span: 0xf0,
         name: None,
         marker: "FN_INSERT_TEXT",
-        role: "插入文本 + call(\"force_update_cb\")",
-        grade: Grade::Inferred,
+        role: "立即插入文字，延迟刷新",
+        grade: Grade::Observed,
     },
     FunctionEntry {
         vaddr: FN_DELETE_CHARS_AT_CARET,
@@ -727,8 +715,7 @@ pub const REFRESH_PREFIX: &str = "force_update";
 /// `delete_token_at_caret`（`0x4f44c0`）与 `delete_token_after_caret`（`0x4f4a60`）
 /// 分别调它 4 / 5 次；`move_caret_*` 不用它。
 ///
-/// 档位：**观测**（循环 + 方法名 + 长度）；"N 等于 token 的字符数"是**推断**
-/// （缺：token 边界判据本身，见末尾"未知"）。
+/// 观测：原版回调调用次数与命中片段的字符数一致，见 function_button_truth。
 pub fn delete_chars_at_caret_plan(n: usize) -> Vec<&'static str> {
     vec![BACKSPACE_METHOD; n]
 }
@@ -853,10 +840,7 @@ pub fn intent_for_key(unicode: char, caret_condition: bool) -> InputIntent {
     }
 }
 
-/// 提交文本的意图：原样转给回调（`on_text_submitted` 的唯一可见副作用）。
-///
-/// 返回值 `(方法名, 文本)`；`"fire"` 字面量在 `0x1b97c8`（长度 4）。
-/// 档位：**观测**（调用点）；"那个 dyn 回调是谁"是**推断**。
+/// 第一项是原生回调命令（0x4f4269），第二项仅供额外的 GDScript 信号回传。
 pub fn submit_intent(text: &str) -> (&'static str, &str) {
     ("fire", text)
 }
@@ -932,7 +916,7 @@ pub const DELETE_TOKEN_TOKENS_AT_CARET: [(usize, &[&str]); 4] = [
 pub const DELETE_TOKEN_TOKENS_AFTER_CARET: [(usize, &[&str]); 4] = [
     (5, &["sqrt("]),
     (4, &["abs(", "sin(", "cos(", "tan(", "exp(", "sqrt", "qrt("]),
-    (3, &["ln(", "qrt", "bs(", "in(", "os(", "an(", "xp(", "rt("]),
+    (3, &["ln(", "abs", "sin", "cos", "tan", "exp", "qrt", "bs(", "in(", "os(", "an(", "xp(", "rt("]),
     (2, &["n(", "ln", "bs", "in", "os", "an", "xp", "rt", "s(", "p(", "t("]),
 ];
 
@@ -963,10 +947,11 @@ pub fn token_len_at_caret(text: &str, caret: usize) -> usize {
 ///
 /// 档位：**观测**。与 [`token_len_at_caret`] 的差别有两处（都是指令给的）：
 /// 门槛是 `caret + n <= len`（`0x4f4b93` 那一族 `cmp/jb`），表里多一组"半截后缀"。
-/// `caret >= len` 时原版**直接结束**（`0x4f4f97 cmp rbx,r14 ; jbe`）⇒ 这里返回 0。
+/// `0x4f4f97` 比较的是 UTF-8 字节数，列号与下方的候选片段按字符计。
+/// 因此非 ASCII 文本末尾仍可能要求向右一列再退格，见 function_button_truth。
 pub fn token_len_after_caret(text: &str, caret: usize) -> usize {
     let chars: Vec<char> = text.chars().collect();
-    if caret >= chars.len() {
+    if caret >= text.len() {
         return 0;
     }
     for (n, tokens) in DELETE_TOKEN_TOKENS_AFTER_CARET.iter() {
@@ -999,7 +984,7 @@ impl Buffer {
     ///
     /// 体：`caret + n <= len` 判定 → [`token_len_after_caret`] → caret 右移 `n`
     /// （`0x4f4fcf inc ebp` + `call *0x9bc318 -> 0x8b8830`）→ 退格 `n` 次
-    /// （`0x4f4fee call 0x4f4410`，它只删左侧）。`caret` 已在末尾（`0x4f4f97`）⇒ 什么都不做，返回 0。
+    /// （`0x4f4fee call 0x4f4410`，它只删左侧）。仅当列号达到字节数才会提前返回。
     ///
     /// 档位：**观测**。
     pub fn delete_token_after_caret(&mut self) -> usize {
@@ -1017,19 +1002,9 @@ impl Buffer {
 // ---------------------------------------------------------------------------
 
 /// 未解清单。写文档时照抄。
-pub const UNKNOWNS: [&str; 6] = [
-    "token 边界判据（第 1 条）：**T80 已解开** —— 八张立即数表见 \
-`DELETE_TOKEN_TOKENS_AT_CARET` / `DELETE_TOKEN_TOKENS_AFTER_CARET`。残留未知两项：\
-①`0x3e90f0` 取切片时按 **char** 还是按 **byte** 下标（表全是 ASCII ⇒ 结果相同，\
-但非 ASCII 文本下两者会分叉，缺一条非 ASCII 的运行时观测）；②`0x4f4410` 命中后 caret 的\
-最终位置（`delete_char_at_caret` 是引擎侧，未见其返回值）。",
+pub const UNKNOWNS: [&str; 3] = [
     "`'^'` 的附加条件：gui_input 0x4feeeb–0x4fef06 三次读引擎属性（字符串 \"upcast_ref\" \
 经 0x407350）后与 '^' 比较，条件语义未知（shift？键盘布局？caret 是否为空？）。",
-    "FN_CALL_FIRE 的 dyn 回调类型：[rdi+0x68] / [rax+0x20] 是个弱引用 trait 对象；\
-weak_caller 模块有同类 idiom，但没有证据把它钉死。",
-    "move_caret_end / move_caret_home / insert_text_at_caret / delete_chars_at_caret / clear \
-在旧 ELF 名字表里未定为独立函数体，要么被内联进调用者，要么只以 gdext Callable 形式存在。\
-update_sizes 已由 Windows COFF 独立符号 RVA 0x35b00 确认，数值体和节点调用见同名函数。",
     "FN_REGISTER_A..E 的表归属：T80 把 **A/B 定成 methods / constants 这一对**（同一个 3 指令 \
 thunk `0x40e670` 先 `call *0x9bb620`(A) 再 `jmp *0x9bb628`(B)；arm64 每类恰好两条 \
 `ImplementsGodotApi::__register_methods` / `__register_constants`，methods 地址更低）。\
@@ -1685,7 +1660,7 @@ mod tests {
                     4,
                     &["abs(", "sin(", "cos(", "tan(", "exp(", "sqrt", "qrt("][..]
                 ),
-                (3, &["ln(", "qrt", "bs(", "in(", "os(", "an(", "xp(", "rt("][..]),
+                (3, &["ln(", "abs", "sin", "cos", "tan", "exp", "qrt", "bs(", "in(", "os(", "an(", "xp(", "rt("][..]),
                 (
                     2,
                     &["n(", "ln", "bs", "in", "os", "an", "xp", "rt", "s(", "p(", "t("][..]
@@ -1830,8 +1805,8 @@ mod node_class {
 //! | `gui_input` 的 28 条折叠 | 跳转表 `0x1c3d5c`，198 项里 28 项不落默认 | 调 [`graphwar_function_input::intent_for_key`]（同一张表） | **观测** |
 //! | `'^'` 的附加条件 | `0x4feeeb`–`0x4fef06` 三次读引擎属性，**语义未知** | `#[export] caret_condition : bool` 显式暴露，默认 `false` | 条件**未知**（缺那三次读的语义） |
 //! | token 边界（`delete_token_*` 的 N） | 四张立即数表（5/4/3/2 字符），见 `DELETE_TOKEN_TOKENS_*` | 调 `token_len_at_caret` / `token_len_after_caret`（同一份表） | **观测** |
-//! | `process` 那 6.4 KB | 两次 `call("force_update_cb")` + 与 `graphwar_game_client` 交互 | 只做"每帧 `force_update_cb`"，game_client 那半**没接** | 交互**未做** |
-//! | 提交路径 | `[+0x68]` 的 dyn 回调 `"fire"`，文本**原样** | 同（`Option<Box<dyn FnMut(&str)>>`），文本原样 | **观测** |
+//! | `process` | 区分本地新回合与只读同步 | 根传入回合快照，节点执行 `process_turn` | **观测**（分支与调用顺序），快照传递为桥接 |
+//! | 提交路径 | `[+0x68]` 的 dyn 回调只收 `"fire"` | 后端从更新回调缓存取文本 | **观测** |
 //!
 //! # 怎么打开 / 契约
 //!
@@ -1918,11 +1893,10 @@ pub struct GraphwarFunctionInput {
     /// 最近一次去空格之后的表达式（原版 `force_update_cb` 的中间结果）。
     expression: GString,
 
-    /// **机制 3 的原版形态**：`[self+0x68]` 是**一个** dyn 回调（`mov [rdi+0x68],%rdi`）。
-    ///
-    /// 原版调它时按名字传 `"fire"`（`lea "fire"(4)` + `call *0x20(%rax)`）—— 名字派发是
-    /// gdext 弱引用 trait 对象的形态；本文件只保留"一个可换的回调"这一条语义。
+    /// +0x68/+0x70。根节点在 0x3a3423 安装 vtable 0x951320。
     fire_native: Option<Box<dyn FnMut(&str)>>,
+    /// 0x4f231c 通过 +0x58/+0x60 把未经修改的文本传给根节点闭包。
+    update_native: Option<Box<dyn FnMut(&str)>>,
 
     /// 探针闭包写到这儿（闭包不能借 `self`，见 `graphwar_button.rs` §坑 3）。
     native_capture: Rc<RefCell<Vec<String>>>,
@@ -1952,6 +1926,117 @@ pub struct GraphwarFunctionInput {
     fx_textures: (Option<Gd<Texture2D>>, Option<Gd<Texture2D>>),
     /// 上一次写入 `FxTextureButton` 的函数模式，避免重复替换图标。
     last_fx_mode: Option<u8>,
+    turn: Option<InputTurn>,
+    last_turn_number: Option<u32>,
+}
+
+/// 回合状态由根节点从 LiveGameClient 取出。None 表示没有在场士兵，
+/// Some("") 表示有士兵但尚未输入。响应顺序见 0x4fdc87..0x4fe1ea。
+pub struct InputTurn {
+    pub local: bool,
+    pub number: u32,
+    pub waiting: bool,
+    pub text: Option<String>,
+    pub mode: i64,
+    pub shooter: Option<(f64, f64, i64)>,
+}
+
+impl finput::FunctionInputHost for GraphwarFunctionInput {
+    fn connect_root_size_changed(&mut self, handler: &'static str) {
+        self.connect_input_signal("size_changed", handler);
+    }
+
+    fn connect_self_signal(&mut self, signal: &'static str, handler: &'static str) {
+        self.connect_input_signal(signal, handler);
+    }
+
+    fn get_text(&self) -> String {
+        self.base().get_text().to_string()
+    }
+
+    fn set_text(&mut self, text: &str) {
+        self.base_mut().set_text(&GString::from(text));
+    }
+
+    fn insert_text_at_caret(&mut self, text: &str) {
+        self.base_mut().insert_text_at_caret(&GString::from(text));
+    }
+
+    fn set_editable(&mut self, editable: bool) {
+        self.base_mut().set_editable(editable);
+    }
+
+    fn grab_focus(&mut self) {
+        self.base_mut().grab_focus();
+    }
+
+    fn move_caret_end(&mut self) {
+        GraphwarFunctionInput::move_caret_end(self);
+    }
+
+    fn accept_event(&mut self) {
+        self.base_mut().accept_event();
+    }
+
+    fn queue_redraw(&mut self) {
+        self.base_mut().queue_redraw();
+    }
+
+    fn call_deferred(&mut self, method: &'static str) {
+        self.base_mut().call_deferred(method, &[]);
+    }
+
+    fn set_font_size_override(&mut self, font_size: i32) {
+        self.base_mut().add_theme_font_size_override("font_size", font_size);
+    }
+
+    fn set_offset_label_text(&mut self, text: &str) {
+        if let Some(mut label) = self.find_sibling_offset_label() {
+            label.set_text(&GString::from(text));
+        }
+    }
+
+    fn set_fx_button_icon_mode(&mut self, mode: FunctionMode) {
+        self.sync_fx_button(mode as i64);
+    }
+
+    fn on_update_callback(&mut self, text: &str) {
+        if let Some(update) = self.update_native.as_mut() {
+            update(text);
+        }
+    }
+
+    fn on_button_callback(&mut self, command: &'static str) {
+        if let Some(callback) = self.fire_native.as_mut() {
+            callback(command);
+        }
+    }
+}
+
+impl GraphwarFunctionInput {
+    pub fn set_turn(&mut self, turn: Option<InputTurn>) {
+        if turn.is_none() {
+            self.last_turn_number = None;
+        }
+        self.turn = turn;
+    }
+
+    fn connect_input_signal(&mut self, signal: &'static str, handler: &'static str) {
+        let callable = self.to_gd().callable(handler);
+        let err = if signal == "size_changed" {
+            let mut root = self.base().get_tree().get_root()
+                .expect("GraphwarFunctionInput::ready requires the root Window");
+            root.connect(signal, &callable)
+        } else {
+            self.base_mut().connect(signal, &callable)
+        };
+        if err == godot::global::Error::OK {
+            self.wired += 1;
+        } else {
+            godot_warn!("GraphwarFunctionInput::ready 连接 {signal} 失败: {err:?}");
+            self.connect_errors.push(format!("{signal}: {err:?}"));
+        }
+    }
 }
 
 #[godot_api]
@@ -1962,6 +2047,7 @@ impl ILineEdit for GraphwarFunctionInput {
             caret_condition: false,
             expression: GString::new(),
             fire_native: None,
+            update_native: None,
             native_capture: Rc::new(RefCell::new(Vec::new())),
             fire_callables: Vec::new(),
             callable_capture: Rc::new(RefCell::new(Vec::new())),
@@ -1980,6 +2066,8 @@ impl ILineEdit for GraphwarFunctionInput {
             wired: 0,
             fx_textures: (None, None),
             last_fx_mode: None,
+            turn: None,
+            last_turn_number: None,
         }
     }
 
@@ -1991,33 +2079,20 @@ impl ILineEdit for GraphwarFunctionInput {
     fn ready(&mut self) {
         self.ready_calls += 1;
 
-        let myself = self.to_gd();
-        for (signal, handler) in finput::SIGNAL_WIRING {
-            let callable = myself.callable(handler);
-            let err = if signal == "size_changed" {
-                let mut root = self.base().get_tree().get_root()
-                    .expect("GraphwarFunctionInput::ready requires the root Window");
-                root.connect(signal, &callable)
-            } else {
-                self.base_mut().connect(signal, &callable)
-            };
-            if err == godot::global::Error::OK {
-                self.wired += 1;
-            } else {
-                godot_warn!("GraphwarFunctionInput::ready 连接 {signal} 失败: {err:?}");
-                self.connect_errors.push(format!("{signal}: {err:?}"));
-            }
-            if signal == "size_changed" {
-                self.update_sizes();
-            }
-        }
+        let width = self.base().get_size().x;
+        let viewport = self.base().get_viewport_rect().size.x;
+        finput::FunctionInputCore::new().ready(width, viewport, self);
     }
 
-    /// `_process`：原版 `0x4fd4a0`（6.4 KB）里**已确认**的那部分 —— 两次
-    /// `call("force_update_cb")`。与 `game_client` 的数据流（`docs/16` §17 的未知项）**没接**。
+    /// 0x4fd4a0。本地回合持续编辑时不覆盖输入，刷新只由文本变化和换回合触发。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
-        self.force_update_cb();
+        let Some(turn) = self.turn.take() else { return };
+        self.sync_fx_button(turn.mode);
+        let mut last = self.last_turn_number;
+        finput::process_turn(self, &mut last, turn.number, turn.waiting, turn.local, turn.text.as_deref());
+        self.last_turn_number = last;
+        self.turn = Some(turn);
     }
 
     /// 活体按键拦截：采用完整 43 项脱字符/上标表与死键脱字符判定，不处理上下方向键历史浏览。
@@ -2046,6 +2121,87 @@ impl ILineEdit for GraphwarFunctionInput {
     }
 }
 
+// 0x3f06b0 borrows the input only for the eight editing branches. The
+// deferred calls must outlive the mutable Gd guard (text_changed can reenter).
+impl crate::function_button_manager::FunctionButtonInput for Gd<GraphwarFunctionInput> {
+    fn edit(&mut self, operation: crate::function_button_manager::ButtonEdit<'_>) {
+        use crate::function_button_manager::ButtonEdit;
+        let mut input = self.bind_mut();
+        match operation {
+            ButtonEdit::Clear => input.clear(),
+            ButtonEdit::Insert(text) => input.insert_text_at_caret(text),
+            ButtonEdit::DeleteAt => input.delete_token_at_caret(),
+            ButtonEdit::DeleteAfter => input.delete_token_after_caret(),
+            ButtonEdit::Left => input.move_caret_left(),
+            ButtonEdit::Right => input.move_caret_right(),
+            ButtonEdit::Home => input.move_caret_home(),
+            ButtonEdit::End => input.move_caret_end(),
+        }
+    }
+}
+
+impl GraphwarFunctionInput {
+    /// 0x4f53d0。
+    fn clear(&mut self) {
+        self.base_mut().call_deferred(finput::CLEAR_METHOD, &[]);
+    }
+
+    /// 0x4f4320。先调 LineEdit，再排入刷新。
+    fn insert_text_at_caret(&mut self, text: &str) {
+        self.base_mut().insert_text_at_caret(&GString::from(text));
+        self.base_mut().call_deferred(finput::REFRESH_METHOD, &[]);
+    }
+
+    /// 0x4f4410。每个字符各占一次调用，光标在开头也不跳过。
+    fn delete_chars_at_caret(&mut self, n: usize) {
+        for _ in 0..n {
+            self.base_mut().call_deferred(finput::BACKSPACE_METHOD, &[]);
+        }
+    }
+
+    /// 0x4f44c0。
+    fn delete_token_at_caret(&mut self) {
+        let col = self.base().get_caret_column() as usize;
+        let n = finput::token_len_at_caret(&self.base().get_text().to_string(), col);
+        self.delete_chars_at_caret(n);
+    }
+
+    /// 0x4f4a60。先移动，再交给延迟退格循环。
+    fn delete_token_after_caret(&mut self) {
+        let col = self.base().get_caret_column() as usize;
+        let n = finput::token_len_after_caret(&self.base().get_text().to_string(), col);
+        if n != 0 {
+            self.base_mut().set_caret_column((col + n) as i32);
+            self.delete_chars_at_caret(n);
+        }
+    }
+
+    /// 0x4f3210。
+    fn move_caret_left(&mut self) {
+        let col = self.base().get_caret_column() as usize;
+        if col != 0 {
+            let n = finput::token_len_at_caret(&self.base().get_text().to_string(), col);
+            self.base_mut().set_caret_column((col - n) as i32);
+        }
+    }
+
+    /// 0x4f3910。在末尾仍请求下一列，由 LineEdit 限定实际列号。
+    fn move_caret_right(&mut self) {
+        let col = self.base().get_caret_column() as usize;
+        let n = finput::token_len_after_caret(&self.base().get_text().to_string(), col);
+        self.base_mut().set_caret_column((col + n.max(1)) as i32);
+    }
+
+    /// 0x4f31a0。
+    fn move_caret_home(&mut self) {
+        self.base_mut().set_caret_column(0);
+    }
+
+    pub fn set_update_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
+        self.update_native = Some(callback);
+    }
+}
+
 #[godot_api]
 impl GraphwarFunctionInput {
     /// **机制 1**：自造的、带参数信号（去空格之后的表达式）。
@@ -2061,11 +2217,10 @@ impl GraphwarFunctionInput {
     /// 参数是 `text_changed(new_text)` 的那一个 `String` —— `Callable::from_object_method`
     /// 会按注册的元数（1）传参，多一个少一个都是错。
     #[func]
-    fn on_text_change(&mut self, new_text: GString) {
+    fn on_text_change(&mut self, _new_text: GString) {
         self.text_change_calls += 1;
-        self.recompute_expression(new_text.to_string());
         // Windows RVA 0x35ffa → force_update_cb → 0x36964 → update_sizes。
-        self.update_sizes();
+        self.force_update_cb();
     }
 
     /// 根 Window 的 `size_changed` 回调，无参数。
@@ -2096,12 +2251,11 @@ impl GraphwarFunctionInput {
         GString::from(KEY_SUBMIT_SENTINEL)
     }
 
-    /// 将光标移至当前文本末尾（含只读回放态）。
+    /// 0x4f2010 将光标移至当前文本末尾（含只读回放态）。
     #[func]
     pub fn move_caret_end(&mut self) {
         let end = self.base().get_text().to_string().chars().count() as i32;
         self.base_mut().set_caret_column(end);
-        self.base_mut().queue_redraw();
     }
 
     /// 编程式更新输入框文本并同步光标、表达式缓存与自适应字号。
@@ -2129,7 +2283,7 @@ impl GraphwarFunctionInput {
         }
     }
 
-    /// 执行一条虚拟键盘或物理键盘编辑命令，修改 `LineEdit` 文本与光标并同步信号。
+    /// 物理键盘/探针的同步编辑入口。屏幕键盘由 FunctionButtonManager 接管。
     #[func]
     pub fn apply_button_command(&mut self, command: GString) -> bool {
         if !self.base().is_editable() {
@@ -2341,10 +2495,8 @@ impl GraphwarFunctionInput {
         }
     }
 
-    /// 原版 `on_text_submitted`（导出方法，`0x427070`）：把文本**原样**交给 `"fire"` 回调。
-    ///
-    /// 原版这条路上**没有任何字符串变换**（`docs/16` §17：`0x4f4250` 只做
-    /// `[rdi+0x68]` 取值 + `call *0x20`）⇒ 传 `" s in ( x ) "` 就收到带空格的原文。
+    /// 0x4f4250 仅发送命令名，之后以默认参数调用 Control.grab_focus。
+    /// 额外的 GDScript 观察接口仍可看到 text_submitted 的参数。
     #[func]
     fn on_text_submitted(&mut self, new_text: GString) {
         self.submit_calls += 1;
@@ -2353,9 +2505,8 @@ impl GraphwarFunctionInput {
         debug_assert_eq!(method, "fire");
 
         // 机制 3 原版形态：一个 dyn 回调。
-        if let Some(callback) = self.fire_native.as_mut() {
-            callback(text);
-        }
+        finput::FunctionInputHost::on_button_callback(self, method);
+        self.base_mut().grab_focus();
         // 机制 3 替代方案：任意多个 Callable。
         let arg = text.to_variant();
         for callable in self.fire_callables.iter() {
@@ -2372,10 +2523,8 @@ impl GraphwarFunctionInput {
         }
     }
 
-    /// 原版 `force_update_cb`（导出方法，`0x4f2200`）：读引擎文本 → **去空格** → 变了就发信号。
-    ///
-    /// 返回去空格之后的结果。原版这一步之后还"送路径计算 + 与 game_client 对账"
-    /// （`docs/16` §17 的角色描述），那两件**没接**。
+    /// 0x4f2200 先用原文调用更新回调，随后刷新偏移标签和字号。
+    /// 去空格的观察值由额外的 expression_changed 信号发出。
     #[func]
     fn force_update_cb(&mut self) -> GString {
         self.force_update_calls += 1;
@@ -2545,6 +2694,13 @@ impl GraphwarFunctionInput {
 
     /// 去空格并把结果写进 `self.expression`；**变了才**发信号（原版 `force_update_cb` 的语义）。
     fn recompute_expression(&mut self, raw: String) {
+        finput::FunctionInputHost::on_update_callback(self, &raw);
+        if let Some(turn) = &self.turn {
+            let mode = turn.mode;
+            let (x, y, team) = turn.shooter.unwrap_or_default();
+            let present = turn.shooter.is_some();
+            self.sync_offset_label_for_expr(GString::from(raw.as_str()), x, y, team, mode, present);
+        }
         let stripped = finput::strip_spaces(&raw);
         if self.expression.to_string() == stripped {
             return;
@@ -2653,7 +2809,7 @@ mod tests {
 
     /// 提交路径不改写文本（本类的 `on_text_submitted` 就是照这一条写的）。
     #[test]
-    fn submit_intent_passes_text_verbatim() {
+    fn signal_retains_the_submitted_text() {
         assert_eq!(finput::submit_intent(" s in ( x ) "), ("fire", " s in ( x ) "));
     }
 }
@@ -2690,8 +2846,7 @@ pub const CLEAR_METHOD: &str = "clear";
 /// ⇒ 语义 = **把"清空"推迟到主循环**（Godot 的 `call_deferred`），而不是同步清。
 /// 这解释了为什么本类里同步的 `Buffer` 清空路径另有出处（见模块头 §3）。
 ///
-/// 本层只有 `.gd` 侧可以真正 `call_deferred`，所以这里落的是**要推迟的方法名**
-/// （返回值 = 应调用的方法名）；真正的 `call_deferred` 由节点层发起。
+/// 返回方法名供离线测试检查。真正的 `call_deferred` 由 Rust 节点层发起。
 pub fn clear() -> &'static str {
     CLEAR_METHOD
 }
@@ -2880,7 +3035,45 @@ pub trait FunctionInputHost {
     fn set_offset_label_text(&mut self, text: &str);
     fn set_fx_button_icon_mode(&mut self, mode: crate::graphwar_mode_manager::FunctionMode);
     fn on_update_callback(&mut self, text: &str);
-    fn on_button_callback(&mut self, command: &'static str, text: &str);
+    fn on_button_callback(&mut self, command: &'static str);
+}
+
+/// 0x4fde93 / 0x4fe112 两处 set_editable(false) 分别通向只读和本地新回合。
+/// 0x4fe615 / 0x4fe65d 在文字相同时跳过 set_text，保留后续的焦点和刷新操作。
+fn process_turn(
+    host: &mut dyn FunctionInputHost,
+    last_turn: &mut Option<u32>,
+    number: u32,
+    waiting: bool,
+    local: bool,
+    target: Option<&str>,
+) {
+    if !local {
+        if let Some(text) = target {
+            if host.get_text() != text {
+                host.set_text(text);
+                host.queue_redraw();
+            }
+            host.set_editable(false);
+            host.move_caret_end();
+            host.call_deferred(REFRESH_METHOD);
+            host.queue_redraw();
+        } else {
+            host.set_editable(false);
+        }
+    } else if waiting && *last_turn != Some(number) {
+        *last_turn = Some(number);
+        if let Some(text) = target {
+            if host.get_text() != text {
+                host.set_text(text);
+                host.queue_redraw();
+            }
+        }
+        host.set_editable(false);
+        host.set_editable(true);
+        host.grab_focus();
+        host.call_deferred(REFRESH_METHOD);
+    }
 }
 
 /// 原版 `GraphwarFunctionInput` 的活体纯 Rust 内核。
@@ -2947,10 +3140,9 @@ impl FunctionInputCore {
         self.force_update_cb(ctx, host)
     }
 
-    /// 原版 `on_text_submitted`：向按钮回调派发 `"fire"`（文本原样传递），随后调用 `grab_focus()`。
+    /// 原版 0x4f4250 只传命令名，随后调用 `grab_focus()`。
     pub fn on_text_submitted(&mut self, text: &str, host: &mut dyn FunctionInputHost) {
-        let (method, raw) = submit_intent(text);
-        host.on_button_callback(method, raw);
+        host.on_button_callback(submit_intent(text).0);
         host.grab_focus();
     }
 
@@ -2981,7 +3173,7 @@ impl FunctionInputCore {
         label
     }
 
-    /// 原版 `process`：
+    /// 原版 `process` 的分支。
     /// 1. 当 `FunctionMode` 变化时刷新 `FxTextureButton` 图标（去重缓存）；
     /// 2. 扫描当前回合士兵，判断是否存在本地人类玩家控制的在场士兵；
     /// 3. 非本地人类回合：同步对方/AI 文本（仅变化时写入）、`set_editable(false)`、`move_caret_end()`、
@@ -2999,9 +3191,6 @@ impl FunctionInputCore {
             self.last_function_mode = Some(mode);
         }
 
-        let should_enable_for_new_turn =
-            ctx.game_state == 2 && self.last_turn_number != Some(ctx.turn_number);
-
         let mut active_soldier: Option<u32> = None;
         let mut is_local_human = false;
         for sid in ctx.turns.get_current_turn_soldiers() {
@@ -3014,33 +3203,10 @@ impl FunctionInputCore {
             }
         }
 
-        if !is_local_human {
-            if let Some(sid) = active_soldier {
-                let target_text = ctx.functions.get_function_text(sid).unwrap_or_default();
-                if host.get_text() != target_text {
-                    host.set_text(&target_text);
-                    host.queue_redraw();
-                }
-                host.set_editable(false);
-                host.move_caret_end();
-                host.call_deferred(REFRESH_METHOD);
-                host.queue_redraw();
-            } else {
-                host.set_editable(false);
-            }
-        } else if should_enable_for_new_turn {
-            self.last_turn_number = Some(ctx.turn_number);
-            if let Some(sid) = active_soldier {
-                let target_text = ctx.functions.get_function_text(sid).unwrap_or_default();
-                if host.get_text() != target_text {
-                    host.set_text(&target_text);
-                }
-            }
-            host.set_editable(false);
-            host.set_editable(true);
-            host.grab_focus();
-            host.call_deferred(REFRESH_METHOD);
-        }
+        let target = active_soldier
+            .map(|sid| ctx.functions.get_function_text(sid).unwrap_or_default());
+        process_turn(host, &mut self.last_turn_number, ctx.turn_number, ctx.game_state == 2,
+                     is_local_human, target.as_deref());
     }
 
     /// 原版 `gui_input`：死键 `'^'` 或 43 项脱字符/上标字符命中时插入并 `call_deferred("force_update_cb")` + `accept_event()`。

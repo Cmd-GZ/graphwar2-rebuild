@@ -649,10 +649,38 @@
 
 ## 32. 最后 8 个可归属函数：5 个非 `graphwar_` 前缀的小模块
 
-- **结论**：8 个函数全部定位（arm64 名字优先，Android 2.0.60 与 2024-07-30 对账）：`function_drawer` 的 `remove_function` `0x498b70`（arm64 `0x390a2c`/276 B，被调者 = `queue_free` + `RawTable::remove_entry`）/ `update_function` **`0x498c70`**（arm64 `0x390b40`，Location 唯一锚 + 6 个被调者逐个相同）/ `update_transform` `0x499050`（`set_width`×2 / `set_scale`×2 / `set_joint_mode`×2）/ `update_function_fade` `0x4992b0`（`set_default_color`×1）；`function_history_recorder::handle_function_fire_event` **`0x3f0e40`**（arm64 `0x49d71c`）；`function_button_manager::new` **`0x3f0270`**（arm64 `0x42464c`）；`function_drawer::draw` 的 x86 落点 **未知**（有界否定）。
+〔观测〕五个模块的 Location 归属与实际函数边界需分开统计。`FunctionDrawer` 的 `remove_function`、`update_function`、`update_transform` 和 `update_function_fade` 分别在 `0x498b70`、`0x498c70`、`0x499050` 和 `0x4992b0`。历史回调在 `0x3f0e40`。按钮管理器另有无独立 Location 的递归函数，见下文。
 - **结论**：`FunctionDrawer::set_z_index` 在 arm64 **有**、x86 **无** —— 但 `CanvasItem::set_z_index` 的调用**还在**，在 `update_function` 的"建节点"分支里（arm64 `0x390d04`）⇒ 最可能**被内联**（推断）。
-- **证据**：x86/arm64 字节比 0.81–1.18 作指纹；被调者逐个相同；`button_manager` 的"2 个"与重扫出的"3 个引用者"之差异 = `:29:26` 那个 Location（槽 `0x951660`）被**两个** x86 函数共用（`0x3aae60` 64 B / `0x3b70b0` 144 B）。
-- **档位**：观测（7/8 个）/ 未知（`function_drawer::draw` 的 x86 地址）。
+### 32.1 两个管理器如何装配
+
+〔观测〕Linux `GraphwarRootNode::ready`（`0x3a2e10`）先内联构造 `ButtonManager`，再取 `PlayScreen` 的子树构造 `FunctionButtonManager`。在两棵树中都能找到的按钮先后得到两个回调。两次遍历均按子节点顺序先检查 `GraphwarButton` 类型，再递归访问该子树。遍历根本身跳过，类型检查失败也继续向下。
+
+| 位置 | 普通管理器 | 函数管理器 |
+|---|---|---|
+| 根节点中的 Rc | `+0x16b8` | `+0x16c0` |
+| 构造 | `0x3a36b5..0x3a3936` | `0x3a3a7d` 调 `0x3f0270` |
+| 递归收集 | `0x3aaca0` | `0x3f00b0` |
+| 按钮订阅表中的 vtable 与 FnMut | `0x951608` → `0x3aae60` | `0x954f98` → `0x3f06b0` |
+| Rc 分配，含计数和借用标记 | 64 B | 88 B |
+
+〔观测〕两个管理器的数据区从分配起点 `+24` 开始，依次存按钮向量和动态回调。函数管理器还在分配起点 `+64` 存 24 B 的输入框句柄。每个订阅闭包持有一份强引用。普通按钮的 `0x3b70b0` 是同一张 vtable 的 `+24` 入口，派发后释放捕获的 Rc，`+32` 的 `0x3aae60` 则保留 Rc。两个入口共用 `button_manager.rs:29:26`。本仓库发布版的两项分配与原版相同，默认调试版 gdext 在 `ObjectRtti` 多存一个 ClassId，函数管理器为 96 B。
+
+### 32.2 屏幕键盘、光标与提交
+
+〔观测〕`0x3f06b0` 按 UTF-8 字节匹配。`C` 延迟清空。`⇤`、`⇥` 立即移到首尾。`←`、`→` 跳过匹配片段。`⌫` 排入 N 次 `delete_char_at_caret`。`⌦` 先向右移动 N 列再排入 N 次退格。普通字符串通过 `0x4f4320` 立即插入，再延迟调用 `force_update_cb`。例如 `πsqrt(sin(x)` 的第 6 列位于两个函数之间，按 `⌦` 立即到第 10 列，下一帧变为 `πsqrt(x)` 的第 6 列。
+
+| 长度 | 向左或退格 `0x4f3210` / `0x4f44c0` | 向右或向右删除 `0x4f3910` / `0x4f4a60` |
+|---|---|---|
+| 5 | `sqrt(` | `sqrt(` |
+| 4 | `abs( cos( exp( sin( sqrt tan(` | `abs( cos( exp( qrt( sin( sqrt tan(` |
+| 3 | `abs cos exp ln( sin sqr tan` | `abs an( bs( cos exp in( ln( os( qrt rt( sin tan xp(` |
+| 2 | `ab co ex ln si sq ta` | `an bs in ln n( os p( rt s( t( xp` |
+
+〔观测〕按最长匹配优先。列号和候选范围按字符计，`0x4f4f97` 的末尾检查却比较 UTF-8 字节数。光标停在 `π` 末尾时按 `⌦`，原版请求移到第 2 列，LineEdit 把列号夹到 1，延迟退格最终删掉 `π`。换成 `1`，该键不会删除。`→` 在末尾仍请求向右一列。
+
+〔观测〕以下 11 个命令只跳过函数管理器的编辑逻辑。普通管理器仍收到它们。`ask_exit_play`、`exit_play`、`play_pause`、`save_clip`、`save_screenshot`、`toggle_view_functions`、`toggle_names`、`toggle_chat`、`toggle_mute`、`⏮︎`（含 U+FE0E）、`⏭`（无选择符）。普通的 `⏮` 和场景自带的 `save_summary` 都按原文插入。
+
+〔观测〕函数管理器收到 `fire` 后经 `0x3a5620` 直接调用后端。普通管理器 `0x3a5660` 同时把命令写入通道，根节点 `0x3a6d7d` 取出后经 `0x3b2266` 再次调后端。两次各从 `+0xe0` 取当时的文本。回车走 `0x4f4250` → `0x3a55e0`，只转发 `fire` 并调用 `Control.grab_focus(false)`。复原端为避免跨引擎借用重入，先按回调顺序保存更新和提交快照，在根节点排空普通命令前交给活体客户端。〔未知〕此处截获的两次客户端调用在各类联机状态下是否都产生网络写入，不能据此判断服务端执行了两次。复跑见 [验收方法](06-verification.md) §19。
 
 ### 32.3 `function_drawer` 是怎么把曲线画上屏幕的
 

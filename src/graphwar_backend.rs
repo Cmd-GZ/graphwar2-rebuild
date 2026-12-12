@@ -446,6 +446,8 @@ pub struct ReplayClientSlot {
 /// 字段偏移全部有地址（逐条见各字段注释）；**没有**证据的字段一律不放。
 #[derive(Debug, Default, Clone)]
 pub struct GraphwarBackend {
+    /// +0xe0。0x3a5570 覆盖 String，0x514a96 在 fire 时复制当时的原文。
+    pub function_text: String,
     /// `+0x1d0`：交给 `GraphwarGameClient::new` 的共享句柄强引用计数
     /// （`start_client_to_replay` 的 `0x514f4f inc qword [rdi+0x1d0]`）。
     pub shared_refs: usize,
@@ -1764,23 +1766,36 @@ impl GraphwarBackend {
         steps
     }
 
+    /// 0x3a54e0。即使没有客户端也先覆盖 String。有客户端时还调用
+    /// 0x516ad0，交给宿主在可借用客户端时派发这份快照。
+    pub fn update_function_text(&mut self, text: &str) -> Option<String> {
+        self.function_text = text.to_owned();
+        self.client.as_ref().map(|_| self.function_text.clone())
+    }
+
+    /// 0x514a10 的两个入口分别在按钮回调和根节点命令消费时读取缓存。
+    pub fn current_button_action(&self, command: &str) -> BackendButtonAction {
+        self.dispatch_button_pressed(command, &self.function_text)
+    }
+
     /// 宿主侧有状态入口：对应原版 `button_pressed`（观测）。
     ///
     /// 仅识别两枚按钮名且要求客户端槽非空：
     /// - `"start_game"`（10 字节）⇒ 请求发送 `GameStartRequest`（判别值 31）；
     /// - `"fire"`（4 字节）⇒ 转发函数文本给 `GraphwarGameClient::fire_function`。
     pub fn dispatch_button_pressed(
-        &mut self,
+        &self,
         button_name: &str,
         function_text: &str,
     ) -> BackendButtonAction {
         if self.client.is_none() {
             return BackendButtonAction::Ignored;
         }
-        match button_name {
-            "start_game" => BackendButtonAction::GameStartRequest,
-            "fire" => BackendButtonAction::FireFunction(function_text.to_string()),
-            _ => BackendButtonAction::Ignored,
+        use crate::graphwar_game_client::CommandAction;
+        match Self::button_pressed(button_name) {
+            CommandAction::Queue(_) => BackendButtonAction::GameStartRequest,
+            CommandAction::FireRequest => BackendButtonAction::FireFunction(function_text.to_owned()),
+            CommandAction::Ignored => BackendButtonAction::Ignored,
         }
     }
 

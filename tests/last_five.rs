@@ -5,7 +5,7 @@
 //! 每条右侧的真值要么是**指令立即数**、要么是 `.rodata` 比特、要么是 arm64 `.symtab` 真名
 //! —— 出处在 `src/<模块>.rs` 的注释里逐条写着。
 //!
-//! 绘制器与历史记录器使用 crate 的真实类型，两个按钮模块仍独立编译。
+//! 所有模块直接引用 crate 内的实现。
 //!
 //! 地址口径：`x86` 一律 **ELF 虚地址**（`objdump` 口径），Ghidra/REA 地址 = 本值 + `0x100000`；
 //! `arm64` 只用于定名，**绝不**当 x86 地址用。
@@ -16,22 +16,12 @@
 //! | `fd_*` | `function_drawer`：5 个方法 / 1 个锚 / 增量追加语义 |
 //! | `fhr_*` | `function_history_recorder`：32 字节记录 / 不容量上限 / 不去重 |
 //! | `fbm_*` | `function_button_manager`：8 个分发目标 / 唯一调用者 |
-//! | `bm_*` | `button_manager`：9936 B 的 `new` / 2 份 `find_buttons` 单态化 |
+//! | `bm_*` | `button_manager`：根节点内联 `new` / 2 份 `find_buttons` 单态化 |
 //! | `od_*` | `obstacle_drawer`：`update` 的比值 / 7 个 Location / 字面量 |
 #![allow(dead_code)]
 
-// 2026-11-27（T57）：`function_drawer` / `obstacle_drawer` 两个模块的取源方式从 `#[path]` 包含
-// 改成**真 crate 引用**。原因：这两个文件里的 gdext 节点类按「文件名就是证据」搬回同名模块后，
-// `#[cfg(feature = "gdext-bindings")]` 的类层会引用 crate 内的 `plane` / `_scaffold` —— 用 `#[path]`
-// 直接编进测试二进制时那些 `crate::` 路径不存在（`--features gdext-bindings` 编不过）。
-// 历史记录器依赖实际的模块容器与事件队列，同样通过 crate 引用。
-#[path = "../src/function_button_manager.rs"]
-mod function_button_manager;
-#[path = "../src/button_manager.rs"]
-mod button_manager;
-
-use button_manager as bm;
-use function_button_manager as fbm;
+use gw2_rebuild::button_manager as bm;
+use gw2_rebuild::function_button_manager as fbm;
 use gw2_rebuild::function_drawer as fd;
 use gw2_rebuild::function_history_recorder as fhr;
 use gw2_rebuild::obstacle_drawer as od;
@@ -71,7 +61,7 @@ fn eight_functions_and_the_twins() {
 
     // button_manager 的 `:29:26` 还被**第二个**函数引用（同一个槽），所以原始扫描
     // 得到的是 3 个引用者。这个孪生**不计入**上面的 8，但必须记着它存在：
-    // arm64 侧对应 `new::{{closure}}`（96 B）与 `drop_in_place<…{{closure}}>`（28 B）。
+    // vtable +24 的 FnOnce 与 +32 的 FnMut 共享这个 Location。
     let bm_extra = bm::LOCATION_29_SECOND_FUNCTION;
     assert_eq!(bm_extra, 0x003b_70b0);
     assert!(!bm::LOCATIONS.iter().any(|l| l.3 == bm_extra));
@@ -278,9 +268,9 @@ fn fhr_no_cap_and_no_dedup() {
 // 3. function_button_manager
 // ---------------------------------------------------------------------------
 
-/// 3 个函数，两个 x86 落地（`0x3f0270` / `0x3f06b0`），两个比值都在闸里。
+/// 3 个函数均已定位，长度按相邻函数起点之差计。
 #[test]
-fn fbm_three_functions_and_two_pairs() {
+fn fbm_three_function_pairs() {
     assert_eq!(fbm::FUNCTIONS.len(), 3);
     let new = fbm::func("new").unwrap();
     assert_eq!(new.x86, Some(0x003f_0270));
@@ -292,7 +282,9 @@ fn fbm_three_functions_and_two_pairs() {
     assert_eq!(cl.arm64_len, 2040);
     assert!((fbm::size_ratio(new).unwrap() - 1.1775).abs() < 1e-3);
     assert!((fbm::size_ratio(cl).unwrap() - 0.9490).abs() < 1e-3);
-    assert!(fbm::func("find_buttons").unwrap().x86.is_none());
+    let find = fbm::func("find_buttons").unwrap();
+    assert_eq!(find.x86, Some(0x003f_00b0));
+    assert!(inside_same_source_gate(fbm::size_ratio(find).unwrap()));
 }
 
 /// 闭包分发到 **8 个** `GraphwarFunctionInput` 方法（任务问的 c 问的一半答案）。
@@ -322,61 +314,28 @@ fn fbm_dispatches_to_eight_input_methods() {
     assert_eq!(fbm::DISPATCH[0].1, 0x0044_daec);
 }
 
-/// 唯一调用者 = `button_manager::ButtonManager::new`（跨模块对账）。
-///
-/// ⚠️ **地址空间**：`ONLY_CALLER` / `NEW_CALLER` / `FUNCTION_BUTTON_MANAGER_NEW`
-/// 直接抄自 REA 的 `procedure_callers`/`procedure_callees` ⇒ **Ghidra 口径**
-/// （= vaddr + `0x100000`）；而 `FUNCTIONS[].x86` 与 `LOCATIONS` 是 **vaddr**。
-/// 这里是全文件唯一一处跨口径对照，故意写开来防"只加一次"那条老坑。
+/// 同一个 ready 装配普通与函数管理器，地址统一为 ELF vaddr。
 #[test]
-fn fbm_only_caller_is_button_manager_new() {
-    assert_eq!(fbm::ONLY_CALLER, 0x003a_2e10 + 0x100000);
-    assert!(bm::by_x86(0x003a_2e10).is_some());
-    // 反过来：`button_manager::new` 里能定名的子管理器就是 `function_button_manager::new`
-    assert_eq!(
-        bm::FUNCTION_BUTTON_MANAGER_NEW,
-        fbm::func("new").unwrap().x86.unwrap() + 0x100000
-    );
-}
-
-/// `find_buttons`：深度优先、先序，**非按钮节点不终止递归**。
-#[test]
-fn fbm_find_buttons_is_preorder_dfs() {
-    use fbm::Node;
-    let tree = Node::branch(
-        "FunctionInputPanel",
-        vec![
-            Node::leaf("Clear", true),
-            Node::branch(
-                "Keypad",
-                vec![
-                    Node::leaf("Seven", true),
-                    Node::branch("Spacer", vec![Node::leaf("Deep", true)]),
-                    Node::leaf("Label", false),
-                ],
-            ),
-            Node::leaf("Enter", true),
-        ],
-    );
-    let mut got = Vec::new();
-    fbm::find_buttons(&tree, &mut got);
-    assert_eq!(got, vec!["Clear", "Seven", "Deep", "Enter"]);
+fn fbm_only_caller_is_root_ready() {
+    assert_eq!(fbm::ONLY_CALLER, 0x003a_2e10);
+    assert_eq!(bm::NEW_CALLER, fbm::ONLY_CALLER);
+    assert_eq!(bm::FUNCTION_BUTTON_MANAGER_NEW, fbm::func("new").unwrap().x86.unwrap());
 }
 
 // ---------------------------------------------------------------------------
 // 4. button_manager
 // ---------------------------------------------------------------------------
 
-/// `new` 只能按 x86 地址认（arm64 侧被内联，没有独立符号 ⇒ 比值闸不适用）。
+/// 普通管理器内联在 ready 里，回调的 FnMut 入口在 0x951608 + 32。
 #[test]
-fn bm_new_is_the_big_inlined_body() {
+fn bm_new_is_inlined_in_root_ready() {
     assert_eq!(bm::FUNCTIONS.len(), 3);
-    let f = bm::by_x86(0x003a_2e10).unwrap();
-    assert_eq!(f.x86_len, 9936);
-    assert_eq!(f.arm64, None); // 内联 ⇒ 没符号
+    let f = bm::func("new").unwrap();
+    assert_eq!(f.x86, None);
+    assert_eq!(f.arm64, None);
     assert_eq!(bm::size_ratio(f), None);
-    assert_eq!(bm::NEW_CALLER, 0x0052_fdf0);
-    assert_eq!(bm::NEW_CALLEE_COUNT, 54);
+    assert_eq!(bm::by_x86(0x003a_aca0).unwrap().name, Some("find_buttons"));
+    assert_eq!(bm::by_x86(0x003a_ae60).unwrap().name, Some("new::{{closure}}"));
 }
 
 /// 两份 `find_buttons` 单态化：`button_manager` 与 `function_button_manager` 各一份，

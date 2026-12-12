@@ -1769,8 +1769,13 @@ func _test_play_screen() -> void:
 	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
 	if input != null:
 		input.text = ""
+	# 两个管理器都接在 GraphwarButton 上，直接给根节点发命令会跳过函数输入回调。
+	var keyboard := {}
+	for key in play.find_children("*", "GraphwarButton", true, false):
+		keyboard[_button_input_text(key)] = key
 	for cmd in ["sin(", "x", ")"]:
-		_command(cmd)
+		if keyboard.has(cmd):
+			keyboard[cmd].emit_signal("pressed")
 		await _frames(1)
 	_expect(input != null and input.is_class("GraphwarFunctionInput"), "有活体 Rust GraphwarFunctionInput")
 	_expect(local_turn and input != null and input.text == "sin(x)", "本地回合用键盘敲出 'sin(x)'（实际 '%s'）"
