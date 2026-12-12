@@ -10,8 +10,11 @@ import struct
 import sys
 from pathlib import Path
 
-from unicorn import UcError
-from unicorn.x86_const import UC_X86_REG_RAX, UC_X86_REG_RIP, UC_X86_REG_RDX
+from unicorn import UC_HOOK_CODE, UcError
+from unicorn.x86_const import (
+    UC_X86_REG_R8, UC_X86_REG_R9, UC_X86_REG_RAX, UC_X86_REG_RCX, UC_X86_REG_RDI,
+    UC_X86_REG_RDX, UC_X86_REG_RIP, UC_X86_REG_RSI, UC_X86_REG_RSP,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / '.reference/analysis-repo/analysis'))
@@ -39,6 +42,55 @@ class LinuxOracle(emu.Emu):
                 raise
         assert self.uc.reg_read(UC_X86_REG_RIP) == 0xdeadbeef, hex(addr)
         return self.uc.reg_read(UC_X86_REG_RAX)
+
+    def invoke_sparse(self, addr, *args, stack=None, timeout_us=30_000_000):
+        """Call an integer-register entry with hooks at selected PCs only.
+
+        For long path searches and AI loops. Use a wall-time bound to avoid
+        Unicorn's per-instruction counter and check the actual return PC.
+        """
+        regs = (UC_X86_REG_RDI, UC_X86_REG_RSI, UC_X86_REG_RDX,
+                UC_X86_REG_RCX, UC_X86_REG_R8, UC_X86_REG_R9)
+        assert len(args) <= len(regs)
+        uc = self.uc
+        if stack is None:
+            stack = (emu.STACK + emu.STACK_SZ - 0x1000) & -16
+        self.wq(stack, 0xdeadbeef)
+        uc.reg_write(UC_X86_REG_RSP, stack)
+        for reg, value in zip(regs, args):
+            uc.reg_write(reg, value)
+
+        def dispatch(uc, pc, *_):
+            for read in self.traces.get(pc, ()):
+                read(uc, pc)
+            if pc in self.imports:
+                return self._do_import(pc)
+            if pc in self.hook_funcs:
+                sp = uc.reg_read(UC_X86_REG_RSP)
+                ret = self.rq(sp)
+                result = self.hook_funcs[pc](uc)
+                uc.reg_write(UC_X86_REG_RSP, sp + 8)
+                uc.reg_write(UC_X86_REG_RIP, ret)
+                if result is not None:
+                    uc.reg_write(UC_X86_REG_RAX, result)
+
+        end = emu.TRAP + emu.TRAP_SZ
+        assert all(emu.TRAP <= p < end for p in self.imports)
+        hooks = [uc.hook_add(UC_HOOK_CODE, dispatch, begin=emu.TRAP, end=end - 1)]
+        try:
+            for pc in self.traces.keys() | self.hook_funcs.keys():
+                if not emu.TRAP <= pc < end:
+                    hooks.append(uc.hook_add(UC_HOOK_CODE, dispatch, begin=pc, end=pc))
+            # Discard translations made with a different set of probe sites.
+            uc.ctl_flush_tb()
+            uc.emu_start(addr, 0xdeadbeef, timeout=timeout_us)
+            pc = uc.reg_read(UC_X86_REG_RIP)
+            assert pc == 0xdeadbeef, f'{addr:#x} stopped at {pc:#x}'
+            return uc.reg_read(UC_X86_REG_RAX)
+        finally:
+            for h in hooks:
+                uc.hook_del(h)
+            uc.ctl_flush_tb()
 
     def rc(self, size):
         ptr = self.alloc(size + 24)

@@ -10,13 +10,12 @@ No randomizer, simplifier, score, sort or dynamics function is substituted.
 import ctypes as ct
 import struct
 
-from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import (UC_X86_REG_RAX, UC_X86_REG_RDI, UC_X86_REG_RDX,
-                               UC_X86_REG_RIP, UC_X86_REG_RSI, UC_X86_REG_RSP)
+                               UC_X86_REG_RSI, UC_X86_REG_RSP)
 
 from computer_player_oracle import ThreadProbe
 from math_function_native import Math
-from linux_oracle import ROOT, emu, fixture_mode, jsonl
+from linux_oracle import ROOT, fixture_mode, jsonl
 
 
 # score_function return PCs. A has two coarse and three fine call sites.
@@ -68,38 +67,7 @@ class Search(ThreadProbe):
                 0, fn(*(self.xmm_get(i) for i in range(n)))))
 
     def resume(self):
-        # Same calling convention as LinuxOracle.invoke. Register sparse probes
-        # at imports and the specified PCs only, to keep fine ODE scans tractable.
-        uc = self.uc
-        self.wq(self.top, 0xdeadbeef)
-        uc.reg_write(UC_X86_REG_RSP, self.top)
-        uc.reg_write(UC_X86_REG_RDI, self.closure)
-
-        def dispatch(uc, pc, *_):
-            for read in self.traces.get(pc, ()):
-                read(uc, pc)
-            if pc in self.imports:
-                return self._do_import(pc)
-            if pc in self.hook_funcs:
-                sp = uc.reg_read(UC_X86_REG_RSP)
-                ret = self.rq(sp)
-                result = self.hook_funcs[pc](uc)
-                uc.reg_write(UC_X86_REG_RSP, sp + 8)
-                uc.reg_write(UC_X86_REG_RIP, ret)
-                if result is not None:
-                    uc.reg_write(UC_X86_REG_RAX, result)
-
-        end = emu.TRAP + emu.TRAP_SZ
-        hooks = [uc.hook_add(UC_HOOK_CODE, dispatch, begin=emu.TRAP, end=end - 1)]
-        try:
-            for pc in self.traces.keys() | self.hook_funcs.keys():
-                if not emu.TRAP <= pc < end:
-                    hooks.append(uc.hook_add(UC_HOOK_CODE, dispatch, begin=pc, end=pc))
-            uc.emu_start(0x438780, 0xdeadbeef, timeout=30000000)
-            assert uc.reg_read(UC_X86_REG_RIP) == 0xdeadbeef
-        finally:
-            for h in hooks:
-                uc.hook_del(h)
+        self.invoke_sparse(0x438780, self.closure, stack=self.top)
 
     def clock(self, uc):
         assert uc.reg_read(UC_X86_REG_RDI) == 1

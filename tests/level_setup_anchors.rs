@@ -7,13 +7,8 @@
 //! * `preset_fn` / `second_fn` = 闭包入口地址；`soldiers`/`targets`/`bot`/`turn_limit` = 开场臂里的
 //!   立即数与调用次数（`objdump -d`）。
 //!
-//! 所以这个测试不是「我方输出对我方输出」的自洽断言：**左边是二进制读数，右边是我方源码**。
-//!
-//! 它防的三件事：
-//! 1. 有人再把 21 个函数**压回一张数据表**（那样 21 个 `fn` 就没了，`F_GRADE` 会掉回 F3）；
-//! 2. 有人改了某一关的参数却只改表不改函数（反之亦然）—— 现在表是函数的产物，改一处就两处一起变，
-//!    而任何一格与二进制不符都会在这里红；
-//! 3. 分派 `setup_level(index)` 少一个臂 / 越界行为变了。
+//! 这里检查 21 组运行参数与名称查询。实际的 `setup_level_N` 通过 `0x499740`
+//! 进入每个分支，与原版房间的对照见 `tests/campaign_open_truth.rs`。
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -52,7 +47,8 @@ fn parse_hex(s: &str) -> u32 {
 }
 
 fn load_anchors() -> BTreeMap<usize, AnchorRow> {
-    let text = std::fs::read_to_string(fixture_path()).expect("读不到 fixtures/level_setup_anchors.tsv");
+    let text =
+        std::fs::read_to_string(fixture_path()).expect("读不到 fixtures/level_setup_anchors.tsv");
     let mut out = BTreeMap::new();
     for line in text.lines() {
         if line.starts_with('#') || line.trim().is_empty() {
@@ -67,8 +63,16 @@ fn load_anchors() -> BTreeMap<usize, AnchorRow> {
             // 分派函数那一行（没有关卡下标），本测试单独验
             continue;
         }
-        let bot = if f[19] == "-" { None } else { Some(f[19].parse().unwrap()) };
-        let turn_limit = if f[20] == "none" { None } else { Some(f[20].parse().unwrap()) };
+        let bot = if f[19] == "-" {
+            None
+        } else {
+            Some(f[19].parse().unwrap())
+        };
+        let turn_limit = if f[20] == "none" {
+            None
+        } else {
+            Some(f[20].parse().unwrap())
+        };
         let row = AnchorRow {
             level: f[0].parse().unwrap(),
             kind: f[1].to_string(),
@@ -118,41 +122,42 @@ fn anchor_ledger_covers_all_twenty_one_levels() {
     // 8 inline + 13 standalone = 21：这个分布是「函数边界」的核心读数，掉了就说明取证口径变了
     let inline = rows.values().filter(|r| r.kind == "inline").count();
     let standalone = rows.values().filter(|r| r.kind == "standalone").count();
-    assert_eq!((inline, standalone), (8, 13), "内联/独立的分档读数变了（台账或口径被改）");
+    assert_eq!(
+        (inline, standalone),
+        (8, 13),
+        "内联/独立的分档读数变了（台账或口径被改）"
+    );
 }
 
-/// 我方 21 个 `setup_level_N` 返回的参数 **逐字段**等于台账里从二进制读出的值。
-///
-/// 每个函数都真的被调用一次（不是读表）。
+/// 按各关的静态参数逐项核对指令台账。实际开场和两个回调见 campaign_open_truth。
 #[test]
-fn each_setup_level_function_matches_the_binary_anchors() {
+fn each_level_description_matches_the_binary_anchors() {
     let rows = load_anchors();
-    let fns: [fn() -> LevelSetup; LEVEL_COUNT] = [
-        GraphwarLevelManager::setup_level_0,
-        GraphwarLevelManager::setup_level_1,
-        GraphwarLevelManager::setup_level_2,
-        GraphwarLevelManager::setup_level_3,
-        GraphwarLevelManager::setup_level_4,
-        GraphwarLevelManager::setup_level_5,
-        GraphwarLevelManager::setup_level_6,
-        GraphwarLevelManager::setup_level_7,
-        GraphwarLevelManager::setup_level_8,
-        GraphwarLevelManager::setup_level_9,
-        GraphwarLevelManager::setup_level_10,
-        GraphwarLevelManager::setup_level_11,
-        GraphwarLevelManager::setup_level_12,
-        GraphwarLevelManager::setup_level_13,
-        GraphwarLevelManager::setup_level_14,
-        GraphwarLevelManager::setup_level_15,
-        GraphwarLevelManager::setup_level_16,
-        GraphwarLevelManager::setup_level_17,
-        GraphwarLevelManager::setup_level_18,
-        GraphwarLevelManager::setup_level_19,
-        GraphwarLevelManager::setup_level_20,
+    let levels: [LevelSetup; LEVEL_COUNT] = [
+        GraphwarLevelManager::LEVEL_0,
+        GraphwarLevelManager::LEVEL_1,
+        GraphwarLevelManager::LEVEL_2,
+        GraphwarLevelManager::LEVEL_3,
+        GraphwarLevelManager::LEVEL_4,
+        GraphwarLevelManager::LEVEL_5,
+        GraphwarLevelManager::LEVEL_6,
+        GraphwarLevelManager::LEVEL_7,
+        GraphwarLevelManager::LEVEL_8,
+        GraphwarLevelManager::LEVEL_9,
+        GraphwarLevelManager::LEVEL_10,
+        GraphwarLevelManager::LEVEL_11,
+        GraphwarLevelManager::LEVEL_12,
+        GraphwarLevelManager::LEVEL_13,
+        GraphwarLevelManager::LEVEL_14,
+        GraphwarLevelManager::LEVEL_15,
+        GraphwarLevelManager::LEVEL_16,
+        GraphwarLevelManager::LEVEL_17,
+        GraphwarLevelManager::LEVEL_18,
+        GraphwarLevelManager::LEVEL_19,
+        GraphwarLevelManager::LEVEL_20,
     ];
-    assert_eq!(fns.len(), LEVEL_COUNT);
-    for (lv, f) in fns.iter().enumerate() {
-        let got = f();
+    assert_eq!(levels.len(), LEVEL_COUNT);
+    for (lv, got) in levels.iter().enumerate() {
         let want = &rows[&lv];
         // ① 函数入口 / 内联臂起点
         assert_eq!(
@@ -183,21 +188,31 @@ fn each_setup_level_function_matches_the_binary_anchors() {
     }
 }
 
-/// `SETUPS` 是那 21 个函数的**产物**（同一份数据，不是第二份真值）。
+/// 参数表每项都能按原版字面量查询。
 #[test]
-fn setups_table_is_the_product_of_the_functions() {
+fn setups_table_is_indexed_by_level_name() {
     let dispatch = (0..LEVEL_COUNT)
-        .map(|i| GraphwarLevelManager::setup_level(i).expect("21 臂都要命中"))
+        .map(|i| {
+            GraphwarLevelManager::setup_level_by_name(&format!("level_{i}"))
+                .unwrap()
+                .1
+        })
         .collect::<Vec<_>>();
     for (i, want) in dispatch.iter().enumerate() {
         let from_table = &SETUPS[i];
-        assert_eq!(from_table.start_fn, want.start_fn, "SETUPS[{i}] 与 setup_level({i}) 不一致");
+        assert_eq!(
+            from_table.start_fn, want.start_fn,
+            "SETUPS[{i}] 与 setup_level({i}) 不一致"
+        );
         assert_eq!(from_table.preset_fn, want.preset_fn, "SETUPS[{i}] 预设");
         assert_eq!(from_table.second_fn, want.second_fn, "SETUPS[{i}] 第二闭包");
         assert_eq!(from_table.soldiers, want.soldiers, "SETUPS[{i}] 士兵");
         assert_eq!(from_table.targets, want.targets, "SETUPS[{i}] 靶子");
         assert_eq!(from_table.bot, want.bot, "SETUPS[{i}] Bot");
-        assert_eq!(from_table.turn_limit, want.turn_limit, "SETUPS[{i}] 回合上限");
+        assert_eq!(
+            from_table.turn_limit, want.turn_limit,
+            "SETUPS[{i}] 回合上限"
+        );
         assert_eq!(
             format!("{:?}", from_table.preset),
             format!("{:?}", want.preset),
@@ -211,13 +226,19 @@ fn setups_table_is_the_product_of_the_functions() {
 
 /// 分派器的边界：21 个下标全中，21（及以后）返回 `None`。
 ///
-/// 原版分派按 `level_<n>` 键匹配（`docs/10` §3，21 个键）；本层用下标，越界必须 `None`。
+/// 原版分派按 `level_<n>` 键匹配，超出范围的字面量没有配置。
 #[test]
 fn dispatch_covers_exactly_the_twenty_one_levels() {
     for i in 0..LEVEL_COUNT {
-        assert!(GraphwarLevelManager::setup_level(i).is_some(), "关 {i} 的臂丢了");
+        assert!(
+            GraphwarLevelManager::setup_level_by_name(&format!("level_{}", i)).is_some(),
+            "关 {i} 的臂丢了"
+        );
     }
-    assert!(GraphwarLevelManager::setup_level(LEVEL_COUNT).is_none(), "第 22 关不该有臂");
-    assert!(GraphwarLevelManager::setup_level(9999).is_none());
+    assert!(
+        GraphwarLevelManager::setup_level_by_name(&format!("level_{}", LEVEL_COUNT)).is_none(),
+        "第 22 关不该有臂"
+    );
+    assert!(GraphwarLevelManager::setup_level_by_name(&format!("level_{}", 9999)).is_none());
     assert!(level_setup(LEVEL_COUNT).is_none());
 }

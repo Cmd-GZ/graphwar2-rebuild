@@ -2547,7 +2547,8 @@ pub fn assemble_server_remote_modules(
 pub struct ModuleContainerClientRemoteHost {
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     modules: std::rc::Weak<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
-    level_rng: crate::_scaffold::rng::ChaCha12,
+    /// 0x464de8 首次选色、关卡地形和首回合共用服务器线程上的随机流。
+    pub(crate) level_rng: Rc<RefCell<crate::_scaffold::rng::ChaCha12>>,
     next_new_player_id: Option<u32>,
     live_lifecycle: bool,
     /// 由 `TickRequest` 直接写回发送方流的 `TickReply.current_tick` 记录。
@@ -2591,7 +2592,7 @@ impl ModuleContainerClientRemoteHost {
         Self {
             event_queue,
             modules,
-            level_rng: crate::_scaffold::rng::ChaCha12::from_seed(&[1u8; 32]),
+            level_rng: Rc::new(RefCell::new(crate::_scaffold::rng::ChaCha12::from_seed(&[1u8; 32]))),
             next_new_player_id: None,
             live_lifecycle: false,
             stream_tick_replies: Vec::new(),
@@ -2653,7 +2654,7 @@ impl ModuleContainerClientRemoteHost {
 
     /// 设置关卡生成使用的确定性 `ChaCha12` 随机种子。
     pub fn set_level_rng_seed(&mut self, seed: [u8; 32]) {
-        self.level_rng = crate::_scaffold::rng::ChaCha12::from_seed(&seed);
+        *self.level_rng.borrow_mut() = crate::_scaffold::rng::ChaCha12::from_seed(&seed);
     }
 
     /// 获取共享事件队列引用。
@@ -2771,16 +2772,9 @@ impl ModuleContainerClientRemoteHost {
     /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::start_game`]，
     /// 并按原版顺序向共享 `GraphwarEventQueue` 发布完整载荷事件流。
     pub fn execute_start_game(&mut self) -> crate::graphwar_game_state_manager::StartGamePlan {
-        self.execute_start_game_using(None)
-    }
-
-    /// 关卡加载与开局共用随机流，普通房间继续使用生成地形后的 level_rng。
-    pub(crate) fn execute_start_game_using(
-        &mut self, campaign_rng: Option<&mut crate::_scaffold::rng::ChaCha12>,
-    ) -> crate::graphwar_game_state_manager::StartGamePlan {
         self.game_state_manager()
             .borrow_mut()
-            .start_game(campaign_rng.unwrap_or(&mut self.level_rng))
+            .start_game(&mut self.level_rng.borrow_mut())
     }
 
     /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::fire_functions_on_container`]，
@@ -2883,7 +2877,7 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
                 &mut c,
                 connection_id,
                 forced_id,
-                &mut self.level_rng,
+                &mut *self.level_rng.borrow_mut(),
             );
             plan
         };
@@ -2905,7 +2899,7 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
         let mut g = gsm.borrow_mut();
         let mut c = cm.borrow_mut();
-        g.request_change_team(state, &mut tm.borrow_mut(), &mut c, &sm.borrow(), player_id, &mut self.level_rng);
+        g.request_change_team(state, &mut tm.borrow_mut(), &mut c, &sm.borrow(), player_id, &mut *self.level_rng.borrow_mut());
     }
 
     fn gsm_request_remove_player(&mut self, player_id: u32) {
@@ -2964,7 +2958,7 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let ok = if self.live_lifecycle {
             manager
                 .borrow_mut()
-                .setup_and_start_game(&mut self.level_rng)
+                .setup_and_start_game(&mut self.level_rng.borrow_mut())
                 .is_some()
         } else {
             manager.borrow().can_start()
@@ -3096,9 +3090,7 @@ use crate::turnstate::GameState;
 // （原版的对象图是 节点→backend→容器 `GraphwarBackend +0x220`，本层没有）⇒ 这部分是**接线**，
 // 不是复原物；关掉 `gdext-bindings` 时本文件的**纯语义**（`WireEvent` / `dispatch_name` 类表 /
 // 解析器）照旧可用，`dispatch` 本体不编译。
-#[cfg(feature = "gdext-bindings")]
 use std::cell::RefCell;
-#[cfg(feature = "gdext-bindings")]
 use std::rc::Rc;
 #[cfg(feature = "gdext-bindings")]
 use crate::_scaffold::root_wiring::{kernel_bus, KernelBus, RootWiring};

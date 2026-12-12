@@ -735,7 +735,7 @@ mod("graphwar_level_generator.rs", "graphwar", ("src/graphwar_level_generator.rs
     "0x466c40 经弱容器取障碍管理器。0x466d20 暂存关卡事件。13 个抓包障碍、1035 个正态样本、19 组落点与 3 组整轮生成的指定输出逐位对拍，含末桶与两侧尾部。对象总长 16 B 为推断。")
 mod("graphwar_level_manager.rs", "graphwar", ("src/graphwar_level_manager.rs",), "观测",
     "锚点最密（590 个 Location / 40 个函数）；LEVELS[21]+SETUPS[21]+campaign.save 逐位（docs/10 §12），"
-    "40 个锚函数里 26 个已还原、14 个仅分类；level_info/campaign.save 簇无锚，落地时可能要搬去 campaign_control")
+    "Linux 0x499740 执行 21 个开局分支，0x46716a 验收斜率、障碍、距离与路径。全程及独立闭包见 tools/campaign_open_oracle.py、docs/10 §5。辅助类型的源码分组属推断")
 mod("graphwar_life_manager.rs", "graphwar", ("src/graphwar_life_manager.rs",), "逐位",
     "Linux 0x454790 的 72 B 管理器，三份弱订阅。0x454420 清除所有待死亡列表中的同一 ID，保留空桶。精确 Tick 与两张共享表见 tools/life_team_oracle.py、docs/15")
 mod("graphwar_lobby_control.rs", "graphwar", ("src/graphwar_lobby_control.rs",), "观测",

@@ -161,8 +161,7 @@ pub struct CampaignLevel {
     /// 敌方 Bot；`None` = 该关没有对手。
     pub bot: Option<BotOpponent>,
     /// `turn_limit_info`（tag 57）载荷 `(1, N)` 的 `N`；`None` = **无上限**。
-    /// 载荷第一个 u32 恒为 `1`，含义**未知**（`docs/10` §1 第 14 条），
-    /// 故不建模。
+    /// 0x5041b0 解码为 Option，首字 1 表示 Some，0x475a5e 在结算时检查该位。
     pub turn_limit: Option<u32>,
     /// `+0x38..+0x3b` 那 4 个字节。
     pub modes: LevelModes,

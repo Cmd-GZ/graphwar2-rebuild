@@ -11,7 +11,7 @@
 //! | 关卡命令分派 | 1 | `0x499740` | 体内 21 条 `level_<n>` 键比较 + 8 关分支体内联（`docs/10` §6） |
 //! | 关卡开场臂 | 13 | 见 [`FUNCTIONS`] | 每个都调 `0x466d20`（关卡开场驱动）+ 一串 `graphwar_mode_manager` 设置器 |
 //! | 障碍生成预设闭包（A） | 6 | `0x49e570` `0x49eab0` `0x49f1c0` `0x49f370` `0x4a5e80` `0x4a93e0` | 作为 `.data.rel.ro` 闭包记录挂在 `0x466d20` 的第 3 个实参（`rdx`）上，`+0x20` 槽是生成本体 |
-//! | 第二闭包（B） | 20 | 见 [`FUNCTIONS`] | 同一次调用的第 5 个实参（`r8`）；**语义未知**，见下 |
+//! | 布局验收闭包（B） | 20 | 见 [`FUNCTIONS`] | 同一次调用的第 5 个实参（`r8`），在 `0x46716a` 检查当前布局 |
 //!
 //! 另外 4 个"预设"本体（`0x49fe80` `0x4a12f0` `0x4a2410` `0x4a2da0`）与 1 个第二闭包
 //! （`0x49f360`）**没有** Location 锚，因此不在这 40 个里，但它们同样是本模块的代码
@@ -34,39 +34,42 @@
 //! 4. **障碍生成的分派**（[`generate_obstacles`]）—— 把"预设"落到
 //!    `graphwar_level_generator` 里已逐位复现的两个生产者上。
 //!
-//! ## 明确没做到的（不许当成"已完成"）
+//! 5. **战役运行时**〔观测〕。`tools/campaign_open_oracle.py` 从原版 Linux 连接、建人，
+//!    逐关执行 `0x499740`、两个闭包和 `0x46f690`。21 条分支都在现有房间中设置玩家、
+//!    靶子或 Bot、模式与回合限制。`0x466e10` 的 5 是每张地形的布阵次数，耗尽后
+//!    重新生成地形。`level_4` 有连续 60 次拒绝的样本。详见 `docs/10-campaign.md` §5。
+//! 6. **布局谓词**〔观测〕。按关卡检查斜率、直线上的障碍、横坐标及有向路径，
+//!    `level_3` 无条件通过。两份夹具分别保留完整开场和控制路径输入的单独闭包调用。
+//!    各关共用的 `CampaignSetup` 与 `CampaignLayout` 是按调用关系抽取的辅助类型〔推断〕。
 //!
-//! * **13 个关卡开场臂的函数体没有逐条还原**。它们的**参数**（本文件的 [`SETUPS`]）是解出来的，
-//!   但臂内部对 `graphwar_mode_manager` / `graphwar_turn_manager` / `graphwar_team_manager`
-//!   的那 8～10 次设置调用（`0x46a490`/`0x46a770`/`0x46abc0`/`0x46ad30`/`0x46b740`/
-//!   `0x46b8b0`/`0x46be70`/`0x46c150`/`0x462d20`/`0x3c17d0`）**每个操作数的含义还没定**；
-//!   这些设置器本身属于别的模块，不在本文件范围内。
-//! * **第二闭包（20 个）判什么未知，但"返回 bool 的谓词"是观测**。四条形状证据：
-//!   ① 每个函数的正常返回路径都只写一个字节 —— `movd eax, xmm2; and al, 1`
-//!   （`0x49e7df` / `0x4a933f` …）或 `mov eax, ebx`（`0x4a62aa`），且每个函数只有一处 `ret`；
-//!   ② 第 3 关的 B 就是 `mov al, 1; ret`（`0x49f360`，16 字节）—— **恒定 true** 的桩；
-//!   ③ 调用方 `0x466d20` 有个上限 5 的循环（`cmp dword ptr [rsp + 0x44], 5` @`0x466e10`），
-//!   而 21 关里"士兵 + 目标"的最大值恰好是 5（第 3 关 2+3、第 15/20 关 5+0）；
-//!   ④ 体量三档：无障碍三关各 560 字节、第 12 关 944 字节（这两档只调 `0x3c62b0` 坐标换算）；
-//!   其余 16 个（1344/1456/1584/1856）都调 `0x467530`（`path_calculator`）。
-//!   ⇒ **推断**：它是"这个落点/布局能不能接受"的谓词，`0x466d20` 最多重试 5 次；
-//!   **缺的证据**是谓词具体比什么（是否撞障碍？离边界多远？），以及返回 false 之后
-//!   `0x466d20` 是重新抽随机数还是换实体。
-//! * **`level_info` 记录里的 `+0x30` 那个 u32 未知**（`docs/10` §7 第 5 条：`0x442aa0`
-//!   之后没有消费者）。本文件**不编造**这个字段。
-//! * **模式四元组的第 4 字节（`0x05`）**只按"时间档"记录，判**推断**
-//!   （运行时 `TimeModeInfo` 21/21 都是 `TimerInf`，同向但不构成枚举值证据）。
+//! ## 归属边界
 //!
-//! ## 文件归属上的两处**未定**（不许当结论）
-//!
-//! * `level_info()`（`0x4ad380`）**没有** Location 锚 ⇒ 用"panic 锚点归属法"定不出它的模块。
-//!   把它放进本文件是**按职责的组织决定**，不是观测结果。
-//! * `campaign.save` 那一簇（`0x417ef0` / `0x418170` / `0x4183b0`）同样**没有**锚；
-//!   相邻的 `0x418820` 唯一的锚落在 `graphwar_campaign_control.rs`。
-//!   ⇒ 这一簇更可能属于 `graphwar_campaign_control.rs`；本轮因为它和"解锁到第几关"绑定、
-//!   且只允许改本文件，才临时放在这里。**`graphwar_campaign_control.rs` 落地时必须搬走。**
+//! `level_info()`（`0x4ad380`）没有独立 Location 锚。这里的 [`LEVELS`] 是描述与模式的
+//! 静态视图。弹窗回合上限另见 `graphwar_campaign_control::CampaignLevel::popup_turn_limit`。
+//! 存档函数 `0x417ef0` / `0x418170` / `0x4183b0` 与 CampaignControl 的对应关系见该模块，
+//! 这里保留兼容查询。静态视图的源码分组属推断。
 
-use crate::graphwar_level_generator::{self, Obstacle};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::_scaffold::rng::ChaCha12;
+use crate::graphwar_color_manager::GraphwarColorManager;
+use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+use crate::graphwar_level_generator::{self, GraphwarLevelGenerator, Obstacle};
+use crate::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+use crate::graphwar_path_calculator::GraphwarPathCalculator;
+use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+use crate::graphwar_player_manager::GraphwarPlayerManager;
+use crate::graphwar_soldier_manager::SoldierTable;
+use crate::graphwar_target_manager::GraphwarTargetManager;
+use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
+use crate::graphwar_turn_manager::TurnManager;
 
 // ---------------------------------------------------------------------------
 // 1. 40 个函数的角色分类
@@ -84,7 +87,7 @@ pub enum Role {
     /// 障碍生成预设闭包（`FnMut`），作为 `0x466d20` 的第 3 个实参（`rdx`）。
     ObstaclePreset,
     /// 同一次调用的另一个闭包（第 5 个实参 `r8`）：**返回 bool 的谓词**（观测）。
-    /// 判什么未知（推断：落点/布局"能不能接受"），见模块文档。
+    /// 根据本关约束接受布局或让生成器重新布阵，见模块文档。
     SecondClosure,
 }
 
@@ -185,8 +188,9 @@ pub const TIME_BYTE_ALL_LEVELS: u8 = 0x05;
 
 /// `level_info()` 的一条记录。
 ///
-/// 原版的记录还有 `+0x30` 一个 u32（部分关是常量、部分是运行期算的）与 `+0x38` 的四字节，
-/// 交给 `0x442aa0` 存起来。`+0x30` **没有**已知消费者（`docs/10` §7 第 5 条），故不建模。
+/// 弹窗记录另含 `+0x30..+0x38` 的回合上限，见 CampaignLevel::popup_turn_limit。
+/// `level_10` 的弹窗给 4，实战给 6。此处仅列静态标题、描述与模式。
+
 #[derive(Debug, Clone, Copy)]
 pub struct LevelInfo {
     /// 0 基下标，同时是 `level_<index>` 与 `Level <index>` 里的数字。
@@ -433,7 +437,7 @@ pub struct LevelSetup {
     /// 本体是 `0x466c40`。
     pub preset_fn: u32,
     pub preset: ObstaclePreset,
-    /// 第二个闭包（返回 bool 的谓词）的入口地址。判什么**未知**，见模块文档。
+    /// 布局验收闭包的入口。几何条件和路径表查询见 CampaignLayout。
     ///
     /// 第 3 关的 `0x49f360` 是 `mov al, 1; ret` —— 恒定 `true` 的桩（16 字节）。
     pub second_fn: u32,
@@ -443,12 +447,12 @@ pub struct LevelSetup {
     pub targets: u32,
     /// `bot_added_event` 载荷第 3 个 u32 = Bot 难度值；`None` = 该关没有对手。
     ///
-    /// 取值 `3/25/50/100/250`。与 `docs/AI.md` 六档表的映射判**推断**，
-    /// 且第 12 关（`Level 11`）的 `50` **对不上任何一列** —— `docs/10` §6 记着这个反例，不圆。
+    /// 取值 `3/25/50/100/250` 表示代数上限，`level_11` 的 50 属于 26..=100 档。
+    /// 见 `docs/13-ai.md` §1。
     pub bot: Option<u32>,
     /// `turn_limit_info` 载荷 `(1, N)` 的 `N`；`None` = 无上限。
     ///
-    /// 载荷第一个 u32 恒为 `1`，含义**未知**（`docs/10` §7 第 14 条），故不建模。
+    /// 首字是 Option 判别值。0x5041b0 解码 None / Some(0)，0x475a5e 从 GSM+200 读取。
     pub turn_limit: Option<u32>,
     /// 部分击中靶子回合末全部复原开关（C-04 三平台逐位裁决）。
     ///
@@ -458,6 +462,138 @@ pub struct LevelSetup {
 }
 
 // ---------------------------------------------------------------------------
+/// 〔观测〕0x46716a 调用第二个闭包。保留原表顺序，尤其是第一个靶子和最靠左
+/// 的靶子可能不同。每次调用重新取位置和路径。各入口见 level_setup_anchors.tsv。
+struct CampaignLayout<'a> {
+    humans: &'a [u32],
+    bots: &'a [u32],
+    targets: &'a [u32],
+}
+
+impl CampaignLayout<'_> {
+    /// 路径表缺少整行时保留 None。0x4a104f 和 0x4a417c 对缺行的处理不同。
+    fn reaches(
+        paths: &std::collections::HashMap<u32, Vec<u32>>,
+        source: u32,
+        goals: &[u32],
+    ) -> Option<bool> {
+        paths
+            .get(&source)
+            .map(|row| goals.iter().all(|target| row.contains(target)))
+    }
+
+    /// 0x8870b0 规一化方向，长度为零时保留原分量。每次先走 0.05 再探测，
+    /// 探测后才比较 x，所以会取到第一个越过靶子横坐标的点。上限 1000 个点。
+    fn blocked(
+        mut p: [f64; 2],
+        target: [f64; 2],
+        mut is_obstacle: impl FnMut([f64; 2]) -> bool,
+        stop_on_hit: bool,
+    ) -> bool {
+        let dx = target[0] - p[0];
+        let dy = target[1] - p[1];
+        let squared = dy * dy + dx * dx;
+        let step = |d: f64| {
+            let component = if squared == 0.0 {
+                d
+            } else {
+                d / squared.sqrt()
+            };
+            component * 0.05
+        };
+        let delta = [step(dx), step(dy)];
+        let mut hit = false;
+        for _ in 0..1000 {
+            p[0] += delta[0];
+            p[1] += delta[1];
+            hit |= is_obstacle(p);
+            if (stop_on_hit && hit) || p[0] > target[0] {
+                break;
+            }
+        }
+        hit
+    }
+
+    fn accepts<P>(
+        &self,
+        level: usize,
+        mut position: impl FnMut(u32) -> [f64; 2],
+        is_obstacle: impl FnMut([f64; 2]) -> bool,
+        paths: impl FnOnce() -> P,
+    ) -> bool
+    where
+        P: FnMut(u32, &[u32]) -> Option<bool>,
+    {
+        match level {
+            // 0x49e7a8..0x49e7df，0x49e9d8，0x4a9308。相等和 NaN 都不通过。
+            0 | 1 | 16 => {
+                let b = position(self.targets[0]);
+                let a = position(self.humans[0]);
+                let slope = ((b[1] - a[1]) / (b[0] - a[0])).abs();
+                0.1 < slope && slope < 2.0
+            }
+            // 0x49ee0f、0x4a0102、0x4a3022 走完整段，再调用 0x467530。
+            // 0x4a6253 命中就返回，不求路径。
+            2 | 4 | 7 | 12 => {
+                let shooter = self.humans[0];
+                let b = position(self.targets[0]);
+                let a = position(shooter);
+                let blocked = Self::blocked(a, b, is_obstacle, level == 12);
+                if level == 12 {
+                    return blocked;
+                }
+                let reached = paths()(shooter, &self.targets[..1]) == Some(true);
+                let separated = match level {
+                    4 => a[0] < -15.0 && b[0] > 15.0,
+                    7 => a[0] < -10.0 && b[0] > 10.0,
+                    _ => true,
+                };
+                blocked && reached && separated
+            }
+            3 => true, // 0x49f360
+            6 | 8 | 10 | 13 | 17 => {
+                let shooter = self.humans[0];
+                let x = position(shooter)[0];
+                let mut reaches = paths();
+                let from_shooter = reaches(shooter, self.targets) != Some(false);
+                let from_target = if matches!(level, 6 | 17) {
+                    // 0x4a201c..0x4a2024 严格比较，等横坐标时保留先遇到的那个。
+                    let mut first = self.targets[0];
+                    let mut left = position(first)[0];
+                    for &target in &self.targets[1..] {
+                        let tx = position(target)[0];
+                        if left > tx {
+                            first = target;
+                            left = tx;
+                        }
+                    }
+                    reaches(first, self.targets) != Some(false)
+                } else {
+                    // 0x4a4064..0x4a417c 只查首靶的行，目标集合包含它自己。
+                    reaches(self.targets[0], self.targets) == Some(true)
+                };
+                x < -10.0 && from_shooter && from_target
+            }
+            5 | 9 | 11 | 14 | 15 | 18 | 19 | 20 => {
+                // 0x4a0e1a..0x4a106d。每个己方士兵独立检查全部对手。
+                // 当前行未包含目标就跳到下一个射手，仍然继续检查余下的行。
+                let mut reaches = paths();
+                let mut ok = true;
+                for &source in self.humans {
+                    for target in self.bots {
+                        if reaches(source, std::slice::from_ref(target)) == Some(false) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                ok
+            }
+            _ => unreachable!("invalid campaign index"),
+        }
+    }
+}
+
 // 4a. 21 关的开场臂 = 原版的 21 个 `setup_level_N`（**每个都有自己的函数边界**）
 // ---------------------------------------------------------------------------
 //
@@ -474,26 +610,169 @@ pub struct LevelSetup {
 //   `0x499e1e` / `0x49a924` / `0x49b472` / `0x49bf41`。它们**在源码里仍然是独立函数**
 //   （Windows early2026 构建有独立符号），所以这里照样给独立 `fn`，并在每个函数的文档里
 //   写明「本构建内联了它、臂区间在哪」。
-// * 每关的公共形状：5~7 次 `modules.get_module::<T>()` → **1 次 `call 0x466d20`**
-//   （`GraphwarLevelGenerator::generate_level_custom`，关卡开场驱动）→ 士兵 / 靶子 / 回合上限。
-//   21 关合计 **21 条** `call 0x466d20`：8 条在 `setup_level` 内、13 条在各自函数内 ——
-//   这是「21 个函数都在」的**计数证据**（不是靠形状相似猜的）。
-//
-// ## 本层怎么承载
-//
-// * 每个 `setup_level_N` 是 `const fn`，返回该关的 [`LevelSetup`]。原版返回 `()` 且直接改
-//   manager 状态；我们的 manager 对象图**没复原**，所以参数走返回值（不改语义，只换承载）。
-// * [`SETUPS`] **保留**，但每一格改成 `GraphwarLevelManager::setup_level_N()` 的调用 ——
-//   数据只有**一个来源**（那 21 个函数），表不再是独立的真值。
-// * [`level_setup`] **签名不变**（调用方 0 改动）：内部走一遍
-//   [`GraphwarLevelManager::setup_level`] 的 21 臂分派再取静态引用。
-/// 原版的关卡管理器类型。
-///
-/// **字段集未知**：`GraphwarLevelManager` 在本仓库里没有任何偏移 / 尺寸 / `panic::Location` 证据
-/// ⇒ 不建模字段（不编）。本类型只承载它的 **22 个方法边界** —— 21 个
-/// `setup_level_N` 加上 1 个分派 `setup_level`。原版这个类型由
-/// `GraphwarModuleContainer` 持有（`docs/02` §22，`add_module` / `get_module` 的 25 个单态里
-/// 没有它 ⇒ 它更可能是被容器**值持有**的字段或更外层类型的方法，本层不定）。
+// * 每关先用连接号查已有玩家，按关卡分别修改队伍、编制、模式和回合上限，
+//   经 0x466d20 的两个闭包完成地形与位置判定，最后调用 0x46f690。
+// * SETUPS 提供静态参数查询，21 个函数执行各自的设置次序。公共代码抽取在
+//   CampaignSetup 中，分组属推断，四至七次 process_events 的边界来自原版轨迹。
+
+/// 0x452400..0x452419 传给 0x499740 的借用。随机流在原版走线程局部状态，
+/// 复原侧显式传入，便于与选色、地形、布阵、回合洗牌共用相同的游标。
+struct CampaignSetup<'a> {
+    connection_id: u32,
+    modules: &'a Rc<RefCell<GraphwarModuleContainer>>,
+    queue: &'a Rc<RefCell<GraphwarEventQueue>>,
+    handler: &'a mut GraphwarEventHandler,
+    rng: &'a mut ChaCha12,
+}
+
+impl CampaignSetup<'_> {
+    fn module<M: 'static>(&self) -> Rc<RefCell<M>> {
+        self.modules
+            .borrow()
+            .get_module()
+            .expect("campaign manager")
+    }
+
+    /// 0x499afe..0x499b19 从请求连接名下取第一个玩家。每一阶段都在
+    /// 0x3d3630 清空队列，减员的 EntityRemoved 要在布局前完成。
+    fn prepare_player(&mut self, index: usize) -> Option<u32> {
+        let player = *self
+            .module::<GraphwarPlayerManager>()
+            .borrow()
+            .players_of_connection(self.connection_id)
+            .first()?;
+        let gsm = self.module::<GraphwarGameStateManager>();
+        gsm.borrow_mut().set_name(LEVELS[index].title);
+        self.handler.process_events();
+        self.module::<GraphwarTeamManager>()
+            .borrow_mut()
+            .add_to_team(player, GraphwarTeam::Team1);
+        self.handler.process_events();
+        gsm.borrow_mut()
+            .set_player_num_soldiers(player, SETUPS[index].soldiers);
+        self.handler.process_events();
+        Some(player)
+    }
+
+    fn add_targets(&mut self, count: u32) {
+        let gsm = self.module::<GraphwarGameStateManager>();
+        let targets = self.module::<GraphwarTargetManager>();
+        let teams = self.module::<GraphwarTeamManager>();
+        let graphics = self.module::<GraphwarGraphicsManager>();
+        let effects = self.module::<GraphwarEntityEffectManager>();
+        for _ in 0..count {
+            gsm.borrow_mut().add_target(
+                &mut targets.borrow_mut(),
+                &mut teams.borrow_mut(),
+                &mut graphics.borrow_mut(),
+                &mut effects.borrow_mut(),
+                GraphwarTeam::Team2,
+            );
+        }
+        self.handler.process_events();
+    }
+
+    /// 0x4a07f9 调用 request_new_player。0x4a080c、0x4a0851、0x4a08a6、
+    /// 0x4a08e2 分别派发分配、指定队伍、BotAdded、配置士兵四批事件。
+    fn add_bot(&mut self, config: LevelSetup) -> Option<u32> {
+        let gsm = self.module::<GraphwarGameStateManager>();
+        let teams = self.module::<GraphwarTeamManager>();
+        let state = gsm.borrow().game_state();
+        let bot = gsm
+            .borrow_mut()
+            .request_new_player(
+                state,
+                &mut self.module::<GraphwarPlayerManager>().borrow_mut(),
+                &mut teams.borrow_mut(),
+                &mut self.module::<GraphwarColorManager>().borrow_mut(),
+                self.connection_id,
+                self.rng,
+            )?
+            .player_id;
+        self.handler.process_events();
+        teams.borrow_mut().add_to_team(bot, GraphwarTeam::Team2);
+        self.handler.process_events();
+        self.queue.borrow_mut().add_event(QueuedEvent::BotAdded {
+            connection_id: self.connection_id,
+            player_id: bot,
+            level: config.bot.expect("bot level"),
+        });
+        self.handler.process_events();
+        gsm.borrow_mut()
+            .set_player_num_soldiers(bot, config.soldiers);
+        self.handler.process_events();
+        Some(bot)
+    }
+
+    fn modes(&self) -> Rc<RefCell<GraphwarModeManager>> {
+        self.module()
+    }
+
+    fn generate_and_start<const LEVEL: usize>(&mut self, player: u32, bot: Option<u32>) {
+        let generator = GraphwarLevelGenerator {
+            container: Rc::downgrade(self.modules),
+            event_queue: self.queue.clone(),
+        };
+        let obstacles = self.module::<GraphwarObstacleManager>();
+        let positions = self.module::<GraphwarPlanePosManager>();
+        let soldiers = self.module::<SoldierTable>();
+        let targets = self.module::<GraphwarTargetManager>();
+        generator.generate_level_custom(
+            &mut || self.rng.next_u64(),
+            |next| match SETUPS[LEVEL].preset {
+                ObstaclePreset::None => obstacles.borrow().clear_obstacles(),
+                ObstaclePreset::CentreSingle => {
+                    let obstacles = obstacles.borrow();
+                    obstacles.clear_obstacles();
+                    obstacles
+                        .add_obstacle([0.0, 0.0], graphwar_level_generator::center_radius(next));
+                }
+                ObstaclePreset::Scatter { min_count } => {
+                    GraphwarLevelGenerator::generate_terrain(
+                        generator.container.clone(),
+                        min_count,
+                        next,
+                    );
+                }
+            },
+            || {
+                let soldiers = soldiers.borrow();
+                // 0x49e776、0x4a3f13 直接读士兵表首项。对战关才按玩家分组。
+                let humans = if bot.is_some() {
+                    soldiers.get_soldiers_from_owner(player)
+                } else {
+                    soldiers.soldier_ids().take(1).collect()
+                };
+                let bots = bot
+                    .map(|id| soldiers.get_soldiers_from_owner(id))
+                    .unwrap_or_default();
+                let targets = targets.borrow().targets().collect::<Vec<_>>();
+                let layout = CampaignLayout {
+                    humans: &humans,
+                    bots: &bots,
+                    targets: &targets,
+                };
+                layout.accepts(
+                    LEVEL,
+                    |id| {
+                        let [x, y, _] = positions.borrow().get_position(id).expect("placed entity");
+                        [x, y]
+                    },
+                    |p| obstacles.borrow().is_obstacle(p),
+                    || {
+                        let paths = GraphwarPathCalculator::calculate_paths(&generator.container);
+                        move |id, goals: &[u32]| CampaignLayout::reaches(&paths, id, goals)
+                    },
+                )
+            },
+        );
+        self.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .start_game(self.rng);
+    }
+}
+
+/// Linux 0x499740 的独立分派，调用方没有传入管理器自身指针。
 pub struct GraphwarLevelManager;
 
 impl GraphwarLevelManager {
@@ -512,37 +791,47 @@ impl GraphwarLevelManager {
     ///   - **13 关是独立函数，用 `jmp` 尾跳**（`0x49c688`→`0x49f510`(关 4) … `0x49ca64`→`0x4ab500`(关 19)，
     ///     另 `0x499860`→`0x4a43a0`(关 9)、`0x499952`→`0x4ac440`(关 20) 在跳表前段）。
     ///     ⚠️ 是 `jmp` 不是 `call` —— 用 `grep 'call <vaddr>'` 找调用者会得出「没人调用」的错结论。
-    /// * 分派键是 `level_<n>` 字符串（`docs/10` §3），不是下标。本函数保留**下标**入参
-    ///   （我们的调用方只有下标；键 → 下标的解析在 [`parse_level_key`]/[`level_by_key`] 那一层）。
-    ///
-    /// 证据档：**观测**（`objdump -d --no-show-raw-insn` + `.eh_frame` FDE）。
-    pub fn setup_level(index: usize) -> Option<LevelSetup> {
-        // 0x499740
-        let setup = match index {
-            0 => Self::setup_level_0(),
-            1 => Self::setup_level_1(),
-            2 => Self::setup_level_2(),
-            3 => Self::setup_level_3(),
-            4 => Self::setup_level_4(),
-            5 => Self::setup_level_5(),
-            6 => Self::setup_level_6(),
-            7 => Self::setup_level_7(),
-            8 => Self::setup_level_8(),
-            9 => Self::setup_level_9(),
-            10 => Self::setup_level_10(),
-            11 => Self::setup_level_11(),
-            12 => Self::setup_level_12(),
-            13 => Self::setup_level_13(),
-            14 => Self::setup_level_14(),
-            15 => Self::setup_level_15(),
-            16 => Self::setup_level_16(),
-            17 => Self::setup_level_17(),
-            18 => Self::setup_level_18(),
-            19 => Self::setup_level_19(),
-            20 => Self::setup_level_20(),
-            _ => return None,
+    /// * 返回值供调用方判断是否已开局。原版没有使用返回值。
+    pub fn setup_level(
+        name: &str,
+        connection_id: u32,
+        modules: &Rc<RefCell<GraphwarModuleContainer>>,
+        queue: &Rc<RefCell<GraphwarEventQueue>>,
+        handler: &mut GraphwarEventHandler,
+        rng: &mut ChaCha12,
+    ) -> bool {
+        let mut room = CampaignSetup {
+            connection_id,
+            modules,
+            queue,
+            handler,
+            rng,
         };
-        Some(setup)
+        match name {
+            "level_0" => Self::setup_level_0(&mut room),
+            "level_1" => Self::setup_level_1(&mut room),
+            "level_2" => Self::setup_level_2(&mut room),
+            "level_3" => Self::setup_level_3(&mut room),
+            "level_4" => Self::setup_level_4(&mut room),
+            "level_5" => Self::setup_level_5(&mut room),
+            "level_6" => Self::setup_level_6(&mut room),
+            "level_7" => Self::setup_level_7(&mut room),
+            "level_8" => Self::setup_level_8(&mut room),
+            "level_9" => Self::setup_level_9(&mut room),
+            "level_10" => Self::setup_level_10(&mut room),
+            "level_11" => Self::setup_level_11(&mut room),
+            "level_12" => Self::setup_level_12(&mut room),
+            "level_13" => Self::setup_level_13(&mut room),
+            "level_14" => Self::setup_level_14(&mut room),
+            "level_15" => Self::setup_level_15(&mut room),
+            "level_16" => Self::setup_level_16(&mut room),
+            "level_17" => Self::setup_level_17(&mut room),
+            "level_18" => Self::setup_level_18(&mut room),
+            "level_19" => Self::setup_level_19(&mut room),
+            "level_20" => Self::setup_level_20(&mut room),
+            _ => None,
+        }
+        .is_some()
     }
 
     /// 关卡 0 的开场臂（原版 `GraphwarLevelManager::setup_level_0`）。
@@ -566,23 +855,25 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 0 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_0() -> LevelSetup {
-        // 0x499957
-        LevelSetup {
-            start_fn: 0x499957,
-            preset_fn: 0x49e570,
-            preset: ObstaclePreset::None,
-            second_fn: 0x49e650,
-            soldiers: 1,
-            targets: 1,
-            bot: None,
-            turn_limit: None,
-            target_reset: false,
-        }
+    fn setup_level_0(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(0)?;
+        room.add_targets(Self::LEVEL_0.targets);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.generate_and_start::<0>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_0: LevelSetup = LevelSetup {
+        start_fn: 0x499957,
+        preset_fn: 0x49e570,
+        preset: ObstaclePreset::None,
+        second_fn: 0x49e650,
+        soldiers: 1,
+        targets: 1,
+        bot: None,
+        turn_limit: None,
+        target_reset: false,
+    };
 
     /// 关卡 1 的开场臂（原版 `GraphwarLevelManager::setup_level_1`）。
     ///
@@ -605,23 +896,28 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 1 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_1() -> LevelSetup {
-        // 0x49a3f2
-        LevelSetup {
-            start_fn: 0x49a3f2,
-            preset_fn: 0x49eab0,
-            preset: ObstaclePreset::None,
-            second_fn: 0x49e880,
-            soldiers: 1,
-            targets: 1,
-            bot: None,
-            turn_limit: Some(5),
-            target_reset: false,
-        }
+    fn setup_level_1(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(1)?;
+        room.add_targets(Self::LEVEL_1.targets);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_turn_limit(Self::LEVEL_1.turn_limit);
+        room.generate_and_start::<1>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_1: LevelSetup = LevelSetup {
+        start_fn: 0x49a3f2,
+        preset_fn: 0x49eab0,
+        preset: ObstaclePreset::None,
+        second_fn: 0x49e880,
+        soldiers: 1,
+        targets: 1,
+        bot: None,
+        turn_limit: Some(5),
+        target_reset: false,
+    };
 
     /// 关卡 2 的开场臂（原版 `GraphwarLevelManager::setup_level_2`）。
     ///
@@ -644,23 +940,28 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 2 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_2() -> LevelSetup {
-        // 0x49af3c
-        LevelSetup {
-            start_fn: 0x49af3c,
-            preset_fn: 0x49f1c0,
-            preset: ObstaclePreset::CentreSingle,
-            second_fn: 0x49eb90,
-            soldiers: 1,
-            targets: 1,
-            bot: None,
-            turn_limit: Some(5),
-            target_reset: false,
-        }
+    fn setup_level_2(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(2)?;
+        room.add_targets(Self::LEVEL_2.targets);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_turn_limit(Self::LEVEL_2.turn_limit);
+        room.generate_and_start::<2>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_2: LevelSetup = LevelSetup {
+        start_fn: 0x49af3c,
+        preset_fn: 0x49f1c0,
+        preset: ObstaclePreset::CentreSingle,
+        second_fn: 0x49eb90,
+        soldiers: 1,
+        targets: 1,
+        bot: None,
+        turn_limit: Some(5),
+        target_reset: false,
+    };
 
     /// 关卡 3 的开场臂（原版 `GraphwarLevelManager::setup_level_3`）。
     ///
@@ -683,23 +984,28 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 3 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_3() -> LevelSetup {
-        // 0x49bb63
-        LevelSetup {
-            start_fn: 0x49bb63,
-            preset_fn: 0x49f370,
-            preset: ObstaclePreset::CentreSingle,
-            second_fn: 0x49f360,
-            soldiers: 2,
-            targets: 3,
-            bot: None,
-            turn_limit: Some(10),
-            target_reset: false,
-        }
+    fn setup_level_3(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(3)?;
+        room.add_targets(Self::LEVEL_3.targets);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_turn_limit(Self::LEVEL_3.turn_limit);
+        room.generate_and_start::<3>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_3: LevelSetup = LevelSetup {
+        start_fn: 0x49bb63,
+        preset_fn: 0x49f370,
+        preset: ObstaclePreset::CentreSingle,
+        second_fn: 0x49f360,
+        soldiers: 2,
+        targets: 3,
+        bot: None,
+        turn_limit: Some(10),
+        target_reset: false,
+    };
 
     /// 关卡 4 的开场臂（原版 `GraphwarLevelManager::setup_level_4`）。
     ///
@@ -718,23 +1024,28 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 4 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_4() -> LevelSetup {
-        // 0x49f510
-        LevelSetup {
-            start_fn: 0x49f510,
-            preset_fn: 0x49fe80,
-            preset: ObstaclePreset::Scatter { min_count: 15 },
-            second_fn: 0x49fea0,
-            soldiers: 1,
-            targets: 1,
-            bot: None,
-            turn_limit: Some(10),
-            target_reset: false,
-        }
+    fn setup_level_4(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(4)?;
+        room.add_targets(Self::LEVEL_4.targets);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_turn_limit(Self::LEVEL_4.turn_limit);
+        room.generate_and_start::<4>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_4: LevelSetup = LevelSetup {
+        start_fn: 0x49f510,
+        preset_fn: 0x49fe80,
+        preset: ObstaclePreset::Scatter { min_count: 15 },
+        second_fn: 0x49fea0,
+        soldiers: 1,
+        targets: 1,
+        bot: None,
+        turn_limit: Some(10),
+        target_reset: false,
+    };
 
     /// 关卡 5 的开场臂（原版 `GraphwarLevelManager::setup_level_5`）。
     ///
@@ -753,23 +1064,25 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 5 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_5() -> LevelSetup {
-        // 0x4a04d0
-        LevelSetup {
-            start_fn: 0x4a04d0,
-            preset_fn: 0x4a12f0,
-            preset: ObstaclePreset::Scatter { min_count: 5 },
-            second_fn: 0x4a0db0,
-            soldiers: 2,
-            targets: 0,
-            bot: Some(3),
-            turn_limit: None,
-            target_reset: false,
-        }
+    fn setup_level_5(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(5)?;
+        let bot = room.add_bot(Self::LEVEL_5)?;
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.generate_and_start::<5>(human, Some(bot));
+        Some(())
     }
+
+    pub const LEVEL_5: LevelSetup = LevelSetup {
+        start_fn: 0x4a04d0,
+        preset_fn: 0x4a12f0,
+        preset: ObstaclePreset::Scatter { min_count: 5 },
+        second_fn: 0x4a0db0,
+        soldiers: 2,
+        targets: 0,
+        bot: Some(3),
+        turn_limit: None,
+        target_reset: false,
+    };
 
     /// 关卡 6 的开场臂（原版 `GraphwarLevelManager::setup_level_6`）。
     ///
@@ -788,23 +1101,31 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 6 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_6() -> LevelSetup {
-        // 0x4a1310
-        LevelSetup {
-            start_fn: 0x4a1310,
-            preset_fn: 0x4a2410,
-            preset: ObstaclePreset::Scatter { min_count: 10 },
-            second_fn: 0x4a1cd0,
-            soldiers: 1,
-            targets: 2,
-            bot: None,
-            turn_limit: Some(6),
-            target_reset: true,
-        }
+    fn setup_level_6(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(6)?;
+        room.add_targets(Self::LEVEL_6.targets);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .reset_targets_on_partial_hit = true;
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_turn_limit(Self::LEVEL_6.turn_limit);
+        room.generate_and_start::<6>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_6: LevelSetup = LevelSetup {
+        start_fn: 0x4a1310,
+        preset_fn: 0x4a2410,
+        preset: ObstaclePreset::Scatter { min_count: 10 },
+        second_fn: 0x4a1cd0,
+        soldiers: 1,
+        targets: 2,
+        bot: None,
+        turn_limit: Some(6),
+        target_reset: true,
+    };
 
     /// 关卡 7 的开场臂（原版 `GraphwarLevelManager::setup_level_7`）。
     ///
@@ -823,23 +1144,28 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 7 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_7() -> LevelSetup {
-        // 0x4a2430
-        LevelSetup {
-            start_fn: 0x4a2430,
-            preset_fn: 0x4a2da0,
-            preset: ObstaclePreset::Scatter { min_count: 6 },
-            second_fn: 0x4a2dc0,
-            soldiers: 1,
-            targets: 1,
-            bot: None,
-            turn_limit: Some(1),
-            target_reset: false,
-        }
+    fn setup_level_7(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(7)?;
+        room.add_targets(Self::LEVEL_7.targets);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_turn_limit(Self::LEVEL_7.turn_limit);
+        room.generate_and_start::<7>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_7: LevelSetup = LevelSetup {
+        start_fn: 0x4a2430,
+        preset_fn: 0x4a2da0,
+        preset: ObstaclePreset::Scatter { min_count: 6 },
+        second_fn: 0x4a2dc0,
+        soldiers: 1,
+        targets: 1,
+        bot: None,
+        turn_limit: Some(1),
+        target_reset: false,
+    };
 
     /// 关卡 8 的开场臂（原版 `GraphwarLevelManager::setup_level_8`）。
     ///
@@ -858,23 +1184,31 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 8 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_8() -> LevelSetup {
-        // 0x4a33f0
-        LevelSetup {
-            start_fn: 0x4a33f0,
-            preset_fn: 0x4a2410,
-            preset: ObstaclePreset::Scatter { min_count: 10 },
-            second_fn: 0x4a3df0,
-            soldiers: 1,
-            targets: 3,
-            bot: None,
-            turn_limit: Some(6),
-            target_reset: true,
-        }
+    fn setup_level_8(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(8)?;
+        room.add_targets(Self::LEVEL_8.targets);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .reset_targets_on_partial_hit = true;
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_turn_limit(Self::LEVEL_8.turn_limit);
+        room.generate_and_start::<8>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_8: LevelSetup = LevelSetup {
+        start_fn: 0x4a33f0,
+        preset_fn: 0x4a2410,
+        preset: ObstaclePreset::Scatter { min_count: 10 },
+        second_fn: 0x4a3df0,
+        soldiers: 1,
+        targets: 3,
+        bot: None,
+        turn_limit: Some(6),
+        target_reset: true,
+    };
 
     /// 关卡 9 的开场臂（原版 `GraphwarLevelManager::setup_level_9`）。
     ///
@@ -893,23 +1227,25 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 9 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_9() -> LevelSetup {
-        // 0x4a43a0
-        LevelSetup {
-            start_fn: 0x4a43a0,
-            preset_fn: 0x4a12f0,
-            preset: ObstaclePreset::Scatter { min_count: 5 },
-            second_fn: 0x4a4c80,
-            soldiers: 3,
-            targets: 0,
-            bot: Some(25),
-            turn_limit: None,
-            target_reset: false,
-        }
+    fn setup_level_9(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(9)?;
+        let bot = room.add_bot(Self::LEVEL_9)?;
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.generate_and_start::<9>(human, Some(bot));
+        Some(())
     }
+
+    pub const LEVEL_9: LevelSetup = LevelSetup {
+        start_fn: 0x4a43a0,
+        preset_fn: 0x4a12f0,
+        preset: ObstaclePreset::Scatter { min_count: 5 },
+        second_fn: 0x4a4c80,
+        soldiers: 3,
+        targets: 0,
+        bot: Some(25),
+        turn_limit: None,
+        target_reset: false,
+    };
 
     /// 关卡 10 的开场臂（原版 `GraphwarLevelManager::setup_level_10`）。
     ///
@@ -932,23 +1268,34 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 10 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_10() -> LevelSetup {
-        // 0x499e1e
-        LevelSetup {
-            start_fn: 0x499e1e,
-            preset_fn: 0x4a2410,
-            preset: ObstaclePreset::Scatter { min_count: 10 },
-            second_fn: 0x4a5390,
-            soldiers: 1,
-            targets: 2,
-            bot: None,
-            turn_limit: Some(6),
-            target_reset: true,
-        }
+    fn setup_level_10(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(10)?;
+        room.add_targets(Self::LEVEL_10.targets);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .reset_targets_on_partial_hit = true;
+        room.modes()
+            .borrow_mut()
+            .set_axis_mode(LEVELS[10].modes.axis);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_turn_limit(Self::LEVEL_10.turn_limit);
+        room.generate_and_start::<10>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_10: LevelSetup = LevelSetup {
+        start_fn: 0x499e1e,
+        preset_fn: 0x4a2410,
+        preset: ObstaclePreset::Scatter { min_count: 10 },
+        second_fn: 0x4a5390,
+        soldiers: 1,
+        targets: 2,
+        bot: None,
+        turn_limit: Some(6),
+        target_reset: true,
+    };
 
     /// 关卡 11 的开场臂（原版 `GraphwarLevelManager::setup_level_11`）。
     ///
@@ -971,23 +1318,31 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 11 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_11() -> LevelSetup {
-        // 0x49a924
-        LevelSetup {
-            start_fn: 0x49a924,
-            preset_fn: 0x4a12f0,
-            preset: ObstaclePreset::Scatter { min_count: 5 },
-            second_fn: 0x4a5940,
-            soldiers: 3,
-            targets: 0,
-            bot: Some(50),
-            turn_limit: None,
-            target_reset: false,
-        }
+    fn setup_level_11(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(11)?;
+        let bot = room.add_bot(Self::LEVEL_11)?;
+        room.modes()
+            .borrow_mut()
+            .set_axis_mode(LEVELS[11].modes.axis);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<TurnManager>()
+            .borrow_mut()
+            .set_turn_mode(LEVELS[11].modes.turns);
+        room.generate_and_start::<11>(human, Some(bot));
+        Some(())
     }
+
+    pub const LEVEL_11: LevelSetup = LevelSetup {
+        start_fn: 0x49a924,
+        preset_fn: 0x4a12f0,
+        preset: ObstaclePreset::Scatter { min_count: 5 },
+        second_fn: 0x4a5940,
+        soldiers: 3,
+        targets: 0,
+        bot: Some(50),
+        turn_limit: None,
+        target_reset: false,
+    };
 
     /// 关卡 12 的开场臂（原版 `GraphwarLevelManager::setup_level_12`）。
     ///
@@ -1010,23 +1365,31 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 12 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_12() -> LevelSetup {
-        // 0x49b472
-        LevelSetup {
-            start_fn: 0x49b472,
-            preset_fn: 0x4a5e80,
-            preset: ObstaclePreset::CentreSingle,
-            second_fn: 0x4a6020,
-            soldiers: 1,
-            targets: 1,
-            bot: None,
-            turn_limit: Some(5),
-            target_reset: false,
-        }
+    fn setup_level_12(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(12)?;
+        room.add_targets(Self::LEVEL_12.targets);
+        room.modes()
+            .borrow_mut()
+            .set_axis_mode(LEVELS[12].modes.axis);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_turn_limit(Self::LEVEL_12.turn_limit);
+        room.generate_and_start::<12>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_12: LevelSetup = LevelSetup {
+        start_fn: 0x49b472,
+        preset_fn: 0x4a5e80,
+        preset: ObstaclePreset::CentreSingle,
+        second_fn: 0x4a6020,
+        soldiers: 1,
+        targets: 1,
+        bot: None,
+        turn_limit: Some(5),
+        target_reset: false,
+    };
 
     /// 关卡 13 的开场臂（原版 `GraphwarLevelManager::setup_level_13`）。
     ///
@@ -1049,23 +1412,34 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 13 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_13() -> LevelSetup {
-        // 0x49bf41
-        LevelSetup {
-            start_fn: 0x49bf41,
-            preset_fn: 0x4a2410,
-            preset: ObstaclePreset::Scatter { min_count: 10 },
-            second_fn: 0x4a63d0,
-            soldiers: 1,
-            targets: 2,
-            bot: None,
-            turn_limit: Some(5),
-            target_reset: true,
-        }
+    fn setup_level_13(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(13)?;
+        room.add_targets(Self::LEVEL_13.targets);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .reset_targets_on_partial_hit = true;
+        room.modes()
+            .borrow_mut()
+            .set_axis_mode(LEVELS[13].modes.axis);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_turn_limit(Self::LEVEL_13.turn_limit);
+        room.generate_and_start::<13>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_13: LevelSetup = LevelSetup {
+        start_fn: 0x49bf41,
+        preset_fn: 0x4a2410,
+        preset: ObstaclePreset::Scatter { min_count: 10 },
+        second_fn: 0x4a63d0,
+        soldiers: 1,
+        targets: 2,
+        bot: None,
+        turn_limit: Some(5),
+        target_reset: true,
+    };
 
     /// 关卡 14 的开场臂（原版 `GraphwarLevelManager::setup_level_14`）。
     ///
@@ -1084,23 +1458,31 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 14 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_14() -> LevelSetup {
-        // 0x4a6980
-        LevelSetup {
-            start_fn: 0x4a6980,
-            preset_fn: 0x4a12f0,
-            preset: ObstaclePreset::Scatter { min_count: 5 },
-            second_fn: 0x4a73b0,
-            soldiers: 4,
-            targets: 0,
-            bot: Some(100),
-            turn_limit: None,
-            target_reset: false,
-        }
+    fn setup_level_14(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(14)?;
+        let bot = room.add_bot(Self::LEVEL_14)?;
+        room.modes()
+            .borrow_mut()
+            .set_axis_mode(LEVELS[14].modes.axis);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<TurnManager>()
+            .borrow_mut()
+            .set_turn_mode(LEVELS[14].modes.turns);
+        room.generate_and_start::<14>(human, Some(bot));
+        Some(())
     }
+
+    pub const LEVEL_14: LevelSetup = LevelSetup {
+        start_fn: 0x4a6980,
+        preset_fn: 0x4a12f0,
+        preset: ObstaclePreset::Scatter { min_count: 5 },
+        second_fn: 0x4a73b0,
+        soldiers: 4,
+        targets: 0,
+        bot: Some(100),
+        turn_limit: None,
+        target_reset: false,
+    };
 
     /// 关卡 15 的开场臂（原版 `GraphwarLevelManager::setup_level_15`）。
     ///
@@ -1119,23 +1501,31 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 15 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_15() -> LevelSetup {
-        // 0x4a78f0
-        LevelSetup {
-            start_fn: 0x4a78f0,
-            preset_fn: 0x4a2410,
-            preset: ObstaclePreset::Scatter { min_count: 10 },
-            second_fn: 0x4a8320,
-            soldiers: 5,
-            targets: 0,
-            bot: Some(250),
-            turn_limit: None,
-            target_reset: false,
-        }
+    fn setup_level_15(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(15)?;
+        let bot = room.add_bot(Self::LEVEL_15)?;
+        room.modes()
+            .borrow_mut()
+            .set_axis_mode(LEVELS[15].modes.axis);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<TurnManager>()
+            .borrow_mut()
+            .set_turn_mode(LEVELS[15].modes.turns);
+        room.generate_and_start::<15>(human, Some(bot));
+        Some(())
     }
+
+    pub const LEVEL_15: LevelSetup = LevelSetup {
+        start_fn: 0x4a78f0,
+        preset_fn: 0x4a2410,
+        preset: ObstaclePreset::Scatter { min_count: 10 },
+        second_fn: 0x4a8320,
+        soldiers: 5,
+        targets: 0,
+        bot: Some(250),
+        turn_limit: None,
+        target_reset: false,
+    };
 
     /// 关卡 16 的开场臂（原版 `GraphwarLevelManager::setup_level_16`）。
     ///
@@ -1154,23 +1544,28 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 16 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_16() -> LevelSetup {
-        // 0x4a8860
-        LevelSetup {
-            start_fn: 0x4a8860,
-            preset_fn: 0x4a93e0,
-            preset: ObstaclePreset::None,
-            second_fn: 0x4a91b0,
-            soldiers: 1,
-            targets: 1,
-            bot: None,
-            turn_limit: None,
-            target_reset: false,
-        }
+    fn setup_level_16(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(16)?;
+        room.add_targets(Self::LEVEL_16.targets);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.modes()
+            .borrow_mut()
+            .set_function_mode(LEVELS[16].modes.function);
+        room.generate_and_start::<16>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_16: LevelSetup = LevelSetup {
+        start_fn: 0x4a8860,
+        preset_fn: 0x4a93e0,
+        preset: ObstaclePreset::None,
+        second_fn: 0x4a91b0,
+        soldiers: 1,
+        targets: 1,
+        bot: None,
+        turn_limit: None,
+        target_reset: false,
+    };
 
     /// 关卡 17 的开场臂（原版 `GraphwarLevelManager::setup_level_17`）。
     ///
@@ -1189,23 +1584,34 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 17 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_17() -> LevelSetup {
-        // 0x4a94c0
-        LevelSetup {
-            start_fn: 0x4a94c0,
-            preset_fn: 0x4a2410,
-            preset: ObstaclePreset::Scatter { min_count: 10 },
-            second_fn: 0x4a9f00,
-            soldiers: 1,
-            targets: 2,
-            bot: None,
-            turn_limit: Some(6),
-            target_reset: true,
-        }
+    fn setup_level_17(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(17)?;
+        room.add_targets(Self::LEVEL_17.targets);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .reset_targets_on_partial_hit = true;
+        room.modes()
+            .borrow_mut()
+            .set_function_mode(LEVELS[17].modes.function);
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_turn_limit(Self::LEVEL_17.turn_limit);
+        room.generate_and_start::<17>(human, None);
+        Some(())
     }
+
+    pub const LEVEL_17: LevelSetup = LevelSetup {
+        start_fn: 0x4a94c0,
+        preset_fn: 0x4a2410,
+        preset: ObstaclePreset::Scatter { min_count: 10 },
+        second_fn: 0x4a9f00,
+        soldiers: 1,
+        targets: 2,
+        bot: None,
+        turn_limit: Some(6),
+        target_reset: true,
+    };
 
     /// 关卡 18 的开场臂（原版 `GraphwarLevelManager::setup_level_18`）。
     ///
@@ -1224,23 +1630,28 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 18 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_18() -> LevelSetup {
-        // 0x4aa640
-        LevelSetup {
-            start_fn: 0x4aa640,
-            preset_fn: 0x4a2410,
-            preset: ObstaclePreset::Scatter { min_count: 10 },
-            second_fn: 0x4aafc0,
-            soldiers: 3,
-            targets: 0,
-            bot: Some(100),
-            turn_limit: None,
-            target_reset: false,
-        }
+    fn setup_level_18(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(18)?;
+        let bot = room.add_bot(Self::LEVEL_18)?;
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.modes()
+            .borrow_mut()
+            .set_function_mode(LEVELS[18].modes.function);
+        room.generate_and_start::<18>(human, Some(bot));
+        Some(())
     }
+
+    pub const LEVEL_18: LevelSetup = LevelSetup {
+        start_fn: 0x4aa640,
+        preset_fn: 0x4a2410,
+        preset: ObstaclePreset::Scatter { min_count: 10 },
+        second_fn: 0x4aafc0,
+        soldiers: 3,
+        targets: 0,
+        bot: Some(100),
+        turn_limit: None,
+        target_reset: false,
+    };
 
     /// 关卡 19 的开场臂（原版 `GraphwarLevelManager::setup_level_19`）。
     ///
@@ -1259,23 +1670,31 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 19 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_19() -> LevelSetup {
-        // 0x4ab500
-        LevelSetup {
-            start_fn: 0x4ab500,
-            preset_fn: 0x4a2410,
-            preset: ObstaclePreset::Scatter { min_count: 10 },
-            second_fn: 0x4abf00,
-            soldiers: 4,
-            targets: 0,
-            bot: Some(100),
-            turn_limit: None,
-            target_reset: false,
-        }
+    fn setup_level_19(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(19)?;
+        let bot = room.add_bot(Self::LEVEL_19)?;
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.modes()
+            .borrow_mut()
+            .set_axis_mode(LEVELS[19].modes.axis);
+        room.modes()
+            .borrow_mut()
+            .set_function_mode(LEVELS[19].modes.function);
+        room.generate_and_start::<19>(human, Some(bot));
+        Some(())
     }
+
+    pub const LEVEL_19: LevelSetup = LevelSetup {
+        start_fn: 0x4ab500,
+        preset_fn: 0x4a2410,
+        preset: ObstaclePreset::Scatter { min_count: 10 },
+        second_fn: 0x4abf00,
+        soldiers: 4,
+        targets: 0,
+        bot: Some(100),
+        turn_limit: None,
+        target_reset: false,
+    };
 
     /// 关卡 20 的开场臂（原版 `GraphwarLevelManager::setup_level_20`）。
     ///
@@ -1294,23 +1713,31 @@ impl GraphwarLevelManager {
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 20 行。
-    ///
-    /// 原版这个函数返回 `()` 并**直接改 manager 状态**；本层把已经解出来的参数作为返回值承载
-    /// （那 8~10 次设置调用的**操作数含义**仍未定，见模块文档「明确没做到的」——不编）。
-    pub const fn setup_level_20() -> LevelSetup {
-        // 0x4ac440
-        LevelSetup {
-            start_fn: 0x4ac440,
-            preset_fn: 0x49fe80,
-            preset: ObstaclePreset::Scatter { min_count: 15 },
-            second_fn: 0x4ace40,
-            soldiers: 5,
-            targets: 0,
-            bot: Some(250),
-            turn_limit: None,
-            target_reset: false,
-        }
+    fn setup_level_20(room: &mut CampaignSetup) -> Option<()> {
+        let human = room.prepare_player(20)?;
+        let bot = room.add_bot(Self::LEVEL_20)?;
+        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
+        room.modes()
+            .borrow_mut()
+            .set_axis_mode(LEVELS[20].modes.axis);
+        room.modes()
+            .borrow_mut()
+            .set_function_mode(LEVELS[20].modes.function);
+        room.generate_and_start::<20>(human, Some(bot));
+        Some(())
     }
+
+    pub const LEVEL_20: LevelSetup = LevelSetup {
+        start_fn: 0x4ac440,
+        preset_fn: 0x49fe80,
+        preset: ObstaclePreset::Scatter { min_count: 15 },
+        second_fn: 0x4ace40,
+        soldiers: 5,
+        targets: 0,
+        bot: Some(250),
+        turn_limit: None,
+        target_reset: false,
+    };
 
     /// 按原版关卡键名（`level_0`..`level_20`）分派，返回 `(index, LevelSetup)`。
     ///
@@ -1320,7 +1747,7 @@ impl GraphwarLevelManager {
     pub fn setup_level_by_name(level_name: &str) -> Option<(usize, LevelSetup)> {
         let info = level_by_key(level_name)?;
         let index = info.index as usize;
-        Self::setup_level(index).map(|setup| (index, setup))
+        Some((index, SETUPS[index]))
     }
 
     /// 获取指定关卡的完整运行时配置（合并 UI 模式四元组与开场臂参数 + C-04 复原标志）。
@@ -1328,7 +1755,7 @@ impl GraphwarLevelManager {
     /// 证据档：**逐位**（三平台 21 关逐臂核验）。
     pub fn runtime_config(index: usize) -> Option<CampaignLevelRuntimeConfig> {
         let info = level_info(index)?;
-        let setup = Self::setup_level(index)?;
+        let setup = SETUPS[index];
         let bot_soldiers = if setup.bot.is_some() { setup.soldiers } else { 0 };
         Some(CampaignLevelRuntimeConfig {
             index,
@@ -1351,136 +1778,6 @@ impl GraphwarLevelManager {
         Self::runtime_config(info.index as usize)
     }
 
-    /// 对活体管理器容器执行原版 `setup_level(level_name)` 的完整开场序列（观测/逐位）。
-    ///
-    /// 执行顺序对齐三平台反汇编：
-    /// 1. `gsm.set_name(title)` 广播 `GameNameInfo`；
-    /// 2. 人类玩家分至 `Team1` 并生成 `human_soldiers` 名士兵；
-    /// 3. 打靶关添加 `targets` 个 `Team2` 靶子（`SparkEffect`），在 C-04 五关写入
-    ///    `gsm.reset_targets_on_partial_hit = true`，按需写入 `turn_limit`；
-    /// 4. 对战关创建 Bot 玩家分至 `Team2`，发送 `BotAdded` 并生成同数 `bot_soldiers` 名士兵；
-    /// 5. 写入 `TimeMode::TimerInf`、`AxisMode`、`FunctionMode`、`TurnMode`；
-    /// 6. 按关卡预设生成障碍物。
-    #[allow(clippy::too_many_arguments)]
-    pub fn execute_setup_level(
-        level_name: &str,
-        connection_id: u32,
-        gsm: &mut crate::game::GraphwarGameStateManager,
-        players: &mut crate::graphwar_player_manager::GraphwarPlayerManager,
-        teams: &mut crate::graphwar_team_manager::TeamTable,
-        soldiers: &mut crate::graphwar_soldier_manager::SoldierTable,
-        targets: &mut crate::graphwar_target_manager::GraphwarTargetManager,
-        graphics: &mut crate::graphwar_graphics_manager::GraphwarGraphicsManager,
-        entity_effects: &mut crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager,
-        modes: &mut crate::graphwar_mode_manager::GraphwarModeManager,
-        turns: &mut crate::graphwar_turn_manager::TurnManager,
-        rng_next: &mut dyn FnMut() -> u64,
-    ) -> Option<LevelSetupExecution> {
-        use crate::events::Event;
-        use crate::graphwar_mode_manager::TimeMode;
-        use crate::graphwar_team_manager::GraphwarTeam;
-
-        let config = Self::runtime_config_by_name(level_name)?;
-        use crate::graphwar_event_queue::QueuedEvent;
-        let mut emitted = Vec::new();
-        let queue = turns.event_queue.clone();
-        let emit = |event: QueuedEvent| queue.borrow_mut().add_event(event);
-
-        // 1. 设置房间标题 -> GameNameInfo (tag 29)
-        emitted.extend(gsm.set_name(config.title));
-
-        // 2. 人类玩家加入 Team1 并生成士兵
-        let human_player_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-        players.add_player(human_player_id, connection_id);
-        emitted.push(Event::PlayerInfo);
-        let _ = teams.add_to_team(human_player_id, GraphwarTeam::Team1);
-        emitted.push(Event::TeamInfo);
-
-        let mut human_soldier_ids = Vec::with_capacity(config.human_soldiers as usize);
-        for _ in 0..config.human_soldiers {
-            let sid = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-            soldiers.add_soldier(sid, human_player_id);
-            let _ = teams.add_to_team(sid, GraphwarTeam::Team1);
-            entity_effects.register_soldier(sid, None);
-
-            emitted.push(Event::SoldierInfo);
-            emitted.push(Event::TeamInfo);
-            emitted.push(Event::EntityEffectInfo);
-            human_soldier_ids.push(sid);
-        }
-
-        // 3. 打靶关：生成 Team2 靶子 + C-04 复原开关 + 回合上限
-        let mut target_ids = Vec::with_capacity(config.targets as usize);
-        for _ in 0..config.targets {
-            let tid = gsm.add_target(
-                targets,
-                teams,
-                graphics,
-                entity_effects,
-                GraphwarTeam::Team2,
-            );
-            emitted.extend([
-                Event::TargetInfo,
-                Event::TeamInfo,
-                Event::SkinGraphicsInfo,
-                Event::EntityEffectInfo,
-            ]);
-            target_ids.push(tid);
-        }
-        // C-04 三平台一致语义：仅 5 个启用关写入 true；原版每次新局新建 GSM，其余 16 关保留 false。
-        if config.target_reset {
-            gsm.reset_targets_on_partial_hit = true;
-        }
-        if let Some(limit) = config.turn_limit {
-            emitted.extend(gsm.set_turn_limit(Some(limit)));
-        }
-
-        // 4. 对战关：生成 Bot 玩家 + Team2 + BotAdded (tag 10) + 同数士兵
-        let mut bot_player_id = None;
-        let mut bot_soldier_ids = Vec::with_capacity(config.bot_soldiers as usize);
-        if let Some(level) = config.bot_difficulty {
-            let bpid = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-            // 本地玩家判定需要先认识机器人，再观察它的 PlayerInfo。
-            emit(QueuedEvent::BotAdded { connection_id, player_id: bpid, level });
-            players.add_player(bpid, connection_id);
-            emitted.push(Event::PlayerInfo);
-            let _ = teams.add_to_team(bpid, GraphwarTeam::Team2);
-            emitted.push(Event::TeamInfo);
-            emitted.push(Event::BotAdded);
-            for _ in 0..config.bot_soldiers {
-                let sid = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-                soldiers.add_soldier(sid, bpid);
-                let _ = teams.add_to_team(sid, GraphwarTeam::Team2);
-                entity_effects.register_soldier(sid, Some("bot_0"));
-
-                emitted.push(Event::SoldierInfo);
-                emitted.push(Event::TeamInfo);
-                emitted.push(Event::EntityEffectInfo);
-                bot_soldier_ids.push(sid);
-            }
-            bot_player_id = Some(bpid);
-        }
-
-        // 5. 模式设置：21 关全部写入 TimerInf + 对应 AxisMode / FunctionMode / TurnMode
-        modes.set_time_mode(TimeMode::TimerInf);
-        modes.set_axis_mode(config.modes.axis);
-        modes.set_function_mode(config.modes.function);
-        emitted.extend([Event::TimeModeInfo, Event::AxisModeInfo, Event::FunctionModeInfo]);
-        turns.set_turn_mode(config.modes.turns);
-        emitted.push(Event::TurnModeInfo);
-        let obstacles = generate_obstacles(config.index, rng_next).unwrap_or_default();
-
-        Some(LevelSetupExecution {
-            config,
-            human_player_id,
-            bot_player_id,
-            human_soldier_ids,
-            bot_soldier_ids,
-            target_ids,
-            obstacles,
-            emitted_events: emitted,
-        })
-    }
 }
 
 /// C-04 三平台（Linux x86-64 / Android ARM64 / Windows x86-64）逐位一致的靶子部分命中复原开关表。
@@ -1510,23 +1807,7 @@ pub struct CampaignLevelRuntimeConfig {
     pub modes: LevelModes,
 }
 
-/// [`GraphwarLevelManager::execute_setup_level`] 的执行回执。
-#[derive(Debug, Clone)]
-pub struct LevelSetupExecution {
-    pub config: CampaignLevelRuntimeConfig,
-    pub human_player_id: u32,
-    pub bot_player_id: Option<u32>,
-    pub human_soldier_ids: Vec<u32>,
-    pub bot_soldier_ids: Vec<u32>,
-    pub target_ids: Vec<u32>,
-    pub obstacles: Vec<Obstacle>,
-    pub emitted_events: Vec<crate::events::Event>,
-}
-/// 21 关的开局参数，按关卡下标排列。
-///
-/// ⚠️ **这张表不再是独立的真值**：每一格都是 [`GraphwarLevelManager::setup_level_N`] 的
-/// 编译期求值结果 —— 数据来源在**那 21 个函数**里（每个函数的文档写着它的 `vaddr` / FDE
-/// 范围 / 原版源行 / 观察到的那一次 `call 0x466d20`）。
+/// 21 关的静态开场参数。实际动作见各关 setup_level_N。
 ///
 /// 单元格含义与来源（与改造前一致，未改语义）：
 /// * `start_fn` / `preset_fn` / `second_fn`：`.data.rel.ro` 的 21 条闭包记录
@@ -1537,37 +1818,32 @@ pub struct LevelSetupExecution {
 /// 复算方式：`python3 tools/campaign_params.py`（需要仓库根目录的原版 `.so`）。
 /// 交叉验证：385 份回放的运行时事件，21/21 一致（`docs/10` §4）。
 pub const SETUPS: [LevelSetup; LEVEL_COUNT] = [
-    GraphwarLevelManager::setup_level_0(),
-    GraphwarLevelManager::setup_level_1(),
-    GraphwarLevelManager::setup_level_2(),
-    GraphwarLevelManager::setup_level_3(),
-    GraphwarLevelManager::setup_level_4(),
-    GraphwarLevelManager::setup_level_5(),
-    GraphwarLevelManager::setup_level_6(),
-    GraphwarLevelManager::setup_level_7(),
-    GraphwarLevelManager::setup_level_8(),
-    GraphwarLevelManager::setup_level_9(),
-    GraphwarLevelManager::setup_level_10(),
-    GraphwarLevelManager::setup_level_11(),
-    GraphwarLevelManager::setup_level_12(),
-    GraphwarLevelManager::setup_level_13(),
-    GraphwarLevelManager::setup_level_14(),
-    GraphwarLevelManager::setup_level_15(),
-    GraphwarLevelManager::setup_level_16(),
-    GraphwarLevelManager::setup_level_17(),
-    GraphwarLevelManager::setup_level_18(),
-    GraphwarLevelManager::setup_level_19(),
-    GraphwarLevelManager::setup_level_20(),
+    GraphwarLevelManager::LEVEL_0,
+    GraphwarLevelManager::LEVEL_1,
+    GraphwarLevelManager::LEVEL_2,
+    GraphwarLevelManager::LEVEL_3,
+    GraphwarLevelManager::LEVEL_4,
+    GraphwarLevelManager::LEVEL_5,
+    GraphwarLevelManager::LEVEL_6,
+    GraphwarLevelManager::LEVEL_7,
+    GraphwarLevelManager::LEVEL_8,
+    GraphwarLevelManager::LEVEL_9,
+    GraphwarLevelManager::LEVEL_10,
+    GraphwarLevelManager::LEVEL_11,
+    GraphwarLevelManager::LEVEL_12,
+    GraphwarLevelManager::LEVEL_13,
+    GraphwarLevelManager::LEVEL_14,
+    GraphwarLevelManager::LEVEL_15,
+    GraphwarLevelManager::LEVEL_16,
+    GraphwarLevelManager::LEVEL_17,
+    GraphwarLevelManager::LEVEL_18,
+    GraphwarLevelManager::LEVEL_19,
+    GraphwarLevelManager::LEVEL_20,
 ];
 
-/// 一关的开局参数（**调用方 API：签名与语义都与改造前完全一致**）。
-///
-/// 分发方式（改造后）：先走原版分派函数 [`GraphwarLevelManager::setup_level`]（`0x499740`）的
-/// 21 臂 `match`，命中后取 [`SETUPS`] 里**同一格**的静态引用 —— 而那一格就是该臂
-/// `setup_level_N()` 的编译期结果，所以「走分派」与「取表」是同一份数据，不会漂。
-/// 越界（`index >= 21`）返回 `None`，与改造前一致。
+/// 一关的静态开局参数。
 pub fn level_setup(index: usize) -> Option<&'static LevelSetup> {
-    GraphwarLevelManager::setup_level(index).map(|_| &SETUPS[index])
+    SETUPS.get(index)
 }
 
 // ---------------------------------------------------------------------------
@@ -1717,6 +1993,165 @@ pub fn is_unlocked(saved: u32, level: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn original_layout_callbacks_and_probe_sequences() {
+        use crate::graphwar_event_handler::GraphwarEventHandler;
+        use crate::graphwar_event_queue::GraphwarEventQueue;
+        use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+        use serde_json::{json, Value};
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        use std::rc::{Rc, Weak};
+        let rows = include_str!("../fixtures/campaign_layout_truth.jsonl");
+        let mut count = 0;
+        for raw in rows.lines() {
+            let row: Value = serde_json::from_str(raw).unwrap();
+            let ids = |k: &str| serde_json::from_value::<Vec<u32>>(row[k].clone()).unwrap();
+            let level = row["level"].as_u64().unwrap() as usize;
+            let layout = CampaignLayout {
+                humans: &ids("humans"),
+                bots: &ids("bots"),
+                targets: &ids("targets"),
+            };
+            for c in row["cases"].as_array().unwrap() {
+                let name = format!("level_{level} {}", c["name"]);
+                let coords: HashMap<u32, [f64; 2]> =
+                    serde_json::from_value(c["coords"].clone()).unwrap();
+                let paths: HashMap<u32, Vec<u32>> =
+                    serde_json::from_value(c["paths"].clone()).unwrap();
+                let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+                let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+                let obstacles = GraphwarObstacleManager::new(&mut handler, queue, Weak::new());
+                if let Some(circle) = c["circle"].as_array() {
+                    let [x, y, r]: [f64; 3] = serde_json::from_value(json!(circle)).unwrap();
+                    obstacles.borrow().add_obstacle([x, y], r);
+                }
+                let mut samples = 0;
+                let mut hash = 0xcbf29ce484222325u64;
+                let mut calls = 0;
+                let mut lookups = Vec::new();
+                let probe = |xy: [f64; 2]| {
+                    samples += 1;
+                    for b in xy.into_iter().flat_map(f64::to_le_bytes) {
+                        hash = (hash ^ u64::from(b)).wrapping_mul(0x100000001b3);
+                    }
+                    obstacles.borrow().is_obstacle(xy)
+                };
+                let find = |source, goals: &[u32]| {
+                    if !paths.is_empty() {
+                        lookups.push(source);
+                    }
+                    CampaignLayout::reaches(&paths, source, goals)
+                };
+                let mut positions = Vec::new();
+                let accept = layout.accepts(
+                    level,
+                    |id| {
+                        positions.push(id);
+                        coords[&id]
+                    },
+                    probe,
+                    || {
+                        calls += 1;
+                        find
+                    },
+                );
+                assert_eq!(json!(positions), c["positions"], "{name} positions");
+                assert_eq!(json!([samples, hash]), c["samples"], "{name} probes");
+                assert_eq!(json!(calls), c["calls"], "{name} path calls");
+                assert_eq!(json!(lookups), c["lookups"], "{name} path lookups");
+                assert_eq!(json!(accept), c["accept"], "{name} result");
+                count += 1;
+            }
+        }
+        assert_eq!(count, 592);
+    }
+
+    /// Replay every complete candidate at 0x46716a. This also covers terrain
+    /// discarded at the next clear_buffer, absent from the eventual wire.
+    #[test]
+    fn original_layouts_before_and_after_terrain_retries() {
+        use serde::Deserialize;
+        use std::collections::HashMap;
+        #[derive(Deserialize)]
+        struct Opening {
+            level: usize,
+            roster: (Vec<u32>, Vec<u32>),
+            rounds: Vec<Vec<Candidate>>,
+        }
+        #[derive(Deserialize)]
+        struct Candidate {
+            obstacles: Option<Vec<[f64; 3]>>,
+            positions: Vec<(u32, f64, f64, f64)>,
+            paths: Option<HashMap<u32, Vec<u32>>>,
+            accept: bool,
+        }
+        let mut attempts = 0;
+        let mut path_calls = 0;
+        for line in include_str!("../fixtures/campaign_open_truth.jsonl").lines() {
+            let raw: serde_json::Value = serde_json::from_str(line).unwrap();
+            if raw.get("level").is_none() {
+                continue;
+            }
+            let Opening {
+                level,
+                roster: (soldier_ids, targets),
+                rounds,
+            } = serde_json::from_value(raw).unwrap();
+            let bot_player = 91 + SETUPS[level].soldiers;
+            let (humans, bots): (Vec<_>, Vec<_>) =
+                soldier_ids.into_iter().partition(|&id| id <= bot_player);
+            let layout = CampaignLayout {
+                humans: &humans,
+                bots: &bots,
+                targets: &targets,
+            };
+            let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+            let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+            let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+            let positions = GraphwarPlanePosManager::with_queue(queue.clone());
+            let container = Rc::downgrade(&modules);
+            let obstacles = GraphwarObstacleManager::new(&mut handler, queue, container.clone());
+            modules.borrow_mut().add_module(positions.clone());
+            modules.borrow_mut().add_module(obstacles.clone());
+            for round in rounds {
+                obstacles.borrow().clear_obstacles();
+                for &[x, y, r] in round[0].obstacles.as_ref().unwrap() {
+                    obstacles.borrow().add_obstacle([x, y], r);
+                }
+                for candidate in round {
+                    attempts += 1;
+                    for (id, x, y, r) in candidate.positions {
+                        positions.borrow().set_position(id, [x, y, r]);
+                    }
+                    let mut called = false;
+                    let accept = layout.accepts(
+                        level,
+                        |id| {
+                            let [x, y, _] = positions.borrow().get_position(id).unwrap();
+                            [x, y]
+                        },
+                        |xy| obstacles.borrow().is_obstacle(xy),
+                        || {
+                            called = true;
+                            let paths = GraphwarPathCalculator::calculate_paths(&container);
+                            assert_eq!(
+                                &paths,
+                                candidate.paths.as_ref().unwrap(),
+                                "level_{level} attempt {attempts}"
+                            );
+                            move |id, goals: &[u32]| CampaignLayout::reaches(&paths, id, goals)
+                        },
+                    );
+                    assert_eq!(called, candidate.paths.is_some());
+                    assert_eq!(accept, candidate.accept, "level_{level} attempt {attempts}");
+                    path_calls += usize::from(called);
+                }
+            }
+        }
+        assert_eq!((attempts, path_calls), (105, 100));
+    }
 
     #[test]
     fn functions_table_is_exactly_the_forty_anchors() {

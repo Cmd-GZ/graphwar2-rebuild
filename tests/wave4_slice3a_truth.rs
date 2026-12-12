@@ -100,7 +100,6 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
     };
     let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
     let port = srv.get_server_port().expect("embedded server port");
-    assert!(srv.setup_level("level_0"));
 
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
     let mut client = LiveGameClient::connect_network(
@@ -109,9 +108,11 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
         },
         addr,
         test_profile("CampaignTester"),
-        false,
+        true,
         Some(0),
     );
+    assert!(client.wait_for_players());
+    assert!(srv.setup_level("level_0"));
 
     assert!(
         pump_until(&mut [&mut client], 3000, |cs| {
@@ -186,7 +187,6 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
     };
     let mut srv6 = GraphwarGameServer::spawn_embedded(None, cfg6);
     let port6 = srv6.get_server_port().expect("embedded server port for level 6");
-    assert!(srv6.setup_level("level_6"));
     let addr6 = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port6);
     let mut client6 = LiveGameClient::connect_network(
         LiveClientMode::Campaign {
@@ -194,9 +194,11 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
         },
         addr6,
         test_profile("CampaignTester"),
-        false,
+        true,
         Some(5),
     );
+    assert!(client6.wait_for_players());
+    assert!(srv6.setup_level("level_6"));
     assert!(
         pump_until(&mut [&mut client6], 3000, |cs| {
             cs[0].game_state() == GameState::WaitingForFunctions

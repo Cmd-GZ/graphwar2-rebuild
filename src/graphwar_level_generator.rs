@@ -99,12 +99,16 @@ pub fn generate(next: &mut dyn FnMut() -> u64, min_count: i32) -> Vec<Obstacle> 
 /// 整关**只有 1 个障碍**，位置固定在原点，半径 `u*5.0 + 3.0 ∈ [3, 8)`。
 /// 只消耗 1 次随机数——比散布模式省得多，这也是它容易认出来的特征。
 pub fn generate_center(next: &mut dyn FnMut() -> u64) -> Vec<Obstacle> {
-    let u = ((next() >> 11) as f64) * (1.0 / 9007_199_254_740_992.0);
     vec![Obstacle {
         x: 0.0,
         y: 0.0,
-        r: u * 5.0 + 3.0,
+        r: center_radius(next),
     }]
+}
+
+pub(crate) fn center_radius(next: &mut dyn FnMut() -> u64) -> f64 {
+    let u = ((next() >> 11) as f64) * (1.0 / 9007_199_254_740_992.0);
+    u * 5.0 + 3.0
 }
 
 /// Linux 0x4747a5..0x4747d2 构造地形生成器。先克隆容器 Weak，随后

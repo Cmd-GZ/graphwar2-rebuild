@@ -225,13 +225,13 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         modules: Weak<RefCell<GraphwarModuleContainer>>,
         listener: L,
         check_single_connection: bool,
-        seed: [u8; 32],
+        rng: Rc<RefCell<crate::_scaffold::rng::ChaCha12>>,
         accepted: Rc<Cell<u32>>,
     ) -> Rc<RefCell<Self>> {
         let local_port = listener.local_addr().expect("bound listener").port();
         let mut host = ModuleContainerClientRemoteHost::new(event_queue.clone(), modules.clone())
             .with_live_lifecycle(true);
-        host.set_level_rng_seed(seed);
+        host.level_rng = rng;
         let manager = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
                 weak_self: weak.clone(),

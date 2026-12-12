@@ -1293,7 +1293,7 @@ impl GameServerData {
         &mut self,
         listener: L,
         check_single_connection: bool,
-        seed: [u8; 32],
+        rng: Rc<RefCell<ChaCha12>>,
         accepted: Rc<std::cell::Cell<u32>>,
     ) -> RoomInfoUpdate {
         use crate::graphwar_ban_list::GraphwarBanList;
@@ -1321,7 +1321,7 @@ impl GameServerData {
         modules.borrow_mut().add_module(ban_list);
         let server_conn_handler = GraphwarServerConnectionHandler::new(
             &mut self.event_handler, event_queue.clone(), weak_modules.clone(), listener,
-            check_single_connection, seed, accepted,
+            check_single_connection, rng, accepted,
         );
         modules.borrow_mut().add_module(server_conn_handler);
         let player_manager = GraphwarPlayerManager::new(&mut self.event_handler, event_queue.clone(), weak_modules.clone());
@@ -1674,7 +1674,7 @@ pub struct ServerThreadSummary {
 ///    - 检查 `GraphwarTickHandler::get_time_to_tick()`：到期时推进 `tick()`、驱动障碍/生命/特效/
 ///      回合触发器与超时自动开火、泵送事件、每 300 tick（5 秒）执行周期检查；
 ///    - 未到期时排空全部控制命令：`"stop"`（置 `running = false`）、`"level_..."`（分派
-///      `GraphwarLevelManager::execute_setup_level` + 关卡布阵与开局）、`"name_..."`（更新默认房名并广播
+///      `GraphwarLevelManager::setup_level` + 关卡布阵与开局）、`"name_..."`（更新默认房名并广播
 ///      `GameNameInfo`）、`"reset_modes"`（复位模式/回合/时钟/状态/锁位）；
 /// 5. 退出循环后记录 `SERVER_STOP_LOG_MSG`，调用 `remove_all_players` 并最后泵一次事件队列完成收尾。
 pub fn game_server_thread(
@@ -1689,7 +1689,6 @@ fn game_server_thread_inner(
     channels: ServerThreadChannels,
     bound_addr_slot: Option<Arc<Mutex<Option<std::net::SocketAddr>>>>,
 ) -> ServerThreadSummary {
-    use crate::graphwar_color_manager::SeqRng;
     use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND, NANOS_PER_TICK};
     use std::time::Duration;
 
@@ -1743,7 +1742,8 @@ fn game_server_thread_inner(
     );
     data.default_name = config.room_name.clone();
     let accepted = Rc::new(std::cell::Cell::new(0));
-    let update = data.assemble(listener, false, config.seed, accepted.clone());
+    let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&config.seed)));
+    let update = data.assemble(listener, false, rng.clone(), accepted.clone());
     let assembled_managers = data.modules.borrow().len();
     let tick_handler = data.module::<GraphwarTickHandler>();
     let game_state_manager = data.module::<GraphwarGameStateManager>();
@@ -1755,9 +1755,6 @@ fn game_server_thread_inner(
     let mut periodic_checks = 0u32;
     let mut commands_handled = Vec::new();
     let mut last_level = None;
-    let mut pending_level: Option<String> = None;
-    let mut rng = ChaCha12::from_seed(&config.seed);
-    let mut color_rng = SeqRng::default();
     let mut virtual_nanos: u64 = 0;
     let sleep_cap = Duration::from_millis(config.max_sleep_ms.max(1));
 
@@ -1778,22 +1775,11 @@ fn game_server_thread_inner(
             }
         }
         if !tick_due || config.virtual_clock {
-            let ready = !game_state_manager.borrow().players.is_empty();
-            let deferred = if ready { pending_level.take() } else { None };
-            for item in deferred.into_iter().map(RxTxData::Text).chain(channels.inbound.try_iter()) {
+            for item in channels.inbound.try_iter() {
                 let RxTxData::Text(cmd) = item else { continue };
-                // 嵌入端允许在客户端建立前预约战役。等握手完成才提交控制命令。
-                // 原始通道不预约，空连接表在 0x4523aa 直接跳过关卡分派。
-                if bound_addr_slot.is_some() && !ready && cmd.starts_with(SERVER_LEVEL_PREFIX) {
-                    pending_level = Some(cmd);
-                    continue;
-                }
-                if cmd == SERVER_RESET_MODES_CMD {
-                    pending_level = None;
-                }
                 commands_handled.push(cmd.clone());
                 handle_server_control_command(
-                    &mut data, &cmd, &mut last_level, &mut rng, &mut color_rng, &channels.outbound,
+                    &mut data, &cmd, &mut last_level, &mut rng.borrow_mut(), &channels.outbound,
                 );
             }
             data.event_handler.process_events();
@@ -1847,14 +1833,10 @@ fn handle_server_control_command(
     cmd: &str,
     last_level: &mut Option<String>,
     rng: &mut ChaCha12,
-    color_rng: &mut crate::graphwar_color_manager::SeqRng,
     outbound: &mpsc::Sender<RxTxData>,
 ) {
-    use crate::graphwar_level_generator::GraphwarLevelGenerator;
-    use crate::graphwar_level_manager::{GraphwarLevelManager, ObstaclePreset};
+    use crate::graphwar_level_manager::GraphwarLevelManager;
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-    use crate::graphwar_path_calculator::GraphwarPathCalculator;
-    use crate::graphwar_team_manager::GraphwarTeam;
     use crate::graphwar_turn_manager::TurnMode;
 
     if cmd == SERVER_STOP_CMD {
@@ -1869,91 +1851,10 @@ fn handle_server_control_command(
         // 0x452379..0x452419。第一项指连接表的首个占用桶，未按 id 排序。
         let connections = data.module::<GraphwarServerConnectionHandler>();
         let Some(&owner) = connections.borrow().connections.keys().next() else { return };
-        let player_manager = data.module::<GraphwarPlayerManager>();
-        let soldier_manager = data.module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let team_manager = data.module::<crate::graphwar_team_manager::GraphwarTeamManager>();
-        let target_manager = data.module::<crate::graphwar_target_manager::GraphwarTargetManager>();
-        let graphics_manager = data.module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        let entity_effect_manager = data.module::<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>();
-        let color_manager = data.module::<crate::graphwar_color_manager::GraphwarColorManager>();
-        let obstacle_manager = data.module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>();
-        let mut next_rng = || rng.next_u64();
-        let exec = GraphwarLevelManager::execute_setup_level(
-            cmd,
-            owner,
-            &mut game_state_manager.borrow_mut(),
-            &mut player_manager.borrow_mut(),
-            &mut team_manager.borrow_mut(),
-            &mut soldier_manager.borrow_mut(),
-            &mut target_manager.borrow_mut(),
-            &mut graphics_manager.borrow_mut(),
-            &mut entity_effect_manager.borrow_mut(),
-            &mut mode_manager.borrow_mut(),
-            &mut turn_manager.borrow_mut(),
-            &mut next_rng,
-        );
-        if let Some(done) = exec {
-            color_manager.borrow_mut().add_team_color(done.human_player_id, 0, color_rng);
-            if let Some(bot) = done.bot_player_id {
-                color_manager.borrow_mut().add_team_color(bot, 1, color_rng);
-            }
-
-            let mut all_soldiers: Vec<u32> = done.human_soldier_ids.clone();
-            all_soldiers.extend_from_slice(&done.bot_soldier_ids);
-            all_soldiers.sort_unstable();
-            let mut all_targets: Vec<u32> = done.target_ids.clone();
-            all_targets.sort_unstable();
-
-            let mut attempts: u32 = 0;
-            {
-                let generator = GraphwarLevelGenerator {
-                    container: Rc::downgrade(&data.modules),
-                    event_queue: data.event_queue.clone(),
-                };
-                generator.generate_level_custom(
-                    &mut || rng.next_u64(),
-                    |next| match done.config.preset {
-                        ObstaclePreset::None => obstacle_manager.borrow().clear_obstacles(),
-                        ObstaclePreset::CentreSingle => {
-                            let obstacles = obstacle_manager.borrow();
-                            obstacles.clear_obstacles();
-                            for o in crate::graphwar_level_generator::generate_center(next) {
-                                obstacles.add_obstacle([o.x, o.y], o.r);
-                            }
-                        }
-                        ObstaclePreset::Scatter { min_count } => {
-                            GraphwarLevelGenerator::generate_terrain(
-                                generator.container.clone(), min_count, next,
-                            );
-                        }
-                    },
-                    || {
-                        let teams = team_manager.borrow();
-                        attempts += 1;
-                        if attempts >= 24 {
-                            return true;
-                        }
-                        let paths = GraphwarPathCalculator::calculate_paths(&generator.container);
-                        let team2_ids: Vec<u32> = all_soldiers
-                            .iter()
-                            .copied()
-                            .filter(|&id| teams.get_team(id) == Some(GraphwarTeam::Team2))
-                            .chain(all_targets.iter().copied())
-                            .collect();
-                        for &sid in &done.human_soldier_ids {
-                            let Some(reach) = paths.get(&sid) else {
-                                return false;
-                            };
-                            if team2_ids.iter().any(|other| !reach.contains(other)) {
-                                return false;
-                            }
-                        }
-                        true
-                    },
-                );
-            }
-
-            game_state_manager.borrow_mut().start_game(rng);
+        // 0x4523f8 选择首个流。0x499afe 还要求这个连接已经有玩家。
+        if GraphwarLevelManager::setup_level(
+            cmd, owner, &data.modules, &data.event_queue, &mut data.event_handler, rng,
+        ) {
             *last_level = Some(cmd.to_string());
             let _ = outbound.send(RxTxData::Text(format!("level_ready:{cmd}")));
         }
@@ -2281,7 +2182,7 @@ mod f3_room_info_update_tests {
             Rc::downgrade(&modules),
             TcpListener::bind("127.0.0.1:0").unwrap(),
             false,
-            [0; 32],
+            Rc::new(RefCell::new(ChaCha12::from_seed(&[0; 32]))),
             Rc::default(),
         );
         connection.borrow_mut().local_port = 35245;

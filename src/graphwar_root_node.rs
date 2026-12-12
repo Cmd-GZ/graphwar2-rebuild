@@ -4679,21 +4679,24 @@ impl GraphwarRootNode {
             let _ = srv.stop();
             return false;
         };
-        let _ = srv.setup_level(level_key);
         let addr = std::net::SocketAddr::new(
             std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             port,
         );
         let profile = self.player_config.clone();
-        let client = LiveGameClient::connect_with_config(
+        let mut client = LiveGameClient::connect_with_config(
             LiveClientMode::Campaign {
                 level_key: level_key.to_owned(),
             },
             addr,
             profile,
-            false,
+            true,
             LiveCampaignControl::get_current_level_from_disk,
         );
+        if !client.wait_for_players() || !srv.setup_level(level_key) {
+            let _ = srv.stop();
+            return false;
+        }
 
         {
             let mut backend = self.backend.borrow_mut();

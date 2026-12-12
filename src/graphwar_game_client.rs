@@ -1761,13 +1761,12 @@ pub trait ChatEnv {
     /// 连接模块的 **`+0x18`** 那个字节（`0x517337 cmp byte ptr [%r14+0x18],0`；
     /// `r14` = `0x46b180` 取到的 `get_module::<GraphwarClientConnectionHandler>()` 句柄）。
     ///
-    /// ⚠️ **推断**：语义按"是否已连接"读（`wait_for_players` 的 `0x51706c` 是同一个字段、
-    /// 同一个用法）。缺的证据：该字节的写入点。
+    /// 0x51706c 同样在连接有效时才继续查询玩家，见 game_client_oracle.py。
     fn is_connected(&self) -> bool;
     /// 连接模块的 **`+0x1c`** 那个 i32（`0x51734c mov %eax,dword ptr [%r14+0x1c]`）。
     ///
-    /// 同一个值在 `0x51708a`（`wait_for_players`）里被当成"本地 player id"去 player_manager
-    /// 里查；在这里它当 `ChatMessageRequest.entity_id` 发出去 ⇒ **两个用法互相印证**。
+    /// `0x51708a` 取相同的连接号，`0x517118` 据此查找连接名下的玩家。
+    /// 发聊天时把此连接号写入 `ChatMessageRequest.entity_id`。
     fn local_entity_id(&self) -> i64;
     fn push_event(&mut self, ev: QueuedEvent);
 }
@@ -1821,8 +1820,8 @@ pub trait WaitForPlayersHost {
     /// "本地 player 已经在 player_manager 里了"：
     /// `0x517040` 取 `get_module::<GraphwarClientConnectionHandler>()` →
     /// `0x51706c` 判 `+0x18` 那个"已连接"字节 →
-    /// `0x517099` 取 `get_module::<GraphwarPlayerManager>()`（`0x46a490`）→
-    /// `0x51708a` 取本地 id（`+0x1c`）→ `0x517118 call 0x3bf230` 查一张 `HashMap` →
+    /// `0x51708a` 取连接号（`+0x1c`）→ `0x517099` 取玩家管理器（`0x46a490`）→
+    /// `0x517118 call 0x3bf230` 查询连接名下的玩家 →
     /// **`0x517155 test %r15,%r15; jne 0x5171ac`（非空 ⇒ 退出等待）**。
     fn local_player_present(&mut self) -> bool;
     /// `GraphwarGameClient::process`（**`0x518400`**；`0x517189 call rbp`，`rbp = [GOT 0x9bc468]`）。
@@ -1830,6 +1829,8 @@ pub trait WaitForPlayersHost {
     /// `0x51718d mov $0xf4240,%esi` + `0x517192 call r15`（`r15 = [GOT 0x9bbcf8] = 0x906f70`）
     /// = `sleep(0 s + 1_000_000 ns)` ⇒ **1 ms**（`%edi = 0` 是 `Duration` 的 secs 位）。
     fn sleep_one_millisecond(&mut self);
+    /// 嵌入式宿主可在连接失败时结束等待。原版轮询未见这一分支。
+    fn wait_failed(&self) -> bool { false }
 }
 
 
@@ -2213,7 +2214,7 @@ impl GraphwarGameClient {
     /// 517020  <循环头>  取模块容器 → get conn_handler
     /// 51706c  cmp byte [rbx+0x18],0 ; je 0x517180     ; 没连接 ⇒ 这一圈只 process+sleep
     /// 517099  get_module::<GraphwarPlayerManager>()   ; 0x46a490
-    /// 51708a  r12d = [conn_handler+0x1c]              ; 本地 player id
+    /// 51708a  r12d = [conn_handler+0x1c]              ; 服务端分配的连接号
     /// 517118  call 0x3bf230                           ; 用 id 查 player 表
     /// 517155  test r15,r15 ; jne 0x5171ac              ; 查到了 ⇒ **返回**
     /// 517189  call rbp = 0x518400                      ; GraphwarGameClient::process
@@ -2232,7 +2233,7 @@ impl GraphwarGameClient {
         let mut rounds = 0;
         loop {
             // 0x517020 循环头 → 0x517040 … 0x517118 查本地 player
-            if host.local_player_present() {
+            if host.local_player_present() || host.wait_failed() {
                 return rounds; // 0x517155 jne 0x5171ac ⇒ 返回
             }
             host.process_frame(); // 0x517189 call rbp = 0x518400
@@ -2892,7 +2893,7 @@ pub mod live_runtime {
     use std::collections::{BTreeMap, HashMap, HashSet};
     use std::net::{SocketAddr, TcpStream};
     use std::rc::Rc;
-    use super::{GraphwarGameClient, GraphwarPlayerConfig};
+    use super::{GraphwarGameClient, GraphwarPlayerConfig, WaitForPlayersHost};
 
     use crate::events::Event;
     use crate::game::GraphwarGameStateManager;
@@ -3023,6 +3024,38 @@ pub mod live_runtime {
         pub current_obstacles: Vec<(f64, f64, f64)>,
         pub setup_state_dirty: bool,
         pub winner_saved_once: bool,
+    }
+
+    impl WaitForPlayersHost for LiveGameClient {
+        fn local_player_present(&mut self) -> bool {
+            let Some(handler) = &self.conn_handler else {
+                return false;
+            };
+            let handler = handler.borrow();
+            handler.connected != 0
+                && !self
+                    .module::<GraphwarPlayerManager>()
+                    .borrow()
+                    .players_of_connection(handler.connection_id)
+                    .is_empty()
+        }
+
+        fn process_frame(&mut self) {
+            self.process();
+        }
+
+        fn sleep_one_millisecond(&mut self) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+
+        fn wait_failed(&self) -> bool {
+            !self.request_player_on_connect
+                || matches!(
+                    self.connection_state(),
+                    ConnectionState::Disconnected | ConnectionState::Failed
+                )
+                || self.disconnect_reason().is_some()
+        }
     }
 
     impl LiveGameClient {
@@ -3251,6 +3284,12 @@ pub mod live_runtime {
             let th = self.module::<GraphwarTickHandler>();
             let mut guard = th.borrow_mut();
             guard.sync_to_now();
+        }
+
+        /// ARM64 0x406b80 与 Linux 0x516fd0。等自己的玩家真正入表再发关卡命令。
+        pub fn wait_for_players(&mut self) -> bool {
+            GraphwarGameClient::wait_for_players(self);
+            self.local_player_present()
         }
 
         pub fn connection_state(&self) -> ConnectionState {
@@ -3786,7 +3825,7 @@ pub mod live_runtime {
 
             loop {
                 let Some(entry) = self.client.event_queue.borrow_mut().pop_entry() else { break };
-                // 预装关卡的服务端已经放好玩家。仅在宿主边界过滤建人请求。
+                // 旁观或回放宿主可显式关闭建人请求。战役与普通房间均通过 8 创建玩家。
                 if matches!(entry, QueuedEvent::NewPlayerRequest { .. }) && !self.request_player_on_connect {
                     continue;
                 }

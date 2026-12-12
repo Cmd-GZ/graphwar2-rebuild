@@ -38,10 +38,9 @@ use gw2_rebuild::graphwar_level_manager::{
     SETUPS,
 };
 use gw2_rebuild::graphwar_life_manager::{LifeState, Status};
-use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
+use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
@@ -103,7 +102,7 @@ fn c04_target_reset_flags_match_windows_fixture_and_three_platform_truth() {
 }
 
 #[test]
-fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
+fn all_21_level_keys_and_campaign_settings() {
     assert!(GraphwarLevelManager::setup_level_by_name("level_21").is_none());
     assert!(GraphwarLevelManager::setup_level_by_name("level_0\n").is_none());
     assert!(GraphwarLevelManager::setup_level_by_name("").is_none());
@@ -143,87 +142,9 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
             _ => assert_eq!(cfg.modes.turns, TurnMode::SequentialTurns),
         }
 
-        // Run full execute_setup_level against fresh managers
-        let mut gsm = new_gsm("Graphwar Game", "Setup");
-        gsm.is_server = true;
-        let mut players = GraphwarPlayerManager::default();
-        let mut teams = TeamTable::default();
-        let mut soldiers = SoldierTable::default();
-        let mut targets = GraphwarTargetManager::default();
-        let mut life = LifeState::default();
-        let mut entity_effects = GraphwarEntityEffectManager::default();
-        let mut modes = GraphwarModeManager::with_modes(
-            AxisMode::EveryUnit,
-            FunctionMode::NormalFunction,
-            TimeMode::Timer1m,
-        );
-        let mut turns = TurnManager::default();
-        let mut graphics =
-            gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager::default();
-        let mut seed_state = 0x1234_5678_9abc_def1u64 ^ (i as u64);
-        let mut rng_next = || {
-            seed_state ^= seed_state << 13;
-            seed_state ^= seed_state >> 7;
-            seed_state ^= seed_state << 17;
-            seed_state
-        };
-
-        let exec = GraphwarLevelManager::execute_setup_level(
-            &key,
-            1,
-            &mut gsm,
-            &mut players,
-            &mut teams,
-            &mut soldiers,
-            &mut targets,
-            &mut graphics,
-            &mut entity_effects,
-            &mut modes,
-            &mut turns,
-            &mut rng_next,
-        )
-        .expect("execute_setup_level must succeed");
-
-        assert_eq!(gsm.game_name, format!("Level {i}"));
-        assert_eq!(exec.human_soldier_ids.len(), setup.soldiers as usize);
-        assert_eq!(exec.target_ids.len(), setup.targets as usize);
-        assert_eq!(targets.len(), setup.targets as usize);
-        assert_eq!(
-            gsm.reset_targets_on_partial_hit,
-            C04_TARGET_RESET_FLAGS[i],
-            "level_{i} C-04 flag"
-        );
-        assert_eq!(gsm.turn_limit_opt(), setup.turn_limit);
-        assert_eq!(modes.time_mode, TimeMode::TimerInf);
-        assert_eq!(modes.axis_mode, LEVELS[i].modes.axis);
-        assert_eq!(modes.function_mode, LEVELS[i].modes.function);
-        assert_eq!(turns.get_turn_mode(), LEVELS[i].modes.turns);
-
-        assert!(
-            !exec
-                .emitted_events
-                .contains(&gw2_rebuild::events::Event::LifeInfo)
-        );
-        for &tid in &exec.target_ids {
-            assert_eq!(graphics.graphics_of(tid)[0].as_deref(), Some("target"));
-            assert_eq!(life.status(tid), None);
-        }
-        gsm.set_all_alive(&soldiers, &targets, &mut life);
-        for &sid in &exec.human_soldier_ids {
-            assert_eq!(teams.get_team(sid), Some(GraphwarTeam::Team1));
-            assert_eq!(life.status(sid), Some(Status::Alive));
-            assert_eq!(entity_effects.get_entity_effect(sid), Some(EffectType::Death));
-        }
-        for &tid in &exec.target_ids {
-            assert_eq!(teams.get_team(tid), Some(GraphwarTeam::Team2));
-            assert_eq!(life.status(tid), Some(Status::Alive));
-            assert_eq!(entity_effects.get_entity_effect(tid), Some(EffectType::Spark));
-        }
-        for &bsid in &exec.bot_soldier_ids {
-            assert_eq!(teams.get_team(bsid), Some(GraphwarTeam::Team2));
-            assert_eq!(life.status(bsid), Some(Status::Alive));
-            assert_eq!(entity_effects.get_entity_effect(bsid), Some(EffectType::Ash));
-        }
+        // 在真实 20 槽上执行所有开场函数和事件断言，见 campaign_open_truth.rs。
+        assert_eq!(cfg.target_reset, C04_TARGET_RESET_FLAGS[i]);
+        assert_eq!(cfg.turn_limit, setup.turn_limit);
     }
 }
 
