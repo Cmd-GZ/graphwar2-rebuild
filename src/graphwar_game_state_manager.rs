@@ -512,15 +512,17 @@ impl GraphwarGameStateManager {
     }
 
     /// 0x473520。按生命表查队伍，靶子也能让该队留在场上。
+    /// 0x473591 先取全部 ID，再在每次循环里按存活位决定是否借用队伍表。
     pub fn get_alive_teams(&self) -> (bool, bool) {
-        let life = self.get_module::<LifeState>();
         let teams = self.get_module::<TeamTable>();
-        let life = life.borrow();
-        let teams = teams.borrow();
+        let life = self.get_module::<LifeState>();
+        let ids = life.borrow().get_all_entities();
         let mut alive = [false; 2];
-        for id in life.get_all_entities() {
+        for id in ids {
+            let life = life.borrow();
             if is_alive_byte(life.get_alive(id)) {
-                if let Some(team) = teams.get_team(id) {
+                // 0x47364a 查队期间保留当前的生命借用。两队均存活也继续遍历。
+                if let Some(team) = teams.borrow().get_team(id) {
                     alive[team.as_byte() as usize] = true;
                 }
             }
@@ -915,8 +917,9 @@ impl GraphwarGameStateManager {
             .or_default()
             .push(Box::new(|gsm| {
                 gsm.set_turn_count(gsm.turn_count.wrapping_add(1));
-                let (first, second) = gsm.get_alive_teams();
+                // 0x475a5e..0x475a77 先算出上限比较位，达到上限仍调用 get_alive_teams。
                 let at_limit = gsm.turn_limit.is_some_and(|limit| gsm.turn_count >= limit);
+                let (first, second) = gsm.get_alive_teams();
                 if at_limit || !first || !second {
                     gsm.set_state(GameState::EndingGame);
                     // 0x475c21 从时钟取值，不能以触发键替代该读数。
@@ -926,15 +929,17 @@ impl GraphwarGameStateManager {
                 }
                 if gsm.reset_targets_on_partial_hit {
                     let targets = gsm.get_module::<GraphwarTargetManager>();
-                    let targets = targets.borrow();
                     let life = gsm.get_module::<LifeState>();
-                    let mut life = life.borrow_mut();
-                    if targets
+                    // 0x475b83 逐个只读借用，找到首个活靶就释放靶表（0x475c7d）。
+                    let any_alive = targets
+                        .borrow()
                         .targets()
-                        .any(|id| is_alive_byte(life.get_alive(id)))
-                    {
-                        for id in targets.targets() {
-                            life.set_alive(id, true, None);
+                        .any(|id| is_alive_byte(life.borrow().get_alive(id)));
+                    if any_alive {
+                        // 0x475ca1 从头重扫。0x475d17..0x475d35 每个写入各自借用，
+                        // 连原本活着的靶子也要重新发布 LifeInfo，清除实际死亡 tick。
+                        for id in targets.borrow().targets() {
+                            life.borrow_mut().set_alive(id, true, None);
                         }
                     }
                 }
@@ -3199,17 +3204,12 @@ pub struct LifecycleSnapshot {
 //   0x478133..0x478236                     ; -> [self+0x11f]，表见 turnstate::winner_byte
 // ```
 //
-// 本仓库的**真值实现在 `game.rs`**（`Match::ending` / `Match::team_has_survivor`，
-// 与上面两处逐行对应）。本节的 `LevelRules` **不重算那条规则**，只把"胜方字节"那张逐位表
-// （[`crate::turnstate::winner_byte`]）与两个结束入口的顺序组合成**一个结论**。
+// 实际战役走本模块的 queue_end_turn_trigger、get_alive_teams 和 set_state。
+// 由内嵌服务端裁决。服务端和客户端根据各自的存活表计算胜方字节，
+// GameStateInfo 的线上载荷仅含状态名，不带胜方。原版轨迹见 campaign_cycle_oracle.py。
 //
-// 这一层存在的唯一理由：原版客户端**没有本地权威**——它收服务端的
-// `GameStateInfo(EndingGame)` + 胜方字节；我们的客户端没有服务端，所以必须有
-// 一个本地权威来说明"这局结束了没有、谁赢"。这段代码就是那个权威，**并且**它的
-// 数值来源仍是逐位的那张表，不是我们发明的判据。
-//
-// 播放屏一侧仍通过 `graphwar_play_screen_control::LevelRules` 这个名字用（那里是一条
-// `pub use` 再导出），所以**公开路径没变**、调用方一行没改。
+// LevelRules 是供离线评估和早期界面测试使用的兼容视图，保留历史原因标签。
+// graphwar_play_screen_control::LevelRules 继续公开再导出。
 //
 // # 档位
 //

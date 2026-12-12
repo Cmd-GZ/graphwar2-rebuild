@@ -531,3 +531,24 @@ cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_c
 〔观测〕`fixtures/campaign_layout_truth.jsonl` 保存 26 组独立闭包调用。保留原版捕获环境，替换 `0x467530` 的返回表，以区分缺行、空行、不可达和方向。5 关额外换一次哈希初值。592 个案例比较布局结论、位置读取顺序、路径调用次数和查表顺序，直线探针按每项 x、y 的 f64 小端字节累计 FNV-1a 64，共 42,532 点。摘要不能排除碰撞。另向士兵表插入其他玩家的条目，观察打靶关按全表首项读取。独立案例不能说明这些布局会自然生成。
 
 〔推断〕复原侧合并相同控制流的辅助类型与命名不计入原版函数。〔未知〕原版线程调度和编译前各闭包的变量名。连接失败或显式禁止建人的宿主提前退出等待，保留在适配层。
+
+## 26. 战役打靶关从开局到结算
+
+`tools/campaign_cycle_oracle.py` 从 §25 原版房间继续推进。各次依照真实连接协议发送更新函数、开火及同步确认，使用原版生成的坐标、障碍、队伍、回合限制和生命表。输入表达式只适用于固定随机流生成的这些布局。系统流由内存收发替代，时间直接推进到每个事件的前一 tick 和触发 tick，没有重放中间所有空帧。
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+.reference/venv/bin/python tools/campaign_cycle_oracle.py --check
+cargo test --offline --test campaign_cycle_truth --test campaign_open_truth --test room_cycle_truth
+```
+
+〔观测〕`fixtures/campaign_cycle_truth.jsonl` 含全部 13 个打靶关的获胜轨迹，另有 `level_7` 和 `level_13` 的失败轨迹。15 局共 40 回合，409 次时间输入，1,109 个出队事件。去掉本地 Tick 和 40 条未广播的 `FunctionsCalculated`，套接字收到 660 帧。`tests/campaign_cycle_truth.rs` 对照两条序列和每一步内部状态，包含待发、同步名单、触发时刻、生命位和死亡 tick、回合计数、胜方字节、回到准备室的时刻。死亡和挖洞事件的 tick 由首批执行事件读出。两条 `level_13` 分别在第 5 回合部分命中和全清，胜方字节依次为 1、0。
+
+〔逐位〕碰撞点和未命中距离比 f64 位，路径与主网格按 §23 的摘要校验，哈希不能排除碰撞。士兵保留实际编号，靶子按两侧初始桶顺序对应。只对结果向量中连续的未命中项按目标排序。网络内容比较解码值。额外的测试观察者由独立编号探针隔离。原版的函数入口和判定前后顺序见 [靶子与生命 §4](15-target-life.md)。
+
+〔观测〕`checks` 来自 `0x475a77`（比较结果与两队存活位）、`0x475b83`（查活靶）、`0x475d2d`（写存活）、`0x475c14`（写胜方）、`0x475db5`（换回合）。记录到 16 次整组恢复，34 条 `LifeInfo{alive:true}`。在 `0x473591`、`0x473617`、`0x47364a` 核实生命周期内的借用，在 `0x475b8c`、`0x475c81`、`0x475d39` 核实临时借用已释放。〔未知〕这些操作对应原版客户端的实际显示延迟和音效，探针只运行服务端。
+
+### 26.1 两份玩家补录的时间口径
+
+〔观测〕历史提交 [3fda852 的第 34b 节](https://github.com/Cmd-GZ/graphwar2-rebuild/blob/3fda852/docs/06-verification.md#L4751) 留下两份补录的事件摘录。`1794176948` 的靶 233 从 tick 3889 死亡到 3990 恢复，相隔 101 tick，3992 记为等待函数。`1794177110` 的两次部分命中分别为 1414→1481 和 2512→2586，相隔 67、74 tick。第三发两靶均死，8479 进入终局。可用 `git show 3fda852:docs/06-verification.md` 回看摘录。这两份均不在冻结语料，本次只能从摘录复算间隔。〔未知〕客户端记录中的 2 tick 间隔由哪一环节引入。服务端原版探针里，复位和等待函数在同一次队列派发中。

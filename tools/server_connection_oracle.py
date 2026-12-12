@@ -215,6 +215,9 @@ class Server(LinuxOracle):
         assert self.rq(out) < HIGH + 74 and self.wire(self.rd(out, 72)) == event, event
         self.invoke(0x3d3530, self.queue + ALLOCATION, out)
 
+    def process_events(self):
+        self.invoke(0x3d3630, self.handler, max_steps=5_000_000)
+
     def step(self, now=None, *, accept=(), receive=(), fail=(), local=None):
         self.delivered.clear()
         self.attempts.clear()
@@ -232,7 +235,7 @@ class Server(LinuxOracle):
             self.enqueue({'Tick': {'current_tick': now}})
         if local is not None:
             self.enqueue(local)
-        self.invoke(0x3d3630, self.handler, max_steps=5_000_000)
+        self.process_events()
         assert not self.accepted and self.rq(self.queue + 48) == self.rq(self.queue + 72) == 0
         assert self.closed == self.shutdowns
         streams = sorted([self.u32(k), self.u32(k + 36)] for k in self.buckets(self.base + 8, 40))

@@ -5,170 +5,25 @@
 #[path = "support/server_io.rs"]
 mod server_io;
 
-use gw2_rebuild::_scaffold::{id_probe::IdProbe, rng::ChaCha12};
+#[path = "support/campaign.rs"]
+mod campaign;
+use campaign::{number, rows, Room};
 use gw2_rebuild::graphwar_effect_manager::EffectType;
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_event_queue::QueuedEvent;
-use gw2_rebuild::graphwar_game_server::GameServerData;
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
-use gw2_rebuild::graphwar_level_manager::{GraphwarLevelManager, SETUPS, LEVELS};
+use gw2_rebuild::graphwar_level_manager::{SETUPS, LEVELS};
 use gw2_rebuild::graphwar_life_manager::{LifeState, Status};
 use gw2_rebuild::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
-use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, TeamTable};
-use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::TurnManager;
 use gw2_rebuild::turnstate::GameState;
 use serde_json::{Value, json};
-use server_io::Listener;
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
-
-fn rows() -> impl Iterator<Item = Value> {
-    include_str!("../fixtures/campaign_open_truth.jsonl")
-        .lines()
-        .map(|s| serde_json::from_str(s).unwrap())
-}
-
-fn number(v: &Value) -> u32 {
-    v.as_u64().unwrap().try_into().unwrap()
-}
-
-struct Room {
-    data: GameServerData,
-    listener: Listener,
-    rng: Rc<RefCell<ChaCha12>>,
-    ids: IdProbe,
-}
-
-impl Room {
-    fn empty() -> Self {
-        let ids = IdProbe::install(1);
-        let mut data = GameServerData::new(
-            Rc::new(RefCell::new(GraphwarModuleContainer::new())),
-            Default::default(),
-            Default::default(),
-        );
-        data.default_name = "Graphwar Game".into();
-        let listener = Listener::default();
-        let seed = std::array::from_fn(|i| i as u8);
-        let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&seed)));
-        data.assemble(listener.clone(), false, rng.clone(), Rc::default());
-        data.event_handler.process_events();
-        assert_eq!(ids.cursor(), 89);
-        Self {
-            data,
-            listener,
-            rng,
-            ids,
-        }
-    }
-
-    fn module<M: 'static>(&self) -> Rc<RefCell<M>> {
-        self.data.modules.borrow().get_module().unwrap()
-    }
-
-    // Select a natural RandomState with the same sequence of teams as the
-    // ELF. Use a clone before any player is added. Within each team the ID
-    // order is normalized afterwards, so at most C(10,5) patterns matter.
-    fn for_roster(row: &Value) -> Self {
-        let Some(level) = row["level"].as_u64() else {
-            return Self::empty();
-        };
-        let cfg = SETUPS[level as usize];
-        let order: Vec<u32> = serde_json::from_value(row["roster"][0].clone()).unwrap();
-        let bot = 91 + cfg.soldiers;
-        for _ in 0..65536 {
-            let room = Self::empty();
-            let mut trial = room.module::<SoldierTable>().borrow().clone();
-            for id in 91..91 + cfg.soldiers.max(2) {
-                trial.set_silent(id, 0);
-            }
-            if cfg.bot.is_some() {
-                for id in bot + 1..bot + 1 + cfg.soldiers {
-                    trial.set_silent(id, 0);
-                }
-            }
-            let trial = trial.get_soldiers_from_owner(0);
-            let matches = if cfg.soldiers == 1 {
-                trial[0] == order[0]
-            } else {
-                trial
-                    .iter()
-                    .map(|id| *id > bot)
-                    .eq(order.iter().map(|id| *id > bot))
-            };
-            if matches {
-                return room;
-            }
-        }
-        panic!("no matching team order for level {level}")
-    }
-
-    fn receive(&mut self, current_tick: u32, request: &[u8]) {
-        let mut data = (request.len() as u16).to_be_bytes().to_vec();
-        data.extend_from_slice(request);
-        self.listener
-            .0
-            .borrow_mut()
-            .input
-            .insert(8, Some(data.into()));
-        self.module::<GraphwarTickHandler>()
-            .borrow_mut()
-            .set_tick(current_tick);
-        self.data
-            .event_queue
-            .borrow_mut()
-            .add_event(QueuedEvent::TickEvent { current_tick });
-        self.data.event_handler.process_events();
-        self.listener.0.borrow_mut().output.clear();
-    }
-
-    fn connect(&mut self, player: bool) {
-        self.listener
-            .0
-            .borrow_mut()
-            .accept
-            .push_back((8, "192.0.2.1".parse().unwrap()));
-        self.receive(
-            1,
-            br#"{"NewConnectionRequest":{"major_version":"2.0","minor_version":"60"}}"#,
-        );
-        assert_eq!(self.ids.cursor(), 90);
-        if player {
-            self.receive(2, br#"{"NewPlayerRequest":{"connection_id":89}}"#);
-            assert_eq!(self.ids.cursor(), 93);
-        }
-    }
-
-    fn setup(&mut self, key: &str, owner: u32) -> bool {
-        GraphwarLevelManager::setup_level(
-            key,
-            owner,
-            &self.data.modules,
-            &self.data.event_queue,
-            &mut self.data.event_handler,
-            &mut self.rng.borrow_mut(),
-        )
-    }
-
-    fn written(&self) -> Vec<Value> {
-        let io = self.listener.0.borrow();
-        let mut buf = io.output.get(&8).map(Vec::as_slice).unwrap_or_default();
-        let mut decoded = Vec::new();
-        while !buf.is_empty() {
-            let n = u16::from_be_bytes(buf[..2].try_into().unwrap()) as usize;
-            decoded.push(serde_json::from_slice(&buf[2..2 + n]).unwrap());
-            buf = &buf[2 + n..];
-        }
-        decoded
-    }
-}
 
 fn check_room(room: &Room, row: &Value, index: usize) -> HashMap<u32, u32> {
     let cfg = SETUPS[index];

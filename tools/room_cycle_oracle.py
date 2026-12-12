@@ -27,7 +27,49 @@ def digest(data):
     return f'{h:016x}'
 
 
-class Room(Probe):
+class RoomSnapshot:
+    """Read #7, #12 and the copied shot vectors in either module container."""
+
+    triggers = Probe.triggers
+
+    def grid(self, arc):
+        assert self.rq(arc+40) == 600_000
+        return self.rd(self.rq(arc+32), 600_000)
+
+    def results(self):
+        length, base = self.rq(self.gsm+64), self.rq(self.gsm+56)
+        assert length < 20
+        out = []
+        for i in range(length):
+            p = base+32*i
+            tag = self.rq(p)
+            if tag < HIGH:
+                n = self.rq(p+16)
+                assert n <= tag and n < 100_000
+                out.append(['path', self.u32(p+24), n, digest(self.rd(self.rq(p+8), 16*n))])
+            elif tag == HIGH:
+                out.append(['obstacle', self.u32(p+24), self.u32(p+28), self.rq(p+8), self.rq(p+16)])
+            elif tag == HIGH+1:
+                out.append(['hit', self.u32(p+8), self.u32(p+12)])
+            else:
+                assert tag == HIGH+2
+                out.append(['miss', self.u32(p+16), self.u32(p+20), self.rq(p+8)])
+        return out
+
+    def snapshot_room(self):
+        def ids(off):
+            length = self.rq(self.gsm+off+16)
+            assert length <= 8
+            return [self.u32(self.rq(self.gsm+off+8)+4*i) for i in range(length)]
+
+        return dict(ids=self.u32(LINUX), phase=self.rd(self.gsm+288, 1)[0],
+                    turn=self.u32(self.gsm+280), winner=self.rd(self.gsm+287, 1)[0],
+                    back=self.u32(self.gsm+196) if self.u32(self.gsm+192) else None,
+                    pending=ids(72), sync=ids(96), triggers=self.triggers(self.gsm+232),
+                    grid=digest(self.grid(self.mask)), shots=self.results())
+
+
+class Room(RoomSnapshot, Probe):
     def __init__(self, right, ode, wall, height, start, omit_pos=False, *, both=False, seed=77):
         super().__init__(seed)
         self.invoke = functools.partial(self.invoke, max_steps=60_000_000)
@@ -63,10 +105,6 @@ class Room(Probe):
         self.steps = []
         self.initial = self.snapshot_room()
 
-    def grid(self, arc):
-        assert self.rq(arc+40) == 600_000
-        return self.rd(self.rq(arc+32), 600_000)
-
     def capture_config(self, uc, _):
         addr = uc.reg_read(SI)
         step, copy, *tables = struct.unpack('<d6Q', self.rd(addr, 56))
@@ -78,38 +116,6 @@ class Room(Probe):
         flags = self.rd(addr+56, 4)
         assert flags == bytes((1, self.ode, 1, 0)), flags
         self.configs.append(flags.hex())
-
-    def results(self):
-        length, base = self.rq(self.gsm+64), self.rq(self.gsm+56)
-        assert length < 20
-        out = []
-        for i in range(length):
-            p = base+32*i
-            tag = self.rq(p)
-            if tag < HIGH:
-                n = self.rq(p+16)
-                assert n <= tag and n < 100_000
-                out.append(['path', self.u32(p+24), n, digest(self.rd(self.rq(p+8), 16*n))])
-            elif tag == HIGH:
-                out.append(['obstacle', self.u32(p+24), self.u32(p+28), self.rq(p+8), self.rq(p+16)])
-            elif tag == HIGH+1:
-                out.append(['hit', self.u32(p+8), self.u32(p+12)])
-            else:
-                assert tag == HIGH+2
-                out.append(['miss', self.u32(p+16), self.u32(p+20), self.rq(p+8)])
-        return out
-
-    def snapshot_room(self):
-        def ids(off):
-            length = self.rq(self.gsm+off+16)
-            assert length <= 8
-            return [self.u32(self.rq(self.gsm+off+8)+4*i) for i in range(length)]
-
-        return dict(ids=self.u32(LINUX), phase=self.rd(self.gsm+288, 1)[0],
-                    turn=self.u32(self.gsm+280), winner=self.rd(self.gsm+287, 1)[0],
-                    back=self.u32(self.gsm+196) if self.u32(self.gsm+192) else None,
-                    pending=ids(72), sync=ids(96), triggers=self.triggers(self.gsm+232),
-                    grid=digest(self.grid(self.mask)), shots=self.results())
 
     def record(self, event, stream, conn=None):
         self.steps.append(dict(conn=conn, event=event, stream=stream, after=self.snapshot_room()))
