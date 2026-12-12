@@ -70,6 +70,8 @@ func run(main_root: Node, out_dir: String) -> int:
 		var path := out_dir.path_join(name + ".png")
 		var err := img.save_png(path)
 		print("shot %s -> %s (%d)" % [name, path, err])
+		if err != OK:
+			return err
 	return 0
 
 ## Exercise the same subscribers and deferred refresh as a real button.

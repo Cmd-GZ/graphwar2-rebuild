@@ -30,12 +30,12 @@ func _run() -> void:
 
 	var args := OS.get_cmdline_user_args()
 	var code := 0
+	var shots_dir := ""
 	if args.has("--dump-tree"):
 		code = await _dump_tree(main_root)
 	elif args.has("--selftest"):
 		code = await _run_selftest(main_root)
 	else:
-		var shots_dir := ""
 		for a in args:
 			if a.begins_with("--shots="):
 				shots_dir = a.substr(8)
@@ -52,7 +52,12 @@ func _run() -> void:
 			main_root.call("lan_stop")
 		if main_root.has_method("stop_broker"):
 			main_root.call("stop_broker")
+		if shots_dir != "":
+			main_root.call("audio_stop_all")
 		main_root.queue_free()
+	if shots_dir != "":
+		# Let the mixer retire the final SoldierInfo pop after disconnecting.
+		await create_timer(0.2).timeout
 	await process_frame
 	await process_frame
 	quit(code)

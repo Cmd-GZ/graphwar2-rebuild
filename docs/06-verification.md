@@ -340,6 +340,8 @@ cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
 
 先按上节构建并复制动态库。在独立用户目录运行。准备阶段和开局重发的 `SoldierInfo` 都会触发 `pop.mp3`。探针在观察到电脑搜索后停止音效，等混音线程回收 0.2 秒，再确认仍是电脑回合且 `searching_bots > 0`，随即断开并退出。脚本末尾的标记早于动态库卸载，需同时检查标记、进程退出码与日志。〔观测〕先前在开局音效刚播放时强制退出偶见 `AudioStreamMP3` 残留。本项隔离了这一时机，没有验证该音频问题已解决。
 
+`bash client/run.sh shots` 会把选定的 Godot 传给截图脚本。〔观测〕在 Xvfb + OpenGL、Dummy 音频下，连续 12 次执行截图流程有 7 次在退出时报告 `res://assets/sounds/pop.mp3` 残留。验收端在截图后断开连接、停音效并释放场景，再给混音器 0.2 秒，复跑 16 次，每次 17 张图均成功保存且未再报告残留。该等待只在 `--shots` 生效，不改变游戏或上述 AI 关停探针。截图写失败时返回 Godot 的错误码。截图含本地素材，保留在忽略目录。
+
 ```bash
 set -e
 GODOT="$PWD/.reference/godot/Godot_v4.7.2-stable_linux.x86_64"

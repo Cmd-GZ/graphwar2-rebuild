@@ -74,7 +74,7 @@ case "$mode" in
         ;;
     shots)
         if ! assets_ready; then missing_assets_hint; exit 4; fi
-        exec bash "$here/tools/shots.sh" "${2:-$repo/.agent-work/client/shots}"
+        GODOT="$godot" exec bash "$here/tools/shots.sh" "${2:-$repo/.agent-work/client/shots}"
         ;;
     selftest|dump)
         # 自检在缺资产时**照样跑**，但会显式跳过并报告图标/字体断言（docs/121 §6.3）。
