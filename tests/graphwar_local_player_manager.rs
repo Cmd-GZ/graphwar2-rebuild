@@ -16,7 +16,6 @@
 
 use gw2_rebuild::events;
 
-use gw2_rebuild::graphwar_event_handler;
 use gw2_rebuild::graphwar_local_player_manager;
 
 use graphwar_local_player_manager::*;

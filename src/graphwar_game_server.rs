@@ -1628,20 +1628,14 @@ fn try_drain_peer_events(
 
 fn server_should_broadcast(ev: &crate::graphwar_event_queue::QueuedEvent) -> bool {
     use crate::graphwar_event_queue::QueuedEvent;
-    !matches!(
+    !ev.is_client_request() && !matches!(
         ev,
         QueuedEvent::TagOnly(_)
             | QueuedEvent::TickEvent { .. }
-            | QueuedEvent::TickRequest
             | QueuedEvent::NewConnection { .. }
+            | QueuedEvent::BotAdded { .. }
             | QueuedEvent::ConnectionRemoved { .. }
             | QueuedEvent::ConnectedToServer { .. }
-            | QueuedEvent::FunctionsCalculated
-            | QueuedEvent::SkinGraphicsRequest { .. }
-            | QueuedEvent::FaceGraphicsRequest { .. }
-            | QueuedEvent::HatGraphicsRequest { .. }
-            | QueuedEvent::NameRequest { .. }
-            | QueuedEvent::RankRequest { .. }
     )
 }
 
@@ -2103,7 +2097,6 @@ fn game_server_thread_inner(
     let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     let weak_modules = Rc::downgrade(&modules);
 
-    let tick_handler = Rc::new(RefCell::new(GraphwarTickHandler::new(0, 0)));
     let ban_list = Rc::new(RefCell::new(GraphwarBanList::new()));
     let server_conn_handler = Rc::new(RefCell::new(GraphwarServerConnectionHandler::default()));
     let player_manager = Rc::new(RefCell::new(GraphwarPlayerManager::new()));
@@ -2132,6 +2125,7 @@ fn game_server_thread_inner(
         Arc::clone(&channels.room_info),
         Rc::clone(&event_queue),
     );
+    let tick_handler = GraphwarTickHandler::new(&mut server_data.event_handler, Rc::clone(&event_queue));
     let team_manager = GraphwarTeamManager::new(
         &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
     );
@@ -2255,6 +2249,18 @@ fn game_server_thread_inner(
                     } => {
                         bots_cache.retain(|&(_, pid, _)| pid != *player_id);
                         bots_cache.push((*connection_id, *player_id, *level));
+                        // Linux 0x450a2c → 0x45ac70 → 0x45aab0。只有该连接负责电脑搜索。
+                        if let Some(owner) = peers.iter_mut()
+                            .find(|peer| peer.handshaked && peer.connection_id == *connection_id)
+                        {
+                            owner.queue_graphwar_event(&GraphwarEvent::BotAdded(
+                                crate::graphwar_event::BotAddedEvent {
+                                    connection_id: i64::from(*connection_id),
+                                    player_id: i64::from(*player_id),
+                                    level: i64::from(*level),
+                                },
+                            ));
+                        }
                     }
                     QueuedEvent::EntityRemoved { entity_id } => {
                         bots_cache.retain(|&(_, pid, _)| pid != *entity_id);
@@ -2362,6 +2368,15 @@ fn game_server_thread_inner(
                         ));
                     }
                     GraphwarEvent::NewConnectionRequest(_) => {
+                        // 在建立本次单播快照之前派完旧连接的事件。否则批量消费握手
+                        // 产生的同步条目时，也会丢掉先前连接在同一轮提交的事件。
+                        drain_events(
+                            &mut server_data.event_handler,
+                            &mut client_remote_host,
+                            &mut peers,
+                            &mut current_obstacles,
+                            &mut bot_records,
+                        );
                         let prev_pushed = client_remote_host.pushed_client_events.len();
                         let _ = client_remote_host.dispatch_graphwar_event(peer_cid, ev);
                         let pushed_slice =
@@ -2435,19 +2450,10 @@ fn game_server_thread_inner(
                             &current_obstacles,
                             &bot_records,
                         );
+                        // NewConnection 给接收方分配自己的连接号。旧连接收到这条也会
+                        // 重新绑定本地玩家。玩家和士兵信息由后续事件同步给旧连接。
                         for snap_ev in &snap {
                             peers[idx].queue_graphwar_event(snap_ev);
-                        }
-                        // 向其它已握手连接广播新连接通知。
-                        let join_notice = GraphwarEvent::NewConnection(
-                            crate::graphwar_event::NewConnectionEvent {
-                                connection_id: i64::from(peer_cid),
-                            },
-                        );
-                        for (other_idx, other) in peers.iter_mut().enumerate() {
-                            if other_idx != idx && other.handshaked {
-                                other.queue_graphwar_event(&join_notice);
-                            }
                         }
                     }
                     GraphwarEvent::ConnectionRemoved(_) => {
@@ -2498,10 +2504,7 @@ fn game_server_thread_inner(
         // 4c. 判断下一个 60 Hz tick 是否到期（nanos == NANOS_PER_SECOND 即原版 Option::None）
         if config.virtual_clock {
             virtual_nanos = virtual_nanos.saturating_add(u64::from(NANOS_PER_TICK) + 1);
-            tick_handler.borrow_mut().set_clock_override(Some((
-                virtual_nanos / u64::from(NANOS_PER_SECOND),
-                (virtual_nanos % u64::from(NANOS_PER_SECOND)) as u32,
-            )));
+            tick_handler.borrow_mut().set_elapsed_time(std::time::Duration::from_nanos(virtual_nanos));
         }
 
         let time_to_tick = tick_handler.borrow().get_time_to_tick();
@@ -2510,9 +2513,6 @@ fn game_server_thread_inner(
         if tick_due {
             let current_tick = tick_handler.borrow_mut().tick();
             ticks_executed = ticks_executed.wrapping_add(1);
-            for ev in tick_handler.borrow_mut().take_events() {
-                event_queue.borrow_mut().add_event(ev);
-            }
 
             // 先让 0x454020 等 TickEvent 订阅者提交本帧的生命和地形更改。
             // 同一帧的回合结算随后读取已更新的存活表。
@@ -2961,7 +2961,7 @@ fn handle_server_control_command(
         {
             let mut th = tick_handler.borrow_mut();
             th.current_tick = 0;
-            th.elapsed_nanos = 0;
+            th.elapsed = std::time::Duration::ZERO;
         }
         {
             let bits = client_remote_host.gsm_bits_mut();

@@ -655,7 +655,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // 每局从"刚建"开始；我方装配值本来就是 (0, 0)，重建等于把它退回"刚建"。
     {
         let before = read_of::<TickHandlerSlot, _, _>(&container, |s| i64::from(s.0.current_tick));
-        let ok = rereg(&container, TickHandlerSlot(GraphwarTickHandler::new(0, 0)));
+        let ok = rereg(&container, TickHandlerSlot(GraphwarTickHandler::default()));
         let after = read_of::<TickHandlerSlot, _, _>(&container, |s| i64::from(s.0.current_tick));
         out.resets.push(ModuleReset { name: "GraphwarTickHandler", before, after, ok });
     }
@@ -671,7 +671,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
             m.player_ids.len() as i64
         });
         let profile: LocalPlayerProfile =
-            read_of::<GraphwarLocalPlayerManager, _, _>(&container, |m| m.profile.clone())
+            read_of::<GraphwarLocalPlayerManager, _, _>(&container, |m| m.local_profile())
                 .unwrap_or_else(|| DEMO_LOCAL_PROFILE.clone());
         let ok = rereg(&container, GraphwarLocalPlayerManager::new(profile));
         let after = read_of::<GraphwarLocalPlayerManager, _, _>(&container, |m| {
@@ -1616,7 +1616,7 @@ mod tests {
             mode.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
             mode.borrow_mut().set_time_mode(TimeMode::TimerInf);
             let local = g.get_module::<GraphwarLocalPlayerManager>().expect("LocalPlayerManager");
-            local.borrow_mut().profile.name = String::from("cmdgz");
+            local.borrow().config.as_ref().unwrap().borrow_mut().name = String::from("cmdgz");
             local.borrow_mut().player_ids.push(229); // 对局数据 ⇒ 该清
             let players = g.get_module::<GraphwarPlayerManager>().expect("PlayerManager");
             players.borrow_mut().add_player(229, 7); // 对局数据 ⇒ 该清
@@ -1639,7 +1639,7 @@ mod tests {
             assert_eq!(mode.time_mode, TimeMode::TimerInf, "time_mode 必须结转");
             let local = g.get_module::<GraphwarLocalPlayerManager>().expect("LocalPlayerManager");
             let local = local.borrow();
-            assert_eq!(local.profile.name, "cmdgz", "本机配置必须结转（不是对局数据）");
+            assert_eq!(local.local_profile().name, "cmdgz", "本机配置必须结转（不是对局数据）");
             assert!(local.player_ids.is_empty(), "`player_ids` 是对局数据 ⇒ 必须清空");
             assert_eq!(local.connected, 0, "`connected` 是对局数据 ⇒ 必须清空");
             let plane = g.get_module::<PlanePosManagerSlot>().expect("PlanePos");

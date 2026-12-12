@@ -383,7 +383,7 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
 fn gsm_request_update_function_matches_three_platform_binary_truth() {
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-    let mut tick_handler = GraphwarTickHandler::new(0, 0);
+    let mut tick_handler = GraphwarTickHandler::default();
     tick_handler.set_tick(420);
     container
         .borrow_mut()
@@ -466,7 +466,7 @@ fn gsm_request_update_function_matches_three_platform_binary_truth() {
 fn gsm_execute_results_matches_three_platform_binary_truth() {
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-    container.borrow_mut().add_module(Rc::new(RefCell::new(GraphwarTickHandler::new(0, 0))));
+    container.borrow_mut().add_module(Rc::new(RefCell::new(GraphwarTickHandler::default())));
     let func_mgr = GraphwarFunctionManager::new(Rc::clone(&queue), Rc::downgrade(&container));
     let positions = GraphwarPlanePosManager::new(Rc::clone(&queue));
     let probe = ObstacleTable::with_queue(queue.clone());

@@ -1989,7 +1989,7 @@ impl IControl for GraphwarPlane {
             flushed_total: 0,
             dirty_redraws: 0,
             functions: std::collections::BTreeMap::new(),
-            tick_source: GraphwarTickHandler::new(0, 0),
+            tick_source: GraphwarTickHandler::default(),
             transform_total: 0,
             last_transform: (0.0, 0.0, 0.0, false),
             function_write_total: 0,
@@ -2555,15 +2555,13 @@ impl GraphwarPlane {
         let sub = t - n;
         let n_u32 = n.min(u32::MAX as f64) as u32;
         self.tick_source.current_tick = n_u32;
-        self.tick_source.elapsed_nanos = n_u32 as u64 * NANOS_PER_TICK as u64;
+        self.tick_source.elapsed = std::time::Duration::from_nanos(n_u32 as u64 * NANOS_PER_TICK as u64);
         let sub_nanos = (sub * crate::graphwar_tick_handler::tick_seconds()
             * NANOS_PER_SECOND as f64)
             .round()
             .max(0.0) as u64;
-        let now = self.tick_source.elapsed_nanos + sub_nanos;
-        self.tick_source.set_now(
-            now / NANOS_PER_SECOND as u64,
-            (now % NANOS_PER_SECOND as u64) as u32,
+        self.tick_source.set_elapsed_time(
+            self.tick_source.elapsed + std::time::Duration::from_nanos(sub_nanos),
         );
         self.frame_sub_nanos = 0; // 轴被拨过 ⇒ 帧内余数作废（否则会多补/少补一个 tick）
         self.fractional_tick()
@@ -2611,10 +2609,8 @@ impl GraphwarPlane {
         self.frame_drive_total += 1;
         self.frame_tick_total += n as i64;
         // 时钟的 `now` 跟着累加器走（与 `set_fractional_tick` 同一条不变量）。
-        let total = self.tick_source.elapsed_nanos + self.frame_sub_nanos;
-        self.tick_source.set_now(
-            total / NANOS_PER_SECOND as u64,
-            (total % NANOS_PER_SECOND as u64) as u32,
+        self.tick_source.set_elapsed_time(
+            self.tick_source.elapsed + std::time::Duration::from_nanos(self.frame_sub_nanos),
         );
         // 原版 `0x518400` 每 tick 之后**立刻**泵一次事件（`0x51849f call rbp`，
         // `rbp = [GOT 0x9baef8] = 0x3d3630`，`panic::Location` = `graphwar_event_handler.rs:467`），
@@ -3522,7 +3518,7 @@ mod tick_outbox_tests {
     /// 60 帧 1/60 s ⇒ `current_tick` 走到 **60**、且正好一条 `TickRequest`（在 tick=60 那一下）。
     #[test]
     fn sixty_frames_emit_exactly_one_tick_request() {
-        let mut h = GraphwarTickHandler::new(0, 0);
+        let mut h = GraphwarTickHandler::default();
         let mut carry = 0u64;
         let mut requests = 0;
         let mut events = 0;
@@ -3557,11 +3553,11 @@ mod tick_outbox_tests {
             1.0 / 60.0, 1.0 / 60.0, 0.5, 0.25, 1.0 / 144.0, 1.0 / 30.0, 2.0, 0.016, 0.017,
         ];
         // 平面那台（改后，唯一一台）
-        let mut new_h = GraphwarTickHandler::new(0, 0);
+        let mut new_h = GraphwarTickHandler::default();
         let mut new_carry = 0u64;
         let mut new_plan = Vec::new();
         // 旧的 `GwFlowClock` 那台（改前）：`fold_dt_into_ticks` 无上限
-        let mut old_h = GraphwarTickHandler::new(0, 0);
+        let mut old_h = GraphwarTickHandler::default();
         let mut old_carry = 0u64;
         let mut old_plan = Vec::new();
         for _ in 0..200 {

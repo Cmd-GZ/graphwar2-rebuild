@@ -689,8 +689,8 @@ fn plane_draw_live_functions_comet_fade_axis_mode_and_disconnect_clear() {
         FunctionMode::NormalFunction,
         TimeMode::Timer1m,
     );
-    let mut tick_handler = GraphwarTickHandler::new(0, 0);
-    tick_handler.set_now(0, 0);
+    let mut tick_handler = GraphwarTickHandler::default();
+    tick_handler.set_elapsed_time(std::time::Duration::ZERO);
     tick_handler.sync_to_now();
 
     // 士兵 10 归属玩家 1（绿色 0x0000ff00）；士兵 20 无归属（触发红色兜底 0x000000ff）
@@ -910,7 +910,7 @@ fn effect_drawer_core_pending_spawn_fast_forward_pause_gate_and_draw() {
     let mut mgr = GraphwarEffectManager::new();
     let probe = ObstacleTable::new();
     let table = probe.manager.borrow();
-    let mut tick_handler = GraphwarTickHandler::new(0, 0);
+    let mut tick_handler = GraphwarTickHandler::default();
 
     // 登记一个将在 tick 100 诞生的爆炸组（Explosion: 80 粒子，delay=10，duration=15，过期临界 100+10+15=125）
     mgr.add_effect(42, (2.0, -1.0), EffectType::Explosion, 100);
@@ -999,8 +999,8 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     let mut colors = GraphwarColorManager::new();
     let mut soldiers = SoldierTable::new();
     let mut turns = GraphwarTurnManager::default();
-    let mut tick_handler = GraphwarTickHandler::new(0, 0);
-    tick_handler.set_now(0, 0);
+    let mut tick_handler = GraphwarTickHandler::default();
+    tick_handler.set_elapsed_time(std::time::Duration::ZERO);
     tick_handler.sync_to_now();
     tick_handler.set_tick(200);
     let textures = GraphwarTextureLoader::new();

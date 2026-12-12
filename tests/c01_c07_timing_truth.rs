@@ -420,7 +420,7 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     life.set(20, Status::Alive, None);
     life.set(30, Status::Alive, None);
 
-    container.borrow_mut().add_module(Rc::new(RefCell::new(GraphwarTickHandler::new(0, 0))));
+    container.borrow_mut().add_module(Rc::new(RefCell::new(GraphwarTickHandler::default())));
     let functions = GraphwarFunctionManager::new(Rc::clone(&queue), Rc::downgrade(&container));
     functions.borrow_mut().set_function(10, "0.00", Some("0.00 + 0.000"));
     functions.borrow_mut().set_function(20, "0.00", Some("0.00 + 4.000"));

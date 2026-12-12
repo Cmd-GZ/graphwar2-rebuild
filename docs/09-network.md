@@ -37,9 +37,9 @@
 - 版本号由 `make_new_connection_request_event`（arm64 `0x4693c0`）硬编码为 `"2.0"` 与 `"60"`〔逐位〕。
 - Windows 2.0.60 DLL 指令核对证实：服务端准入仅比对 `major_version == "2.0"`（不拒绝不同 `minor_version`），同时房间总人数上限为 **10 人**〔逐位 / 观测〕。
 
-### 2.2 握手状态同步（固定 7 帧）
+### 2.2 握手状态同步的七类消息
 
-服务端接受 `NewConnectionRequest` 后按固定顺序回复 7 条消息（`src/server.rs::on_new_connection` 已逐字节对拍）〔逐位 + 观测〕：
+〔观测〕下面列出空房样本的到达顺序。房间已有玩家时还会同步已有实体，不能从一段抓包推出所有散列种子下固定的回调顺序。
 
 ```text
 1. NewConnection{connection_id}
@@ -50,6 +50,10 @@
 6. FunctionModeInfo{function_mode}
 7. TimeModeInfo{time_mode}
 ```
+
+### 2.3 连接归属与单播
+
+〔观测〕服务端 `0x4509d1`、`0x450a2c` 注册 `NewConnection`(5) 和 `BotAdded`(10)。两者都经 `0x45ac70`、`0x3d21b0` 到 `0x45aab0`，按载荷 +8 的连接号查找流。命中时只向该连接写入，缺失时不发，写失败会入队 `ConnectionRemoved`(6)。其他玩家可以收到同一 Bot 的公开玩家资料，只有拥有者收到 10 并启动对应的计算。把 5 转发给旧连接会导致其重新认领别人的连接号。双客户端测试检查房主身份不变及只有一端驱动 Bot。原版路由与请求帧复跑见 [验证方法 §20](06-verification.md#20-客户端构造事件队列与连接路由)。
 
 ---
 
@@ -64,7 +68,7 @@
   - `3 Failed`（`connect_timeout` 失败后写，arm64 `0x48dd24`）
 - **单次触发闩锁**（`self+0x68`）：`connect()` 清零；`tick()` 首次见到状态 `2` 发送 `NewConnectionRequest` 并置闩锁，见到状态 `3` 将 `GameState` 置为 `7 (Disconnected)` 并置闩锁〔观测〕。
 - **超时与断线**：唯一超时常量为 **`connect_timeout = 30 s`**（arm64 `0x48dccc`）。**无心跳、无自动重连**（`GameHeartbeat` 全二进制无发送者）；读写返回非 `WouldBlock` 错误时在本地派发 `ConnectionRemoved`(6)，主动断线则先写出 `ConnectionRemoved`(6) 再关流〔观测〕。
-- **事件订阅（26 条）**：订阅 `tick_event`、`connected_to_server_event` 以及 24 条 `*_request_event`（后者经 `forward_event` 直接原样写出到 `GraphwarStreamBuffer`）〔观测〕。
+- **事件订阅（26 条）**。〔观测〕依次为 `connected_to_server_event`、`tick_event` 和 24 条上行事件，其中包括 `functions_calculated_event`。〔逐位〕`fixtures/client_request_truth.jsonl` 对照 96 个转发帧和 1 个主动断开帧，覆盖部分写、空串、中文及 JSON 转义。
 - **地址解析限制**：直连调用 `SocketAddr::from_str`，**仅接受 `IP:port` 字面量（不含 DNS 解析）**；本机建房固定连接 IPv6 环回 `[::1]:<port>`〔观测〕。
 
 ### 3.2 `GraphwarBackend`（18 个方法）与按钮动作

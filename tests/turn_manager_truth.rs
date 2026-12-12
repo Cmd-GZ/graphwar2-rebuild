@@ -142,7 +142,7 @@ impl Rig {
         let modes =
             GraphwarModeManager::new(&mut handler, queue.clone(), Rc::downgrade(&container));
         let life = Rc::new(RefCell::new(LifeState::default()));
-        let tick = Rc::new(RefCell::new(GraphwarTickHandler::new(0, 0)));
+        let tick = Rc::new(RefCell::new(GraphwarTickHandler::default()));
         container.borrow_mut().add_module(modes.clone());
         container.borrow_mut().add_module(turns.clone());
         container.borrow_mut().add_module(life.clone());

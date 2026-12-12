@@ -11,28 +11,26 @@
 //!
 //! | 函数 | x86 vaddr / 字节 | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
-//! | `new` | 已内联（无独立符号） | 已内联（无独立符号） | — | 订阅 3 条事件 | 推断（3 个闭包 + 形状） |
-//! | `handle_connected_to_server` | `0x51a570` / 160 | `0x411be8` / 180 | 76, 81 | 记下自己的连接 id + 请求建玩家 + 清表 | 逐位 |
-//! | `handle_player_info` | `0x519f40` / 1584 | `0x4115d0` / 1560 | 107–128 | 按连接 id 过滤 + 首次入列时发 5 条请求 | 逐位 |
-//! | `handle_entity_removed_event` | `0x51a610` / `0xe0` | `0x411c9c` / 176 | 146 | `Vec::retain` 掉该 id | 逐位 |
+//! | `new` | 内联于 `0x517690` | 内联 | — | 订阅 3 条事件 | 观测 |
+//! | `handle_connected_to_server` | `0x51a570` / 160 | `0x411be8` / 180 | 76, 81 | 保存连接号、请求建玩家、清表 | 观测 |
+//! | `handle_player_info` | `0x519f40` / 1584 | `0x4115d0` / 1560 | 107–128 | 按连接号过滤，首次入列时检查 Bot 和配置 | 观测 |
+//! | `handle_entity_removed_event` | `0x51a610` / `0xe0` | `0x411c9c` / 176 | 146 | 移除该 id 的全部实例 | 观测 |
 //!
-//! 三个 `subscribe` 闭包在 arm64 上是独立符号（`0x411d4c` / `0x411d7c` / `0x411dac`，各 48 B），
-//! 每个都用 `adr x1, <handler>` 把方法地址交给 `WeakCaller::call`
-//! ⇒ 三条订阅与三个处理方法的对应是**逐位**的（§2）。
-//! 唯独 `new` 本身在两个架构上都**没有独立符号**（被内联进构造者），
-//! 所以"`new` 里字段怎么初始化"只有形状证据 ⇒ **推断**。
+//! arm64 三个闭包 `0x411d4c` / `0x411d7c` / `0x411dac` 各有 48 B，
+//! 用 `adr x1, <handler>` 把方法地址交给 `WeakCaller::call`。
+//! Linux 构造及回调的队列记录见 `tools/game_client_oracle.py` 和 `tests/game_client_truth.rs`。
 //!
 //! ⚠️ **纠 `docs/112` §9.3**：`0x51a610` 不是"只有一条 `panic_fmt` 出口的空处理"。
 //! x86 与 arm64 **两边都是** `Vec::retain`（把 `player_ids` 里等于该 id 的全部删掉），
 //! 见 §3 第三段。
 //!
-//! ## 2. 三条订阅（逐位）
+//! ## 2. 三条订阅（观测）
 //!
 //! | 事件名 | 判别值 | 处理函数 | 证据 |
 //! |---|---|---|---|
-//! | `connected_to_server_event` | 7 | `handle_connected_to_server` | 逐位（闭包 `0x411d4c` + 方法内 `cmp` 7） |
-//! | `player_info_event` | 13 | `handle_player_info` | 逐位（闭包 `0x411d7c` + 方法内 `cmp` 13） |
-//! | `entity_removed_event` | 14 | `handle_entity_removed_event` | 逐位（闭包 `0x411dac` + 方法内 `cmp` 14） |
+//! | `connected_to_server_event` | 7 | `handle_connected_to_server` | 观测（闭包 `0x411d4c` + 方法内 `cmp` 7） |
+//! | `player_info_event` | 13 | `handle_player_info` | 观测（闭包 `0x411d7c` + 方法内 `cmp` 13） |
+//! | `entity_removed_event` | 14 | `handle_entity_removed_event` | 观测（闭包 `0x411dac` + 方法内 `cmp` 14） |
 //!
 //! ## 3. 数据形状（逐位）
 //!
@@ -40,6 +38,7 @@
 //! +0x00 cap   +0x08 ptr   +0x10 len      ← Vec<u32>：**我的** player_id 列（同一条连接可以有多条）
 //! +0x18 u32   "已经收到 connected_to_server"（只有 1 与非 1 的判定）
 //! +0x1c u32   我的 connection_id
+//! +0x20 Weak  自身
 //! +0x28 Rc    事件通道（+0x10 borrow 标志、+0x18 emit 入口）
 //! +0x30       模块容器（`get_module_wk` 的 self）
 //! +0x38 Rc<RefCell<本机玩家配置>>：+0x10 strong/borrow、配置从 +0x18 起
@@ -80,7 +79,8 @@
 //! let first = self.player_ids.is_empty()
 //! self.player_ids.push(pid)                                ; grow_one + str w26,[..,x19,lsl#2]
 //! if !first { return }
-//! ;; 以下是"我第一次知道自己的 player_id"时的一次性 5 连发
+//! if is_computer_player(pid) || config.is_none() { return }
+//! ;; 此前已追加 id，重复项不会触发第二次资料发送
 //! emit(59 NameRequest          { String(名字),  pid })
 //! emit(50 SkinGraphicsRequest  { String(皮肤),  pid })
 //! emit(52 FaceGraphicsRequest  { String(脸),    pid })
@@ -126,16 +126,12 @@
 //! 也是 5 条元信息请求的唯一发起处；但**它不管状态上行**（函数/开火/结束回合分别归
 //! `function_manager` / `game_state_manager`）。
 //!
-//! ## 7. 未确定
+//! ## 7. 配置和订阅的验证范围
 //!
-//! * `new` 的字段初始化顺序（两个架构上都内联掉了，只有 3 个闭包 + 形状证据）。
-//!   任务 74 在 x86 侧补了 8 条写入点（§8），只到"哪个偏移写了什么"这一档。
-//! * `NewPlayerRequest`(8) 的载荷为什么是**连接号**而不是别的（服务端那侧未读）。
-//! * `+0x30` 那个 `Weak` 指向的**是谁**：任务 79 结案 —— **模块容器的弱句柄**
-//!   （运行时读出来的目标 == 容器盒基，`get_module_wk` 拿它去取 CPM）；那张 120 字节
-//!   entry 的表 = **`GraphwarComputerPlayerManager` 的 Bot 表**（§9.1，四路证据）。
-//! * 配置里四个 `String` 的**字段名**（`player_config` 模块的 `Serialize` 才带名字，
-//!   本模块只看到偏移）⇒ 名字是 `推断`，顺序（名字/皮肤/脸/帽子）来自四条请求的语义。
+//! 〔观测〕内联写入与订阅次序见 §8。`Weak` 指向模块容器，查电脑玩家表的过程见 §9。
+//! `GraphwarPlayerConfig` 的字符串与 §5 的请求依次对应 `name`、`saved_skin`、
+//! `saved_face`、`saved_hat`。`tools/game_client_oracle.py` 为各字段写入不同哨兵。
+//! 〔未知〕优化前源码中各局部变量的名称、内联前的表达式写法。
 //!
 //! ## 8. 64 B 布局：内联构造的 8 条写入点（任务 74，x86 `0x517690` 体内）
 //!
@@ -429,6 +425,46 @@ impl MetadataRequest {
     }
 }
 
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+use crate::graphwar_computer_player_manager::ComputerPlayers;
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_player_config::GraphwarPlayerConfig;
+
+impl From<LocalPlayerProfile> for GraphwarPlayerConfig {
+    fn from(profile: LocalPlayerProfile) -> Self {
+        Self {
+            name: profile.name,
+            saved_skin: profile.skin.clone(),
+            saved_face: profile.face.clone(),
+            saved_hat: profile.hat.clone(),
+            skin: profile.skin,
+            face: profile.face,
+            hat: profile.hat,
+            ..Self::default()
+        }
+    }
+}
+
+impl MetadataRequest {
+    fn queued(&self) -> QueuedEvent {
+        let entity_id = self.player_id();
+        match self {
+            Self::Name { name, .. } => QueuedEvent::NameRequest { entity_id, name: name.clone() },
+            Self::Skin { skin, .. } =>
+                QueuedEvent::SkinGraphicsRequest { entity_id, graphics_str: skin.clone() },
+            Self::Face { face, .. } =>
+                QueuedEvent::FaceGraphicsRequest { entity_id, graphics_str: face.clone() },
+            Self::Hat { hat, .. } =>
+                QueuedEvent::HatGraphicsRequest { entity_id, graphics_str: hat.clone() },
+            Self::Rank { flag, level, .. } =>
+                QueuedEvent::RankRequest { entity_id, rank: (*flag != 0).then_some(*level) },
+        }
+    }
+}
+
 /// 本机玩家管理器。
 ///
 /// # 事件流（任务 74 补，`wired` 的第二件；见模块文档 §9）
@@ -440,24 +476,18 @@ impl MetadataRequest {
 /// `0x51a3f5`/`0x51a451`），`handle_connected_to_server` 里 8（`0x51a5bb` 重入队）。
 /// `handle_entity_removed_event` 体内**零** `add_event`。
 ///
-/// ⚠️ 原版还有第五道门（模块文档 §9 ⑤ / §9.1）：**本连接的第一个 `player_id` 若已在
-/// `GraphwarComputerPlayerManager` 的 Bot 表里 ⇒ 不发那 5 条**。
-/// [`Self::handle_player_info`] 没有 Bot 表可查（等价于"表为空"），
-/// 要复现这条门请用 [`Self::handle_player_info_with_bots`]。
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 〔观测〕`0x517945..0x517a87` 内联构造。弱自引用、共享队列、弱容器、可选配置
+/// 分别在 +32 / +40 / +48 / +56。订阅的闭包只增加弱计数。
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct GraphwarLocalPlayerManager {
-    /// `Vec<u32>`（`+0x00/+0x08/+0x10`）：我名下的所有 `player_id`。
     pub player_ids: Vec<u32>,
-    /// `+0x18`：是否已收到 `connected_to_server_event`（只有 1 / 非 1 两种用法）。
     pub connected: u32,
-    /// `+0x1c`：我的 `connection_id`。
     pub connection_id: u32,
-    /// `+0x38` 里那份配置。
-    pub profile: LocalPlayerProfile,
-    /// 订阅名（`new` 的三条 `subscribe`，顺序 = 调用序，`观测`）。
-    pub subscribed: Vec<&'static str>,
-    /// 发件箱（判别值；载荷见 [`MetadataRequest`] / [`EVENT_NEW_PLAYER_REQUEST`]）。
-    pub outbox: Vec<Event>,
+    weak_self: Weak<RefCell<Self>>,
+    queue: Rc<RefCell<GraphwarEventQueue>>,
+    modules: Weak<RefCell<GraphwarModuleContainer>>,
+    pub config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
 }
 
 impl Default for GraphwarLocalPlayerManager {
@@ -467,26 +497,79 @@ impl Default for GraphwarLocalPlayerManager {
 }
 
 impl GraphwarLocalPlayerManager {
-    /// 新建 + 订阅 [`SUBSCRIPTIONS`] 那三条（原版 `new` 做的同一件事）。
+    /// 独立的界面探针使用私有队列。
     pub fn new(profile: LocalPlayerProfile) -> Self {
         Self {
             player_ids: Vec::new(),
             connected: 0,
             connection_id: 0,
-            profile,
-            subscribed: SUBSCRIPTIONS.iter().map(|s| s.name).collect(),
-            outbox: Vec::new(),
+            weak_self: Weak::new(),
+            queue: Rc::default(),
+            modules: Weak::new(),
+            config: Some(Rc::new(RefCell::new(profile.into()))),
         }
     }
 
-    /// `handle_connected_to_server`：记下自己的连接号、请求建玩家、清空 id 列表。
-    ///
-    /// 注意三件事的**顺序**（逐位）：先写 `+0x18/+0x1c`，再发 (8)，最后清 `+0x10`。
+    /// Linux `0x5179d4`、`0x517a27`、`0x517a77`。由调用端提供当前关卡查询，
+    /// 对应 `0x51a408` 的 `get_current_level`。
+    pub fn register(
+        handler: &mut GraphwarEventHandler,
+        queue: Rc<RefCell<GraphwarEventQueue>>,
+        modules: Weak<RefCell<GraphwarModuleContainer>>,
+        config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
+        current_level: impl Fn() -> Option<u32> + 'static,
+    ) -> Rc<RefCell<Self>> {
+        let local = Rc::new_cyclic(|weak| RefCell::new(Self {
+            player_ids: Vec::new(),
+            connected: 0,
+            connection_id: 0,
+            weak_self: weak.clone(),
+            queue,
+            modules,
+            config,
+        }));
+        let weak = local.borrow().weak_self.clone();
+        handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |event| {
+            if let (Some(local), QueuedEvent::ConnectedToServer { connection_id }) = (weak.upgrade(), event) {
+                local.borrow_mut().handle_connected_to_server(*connection_id);
+            }
+        });
+        let weak = local.borrow().weak_self.clone();
+        handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+            if let (Some(local), QueuedEvent::PlayerInfo { player_id, connection_id }) = (weak.upgrade(), event) {
+                let mut local = local.borrow_mut();
+                local.player_info(*player_id, *connection_id, &current_level, |id, modules| {
+                    GraphwarModuleContainer::get_module_wk::<ComputerPlayers>(modules)
+                        .unwrap().borrow().is_computer_player(id)
+                });
+            }
+        });
+        let weak = local.borrow().weak_self.clone();
+        handler.subscribe_to_payload(SUBSCRIPTIONS[2].name, move |event| {
+            if let (Some(local), QueuedEvent::EntityRemoved { entity_id }) = (weak.upgrade(), event) {
+                local.borrow_mut().handle_entity_removed_event(*entity_id);
+            }
+        });
+        local
+    }
+
+    pub fn local_profile(&self) -> LocalPlayerProfile {
+        let Some(config) = &self.config else { return LocalPlayerProfile::default() };
+        let config = config.borrow();
+        LocalPlayerProfile {
+            name: config.name.clone(),
+            skin: config.saved_skin.clone(),
+            face: config.saved_face.clone(),
+            hat: config.saved_hat.clone(),
+        }
+    }
+
+    /// Linux `0x51a570`。先写两个 u32，再请求玩家，最后清除旧 ID。
     pub fn handle_connected_to_server(&mut self, connection_id: u32) -> u32 {
         self.connected = 1;
         self.connection_id = connection_id;
         // 原版此处 emit(NewPlayerRequest { connection_id })；返回它作为可断言的载荷。
-        self.outbox.push(Event::NewPlayerRequest);
+        self.queue.borrow_mut().add_event(QueuedEvent::NewPlayerRequest { connection_id });
         self.player_ids.clear();
         connection_id
     }
@@ -522,6 +605,16 @@ impl GraphwarLocalPlayerManager {
         level: Option<u32>,
         is_computer_player: impl Fn(u32) -> bool,
     ) -> Vec<MetadataRequest> {
+        self.player_info(player_id, connection_id, || level, |id, _| is_computer_player(id))
+    }
+
+    fn player_info(
+        &mut self,
+        player_id: u32,
+        connection_id: u32,
+        level: impl FnOnce() -> Option<u32>,
+        is_computer_player: impl FnOnce(u32, &Weak<RefCell<GraphwarModuleContainer>>) -> bool,
+    ) -> Vec<MetadataRequest> {
         if self.connected != 1 {
             return Vec::new();
         }
@@ -534,21 +627,26 @@ impl GraphwarLocalPlayerManager {
             return Vec::new();
         }
         // ⑤ 本连接的第一个玩家是个 Bot ⇒ Bot 的身份由 add_computer_player 自己申报过了
-        if is_computer_player(player_id) {
+        if is_computer_player(player_id, &self.modules) || self.config.is_none() {
             return Vec::new();
         }
-        let requests = vec![
-            MetadataRequest::Name { name: self.profile.name.clone(), player_id },
-            MetadataRequest::Skin { skin: self.profile.skin.clone(), player_id },
-            MetadataRequest::Face { face: self.profile.face.clone(), player_id },
-            MetadataRequest::Hat { hat: self.profile.hat.clone(), player_id },
-            MetadataRequest::Rank {
-                flag: RANK_REQUEST_FLAG,
-                level: level.unwrap_or(0),
-                player_id,
-            },
+        let profile = self.local_profile();
+        let mut requests = vec![
+            MetadataRequest::Name { name: profile.name, player_id },
+            MetadataRequest::Skin { skin: profile.skin, player_id },
+            MetadataRequest::Face { face: profile.face, player_id },
+            MetadataRequest::Hat { hat: profile.hat, player_id },
         ];
-        self.outbox.extend(requests.iter().map(|r| r.event()));
+        for request in &requests {
+            self.queue.borrow_mut().add_event(request.queued());
+        }
+        let rank = MetadataRequest::Rank {
+            flag: RANK_REQUEST_FLAG,
+            level: level().unwrap_or(0),
+            player_id,
+        };
+        self.queue.borrow_mut().add_event(rank.queued());
+        requests.push(rank);
         requests
     }
 
@@ -564,12 +662,13 @@ impl GraphwarLocalPlayerManager {
 
     /// 取走发件箱（与原版 `GraphwarEventQueue` 的"取空"同口径）。
     pub fn take_outbox(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.outbox)
+        assert_eq!(self.weak_self.strong_count(), 0, "shared player queue");
+        self.queue.borrow_mut().drain_tags()
     }
 
     /// 发件箱里有几条。
     pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
+        self.queue.borrow().len()
     }
 
     /// 我名下第一个 `player_id`（没有就是 `None`）。
@@ -629,13 +728,14 @@ mod inline_tests {
     /// `new` 的三条订阅在代码侧落地（顺序 = `0x5179d4` / `0x517a27` / `0x517a77`）。
     #[test]
     fn new_registers_the_three_subscriptions() {
-        let m = mgr();
-        assert_eq!(
-            m.subscribed,
-            vec!["connected_to_server_event", "player_info_event", "entity_removed_event"]
-        );
-        assert_eq!(m.subscribed, SUBSCRIPTIONS.iter().map(|s| s.name).collect::<Vec<_>>());
-        assert!(m.outbox.is_empty());
+        let mut handler = GraphwarEventHandler::new();
+        let m = GraphwarLocalPlayerManager::register(&mut handler, Rc::default(), Weak::new(), None, || None);
+        assert_eq!(Rc::weak_count(&m), 4);
+        assert_eq!(std::mem::size_of::<GraphwarLocalPlayerManager>(), 64);
+        for name in ["connected_to_server_event", "player_info_event", "entity_removed_event"] {
+            assert_eq!(handler.subscriber_count(name), 1);
+        }
+        assert_eq!(m.borrow().outbox_len(), 0);
     }
 
     /// 发方向 6 条（模块文档 §9）：connected → 1 条 (8)；首次 player_info → 5 条
@@ -659,10 +759,10 @@ mod inline_tests {
         );
 
         assert!(m.handle_player_info(12, 100, Some(4)).is_empty());
-        assert!(m.outbox.is_empty(), "第二次 player_info 不发请求");
+        assert!(m.outbox_len() == 0, "第二次 player_info 不发请求");
 
         m.handle_entity_removed_event(11);
-        assert!(m.outbox.is_empty(), "删一条不发事件（0x51a610 无 add_event）");
+        assert!(m.outbox_len() == 0, "删一条不发事件（0x51a610 无 add_event）");
     }
 
     /// 两条门的反面对照（模块文档 §9 ②③）：没连上 / 连接号不匹配 ⇒ 一条都不发。
@@ -670,11 +770,11 @@ mod inline_tests {
     fn two_gates_block_before_any_request() {
         let mut m = mgr();
         assert!(m.handle_player_info(11, 100, None).is_empty(), "② connected != 1");
-        assert!(m.outbox.is_empty());
+        assert!(m.outbox_len() == 0);
         m.handle_connected_to_server(100);
         let _ = m.take_outbox();
         assert!(m.handle_player_info(11, 101, None).is_empty(), "③ connection_id 不匹配");
-        assert!(m.outbox.is_empty());
+        assert!(m.outbox_len() == 0);
     }
 
     /// 第五道门（§9.1，`0x519fb1`→`0x51a058`）：本连接的第一个 `player_id` 是个 Bot
@@ -687,7 +787,7 @@ mod inline_tests {
         let bots = [232u32, 235];
         let reqs = m.handle_player_info_with_bots(232, 228, Some(7), |id| bots.contains(&id));
         assert!(reqs.is_empty(), "第一个玩家是 Bot ⇒ 5 连发被门⑤拦掉");
-        assert!(m.outbox.is_empty());
+        assert!(m.outbox_len() == 0);
         assert_eq!(m.player_ids, vec![232], "push 在门⑤之前，Bot 的 id 也进 Vec");
 
         // 反面对照：同一个 id、表里没有它 ⇒ 5 连发照发（这就是两局运行时观测到的那条路）。

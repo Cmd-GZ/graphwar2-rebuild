@@ -314,6 +314,52 @@ fn live_bot_turns_use_the_queue_and_independent_receivers() {
     }
 }
 
+/// Linux 0x4509d1 / 0x450a2c。先连接的房主不重绑，新建电脑的参数只给房主。
+#[test]
+fn connection_id_and_bot_worker_belong_to_the_target_peer() {
+    use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
+    let mut server = GraphwarGameServer::spawn_embedded(None, ServerThreadConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        seed: make_seed(0x45aab0),
+        max_sleep_ms: 1,
+        ..ServerThreadConfig::default()
+    });
+    let addr = server.local_connect_addr().unwrap();
+    let mut owner = LiveGameClient::connect_network(
+        LiveClientMode::MultiplayerHost, addr, test_profile("Owner"), true, None,
+    );
+    assert!(pump_until(&mut [&mut owner], 3000, |cs| !cs[0].local_player_ids().is_empty()));
+    let first_id = owner.local_connection_id.unwrap();
+    let mut peer = LiveGameClient::connect_network(
+        LiveClientMode::MultiplayerJoin, addr, test_profile("Peer"), true, None,
+    );
+    assert!(pump_until(&mut [&mut owner, &mut peer], 3000, |cs| {
+        cs.iter().all(|c| c.players_snapshot().len() == 2)
+    }));
+    assert_eq!(owner.local_connection_id, Some(first_id));
+    assert!(owner.send_add_bot(1));
+    assert!(pump_until(&mut [&mut owner, &mut peer], 3000, |cs| {
+        cs.iter().all(|c| c.players_snapshot().len() == 3)
+            && cs[0].players_snapshot().iter().any(|p| p.is_bot)
+    }));
+    let bot = owner.players_snapshot().into_iter().find(|p| p.is_bot).unwrap();
+    assert_eq!(bot.connection_id, first_id);
+    // 发送后续消息并等有序流越过 BotAdded，排除另一端尚未收齐的假阴性。
+    assert!(owner.send_chat("after bot"));
+    assert!(pump_until(&mut [&mut owner, &mut peer], 3000, |cs| {
+        cs[1].pending_chat_messages.iter().any(|(_, text)| text == "after bot")
+    }));
+    assert!(peer.players_snapshot().iter().any(|p| p.player_id == bot.player_id));
+    assert!(!peer.module::<ComputerPlayers>().borrow().is_computer_player(bot.player_id));
+    assert_eq!(owner.event_counts.get("BotAdded"), Some(&1));
+    assert_eq!(peer.event_counts.get("BotAdded"), None);
+    assert_eq!(owner.event_counts.get("NewConnection"), Some(&1));
+    assert_eq!(peer.event_counts.get("NewConnection"), Some(&1));
+    peer.disconnect();
+    owner.disconnect();
+    let _ = server.stop();
+}
+
 #[test]
 fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
     let cfg = ServerThreadConfig {
@@ -344,6 +390,8 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
         "host must join Setup room over dual-stack bind addr ({host_addr})"
     );
 
+    let host_id = host.local_connection_id.unwrap();
+    let host_players = host.local_player_ids().to_vec();
     let mut peer = LiveGameClient::connect_network(
         LiveClientMode::MultiplayerJoin,
         v4_addr,
@@ -361,6 +409,9 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
     );
 
     // Host mutates room name (truncated to 12 chars per original binary), lock, and sends chat
+    assert_eq!(host.local_connection_id, Some(host_id));
+    assert_eq!(&*host.local_player_ids(), &host_players);
+    assert_ne!(peer.local_connection_id, Some(host_id));
     assert!(host.send_game_name("Slice3A Live Room"));
     assert!(host.send_lock(true));
     assert!(host.send_chat("hello peer"));

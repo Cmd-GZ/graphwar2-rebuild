@@ -3005,7 +3005,6 @@ use crate::graphwar_game_server::{EmbeddedServerHandle, GraphwarGameServer, Serv
 use crate::graphwar_lan_broadcaster_v6::{local_broadcast_address, DEFAULT_BROADCAST_PORT};
 use crate::graphwar_lan_vbox::{LiveLanVBoxBinding, RoomSnapshot};
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
-use crate::graphwar_local_player_manager::LocalPlayerProfile;
 use crate::graphwar_logger::GraphwarLogger;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_module_container::{self, MODULES};
@@ -4514,16 +4513,6 @@ impl GraphwarRootNode {
         out
     }
 
-    fn current_local_profile(&self) -> LocalPlayerProfile {
-        let cfg = self.player_config.borrow();
-        LocalPlayerProfile {
-            name: cfg.name.clone(),
-            skin: cfg.skin.clone(),
-            face: cfg.face.clone(),
-            hat: cfg.hat.clone(),
-        }
-    }
-
     fn show_screen_internal(&mut self, screen: Screen) {
         let entry_names: Vec<String> = self.screen_order.clone();
         let entries: Vec<&str> = entry_names.iter().map(String::as_str).collect();
@@ -4695,16 +4684,15 @@ impl GraphwarRootNode {
             std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             port,
         );
-        let profile = self.current_local_profile();
-        let rank = LiveCampaignControl::get_current_level_from_disk();
-        let client = LiveGameClient::connect_network(
+        let profile = self.player_config.clone();
+        let client = LiveGameClient::connect_with_config(
             LiveClientMode::Campaign {
                 level_key: level_key.to_owned(),
             },
             addr,
             profile,
             false,
-            rank,
+            LiveCampaignControl::get_current_level_from_disk,
         );
 
         {
@@ -4810,14 +4798,13 @@ impl GraphwarRootNode {
             return false;
         };
         let port = addr.port();
-        let profile = self.current_local_profile();
-        let rank = LiveCampaignControl::get_current_level_from_disk();
-        let client = LiveGameClient::connect_network(
+        let profile = self.player_config.clone();
+        let client = LiveGameClient::connect_with_config(
             LiveClientMode::MultiplayerHost,
             addr,
             profile,
             true,
-            rank,
+            LiveCampaignControl::get_current_level_from_disk,
         );
 
         {
@@ -4862,14 +4849,13 @@ impl GraphwarRootNode {
         self.control_state.app_mode = AppMode::Multiplayer;
         self.control_state.selected_level = None;
 
-        let profile = self.current_local_profile();
-        let rank = LiveCampaignControl::get_current_level_from_disk();
-        let client = LiveGameClient::connect_network(
+        let profile = self.player_config.clone();
+        let client = LiveGameClient::connect_with_config(
             LiveClientMode::MultiplayerJoin,
             addr,
             profile,
             request_player,
-            rank,
+            LiveCampaignControl::get_current_level_from_disk,
         );
 
         {
@@ -4929,8 +4915,9 @@ impl GraphwarRootNode {
                 }
             })
             .collect();
-        let profile = self.current_local_profile();
-        let client = LiveGameClient::from_replay(replay_events, path, profile);
+        let client = LiveGameClient::from_replay_with_config(
+            replay_events, path, self.player_config.clone(),
+        );
         {
             let mut backend = self.backend.borrow_mut();
             let _ = backend.start_client_to_replay(GraphwarReplayPlayer::from_events(Vec::new()));

@@ -795,7 +795,7 @@ mod subscriber_boundary_tests {
     #[test]
     fn closure_takes_the_tick_from_the_module_container() {
         let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-        let mut tick = GraphwarTickHandler::new(0, 0);
+        let mut tick = GraphwarTickHandler::default();
         tick.current_tick = 0x2a; // 42
         container
             .borrow_mut()
@@ -817,7 +817,7 @@ mod subscriber_boundary_tests {
     #[test]
     fn closure_fires_save_game_on_the_ending_game_edge_only() {
         let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-        let mut tick = GraphwarTickHandler::new(0, 0);
+        let mut tick = GraphwarTickHandler::default();
         tick.current_tick = 7;
         container.borrow_mut().add_module(Rc::new(RefCell::new(tick)));
         let rc = GraphwarGameRecorder::new(

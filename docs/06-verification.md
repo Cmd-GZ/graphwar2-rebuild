@@ -355,3 +355,23 @@ for i in $(seq 1 24); do
     if grep -E 'ERROR:|panicked at|SIGSEGV' "$log"; then exit 1; fi
 done
 ```
+
+## 20. 客户端构造、事件队列与连接路由
+
+`tools/game_client_oracle.py` 直接执行项目提供的 Linux 2.0.60 机器码。以下三份 JSONL 可独立重建。外部依赖与其余离线测试一致。
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+.reference/venv/bin/python tools/game_client_oracle.py --check
+cargo test --offline --lib client_subscriptions_follow
+cargo test --offline --test game_client_truth --test graphwar_game_client --test graphwar_local_player_manager
+cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
+.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --script res://tools/join_handshake_probe.gd
+```
+
+- **观测**。`game_client_truth.jsonl` 先记录 `0x517690` 内 22 次容器插入。构造器和订阅函数均执行原指令。用 `0x3d38f0` 的实参、存储的虚表、回调环境里的弱引用和对应的管理器盒地址相互校验，按订阅编号还原原版 69 条注册顺序。四组散列种子的注册顺序相同。运行时同名回调按散列表遍历，注册次序不能用来断言投递顺序。复原侧剩余接线见 [管理器台账](161-manager-gaps.md)。
+- **逐位**。在给定时钟、配置与关卡返回值下，四组各执行 27 步，比较每步的队列输出、玩家列表、连接号、tick 和累计秒与纳秒。覆盖断点前后 1 ns、欠多帧、60 的倍数、u32 回绕、跨秒进位、重复连接与重复 id。`0x518400` 调用轨迹为每个到期步依次经过 `0x519450`、`0x518240`、`0x519840`、`0x3d3630`，末尾再探一次 `0x519450`。测试中的绝对时钟、哈希种子、配置和 `0x418170` 返回值均由探针指定。
+- **逐位**。`client_request_truth.jsonl` 的 24 个上行事件各测四组，另有主动断开 1 帧。原版写入从 `0x459690` 经 `0x3d89e0`、`0x504500` 到写系统调用边界，分别限制每次最多写 1、3、19、65535 字节。复原侧使用同限制的内存流，比较含长度头的完整字节。原版两次 `0x4592d0` 合计只发一次断开帧并关流一次。
+- **观测**。`connection_route_truth.jsonl` 执行服务端的两条订阅和派发。以六个有连接的 id 加一个不存在的 id，分别投递 5 和 10，模拟写成功与失败，共 28 组。记录传给 `0x3d89e0` 的流地址和失败时产生的 6。流表、写返回值与错误对象释放用探针控制。真实套接字上的回环测试只作回归。
+- **未知**。这些结果不覆盖自然调度下每批 TCP 到达的时间与分段方式。握手探针在第 1、3、7 帧分别核对连接、状态、房名与四个非默认模式，避免把 `Setup` 当成已收齐全部帧。

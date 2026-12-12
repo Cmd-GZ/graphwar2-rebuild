@@ -945,10 +945,8 @@ impl RootWiring {
     pub fn assemble_demo_with_queue(queue: Rc<RefCell<GraphwarEventQueue>>) -> Self {
         let mut c = GraphwarModuleContainer::new();
 
-        // ① GraphwarTickHandler —— 接线层：`GraphwarTickHandler::new(base_tick, base_ms)`。
-        //    原版 `new`（x86 `0x519690`）的实参是 `SystemTime::now()` 与事件队列；
-        //    我方用**抓包基准**（`fixtures/ticks.tsv` 那条 60 Hz 公式的两个基准）代进去。
-        add(&mut c, TickHandlerSlot(GraphwarTickHandler::new(0, 0)));
+        // ① 独立演示时钟。实机客户端通过 GraphwarTickHandler::new 共享事件队列。
+        add(&mut c, TickHandlerSlot(GraphwarTickHandler::default()));
 
         // ② GraphwarClientConnectionHandler —— 空标记（档位 layout：布局全解、行为未做）。
         add(&mut c, ClientConnectionHandlerSlot);
@@ -1446,14 +1444,15 @@ impl RootWiring {
             out.push(("tick.delta", now.wrapping_sub(before).to_string()));
             out.push((
                 "tick.event_tag",
-                match tick.0.outbox.last() {
+                match tick.0.take_outbox().last() {
                     Some(ev) => ev.wire_tag().to_string(),
                     None => "none".to_string(),
                 },
             ));
-            out.push(("tick.at_500ms", tick.0.tick_at_now(500).to_string()));
-            out.push(("tick.subs", tick.0.subscribed.len().to_string()));
-            let _ = tick.0.take_outbox();
+            out.push(("tick.at_500ms", crate::graphwar_tick_handler::tick_at(0, 0, 500).to_string()));
+            let mut handler = GraphwarEventHandler::new();
+            let _clock = GraphwarTickHandler::new(&mut handler, Rc::default());
+            out.push(("tick.subs", handler.subscriber_count("connected_to_server_event").to_string()));
         }
 
         // ⑥ TurnManager（任务 40）：`begin_turn`(0x463da0) → `Announce` → 发 `TurnInfo`(43)
@@ -1733,7 +1732,7 @@ impl RootWiring {
             out.push(("local_player.ids", m.player_ids.len().to_string()));
             out.push(("local_player.removed", m.handle_entity_removed_event(9013).to_string()));
             out.push(("local_player.ids_after", m.player_ids.len().to_string()));
-            out.push(("local_player.subs", m.subscribed.len().to_string()));
+            out.push(("local_player.subs", crate::graphwar_local_player_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();
             // 复位（幂等口，见上面的 ⚠️）
             m.player_ids.clear();
@@ -2106,8 +2105,7 @@ pub struct KernelBus {
     /// **虚拟时钟**（`None` = 读容器里 `GraphwarTickHandler` 的真读数）。
     ///
     /// 原版 `EntityDrawer::draw` 的 `V` 就是 `get_fractional_tick()`（x86 `0x519530` 的返回值）。
-    /// 本层那个 tick handler 的基准是 `(0, 0)`（= epoch，见 `assemble_demo` ①），
-    /// 于是 `V` 会是"从 1970 年到现在"那个量级 —— 画出来的角度是垃圾。
+    /// 默认读取自构造时刻起算的单调时间。测试可以显式提供固定的分数 tick。
     /// 这个"摆时钟"的口子与 [`crate::graphwar_plane`] 的
     /// `set_fractional_tick` 是同一种**我方接线口**：只摆时钟、不碰数据。
     clock_override: Option<f64>,
@@ -2384,13 +2382,7 @@ pub fn install_kernel_bus() -> Rc<RefCell<KernelBus>> {
     }
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let wiring = RootWiring::assemble_demo_with_queue(Rc::clone(&queue));
-    // ⚠️ 基准点：原版 `GraphwarTickHandler::new`（x86 `0x519690`）的 `base` 是
-    // `SystemTime::now()`；`assemble_demo_with_queue` 给的是 `(0, 0)`（epoch）——
-    // 那是给 `dump` 的 `tick.at_500ms=30` 用的抓包口径（`fixtures/ticks.tsv`）。
-    // 但定步循环按**墙钟**定步（`get_time_to_tick` = `accum + 1/60 - (now - base)`）：
-    // 基准若停在 epoch，`now - base` 是 56 年 ⇒ 一帧要追 17 亿个 tick（死循环），
-    // `EntityDrawer` 那条 `V = get_fractional_tick()` 也仍是垃圾量级。
-    // ⇒ **只有运行时这条总线**把基准摆到安装时刻（= 原版 `new` 的实参）。
+    // 从总线安装时刻开始计时，避免把装配耗时计入首帧。
     anchor_tick_handler_to_now(&wiring);
     let bus = Rc::new(RefCell::new(KernelBus {
         handler: GraphwarEventHandler::with_queue(Rc::clone(&queue)),
@@ -2410,22 +2402,14 @@ pub fn install_kernel_bus() -> Rc<RefCell<KernelBus>> {
 
 /// 把容器里那台 `GraphwarTickHandler` 的基准点摆到"现在"。
 ///
-/// 原版 `new`（x86 `0x519690`）里的 `base = SystemTime::now()` 就是这一句；
-/// 本层 `assemble_demo_with_queue` 为了 `tick.at_500ms=30` 那个抓包口径用了 `(0, 0)`，
-/// 而 [KernelBus::drive_frame] 是按墙钟追赶的宿主 ⇒ 只有总线这条路重锚（见 [install_kernel_bus]）。
+/// 在装配完成后重新采样 Instant，避免把宿主初始化耗时计入第一帧。
 /// 返回 `false` = 容器里没有 tick handler（装配失败）。
 pub fn anchor_tick_handler_to_now(wiring: &RootWiring) -> bool {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
     let Some(slot) = wiring.tick_handler() else {
         return false;
     };
     let mut handler = slot.borrow_mut();
-    // `new(base_tick, base_ms)` 同时把 `base_secs/base_nanos` 摆成 `base_ms`（见该方法文档）；
-    // `base_tick` 保留原值，只是让 `tick_at_now` 的基准口径不变。
-    handler.0 = GraphwarTickHandler::new(handler.0.base_tick, now_ms);
+    handler.0 = GraphwarTickHandler::default();
     true
 }
 
@@ -3474,17 +3458,9 @@ mod kernel_process_class {
         fn set_elapsed_nanos(&mut self, ns: i64) -> bool {
             let Some(bus) = kernel_bus() else { return false };
             let Some(slot) = bus.borrow().wiring().tick_handler() else { return false };
-            let (base_secs, base_nanos) = {
-                let handler = slot.borrow();
-                (handler.0.base_secs, handler.0.base_nanos)
-            };
             let ns = ns.max(0) as u64;
-            let total = base_nanos as u64 + ns;
             self.clock_ns = ns as i64;
-            slot.borrow_mut().0.set_now(
-                base_secs + total / NANOS_PER_SECOND as u64,
-                (total % NANOS_PER_SECOND as u64) as u32,
-            );
+            slot.borrow_mut().0.set_elapsed_time(std::time::Duration::from_nanos(ns));
             true
         }
 
@@ -3653,15 +3629,7 @@ mod process_host_tests {
     fn set_bus_clock_ns(ns: u64) {
         let bus = kernel_bus().expect("总线必须装上");
         let slot = bus.borrow().wiring().tick_handler().expect("TickHandler 取不回来");
-        let (base_secs, base_nanos) = {
-            let handler = slot.borrow();
-            (handler.0.base_secs, handler.0.base_nanos)
-        };
-        let total = base_nanos as u64 + ns;
-        slot.borrow_mut().0.set_now(
-            base_secs + total / 1_000_000_000,
-            (total % 1_000_000_000) as u32,
-        );
+        slot.borrow_mut().0.set_elapsed_time(std::time::Duration::from_nanos(ns));
     }
 
     /// 不欠账 ⇒ 一帧里一次都不转；`get_time_to_tick` 只调 1 次。

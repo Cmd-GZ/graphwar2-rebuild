@@ -282,17 +282,17 @@ fn subscribed_event_names_match_the_event_enum() {
     }
 }
 
-/// §16.5：`0x517690` 逐个装配 14 个 manager，模块名不重复。
+/// §16.5：`0x517690` 逐个装配 22 个 manager，模块名不重复。
 #[test]
-fn fourteen_managers_are_wired() {
-    assert_eq!(WIRED_MANAGERS.len(), 14);
+fn twenty_two_managers_are_wired() {
+    assert_eq!(WIRED_MANAGERS.len(), 22);
     let mut names: Vec<&str> = WIRED_MANAGERS.iter().map(|(n, _)| *n).collect();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), 14);
-    // 前 6 个已经定位到具体 `call` 地址（观测），其余只到模块级（未知）。
+    assert_eq!(names.len(), 22);
+    // 第 3 个内联，其余 21 个有构造入口。
     let located = WIRED_MANAGERS.iter().filter(|(_, a)| *a != 0).count();
-    assert_eq!(located, 6);
+    assert_eq!(located, 22);
     assert_eq!(FN_EVENT_SUBSCRIBE, 0x3d38f0);
 }
 

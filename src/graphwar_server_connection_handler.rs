@@ -516,10 +516,7 @@ impl GraphwarServerConnectionHandler {
     /// * `0x45ab2f call 0x47dec0` = `make_hash`，`0x45ab5b..0x45abaf` = hashbrown 探测；
     /// * `0x45abc4 call 0x3d89e0`（发送前哨），失败 ⇒ `0x45ac01 call *[0x9bac80] → 0x3d3530` 推变体 6。
     pub fn forward_connection_specific_event(&mut self, event: &Event) -> bool {
-        let Some(id) = event.target_connection() else {
-            // 原版 `0x45ac20`：`explicit panic`（没有 `_` 之外的兜底分支）
-            return false;
-        };
+        let id = event.target_connection().expect("explicit panic"); // 0x45ac20
         let ok = match self.connections.get_mut(&id) {
             Some(conn) => conn.send(event), // 0x45abc4
             None => return false,           // 0x45aba8..0x45ac15：查不到就返回
@@ -913,10 +910,12 @@ mod tests {
         assert!(h.forward_connection_specific_event(&ev6));
         assert_eq!(h.connections[&4].sent.len(), 1);
 
-        // 其它变体：原版没有兜底分支 ⇒ 我方返回 false（不猜语义）
+        // 0x45ac20 对错误的订阅类型 panic。
         let other = Event::tagged(0x10);
         assert_eq!(other.target_connection(), None);
-        assert!(!h.forward_connection_specific_event(&other));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            h.forward_connection_specific_event(&other)
+        })).is_err());
 
         // 目标不存在 ⇒ 查表落空直接返回（0x45aba8..0x45ac15）
         let mut missing = Event::tagged(5);

@@ -62,6 +62,21 @@ pub enum QueuedEvent {
     TickEvent { current_tick: u32 },
     /// tag 1 `TickRequest`
     TickRequest,
+    NewConnectionRequest,
+    NewPlayerRequest { connection_id: u32 },
+    NewBotRequest { connection_id: u32, level: u32 },
+    ChangeTeamRequest { player_id: u32 },
+    RemovePlayerRequest { player_id: u32 },
+    AddSoldierRequest { player_id: u32 },
+    RemoveSoldierRequest { player_id: u32 },
+    AxisModeChangeRequest,
+    FunctionModeChangeRequest,
+    TurnModeChangeRequest,
+    TimeModeChangeRequest,
+    GameStartRequest,
+    GameNameRequest { game_name: String },
+    LockRequest { lock: bool },
+    ChatMessageRequest { entity_id: u32, message: String },
     /// tag 5 `NewConnection`（客户端接入或服务端开局同步连接通知）
     NewConnection { connection_id: u32 },
     /// tag 6 `ConnectionRemoved`（断开连接或服务端拒绝连接通知）
@@ -170,6 +185,21 @@ impl QueuedEvent {
             QueuedEvent::TagOnly(ev) => *ev,
             QueuedEvent::TickEvent { .. } => Event::TickEvent,
             QueuedEvent::TickRequest => Event::TickRequest,
+            QueuedEvent::NewConnectionRequest => Event::NewConnectionRequest,
+            QueuedEvent::NewPlayerRequest { .. } => Event::NewPlayerRequest,
+            QueuedEvent::NewBotRequest { .. } => Event::NewBotRequest,
+            QueuedEvent::ChangeTeamRequest { .. } => Event::ChangeTeamRequest,
+            QueuedEvent::RemovePlayerRequest { .. } => Event::RemovePlayerRequest,
+            QueuedEvent::AddSoldierRequest { .. } => Event::AddSoldierRequest,
+            QueuedEvent::RemoveSoldierRequest { .. } => Event::RemoveSoldierRequest,
+            QueuedEvent::AxisModeChangeRequest => Event::AxisModeChangeRequest,
+            QueuedEvent::FunctionModeChangeRequest => Event::FunctionModeChangeRequest,
+            QueuedEvent::TurnModeChangeRequest => Event::TurnModeChangeRequest,
+            QueuedEvent::TimeModeChangeRequest => Event::TimeModeChangeRequest,
+            QueuedEvent::GameStartRequest => Event::GameStartRequest,
+            QueuedEvent::GameNameRequest { .. } => Event::GameNameRequest,
+            QueuedEvent::LockRequest { .. } => Event::LockRequest,
+            QueuedEvent::ChatMessageRequest { .. } => Event::ChatMessageRequest,
             QueuedEvent::NewConnection { .. } => Event::NewConnection,
             QueuedEvent::ConnectionRemoved { .. } => Event::ConnectionRemoved,
             QueuedEvent::ConnectedToServer { .. } => Event::ConnectedToServer,
@@ -221,6 +251,13 @@ impl QueuedEvent {
             QueuedEvent::LockInfo { .. } => Event::LockInfo,
             QueuedEvent::ChatMessage { .. } => Event::ChatMessage,
         }
+    }
+
+    /// 客户端连接处理器实际订阅的 24 条请求。单独通道发送的断开消息不在这里。
+    pub fn is_client_request(&self) -> bool {
+        self.has_payload() && crate::graphwar_event_handler::dispatch_name(self.event()).is_some_and(|name| {
+            crate::graphwar_client_connection_handler::FORWARDED_REQUEST_EVENTS.contains(&name)
+        })
     }
 
     /// 对应的线上判别值编号。

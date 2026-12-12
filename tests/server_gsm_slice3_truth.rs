@@ -557,13 +557,13 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
 
     // 构造真实 GraphwarClientConnectionHandler<TcpStream> 并注册 26 条订阅
     let mut ev_handler = GraphwarEventHandler::new();
-    let ev_queue = Arc::new(RefCell::new(GraphwarEventQueue::new()));
+    let ev_queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
     let client_rc = GraphwarClientConnectionHandler::<TcpStream>::new(
         &mut ev_handler,
         addr,
-        Arc::clone(&ev_queue),
+        Rc::clone(&ev_queue),
         Rc::downgrade(&modules),
     );
     assert_eq!(ev_handler.subscribers().len(), SUBSCRIBED_EVENT_COUNT);
@@ -774,7 +774,7 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
 #[test]
 fn client_connection_handler_failed_tick_sets_real_gsm_to_disconnected() {
     let mut ev_handler = GraphwarEventHandler::new();
-    let ev_queue = Arc::new(RefCell::new(GraphwarEventQueue::new()));
+    let ev_queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     let gsm = Rc::new(RefCell::new(new_gsm("Remote", "Connecting")));
     modules.borrow_mut().add_module(Rc::clone(&gsm));
@@ -783,7 +783,7 @@ fn client_connection_handler_failed_tick_sets_real_gsm_to_disconnected() {
     let handler_rc = GraphwarClientConnectionHandler::<TcpStream>::new(
         &mut ev_handler,
         addr,
-        Arc::clone(&ev_queue),
+        Rc::clone(&ev_queue),
         Rc::downgrade(&modules),
     );
     *handler_rc.borrow().state.lock().unwrap() = ConnectionState::Failed;

@@ -1309,6 +1309,45 @@ pub fn queued_event_to_graphwar_event(
             GraphwarEvent::Tick(TickEvent { current_tick: i64::from(*current_tick) })
         }
         QueuedEvent::TickRequest => GraphwarEvent::TickRequest(TickRequestEvent {}),
+        QueuedEvent::NewBotRequest { connection_id, level } => {
+            GraphwarEvent::NewBotRequest(NewBotRequestEvent { connection_id: i64::from(*connection_id), level: i64::from(*level) })
+        }
+        QueuedEvent::ChangeTeamRequest { player_id } => {
+            GraphwarEvent::ChangeTeamRequest(ChangeTeamRequestEvent { player_id: i64::from(*player_id) })
+        }
+        QueuedEvent::RemovePlayerRequest { player_id } => {
+            GraphwarEvent::RemovePlayerRequest(RemovePlayerRequestEvent { player_id: i64::from(*player_id) })
+        }
+        QueuedEvent::AddSoldierRequest { player_id } => {
+            GraphwarEvent::AddSoldierRequest(AddSoldierRequestEvent { player_id: i64::from(*player_id) })
+        }
+        QueuedEvent::RemoveSoldierRequest { player_id } => {
+            GraphwarEvent::RemoveSoldierRequest(RemoveSoldierRequestEvent { player_id: i64::from(*player_id) })
+        }
+        QueuedEvent::AxisModeChangeRequest => {
+            GraphwarEvent::AxisModeChangeRequest(AxisModeChangeRequestEvent {})
+        }
+        QueuedEvent::FunctionModeChangeRequest => {
+            GraphwarEvent::FunctionModeChangeRequest(FunctionModeChangeRequestEvent {})
+        }
+        QueuedEvent::TurnModeChangeRequest => {
+            GraphwarEvent::TurnModeChangeRequest(TurnModeChangeRequestEvent {})
+        }
+        QueuedEvent::TimeModeChangeRequest => {
+            GraphwarEvent::TimeModeChangeRequest(TimeModeChangeRequestEvent {})
+        }
+        QueuedEvent::GameStartRequest => GraphwarEvent::GameStartRequest(GameStartRequestEvent {}),
+        QueuedEvent::GameNameRequest { game_name } => {
+            GraphwarEvent::GameNameRequest(GameNameRequestEvent { game_name: game_name.clone() })
+        }
+        QueuedEvent::LockRequest { lock } => GraphwarEvent::LockRequest(LockRequestEvent { lock: *lock }),
+        QueuedEvent::ChatMessageRequest { entity_id, message } => {
+            GraphwarEvent::ChatMessageRequest(ChatMessageRequestEvent { entity_id: i64::from(*entity_id), message: message.clone() })
+        }
+        QueuedEvent::NewConnectionRequest => GraphwarEvent::make_new_connection_request_event(),
+        QueuedEvent::NewPlayerRequest { connection_id } => GraphwarEvent::NewPlayerRequest(
+            NewPlayerRequestEvent { connection_id: i64::from(*connection_id) },
+        ),
         QueuedEvent::NewConnection { connection_id } => {
             GraphwarEvent::NewConnection(NewConnectionEvent {
                 connection_id: i64::from(*connection_id),
@@ -1675,105 +1714,16 @@ pub trait ServerRemoteHost {
 pub fn assemble_remote_modules(
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
 ) -> std::rc::Rc<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
-    let mut handler = crate::graphwar_event_handler::GraphwarEventHandler::with_queue(event_queue.clone());
-    assemble_remote_modules_with_handler(event_queue, &mut handler, true)
-}
-
-/// 运行时由调用方保留同一个事件分派器，管理器构造时直接登记弱订阅。
-pub(crate) fn assemble_remote_modules_with_handler(
-    event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
-    handler: &mut crate::graphwar_event_handler::GraphwarEventHandler,
-    enable_bot_workers: bool,
-) -> std::rc::Rc<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
     use std::cell::RefCell;
     use std::rc::Rc;
-
-    use crate::game::GraphwarGameStateManager;
-    use crate::graphwar_color_manager::GraphwarColorManager;
-    use crate::graphwar_computer_player_manager::ComputerPlayers;
-    use crate::graphwar_effect_manager::GraphwarEffectManager;
-    use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
-    use crate::graphwar_function_manager::GraphwarFunctionManager;
-    use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
-    use crate::graphwar_life_manager::LifeState;
-    use crate::graphwar_mode_manager::GraphwarModeManager;
     use crate::graphwar_module_container::GraphwarModuleContainer;
-    use crate::graphwar_name_manager::GraphwarNameManager;
-    use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
-    use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-    use crate::graphwar_player_manager::GraphwarPlayerManager;
-    use crate::graphwar_rank_manager::GraphwarRankManager;
-    use crate::graphwar_soldier_manager::SoldierTable;
-    use crate::graphwar_target_manager::GraphwarTargetManager;
-    use crate::graphwar_team_manager::GraphwarTeamManager;
     use crate::graphwar_tick_handler::GraphwarTickHandler;
-    use crate::graphwar_turn_manager::GraphwarTurnManager;
-    use crate::server::RoomState;
 
-    let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-    let weak_container = Rc::downgrade(&container);
-
-    let default_room = RoomState {
-        room_name: String::new(),
-        game_state: GameState::Connecting.as_str().to_string(),
-        axis_mode: AxisMode::EveryUnit.as_str().to_string(),
-        function_mode: FunctionMode::NormalFunction.as_str().to_string(),
-        turn_mode: TurnMode::SequentialTurns.as_str().to_string(),
-        time_mode: TimeMode::Timer1m.as_str().to_string(),
-    };
-
-    let team_manager = GraphwarTeamManager::new(
-        handler, Rc::clone(&event_queue), weak_container.clone(),
-    );
-    let life_manager = LifeState::new(handler, Rc::clone(&event_queue));
-
-    let obstacle_manager = GraphwarObstacleManager::new(
-        handler, Rc::clone(&event_queue), weak_container.clone(),
-    );
-    let turn_manager = GraphwarTurnManager::new(
-        handler, Rc::clone(&event_queue), weak_container.clone(),
-    );
-    let mode_manager = GraphwarModeManager::new(
-        handler, Rc::clone(&event_queue), weak_container.clone(),
-    );
-    let computer_players = if enable_bot_workers {
-        ComputerPlayers::new(handler, Rc::clone(&event_queue), weak_container.clone())
-    } else {
-        ComputerPlayers::with_worker(handler, Rc::clone(&event_queue), weak_container.clone(), None)
-    };
-
-    let func_mgr = GraphwarFunctionManager::new(Rc::clone(&event_queue), weak_container);
-    let pos_mgr = GraphwarPlanePosManager::new(Rc::clone(&event_queue));
-
-    {
-        let mut c = container.borrow_mut();
-        c.add_module(Rc::new(RefCell::new(GraphwarTickHandler::new(0, 0))));
-        c.add_module(Rc::new(RefCell::new(GraphwarGameStateManager::new(
-            default_room,
-            Vec::new(),
-            Vec::new(),
-            (0, 0),
-        ))));
-        c.add_module(computer_players);
-        c.add_module(Rc::new(RefCell::new(GraphwarPlayerManager::new())));
-        c.add_module(Rc::new(RefCell::new(SoldierTable::new())));
-        c.add_module(Rc::new(RefCell::new(GraphwarTargetManager::new())));
-        c.add_module(team_manager);
-        c.add_module(pos_mgr);
-        c.add_module(life_manager);
-        c.add_module(func_mgr);
-        c.add_module(obstacle_manager);
-        c.add_module(turn_manager);
-        c.add_module(Rc::new(RefCell::new(GraphwarEffectManager::new())));
-        c.add_module(mode_manager);
-        c.add_module(Rc::new(RefCell::new(GraphwarGraphicsManager::new())));
-        c.add_module(Rc::new(RefCell::new(GraphwarEntityEffectManager::new())));
-        c.add_module(Rc::new(RefCell::new(GraphwarNameManager::new())));
-        c.add_module(Rc::new(RefCell::new(GraphwarColorManager::new())));
-        c.add_module(Rc::new(RefCell::new(GraphwarRankManager::new())));
-    }
-
-    container
+    let mut handler = crate::graphwar_event_handler::GraphwarEventHandler::with_queue(event_queue.clone());
+    let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+    modules.borrow_mut().add_module(GraphwarTickHandler::new(&mut handler, event_queue.clone()));
+    crate::graphwar_game_client::register_game_modules(&modules, &mut handler, &event_queue, true, false);
+    modules
 }
 
 /// 绑定真实 [`crate::graphwar_module_container::GraphwarModuleContainer`] 与

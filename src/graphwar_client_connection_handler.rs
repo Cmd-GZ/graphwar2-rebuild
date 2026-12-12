@@ -538,7 +538,7 @@ use std::time::Duration;
 
 use crate::events::Event;
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::GraphwarEventQueue;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError, StreamRead};
 use crate::turnstate::GameState;
@@ -597,6 +597,7 @@ pub struct ConnectThreadEnv<S> {
 
 /// `GraphwarClientConnectionHandler` 本体（字段偏移全部来自 arm64/x86 双侧交叉，
 /// 见上文 [`HandlerField`]；本结构体只是把那张偏移表变成真字段）。
+#[repr(C)]
 pub struct GraphwarClientConnectionHandler<S: Send> {
     /// `+0x00`：`u32`，已握手标志（`handle_connected_to_server` 写 1；`disconnect` 判 `==1`）。
     pub connected: u32,
@@ -604,10 +605,12 @@ pub struct GraphwarClientConnectionHandler<S: Send> {
     pub connection_id: u32,
     /// `+0x08`：`SocketAddr`（32 字节）。
     pub addr: SocketAddr,
+    /// `+0x28`：弱自句柄。原版构造返回时为隐含弱引用 + 自句柄 + 26 个闭包。
+    weak_self: Weak<RefCell<Self>>,
     /// `+0x30`：帧层，`None`（fd `-1`）= 没连上。
     pub stream: Arc<Mutex<Option<GraphwarStreamBuffer<S>>>>,
-    /// `+0x38`：发件队列（`Arc<RefCell<..>>`：`0x459f90 cmp qword [r14+0x10],0` 是 RefCell 借用位）。
-    pub event_queue: Arc<RefCell<GraphwarEventQueue>>,
+    /// `+0x38`：发件队列（`Rc<RefCell<..>>`：`0x459f90 cmp qword [r14+0x10],0` 是 RefCell 借用位）。
+    pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
     /// `+0x40`：模块容器（`Weak`：`0x45a000` 把它交给 `get_module_wk`）。
     pub modules: Weak<RefCell<GraphwarModuleContainer>>,
     /// `+0x48`：连接状态机（`Mutex` 数据首字节在 `+0x15`）。
@@ -663,7 +666,7 @@ const fn read_error_is_would_block(e: ReadError) -> bool {
 /// `set_state` 本身是接缝，落 `requested_game_state`。
 pub struct GameStateManagerMarker;
 
-impl<S: Send + 'static> GraphwarClientConnectionHandler<S> {
+impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// 原版 `GraphwarClientConnectionHandler::new`（三平台唯一锚恢复）。
     ///
     /// 逐指令语义（证据档：**观测/逐位**）：
@@ -676,10 +679,11 @@ impl<S: Send + 'static> GraphwarClientConnectionHandler<S> {
     pub fn new(
         event_handler: &mut GraphwarEventHandler,
         addr: SocketAddr,
-        event_queue: Arc<RefCell<GraphwarEventQueue>>,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
         modules: Weak<RefCell<GraphwarModuleContainer>>,
     ) -> Rc<RefCell<Self>> {
-        let handler = Rc::new(RefCell::new(Self {
+        let handler = Rc::new_cyclic(|weak| RefCell::new(Self {
+            weak_self: weak.clone(),
             connected: 0,
             connection_id: 0,
             addr,
@@ -692,25 +696,37 @@ impl<S: Send + 'static> GraphwarClientConnectionHandler<S> {
             local_dispatch: Vec::new(),
             requested_game_state: None,
         }));
-        Self::subscribe_to_events_event_handler(event_handler);
+        handler.borrow().subscribe_to_events_event_handler(event_handler);
         handler
     }
 
     /// 按原版顺序向事件总线注册全部 26 条订阅（1 连接成功 + 1 节拍 + 24 请求转发）。
-    pub fn subscribe_to_events_event_handler(event_handler: &mut GraphwarEventHandler) -> usize {
-        let mut count = 0;
-        if event_handler.subscribe_to_event(EVENT_CONNECTED_TO_SERVER_NAME) {
-            count += 1;
-        }
-        if event_handler.subscribe_to_event(EVENT_TICK) {
-            count += 1;
-        }
-        for name in FORWARDED_REQUEST_EVENTS {
-            if event_handler.subscribe_to_event(name) {
-                count += 1;
+    pub fn subscribe_to_events_event_handler(&self, event_handler: &mut GraphwarEventHandler) {
+        let weak = self.weak_self.clone();
+        event_handler.subscribe_to_payload(EVENT_CONNECTED_TO_SERVER_NAME, move |ev| {
+            if let (Some(connection), QueuedEvent::ConnectedToServer { connection_id }) =
+                (weak.upgrade(), ev)
+            {
+                connection.borrow_mut().handle_connected_to_server(&ev.event(), *connection_id);
             }
+        });
+        let weak = self.weak_self.clone();
+        event_handler.subscribe_to_payload(EVENT_TICK, move |_| {
+            if let Some(connection) = weak.upgrade() {
+                connection.borrow_mut().tick();
+            }
+        });
+        for name in FORWARDED_REQUEST_EVENTS {
+            let weak = self.weak_self.clone();
+            event_handler.subscribe_to_payload(name, move |ev| {
+                let Some(connection) = weak.upgrade() else { return };
+                if let Some(wire) = crate::graphwar_remote_event_handler::queued_event_to_graphwar_event(ev) {
+                    if let Ok(payload) = wire.serialize() {
+                        connection.borrow_mut().forward_event(&payload);
+                    }
+                }
+            });
         }
-        count
     }
 
     /// 取走已接收并本地排队的原始事件负载帧。
@@ -941,7 +957,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
                 // 190:34 —— `borrow_mut` 已借出即 panic（0x459f90 cmp [r14+0x10],0）
                 self.event_queue
                     .borrow_mut()
-                    .add_event(Event::NewConnectionRequest); // 0x459fa8/0x459fb7
+                    .add_event(QueuedEvent::NewConnectionRequest); // 0x459fa8/0x459fb7
             } else {
                 self.latched = true; // 0x459fc6
                 self.join_thread(); // 206:32（与上面**同一个** Location ⇒ 源码只有一处 .expect）
@@ -1129,8 +1145,9 @@ mod function_bodies_tests {
             connected,
             connection_id: 7,
             addr: addr(),
+            weak_self: Weak::new(),
             stream: Arc::new(Mutex::new(Some(sock_with_tx(tx, write_fails)))),
-            event_queue: Arc::new(RefCell::new(GraphwarEventQueue::new())),
+            event_queue: Rc::new(RefCell::new(GraphwarEventQueue::new())),
             modules: Weak::new(),
             state: Arc::new(Mutex::new(state)),
             join_handle: None,

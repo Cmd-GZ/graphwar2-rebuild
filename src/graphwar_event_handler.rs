@@ -240,15 +240,21 @@ impl GraphwarEventHandler {
     /// 将已派发的事件一并交给仍显式消费事件的客户端或服务端。
     pub(crate) fn process_next_event(&mut self) -> Option<(QueuedEvent, bool)> {
         let entry = self.queue.borrow_mut().pop_entry()?;
+        let subscribed = self.dispatch(&entry);
+        Some((entry, subscribed))
+    }
+
+    /// 处理已经出队的条目。回调可继续向同一队列追加新事件。
+    pub(crate) fn dispatch(&mut self, entry: &QueuedEvent) -> bool {
         let Some(callbacks) = self.subscribers.get_mut(&u64::from(entry.wire_tag())) else {
-            return Some((entry, false));
+            return false;
         };
         if entry.has_payload() {
             for callback in callbacks.values_mut() {
-                callback(&entry);
+                callback(entry);
             }
         }
-        Some((entry, true))
+        true
     }
 
     /// 原版 0x3d3630 持续泵送至主队列为空，不动暂存缓冲。
@@ -297,6 +303,39 @@ mod tests {
         assert_eq!(offset_of!(GraphwarEventHandler, subscribers), 8);
         assert_eq!(size_of::<(u64, Subscribers)>(), 56);
         assert_eq!(size_of::<(u32, PayloadCallback)>(), 24);
+    }
+
+    #[test]
+    fn client_subscriptions_follow_the_linux_construction_order() {
+        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None, || None);
+        let mut actual: Vec<_> = client.event_handler.subscribers.iter()
+            .flat_map(|(&tag, bucket)| bucket.keys().map(move |&id| (id, tag)))
+            .collect();
+        // Other clients can subscribe concurrently. Only compare the order within this handler.
+        actual.sort_unstable_by_key(|&(id, _)| id);
+        let actual: Vec<_> = actual.into_iter().map(|(_, tag)| tag).collect();
+        let mut expected = Vec::new();
+        for line in include_str!("../fixtures/game_client_truth.jsonl").lines() {
+            let slot: serde_json::Value = serde_json::from_str(line).unwrap();
+            if slot["op"] != "add" {
+                break;
+            }
+            // These managers are still driven by the outer event loop.
+            if matches!(slot["name"].as_str().unwrap(),
+                "GraphwarPlayerManager" | "GraphwarSoldierManager" | "GraphwarPlanePosManager"
+                | "GraphwarGameStateManager" | "GraphwarTargetManager" | "GraphwarEffectManager"
+                | "GraphwarGraphicsManager" | "GraphwarEntityEffectManager" | "GraphwarNameManager"
+                | "GraphwarColorManager" | "GraphwarRankManager"
+            ) {
+                continue;
+            }
+            for sub in slot["subs"].as_array().unwrap() {
+                let event = Event::from_dispatch_name(sub[1].as_str().unwrap()).unwrap();
+                assert_eq!(event.wire_tag(), sub[0]);
+                expected.push(sub[0].as_u64().unwrap());
+            }
+        }
+        assert_eq!(actual, expected);
     }
 
     #[test]

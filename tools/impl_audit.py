@@ -116,6 +116,10 @@ def load_boundary_extra(path=BOUNDARY):
 #     pin_ok : ok = 落点就是该原版函数的实现 / wrong = 落点不是（假抬的落点）
 # ---------------------------------------------------------------------------
 MANUAL = {
+    "0x518240": ("keep", "ok",
+        "GraphwarGameClient::tick 在 +0x40 容器取 GraphwarTickHandler，释放容器借用，"
+        "0x518297 调 0x519840。原版 tick 与外层 0x518400 的调用次序见 game_client_oracle.py", "—"),
+
     "0x518530": ("keep", "ok",
         "GraphwarModeManager::set_time_mode，0x49be4d 经 0x9bbfc8 调用。写 +0x18 后在 0x518569 发布 48。"
         "Android 0x497e44 的 Location 同为 :113，六档原版调用见 turn_manager_oracle.py", "—"),
