@@ -1,7 +1,6 @@
 //! `graphwar_computer_player_manager` 的验收：**谁会成为 Bot / 难度怎么分档**。
 //!
-//! ⚠️ 用 `#[path]` 直接把 `src/graphwar_computer_player_manager.rs` 编进本测试二进制，
-//! 这样本分支**不需要**改 `src/lib.rs`。证据见该文件模块文档。
+//! 线程的真实通道和跨回合状态对拍见 `computer_player_truth.rs`。
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
@@ -12,12 +11,7 @@
 //! | `profile_requests_are_five` | 建档发 5 条 request：59/50/52/54/66 | **观测** |
 //! | `bot_is_created_only_by_bot_added` | 建档入口唯一；**没有**掉线/超时接管 | **观测**（订阅表 + `0x3e2830` 的 `case 10`） |
 //! | `turn_info_needs_state_three` | 三道门：tag=43 / 表非空 / `state == 3` | **观测** |
-#![allow(dead_code)]
-
-#[path = "../src/graphwar_computer_player_manager.rs"]
-mod graphwar_computer_player_manager;
-
-use graphwar_computer_player_manager::*;
+use gw2_rebuild::graphwar_computer_player_manager::*;
 
 /// `level` 的六个区间，逐个边界钉。
 #[test]
@@ -155,35 +149,30 @@ fn bot_is_created_only_by_bot_added() {
     assert_eq!(bot.connection_id, 5);
 }
 
-/// 三道门：tag 由调用方保证；表空 / 不在表里 / `state != 3` 全部 `None`。
+/// 表空 / 不在表里 / `state != 3` 均不启动新任务。
 #[test]
 fn turn_info_needs_state_three() {
-    let mut bots = ComputerPlayers::new();
-    let turn = TurnInfo {
-        player_id: 4,
-        soldier_id: 40,
-    };
-    assert!(bots.handle_turn_info_event(turn).is_none(), "表空 ⇒ 什么都不做");
+    let mut bots = ComputerPlayers::default();
+    let turn = TurnInfo { player_id: 4, soldier_id: 40 };
+    assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
     bots.add_computer_player(NewBot::from_level(4, 3));
-    assert!(bots.handle_turn_info_event(turn).is_some());
-    assert_eq!(BOT_STATE_READY, 3);
-    bots.get_mut(4).unwrap().state = 1;
-    assert!(bots.handle_turn_info_event(turn).is_none(), "state != 3 ⇒ 不放行");
-    // 士兵有 SoldierBotData 时把那个字节带出去
-    bots.get_mut(4).unwrap().state = BOT_STATE_READY;
-    bots.get_mut(4)
-        .unwrap()
-        .soldiers
-        .insert(40, SoldierBotData { byte_50: 7 });
-    let req = bots.handle_turn_info_event(turn).unwrap();
-    assert_eq!(req.flag, 7);
-    assert_eq!(req.new_bot.level, 3);
+    assert_eq!(bots.get(4).unwrap().state(), BOT_STATE_READY);
+    assert!(!bots.start_turn(TurnInfo { player_id: 5, ..turn }, |_, _, _, _| unreachable!()));
+    assert!(bots.start_turn(turn, |_, params, population, through| {
+        assert_eq!(params.level, 3);
+        assert!(population.is_empty());
+        assert!(!through);
+        None
+    }));
+    assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
+    assert!(bots.handle_tick().is_empty());
+    assert_eq!(bots.get(4).unwrap().state(), BOT_STATE_RUNNING);
 }
 
 /// `entity_removed_event` 把该连接从 Bot 表里摘掉（不是"暂停"，是真删）。
 #[test]
 fn entity_removed_erases_the_bot() {
-    let mut bots = ComputerPlayers::new();
+    let mut bots = ComputerPlayers::default();
     bots.add_computer_player(NewBot::from_level(40, 0));
     assert_eq!(bots.ready_count(), 1);
     assert!(bots.handle_entity_removed_event(40));

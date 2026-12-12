@@ -258,3 +258,16 @@ cargo test --offline --test evolutionator_truth --test ai_complexity_c03_truth -
 cargo test --offline --lib both_wire_teams_generate_scored_paths
 cargo test --offline --test server_match
 ```
+
+## 16. 电脑玩家与线程收件
+
+- **[逐位]** `fixtures/computer_player_truth.jsonl` 是 52 步连续操作后的可见字段。执行 Linux `0x47a720` 和 `0x478fc0`，由 `0x3d3630` 派发三个原版闭包。名字由固定的 32 个熵字节产生，记录 `0x4790fe` 的完整随机字。原版模块容器返回七份依赖。用 600000 字节的非均匀掩膜检查线程取得独立副本，并检查另五个数据引用的身份。
+- **[观测]** `0x438d20` 和 `0x43aa80` 的系统线程建立及等待由探针接管。延迟结果通过原版 `0x3f27d0` 发送，`0x3f99e0` 接收，仍由原版格式化、排队和清理。比较首个体、整个种群、穿障碍标志、运行中的士兵 ID 及发出的每个请求。测试包含拒收迟到结果和替换同一玩家记录。
+- **[观测]** 附加两次执行捕获的 `0x438780` 闭包，原版线程体 `0x47a300` 实际构造进化器、搜索、发送并由 Tick 收件。使用已存在的空公式、代数 1、精英数 10、每槽 5、限制 5。固定单调时钟，沿用建档消耗一个 u64 后的 TLS。两种模式分别经过 `0x51b440` 和 `0x51d080`。这两个样本可复核调用次数和返回值，不能证明整个 Rust 搜索随机流一致。
+- **[未知]** 操作系统调度对并发结果顺序和超时的影响。Rust 回环测试验证同一连接的一名真人和两名电脑玩家都能完成同时回合，回放禁用工作线程。它不参与原版证据计数。
+
+```bash
+.reference/venv/bin/python tools/computer_player_oracle.py --check
+cargo test --offline --test computer_player_truth --test graphwar_computer_player_manager
+cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_bot_turns
+```

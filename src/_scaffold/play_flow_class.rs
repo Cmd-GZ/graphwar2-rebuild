@@ -841,7 +841,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // ---- ⑱ GraphwarComputerPlayerManager（`new` 0x47a720：3 条 subscribe）--------------
     {
         let before = read_of::<ComputerPlayers, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, ComputerPlayers::new());
+        let ok = rereg(&container, ComputerPlayers::default());
         let after = read_of::<ComputerPlayers, _, _>(&container, |m| m.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarComputerPlayerManager", before, after, ok });
     }

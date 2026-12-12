@@ -58,7 +58,7 @@
 | 5 | `GraphwarSoldierManager` (72 B) | `wired` | `0x455760` / `0x49d590` | `new_connection`(5) `0x4557e5→0x455570`；`entity_removed`(14) `0x455836→0x4556d0` | `SoldierInfo`(15) `@0x455616` & `@0x474ba5`（内联进 `add_soldier_to_player` `0x474a10`）；级联 `EntityRemoved`(14) `@0x444fd0` | `+0x10` 为 `RefCell` 借用字（非 Mutex）；键值极性确认为 `soldier_id → owner_id` |
 | 7 | **`GraphwarGameStateManager`** (296 B) | **`wired`** | `0x477bc0`（虚调槽 `0x9bbce8`）/ `0x4ade6c` | **7 条**：`tick`(0) `0x470840`、`new_connection`(5) `0x477140`、`entity_removed`(14) `0x476a20`、`connection_removed`(6) `0x477540`、`function_points`(37) `0x4758b0`、`skin_graphics_info`(51) `0x4741a0`、`chat_message`(71) `0x473d00` | 7 处理器体内共 10 处 `add_event`（tick 1 / new_conn 4 / entity_rem 1 / conn_rem 2 / fn_pts 1 / skin 1 / chat 0） | 见 §3：保留早期 `Match` 投影，并已增加容器/GSM 处理器、载荷化发布与活体生命周期；旧投影的局限不等于当前运行时未接入 |
 | 16 | `GraphwarGraphicsManager` (168 B) | `wired` | `0x469390` / `0x49e394` | `new_connection`(5) `0x469415→0x468d80`；`entity_removed`(14) `0x469466→0x469220` | setter 发 51/53/55；重播 `0x468d80` 发 51(`0x468e93`) / 53(`0x468ef8 +2`) / 55(`0x469035 \|4`) | 168 B = `0x18` 头（自句柄 / 通道 / 容器 Weak）+ 3×`0x30` 哈希表，无尾部空洞 |
-| 18 | `GraphwarComputerPlayerManager` (72 B) | `wired` | `0x47a720` / `0x4b02a4` | `tick`(0) `0x4785f0`、`turn_info`(43) `0x479520`、`entity_removed`(14) `0x47a520` | `add_computer_player`（`0x478fc0`）发 59/50/52/54/66 | Bot 表键为 `player_id`（非 `connection_id`）；`BotData` 状态仅 `3`（空闲）↔ `1`（后台思考中），收尾 panic 为 `"Failed to join computer player thread."` |
+| 18 | `GraphwarComputerPlayerManager` (72 B) | `wired` | `0x47a720` / `0x4b02a4` | `tick`(0) `0x4785f0`、`turn_info`(43) `0x479520`、`entity_removed`(14) `0x47a520` | 建档 `0x478fc0` 发 59/50/52/54/66，收到种群后发 34/32 | 玩家桶 120 B，士兵桶 88 B。首轮只存优胜个体，后续按格式化文本与净命中切换穿障碍评分。见 [13-ai.md](13-ai.md) §5 |
 | 19 | `FunctionHistoryRecorder` (48 B) | `wired` | `0x3f10a0` / `0x49d9a0` | `function_info_event`(35) `0x3f115a→0x3f0e40`（判别值闸 35） | **0 条**（只收不发） | 48 B = `Vec` 三字 + `0x18` 头；三平台闭环：22 个 manager 经 `0x9bac88` 中 0 订阅 `function_fire_event`(33)、仅本模块订阅 `function_info_event`(35)；22 manager 之外，UI 侧 `GraphwarPlayScreenControl`（经 `0x9bb030`）与 `GraphwarGameRecorder`（`0x3d5260`）有订阅 tag 33（见 [`CONFLICTS.md`](CONFLICTS.md) C-07） |
 | 20 | `GraphwarNameManager` (72 B) | `wired` | `0x519100` / `0x40af68` | `new_connection`(5) `0x519209→0x518f10`；`entity_removed`(14) `0x519255→0x519030` | `NameInfo`(60) `@0x518fe5` / `@0x5193e8` | 盒大小 `0x60`（RcInner 16 + RefCell 80），`+0x38` 起 16 B 为 `RandomState`，72 B 无空洞 |
 | 21 | `GraphwarColorManager` (120 B) | `wired` | `0x465620` / `0x49cbe8` | `new_connection`(5) `0x4656a5→0x465460`；`entity_removed`(14) `0x4656f6→0x465570` | `ColorInfo`(61) `@0x464fb6` / `@0x465517` | 120 B = `0x18` 头（`+0x10` 容器 Weak，本模块零读点）+ `0x30` 占用表 + `0x30` 队池表 |
@@ -82,7 +82,7 @@
 
 ## 4. 不阻塞升档的零星遗留项
 
-1. **`GraphwarComputerPlayerManager` 细节**：`handle_tick` 线程收尾段的逐句指令语义，以及 `computer_function_thread` 的 x86 精确地址（当前按区间夹逼推断为 `0x47a300`）〔推断 / 未知〕。
+1. **`GraphwarComputerPlayerManager`**。〔观测〕`0x438780 → 0x47a300` 和 Tick 的非阻塞接收、提交、join 已核。生命与队伍管理器暂在主线程提供快照，原版在线程中复制两份共享表。见 [06-verification.md](06-verification.md) §16。
 2. **`GraphwarFunctionManager` 的发布与派发**。〔观测〕已执行 Linux 七个方法及淡出、暂存刷新、历史订阅与处理器，确认 35/36/37 载荷及写表先后。原版地址、替身范围与复算命令见 [06-verification.md](06-verification.md) §10。其余管理器的订阅迁移与并发顺序需逐条核验。
 3. **`fixtures/name_to_addr.tsv` 两处旧条目待更新**：`graphwar_name_manager::new`（真值 `0x519100`）与 `function_history_recorder::new`（真值 `0x3f10a0`）在旧表中仍标歧义/未知。
 

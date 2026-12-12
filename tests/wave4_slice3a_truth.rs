@@ -238,6 +238,82 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
     let _ = srv6.stop();
 }
 
+/// 一台真实的回环服务器，客户端同时控制两名电脑玩家和一名真人。
+/// 只为真人发一条指令，两条电脑玩家请求须由 TurnInfo → Tick 产生。
+#[test]
+fn live_bot_turns_use_the_queue_and_independent_receivers() {
+    use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+
+    for mode in [FunctionMode::NormalFunction, FunctionMode::DiffEqFunction] {
+        let cfg = ServerThreadConfig {
+            bind_addr: "127.0.0.1:0".into(),
+            seed: make_seed(0x4785f0),
+            max_sleep_ms: 1,
+            ..ServerThreadConfig::default()
+        };
+        let mut server = GraphwarGameServer::spawn_embedded(None, cfg);
+        let mut host = LiveGameClient::connect_network(
+            LiveClientMode::MultiplayerHost,
+            server.local_connect_addr().unwrap(),
+            test_profile("BotHost"),
+            true,
+            Some(0),
+        );
+        assert!(pump_until(&mut [&mut host], 3000, |cs| {
+            cs[0].game_state() == GameState::Setup && !cs[0].local_player_ids().is_empty()
+        }));
+        let bots = host.module::<ComputerPlayers>();
+        assert!(host.send_turn_mode_change());
+        if host.function_mode() != mode {
+            assert!(host.send_function_mode_change());
+        }
+        assert!(host.send_add_bot(1));
+        assert!(host.send_add_bot(1));
+        assert!(pump_until(&mut [&mut host], 4000, |cs| {
+            cs[0].turn_mode() == TurnMode::SimultaneousTurns && cs[0].function_mode() == mode
+                && bots.borrow().len() == 2 && cs[0].player_names_map().len() >= 3
+        }), "missing BotAdded or identity messages, {:?}", host.event_counts);
+        assert!(host.send_start_game());
+        assert!(pump_until(&mut [&mut host], 4000, |cs| {
+            cs[0].game_state() == GameState::WaitingForFunctions
+                && cs[0].active_local_human_turn().is_some()
+                && cs[0].current_turn_soldiers().len() == 3
+        }), "missing turns, {:?}", host.event_counts);
+        let soldiers = host.module::<SoldierTable>();
+        let owners: Vec<_> = host.current_turn_soldiers().into_iter()
+            .map(|s| (soldiers.borrow().owner_of(s).unwrap(), s)).collect();
+        assert!(pump_until(&mut [&mut host], 8000, |_| {
+            bots.borrow().iter().all(|(_, bot)| bot.can_think() && bot.soldiers.len() == 1)
+        }), "computer players did not finish in {mode:?}");
+        assert_eq!(bots.borrow().len(), 2);
+        for (player, soldier) in &owners {
+            if let Some(bot) = bots.borrow().get(*player) {
+                let slot = &bot.soldiers[soldier];
+                // 开局 set_function(sid, "", None)。Linux 0x51d080 在
+                // Some([]) 取胜时确实发送空串，普通模式的优胜个体须有表达式。
+                if slot.winner.tokens.is_empty() {
+                    assert_eq!(mode, FunctionMode::DiffEqFunction);
+                }
+                assert!(slot.population.is_empty());
+            }
+        }
+        assert!(host.send_function_fire("0"));
+        let history = host.module::<FunctionHistoryRecorder>();
+        assert!(pump_until(&mut [&mut host], 5000, |cs| {
+            cs[0].event_counts.get("FunctionPoints").copied().unwrap_or(0) >= 3
+                && history.borrow().entries().len() >= 3
+        }), "missing grouped results in {mode:?}, {:?}", host.event_counts);
+        for (player, soldier) in owners {
+            assert!(history.borrow().entries().iter().any(|row| {
+                row.player_id == player && row.soldier_id == soldier
+            }));
+        }
+        host.disconnect();
+        let _ = server.stop();
+    }
+}
+
 #[test]
 fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
     let cfg = ServerThreadConfig {

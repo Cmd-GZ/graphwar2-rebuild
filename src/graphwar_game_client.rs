@@ -2779,10 +2779,9 @@ pub mod live_runtime {
     use std::collections::{BTreeMap, HashMap, HashSet};
     use std::net::{SocketAddr, TcpStream};
     use std::rc::Rc;
-    use std::sync::{mpsc, Arc};
+    use std::sync::Arc;
     use std::time::Duration;
 
-    use crate::_scaffold::rng::ChaCha12;
     use crate::events::Event;
     use crate::game::GraphwarGameStateManager;
     use crate::graphwar_client_connection_handler::{
@@ -2804,11 +2803,6 @@ pub mod live_runtime {
     };
     use crate::graphwar_event_handler::GraphwarEventHandler;
     use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
-    use crate::graphwar_function_evolutionator::{
-        difficulty_params, evolve_with_budget, initial_population, GraphwarFunctionEvolutionator,
-        ScoringContext, VarMode,
-        COARSE_STEP, GAME_TIME_BUDGET_SECS,
-    };
     use crate::graphwar_function_manager::GraphwarFunctionManager;
     use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
     use crate::graphwar_life_manager::{is_alive_byte, LifeState};
@@ -2818,7 +2812,6 @@ pub mod live_runtime {
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
     use crate::graphwar_module_container::GraphwarModuleContainer;
     use crate::graphwar_name_manager::GraphwarNameManager;
-    use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
     use crate::graphwar_plane_pos_manager::{GraphwarPlanePosManager, ENTITY_REMOVED_EVENT_TAG};
     use crate::function_history_recorder::FunctionHistoryRecorder;
     use crate::graphwar_player_manager::GraphwarPlayerManager;
@@ -2828,7 +2821,6 @@ pub mod live_runtime {
         ModuleContainerRemoteHost,
     };
     use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayEvent, ReplayInjectTarget};
-    use crate::graphwar_shot_calculator::settle::Target;
     use crate::graphwar_soldier_manager::{SoldierEvent, SoldierTable};
     use crate::graphwar_target_manager::GraphwarTargetManager;
     use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
@@ -2900,16 +2892,6 @@ pub mod live_runtime {
         pub rank: Option<u32>,
     }
 
-    struct BotWorkerResult {
-        player_id: u32,
-        soldier_id: u32,
-        expression: String,
-    }
-
-    struct BotWorkerHandle {
-        rx: mpsc::Receiver<BotWorkerResult>,
-    }
-
     pub struct LiveGameClient {
         pub mode: LiveClientMode,
         pub modules: Rc<RefCell<GraphwarModuleContainer>>,
@@ -2945,9 +2927,6 @@ pub mod live_runtime {
         pub current_obstacles: Vec<(f64, f64, f64)>,
         pub setup_state_dirty: bool,
         pub winner_saved_once: bool,
-        bot_worker: Option<BotWorkerHandle>,
-        bot_dispatched_turn: HashSet<(u32, u32)>,
-        bot_rng_counter: u64,
         profile: LocalPlayerProfile,
     }
 
@@ -2972,7 +2951,7 @@ pub mod live_runtime {
             let event_queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
             let mut event_handler = GraphwarEventHandler::with_queue(Rc::clone(&event_queue));
             let container = assemble_remote_modules_with_handler(
-                Rc::clone(&event_queue), &mut event_handler,
+                Rc::clone(&event_queue), &mut event_handler, initial_state == GameState::Connecting,
             );
             // 客户端槽 #19（0x517e27 → 0x3f10a0）。回放倒带重建容器时也换成空记录器。
             let history = FunctionHistoryRecorder::new(
@@ -3050,9 +3029,6 @@ pub mod live_runtime {
                 current_obstacles: Vec::new(),
                 setup_state_dirty: true,
                 winner_saved_once: false,
-                bot_worker: None,
-                bot_dispatched_turn: HashSet::new(),
-                bot_rng_counter: 1,
                 profile,
             }
         }
@@ -3104,9 +3080,6 @@ pub mod live_runtime {
                 current_obstacles: Vec::new(),
                 setup_state_dirty: false,
                 winner_saved_once: false,
-                bot_worker: None,
-                bot_dispatched_turn: HashSet::new(),
-                bot_rng_counter: 1,
                 profile,
             };
 
@@ -3635,7 +3608,7 @@ pub mod live_runtime {
             if let Some(conn) = &self.conn_handler {
                 conn.borrow_mut().disconnect();
             }
-            self.bot_worker = None;
+            self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
         }
 
         /// 推进一次回放播放器事件注入（对应 `GraphwarBackend::process` 的第 1 步 `ReplayPlayer`）。
@@ -3762,9 +3735,6 @@ pub mod live_runtime {
                 self.sync_tick_clock_safe();
             }
 
-            self.maybe_spawn_bot_worker();
-            self.poll_bot_worker();
-            self.drain_client_events();
 
             self.last_frame_ticks = ticks_this_frame;
             ticks_this_frame
@@ -3824,11 +3794,8 @@ pub mod live_runtime {
                         self.module::<GraphwarFunctionManager>()
                             .borrow_mut()
                             .clear_functions();
-                        self.bot_worker = None;
-                        self.bot_dispatched_turn.clear();
+                        self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
                         self.setup_state_dirty = true;
-                    } else if info.game_state == "WaitingForFunctions" {
-                        self.bot_dispatched_turn.clear();
                     }
                     let _ = self.remote_host.dispatch_graphwar_event(ev);
                     if is_sync && !self.is_replay() {
@@ -4060,8 +4027,10 @@ pub mod live_runtime {
                     | QueuedEvent::TimeModeInfo { .. } => {
                         self.setup_state_dirty = true;
                     }
-                    // BotAdded 产出的身份申报请求在非回放模式下转发至服务端
-                    req @ (QueuedEvent::NameRequest { .. }
+                    // 电脑玩家的身份和 Tick 提交请求共用事件队列，回放不回送。
+                    req @ (QueuedEvent::FunctionUpdateRequest { .. }
+                    | QueuedEvent::FunctionFireRequest { .. }
+                    | QueuedEvent::NameRequest { .. }
                     | QueuedEvent::SkinGraphicsRequest { .. }
                     | QueuedEvent::FaceGraphicsRequest { .. }
                     | QueuedEvent::HatGraphicsRequest { .. }
@@ -4122,168 +4091,12 @@ pub mod live_runtime {
                     .module::<GraphwarRankManager>()
                     .borrow_mut()
                     .handle_entity_removed_event(entity_id);
-                let _ = self
-                    .module::<ComputerPlayers>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(entity_id);
                 let _ = self.local_player_mgr.borrow_mut().handle_entity_removed_event(entity_id);
                 self.dead_since_tick.remove(&entity_id);
             }
 
             for wire in outbound_requests {
                 let _ = self.send_c2s(&wire);
-            }
-        }
-
-        fn maybe_spawn_bot_worker(&mut self) {
-            if self.is_replay()
-                || self.bot_worker.is_some()
-                || self.game_state() != GameState::WaitingForFunctions
-            {
-                return;
-            }
-            let turns = self.module::<TurnManager>();
-            let soldiers = self.module::<SoldierTable>();
-            let bots = self.module::<ComputerPlayers>();
-            let life = self.module::<LifeState>();
-            let pos = self.module::<GraphwarPlanePosManager>();
-            let teams = self.module::<GraphwarTeamManager>();
-            let om = self.module::<GraphwarObstacleManager>();
-            let mm = self.module::<GraphwarModeManager>();
-
-            let cur_soldiers = turns.borrow().get_current_turn_soldiers();
-            let sm = soldiers.borrow();
-            let bm = bots.borrow();
-            let lm = life.borrow();
-
-            let mut pick: Option<(u32, u32, u32)> = None;
-            for sid in cur_soldiers {
-                if !is_alive_byte(lm.get_alive(sid)) {
-                    continue;
-                }
-                let Some(owner) = sm.owner_of(sid) else {
-                    continue;
-                };
-                if self.bot_dispatched_turn.contains(&(owner, sid)) {
-                    continue;
-                }
-                if let Some(bot_data) = bm.get(owner) {
-                    pick = Some((owner, sid, bot_data.new_bot.level));
-                    break;
-                }
-            }
-            let Some((bot_pid, bot_sid, level)) = pick else {
-                return;
-            };
-            self.bot_dispatched_turn.insert((bot_pid, bot_sid));
-
-            let pm = pos.borrow();
-            let Some(shooter_pos) = pm.get_position(bot_sid) else {
-                return;
-            };
-            let tm = teams.borrow();
-            let shooter_team = tm.get_team(bot_sid).unwrap_or(GraphwarTeam::Team2);
-            let flip = shooter_team == GraphwarTeam::Team2;
-            let mask_vec = om.borrow().data.lock().unwrap().get_send_data();
-            let var_mode = match mm.borrow().function_mode {
-                FunctionMode::NormalFunction => VarMode::Normal,
-                FunctionMode::DiffEqFunction => VarMode::DiffEq,
-            };
-
-            let mut targets_vec = Vec::new();
-            let mut team_pairs = Vec::new();
-            for (eid, coords) in pm.positions_sorted() {
-                let tbyte = match tm.get_team(eid) {
-                    Some(GraphwarTeam::Team1) => 0u8,
-                    Some(GraphwarTeam::Team2) => 1u8,
-                    None => 2u8,
-                };
-                team_pairs.push((i64::from(eid), tbyte));
-                if eid != bot_sid && is_alive_byte(lm.get_alive(eid)) {
-                    targets_vec.push(Target {
-                        id: i64::from(eid),
-                        x: coords[0],
-                        y: coords[1],
-                        radius: coords[2],
-                    });
-                }
-            }
-
-            let seed_counter = self.bot_rng_counter;
-            self.bot_rng_counter = self.bot_rng_counter.wrapping_add(1);
-            let mut seed = [0u8; 32];
-            seed[..8].copy_from_slice(&seed_counter.to_le_bytes());
-            seed[8..12].copy_from_slice(&bot_sid.to_le_bytes());
-            seed[12..16].copy_from_slice(&level.to_le_bytes());
-
-            let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
-                let params = difficulty_params(level);
-                let mut rng = ChaCha12::from_seed(&seed);
-                let mut next = || rng.next_u64();
-                let ctx = ScoringContext {
-                    x0: shooter_pos[0],
-                    y0: shooter_pos[1],
-                    flip,
-                    step: COARSE_STEP,
-                    mask: &mask_vec,
-                    targets: &targets_vec,
-                    limit: params.limit,
-                    shooter_id: i64::from(bot_sid),
-                    teams: &team_pairs,
-                };
-                let mut ai = GraphwarFunctionEvolutionator::from_context(&ctx, var_mode, false);
-                let pop = initial_population(&params, var_mode, &mut next);
-                let best = evolve_with_budget(
-                    pop,
-                    &params,
-                    var_mode,
-                    &mut next,
-                    |tokens, phase| ai.evaluate_candidate(tokens, bot_sid, phase),
-                    Some(GAME_TIME_BUDGET_SECS),
-                );
-                let expr = best
-                    .first()
-                    .map(|ind| crate::math_function::to_text(&ind.tokens))
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| "0".to_string());
-                let _ = tx.send(BotWorkerResult {
-                    player_id: bot_pid,
-                    soldier_id: bot_sid,
-                    expression: expr,
-                });
-            });
-            self.bot_worker = Some(BotWorkerHandle { rx });
-        }
-
-        fn poll_bot_worker(&mut self) {
-            let result = match &self.bot_worker {
-                Some(h) => match h.rx.try_recv() {
-                    Ok(res) => Some(res),
-                    Err(mpsc::TryRecvError::Empty) => return,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        self.bot_worker = None;
-                        return;
-                    }
-                },
-                None => return,
-            };
-            self.bot_worker = None;
-            if let Some(res) = result {
-                if self.game_state() == GameState::WaitingForFunctions {
-                    let _ = self.send_c2s(&GraphwarEvent::FunctionUpdateRequest(
-                        FunctionUpdateRequestEvent {
-                            player_id: i64::from(res.player_id),
-                            function: res.expression,
-                        },
-                    ));
-                    let _ = self.send_c2s(&GraphwarEvent::FunctionFireRequest(
-                        FunctionFireRequestEvent {
-                            player_id: i64::from(res.player_id),
-                        },
-                    ));
-                    let _ = res.soldier_id;
-                }
             }
         }
 
@@ -4570,7 +4383,7 @@ pub mod live_runtime {
                         .is_some_and(|s| s.starts_with("bot_"));
                 let bot_tier = bots
                     .get(pid)
-                    .map(|b| i32::from(b.new_bot.tier()))
+                    .map(|b| i32::from(b.params.tier()))
                     .unwrap_or_else(|| if is_bot { 0 } else { -1 });
                 let team = match teams.get_team(pid) {
                     Some(GraphwarTeam::Team2) => 1u8,

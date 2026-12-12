@@ -273,7 +273,7 @@ impl TeamEvent {
 /// 两者分工与 `GraphwarEntityEffectManager` 一致。
 #[derive(Debug, Clone)]
 pub struct GraphwarTeamManager {
-    teams: HashMap<u32, GraphwarTeam>,
+    pub(crate) teams: HashMap<u32, GraphwarTeam>,
     /// 订阅名（`new` 的两条 `subscribe`，顺序 = 调用序，`观测`）。
     pub subscribed: Vec<&'static str>,
     /// 发件箱（判别值；载荷见 [`TeamEvent`]）。

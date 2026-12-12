@@ -105,12 +105,11 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
         assert!(bots.is_computer_player(232));
         assert!(!bots.is_computer_player(228));
         let data = bots.get(232).expect("bot registered under player_id");
-        assert_eq!(data.state, BOT_STATE_READY);
-        assert_eq!(data.new_bot.player_id(), 232);
-        assert_eq!(data.new_bot.level, 26);
-        assert_eq!(data.new_bot.elite_count, 40);
-        assert_eq!(data.new_bot.per_slot_individuals, 5);
-        assert_eq!(data.new_bot.limit, 15);
+        assert_eq!(data.state(), BOT_STATE_READY);
+        assert_eq!(data.params.level, 26);
+        assert_eq!(data.params.elite_count, 40);
+        assert_eq!(data.params.per_slot_individuals, 5);
+        assert_eq!(data.params.limit, 15);
     }
     let bot_events = host.event_queue().borrow_mut().drain_payload_events();
     assert_eq!(bot_events.len(), 5);
@@ -708,7 +707,7 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
         let data = bots.borrow();
         let entry = data.get(pid).expect("bot added");
         assert_eq!(
-            (entry.new_bot.elite_count, entry.new_bot.per_slot_individuals, entry.new_bot.limit),
+            (entry.params.elite_count, entry.params.per_slot_individuals, entry.params.limit),
             (elite, 5, limit)
         );
     }

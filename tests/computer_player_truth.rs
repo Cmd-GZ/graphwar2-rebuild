@@ -1,0 +1,261 @@
+//! Linux 0x47a720 → 0x478fc0 → 原版事件泵 / std mpsc。由
+//! tools/computer_player_oracle.py 产生外部真值，仅控制线程完成的时间与返回种群。
+
+use gw2_rebuild::_scaffold::rng::ChaCha12;
+use gw2_rebuild::graphwar_computer_player_manager::{
+    BotParams, ComputerFunctionThread, ComputerPlayers, NewBot, SUBSCRIBED_EVENTS,
+};
+use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_function_evolutionator::Individual;
+use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
+use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
+use gw2_rebuild::graphwar_remote_event_handler::{
+    assemble_remote_modules, queued_event_to_graphwar_event,
+};
+use gw2_rebuild::{Function, Token};
+use serde_json::{json, Value};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
+fn individual(i: &Individual) -> Value {
+    let [token] = i.tokens.as_slice() else {
+        panic!("{i:?}")
+    };
+    json!([
+        token.tag as u64,
+        token.value,
+        i.score,
+        i.dist,
+        i.hits,
+        i.esi
+    ])
+}
+
+fn population(p: &[Individual]) -> Vec<Value> {
+    p.iter().map(individual).collect()
+}
+
+fn params(p: BotParams) -> [u32; 4] {
+    [p.level, p.elite_count, p.per_slot_individuals, p.limit]
+}
+
+fn snapshot(bots: &ComputerPlayers) -> Vec<Value> {
+    let mut entries = Vec::new();
+    for (id, bot) in bots.iter() {
+        let mut soldiers = Vec::new();
+        for (&sid, slot) in &bot.soldiers {
+            soldiers.push(json!([
+                sid,
+                individual(&slot.winner),
+                population(&slot.population),
+                slot.through_obstacles
+            ]));
+        }
+        soldiers.sort_by_key(|e| e[0].as_u64());
+        entries.push(json!([
+            id,
+            params(bot.params),
+            bot.state(),
+            bot.thread.as_ref().map(|t| t.soldier_id),
+            soldiers
+        ]));
+    }
+    entries.sort_by_key(|e| e[0].as_u64());
+    entries
+}
+
+fn request(event: &QueuedEvent) -> Value {
+    use QueuedEvent::*;
+    let tag = event.wire_tag();
+    let wire = queued_event_to_graphwar_event(event).unwrap();
+    let encoded: Value = serde_json::from_slice(&wire.serialize().unwrap()).unwrap();
+    match event {
+        NameRequest { entity_id, name } => json!([tag, entity_id, name]),
+        SkinGraphicsRequest {
+            entity_id,
+            graphics_str,
+        }
+        | FaceGraphicsRequest {
+            entity_id,
+            graphics_str,
+        }
+        | HatGraphicsRequest {
+            entity_id,
+            graphics_str,
+        } => json!([tag, entity_id, graphics_str]),
+        RankRequest { entity_id, rank } => json!([tag, entity_id, rank]),
+        FunctionUpdateRequest {
+            player_id,
+            function,
+        } => {
+            assert_eq!(
+                encoded,
+                json!({"FunctionUpdateRequest":{"player_id":player_id,"function":function}})
+            );
+            json!([tag, player_id, function])
+        }
+        FunctionFireRequest { player_id } => {
+            assert_eq!(
+                encoded,
+                json!({"FunctionFireRequest":{"player_id":player_id}})
+            );
+            json!([tag, player_id])
+        }
+        _ => panic!("unexpected request {event:?}"),
+    }
+}
+
+#[test]
+fn callbacks_and_channel_match_linux() {
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let modules = assemble_remote_modules(queue.clone());
+    let obstacles = modules
+        .borrow()
+        .get_module::<GraphwarObstacleManager>()
+        .unwrap();
+    let mode = modules
+        .borrow()
+        .get_module::<GraphwarModeManager>()
+        .unwrap();
+    let mask: Vec<u8> = (0..600000).map(|i| i as u8).collect();
+    obstacles
+        .borrow()
+        .data
+        .lock()
+        .unwrap()
+        .cells
+        .clone_from(&mask);
+    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let pending = Rc::new(RefCell::new(BTreeMap::new()));
+    let senders = pending.clone();
+    let spawned = Rc::new(RefCell::new(Value::Null));
+    let record = spawned.clone();
+    let worker = move |job: ComputerFunctionThread| {
+        assert_eq!(job.mask.as_slice(), mask.as_slice());
+        *record.borrow_mut() = json!({
+            "player":job.turn.player_id,"soldier":job.turn.soldier_id,
+            "params":params(job.params),"mode":job.mode as u8,
+            "through":job.through_obstacles,"population":population(&job.population)
+        });
+        assert!(senders
+            .borrow_mut()
+            .insert(job.turn.player_id, job.sender)
+            .is_none());
+        Some(std::thread::spawn(|| {}))
+    };
+    let bots = ComputerPlayers::with_worker(
+        &mut handler,
+        queue.clone(),
+        Rc::downgrade(&modules),
+        Some(Box::new(worker)),
+    );
+    modules.borrow_mut().add_module(bots.clone());
+    for (name, _) in SUBSCRIBED_EVENTS {
+        assert_eq!(handler.subscriber_count(name), 1);
+    }
+    let posted = Rc::new(RefCell::new(Vec::new()));
+    for name in [
+        "name_request_event",
+        "skin_graphics_request_event",
+        "face_graphics_request_event",
+        "hat_graphics_request_event",
+        "rank_request_event",
+        "function_update_request_event",
+        "function_fire_request_event",
+    ] {
+        let output = posted.clone();
+        assert!(handler.subscribe_to_payload(name, move |event| {
+            output.borrow_mut().push(request(event));
+        }));
+    }
+
+    let mut rng = ChaCha12::from_seed(&std::array::from_fn(|i| i as u8));
+    for (index, line) in include_str!("../fixtures/computer_player_truth.jsonl")
+        .lines()
+        .enumerate()
+    {
+        let expected: Value = serde_json::from_str(line).unwrap();
+        let action = &expected["do"];
+        let arg = |i: usize| action[i].as_u64().unwrap() as u32;
+        let running: Vec<_> = bots
+            .borrow()
+            .iter()
+            .filter(|(_, b)| !b.can_think())
+            .map(|(id, _)| id)
+            .collect();
+        match action[0].as_str().unwrap() {
+            "add" => {
+                let word = rng.next_u64();
+                assert_eq!(expected["random_word"], word);
+                bots.borrow_mut().add_with_name_word(
+                    NewBot::with_params(arg(1), arg(2), arg(3), arg(4), arg(5)),
+                    word,
+                );
+            }
+            "turn" => {
+                mode.borrow_mut().function_mode = match arg(3) {
+                    0 => FunctionMode::NormalFunction,
+                    1 => FunctionMode::DiffEqFunction,
+                    _ => unreachable!(),
+                };
+                queue.borrow_mut().add_event(QueuedEvent::TurnInfo {
+                    player_id: arg(1),
+                    soldier_id: arg(2),
+                });
+            }
+            "tick" => queue.borrow_mut().add_event(QueuedEvent::TickEvent {
+                current_tick: arg(1),
+            }),
+            "remove" => queue
+                .borrow_mut()
+                .add_event(QueuedEvent::EntityRemoved { entity_id: arg(1) }),
+            "send" => {
+                let tx = pending.borrow_mut().remove(&arg(1)).unwrap();
+                let first = Individual {
+                    tokens: vec![Token::constant(action[2].as_f64().unwrap())],
+                    score: 12.5,
+                    dist: 10.,
+                    hits: action[3].as_i64().unwrap() as u32,
+                    esi: arg(4),
+                };
+                let second = Individual {
+                    tokens: vec![Token::op(Function::VarX)],
+                    score: 500.,
+                    dist: 3.,
+                    hits: 0,
+                    esi: 0,
+                };
+                assert_eq!(tx.send(vec![first, second]).is_ok(), expected["delivered"]);
+            }
+            _ => panic!("unknown operation {action}"),
+        }
+        handler.process_events();
+        assert_eq!(
+            std::mem::take(&mut *spawned.borrow_mut()),
+            expected["spawn"],
+            "spawn {index}"
+        );
+        assert_eq!(
+            json!(std::mem::take(&mut *posted.borrow_mut())),
+            expected["posted"],
+            "posted {index}"
+        );
+        let bots = bots.borrow();
+        let joined: Vec<_> = running
+            .into_iter()
+            .filter(|&id| bots.get(id).is_some_and(|b| b.can_think()))
+            .collect();
+        assert_eq!(
+            json!(joined),
+            expected.get("joined").cloned().unwrap_or_else(|| json!([])),
+            "join {index}"
+        );
+        assert_eq!(
+            json!(snapshot(&bots)),
+            expected["bots"],
+            "state {index}, {action}"
+        );
+    }
+    assert!(pending.borrow().is_empty());
+    assert!(bots.borrow().is_empty());
+}

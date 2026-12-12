@@ -1061,7 +1061,7 @@ impl RootWiring {
         add(&mut c, GraphwarEntityEffectManager::new());
 
         // ⑱ GraphwarComputerPlayerManager —— 电脑玩家表（空表：演示没有 bot）。
-        add(&mut c, ComputerPlayers::new());
+        add(&mut c, ComputerPlayers::default());
 
         // ⑲ FunctionHistoryRecorder —— 只写不删的 `Vec<FunctionData>`（空）。
         add(&mut c, History::new());
@@ -1924,14 +1924,14 @@ impl RootWiring {
                 9046, 1000,
             ));
             let (level, limit) = match m.get(9046) {
-                Some(b) => (b.new_bot.level, b.new_bot.limit),
+                Some(b) => (b.params.level, b.params.limit),
                 None => (0, 0),
             };
             out.push(("computer.level", level.to_string()));
             out.push(("computer.limit", limit.to_string()));
             out.push((
                 "computer.state_add",
-                m.get(9046).map(|b| b.state).unwrap_or(-1).to_string(),
+                m.get(9046).map(|b| b.state()).unwrap_or(-1).to_string(),
             ));
             let turn = crate::graphwar_computer_player_manager::TurnInfo {
                 player_id: 9046,
@@ -1939,23 +1939,28 @@ impl RootWiring {
             };
             out.push((
                 "computer.think",
-                match m.handle_turn_info_event_with_spawn(turn) {
-                    Some(r) => format!("{},{},{}", r.player_id, r.soldier_id, r.new_bot.limit),
-                    None => "none".to_string(),
+                if m.start_turn(turn, |sender, _, _, _| {
+                    use crate::graphwar_function_evolutionator::Individual;
+                    sender.send(vec![Individual::new(vec![crate::Token::constant(0.)])]).unwrap();
+                    None
+                }) {
+                    format!("{},{},{}", turn.player_id, turn.soldier_id, limit)
+                } else {
+                    "none".to_string()
                 },
             ));
             out.push((
                 "computer.state_spawn",
-                m.get(9046).map(|b| b.state).unwrap_or(-1).to_string(),
+                m.get(9046).map(|b| b.state()).unwrap_or(-1).to_string(),
             ));
             out.push((
                 "computer.blocked_while_running",
-                m.handle_turn_info_event(turn).is_none().to_string(),
+                (!m.start_turn(turn, |_,_,_,_| unreachable!())).to_string(),
             ));
             out.push(("computer.reset", m.handle_tick().len().to_string()));
             out.push((
                 "computer.state_after_tick",
-                m.get(9046).map(|b| b.state).unwrap_or(-1).to_string(),
+                m.get(9046).map(|b| b.state()).unwrap_or(-1).to_string(),
             ));
             out.push(("computer.removed", m.handle_entity_removed_event(9046).to_string()));
         }

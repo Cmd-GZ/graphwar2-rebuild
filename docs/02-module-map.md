@@ -111,7 +111,7 @@ Linux `.so` 中有 12,736 个 `.text` 函数不引用任何 `src/*.rs` `panic::L
 | `0x418820` 修改的战役按钮布尔属性名与 GOT 槽 `0x9ba978` 静态映射 | 已证谓词 `i <= n+1`，行为面指向可见性控制，但 `0x8ab200` 体内未直接引用 `"set_visible"` | 解析 `0x8a9xxx..0x8b4xxx` 的 gdext 接口名注册循环，建立完整「接口名 ↔ GOT 槽」表（见 [CONFLICTS.md](CONFLICTS.md) C-16/C-17）。 |
 | `level_info` 结构体 `+0x30` u32 字段与各战役关卡的验收闭包 | 字段语义及逐关判据未知。`0x466d20` 第二闭包的布尔返回值用于验收布局，默认模式为 `0x4661a0`〔观测〕 | 区分 `0x442aa0` 构造写入与各关的闭包判据。见 [11-levelgen.md](11-levelgen.md) §4。 |
 | `add_soldier`（arm64 `0x49d2fc`）的 x86 地址（注：`FunctionDrawer::draw` arm64 `0x3911b4` 已解出对应 Linux **`0x4993c0`** / Win `0x15c030`，见 [16-client.md](16-client.md) §69） | 未知（`add_soldier`） | 从 arm64 函数体内提取唯一 `Location` 行号回查 x86 引用者。 |
-| `computer_function_thread` 的 x86 推断地址 `0x47a300` | 零 `Location`，仅靠顺序夹逼推断 | 需通过调用点数据流或 frida 线程入口观测确认。 |
+| `computer_function_thread`（Linux `0x47a300`，Android `0x4afef0`） | 〔观测〕无 `Location`。闭包 `0x438780` 的 `0x438810` 调用，两个模式均执行到原版通道发送 | 已定位。`tools/computer_player_oracle.py` 和 [13-ai.md](13-ai.md) §4–5 |
 | `GraphwarPlane` 4 个注册胶水的方法级配对 | 集合归属已观测，具体哪个是 `__register_methods` / `__register_constants` 为推断 | 见 [CONFLICTS.md](CONFLICTS.md) C-10。 |
 | 零锚小函数簇（`0x5147b0/7f0/8a0`、`0x4a0810..0x4ae320`、绘制薄壳） | 全为 0 `Location` 锚点 | 需结合调用方上下文或运行时断点确认（注：原误猜的 `0x4993c0` 已逐位确认为 `FunctionDrawer::draw`，绘制 5 枚彗星头圆，见 [16-client.md](16-client.md) §69）。 |
 | `EntityDrawer::draw` 第三箭头角度 `0x198` 来源及两组是否共绘 | 未知 | 交叉核对 `0x4b2ebe` 附近浮点常量，验证 `0x198` 与 `A0 + 4π/3` 关系。 |

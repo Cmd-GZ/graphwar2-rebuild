@@ -25,7 +25,7 @@ python3 tools/function_coverage.py --stats
 | **B′**（仅剔强 `na`，分母 433） | `417 / 433 = 96.3%` | 区间下界，将 7 条 `na:other` 保留在分母中 |
 | **D_A**（分母 527 + 132 = 659） | `417 / 659 = 63.3%` | 计入通过符号表发现的分母外 132 个源码函数（194 条机器码，玩家档案 `new`/`load` 已补齐，`real-missing` 为 `0/132`；其余裸名命中不等于完整复原） |
 | **D_B / D_B′** | `417 / 558 = 74.7%` / `417 / 565 = 73.8%` | 含分母外函数的去 `na` 口径 |
-| **`M1_strict` / `M1_1to1`** | `393 / 527 = 74.6%` / `308 / 527 = 58.4%` | F1 中类型检查为 ok 或 ok-free / 按我方落点去重的 1:1 上限（29 个目标由多个原版地址共用） |
+| **`M1_strict` / `M1_1to1`** | `398 / 527 = 75.5%` / `308 / 527 = 58.4%` | F1 中类型检查为 ok 或 ok-free / 按我方落点去重的 1:1 上限（29 个目标由多个原版地址共用） |
 
 - **分母 527**。`F1 = 417`，`F2 = 10`，`F3 = 100`，`F4 = 0`。全量台账排除 101 条，含 74 条 gdext 胶水、18 条标准库实例、2 条 Ghidra 拆分、7 条 `na:other`。其中一条 `0x3caa20` 仍落在 F2。F3 的匹配子类分为缺边界 6、未匹配 36、na 子类 58，查全量 `na` 列后 100 条均在排除范围。子类不适合直接当作待手写清单。
 - **F1 地址审计**。`python3 tools/impl_audit.py --check` 复算 `S-A = 67`（F1 且 `pin=addr`），`keep 67`，其余判词均为零。此项检查落点，不代替行为对拍。
@@ -34,6 +34,8 @@ python3 tools/function_coverage.py --stats
 - **障碍与关卡**。新增 `GraphwarObstacleData::draw_circle` 的源码落点（`0x3f11e0`）。容器弱查找、管理器的订阅、取锁与发布，以及关卡重试均有独立的原版执行记录，见 [06-verification.md](06-verification.md) §11。多出的 8 个同类型落点含已在 F1 的方法。
 
 - **回合与先手**。`GraphwarTurnManager::next_turn` 和 `GraphwarModeManager::set_time_mode` 由服务端与客户端的实际管理器执行。开局洗牌与旋转、换人、倒计时、所有权表删行的原版证据及复跑见 [06-verification.md](06-verification.md) §13。
+
+- **电脑玩家**。`GraphwarComputerPlayerManager` 的 5 个锚点已按同名类型归位。每个玩家独立持有接收端，各士兵分别保存优胜公式、种群和穿障碍评分标志。线程调度与两种模式的真实调用见 [06-verification.md](06-verification.md) §16。
 
 - **AI 评分与弹道结算**。`0x51eb90` 已归位到 96 B 的 `GraphwarFunctionEvolutionator`。`0x51a750` 直接使用 `0x3c2bc0` 的命中、未命中距离和穿障计数，解释器共用该实现。Linux 原版的分层对拍与限制见 [06-verification.md §15](06-verification.md#15-ai-结算与评分)。
 

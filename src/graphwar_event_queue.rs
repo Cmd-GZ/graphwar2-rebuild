@@ -92,6 +92,11 @@ pub enum QueuedEvent {
     GameNameInfo { game_name: String },
     /// tag 30 `GameStateInfo`
     GameStateInfo { game_state: String },
+    /// tag 32 `FunctionFireRequest`
+    FunctionFireRequest { player_id: u32 },
+    /// tag 34 `FunctionUpdateRequest`
+    FunctionUpdateRequest { player_id: u32, function: String },
+
     /// tag 33 `FunctionFire`
     FunctionFire { soldier_id: u32 },
     /// tag 35 `FunctionInfo`
@@ -180,6 +185,9 @@ impl QueuedEvent {
             QueuedEvent::LifeQueuedDeath { .. } => Event::LifeQueuedDeath,
             QueuedEvent::GameNameInfo { .. } => Event::GameNameInfo,
             QueuedEvent::GameStateInfo { .. } => Event::GameStateInfo,
+            QueuedEvent::FunctionFireRequest { .. } => Event::FunctionFireRequest,
+            QueuedEvent::FunctionUpdateRequest { .. } => Event::FunctionUpdateRequest,
+
             QueuedEvent::FunctionFire { .. } => Event::FunctionFire,
             QueuedEvent::FunctionInfo { .. } => Event::FunctionInfo,
             QueuedEvent::FunctionActive { .. } => Event::FunctionActive,

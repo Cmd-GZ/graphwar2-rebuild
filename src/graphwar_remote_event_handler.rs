@@ -1381,6 +1381,15 @@ pub fn queued_event_to_graphwar_event(
         QueuedEvent::GameStateInfo { game_state } => {
             GraphwarEvent::GameStateInfo(GameStateInfoEvent { game_state: game_state.clone() })
         }
+        QueuedEvent::FunctionFireRequest { player_id } => {
+            GraphwarEvent::FunctionFireRequest(FunctionFireRequestEvent { player_id: i64::from(*player_id) })
+        }
+        QueuedEvent::FunctionUpdateRequest { player_id, function } => {
+            GraphwarEvent::FunctionUpdateRequest(FunctionUpdateRequestEvent {
+                player_id: i64::from(*player_id), function: function.clone(),
+            })
+        }
+
         QueuedEvent::FunctionFire { soldier_id } => {
             GraphwarEvent::FunctionFire(FunctionFireEvent { soldier_id: i64::from(*soldier_id) })
         }
@@ -1667,13 +1676,14 @@ pub fn assemble_remote_modules(
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
 ) -> std::rc::Rc<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
     let mut handler = crate::graphwar_event_handler::GraphwarEventHandler::with_queue(event_queue.clone());
-    assemble_remote_modules_with_handler(event_queue, &mut handler)
+    assemble_remote_modules_with_handler(event_queue, &mut handler, true)
 }
 
 /// 运行时由调用方保留同一个事件分派器，管理器构造时直接登记弱订阅。
 pub(crate) fn assemble_remote_modules_with_handler(
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     handler: &mut crate::graphwar_event_handler::GraphwarEventHandler,
+    enable_bot_workers: bool,
 ) -> std::rc::Rc<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -1721,6 +1731,12 @@ pub(crate) fn assemble_remote_modules_with_handler(
     let mode_manager = GraphwarModeManager::new(
         handler, Rc::clone(&event_queue), weak_container.clone(),
     );
+    let computer_players = if enable_bot_workers {
+        ComputerPlayers::new(handler, Rc::clone(&event_queue), weak_container.clone())
+    } else {
+        ComputerPlayers::with_worker(handler, Rc::clone(&event_queue), weak_container.clone(), None)
+    };
+
     let func_mgr = GraphwarFunctionManager::new(Rc::clone(&event_queue), weak_container);
     let pos_mgr = GraphwarPlanePosManager::new(Rc::clone(&event_queue));
 
@@ -1733,7 +1749,7 @@ pub(crate) fn assemble_remote_modules_with_handler(
             Vec::new(),
             (0, 0),
         ))));
-        c.add_module(Rc::new(RefCell::new(ComputerPlayers::new())));
+        c.add_module(computer_players);
         c.add_module(Rc::new(RefCell::new(GraphwarPlayerManager::new())));
         c.add_module(Rc::new(RefCell::new(SoldierTable::new())));
         c.add_module(Rc::new(RefCell::new(GraphwarTargetManager::new())));
@@ -1764,7 +1780,7 @@ pub struct ModuleContainerRemoteHost {
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     modules: std::rc::Weak<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
     gsm_bits: crate::graphwar_game_state_manager::ManagerBytes,
-    bot_name_index: u64,
+    bot_name_index: Option<u64>,
     pub connection_removed_logs: Vec<Option<String>>,
     pub unhandled_events: Vec<Event>,
 }
@@ -1781,7 +1797,7 @@ impl ModuleContainerRemoteHost {
             event_queue,
             modules,
             gsm_bits: crate::graphwar_game_state_manager::ManagerBytes::default(),
-            bot_name_index: 0,
+            bot_name_index: None,
             connection_removed_logs: Vec::new(),
             unhandled_events: Vec::new(),
         }
@@ -1831,9 +1847,9 @@ impl ModuleContainerRemoteHost {
         &mut self.gsm_bits
     }
 
-    /// 设定 Bot 建档时的确定性名字池索引（默认 `0`）。
+    /// 对拍时指定名字随机字，实际建档默认调用随机数生成器。
     pub fn set_bot_name_index(&mut self, index: u64) {
-        self.bot_name_index = index;
+        self.bot_name_index = Some(index);
     }
 
     /// 直接把线格式 [`crate::graphwar_event::GraphwarEvent`] 解包并交给
@@ -2002,50 +2018,12 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
         per_slot_individuals: u32,
         limit: u32,
     ) {
-        use crate::graphwar_computer_player_manager::{
-            add_computer_player_events, BotEvent, BotProfile, ComputerPlayers,
-        };
-        use crate::graphwar_event_queue::QueuedEvent;
-
+        use crate::graphwar_computer_player_manager::{ComputerPlayers, NewBot};
         let bots = self.get_module::<ComputerPlayers>();
-        bots.borrow_mut().add_computer_player_params(
-            player_id,
-            level,
-            elite_count,
-            per_slot_individuals,
-            limit,
-        );
-        let profile = BotProfile::new(level, self.bot_name_index);
-        for ev in add_computer_player_events(player_id, &profile) {
-            let queued = match ev {
-                BotEvent::NameRequest { player_id, name } => QueuedEvent::NameRequest {
-                    entity_id: player_id,
-                    name: name.to_string(),
-                },
-                BotEvent::SkinGraphicsRequest { player_id, graphics } => {
-                    QueuedEvent::SkinGraphicsRequest {
-                        entity_id: player_id,
-                        graphics_str: graphics.to_string(),
-                    }
-                }
-                BotEvent::FaceGraphicsRequest { player_id, graphics } => {
-                    QueuedEvent::FaceGraphicsRequest {
-                        entity_id: player_id,
-                        graphics_str: graphics.to_string(),
-                    }
-                }
-                BotEvent::HatGraphicsRequest { player_id, graphics } => {
-                    QueuedEvent::HatGraphicsRequest {
-                        entity_id: player_id,
-                        graphics_str: graphics.to_string(),
-                    }
-                }
-                BotEvent::RankRequest { player_id } => QueuedEvent::RankRequest {
-                    entity_id: player_id,
-                    rank: None,
-                },
-            };
-            self.emit(queued);
+        let bot = NewBot::with_params(player_id, level, elite_count, per_slot_individuals, limit);
+        match self.bot_name_index {
+            Some(word) => bots.borrow_mut().add_with_name_word(bot, word),
+            None => bots.borrow_mut().add_computer_player(bot),
         }
     }
 
