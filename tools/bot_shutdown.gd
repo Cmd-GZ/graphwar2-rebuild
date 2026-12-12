@@ -34,13 +34,16 @@ func start_bot(scene: Node) -> bool:
 			setup.find_child("TurnModeButton", true, false).emit_signal("pressed")
 			switched = true
 		elif switched and not started and state.get("turn_mode") == 1:
-			# Let the audio mixer release the setup pop effects before starting
-			# the search. Do not add a delay between disconnect and shutdown.
-			scene.audio_stop_all()
-			await create_timer(0.15).timeout
 			started = scene.live_send_start_game()
-		elif started and is_bot_turn(state):
-			print("BOT_TURN ", state.turn_count)
+		elif started and is_bot_turn(state) and state.get("searching_bots", 0) > 0:
+			# A synthetic NewConnection replays SoldierInfo after setup. Let the
+			# mixer retire those pop effects while the worker is still searching.
+			scene.audio_stop_all()
+			await create_timer(0.2).timeout
+			var current: Dictionary = scene.live_state_snapshot()
+			if not is_bot_turn(current) or current.get("searching_bots", 0) == 0:
+				return false
+			print("BOT_TURN ", current.turn_count, " searching=", current.searching_bots)
 			return true
 	return false
 
@@ -49,7 +52,6 @@ func run():
 	root.add_child(scene)
 	await process_frame
 	var entered: bool = await start_bot(scene)
-	await process_frame
 	scene.live_disconnect()
 	scene.lan_stop()
 	scene.stop_broker()

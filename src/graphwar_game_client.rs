@@ -1278,7 +1278,7 @@ impl GraphwarGameClient {
         modules.borrow_mut().add_module(GraphwarLocalPlayerManager::register(
             &mut handler, queue.clone(), Rc::downgrade(&modules), config, current_level,
         )); // 0x517a87
-        register_game_modules(&modules, &mut handler, &queue, addr.is_some(), true);
+        register_game_modules(&modules, &mut handler, &queue, addr.is_some(), true, false);
         Self { event_queue: queue, event_handler: handler, modules }
     }
 
@@ -1315,6 +1315,7 @@ pub(crate) fn register_game_modules(
     queue: &Rc<RefCell<GraphwarEventQueue>>,
     enable_bot_workers: bool,
     record_history: bool,
+    is_server: bool,
 ) {
     use crate::function_history_recorder::FunctionHistoryRecorder;
     use crate::game::GraphwarGameStateManager;
@@ -1325,7 +1326,7 @@ pub(crate) fn register_game_modules(
     use crate::graphwar_function_manager::GraphwarFunctionManager;
     use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
     use crate::graphwar_life_manager::GraphwarLifeManager;
-    use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
+    use crate::graphwar_mode_manager::GraphwarModeManager;
     use crate::graphwar_name_manager::GraphwarNameManager;
     use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
@@ -1334,9 +1335,7 @@ pub(crate) fn register_game_modules(
     use crate::graphwar_soldier_manager::SoldierTable;
     use crate::graphwar_target_manager::GraphwarTargetManager;
     use crate::graphwar_team_manager::GraphwarTeamManager;
-    use crate::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
-    use crate::server::RoomState;
-    use crate::turnstate::GameState;
+    use crate::graphwar_turn_manager::GraphwarTurnManager;
 
     let weak = Rc::downgrade(modules);
     macro_rules! add {
@@ -1345,20 +1344,19 @@ pub(crate) fn register_game_modules(
         };
     }
 
-    add!(Rc::new(RefCell::new(GraphwarPlayerManager::new()))); // 0x517ac7
-    add!(Rc::new(RefCell::new(SoldierTable::new()))); // 0x517b03
+    add!(GraphwarPlayerManager::new(
+        handler,
+        queue.clone(),
+        weak.clone()
+    )); // 0x517ac7
+    add!(SoldierTable::new(handler, queue.clone(), weak.clone())); // 0x517b03
     add!(GraphwarPlanePosManager::new(handler, queue.clone())); // 0x517b32
-    let room = RoomState {
-        room_name: String::new(),
-        game_state: GameState::Connecting.as_str().to_string(),
-        axis_mode: AxisMode::EveryUnit.as_str().to_string(),
-        function_mode: FunctionMode::NormalFunction.as_str().to_string(),
-        turn_mode: TurnMode::SequentialTurns.as_str().to_string(),
-        time_mode: TimeMode::Timer1m.as_str().to_string(),
-    };
-    add!(Rc::new(RefCell::new(GraphwarGameStateManager::new(
-        room, Vec::new(), Vec::new(), (0, 0),
-    )))); // 0x517b71
+    add!(GraphwarGameStateManager::new(
+        handler,
+        queue.clone(),
+        weak.clone(),
+        is_server
+    )); // 0x517b71
     add!(GraphwarFunctionManager::new(queue.clone(), weak.clone())); // 0x517baa
     add!(GraphwarTargetManager::new(handler, queue.clone(), weak.clone())); // 0x517be6
     add!(GraphwarTeamManager::new(handler, queue.clone(), weak.clone())); // 0x517c22
@@ -2922,7 +2920,7 @@ pub mod live_runtime {
         ModuleContainerRemoteHost,
     };
     use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayEvent, ReplayInjectTarget};
-    use crate::graphwar_soldier_manager::{SoldierEvent, SoldierTable};
+    use crate::graphwar_soldier_manager::SoldierTable;
     use crate::graphwar_target_manager::GraphwarTargetManager;
     use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
     use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND};
@@ -3037,8 +3035,7 @@ pub mod live_runtime {
             let client = GraphwarGameClient::new(None, Some(config), || None);
             let gsm = client.modules.borrow().get_module::<GraphwarGameStateManager>().unwrap();
             let mut state = gsm.borrow_mut();
-            let _ = state.set_game_state_only(GameState::Setup);
-            let _ = state.take_outbox();
+            let _ = state.set_state(GameState::Setup);
             client
         }
 
@@ -3264,19 +3261,21 @@ pub mod live_runtime {
         }
 
         pub fn disconnect_reason(&self) -> Option<String> {
-            self.remote_host.gsm_bits().disconnection_reason.clone()
+            self.module::<GraphwarGameStateManager>()
+                .borrow()
+                .disconnection_reason
+                .clone()
         }
 
         pub fn room_name(&self) -> String {
             self.module::<GraphwarGameStateManager>()
                 .borrow()
-                .room
-                .room_name
+                .game_name
                 .clone()
         }
 
         pub fn is_locked(&self) -> bool {
-            self.remote_host.gsm_bits().lock
+            self.module::<GraphwarGameStateManager>().borrow().lock
         }
 
         pub fn axis_mode(&self) -> AxisMode {
@@ -3714,8 +3713,7 @@ pub mod live_runtime {
             {
                 let gsm = self.module::<GraphwarGameStateManager>();
                 let mut g = gsm.borrow_mut();
-                let _ = g.set_state(self.remote_host.gsm_bits_mut(), GameState::Disconnected, &[]);
-                let _ = g.take_outbox();
+                g.set_state(GameState::Disconnected);
             }
         }
 
@@ -3739,7 +3737,6 @@ pub mod live_runtime {
                     return;
                 }
                 GraphwarEvent::GameStateInfo(info) => {
-                    let is_sync = info.game_state == "SynchronizingResults";
                     if info.game_state == "Setup" {
                         self.pending_audio_events
                             .push(LiveAudioEvent::GameStateReset(1));
@@ -3750,9 +3747,6 @@ pub mod live_runtime {
                         self.setup_state_dirty = true;
                     }
                     let _ = self.remote_host.dispatch_graphwar_event(ev);
-                    if is_sync && !self.is_replay() {
-                        self.request(QueuedEvent::FunctionsCalculated);
-                    }
                     return;
                 }
                 GraphwarEvent::FunctionInfo(info) => {
@@ -3789,7 +3783,6 @@ pub mod live_runtime {
 
         pub fn drain_client_events(&mut self) {
             let is_replay = self.is_replay();
-            let mut removed_entities: Vec<u32> = Vec::new();
 
             loop {
                 let Some(entry) = self.client.event_queue.borrow_mut().pop_entry() else { break };
@@ -3827,7 +3820,7 @@ pub mod live_runtime {
                     }
                     QueuedEvent::EntityRemoved { entity_id } => {
                         self.setup_state_dirty = true;
-                        removed_entities.push(entity_id);
+                        self.dead_since_tick.remove(&entity_id);
                         self.pending_audio_events
                             .push(LiveAudioEvent::EntityRemoved);
                     }
@@ -3896,18 +3889,6 @@ pub mod live_runtime {
                     }
                     _ => {}
                 }
-            }
-
-            for entity_id in removed_entities {
-                let _ = self
-                    .module::<GraphwarPlayerManager>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(entity_id);
-                let _ = self
-                    .module::<SoldierTable>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(entity_id);
-                self.dead_since_tick.remove(&entity_id);
             }
 
         }
@@ -4176,11 +4157,9 @@ pub mod live_runtime {
             let bots = bm.borrow();
 
             let mut soldier_counts: BTreeMap<u32, u8> = BTreeMap::new();
-            for ev in soldiers.send_all_info_events() {
-                if let SoldierEvent::SoldierInfo { second: owner, .. } = ev {
-                    let c = soldier_counts.entry(owner).or_insert(0);
-                    *c = c.saturating_add(1);
-                }
+            for (_, owner) in soldiers.pairs() {
+                let c = soldier_counts.entry(owner).or_insert(0);
+                *c = c.saturating_add(1);
             }
 
             let mut pids: Vec<(u32, u32)> = players.players.iter().map(|(&p, &c)| (p, c)).collect();

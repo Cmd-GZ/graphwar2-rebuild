@@ -1,6 +1,7 @@
-//! 一局对战的服务端对象：把已有的零件装起来。
+//! 供回放分析和离线模拟使用的 [`OfflineMatch`]，旧调用名为 [`Match`]。
+//! 实时房间由 [`GraphwarGameStateManager`] 从模块容器拉取共享数据。
 //!
-//! 组成：
+//! 离线输入包括
 //!
 //! * 房间状态（`server::RoomState`）
 //! * 关卡障碍（用于建掩膜）
@@ -57,17 +58,11 @@
 //! 修正文本的运算符**带符号**（`c >= 0` 写 `" + "`、`c < 0` 写 `" - "`；抓包帧 143/182/203），
 //! 由 `graphwar_shot_calculator::corrected_text` 复用 `correction_text` 产出（`docs/127` §5 第 1 条，已修）。
 //!
-//! ## 原版函数边界（`docs/14` §11）
+//! ## 与实时房间的分工
 //!
-//! 本文件是原版 `graphwar_game_state_manager.rs` 的**运行实体那一半**：`impl Match`
-//! 里每个方法组前面有一条 `// 原版边界：…` 横幅，写明对应的原版函数名 + x86 地址
-//! （45 个可归属函数逐个落表）。同模块的状态枚举 / 超时判据 / 胜方字节在
-//! `src/turnstate.rs`（那份文件的 §11 分工表见 `docs/14` §11.7）。
-//!
-//! **没接的**（都写在 `docs/117` §6 / `docs/127` §6）：回合超时的**检测**没有证据，
-//! 本层只把 `timed_out` 当输入参数；游标初值取 `PlayerTurns::new` 的 0
-//! （`TurnManager::add_player` 没有 index 入口，见 `docs/98` §6-B）；
-//! 同时回合制没接（房间状态写死 `SequentialTurns`）。
+//! 离线驱动可直接提交一批采样点和超时标记。原版 `0x477bc0` 的数据布局、
+//! Tick 订阅及 `0x470eb0` → `0x3c2bc0` → `0x472470` 的实时调用链见
+//! [`crate::graphwar_game_state_manager`]。顺序和同时回合均有原版房间对拍。
 
 use crate::graphwar_computer_player_manager::SoldierBotData;
 use crate::graphwar_function_evolutionator::{self, SoldierEvolver, SoldierFunctions, SoldierTurn, VarMode};
@@ -85,38 +80,12 @@ use crate::graphwar_tick_handler::tick_at;
 use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
 use crate::graphwar_turn_manager::{self, TurnDecision};
 
-/// 兼容别名（2026-11-29，`docs/06-verification.md` (6-180)）：全仓 200+ 处调用点仍写 `Match`，一律**经这条别名**
-/// 解析到 [`GraphwarGameStateManager`]。类型改名**不改逻辑、不改调用点**：字段、可见性、字段顺序、
-/// 每个函数体一个字节没动。
-///
-/// ⚠️ **不许**反过来用它刷指标：这个别名只是给老调用点用的，真类型名是
-/// [`GraphwarGameStateManager`]（机器闸：结构体定义行必须以 `GraphwarGameStateManager` 结尾、
-/// 且 `src/` 里不能再出现一个叫 `Match` 的结构体定义）。
-pub type Match = GraphwarGameStateManager;
+pub use crate::graphwar_game_state_manager::GraphwarGameStateManager;
 
-/// 一局对战的服务端状态。**原版类型名 = `GraphwarGameStateManager`**
-/// （原版模块 `src/graphwar_game_state_manager.rs`；改名依据见 `docs/06-verification.md` (6-180) 与
-/// `fixtures/gsm_type_plan.txt`：`.symtab` 真名 + `panic::Location` + ABI `self` 三条腿）。
-///
-/// # ⚠️ 本类型里混着**两类**函数：原版方法（21 + 3 条）与我方自造 API（44 个）
-///
-/// 结构体是原版那个类型，但**不是每个 `fn` 都是原版方法**。4 个 `impl` 块共 **68 个 fn**，
-/// 其中 **24 个**能指到原版真名（`.symtab`）；剩下 **44 个是我方自造的驱动/查询 API**，
-/// 原版 `527` 分母里**没有对应行**，也没有任何原版地址：
-///
-/// `ai_config` `ai_function_text` `ai_population_entries` `ai_submit_info` `begin_next_turn`
-/// `begin_simultaneous_turn` `begin_turn` `delivered_events` `end_turn` `ending`
-/// `entity_effect_of` `evolve_for_soldier` `fire` `fire_batch` `fire_functions_with`
-/// `function_mode` `functions` `handle_entity_removed` `is_bot` `is_target` `kill_target`
-/// `life` `note_skin_graphics` `outbox_len` `refresh_pending_fire` `register_player`
-/// `report_fired_function` `restore_target` `sampling_mode` `set_bot` `set_function_mode`
-/// `set_function_mode_wire` `set_team` `set_turn_count` `subscribed_events` `take_outbox`
-/// `targets_alive` `targets_total` `team_has_survivor` `tick` `tick_now` `turns` `with_ai`
-/// `with_ai_seed`
-///
-/// ⇒ **读这套源码的人注意**：这 44 个不是原版方法（名字像、住在这个类型上，但原版没有）。
-/// 复算清单：`fixtures/gsm_type_plan.txt` §3.3（机算，勿手改）。
-pub struct GraphwarGameStateManager {
+/// 离线回放和命令行模拟使用的完整对局。实时容器第 7 槽单独存放原版 296 B 状态。
+pub type Match = OfflineMatch;
+
+pub struct OfflineMatch {
     pub room: RoomState,
     pub obstacles: Vec<(f64, f64, f64)>,
     pub soldiers: Vec<Target>,
@@ -206,12 +175,8 @@ pub struct GraphwarGameStateManager {
     /// 见 `graphwar_entity_effect_manager` §6 的 6 个写入点与
     /// [`Match::note_skin_graphics`]。
     pub entity_effects: GraphwarEntityEffectManager,
-    /// **事件层**（原版 `GraphwarGameStateManager::new` 里那 7 条 `subscribe_to_event`
-    /// 的落地：订阅名 + 发件箱 + 入件记录）。
-    ///
-    /// 实现全部在 [`crate::graphwar_game_state_manager`]（任务 95 从本文件搬出去的那一半：
-    /// 订阅表 + 3 个处理器 + `take_outbox`）。容器里装的仍是 `Match` 本体，**没有加壳**。
-    pub events: crate::graphwar_game_state_manager::GsmEvents,
+    /// 离线事件计数器。实时管理器的 7 条订阅由共享派发器持有。
+    pub events: crate::_scaffold::offline_events::GsmEvents,
 }
 
 /// 把**到期**（`到期 tick <= now_tick`）的 `DestroyObstacle` 从待删队列里取出来。
@@ -888,7 +853,7 @@ pub struct Ending {
     pub winner: Option<u8>,
 }
 
-impl GraphwarGameStateManager {
+impl OfflineMatch {
     // ─────────────────────────────────────────────────────────────────────
     // 原版边界：`GraphwarGameStateManager::new`（`0x477bc0`，992 字节）
     // 我方：`Match::new`。真值在这个函数里还做了 7 次
@@ -950,7 +915,7 @@ impl GraphwarGameStateManager {
             entity_effects,
             // 原版 `new` 在这里做 7 次 `subscribe_to_event`（`0x477c92` … `0x477e96`）；
             // 我方把订阅表落进事件层，见 `crate::graphwar_game_state_manager`。
-            events: crate::graphwar_game_state_manager::GsmEvents::new(),
+            events: crate::_scaffold::offline_events::GsmEvents::new(),
         }
     }
 
@@ -1494,17 +1459,7 @@ impl GraphwarGameStateManager {
             .any(|(id, alive)| *alive && self.teams.get(id).copied() == Some(team))
     }
 
-    /// 设回合上限（真值 `0x472400`：写 `[self+0xc8]=1`、`[self+0xcc]=n`，再发 `TurnLimitInfo`）。
-    ///
-    /// 报文形状是**观测**：语料里 21 条全是 `{"TurnLimitInfo":{"turn_limit":N}}`
-    /// （N ∈ {1,5,6,10}），没有第二条字段。
-    // ─────────────────────────────────────────────────────────────────────
-    // 原版边界：`set_turn_limit`（`0x472400`，112 字节）/ `set_turn_count`（x86 内联）
-    // 真值 `set_turn_limit` 只有 4 条赋值 + 一次 `add_event`：
-    // `mov [rdi+0xc8], esi` / `mov [rdi+0xcc], edx`（`0x472405`/`0x47240b`），
-    // 事件 tag `0x39`（`0x472433`）。⇒ 它是 **(标志, 上限)** 两个 u32 入参的 setter，
-    // 报文里只出现 `turn_limit` 一个字段（`docs/123` §5.1）。
-    // ─────────────────────────────────────────────────────────────────────
+    /// 离线脚本只输入有上限的情形。实时入口及两字布局见 [`GraphwarGameStateManager::set_turn_limit`]。
     pub fn set_turn_limit(&mut self, limit: i64) -> Vec<String> {
         self.turn_limit = Some(limit);
         vec![format!(r#"{{"TurnLimitInfo":{{"turn_limit":{limit}}}}}"#)]

@@ -69,7 +69,7 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
         let mut teams = GraphwarTeamManager::default();
         teams.add_to_team(7, GraphwarTeam::Team1);
         teams.add_to_team(19, GraphwarTeam::Team2);
-        let mut soldiers = SoldierTable::new();
+        let mut soldiers = SoldierTable::default();
         soldiers.set_silent(7, 12);
         let mut targets = GraphwarTargetManager::default();
         targets.add_target(19);

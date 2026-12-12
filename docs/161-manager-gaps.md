@@ -12,12 +12,13 @@
 
 〔观测〕`GraphwarGameClient::new` 已按 `0x517897..0x517ee6` 插入全部 22 个具体类型。原版 72 B 返回值的队列、处理器和容器分别在 +0、+8、+64。原版队列强计数为 24，涵盖客户端、处理器及每个管理器。`fixtures/game_client_truth.jsonl` 前 22 行按槽列出 `add`、尺寸、指针偏移、事件名、判别值与回调入口。复跑见 [验证方法 §20](06-verification.md#20-客户端构造事件队列与连接路由)。
 
-复原侧已按原版次序安装 58/69 条订阅，覆盖 1–3、6、9–22 号槽。8 号槽原版无订阅。按管理器逐项核对的测试为 `client_subscriptions_follow_the_linux_construction_order`。仍有 11 条需从外层处理或补入管理器。
+〔观测〕复原客户端在 22 个具体类型上按原版顺序安装 69/69 条订阅。第 8 槽原版没有订阅。`client_subscriptions_follow_the_linux_construction_order` 按管理器核对注册顺序。下面 11 条已由三个管理器自身接管，见 [房间状态验证](06-verification.md#23-房间状态出手与结算)。
 
-| 槽 | 待接回原位置的事件 |
-|---|---|
-| 4、5 | 各 5 和 14 |
-| 7 | 0、5、14、6、37、51、71 |
+| 槽 | 订阅 tag | 表项或状态 |
+|---|---|---|
+| 4 | 5、14 | 玩家 → 连接，最后一名玩家移除后发 6 |
+| 5 | 5、14 | 士兵 → 玩家，移除玩家会级联排入士兵的 14 |
+| 7 | 0、5、14、6、37、51、71 | 计时、出入房间、结算、特效和换图 |
 
 部分管理器仍保留额外的宿主状态或简化数据结构。下方演示总线的档位、实际订阅数量及 527 个可归属函数的进度分开计算。
 
@@ -93,22 +94,21 @@
 
 ## 3. `GraphwarGameStateManager`（#7）当前链路与旧缺口勘误
 
-`SUBSCRIBED_EVENTS[7]` 与 `GsmEvents` 仍保存原版订阅/发布依据。早期 `impl Match` 的 `handle_tick` / `note_skin_graphics` / `handle_entity_removed` 是局部投影，不能再用它们的限制描述 Wave 2–4 的完整运行时。
+〔观测〕实时类型 `GraphwarGameStateManager` 在同名文件里，296 B。客户端和服务端都用 `new` 按角色设置初始状态。服务端把每个 Tick 送进共享队列，移除和皮肤更新也经原来的七个订阅处理。离线 `OfflineMatch` 的收发计数器位于 `src/_scaffold/offline_events.rs`，没有放入第 7 槽。
 
-以下为本轮源码与集成测试核对结果〔观测：仓库实现状态；不是新增的原版逐位验收〕：
+- **实体移除**。〔观测〕原版 15 个订阅者按散列桶依次处理 14。若第 5 槽先清空所属关系，第 7 槽无法再查到死亡特效的对象。反序时，存活、有坐标的士兵可以产生 44。两种次序都会继续处理子级 14。第 4 槽也可能先排入 6。复跑和比对范围见 [§21](06-verification.md#21-管理器的共享队列和回调次序)。
+- **回合计时**。〔观测〕`0x470840` 先按精确键取出回调，再检查到期自动开火，最后检查返回准备室。`0x4759f0` 读真正的管理器时钟，登记结束后的 300 tick。事件 tick 等于返回时刻时还不会切换。
+- **开局与断线**。〔逐位〕`0x473d00` 按连接号判定全票。`0x474490` 检查两队和待清理实体，调用地形及可达性闭包后进入 `0x46f690`。`0x477540` 总会移除离线连接，仅服务端在同步阶段清理等待表并在表空时结算。
+- **计算结果**。〔逐位〕`0x470eb0` 将 `0x3c2bc0` 的结果原样保留到 `0x472470`。轨迹、撞点、命中和未命中均有原版输入，未命中项不派生额外事件。同步确认和计时见 [§23](06-verification.md#23-房间状态出手与结算)。
 
-- **特效与移除**。〔观测〕`0x4741a0` 与 `0x476a20` 对应外观及移除处理。当前服务端 `drain_events` 先派发父实体的移除，生命与队伍表清除此 ID。`fanout_server_entity_removed` 在士兵级联移除前读取名下存活士兵与位置，发布死亡特效 44，并按 `auto_fire` 决定是否开火。外观路径仍由 `handle_server_skin_graphics_info` 发布 56。顺序、同时回合分别有本地 TCP 保护。多名订阅者间的自然顺序待核。
-- **tick 段已接入活体服务端**：`handle_tick_segments` 取出精确 tick 的 `pending_tick_triggers`，并按严格 `now_tick > target` 处理返回 `Setup`；`graphwar_game_server.rs` 消费其结果、发布状态并执行 `execute_end_turn_trigger`。早期“第 ①/③ 段未落地”的描述已过时。
-- **生命周期后续动作已有调用者**：`ModuleContainerClientRemoteHost::handle_server_connection_removed` 在 `live_lifecycle`、`SynchronizingResults` 且等待集合清空时调用 `gsm_execute_results`；`handle_server_chat_message` 在全员 `-skip` 且 `live_lifecycle` 时调用 `gsm_setup_and_start_game`。处理器返回计划与宿主执行计划是当前拆分，不能据返回值接口断言后续动作未实现。
-
-验收入口为 `tests/remote_manager_wiring.rs`、`tests/gsm_c2s_e2e_truth.rs`、`tests/server_gsm_slice3_truth.rs`、`tests/c01_c07_timing_truth.rs` 与 `tests/wave4_slice3a_truth.rs`（含活体服务端 `EntityRemoved` 死亡特效 + 自动开火双模式端到端回归）。既有原版证据等级以各测试引用的指令/夹具及 `fixtures/function_coverage.tsv` 为准；本次接线与文档同步不虚抬任何函数或槽位档位。
+〔未知〕受运行中散列种子、线程调度和传输分批影响的唯一事件顺序无法从注册顺序推出。客户端 69 项注册完成也不代表原版全部函数均恢复。
 
 ---
 
 ## 4. 不阻塞升档的零星遗留项
 
 1. **`GraphwarComputerPlayerManager`**。〔观测〕`0x438780 → 0x47a300`、两种搜索、Tick 收件和空种群失败分支已核。五份共享表已由工作线程依次复制。原版线程切换发生的确切时间未知。见 [06-verification.md](06-verification.md) §16–18。
-2. **`GraphwarFunctionManager` 的发布与派发**。〔观测〕已执行 Linux 七个方法及淡出、暂存刷新、历史订阅与处理器，确认 35/36/37 载荷及写表先后。原版地址、替身范围与复算命令见 [06-verification.md](06-verification.md) §10。其余管理器的订阅迁移与并发顺序需逐条核验。
+2. **`GraphwarFunctionManager` 的发布与派发**。〔观测〕已执行 Linux 七个方法及淡出、暂存刷新、历史订阅与处理器，确认 35/36/37 载荷及写表先后。原版地址、替身范围与复算命令见 [06-verification.md](06-verification.md) §10。并发收件次序仍需按具体运行核验。
 3. **`fixtures/name_to_addr.tsv` 两处旧条目待更新**：`graphwar_name_manager::new`（真值 `0x519100`）与 `function_history_recorder::new`（真值 `0x3f10a0`）在旧表中仍标歧义/未知。
 
 （注：原第 1 项 `FunctionHistoryRecorder` 消费点已随 [`CONFLICTS.md`](CONFLICTS.md) C-07 闭环——唯一消费端为 `GraphwarPlayScreenControl::process` `0x3dcbb0` 内的 `ViewFunctionsLabel` 逆序遍历，`GraphwarFunctionInput` 零上下键与零 `FunctionHistoryRecorder` 引用〔逐位〕。）

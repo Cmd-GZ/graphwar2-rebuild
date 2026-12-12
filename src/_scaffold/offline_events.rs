@@ -1,0 +1,102 @@
+//! 离线 Match 脚本记录事件名和收发次数。实时房间走共享 GraphwarEventQueue。
+
+use crate::events::Event;
+use crate::game::OfflineMatch;
+use crate::graphwar_game_state_manager::SUBSCRIBED_EVENTS;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GsmEvents {
+    /// `new` 里 7 条 `subscribe_to_event` 的落地（顺序 = 调用序）。
+    pub subscribed: Vec<&'static str>,
+    /// 发件箱：**我方真的发出去**的报文判别值（载荷由业务方法返回）。
+    pub outbox: Vec<Event>,
+    /// 入件：处理器被调用时记一条（= 原版"事件到了这个处理器"那一步）。
+    pub delivered: Vec<Event>,
+}
+
+impl Default for GsmEvents {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GsmEvents {
+    /// 空发件箱 + 7 条订阅（= 原版 `new` 做的同一件事）。
+    pub fn new() -> Self {
+        Self {
+            subscribed: SUBSCRIBED_EVENTS.iter().map(|s| s.name).collect(),
+            outbox: Vec::new(),
+            delivered: Vec::new(),
+        }
+    }
+
+    /// 记一条"事件送到处理器"（入方向）。
+    pub fn deliver(&mut self, event: Event) {
+        self.delivered.push(event);
+    }
+
+    /// 记一条"处理器发出去"（发方向）。
+    pub fn publish(&mut self, event: Event) {
+        self.outbox.push(event);
+    }
+
+    /// 取走发件箱（与原版 `GraphwarEventQueue` 的"取空"同口径）。
+    pub fn take_outbox(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// 发件箱里有几条。
+    pub fn outbox_len(&self) -> usize {
+        self.outbox.len()
+    }
+
+    /// 入件记了几条。
+    pub fn delivered_len(&self) -> usize {
+        self.delivered.len()
+    }
+}
+
+impl OfflineMatch {
+    pub fn handle_tick(&mut self, now_tick: i64) -> Vec<String> {
+        self.events.deliver(Event::TickEvent);
+        let due = self.tick(now_tick);
+        for _ in &due {
+            self.events.publish(Event::DestroyObstacle);
+        }
+        due
+    }
+
+    pub fn note_skin_graphics(&mut self, id: i64, graphics_str: &str) -> bool {
+        self.events.deliver(Event::SkinGraphicsInfo);
+        match u32::try_from(id) {
+            Ok(eid) => self.entity_effects.apply_skin_graphics(eid, graphics_str),
+            Err(_) => false,
+        }
+    }
+
+    pub fn handle_entity_removed(&mut self, id: i64) {
+        self.events.deliver(Event::EntityRemoved);
+        if let Ok(eid) = u32::try_from(id) {
+            let _ = self.entity_effects.handle_entity_removed_event(
+                crate::graphwar_entity_effect_manager::ENTITY_REMOVED_TAG,
+                eid,
+            );
+        }
+    }
+
+    pub fn subscribed_events(&self) -> &[&'static str] {
+        &self.events.subscribed
+    }
+
+    pub fn take_outbox(&mut self) -> Vec<Event> {
+        self.events.take_outbox()
+    }
+
+    pub fn outbox_len(&self) -> usize {
+        self.events.outbox_len()
+    }
+
+    pub fn delivered_events(&self) -> &[Event] {
+        &self.events.delivered
+    }
+}

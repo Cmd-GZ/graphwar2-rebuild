@@ -111,7 +111,7 @@
 //! | ~~B~~ **已结案（任务 77）：会发** | `add_soldier` 有没有广播 `SoldierInfo`(15) | **发**。`0x474b8d movabs 0x8000000000000000` + `0x474b97 add rax,0xf` = tag 15 → `0x474ba5 call [0x9bac80]`（add_event）。**这正是 `addr_probe.py tags` 漏掉的第四种 materialize 形态**（基址 + `add`），它被记到 tag 0 的桶里（2235 处），所以旧普查只看到 `send_all_info_events` 的 1 处 |
 //! | ~~C~~ **已结案** | `get_soldiers_from_owner` 的返回形态 | 两端以迭代器加筛选条件调用收集函数，结果为按桶序排列的 `Vec<u32>`，可有多个元素 |
 //! | ~~D~~ **已结案（任务 77）** | 表里键值极性的**直接**证据 | 两条独立证据同向：`0x474b50` 原子计数器发的新号当 **key**、`ebp`（传入的 owner）当 **value**（§3）；级联方向（§4）也只在"键=士兵"时语义成立 |
-//! | E | 士兵**出生**由谁发起 | `game_state_manager` 的 `0x474a10` 一带会克隆一名玩家的士兵 `Vec` 给新实体号；出生流程不在本模块 |
+//! | E 已结案 | 新建士兵 | `0x474a10` 分配 id 后写入本表。`0x476320` 补足人数时调用它，见 `tools/state_callbacks_oracle.py` |
 
 //! ## 7. 事件流接线（任务 77 逐条复核，x86；`wired` 的第二件）
 //!
@@ -189,6 +189,14 @@ impl SoldierEvent {
     }
 }
 
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::weak_caller::WeakCaller;
+
 /// `soldier_id → owner_id` 那张表（原版在 `Rc<RefCell<_>>` 里，这里由调用方决定借用）。
 ///
 /// # 事件流（任务 77 补，`wired` 的第二件；见模块文档 §7）
@@ -198,28 +206,59 @@ impl SoldierEvent {
 /// `entity_removed_event`@`0x455836` → 闭包槽 `0x9569a8`（`+0x20` = `0x455720`）→ `0x4556d0`。
 /// 发方向：`send_all_info_events` 每行一条 (15)（`0x455600`/`0x455616`）、`add_soldier`
 /// 也发一条 (15)（内联块 `0x474b8d`+`0x474b97` → `0x474ba5`）、级联发 (14)（`0x444fd0`）。
-#[derive(Debug, Default, Clone)]
-pub struct SoldierTable {
+#[repr(C)]
+#[derive(Debug, Clone, Default)]
+pub struct GraphwarSoldierManager {
+    self_weak: Weak<RefCell<Self>>,
+    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    container: Weak<RefCell<GraphwarModuleContainer>>,
     owners: HashMap<u32, u32>,
-    /// 订阅名（`new` 的两条 `subscribe`，顺序 = 调用序，`观测`）。
-    pub subscribed: Vec<&'static str>,
-    /// 发件箱（载荷见 [`SoldierEvent`]；本模块的三处发送都记成它）。
-    ///
-    /// 用**本模块自己的**枚举而不是 `crate::events::Event`，理由与
-    /// [`TeamTable`](crate::graphwar_team_manager::TeamTable) 同款：`tests/graphwar_soldier_manager.rs`
-    /// 把本文件 `#[path]` 编进测试二进制时**不**带 `src/events.rs`（本分支不许改 `tests/`），
-    /// 所以这里不能引用 `crate::`。`SoldierEvent::tag()` 给出的仍是线上 tag word。
-    pub outbox: Vec<SoldierEvent>,
 }
 
-impl SoldierTable {
-    /// 空表 + 两条订阅（原版 `new` 做的同一件事）。
-    pub fn new() -> Self {
-        Self {
-            owners: HashMap::new(),
-            subscribed: SUBSCRIBED_EVENTS.iter().map(|(name, _)| *name).collect(),
-            outbox: Vec::new(),
-        }
+pub type SoldierTable = GraphwarSoldierManager;
+
+const _: () = {
+    assert!(std::mem::size_of::<GraphwarSoldierManager>() == 72);
+    assert!(std::mem::offset_of!(GraphwarSoldierManager, owners) == 0x18);
+};
+
+impl GraphwarSoldierManager {
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                self_weak: weak.clone(),
+                event_queue,
+                container,
+                owners: Default::default(),
+            })
+        });
+        let replay = WeakCaller::new(Rc::downgrade(&manager));
+        let removed = replay.clone();
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |_| {
+                replay.clone().call_0(|m| {
+                    m.send_all_info_events();
+                });
+            })
+        );
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
+                removed.clone().call(
+                    |m, event| {
+                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+                            panic!()
+                        };
+                        m.handle_entity_removed_event(entity_id);
+                    },
+                    event,
+                );
+            })
+        );
+        manager
     }
 
     /// `add_soldier`：写一行并**发一条 `SoldierInfo`(15)**。
@@ -234,7 +273,12 @@ impl SoldierTable {
             first: soldier_id,
             second: owner_id,
         };
-        self.outbox.push(event);
+        self.event_queue
+            .borrow_mut()
+            .add_event(QueuedEvent::SoldierInfo {
+                soldier_id,
+                player_id: owner_id,
+            });
         vec![event]
     }
 
@@ -261,13 +305,25 @@ impl SoldierTable {
         self.owners.get(&soldier_id).copied()
     }
 
+    /// 快照读取保持桶序，只有重播回调才应入队。
+    pub(crate) fn pairs(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.owners.iter().map(|(&id, &owner)| (id, owner))
+    }
+
     /// `send_all_info_events`（`0x455570`）：整表重发，**不重新分配**。
     ///
     /// ⚠️ 顺序来自 `RandomState`，不要按序断言。
     pub fn send_all_info_events(&self) -> Vec<SoldierEvent> {
-        self.owners
-            .iter()
-            .map(|(&first, &second)| SoldierEvent::SoldierInfo { first, second })
+        self.pairs()
+            .map(|(first, second)| {
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(QueuedEvent::SoldierInfo {
+                        soldier_id: first,
+                        player_id: second,
+                    });
+                SoldierEvent::SoldierInfo { first, second }
+            })
             .collect()
     }
 
@@ -276,9 +332,7 @@ impl SoldierTable {
     /// 原版每遍历到一行就 `add_event` 一条 (15)（`0x455600`/`0x455616`）；本实现把
     /// 同样条数记进发件箱并返回载荷。
     pub fn handle_new_connection_event(&mut self) -> Vec<SoldierEvent> {
-        let events = self.send_all_info_events();
-        self.outbox.extend(events.iter().copied());
-        events
+        self.send_all_info_events()
     }
 
     /// 0x4556d0 → 0x444fd0。遍历到所属单位时发 14，键或值匹配均删除该行。
@@ -286,6 +340,9 @@ impl SoldierTable {
         let mut out = Vec::new();
         self.owners.retain(|&soldier, owner| {
             if *owner == entity_id {
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(QueuedEvent::EntityRemoved { entity_id: soldier });
                 out.push(SoldierEvent::EntityRemoved { entity_id: soldier });
             }
             *owner != entity_id && soldier != entity_id
@@ -293,21 +350,31 @@ impl SoldierTable {
         out
     }
 
-    /// 将同一批事件同时记录到独立探针的发件箱。
-    pub fn handle_entity_removed_event_emitting(&mut self, entity_id: u32) -> Vec<SoldierEvent> {
-        let out = self.handle_entity_removed_event(entity_id);
-        self.outbox.extend(out.iter().copied());
-        out
-    }
-
-    /// 取走发件箱（与原版 `GraphwarEventQueue` 的"取空"同口径）。
+    /// 仅用于脱离共享队列的独立探针。
     pub fn take_outbox(&mut self) -> Vec<SoldierEvent> {
-        std::mem::take(&mut self.outbox)
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue
+            .borrow_mut()
+            .drain_entries()
+            .into_iter()
+            .map(|event| match event {
+                QueuedEvent::SoldierInfo {
+                    soldier_id,
+                    player_id,
+                } => SoldierEvent::SoldierInfo {
+                    first: soldier_id,
+                    second: player_id,
+                },
+                QueuedEvent::EntityRemoved { entity_id } => {
+                    SoldierEvent::EntityRemoved { entity_id }
+                }
+                _ => unreachable!(),
+            })
+            .collect()
     }
 
-    /// 发件箱里有几条。
     pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
+        self.event_queue.borrow().len()
     }
 
     /// 表长（= 已知士兵数）。
@@ -328,7 +395,7 @@ mod tests {
     /// 两列表：写进去能按主人取回来。
     #[test]
     fn owner_lookup_round_trip() {
-        let mut table = SoldierTable::new();
+        let mut table = SoldierTable::default();
         table.set_silent(100, 1);
         table.set_silent(101, 1);
         table.set_silent(200, 2);
@@ -345,7 +412,7 @@ mod tests {
     /// 级联：玩家没了 ⇒ 他的每个士兵各发一条 `EntityRemoved`，**玩家自己不发**。
     #[test]
     fn removing_an_owner_cascades_to_his_soldiers() {
-        let mut table = SoldierTable::new();
+        let mut table = SoldierTable::default();
         table.set_silent(100, 1);
         table.set_silent(101, 1);
         table.set_silent(200, 2);
@@ -364,7 +431,7 @@ mod tests {
     /// 整表重发 = 每个桶一行；tag 与载荷长度钉死。
     #[test]
     fn send_all_info_emits_one_pair_per_row() {
-        let mut table = SoldierTable::new();
+        let mut table = SoldierTable::default();
         table.set_silent(5, 1);
         table.set_silent(6, 1);
         let events = table.send_all_info_events();
@@ -394,24 +461,38 @@ mod tests {
         }
     }
 
-    /// 订阅已在 `new` 里落码（`wired` 的第一件）；发件箱起点是空的。
     #[test]
     fn new_subscribes_the_two_events() {
-        let table = SoldierTable::new();
+        let q = Rc::new(RefCell::new(GraphwarEventQueue::default()));
+        let mut h = GraphwarEventHandler::with_queue(q.clone());
+        let table = GraphwarSoldierManager::new(&mut h, q.clone(), Weak::new());
+        for (name, _) in SUBSCRIBED_EVENTS {
+            assert_eq!(h.subscriber_count(name), 1);
+        }
+        table.borrow_mut().set_silent(2001, 350);
+        q.borrow_mut()
+            .add_event(QueuedEvent::NewConnection { connection_id: 17 });
+        h.process_next_event().unwrap();
         assert_eq!(
-            table.subscribed,
-            vec!["new_connection_event", "entity_removed_event"]
+            q.borrow_mut().pop_entry(),
+            Some(QueuedEvent::SoldierInfo {
+                soldier_id: 2001,
+                player_id: 350
+            })
         );
-        assert_eq!(table.subscribed.len(), SUBSCRIBED_EVENTS.len());
-        assert!(table.outbox.is_empty());
-        assert!(table.is_empty());
+        q.borrow_mut()
+            .add_event(QueuedEvent::EntityRemoved { entity_id: 350 });
+        h.process_next_event().unwrap();
+        assert_eq!(
+            q.borrow_mut().pop_entry(),
+            Some(QueuedEvent::EntityRemoved { entity_id: 2001 })
+        );
+        assert!(table.borrow().is_empty());
     }
 
-    /// 发方向：`add_soldier` 发一条 (15)（内联块 `0x474b8d`），整表重播 N 条，
-    /// 级联发 (14)——这三条是**三处不同**的 `add_event`，条数必须各自对得上。
     #[test]
     fn outbox_tracks_the_three_emitters() {
-        let mut table = SoldierTable::new();
+        let mut table = SoldierTable::default();
         table.add_soldier(100, 1);
         assert_eq!(
             table.take_outbox(),
@@ -422,19 +503,19 @@ mod tests {
         );
         table.set_silent(101, 1);
         table.set_silent(200, 2);
-        assert!(table.outbox.is_empty(), "set_silent 不发事件");
+        assert!(table.outbox_len() == 0, "set_silent 不发事件");
         // 整表重播：三行 ⇒ 三条 (15)
         assert_eq!(table.handle_new_connection_event().len(), 3);
         assert_eq!(table.outbox_len(), 3);
         let _ = table.take_outbox();
         // 级联：玩家 1 名下有 100/101 ⇒ 两条 (14)
-        let cascaded = table.handle_entity_removed_event_emitting(1);
+        let cascaded = table.handle_entity_removed_event(1);
         assert_eq!(cascaded.len(), 2);
-        assert_eq!(table.outbox, cascaded);
+        assert_eq!(table.take_outbox(), cascaded);
         assert_eq!(table.len(), 1);
         // 拿士兵号当输入 ⇒ 没有谁的主人是它 ⇒ 一条都不发
         let _ = table.take_outbox();
-        assert!(table.handle_entity_removed_event_emitting(100).is_empty());
+        assert!(table.handle_entity_removed_event(100).is_empty());
         assert_eq!(table.outbox_len(), 0);
     }
 }

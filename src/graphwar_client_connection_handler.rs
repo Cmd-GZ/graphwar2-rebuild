@@ -969,7 +969,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
                     )
                 {
                     let mut gsm = gsm_rc.borrow_mut();
-                    let _ = gsm.set_game_state_only(GameState::Disconnected);
+                    let _ = gsm.set_state(GameState::Disconnected);
                 } else {
                     // 198:119 —— 全函数唯一一处 `.unwrap()` 落在这一行
                     let manager = GraphwarModuleContainer::get_module_wk::<GameStateManagerMarker>(

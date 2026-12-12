@@ -176,6 +176,8 @@ pub enum QueuedEvent {
     LockInfo { lock: bool },
     /// tag 71 `ChatMessage`
     ChatMessage { entity_id: u32, message: String },
+    BanConnectionRequest { player_connection_id: u32, leader_connection_id: u32 },
+    ClearBansRequest,
 }
 
 impl QueuedEvent {
@@ -250,6 +252,8 @@ impl QueuedEvent {
             QueuedEvent::RankInfo { .. } => Event::RankInfo,
             QueuedEvent::LockInfo { .. } => Event::LockInfo,
             QueuedEvent::ChatMessage { .. } => Event::ChatMessage,
+            QueuedEvent::BanConnectionRequest { .. } => Event::BanConnectionRequest,
+            QueuedEvent::ClearBansRequest => Event::ClearBansRequest,
         }
     }
 

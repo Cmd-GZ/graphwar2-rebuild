@@ -2,17 +2,12 @@
 //!
 //! 表的真实操作见 `fixtures/soldier_manager_truth.jsonl`。删除判定同时检查键和值，
 //! 在 owner 命中时发出以 soldier_id 为载荷的 14 号事件。
-#![allow(dead_code)]
-
-#[path = "../src/graphwar_soldier_manager.rs"]
-mod graphwar_soldier_manager;
-
-use graphwar_soldier_manager::*;
+use gw2_rebuild::graphwar_soldier_manager::*;
 
 /// 一条士兵一行（键=士兵、值=主人），一个主人可以有多条。
 #[test]
 fn one_row_per_soldier_two_columns() {
-    let mut table = SoldierTable::new();
+    let mut table = SoldierTable::default();
     for soldier in 10..14u32 {
         table.set_silent(soldier, 1);
     }
@@ -28,7 +23,7 @@ fn one_row_per_soldier_two_columns() {
 /// 玩家 1 被删 ⇒ 他名下 2 个士兵各发一条 `entity_removed`，玩家自己不出现。
 #[test]
 fn owner_removed_cascades_entity_removed() {
-    let mut table = SoldierTable::new();
+    let mut table = SoldierTable::default();
     table.set_silent(10, 1);
     table.set_silent(11, 1);
     table.set_silent(20, 2);
@@ -58,7 +53,7 @@ fn owner_removed_cascades_entity_removed() {
 #[test]
 fn cascade_cannot_self_ignite() {
     let mut table = {
-        let mut t = SoldierTable::new();
+        let mut t = SoldierTable::default();
         t.set_silent(10, 1);
         t
     };
@@ -80,7 +75,7 @@ fn cascade_cannot_self_ignite() {
 /// 0x445040..0x44504c 删除桶并更新长度。
 #[test]
 fn cascade_erases_rows() {
-    let mut table = SoldierTable::new();
+    let mut table = SoldierTable::default();
     table.set_silent(10, 1);
     let _ = table.handle_entity_removed_event(1);
     assert!(table.is_empty());
@@ -90,7 +85,7 @@ fn cascade_erases_rows() {
 /// 新连接进来时的整表重发：一桶一条，载荷就是那一对 `(键, 值)`。
 #[test]
 fn soldier_info_is_the_raw_bucket() {
-    let mut table = SoldierTable::new();
+    let mut table = SoldierTable::default();
     table.set_silent(5, 1);
     table.set_silent(6, 2);
     let events = table.send_all_info_events();
@@ -179,7 +174,7 @@ fn soldier_table_matches_both_original_libraries() {
     for line in include_str!("../fixtures/soldier_manager_truth.jsonl").lines() {
         let case: Case = serde_json::from_str(line).unwrap();
         for run in [case.linux, case.android] {
-            let mut table = SoldierTable::new();
+            let mut table = SoldierTable::default();
             for &(sid, pid) in &case.add {
                 assert_eq!(
                     table.add_soldier(sid, pid),

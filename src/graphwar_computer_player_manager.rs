@@ -401,6 +401,14 @@ pub struct ThreadData {
     pub soldier_id: u32,
 }
 
+#[cfg(feature = "gdext-bindings")]
+impl ThreadData {
+    /// 宿主卸载探针需要区分仍在运行的工作线程与尚未被 tick 取走的结果。
+    pub(crate) fn worker_is_running(&self) -> bool {
+        self.handle.as_ref().is_some_and(|h| !h.is_finished())
+    }
+}
+
 // The embedding host must outlive work abandoned on disconnect, turn
 // cancellation or entity removal. This adds no fields to the native layout.
 #[cfg(feature = "gdext-bindings")]

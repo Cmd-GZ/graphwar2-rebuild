@@ -4,7 +4,7 @@ use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_color_manager::{GraphwarColorManager, SeqRng};
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-use gw2_rebuild::graphwar_game_state_manager::ManagerBytes;
+use gw2_rebuild::_scaffold::id_probe::IdProbe;
 use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
 use gw2_rebuild::graphwar_id_maker::GraphwarIdMaker;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
@@ -29,8 +29,8 @@ fn process_counter_and_linux_creation_sequence() {
         .iter()
         .map(|(_, count)| count)
         .sum();
-    let mut state = ManagerBytes::default();
-    assert_eq!(state.allocate_entity_id(), 2 + subs as u32);
+    assert_eq!(subs, 69);
+    assert_eq!(GraphwarIdMaker::get_unique_id(), 2 + subs as u32);
     assert_eq!(GraphwarIdMaker::get_unique_id(), 3 + subs as u32);
 
     let rows: Vec<Value> = include_str!("../fixtures/id_maker_truth.jsonl")
@@ -49,7 +49,7 @@ fn process_counter_and_linux_creation_sequence() {
         let graphics = modules.get_module::<GraphwarGraphicsManager>().unwrap();
         let effects = modules.get_module::<GraphwarEntityEffectManager>().unwrap();
         let mut rng = SeqRng::default();
-        host.gsm_bits_mut().id_cursor = Some(seed);
+        let ids = IdProbe::install(seed);
         host.event_queue().borrow_mut().drain_entries();
         let mut count = 0;
         for row in rows.iter().skip_while(|r| r["seed"] != seed) {
@@ -57,7 +57,7 @@ fn process_counter_and_linux_creation_sequence() {
                 break;
             }
             let arg = || row["arg"].as_u64().unwrap() as u32;
-            assert_eq!(row["before"], host.gsm_bits().id_cursor.unwrap());
+            assert_eq!(row["before"], ids.cursor());
             let start = row["fn"] == "0x46f690";
             match row["fn"].as_str().unwrap() {
                 "0x4739c0" => {
@@ -67,7 +67,6 @@ fn process_counter_and_linux_creation_sequence() {
                         GameState::Setup
                     };
                     gsm.borrow_mut().request_new_player(
-                        host.gsm_bits_mut(),
                         state,
                         &mut players.borrow_mut(),
                         &mut teams.borrow_mut(),
@@ -77,8 +76,7 @@ fn process_counter_and_linux_creation_sequence() {
                     );
                 }
                 "0x474a10" => {
-                    gsm.borrow_mut().add_soldier_to_player(
-                        host.gsm_bits_mut(),
+                    gsm.borrow_mut().add_soldier_with_managers(
                         &mut soldiers.borrow_mut(),
                         &mut teams.borrow_mut(),
                         &mut graphics.borrow_mut(),
@@ -88,7 +86,6 @@ fn process_counter_and_linux_creation_sequence() {
                 }
                 "0x46f310" => {
                     let id = gsm.borrow_mut().add_target(
-                        host.gsm_bits_mut(),
                         &mut targets.borrow_mut(),
                         &mut teams.borrow_mut(),
                         &mut graphics.borrow_mut(),
@@ -103,7 +100,7 @@ fn process_counter_and_linux_creation_sequence() {
                 }
                 _ => panic!("unknown entry {row}"),
             }
-            assert_eq!(row["after"], host.gsm_bits().id_cursor.unwrap());
+            assert_eq!(row["after"], ids.cursor());
             let mut got: Vec<Value> = host
                 .event_queue()
                 .borrow_mut()

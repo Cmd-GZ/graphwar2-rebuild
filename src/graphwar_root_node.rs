@@ -7703,18 +7703,16 @@ impl GraphwarRootNode {
         }
     }
 
-    /// **取回 `GameStateManager` 再读一次**（证明 `get_module` 拿到的是活对象，不是"表里有个键"）。
-    ///
-    /// 返回 `Match::soldiers.len()`；容器里没有这一型 ⇒ `-1`。
+    /// 保留原有演示接口名。第 7 槽只保存对局状态，名册直接从第 5 槽读取。
     #[func]
     fn container_game_state_soldiers(&mut self) -> i64 {
         self.ensure_scene_graph();
         let Some(w) = self.wiring.as_ref() else {
             return -1;
         };
-        match w.game_state() {
-            Some(game) => game.borrow().soldiers.len() as i64,
-            None => -1,
+        match (w.game_state(), w.soldier_manager()) {
+            (Some(_), Some(soldiers)) => soldiers.borrow().len() as i64,
+            _ => -1,
         }
     }
 
@@ -7996,6 +7994,14 @@ impl GraphwarRootNode {
             return d;
         };
         d.set("active", true);
+        let bots = client.module::<crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager>();
+        let searching = bots
+            .borrow()
+            .iter()
+            .filter_map(|(_, bot)| bot.thread.as_ref())
+            .filter(|thread| thread.worker_is_running())
+            .count();
+        d.set("searching_bots", searching as i64);
         d.set("game_state", &GString::from(client.game_state().as_str()));
         d.set("game_state_byte", i64::from(client.game_state_byte()));
         d.set("is_replay", client.is_replay());

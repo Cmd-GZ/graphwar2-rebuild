@@ -35,6 +35,7 @@
 /// 抓包里只出现过中间 6 个：`Connecting` / `Disconnected` 是连接期状态，对局报文里不发
 /// （`docs/14` §11.2）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub enum GameState {
     Connecting,
     Setup,

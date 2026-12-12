@@ -766,7 +766,7 @@ fn test_generator(
     targets: &[u32],
 ) -> (Rc<RefCell<GraphwarModuleContainer>>, GraphwarLevelGenerator) {
     let mut container = GraphwarModuleContainer::new();
-    let mut sm = SoldierTable::new();
+    let mut sm = SoldierTable::default();
     let mut tm = GraphwarTargetManager::default();
     for &id in soldiers { sm.set_silent(id, 7); }
     for &id in targets { tm.add_target(id); }

@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use gw2_rebuild::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
-use gw2_rebuild::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameClient};
+use gw2_rebuild::graphwar_game_client::live_runtime::{
+    LiveClientMode, LiveEntityRecord, LiveGameClient,
+};
 use gw2_rebuild::graphwar_game_server::{
     GraphwarGameServer, ServerThreadConfig, SERVER_DEFAULT_BIND_ADDR,
 };
@@ -776,10 +778,59 @@ fn slice3a_retired_gdscript_and_unused_scaffolds_absent() {
     );
 }
 
-#[test]
-fn live_server_entity_removed_emits_death_effect_and_auto_fires_sequential() {
-    use gw2_rebuild::graphwar_effect_manager::EffectType;
+fn departing_soldiers(client: &LiveGameClient, sid: u32) -> Vec<LiveEntityRecord> {
+    let entities = client.entities_snapshot();
+    let owner = entities
+        .iter()
+        .find(|e| e.entity_id == sid && e.alive)
+        .and_then(|e| e.owner_player_id)
+        .expect("active soldier with an owner");
+    let soldiers: Vec<_> = entities
+        .into_iter()
+        .filter(|e| e.owner_player_id == Some(owner) && e.alive)
+        .collect();
+    assert_eq!(
+        soldiers.len(),
+        gw2_rebuild::graphwar_remote_event_handler::INITIAL_PLAYER_SOLDIERS
+    );
+    soldiers
+}
 
+fn check_departure(client: &LiveGameClient, departed: &[LiveEntityRecord]) {
+    use gw2_rebuild::graphwar_effect_manager::EffectType;
+    let active = client.entities_snapshot();
+    let mut counts = Vec::new();
+    for soldier in departed {
+        assert!(!active.iter().any(|e| e.entity_id == soldier.entity_id));
+        let at_position = client
+            .pending_effect_spawns
+            .iter()
+            .filter(|effect| {
+                effect.effect_type == EffectType::Death
+                    && (effect.pos_x - soldier.pos_x).abs() < 1e-6
+                    && (effect.pos_y - soldier.pos_y).abs() < 1e-6
+            })
+            .count();
+        counts.push(at_position);
+    }
+    // Server and client each run tag 14. Each may see the whole owner group or
+    // an already cleared group depending on whether #7 runs before #5.
+    assert!(
+        counts.iter().all(|&n| n == counts[0] && n <= 2),
+        "{counts:?}"
+    );
+    assert_eq!(
+        counts.iter().sum::<usize>(),
+        client
+            .pending_effect_spawns
+            .iter()
+            .filter(|effect| effect.effect_type == EffectType::Death)
+            .count()
+    );
+}
+
+#[test]
+fn live_server_entity_removed_auto_fires_sequential() {
     let cfg = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".to_string(),
         fallback_ipv4: true,
@@ -839,45 +890,34 @@ fn live_server_entity_removed_emits_death_effect_and_auto_fires_sequential() {
         (&mut peer, &mut host)
     };
 
-    let departed_ent = survivor
-        .entities_snapshot()
-        .into_iter()
-        .find(|e| e.entity_id == departing_sid && e.alive)
-        .expect("departing active soldier must be alive and positioned");
-
+    let departed = departing_soldiers(survivor, departing_sid);
     survivor.pending_effect_spawns.clear();
     departing.disconnect();
 
-    // 默认 Timer1m 为 60 s；在 4 s 内收到 tag 44 DeathEffect 且自动触发开火→EndingGame，
-    // 证明由 GSM::handle_entity_removed_event 的 auto_fire 驱动而非回合超时。
+    // 0x4759f0 会在默认 60 s 截止前结算。死亡特效依赖同一 tag 14
+    // 内第 7 槽与第 5 槽的迭代顺序，见 manager_sync_truth.jsonl 的四条移除记录。
     assert!(
         pump_until(&mut [survivor], 4000, |cs| {
-            let has_death = cs[0].pending_effect_spawns.iter().any(|ef| {
-                ef.effect_type == EffectType::Death
-                    && (ef.pos_x - departed_ent.pos_x).abs() < 1e-6
-                    && (ef.pos_y - departed_ent.pos_y).abs() < 1e-6
-            });
-            has_death
-                && cs[0].game_state() == GameState::EndingGame
+            cs[0].game_state() == GameState::EndingGame
                 && cs[0].turn_count() >= 1
                 && !cs[0]
                     .entities_snapshot()
                     .iter()
                     .any(|e| e.entity_id == departing_sid)
         }),
-        "surviving peer must observe DeathEffect at departing soldier pos and immediate auto_fire -> EndingGame (state={:?}, turns={}, effects={:?})",
+        "surviving peer must observe immediate auto_fire -> EndingGame (state={:?}, turns={}, effects={:?})",
         survivor.game_state(),
         survivor.turn_count(),
         survivor.pending_effect_spawns,
     );
 
+    check_departure(survivor, &departed);
     survivor.disconnect();
     let _ = srv.stop();
 }
 
 #[test]
 fn live_server_entity_removed_simultaneous_auto_fires_remaining_shot() {
-    use gw2_rebuild::graphwar_effect_manager::EffectType;
     use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
     let cfg = ServerThreadConfig {
@@ -931,11 +971,7 @@ fn live_server_entity_removed_simultaneous_auto_fires_remaining_shot() {
     let (_, peer_sid) = peer
         .active_local_human_turn()
         .expect("peer should have active soldier in SimultaneousTurns");
-    let peer_ent = host
-        .entities_snapshot()
-        .into_iter()
-        .find(|e| e.entity_id == peer_sid && e.alive)
-        .expect("host sees peer soldier alive and positioned");
+    let departed = departing_soldiers(&host, peer_sid);
 
     // 房主先交函数，此时仍需等待 peer（处于 WaitingForFunctions）。
     assert!(host.send_function_fire("20*x"));
@@ -946,32 +982,28 @@ fn live_server_entity_removed_simultaneous_auto_fires_remaining_shot() {
     host.pending_effect_spawns.clear();
     peer.disconnect();
 
-    // peer 断线后，GSM 移除处理器发 DeathEffect 且摘空 pending_fire 触发 auto_fire，
+    // peer 断线后，GSM 移除处理器摘空 pending_fire 触发 auto_fire，
     // 房主已提交的 "20*x" 立即计算并执行（产出轨迹点），随后结算至 EndingGame。
     let mut saw_shot_points = false;
-    let mut saw_death_effect = false;
     assert!(
         pump_until(&mut [&mut host], 5000, |cs| {
             if !cs[0].all_scheduled_functions().is_empty() {
                 saw_shot_points = true;
             }
-            if cs[0].pending_effect_spawns.iter().any(|ef| {
-                ef.effect_type == EffectType::Death
-                    && (ef.pos_x - peer_ent.pos_x).abs() < 1e-6
-                    && (ef.pos_y - peer_ent.pos_y).abs() < 1e-6
-            }) {
-                saw_death_effect = true;
-            }
-            saw_death_effect
-                && saw_shot_points
+            saw_shot_points
+                && !cs[0]
+                    .entities_snapshot()
+                    .iter()
+                    .any(|e| e.entity_id == peer_sid)
                 && cs[0].game_state() == GameState::EndingGame
                 && cs[0].turn_count() >= 1
         }),
-        "simultaneous disconnect must emit DeathEffect, auto-fire host's queued shot, and end match (saw_death={saw_death_effect}, saw_shot={saw_shot_points}, state={:?}, turns={})",
+        "simultaneous disconnect must auto-fire host's queued shot and end match (saw_shot={saw_shot_points}, state={:?}, turns={})",
         host.game_state(),
         host.turn_count(),
     );
 
+    check_departure(&host, &departed);
     host.disconnect();
     let _ = srv.stop();
 }

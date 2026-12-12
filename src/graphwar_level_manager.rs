@@ -1357,7 +1357,7 @@ impl GraphwarLevelManager {
     /// 1. `gsm.set_name(title)` 广播 `GameNameInfo`；
     /// 2. 人类玩家分至 `Team1` 并生成 `human_soldiers` 名士兵；
     /// 3. 打靶关添加 `targets` 个 `Team2` 靶子（`SparkEffect`），在 C-04 五关写入
-    ///    `bits.reset_targets_on_partial_hit = true`，按需写入 `turn_limit`；
+    ///    `gsm.reset_targets_on_partial_hit = true`，按需写入 `turn_limit`；
     /// 4. 对战关创建 Bot 玩家分至 `Team2`，发送 `BotAdded` 并生成同数 `bot_soldiers` 名士兵；
     /// 5. 写入 `TimeMode::TimerInf`、`AxisMode`、`FunctionMode`、`TurnMode`；
     /// 6. 按关卡预设生成障碍物。
@@ -1366,7 +1366,6 @@ impl GraphwarLevelManager {
         level_name: &str,
         connection_id: u32,
         gsm: &mut crate::game::GraphwarGameStateManager,
-        bits: &mut crate::graphwar_game_state_manager::ManagerBytes,
         players: &mut crate::graphwar_player_manager::GraphwarPlayerManager,
         teams: &mut crate::graphwar_team_manager::TeamTable,
         soldiers: &mut crate::graphwar_soldier_manager::SoldierTable,
@@ -1389,21 +1388,18 @@ impl GraphwarLevelManager {
 
         // 1. 设置房间标题 -> GameNameInfo (tag 29)
         emitted.extend(gsm.set_name(config.title));
-        emit(QueuedEvent::GameNameInfo { game_name: config.title.to_owned() });
 
         // 2. 人类玩家加入 Team1 并生成士兵
-        let human_player_id = bits.allocate_entity_id();
+        let human_player_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         players.add_player(human_player_id, connection_id);
-        emit(QueuedEvent::PlayerInfo { player_id: human_player_id, connection_id });
-        emitted.extend(players.take_outbox());
+        emitted.push(Event::PlayerInfo);
         let _ = teams.add_to_team(human_player_id, GraphwarTeam::Team1);
         emitted.push(Event::TeamInfo);
 
         let mut human_soldier_ids = Vec::with_capacity(config.human_soldiers as usize);
         for _ in 0..config.human_soldiers {
-            let sid = bits.allocate_entity_id();
+            let sid = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
             soldiers.add_soldier(sid, human_player_id);
-            emit(QueuedEvent::SoldierInfo { soldier_id: sid, player_id: human_player_id });
             let _ = teams.add_to_team(sid, GraphwarTeam::Team1);
             entity_effects.register_soldier(sid, None);
 
@@ -1417,7 +1413,6 @@ impl GraphwarLevelManager {
         let mut target_ids = Vec::with_capacity(config.targets as usize);
         for _ in 0..config.targets {
             let tid = gsm.add_target(
-                bits,
                 targets,
                 teams,
                 graphics,
@@ -1434,30 +1429,27 @@ impl GraphwarLevelManager {
         }
         // C-04 三平台一致语义：仅 5 个启用关写入 true；原版每次新局新建 GSM，其余 16 关保留 false。
         if config.target_reset {
-            bits.reset_targets_on_partial_hit = true;
+            gsm.reset_targets_on_partial_hit = true;
         }
         if let Some(limit) = config.turn_limit {
-            emitted.extend(gsm.set_turn_limit_opt(Some(limit)));
-            emit(QueuedEvent::TurnLimitInfo { turn_limit: Some(limit) });
+            emitted.extend(gsm.set_turn_limit(Some(limit)));
         }
 
         // 4. 对战关：生成 Bot 玩家 + Team2 + BotAdded (tag 10) + 同数士兵
         let mut bot_player_id = None;
         let mut bot_soldier_ids = Vec::with_capacity(config.bot_soldiers as usize);
         if let Some(level) = config.bot_difficulty {
-            let bpid = bits.allocate_entity_id();
+            let bpid = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
             // 本地玩家判定需要先认识机器人，再观察它的 PlayerInfo。
             emit(QueuedEvent::BotAdded { connection_id, player_id: bpid, level });
             players.add_player(bpid, connection_id);
-            emit(QueuedEvent::PlayerInfo { player_id: bpid, connection_id });
-            emitted.extend(players.take_outbox());
+            emitted.push(Event::PlayerInfo);
             let _ = teams.add_to_team(bpid, GraphwarTeam::Team2);
             emitted.push(Event::TeamInfo);
             emitted.push(Event::BotAdded);
             for _ in 0..config.bot_soldiers {
-                let sid = bits.allocate_entity_id();
+                let sid = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
                 soldiers.add_soldier(sid, bpid);
-                emit(QueuedEvent::SoldierInfo { soldier_id: sid, player_id: bpid });
                 let _ = teams.add_to_team(sid, GraphwarTeam::Team2);
                 entity_effects.register_soldier(sid, Some("bot_0"));
 
@@ -1476,26 +1468,6 @@ impl GraphwarLevelManager {
         emitted.extend([Event::TimeModeInfo, Event::AxisModeInfo, Event::FunctionModeInfo]);
         turns.set_turn_mode(config.modes.turns);
         emitted.push(Event::TurnModeInfo);
-        gsm.room.time_mode = "TimerInf".to_string();
-        gsm.room.axis_mode = match config.modes.axis {
-            AxisMode::NoAxis => "NoAxis",
-            AxisMode::OnlyMain => "OnlyMain",
-            AxisMode::EveryFive => "EveryFive",
-            AxisMode::EveryUnit => "EveryUnit",
-        }
-        .to_string();
-        gsm.room.function_mode = match config.modes.function {
-            FunctionMode::NormalFunction => "NormalFunction",
-            FunctionMode::DiffEqFunction => "DiffEqFunction",
-        }
-        .to_string();
-        gsm.room.turn_mode = match config.modes.turns {
-            TurnMode::SequentialTurns => "SequentialTurns",
-            TurnMode::SimultaneousTurns => "SimultaneousTurns",
-        }
-        .to_string();
-
-        // 6. 按关卡预设生成障碍物
         let obstacles = generate_obstacles(config.index, rng_next).unwrap_or_default();
 
         Some(LevelSetupExecution {

@@ -1589,6 +1589,15 @@ pub fn queued_event_to_graphwar_event(
             rank: rank.map(i64::from),
         }),
         QueuedEvent::LockInfo { lock } => GraphwarEvent::LockInfo(LockInfoEvent { lock: *lock }),
+        QueuedEvent::BanConnectionRequest {
+            player_connection_id,
+            leader_connection_id,
+        } => GraphwarEvent::BanConnectionRequest(BanConnectionRequestEvent {
+            player_connection_id: i64::from(*player_connection_id),
+            leader_connection_id: i64::from(*leader_connection_id),
+        }),
+        QueuedEvent::ClearBansRequest => GraphwarEvent::ClearBansRequest(ClearBansRequestEvent {}),
+
         QueuedEvent::ChatMessage { entity_id, message } => {
             GraphwarEvent::ChatMessage(ChatMessageEvent {
                 entity_id: i64::from(*entity_id),
@@ -1714,6 +1723,13 @@ pub trait ServerRemoteHost {
 pub fn assemble_remote_modules(
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
 ) -> std::rc::Rc<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
+    assemble_dispatch_modules(event_queue, false)
+}
+
+fn assemble_dispatch_modules(
+    event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
+    is_server: bool,
+) -> std::rc::Rc<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
     use std::cell::RefCell;
     use std::rc::Rc;
     use crate::graphwar_module_container::GraphwarModuleContainer;
@@ -1722,7 +1738,11 @@ pub fn assemble_remote_modules(
     let mut handler = crate::graphwar_event_handler::GraphwarEventHandler::with_queue(event_queue.clone());
     let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     modules.borrow_mut().add_module(GraphwarTickHandler::new(&mut handler, event_queue.clone()));
-    crate::graphwar_game_client::register_game_modules(&modules, &mut handler, &event_queue, true, false);
+    crate::graphwar_game_client::register_game_modules(
+        &modules, &mut handler, &event_queue, true, false, is_server,
+    );
+    // 该探针只测分派器，隔离构造器发出的初始 GameStateInfo。
+    handler.process_events();
     modules
 }
 
@@ -1734,7 +1754,6 @@ pub fn assemble_remote_modules(
 pub struct ModuleContainerRemoteHost {
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     modules: std::rc::Weak<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
-    gsm_bits: crate::graphwar_game_state_manager::ManagerBytes,
     bot_name_index: Option<u64>,
     pub connection_removed_logs: Vec<Option<String>>,
     pub unhandled_events: Vec<Event>,
@@ -1751,7 +1770,6 @@ impl ModuleContainerRemoteHost {
         Self {
             event_queue,
             modules,
-            gsm_bits: crate::graphwar_game_state_manager::ManagerBytes::default(),
             bot_name_index: None,
             connection_removed_logs: Vec::new(),
             unhandled_events: Vec::new(),
@@ -1792,14 +1810,11 @@ impl ModuleContainerRemoteHost {
         &self.modules
     }
 
-    /// 只读访问 `GraphwarGameStateManager` 控制位块（锁位、胜方字节、断开原因、`pending_fire` 等）。
-    pub fn gsm_bits(&self) -> &crate::graphwar_game_state_manager::ManagerBytes {
-        &self.gsm_bits
-    }
-
-    /// 可变访问 `GraphwarGameStateManager` 控制位块。
-    pub fn gsm_bits_mut(&mut self) -> &mut crate::graphwar_game_state_manager::ManagerBytes {
-        &mut self.gsm_bits
+    /// 客户端与服务端都从容器第 7 槽取得状态。
+    pub fn game_state_manager(
+        &self,
+    ) -> std::rc::Rc<std::cell::RefCell<crate::game::GraphwarGameStateManager>> {
+        self.get_module()
     }
 
     /// 对拍时指定名字随机字，实际建档默认调用随机数生成器。
@@ -1859,103 +1874,39 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
     }
 
     fn gsm_set_state(&mut self, state: GameState) {
-        let turn_soldiers: Vec<u32> = if matches!(
-            state,
-            GameState::WaitingForFunctions | GameState::SynchronizingResults
-        ) {
-            let tm = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
-            let soldiers = tm
-                .borrow().get_current_turn_soldiers();
-            soldiers
-        } else {
-            Vec::new()
-        };
-        let alive_teams = if state == GameState::EndingGame {
-            let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
-            let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
-            let life = lm.borrow();
-            let team_mgr = tm.borrow();
-            let mut t1_alive = false;
-            let mut t2_alive = false;
-            for entity_id in life.get_all_entities() {
-                if crate::graphwar_life_manager::is_alive_byte(life.get_alive(entity_id)) {
-                    match team_mgr.get_team(entity_id) {
-                        Some(GraphwarTeam::Team1) => t1_alive = true,
-                        Some(GraphwarTeam::Team2) => t2_alive = true,
-                        None => {}
-                    }
-                }
-            }
-            (t1_alive, t2_alive)
-        } else {
-            (false, false)
-        };
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        {
-            let mut g = gsm.borrow_mut();
-            let _ =
-                g.set_state_with_alive_teams(&mut self.gsm_bits, state, &turn_soldiers, alive_teams);
-            let _ = g.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::GameStateInfo {
-            game_state: state.as_str().to_string(),
-        });
+        self.game_state_manager().borrow_mut().set_state(state);
     }
 
     fn gsm_set_disconnection_reason(&mut self, reason: Option<String>) {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        gsm.borrow_mut()
-            .set_disconnect_reason(&mut self.gsm_bits, reason);
+        self.game_state_manager()
+            .borrow_mut()
+            .set_disconnect_reason(reason);
     }
 
     fn gsm_set_name(&mut self, name: String) {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        {
-            let mut g = gsm.borrow_mut();
-            let _ = g.set_name(&name);
-            let _ = g.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::GameNameInfo { game_name: name });
+        self.game_state_manager().borrow_mut().set_name(&name);
     }
 
     fn gsm_report_fired_function(&mut self, soldier_id: u32) {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        {
-            let mut g = gsm.borrow_mut();
-            let _ = g.report_fired_function(&mut self.gsm_bits, soldier_id);
-            let _ = g.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::FunctionFire { soldier_id });
+        self.game_state_manager()
+            .borrow_mut()
+            .report_fired_function(soldier_id);
     }
 
     fn gsm_set_turn_limit(&mut self, turn_limit: Option<u32>) {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        {
-            let mut g = gsm.borrow_mut();
-            let _ = g.set_turn_limit_opt(turn_limit);
-            let _ = g.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::TurnLimitInfo { turn_limit });
+        self.game_state_manager()
+            .borrow_mut()
+            .set_turn_limit(turn_limit);
     }
 
     fn gsm_set_turn_count(&mut self, turn_count: u32) {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        {
-            let mut g = gsm.borrow_mut();
-            let _ = g.set_turn_count_u32(turn_count);
-            let _ = g.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::TurnCountInfo { turn_count });
+        self.game_state_manager()
+            .borrow_mut()
+            .set_turn_count(turn_count);
     }
 
     fn gsm_set_lock(&mut self, lock: bool) {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        {
-            let mut g = gsm.borrow_mut();
-            let _ = g.set_lock(&mut self.gsm_bits, lock);
-            let _ = g.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::LockInfo { lock });
+        self.game_state_manager().borrow_mut().set_lock(lock);
     }
 
     fn computer_player_add(
@@ -1977,28 +1928,12 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
 
     fn player_add(&mut self, player_id: u32, connection_id: u32) {
         let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        {
-            let mut m = pm.borrow_mut();
-            let _ = m.add_player(player_id, connection_id);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::PlayerInfo {
-            player_id,
-            connection_id,
-        });
+        pm.borrow_mut().add_player(player_id, connection_id);
     }
 
     fn soldier_add(&mut self, soldier_id: u32, player_id: u32) {
         let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        {
-            let mut m = sm.borrow_mut();
-            let _ = m.add_soldier(soldier_id, player_id);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::SoldierInfo {
-            soldier_id,
-            player_id,
-        });
+        sm.borrow_mut().add_soldier(soldier_id, player_id);
     }
 
     fn target_add(&mut self, target_id: u32) {
@@ -2592,7 +2527,7 @@ pub fn assemble_server_remote_modules(
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    let container = assemble_remote_modules(event_queue);
+    let container = assemble_dispatch_modules(event_queue, true);
     container
         .borrow_mut()
         .add_module(Rc::new(RefCell::new(crate::graphwar_ban_list::GraphwarBanList::new())));
@@ -2615,7 +2550,6 @@ pub fn assemble_server_remote_modules(
 pub struct ModuleContainerClientRemoteHost {
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     modules: std::rc::Weak<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
-    gsm_bits: crate::graphwar_game_state_manager::ManagerBytes,
     color_rng: crate::graphwar_color_manager::SeqRng,
     level_rng: crate::_scaffold::rng::ChaCha12,
     next_new_player_id: Option<u32>,
@@ -2648,12 +2582,9 @@ impl ModuleContainerClientRemoteHost {
             std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>,
         >,
     ) -> Self {
-        let mut gsm_bits = crate::graphwar_game_state_manager::ManagerBytes::default();
-        gsm_bits.is_server = true;
         Self {
             event_queue,
             modules,
-            gsm_bits,
             color_rng: crate::graphwar_color_manager::SeqRng::default(),
             level_rng: crate::_scaffold::rng::ChaCha12::from_seed(&[1u8; 32]),
             next_new_player_id: None,
@@ -2695,12 +2626,6 @@ impl ModuleContainerClientRemoteHost {
         Self,
     ) {
         let (container, mut host) = Self::with_default_modules();
-        {
-            let gsm = host.get_module::<crate::game::GraphwarGameStateManager>();
-            let mut g = gsm.borrow_mut();
-            let _ = g.set_game_state_only(GameState::Setup);
-            let _ = g.take_outbox();
-        }
         host.live_lifecycle = true;
         (container, host)
     }
@@ -2742,14 +2667,11 @@ impl ModuleContainerClientRemoteHost {
         &self.modules
     }
 
-    /// 只读访问 `GraphwarGameStateManager` 控制位块（`sync_waiting` / `pending_fire` / `lock` 等）。
-    pub fn gsm_bits(&self) -> &crate::graphwar_game_state_manager::ManagerBytes {
-        &self.gsm_bits
-    }
-
-    /// 可变访问 `GraphwarGameStateManager` 控制位块。
-    pub fn gsm_bits_mut(&mut self) -> &mut crate::graphwar_game_state_manager::ManagerBytes {
-        &mut self.gsm_bits
+    /// 客户端与服务端都从容器第 7 槽取得状态。
+    pub fn game_state_manager(
+        &self,
+    ) -> std::rc::Rc<std::cell::RefCell<crate::game::GraphwarGameStateManager>> {
+        self.get_module()
     }
 
     /// 预设下一次 `gsm_request_new_player` 的外部指定 `player_id`（`None` 时走 GSM 递增计数器）。
@@ -2771,80 +2693,34 @@ impl ModuleContainerClientRemoteHost {
 
     /// 服务端消费一条 `NewConnection(connection_id)` 事件并驱动 `GraphwarGameStateManager::handle_new_connection_event`。
     ///
-    /// - 在 `Setup` 且未锁且人数未满 10 时：记账连接 id 进 `gsm_bits.players`，广播完整载荷
+    /// - 在 `Setup` 且未锁且人数未满 10 时：记账连接 id 进 `gsm.players`，广播完整载荷
     ///   `GameStateInfo("Setup")` 与 `GameNameInfo`；
     /// - 在非 `Setup` 或房间已锁时：广播 `ConnectionRemoved { connection_id, reason: None }`。
     pub fn handle_server_new_connection(&mut self, connection_id: u32) -> Vec<Event> {
+        let players = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
         let state = self.gsm_get_state();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        let (events, game_name) = {
-            let mut g = gsm.borrow_mut();
-            let p = pm.borrow();
-            let evs = g.handle_new_connection_event(&mut self.gsm_bits, state, &p, connection_id);
-            let _ = g.take_outbox();
-            (evs, g.room.room_name.clone())
-        };
-        for &ev in &events {
-            match ev {
-                Event::GameStateInfo => {
-                    self.emit(crate::graphwar_event_queue::QueuedEvent::GameStateInfo {
-                        game_state: state.as_str().to_string(),
-                    });
-                }
-                Event::GameNameInfo => {
-                    self.emit(crate::graphwar_event_queue::QueuedEvent::GameNameInfo {
-                        game_name: game_name.clone(),
-                    });
-                }
-                Event::ConnectionRemoved => {
-                    self.emit(crate::graphwar_event_queue::QueuedEvent::ConnectionRemoved {
-                        connection_id,
-                        reason: None,
-                    });
-                }
-                _ => {}
-            }
-        }
-        events
+        let result = self
+            .game_state_manager()
+            .borrow_mut()
+            .handle_new_connection_event(state, &players.borrow(), connection_id);
+        result
     }
 
     /// 服务端消费一条 `ConnectionRemoved(connection_id)` 事件并驱动
     /// `GraphwarGameStateManager::handle_connection_removed_event`。
     ///
-    /// 为该连接名下全部玩家广播 `EntityRemoved`、摘除 `gsm_bits.players` 与 `gsm_bits.sync_waiting`；
-    /// 若在 `live_lifecycle` 且处于 `SynchronizingResults` 时摘空 `sync_waiting`，自动执行 `execute_results`。
+    /// 从 `players` 清除连接号并发布该连接名下所有玩家的 `EntityRemoved`。
+    /// 服务端处于 `SynchronizingResults` 且清除后等待表为空时立即执行结算。
     pub fn handle_server_connection_removed(
         &mut self,
         connection_id: u32,
     ) -> crate::graphwar_game_state_manager::ConnectionRemovedPlan {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        let (owned_players, plan) = {
-            let mut g = gsm.borrow_mut();
-            let p = pm.borrow();
-            let owned = p.players_of_connection(connection_id);
-            let plan = g.handle_connection_removed_event(&mut self.gsm_bits, &p, connection_id);
-            let _ = g.take_outbox();
-            (owned, plan)
-        };
-        for player_id in owned_players {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::EntityRemoved {
-                entity_id: player_id,
-            });
-        }
-        if plan.events.contains(&Event::ClearBansRequest) {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::TagOnly(
-                Event::ClearBansRequest,
-            ));
-        }
-        if plan.settle
-            && self.live_lifecycle
-            && self.gsm_get_state() == GameState::SynchronizingResults
-        {
-            self.gsm_execute_results();
-        }
-        plan
+        let players = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
+        let result = self
+            .game_state_manager()
+            .borrow_mut()
+            .handle_connection_removed_event(&players.borrow(), connection_id);
+        result
     }
 
     /// 服务端消费一条 `SkinGraphicsInfo(entity_id, graphics_str)` 事件并驱动
@@ -2854,22 +2730,16 @@ impl ModuleContainerClientRemoteHost {
         entity_id: u32,
         graphics_str: &str,
     ) -> Vec<crate::graphwar_entity_effect_manager::EntityEffectInfo> {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let eem =
+        let soldiers = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
+        let effects =
             self.get_module::<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>();
-        let emitted = {
-            let mut g = gsm.borrow_mut();
-            let s = sm.borrow();
-            let out = g.handle_graphics_info(&s, entity_id, graphics_str);
-            let _ = g.take_outbox();
-            let mut e = eem.borrow_mut();
-            for item in &out {
-                e.set_entity_effect(item.entity_id, item.effect_type);
-            }
-            out
-        };
-        emitted
+        let result = self.game_state_manager().borrow_mut().handle_graphics_info(
+            &soldiers.borrow(),
+            &mut effects.borrow_mut(),
+            entity_id,
+            graphics_str,
+        );
+        result
     }
 
     /// 服务端消费一条 `ChatMessage(entity_id, message)` 事件并驱动 `-skip` 计票。
@@ -2881,34 +2751,16 @@ impl ModuleContainerClientRemoteHost {
     ) -> crate::graphwar_game_state_manager::SkipVote {
         let state = self.gsm_get_state();
         let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let is_server = self.gsm_bits.is_server;
+        let is_server = gsm.borrow().is_server;
         let vote = {
             let mut g = gsm.borrow_mut();
-            let v = g.handle_chat_message(&mut self.gsm_bits, state, is_server, entity_id, message);
-            let _ = g.take_outbox();
+            let v = g.handle_chat_message(state, is_server, entity_id, message);
             v
         };
         if vote == crate::graphwar_game_state_manager::SkipVote::AllVoted && self.live_lifecycle {
             self.gsm_setup_and_start_game();
         }
         vote
-    }
-
-    /// 使用默认地形与可达性验收条件生成关卡，写入障碍与位置表（经共享队列投递
-    /// `ClearObstacles` / `AddObstacle` / `PosInfo`），随后调用 [`Self::execute_start_game`]。
-    pub fn generate_level_and_start_game(
-        &mut self,
-    ) -> crate::graphwar_game_state_manager::StartGamePlan {
-        use crate::graphwar_level_generator::GraphwarLevelGenerator;
-
-        // 0x4747cd..0x474856。生成器直接从容器读取现有的士兵表与靶子表。
-        let generator = GraphwarLevelGenerator {
-            container: self.modules.clone(),
-            event_queue: self.event_queue.clone(),
-        };
-        generator.generate_level(&mut || self.level_rng.next_u64());
-
-        self.execute_start_game()
     }
 
     /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::start_game`]，
@@ -2921,32 +2773,9 @@ impl ModuleContainerClientRemoteHost {
     pub(crate) fn execute_start_game_using(
         &mut self, campaign_rng: Option<&mut crate::_scaffold::rng::ChaCha12>,
     ) -> crate::graphwar_game_state_manager::StartGamePlan {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let tgt = self.get_module::<crate::graphwar_target_manager::GraphwarTargetManager>();
-        let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
-        let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
-        let fm = self.get_module::<crate::graphwar_function_manager::GraphwarFunctionManager>();
-        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
-        let turns = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
-
-        let rng = campaign_rng.unwrap_or(&mut self.level_rng);
-        let mut g = gsm.borrow_mut();
-        let plan = g.start_game(
-            &mut self.gsm_bits,
-            &pm.borrow(),
-            &sm.borrow(),
-            &tgt.borrow(),
-            &tm.borrow(),
-            &lm,
-            &mut fm.borrow_mut(),
-            &mm.borrow(),
-            &turns.borrow(),
-            &mut || rng.next_u32(),
-        );
-        let _ = g.take_outbox();
-        plan
+        self.game_state_manager()
+            .borrow_mut()
+            .start_game(campaign_rng.unwrap_or(&mut self.level_rng))
     }
 
     /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::fire_functions_on_container`]，
@@ -2955,117 +2784,16 @@ impl ModuleContainerClientRemoteHost {
     pub fn execute_fire_functions(
         &mut self,
     ) -> crate::graphwar_game_state_manager::FireFunctionsPlan {
-        use crate::graphwar_event_queue::QueuedEvent;
-
-        let current_tick = self.tick_handler_get_current_tick();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let turns = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
-        let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
-        let pos = self.get_module::<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>();
-        let om = self.get_module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>();
-        let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
-        let fm = self.get_module::<crate::graphwar_function_manager::GraphwarFunctionManager>();
-        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
-        let eem =
-            self.get_module::<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>();
-        let em = self.get_module::<crate::graphwar_effect_manager::GraphwarEffectManager>();
-
-        let prev_buffering = self.event_queue.borrow().is_buffering();
-        self.event_queue.borrow_mut().set_buffering(true);
-        let plan = {
-            let mut g = gsm.borrow_mut();
-            let tr = turns.borrow();
-            let t = tm.borrow();
-            let p = pos.borrow();
-            let mut o = om.borrow_mut();
-            let mut l = lm.borrow_mut();
-            let mut f = fm.borrow_mut();
-            let m = mm.borrow();
-            let ee = eem.borrow();
-            let mut e = em.borrow_mut();
-            let plan = g.fire_functions_on_container(
-                &mut self.gsm_bits,
-                current_tick,
-                &tr,
-                &t,
-                &p,
-                &mut o,
-                &mut l,
-                &mut f,
-                &m,
-                &ee,
-                &mut e,
-            );
-            let _ = g.take_outbox();
-            plan
-        };
-        self.event_queue.borrow_mut().set_buffering(prev_buffering);
-
-        self.emit(QueuedEvent::GameStateInfo {
-            game_state: GameState::CalculatingResults.as_str().to_string(),
-        });
-        for &soldier_id in &plan.flushed_fires {
-            self.emit(QueuedEvent::FunctionFire { soldier_id });
-        }
-        self.event_queue.borrow_mut().send_buffer();
-
-        if plan.executed_immediately.is_some() {
-            self.emit_executing_results();
-        } else {
-            self.emit(QueuedEvent::GameStateInfo {
-                game_state: GameState::SynchronizingResults.as_str().to_string(),
-            });
-        }
-
-        plan
+        self.game_state_manager().borrow_mut().fire_functions()
     }
 
     /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::execute_results_on_container`]，
-    /// 消费 `gsm_bits.shot_results` 并广播 `FunctionActive`、`EffectInfo`、`QueueDestroyObstacle`、
+    /// 消费 `gsm.shot_results` 并广播 `FunctionActive`、`EffectInfo`、`QueueDestroyObstacle`、
     /// `LifeQueuedDeath` 与 `GameStateInfo(ExecutingResults)`。
     pub fn execute_results_now(
         &mut self,
     ) -> crate::graphwar_game_state_manager::ExecuteResultsPlan {
-        let current_tick = self.tick_handler_get_current_tick();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let fm = self.get_module::<crate::graphwar_function_manager::GraphwarFunctionManager>();
-        let om = self.get_module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>();
-        let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
-        let pos = self.get_module::<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>();
-        let eem =
-            self.get_module::<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>();
-        let em = self.get_module::<crate::graphwar_effect_manager::GraphwarEffectManager>();
-
-        let plan = {
-            let mut g = gsm.borrow_mut();
-            let mut f = fm.borrow_mut();
-            let mut o = om.borrow_mut();
-            let mut l = lm.borrow_mut();
-            let p = pos.borrow();
-            let ee = eem.borrow();
-            let mut e = em.borrow_mut();
-            let plan = g.execute_results_on_container(
-                &mut self.gsm_bits,
-                current_tick,
-                &mut f,
-                &mut o,
-                &mut l,
-                &p,
-                &ee,
-                &mut e,
-            );
-            let _ = g.take_outbox();
-            plan
-        };
-        self.emit_executing_results();
-        plan
-    }
-
-    fn emit_executing_results(&self) {
-        use crate::graphwar_event_queue::QueuedEvent;
-        self.emit(QueuedEvent::GameStateInfo {
-            game_state: GameState::ExecutingResults.as_str().to_string(),
-        });
+        self.game_state_manager().borrow_mut().execute_results()
     }
 
     fn get_module<M: 'static>(&self) -> std::rc::Rc<std::cell::RefCell<M>> {
@@ -3144,7 +2872,6 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
             let mut t = tm.borrow_mut();
             let mut c = cm.borrow_mut();
             let plan = g.request_new_player_with_id(
-                &mut self.gsm_bits,
                 state,
                 &mut p,
                 &mut t,
@@ -3153,39 +2880,16 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
                 forced_id,
                 &mut self.color_rng,
             );
-            let _ = g.take_outbox();
-            let _ = p.take_outbox();
             plan
         };
         plan.map(|plan| plan.player_id)
     }
 
     fn gsm_add_soldier_to_player(&mut self, player_id: u32) {
-
         self.pending_add_soldier_requests.push(player_id);
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
-        let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        let eem =
-            self.get_module::<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>();
-        {
-            let mut g = gsm.borrow_mut();
-            let mut s = sm.borrow_mut();
-            let mut t = tm.borrow_mut();
-            let mut gr = gm.borrow_mut();
-            let mut ee = eem.borrow_mut();
-            g.add_soldier_to_player(
-                &mut self.gsm_bits,
-                &mut s,
-                &mut t,
-                &mut gr,
-                &mut ee,
-                player_id,
-            );
-            let _ = g.take_outbox();
-            let _ = s.take_outbox();
-        }
+        self.game_state_manager()
+            .borrow_mut()
+            .add_soldier_to_player(player_id);
     }
 
     fn gsm_request_change_team(&mut self, player_id: u32) {
@@ -3197,50 +2901,21 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let mut g = gsm.borrow_mut();
         let mut c = cm.borrow_mut();
         g.request_change_team(state, &mut tm.borrow_mut(), &mut c, &sm.borrow(), player_id, &mut self.color_rng);
-        let _ = g.take_outbox();
     }
 
     fn gsm_request_remove_player(&mut self, player_id: u32) {
+        let players = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
         let state = self.gsm_get_state();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        let outcome = {
-            let mut g = gsm.borrow_mut();
-            let p = pm.borrow();
-            let out = g.request_remove_player(&mut self.gsm_bits, state, &p, player_id);
-            let _ = g.take_outbox();
-            out
-        };
-        if outcome.ban.is_some() {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::TagOnly(
-                Event::BanConnectionRequest,
-            ));
-        }
-        if outcome.events.contains(&Event::EntityRemoved) {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::EntityRemoved {
-                entity_id: player_id,
-            });
-        }
+        self.game_state_manager()
+            .borrow_mut()
+            .request_remove_player(state, &players.borrow(), player_id);
     }
 
     fn gsm_remove_soldier_from_player(&mut self, player_id: u32) {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let removed_id = {
-            let mut g = gsm.borrow_mut();
-            let s = sm.borrow();
-            let before = self.gsm_bits.removed_entities.len();
-            let _ = g.remove_soldier_from_player(&mut self.gsm_bits, &s, player_id);
-            let _ = g.take_outbox();
-            if self.gsm_bits.removed_entities.len() > before {
-                self.gsm_bits.removed_entities.last().copied()
-            } else {
-                None
-            }
-        };
-        if let Some(entity_id) = removed_id {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id });
-        }
+        let soldiers = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
+        self.game_state_manager()
+            .borrow_mut()
+            .remove_soldier_from_player(&soldiers.borrow(), player_id);
     }
 
     fn gsm_request_axis_mode_change(&mut self) {
@@ -3249,7 +2924,6 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let modes = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
         let mut gsm = gsm.borrow_mut();
         gsm.request_axis_mode_change(state, &mut modes.borrow_mut());
-        let _ = gsm.take_outbox();
     }
 
     fn gsm_request_function_mode_change(&mut self) {
@@ -3258,7 +2932,6 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let modes = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
         let mut gsm = gsm.borrow_mut();
         gsm.request_function_mode_change(state, &mut modes.borrow_mut());
-        let _ = gsm.take_outbox();
     }
 
     fn gsm_request_turn_mode_change(&mut self) {
@@ -3267,7 +2940,6 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let modes = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
         let mut gsm = gsm.borrow_mut();
         gsm.request_turn_mode_change(state, &mut modes.borrow_mut());
-        let _ = gsm.take_outbox();
     }
 
     fn gsm_request_time_mode_change(&mut self) {
@@ -3276,46 +2948,23 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let modes = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
         let mut gsm = gsm.borrow_mut();
         gsm.request_time_mode_change(state, &mut modes.borrow_mut());
-        let _ = gsm.take_outbox();
     }
 
     fn gsm_set_name(&mut self, game_name: String) {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        {
-            let mut g = gsm.borrow_mut();
-            let _ = g.set_name(&game_name);
-            let _ = g.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::GameNameInfo { game_name });
+        self.game_state_manager().borrow_mut().set_name(&game_name);
     }
 
     fn gsm_setup_and_start_game(&mut self) {
-        use crate::graphwar_soldier_manager::SoldierEvent;
-
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
-        let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let tgt = self.get_module::<crate::graphwar_target_manager::GraphwarTargetManager>();
-        let soldier_ids: Vec<u32> = sm
-            .borrow()
-            .send_all_info_events()
-            .into_iter()
-            .filter_map(|ev| match ev {
-                SoldierEvent::SoldierInfo { first, .. } => Some(first),
-                SoldierEvent::EntityRemoved { .. } => None,
-            })
-            .collect();
-        let target_ids: Vec<u32> = tgt.borrow().targets().collect();
-        let ok = gsm.borrow().setup_and_start_game(
-            &self.gsm_bits,
-            &tm.borrow(),
-            &soldier_ids,
-            &target_ids,
-        );
+        let manager = self.game_state_manager();
+        let ok = if self.live_lifecycle {
+            manager
+                .borrow_mut()
+                .setup_and_start_game(&mut self.level_rng)
+                .is_some()
+        } else {
+            manager.borrow().can_start()
+        };
         self.setup_and_start_results.push(ok);
-        if ok && self.live_lifecycle {
-            let _ = self.generate_level_and_start_game();
-        }
     }
 
     fn gsm_request_fire_function(&mut self, player_id: u32) {
@@ -3325,13 +2974,9 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let plan = {
             let mut g = gsm.borrow_mut();
             let s = sm.borrow();
-            let p = g.request_fire_function(&mut self.gsm_bits, state, &s, player_id);
-            let _ = g.take_outbox();
+            let p = g.request_fire_function(state, &s, player_id);
             p
         };
-        for soldier_id in plan.fired {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::FunctionFire { soldier_id });
-        }
         if plan.auto_fire {
             self.auto_fire_triggers += 1;
             if self.live_lifecycle {
@@ -3353,12 +2998,13 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let s = sm.borrow();
         let mut f = fm.borrow_mut();
         let _ = g.request_update_function(state, &tr, &s, &mut f, player_id, function);
-        let _ = g.take_outbox();
     }
 
     fn gsm_sync_waiting_retain_and_is_empty(&mut self, connection_id: u32) -> bool {
-        self.gsm_bits.sync_waiting.retain(|&c| c != connection_id);
-        self.gsm_bits.sync_waiting.is_empty()
+        let manager = self.game_state_manager();
+        let mut gsm = manager.borrow_mut();
+        gsm.sync_waiting.retain(|&c| c != connection_id);
+        gsm.sync_waiting.is_empty()
     }
 
     fn gsm_execute_results(&mut self) {
@@ -3367,13 +3013,7 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
     }
 
     fn gsm_set_lock(&mut self, lock: bool) {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        {
-            let mut g = gsm.borrow_mut();
-            let _ = g.set_lock(&mut self.gsm_bits, lock);
-            let _ = g.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::LockInfo { lock });
+        self.game_state_manager().borrow_mut().set_lock(lock);
     }
 
     fn graphics_set_skin(&mut self, entity_id: u32, graphics_str: String) {
@@ -4056,7 +3696,7 @@ mod leader_tests {
     /// arm64 同一条是 `cmp x20,#0` + `ccmp w21,w19,#0,ne` + `cset w0,eq`。
     #[test]
     fn an_empty_player_table_has_no_leader() {
-        let mgr = GraphwarPlayerManager::new();
+        let mgr = GraphwarPlayerManager::default();
         for conn in [0u32, 1, 7, u32::MAX] {
             assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, conn), "conn = {conn}");
         }
@@ -4065,7 +3705,7 @@ mod leader_tests {
     /// 单人局：那个人就是 leader（`cmovb` 的初值就是第一个命中的槽）。
     #[test]
     fn a_single_player_is_the_leader() {
-        let mut mgr = GraphwarPlayerManager::new();
+        let mut mgr = GraphwarPlayerManager::default();
         let _ = mgr.add_player(233, 7042);
         assert!(GraphwarRemoteEventHandler.is_leader(&mgr, 7042));
         assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, 7041));
@@ -4080,7 +3720,7 @@ mod leader_tests {
     /// `src/graphwar_player_manager.rs` 复原为 `(player_id, connection_id)`。
     #[test]
     fn only_the_smallest_connection_id_is_the_leader() {
-        let mut mgr = GraphwarPlayerManager::new();
+        let mut mgr = GraphwarPlayerManager::default();
         let _ = mgr.add_player(233, 704); // player 233 → conn 704
         mgr.add_player(11, 5);
         mgr.add_player(7, 900);
@@ -4107,22 +3747,9 @@ mod leader_tests {
     #[test]
     fn agrees_with_request_remove_player_min_scan() {
         use crate::events::Event;
-        use crate::game::Match;
-        use crate::graphwar_game_state_manager::ManagerBytes;
-        use crate::server::RoomState;
+        use crate::game::GraphwarGameStateManager;
         use crate::turnstate::GameState;
-
-        fn room(name: &str) -> RoomState {
-            RoomState {
-                room_name: name.into(),
-                game_state: "Setup".into(),
-                axis_mode: "XY".into(),
-                function_mode: "NormalFunction".into(),
-                turn_mode: "SequentialTurns".into(),
-                time_mode: "Timer1m".into(),
-            }
-        }
-        let mut mgr = GraphwarPlayerManager::new();
+        let mut mgr = GraphwarPlayerManager::default();
         let _ = mgr.add_player(1, 10); // player 1 → conn 10
         let _ = mgr.add_player(2, 20);
         let _ = mgr.add_player(3, 30);
@@ -4132,17 +3759,15 @@ mod leader_tests {
 
         // leader 那一方：is_leader 真 ⇒ request_remove_player **不发** 72
         assert!(GraphwarRemoteEventHandler.is_leader(&mgr, 10));
-        let mut m = Match::new(room("gw2"), vec![], vec![], (0, 0));
-        let mut bits = ManagerBytes::default();
-        let req = m.request_remove_player(&mut bits, GameState::Setup, &mgr, 1);
+        let mut m = GraphwarGameStateManager::default();
+        let req = m.request_remove_player(GameState::Setup, &mgr, 1);
         assert!(req.ban.is_none(), "leader 不该被踢");
         assert_eq!(req.events, vec![Event::EntityRemoved], "但 14 照发（无条件）");
 
         // 非 leader：is_leader 假 ⇒ request_remove_player 发 72 且载荷 = (自己的 conn, 最小 conn)
         assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, 20));
-        let mut m2 = Match::new(room("gw2"), vec![], vec![], (0, 0));
-        let mut bits2 = ManagerBytes::default();
-        let req2 = m2.request_remove_player(&mut bits2, GameState::Setup, &mgr, 2);
+        let mut m2 = GraphwarGameStateManager::default();
+        let req2 = m2.request_remove_player(GameState::Setup, &mgr, 2);
         assert_eq!(req2.ban, Some((20, 10)));
         assert_eq!(req2.events, vec![Event::BanConnectionRequest, Event::EntityRemoved]);
     }

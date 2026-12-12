@@ -187,7 +187,7 @@ struct RecorderClientHost {
 
 impl RecorderClientHost {
     fn from_setup(tag: u16, setup: &Value) -> Self {
-        let mut players = GraphwarPlayerManager::new();
+        let mut players = GraphwarPlayerManager::default();
         if let Some(arr) = setup["players"].as_array() {
             for row in arr {
                 let r = row.as_array().unwrap();
@@ -496,7 +496,7 @@ fn all_177_machine_code_oracle_cases_match_is_leader_and_handle_client_remote_ev
             "is_leader" => {
                 let case: OracleIsLeaderCase = serde_json::from_value(raw).unwrap();
                 is_leader_count += 1;
-                let mut pm = GraphwarPlayerManager::new();
+                let mut pm = GraphwarPlayerManager::default();
                 for [pid, cid] in &case.players {
                     let _ = pm.add_player(*pid, *cid);
                 }
@@ -697,6 +697,8 @@ fn client_remote_event_from_graphwar_event_covers_all_25_explicit_and_unhandled(
 #[test]
 fn module_container_client_remote_host_wires_real_server_managers() {
     let (_container, mut host) = ModuleContainerClientRemoteHost::with_default_modules();
+    assert!(host.game_state_manager().borrow().is_server);
+    assert_eq!(host.game_state_manager().borrow().state, GameState::Setup);
 
     // Seed real managers inside the container
     {
@@ -718,7 +720,10 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             let mut p = pm.borrow_mut();
             let _ = p.add_player(101, 10); // leader
             let _ = p.add_player(102, 20); // non-leader
-            let _ = p.take_outbox();
+            assert_eq!(
+                host.event_queue().borrow_mut().drain_tags(),
+                [gw2_rebuild::events::Event::PlayerInfo; 2]
+            );
         }
 
         let sm = GraphwarModuleContainer::get_module_wk::<SoldierTable>(host.modules())
@@ -728,7 +733,10 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             let _ = s.add_soldier(201, 101);
             let _ = s.add_soldier(202, 101);
             let _ = s.add_soldier(203, 102);
-            let _ = s.take_outbox();
+            assert_eq!(
+                host.event_queue().borrow_mut().drain_tags(),
+                [gw2_rebuild::events::Event::SoldierInfo; 3]
+            );
         }
 
         let tm = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(host.modules())
@@ -747,7 +755,7 @@ fn module_container_client_remote_host_wires_real_server_managers() {
 
         let gsm = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(host.modules())
             .unwrap();
-        let _ = gsm.borrow_mut().set_game_state_only(GameState::Setup);
+        let _ = gsm.borrow_mut().set_state(GameState::Setup);
     }
 
     // 1. TickRequest -> stream TickReply(777)
@@ -814,13 +822,13 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     {
         let gsm = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(host.modules())
             .unwrap();
-        assert_eq!(gsm.borrow().room.room_name, "Graphwar Are");
+        assert_eq!(gsm.borrow().game_name, "Graphwar Are");
     }
 
     // 4. LockRequest + Mode change requests (leader only)
     host.dispatch_graphwar_event(10, GraphwarEvent::LockRequest(LockRequestEvent { lock: true }))
         .unwrap();
-    assert!(host.gsm_bits().lock);
+    assert!(host.game_state_manager().borrow().lock);
 
     host.dispatch_graphwar_event(
         10,
@@ -926,15 +934,15 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     {
         let gsm = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(host.modules())
             .unwrap();
-        let _ = gsm.borrow_mut().set_game_state_only(GameState::WaitingForFunctions);
+        let _ = gsm.borrow_mut().set_state(GameState::WaitingForFunctions);
     }
-    host.gsm_bits_mut().pending_fire = vec![203];
+    host.game_state_manager().borrow_mut().pending_fire = vec![203];
     host.dispatch_graphwar_event(
         20,
         GraphwarEvent::FunctionFireRequest(FunctionFireRequestEvent { player_id: 102 }),
     )
     .unwrap();
-    assert!(host.gsm_bits().pending_fire.is_empty());
+    assert!(host.game_state_manager().borrow().pending_fire.is_empty());
     assert_eq!(host.auto_fire_triggers, 1);
 
     {
@@ -942,16 +950,16 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             .unwrap();
         let _ = gsm
             .borrow_mut()
-            .set_game_state_only(GameState::SynchronizingResults);
+            .set_state(GameState::SynchronizingResults);
     }
-    host.gsm_bits_mut().sync_waiting = vec![10, 20];
+    host.game_state_manager().borrow_mut().sync_waiting = vec![10, 20];
     host.dispatch_graphwar_event(10, GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}))
         .unwrap();
-    assert_eq!(host.gsm_bits().sync_waiting, vec![20]);
+    assert_eq!(host.game_state_manager().borrow().sync_waiting, vec![20]);
     assert_eq!(host.execute_results_triggers, 0);
     host.dispatch_graphwar_event(20, GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}))
         .unwrap();
-    assert!(host.gsm_bits().sync_waiting.is_empty());
+    assert!(host.game_state_manager().borrow().sync_waiting.is_empty());
     assert_eq!(host.execute_results_triggers, 1);
 
     // 9. ChatMessageRequest pushes payloaded QueuedEvent::ChatMessage directly

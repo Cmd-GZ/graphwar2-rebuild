@@ -48,6 +48,12 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     host.set_bot_name_index(4); // "Multivac"
     let mut covered = BTreeSet::new();
 
+    assert!(!host.game_state_manager().borrow().is_server);
+    assert_eq!(
+        host.game_state_manager().borrow().state,
+        gw2_rebuild::turnstate::GameState::Connecting
+    );
+
     // 1) tag 5 NewConnection -> remaps to tag 7 ConnectedToServer on GraphwarEventQueue
     dispatch(&mut host, ServerRemoteEvent::NewConnection { connection_id: 228 }, &mut covered);
     let ev_conn = host.event_queue().borrow_mut().get_event();
@@ -72,10 +78,10 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     dispatch(&mut host, ServerRemoteEvent::LockInfo { lock: true }, &mut covered);
     {
         let gsm = container.borrow().get_module::<GraphwarGameStateManager>().unwrap();
-        assert_eq!(gsm.borrow().room.room_name, "gw2-live");
+        assert_eq!(gsm.borrow().game_name, "gw2-live");
         assert_eq!(gsm.borrow().game_state(), GameState::Setup);
     }
-    assert!(host.gsm_bits().lock);
+    assert!(host.game_state_manager().borrow().lock);
     assert_eq!(
         host.event_queue().borrow_mut().drain_payload_events(),
         vec![
@@ -275,9 +281,9 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     let _ = host.event_queue().borrow_mut().drain_entries();
 
     // 9) tag 33 FunctionFire, tag 35 FunctionInfo, tag 37 FunctionPoints, tag 36 FunctionActive
-    host.gsm_bits_mut().pending_fire = vec![230, 231, 230];
+    host.game_state_manager().borrow_mut().pending_fire = vec![230, 231, 230];
     dispatch(&mut host, ServerRemoteEvent::FunctionFire { soldier_id: 230 }, &mut covered);
-    assert_eq!(host.gsm_bits().pending_fire, vec![231]);
+    assert_eq!(host.game_state_manager().borrow().pending_fire, vec![231]);
     assert_eq!(
         host.event_queue().borrow_mut().drain_payload_events(),
         vec![QueuedEvent::FunctionFire { soldier_id: 230 }]
@@ -500,7 +506,7 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
         let gsm = container.borrow().get_module::<GraphwarGameStateManager>().unwrap();
         assert_eq!(gsm.borrow().game_state(), GameState::Disconnected);
         assert_eq!(
-            gsm.borrow().get_disconnect_reason(host.gsm_bits()),
+            gsm.borrow().get_disconnect_reason(),
             Some("You have been kicked.")
         );
     }
@@ -714,25 +720,35 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
 
     // 8) Verify GraphwarGameStateManager::set_state side effects (WaitingForFunctions / SynchronizingResults / EndingGame)
     {
-        use gw2_rebuild::graphwar_game_state_manager::ManagerBytes;
-        use gw2_rebuild::server::RoomState;
-        let room = RoomState {
-            room_name: "t".into(),
-            game_state: "Setup".into(),
-            axis_mode: "EveryUnit".into(),
-            function_mode: "NormalFunction".into(),
-            turn_mode: "SimultaneousTurns".into(),
-            time_mode: "Timer1m".into(),
-        };
-        let mut m = GraphwarGameStateManager::new(room, vec![], vec![], (0, 0));
-        let mut bits = ManagerBytes::default();
-        assert_eq!(m.set_state(&mut bits, GameState::WaitingForFunctions, &[11, 12]), vec![Event::GameStateInfo]);
-        assert_eq!(bits.pending_fire, vec![11, 12]);
-        assert_eq!(m.set_state(&mut bits, GameState::SynchronizingResults, &[12]), vec![Event::GameStateInfo]);
-        assert_eq!(bits.pending_fire, vec![12]);
-        // Empty teams -> winner_byte(false, false, _) == 2 (tie/none)
-        assert_eq!(m.set_state(&mut bits, GameState::EndingGame, &[]), vec![Event::GameStateInfo]);
-        assert_eq!(bits.winner, 2);
+        use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+        use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
+        let client = GraphwarGameClient::new(None, None, || None);
+        let modules = client.modules.borrow();
+        let turns = modules.get_module::<TurnManager>().unwrap();
+        let gsm = modules.get_module::<GraphwarGameStateManager>().unwrap();
+        let mut m = gsm.borrow_mut();
+        turns
+            .borrow_mut()
+            .set_turn_mode(TurnMode::SimultaneousTurns);
+        turns.borrow_mut().set_turn(1, 11);
+        turns.borrow_mut().set_turn(2, 12);
+        assert_eq!(
+            m.set_state(GameState::WaitingForFunctions),
+            vec![Event::GameStateInfo]
+        );
+        assert_eq!(m.pending_fire, turns.borrow().get_current_turn_soldiers());
+        assert_eq!(m.pending_fire.len(), 2);
+        turns.borrow_mut().set_turn(1, 0);
+        assert_eq!(
+            m.set_state(GameState::SynchronizingResults),
+            vec![Event::GameStateInfo]
+        );
+        assert_eq!(m.pending_fire, vec![12]);
+        assert_eq!(
+            m.set_state(GameState::EndingGame),
+            vec![Event::GameStateInfo]
+        );
+        assert_eq!(m.winner, 2);
     }
 }
 
@@ -811,7 +827,11 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
         ServerRemoteEvent::GameStateInfo { game_state: GameState::EndingGame },
         &mut host,
     );
-    assert_eq!(host.gsm_bits().winner, 0, "Team1 alive only -> Team1 wins (0)");
+    assert_eq!(
+        host.game_state_manager().borrow().winner,
+        0,
+        "Team1 alive only -> Team1 wins (0)"
+    );
 
     // 2) Both teams alive, no turn_limit -> winner = 2 (tie/none)
     GraphwarRemoteEventHandler::handle_server_remote_event(
@@ -826,7 +846,11 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
         ServerRemoteEvent::GameStateInfo { game_state: GameState::EndingGame },
         &mut host,
     );
-    assert_eq!(host.gsm_bits().winner, 2, "both alive without turn_limit -> draw (2)");
+    assert_eq!(
+        host.game_state_manager().borrow().winner,
+        2,
+        "both alive without turn_limit -> draw (2)"
+    );
 
     // 3) Both teams alive, turn_limit = Some(10) -> winner = 1 (Team2 wins on turn limit)
     GraphwarRemoteEventHandler::handle_server_remote_event(
@@ -837,7 +861,11 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
         ServerRemoteEvent::GameStateInfo { game_state: GameState::EndingGame },
         &mut host,
     );
-    assert_eq!(host.gsm_bits().winner, 1, "both alive with turn_limit -> Team2 wins (1)");
+    assert_eq!(
+        host.game_state_manager().borrow().winner,
+        1,
+        "both alive with turn_limit -> Team2 wins (1)"
+    );
 
     // 4) Team1 dead, Team2 alive -> winner = 1 (Team2)
     GraphwarRemoteEventHandler::handle_server_remote_event(
@@ -852,7 +880,11 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
         ServerRemoteEvent::GameStateInfo { game_state: GameState::EndingGame },
         &mut host,
     );
-    assert_eq!(host.gsm_bits().winner, 1, "Team2 alive only -> Team2 wins (1)");
+    assert_eq!(
+        host.game_state_manager().borrow().winner,
+        1,
+        "Team2 alive only -> Team2 wins (1)"
+    );
 
     // 5) Mutual wipe (both dead) -> winner = 2 (draw)
     GraphwarRemoteEventHandler::handle_server_remote_event(
@@ -863,5 +895,9 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
         ServerRemoteEvent::GameStateInfo { game_state: GameState::EndingGame },
         &mut host,
     );
-    assert_eq!(host.gsm_bits().winner, 2, "mutual wipe -> draw (2)");
+    assert_eq!(
+        host.game_state_manager().borrow().winner,
+        2,
+        "mutual wipe -> draw (2)"
+    );
 }

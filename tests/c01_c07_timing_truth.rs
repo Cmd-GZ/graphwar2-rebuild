@@ -16,7 +16,7 @@ use gw2_rebuild::graphwar_effect_manager::GraphwarEffectManager;
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
-use gw2_rebuild::graphwar_game_state_manager::{ManagerBytes, ShotResult};
+use gw2_rebuild::graphwar_game_state_manager::ShotResult;
 use gw2_rebuild::graphwar_life_manager::{LifeState, Status};
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
@@ -385,18 +385,14 @@ fn c11_death_sort_is_stable_strictly_on_u32_sample_index_with_first_occurrence_d
     );
 }
 
-/// 6. GSM `fire_functions_on_container` appends `Hole` -> `Death` -> `FunctionResult` matching binary.
+/// 6. GSM `fire_functions_on_container` retains `Obstacle`, `Hit`, `Miss` and `Path` matching binary.
 #[test]
 fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result() {
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-    let mut gsm = GraphwarGameStateManager::new(room(false), Vec::new(), Vec::new(), (0, 0));
-    let mut bits = ManagerBytes {
-        is_server: true,
-        players: vec![1, 2],
-        id_cursor: Some(100),
-        ..ManagerBytes::default()
-    };
+    let mut gsm = GraphwarGameStateManager::default();
+    gsm.is_server = true;
+    gsm.players = vec![1, 2];
 
     let mut turns = TurnManager::default();
     turns.set_turn_mode(TurnMode::SimultaneousTurns);
@@ -441,7 +437,6 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     let mut effects = GraphwarEffectManager::default();
 
     let plan = gsm.fire_functions_on_container(
-        &mut bits,
         500,
         &turns,
         &teams,
@@ -456,27 +451,31 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     assert_eq!(plan.shot_count, 2);
     assert_eq!(plan.next_state, GameState::SynchronizingResults);
 
-    // Exact section ordering: [Hole, Hole, Death, FunctionResult(10), FunctionResult(20)].
-    assert_eq!(bits.shot_results.len(), 5, "got {:?}", bits.shot_results);
-    let tags: Vec<&str> = bits
+    // Two owners each probe the other two alive entities, including every miss.
+    assert_eq!(gsm.shot_results.len(), 8, "got {:?}", gsm.shot_results);
+    let tags: Vec<&str> = gsm
         .shot_results
         .iter()
         .map(|r| match r {
-            ShotResult::ObstacleDestroyed { .. } => "Hole",
-            ShotResult::EntityHit { .. } => "Death",
-            ShotResult::FunctionResult { .. } => "FunctionResult",
+            ShotResult::Obstacle { .. } => "Hole",
+            ShotResult::Hit { .. } => "Death",
+            ShotResult::Miss { .. } => "Miss",
+            ShotResult::Count { .. } => panic!("server shot unexpectedly requested AI counts"),
+            ShotResult::Path { .. } => "Path",
         })
         .collect();
     assert_eq!(
         tags,
-        vec!["Hole", "Hole", "Death", "FunctionResult", "FunctionResult"]
+        vec![
+            "Hole", "Hole", "Death", "Miss", "Miss", "Miss", "Path", "Path"
+        ]
     );
 
     // Holes must follow SampleInterleaved order (smaller step_index first: shot 20's hole before shot 10's).
-    let (h0, h1) = match (&bits.shot_results[0], &bits.shot_results[1]) {
+    let (h0, h1) = match (&gsm.shot_results[0], &gsm.shot_results[1]) {
         (
-            ShotResult::ObstacleDestroyed { step_index: s0, .. },
-            ShotResult::ObstacleDestroyed { step_index: s1, .. },
+            ShotResult::Obstacle { index: s0, .. },
+            ShotResult::Obstacle { index: s1, .. },
         ) => (*s0, *s1),
         other => panic!("expected two holes first, got {other:?}"),
     };
@@ -484,15 +483,25 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
 
     // Death must be victim 30.
     assert!(matches!(
-        bits.shot_results[2],
-        ShotResult::EntityHit { entity_id: 30, .. }
+        gsm.shot_results[2],
+        ShotResult::Hit { target: 30, .. }
     ));
 
-    // FunctionResults follow the turn table's bucket order, independently of hole/death order.
+    let mut misses: Vec<_> = gsm.shot_results[3..6]
+        .iter()
+        .map(|r| match r {
+            ShotResult::Miss { owner, target, .. } => (*owner, *target),
+            _ => unreachable!(),
+        })
+        .collect();
+    misses.sort_unstable();
+    assert_eq!(misses, [(10, 20), (20, 10), (20, 30)]);
+
+    // Paths follow the turn table's bucket order, independently of hole/death order.
     let shooters = turns.get_current_turn_soldiers();
     assert_eq!(shooters.len(), 2);
-    for (result, sid) in bits.shot_results[3..].iter().zip(shooters) {
-        assert!(matches!(result, ShotResult::FunctionResult { owner_id, .. } if *owner_id == sid));
+    for (result, sid) in gsm.shot_results[6..].iter().zip(shooters) {
+        assert!(matches!(result, ShotResult::Path { owner, .. } if *owner == sid));
     }
 }
 

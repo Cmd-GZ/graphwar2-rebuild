@@ -75,7 +75,7 @@ pub struct GraphwarModuleContainer {
 | 仓库文件 | 实际涵盖的原版模块 / 内容 | 当前状态与说明 |
 |---|---|---|
 | `src/events.rs` | `graphwar_event.rs`（74 个事件变体）+ `GameInfo`（属 `graphwar_game_info.rs`） | 事件派发表已拆至 `src/graphwar_event_handler.rs`，仅余 `GameInfo` 待迁出。 |
-| `src/game.rs` & `src/turnstate.rs` | `graphwar_game_state_manager.rs`（状态机/对局实体）+ `graphwar_function_manager.rs`（`SoldierFunctions`） | 事件订阅层、`ShotLifecycle` 与 `LevelRules` 已迁入 `src/graphwar_game_state_manager.rs`，其余运行实体留在 `game.rs`。 |
+| `src/game.rs` & `src/turnstate.rs` | `graphwar_game_state_manager.rs` 与 `graphwar_function_manager.rs` | 同名文件保存实时 296 B 管理器、七个订阅、结算、`ShotLifecycle` 与 `LevelRules`。`game.rs` 的 `OfflineMatch` 供离线驱动使用，事件计数器在 `_scaffold/offline_events.rs`。阶段和纯判据仍在 `turnstate.rs`。 |
 | `src/plane.rs` | `graphwar_obstacle_manager.rs` 的位图掩膜逻辑 | 像素变换已迁入 `src/graphwar_plane.rs`，布局类型已建独立文件，掩膜实现暂留 `plane.rs`。 |
 | `src/server.rs` | `graphwar_tick_handler.rs` 的 `on_tick_request` 薄封装 | 连接同步主体已迁入 `src/graphwar_server_connection_handler.rs`，保留 `pub use` 兼容。 |
 | `src/graphwar_function_evolutionator.rs` | 进化器本体 + 自建接线层（`SoldierEvolver`/`FunctionSlot`） | 接线层在原版归 `graphwar_computer_player_manager`，待后续迁出。 |

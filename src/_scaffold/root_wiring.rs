@@ -34,7 +34,7 @@
 //! | 4 | `GraphwarPlayerManager` | 72 | `0x49d170` | [`GraphwarPlayerManager`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
 //! | 5 | `GraphwarSoldierManager` | 72 | `0x49d590` | [`SoldierTable`] | `wired` | 类型**观测**；布局**逐字段观测**（72 B = 0x18 头 + 48 表，模块 §2）；事件流**指令级**（x86 `0x455760`，含 `add_soldier` 内联块 `0x474a10`） |
 //! | 6 | `GraphwarPlanePosManager` | 24 | `0x3b89a0` | [`PlanePosManagerSlot`]（内含 [`GraphwarPlanePosManager`]） | `wired` | 类型**观测**；布局**逐字段观测**（24 B / 3 字段，`docs/16` §44） |
-//! | 7 | `GraphwarGameStateManager` | 296 | `0x4ade6c` | [`Match`] | `wired` | 类型**观测**；事件流订阅方向**指令级**（7/7）；7 个处理器都有函数体（落在 `src/graphwar_game_state_manager.rs`），发布方向 10 处 `add_event` 里 `handle_entity_removed`（44）/ `note_skin_graphics`（56）两处**未发** |
+//! | 7 | `GraphwarGameStateManager` | 296 | `0x4ade6c` | [`GraphwarGameStateManager`] | `wired` | 七条订阅和初态通知见 `tools/state_callbacks_oracle.py` |
 //! | 8 | `GraphwarFunctionManager` | 32 | 内联（arm64 `0x419c80` / x86 `0x5236e0`，由 `0x40a158` / `0x517b9f` 调用） | [`FunctionManagerSlot`]：`layout` = 原版 32 字节布局（**任务 22 解开**，4 字段）+ `table` = 我方行为表 | `layout` | 类型**观测**；布局**逐字段观测**（`docs/16` §46） |
 //! | 9 | `GraphwarTargetManager` | 72 | `0x3dae34` | [`GraphwarTargetManager`] | `wired` | 类型**观测** |
 //! | 10 | `GraphwarTeamManager` | 32 | `0x49960c` | [`TeamTable`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
@@ -95,20 +95,9 @@
 //!
 //! ⚠️ **任务 79**：`ComputerPlayer` **18 / 2 / 2 / 0 → 19 / 2 / 1 / 0**（`state` 3/1 结案 +
 //! `docs/06-verification.md` (6-46) 的运行时读数 ⇒ 交互断言补齐，见 `docs/161` §2.3）。
-//! **任务 86 复核**：分布仍是 **19 / 2 / 1 / 0**，最后那 1 格 `assembled` 是
-//! **`GraphwarGameStateManager`**，**不是证据缺**——它的事件层必须落进 `src/game.rs` 的
-//! [`Match`]（结算内核，当时禁区），交互断言又必须落进 `client/tools/selftest.gd`（另一个任务的
-//! 文件）⇒ 两处都不许碰，所以**不升**，理由与"两条绕路为什么已被否掉"见 `docs/161` §2 第 7 行 / §7 C15。
-//!
-//! **任务 95**：`src/game.rs` 解禁（**只许搬移**）⇒ `GraphwarGameStateManager` 的位置问题
-//! 解决了：7 条订阅 + `outbox`/`delivered` + 3 个读写 `Match` 的处理器搬进
-//! `src/graphwar_game_state_manager.rs`，容器里装的仍是 [`Match`]（**没加壳**）。
-//!
-//! **后续复核（就地更正）**：另外 4 个处理器（`new_connection` / `connection_removed` /
-//! `function_points` / `chat_message`）并非"一行实现都没有"——它们在 T94–T128 已经落码，
-//! 读写 `ManagerBytes`（见该文件 §4）；当时 `SUBSCRIBED_EVENTS` 的 `landed` 标志与本文件的
-//! 档位没跟着改。补上它们的入方向记录（`delivered`）与 5 条交互断言（`game_state.new_connection` …
-//! `game_state.connection_removed`）后，**档位升到 20 / 2 / 0 / 0**。
+//! 第 7 槽现在使用与实时客户端相同的 296 字节类型与七条订阅。演示装配为此槽
+//! 保留独立队列，便于多次执行交互自检。实时客户端的所有槽共用一个队列。
+//! 旧装配档位仍为 20 / 2 / 0 / 0。
 //!
 //! 三条读法（每条都有反例撑着，别合并省略）：
 //!
@@ -137,8 +126,8 @@
 //! | 注册几个 | `GraphwarGameClient::new` **22** 条 `add_module` | **22**（档位 19 `wired` + 2 `layout` + 1 `assembled` + 0 `stub`；容器类型来源 17 + 5） | 22 是**逐位**（§41）；档位是我方现状 |
 //! | 注册顺序 | 22 条的调用序 | **同序**（[`Wired::ALL`] / [`SLOTS`]） | **逐位**（两架构尺寸序列相等） |
 //! | 谁在装 | `GraphwarGameClient::new`（客户端对象） | 本文件（`GraphwarRootNode` 调的 `assemble_demo`） | 装载者**不同**，容器语义相同 |
-//! | 各 manager 是否**共享**实例 | `GameStateManager` 内部是否也持 `TurnManager`：**未解** | **不共享**：容器里是各自独立实例；`Match` 自带一个内部 `TurnManager` / `LifeState` / `GraphwarEntityEffectManager` | 独立性是**我方形状**；原版是否共享 `未知` |
-//! | 尺寸 | `size_of::<M>()` = 24 … 296（[`SLOTS`] 的 `size`） | 我方类型尺寸**与之不等**（例：`Match` 远大于 296） | 原版尺寸**观测**；我方差异是**必然**（结构未按字节复原） |
+//! | 各 manager 是否共享实例 | 第 7 槽按类型经弱容器取依赖 | 演示装配仍含转接类型，仅验证所列路径 | 观测 |
+//! | 尺寸 | `size_of::<M>()` 见 [`SLOTS`] | 第 7 槽 296 字节，部分演示槽为单独包装 | 观测 |
 //! | 构造参数 | 各 `new` 的实参（大多来自 `GameClient` 的字段/配置） | 演示数据（[`DEMO_SOLDIERS`] / [`DEMO_PLAYERS`] / [`demo_room`] / [`DEMO_LOCAL_PROFILE`]） | **我方选择**（假数据） |
 //! | `Weak` 环 | 各 manager 持 `Weak<RefCell<GraphwarModuleContainer>>`（§22.5） | 22 个都**不**反向持有容器，`get_module_wk` 这条路没接 | 原版**观测**；本层未用 |
 //!
@@ -173,7 +162,7 @@ use std::rc::Rc;
 
 use crate::events::Event;
 use crate::function_history_recorder::History;
-use crate::game::Match;
+use crate::game::GraphwarGameStateManager;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
@@ -247,7 +236,7 @@ pub enum Wired {
     /// [`GraphwarPlanePosManager`]，**任务 36 解开的原版 24 B 布局 + 位置表行为**）。
     /// 档位 `wired`（订 2 / 发 1 / 处理 1 + 9 条交互断言，`docs/16` §44）。
     PlanePosManager,
-    /// `GraphwarGameStateManager`（296 字节）⇔ [`Match`]（那个模块的"运行实体那一半"）。
+    /// `GraphwarGameStateManager`（296 字节）。
     GameStateManager,
     /// `GraphwarFunctionManager`（32 字节）⇔ [`FunctionManagerSlot`]（**原版布局已复原**，
     /// 任务 22；外加我方行为表 [`FunctionTable`]）。
@@ -381,7 +370,7 @@ pub const SLOTS: [Slot; Wired::COUNT] = [
            our_type: "graphwar_plane_pos_manager::GraphwarPlanePosManager", kind: SlotKind::Stub },
     Slot { wired: Wired::GameStateManager, type_name: "GraphwarGameStateManager",
            module_path: "graphwar_game_state_manager", size: 296, arm64_new: 0x4ade6c,
-           our_type: "game::Match", kind: SlotKind::RealType },
+           our_type: "graphwar_game_state_manager::GraphwarGameStateManager", kind: SlotKind::RealType },
     Slot { wired: Wired::FunctionManager, type_name: "GraphwarFunctionManager",
            module_path: "graphwar_function_manager", size: 32, arm64_new: 0,
            our_type: "graphwar_function_manager::GraphwarFunctionManager", kind: SlotKind::Stub },
@@ -650,8 +639,7 @@ impl Wired {
             // 运行时 3→1→3 三发），配 10 条交互读数 ⇒ 三件齐。地址级证据见
             // `src/graphwar_computer_player_manager.rs` §6/§7 与 `docs/06-verification.md` (6-46)
             | Wired::ComputerPlayerManager
-            // 后续复核：7 个处理器都有函数体（3 个读写 `Match`、4 个读写 `ManagerBytes`），
-            // 入方向 `delivered` + 5 条 `game_state.*` 交互断言 ⇒ 三件齐
+            // 第 7 槽接入七条原版订阅。
             | Wired::GameStateManager => SLOT_WIRED,
             Wired::ClientConnectionHandler | Wired::FunctionManager => SLOT_LAYOUT,
         }
@@ -904,6 +892,8 @@ pub fn demo_targets() -> Vec<Target> {
 pub struct RootWiring {
     /// 容器本体（与 `GraphwarGameClient` 持有的是同一种 `Rc<RefCell<_>>`，§22.5）。
     container: Rc<RefCell<GraphwarModuleContainer>>,
+    state_queue: Rc<RefCell<GraphwarEventQueue>>,
+    state_handler: Rc<RefCell<GraphwarEventHandler>>,
 }
 
 /// `add_module::<M>(Rc::new(RefCell::new(m)))` 的一行版（形状照 §22.5 的
@@ -915,7 +905,29 @@ fn add<M: 'static>(container: &mut GraphwarModuleContainer, module: M) {
 impl RootWiring {
     /// 一个空容器：什么都不装（用来验"按类型查不到"那一侧，别拿它当"装配失败"）。
     pub fn empty() -> Self {
-        Self { container: Rc::new(RefCell::new(GraphwarModuleContainer::new())) }
+        let state_queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        Self {
+            container: Rc::new(RefCell::new(GraphwarModuleContainer::new())),
+            state_handler: Rc::new(RefCell::new(GraphwarEventHandler::with_queue(
+                state_queue.clone(),
+            ))),
+            state_queue,
+        }
+    }
+
+    pub(crate) fn fresh_game_state(&self) -> Rc<RefCell<GraphwarGameStateManager>> {
+        let queue = self.state_queue.clone();
+        queue.borrow_mut().drain_entries();
+        let mut handler = self.state_handler.borrow_mut();
+        *handler = GraphwarEventHandler::with_queue(queue.clone());
+        let state = GraphwarGameStateManager::new(
+            &mut handler,
+            queue,
+            Rc::downgrade(&self.container),
+            false,
+        );
+        handler.process_events();
+        state
     }
 
     /// **按原版注册序装配 22 个 manager**（本文件的主入口）。
@@ -955,7 +967,7 @@ impl RootWiring {
         add(&mut c, GraphwarLocalPlayerManager::new(DEMO_LOCAL_PROFILE));
 
         // ④ GraphwarPlayerManager —— `player_id → connection_id` 那张表。
-        let mut players = GraphwarPlayerManager::new();
+        let mut players = GraphwarPlayerManager::default();
         for p in DEMO_PLAYERS {
             // id 都在 `u32` 范围内（1/2），溢出不 panic：直接跳过。
             if let Ok(id) = u32::try_from(p.player_id) {
@@ -965,7 +977,7 @@ impl RootWiring {
         add(&mut c, players);
 
         // ⑤ GraphwarSoldierManager —— `soldier_id → owner` 那张表。
-        let mut soldiers = SoldierTable::new();
+        let mut soldiers = SoldierTable::default();
         for p in DEMO_PLAYERS {
             if let Ok(owner) = u32::try_from(p.player_id) {
                 for s in p.soldiers {
@@ -984,16 +996,8 @@ impl RootWiring {
         let plane_pos_queue = Rc::clone(&queue);
         add(&mut c, PlanePosManagerSlot(GraphwarPlanePosManager::with_queue(plane_pos_queue)));
 
-        // ⑦ GraphwarGameStateManager —— 我方 = `game::Match`（运行实体那一半）。
-        //    `Match::new` 的 4 个实参：房间状态 / 障碍 / 已出生的士兵 / tick 基准。
-        //    障碍取空表（演示没有障碍数据，**不是**"原版没有障碍"）。
-        let mut game = Match::new(demo_room(), Vec::new(), demo_targets(), (0, 0));
-        // `register_player` = 原版 `request_new_player` + `add_soldier_to_player` 的接线形态
-        // （写队伍 / 开函数槽 / 置生命为 alive / 进 `TurnManager`），见 `src/game.rs`。
-        for p in DEMO_PLAYERS {
-            game.register_player(p.player_id, p.team, p.soldiers);
-        }
-        add(&mut c, game);
+        let wiring = Self::empty();
+        c.add_module(wiring.fresh_game_state());
 
         // ⑧ GraphwarFunctionManager —— **原版 32 字节布局**（任务 22 解开）+ 我方行为表。
         //    布局 = `src/graphwar_function_manager.rs`（4 个字段、`size_of == 32` 有编译期硬闸）。
@@ -1072,7 +1076,8 @@ impl RootWiring {
         // ㉒ GraphwarRankManager —— 军衔表（空表）。
         add(&mut c, GraphwarRankManager::default());
 
-        Self { container: Rc::new(RefCell::new(c)) }
+        *wiring.container.borrow_mut() = c;
+        wiring
     }
 
     /// 容器本体（原版 `GraphwarRootNode` 那条链的起点：`Rc<RefCell<GraphwarModuleContainer>>`）。
@@ -1103,7 +1108,7 @@ impl RootWiring {
             Wired::PlayerManager => c.contains::<GraphwarPlayerManager>(),
             Wired::SoldierManager => c.contains::<SoldierTable>(),
             Wired::PlanePosManager => c.contains::<PlanePosManagerSlot>(),
-            Wired::GameStateManager => c.contains::<Match>(),
+            Wired::GameStateManager => c.contains::<GraphwarGameStateManager>(),
             Wired::FunctionManager => c.contains::<FunctionManagerSlot>(),
             Wired::TargetManager => c.contains::<GraphwarTargetManager>(),
             Wired::TeamManager => c.contains::<TeamTable>(),
@@ -1136,7 +1141,7 @@ impl RootWiring {
             Wired::PlayerManager => c.get_module::<GraphwarPlayerManager>().is_some(),
             Wired::SoldierManager => c.get_module::<SoldierTable>().is_some(),
             Wired::PlanePosManager => c.get_module::<PlanePosManagerSlot>().is_some(),
-            Wired::GameStateManager => c.get_module::<Match>().is_some(),
+            Wired::GameStateManager => c.get_module::<GraphwarGameStateManager>().is_some(),
             Wired::FunctionManager => c.get_module::<FunctionManagerSlot>().is_some(),
             Wired::TargetManager => c.get_module::<GraphwarTargetManager>().is_some(),
             Wired::TeamManager => c.get_module::<TeamTable>().is_some(),
@@ -1196,8 +1201,10 @@ impl RootWiring {
     }
 
     /// `get_module::<GameStateManager>()`（原版 arm64 `0x4a0094` 那个单态化）。
-    pub fn game_state(&self) -> Option<Rc<RefCell<Match>>> {
-        self.container.borrow().get_module::<Match>()
+    pub fn game_state(&self) -> Option<Rc<RefCell<GraphwarGameStateManager>>> {
+        self.container
+            .borrow()
+            .get_module::<GraphwarGameStateManager>()
     }
 
     /// `get_module::<TurnManager>()`（原版 arm64 `0x49fd34`）。
@@ -1499,7 +1506,12 @@ impl RootWiring {
                 },
             ));
             out.push(("player.emitted", player.outbox_len().to_string()));
-            out.push(("player.subs", player.subscribed.len().to_string()));
+            out.push((
+                "player.subs",
+                crate::graphwar_player_manager::SUBSCRIPTIONS
+                    .len()
+                    .to_string(),
+            ));
             // 整表重播：演示数据 2 人 + 这一条 = 3 条
             let replayed = player.handle_new_connection_event().len();
             out.push(("player.replayed", replayed.to_string()));
@@ -1791,15 +1803,24 @@ impl RootWiring {
             out.push(("soldier.emitted_add", m.outbox_len().to_string()));
             out.push(("soldier.rows", m.len().to_string()));
             let _ = m.take_outbox();
-            let cascaded = m.handle_entity_removed_event_emitting(9043);
+            let cascaded = m.handle_entity_removed_event(9043);
             out.push(("soldier.cascade", cascaded.len().to_string()));
             out.push((
                 "soldier.cascade_tag",
-                m.outbox.first().map(|e| (e.tag() & 0xff) as u16).unwrap_or(u16::MAX).to_string(),
+                m.take_outbox()
+                    .first()
+                    .map(|e| (e.tag() & 0xff) as u16)
+                    .unwrap_or(u16::MAX)
+                    .to_string(),
             ));
             let replayed = m.handle_new_connection_event();
             out.push(("soldier.replayed", replayed.len().to_string()));
-            out.push(("soldier.subs", m.subscribed.len().to_string()));
+            out.push((
+                "soldier.subs",
+                crate::graphwar_soldier_manager::SUBSCRIBED_EVENTS
+                    .len()
+                    .to_string(),
+            ));
             let _ = m.take_outbox();
         }
 
@@ -1954,72 +1975,71 @@ impl RootWiring {
             out.push(("computer.removed", m.handle_entity_removed_event(9046).to_string()));
         }
 
-        // ㉑ GameStateManager（任务 95）：**订阅** 7 条 → **入方向**（`tick_event` 真的到了
-        //    处理器）→ **发方向**（我方这个入口没有到期对象 ⇒ 不发；原版体内那 1 处
-        //    `add_event` 属未落地的第 ③ 段，见 `docs/161` §2.4）→ **状态/发布**
-        //    （`set_turn_count` 发 `TurnCountInfo`(58) 并读回 7，末尾复位到 0）。
-        //
-        //    事件层与 3 个已搬的处理器在 `src/graphwar_game_state_manager.rs`
-        //    （`SUBSCRIBED_EVENTS[7]` / `GsmEvents` 的 `outbox`+`delivered`）。
+        // 与客户端共用构造器。只向第 7 槽的演示队列投递空闲 tick。
         if let Some(game) = self.game_state() {
-            let mut g = game.borrow_mut();
-            let _ = g.take_outbox();
-            let delivered_before = g.delivered_events().len();
-            out.push(("game_state.subs", g.subscribed_events().len().to_string()));
-            let due = g.handle_tick(0);
-            out.push(("game_state.due", due.len().to_string()));
+            use crate::graphwar_event_queue::QueuedEvent;
+            let queue = &self.state_queue;
+            let mut handler = self.state_handler.borrow_mut();
+            out.push(("game_state.subs", handler.subscribers().len().to_string()));
+            queue
+                .borrow_mut()
+                .add_event(QueuedEvent::TickEvent { current_tick: 0 });
+            let delivered = handler.process_events();
+            out.push((
+                "game_state.due",
+                game.borrow().pending_tick_triggers.len().to_string(),
+            ));
             out.push((
                 "game_state.delivered_tag",
-                g.delivered_events()
-                    .get(delivered_before)
-                    .map(|e| e.wire_tag().to_string())
-                    .unwrap_or_else(|| "none".to_string()),
+                delivered[0].wire_tag().to_string(),
             ));
-            out.push(("game_state.outbox", g.outbox_len().to_string()));
-            let msgs = g.set_turn_count(7);
+            out.push(("game_state.outbox", queue.borrow().len().to_string()));
+            game.borrow_mut().set_turn_count(7);
+            let published = queue.borrow_mut().drain_tags();
             out.push((
                 "game_state.publish_tag",
-                match msgs.first() {
-                    Some(m) if m.contains("TurnCountInfo") => "58".to_string(),
-                    _ => "other".to_string(),
-                },
+                published[0].wire_tag().to_string(),
             ));
-            out.push(("game_state.turn_count", g.turn_count.to_string()));
-            let _ = g.set_turn_count(0); // 复位（连调两次返回同一串）
+            out.push((
+                "game_state.turn_count",
+                game.borrow().turn_count.to_string(),
+            ));
+            game.borrow_mut().set_turn_count(0);
+            queue.borrow_mut().drain_tags();
 
-            // 另外 4 个处理器（读写 `ManagerBytes`，T94–T128 落码）：局部数据块 + 局部玩家表，
-            // 用完即弃，所以本自检仍可重复调用。
-            use crate::graphwar_game_state_manager::ManagerBytes;
+            // 场景依赖的门控单独给定名册，避免改变演示房间。
+            let mut g = GraphwarGameStateManager::default();
             use crate::turnstate::GameState;
             let tags = |evs: &[Event]| {
                 evs.iter().map(|e| e.wire_tag().to_string()).collect::<Vec<_>>().join(",")
             };
-            let mut bits = ManagerBytes::default();
-            let mut pm = GraphwarPlayerManager::new();
+            let mut pm = GraphwarPlayerManager::default();
             // ① Setup 且未锁 ⇒ GameStateInfo(30) + GameNameInfo(29)，并登记这条连接
-            let evs = g.handle_new_connection_event(&mut bits, GameState::Setup, &pm, 5);
+            let evs = g.handle_new_connection_event(GameState::Setup, &pm, 5);
             out.push(("game_state.new_connection", tags(&evs)));
             // ② 已锁 ⇒ 替它发 ConnectionRemoved(6)
-            bits.lock = true;
-            let evs = g.handle_new_connection_event(&mut bits, GameState::Setup, &pm, 6);
+            g.lock = true;
+            let evs = g.handle_new_connection_event(GameState::Setup, &pm, 6);
             out.push(("game_state.new_connection_locked", tags(&evs)));
-            bits.lock = false;
+            g.lock = false;
             // ③ 待开火表摘空 ⇒ FunctionsCalculated(38)
-            bits.pending_fire = vec![9046];
-            let done = g.handle_function_points(&mut bits, GameState::CalculatingResults, 9046);
+            g.pending_fire = vec![9046];
+            let done = g.handle_function_points(GameState::CalculatingResults, 9046);
             out.push((
                 "game_state.function_points",
                 done.map(|e| e.wire_tag().to_string()).unwrap_or_else(|| "none".to_string()),
             ));
             // ④ 全员（连接 5）发过 `-skip`、WaitingForFunctions、房名不以 Level 开头 ⇒ AllVoted
             let verdict =
-                g.handle_chat_message(&mut bits, GameState::WaitingForFunctions, true, 5, "-skip");
+                g.handle_chat_message(GameState::WaitingForFunctions, true, 5, "-skip");
             out.push(("game_state.skip_vote", format!("{verdict:?}")));
             // ⑤ 玩家 1→连接 5、玩家 2→连接 7；连接 5（最小 id）断开 ⇒ EntityRemoved(14) +
             //    ClearBansRequest(73)；`sync_waiting` 本来就空 ⇒ settle = true
             pm.add_player(1, 5);
             pm.add_player(2, 7);
-            let plan = g.handle_connection_removed_event(&mut bits, &pm, 5);
+            g.is_server = true;
+            g.state = GameState::SynchronizingResults;
+            let plan = g.handle_connection_removed_event(&pm, 5);
             out.push((
                 "game_state.connection_removed",
                 format!("{}|settle={}", tags(&plan.events), plan.settle),
@@ -2544,7 +2564,7 @@ mod tests {
         assert_eq!(
             slot_status("GraphwarGameStateManager"),
             SLOT_WIRED,
-            "容器里是 `game::Match`；7 个处理器都有函数体 + 入方向 + 5 条交互断言 ⇒ wired"
+            "第 7 槽使用有七条订阅的状态管理器"
         );
         // 胡编的名字
         assert_eq!(slot_status("nonsense"), SLOT_UNKNOWN);
@@ -2702,7 +2722,7 @@ mod tests {
 
         // 取回的对象是活的：3 个假士兵 / 2 个玩家
         let game = wiring.game_state().expect("GameStateManager 取不回来");
-        assert_eq!(game.borrow().soldiers.len(), DEMO_SOLDIERS.len());
+        assert_eq!(game.borrow().state, crate::turnstate::GameState::Connecting);
         let turns = wiring.turn_manager().expect("TurnManager 取不回来");
         assert_eq!(turns.borrow().player(1).map(|p| p.turns.len()), Some(2));
         assert_eq!(turns.borrow().player(2).map(|p| p.turns.len()), Some(1));
@@ -2959,7 +2979,7 @@ mod tests {
             ("game_state.outbox", "0"),
             ("game_state.publish_tag", "58"),
             ("game_state.turn_count", "7"),
-            // 另 4 个处理器（读写 `ManagerBytes`）的 5 条交互
+            // 第 7 槽的连接、同步和投票交互
             ("game_state.new_connection", "30,29"),
             ("game_state.new_connection_locked", "6"),
             ("game_state.function_points", "38"),
@@ -3211,12 +3231,15 @@ mod tests {
         {
             let player = wiring.player_manager().unwrap();
             let mut p = player.borrow_mut();
-            assert_eq!(p.subscribed, vec!["new_connection_event", "entity_removed_event"]);
+            assert_eq!(
+                crate::graphwar_player_manager::SUBSCRIPTIONS.map(|s| s.name),
+                ["new_connection_event", "entity_removed_event"]
+            );
             let _ = p.take_outbox();
             p.add_player(9104, 9105);
-            assert_eq!(p.outbox, vec![Event::PlayerInfo]);
+            assert_eq!(p.take_outbox(), vec![Event::PlayerInfo]);
             assert_eq!(p.handle_entity_removed_event(9104).map(|c| c.connection_id), Some(9105));
-            assert_eq!(p.outbox.last(), Some(&Event::ConnectionRemoved), "级联发 (6)");
+            assert_eq!(p.take_outbox().last(), Some(&Event::ConnectionRemoved), "级联发 (6)");
         }
         {
             let team = wiring.team_manager().unwrap();

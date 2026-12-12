@@ -23,13 +23,13 @@ use gw2_rebuild::graphwar_event::*;
 use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_state_manager::{
-    time_mode_turn_ticks, ManagerBytes, ShotResult, SkipVote, TickTrigger,
+    time_mode_turn_ticks, ShotResult, SkipVote,
     EXECUTION_END_TURN_OFFSET_TICKS, EXECUTION_LEAD_IN_TICKS, MAX_PLAYERS,
     MAX_SOLDIERS_PER_PLAYER, OBSTACLE_HOLE_RADIUS,
 };
 use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
 use gw2_rebuild::graphwar_life_manager::{LifeState, Status};
-use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
+use gw2_rebuild::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
 use gw2_rebuild::graphwar_obstacle_manager::{GraphwarObstacleManager, ObstacleTable};
@@ -44,22 +44,14 @@ use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager, TeamTable};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnManager};
-use gw2_rebuild::server::RoomState;
+use gw2_rebuild::_scaffold::id_probe::IdProbe;
 use gw2_rebuild::turnstate::GameState;
 
-fn default_room(name: &str, state: GameState) -> RoomState {
-    RoomState {
-        room_name: name.to_string(),
-        game_state: state.as_str().to_string(),
-        axis_mode: AxisMode::NoAxis.as_str().to_string(),
-        function_mode: FunctionMode::NormalFunction.as_str().to_string(),
-        turn_mode: "SequentialTurns".to_string(),
-        time_mode: TimeMode::Timer1m.as_str().to_string(),
-    }
-}
-
 fn new_gsm(name: &str, state: GameState) -> GraphwarGameStateManager {
-    GraphwarGameStateManager::new(default_room(name, state), Vec::new(), Vec::new(), (0, 0))
+    let mut gsm = GraphwarGameStateManager::default();
+    gsm.game_name = name.into();
+    gsm.state = state;
+    gsm
 }
 
 fn get_mod<M: 'static>(
@@ -161,13 +153,10 @@ fn queued_event_c2s_payloads_round_trip_to_graphwar_event() {
 #[test]
 fn gsm_request_new_player_matches_three_platform_binary_truth() {
     let mut gsm = new_gsm("Lobby", GameState::Setup);
-    let mut bits = ManagerBytes {
-        is_server: true,
-        id_cursor: Some(1),
-        lock: true, // 三平台确认：request_new_player 不检查 lock，只查 state == Setup 与 len < 10
-        ..ManagerBytes::default()
-    };
-    let mut players = GraphwarPlayerManager::new();
+    gsm.is_server = true;
+    let ids = IdProbe::install(1);
+    gsm.lock = true; // 三平台确认：request_new_player 不检查 lock，只查 state == Setup 与 len < 10
+    let mut players = GraphwarPlayerManager::default();
     let mut teams = TeamTable::default();
     let mut colors = GraphwarColorManager::default();
     let mut rng = SeqRng::default();
@@ -182,7 +171,6 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
         GameState::EndingGame,
     ] {
         let res = gsm.request_new_player(
-            &mut bits,
             non_setup,
             &mut players,
             &mut teams,
@@ -191,7 +179,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
             &mut rng,
         );
         assert!(res.is_none(), "non-Setup state {non_setup:?} must be rejected");
-        assert_eq!(bits.id_cursor, Some(1));
+        assert_eq!(Some(ids.cursor()), Some(1));
         assert!(players.is_empty());
         assert!(gsm.take_outbox().is_empty());
     }
@@ -201,7 +189,6 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
         let conn = 100 + idx as u32;
         let plan = gsm
             .request_new_player(
-                &mut bits,
                 GameState::Setup,
                 &mut players,
                 &mut teams,
@@ -224,20 +211,19 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
             plan.events,
             vec![Event::PlayerInfo, Event::TeamInfo, Event::ColorInfo]
         );
-        assert_eq!(
-            gsm.take_outbox(),
-            vec![Event::PlayerInfo, Event::TeamInfo, Event::ColorInfo]
-        );
+        assert_eq!(players.take_outbox(), vec![Event::PlayerInfo]);
+        assert_eq!(teams.take_outbox(), vec![Event::TeamInfo.wire_tag()]);
+        assert_eq!(colors.take_outbox(), vec![Event::ColorInfo]);
+        assert!(gsm.take_outbox().is_empty());
         assert_eq!(players.connection_of(expected_id), Some(conn));
         assert_eq!(teams.get_team(expected_id), Some(expected_team));
         assert_eq!(colors.color_of(expected_id), Some(plan.color.color));
     }
     assert_eq!(players.len(), MAX_PLAYERS);
-    assert_eq!(bits.id_cursor, Some((MAX_PLAYERS + 1) as u32));
+    assert_eq!(Some(ids.cursor()), Some((MAX_PLAYERS + 1) as u32));
 
     // 3) 满 10 人后拒绝第 11 人：不分配 id、不写表、零事件
     let overflow = gsm.request_new_player(
-        &mut bits,
         GameState::Setup,
         &mut players,
         &mut teams,
@@ -247,7 +233,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
     );
     assert!(overflow.is_none(), "11th player must be rejected at MAX_PLAYERS=10");
     assert_eq!(players.len(), MAX_PLAYERS);
-    assert_eq!(bits.id_cursor, Some((MAX_PLAYERS + 1) as u32));
+    assert_eq!(Some(ids.cursor()), Some((MAX_PLAYERS + 1) as u32));
     assert!(gsm.take_outbox().is_empty());
 }
 
@@ -258,11 +244,8 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
 #[test]
 fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
     let mut gsm = new_gsm("Lobby", GameState::WaitingForFunctions);
-    let mut bits = ManagerBytes {
-        id_cursor: Some(1),
-        ..Default::default()
-    };
-    let mut soldiers = SoldierTable::new();
+    let ids = IdProbe::install(1);
+    let mut soldiers = SoldierTable::default();
     let mut teams = TeamTable::default();
     let mut graphics = GraphwarGraphicsManager::default();
     let mut entity_effects = GraphwarEntityEffectManager::default();
@@ -277,8 +260,7 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
     // 连续添加 5 名士兵（验证不检查 GameState、不写 LifeState、完整外观继承与顺序）
     for idx in 0..MAX_SOLDIERS_PER_PLAYER {
         let plan = gsm
-            .add_soldier_to_player(
-                &mut bits,
+            .add_soldier_with_managers(
                 &mut soldiers,
                 &mut teams,
                 &mut graphics,
@@ -316,10 +298,9 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
 
     // 第 6 名士兵被 5 人上限拦截，零 id 分配、零事件
     let _ = gsm.take_outbox();
-    let id_before = bits.id_cursor;
+    let id_before = Some(ids.cursor());
     assert!(
-        gsm.add_soldier_to_player(
-            &mut bits,
+        gsm.add_soldier_with_managers(
             &mut soldiers,
             &mut teams,
             &mut graphics,
@@ -328,15 +309,14 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
         )
         .is_none()
     );
-    assert_eq!(bits.id_cursor, id_before);
+    assert_eq!(Some(ids.cursor()), id_before);
     assert!(gsm.take_outbox().is_empty());
 
     // 玩家 501：bot_ 皮肤（长度 >= 4 且以 "bot_" 开头）-> AshEffect
     let _ = teams.add_to_team(501, GraphwarTeam::Team2);
     let _ = graphics.set_skin_graphics(501, "bot_4");
     let bot_soldier = gsm
-        .add_soldier_to_player(
-            &mut bits,
+        .add_soldier_with_managers(
             &mut soldiers,
             &mut teams,
             &mut graphics,
@@ -362,8 +342,7 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
     // 玩家 502：无队伍且皮肤为 "bot"（长度 3 < 4）-> 无 TeamInfo，且仍为 DeathEffect
     let _ = graphics.set_skin_graphics(502, "bot");
     let short_prefix = gsm
-        .add_soldier_to_player(
-            &mut bits,
+        .add_soldier_with_managers(
             &mut soldiers,
             &mut teams,
             &mut graphics,
@@ -395,11 +374,8 @@ fn gsm_request_update_function_matches_three_platform_binary_truth() {
     let func_mgr = GraphwarFunctionManager::new(Rc::clone(&queue), Rc::downgrade(&container));
 
     let mut gsm = new_gsm("Match", GameState::WaitingForFunctions);
-    let mut bits = ManagerBytes {
-        pending_fire: vec![201, 203],
-        ..ManagerBytes::default()
-    };
-    let mut soldiers = SoldierTable::new();
+    gsm.pending_fire = vec![201, 203];
+    let mut soldiers = SoldierTable::default();
     let _ = soldiers.add_soldier(201, 101);
     let _ = soldiers.add_soldier(202, 101);
     let _ = soldiers.add_soldier(203, 102);
@@ -440,7 +416,11 @@ fn gsm_request_update_function_matches_three_platform_binary_truth() {
         "0.25*sin(x",
     );
     assert_eq!(updated, vec![201]);
-    assert_eq!(bits.pending_fire, vec![201, 203], "request_update_function must not modify pending_fire");
+    assert_eq!(
+        gsm.pending_fire,
+        vec![201, 203],
+        "request_update_function must not modify pending_fire"
+    );
     assert_eq!(
         func_mgr.borrow().get_function_text(201).as_deref(),
         Some("0.25*sin(x")
@@ -459,7 +439,6 @@ fn gsm_request_update_function_matches_three_platform_binary_truth() {
             corrected_function: None,
         }]
     );
-    let _ = &mut bits;
 }
 
 // ===========================================================================
@@ -490,40 +469,37 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     let _ = queue.borrow_mut().drain_tags();
 
     let mut gsm = new_gsm("Match", GameState::SynchronizingResults);
-    let mut bits = ManagerBytes {
-        is_server: true,
-        id_cursor: Some(50),
-        shot_results: vec![
-            ShotResult::FunctionResult {
-                owner_id: 201,
+    gsm.is_server = true;
+    let ids = IdProbe::install(50);
+    gsm.shot_results = vec![
+            ShotResult::Path {
+                owner: 201,
                 points: (0..305).map(|i| (i as f64 * 0.01, 1.25)).collect(),
             },
-            ShotResult::FunctionResult {
-                owner_id: 202,
+            ShotResult::Path {
+                owner: 202,
                 points: Vec::new(), // 空点列：有 FunctionActive，无 Explosion EffectInfo
             },
-            ShotResult::ObstacleDestroyed {
-                pos_x: 3.04,
-                pos_y: 1.25,
-                step_index: 304,
+            ShotResult::Obstacle {
+                owner: 201,
+                x: 3.04,
+                y: 1.25,
+                index: 304,
             },
-            ShotResult::EntityHit {
-                entity_id: 301,
-                step_index: 95,
+            ShotResult::Hit {
+                target: 301,
+                index: 95,
             },
-            ShotResult::EntityHit {
-                entity_id: 302, // 未登记 EntityEffect：只写 LifeQueuedDeath，不发 EffectInfo、不分配 id
-                step_index: 150,
+            ShotResult::Hit {
+                target: 302, // 未登记 EntityEffect：只写 LifeQueuedDeath，不发 EffectInfo、不分配 id
+                index: 150,
             },
-        ],
-        ..ManagerBytes::default()
-    };
-    bits.pending_tick_triggers
-        .insert(999, vec![TickTrigger::Custom(7)]);
+    ];
+    gsm.pending_tick_triggers
+        .insert(999, vec![Box::new(|_| panic!("stale trigger"))]);
 
     let now = 1000u32;
     let plan = gsm.execute_results_on_container(
-        &mut bits,
         now,
         &mut func_mgr.borrow_mut(),
         &mut obstacles,
@@ -536,12 +512,12 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     // 1) 旧触发器清空，新 EndTurn = max(1001, 1000 + 120 + 305/30) = 1130
     assert_eq!(plan.end_turn_tick, now + EXECUTION_END_TURN_OFFSET_TICKS + 305 / 30);
     assert_eq!(plan.end_turn_tick, 1130);
-    assert!(!bits.pending_tick_triggers.contains_key(&999));
+    assert!(!gsm.pending_tick_triggers.contains_key(&999));
     assert_eq!(
-        bits.pending_tick_triggers.get(&1130),
-        Some(&vec![TickTrigger::EndTurn])
+        gsm.pending_tick_triggers.get(&1130).map(Vec::len),
+        Some(1)
     );
-    assert!(bits.shot_results.is_empty());
+    assert!(gsm.shot_results.is_empty());
 
     // 2) FunctionActive = now + 60 = 1060；爆炸 = 1060 + 305/30 = 1070（仅 201 非空点列产生）
     assert_eq!(
@@ -575,7 +551,7 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     assert_eq!(plan.effects[1].effect_type, EffectType::Ash);
     assert_eq!(plan.effects[1].start_tick, 1063);
     assert_eq!(
-        bits.id_cursor,
+        Some(ids.cursor()),
         Some(52),
         "missing EntityEffect on 302 must not allocate an id"
     );
@@ -585,7 +561,6 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
 
     // 6) 空 shot_results 时 end_turn_tick == current_tick + 1
     let empty_plan = gsm.execute_results_on_container(
-        &mut bits,
         2000,
         &mut func_mgr.borrow_mut(),
         &mut obstacles,
@@ -596,8 +571,8 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     );
     assert_eq!(empty_plan.end_turn_tick, 2001);
     assert_eq!(
-        bits.pending_tick_triggers.get(&2001),
-        Some(&vec![TickTrigger::EndTurn])
+        gsm.pending_tick_triggers.get(&2001).map(Vec::len),
+        Some(1)
     );
 }
 
@@ -638,7 +613,6 @@ fn pump_server_to_clients(
 #[test]
 fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     let (_srv_container, mut server) = ModuleContainerClientRemoteHost::with_live_server_modules();
-    server.gsm_bits_mut().id_cursor = Some(1);
     server.set_level_rng_seed([0x2Au8; 32]);
     get_mod::<GraphwarTickHandler>(server.modules())
         .borrow_mut()
@@ -646,6 +620,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
 
     let (_c1_container, mut client1) = ModuleContainerRemoteHost::with_default_modules();
     let (_c2_container, mut client2) = ModuleContainerRemoteHost::with_default_modules();
+    let _ids = IdProbe::install(1);
 
     // -----------------------------------------------------------------------
     // Stage 1: TickRequest + Setup + Two client connections join (NewConnectionRequest -> NewConnection)
@@ -674,7 +649,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             QueuedEvent::NewConnection { connection_id: 20 },
         ]
     );
-    // Deliver NewConnection to server GSM (admits both connections and populates gsm_bits.players)
+    // Deliver NewConnection to server GSM (admits both connections and populates gsm_gsm.players)
     // and to each client's S2C handler (converts NewConnection -> ConnectedToServer).
     assert_eq!(
         server.handle_server_new_connection(10),
@@ -684,7 +659,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         server.handle_server_new_connection(20),
         vec![Event::GameStateInfo, Event::GameNameInfo]
     );
-    assert_eq!(server.gsm_bits().players, vec![10, 20]);
+    assert_eq!(server.game_state_manager().borrow().players, vec![10, 20]);
 
     client1
         .dispatch_graphwar_event(queued_event_to_graphwar_event(&join_events[0]).unwrap())
@@ -755,7 +730,12 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .unwrap();
     // Clear the removed soldier from removed_entities (simulating server entity_removed subscription)
     // and remove from SoldierTable so setup_and_start_game gate stays clean.
-    let removed_sid = server.gsm_bits_mut().removed_entities.pop().unwrap();
+    let removed_sid = server
+        .game_state_manager()
+        .borrow_mut()
+        .removed_entities
+        .pop()
+        .unwrap();
     assert_eq!(Some(&removed_sid), candidates.last());
     assert!(soldiers.borrow_mut().handle_entity_removed_event(removed_sid).is_empty());
     assert_eq!(soldiers.borrow().owner_of(removed_sid), None);
@@ -797,7 +777,14 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             GraphwarEvent::RemovePlayerRequest(RemovePlayerRequestEvent { player_id: 11 }),
         )
         .unwrap();
-    assert_eq!(server.gsm_bits_mut().removed_entities.pop(), Some(11));
+    assert_eq!(
+        server
+            .game_state_manager()
+            .borrow_mut()
+            .removed_entities
+            .pop(),
+        Some(11)
+    );
     {
         let pm = get_mod::<GraphwarPlayerManager>(server.modules());
         let _ = pm.borrow_mut().handle_entity_removed_event(11);
@@ -939,8 +926,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(client1.modules())
             .borrow()
-            .room
-            .room_name,
+            .game_name,
         "Wave4 Live A"
     );
     assert_eq!(
@@ -1021,7 +1007,10 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .borrow()
         .connection_of(active_player)
         .unwrap();
-    assert_eq!(server.gsm_bits().pending_fire, vec![active_soldier]);
+    assert_eq!(
+        server.game_state_manager().borrow().pending_fire,
+        vec![active_soldier]
+    );
 
     // -----------------------------------------------------------------------
     // Stage 5: UpdateFunction -> Fire -> fire_functions -> SynchronizingResults
@@ -1068,8 +1057,11 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             .game_state(),
         GameState::SynchronizingResults
     );
-    assert_eq!(server.gsm_bits().sync_waiting, vec![10, 20]);
-    assert!(!server.gsm_bits().shot_results.is_empty());
+    assert_eq!(
+        server.game_state_manager().borrow().sync_waiting,
+        vec![10, 20]
+    );
+    assert!(!server.game_state_manager().borrow().shot_results.is_empty());
 
     let fire_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
     assert!(fire_events.iter().any(|e| matches!(
@@ -1117,7 +1109,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         let gsm_rc = get_mod::<GraphwarGameStateManager>(client1.modules());
         let state = gsm_rc.borrow().game_state();
         let mut g = gsm_rc.borrow_mut();
-        g.handle_function_points(client1.gsm_bits_mut(), state, active_soldier)
+        g.handle_function_points(state, active_soldier)
     };
     assert_eq!(c1_ack, Some(Event::FunctionsCalculated));
 
@@ -1130,7 +1122,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}),
         )
         .unwrap();
-    assert_eq!(server.gsm_bits().sync_waiting, vec![20]);
+    assert_eq!(server.game_state_manager().borrow().sync_waiting, vec![20]);
     assert_eq!(server.execute_results_triggers, 0);
 
     server
@@ -1139,7 +1131,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}),
         )
         .unwrap();
-    assert!(server.gsm_bits().sync_waiting.is_empty());
+    assert!(server.game_state_manager().borrow().sync_waiting.is_empty());
     assert_eq!(server.execute_results_triggers, 1);
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(server.modules())
@@ -1149,8 +1141,13 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     );
     let expected_end_turn = 600 + EXECUTION_END_TURN_OFFSET_TICKS + (srv_pts.len() as u32) / 30;
     assert_eq!(
-        server.gsm_bits().pending_tick_triggers.get(&expected_end_turn),
-        Some(&vec![TickTrigger::EndTurn])
+        server
+            .game_state_manager()
+            .borrow()
+            .pending_tick_triggers
+            .get(&expected_end_turn)
+            .map(Vec::len),
+        Some(1)
     );
 
     let exec_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
@@ -1230,7 +1227,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
 
     let dc_plan = server.handle_server_connection_removed(20);
     assert_eq!(dc_plan.events, vec![Event::EntityRemoved]);
-    assert_eq!(server.gsm_bits().players, vec![10]);
+    assert_eq!(server.game_state_manager().borrow().players, vec![10]);
     let dc_broadcasts = pump_server_to_clients(&mut server, &mut [&mut client1]);
     assert_eq!(dc_broadcasts, vec![QueuedEvent::EntityRemoved { entity_id: p2 }]);
 
@@ -1270,5 +1267,8 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             .borrow()
             .time_mode
     );
-    assert_eq!(server.gsm_bits().lock, client1.gsm_bits().lock);
+    assert_eq!(
+        server.game_state_manager().borrow().lock,
+        client1.game_state_manager().borrow().lock
+    );
 }

@@ -682,7 +682,7 @@ fn plane_draw_live_functions_comet_fade_axis_mode_and_disconnect_clear() {
     let modules = gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules(queue);
     let functions = modules.borrow().get_module::<GraphwarFunctionManager>().unwrap();
     let mut func_mgr = functions.borrow_mut();
-    let mut soldiers = SoldierTable::new();
+    let mut soldiers = SoldierTable::default();
     let mut colors = GraphwarColorManager::default();
     let mut modes = GraphwarModeManager::with_modes(
         AxisMode::EveryFive,
@@ -997,7 +997,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     let mut graphics = GraphwarGraphicsManager::default();
     let mut names = GraphwarNameManager::default();
     let mut colors = GraphwarColorManager::default();
-    let mut soldiers = SoldierTable::new();
+    let mut soldiers = SoldierTable::default();
     let mut turns = GraphwarTurnManager::default();
     let mut tick_handler = GraphwarTickHandler::default();
     tick_handler.set_elapsed_time(std::time::Duration::ZERO);
@@ -1307,7 +1307,7 @@ fn function_input_ready_submit_process_editable_gating_and_fx_button_sync() {
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let pos_mgr = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
     pos_mgr.borrow().set_position(10, [1.0, 2.5, 0.8]);
-    let mut soldiers = SoldierTable::new();
+    let mut soldiers = SoldierTable::default();
     soldiers.add_soldier(10, 1);
     soldiers.add_soldier(20, 2);
     let mut teams = GraphwarTeamManager::default();

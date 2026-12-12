@@ -78,22 +78,12 @@
 //! `mov %r12,0x30(%rsp)`（`+0x08` = `0x8000…`）、`mov %ebp,0x48(%rsp)`（`+0x20` = 那个 `conn`）。
 //!
 //! ⇒ 语义：**一个连接的最后一条玩家记录被删掉时，替它发一条 `ConnectionRemoved`(6)**。
-//! 这是"玩家没了 ⇒ 连接也该收摊"的唯一发起处（`player_manager` 是**唯一**构造 (6) 的
-//! 业务模块之一，另一处是 `server_connection_handler` 自己转发，见 `docs/09-network.md`）。
 //!
-//! ⚠️ `ConnectionRemoved` 的载荷里 `+0x08` 那 24 字节是什么，**不在本模块**：
-//! 消费者 `game_state_manager::handle_connection_removed_event` 只读 `+0x20` 的 u32
-//! （=`connection_id`），`server_connection_handler` 那边把 `+0x08` 当 `String` 用
-//! 并用 `0x8000_0000_0000_0000` 当 `None` 哨兵。本模块级联时写的就是那个哨兵
-//! ⇒ 只陈述"该字段在这里恒为哨兵值"，语义列**未知**。
-//!
-//! ## 5. 未确定
-//!
-//! * `ConnectionRemoved` 载荷 `+0x08` 那 24 字节的语义（§4 末）。
-//! * `handle_entity_removed_event` 的 `entity id` 与 `player_id` 是不是同一个 id 空间：
-//!   代码把 `event+8` 当作本表 key 用，属于**同一 id** 的直接推论；但事件名里叫
-//!   `entity`，`docs/10` §13.5 记过"玩家没了 ⇒ 他的士兵各发一条 `entity_removed`"，
-//!   两件事只能靠"这张表的 key 是 player_id"这一条串起来 ⇒ **推断**。
+//! 〔逐位〕`tools/manager_sync_oracle.py` 在 Linux 0x3d3630 中处理实体移除，
+//! 发出 6 的分支由 0x504500 序列化为带 `connection_id` 和 `reason: null` 的报文。
+//! 〔观测〕+8 存 `Option<String>`，本分支写 None。+32 是被移除玩家的连接号。
+//! 在 `tools/room_cycle_oracle.py` 中，玩家 70 属于连接 11，玩家 73 属于连接 12。
+//! 第 4 项和第 5 项都通过共享队列订阅 5、14。二者及第 7 项的派发顺序由桶序决定。
 
 use crate::events::Event;
 
@@ -184,6 +174,14 @@ impl ConnectionRemoved {
     }
 }
 
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::weak_caller::WeakCaller;
+
 /// `GraphwarPlayerManager` 的可判定状态：一张 `player_id → connection_id` 表。
 ///
 /// # 事件流（任务 40 补，`wired` 的第二件）
@@ -199,37 +197,63 @@ impl ConnectionRemoved {
 ///
 /// 发方向两条，与本模块文档 §3/§4 的 `逐位` 结论一致：`PlayerInfo`(13)（`add_player` 与
 /// `send_all_info_events`）、`ConnectionRemoved`(6)（`handle_entity_removed_event` 的级联）。
-/// 发件箱只记判别值，载荷仍由 [`PlayerInfo`] / [`ConnectionRemoved`] 返回。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[repr(C)]
+#[derive(Debug, Clone, Default)]
 pub struct GraphwarPlayerManager {
-    /// `HashMap<u32, u32>`（`self + 0x18`，开局按桶序取键）。
+    self_weak: Weak<RefCell<Self>>,
+    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    container: Weak<RefCell<GraphwarModuleContainer>>,
     pub players: std::collections::HashMap<u32, u32>,
-    /// 订阅名（`new` 的两条，顺序 = 调用序，`观测`）。
-    pub subscribed: Vec<&'static str>,
-    /// 发件箱（判别值；载荷见 [`PlayerInfo`] / [`ConnectionRemoved`]）。
-    pub outbox: Vec<Event>,
 }
 
-impl Default for GraphwarPlayerManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+const _: () = {
+    assert!(std::mem::size_of::<GraphwarPlayerManager>() == 72);
+    assert!(std::mem::offset_of!(GraphwarPlayerManager, players) == 0x18);
+};
 
 impl GraphwarPlayerManager {
-    /// 新建空管理器 + 订阅 [`SUBSCRIPTIONS`] 那两条（原版 `new` 的同一件事）。
-    pub fn new() -> Self {
-        Self {
-            players: std::collections::HashMap::new(),
-            subscribed: SUBSCRIPTIONS.iter().map(|s| s.name).collect(),
-            outbox: Vec::new(),
-        }
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                self_weak: weak.clone(),
+                event_queue,
+                container,
+                players: Default::default(),
+            })
+        });
+        let replay = WeakCaller::new(Rc::downgrade(&manager));
+        let removed = replay.clone();
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
+                replay.clone().call_0(|m| {
+                    m.send_all_info_events();
+                });
+            })
+        );
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+                removed.clone().call(
+                    |m, event| {
+                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+                            panic!()
+                        };
+                        m.handle_entity_removed_event(entity_id);
+                    },
+                    event,
+                );
+            })
+        );
+        manager
     }
 
     /// `add_player(player_id, connection_id)`：写表 + 发一条 (13)。
     pub fn add_player(&mut self, player_id: u32, connection_id: u32) -> PlayerInfo {
         self.players.insert(player_id, connection_id);
-        self.outbox.push(Event::PlayerInfo);
+        self.event_queue.borrow_mut().add_event(QueuedEvent::PlayerInfo { player_id, connection_id });
         PlayerInfo { player_id, connection_id }
     }
 
@@ -237,9 +261,7 @@ impl GraphwarPlayerManager {
     ///
     /// 返回值 = 重播出去的载荷（顺序 = 原版 `HashMap` 迭代序，依赖进程的哈希键）。
     pub fn handle_new_connection_event(&mut self) -> Vec<PlayerInfo> {
-        let events = self.send_all_info_events();
-        self.outbox.extend(events.iter().map(|_| Event::PlayerInfo));
-        events
+        self.send_all_info_events()
     }
 
 
@@ -249,9 +271,17 @@ impl GraphwarPlayerManager {
     pub fn send_all_info_events(&self) -> Vec<PlayerInfo> {
         self.players
             .iter()
-            .map(|(player_id, connection_id)| PlayerInfo {
-                player_id: *player_id,
-                connection_id: *connection_id,
+            .map(|(&player_id, &connection_id)| {
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(QueuedEvent::PlayerInfo {
+                        player_id,
+                        connection_id,
+                    });
+                PlayerInfo {
+                    player_id,
+                    connection_id,
+                }
             })
             .collect()
     }
@@ -263,19 +293,20 @@ impl GraphwarPlayerManager {
         if still_here {
             None
         } else {
-            self.outbox.push(Event::ConnectionRemoved);
+            self.event_queue.borrow_mut().add_event(QueuedEvent::ConnectionRemoved { connection_id: conn, reason: None });
             Some(ConnectionRemoved { connection_id: conn })
         }
     }
 
     /// 取走发件箱。
     pub fn take_outbox(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.outbox)
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue.borrow_mut().drain_tags()
     }
 
     /// 发件箱里有几条。
     pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
+        self.event_queue.borrow().len()
     }
 
     /// 查某玩家的连接 id。
@@ -321,7 +352,7 @@ mod inline_tests {
 
     #[test]
     fn cascade_only_on_last_player_of_connection() {
-        let mut m = GraphwarPlayerManager::new();
+        let mut m = GraphwarPlayerManager::default();
         m.add_player(1, 100);
         m.add_player(2, 100);
         m.add_player(3, 200);
@@ -341,23 +372,48 @@ mod inline_tests {
 
     // ---- 任务 40：事件流（订阅方向 + 发方向）----
 
-    /// 订阅方向：`new` 之后 `subscribed` 就是 `0x455410` 里那两条（顺序 = 调用序）。
     #[test]
     fn new_registers_the_two_observed_subscriptions() {
-        let m = GraphwarPlayerManager::new();
-        assert_eq!(m.subscribed, vec!["new_connection_event", "entity_removed_event"]);
-        assert_eq!(m.subscribed.len(), SUBSCRIPTIONS.len());
-        assert_eq!(GraphwarPlayerManager::default().subscribed, m.subscribed);
-        assert_eq!(m.outbox_len(), 0);
+        let q = Rc::new(RefCell::new(GraphwarEventQueue::default()));
+        let mut h = GraphwarEventHandler::with_queue(q.clone());
+        let m = GraphwarPlayerManager::new(&mut h, q.clone(), Weak::new());
+        for sub in SUBSCRIPTIONS {
+            assert_eq!(h.subscriber_count(sub.name), 1);
+        }
+        assert_eq!(m.borrow().outbox_len(), 0);
+        m.borrow_mut().add_player(91, 400);
+        q.borrow_mut()
+            .add_event(QueuedEvent::EntityRemoved { entity_id: 91 });
+        assert_eq!(
+            q.borrow_mut().pop_entry(),
+            Some(QueuedEvent::PlayerInfo {
+                player_id: 91,
+                connection_id: 400
+            })
+        );
+        h.process_next_event().unwrap();
+        assert_eq!(
+            q.borrow_mut().pop_entry(),
+            Some(QueuedEvent::ConnectionRemoved {
+                connection_id: 400,
+                reason: None
+            })
+        );
+        drop(m);
+        q.borrow_mut()
+            .add_event(QueuedEvent::NewConnection { connection_id: 15 });
+        h.process_events();
+        assert!(q.borrow().is_empty());
     }
 
     /// 发方向：写表 → `PlayerInfo`(13)；级联 → `ConnectionRemoved`(6)。
     #[test]
     fn outbox_tracks_the_two_emitters() {
-        let mut m = GraphwarPlayerManager::new();
+        let mut m = GraphwarPlayerManager::default();
         m.add_player(1, 100);
-        assert_eq!(m.outbox, vec![Event::PlayerInfo]);
-        assert_eq!(m.outbox[0].wire_tag(), EVENT_PLAYER_INFO);
+        let events = m.take_outbox();
+        assert_eq!(events, vec![Event::PlayerInfo]);
+        assert_eq!(events[0].wire_tag(), EVENT_PLAYER_INFO);
         // 同连接还有一个人 ⇒ 删掉一个**不**级联 ⇒ 不发件箱
         m.add_player(2, 100);
         let _ = m.take_outbox();
@@ -368,17 +424,18 @@ mod inline_tests {
             m.handle_entity_removed_event(2),
             Some(ConnectionRemoved { connection_id: 100 })
         );
-        assert_eq!(m.outbox, vec![Event::ConnectionRemoved]);
-        assert_eq!(m.outbox[0].wire_tag(), EVENT_CONNECTION_REMOVED);
+        let events = m.take_outbox();
+        assert_eq!(events, vec![Event::ConnectionRemoved]);
+        assert_eq!(events[0].wire_tag(), EVENT_CONNECTION_REMOVED);
         // 不存在的 id ⇒ 不发
         assert_eq!(m.handle_entity_removed_event(9), None);
-        assert_eq!(m.outbox_len(), 1);
+        assert_eq!(m.outbox_len(), 0);
     }
 
     /// `new_connection_event` 的处理 = 整表重播（跳板 `0x4553d0` → `0x455160`）。
     #[test]
     fn new_connection_replays_the_whole_table() {
-        let mut m = GraphwarPlayerManager::new();
+        let mut m = GraphwarPlayerManager::default();
         m.add_player(1, 100);
         m.add_player(2, 100);
         let _ = m.take_outbox();
@@ -388,7 +445,11 @@ mod inline_tests {
         assert_eq!(replayed[1], PlayerInfo { player_id: 2, connection_id: 100 });
         assert_eq!(replayed[0], PlayerInfo { player_id: 1, connection_id: 100 });
         assert_eq!(m.outbox_len(), 2, "重播也要进发件箱");
-        assert!(m.outbox.iter().all(|e| e.wire_tag() == EVENT_PLAYER_INFO));
+        assert!(
+            m.take_outbox()
+                .iter()
+                .all(|e| e.wire_tag() == EVENT_PLAYER_INFO)
+        );
         assert_eq!(m.connection_of(1), Some(100), "重播不改表");
     }
 }

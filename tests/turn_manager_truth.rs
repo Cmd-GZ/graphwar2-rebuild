@@ -429,7 +429,10 @@ fn server_start_publishes_native_prefix_once_without_flushing_the_callers_buffer
         }
         let plan = host.execute_start_game();
         assert_eq!(plan.pending_fire, step.current[1]);
-        assert_eq!(host.gsm_bits().pending_fire, plan.pending_fire);
+        assert_eq!(
+            host.game_state_manager().borrow().pending_fire,
+            plan.pending_fire
+        );
         let end = step.events.iter().position(|e| e[0] == 30).unwrap();
         // Events after GameStateInfo come from the native new-connection callbacks.
         if staged {

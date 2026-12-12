@@ -640,8 +640,8 @@ fn read_of<M: 'static, T, F: FnOnce(&M) -> T>(
 }
 
 /// **每局一次**：把原版 `GraphwarGameClient::new` 注册的 22 个模块里，除
-/// `GraphwarTurnManager`（由 [`register_fresh_online_turn_manager`] 单独做）与两个
-/// 有理由不做的（见 [`OnlineModules::skipped`]）之外，全部换成新实例。
+/// `GraphwarTurnManager`（由 [`register_fresh_online_turn_manager`] 单独做）与连接槽
+/// （见 [`OnlineModules::skipped`]）之外，全部换成新实例。
 ///
 /// 顺序 = 原版注册序（`add_module` 进的是 `HashMap`，顺序本身无语义；照抄是为了可核对）。
 /// 每一项都记"改前 / 改后"的状态量 —— 这就是"残留到底存不存在"的可复算读数。
@@ -684,7 +684,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // `player_id → connection_id`。演示装配灌了 2 个演示玩家 ⇒ 这是最直接的残留。
     {
         let before = read_of::<GraphwarPlayerManager, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, GraphwarPlayerManager::new());
+        let ok = rereg(&container, GraphwarPlayerManager::default());
         let after = read_of::<GraphwarPlayerManager, _, _>(&container, |m| m.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarPlayerManager", before, after, ok });
     }
@@ -692,7 +692,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // ---- ⑤ GraphwarSoldierManager（`new` 0x455760）--------------------------------------
     {
         let before = read_of::<SoldierTable, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, SoldierTable::new());
+        let ok = rereg(&container, SoldierTable::default());
         let after = read_of::<SoldierTable, _, _>(&container, |m| m.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarSoldierManager", before, after, ok });
     }
@@ -732,7 +732,20 @@ fn register_fresh_online_match_modules() -> OnlineModules {
         }
     }
 
-    // ---- ⑦ GraphwarGameStateManager —— **不重建**，见 out.skipped ------------------------
+    {
+        use crate::game::GraphwarGameStateManager;
+        let count = |g: &GraphwarGameStateManager| i64::from(g.turn_count);
+        let before = read_of::<GraphwarGameStateManager, _, _>(&container, count);
+        let fresh = bus.borrow().wiring().fresh_game_state();
+        container.borrow_mut().add_module(fresh);
+        let after = read_of::<GraphwarGameStateManager, _, _>(&container, count);
+        out.resets.push(ModuleReset {
+            name: "GraphwarGameStateManager",
+            before,
+            after,
+            ok: after == Some(0),
+        });
+    }
 
     // ---- ⑧ GraphwarFunctionManager（`new` 0x5236e0：**0 条 subscribe**，正面证据）-------
     // 两张都是"本局函数"：真布局（32 B）+ 我方函数槽表。
@@ -879,17 +892,11 @@ fn register_fresh_online_match_modules() -> OnlineModules {
         out.resets.push(ModuleReset { name: "GraphwarRankManager", before, after, ok });
     }
 
-    // ---- ② 与 ⑦ 的"不重建"登记（位置在台账里不参与排序，这里集中写一次）-----------------
+    // 第 2 槽的演示标记不持有连接状态。
     out.skipped.push((
         "GraphwarClientConnectionHandler",
         "我方这一槽是 unit 标记 `ClientConnectionHandlerSlot`（档位 layout），没有状态可残留；\
          原版那台的状态是连接级（订 connected_to_server_event / tick_event），一局一连接",
-    ));
-    out.skipped.push((
-        "GraphwarGameStateManager",
-        "容器里装的是 `game::Match`（我方近似），不是原版 `graphwar_game_state_manager` 的实例；\
-         `Match::new` 要 `RoomState` + 障碍 + 士兵 + tick 基准，拿空 room 重建等于发明数据 ⇒ \
-         留给管 `src/game.rs` / `src/graphwar_game_state_manager.rs` 的那条线（`docs/06-verification.md` (6-165.5)）",
     ));
 
     out
@@ -1506,24 +1513,19 @@ mod tests {
             "重建集合 ∪ 跳过集合必须与原版 22 型逐一对应"
         );
         assert_eq!(modules.ok_count(), rebuilt, "每一台重建后都必须能按类型取回：{:?}", modules);
-        // 跳过的只许是那两个有理由的（理由见 `OnlineModules::skipped` 的写入处）。
-        let skipped_names: Vec<&str> = modules.skipped.iter().map(|(n, _)| *n).collect();
-        assert_eq!(
-            skipped_names,
-            vec!["GraphwarClientConnectionHandler", "GraphwarGameStateManager"],
-            "跳过的两个必须是这两个（其余 20 型全部重建）"
-        );
+        let skipped_names: Vec<_> = modules.skipped.iter().map(|(n, _)| *n).collect();
+        assert_eq!(skipped_names, ["GraphwarClientConnectionHandler"]);
         // 顺序 = 原版注册序（`add_module` 进 HashMap，顺序无语义；照抄是为了可核对）。
         let names: Vec<&str> = modules.resets.iter().map(|r| r.name).collect();
         assert_eq!(names.first(), Some(&"GraphwarTickHandler"));
         assert_eq!(names.last(), Some(&"GraphwarRankManager"));
         // 原版注册序里 `TurnManager` 是**第 13** 条（`0x517cc9`，见 §165.2 的表）；
-        // 跳过的那两个（`ClientConnectionHandler` = 第 2 条、`GameStateManager` = 第 7 条）
+        // 第 2 槽只保留演示标记。
         // 都在它前面 ⇒ 重建列表里的下标 = 13 − 1 − 2 = **10**。这条同时钉住了"顺序照抄"。
         assert_eq!(
             names.iter().position(|n| *n == "GraphwarTurnManager"),
-            Some(10),
-            "#13 = TurnManager（原版注册序；前面跳过 2 条 ⇒ 下标 10）"
+            Some(11),
+            "#13 之前仅跳过第 2 槽"
         );
     }
 
@@ -1574,7 +1576,7 @@ mod tests {
         assert_eq!(count(Wired::TeamManager), Some(2), "演示队伍 2 条");
         assert_eq!(count(Wired::TurnManager), Some(2), "演示回合表 2 个玩家（同时回合支把整表返回）");
 
-        // ② 局开始：22 型里能做的 20 型全部换成新的
+        // ② 局开始：给第 2 槽以外的 21 型换上新实例
         let modules = register_fresh_online_match_modules();
         let _ = register_fresh_online_turn_manager();
         assert_eq!(modules.ok_count(), modules.resets.len(), "全部取回成功：{:?}", modules);

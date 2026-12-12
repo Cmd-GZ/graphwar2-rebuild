@@ -27,7 +27,7 @@ use graphwar_player_manager::*;
 #[test]
 fn four_methods_not_three() {
     // 四个方法都在这里被点名（编译期即证明它们存在）。
-    let mut m = GraphwarPlayerManager::new();
+    let mut m = GraphwarPlayerManager::default();
     let e = m.add_player(1, 2);
     let all = m.send_all_info_events();
     assert_eq!(all.len(), 1);
@@ -65,7 +65,7 @@ fn player_info_is_two_u32() {
 /// `add_player` 写的是 `player_id → connection_id`，并向 (13) 广播同两个数。
 #[test]
 fn add_player_writes_the_table() {
-    let mut m = GraphwarPlayerManager::new();
+    let mut m = GraphwarPlayerManager::default();
     let e = m.add_player(7, 100);
     assert_eq!((e.player_id, e.connection_id), (7, 100));
     assert_eq!(m.connection_of(7), Some(100));
@@ -77,7 +77,7 @@ fn add_player_writes_the_table() {
 /// 级联：**该连接的最后一个人**被删掉时才发 `ConnectionRemoved`(6)。
 #[test]
 fn cascade_only_when_connection_is_empty() {
-    let mut m = GraphwarPlayerManager::new();
+    let mut m = GraphwarPlayerManager::default();
     m.add_player(1, 100);
     m.add_player(2, 100);
     m.add_player(3, 200);

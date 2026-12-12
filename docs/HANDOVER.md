@@ -28,15 +28,15 @@
 
      - **电脑玩家**。客户端按玩家派发任务和接收结果，按士兵取出种群。两种搜索的源码、受控时钟与熵、多轮评分和返回值见 [06-verification.md](06-verification.md) §16、§17。首次返回只保存胜者。最低档按钮发送的是 3 代，传入 0 代会触发空种群边界。
 
-     - **台账**。`F1 = 422/527 (80.1%)`，B `422/426 (99.1%)`，`M1_strict = 417/527 (79.1%)`，R6 `312/527 (59.2%)`。`F2 = 5, F3 = 100, F4 = 0`。分母外 `real-missing = 0/132`。分母与审计范围见 [00-status.md](00-status.md)。
+     - **台账**。`F1 = 422/527 (80.1%)`，B `422/426 (99.1%)`，`M1_strict = 420/527 (79.7%)`，R6 `312/527 (59.2%)`。`F2 = 5, F3 = 100, F4 = 0`。分母外 `real-missing = 0/132`。分母与审计范围见 [00-status.md](00-status.md)。
    - **1.2 Wave 1–4 全部批次均已完成落地**：`client/scenes/main.tscn`（及共 20 份 `.tscn` / 44 份 `views/*.gd`）均为原版字节，全部 15 个界面/弹窗、5 绘制器、输入框与四模式 60 Hz 运行时由活体 Rust 控制器驱动，`client/src/` **0 份仿制 GDScript**（C-15 已关闭）。
-     - **实体编号**。在线取号统一走 `GraphwarIdMaker`。校验指定的原版计数起点可设置 `ManagerBytes::id_cursor`。靶子创建、原版十处内联取号与预加载边界见 [06-verification.md](06-verification.md) §22。
+     - **实体编号**。在线取号统一走 `GraphwarIdMaker`。测试线程可用 `IdProbe::install` 指定原版计数起点。靶子创建、原版十处内联取号与预加载边界见 [06-verification.md](06-verification.md) §22。
 
-     - **实际客户端**。`GraphwarGameClient::new` 和 `tick` 已从 F2 移入 F1，`process` 已回到同名类型。原版 22 槽和 69 条订阅的机器码结果在 `fixtures/game_client_truth.jsonl`。按 [管理器台账](161-manager-gaps.md) 补余下 11 条，避免同一事件被旧的外层分派和模块回调重复处理。
+     - **实际客户端**。原版 22 槽和 69 条订阅已接回，机器码依据见 `fixtures/game_client_truth.jsonl`。原版第 4、5、7 槽和 18 条房间轨迹见 [06-verification.md](06-verification.md) §21、§23。不要恢复已删除的手工移除或 Tick 分发，否则会重复执行。
 
    - **1.3 后续工作焦点**：P1 客户端切换与活体服务端 `EntityRemoved` GSM 接线均已收官；下一步聚焦下述 **P2（剩余 F2 的源码边界、管理器的真实调用链）**、**P3（需 Windows 宿主机/真机的少量开放冲突）** 与 **P4（179 条无真名函数与攻略手册剩余 `[推断]`/`[未知]` 证据补全）**。
    - **1.4 质量准入纪律**：F1 地址审计已清账（`fake=0`、`move=0`、类型不一致 0）；不据此消除真实源码缺口。函数边界与片段模型以 `fixtures/function_coverage.tsv` 的逐行判词为准。
-2. **P2 — 补齐剩余函数边界与接线**：最大两条缺边界函数 `handle_client_remote_event`（Linux `0x3dee00`，80 锚，74/74 C2S + `tools/client_remote_dispatch_oracle.py` 177 条 Unicorn 机器码对拍，含 `is_leader` `0x3e5910`）与 `game_server_thread`（`0x4500c0`，54 锚），以及 GSM 全套容器生命周期（GSM 达 32/33 F1，且活体服务端 `fanout_server_entity_removed`/`drain_events` 已接入 `handle_entity_removed_event` 并在 `tests/wave4_slice3a_truth.rs` 完成顺序/同时双模式断线死亡特效与自动开火实局验证）、`QueuedEvent` tag 5/6/10 载荷、`GraphwarBackend::process`（`0x515dc0`）、`GraphwarGameClient::process`（`0x518400`）、`GraphwarTurnManager::get_end_of_turn_tick`（`0x462ec0`）、`GraphwarClientConnectionHandler::new`（`0x4599f0`）与 `ButtonManager::new`（`0x3aae60`/`0x3b70b0`）**均已落码升至 F1**。`0x3f11e0` 的 42 张全图、关卡两重重试与容器弱查找已复核，见 [06-verification.md](06-verification.md) §11。`0x4be3e0` 局部刷新与 `0x4be6e0` 视角已按 §12 核对。依据 `fixtures/function_coverage.tsv` 的全量 `na` 列，换回合 `0x463da0` 及生命与队伍的弱订阅已核对，见 [06-verification.md](06-verification.md) §13、§18。函数键管理器 `0x3f0270` 与回调 `0x3f06b0` 已接入真实场景，见 §19。F2 中仍有 `GraphwarGameClient` 的 `0x517690` 和 `0x518240`，以及待核定具体归属的设置页与特效入口。旧台账的七个节点排除见 C-20。tag 35/37/36 载荷发布、GSM tag 44/56、tick 收尾及连接/聊天生命周期后续动作均已接入活体服务端，勿按旧清单重复实现（见 [161-manager-gaps.md](161-manager-gaps.md) §3–4）。管理器槽位接线状态以 [161-manager-gaps.md](161-manager-gaps.md) 为准。两侧远端入口矩阵见 `fixtures/remote_dispatch_entries.tsv`（复跑 `.reference/venv/bin/python tools/remote_dispatch_audit.py --check`）。
+2. **P2 — 剩余函数边界和接线**。当前 F2 的 5 行为标准库实例 `0x3caa20` 和待核实的设置页 `0x4d1f10/0x4d2600/0x4d2f70`、特效入口 `0x4e2d50`。原版 `0x3dee00`、`0x3e2830`、`0x4500c0` 和 `0x517690` 已有对应实现，见 [管理器台账](161-manager-gaps.md) 及 `fixtures/remote_dispatch_entries.tsv`。服务端连接表与实时流、战役设置与默认开局的调用边界仍需逐个核对。旧台账的七个节点排除见 C-20。
 3. **P3 — 解决跨平台与机制冲突**：按 [CONFLICTS.md](CONFLICTS.md) 收口剩余开放冲突（当前主缺口为 **C-12 Windows 宿主机超越函数复跑**，以及需真机/长期取证的 C-06/C-08/C-10/C-13；**C-01/C-02/C-03/C-04/C-05/C-07/C-09/C-11/C-15/C-16/C-17/C-18/C-19 均已关闭**）。
 4. **P4 — 符号命名与手册证据补全**：179 个无真名可归属函数与 `docs/guide/` 剩余的推断/未知条目（需补真机样本或运行时观测，单纯重读反汇编收益极低）。
 

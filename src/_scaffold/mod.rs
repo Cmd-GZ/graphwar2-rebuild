@@ -160,6 +160,9 @@ pub mod replay_inflate;
 // `cargo test` 直接测。Wave 4 Slice 3A 已退役 `replay_meta_class`（实时 `LiveReplayScreenControl` 已接管）。
 pub mod replay_meta;
 pub mod replaydiff;
+pub mod id_probe;
+pub mod offline_events;
+
 pub mod rng;
 
 pub mod turn_probe;

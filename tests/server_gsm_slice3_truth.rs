@@ -31,7 +31,7 @@ use gw2_rebuild::graphwar_game_server::{
     SERVER_STOP_LOG_MSG,
 };
 use gw2_rebuild::graphwar_game_state_manager::{
-    ManagerBytes, TickTrigger, ENDING_TO_SETUP_DELAY_TICKS,
+    ENDING_TO_SETUP_DELAY_TICKS,
 };
 use gw2_rebuild::graphwar_level_manager::{
     GraphwarLevelManager, C04_TARGET_RESET_FLAGS, C04_TARGET_RESET_LEVELS, LEVELS, LEVEL_COUNT,
@@ -47,22 +47,14 @@ use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, TeamTable};
 use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
-use gw2_rebuild::server::RoomState;
+use gw2_rebuild::_scaffold::id_probe::IdProbe;
 use gw2_rebuild::turnstate::GameState;
 
-fn default_room(name: &str, state: &str) -> RoomState {
-    RoomState {
-        room_name: name.into(),
-        game_state: state.into(),
-        axis_mode: "EveryUnit".into(),
-        function_mode: "NormalFunction".into(),
-        turn_mode: "SequentialTurns".into(),
-        time_mode: "Timer1m".into(),
-    }
-}
-
 fn new_gsm(name: &str, state: &str) -> GraphwarGameStateManager {
-    GraphwarGameStateManager::new(default_room(name, state), Vec::new(), Vec::new(), (0, 0))
+    let mut gsm = GraphwarGameStateManager::default();
+    gsm.game_name = name.into();
+    gsm.state = GameState::from_str(state).unwrap();
+    gsm
 }
 
 // ===========================================================================
@@ -153,13 +145,10 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
 
         // Run full execute_setup_level against fresh managers
         let mut gsm = new_gsm("Graphwar Game", "Setup");
-        let mut bits = ManagerBytes {
-            is_server: true,
-            ..ManagerBytes::default()
-        };
-        let mut players = GraphwarPlayerManager::new();
+        gsm.is_server = true;
+        let mut players = GraphwarPlayerManager::default();
         let mut teams = TeamTable::default();
-        let mut soldiers = SoldierTable::new();
+        let mut soldiers = SoldierTable::default();
         let mut targets = GraphwarTargetManager::default();
         let mut life = LifeState::default();
         let mut entity_effects = GraphwarEntityEffectManager::default();
@@ -183,7 +172,6 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
             &key,
             1,
             &mut gsm,
-            &mut bits,
             &mut players,
             &mut teams,
             &mut soldiers,
@@ -196,12 +184,12 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
         )
         .expect("execute_setup_level must succeed");
 
-        assert_eq!(gsm.room.room_name, format!("Level {i}"));
+        assert_eq!(gsm.game_name, format!("Level {i}"));
         assert_eq!(exec.human_soldier_ids.len(), setup.soldiers as usize);
         assert_eq!(exec.target_ids.len(), setup.targets as usize);
         assert_eq!(targets.len(), setup.targets as usize);
         assert_eq!(
-            bits.reset_targets_on_partial_hit,
+            gsm.reset_targets_on_partial_hit,
             C04_TARGET_RESET_FLAGS[i],
             "level_{i} C-04 flag"
         );
@@ -220,7 +208,7 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
             assert_eq!(graphics.graphics_of(tid)[0].as_deref(), Some("target"));
             assert_eq!(life.status(tid), None);
         }
-        gsm.set_all_alive_on_container(&soldiers, &targets, &mut life);
+        gsm.set_all_alive(&soldiers, &targets, &mut life);
         for &sid in &exec.human_soldier_ids {
             assert_eq!(teams.get_team(sid), Some(GraphwarTeam::Team1));
             assert_eq!(life.status(sid), Some(Status::Alive));
@@ -246,45 +234,43 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
 #[test]
 fn gsm_handle_graphics_info_emits_tag56_ash_only_for_bot_prefix_and_owned_soldiers() {
     let mut gsm = new_gsm("Lobby", "Setup");
-    let mut soldiers = SoldierTable::new();
+    let mut soldiers = SoldierTable::default();
     soldiers.add_soldier(101, 10);
     soldiers.add_soldier(102, 10);
     soldiers.add_soldier(201, 20);
 
+    let mut effects = GraphwarEntityEffectManager::default();
     // 非 bot_ 前缀或长度 < 4：零事件、不写表
     for skin in ["", "bot", "human_0", "target", "BOT_0"] {
-        let out = gsm.handle_graphics_info(&soldiers, 10, skin);
+        let out = gsm.handle_graphics_info(&soldiers, &mut effects, 10, skin);
         assert!(out.is_empty(), "skin={skin:?} must not emit");
         assert!(gsm.take_outbox().is_empty());
     }
 
     // bot_ 前缀：对玩家 10 名下全部 2 名士兵写 AshEffect 并发 2 条 tag 56 EntityEffectInfo
-    let out = gsm.handle_graphics_info(&soldiers, 10, "bot_0");
+    let out = gsm.handle_graphics_info(&soldiers, &mut effects, 10, "bot_0");
     assert_eq!(out.len(), 2);
     assert_eq!(out.iter().map(|e| e.entity_id).collect::<Vec<_>>(), soldiers.get_soldiers_from_owner(10));
     assert_eq!(out[0].effect_type, EffectType::Ash);
     assert_eq!(out[1].effect_type, EffectType::Ash);
     assert_eq!(
-        gsm.take_outbox(),
+        effects.take_outbox(),
         vec![Event::EntityEffectInfo, Event::EntityEffectInfo]
     );
     assert_eq!(Event::EntityEffectInfo.wire_tag(), 56);
-    assert_eq!(gsm.entity_effects.get_entity_effect(101), Some(EffectType::Ash));
-    assert_eq!(gsm.entity_effects.get_entity_effect(102), Some(EffectType::Ash));
-    assert_eq!(gsm.entity_effects.get_entity_effect(201), None);
+    assert_eq!(effects.get_entity_effect(101), Some(EffectType::Ash));
+    assert_eq!(effects.get_entity_effect(102), Some(EffectType::Ash));
+    assert_eq!(effects.get_entity_effect(201), None);
 }
 
 #[test]
 fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and_cleans_vecs() {
     let mut gsm = new_gsm("Lobby", "WaitingForFunctions");
-    let mut bits = ManagerBytes {
-        is_server: true,
-        removed_entities: vec![10, 99],
-        pending_fire: vec![10],
-        id_cursor: Some(500),
-        ..ManagerBytes::default()
-    };
-    let mut soldiers = SoldierTable::new();
+    gsm.is_server = true;
+    gsm.removed_entities = vec![10, 99];
+    gsm.pending_fire = vec![10];
+    let ids = IdProbe::install(500);
+    let mut soldiers = SoldierTable::default();
     soldiers.add_soldier(101, 10); // Alive + positioned -> emits EffectInfo (tag 44)
     soldiers.add_soldier(102, 10); // Dead + positioned -> skipped
     soldiers.add_soldier(103, 10); // Missing life + positioned -> skipped
@@ -307,7 +293,6 @@ fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and
     let mut effects = GraphwarEffectManager::default();
 
     let plan = gsm.handle_entity_removed_event(
-        &mut bits,
         GameState::WaitingForFunctions,
         &soldiers,
         &life,
@@ -318,12 +303,12 @@ fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and
     );
 
     assert_eq!(plan.removed_id, 10);
-    assert_eq!(bits.removed_entities, vec![99], "entity 10 retained out");
-    assert!(bits.pending_fire.is_empty());
+    assert_eq!(gsm.removed_entities, vec![99], "entity 10 retained out");
+    assert!(gsm.pending_fire.is_empty());
     assert!(plan.auto_fire, "pending_fire empty + server + WaitingForFunctions => auto_fire");
     assert_eq!(plan.events, vec![Event::EffectInfo]);
     assert_eq!(Event::EffectInfo.wire_tag(), 44);
-    assert_eq!(gsm.take_outbox(), vec![Event::EffectInfo]);
+    assert_eq!(effects.take_outbox(), vec![Event::EffectInfo]);
     assert_eq!(plan.death_effects.len(), 1);
     let eff = plan.death_effects[0];
     assert_eq!(eff.effect_id, 500);
@@ -332,89 +317,98 @@ fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and
     assert_eq!(eff.start_tick, 777);
     assert_eq!(eff.effect_type, EffectType::Death);
     assert_eq!(effects.len(), 1);
-    assert_eq!(bits.id_cursor, Some(501));
+    assert_eq!(Some(ids.cursor()), Some(501));
 }
 
 #[test]
-fn gsm_handle_tick_segments_and_end_turn_trigger_cover_all_three_segments_and_c04_reset() {
-    let mut gsm = new_gsm("Level 6", "ExecutingResults");
-    gsm.set_turn_limit_opt(Some(6));
-    let _ = gsm.take_outbox();
+fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 
-    let mut bits = ManagerBytes {
-        is_server: true,
-        reset_targets_on_partial_hit: true,
-        ..ManagerBytes::default()
-    };
-    let mut targets = GraphwarTargetManager::default();
-    targets.add_target(301);
-    targets.add_target(302);
-    let mut life = LifeState::default();
-    life.set_alive(301, false, None); // Hit 1 of 2 targets
-    life.set_alive(302, true, None); // 1 target still alive!
-    let _ = life.take_outbox();
-
-    // 段 ①：排入回合结束触发器，在精确 tick 500 才出队
-    gsm.queue_end_turn_trigger(&mut bits, 500);
-    let s499 = gsm.handle_tick_segments(&mut bits, 499, None);
-    assert!(s499.fired_triggers.is_empty());
-    let s500 = gsm.handle_tick_segments(&mut bits, 500, None);
-    assert_eq!(s500.fired_triggers, vec![TickTrigger::EndTurn]);
-    assert!(bits.pending_tick_triggers.is_empty());
-
-    // 执行回合结束闭包：C-04 为 true 且仍有活靶子 -> 全部靶子复原为 Alive！
-    let out1 = gsm.execute_end_turn_trigger(&mut bits, &targets, &mut life, (true, true), 500, &[101]);
-    assert!(!out1.ended);
-    assert_eq!(out1.turn_count, 1);
-    assert_eq!(out1.next_state, GameState::WaitingForFunctions);
-    assert_eq!(out1.reset_targets, vec![301, 302]);
-    assert_eq!(life.status(301), Some(Status::Alive), "dead target restored on partial hit");
-    assert_eq!(life.status(302), Some(Status::Alive));
-    assert_eq!(bits.pending_fire, vec![101]);
-
-    // 段 ②：WaitingForFunctions 下的自动开火阈值检查
-    assert!(!gsm.handle_tick_segments(&mut bits, 999, Some(1000)).auto_fire);
-    assert!(gsm.handle_tick_segments(&mut bits, 1000, Some(1000)).auto_fire);
-    bits.is_server = false;
-    assert!(!gsm.handle_tick_segments(&mut bits, 1000, Some(1000)).auto_fire);
-    bits.is_server = true;
-
-    // 当两靶全灭（team2_alive = false）：进入 EndingGame、winner = 0、不复原靶子、排定 +300 tick 回 Setup
-    life.set_alive(301, false, None);
-    life.set_alive(302, false, None);
-    let _ = life.take_outbox();
-    let _ = gsm.take_outbox();
-    let out_end =
-        gsm.execute_end_turn_trigger(&mut bits, &targets, &mut life, (true, false), 1200, &[]);
-    assert!(out_end.ended);
-    assert_eq!(out_end.winner, Some(0));
+    let client = GraphwarGameClient::new(None, None, || None);
+    let modules = client.modules.borrow();
+    let state = modules.get_module::<GraphwarGameStateManager>().unwrap();
+    let turns = modules.get_module::<TurnManager>().unwrap();
+    let clock = modules.get_module::<GraphwarTickHandler>().unwrap();
+    let life = modules.get_module::<LifeState>().unwrap();
+    let teams = modules.get_module::<TeamTable>().unwrap();
+    let targets = modules.get_module::<GraphwarTargetManager>().unwrap();
+    let mut gsm = state.borrow_mut();
+    gsm.is_server = true;
+    gsm.state = GameState::ExecutingResults;
+    gsm.set_turn_limit(Some(6));
+    gsm.reset_targets_on_partial_hit = true;
+    clock.borrow_mut().set_tick(500);
+    turns.borrow_mut().set_turn(1, 101);
+    teams.borrow_mut().add_to_team(101, GraphwarTeam::Team1);
+    life.borrow_mut().set_alive(101, true, None);
+    for id in [301, 302] {
+        targets.borrow_mut().add_target(id);
+        teams.borrow_mut().add_to_team(id, GraphwarTeam::Team2);
+        life.borrow_mut().set_alive(id, id == 302, None);
+    }
+    let drain = || client.event_queue.borrow_mut().drain_tags();
+    drain();
+    gsm.queue_end_turn_trigger(500);
+    gsm.handle_tick(499);
+    assert!(drain().is_empty());
+    assert_eq!(gsm.pending_tick_triggers[&500].len(), 1);
+    gsm.handle_tick(500);
+    assert!(gsm.pending_tick_triggers.is_empty());
+    assert_eq!(gsm.turn_count, 1);
+    assert_eq!(gsm.state, GameState::WaitingForFunctions);
+    assert_eq!(life.borrow().status(301), Some(Status::Alive));
+    assert_eq!(life.borrow().status(302), Some(Status::Alive));
+    assert_eq!(gsm.pending_fire, vec![101]);
     assert_eq!(
-        out_end.return_to_setup_tick,
+        drain(),
+        [
+            Event::TurnCountInfo,
+            Event::LifeInfo,
+            Event::LifeInfo,
+            Event::TurnInfo,
+            Event::EndOfTurnInfo,
+            Event::GameStateInfo
+        ]
+    );
+
+    turns.borrow_mut().set_end_of_turn_tick(1, 1000);
+    drain();
+    gsm.handle_tick(999);
+    gsm.is_server = false;
+    gsm.handle_tick(1000);
+    assert!(drain().is_empty());
+    gsm.is_server = true;
+    gsm.handle_tick(1000);
+    assert!(drain().contains(&Event::FunctionFire));
+
+    for id in [301, 302] {
+        life.borrow_mut().set_alive(id, false, None);
+    }
+    clock.borrow_mut().set_tick(1200);
+    drain();
+    gsm.queue_end_turn_trigger(1201);
+    gsm.handle_tick(1201);
+    assert_eq!(gsm.turn_count, 2);
+    assert_eq!(gsm.winner, 0);
+    assert_eq!(
+        gsm.return_to_setup_tick,
         Some(1200 + ENDING_TO_SETUP_DELAY_TICKS)
     );
-    assert!(out_end.reset_targets.is_empty());
-    assert_eq!(life.status(301), Some(Status::Dead));
-    assert_eq!(gsm.game_state(), GameState::EndingGame);
+    assert_eq!(life.borrow().status(301), Some(Status::Dead));
+    assert_eq!(drain(), [Event::TurnCountInfo, Event::GameStateInfo]);
 
-    // 段 ③：严格大于（now_tick > target）才回 Setup！在 target (1500) 当刻不动，1501 才回 Setup 并发 tag 30
-    let _ = gsm.take_outbox();
-    let at_1500 = gsm.handle_tick_segments(&mut bits, 1500, None);
-    assert!(!at_1500.returned_to_setup, "strict > check: tick 1500 must NOT return yet");
-    assert_eq!(gsm.game_state(), GameState::EndingGame);
-    assert_eq!(bits.return_to_setup_tick, Some(1500));
-
-    // 非服务端也不触发回 Setup
-    bits.is_server = false;
-    let client_1501 = gsm.handle_tick_segments(&mut bits, 1501, None);
-    assert!(!client_1501.returned_to_setup);
-    bits.is_server = true;
-
-    let srv_1501 = gsm.handle_tick_segments(&mut bits, 1501, None);
-    assert!(srv_1501.returned_to_setup);
-    assert_eq!(srv_1501.emitted_events, vec![Event::GameStateInfo]);
-    assert_eq!(gsm.take_outbox(), vec![Event::GameStateInfo]);
-    assert_eq!(gsm.game_state(), GameState::Setup);
-    assert_eq!(bits.return_to_setup_tick, None);
+    gsm.handle_tick(1500);
+    assert_eq!(gsm.state, GameState::EndingGame);
+    gsm.is_server = false;
+    gsm.handle_tick(1501);
+    assert_eq!(gsm.return_to_setup_tick, Some(1500));
+    assert!(drain().is_empty());
+    gsm.is_server = true;
+    gsm.handle_tick(1501);
+    assert_eq!(drain(), [Event::GameStateInfo]);
+    assert_eq!(gsm.state, GameState::Setup);
+    assert_eq!(gsm.return_to_setup_tick, None);
 }
 
 // ===========================================================================

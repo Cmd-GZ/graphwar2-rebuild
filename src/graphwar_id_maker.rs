@@ -24,7 +24,8 @@ impl GraphwarIdMaker {
     /// 取下一个唯一 ID：进程首次取号返回 `1`，之后按 u32 回绕，包含零。
     pub fn get_unique_id() -> u32 {
         static CURRENT_ID: AtomicU32 = AtomicU32::new(1);
-        CURRENT_ID.fetch_add(1, Ordering::Relaxed)
+        crate::_scaffold::id_probe::take()
+            .unwrap_or_else(|| CURRENT_ID.fetch_add(1, Ordering::Relaxed))
     }
 }
 
