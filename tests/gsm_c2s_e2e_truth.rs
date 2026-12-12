@@ -167,7 +167,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
         ..ManagerBytes::default()
     };
     let mut players = GraphwarPlayerManager::new();
-    let mut teams = TeamTable::new();
+    let mut teams = TeamTable::default();
     let mut colors = GraphwarColorManager::new();
     let mut rng = SeqRng::default();
 
@@ -259,10 +259,10 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
     let mut gsm = new_gsm("Lobby", GameState::WaitingForFunctions);
     let mut bits = ManagerBytes::default();
     let mut soldiers = SoldierTable::new();
-    let mut teams = TeamTable::new();
+    let mut teams = TeamTable::default();
     let mut graphics = GraphwarGraphicsManager::new();
     let mut entity_effects = GraphwarEntityEffectManager::new();
-    let life = LifeState::new();
+    let life = LifeState::default();
 
     // 玩家 500：Team1 + 完整外观（普通人类皮肤 -> DeathEffect）
     let _ = teams.add_to_team(500, GraphwarTeam::Team1);
@@ -471,7 +471,7 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     let positions = GraphwarPlanePosManager::new(Rc::clone(&queue));
     let probe = ObstacleTable::with_queue(queue.clone());
     let mut obstacles = probe.manager.borrow_mut();
-    let mut life = LifeState::new();
+    let mut life = LifeState::default();
     let mut entity_effects = GraphwarEntityEffectManager::new();
     let mut effects = GraphwarEffectManager::new();
 
@@ -480,8 +480,8 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     func_mgr.borrow_mut().set_function(202, "", Some(""));
     positions.borrow().set_position(301, [5.0, 2.0, 0.5]);
     positions.borrow().set_position(302, [8.0, -1.0, 0.5]);
-    life.set_alive(301, true);
-    life.set_alive(302, true);
+    life.set_alive(301, true, None);
+    life.set_alive(302, true, None);
     entity_effects.set_entity_effect(301, EffectType::Ash);
     let _ = queue.borrow_mut().drain_tags();
 

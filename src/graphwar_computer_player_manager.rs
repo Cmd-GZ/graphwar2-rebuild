@@ -685,17 +685,15 @@ impl GraphwarComputerPlayerManager {
             .borrow()
             .data
             .clone();
-        // LifeState 和 TeamManager 尚持有内嵌表，在主线程上复制为独立快照。
-        let life = Arc::new(Mutex::new(self.module::<LifeState>().borrow().data.clone()));
+        // 0x51eb90 进入工作线程后才克隆表。事件线程只传递共享句柄。
+        let life = self.module::<LifeState>().borrow().data.clone();
         let turn_data = self.module::<GraphwarTurnManager>().borrow().data.clone();
         let functions = self
             .module::<GraphwarFunctionManager>()
             .borrow()
             .data
             .clone();
-        let teams = Arc::new(Mutex::new(
-            self.module::<GraphwarTeamManager>().borrow().teams.clone(),
-        ));
+        let teams = self.module::<GraphwarTeamManager>().borrow().data.clone();
         let mode = match self.module::<GraphwarModeManager>().borrow().function_mode {
             FunctionMode::NormalFunction => VarMode::Normal,
             FunctionMode::DiffEqFunction => VarMode::DiffEq,
@@ -815,11 +813,11 @@ impl ComputerFunctionThread {
             || {
                 GraphwarFunctionEvolutionator::new(
                     mask,
-                    &positions.lock().unwrap(),
-                    &life.lock().unwrap(),
-                    &turn_data.lock().unwrap(),
-                    &functions.lock().unwrap(),
-                    &teams.lock().unwrap(),
+                    positions,
+                    life,
+                    turn_data,
+                    functions,
+                    teams,
                     mode,
                     params.limit,
                     through_obstacles,
@@ -958,6 +956,48 @@ mod tests {
         );
         assert_eq!(events[1].tag(), 0x8000_0000_0000_0032);
     }
+
+    #[test]
+    fn turn_captures_handles_and_worker_copies_current_state() {
+        use crate::graphwar_life_manager::Status;
+        use crate::graphwar_remote_event_handler::assemble_remote_modules;
+
+        let queue = Rc::default();
+        let modules = assemble_remote_modules(Rc::clone(&queue));
+        let mut bots = ComputerPlayers {
+            container: Rc::downgrade(&modules),
+            event_queue: queue,
+            ..Default::default()
+        };
+        let life = bots.module::<LifeState>();
+        let teams = bots.module::<GraphwarTeamManager>();
+        bots.add_with_name_word(NewBot::from_level(7, 3), 0);
+        let saved = Rc::new(RefCell::new(None));
+        let out = saved.clone();
+        let mut launch: Worker = Box::new(move |job| {
+            out.replace(Some(job));
+            None
+        });
+        bots.handle_turn_info_event(&QueuedEvent::TurnInfo {
+            player_id: 7, soldier_id: 11,
+        }, &mut launch);
+        let job = saved.take().unwrap();
+        assert!(Arc::ptr_eq(&job.life, &life.borrow().data));
+        assert!(Arc::ptr_eq(&job.teams, &teams.borrow().data));
+        life.borrow_mut().set_alive(11, false, Some(23));
+        teams.borrow_mut().add_to_team(11, GraphwarTeam::Team2);
+        let ai = GraphwarFunctionEvolutionator::new(
+            job.mask, job.positions, job.life, job.turn_data, job.functions, job.teams,
+            job.mode, job.params.limit, job.through_obstacles,
+        );
+        life.borrow_mut().set_alive(11, true, None);
+        teams.borrow_mut().remove_from_team(11);
+        let snapshot = ai.config.life.lock().unwrap();
+        assert_eq!(snapshot.status(11), Some(Status::Dead));
+        assert_eq!(snapshot.actual_death_tick.get(&11), Some(&23));
+        assert_eq!(ai.teams.lock().unwrap().get(&11), Some(&GraphwarTeam::Team2));
+    }
+
 
     #[test]
     fn state_waits_for_a_result() {

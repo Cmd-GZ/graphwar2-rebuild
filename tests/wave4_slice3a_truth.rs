@@ -430,6 +430,53 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
 }
 
 #[test]
+fn replay_life_events_respect_pending_deaths_and_id_reuse() {
+    use gw2_rebuild::graphwar_event::{
+        EntityRemovedEvent, GraphwarEvent, LifeInfoEvent, LifeQueuedDeathEvent, TeamInfoEvent,
+    };
+    use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
+    use gw2_rebuild::graphwar_team_manager::GraphwarTeamManager;
+
+    let mut client = LiveGameClient::from_replay(Vec::new(), None, test_profile("Viewer"));
+    let life = client.module::<GraphwarLifeManager>();
+    let teams = client.module::<GraphwarTeamManager>();
+    let due = client.current_tick().wrapping_add(2);
+    for id in [17, 33] {
+        client.dispatch_inbound_event(GraphwarEvent::TeamInfo(TeamInfoEvent {
+            entity_id: id, team: "Team2".into(),
+        }));
+        client.dispatch_inbound_event(GraphwarEvent::LifeInfo(LifeInfoEvent {
+            entity_id: id, alive: true,
+        }));
+        for _ in 0..2 {
+            client.dispatch_inbound_event(GraphwarEvent::LifeQueuedDeath(LifeQueuedDeathEvent {
+                entity_id: id, tick: i64::from(due),
+            }));
+        }
+        // An early update is suppressed even for the rendering clock.
+        client.dispatch_inbound_event(GraphwarEvent::LifeInfo(LifeInfoEvent {
+            entity_id: id, alive: false,
+        }));
+    }
+    client.drain_client_events();
+    assert!(client.dead_since_tick.is_empty());
+    assert_eq!(life.borrow().pending_count(), 4);
+    client.dispatch_inbound_event(GraphwarEvent::EntityRemoved(EntityRemovedEvent { entity_id: 17 }));
+    client.drain_client_events();
+    assert!(teams.borrow().get_team(17).is_none());
+    assert_eq!(life.borrow().pending_deaths[&due], [33, 33]);
+    client.dispatch_inbound_event(GraphwarEvent::LifeInfo(LifeInfoEvent { entity_id: 17, alive: true }));
+    client.drain_client_events();
+    assert_eq!(client.replay_advance_ticks(1), 1);
+    assert!(client.dead_since_tick.is_empty());
+    assert_eq!(client.replay_advance_ticks(2), 2);
+    assert_eq!(life.borrow().get_alive(17), 1);
+    assert_eq!(life.borrow().get_death_tick(33), Some(due));
+    assert_eq!(client.dead_since_tick.get(&33), Some(&due));
+    assert_eq!(client.dead_since_tick.len(), 1);
+}
+
+#[test]
 fn replay_tick_consumes_the_queued_radius_once() {
     use gw2_rebuild::graphwar_event::{
         AddObstacleEvent, DestroyObstacleEvent, GraphwarEvent, QueueDestroyObstacleEvent,

@@ -158,10 +158,10 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
             ..ManagerBytes::default()
         };
         let mut players = GraphwarPlayerManager::new();
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         let mut soldiers = SoldierTable::new();
         let mut targets = GraphwarTargetManager::new();
-        let mut life = LifeState::new();
+        let mut life = LifeState::default();
         let mut entity_effects = GraphwarEntityEffectManager::new();
         let mut modes = GraphwarModeManager::with_modes(
             AxisMode::EveryUnit,
@@ -282,11 +282,11 @@ fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and
     soldiers.add_soldier(104, 10); // Alive + unpositioned -> skipped
     soldiers.add_soldier(201, 20); // Other owner -> untouched
 
-    let mut life = LifeState::new();
-    life.set_alive(101, true);
-    life.set_alive(102, false);
-    life.set_alive(104, true);
-    life.set_alive(201, true);
+    let mut life = LifeState::default();
+    life.set_alive(101, true, None);
+    life.set_alive(102, false, None);
+    life.set_alive(104, true, None);
+    life.set_alive(201, true, None);
 
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let positions = GraphwarPlanePosManager::new(Rc::clone(&queue));
@@ -340,9 +340,9 @@ fn gsm_handle_tick_segments_and_end_turn_trigger_cover_all_three_segments_and_c0
     let mut targets = GraphwarTargetManager::new();
     targets.add_target(301);
     targets.add_target(302);
-    let mut life = LifeState::new();
-    life.set_alive(301, false); // Hit 1 of 2 targets
-    life.set_alive(302, true); // 1 target still alive!
+    let mut life = LifeState::default();
+    life.set_alive(301, false, None); // Hit 1 of 2 targets
+    life.set_alive(302, true, None); // 1 target still alive!
     let _ = life.take_outbox();
 
     // 段 ①：排入回合结束触发器，在精确 tick 500 才出队
@@ -371,8 +371,8 @@ fn gsm_handle_tick_segments_and_end_turn_trigger_cover_all_three_segments_and_c0
     bits.is_server = true;
 
     // 当两靶全灭（team2_alive = false）：进入 EndingGame、winner = 0、不复原靶子、排定 +300 tick 回 Setup
-    life.set_alive(301, false);
-    life.set_alive(302, false);
+    life.set_alive(301, false, None);
+    life.set_alive(302, false, None);
     let _ = life.take_outbox();
     let _ = gsm.take_outbox();
     let out_end =

@@ -66,7 +66,7 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
             container: Rc::downgrade(&modules),
             event_queue: queue.clone(),
         };
-        let mut teams = GraphwarTeamManager::new();
+        let mut teams = GraphwarTeamManager::default();
         teams.add_to_team(7, GraphwarTeam::Team1);
         teams.add_to_team(19, GraphwarTeam::Team2);
         let mut soldiers = SoldierTable::new();

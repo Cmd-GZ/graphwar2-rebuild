@@ -1655,7 +1655,6 @@ fn fanout_server_entity_removed(
     player_manager: &Rc<RefCell<GraphwarPlayerManager>>,
     soldier_manager: &Rc<RefCell<crate::graphwar_soldier_manager::SoldierTable>>,
     target_manager: &Rc<RefCell<crate::graphwar_target_manager::GraphwarTargetManager>>,
-    team_manager: &Rc<RefCell<crate::graphwar_team_manager::GraphwarTeamManager>>,
     plane_pos_manager: &Rc<RefCell<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>>,
     life_manager: &Rc<RefCell<crate::graphwar_life_manager::LifeState>>,
     graphics_manager: &Rc<RefCell<crate::graphwar_graphics_manager::GraphwarGraphicsManager>>,
@@ -1671,8 +1670,8 @@ fn fanout_server_entity_removed(
     use crate::graphwar_event_queue::QueuedEvent;
     use crate::graphwar_plane_pos_manager::ENTITY_REMOVED_EVENT_TAG;
 
-    // 先在士兵、生命与位置快照被后续管理器清理前调用 GSM 移除处理器，
-    // 产出存活士兵的死亡特效（tag 44）并刷新 removed_entities / pending_fire 与 auto_fire 判定。
+    // 被移除的玩家已从生命与队伍表删除。士兵级联消息尚未发布，
+    // 此时能用士兵的生命和当前位置产生 tag 44，并检查 pending_fire。
     let gsm_state = game_state_manager.borrow().get_state();
     let gsm_plan = {
         let mut gsm = game_state_manager.borrow_mut();
@@ -1713,15 +1712,9 @@ fn fanout_server_entity_removed(
     let _ = target_manager
         .borrow_mut()
         .handle_entity_removed_event(removed_tag, entity_id);
-    let _ = team_manager
-        .borrow_mut()
-        .handle_entity_removed_event(entity_id);
     let _ = plane_pos_manager
         .borrow()
         .handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, entity_id);
-    let _ = life_manager
-        .borrow_mut()
-        .handle_entity_removed_event(removed_tag, entity_id);
     let _ = graphics_manager
         .borrow_mut()
         .handle_entity_removed_event(entity_id);
@@ -2133,14 +2126,17 @@ fn game_server_thread_inner(
     let function_manager =
         GraphwarFunctionManager::new(Rc::clone(&event_queue), weak_modules.clone());
     let target_manager = Rc::new(RefCell::new(GraphwarTargetManager::new()));
-    let team_manager = Rc::new(RefCell::new(GraphwarTeamManager::new()));
-    let life_manager = Rc::new(RefCell::new(LifeState::new()));
     let mut server_data = GameServerData::with_queue(
         Rc::clone(&modules),
         Arc::clone(&channels.room_state),
         Arc::clone(&channels.room_info),
         Rc::clone(&event_queue),
     );
+    let team_manager = GraphwarTeamManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
+    );
+    let life_manager = LifeState::new(&mut server_data.event_handler, Rc::clone(&event_queue));
+
     let obstacle_manager = GraphwarObstacleManager::new(
         &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
     );
@@ -2227,28 +2223,11 @@ fn game_server_thread_inner(
     let mut virtual_nanos: u64 = 0;
     let sleep_cap = Duration::from_millis(config.max_sleep_ms.max(1));
 
-    let drain_events = |queue: &Rc<RefCell<GraphwarEventQueue>>,
-                        handler: &mut GraphwarEventHandler,
-                        update: &RoomInfoUpdate,
-                        state_slot: &Arc<Mutex<RoomInfoState>>,
+    let drain_events = |handler: &mut GraphwarEventHandler,
                         remote_host: &mut ModuleContainerClientRemoteHost,
                         peers: &mut Vec<LiveTcpPeer>,
                         obstacles_cache: &mut Vec<Obstacle>,
-                        bots_cache: &mut Vec<(u32, u32, u32)>,
-                        game_state_manager: &Rc<RefCell<GraphwarGameStateManager>>,
-                        effect_manager: &Rc<RefCell<GraphwarEffectManager>>,
-                        tick_handler: &Rc<RefCell<GraphwarTickHandler>>,
-                        player_manager: &Rc<RefCell<GraphwarPlayerManager>>,
-                        soldier_manager: &Rc<RefCell<SoldierTable>>,
-                        target_manager: &Rc<RefCell<GraphwarTargetManager>>,
-                        team_manager: &Rc<RefCell<GraphwarTeamManager>>,
-                        plane_pos_manager: &Rc<RefCell<GraphwarPlanePosManager>>,
-                        life_manager: &Rc<RefCell<LifeState>>,
-                        graphics_manager: &Rc<RefCell<GraphwarGraphicsManager>>,
-                        entity_effect_manager: &Rc<RefCell<GraphwarEntityEffectManager>>,
-                        name_manager: &Rc<RefCell<GraphwarNameManager>>,
-                        color_manager: &Rc<RefCell<GraphwarColorManager>>,
-                        rank_manager: &Rc<RefCell<GraphwarRankManager>>| {
+                        bots_cache: &mut Vec<(u32, u32, u32)>| {
         let mut delivered = Vec::new();
         loop {
             let mut removed_ids = Vec::new();
@@ -2301,21 +2280,20 @@ fn game_server_thread_inner(
                 let auto_fire = fanout_server_entity_removed(
                     entity_id,
                     remote_host.gsm_bits_mut(),
-                    game_state_manager,
-                    effect_manager,
+                    &game_state_manager,
+                    &effect_manager,
                     current_tick,
-                    player_manager,
-                    soldier_manager,
-                    target_manager,
-                    team_manager,
-                    plane_pos_manager,
-                    life_manager,
-                    graphics_manager,
-                    entity_effect_manager,
-                    name_manager,
-                    color_manager,
-                    rank_manager,
-                    queue,
+                    &player_manager,
+                    &soldier_manager,
+                    &target_manager,
+                    &plane_pos_manager,
+                    &life_manager,
+                    &graphics_manager,
+                    &entity_effect_manager,
+                    &name_manager,
+                    &color_manager,
+                    &rank_manager,
+                    &event_queue,
                 );
                 if auto_fire {
                     let _ = remote_host.execute_fire_functions();
@@ -2337,10 +2315,10 @@ fn game_server_thread_inner(
             )
         });
         if touches_room_info {
-            if let Ok(mut st) = state_slot.lock() {
+            if let Ok(mut st) = channels.room_state.lock() {
                 st.manager_bytes = remote_host.gsm_bits().clone();
             }
-            update.call();
+            room_info_update.call();
         }
     };
 
@@ -2510,28 +2488,11 @@ fn game_server_thread_inner(
         }
 
         drain_events(
-            &event_queue,
             &mut server_data.event_handler,
-            &room_info_update,
-            &channels.room_state,
             &mut client_remote_host,
             &mut peers,
             &mut current_obstacles,
             &mut bot_records,
-            &game_state_manager,
-            &effect_manager,
-            &tick_handler,
-            &player_manager,
-            &soldier_manager,
-            &target_manager,
-            &team_manager,
-            &plane_pos_manager,
-            &life_manager,
-            &graphics_manager,
-            &entity_effect_manager,
-            &name_manager,
-            &color_manager,
-            &rank_manager,
         );
 
         // 4c. 判断下一个 60 Hz tick 是否到期（nanos == NANOS_PER_SECOND 即原版 Option::None）
@@ -2553,17 +2514,15 @@ fn game_server_thread_inner(
                 event_queue.borrow_mut().add_event(ev);
             }
 
-            // 障碍管理器从 tick_event 回调取出到期的 (x, y, radius)。
-            let killed_now = life_manager.borrow_mut().handle_tick(current_tick);
-            let _ = life_manager.borrow_mut().take_outbox();
-            for entity_id in killed_now {
-                event_queue
-                    .borrow_mut()
-                    .add_payload_event(QueuedEvent::LifeInfo {
-                        entity_id,
-                        alive: false,
-                    });
-            }
+            // 先让 0x454020 等 TickEvent 订阅者提交本帧的生命和地形更改。
+            // 同一帧的回合结算随后读取已更新的存活表。
+            drain_events(
+                &mut server_data.event_handler,
+                &mut client_remote_host,
+                &mut peers,
+                &mut current_obstacles,
+                &mut bot_records,
+            );
 
             let _ = effect_manager.borrow_mut().tick(current_tick);
 
@@ -2617,12 +2576,6 @@ fn game_server_thread_inner(
                     out
                 };
 
-                event_queue
-                    .borrow_mut()
-                    .add_payload_event(QueuedEvent::TurnCountInfo {
-                        turn_count: outcome.turn_count,
-                    });
-
                 if outcome.ended {
                     if last_level.is_some() {
                         client_remote_host.gsm_bits_mut().return_to_setup_tick = None;
@@ -2633,15 +2586,6 @@ fn game_server_thread_inner(
                             game_state: GameState::EndingGame.as_str().to_string(),
                         });
                 } else {
-                    for tid in outcome.reset_targets {
-                        event_queue
-                            .borrow_mut()
-                            .add_payload_event(QueuedEvent::LifeInfo {
-                                entity_id: tid,
-                                alive: true,
-                            });
-                    }
-
                     // 0x475db5。管理器在自己的队列发布 43 和 49，同时模式已删掉无射手玩家。
                     let turns = turn_manager.borrow();
                     turns.next_turn();
@@ -2659,28 +2603,11 @@ fn game_server_thread_inner(
             }
 
             drain_events(
-                &event_queue,
                 &mut server_data.event_handler,
-                &room_info_update,
-                &channels.room_state,
                 &mut client_remote_host,
                 &mut peers,
                 &mut current_obstacles,
                 &mut bot_records,
-                &game_state_manager,
-                &effect_manager,
-                &tick_handler,
-                &player_manager,
-                &soldier_manager,
-                &target_manager,
-                &team_manager,
-                &plane_pos_manager,
-                &life_manager,
-                &graphics_manager,
-                &entity_effect_manager,
-                &name_manager,
-                &color_manager,
-                &rank_manager,
             );
 
             // 每 300 tick（5 秒）执行一次周期维护检查
@@ -2724,28 +2651,11 @@ fn game_server_thread_inner(
                     }
                 }
                 drain_events(
-                    &event_queue,
                     &mut server_data.event_handler,
-                    &room_info_update,
-                    &channels.room_state,
                     &mut client_remote_host,
                     &mut peers,
                     &mut current_obstacles,
                     &mut bot_records,
-                    &game_state_manager,
-                    &effect_manager,
-                    &tick_handler,
-                    &player_manager,
-                    &soldier_manager,
-                    &target_manager,
-                    &team_manager,
-                    &plane_pos_manager,
-                    &life_manager,
-                    &graphics_manager,
-                    &entity_effect_manager,
-                    &name_manager,
-                    &color_manager,
-                    &rank_manager,
                 );
             }
 
@@ -2785,28 +2695,11 @@ fn game_server_thread_inner(
                 }
             }
             drain_events(
-                &event_queue,
                 &mut server_data.event_handler,
-                &room_info_update,
-                &channels.room_state,
                 &mut client_remote_host,
                 &mut peers,
                 &mut current_obstacles,
                 &mut bot_records,
-                &game_state_manager,
-                &effect_manager,
-                &tick_handler,
-                &player_manager,
-                &soldier_manager,
-                &target_manager,
-                &team_manager,
-                &plane_pos_manager,
-                &life_manager,
-                &graphics_manager,
-                &entity_effect_manager,
-                &name_manager,
-                &color_manager,
-                &rank_manager,
             );
 
             // 冲刷所有待发送 TCP 帧
@@ -2850,28 +2743,11 @@ fn game_server_thread_inner(
         event_queue.borrow_mut().add_event(ev);
     }
     drain_events(
-        &event_queue,
         &mut server_data.event_handler,
-        &room_info_update,
-        &channels.room_state,
         &mut client_remote_host,
         &mut peers,
         &mut current_obstacles,
         &mut bot_records,
-        &game_state_manager,
-        &effect_manager,
-        &tick_handler,
-        &player_manager,
-        &soldier_manager,
-        &target_manager,
-        &team_manager,
-        &plane_pos_manager,
-        &life_manager,
-        &graphics_manager,
-        &entity_effect_manager,
-        &name_manager,
-        &color_manager,
-        &rank_manager,
     );
     let _ = channels
         .outbound
@@ -2986,107 +2862,19 @@ fn handle_server_control_command(
 
             {
                 let mut q = event_queue.borrow_mut();
-                q.add_payload_event(QueuedEvent::GameNameInfo {
-                    game_name: done.config.title.to_string(),
-                });
-                if let Some(lim) = done.config.turn_limit {
-                    q.add_payload_event(QueuedEvent::TurnLimitInfo {
-                        turn_limit: Some(lim),
-                    });
-                }
-
-                // 人类玩家
-                q.add_payload_event(QueuedEvent::PlayerInfo {
-                    player_id: done.human_player_id,
-                    connection_id: first_conn_id,
-                });
-                q.add_payload_event(QueuedEvent::TeamInfo {
-                    entity_id: done.human_player_id,
-                    team: "Team1".to_string(),
-                });
                 q.add_payload_event(QueuedEvent::ColorInfo {
                     entity_id: done.human_player_id,
                     r: human_color.color.r,
                     g: human_color.color.g,
                     b: human_color.color.b,
                 });
-                for &sid in &done.human_soldier_ids {
-                    q.add_payload_event(QueuedEvent::SoldierInfo {
-                        soldier_id: sid,
-                        player_id: done.human_player_id,
+                if let Some((entity_id, c)) = bot_color {
+                    q.add_payload_event(QueuedEvent::ColorInfo {
+                        entity_id,
+                        r: c.color.r,
+                        g: c.color.g,
+                        b: c.color.b,
                     });
-                    q.add_payload_event(QueuedEvent::TeamInfo {
-                        entity_id: sid,
-                        team: "Team1".to_string(),
-                    });
-                    q.add_payload_event(QueuedEvent::LifeInfo {
-                        entity_id: sid,
-                        alive: true,
-                    });
-                    q.add_payload_event(QueuedEvent::EntityEffectInfo {
-                        entity_id: sid,
-                        effect_type: "DeathEffect".to_string(),
-                    });
-                }
-
-                // 靶子
-                for &tid in &done.target_ids {
-                    q.add_payload_event(QueuedEvent::TargetInfo { target_id: tid });
-                    q.add_payload_event(QueuedEvent::TeamInfo {
-                        entity_id: tid,
-                        team: "Team2".to_string(),
-                    });
-                    q.add_payload_event(QueuedEvent::LifeInfo {
-                        entity_id: tid,
-                        alive: true,
-                    });
-                    q.add_payload_event(QueuedEvent::EntityEffectInfo {
-                        entity_id: tid,
-                        effect_type: "SparkEffect".to_string(),
-                    });
-                }
-
-                // 对战关 Bot（先发 BotAdded 再发 PlayerInfo，防止客户端把 Bot 当作本地人类玩家）
-                if let (Some(bpid), Some(diff)) = (done.bot_player_id, done.config.bot_difficulty) {
-                    q.add_payload_event(QueuedEvent::BotAdded {
-                        connection_id: first_conn_id,
-                        player_id: bpid,
-                        level: diff,
-                    });
-                    q.add_payload_event(QueuedEvent::PlayerInfo {
-                        player_id: bpid,
-                        connection_id: first_conn_id,
-                    });
-                    q.add_payload_event(QueuedEvent::TeamInfo {
-                        entity_id: bpid,
-                        team: "Team2".to_string(),
-                    });
-                    if let Some((_, c)) = bot_color {
-                        q.add_payload_event(QueuedEvent::ColorInfo {
-                            entity_id: bpid,
-                            r: c.color.r,
-                            g: c.color.g,
-                            b: c.color.b,
-                        });
-                    }
-                    for &sid in &done.bot_soldier_ids {
-                        q.add_payload_event(QueuedEvent::SoldierInfo {
-                            soldier_id: sid,
-                            player_id: bpid,
-                        });
-                        q.add_payload_event(QueuedEvent::TeamInfo {
-                            entity_id: sid,
-                            team: "Team2".to_string(),
-                        });
-                        q.add_payload_event(QueuedEvent::LifeInfo {
-                            entity_id: sid,
-                            alive: true,
-                        });
-                        q.add_payload_event(QueuedEvent::EntityEffectInfo {
-                            entity_id: sid,
-                            effect_type: "AshEffect".to_string(),
-                        });
-                    }
                 }
             }
 

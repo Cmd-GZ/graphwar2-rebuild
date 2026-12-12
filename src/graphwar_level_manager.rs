@@ -1384,13 +1384,18 @@ impl GraphwarLevelManager {
         use crate::graphwar_team_manager::GraphwarTeam;
 
         let config = Self::runtime_config_by_name(level_name)?;
+        use crate::graphwar_event_queue::QueuedEvent;
         let mut emitted = Vec::new();
+        let queue = turns.event_queue.clone();
+        let emit = |event: QueuedEvent| queue.borrow_mut().add_event(event);
 
         // 1. 设置房间标题 -> GameNameInfo (tag 29)
         emitted.extend(gsm.set_name(config.title));
+        emit(QueuedEvent::GameNameInfo { game_name: config.title.to_owned() });
 
         // 2. 人类玩家加入 Team1 并生成士兵
         players.add_player(human_player_id, connection_id);
+        emit(QueuedEvent::PlayerInfo { player_id: human_player_id, connection_id });
         emitted.extend(players.take_outbox());
         let _ = teams.add_to_team(human_player_id, GraphwarTeam::Team1);
         emitted.push(Event::TeamInfo);
@@ -1400,12 +1405,16 @@ impl GraphwarLevelManager {
             let sid = *next_entity_id;
             *next_entity_id = next_entity_id.wrapping_add(1);
             soldiers.add_soldier(sid, human_player_id);
+            emit(QueuedEvent::SoldierInfo { soldier_id: sid, player_id: human_player_id });
             let _ = teams.add_to_team(sid, GraphwarTeam::Team1);
-            life.set_alive(sid, true);
+            life.set_alive(sid, true, None);
             entity_effects.register_soldier(sid, None);
+            if let Some(effect) = entity_effects.get_entity_effect(sid) {
+                emit(QueuedEvent::EntityEffectInfo { entity_id: sid, effect_type: effect.name().into() });
+            }
             emitted.push(Event::SoldierInfo);
             emitted.push(Event::TeamInfo);
-            emitted.extend(life.take_outbox());
+            emitted.push(Event::LifeInfo);
             emitted.extend(entity_effects.take_outbox());
             human_soldier_ids.push(sid);
         }
@@ -1416,12 +1425,16 @@ impl GraphwarLevelManager {
             let tid = *next_entity_id;
             *next_entity_id = next_entity_id.wrapping_add(1);
             targets.add_target(tid);
+            emit(QueuedEvent::TargetInfo { target_id: tid });
             let _ = teams.add_to_team(tid, GraphwarTeam::Team2);
-            life.set_alive(tid, true);
+            life.set_alive(tid, true, None);
             entity_effects.register_target(tid);
+            if let Some(effect) = entity_effects.get_entity_effect(tid) {
+                emit(QueuedEvent::EntityEffectInfo { entity_id: tid, effect_type: effect.name().into() });
+            }
             emitted.push(Event::TargetInfo);
             emitted.push(Event::TeamInfo);
-            emitted.extend(life.take_outbox());
+            emitted.push(Event::LifeInfo);
             emitted.extend(entity_effects.take_outbox());
             target_ids.push(tid);
         }
@@ -1431,15 +1444,19 @@ impl GraphwarLevelManager {
         }
         if let Some(limit) = config.turn_limit {
             emitted.extend(gsm.set_turn_limit_opt(Some(limit)));
+            emit(QueuedEvent::TurnLimitInfo { turn_limit: Some(limit) });
         }
 
         // 4. 对战关：生成 Bot 玩家 + Team2 + BotAdded (tag 10) + 同数士兵
         let mut bot_player_id = None;
         let mut bot_soldier_ids = Vec::with_capacity(config.bot_soldiers as usize);
-        if config.bot_difficulty.is_some() {
+        if let Some(level) = config.bot_difficulty {
             let bpid = *next_entity_id;
             *next_entity_id = next_entity_id.wrapping_add(1);
+            // 本地玩家判定需要先认识机器人，再观察它的 PlayerInfo。
+            emit(QueuedEvent::BotAdded { connection_id, player_id: bpid, level });
             players.add_player(bpid, connection_id);
+            emit(QueuedEvent::PlayerInfo { player_id: bpid, connection_id });
             emitted.extend(players.take_outbox());
             let _ = teams.add_to_team(bpid, GraphwarTeam::Team2);
             emitted.push(Event::TeamInfo);
@@ -1448,12 +1465,16 @@ impl GraphwarLevelManager {
                 let sid = *next_entity_id;
                 *next_entity_id = next_entity_id.wrapping_add(1);
                 soldiers.add_soldier(sid, bpid);
+                emit(QueuedEvent::SoldierInfo { soldier_id: sid, player_id: bpid });
                 let _ = teams.add_to_team(sid, GraphwarTeam::Team2);
-                life.set_alive(sid, true);
+                life.set_alive(sid, true, None);
                 entity_effects.register_soldier(sid, Some("bot_0"));
+                if let Some(effect) = entity_effects.get_entity_effect(sid) {
+                    emit(QueuedEvent::EntityEffectInfo { entity_id: sid, effect_type: effect.name().into() });
+                }
                 emitted.push(Event::SoldierInfo);
                 emitted.push(Event::TeamInfo);
-                emitted.extend(life.take_outbox());
+                emitted.push(Event::LifeInfo);
                 emitted.extend(entity_effects.take_outbox());
                 bot_soldier_ids.push(sid);
             }

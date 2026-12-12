@@ -757,7 +757,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // ---- ⑩ GraphwarTeamManager（`new` 0x3c1fc0）-----------------------------------------
     {
         let before = read_of::<TeamTable, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, TeamTable::new());
+        let ok = rereg(&container, TeamTable::default());
         let after = read_of::<TeamTable, _, _>(&container, |m| m.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarTeamManager", before, after, ok });
     }
@@ -768,7 +768,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
             let (a, q) = m.lens();
             (a + q) as i64
         });
-        let ok = rereg(&container, LifeState::new());
+        let ok = rereg(&container, LifeState::default());
         let after = read_of::<LifeState, _, _>(&container, |m| {
             let (a, q) = m.lens();
             (a + q) as i64

@@ -1049,6 +1049,9 @@ impl GraphwarGameStateManager {
         let mut emitted = Vec::new();
         let new_count = self.turn_count_u32().wrapping_add(1);
         emitted.extend(self.set_turn_count_u32(new_count));
+        life.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::TurnCountInfo { turn_count: new_count },
+        );
 
         let limit_reached = self.turn_limit_opt().is_some_and(|lim| new_count >= lim);
         let (team1_alive, team2_alive) = alive_teams;
@@ -1080,8 +1083,8 @@ impl GraphwarGameStateManager {
             let any_target_alive = ids.iter().any(|&id| (life.get_alive(id) & 1) != 0);
             if any_target_alive {
                 for id in ids {
-                    life.set_alive(id, true);
-                    emitted.extend(life.take_outbox());
+                    life.set_alive(id, true, None);
+                    emitted.push(Event::LifeInfo);
                     reset_targets.push(id);
                 }
             }
@@ -2184,6 +2187,11 @@ impl GraphwarGameStateManager {
         events.extend(team_events.iter().map(|_| Event::TeamInfo));
         // ⑧ 换队色 → 61 ColorInfo
         let color = colors.add_team_color(player_id, to.as_byte(), rng);
+        teams.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::ColorInfo {
+                entity_id: player_id, r: color.color.r, g: color.color.g, b: color.color.b,
+            },
+        );
         events.push(Event::ColorInfo);
         // ⑩⑪ 名下士兵逐个跟到新队 → 每人一条 24 TeamInfo
         let owned = soldiers.get_soldiers_from_owner(player_id);
@@ -2256,6 +2264,9 @@ impl GraphwarGameStateManager {
         }
         let player_id = forced_player_id.unwrap_or_else(|| bits.allocate_entity_id());
         let _ = players.add_player(player_id, connection_id);
+        teams.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::PlayerInfo { player_id, connection_id },
+        );
         let team = teams.get_most_empty_team();
         let _ = teams.add_to_team(player_id, team);
         let color = colors.add_team_color(player_id, team.as_byte(), rng);
@@ -2302,6 +2313,9 @@ impl GraphwarGameStateManager {
         let mut events = Vec::with_capacity(6);
 
         let _ = soldiers.add_soldier(soldier_id, player_id);
+        teams.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::SoldierInfo { soldier_id, player_id },
+        );
         events.push(Event::SoldierInfo);
 
         let team = teams.get_team(player_id);
@@ -2410,8 +2424,7 @@ impl GraphwarGameStateManager {
         ids.extend(target_ids);
 
         for &id in &ids {
-            life.set_alive(id, true);
-            let _ = life.take_outbox();
+            life.set_alive(id, true, None);
             self.events.publish(Event::LifeInfo);
         }
         ids
@@ -2493,9 +2506,6 @@ impl GraphwarGameStateManager {
         bits.skip_votes.clear();
         bits.winner = 3;
         let alive_entities = self.set_all_alive_on_container(soldiers, targets, &mut life.borrow_mut());
-        for &entity_id in &alive_entities {
-            emit(QueuedEvent::LifeInfo { entity_id, alive: true });
-        }
 
         let soldier_ids: Vec<_> = soldiers.soldier_ids().collect();
         for &sid in &soldier_ids {
@@ -2651,7 +2661,6 @@ impl GraphwarGameStateManager {
                         .wrapping_add(step_index / EXECUTION_POINTS_PER_TICK)
                         .wrapping_add(EXECUTION_LEAD_IN_TICKS);
                     life.set_queued_death(entity_id, death_tick);
-                    let _ = life.take_outbox();
                     queued_deaths.push(QueuedLifeDeath {
                         entity_id,
                         tick: death_tick,
@@ -4368,7 +4377,7 @@ mod gap_f3_tests {
         soldiers.set_silent(2, 10);
         soldiers.set_silent(3, 11); // 玩家 11 的兵
 
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         let _ = teams.add_to_team(10, GraphwarTeam::Team1); // 存进去的字节 = 0
         let _ = teams.add_to_team(11, GraphwarTeam::Team2); // = 1
         let mut colors = GraphwarColorManager::new();
@@ -4805,7 +4814,7 @@ mod f3_boundary_tests {
     #[test]
     fn setup_and_start_game_needs_both_teams_and_an_empty_removal_table() {
         // 队伍表：1,2 → Team1；3 → Team2
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         teams.add_to_team(1, GraphwarTeam::Team1);
         teams.add_to_team(2, GraphwarTeam::Team1);
         teams.add_to_team(3, GraphwarTeam::Team2);
@@ -4837,7 +4846,7 @@ mod f3_boundary_tests {
     #[test]
     fn setup_and_start_game_precondition_three_managers_must_exist() {
         let m = match_new();
-        let teams = TeamTable::new();
+        let teams = TeamTable::default();
         let bits = ManagerBytes::default();
         // 空队伍表 ⇒ 必然不开局（等价于三台里任何一台做成"空表"时的可观测后果）
         assert!(!m.setup_and_start_game(&bits, &teams, &[], &[]));

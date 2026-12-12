@@ -170,11 +170,11 @@
 
 ### 6.1 分队规则（`graphwar_team_manager`）
 
-- **结构**：`Mutex<HashMap<u32, GraphwarTeam>>`（桶步长 8 字节，`GraphwarTeam` 占 1 字节，`Team1` / `Team2` 变体名位于 `.rodata 0x1be2c0` / `0x1be2c5`）〔观测〕。
-- **核心函数**：`add_to_team`（`0x3c17d0`）、`remove_from_team`（`0x3c1980`）、`pick_team`（`0x3c1b40`）、`send_all_info_events`（`0x3c1cf0`）、`handle_entity_removed_event`（`0x3c1f40`）、`new`（`0x3c1fc0`）、`get_team`（`0x3c2120`，查不到返回 niche 值 `2`）〔观测〕。
-- **分队算术**（`0x3c1b40`，`0x3c1c1c cmp %r8d, %eax; setg %al`）：统计 `#Team1` 与 `#Team2`，当且仅当 `#Team2 < #Team1` 时分进 `Team2`，否则进 `Team1`〔逐位〕。
-  - 首名玩家进 `Team1`，此后严格交替保持两队人数差 ≤ 1。
-  - 房间人数上限为**整房 10 人**（`graphwar_player_manager` 在 `0x4739c0` 检查 `player_count >= 10` 后拒绝加入），没有“每队固定 5 人”的独立限制〔观测〕。
+〔观测〕`0x3c1fc0` 构造 32 B 的 `GraphwarTeamManager`。`+0x18` 的 `Arc<Mutex<HashMap<u32, GraphwarTeam>>>` 以实体 ID 为键，每桶 8 B。玩家、士兵和靶子都可在表中。`0x3c2120` 查不到返回 2。`0x3c17d0` 覆盖旧值也发 24，`0x3c1980` 只在实际删到时发 25。重连 `0x3c1cf0` 持锁重发全表。`0x3c1f40` 处理移除消息。
+
+〔逐位〕Linux 字段序列化器 `0x3cbe80` 直接写出 `0 → "Team1"`、`1 → "Team2"`。`0x3c1b40` 遍历整张表，用两个 32 位累加器统计两队条目数。`0x3c1c1c` 的有符号比较只在 Team2 较少时选择 Team2，平手进 Team1。复算见 [06-verification.md](06-verification.md) §18。
+
+〔观测〕`GraphwarGameStateManager::request_new_player` 在 `0x4739ce` 检查 Setup，`0x473a34` 检查玩家数上限 10，`0x473ae0` 才查队伍表。人数上限和分队使用不同的表。只有从空表开始、连续加入玩家且没有其他条目变化时，才保证依次分到 Team1、Team2。`0x473ee8` 和 `0x474002` 在换队时分别写玩家和名下士兵。
 
 ### 6.2 队伍半场与开火方向
 

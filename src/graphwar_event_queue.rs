@@ -79,7 +79,7 @@ pub enum QueuedEvent {
     /// tag 23 `TargetInfo`
     TargetInfo { target_id: u32 },
     /// tag 24 `TeamInfo`
-    TeamInfo { entity_id: u32, team: String },
+    TeamInfo { entity_id: u32, team: crate::graphwar_team_manager::GraphwarTeam },
     /// tag 25 `RemoveTeam`
     RemoveTeam { entity_id: u32 },
     /// tag 26 `PosInfo`

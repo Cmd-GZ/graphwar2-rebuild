@@ -740,7 +740,9 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             let _ = t.add_to_team(202, GraphwarTeam::Team1);
             let _ = t.add_to_team(102, GraphwarTeam::Team2);
             let _ = t.add_to_team(203, GraphwarTeam::Team2);
-            let _ = t.take_outbox();
+            // The constructor wired the Team manager directly into this queue.
+            assert_eq!(host.event_queue().borrow_mut().drain_tags(),
+                       vec![gw2_rebuild::events::Event::TeamInfo; 5]);
         }
 
         let gsm = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(host.modules())

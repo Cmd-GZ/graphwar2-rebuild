@@ -3204,7 +3204,7 @@ impl EntityDrawer {
         let Ok(id) = u32::try_from(id) else {
             return false;
         };
-        gate.life.borrow_mut().set_alive(id, alive);
+        gate.life.borrow_mut().set_alive(id, alive, None);
         self.base_mut().queue_redraw();
         true
     }

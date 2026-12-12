@@ -289,3 +289,19 @@ cargo test --offline --lib token_stream_matches_the_binary_for_an_injected_key
 cargo test --offline --test evolution_search_truth --test computer_player_truth --test ai_complexity_c03_truth --test ai_explain
 cargo test --offline --release --test evolution_search_truth
 ```
+
+## 18. 生命、队伍与工作线程快照
+
+- **[观测]** `tools/life_team_oracle.py` 校验 Linux 2.0.60 的 SHA-256 后运行 `0x3c1fc0` 和 `0x454790`。事件泵 `0x3d3630` 派发 5、14、0。队伍管理器的两个虚表回调为 `0x3c1fa0 / 0x3c1f80`。生命管理器三个入口分别为 `0x454750 / 0x454770 / 0x454730`，进入 `0x454120 / 0x454420 / 0x454020`。哈希种子与输入事件由驱动提供。
+- **[逐位]** `fixtures/life_team_truth.jsonl` 在 3 段共 63 步后分别检查存活字节、死亡 tick 的有无和值、队伍字节、分队结果、实体键、完整等待桶和事件有效字段。包含 `u32::MAX`、实际 tick 0、漏帧、重复排队、未登记实体移除及 ID 重用。重连时两个订阅者和各自表的桶序由哈希决定，只比较载荷多重集并检查每个回调连续输出。Tick 逐项比较顺序与重复数。忽略填充字节及缺项的未初始化部分。另调 `0x3cbe80` 两次，比较 `"team":"Team1"` 和 `"team":"Team2"` 的原始字节。
+- **[观测]** 读取 `0x3d3530` 入口处的锁字。24、25 在队伍锁内发布，27 的重连重播在生命锁内，`set_alive` 发布 27 前已经解锁。`0x4544fe` 释放生命锁后才清理整个等待表。
+- **[观测]** `tools/evolutionator_oracle.py` 在 `0x51ec71 / 0x51edc7 / 0x51ef16 / 0x51ef41 / 0x51f1c9 / 0x51f352` 同时读取五个源互斥量。依次只有函数、位置、生命、生命、回合、队伍锁置位。两张生命表共用同一次持锁。`0x51f455` 五锁均空，返回后五份输入 Arc 强计数各减一。事件线程复制障碍掩膜，把 Arc 传到工作线程，后者复制各表。
+- **[未知]** 自然线程调度下五次加锁之间是否恰有其他写入。这里也没有固定其他模块在同一 Tick 的处理顺序，或验证所有平台的连接快照。
+
+```bash
+.reference/venv/bin/python tools/life_team_oracle.py --check
+.reference/venv/bin/python tools/evolutionator_oracle.py --check
+cargo test --offline --test life_team_truth --test computer_player_truth --test evolutionator_truth
+cargo test --offline --lib turn_captures_handles_and_worker_copies_current_state
+cargo test --offline --features gdext-bindings --test wave4_slice3a_truth replay_life_events
+```

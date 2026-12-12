@@ -53,7 +53,7 @@
 //! * 唯一的写操作是 `entity_removed_event` 里的 `remove(&entity_id)`。
 //!
 //! ⇒ **`docs/123` §2.5 的判断（「不在目标管理器里」）在指令级成立**，而且现在知道
-//! 它连数据都没有。复原只能表现为 `life_manager.set_alive(id, true)`，见 §6。
+//! 它连数据都没有。复原只能表现为 `life_manager.set_alive(id, true, None)`，见 §6。
 //!
 //! ## 4. 订阅：两条（逐位）
 //!

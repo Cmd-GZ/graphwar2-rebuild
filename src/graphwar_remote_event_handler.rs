@@ -1352,7 +1352,7 @@ pub fn queued_event_to_graphwar_event(
         }
         QueuedEvent::TeamInfo { entity_id, team } => GraphwarEvent::TeamInfo(TeamInfoEvent {
             entity_id: i64::from(*entity_id),
-            team: team.clone(),
+            team: team.wire_name().to_owned(),
         }),
         QueuedEvent::RemoveTeam { entity_id } => {
             GraphwarEvent::RemoveTeam(RemoveTeamEvent { entity_id: i64::from(*entity_id) })
@@ -1722,6 +1722,11 @@ pub(crate) fn assemble_remote_modules_with_handler(
         time_mode: TimeMode::Timer1m.as_str().to_string(),
     };
 
+    let team_manager = GraphwarTeamManager::new(
+        handler, Rc::clone(&event_queue), weak_container.clone(),
+    );
+    let life_manager = LifeState::new(handler, Rc::clone(&event_queue));
+
     let obstacle_manager = GraphwarObstacleManager::new(
         handler, Rc::clone(&event_queue), weak_container.clone(),
     );
@@ -1753,9 +1758,9 @@ pub(crate) fn assemble_remote_modules_with_handler(
         c.add_module(Rc::new(RefCell::new(GraphwarPlayerManager::new())));
         c.add_module(Rc::new(RefCell::new(SoldierTable::new())));
         c.add_module(Rc::new(RefCell::new(GraphwarTargetManager::new())));
-        c.add_module(Rc::new(RefCell::new(GraphwarTeamManager::new())));
+        c.add_module(team_manager);
         c.add_module(pos_mgr);
-        c.add_module(Rc::new(RefCell::new(LifeState::new())));
+        c.add_module(life_manager);
         c.add_module(func_mgr);
         c.add_module(obstacle_manager);
         c.add_module(turn_manager);
@@ -1870,13 +1875,6 @@ impl ModuleContainerRemoteHost {
 
     fn emit(&self, event: crate::graphwar_event_queue::QueuedEvent) {
         self.event_queue.borrow_mut().add_payload_event(event);
-    }
-}
-
-fn team_wire_name(team: GraphwarTeam) -> &'static str {
-    match team {
-        GraphwarTeam::Team1 => "Team1",
-        GraphwarTeam::Team2 => "Team2",
     }
 }
 
@@ -2064,29 +2062,13 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
     }
 
     fn team_add(&mut self, entity_id: u32, team: GraphwarTeam) {
-        let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
-        {
-            let mut m = tm.borrow_mut();
-            let _ = m.add_to_team(entity_id, team);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::TeamInfo {
-            entity_id,
-            team: team_wire_name(team).to_string(),
-        });
+        self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>()
+            .borrow_mut().add_to_team(entity_id, team);
     }
 
     fn team_remove(&mut self, entity_id: u32) {
-        let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
-        let removed = {
-            let mut m = tm.borrow_mut();
-            let r = m.remove_from_team(entity_id);
-            let _ = m.take_outbox();
-            !r.is_empty()
-        };
-        if removed {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::RemoveTeam { entity_id });
-        }
+        self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>()
+            .borrow_mut().remove_from_team(entity_id);
     }
 
     fn team_get(&mut self, entity_id: u32) -> Option<GraphwarTeam> {
@@ -2107,23 +2089,13 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
     }
 
     fn life_set_alive(&mut self, entity_id: u32, alive: bool, death_tick: Option<u32>) {
-        let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
-        {
-            let mut m = lm.borrow_mut();
-            m.set_alive_with_death_tick(entity_id, alive, death_tick);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::LifeInfo { entity_id, alive });
+        self.get_module::<crate::graphwar_life_manager::LifeState>()
+            .borrow_mut().set_alive(entity_id, alive, death_tick);
     }
 
     fn life_set_queued_death(&mut self, entity_id: u32, tick: u32) {
-        let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
-        {
-            let mut m = lm.borrow_mut();
-            m.set_queued_death(entity_id, tick);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::LifeQueuedDeath { entity_id, tick });
+        self.get_module::<crate::graphwar_life_manager::LifeState>()
+            .borrow_mut().set_queued_death(entity_id, tick);
     }
 
     fn function_set(&mut self, owner_id: u32, function: &str, corrected_function: Option<&str>) {
@@ -3236,13 +3208,7 @@ impl ModuleContainerClientRemoteHost {
                 start_tick: eff.start_tick,
             });
         }
-        // QueueDestroyObstacle 已由障碍管理器写入共享队列。
-        for death in &plan.queued_deaths {
-            self.emit(QueuedEvent::LifeQueuedDeath {
-                entity_id: death.entity_id,
-                tick: death.tick,
-            });
-        }
+        // 障碍、生命管理器已直接发布 QueueDestroyObstacle 和 LifeQueuedDeath。
         self.emit(QueuedEvent::GameStateInfo {
             game_state: GameState::ExecutingResults.as_str().to_string(),
         });
@@ -3336,19 +3302,10 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
             );
             let _ = g.take_outbox();
             let _ = p.take_outbox();
-            let _ = t.take_outbox();
             let _ = c.take_outbox();
             plan
         };
         let plan = plan?;
-        self.emit(QueuedEvent::PlayerInfo {
-            player_id: plan.player_id,
-            connection_id: plan.connection_id,
-        });
-        self.emit(QueuedEvent::TeamInfo {
-            entity_id: plan.player_id,
-            team: team_wire_name(plan.team).to_string(),
-        });
         self.emit(QueuedEvent::ColorInfo {
             entity_id: plan.player_id,
             r: plan.color.color.r,
@@ -3384,7 +3341,6 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
             );
             let _ = g.take_outbox();
             let _ = s.take_outbox();
-            let _ = t.take_outbox();
             let _ = gr.take_outbox();
             let _ = ee.take_outbox();
             plan
@@ -3392,16 +3348,6 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let Some(plan) = plan else {
             return;
         };
-        self.emit(QueuedEvent::SoldierInfo {
-            soldier_id: plan.soldier_id,
-            player_id: plan.player_id,
-        });
-        if let Some(team) = plan.team {
-            self.emit(QueuedEvent::TeamInfo {
-                entity_id: plan.soldier_id,
-                team: team_wire_name(team).to_string(),
-            });
-        }
         if let Some(skin) = plan.skin {
             self.emit(QueuedEvent::SkinGraphicsInfo {
                 entity_id: plan.soldier_id,
@@ -3432,38 +3378,11 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
         let cm = self.get_module::<crate::graphwar_color_manager::GraphwarColorManager>();
         let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let plan = {
-            let mut g = gsm.borrow_mut();
-            let mut t = tm.borrow_mut();
-            let mut c = cm.borrow_mut();
-            let s = sm.borrow();
-            let plan = g.request_change_team(state, &mut t, &mut c, &s, player_id, &mut self.color_rng);
-            let _ = g.take_outbox();
-            let _ = t.take_outbox();
-            let _ = c.take_outbox();
-            plan
-        };
-        if let Some(to) = plan.to {
-            let team_name = team_wire_name(to).to_string();
-            self.emit(crate::graphwar_event_queue::QueuedEvent::TeamInfo {
-                entity_id: player_id,
-                team: team_name.clone(),
-            });
-            if let Some(color_info) = plan.color {
-                self.emit(crate::graphwar_event_queue::QueuedEvent::ColorInfo {
-                    entity_id: player_id,
-                    r: color_info.color.r,
-                    g: color_info.color.g,
-                    b: color_info.color.b,
-                });
-            }
-            for soldier_id in plan.soldiers {
-                self.emit(crate::graphwar_event_queue::QueuedEvent::TeamInfo {
-                    entity_id: soldier_id,
-                    team: team_name.clone(),
-                });
-            }
-        }
+        let mut g = gsm.borrow_mut();
+        let mut c = cm.borrow_mut();
+        g.request_change_team(state, &mut tm.borrow_mut(), &mut c, &sm.borrow(), player_id, &mut self.color_rng);
+        let _ = g.take_outbox();
+        let _ = c.take_outbox();
     }
 
     fn gsm_request_remove_player(&mut self, player_id: u32) {
@@ -4007,7 +3926,9 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 calls.push("entity_effect_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.life_manager()) {
-                let _ = m.borrow_mut().handle_entity_removed_event(tag, id);
+                m.borrow_mut().handle_entity_removed_event(
+                    &crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: id },
+                );
                 drain(&bus, m.borrow_mut().take_outbox());
                 calls.push("life_manager::handle_entity_removed_event");
             }
@@ -4017,7 +3938,9 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 calls.push("color_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.team_manager()) {
-                m.borrow_mut().handle_entity_removed_event(id);
+                m.borrow_mut().handle_entity_removed_event(
+                    &crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: id },
+                );
                 calls.push("team_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.turn_manager()) {
@@ -4039,7 +3962,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 if let Some(m) = manager(&bus, |w| w.life_manager()) {
                     // 原版守卫：实体已在待死亡表时跳过（见 `handle_server_remote_event`）。
                     if !m.borrow().has_pending_entity(id) {
-                        m.borrow_mut().set_alive(id, alive);
+                        m.borrow_mut().set_alive(id, alive, None);
                         drain(&bus, m.borrow_mut().take_outbox());
                         calls.push("life_manager::set_alive");
                     }

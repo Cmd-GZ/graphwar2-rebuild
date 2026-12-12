@@ -918,7 +918,7 @@ impl GraphwarGameStateManager {
         // 走的是"皮肤为空"那条分支 ⇒ 全部登记 `DeathEffect`（§6.1 写点 1）。
         // 迟到的 `bot_` 皮肤会把它们改写成 `AshEffect`，见 [`Match::note_skin_graphics`]。
         let mut entity_effects = GraphwarEntityEffectManager::new();
-        let mut life = LifeState::new();
+        let mut life = LifeState::default();
         for s in &soldiers {
             if let Ok(id) = u32::try_from(s.id) {
                 entity_effects.register_soldier(id, None);
@@ -1434,7 +1434,7 @@ impl GraphwarGameStateManager {
             *alive = true;
         }
         // `LifeState.alive` 是公开表（`docs/112` §2.1 的形状），这里只读键、再翻状态位。
-        let ids: Vec<u32> = self.life.data.alive.keys().copied().collect();
+        let ids = self.life.get_all_entities();
         for id in ids {
             self.life.set(id, Status::Alive, None);
         }

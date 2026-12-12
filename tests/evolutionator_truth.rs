@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::mem::{offset_of, size_of};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[derive(Deserialize)]
 struct Case {
@@ -138,13 +138,19 @@ impl Case {
         } else {
             VarMode::DiffEq
         };
+        let pos = Arc::new(Mutex::new(pos));
+        let life = Arc::new(Mutex::new(life));
+        let turn = Arc::new(Mutex::new(turn));
+        let functions = Arc::new(Mutex::new(functions));
+        let teams = Arc::new(Mutex::new(teams));
+
         let mut ai = GraphwarFunctionEvolutionator::new(
             mask,
-            &pos,
-            &life,
-            &turn,
-            &functions,
-            &teams,
+            pos.clone(),
+            life.clone(),
+            turn.clone(),
+            functions.clone(),
+            teams.clone(),
             mode,
             self.limit,
             self.through,
@@ -163,11 +169,11 @@ impl Case {
             cfg.turn.lock().unwrap().get_current_turn_soldiers(),
             self.active
         );
-        pos.positions.clear();
-        turn.players.clear();
-        life.alive.clear();
-        teams.clear();
-        functions.clear_functions();
+        pos.lock().unwrap().positions.clear();
+        turn.lock().unwrap().players.clear();
+        life.lock().unwrap().alive.clear();
+        teams.lock().unwrap().clear();
+        functions.lock().unwrap().clear_functions();
         if let Some(want) = &self.evaluation {
             let ev = ai.score_function(&tokens, self.key, self.step);
             let got = json!([bits(ev.score), bits(ev.dist), ev.hits, ev.esi]);

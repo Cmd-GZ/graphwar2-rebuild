@@ -24,6 +24,10 @@
 
 〔未知〕本地管理器全部字段的源码名称。当前入站链有显式分派，仍需对齐原版订阅闭包及重连时的转发次序。
 
+### 第 10、11 槽的队伍与生命
+
+〔观测〕Linux `0x3c1fc0` 与 `0x454790` 分别登记 2、3 个弱引用回调。客户端和服务端通过事件泵处理移除、重发及精确 Tick。生命管理器独占待死亡表，工作线程收到两份共享句柄。原版锁字与逐步状态见 [06-verification.md](06-verification.md) §18。独立对局和装配探针使用私有队列。初次 TCP 握手仍使用定向快照，不能由两个管理器的重连回调推出整套握手顺序。
+
 ### 第 12 槽的障碍事件
 
 〔观测〕`GraphwarObstacleManager::new`（Linux `0x3f2360`，arm64 `0x426300`）建立 80 B 管理器。`+0x00/+0x08/+0x10` 分别为自身 Weak、队列 Rc 与容器 Weak。`+0x18` 持有共用的障碍数据，`+0x20` 是按 tick 分桶的排队表。`0x3f23f0` 订阅 tick，回调经 `0x3f2460 → 0x3d20c0 → 0x3f1d30`。加圆、挖洞、排队分别发 40、41、42。客户端和服务端以同一管理器处理到期事件。原有独立探针移到 `src/_scaffold/obstacle_probe.rs`。
@@ -72,7 +76,7 @@
 
 以下为本轮源码与集成测试核对结果〔观测：仓库实现状态；不是新增的原版逐位验收〕：
 
-- **特效核心与活体服务端接线已全部闭合**：`GraphwarGameStateManager::handle_graphics_info` 返回并记录 tag 56 `EntityEffectInfo`，`ModuleContainerClientRemoteHost::handle_server_skin_graphics_info` 将其写入共享队列，活体服务端亦有调用。`handle_entity_removed_event`（原版 `0x476a20`）已接入活体服务端 `src/graphwar_game_server.rs` 的 `fanout_server_entity_removed` / `drain_events`：在 `soldier_manager` / `life_manager` / `plane_pos_manager` 清理目标实体前先行调用，向共享队列发布存活士兵的 tag 44 `EffectInfo(Death)` 并在 `auto_fire == true` 时立即触发 `execute_fire_functions()`；已通过 `tests/wave4_slice3a_truth.rs` 两项定向活体 TCP 断线测试（顺序回合与同时回合）验证死亡特效与免超时自动开火。原版入口依据为 `0x4741a0` / `0x476a20`。
+- **特效与移除**。〔观测〕`0x4741a0` 与 `0x476a20` 对应外观及移除处理。当前服务端 `drain_events` 先派发父实体的移除，生命与队伍表清除此 ID。`fanout_server_entity_removed` 在士兵级联移除前读取名下存活士兵与位置，发布死亡特效 44，并按 `auto_fire` 决定是否开火。外观路径仍由 `handle_server_skin_graphics_info` 发布 56。顺序、同时回合分别有本地 TCP 保护。多名订阅者间的自然顺序待核。
 - **tick 段已接入活体服务端**：`handle_tick_segments` 取出精确 tick 的 `pending_tick_triggers`，并按严格 `now_tick > target` 处理返回 `Setup`；`graphwar_game_server.rs` 消费其结果、发布状态并执行 `execute_end_turn_trigger`。早期“第 ①/③ 段未落地”的描述已过时。
 - **生命周期后续动作已有调用者**：`ModuleContainerClientRemoteHost::handle_server_connection_removed` 在 `live_lifecycle`、`SynchronizingResults` 且等待集合清空时调用 `gsm_execute_results`；`handle_server_chat_message` 在全员 `-skip` 且 `live_lifecycle` 时调用 `gsm_setup_and_start_game`。处理器返回计划与宿主执行计划是当前拆分，不能据返回值接口断言后续动作未实现。
 
@@ -82,7 +86,7 @@
 
 ## 4. 不阻塞升档的零星遗留项
 
-1. **`GraphwarComputerPlayerManager`**。〔观测〕`0x438780 → 0x47a300`、两种搜索、Tick 收件和空种群失败分支已核。生命与队伍管理器暂在主线程提供快照，原版在线程中复制两份共享表。见 [06-verification.md](06-verification.md) §16、§17。
+1. **`GraphwarComputerPlayerManager`**。〔观测〕`0x438780 → 0x47a300`、两种搜索、Tick 收件和空种群失败分支已核。五份共享表已由工作线程依次复制。原版线程切换发生的确切时间未知。见 [06-verification.md](06-verification.md) §16–18。
 2. **`GraphwarFunctionManager` 的发布与派发**。〔观测〕已执行 Linux 七个方法及淡出、暂存刷新、历史订阅与处理器，确认 35/36/37 载荷及写表先后。原版地址、替身范围与复算命令见 [06-verification.md](06-verification.md) §10。其余管理器的订阅迁移与并发顺序需逐条核验。
 3. **`fixtures/name_to_addr.tsv` 两处旧条目待更新**：`graphwar_name_manager::new`（真值 `0x519100`）与 `function_history_recorder::new`（真值 `0x3f10a0`）在旧表中仍标歧义/未知。
 

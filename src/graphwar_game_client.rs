@@ -3756,18 +3756,7 @@ pub mod live_runtime {
         }
 
         fn step_tick_managers(&mut self, now: u32) {
-            // 障碍管理器在 tick_event 订阅中处理到期记录，原始半径随 tag 41 送到画面。
-            let killed = {
-                let lm = self.module::<LifeState>();
-                let mut guard = lm.borrow_mut();
-                let ids = guard.handle_tick(now);
-                let _ = guard.take_outbox();
-                ids
-            };
-            for eid in killed {
-                self.dead_since_tick.entry(eid).or_insert(now);
-            }
-
+            // 生命和障碍管理器已订阅 TickEvent，事件泵统一提交到期项。
             let em = self.module::<GraphwarEffectManager>();
             let _ = em.borrow_mut().tick(now);
         }
@@ -3804,16 +3793,6 @@ pub mod live_runtime {
                         ));
                     }
                     return;
-                }
-                GraphwarEvent::LifeInfo(info) => {
-                    if let Ok(eid) = u32::try_from(info.entity_id) {
-                        if info.alive {
-                            self.dead_since_tick.remove(&eid);
-                        } else {
-                            let cur = self.current_tick();
-                            self.dead_since_tick.entry(eid).or_insert(cur);
-                        }
-                    }
                 }
                 GraphwarEvent::FunctionInfo(info) => {
                     if let Ok(sid) = u32::try_from(info.owner_id) {
@@ -3857,6 +3836,16 @@ pub mod live_runtime {
 
             while let Some((entry, _)) = self.event_handler.process_next_event() {
                 match entry {
+                    // 只记录生命管理器真正提交的变更，排队仍在时入站 LifeInfo 可能被过滤。
+                    QueuedEvent::LifeInfo { entity_id, alive } => {
+                        if alive {
+                            self.dead_since_tick.remove(&entity_id);
+                        } else {
+                            let tick = self.module::<LifeState>().borrow().get_death_tick(entity_id)
+                                .unwrap_or_else(|| self.current_tick());
+                            self.dead_since_tick.entry(entity_id).or_insert(tick);
+                        }
+                    }
                     QueuedEvent::TickRequest if !is_replay && self.local_connection_id.is_some() => {
                         outbound_requests.push(GraphwarEvent::TickRequest(TickRequestEvent {}));
                     }
@@ -4060,17 +4049,9 @@ pub mod live_runtime {
                     .borrow_mut()
                     .handle_entity_removed_event(removed_tag, entity_id);
                 let _ = self
-                    .module::<GraphwarTeamManager>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(entity_id);
-                let _ = self
                     .module::<GraphwarPlanePosManager>()
                     .borrow()
                     .handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, entity_id);
-                let _ = self
-                    .module::<LifeState>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(removed_tag, entity_id);
                 let _ = self
                     .module::<GraphwarGraphicsManager>()
                     .borrow_mut()

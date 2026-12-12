@@ -11,12 +11,18 @@
 //! * set_alive 0x11c098 的 mode1 写 alive 和实际死亡记录；mode!=1 在
 //!   0x11c0de 删除旧实际死亡记录。排队通知本身不改变生死。
 //!
-//! GraphwarLifeData 单独持有两张表，大小 96 B。LifeState 仍是对局侧拥有者，
-//! 持有 data、待执行队列和出站事件。完整的 72 B 管理器仍待核对。
+//! Linux `0x454790` 构造 72 B 管理器，`0x454420` 还会从每个待执行列表
+//! 稳定移除同一 ID，保留空桶。原版事件泵与锁的复算见 `tools/life_team_oracle.py`。
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+use std::sync::{Arc, Mutex};
 
 use crate::events::Event;
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::weak_caller::WeakCaller;
 
 /// 一个士兵的存活状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,41 +32,7 @@ pub enum Status {
     Dead = 0,
 }
 
-// ---------------------------------------------------------------------------
-// 事件层：旧 Linux 事件锚与 Windows 三表语义的拥有所有权接线
-// ---------------------------------------------------------------------------
-//
-// 证据一律 **x86 2026-08-28**（`.reference/steam/2026-08-28/libgraphwarrust.so`），
-// 复算命令：`../.venv/bin/python tools/addr_probe.py dis <vaddr>`。
-//
-// **订阅 3 个**（`观测`）：`GraphwarLifeManager::new` = **`0x454790`**，体内 3 条
-// `EventHandler::subscribe`（`0x3d38f0`，GOT 槽 `0x9bac88`），**按调用序**是
-//
-// ```text
-// 0x4547f9  lea rsi,'new_connection_event'      len 0x14  handler 0x45eea0
-// 0x45484e  lea rsi,'entity_removed_event'      len 0x14  handler 0x45eea0
-// 0x45489f  lea rsi,'tick_event'                len 0x0a  handler 0x45eea0
-// ```
-//
-// 三个处理器是**同一个闭包** `0x45eea0`（内部按判别值分派）——这也解释了
-// `fixtures/name_to_addr.tsv` 里 3 条 `subscribe_to_events_event_handler`
-// **都没有独立落点**：它们被合并了。
-//
-// **发出去的事件**（`观测`；tag 的写法是 `0x7fff_ffff_ffff_ffff + n`，
-// 结果等于 `0x8000000000000000 | 判别值`，与 `events.rs` 的 `wire_tag()` 同一编码）：
-//
-// ```text
-// set_alive           0x454b40  0x454c52  +0x1c → tag 0x…1b = 27 LifeInfo
-//                               payload [+8]=soldier_id(u32) [+0xc]=alive(u8)
-// send_all_info_events 0x454120 0x4542af  +0x1c → tag 27 LifeInfo（每实体一条）
-// set_queued_death    0x453de0  0x453f6d  movabs 0x800000000000001c = 28 LifeQueuedDeath
-// ```
-//
-// `handle_tick_event` 的 Windows 实参已在 RVA 0x11b5ad 解出：
-// set_alive(entity, false, mode=1, current_tick)。精确 tick bucket 的移除与
-// 实际生命提交由 handle_tick 共用实现，不再把 pending 当作死亡记录。
-
-/// 本模块订阅的 3 个事件名（长度立即数 0x14 / 0x14 / 0x0a，见上面的文档块）。
+/// Linux `0x4547f9 / 0x45484e / 0x45489f` 依次登记三个不同的回调。
 pub const SUBSCRIPTIONS: [&str; 3] = ["new_connection_event", "entity_removed_event", "tick_event"];
 
 /// `new_connection_event` 的判别值（5）。
@@ -85,17 +57,25 @@ pub struct GraphwarLifeData {
     pub actual_death_tick: HashMap<u32, u32>,
 }
 
-/// 对局拥有共享数据和独立的待执行队列。进化器只快照 data。
+/// Linux `0x454790`。工作线程只克隆 `data` 句柄，精确 tick 桶留在事件线程。
+#[repr(C)]
 #[derive(Debug, Default)]
-pub struct LifeState {
-    pub data: GraphwarLifeData,
-    /// Manager +0x18：未来精确 tick 对应的实体列表；保留追加次序和重复项。
+pub struct GraphwarLifeManager {
+    pub self_weak: Weak<RefCell<Self>>,
+    pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    pub data: Arc<Mutex<GraphwarLifeData>>,
     pub pending_deaths: HashMap<u32, Vec<u32>>,
-    /// 发件箱（原版 `GraphwarEventQueue`；本 crate 用 `Vec` 承接，与别的 manager 同一口径）。
-    pub outbox: Vec<Event>,
-    /// 本模块订阅的事件名（`SUBSCRIPTIONS` 的副本；`new` 里写进去的那三个）。
-    pub subscribed: Vec<&'static str>,
 }
+
+const _: () = {
+    assert!(std::mem::size_of::<GraphwarLifeManager>() == 72);
+    assert!(std::mem::offset_of!(GraphwarLifeManager, data) == 0x10);
+    assert!(std::mem::offset_of!(GraphwarLifeManager, pending_deaths) == 0x18);
+    assert!(std::mem::size_of::<GraphwarLifeData>() == 96);
+    assert!(std::mem::offset_of!(GraphwarLifeData, actual_death_tick) == 0x30);
+};
+
+pub type LifeState = GraphwarLifeManager;
 
 impl GraphwarLifeData {
     /// 原版共享 Data 的无报文写入：Some(actual_tick) 对应 mode1，None
@@ -115,18 +95,60 @@ impl GraphwarLifeData {
     }
 }
 
-impl LifeState {
+impl GraphwarLifeManager {
+    /// 0x454790。虚表 0x9566d0 / 0x9566f8 / 0x956720 的 +32 槽
+    /// 分别落到 0x454750 / 0x454770 / 0x454730，后两条共享 call_1。
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                self_weak: weak.clone(),
+                event_queue,
+                data: Arc::default(),
+                pending_deaths: HashMap::new(),
+            })
+        });
+        let tick = WeakCaller::new(Rc::downgrade(&manager));
+        let replay = tick.clone();
+        let removed = tick.clone();
+        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0], move |_| {
+            replay.clone().call_0(Self::send_all_info_events);
+        }));
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[1], move |event| {
+                removed
+                    .clone()
+                    .call(Self::handle_entity_removed_event, event);
+            })
+        );
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[2], move |event| {
+                tick.clone().call(Self::handle_tick_event, event);
+            })
+        );
+        manager
+    }
+
     pub fn set(&mut self, soldier_id: u32, status: Status, actual_tick: Option<u32>) {
-        self.data.set(soldier_id, status, actual_tick);
+        self.data
+            .lock()
+            .unwrap()
+            .set(soldier_id, status, actual_tick);
     }
 
     pub fn status(&self, soldier_id: u32) -> Option<Status> {
-        self.data.status(soldier_id)
+        self.data.lock().unwrap().status(soldier_id)
     }
 
     /// 接线层取证口：取走实际死亡记录，不读取或修改 pending 队列。
     pub fn take_death_record(&mut self, soldier_id: u32) -> Option<u32> {
-        self.data.actual_death_tick.remove(&soldier_id)
+        self.data
+            .lock()
+            .unwrap()
+            .actual_death_tick
+            .remove(&soldier_id)
     }
 
     /// 旧测试取证口的兼容别名，历史名字错误；只取实际记录，绝不查询 pending。
@@ -136,7 +158,8 @@ impl LifeState {
 
     /// 原版共享 Data 两表的规模；独立的 manager pending 表不计入。
     pub fn lens(&self) -> (usize, usize) {
-        (self.data.alive.len(), self.data.actual_death_tick.len())
+        let data = self.data.lock().unwrap();
+        (data.alive.len(), data.actual_death_tick.len())
     }
 
     /// 待执行实体总数，保留同 tick 重复追加项的计数，不是 bucket 数。
@@ -147,7 +170,9 @@ impl LifeState {
     /// Client LifeInfo guard (Windows RVA 0x19c182..0x19c221): scan every
     /// pending tick's ID vector, including duplicate or already-past buckets.
     pub fn has_pending_entity(&self, entity_id: u32) -> bool {
-        self.pending_deaths.values().any(|ids| ids.contains(&entity_id))
+        self.pending_deaths
+            .values()
+            .any(|ids| ids.contains(&entity_id))
     }
 
     /// 对应原版 `GraphwarLifeManager::is_death_queued` 符号名别名。
@@ -155,41 +180,32 @@ impl LifeState {
         self.has_pending_entity(entity_id)
     }
 
-    // ---- 接线层：原版那几个入口的落地（都是对上面 `set` / `status` 的一层包装）----
-
-    /// `new`（x86 `0x454790`）：空表 + 三个订阅名。
-    pub fn new() -> Self {
-        Self { subscribed: SUBSCRIPTIONS.to_vec(), ..Self::default() }
-    }
-
-    /// 对应原版三参 `GraphwarLifeManager::set_alive(entity_id, alive, death_tick)`：
-    /// 写入存活表，按 `death_tick` 写入或移除实际死亡 tick 记录，随后广播 `LifeInfo`。
-    pub fn set_alive_with_death_tick(
-        &mut self,
-        soldier_id: u32,
-        alive: bool,
-        death_tick: Option<u32>,
-    ) {
+    /// Linux `0x454b40`。mode=1 对应 Some(actual_tick)，其余清除旧记录。
+    /// 写两张表用同一个锁，`0x454c52` 构造 LifeInfo 时已经释放。
+    pub fn set_alive(&mut self, entity_id: u32, alive: bool, death_tick: Option<u32>) {
         self.set(
-            soldier_id,
+            entity_id,
             if alive { Status::Alive } else { Status::Dead },
             death_tick,
         );
-        self.outbox.push(Event::LifeInfo);
-    }
-
-    /// 普通 mode0 存活更新：写 alive，删除旧实际死亡记录，再广播 LifeInfo。
-    /// Windows RVA 0x11c0de 是非 mode1 的 remove_entry 分支；mode1 的
-    /// 记录写入由精确 tick 提交调用 set(.., Some(actual_tick))。
-    pub fn set_alive(&mut self, soldier_id: u32, alive: bool) {
-        self.set_alive_with_death_tick(soldier_id, alive, None);
+        self.event_queue
+            .borrow_mut()
+            .add_event(QueuedEvent::LifeInfo { entity_id, alive });
     }
 
     /// 只追加 pending[death_tick] 并发 LifeQueuedDeath；不提前写 alive 或实际记录。
     /// Windows RVA 0x11b2ed 按 tick 取桶，0x11b447 向 Vec 追加实体 ID。
     pub fn set_queued_death(&mut self, soldier_id: u32, death_tick: u32) {
-        self.pending_deaths.entry(death_tick).or_default().push(soldier_id);
-        self.outbox.push(Event::LifeQueuedDeath);
+        self.pending_deaths
+            .entry(death_tick)
+            .or_default()
+            .push(soldier_id);
+        self.event_queue
+            .borrow_mut()
+            .add_event(QueuedEvent::LifeQueuedDeath {
+                entity_id: soldier_id,
+                tick: death_tick,
+            });
     }
 
     /// Windows RVA 0x11b575：只移除本 TickEvent 的精确 bucket。
@@ -198,7 +214,7 @@ impl LifeState {
     pub fn handle_tick(&mut self, tick: u32) -> Vec<u32> {
         let due = self.pending_deaths.remove(&tick).unwrap_or_default();
         for &id in &due {
-            self.set_alive_with_death_tick(id, false, Some(tick));
+            self.set_alive(id, false, Some(tick));
         }
         due
     }
@@ -216,55 +232,59 @@ impl LifeState {
 
     /// 查询已发生的死亡记录（Data +0x30），不查询未来 pending 队列。
     pub fn get_death_tick(&self, soldier_id: u32) -> Option<u32> {
-        self.data.actual_death_tick.get(&soldier_id).copied()
+        self.data
+            .lock()
+            .unwrap()
+            .actual_death_tick
+            .get(&soldier_id)
+            .copied()
     }
 
-    /// `get_all_entities`（x86 `0x453c60`）：第一张表的键（排序后返回，
-    /// 因为原版的 `HashMap` 迭代序不可复现，排序只影响我方观察，不影响语义）。
+    /// Linux `0x453c60` 返回第一张表的键，沿用 HashMap 迭代顺序。
     pub fn get_all_entities(&self) -> Vec<u32> {
-        let mut ids: Vec<u32> = self.data.alive.keys().copied().collect();
-        ids.sort_unstable();
-        ids
+        self.data.lock().unwrap().alive.keys().copied().collect()
     }
 
-    /// `handle_entity_removed_event`（x86 `0x454420`）：判别值必须是 **14**，删两张表的项。
-    pub fn handle_entity_removed_event(&mut self, tag: u16, entity_id: u32) -> Result<(), ()> {
-        if tag != ENTITY_REMOVED_EVENT_TAG {
-            return Err(());
+    /// Linux `0x454420`。0x4544fe 解锁后遍历所有桶，空桶等对应 Tick 再回收。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!()
+        };
+        {
+            let mut data = self.data.lock().unwrap();
+            data.alive.remove(entity_id);
+            data.actual_death_tick.remove(entity_id);
         }
-        self.data.alive.remove(&entity_id);
-        self.data.actual_death_tick.remove(&entity_id);
-        Ok(())
-    }
-
-    /// 保留 tag 验证与旧的 (id, actual_tick) 返回形状；实际提交只有 handle_tick 一份。
-    pub fn handle_tick_event(&mut self, tag: u16, now_tick: u32) -> Result<Vec<(u32, u32)>, ()> {
-        if tag != TICK_EVENT_TAG {
-            return Err(());
+        for ids in self.pending_deaths.values_mut() {
+            ids.retain(|id| id != entity_id);
         }
-        Ok(self.handle_tick(now_tick).into_iter().map(|id| (id, now_tick)).collect())
     }
 
-    /// `send_all_info_events`（x86 `0x454120`）：第一张表里**每个实体**发一条 `LifeInfo`，
-    /// 返回 `(soldier_id, 状态字节)`（升序）。
-    pub fn send_all_info_events(&mut self) -> Vec<(u32, u8)> {
-        let mut out: Vec<(u32, u8)> =
-            self.data.alive.iter().map(|(&id, _)| (id, self.get_alive(id))).collect();
-        out.sort_unstable();
-        for _ in 0..out.len() {
-            self.outbox.push(Event::LifeInfo);
+    /// Linux `0x454020` 只取本次 tick 的桶，按原追加顺序逐条提交。
+    pub fn handle_tick_event(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::TickEvent { current_tick } = event else {
+            panic!()
+        };
+        self.handle_tick(*current_tick);
+    }
+
+    /// Linux `0x454120` 在持锁期间只重发当前状态，不重发等待中的死亡。
+    pub fn send_all_info_events(&mut self) {
+        let data = self.data.lock().unwrap();
+        for (&entity_id, &status) in &data.alive {
+            self.event_queue
+                .borrow_mut()
+                .add_event(QueuedEvent::LifeInfo {
+                    entity_id,
+                    alive: status == Status::Alive,
+                });
         }
-        out
     }
 
-    /// 取走发件箱（验收用；原版没有这个函数，事件是直接塞进 `GraphwarEventQueue` 的）。
+    /// 仅供未挂接事件泵的独立对局与探针，不能抽空其他模块共用的队列。
     pub fn take_outbox(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.outbox)
-    }
-
-    /// 发件箱里现在有几条。
-    pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue.borrow_mut().drain_tags()
     }
 }
 
@@ -328,8 +348,16 @@ mod tests {
         // 按真实 wire 的 ID/tick 写入实际死亡记录，raw set 不负责发送事件。
         life.set(231, Status::Dead, Some(238));
         life.set(230, Status::Dead, Some(953));
-        assert_eq!(life.take_queued_death(231), Some(238), "真抓包里 231 的 tick 是 238");
-        assert_eq!(life.take_queued_death(230), Some(953), "真抓包里 230 的 tick 是 953");
+        assert_eq!(
+            life.take_queued_death(231),
+            Some(238),
+            "真抓包里 231 的 tick 是 238"
+        );
+        assert_eq!(
+            life.take_queued_death(230),
+            Some(953),
+            "真抓包里 230 的 tick 是 953"
+        );
         assert_eq!(life.take_queued_death(231), None, "取过一次就没了");
         assert_eq!(life.status(230), Some(Status::Dead));
     }
@@ -353,9 +381,15 @@ mod tests {
     fn draw_gate_only_excludes_zero() {
         assert!(!is_drawable_alive_byte(0), "死（0）⇒ 不画");
         assert!(is_drawable_alive_byte(1), "活（1）⇒ 画");
-        assert!(is_drawable_alive_byte(MISSING_STATE), "查不到（2）在 draw 的门里算可画");
+        assert!(
+            is_drawable_alive_byte(MISSING_STATE),
+            "查不到（2）在 draw 的门里算可画"
+        );
         assert!(is_drawable_alive_byte(3));
-        assert!(!is_alive_byte(MISSING_STATE), "但轮转那条门（test $0x1）不认 2 —— 别混用");
+        assert!(
+            !is_alive_byte(MISSING_STATE),
+            "但轮转那条门（test $0x1）不认 2 —— 别混用"
+        );
     }
 }
 
@@ -367,31 +401,49 @@ mod wiring_tests {
     /// 判别值必须与 `events.rs` 的 `wire_tag()` 同一个数（27 / 28 / 14 / 0 / 5）。
     #[test]
     fn subscriptions_and_tags_are_the_binary_ones() {
-        assert_eq!(SUBSCRIPTIONS, ["new_connection_event", "entity_removed_event", "tick_event"]);
+        assert_eq!(
+            SUBSCRIPTIONS,
+            ["new_connection_event", "entity_removed_event", "tick_event"]
+        );
         assert_eq!(LIFE_INFO_TAG, 27);
         assert_eq!(LIFE_QUEUED_DEATH_TAG, 28);
         assert_eq!(ENTITY_REMOVED_EVENT_TAG, 14);
         assert_eq!(TICK_EVENT_TAG, 0);
         assert_eq!(NEW_CONNECTION_EVENT_TAG, 5);
-        let life = LifeState::new();
-        assert_eq!(life.subscribed, SUBSCRIPTIONS.to_vec());
-        assert_eq!(life.lens(), (0, 0));
+        let queue = Rc::default();
+        let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
+        let life = GraphwarLifeManager::new(&mut handler, queue);
+        assert!(SUBSCRIPTIONS
+            .iter()
+            .all(|name| handler.subscriber_count(name) == 1));
+        assert_eq!(life.borrow().lens(), (0, 0));
     }
 
     /// 一次最小交互：`set_alive` → `get_alive` 读回来；事件同时进发件箱。
     #[test]
     fn set_alive_then_get_alive_round_trips() {
-        let mut life = LifeState::new();
-        assert_eq!(life.get_alive(7), MISSING_STATE, "没记录 ⇒ 2（原版 0x454950 的返回值）");
-        life.set_alive(7, true);
+        let mut life = LifeState::default();
+        assert_eq!(
+            life.get_alive(7),
+            MISSING_STATE,
+            "没记录 ⇒ 2（原版 0x454950 的返回值）"
+        );
+        life.set_alive(7, true, None);
         assert_eq!(life.get_alive(7), 1, "活了就是第一张表里的 1");
         assert_eq!(life.get_all_entities(), vec![7]);
-        assert_eq!(life.take_outbox(), vec![Event::LifeInfo], "set_alive 发一条 LifeInfo(27)");
+        assert_eq!(
+            life.take_outbox(),
+            vec![Event::LifeInfo],
+            "set_alive 发一条 LifeInfo(27)"
+        );
         // 死：0 而不是"查不到"
-        life.set_alive(7, false);
+        life.set_alive(7, false, None);
         assert_eq!(life.get_alive(7), 0);
-        assert!(!is_alive_byte(life.get_alive(7)), "0 不能开火（test $0x1 为假）");
-        assert_eq!(life.outbox_len(), 1);
+        assert!(
+            !is_alive_byte(life.get_alive(7)),
+            "0 不能开火（test $0x1 为假）"
+        );
+        assert_eq!(life.event_queue.borrow().len(), 1);
     }
 
     /// ID/tick 保留旧真实 wire 样本；排队前后生死和实际记录以 Windows
@@ -404,63 +456,72 @@ mod wiring_tests {
     /// 改前这里是自造的实体 3 / tick 165。
     #[test]
     fn queued_death_is_committed_only_at_its_exact_tick() {
-        let mut life = LifeState::new();
-        life.set_alive(231, true);
+        let mut life = LifeState::default();
+        life.set_alive(231, true, None);
         let _ = life.take_outbox();
         life.set_queued_death(231, 238);
         assert_eq!(life.get_alive(231), 1, "排队尚未提交，不改变活体");
         assert_eq!(life.get_death_tick(231), None);
         assert_eq!(life.take_outbox(), vec![Event::LifeQueuedDeath]);
-        assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 237), Ok(vec![]));
+        assert_eq!(life.handle_tick(237), Vec::<u32>::new());
         assert_eq!(life.get_alive(231), 1);
         assert_eq!(life.get_death_tick(231), None);
         assert_eq!(life.pending_count(), 1);
         // exact tick 提交之后才有原数值 Dead=0 和实际记录 238。
-        assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 238), Ok(vec![(231, 238)]));
+        assert_eq!(life.handle_tick(238), vec![231]);
         assert_eq!(life.get_alive(231), 0);
         assert_eq!(life.get_death_tick(231), Some(238));
         assert_eq!(life.get_death_tick(231), Some(238), "查询实际记录不消费它");
         assert_eq!(life.pending_count(), 0);
         assert_eq!(life.take_outbox(), vec![Event::LifeInfo]);
-        assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 238), Ok(vec![]), "同一 bucket 只提交一次");
+        assert_eq!(
+            life.handle_tick(238),
+            Vec::<u32>::new(),
+            "同一 bucket 只提交一次"
+        );
         // mode0 恢复清除历史；不是 tick 提交后擅自删实际死亡记录。
-        life.set_alive(231, true);
+        life.set_alive(231, true, None);
         assert_eq!(life.get_death_tick(231), None);
         let _ = life.take_outbox();
         // 第二条原样本 230@953，实体与 tick 完全不变。
-        life.set_alive(230, true);
+        life.set_alive(230, true, None);
         let _ = life.take_outbox();
         life.set_queued_death(230, 953);
         assert_eq!(life.take_outbox(), vec![Event::LifeQueuedDeath]);
-        assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 952), Ok(vec![]));
+        assert_eq!(life.handle_tick(952), Vec::<u32>::new());
         assert_eq!(life.get_alive(230), 1);
-        assert_eq!(life.handle_tick_event(TICK_EVENT_TAG, 953), Ok(vec![(230, 953)]));
+        assert_eq!(life.handle_tick(953), vec![230]);
         assert_eq!(life.get_alive(230), 0);
         assert_eq!(life.get_death_tick(230), Some(953));
         assert_eq!(life.take_outbox(), vec![Event::LifeInfo]);
     }
 
-    /// 判别值不对时必须报错（原版那三条闭包都带断言，`entity_removed_event` 里是 `panic!()`）。
+    /// 带参回调断言事件类型。新连接走 call_0，不读取载荷。
     #[test]
     fn wrong_tags_are_rejected() {
-        let mut life = LifeState::new();
-        life.set_alive(9, true);
-        assert_eq!(life.handle_tick_event(ENTITY_REMOVED_EVENT_TAG, 0), Err(()));
-        assert_eq!(life.handle_entity_removed_event(TICK_EVENT_TAG, 9), Err(()));
+        let mut life = LifeState::default();
+        life.set_alive(9, true, None);
+        let removed = QueuedEvent::EntityRemoved { entity_id: 9 };
+        let tick = QueuedEvent::TickEvent { current_tick: 9 };
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        assert!(catch_unwind(AssertUnwindSafe(|| life.handle_tick_event(&removed))).is_err());
+        assert!(
+            catch_unwind(AssertUnwindSafe(|| life.handle_entity_removed_event(&tick))).is_err()
+        );
         assert_eq!(life.get_alive(9), 1, "判别值不对时不能动表");
-        assert_eq!(life.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, 9), Ok(()));
+        life.handle_entity_removed_event(&removed);
         assert_eq!(life.get_alive(9), MISSING_STATE);
     }
 
-    /// `send_all_info_events`：每个实体一条 `LifeInfo`，返回值是真读表算出来的。
+    /// 重连时每个实体一条 `LifeInfo`。
     #[test]
     fn send_all_info_events_broadcasts_one_per_entity() {
-        let mut life = LifeState::new();
-        life.set_alive(2, true);
-        life.set_alive(1, false);
+        let mut life = LifeState::default();
+        life.set_alive(2, true, None);
+        life.set_alive(1, false, None);
         let _ = life.take_outbox();
-        assert_eq!(life.send_all_info_events(), vec![(1, 0), (2, 1)]);
-        assert_eq!(life.outbox_len(), 2);
+        life.send_all_info_events();
+        assert_eq!(life.event_queue.borrow().len(), 2);
         assert_eq!(life.take_outbox(), vec![Event::LifeInfo, Event::LifeInfo]);
     }
 }

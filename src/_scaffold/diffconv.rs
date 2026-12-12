@@ -228,7 +228,7 @@ impl ConvPredictor {
         for (x, y, r) in obstacles {
             crate::plane::rasterize(&mut mask, *x, *y, *r, 0x00);
         }
-        let mut life = crate::graphwar_life_manager::LifeState::new();
+        let mut life = crate::graphwar_life_manager::LifeState::default();
         for s in &soldiers {
             if let Ok(id) = u32::try_from(s.id) {
                 life.set(id, crate::graphwar_life_manager::Status::Alive, None);

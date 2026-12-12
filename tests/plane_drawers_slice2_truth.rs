@@ -989,7 +989,7 @@ fn effect_drawer_panics_on_non_effect_info_tag() {
 fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let pos_mgr = GraphwarPlanePosManager::new(Rc::clone(&queue));
-    let mut life = LifeState::new();
+    let mut life = LifeState::default();
     let mut graphics = GraphwarGraphicsManager::new();
     let mut names = GraphwarNameManager::new();
     let mut colors = GraphwarColorManager::new();
@@ -1019,9 +1019,9 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     pos_mgr.borrow().set_position(101, [-5.0, 2.0, 0.8]);
     pos_mgr.borrow().set_position(201, [5.0, 3.0, 0.8]);
     pos_mgr.borrow().set_position(301, [0.0, -4.0, 0.8]);
-    life.set_alive(101, true);
-    life.set_alive(201, true);
-    life.set_alive(301, true);
+    life.set_alive(101, true, None);
+    life.set_alive(201, true, None);
+    life.set_alive(301, true, None);
 
     turns.set_turn_mode(TurnMode::SimultaneousTurns);
     turns.set_turn(1, 101);
@@ -1068,7 +1068,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     assert_eq!(host.label_updates.len(), label_updates_before);
 
     // 士兵 301 在 tick 200 死亡：先触发 life_info_event 置脏隐藏精灵，随后在 dirty=false 下仍持续淡出名字
-    life.set_alive_with_death_tick(301, false, Some(200));
+    life.set_alive(301, false, Some(200));
     assert!(ed.on_backend_event(ENTITY_READY_EVENTS[1]));
     assert!(!ed.on_backend_event("unrelated_event"));
     assert!(ed.dirty);
@@ -1306,7 +1306,7 @@ fn function_input_ready_submit_process_editable_gating_and_fx_button_sync() {
     let mut soldiers = SoldierTable::new();
     soldiers.add_soldier(10, 1);
     soldiers.add_soldier(20, 2);
-    let mut teams = GraphwarTeamManager::new();
+    let mut teams = GraphwarTeamManager::default();
     teams.add_to_team(1, GraphwarTeam::Team1);
     teams.add_to_team(2, GraphwarTeam::Team2);
     let mut modes = GraphwarModeManager::with_modes(

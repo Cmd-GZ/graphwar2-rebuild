@@ -141,7 +141,7 @@ impl Rig {
             GraphwarTurnManager::new(&mut handler, queue.clone(), Rc::downgrade(&container));
         let modes =
             GraphwarModeManager::new(&mut handler, queue.clone(), Rc::downgrade(&container));
-        let life = Rc::new(RefCell::new(LifeState::new()));
+        let life = Rc::new(RefCell::new(LifeState::default()));
         let tick = Rc::new(RefCell::new(GraphwarTickHandler::new(0, 0)));
         container.borrow_mut().add_module(modes.clone());
         container.borrow_mut().add_module(turns.clone());
@@ -306,18 +306,17 @@ fn linux_turn_events_and_timer_words() {
                 expected.push(vec![47, u32::from(mode)]);
                 assert_eq!(rig.drain(), expected);
                 for sid in alive {
-                    rig.life.borrow_mut().set_alive(sid, true);
+                    rig.life.borrow_mut().set_alive(sid, true, None);
                 }
                 for sid in dead {
-                    rig.life.borrow_mut().set_alive(sid, false);
+                    rig.life.borrow_mut().set_alive(sid, false, None);
                 }
                 for entity_id in removed {
                     // The same event reaches LifeManager in the original container. Removing a
                     // soldier clears its life entry without erasing that id from the rotation.
-                    rig.life
-                        .borrow_mut()
-                        .handle_entity_removed_event(14, entity_id)
-                        .unwrap();
+                    rig.life.borrow_mut().handle_entity_removed_event(
+                        &QueuedEvent::EntityRemoved { entity_id },
+                    );
 
                     rig.queue
                         .borrow_mut()
@@ -352,7 +351,7 @@ fn linux_opening_rounds_with_original_bucket_order_and_random_words() {
             .set_turn_mode(TurnMode::from_byte(case.mode));
         assert_eq!(rig.drain(), [vec![47, case.mode as u32]]);
         for &sid in &case.soldier_ids {
-            rig.life.borrow_mut().set_alive(sid, true);
+            rig.life.borrow_mut().set_alive(sid, true, None);
         }
         for step in case.steps {
             let mut source = step.words.iter().copied();

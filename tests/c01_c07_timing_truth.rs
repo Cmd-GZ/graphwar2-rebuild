@@ -403,7 +403,7 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     turns.set_turn(1, 10);
     turns.set_turn(2, 20);
 
-    let mut teams = GraphwarTeamManager::new();
+    let mut teams = GraphwarTeamManager::default();
     teams.add_to_team(10, GraphwarTeam::Team1);
     teams.add_to_team(20, GraphwarTeam::Team2);
     teams.add_to_team(30, GraphwarTeam::Team2);
@@ -415,7 +415,7 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     positions.borrow().set_position(20, [10.0, 4.0, 0.5]);
     positions.borrow().set_position(30, [-5.0, 0.0, 0.5]);
 
-    let mut life = LifeState::new();
+    let mut life = LifeState::default();
     life.set(10, Status::Alive, None);
     life.set(20, Status::Alive, None);
     life.set(30, Status::Alive, None);

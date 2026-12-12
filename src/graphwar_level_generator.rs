@@ -772,7 +772,7 @@ fn test_generator(
     for &id in targets { tm.add_target(id); }
     container.add_module(Rc::new(RefCell::new(sm)));
     container.add_module(Rc::new(RefCell::new(tm)));
-    container.add_module(Rc::new(RefCell::new(teams.clone())));
+    container.add_module(Rc::new(RefCell::new(TeamTable { data: teams.data.clone(), ..TeamTable::default() })));
     container.add_module(positions.clone());
     container.add_module(obstacles.clone());
     let event_queue = positions.borrow().event_queue.clone();
@@ -795,7 +795,7 @@ mod generation_flow_tests {
     fn custom_success_places_soldiers_then_targets_and_flushes_once() {
         let p = positions();
         p.borrow().set_position(99, [0.0, 0.0, 0.5]);
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         teams.add_to_team(1, GraphwarTeam::Team1);
         teams.add_to_team(2, GraphwarTeam::Team2);
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
@@ -837,7 +837,7 @@ mod generation_flow_tests {
     #[test]
     fn rejected_connectivity_repositions_without_regenerating_terrain() {
         let p = positions();
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         teams.add_to_team(1, GraphwarTeam::Team1);
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut rng = ChaCha12::from_seed(&[9; 32]);
@@ -875,7 +875,7 @@ mod generation_flow_tests {
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut terrain_calls = 0;
         let mut accepted_calls = 0;
-        let (_world, generator) = test_generator(&TeamTable::new(), &p, &probe.manager, &[], &[]);
+        let (_world, generator) = test_generator(&TeamTable::default(), &p, &probe.manager, &[], &[]);
         generator.generate_level_custom(
             &mut || panic!("empty entity lists consume no placement RNG"),
             |_| { terrain_calls += 1; probe.manager.borrow().clear_obstacles(); },
@@ -889,7 +889,7 @@ mod generation_flow_tests {
     #[test]
     fn placement_failure_skips_acceptance_and_event_batch_is_replaced() {
         let p = positions();
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         teams.add_to_team(1, GraphwarTeam::Team1);
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut terrain_calls = 0;
@@ -915,7 +915,7 @@ mod generation_flow_tests {
     #[test]
     fn default_checks_all_opponents_and_equal_team_internal_balance() {
         use std::collections::HashMap;
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         for id in [1, 2] { teams.add_to_team(id, GraphwarTeam::Team1); }
         for id in [3, 4] { teams.add_to_team(id, GraphwarTeam::Team2); }
         let mut paths = HashMap::from([
@@ -934,7 +934,7 @@ mod generation_flow_tests {
     #[test]
     fn default_generation_runs_both_callbacks() {
         let p = positions();
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         teams.add_to_team(1, GraphwarTeam::Team1);
         teams.add_to_team(2, GraphwarTeam::Team2);
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
@@ -956,7 +956,7 @@ mod generation_flow_tests {
     #[test]
     fn equal_team_balance_allows_one_percent_of_the_larger_count() {
         use std::collections::HashMap;
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         let soldiers: Vec<u32> = (0..20).collect();
         for &id in &soldiers {
             teams.add_to_team(id, if id < 10 { GraphwarTeam::Team1 } else { GraphwarTeam::Team2 });
@@ -1629,7 +1629,7 @@ mod place_entity_tests {
     #[test]
     fn missing_team_returns_false_and_draws_nothing() {
         // 0x465ae9 cmp al,2 / 0x465aeb je 0x465f8e：队表里没有这个 id ⇒ 直接 false
-        let teams = TeamTable::new();
+        let teams = TeamTable::default();
         let pos = pos_mgr();
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
         let obs = &probe.manager;
@@ -1644,7 +1644,7 @@ mod place_entity_tests {
     fn team1_gets_negative_x_and_team2_positive() {
         // 0x465bd3 test r13b,r13b / 0x465bde xorpd [0x19e690]（符号位）⇒ 只有 team==Team1(=0) 才取负
         for (team, want_x) in [(GraphwarTeam::Team1, -X_ABS_HALF), (GraphwarTeam::Team2, X_ABS_HALF)] {
-            let mut teams = TeamTable::new();
+            let mut teams = TeamTable::default();
             teams.add_to_team(7, team);
             let pos = pos_mgr();
             let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
@@ -1663,7 +1663,7 @@ mod place_entity_tests {
     #[test]
     fn too_close_retries_all_hundred_and_gives_up() {
         // 0x465cf9 ucomisd / 0x465cfd jbe：距离 < radius+0.5+2.0 ⇒ 整轮重试
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         teams.add_to_team(7, GraphwarTeam::Team1);
         let pos = pos_mgr();
         // 先在落点 (-12.5, 0.0) 附近放一个 radius=0.5 的实体：距离 1.0 < 0.5+0.5+2.0=3.0 ⇒ 太近
@@ -1680,7 +1680,7 @@ mod place_entity_tests {
     #[test]
     fn far_enough_position_is_accepted() {
         // 同一个落点，但把既有实体挪到距离 4.5 > 3.0 的地方 ⇒ 通过
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         teams.add_to_team(7, GraphwarTeam::Team1);
         let pos = pos_mgr();
         pos.borrow().set_position(1, [-8.0, Y_HALF, 0.5]); // dx = 4.5, dy = 0
@@ -1699,7 +1699,7 @@ mod place_entity_tests {
         // 0x465e03..0x465e10 角度 = i*π*0.0625，i=0 ⇒ (cos,sin)=(1,0)
         // ⇒ 三个探针在 (-12.25,0.0) / (-12.0,0.0) / (-11.5,0.0)（k=0.25/0.5/1.0）
         // 距离基点最近的**不**探到的位置：|Δ| > 1.0
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         teams.add_to_team(7, GraphwarTeam::Team1);
 
         // (a) 障碍压在 k=1.0 那个探针上（Δx=+1.0）⇒ 被挡 ⇒ 100 轮后放弃
@@ -1742,7 +1742,7 @@ mod place_entity_tests {
         for line in include_str!("../fixtures/level_generator_truth.jsonl").lines() {
             let row: Scenario = serde_json::from_str(line).unwrap();
             let name = &row.case;
-            let mut teams = TeamTable::new();
+            let mut teams = TeamTable::default();
             if let Some(team) = row.team {
                 teams.add_to_team(7, if team == 0 { GraphwarTeam::Team1 } else { GraphwarTeam::Team2 });
             }
@@ -1794,7 +1794,7 @@ mod place_entity_tests {
 
     #[test]
     fn bottom_edge_is_legal_but_top_rounds_to_the_outside_row() {
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         teams.add_to_team(7, GraphwarTeam::Team2);
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
         let pos = pos_mgr();

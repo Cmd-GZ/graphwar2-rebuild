@@ -1,6 +1,6 @@
 //! 最后一批杂项小模块的验收（`docs/16-client.md` §33）。
 //!
-//! function_token、polish_notation_converter、draw_util、mode_manager 与 campaign_control 从实际库引入，其余保留独立编译的历史用例。
+//! function_token、polish_notation_converter、draw_util、mode_manager、event_queue 与 campaign_control 从实际库引入，其余保留独立编译的历史用例。
 
 //! ⚠️ 按 `AGENTS.md` §0 第 2 条：这些断言是**回归保护**，不是复原证据。
 //! 复原证据是 `docs/16-client.md` §33 里逐条标的地址与字节。
@@ -15,8 +15,7 @@ pub mod events {
 
 pub use gw2_rebuild::{function_token, polish_notation_converter};
 pub use gw2_rebuild::graphwar_mode_manager;
-#[path = "../src/graphwar_event_queue.rs"]
-pub mod graphwar_event_queue;
+pub use gw2_rebuild::graphwar_event_queue;
 #[path = "../src/graphwar_crash_reporter.rs"]
 pub mod graphwar_crash_reporter;
 #[path = "../src/backtracer.rs"]

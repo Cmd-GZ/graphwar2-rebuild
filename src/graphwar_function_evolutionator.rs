@@ -1006,29 +1006,32 @@ pub struct GraphwarFunctionEvolutionator {
 }
 
 impl GraphwarFunctionEvolutionator {
-    /// Linux `0x51eb90`。掩膜被移动，五份输入表各自克隆一次。调用者在
-    /// 管理器锁内借出数据。此后评分只修改工作线程持有的函数表及步长。
+    /// Linux `0x51eb90` 取得五个 Arc 的所有权，逐表上锁、复制、解锁。
+    /// 顺序由 0x51ec71..0x51f449 的锁字观测确定，两张生命表共用一次锁。
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         mask: Vec<u8>,
-        positions: &GraphwarPlanePosData,
-        life: &GraphwarLifeData,
-        turn: &GraphwarTurnData,
-        functions: &GraphwarFunctionData,
-        teams: &HashMap<u32, GraphwarTeam>,
+        positions: Arc<Mutex<GraphwarPlanePosData>>,
+        life: Arc<Mutex<GraphwarLifeData>>,
+        turn: Arc<Mutex<GraphwarTurnData>>,
+        functions: Arc<Mutex<GraphwarFunctionData>>,
+        teams: Arc<Mutex<HashMap<u32, GraphwarTeam>>>,
         mode: VarMode,
         limit: u32,
         through_obstacles: bool,
     ) -> Self {
-        let functions = Arc::new(Mutex::new(functions.clone()));
-        let teams = Arc::new(Mutex::new(teams.clone()));
-        let positions = Arc::new(Mutex::new(positions.clone()));
+        let mask = Arc::new(Mutex::new(mask));
+        let functions = Arc::new(Mutex::new(functions.lock().unwrap().clone()));
+        let positions = Arc::new(Mutex::new(positions.lock().unwrap().clone()));
+        let life = Arc::new(Mutex::new(life.lock().unwrap().clone()));
+        let turn = Arc::new(Mutex::new(turn.lock().unwrap().clone()));
+        let teams = Arc::new(Mutex::new(teams.lock().unwrap().clone()));
         let config = ShotConfig {
             step: FINE_STEP,
-            mask: Arc::new(Mutex::new(mask)),
+            mask,
             positions: positions.clone(),
-            life: Arc::new(Mutex::new(life.clone())),
-            turn: Arc::new(Mutex::new(turn.clone())),
+            life,
+            turn,
             functions: functions.clone(),
             teams: teams.clone(),
             rasterize_obstacles: false,
@@ -1064,8 +1067,17 @@ impl GraphwarFunctionEvolutionator {
         let mut turn = GraphwarTurnData::default();
         turn.order.push(owner);
         turn.players.insert(owner, TurnHolder { soldiers: vec![owner], current: 0 });
-        Self::new(ctx.mask.to_vec(), &pos, &life, &turn, &GraphwarFunctionData::default(),
-                  &teams, mode, ctx.limit, through)
+        Self::new(
+            ctx.mask.to_vec(),
+            Arc::new(Mutex::new(pos)),
+            Arc::new(Mutex::new(life)),
+            Arc::new(Mutex::new(turn)),
+            Arc::default(),
+            Arc::new(Mutex::new(teams)),
+            mode,
+            ctx.limit,
+            through,
+        )
     }
 
     /// Linux `0x51a750`。入参是已修正的前缀序列。清表后仅当前射手可发射，

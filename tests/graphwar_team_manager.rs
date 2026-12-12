@@ -1,10 +1,5 @@
 //! `graphwar_team_manager` 的验收：**队伍是怎么分的**。
 //!
-//! ⚠️ 这里用 `#[path]` 直接把 `src/graphwar_team_manager.rs` 编进本测试二进制，
-//! 所以**不需要** `src/lib.rs` 里先加 `pub mod`（那一行不在本分支的白名单里）。
-//! 三条源码文件都只依赖 `std`，因此这种引法是合法的；父 agent 加上 `pub mod`
-//! 之后本文件可以改成 `use gw2_rebuild::graphwar_team_manager::*;` 而不改断言。
-//!
 //! 每条断言指向的证据见 `src/graphwar_team_manager.rs` 的模块文档
 //! （地址一律 vaddr，Ghidra 地址 = vaddr + `0x100000`）：
 //!
@@ -16,12 +11,7 @@
 //! | `entity_removed_is_remove_from_team` | `entity_removed_event` ⇒ 退出队伍 | **观测**（`0x4c1f40`） |
 //! | `events_match_the_project_event_table` | 三条事件判别值与 `src/events.rs` 逐条吻合 | **观测** |
 //! | `miss_is_two_not_a_third_team` | 查不到返回 2（`Option` 的 niche） | **观测**（`0x3c2120`） |
-#![allow(dead_code)]
-
-#[path = "../src/graphwar_team_manager.rs"]
-mod graphwar_team_manager;
-
-use graphwar_team_manager::*;
+use gw2_rebuild::graphwar_team_manager::*;
 
 /// `0x3c1b40` 的两条累加 = "少数派优先，平手 Team1"。
 ///
@@ -50,7 +40,7 @@ fn pick_team_is_the_fewer_side() {
 /// 空表 ⇒ Team1；一队满了就补另一队，人数差永远 ≤ 1。
 #[test]
 fn first_player_is_team1() {
-    let mut table = TeamTable::new();
+    let mut table = TeamTable::default();
     let mut order = Vec::new();
     for player in 1..=10u32 {
         let team = table.get_most_empty_team();
@@ -66,7 +56,7 @@ fn first_player_is_team1() {
 /// `remove_from_team`：**只有真删掉了**才发 `RemoveTeam`（`0x3c1a08`）。
 #[test]
 fn remove_only_broadcasts_when_it_removed() {
-    let mut table = TeamTable::new();
+    let mut table = TeamTable::default();
     table.add_to_team(9, GraphwarTeam::Team2);
     assert_eq!(
         table.remove_from_team(9),
@@ -79,10 +69,10 @@ fn remove_only_broadcasts_when_it_removed() {
 /// `entity_removed_event` 就是"该玩家退出队伍"。
 #[test]
 fn entity_removed_is_remove_from_team() {
-    let mut table = TeamTable::new();
+    let mut table = TeamTable::default();
     table.add_to_team(3, GraphwarTeam::Team1);
     assert_eq!(
-        table.handle_entity_removed_event(3),
+        table.remove_from_team(3),
         vec![TeamEvent::RemoveTeam { player_id: 3 }]
     );
     assert_eq!(table.get_team(3), None);
@@ -118,7 +108,7 @@ fn subscription_names_are_self_consistent() {
 /// `new_connection_event` 的语义是**整表重发**，不是重新分配：条数 = 表长。
 #[test]
 fn new_connection_replays_but_does_not_reassign() {
-    let mut table = TeamTable::new();
+    let mut table = TeamTable::default();
     table.add_to_team(1, GraphwarTeam::Team1);
     table.add_to_team(2, GraphwarTeam::Team2);
     let before = table.send_all_info_events();

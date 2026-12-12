@@ -33,6 +33,18 @@ class Evolutionator(LinuxOracle):
         self.ret = self.alloc(24)
         self.trace(0x51a9a7, lambda uc, _: self.read_results(uc.reg_read(UC_X86_REG_RSP) + 0xf8))
 
+        # Register-relative arguments in 0x51eb90 are saved to these stack slots.
+        # At each clone only its own source mutex is held. Both Life tables share it.
+        self.locks = []
+        for address in (0x51ec71, 0x51edc7, 0x51ef16, 0x51ef41, 0x51f1c9, 0x51f352, 0x51f455):
+            self.trace(address, self.read_mutexes)
+
+    def read_mutexes(self, uc, pc):
+        sp = uc.reg_read(UC_X86_REG_RSP)
+        words = [self.u32(self.rq(sp + i) + 16) for i in (0x90, 0x98, 0xa0, 0xb0, 0x290)]
+        assert sum(words) <= 1
+        self.locks.append(words.index(1) if any(words) else None)
+
     def table(self, obj, entries):
         """Build a legal hashbrown table with a fixed key and the original SipHash."""
         self.wr(obj, self.rd(0x953228, 32) + struct.pack('<2Q', 12345, 67890))
@@ -116,7 +128,10 @@ class Evolutionator(LinuxOracle):
                    else [self.state(102, ((0, 0.),))])
         self.table(teams + 24, [struct.pack('<II', k, t) for k, x, y, r, t in units if t is not None])
         self.wr(self.top + 8, struct.pack('<4Q', teams, mode, limit, through))
+        self.locks.clear()
         self.invoke(0x51eb90, self.obj, plane, pos, life, turn, functions)
+        assert self.locks == [3, 0, 1, 1, 2, 4, None]
+        assert all(self.rq(ptr) == 7 for ptr in (pos, life, turn, functions, teams))
         f, t, p, initial, m, p2, l, tr, f2, t2 = struct.unpack('<QQQd6Q', self.rd(self.obj, 80))
         assert initial == .01 and (p, f, t) == (p2, f2, t2)
         assert not {p, f, t, l, tr}.intersection((pos, functions, teams, life, turn))

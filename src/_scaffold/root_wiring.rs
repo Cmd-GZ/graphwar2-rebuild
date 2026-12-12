@@ -1013,7 +1013,7 @@ impl RootWiring {
         add(&mut c, GraphwarTargetManager::new());
 
         // ⑩ GraphwarTeamManager —— `player_id → team` 那张表。
-        let mut teams = TeamTable::new();
+        let mut teams = TeamTable::default();
         for p in DEMO_PLAYERS {
             if let Ok(id) = u32::try_from(p.player_id) {
                 let team = match p.team {
@@ -1025,9 +1025,8 @@ impl RootWiring {
         }
         add(&mut c, teams);
 
-        // ⑪ GraphwarLifeManager —— 两张空表 + 三个订阅名（`LifeState::new()`，
-        //    `new` 对应原版 x86 `0x454790`：建两张表 + 三条 `subscribe`）。
-        add(&mut c, LifeState::new());
+        // ⑪ 独立探针用私有队列，运行时由 GraphwarLifeManager::new 注册三条订阅。
+        add(&mut c, LifeState::default());
 
         // ⑫ 一个真实管理器，探针不再额外分配一张空网格。
         add(&mut c, ObstacleManagerSlot { table: ObstacleTable::new() });
@@ -1349,27 +1348,14 @@ impl RootWiring {
         // ① LifeManager：`set_alive`(0x454b40) → `get_alive`(0x454950)
         if let Some(life) = self.life_manager() {
             let mut life = life.borrow_mut();
-            life.set_alive(9001, true);
+            life.set_alive(9001, true, None);
             out.push(("life.alive", life.get_alive(9001).to_string()));
-            // 2026-11-30（T150）：原版把「已发生的死亡记录」与「未来的待执行死亡队列」分开放
-            // （Windows `GraphwarLifeManager` `set_queued_death` 0x18011b2e0 **不调** `set_alive`；
-            // 提交在 `handle_tick_event` 0x18011b530 的精确 tick 上）。所以这个探针要**两张表都走一遍**
-            // 才能同时给出旧的四个读数：
-            //   ① `set(..., Some(42))` 写 **actual_death_tick**（mode1 提交路径）⇒ `life.death_tick=42`；
-            //   ② `set_queued_death` 只进 **pending[42]**（预告路径）⇒ `life.due_at_42=1`；
-            //   ③ `handle_tick_event` 按等值 tick 消费 pending 并再写一次 actual ⇒ 值仍是 42；
-            //   ④ `take_death_record` 取走 ⇒ `life.death_tick_after=none`。
-            // 四个 key/值**逐字不变**（`client/tools/assemble_check.gd` 钉住它们，而 client/ 不在可改范围）。
-            life.set(9001, crate::graphwar_life_manager::Status::Alive, Some(42));
             life.set_queued_death(9001, 42);
+            let due = life.handle_tick(42).len();
             out.push((
                 "life.death_tick",
-                match life.get_death_tick(9001) {
-                    Some(t) => t.to_string(),
-                    None => "none".to_string(),
-                },
+                life.get_death_tick(9001).map_or_else(|| "none".into(), |t| t.to_string()),
             ));
-            let due = life.handle_tick_event(TICK_EVENT_TAG, 42).map(|v| v.len()).unwrap_or(0);
             out.push(("life.due_at_42", due.to_string()));
             let _ = life.take_death_record(9001);
             out.push((
@@ -1379,7 +1365,7 @@ impl RootWiring {
                     None => "none".to_string(),
                 },
             ));
-            out.push(("life.subs", life.subscribed.len().to_string()));
+            out.push(("life.subs", crate::graphwar_life_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = life.take_outbox();
         }
 
@@ -1551,11 +1537,11 @@ impl RootWiring {
                     GraphwarTeam::Team2 => "Team2".to_string(),
                 },
             ));
-            out.push(("team.subs", team.subscribed.len().to_string()));
-            let replayed = team.handle_new_connection_event().len();
+            out.push(("team.subs", crate::graphwar_team_manager::SUBSCRIBED_EVENTS.len().to_string()));
+            let replayed = team.send_all_info_events().len();
             out.push(("team.replayed", replayed.to_string()));
-            out.push(("team.removed", team.handle_entity_removed_event(9026).len().to_string()));
-            out.push(("team.outbox", team.outbox_len().to_string()));
+            out.push(("team.removed", team.remove_from_team(9026).len().to_string()));
+            out.push(("team.outbox", team.event_queue.borrow().len().to_string()));
             let _ = team.take_outbox();
         }
 
@@ -3109,9 +3095,9 @@ mod tests {
         let life = wiring.life_manager().expect("LifeManager 取不回来");
         {
             let mut l = life.borrow_mut();
-            l.set_alive(9011, false);
+            l.set_alive(9011, false, None);
             assert_eq!(l.get_alive(9011), 0, "写 false 就该读回 0");
-            l.set_alive(9011, true);
+            l.set_alive(9011, true, None);
             assert_eq!(l.get_alive(9011), 1, "写 true 就该读回 1");
             // 期望值改自「`set_queued_death` 之后 `get_death_tick` **立刻** == Some(7)」→
             // 「排队只进 pending 表 ⇒ 已发生记录仍是 None；到点提交后才是 Some(7)」。
@@ -3123,8 +3109,8 @@ mod tests {
             assert_eq!(l.get_death_tick(9011), None, "预告阶段不写「已发生」记录");
             assert_eq!(l.pending_count(), 1, "预告进的是 pending 表");
             // 没到点不取
-            assert_eq!(l.handle_tick_event(TICK_EVENT_TAG, 6), Ok(vec![]));
-            assert_eq!(l.handle_tick_event(TICK_EVENT_TAG, 7), Ok(vec![(9011, 7)]));
+            assert!(l.handle_tick(6).is_empty());
+            assert_eq!(l.handle_tick(7), vec![9011]);
             assert_eq!(l.get_death_tick(9011), Some(7), "到点提交后才写「已发生」记录");
         }
 
@@ -3247,12 +3233,11 @@ mod tests {
         {
             let team = wiring.team_manager().unwrap();
             let mut t = team.borrow_mut();
-            assert_eq!(t.subscribed, vec!["new_connection_event", "entity_removed_event"]);
             let _ = t.take_outbox();
             t.add_to_team(9106, GraphwarTeam::Team1);
-            assert_eq!(t.outbox, vec![EVENT_TEAM_INFO as u16], "TeamInfo(24)");
+            assert_eq!(t.take_outbox(), vec![EVENT_TEAM_INFO as u16], "TeamInfo(24)");
             t.remove_from_team(9106);
-            assert_eq!(t.outbox.last(), Some(&(EVENT_REMOVE_TEAM as u16)), "RemoveTeam(25)");
+            assert_eq!(t.take_outbox().last(), Some(&(EVENT_REMOVE_TEAM as u16)), "RemoveTeam(25)");
         }
         {
             let mode = wiring.mode_manager().unwrap();
