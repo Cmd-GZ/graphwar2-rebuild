@@ -59,7 +59,7 @@ use crate::graphwar_local_player_manager::{GraphwarLocalPlayerManager, LocalPlay
 use crate::graphwar_mode_manager::GraphwarModeManager;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_name_manager::GraphwarNameManager;
-use crate::graphwar_obstacle_manager::{GraphwarObstacleManager, ObstacleTable};
+use crate::graphwar_obstacle_manager::ObstacleTable;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_rank_manager::GraphwarRankManager;
@@ -781,7 +781,6 @@ fn register_fresh_online_match_modules() -> OnlineModules {
         let ok = rereg(
             &container,
             ObstacleManagerSlot {
-                layout: GraphwarObstacleManager::skeleton(),
                 table: ObstacleTable::new(),
             },
         );

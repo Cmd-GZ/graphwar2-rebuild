@@ -445,7 +445,6 @@ impl GraphwarFunctionManager {
         corrected_function: Option<&str>,
     ) {
         let tick = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container)
-            .and_then(|wk| wk.upgrade())
             .expect("GraphwarFunctionManager requires GraphwarTickHandler")
             .borrow()
             .current_tick;

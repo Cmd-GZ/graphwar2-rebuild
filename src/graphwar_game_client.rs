@@ -2817,13 +2817,13 @@ pub mod live_runtime {
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
     use crate::graphwar_module_container::GraphwarModuleContainer;
     use crate::graphwar_name_manager::GraphwarNameManager;
-    use crate::graphwar_obstacle_manager::ObstacleTable;
+    use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
     use crate::graphwar_plane_pos_manager::{GraphwarPlanePosManager, ENTITY_REMOVED_EVENT_TAG};
     use crate::function_history_recorder::FunctionHistoryRecorder;
     use crate::graphwar_player_manager::GraphwarPlayerManager;
     use crate::graphwar_rank_manager::GraphwarRankManager;
     use crate::graphwar_remote_event_handler::{
-        assemble_remote_modules, graphwar_event_to_event, queued_event_to_graphwar_event,
+        assemble_remote_modules_with_handler, graphwar_event_to_event, queued_event_to_graphwar_event,
         ModuleContainerRemoteHost,
     };
     use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayEvent, ReplayInjectTarget};
@@ -2964,9 +2964,11 @@ pub mod live_runtime {
             GraphwarEventHandler,
         ) {
             let event_queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-            let container = assemble_remote_modules(Rc::clone(&event_queue));
-            // 客户端槽 #19（0x517e27 → 0x3f10a0）。回放倒带重建容器时也换成空记录器。
             let mut event_handler = GraphwarEventHandler::with_queue(Rc::clone(&event_queue));
+            let container = assemble_remote_modules_with_handler(
+                Rc::clone(&event_queue), &mut event_handler,
+            );
+            // 客户端槽 #19（0x517e27 → 0x3f10a0）。回放倒带重建容器时也换成空记录器。
             let history = FunctionHistoryRecorder::new(
                 &mut event_handler,
                 Rc::clone(&event_queue),
@@ -3109,7 +3111,8 @@ pub mod live_runtime {
         }
 
         pub fn is_replay(&self) -> bool {
-            self.replay_player.is_some()
+            // process/seek 暂时取走播放器，期间的 TickRequest 仍然属于回放。
+            self.mode == LiveClientMode::Replay
         }
 
         pub fn state_sync_progress(&self) -> usize {
@@ -3770,38 +3773,22 @@ pub mod live_runtime {
         }
 
         fn step_single_tick(&mut self) {
-            let (now, send_tick_req) = {
+            let now = {
                 let th = self.module::<GraphwarTickHandler>();
                 let mut guard = th.borrow_mut();
                 let cur = guard.tick();
-                let out = guard.take_outbox();
-                (cur, out.contains(&Event::TickRequest))
+                let mut queue = self.remote_host.event_queue().borrow_mut();
+                for event in guard.take_events() {
+                    queue.add_event(event);
+                }
+                cur
             };
             self.ticks_processed = self.ticks_processed.wrapping_add(1);
-            if send_tick_req && !self.is_replay() && self.local_connection_id.is_some() {
-                let _ = self.send_c2s(&GraphwarEvent::TickRequest(TickRequestEvent {}));
-            }
             self.step_tick_managers(now);
         }
 
         fn step_tick_managers(&mut self, now: u32) {
-            let destroyed = {
-                let om = self.module::<ObstacleTable>();
-                let mut guard = om.borrow_mut();
-                let pts = guard
-                    .handle_tick_event(Event::TickEvent.wire_tag(), now)
-                    .unwrap_or_default();
-                let _ = guard.take_outbox();
-                pts
-            };
-            for (hx, hy) in destroyed {
-                self.pending_obstacle_dirty.push(ObstacleDirtyOp::Destroy {
-                    x: hx,
-                    y: hy,
-                    radius: 0.5,
-                });
-            }
-
+            // 障碍管理器在 tick_event 订阅中处理到期记录，原始半径随 tag 41 送到画面。
             let killed = {
                 let lm = self.module::<LifeState>();
                 let mut guard = lm.borrow_mut();
@@ -3905,6 +3892,9 @@ pub mod live_runtime {
 
             while let Some((entry, _)) = self.event_handler.process_next_event() {
                 match entry {
+                    QueuedEvent::TickRequest if !is_replay && self.local_connection_id.is_some() => {
+                        outbound_requests.push(GraphwarEvent::TickRequest(TickRequestEvent {}));
+                    }
                     QueuedEvent::ConnectedToServer { connection_id } => {
                         if self.local_connection_id.is_none() {
                             self.local_connection_id = Some(connection_id);
@@ -4184,7 +4174,7 @@ pub mod live_runtime {
             let life = self.module::<LifeState>();
             let pos = self.module::<GraphwarPlanePosManager>();
             let teams = self.module::<GraphwarTeamManager>();
-            let om = self.module::<ObstacleTable>();
+            let om = self.module::<GraphwarObstacleManager>();
             let mm = self.module::<GraphwarModeManager>();
 
             let cur_soldiers = turns.borrow().get_current_turn_soldiers();
@@ -4223,7 +4213,7 @@ pub mod live_runtime {
             let tm = teams.borrow();
             let shooter_team = tm.get_team(bot_sid).unwrap_or(GraphwarTeam::Team2);
             let flip = shooter_team == GraphwarTeam::Team2;
-            let mask_vec = om.borrow().mask().to_vec();
+            let mask_vec = om.borrow().data.lock().unwrap().get_send_data();
             let var_mode = match mm.borrow().function_mode {
                 FunctionMode::NormalFunction => VarMode::Normal,
                 FunctionMode::DiffEqFunction => VarMode::DiffEq,

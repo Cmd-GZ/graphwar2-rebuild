@@ -730,7 +730,7 @@ mod("graphwar_lan_broadcaster_v6.rs", "graphwar", ("src/graphwar_lan_broadcaster
 mod("graphwar_lan_vbox.rs", "graphwar", ("src/graphwar_lan_vbox.rs",), "观测",
     "13 个 FUNC 全登记；process = 0x4f90b0（唯一锚，16 个三元组）。**不消费任何事件**——每帧直读两张表（LAN 广播器 +0x128/+0x1a0 或 broker +0x240/+0x248）；行节点 = 新场景实例 + 按 SocketAddr 缓存复用；Join 走 mpmc 通道下一帧才连；**没有排序**（HashMap 迭代序）（docs/09 §10）")
 mod("graphwar_level_generator.rs", "graphwar", ("src/graphwar_level_generator.rs", "src/graphwar_level_generator/tables.rs"), "逐位",
-    "障碍 x/y/r 的 to_bits() 全等，13/13 逐位复现。0x466d20 暂存关卡事件，0x4671e1 调用 send_buffer 后关闭暂存（控制流为观测）")
+    "0x466c40 经弱容器取障碍管理器。0x466d20 暂存关卡事件。13 个抓包障碍、1035 个正态样本、19 组落点与 3 组整轮生成的指定输出逐位对拍，含末桶与两侧尾部。对象总长 16 B 为推断。")
 mod("graphwar_level_manager.rs", "graphwar", ("src/graphwar_level_manager.rs",), "观测",
     "锚点最密（590 个 Location / 40 个函数）；LEVELS[21]+SETUPS[21]+campaign.save 逐位（docs/10 §12），"
     "40 个锚函数里 26 个已还原、14 个仅分类；level_info/campaign.save 簇无锚，落地时可能要搬去 campaign_control")
@@ -747,25 +747,15 @@ mod("graphwar_long_press_animation.rs", "graphwar", ("src/graphwar_long_press_an
 mod("graphwar_mode_manager.rs", "graphwar", ("src/graphwar_mode_manager.rs",), "观测",
     "只有**三套**（Axis/Function/Time），TurnMode 在 turn_manager；三个 setter 各 124B 形状相同（写 1 字节 + add_event），写入者是 handle_server_remote_event => 它是**服务器状态的副本**，不是唯一真相（docs/16 §33）")
 mod("graphwar_module_container.rs", "graphwar", ("src/graphwar_module_container.rs",), "观测",
-    "docs/02 §22：类型本体 = HashMap<TypeId, Rc<dyn Any>>（48 字节 / 1 字段），"
-    "3 个泛型方法 × 25 型 = 68 个单态化；三块两侧都等距且首尾背靠背"
-    "（arm64 0x49e520/0x49f9d4/0x4a20a4，x86 0x4694f0/0x46a490/0x46c5a0），"
-    "25 型真名 + size + 六个入口全部定名；装配在调用者（GameClient::new 22 / "
-    "game_server_thread 20 / Backend 1×2），容器自己没有 init；"
-    "Location 只有 get_module_wk 一个（30:28，RefCell::borrow 的 track_caller）"
-    "⇒ add/get 零锚是正确结果")
+    "48 B。Linux 与 Android 分别实跑 25 个 add、23 个 get、20 个 get_module_wk，检查同型替换、异型拒绝、模块与容器计数。两种查找均返回模块 Rc。见 tools/module_container_oracle.py。")
 mod("graphwar_name_manager.rs", "graphwar", ("src/graphwar_name_manager.rs",), "观测",
     "4/4：HashMap<u32,String>，**名字的权威源**（graphics_manager 三张表是皮肤/脸/帽资源名，不是名字）。改名链路：59 NameRequest 进 -> set_name（唯一调用者 remote_event_handler）-> 60 NameInfo 广播（docs/10 §15）")
 mod("graphwar_nodes.rs", "graphwar", ("src/graphwar_nodes.rs",), "观测",
     "11 个按名入口、17 个按名递归、1 个按类型递归。Linux 80 个直接调用点含 42 个不同的固定名字。ClassId 和调试库类型检查见 tools/graphwar_nodes_oracle.py 及 docs/16 §25")
 mod("graphwar_obstacle_manager.rs", "graphwar", ("src/graphwar_obstacle_manager.rs",), "逐位",
-    "只覆盖掩膜部分：0x4f15b0 光栅化与 is_occupied 与真二进制逐字节 / 300 随机点一致"
-    "（docs/39/08），摧毁 = 挖 r=0.5 洞；障碍的生成与生命周期未落 src/。"
-    "⚠ 文件级归属未定：class_probe 给出的本模块锚函数是 0x3c64c0/0x3f00b0/0x3f2480/0x3f27d0，"
-    "0x4f15b0 不在其中（docs/02 §17.1 记录了这处冲突，不强行圆）")
+    "80 B 管理器内含 24 B 网格的 Arc 与按 tick 分桶的待销毁表。Linux 0x3f11e0 绘制，0x3f2360 订阅。42 步网格与事件对拍见 tools/obstacle_manager_oracle.py，锁顺序为观测。")
 mod("graphwar_path_calculator.rs", "graphwar", ("src/graphwar_path_calculator.rs",), "逐位",
-    "docs/91：补上 hi=mid2 后 24/24 用例整条点序列与真二进制逐位相等。注意：采样器 "
-    "0x3c2530 本体无 panic 锚 ⇒ 只归属到 1 个辅助函数，orig_funcs 远小于模块规模")
+    "0x467530 通过容器 Weak 取位置和障碍，0x468639 读取默认开局的有序可达列表。另有轨迹采样 0x3c2530 的 24 组点序列对拍，见 docs/08 与 docs/06。")
 mod("graphwar_plane_pos_manager.rs", "graphwar", ("src/graphwar_plane_pos_manager.rs",), "观测",
     "位置表。set_position 发布 PosInfo(26)，载荷由 emit_pos_info 统一写出。原版 24 B 对象的字段与发报链见 docs/16 §47.2")
 mod("graphwar_plane.rs", "graphwar", ("src/graphwar_plane.rs", "src/plane.rs"), "观测",

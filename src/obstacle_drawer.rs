@@ -381,16 +381,16 @@ impl ObstacleDrawerCore {
         updated
     }
 
-    /// 直接从活体 `ObstacleTable` 读取掩膜并按脏矩形刷新纹理。
+    /// 直接从活体 `GraphwarObstacleManager` 读取掩膜并按脏矩形刷新纹理。
     pub fn update_from_table(
         &mut self,
         size: (f32, f32),
-        table: &crate::graphwar_obstacle_manager::ObstacleTable,
+        table: &crate::graphwar_obstacle_manager::GraphwarObstacleManager,
         rect: crate::graphwar_plane::PixelRect,
         flip_x: bool,
         host: &mut dyn ObstacleDrawerHost,
     ) -> usize {
-        self.update_rect(size, table.mask(), rect, flip_x, host)
+        self.update_rect(size, &table.data.lock().unwrap().cells, rect, flip_x, host)
     }
 }
 

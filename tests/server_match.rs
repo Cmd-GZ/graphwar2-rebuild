@@ -20,7 +20,7 @@
 //!   只能靠**夹具种子**挑一局 AI 真能打死人的（AI 的适应度里含掩膜
 //!   `graphwar_function_evolutionator::ScoringContext.mask`，障碍一多就可能僵成"AI 一直贴着墙打"）。
 //!
-//! ## 为什么种子换过（`[11;32]` → `[53;32]` → `[58;32]`，只换 2、3 两条）
+//! ## 为什么种子换过（`[11;32]` → `[53;32]` → `[58;32]` → `[55;32]`，只换 2、3 两条）
 //!
 //! 1. `src/game.rs::fire` 的步长从写死的 `0.5` 改成 `SERVER_STEP`（0.01）之后
 //!    （`docs/136`：step=0.01 时 `end_x` 逐位相同 605/739，0.5 只有 27/739），
@@ -34,13 +34,16 @@
 //! 换种子的依据不是试出来的手气，而是重新运行 `search_ai_seed`（本文件末尾，`#[ignore]`）：
 //! 它先按 `[k;32]`（k = 0..=63）**纯计算**出障碍数（`ChaCha12` + `graphwar_level_generator::generate`，
 //! 与 `graphwar_game_server` 开局同一条），再对障碍最少的 6 个真的跑一局 AI-vs-AI。
-//! C-03 修复后实测：`[30;32]`/`[62;32]`/`[53;32]`/`[34;32]`/`[55;32]` 均 20 回合 2 死 `ending=false`，
-//! **`[58;32]` = 3 个障碍、第 7 回合 2 人阵亡、`EndingGame`（唯一 20 回合内完局的种子）**。
-//! 断言**一条没改**（仍是"能打死敌人并触发 `EndingGame`"，测试 2 还要求"必须有死人"）。
+//! 3. Linux 0x4625b0 的末桶和两侧尾部对拍后，AI 进化消耗的随机流发生变化。
+//!    复跑 6 个候选，`[30;32]`、`[62;32]`、`[53;32]`、`[34;32]` 和 `[58;32]` 在
+//!    20 回合均 2 死、未结束。`[55;32]` 有 3 个障碍，第 7 回合 2 死并触发 EndingGame。
+//!    选种只为覆盖完局、轮换和报文往返。采样依据见 `tools/normal_oracle.py`。
 use gw2_rebuild::graphwar_game_server::{serve_stream, serve_stream_logged, Config, TurnLog};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+
+const AI_FINISH_SEED: [u8; 32] = [55; 32];
 
 fn frame(msg: &str) -> Vec<u8> {
     let mut v = (msg.len() as u16).to_be_bytes().to_vec();
@@ -440,13 +443,11 @@ fn plays_a_full_match_over_tcp() {
 ///
 /// 客户端很笨（每题都 `"0.00"`）—— 电脑玩家的函数由**服务端的 AI** 决定，
 /// 客户端的文本根本不生效（`docs/127` §5），所以这条测试完全可复现：同一 seed ⇒ 同一局。
-/// 种子怎么挑的、为什么必须是 `[58;32]`，见文件头与 `search_ai_seed`。
+/// 选种依据见文件头与 `search_ai_seed`。
 #[test]
 fn rotation_and_ai_are_wired_over_tcp() {
     let cfg = Config {
-        // `[58;32]`：C-03 修复（Normal 模式 `v = source_len + 2`）后 `search_ai_seed`
-        // 实测的"AI 真能打死人"的种子（3 个障碍、第 7 回合 2 人阵亡完局）。
-        seed: [58u8; 32],
+        seed: AI_FINISH_SEED,
         // 两个玩家都是电脑玩家 ⇒ 每回合都会为该士兵跑一次进化。
         bot_players: vec![229, 230],
         // 不限时：预算一旦是墙钟，截断点就与机器速度有关（`docs/06-verification.md` (6-17.2) B 类），
@@ -615,8 +616,7 @@ fn rotation_and_ai_are_wired_over_tcp() {
 #[test]
 fn ai_functions_are_broadcast_and_round_trip_over_tcp() {
     let cfg = Config {
-        // 同 `rotation_and_ai_are_wired_over_tcp`：`[58;32]` 是 C-03 修复后 AI 真能完局的种子。
-        seed: [58u8; 32],
+        seed: AI_FINISH_SEED,
         bot_players: vec![229, 230],
         ai_budget_secs: None,
         ..Default::default()

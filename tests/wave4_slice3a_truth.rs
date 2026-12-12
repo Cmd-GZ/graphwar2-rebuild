@@ -354,6 +354,44 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
 }
 
 #[test]
+fn replay_tick_consumes_the_queued_radius_once() {
+    use gw2_rebuild::graphwar_event::{
+        AddObstacleEvent, DestroyObstacleEvent, GraphwarEvent, QueueDestroyObstacleEvent,
+    };
+    use gw2_rebuild::graphwar_game_client::live_runtime::ObstacleDirtyOp;
+    use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
+
+    let mut client = LiveGameClient::from_replay(Vec::new(), None, test_profile("Viewer"));
+    let manager = client.module::<GraphwarObstacleManager>();
+    let tick = i64::from(client.current_tick()) + 2;
+    client.dispatch_inbound_event(GraphwarEvent::AddObstacle(AddObstacleEvent {
+        pos_x: 0.0, pos_y: 0.0, radius: 2.0,
+    }));
+    client.dispatch_inbound_event(GraphwarEvent::QueueDestroyObstacle(QueueDestroyObstacleEvent {
+        pos_x: 0.0, pos_y: 0.0, radius: 0.875, tick,
+    }));
+    client.dispatch_inbound_event(GraphwarEvent::DestroyObstacle(DestroyObstacleEvent {
+        pos_x: -0.0, pos_y: 0.0, radius: 0.875,
+    }));
+    client.drain_client_events();
+    assert_eq!(client.pending_obstacle_dirty, [
+        ObstacleDirtyOp::Clear,
+        ObstacleDirtyOp::Add { x: 0.0, y: 0.0, radius: 2.0 },
+    ]);
+    client.pending_obstacle_dirty.clear();
+    assert_eq!(client.replay_advance_ticks(1), 1);
+    assert!(manager.borrow().is_obstacle([0.75, 0.0]));
+    assert!(client.pending_obstacle_dirty.is_empty());
+    assert_eq!(client.replay_advance_ticks(2), 2);
+    assert!(!manager.borrow().is_obstacle([0.75, 0.0]));
+    assert!(manager.borrow().is_obstacle([1.0, 0.0]));
+    assert!(manager.borrow().pending_destroy.is_empty());
+    assert_eq!(client.pending_obstacle_dirty, [
+        ObstacleDirtyOp::Destroy { x: 0.0, y: 0.0, radius: 0.875 },
+    ]);
+}
+
+#[test]
 fn live_replay_history_keeps_correction_across_seek_and_rewind() {
     let path = Path::new(".reference/replays/gw2-replays-snapshot/replays/1782641987");
     if !path.exists() {

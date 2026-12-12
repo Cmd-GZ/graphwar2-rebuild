@@ -16,10 +16,10 @@
 //! （`graphwar_level_generator/tables.rs`）。采样器会**消耗不定数量**的随机数（拒绝采样），
 //! 这也是为什么不能用"固定偏移"去猜半径的来源。
 //!
-//! ## 三个函数的关系（`docs/103` 结论）
+//! ## 生成入口与图案段的关系（`docs/103` 结论）
 //!
-//! * [`generate`] —— 随机散布**的循环体**（`FUN_003f1e50` 的后半段）；
-//! * [`generate_terrain`] —— 原版 `GraphwarLevelGenerator` 自己的那个入口
+//! * [`generate`] 从 [`GraphwarObstacleManager`] 收集散布结果，供离线查询使用。
+//! * [`GraphwarLevelGenerator::generate_terrain`] —— 原版 `GraphwarLevelGenerator` 自己的那个入口
 //!   （`0x466c40`）：清表 + 散布到至少 `min_count` 个，**整条只是转发**（`docs/06-verification.md` (6-161.4)）；
 //! * [`generate_center`] —— 中心单障碍，**真·关卡生成器**（`FUN_0049f370`，
 //!   以函数指针形式挂在 `.data.rel.ro` 槽位 `0x95ad60` 上）；
@@ -30,9 +30,16 @@
 
 mod tables;
 
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
 use tables::{ZIG_NORM_F, ZIG_NORM_X};
+use crate::graphwar_event_queue::GraphwarEventQueue;
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_soldier_manager::SoldierTable;
+use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::_scaffold::rng::ChaCha12;
-use crate::graphwar_obstacle_manager::ObstacleTable;
+use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
 
@@ -44,47 +51,39 @@ pub struct Obstacle {
     pub r: f64,
 }
 
-/// 把 64 位整数当作 `f64` 的位模式来解释。
-fn from_bits(b: u64) -> f64 {
-    f64::from_bits(b)
-}
-
-/// ziggurat 标准正态采样（与游戏内 `FUN_005625b0` 等价）。
-///
-/// `next` 每次返回一个 64 位随机数（与 `next_u64` 相同）。
+/// Linux `0x4625b0`，Ziggurat 标准正态采样。低 8 位选桶，高 52 位给横坐标。
+/// 逐位对照含末桶、两侧尾部与多次拒绝的样本，见 `tools/normal_oracle.py`。
+/// 外部 exp / log 由本机 libm 提供，跨平台的舍入一致性未知。
 pub fn normal(next: &mut dyn FnMut() -> u64) -> f64 {
     loop {
-        let u = next();
-        let i = (u & 0xff) as usize;
-        // [2,4) 的位模式减去 3 → [-1,1)，再乘上 X[i]
-        let x = ZIG_NORM_X[i] * (from_bits((u >> 12) | 0x4000_0000_0000_0000) - 3.0);
+        let word = next();
+        let i = (word & 0xff) as usize;
+        let u = f64::from_bits((word >> 12) | 0x4000_0000_0000_0000) - 3.0;
+        let x = ZIG_NORM_X[i] * u;
         if x.abs() < ZIG_NORM_X[i + 1] {
             return x;
         }
         if i == 0 {
-            // 尾部：对数采样（R = ZIG_NORM_X[0]）
-            let r = ZIG_NORM_X[0];
+            // 0x4626e0..0x46279f，常数 0x19f000 是 -1 + 2^-53。
+            // 每次重试只重抽这一对，保留选桶时 u 的符号。
+            let r = ZIG_NORM_X[1];
+            let mut open01 = || {
+                f64::from_bits((next() >> 12) | 0x3ff0_0000_0000_0000)
+                    - f64::from_bits(0x3fef_ffff_ffff_ffff)
+            };
             loop {
-                let a = next();
-                let b = next();
-                let la = (from_bits((a >> 12) | 0x3FF0_0000_0000_0000) - 1.0).max(f64::MIN_POSITIVE).ln();
-                let lb = (from_bits((b >> 12) | 0x3FF0_0000_0000_0000) - 1.0).max(f64::MIN_POSITIVE).ln();
-                if lb * -2.0 >= (la / r) * (la / r) {
-                    return -la / r;
+                let a = open01();
+                let b = open01();
+                let t = a.ln() / r;
+                if t * t <= -2.0 * b.ln() {
+                    return if u < 0.0 { t - r } else { r - t };
                 }
             }
         }
-        // 楔形区域：用下一个均匀数在 F[i+1..i+2] 之间插值，与密度比较。
-        // i == 255 时 F[i+2] 越界——这一桶的真实取值我们没有观测到（夹具也没触发），
-        // 这里直接重抽，宁可慢一点也不要凭空造一个值。
-        if i + 2 >= ZIG_NORM_F.len() {
-            continue;
-        }
-        let u2 = next();
-        let f2 = ((u2 >> 11) as f64) * (1.0 / 9007_199_254_740_992.0);
-        if ZIG_NORM_F[i + 2] + f2 * (ZIG_NORM_F[i + 1] - ZIG_NORM_F[i + 2])
-            < (-0.5 * x * x).exp()
-        {
+        // 0x462642 / 0x46264e 读取 F[i], F[i+1]。末桶使用 F[256] = 1。
+        let v = ((next() >> 11) as f64) * TWO_M53;
+        let y = ZIG_NORM_F[i + 1] + v * (ZIG_NORM_F[i] - ZIG_NORM_F[i + 1]);
+        if y < ((x * x) * -0.5).exp() {
             return x;
         }
     }
@@ -92,23 +91,7 @@ pub fn normal(next: &mut dyn FnMut() -> u64) -> f64 {
 
 /// 生成一关。`min_count` 是个数下限（游戏里由调用方传入）。
 pub fn generate(next: &mut dyn FnMut() -> u64, min_count: i32) -> Vec<Obstacle> {
-    let mut n = (normal(next) * 7.0 + 15.0) as i32;
-    if n <= min_count {
-        n = min_count;
-    }
-    let mut out = Vec::with_capacity(n.max(0) as usize);
-    for _ in 0..n {
-        let mut r = normal(next) * 1.6 + 2.6;
-        if r <= 0.8 {
-            r = 0.8;
-        }
-        let u = ((next() >> 11) as f64) * (1.0 / 9007_199_254_740_992.0);
-        let x = (2.0 * r + 25.0) * (2.0 * u - 1.0);
-        let v = ((next() >> 11) as f64) * (1.0 / 9007_199_254_740_992.0);
-        let y = (2.0 * r + 15.0) * (2.0 * v - 1.0);
-        out.push(Obstacle { x, y, r });
-    }
-    out
+    GraphwarObstacleManager::scatter(next, min_count).collect()
 }
 
 /// "中心单障碍"模式（`FUN_0059f370`，见 `docs/72`）。
@@ -124,57 +107,15 @@ pub fn generate_center(next: &mut dyn FnMut() -> u64) -> Vec<Obstacle> {
     }]
 }
 
-/// 原版 `GraphwarLevelGenerator::generate_terrain`（**`0x466c40`**，`0xdc` = 220 B）
-/// —— **散布式关卡的入口**，整条函数只是"取管理器、转手一次"（方法体见下面的 `impl`）。
-///
-/// T114 落码（`docs/06-verification.md` (6-161.4)）。原版体内除下面三段**没有第四段指令**：
-///
-/// ```text
-/// 0x466c4a  rbx = rdi                      ; self（8 字节，只有模块容器的弱句柄）
-/// 0x466c4d..0x466c57  &self 放栈上 / call 0x46ebe0
-///                                          ; ① get_module_wk::<GraphwarObstacleManager>()
-///                                          ;    （单态 0x46ebe0，`docs/02` §22.3 的 wk 列；F1）
-/// 0x466c68/0x466c6f  借位检查 + 写 -1      ;    ② RefCell 写借（拿 &mut data）
-/// 0x466c7a  rdi = r14+0x18 / 0x466c7e esi = ebp
-/// 0x466c80  call <障碍管理器的"按数生成">  ; ③ 入参就是本函数的唯一入参（u32/i32）
-/// ```
-///
-/// ③ 那条被调者（分母外，地址只写在 `docs/06-verification.md` (6-161.4)，**不写进源码注释**）
-/// 体内是三步，全部读出来了：
-///
-/// ```text
-/// call 0x3f19a0                     ; clear_obstacles（F1）—— 先**清空**障碍表
-/// call <rng next> / call <normal>   ; n = trunc(normal() * 7.0 + 15.0)
-///   mulsd 7.0 (@0x19f7e8) / addsd 15.0 (@0x19fd40)
-///   cmp r12d, ebp / cmovle r12d, ebp ; **n = max(n, 入参)**  ⇒ 入参 = min_count（signed）
-/// 循环 n 次：r = max(normal*1.6+2.6, 0.8) / x,y ... ; 逐个落圆
-/// ```
-///
-/// ⇒ **入参 = `min_count`**（个数下限），函数的语义 = "清表 + 随机散布至少 `min_count` 个圆"。
-/// 后两步就是本文件的 [`generate`]（13/13 逐位），所以这里只做转发（原版也只是转发）。
-///
-/// 调用点（**观测**）：`graphwar_level_manager::setup_level_4..7` 的开局闭包以它起头，
-/// 立即数 `mov w1, #0xf` ⇒ 那几关的 `min_count` = **15**
-/// （与 [`LEVEL_OBSTACLE_PARAMS`] 关 21 的 15 同一个值）。
-///
-/// ⚠️ 与 [`generate`] 的差别只有一处、而且是**架构差异不是证据缺口**：
-/// 原版 ③ 的第一件事是**清空障碍管理器里的表**，而我们这一层不持有障碍表
-/// （`ObstacleTable` 在接线层）⇒ 本函数只产出列表，"清表"由接线层在落表前做
-/// （就是 [`crate::graphwar_obstacle_manager`] 里 `clear_obstacles` 那一条 F1）。
-/// 早期按本入口推定整个类为 8 字节，仅有模块容器 Weak；这条尺寸结论应撤回。
-///
-/// 依据（`观测`）：`generate_terrain` 的第一条指令把 `self` 一整个 8 字节字拷到栈上
-/// （`0x466c4d mov qword ptr [rsp+8], rdi`）再把那个栈位的地址交给模块容器的弱句柄取值，
-/// 只能说明本入口使用一个句柄，不能推出整个类型的字段数。
-/// 本轮 `generate_level_custom` 的两平台入口都读取 `self+8` 的事件队列
-/// （arm64 `0x3dc2bc` / x86 `0x466d40`），因此完整对象至少还有这一字段。
-/// 完整布局尚未复核（**未知**），此处保留零大小的注入式适配门面。
-///
-/// 我方**没有模块容器**（与 T94/T111 对 `GraphwarGameStateManager` 的处理同款）
-/// ⇒ 这里落成零大小类型；`generate_terrain` 要的障碍管理器由**入参**给出。
-/// 尺寸差异是**架构差异**，已登记在 `docs/06-verification.md` (6-161.4)。
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct GraphwarLevelGenerator;
+/// Linux 0x4747a5..0x4747d2 构造地形生成器。先克隆容器 Weak，随后
+/// 克隆 GSM+0xd8 的事件队列 Rc，写入栈上相邻两字。0x47484b 将首地址作为
+/// 0x466d20 的第一个参数，0x466d40 读第二字，0x466e20 等以首字查找模块。
+/// 两个字段有指令依据，16 字节总长为推断，未见独立堆分配。
+#[repr(C)]
+pub struct GraphwarLevelGenerator {
+    pub container: Weak<RefCell<GraphwarModuleContainer>>,
+    pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
+}
 
 impl GraphwarLevelGenerator {
     /// 原版 `generate_level_custom`：Linux **`0x466d20`** / arm64 **`0x3dc29c`**。
@@ -187,41 +128,47 @@ impl GraphwarLevelGenerator {
     /// 布局重试之间不清缓冲：同一份地形的失败尝试仍留有 PosInfo。
     /// 成功后 `send_buffer`（x86 `0x4671e1`）然后关闭缓冲。
     ///
-    /// 适配差异：原版从容器取士兵/靶子管理器与队列；此处传入两份 id 序列，
-    /// 使用位置管理器已有的共享队列。障碍表的 outbox 在地形回调后汇入暂存区。
-    /// 本函数不触碰已有的主队列前缀。成功时追加暂存事件，不直接发送网络报文。
+    /// 地形与位置事件直接进入同一个队列。两个闭包读取实况，
+    /// 随机字流作为额外入参，允许按原版 0x47f700 的返回值依次重放。
     pub fn generate_level_custom<T, A>(
         &self,
-        soldiers: &[u32],
-        targets: &[u32],
-        teams: &TeamTable,
-        positions: &GraphwarPlanePosManager,
-        obstacles: &mut ObstacleTable,
         next: &mut dyn FnMut() -> u64,
         mut terrain: T,
         mut accept: A,
     ) where
-        T: FnMut(&mut ObstacleTable, &mut dyn FnMut() -> u64),
-        A: FnMut(&GraphwarPlanePosManager, &ObstacleTable) -> bool,
+        T: FnMut(&mut dyn FnMut() -> u64),
+        A: FnMut() -> bool,
     {
-        // 0x466d5d 开启缓冲。每份新地形只清理暂存区，尝试同一地形时不清。
-        let queue = &positions.event_queue;
-        queue.borrow_mut().set_buffering(true);
+        self.event_queue.borrow_mut().set_buffering(true);
         loop {
-            queue.borrow_mut().clear_buffer();
-            obstacles.take_outbox();
-            terrain(obstacles, next);
-            for event in obstacles.drain_events() {
-                queue.borrow_mut().add_event(event);
-            }
-            for _ in 0..5 {
-                positions.data.lock().expect("position data poisoned").positions.clear();
-                let failed = soldiers.iter().chain(targets).any(|&id| {
-                    self.place_entity(id, teams, positions, obstacles, next)
-                });
-                if !failed && accept(positions, obstacles) {
-                    let mut queue = queue.borrow_mut();
-                    queue.send_buffer(); // 0x4671e1 经 GOT 0x9baee0
+            self.event_queue.borrow_mut().clear_buffer();
+            terrain(next); // 0x466dee
+            'layout: for _ in 0..5 {
+                let positions = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
+                    &self.container,
+                ).unwrap();
+                positions.borrow().data.lock().unwrap().positions.clear();
+
+                // 0x466f3c / 0x467059。两张表的实际遍历顺序影响随机字分配。
+                let soldiers = GraphwarModuleContainer::get_module_wk::<SoldierTable>(
+                    &self.container,
+                ).unwrap();
+                for id in soldiers.borrow().soldier_ids() {
+                    if self.place_entity(id, next) {
+                        continue 'layout;
+                    }
+                }
+                let targets = GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(
+                    &self.container,
+                ).unwrap();
+                for id in targets.borrow().targets() {
+                    if self.place_entity(id, next) {
+                        continue 'layout;
+                    }
+                }
+                if accept() {
+                    let mut queue = self.event_queue.borrow_mut();
+                    queue.send_buffer(); // 0x4671e1
                     queue.set_buffering(false); // 0x4671f1
                     return;
                 }
@@ -242,28 +189,24 @@ impl GraphwarLevelGenerator {
     /// `csel ...,lo` 选择较大值；x86 `0x4668ff` 的 `cmova` 交叉确认）。
     /// 不同人数时跳过平衡检查。无队伍的实体跳过；未建路径表项不补造失败项。
     /// 事件经 `generate_level_custom` 进入共享队列。整体 **观测**。
-    pub fn generate_level(
-        &self,
-        soldiers: &[u32],
-        targets: &[u32],
-        teams: &TeamTable,
-        positions: &GraphwarPlanePosManager,
-        obstacles: &mut ObstacleTable,
-        next: &mut dyn FnMut() -> u64,
-    ) {
+    pub fn generate_level(&self, next: &mut dyn FnMut() -> u64) {
         self.generate_level_custom(
-            soldiers, targets, teams, positions, obstacles, next,
-            |obstacles, next| {
-                obstacles.clear_obstacles();
-                for o in self.generate_terrain(next, 5) {
-                    obstacles.add_obstacle(o.x, o.y, o.r);
-                }
-            },
-            |positions, obstacles| {
+            next,
+            // Linux 0x466c20..0x466c37 克隆 Weak，传 5 后尾调用 0x466c40。
+            |next| Self::generate_terrain(self.container.clone(), 5, next),
+            || {
                 let paths = crate::graphwar_path_calculator::GraphwarPathCalculator::calculate_paths(
-                    positions, obstacles,
+                    &self.container,
                 );
-                Self::accept_level_paths(soldiers, teams, &paths)
+                let soldiers = GraphwarModuleContainer::get_module_wk::<SoldierTable>(
+                    &self.container,
+                ).unwrap();
+                let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(
+                    &self.container,
+                ).unwrap();
+                let ids: Vec<_> = soldiers.borrow().soldier_ids().collect();
+                let teams = teams.borrow();
+                Self::accept_level_paths(&ids, &teams, &paths)
             },
         )
     }
@@ -303,15 +246,17 @@ impl GraphwarLevelGenerator {
         true
     }
 
-    /// 见上一条函数的文档（`0x466c40`，220 B）：整条只是"取管理器 + 转手一次"。
+    /// Linux 0x466c40，0x466c57 查表，0x466c6f 可变借用，0x466c80 转发。
+    /// 0x466ca1 释放按值传入的容器 Weak。下限不影响首个正态样本的消耗。
     pub fn generate_terrain(
-        &self,
-        next: &mut dyn FnMut() -> u64,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
         min_count: i32,
-    ) -> Vec<Obstacle> {
-        // ③ = clear + `n = max(trunc(normal*7+15), min_count)` + 逐个落圆；
-        //      本文件只负责后半段（前半段的落点是障碍管理器的 F1）。
-        generate(next, min_count)
+        next: &mut dyn FnMut() -> u64,
+    ) {
+        let obstacles = GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(
+            &container,
+        ).unwrap();
+        obstacles.borrow_mut().generate_obstacles(next, min_count);
     }
 
     /// 原版 `GraphwarLevelGenerator::place_entity`（**`0x465a70`**，FDE `0x465a70..0x46619c`
@@ -319,7 +264,7 @@ impl GraphwarLevelGenerator {
     /// `graphwarrust::graphwar_level_generator::GraphwarLevelGenerator::place_entity`）。
     ///
     /// 给实体 `id` 在**它所属队伍那一侧**找一个"不贴别的实体、不压障碍"的落点，写进位置表。
-    /// 证据档 **观测**（每条结论都指到指令；没有运行时对拍，理由见下"值级对拍"）。
+    /// 逐位样本和短路顺序来自 `tools/level_generator_oracle.py`，固定随机字流，sincos 由本机提供。
     ///
     /// # 返回值（三条出口，全部逐指令读出）
     ///
@@ -341,15 +286,13 @@ impl GraphwarLevelGenerator {
     /// t1 = (next_u64() >> 11) as f64 * 2^-53          ; 0x465b4b shr / 0x465b57 mulsd [0x19f578]
     /// |x| = t1 * 23.0 + 1.0                            ; 0x465b5f mulsd [0x19f120]=23.0 / 0x465b67 addsd [0x19f570]=1.0
     /// t2 = (next_u64() >> 11) as f64 * 2^-53          ; 0x465ba2 shr / 0x465bae mulsd [0x19f578]
-    ///  y = (t2 + t2) * 14.0 + (-14.375)                ; 0x465bb6 addsd / 0x465bba mulsd [0x19f7f0]=14.0
-    ///                                                 ; 0x465bc2 addsd [0x19fbe8]=**-14.375**
+    ///  y = (t2 + t2) * 14.0 + (-14.0)                ; 0x465bb6 addsd / 0x465bba mulsd [0x19f7f0]=14.0
+    ///                                                 ; 0x465bc2 addsd [0x19fbe8]=**-14.0**
     /// x = if team == Team1 { -|x| } else { |x| }      ; 0x465bd3 test r13b,r13b / 0x465bde xorpd [0x19e690]=符号位
     /// ```
     ///
-    /// ⚠️ **就地更正 T122 的一条读数**：本轮复算 `0x19fbe8` 的 8 字节 = `0000000000002cc0`
-    /// ⇒ `u64 = 0xc02c000000000000` ⇒ **`-14.375`**（负号在最高的符号位，T122 记的
-    /// `0x19fbe8`=**+**14.375 漏了符号）。所以 `y` 的区间是 **`[-14.375, 14.375)`**，
-    /// 不是 T122 写的 `[14.375, 42.375)`。（`0x19f7f0` 复算 = `0x402c000000000000` = `+14.0`，这条对。）
+    /// `0x19fbe8` 小端 `0000000000002cc0` 即 `-14.0`，y 的区间为 [-14, 14)。
+    /// 当两个字均为 1<<63 时，0x465f85 记录的 Team1 出生点为 (-12.5, 0.0, 0.5)。
     ///
     /// # 两重筛选
     ///
@@ -365,7 +308,7 @@ impl GraphwarLevelGenerator {
     ///    `0x465ebc cmp r15d,0x20`），每个角 `ang = (i as f64) * π * 0.0625`
     ///    （`0x465e03 cvtsi2sd` / `0x465e08 mulsd [0x19fdc8]=π` / `0x465e10 mulsd [0x19fb60]=0.0625`）
     ///    → `0x465e28 call *slot 0x9bbed0`（= `sincos@GLIBC_2.2.5`）→ 三个探针
-    ///    `base + k·(cos,sin)`，`k = 1.0 / 0.5 / 0.25`（`0x465e4c mulpd [0x19ca70]=(0.5,0.5)` 两次，
+    ///    `base + k·(cos,sin)`，`k = 0.25 / 0.5 / 1.0`（`0x465e4c mulpd [0x19ca70]=(0.5,0.5)` 两次，
     ///    `0x465e78 addpd` 出一倍、`0x465e5d` 出半倍、`0x465e65` 出四分之一倍），
     ///    每个喂 `0x3f15b0 ObstacleManager::is_obstacle`。**任一命中 ⇒ 整轮重试**
     ///    （`0x465e94/0x465ea5/0x465eb6 jne 0x465ee0` → `0x465ee0 mov bpl,1`）。
@@ -373,44 +316,17 @@ impl GraphwarLevelGenerator {
     /// 全部通过 ⇒ `0x465f85 set_position(id, (x, y, 0.5))`（第三位 `0x465f6d movabs
     /// 0x3fe0000000000000` = **0.5**，是立即数不是 `.rodata` 槽），返回 `false`。
     ///
-    /// # 机构差异（与 `generate_terrain` 同一条，见本文件 §161.4）
-    ///
-    /// 原版每次用 `GraphwarModuleContainer::get_module_wk::<T>` 取三个管理器
-    /// （`GraphwarTeamManager` / `GraphwarPlanePosManager` / `GraphwarObstacleManager`，
-    /// 三个单态化实例的 `panic::Location` 都是 `graphwar_module_container.rs:30:28`），
-    /// 我方没有模块容器 ⇒ 三个管理器与随机源一律**走实参**。
-    /// 原版那三次 `thread_rng()`（槽 `0x9bb290` → `0x750180`）+ 两次
-    /// `RngCore::next_u64`（`0x47f700`，读 `BlockRng` 的 `[u32;64]` 结果区（`+0x00..+0x100`）
-    /// 与索引 `+0x100`，一次取两个 u32 拼成 u64）在这条路上共 **2 次 draw**，
-    /// 我方对应 [`next`] 的 2 次调用。
-    ///
-    /// # 值级对拍（**做不到**，理由写死）
-    ///
-    /// 随机源是真 `thread_rng`（`rand` 的全局 `ChaCha12`，由 OS 熵播种）⇒ **同输入两次运行
-    /// 输出不同**，两侧不可能同流。所以本函数**只能到观测档**。
-    /// 可对拍的是**纯算术子段**（坐标公式 / `sqrt(dx²+dy²)` / 探针缩放），
-    /// 已单独落成 [`place_entity_x_abs`]、[`place_entity_y`]、[`entity_distance`]、
-    /// [`probe_offset`] 四个小函数，并由 `tests/` 用 `<真二进制逐位>` 的常数位型断言（见下）。
-    ///
-    /// 参数顺序照调用点：`0x466fdc mov rdi,[rsp+0x38]`（`self`）/ `0x466fd9 mov esi,[rcx-8]`
-    /// （`id`，从一个 `HashSet<u32>` 的原始表里按 bitset 取出的 **u32**）。
-    ///
-    /// ⚠️ 三个管理器在我方的**类型名与原版不同**（这不是本轮引入的，是既成事实）：
-    /// 原版是 `GraphwarTeamManager` / `GraphwarObstacleManager`，我方这两个语义容器分别叫
-    /// [`TeamTable`] / [`ObstacleTable`]（`fixtures/function_coverage.tsv` 的 `type_check`
-    /// 对 `0x3c2120` / `0x3f15b0` 这几行记的就是 `renamed`）。本函数按**现有类型**接线，
-    /// **不**顺手改名——改名会牵动 `src/_scaffold/` 与 `src/game.rs`（禁区）。
-    pub fn place_entity(
-        &self,
-        id: u32,
-        teams: &TeamTable,
-        positions: &GraphwarPlanePosManager,
-        obstacles: &ObstacleTable,
-        next: &mut dyn FnMut() -> u64,
-    ) -> bool {
+    /// 0x465a88 与 0x465a9e 分别按容器弱句柄取队伍和坐标管理器。
+    /// 调用点 0x466fdc 用 rdi 传 self，0x466fd9 用 esi 传实体 id。
+    /// 额外的随机字输入对应每次尝试中 0x465b33 和 0x465b8a 的两次调用。
+    pub fn place_entity(&self, id: u32, next: &mut dyn FnMut() -> u64) -> bool {
+        let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container).unwrap();
+        let positions = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
+            &self.container,
+        ).unwrap();
         // 0x465ae1 call get_team → 0x465ae9 cmp al,2 / 0x465aeb je 0x465f8e
         // （2 = `Option<GraphwarTeam>` 的 None niche，见 graphwar_team_manager::MISSING_TEAM_BYTE）
-        let Some(team) = teams.get_team(id) else {
+        let Some(team) = teams.borrow().get_team(id) else {
             return false;
         };
         let mut tries: u32 = 0; // 0x465af1 xor eax,eax
@@ -428,17 +344,24 @@ impl GraphwarLevelGenerator {
             }
 
             // ---- 筛选 1：不贴别的实体（0x465bec..0x465d42）
-            if position_too_close(positions, x, y) {
+            let current = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
+                &self.container,
+            ).unwrap();
+            if position_too_close(&current.borrow(), x, y) {
                 continue; // 0x465d03..0x465d42 → 0x465b0e
             }
 
             // ---- 筛选 2：不压障碍（0x465da6..0x465ef5）
-            if placement_blocked(obstacles, x, y) {
+            let obstacles = GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(
+                &self.container,
+            ).unwrap();
+            let obstacles = obstacles.borrow();
+            if placement_blocked(|xy| obstacles.is_obstacle(xy), x, y) {
                 continue; // 0x465ee0 mov bpl,1 → 0x465b00 jne→0x465b0e
             }
 
             // ---- 落点：0x465f85 call set_position(id, [x, y, 0.5])
-            positions.set_position(id, [x, y, PLACE_ENTITY_RADIUS]);
+            positions.borrow().set_position(id, [x, y, PLACE_ENTITY_RADIUS]);
             return false; // 0x465fb1 xor ebx,ebx
         }
     }
@@ -513,12 +436,12 @@ fn position_too_close(positions: &GraphwarPlanePosManager, x: f64, y: f64) -> bo
 /// * `0x465e03 cvtsi2sd` / `0x465e08 mulsd π` / `0x465e10 mulsd 0.0625` → 角度；
 /// * `0x465e28 call *slot 0x9bbed0`（`sincos`）→ `sin` 写 `[rsp+0xb8]`、`cos` 写 `[rsp+0xb0]`，
 ///   随后 `0x465e2e/0x465e37` 拼成 `(cos, sin)`；
-/// * 三个探针按 **1.0 → 0.5 → 0.25** 的顺序依次调 `0x3f15b0 GraphwarObstacleManager::is_obstacle`
+/// * 0x465e8d / 0x465e9e / 0x465eaf 对应的三个探针按 **0.25 → 0.5 → 1.0** 的顺序依次调 `0x3f15b0 GraphwarObstacleManager::is_obstacle`
 ///   （`||` 短路：`0x465e92 test al,al / jne` 命中就跳走，后两个不再调）；
 /// * `0x465eb8 add r15d,2` / `0x465ebc cmp r15d,0x20` / `0x465ec0 jne` ⇒ 16 个角度全过 ⇒ `bpl=0`（不被挡）。
 ///
 /// ⚠️ 探针**只测 3 个点、不测基点本身**：基点上有没有障碍不影响判定（这是原版行为，不是缺陷）。
-fn placement_blocked(obstacles: &ObstacleTable, x: f64, y: f64) -> bool {
+fn placement_blocked(mut occupied: impl FnMut([f64; 2]) -> bool, x: f64, y: f64) -> bool {
     let mut i: i32 = 0; // 0x465df7 xor r15d,r15d
     while i != PLACE_ENTITY_ANGLE_LIMIT {
         // 0x465e03..0x465e10
@@ -526,9 +449,9 @@ fn placement_blocked(obstacles: &ObstacleTable, x: f64, y: f64) -> bool {
         // 0x465e28 `sincos`（glibc 一次算出两个值；Rust 的 `sin_cos` 编到同一条）
         let (sin, cos) = ang.sin_cos();
         // 0x465e78 addpd（一倍）/ 0x465e5d addpd（半倍）/ 0x465e65 addpd（四分之一倍）
-        for k in [1.0_f64, 0.5, 0.25] {
+        for k in [0.25_f64, 0.5, 1.0] {
             let (ox, oy) = probe_offset(cos, sin, k);
-            if obstacles.is_obstacle(x + ox, y + oy) {
+            if occupied([x + ox, y + oy]) {
                 return true; // 0x465ee0 mov bpl,1
             }
         }
@@ -556,18 +479,11 @@ pub fn place_entity_x_abs(next: &mut dyn FnMut() -> u64) -> f64 {
     t * 23.0 + 1.0
 }
 
-/// `place_entity` 里 `y` 的来源：`(t + t) * 14.0 + (-14.375)`，`t` 同上。
-///
-/// ⚠️ 三个要点，缺一个就不是同一个式子：
-/// 1. 第二项是 **`-14.375`**（`[0x19fbe8]` = `0xc02c000000000000`，**符号位是 1**）；
-/// 2. `t` 先**自己加自己**（`0x465bb6 addsd xmm0,xmm0`，= `2*t`）**再**乘 14.0，
-///    不是 `t * 28.0`（两者对 `t` 的舍入可能差 1 ulp）；
-/// 3. `[0x19f7f0]` = `0x402c000000000000` = **+14.0**。
-///
-/// ⇒ 返回值 ∈ **`[-14.375, 14.375)`**。
+/// `0x465bb6..0x465bc2` 顺次做自加、乘 14.0、加 -14.0。结果位于 [-14, 14)。
+/// 槽 `0x19f7f0` / `0x19fbe8` 的二进制值只有符号位不同。
 pub fn place_entity_y(next: &mut dyn FnMut() -> u64) -> f64 {
     let t = ((next() >> 11) as f64) * TWO_M53;
-    (t + t) * 14.0 + (-14.375)
+    (t + t) * 14.0 + (-14.0)
 }
 
 /// `place_entity` 的"不贴别的实体"判据里的距离：**朴素 `sqrt(dx² + dy²)`**。
@@ -741,11 +657,8 @@ pub fn obstacles_from_seed(level_index: usize, seed: u64) -> Option<Vec<Obstacle
     let out = match params.mode {
         ObstacleMode::None => Vec::new(),
         ObstacleMode::Center => generate_center(&mut next),
-        // 原版这条路就是 `generate_terrain(min_count)`（`0x466c40`）：散布 = 清表 + 至少
-        // `min_count` 个圆。这里走同名入口，语义与直接调 `generate` 完全相同。
-        ObstacleMode::Scatter => {
-            GraphwarLevelGenerator.generate_terrain(&mut next, params.min_count)
-        }
+        // 离线查询只收集散布结果，运行时由 generate_terrain 直接写入管理器。
+        ObstacleMode::Scatter => generate(&mut next, params.min_count),
     };
     Some(out)
 }
@@ -845,6 +758,30 @@ pub fn generate_disk_pattern(
 }
 
 #[cfg(test)]
+fn test_generator(
+    teams: &TeamTable,
+    positions: &Rc<RefCell<GraphwarPlanePosManager>>,
+    obstacles: &Rc<RefCell<GraphwarObstacleManager>>,
+    soldiers: &[u32],
+    targets: &[u32],
+) -> (Rc<RefCell<GraphwarModuleContainer>>, GraphwarLevelGenerator) {
+    let mut container = GraphwarModuleContainer::new();
+    let mut sm = SoldierTable::new();
+    let mut tm = GraphwarTargetManager::new();
+    for &id in soldiers { sm.set_silent(id, 7); }
+    for &id in targets { tm.add_target(id); }
+    container.add_module(Rc::new(RefCell::new(sm)));
+    container.add_module(Rc::new(RefCell::new(tm)));
+    container.add_module(Rc::new(RefCell::new(teams.clone())));
+    container.add_module(positions.clone());
+    container.add_module(obstacles.clone());
+    let event_queue = positions.borrow().event_queue.clone();
+    let container = Rc::new(RefCell::new(container));
+    let generator = GraphwarLevelGenerator { container: Rc::downgrade(&container), event_queue };
+    (container, generator)
+}
+
+#[cfg(test)]
 mod generation_flow_tests {
     use super::*;
     use crate::{events::Event, graphwar_event_queue::GraphwarEventQueue};
@@ -861,12 +798,14 @@ mod generation_flow_tests {
         let mut teams = TeamTable::new();
         teams.add_to_team(1, GraphwarTeam::Team1);
         teams.add_to_team(2, GraphwarTeam::Team2);
-        let mut obstacles = ObstacleTable::new();
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut rng = ChaCha12::from_seed(&[7; 32]);
-        GraphwarLevelGenerator.generate_level_custom(
-            &[1], &[2], &teams, &p.borrow(), &mut obstacles, &mut || rng.next_u64(),
-            |o, _| o.clear_obstacles(),
-            |p, _| {
+        let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1], &[2]);
+        generator.generate_level_custom(
+            &mut || rng.next_u64(),
+            |_| probe.manager.borrow().clear_obstacles(),
+            || {
+                let p = p.borrow();
                 assert!(p.get_position(99).is_none());
                 assert!(p.get_position(1).unwrap()[0] < 0.0);
                 assert!(p.get_position(2).unwrap()[0] > 0.0);
@@ -900,14 +839,16 @@ mod generation_flow_tests {
         let p = positions();
         let mut teams = TeamTable::new();
         teams.add_to_team(1, GraphwarTeam::Team1);
-        let mut obstacles = ObstacleTable::new();
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut rng = ChaCha12::from_seed(&[9; 32]);
         let mut terrain_calls = 0;
         let mut candidates = Vec::new();
-        GraphwarLevelGenerator.generate_level_custom(
-            &[1], &[], &teams, &p.borrow(), &mut obstacles, &mut || rng.next_u64(),
-            |o, _| { terrain_calls += 1; o.clear_obstacles(); },
-            |p, _| {
+        let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1], &[]);
+        generator.generate_level_custom(
+            &mut || rng.next_u64(),
+            |_| { terrain_calls += 1; probe.manager.borrow().clear_obstacles(); },
+            || {
+                let p = p.borrow();
                 assert_eq!(p.get_all_positions().len(), 1);
                 candidates.push(p.get_position(1).unwrap());
                 candidates.len() == 3
@@ -931,14 +872,14 @@ mod generation_flow_tests {
     #[test]
     fn fifth_rejected_layout_regenerates_and_discards_old_events() {
         let p = positions();
-        let mut obstacles = ObstacleTable::new();
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut terrain_calls = 0;
         let mut accepted_calls = 0;
-        GraphwarLevelGenerator.generate_level_custom(
-            &[], &[], &TeamTable::new(), &p.borrow(), &mut obstacles,
+        let (_world, generator) = test_generator(&TeamTable::new(), &p, &probe.manager, &[], &[]);
+        generator.generate_level_custom(
             &mut || panic!("empty entity lists consume no placement RNG"),
-            |o, _| { terrain_calls += 1; o.clear_obstacles(); },
-            |_, _| { accepted_calls += 1; accepted_calls == 6 },
+            |_| { terrain_calls += 1; probe.manager.borrow().clear_obstacles(); },
+            || { accepted_calls += 1; accepted_calls == 6 },
         );
         assert_eq!((terrain_calls, accepted_calls), (2, 6));
         let batch = p.borrow().event_queue.borrow_mut().drain_tags();
@@ -950,20 +891,21 @@ mod generation_flow_tests {
         let p = positions();
         let mut teams = TeamTable::new();
         teams.add_to_team(1, GraphwarTeam::Team1);
-        let mut obstacles = ObstacleTable::new();
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut terrain_calls = 0;
         let mut accept_calls = 0;
         let mut draws = 0;
         let half = 1u64 << 63;
-        GraphwarLevelGenerator.generate_level_custom(
-            &[1], &[], &teams, &p.borrow(), &mut obstacles,
+        let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1], &[]);
+        generator.generate_level_custom(
             &mut || { draws += 1; half },
-            |o, _| {
+            |_| {
+                let o = probe.manager.borrow();
                 terrain_calls += 1;
                 o.clear_obstacles();
-                if terrain_calls == 1 { o.add_obstacle(0.0, 0.0, 100.0); }
+                if terrain_calls == 1 { o.add_obstacle([0.0, 0.0], 100.0); }
             },
-            |_, _| { accept_calls += 1; true },
+            || { accept_calls += 1; true },
         );
         assert_eq!((terrain_calls, accept_calls, draws), (2, 1, 5 * 100 * 2 + 2));
         let batch = p.borrow().event_queue.borrow_mut().drain_tags();
@@ -995,16 +937,17 @@ mod generation_flow_tests {
         let mut teams = TeamTable::new();
         teams.add_to_team(1, GraphwarTeam::Team1);
         teams.add_to_team(2, GraphwarTeam::Team2);
-        let mut obstacles = ObstacleTable::new();
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut rng = ChaCha12::from_seed(&[13; 32]);
-        GraphwarLevelGenerator.generate_level(
-            &[1, 2], &[], &teams, &p.borrow(), &mut obstacles, &mut || rng.next_u64(),
+        let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1, 2], &[]);
+        generator.generate_level(
+            &mut || rng.next_u64(),
         );
         let batch = p.borrow().event_queue.borrow_mut().drain_tags();
         assert_eq!(batch[0], Event::ClearObstacles);
         assert!(batch.iter().filter(|&&ev| ev == Event::AddObstacle).count() >= 5);
         let paths = crate::graphwar_path_calculator::GraphwarPathCalculator::calculate_paths(
-            &p.borrow(), &obstacles,
+            &generator.container,
         );
         assert!(paths[&1].contains(&2) && paths[&2].contains(&1));
         assert!(p.borrow().event_queue.borrow().is_empty());
@@ -1078,6 +1021,23 @@ mod tests {
     }
 
     /// 真实随机流 → 真实障碍，必须逐位一致（T59 已补 sha256 出处与统计真值）。
+    fn terrain_events(next: &mut dyn FnMut() -> u64, min_count: i32) -> Vec<Obstacle> {
+        use crate::graphwar_event_queue::QueuedEvent;
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(queue.clone());
+        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        modules.borrow_mut().add_module(probe.manager.clone());
+        GraphwarLevelGenerator::generate_terrain(Rc::downgrade(&modules), min_count, next);
+        let mut events = queue.borrow_mut().drain_entries().into_iter();
+        assert!(matches!(events.next(), Some(QueuedEvent::ClearObstacles)));
+        events.map(|event| match event {
+            QueuedEvent::AddObstacle { pos_x, pos_y, radius } => {
+                Obstacle { x: pos_x, y: pos_y, r: radius }
+            }
+            _ => panic!("unexpected terrain payload"),
+        }).collect()
+    }
+
     #[test]
     fn replays_captured_level_exactly() {
         let d = draws();
@@ -1125,7 +1085,7 @@ mod tests {
             i += 1;
             v
         };
-        let base = GraphwarLevelGenerator.generate_terrain(&mut next, 0);
+        let base = terrain_events(&mut next, 0);
         let want = obstacles();
         assert_eq!(base.len(), REAL_OBSTACLE_COUNT, "min_count=0 时条数 = 抓包条数");
         for (k, (a, b)) in base.iter().zip(want.iter()).enumerate() {
@@ -1143,7 +1103,7 @@ mod tests {
             i += 1;
             v
         };
-        let raised = GraphwarLevelGenerator.generate_terrain(&mut next, want_count as i32);
+        let raised = terrain_events(&mut next, want_count as i32);
         assert_eq!(raised.len(), want_count, "n = max(n, min_count)");
         for (k, (a, b)) in raised.iter().zip(base.iter()).enumerate() {
             assert_eq!(a.x.to_bits(), b.x.to_bits(), "#{k} x（前缀必须不变）");
@@ -1157,7 +1117,7 @@ mod tests {
             i += 1;
             v
         };
-        let big = GraphwarLevelGenerator.generate_terrain(&mut next, 40);
+        let big = terrain_events(&mut next, 40);
         assert!(big.len() >= 40, "min_count 是下限：{}, 期望 ≥ 40", big.len());
     }
 
@@ -1532,7 +1492,7 @@ mod tests {
 //
 // 期望值**全部来自反汇编**：`.rodata` 槽的 8 字节位型（`dumpconst.py` 直接读 `.so`）、
 // 立即数编码、以及"哪个分支走哪条出口"。**没有一条**来自本实现的输出。
-// 随机源用**固定 draw 序列**（不依赖 `thread_rng`）：原版不可复现这一点见 `place_entity` 文档。
+// 随机源按 0x47f700 的返回序列重放。
 // ===========================================================================
 #[cfg(test)]
 mod place_entity_tests {
@@ -1565,6 +1525,17 @@ mod place_entity_tests {
         d.next()
     }
 
+    fn place(
+        teams: &TeamTable,
+        positions: &Rc<RefCell<GraphwarPlanePosManager>>,
+        obstacles: &Rc<RefCell<GraphwarObstacleManager>>,
+        id: u32,
+        next: &mut dyn FnMut() -> u64,
+    ) -> bool {
+        let (_world, generator) = test_generator(teams, positions, obstacles, &[], &[]);
+        generator.place_entity(id, next)
+    }
+
     fn pos_mgr() -> Rc<RefCell<GraphwarPlanePosManager>> {
         GraphwarPlanePosManager::new(Rc::new(RefCell::new(GraphwarEventQueue::new())))
     }
@@ -1575,9 +1546,9 @@ mod place_entity_tests {
     const DRAW_HALF: u64 = 1 << 63;
 
     /// 上面那个 draw 代入两条公式后的**手算值**（常数见 [`TWO_M53`] 等）：
-    /// `|x| = 0.5 * 23 + 1 = 12.5`；`y = (0.5+0.5) * 14 + (-14.375) = -0.375`。
+    /// `|x| = 0.5 * 23 + 1 = 12.5`；`y = (0.5+0.5) * 14 + (-14.0) = 0.0`。
     const X_ABS_HALF: f64 = 12.5;
-    const Y_HALF: f64 = -0.375;
+    const Y_HALF: f64 = 0.0;
 
     // ------------------------------------------------------------------
     // 1. 常数位型（`.rodata` / 立即数，逐位）
@@ -1619,15 +1590,15 @@ mod place_entity_tests {
     }
 
     #[test]
-    fn y_is_two_t_times_14_minus_14_375() {
-        // t = 0 ⇒ (0+0)*14 + (-14.375) = -14.375（下界，**负号**来自 0xc02c000000000000）
-        assert_eq!(place_entity_y(&mut || 0u64), -14.375);
+    fn y_is_centered_on_zero() {
+        // t = 0 ⇒ (0+0)*14 + (-14.0) = -14.0（下界，**负号**来自 0xc02c000000000000）
+        assert_eq!(place_entity_y(&mut || 0u64), -14.0);
         assert_eq!(place_entity_y(&mut || DRAW_HALF), Y_HALF);
-        // t → 1 ⇒ 28 - 14.375 = 13.625（上确界）
+        // t → 1 ⇒ 28 - 14.0 = 14.0（上确界）
         let t_max = ((u64::MAX >> 11) as f64) * TWO_M53;
-        let expected = (t_max + t_max) * 14.0 + (-14.375);
+        let expected = (t_max + t_max) * 14.0 + (-14.0);
         assert_eq!(place_entity_y(&mut || u64::MAX), expected);
-        assert!((expected - 13.625).abs() < 1e-9, "上界逼近 13.625，实测 {expected}");
+        assert!((expected - 14.0).abs() < 1e-9, "上界逼近 14.0，实测 {expected}");
     }
 
     // ------------------------------------------------------------------
@@ -1660,15 +1631,10 @@ mod place_entity_tests {
         // 0x465ae9 cmp al,2 / 0x465aeb je 0x465f8e：队表里没有这个 id ⇒ 直接 false
         let teams = TeamTable::new();
         let pos = pos_mgr();
-        let obs = ObstacleTable::new();
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+        let obs = &probe.manager;
         let mut d = Draws::new(&[DRAW_HALF]);
-        let ok = GraphwarLevelGenerator.place_entity(
-            7, // 不在任何队
-            &teams,
-            &pos.borrow(),
-            &obs,
-            &mut || pull(&mut d),
-        );
+        let ok = place(&teams, &pos, obs, 7, &mut || pull(&mut d));
         assert!(!ok, "get_team=空 ⇒ 返回 false（0x465aeb je 0x465f8e 那条出口）");
         assert_eq!(d.calls, 0, "这条出口一次随机数都不取（0x465af1 之前就跳走了）");
         assert!(pos.borrow().get_all_positions().is_empty(), "也不许写位置表");
@@ -1681,15 +1647,10 @@ mod place_entity_tests {
             let mut teams = TeamTable::new();
             teams.add_to_team(7, team);
             let pos = pos_mgr();
-            let obs = ObstacleTable::new();
+            let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+            let obs = &probe.manager;
             let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]);
-            let gave_up = GraphwarLevelGenerator.place_entity(
-                7,
-                &teams,
-                &pos.borrow(),
-                &obs,
-                &mut || pull(&mut d),
-            );
+            let gave_up = place(&teams, &pos, obs, 7, &mut || pull(&mut d));
             assert!(!gave_up, "{team:?}：空表 + 空障碍 ⇒ 第一次就该落点成功（返回 false）");
             assert_eq!(d.calls, 2, "{team:?}：一次成功只取 2 个随机数（先 x 后 y）");
             let p = pos.borrow().get_position(7).expect("必须写进位置表");
@@ -1705,17 +1666,12 @@ mod place_entity_tests {
         let mut teams = TeamTable::new();
         teams.add_to_team(7, GraphwarTeam::Team1);
         let pos = pos_mgr();
-        // 先在落点 (-12.5, -0.375) 附近放一个 radius=0.5 的实体：距离 1.0 < 0.5+0.5+2.0=3.0 ⇒ 太近
+        // 先在落点 (-12.5, 0.0) 附近放一个 radius=0.5 的实体：距离 1.0 < 0.5+0.5+2.0=3.0 ⇒ 太近
         pos.borrow().set_position(1, [-13.5, Y_HALF, 0.5]);
-        let obs = ObstacleTable::new();
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+        let obs = &probe.manager;
         let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]); // 序列用完会一直重复 ⇒ 每轮都是同一个落点
-        let gave_up = GraphwarLevelGenerator.place_entity(
-            7,
-            &teams,
-            &pos.borrow(),
-            &obs,
-            &mut || pull(&mut d),
-        );
+        let gave_up = place(&teams, &pos, obs, 7, &mut || pull(&mut d));
         assert!(gave_up, "每次都被判太近 ⇒ 100 轮后返回 true（0x465f2b mov bl,1）");
         assert_eq!(d.calls, 2 * PLACE_ENTITY_MAX_TRIES as usize, "100 轮 × 每轮 2 个随机数");
         assert!(pos.borrow().get_position(7).is_none(), "放弃时不许写位置表");
@@ -1728,15 +1684,10 @@ mod place_entity_tests {
         teams.add_to_team(7, GraphwarTeam::Team1);
         let pos = pos_mgr();
         pos.borrow().set_position(1, [-8.0, Y_HALF, 0.5]); // dx = 4.5, dy = 0
-        let obs = ObstacleTable::new();
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+        let obs = &probe.manager;
         let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]);
-        let gave_up = GraphwarLevelGenerator.place_entity(
-            7,
-            &teams,
-            &pos.borrow(),
-            &obs,
-            &mut || pull(&mut d),
-        );
+        let gave_up = place(&teams, &pos, obs, 7, &mut || pull(&mut d));
         assert!(!gave_up);
         let p = pos.borrow().get_position(7).expect("必须落点");
         assert_eq!((p[0], p[1]), (-X_ABS_HALF, Y_HALF));
@@ -1744,52 +1695,114 @@ mod place_entity_tests {
 
     #[test]
     fn obstacle_on_a_probe_point_blocks_but_one_outside_the_ring_does_not() {
-        // 基点 = (-12.5, -0.375)（Team1 + DRAW_HALF）
+        // 基点 = (-12.5, 0.0)（Team1 + DRAW_HALF）
         // 0x465e03..0x465e10 角度 = i*π*0.0625，i=0 ⇒ (cos,sin)=(1,0)
-        // ⇒ 三个探针在 (-11.5,-0.375) / (-12.0,-0.375) / (-12.25,-0.375)（k=1.0/0.5/0.25）
+        // ⇒ 三个探针在 (-12.25,0.0) / (-12.0,0.0) / (-11.5,0.0)（k=0.25/0.5/1.0）
         // 距离基点最近的**不**探到的位置：|Δ| > 1.0
         let mut teams = TeamTable::new();
         teams.add_to_team(7, GraphwarTeam::Team1);
 
         // (a) 障碍压在 k=1.0 那个探针上（Δx=+1.0）⇒ 被挡 ⇒ 100 轮后放弃
-        let mut obs = ObstacleTable::new();
-        obs.add_obstacle(-11.5, Y_HALF, 0.1);
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+        let obs = &probe.manager;
+        obs.borrow().add_obstacle([-11.5, Y_HALF], 0.1);
         let pos = pos_mgr();
         let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]);
         let gave_up =
-            GraphwarLevelGenerator.place_entity(7, &teams, &pos.borrow(), &obs, &mut || pull(&mut d));
+            place(&teams, &pos, obs, 7, &mut || pull(&mut d));
         assert!(gave_up, "探针 (x+1.0, y) 上有障碍 ⇒ 每一轮都被挡 ⇒ 放弃");
 
         // (b) 障碍在 Δx=+1.5（超出 1.0 的探针环）⇒ 16 个角度 × 3 个探针都不碰它 ⇒ 通过
-        let mut obs2 = ObstacleTable::new();
-        obs2.add_obstacle(-11.0, Y_HALF, 0.1);
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+        let obs2 = &probe.manager;
+        obs2.borrow().add_obstacle([-11.0, Y_HALF], 0.1);
         let pos2 = pos_mgr();
         let mut d2 = Draws::new(&[DRAW_HALF, DRAW_HALF]);
         let gave_up2 =
-            GraphwarLevelGenerator.place_entity(7, &teams, &pos2.borrow(), &obs2, &mut || pull(&mut d2));
+            place(&teams, &pos2, obs2, 7, &mut || pull(&mut d2));
         assert!(!gave_up2, "障碍在探针环之外 ⇒ 不该被挡");
         assert!(pos2.borrow().get_position(7).is_some());
     }
 
     #[test]
-    fn out_of_board_probe_counts_as_blocked() {
-        // `is_obstacle` 的语义（`0x3f15b0`）：**越界直接算命中**。
-        // draw = 0 ⇒ y = -14.375（下界）；角度 3π/2 的 sin = -1 ⇒ 探针 y = -15.375
-        // ⇒ iy = 1000*(-15.375)/50 + 300 = -7.5 → -7 < 0 ⇒ 越界 ⇒ 每一轮都被挡。
-        // 这条同时钉死两件事：y 的**下界**就是 -14.375，以及"探针只测三个点、不测基点"。
+    fn original_placement_bits_probe_order_and_retries() {
+        use crate::graphwar_event_queue::QueuedEvent;
+
+        #[derive(serde::Deserialize)]
+        struct Scenario {
+            case: String,
+            team: Option<u8>,
+            before: Option<[f64; 3]>,
+            obstacle: Option<[f64; 3]>,
+            trials: Vec<(usize, [u64; 2], Vec<[u64; 2]>)>,
+            gave_up: bool,
+            events: Vec<Vec<u64>>,
+        }
+
+        for line in include_str!("../fixtures/level_generator_truth.jsonl").lines() {
+            let row: Scenario = serde_json::from_str(line).unwrap();
+            let name = &row.case;
+            let mut teams = TeamTable::new();
+            if let Some(team) = row.team {
+                teams.add_to_team(7, if team == 0 { GraphwarTeam::Team1 } else { GraphwarTeam::Team2 });
+            }
+            let pos = pos_mgr();
+            let queue = pos.borrow().event_queue.clone();
+            let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(queue.clone());
+            if let Some(p) = row.before {
+                pos.borrow().set_position(19, p);
+            }
+            if let Some([x, y, r]) = row.obstacle {
+                probe.manager.borrow().add_obstacle([x, y], r);
+            }
+            queue.borrow_mut().clear();
+            let mut draws = Vec::new();
+            for (repeat, [w1, w2], probes) in &row.trials {
+                for _ in 0..*repeat {
+                    draws.extend([*w1, *w2]);
+                }
+                let mut x = place_entity_x_abs(&mut || *w1);
+                if row.team == Some(0) { x = -x; }
+                let y = place_entity_y(&mut || *w2);
+                let mut actual = Vec::new();
+                if !position_too_close(&pos.borrow(), x, y) {
+                    placement_blocked(|xy| {
+                        actual.push(xy.map(f64::to_bits));
+                        probe.manager.borrow().is_obstacle(xy)
+                    }, x, y);
+                }
+                assert_eq!(&actual, probes, "probe coordinates in {name}");
+            }
+            let mut draws = draws.into_iter();
+            let gave_up = place(&teams, &pos, &probe.manager, 7, &mut || {
+                draws.next().unwrap_or_else(|| panic!("extra draw in {name}"))
+            });
+            assert_eq!(gave_up, row.gave_up, "{name}");
+            assert_eq!(draws.len(), 0, "unconsumed draws in {name}");
+            let mut events = Vec::new();
+            for ev in queue.borrow_mut().drain_entries() {
+                let QueuedEvent::PosInfo { entity_id, pos_x, pos_y, radius } = ev else {
+                    panic!("unexpected event in {name}")
+                };
+                events.push(vec![26, u64::from(entity_id), pos_x.to_bits(), pos_y.to_bits(), radius.to_bits()]);
+            }
+            assert_eq!(events, row.events, "PosInfo in {name}");
+            let actual = pos.borrow().get_position(7).map(|p| p.map(f64::to_bits));
+            assert_eq!(actual, row.events.first().map(|e| [e[2], e[3], e[4]]), "{name}");
+        }
+    }
+
+    #[test]
+    fn bottom_edge_is_legal_but_top_rounds_to_the_outside_row() {
         let mut teams = TeamTable::new();
         teams.add_to_team(7, GraphwarTeam::Team2);
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
         let pos = pos_mgr();
-        let obs = ObstacleTable::new(); // 网格全 0xff（空）
-        let mut d = Draws::new(&[0u64, 0u64]);
-        let gave_up =
-            GraphwarLevelGenerator::default().place_entity(7, &teams, &pos.borrow(), &obs, &mut || pull(&mut d));
-        assert!(gave_up, "y=-14.375 时 3π/2 方向的探针出界 ⇒ 空棋盘也算被挡");
-        // 正对照：把 y 挪到 -0.375（DRAW_HALF）同一套空棋盘 ⇒ 落点成功
-        let pos2 = pos_mgr();
-        let mut d2 = Draws::new(&[DRAW_HALF, DRAW_HALF]);
-        let gave_up2 = GraphwarLevelGenerator
-            .place_entity(7, &teams, &pos2.borrow(), &obs, &mut || pull(&mut d2));
-        assert!(!gave_up2, "正对照：同一张空棋盘、y 在界内 ⇒ 必须成功");
+        assert!(!place(&teams, &pos, &probe.manager, 7, &mut || 0));
+        assert_eq!(pos.borrow().get_position(7), Some([1.0, -14.0, 0.5]));
+        let pos = pos_mgr();
+        let mut top = [0, u64::MAX].into_iter().cycle();
+        assert!(place(&teams, &pos, &probe.manager, 7, &mut || top.next().unwrap()));
+        assert!(pos.borrow().get_position(7).is_none());
     }
 }

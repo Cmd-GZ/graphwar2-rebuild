@@ -60,6 +60,8 @@ pub struct GraphwarModuleContainer {
 ```
 
 - **三个泛型方法**：`add_module<T>`、`get_module<T>`、`get_module_wk<T>`。
+
+〔观测〕`get_module_wk<T>` 接受容器的弱引用，成功返回模块的强引用。Linux `0x46ecff` 递增模块 strong，`0x46ed72` 归还借用，`0x46ed7b` 归还临时容器引用。Linux 和 Android 的 68 个入口分别实跑，涵盖替换、失效和类型不符。复核命令见 [06-verification.md](06-verification.md) §11。
 - **2.0.60 单态化数量**：共 68 个函数（25 个 `add_module` 位于 `0x4694f0..0x46a3f0`，步长 160 B；23 个 `get_module` 位于 `0x46a490..0x46c430`，步长 368 B；20 个 `get_module_wk` 位于 `0x46c5a0` 起，步长 544 B，全部共享同一 `panic::Location` 锚点 `:30:28`）。
 - **装配调用点**：容器本身没有 `init`/`process`，由外部装配：`GraphwarGameClient::new`（`0x517690`）注册 22 个管理器、`game_server_thread`（`0x4500c0`）注册 20 个、`GraphwarBackend::start_*` 各注册 1 个。`GraphwarEventQueue` 不在容器内，独立持有。
 - 两侧 22 个客户端管理器的 `size_of::<RefCell<M>>()` 尺寸序列在 arm64 与 x86-64 上逐项一致：`80, 120, 72, 80, 80, 32, 304, 40, 80, 40, 80, 88, 40, 80, 40, 176, 80, 80, 56, 80, 128, 80`（逐槽明细见 [161-manager-gaps.md](161-manager-gaps.md)）。
@@ -107,7 +109,7 @@ Linux `.so` 中有 12,736 个 `.text` 函数不引用任何 `src/*.rs` `panic::L
 |---|---|---|
 | 采样器 `0x3c2530` 的原版函数名 | 行为已逐位验证，可达性已闭环（唯一入口 GOT 槽 `0x9bac98`），但零 `Location` 无真名 | 在 arm64 `.symtab` 中按共享常量（`0.01`、`±25`、`±15`）筛选对应符号。 |
 | `0x418820` 修改的战役按钮布尔属性名与 GOT 槽 `0x9ba978` 静态映射 | 已证谓词 `i <= n+1`，行为面指向可见性控制，但 `0x8ab200` 体内未直接引用 `"set_visible"` | 解析 `0x8a9xxx..0x8b4xxx` 的 gdext 接口名注册循环，建立完整「接口名 ↔ GOT 槽」表（见 [CONFLICTS.md](CONFLICTS.md) C-16/C-17）。 |
-| `level_info` 结构体 `+0x30` u32 字段与 `0x466d20` 第二闭包 B | 语义未知 | 读取 `0x442aa0` 构造写入点及 `0x19c050` 附近 `.rodata` 常量并追踪闭包 B 返回值。 |
+| `level_info` 结构体 `+0x30` u32 字段与各战役关卡的验收闭包 | 字段语义及逐关判据未知。`0x466d20` 第二闭包的布尔返回值用于验收布局，默认模式为 `0x4661a0`〔观测〕 | 区分 `0x442aa0` 构造写入与各关的闭包判据。见 [11-levelgen.md](11-levelgen.md) §4。 |
 | `add_soldier`（arm64 `0x49d2fc`）的 x86 地址（注：`FunctionDrawer::draw` arm64 `0x3911b4` 已解出对应 Linux **`0x4993c0`** / Win `0x15c030`，见 [16-client.md](16-client.md) §69） | 未知（`add_soldier`） | 从 arm64 函数体内提取唯一 `Location` 行号回查 x86 引用者。 |
 | `computer_function_thread` 的 x86 推断地址 `0x47a300` | 零 `Location`，仅靠顺序夹逼推断 | 需通过调用点数据流或 frida 线程入口观测确认。 |
 | `GraphwarPlane` 4 个注册胶水的方法级配对 | 集合归属已观测，具体哪个是 `__register_methods` / `__register_constants` 为推断 | 见 [CONFLICTS.md](CONFLICTS.md) C-10。 |

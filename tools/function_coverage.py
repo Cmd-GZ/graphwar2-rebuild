@@ -449,6 +449,27 @@ class FnDef:
         return f"<fn {self.name} {self.file}:{self.line} body={self.has_body} test={self.is_test}>"
 
 
+SIGNATURE_TOKEN = re.compile(r"[][(){;]")
+
+
+def signature_end(stripped, start):
+    """Locate a function body or a declaration terminator in stripped Rust.
+
+    A semicolon in a fixed-size array is part of its type. Skip paired
+    delimiters in arguments and return types, e.g. fn f([x,y]: [f64; 2]).
+    """
+    depth = 0
+    for token in SIGNATURE_TOKEN.finditer(stripped, start):
+        char = token[0]
+        if char in '([':
+            depth += 1
+        elif char in ')]':
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            return token.start(), char == '{'
+    return None, False
+
+
 def scan_file(rel):
     with open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace") as fh:
         src = fh.read()
@@ -477,18 +498,10 @@ def scan_file(rel):
     fns = []
     for m in FN_RE.finditer(stripped):
         name = m.group(1)
-        # 找函数体的 '{' 或声明结束的 ';'
-        j = m.end()
-        nob = stripped.find("{", j)
-        nsc = stripped.find(";", j)
-        if nob < 0:
+        end, has_body = signature_end(stripped, m.end())
+        if end is None:
             continue
-        has_body = (nsc < 0) or (nob < nsc)
-        if has_body:
-            cb = brace_match(stripped, nob)
-            end_line = line_of(stripped, cb)
-        else:
-            end_line = line_of(stripped, nsc)
+        end_line = line_of(stripped, brace_match(stripped, end) if has_body else end)
         start_line = line_of(stripped, m.start())
         impl_type = ""
         best = None

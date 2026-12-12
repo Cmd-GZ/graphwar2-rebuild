@@ -636,8 +636,9 @@ fn plane_obstacle_partial_update_panics_on_invalid_tag() {
 fn plane_process_flushes_every_queued_rect_and_always_queues_redraw() {
     let mut host = RecordingPlaneHost::default();
     let mut plane = GraphwarPlaneCore::init(0, &mut host);
-    let mut table = ObstacleTable::new();
-    table.add_obstacle(0.0, 0.0, 1.0);
+    let probe = ObstacleTable::new();
+    let table = probe.manager.borrow();
+    table.add_obstacle([0.0, 0.0], 1.0);
 
     // 断线时：无条件 queue_redraw，但不消费 partial_updates
     assert_eq!(plane.process((1000.0, 600.0), 0, None, &mut host), 0);
@@ -856,7 +857,8 @@ fn function_drawer_panics_when_new_len_exceeds_points_len() {
 fn obstacle_drawer_partial_rect_only_updates_pixels_inside_clipped_inclusive_bounds() {
     let mut host = RecordingObstacleHost::default();
     let mut od = ObstacleDrawerCore::new();
-    let mut table = ObstacleTable::new();
+    let probe = ObstacleTable::new();
+    let table = probe.manager.borrow();
 
     // 首次更新：空掩膜全量建 1,200,000 字节 LA8（L=0, A=0）
     let written_init = od.update_from_table((1000.0, 600.0), &table, FULL_CANVAS_RECT, false, &mut host);
@@ -868,8 +870,8 @@ fn obstacle_drawer_partial_rect_only_updates_pixels_inside_clipped_inclusive_bou
     assert_eq!(od.pixel_alpha(500, 300), Some(0));
 
     // 在两个位置各加一个障碍：(0,0) -> (500,300) 与 (10,0) -> (700,300)
-    table.add_obstacle(0.0, 0.0, 0.5);
-    table.add_obstacle(10.0, 0.0, 0.5);
+    table.add_obstacle([0.0, 0.0], 0.5);
+    table.add_obstacle([10.0, 0.0], 0.5);
 
     // 仅刷新覆盖 (500,300) 的脏矩形（不包含 (700,300)）
     let rect_center = obstacle_partial_update_rect(0.0, 0.0, 0.5); // 480..=520 x 280..=320 => 41*41 = 1681
@@ -901,7 +903,8 @@ fn effect_drawer_core_pending_spawn_fast_forward_pause_gate_and_draw() {
     let mut host = RecordingEffectHost::default();
     let mut fx = EffectDrawerCore::new();
     let mut mgr = GraphwarEffectManager::new();
-    let table = ObstacleTable::new();
+    let probe = ObstacleTable::new();
+    let table = probe.manager.borrow();
     let mut tick_handler = GraphwarTickHandler::new(0, 0);
 
     // 登记一个将在 tick 100 诞生的爆炸组（Explosion: 80 粒子，delay=10，duration=15，过期临界 100+10+15=125）
@@ -939,7 +942,7 @@ fn effect_drawer_core_pending_spawn_fast_forward_pause_gate_and_draw() {
 
     // tick_event 推进 1/60 s
     let before_x = fx.effects[&42].particles[0].pos.x;
-    fx.on_tick_event(106, |p| table.is_obstacle(p.x, p.y));
+    fx.on_tick_event(106, |p| table.is_obstacle([p.x, p.y]));
     assert_ne!(fx.effects[&42].particles[0].pos.x, before_x);
 
     // 暂停门：tick = 125（已达 start+delay+duration=125，严格大于不成立），但暂停时不回收！

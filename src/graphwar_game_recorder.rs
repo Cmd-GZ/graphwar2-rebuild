@@ -463,10 +463,10 @@ impl GraphwarGameRecorder {
     /// `lea rdi,[rbx+0x40]`（= 结构体 `+0x28` 的 `module_container`）→ `get_module_wk`
     /// → `mov r13d,dword ptr [r14+0x58]`（= `GraphwarTickHandler` 值 `+0x40` = `current_tick`）。
     fn module_tick(container: &Weak<RefCell<GraphwarModuleContainer>>) -> Option<u32> {
-        let wk = GraphwarModuleContainer::get_module_wk::<crate::graphwar_tick_handler::GraphwarTickHandler>(
+        let rc = GraphwarModuleContainer::get_module_wk::<crate::graphwar_tick_handler::GraphwarTickHandler>(
             container,
         )?; // 0x3d500e call 0x46d040
-        let rc = wk.upgrade()?; // 0x3d502e cmp [r14+0x10],0x7fff…ffff ; jae
+        // 0x3d502e 检查返回模块的 RefCell 借用字。
         let tick = rc.borrow().current_tick; // 0x3d5038 mov r13d,dword ptr [r14+0x58]
         Some(tick)
     }

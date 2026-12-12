@@ -624,7 +624,7 @@ impl EffectDrawerCore {
         &mut self,
         client_connected: bool,
         effect_mgr: Option<&crate::graphwar_effect_manager::GraphwarEffectManager>,
-        obstacle_table: Option<&crate::graphwar_obstacle_manager::ObstacleTable>,
+        obstacle_table: Option<&crate::graphwar_obstacle_manager::GraphwarObstacleManager>,
         tick_handler: Option<&crate::graphwar_tick_handler::GraphwarTickHandler>,
         mut uniform: R,
         host: &mut dyn EffectDrawerHost,
@@ -660,7 +660,7 @@ impl EffectDrawerCore {
                 &mut uniform,
             );
             let elapsed = f64::from(now - info.start_tick) / TICKS_PER_SECOND;
-            group.step_effect(now, elapsed, |p| obstacle_table.is_obstacle(p.x, p.y));
+            group.step_effect(now, elapsed, |p| obstacle_table.is_obstacle([p.x, p.y]));
             effects.insert(id, group);
             false
         });

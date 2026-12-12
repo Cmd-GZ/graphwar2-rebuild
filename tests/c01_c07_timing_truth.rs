@@ -425,9 +425,10 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     functions.borrow_mut().set_function(10, "0.00", Some("0.00 + 0.000"));
     functions.borrow_mut().set_function(20, "0.00", Some("0.00 + 4.000"));
 
-    let mut obstacles = ObstacleTable::new();
-    obstacles.add_obstacle(0.0, 0.0, 1.0);
-    obstacles.add_obstacle(5.0, 4.0, 1.0);
+    let probe = ObstacleTable::with_queue(queue.clone());
+    let mut obstacles = probe.manager.borrow_mut();
+    obstacles.add_obstacle([0.0, 0.0], 1.0);
+    obstacles.add_obstacle([5.0, 4.0], 1.0);
 
     let modes = GraphwarModeManager {
         function_mode: FunctionMode::NormalFunction,

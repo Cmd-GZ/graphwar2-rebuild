@@ -19,6 +19,7 @@
 use std::time::{Duration, Instant};
 
 use crate::events::Event;
+use crate::graphwar_event_queue::QueuedEvent;
 
 /// 一秒多少个 tick（实测）。
 pub const TICKS_PER_SECOND: i64 = 60;
@@ -338,7 +339,7 @@ pub struct GraphwarTickHandler {
     pub base_tick: i64,
     pub base_ms: i64,
     /// 发件箱（原版 `GraphwarEventQueue`）。
-    pub outbox: Vec<Event>,
+    pub outbox: Vec<QueuedEvent>,
     /// 订阅名（`new` 里写进去的那一条）。
     pub subscribed: Vec<&'static str>,
     // 我方接线：数字时刻 = origin_stamp + origin.elapsed()，不取墙钟/Unix 时间。
@@ -484,9 +485,10 @@ impl GraphwarTickHandler {
             .checked_add(NANOS_PER_TICK as u64)
             .expect("overflow when adding durations");
         self.current_tick = self.current_tick.wrapping_add(1);
-        self.outbox.push(Event::TickEvent);
+        // 0x5198a1 写入刚递增的 u32，随后 0x5198af 入队。
+        self.outbox.push(QueuedEvent::TickEvent { current_tick: self.current_tick });
         if self.current_tick % TICKS_PER_REQUEST == 0 {
-            self.outbox.push(Event::TickRequest);
+            self.outbox.push(QueuedEvent::TickRequest);
         }
         self.current_tick
     }
@@ -542,7 +544,7 @@ impl GraphwarTickHandler {
     /// `handle_connected_to_server_event`（x86 `0x519630`）：**不看**事件载荷，
     /// 直接发一条 `TickRequest`（判别值 1）。
     pub fn handle_connected_to_server_event(&mut self) {
-        self.outbox.push(Event::TickRequest);
+        self.outbox.push(QueuedEvent::TickRequest);
     }
 
     /// **已有纯逻辑**（[`tick_at`]，113 个真实抓包样本拟合出的 60 Hz 公式）的接线口：
@@ -563,6 +565,11 @@ impl GraphwarTickHandler {
 
     /// 取走发件箱（验收用；原版直接把事件塞进 `GraphwarEventQueue`）。
     pub fn take_outbox(&mut self) -> Vec<Event> {
+        self.take_events().iter().map(QueuedEvent::event).collect()
+    }
+
+    /// 保留 tick 载荷，供客户端与服务端共用的分派路径使用。
+    pub fn take_events(&mut self) -> Vec<QueuedEvent> {
         std::mem::take(&mut self.outbox)
     }
 

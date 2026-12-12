@@ -39,7 +39,7 @@
 //! | 9 | `GraphwarTargetManager` | 72 | `0x3dae34` | [`GraphwarTargetManager`] | `wired` | 类型**观测** |
 //! | 10 | `GraphwarTeamManager` | 32 | `0x49960c` | [`TeamTable`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
 //! | 11 | `GraphwarLifeManager` | 72 | `0x4977b8` | [`LifeState`] | `wired` | 类型**观测** |
-//! | 12 | `GraphwarObstacleManager` | 80 | `0x426300` | [`ObstacleManagerSlot`]：`layout` = 原版 80 字节布局（**任务 22 解开**，5 字段）+ `table` = 我方行为表 | `wired` | 类型**观测**；布局**逐字段观测**（`docs/16` §46） |
+//! | 12 | `GraphwarObstacleManager` | 80 | `0x426300` | [`ObstacleManagerSlot`]：`table` 直接使用 80 字节的原版管理器与真实订阅 | `wired` | 类型**观测**；布局**逐字段观测**（`docs/16` §46） |
 //! | 13 | `GraphwarTurnManager` | 32 | `0x49adf8` | [`TurnManager`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
 //! | 14 | `GraphwarEffectManager` | 72 | `0x40bc0c` | [`GraphwarEffectManager`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
 //! | 15 | `GraphwarModeManager` | 32 | `0x498090` | [`GraphwarModeManager`] | `wired` | 类型**观测**；布局**新解**（32 B，§50） |
@@ -215,7 +215,6 @@ use crate::Token;
 // 2026-11-08：`src/lib.rs` 的禁区已解除，两个模块改在 crate 根 `pub mod`
 // （见 `src/lib.rs` 末尾的注释与 `docs/16` §46；原第 46.8 节的逐轮记录已删，历史见 git log）。这里只留 import。
 use crate::graphwar_function_manager::GraphwarFunctionManager;
-use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 // 任务 36：24 B 布局 + 位置表行为（`src/graphwar_plane_pos_manager.rs`，`docs/16` §44）
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
@@ -259,7 +258,7 @@ pub enum Wired {
     /// `GraphwarLifeManager`（72 字节）⇔ [`LifeState`]。
     LifeManager,
     /// `GraphwarObstacleManager`（80 字节）⇔ [`ObstacleManagerSlot`]（**原版布局已复原**，
-    /// 任务 22；外加我方行为表 [`ObstacleTable`]，掩膜纯逻辑复用 `src/plane.rs`）。
+    /// [`ObstacleTable`] 仅提供验收读口）。
     ObstacleManager,
     /// `GraphwarTurnManager`（32 字节）⇔ [`TurnManager`]。
     TurnManager,
@@ -299,7 +298,7 @@ pub enum SlotKind {
     ///
     /// ⚠️ **2026-11 任务 22 / 28 / 36 就地更正**：其中 4 个包装里**已经装了东西**——
     /// [`TickHandlerSlot`] 里是 [`GraphwarTickHandler`]，[`FunctionManagerSlot`] /
-    /// [`ObstacleManagerSlot`] 里是**原版布局**（`观测`，`docs/16` §46）+ 我方行为表；
+    /// [`ObstacleManagerSlot`] 通过订阅探针持有一份原版管理器；
     /// 最后 1 个（[`ClientConnectionHandlerSlot`]）仍是纯标记；[`PlanePosManagerSlot`]
     /// **任务 36 起也装了东西**（原版 24 B 布局 + 位置表行为）。
     /// ⇒ "Stub = 零行为 / 结构未复原"**两条都不成立**；这一槽做到哪一档看 [`Wired::status`]。
@@ -786,25 +785,8 @@ pub struct FunctionManagerSlot {
     pub table: FunctionTable,
 }
 
-/// 接线层：原版 `GraphwarObstacleManager`（80 字节）的容器槽，档位 **`wired`**。
-///
-/// 掩膜/挖洞/延迟销毁的**纯逻辑**在 `src/plane.rs`（`rasterize` / `is_occupied` /
-/// `empty_mask`，`docs/39`）与 `src/game.rs` 的 `DESTROY_DELAY_TICKS`（实测 165 tick，
-/// `docs/44`）；本槽的 [`ObstacleTable`] 把**同一批纯函数**接成"按类型取回的对象"，
-/// 并按原版发出 4 种事件（[`ObstacleTable::add_obstacle`] 等）。
-///
-/// ⚠️ **2026-11 任务 22 就地更正**：任务 19 时这里写「原版 80 字节结构体的字段布局**未解**」。
-/// **已解**：`+0x00` 弱自句柄 / `+0x08` 事件队列 `Rc` / `+0x10` 容器 `Weak` /
-/// `+0x18` `Arc<Mutex<GraphwarObstacleData>>`（1000×600 字节网格）/
-/// `+0x20` `HashMap<u32, Vec<[f64; 3]>>`（48 B），共 **5 个字段 = 80 字节**；
-/// 硬闸与证据见 [`graphwar_obstacle_manager`]（`观测`）。
-///
-/// `layout` 是真布局，`table` 是我方行为表；档位 `wired` 的依据：订 1 发 4 与原版一致，
-/// 交互断言 7 条（`obstacle.*`）。
+/// 独立装配探针使用私有队列，活体客户端与服务端直接登记原版管理器。
 pub struct ObstacleManagerSlot {
-    /// 原版 80 字节布局（任务 22 解开；见 `src/graphwar_obstacle_manager.rs`）。
-    pub layout: GraphwarObstacleManager,
-    /// 我方行为表（探针/验收读它）。**不是**原版的类型。
     pub table: ObstacleTable,
 }
 
@@ -828,15 +810,7 @@ pub struct ObstacleManagerSlot {
 /// ⇒ 升档要两边同时改（登记在 `docs/06-verification.md` (6-99) 遗留）。
 pub use crate::graphwar_function_manager::FunctionTable;
 
-/// 障碍表：**我方形状**的类型名，**定义已经搬回原版模块**（T49 / `task-45`）。
-///
-/// 原版把"掩膜 + 排队销毁"这两个状态写成 `GraphwarObstacleManager` 自己的方法
-/// （`src/graphwar_obstacle_manager.rs`，`impl` 就在那个文件里）；我方历史上写在**本文件**，
-/// 违反 `AGENTS.md` §4「文件名就是证据」——T36 审计（`docs/06-verification.md` (6-86.4)）把这列成第 ① 处。
-///
-/// 现在：类型与 6 个方法体都在 [`crate::graphwar_obstacle_manager::ObstacleTable`]，
-/// 本文件只 `pub use` 再导出 ⇒ **调用方（`net_events_class`、交互断言、`assemble_check.gd`）
-/// 一字未改**（路径 `root_wiring::ObstacleTable` 不变）。
+/// 保留旧探针路径。所有行为与网格都在同一个 GraphwarObstacleManager 中。
 pub use crate::graphwar_obstacle_manager::ObstacleTable;
 
 // ---------------------------------------------------------------------------
@@ -1054,16 +1028,8 @@ impl RootWiring {
         //    `new` 对应原版 x86 `0x454790`：建两张表 + 三条 `subscribe`）。
         add(&mut c, LifeState::new());
 
-        // ⑫ GraphwarObstacleManager —— **原版 80 字节布局**（任务 22 解开）+ 我方行为表。
-        //    布局 = `src/graphwar_obstacle_manager.rs`（5 个字段、`size_of == 80` 有编译期硬闸；
-        //    内层 `GraphwarObstacleData` 是 1000×600 的字节网格 = 600000 B）。
-        add(
-            &mut c,
-            ObstacleManagerSlot {
-                layout: GraphwarObstacleManager::skeleton(),
-                table: ObstacleTable::new(),
-            },
-        );
+        // ⑫ 一个真实管理器，探针不再额外分配一张空网格。
+        add(&mut c, ObstacleManagerSlot { table: ObstacleTable::new() });
 
         // ⑬ GraphwarTurnManager —— 直接 `TurnManager::new()` + 2 个玩家。
         let mut turns = TurnManager::new();
@@ -1290,7 +1256,7 @@ impl RootWiring {
     }
 
     /// `get_module::<ObstacleManager>()`（原版 arm64 `0x4a14d4`）。装的是 [`ObstacleManagerSlot`]：
-    /// `slot.layout` = 原版 80 字节布局，`slot.table` = 我方行为表。
+    /// `slot.table.manager` 指向 80 字节的管理器。
     pub fn obstacle_manager(&self) -> Option<Rc<RefCell<ObstacleManagerSlot>>> {
         self.container.borrow().get_module::<ObstacleManagerSlot>()
     }
@@ -1449,7 +1415,7 @@ impl RootWiring {
             let due = obstacle.table.handle_tick_event(TICK_EVENT_TAG, 165).map(|v| v.len()).unwrap_or(0);
             out.push(("obstacle.due_165", due.to_string()));
             out.push(("obstacle.hit_after_destroy", obstacle.table.is_obstacle(0.0, 0.0).to_string()));
-            out.push(("obstacle.subs", obstacle.table.subscribed.len().to_string()));
+            out.push(("obstacle.subs", obstacle.table.subscriber_count().to_string()));
             let _ = obstacle.table.take_outbox();
         }
 

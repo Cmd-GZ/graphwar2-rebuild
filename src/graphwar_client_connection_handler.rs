@@ -951,7 +951,6 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
                     GraphwarModuleContainer::get_module_wk::<crate::game::GraphwarGameStateManager>(
                         &self.modules,
                     )
-                    .and_then(|w| w.upgrade())
                 {
                     let mut gsm = gsm_rc.borrow_mut();
                     let _ = gsm.set_game_state_only(GameState::Disconnected);
@@ -960,7 +959,6 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
                     let manager = GraphwarModuleContainer::get_module_wk::<GameStateManagerMarker>(
                         &self.modules,
                     )
-                    .and_then(|w| w.upgrade())
                     .unwrap();
                     let _borrowed = manager.borrow_mut(); // 199:31
                 }

@@ -155,10 +155,37 @@ python3 tools/test_batch4_accounting.py
 
 〔观测〕事件经 `add_event 0x3d3530` 入队，`send_buffer 0x3d3410` 只把暂存克隆入主队。`subscribe_to_event 0x3d38f0` 用 `0x3d4e15` 的原子自增旧值分配编号。`process_events 0x3d3630` 先归还队列的 RefCell 借用，再遍历外表对应的内表。两层桶宽为 56 B / 24 B。Windows `0x1800813d0` 的析构符号给出 `Box<dyn FnMut(&GraphwarEvent)>`。外表键采用 u64、原子内存序选 Relaxed 均为〔推断〕。其他管理器仍含手动分派路径，不能据此断言所有回调的相对顺序。
 
-〔观测〕`0x3f10a0` 订阅 tag 35。由事件泵实际执行 `0x3f1080 → 0x3d2520 → 0x3f0e40`，81 步累计追加 9 条。容器查找、tick、哈希种子、士兵表输入和外部运行库使用替身。真实回放另由独立 JSON 解析重建士兵归属表，逐条核对历史及回退后的状态。见 [16-client.md](16-client.md) §32.4。
+〔观测〕`0x3f10a0` 订阅 tag 35。由事件泵实际执行 `0x3f1080 → 0x3d2520 → 0x3f0e40`，81 步累计追加 9 条。容器注册和查询使用原版机器码，tick、哈希种子、士兵表输入和外部运行库使用替身。真实回放另由独立 JSON 解析重建士兵归属表，逐条核对历史及回退后的状态。见 [16-client.md](16-client.md) §32.4。
 
 ### 10.2 泛型实例与引擎边界
 
 - 〔观测〕`0x3d10e0..0x3d3410` 内有 39 个独立 FDE，分别执行 `WeakCaller::call`（23）与 `call_0`（16）。用空句柄、已失效对象、末个弱引用、共享借用、独占借用及有效对象复验转发与回收。`0x3d22a0` 直接写相对对象偏移 139。两条大厅闭包另外执行到按钮与清表的引擎边界。每种 T 的全部游戏调用方是否已接入仍需独立检查。
 - 〔观测〕`graphwar_nodes_oracle.py` 用真实注册名、场景树查找和模拟引擎接口验证 11 个入口与 18 个递归实例。`--library` 比较 29 对方法名和目标类型。单态化的数目与 Rust 源函数数目分开统计。既有 `na:other` 冲突见 [CONFLICTS.md](CONFLICTS.md) C-20。
 - 〔观测〕按钮的 6 个入口实际运行，时钟、信号、借用及重绘为桩。`long_press_oracle.py` 另执行 `0x4d8100` 的空闲、四个解包失败与 21 个绘制样本。两次弧线调用的非 NaN 参数逐位比较，零高度产生的 NaN 仅核验类别。场景检查见 `client/tools/signal_classes_check.gd` 和 `client/tools/draw_classes_check.gd`。详见 [客户端文档](16-client.md) 的按钮与场景树查找两节。
+
+## 11. 容器、障碍、采样和整轮关卡生成
+
+### 11.1 原版执行范围
+
+- 〔观测〕`module_container_oracle.py` 在 Linux x86-64、Android arm64 两份原版各执行 25 个添加与替换、23 个直接查找、20 个弱容器查找入口。逐次检查引用计数、替换后旧句柄、查无类型、类型不符与容器失效。`fixtures/module_container_truth.jsonl` 每行一种模块。`get_module_wk` 的成功结果持有模块强引用。弱容器、借用守卫和模块的生命期分别核验。
+- 〔逐位〕`obstacle_manager_oracle.py` 从 `0x3f2360` 真实构造，包含订阅、排队与事件泵。42 步逐次比较状态、事件载荷和查询。设置 `GW2_ORACLE_PYTHON` 额外通过管道逐字节比较 42 × 600,000 B 全图。未设置时只用文本夹具的摘要与字段。细节见 [08-plane.md](08-plane.md) §3–4。
+- 〔逐位〕`normal_oracle.py` 检查 `0x4625b0` 所读两张表共 514 项，并比较 1,035 个指定输入流下的返回位型与耗字数。`level_generator_oracle.py` 比较 `0x465a70` 的 19 组布点与 `0x466d20` 的 3 轮关卡生成，覆盖候选坐标、探针顺序、失败返回值、路径表或暂存队列、最终载荷。默认流程执行 `0x4661a0 → 0x467530`。另外两轮用规定第 3、6 次通过的验收替身单独观测重试行为。见 [11-levelgen.md](11-levelgen.md) §3–4。
+- 〔观测〕以上测试固定散列种子或注入已知表项，随机字由 `0x47f700` 边界提供，运行库的分配、锁和超越函数由宿主或模拟器提供。没有比对分配地址和跨进程桶序。〔未知〕其他宿主的 libm 末位及所有战役验收闭包的等价性。
+
+### 11.2 复跑
+
+从仓库根目录按 [00-status.md](00-status.md) §3 设置 Cargo 环境。原版执行需要本机的参考文件，只提交文本结果。
+
+```bash
+for name in module_container function_manager normal obstacle_manager level_generator
+do
+    .reference/venv/bin/python "tools/${name}_oracle.py" --check || exit 1
+done
+cargo test --offline --test normal_truth --test graphwar_module_container --test level_generation_flow_truth --test obstacle_manager_truth
+cargo test --offline --lib graphwar_level_generator
+GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --offline --test obstacle_manager_truth
+cargo test --offline --test wave4_slice3a_truth replay_tick_consumes
+cargo test --release --offline --test server_match -- --ignored --nocapture search_ai_seed
+```
+
+最后两条用于检查回放接线与选择能完局的回归用例。原版采样器的判据只取自机器码，测试种子不参与推定算法。

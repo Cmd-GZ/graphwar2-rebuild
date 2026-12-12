@@ -169,11 +169,11 @@ fn names_are_exactly_the_symbol_table_names() {
 /// 判据 3：`get_module` / `get_module_wk` 的**缺口**是确定的，不是数据缺失。
 ///
 /// * 没有 `get_module` 的恰好是 `GraphwarBanList` 与 `GraphwarEntityEffectManager`
-///   （两者只用弱引用取）；
+///   （两者只通过弱容器句柄查找）；
 /// * 没有 `get_module_wk` 的恰好是 `FunctionHistoryRecorder` /
 ///   `GraphwarLocalPlayerManager` / `GraphwarClientConnectionHandler` /
 ///   `GraphwarServerConnectionHandler` / `GraphwarGameRecorder`
-///   （五个只被强持有，不需要弱句柄）。
+///   （五个均无弱容器查找入口）。
 #[test]
 fn missing_monomorphizations_are_exactly_the_known_five_plus_two() {
     let no_get: Vec<&str> = mc::MODULES.iter().filter(|m| !m.arm64.has_get()).map(|m| m.name).collect();
@@ -511,37 +511,60 @@ fn get_module_clones_and_never_panics_on_type_mismatch() {
     assert_eq!(*c.get_module::<u32>().unwrap().borrow(), 42);
 }
 
-/// 判据 10：`get_module_wk` 返回的 `Weak` 不延长生命；容器一死就取不回来。
-///
-/// 真值：`get_module_wk` 的 Some 路径最后是 `Rc::downgrade`（`incq 0x8(%x19)`），
-/// 返回值是可空指针（`Option<Weak>` 的 niche，arm64 里 None 就是 `x0 = 0`）。
+/// 判据 10。Linux 与 Android 双端 ELF 取回成功时的模块引用计数变化。
+/// 例如 0x46ecff 对 RcBox+0 加一，命中时 0x46ed5e 跳过 0x46ed60 的回滚。
 #[test]
-fn get_module_wk_is_weak_and_dies_with_the_container() {
+fn get_module_wk_upgrades_the_container_and_returns_an_owned_module() {
     let container = Rc::new(RefCell::new(mc::GraphwarModuleContainer::new()));
-    {
-        let weak = Rc::downgrade(&container);
-        let module = Rc::new(RefCell::new(vec![1u8, 2, 3]));
-        container.borrow_mut().add_module(Rc::clone(&module));
-
-        let wk = mc::GraphwarModuleContainer::get_module_wk::<Vec<u8>>(&weak)
-            .expect("注册过的类型要能取到弱引用");
-        let up = wk.upgrade().expect("容器活着时弱引用能升级");
-        assert_eq!(*up.borrow(), vec![1, 2, 3]);
-        assert!(Rc::ptr_eq(&up, &module));
-        assert!(!wk.upgrade().unwrap().borrow().is_empty());
-
-        // 未注册的类型：None（而不是 panic）。
-        assert!(mc::GraphwarModuleContainer::get_module_wk::<String>(&weak).is_none());
-    }
-
-    // 容器还在：弱引用仍有效。
     let weak = Rc::downgrade(&container);
-    let wk = mc::GraphwarModuleContainer::get_module_wk::<Vec<u8>>(&weak).unwrap();
-    assert!(wk.upgrade().is_some());
-
+    let module = Rc::new(RefCell::new(vec![1u8, 2, 3]));
+    container.borrow_mut().add_module(Rc::clone(&module));
+    assert!(mc::GraphwarModuleContainer::get_module_wk::<String>(&weak).is_none());
+    let owned = mc::GraphwarModuleContainer::get_module_wk::<Vec<u8>>(&weak).unwrap();
+    assert!(Rc::ptr_eq(&owned, &module));
+    assert_eq!((Rc::strong_count(&module), Rc::weak_count(&module)), (3, 0));
+    assert_eq!((Rc::strong_count(&container), Rc::weak_count(&container)), (1, 1));
+    drop(module);
     drop(container);
-    assert!(weak.upgrade().is_none(), "容器死了，upgrade 必须为 None");
-    assert!(wk.upgrade().is_none(), "模块随容器里的那份 Rc 一起死");
+    assert!(weak.upgrade().is_none());
+    assert!(mc::GraphwarModuleContainer::get_module_wk::<Vec<u8>>(&weak).is_none());
+    assert_eq!(Rc::strong_count(&owned), 1);
+    assert_eq!(*owned.borrow(), vec![1, 2, 3]);
+}
+
+#[test]
+fn original_slots_and_refcount_deltas_match_both_architectures() {
+    let rows: Vec<serde_json::Value> = include_str!("../fixtures/module_container_truth.jsonl")
+        .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(rows.len(), mc::MODULES.len());
+    let container = Rc::new(RefCell::new(mc::GraphwarModuleContainer::new()));
+    let weak = Rc::downgrade(&container);
+    // One marker type exercises the shared generic body. The oracle probes
+    // the individual original vtables, including a mismatched downcast.
+    let a = Rc::new(RefCell::new(0u32));
+    let b = Rc::new(RefCell::new(1u32));
+    let counts = |rc: &Rc<RefCell<u32>>| [Rc::strong_count(rc) as i64, Rc::weak_count(rc) as i64];
+    container.borrow_mut().add_module(a.clone());
+    let before = counts(&a);
+    container.borrow_mut().add_module(b.clone());
+    let replaced = counts(&a)[0] - before[0];
+    let before = counts(&b);
+    let delta = |rc: Rc<RefCell<u32>>| {
+        assert!(Rc::ptr_eq(&b, &rc));
+        let after = counts(&rc);
+        serde_json::json!([after[0] - before[0], after[1] - before[1]])
+    };
+    let via_container = delta(container.borrow().get_module::<u32>().unwrap());
+    let via_weak = delta(mc::GraphwarModuleContainer::get_module_wk::<u32>(&weak).unwrap());
+    for (entry, row) in mc::MODULES.iter().zip(rows) {
+        assert_eq!(entry.name, row["module"]);
+        assert_eq!(entry.size, row["size"]);
+        assert_eq!(replaced, row["replaced_delta"]);
+        for slots in [entry.arm64, entry.x86] {
+            assert_eq!(row.get("get"), slots.has_get().then_some(&via_container));
+            assert_eq!(row.get("wk"), slots.has_wk().then_some(&via_weak));
+        }
+    }
 }
 
 /// 判据 11：`Weak::new()`（`ptr == usize::MAX` 的哨兵）直接给 `None`。

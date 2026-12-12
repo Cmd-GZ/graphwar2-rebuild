@@ -269,6 +269,11 @@ impl SoldierTable {
         out
     }
 
+    /// 0x466f3c..0x466fe1 从士兵表按桶序读取键，不按 id 排序。
+    pub(crate) fn soldier_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.owners.keys().copied()
+    }
+
     /// 单个士兵的主人（`None` = 表里没有这个士兵）。
     pub fn owner_of(&self, soldier_id: u32) -> Option<u32> {
         self.owners.get(&soldier_id).copied()

@@ -269,7 +269,6 @@ impl FunctionHistoryRecorder {
             return;
         };
         let soldiers = GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container)
-            .and_then(|weak| weak.upgrade())
             .expect("FunctionHistoryRecorder requires SoldierManager");
         // 0x3f0f46 未命中返回。只有命中后才克隆事件 +0x20 的文本（可以是空串）。
         let Some(player_id) = soldiers.borrow().owner_of(*owner_id) else {

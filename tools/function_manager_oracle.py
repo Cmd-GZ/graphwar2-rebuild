@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run the seven Linux FunctionManager methods and the tag-35 history path.
 
-Requires the private reference ELF and upstream analysis/emu.py. Only module
-lookup, RandomState seeds, allocation and libc imports are supplied externally.
+Requires the private reference ELF and upstream analysis/emu.py. The ELF inserts and
+looks up the tick and soldier handles. The probe supplies their initial data,
+RandomState seeds, allocation and libc imports.
 The ELF constructs both managers, parses expressions, updates the HashMap,
 enqueues events, registers and invokes the weak subscriber, resolves soldier
 ownership and grows the history Vec. The history input is the real deque,
@@ -29,26 +30,13 @@ class Oracle(LinuxOracle):
         assert self.rq(0x9baee0) == 0x3d3410 and self.rq(0x9baef8) == 0x3d3630
         assert self.rq(0x9bbd08) == 0x455a40
         assert self.rq(0x955050 + 0x20) == 0x3f1080
-        self.queue = self.rc(0x40)
-        self.wr(self.queue + 24, struct.pack('<7Q', 0, 8, 0, 0, 0, 8, 0))
-        modules = self.rc(48)
-        self.tick = self.rc(0x90)
+        self.init_event_bus()
+        modules = self.module_container()
+        self.tick = self.rc(72)
         self.soldiers = self.rc(72)
-        self.bind(0x46d040, self.tick)
-        self.bind(0x46e580, self.soldiers)
-        self.install_soldier()
-        state = self.alloc(16)
-        self.wr(state, struct.pack('<QQ', 1234, 5678))
-        self.hook(0x45e360, lambda _: state)
-        def random_keys(uc):
-            uc.reg_write(UC_X86_REG_RDX, 45678)
-            return 12345
-        self.hook(self.rq(0x9ba798), random_keys)
-        self.handler = self.alloc(56)
-        self.wq(self.handler, self.queue)
-        self.wr(self.handler + 8, self.rd(0x953228, 32))  # empty RawTable
-        self.wr(self.handler + 40, struct.pack('<QQ', 123456, 123457))
-        assert self.u32(0x9c10c0) == 1
+        self.add_module(modules, 0x469810, self.tick)
+        self.add_module(modules, 0x46a170, self.soldiers)
+        self.singleton_ids(self.soldiers, SID, PID)
         self.history = self.invoke(0x3f10a0, self.handler, self.queue, modules) + 24
         assert self.u32(0x9c10c0) == 2
         assert self.rq(self.history + 24) == self.history - 24
@@ -82,26 +70,6 @@ class Oracle(LinuxOracle):
         assert self.rq(self.queue + 16) == 0  # no outstanding RefCell borrow
         self.calls.append(addr)
 
-    def bind(self, addr, ptr):
-        def get_module(_):
-            self.wq(ptr, self.rq(ptr) + 1)
-            return ptr
-        self.hook(addr, get_module)
-
-    def install_soldier(self):
-        # One legitimate bucket and fifteen empty ones. The original hash and
-        # inlined owner lookup still run, including the miss for other IDs.
-        key = self.alloc(4)
-        self.wr(key, struct.pack('<I', SID))
-        h = self.invoke(0x47dec0, self.soldiers + 0x50, key)
-        idx = h & 15
-        ctrl = self.alloc(160) + 128
-        group = bytearray([255] * 16)
-        group[idx] = h >> 57
-        self.wr(ctrl, group * 2)
-        self.wr(ctrl - (idx + 1) * 8, struct.pack('<II', SID, PID))
-        self.wr(self.soldiers + 0x30, struct.pack('<QQQQ', ctrl, 15, 13, 1))
-
     def option_tick(self, addr):
         return self.u32(addr + 4) if self.u32(addr) else None
 
@@ -126,13 +94,6 @@ class Oracle(LinuxOracle):
         ptr = self.alloc(len(raw))
         self.wr(ptr, raw)
         return ptr, len(raw)
-
-    def buckets(self, table, stride):
-        ctrl, mask = self.rq(table), self.rq(table + 8)
-        assert mask < 128
-        for i, byte in enumerate(self.rd(ctrl, mask + 1)):
-            if byte < 128:
-                yield ctrl - stride * (i + 1)
 
     def slot(self, sid):
         return next((p + 8 for p in self.buckets(self.data, 120) if self.u32(p) == sid), None)
@@ -174,14 +135,6 @@ class Oracle(LinuxOracle):
         self.at_publish = dict(points=self.vector(slot + 72, '<dd'),
                                active=self.option_tick(slot + 104),
                                updated=self.option_tick(slot + 96))
-
-    def queued(self, staged=False):
-        ptr = self.queue + (56 if staged else 24)
-        cap, buf = self.rq(ptr), self.rq(ptr + 8)
-        head = 0 if staged else self.rq(ptr + 16)
-        length = self.rq(ptr + (16 if staged else 24))
-        assert length <= cap
-        return [self.event(buf + ((head + i) % cap) * 72) for i in range(length)]
 
     def step(self, op, *args):
         self.op = op

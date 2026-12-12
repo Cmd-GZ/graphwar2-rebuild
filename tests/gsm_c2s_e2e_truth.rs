@@ -32,7 +32,7 @@ use gw2_rebuild::graphwar_life_manager::{LifeState, Status};
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
-use gw2_rebuild::graphwar_obstacle_manager::ObstacleTable;
+use gw2_rebuild::graphwar_obstacle_manager::{GraphwarObstacleManager, ObstacleTable};
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
@@ -66,7 +66,6 @@ fn get_mod<M: 'static>(
     weak: &std::rc::Weak<RefCell<GraphwarModuleContainer>>,
 ) -> Rc<RefCell<M>> {
     GraphwarModuleContainer::get_module_wk::<M>(weak)
-        .and_then(|w| w.upgrade())
         .expect("manager missing from container")
 }
 
@@ -471,7 +470,8 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     container.borrow_mut().add_module(Rc::new(RefCell::new(GraphwarTickHandler::new(0, 0))));
     let func_mgr = GraphwarFunctionManager::new(Rc::clone(&queue), Rc::downgrade(&container));
     let positions = GraphwarPlanePosManager::new(Rc::clone(&queue));
-    let mut obstacles = ObstacleTable::new();
+    let probe = ObstacleTable::with_queue(queue.clone());
+    let mut obstacles = probe.manager.borrow_mut();
     let mut life = LifeState::new();
     let mut entity_effects = GraphwarEntityEffectManager::new();
     let mut effects = GraphwarEffectManager::new();
@@ -552,7 +552,7 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     assert_eq!(plan.destroyed_obstacles.len(), 1);
     assert_eq!(plan.destroyed_obstacles[0].tick, 1070);
     assert_eq!(plan.destroyed_obstacles[0].radius, OBSTACLE_HOLE_RADIUS);
-    assert!(obstacles.has_queued_destruction(3.04, 1.25, 0.5));
+    assert!(obstacles.is_destruction_queued([3.04, 1.25], 0.5));
 
     // 4) 致死与特效：301 在 1000 + 95/30 + 60 = 1063 且有 AshEffect；302 在 1065 无 EffectInfo
     assert_eq!(plan.queued_deaths.len(), 2);
@@ -985,8 +985,8 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     );
     // Verify server and client rasterized obstacle masks match byte-for-byte
     assert_eq!(
-        get_mod::<ObstacleTable>(server.modules()).borrow().mask(),
-        get_mod::<ObstacleTable>(client1.modules()).borrow().mask()
+        get_mod::<GraphwarObstacleManager>(server.modules()).borrow().data.lock().unwrap().cells,
+        get_mod::<GraphwarObstacleManager>(client1.modules()).borrow().data.lock().unwrap().cells
     );
     // Verify all soldiers are alive on both server and clients
     for sid in [2u32, 3, 5, 6, 7, 9, 10] {

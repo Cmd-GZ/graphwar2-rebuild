@@ -42,18 +42,26 @@ impl GraphwarPathCalculator {
     /// **观测**：实体记录在障碍判断/扩展之后（x86 `0x468360`），所以
     /// 被挡的边界格也能记录实体；含起点自己。返回为 48 B HashMap，值为
     /// Vec<u32>（x86 `0x467b22` 的入表及 `0x46860e` 的返回拷贝）。
-    /// 本轮用 unicorn 运行原版函数体、仅替换位置 getter/障碍查询/句柄与分配
-    /// 接口，在五组合成场景核对了栈顺序、被挡边界格、同格覆盖、封墙/绕行与
-    /// 不可横向折返（下方测试保存相应预期）；尚未使用完整原版管理器端到端对拍，
-    /// 整体仍标「观测」。管理器由实参注入，替代原版的模块容器 Weak 查找；
-    /// 此签名是适配接口。
+    /// 0x467554 经容器 Weak 取位置表。每个起点再经 0x467680 / 0x46769b
+    /// 读取位置与障碍管理器。默认开局的路径表在 0x468639 取样，
+    /// 见 `tools/level_generator_oracle.py`。其他拓扑的合成用例为回归保护。
     pub fn calculate_paths(
-        positions: &crate::graphwar_plane_pos_manager::GraphwarPlanePosManager,
-        obstacles: &crate::graphwar_obstacle_manager::ObstacleTable,
+        container: &std::rc::Weak<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
     ) -> std::collections::HashMap<u32, Vec<u32>> {
+        use crate::graphwar_module_container::GraphwarModuleContainer;
+        use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+        use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
         use std::collections::{HashMap, HashSet};
         let mut result = HashMap::new();
-        for id in positions.get_all_positions() {
+        let positions = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(container)
+            .unwrap();
+        for id in positions.borrow().get_all_positions() {
+            let position_handle =
+                GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(container).unwrap();
+            let obstacle_handle =
+                GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(container).unwrap();
+            let positions = position_handle.borrow();
+            let obstacles = obstacle_handle.borrow();
             let mut occupants = HashMap::new();
             for other in positions.get_all_positions() {
                 if let Some(p) = positions.get_position(other) {
@@ -66,7 +74,7 @@ impl GraphwarPathCalculator {
             let mut stack = vec![origin];
             let mut reachable = Vec::new();
             while let Some((x, y)) = stack.pop() {
-                if !obstacles.is_obstacle(x as f64 * 0.5 + 0.25, y as f64 * 0.5 + 0.25) {
+                if !obstacles.is_obstacle([x as f64 * 0.5 + 0.25, y as f64 * 0.5 + 0.25]) {
                     let mut push = |cell| {
                         if seen.insert(cell) {
                             stack.push(cell);
@@ -220,10 +228,20 @@ mod path_grid_tests {
         positions
     }
 
+    fn test_paths(
+        positions: &Rc<RefCell<GraphwarPlanePosManager>>,
+        probe: &ObstacleTable,
+    ) -> std::collections::HashMap<u32, Vec<u32>> {
+        let modules = Rc::new(RefCell::new(crate::graphwar_module_container::GraphwarModuleContainer::new()));
+        modules.borrow_mut().add_module(positions.clone());
+        modules.borrow_mut().add_module(probe.manager.clone());
+        GraphwarPathCalculator::calculate_paths(&Rc::downgrade(&modules))
+    }
+
     #[test]
     fn empty_board_reaches_all_entities_including_self() {
         let p = positions(&[(1, -23.5, -14.0), (2, 23.0, 13.0), (3, 0.0, 0.0)]);
-        let paths = GraphwarPathCalculator::calculate_paths(&p.borrow(), &ObstacleTable::new());
+        let paths = test_paths(&p, &ObstacleTable::new());
         assert_eq!(paths.len(), 3);
         for mut reachable in paths.into_values() {
             reachable.sort_unstable();
@@ -234,15 +252,16 @@ mod path_grid_tests {
     #[test]
     fn full_height_wall_and_a_gap() {
         let p = positions(&[(1, -2.0, 0.0), (2, 2.0, 0.0)]);
-        let mut obstacles = ObstacleTable::new();
+        let probe = ObstacleTable::new();
+        let obstacles = probe.manager.borrow();
         for row in -30..30 {
-            obstacles.add_obstacle(0.25, row as f64 * 0.5 + 0.25, 0.3);
+            obstacles.add_obstacle([0.25, row as f64 * 0.5 + 0.25], 0.3);
         }
-        let paths = GraphwarPathCalculator::calculate_paths(&p.borrow(), &obstacles);
+        let paths = test_paths(&p, &probe);
         assert_eq!(paths[&1], [1]);
         assert_eq!(paths[&2], [2]);
-        obstacles.destroy_obstacle(0.25, 4.25, 0.4);
-        let paths = GraphwarPathCalculator::calculate_paths(&p.borrow(), &obstacles);
+        obstacles.destroy_obstacle([0.25, 4.25], 0.4);
+        let paths = test_paths(&p, &probe);
         assert!(paths[&1].contains(&2));
         assert!(paths[&2].contains(&1));
     }
@@ -251,10 +270,11 @@ mod path_grid_tests {
     fn lifo_order_and_obstructed_frontier_are_preserved() {
         let p = positions(&[(1, 0.1, 0.1), (2, -0.6, 0.1), (3, 0.6, 0.1),
                             (4, 0.1, -0.6), (5, 0.1, 0.6)]);
-        let mut obstacles = ObstacleTable::new();
-        obstacles.add_obstacle(0.0, 0.0, 100.0);
-        obstacles.destroy_obstacle(0.25, 0.25, 0.15);
-        let paths = GraphwarPathCalculator::calculate_paths(&p.borrow(), &obstacles);
+        let probe = ObstacleTable::new();
+        let obstacles = probe.manager.borrow();
+        obstacles.add_obstacle([0.0, 0.0], 100.0);
+        obstacles.destroy_obstacle([0.25, 0.25], 0.15);
+        let paths = test_paths(&p, &probe);
         // 原版先推上、下、右、左，后进先出。被挡格仍登记实体。
         assert_eq!(paths[&1], [1, 2, 3, 4, 5]);
         assert_eq!(paths[&2], [2]);
@@ -263,24 +283,26 @@ mod path_grid_tests {
     #[test]
     fn horizontal_backtracking_is_not_general_connectivity() {
         let p = positions(&[(1, 0.1, 0.1), (2, 0.6, 2.1)]);
-        let mut obstacles = ObstacleTable::new();
-        obstacles.add_obstacle(0.0, 0.0, 100.0);
+        let probe = ObstacleTable::new();
+        let obstacles = probe.manager.borrow();
+        obstacles.add_obstacle([0.0, 0.0], 100.0);
         // 普通四向连通，但到终点必须先右行两格、上行、再左行。
         for (x, y) in [(0, 0), (1, 0), (2, 0), (2, 1), (2, 2), (2, 3), (2, 4), (1, 4)] {
-            obstacles.destroy_obstacle(x as f64 * 0.5 + 0.25, y as f64 * 0.5 + 0.25, 0.15);
+            obstacles.destroy_obstacle([x as f64 * 0.5 + 0.25, y as f64 * 0.5 + 0.25], 0.15);
         }
-        let paths = GraphwarPathCalculator::calculate_paths(&p.borrow(), &obstacles);
+        let paths = test_paths(&p, &probe);
         assert!(!paths[&1].contains(&2));
     }
 
     #[test]
     fn negative_coordinates_truncate_and_same_cell_overwrites() {
         let p = positions(&[(7, -0.1, -0.1), (8, 0.1, 0.1)]);
-        let mut obstacles = ObstacleTable::new();
-        obstacles.add_obstacle(0.0, 0.0, 100.0);
+        let probe = ObstacleTable::new();
+        let obstacles = probe.manager.borrow();
+        obstacles.add_obstacle([0.0, 0.0], 100.0);
         let order = p.borrow().get_all_positions();
         let winner = *order.last().unwrap();
-        let paths = GraphwarPathCalculator::calculate_paths(&p.borrow(), &obstacles);
+        let paths = test_paths(&p, &probe);
         assert_eq!(paths[&7], [winner]);
         assert_eq!(paths[&8], [winner]);
     }

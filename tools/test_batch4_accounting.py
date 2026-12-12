@@ -31,6 +31,26 @@ class Accounting(unittest.TestCase):
         source = (Path(fc.ROOT) / file).read_text().splitlines()[int(line) - 1]
         self.assertRegex(source, rf'\bfn {method}\b')
 
+    def test_fixed_arrays_in_signatures(self):
+        for signature, expected in (
+            ('([x, y]: [f64; 2]) -> [i32; 2] { [x as i32, y as i32] }', True),
+            ('(&self, bytes: &[[u8; 32]; 2]) -> bool;', False),
+            ('<T: Fn([u32; 3])>(f: T) {}', True),
+            ('(&self); fn g() {}', False),
+        ):
+            with self.subTest(signature=signature):
+                end, body = fc.signature_end(signature, 0)
+                self.assertEqual(body, expected)
+                self.assertEqual(signature[end], '{' if expected else ';')
+                self.assertGreater(end, signature.index(')'))
+                if not expected:
+                    self.assertNotIn('fn g', signature[:end])
+        for addr in ('0x3f11e0', '0x3f15b0', '0x3f17a0', '0x3f1b30', '0x3f20f0'):
+            row = self.rows[addr]
+            self.assertEqual(row['pin'], 'name')
+            self.assert_body(row, row['row']['name'].split('::')[-1])
+        self.assert_body(self.rows['0x4c1ae0'], 'clear_state')
+
     def test_documentary_citations_are_rejected(self):
         # Since Batch 4 these addresses acquired same-name bodies. Exercise both
         # the live P1 path and a metadata-only fallback with P1 suppressed.

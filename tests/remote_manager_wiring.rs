@@ -22,7 +22,7 @@ use gw2_rebuild::graphwar_mode_manager::{
     AxisMode, FunctionMode, GraphwarModeManager, TimeMode,
 };
 use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
-use gw2_rebuild::graphwar_obstacle_manager::ObstacleTable;
+use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
@@ -352,8 +352,8 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
         &mut covered,
     );
     {
-        let om = container.borrow().get_module::<ObstacleTable>().unwrap();
-        assert!(om.borrow().is_obstacle(2.0, 1.0));
+        let om = container.borrow().get_module::<GraphwarObstacleManager>().unwrap();
+        assert!(om.borrow().is_obstacle([2.0, 1.0]));
     }
     dispatch(
         &mut host,
@@ -366,10 +366,9 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
         &mut covered,
     );
     {
-        let om = container.borrow().get_module::<ObstacleTable>().unwrap();
-        assert!(!om.borrow().is_obstacle(2.0, 1.0));
-        assert!(om.borrow().has_queued_destruction(2.0, 2.5, 0.5));
-        assert!(om.borrow().is_destruction_queued(2.0, 2.5, 0.5));
+        let om = container.borrow().get_module::<GraphwarObstacleManager>().unwrap();
+        assert!(!om.borrow().is_obstacle([2.0, 1.0]));
+        assert!(om.borrow().is_destruction_queued([2.0, 2.5], 0.5));
     }
     let _ = host.event_queue().borrow_mut().drain_entries();
 
@@ -582,7 +581,7 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
     );
     assert!(host.event_queue().borrow().is_empty(), "-0.0 == 0.0 must be skipped by guard");
     assert!(
-        container.borrow().get_module::<ObstacleTable>().unwrap().borrow().is_obstacle(0.0, 0.0),
+        container.borrow().get_module::<GraphwarObstacleManager>().unwrap().borrow().is_obstacle([0.0, 0.0]),
         "obstacle must remain intact when destruction is queued"
     );
     // Different radius -> not guarded, destroys!
@@ -591,7 +590,7 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
         &mut host,
     );
     assert!(
-        !container.borrow().get_module::<ObstacleTable>().unwrap().borrow().is_obstacle(0.0, 0.0)
+        !container.borrow().get_module::<GraphwarObstacleManager>().unwrap().borrow().is_obstacle([0.0, 0.0])
     );
     let _ = host.event_queue().borrow_mut().drain_entries();
 

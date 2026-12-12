@@ -907,7 +907,7 @@ pub const CLEAR_STATE_CHAT_NODE: &str = "ChatBox";
 
 /// `clear_state` 的**纯状态清理**（无 Godot 依赖）。
 ///
-/// 原版逐条动作（x86 `0x4c1ae0` / arm64 `0x4c6878`，**观测**）：
+/// 这里只保留纯状态部分。原版入口与地址对应见引擎侧 `GraphwarSetupControl::clear_state`。
 ///
 /// ```text
 /// +0x118  RichTextLabel::clear()                 ; 聊天框（x86 0x4c1b18）

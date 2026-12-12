@@ -701,12 +701,10 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     // Seed real managers inside the container
     {
         let th = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         th.borrow_mut().set_tick(777);
 
         let bl = GraphwarModuleContainer::get_module_wk::<GraphwarBanList>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         {
             let mut b = bl.borrow_mut();
@@ -715,7 +713,6 @@ fn module_container_client_remote_host_wires_real_server_managers() {
         }
 
         let pm = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         {
             let mut p = pm.borrow_mut();
@@ -725,7 +722,6 @@ fn module_container_client_remote_host_wires_real_server_managers() {
         }
 
         let sm = GraphwarModuleContainer::get_module_wk::<SoldierTable>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         {
             let mut s = sm.borrow_mut();
@@ -736,7 +732,6 @@ fn module_container_client_remote_host_wires_real_server_managers() {
         }
 
         let tm = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         {
             let mut t = tm.borrow_mut();
@@ -749,7 +744,6 @@ fn module_container_client_remote_host_wires_real_server_managers() {
         }
 
         let gsm = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         let _ = gsm.borrow_mut().set_game_state_only(GameState::Setup);
     }
@@ -817,7 +811,6 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     .unwrap();
     {
         let gsm = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         assert_eq!(gsm.borrow().room.room_name, "Graphwar Are");
     }
@@ -849,14 +842,12 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     .unwrap();
     {
         let mm = GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         assert_eq!(mm.borrow().axis_mode, AxisMode::EveryUnit);
         assert_eq!(mm.borrow().function_mode, FunctionMode::DiffEqFunction);
         assert_eq!(mm.borrow().time_mode, TimeMode::Timer1m);
 
         let tm = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         assert_eq!(tm.borrow().get_turn_mode(), TurnMode::SimultaneousTurns);
     }
@@ -888,7 +879,6 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     .unwrap();
     {
         let gm = GraphwarModuleContainer::get_module_wk::<GraphwarGraphicsManager>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         assert_eq!(gm.borrow().graphics_of(101)[0].as_deref(), Some("bot_3"));
         assert_eq!(gm.borrow().graphics_of(201)[0].as_deref(), Some("bot_3"));
@@ -896,12 +886,10 @@ fn module_container_client_remote_host_wires_real_server_managers() {
         assert_eq!(gm.borrow().graphics_of(102)[0], None);
 
         let nm = GraphwarModuleContainer::get_module_wk::<GraphwarNameManager>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         assert_eq!(nm.borrow().name_of(102), Some("VeryLongPlayerName12345"));
 
         let rm = GraphwarModuleContainer::get_module_wk::<GraphwarRankManager>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         assert_eq!(rm.borrow().rank_of(102), Some(1450));
     }
@@ -935,7 +923,6 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     // 8. FunctionFireRequest in WaitingForFunctions + FunctionsCalculated in SynchronizingResults
     {
         let gsm = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         let _ = gsm.borrow_mut().set_game_state_only(GameState::WaitingForFunctions);
     }
@@ -950,7 +937,6 @@ fn module_container_client_remote_host_wires_real_server_managers() {
 
     {
         let gsm = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(host.modules())
-            .and_then(|w| w.upgrade())
             .unwrap();
         let _ = gsm
             .borrow_mut()

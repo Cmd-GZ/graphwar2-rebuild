@@ -828,7 +828,7 @@ impl GraphwarPlaneCore {
         &mut self,
         size: (f32, f32),
         team_overview: u32,
-        obstacle_table: Option<&crate::graphwar_obstacle_manager::ObstacleTable>,
+        obstacle_table: Option<&crate::graphwar_obstacle_manager::GraphwarObstacleManager>,
         host: &mut dyn PlaneHost,
     ) -> usize {
         host.queue_redraw();

@@ -138,7 +138,7 @@ use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
 use crate::graphwar_life_manager::{is_alive_byte, LifeState};
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
-use crate::graphwar_obstacle_manager::ObstacleTable;
+use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_path_calculator::Mode as CalcMode;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
@@ -2617,7 +2617,7 @@ impl GraphwarGameStateManager {
         bits: &mut ManagerBytes,
         current_tick: u32,
         functions: &mut GraphwarFunctionManager,
-        obstacles: &mut ObstacleTable,
+        obstacles: &mut GraphwarObstacleManager,
         life: &mut LifeState,
         positions: &GraphwarPlanePosManager,
         entity_effects: &GraphwarEntityEffectManager,
@@ -2685,12 +2685,10 @@ impl GraphwarGameStateManager {
                         .wrapping_add(step_index / EXECUTION_POINTS_PER_TICK)
                         .wrapping_add(EXECUTION_LEAD_IN_TICKS);
                     obstacles.queue_destroy_obstacle(
-                        destroy_tick,
-                        pos_x,
-                        pos_y,
+                        [pos_x, pos_y],
                         OBSTACLE_HOLE_RADIUS,
+                        destroy_tick,
                     );
-                    let _ = obstacles.take_outbox();
                     destroyed_obstacles.push(QueuedObstacleDestruction {
                         pos_x,
                         pos_y,
@@ -2777,7 +2775,7 @@ impl GraphwarGameStateManager {
         turns: &TurnManager,
         teams: &TeamTable,
         positions: &GraphwarPlanePosManager,
-        obstacles: &mut ObstacleTable,
+        obstacles: &mut GraphwarObstacleManager,
         life: &mut LifeState,
         functions: &mut GraphwarFunctionManager,
         modes: &GraphwarModeManager,
@@ -2862,7 +2860,7 @@ impl GraphwarGameStateManager {
             .map(|(sid, pts)| (pts.as_slice(), Some(i64::from(*sid))))
             .collect();
         let outcomes =
-            settle::resolve_points_interleaved(obstacles.mask(), &alive_targets, &path_refs, true);
+            settle::resolve_points_interleaved(&obstacles.data.lock().unwrap().cells, &alive_targets, &path_refs, true);
 
         // Align append order to original calculate_shot_results: Hole -> Death -> FunctionResult.
         // Holes follow SampleInterleaved hit order (outer sample index I, inner shot order);

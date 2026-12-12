@@ -126,7 +126,8 @@ impl<'a> Words<'a> {
         lo | (hi << 32)
     }
 
-    /// 取一个 `N(0,1)`。二进制每次吃 **2 个字**（T23 的 C2 实测：常数 token 之后游标 +3）。
+    /// 取一个 `N(0,1)`。0x4625b0 快路径吃两个 u32，楔形与尾部会继续读。
+    /// 旧种子 [58; 32] 的一次末桶拒绝共消耗三个 u64，见 tools/normal_oracle.py。
     pub fn normal(&mut self) -> f64 {
         let mut wide = || self.u64();
         normal(&mut wide)

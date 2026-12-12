@@ -135,6 +135,12 @@
 - **证据**：单测 `agrees_with_levelgen_entry_point_bit_for_bit` / `generated_obstacles_actually_block_a_shot`；`run.sh dump` 里 `hit_test=1 methods=…,level_obstacles`。
 - **档位**：逐位验证（生成 + 阻挡）/ 观测（绘制）。
 
+### 8.1 活体障碍事件与时钟
+
+〔观测〕`GraphwarTickHandler::tick`（Linux `0x519840`）递增当前 tick，经 `0x5198a1..0x5198af` 发布带数值的 `TickEvent`。客户端和服务端将其送入已订阅的 `GraphwarObstacleManager`。`0x3f1d80` 只移出精确匹配的桶，`0x3f1dc4` 读取桶内半径。绘制端按实际 `DestroyObstacle` 更新。常规结算提交 0.5，管理器保留输入值。回放快进期间播放器句柄可被临时取出，因此按运行模式判断回放状态。
+
+〔逐位〕到期、跳过、同 tick 多条的载荷和掩膜见 [06-verification.md](06-verification.md) §11。`tests/wave4_slice3a_truth.rs` 的 `replay_tick_consumes_the_queued_radius_once` 用 0.875 检查接线、半径和单次消费，仅作回归。
+
 ## 9. 音频播放层
 
 - **结论**：播放层已于 **Wave 3 Batch 3B** 切至原版活体 Rust **`GodotAudioControl`**（挂载在 `GraphwarRootNode`，退役删除旧仿制 `client/src/audio/gw_audio.gd` 385 行与 `src/_scaffold/audio_control_class.rs` 219 行），10 个音效与 `humm` 合成器均能真出声；资产从包内 `.mp3str`/`.sample` 还原到 `client/assets/sounds/`（**不入库**）。

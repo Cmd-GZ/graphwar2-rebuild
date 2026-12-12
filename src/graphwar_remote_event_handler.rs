@@ -1666,6 +1666,15 @@ pub trait ServerRemoteHost {
 pub fn assemble_remote_modules(
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
 ) -> std::rc::Rc<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
+    let mut handler = crate::graphwar_event_handler::GraphwarEventHandler::with_queue(event_queue.clone());
+    assemble_remote_modules_with_handler(event_queue, &mut handler)
+}
+
+/// 运行时由调用方保留同一个事件分派器，管理器构造时直接登记弱订阅。
+pub(crate) fn assemble_remote_modules_with_handler(
+    event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
+    handler: &mut crate::graphwar_event_handler::GraphwarEventHandler,
+) -> std::rc::Rc<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -1680,7 +1689,7 @@ pub fn assemble_remote_modules(
     use crate::graphwar_mode_manager::GraphwarModeManager;
     use crate::graphwar_module_container::GraphwarModuleContainer;
     use crate::graphwar_name_manager::GraphwarNameManager;
-    use crate::graphwar_obstacle_manager::ObstacleTable;
+    use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
     use crate::graphwar_player_manager::GraphwarPlayerManager;
     use crate::graphwar_rank_manager::GraphwarRankManager;
@@ -1703,6 +1712,9 @@ pub fn assemble_remote_modules(
         time_mode: TimeMode::Timer30s.as_str().to_string(),
     };
 
+    let obstacle_manager = GraphwarObstacleManager::new(
+        handler, Rc::clone(&event_queue), weak_container.clone(),
+    );
     let func_mgr = GraphwarFunctionManager::new(Rc::clone(&event_queue), weak_container);
     let pos_mgr = GraphwarPlanePosManager::new(Rc::clone(&event_queue));
 
@@ -1723,7 +1735,7 @@ pub fn assemble_remote_modules(
         c.add_module(pos_mgr);
         c.add_module(Rc::new(RefCell::new(LifeState::new())));
         c.add_module(func_mgr);
-        c.add_module(Rc::new(RefCell::new(ObstacleTable::new())));
+        c.add_module(obstacle_manager);
         c.add_module(Rc::new(RefCell::new(GraphwarTurnManager::new())));
         c.add_module(Rc::new(RefCell::new(GraphwarEffectManager::new())));
         c.add_module(Rc::new(RefCell::new(GraphwarModeManager::default())));
@@ -1831,7 +1843,6 @@ impl ModuleContainerRemoteHost {
 
     fn get_module<M: 'static>(&self) -> std::rc::Rc<std::cell::RefCell<M>> {
         crate::graphwar_module_container::GraphwarModuleContainer::get_module_wk::<M>(&self.modules)
-            .and_then(|wk| wk.upgrade())
             .expect("required manager module missing from GraphwarModuleContainer")
     }
 
@@ -2159,64 +2170,28 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
     }
 
     fn obstacle_clear(&mut self) {
-        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
-        {
-            let mut m = om.borrow_mut();
-            m.clear_obstacles();
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::ClearObstacles);
+        self.get_module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>()
+            .borrow().clear_obstacles();
     }
 
     fn obstacle_add(&mut self, pos_x: f64, pos_y: f64, radius: f64) {
-        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
-        {
-            let mut m = om.borrow_mut();
-            m.add_obstacle(pos_x, pos_y, radius);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::AddObstacle {
-            pos_x,
-            pos_y,
-            radius,
-        });
+        self.get_module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>()
+            .borrow().add_obstacle([pos_x, pos_y], radius);
     }
 
     fn obstacle_has_queued_destruction(&mut self, pos_x: f64, pos_y: f64, radius: f64) -> bool {
-        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
-        let queued = om.borrow().has_queued_destruction(pos_x, pos_y, radius);
-        queued
+        self.get_module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>()
+            .borrow().is_destruction_queued([pos_x, pos_y], radius)
     }
 
     fn obstacle_destroy(&mut self, pos_x: f64, pos_y: f64, radius: f64) {
-        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
-        {
-            let mut m = om.borrow_mut();
-            m.destroy_obstacle(pos_x, pos_y, radius);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::DestroyObstacle {
-            pos_x,
-            pos_y,
-            radius,
-        });
+        self.get_module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>()
+            .borrow().destroy_obstacle([pos_x, pos_y], radius);
     }
 
     fn obstacle_queue_destroy(&mut self, pos_x: f64, pos_y: f64, radius: f64, tick: u32) {
-        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
-        {
-            let mut m = om.borrow_mut();
-            m.queue_destroy_obstacle(tick, pos_x, pos_y, radius);
-            let _ = m.take_outbox();
-        }
-        self.emit(
-            crate::graphwar_event_queue::QueuedEvent::QueueDestroyObstacle {
-                pos_x,
-                pos_y,
-                radius,
-                tick,
-            },
-        );
+        self.get_module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>()
+            .borrow_mut().queue_destroy_obstacle([pos_x, pos_y], radius, tick);
     }
 
     fn turn_set(&mut self, player_id: u32, soldier_id: u32) {
@@ -3156,40 +3131,13 @@ impl ModuleContainerClientRemoteHost {
         &mut self,
     ) -> crate::graphwar_game_state_manager::StartGamePlan {
         use crate::graphwar_level_generator::GraphwarLevelGenerator;
-        use crate::graphwar_obstacle_manager::ObstacleTable;
-        use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-        use crate::graphwar_soldier_manager::{SoldierEvent, SoldierTable};
-        use crate::graphwar_target_manager::GraphwarTargetManager;
-        use crate::graphwar_team_manager::GraphwarTeamManager;
 
-        let sm = self.get_module::<SoldierTable>();
-        let tgt = self.get_module::<GraphwarTargetManager>();
-        let tm = self.get_module::<GraphwarTeamManager>();
-        let om = self.get_module::<ObstacleTable>();
-        let pm = self.get_module::<GraphwarPlanePosManager>();
-
-        let mut soldier_ids: Vec<u32> = sm
-            .borrow()
-            .send_all_info_events()
-            .into_iter()
-            .filter_map(|ev| match ev {
-                SoldierEvent::SoldierInfo { first, .. } => Some(first),
-                SoldierEvent::EntityRemoved { .. } => None,
-            })
-            .collect();
-        soldier_ids.sort_unstable();
-        let mut target_ids: Vec<u32> = tgt.borrow().targets().collect();
-        target_ids.sort_unstable();
-
-        // 0x466d20 / 0x4671e1：地形与历次布局的载荷通过同一暂存区提交。
-        GraphwarLevelGenerator.generate_level(
-            &soldier_ids,
-            &target_ids,
-            &tm.borrow(),
-            &pm.borrow(),
-            &mut om.borrow_mut(),
-            &mut || self.level_rng.next_u64(),
-        );
+        // 0x4747cd..0x474856。生成器直接从容器读取现有的士兵表与靶子表。
+        let generator = GraphwarLevelGenerator {
+            container: self.modules.clone(),
+            event_queue: self.event_queue.clone(),
+        };
+        generator.generate_level(&mut || self.level_rng.next_u64());
 
         self.execute_start_game()
     }
@@ -3288,7 +3236,7 @@ impl ModuleContainerClientRemoteHost {
         let turns = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
         let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
         let pos = self.get_module::<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>();
-        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
+        let om = self.get_module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>();
         let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
         let fm = self.get_module::<crate::graphwar_function_manager::GraphwarFunctionManager>();
         let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
@@ -3355,7 +3303,7 @@ impl ModuleContainerClientRemoteHost {
         let current_tick = self.tick_handler_get_current_tick();
         let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
         let fm = self.get_module::<crate::graphwar_function_manager::GraphwarFunctionManager>();
-        let om = self.get_module::<crate::graphwar_obstacle_manager::ObstacleTable>();
+        let om = self.get_module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>();
         let lm = self.get_module::<crate::graphwar_life_manager::LifeState>();
         let pos = self.get_module::<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>();
         let eem =
@@ -3402,14 +3350,7 @@ impl ModuleContainerClientRemoteHost {
                 start_tick: eff.start_tick,
             });
         }
-        for obs in &plan.destroyed_obstacles {
-            self.emit(QueuedEvent::QueueDestroyObstacle {
-                pos_x: obs.pos_x,
-                pos_y: obs.pos_y,
-                radius: obs.radius,
-                tick: obs.tick,
-            });
-        }
+        // QueueDestroyObstacle 已由障碍管理器写入共享队列。
         for death in &plan.queued_deaths {
             self.emit(QueuedEvent::LifeQueuedDeath {
                 entity_id: death.entity_id,
@@ -3423,7 +3364,6 @@ impl ModuleContainerClientRemoteHost {
 
     fn get_module<M: 'static>(&self) -> std::rc::Rc<std::cell::RefCell<M>> {
         crate::graphwar_module_container::GraphwarModuleContainer::get_module_wk::<M>(&self.modules)
-            .and_then(|wk| wk.upgrade())
             .expect("required manager module missing from GraphwarModuleContainer")
     }
 

@@ -58,7 +58,7 @@
 //!
 //! **版本差**（顺带量到，`观测`）：2024-07-30 那一版是 **24 / 23 / 19 = 66** 个
 //! 单态化（`tools/symtab_dump.py modules` 的 66 就是这个数），2.0.60 变成
-//! **25 / 23 / 20 = 68** ⇒ 两年里**多注册了 1 个模块、多要了 1 个弱句柄**。
+//! **25 / 23 / 20 = 68** ⇒ 两年里**多注册了 1 个模块、多了 1 个通过容器弱句柄查找的入口**。
 //! 究竟是哪一型新增的：`未知`（没做 2024↔2.0.60 的逐型对齐）。
 //!
 //! 六个块都是**严格等距、无空洞**（`base + i × stride`，`i` 取遍 `0..n-1`），
@@ -103,10 +103,10 @@
 //!     （注意：**键**是 M 的 TypeId，**downcast 目标**是 RefCell<M> 的 TypeId，
 //!       这两个 TypeId 不相等——本模块最容易写错的一处）
 //!
-//! get_module_wk<M: 'static>(container: &Weak<RefCell<Self>>) -> Option<Weak<RefCell<M>>>
+//! get_module_wk<M: 'static>(container: &Weak<RefCell<Self>>) -> Option<Rc<RefCell<M>>>
 //!     Weak::upgrade（ptr == usize::MAX 判 None；strong == 0 判 None）
 //!     → Rc::borrow（借用标志 +1；已是 -1 则 panic_already_mutably_borrowed）
-//!     → 同上查表 + downcast → Rc::downgrade → 放掉 Ref
+//!     → 同上查表 + downcast → 释放容器借用和临时强引用 → 返回模块的 Rc
 //! ```
 //!
 //! 两个细节是**签名**层面的证据、不是猜测：
@@ -121,9 +121,10 @@
 //!   `ptr == usize::MAX` 判据（`Weak::new()` 的哨兵），随后 `ldr x8,[x20]; cbz`
 //!   才是 `Weak::upgrade` 的 strong-count 判据。
 //!
-//! ⇒ 用法上的分工也就定了：**从 `&Rc` 拿强引用走 `get_module`**（容器自己或
-//! `GameClient` 这类强持有者），**从 `Weak` 拿弱引用走 `get_module_wk`**
-//! （各 manager 手里只有 `Weak`，用来打断 container ↔ module 的环）。
+//! 观测，`wk` 描述传入的容器句柄。两种取回路径都返回模块的强引用。
+//! Linux 障碍管理器入口 0x46ecff 增加模块强计数，0x46ed5e 命中时跳过回滚。
+//! 0x46ed72 和 0x46ed7b 释放的是容器借用与临时强引用。
+//! `tools/module_container_oracle.py` 在 Linux 与 Android 全部 68 个入口检查计数与返回指针。
 //!
 //! # 25 个被注册的模块（[`MODULES`]）
 //!
@@ -135,11 +136,11 @@
 //!
 //! * `add_module` 25 个 = 全部 25 型；
 //! * `get_module` 23 个 = 25 型 **减去** `GraphwarBanList` 与
-//!   `GraphwarEntityEffectManager`（这两个只走 `get_module_wk`，不需要强引用）；
+//!   `GraphwarEntityEffectManager`（这两个只从容器弱句柄查找）；
 //! * `get_module_wk` 20 个 = 25 型 **再减去** `FunctionHistoryRecorder` /
 //!   `GraphwarLocalPlayerManager` / `GraphwarClientConnectionHandler` /
 //!   `GraphwarServerConnectionHandler` / `GraphwarGameRecorder`
-//!   （这五个只由持有者强引用，从不需要弱句柄）。
+//!   （这五个没有从容器弱句柄查找的单态化）。
 //!
 //! 第 26 个 `RefCell` 单态化 `graphwar_event_queue::GraphwarEventQueue`
 //! **不在**表里：它有 `drop_in_place<RefCell<…>>`，但没有对应的 `add_module`
@@ -592,7 +593,7 @@ impl GraphwarModuleContainer {
         Rc::clone(any).downcast::<RefCell<M>>().ok()
     }
 
-    /// `get_module_wk<M>(container: &Weak<RefCell<Self>>) -> Option<Weak<RefCell<M>>>`
+    /// `get_module_wk<M>(container: &Weak<RefCell<Self>>) -> Option<Rc<RefCell<M>>>`
     /// —— arm64 `0x4a20a4+644i`，x86 `0x46c5a0+544i`。
     ///
     /// 这是**唯一**带 panic 点的那个：`Weak::upgrade` 之后要 `Rc::borrow`，
@@ -605,12 +606,10 @@ impl GraphwarModuleContainer {
     /// 所以它先 `upgrade`、拿到 `Rc` 再 `borrow`。
     /// 指令证据：函数头 `ldr x20,[x0]; cmn x20,#1; b.eq <None>` 正是
     /// `Weak::inner()` 的 `ptr == usize::MAX` 判据（`Weak::new()` 的哨兵）。
-    pub fn get_module_wk<M: 'static>(container: &Weak<RefCell<Self>>) -> Option<Weak<RefCell<M>>> {
+    pub fn get_module_wk<M: 'static>(container: &Weak<RefCell<Self>>) -> Option<Rc<RefCell<M>>> {
         let this = container.upgrade()?; // Weak::inner + strong-count 判据
         let guard = this.borrow(); // ← 唯一的 panic 点（30:28）
-        let any: &Rc<dyn Any> = guard.modules.get(&TypeId::of::<M>())?;
-        let rc = Rc::clone(any).downcast::<RefCell<M>>().ok()?;
-        Some(Rc::downgrade(&rc))
+        guard.get_module::<M>()
     }
 
     /// 表里有几个模块（原版：`RawTable.items` 字段 `+0x18`）。

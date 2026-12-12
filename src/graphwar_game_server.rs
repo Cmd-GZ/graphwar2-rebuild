@@ -2058,7 +2058,7 @@ fn game_server_thread_inner(
     use crate::graphwar_life_manager::{is_alive_byte, LifeState};
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
     use crate::graphwar_name_manager::GraphwarNameManager;
-    use crate::graphwar_obstacle_manager::ObstacleTable;
+    use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
     use crate::graphwar_rank_manager::GraphwarRankManager;
     use crate::graphwar_remote_event_handler::{
@@ -2149,7 +2149,15 @@ fn game_server_thread_inner(
     let target_manager = Rc::new(RefCell::new(GraphwarTargetManager::new()));
     let team_manager = Rc::new(RefCell::new(GraphwarTeamManager::new()));
     let life_manager = Rc::new(RefCell::new(LifeState::new()));
-    let obstacle_manager = Rc::new(RefCell::new(ObstacleTable::new()));
+    let mut server_data = GameServerData::with_queue(
+        Rc::clone(&modules),
+        Arc::clone(&channels.room_state),
+        Arc::clone(&channels.room_info),
+        Rc::clone(&event_queue),
+    );
+    let obstacle_manager = GraphwarObstacleManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
+    );
     let turn_manager = Rc::new(RefCell::new(TurnManager::new()));
     let effect_manager = Rc::new(RefCell::new(GraphwarEffectManager::new()));
     let mode_manager = Rc::new(RefCell::new(GraphwarModeManager::new(
@@ -2195,7 +2203,7 @@ fn game_server_thread_inner(
     client_remote_host.gsm_bits_mut().is_server = true;
     client_remote_host.gsm_bits_mut().winner = 3;
 
-    // 3. 初始化 GameServerData + 订阅 9 条房间信息更新事件 + 汇报本地端口
+    // 3. 订阅 9 条房间信息更新事件 + 汇报本地端口
     {
         let mut st = channels
             .room_state
@@ -2204,14 +2212,7 @@ fn game_server_thread_inner(
         st.local_port = local_port;
         st.manager_bytes = client_remote_host.gsm_bits().clone();
     }
-    let mut server_data = GameServerData::with_queue(
-        Rc::clone(&modules),
-        Arc::clone(&channels.room_state),
-        Arc::clone(&channels.room_info),
-        Rc::clone(&event_queue),
-    );
     let room_info_update = server_data.subscribe_to_room_info_updates();
-    let _ = server_data.event_handler.subscribe_to_event("tick_event");
     let _ = server_data
         .event_handler
         .subscribe_to_event("new_connection_event");
@@ -2565,26 +2566,11 @@ fn game_server_thread_inner(
         if tick_due {
             let current_tick = tick_handler.borrow_mut().tick();
             ticks_executed = ticks_executed.wrapping_add(1);
-            for ev in tick_handler.borrow_mut().take_outbox() {
+            for ev in tick_handler.borrow_mut().take_events() {
                 event_queue.borrow_mut().add_event(ev);
             }
 
-            // 推进受 tick 驱动的核心管理器（障碍延迟销毁、延迟死亡、特效、回合触发器）
-            let destroyed_now = obstacle_manager
-                .borrow_mut()
-                .handle_tick_event(Event::TickEvent.wire_tag(), current_tick)
-                .unwrap_or_default();
-            let _ = obstacle_manager.borrow_mut().take_outbox();
-            for (hx, hy) in destroyed_now {
-                event_queue
-                    .borrow_mut()
-                    .add_payload_event(QueuedEvent::DestroyObstacle {
-                        pos_x: hx,
-                        pos_y: hy,
-                        radius: 0.5,
-                    });
-            }
-
+            // 障碍管理器从 tick_event 回调取出到期的 (x, y, radius)。
             let killed_now = life_manager.borrow_mut().handle_tick(current_tick);
             let _ = life_manager.borrow_mut().take_outbox();
             for entity_id in killed_now {
@@ -2814,7 +2800,6 @@ fn game_server_thread_inner(
                             &life_manager,
                             &entity_effect_manager,
                             &obstacle_manager,
-                            &plane_pos_manager,
                             &mode_manager,
                             &turn_manager,
                             &tick_handler,
@@ -2877,7 +2862,6 @@ fn game_server_thread_inner(
                         &life_manager,
                         &entity_effect_manager,
                         &obstacle_manager,
-                        &plane_pos_manager,
                         &mode_manager,
                         &turn_manager,
                         &tick_handler,
@@ -3024,8 +3008,7 @@ fn handle_server_control_command(
     entity_effect_manager: &Rc<
         RefCell<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>,
     >,
-    obstacle_manager: &Rc<RefCell<crate::graphwar_obstacle_manager::ObstacleTable>>,
-    plane_pos_manager: &Rc<RefCell<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>>,
+    obstacle_manager: &Rc<RefCell<crate::graphwar_obstacle_manager::GraphwarObstacleManager>>,
     mode_manager: &Rc<RefCell<GraphwarModeManager>>,
     turn_manager: &Rc<RefCell<TurnManager>>,
     tick_handler: &Rc<RefCell<crate::graphwar_tick_handler::GraphwarTickHandler>>,
@@ -3034,7 +3017,7 @@ fn handle_server_control_command(
 ) {
     use crate::graphwar_event_queue::QueuedEvent;
     use crate::graphwar_level_generator::GraphwarLevelGenerator;
-    use crate::graphwar_level_manager::{generate_obstacles, GraphwarLevelManager};
+    use crate::graphwar_level_manager::{GraphwarLevelManager, ObstaclePreset};
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
     use crate::graphwar_path_calculator::GraphwarPathCalculator;
     use crate::graphwar_team_manager::GraphwarTeam;
@@ -3208,33 +3191,36 @@ fn handle_server_control_command(
             }
 
             // 关卡生成器会在同一队列里保留上述初始化事件，然后追加地形和位置。
-            let level_idx = done.config.index;
             let mut attempts: u32 = 0;
             {
-                let teams = team_manager.borrow();
-                let mut obs = obstacle_manager.borrow_mut();
-                let positions = plane_pos_manager.borrow();
-                let mut next_u64 = || rng.next_u64();
-                GraphwarLevelGenerator.generate_level_custom(
-                    &all_soldiers,
-                    &all_targets,
-                    &teams,
-                    &positions,
-                    &mut obs,
-                    &mut next_u64,
-                    |o_tbl, next| {
-                        o_tbl.clear_obstacles();
-                        let terrain = generate_obstacles(level_idx, next).unwrap_or_default();
-                        for o in &terrain {
-                            o_tbl.add_obstacle(o.x, o.y, o.r);
+                let generator = GraphwarLevelGenerator {
+                    container: client_remote_host.modules().clone(),
+                    event_queue: Rc::clone(event_queue),
+                };
+                generator.generate_level_custom(
+                    &mut || rng.next_u64(),
+                    |next| match done.config.preset {
+                        ObstaclePreset::None => obstacle_manager.borrow().clear_obstacles(),
+                        ObstaclePreset::CentreSingle => {
+                            let obstacles = obstacle_manager.borrow();
+                            obstacles.clear_obstacles();
+                            for o in crate::graphwar_level_generator::generate_center(next) {
+                                obstacles.add_obstacle([o.x, o.y], o.r);
+                            }
+                        }
+                        ObstaclePreset::Scatter { min_count } => {
+                            GraphwarLevelGenerator::generate_terrain(
+                                generator.container.clone(), min_count, next,
+                            );
                         }
                     },
-                    |pos, o_tbl| {
+                    || {
+                        let teams = team_manager.borrow();
                         attempts += 1;
                         if attempts >= 24 {
                             return true;
                         }
-                        let paths = GraphwarPathCalculator::calculate_paths(pos, o_tbl);
+                        let paths = GraphwarPathCalculator::calculate_paths(&generator.container);
                         let team2_ids: Vec<u32> = all_soldiers
                             .iter()
                             .copied()
