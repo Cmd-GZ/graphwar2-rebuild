@@ -489,7 +489,7 @@ const GROUP_EXPECT := {
 	"level_rules": 55,
 	"fire_fx": 64,
 	"play_flow": 38,
-	"replay_player": 43,
+	"replay_player": 49,
 	"replay_ode": 17,
 	"net_framing": 30,
 	"net_join_fake_server": 27,
@@ -3367,6 +3367,8 @@ func _test_replay_player() -> void:
 		_expect(off == "-3.694",
 			"活体 GraphwarFunctionInput 修正常数 = 录像记录的 -3.694（实际 '%s'）" % off)
 
+	await _check_replay_history(native_root, play)
+
 	# 播放控制：原版 play_pause / next_checkpoint / prev_checkpoint / step_ticks
 	var paused0 := bool((native_root.call("live_state_snapshot") as Dictionary).get("paused", true))
 	_command("play_pause")
@@ -3400,6 +3402,30 @@ func _test_replay_player() -> void:
 		"exit_replay_lobby 时 Rust enable_play_chat_button(true) 恢复 ChatButtonPlay")
 	native_root.call("replay_set_scan_dir", "")
 	await _frames(2)
+
+## 1793897298 的两条修正文本分别出现在 tick 550 和 1485。
+## 检查实际富文本，覆盖回退时清除旧记录、再播放时无重复和显示顺序。
+func _check_replay_history(native_root: Node, play: Node) -> void:
+	var label := play.find_child("ViewFunctionsLabel", true, false) as RichTextLabel
+	if not _expect(label != null, "历史记录使用 PlayScreen 的 ViewFunctionsLabel"):
+		return
+	var was_enabled := bool(native_root.call("play_screen_view_functions"))
+	if not was_enabled:
+		_command("toggle_view_functions")
+	var first := "cmdgz: f(x) = x+2sin(20x) - 3.694"
+	var second := "cmdgz: f(x) = x+2sin(10x) - 2.808"
+	for tick in [700, 1490, 700, 1490]:
+		native_root.call("live_replay_seek", tick)
+		await _frames(2)
+		var actual := label.get_parsed_text().replace("\u200b", "").strip_edges()
+		var expected := first if tick == 700 else second + "\n" + first
+		_expect(actual == expected, "tick %d 的历史按新到旧列出修正函数（实际 %s）" % [tick, actual])
+	_command("toggle_view_functions")
+	await _frames(2)
+	_expect(label.get_parsed_text().is_empty(), "关闭历史显示时清空 ViewFunctionsLabel")
+	if was_enabled:
+		_command("toggle_view_functions")
+
 
 ## 在 ReplayLobby 里找"文件名 = `title`"那一行的播放键。
 ##

@@ -26,6 +26,7 @@
 
 pub mod ai_explain;
 pub mod api;
+pub mod history_probe;
 pub mod player_config_file;
 // ⚠️ **这不是原版的东西**：原版 Windows 构建把 x87 的 `exp`/`log`/`pow` 静态链进 DLL
 // （UCRT 与 MinGW 在取整、整数幂、NaN 载荷上不同），这里是 mingw-w64 v12.0.0

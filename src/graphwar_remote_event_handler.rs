@@ -2107,16 +2107,6 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
     fn plane_pos_set(&mut self, entity_id: u32, pos: [f64; 3]) {
         let pm = self.get_module::<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>();
         pm.borrow().set_position(entity_id, pos);
-        let payload = crate::graphwar_event_queue::QueuedEvent::PosInfo {
-            entity_id,
-            pos_x: pos[0],
-            pos_y: pos[1],
-            radius: pos[2],
-        };
-        let mut q = self.event_queue.borrow_mut();
-        if !q.upgrade_last_tag_only(Event::PosInfo, payload.clone()) {
-            q.add_payload_event(payload);
-        }
     }
 
     fn life_has_pending_death(&mut self, entity_id: u32) -> bool {
@@ -3160,18 +3150,13 @@ impl ModuleContainerClientRemoteHost {
         vote
     }
 
-    /// 使用默认地形与可达性验收条件生成关卡，写入障碍与位置表（并补发完整载荷
+    /// 使用默认地形与可达性验收条件生成关卡，写入障碍与位置表（经共享队列投递
     /// `ClearObstacles` / `AddObstacle` / `PosInfo`），随后调用 [`Self::execute_start_game`]。
     pub fn generate_level_and_start_game(
         &mut self,
     ) -> crate::graphwar_game_state_manager::StartGamePlan {
-        use std::cell::RefCell;
-        use std::rc::Rc;
-
-        use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
-        use crate::graphwar_level_generator::{GraphwarLevelGenerator, Obstacle};
+        use crate::graphwar_level_generator::GraphwarLevelGenerator;
         use crate::graphwar_obstacle_manager::ObstacleTable;
-        use crate::graphwar_path_calculator::GraphwarPathCalculator;
         use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
         use crate::graphwar_soldier_manager::{SoldierEvent, SoldierTable};
         use crate::graphwar_target_manager::GraphwarTargetManager;
@@ -3196,104 +3181,15 @@ impl ModuleContainerClientRemoteHost {
         let mut target_ids: Vec<u32> = tgt.borrow().targets().collect();
         target_ids.sort_unstable();
 
-        let scratch_queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let scratch_pos = GraphwarPlanePosManager::new(scratch_queue);
-        let mut generated_obstacles: Vec<Obstacle> = Vec::new();
-        {
-            let teams = tm.borrow();
-            let mut obstacles = om.borrow_mut();
-            let scratch_pos_ref = scratch_pos.borrow();
-            let mut next_u64 = || self.level_rng.next_u64();
-            let _ = GraphwarLevelGenerator.generate_level_custom(
-                &soldier_ids,
-                &target_ids,
-                &teams,
-                &scratch_pos_ref,
-                &mut obstacles,
-                &mut next_u64,
-                |obs, next| {
-                    obs.clear_obstacles();
-                    let terrain = GraphwarLevelGenerator.generate_terrain(next, 5);
-                    for o in &terrain {
-                        obs.add_obstacle(o.x, o.y, o.r);
-                    }
-                    generated_obstacles = terrain;
-                },
-                |pos, obs| {
-                    let paths = GraphwarPathCalculator::calculate_paths(pos, obs);
-                    let team1: Vec<u32> = soldier_ids
-                        .iter()
-                        .copied()
-                        .filter(|&id| teams.get_team(id) == Some(GraphwarTeam::Team1))
-                        .collect();
-                    let team2: Vec<u32> = soldier_ids
-                        .iter()
-                        .copied()
-                        .filter(|&id| teams.get_team(id) == Some(GraphwarTeam::Team2))
-                        .collect();
-                    for (&id, reachable) in &paths {
-                        let opponents = match teams.get_team(id) {
-                            Some(GraphwarTeam::Team1) => &team2,
-                            Some(GraphwarTeam::Team2) => &team1,
-                            None => continue,
-                        };
-                        if opponents.iter().any(|other| !reachable.contains(other)) {
-                            return false;
-                        }
-                    }
-                    if team1.len() == team2.len() {
-                        let count = |ids: &[u32]| -> u32 {
-                            ids.iter()
-                                .filter_map(|id| paths.get(id))
-                                .map(|reachable| {
-                                    ids.iter().filter(|id| reachable.contains(id)).count() as u32
-                                })
-                                .fold(0u32, u32::wrapping_add)
-                        };
-                        let a = count(&team1);
-                        let b = count(&team2);
-                        if a.abs_diff(b) > a.max(b) / 100 {
-                            return false;
-                        }
-                    }
-                    true
-                },
-            );
-            let _ = obstacles.take_outbox();
-        }
-
-        self.emit(QueuedEvent::ClearObstacles);
-        for o in &generated_obstacles {
-            self.emit(QueuedEvent::AddObstacle {
-                pos_x: o.x,
-                pos_y: o.y,
-                radius: o.r,
-            });
-        }
-
-        let placed = scratch_pos.borrow().positions_sorted();
-        {
-            let pos_mgr = pm.borrow();
-            pos_mgr
-                .data
-                .lock()
-                .expect("position data poisoned")
-                .positions
-                .clear();
-            for (entity_id, coords) in placed {
-                pos_mgr.set_position(entity_id, coords);
-                let payload = QueuedEvent::PosInfo {
-                    entity_id,
-                    pos_x: coords[0],
-                    pos_y: coords[1],
-                    radius: coords[2],
-                };
-                let mut q = self.event_queue.borrow_mut();
-                if !q.upgrade_last_tag_only(Event::PosInfo, payload.clone()) {
-                    q.add_payload_event(payload);
-                }
-            }
-        }
+        // 0x466d20 / 0x4671e1：地形与历次布局的载荷通过同一暂存区提交。
+        GraphwarLevelGenerator.generate_level(
+            &soldier_ids,
+            &target_ids,
+            &tm.borrow(),
+            &pm.borrow(),
+            &mut om.borrow_mut(),
+            &mut || self.level_rng.next_u64(),
+        );
 
         self.execute_start_game()
     }
@@ -3357,7 +3253,7 @@ impl ModuleContainerClientRemoteHost {
                 alive: true,
             });
         }
-        self.event_queue.borrow_mut().flush_staged();
+        self.event_queue.borrow_mut().send_buffer();
         self.emit(QueuedEvent::TurnCountInfo { turn_count: 0 });
         self.emit(QueuedEvent::GameNameInfo {
             game_name: plan.game_name.clone(),
@@ -3437,7 +3333,7 @@ impl ModuleContainerClientRemoteHost {
         for &soldier_id in &plan.flushed_fires {
             self.emit(QueuedEvent::FunctionFire { soldier_id });
         }
-        self.event_queue.borrow_mut().flush_staged();
+        self.event_queue.borrow_mut().send_buffer();
 
         if let Some(ref exec) = plan.executed_immediately {
             self.emit_execute_results_plan(exec);

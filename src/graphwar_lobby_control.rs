@@ -6,18 +6,19 @@
 //! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
 //! 地址一律 **vaddr**（Ghidra = vaddr + `0x100000`）。
 //!
-//! ## 1. 函数清单（3 个；`docs/02` §18.1 的"1 个"只数了 `new`）
+//! ## 1. 函数清单（Linux 字节数取自 FDE，三个方法仅 `new` 有 panic 锚）
 //!
 //! | 函数 | x86 vaddr / 字节 | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
-//! | `new` | `0x3ef990` / 1760 | `0x423de4` / 1624 | 28/29/30/42/47/52 | 取 3 个节点 + 注册 2 个回调 + 立刻调一次 `show_local_button` | 逐位 |
-//! | `show_local_button` | **已内联进 `new`（另有独立体）** | `0x4237e0` / 768 | — | 本地按钮按下：`set_pressed(true/false)` + `lan_vbox.set_room_source(false)` | 逐位 |
-//! | `show_global_button` | **已内联进 `new`（另有独立体）** | `0x423ae0` / 772 | — | 全球按钮按下：`set_pressed(false/true)` + `lan_vbox.set_room_source(true)` | 逐位 |
+//! | `new` | `0x3ef990` / 1757 | `0x423de4` / 1624 | 28/29/30/42/47/52 | 取 3 个节点 + 注册 2 个回调 + 立刻调一次 `show_local_button` | 观测 |
+//! | `show_local_button` | `0x3ef5f0` / 456 | `0x4237e0` / 768 | — | 本地按钮按下：`set_pressed(true/false)` + `lan_vbox.set_room_source(false)` | 观测 |
+//! | `show_global_button` | `0x3ef7c0` / 456 | `0x423ae0` / 772 | — | 全球按钮按下：`set_pressed(false/true)` + `lan_vbox.set_room_source(true)` | 观测 |
 //!
 //! x86 侧 6 条 `panic::Location`（`:28:122/:29:124/:30:110/:42:37/:47:37/:52:23`）
-//! **全部落在 `0x3ef990` 一个函数体内** ⇒ 两个 `show_*` 在 x86 上是内联的，
-//! 这正是 `docs/02` §18.1 只数出 1 个方法的原因。arm64 未 strip，两个 `show_*`
-//! 是独立符号（768 / 772 B，几乎同长 —— 因为两者只差"哪个按钮 `set_pressed(true)`"）。
+//! **全部落在 `0x3ef990` 一个函数体内**。无 panic 的两个按钮方法仍是独立函数。
+//! Linux `0x3efd4b` 直调本地方法。闭包 `0x3f0090` / `0x3f0070` 分别向
+//! `WeakCaller::call_0` 传入本地和全球方法地址。`tools/weak_caller_oracle.py`
+//! 从闭包执行到按钮写入、来源标志和清表调用，Godot 绑定和清表内部为桩（**观测**）。
 //!
 //! ## 2. `new` 做了什么（逐位）
 //!
@@ -30,7 +31,7 @@
 //! show_local_button()                            ; 0x42413c，构造完立刻跑一次
 //! ```
 //!
-//! 两个闭包都用 `adr x1, <方法>` + `b WeakCaller::call_`（`0x3d6cdc`）——
+//! 两个闭包都用 `adr x1, <方法>` + `b WeakCaller::call_0`（`0x3d6cdc`）——
 //! 与各 manager 的 `subscribe_to_event` 是**同一套弱引用派发**，但这里是
 //! **按钮的回调表**而不是事件表：
 //!
@@ -153,7 +154,7 @@ impl GraphwarLobbyControl {
         me
     }
 
-    /// `show_local_button`（**逐位**）：
+    /// `show_local_button`（Linux `0x3ef5f0`，**观测**）。
     /// `ShowLocalButton.set_pressed(true)` → `ShowGlobalButton.set_pressed(false)` →
     /// `lan_vbox.set_room_source(false)`（仅当先前为 Global 源时才 `queue_free` 清空行）。
     pub fn show_local_button(&mut self) -> Vec<u32> {
@@ -172,7 +173,7 @@ impl GraphwarLobbyControl {
         self.set_lan_room_source(false)
     }
 
-    /// `show_global_button`（**逐位**）：
+    /// `show_global_button`（Linux `0x3ef7c0`，**观测**）。
     /// `ShowLocalButton.set_pressed(false)` → `ShowGlobalButton.set_pressed(true)` →
     /// `lan_vbox.set_room_source(true)`（仅当先前为 Local 源时才 `queue_free` 清空行）。
     pub fn show_global_button(&mut self) -> Vec<u32> {
@@ -267,6 +268,8 @@ pub mod godot_host {
     };
     use crate::graphwar_button::GraphwarButton;
     use crate::graphwar_lan_vbox::GraphwarLanVBox;
+    use crate::graphwar_nodes::GraphwarNodes;
+    use crate::weak_caller::WeakCaller;
 
     struct GodotLobbyAdapter<'a> {
         show_local_btn: &'a mut Gd<GraphwarButton>,
@@ -310,27 +313,12 @@ pub mod godot_host {
         /// 查找 `ShowLocalButton`、`ShowGlobalButton`、`GraphwarLanVBox`，
         /// 往两枚按钮的原版回调表注册弱引用闭包，并按原版 `new` 约定立即调用一次 `show_local_button`。
         pub fn mount(root_scope: &Gd<Node>) -> Option<Rc<RefCell<Self>>> {
-            let show_local_btn = root_scope
-                .find_child_ex(NODE_SHOW_LOCAL)
-                .recursive(true)
-                .owned(false)
-                .done()?
-                .try_cast::<GraphwarButton>()
-                .ok()?;
-            let show_global_btn = root_scope
-                .find_child_ex(NODE_SHOW_GLOBAL)
-                .recursive(true)
-                .owned(false)
-                .done()?
-                .try_cast::<GraphwarButton>()
-                .ok()?;
-            let lan_vbox = root_scope
-                .find_child_ex(NODE_LAN_VBOX)
-                .recursive(true)
-                .owned(false)
-                .done()?
-                .try_cast::<GraphwarLanVBox>()
-                .ok()?;
+            let show_local_btn =
+                GraphwarNodes::get_node_by_name::<GraphwarButton>(root_scope.clone(), NODE_SHOW_LOCAL)?;
+            let show_global_btn =
+                GraphwarNodes::get_node_by_name::<GraphwarButton>(root_scope.clone(), NODE_SHOW_GLOBAL)?;
+            let lan_vbox =
+                GraphwarNodes::get_node_by_name::<GraphwarLanVBox>(root_scope.clone(), NODE_LAN_VBOX)?;
 
             let ctrl = Rc::new(RefCell::new(Self {
                 core: GraphwarLobbyControl::default(),
@@ -339,24 +327,15 @@ pub mod godot_host {
                 lan_vbox,
             }));
 
-            let weak_local = Rc::downgrade(&ctrl);
+            let local = WeakCaller::new(Rc::downgrade(&ctrl));
+            let global = local.clone();
             let mut local_btn_handle = show_local_btn;
-            local_btn_handle.bind_mut().push_subscriber(Box::new(move |_text: &str| {
-                if let Some(rc) = weak_local.upgrade() {
-                    if let Ok(mut guard) = rc.try_borrow_mut() {
-                        guard.show_local_button();
-                    }
-                }
+            local_btn_handle.bind_mut().push_subscriber(Box::new(move |_| {
+                local.clone().call_0(Self::show_local_button);
             }));
-
-            let weak_global = Rc::downgrade(&ctrl);
             let mut global_btn_handle = show_global_btn;
-            global_btn_handle.bind_mut().push_subscriber(Box::new(move |_text: &str| {
-                if let Some(rc) = weak_global.upgrade() {
-                    if let Ok(mut guard) = rc.try_borrow_mut() {
-                        guard.show_global_button();
-                    }
-                }
+            global_btn_handle.bind_mut().push_subscriber(Box::new(move |_| {
+                global.clone().call_0(Self::show_global_button);
             }));
 
             ctrl.borrow_mut().show_local_button();

@@ -359,16 +359,18 @@
 
 ## 19. `graphwar_button.rs` / `graphwar_long_press_animation.rs` 规格
 
-- **结论**：两个类的 6 个方法体全解：`GraphwarButton::init` `0x4e3e00`（逐字段写初值 `[+0x68]=0x3b9aca00`、`[+0x58]=0x1dcd6500`）/ `ready` `0x4e3f20`（唯一同时 `lea` `"pressed"`/`"button_up"`/`"button_down"`/`"AnimationRect"` 的函数）/ `process` / `button_down` `0x4e3900` 一族 / `pressed`；`GraphwarLongPressAnimation::draw` = **`0x4d8100`**（1232 B，**全解**）。
-- **结论**：**长按状态机**：按钮 `+0x60/+0x68` = 按下时刻、`+0x50/+0x58` = 阈值 `0.5 s`（`0x1dcd6500` ns）、`+0x88/+0x90` 两个 GString、`+0x40/+0x48` 订阅者 `Vec`、`+0x18` 动画节点判别位；LPA 侧 `+0x18` secs / `+0x20` nanos，哨兵 `1e9` = "没在动画"。**接缝**：`button_down` 写 LPA 的 `+0x18/+0x20`（启动）、`button_up` 写哨兵（停止）—— 两侧指令都核过。
+- 〔观测〕Linux `GraphwarButton` 的六个入口为 `init 0x4e3e00`、`ready 0x4e3f20`、`process 0x4e42a0`、`button_down 0x4ef390`、`pressed 0x4ef560`、`button_up 0x4ef6a0`。`ready` 依次连接 `pressed`、`button_up`、`button_down`。`0x4e40da` 经 `0x9bc158 → 0x8ae770` 取父节点。`0x4e411d` 在父节点的子树中递归查找名为 `AnimationRect` 的 `ColorRect`（`0x3aed10 → 0x448780`）。同名但类型不符时继续搜索，结果写入 `+0`。
+- 〔观测〕`+0x18` 是另一个可选句柄。仅该句柄存在时，按下会第二次读钟、写动画对象的 `+0x18/+0x20` 并请求重画，释放写纳秒哨兵 `10⁹` 并请求重画。该句柄在场景中的赋值来源〔未知〕，对拍通过注入对象覆盖分支。详情见 `tools/graphwar_button_oracle.py`。
+- 〔观测〕`+0x60/+0x68` 保存按压时刻。长按文本非空时，`process` 在第一次处理按压时先复位再派发，按压期间只发一次。`init` 写入 500 ms（`+0x50/+0x58`），上述六个方法没有用它筛掉短按。这个结论只适用于该控制器内部。
 - **证据**：arm64 `2.0.60` `.symtab` 定名（`GraphwarButton::button_down @0x448470`(436 B) / `pressed @0x448624`(300 B) / `IButton::init @0x43eb08`(280) / `ready @0x43ec20`(868) / `process @0x43ef84`(336)）；属性表 = `0x4e4ac0`（640 B，`__register_exports` 成对给出）；`init` 另有 gdext 通用样板 `0x920850`。
 - **档位**：观测（偏移 + 立即数）/ 推断（**字段名**）。
 - **否证**：`fixtures/name_to_addr.tsv` 里这两个模块的 **5 条候选名全错**（冲突已登记）；而两个 `__register_constants` 各 4 个候选（button `0x4e0e60`/`0x4e0fe0`/`0x4e8230`/`0x4e83d0`，LPA `0x4bd650`/`0x4bda50`/`0x4d7bc0`/`0x4d7d40`）**全部正确**。
 
-### 19.7 `GraphwarLongPressAnimation::draw`（`0x4d8100`，1232 B，全解）
+### 19.7 `GraphwarLongPressAnimation::draw`（`0x4d8100`）
 
-- 画 = 按"已过时间 / 阈值"插值一条进度弧；`draw` 体内调 `draw_arc` 一族，参数取自 `+0x18/+0x20`（secs/nanos）与阈值 `+0x50`；`1e9` 哨兵时直接返回（不画）。
-- **档位**：观测（唯一锚 + 全解）。
+〔观测〕纳秒槽等于 `10⁹` 时直接返回，连父节点也不读取。活动时两次取父节点并转为 `Control`，位置和尺寸分别取自父控件。四个错误出口为 `:52:55`、`:52:86`、`:53:56`、`:53:87`。主窗口宽度经 `0x9bc1b0 → 0x89da80` 读取，先做有符号整数除二，再同本节点的全局横坐标（`0x9bc1b8 → 0x8920e0`）比较。严格在中线左边时向右绘制，否则向左绘制。
+
+〔逐位〕`0x4d8485`、`0x4d84ed` 经 `0x9bc020 → 0x8abca0` 调用 `draw_arc`。黑白两弧均用 30 个点、关闭抗锯齿。白弧宽度为 `h/3`，半径为 `h/2 - (h/3)/2`，黑弧角度两端各加宽 `(0.2 × 白弧宽度) / 半径`。保留运算顺序和单精度舍入。角度由经过秒数乘 `4π` 得出，用双精度与 `2π` 比较。恰好 500 ms 仍绘制，严格超过时先画后停。`tools/long_press_oracle.py` 捕获每个实参，零高度的 NaN 仅比较类别。引擎光栅化结果不在此对拍范围。
 
 ## 20. `graphwar_ad_switch.rs` 规格（2 个 getter / 1 个字段 / 6 个函数）
 
@@ -495,24 +497,21 @@
 - ① `0x4eb86a math_function::remove_offset`（锚 `math_function.rs:52:43`）**不是指令边界**：落在 `0x4eb868 add eax,-3`（3 字节）的中间，Ghidra 在这造了个函数头；② `0x4eccb3 math_function::to_string_recursive` 是指令边界但落在 FDE 函数 `0x4ec160`（`to_string`）体内（x86 把递归体内联了）。
 - **档位**：逐位。凡引用这两条旧归属的结论都要按本节重核。
 
-## 25. `graphwar_nodes.rs` 规格（11 个归一化函数 + 40 个节点名）
+## 25. `graphwar_nodes.rs` 的场景树查找
 
-- **结论**：本模块是**"按名取节点"的归一化层**：11 个函数体 + **40 个节点名**，`0x3ab590` 取 `GraphwarRootNode` 一个就占 24 个调用点里的 15 个（全客户端最热的取节点操作）。
-- **证据**：`.data.rel.ro 0x951678` = `{file_len 21, line 8, col 62}`；实体调用链 = `lea "upcast_ref"(10)` → `call 0x4068f0(&pair,"upcast_ref",10)` → `call *0x9ba7d0(&name)`（引擎槽）/ `call 0x405a60`；`0x3a2e10` 同时引用别的模块 Location。
-- **档位**：观测（11 条分母、节点名、调用方）/ 推断（归一化函数的命名）。
+〔观测〕Linux 的 11 个按名入口都从 `get_tree().get_root()` 取得根节点。缺失根窗口会走 `src/graphwar_nodes.rs:8:62`。入口、按名递归和按类型递归分别有 11、17、1 个实例。由 `tools/graphwar_nodes_oracle.py` 读出真实类注册名，见 `fixtures/graphwar_nodes_truth.jsonl`。三类方法均在 `GraphwarNodes` 的真实泛型实现中调用。
 
-### 25.2 11 个函数体（x86 逐指令）
+### 25.2 11 个入口与递归
 
-- 11 个 vaddr：`0x3aaea0`/`0x3aafa0`/`0x3ab0a0`/`0x3ab190`/`0x3ab290`/`0x3ab390`/`0x3ab490`/`0x3ab590`/`0x3ab690`/`0x3ab790`/`0x3ab890`（全部在 `GraphwarRootNode::_ready` 的邻域，形状 = 取 pair → `upcast_ref` → 引擎槽）。
+入口到递归、类型转换及其调用点数逐条见 `src/graphwar_nodes.rs` 中 `GraphwarNodes::get_node_by_name` 的表。按名查找从子节点开始深度优先遍历。名字相等且类型转换成功即返回，转换失败则继续进入该节点的子树。按类型递归收集全部符合条件的后代，本次确认目标为 `Button`。调试库可用 `--library` 检查实例集合，见 [06-verification.md](06-verification.md) §10。
 
-### 25.3 它按什么键索引：40 个节点名（本节最实用）
+### 25.3 固定名字与动态名字
 
-- `0x3aaea0`：`ShowLocalButton`/`ShowGlobalButton`/`AxisModeButton`/`FunctionModeButton`/`TurnModeButton`/`TurnTimeButton`/`LockButton`/`ChatButtonSetup`/…；`0x3aafa0`：`Team1Container`/`SkinsVbox`/`FacesVbox`/`HatsVbox`；`0x3ab190`：`LeftButtonGrid`/`RightButtonGrid`/`FireContainer`/`LeftReplaysButtonsGrid`/`RightReplaysButtonsGrid`/`SkinBlock`/`PendingBlock`；`0x3ab290`：`TimerLabel`；`0x3ab390`：`ViewFunctionButton`/`PlayPauseButton`/`YButton`/`ShowNames`/`MuteButton`；`0x3ab490`：`JoinIpIpLineEdit`/`RoomNameLineEdit`/`ChatLineEdit`/`PlayerNameLineEdit`；`0x3ab590`：`GraphwarRootNode`。
-- **档位**：观测（字面量 + 长度立即数）。
+〔观测〕80 个直接调用点中 76 处可读出字面量，另 3 处经 `0x3ab0a0 → 0x3ad220` 在递归体内比较固定的 `GraphwarSetupControl`（16 + 4 字节）。合计 42 个不同的固定名字，包括 `Team1Container`、`Team2Container`。余下 `0x4189df` 使用动态关卡名。
 
-### 25.4 谁在用它（调用方全表，观测）
+### 25.4 调用方
 
-- 调用方主要在 `graphwar_root_node` 与 `play_screen_control` 一族；`0x3ab590` 的 15 个调用点 = 各控制器"回根节点拿东西"的统一入口。
+〔观测〕`0x3ab590` 的目标为 `GraphwarRootNode`，有 24 个直接调用点。`0x3aafa0` 与 `0x3ab190` 分别取 `VBoxContainer` 和 `Control`。大厅 `new 0x3ef990` 取两个按钮和 LAN 列表，注册 `0x3f0090` 与 `0x3f0070`，随后在 `0x3efd4b` 调本地按钮方法。两闭包经 `WeakCaller::call_0 0x3d2b50` 进入独立的 `0x3ef5f0` 与 `0x3ef7c0`，切换互斥状态并清除旧列表。见 `tools/weak_caller_oracle.py`。
 
 ## 26. `graphwar_player_screen_control.rs` 规格（8 个函数；写 `GraphwarPlayerConfig` 的地方）
 
@@ -605,9 +604,9 @@
 
 - 装的是 Rust `panic` 钩子，落盘格式与 `graphwar_crash_reporter` 的读端对应（问题 e 前半的答案）。
 
-### 30.5 `graphwar_event_queue` —— 全游戏的发件箱
+### 30.5 `graphwar_event_queue` 的主队列与暂存区
 
-- 不是 manager：`add_event` 是全局写入口（`0x3d7a40` 一侧，判别值 56 的 `EntityEffectInfo` 也走它）；问题 c 的答案。
+〔观测〕Linux `add_event 0x3d3530` 依据 `+0x38` 将事件写入主队列或暂存区。`send_buffer 0x3d3410` 按先后顺序克隆到主队尾，再清空暂存区并保留容量，开关保持原值。`generate_level_custom 0x466d20` 的调用点 `0x4671e1` 经 `0x9baee0` 执行上述操作，在 `0x4671f1` 关闭暂存。重新生成地形时丢弃未提交的事件，重试布点保留本轮地形。`process_events 0x3d3630` 只消费主队列，取出一条即解除写借用，然后调用订阅者。
 
 ### 30.6 `graphwar_mode_manager` —— 3 套模式，不是 4 套
 
@@ -645,12 +644,13 @@
 
 - `GraphwarPlane::init`（`0x4b7380`）建 **3 个** `FunctionDrawer` 并 `add_child`（x86 侧 `0x4db030`×3，见 §23.3）—— 这 3 个各管什么**未知**（没有证据能指到）；`add_point` 的调用时**只在** `update_function`（`0x498c70`）里，而它由 `GraphwarPlane::draw`（`0x4b5df0`）每帧调一次。
 
-### 32.4 function_history_recorder 的容量与去重
+### 32.4 function_history_recorder 如何生成对局历史
 
-- **结论**：**没有上限、也没有预留容量**（`new` arm64 `0x49d9a0` 只 `alloc(0x48,8)` 造 `RcInner` + `alloc(8,8)` 造 `WeakCaller`，**没有** `0x20*N` 缓冲），推送走 `Vec::push`；**重复不去重**（推送路径没有文本比较，唯一带键查找的键是 **player id**）；**上下键翻历史在本模块里没有**（全库也没有 `Vec<FunctionData>` 的读取点符号，只有 `drop_in_place`）。
-- 一条记录（**逐位**，x86 `0x3f0e40` 的推送块）= `FunctionData { text: String(24 B), color: u32 (+0x18), player: i32 (+0x1c) }` = **32 B**；事件闸 = `*event == 0x8000_0000_0000_0023` 且 `event+0x20 == i64::MIN` ⇒ 直接 return。
-- **档位**：逐位（布局、闸门）/ 观测（"只写不读"：缺一次真机按键 + `LineEdit.text` 变化的证据，候选落点 `GraphwarFunctionInput::{process,gui_input,force_update_cb}`）。
+〔观测〕Linux `new 0x3f10a0` 创建 48 B 对象，空 Vec 后依次是自身弱引用、事件队列与容器弱引用。`0x3f115a` 订阅 `function_info_event`（35），闭包 `0x3f1080` 经 `WeakCaller::call 0x3d2520` 调用 `handle_function_fire_event 0x3f0e40`。方法名由 arm64 `0x49d71c` 确认。判别值 33 是单独的 `FunctionFire` 事件。
 
+〔观测〕`0x3f0e6e` 遇到 `corrected_function = None` 直接返回。否则用 `owner_id` 查士兵表，未命中跳过。`0x3f0f69` 克隆事件 `+0x20` 的修正字符串，`0x3f0f83..0x3f0fc2` 追加 32 B 记录。`+0x18` 为玩家 ID，`+0x1c` 为士兵 ID，重复项和空字符串均保留。未见手动容量上限或预留容量。
+
+〔观测〕`GraphwarPlayScreenControl::process 0x3dcbb0` 逆序读取历史，显示时按玩家 ID 取名字和颜色。Windows 消费点 RVA `0x1954e0`、格式化 RVA `0x191ee0` 见 `fixtures/windows_function_history_evidence.json`。回放后退时重建记录器，前进时按顺序重放。可复算实例见 [回放手册](guide/08-回放格式.md) §2 和 [验证方法](06-verification.md) §10。
 
 ## 33. 实体特效登记表：`AshEffect` / `DeathEffect` / `SparkEffect` 在出生时定死
 

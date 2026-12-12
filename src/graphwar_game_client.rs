@@ -2819,7 +2819,7 @@ pub mod live_runtime {
     use crate::graphwar_name_manager::GraphwarNameManager;
     use crate::graphwar_obstacle_manager::ObstacleTable;
     use crate::graphwar_plane_pos_manager::{GraphwarPlanePosManager, ENTITY_REMOVED_EVENT_TAG};
-    use crate::function_history_recorder::FunctionData;
+    use crate::function_history_recorder::FunctionHistoryRecorder;
     use crate::graphwar_player_manager::GraphwarPlayerManager;
     use crate::graphwar_rank_manager::GraphwarRankManager;
     use crate::graphwar_remote_event_handler::{
@@ -2918,6 +2918,7 @@ pub mod live_runtime {
         pub mode: LiveClientMode,
         pub modules: Rc<RefCell<GraphwarModuleContainer>>,
         pub remote_host: ModuleContainerRemoteHost,
+        event_handler: GraphwarEventHandler,
         pub local_player_mgr: GraphwarLocalPlayerManager,
         pub conn_handler: Option<Rc<RefCell<GraphwarClientConnectionHandler<TcpStream>>>>,
         pub replay_player: Option<GraphwarReplayPlayer>,
@@ -2937,7 +2938,6 @@ pub mod live_runtime {
         pub last_corrected_function: String,
         pub effect_spawn_counts: HashMap<String, u32>,
         pub last_effect_pos: Option<(f64, f64)>,
-        pub function_history: Vec<FunctionData>,
         pub last_fired_expression: String,
         pub last_fired_soldier: Option<u32>,
         pub function_event_counter: u64,
@@ -2961,9 +2961,18 @@ pub mod live_runtime {
         ) -> (
             Rc<RefCell<GraphwarModuleContainer>>,
             ModuleContainerRemoteHost,
+            GraphwarEventHandler,
         ) {
             let event_queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
             let container = assemble_remote_modules(Rc::clone(&event_queue));
+            // 客户端槽 #19（0x517e27 → 0x3f10a0）。回放倒带重建容器时也换成空记录器。
+            let mut event_handler = GraphwarEventHandler::with_queue(Rc::clone(&event_queue));
+            let history = FunctionHistoryRecorder::new(
+                &mut event_handler,
+                Rc::clone(&event_queue),
+                Rc::downgrade(&container),
+            );
+            container.borrow_mut().add_module(history);
             // 重新定位 TickHandler 单调时间原点，保证任意长度回放 sync_to_now 永不下溢。
             if let Some(th) = container.borrow().get_module::<GraphwarTickHandler>() {
                 *th.borrow_mut() = GraphwarTickHandler::new(0, SYNTHETIC_ORIGIN_MS);
@@ -2974,7 +2983,7 @@ pub mod live_runtime {
                 let _ = g.take_outbox();
             }
             let host = ModuleContainerRemoteHost::new(event_queue, Rc::downgrade(&container));
-            (container, host)
+            (container, host, event_handler)
         }
 
         /// 建立实时 TCP 客户端（战役 / LAN 房主 / LAN 与公网加入共用同一原版网络栈）。
@@ -2985,11 +2994,11 @@ pub mod live_runtime {
             request_player_on_connect: bool,
             campaign_level_rank: Option<u32>,
         ) -> Self {
-            let (modules, remote_host) = Self::build_client_container(GameState::Connecting);
-            let mut ev_handler = GraphwarEventHandler::new();
+            let (modules, remote_host, mut event_handler) =
+                Self::build_client_container(GameState::Connecting);
             let conn_queue = Arc::new(RefCell::new(GraphwarEventQueue::new()));
             let conn = GraphwarClientConnectionHandler::<TcpStream>::new(
-                &mut ev_handler,
+                &mut event_handler,
                 addr,
                 conn_queue,
                 Rc::downgrade(&modules),
@@ -3001,6 +3010,7 @@ pub mod live_runtime {
                 mode,
                 modules,
                 remote_host,
+                event_handler,
                 local_player_mgr,
                 conn_handler: Some(conn),
                 replay_player: None,
@@ -3020,7 +3030,6 @@ pub mod live_runtime {
                 last_corrected_function: String::new(),
                 effect_spawn_counts: HashMap::new(),
                 last_effect_pos: None,
-                function_history: Vec::new(),
                 last_fired_expression: String::new(),
                 last_fired_soldier: None,
                 function_event_counter: 0,
@@ -3046,7 +3055,7 @@ pub mod live_runtime {
             replay_path: Option<String>,
             profile: LocalPlayerProfile,
         ) -> Self {
-            let (modules, remote_host) = Self::build_client_container(GameState::Setup);
+            let (modules, remote_host, event_handler) = Self::build_client_container(GameState::Setup);
             let player = GraphwarReplayPlayer::from_events(events);
             let local_player_mgr = GraphwarLocalPlayerManager::new(profile.clone());
 
@@ -3054,6 +3063,7 @@ pub mod live_runtime {
                 mode: LiveClientMode::Replay,
                 modules,
                 remote_host,
+                event_handler,
                 local_player_mgr,
                 conn_handler: None,
                 replay_player: Some(player),
@@ -3073,7 +3083,6 @@ pub mod live_runtime {
                 last_corrected_function: String::new(),
                 effect_spawn_counts: HashMap::new(),
                 last_effect_pos: None,
-                function_history: Vec::new(),
                 last_fired_expression: String::new(),
                 last_fired_soldier: None,
                 function_event_counter: 0,
@@ -3856,21 +3865,11 @@ pub mod live_runtime {
                 }
                 GraphwarEvent::FunctionInfo(info) => {
                     if let Ok(sid) = u32::try_from(info.owner_id) {
-                        if !info.function.is_empty() {
+                        if !info.function.is_empty() || info.corrected_function.is_some() {
                             self.last_fired_expression = info.function.clone();
                             self.last_fired_soldier = Some(sid);
                             if let Some(corr) = &info.corrected_function {
                                 self.last_corrected_function = corr.clone();
-                                let pid = self
-                                    .module::<SoldierTable>()
-                                    .borrow()
-                                    .owner_of(sid)
-                                    .unwrap_or(sid);
-                                self.function_history.push(FunctionData {
-                                    soldier_id: sid,
-                                    player_id: pid,
-                                    text: info.function.clone(),
-                                });
                             }
                         }
                         self.function_event_counter = self.function_event_counter.wrapping_add(1);
@@ -3900,15 +3899,11 @@ pub mod live_runtime {
         }
 
         pub fn drain_client_events(&mut self) {
-            let entries = self.remote_host.event_queue().borrow_mut().drain_entries();
-            if entries.is_empty() {
-                return;
-            }
             let is_replay = self.is_replay();
             let mut outbound_requests: Vec<GraphwarEvent> = Vec::new();
             let mut removed_entities: Vec<u32> = Vec::new();
 
-            for entry in entries {
+            while let Some((entry, _)) = self.event_handler.process_next_event() {
                 match entry {
                     QueuedEvent::ConnectedToServer { connection_id } => {
                         if self.local_connection_id.is_none() {
@@ -4333,11 +4328,11 @@ pub mod live_runtime {
         // ---- 回放控制入口 ----
 
         fn reset_managers_for_replay_rewind(&mut self) {
-            let (modules, remote_host) = Self::build_client_container(GameState::Setup);
+            let (modules, remote_host, event_handler) = Self::build_client_container(GameState::Setup);
             self.modules = modules;
             self.remote_host = remote_host;
+            self.event_handler = event_handler;
             self.local_player_mgr = GraphwarLocalPlayerManager::new(self.profile.clone());
-            self.function_history.clear();
             self.last_fired_expression.clear();
             self.last_fired_soldier = None;
             self.last_function_points = None;

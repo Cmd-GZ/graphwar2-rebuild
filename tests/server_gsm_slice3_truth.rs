@@ -588,7 +588,7 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(
-        ev_queue.borrow_mut().send_buffer(),
+        ev_queue.borrow_mut().drain_tags(),
         vec![Event::NewConnectionRequest]
     );
 

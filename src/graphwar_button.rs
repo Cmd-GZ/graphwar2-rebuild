@@ -34,7 +34,7 @@
 //!
 //! ## 2. x86 侧怎么定位（**观测**；每条都给判据）
 //!
-//! 六个方法的 x86 位置。判据列里的「大小比」= x86 字节数 / arm64 字节数，
+//! 六个方法的 x86 位置。大小沿用相邻入口跨度，含对齐字节。判据列里的「大小比」= x86 字节数 / arm64 字节数，
 //! 六个都在 **1.03–1.07**（实测 1.029/1.032/1.048/1.064/1.067/1.047），没有例外：
 //!
 //! ```text
@@ -45,7 +45,7 @@
 //!                                       "button_down"/"AnimationRect" 的函数，
 //!                                       并含 "Upcast failed. This is a bug; please report it."
 //! process       0x4e42a0    352    336   cmp/mov [r+0x68],0x3b9aca00 + GString::is_empty(+0x90)
-//! button_down   0x4ef390    464    436   全库只有它与 button_up 引用
+//! button_down   0x4ef390    464    436   它与 button_up 的借用冲突路径引用
 //!                                       type_name::<GraphwarLongPressAnimation>()（arm64 同样只有这两个）
 //! pressed       0x4ef560    320    300   [self+0x48] 当长度、[self+0x40] 当指针、步长 0x10
 //!                                       的循环 + GString::fmt(self+0x88)
@@ -91,6 +91,7 @@
 //! [self+0x68] = 0x3b9aca00       Instant.nanos = 1e9           ← "没按下"哨兵
 //! [self+0x88] = GString("")      input_text
 //! [self+0x90] = GString("")      long_press_input_text
+//! [self+0x00] = 0                Option<Gd<ColorRect>> = None
 //! [self+0x18] = 0                Option<Gd<GraphwarLongPressAnimation>> = None
 //! ```
 //!
@@ -128,20 +129,20 @@
 //!
 //! 信号名与「被连的方法名」在原版里是**同一个 **`&str`（同一地址，见 [`SIGNAL_LINKS`]）
 //! ⇒ `connect("pressed", Callable::from_object_method(self, "pressed"))`。
-//! 随后在 `get_parent()` 下按名字找 `"AnimationRect"` 并 cast 成
-//! `GraphwarLongPressAnimation`（arm64 `ready` 的 `check_rtti` 目标类型名 = 71 字节的
-//! `graphwarrust::graphwar_long_press_animation::GraphwarLongPressAnimation`，
-//! 在 x86 侧对应 `.rodata` `0x1c1c13`）。
+//! `0x4e40da` 经槽 `0x9bc158` 调用 `Node::get_parent`（`0x8ae7d7` 指向
+//! `0x29f036` 的 `get_parent`）。`0x4e411d` 从父节点递归查找 `AnimationRect`，
+//! `0x3aed10` → `0x448780` 的注册名为 `ColorRect`。返回值写入 `+0..+0x18`。
+//! 按下和释放读取的 `+0x18` 是另一个 Option，两者在 `init` 里分别清零。
+//! `tools/graphwar_button_oracle.py` 执行原版六个入口，验证信号次序与两个字段互不覆盖。
 //!
 //! ## 6. 本节没解出来的（照实写）
 //!
 //! * 4 个属性存取器的**函数体**：它们只经 `(类名,方法名)` 分派，静态拿不到函数指针
 //!   ⇒ [`PROPERTIES`] 只记名字与入口地址，**没有**记实现。
-//! * `[self+0x00]`、`[self+0x10..0x18]`、`[self+0x28..0x38]`、`[self+0x70..0x88]`
-//!   这几段在 `init` 里有写入、本模块 6 个方法里没读到 ⇒ 字段名与用途**未知**。
+//! * `+0x18` 动画句柄的实际赋值点仍**未知**。注入句柄可检验分支行为，并不能证明场景里会接上它。
 //! * `0.5 s` 阈值（`+0x50/+0x58`）在本模块 6 个方法里**没有任何读者**
 //!   （已按立即数与偏移全函数搜索）⇒ 推断它经属性/参数传给动画节点；缺的证据：那个传递点。
-//! * 订阅者 `Vec<Box<dyn FnMut(&str)>>` 由谁 `push` **未知**（6 个方法里没有 push）。
+//! * 订阅者在类外注册。已观测大厅 `0x3ef990` 注册 `0x3f0090` / `0x3f0070`，其余注册点未穷举。
 
 /// 原版函数表的一行。
 ///
@@ -191,7 +192,7 @@ pub const ORIG_FUNCS: &[OrigFn] = &[
         vaddr: 0x4ef390,
         size: 464,
         anchors: &[],
-        evidence: "引 type_name::<GraphwarLongPressAnimation>()（全库仅 2 处）；Instant::now 写 self+0x60",
+        evidence: "引 type_name::<GraphwarLongPressAnimation>()（本类按压与释放各 1 处）；Instant::now 写 self+0x60",
     },
     OrigFn {
         name: "GraphwarButton::pressed",
@@ -495,6 +496,9 @@ pub const OFF_INPUT_TEXT: u32 = 0x88;
 /// 订阅者 `Vec` 的 `(指针, 长度)` 偏移（`[r+0x40]` / `[r+0x48]`）。
 pub const OFF_SUBSCRIBERS: (u32, u32) = (0x40, 0x48);
 
+/// `ready` 写入的 `Option<Gd<ColorRect>>`（0x4e4122..0x4e412f）。
+pub const OFF_ANIMATION_RECT_TAG: u32 = 0x00;
+
 /// `Option<Gd<GraphwarLongPressAnimation>>` 的判别位偏移（`cmp dword [r+0x18],1`）。
 pub const OFF_ANIMATION_TAG: u32 = 0x18;
 
@@ -560,10 +564,15 @@ impl ButtonState {
     /// `again` = 写进动画节点 `[lpa+0x18..0x20]` 的**第二次** `Instant::now()`
     /// （原版真的调了两次，`0x4ef39d` 与 `0x4ef3e2`）。
     pub fn button_down(&mut self, now: Stamp, again: Stamp) -> Vec<Effect> {
+        self.button_down_with_clock(now, || again)
+    }
+
+    /// 第一处读时钟无条件发生，第二处读时钟仅发生在动画句柄存在的分支。
+    pub fn button_down_with_clock(&mut self, now: Stamp, again: impl FnOnce() -> Stamp) -> Vec<Effect> {
         self.press = now;
         let mut out = vec![Effect::RecordPress(now)];
         if self.animation_linked {
-            out.push(Effect::StartAnimation(again));
+            out.push(Effect::StartAnimation(again()));
             out.push(Effect::QueueRedraw);
         }
         out
@@ -673,12 +682,11 @@ mod node_class {
 //! |---|---|---|---|
 //! | 基类 / trait | `Button` + `IButton`（`TRAIT_IMPLS`） | 同 | **观测** |
 //! | `ready` 的 3 条连接 | `pressed`/`button_up`/`button_down` → 同名方法 | 同（信号名与处理函数名是同一个 `&str`，见 [`graphwar_button::SIGNAL_LINKS`]） | **观测** |
-//! | `ready` 的按名找节点 | `get_node_by_name_rec` 找 `"AnimationRect"` 并 cast 成 `GraphwarLongPressAnimation` | 用 `find_child` 找同名节点，**只记 bool**；那个类没复原，所以**不 cast、不持句柄** | 名字**观测**；行为**未做** |
-//! | 订阅者表 | `Vec<Box<dyn FnMut(&str)>>`，由谁 `push` **未知** | 同一个类型；`subscribe_native_probe()` 由 Rust 侧塞一个探针闭包，`subscribe(Callable)` 给 GDScript | 类型**观测**；注册点是**我方选择** |
+//! | `ready` 的按名找节点 | 在父节点子树中查找 `AnimationRect` 的 `ColorRect` 句柄 | 同 | **观测** |
+//! | 订阅者表 | `Vec<Box<dyn FnMut(&str)>>`，大厅 `0x3ef990` 写入两条回调 | 大厅由 `push_subscriber` 注册，另有 `subscribe_native_probe()` 和 `subscribe(Callable)` | 大厅路径**观测**，探针为自建 |
 //! | 长按阈值 500 ms | `+0x50/+0x58` = `Duration{0, 0x1dcd6500}`，6 个方法里**没有读者** | 照抄进 `ButtonState::hold`，同样**不读**（`process` 只看"还按着"） | **观测** |
 //! | 时间戳 | `Instant::now()`（`+0x60` secs / `+0x68` nanos），哨兵 = nanos 1e9 | 本实例构造时锚一个 `std::time::Instant`，之后用 `elapsed()` 造 [`Stamp`] | 语义**推断**（原版是绝对时刻，我们只要"与哨兵可比"） |
-//! | 动画节点上的两个 `Instant` | `button_down`/`button_up` 会写 `[lpa+0x18..+0x20]` | **没写**（那个类没有节点实现） | **未做** |
-//! | `queue_redraw` | `base_mut() → queue_redraw()` | 同（`Effect::QueueRedraw` 的消费者） | **观测** |
+//! | 动画节点上的时间 | `button_down`/`button_up` 写 `[lpa+0x18..+0x20]` 并重绘 | 已有句柄时重置本地计时或停止，并请求动画节点重绘 | **观测**，实际绑定来源**未知** |
 //! | 自造信号 | **原版没有**（`pressed`/`button_up`/`button_down` 都是 `BaseButton` 的） | 本文件加了 2 个，供宿主观察 | 我方**新增** |
 //!
 //! # 怎么打开
@@ -719,10 +727,7 @@ mod node_class {
 //!
 //! # 写这类"带信号"的类必须知道的五条（本轮实测）
 //!
-//! 1. **`Gd<Node>` 不保活**（`entity_drawer.rs` §坑 1 的同一件事）。本文件**故意不**
-//!    缓存 `AnimationRect` 的句柄：我们拿它没办法（那个类没实现），缓存一个随时可能被
-//!    `free()` 的野句柄只会换来 `upcast_ref: access to instance … after it has been freed`
-//!    + `error code 1337` + 进程卡死。只存 `bool`。
+//! 1. **`Gd<Node>` 不保活**。检查 `animation_rect` 或读写动画对象时须确认句柄仍有效。
 //! 2. **`#[signal]` 的生成器要 `&mut self`**（`WithUserSignals::signals(&mut self)`）⇒
 //!    发信号时**不能再借 `self` 的字段**。所有要发的值必须先算成局部变量。
 //! 3. **闭包表不能捕获 `Gd<Self>`**：在 `#[func](&mut self)` 里调 `self.to_gd().bind_mut()`
@@ -741,7 +746,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use godot::classes::{Button, IButton};
+use godot::classes::{Button, ColorRect, Control, IButton};
+use crate::graphwar_nodes::GraphwarNodes;
+use crate::graphwar_long_press_animation::GraphwarLongPressAnimation;
 use godot::obj::WithUserSignals;
 use godot::prelude::*;
 
@@ -791,8 +798,10 @@ pub struct GraphwarButton {
     /// GDScript 侧 Callable 的到货记录。
     callable_capture: Rc<RefCell<Vec<String>>>,
 
-    /// `ready` 里按名找到 `"AnimationRect"` 了吗（原版 `[self+0x18]` 的判别位）。
-    animation_linked: bool,
+    /// Linux +0x00，位于父节点子树中的色块，常在兄弟按钮下面。
+    animation_rect: Option<Gd<ColorRect>>,
+    /// Linux +0x18，两个按钮事件使用的独立句柄。原版 ready 不写此处。
+    long_press_animation: Option<Gd<GraphwarLongPressAnimation>>,
 
     /// 时间戳的锚点：原版用绝对 `Instant::now()`，我们只要"与哨兵可比"。
     epoch: Instant,
@@ -841,7 +850,8 @@ impl IButton for GraphwarButton {
             native_capture: Rc::new(RefCell::new(Vec::new())),
             callables: Vec::new(),
             callable_capture: Rc::new(RefCell::new(Vec::new())),
-            animation_linked: false,
+            animation_rect: None,
+            long_press_animation: None,
             epoch: Instant::now(),
             dispatch_log: Vec::new(),
             ready_calls: 0,
@@ -874,20 +884,12 @@ impl IButton for GraphwarButton {
             }
         }
 
-        // 按名找动画节点。**递归**查找 = 原版 `get_node_by_name_rec` 的语义；
-        // 只记 bool，不持句柄（§坑 1）。
-        // ⚠️ `find_child` 的 `owned` 默认是 **true**（Godot 4.6 的默认参数），而代码里
-        // `add_child` 建出来的节点 `owner` 是 null ⇒ 必须显式 `owned(false)`，否则永远找不到。
-        let found = self
-            .base()
-            .find_child_ex(graphwar_button::NODE_ANIMATION_RECT)
-            .recursive(true)
-            .owned(false)
-            .done();
-        self.animation_linked = found.is_some();
-        // 状态机里那个 `[self+0x18]` 判别位（`cmp dword [r+0x18],1`）跟着走：
-        // 没接动画节点 ⇒ `button_down`/`button_up` 不产生动画效果（原版同一分支）。
-        self.state.animation_linked = self.animation_linked;
+        if let Some(parent) = self.base().get_parent() {
+            self.animation_rect = GraphwarNodes::get_node_by_name_rec::<ColorRect>(
+                parent,
+                graphwar_button::NODE_ANIMATION_RECT,
+            );
+        }
     }
 
     /// `_process`：原版 `0x4e42a0` 的**长按一次性派发**。
@@ -947,13 +949,17 @@ impl GraphwarButton {
     /// 原版 `GraphwarButton::button_down`（`0x4ef390`）：**先**记时间，**再**看有没有动画节点。
     ///
     /// 原版真的调了两次 `Instant::now()`（`0x4ef39d` 写自己、`0x4ef3e2` 写动画节点）
-    /// ⇒ 这里也取两次 [`Stamp`]。
+    /// 只有独立的动画句柄有效时才读取第二次。
     #[func]
     fn button_down(&mut self) {
         self.button_down_calls += 1;
         let now = self.stamp();
-        let again = self.stamp();
-        let effects = self.state.button_down(now, again);
+        self.state.animation_linked = self.animation_linked();
+        let epoch = self.epoch;
+        let effects = self.state.button_down_with_clock(now, || {
+            let elapsed = epoch.elapsed();
+            Stamp::now(elapsed.as_secs(), elapsed.subsec_nanos())
+        });
         self.apply_effects(&effects);
     }
 
@@ -961,6 +967,7 @@ impl GraphwarButton {
     #[func]
     fn button_up(&mut self) {
         self.button_up_calls += 1;
+        self.state.animation_linked = self.animation_linked();
         let effects = self.state.button_up();
         self.apply_effects(&effects);
     }
@@ -1078,10 +1085,16 @@ impl GraphwarButton {
         self.state.press.is_pressed()
     }
 
-    /// `ready` 按名找到 `"AnimationRect"` 了吗。
+    /// 只观测 +0x00 的 ColorRect。句柄释放后不再访问它。
+    #[func]
+    fn animation_rect_linked(&self) -> bool {
+        self.animation_rect.as_ref().is_some_and(Gd::is_instance_valid)
+    }
+
+    /// +0x18 是否真的有可供按下和释放使用的动画节点。
     #[func]
     fn animation_linked(&self) -> bool {
-        self.animation_linked
+        self.long_press_animation.as_ref().is_some_and(Gd::is_instance_valid)
     }
 
     /// **把"闭包捕获 `Gd<Self>` 会怎样"抓成返回值**（§坑 3）。
@@ -1125,15 +1138,21 @@ impl GraphwarButton {
         Stamp::now(elapsed.as_secs(), elapsed.subsec_nanos())
     }
 
-    /// 把 `ButtonState` 算出来的 [`graphwar_button::Effect`] 落到引擎调用上。
-    ///
-    /// 状态改动**已经在** `ButtonState` 里做完了；这里只剩"请求重绘"这一件真事
-    /// （`RecordPress`/`StartAnimation`/`StopAnimation` 记的是被写进字段的时刻，
-    /// 而动画节点那个类还没有节点实现，见文件头对照表最后两行）。
+    /// 写入可选动画节点后在该节点上请求重绘。按钮自身的按压状态已由 ButtonState 记录。
     fn apply_effects(&mut self, effects: &[graphwar_button::Effect]) {
+        use graphwar_button::Effect;
+        let Some(animation) = self.long_press_animation.as_mut().filter(|a| a.is_instance_valid()) else {
+            return;
+        };
         for effect in effects {
-            if matches!(effect, graphwar_button::Effect::QueueRedraw) {
-                self.base_mut().queue_redraw();
+            match effect {
+                Effect::RecordPress(_) => {}
+                Effect::StartAnimation(stamp) => {
+                    let since_epoch = std::time::Duration::new(stamp.secs, stamp.nanos);
+                    animation.bind_mut().begin_press(self.epoch + since_epoch);
+                }
+                Effect::StopAnimation => animation.bind_mut().release(),
+                Effect::QueueRedraw => animation.upcast_mut::<Control>().queue_redraw(),
             }
         }
     }

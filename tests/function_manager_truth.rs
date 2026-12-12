@@ -1,0 +1,205 @@
+//! Differential replay of tools/function_manager_oracle.py. Each row observes
+//! the pinned Linux ELF after one operation, in the same manager instance.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gw2_rebuild::function_history_recorder::{FunctionHistoryRecorder, SUBSCRIPTION_NAME};
+use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
+use gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules;
+use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
+use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
+use gw2_rebuild::Function;
+use serde_json::{json, Value};
+
+const TRACE: &str = include_str!("../fixtures/function_manager_truth.jsonl");
+
+fn event_fields(event: &QueuedEvent) -> Value {
+    match event {
+        QueuedEvent::FunctionInfo {
+            owner_id,
+            function,
+            corrected_function,
+        } => json!([35, owner_id, function, corrected_function]),
+        QueuedEvent::FunctionPoints {
+            owner_id,
+            start_x,
+            start_y,
+            end_x,
+        } => json!([37, owner_id, start_x, start_y, end_x]),
+        QueuedEvent::FunctionActive {
+            owner_id,
+            active_tick,
+        } => json!([36, owner_id, active_tick]),
+        QueuedEvent::FunctionFire { soldier_id } => json!([33, soldier_id]),
+        _ => panic!("unexpected event {event:?}"),
+    }
+}
+
+fn slot(fm: &GraphwarFunctionManager, sid: u32) -> Value {
+    let Some(tokens) = fm.get_function(sid) else {
+        assert_eq!(fm.get_function_text(sid), None);
+        return Value::Null;
+    };
+    // Only Const carries a defined floating-point value.
+    let tokens: Vec<_> = tokens
+        .iter()
+        .map(|t| {
+            [
+                t.tag as u64,
+                if t.tag == Function::Const {
+                    t.value.to_bits()
+                } else {
+                    0
+                },
+            ]
+        })
+        .collect();
+    json!({
+        "text": fm.get_function_text(sid),
+        "corrected": fm.get_corrected_function_text(sid),
+        "tokens": tokens,
+        "points": fm.get_function_points(sid),
+        "updated": fm.get_function_update_tick(sid),
+        "active": fm.get_function_active_tick(sid),
+    })
+}
+
+#[test]
+fn linux_function_manager_and_history_trace() {
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let modules = assemble_remote_modules(Rc::clone(&queue));
+    let ticks = modules
+        .borrow()
+        .get_module::<GraphwarTickHandler>()
+        .unwrap();
+    let functions = modules
+        .borrow()
+        .get_module::<GraphwarFunctionManager>()
+        .unwrap();
+    let soldiers = modules.borrow().get_module::<SoldierTable>().unwrap();
+    soldiers.borrow_mut().set_silent(367951, 367950);
+    let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
+    let history =
+        FunctionHistoryRecorder::new(&mut handler, Rc::clone(&queue), Rc::downgrade(&modules));
+    assert_eq!(handler.subscribers(), [(SUBSCRIPTION_NAME, 1)]);
+
+    let received = Rc::new(RefCell::new(Vec::new()));
+    for name in [
+        SUBSCRIPTION_NAME,
+        "function_fire_event",
+        "function_active_event",
+        "function_points_event",
+    ] {
+        let received = Rc::clone(&received);
+        assert!(handler.subscribe_to_payload(name, move |entry| {
+            received.borrow_mut().push(event_fields(entry));
+        }));
+    }
+    let mut pending = json!([]);
+
+    for (index, line) in TRACE.lines().enumerate() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let args = &row["do"];
+        let op = args[0].as_str().unwrap();
+        let u32_arg = |i: usize| u32::try_from(args[i].as_u64().unwrap()).unwrap();
+        let context = format!("oracle row {}: {args}", index + 1);
+        if op == "pump" {
+            let before = history.borrow().entries().len();
+            let delivered = handler.process_events();
+            let records = received.take();
+            assert_eq!(delivered.len(), records.len(), "{context}");
+            // String rendering also distinguishes the sign bit of -0.0 from +0.0.
+            assert_eq!(json!(records).to_string(), pending.to_string(), "{context}");
+            pending = json!([]);
+            let appended: Vec<_> = history.borrow().entries()[before..]
+                .iter()
+                .map(|r| (&r.text, r.player_id, r.soldier_id))
+                .map(|r| json!(r))
+                .collect();
+            assert_eq!(appended, *row["appended"].as_array().unwrap(), "{context}");
+            assert!(queue.borrow().is_empty(), "the recorder emits nothing");
+            continue;
+        }
+        if op == "buffer" {
+            queue.borrow_mut().set_buffering(args[1].as_bool().unwrap());
+            continue;
+        }
+
+        if op == "send_buffer" {
+            queue.borrow_mut().send_buffer();
+            pending = row["queue"].clone();
+            let queue = queue.borrow();
+            assert_eq!(queue.len(), pending.as_array().unwrap().len(), "{context}");
+            assert_eq!(
+                queue.staged_len(),
+                row["staged"].as_array().unwrap().len(),
+                "{context}"
+            );
+            assert_eq!(queue.is_buffering(), row["buffering"], "{context}");
+            continue;
+        }
+        let sid = u32_arg(1);
+        let mut fm = functions.borrow_mut();
+        let before = slot(&fm, sid);
+        match op {
+            "set" => {
+                ticks.borrow_mut().set_tick(u32_arg(2));
+                fm.set_function(sid, args[3].as_str().unwrap(), args[4].as_str());
+            }
+            "points" => {
+                let points: Option<Vec<(f64, f64)>> =
+                    serde_json::from_value(args[2].clone()).unwrap();
+                fm.set_function_points(sid, points);
+            }
+            "active" => {
+                fm.set_function_active_tick(sid, serde_json::from_value(args[2].clone()).unwrap())
+            }
+            "fire" => queue
+                .borrow_mut()
+                .add_payload_event(QueuedEvent::FunctionFire { soldier_id: sid }),
+            "sample" => {
+                let tick = u32_arg(2);
+                let mut visible = fm.get_active_functions_on_tick(tick);
+                let mut revealing = fm.get_active_functions_on_tick_no_fade(tick);
+                // HashMap seeds are independent. Compare membership, including multiplicity.
+                visible.sort_unstable();
+                revealing.sort_unstable();
+                assert_eq!(json!(visible), row["visible"], "{context}");
+                assert_eq!(json!(revealing), row["revealing"], "{context}");
+                assert_eq!(
+                    fm.get_function_fade_on_tick(sid, tick).to_bits(),
+                    row["fade_bits"].as_u64().unwrap(),
+                    "{context}"
+                );
+                continue;
+            }
+            _ => panic!("unsupported {context}"),
+        }
+        let after = slot(&fm, sid);
+        assert_eq!(after.to_string(), row["state"].to_string(), "{context}");
+        if let Some(observed) = row["at_publish"].as_object() {
+            let expected = if op == "points" { &before } else { &after };
+            for (k, v) in observed {
+                assert_eq!(v, &expected[k], "Linux {k} at publication, {context}");
+            }
+        }
+        pending = row["queue"].clone();
+        let staged = &row["staged"];
+        assert_eq!(
+            queue.borrow().len(),
+            pending.as_array().unwrap().len(),
+            "{context}"
+        );
+        assert_eq!(
+            queue.borrow().staged_len(),
+            staged.as_array().unwrap().len(),
+            "{context}"
+        );
+    }
+    assert!(queue.borrow().is_empty());
+    assert_eq!(queue.borrow().staged_len(), 0);
+    assert!(!queue.borrow().is_buffering());
+}

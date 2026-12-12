@@ -168,20 +168,26 @@ fn active_functions_predicate_is_strict_and_windowed() {
 }
 
 /// ③ `subscribe_to_event`（`0x3d38f0`）：只认那张 72 条名字表里的名字；`process_events`
-/// （`0x3d3630`）**按名字查订阅表**，没人订阅的事件丢掉。
+/// （`0x3d3630`）**按判别值查订阅表**，没人订阅的事件丢掉。
 #[test]
 fn event_handler_subscribes_by_name_and_drops_unsubscribed() {
-    let mut h = GraphwarEventHandler::new();
+    use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+    use std::{cell::RefCell, rc::Rc};
+
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut h = GraphwarEventHandler::with_queue(Rc::clone(&queue));
     assert!(!h.subscribe_to_event("no_such_event"), "名字不在 0x3d38f0 的表里 ⇒ false");
     assert!(h.subscribe_to_event("tick_event"));
-    assert!(h.subscribe_to_event("tick_event"), "同一个名字可以登记多次（原版是 Vec<闭包>）");
+    assert!(h.subscribe_to_event("tick_event"), "同一个名字可以登记多次（不同订阅编号）");
     assert_eq!(h.subscriber_count("tick_event"), 2);
     assert_eq!(h.subscriber_count("pos_info_event"), 0);
 
-    let delivered = h.process_events(vec![Event::TickEvent, Event::PosInfo]);
+    queue.borrow_mut().add_event(Event::TickEvent);
+    queue.borrow_mut().add_event(Event::PosInfo);
+    let delivered = h.process_events();
     assert_eq!(delivered, vec![Event::TickEvent], "没人订阅的 PosInfo 被丢掉");
-    assert_eq!(h.delivered().len(), 1);
-    assert_eq!(h.pumps(), 1);
+    assert!(queue.borrow().is_empty());
+    assert!(h.process_events().is_empty(), "投递过的事件不能再投");
     // `TICKS_PER_SECOND` 只是把它带进编译，确认 tick handler 模块仍可依赖（无关断言）
     assert_eq!(TICKS_PER_SECOND, 60);
 }

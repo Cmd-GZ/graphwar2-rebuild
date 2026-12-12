@@ -23,7 +23,7 @@
 
 * 一律 **ELF 虚地址**。Ghidra/REA 地址 = 本工具地址 **+ 0x100000**（只加一次）。
 * 函数边界不读 `analysis/*.pkl`：`.eh_frame` FDE 从 `.so` 自己解；Ghidra 表只作**对照**打印
-  （`GW2_FUNCSTARTS` 指定，缺省自动向上找 `analysis/funcstarts_ghidra_va.pkl`）。
+  （`GW2_FUNCSTARTS` 指定，缺省优先查本仓 `.reference/upstream/analysis/`）。
 * 全 `.text` 的索引（调用点 / rip 引用 / 立即数）第一次算完就缓存到 `GW2_PROBE_CACHE`
   （缺省 `.agent-work/addr-audit/probe_index.pkl`），之后每次查询是毫秒级。
 
@@ -265,7 +265,9 @@ def ghidra_starts():
     if _ST:
         return _ST
     p = os.environ.get("GW2_FUNCSTARTS")
-    if not p or not os.path.exists(p):
+    if not p:
+        p = os.path.join(ROOT, ".reference", "upstream", "analysis", "funcstarts_ghidra_va.pkl")
+    if not os.path.exists(p):
         d = ROOT
         p = None
         for _ in range(6):
@@ -278,6 +280,29 @@ def ghidra_starts():
         raw = pickle.load(open(p, "rb"))
         _ST = sorted(int(x, 16) if isinstance(x, str) else int(x) for x in raw)
     return _ST
+
+
+def function_owner(ctx, va):
+    """沿用旧查询工具的 Ghidra 边界口径。无表时只认包含该地址的 FDE。"""
+    starts = ghidra_starts()
+    if not starts:
+        return ctx.owner(va)
+    i = bisect.bisect_right(starts, va) - 1
+    return starts[i] if i >= 0 else None
+
+
+def module_map():
+    """同一地址可能有多个模块锚，查询时保留所有候选。"""
+    result = {}
+    path = os.path.join(SUB, "fixtures", "module_funcs.tsv")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            next(f)
+            for line in f:
+                if line.strip():
+                    module, address = line.strip().split("\t")
+                    result.setdefault(int(address, 16), set()).add(module)
+    return result
 
 
 def ghidra_extent(va):

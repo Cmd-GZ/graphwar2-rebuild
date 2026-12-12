@@ -117,7 +117,7 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
 use crate::events::Event;
-use crate::graphwar_event_queue::GraphwarEventQueue;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_life_manager::TICK_EVENT_TAG;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::plane::{empty_mask, is_occupied, rasterize};
@@ -243,7 +243,7 @@ pub struct ObstacleTable {
     /// 订阅名（原版 `new` 末尾那一条 `tick_event`，`0x3f23f0` 经 GOT `0x9bac88`）。
     pub subscribed: Vec<&'static str>,
     /// 发件箱（原版是共享 `GraphwarEventQueue` 上的 `add_event`；本层先存后搬）。
-    pub outbox: Vec<Event>,
+    outbox: Vec<QueuedEvent>,
 }
 
 impl Default for ObstacleTable {
@@ -272,7 +272,7 @@ impl ObstacleTable {
     pub fn add_obstacle(&mut self, x: f64, y: f64, radius: f64) {
         // 0x3f17a0 — draw_circle(fill=0x00) 然后 add_event(tag 40)
         rasterize(&mut self.data.cells, x, y, radius, 0x00);
-        self.outbox.push(Event::AddObstacle);
+        self.outbox.push(QueuedEvent::AddObstacle { pos_x: x, pos_y: y, radius });
     }
 
     /// 原版 `is_obstacle`（x86 **`0x3f15b0`**）：单点是否被挡。
@@ -299,7 +299,7 @@ impl ObstacleTable {
     pub fn queue_destroy_obstacle(&mut self, tick: u32, x: f64, y: f64, radius: f64) {
         // 0x3f20f0 — pending[tick].push([x,y,radius])，然后 add_event(tag 42)
         self.pending.entry(tick).or_default().push([x, y, radius]);
-        self.outbox.push(Event::QueueDestroyObstacle);
+        self.outbox.push(QueuedEvent::QueueDestroyObstacle { pos_x: x, pos_y: y, radius, tick });
     }
 
     /// 原版 `destroy_obstacle`（x86 **`0x3f1b30`**）：立刻挖洞 + 发 `DestroyObstacle`(41)。
@@ -308,7 +308,7 @@ impl ObstacleTable {
     pub fn destroy_obstacle(&mut self, x: f64, y: f64, radius: f64) {
         // 0x3f1b30 — draw_circle(fill=0xff) 然后 add_event(tag 41)
         rasterize(&mut self.data.cells, x, y, radius, 0xFF);
-        self.outbox.push(Event::DestroyObstacle);
+        self.outbox.push(QueuedEvent::DestroyObstacle { pos_x: x, pos_y: y, radius });
     }
 
     /// 原版 `clear_obstacles`（x86 **`0x3f19a0`**）：整张网格刷回 `0xff` + 发 `ClearObstacles`。
@@ -318,7 +318,7 @@ impl ObstacleTable {
     pub fn clear_obstacles(&mut self) {
         // 0x3f19a0 — memset(0xff) 然后 add_event(tag 39)
         self.data.cells = empty_mask();
-        self.outbox.push(Event::ClearObstacles);
+        self.outbox.push(QueuedEvent::ClearObstacles);
     }
 
     /// 原版 `handle_tick_event`（x86 **`0x3f1d30`**）：收到 `TickEvent` ⇒ 销毁**这个 tick** 登记的那些圆。
@@ -381,9 +381,14 @@ impl ObstacleTable {
         self.has_queued_destruction(x, y, radius)
     }
 
-    /// 取走发件箱。
+    /// 探针只读取事件判别值。
     pub fn take_outbox(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.outbox)
+        self.outbox.drain(..).map(|entry| entry.event()).collect()
+    }
+
+    /// 地形闭包完成时把圆的参数一并转给共享队列。
+    pub(crate) fn drain_events(&mut self) -> impl Iterator<Item = QueuedEvent> + '_ {
+        self.outbox.drain(..)
     }
 
     /// 发件箱里有几条。

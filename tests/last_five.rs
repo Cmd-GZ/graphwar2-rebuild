@@ -5,8 +5,7 @@
 //! 每条右侧的真值要么是**指令立即数**、要么是 `.rodata` 比特、要么是 arm64 `.symtab` 真名
 //! —— 出处在 `src/<模块>.rs` 的注释里逐条写着。
 //!
-//! ⚠️ 用 `#[path]` 直接编进本测试二进制 ⇒ **不需要** `src/lib.rs` 里先加 `pub mod`
-//! （`src/lib.rs` 本轮不在白名单；加哪几行见 `docs/16-client.md` §36）。
+//! 绘制器与历史记录器使用 crate 的真实类型，两个按钮模块仍独立编译。
 //!
 //! 地址口径：`x86` 一律 **ELF 虚地址**（`objdump` 口径），Ghidra/REA 地址 = 本值 + `0x100000`；
 //! `arm64` 只用于定名，**绝不**当 x86 地址用。
@@ -25,10 +24,7 @@
 // 改成**真 crate 引用**。原因：这两个文件里的 gdext 节点类按「文件名就是证据」搬回同名模块后，
 // `#[cfg(feature = "gdext-bindings")]` 的类层会引用 crate 内的 `plane` / `_scaffold` —— 用 `#[path]`
 // 直接编进测试二进制时那些 `crate::` 路径不存在（`--features gdext-bindings` 编不过）。
-// 另外 3 个模块没有类层，仍按原样 `#[path]` 包含（它们的 3 条单测本来就在本二进制里再跑一遍）。
-// **断言一条没动**。
-#[path = "../src/function_history_recorder.rs"]
-mod function_history_recorder;
+// 历史记录器依赖实际的模块容器与事件队列，同样通过 crate 引用。
 #[path = "../src/function_button_manager.rs"]
 mod function_button_manager;
 #[path = "../src/button_manager.rs"]
@@ -37,7 +33,7 @@ mod button_manager;
 use button_manager as bm;
 use function_button_manager as fbm;
 use gw2_rebuild::function_drawer as fd;
-use function_history_recorder as fhr;
+use gw2_rebuild::function_history_recorder as fhr;
 use gw2_rebuild::obstacle_drawer as od;
 
 /// 同源闸：x86 字节数 ÷ arm64 字节数 必须落在 `0.61–1.19`。

@@ -2976,7 +2976,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use godot::classes::{
-    AudioServer, Button, CanvasItem, Control, DisplayServer, INode, InputEvent, InputEventKey,
+    AudioServer, Button, Control, DisplayServer, INode, InputEvent, InputEventKey,
     Label, LineEdit, Node, ProjectSettings, TextEdit, VBoxContainer,
 };
 use godot::prelude::*;
@@ -2984,7 +2984,7 @@ use godot::prelude::*;
 use crate::_scaffold::player_config_file::{GodotPlayerConfigEnv, GodotPlayerConfigFile};
 use crate::_scaffold::protocol::Broadcast;
 use crate::button_manager::ButtonManager;
-use crate::function_history_recorder::FunctionData;
+use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use crate::graphwar_audio_control::{
     godot_host::{ActiveFunctionSnapshot, GodotAudioControl},
     GraphwarAudioControl, SoundSlot, HUMM_PAUSED_SENTINEL, HUM_BUFFER_LENGTH, HUM_MIX_RATE,
@@ -4377,7 +4377,7 @@ impl GraphwarRootNode {
             return;
         }
         let self_node = self.to_gd().upcast::<Node>();
-        if GraphwarNodes::get_node_by_name_rec::<CanvasItem>(self_node.clone(), "level_0").is_none()
+        if GraphwarNodes::get_node_by_name_rec::<Button>(self_node.clone(), "level_0").is_none()
         {
             return;
         }
@@ -5395,7 +5395,7 @@ impl GraphwarRootNode {
                 pending_entries,
                 client.player_names_map(),
                 client.player_colors_map(),
-                client.function_history.clone(),
+                client.module::<FunctionHistoryRecorder>().borrow().entries().to_vec(),
                 obs_ops,
                 fx_spawns,
                 aud_evs,
@@ -5682,9 +5682,10 @@ impl GraphwarRootNode {
         }
 
         if let Some(play_node) = self.screens.get(GAME_SCREEN_NAME).cloned() {
-            if let Some(mut fire_btn) = GraphwarNodes::get_node_by_name_rec::<
-                godot::classes::BaseButton,
-            >(play_node.upcast::<Node>(), "FireButton")
+            if let Some(mut fire_btn) = GraphwarNodes::get_node_by_name_rec::<Button>(
+                play_node.upcast::<Node>(),
+                "FireButton",
+            )
             {
                 fire_btn.set_disabled(is_replay);
             }
@@ -8246,7 +8247,10 @@ impl GraphwarRootNode {
             fp_d.set("end_x", ex);
             d.set("last_function_points", &fp_d);
         }
-        d.set("history_count", client.function_history.len() as i64);
+        d.set(
+            "history_count",
+            client.module::<FunctionHistoryRecorder>().borrow().entries().len() as i64,
+        );
         d.set(
             "active_function_count",
             client.active_functions_snapshot().len() as i64,

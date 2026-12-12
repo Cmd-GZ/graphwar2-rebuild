@@ -4101,7 +4101,7 @@ pub mod godot_host {
     use godot::classes::file_access::ModeFlags;
     use godot::classes::{
         BaseButton, Button, CanvasItem, Control, FileAccess, Label, LineEdit, Node, PackedScene,
-        ResourceLoader, RichTextLabel, Texture2D, TextureRect,
+        HBoxContainer, ResourceLoader, RichTextLabel, Texture2D, TextureRect, VBoxContainer,
     };
     use godot::obj::{Gd, NewAlloc, Singleton};
     use godot::prelude::ToGodot;
@@ -4115,6 +4115,7 @@ pub mod godot_host {
     use crate::events::Event;
     use crate::graphwar_button::GraphwarButton;
     use crate::graphwar_campaign_control::LiveCampaignControl;
+    use crate::graphwar_nodes::GraphwarNodes;
     use crate::graphwar_computer_player_manager::{self, BOT_FACE, BOT_HAT, SKIN_PER_TIER};
     use crate::graphwar_local_player_manager::{
         GraphwarLocalPlayerManager, LocalPlayerProfile, MetadataRequest,
@@ -4180,53 +4181,46 @@ pub mod godot_host {
     #[derive(Default)]
     pub struct GodotSetupSceneNodes {
         pub room_name_line_edit: Option<Gd<LineEdit>>,
-        pub axis_mode_button: Option<Gd<Button>>,
-        pub function_mode_button: Option<Gd<Button>>,
-        pub turn_mode_button: Option<Gd<Button>>,
-        pub turn_time_button: Option<Gd<Button>>,
-        pub lock_button: Option<Gd<Button>>,
-        pub chat_button_setup: Option<Gd<Button>>,
-        pub chat_button_play: Option<Gd<Button>>,
+        pub axis_mode_button: Option<Gd<GraphwarButton>>,
+        pub function_mode_button: Option<Gd<GraphwarButton>>,
+        pub turn_mode_button: Option<Gd<GraphwarButton>>,
+        pub turn_time_button: Option<Gd<GraphwarButton>>,
+        pub lock_button: Option<Gd<GraphwarButton>>,
+        pub chat_button_setup: Option<Gd<GraphwarButton>>,
+        pub chat_button_play: Option<Gd<GraphwarButton>>,
         pub chat_pop_up: Option<Gd<Control>>,
         pub chat_box: Option<Gd<RichTextLabel>>,
         pub chat_line_edit: Option<Gd<LineEdit>>,
-        pub team1_container: Option<Gd<Control>>,
-        pub team2_container: Option<Gd<Control>>,
-        pub player_list_container: Option<Gd<Control>>,
+        pub team1_container: Option<Gd<VBoxContainer>>,
+        pub team2_container: Option<Gd<VBoxContainer>>,
+        pub player_list_container: Option<Gd<HBoxContainer>>,
         pub game_ip_label: Option<Gd<Label>>,
     }
 
     impl GodotSetupSceneNodes {
-        /// 从 `GraphwarSetupControl` 节点与其父节点及根节点（`GraphwarRootNode`）发现全部节点。
-        ///
-        /// 注意 `game_setup.tscn` 的根节点是外层 `Control`（`GameSetup`），`GraphwarSetupControl`
-        /// 作为其子节点存在，而 `ChatPopUp` 位于同级 `ScreensControl` 下；因此 `ChatPopUp` /
-        /// `ChatBox` / `ChatLineEdit` 先查父作用域，未命中时回退至 `root_scope`。
-        pub fn bind_from_scene(setup_control: &Gd<Control>, root_scope: &Gd<Node>) -> Self {
-            let setup_node = setup_control.clone().upcast::<Node>();
-            let parent_scope = setup_node
-                .get_parent()
-                .unwrap_or_else(|| root_scope.clone());
+        /// 原版从场景树的根查找。ChatPopUp 与 GameSetup 是兄弟节点。
+        /// Linux 的按钮查找指定 GraphwarButton，队伍栏指定 VBoxContainer，
+        /// 玩家列表指定 HBoxContainer。类型过滤发生在遍历途中。
+        pub fn bind_from_scene(setup_control: &Gd<Control>, _root_scope: &Gd<Node>) -> Self {
+            let node = setup_control.clone().upcast::<Node>();
+            use GraphwarNodes as Nodes;
 
             Self {
-                room_name_line_edit: find_typed(&setup_node, "RoomNameLineEdit"),
-                axis_mode_button: find_typed(&setup_node, "AxisModeButton"),
-                function_mode_button: find_typed(&setup_node, "FunctionModeButton"),
-                turn_mode_button: find_typed(&setup_node, "TurnModeButton"),
-                turn_time_button: find_typed(&setup_node, "TurnTimeButton"),
-                lock_button: find_typed(&setup_node, "LockButton"),
-                chat_button_setup: find_typed(root_scope, "ChatButtonSetup"),
-                chat_button_play: find_typed(root_scope, "ChatButtonPlay"),
-                chat_pop_up: find_typed(&parent_scope, "ChatPopUp")
-                    .or_else(|| find_typed(root_scope, "ChatPopUp")),
-                chat_box: find_typed(&parent_scope, "ChatBox")
-                    .or_else(|| find_typed(root_scope, "ChatBox")),
-                chat_line_edit: find_typed(&parent_scope, "ChatLineEdit")
-                    .or_else(|| find_typed(root_scope, "ChatLineEdit")),
-                team1_container: find_typed(&setup_node, "Team1Container"),
-                team2_container: find_typed(&setup_node, "Team2Container"),
-                player_list_container: find_typed(&setup_node, "PlayerListContainer"),
-                game_ip_label: find_typed(&setup_node, "GameIpLabel"),
+                room_name_line_edit: Nodes::get_node_by_name(node.clone(), "RoomNameLineEdit"),
+                axis_mode_button: Nodes::get_node_by_name(node.clone(), "AxisModeButton"),
+                function_mode_button: Nodes::get_node_by_name(node.clone(), "FunctionModeButton"),
+                turn_mode_button: Nodes::get_node_by_name(node.clone(), "TurnModeButton"),
+                turn_time_button: Nodes::get_node_by_name(node.clone(), "TurnTimeButton"),
+                lock_button: Nodes::get_node_by_name(node.clone(), "LockButton"),
+                chat_button_setup: Nodes::get_node_by_name(node.clone(), "ChatButtonSetup"),
+                chat_button_play: Nodes::get_node_by_name(node.clone(), "ChatButtonPlay"),
+                chat_pop_up: Nodes::get_node_by_name(node.clone(), "ChatPopUp"),
+                chat_box: Nodes::get_node_by_name(node.clone(), "ChatBox"),
+                chat_line_edit: Nodes::get_node_by_name(node.clone(), "ChatLineEdit"),
+                team1_container: Nodes::get_node_by_name(node.clone(), "Team1Container"),
+                team2_container: Nodes::get_node_by_name(node.clone(), "Team2Container"),
+                player_list_container: Nodes::get_node_by_name(node.clone(), "PlayerListContainer"),
+                game_ip_label: Nodes::get_node_by_name(node, "GameIpLabel"),
             }
         }
 
@@ -4294,7 +4288,10 @@ pub mod godot_host {
         /// 递归禁用/启用 `PlayerListContainer` 下的全部 `Button` 子孙节点。
         pub fn set_player_list_buttons_disabled(&self, disabled: bool) {
             if let Some(container) = self.player_list_container.as_ref() {
-                set_descendant_buttons_disabled(&container.clone().upcast::<Node>(), disabled);
+                let node = container.clone().upcast::<Node>();
+                for mut btn in GraphwarNodes::get_node_by_type_rec::<Button>(node) {
+                    btn.upcast_mut::<BaseButton>().set_disabled(disabled);
+                }
             }
         }
 
@@ -4374,23 +4371,12 @@ pub mod godot_host {
     where
         T: godot::obj::Inherits<Node>,
     {
-        root.find_child_ex(name)
-            .recursive(true)
-            .owned(false)
-            .done()
-            .and_then(|n| n.try_cast::<T>().ok())
+        GraphwarNodes::get_node_by_name_rec::<T>(root.clone(), name)
     }
 
-    fn set_descendant_buttons_disabled(node: &Gd<Node>, disabled: bool) {
-        let count = node.get_child_count();
-        for idx in 0..count {
-            if let Some(child) = node.get_child(idx) {
-                if let Ok(mut btn) = child.clone().try_cast::<Button>() {
-                    btn.upcast_mut::<BaseButton>().set_disabled(disabled);
-                }
-                set_descendant_buttons_disabled(&child, disabled);
-            }
-        }
+    // 0x3acb00 查找图标时先获取 Control，然后由贴图操作要求 TextureRect。
+    fn find_icon(root: &Gd<Node>, name: &str) -> Option<Gd<TextureRect>> {
+        find_typed::<Control>(root, name)?.try_cast().ok()
     }
 
     fn team_color_for(team: Team, existing_in_team: usize) -> [u8; 3] {
@@ -4560,10 +4546,7 @@ pub mod godot_host {
                     self.nodes.chat_button_play.as_ref()
                 }
             };
-            let Some(btn_base) = btn_opt else {
-                return;
-            };
-            let Ok(mut gw_btn) = btn_base.clone().try_cast::<GraphwarButton>() else {
+            let Some(mut gw_btn) = btn_opt.cloned() else {
                 return;
             };
             let queue = Rc::clone(self.action_queue);
@@ -4823,7 +4806,7 @@ pub mod godot_host {
                 return;
             };
             let loader = self.texture_loader.borrow();
-            if let Some(mut skin_rect) = find_typed::<TextureRect>(&slot_node, "SkinIcon") {
+            if let Some(mut skin_rect) = find_icon(&slot_node, "SkinIcon") {
                 if visible {
                     if let Some(tex) = skin_tex.and_then(|p| resolve_setup_texture(&loader, p)) {
                         skin_rect.set_texture(&tex);
@@ -4831,7 +4814,7 @@ pub mod godot_host {
                 }
                 skin_rect.upcast_mut::<CanvasItem>().set_visible(visible);
             }
-            if let Some(mut face_rect) = find_typed::<TextureRect>(&slot_node, "FaceIcon") {
+            if let Some(mut face_rect) = find_icon(&slot_node, "FaceIcon") {
                 if visible {
                     if let Some(tex) = face_tex.and_then(|p| resolve_setup_texture(&loader, p)) {
                         face_rect.set_texture(&tex);
@@ -4839,7 +4822,7 @@ pub mod godot_host {
                 }
                 face_rect.upcast_mut::<CanvasItem>().set_visible(visible);
             }
-            if let Some(mut hat_rect) = find_typed::<TextureRect>(&slot_node, "HatIcon") {
+            if let Some(mut hat_rect) = find_icon(&slot_node, "HatIcon") {
                 if visible {
                     if let Some(tex) = hat_tex.and_then(|p| resolve_setup_texture(&loader, p)) {
                         hat_rect.set_texture(&tex);
@@ -4847,7 +4830,7 @@ pub mod godot_host {
                 }
                 hat_rect.upcast_mut::<CanvasItem>().set_visible(visible);
             }
-            if let Some(mut empty_rect) = find_typed::<TextureRect>(&slot_node, "EmptyIcon") {
+            if let Some(mut empty_rect) = find_icon(&slot_node, "EmptyIcon") {
                 empty_rect.upcast_mut::<CanvasItem>().set_visible(!visible);
             }
         }
@@ -4862,7 +4845,7 @@ pub mod godot_host {
 
         fn set_entry_rank_texture(&mut self, team: Team, player_id: u32, texture_path: &str) {
             if let Some(row) = self.row_map(team).get(&player_id).cloned() {
-                if let Some(mut rank_rect) = find_typed::<TextureRect>(&row, "RankIcon") {
+                if let Some(mut rank_rect) = find_icon(&row, "RankIcon") {
                     let loader = self.texture_loader.borrow();
                     if let Some(tex) = resolve_setup_texture(&loader, texture_path) {
                         rank_rect.set_texture(&tex);
@@ -5013,7 +4996,10 @@ pub mod godot_host {
             texture_loader: Rc<RefCell<GodotTextureLoader>>,
             player_config: Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> Option<Rc<RefCell<Self>>> {
-            let setup_node = find_typed::<GraphwarSetupControl>(root_scope, "GraphwarSetupControl")?;
+            let setup_node = GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
+                root_scope.clone(),
+                "GraphwarSetupControl",
+            )?;
             let setup_as_ctrl = setup_node.clone().upcast::<Control>();
             let nodes = GodotSetupSceneNodes::bind_from_scene(&setup_as_ctrl, root_scope);
             let cfg_profile = {

@@ -121,3 +121,44 @@ $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
 4. **预注册与防泄漏**：统计或匹配实验（如结构指纹调参）的配置与选择规则须先定后测，引用留出半的预注册结果（如 76.4%），不拿并列桶最高值当 headline；凡由真值定义本身派生的特征（如 `Location` 文件名）必须先消融去泄漏。
 5. **基址与边界陷阱**：区分 `0x7fff_ffff_ffff_ffff`（`isize::MAX`）与 `0x8000_0000_0000_0000`（`2^63`）在 `add`/`lea` 计算事件 tag 时的差 1 陷阱；解析器复核必须跳过无主 `)`，避免照搬旧脚本截断逻辑。
 6. **文档冲突裁决顺序**：当多份文档说法冲突时，按证据硬度排序取更硬一方（`逐位 > 观测 > 代码与自动生成台账 > 散文描述`）；若证据不足以裁决，统一登记至 [CONFLICTS.md](CONFLICTS.md)。
+
+## 10. 函数历史、事件派发与场景查找
+
+验证 Linux 2.0.60 的 `libgraphwarrust.so`，SHA-256 为 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`。`tools/linux_oracle.py` 校验散列以及阳性重定位 `0x9bac98 → 0x3c2530`。命令从仓库根执行，调试库需保留 Rust 符号。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home"
+export CARGO_TARGET_DIR="$CARGO_HOME/target"
+cargo build --offline --features gdext-bindings
+P=.reference/venv/bin/python
+"$P" tools/function_manager_oracle.py --check
+"$P" tools/weak_caller_oracle.py --check
+"$P" tools/graphwar_nodes_oracle.py --check --library "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
+"$P" tools/graphwar_button_oracle.py --check
+"$P" tools/long_press_oracle.py --check
+cargo test --offline --test function_manager_truth --test weak_caller --test graphwar_nodes --test graphwar_button --test graphwar_long_press_animation
+cargo test --offline --test wave4_slice3a_truth live_replay_history -- --nocapture
+python3 tools/test_batch4_accounting.py
+```
+
+### 10.1 发布顺序与记录条件
+
+〔观测〕原版 `0x5236e0` 构造函数管理器。`0x456165..0x4561db` 写入以士兵 ID 为键的表。桶宽 120 B，值从桶内 `+8` 起算。112 B 的值依次有 token、原文、修正文本、点列、更新 tick 与激活 tick，偏移为 `0/24/48/72/96/104`。下表中的发布位置是调用地址。
+
+| 方法 | 发布位置 | 顺序与空值 |
+|---|---|---|
+| `set_function 0x455e30` | `0x45638f`，35 | 先从 TickManager 取时间，先写表后发原文、修正文本、士兵 ID |
+| `set_function_active_tick 0x456b80` | `0x456ce1`，36 | 先写入表，值为 None 时不发 |
+| `set_function_points 0x456810` | `0x4569e1`，37 | 有点时先发首点 x/y、末点 x 和士兵 ID，再替换点列。None 与空列都替换，均不发 |
+
+〔逐位〕`fixtures/function_manager_truth.jsonl` 的 81 步记录核验上述载荷、token、点坐标及 `0x455a40` 淡出结果。`0x456df0` 与 `0x456f80` 都要求当前 tick 严格大于激活 tick，`30 × 差值` 按 u32 回绕，分别与点数加 1800、点数比较。另核验 `0x455b60` 和 `0x4565f0` 的读取。比较范围为夹具中的字段，分配地址及哈希桶顺序未作逐字节比较。
+
+〔观测〕事件经 `add_event 0x3d3530` 入队，`send_buffer 0x3d3410` 只把暂存克隆入主队。`subscribe_to_event 0x3d38f0` 用 `0x3d4e15` 的原子自增旧值分配编号。`process_events 0x3d3630` 先归还队列的 RefCell 借用，再遍历外表对应的内表。两层桶宽为 56 B / 24 B。Windows `0x1800813d0` 的析构符号给出 `Box<dyn FnMut(&GraphwarEvent)>`。外表键采用 u64、原子内存序选 Relaxed 均为〔推断〕。其他管理器仍含手动分派路径，不能据此断言所有回调的相对顺序。
+
+〔观测〕`0x3f10a0` 订阅 tag 35。由事件泵实际执行 `0x3f1080 → 0x3d2520 → 0x3f0e40`，81 步累计追加 9 条。容器查找、tick、哈希种子、士兵表输入和外部运行库使用替身。真实回放另由独立 JSON 解析重建士兵归属表，逐条核对历史及回退后的状态。见 [16-client.md](16-client.md) §32.4。
+
+### 10.2 泛型实例与引擎边界
+
+- 〔观测〕`0x3d10e0..0x3d3410` 内有 39 个独立 FDE，分别执行 `WeakCaller::call`（23）与 `call_0`（16）。用空句柄、已失效对象、末个弱引用、共享借用、独占借用及有效对象复验转发与回收。`0x3d22a0` 直接写相对对象偏移 139。两条大厅闭包另外执行到按钮与清表的引擎边界。每种 T 的全部游戏调用方是否已接入仍需独立检查。
+- 〔观测〕`graphwar_nodes_oracle.py` 用真实注册名、场景树查找和模拟引擎接口验证 11 个入口与 18 个递归实例。`--library` 比较 29 对方法名和目标类型。单态化的数目与 Rust 源函数数目分开统计。既有 `na:other` 冲突见 [CONFLICTS.md](CONFLICTS.md) C-20。
+- 〔观测〕按钮的 6 个入口实际运行，时钟、信号、借用及重绘为桩。`long_press_oracle.py` 另执行 `0x4d8100` 的空闲、四个解包失败与 21 个绘制样本。两次弧线调用的非 NaN 参数逐位比较，零高度产生的 NaN 仅核验类别。场景检查见 `client/tools/signal_classes_check.gd` 和 `client/tools/draw_classes_check.gd`。详见 [客户端文档](16-client.md) 的按钮与场景树查找两节。

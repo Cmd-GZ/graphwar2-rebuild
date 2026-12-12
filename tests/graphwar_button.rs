@@ -35,8 +35,7 @@ fn button_down_and_up_addresses() {
     let up = orig_fn(0x4ef6a0).expect("button_up @ 0x4ef6a0");
     assert_eq!(up.name, "GraphwarButton::button_up");
     assert_eq!(up.size, 448);
-    // 两者都引用 type_name::<GraphwarLongPressAnimation>()（全库仅这两处）。
-    // 判据是可复核的：`lea 0x1c1c13` 只出现在 0x4ef390 与 0x4ef6a0。
+    // 两个函数的借用冲突分支均引用类型名 0x1c1c13，类注册逻辑中也能见到它。
     assert!(down.evidence.contains("GraphwarLongPressAnimation"));
     assert!(up.evidence.contains("0x3b9aca00"));
 }
@@ -335,4 +334,75 @@ fn source_anchors_are_boilerplate_only() {
     // 83:1 有 4 个函数（两个 #[godot_api] 块各 2 个），111:1 只有 1 个。
     assert_eq!(SRC_ANCHORS[1].3.len(), 4);
     assert_eq!(SRC_ANCHORS[2].3.len(), 1);
+}
+
+/// Linux runs the actual callbacks with a deterministic clock. The injected
+/// animation exercises a conditional branch, not a scene registration claim.
+#[test]
+fn linux_button_events_keep_the_two_animation_slots_independent() {
+    use serde_json::{json, Value};
+    assert_eq!((OFF_ANIMATION_RECT_TAG, OFF_ANIMATION_TAG), (0, 24));
+    for line in include_str!("../fixtures/graphwar_button_truth.jsonl").lines() {
+        let run: Value = serde_json::from_str(line).unwrap();
+        let mut state = ButtonState::new();
+        let mut times = 0u32;
+        let mut anim = None;
+        let mut rect = None;
+        for step in run["steps"].as_array().unwrap() {
+            let mut effects = Vec::new();
+            let mut dispatch = None;
+            let mut clock = || {
+                times += 1;
+                Stamp::now(7, 100 + times)
+            };
+            match step["op"].as_str().unwrap() {
+                "init" => {
+                    state.input_text = "tap".into();
+                    state.long_press_input_text = "按住".into();
+                }
+                "ready" => {
+                    let (links, name) = ButtonState::ready_plan();
+                    assert_eq!(step["signals"], json!(links.iter().map(|l| l.name).collect::<Vec<_>>()));
+                    assert_eq!(name, "AnimationRect");
+                    if run["parent"] == true {
+                        assert_eq!(step["casts"], json!([[2, "ColorRect"], [7, "ColorRect"]]));
+                        rect = run["compatible"].as_array().unwrap().first().map(|v| v.as_u64().unwrap());
+                    }
+                    assert!(!state.animation_linked);
+                }
+                "subscribe" => state.subscribers = 2,
+                "inject" => {
+                    state.animation_linked = true;
+                    anim = Some(NANOS_PER_SEC);
+                }
+                "down" => effects = state.button_down_with_clock(clock(), clock),
+                "up" => effects = state.button_up(),
+                "process" => dispatch = state.process().map(str::to_owned),
+                "pressed" => dispatch = Some(state.pressed().to_owned()),
+                "empty" => state.long_press_input_text.clear(),
+                _ => panic!("unknown operation {step:?}"),
+            }
+            let mut redraws = 0;
+            for effect in effects {
+                match effect {
+                    Effect::RecordPress(t) => assert_eq!(state.press, t),
+                    Effect::StartAnimation(t) => anim = Some(t.nanos),
+                    Effect::StopAnimation => anim = Some(NANOS_PER_SEC),
+                    Effect::QueueRedraw => redraws += 1,
+                }
+            }
+            let mut calls = Vec::new();
+            if let Some(text) = dispatch {
+                for id in 1..=state.subscribers {
+                    calls.push(json!([id, text, state.press.nanos]));
+                }
+            }
+            assert_eq!(step["listened"], json!(calls));
+            assert_eq!(step["times"], times);
+            assert_eq!(step["pressed_ns"], state.press.nanos);
+            assert_eq!(step["animation_ns"], json!(anim));
+            assert_eq!(step["rect"], json!(rect));
+            assert_eq!(step["redraws"], redraws);
+        }
+    }
 }

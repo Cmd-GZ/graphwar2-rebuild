@@ -31,18 +31,18 @@
 //! `KernelBus::pump`）—— 违反 `AGENTS.md` §4「文件名就是证据」（原版这两条函数的
 //! `panic::Location` 主文件就是**本文件**）。T36 审计（`docs/06-verification.md` (6-86.4)）把这列为第 ③ 处。
 //!
-//! **现在**：[`GraphwarEventHandler`] 持有订阅表（名字 → 订阅者个数）、投递记录、泵次数；
-//! `KernelBus` 只保留 `pub use` 来的类型 + **薄转发**，调用方（`net_events_class`、
-//! `entity_drawer_class`、`graphwar_game_client::ProcessLoop`）一行没改。
+//! **观测**（Linux）。`0x3d3641` 从对象首字取队列 Rc。`0x3d3770..0x3d37e5`
+//! 每次弹出一个 72 B 事件并释放 RefCell 写借用，再在 `0x3d3821..0x3d3841` 取枚举判别值。
+//! 外表在 +0x08，散列器在 +0x28，桶宽 56 B（`0x3d36a6`）。内表桶宽 24 B，
+//! `0x3d3710..0x3d372d` 按占用位遍历、调用虚表 +0x20。Windows 2.0.60 DLL
+//! `0x1800813d0` 的析构符号含 `Box<dyn FnMut(&GraphwarEvent)>`。
+//! `0x3d4e15` 用全局 `0x9c10c0`（初值 1）的 32 位原子自增旧值作订阅编号。
 //!
-//! **差异（我方形状，照实登记）**：
-//!
-//! * 原版订阅者是**闭包**（`Vec<Box<dyn Fn(&GraphwarEvent)>>` 一类，`docs/16` §46 记的
-//!   `[EntityDrawer+0x108]=1` 就是它们干的事），本层只记**个数**——因为我们没有一个
-//!   统一的"事件对象"可传，消费者是各自回表里**拉**数据的（同一份 `docs/16` §46 的结论）；
-//! * `0x3d3630` 的真实形态（订阅表容器、投递顺序、丢弃规则）**只有 1 个 Location 锚**
-//!   ⇒ 本层只落实**已观测到**的两条语义：「按名字查表」「没有订阅者的丢掉」，
-//!   不伪造顺序/容量细节（档位：**观测**）。
+//! **推断**：用 u64 表示外键的 8 字节判别值。原源码可能写作
+//! `std::mem::Discriminant<GraphwarEvent>`。仅由 x86 的 lock xadd 无法反推 Rust
+//! 的 Ordering。使用同一事件的多个回调按散列表桶序运行，不保证注册顺序。
+//! **差异**：纯 tag 探针与尚未迁到闭包的消费者注册空操作。完整事件才进入载荷回调。
+//! 客户端与服务端仍在取出单条事件后显式处理未迁移的消费者。
 //!
 //! # 3. 判别值从哪来（`0x3d38f0` 的四道自校验）
 //!
@@ -70,9 +70,13 @@
 //! `crate::events::NAMED_VARIANT_COUNT` / `Event::from_dispatch_name` 三条老路径**一个字都没变**
 //! （调用方零改动，见 `fixtures/boundary_split_plan.txt` §2）。
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::events::Event;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 
 /// `0x3d38f0` 里被比较的**名字**与判别值的对照（`docs/07` §7）。
 ///
@@ -181,98 +185,147 @@ impl Event {
 // 6. `GraphwarEventHandler` 本体（T49：订阅表 + 投递泵，从 `_scaffold/root_wiring.rs` 搬回）
 // ---------------------------------------------------------------------------
 
-/// 原版 `GraphwarEventHandler` 的**订阅面 + 投递面**。
-///
-/// 原版这个对象挂在 `GraphwarBackend` / `GraphwarGameClient` 那条链上（`docs/16` §46），
-/// 它的两份职责都由本模块的两条函数给出：
-///
-/// * [`Self::subscribe_to_event`]（`0x3d38f0`）：事件名 → 判别值 → 往订阅表里登记；
-/// * [`Self::process_events`]（`0x3d3630`）：把事件队列里的事件投给订阅表里有的那些。
-///
-/// ⚠️ 差异（见模块文档 §2b）：订阅者在本层只是**计数**，不是闭包；投递顺序照队列顺序，
-/// 没订阅的丢掉。
-#[derive(Debug, Default)]
+type PayloadCallback = Box<dyn FnMut(&QueuedEvent)>;
+type Subscribers = HashMap<u32, PayloadCallback>;
+
+static NEXT_SUBSCRIPTION_ID: AtomicU32 = AtomicU32::new(1);
+
+/// 队列 Rc 和按事件判别值、订阅编号索引的两层散列表。见模块文档 §2b。
+#[repr(C)]
+#[derive(Default)]
 pub struct GraphwarEventHandler {
-    /// 事件名（`0x3d38f0` 那张表里的 72 个之一）→ 订阅者个数。
-    subscribers: HashMap<&'static str, usize>,
-    /// 已经投递给本地订阅者的事件（观测点；按投递顺序）。
-    delivered: Vec<Event>,
-    /// [`Self::process_events`] 被调过几次（观测点）。
-    pumps: i64,
+    queue: Rc<RefCell<GraphwarEventQueue>>,
+    subscribers: HashMap<u64, Subscribers>,
+}
+
+impl std::fmt::Debug for GraphwarEventHandler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GraphwarEventHandler")
+            .field("subscribers", &self.subscribers())
+            .finish_non_exhaustive()
+    }
 }
 
 impl GraphwarEventHandler {
-    /// 空表（原版构造点内联在 `GraphwarBackend` 的 `new` 里，没有独立符号）。
+    /// 独立探针使用私有空队列。实际客户端和服务端使用共享队列。
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 原版 `subscribe_to_event`（x86 **`0x3d38f0`**）：登记一个订阅。
-    ///
-    /// 名字必须是 [`DISPATCH_NAME_TAGS`] 里那 72 个之一（`0x3d38f0` 就是那张"比名字 →
-    /// `mov $N,%ebx`"的表，两道自校验 72/72、17/17）；不在表里的名字**返回 `false`**
-    /// （原版走 `len - 10` 跳表 `0x1be9c8` + 逐字节比较，落不到任何一支）。
+    pub fn with_queue(queue: Rc<RefCell<GraphwarEventQueue>>) -> Self {
+        Self { queue, subscribers: HashMap::new() }
+    }
+
+    /// 兼容只登记订阅名的探针及尚在事件泵外消费的模块。
     pub fn subscribe_to_event(&mut self, name: &str) -> bool {
-        // 0x3d38f0 — 名字命中 72 条表里的一条就登记；未命中不登记
-        match DISPATCH_NAME_TAGS.iter().find(|(n, _)| *n == name) {
-            Some((n, _)) => {
-                *self.subscribers.entry(n).or_insert(0) += 1;
-                true
-            }
-            None => false,
-        }
+        self.subscribe_to_payload(name, |_| {})
     }
 
-    /// 原版 `process_events`（x86 **`0x3d3630`**）：把队列里的事件投给订阅者。
-    ///
-    /// 已观测到的两条语义（**观测**，`0x3d3630` 只有 1 个 Location 锚 `:467`）：
-    /// **按名字查订阅表**、没人订阅的丢掉；投递顺序 = 队列顺序。
-    ///
-    /// 入参是本帧从队列里取走的那批事件（原版在体内调 `GraphwarEventQueue::send_buffer`；
-    /// 本层把"取走"留给调用方，因为队列句柄不在本对象上——**我方接线**，照实登记）。
-    /// 返回值 = 这一次真正投递出去的事件（按队列顺序）。
-    pub fn process_events(&mut self, drained: Vec<Event>) -> Vec<Event> {
-        // 0x3d3630 — 按名字查订阅表 → 有人订阅才投递（无人订阅的丢）
-        self.pumps += 1;
-        let mut out = Vec::new();
-        for ev in drained {
-            let subscribed = dispatch_name(ev).is_some_and(|n| self.subscribers.contains_key(n));
+    /// Linux 0x3d38f0 的登记路径。未识别的名字返回 false 是兼容接口的约定。
+    pub fn subscribe_to_payload(
+        &mut self,
+        name: &str,
+        callback: impl FnMut(&QueuedEvent) + 'static,
+    ) -> bool {
+        let Some(event) = Event::from_dispatch_name(name) else {
+            return false;
+        };
+        let callbacks = self.subscribers.entry(u64::from(event.wire_tag())).or_default();
+        let id = NEXT_SUBSCRIPTION_ID.fetch_add(1, Ordering::Relaxed);
+        callbacks.insert(id, Box::new(callback));
+        true
+    }
+
+    /// 0x3d3770..0x3d38a4 的单次迭代。先结束队列的写借用，回调可以向同一队列追加。
+    /// 将已派发的事件一并交给仍显式消费事件的客户端或服务端。
+    pub(crate) fn process_next_event(&mut self) -> Option<(QueuedEvent, bool)> {
+        let entry = self.queue.borrow_mut().pop_entry()?;
+        let Some(callbacks) = self.subscribers.get_mut(&u64::from(entry.wire_tag())) else {
+            return Some((entry, false));
+        };
+        if entry.has_payload() {
+            for callback in callbacks.values_mut() {
+                callback(&entry);
+            }
+        }
+        Some((entry, true))
+    }
+
+    /// 原版 0x3d3630 持续泵送至主队列为空，不动暂存缓冲。
+    /// 返回的 tag 列表仅供 KernelBus 观测，每条命中事件计一次。
+    pub fn process_events(&mut self) -> Vec<Event> {
+        let mut delivered = Vec::new();
+        while let Some((entry, subscribed)) = self.process_next_event() {
             if subscribed {
-                self.delivered.push(ev);
-                out.push(ev);
+                delivered.push(entry.event());
             }
         }
-        out
+        delivered
     }
 
-    /// 某个事件名上挂了几个订阅者（原版没有这个 getter；验收用）。
+    /// 以下是探针查询，不参与派发。
     pub fn subscriber_count(&self, name: &str) -> usize {
-        self.subscribers.get(name).copied().unwrap_or(0)
+        Event::from_dispatch_name(name)
+            .and_then(|event| self.subscribers.get(&u64::from(event.wire_tag())))
+            .map_or(0, Subscribers::len)
     }
 
-    /// 订阅表原样给出（`(名字, 个数)`，按名字排序 —— `HashMap` 序不可依赖）。
     pub fn subscribers(&self) -> Vec<(&'static str, usize)> {
-        let mut out: Vec<(&'static str, usize)> =
-            self.subscribers.iter().map(|(k, v)| (*k, *v)).collect();
-        out.sort_unstable_by_key(|(k, _)| *k);
+        let mut out: Vec<_> = DISPATCH_NAME_TAGS.iter().filter_map(|&(name, event)| {
+            let callbacks = self.subscribers.get(&u64::from(event.wire_tag()))?;
+            Some((name, callbacks.len()))
+        }).collect();
+        out.sort_unstable_by_key(|(name, _)| *name);
         out
-    }
-
-    /// 已投递事件（按投递顺序）。
-    pub fn delivered(&self) -> &[Event] {
-        &self.delivered
-    }
-
-    /// [`Self::process_events`] 被调过几次。
-    pub fn pumps(&self) -> i64 {
-        self.pumps
     }
 }
 
-/// 事件 → [`DISPATCH_NAME_TAGS`] 里的派发名（没有名字的两条 = `GameHeartbeat` / `VersionInfo`）。
-///
-/// 这是 `0x3d38f0` 那张表的**反向索引**（`process_events` 用它把事件对到订阅表），
-/// 档位 **推断**：原版 `process_events` 是不是这么反查的，没有逐条指令证据（见模块文档 §2b）。
+/// 仅用于展示派发名。事件泵直接按判别值查表。
 pub fn dispatch_name(event: Event) -> Option<&'static str> {
     DISPATCH_NAME_TAGS.iter().find(|(_, e)| *e == event).map(|(name, _)| *name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{offset_of, size_of};
+
+    #[test]
+    fn handler_and_subscription_bucket_layout() {
+        assert_eq!(size_of::<GraphwarEventHandler>(), 56);
+        assert_eq!(offset_of!(GraphwarEventHandler, queue), 0);
+        assert_eq!(offset_of!(GraphwarEventHandler, subscribers), 8);
+        assert_eq!(size_of::<(u64, Subscribers)>(), 56);
+        assert_eq!(size_of::<(u32, PayloadCallback)>(), 24);
+    }
+
+    #[test]
+    fn callback_can_append_behind_pending_events_in_the_same_pump() {
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
+        let logs = [Rc::new(RefCell::new(Vec::new())), Rc::new(RefCell::new(Vec::new()))];
+        for (index, log) in logs.iter().enumerate() {
+            let log = Rc::clone(log);
+            let queue = Rc::clone(&queue);
+            assert!(handler.subscribe_to_payload("tick_event", move |entry| {
+                let QueuedEvent::TickEvent { current_tick } = *entry else {
+                    panic!("wrong tag or no payload");
+                };
+                log.borrow_mut().push(current_tick);
+                if index == 0 && current_tick == 1 {
+                    queue.borrow_mut().add_payload_event(QueuedEvent::TickEvent { current_tick: 3 });
+                }
+            }));
+        }
+        for current_tick in [1, 2] {
+            queue.borrow_mut().add_payload_event(QueuedEvent::TickEvent { current_tick });
+        }
+        queue.borrow_mut().add_event(Event::TickEvent);
+        queue.borrow_mut().add_payload_event(QueuedEvent::TickRequest);
+        assert_eq!(handler.process_events(), [Event::TickEvent; 4]);
+        for log in logs {
+            assert_eq!(*log.borrow(), [1, 2, 3]);
+        }
+        assert!(queue.borrow().is_empty());
+    }
 }

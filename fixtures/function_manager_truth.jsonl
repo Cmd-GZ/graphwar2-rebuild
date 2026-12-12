@@ -1,0 +1,81 @@
+{"do":["active",367951,7],"state":null,"queue":[],"staged":[],"at_publish":null}
+{"do":["points",367951,[[0,1]]],"state":null,"queue":[],"staged":[],"at_publish":null}
+{"do":["sample",367951,38877],"visible":[],"revealing":[],"fade_bits":4607182418800017408}
+{"do":["set",367951,38877,"sin(x)",null],"state":{"text":"sin(x)","corrected":null,"tokens":[],"points":null,"updated":38877,"active":null},"queue":[[35,367951,"sin(x)",null]],"staged":[],"at_publish":{"points":null,"active":null,"updated":38877}}
+{"do":["fire",367951],"state":{"text":"sin(x)","corrected":null,"tokens":[],"points":null,"updated":38877,"active":null},"queue":[[35,367951,"sin(x)",null],[33,367951]],"staged":[],"at_publish":null}
+{"do":["set",367951,38877,"sin(x)","sin(x) - 6.101"],"state":{"text":"sin(x)","corrected":"sin(x) - 6.101","tokens":[[4,0],[14,0],[0,0],[17,4618555133759034753]],"points":null,"updated":38877,"active":null},"queue":[[35,367951,"sin(x)",null],[33,367951],[35,367951,"sin(x)","sin(x) - 6.101"]],"staged":[],"at_publish":{"points":null,"active":null,"updated":38877}}
+{"do":["points",367951,[[14.559477538378344,-7.013599396921556],[11.0,-9.0],[8.746977538378527,-8.0]]],"state":{"text":"sin(x)","corrected":"sin(x) - 6.101","tokens":[[4,0],[14,0],[0,0],[17,4618555133759034753]],"points":[[14.559477538378344,-7.013599396921556],[11.0,-9.0],[8.746977538378527,-8.0]],"updated":38877,"active":null},"queue":[[35,367951,"sin(x)",null],[33,367951],[35,367951,"sin(x)","sin(x) - 6.101"],[37,367951,14.559477538378344,-7.013599396921556,8.746977538378527]],"staged":[],"at_publish":{"points":null,"active":null,"updated":38877}}
+{"do":["active",367951,38991],"state":{"text":"sin(x)","corrected":"sin(x) - 6.101","tokens":[[4,0],[14,0],[0,0],[17,4618555133759034753]],"points":[[14.559477538378344,-7.013599396921556],[11.0,-9.0],[8.746977538378527,-8.0]],"updated":38877,"active":38991},"queue":[[35,367951,"sin(x)",null],[33,367951],[35,367951,"sin(x)","sin(x) - 6.101"],[37,367951,14.559477538378344,-7.013599396921556,8.746977538378527],[36,367951,38991]],"staged":[],"at_publish":{"points":[[14.559477538378344,-7.013599396921556],[11.0,-9.0],[8.746977538378527,-8.0]],"active":38991,"updated":38877}}
+{"do":["pump"],"appended":[["sin(x) - 6.101",367950,367951]]}
+{"do":["sample",367951,38990],"visible":[],"revealing":[],"fade_bits":4607182418800017408}
+{"do":["sample",367951,38991],"visible":[],"revealing":[],"fade_bits":4607182418800017408}
+{"do":["sample",367951,38992],"visible":[367951],"revealing":[],"fade_bits":4607032298812438391}
+{"do":["sample",367951,38993],"visible":[367951],"revealing":[],"fade_bits":4606882178824859375}
+{"do":["sample",367951,39050],"visible":[367951],"revealing":[],"fade_bits":4580461061010952480}
+{"do":["sample",367951,39051],"visible":[367951],"revealing":[],"fade_bits":0}
+{"do":["sample",367951,39052],"visible":[],"revealing":[],"fade_bits":0}
+{"do":["sample",367951,143204568],"visible":[367951],"revealing":[],"fade_bits":0}
+{"do":["sample",367951,2147522639],"visible":[367951],"revealing":[367951],"fade_bits":0}
+{"do":["points",367951,[[-0.0,3.0]]],"state":{"text":"sin(x)","corrected":"sin(x) - 6.101","tokens":[[4,0],[14,0],[0,0],[17,4618555133759034753]],"points":[[-0.0,3.0]],"updated":38877,"active":38991},"queue":[[37,367951,-0.0,3.0,-0.0]],"staged":[],"at_publish":{"points":[[14.559477538378344,-7.013599396921556],[11.0,-9.0],[8.746977538378527,-8.0]],"active":38991,"updated":38877}}
+{"do":["points",367951,[]],"state":{"text":"sin(x)","corrected":"sin(x) - 6.101","tokens":[[4,0],[14,0],[0,0],[17,4618555133759034753]],"points":[],"updated":38877,"active":38991},"queue":[[37,367951,-0.0,3.0,-0.0]],"staged":[],"at_publish":null}
+{"do":["sample",367951,38992],"visible":[367951],"revealing":[],"fade_bits":4607032298812438391}
+{"do":["points",367951,null],"state":{"text":"sin(x)","corrected":"sin(x) - 6.101","tokens":[[4,0],[14,0],[0,0],[17,4618555133759034753]],"points":null,"updated":38877,"active":38991},"queue":[[37,367951,-0.0,3.0,-0.0]],"staged":[],"at_publish":null}
+{"do":["sample",367951,38992],"visible":[],"revealing":[],"fade_bits":4607182418800017408}
+{"do":["active",367951,null],"state":{"text":"sin(x)","corrected":"sin(x) - 6.101","tokens":[[4,0],[14,0],[0,0],[17,4618555133759034753]],"points":null,"updated":38877,"active":null},"queue":[[37,367951,-0.0,3.0,-0.0]],"staged":[],"at_publish":null}
+{"do":["active",367951,0],"state":{"text":"sin(x)","corrected":"sin(x) - 6.101","tokens":[[4,0],[14,0],[0,0],[17,4618555133759034753]],"points":null,"updated":38877,"active":0},"queue":[[37,367951,-0.0,3.0,-0.0],[36,367951,0]],"staged":[],"at_publish":{"points":null,"active":0,"updated":38877}}
+{"do":["points",367951,[[0,0],[1,-1],[2,-2],[3,-3],[4,-4],[5,-5],[6,-6],[7,-7],[8,-8],[9,-9],[10,-10],[11,-11],[12,-12],[13,-13],[14,-14],[15,-15],[16,-16],[17,-17],[18,-18],[19,-19],[20,-20],[21,-21],[22,-22],[23,-23],[24,-24],[25,-25],[26,-26],[27,-27],[28,-28],[29,-29],[30,-30]]],"state":{"text":"sin(x)","corrected":"sin(x) - 6.101","tokens":[[4,0],[14,0],[0,0],[17,4618555133759034753]],"points":[[0.0,0.0],[1.0,-1.0],[2.0,-2.0],[3.0,-3.0],[4.0,-4.0],[5.0,-5.0],[6.0,-6.0],[7.0,-7.0],[8.0,-8.0],[9.0,-9.0],[10.0,-10.0],[11.0,-11.0],[12.0,-12.0],[13.0,-13.0],[14.0,-14.0],[15.0,-15.0],[16.0,-16.0],[17.0,-17.0],[18.0,-18.0],[19.0,-19.0],[20.0,-20.0],[21.0,-21.0],[22.0,-22.0],[23.0,-23.0],[24.0,-24.0],[25.0,-25.0],[26.0,-26.0],[27.0,-27.0],[28.0,-28.0],[29.0,-29.0],[30.0,-30.0]],"updated":38877,"active":0},"queue":[[37,367951,-0.0,3.0,-0.0],[36,367951,0],[37,367951,0.0,0.0,30.0]],"staged":[],"at_publish":{"points":null,"active":0,"updated":38877}}
+{"do":["pump"],"appended":[]}
+{"do":["sample",367951,0],"visible":[],"revealing":[],"fade_bits":4607182418800017408}
+{"do":["sample",367951,1],"visible":[367951],"revealing":[367951],"fade_bits":4607182418800017408}
+{"do":["sample",367951,2],"visible":[367951],"revealing":[],"fade_bits":4607032298812438391}
+{"do":["sample",367951,60],"visible":[367951],"revealing":[],"fade_bits":4580461061010952480}
+{"do":["sample",367951,61],"visible":[367951],"revealing":[],"fade_bits":0}
+{"do":["sample",367951,143165577],"visible":[367951],"revealing":[367951],"fade_bits":0}
+{"do":["sample",367951,2147483648],"visible":[367951],"revealing":[367951],"fade_bits":0}
+{"do":["sample",367951,4294967295],"visible":[],"revealing":[],"fade_bits":0}
+{"do":["set",42,11,"other",null],"state":{"text":"other","corrected":null,"tokens":[],"points":null,"updated":11,"active":null},"queue":[[35,42,"other",null]],"staged":[],"at_publish":{"points":null,"active":null,"updated":11}}
+{"do":["active",42,0],"state":{"text":"other","corrected":null,"tokens":[],"points":null,"updated":11,"active":0},"queue":[[35,42,"other",null],[36,42,0]],"staged":[],"at_publish":{"points":null,"active":0,"updated":11}}
+{"do":["points",42,[[0.0,1.0],[0.5,1.0],[1.0,1.0],[1.5,1.0],[2.0,1.0],[2.5,1.0],[3.0,1.0],[3.5,1.0],[4.0,1.0],[4.5,1.0],[5.0,1.0],[5.5,1.0],[6.0,1.0],[6.5,1.0],[7.0,1.0],[7.5,1.0],[8.0,1.0],[8.5,1.0],[9.0,1.0],[9.5,1.0],[10.0,1.0],[10.5,1.0],[11.0,1.0],[11.5,1.0],[12.0,1.0],[12.5,1.0],[13.0,1.0],[13.5,1.0],[14.0,1.0],[14.5,1.0]]],"state":{"text":"other","corrected":null,"tokens":[],"points":[[0.0,1.0],[0.5,1.0],[1.0,1.0],[1.5,1.0],[2.0,1.0],[2.5,1.0],[3.0,1.0],[3.5,1.0],[4.0,1.0],[4.5,1.0],[5.0,1.0],[5.5,1.0],[6.0,1.0],[6.5,1.0],[7.0,1.0],[7.5,1.0],[8.0,1.0],[8.5,1.0],[9.0,1.0],[9.5,1.0],[10.0,1.0],[10.5,1.0],[11.0,1.0],[11.5,1.0],[12.0,1.0],[12.5,1.0],[13.0,1.0],[13.5,1.0],[14.0,1.0],[14.5,1.0]],"updated":11,"active":0},"queue":[[35,42,"other",null],[36,42,0],[37,42,0.0,1.0,14.5]],"staged":[],"at_publish":{"points":null,"active":0,"updated":11}}
+{"do":["set",7,11,"other",null],"state":{"text":"other","corrected":null,"tokens":[],"points":null,"updated":11,"active":null},"queue":[[35,42,"other",null],[36,42,0],[37,42,0.0,1.0,14.5],[35,7,"other",null]],"staged":[],"at_publish":{"points":null,"active":null,"updated":11}}
+{"do":["points",7,[[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0]]],"state":{"text":"other","corrected":null,"tokens":[],"points":[[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0]],"updated":11,"active":null},"queue":[[35,42,"other",null],[36,42,0],[37,42,0.0,1.0,14.5],[35,7,"other",null],[37,7,0.5,1.0,0.5]],"staged":[],"at_publish":{"points":null,"active":null,"updated":11}}
+{"do":["active",7,0],"state":{"text":"other","corrected":null,"tokens":[],"points":[[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0]],"updated":11,"active":0},"queue":[[35,42,"other",null],[36,42,0],[37,42,0.0,1.0,14.5],[35,7,"other",null],[37,7,0.5,1.0,0.5],[36,7,0]],"staged":[],"at_publish":{"points":[[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0],[0.5,1.0]],"active":0,"updated":11}}
+{"do":["active",39,0],"state":null,"queue":[[35,42,"other",null],[36,42,0],[37,42,0.0,1.0,14.5],[35,7,"other",null],[37,7,0.5,1.0,0.5],[36,7,0]],"staged":[],"at_publish":null}
+{"do":["points",39,[[2.5,3.5]]],"state":null,"queue":[[35,42,"other",null],[36,42,0],[37,42,0.0,1.0,14.5],[35,7,"other",null],[37,7,0.5,1.0,0.5],[36,7,0]],"staged":[],"at_publish":null}
+{"do":["sample",42,1],"visible":[7,42,367951],"revealing":[7,367951],"fade_bits":4607182418800017408}
+{"do":["sample",7,1],"visible":[7,42,367951],"revealing":[7,367951],"fade_bits":4607182418800017408}
+{"do":["sample",42,2],"visible":[7,42,367951],"revealing":[],"fade_bits":4607032298812438391}
+{"do":["sample",7,2],"visible":[7,42,367951],"revealing":[],"fade_bits":4607032298812438391}
+{"do":["sample",42,60],"visible":[7,42,367951],"revealing":[],"fade_bits":4580461061010952480}
+{"do":["sample",7,60],"visible":[7,42,367951],"revealing":[],"fade_bits":4580461061010952480}
+{"do":["sample",42,61],"visible":[7,367951],"revealing":[],"fade_bits":0}
+{"do":["sample",7,61],"visible":[7,367951],"revealing":[],"fade_bits":0}
+{"do":["sample",42,62],"visible":[],"revealing":[],"fade_bits":0}
+{"do":["sample",7,62],"visible":[],"revealing":[],"fade_bits":0}
+{"do":["pump"],"appended":[]}
+{"do":["set",367951,40000,""," + 3.333"],"state":{"text":"","corrected":" + 3.333","tokens":[[3,0],[17,0],[17,4614687667579030340]],"points":null,"updated":40000,"active":null},"queue":[[35,367951,""," + 3.333"]],"staged":[],"at_publish":{"points":null,"active":null,"updated":40000}}
+{"do":["set",367951,40001,"",""],"state":{"text":"","corrected":"","tokens":[],"points":null,"updated":40001,"active":null},"queue":[[35,367951,""," + 3.333"],[35,367951,"",""]],"staged":[],"at_publish":{"points":null,"active":null,"updated":40001}}
+{"do":["set",367951,40002,"x",""],"state":{"text":"x","corrected":"","tokens":[],"points":null,"updated":40002,"active":null},"queue":[[35,367951,""," + 3.333"],[35,367951,"",""],[35,367951,"x",""]],"staged":[],"at_publish":{"points":null,"active":null,"updated":40002}}
+{"do":["set",367951,40003,"x","x"],"state":{"text":"x","corrected":"x","tokens":[[0,0]],"points":null,"updated":40003,"active":null},"queue":[[35,367951,""," + 3.333"],[35,367951,"",""],[35,367951,"x",""],[35,367951,"x","x"]],"staged":[],"at_publish":{"points":null,"active":null,"updated":40003}}
+{"do":["set",367951,40004,"x","x"],"state":{"text":"x","corrected":"x","tokens":[[0,0]],"points":null,"updated":40004,"active":null},"queue":[[35,367951,""," + 3.333"],[35,367951,"",""],[35,367951,"x",""],[35,367951,"x","x"],[35,367951,"x","x"]],"staged":[],"at_publish":{"points":null,"active":null,"updated":40004}}
+{"do":["set",367951,40005,"x",null],"state":{"text":"x","corrected":null,"tokens":[],"points":null,"updated":40005,"active":null},"queue":[[35,367951,""," + 3.333"],[35,367951,"",""],[35,367951,"x",""],[35,367951,"x","x"],[35,367951,"x","x"],[35,367951,"x",null]],"staged":[],"at_publish":{"points":null,"active":null,"updated":40005}}
+{"do":["pump"],"appended":[[" + 3.333",367950,367951],["",367950,367951],["",367950,367951],["x",367950,367951],["x",367950,367951]]}
+{"do":["pump"],"appended":[]}
+{"do":["set",4294967295,4294967295,"other","x+1"],"state":{"text":"other","corrected":"x+1","tokens":[[3,0],[0,0],[17,4607182418800017408]],"points":null,"updated":4294967295,"active":null},"queue":[[35,4294967295,"other","x+1"]],"staged":[],"at_publish":{"points":null,"active":null,"updated":4294967295}}
+{"do":["points",4294967295,[[1.0,2.0]]],"state":{"text":"other","corrected":"x+1","tokens":[[3,0],[0,0],[17,4607182418800017408]],"points":[[1.0,2.0]],"updated":4294967295,"active":null},"queue":[[35,4294967295,"other","x+1"],[37,4294967295,1.0,2.0,1.0]],"staged":[],"at_publish":{"points":null,"active":null,"updated":4294967295}}
+{"do":["active",4294967295,4294967295],"state":{"text":"other","corrected":"x+1","tokens":[[3,0],[0,0],[17,4607182418800017408]],"points":[[1.0,2.0]],"updated":4294967295,"active":4294967295},"queue":[[35,4294967295,"other","x+1"],[37,4294967295,1.0,2.0,1.0],[36,4294967295,4294967295]],"staged":[],"at_publish":{"points":[[1.0,2.0]],"active":4294967295,"updated":4294967295}}
+{"do":["sample",4294967295,0],"visible":[],"revealing":[],"fade_bits":4607182418800017408}
+{"do":["sample",4294967295,4294967295],"visible":[],"revealing":[],"fade_bits":4607182418800017408}
+{"do":["pump"],"appended":[]}
+{"do":["buffer",true]}
+{"do":["set",367951,12,"π","2*x"],"state":{"text":"π","corrected":"2*x","tokens":[[6,0],[17,4611686018427387904],[0,0]],"points":null,"updated":12,"active":null},"queue":[],"staged":[[35,367951,"π","2*x"]],"at_publish":{"points":null,"active":null,"updated":12}}
+{"do":["points",367951,[[1.5,-0.5],[2.5,0.5]]],"state":{"text":"π","corrected":"2*x","tokens":[[6,0],[17,4611686018427387904],[0,0]],"points":[[1.5,-0.5],[2.5,0.5]],"updated":12,"active":null},"queue":[],"staged":[[35,367951,"π","2*x"],[37,367951,1.5,-0.5,2.5]],"at_publish":{"points":null,"active":null,"updated":12}}
+{"do":["active",367951,23],"state":{"text":"π","corrected":"2*x","tokens":[[6,0],[17,4611686018427387904],[0,0]],"points":[[1.5,-0.5],[2.5,0.5]],"updated":12,"active":23},"queue":[],"staged":[[35,367951,"π","2*x"],[37,367951,1.5,-0.5,2.5],[36,367951,23]],"at_publish":{"points":[[1.5,-0.5],[2.5,0.5]],"active":23,"updated":12}}
+{"do":["pump"],"appended":[]}
+{"do":["send_buffer"],"queue":[[35,367951,"π","2*x"],[37,367951,1.5,-0.5,2.5],[36,367951,23]],"staged":[],"buffering":true}
+{"do":["send_buffer"],"queue":[[35,367951,"π","2*x"],[37,367951,1.5,-0.5,2.5],[36,367951,23]],"staged":[],"buffering":true}
+{"do":["set",367951,13,"π","x/2"],"state":{"text":"π","corrected":"x/2","tokens":[[7,0],[0,0],[17,4611686018427387904]],"points":null,"updated":13,"active":null},"queue":[[35,367951,"π","2*x"],[37,367951,1.5,-0.5,2.5],[36,367951,23]],"staged":[[35,367951,"π","x/2"]],"at_publish":{"points":null,"active":null,"updated":13}}
+{"do":["pump"],"appended":[["2*x",367950,367951]]}
+{"do":["buffer",false]}
+{"do":["set",367951,14,"π","x+1"],"state":{"text":"π","corrected":"x+1","tokens":[[3,0],[0,0],[17,4607182418800017408]],"points":null,"updated":14,"active":null},"queue":[[35,367951,"π","x+1"]],"staged":[[35,367951,"π","x/2"]],"at_publish":{"points":null,"active":null,"updated":14}}
+{"do":["send_buffer"],"queue":[[35,367951,"π","x+1"],[35,367951,"π","x/2"]],"staged":[],"buffering":false}
+{"do":["pump"],"appended":[["x+1",367950,367951],["x/2",367950,367951]]}

@@ -65,7 +65,7 @@
 ## 4. 不阻塞升档的零星遗留项
 
 1. **`GraphwarComputerPlayerManager` 细节**：`handle_tick` 线程收尾段的逐句指令语义，以及 `computer_function_thread` 的 x86 精确地址（当前按区间夹逼推断为 `0x47a300`）〔推断 / 未知〕。
-2. **`GraphwarFunctionManager` 发布链边界复核**：`set_function` / `set_function_points` / `set_function_active_tick` 已向共享队列写入 tag 35/37/36 的完整载荷，`tests/remote_manager_wiring.rs` 已断言三类队列事件。后续应复核原版函数身份、条件分支与总线传播等价性，以及旧槽位验收是否需要更新；不再以“没有发方向实现”为前提重复补代码。
+2. **`GraphwarFunctionManager` 的发布与派发**。〔观测〕已执行 Linux 七个方法及淡出、暂存刷新、历史订阅与处理器，确认 35/36/37 载荷及写表先后。原版地址、替身范围与复算命令见 [06-verification.md](06-verification.md) §10。其余管理器的订阅迁移与并发顺序需逐条核验。
 3. **`fixtures/name_to_addr.tsv` 两处旧条目待更新**：`graphwar_name_manager::new`（真值 `0x519100`）与 `function_history_recorder::new`（真值 `0x3f10a0`）在旧表中仍标歧义/未知。
 
 （注：原第 1 项 `FunctionHistoryRecorder` 消费点已随 [`CONFLICTS.md`](CONFLICTS.md) C-07 闭环——唯一消费端为 `GraphwarPlayScreenControl::process` `0x3dcbb0` 内的 `ViewFunctionsLabel` 逆序遍历，`GraphwarFunctionInput` 零上下键与零 `FunctionHistoryRecorder` 引用〔逐位〕。）

@@ -249,3 +249,66 @@ fn draw_frame_gating() {
         Frame::Drawing(_)
     ));
 }
+
+/// Linux 0x4d8100 的实参按位比对。4 个异常用例只检查原始 Location，
+/// Godot 的父节点与类型转换由引擎接管，Unicorn 里用模拟句柄。
+#[test]
+fn linux_draw_arguments_and_stop_write() {
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct Case {
+        elapsed_ns: Option<u64>,
+        window_width: i32,
+        global_x: f32,
+        p: (f32, f32),
+        s: (f32, f32),
+        panic: Option<(u32, u32)>,
+        arcs: Vec<[u32; 12]>,
+        stopped: bool,
+    }
+
+    let mut locations = Vec::new();
+    let mut frames = 0;
+    for (idx, line) in include_str!("../fixtures/long_press_truth.jsonl").lines().enumerate() {
+        let case: Case = serde_json::from_str(line).unwrap();
+        if let Some(loc) = case.panic {
+            locations.push(loc);
+            assert!(case.arcs.is_empty() && !case.stopped);
+            continue;
+        }
+        let geometry = geometry(case.p, case.s, case.window_width, case.global_x);
+        let start = case.elapsed_ns.map_or(SpinState::STOPPED, |_| SpinState::started(15, 789));
+        let now = std::time::Duration::from_nanos(case.elapsed_ns.unwrap_or(0) + 789);
+        let frame = draw_frame(start, 15 + now.as_secs(), now.subsec_nanos(), geometry);
+        assert_eq!(case.stopped, !matches!(frame, Frame::Drawing(_)), "case {idx}");
+        let plan = match frame {
+            Frame::Idle => {
+                assert!(case.arcs.is_empty());
+                continue;
+            }
+            Frame::Drawing(plan) | Frame::Finished(plan) => plan,
+        };
+        frames += 1;
+        assert_eq!(case.arcs.len(), 2);
+        for (call, expected) in plan.iter().zip(case.arcs) {
+            let c = call.color;
+            let words = [
+                call.xmm0.to_bits(), call.xmm1.to_bits(), call.xmm2.to_bits(),
+                call.xmm3.to_bits(), call.xmm4.to_bits(), call.xmm5.to_bits(),
+                c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits(),
+                call.esi, call.ecx,
+            ];
+            for (arg, (actual, want)) in words.into_iter().zip(expected).enumerate() {
+                // 原版零高度触发 0/0。NaN 的符号与载荷在 Rust 中未指定。
+                if (3..=4).contains(&arg) && f32::from_bits(want).is_nan() {
+                    assert!(f32::from_bits(actual).is_nan(), "case {idx}, arg {arg}");
+                } else {
+                    assert_eq!(actual, want, "case {idx}, arg {arg}");
+                }
+            }
+        }
+    }
+    assert_eq!(frames, 21);
+    assert_eq!(locations, vec![(52, 55), (52, 86), (53, 56), (53, 87)]);
+}

@@ -20,6 +20,7 @@ use gw2_rebuild::graphwar_game_state_manager::{ManagerBytes, ShotResult};
 use gw2_rebuild::graphwar_life_manager::{LifeState, Status};
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
+use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_obstacle_manager::ObstacleTable;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_shot_calculator::settle::{self, Hit, Target};
@@ -419,6 +420,7 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     life.set(20, Status::Alive, None);
     life.set(30, Status::Alive, None);
 
+    container.borrow_mut().add_module(Rc::new(RefCell::new(GraphwarTickHandler::new(0, 0))));
     let functions = GraphwarFunctionManager::new(Rc::clone(&queue), Rc::downgrade(&container));
     functions.borrow_mut().set_function(10, "0.00", Some("0.00 + 0.000"));
     functions.borrow_mut().set_function(20, "0.00", Some("0.00 + 4.000"));

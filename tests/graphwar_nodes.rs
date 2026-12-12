@@ -4,20 +4,18 @@
 //! 每一条右侧的真值都能指到反汇编地址 / arm64 符号名，出处见
 //! `src/graphwar_nodes.rs` 的文档注释与 `docs/16-client.md` §28。
 //!
-//! 引入方式用 `#[path]`：本模块当前**未**在 `src/lib.rs` 注册（`pub mod` 由合并方统一加），
-//! 所以集成测试直接引源文件——这样在注册之前也能跑，注册之后也不会重复定义。
-//! 同一手法在 `tests/half_step.rs` 里已有先例。
+//! `tools/graphwar_nodes_oracle.py --check --library client/libgw2_rebuild.so`
+//! 还会比较调试构建中实际产生的 29 个方法与类型组合。
 
-#[path = "../src/graphwar_nodes.rs"]
-mod graphwar_nodes;
-
-use graphwar_nodes::*;
+use gw2_rebuild::graphwar_nodes::*;
+use serde_json::{json, Value};
+use std::cell::RefCell;
 
 /// 判据 1：11 个单态化 —— 数与 `coverage_matrix` 的 `orig_funcs` 相同，地址严格升序、
 /// 首尾相接（相邻入口差 ≤ 0x100，中间没有别的函数）。
 ///
 /// 二进制依据：`0x3aaea0, 0x3aafa0, 0x3ab0a0, 0x3ab190 … 0x3ab890` 这 11 个入口
-/// 在 `.eh_frame`（`tools/loc_xrefs.py` 的 FDE 表）里首尾相接，大小 0xf0–0x100。
+/// 在 `.eh_frame`（`tools/loc_xrefs.py` 的 FDE 表）里 FDE 长 226 或 249 字节，计入对齐后入口间隔为 240 或 256 字节。
 #[test]
 fn judgement_1_eleven_thunks_are_contiguous() {
     assert_eq!(GET_NODE_BY_NAME.len(), 11);
@@ -111,7 +109,7 @@ fn judgement_6_node_name_lengths() {
     }
 }
 
-/// 判据 7：`GraphwarRootNode` 是本模块最热的实参（24 个调用点里 15 个点名它）。
+/// 判据 7：`GraphwarRootNode` 是本模块最热的实参（24 个调用点均点名它）。
 #[test]
 fn judgement_7_root_node_is_the_hottest_name() {
     assert_eq!(name_len("GraphwarRootNode"), Some(16));
@@ -148,10 +146,10 @@ fn judgement_9_names_by_accessor_is_closed() {
             assert!(name_len(n).is_some(), "{n} 没登记长度");
         }
     }
-    // 已配对的实参去重后共 34 条。
+    // 已配对的固定名字去重后共 42 条。
     let uniq: std::collections::BTreeSet<&str> =
         NAMES_BY_ACCESSOR.iter().flat_map(|(_, ns)| ns.iter().copied()).collect();
-    assert_eq!(uniq.len(), 34);
+    assert_eq!(uniq.len(), NODE_NAMES.len());
 }
 
 /// 判据 10：调用点合计 80，且没有任何调用方本身就是 11 个单态化之一（不成环）。
@@ -172,6 +170,117 @@ fn judgement_10_callers_do_not_form_a_cycle() {
 #[test]
 fn judgement_11_unknowns_are_declared() {
     let u = unknowns();
-    assert_eq!(u.len(), 6);
-    assert!(u.iter().any(|s| s.contains("T 是什么类型")));
+    assert!(u.iter().any(|s| s.contains("arm64")));
+    assert!(!u.iter().any(|s| s.contains("T 是什么类型")));
+}
+
+fn address(v: &Value) -> u64 {
+    u64::from_str_radix(v.as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
+}
+
+struct ProbeNode<'a> {
+    id: u64,
+    target: &'a str,
+    visited: &'a RefCell<Vec<u64>>,
+}
+
+impl ProbeNode<'_> {
+    fn children(&self) -> &'static [u64] {
+        match self.id {
+            1 => &[2, 3, 6],
+            2 => &[4],
+            3 => &[5],
+            4 => &[7],
+            _ => &[],
+        }
+    }
+}
+
+impl SceneTree for ProbeNode<'_> {
+    fn child_count(&self) -> usize {
+        self.children().len()
+    }
+
+    fn child(&self, index: usize) -> Self {
+        let id = self.children()[index];
+        self.visited.borrow_mut().push(id);
+        Self { id, ..*self }
+    }
+
+    fn node_name(&self) -> String {
+        match self.id {
+            4 => {
+                let mut other = self.target.to_owned();
+                other.pop();
+                other.push(if self.target.is_ascii() { 'a' } else { 'α' });
+                other
+            }
+            5 => format!("{}!", self.target),
+            _ => self.target.to_owned(),
+        }
+    }
+}
+
+#[test]
+fn class_registry_and_dfs_match_the_linux_entries() {
+    let mut callers = 0;
+    let mut entries = Vec::new();
+    let rows: Vec<Value> = include_str!("../fixtures/graphwar_nodes_truth.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), GET_NODE_BY_NAME_REC.len() + 1);
+    for (i, row) in rows.iter().enumerate() {
+        let rec = address(&row["rec"]);
+        if rec == GET_NODE_BY_TYPE_REC {
+            assert_eq!(row["target"], "Button");
+        } else {
+            assert_eq!(GET_NODE_BY_NAME_REC[i], rec);
+            assert_eq!(REC_CLASSES[i], row["target"]);
+        }
+        if let Some(entry) = row.get("entry") {
+            let addr = address(entry);
+            entries.push(addr);
+            assert_eq!(accessor(addr).unwrap().tail, rec);
+            assert_eq!(row["root_panic"], json!([PANIC_ANCHOR.1, PANIC_ANCHOR.2]));
+            let mut found = Vec::new();
+            let mut owners = Vec::new();
+            for site in row["callsites"].as_array().unwrap() {
+                callers += 1;
+                owners.push(address(&site[1]));
+                if let Some(name) = site[2].as_str() {
+                    if !found.contains(&name) {
+                        found.push(name);
+                    }
+                } else {
+                    assert_eq!(site[0], "0x4189df");
+                }
+            }
+            owners.sort_unstable();
+            owners.dedup();
+            assert_eq!(owners, CALLERS.iter().find(|x| x.0 == addr).unwrap().1, "{addr:#x}");
+            assert_eq!(names_of(addr), found, "{addr:#x}");
+        }
+        for (key, accepts) in [("first", &[1, 3, 6, 7][..]), ("last", &[6][..]), ("miss", &[][..])] {
+            let seen = RefCell::new(Vec::new());
+            let casts = RefCell::new(Vec::new());
+            let target = row["fixed"].as_str().unwrap_or("目标β");
+            let tree = ProbeNode { id: 1, target, visited: &seen };
+            let check = |n: &ProbeNode<'_>| {
+                casts.borrow_mut().push(n.id);
+                accepts.contains(&n.id).then_some(n.id)
+            };
+            let result = if rec == GET_NODE_BY_TYPE_REC {
+                json!(get_node_by_type_rec(&tree, check))
+            } else {
+                json!(get_node_by_name_rec(&tree, target, check))
+            };
+            assert_eq!(row[key]["found"], result, "{rec:#x} {key}");
+            assert_eq!(row[key]["visited"], json!(seen.borrow().as_slice()));
+            assert_eq!(row[key]["cast"], json!(casts.borrow().as_slice()));
+        }
+    }
+    entries.sort_unstable();
+    assert_eq!(entries, GET_NODE_BY_NAME);
+    assert_eq!(callers, DIRECT_CALL_SITES);
 }

@@ -672,7 +672,10 @@ fn plane_draw_live_functions_comet_fade_axis_mode_and_disconnect_clear() {
     let mut host = RecordingPlaneHost::default();
     let mut plane = GraphwarPlaneCore::init(5, &mut host);
 
-    let mut func_mgr = GraphwarFunctionManager::skeleton();
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let modules = gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules(queue);
+    let functions = modules.borrow().get_module::<GraphwarFunctionManager>().unwrap();
+    let mut func_mgr = functions.borrow_mut();
     let mut soldiers = SoldierTable::new();
     let mut colors = GraphwarColorManager::new();
     let mut modes = GraphwarModeManager::new(
@@ -1310,7 +1313,10 @@ fn function_input_ready_submit_process_editable_gating_and_fx_button_sync() {
         FunctionMode::NormalFunction,
         TimeMode::Timer1m,
     );
-    let mut func_mgr = GraphwarFunctionManager::skeleton();
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let modules = gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules(queue);
+    let functions = modules.borrow().get_module::<GraphwarFunctionManager>().unwrap();
+    let mut func_mgr = functions.borrow_mut();
     func_mgr.set_function(10, "x+1", None);
     func_mgr.set_function(20, "cos(x)", None);
 

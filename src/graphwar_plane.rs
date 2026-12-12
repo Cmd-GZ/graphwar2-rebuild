@@ -1547,11 +1547,10 @@ mod node_class {
 //! 3. **画棋盘框**：`draw_set_transform` + `draw_rect`，常量全取 `graphwar_plane::BOARD_*`；
 //! 4. **喂函数曲线**（`docs/16-client.md` §41）：`draw` 末尾按
 //!    "`get_active_functions_on_tick`（`0x456df0`）给的 id → 每 tick 露 30 个点"往第 0 个
-//!    `FunctionDrawer` 里塞点（`update_function`，`0x4b69ec`）。点的**来源**
-//!    （`GraphwarFunctionManager`，原版由 `set_function_points` `0x456810` 写）还没复原
-//!    ⇒ 现在由调用方经 [`GraphwarPlane::set_function_points`] 注入。
+//!    `FunctionDrawer` 里塞点（`update_function`，`0x4b69ec`）。管理器保存点列，
+//!    本层经 [`GraphwarPlane::set_function_points`] 接收用于绘制的点列。
 //!
-//! 障碍 / 士兵**不在本文件**：它们分别归 `ObstacleDrawer` / `EntityDrawer`（都没有节点类）。
+//! 障碍 / 士兵**不在本文件**：它们分别归 `ObstacleDrawer` / `EntityDrawer`。
 //!
 //! # 与原版的差别（逐条，别当成"已复原"）
 //!
@@ -1569,18 +1568,15 @@ mod node_class {
 //! | `obstacle_partial_update_event` 的坏 tag | **`panic!()`**（消息是 `.rodata` 的 `"explicit panic"`） | **先拦**：`is_partial_update_tag` 为假就 `godot_warn!` + 返回空数组 | 原版**观测**；本类**故意不同**（panic 穿过 FFI 会 abort 整个进程） |
 //! | `update_entities` | `0x4be270`：取 `self+0xe0` 的 `EntityDrawer`，写其 `+0x108` = 1（置脏） | [`PlaneIntent::update_entities`]：返回应置脏的绘制器 id；本类还没有把它接到 `EntityDrawer` 节点 | **观测**（逐指令）；接线**未做** |
 //! | `clear_state` | 方法存在（`0x4bded0`），语义未解 | **不实现**（`UNKNOWNS` 第 4 条：引用 `EntityDrawer` / `EffectDrawer` 类名的用途未知） | **未知** |
-//! | 曲线的点从哪来 | `GraphwarFunctionManager` 里存的采样点（bucket+0x58/+0x60），由 `set_function_points`（`0x456810`）写入 | **本类自己存一份**（`FunctionEntry`）+ 调用方注入；那个模块还没有 `src/` 文件 | 原版**观测**；存储是**替身**（§41.4） |
+//! | 曲线的点从哪来 | `GraphwarFunctionManager` 里存的采样点（bucket+0x58/+0x60），由 `set_function_points`（`0x456810`）写入 | 本类持有供绘制的 `FunctionEntry` 副本 | **观测**；副本是绑定层接线 |
 //! | 曲线的上场速率 | `new_len = min(len, trunc(30*(fractional_tick - active_tick)))`，`30.0` = `.rodata 0x19ef90` | 同（[`revealed_points`]） | **逐位**（常量）/ **观测**（算式） |
 //! | tick 从哪来 | 每帧从 `GraphwarTickHandler` 读：u32 tick（`0x4b6317` 的 `mov 0x58(%rbp),%ebx`）+ `get_fractional_tick`（`0x4b631a` → `0x519530`） | **本类自己持有一个 [`GraphwarTickHandler`]**，调它的 `get_fractional_tick()`；[`GraphwarPlane::set_fractional_tick`] 只是把这台虚拟时钟摆到指定读数的**接线口** | 算式**观测**（`docs/16-client.md` §48.1）；时钟摆位是**我方接线** |
-//! | 淡出 | `update_function_fade`（`0x4b6a0e`），alpha = `get_function_fade_on_tick` 的返回 | **没接**：那个函数**没有 x86 落点**（走 GOT 槽 `0x9bbd08`），算式未知 | **未知** |
+//! | 淡出 | `update_function_fade`（`0x4b6a0e`），alpha = `get_function_fade_on_tick` 的返回 | `0x4b69fe` 经 GOT `0x9bbd08` → `0x455a40`。复用管理器的淡出算式 | **观测**；样本 alpha **逐位** |
 //! | `update_transform`（位置/宽度/缩放） | `0x4b6147`：`x = w/2`、`y = h/2`、`scale = w/50`（f32 50.0 = `.rodata 0x1b9fc8`）、`flip` = `get_team_overview` 的位组合 | **接上了**（[`GraphwarPlane::apply_update_transform`]）：最终两个分量 = `flip ? (-s,-s) : (s,-s)`，与 `draw_set_transform` 同一套 | **观测**（§48.2 逐指令） |
 //! | 棋盘内部的底色 | **不是平面画的**：`GraphwarPlane::draw` 只有空心黑框；白底在 `AxisDrawer::draw`（`0x4e069f`–`0x4e06ca`）的 `draw_rect(filled=true, (1,1,1,1))` | [`GraphwarPlane::board_fill`] 导出属性（**默认关**）：打开就照 AxisDrawer 的实参补画那块白底 | 原版**观测**；由平面代画是**我方接线**（`AxisDrawer` 节点还没实现 `draw`） |
 //! | 每帧重画的来源 | `process` 里没有 `queue_redraw` 的直接调用（未解） | `_process` 里"**还有该喂没喂的点**（应喂 > 已喂）就 `queue_redraw`"（§43 修的：原来按"应喂 < 全长"判，最后一小段永远喂不进去） | **我方选择** |
 //!
-//! ⇒ 这个类证明的是「**子节点意图 / 脏矩形 / 棋盘框常量 / 喂点路径**能真的落到引擎上」，
-//! **不是**"棋盘已经能玩"：曲线现在真的会往 `Line2D` 里长点（headless 实测点数 60→90→100），
-//! 但①点的生产者没复原（要外部注入）、②`update_transform` 没接（位置/粗细还不对）、
-//! ③障碍与士兵也没有节点。
+//! 本节描述 gdext 节点层。管理器存储和活跃谓词另见 `graphwar_function_manager` §四至六。
 //!
 //! # 怎么打开
 //!
@@ -1591,7 +1587,7 @@ mod node_class {
 //! godot --headless --path client --script res://tools/draw_classes_check.gd
 //! ```
 //!
-//! 默认**关闭**：不打开 `gdext-bindings` 时本文件整个不参与编译，crate 仍然零依赖。
+//! 不打开 `gdext-bindings` 时只编译平面逻辑，不编译本节的节点绑定。
 //!
 //! # 暴露给 GDScript 的契约
 //!
@@ -1794,7 +1790,7 @@ pub const BOARD_FILL_WIDTH: f32 = -1.0;
 /// ```
 ///
 /// ⇒ 曲线是**逐 tick 长出来**的：每 tick 补 30 个点。
-pub const REVEAL_POINTS_PER_TICK: f64 = 30.0;
+pub const REVEAL_POINTS_PER_TICK: f64 = crate::graphwar_function_manager::REVEAL_POINTS_PER_TICK as f64;
 
 /// 一条曲线"还在场"的尾巴（**观测**）：`0x3be60b` 的 `add $0x708,%edi`（= **1800**）加在
 /// `points.len()` 上，再与 `30*(tick-active_tick)` 做**无符号**比较（`0x3be611` 的 `jae`）：
@@ -1802,15 +1798,14 @@ pub const REVEAL_POINTS_PER_TICK: f64 = 30.0;
 /// ```text
 /// 3be5f6  mov %eax,%edx ; sub -0x4(%rcx),%edx   ; edx = tick - active_tick（u32）
 /// 3be5fb  jbe  skip                             ; tick <= active_tick ⇒ 不在场
-/// 3be5fd  mov -0x18(%rcx),%rdi                  ; points.len()（value+0x60）
+/// 3be5fd  mov -0x18(%rcx),%rdi                  ; points.len()（bucket+0x60）
 /// 3be601  lea (%rdx,%rdx,1),%r8d / shl $5,%edx / sub %r8d,%edx   ; edx = 30*d
 /// 3be60b  add $0x708,%edi                       ; points.len() + 1800
 /// 3be611  cmp %edi,%edx ; jae skip              ; 30*d >= len+1800 ⇒ 不在场
 /// ```
 ///
-/// ⇒ 揭示完之后再留 **1800/30 = 60 tick**（淡出窗口，`get_function_fade_on_tick` 的分子，
-/// 那个函数**没定位**，见 §41.5）。
-pub const ACTIVE_TAIL_POINTS: usize = 1800;
+/// 1800/30 = 60 tick，见 `0x455a40` 的淡出公式。
+pub const ACTIVE_TAIL_POINTS: usize = crate::graphwar_function_manager::ACTIVE_TAIL_POINTS as usize;
 
 /// 本帧该"露"几个点。逐条翻自 `0x4b67a0`–`0x4b6815`（见 [`REVEAL_POINTS_PER_TICK`]）。
 ///
@@ -1828,21 +1823,13 @@ pub fn revealed_points(fractional_tick: f64, active_tick: i64, total: usize) -> 
 /// 本帧这发还在不在场 —— `get_active_functions_on_tick`（`0x456df0`）的谓词，
 /// 逐条翻自 `0x3be5e6`–`0x3be611`（那个取值器的过滤逻辑被内联进了 `0x3be540`）。
 ///
-/// 三条同时成立才算在场：
-///
-/// 1. `value+0x70 == 1`（`0x3be5e6` 的 `cmpl $0x1,-0x8(%rbp,%rcx,1)`）—— 那个字段的**名字未知**
-///    （`FunctionState` 的哪个变体不知道），本类用"注入了点"代替；
-/// 2. `value+0x50 != i64::MIN`（`0x3be5f0` 的 `cmp %r13,-0x28(%rcx)`；`r13 = 0x8000_0000_0000_0000`）
-///    —— 某个 8 字节 `Option` 字段是 `Some`，**字段语义未知**，本类不做这个判定；
-/// 3. `active_tick < tick`（**严格**，无符号）且 `30*(tick-active_tick) < points.len() + 1800`。
+/// 管理器先判 `active_tick.is_some()`、`points.is_some()`（桶 +0x70、+0x50）。
+/// 本层只保存已有这两项的条目。Godot 整数超出 u32 范围时不参与绘制。
 pub fn is_active_function(integer_tick: i64, active_tick: i64, total: usize) -> bool {
-    if integer_tick <= active_tick {
+    let (Ok(tick), Ok(active)) = (u32::try_from(integer_tick), u32::try_from(active_tick)) else {
         return false;
-    }
-    let d = (integer_tick - active_tick) as u64;
-    // 30*d 与原版一样按 u32/无符号比；d 不会超过 i64 范围，转 u32 之前先夹一下。
-    let revealed = d.saturating_mul(REVEAL_POINTS_PER_TICK as u64);
-    revealed < (total as u64).saturating_add(ACTIVE_TAIL_POINTS as u64)
+    };
+    crate::graphwar_function_manager::is_active_on_tick(tick, active, total)
 }
 
 /// 一帧该补几个 tick（[`GraphwarPlane::drive_frame`] 的纯逻辑；定步 16_666_666 ns/tick）。
@@ -2991,13 +2978,9 @@ impl GraphwarPlane {
     ///     drawer.remove_function(id)                                  ; 0x4b6418
     /// ```
     ///
-    /// **本类做到的**：① 活跃谓词（三条里第 3 条）；② `new_len` 的算式与常量；
-    /// ③ `update_function` 的实参形状（点前缀 + 队色）；④ 不再在场的走 `remove_function`。
+    /// 本层复用管理器的活跃谓词和淡出公式（`0x455a40`），按点前缀更新，
+    /// 不再在场的条目调用 `remove_function`。
     ///
-    /// **本类做不到 / 故意没做**：
-    /// * `entry.state != 1` 与 `entry.opt != i64::MIN` 两条判定（字段语义未知，§41.5）；
-    /// * `update_function_fade`：`get_function_fade_on_tick` **没有 x86 落点**（走 GOT 槽
-    ///   `0x9bbd08`，是个方法指针调用），alpha 的算式没解出来 ⇒ 不发明；
     /// * 喂给**哪一条** `FunctionDrawer`：原版三次调用都用 `self+0x80` 那**一个**
     ///   （`0x4b6132` 的 `lea 0x80(%rax),%rdi`）⇒ 本类固定喂第 0 个子节点（"`self+0x80` 是 3 个里的
     ///   第一个"是**推断**：3 个 `Gd` 字段的排列没有直接证据）。
@@ -3081,7 +3064,7 @@ impl GraphwarPlane {
             self.function_write_total += 1;
             // **淡出**：原版紧接着就调 `get_function_fade_on_tick`（`0x4b69fe` → 槽 `0x9bbd08`
             // → `0x455a40`），把返回值当 alpha 交给 `FunctionDrawer::update_function_fade`
-            // （`0x4b6a0e` → `0x4992b0`）。算式与指令见 `graphwar_function_manager` §八。
+            // （`0x4b6a0e` → `0x4992b0`）。算式与指令见 `graphwar_function_manager` §六。
             //
             // `update_function_fade` 是 `function_drawer.rs` 里的**非 `pub`** `#[func]`
             // ⇒ 只能走动态调用（与本文件 `update_transform` 同一条路；原版本身也是
@@ -3588,6 +3571,9 @@ mod tests {
         // 空曲线也有 60 tick 的尾巴（len=0 ⇒ 只留 1800/30 = 60）。
         assert!(is_active_function(10 + 59, 10, 0));
         assert!(!is_active_function(10 + 60, 10, 0));
+        assert!(is_active_function(143_165_577, 0, 31)); // 30*d 回绕为 14
+        assert!(!is_active_function(1, -1, 31));
+        assert!(!is_active_function(1 << 32, 0, 31));
     }
 
     /// `drive_frame` 的定步逻辑（`0x519840` 的 `add $0xfe502a` = 16_666_666 ns/tick）：

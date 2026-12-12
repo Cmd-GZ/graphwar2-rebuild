@@ -468,6 +468,7 @@ fn gsm_request_update_function_matches_three_platform_binary_truth() {
 fn gsm_execute_results_matches_three_platform_binary_truth() {
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+    container.borrow_mut().add_module(Rc::new(RefCell::new(GraphwarTickHandler::new(0, 0))));
     let func_mgr = GraphwarFunctionManager::new(Rc::clone(&queue), Rc::downgrade(&container));
     let positions = GraphwarPlanePosManager::new(Rc::clone(&queue));
     let mut obstacles = ObstacleTable::new();
@@ -483,7 +484,7 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     life.set_alive(301, true);
     life.set_alive(302, true);
     entity_effects.set_entity_effect(301, EffectType::Ash);
-    let _ = queue.borrow_mut().send_buffer();
+    let _ = queue.borrow_mut().drain_tags();
 
     let mut gsm = new_gsm("Match", GameState::SynchronizingResults);
     let mut bits = ManagerBytes {

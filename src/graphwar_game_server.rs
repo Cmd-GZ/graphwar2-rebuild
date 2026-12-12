@@ -44,6 +44,7 @@
 use crate::graphwar_function_evolutionator::VarMode;
 use crate::game::{AiConfig, GraphwarGameStateManager, Match, PopScope, TurnStart};
 use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_info::GameInfo;
 use crate::graphwar_game_state_manager::ManagerBytes;
 use crate::graphwar_level_generator;
@@ -519,7 +520,6 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
     let mut at: usize = 0;
     let mut log = TurnLog::default();
     let mut started = false;
-    let mut ended = false;
     // 这条连接自报的 `connection_id`（`NewPlayerRequest` 带来）。只用来回 `PlayerInfo`，
     // 不参与任何对局状态 —— 缺省 228 是本 harness 在 `NewConnection` 里固定给的那个值。
     let mut my_connection_id: i64 = 228;
@@ -726,9 +726,6 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
                 }
             }
             "FunctionFireRequest" => {
-                if ended {
-                    continue;
-                }
                 let Some(pid) = crate::_scaffold::protocol::get_int(&frame, "player_id") else { continue };
 
                 // ---- 同时回合制：**收集阶段**（`docs/141` §1）----
@@ -828,7 +825,6 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
                 let annihilated = out.iter().any(|s| s.contains("EndingGame"));
                 send(sock, &out)?;
                 if annihilated {
-                    ended = true;
                     eprintln!("ENDED at turn {}", mref.turn_count);
                     break;
                 }
@@ -838,7 +834,6 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
                 current = adv.current;
                 if current.is_none() {
                     // 一个能开火的玩家都没有 ⇒ 无人可继续。
-                    ended = true;
                     break;
                 }
             }
@@ -1270,11 +1265,20 @@ impl GameServerData {
         state: Arc<Mutex<RoomInfoState>>,
         room_info: Arc<Mutex<GameInfo>>,
     ) -> Self {
+        Self::with_queue(modules, state, room_info, Rc::new(RefCell::new(GraphwarEventQueue::new())))
+    }
+
+    fn with_queue(
+        modules: Rc<RefCell<GraphwarModuleContainer>>,
+        state: Arc<Mutex<RoomInfoState>>,
+        room_info: Arc<Mutex<GameInfo>>,
+        queue: Rc<RefCell<GraphwarEventQueue>>,
+    ) -> Self {
         Self {
             modules,
             state,
             room_info,
-            event_handler: GraphwarEventHandler::new(),
+            event_handler: GraphwarEventHandler::with_queue(queue),
         }
     }
 
@@ -2046,7 +2050,7 @@ fn game_server_thread_inner(
     use crate::graphwar_effect_manager::GraphwarEffectManager;
     use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
     use crate::graphwar_event::{GraphwarEvent, TickReplyEvent};
-    use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+    use crate::graphwar_event_queue::QueuedEvent;
     use crate::graphwar_function_manager::GraphwarFunctionManager;
     use crate::graphwar_game_state_manager::{time_mode_turn_ticks, TickTrigger};
     use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
@@ -2200,10 +2204,11 @@ fn game_server_thread_inner(
         st.local_port = local_port;
         st.manager_bytes = client_remote_host.gsm_bits().clone();
     }
-    let mut server_data = GameServerData::new(
+    let mut server_data = GameServerData::with_queue(
         Rc::clone(&modules),
         Arc::clone(&channels.room_state),
         Arc::clone(&channels.room_info),
+        Rc::clone(&event_queue),
     );
     let room_info_update = server_data.subscribe_to_room_info_updates();
     let _ = server_data.event_handler.subscribe_to_event("tick_event");
@@ -2258,15 +2263,13 @@ fn game_server_thread_inner(
                         color_manager: &Rc<RefCell<GraphwarColorManager>>,
                         rank_manager: &Rc<RefCell<GraphwarRankManager>>,
                         turn_manager: &Rc<RefCell<TurnManager>>| {
-        let mut all_tags = Vec::new();
+        let mut delivered = Vec::new();
         loop {
-            let entries = queue.borrow_mut().drain_entries();
-            if entries.is_empty() {
-                break;
-            }
             let mut removed_ids = Vec::new();
-            for entry in entries {
-                all_tags.push(entry.event());
+            while let Some((entry, subscribed)) = handler.process_next_event() {
+                if subscribed {
+                    delivered.push(entry.event());
+                }
                 match &entry {
                     QueuedEvent::ClearObstacles => obstacles_cache.clear(),
                     QueuedEvent::AddObstacle {
@@ -2304,6 +2307,9 @@ fn game_server_thread_inner(
                     }
                 }
             }
+            if removed_ids.is_empty() {
+                break;
+            }
             for entity_id in removed_ids {
                 let current_tick = tick_handler.borrow().current_tick;
                 let auto_fire = fanout_server_entity_removed(
@@ -2331,10 +2337,6 @@ fn game_server_thread_inner(
                 }
             }
         }
-        if all_tags.is_empty() {
-            return;
-        }
-        let delivered = handler.process_events(all_tags);
         let touches_room_info = delivered.iter().any(|ev| {
             matches!(
                 ev,
@@ -3030,9 +3032,8 @@ fn handle_server_control_command(
     event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     outbound: &mpsc::Sender<RxTxData>,
 ) {
-    use crate::events::Event;
     use crate::graphwar_event_queue::QueuedEvent;
-    use crate::graphwar_level_generator::{GraphwarLevelGenerator, Obstacle};
+    use crate::graphwar_level_generator::GraphwarLevelGenerator;
     use crate::graphwar_level_manager::{generate_obstacles, GraphwarLevelManager};
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
     use crate::graphwar_path_calculator::GraphwarPathCalculator;
@@ -3087,81 +3088,6 @@ fn handle_server_control_command(
             all_soldiers.sort_unstable();
             let mut all_targets: Vec<u32> = done.target_ids.clone();
             all_targets.sort_unstable();
-
-            let scratch_queue = Rc::new(RefCell::new(crate::graphwar_event_queue::GraphwarEventQueue::new()));
-            let scratch_pos = crate::graphwar_plane_pos_manager::GraphwarPlanePosManager::new(scratch_queue);
-            let mut final_obstacles: Vec<Obstacle> = done.obstacles.clone();
-            let level_idx = done.config.index;
-            let mut attempts: u32 = 0;
-            {
-                let teams = team_manager.borrow();
-                let mut obs = obstacle_manager.borrow_mut();
-                let scratch_ref = scratch_pos.borrow();
-                let mut next_u64 = || rng.next_u64();
-                let _ = GraphwarLevelGenerator.generate_level_custom(
-                    &all_soldiers,
-                    &all_targets,
-                    &teams,
-                    &scratch_ref,
-                    &mut obs,
-                    &mut next_u64,
-                    |o_tbl, next| {
-                        o_tbl.clear_obstacles();
-                        let terrain = generate_obstacles(level_idx, next).unwrap_or_default();
-                        for o in &terrain {
-                            o_tbl.add_obstacle(o.x, o.y, o.r);
-                        }
-                        final_obstacles = terrain;
-                    },
-                    |pos, o_tbl| {
-                        attempts += 1;
-                        if attempts >= 24 {
-                            return true;
-                        }
-                        let paths = GraphwarPathCalculator::calculate_paths(pos, o_tbl);
-                        let team2_ids: Vec<u32> = all_soldiers
-                            .iter()
-                            .copied()
-                            .filter(|&id| teams.get_team(id) == Some(GraphwarTeam::Team2))
-                            .chain(all_targets.iter().copied())
-                            .collect();
-                        for &sid in &done.human_soldier_ids {
-                            let Some(reach) = paths.get(&sid) else {
-                                return false;
-                            };
-                            if team2_ids.iter().any(|other| !reach.contains(other)) {
-                                return false;
-                            }
-                        }
-                        true
-                    },
-                );
-                let _ = obs.take_outbox();
-            }
-
-            let placed = scratch_pos.borrow().positions_sorted();
-            {
-                let pos_mgr = plane_pos_manager.borrow();
-                pos_mgr
-                    .data
-                    .lock()
-                    .expect("position data poisoned")
-                    .positions
-                    .clear();
-                for &(eid, coords) in &placed {
-                    pos_mgr.set_position(eid, coords);
-                    let payload = QueuedEvent::PosInfo {
-                        entity_id: eid,
-                        pos_x: coords[0],
-                        pos_y: coords[1],
-                        radius: coords[2],
-                    };
-                    let mut q = event_queue.borrow_mut();
-                    let _ = q.upgrade_last_tag_only(Event::PosInfo, payload);
-                }
-            }
-            // 清掉 set_position 写入后按原版顺序补齐完整载荷事件流
-            let _ = event_queue.borrow_mut().drain_entries();
 
             {
                 let mut q = event_queue.borrow_mut();
@@ -3279,23 +3205,53 @@ fn handle_server_control_command(
                         });
                     }
                 }
+            }
 
-                q.add_payload_event(QueuedEvent::ClearObstacles);
-                for o in &final_obstacles {
-                    q.add_payload_event(QueuedEvent::AddObstacle {
-                        pos_x: o.x,
-                        pos_y: o.y,
-                        radius: o.r,
-                    });
-                }
-                for &(eid, coords) in &placed {
-                    q.add_payload_event(QueuedEvent::PosInfo {
-                        entity_id: eid,
-                        pos_x: coords[0],
-                        pos_y: coords[1],
-                        radius: coords[2],
-                    });
-                }
+            // 关卡生成器会在同一队列里保留上述初始化事件，然后追加地形和位置。
+            let level_idx = done.config.index;
+            let mut attempts: u32 = 0;
+            {
+                let teams = team_manager.borrow();
+                let mut obs = obstacle_manager.borrow_mut();
+                let positions = plane_pos_manager.borrow();
+                let mut next_u64 = || rng.next_u64();
+                GraphwarLevelGenerator.generate_level_custom(
+                    &all_soldiers,
+                    &all_targets,
+                    &teams,
+                    &positions,
+                    &mut obs,
+                    &mut next_u64,
+                    |o_tbl, next| {
+                        o_tbl.clear_obstacles();
+                        let terrain = generate_obstacles(level_idx, next).unwrap_or_default();
+                        for o in &terrain {
+                            o_tbl.add_obstacle(o.x, o.y, o.r);
+                        }
+                    },
+                    |pos, o_tbl| {
+                        attempts += 1;
+                        if attempts >= 24 {
+                            return true;
+                        }
+                        let paths = GraphwarPathCalculator::calculate_paths(pos, o_tbl);
+                        let team2_ids: Vec<u32> = all_soldiers
+                            .iter()
+                            .copied()
+                            .filter(|&id| teams.get_team(id) == Some(GraphwarTeam::Team2))
+                            .chain(all_targets.iter().copied())
+                            .collect();
+                        for &sid in &done.human_soldier_ids {
+                            let Some(reach) = paths.get(&sid) else {
+                                return false;
+                            };
+                            if team2_ids.iter().any(|other| !reach.contains(other)) {
+                                return false;
+                            }
+                        }
+                        true
+                    },
+                );
             }
 
             let _ = client_remote_host.execute_start_game();

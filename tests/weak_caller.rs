@@ -1,7 +1,8 @@
 //! `weak_caller` 的验收：**数据结构 / 升级失败路径 / 借用冲突 / 39 个单态化的矩阵**。
 //!
-//! ⚠️ 用 `#[path]` 直接编进本测试二进制 ⇒ **不需要** `src/lib.rs` 里先加 `pub mod`
-//! （与 `tests/graphwar_color_manager.rs` 等同一手法）。
+//! `tools/weak_caller_oracle.py --check` 在原版 Linux ELF 跑 39 个外联入口。
+//! 测试从 crate 导入实际泛型实现，与夹具对照借用、弱引用消耗、载荷和回调结果。
+//! 表中具体类型名的证据另见调用点，回调所用的合成内存本身不证明类型。
 //!
 //! 本文件分两半，**证据等级完全不同**，不要混着看：
 //!
@@ -23,7 +24,7 @@
 //! | `strong_and_weak_counts_track_the_live_value` | `self` 被消费 ⇒ 弱计数 −1 | 行为（回归） |
 //! | `weak_caller_is_one_word` | 8 字节、`Option` 也是 8（niche）＝ 单寄存器 ABI | 观测 |
 //! | `counts_are_39_and_35_and_26` | x86 23+16=39、arm64 21+14=35、26 个类型 | 观测 |
-//! | `x86_blocks_have_no_holes` | 两块各自**首尾相接**（`addr+len == next`） | 观测 |
+//! | `linux_entries_match_original_fdes` | 两块各自**首尾相接**（`addr+len == next`） | 观测 |
 //! | `arm64_rcb_size_matches_the_other_arch` | 35 个 `rcb_size` 与 x86 推出的 `24+size_of_t` **逐一相等** | 观测 |
 //! | `every_mono_names_a_known_type` | 39 行的 `ty` 都在 `TYPES` 里，`size_of_t` 一致 | 观测 |
 //! | `types_matrix_is_derivable_from_monos` | `TYPES` 的 `(call, call_0)` 布尔完全由 `MONOS` 推出 | 观测 |
@@ -31,16 +32,15 @@
 //! | `anchors_are_the_two_borrow_mut_sites` | 11:28 = `call_0`、17:28 = `call` | 观测 |
 //! | `anchor_arithmetic_admits_a_six_line_body` | 11 → 17 的间距允许「6 行一个方法、中间不空行」 | **推断** |
 //! | `the_40th_function_is_not_a_monomorphisation` | `0x3d4fa0` 不在 39 行里 | 观测 |
-#![allow(dead_code)]
-
-#[path = "../src/weak_caller.rs"]
-mod weak_caller;
 
 use std::cell::RefCell;
 use std::panic::AssertUnwindSafe;
 use std::rc::{Rc, Weak};
 
-use weak_caller::*;
+use gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl;
+use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
+use gw2_rebuild::weak_caller::*;
+use serde_json::{json, Value};
 
 // ---------------------------------------------------------------------------
 // 小工具
@@ -219,24 +219,94 @@ fn counts_are_39_and_35_and_26() {
 }
 
 #[test]
-fn x86_blocks_have_no_holes() {
-    // `call` 块 0x3d10e0..0x3d2610，23 个，首尾相接（长度取自 .eh_frame FDE）。
-    let call: Vec<&Mono> = MONOS.iter().filter(|m| m.method == Method::Call).collect();
-    assert_eq!(call[0].addr, 0x3d10e0);
-    for w in call.windows(2) {
-        assert_eq!(w[0].addr + w[0].len, w[1].addr, "call 块有洞：{:x}", w[0].addr);
+fn linux_entries_match_original_fdes() {
+    let rows: Vec<Value> = include_str!("../fixtures/weak_caller_truth.jsonl")
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(rows.len(), MONOS.len());
+    let mut next = 0x3d10e0;
+    for (m, row) in MONOS.iter().zip(&rows) {
+        assert_eq!(next, m.addr);
+        assert_eq!(row["rva"], format!("{:#x}", m.addr));
+        assert_eq!(row["fde"], m.len);
+        assert_eq!(row["span"], m.len.next_multiple_of(16));
+        next = m.addr + m.len.next_multiple_of(16);
+        let (_, _, line, column) = ANCHORS.iter().find(|a| a.0 == m.method).unwrap();
+        assert_eq!(row["location"], json!([line, column]));
+        assert_eq!(row["dealloc"], json!([24 + m.size_of_t, 8]));
+
+        // Rc::weak_count excludes the implicit weak held while strong > 0.
+        let (rc, caller) = live(());
+        let watcher = Rc::downgrade(&rc);
+        let mut actual = Vec::<u64>::new();
+        let mut capture = |_: &mut (), payload: &[u64]| {
+            assert!(rc.try_borrow().is_err() && rc.try_borrow_mut().is_err());
+            actual.push(watcher.strong_count() as u64);
+            actual.push((watcher.weak_count() + 1) as u64);
+            actual.extend_from_slice(payload);
+        };
+        let words = [0x0102030405060708u64, 0x1122334455667788u64];
+        match (m.method, m.payload_words) {
+            (Method::Call0, None) => caller.call_0(|t| capture(t, &[])),
+            (Method::Call, Some(1)) => caller.call(|t, a| capture(t, &[a]), words[0]),
+            (Method::Call, Some(2)) => caller.call(|t, a: [u64; 2]| capture(t, &a), words),
+            (Method::Call, None) => {
+                assert_eq!(m.addr, 0x3d22a0);
+                assert!(row["callback"].is_null());
+                let (screen, handler) = live(GraphwarPlayScreenControl::new());
+                handler.call(|s, _| s.on_function_event(), words[0]);
+                assert_eq!(row["writes"], json!([[0x8b, screen.borrow().function_event_dirty as u8]]));
+                continue;
+            }
+            _ => panic!("unexpected payload at {:#x}", m.addr),
+        }
+        assert_eq!(row["callback"], json!(actual), "entry {:#x}", m.addr);
+        assert_eq!(row["writes"], json!([]));
+        assert!(rc.try_borrow_mut().is_ok());
+        assert_eq!(row["after"], json!([watcher.strong_count(), watcher.weak_count() + 1, 0]));
     }
-    assert_eq!(call[call.len() - 1].addr + call[call.len() - 1].len, 0x3d2610);
-    // `call_0` 块 0x3d2610..0x3d3410，16 × 224 严格等距。
-    let c0: Vec<&Mono> = MONOS.iter().filter(|m| m.method == Method::Call0).collect();
-    assert_eq!(c0[0].addr, 0x3d2610);
-    for w in c0.windows(2) {
-        assert_eq!(w[0].addr + 224, w[1].addr, "call_0 块不等距：{:x}", w[0].addr);
-        assert_eq!(w[0].len, 224);
+    assert_eq!(next, 0x3d3410);
+}
+
+#[test]
+fn lobby_callbacks_match_both_linux_destinations() {
+    let row = include_str!("../fixtures/weak_caller_truth.jsonl")
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .find(|row| row["rva"] == "0x3d2b50")
+        .unwrap();
+    let (rc, caller) = live(GraphwarLobbyControl::new());
+    let steps = row["lobby"].as_array().unwrap();
+    assert_eq!(steps.len(), 4);
+    for event in steps {
+        rc.borrow_mut().push_lan_row(7);
+        let mut cleared = Vec::new();
+        caller.clone().call_0(|control| {
+            let rows = match event["closure"].as_str().unwrap() {
+                "0x3f0090" => {
+                    assert_eq!(event["dest"], "0x3ef5f0");
+                    control.show_local_button()
+                }
+                "0x3f0070" => {
+                    assert_eq!(event["dest"], "0x3ef7c0");
+                    control.show_global_button()
+                }
+                _ => unreachable!(),
+            };
+            if !rows.is_empty() {
+                cleared.push(control.show_global() as u8);
+            }
+        });
+        let control = rc.borrow();
+        let buttons = &control.buttons;
+        assert_eq!(event["buttons"], json!([
+            [0x18, buttons.show_local_pressed as u8],
+            [0x30, buttons.show_global_pressed as u8],
+        ]));
+        assert_eq!(event["global_flag"], control.show_global() as u8);
+        assert_eq!(event["clears"], json!(cleared));
     }
-    assert_eq!(c0[c0.len() - 1].addr + 224, 0x3d3410);
-    // 两个块互相不重叠、也不接在对方头上（中间隔着 0x3d3410..0x3d4fa0）。
-    assert!(call[call.len() - 1].addr + call[call.len() - 1].len <= c0[0].addr);
 }
 
 #[test]
@@ -282,10 +352,10 @@ fn every_mono_names_a_known_type() {
                 m.addr
             ),
         }
-        // 每个 `call` 至少能指出一个 `f`（除内联/未命名的那两个）。
+        // 每个 `call` 至少能指出一个 `f`（除内联置脏回调）。
         if m.f.is_empty() {
             assert!(
-                m.addr == 0x3d22a0 || m.addr == 0x3d2b50,
+                m.addr == 0x3d22a0,
                 "{:x} 没有 f 也没登记为例外",
                 m.addr
             );
@@ -343,7 +413,7 @@ fn types_matrix_is_derivable_from_monos() {
 fn ticks_are_the_payload_free_end() {
     // 「有没有载荷」是**唯一**的分界，而且分界看的是**被调函数的元数**，不是名字：
     // `T::tick` 的两个单态化都在 `call_0`，`handle_*` 的全部都在 `call`；
-    // 但 `send_all_info_events` **两种都有** —— 它在 6 个类型上没有载荷、
+    // 但 `send_all_info_events` **两种都有** —— 它在 10 个类型上没有载荷、
     // 在 `GraphwarTeamManager` 上带载荷（`0x3d1d00` 同时列了
     // `handle_entity_removed_event` 与 `send_all_info_events`）。
     // ⇒ 这反证了 `call`/`call_0` 不是「按语义选哪个口」，而是「按元数拆的两个口」。

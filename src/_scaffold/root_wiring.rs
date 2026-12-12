@@ -1669,7 +1669,7 @@ impl RootWiring {
             let manager = manager.borrow();
             let queue = Rc::clone(&manager.event_queue);
             // 干净起点（上一次调用末尾也清过 ⇒ 连调两次返回同一串）
-            let _ = queue.borrow_mut().send_buffer();
+            let _ = queue.borrow_mut().drain_tags();
             out.push(("plane_pos.empty", manager.get_all_positions().is_empty().to_string()));
             manager.set_position(9029, [1.5, -2.5, 0.5]);
             out.push((
@@ -1680,7 +1680,7 @@ impl RootWiring {
                 },
             ));
             // 发方向：读到的 tag 必须就是原版那条 `PosInfo`(26)
-            let drained = queue.borrow_mut().send_buffer();
+            let drained = queue.borrow_mut().drain_tags();
             out.push((
                 "plane_pos.tag",
                 (drained.last().map(|ev| ev.wire_tag()) == Some(POS_INFO_EVENT_TAG)).to_string(),
@@ -1697,7 +1697,7 @@ impl RootWiring {
             ));
             out.push(("plane_pos.after", manager.get_position(9029).is_none().to_string()));
             out.push(("plane_pos.subs", SUBSCRIBED.len().to_string()));
-            let _ = queue.borrow_mut().send_buffer();
+            let _ = queue.borrow_mut().drain_tags();
         }
 
         // ⑬ RankManager（任务 74）：`set_rank`(0x455090) → `rank_of` → 发 (67) → 整表重播
@@ -1890,8 +1890,8 @@ impl RootWiring {
             // Windows 0x180102230 的两道闸：先判 `corrected_function` 是 `Some`，再用
             // SoldierManager 的实际归属把 `soldier_id` 换成 `player_id`（查不到直接返回 false）。
             // 这条**探针**的第三实参仍是固定 double：它的输出 `history.first=x,0xff0000,9045`
-            // 被 `client/tools/assemble_check.gd` 逐字钉住（client/ 不在本任务可改范围），
-            // 所以探针不能换成真表；生产路径见 `net_events_class` 的事件接线，不在这里。
+            // 被 `client/tools/assemble_check.gd` 逐字钉住。
+            // 实际客户端在 LiveGameClient::build_client_container 中装配 FunctionHistoryRecorder。
             let probe_owner = |_soldier_id: u32| Some(0x00ff_0000u32);
             let ok = m.handle_function_info_event(
                 9045,
@@ -2103,7 +2103,7 @@ impl RootWiring {
 //
 // * `GraphwarEventHandler` 在 `src/` 里**没有实现**（22 个槽里也没有它）⇒ 本层用一个
 //   "名字 → 订阅计数" 的表代替它的订阅面；
-// * 原版事件要走一圈 socket（`send_buffer` → 对端 → `handle_*_remote_event` → `process_events`），
+// * 原版事件要走一圈 socket（连接处理器 → 对端 → `handle_*_remote_event` → `process_events`），
 //   本层没有网络 ⇒ [`KernelBus::pump`] 把**出站队列**里的事件**直接回灌**给本地订阅者
 //   （标 `我方接线`：省掉的是那圈 socket，两端的方法都是真的）。
 // * 那唯一一条 `Rc<RefCell<GraphwarEventQueue>>` 由 [`RootWiring::assemble_demo_with_queue`]
@@ -2125,6 +2125,8 @@ pub struct KernelBus {
     ///
     /// 本层剩下的 `frames` / `ticks` / `probes` / `clock_override` 才是**我方接线**。
     handler: GraphwarEventHandler,
+    delivered: Vec<Event>,
+    pumps: i64,
     /// [`KernelBus::drive_frame`] 被调过几次（= 帧数，观测点）。
     frames: i64,
     /// `tick()`（`GraphwarGameClient::tick`，x86 `0x518240`）累计被调过几次（观测点）。
@@ -2200,18 +2202,20 @@ impl KernelBus {
     /// 返回值 = 这一次真正投递出去的事件（按队列顺序）。只有**有人订阅**的事件才会被记下来，
     /// 没订阅的照原版口径丢掉。
     pub fn pump(&mut self) -> Vec<Event> {
-        let drained = self.queue.borrow_mut().send_buffer();
-        self.handler.process_events(drained)
+        self.pumps += 1;
+        let delivered = self.handler.process_events();
+        self.delivered.extend_from_slice(&delivered);
+        delivered
     }
 
-    /// 已投递事件（按投递顺序，转发）。
+    /// 已投递事件（按投递顺序，仅观测）。
     pub fn delivered(&self) -> &[Event] {
-        self.handler.delivered()
+        &self.delivered
     }
 
-    /// `pump()` 被调过几次（转发）。
+    /// `pump()` 被调过几次（仅观测）。
     pub fn pumps(&self) -> i64 {
-        self.handler.pumps()
+        self.pumps
     }
 
     /// 队列里还压着几条（没 `pump` 之前）。
@@ -2431,9 +2435,11 @@ pub fn install_kernel_bus() -> Rc<RefCell<KernelBus>> {
     // ⇒ **只有运行时这条总线**把基准摆到安装时刻（= 原版 `new` 的实参）。
     anchor_tick_handler_to_now(&wiring);
     let bus = Rc::new(RefCell::new(KernelBus {
+        handler: GraphwarEventHandler::with_queue(Rc::clone(&queue)),
         queue,
         wiring,
-        handler: GraphwarEventHandler::new(),
+        delivered: Vec::new(),
+        pumps: 0,
         frames: 0,
         ticks: 0,
         probes: 0,
@@ -3072,7 +3078,7 @@ mod tests {
         ids.sort_unstable();
         assert_eq!(ids, vec![9101, 9102]);
         // 全量重播 = 表里有几格就发几条（顺序是散列序，不比顺序）
-        let _ = m.event_queue.borrow_mut().send_buffer();
+        let _ = m.event_queue.borrow_mut().drain_tags();
         assert_eq!(m.send_all_info_events(), 2);
         assert_eq!(m.event_queue.borrow().len(), 2);
         // 删除：只认 tag 14
@@ -3080,7 +3086,7 @@ mod tests {
         assert!(m.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, 9101).unwrap());
         assert_eq!(m.get_position(9101), None);
         assert_eq!(m.get_position(9102), Some([7.0, 8.0, 9.0]));
-        let _ = m.event_queue.borrow_mut().send_buffer();
+        let _ = m.event_queue.borrow_mut().drain_tags();
         m.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, 9102).unwrap();
         assert!(m.get_all_positions().is_empty());
     }

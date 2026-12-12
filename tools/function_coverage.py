@@ -240,8 +240,6 @@ ADDR_MANUAL = {
     "0x3dee00": ("F3", "register-only", "服务端 tick 的被调者注释不是实现；该入口处理客户端请求，现有 dispatch 处理相反方向的广播"),
     "0x3e2830": ("F3", "register-only", "kernel_push_position 是验收生产端；客户端接收服务端广播的完整处理器仍未落码"),
     "0x4500c0": ("F3", "register-only", "gate_set_turn_mode 是验收生产端；game_server_thread 未落码"),
-    **{addr: ("F3", "register-only", "unknowns 是未知清单；泛型本体存在，但该单态化边界未落码")
-       for addr in ("0x3aafa0", "0x3ab0a0", "0x3ab190", "0x3ab590")},
     # 类型相同不代表完整边界：合并模型与原函数片段单列 F2，不能靠改名升级。
     **{addr: ("F2", "addr-neighbor", reason) for addr, reason in {
         "0x46f690": "begin_turn 仅复现 start_game 的报文组，不包含完整 start_game 控制流",
@@ -253,9 +251,6 @@ ADDR_MANUAL = {
         "0x4780c0": "ending 只计算结束分支；完整 set_state 状态迁移与副作用尚缺",
     }.items()},
     # 地址 → (改判档, 子类, 理由)
-    "0x3f0e40": ("F2", "addr-neighbor",
-                 "注释写的是「`0x3f0e40` 的可判定模型」，贴在 function_history_recorder.rs:295 的"
-                 "模型函数上；原版函数体（事件处理）没有逐条还原 ⇒ 有对应代码但指认只到模型"),
     "0x418820": ("F2", "addr-neighbor",
                  "campaign_control.rs:653 `refresh_index` 注释自述「本函数只还原**传什么数**」，"
                  "原版 0x418820 的写入效果（改按钮什么属性）**未证** ⇒ 部分实现"),
@@ -279,6 +274,9 @@ ADDR_MANUAL = {
 # 地址重名/注释多处提及时，只采用经人工验证的函数体；禁止选择第一个提及该地址的邻居。
 # 这里只指定落点，不指定 F 档，后续 na/模块证据与类型检查照常执行。
 ADDR_TARGETS = {
+    **{addr: ("src/graphwar_nodes.rs", "get_node_by_name")
+       for addr in ("0x3aafa0", "0x3ab0a0", "0x3ab190", "0x3ab590")},
+    "0x3d2520": ("src/weak_caller.rs", "call"),
     "0x4c5b50": ("src/graphwar_setup_control.rs", "change_team_request_event_a"),
 }
 
@@ -1471,7 +1469,7 @@ def stats(out, verbose=True, na=None, noloc=None):
     #   **这是"修口径"的定义，不是两个口径撞号**。旧数字保留一行对照，并明确标作废。
     old_strict = sum(1 for o in out if o["bucket"] == "F1" and o["type_check"] != "renamed")
     tight1 = sum(1 for o in out if o["bucket"] == "F1" and o["type_check"] in ("ok", "ok-free"))
-    print(f"  M1_strict（T53 起 = 真名 + **impl 类型也对上**；F1 里 type_check∈{{ok, ok-free}}）"
+    print(f"  M1_strict（T53 起 = F1 指认 + **impl 类型也对上**；F1 里 type_check∈{{ok, ok-free}}）"
           f" = {tight1} / {n} ({tight1*100.0/n:5.1f}%)")
     print(f"  并列口径 M1_tight = {tight1} / {n} ({tight1*100.0/n:5.1f}%)"
           f"（判据与 M1_strict 同一次比较 ⇒ 两数**由构造相等**；分开印是防止有人再来一次"
@@ -1506,8 +1504,15 @@ def stats(out, verbose=True, na=None, noloc=None):
     else:
         # T85：na 子类 = 台账判 na:* 的降档行（含原有的 na:macro-generated）⇒ 一律不进 gap/unk
         f3_na = sum(v for k, v in sub.items() if k.startswith(NA_PREFIX))
-        print(f"\n  F3 三组：①缺函数边界（skel/register-only/named-miss/parent-missing）= {f3_gap}"
-              f"  ②判不了（hyb-miss/noname）= {f3_unk}  ③na（源码层本无独立 fn / 不该手写）= {f3_na}")
+        print(f"\n  F3 按匹配子类（sub）统计：缺边界类 {f3_gap}，未匹配类 {f3_unk}，"
+              f"na 子类 {f3_na}。sub 记录匹配过程，不代表是否应手写。")
+        # N1 只会拦截本要获分的条目。原来已经 F3 的行也可能在全量台账中被判为 na。
+        f3_scope = collections.Counter((o.get("na") or {}).get("category", "unknown")
+                                       for o in out if o["bucket"] == "F3")
+        excluded = {k: v for k, v in sorted(f3_scope.items()) if k.startswith(NA_PREFIX)}
+        print(f"  F3 按全量台账（na）统计：需手写 {f3_scope['real-missing']}，"
+              f"待裁决 {f3_scope['unknown']}，排除 {sum(excluded.values())} "
+              f"（{', '.join(f'{k} {v}' for k, v in excluded.items())}）")
 
         # --------------------------------------------------------------
         # T85：三种口径（预注册 §7）。分子 = 负向排除后的 F1，分母按 na 台账修正。

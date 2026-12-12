@@ -12,76 +12,48 @@
 函数边界用 Ghidra 的表（`analysis/funcstarts_ghidra_va.pkl`，虚地址空间）。
 
 用法：
-    ../.venv/bin/python tools/const_xrefs.py 50.0 30.0 25.0 15.0
+    .reference/venv/bin/python tools/const_xrefs.py 50.0 30.0 25.0 15.0
 """
 
-import bisect
-import os
-import pickle
+import collections
 import struct
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SUB = os.path.dirname(HERE)
-ROOT = os.path.dirname(SUB)
-sys.path.insert(0, os.path.join(ROOT, "analysis"))
-
-from elf import Elf                      # noqa: E402
-
-SO = os.path.join(ROOT, "libgraphwarrust.so")
-
-
-def load():
-    starts = sorted(pickle.load(open(os.path.join(ROOT, "analysis", "funcstarts_ghidra_va.pkl"), "rb")))
-    xrefs = pickle.load(open(os.path.join(ROOT, "analysis", "xrefs.pkl"), "rb"))
-    relocs = pickle.load(open(os.path.join(ROOT, "analysis", "relocs.pkl"), "rb"))
-    return starts, xrefs, relocs
-
-
-def owner(starts, addr):
-    i = bisect.bisect_right(starts, addr) - 1
-    return starts[i] if i >= 0 else None
+from addr_probe import Ctx, SO_DEFAULT, dis_list, function_owner
 
 
 def main(argv):
     values = [float(a) for a in argv] or [50.0, 30.0, 25.0, 15.0]
-    starts, xrefs, relocs = load()
-    E = Elf(SO)
-    data = E.data
-    secs = {s.get("sname"): s for s in E.sections if s.get("size") and s.get("addr")}
+    ctx = Ctx(SO_DEFAULT)
+    _, rip, imm = ctx.index()
+    slots_of = collections.defaultdict(list)
+    for slot, addend in ctx.rel.items():
+        slots_of[addend].append(slot)
 
-    # 目标地址 -> 常量名
-    slots_of = {}
-    for slot, entries in relocs.items():
-        for (typ, addend) in entries:
-            if typ == 8:
-                slots_of.setdefault(addend, []).append(slot)
-
-    for v in values:
-        pat = struct.pack("<d", v)
-        found = []
-        for name, s in secs.items():
-            blob = data[s["offset"]:s["offset"] + s["size"]]
+    for value in values:
+        pat = struct.pack("<d", value)
+        refs = collections.defaultdict(set)
+        found = 0
+        for section in ctx.elf.data_sections():
+            blob = ctx.read(section["addr"], section["size"])
             pos = blob.find(pat)
             while pos >= 0:
-                found.append((s["addr"] + pos, name))
+                address = section["addr"] + pos
+                found += 1
+                for target in [address, *slots_of.get(address, ())]:
+                    for site in rip.get(target, ()):
+                        refs[function_owner(ctx, site)].add(site)
                 pos = blob.find(pat, pos + 1)
-        print(f"\n=== {v} ({len(found)} 处出现) ===")
-        total_refs = 0
-        funcs = {}
-        for addr, secname in found:
-            refs = list(xrefs.get(addr, []))
-            for slot in slots_of.get(addr, ()):
-                refs.extend(xrefs.get(slot, []))
-            for insn_addr, kind, mnem, ops in refs:
-                f = owner(starts, insn_addr)
-                if f is None:
-                    continue
-                total_refs += 1
-                funcs.setdefault(f, []).append((insn_addr, secname, mnem, ops))
-        for f in sorted(funcs):
-            print("  0x%08x (%d 次)" % (f, len(funcs[f])))
-        print("  引用合计 %d 次，覆盖 %d 个函数" % (total_refs, len(funcs)))
+        bits, = struct.unpack("<Q", pat)
+        for site in imm.get(bits, ()):
+            insns = dis_list(ctx, site, site + 10)
+            if insns and insns[0].mnemonic == "movabs":
+                refs[function_owner(ctx, site)].add(site)
+        print(f"\n=== {value} (数据节 {found} 处出现) ===")
+        for owner in sorted(refs, key=lambda va: va or 0):
+            sites = ", ".join(hex(site) for site in sorted(refs[owner]))
+            print(f"  {owner or 0:#010x} ({len(refs[owner])} 次)  {sites}")
+        print("  引用合计 %d 次，覆盖 %d 个函数" % (sum(map(len, refs.values())), len(refs)))
 
 
 if __name__ == "__main__":

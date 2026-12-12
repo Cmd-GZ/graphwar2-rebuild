@@ -14,9 +14,9 @@
 //!       是 GameClient::new 里构造的局部量）
 //! ```
 //!
-//! 其余所有 manager 拿的是 `Weak<RefCell<GraphwarEventQueue>>`
-//! （`drop_in_place<alloc::rc::Weak<RefCell<GraphwarEventQueue>>>` 在
-//! `Rc::drop_slow` 里被调到）。**一个 `Rc` 主人 + 一堆 `Weak` 用户**。
+//! 其他持有者需逐一核实。至少 `GraphwarFunctionManager`、`GraphwarPlanePosManager`
+//! 和 `FunctionHistoryRecorder` 持有队列 Rc。见各模块构造/析构指令，不能从一个
+//! `drop_in_place<Weak<…>>` 符号推及全部管理器。
 //!
 //! ## 它是"唯一出口"：`add_event` 的调用面
 //!
@@ -31,23 +31,15 @@
 //! `graphwar_graphics_manager`、`graphwar_game_client`、`graphwar_game_server`、
 //! `graphwar_remote_event_handler`、`graphwar_setup_control` …
 //!
-//! 结论：**"事件队列"是所有管理器共同的出站缓冲**，写进来到处都是，
-//! 真正把它发到 socket 的只有一处。
+//! ## 主队列与暂存区（观测，Linux 2.0.60）
 //!
-//! ## `send_buffer` 只有一个直接调用者（这条**反常**，如实记录）
-//!
-//! `GraphwarEventQueue::send_buffer`（`0x3d793c`，260 字节）在 arm64 `bl` 图里
-//! **只有 1 个直接调用者**：`GraphwarLevelGenerator::generate_level_custom +0x424`。
-//!
-//! 三条可能的解释，本仓库**不选定**（标 `推断`）：
-//!
-//! 1. 其余冲刷点被**内联**进了 `GraphwarClientConnectionHandler::tick` /
-//!    `GraphwarServerConnectionHandler::tick`（这两个 tick 在本版里都被大量内联，
-//!    `bl` 图看不到）；
-//! 2. 冲刷走**函数指针槽**（`call *slot`）——本仓库的 `bl` 图不覆盖这种情况；
-//! 3. 真的只有关卡生成会主动冲刷，平时靠 tick 里的别处路径。
-//!
-//! 要定死这一条需要 `tools/ptr_slots.py` 这类间接派发扫描，**本轮未做**。
+//! * `0x3d3530` 检查 +0x38，0 时将 72 B 的事件放入 +0x00 的 VecDeque，
+//!   1 时追加到 +0x20 的 Vec。`0x3d3630` 只从主队列读。
+//! * `0x3d3410` 从 +0x30 读暂存条数，按原顺序逐条克隆（`0x3d34ae`），
+//!   追加到主队列后将暂存长度清零并析构原条目（`0x3d34d6..0x3d34ff`）。
+//!   它不改缓冲开关，不操作网络。见 `tools/function_manager_oracle.py`。
+//! * 构造关卡 `0x4671e1` 经 GOT `0x9baee0` 调用此函数；arm64 `send_buffer`
+//!   `0x3d793c` 的直接调用也来自 `generate_level_custom +0x424`。
 //!
 //! ## 函数清单（arm64 符号，`观测`）
 //!
@@ -238,13 +230,19 @@ impl QueuedEvent {
 ///
 /// 原版 `GraphwarEventQueue`（Windows 符号 `add_event` / `get_event` / `send_buffer` /
 /// `clear_buffer`）内部由主队列 `VecDeque<GraphwarEvent>`、暂存缓冲 `Vec<GraphwarEvent>` 与
-/// `buffering: bool` 组成。本结构体在保留历史只传 [`Event`] 的 [`Self::add_event`] /
-/// [`Self::send_buffer`] 兼容接口的同时，支持直接入队、弹出与取走携带完整载荷的 [`QueuedEvent`]。
+/// `buffering: bool` 组成。探针可用 [`Self::drain_tags`] 读取主队列的判别值。
+#[repr(C)]
 #[derive(Debug, Default)]
 pub struct GraphwarEventQueue {
     queue: VecDeque<QueuedEvent>,
     staged: Vec<QueuedEvent>,
     buffering: bool,
+}
+
+impl From<Event> for QueuedEvent {
+    fn from(event: Event) -> Self {
+        Self::TagOnly(event)
+    }
 }
 
 impl GraphwarEventQueue {
@@ -256,22 +254,18 @@ impl GraphwarEventQueue {
         }
     }
 
-    /// 历史兼容入口：仅按判别值 [`Event`] 入队（FIFO，无去重、无排序）。
-    pub fn add_event(&mut self, event: Event) {
-        self.push_entry(QueuedEvent::TagOnly(event));
-    }
-
-    /// 完整载荷入口：将携带全部字段的 [`QueuedEvent`] 入队（`buffering` 为真时写入暂存缓冲）。
-    pub fn add_payload_event(&mut self, event: QueuedEvent) {
-        self.push_entry(event);
-    }
-
-    fn push_entry(&mut self, entry: QueuedEvent) {
+    /// Linux 0x3d3530。探针还可只传判别值 [`Event`]。
+    pub fn add_event(&mut self, event: impl Into<QueuedEvent>) {
+        let entry = event.into();
         if self.buffering {
             self.staged.push(entry);
         } else {
             self.queue.push_back(entry);
         }
+    }
+
+    pub fn add_payload_event(&mut self, event: QueuedEvent) {
+        self.add_event(event);
     }
 
     /// 切换是否暂存到 `staged` 缓冲（对应原版 `buffering` 标志位）。
@@ -283,16 +277,18 @@ impl GraphwarEventQueue {
         self.buffering
     }
 
-    /// 将暂存缓冲中的事件按顺序冲入主队列（对应原版 `GraphwarEventQueue::send_buffer` 语义；
-    /// Rust 侧 `send_buffer(&mut self) -> Vec<Event>` 名称保留给历史仅 tag 读出调用方）。
-    pub fn flush_staged(&mut self) {
-        self.queue.extend(self.staged.drain(..));
+    /// Linux 0x3d3410。按暂存顺序克隆到主队尾，然后释放暂存事件，保留容量与开关。
+    pub fn send_buffer(&mut self) {
+        for entry in &self.staged {
+            self.queue.push_back(entry.clone());
+        }
+        self.clear_buffer();
     }
 
     /// 若当前写入端（`buffering` 为真时取 `staged` 尾部，否则取主队列尾部）恰好为
     /// `QueuedEvent::TagOnly(tag)`，则就地升级为携带完整载荷的 `replacement` 并返回 `true`。
     ///
-    /// 用于兼容尚未迁入载荷入队的既有管理器（如 `GraphwarPlanePosManager::set_position`），
+    /// 兼容旧的纯 tag 探针，
     /// 避免重复入队或残留无法被 `get_event` / `drain_payload_events` 消费的孤立 `TagOnly` 项。
     pub fn upgrade_last_tag_only(&mut self, tag: Event, replacement: QueuedEvent) -> bool {
         let slot = if self.buffering {
@@ -353,7 +349,7 @@ impl GraphwarEventQueue {
     }
 
     /// 历史兼容入口：整批取走主队列所有事件的判别值 [`Event`]（包含完整载荷事件的对应判别值）。
-    pub fn send_buffer(&mut self) -> Vec<Event> {
+    pub fn drain_tags(&mut self) -> Vec<Event> {
         self.queue.drain(..).map(|entry| entry.event()).collect()
     }
 
@@ -381,6 +377,16 @@ impl GraphwarEventQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_layout_and_buffering_flag_match_linux() {
+        use std::mem::{offset_of, size_of};
+
+        assert_eq!(size_of::<GraphwarEventQueue>(), 64);
+        assert_eq!(offset_of!(GraphwarEventQueue, queue), 0);
+        assert_eq!(offset_of!(GraphwarEventQueue, staged), 0x20);
+        assert_eq!(offset_of!(GraphwarEventQueue, buffering), 0x38);
+    }
 
     #[test]
     fn payload_events_round_trip_in_fifo_order() {
@@ -421,7 +427,7 @@ mod tests {
         assert_eq!(q.len(), 3);
         assert_eq!(q.payload_len(), 1);
         assert_eq!(
-            q.send_buffer(),
+            q.drain_tags(),
             vec![Event::PosInfo, Event::EntityRemoved, Event::TickEvent]
         );
         assert!(q.is_empty());
@@ -439,7 +445,7 @@ mod tests {
         assert_eq!(q.staged_len(), 0);
 
         q.add_payload_event(QueuedEvent::ConnectedToServer { connection_id: 12 });
-        q.flush_staged();
+        q.send_buffer();
         assert_eq!(q.staged_len(), 0);
         assert_eq!(q.len(), 1);
         assert_eq!(
@@ -492,7 +498,7 @@ mod tests {
                 radius: 0.5,
             }
         ));
-        q.flush_staged();
+        q.send_buffer();
         assert_eq!(
             q.drain_payload_events(),
             vec![QueuedEvent::PosInfo {
@@ -549,7 +555,7 @@ mod tests {
         q.add_payload_event(ev_drop_none);
         q.add_payload_event(ev_bot);
         assert_eq!(
-            q.send_buffer(),
+            q.drain_tags(),
             vec![Event::NewConnection, Event::ConnectionRemoved, Event::BotAdded]
         );
         assert!(q.is_empty());

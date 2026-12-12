@@ -170,8 +170,8 @@
 //! | `get_position` / `get_all_positions` / `set_position` / `handle_entity_removed_event` | 见 §一 | 同名方法，语义逐条对上（锁 → 表操作 → 解锁 → 发事件） | **观测** |
 //! | `send_all_info_events` | 遍历所有键，逐个 `get_position` 后发 `PosInfo` | 同（顺序 = `HashMap` 迭代序，**不可依赖**） | **观测** |
 //! | **读表接口**（任务 41） | 原版没有；消费方直接用 `get_all_positions` 的散列序 | [`GraphwarPlanePosManager::get_all_positions_sorted`] / [`GraphwarPlanePosManager::positions_sorted`]（先调原版同名方法再按 id 排序，§八） | 我方补充（顺序口径差异） |
-//! | 发事件 | `PosInfo`(26)，载荷 `{pos, id}` | 只把 **tag** 放进 [`GraphwarEventQueue`]（本 crate 的 `Event` 是**无载荷**枚举）；载荷由表内容唯一决定 | **观测**（tag）/ 载荷**未建模** |
-//! | 订阅 | 2 条（`new_connection_event` / `entity_removed_event`），注册在 `&mut GraphwarEventHandler` 上 | **本 crate 没有 `GraphwarEventHandler` 的实现** ⇒ 订阅名以 [`SUBSCRIBED`] 常量记录 + 单测钉死，`new` 不注册 | 我方差异（**不是**原版行为） |
+//! | 发事件 | `PosInfo`(26)，载荷 `{pos, id}` | 解锁后向 [`GraphwarEventQueue`] 追加当时三个 f64 和实体 ID | **观测** |
+//! | 订阅 | 2 条（`new_connection_event` / `entity_removed_event`），注册在 `&mut GraphwarEventHandler` 上 | 订阅名以 [`SUBSCRIBED`] 常量记录 + 单测钉死，`new` 不注册 | 我方差异（**不是**原版行为） |
 //! | `new` 的第一个实参 | `&mut GraphwarEventHandler` | 去掉（同上） | 我方差异 |
 //! | `Mutex` 中毒 | `lock().unwrap()`（arm64 `0x3b8140` `bl core::result::unwrap_failed`，消息 = `called \`Result::unwrap()\` on an \`Err\` value` 43 B） | 同（`.lock().unwrap()`） | **观测** |
 //!
@@ -185,7 +185,7 @@
 //! | `PosInfo` 的**字段排布**（`{pos, id}` 还是 `{id, pos}`） | **观测**（`{pos@+8, id@+0x20}`，两架构一致） | — |
 //! | 谁调 `set_position` | **观测**：`graphwar_remote_event_handler`（x86 `0x3e2830` 内 `0x3e3347`）与 `0x465a70`（`locs` 投 `graphwar_level_generator.rs`）；全部 35 个 `get_position` 调用点在 §〇 已列 | — |
 //! | `+0x00` 弱自句柄**谁在用** | **观测**（`new` 里为两条订阅闭包各 `Weak::clone` 一次） | 管理器内部**没有**一处读它；"谁替它订阅"= 它自己（在 `new` 里） |
-//! | 订阅后 `GraphwarEventHandler` 里存的是什么 | **未知** | 本 crate 没有该类型的实现；闭包 = `WeakCaller::{call_0, call}`（`src/weak_caller.rs` 有 2 行 `GraphwarPlanePosManager` 的记录） |
+//! | 订阅后 `GraphwarEventHandler` 里存的是什么 | **观测** | 事件判别值 → 订阅 ID → FnMut，闭包 = `WeakCaller::{call_0, call}`（`src/weak_caller.rs` 有 2 行 `GraphwarPlanePosManager` 的记录） |
 //!
 //! # 七、与我方其它模块的关系（**别再重复实现**）
 //!
@@ -249,7 +249,7 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::events::Event;
-use crate::graphwar_event_queue::GraphwarEventQueue;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 
 // ---------------------------------------------------------------------------
 // 常量：尺寸 / 事件 tag / 订阅名（全部有地址证据，见模块文档 §二–§四）
@@ -462,10 +462,14 @@ impl GraphwarPlanePosManager {
         Ok(self.lock().positions.remove(&id).is_some())
     }
 
-    /// 发一条 `PosInfo`（tag 26）。**载荷 `{pos, id}` 未建模**（本 crate 的 `Event` 是无载荷
-    /// 枚举），只有 tag 进队列；载荷由调用点给出，见模块文档 §三。
-    fn emit_pos_info(&self, _id: u32, _pos: PlanePos) {
-        self.event_queue.borrow_mut().add_event(Event::PosInfo);
+    /// 0x3c65ad。每个事件保存写入当时的坐标，稍后同一实体被覆盖也不影响先前事件。
+    fn emit_pos_info(&self, entity_id: u32, [pos_x, pos_y, radius]: PlanePos) {
+        self.event_queue.borrow_mut().add_event(QueuedEvent::PosInfo {
+            entity_id,
+            pos_x,
+            pos_y,
+            radius,
+        });
     }
 }
 
@@ -547,15 +551,18 @@ mod tests {
         assert_eq!(m.get_all_positions().len(), 1);
         assert_eq!(queue.borrow().len(), 2);
 
+        assert_eq!(queue.borrow_mut().drain_entries(), [
+            QueuedEvent::PosInfo { entity_id: 7, pos_x: 1.5, pos_y: -2.5, radius: 0.5 },
+            QueuedEvent::PosInfo { entity_id: 7, pos_x: 0.0, pos_y: 1.0, radius: 2.0 },
+        ]);
         // 全量重播：表里 1 格 ⇒ 1 条
-        let _ = queue.borrow_mut().send_buffer();
         assert_eq!(m.send_all_info_events(), 1);
         assert_eq!(queue.borrow().len(), 1);
 
         // 删除：tag 不符报错（原版 panic），tag 14 删掉且不发事件
         assert!(m.handle_entity_removed_event(26, 7).is_err());
         assert_eq!(queue.borrow().len(), 1, "报错那次一条都不发");
-        let _ = queue.borrow_mut().send_buffer();
+        let _ = queue.borrow_mut().drain_tags();
         assert_eq!(m.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, 7), Ok(true));
         assert_eq!(m.get_position(7), None);
         assert!(queue.borrow().is_empty(), "handle_entity_removed_event 不发事件");

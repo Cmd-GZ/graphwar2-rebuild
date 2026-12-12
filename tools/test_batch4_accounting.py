@@ -2,6 +2,7 @@
 """Regression guard: documentary citations must not re-enter F1 as implementations."""
 import contextlib
 import io
+import json
 import unittest
 from unittest.mock import patch
 import tempfile
@@ -20,32 +21,69 @@ class Accounting(unittest.TestCase):
             warnings.simplefilter("ignore", ResourceWarning)
             cls.rows = {o['row']['addr']: o for o in fc.build(fc.load_na_ledger_full(), fc.load_android_names())}
 
-    def test_documentary_citations_are_rejected(self):
-        for addr in ('0x3b0830', '0x3dee00', '0x3e2830', '0x4500c0',
-                     '0x3aafa0', '0x3ab0a0', '0x3ab190', '0x3ab590'):
-            with self.subTest(addr=addr):
-                row = self.rows[addr]
-                self.assertEqual(row['bucket'], 'F3')
-                self.assertTrue(row['pin_where'], 'Keep the misleading citation visible for review')
-                self.assertIn('人工复核否决', row['judge_method'])
+            cls.idx = fc.SrcIndex()
+            cls.matrix = fc.load_matrix()
 
-    def test_partial_boundaries_do_not_count_as_complete(self):
-        for addr in ('0x46f690', '0x4739c0', '0x474a10', '0x4759f0',
+    def assert_body(self, row, method):
+        self.assertEqual(row['bucket'], 'F1')
+        self.assertIn(row['type_check'], ('ok', 'ok-free'))
+        file, line = row['pin_where'].split('(')[0].split(':')
+        source = (Path(fc.ROOT) / file).read_text().splitlines()[int(line) - 1]
+        self.assertRegex(source, rf'\bfn {method}\b')
+
+    def test_documentary_citations_are_rejected(self):
+        # Since Batch 4 these addresses acquired same-name bodies. Exercise both
+        # the live P1 path and a metadata-only fallback with P1 suppressed.
+        for addr in ('0x3b0830', '0x3dee00', '0x3e2830', '0x4500c0',
+                     '0x46f690', '0x4739c0', '0x474a10', '0x4759f0',
                      '0x475f50', '0x476a20', '0x4780c0'):
             with self.subTest(addr=addr):
-                self.assertEqual(self.rows[addr]['bucket'], 'F2')
+                row = self.rows[addr]
+                self.assertIn(row['pin'], ('name', 'name-other'))
+                method = row['row']['name'].split('::{{closure}}')[0].split('::')[-1]
+                self.assert_body(row, method)
+                meta = self.idx.find_fn('unknowns', ('src/graphwar_nodes.rs',))
+                self.assertIsNotNone(meta)
+                with patch.object(self.idx, 'attach_addr', return_value=(meta, meta.file, meta.line)):
+                    fallback = fc.judge(dict(row['row'], name_src='hyb:test'), self.matrix, self.idx)
+                self.assertEqual(fallback['bucket'], 'F3' if addr in (
+                    '0x3b0830', '0x3dee00', '0x3e2830', '0x4500c0') else 'F2')
+                self.assertIn('人工复核否决', fallback['judge_method'])
 
     def test_original_callback_points_to_its_body(self):
         row = self.rows['0x4c5b50']
-        self.assertEqual(row['bucket'], 'F1')
+        self.assert_body(row, 'connect_entry_buttons')
         self.assertTrue(row['pin_where'].startswith('src/graphwar_setup_control.rs:'), row)
 
+    def test_checked_monomorphizations_share_real_bodies(self):
+        fixtures = Path(fc.ROOT) / 'fixtures'
+        weak = [json.loads(line) for line in (fixtures / 'weak_caller_truth.jsonl').read_text().splitlines()]
+        self.assertEqual(len({f['rva'] for f in weak}), 39)
+        for fn in weak:
+            with self.subTest(addr=fn['rva']):
+                row = self.rows[fn['rva']]
+                self.assert_body(row, 'call_0' if fn['location'] == [11, 28] else 'call')
+                self.assertEqual(impl_audit.MANUAL[fn['rva']][:2], ('keep', 'ok'))
+
+        nodes = [json.loads(line) for line in (fixtures / 'graphwar_nodes_truth.jsonl').read_text().splitlines()]
+        entries = {fn['entry'] for fn in nodes if fn.get('entry')}
+        self.assertEqual(len(entries), 11)
+        for addr in entries:
+            with self.subTest(addr=addr):
+                row = self.rows[addr]
+                if addr in ('0x3aafa0', '0x3ab0a0', '0x3ab190', '0x3ab590'):
+                    self.assert_body(row, 'get_node_by_name')
+                    self.assertEqual(impl_audit.MANUAL[addr][:2], ('keep', 'ok'))
+                else:
+                    # Existing na:other decisions retain priority under N1.
+                    self.assertTrue(row['na_blocked'])
+                    self.assertEqual((row['bucket'], row['sub']), ('F3', 'na:other'))
+                    self.assert_body(fc.judge(row['row'], self.matrix, self.idx), 'get_node_by_name')
+
     def test_reviewed_target_cannot_silently_fall_back_to_metadata(self):
-        with patch.dict(fc.ADDR_TARGETS, {"0x4c5b50": ("src/graphwar_setup_control.rs", "missing_reviewed_callback")}):
-            with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
-                warnings.simplefilter("ignore", ResourceWarning)
-                with self.assertRaisesRegex(ValueError, "审计落点失效"):
-                    fc.build(fc.load_na_ledger_full(), fc.load_android_names())
+        with patch.dict(fc.ADDR_TARGETS, {"0x3ab0a0": ("src/graphwar_nodes.rs", "unknowns")}):
+            with self.assertRaisesRegex(ValueError, "审计落点失效"):
+                fc.judge(self.rows['0x3ab0a0']['row'], self.matrix, self.idx)
 
     def test_audit_check_rejects_stale_output_without_overwriting(self):
         with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):

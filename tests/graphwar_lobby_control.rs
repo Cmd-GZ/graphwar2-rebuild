@@ -1,15 +1,15 @@
 //! `graphwar_lobby_control` 的验收：**3 个函数 / 互斥按钮 / 清 LAN 列表**。
 //!
-//! ⚠️ 用 `#[path]` 直接编进本测试二进制 ⇒ **不需要** `src/lib.rs` 里先加 `pub mod`。
+//! 使用库中实现。Linux 闭包转发与两条方法的机器码执行见 `tools/weak_caller_oracle.py`。
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
-//! | `three_functions_not_one` | `new` + `show_local_button` + `show_global_button` | **逐位**（arm64 `.symtab`：`0x423de4` / `0x4237e0` / `0x423ae0`） |
-//! | `new_starts_on_local` | `new` 末尾 `bl show_local_button` | **逐位**（`0x42413c`） |
-//! | `buttons_are_exclusive` | 两个 `set_pressed` 一真一假 | **逐位**（`0x42381c` 与 `0x423838` 两个 `set_pressed`） |
-//! | `toggling_frees_every_lan_row` | 每次切换都把列表行 `queue_free` 并清空 | **逐位**（`Node::queue_free` `0x7c9338` + hashmap erase） |
-//! | `node_names_and_offsets` | 三个节点名与 `+0x18/+0x30/+0x48` | **逐位**（`get_node_by_name` 的三个字符串） |
-//! | `callbacks_are_button_side` | 两个回调注册在按钮对象里（不是 Godot `connect`） | **逐位**（`Vec<Box<dyn FnMut(&str)>>`，元素 16 字节，偏移 `+0x48`） |
+//! | `three_functions_not_one` | `new` + `show_local_button` + `show_global_button` | **观测**（arm64 `.symtab`：`0x423de4` / `0x4237e0` / `0x423ae0`） |
+//! | `new_starts_on_local` | `new` 末尾 `bl show_local_button` | **观测**（`0x42413c`） |
+//! | `buttons_are_exclusive` | 两个 `set_pressed` 一真一假 | **观测**（`0x42381c` 与 `0x423838` 两个 `set_pressed`） |
+//! | `toggling_frees_every_lan_row` | 每次切换都把列表行 `queue_free` 并清空 | **观测**（`Node::queue_free` `0x7c9338` + hashmap erase） |
+//! | `node_names_and_offsets` | 三个节点名与 `+0x18/+0x30/+0x48` | **观测**（`get_node_by_name` 的三个字符串） |
+//! | `callbacks_are_button_side` | 两个回调注册在按钮对象里（不是 Godot `connect`） | **观测**（`Vec<Box<dyn FnMut(&str)>>`，元素 16 字节，偏移 `+0x48`） |
 #![allow(dead_code)]
 
 use gw2_rebuild::graphwar_lobby_control::*;

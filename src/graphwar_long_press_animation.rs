@@ -1,4 +1,4 @@
-//! `graphwar_long_press_animation` —— 原版 `src/graphwar_long_press_animation.rs` 的还原（**纯逻辑层**）
+//! `graphwar_long_press_animation` —— 原版 `src/graphwar_long_press_animation.rs` 的还原
 //!
 //! 按 `AGENTS.md` §0：目标是**还原源码**，不是"写得像"。每个条目都能指到
 //! **反汇编地址**或**符号表真名**；指不到的写 `未知` 并说明缺什么证据。
@@ -10,7 +10,7 @@
 //!
 //! `GraphwarLongPressAnimation` 是一个 `Control` 子类（`IControl`，见
 //! [`TRAIT_IMPLS`]），**只有一个虚函数 `draw`**：它读自己的启动时刻，
-//! 算出一个旋转角，画**两层矩形**（黑底 + 白层），转满一圈（0.5 s）后
+//! 算出一个旋转角，画**两条弧**（黑底 + 白层），严格超过一圈（0.5 s）后
 //! 把自己的启动时刻写成哨兵，动画结束。
 //! 〔绘制结构 = 观测（`0x4d8100` 逐指令）；「长按进度环」这类**用途**描述 = 推断〕
 //!
@@ -58,8 +58,10 @@
 //! 4d810d  eax = [rdi+0x20]                  ; 启动时刻的 nanos
 //! 4d8110  cmp eax, 0x3b9aca00 ; je 4d8514   ; == 1e9 ⇒ 没在动画，直接返回
 //! 4d811e  [rsp+0x78] = [rdi+0x18] ; [rsp+0x80] = eax     ; 组一个 Instant 到栈上
-//! 4d812e  … 3 次 godot 取值（经 GOT 槽，静态不可解）⇒ a0,a1 / s0,s1 / n,c
-//!         （每次取值前后各有一对 Option/Result 解包，即 §3 的 4 个锚）
+//! 4d8168 / 4d820c  get_parent() × 2，分别按 Control 解包 (0x448f90)
+//! 4d81c1 / 4d8265  父 Control 的 get_position() / get_size()
+//! 4d82a1  DisplayServer::window_get_size(0).x
+//! 4d8331  本节点 get_global_position().x（在比较之前）
 //! 4d82b2  … 见下面的算术
 //! 4d83a0  call *[0x9bafe8]  on [rsp+0x78]    ; = Instant::elapsed()（只吃启动时刻）
 //! 4d83fb  (double)nanos / 1e9 + (double)secs ; = elapsed（秒，f64）
@@ -69,29 +71,25 @@
 //! 4d8503  if (angle > 2π) [rdi+0x20] = 1e9    ; 结束（下一次进来就走 4d8115 返回）
 //! ```
 //!
-//! 算术部分（`p0,p1` = 第一次取值的一对，`s0,s1` = 第二次的一对，
-//! `n` = 第三次取值的 i32，`c` = 第三次取值的 f32）：
+//! 父控件位置为 `p`、尺寸为 `s`，主窗口宽度为 `n`，本节点全局横坐标为 `c`。
+//! 加法按寄存器依赖分组。保留 `s1/3` 和半高减半线宽两个量，以免舍入误差改变末位。
 //!
 //! ```text
-//! v48 = s0 / 10.0                       ; 0x1b9530 = 10.0
-//! v4c = s1 / 3.0                        ; 0x1bb2b8 = 3.0
-//! v44 = 0.5 * v4c                       ; 0x1ba128 = 0.5
-//! v10 = s1 * 0.5 - v44                  ; 代数上 == s1/3（编译期没消掉那次除法）
-//! y   = p1 + s1 * 0.5
-//! v8  = if (float)(n/2) > c { p0 + v48 + v44 + s0 + v10 }
-//!     else                  { p0 - v48 - v44 - v10 }
+//! width = s1 / 3.0
+//! half = 0.5 * width
+//! radius = s1 * 0.5 - half
+//! y = p1 + s1 * 0.5
+//! x = if (float)(n/2) > c { p0 + (s0/10 + (half + (s0 + radius))) }
+//!     else                { p0 - (s0/10 + (half + radius)) }
+//! extra = 0.2 * width
+//! pad = extra / radius
+//! #1  黑弧，角度 -pad..angle+pad，线宽 (extra+extra)+width
+//! #2  白弧，角度    0..angle，    线宽 width
 //! ```
 //!
-//! 两次绘制各自带 6 个 f32 + 一个 `Color*` + `esi=0x1e` + `ecx=0`：
-//!
-//! ```text
-//! #1  xmm0=v8  xmm1=y  xmm2=v10  xmm3=-0.2  xmm4=angle+0.2  xmm5=2*0.2*v4c+v4c
-//! #2  xmm0=v8  xmm1=y  xmm2=v10  xmm3= 0.0  xmm4=angle      xmm5=v4c
-//! ```
-//!
-//! `0.2`（`0x1ba598`）与 `-0.0`（`0x19e880`，用来取负）都是就地量到的常量。
-//! **被调用的 godot API 名未知**（`call *[0x9bc020]`，GOT 槽，静态解析不到符号）；
-//! 所以本节只说「两次绘制 + 这些实参」，不猜它们是 `draw_rect` 还是别的。
+//! 两次调用 `CanvasItem::draw_arc`，点数 30，不抗锯齿。`0x9bc020` 重定位到
+//! `0x8abca0`，方法名 `0x19f9d0`。`tools/long_press_oracle.py` 核验各槽、
+//! 真实 Control 转型和两组 draw 参数（按 f32 原始位），引擎与时钟边界由桩代替。
 //!
 //! ## 5. 状态与跨模块接口（观测 + 一处**推断**）
 //!
@@ -101,24 +99,14 @@
 //! `GraphwarButton::button_up`（`0x4ef6e9`）写哨兵 `1e9`。
 //! 〔观测：两侧指令都已逐条核过〕
 //!
-//! 场景里这个节点的**名字是 `"AnimationRect"`**：`GraphwarButton::ready`
-//! （`0x4e410d`）按这个名字找节点再 cast 成本类型。
-//! 〔观测；「场景里它就是这么命名的」= 推断，缺的证据是 `.tscn` 文本〕
+//! 按钮 `ready` 以 `AnimationRect` 查到的是 `ColorRect`（`0x3aed10` → `0x448780`），
+//! 存放在 `+0`。动画对象属于另一字段 `+0x18`，其实际赋值路径**未知**。
+//! 结束阈值为 `angle > 2π`。与按钮持有的 500 ms 数值相符，但未观测到传递时限的指令。
 //!
-//! 动画时长由 `draw` 自己判：`angle = elapsed * 4π > 2π ⇔ elapsed > 0.5 s`
-//! ⇒ [`SPIN_DURATION_SECS`] = 0.5，与 `GraphwarButton::init` 里那个
-//! `Duration{0, 0x1dcd6500}`（500 ms）**数值相同**〔推断：同一个常量；
-//! 缺的证据：把 0.5 s 传给本节点的指令〕
+//! ## 6. 未确定项
 //!
-//! ## 6. 本节没解出来的（照实写）
-//!
-//! * 3 次取值的 **API 名**与**语义**（哪一对是位置、哪一对是尺寸）：全是 GOT 槽调用，
-//!   静态解析不到符号 ⇒ 本文件只把它们记成 `p0,p1 / s0,s1 / n,c`。
-//! * 两次绘制的 **API 名**（同上）与 `esi=0x1e` 的含义。
-//! * `+0x00..0x18`、`+0x28..` 的字段：本模块唯一的方法 `draw` 只读 `+0x18/+0x20`，
-//!   其余字段由 gdext 的 4 个 `__inner_init` 写，未读。
-//! * `0x4bd430`/`0x4bd650`/`0x4bda50`/`0x4d7bc0`/`0x4d7d40`/`0x4bd800` 六个
-//!   样板函数的**具体身份**（derive / `#[godot_api]` 两组）——只到「它们是样板」这一档。
+//! `draw` 之外的注册样板及字段命名仍以单独锚点为准。真实父节点的布局、
+//! 长按句柄从何处装入以及谁持续触发重绘，均不能由模拟输入推出。
 
 /// 原版函数表的一行（地址一律 **ELF 虚地址**）。
 #[derive(Debug, Clone, Copy)]
@@ -350,7 +338,7 @@ pub const COLOR_BLACK_VADDR: u32 = 0x19cf70;
 /// 第 2 次绘制的颜色常量地址。
 pub const COLOR_WHITE_VADDR: u32 = 0x19ed00;
 
-/// 一次绘制调用的实参（`call *[0x9bc020]`；被调 API 名**未知**，见 §6）。
+/// 一次 `CanvasItem::draw_arc` 调用的实参（`call *[0x9bc020]`，见 §4）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DrawCall {
     /// `xmm0`。
@@ -415,9 +403,12 @@ impl SpinState {
 ///
 /// 原版把 `(double)nanos / 1e9 + (double)secs` 算成秒（`0x4d83fb`–`0x4d8403`）。
 pub fn elapsed_secs(start: SpinState, now_secs: u64, now_nanos: u32) -> f64 {
-    let d_secs = now_secs.wrapping_sub(start.secs) as f64;
-    let d_nanos = now_nanos as f64 - start.nanos as f64;
-    d_secs + d_nanos / f64::from(NANOS_PER_SEC)
+    // Instant::elapsed() 先得到规范化 Duration，再做 secs + nanos / 1e9。
+    // 直接在 f64 上减去未借位的纳秒分量，会在 500 ms 边界附近发生偏移。
+    use std::time::Duration;
+    Duration::new(now_secs, now_nanos)
+        .saturating_sub(Duration::new(start.secs, start.nanos))
+        .as_secs_f64()
 }
 
 /// 旋转角：`elapsed * 4π`（`0x4d8407` ×2、`0x4d840b` ×2、`0x4d840f` ×π）。
@@ -449,20 +440,20 @@ pub struct Geometry {
     pub branch_positive: bool,
 }
 
-/// 按 §4 的算式算几何。`n` 是第三次取值拿到的 i32，`c` 是同一处的 f32。
-pub fn geometry(p: (f32, f32), s: (f32, f32), n: i32, c: f32) -> Geometry {
+/// 按 §4 的算式算几何。`p` 和 `s` 取自父 Control，窗口宽度先做有符号整数除法。
+pub fn geometry(p: (f32, f32), s: (f32, f32), window_width: i32, global_x: f32) -> Geometry {
     let (p0, p1) = p;
     let (s0, s1) = s;
     let v48 = s0 / 10.0;
     let v4c = s1 / 3.0;
     let v44 = 0.5 * v4c;
     let v10 = s1 * 0.5 - v44;
-    let half_n = n / 2;
-    let branch_positive = (half_n as f32) > c;
+    let half_n = window_width / 2;
+    let branch_positive = (half_n as f32) > global_x;
     let v8 = if branch_positive {
-        p0 + v48 + v44 + s0 + v10
+        p0 + (v48 + (v44 + (s0 + v10)))
     } else {
-        p0 - v48 - v44 - v10
+        p0 - (v48 + (v44 + v10))
     };
     Geometry {
         v8,
@@ -479,14 +470,17 @@ pub fn geometry(p: (f32, f32), s: (f32, f32), n: i32, c: f32) -> Geometry {
 ///
 /// 直接对应 `0x4d8485`（黑）与 `0x4d84ed`（白）两处调用。
 pub fn draw_plan(g: Geometry, angle: f32) -> [DrawCall; 2] {
+    // 0x4d8431..0x4d8464。高度为零时原版也执行 0/0。
+    let extra = 0.2 * g.v4c;
+    let pad = extra / g.v10;
     [
         DrawCall {
             xmm0: g.v8,
             xmm1: g.y,
             xmm2: g.v10,
-            xmm3: -0.2,
-            xmm4: angle + 0.2,
-            xmm5: 2.0 * 0.2 * g.v4c + g.v4c,
+            xmm3: -pad,
+            xmm4: angle + pad,
+            xmm5: (extra + extra) + g.v4c,
             color: Color::BLACK,
             esi: 0x1e,
             ecx: 0,
@@ -539,123 +533,17 @@ pub fn draw_frame(state: SpinState, now_secs: u64, now_nanos: u32, g: Geometry) 
 // ===========================================================================
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
-//! [T57 已搬回原版模块] 这里是**原版 原版 `GraphwarLongPressAnimation` 的 gdext 节点类（`Control` 子类）** 的方法体。
-//!
-//! 2026-11-27 从 `src/graphwar_long_press_animation.rs` 搬进 `src/graphwar_long_press_animation.rs`：原版把 `#[derive(GodotClass)]`
-//! 的 struct 与方法体**写在同一个 `graphwar_long_press_animation.rs` 里**，证据：
-//! `panic::Location` 证据：`draw 0x4d8100` → `src/graphwar_long_press_animation.rs:52:55`（4 个锚）、
-// `_::__init::__inner_init 0x4bd430` → `:10:10`。
-//!
-//! **本仓唯一的结构差异**：原版整个 crate 都是 gdext 扩展（不需要 `cfg`）；本仓 `cargo test`
-//! （不带 `gdext-bindings`）必须能编，所以这一层挂在
-//! `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;` 把对外路径
-//! 抬平 ⇒ `crate::graphwar_long_press_animation::EntityDrawer` 这类路径与原版一致。
-//!
-//! ---
-//! 以下是搬运前的原始说明（保留：里面逐条写着与原版的差别与证据档）。
-//!
-//!
-//! # 为什么会有这一份
-//!
-//! 原版的 `GraphwarLongPressAnimation` 是一个 `Control` 子类，**唯一的虚函数是 `draw`**
-//! （2.0.60 arm64 `.symtab` 里这个模块只剩 `draw`，见纯逻辑模块的 §2）：
-//!
-//! ```text
-//! 读自己的启动时刻(+0x18 secs / +0x20 nanos)
-//!   → nanos == 1e9 ⇒ 直接返回（没在动画）
-//!   → elapsed = Instant::elapsed()
-//!   → angle = elapsed × 4π
-//!   → draw_arc 两次（黑底 + 白层）
-//!   → angle > 2π ⇒ 把 nanos 写回 1e9（结束）
-//! ```
-//!
-//! `src/graphwar_long_press_animation.rs` 已经把上面每一段算术复原成纯函数
-//! （`elapsed_secs` / `spin_angle` / `is_finished` / `geometry` / `draw_plan` / `draw_frame`），
-//! 但按约定**不碰引擎**。本文件就是"让那两次绘制真的落到 `CanvasItem::draw_arc` 上"的那层壳：
-//!
-//! ```text
-//! src/graphwar_long_press_animation.rs          纯逻辑：状态 / 角度 / 几何 / 两次绘制的实参
-//! src/graphwar_long_press_animation.rs   ← 本文件：建类 + 把实参搬进 draw_arc + 观测计数
-//! ```
-//!
-//! # 一处**就地更正**：被调的 API 是 `draw_arc`，不是"矩形"
-//!
-//! 纯逻辑模块的 §0 写的是"画**两层矩形**（黑底 + 白层）"，§6 把被调 API 记为**未知**。
-//! 本文件按 `docs/16-client.md` 的 GOT 槽表（§23 之后那张「绘制 API → 包装 → 槽」表，
-//! 行 `draw_arc | 0x19f9d0 | 0x8abca0 | 0x9bc020 | 5 | EntityDrawer::draw ×3 +
-//! GraphwarLongPressAnimation::draw ×2`）把它落成 **`CanvasItem::draw_arc`**：
-//!
-//! | 证据 | 内容 | 档位 |
-//! |---|---|---|
-//! | GOT 槽 | `GraphwarLongPressAnimation::draw` 里两处 `call *[0x9bc020]`（`0x4d8485` / `0x4d84ed`）就是全 `.text` 里引用该槽的 5 条中的 2 条 | **观测** |
-//! | 槽 → 包装 → API | `0x9bc020` ← `0x8abca0` ← 字面量 `0x19f9d0` = `draw_arc`（`R_X86_64_RELATIVE` 写入） | **观测** |
-//! | 形参个数与类型 | 6 个 f32（xmm0..xmm5）+ 1 个 int（`esi=0x1e`）+ 1 个 `Color*`（`rdx`）+ 1 个 bool（`ecx=0`）—— 与 `draw_arc(center, radius, start_angle, end_angle, point_count, color, width, antialiased)` 的形参表**逐槽对齐** | **观测**（个数/类型）/ **推断**（哪一槽是哪个形参） |
-//!
-//! 这也解释了 §0 那条"两层矩形"为什么站不住：`draw_rect` 的实参是 4 个 f32 + 颜色 + 2 个
-//! 标量，装不进 6 个 f32 槽；而**旋转角从 0 走到 2π**这件事本身也只有在"弧"上才有意义。
-//!
-//! # 与原版的差别（逐条）
-//!
-//! | 项 | 原版 | 本文件 | 档位 |
-//! |---|---|---|---|
-//! | 两次绘制 | `draw_arc` ×2：黑 `(-0.2 → angle+0.2)` 宽 `2·0.2·v4c+v4c`；白 `(0 → angle)` 宽 `v4c` | 同（实参整个来自 [`graphwar_long_press_animation::draw_plan`]） | **观测**（算术）+ **推断**（形参对应） |
-//! | 点数 / 抗锯齿 | `esi = 0x1e`（30）、`ecx = 0`（false） | 直接用 `DrawCall.esi` / `DrawCall.ecx`，不另写常量 | **观测** |
-//! | 颜色 | 黑 `{0,0,0,1}`（`.rodata 0x19cf70`）、白 `{1,1,1,1}`（`0x19ed00`） | 同（`Color::BLACK` / `Color::WHITE`） | **观测**；白与 `PlayerShowcase::draw` **共用同一个 `0x19ed00`** |
-//! | 三次取值 | 3 次 GOT 槽调用（`p0,p1` / `s0,s1` / `n,c`），**API 名与语义未知** | 位置取 `Control::get_position()`、尺寸取 `Control::get_size()`、`n`/`c` 做成导出属性 | 原版**未知**；本类的取法是**推断** |
-//! | 谁来推进动画 | **没人**：2.0.60 里本类只有 `draw`，重画由别的节点触发 | **本类加了 `_process`**（每帧累加 elapsed + `queue_redraw`），否则 headless 里它永远不动 | **我方选择** |
-//! | 启动 / 停止 | `GraphwarButton::button_down` 写 `Instant::now()`、`button_up` 写哨兵 `1e9`（**别人**写 `+0x18/+0x20`） | 公开 [`GraphwarLongPressAnimation::press`] / [`GraphwarLongPressAnimation::release`]，由调用方驱动 | 写入者**观测**；本类的接口是**我方选择** |
-//! | 长按阈值 | `GraphwarButton::init` 的 `Duration{0, 0x1dcd6500}` = 500 ms，与本类动画时长 0.5 s **数值相同** | 导出属性 `long_press_ms = 500`，**只做展示，不参与绘制** | **观测**（数值）/ **推断**（同一个常量） |
-//!
-//! ⇒ 这个类证明的是「**纯逻辑算出的两次 `draw_arc` 实参真的能被引擎接受**」，
-//! **不是**"这个动画的用途已复原"（"长按进度环"这句话本身在纯逻辑模块里就标着**推断**）。
-//!
-//! # 怎么打开
-//!
-//! ```text
-//! cargo build --release --features gdext-bindings
-//! cp $CARGO_TARGET_DIR/release/libgw2_rebuild.so client/libgw2_rebuild.so
-//! godot --headless --path client --import
-//! godot --headless --path client --script res://tools/draw_classes_check.gd
-//! ```
-//!
-//! 默认**关闭**：不打开 `gdext-bindings` 时本文件整个不参与编译，crate 仍然零依赖。
-//!
-//! # 暴露给 GDScript 的契约
-//!
-//! ```text
-//! GraphwarLongPressAnimation : Control
-//!   @export long_press_ms : int = 500     # 长按阈值（+0x58），只做展示
-//!   @export geometry_n   : int = 0        # 第三次取值的 i32（语义未知）
-//!   @export geometry_c   : float = 0.0    # 第三次取值的 f32（语义未知）
-//!
-//!   press() -> void                       # 等价 GraphwarButton::button_down：启动时刻 = 现在
-//!   advance(delta: float) -> void         # 本类新增：手动推进 delta 秒（与 _process 同一段算术）
-//!   release() -> void                     # 等价 button_up：写哨兵（动画立即停）
-//!   is_running() -> bool                  # SpinState::is_running（nanos != 1e9）
-//!   elapsed() -> float                    # 本类自己累加的秒数
-//!   angle() -> float                      # elapsed × 4π（最近一次算出来的）
-//!   spin_duration_secs() -> float         # 2π / 4π = 0.5（SPIN_DURATION_SECS）
-//!   draw_call_count() / process_call_count() / arc_total() / finished_count() -> int
-//! ```
-//!
-//! # 写这种类必须知道的几条（`docs/16-client.md` §34.4 实测过，这里只记与本类有关的）
-//!
-//! 1. **`base_mut()` 是独占借用**（`BaseMut<'_, Self>` 握着 `&mut self`）⇒ 画东西那段里
-//!    不能写 `self.arc_total += 2`（`E0499`）。本类把计数放在 `base` 作用域**之后**。
-//! 2. **不用写 `set_process(true)`**：实现了 `_process` 的扩展类由 Godot 4.7 自己开。
-//! 3. **`draw_*` 只能在 `NOTIFICATION_DRAW` 里调**（引擎侧 `ERR_DRAW_GUARD`）⇒ 推进状态只
-//!    `queue_redraw()`，真正的 `draw_arc` 只在 `_draw` 里发。
-//! 4. **"最后一次绘制"必须发生**：原版是**先画两弧、再判断是否该写哨兵**（`0x4d8485` /
-//!    `0x4d84ed` 在前，`0x4d8503` 在后）⇒ 本类的 `_draw`（不是 `_process`）负责写哨兵，
-//!    否则超时那一帧会被吞掉。
+//! `draw` 唯一业务入口对应 `0x4d8100`。与原版一样，只在绘制时采样经过的时间。
+//! 同一个 `Instant` 来自按钮的第二次读钟。`press`、`advance` 与计数器均为场景验收口。
+//! 原版真实父节点的两次解包分别锚定 `:52:55/:52:86` 和 `:53:56/:53:87`。
 
+use std::time::Instant;
 
-
-use godot::classes::{Control, IControl};
+use godot::classes::{Control, DisplayServer, IControl};
 use godot::prelude::*;
 
 use crate::graphwar_long_press_animation::{
-    self as lpa, Color as FxColor, DrawCall, Frame, Geometry, SpinState,
+    self as lpa, Color as FxColor, DrawCall, Frame, SpinState,
 };
 
 /// 把纯逻辑的 `Color`（RGBA 四个 f32）搬成 Godot 的 `Color`。
@@ -708,39 +596,19 @@ fn split_secs(elapsed: f64) -> (u64, u32) {
 pub struct GraphwarLongPressAnimation {
     base: Base<Control>,
 
-    /// 长按阈值（毫秒）。原版是 `GraphwarButton::init` 里的 `Duration{0, 0x1dcd6500}` = 500 ms，
-    /// 与 `SPIN_LIMIT / SPIN_RATE = 0.5 s` **数值相同**（推断：同一个常量）。
-    ///
-    /// ⚠️ 本类**不用**它做任何判定——绘制的结束判据只有 `angle > 2π`（`0x4d8503`）。
-    #[export]
-    long_press_ms: i64,
+    /// 活体状态对应原版 Option<Instant>，None 的纳秒槽是 1e9。
+    started: Option<Instant>,
 
-    /// 第三次取值拿到的 i32（纯逻辑里叫 `n`）。语义**未知**，只喂给
-    /// [`lpa::geometry`] 的 `branch_positive` 判据。默认 `0` ⇒ `(0/2 as f32) > 0.0` 为假。
-    #[export]
-    geometry_n: i64,
-
-    /// 第三次取值拿到的 f32（纯逻辑里叫 `c`）。语义**未知**，同上。
-    #[export]
-    geometry_c: f64,
-
-    /// 动画状态：`+0x18`（secs）/ `+0x20`（nanos）。
-    ///
-    /// 原版由 `GraphwarButton::button_down` 写 `Instant::now()`、`button_up` 写哨兵 `1e9`；
-    /// 本类用 `started(0, 0)`（把"零点"当启动时刻）配自己累加的 `elapsed`，等价地走同一条算术。
-    spin: SpinState,
-
-    /// 自己累加的 elapsed 秒（替代 `Instant::elapsed()`：headless 里 `delta` 是引擎给的，
-    /// 用真实时钟会让验收脚本的期望值没法手算）。
+    /// 仅用于脚本手动推进，按钮启动时清空。
+    probe_elapsed: Option<f64>,
     elapsed: f64,
+    last_center: Vector2,
 
     /// 最近一次算出来的角度（`elapsed × 4π`）。观测点。
     last_angle: f64,
 
     /// `_draw` 被引擎调用过几次。
     draw_calls: i64,
-    /// `_process` 被引擎调用过几次。
-    process_calls: i64,
     /// 累计发出过几条 `draw_arc`（每次绘制恒 2 条）。
     arc_total: i64,
     /// 动画**自己**结束过几次（`angle > 2π` 那条分支）。
@@ -752,32 +620,15 @@ impl IControl for GraphwarLongPressAnimation {
     fn init(base: Base<Control>) -> Self {
         Self {
             base,
-            long_press_ms: 500,
-            geometry_n: 0,
-            geometry_c: 0.0,
-            // 初值 = 哨兵：没在动画（原版 `GraphwarButton::init` 写哨兵）。
-            spin: SpinState::STOPPED,
+            started: None,
+            probe_elapsed: None,
+            last_center: Vector2::ZERO,
             elapsed: 0.0,
             last_angle: 0.0,
             draw_calls: 0,
-            process_calls: 0,
             arc_total: 0,
             finished_count: 0,
         }
-    }
-
-    /// `_process`：**本类新增的**（原版 2.0.60 里本模块只有 `draw`）。
-    ///
-    /// 只做两件事：推进 `elapsed`、要一次重画。**不**在这里判结束——原版是先画两弧、
-    /// 再判 `angle > 2π`（`0x4d8485`/`0x4d84ed` 在前，`0x4d8503` 在后），所以哨兵写在
-    /// [`IControl::draw`] 里，否则超时那一帧会被吞掉。
-    fn process(&mut self, delta: f64) {
-        self.process_calls += 1;
-        if !self.spin.is_running() {
-            return;
-        }
-        self.step_elapsed(delta);
-        self.base_mut().queue_redraw();
     }
 
     /// `_draw`：原版 `GraphwarLongPressAnimation::draw`（vaddr `0x4d8100`，1232 B）。
@@ -788,17 +639,23 @@ impl IControl for GraphwarLongPressAnimation {
     fn draw(&mut self) {
         self.draw_calls += 1;
 
-        let size = self.base().get_size();
-        let pos = self.base().get_position();
-        let geometry: Geometry = lpa::geometry(
-            (pos.x, pos.y),
-            (size.x, size.y),
-            self.geometry_n as i32,
-            self.geometry_c as f32,
-        );
+        let Some(started) = self.started else { return };
+        let pos = self.base().get_parent().unwrap().cast::<Control>().get_position();
+        let size = self.base().get_parent().unwrap().cast::<Control>().get_size();
+        let window_width = DisplayServer::singleton().window_get_size().x;
+        let global_x = self.base().get_global_position().x;
+        let geometry = lpa::geometry((pos.x, pos.y), (size.x, size.y), window_width, global_x);
+        self.last_center = Vector2::new(geometry.v8, geometry.y);
 
-        let (secs, nanos) = split_secs(self.elapsed);
-        let frame = lpa::draw_frame(self.spin, secs, nanos, geometry);
+        let (secs, nanos) = if let Some(probe) = self.probe_elapsed {
+            split_secs(probe)
+        } else {
+            let elapsed = started.elapsed();
+            (elapsed.as_secs(), elapsed.subsec_nanos())
+        };
+        self.elapsed = lpa::elapsed_secs(SpinState::started(0, 0), secs, nanos);
+        self.last_angle = lpa::spin_angle(self.elapsed);
+        let frame = lpa::draw_frame(SpinState::started(0, 0), secs, nanos, geometry);
         let finished = matches!(frame, Frame::Finished(_));
 
         match frame {
@@ -828,7 +685,7 @@ impl IControl for GraphwarLongPressAnimation {
 
         if finished {
             // `0x4d850d`：只写 nanos = 1e9（secs 原样保留）。
-            self.spin = self.spin.stopped();
+            self.started = None;
             self.finished_count += 1;
         }
     }
@@ -836,53 +693,41 @@ impl IControl for GraphwarLongPressAnimation {
 
 #[godot_api]
 impl GraphwarLongPressAnimation {
-    /// 启动动画：等价 `GraphwarButton::button_down` 写 `Instant::now()`。
-    ///
-    /// 本类把"零点"当启动时刻（`started(0, 0)`），`elapsed` 清零后由 `_process` 累加。
+    /// 脚本验收入口，按钮直接传第二个 Instant。
     #[func]
     fn press(&mut self) {
-        self.spin = SpinState::started(0, 0);
+        self.begin_press(Instant::now());
+        self.base_mut().queue_redraw();
+    }
+
+    pub(crate) fn begin_press(&mut self, started: Instant) {
+        self.started = Some(started);
+        self.probe_elapsed = None;
         self.elapsed = 0.0;
         self.last_angle = 0.0;
-        self.base_mut().queue_redraw();
     }
 
-    /// 手动推进 `delta` 秒（等价 `_process` 每帧做的那一段），然后要一次重画。
-    ///
-    /// **本类新增的观测口**：headless 的 `--script` 模式里帧间隔由引擎给，验收脚本没法
-    /// 手算出"跑 37 帧正好 0.6 s"，所以把[推进]这一段单独暴露出来。
-    /// 它调的是与 `_process` **同一个** `step_elapsed`，没有第二份算术。
+    /// 显式设置过模拟时间后，直至再次按下都只采样该时间。活体按钮不调用。
     #[func]
     fn advance(&mut self, delta: f64) {
-        self.step_elapsed(delta);
-        self.base_mut().queue_redraw();
-    }
-
-    /// 推进 `elapsed` 并重算角度（`_process` 与 `advance` 共用这一段）。
-    ///
-    /// 负 `delta` 不倒退（引擎不会给，但别让累加器往回走）。
-    fn step_elapsed(&mut self, delta: f64) {
-        if !self.spin.is_running() {
-            return;
+        if self.started.is_some() {
+            self.elapsed += delta.max(0.0);
+            self.probe_elapsed = Some(self.elapsed);
+            self.last_angle = lpa::spin_angle(self.elapsed);
+            self.base_mut().queue_redraw();
         }
-        self.elapsed += delta.max(0.0);
-        let (secs, nanos) = split_secs(self.elapsed);
-        self.last_angle = lpa::spin_angle(lpa::elapsed_secs(self.spin, secs, nanos));
     }
 
-    /// 停掉动画：等价 `GraphwarButton::button_up` 写哨兵（`nanos = 1e9`）。
     #[func]
-    fn release(&mut self) {
-        self.spin = self.spin.stopped();
+    pub(crate) fn release(&mut self) {
+        self.started = None;
     }
 
-    /// 现在还在动画里吗（`SpinState::is_running`：`nanos != 1e9`）。
     #[func]
     fn is_running(&self) -> bool {
-        self.spin.is_running()
+        self.started.is_some()
     }
 
-    /// 本类自己累加的秒数。
     #[func]
     fn elapsed(&self) -> f64 {
         self.elapsed
@@ -906,10 +751,10 @@ impl GraphwarLongPressAnimation {
         self.draw_calls
     }
 
-    /// `_process` 被引擎调用过几次。
+    /// 场景验收读回最近一次送给 draw_arc 的中心。
     #[func]
-    fn process_call_count(&self) -> i64 {
-        self.process_calls
+    fn last_center(&self) -> Vector2 {
+        self.last_center
     }
 
     /// 累计发出过几条 `draw_arc`。

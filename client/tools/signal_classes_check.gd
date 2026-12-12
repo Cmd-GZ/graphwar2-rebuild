@@ -211,8 +211,27 @@ func _check_button() -> void:
 	await process_frame
 	ok(int(btn.call("long_press_emit_count")) == before, "long_press_input_text 为空时 process 不派发")
 
-	# --- 没有 AnimationRect 子节点 ⇒ animation_linked() 为假，且不炸 ---
-	ok(not bool(btn.call("animation_linked")), "没有 AnimationRect 子节点 ⇒ animation_linked() == false")
+	# Linux 0x4e411d 从父节点子树查找 ColorRect。+0x18 是另一个动画对象。
+	ok(not bool(btn.call("animation_linked")), "独立动画槽默认未绑定")
+	var container := Control.new()
+	var wrong_type := Control.new()
+	wrong_type.name = "AnimationRect"
+	var branch := Control.new()
+	var rect := ColorRect.new()
+	rect.name = "AnimationRect"
+	var sibling: Node = ClassDB.instantiate(BUTTON_CLASS)
+	container.add_child(wrong_type)
+	wrong_type.add_child(branch)
+	branch.add_child(rect)
+	container.add_child(sibling)
+	root.add_child(container)
+	await process_frame
+	ok(bool(sibling.call("animation_rect_linked")), "从父节点出发，越过同名 Control 找到嵌套的 ColorRect")
+	ok(not bool(sibling.call("animation_linked")), "ColorRect 不会开启独立长按动画")
+	rect.queue_free()
+	await process_frame
+	ok(not bool(sibling.call("animation_rect_linked")), "释放色块后不会把失效句柄当成可用节点")
+	container.queue_free()
 	var probe: String = btn.call("reentrancy_probe")
 	print("      reentrancy_probe() = %s" % probe)
 	ok(probe.begins_with("panic:"), "闭包捕获 Gd<Self> 再 bind_mut() 会 panic（被 catch_unwind 接住）")

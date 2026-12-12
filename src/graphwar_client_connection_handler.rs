@@ -1286,7 +1286,7 @@ mod function_bodies_tests {
         assert_eq!(h.event_queue.borrow().len(), 1, "闩锁 ⇒ 不重复入队");
         {
             let mut q = h.event_queue.borrow_mut();
-            assert_eq!(q.send_buffer(), vec![Event::NewConnectionRequest]);
+            assert_eq!(q.drain_tags(), vec![Event::NewConnectionRequest]);
         }
     }
 

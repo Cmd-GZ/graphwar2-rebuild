@@ -9,7 +9,7 @@
 //! | 问题 | 结论 | 档位 |
 //! |---|---|---|
 //! | **(a) 包的是什么** | `Weak<RefCell<T>>`，**一个**类型参数 `T`，整个结构体 **8 字节**（一个 `NonNull`）。不是 `Mutex`、不是 `Rc<RefCell<..>>`、**不是 `dyn Trait`**（`&mut T` 是瘦指针，只占一个寄存器） | **观测** |
-//! | **(b) 升级失败怎么办** | **静默跳过**：`upgrade()` 返回 `None` 就什么都不做、返回 `()`；不 panic、不打日志、没有返回值可查。唯一会 panic 的是 **`RefCell` 已经被可变借出**（`borrow_mut` 的 `already borrowed`） | **观测** |
+//! | **(b) 升级失败怎么办** | **静默跳过**：`upgrade()` 返回 `None` 就什么都不做、返回 `()`；不 panic、不打日志、没有返回值可查。唯一会 panic 的是 **`RefCell` 已有共享或独占借用**（`borrow_mut` 的 `already borrowed`） | **观测** |
 //! | **(c) 那些 direct 符号是同一个泛型方法吗** | **不是**。是 **2 个泛型方法 × 26 个类型**：`call_0<F>`（无载荷）与 `call<A, F>`（带一个载荷），`F` 也泛型。x86 目标有 **39 = 23 + 16** 个外联单态化；arm64 2.0.60 只有 **35 = 21 + 14**（少的那几个被内联了，见 §5） | **观测** + 个别 **推断** |
 //! | **(d) 谁在用它** | **26 个 manager / control 自己**。`subscribe_to_events` / `new` 里造的闭包捕获自己的弱句柄，回调时把 `T::handle_xxx`（`fn` 项）交给 `call`；`call_0` 专门给 `tick` / `send_all_info_events` 这类**无载荷**回调用 | **观测** |
 //!
@@ -37,8 +37,8 @@
 //! | 事实 | 依据 |
 //! |---|---|
 //! | 整型指针，8 字节，无胖指针 | `cmn x0,#1` / `cmp $-1,%rdi` 直接拿**实参本身**当 `NonNull` 比；`&mut T` 只进一个寄存器（`add x0,x19,#0x18` / `lea 0x18(%rbx),%rdi`） |
-//! | `RcBox` 布局 `{strong@0, weak@8, value@0x10}` | 三处偏移在 39 个单态化里**无一例外** |
-//! | 值类型是 `RefCell<T>`，**不是** `Mutex` | 借用标志是 `Cell<isize>`：写 `-1`、释放 `+1`；失败走 `core::cell::panic_already_borrowed`，且该符号**存在**于 `.symtab` |
+//! | `RcBox` 布局 `{strong@0, weak@8, value@0x10}` | 39 个入口在可变借用前都检查 `+0x10`，其中 38 个入口把 `+0x18` 交给回调 |
+//! | 值类型是 `RefCell<T>`，**不是** `Mutex` | 38 个间接调用入口把借用标志写 `-1`、释放 `+1`。内联置脏入口只检查借用冲突；失败走 `core::cell::panic_already_borrowed`，且该符号**存在**于 `.symtab` |
 //! | 方法是 **`borrow_mut()`**，不是 `borrow()` | 见 §3 的两条独立证据 |
 //! | `RcBox<RefCell<T>>` = `24 + size_of::<T>()` | 39 处内联 `__rust_dealloc(ptr, size, 8)` 的 `size` 常量；`24 = 8(strong)+8(weak)+8(借用标志)` |
 //! | `self` **按值**消费 | 调用点只把指针装进 `x0`/`%rdi`（不取地址）；被调函数尾部**自己**做弱计数 `-1` 甚至 `dealloc` |
@@ -76,17 +76,18 @@
 //!
 //! 泛型参数一共三个：`T`（`Weak` 的目标）、`A`（载荷类型，`call` 独有）、`F`（回调类型）。
 //! `F` 泛型（**不是**写死的 `fn(..)`）有一条硬证据：`GraphwarPlayScreenControl` 那个
-//! 160/196 字节的单态化里**根本没有间接调用** —— 闭包体（`t.<+0x8b> = true`）被内联了进去；
-//! 如果 `f` 是 `fn` 指针就不可能内联。反过来，同一个 `(T, A)` 的 5~7 个调用点**共用 1 个**
+//! Linux FDE 149 字节（含填充 160）、arm64 196 字节的单态化里**根本没有间接调用** —— 闭包体（`t.<+0x8b> = true`）被内联了进去；
+//! 仅凭内联不能排除编译器对函数指针做常量传播。另一方面，同一个 `(T, A)` 的 5~7 个调用点**共用 1 个**
 //! 单态化（`GraphwarGameStateManager` 7 个、`GraphwarServerConnectionHandler` 5 个），
 //! 说明那些调用点把 `fn` 项**强制成了同一个 `fn` 指针类型**再传进来。
 //!
 //! 矩阵（`TYPES`）：**26 个类型**，其中 13 个 `call`/`call_0` 都有、10 个只有 `call`、3 个只有 `call_0`。
 //! 类型名来自 x86 目标调用点交出的 `f`（`T::handle_xxx`），也就是**签名级的自证**：
 //! `WeakCaller<GraphwarLifeManager>::call(..)` 的回调就是
-//! `GraphwarLifeManager::handle_entity_removed_event`。**37/39** 行由此直接命名，
-//! 剩下 2 行（`0x3d22a0` / `0x3d2b50`，闭包被内联、`f` 没有符号可查）按 arm64 孪生体补名，
-//! 两条都在 `MONOS` 里留了 `f: &[]`，好让读者一眼看到「这两行是推断」。
+//! `GraphwarLifeManager::handle_entity_removed_event`。38 个入口有间接调用。
+//! 大厅两个闭包 `0x3f0090` / `0x3f0070` 在 `0x3d2b50` 处分别转调
+//! `0x3ef5f0` / `0x3ef7c0`，可由原版按钮写入与切换列表的次序核验。
+//! 只有 `0x3d22a0` 直接写 `T+0x8b`，未见独立回调地址，`MONOS` 里留作 `f: &[]`。
 //!
 //! # (d) 谁在用：26 个 manager / control 的**自己**
 //!
@@ -129,7 +130,7 @@
 //! | x86 2026-08-28（目标） | 23 | 16 | `GraphwarGameRecorder`（`0x3d4fa0`，704 字节） |
 //! | arm64 2.0.60 | 21 | 14 | `GraphwarTargetManager`、`GraphwarEntityEffectManager`、`GraphwarGameRecorder` |
 //!
-//! # 两个 `panic::Location` = 源码行号（**推断**）
+//! # 两个 `panic::Location`（位置为**观测**，原始写法为**推断**）
 //!
 //! `weak_caller.rs` 全模块**只有 2 个** panic 点，都是 `borrow_mut` 的 `#[track_caller]`：
 //! `call_0` 在 **11:28**、`call` 在 **17:28**（`Location` 结构体在 x86 `.data.rel.ro`
@@ -154,11 +155,11 @@
 //! | 失败静默跳过 / `()` 返回 | **观测** | 两条跳过分支都不写 `x0`，直接落到尾部 |
 //! | `RcBox` = `24 + size_of::<T>()`、对齐 8 | **观测** | 39 处 `dealloc` 布局常量 |
 //! | 39 / 35 个单态化的地址与归属 | **观测** | x86：两锚分组 + 反汇编形状；arm64：`.symtab` + `adr x1` 的 `f` |
-//! | 26 个类型名 | **观测**（36 行）/ **推断**（3 行） | 见 §5 |
+//! | 26 个类型名 | **观测** / **推断** | 逐行见 `MONOS` 的回调来源。仅凭分配大小无法区分同尺寸的类型 |
 //! | `size_of::<T>()` 逐型数值 | **观测** | 两架构**逐一相等**（`tests/weak_caller.rs` 断言） |
 //! | `graphwarrust::weak_caller` 是 crate 内模块 | **观测** | `.symtab` 符号路径（旧文档判第三方依赖，已推翻） |
-//! | 11:28 / 17:28 是 `borrow_mut` 那一行 | **推断** | `#[track_caller]` 是 std 的实现事实；行号本身无法直接复核 |
-//! | `F` 泛型而非 `fn` 指针 | **观测** | 160 字节单态化里没有间接调用 ⇒ 闭包被内联 |
+//! | 11:28 / 17:28 是冲突路径的 Location | **观测** | 对每个外联实例分别预置共享借用和独占借用，读取原版传给 panic 的文件、行、列 |
+//! | `F` 的源码约束 | **推断** | 一处闭包被内联。原始约束无法仅凭机器码确定 |
 //! | `WeakCaller` 的字段名 | **未知** | 只有布局与类型，没有字段名证据 |
 //!
 //! # 复算命令（不要凭本文件的数字，自己跑）
@@ -173,12 +174,15 @@
 //!   | grep -E 'mov\s+w1, #0x|panic_already'
 //!
 //! # 3) x86 目标（stripped）：两个 Location 锚把 40 个函数分成 16 + 24
-//! .venv/bin/python tools/loc_xrefs.py loc src/weak_caller.rs:11:28
-//! .venv/bin/python tools/loc_xrefs.py loc src/weak_caller.rs:17:28
+//! .reference/venv/bin/python tools/loc_xrefs.py loc src/weak_caller.rs:11:28
+//! .reference/venv/bin/python tools/loc_xrefs.py loc src/weak_caller.rs:17:28
 //!
 //! # 4) 类型名：找每个 call 的调用者，看它把哪个 fn 项交给 f
 //! #    arm64 是 `adr x1, <T>::method`；x86 是 `lea rsi, [rip+..]`
 //! #    再把那个地址查 fixtures/name_to_addr.tsv
+//! # 5) Linux 39 个入口的生命周期、回调、冲突和释放大小
+//! .reference/venv/bin/python tools/weak_caller_oracle.py --check
+//! cargo test --offline --test weak_caller
 //! ```
 //!
 //! # 本文件里哪些东西**不是**原版的
@@ -279,7 +283,19 @@ impl<T> WeakCaller<T> {
 
     /// 无载荷版本：`Weak::upgrade()` 成功就 `f(&mut T)`，否则**静默跳过**。
     ///
-    /// panic 点：`borrow_mut()` —— 原版锚在 `src/weak_caller.rs:11:28`（**推断**）。
+    /// 在 Linux `src/weak_caller.rs:11:28` 观测到借用冲突。按原版实际转发的载荷和
+    /// 最后一个弱引用释放的字节数分组，逐入口复算见 `tools/weak_caller_oracle.py`。
+    ///
+    /// | 载荷 | 释放大小 | Linux ELF 入口 |
+    /// |---|---:|---|
+    /// | 0 字 | 48 | `0x3d3090` |
+    /// | 0 字 | 56 | `0x3d2990`、`0x3d2ed0` |
+    /// | 0 字 | 96 | `0x3d2610`、`0x3d26f0`、`0x3d27d0`、`0x3d2d10`、`0x3d2df0`、`0x3d2fb0`、`0x3d3170`、`0x3d3330` |
+    /// | 0 字 | 120 | `0x3d2b50` |
+    /// | 0 字 | 136 | `0x3d3250` |
+    /// | 0 字 | 144 | `0x3d2c30` |
+    /// | 0 字 | 152 | `0x3d2a70` |
+    /// | 0 字 | 192 | `0x3d28b0` |
     pub fn call_0<F: FnOnce(&mut T)>(self, f: F) {
         if let Some(rc) = self.weak.upgrade() {
             let mut target = rc.borrow_mut();
@@ -289,7 +305,29 @@ impl<T> WeakCaller<T> {
 
     /// 带一个载荷：`Weak::upgrade()` 成功就 `f(&mut T, a)`，否则 `a` 与 `f` **一起被丢掉**。
     ///
-    /// panic 点：`borrow_mut()` —— 原版锚在 `src/weak_caller.rs:17:28`（**推断**）。
+    /// 在 Linux `src/weak_caller.rs:17:28` 观测到借用冲突。按原版实际转发的载荷和
+    /// 最后一个弱引用释放的字节数分组，逐入口复算见 `tools/weak_caller_oracle.py`。
+    ///
+    /// | 载荷 | 释放大小 | Linux ELF 入口 |
+    /// |---|---:|---|
+    /// | 1 字 | 48 | `0x3d1760` |
+    /// | 1 字 | 56 | `0x3d1c10`、`0x3d1d00` |
+    /// | 1 字 | 72 | `0x3d2520` |
+    /// | 1 字 | 88 | `0x3d1490` |
+    /// | 1 字 | 96 | `0x3d11d0`、`0x3d13b0`、`0x3d1580`、`0x3d1850`、`0x3d1940`、`0x3d1b20`、`0x3d1ee0`、`0x3d2340`、`0x3d2430` |
+    /// | 1 字 | 104 | `0x3d20c0` |
+    /// | 1 字 | 136 | `0x3d1670` |
+    /// | 1 字 | 144 | `0x3d12c0` |
+    /// | 1 字 | 152 | `0x3d21b0` |
+    /// | 1 字 | 192 | `0x3d1fd0` |
+    /// | 1 字 | 240 | `0x3d1df0` |
+    /// | 1 字 | 320 | `0x3d1a30` |
+    /// | 2 字 | 56 | `0x3d10e0` |
+    /// | 内联置脏 | 168 | `0x3d22a0` |
+    ///
+    /// Linux 0x3d2520 的 `T = FunctionHistoryRecorder` 实例由 0x3f1099 尾调。
+    /// `tools/function_manager_oracle.py` 观测到回调入参指向 Rc 分配块 +24，
+    /// 强计数 1→2、可变借用标志 −1，出泵后强弱计数和借用标志均还原。
     pub fn call<A, F: FnOnce(&mut T, A)>(self, f: F, a: A) {
         if let Some(rc) = self.weak.upgrade() {
             let mut target = rc.borrow_mut();
@@ -305,9 +343,9 @@ impl<T> WeakCaller<T> {
 /// 两个泛型方法。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
-    /// `WeakCaller::<T>::call(&self, f, a)` —— 带一个载荷 `A`。
+    /// `WeakCaller::<T>::call(self, f, a)` —— 带一个载荷 `A`。
     Call,
-    /// `WeakCaller::<T>::call_0(&self, f)` —— 无载荷。
+    /// `WeakCaller::<T>::call_0(self, f)` —— 无载荷。
     Call0,
 }
 
@@ -316,7 +354,7 @@ pub enum Method {
 pub struct Mono {
     /// ELF 虚地址（Ghidra / REA 地址 = 本值 + `0x100000`）。
     pub addr: usize,
-    /// `.eh_frame` FDE 长度。
+    /// `.eh_frame` FDE 长度，排除相邻入口间的 `int3` 对齐字节。
     pub len: usize,
     /// 属于哪个方法。
     pub method: Method,
@@ -324,7 +362,7 @@ pub struct Mono {
     pub ty: &'static str,
     /// `size_of::<T>()`，由内联 `dealloc` 布局常量 − 24 得到。
     pub size_of_t: usize,
-    /// 载荷 `A` 占几个整数寄存器（`None` = 该单态化把闭包内联了，看不到间接调用）。
+    /// 载荷 `A` 的整数寄存器数。`None` 表示 `call_0` 或闭包体内联、无可观测传参。
     pub payload_words: Option<u8>,
     /// 调用点实际交出去的 `f`（`T::method`）——「谁在用它」的签名级证据。
     pub f: &'static [&'static str],
@@ -363,7 +401,7 @@ pub struct Ty {
     pub arm64: (bool, bool),
 }
 
-/// 两个 `panic::Location` 锚 = 两个 `borrow_mut` 的源码行号（**推断**）。
+/// 冲突时 Linux 机器码传给 panic 的两个 `Location`（**观测**）。
 pub const ANCHORS: [(Method, &str, u32, u32); 2] = [
     (Method::Call0, "src/weak_caller.rs", 11, 28),
     (Method::Call, "src/weak_caller.rs", 17, 28),
@@ -398,45 +436,45 @@ pub const INLINED_CALL_SITES: [(usize, usize, &str, &str); 3] = [
 
 /// 39 个外联单态化（x86 目标 2026-08-28，stripped）。
 pub const MONOS: [Mono; 39] = [
-    Mono { addr: 0x3d10e0, len: 240, method: Method::Call, ty: "GraphwarPlayerScreenControl", size_of_t: 32, payload_words: Some(2), f: &["GraphwarPlayerScreenControl::face_button_pressed", "GraphwarPlayerScreenControl::hat_button_pressed", "GraphwarPlayerScreenControl::skin_button_pressed"] },
-    Mono { addr: 0x3d11d0, len: 240, method: Method::Call, ty: "GraphwarTargetManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarTargetManager::subscribe_to_events_event_handler"] },
-    Mono { addr: 0x3d12c0, len: 240, method: Method::Call, ty: "GraphwarColorManager", size_of_t: 120, payload_words: Some(1), f: &["GraphwarColorManager::handle_entity_removed_event"] },
-    Mono { addr: 0x3d13b0, len: 224, method: Method::Call, ty: "GraphwarTickHandler", size_of_t: 72, payload_words: Some(1), f: &["GraphwarTickHandler::handle_connected_to_server_event"] },
-    Mono { addr: 0x3d1490, len: 240, method: Method::Call, ty: "GraphwarLocalPlayerManager", size_of_t: 64, payload_words: Some(1), f: &["GraphwarLocalPlayerManager::handle_connected_to_server", "GraphwarLocalPlayerManager::handle_entity_removed_event", "GraphwarLocalPlayerManager::handle_player_info"] },
-    Mono { addr: 0x3d1580, len: 240, method: Method::Call, ty: "GraphwarNameManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarNameManager::handle_entity_removed_event"] },
-    Mono { addr: 0x3d1670, len: 240, method: Method::Call, ty: "GraphwarClientConnectionHandler", size_of_t: 112, payload_words: Some(1), f: &["GraphwarClientConnectionHandler::forward_event", "GraphwarClientConnectionHandler::handle_connected_to_server"] },
-    Mono { addr: 0x3d1760, len: 240, method: Method::Call, ty: "GraphwarPlanePosManager", size_of_t: 24, payload_words: Some(1), f: &["GraphwarPlanePosManager::handle_entity_removed_event"] },
-    Mono { addr: 0x3d1850, len: 240, method: Method::Call, ty: "GraphwarComputerPlayerManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarComputerPlayerManager::handle_entity_removed_event", "GraphwarComputerPlayerManager::handle_tick", "GraphwarComputerPlayerManager::handle_turn_info_event"] },
-    Mono { addr: 0x3d1940, len: 240, method: Method::Call, ty: "GraphwarLifeManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarLifeManager::handle_entity_removed_event", "GraphwarLifeManager::handle_tick_event"] },
-    Mono { addr: 0x3d1a30, len: 240, method: Method::Call, ty: "GraphwarGameStateManager", size_of_t: 296, payload_words: Some(1), f: &["GraphwarGameStateManager::handle_chat_message", "GraphwarGameStateManager::handle_connection_removed_event", "GraphwarGameStateManager::handle_entity_removed_event", "GraphwarGameStateManager::handle_function_points", "GraphwarGameStateManager::handle_graphics_info", "GraphwarGameStateManager::handle_new_connection_event"] },
-    Mono { addr: 0x3d1b20, len: 240, method: Method::Call, ty: "GraphwarRankManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarRankManager::handle_entity_removed_event"] },
-    Mono { addr: 0x3d1c10, len: 240, method: Method::Call, ty: "GraphwarTurnManager", size_of_t: 32, payload_words: Some(1), f: &["GraphwarTurnManager::handle_entity_removed_event"] },
-    Mono { addr: 0x3d1d00, len: 240, method: Method::Call, ty: "GraphwarTeamManager", size_of_t: 32, payload_words: Some(1), f: &["GraphwarTeamManager::handle_entity_removed_event", "GraphwarTeamManager::send_all_info_events"] },
-    Mono { addr: 0x3d1df0, len: 240, method: Method::Call, ty: "GraphwarAudioControl", size_of_t: 216, payload_words: Some(1), f: &["GraphwarAudioControl::effect_info_event", "GraphwarAudioControl::game_state_event"] },
-    Mono { addr: 0x3d1ee0, len: 240, method: Method::Call, ty: "GraphwarSoldierManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarSoldierManager::handle_entity_removed_event"] },
-    Mono { addr: 0x3d1fd0, len: 240, method: Method::Call, ty: "GraphwarGraphicsManager", size_of_t: 168, payload_words: Some(1), f: &["GraphwarGraphicsManager::handle_entity_removed_event"] },
-    Mono { addr: 0x3d20c0, len: 240, method: Method::Call, ty: "GraphwarObstacleManager", size_of_t: 80, payload_words: Some(1), f: &["GraphwarObstacleManager::handle_tick_event"] },
-    Mono { addr: 0x3d21b0, len: 240, method: Method::Call, ty: "GraphwarServerConnectionHandler", size_of_t: 128, payload_words: Some(1), f: &["GraphwarServerConnectionHandler::forward_connection_specific_event", "GraphwarServerConnectionHandler::forward_event", "GraphwarServerConnectionHandler::handle_ban_connection_request_event", "GraphwarServerConnectionHandler::handle_clear_bans_request_event", "GraphwarServerConnectionHandler::handle_connection_removed_event"] },
-    Mono { addr: 0x3d22a0, len: 160, method: Method::Call, ty: "GraphwarPlayScreenControl", size_of_t: 144, payload_words: None, f: &[] },
-    Mono { addr: 0x3d2340, len: 240, method: Method::Call, ty: "GraphwarEntityEffectManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarEntityEffectManager::subscribe_to_events_event_handler"] },
-    Mono { addr: 0x3d2430, len: 240, method: Method::Call, ty: "GraphwarPlayerManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarPlayerManager::handle_entity_removed_event"] },
-    Mono { addr: 0x3d2520, len: 240, method: Method::Call, ty: "FunctionHistoryRecorder", size_of_t: 48, payload_words: Some(1), f: &["FunctionHistoryRecorder::handle_function_fire_event"] },
-    Mono { addr: 0x3d2610, len: 224, method: Method::Call0, ty: "GraphwarLifeManager", size_of_t: 72, payload_words: None, f: &["GraphwarLifeManager::send_all_info_events"] },
-    Mono { addr: 0x3d26f0, len: 224, method: Method::Call0, ty: "GraphwarPlayerManager", size_of_t: 72, payload_words: None, f: &["GraphwarPlayerManager::send_all_info_events"] },
-    Mono { addr: 0x3d27d0, len: 224, method: Method::Call0, ty: "GraphwarRankManager", size_of_t: 72, payload_words: None, f: &["GraphwarRankManager::send_all_info_events"] },
-    Mono { addr: 0x3d28b0, len: 224, method: Method::Call0, ty: "GraphwarGraphicsManager", size_of_t: 168, payload_words: None, f: &["GraphwarGraphicsManager::send_all_info_events"] },
-    Mono { addr: 0x3d2990, len: 224, method: Method::Call0, ty: "GraphwarModeManager", size_of_t: 32, payload_words: None, f: &["GraphwarModeManager::send_all_info_events"] },
-    Mono { addr: 0x3d2a70, len: 224, method: Method::Call0, ty: "GraphwarServerConnectionHandler", size_of_t: 128, payload_words: None, f: &["GraphwarServerConnectionHandler::tick"] },
-    Mono { addr: 0x3d2b50, len: 224, method: Method::Call0, ty: "GraphwarLobbyControl", size_of_t: 96, payload_words: None, f: &[] },
-    Mono { addr: 0x3d2c30, len: 224, method: Method::Call0, ty: "GraphwarColorManager", size_of_t: 120, payload_words: None, f: &["GraphwarColorManager::send_all_info_events"] },
-    Mono { addr: 0x3d2d10, len: 224, method: Method::Call0, ty: "GraphwarNameManager", size_of_t: 72, payload_words: None, f: &["GraphwarNameManager::send_all_info_events"] },
-    Mono { addr: 0x3d2df0, len: 224, method: Method::Call0, ty: "GraphwarEntityEffectManager", size_of_t: 72, payload_words: None, f: &["GraphwarEntityEffectManager::subscribe_to_events_event_handler"] },
-    Mono { addr: 0x3d2ed0, len: 224, method: Method::Call0, ty: "GraphwarTurnManager", size_of_t: 32, payload_words: None, f: &["GraphwarTurnManager::send_all_info_events"] },
-    Mono { addr: 0x3d2fb0, len: 224, method: Method::Call0, ty: "GraphwarEffectManager", size_of_t: 72, payload_words: None, f: &["GraphwarEffectManager::tick"] },
-    Mono { addr: 0x3d3090, len: 224, method: Method::Call0, ty: "GraphwarPlanePosManager", size_of_t: 24, payload_words: None, f: &["GraphwarPlanePosManager::send_all_info_events"] },
-    Mono { addr: 0x3d3170, len: 224, method: Method::Call0, ty: "GraphwarSoldierManager", size_of_t: 72, payload_words: None, f: &["GraphwarSoldierManager::send_all_info_events"] },
-    Mono { addr: 0x3d3250, len: 224, method: Method::Call0, ty: "GraphwarClientConnectionHandler", size_of_t: 112, payload_words: None, f: &["GraphwarClientConnectionHandler::tick"] },
-    Mono { addr: 0x3d3330, len: 224, method: Method::Call0, ty: "GraphwarTargetManager", size_of_t: 72, payload_words: None, f: &["GraphwarTargetManager::subscribe_to_events_event_handler"] },
+    Mono { addr: 0x3d10e0, len: 231, method: Method::Call, ty: "GraphwarPlayerScreenControl", size_of_t: 32, payload_words: Some(2), f: &["GraphwarPlayerScreenControl::face_button_pressed", "GraphwarPlayerScreenControl::hat_button_pressed", "GraphwarPlayerScreenControl::skin_button_pressed"] },
+    Mono { addr: 0x3d11d0, len: 228, method: Method::Call, ty: "GraphwarTargetManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarTargetManager::subscribe_to_events_event_handler"] },
+    Mono { addr: 0x3d12c0, len: 228, method: Method::Call, ty: "GraphwarColorManager", size_of_t: 120, payload_words: Some(1), f: &["GraphwarColorManager::handle_entity_removed_event"] },
+    Mono { addr: 0x3d13b0, len: 217, method: Method::Call, ty: "GraphwarTickHandler", size_of_t: 72, payload_words: Some(1), f: &["GraphwarTickHandler::handle_connected_to_server_event"] },
+    Mono { addr: 0x3d1490, len: 228, method: Method::Call, ty: "GraphwarLocalPlayerManager", size_of_t: 64, payload_words: Some(1), f: &["GraphwarLocalPlayerManager::handle_connected_to_server", "GraphwarLocalPlayerManager::handle_entity_removed_event", "GraphwarLocalPlayerManager::handle_player_info"] },
+    Mono { addr: 0x3d1580, len: 228, method: Method::Call, ty: "GraphwarNameManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarNameManager::handle_entity_removed_event"] },
+    Mono { addr: 0x3d1670, len: 228, method: Method::Call, ty: "GraphwarClientConnectionHandler", size_of_t: 112, payload_words: Some(1), f: &["GraphwarClientConnectionHandler::forward_event", "GraphwarClientConnectionHandler::handle_connected_to_server"] },
+    Mono { addr: 0x3d1760, len: 228, method: Method::Call, ty: "GraphwarPlanePosManager", size_of_t: 24, payload_words: Some(1), f: &["GraphwarPlanePosManager::handle_entity_removed_event"] },
+    Mono { addr: 0x3d1850, len: 228, method: Method::Call, ty: "GraphwarComputerPlayerManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarComputerPlayerManager::handle_entity_removed_event", "GraphwarComputerPlayerManager::handle_tick", "GraphwarComputerPlayerManager::handle_turn_info_event"] },
+    Mono { addr: 0x3d1940, len: 228, method: Method::Call, ty: "GraphwarLifeManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarLifeManager::handle_entity_removed_event", "GraphwarLifeManager::handle_tick_event"] },
+    Mono { addr: 0x3d1a30, len: 228, method: Method::Call, ty: "GraphwarGameStateManager", size_of_t: 296, payload_words: Some(1), f: &["GraphwarGameStateManager::handle_chat_message", "GraphwarGameStateManager::handle_connection_removed_event", "GraphwarGameStateManager::handle_entity_removed_event", "GraphwarGameStateManager::handle_function_points", "GraphwarGameStateManager::handle_graphics_info", "GraphwarGameStateManager::handle_new_connection_event"] },
+    Mono { addr: 0x3d1b20, len: 228, method: Method::Call, ty: "GraphwarRankManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarRankManager::handle_entity_removed_event"] },
+    Mono { addr: 0x3d1c10, len: 228, method: Method::Call, ty: "GraphwarTurnManager", size_of_t: 32, payload_words: Some(1), f: &["GraphwarTurnManager::handle_entity_removed_event"] },
+    Mono { addr: 0x3d1d00, len: 228, method: Method::Call, ty: "GraphwarTeamManager", size_of_t: 32, payload_words: Some(1), f: &["GraphwarTeamManager::handle_entity_removed_event", "GraphwarTeamManager::send_all_info_events"] },
+    Mono { addr: 0x3d1df0, len: 228, method: Method::Call, ty: "GraphwarAudioControl", size_of_t: 216, payload_words: Some(1), f: &["GraphwarAudioControl::effect_info_event", "GraphwarAudioControl::game_state_event"] },
+    Mono { addr: 0x3d1ee0, len: 228, method: Method::Call, ty: "GraphwarSoldierManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarSoldierManager::handle_entity_removed_event"] },
+    Mono { addr: 0x3d1fd0, len: 228, method: Method::Call, ty: "GraphwarGraphicsManager", size_of_t: 168, payload_words: Some(1), f: &["GraphwarGraphicsManager::handle_entity_removed_event"] },
+    Mono { addr: 0x3d20c0, len: 228, method: Method::Call, ty: "GraphwarObstacleManager", size_of_t: 80, payload_words: Some(1), f: &["GraphwarObstacleManager::handle_tick_event"] },
+    Mono { addr: 0x3d21b0, len: 228, method: Method::Call, ty: "GraphwarServerConnectionHandler", size_of_t: 128, payload_words: Some(1), f: &["GraphwarServerConnectionHandler::forward_connection_specific_event", "GraphwarServerConnectionHandler::forward_event", "GraphwarServerConnectionHandler::handle_ban_connection_request_event", "GraphwarServerConnectionHandler::handle_clear_bans_request_event", "GraphwarServerConnectionHandler::handle_connection_removed_event"] },
+    Mono { addr: 0x3d22a0, len: 149, method: Method::Call, ty: "GraphwarPlayScreenControl", size_of_t: 144, payload_words: None, f: &[] },
+    Mono { addr: 0x3d2340, len: 228, method: Method::Call, ty: "GraphwarEntityEffectManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarEntityEffectManager::subscribe_to_events_event_handler"] },
+    Mono { addr: 0x3d2430, len: 228, method: Method::Call, ty: "GraphwarPlayerManager", size_of_t: 72, payload_words: Some(1), f: &["GraphwarPlayerManager::handle_entity_removed_event"] },
+    Mono { addr: 0x3d2520, len: 228, method: Method::Call, ty: "FunctionHistoryRecorder", size_of_t: 48, payload_words: Some(1), f: &["FunctionHistoryRecorder::handle_function_fire_event"] },
+    Mono { addr: 0x3d2610, len: 222, method: Method::Call0, ty: "GraphwarLifeManager", size_of_t: 72, payload_words: None, f: &["GraphwarLifeManager::send_all_info_events"] },
+    Mono { addr: 0x3d26f0, len: 222, method: Method::Call0, ty: "GraphwarPlayerManager", size_of_t: 72, payload_words: None, f: &["GraphwarPlayerManager::send_all_info_events"] },
+    Mono { addr: 0x3d27d0, len: 222, method: Method::Call0, ty: "GraphwarRankManager", size_of_t: 72, payload_words: None, f: &["GraphwarRankManager::send_all_info_events"] },
+    Mono { addr: 0x3d28b0, len: 222, method: Method::Call0, ty: "GraphwarGraphicsManager", size_of_t: 168, payload_words: None, f: &["GraphwarGraphicsManager::send_all_info_events"] },
+    Mono { addr: 0x3d2990, len: 222, method: Method::Call0, ty: "GraphwarModeManager", size_of_t: 32, payload_words: None, f: &["GraphwarModeManager::send_all_info_events"] },
+    Mono { addr: 0x3d2a70, len: 222, method: Method::Call0, ty: "GraphwarServerConnectionHandler", size_of_t: 128, payload_words: None, f: &["GraphwarServerConnectionHandler::tick"] },
+    Mono { addr: 0x3d2b50, len: 222, method: Method::Call0, ty: "GraphwarLobbyControl", size_of_t: 96, payload_words: None, f: &["GraphwarLobbyControl::show_local_button", "GraphwarLobbyControl::show_global_button"] },
+    Mono { addr: 0x3d2c30, len: 222, method: Method::Call0, ty: "GraphwarColorManager", size_of_t: 120, payload_words: None, f: &["GraphwarColorManager::send_all_info_events"] },
+    Mono { addr: 0x3d2d10, len: 222, method: Method::Call0, ty: "GraphwarNameManager", size_of_t: 72, payload_words: None, f: &["GraphwarNameManager::send_all_info_events"] },
+    Mono { addr: 0x3d2df0, len: 222, method: Method::Call0, ty: "GraphwarEntityEffectManager", size_of_t: 72, payload_words: None, f: &["GraphwarEntityEffectManager::subscribe_to_events_event_handler"] },
+    Mono { addr: 0x3d2ed0, len: 222, method: Method::Call0, ty: "GraphwarTurnManager", size_of_t: 32, payload_words: None, f: &["GraphwarTurnManager::send_all_info_events"] },
+    Mono { addr: 0x3d2fb0, len: 222, method: Method::Call0, ty: "GraphwarEffectManager", size_of_t: 72, payload_words: None, f: &["GraphwarEffectManager::tick"] },
+    Mono { addr: 0x3d3090, len: 222, method: Method::Call0, ty: "GraphwarPlanePosManager", size_of_t: 24, payload_words: None, f: &["GraphwarPlanePosManager::send_all_info_events"] },
+    Mono { addr: 0x3d3170, len: 222, method: Method::Call0, ty: "GraphwarSoldierManager", size_of_t: 72, payload_words: None, f: &["GraphwarSoldierManager::send_all_info_events"] },
+    Mono { addr: 0x3d3250, len: 222, method: Method::Call0, ty: "GraphwarClientConnectionHandler", size_of_t: 112, payload_words: None, f: &["GraphwarClientConnectionHandler::tick"] },
+    Mono { addr: 0x3d3330, len: 222, method: Method::Call0, ty: "GraphwarTargetManager", size_of_t: 72, payload_words: None, f: &["GraphwarTargetManager::subscribe_to_events_event_handler"] },
 ];
 
 /// 35 个外联单态化（arm64 2.0.60，未 strip）。

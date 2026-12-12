@@ -843,7 +843,7 @@ pub trait CampaignFileAccess {
 pub trait CampaignLevelNodes {
     /// 查找名为 `node_name`（`level_0`..`level_20`）的按钮并调用 `CanvasItem::set_visible(visible)`。
     ///
-    /// 节点不存在时返回 `None`，与原版 `GraphwarNodes::get_node_by_name -> Option<Gd<Node>>` 对齐；
+    /// 节点不存在时返回 `None`，与原版 `GraphwarNodes::get_node_by_name -> Option<Gd<Button>>` 对齐；
     /// [`GraphwarCampaignControl::show_hide_campaign_levels`] 对返回值执行 `.unwrap()`，缺节点即 panic。
     fn set_level_visible(&mut self, node_name: &str, visible: bool) -> Option<()>;
 }
@@ -971,38 +971,13 @@ impl<N: CampaignLevelNodes> GraphwarCampaignControl<N> {
 #[allow(dead_code)]
 mod godot_host {
     use godot::classes::file_access::ModeFlags;
-    use godot::classes::{CanvasItem, FileAccess, Node};
+    use crate::graphwar_nodes::GraphwarNodes;
+    use godot::classes::{Button, FileAccess, Node};
     use godot::prelude::*;
 
     use super::{
         CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, GraphwarCampaignControl,
     };
-
-    /// 与 `GraphwarNodes::get_node_by_name_rec::<CanvasItem>` 同构的先序 DFS 查找（避免跨 crate
-    /// 路径依赖，使 `#[path]` 独立集成测试在 `--features gdext-bindings` 下同样可编译）。
-    fn find_canvas_item_rec(root: Gd<Node>, name: &str) -> Option<Gd<CanvasItem>> {
-        let children = root.get_children();
-        for child in children.iter_shared() {
-            if child.get_name().to_string() == name {
-                if let Ok(casted) = child.clone().try_cast::<CanvasItem>() {
-                    return Some(casted);
-                }
-            }
-            if let Some(found) = find_canvas_item_rec(child, name) {
-                return Some(found);
-            }
-        }
-        None
-    }
-
-    fn find_canvas_item(node: Gd<Node>, name: &str) -> Option<Gd<CanvasItem>> {
-        if node.is_inside_tree() {
-            let tree_root = node.get_tree().get_root()?.upcast::<Node>();
-            find_canvas_item_rec(tree_root, name)
-        } else {
-            find_canvas_item_rec(node, name)
-        }
-    }
 
     /// 真实 Godot `FileAccess` 宿主：直接读写 `user://campaign.save`（无尾换行）。
     #[derive(Default)]
@@ -1071,7 +1046,8 @@ mod godot_host {
 
     impl CampaignLevelNodes for GodotCampaignLevelNodes {
         fn set_level_visible(&mut self, node_name: &str, visible: bool) -> Option<()> {
-            let mut item = find_canvas_item(self.root_node.clone(), node_name)?;
+            // Linux 0x4189df passes the dynamically formatted name to the Button lookup.
+            let mut item = GraphwarNodes::get_node_by_name::<Button>(self.root_node.clone(), node_name)?;
             item.set_visible(visible);
             Some(())
         }

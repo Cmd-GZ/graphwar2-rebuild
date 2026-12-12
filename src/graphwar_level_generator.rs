@@ -188,9 +188,8 @@ impl GraphwarLevelGenerator {
     /// 成功后 `send_buffer`（x86 `0x4671e1`）然后关闭缓冲。
     ///
     /// 适配差异：原版从容器取士兵/靶子管理器与队列；此处传入两份 id 序列，
-    /// 使用位置管理器已有的共享队列，返回成功冲刷的事件批供调用者发送。
-    /// 障碍管理器独立的 outbox 在地形回调后汇入共享队列。原版网络发送失败
-    /// 语义仍为 **未知**，此处只调用现有 `send_buffer` 的取批接口；未做整函数逐位对拍。
+    /// 使用位置管理器已有的共享队列。障碍表的 outbox 在地形回调后汇入暂存区。
+    /// 本函数不触碰已有的主队列前缀。成功时追加暂存事件，不直接发送网络报文。
     pub fn generate_level_custom<T, A>(
         &self,
         soldiers: &[u32],
@@ -201,17 +200,19 @@ impl GraphwarLevelGenerator {
         next: &mut dyn FnMut() -> u64,
         mut terrain: T,
         mut accept: A,
-    ) -> Vec<crate::events::Event>
-    where
+    ) where
         T: FnMut(&mut ObstacleTable, &mut dyn FnMut() -> u64),
         A: FnMut(&GraphwarPlanePosManager, &ObstacleTable) -> bool,
     {
+        // 0x466d5d 开启缓冲。每份新地形只清理暂存区，尝试同一地形时不清。
+        let queue = &positions.event_queue;
+        queue.borrow_mut().set_buffering(true);
         loop {
-            positions.event_queue.borrow_mut().send_buffer();
+            queue.borrow_mut().clear_buffer();
             obstacles.take_outbox();
             terrain(obstacles, next);
-            for event in obstacles.take_outbox() {
-                positions.event_queue.borrow_mut().add_event(event);
+            for event in obstacles.drain_events() {
+                queue.borrow_mut().add_event(event);
             }
             for _ in 0..5 {
                 positions.data.lock().expect("position data poisoned").positions.clear();
@@ -219,7 +220,10 @@ impl GraphwarLevelGenerator {
                     self.place_entity(id, teams, positions, obstacles, next)
                 });
                 if !failed && accept(positions, obstacles) {
-                    return positions.event_queue.borrow_mut().send_buffer();
+                    let mut queue = queue.borrow_mut();
+                    queue.send_buffer(); // 0x4671e1 经 GOT 0x9baee0
+                    queue.set_buffering(false); // 0x4671f1
+                    return;
                 }
             }
         }
@@ -237,7 +241,7 @@ impl GraphwarLevelGenerator {
     /// 自己；要求 `abs(a-b) <= max(a,b)/100`（整数除法，arm64 `0x3dbdf0`，
     /// `csel ...,lo` 选择较大值；x86 `0x4668ff` 的 `cmova` 交叉确认）。
     /// 不同人数时跳过平衡检查。无队伍的实体跳过；未建路径表项不补造失败项。
-    /// 返回的是冲刷事件批，参见 `generate_level_custom` 的适配边界。整体 **观测**。
+    /// 事件经 `generate_level_custom` 进入共享队列。整体 **观测**。
     pub fn generate_level(
         &self,
         soldiers: &[u32],
@@ -246,7 +250,7 @@ impl GraphwarLevelGenerator {
         positions: &GraphwarPlanePosManager,
         obstacles: &mut ObstacleTable,
         next: &mut dyn FnMut() -> u64,
-    ) -> Vec<crate::events::Event> {
+    ) {
         self.generate_level_custom(
             soldiers, targets, teams, positions, obstacles, next,
             |obstacles, next| {
@@ -859,19 +863,36 @@ mod generation_flow_tests {
         teams.add_to_team(2, GraphwarTeam::Team2);
         let mut obstacles = ObstacleTable::new();
         let mut rng = ChaCha12::from_seed(&[7; 32]);
-        let batch = GraphwarLevelGenerator.generate_level_custom(
+        GraphwarLevelGenerator.generate_level_custom(
             &[1], &[2], &teams, &p.borrow(), &mut obstacles, &mut || rng.next_u64(),
             |o, _| o.clear_obstacles(),
             |p, _| {
                 assert!(p.get_position(99).is_none());
                 assert!(p.get_position(1).unwrap()[0] < 0.0);
                 assert!(p.get_position(2).unwrap()[0] > 0.0);
-                assert_eq!(p.event_queue.borrow().len(), 3);
+                let queue = p.event_queue.borrow();
+                assert!(queue.is_buffering());
+                assert_eq!(queue.len(), 1);
+                assert_eq!(queue.staged_len(), 3);
                 true
             },
         );
-        assert_eq!(batch, [Event::ClearObstacles, Event::PosInfo, Event::PosInfo]);
-        assert!(p.borrow().event_queue.borrow().is_empty());
+        let manager = p.borrow();
+        let mut queue = manager.event_queue.borrow_mut();
+        assert!(!queue.is_buffering());
+        assert_eq!(queue.staged_len(), 0);
+        use crate::graphwar_event_queue::QueuedEvent;
+        assert_eq!(queue.pop_entry(), Some(QueuedEvent::PosInfo {
+            entity_id: 99, pos_x: 0.0, pos_y: 0.0, radius: 0.5,
+        }));
+        assert_eq!(queue.pop_entry(), Some(QueuedEvent::ClearObstacles));
+        for entity_id in [1, 2] {
+            let [pos_x, pos_y, radius] = manager.get_position(entity_id).unwrap();
+            assert_eq!(queue.pop_entry(), Some(QueuedEvent::PosInfo {
+                entity_id, pos_x, pos_y, radius,
+            }));
+        }
+        assert!(queue.is_empty());
     }
 
     #[test]
@@ -883,7 +904,7 @@ mod generation_flow_tests {
         let mut rng = ChaCha12::from_seed(&[9; 32]);
         let mut terrain_calls = 0;
         let mut candidates = Vec::new();
-        let batch = GraphwarLevelGenerator.generate_level_custom(
+        GraphwarLevelGenerator.generate_level_custom(
             &[1], &[], &teams, &p.borrow(), &mut obstacles, &mut || rng.next_u64(),
             |o, _| { terrain_calls += 1; o.clear_obstacles(); },
             |p, _| {
@@ -895,7 +916,16 @@ mod generation_flow_tests {
         assert_eq!(terrain_calls, 1);
         assert_ne!(candidates[0], candidates[1]);
         // 原版同一地形内不清失败布局的缓冲。
-        assert_eq!(batch, [Event::ClearObstacles, Event::PosInfo, Event::PosInfo, Event::PosInfo]);
+        let manager = p.borrow();
+        let mut queue = manager.event_queue.borrow_mut();
+        use crate::graphwar_event_queue::QueuedEvent;
+        assert_eq!(queue.pop_entry(), Some(QueuedEvent::ClearObstacles));
+        for [pos_x, pos_y, radius] in candidates {
+            assert_eq!(queue.pop_entry(), Some(QueuedEvent::PosInfo {
+                entity_id: 1, pos_x, pos_y, radius,
+            }));
+        }
+        assert!(queue.is_empty());
     }
 
     #[test]
@@ -904,13 +934,14 @@ mod generation_flow_tests {
         let mut obstacles = ObstacleTable::new();
         let mut terrain_calls = 0;
         let mut accepted_calls = 0;
-        let batch = GraphwarLevelGenerator.generate_level_custom(
+        GraphwarLevelGenerator.generate_level_custom(
             &[], &[], &TeamTable::new(), &p.borrow(), &mut obstacles,
             &mut || panic!("empty entity lists consume no placement RNG"),
             |o, _| { terrain_calls += 1; o.clear_obstacles(); },
             |_, _| { accepted_calls += 1; accepted_calls == 6 },
         );
         assert_eq!((terrain_calls, accepted_calls), (2, 6));
+        let batch = p.borrow().event_queue.borrow_mut().drain_tags();
         assert_eq!(batch, [Event::ClearObstacles]);
     }
 
@@ -924,7 +955,7 @@ mod generation_flow_tests {
         let mut accept_calls = 0;
         let mut draws = 0;
         let half = 1u64 << 63;
-        let batch = GraphwarLevelGenerator.generate_level_custom(
+        GraphwarLevelGenerator.generate_level_custom(
             &[1], &[], &teams, &p.borrow(), &mut obstacles,
             &mut || { draws += 1; half },
             |o, _| {
@@ -935,6 +966,7 @@ mod generation_flow_tests {
             |_, _| { accept_calls += 1; true },
         );
         assert_eq!((terrain_calls, accept_calls, draws), (2, 1, 5 * 100 * 2 + 2));
+        let batch = p.borrow().event_queue.borrow_mut().drain_tags();
         assert_eq!(batch, [Event::ClearObstacles, Event::PosInfo]);
     }
 
@@ -965,9 +997,10 @@ mod generation_flow_tests {
         teams.add_to_team(2, GraphwarTeam::Team2);
         let mut obstacles = ObstacleTable::new();
         let mut rng = ChaCha12::from_seed(&[13; 32]);
-        let batch = GraphwarLevelGenerator.generate_level(
+        GraphwarLevelGenerator.generate_level(
             &[1, 2], &[], &teams, &p.borrow(), &mut obstacles, &mut || rng.next_u64(),
         );
+        let batch = p.borrow().event_queue.borrow_mut().drain_tags();
         assert_eq!(batch[0], Event::ClearObstacles);
         assert!(batch.iter().filter(|&&ev| ev == Event::AddObstacle).count() >= 5);
         let paths = crate::graphwar_path_calculator::GraphwarPathCalculator::calculate_paths(

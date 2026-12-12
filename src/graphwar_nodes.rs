@@ -4,7 +4,7 @@
 //!
 //! 它**不构造**任何节点。原版把「界面控件怎么拿到手」这件事从各个界面控制器里抽出来，
 //! 集中成这一个模块：调用方给一个**节点名字符串**（或一个类型），它从场景根开始**递归**
-//! 找，找到后**上抛成 `Gd<T>`** 交给调用方。全二进制 40 个节点名、80 个直接调用点都走它，
+//! 找，找到后**上抛成 `Gd<T>`** 交给调用方。11 个入口共有 80 处直接调用，含 42 个可静态确定的名字和一处动态关卡名，
 //! 所以它是客户端所有界面控制器的公共入口（`docs/02` §16 曾把它列为"零锚点未知模块"，
 //! 本轮已定名并解出结构）。
 //!
@@ -42,8 +42,8 @@
 //!    `0x3a2e10` 与 `0x3aaea0 … 0x3ab890` 这 11 个。
 //! 2. `0x3a2e10` 是 `GraphwarRootNode::_ready`（`0x26d0` 字节，同时引用多个模块的 Location，
 //!    归 `coverage_matrix` 的 **contested** 规则记到别的模块）⇒ **扣掉**。
-//! 3. 剩下 11 个大小 `0xf0…0x100`、首尾相接（`0x3aaea0, 0x3aafa0, 0x3ab0a0, 0x3ab190, …,
-//!    0x3ab890`），形状完全一致 ⇒ 与 arm64 `.symtab` 里 **11 个 `get_node_by_name` 单态化**
+//! 3. 剩下 11 个 FDE 长 `0xe2` / `0xf9`、入口按 16 字节对齐（`0x3aaea0, 0x3aafa0, 0x3ab0a0, 0x3ab190, …,
+//!    0x3ab890`），查找链相同 ⇒ 与 arm64 `.symtab` 里 **11 个 `get_node_by_name` 单态化**
 //!    （每个 204/228 字节）一一对应。这就是 `docs/coverage-matrix.tsv` 里 `orig_funcs=11` 的来源。
 //!
 //! # 地址约定
@@ -60,8 +60,7 @@
 //! # 本节涉及的模块内测试
 //!
 //! 下面 `tests` 是**回归保护，不是复原证据**（`AGENTS.md` §0.2）。
-//! 注意：本文件当前**未**被 `src/lib.rs` 注册（`pub mod` 由合并方统一加），
-//! 集成测试用 `#[path]` 直接引本源文件，所以在注册前也能跑。
+//! `tests/graphwar_nodes.rs` 与原版机器码夹具比对，`--library` 同时核对调试库里的具体实例。
 
 // ---------------------------------------------------------------------------
 // 1. 锚点 / 反汇编坐标
@@ -103,7 +102,7 @@ pub const CONTESTED_FN: u64 = 0x3a_2e10;
 /// 11 个 `get_node_by_name::<T>` 的 x86 虚地址，**按地址升序**。
 ///
 /// 档位：**观测**（同一 `panic::Location` 的唯一引用点 + 首尾相接的函数边界）。
-/// 每个 0xf0–0x100 字节，形状完全一致（见 [`Accessor`]）。
+/// 10 个 FDE 长 249 字节，1 个固定名字的实例长 226 字节。
 pub const GET_NODE_BY_NAME: [u64; 11] = [
     0x3a_aea0,
     0x3a_afa0,
@@ -122,7 +121,7 @@ pub const GET_NODE_BY_NAME: [u64; 11] = [
 ///
 /// 档位：**观测**（`call rel32`，逐条）。这 11 个尾巴互不相同，正是 11 个不同的 `T`：
 /// `T` 的 `owned_cast` / `check_rtti` 单态化被 LLVM 提取到了这些地址上。
-/// ⚠️ **哪个尾巴对应哪个 `T` 是未知**（x86 侧没有类型名字符串；arm64 侧只有 hash）。
+/// 类名来自原版 `ClassId` 初始化闭包实际传往注册表的字节，见 [`REC_CLASSES`]。
 pub const TYPE_TAILS: [u64; 11] = [
     0x3a_d570,
     0x3a_b990,
@@ -226,7 +225,7 @@ impl GdOp {
 ///
 /// 签名（逐指令读出）：`fn(dst, name_ptr, name_len)` —— 先把 `(&'static str)` 变成 gdext
 /// 的名字对象（槽 `0x9bb310`），再连同句柄送进 `0x9bb318`。**观测**。
-/// ⚠️ 槽 `0x9bb310` / `0x9bb318` 的引擎侧成员名**未知**（需要运行时读 GOT）。
+/// 两个槽的 Linux 重定位分别落在 `0x8bc210` 和 `0x8a3bf0`，确切源码名**未知**。
 pub const GD_OP_WRAPPER_A: u64 = 0x40_68f0;
 
 /// `Gd` 操作包装 B：`0x4066c0`（295 个调用点）。与 A 同形，多一条 `Result` 成败判别。
@@ -247,20 +246,10 @@ pub const NODE_ACCESSOR_GD_OP: GdOp = GdOp::UpcastRef;
 // 4. 节点头名字表（观测：`.rodata` 字面量 + 长度立即数）
 // ---------------------------------------------------------------------------
 
-/// `get_node_by_name` 实参里出现过的**全部**节点名与长度（字节）。
-///
-/// 档位：**观测**。判据是每个调用点前的 `lea rcx,[rip+X]` + 紧随的 `mov r8d,<len>`；
-/// 40 个名字、80 个调用点（11 个单态化各自的直接调用点合计）。名字长度是本文件里唯一"可逐字节复核"的一列，
-/// 因此单独成表。
-///
-/// 交叉验证：其中 `RoomNameLineEdit` / `AxisModeButton` / `FunctionModeButton` /
-/// `TurnModeButton` / `TurnTimeButton` / `LockButton` / `ChatButtonSetup` /
-/// `ChatButtonPlay` / `ChatPopUp` / `ChatBox` / `ChatLineEdit` 这 11 条，
-/// 与 `docs/16-client.md` §16.2.1 早已逐条量过的 `.rodata` 地址**完全一致**（独立两路）。
-///
-/// ⚠️ `"Team1Container"` 的长度来自相邻 `mov r8d,0xe`，是**同一条指令序列**里的立即数，
-/// 仍属观测，但它与 `lea` 的配对窗口比其余 39 条宽 1 条指令。
-pub const NODE_NAMES: [(&str, usize); 40] = [
+/// 可静态确定的节点名。76 个直接调用点传入字面量，另 3 个由递归函数直接
+/// 比较 `GraphwarSetupControl` 的 20 字节。战役的 `level_{i}` 在运行时拼接，
+/// 不计入静态表。**观测**，逐调用点见 `fixtures/graphwar_nodes_truth.jsonl`。
+pub const NODE_NAMES: [(&str, usize); 42] = [
     ("AxisModeButton", 14),
     ("ChatBox", 7),
     ("ChatButtonPlay", 14),
@@ -275,6 +264,7 @@ pub const NODE_NAMES: [(&str, usize); 40] = [
     ("GameIpLabel", 11),
     ("GraphwarLanVBox", 15),
     ("GraphwarRootNode", 16),
+    ("GraphwarSetupControl", 20),
     ("HatsVbox", 8),
     ("JoinIpIpLineEdit", 16),
     ("LeftButtonGrid", 14),
@@ -295,6 +285,7 @@ pub const NODE_NAMES: [(&str, usize); 40] = [
     ("SkinBlock", 9),
     ("SkinsVbox", 9),
     ("Team1Container", 14),
+    ("Team2Container", 14),
     ("TimerLabel", 10),
     ("TurnModeButton", 14),
     ("TurnTimeButton", 14),
@@ -332,12 +323,9 @@ pub const CALLERS: [(u64, &[u64]); 11] = [
     (0x3a_b890, &[0x4d_3180]),
 ];
 
-/// 已**逐条配对**的"单态化 → 节点名"。顺序 = 二进制里的调用顺序。
-///
-/// 档位：**观测**（每个名字都能指回一个 `lea rcx` + `mov r8d,<len>` + 紧接的 `call`）。
-///
-/// ⚠️ 有 5 个调用点的 `lea`/`mov r8d` 配对窗口被相邻的其它 `lea` 挤掉，
-/// 那 5 个实参的**名字已读出、所属单态化未定**（`docs/16-client.md` §25.4）。
+/// 各入口的固定名字，按调用地址首次出现的顺序去重。
+/// `tools/graphwar_nodes_oracle.py` 反向跟踪 rcx 和 r8 的最后一次赋值，
+/// 在原版递归函数中另测固定名和动态传参。**观测**。
 pub const NAMES_BY_ACCESSOR: [(u64, &[&str]); 11] = [
     (
         0x3a_aea0,
@@ -353,11 +341,8 @@ pub const NAMES_BY_ACCESSOR: [(u64, &[&str]); 11] = [
             "ChatButtonPlay",
         ],
     ),
-    (
-        0x3a_afa0,
-        &["Team1Container", "SkinsVbox", "FacesVbox", "HatsVbox"],
-    ),
-    (0x3a_b0a0, &[]),
+    (0x3a_afa0, &["Team1Container", "Team2Container", "SkinsVbox", "FacesVbox", "HatsVbox"]),
+    (0x3a_b0a0, &["GraphwarSetupControl"]),
     (
         0x3a_b190,
         &[
@@ -366,33 +351,27 @@ pub const NAMES_BY_ACCESSOR: [(u64, &[&str]); 11] = [
             "FireContainer",
             "LeftReplaysButtonsGrid",
             "RightReplaysButtonsGrid",
+            "ChatPopUp",
             "SkinBlock",
             "PendingBlock",
         ],
     ),
-    (0x3a_b290, &["TimerLabel"]),
+    (0x3a_b290, &["DisconnectedLabel", "GameIpLabel", "OffsetLabel", "TimerLabel"]),
     (
         0x3a_b390,
         &[
+            "FxTextureButton",
             "ViewFunctionButton",
+            "ShowNames",
             "PlayPauseButton",
             "YButton",
-            "ShowNames",
             "MuteButton",
         ],
     ),
-    (
-        0x3a_b490,
-        &[
-            "JoinIpIpLineEdit",
-            "RoomNameLineEdit",
-            "ChatLineEdit",
-            "PlayerNameLineEdit",
-        ],
-    ),
+    (0x3a_b490, &["JoinIpIpLineEdit", "RoomNameLineEdit", "ChatLineEdit", "PlayerNameLineEdit"]),
     (0x3a_b590, &["GraphwarRootNode"]),
     (0x3a_b690, &["GraphwarLanVBox"]),
-    (0x3a_b790, &["ViewFunctionsLabel"]),
+    (0x3a_b790, &["ViewFunctionsLabel", "ChatBox"]),
     (0x3a_b890, &["PlayerListContainer"]),
 ];
 
@@ -477,45 +456,12 @@ pub const ARM64_GET_NODE_BY_TYPE_REC: (u64, u32) = (0x003a_5ae4, 636);
 // 6. 诚实清单
 // ---------------------------------------------------------------------------
 
-/// 本节**没解出来**的东西（照实写，不许乐观）。
-///
-/// 1. **11 个 `T` 分别是什么类型**——未知。x86 侧只能看到 11 个不同的类型专属尾巴
-///    （[`TYPE_TAILS`]），没有类型名字符串；arm64 侧符号只有 `::h<hash>`。
-///    缺的证据：x86 尾巴体内 `check_rtti` 的 `ClassId` 立即数（需要先把
-///    `godot_core::meta::class_id` 的表解出来，目前没有任何一节做过）。
-///    唯一的旁证是**用法**：`0x3aafa0` 的 4 个实参全是 `*Vbox` + `Team1Container`（容器类），
-///    `0x3a_b190` 的实参全是 `*Grid` / `*Block` / `FireContainer`（控件类），
-///    `0x3a_b590` 的 18 处里 15 处是 `GraphwarRootNode`（游戏类）。这是**推断**，不是结论。
-/// 2. **「11 个 x86 函数是薄壳还是 `_rec`」——T101 已从「计数论证（推断）」升到「观测」**：
-///    11 个 x86 函数的**尾调目标全部落在** [`GET_NODE_BY_NAME_REC`] 的 17 个 `_rec` 实例里，
-///    而 `_rec` 实例**每个都自递归** ⇒ 它们只能是薄壳（`_rec` 不会尾调另一个 `_rec`）。
-///    原位说明保留在此，便于对照旧结论。
-/// 3. **5 个实参的名字已读出、所属单态化未配对**（`lea rcx` 与 `mov r8d` 之间隔了别的 `lea`）。
-/// 4. **`StringName` 比较的确切语义——T101 已从「未知」升到「观测」**：arm64 `0x3a273c`
-///    `bl <StringName as Display>::fmt` → `0x3a274c cmp x8,x20`（长度）→ `0x3a2760 bl memcmp@plt`
-///    ⇒ 是 **`Display` 渲染成 `String` 后按长度 + 字节比较**，**不是** `StringName` 的 `PartialEq`。
-///    仍未定的只是 Rust 源码里写成 `format!` 还是 `to_string()`（两者语义相同，**推断**）。
-/// 5. **`0x9bb310` / `0x9bb318`（[`GD_OP_WRAPPER_A`] 内部两个槽）的引擎侧成员名**——
-///    需要运行时读 GOT（`frida` 本轮不可用）。
-/// 6. **`0x3a_b0a0` 的 3 个实参**——全部落在 `GraphwarRootNode` 的命令总线 `0x3b0830` 里，
-///    配对窗口被挤掉，名字未读出。
-///
-/// **T101 新增两条**（原第 2 / 第 4 条升档后空出的位置，替换成新发现的未知）：
-/// 7. **`_rec` 的 x86 实参分解**：5 个实参寄存器（`rdi` / `rsi:rdx` / `rcx:r8`），
-///    其中只有 `rcx:r8` = `name` 的 `(ptr,len)` 被 `0x3ad6e3` 的比较**直接证实**；
-///    `rsi:rdx` 是 16 B 的 `Gd`（arm64 侧 `x0:x1` 是 16 B 且入口就 `check_rtti("upcast_ref")`）
-///    属**推断** —— 缺的证据：能区分"16 B 句柄"与"第二个字符串"的独立指纹。
-/// 8. **`_type_rec` 里 `0x4490a0` 的语义**：它把 `Option` 写到 `[rsp+0x18]`，但
-///    `RawGd::check_rtti` → `Gd::owned_cast` 这条链在 arm64 是分开两个 `bl`、在 x86 却是
-///    `0x4068f0`（"clone" 包装）+ `0x4490a0` 两步 ⇒ 两跳的一一对应是**推断**。
+/// 保留尚无直接证据的源码细节。类型、名字和 DFS 顺序已由原版机器码核验。
 pub fn unknowns() -> &'static [&'static str] {
     &[
-        "11 个单态化的 T 是什么类型（缺 class_id 表）",
-        "5 个实参所属单态化未配对",
-        "0x9bb310 / 0x9bb318 的引擎侧成员名（需运行时读 GOT）",
-        "0x3ab0a0 的 3 个实参名字未读出",
-        "_rec 的 x86 实参分解：只有 name=(rcx,r8) 由 0x3ad6e3 比较证实，rsi:rdx=16B Gd 是推断",
-        "_type_rec 里 0x4490a0 与臂64 的 check_rtti+owned_cast 两跳的一一对应是推断",
+        "StringName 的 Display 调用在源码中用 to_string() 还是 format! 未知",
+        "Godot 运行时分配的 ClassId 数值依注册次序变化，夹具只核验类名",
+        "未逐条把 Linux 17 个递归入口同 arm64 的各个符号 hash 配对",
     ]
 }
 
@@ -523,41 +469,10 @@ pub fn unknowns() -> &'static [&'static str] {
 pub const DIRECT_CALL_SITES: usize = 80;
 
 // ---------------------------------------------------------------------------
-// T80. `get_node_by_name::<T>` 的 11 个单态化（本轮补上 7 条 F3 缺口）
+// Linux 的 11 个入口均有 call rel32 调用者。入口先从 Node 得到 SceneTree，
+// 再解开根 Window（8:62），上转成 Node 后直调同类型的递归查找。
+// 只有 SetupControl 实例直接比较名字常量，其余十个实例继续传递 &str。
 // ---------------------------------------------------------------------------
-//
-// 本模块的 11 个 x86 入口是**同一个泛型 fn 的 11 次单态化**：逐指令比对（把地址、
-// rip 位移、`@` 注解归一化后）**完全相同**，唯一差别是最后一跳的**尾调目标**
-// （= 该类型的 `get_node_by_name_rec::<T>`，见 [`ACCESSORS`]）。
-// 源码层的真相是**一个 `fn get_node_by_name<T>`**；这里按实例化落成 11 个 fn，
-// 是为了与 11 个 FDE 边界一一对应（口径同 T62 对 `get_module::<T>` 两个单态化的处理）。
-// `T` 具体是什么类型 **未知**（缺 `class_id` 表，见 [`unknowns`] 第 1 条），
-// 所以实例 fn 的名字按**位次**编号，不假装知道类型。
-//
-// ## 一个实例的完整指令流（`0x3aaea0`，FDE `0x3aaea0..0x3aaf99`，`0xf9` = 249 B）
-//
-// ```text
-// 3aaea0  push r15/r14/r13/r12/rbx ; sub rsp,0x50
-// 3aaead  mov rbx,r8 ; 3aaeb0 mov r15,rcx ; 3aaeb3 mov r14,rdi    ; 三个额外实参
-// 3aaeb6  mov [rsp+0x20],rsi ; 3aaebb mov [rsp+0x28],rdx          ; name 的 (ptr,len)
-// 3aaec0  lea r12,[0x1bd8f2] ; 3aaecc mov edx,0xa                  ; "upcast_ref"（长度 10）
-// 3aaed7  call 0x4068f0                    ; `Gd::upcast_ref` 包装 A
-// 3aaedf  call *0x9ba7d0 -> 0x8b0890       ; 引擎调用 #1
-// 3aaeff  call 0x405a60                    ; 包装（取 (rax,rdx) 再走一步）
-// 3aaf0c  call *0x9ba7d8 -> 0x8aa9b0       ; 引擎调用 #2
-// 3aaf12  cmp dword [rsp+8],1 ; 3aaf17 jne 3aaf5d    ; Option 判别：None ⇒ panic
-// 3aaf5d  lea rdi,[0x951678]               ; panic::Location = src/graphwar_nodes.rs:8:62
-// 3aaf64  call *0x9ba870 -> 0x925410       ; unwrap panic
-// 3aaf28  call 0x448170                    ; Result 判别
-// 3aaf2d  cmp byte [rsp+8],0 ; 3aaf32 jne 3aaf6a     ; Err ⇒ panic「Upcast failed…」(0x1bd8fc)
-// 3aaf47  call <tail>                      ; **尾调** get_node_by_name_rec::<T>
-// ```
-//
-// ⇒ 语义（**观测**）：把 `(name.ptr, name.len)` 与三个额外实参准备好 → 两步引擎调用
-// （`0x8b0890` / `0x8aa9b0`，本文件 §3 记的是 `Node::get_tree` → `SceneTree::get_root` 这一段）
-// → 两处判别各带一条 panic → **尾调**该类型的递归查找。**没有 `call rel32` 调用者**：
-// 11 个入口全在 `.data.rel.ro` 的函数指针槽里被间接调用（80 个调用点，见
-// [`DIRECT_CALL_SITES`] 的反向读法）。
 
 /// 一个单态化实例：入口 vaddr + **尾调目标**（= `get_node_by_name_rec::<T>`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -592,105 +507,6 @@ pub fn get_node_by_name_instance(vaddr: u64) -> Option<GetNodeByNameInstance> {
         .find(|i| i.vaddr == vaddr)
 }
 
-/// `get_node_by_name::<T>` 的**源码层本体**（我方模型，一个泛型 fn 对 11 次单态化）。
-///
-/// 可见动作只有两步：**先取场景根**（原版是 `0x8b0890` / `0x8aa9b0` 两次引擎调用，
-/// 本层由调用方把根传进来），**再把名字交给尾调**（`get_node_by_name_rec::<T>`）。
-/// 两个 panic 面（`Option::unwrap` → `src/graphwar_nodes.rs:8:62`、
-/// `Result::unwrap` →「Upcast failed. This is a bug; please report it.」）在本层
-/// 由 `rec` 的返回值形态表达，不另造。
-///
-/// 档位：**观测**（调用序列 + 两个 panic 面 + 尾调）；`T` = **未知**。
-pub fn get_node_by_name<Root, T>(
-    root: Root,
-    name: &str,
-    rec: impl FnOnce(Root, &str) -> T,
-) -> T {
-    // 0x3aaed7 call 0x4068f0（upcast_ref 包装）→ 0x3aaedf/0x3aaf0c 两次引擎调用（本层以 root 表达）
-    // 0x3aaf47 call <tail>   ← 本行模型：尾调 get_node_by_name_rec::<T>
-    rec(root, name)
-}
-
-/// `0x3aaea0` —— `get_node_by_name::<T>` 的第 **1** 个单态化（**名推断 / 体观测**）。
-///
-/// FDE `0x3aaea0..0x3aaf99`（`0xf9` = 249 B）；尾调 **`0x3ad570`**；
-/// `panic::Location` = `src/graphwar_nodes.rs:8:62`（槽 `0x951678`）。
-pub fn get_node_by_name_mono_01<Root, T>(
-    root: Root,
-    name: &str,
-    rec: impl FnOnce(Root, &str) -> T,
-) -> T {
-    // 0x3aaea0 本函数起点；FDE 0x3aaea0..0x3aaf99
-    // 0x3aaf47 call 0x3ad570   ← 本行模型：尾调 get_node_by_name_rec::<T>
-    get_node_by_name(root, name, rec)
-}
-
-/// `0x3ab290` —— 第 **2** 个单态化。FDE `0x3ab290..0x3ab389`（`0xf9`）；尾调 **`0x3ac770`**。
-pub fn get_node_by_name_mono_02<Root, T>(
-    root: Root,
-    name: &str,
-    rec: impl FnOnce(Root, &str) -> T,
-) -> T {
-    // 0x3ab290 本函数起点；FDE 0x3ab290..0x3ab389
-    // 0x3ab337 call 0x3ac770   ← 本行模型：尾调
-    get_node_by_name(root, name, rec)
-}
-
-/// `0x3ab390` —— 第 **3** 个单态化。FDE `0x3ab390..0x3ab489`（`0xf9`）；尾调 **`0x3af0a0`**。
-pub fn get_node_by_name_mono_03<Root, T>(
-    root: Root,
-    name: &str,
-    rec: impl FnOnce(Root, &str) -> T,
-) -> T {
-    // 0x3ab390 本函数起点；FDE 0x3ab390..0x3ab489
-    // 0x3ab437 call 0x3af0a0   ← 本行模型：尾调
-    get_node_by_name(root, name, rec)
-}
-
-/// `0x3ab490` —— 第 **4** 个单态化。FDE `0x3ab490..0x3ab589`（`0xf9`）；尾调 **`0x3ac3e0`**。
-pub fn get_node_by_name_mono_04<Root, T>(
-    root: Root,
-    name: &str,
-    rec: impl FnOnce(Root, &str) -> T,
-) -> T {
-    // 0x3ab490 本函数起点；FDE 0x3ab490..0x3ab589
-    // 0x3ab537 call 0x3ac3e0   ← 本行模型：尾调
-    get_node_by_name(root, name, rec)
-}
-
-/// `0x3ab690` —— 第 **5** 个单态化。FDE `0x3ab690..0x3ab789`（`0xf9`）；尾调 **`0x3ace90`**。
-pub fn get_node_by_name_mono_05<Root, T>(
-    root: Root,
-    name: &str,
-    rec: impl FnOnce(Root, &str) -> T,
-) -> T {
-    // 0x3ab690 本函数起点；FDE 0x3ab690..0x3ab789
-    // 0x3ab737 call 0x3ace90   ← 本行模型：尾调
-    get_node_by_name(root, name, rec)
-}
-
-/// `0x3ab790` —— 第 **6** 个单态化。FDE `0x3ab790..0x3ab889`（`0xf9`）；尾调 **`0x3ac050`**。
-pub fn get_node_by_name_mono_06<Root, T>(
-    root: Root,
-    name: &str,
-    rec: impl FnOnce(Root, &str) -> T,
-) -> T {
-    // 0x3ab790 本函数起点；FDE 0x3ab790..0x3ab889
-    // 0x3ab837 call 0x3ac050   ← 本行模型：尾调
-    get_node_by_name(root, name, rec)
-}
-
-/// `0x3ab890` —— 第 **7** 个单态化。FDE `0x3ab890..0x3ab989`（`0xf9`）；尾调 **`0x3adc50`**。
-pub fn get_node_by_name_mono_07<Root, T>(
-    root: Root,
-    name: &str,
-    rec: impl FnOnce(Root, &str) -> T,
-) -> T {
-    // 0x3ab890 本函数起点；FDE 0x3ab890..0x3ab989
-    // 0x3ab937 call 0x3adc50   ← 本行模型：尾调
-    get_node_by_name(root, name, rec)
-}
-
 // ---------------------------------------------------------------------------
 // T101. `get_node_by_name_rec::<T>`（17 个单态化）与 `get_node_by_type_rec::<T>`（1 个）
 // ---------------------------------------------------------------------------
@@ -701,14 +517,7 @@ pub fn get_node_by_name_mono_07<Root, T>(
 // "no panic::Location referenced"；而 11 个薄壳（`get_node_by_name::<T>`）都指向
 // `src/graphwar_nodes.rs:8:62`。⇒ 本轮登记的类别是 `real-missing / denom:no-loc`。
 //
-// ## 为什么此前只有"薄壳"没有"递归"（就地更正 T80 的占位说明）
-//
-// T80 落 11 个薄壳时，`_rec` 的语义还没解出来，于是把尾调写成了**调用方注入的闭包形参**
-// `rec: impl FnOnce(Root, &str) -> T`（见 [`get_node_by_name`]）。那**不是**原版形状：
-// 原版那段尾调是**直接调**同名递归函数（arm64 `.symtab` 逐字 `bl …get_node_by_name_rec`，
-// x86 侧对应 `call <tail>`）。本轮把 `_rec` 解出来并落码之后，`rec` 这个形参的物理含义
-// 就是 `get_node_by_name_rec::<T>` 本身（组合见测试
-// `the_thin_shell_composes_with_the_real_rec`）；薄壳 11 个 fn 的签名**未改**（避免动既有断言）。
+// 真正的 Godot 入口见 GraphwarNodes。SceneTree trait 仅用于无引擎的遍历对拍。
 //
 // ## 语义（**观测**：arm64 有完整符号名，x86 只有指令；两侧结构逐条对上）
 //
@@ -745,7 +554,7 @@ pub fn get_node_by_name_mono_07<Root, T>(
 
 /// `_rec` 需要的**场景树操作**：原版用的是 Godot `Node` + `AnyArray` 的四个方法。
 ///
-/// 本层按本文件既有约定**不碰引擎**（同 [`get_node_by_name`] 把根节点当参数传递的做法），
+/// 本层按本文件既有约定**不碰引擎**（由测试提供根节点），
 /// 只把递归**算法**表达出来。四个方法到原版真名的映射是**观测**（arm64 `.symtab` 逐条）：
 ///
 /// | 本 trait | 原版 | 依据 |
@@ -817,14 +626,36 @@ pub const REC_CALLEES: [&str; 8] = [
     "alloc::raw_vec::RawVec<T,A>::grow_one",
 ];
 
+/// 按 [`GET_NODE_BY_NAME_REC`] 的顺序，记录 Linux `owned_cast` 向注册表请求的类型。
+/// 这 17 个名称直接取自 ClassId 初始化参数，与节点的场景名字相互独立。**观测**。
+pub const REC_CLASSES: [&str; 17] = [
+    "VBoxContainer",
+    "Node",
+    "RichTextLabel",
+    "LineEdit",
+    "Label",
+    "Control",
+    "GraphwarLanVBox",
+    "GraphwarSetupControl",
+    "GraphwarButton",
+    "GraphwarFunctionInput",
+    "HBoxContainer",
+    "GraphwarPlane",
+    "GraphwarAdSwitch",
+    "GraphwarRootNode",
+    "TextEdit",
+    "ColorRect",
+    "Button",
+];
+
 /// 一个 `_rec` 实例在 arm64 侧的 `st_size` 区间（1906…2070，即 17 个实例**大小相近**）。
 ///
 /// 档位：**观测**（`.symtab` 逐条）。用途：说明 17 条是**同一泛型 fn 的 17 次单态化**，
 /// 源码层只该有**一个** `fn`（同 T80 对 11 个薄壳的处理：11 条机器码 = 1 个源码 fn）。
 pub const REC_ARM64_SIZE_RANGE: (u32, u32) = (1906, 2070);
 
-/// 一个 `_rec` 实例在 x86 侧的 FDE 区间（`0x328`…`0x38d`），同上。**观测**。
-pub const REC_X86_SIZE_RANGE: (u32, u32) = (0x328, 0x38d);
+/// 一个 `_rec` 实例在 x86 侧的 FDE 区间（`0x328`…`0x390`），同上。**观测**。
+pub const REC_X86_SIZE_RANGE: (u32, u32) = (0x328, 0x390);
 
 /// `get_node_by_name_rec::<T>` 的**源码层本体**：在 `node` 的子树里按**名字**找第一个能 cast 成 `T` 的节点。
 ///
@@ -837,7 +668,7 @@ pub const REC_X86_SIZE_RANGE: (u32, u32) = (0x328, 0x38d);
 ///    依据：arm64 `0x3a281c` `ldr w8,[sp,#0x40]` + `tbnz w8,#0x0,0x3a2794`（`Option` 判别为
 ///    `None` 时跳到**递归块**）；`0x3a2824`–`0x3a283c` 才是"cast 成功 ⇒ 写返回值"。
 ///
-/// 档位：**观测**（控制流 + 被调者名两侧都对上）。`T` 是什么类型 = **未知**（缺 `class_id` 表）。
+/// 档位：**观测**（控制流 + 被调者名两侧都对上）。类型名见 [`REC_CLASSES`]。
 pub fn get_node_by_name_rec<N, T>(
     node: &N,
     target: &str,
@@ -930,9 +761,23 @@ pub struct GraphwarNodes;
 
 #[cfg(feature = "gdext-bindings")]
 impl GraphwarNodes {
-    /// 原版 `GraphwarNodes::get_node_by_name::<T>`：
-    /// 先通过 `node.get_tree().get_root()` 取场景根，再递归查找子树中第一个名字等于 `name`
-    /// 且能 `try_cast::<T>()` 的节点；若 `node` 不在树里或未命中返回 `None`。
+    /// 原版从场景树的根 Window 开始，递归查找第一个同名且可转为 `T` 的后代。
+    /// 根缺失在 `src/graphwar_nodes.rs:8:62` 触发 unwrap，遍历未命中时返回 `None`。
+    /// Linux `tools/graphwar_nodes_oracle.py` 执行各入口并截取类名注册（**观测**）。
+    ///
+    /// | 入口 | 递归函数 | owned_cast | `T` | 直接调用处数 |
+    /// |---|---|---|---|---:|
+    /// | `0x3aaea0` | `0x3ad570` | `0x4491b0` | `GraphwarButton` | 9 |
+    /// | `0x3aafa0` | `0x3ab990` | `0x448320` | `VBoxContainer` | 7 |
+    /// | `0x3ab0a0` | `0x3ad220` | `0x448c20` | `GraphwarSetupControl` | 3 |
+    /// | `0x3ab190` | `0x3acb00` | `0x448f90` | `Control` | 17 |
+    /// | `0x3ab290` | `0x3ac770` | `0x448e80` | `Label` | 4 |
+    /// | `0x3ab390` | `0x3af0a0` | `0x4490a0` | `Button` | 7 |
+    /// | `0x3ab490` | `0x3ac3e0` | `0x448d70` | `LineEdit` | 5 |
+    /// | `0x3ab590` | `0x3ae650` | `0x447bc0` | `GraphwarRootNode` | 24 |
+    /// | `0x3ab690` | `0x3ace90` | `0x448890` | `GraphwarLanVBox` | 1 |
+    /// | `0x3ab790` | `0x3ac050` | `0x448430` | `RichTextLabel` | 2 |
+    /// | `0x3ab890` | `0x3adc50` | `0x4492f0` | `HBoxContainer` | 1 |
     pub fn get_node_by_name<T>(
         node: godot::obj::Gd<godot::classes::Node>,
         name: &str,
@@ -940,13 +785,7 @@ impl GraphwarNodes {
     where
         T: godot::obj::Inherits<godot::classes::Node>,
     {
-        if !node.is_inside_tree() {
-            return None;
-        }
-        let root = node
-            .get_tree()
-            .get_root()?
-            .upcast::<godot::classes::Node>();
+        let root = node.get_tree().get_root().unwrap().upcast::<godot::classes::Node>();
         Self::get_node_by_name_rec::<T>(root, name)
     }
 
@@ -1010,53 +849,6 @@ mod tests {
             assert_eq!(get_node_by_name_instance(inst.vaddr), Some(*inst));
         }
         assert_eq!(get_node_by_name_instance(0x3aaea1), None);
-    }
-
-    /// 本轮补的 7 条 F3 缺口的 **尾调地址**（各自函数体最后一条 `call rel32`）：
-    /// `0x3aaf47→0x3ad570` / `0x3ab337→0x3ac770` / `0x3ab437→0x3af0a0` /
-    /// `0x3ab537→0x3ac3e0` / `0x3ab737→0x3ace90` / `0x3ab837→0x3ac050` / `0x3ab937→0x3adc50`。
-    #[test]
-    fn the_seven_restored_instances_have_the_disassembly_tails() {
-        let want: [(u64, u64); 7] = [
-            (0x3aaea0, 0x3ad570),
-            (0x3ab290, 0x3ac770),
-            (0x3ab390, 0x3af0a0),
-            (0x3ab490, 0x3ac3e0),
-            (0x3ab690, 0x3ace90),
-            (0x3ab790, 0x3ac050),
-            (0x3ab890, 0x3adc50),
-        ];
-        for (vaddr, tail) in want {
-            let inst = get_node_by_name_instance(vaddr).expect("实例必须在表里");
-            assert_eq!(inst.tail, tail);
-        }
-    }
-
-    /// 11 个实例逐指令同形 ⇒ 行为模型同一个：把 `(根, 名字)` 交给尾调，原样返回。
-    #[test]
-    fn every_instance_forwards_root_and_name_to_its_tail() {
-        fn run<Root, T>(
-            f: fn(Root, &str, fn(Root, &str) -> T) -> T,
-            root: Root,
-            name: &str,
-            tail: fn(Root, &str) -> T,
-        ) -> T {
-            f(root, name, tail)
-        }
-        let got = run(get_node_by_name_mono_01, 7u32, "Team1Container", |r, n| {
-            (r, n.to_string())
-        });
-        assert_eq!(got, (7, "Team1Container".to_string()));
-        let got = run(get_node_by_name_mono_07, 9u32, "ViewFunctionsLabel", |r, n| {
-            (r, n.len())
-        });
-        assert_eq!(got, (9, 18));
-        // 7 个落码的实例函数都真的能调（不是死代码）
-        let _ = get_node_by_name_mono_02(1u8, "a", |r, _| r);
-        let _ = get_node_by_name_mono_03(1u8, "a", |r, _| r);
-        let _ = get_node_by_name_mono_04(1u8, "a", |r, _| r);
-        let _ = get_node_by_name_mono_05(1u8, "a", |r, _| r);
-        let _ = get_node_by_name_mono_06(1u8, "a", |r, _| r);
     }
 
     /// 11 个单态化 = `coverage_matrix` 的 `orig_funcs`，且地址严格升序、互不相同。
@@ -1145,7 +937,7 @@ mod tests {
             }
             assert_eq!(names_of(f).as_slice(), names);
         }
-        // GraphwarRootNode 是最热的那个节点（18 处调用里 15 处点名它）。
+        // GraphwarRootNode 是最热的那个节点（24 处直接调用均点名它）。
         assert_eq!(names_of(0x3a_b590), vec!["GraphwarRootNode"]);
         assert_eq!(names_of(0x3a_aea0).len(), 9);
     }
@@ -1183,7 +975,7 @@ mod tests {
     /// 诚实清单不许空着（`AGENTS.md` §0.3）。
     #[test]
     fn unknowns_are_listed() {
-        assert_eq!(unknowns().len(), 6);
+        assert_eq!(unknowns().len(), 3);
     }
 
     // ---- T101：`_rec` / `_type_rec` 落码的自校验 -------------------------------------------
@@ -1334,26 +1126,5 @@ mod tests {
         assert!(lo < hi && lo >= 1900 && hi <= 2100);
         let (lo, hi) = REC_X86_SIZE_RANGE;
         assert!(lo < hi && lo >= 0x300 && hi <= 0x400);
-    }
-
-    /// 薄壳的占位形参 `rec` **就是** `get_node_by_name_rec::<T>`：两者组合起来跑得通
-    /// （这就是本轮"接线"的最小证据 —— 不改 11 个 mono fn 的签名）。
-    #[test]
-    fn the_thin_shell_composes_with_the_real_rec() {
-        const TREE: FakeNode = FakeNode {
-            name: "root",
-            kind: 0,
-            children: &[FakeNode::leaf("Team1Container", WANT)],
-        };
-        // `get_node_by_name(root, name, rec)` 里 rec 的物理含义 = 尾调 `_rec`（0x3aaf47 等 11 条）。
-        let got = get_node_by_name(&TREE, "Team1Container", |root: &FakeNode, name: &str| {
-            get_node_by_name_rec(root, name, cast_want)
-        });
-        assert_eq!(got, Some("Team1Container"));
-        // 换一个单态化入口，结果必须一致（11 个实例行为相同：只是 T 不同）。
-        let got = get_node_by_name_mono_01(&TREE, "Team1Container", |root: &FakeNode, name: &str| {
-            get_node_by_name_rec(root, name, cast_want)
-        });
-        assert_eq!(got, Some("Team1Container"));
     }
 }

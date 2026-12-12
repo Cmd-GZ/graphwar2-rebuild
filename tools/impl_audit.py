@@ -116,14 +116,38 @@ def load_boundary_extra(path=BOUNDARY):
 #     pin_ok : ok = 落点就是该原版函数的实现 / wrong = 落点不是（假抬的落点）
 # ---------------------------------------------------------------------------
 MANUAL = {
+    # 原版各实例通过真实 ClassId 初始化与调用点交叉核验，调试库按实际泛型签名检查。
+    "0x3aafa0": ("keep", "ok",
+        "GraphwarNodes::get_node_by_name::<VBoxContainer> → 0x3ab990 → 0x448320，7 个原版调用点。见 graphwar_nodes_oracle.py", "—"),
+    "0x3ab190": ("keep", "ok",
+        "GraphwarNodes::get_node_by_name::<Control> → 0x3acb00 → 0x448f90，17 个原版调用点。见 graphwar_nodes_oracle.py", "—"),
+    "0x3ab0a0": ("keep", "ok",
+        "GraphwarNodes::get_node_by_name::<GraphwarSetupControl> → 0x3ad220 → 0x448c20，3 个原版调用点。见 graphwar_nodes_oracle.py", "—"),
+    "0x3ab590": ("keep", "ok",
+        "GraphwarNodes::get_node_by_name::<GraphwarRootNode> → 0x3ae650 → 0x447bc0，24 个原版调用点。见 graphwar_nodes_oracle.py", "—"),
+    # Linux 39 个独立 FDE，源码共享两个泛型方法。人工分组，不能用当前生成的台账自动放行。
+    **{addr: ("keep", "ok", "WeakCaller::call，Location 17:28，转发 2 字。逐实例核对借用与弱引用生命周期，见 weak_caller_oracle.py", "—")
+       for addr in (
+           "0x3d10e0",
+       )},
+    **{addr: ("keep", "ok", "WeakCaller::call，Location 17:28，转发 1 字。逐实例核对借用与弱引用生命周期，见 weak_caller_oracle.py", "—")
+       for addr in (
+           "0x3d11d0", "0x3d12c0", "0x3d13b0", "0x3d1490", "0x3d1580", "0x3d1670",
+           "0x3d1760", "0x3d1850", "0x3d1940", "0x3d1a30", "0x3d1b20", "0x3d1c10",
+           "0x3d1d00", "0x3d1df0", "0x3d1ee0", "0x3d1fd0", "0x3d20c0", "0x3d21b0",
+           "0x3d2340", "0x3d2430", "0x3d2520",
+       )},
+    **{addr: ("keep", "ok", "WeakCaller::call，Location 17:28，内联写 T+0x8b。逐实例核对借用与弱引用生命周期，见 weak_caller_oracle.py", "—")
+       for addr in (
+           "0x3d22a0",
+       )},
+    **{addr: ("keep", "ok", "WeakCaller::call_0，Location 11:28，转发 0 字。逐实例核对借用与弱引用生命周期，见 weak_caller_oracle.py", "—")
+       for addr in (
+           "0x3d2610", "0x3d26f0", "0x3d27d0", "0x3d28b0", "0x3d2990", "0x3d2a70",
+           "0x3d2b50", "0x3d2c30", "0x3d2d10", "0x3d2df0", "0x3d2ed0", "0x3d2fb0",
+           "0x3d3090", "0x3d3170", "0x3d3250", "0x3d3330",
+       )},
     # ---- 假抬：落点是文档/元数据/验收用 fn，不是该原版函数 -----------------
-    "0x3aafa0": ("fake", "wrong",
-                 "落点 `unknowns()` 是**未知清单文档 fn**；11 个单态化只落了 7 个"
-                 "（0x3aaea0/0x3ab290/0x3ab390/0x3ab490/0x3ab690/0x3ab790/0x3ab890），"
-                 "本地址不在其中 ⇒ 该 FDE 实例没有 fn 边界（泛型本体有，实例边界无）", "—"),
-    "0x3ab0a0": ("fake", "wrong", "同 0x3aafa0（`unknowns()` 文档列表；实例边界未落）", "—"),
-    "0x3ab190": ("fake", "wrong", "同 0x3aafa0（`unknowns()` 文档列表；实例边界未落）", "—"),
-    "0x3ab590": ("fake", "wrong", "同 0x3aafa0（`unknowns()` 文档列表；实例边界未落）", "—"),
     "0x3b0830": ("fake", "wrong",
                  "落点 `Command::evidence()` 是**指令地址元数据表**；原版 "
                  "`GraphwarRootNode::process_button_pressed`（131 KB 命令总线）的体没有落："
@@ -497,8 +521,6 @@ FAKE_SUB = {   # 假抬的两个子类（严重度不同，必须分开报）
 L3_SAMPLED = ("0x477fa0", "0x478010", "0x4780c0")
 
 FAKE_CLASS = {
-    "0x3aafa0": "generic-only", "0x3ab0a0": "generic-only",
-    "0x3ab190": "generic-only", "0x3ab590": "generic-only",
     "0x3b0830": "no-impl", "0x3dee00": "no-impl", "0x3e2830": "no-impl",
     "0x4500c0": "no-impl", "0x466d20": "no-impl", "0x476730": "no-impl",
     "0x4c5b50": "no-impl", "0x516970": "no-impl",

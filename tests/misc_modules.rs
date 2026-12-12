@@ -33,8 +33,7 @@ pub mod graphwar_logger;
 pub mod graphwar_draw_util;
 #[path = "../src/graphwar_player_config.rs"]
 pub mod graphwar_player_config;
-#[path = "../src/graphwar_campaign_control.rs"]
-pub mod graphwar_campaign_control;
+pub use gw2_rebuild::graphwar_campaign_control;
 #[path = "../src/graphwar_game_info.rs"]
 pub mod graphwar_game_info;
 
@@ -500,18 +499,8 @@ mod mode_manager_tests {
 // ===========================================================================
 // §33.3 event_queue
 // ===========================================================================
-/// ## 口径（T73 / 计划 D02）：**契约断言，不含语义**
-///
-/// 这两条测的是我方 [`GraphwarEventQueue`] 的队列语义（FIFO / 空队列 no-op）。
-/// 原版对应物（arm64）是：
-/// * `GraphwarEventQueue::add_event` = **`0x3d7a40`**（276 字节）—— 函数体就是
-///   `push_back`（`VecDeque::grow` 在调用链里，`graphwar_event_queue.rs` 文件头记了这条）；
-/// * `GraphwarEventQueue::send_buffer` = **`0x3d793c`**（260 字节）—— `drain` + 逐条写 socket。
-///
-/// 但「FIFO 顺序」在**语料/抓包里不可观测**（回放不记队列内部顺序；真流量里
-/// 同一帧的多个事件本来就是按队列顺序发出去的，无法反推队列结构），而 `push_back`/`drain`
-/// 的语义只有读到 `VecDeque` 的**方法体**才能算逐位 ⇒ 本轮**换不了**。
-/// 本测试只证「我方队列不退化成 LIFO/丢事件」，**不构成复原证据**。
+/// 纯 tag 探针验证 FIFO。Linux `add_event`（0x3d3530）及 `send_buffer`（0x3d3410）
+/// 的完整载荷与暂存语义由 `tools/function_manager_oracle.py` 独立复核。
 mod event_queue_tests {
     use super::events::Event;
     use super::graphwar_event_queue::GraphwarEventQueue;
@@ -523,7 +512,7 @@ mod event_queue_tests {
         q.add_event(Event::TickEvent);
         q.add_event(Event::TickRequest);
         assert_eq!(q.len(), 2);
-        let batch = q.send_buffer();
+        let batch = q.drain_tags();
         assert_eq!(batch, vec![Event::TickEvent, Event::TickRequest]);
         assert!(q.is_empty());
     }
@@ -531,7 +520,8 @@ mod event_queue_tests {
     #[test]
     fn send_buffer_on_empty_queue_is_a_noop() {
         let mut q = GraphwarEventQueue::new();
-        assert!(q.send_buffer().is_empty());
+        q.send_buffer();
+        assert!(q.drain_tags().is_empty());
     }
 }
 

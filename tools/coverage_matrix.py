@@ -685,7 +685,7 @@ mod("graphwar_audio_control.rs", "graphwar", ("src/graphwar_audio_control.rs",),
 mod("graphwar_backend.rs", "graphwar", ("src/graphwar_backend.rs",), "观测",
     "**18 个方法**（旧文记 15，偏少）。LAN 与 broker 是两个独立字段**（+0x110 组播 ff02::1 / +0x228 broker），开房时一起装；「看哪一路」在 GraphwarLanVBox::show_global，不在这层（docs/09 §11）")
 mod("graphwar_button.rs", "graphwar", ("src/graphwar_button.rs",), "观测",
-    "6/6 方法全解（init/ready/process/button_down/pressed/button_up）+16 条名字分派入口；docs/16 §18")
+    "6 个方法执行见 tools/graphwar_button_oracle.py。0x4e411d 从父节点找 AnimationRect（ColorRect，+0），+0x18 为另一可选动画句柄，实际来源未知。process 首帧消耗长按分支，见 docs/16 §19")
 mod("graphwar_campaign_control.rs", "graphwar", ("src/graphwar_campaign_control.rs",), "观测",
     "定性完成；get_current_level 返回 Option 给 local_player_manager 的 RankRequest 用（docs/16 §33）")
 mod("graphwar_client_connection_handler.rs", "graphwar", ("src/graphwar_client_connection_handler.rs",), "观测",
@@ -703,7 +703,7 @@ mod("graphwar_effect_manager.rs", "graphwar", ("src/graphwar_effect_manager.rs",
 mod("graphwar_entity_effect_manager.rs", "graphwar", ("src/graphwar_entity_effect_manager.rs",), "观测",
     "3 + 内联 add_entity_effect。登记表 = u32->u8 的 entity_effect_map（全库唯一，桶距 8）；**死亡特效照抄出生登记**：execute_results 用 effect_type=map[entity_id]，查不到就一条都不发（0x4a8c38）=> Ash/Death 的分界在出生登记处，正是 docs/141 那 19 例的成因（docs/16 §32）")
 mod("graphwar_event_handler.rs", "graphwar", ("src/graphwar_event_handler.rs",), "观测",
-    "docs/114：0x3d38f0 的「事件名 → 判别值」表逐条解出（四道自校验）；表 + 查表端已落码。**2026-11-26 T30 切出同名文件**：0x3d3630/0x3d38f0 两条 panic::Location 全落 src/graphwar_event_handler.rs（fixtures/boundary_audit.tsv），故从 src/events.rs 搬入 `DISPATCH_NAME_TAGS` / `NAMED_VARIANT_COUNT` / `Event::from_dispatch_name`，老路径由 pub use 保持；⚠ process_events 仍**无独立函数体**（泵在 _scaffold/root_wiring.rs，docs/06-verification.md (6-80)）")
+    "0x3d38f0 解析订阅名，0x3d4e15 分配 ID。0x3d3630 经两层哈希桶派发 FnMut(&GraphwarEvent)，回调时主队列借用已归还。历史订阅已接入，其他管理器仍有手动分派，见 docs/06 §10")
 mod("graphwar_event.rs", "graphwar", ("src/events.rs",), "观测",
     "docs/114：72 个判别值实测；但 serde 键序只在 41 行抓包上同序，仍是推断（docs/96 §9.1）")
 mod("graphwar_function_evolutionator.rs", "graphwar", ("src/graphwar_function_evolutionator.rs",), "观测",
@@ -711,8 +711,7 @@ mod("graphwar_function_evolutionator.rs", "graphwar", ("src/graphwar_function_ev
 mod("graphwar_function_input.rs", "graphwar", ("src/graphwar_function_input.rs",), "观测",
     "17 条函数；7 个原版名 + gui_input 0x4fedc0；**输入框只做一步预处理：删空格**（docs/03 §13）")
 mod("graphwar_function_manager.rs", "graphwar", ("src/graphwar_function_manager.rs",), "观测",
-    "docs/112 §2.1：7 个函数的存取结构逐条读出（HashMap<u32, 112 字节>、Vec<Token>）；"
-    "我方 Match::functions 同构，但没有逐字节对拍")
+    "0x5236e0 构造，0x456165..0x4561db 写 112 B 值。0x45638f / 0x456ce1 / 0x4569e1 发布 35/36/37。七方法、活跃窗口、淡出及事件泵的机器码对拍见 tools/function_manager_oracle.py")
 mod("graphwar_game_client.rs", "graphwar", ("src/graphwar_game_client.rs",), "观测",
     "36 个函数分 8 类（docs/16 §17）：8 种请求事件判别值 11/12/16/17/18/19/20/21 + 0x48 记录形状 + "
     "add_bot_0..5 -> 3/10/25/100/250/1000 + 0x517690 的 3 订阅名/14 manager；6 个入口函数语义未知")
@@ -731,20 +730,20 @@ mod("graphwar_lan_broadcaster_v6.rs", "graphwar", ("src/graphwar_lan_broadcaster
 mod("graphwar_lan_vbox.rs", "graphwar", ("src/graphwar_lan_vbox.rs",), "观测",
     "13 个 FUNC 全登记；process = 0x4f90b0（唯一锚，16 个三元组）。**不消费任何事件**——每帧直读两张表（LAN 广播器 +0x128/+0x1a0 或 broker +0x240/+0x248）；行节点 = 新场景实例 + 按 SocketAddr 缓存复用；Join 走 mpmc 通道下一帧才连；**没有排序**（HashMap 迭代序）（docs/09 §10）")
 mod("graphwar_level_generator.rs", "graphwar", ("src/graphwar_level_generator.rs", "src/graphwar_level_generator/tables.rs"), "逐位",
-    "docs/61/56：障碍 x/y/r 的 to_bits() 全等，13/13 逐位复现；docs/55 公式闭合")
+    "障碍 x/y/r 的 to_bits() 全等，13/13 逐位复现。0x466d20 暂存关卡事件，0x4671e1 调用 send_buffer 后关闭暂存（控制流为观测）")
 mod("graphwar_level_manager.rs", "graphwar", ("src/graphwar_level_manager.rs",), "观测",
     "锚点最密（590 个 Location / 40 个函数）；LEVELS[21]+SETUPS[21]+campaign.save 逐位（docs/10 §12），"
     "40 个锚函数里 26 个已还原、14 个仅分类；level_info/campaign.save 簇无锚，落地时可能要搬去 campaign_control")
 mod("graphwar_life_manager.rs", "graphwar", ("src/graphwar_life_manager.rs",), "逐位",
     "docs/65：穿过即死/友军致死/无血量在真实对局与回放里逐个相同；docs/41 状态迁移一致")
 mod("graphwar_lobby_control.rs", "graphwar", ("src/graphwar_lobby_control.rs",), "观测",
-    "3/3（旧记 1，两个 show_* 在 x86 内联进 new）：大厅**模式开关**（ShowLocalButton/ShowGlobalButton），互斥 set_pressed + 切模式时把 LAN 列表整表 queue_free；列表本体归 lan_vbox（docs/10 §15）")
+    "Linux new 0x3ef990，两个独立方法 0x3ef5f0 / 0x3ef7c0。经 0x3d2b50 切换互斥按钮与列表来源，Godot 边界采用桩，见 tools/weak_caller_oracle.py")
 mod("graphwar_local_player_manager.rs", "graphwar", ("src/graphwar_local_player_manager.rs",), "观测",
     "4/4：**本机 player_id 的单一真相**（+0x18 已连上 / +0x1c connection_id / Vec<u32>）。首次入列五连发 = 59 NameRequest / 50 / 52 / 54 / 66 RankRequest；**66 的发起侧升为逐位**（全 .text 无第二处）（docs/10 §15）")
 mod("graphwar_logger.rs", "graphwar", ("src/graphwar_logger.rs",), "观测",
     "定性完成；HTTP 报文格式未解（docs/16 §33）")
 mod("graphwar_long_press_animation.rs", "graphwar", ("src/graphwar_long_press_animation.rs",), "观测",
-    "2.0.60 只剩 draw（0x4d8100）：angle=elapsed×4π、>2π 结束⇒0.5s、黑白两次绘制；9 个常量逐比特")
+    "0x4d8100 读取父 Control 的位置和尺寸，按主窗口半宽与自身全局 x 选侧，先画两弧再判角度严格大于 2π。实参和时序见 tools/long_press_oracle.py")
 mod("graphwar_mode_manager.rs", "graphwar", ("src/graphwar_mode_manager.rs",), "观测",
     "只有**三套**（Axis/Function/Time），TurnMode 在 turn_manager；三个 setter 各 124B 形状相同（写 1 字节 + add_event），写入者是 handle_server_remote_event => 它是**服务器状态的副本**，不是唯一真相（docs/16 §33）")
 mod("graphwar_module_container.rs", "graphwar", ("src/graphwar_module_container.rs",), "观测",
@@ -758,7 +757,7 @@ mod("graphwar_module_container.rs", "graphwar", ("src/graphwar_module_container.
 mod("graphwar_name_manager.rs", "graphwar", ("src/graphwar_name_manager.rs",), "观测",
     "4/4：HashMap<u32,String>，**名字的权威源**（graphics_manager 三张表是皮肤/脸/帽资源名，不是名字）。改名链路：59 NameRequest 进 -> set_name（唯一调用者 remote_event_handler）-> 60 NameInfo 广播（docs/10 §15）")
 mod("graphwar_nodes.rs", "graphwar", ("src/graphwar_nodes.rs",), "观测",
-    "11/11：**不造节点**，是全客户端唯一的「按名字/按类型在场景树里找节点」入口——get_node_by_name::<T>（11 个单态化薄壳）/ get_node_by_name_rec（17）/ get_node_by_type_rec（1）；另给 40 个节点名 + 80 个调用点三张表（docs/16 §28）")
+    "11 个按名入口、17 个按名递归、1 个按类型递归。Linux 80 个直接调用点含 42 个不同的固定名字。ClassId 和调试库类型检查见 tools/graphwar_nodes_oracle.py 及 docs/16 §25")
 mod("graphwar_obstacle_manager.rs", "graphwar", ("src/graphwar_obstacle_manager.rs",), "逐位",
     "只覆盖掩膜部分：0x4f15b0 光栅化与 is_occupied 与真二进制逐字节 / 300 随机点一致"
     "（docs/39/08），摧毁 = 挖 r=0.5 洞；障碍的生成与生命周期未落 src/。"
@@ -768,7 +767,7 @@ mod("graphwar_path_calculator.rs", "graphwar", ("src/graphwar_path_calculator.rs
     "docs/91：补上 hi=mid2 后 24/24 用例整条点序列与真二进制逐位相等。注意：采样器 "
     "0x3c2530 本体无 panic 锚 ⇒ 只归属到 1 个辅助函数，orig_funcs 远小于模块规模")
 mod("graphwar_plane_pos_manager.rs", "graphwar", ("src/graphwar_plane_pos_manager.rs",), "观测",
-    "docs/140：px = 20x + 500 由常量反查得出、准备圈画法已扒出；没有端到端逐位对拍")
+    "位置表。set_position 发布 PosInfo(26)，载荷由 emit_pos_info 统一写出。原版 24 B 对象的字段与发报链见 docs/16 §47.2")
 mod("graphwar_plane.rs", "graphwar", ("src/graphwar_plane.rs", "src/plane.rs"), "观测",
     "12 个 GDExtension 类里的第 4 个，本轮补齐（docs/16-client.md §26）：8 个方法 + 1 个 "
     "`ready::{{closure}}` + 6 个 gdext 入口全部落到 x86 地址，判据是 arm64 `.symtab` 定名 + "
@@ -867,7 +866,7 @@ mod("button_manager.rs", "other", ("src/button_manager.rs",), "观测",
 mod("function_button_manager.rs", "other", ("src/function_button_manager.rs",), "观测",
     "3 函数：函数输入键盘的**按键分发器**——按钮把自带 &str 交进来，闭包分发给 8 个 GraphwarFunctionInput 方法；按钮文本来自场景（Rust 里 0 个函数名字面量）（docs/16 §36）")
 mod("function_history_recorder.rs", "other", ("src/function_history_recorder.rs",), "观测",
-    "3 函数：**无上限、无预留、不去重**（推送就是 Vec::push）；上下键在两份二进制里都没有落点（ui_up/ui_down 各 0 处、无箭头键码）=> **只写不读，消费者未知**（docs/16 §36）")
+    "0x3f10a0 订阅 FunctionInfo(35)，0x3f0e40 按士兵查玩家，追加修正文本、玩家 ID 和士兵 ID。PlayScreen 逆序读取，见 docs/16 §32.4")
 mod("player_showcase.rs", "other", ("src/player_showcase.rs",), "观测",
     "10 个函数全解：ready 0x4e6480 / on_text_change 0x4efd70 / process 0x4e68f0 / draw 0x4e5400 + 6 个 gdext 生成物。**三次 draw_texture_rect_full**（皮肤→脸→帽），与颜色/段位无关；读根节点 +0x16a8 的 GraphwarPlayerConfig（名字+0x00/皮肤+0x60/脸+0x78/帽+0x90/变更计数+0xa8），process 轮询计数才重画（docs/16 §25）")
 mod("server_broker_request_connection.rs", "other", ("src/server_broker_request_connection.rs",), "观测",
@@ -877,7 +876,7 @@ mod("backtracer.rs", "other", ("src/backtracer.rs",), "观测",
 mod("function_token.rs", "other", ("src/function_token.rs",), "观测",
     "16B token {tag,value} + 字符串表；tag 20=无效、`(`=18 `)`=19、**ˆ(U+02C6) 也是 ^**（新发现）（docs/16 §33）")
 mod("graphwar_event_queue.rs", "graphwar", ("src/graphwar_event_queue.rs",), "观测",
-    "**不是 manager**：GraphwarGameClient 以 Rc<RefCell<>> 持有（new+0xcdc），其余 manager 拿 Weak；add_event 有 200 余个直接调用点 => 全游戏发件箱。反常：send_buffer 只 1 个直接调用者（docs/16 §33）")
+    "0x3d3530 按 +0x38 分流。0x3d3410 克隆暂存事件到主队尾，清暂存且保留开关。0x4671e1 经重定位槽调用，见 docs/16 §30.5")
 mod("graphwar_game_info.rs", "graphwar", ("src/graphwar_game_info.rs",), "观测",
     "GameInfo 结构体（9 字段）在此模块，**不在** graphwar_event.rs；我方只做 pub use 复用（docs/16 §33）")
 mod("graphwar_player_config.rs", "graphwar", ("src/graphwar_player_config.rs",), "观测",
@@ -892,11 +891,7 @@ mod("time_probe.rs", "other", ("src/time_probe.rs",), "观测",
     "`Drop` = `dt = elapsed().as_secs_f64()`，`always_print || dt > 0.005` 时 `println!(\"{}: dt:{}\", name, dt)`"
     "（阈值 `.rodata 0x179fa0` 逐位；格式串 `.rodata 0x1918de`）。构造点内联、`always_print` 的调用点未解")
 mod("weak_caller.rs", "other", ("src/weak_caller.rs",), "观测",
-    "40 个符号定位：x86 目标 39/39 个单态化（23 个 call + 16 个 call_0，两块各自无空洞）+ 第 40 个 "
-    "0x3d4fa0 查明是内联了 call 的 GraphwarGameRecorder 方法。结构 = Weak<RefCell<T>>，一个类型参数、8 字节、"
-    "self 按值消费（尾部自减弱计数，调用方必须 clone）。upgrade()==None => 静默跳过返回 ()；"
-    "唯一 panic 是 RefCell 已被可变借出。是 call_0<F> / call<A,F> **两个**泛型 x 26 个类型，不是回调派发器。"
-    "**旧口径全部作废**：scope=dep / 「1 个泛型 27 个符号」/ 「40 个函数」/ 「gdext 胶水」（docs/02 §34）")
+    "Linux 39 个 FDE（call 23，call_0 16）共享两个泛型方法。逐实例执行空弱引用、借用冲突、参数转发和析构，见 tools/weak_caller_oracle.py。0x3d4fa0 属于内联 call 的 GraphwarGameRecorder")
 
 SCOPE_ORDER = {"graphwar": 0, "other": 1, "dep": 2}
 STATUS_ORDER = ["逐位", "观测", "推断", "未做", "未知"]

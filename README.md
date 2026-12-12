@@ -30,8 +30,8 @@ python3 tools/coverage_matrix.py --check
 
 | 维度 | 当前状态 | 说明 |
 |---|---|---|
-| **函数级复原率** | 口径 A `366/527 (69.4%)`；口径 B（剔除 `na`）`366/426 (85.9%)`；口径 B′ `366/433 (84.5%)`；口径 D_A（含分母外 132 函数）`366/659 (55.5%)` | 严格同名同 impl 类型 `M1_strict = 332/527 (63.0%)`，1:1 边界上限 `295/527 (56.0%)`。已撤销 8 条元数据/泛型实例误计，并将 7 条合并或片段模型降为 F2；换队闭包独立落码。当前 F1 地址审计中 `fake=0`，不代表原版缺口清零。 |
-| **函数缺口分档** | `F1 = 366` / `F2 = 57` / `F3 = 104` / `F4 = 0`，`na = 101` | F3 中确证缺少函数边界 10 条（`graphwar_nodes` 4、`graphwar_lan_vbox` 4、`graphwar_play_screen_control` 1、`graphwar_audio_control` 1）、无法判定 36 条、源码层无独立函数（`na`）58 条。 |
+| **函数级复原率** | A `410/527 (77.8%)`，B（剔除 `na`）`410/426 (96.2%)`，B′（只剔强 `na`）`410/433 (94.7%)`，D_A（含分母外 132 组）`410/659 (62.2%)` | 同 impl 类型 `M1_strict = 376/527 (71.3%)`，按我方落点去重的 1:1 上限 `299/527 (56.7%)`。其中 39 个原版 `WeakCaller` 实例共用两个泛型方法。复算用 `python3 tools/function_coverage.py --stats`。 |
+| **函数缺口分档** | `F1 = 410` / `F2 = 17` / `F3 = 100` / `F4 = 0`，`na = 101` | 按全量台账，F3 的 100 条均已排除，F2 中另含 1 条标准库实例。按名入口 11 个均有类型与原版调用证据，旧台账排除其中 7 个，见 [C-20](docs/CONFLICTS.md)。[验证方法](docs/06-verification.md) 记录证据范围。 |
 | **模块级覆盖** | 模块粒度 `82/82`（66 `scope=graphwar` + 16 `other`） | `graphwar_id_maker`（逐位）与 `time_probe`（观测）在原版 `.symtab` 中 `FUNC = 0`，对 527 函数分母贡献为 0 行；527 个可归属函数占 Ghidra 全部 13,263 个 `.text` 函数的 4.0%。 |
 | **管理器接线与分母外缺口** | `20 wired / 2 layout / 0 assembled / 0 stub`。分母外 132 个源码函数中，真实缺失为 `0`。 | 详见 [管理器接线台账](docs/161-manager-gaps.md)与[状态总览](docs/00-status.md)。 |
 | **符号命名** | `348 / 527` 已有原版真名（三份符号表并集） | 其余 179 条中 138 条有族级候选、41 条暂无证据锚定（台账见 `fixtures/name_to_addr.tsv`）。 |
@@ -67,7 +67,7 @@ python3 tools/coverage_matrix.py --check
 | AI 进化与难度映射 | 逐位（参数/抽样） | 71/71 参数逐位；Normal `V = source_len + 2` / DiffEq `source_len`（C-03）四构建闭环；同 ChaCha 密钥下 27 行逐 token 一致；25 s 墙钟截断 | 子代工厂三路选择细节待补全（[docs/13](docs/13-ai.md)） |
 | GDExtension 与跨平台构建 | 观测 | Godot 4.7.2 注册成功（原版 12 类 + 自建 3 类）；Windows/Android 可交叉编译 | 跨平台真机完整验收与 Windows 宿主机复跑未齐（C-12，[docs/18](docs/18-build.md)、[docs/19](docs/19-android.md)） |
 | 资源提取与音频播放 | 观测 / 逐位 | 692 个包内文件 MD5 校验通过；活体 `GraphwarAudioControl`（5 静态音量槽 + `humm` 合成器 + 总线静音）已挂载 | 剩余音频边角触发点复核（[docs/17](docs/17-resources.md)） |
-| Godot 客户端 | 逐位 / 观测 | 纯原版 `main.tscn`（20 份 `.tscn` + 44 份原版 `views/*.gd`），全部 15 屏与四模式 60 Hz 运行时由原版 Rust 控制器驱动，`client/src/` 0 份仿制 GDScript（C-15 已关闭） | 函数级剩余 10 条 F3 薄壳边界与 `FunctionManager` 发布链等价性复核（[docs/16](docs/16-client.md)、[docs/161-manager-gaps.md](docs/161-manager-gaps.md)） |
+| Godot 客户端 | 逐位 / 观测 | 纯原版 `main.tscn`（20 份 `.tscn` + 44 份原版 `views/*.gd`），全部 15 屏与四模式 60 Hz 运行时由原版 Rust 控制器驱动，`client/src/` 0 份仿制 GDScript（C-15 已关闭） | 仍需核验剩余 F2 函数边界与部分管理器的事件派发（[docs/16](docs/16-client.md)、[docs/161-manager-gaps.md](docs/161-manager-gaps.md)） |
 
 ## 常用验证命令
 

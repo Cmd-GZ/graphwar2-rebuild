@@ -85,7 +85,7 @@ pub fn shot_default(text: &str, x0: f64, y0: f64) -> Vec<(f64, f64)> {
 // 所以这里只是把已验证的积木按最自然的顺序组合，并把它当作**可验证的原语**，
 // 而不是"游戏就这么做的"结论。
 
-use crate::plane::{empty_mask, is_occupied, mask_index, rasterize, CANVAS_H, CANVAS_W};
+use crate::plane::{empty_mask, is_occupied, rasterize, CANVAS_H, CANVAS_W};
 
 /// 障碍物：游戏坐标中心 + 半径（单位与 `size` 相同）。
 #[derive(Debug, Clone, Copy)]
@@ -210,6 +210,7 @@ mod tests {
 
     #[test]
     fn mask_bytes_matches_canvas() {
+        use crate::plane::mask_index;
         assert_eq!(MASK_BYTES, 1000 * 600);
         assert_eq!(mask_index(0, 0), 0);
         assert_eq!(mask_index(999, 599), 1000 * 600 - 1);

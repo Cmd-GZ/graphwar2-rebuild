@@ -13,7 +13,7 @@ extends SceneTree
 ## 1. 四个类都注册进了 `ClassDB`、都是 `Control` 子类、能 `instantiate`；
 ## 2. `EffectDrawer`：7 个相位各发**恰好**一条图元（圆 / 多边形 / 线段），
 ##    多边形在"顶点未复原"时**不画**而是记 `polygon_skipped`；
-## 3. `GraphwarLongPressAnimation`：`press()` 之后 `_process` 真的推进相位，
+## 3. `GraphwarLongPressAnimation`：位置与尺寸读自父 Control，宽度和全局横坐标决定绘制方向，
 ##    每次 `_draw` 发**两条** `draw_arc`，越过 2π 后自己写哨兵；
 ## 4. `GraphwarPlane`：建 **3 个**子节点、画 1 个棋盘框、脏矩形进出、`resized` 真的连上；
 ## 5. `PlayerShowcase`：读档案（名字 / 皮肤 / 脸 / 帽子 / 计数）、画三层贴图、
@@ -228,37 +228,39 @@ func _check_effect_drawer() -> void:
 	dc.queue_free()
 
 # ---------------------------------------------------------------------------
-# 2. GraphwarLongPressAnimation：两次 draw_arc + _process 推进
+# 2. GraphwarLongPressAnimation：两次 draw_arc + 窗口中线 + 结束阈值
 # ---------------------------------------------------------------------------
 
 func _check_long_press() -> void:
 	print("--- %s" % LPA)
 	var anim: Object = _check_class(LPA, [
 		"press", "release", "advance", "is_running", "elapsed", "angle",
-		"spin_duration_secs", "draw_call_count", "process_call_count",
+		"spin_duration_secs", "draw_call_count", "last_center",
 		"arc_total", "finished_count",
 	])
 	if anim == null:
 		return
 
-	ok(int(anim.get("long_press_ms")) == 500, "属性 long_press_ms 默认 500（+0x58 的长按阈值）")
-	ok(int(anim.get("geometry_n")) == 0 and is_equal_approx(float(anim.get("geometry_c")), 0.0),
-		"属性 geometry_n / geometry_c 默认 0（第三次取值语义未知）")
 	ok(is_equal_approx(float(anim.call("spin_duration_secs")), 0.5),
 		"spin_duration_secs() == 0.5（2π / 4π，与 500 ms 数值相同）")
 
 	var c: Control = anim
-	c.set_size(Vector2(60.0, 90.0))
-	c.set_position(Vector2(10.0, 20.0))
-
-	# 未启动：一个图元都不发。
-	ok(bool(anim.call("is_running")) == false, "刚建出来 is_running() == false（nanos 是哨兵 1e9）")
+	var parent := Control.new()
+	parent.position = Vector2(10.0, 20.0)
+	parent.size = Vector2(60.0, 90.0)
+	c.size = Vector2(19.0, 31.0)
+	ok(not bool(anim.call("is_running")), "刚建出来 is_running() == false（nanos 是哨兵 1e9）")
+	# 无父 Control 也能经过空闲分支，原版在解包父节点前返回。
 	root.add_child(c)
 	await process_frame
 	await process_frame
 	ok(int(anim.call("arc_total")) == 0, "没 press 时一条 draw_arc 都不发（原版 0x4d8115）")
 	ok(int(anim.call("draw_call_count")) >= 1, "_draw 仍然被调到（它自己判 running）")
 
+	root.add_child(parent)
+	c.reparent(parent)
+	var midpoint := float(DisplayServer.window_get_size(0).x >> 1)
+	c.global_position = Vector2(midpoint - 1.0, 90.0)
 	# 启动 + 手动推进：每次 _draw 恒发 2 条弧。
 	var arcs_before: int = int(anim.call("arc_total"))
 	var draws_before: int = int(anim.call("draw_call_count"))
@@ -283,16 +285,25 @@ func _check_long_press() -> void:
 			% [arcs - arcs_before, draws - draws_before])
 	ok(int(anim.call("finished_count")) == 0, "0.1 s 还没到终点（0.5 s）")
 
+	ok(Vector2(anim.call("last_center")).is_equal_approx(Vector2(121, 65)),
+		"中线左侧按父 Control 的位置和尺寸向右绘制")
+	c.global_position = Vector2(midpoint, 90.0)
+	anim.call("advance", 0.4)
+	await process_frame
+	await process_frame
+	ok(Vector2(anim.call("last_center")).is_equal_approx(Vector2(-41, 65)),
+		"全局横坐标等于半窗宽时向左绘制")
+	ok(bool(anim.call("is_running")), "恰好 500 ms 仍在绘制")
+	var boundary_count := int(anim.call("arc_total"))
+
 	# 越过 2π：`_draw` 里写哨兵（原版 0x4d8503 在两次绘制**之后**）。
-	anim.call("advance", 0.5)
-	print("      elapsed = %.6f s（0.1 + 0.5 + 若干帧的 delta）" % float(anim.call("elapsed")))
-	ok(float(anim.call("elapsed")) >= 0.6,
-		"advance 之后 elapsed ≥ 0.6 s（帧 delta 也会叠上去）")
+	anim.call("advance", 0.000000001)
 	ok(float(anim.call("angle")) > TAU, "角度越过 2π（%.6f > %.6f）"
 		% [float(anim.call("angle")), TAU])
 	await process_frame
 	await process_frame
-	ok(int(anim.call("finished_count")) >= 1, "越过 2π 之后 finished_count ≥ 1（哨兵已写）")
+	ok(int(anim.call("arc_total")) == boundary_count + 2, "越界帧先发完最后两条弧")
+	ok(int(anim.call("finished_count")) == 1, "越过 2π 之后 finished_count ≥ 1（哨兵已写）")
 	ok(bool(anim.call("is_running")) == false, "结束之后 is_running() == false")
 	var after_finish: int = int(anim.call("arc_total"))
 	await process_frame
@@ -305,7 +316,7 @@ func _check_long_press() -> void:
 	anim.call("release")
 	ok(bool(anim.call("is_running")) == false, "release() 写哨兵 ⇒ is_running() == false")
 
-	c.queue_free()
+	parent.queue_free()
 	await process_frame
 
 

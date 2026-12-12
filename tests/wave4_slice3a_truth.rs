@@ -11,6 +11,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use gw2_rebuild::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
+use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameClient};
 use gw2_rebuild::graphwar_game_server::{
     GraphwarGameServer, ServerThreadConfig, SERVER_DEFAULT_BIND_ADDR,
@@ -18,7 +20,8 @@ use gw2_rebuild::graphwar_game_server::{
 use gw2_rebuild::graphwar_local_player_manager::LocalPlayerProfile;
 use gw2_rebuild::graphwar_mode_manager::FunctionMode;
 use gw2_rebuild::graphwar_replay_player::ReplayEvent;
-use gw2_rebuild::graphwar_replay_reader::load_game_at;
+use gw2_rebuild::graphwar_replay_reader::{load_game_at, ReplayReadError};
+use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::turnstate::GameState;
 
 fn make_seed(v: u64) -> [u8; 32] {
@@ -57,7 +60,12 @@ fn pump_until(
 
 fn load_replay_events(path: &Path) -> Vec<ReplayEvent> {
     let raw = std::fs::read(path).expect("snapshot replay readable");
-    let loaded = load_game_at(&path.to_string_lossy(), &raw).expect("snapshot replay parses");
+    parse_replay_events(path, &raw)
+}
+
+fn parse_replay_events(path: &Path, raw: &[u8]) -> Vec<ReplayEvent> {
+    let loaded = load_game_at(&path.to_string_lossy(), raw)
+        .unwrap_or_else(|err| panic!("snapshot {path:?} failed to parse: {err:?}"));
     loaded
         .into_iter()
         .map(|info| {
@@ -328,9 +336,129 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
         "both clients must receive FunctionPoints from live embedded server"
     );
 
+    for client in [&host, &peer] {
+        let history = client.module::<FunctionHistoryRecorder>();
+        let history = history.borrow();
+        assert_eq!(history.entries().len(), 1, "one correction, not one row per edit");
+        let entry = &history.entries()[0];
+        assert_eq!(entry.text, client.last_corrected_function);
+        assert_eq!(Some(entry.soldier_id), client.last_fired_soldier);
+        assert_eq!(client.last_fired_expression, "0");
+        assert_eq!(client.module::<SoldierTable>()
+            .borrow().owner_of(entry.soldier_id), Some(entry.player_id));
+    }
+
     peer.disconnect();
     host.disconnect();
     let _ = srv.stop();
+}
+
+#[test]
+fn live_replay_history_keeps_correction_across_seek_and_rewind() {
+    let path = Path::new(".reference/replays/gw2-replays-snapshot/replays/1782641987");
+    if !path.exists() {
+        return;
+    }
+    let mut client = LiveGameClient::from_replay(load_replay_events(path), None, test_profile("Viewer"));
+    for _ in 0..2 {
+        let old = std::rc::Rc::downgrade(&client.module::<FunctionHistoryRecorder>());
+        let rewinding = client.current_tick() > 38876;
+        client.replay_seek_tick(38876);
+        if rewinding {
+            assert!(old.upgrade().is_none(), "a stale callback must not retain the old recorder");
+        }
+        let history = client.module::<FunctionHistoryRecorder>();
+        let before = history.borrow().entries().to_vec();
+        client.replay_seek_tick(38878);
+        client.drain_client_events();
+        let history = history.borrow();
+        assert_eq!(&history.entries()[..before.len()], before);
+        assert_eq!(
+            &history.entries()[before.len()..],
+            [FunctionData::new("sin(x) - 6.101", 367950, 367951)]
+        );
+        assert_eq!(client.last_fired_expression, "sin(x)");
+        assert_eq!(client.module::<GraphwarFunctionManager>().borrow()
+            .get_function_text(367951).as_deref(), Some("sin(x)"));
+    }
+}
+
+#[test]
+fn live_replay_history_frozen_corpus() {
+    use std::collections::HashMap;
+    use gw2_rebuild::_scaffold::replay_inflate::gunzip;
+
+    let dir = Path::new(".reference/replays/gw2-replays-snapshot/replays");
+    if !dir.is_dir() {
+        return;
+    }
+    let manifest = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+    let mut replays = 0;
+    let mut infos = 0;
+    let mut corrected = 0;
+    let mut changed = 0;
+    let mut affected_replays = 0;
+    let mut empty_raw = 0;
+    let mut empty_corrected = 0;
+    let mut empty_replays = Vec::new();
+    for line in manifest.lines() {
+        let name = line.split_whitespace().nth(1).unwrap();
+        let path = dir.join(name);
+        // Reference side reads the wire fields, independently of the replay player and its state.
+        let raw = gunzip(&std::fs::read(&path).unwrap()).unwrap();
+        let mut owners = HashMap::new();
+        let mut expected = Vec::new();
+        let before = changed;
+        for line in std::str::from_utf8(&raw).unwrap().lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            let e = &row["event"];
+            if let Some(s) = e.get("SoldierInfo") {
+                owners.insert(s["soldier_id"].as_u64().unwrap(), s["player_id"].as_u64().unwrap());
+            } else if let Some(r) = e.get("EntityRemoved") {
+                owners.remove(&r["entity_id"].as_u64().unwrap());
+            } else if let Some(f) = e.get("FunctionInfo") {
+                infos += 1;
+                if let Some(text) = f["corrected_function"].as_str() {
+                    let sid = f["owner_id"].as_u64().unwrap();
+                    let pid = owners[&sid];
+                    expected.push(FunctionData::new(text, pid as u32, sid as u32));
+                    corrected += 1;
+                    changed += usize::from(f["function"] != text);
+                    empty_raw += usize::from(f["function"] == "");
+                    empty_corrected += usize::from(text.is_empty());
+                }
+            }
+        }
+        // Two frozen files are valid gzip streams with zero decompressed bytes.
+        let events = if raw.is_empty() {
+            empty_replays.push(name);
+            assert!(matches!(load_game_at(name, &raw), Err(ReplayReadError::Empty)));
+            Vec::new()
+        } else {
+            parse_replay_events(&path, &raw)
+        };
+        let mut client = LiveGameClient::from_replay(events, None, test_profile("Viewer"));
+        client.replay_seek_tick(client.replay_end_tick());
+        let history = client.module::<FunctionHistoryRecorder>();
+        assert_eq!(history.borrow().entries(), expected, "replay {name}");
+        replays += 1;
+        affected_replays += usize::from(before != changed);
+    }
+    // Read-only snapshot identified by fixtures/guardrails.json.
+    empty_replays.sort_unstable();
+    assert_eq!(empty_replays, ["1782674520", "1782761998"]);
+    assert_eq!(replays, 401);
+    assert_eq!(infos, 29_091);
+    assert_eq!(corrected, 1_291);
+    assert_eq!(changed, 741);
+    assert_eq!(affected_replays, 144);
+    assert_eq!(empty_raw, 6);
+    assert_eq!(empty_corrected, 2);
+    eprintln!(
+        "{replays} replays, {infos} FunctionInfo, {corrected} history entries, \
+         {changed} changed in {affected_replays} replays, {empty_raw} empty inputs, \
+         {empty_corrected} empty corrections"
+    );
 }
 
 #[test]

@@ -20,7 +20,7 @@
 //! >
 //! > ⇒ **裁决：本记录器订阅的是 `function_info_event`(35)。** 常量改为
 //! > [`EVENT_FUNCTION_INFO_TAG`]（值不变，仍是 35）；[`EVENT_FIRE_TAG`] 保留为**旧名别名**
-//! > （`tests/last_five.rs` 仍在用，本分支不许改 `tests/`），并在文档里标"旧名，语义错"。
+//! > （`tests/last_five.rs` 仍在用），并在文档里标"旧名，语义错"。
 //! > 旧字段 `color` 的颜色推断已被 Windows 指令证伪：它实际是 `player_id`，见下文。
 //!
 //! # 3 个函数（arm64 2.0.60 未 strip，真名 + 真边界）
@@ -48,7 +48,7 @@
 //! 0x3f0ebc lea    rdi, [rbx + 0x50]               ; hasher = 表基 + 0x20
 //! 0x3f0ec8 call   0x47dec0                        ; hash_one(&soldier_id)
 //! 0x3f0f58 mov    eax, dword ptr [rcx + r8*8 - 4] ; 取 owner 玩家 ID
-//! 0x3f0f66 call   [0x9ba8f0] -> 0x91e260          ; String::clone（事件 +0x20）
+//! 0x3f0f69 call   [0x9ba8f0] -> 0x91e260          ; String::clone（事件 +0x20）
 //! 0x3f0f83..0x3f0fc2                              ; Vec::push 一条 32 B 记录
 //! ```
 //!
@@ -102,6 +102,15 @@
 //! # 地址约定
 //!
 //! `x86` 是 **ELF 虚地址**；Ghidra/REA 地址 = 本值 + `0x100000`。`arm64` 只用于定名。
+
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_soldier_manager::SoldierTable;
+use crate::weak_caller::WeakCaller;
 
 /// 一个源级函数在两侧的落点。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,7 +190,7 @@ pub const SOLDIER_ID_OFFSET: usize = 28;
 pub const EVENT_FUNCTION_INFO_TAG: u64 = 0x8000_0000_0000_0023;
 
 /// **旧名别名**（值相同 = 35），语义是错的：它指向 `function_info_event`，不是
-/// `function_fire_event`(33)。保留只为 `tests/last_five.rs`（本分支不许改 `tests/`）；
+/// `function_fire_event`(33)。保留只为 `tests/last_five.rs`；
 /// 新代码用 [`EVENT_FUNCTION_INFO_TAG`]。
 pub const EVENT_FIRE_TAG: u64 = EVENT_FUNCTION_INFO_TAG;
 
@@ -194,7 +203,7 @@ pub const SUBSCRIPTION_NAME_LEN: usize = 0x13;
 
 /// `event + 0x20` 那个 `Option<String>` 的 "None" niche（`i64::MIN`）。
 ///
-/// 真值：`0x3f0e55` 的 `cmp QWORD PTR [?? + 0x20], 0x8000000000000000` ⇒ 相等就 `return`。
+/// 真值：`0x3f0e6e` 的 `cmp QWORD PTR [rsi + 0x20], 0x8000000000000000` ⇒ 相等就 `return`。
 pub const OPTION_NONE: i64 = i64::MIN;
 
 /// 历史上限：**没有**。
@@ -203,14 +212,8 @@ pub const MAX_ENTRIES: Option<usize> = None;
 /// 去重：**没有**。
 pub const DEDUP: bool = false;
 
-/// 本模块**会发**的事件种类 —— **一个都没有**（"发 0 条"是正面证据，见模块文档）。
-///
-/// 空枚举在 Rust 里**不可构造**，所以 `Vec<FunctionRecorderEvent>` 恒空：
-/// 这把"本模块不发事件"从注释升级成了编译期不变量。
-/// （不用 `crate::events::Event` 还有一个现实原因：`tests/last_five.rs` 把本文件
-/// `#[path]` 编进另一个测试二进制时**不**带 `src/events.rs`，而本分支不许改 `tests/`。）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FunctionRecorderEvent {}
+// 保留旧探针入口，实际客户端只装配下方的 FunctionHistoryRecorder。
+pub use crate::_scaffold::history_probe::{FunctionRecorderEvent, History};
 
 /// 一条历史记录（`FunctionData`）：文本与两个实体 ID，不缓存名字或颜色。
 #[repr(C)]
@@ -224,124 +227,67 @@ pub struct FunctionData {
     pub soldier_id: u32,
 }
 
+/// 客户端槽 #19。Linux 0x3f10df..0x3f10ff 的存储顺序，字段偏移相对 RcBox+0x18。
+#[repr(C)]
+pub struct FunctionHistoryRecorder {
+    entries: Vec<FunctionData>,
+    self_weak: Weak<RefCell<Self>>,
+    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    container: Weak<RefCell<GraphwarModuleContainer>>,
+}
+
+impl FunctionHistoryRecorder {
+    /// Linux 0x3f10a0，arm64 0x49d9a0。只订阅 tag 35，回调持有弱引用。
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let recorder = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                entries: Vec::new(),
+                self_weak: weak.clone(),
+                event_queue,
+                container,
+            })
+        });
+        let caller = WeakCaller::new(recorder.borrow().self_weak.clone());
+        // 0x3f115a → 闭包 0x3f1080 → WeakCaller::call 0x3d2520。
+        assert!(handler.subscribe_to_payload(SUBSCRIPTION_NAME, move |event| {
+            caller.clone().call(Self::handle_function_fire_event, event);
+        }));
+        recorder
+    }
+
+    /// 原版方法名来自 arm64 0x49d71c。Linux 0x3f0e40 实际匹配 FunctionInfo。
+    /// 错误变体在 0x3f0fee 进入 panic；None 在 0x3f0e72 提前返回，不查模块。
+    fn handle_function_fire_event(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::FunctionInfo { owner_id, corrected_function, .. } = event else {
+            panic!("FunctionHistoryRecorder expected FunctionInfo");
+        };
+        let Some(text) = corrected_function else {
+            return;
+        };
+        let soldiers = GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container)
+            .and_then(|weak| weak.upgrade())
+            .expect("FunctionHistoryRecorder requires SoldierManager");
+        // 0x3f0f46 未命中返回。只有命中后才克隆事件 +0x20 的文本（可以是空串）。
+        let Some(player_id) = soldiers.borrow().owner_of(*owner_id) else {
+            return;
+        };
+        self.entries.push(FunctionData::new(text, player_id, *owner_id));
+    }
+
+    /// 保留事件到达顺序。PlayScreen 显示时再逆序迭代并查询名字与颜色。
+    pub fn entries(&self) -> &[FunctionData] {
+        &self.entries
+    }
+}
+
 impl FunctionData {
     /// 造一条已解析归属的记录。
     pub fn new(text: impl Into<String>, player_id: u32, soldier_id: u32) -> Self {
         Self { text: text.into(), player_id, soldier_id }
-    }
-}
-
-/// 历史 = 一个**只写不删**的 `Vec<FunctionData>`。
-///
-/// 与原版一致的三条性质：`push` 只追加、**不去重**、**无上限**（[`DEDUP`] / [`MAX_ENTRIES`]）。
-///
-/// # 事件流（任务 77 补，`wired` 的第二件；见模块文档）
-///
-/// `new`（x86 `0x3f10a0`）订阅 **1 条**：`function_info_event`（35）@`0x3f115a` →
-/// 闭包槽 `0x955050`（`+0x20` = `0x3f1080`）→ 处理器 `0x3f0e40`。
-/// **发 0 条**：`0x3f0e40` 体内**没有** `add_event`（`0x9bac80` 零命中）——这是"发方向"的
-/// 正面证据（无事件可发），所以本模块的发件箱**恒空**，`outbox` 只用来让验收能断言"确实 0 条"。
-#[derive(Debug, Default, Clone)]
-pub struct History {
-    entries: Vec<FunctionData>,
-    /// 订阅名（`new` 的那一条 `subscribe`；顺序 = 调用序，`观测`）。
-    pub subscribed: Vec<&'static str>,
-    /// 发件箱：原版**不发**事件 ⇒ 恒空（见上）。
-    ///
-    /// 元素类型是**空枚举** [`FunctionRecorderEvent`]（在 Rust 里不可构造）⇒
-    /// "本模块不发事件"这条不是注释，而是**类型系统**钉住的：任何 `push` 都编译不过。
-    pub outbox: Vec<FunctionRecorderEvent>,
-}
-
-impl History {
-    /// 空历史 + 那一条订阅（原版 `new` 做的同一件事）。
-    pub fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            subscribed: vec![SUBSCRIPTION_NAME],
-            outbox: Vec::new(),
-        }
-    }
-
-    /// 一次 `function_info_event`（35）的效果：**无条件追加一条**。
-    ///
-    /// 返回 `true` 表示真的加进去了（本模型永远 `true` —— 这正是"没有去重"的意思）。
-    /// 旧名 `on_function_fire` 保留为别名（[`Self::on_function_fire`]）。
-    pub fn on_function_info(
-        &mut self,
-        text: impl Into<String>,
-        player_id: u32,
-        soldier_id: u32,
-    ) -> bool {
-        self.entries.push(FunctionData::new(text, player_id, soldier_id));
-        true
-    }
-
-    /// 旧方法名；两个 ID 的契约与 [`Self::on_function_info`] 相同。
-    pub fn on_function_fire(&mut self, text: impl Into<String>, player_id: u32, soldier_id: u32) -> bool {
-        self.on_function_info(text, player_id, soldier_id)
-    }
-
-    /// `handle_function_fire_event`（Windows `0x180102230`）的事件接线。
-    ///
-    /// `soldier_id` 是 `FunctionInfo.owner_id`；`owner_of` 由实际 `SoldierManager` 提供。
-    /// 先判 `corrected_function` 是否为 `Some`，再查 owner；缺归属直接返回，不把士兵 ID 当玩家。
-    /// `Some("")` 是可记录的空文本。原版错误 tag 会 panic，本接线保留返回 `false` 的既有差异。
-    pub fn handle_function_info_event(
-        &mut self,
-        soldier_id: u32,
-        corrected_function: Option<String>,
-        owner_of: impl FnOnce(u32) -> Option<u32>,
-        tag: u64,
-    ) -> bool {
-        if tag != EVENT_FUNCTION_INFO_TAG {
-            return false;
-        }
-        let Some(text) = corrected_function else {
-            return false;
-        };
-        let Some(player_id) = owner_of(soldier_id) else {
-            return false;
-        };
-        self.on_function_info(text, player_id, soldier_id)
-    }
-
-    /// **我方探针的幂等口**（原版没有）：`interaction_selftest` 每次从头开始。
-    ///
-    /// 原版这条 `Vec` 只写不删（模块文档"容量与去重"一节），所以这个 `clear` **不是**复原行为，
-    /// 只是验收侧的重置；它不出现在任何原版路径上。
-    pub fn clear_for_probe(&mut self) {
-        self.entries.clear();
-    }
-
-    /// 取走发件箱（原版不发事件 ⇒ 恒空；这个口只为验收"确实 0 条"）。
-    pub fn take_outbox(&mut self) -> Vec<FunctionRecorderEvent> {
-        std::mem::take(&mut self.outbox)
-    }
-
-    /// 发件箱里有几条（恒 0）。
-    pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
-    }
-
-    /// 条数。
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// 空。
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    /// 按追加顺序读取完整历史；原版 UI 反向遍历同一份表，名字与颜色实时查询。
-    pub fn entries(&self) -> &[FunctionData] {
-        &self.entries
-    }
-
-    /// 某个文本出现了几次 —— 用来说明"不去重"。
-    pub fn count_of(&self, text: &str) -> usize {
-        self.entries.iter().filter(|e| e.text == text).count()
     }
 }
 
@@ -373,6 +319,48 @@ pub fn is_absent(raw: i64) -> bool {
 #[cfg(test)]
 mod inline_tests {
     use super::*;
+
+    #[test]
+    fn recorder_and_record_offsets_match_the_elf() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<FunctionHistoryRecorder>(), 48);
+        assert_eq!(offset_of!(FunctionHistoryRecorder, entries), 0);
+        assert_eq!(offset_of!(FunctionHistoryRecorder, self_weak), 0x18);
+        assert_eq!(offset_of!(FunctionHistoryRecorder, event_queue), 0x20);
+        assert_eq!(offset_of!(FunctionHistoryRecorder, container), 0x28);
+        assert_eq!(size_of::<FunctionData>(), RECORD_SIZE);
+        assert_eq!(offset_of!(FunctionData, text), TEXT_OFFSET);
+        assert_eq!(offset_of!(FunctionData, player_id), PLAYER_ID_OFFSET);
+        assert_eq!(offset_of!(FunctionData, soldier_id), SOLDIER_ID_OFFSET);
+    }
+
+    #[test]
+    fn none_does_not_need_a_container_and_a_dropped_subscriber_is_skipped() {
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
+        let recorder = FunctionHistoryRecorder::new(&mut handler, Rc::clone(&queue), Weak::new());
+        let weak = Rc::downgrade(&recorder);
+        let event = |corrected_function| QueuedEvent::FunctionInfo {
+            owner_id: 5, function: "x".to_owned(), corrected_function,
+        };
+        queue.borrow_mut().add_event(event(None));
+        handler.process_events();
+        assert!(recorder.borrow().entries().is_empty());
+        drop(recorder);
+        assert!(weak.upgrade().is_none());
+        queue.borrow_mut().add_event(event(Some("x".to_owned())));
+        handler.process_events();
+        assert!(queue.borrow().is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "expected FunctionInfo")]
+    fn direct_call_with_fire_instead_of_info_panics() {
+        let mut handler = GraphwarEventHandler::new();
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let recorder = FunctionHistoryRecorder::new(&mut handler, queue, Weak::new());
+        recorder.borrow_mut().handle_function_fire_event(&QueuedEvent::FunctionFire { soldier_id: 5 });
+    }
 
     /// `new` 里那一条订阅在（`wired` 第一件）；发件箱恒空是**正面证据**（0x3f0e40 无 add_event）。
     #[test]

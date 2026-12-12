@@ -1,14 +1,8 @@
-//! 原版 `src/graphwar_function_manager.rs` —— **32 字节的 `GraphwarFunctionManager` 的字段布局**
-//! （任务 22，第四节：`dispatch/22-manager-layout.md`）。
+//! 原版 `GraphwarFunctionManager`：按士兵维护输入、修正函数、点列和更新时间。
 //!
-//! 本文件只放**布局**（`size_of` / `offset_of` 会被断言）：原版这个模块的**行为**
-//! （`FunctionState` 里到底存什么、淡出曲线怎么算）**仍未复原**，见文末"仍是未知"。
-//!
-//! **挂载方式（已转正，2026-11-26 更正本文）**：早期 `src/lib.rs` 在禁区时，本文件是用
-//! `#[path = "../graphwar_function_manager.rs"] pub mod graphwar_function_manager;` 从
-//! `src/_scaffold/root_wiring.rs` 临时挂进 crate 的；**现在 `src/lib.rs` 已经直接
-//! `pub mod graphwar_function_manager;` / `pub mod graphwar_obstacle_manager;`**
-//! （同一批迁回 crate 根，两个文件一行没改），本段旧描述已过期。
+//! Linux 实测入口见 `tools/function_manager_oracle.py`，文本夹具见
+//! `fixtures/function_manager_truth.jsonl`。装配探针 `FunctionTable` 只投射部分字段，
+//! 对局和回放走 `GraphwarFunctionManager` 本体。
 //!
 //! # 一、这个模块里有什么（`观测`，arm64 2.0.60 `.symtab` 原文）
 //!
@@ -23,7 +17,7 @@
 //! | `GraphwarFunctionManager::get_active_functions_on_tick_no_fade` | `0x4899f8` (416) | `0x456f80` | `:213:37` |
 //! | `GraphwarFunctionData::get_function` | `0x488460` (376) | — | 无锚 |
 //! | `GraphwarFunctionData::set_function` | `0x4885d8` (204) | — | 无锚 |
-//! | `GraphwarFunctionData::get_function_fade_on_tick` | `0x4886a4` (336) | — | 无锚 |
+//! | `GraphwarFunctionData::get_function_fade_on_tick` | `0x4886a4` (336) | `0x455a40` | 无锚，GOT `0x9bbd08` |
 //! | `GraphwarFunctionManager::new` | **内联**（见 §三） | **内联** `0x5236e0` | — |
 //!
 //! arm64 侧另有 `GraphwarFunctionManager::new::{{closure}}` 的 **drop glue**
@@ -37,7 +31,7 @@
 //! | `+0x00` | 8 | `Weak<RefCell<GraphwarFunctionManager>>`（弱自句柄） | 构造点把 **`RcBox` 指针本身**写进该槽：arm64 `0x419d44` `stp xzr, x19, [x19, #0x10]`（第 2 字 = `RcBox+0x18` = `m+0x00`）、x86 `0x5237f3` `mov [rbx+0x18], rbx`、Windows DLL `0x18013f476` `mov %rsi,0x18(%rsi)`；析构把它交给 `drop_in_place<Weak<RefCell<GraphwarFunctionManager>>>`（arm64 `0x419df0`、DLL `0x18013f4f9`） | **观测** |
 //! | `+0x08` | 8 | `Rc<RefCell<GraphwarEventQueue>>` | `set_function` 读它 → `+0x10` 是 `RefCell` 借用位（写 `-1`）→ `+0x18` 当 `&mut GraphwarEventQueue` 传给 `GraphwarEventQueue::add_event`：arm64 `0x488dc4` → `0x488e30`（`bl 0x3d7a40`，符号名 = `add_event`）；x86 `0x4562e8` → `0x45638f`（GOT `0x9bac80`）；`set_function_active_tick` 同（arm64 `0x489708`、x86 `0x456ce1`）。构造点第二字（arm64 闭包参数 `x20`）、析构做 `Rc` 强计数 `-1`/`drop_slow` | **观测** |
 //! | `+0x10` | 8 | `Weak<RefCell<GraphwarModuleContainer>>` | `set_function` 把 `self+0x10` 当 `&Weak` 传给 `GraphwarModuleContainer::get_module_wk`：arm64 `0x488ac0` `add x0, x0, #0x10` → `bl 0x4a34c4`（该函数第一句 `ldr x20,[x0]` + `cmn x20,#1` = `Weak::new` 哨兵判定）；x86 `0x455e5a` → `call 0x46d040`。析构 `drop_in_place<Weak<RefCell<GraphwarModuleContainer>>>`（arm64 `0x419dcc`、DLL `0x18013f4e2`） | **观测** |
-//! | `+0x18` | 8 | `Arc<Mutex<GraphwarFunctionData>>` | **7 个方法的第一句**都是读这个槽：arm64 `0x488814` / `0x488c48` / `0x489068` / `0x489298` / `0x489608` / `0x48986c` / `0x489a0c`；x86 `0x455b74` / `0x456604` / `0x45682b` / `0x456b9e` / `0x456e03` / `0x456f93`。`ArcInner` 布局 `{strong@0, weak@8, Mutex@0x10}`，`std::sync::Mutex` 的锁字在 `+0x10`、中毒位 `+0x14`、数据 `+0x18`（arm64 `ldaxr w9,[x+0x10]`、`ldrb w8,[x+0x14]`；x86 `lock cmpxchg dword [x+0x10]`）；析构 `Arc::drop_slow` | **观测** |
+//! | `+0x18` | 8 | `Arc<Mutex<GraphwarFunctionData>>` | 7 个方法都读这个槽：arm64 `0x488814` / `0x488c48` / `0x489068` / `0x489298` / `0x489608` / `0x48986c` / `0x489a0c`；x86 `0x455b74` / `0x456604` / `0x45682b` / `0x456b9e` / `0x456e03` / `0x456f93`。`ArcInner` 布局 `{strong@0, weak@8, Mutex@0x10}`，`std::sync::Mutex` 的锁字在 `+0x10`、中毒位 `+0x14`、数据 `+0x18`（arm64 `ldaxr w9,[x+0x10]`、`ldrb w8,[x+0x14]`；x86 `lock cmpxchg dword [x+0x10]`）；析构 `Arc::drop_slow` | **观测** |
 //!
 //! **尺寸的两条独立证据**（都不依赖 `docs` 里的 vtable 表）：
 //!
@@ -76,46 +70,35 @@
 //! | `+0x18` | `RawTable.items` | 同上 |
 //! | `+0x20` | `RandomState`（16 B） | `lea rdi, [r15+0x38]` = `&hasher`（`H` 前缀的 `hash_one` 调用点） |
 //!
-//! 值类型 `FunctionState` 的**大小**可由 bucket 步长反推：第 42.2 节那次逐轮实测（该记录已删，历史见 git log）测得
-//! bucket 步长 **`0x78` = 120**，而 `(u32, FunctionState)` 的 `size` = `align_up(8 + S, 8)` ⇒
-//! `S ∈ {112}`（`S` 含 `f64`/`Vec`，`align = 8`，故必须是 8 的倍数）⇒ **112 字节（`推断`）**。
-//! 缺的证据：`GraphwarFunctionData` 里没有一处把 112 字节整体 `memcpy`/`drop`，
-//! 也没有 `size_of::<FunctionState>()` 的直接可读常量。
+//! **观测**：Linux `0x456165..0x4561c7` 搬运 7 个 16 B 块，`0x4561db` 写表。
+//! 桶宽 0x78，+0x00 为 u32 士兵 ID，+0x08 起 112 B 为值。**下表以值为基址**，
+//! 下文谓词汇编用桶基址，相差 8 B。字段的原始拼写未知。
 //!
-//! # 五、就地更正（`AGENTS.md` §0.6）：`set_*` **会**发事件
-//!
-//! `docs/16-client.md` §44.2 / §44.3 写「`function_manager` 的四个 `set_*` 体内
-//! **零条** `GraphwarEventQueue::add_event`（`0x3d3530`）⇒ 它不发事件」。**这条是错的**，
-//! 成因是**只扫了 `call rel32` 直调、漏了 GOT 间接调用**（`AGENTS.md`
-//! 「间接调用与函数归属」第 1 条那个坑）：
-//!
-//! ```text
-//! x86 0x455e30 (set_function)          0x45638f  call qword [rip+..] slot 0x9bac80 -> 0x3d3530
-//! x86 0x456810 (set_function_points)   0x4569e1  call qword [rip+..] slot 0x9bac80 -> 0x3d3530
-//! x86 0x456b80 (set_function_active_tick) 0x456ce1  call qword [rip+..] slot 0x9bac80 -> 0x3d3530
-//! arm64 0x488a9c (set_function)        0x488e30  bl 0x3d7a40   ; .symtab 名 = GraphwarEventQueue::add_event
-//! ```
-//!
-//! `set_function` 发的是 **tag `0x23` = 35 = `FunctionInfo`**（arm64 `0x488e18`
-//! `mov x8, #0x23; movk x8, #0x8000, lsl #48`，载荷里带 `(id, 文本, tick)`），
-//! 与 `docs/02-module-map.md:524` 对 `0x455e30` 的既有记载
-//! （「再发事件 tag 35」）一致——也就是说 §44 那条结论同时**与本仓自己的 docs/02 冲突**。
-//!
-//! # 六、仍是未知 / 推断（诚实清单）
-//!
-//! | 项 | 档位 | 缺什么 |
+//! | 值偏移 | 桶偏移 | 实测内容 |
 //! |---|---|---|
-//! | `FunctionState`（112 B）的字段语义 | **未知** | 只从 §42.2 的三条谓词知道 `+0x50` 是个 `Option`-like（与 `i64::MIN` 比）、`+0x70` 是判别值 `1`、`+0x74` 是 `active_tick`(u32)、`+0x58/+0x60` 是 `Vec<Vector2D<f64>>` 的 ptr/len；**没有**逐字段定名 |
-//! | `FunctionState` 的精确大小 | **推断**（112 B） | 缺「一次性 `memcpy`/`drop` 整结构」或 `size_of` 常量；只有 bucket 步长 `0x78` 反推（见 §四） |
-//! | `+0x00` 弱自句柄**谁在用** | **未知** | 7 个方法**没有一处**读 `m+0x00`；本模块又不订阅事件（构造体内无 `subscribe`）⇒ 只能靠"别的模块替它订阅"来解释，未观测到 |
-//! | `get_active_functions_on_tick` 的两条谓词语义 | **未知** | §42.5 已列（`value+0x70 == 1`、`value+0x50 != i64::MIN`） |
-//! | 我们这份布局的**行为** | **已落码**（T49） | 见 §七：`FunctionTable` 的 6 个方法（原位在 `_scaffold/root_wiring.rs`）；`src/game.rs` 的自由函数是另一条（对局服务器侧的求值） |
-//! | 「函数多久算活跃」 | **已解开**（T88，见 §八） | 窗口 = `len/30 + 60` tick（揭示 `len/30` + 淡出 `60`）；**不**再是未知 |
-//! | `get_function_fade_on_tick` 的算式 | **已解开**（T88，见 §八） | x86 落点 = **`0x455a40`**（此前记为"没有落点、走 GOT 槽 `0x9bbd08`"——那个槽的 addend 就是它） |
+//! | +0x00 | +0x08 | 解析 corrected_function 或空串所得的 token 序列 |
+//! | +0x18 | +0x20 | 输入文本 |
+//! | +0x30 | +0x38 | 可空的修正文本 |
+//! | +0x48 | +0x50 | 可空点列。+0x58、+0x60 为指针、长度（桶偏移） |
+//! | +0x60 | +0x68 | 更新 tick，读自 `0x455e85` |
+//! | +0x68 | +0x70 | 激活 tick，判别字和 u32 分别写于 `0x456c9c/0x456ca0` |
 //!
-//! # 八、活跃窗口与淡出（T88 落码；逐位翻自 x86 `0x3be540` / `0x3bf620` / `0x455a40`）
+//! # 五、事件顺序与载荷（观测）
 //!
-//! 三个函数构成"一条弹道画多久"的全部语义，**之前全是空白**：
+//! 三个 setter 在持锁时经 GOT `0x9bac80` 进入 `0x3d3530`。偏移相对事件起点。
+//!
+//! | 调用地址 | 事件 | 载荷与时序 |
+//! |---|---|---|
+//! | `0x45638f` | FunctionInfo (35) | +8 原文、+0x20 修正文本、+0x38 士兵 ID。先写表，更新 tick 仅在表内 |
+//! | `0x456ce1` | FunctionActive (36) | +8 士兵 ID、+0x0c 激活 tick。先写表，None 不入队 |
+//! | `0x4569e1` | FunctionPoints (37) | +8 首点 x、+0x10 首点 y、+0x18 末点 x、+0x20 士兵 ID。先入队再替换点列，None 和空列仅替换 |
+//!
+//! 后两项未命中既有士兵 ID 时无操作。未观测到这七个方法使用 +0x00 的弱自句柄。
+//!
+//! # 六、活跃窗口与淡出（Linux `0x3be540` / `0x3bf620` / `0x455a40`）
+//!
+//! 谓词先检查两个 Option。`30·d` 和 `len + 1800` 按 u32 回绕；淡出函数
+//! 使用 `floor(len / 30)`，不做这次乘法。不同哈希种子只比较 ID 集合。
 //!
 //! | 函数 | 地址 | 算式（原版指令） |
 //! |---|---|---|
@@ -126,11 +109,11 @@
 //! 关键指令（`0x3be5e6`–`0x3be613`，`get_active_functions_on_tick` 的过滤循环体）：
 //!
 //! ```text
-//! 3be5e6  cmpl $0x1,-0x8(%rbp,%rcx,1)   ; value+0x70 == 1
+//! 3be5e6  cmpl $0x1,-0x8(%rbp,%rcx,1)   ; bucket+0x70 == 1
 //! 3be5f0  cmp  %r13,-0x28(%rcx)         ; r13 = 0x8000_0000_0000_0000 = i64::MIN
-//! 3be5f6  mov  %eax,%edx / sub -0x4(%rcx),%edx   ; d = tick - value+0x74（u32）
+//! 3be5f6  mov  %eax,%edx / sub -0x4(%rcx),%edx   ; d = tick - bucket+0x74（u32）
 //! 3be5fb  jbe  skip                     ; tick <= active_tick ⇒ 不在场（**严格大于**）
-//! 3be5fd  mov  -0x18(%rcx),%rdi         ; len = value+0x60（u32）
+//! 3be5fd  mov  -0x18(%rcx),%rdi         ; len = bucket+0x60（u32）
 //! 3be601  lea  (%rdx,%rdx,1),%r8d / shl $5,%edx / sub %r8d,%edx   ; 30·d
 //! 3be60b  add  $0x708,%edi              ; len + 1800（0x708）
 //! 3be611  cmp  %edi,%edx / jae skip     ; 30·d >= len+1800 ⇒ 不在场
@@ -152,12 +135,9 @@
 //! 455b48  default: movq 0x19f570,%xmm0 ⇒ 1.0
 //! ```
 //!
-//! ⇒ **活跃窗口 = 揭示 `len/30` tick + 淡出 `60` tick**（60 Hz ⇒ 满打满算 `len/30 + 60` tick ≈ 1 s 淡出）。
-//! 窗口一过，`GraphwarPlane::draw` 走 `FunctionDrawer::remove_function`（`0x4b6418`，`0x498b70`）把线删掉；
-//! 淡出期间每帧走 `update_function_fade(id, alpha)`（`0x4b6a0e` → `0x4992b0`）。
-//!
-//! ⚠️ `+0x70` / `+0x50` 两个字段的**名字与语义仍未知**；本层用"表里有这一格"代替这两个判定
-//! （登记为本层的差，不是原版行为）。
+//! 未回绕时最后一个活跃 d 是 `floor((len+1799)/30)`。例如 30 点最后一帧
+//! 是 d=60，31 点最后一帧是 d=61，后者的 alpha 已为零。
+//! `GraphwarPlane::draw` 在 `0x4b6a0e` 提交淡出系数，在 `0x4b6418` 移除离场曲线。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -171,16 +151,17 @@ use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::math_function;
 use crate::Token;
 
-/// 原版 `FunctionState`（`HashMap<u32, FunctionState>` 的 112 字节值结构，三向二进制全字段观测确认）。
+/// `FunctionState` 是本仓给 112 字节值结构取的名字，字段偏移见 §四。
 ///
 /// 字段顺序与宽度严格对应原版 `GraphwarFunctionData` 与 `GraphwarFunctionManager` 的机器码布局：
 /// - `function: Vec<Token>`（24 B）：`MathFunction::new(corrected_function.unwrap_or(""))` 解析结果；
 /// - `function_text: Option<String>`（24 B）：玩家输入的原始函数文本；
-/// - `corrected_function_text: Option<String>`（24 B）：去偏移后的修正函数文本；
-/// - `points: Option<Vec<(f64, f64)>>`（24 B）：采样并按队伍方向裁剪后的弹道点列；
+/// - `corrected_function_text: Option<String>`（24 B）：修正后的函数文本；
+/// - `points: Option<Vec<(f64, f64)>>`（24 B）：传入的弹道点列；
 /// - `update_tick: Option<u32>`（8 B）：`set_function` 时从 `GraphwarTickHandler` 读取的更新 tick；
 /// - `active_tick: Option<u32>`（8 B）：`set_function_active_tick` 写入的发射激活 tick。
 /// 总计 24×4 + 8×2 = 112 字节，`(u32, FunctionState)` 桶步长为 120 字节。
+#[repr(C)]
 #[derive(Debug, Default, Clone)]
 pub struct FunctionState {
     pub function: Vec<Token>,
@@ -204,7 +185,7 @@ impl FunctionState {
 /// 与 `HashMap` 逐字对上。**没有**额外字段。
 #[derive(Debug, Default)]
 pub struct GraphwarFunctionData {
-    /// `玩家/函数 id → 状态`（键宽 4 字节：bucket 里 key 在 `+0x00`，值 112 B）。
+    /// `士兵 id → 状态`（键宽 4 字节：bucket 里 key 在 `+0x00`，值 112 B）。
     pub functions: HashMap<u32, FunctionState>,
 }
 
@@ -283,9 +264,9 @@ impl GraphwarFunctionData {
     }
 
     /// 按原版双 `Option` 守卫（`active_tick.is_some()` 且 `points.is_some()`）收集当前活跃函数 id。
+    /// 0x3be619 和后续收集循环按桶遍历顺序追加，跨随机种子只比较集合。
     pub fn get_active_functions_on_tick(&self, tick: u32) -> Vec<u32> {
-        let mut ids: Vec<u32> = self
-            .functions
+        self.functions
             .iter()
             .filter_map(|(&id, st)| {
                 let (Some(active), Some(pts)) = (st.active_tick, st.points.as_ref()) else {
@@ -293,15 +274,12 @@ impl GraphwarFunctionData {
                 };
                 is_active_on_tick(tick, active, pts.len()).then_some(id)
             })
-            .collect();
-        ids.sort_unstable();
-        ids
+            .collect()
     }
 
     /// 按原版双 `Option` 守卫收集仍在揭示期内（不含淡出尾巴）的活跃函数 id。
     pub fn get_active_functions_on_tick_no_fade(&self, tick: u32) -> Vec<u32> {
-        let mut ids: Vec<u32> = self
-            .functions
+        self.functions
             .iter()
             .filter_map(|(&id, st)| {
                 let (Some(active), Some(pts)) = (st.active_tick, st.points.as_ref()) else {
@@ -309,17 +287,14 @@ impl GraphwarFunctionData {
                 };
                 is_active_on_tick_no_fade(tick, active, pts.len()).then_some(id)
             })
-            .collect();
-        ids.sort_unstable();
-        ids
+            .collect()
     }
 }
 
 /// 原版 `GraphwarFunctionManager` —— **32 字节 / 4 个 8 字节字段**（`观测`）。
 ///
-/// ⚠️ 这是**布局**，不是行为：原版那 7 个方法的语义**没有**在这里复原
-/// （见本文件 §六）。字段顺序与偏移来自三份构建（arm64 / x86 Linux / Windows DLL）
-/// 的一致指令序列；`size_of` 与 `offset_of` 由本文件末尾的单测断言。
+/// 字段偏移来自三份构建（arm64 / x86 Linux / Windows DLL）。构造路径见 §三。
+#[repr(C)]
 pub struct GraphwarFunctionManager {
     /// `+0x00`：指向**自己**的弱句柄（`Rc::new_cyclic` 给的那个 `Weak` 的克隆）。
     pub self_weak: Weak<RefCell<GraphwarFunctionManager>>,
@@ -335,11 +310,11 @@ pub struct GraphwarFunctionManager {
 const _: () = assert!(std::mem::size_of::<GraphwarFunctionManager>() == 32);
 /// 编译期硬闸：内层 `GraphwarFunctionData` 是 **48 字节**（= 一张 `HashMap`）。
 const _: () = assert!(std::mem::size_of::<GraphwarFunctionData>() == 48);
-/// 编译期硬闸：`FunctionState` 的占位必须是 **112 字节**（`推断`，见类型文档）。
+/// 编译期硬闸：`FunctionState` 值宽 **112 字节**（见 §四）。
 const _: () = assert!(std::mem::size_of::<FunctionState>() == 112);
 
 // ---------------------------------------------------------------------------
-// 八、活跃窗口 / 淡出（T88；纯函数，逐条翻自 x86 指令，见文件头 §八）
+// 六、活跃窗口 / 淡出（T88；纯函数，逐条翻自 x86 指令，见文件头 §六）
 // ---------------------------------------------------------------------------
 
 /// 每 tick 揭示几个点（`0x3be601`–`0x3be608` 的 `30·d`；同一常量在
@@ -353,22 +328,22 @@ pub const REVEAL_POINTS_PER_TICK: u32 = 30;
 pub const ACTIVE_TAIL_POINTS: u64 = 1800;
 
 /// 一条函数在本 tick **还在场**（`get_active_functions_on_tick` `0x456df0` 的谓词，
-/// 真身在 `0x3be540`；见文件头 §八的指令表）。
+/// 真身在 `0x3be540`；见文件头 §六的指令表）。
 ///
 /// ```text
 /// tick > active_tick（**严格**） ∧ 30·(tick-active_tick) < points.len() + 1800
 /// ```
 ///
-/// 另两条原版条件（`value+0x70 == 1`、`value+0x50 != i64::MIN`）在本层用"表里有这一格"
-/// 代替 —— 那两个字段的语义**未知**（见文件头 §六）。
+/// 调用方先检查 `active_tick` 与 `points` 均为 Some（桶 +0x70 与 +0x50）。
+/// 乘法与加法在 u32 内回绕。
 pub fn is_active_on_tick(tick: u32, active_tick: u32, points_len: usize) -> bool {
     // 0x3be5fb：`jbe skip` —— tick <= active_tick ⇒ 不在场
     let Some(d) = tick.checked_sub(active_tick).filter(|&d| d > 0) else {
         return false;
     };
     // 0x3be601–0x3be611：30·d 与 len+1800 的**无符号**比较
-    let revealed = (d as u64) * (REVEAL_POINTS_PER_TICK as u64);
-    revealed < (points_len as u64).saturating_add(ACTIVE_TAIL_POINTS)
+    let revealed = d.wrapping_mul(REVEAL_POINTS_PER_TICK);
+    revealed < (points_len as u32).wrapping_add(ACTIVE_TAIL_POINTS as u32)
 }
 
 /// `get_active_functions_on_tick_no_fade`（**`0x456f80`**，真身在 `0x3bf620`）的谓词：
@@ -379,14 +354,14 @@ pub fn is_active_on_tick_no_fade(tick: u32, active_tick: u32, points_len: usize)
     let Some(d) = tick.checked_sub(active_tick).filter(|&d| d > 0) else {
         return false;
     };
-    let revealed = (d as u64) * (REVEAL_POINTS_PER_TICK as u64);
-    revealed < points_len as u64
+    // 0x3bf6e1..0x3bf6ed 同样在 edx 和 edi 之间做 32 位比较。
+    d.wrapping_mul(REVEAL_POINTS_PER_TICK) < points_len as u32
 }
 
-/// 还在场的**最大 `d`**（`d = tick − active_tick`），`d` 从这里+1 起就不在场。
+/// 在 32 位乘加均未回绕的正常揭示窗口内，返回还在场的最大 `d = tick − active_tick`。
 ///
 /// 由 [`is_active_on_tick`] 直接解出来：`30·d < len+1800` ⇔ `d ≤ ⌊(len+1799)/30⌋`。
-/// `len = 0`（还没注入点）⇒ **59**；`len = 780` ⇒ **85**。
+/// `len = 0`（已设置空点列）⇒ **59**；`len = 780` ⇒ **85**。
 pub fn active_window_ticks(points_len: usize) -> u64 {
     let n = (points_len as u64).saturating_add(ACTIVE_TAIL_POINTS - 1);
     n / REVEAL_POINTS_PER_TICK as u64
@@ -399,7 +374,7 @@ pub fn active_window_ticks(points_len: usize) -> u64 {
 /// * 未到场 / 还在揭示（`d <= len/30`） ⇒ **`1.0`**；
 /// * 揭示完之后线性淡出：`alpha = max(0.0, 1.0 − (d − len/30)/60)`；
 /// * 窗口外（`d ≥ len/30 + 60`）⇒ 被 `max(...,0.0)` 夹到 **`0.0`**
-///   （此后再过一两 tick 就被 `remove_function` 删掉）。
+///   （离场时机另由活跃谓词决定）。
 ///
 /// 调用点：`GraphwarPlane::draw` 的喂点循环尾部
 /// `0x4b69fe call [0x9bbd08]` → `0x455a40`，结果直接进 `FunctionDrawer::update_function_fade`
@@ -459,7 +434,7 @@ impl GraphwarFunctionManager {
     }
 
     /// 对应原版 `GraphwarFunctionManager::set_function`：
-    /// 1. 从容器中的 `GraphwarTickHandler` 读取当前 `current_tick`（容器未绑定时退化为 `0`）；
+    /// 1. 从容器中的 `GraphwarTickHandler` 读取当前 `current_tick`（`0x455e66` 失败则跳至 `0x4563f6` panic）；
     /// 2. 解析 `corrected_function.unwrap_or("")` 为前缀 token 序列；
     /// 3. 写入完整 [`FunctionState`]（`points = None`、`active_tick = None`、`update_tick = Some(tick)`）；
     /// 4. 向共享 `event_queue` 推入完整载荷的 `GraphwarEvent::FunctionInfo`。
@@ -471,31 +446,27 @@ impl GraphwarFunctionManager {
     ) {
         let tick = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container)
             .and_then(|wk| wk.upgrade())
-            .map(|th| th.borrow().current_tick)
-            .unwrap_or(0);
+            .expect("GraphwarFunctionManager requires GraphwarTickHandler")
+            .borrow()
+            .current_tick;
         let tokens = math_function::parse(corrected_function.unwrap_or(""));
-        let function_owned = function.to_string();
-        let corrected_owned = corrected_function.map(str::to_string);
-        {
-            let mut data = self.data.lock().expect("function data mutex poisoned");
-            data.functions.insert(
-                owner_id,
-                FunctionState {
-                    function: tokens,
-                    function_text: Some(function_owned.clone()),
-                    corrected_function_text: corrected_owned.clone(),
-                    points: None,
-                    update_tick: Some(tick),
-                    active_tick: None,
-                },
-            );
-        }
+        let state = FunctionState {
+            function: tokens,
+            function_text: Some(function.to_owned()),
+            corrected_function_text: corrected_function.map(str::to_owned),
+            points: None,
+            update_tick: Some(tick),
+            active_tick: None,
+        };
+        // 0x4561db 写表，0x45638f 在持锁期间入队，0x4563c8 解锁。
+        let mut data = self.data.lock().expect("function data mutex poisoned");
+        data.functions.insert(owner_id, state);
         self.event_queue
             .borrow_mut()
-            .add_payload_event(QueuedEvent::FunctionInfo {
+            .add_event(QueuedEvent::FunctionInfo {
                 owner_id,
-                function: function_owned,
-                corrected_function: corrected_owned,
+                function: function.to_owned(),
+                corrected_function: corrected_function.map(str::to_owned),
             });
     }
 
@@ -557,27 +528,24 @@ impl GraphwarFunctionManager {
         points: impl Into<Option<Vec<(f64, f64)>>>,
     ) {
         let points = points.into();
-        let mut emit = None;
-        {
-            let mut data = self.data.lock().expect("function data mutex poisoned");
-            if let Some(entry) = data.functions.get_mut(&owner_id) {
-                if let Some(pts) = points.as_ref() {
-                    if let (Some(&(start_x, start_y)), Some(&(end_x, _))) = (pts.first(), pts.last())
-                    {
-                        emit = Some(QueuedEvent::FunctionPoints {
-                            owner_id,
-                            start_x,
-                            start_y,
-                            end_x,
-                        });
-                    }
-                }
-                entry.points = points;
+        let mut data = self.data.lock().expect("function data mutex poisoned");
+        let Some(entry) = data.functions.get_mut(&owner_id) else {
+            return;
+        };
+        // 0x456983..0x45698f：None 和空列都跳过发布，仍在 0x456a23..2e 替换旧列。
+        if let Some(pts) = points.as_deref() {
+            if let (Some(&(start_x, start_y)), Some(&(end_x, _))) = (pts.first(), pts.last()) {
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(QueuedEvent::FunctionPoints {
+                        owner_id,
+                        start_x,
+                        start_y,
+                        end_x,
+                    });
             }
         }
-        if let Some(ev) = emit {
-            self.event_queue.borrow_mut().add_payload_event(ev);
-        }
+        entry.points = points;
     }
 
     /// 清空指定实体的弹道点列（等价于 `set_function_points(owner_id, None)`，不发事件）。
@@ -589,18 +557,16 @@ impl GraphwarFunctionManager {
     /// 仅当 `owner_id` 已在表中时写入 `active_tick`；仅当为 `Some(tick)` 时向共享
     /// `event_queue` 广播 `GraphwarEvent::FunctionActive`。
     pub fn set_function_active_tick(&mut self, owner_id: u32, active_tick: Option<u32>) {
-        let mut should_emit = false;
-        {
-            let mut data = self.data.lock().expect("function data mutex poisoned");
-            if let Some(entry) = data.functions.get_mut(&owner_id) {
-                entry.active_tick = active_tick;
-                should_emit = active_tick.is_some();
-            }
-        }
-        if let (true, Some(tick)) = (should_emit, active_tick) {
+        let mut data = self.data.lock().expect("function data mutex poisoned");
+        let Some(entry) = data.functions.get_mut(&owner_id) else {
+            return;
+        };
+        // 0x456c9c..0x456ca8 先写 Option，再判 Some，0x456ce1 持锁入队。
+        entry.active_tick = active_tick;
+        if let Some(tick) = active_tick {
             self.event_queue
                 .borrow_mut()
-                .add_payload_event(QueuedEvent::FunctionActive {
+                .add_event(QueuedEvent::FunctionActive {
                     owner_id,
                     active_tick: tick,
                 });
@@ -670,12 +636,12 @@ impl GraphwarFunctionManager {
 // ```text
 // 0x455e30 set_function             0x456377 movabs rax,0x7fffffffffffffff ; 0x456381 add rax,0x24
 //                                   ⇒ 0x8000000000000023 = tag 0x23 = 35 FunctionInfo
-//                                   ; 载荷 [rsp+0x70..0x88] = (id, 文本 ptr/len, tick)
+//                                   ; 载荷 = 原文、可选修正文本、士兵 ID（见 §五）
 //                                   ; 0x45638f call [GOT 0x9bac80] -> 0x3d3530 add_event
 // 0x456b80 set_function_active_tick  0x456cd3 lea rax,[r9+0x25]  ⇒ tag 0x24 = 36 FunctionActive
 //                                   ; 载荷 [rsp+0x18]=id, [rsp+0x1c]=active_tick
 // 0x456810 set_function_points       0x4569d3 lea rax,[r8+0x26]  ⇒ tag 0x25 = 37 FunctionPoints
-//                                   ; 载荷 xmm = 两个 f64、[rsp+0x30]=id
+//                                   ; 载荷 = 三个 f64 与士兵 ID（见 §五）
 // ```
 //
 // ⇒ 本层的 `outbox` 现在按这三条推进去（载荷里的字段本层还不建结构，只记 tag 对应的变体，
@@ -706,7 +672,7 @@ pub struct FunctionTable {
     points: HashMap<u32, (f64, f64)>,
     /// 完整点列缓存（由 `set_function_points_vec` 写入）。
     full_points: HashMap<u32, Vec<(f64, f64)>>,
-    /// `set_function_points` 那条点序列的**长度**（原版 `value+0x60` 的 `Vec` len）。
+    /// `set_function_points` 那条点序列的**长度**（原版 `bucket+0x60` 的 `Vec` len）。
     ///
     /// 活跃窗口的两条判据都要它（`30·d < len + 1800` / `30·d < len`，见 §八），
     /// 而本层只存终点 ⇒ 由调用方（`GraphwarPlane` 注点时）把长度一并报进来。
@@ -748,7 +714,7 @@ impl FunctionTable {
     ///
     /// tag 证据：`0x456377 movabs 0x7fff…ffff` → `0x456381 add rax,0x24` ⇒ `0x8000…0023` = 35；
     /// 投递：`0x45638f call [GOT 0x9bac80]` → `0x3d3530 GraphwarEventQueue::add_event`。
-    /// 载荷是 `(id, 文本, tick)`（`0x456346`–`0x456370` 的三个字），本层暂只记 tag。
+    /// 完整载荷见 §五。该装配探针只记 tag。
     pub fn set_function(&mut self, soldier_id: u32, tokens: Vec<Token>) {
         // 0x455e30 — 写表后 add_event(tag 35 FunctionInfo)
         self.slots.insert(soldier_id, tokens);
@@ -867,7 +833,7 @@ impl FunctionTable {
         self.points_len.insert(soldier_id, len);
     }
 
-    /// 读回点序列长度（原版没有单独的 getter，两个 `get_active_*` 内联读 `value+0x60`）。
+    /// 读回点序列长度（原版没有单独的 getter，两个 `get_active_*` 内联读 `bucket+0x60`）。
     pub fn points_len_of(&self, soldier_id: u32) -> usize {
         self.points_len.get(&soldier_id).copied().unwrap_or(0)
     }
@@ -945,7 +911,13 @@ mod tests {
     use super::*;
     use std::mem::{offset_of, size_of};
 
-    /// 8 个字段偏移 + 总尺寸 == 原版（`观测`，三份构建逐偏移一致，见文件头表格）。
+    #[test]
+    #[should_panic(expected = "requires GraphwarTickHandler")]
+    fn set_function_requires_a_bound_tick_handler() {
+        GraphwarFunctionManager::skeleton().set_function(9, "x", None);
+    }
+
+    /// 4 个字段偏移 + 总尺寸 == 原版（`观测`，三份构建逐偏移一致，见文件头表格）。
     #[test]
     fn layout_matches_the_original_32_bytes() {
         assert_eq!(size_of::<GraphwarFunctionManager>(), 32, "原版 32 字节");
@@ -969,10 +941,13 @@ mod tests {
         assert_eq!(size_of::<GraphwarFunctionData>(), 48);
         assert_eq!(offset_of!(GraphwarFunctionData, functions), 0);
         assert_eq!(size_of::<HashMap<u32, FunctionState>>(), 48);
-        // `推断`：112 B 是让 `(u32, FunctionState)` 的步长 = 0x78 的唯一 8 倍数。
         assert_eq!(FunctionState::SIZE, 112);
-        // Rust 把 `u32` 排在偏移 0、值排在偏移 8 ⇒ `(u32, FunctionState)` = 8 + 112 = 120 = 0x78，
-        // 与 §42.2 实测的 bucket 步长逐字节一致（这是"112"这个反推的落地自检）。
+        assert_eq!(offset_of!(FunctionState, function), 0x00);
+        assert_eq!(offset_of!(FunctionState, function_text), 0x18);
+        assert_eq!(offset_of!(FunctionState, corrected_function_text), 0x30);
+        assert_eq!(offset_of!(FunctionState, points), 0x48);
+        assert_eq!(offset_of!(FunctionState, update_tick), 0x60);
+        assert_eq!(offset_of!(FunctionState, active_tick), 0x68);
         assert_eq!(std::mem::size_of::<(u32, FunctionState)>(), 0x78);
     }
 
@@ -987,7 +962,7 @@ mod tests {
         assert_eq!(GraphwarFunctionManager::SIZE, 32);
     }
 
-    // ── §八：活跃窗口 / 淡出（T88；期望值全部来自反汇编，不来自本实现）──────────────
+    // ── §六：活跃窗口 / 淡出（T88；期望值全部来自反汇编，不来自本实现）──────────────
 
     /// `get_active_functions_on_tick`（`0x3be5e6`–`0x3be613`）：
     /// `tick > active_tick` **严格**，且 `30·d < len + 1800`。

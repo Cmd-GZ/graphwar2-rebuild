@@ -1,11 +1,11 @@
 impl 类型归属审计（当前复算；历史判词见 git log）
-S-A = F1 且 pin=addr：23 行；不是全部 F1 的审计。
-判定：move 0 / keep 23 / unjudged 0 / fake 0
+S-A = F1 且 pin=addr：66 行；不是全部 F1 的审计。
+判定：move 0 / keep 66 / unjudged 0 / fake 0
 假抬：no-impl 0 / generic-only 0
 pin_ok=wrong：0 行；类型不一致：impl 内 0 / 自由函数 0。
 闭包与泛型实例仍可能挂在父类型或自由函数下；上述机械类型差异不等于行为错误。
-全 527 行：F1 366 / F2 57 / F3 104 / F4 0
-M1_strict（同名同 impl 类型）：332/527；旧简化解析器对照 281/527。
+全 527 行：F1 410 / F2 17 / F3 100 / F4 0
+M1_strict（同名同 impl 类型）：376/527；旧简化解析器对照 286/527。
 类型名吻合不证明完整函数边界；合并/片段实现见 function_coverage.tsv 的 F2 判词。
 已撤销的假抬保留在 tools/function_coverage.py ADDR_MANUAL，不再列为当前 F1 假抬。
 剩余 move：
