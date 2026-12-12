@@ -1,6 +1,6 @@
 //! 最后一批杂项小模块的验收（`docs/16-client.md` §33）。
 //!
-//! draw_util 与 campaign_control 从实际库引入，其余保留独立编译的历史用例。
+//! draw_util、mode_manager 与 campaign_control 从实际库引入，其余保留独立编译的历史用例。
 
 //! ⚠️ 按 `AGENTS.md` §0 第 2 条：这些断言是**回归保护**，不是复原证据。
 //! 复原证据是 `docs/16-client.md` §33 里逐条标的地址与字节。
@@ -17,8 +17,7 @@ pub mod events {
 pub mod function_token;
 #[path = "../src/polish_notation_converter.rs"]
 pub mod polish_notation_converter;
-#[path = "../src/graphwar_mode_manager.rs"]
-pub mod graphwar_mode_manager;
+pub use gw2_rebuild::graphwar_mode_manager;
 #[path = "../src/graphwar_event_queue.rs"]
 pub mod graphwar_event_queue;
 #[path = "../src/graphwar_crash_reporter.rs"]
@@ -483,7 +482,7 @@ mod mode_manager_tests {
 
     #[test]
     fn send_all_info_events_is_three_and_in_order() {
-        let m = GraphwarModeManager::new(AxisMode::OnlyMain, FunctionMode::NormalFunction, TimeMode::Timer2m);
+        let m = GraphwarModeManager::with_modes(AxisMode::OnlyMain, FunctionMode::NormalFunction, TimeMode::Timer2m);
         let ev = m.send_all_info_events();
         assert_eq!(ev.len(), 3);
         assert!(matches!(ev[0], ModeInfoEvent::AxisModeInfo(_)));

@@ -843,9 +843,9 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     {
         let mm = GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(host.modules())
             .unwrap();
-        assert_eq!(mm.borrow().axis_mode, AxisMode::EveryUnit);
+        assert_eq!(mm.borrow().axis_mode, AxisMode::EveryFive);
         assert_eq!(mm.borrow().function_mode, FunctionMode::DiffEqFunction);
-        assert_eq!(mm.borrow().time_mode, TimeMode::Timer1m);
+        assert_eq!(mm.borrow().time_mode, TimeMode::Timer2m);
 
         let tm = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(host.modules())
             .unwrap();

@@ -76,7 +76,7 @@ class LinuxOracle(emu.Emu):
         self.wr(ctrl - (index + 1) * width, struct.pack('<II', key, owner or 0)[:width])
         self.wr(rc + 0x30, struct.pack('<QQQQ', ctrl, 15, 13, 1))
 
-    def init_event_bus(self):
+    def init_event_bus(self, random_state=(12345, 45678)):
         """Empty real 72-byte event deque, subscriber map and fixed hasher seeds."""
         self.queue = self.rc(0x40)
         self.wr(self.queue + 24, struct.pack('<7Q', 0, 8, 0, 0, 0, 8, 0))
@@ -85,8 +85,8 @@ class LinuxOracle(emu.Emu):
         self.hook(0x45e360, lambda _: state)
 
         def random_keys(uc):
-            uc.reg_write(UC_X86_REG_RDX, 45678)
-            return 12345
+            uc.reg_write(UC_X86_REG_RDX, random_state[1])
+            return random_state[0]
 
         self.hook(self.rq(0x9ba798), random_keys)
         self.handler = self.alloc(56)

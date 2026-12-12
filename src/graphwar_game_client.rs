@@ -3270,7 +3270,6 @@ pub mod live_runtime {
             self.module::<TurnManager>()
                 .borrow()
                 .get_end_of_turn_tick()
-                .filter(|&tick| tick > 0)
         }
 
         pub fn winner_byte(&self) -> u8 {
@@ -3296,7 +3295,6 @@ pub mod live_runtime {
                 .borrow()
                 .get_current_turn_soldiers()
                 .into_iter()
-                .filter_map(|id| u32::try_from(id).ok())
                 .filter(|&id| id > 0)
                 .collect()
         }
@@ -3426,10 +3424,7 @@ pub mod live_runtime {
 
             let mut active_soldier: Option<u32> = None;
             let mut is_local_human = false;
-            for sid_i64 in turns.borrow().get_current_turn_soldiers() {
-                let Ok(sid) = u32::try_from(sid_i64) else {
-                    continue;
-                };
+            for sid in turns.borrow().get_current_turn_soldiers() {
                 active_soldier = Some(sid);
                 if !self.is_replay() {
                     if let Some(owner) = sm.owner_of(sid) {
@@ -3466,10 +3461,7 @@ pub mod live_runtime {
             let lm = life.borrow();
             let p_ref = pm.borrow();
 
-            for sid_i64 in cur_soldiers {
-                let Ok(sid) = u32::try_from(sid_i64) else {
-                    continue;
-                };
+            for sid in cur_soldiers {
                 if !is_alive_byte(lm.get_alive(sid)) {
                     continue;
                 }
@@ -3504,12 +3496,10 @@ pub mod live_runtime {
             }
             let turns = self.module::<TurnManager>();
             let soldiers = self.module::<SoldierTable>();
-            for sid_i64 in turns.borrow().get_current_turn_soldiers() {
-                if let Ok(sid) = u32::try_from(sid_i64) {
-                    if sid > 0 {
-                        let owner = soldiers.borrow().owner_of(sid).unwrap_or(sid);
-                        return Some((owner, sid));
-                    }
+            for sid in turns.borrow().get_current_turn_soldiers() {
+                if sid > 0 {
+                    let owner = soldiers.borrow().owner_of(sid).unwrap_or(sid);
+                    return Some((owner, sid));
                 }
             }
             None
@@ -4096,10 +4086,6 @@ pub mod live_runtime {
                     .borrow_mut()
                     .handle_entity_removed_event(entity_id);
                 let _ = self
-                    .module::<SoldierTable>()
-                    .borrow_mut()
-                    .remove_soldier(entity_id);
-                let _ = self
                     .module::<GraphwarTargetManager>()
                     .borrow_mut()
                     .handle_entity_removed_event(removed_tag, entity_id);
@@ -4139,10 +4125,6 @@ pub mod live_runtime {
                     .module::<ComputerPlayers>()
                     .borrow_mut()
                     .handle_entity_removed_event(entity_id);
-                let _ = self
-                    .module::<TurnManager>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(i64::from(entity_id));
                 let _ = self.local_player_mgr.borrow_mut().handle_entity_removed_event(entity_id);
                 self.dead_since_tick.remove(&entity_id);
             }
@@ -4174,10 +4156,7 @@ pub mod live_runtime {
             let lm = life.borrow();
 
             let mut pick: Option<(u32, u32, u32)> = None;
-            for sid_i64 in cur_soldiers {
-                let Ok(sid) = u32::try_from(sid_i64) else {
-                    continue;
-                };
+            for sid in cur_soldiers {
                 if !is_alive_byte(lm.get_alive(sid)) {
                     continue;
                 }

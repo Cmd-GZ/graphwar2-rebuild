@@ -202,8 +202,8 @@ impl ConnectionRemoved {
 /// 发件箱只记判别值，载荷仍由 [`PlayerInfo`] / [`ConnectionRemoved`] 返回。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphwarPlayerManager {
-    /// `HashMap<u32, u32>`（`self + 0x18`；这里用有序表让断言稳定）。
-    pub players: std::collections::BTreeMap<u32, u32>,
+    /// `HashMap<u32, u32>`（`self + 0x18`，开局按桶序取键）。
+    pub players: std::collections::HashMap<u32, u32>,
     /// 订阅名（`new` 的两条，顺序 = 调用序，`观测`）。
     pub subscribed: Vec<&'static str>,
     /// 发件箱（判别值；载荷见 [`PlayerInfo`] / [`ConnectionRemoved`]）。
@@ -220,7 +220,7 @@ impl GraphwarPlayerManager {
     /// 新建空管理器 + 订阅 [`SUBSCRIPTIONS`] 那两条（原版 `new` 的同一件事）。
     pub fn new() -> Self {
         Self {
-            players: std::collections::BTreeMap::new(),
+            players: std::collections::HashMap::new(),
             subscribed: SUBSCRIPTIONS.iter().map(|s| s.name).collect(),
             outbox: Vec::new(),
         }
@@ -235,7 +235,7 @@ impl GraphwarPlayerManager {
 
     /// `new_connection_event` 的处理（跳板 `0x4553d0` → `0x455160`，见类型文档）：整表重播。
     ///
-    /// 返回值 = 重播出去的载荷（顺序 = 原版 `HashMap` 迭代序，**不可复现**；本层是有序表）。
+    /// 返回值 = 重播出去的载荷（顺序 = 原版 `HashMap` 迭代序，依赖进程的哈希键）。
     pub fn handle_new_connection_event(&mut self) -> Vec<PlayerInfo> {
         let events = self.send_all_info_events();
         self.outbox.extend(events.iter().map(|_| Event::PlayerInfo));
@@ -325,7 +325,9 @@ mod inline_tests {
         m.add_player(1, 100);
         m.add_player(2, 100);
         m.add_player(3, 200);
-        assert_eq!(m.players_of_connection(100), vec![1, 2]);
+        let mut players = m.players_of_connection(100);
+        players.sort_unstable();
+        assert_eq!(players, [1, 2]);
         // 同连接还有一个人 ⇒ 不级联。
         assert_eq!(m.handle_entity_removed_event(1), None);
         // 最后一个 ⇒ 级联一条 (6)。
@@ -380,8 +382,10 @@ mod inline_tests {
         m.add_player(1, 100);
         m.add_player(2, 100);
         let _ = m.take_outbox();
-        let replayed = m.handle_new_connection_event();
+        let mut replayed = m.handle_new_connection_event();
+        replayed.sort_by_key(|p| p.player_id);
         assert_eq!(replayed.len(), 2);
+        assert_eq!(replayed[1], PlayerInfo { player_id: 2, connection_id: 100 });
         assert_eq!(replayed[0], PlayerInfo { player_id: 1, connection_id: 100 });
         assert_eq!(m.outbox_len(), 2, "重播也要进发件箱");
         assert!(m.outbox.iter().all(|e| e.wire_tag() == EVENT_PLAYER_INFO));

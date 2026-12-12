@@ -81,7 +81,8 @@ use crate::_scaffold::rng::ChaCha12;
 use crate::server::RoomState;
 use crate::graphwar_shot_calculator::settle::{resolve_points_owned, ShotOutcome, Target};
 use crate::graphwar_tick_handler::tick_at;
-use crate::graphwar_turn_manager::{self, TurnDecision, TurnManager};
+use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
+use crate::graphwar_turn_manager::{self, TurnDecision};
 
 /// 兼容别名（2026-11-29，`docs/06-verification.md` (6-180)）：全仓 200+ 处调用点仍写 `Match`，一律**经这条别名**
 /// 解析到 [`GraphwarGameStateManager`]。类型改名**不改逻辑、不改调用点**：字段、可见性、字段顺序、

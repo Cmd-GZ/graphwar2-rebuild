@@ -13,11 +13,11 @@
 //! |---|---|---|---|---|
 //! | `add_soldier` | **内联进 `0x474a10`**（正文 `0x474b38`–`0x474bab`，见 §6-A） | `0x49d2fc` / 144 B | 往表里写一条 + **发 `SoldierInfo`(15)** | 观测（x86 内联块 + Location `:65:26`） |
 //! | `send_all_info_events` | `0x455570` | `0x49d38c` / 236 B | 整表重发 `SoldierInfo` | 观测 |
-//! | `get_soldiers_from_owner` | `0x455660`（**推断**） | `0x49d478` / 92 B | 按 owner 取士兵 | 推断 |
+//! | `get_soldiers_from_owner` | `0x455660` → `0x3bf230` | `0x49d478` / 92 B → `0x3b478c` | 按 owner 返回 Vec<u32> | 观测 |
 //! | `handle_entity_removed_event` | `0x4556d0` | `0x49d4d4` / 96 B | 断言 tag=14 → 级联删除 | 观测 |
 //! | `new` | `0x455760` | `0x49d590` / 396 B | 订阅 `new_connection_event` / `entity_removed_event` | 观测 |
 //! | 两个 `{{closure}}` | `0x455720` / `0x455740` | `0x49d534` / `0x49d560`（44 / 48 B） | 转发到上面两个方法 | 观测 |
-//! | （级联实现） | `0x444fd0` | arm64 未见同名符号（内联） | 遍历表、命中即播 `EntityRemoved` | 观测 |
+//! | （级联实现） | `0x444fd0` | `0x468224` | 同时检验键和值，删行，值命中发 (14) | 观测 |
 //!
 //! `send_all_info_events`（`:87:30`）、`handle_entity_removed_event`（`:105:18`）、
 //! `new`（`:35:25`）三个都有**唯一 `panic::Location` 锚**，
@@ -64,7 +64,7 @@
 //!
 //! ## 3. 键值极性：`soldier_id → owner_id`（**观测**，任务 77 结案）
 //!
-//! `add_soldier` 的内联块把两个值同时说清楚了：
+//! `add_soldier` 的内联块给出了两个值的来源。
 //!
 //! ```text
 //! 0x474b50 mov ebx,1 ; 0x474b55 lock xadd [0x9c10c0], ebx   ; 全局原子计数器取号 ⇒ 新的**士兵 id**
@@ -80,24 +80,11 @@
 //!
 //! ## 4. 级联：`EntityRemoved{owner}` ⇒ 每个士兵也发一条 `EntityRemoved`（观测）
 //!
-//! `handle_entity_removed_event`（`0x4556d0`）只做一件事：把
-//! `(表, &entity_id, 事件总线)` 交给 `0x444fd0`。后者遍历整表：
-//!
-//! ```text
-//! for (k, v) in &map {
-//!     if v == removed_entity {                       // 比的是 **value**
-//!         send(tag = 0x800000000000000e /* entity_removed */, entity_id = k);
-//!     }
-//! }
-//! ```
-//!
-//! 比的是**值**、发出去的 `entity_id` 是**键**。所以：
-//!
-//! * 键 = 士兵实体号、值 = 玩家实体号 ⇒ "**玩家被删 ⇒ 他的士兵也各发一条删除**"，
-//!   语义成立；反过来（键=玩家、值=士兵）会变成"士兵死了 ⇒ 玩家被删"，不成立。
-//! * 这条也在攻略上有用：**玩家退房后，他的士兵不是"变成尸体"而是"实体消失"**。
-//! * 级联发出去的事件再回来时值不匹配（值仍是玩家号），所以**不会自激**——这一点
-//!   是读代码得出的，没有运行时验证（推断）。
+//! Linux 0x4556d0 → 0x444fd0，Android 0x49d4d4 → 0x468224。
+//! 0x44509e 比较 owner，匹配时 0x4450e4 发出以 soldier_id 为载荷的 (14)。
+//! 0x44510c..0x445119 还会检查键。仅当键和值都不同才保留该桶。
+//! 0x445040..0x44504c 同步写控制字节和镜像、将表长减一。
+//! 两端实跑见 `tools/soldier_manager_oracle.py`。重复删除同一玩家时不再发事件。
 //!
 //! ## 5. 与 `graphwar_turn_manager` 的衔接
 //!
@@ -107,7 +94,7 @@
 //! |---|---|---|
 //! | 表 | `HashMap<u32, u32>`（士兵 → 主） | `HashMap<u32, (Vec<u32>, usize)>`（玩家 → 名单 + 游标） |
 //! | 桶步长 | **8**（两列） | **0x28 = 40**（4 键 + 24 `Vec` + 8 游标 + 填充） |
-//! | 谁写它 | `add_soldier` / 级联删除 | 建局时按 `SoldierInfo` 创建顺序 push |
+//! | 谁写它 | `add_soldier` / 级联删除 | 开局 0x47009b 按 owner 收集，客户端按 `TurnInfo` 更新 |
 //! | 用途 | "这个士兵是谁的"、"整表重发给新连接" | "下一个谁开火" |
 //!
 //! ⇒ **轮转不查 `soldier_manager`**：`turn_manager` 自己那份 `Vec<soldier_id>` 就是
@@ -122,7 +109,7 @@
 //! |---|---|---|
 //! | ~~A~~ **已结案（任务 77）** | `add_soldier` 的 x86 地址 | **它没有独立 x86 函数**：内联进 `GraphwarGameStateManager::add_soldier_to_player`（x86 `0x474a10`），正文 `0x474b38`–`0x474bab`。判据 ① 该函数就是调 `set_skin/face/hat_graphics`（`0x474d91`/`0x474eca`/`0x47500c`）的那个（arm64 `add_soldier_to_player` 0x4aaab4 同三个被调者）② `addr_probe.py locs 0x474a10` 命中 **`src/graphwar_soldier_manager.rs:65:26`** 一条（其余 17 条是 game_state_manager）③ 体内 `0x474b5d` 的表基/`0x474b6a` 的事件通道与 §2 的 `M+0x18`/`M+0x08` 逐字对上 |
 //! | ~~B~~ **已结案（任务 77）：会发** | `add_soldier` 有没有广播 `SoldierInfo`(15) | **发**。`0x474b8d movabs 0x8000000000000000` + `0x474b97 add rax,0xf` = tag 15 → `0x474ba5 call [0x9bac80]`（add_event）。**这正是 `addr_probe.py tags` 漏掉的第四种 materialize 形态**（基址 + `add`），它被记到 tag 0 的桶里（2235 处），所以旧普查只看到 `send_all_info_events` 的 1 处 |
-//! | C | `get_soldiers_from_owner` 的返回形态 | 名字是复数，但表只有两列、一次查找只能返回一个 `u32`；若源码是扫描，函数体应远大于 92 B。**冲突未解** |
+//! | ~~C~~ **已结案** | `get_soldiers_from_owner` 的返回形态 | 两端以迭代器加筛选条件调用收集函数，结果为按桶序排列的 `Vec<u32>`，可有多个元素 |
 //! | ~~D~~ **已结案（任务 77）** | 表里键值极性的**直接**证据 | 两条独立证据同向：`0x474b50` 原子计数器发的新号当 **key**、`ebp`（传入的 owner）当 **value**（§3）；级联方向（§4）也只在"键=士兵"时语义成立 |
 //! | E | 士兵**出生**由谁发起 | `game_state_manager` 的 `0x474a10` 一带会克隆一名玩家的士兵 `Vec` 给新实体号；出生流程不在本模块 |
 
@@ -149,11 +136,12 @@
 //! ## 8. 复跑
 //!
 //! ```bash
-//! ../.venv/bin/python tools/addr_probe.py dis 0x455760   # 2 条订阅（闭包槽 0x956980 / 0x9569a8）
-//! ../.venv/bin/python tools/addr_probe.py dis 0x455570   # 整表重播 15（0x455600 / 0x455616）
-//! ../.venv/bin/python tools/addr_probe.py dis 0x474a10   # add_soldier 的内联块（0x474b38–0x474bab）
-//! ../.venv/bin/python tools/addr_probe.py locs 0x474a10  # 命中 src/graphwar_soldier_manager.rs:65:26
-//! ../.venv/bin/python tools/addr_probe.py dis 0x4556d0   # 级联入口 → 0x444fd0
+//! .reference/venv/bin/python tools/soldier_manager_oracle.py --check
+//! .reference/venv/bin/python tools/addr_probe.py dis 0x455760   # 2 条订阅（闭包槽 0x956980 / 0x9569a8）
+//! .reference/venv/bin/python tools/addr_probe.py dis 0x455570   # 整表重播 15（0x455600 / 0x455616）
+//! .reference/venv/bin/python tools/addr_probe.py dis 0x474a10   # add_soldier 的内联块（0x474b38–0x474bab）
+//! .reference/venv/bin/python tools/addr_probe.py locs 0x474a10  # 命中 src/graphwar_soldier_manager.rs:65:26
+//! .reference/venv/bin/python tools/addr_probe.py dis 0x4556d0   # 级联入口 → 0x444fd0
 //! ```
 
 use std::collections::HashMap;
@@ -169,18 +157,15 @@ pub const TAG_SOLDIER_INFO: u64 = 0x8000_0000_0000_000f;
 pub const TAG_ENTITY_REMOVED: u64 = 0x8000_0000_0000_000e;
 
 /// `GraphwarSoldierManager::new` 订阅的两条事件（名字, 名字字节数）。
-pub const SUBSCRIBED_EVENTS: [(&str, usize); 2] = [
-    ("new_connection_event", 20),
-    ("entity_removed_event", 20),
-];
+pub const SUBSCRIBED_EVENTS: [(&str, usize); 2] =
+    [("new_connection_event", 20), ("entity_removed_event", 20)];
 
 /// 一条要广播出去的士兵事件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SoldierEvent {
     /// `soldier_info_event`：载荷就是表里那一对 `(键, 值)`。
     ///
-    /// 字段名按 `src/events.rs` 记作 `{ player_id, soldier_id }`；**哪个是键未定**
-    /// （见模块文档 §6-D），所以这里用中性名 `first/second` 以免编造。
+    /// `first` 是 soldier_id，`second` 是对应的 player_id（见 §3）。
     SoldierInfo { first: u32, second: u32 },
     /// `entity_removed_event`：`{ entity_id }`。
     EntityRemoved { entity_id: u32 },
@@ -245,7 +230,10 @@ impl SoldierTable {
     /// 载荷就是 `(新兵 id, owner)` 这一对（`+0x08` / `+0x0c`）。
     pub fn add_soldier(&mut self, soldier_id: u32, owner_id: u32) -> Vec<SoldierEvent> {
         self.owners.insert(soldier_id, owner_id);
-        let event = SoldierEvent::SoldierInfo { first: soldier_id, second: owner_id };
+        let event = SoldierEvent::SoldierInfo {
+            first: soldier_id,
+            second: owner_id,
+        };
         self.outbox.push(event);
         vec![event]
     }
@@ -255,18 +243,12 @@ impl SoldierTable {
         self.owners.insert(soldier_id, owner_id);
     }
 
-    /// `get_soldiers_from_owner`（推断地址 `0x455660`）：扫描取值等于 `owner_id` 的键。
-    ///
-    /// 顺序来自 `RandomState` 哈希 ⇒ 每进程不同（见模块文档 §2）。
+    /// 0x47009b → 0x3bf230。扫描所有权表并保留桶序，开局据此推进单位游标。
     pub fn get_soldiers_from_owner(&self, owner_id: u32) -> Vec<u32> {
-        let mut out: Vec<u32> = self
-            .owners
+        self.owners
             .iter()
-            .filter(|(_, &owner)| owner == owner_id)
-            .map(|(&soldier, _)| soldier)
-            .collect();
-        out.sort_unstable();
-        out
+            .filter_map(|(&soldier, &owner)| (owner == owner_id).then_some(soldier))
+            .collect()
     }
 
     /// 0x466f3c..0x466fe1 从士兵表按桶序读取键，不按 id 排序。
@@ -299,35 +281,19 @@ impl SoldierTable {
         events
     }
 
-    /// 从表中移除指定士兵条目的归属记录（用于实时房间实体删除同步）。
-    pub fn remove_soldier(&mut self, soldier_id: u32) -> bool {
-        self.owners.remove(&soldier_id).is_some()
-    }
-
-    /// `handle_entity_removed_event`（`0x4556d0` + `0x444fd0`）：级联。
-    ///
-    /// 值等于被删实体的每一行，都把它的**键**作为 `EntityRemoved` 再播一次；
-    /// 行本身**不在这里删**（反编译里那段没有 `erase`，`0x444fd0` 只发事件）。
-    pub fn handle_entity_removed_event(&self, entity_id: u32) -> Vec<SoldierEvent> {
-        let mut out: Vec<SoldierEvent> = self
-            .owners
-            .iter()
-            .filter(|(_, &owner)| owner == entity_id)
-            .map(|(&soldier, _)| SoldierEvent::EntityRemoved { entity_id: soldier })
-            .collect();
-        out.sort_unstable_by_key(|e| match e {
-            SoldierEvent::EntityRemoved { entity_id } => *entity_id,
-            _ => 0,
+    /// 0x4556d0 → 0x444fd0。遍历到所属单位时发 14，键或值匹配均删除该行。
+    pub fn handle_entity_removed_event(&mut self, entity_id: u32) -> Vec<SoldierEvent> {
+        let mut out = Vec::new();
+        self.owners.retain(|&soldier, owner| {
+            if *owner == entity_id {
+                out.push(SoldierEvent::EntityRemoved { entity_id: soldier });
+            }
+            *owner != entity_id && soldier != entity_id
         });
         out
     }
 
-    /// `handle_entity_removed_event` 的**记录版**（同一段 `0x4556d0` + `0x444fd0`）：
-    /// 级联出去的每条 `EntityRemoved` 同时进发件箱。
-    ///
-    /// 为什么有两个入口：`tests/graphwar_soldier_manager.rs` 用 `&self` 的纯函数版
-    /// （它把本文件 `#[path]` 编进测试二进制，**本分支不许改 `tests/`**）；接线层的断言
-    /// 要"确实发了 N 条"，所以多一个 `&mut` 的记录口。两版**返回同一组事件**。
+    /// 将同一批事件同时记录到独立探针的发件箱。
     pub fn handle_entity_removed_event_emitting(&mut self, entity_id: u32) -> Vec<SoldierEvent> {
         let out = self.handle_entity_removed_event(entity_id);
         self.outbox.extend(out.iter().copied());
@@ -366,7 +332,9 @@ mod tests {
         table.set_silent(100, 1);
         table.set_silent(101, 1);
         table.set_silent(200, 2);
-        assert_eq!(table.get_soldiers_from_owner(1), vec![100, 101]);
+        let mut owned = table.get_soldiers_from_owner(1);
+        owned.sort_unstable();
+        assert_eq!(owned, vec![100, 101]);
         assert_eq!(table.get_soldiers_from_owner(2), vec![200]);
         assert!(table.get_soldiers_from_owner(3).is_empty());
         assert_eq!(table.owner_of(101), Some(1));
@@ -381,16 +349,16 @@ mod tests {
         table.set_silent(100, 1);
         table.set_silent(101, 1);
         table.set_silent(200, 2);
-        assert_eq!(
-            table.handle_entity_removed_event(1),
-            vec![
-                SoldierEvent::EntityRemoved { entity_id: 100 },
-                SoldierEvent::EntityRemoved { entity_id: 101 },
-            ]
-        );
+        let expected: Vec<_> = table
+            .get_soldiers_from_owner(1)
+            .into_iter()
+            .map(|entity_id| SoldierEvent::EntityRemoved { entity_id })
+            .collect();
+        assert_eq!(table.handle_entity_removed_event(1), expected);
         // 拿一个士兵号当输入：没有谁的主人是它 ⇒ 不发（⇒ 不会自激）
         assert!(table.handle_entity_removed_event(100).is_empty());
-        assert_eq!(table.len(), 3, "级联不发 erase，行还在（观测）");
+        assert_eq!(table.len(), 1);
+        assert_eq!(table.owner_of(200), Some(2));
     }
 
     /// 整表重发 = 每个桶一行；tag 与载荷长度钉死。
@@ -412,7 +380,10 @@ mod tests {
             .payload_len(),
             8
         );
-        assert_eq!(SoldierEvent::EntityRemoved { entity_id: 0 }.payload_len(), 4);
+        assert_eq!(
+            SoldierEvent::EntityRemoved { entity_id: 0 }.payload_len(),
+            4
+        );
     }
 
     /// `new` 订阅的两条事件，名字与长度对得上。
@@ -427,7 +398,10 @@ mod tests {
     #[test]
     fn new_subscribes_the_two_events() {
         let table = SoldierTable::new();
-        assert_eq!(table.subscribed, vec!["new_connection_event", "entity_removed_event"]);
+        assert_eq!(
+            table.subscribed,
+            vec!["new_connection_event", "entity_removed_event"]
+        );
         assert_eq!(table.subscribed.len(), SUBSCRIBED_EVENTS.len());
         assert!(table.outbox.is_empty());
         assert!(table.is_empty());
@@ -441,7 +415,10 @@ mod tests {
         table.add_soldier(100, 1);
         assert_eq!(
             table.take_outbox(),
-            vec![SoldierEvent::SoldierInfo { first: 100, second: 1 }]
+            vec![SoldierEvent::SoldierInfo {
+                first: 100,
+                second: 1
+            }]
         );
         table.set_silent(101, 1);
         table.set_silent(200, 2);
@@ -453,13 +430,8 @@ mod tests {
         // 级联：玩家 1 名下有 100/101 ⇒ 两条 (14)
         let cascaded = table.handle_entity_removed_event_emitting(1);
         assert_eq!(cascaded.len(), 2);
-        assert_eq!(
-            table.outbox,
-            vec![
-                SoldierEvent::EntityRemoved { entity_id: 100 },
-                SoldierEvent::EntityRemoved { entity_id: 101 },
-            ]
-        );
+        assert_eq!(table.outbox, cascaded);
+        assert_eq!(table.len(), 1);
         // 拿士兵号当输入 ⇒ 没有谁的主人是它 ⇒ 一条都不发
         let _ = table.take_outbox();
         assert!(table.handle_entity_removed_event_emitting(100).is_empty());

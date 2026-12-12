@@ -722,7 +722,7 @@ mod("graphwar_game_server.rs", "graphwar", ("src/graphwar_game_server.rs", "src/
 mod("graphwar_game_state_manager.rs", "graphwar",
     ("src/game.rs", "src/turnstate.rs", "src/graphwar_game_state_manager.rs"), "逐位",
     "docs/41：6 状态 7 事件、13 次迁移在真实对局里逐个相同；"
-    "**任务 95** 起事件层（7 条订阅 + 3 个处理器）在 src/graphwar_game_state_manager.rs（文件名 = 原版模块名）")
+    "0x46f690 开局按原版玩家桶序洗牌、交替取队、随机旋转，0x470266 进入 next_turn。受控随机字和回合状态见 fixtures/turn_start_truth.jsonl")
 mod("graphwar_graphics_manager.rs", "graphwar", ("src/graphwar_graphics_manager.rs",), "观测",
     "6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）")
 mod("graphwar_lan_broadcaster_v6.rs", "graphwar", ("src/graphwar_lan_broadcaster_v6.rs",), "观测",
@@ -745,7 +745,7 @@ mod("graphwar_logger.rs", "graphwar", ("src/graphwar_logger.rs",), "观测",
 mod("graphwar_long_press_animation.rs", "graphwar", ("src/graphwar_long_press_animation.rs",), "观测",
     "0x4d8100 读取父 Control 的位置和尺寸，按主窗口半宽与自身全局 x 选侧，先画两弧再判角度严格大于 2π。实参和时序见 tools/long_press_oracle.py")
 mod("graphwar_mode_manager.rs", "graphwar", ("src/graphwar_mode_manager.rs",), "观测",
-    "只有**三套**（Axis/Function/Time），TurnMode 在 turn_manager；三个 setter 各 124B 形状相同（写 1 字节 + add_event），写入者是 handle_server_remote_event => 它是**服务器状态的副本**，不是唯一真相（docs/16 §33）")
+    "0x5186c0 构造 32 B 管理器，初值 Timer1m / EveryUnit / NormalFunction。新连接连续发 45、46、48，0x518530 经槽 0x9bbfc8 写 +0x18 并发 48（tools/turn_manager_oracle.py）")
 mod("graphwar_module_container.rs", "graphwar", ("src/graphwar_module_container.rs",), "观测",
     "48 B。Linux 与 Android 分别实跑 25 个 add、23 个 get、20 个 get_module_wk，检查同型替换、异型拒绝、模块与容器计数。两种查找均返回模块 Rc。见 tools/module_container_oracle.py。")
 mod("graphwar_name_manager.rs", "graphwar", ("src/graphwar_name_manager.rs",), "观测",
@@ -793,7 +793,7 @@ mod("graphwar_shot_calculator.rs", "graphwar", ("src/graphwar_shot_calculator.rs
     "docs/86 §14：82 发并集 152/152、漏报 0、时刻判决 38:0；docs/122 按 id 排除射手是"
     "指令级。注意：0x3c2bc0 那个 12 KB 主函数**没有逐条还原**，逐位的是行为不是函数体")
 mod("graphwar_soldier_manager.rs", "graphwar", ("src/graphwar_soldier_manager.rs",), "观测",
-    "5/6 定位：HashMap<u32,u32>（士兵→主人）。只管「谁的」，**轮转不查它**（turn_manager 自持 Vec<soldier_id>）；entity_removed 时比值命中就发键 => 玩家没了士兵跟着消失（docs/10 §13）")
+    "0x455660 / arm64 0x49d478 返回桶序 Vec<u32>。0x444fd0 / 0x468224 在键或值命中时删除该行，值命中另发 14。两端原版操作见 tools/soldier_manager_oracle.py")
 mod("graphwar_target_manager.rs", "graphwar", ("src/graphwar_target_manager.rs",), "观测",
     "3 + 内联 add_target。**只是 HashSet<u32>：无 alive 字段、唯一写操作是 remove**。「打不全就全部复原」的判定点**不在这里**（见 game_state_manager 那条）（docs/16 §32）")
 mod("graphwar_team_manager.rs", "graphwar", ("src/graphwar_team_manager.rs",), "观测",
@@ -803,8 +803,8 @@ mod("graphwar_texture_loader.rs", "graphwar", ("src/graphwar_texture_loader.rs",
 mod("graphwar_tick_handler.rs", "graphwar", ("src/graphwar_tick_handler.rs",), "逐位",
     "docs/35：113 个真实样本，TickReply 逐字节一致")
 mod("graphwar_turn_manager.rs", "graphwar", ("src/graphwar_turn_manager.rs",), "逐位",
-    "docs/98/117：射手轮转 = Vec<soldier_id> + 游标，在真实 TCP 上断言「首发射手 = soldiers[1]」"
-    "「跳过死者」；docs/41 状态迁移逐个相同")
+    "0x463790、0x463da0、0x462fe0 的原版样本见 tools/turn_manager_oracle.py。固定输入下核对游标、按玩家的生命查询、发出事件及截止 tick 两个 u32。"
+    "同时模式按桶序发 43，先发 0 再删除无可用单位的项。跨进程哈希顺序不作逐位承诺（docs/14 §3）")
 mod("graphwar_video_writer.rs", "graphwar", ("src/graphwar_video_writer.rs",), "观测",
     "3：**真的是录视频**——openh264::Encoder + minimp4（60 fps，轨道名 Graphwar Clip），FileAccess 一次写盘；尺寸向上取偶。本仓只做结构，不产 MP4（无 openh264 依赖）（docs/16 §32）")
 

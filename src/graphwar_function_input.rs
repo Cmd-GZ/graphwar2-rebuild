@@ -3004,10 +3004,7 @@ impl FunctionInputCore {
 
         let mut active_soldier: Option<u32> = None;
         let mut is_local_human = false;
-        for sid_i64 in ctx.turns.get_current_turn_soldiers() {
-            let Ok(sid) = u32::try_from(sid_i64) else {
-                continue;
-            };
+        for sid in ctx.turns.get_current_turn_soldiers() {
             active_soldier = Some(sid);
             if let Some(owner) = ctx.soldiers.owner_of(sid) {
                 if ctx.local_players.contains(&owner) && !ctx.ai_players.contains(&owner) {

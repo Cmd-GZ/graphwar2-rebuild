@@ -71,8 +71,9 @@ use crate::graphwar_play_screen_control::{
     BotTurn, LevelKind, LevelRules, MatchState, TurnAction, TurnClock, TARGET_TEAM,
 };
 use crate::graphwar_shot_calculator::settle::{resolve_points_owned, Target};
+use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
 use crate::graphwar_turn_manager::{
-    PlayerTurns, RoundCollection, SubmitResult, TurnManager, TurnMode, SOLDIER_ID_NONE,
+    PlayerTurns, RoundCollection, SubmitResult, TurnMode, SOLDIER_ID_NONE,
 };
 use crate::turnstate::{GameState, TurnEvent};
 
@@ -813,7 +814,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
             (m.axis_mode, m.function_mode, m.time_mode)
         });
         let (axis, function, time) = carried.unwrap_or_default();
-        let ok = rereg(&container, GraphwarModeManager::new(axis, function, time));
+        let ok = rereg(&container, GraphwarModeManager::with_modes(axis, function, time));
         out.resets.push(ModuleReset { name: "GraphwarModeManager", before: None, after: None, ok });
     }
 
@@ -1407,7 +1408,8 @@ mod tests {
     #[test]
     fn online_registration_replaces_the_demo_turn_manager_with_an_empty_one() {
         use super::{read_online_turn_snapshot, register_fresh_online_turn_manager};
-        use crate::graphwar_turn_manager::{TurnManager, TurnMode};
+        use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
+        use crate::graphwar_turn_manager::TurnMode;
 
         let bus = fresh_bus();
         // ① 演示装配：把模式拨到同时回合（这样 `players` 会返回**全部键**，污染可见）
@@ -1445,7 +1447,8 @@ mod tests {
     #[test]
     fn set_turn_lands_in_the_container_instance_after_registration() {
         use super::{read_online_turn_snapshot, register_fresh_online_turn_manager};
-        use crate::graphwar_turn_manager::{TurnManager, TurnMode};
+        use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
+        use crate::graphwar_turn_manager::TurnMode;
 
         let bus = fresh_bus();
         {
@@ -1546,7 +1549,7 @@ mod tests {
         // 玩家表**全部键** ⇒ 演示玩家可见（T117 §161.5.1 用的就是这条口径）。
         {
             let g = container.borrow();
-            g.get_module::<crate::graphwar_turn_manager::TurnManager>()
+            g.get_module::<crate::_scaffold::turn_probe::TurnProbe>()
                 .expect("演示装配里应有 TurnManager")
                 .borrow_mut()
                 .set_turn_mode(crate::graphwar_turn_manager::TurnMode::SimultaneousTurns);
@@ -1558,7 +1561,7 @@ mod tests {
                 Wired::SoldierManager => g.get_module::<SoldierTable>()?.borrow().len() as i64,
                 Wired::TeamManager => g.get_module::<TeamTable>()?.borrow().len() as i64,
                 Wired::TurnManager => g
-                    .get_module::<crate::graphwar_turn_manager::TurnManager>()?
+                    .get_module::<crate::_scaffold::turn_probe::TurnProbe>()?
                     .borrow()
                     .get_current_turn_players()
                     .len() as i64,
@@ -1707,7 +1710,7 @@ mod tests {
 
     /// 容器里那一台 `TurnManager`（新注册的、空表）。
     fn fresh_online_turn_manager() -> std::rc::Rc<std::cell::RefCell<
-        crate::graphwar_turn_manager::TurnManager,
+        crate::_scaffold::turn_probe::TurnProbe,
     >> {
         use super::register_fresh_online_turn_manager;
         let bus = fresh_bus();
@@ -1715,7 +1718,7 @@ mod tests {
         let container = bus.borrow().wiring().container();
         let tm = container
             .borrow()
-            .get_module::<crate::graphwar_turn_manager::TurnManager>()
+            .get_module::<crate::_scaffold::turn_probe::TurnProbe>()
             .expect("注册后容器里必须有 TurnManager");
         tm
     }

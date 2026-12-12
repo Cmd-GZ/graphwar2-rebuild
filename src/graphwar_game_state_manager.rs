@@ -146,7 +146,7 @@ use crate::graphwar_shot_calculator::{settle, GraphwarShotCalculator};
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamEvent, TeamTable};
-use crate::graphwar_turn_manager::{Team as TurnTeam, TurnManager, TurnMode};
+use crate::graphwar_turn_manager::{GraphwarTurnData, TurnManager, TurnMode, TurnHolder};
 use crate::turnstate::GameState;
 use std::collections::BTreeMap;
 
@@ -376,7 +376,7 @@ pub const SUBSCRIBED_EVENTS: [Subscription; 7] = [
 ///
 /// 原版这三样在 `GraphwarGameStateManager` 里分别是
 /// `Rc<SubscriptionVec>`（7 条）、`Rc<RefCell<GraphwarEventQueue>>`（发件箱）与
-/// 队列本身（入件）。我方没有事件总线，落成下面三个字段（见模块文档 §3）：
+/// GSM 内部的入件记录。共享队列和外层订阅由接线层持有（见模块文档 §3）。
 /// **订阅名**（订阅方向）、**发件箱**（真发出去的报文判别值）、**入件**（处理器被调到的证据）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GsmEvents {
@@ -1494,7 +1494,7 @@ impl GraphwarGameStateManager {
         if state != GameState::Setup {
             return Vec::new();
         }
-        modes.axis_mode = AXIS_MODE_CHANGE[modes.axis_mode as usize];
+        modes.set_axis_mode(AXIS_MODE_CHANGE[modes.axis_mode as usize]);
         self.events.publish(Event::AxisModeInfo);
         vec![Event::AxisModeInfo]
     }
@@ -1518,7 +1518,7 @@ impl GraphwarGameStateManager {
         if state != GameState::Setup {
             return Vec::new();
         }
-        modes.time_mode = TIME_MODE_CHANGE[modes.time_mode as usize];
+        modes.set_time_mode(TIME_MODE_CHANGE[modes.time_mode as usize]);
         self.events.publish(Event::TimeModeInfo);
         vec![Event::TimeModeInfo]
     }
@@ -1565,10 +1565,10 @@ impl GraphwarGameStateManager {
         if state != GameState::Setup {
             return Vec::new();
         }
-        modes.function_mode = match modes.function_mode {
+        modes.set_function_mode(match modes.function_mode {
             FunctionMode::NormalFunction => FunctionMode::DiffEqFunction,
             FunctionMode::DiffEqFunction => FunctionMode::NormalFunction,
-        };
+        });
         self.events.publish(Event::FunctionModeInfo);
         vec![Event::FunctionModeInfo]
     }
@@ -1657,10 +1657,7 @@ impl GraphwarGameStateManager {
 // → 把 id 推进 `self+0x90` 那个 `Vec<u32>`（[`ManagerBytes::removed_entities`]）→ 经 `[self+0xd8]`
 // 的队列 `add_event`**。
 //
-// ⚠️ **本文件/本仓库没有的东西（照实记，不拿代码掩盖）**：
-// * 原版的 `self+0xe0` 是 `GraphwarModuleContainer` 的弱句柄表，**我方没有这个容器**；
-//   所以三条 `get_module_wk` 在下面显式变成**入参**（`&mut SoldierTable` / `&GraphwarPlayerManager`），
-//   由接线层持有 —— 这与第 7 节 `request_*_mode_change` 拿 `&mut GraphwarModeManager` 同一手法。
+// 接线层通过模块容器取得管理器，下列函数显式传入对应借用。
 // * 原版 `0x3bea40` / `0x3bf230` 是 **hashbrown 的 `drain`-形状单态化**（`pmovmskb`/`tzcnt` 扫控制字节），
 //   它们**不写回**调用者的表（写回的是栈上的临时 view，见 `0x47380b`–`0x47381e` 的
 //   `[rsp+0x38..0x58]` 组装）⇒ 这两个函数**只收集、不删表**。我方用
@@ -1698,8 +1695,7 @@ impl GraphwarGameStateManager {
         bits: &mut ManagerBytes,
         players: &GraphwarPlayerManager,
     ) -> Vec<Event> {
-        // ③ 收集全部键（原版 `0x3bea40` 不带 key ⇒ 一个不滤）。用 BTreeMap 的迭代序，
-        //    原版是 hashbrown 的 `RandomState` 序 ⇒ **顺序不可复现**（与 PlayerManager 同款登记）。
+        // ③ 0x3bea40 按原表桶序收集全部键，不额外排序。
         let ids: Vec<u32> = players.players.keys().copied().collect();
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
@@ -1729,13 +1725,8 @@ impl GraphwarGameStateManager {
     /// ⚠️ **只播最后一条**（不是每条）—— 这是**逐指令读出来的形状**，不是笔误：
     /// `0x4768e3` 一步就把 `ebp` 定成末元素，`0x47694d` 只有**一处** `add_event`，
     /// 中间没有循环（`0x4768d0`–`0x476953` 是直线代码）。
-    /// **未证**：`0x3bf230` 的返回是否真能 >1 元素（我只读了它自己的 FDE
-    /// `0x3bf230..0x3bf42a`，它在 `0x3bf2de` 之后确实会继续扫，但实际样本没跑过）
-    /// ⇒ "只播最后一条"在 `len > 1` 时的**游戏内后果**是**未知**，这里按指令照写。
-    ///
-    /// 哪个士兵算"最后"：原版是 hashbrown 迭代序 ⇒ **不可复现**；
-    /// 我方 [`SoldierTable::get_soldiers_from_owner`] 返回**升序**，所以"最后"= 最大 id
-    /// （**这是顺序上的我方差异，登记在此，不是结论**）。
+    /// 0x47009b 对同一收集函数的原版调用可取到多个元素（见 turn_start_truth.jsonl）。
+    /// 顺序由表的哈希键和插入历史决定，删除的是返回向量的末项。
     ///
     /// 证据档：**逐位**（`+0xe0`/`+0x30`/`+0x38`/`+0x48` 四个偏移、tag word、
     /// `[rsp+0x20]` 的 len 偏移、`-4` 的末元素偏移）+ **观测**（"按 value 过滤"由 key 指针来源钉住）。
@@ -2167,9 +2158,7 @@ impl GraphwarGameStateManager {
     ///   `&mut GraphwarColorManager` / `&SoldierTable`），与 T94/T111/T114 同手法；
     /// * ⑧ 的配色需要随机源 ⇒ 以 `rng: &mut R` 传入（原版从全局 `rand` 取，
     ///   `graphwar_color_manager::ColorRng` 就是为这件事建的抽象）；
-    /// * ⑩ 的收集顺序 = hashbrown（`RandomState`）序 ⇒ **不可复现**；我方
-    ///   [`SoldierTable::get_soldiers_from_owner`] 返回**升序** ⇒ 士兵那 N 条 `TeamInfo`
-    ///   的**顺序**与原版不同（内容相同），这是已登记的我方差异。
+    /// * ⑩ 与开局共用 0x3bf230，保留桶序。哈希键不同仍会改变同一批事件的先后。
     pub fn request_change_team<R: ColorRng>(
         &mut self,
         state: GameState,
@@ -2387,10 +2376,7 @@ impl GraphwarGameStateManager {
             return Vec::new();
         }
         let mut updated = Vec::new();
-        for sid_i64 in turns.get_current_turn_soldiers() {
-            let Ok(sid) = u32::try_from(sid_i64) else {
-                continue;
-            };
+        for sid in turns.get_current_turn_soldiers() {
             if soldiers.owner_of(sid) == Some(player_id) {
                 functions.set_function(sid, function, None);
                 self.events.publish(Event::FunctionInfo);
@@ -2431,18 +2417,57 @@ impl GraphwarGameStateManager {
         ids
     }
 
-    /// 原版 `GraphwarGameStateManager::start_game` 容器驱动复原（Linux / Android arm64 / Windows 2.0.60
-    /// 三平台逐指令核验，证据档：**逐位**/**观测**）。
-    ///
-    /// 逐条步骤：
-    /// 1. 分配一次性同步连接 id，广播 `NewConnection`(5) + `ConnectionRemoved{reason: None}`(6)；
-    /// 2. 清空 `bits.skip_votes`，将 `bits.winner` 置为未定值 3；
-    /// 3. 调用 `set_all_alive_on_container` 置活全部士兵与靶子（tag 27 `LifeInfo`）；
-    /// 4. 对全部士兵调用 `functions.set_function(sid, "", None)` 清空函数槽（tag 35 `FunctionInfo`）；
-    /// 5. 将 `turn_count` 重置为 0（tag 58 `TurnCountInfo`）并重播 `GameNameInfo`(29)；
-    /// 6. 按 Team1 / Team2 交替序装配 `TurnManager` 并推进首回合（发出 `TurnInfo`(43) 与按 `TimeMode`
-    ///    计算的 `EndOfTurnInfo`(49)）；
-    /// 7. 调用 `set_state(GameState::WaitingForFunctions)` 写入 `bits.pending_fire` 并广播 `GameStateInfo`(30)。
+    /// 从 0x46f690 的开局段抽出，参数按原版两张哈希表的迭代顺序提供。
+    /// 分离这段可用固定的桶序和 ThreadRng 输出重放真实开局。
+    pub fn prepare_turns(
+        data: &mut GraphwarTurnData,
+        mut players: Vec<u32>,
+        team: impl Fn(u32) -> Option<GraphwarTeam>,
+        owned: impl Fn(u32) -> Vec<u32>,
+        next_u32: &mut impl FnMut() -> u32,
+    ) {
+        // 0x46fa7e → 0x483290。高半乘积取下标，低半超过 zone 时消耗新词。
+        for n in (2..=players.len()).rev() {
+            let bound = n as u32;
+            let zone = (bound << bound.leading_zeros()).wrapping_sub(1);
+            loop {
+                let product = u64::from(next_u32()) * u64::from(bound);
+                if product as u32 <= zone {
+                    players.swap(n - 1, (product >> 32) as usize);
+                    break;
+                }
+            }
+        }
+
+        // 0x46faf0 清空向量长度，保留原玩家游标。两次位置查找均取首个命中的玩家。
+        data.order.clear();
+        while !players.is_empty() {
+            let prev = players.len();
+            for side in [GraphwarTeam::Team1, GraphwarTeam::Team2] {
+                if let Some(i) = players.iter().position(|&pid| team(pid) == Some(side)) {
+                    data.order.push(players.remove(i));
+                }
+            }
+            // 仅保护异常输入。真机样本中每名玩家都有队伍。
+            if players.len() == prev {
+                break;
+            }
+        }
+
+        // 0x46fda3 → 0x47f700。即使只剩一人也取两个词，拼成一个标准 f64。
+        let bits = u64::from(next_u32()) | (u64::from(next_u32()) << 32);
+        let angle = (bits >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
+        let shift = (angle * data.order.len() as f64) as usize;
+        data.order.rotate_left(shift);
+
+        // 0x47009b、0x470139、0x470157。每次重建单位列表，单位游标回到 0。
+        for &pid in &data.order {
+            data.players.insert(pid, TurnHolder { soldiers: owned(pid), current: 0 });
+        }
+    }
+
+    /// Linux 0x46f690。开局写入和事件顺序由受控的原版管理器调用核验。
+    /// 0x470266 推进第一回合，0x475db5 在结算后复用同一入口。
     #[allow(clippy::too_many_arguments)]
     pub fn start_game(
         &mut self,
@@ -2451,144 +2476,64 @@ impl GraphwarGameStateManager {
         soldiers: &SoldierTable,
         targets: &GraphwarTargetManager,
         teams: &TeamTable,
-        life: &mut LifeState,
+        life: &std::cell::RefCell<LifeState>,
         functions: &mut GraphwarFunctionManager,
         modes: &GraphwarModeManager,
-        turns: &mut TurnManager,
-        current_tick: u32,
+        turns: &TurnManager,
+        next_u32: &mut impl FnMut() -> u32,
     ) -> StartGamePlan {
-        use crate::graphwar_soldier_manager::SoldierEvent;
-
+        use crate::graphwar_event_queue::QueuedEvent;
+        let emit = |event: QueuedEvent| turns.event_queue.borrow_mut().add_event(event);
         let sync_connection_id = bits.allocate_entity_id();
         self.events.publish(Event::NewConnection);
+        emit(QueuedEvent::NewConnection { connection_id: sync_connection_id });
         self.events.publish(Event::ConnectionRemoved);
+        emit(QueuedEvent::ConnectionRemoved { connection_id: sync_connection_id, reason: None });
 
         bits.skip_votes.clear();
         bits.winner = 3;
+        let alive_entities = self.set_all_alive_on_container(soldiers, targets, &mut life.borrow_mut());
+        for &entity_id in &alive_entities {
+            emit(QueuedEvent::LifeInfo { entity_id, alive: true });
+        }
 
-        let alive_entities = self.set_all_alive_on_container(soldiers, targets, life);
-
-        let mut soldier_ids: Vec<u32> = soldiers
-            .send_all_info_events()
-            .into_iter()
-            .filter_map(|ev| match ev {
-                SoldierEvent::SoldierInfo { first, .. } => Some(first),
-                SoldierEvent::EntityRemoved { .. } => None,
-            })
-            .collect();
-        soldier_ids.sort_unstable();
+        let soldier_ids: Vec<_> = soldiers.soldier_ids().collect();
         for &sid in &soldier_ids {
             functions.set_function(sid, "", None);
             self.events.publish(Event::FunctionInfo);
         }
 
         let _ = self.set_turn_count_u32(0);
+        emit(QueuedEvent::TurnCountInfo { turn_count: 0 });
         let game_name = self.room.room_name.clone();
         self.events.publish(Event::GameNameInfo);
+        emit(QueuedEvent::GameNameInfo { game_name: game_name.clone() });
 
-        // 重建回合表：保留当前 TurnMode，按 Team1 / Team2 交替编排玩家出场序。
-        let saved_mode = turns.get_turn_mode();
-        let saved_fallback = turns.sequential_fallback();
-        *turns = TurnManager::new().with_sequential_fallback(saved_fallback);
-        turns.set_turn_mode(saved_mode);
-        let _ = turns.take_outbox();
-
-        let mut team1_players = Vec::new();
-        let mut team2_players = Vec::new();
-        let mut other_players = Vec::new();
-        for &pid in players.players.keys() {
-            match teams.get_team(pid) {
-                Some(GraphwarTeam::Team1) => team1_players.push(pid),
-                Some(GraphwarTeam::Team2) => team2_players.push(pid),
-                None => other_players.push(pid),
-            }
-        }
-        let mut interleaved_players = Vec::with_capacity(players.len());
-        let max_len = team1_players.len().max(team2_players.len());
-        for i in 0..max_len {
-            if let Some(&pid) = team1_players.get(i) {
-                interleaved_players.push(pid);
-            }
-            if let Some(&pid) = team2_players.get(i) {
-                interleaved_players.push(pid);
-            }
-        }
-        interleaved_players.extend(other_players);
-
-        for &pid in &interleaved_players {
-            let owned_i64: Vec<i64> = soldiers
-                .get_soldiers_from_owner(pid)
-                .into_iter()
-                .map(i64::from)
-                .collect();
-            let turn_team = match teams.get_team(pid) {
-                Some(GraphwarTeam::Team2) => TurnTeam::Two,
-                _ => TurnTeam::One,
-            };
-            turns.add_player(i64::from(pid), turn_team, owned_i64);
-        }
-
-        // 推进首回合（顺序回合选首位有存活士兵的玩家；同时回合为全部玩家选首个存活士兵）。
-        let mut announced_turns = Vec::new();
-        match saved_mode {
-            TurnMode::SequentialTurns => {
-                for &pid in &interleaved_players {
-                    let first_alive = soldiers
-                        .get_soldiers_from_owner(pid)
-                        .into_iter()
-                        .find(|&sid| is_alive_byte(life.get_alive(sid)));
-                    if let Some(sid) = first_alive {
-                        turns.set_turn(i64::from(pid), i64::from(sid));
-                        let _ = turns.take_outbox();
-                        announced_turns.push((pid, sid));
-                        self.events.publish(Event::TurnInfo);
-                        break;
-                    }
-                }
-            }
-            TurnMode::SimultaneousTurns => {
-                for &pid in &interleaved_players {
-                    let sid = soldiers
-                        .get_soldiers_from_owner(pid)
-                        .into_iter()
-                        .find(|&s| is_alive_byte(life.get_alive(s)))
-                        .unwrap_or(0);
-                    turns.set_turn(i64::from(pid), i64::from(sid));
-                    let _ = turns.take_outbox();
-                    announced_turns.push((pid, sid));
-                    self.events.publish(Event::TurnInfo);
-                }
-            }
-        }
-
-        let end_of_turn_tick = time_mode_turn_ticks(modes.time_mode)
-            .map(|delta| current_tick.wrapping_add(delta));
-        match end_of_turn_tick {
-            Some(deadline) => turns.set_end_of_turn_tick(1, deadline),
-            None => turns.set_end_of_turn_tick(0, 0),
-        }
-        let _ = turns.take_outbox();
-        self.events.publish(Event::EndOfTurnInfo);
-
-        let turn_soldiers: Vec<u32> = turns
-            .get_current_turn_soldiers()
-            .into_iter()
-            .filter_map(|id| u32::try_from(id).ok())
-            .collect();
+        Self::prepare_turns(
+            &mut turns.data.lock().unwrap(),
+            players.players.keys().copied().collect(),
+            |pid| teams.get_team(pid),
+            |pid| soldiers.get_soldiers_from_owner(pid),
+            next_u32,
+        );
+        turns.next_turn();
+        let turn_soldiers = turns.get_current_turn_soldiers();
         let _ = self.set_state_with_alive_teams(
             bits,
             GameState::WaitingForFunctions,
             &turn_soldiers,
             (true, true),
         );
+        emit(QueuedEvent::GameStateInfo {
+            game_state: GameState::WaitingForFunctions.as_str().to_string(),
+        });
 
         StartGamePlan {
             sync_connection_id,
             alive_entities,
             cleared_soldier_functions: soldier_ids,
             game_name,
-            announced_turns,
-            end_of_turn_tick,
+            end_of_turn_tick: turns.get_end_of_turn_tick(),
             time_mode: modes.time_mode,
             pending_fire: turn_soldiers,
         }
@@ -2789,11 +2734,7 @@ impl GraphwarGameStateManager {
             self.events.publish(Event::FunctionFire);
         }
 
-        let turn_soldiers: Vec<u32> = turns
-            .get_current_turn_soldiers()
-            .into_iter()
-            .filter_map(|id| u32::try_from(id).ok())
-            .collect();
+        let turn_soldiers: Vec<u32> = turns.get_current_turn_soldiers();
 
         for &sid in &turn_soldiers {
             let pos = positions.get_position(sid);
@@ -2991,7 +2932,6 @@ pub struct StartGamePlan {
     pub alive_entities: Vec<u32>,
     pub cleared_soldier_functions: Vec<u32>,
     pub game_name: String,
-    pub announced_turns: Vec<(u32, u32)>,
     pub end_of_turn_tick: Option<u32>,
     pub time_mode: TimeMode,
     pub pending_fire: Vec<u32>,
@@ -3050,7 +2990,7 @@ pub struct ChangeTeamPlan {
     pub team_events: Vec<TeamEvent>,
     /// `add_team_color` 的产物（`61 ColorInfo`）。
     pub color: Option<ColorInfo>,
-    /// 跟着换队的士兵 id（⑩ 收集到的那一列；我方升序）。
+    /// 跟着换队的士兵 id（⑩ 收集到的那一列，按桶序）。
     pub soldiers: Vec<u32>,
     /// 每个士兵各一发 `add_to_team` 的载荷（`24 TeamInfo` × N）。
     pub soldier_events: Vec<TeamEvent>,
@@ -4056,7 +3996,7 @@ mod gap_f3_tests {
     #[test]
     fn request_turn_mode_change_toggles_and_emits_in_setup() {
         let mut m = match_with("gw2");
-        let mut turns = TurnManager::new();
+        let mut turns = TurnManager::default();
         let outbox_len = m.outbox_len();
         assert_eq!(turns.get_turn_mode(), TurnMode::SequentialTurns);
         for next in [TurnMode::SimultaneousTurns, TurnMode::SequentialTurns] {
@@ -4065,7 +4005,7 @@ mod gap_f3_tests {
                 vec![Event::TurnModeInfo]
             );
             assert_eq!(turns.get_turn_mode(), next);
-            assert_eq!(turns.take_outbox(), vec![Event::TurnModeInfo]);
+            assert_eq!(turns.event_queue.borrow_mut().drain_tags(), vec![Event::TurnModeInfo]);
         }
         assert_eq!(m.outbox_len(), outbox_len);
     }
@@ -4073,16 +4013,16 @@ mod gap_f3_tests {
     #[test]
     fn request_turn_mode_change_leaves_mode_and_outboxes_alone_outside_setup() {
         let mut m = match_with("gw2");
-        let mut turns = TurnManager::new();
+        let mut turns = TurnManager::default();
         turns.set_turn_mode(TurnMode::SimultaneousTurns);
         let outbox_len = m.outbox_len();
         for state in GameState::VARIANTS.into_iter().filter(|&state| state != GameState::Setup) {
             assert!(m.request_turn_mode_change(state, &mut turns).is_empty());
             assert_eq!(turns.get_turn_mode(), TurnMode::SimultaneousTurns);
-            assert_eq!(turns.outbox_len(), 1);
+            assert_eq!(turns.event_queue.borrow().len(), 1);
             assert_eq!(m.outbox_len(), outbox_len);
         }
-        assert_eq!(turns.take_outbox(), vec![Event::TurnModeInfo]);
+        assert_eq!(turns.event_queue.borrow_mut().drain_tags(), vec![Event::TurnModeInfo]);
     }
 
     /// `request_function_mode_change`（`0x477410`）：**异或 1** 的 2 态互翻（不是查表）。
@@ -4420,7 +4360,7 @@ mod gap_f3_tests {
     /// * `0x473fb6` 收的 key 是 `&player_id`（`[rsp+0x2c] = r14d`）⇒ 只有**该玩家名下**的士兵。
     #[test]
     fn request_change_team_flips_the_player_colors_him_and_flips_his_soldiers() {
-        use crate::graphwar_color_manager::{SeqRng, ColorRng};
+        use crate::graphwar_color_manager::SeqRng;
         use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
 
         let mut soldiers = SoldierTable::new();
@@ -4453,7 +4393,8 @@ mod gap_f3_tests {
         );
         assert_eq!(plan.from, Some(GraphwarTeam::Team1));
         assert_eq!(plan.to, Some(GraphwarTeam::Team2));
-        assert_eq!(plan.soldiers, vec![1, 2], "只有该玩家名下的士兵（升序 = 我方差异）");
+        assert_eq!(plan.soldiers, soldiers.get_soldiers_from_owner(10));
+        assert_eq!(plan.soldiers.len(), 2);
         assert_eq!(
             plan.events,
             vec![Event::TeamInfo, Event::ColorInfo, Event::TeamInfo, Event::TeamInfo],
@@ -4584,19 +4525,20 @@ mod f3_boundary_tests {
         st.add_soldier(20, 7);
         st.add_soldier(30, 8);
 
-        // 玩家 7 有两个兵（10、20）⇒ 只播**最后**一个（我方升序 ⇒ 20）
+        // 玩家 7 的两个兵只播桶序中的最后一个。
+        let last = st.soldier_ids().filter(|&sid| sid != 30).last().unwrap();
         assert_eq!(m.remove_soldier_from_player(&mut bits, &st, 7), vec![Event::EntityRemoved]);
-        assert_eq!(bits.removed_entities, vec![20]);
+        assert_eq!(bits.removed_entities, vec![last]);
         assert_eq!(m.take_outbox(), vec![Event::EntityRemoved]);
 
         // 玩家 8 只有一个兵 ⇒ 就是它
         assert_eq!(m.remove_soldier_from_player(&mut bits, &st, 8), vec![Event::EntityRemoved]);
-        assert_eq!(bits.removed_entities, vec![20, 30]);
+        assert_eq!(bits.removed_entities, vec![last, 30]);
         assert_eq!(m.take_outbox(), vec![Event::EntityRemoved], "清空发件箱再验下一条");
 
         // 玩家 9 一个兵都没有 ⇒ 空了：一条不发、`+0x90` 也不推进（`0x4768d9 je`）
         assert!(m.remove_soldier_from_player(&mut bits, &st, 9).is_empty());
-        assert_eq!(bits.removed_entities, vec![20, 30]);
+        assert_eq!(bits.removed_entities, vec![last, 30]);
         assert!(m.take_outbox().is_empty());
     }
 
@@ -4613,6 +4555,7 @@ mod f3_boundary_tests {
         st.add_soldier(10, 7);
         st.add_soldier(20, 7);
 
+        let last = st.soldier_ids().last().unwrap();
         // 想要 5、现有 2 ⇒ 加 3、删 0、一条报文都不发
         let plan = m.set_player_num_soldiers(&mut bits, GameState::Setup, &st, 7, 5);
         assert_eq!((plan.have, plan.add, plan.remove), (2, 3, 0));
@@ -4623,7 +4566,7 @@ mod f3_boundary_tests {
         let plan = m.set_player_num_soldiers(&mut bits, GameState::Setup, &st, 7, 1);
         assert_eq!((plan.have, plan.add, plan.remove), (2, 0, 1));
         assert_eq!(plan.events, vec![Event::EntityRemoved]);
-        assert_eq!(bits.removed_entities, vec![20]);
+        assert_eq!(bits.removed_entities, vec![last]);
 
         assert_eq!(m.take_outbox(), vec![Event::EntityRemoved], "清空发件箱再验闸门");
         // 想要 = 现有 ⇒ 两条循环都跳过
@@ -4814,8 +4757,9 @@ mod f3_boundary_tests {
             vec![Event::EntityRemoved, Event::EntityRemoved, Event::ClearBansRequest]
         );
         assert_eq!(m.take_outbox(), plan.events, "发件箱与返回同一份");
-        // ② 记进 removed_entities（data+0x90 基）
-        assert_eq!(bits.removed_entities, vec![1, 2]);
+        // ② 记进 removed_entities（data+0x90 基），同一连接的玩家依表内顺序。
+        let mut expected = pm.players_of_connection(7);
+        assert_eq!(bits.removed_entities, expected);
         // ③ 两张 Vec 都摘掉 conn 7
         assert_eq!(bits.players, vec![9]);
         assert_eq!(bits.sync_waiting, vec![9]);
@@ -4826,7 +4770,8 @@ mod f3_boundary_tests {
         let plan2 = m.handle_connection_removed_event(&mut bits, &pm, 9);
         // player 3 属于 conn 9；但 conn 9 **不是**最小连接（7 < 9）⇒ 不发 73
         assert_eq!(plan2.events, vec![Event::EntityRemoved]);
-        assert_eq!(bits.removed_entities, vec![1, 2, 3]);
+        expected.push(3);
+        assert_eq!(bits.removed_entities, expected);
         assert!(bits.sync_waiting.is_empty());
         assert!(plan2.settle, "`0x477918 call 0x472470`：同步表摘空 ⇒ 触发结算");
     }

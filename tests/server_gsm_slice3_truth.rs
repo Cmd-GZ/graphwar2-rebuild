@@ -163,12 +163,12 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
         let mut targets = GraphwarTargetManager::new();
         let mut life = LifeState::new();
         let mut entity_effects = GraphwarEntityEffectManager::new();
-        let mut modes = GraphwarModeManager::new(
+        let mut modes = GraphwarModeManager::with_modes(
             AxisMode::EveryUnit,
             FunctionMode::NormalFunction,
             TimeMode::Timer1m,
         );
-        let mut turns = TurnManager::new();
+        let mut turns = TurnManager::default();
         let mut next_id = 100u32;
         let mut seed_state = 0x1234_5678_9abc_def1u64 ^ (i as u64);
         let mut rng_next = || {
@@ -252,9 +252,8 @@ fn gsm_handle_graphics_info_emits_tag56_ash_only_for_bot_prefix_and_owned_soldie
     // bot_ 前缀：对玩家 10 名下全部 2 名士兵写 AshEffect 并发 2 条 tag 56 EntityEffectInfo
     let out = gsm.handle_graphics_info(&soldiers, 10, "bot_0");
     assert_eq!(out.len(), 2);
-    assert_eq!(out[0].entity_id, 101);
+    assert_eq!(out.iter().map(|e| e.entity_id).collect::<Vec<_>>(), soldiers.get_soldiers_from_owner(10));
     assert_eq!(out[0].effect_type, EffectType::Ash);
-    assert_eq!(out[1].entity_id, 102);
     assert_eq!(out[1].effect_type, EffectType::Ash);
     assert_eq!(
         gsm.take_outbox(),

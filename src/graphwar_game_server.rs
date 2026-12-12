@@ -1665,7 +1665,6 @@ fn fanout_server_entity_removed(
     name_manager: &Rc<RefCell<crate::graphwar_name_manager::GraphwarNameManager>>,
     color_manager: &Rc<RefCell<crate::graphwar_color_manager::GraphwarColorManager>>,
     rank_manager: &Rc<RefCell<crate::graphwar_rank_manager::GraphwarRankManager>>,
-    turn_manager: &Rc<RefCell<TurnManager>>,
     event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
 ) -> bool {
     use crate::events::Event;
@@ -1707,16 +1706,10 @@ fn fanout_server_entity_removed(
     }
 
     let removed_tag = Event::EntityRemoved.wire_tag();
-    let owned_soldiers = soldier_manager
-        .borrow()
-        .get_soldiers_from_owner(entity_id);
     let _ = player_manager
         .borrow_mut()
         .handle_entity_removed_event(entity_id);
-    let _ = soldier_manager
-        .borrow_mut()
-        .handle_entity_removed_event(entity_id);
-    let _ = soldier_manager.borrow_mut().remove_soldier(entity_id);
+    let cascaded = soldier_manager.borrow_mut().handle_entity_removed_event(entity_id);
     let _ = target_manager
         .borrow_mut()
         .handle_entity_removed_event(removed_tag, entity_id);
@@ -1744,14 +1737,9 @@ fn fanout_server_entity_removed(
     let _ = rank_manager
         .borrow_mut()
         .handle_entity_removed_event(entity_id);
-    let _ = turn_manager
-        .borrow_mut()
-        .handle_entity_removed_event(i64::from(entity_id));
-    for sid in owned_soldiers {
-        if sid != entity_id {
-            event_queue
-                .borrow_mut()
-                .add_payload_event(QueuedEvent::EntityRemoved { entity_id: sid });
+    for event in cascaded {
+        if let crate::graphwar_soldier_manager::SoldierEvent::EntityRemoved { entity_id } = event {
+            event_queue.borrow_mut().add_payload_event(QueuedEvent::EntityRemoved { entity_id });
         }
     }
     gsm_plan.auto_fire
@@ -2002,8 +1990,8 @@ fn build_room_snapshot_events(
         let cur_soldiers = tm.get_current_turn_soldiers();
         for (p, s) in cur_players.into_iter().zip(cur_soldiers.into_iter()) {
             out.push(GraphwarEvent::TurnInfo(TurnInfoEvent {
-                player_id: p,
-                soldier_id: s,
+                player_id: i64::from(p),
+                soldier_id: i64::from(s),
             }));
         }
         let (eot_tick, _) = tm.end_of_turn_payload();
@@ -2052,11 +2040,10 @@ fn game_server_thread_inner(
     use crate::graphwar_event::{GraphwarEvent, TickReplyEvent};
     use crate::graphwar_event_queue::QueuedEvent;
     use crate::graphwar_function_manager::GraphwarFunctionManager;
-    use crate::graphwar_game_state_manager::{time_mode_turn_ticks, TickTrigger};
+    use crate::graphwar_game_state_manager::TickTrigger;
     use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
     use crate::graphwar_level_generator::Obstacle;
     use crate::graphwar_life_manager::{is_alive_byte, LifeState};
-    use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
     use crate::graphwar_name_manager::GraphwarNameManager;
     use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
@@ -2069,7 +2056,6 @@ fn game_server_thread_inner(
     use crate::graphwar_target_manager::GraphwarTargetManager;
     use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
     use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND, NANOS_PER_TICK};
-    use crate::graphwar_turn_manager::{life_state_of, TurnMode};
     use std::time::Duration;
 
     // 1. 绑定非阻塞 TCP 监听套接字（原版在构造 ServerConnectionHandler 时执行）
@@ -2158,13 +2144,13 @@ fn game_server_thread_inner(
     let obstacle_manager = GraphwarObstacleManager::new(
         &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
     );
-    let turn_manager = Rc::new(RefCell::new(TurnManager::new()));
+    let turn_manager = TurnManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
+    );
     let effect_manager = Rc::new(RefCell::new(GraphwarEffectManager::new()));
-    let mode_manager = Rc::new(RefCell::new(GraphwarModeManager::new(
-        AxisMode::EveryUnit,
-        FunctionMode::NormalFunction,
-        TimeMode::Timer1m,
-    )));
+    let mode_manager = GraphwarModeManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
+    );
     let graphics_manager = Rc::new(RefCell::new(GraphwarGraphicsManager::new()));
     let entity_effect_manager = Rc::new(RefCell::new(GraphwarEntityEffectManager::new()));
     let name_manager = Rc::new(RefCell::new(GraphwarNameManager::new()));
@@ -2262,8 +2248,7 @@ fn game_server_thread_inner(
                         entity_effect_manager: &Rc<RefCell<GraphwarEntityEffectManager>>,
                         name_manager: &Rc<RefCell<GraphwarNameManager>>,
                         color_manager: &Rc<RefCell<GraphwarColorManager>>,
-                        rank_manager: &Rc<RefCell<GraphwarRankManager>>,
-                        turn_manager: &Rc<RefCell<TurnManager>>| {
+                        rank_manager: &Rc<RefCell<GraphwarRankManager>>| {
         let mut delivered = Vec::new();
         loop {
             let mut removed_ids = Vec::new();
@@ -2330,7 +2315,6 @@ fn game_server_thread_inner(
                     name_manager,
                     color_manager,
                     rank_manager,
-                    turn_manager,
                     queue,
                 );
                 if auto_fire {
@@ -2548,7 +2532,6 @@ fn game_server_thread_inner(
             &name_manager,
             &color_manager,
             &rank_manager,
-            &turn_manager,
         );
 
         // 4c. 判断下一个 60 Hz tick 是否到期（nanos == NANOS_PER_SECOND 即原版 Option::None）
@@ -2584,8 +2567,7 @@ fn game_server_thread_inner(
 
             let _ = effect_manager.borrow_mut().tick(current_tick);
 
-            let (eot_tick, eot_mode) = turn_manager.borrow().end_of_turn_payload();
-            let end_of_turn_opt = (eot_mode == 1).then_some(eot_tick);
+            let end_of_turn_opt = turn_manager.borrow().server_deadline();
             let step = game_state_manager.borrow_mut().handle_tick_segments(
                 client_remote_host.gsm_bits_mut(),
                 current_tick,
@@ -2660,76 +2642,10 @@ fn game_server_thread_inner(
                             });
                     }
 
-                    // 推进到下一回合的存活射手并广播 TurnInfo / EndOfTurnInfo / GameStateInfo
-                    let mut announced: Vec<(u32, u32)> = Vec::new();
-                    {
-                        let mut tm = turn_manager.borrow_mut();
-                        let life = life_manager.borrow();
-                        let order: Vec<i64> = {
-                            let reg = tm.registered_order();
-                            if reg.is_empty() {
-                                tm.turn_order().to_vec()
-                            } else {
-                                reg.to_vec()
-                            }
-                        };
-                        match tm.get_turn_mode() {
-                            TurnMode::SequentialTurns => {
-                                if !order.is_empty() {
-                                    let cur_idx = tm
-                                        .current_player()
-                                        .and_then(|cp| order.iter().position(|&p| p == cp))
-                                        .unwrap_or(order.len() - 1);
-                                    for step_off in 1..=order.len() {
-                                        let pid = order[(cur_idx + step_off) % order.len()];
-                                        if let Some(sid) = tm.next_shooter(pid, life_state_of(&life)) {
-                                            tm.set_turn(pid, sid);
-                                            let _ = tm.take_outbox();
-                                            announced.push((pid as u32, sid as u32));
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                            TurnMode::SimultaneousTurns => {
-                                for pid in order {
-                                    if let Some(sid) = tm.next_shooter(pid, life_state_of(&life)) {
-                                        tm.set_turn(pid, sid);
-                                        let _ = tm.take_outbox();
-                                        announced.push((pid as u32, sid as u32));
-                                    }
-                                }
-                            }
-                        }
-                        let mode_time = mode_manager.borrow().time_mode;
-                        let deadline = time_mode_turn_ticks(mode_time)
-                            .map(|d| current_tick.wrapping_add(d));
-                        match deadline {
-                            Some(d) => tm.set_end_of_turn_tick(1, d),
-                            None => tm.set_end_of_turn_tick(0, 0),
-                        }
-                        let _ = tm.take_outbox();
-                    }
-
-                    let pending_soldiers: Vec<u32> = announced.iter().map(|&(_, s)| s).collect();
-                    client_remote_host.gsm_bits_mut().pending_fire = pending_soldiers;
-
-                    for (pid, sid) in announced {
-                        event_queue
-                            .borrow_mut()
-                            .add_payload_event(QueuedEvent::TurnInfo {
-                                player_id: pid,
-                                soldier_id: sid,
-                            });
-                    }
-                    let mode_time = mode_manager.borrow().time_mode;
-                    let (new_eot, _) = turn_manager.borrow().end_of_turn_payload();
-                    event_queue
-                        .borrow_mut()
-                        .add_payload_event(QueuedEvent::EndOfTurnInfo {
-                            end_of_turn_tick: new_eot,
-                            time_mode: mode_time.as_str().to_string(),
-                        });
+                    // 0x475db5。管理器在自己的队列发布 43 和 49，同时模式已删掉无射手玩家。
+                    let turns = turn_manager.borrow();
+                    turns.next_turn();
+                    client_remote_host.gsm_bits_mut().pending_fire = turns.get_current_turn_soldiers();
                     event_queue
                         .borrow_mut()
                         .add_payload_event(QueuedEvent::GameStateInfo {
@@ -2765,7 +2681,6 @@ fn game_server_thread_inner(
                 &name_manager,
                 &color_manager,
                 &rank_manager,
-                &turn_manager,
             );
 
             // 每 300 tick（5 秒）执行一次周期维护检查
@@ -2831,7 +2746,6 @@ fn game_server_thread_inner(
                     &name_manager,
                     &color_manager,
                     &rank_manager,
-                    &turn_manager,
                 );
             }
 
@@ -2893,7 +2807,6 @@ fn game_server_thread_inner(
                 &name_manager,
                 &color_manager,
                 &rank_manager,
-                &turn_manager,
             );
 
             // 冲刷所有待发送 TCP 帧
@@ -2959,7 +2872,6 @@ fn game_server_thread_inner(
         &name_manager,
         &color_manager,
         &rank_manager,
-        &turn_manager,
     );
     let _ = channels
         .outbound
@@ -3076,18 +2988,6 @@ fn handle_server_control_command(
                 let mut q = event_queue.borrow_mut();
                 q.add_payload_event(QueuedEvent::GameNameInfo {
                     game_name: done.config.title.to_string(),
-                });
-                q.add_payload_event(QueuedEvent::AxisModeInfo {
-                    axis_mode: done.config.modes.axis.as_str().to_string(),
-                });
-                q.add_payload_event(QueuedEvent::FunctionModeInfo {
-                    function_mode: done.config.modes.function.as_str().to_string(),
-                });
-                q.add_payload_event(QueuedEvent::TurnModeInfo {
-                    turn_mode: done.config.modes.turns.as_str().to_string(),
-                });
-                q.add_payload_event(QueuedEvent::TimeModeInfo {
-                    time_mode: TimeMode::TimerInf.as_str().to_string(),
                 });
                 if let Some(lim) = done.config.turn_limit {
                     q.add_payload_event(QueuedEvent::TurnLimitInfo {
@@ -3240,7 +3140,7 @@ fn handle_server_control_command(
                 );
             }
 
-            let _ = client_remote_host.execute_start_game();
+            let _ = client_remote_host.execute_start_game_using(Some(rng));
             *last_level = Some(cmd.to_string());
             let _ = outbound.send(RxTxData::Text(format!("level_ready:{cmd}")));
         }
@@ -3265,12 +3165,10 @@ fn handle_server_control_command(
             let _ = mm.set_time_mode(TimeMode::Timer1m);
             let _ = mm.set_axis_mode(AxisMode::EveryUnit);
             let _ = mm.set_function_mode(FunctionMode::NormalFunction);
-            let _ = mm.take_outbox();
         }
         {
             let mut tm = turn_manager.borrow_mut();
             tm.set_turn_mode(TurnMode::SequentialTurns);
-            let _ = tm.take_outbox();
         }
         {
             let mut th = tick_handler.borrow_mut();
@@ -3299,18 +3197,6 @@ fn handle_server_control_command(
         drop(gsm);
 
         let mut q = event_queue.borrow_mut();
-        q.add_payload_event(QueuedEvent::TimeModeInfo {
-            time_mode: "Timer1m".to_string(),
-        });
-        q.add_payload_event(QueuedEvent::AxisModeInfo {
-            axis_mode: "EveryUnit".to_string(),
-        });
-        q.add_payload_event(QueuedEvent::FunctionModeInfo {
-            function_mode: "NormalFunction".to_string(),
-        });
-        q.add_payload_event(QueuedEvent::TurnModeInfo {
-            turn_mode: "SequentialTurns".to_string(),
-        });
         q.add_payload_event(QueuedEvent::GameStateInfo {
             game_state: GameState::Setup.as_str().to_string(),
         });
@@ -3577,12 +3463,12 @@ mod f3_room_info_update_tests {
         let player_manager = Rc::new(RefCell::new(GraphwarPlayerManager::new()));
         player_manager.borrow_mut().add_player(1, 10);
         player_manager.borrow_mut().add_player(2, 20);
-        let mode_manager = Rc::new(RefCell::new(GraphwarModeManager::new(
+        let mode_manager = Rc::new(RefCell::new(GraphwarModeManager::with_modes(
             AxisMode::OnlyMain,
             FunctionMode::DiffEqFunction,
             TimeMode::Timer2m,
         )));
-        let turn_manager = Rc::new(RefCell::new(TurnManager::new()));
+        let turn_manager = Rc::new(RefCell::new(TurnManager::default()));
         turn_manager
             .borrow_mut()
             .set_turn_mode(TurnMode::SimultaneousTurns);

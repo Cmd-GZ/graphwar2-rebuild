@@ -210,3 +210,22 @@ cargo test --offline --test wave4_slice3a_truth replay_tick_consumes
 GODOT="$PWD/.reference/godot/Godot_v4.7.2-stable_linux.x86_64"
 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" "$GODOT" --display-driver x11 --rendering-method gl_compatibility --audio-driver Dummy --path client --script res://tools/obstacle_drawer_check.gd
 ```
+
+## 13. 开局、回合与单位归属
+
+〔观测〕`tools/turn_manager_oracle.py` 使用 Linux 原版队列、事件泵、模块容器、生命表、时钟、模式和回合管理器。时钟返回值、哈希键、玩家与士兵两张输入表及线程随机数缓冲由驱动提供。原版执行 `0x46f690`、`0x463da0` 以及相应 getter，记录进入换人前后的出场表、每个玩家的名单和游标、实际判活序列、倒计时的两个原始字及队列载荷。详见 [14-turn.md](14-turn.md) §2.1–2.2。
+
+| 夹具 | 直接执行的范围 | 比较范围 |
+|---|---|---|
+| `turn_manager_truth.jsonl` | 两种模式各 10 组，每组 6 次换人，另有 7 组截止标志和 2 组不同哈希键的重播 | 顺序模式逐项比对。同时模式按玩家检查每次判活和结果，另核对本进程的实际桶序。重播允许两组回调换位 |
+| `turn_start_truth.jsonl` | 14 组输入，17 次开局，含连续启动、人数不等、没有单位的玩家、固定洗牌只改旋转量 | 固定原版输入桶序和随机字，核对实际消耗、轮转及计时。无顺序歧义的单人场景另经真实服务端宿主核对到 30 为止的队列 |
+| `soldier_manager_truth.jsonl` | 7 组增删操作分别执行 Linux 与 Android 机器码 | 每步核对整表重播、各 owner 的返回向量与级联删除。Linux 入口内联，建表只调用其 `0x442330` 插入，Android `0x49d2fc` 另核对插入时发出的 15 |
+
+〔未知〕未控制的真实房间中每个哈希表的随机键与线程随机源消费位置。这里没有验证缺队伍的异常房间、全部回调的跨进程固定顺序或整局网络时钟。对于未分队的输入，复原端在整轮找不到匹配项时退出收集循环，防止停滞。
+
+```bash
+.reference/venv/bin/python tools/turn_manager_oracle.py --check
+.reference/venv/bin/python tools/soldier_manager_oracle.py --check
+cargo test --offline --test turn_manager_truth --test graphwar_soldier_manager
+cargo test --offline --test gsm_c2s_e2e_truth --test c01_c07_timing_truth
+```

@@ -61,7 +61,7 @@ impl GraphwarDrawUtil {
         let current = turns.borrow().get_current_turn_players(); // 0x4be7f1
         for &id in &local.borrow().player_ids {
             let team = teams.borrow().get_team(id); // 0x4be997
-            let on_turn = current.contains(&i64::from(id));
+            let on_turn = current.contains(&id);
             // 0x4be904 → 0x4be950，命中电脑玩家键后跳过全部四个标志。
             if !bots.borrow().is_computer_player(id) {
                 overview.include_local(team, on_turn);

@@ -408,7 +408,7 @@ func _initialize() -> void:
 		"color.present_after=false", "color.subs=2",
 		# ⑰ SoldierManager（任务 77）：add_soldier 发 (15)、级联发 (14)、整表重播 N 条
 		"soldier.owner=9043", "soldier.emitted_add=1", "soldier.rows=4",
-		"soldier.cascade=1", "soldier.cascade_tag=14", "soldier.replayed=4",
+		"soldier.cascade=1", "soldier.cascade_tag=14", "soldier.replayed=3",
 		"soldier.subs=2",
 		# ⑱ GraphicsManager（任务 77）：三个 setter 51/53/55 → 重播同序 → 三张表各删
 		"graphics.skin=yellow", "graphics.emitted=3", "graphics.tags=51,53,55",

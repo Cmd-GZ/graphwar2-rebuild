@@ -1464,9 +1464,9 @@ impl GraphwarLevelManager {
         modes.set_time_mode(TimeMode::TimerInf);
         modes.set_axis_mode(config.modes.axis);
         modes.set_function_mode(config.modes.function);
-        emitted.extend(modes.take_outbox());
+        emitted.extend([Event::TimeModeInfo, Event::AxisModeInfo, Event::FunctionModeInfo]);
         turns.set_turn_mode(config.modes.turns);
-        emitted.extend(turns.take_outbox());
+        emitted.push(Event::TurnModeInfo);
         gsm.room.time_mode = "TimerInf".to_string();
         gsm.room.axis_mode = match config.modes.axis {
             AxisMode::NoAxis => "NoAxis",

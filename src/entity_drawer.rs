@@ -1174,7 +1174,7 @@ impl EntityDrawerCore {
 
         let mut emitted = 0usize;
         for (id, pos) in ctx.pos_mgr.positions_sorted() {
-            if ctx.life.get_alive(id) != 1 || !ctx.turns.is_on_turn(id as i64) {
+            if ctx.life.get_alive(id) != 1 || !ctx.turns.is_on_turn(id) {
                 continue;
             }
             let owner = ctx.soldiers.owner_of(id);
@@ -1427,7 +1427,8 @@ use crate::graphwar_plane_pos_manager::{
     GraphwarPlanePosManager, PlanePos, ENTITY_REMOVED_EVENT_TAG,
 };
 use crate::graphwar_texture_loader::{GraphwarTextureLoader, TextureKind};
-use crate::graphwar_turn_manager::{Team, TurnManager, TurnMode};
+use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
+use crate::graphwar_turn_manager::{Team, TurnMode};
 use crate::player_showcase::{DEFAULT_FACE, DEFAULT_HAT, DEFAULT_SKIN};
 
 // ---------------------------------------------------------------------------

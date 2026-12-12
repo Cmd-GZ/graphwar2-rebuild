@@ -1043,12 +1043,27 @@ pub fn variant_b_converged(
 
 /// 带墙钟预算的进化。`max_secs = None` 表示不限时（测试用，保证可复现）。
 pub fn evolve_with_budget<F>(
+    pop: Vec<Individual>,
+    p: &Params,
+    mode: VarMode,
+    next: &mut dyn FnMut() -> u64,
+    score: F,
+    max_secs: Option<f64>,
+) -> Vec<Individual>
+where
+    F: FnMut(&[Token], Phase) -> Evaluation,
+{
+    evolve_with_clock(pop, p, mode, next, score, max_secs, std::time::Instant::now)
+}
+
+fn evolve_with_clock<F>(
     mut pop: Vec<Individual>,
     p: &Params,
     mode: VarMode,
     next: &mut dyn FnMut() -> u64,
     mut score: F,
     max_secs: Option<f64>,
+    mut now: impl FnMut() -> std::time::Instant,
 ) -> Vec<Individual>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
@@ -1059,13 +1074,13 @@ where
             ind.set_evaluation(eval);
         }
     }
-    let start = std::time::Instant::now();
+    let start = now();
     // 一次进化 = 一个连续的字流（二进制全程只有一个 RNG 状态）
     let mut w = Words::new(next);
     for _ in 0..p.generations {
         // 与游戏一致：**每代顶部**检查一次（不是每次评分都查）
         if let Some(limit) = max_secs {
-            if start.elapsed().as_secs_f64() > limit {
+            if now().duration_since(start).as_secs_f64() > limit {
                 break;
             }
         }
@@ -3135,20 +3150,35 @@ mod tests {
 
     #[test]
     fn time_budget_stops_early_without_changing_semantics() {
-        // 预算 0 秒 ⇒ 一代都不跑，种群原样返回（与游戏"共用同一出口"一致）
+        use std::time::{Duration, Instant};
+
         let mut next = stream(0xB0D6_u64);
         let p = Params { generations: 50, population: 10, per_slot: 5, limit: 200 };
         let pop = initial_population(&p, VarMode::Normal, &mut next);
-        let before = pop.clone();
-        let out = evolve_with_budget(
-            pop,
-            &p,
-            VarMode::Normal,
-            &mut next,
-            scalar_scorer(|_: &[Token]| 0.0),
-            Some(0.0),
+        let t = Instant::now();
+        let past = t + Duration::from_nanos(1);
+        let mut clock = [t, past].into_iter();
+        let out = evolve_with_clock(
+            pop.clone(), &p, VarMode::Normal,
+            &mut || panic!("expired budget consumed a random word"),
+            scalar_scorer(|_: &[Token]| 0.0), Some(0.0), || clock.next().unwrap(),
         );
-        assert_eq!(out.len(), before.len());
+        assert!(out.iter().map(|v| &v.tokens).eq(pop.iter().map(|v| &v.tokens)));
+
+        // 原版用严格大于。两次读数相同允许第一代，下一纳秒才停止。
+        let mut clock = [t, t, past].into_iter();
+        let mut one_generation = stream(0xCAFE);
+        let mut next = stream(0xCAFE);
+        let expected = evolve_with_budget(
+            pop.clone(), &Params { generations: 1, ..p }, VarMode::Normal, &mut one_generation,
+            scalar_scorer(|_: &[Token]| 0.0), None,
+        );
+        let actual = evolve_with_clock(
+            pop, &p, VarMode::Normal, &mut next, scalar_scorer(|_: &[Token]| 0.0),
+            Some(0.0), || clock.next().unwrap(),
+        );
+        assert_eq!(actual, expected);
+        assert_eq!(clock.len(), 0);
     }
 
     #[test]

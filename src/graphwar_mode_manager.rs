@@ -48,6 +48,12 @@
 //! 同一个函数体）——链接器把三个枚举的同形小函数合并了，别误读成"只有一个枚举"。
 
 use crate::events::Event;
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::weak_caller::WeakCaller;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 
 /// `axis_mode`（`docs/07` §5.2，判别值 = 声明顺序，`逐位`）。
 ///
@@ -238,26 +244,27 @@ impl FunctionMode {
 /// `new` 同时给出 32 字节布局（`观测`，`0x5186ff`–`0x51870b`，管理体基址 = `rax+0x18`）：
 /// `+0x00` 弱自句柄 / `+0x08` 事件队列 `Rc` / `+0x10` 容器 `Weak` /
 /// `+0x18` `word 0x0301`（= 两个模式字节 `0x01/0x03`，第三个 `+0x1a = 0`）。
-/// 本类型只保留"三个模式"的语义，`+0x00..0x10` 那三个借用字段**不复原**（我方形状）。
+/// Linux 0x51870b 的初值顺序为 Timer1m、EveryUnit、NormalFunction。
 ///
 /// 发方向 3 条（`观测`，arm64 `0x497dc8` / `0x497ec0` / `0x497e44` + `0x497f3c`）：
 /// `AxisModeInfo`(45) / `FunctionModeInfo`(46) / `TimeModeInfo`(48)。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[repr(C)]
+#[derive(Default)]
 pub struct GraphwarModeManager {
+    pub self_weak: Weak<RefCell<Self>>,
+    pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    pub container: Weak<RefCell<GraphwarModuleContainer>>,
+    pub time_mode: TimeMode,
     pub axis_mode: AxisMode,
     pub function_mode: FunctionMode,
-    pub time_mode: TimeMode,
-    /// 订阅名（`new` 的那一条，`观测`）。
-    pub subscribed: Vec<&'static str>,
-    /// 发件箱（判别值；载荷见 [`ModeInfoEvent`]）。
-    pub outbox: Vec<Event>,
 }
 
-impl Default for GraphwarModeManager {
-    fn default() -> Self {
-        Self::new(AxisMode::default(), FunctionMode::default(), TimeMode::default())
-    }
-}
+const _: () = {
+    assert!(std::mem::size_of::<GraphwarModeManager>() == 32);
+    assert!(std::mem::offset_of!(GraphwarModeManager, time_mode) == 0x18);
+    assert!(std::mem::offset_of!(GraphwarModeManager, axis_mode) == 0x19);
+    assert!(std::mem::offset_of!(GraphwarModeManager, function_mode) == 0x1a);
+};
 
 /// `new` 订阅的那一条（`0x518753` 的 `lea rsi` + `mov edx, 0x14`）。
 pub const SUBSCRIBED_EVENTS: [&str; 1] = ["new_connection_event"];
@@ -301,55 +308,79 @@ impl ModeInfoEvent {
 pub type ModeInfoEvents = [ModeInfoEvent; 3];
 
 impl GraphwarModeManager {
-    pub fn new(axis_mode: AxisMode, function_mode: FunctionMode, time_mode: TimeMode) -> Self {
+    /// Linux 0x5186c0，经 0x9bbcf0 在 0x4512b6、0x517d36 各构造一次。
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                self_weak: weak.clone(),
+                event_queue,
+                container,
+                time_mode: TimeMode::Timer1m,
+                axis_mode: AxisMode::EveryUnit,
+                function_mode: FunctionMode::NormalFunction,
+            })
+        });
+        let caller = WeakCaller::new(Rc::downgrade(&manager));
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0], move |_| {
+                caller.clone().call_0(|manager| {
+                    manager.send_all_info_events();
+                });
+            })
+        );
+        manager
+    }
+
+    /// 独立测试用的模式快照，与实机的共享队列隔离。
+    pub fn with_modes(
+        axis_mode: AxisMode,
+        function_mode: FunctionMode,
+        time_mode: TimeMode,
+    ) -> Self {
         Self {
             axis_mode,
             function_mode,
             time_mode,
-            subscribed: SUBSCRIBED_EVENTS.to_vec(),
-            outbox: Vec::new(),
+            ..Self::default()
         }
     }
 
-    /// `new_connection_event` 的处理（跳板 `0x5186a0` → `0x5185a0`）：三个模式全量重播。
-    pub fn handle_new_connection_event(&mut self) -> ModeInfoEvents {
-        let events = self.send_all_info_events();
-        self.outbox.extend(events.iter().map(|e| e.event()));
-        events
+    fn publish(&self, event: ModeInfoEvent) -> ModeInfoEvent {
+        self.event_queue.borrow_mut().add_event(match event {
+            ModeInfoEvent::AxisModeInfo(mode) => QueuedEvent::AxisModeInfo {
+                axis_mode: mode.as_str().into(),
+            },
+            ModeInfoEvent::FunctionModeInfo(mode) => QueuedEvent::FunctionModeInfo {
+                function_mode: mode.as_str().into(),
+            },
+            ModeInfoEvent::TimeModeInfo(mode) => QueuedEvent::TimeModeInfo {
+                time_mode: mode.as_str().into(),
+            },
+        });
+        event
     }
 
-    /// 取走发件箱。
-    pub fn take_outbox(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.outbox)
-    }
-
-    /// 发件箱里有几条。
-    pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
-    }
-
-    /// 对应 `0x497dc8`。原版落值后**立即** `add_event`，不校验。
     pub fn set_axis_mode(&mut self, mode: AxisMode) -> ModeInfoEvent {
         self.axis_mode = mode;
-        self.outbox.push(Event::AxisModeInfo);
-        ModeInfoEvent::AxisModeInfo(mode)
+        self.publish(ModeInfoEvent::AxisModeInfo(mode))
     }
 
-    /// 对应 `0x497ec0`。
     pub fn set_function_mode(&mut self, mode: FunctionMode) -> ModeInfoEvent {
         self.function_mode = mode;
-        self.outbox.push(Event::FunctionModeInfo);
-        ModeInfoEvent::FunctionModeInfo(mode)
+        self.publish(ModeInfoEvent::FunctionModeInfo(mode))
     }
 
-    /// 对应 `0x497e44`。
+    /// Linux 0x518530，0x49be4d 经 0x9bbfc8 调用。+0x18 写入后在 0x518569 发 48。
+    /// arm64 0x497e44 具有相同 Location :113，见 tools/turn_manager_oracle.py。
     pub fn set_time_mode(&mut self, mode: TimeMode) -> ModeInfoEvent {
         self.time_mode = mode;
-        self.outbox.push(Event::TimeModeInfo);
-        ModeInfoEvent::TimeModeInfo(mode)
+        self.publish(ModeInfoEvent::TimeModeInfo(mode))
     }
 
-    /// 读取当前坐标轴模式（对应原版结构体中的 `axis_mode` 字节）。
     pub const fn get_axis_mode(&self) -> AxisMode {
         self.axis_mode
     }
@@ -367,9 +398,9 @@ impl GraphwarModeManager {
     /// 对应 `0x497f3c`：三个事件按 `45 / 46 / 48` 顺序全量广播。
     pub fn send_all_info_events(&self) -> ModeInfoEvents {
         [
-            ModeInfoEvent::AxisModeInfo(self.axis_mode),
-            ModeInfoEvent::FunctionModeInfo(self.function_mode),
-            ModeInfoEvent::TimeModeInfo(self.time_mode),
+            self.publish(ModeInfoEvent::AxisModeInfo(self.axis_mode)),
+            self.publish(ModeInfoEvent::FunctionModeInfo(self.function_mode)),
+            self.publish(ModeInfoEvent::TimeModeInfo(self.time_mode)),
         ]
     }
 }
@@ -381,47 +412,90 @@ mod tests {
     /// 订阅方向：`new`（`0x5186c0`）只订一条 `new_connection_event`。
     #[test]
     fn new_registers_the_single_observed_subscription() {
-        let m = GraphwarModeManager::new(AxisMode::EveryUnit, FunctionMode::NormalFunction, TimeMode::Timer1m);
-        assert_eq!(m.subscribed, vec!["new_connection_event"]);
-        assert_eq!(SUBSCRIBED_EVENTS.len(), 1, "`0x51876c` 只有一条 subscribe 调用点");
-        assert_eq!(m.outbox_len(), 0);
-        // `Default` 与 `new` 同一个形状（否则 `default()` 会静默丢掉订阅）
-        assert_eq!(GraphwarModeManager::default().subscribed, m.subscribed);
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let m = GraphwarModeManager::new(&mut handler, queue.clone(), Weak::new());
+        assert_eq!(handler.subscriber_count("new_connection_event"), 1);
+        assert!(queue.borrow().is_empty());
+        assert_eq!(m.borrow().time_mode, TimeMode::Timer1m);
+        assert_eq!(m.borrow().axis_mode, AxisMode::EveryUnit);
+        assert_eq!(m.borrow().function_mode, FunctionMode::NormalFunction);
+        for name in [
+            "axis_mode_info_event",
+            "function_mode_info_event",
+            "time_mode_info_event",
+        ] {
+            assert!(handler.subscribe_to_event(name));
+        }
+
+        queue
+            .borrow_mut()
+            .add_event(QueuedEvent::NewConnection { connection_id: 8 });
+        assert_eq!(
+            handler.process_events(),
+            [
+                Event::NewConnection,
+                Event::AxisModeInfo,
+                Event::FunctionModeInfo,
+                Event::TimeModeInfo
+            ]
+        );
+        drop(m);
+        queue
+            .borrow_mut()
+            .add_event(QueuedEvent::NewConnection { connection_id: 9 });
+        assert_eq!(handler.process_events(), [Event::NewConnection]);
     }
 
-    /// 发方向：三个 setter 各发一条（45 / 46 / 48），落值都能读回。
     #[test]
     fn setters_write_back_and_emit() {
         let mut m = GraphwarModeManager::default();
         m.set_axis_mode(AxisMode::EveryFive);
         assert_eq!(m.axis_mode, AxisMode::EveryFive);
-        assert_eq!(m.outbox, vec![Event::AxisModeInfo]);
+        assert_eq!(m.event_queue.borrow().len(), 1);
         m.set_function_mode(FunctionMode::DiffEqFunction);
         assert_eq!(m.function_mode, FunctionMode::DiffEqFunction);
-        assert_eq!(m.outbox.last(), Some(&Event::FunctionModeInfo));
+        assert_eq!(m.event_queue.borrow().len(), 2);
         m.set_time_mode(TimeMode::Timer3m);
         assert_eq!(m.time_mode, TimeMode::Timer3m);
-        assert_eq!(m.outbox.last(), Some(&Event::TimeModeInfo));
-        assert_eq!(m.outbox_len(), 3);
+        assert_eq!(m.event_queue.borrow().len(), 3);
         // 判别值与 `docs/07` §3.3 全表的 45 / 46 / 48 一致
         assert_eq!(
-            (Event::AxisModeInfo.wire_tag(), Event::FunctionModeInfo.wire_tag(), Event::TimeModeInfo.wire_tag()),
+            (
+                Event::AxisModeInfo.wire_tag(),
+                Event::FunctionModeInfo.wire_tag(),
+                Event::TimeModeInfo.wire_tag()
+            ),
             (45, 46, 48)
         );
-        assert_eq!(m.take_outbox().len(), 3);
-        assert_eq!(m.outbox_len(), 0);
+        assert_eq!(
+            m.event_queue.borrow_mut().drain_tags(),
+            [
+                Event::AxisModeInfo,
+                Event::FunctionModeInfo,
+                Event::TimeModeInfo
+            ]
+        );
+        assert_eq!(m.event_queue.borrow().len(), 0);
     }
 
     /// `new_connection_event` 的处理 = 三个模式全量重播（跳板 `0x5186a0` → `0x5185a0`）。
     #[test]
     fn new_connection_replays_three_modes() {
-        let mut m = GraphwarModeManager::new(AxisMode::OnlyMain, FunctionMode::NormalFunction, TimeMode::TimerInf);
-        let replayed = m.handle_new_connection_event();
+        let m = GraphwarModeManager::with_modes(
+            AxisMode::OnlyMain,
+            FunctionMode::NormalFunction,
+            TimeMode::TimerInf,
+        );
+        let replayed = m.send_all_info_events();
         assert_eq!(replayed.len(), 3);
         assert_eq!(replayed[0], ModeInfoEvent::AxisModeInfo(AxisMode::OnlyMain));
-        assert_eq!(replayed[1], ModeInfoEvent::FunctionModeInfo(FunctionMode::NormalFunction));
+        assert_eq!(
+            replayed[1],
+            ModeInfoEvent::FunctionModeInfo(FunctionMode::NormalFunction)
+        );
         assert_eq!(replayed[2], ModeInfoEvent::TimeModeInfo(TimeMode::TimerInf));
-        assert_eq!(m.outbox_len(), 3, "重播也要进发件箱");
+        assert_eq!(m.event_queue.borrow().len(), 3, "重播也要进发件箱");
         assert_eq!(m.axis_mode, AxisMode::OnlyMain, "重播不改表");
     }
 }

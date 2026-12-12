@@ -13,7 +13,7 @@
 
 - **基准频率**：**60 ticks/秒**（113 份带时间戳的 `TickReply` 回归样本，`fixtures/ticks.tsv`）〔观测〕。
 - **`end_of_turn_tick`**：含义为本回合截止的绝对 tick（`turn_start_tick + duration_ticks`），与 `current_tick` 同为 60 Hz〔观测〕。
-- **6 档时间模式**（按钮循环序 `Timer1m → Timer2m → Timer3m → Timer5m → TimerInf → Timer30s`；实现见 `src/graphwar_tick_handler.rs`）：
+- **6 档时间模式**（按钮循环序 `Timer1m → Timer2m → Timer3m → Timer5m → TimerInf → Timer30s`；档位定义见 `src/graphwar_mode_manager.rs`，换人计时见 `src/graphwar_turn_manager.rs`）：
 
 | 模式 | 时长（ticks） | 线上传输的 `end_of_turn_tick` | 说明 |
 |---|---:|---|---|
@@ -47,6 +47,29 @@ Setup
 （其余 2 个变体为连接阶段状态 `Connecting` 与 `Disconnected`。）
 
 **`TurnCountInfo`**：在回合末尾发射（`0, 1, 2, ...` 每回合加 1），随后触发 `queue_end_turn_trigger` 判定是否转入 `EndingGame` 或下一回合〔观测〕。
+
+### 2.1 开局与连续开局
+
+〔观测〕Linux `GraphwarGameStateManager::start_game`（`0x46f690`）先发一次临时连接和移除（5、6），将士兵和靶子置活（27），清空士兵函数（35），重置回合数（58），重发房名（29）。`0x470266` 进入 `next_turn`，发布 43 和 49 后写入等待输入状态并发布 30。新连接回调产生的整表重播追加到队尾。实际订阅者的顺序受哈希键影响。
+
+1. 按玩家表桶序取键并洗牌。按 Team1、Team2 顺序各找首名尚未取出的队员，反复执行直到取完。人少的一方取完后，余下成员仍依次加入。最后对整张表做一次随机左旋，见 [12-rng.md](12-rng.md) §3.1。
+2. `0x46faf0` 清空出场表长度，保留当前玩家游标。`0x47009b` 通过 `0x3bf230` 按所有权表桶序收集每人的士兵。`0x470139` 将各自的士兵游标清零，`0x470157` 将该项写进玩家表。
+3. 新建管理器的玩家游标为 0，第一次顺序换人从下一格开始找人。复用管理器连续开局的样本则保留上局的玩家游标。玩家退出走 14 号事件，删除玩家表记录，出场表的槽仍在。
+
+### 2.2 轮转、删除与计时
+
+〔观测〕`GraphwarTurnManager` 占 32 B，末字段为 `Arc<Mutex<GraphwarTurnData>>`。数据起点为 ArcInner 加 `0x18`。96 B 数据体内，`+0x00` 出场表、`+0x18` 玩家游标、`+0x20/+0x24` 截止标志和 tick、`+0x28` 玩家表、`+0x58` 回合模式。Android `0x3c171c` 的 `TurnHolder` 清理循环按 40 B 步长遍历，每项内含 32 B 的士兵列表和游标。
+
+| `0x463da0` 的选择路径 | 玩家顺序 | 无可用士兵时 | 发布 |
+|---|---|---|---|
+| 顺序 `0x464169..0x4642ab` | 玩家和士兵均先递增再取，最多各一圈 | 跳过该玩家，保留其记录 | 首个命中发 43。整圈未命中只发 49 |
+| 同时 `0x463f12..0x46403c` | 遍历玩家表，每个士兵游标同样先递增 | 先发 `(player,0)`，遍历完再集中删除该项 | 每人一条 43，最后一条 49 |
+
+〔观测〕移除某个士兵时，所有权表同步删行，轮转表中的士兵列表不随之缩短。生命查询 `0x454950` 此后返回 2，最低位为 0，因此下次轮转跳过它。移除玩家时，`0x444fd0` 对每个所属士兵发出一条 14，并删除对应行，详见 [10-campaign.md](10-campaign.md) §7.1。
+
+〔观测〕`next_turn` 先查生命，再读时钟和模式。有限时按 `u32` 回绕加法写入截止 tick。无限时只清标志，旧 tick 留在内存，49 的载荷仍为 0。此处广播实际模式。接收入站同步的 `set_end_of_turn_tick`（`0x463170`）则以标志低字节决定是否发出 tick，以最低位选择 `Timer1m` 或 `TimerInf`。这是两个不同入口，不能由后者反推房间档位。服务端 `0x4709d7` 检查整个标志字等于 1，客户端 `0x3dcd35` 仅看最低位。
+
+复跑及未验证的边界见 [06-verification.md](06-verification.md) §13。
 
 ---
 
@@ -139,44 +162,46 @@ Setup
 
 ### 5.2 函数清单与我方对应
 
+以下列出源码落点。省略类型名前缀的方法位于 `src/graphwar_game_state_manager.rs` 的 `impl GraphwarGameStateManager`。同名方法及显式参数接线只表明实现位置，外部物证等级见各方法的地址注解与 [验证索引](06-verification.md)。
+
 | # | 原版函数 | x86 vaddr | 大小 (x86/arm64) | 职责摘要 | 我方落点 |
 |---:|---|---:|---|---|---|
 | 1 | `serialize` | `0x46f020` | 160 / 244 | `GraphwarGameState` 8 变体序列化（跳表 `0x1c17c0`） | `turnstate::GameState::as_str` |
 | 2 | `deserialize` | `0x46f0c0` | 592 / 796 | JSON 反序列化（跳表 `0x1c17e0`） | `turnstate::GameState::from_str` |
 | 3 | `visit_str` | `0x47a930` | 432 / 652 | 按长度跳表（`0x1c1814`）匹配变体名 | `turnstate::GameState::from_str` |
-| 4 | `add_target` | `0x46f310` | 896 / 1076 | 注册靶子：队伍 + `"target"` 外观 + 模块存取 | `Match::add_target` |
-| 5 | `start_game` | `0x46f690` | 4528 / 3996 | 初始化对局、函数槽与首回合 | `Match::new` + `begin_turn`（部分） |
-| 6 | `handle_tick` | `0x470840` | 816 / 784 | tick 转发 + 超时自动开火 + 回 `Setup` 计时 | `Match::handle_tick` / `should_auto_fire` |
-| 7 | `set_all_alive` | `0x470b70` | 832 / 892 | 两类实体各刷一趟 `LifeManager::set_alive` | `Match::set_all_alive` |
-| 8 | `fire_functions` | `0x470eb0` | 5456 / 4864 | 计算当前回合弹道 → 调 `execute_results` | `Match::fire_functions` |
-| 9 | `set_turn_count` | 内联 | — / 124 | 写 `[+0x118]` 发 `TurnCountInfo`(58) | `Match::set_turn_count` |
-| 10 | `set_turn_limit` | `0x472400` | 112 / 124 | 写 `[+0xc8/+0xcc]` 发 `TurnLimitInfo`(57) | `Match::set_turn_limit` |
-| 11 | `execute_results` | `0x472470` | 4272 / 3712 | 排空事件队列：激活 tick / 计划死亡 / 排队挖洞 | `Match::execute_results` |
-| 12 | `get_alive_teams` | `0x473520` | 640 / 680 | 枚举生命表返回 `(t1_alive, t2_alive)` | `Match::get_alive_teams` |
-| 13 | `remove_all_players` | `0x4737a0` | 544 / 532 | 清空房间玩家 | 未实现 |
-| 14 | `request_new_player` | `0x4739c0` | 832 / 1356 | 满 10 人拒绝；建玩家、分队、配色 | `Match::register_player`（部分） |
-| 15 | `handle_chat_message` | `0x473d00` | 336 / 380 | 聊天事件转发 | 未实现 |
-| 16 | `request_change_team` | `0x473e50` | 848 / 936 | 切换队伍并按新队池重配色 | 未实现 |
-| 17 | `handle_graphics_info` | `0x4741a0` | 752 / 784 | 写外观三件套 | 见 `graphwar_graphics_manager` |
-| 18 | `setup_and_start_game` | `0x474490` | 1408 / 1184 | 生成自定义关卡 → `start_game` | 未接线 |
-| 19 | `add_soldier_to_player` | `0x474a10` | 2736 / 2856 | 为玩家添加士兵与外观 | `Match::register_player`（部分） |
-| 20 | `report_fired_function` | 内联 | — / 236 | 向事件队列压入已开火事件（arm64 `0x4ab5dc`） | 未独立实现 |
-| 21 | `request_fire_function` | `0x4754c0` | 208 / 224 | 校验提交后调 `fire_functions` | `Match::fire`（部分） |
-| 22 | `request_remove_player` | `0x475590` | 800 / 812 | 移除指定玩家 | 未实现 |
-| 23 | `handle_function_points` | `0x4758b0` | 320 / 300 | 转发弹道点事件 | 未独立实现 |
-| 24 | `queue_end_turn_trigger` | `0x4759f0` | 1376 / 1420 | 判胜负 / 靶子复位 / 推进下一回合 | `Match::end_turn` + `ending` |
-| 25 | `request_update_function` | `0x475f50` | 976 / 916 | 更新当前回合士兵的函数文本 | 见 `graphwar_game_server` |
-| 26 | `set_player_num_soldiers` | `0x476320` | 400 / 460 | 增删玩家士兵至目标数 | 未实现 |
-| 27–29 | `request_{axis,time,turn}_mode_change` | `0x4764b0`..`0x476730` | 320/320/256 | 切换轴/时间/回合模式并发 info | 未实现 |
-| 30 | `remove_soldier_from_player` | `0x476830` | 496 / 528 | 移除士兵 | 未实现 |
-| 31 | `handle_entity_removed_event` | `0x476a20` | 1824 / 1648 | 处理实体移除（必要时触发 `fire_functions`） | 部分 |
-| 32 | `handle_new_connection_event` | `0x477140` | 720 / 740 | 向新连接补发房间状态 | 未实现 |
-| 33 | `request_function_mode_change` | `0x477410` | 304 / 368 | 切换函数模式并发 info | 未实现 |
-| 34 | `handle_connection_removed_event` | `0x477540` | 1440 / 1300 | 处理连接断开（可调 `execute_results`） | 未实现 |
-| 35–41 | `subscribe_to_events_*` ×7 | 内联 | — / 7×48 | 7 个事件订阅闭包 | 未实现 |
-| 42 | `new` | `0x477bc0` | 992 / 1004 | 初始化表并完成 7 项订阅 | `Match::new` |
-| 43–44 | `set_lock` / `set_name` | `0x477fa0` / `0x478010` | 112 / 176 | 设置房间锁/房名并发 info | 未实现 |
-| 45 | `set_state` | `0x4780c0` | 560 / 652 | 写状态字节、发 `GameStateInfo`(30)、算胜方字节 | `turnstate::winner_byte` |
+| 4 | `add_target` | `0x46f310` | 896 / 1076 | 注册靶子：队伍 + `"target"` 外观 + 模块存取 | `Match::add_target` 与关卡侧登记 |
+| 5 | `start_game` | `0x46f690` | 4528 / 3996 | 初始化对局、函数槽与首回合 | `start_game` 与 `prepare_turns`，见 §2.1 |
+| 6 | `handle_tick` | `0x470840` | 816 / 784 | tick 转发 + 超时自动开火 + 回 `Setup` 计时 | `handle_tick_segments` 与服务端时钟循环 |
+| 7 | `set_all_alive` | `0x470b70` | 832 / 892 | 两类实体各刷一趟 `LifeManager::set_alive` | `set_all_alive_on_container` |
+| 8 | `fire_functions` | `0x470eb0` | 5456 / 4864 | 计算当前回合弹道 → 调 `execute_results` | `fire_functions_on_container` |
+| 9 | `set_turn_count` | 内联 | — / 124 | 写 `[+0x118]` 发 `TurnCountInfo`(58) | `set_turn_count_u32` |
+| 10 | `set_turn_limit` | `0x472400` | 112 / 124 | 写 `[+0xc8/+0xcc]` 发 `TurnLimitInfo`(57) | `set_turn_limit_opt` |
+| 11 | `execute_results` | `0x472470` | 4272 / 3712 | 排空事件队列：激活 tick / 计划死亡 / 排队挖洞 | `execute_results_on_container` |
+| 12 | `get_alive_teams` | `0x473520` | 640 / 680 | 枚举生命表返回 `(t1_alive, t2_alive)` | `Match::get_alive_teams` 与服务端生命表扫描 |
+| 13 | `remove_all_players` | `0x4737a0` | 544 / 532 | 清空房间玩家 | `remove_all_players` |
+| 14 | `request_new_player` | `0x4739c0` | 832 / 1356 | 满 10 人拒绝；建玩家、分队、配色 | `request_new_player` / `request_new_player_with_id` |
+| 15 | `handle_chat_message` | `0x473d00` | 336 / 380 | 解析 `-skip` 并更新开局投票 | `handle_chat_message` |
+| 16 | `request_change_team` | `0x473e50` | 848 / 936 | 切换队伍并按新队池重配色 | `request_change_team` |
+| 17 | `handle_graphics_info` | `0x4741a0` | 752 / 784 | 识别 `bot_` 外观并为所属士兵写入 Ash 效果 | `handle_graphics_info` |
+| 18 | `setup_and_start_game` | `0x474490` | 1408 / 1184 | 生成自定义关卡 → `start_game` | `setup_and_start_game` 与宿主 `generate_level_and_start_game` |
+| 19 | `add_soldier_to_player` | `0x474a10` | 2736 / 2856 | 为玩家添加士兵与外观 | `add_soldier_to_player` |
+| 20 | `report_fired_function` | 内联 | — / 236 | 向事件队列压入已开火事件（arm64 `0x4ab5dc`） | `report_fired_function` |
+| 21 | `request_fire_function` | `0x4754c0` | 208 / 224 | 校验提交后调 `fire_functions` | `request_fire_function` |
+| 22 | `request_remove_player` | `0x475590` | 800 / 812 | 移除指定玩家 | `request_remove_player` |
+| 23 | `handle_function_points` | `0x4758b0` | 320 / 300 | 转发弹道点事件 | `handle_function_points` |
+| 24 | `queue_end_turn_trigger` | `0x4759f0` | 1376 / 1420 | 判胜负 / 靶子复位 / 推进下一回合 | `queue_end_turn_trigger` / `execute_end_turn_trigger` 与服务端换人 |
+| 25 | `request_update_function` | `0x475f50` | 976 / 916 | 更新当前回合士兵的函数文本 | `request_update_function` |
+| 26 | `set_player_num_soldiers` | `0x476320` | 400 / 460 | 增删玩家士兵至目标数 | `set_player_num_soldiers` |
+| 27–29 | `request_{axis,time,turn}_mode_change` | `0x4764b0`..`0x476730` | 320/320/256 | 切换轴/时间/回合模式并发 info | 三个同名方法，分别调用模式或回合管理器 |
+| 30 | `remove_soldier_from_player` | `0x476830` | 496 / 528 | 移除士兵 | `remove_soldier_from_player` |
+| 31 | `handle_entity_removed_event` | `0x476a20` | 1824 / 1648 | 处理实体移除（必要时触发 `fire_functions`） | `handle_entity_removed_event` |
+| 32 | `handle_new_connection_event` | `0x477140` | 720 / 740 | 向新连接补发房间状态 | `handle_new_connection_event` |
+| 33 | `request_function_mode_change` | `0x477410` | 304 / 368 | 切换函数模式并发 info | `request_function_mode_change` |
+| 34 | `handle_connection_removed_event` | `0x477540` | 1440 / 1300 | 处理连接断开（可调 `execute_results`） | `handle_connection_removed_event` |
+| 35–41 | `subscribe_to_events_*` ×7 | 内联 | — / 7×48 | 7 个事件订阅闭包 | 订阅名与显式回调已有，尚未全部恢复为弱订阅闭包 |
+| 42 | `new` | `0x477bc0` | 992 / 1004 | 初始化表并完成 7 项订阅 | `game.rs` 的 `GraphwarGameStateManager::new` 与事件登记 |
+| 43–44 | `set_lock` / `set_name` | `0x477fa0` / `0x478010` | 112 / 176 | 设置房间锁/房名并发 info | `set_lock` / `set_name` |
+| 45 | `set_state` | `0x4780c0` | 560 / 652 | 写状态字节、发 `GameStateInfo`(30)、算胜方字节 | `set_state` / `set_state_with_alive_teams` |
 
 注：`0x3caa20` 是 HashMap 泛型探测实例而非本模块方法，不计入 45 项。
 
@@ -207,7 +232,7 @@ Setup
 ## 7. 仍未确定项
 
 1. **`DeathEffect` 与 `AshEffect`** 的选择条件〔未知〕。
-2. **同时回合制收集阶段的超时规则**〔未知〕（注：真并列到达规则已按三平台排序器指令闭环，见 §3.1 与 [`CONFLICTS.md`](CONFLICTS.md) C-11）。
+2. **限时已核实**。`0x4709ce..0x4709ec` 在有截止时刻、当前 tick 到达截止且等待标志置位时进入结算，按已提交内容处理〔观测〕。参见 §2.2 的计时入口。
 3. **`handle_tick` 第 3 段（`[+0xc0]/[+0xc4]` → 回 `Setup`）**与 **`[+0x11c]` 标志**的写入点〔未知〕。
 4. **`0x3da130` 胜负横幅选择逻辑**（6 条文案分别对应何种输入分支）以及 **`0x3dcbb0` 入参 `[T_b+0x1e0]/[+0x220]`** 的具体类型〔未知〕。
 5. **`QueueDestroyObstacle` 在同时回合批内的精确排序位置**〔未知〕。

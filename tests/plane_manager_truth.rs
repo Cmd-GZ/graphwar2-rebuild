@@ -41,7 +41,7 @@ impl Roster {
         }
         let turns = c.module::<GraphwarTurnManager>();
         for (i, id) in self.turn.iter().enumerate() {
-            turns.borrow_mut().set_turn(i64::from(*id), i as i64 + 1000);
+            turns.borrow_mut().set_turn(*id, i as u32 + 1000);
         }
         turns.borrow_mut().set_turn_mode(if self.mode == 0 {
             TurnMode::SequentialTurns

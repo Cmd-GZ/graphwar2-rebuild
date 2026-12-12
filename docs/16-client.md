@@ -948,12 +948,12 @@
 
 - **结论**：`0x58` = **`TurnMode`** 字节：`0`=`SequentialTurns`（单玩家 + 单士兵）、`1`=`SimultaneousTurns`（全玩家 + 各自当前士兵）—— 判据 `0x4627e3`/`0x4628fc` 的 `cmp byte ptr [rsi+0x58],0` + `je`，serde 侧 `0x3cbf70` 的 `!=1` 分支取 `'SequentialTurns'`、`0x3cbfcd cmp byte[r14],1` + `je` 取 `'SimultaneousTurns'`（17 B，`0x1c18e4`）。
 - **结论**：顺序支的两个 getter：`get_current_turn_players 0x4627c0` = **单元素** `出场序表[current]`（`[+0x8]` 指针、`[+0x10]` 长度、`[+0x18]` = 当前玩家游标 `usize`；表空 ⇒ 空 `Vec`）；`get_current_turn_soldiers 0x4628d0` = `players[current]` 那条记录的 `soldiers[cursor]`，记录不存在 ⇒ 空 `Vec`（**不换人**）。
-- **证据**：`0x462c10 get_turn_mode`（`0x462c4e movzx eax, byte ptr [r14+0x70]`，`ArcInner` ⇒ `data+0x58`，`Mutex` 在 `+0x10`、`data` 在 `+0x18`）；`0x462d20 set_turn_mode`；两个游标由 `GraphwarTurnData::set_turn`（`0x4638f0`）维护。
+- **证据**：`0x462c10 get_turn_mode`（`0x462c4e movzx eax, byte ptr [r14+0x70]`，`ArcInner` ⇒ `data+0x58`，`Mutex` 在 `+0x10`、`data` 在 `+0x18`）；`0x462d20 set_turn_mode`；入站广播由 `GraphwarTurnManager::set_turn`（`0x4638f0`）更新两个游标。
 - **档位**：逐位（枚举值、分支、游标语义）。
 
 ### 50.6 仍是推断 / 未知
 
-- 我方建模里的**回落开关**（无 turn manager 时退回"全画"）没有原版对应物；`soldiers[cursor]` 的 `cursor` 初值语义（`0x4638f0` 之外还有谁写）。
+- 〔观测〕`0x470139` 在开局重建 `TurnHolder` 时清零士兵游标。玩家游标由 `0x46faf0` 保留，见 [14-turn.md](14-turn.md) §2.1–2.2。旧探针里的无管理器回退仍没有原版依据〔未知〕。
 
 ## 51. 60 Hz 定步 `process` 循环落进内核
 
@@ -968,10 +968,10 @@
 
 ## 52. 播放屏的流程搬进 Rust：胜负判定 + 射手轮转
 
-- **结论**：两块流程的宿主 = `src/graphwar_play_screen_control.rs` 的 `LevelRules::evaluate`（+ `LevelKind`/`MatchState`/`Verdict`/`TARGET_TEAM`，判据 `0x473520` = `get_alive` 逐实体问活、按队伍置两位）与 `src/_scaffold/play_flow_class.rs` 的 `GwTurnDriver`（`next_turn 0x463da0` + `RoundCollection`）；轮转**逐位**、收集**观测**。
-- **结论**：GDScript 侧 `level_rules.gd` **219 行 → 0**（删）；接口变化四处（都不是改名）。
-- **证据**：`0x463f40`–`0x463f58`（先自增再取）、`0x463fc7`–`0x463fca`；实体 id 的 `0` 是"全灭"哨兵（`0x464016`）。
-- **档位**：逐位（轮转）/ 观测（收集阶段）。
+- 〔观测〕胜负投影由 `src/graphwar_play_screen_control.rs` 的 `LevelRules::evaluate` 读取，存活队伍的原版依据为 `0x473520`。实际首回合与后续换人分别由 `0x470266` 与 `0x475db5` 调用 `GraphwarTurnManager::next_turn`（`0x463da0`）。早期 `GwTurnDriver` 只保留为独立探针。
+- 〔观测〕`0x463f40..0x463f58` 与 `0x464169` 均先自增再取。`0x464016` 的 0 号哨兵只出现在同时分支。顺序模式一圈找不到可用单位时不发 43，见 [14-turn.md](14-turn.md) §2.2。
+- 〔观测〕`GraphwarModeManager::new`（`0x5186c0`）初始化 `Timer1m / EveryUnit / NormalFunction`。`0x49be4d` 通过槽 `0x9bbfc8` 调用 `set_time_mode`（`0x518530`），写 `+0x18` 后发布 48。客户端的 49 号入站事件走回合管理器，不能把其中的计时标志当成该模式字节。
+- 自检的对战用例等到本地可提交后才输入函数，按起始回合数和新增的 `FunctionPoints` 检查提交及电脑接手。原版开局旋转允许电脑先手。
 
 ### 52.5 `KernelBus::drive_frame` 与 60 Hz 运行时接线（已于 Wave 4 Slice 3A 接通）
 

@@ -195,7 +195,8 @@ use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
-use crate::graphwar_turn_manager::{Team, TurnManager};
+use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
+use crate::graphwar_turn_manager::{Team};
 use crate::server::RoomState;
 use crate::Token;
 
@@ -1046,7 +1047,7 @@ impl RootWiring {
         //    的判别值，不是接线逻辑（原版这三个值由 `GameInfo` 驱动）。
         add(
             &mut c,
-            GraphwarModeManager::new(
+            GraphwarModeManager::with_modes(
                 AxisMode::EveryUnit,
                 FunctionMode::NormalFunction,
                 TimeMode::Timer1m,
@@ -1561,18 +1562,18 @@ impl RootWiring {
         // ⑨ ModeManager：`set_axis_mode`(0x497dc8) 落值 + 发 `AxisModeInfo`(45)；末尾复位
         if let Some(mode) = self.mode_manager() {
             let mut mode = mode.borrow_mut();
-            let _ = mode.take_outbox();
+            mode.event_queue.borrow_mut().clear();
             let before = mode.axis_mode;
             mode.set_axis_mode(AxisMode::EveryFive);
             out.push(("mode.axis", (mode.axis_mode as u8).to_string()));
-            let replayed = mode.handle_new_connection_event().len();
+            let replayed = mode.send_all_info_events().len();
             out.push(("mode.replayed", replayed.to_string()));
             // 复位：这一条没有副作用，第二次调用读到的还是同一串
             mode.set_axis_mode(before);
             out.push(("mode.restored", (mode.axis_mode == before).to_string()));
-            out.push(("mode.outbox", mode.outbox_len().to_string()));
-            out.push(("mode.subs", mode.subscribed.len().to_string()));
-            let _ = mode.take_outbox();
+            out.push(("mode.outbox", mode.event_queue.borrow().len().to_string()));
+            out.push(("mode.subs", crate::graphwar_mode_manager::SUBSCRIBED_EVENTS.len().to_string()));
+            mode.event_queue.borrow_mut().clear();
         }
 
         // ⑩ EntityEffectManager：出生登记 → 死亡结算读回同一格（`f2f9b437` 那条）
@@ -2939,7 +2940,7 @@ mod tests {
             ("soldier.rows", "4"),
             ("soldier.cascade", "1"),
             ("soldier.cascade_tag", "14"),
-            ("soldier.replayed", "4"),
+            ("soldier.replayed", "3"),
             ("soldier.subs", "2"),
             // ⑱ GraphicsManager（任务 77）：三个 setter 51/53/55 → 重播同序 → 三张表各删
             ("graphics.skin", "yellow"),
@@ -3251,14 +3252,11 @@ mod tests {
         {
             let mode = wiring.mode_manager().unwrap();
             let mut m = mode.borrow_mut();
-            assert_eq!(m.subscribed, vec!["new_connection_event"]);
-            let _ = m.take_outbox();
+            m.event_queue.borrow_mut().drain_tags();
             m.set_time_mode(TimeMode::Timer5m);
-            assert_eq!(m.outbox, vec![Event::TimeModeInfo], "TimeModeInfo(48)");
-            // 复位成演示初值（后面别的断言还要读它）
+            assert_eq!(m.event_queue.borrow_mut().drain_tags(), [Event::TimeModeInfo], "TimeModeInfo(48)");
             m.set_time_mode(TimeMode::Timer1m);
-            let _ = m.take_outbox();
-            m.take_outbox();
+            m.event_queue.borrow_mut().drain_tags();
         }
         {
             let ee = wiring.entity_effect_manager().unwrap();

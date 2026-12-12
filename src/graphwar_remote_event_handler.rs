@@ -1706,13 +1706,19 @@ pub(crate) fn assemble_remote_modules_with_handler(
     let default_room = RoomState {
         room_name: String::new(),
         game_state: GameState::Connecting.as_str().to_string(),
-        axis_mode: AxisMode::NoAxis.as_str().to_string(),
+        axis_mode: AxisMode::EveryUnit.as_str().to_string(),
         function_mode: FunctionMode::NormalFunction.as_str().to_string(),
         turn_mode: TurnMode::SequentialTurns.as_str().to_string(),
-        time_mode: TimeMode::Timer30s.as_str().to_string(),
+        time_mode: TimeMode::Timer1m.as_str().to_string(),
     };
 
     let obstacle_manager = GraphwarObstacleManager::new(
+        handler, Rc::clone(&event_queue), weak_container.clone(),
+    );
+    let turn_manager = GraphwarTurnManager::new(
+        handler, Rc::clone(&event_queue), weak_container.clone(),
+    );
+    let mode_manager = GraphwarModeManager::new(
         handler, Rc::clone(&event_queue), weak_container.clone(),
     );
     let func_mgr = GraphwarFunctionManager::new(Rc::clone(&event_queue), weak_container);
@@ -1736,9 +1742,9 @@ pub(crate) fn assemble_remote_modules_with_handler(
         c.add_module(Rc::new(RefCell::new(LifeState::new())));
         c.add_module(func_mgr);
         c.add_module(obstacle_manager);
-        c.add_module(Rc::new(RefCell::new(GraphwarTurnManager::new())));
+        c.add_module(turn_manager);
         c.add_module(Rc::new(RefCell::new(GraphwarEffectManager::new())));
-        c.add_module(Rc::new(RefCell::new(GraphwarModeManager::default())));
+        c.add_module(mode_manager);
         c.add_module(Rc::new(RefCell::new(GraphwarGraphicsManager::new())));
         c.add_module(Rc::new(RefCell::new(GraphwarEntityEffectManager::new())));
         c.add_module(Rc::new(RefCell::new(GraphwarNameManager::new())));
@@ -1895,11 +1901,7 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
         ) {
             let tm = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
             let soldiers = tm
-                .borrow()
-                .get_current_turn_soldiers()
-                .into_iter()
-                .filter_map(|id| u32::try_from(id).ok())
-                .collect();
+                .borrow().get_current_turn_soldiers();
             soldiers
         } else {
             Vec::new()
@@ -2195,50 +2197,20 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
     }
 
     fn turn_set(&mut self, player_id: u32, soldier_id: u32) {
-        let tm = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
-        {
-            let mut m = tm.borrow_mut();
-            m.set_turn(i64::from(player_id), i64::from(soldier_id));
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::TurnInfo {
-            player_id,
-            soldier_id,
-        });
+        self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>()
+            .borrow_mut().set_turn(player_id, soldier_id);
     }
 
     fn turn_set_mode(&mut self, mode: TurnMode) {
-        let tm = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
-        {
-            let mut m = tm.borrow_mut();
-            m.set_turn_mode(mode);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::TurnModeInfo {
-            turn_mode: mode.as_str().to_string(),
-        });
+        self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>()
+            .borrow_mut().set_turn_mode(mode);
     }
 
     fn turn_set_end_of_turn_tick(&mut self, end_of_turn_tick: Option<u32>) {
-        let tm = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
-        let (payload_tick, mode_code) = {
-            let mut m = tm.borrow_mut();
-            match end_of_turn_tick {
-                Some(t) => m.set_end_of_turn_tick(1, t),
-                None => m.set_end_of_turn_tick(0, 0),
-            }
-            let _ = m.take_outbox();
-            m.end_of_turn_payload()
-        };
-        let time_mode = if mode_code == TimeMode::TimerInf as u8 {
-            TimeMode::TimerInf
-        } else {
-            TimeMode::Timer1m
-        };
-        self.emit(crate::graphwar_event_queue::QueuedEvent::EndOfTurnInfo {
-            end_of_turn_tick: payload_tick,
-            time_mode: time_mode.as_str().to_string(),
-        });
+        self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>()
+            .borrow_mut().set_end_of_turn_tick(
+                u32::from(end_of_turn_tick.is_some()), end_of_turn_tick.unwrap_or(0),
+            );
     }
 
     fn effect_add(
@@ -2264,27 +2236,13 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
     }
 
     fn mode_set_axis(&mut self, mode: AxisMode) {
-        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
-        {
-            let mut m = mm.borrow_mut();
-            let _ = m.set_axis_mode(mode);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::AxisModeInfo {
-            axis_mode: mode.as_str().to_string(),
-        });
+        self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>()
+            .borrow_mut().set_axis_mode(mode);
     }
 
     fn mode_set_function(&mut self, mode: FunctionMode) {
-        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
-        {
-            let mut m = mm.borrow_mut();
-            let _ = m.set_function_mode(mode);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::FunctionModeInfo {
-            function_mode: mode.as_str().to_string(),
-        });
+        self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>()
+            .borrow_mut().set_function_mode(mode);
     }
 
     fn mode_get_function(&mut self) -> FunctionMode {
@@ -2294,15 +2252,8 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
     }
 
     fn mode_set_time(&mut self, mode: TimeMode) {
-        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
-        {
-            let mut m = mm.borrow_mut();
-            let _ = m.set_time_mode(mode);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::TimeModeInfo {
-            time_mode: mode.as_str().to_string(),
-        });
+        self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>()
+            .borrow_mut().set_time_mode(mode);
     }
 
     fn graphics_set_skin(&mut self, entity_id: u32, graphics_str: String) {
@@ -3145,9 +3096,13 @@ impl ModuleContainerClientRemoteHost {
     /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::start_game`]，
     /// 并按原版顺序向共享 `GraphwarEventQueue` 发布完整载荷事件流。
     pub fn execute_start_game(&mut self) -> crate::graphwar_game_state_manager::StartGamePlan {
-        use crate::graphwar_event_queue::QueuedEvent;
+        self.execute_start_game_using(None)
+    }
 
-        let current_tick = self.tick_handler_get_current_tick();
+    /// 关卡加载与开局共用随机流，普通房间继续使用生成地形后的 level_rng。
+    pub(crate) fn execute_start_game_using(
+        &mut self, campaign_rng: Option<&mut crate::_scaffold::rng::ChaCha12>,
+    ) -> crate::graphwar_game_state_manager::StartGamePlan {
         let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
         let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
         let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
@@ -3158,68 +3113,21 @@ impl ModuleContainerClientRemoteHost {
         let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
         let turns = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
 
-        // 暂存 `GraphwarFunctionManager::set_function` 的直推事件，保持与二进制一致的发射顺序。
-        let prev_buffering = self.event_queue.borrow().is_buffering();
-        self.event_queue.borrow_mut().set_buffering(true);
-        let plan = {
-            let mut g = gsm.borrow_mut();
-            let p = pm.borrow();
-            let s = sm.borrow();
-            let tg = tgt.borrow();
-            let t = tm.borrow();
-            let mut l = lm.borrow_mut();
-            let mut f = fm.borrow_mut();
-            let m = mm.borrow();
-            let mut tr = turns.borrow_mut();
-            let plan = g.start_game(
-                &mut self.gsm_bits,
-                &p,
-                &s,
-                &tg,
-                &t,
-                &mut l,
-                &mut f,
-                &m,
-                &mut tr,
-                current_tick,
-            );
-            let _ = g.take_outbox();
-            plan
-        };
-        self.event_queue.borrow_mut().set_buffering(prev_buffering);
-
-        self.emit(QueuedEvent::NewConnection {
-            connection_id: plan.sync_connection_id,
-        });
-        self.emit(QueuedEvent::ConnectionRemoved {
-            connection_id: plan.sync_connection_id,
-            reason: None,
-        });
-        for &entity_id in &plan.alive_entities {
-            self.emit(QueuedEvent::LifeInfo {
-                entity_id,
-                alive: true,
-            });
-        }
-        self.event_queue.borrow_mut().send_buffer();
-        self.emit(QueuedEvent::TurnCountInfo { turn_count: 0 });
-        self.emit(QueuedEvent::GameNameInfo {
-            game_name: plan.game_name.clone(),
-        });
-        for &(player_id, soldier_id) in &plan.announced_turns {
-            self.emit(QueuedEvent::TurnInfo {
-                player_id,
-                soldier_id,
-            });
-        }
-        self.emit(QueuedEvent::EndOfTurnInfo {
-            end_of_turn_tick: plan.end_of_turn_tick.unwrap_or(0),
-            time_mode: plan.time_mode.as_str().to_string(),
-        });
-        self.emit(QueuedEvent::GameStateInfo {
-            game_state: GameState::WaitingForFunctions.as_str().to_string(),
-        });
-
+        let rng = campaign_rng.unwrap_or(&mut self.level_rng);
+        let mut g = gsm.borrow_mut();
+        let plan = g.start_game(
+            &mut self.gsm_bits,
+            &pm.borrow(),
+            &sm.borrow(),
+            &tgt.borrow(),
+            &tm.borrow(),
+            &lm,
+            &mut fm.borrow_mut(),
+            &mm.borrow(),
+            &turns.borrow(),
+            &mut || rng.next_u32(),
+        );
+        let _ = g.take_outbox();
         plan
     }
 
@@ -3626,74 +3534,37 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
     fn gsm_request_axis_mode_change(&mut self) {
         let state = self.gsm_get_state();
         let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
-        let next = {
-            let mut g = gsm.borrow_mut();
-            let mut m = mm.borrow_mut();
-            let evs = g.request_axis_mode_change(state, &mut m);
-            let _ = g.take_outbox();
-            (!evs.is_empty()).then_some(m.axis_mode)
-        };
-        if let Some(mode) = next {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::AxisModeInfo {
-                axis_mode: mode.as_str().to_string(),
-            });
-        }
+        let modes = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
+        let mut gsm = gsm.borrow_mut();
+        gsm.request_axis_mode_change(state, &mut modes.borrow_mut());
+        let _ = gsm.take_outbox();
     }
 
     fn gsm_request_function_mode_change(&mut self) {
         let state = self.gsm_get_state();
         let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
-        let next = {
-            let mut g = gsm.borrow_mut();
-            let mut m = mm.borrow_mut();
-            let evs = g.request_function_mode_change(state, &mut m);
-            let _ = g.take_outbox();
-            (!evs.is_empty()).then_some(m.function_mode)
-        };
-        if let Some(mode) = next {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::FunctionModeInfo {
-                function_mode: mode.as_str().to_string(),
-            });
-        }
+        let modes = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
+        let mut gsm = gsm.borrow_mut();
+        gsm.request_function_mode_change(state, &mut modes.borrow_mut());
+        let _ = gsm.take_outbox();
     }
 
     fn gsm_request_turn_mode_change(&mut self) {
         let state = self.gsm_get_state();
         let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let tm = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
-        let next = {
-            let mut g = gsm.borrow_mut();
-            let mut t = tm.borrow_mut();
-            let evs = g.request_turn_mode_change(state, &mut t);
-            let _ = g.take_outbox();
-            let _ = t.take_outbox();
-            (!evs.is_empty()).then_some(t.get_turn_mode())
-        };
-        if let Some(mode) = next {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::TurnModeInfo {
-                turn_mode: mode.as_str().to_string(),
-            });
-        }
+        let modes = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
+        let mut gsm = gsm.borrow_mut();
+        gsm.request_turn_mode_change(state, &mut modes.borrow_mut());
+        let _ = gsm.take_outbox();
     }
 
     fn gsm_request_time_mode_change(&mut self) {
         let state = self.gsm_get_state();
         let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let mm = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
-        let next = {
-            let mut g = gsm.borrow_mut();
-            let mut m = mm.borrow_mut();
-            let evs = g.request_time_mode_change(state, &mut m);
-            let _ = g.take_outbox();
-            (!evs.is_empty()).then_some(m.time_mode)
-        };
-        if let Some(mode) = next {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::TimeModeInfo {
-                time_mode: mode.as_str().to_string(),
-            });
-        }
+        let modes = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
+        let mut gsm = gsm.borrow_mut();
+        gsm.request_time_mode_change(state, &mut modes.borrow_mut());
+        let _ = gsm.take_outbox();
     }
 
     fn gsm_set_name(&mut self, game_name: String) {
@@ -4254,7 +4125,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let Some(mode) = parse_axis_mode(axis_mode) {
                 if let Some(m) = manager(&bus, |w| w.mode_manager()) {
                     m.borrow_mut().set_axis_mode(mode);
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    drain(&bus, m.borrow().event_queue.borrow_mut().drain_tags());
                     calls.push("mode_manager::set_axis_mode");
                 }
             }
@@ -4263,7 +4134,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let Some(mode) = parse_function_mode(function_mode) {
                 if let Some(m) = manager(&bus, |w| w.mode_manager()) {
                     m.borrow_mut().set_function_mode(mode);
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    drain(&bus, m.borrow().event_queue.borrow_mut().drain_tags());
                     calls.push("mode_manager::set_function_mode");
                 }
             }
@@ -4272,7 +4143,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let Some(mode) = parse_time_mode(time_mode) {
                 if let Some(m) = manager(&bus, |w| w.mode_manager()) {
                     m.borrow_mut().set_time_mode(mode);
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    drain(&bus, m.borrow().event_queue.borrow_mut().drain_tags());
                     calls.push("mode_manager::set_time_mode");
                 }
             }

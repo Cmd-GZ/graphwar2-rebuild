@@ -116,6 +116,10 @@ def load_boundary_extra(path=BOUNDARY):
 #     pin_ok : ok = 落点就是该原版函数的实现 / wrong = 落点不是（假抬的落点）
 # ---------------------------------------------------------------------------
 MANUAL = {
+    "0x518530": ("keep", "ok",
+        "GraphwarModeManager::set_time_mode，0x49be4d 经 0x9bbfc8 调用。写 +0x18 后在 0x518569 发布 48。"
+        "Android 0x497e44 的 Location 同为 :113，六档原版调用见 turn_manager_oracle.py", "—"),
+
     # 原版各实例通过真实 ClassId 初始化与调用点交叉核验，调试库按实际泛型签名检查。
     "0x3aafa0": ("keep", "ok",
         "GraphwarNodes::get_node_by_name::<VBoxContainer> → 0x3ab990 → 0x448320，7 个原版调用点。见 graphwar_nodes_oracle.py", "—"),

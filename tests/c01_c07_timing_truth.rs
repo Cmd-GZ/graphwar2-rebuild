@@ -398,7 +398,7 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
         ..ManagerBytes::default()
     };
 
-    let mut turns = TurnManager::new();
+    let mut turns = TurnManager::default();
     turns.set_turn_mode(TurnMode::SimultaneousTurns);
     turns.set_turn(1, 10);
     turns.set_turn(2, 20);
@@ -488,15 +488,12 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
         ShotResult::EntityHit { entity_id: 30, .. }
     ));
 
-    // FunctionResults preserve get_current_turn_soldiers order (10 then 20).
-    assert!(matches!(
-        bits.shot_results[3],
-        ShotResult::FunctionResult { owner_id: 10, .. }
-    ));
-    assert!(matches!(
-        bits.shot_results[4],
-        ShotResult::FunctionResult { owner_id: 20, .. }
-    ));
+    // FunctionResults follow the turn table's bucket order, independently of hole/death order.
+    let shooters = turns.get_current_turn_soldiers();
+    assert_eq!(shooters.len(), 2);
+    for (result, sid) in bits.shot_results[3..].iter().zip(shooters) {
+        assert!(matches!(result, ShotResult::FunctionResult { owner_id, .. } if *owner_id == sid));
+    }
 }
 
 /// 7. C-07 FunctionHistoryRecorder subscribes strictly to tag 35 (`function_info_event`).

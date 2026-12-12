@@ -51,7 +51,7 @@ use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
-use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, Team, TurnMode};
+use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 use gw2_rebuild::obstacle_drawer::{
     ObstacleDrawerCore, ObstacleDrawerHost, IMAGE_BYTES, IMAGE_FORMAT_LA8,
 };
@@ -680,7 +680,7 @@ fn plane_draw_live_functions_comet_fade_axis_mode_and_disconnect_clear() {
     let mut func_mgr = functions.borrow_mut();
     let mut soldiers = SoldierTable::new();
     let mut colors = GraphwarColorManager::new();
-    let mut modes = GraphwarModeManager::new(
+    let mut modes = GraphwarModeManager::with_modes(
         AxisMode::EveryFive,
         FunctionMode::NormalFunction,
         TimeMode::Timer1m,
@@ -994,7 +994,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     let mut names = GraphwarNameManager::new();
     let mut colors = GraphwarColorManager::new();
     let mut soldiers = SoldierTable::new();
-    let mut turns = GraphwarTurnManager::new();
+    let mut turns = GraphwarTurnManager::default();
     let mut tick_handler = GraphwarTickHandler::new(0, 0);
     tick_handler.set_now(0, 0);
     tick_handler.sync_to_now();
@@ -1024,9 +1024,6 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     life.set_alive(301, true);
 
     turns.set_turn_mode(TurnMode::SimultaneousTurns);
-    turns.add_player(1, Team::One, vec![101]);
-    turns.add_player(2, Team::Two, vec![201]);
-    turns.add_player(3, Team::Two, vec![301]);
     turns.set_turn(1, 101);
     turns.set_turn(2, 201);
     turns.set_turn(3, 301);
@@ -1177,7 +1174,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
 
 #[test]
 fn axis_drawer_core_syncs_from_mode_manager_and_draws_exact_counts() {
-    let mut modes = GraphwarModeManager::new(
+    let mut modes = GraphwarModeManager::with_modes(
         AxisMode::NoAxis,
         FunctionMode::NormalFunction,
         TimeMode::Timer1m,
@@ -1312,7 +1309,7 @@ fn function_input_ready_submit_process_editable_gating_and_fx_button_sync() {
     let mut teams = GraphwarTeamManager::new();
     teams.add_to_team(1, GraphwarTeam::Team1);
     teams.add_to_team(2, GraphwarTeam::Team2);
-    let mut modes = GraphwarModeManager::new(
+    let mut modes = GraphwarModeManager::with_modes(
         AxisMode::EveryFive,
         FunctionMode::NormalFunction,
         TimeMode::Timer1m,
@@ -1324,10 +1321,8 @@ fn function_input_ready_submit_process_editable_gating_and_fx_button_sync() {
     func_mgr.set_function(10, "x+1", None);
     func_mgr.set_function(20, "cos(x)", None);
 
-    let mut turns = GraphwarTurnManager::new();
+    let mut turns = GraphwarTurnManager::default();
     turns.set_turn_mode(TurnMode::SequentialTurns);
-    turns.add_player(1, Team::One, vec![10]);
-    turns.add_player(2, Team::Two, vec![20]);
 
     // 场景 A：远端/AI 回合（士兵 20）=> 同步对方文本、editable=false、move_caret_end、deferred force_update_cb
     turns.set_turn(2, 20);

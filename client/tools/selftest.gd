@@ -1764,7 +1764,8 @@ func _test_play_screen() -> void:
 			"对局版式：Rust disable_replay_buttons 精确切换 5 个节点 (1,1,1,0,0)")
 		await _frames(1)
 
-	# 用键盘敲 sin(x)
+	# 用键盘敲 sin(x)，输入控件只在本地回合解锁。
+	var local_turn := await _wait_live_human_turn(native_root)
 	var input := play.find_child("GraphwarFunctionInput", true, false) as LineEdit
 	if input != null:
 		input.text = ""
@@ -1772,7 +1773,7 @@ func _test_play_screen() -> void:
 		_command(cmd)
 		await _frames(1)
 	_expect(input != null and input.is_class("GraphwarFunctionInput"), "有活体 Rust GraphwarFunctionInput")
-	_expect(input != null and input.text == "sin(x)", "键盘敲出 'sin(x)'（实际 '%s'）"
+	_expect(local_turn and input != null and input.text == "sin(x)", "本地回合用键盘敲出 'sin(x)'（实际 '%s'）"
 		% (input.text if input != null else "<null>"))
 
 	# 秒表：3 分钟档 ⇒ 开局读到 02:xx（由活体 Rust 嵌入式服务端 EndOfTurnInfo 驱动）
@@ -2663,10 +2664,11 @@ func _test_level_rules() -> void:
 	_expect(vs_ready and int(vs_snap.get("players", []).size()) == 2,
 		"③ 实时对战局就绪（state=%s players=%d）"
 			% [String(vs_snap.get("game_state", "")), Array(vs_snap.get("players", [])).size()])
-	_expect(bool(vs_snap.get("can_fire", false)), "③ 对战局首回合轮到人类可开火")
+	_expect(await _wait_live_human_turn(native_root), "③ 对战局轮到人类时可开火")
+	var prior_points := int(((native_root.call("live_state_snapshot") as Dictionary).get("event_counts", {}) as Dictionary).get("FunctionPoints", 0))
 	_expect(bool(native_root.call("live_fire_expression", "0")), "③ 对战局人类发射一炮")
 	var vs_fp := await _wait_until(
-		func(): return int(((native_root.call("live_state_snapshot") as Dictionary).get("event_counts", {}) as Dictionary).get("FunctionPoints", 0)) >= 1,
+		func(): return int(((native_root.call("live_state_snapshot") as Dictionary).get("event_counts", {}) as Dictionary).get("FunctionPoints", 0)) > prior_points,
 		180)
 	_expect(vs_fp, "③ 实时对战局服务端下发 FunctionPoints")
 
@@ -2794,6 +2796,16 @@ func _wait_until_ms(pred: Callable, timeout_ms: int = 10000) -> bool:
 			return true
 		await _frames(1)
 	return bool(pred.call())
+
+# 0x46f690 的开局旋转可能让 Bot 先出手。等待本地玩家可提交，再记录相对回合和事件数。
+func _wait_live_human_turn(native_root: Node) -> bool:
+	var ready := await _wait_until_ms(func():
+		var s: Dictionary = native_root.call("live_state_snapshot")
+		return String(s.get("game_state", "")) == "WaitingForFunctions" and bool(s.get("can_fire", false)),
+		30000)
+	if ready:
+		await _frames(1)
+	return ready
 
 func _wait_live_turn_complete(native_root: Node, prev_turn_count: int, timeout_ms: int = 10000) -> bool:
 	return await _wait_until_ms(func():
@@ -5127,19 +5139,16 @@ func _test_play_flow() -> void:
 	await _wait_until(func(): return String((native_root_pf.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "WaitingForFunctions", 120)
 	await _frames(2)
 	_close_all_popups()
+	var human_ready := await _wait_live_human_turn(native_root_pf)
 	var vs0: Dictionary = native_root_pf.call("live_state_snapshot")
+	var start_count := int(vs0.get("turn_count", 0))
 	var vs_miss := _pick_miss_expr(vs0, _live_active_shooter(vs0))
-	_expect(bool(native_root_pf.call("live_fire_expression", vs_miss)), "⑥ 人类发射一炮交出回合")
-	var bot_done := await _wait_until_ms(
-		func():
-			var s: Dictionary = native_root_pf.call("live_state_snapshot")
-			var st := String(s.get("game_state", ""))
-			return int(s.get("turn_count", 0)) >= 2 and (st == "WaitingForFunctions" or st == "EndingGame"),
-		18000)
+	_expect(human_ready and bool(native_root_pf.call("live_fire_expression", vs_miss)), "⑥ 人类发射一炮交出回合")
+	var bot_done := await _wait_live_turn_complete(native_root_pf, start_count + 1, 30000)
 	var after_ai: Dictionary = native_root_pf.call("live_state_snapshot")
-	_expect(bot_done and int(after_ai.get("turn_count", 0)) >= 2,
-		"⑥ Rust Bot 异步进化并自动开火完成第 2 回合（turns=%d state=%s）"
-			% [int(after_ai.get("turn_count", 0)), String(after_ai.get("game_state", ""))])
+	_expect(bot_done and int(after_ai.get("turn_count", 0)) == start_count + 2,
+		"⑥ Rust Bot 接手后自动开火，合计推进两回合（start=%d turns=%d state=%s）"
+			% [start_count, int(after_ai.get("turn_count", 0)), String(after_ai.get("game_state", ""))])
 
 	# ---------------- 收尾 ----------------
 	native_root_pf.call("live_disconnect")

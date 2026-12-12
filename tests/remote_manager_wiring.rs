@@ -270,7 +270,7 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
 
         let tm = container.borrow().get_module::<GraphwarTurnManager>().unwrap();
         assert_eq!(tm.borrow().get_turn_mode(), TurnMode::SimultaneousTurns);
-        assert_eq!(tm.borrow().current_player(), Some(229));
+        assert_eq!(tm.borrow().get_current_turn_players(), [229]);
         assert_eq!(tm.borrow().end_of_turn_payload(), (8400, 1));
     }
     let _ = host.event_queue().borrow_mut().drain_entries();

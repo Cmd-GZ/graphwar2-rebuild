@@ -43,7 +43,7 @@ use gw2_rebuild::graphwar_remote_event_handler::{
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager, TeamTable};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
-use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, Team as TurnTeam, TurnManager};
+use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnManager};
 use gw2_rebuild::server::RoomState;
 use gw2_rebuild::turnstate::GameState;
 
@@ -400,10 +400,9 @@ fn gsm_request_update_function_matches_three_platform_binary_truth() {
     let _ = soldiers.add_soldier(202, 101);
     let _ = soldiers.add_soldier(203, 102);
 
-    let mut turns = TurnManager::new();
+    let mut turns = TurnManager::default();
     turns.set_turn_mode(gw2_rebuild::graphwar_turn_manager::TurnMode::SimultaneousTurns);
-    turns.add_player(101, TurnTeam::One, vec![201, 202]);
-    turns.add_player(102, TurnTeam::Two, vec![203]);
+    turns.set_turn(101, 202);
     turns.set_turn(101, 201);
     turns.set_turn(102, 203);
 
@@ -733,6 +732,10 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             }),
         )
         .unwrap();
+    let soldiers = get_mod::<SoldierTable>(server.modules());
+    let candidates = soldiers.borrow().get_soldiers_from_owner(p1);
+    assert_eq!(candidates.len(), 3);
+
     server
         .dispatch_graphwar_event(
             10,
@@ -744,7 +747,9 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     // Clear the removed soldier from removed_entities (simulating server entity_removed subscription)
     // and remove from SoldierTable so setup_and_start_game gate stays clean.
     let removed_sid = server.gsm_bits_mut().removed_entities.pop().unwrap();
-    assert_eq!(removed_sid, 7);
+    assert_eq!(Some(&removed_sid), candidates.last());
+    assert!(soldiers.borrow_mut().handle_entity_removed_event(removed_sid).is_empty());
+    assert_eq!(soldiers.borrow().owner_of(removed_sid), None);
     server
         .dispatch_graphwar_event(
             10,
@@ -787,6 +792,9 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     {
         let pm = get_mod::<GraphwarPlayerManager>(server.modules());
         let _ = pm.borrow_mut().handle_entity_removed_event(11);
+        // Simulate the server-side EntityRemoved cascade for the temporary bot.
+        assert_eq!(soldiers.borrow_mut().handle_entity_removed_event(11).len(), 2);
+        assert!(soldiers.borrow().get_soldiers_from_owner(11).is_empty());
     }
 
     let lobby_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
@@ -802,20 +810,13 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     let (bot_conn, bot_player_id, bot_level) = bot_added.expect("BotAdded event must be emitted");
     assert_eq!((bot_conn, bot_level), (10, 3));
     assert_eq!(bot_player_id, 8);
-    assert!(lobby_events.contains(&QueuedEvent::EntityRemoved { entity_id: 7 }));
+    assert!(lobby_events.contains(&QueuedEvent::EntityRemoved { entity_id: removed_sid }));
     assert!(lobby_events.contains(&QueuedEvent::EntityRemoved { entity_id: 11 }));
-    assert_eq!(
-        get_mod::<SoldierTable>(server.modules())
-            .borrow()
-            .get_soldiers_from_owner(p2),
-        vec![5, 6]
-    );
-    assert_eq!(
-        get_mod::<SoldierTable>(server.modules())
-            .borrow()
-            .get_soldiers_from_owner(bot_player_id),
-        vec![9, 10]
-    );
+    for (pid, expected) in [(p2, [5, 6]), (bot_player_id, [9, 10])] {
+        let mut owned = soldiers.borrow().get_soldiers_from_owner(pid);
+        owned.sort_unstable();
+        assert_eq!(owned, expected);
+    }
     assert!(
         get_mod::<ComputerPlayers>(client1.modules())
             .borrow()
@@ -838,7 +839,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             10,
             GraphwarEvent::TimeModeChangeRequest(TimeModeChangeRequestEvent {}),
         )
-        .unwrap(); // Timer30s -> Timer1m
+        .unwrap(); // Timer1m -> Timer2m
     server
         .dispatch_graphwar_event(
             10,
@@ -969,13 +970,13 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     let start_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
     assert!(start_events.iter().any(|e| matches!(e, QueuedEvent::ClearObstacles)));
     assert!(start_events.iter().any(|e| matches!(e, QueuedEvent::AddObstacle { .. })));
-    assert!(start_events.iter().any(|e| matches!(e, QueuedEvent::PosInfo { entity_id: 2, .. })));
-    assert!(start_events.iter().any(|e| matches!(e, QueuedEvent::LifeInfo { entity_id: 2, alive: true })));
-    let expected_deadline = 500 + time_mode_turn_ticks(TimeMode::Timer1m).unwrap();
+    assert!(start_events.iter().any(|e| matches!(e, QueuedEvent::PosInfo { entity_id: 5, .. })));
+    assert!(start_events.iter().any(|e| matches!(e, QueuedEvent::LifeInfo { entity_id: 5, alive: true })));
+    let expected_deadline = 500 + time_mode_turn_ticks(TimeMode::Timer2m).unwrap();
     assert!(start_events.iter().any(|e| matches!(
         e,
         QueuedEvent::EndOfTurnInfo { end_of_turn_tick, time_mode }
-            if *end_of_turn_tick == expected_deadline && time_mode == "Timer1m"
+            if *end_of_turn_tick == expected_deadline && time_mode == "Timer2m"
     )));
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(client1.modules())
@@ -989,7 +990,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         get_mod::<GraphwarObstacleManager>(client1.modules()).borrow().data.lock().unwrap().cells
     );
     // Verify all soldiers are alive on both server and clients
-    for sid in [2u32, 3, 5, 6, 7, 9, 10] {
+    for sid in [2u32, 3, 5, 6, 7, 9, 10].into_iter().filter(|&sid| sid != removed_sid) {
         assert_eq!(
             get_mod::<LifeState>(server.modules()).borrow().status(sid),
             Some(Status::Alive)
@@ -1003,11 +1004,10 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     // Identify the active turn player & soldier
     let active_player = get_mod::<GraphwarTurnManager>(server.modules())
         .borrow()
-        .current_player()
-        .expect("start_game must set active turn player") as u32;
+        .get_current_turn_players()[0];
     let active_soldier = get_mod::<GraphwarTurnManager>(server.modules())
         .borrow()
-        .get_current_turn_soldiers()[0] as u32;
+        .get_current_turn_soldiers()[0];
     let active_conn = get_mod::<GraphwarPlayerManager>(server.modules())
         .borrow()
         .connection_of(active_player)
