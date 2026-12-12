@@ -25,7 +25,7 @@
    - 查找函数调用者时不能只看 `call rel32`：Rust 的 `dyn Trait`、闭包与 gdext 引擎 API 大量经 `.data.rel.ro` GOT 槽（`call *0x…(%rip)`）间接派发，必须结合 `.rela.dyn` 的 `R_X86_64_RELATIVE` 与 `tools/ptr_slots.py` 补查。
 2. **指令级模拟（unicorn oracle）**：
    - 将原版 `.so` 映射进 unicorn，hook `__rust_alloc`/`memcpy`/`getrandom` 等少量外部符号后直接调用原版纯函数（如解析 `0x4ed670`、求值 `0x4eb9d0`、采样 `0x3c2530`、光栅化 `0x3f11e0`）。
-   - **重要陷阱**：外部数学库调用（`log10`/`log`/`pow`）必须映射到系统 `libm`（如 `ctypes` 直调 `libm.so.6`），不可用 Python `math` 代替（Python 对 `log(0)` 抛异常转 `NaN` 曾导致早期错误结论，真实 libm 对 `±0` 返回 `-inf`）。另需注意 unicorn 软浮点在双 NaN 异号运算上与真硬件存在 7 槽符号位差异。
+   - **数学库导入**要同时对齐函数和 ELF 版本。`log(0)` 在 Python 中会抛异常，原版系统库返回 `-inf`。在本机 `log(-2.5)` 的 NaN 符号位还取决于 `GLIBC_2.2.5` 或默认版本。Unicorn 的双 NaN 差异与这个问题分开记录，见 §14。
 3. **活体运行时观测（frida 注入与真游戏 harness）**：
    - 适用于无法纯函数隔离的内部状态机（如回放时钟、掩膜生命周期、音效触发、AI 25 s 墙钟与 ChaCha 随机流）。
    - frida 下断地址为 `module_base + ELF_vaddr`。
@@ -38,8 +38,8 @@
 
 | 模块 / 能力 | 真值来源与规模 | 结论 |
 |---|---|---|
-| 函数解析器（`0x4ed670`） | 差分矩阵 7,106 例 + 真实回放语料去重 16,821 例（`fixtures/parse_matrix_truth.tsv`） | 7,106/7,106 与 16,821/16,821 token 串完全一致（逐位） |
-| 表达式求值器（`0x4eb9d0`） | `fixtures/eval.tsv` 70 例 + 矩阵 49,742 槽 + 语料 117,747 槽 | 除 7 个双 NaN 符号位（系 unicorn 软浮点与真硬件差异）外全部逐位一致 |
+| 函数解析器（`0x4ed670`） | `fixtures/parse_matrix_truth.tsv` 的 7,106 例构造矩阵，另以 `--real-all` 读取 16,821 条真实回放去重原文 | 两组词元均全部一致（逐位） |
+| 表达式求值器（`0x4eb9d0`） | `fixtures/eval.tsv` 70 例，矩阵 49,742 槽，语料 117,747 槽 | 直接运行 Linux x86-64 ELF 全部一致。Unicorn 在矩阵有 7 个 NaN 符号位差 |
 | `to_text`（`0x4ec160`） | 1,032 例对照 | 1,032/1,032 逐字符一致（逐位） |
 | 等弦长采样器（`0x3c2530`） | `fixtures/path.tsv` 224 条（Normal/ODE × flip 全组合）+ 上游 2,552 条点序列 | 游戏可达参数域内逐点逐位一致；域外退化组合（`step=49.99` 贴边奇点）有 1 例已知差异 |
 | 障碍光栅化与点测（`0x3f11e0`/`0x3f15b0`） | unicorn 直调 + 300 随机点 + 15 组装配模拟 | 掩膜逐字节一致，命中序号全一致（逐位） |
@@ -229,3 +229,14 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" "$G
 cargo test --offline --test turn_manager_truth --test graphwar_soldier_manager
 cargo test --offline --test gsm_c2s_e2e_truth --test c01_c07_timing_truth
 ```
+
+## 14. 公式分词、中缀改写与递归求值
+
+`tools/math_function_oracle.py --check` 在 Linux 与 Android 两份原版 ELF 中，从 `MathFunction::new` 同时记录每次片段调用的输入、返回值、转换器入口和最终前缀。再直接调用片段构造与递归求值。两份原版先交叉比对，随后和 `fixtures/math_function_truth.jsonl` 对比。
+
+- **[逐位]** 77 字节正则、42 个直接片段、81 条完整输入（覆盖可达原始 tag 的 361 种相邻组合），逐项比较 tag 与常量的 f64 位。算子的未初始化字节不计入。
+- **[逐位 / 观测]** 26 组求值游标，包括从子树中间开始、缺操作数、越过结尾。4 组非法括号停止在 panic 调用前，核对游标和指令分支，未对拍展开栈与错误文本。
+- **[推断 / 未知]** `0x4eb920` 与 `0x4eb9d0` 的跳表采用相同的常量算子语义，复原代码共用 `evaluate_token`。无法凭内联指令确定原始参数列表和 regex 的补丁版本。两处 Ghidra 切分仍按 `na:ghidra-split` 处理。
+- 复跑原版与 Rust 的命令、括号和补零例子见 [03-function-language.md](03-function-language.md) §3 与 §7。
+
+**[逐位]** 本机 CPU 直调由 `.reference/venv/bin/python tools/math_function_native.py --check` 复跑，7,106 个构造式和 16,821 条真实语料的词元、常量与 167,489 个求值结果无差异。`eval_oracle.py` 解析原版 `GLIBC_2.2.5` 导入后重新运行上游 Unicorn，`parse_matrix_truth.tsv` 中 108 行共 177 处修正，仅涉及 NaN 的符号。`--check-original` 用原版输出逐字节核验整份 TSV，`--check-truth` 另报 7 个已定位的模拟器差异。明细见 [03-function-language.md](03-function-language.md) §7.2。

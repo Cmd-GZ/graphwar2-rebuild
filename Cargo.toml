@@ -15,7 +15,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = []
 # 用**官方 gdext**（`godot` crate）替代手写的 GDExtension 绑定层。
-# 默认关闭：关闭时本 crate 只有 serde/serde_json/chrono 三个**原版也在用**的依赖（见下方 [dependencies]）。
+# 默认构建的直接依赖为 serde、serde_json、chrono 和 regex。
 # 打开后 `src/_scaffold/gdext_mod.rs` 用 gdext 重新注册 `GW2Rebuild` 与 `AxisDrawer`；
 # 两份入口都导出 `gdext_rust_init`，所以手写的 `src/_scaffold/gdext.rs` 在
 # `_scaffold/mod.rs` 里被 `#[cfg(not(feature = "gdext-bindings"))]` 关掉。
@@ -30,6 +30,9 @@ gdext-bindings = ["dep:godot", "dep:rand"]
 #   · 崩溃报告与回放时间戳用 chrono 的默认 Display（`docs/06` §154 / §165）
 # ⇒ 不引入这三个 crate 就等于还原一个**行为不同**的实现，违反 `AGENTS.md` §0 的"源码级还原"标准。
 # 依赖已抓进 `.reference/cargo-home` 缓存 ⇒ `--offline` 构建/测试仍然可用（见 `docs/18`）。
+# MathFunction::new (Linux 0x4ed884..0x4ed898) 编译 77 B 正则后取不重叠匹配。
+# 沿用锁文件中的本地版本，原版具体 patch 版本不由此推定。
+regex = "1"
 chrono = "0.4.45"
 serde = { version = "1.0.229", features = ["derive"] }
 # `float_roundtrip`：**必须开**。本轮实测（`docs/06` §169.4）：不开时

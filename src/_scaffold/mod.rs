@@ -1,11 +1,9 @@
 //! **不是原版的东西**：我们的桥接层 / 工具层 / 装配层。
 //!
-//! 原版 `libgraphwarrust.so` 里的 `src/` 只有 **58 个 `graphwar_*.rs` + 12 个
-//! 非 `graphwar_` 前缀的游戏模块**（名单见 `docs/coverage-matrix.tsv`）。这个目录里的
-//! 文件**在原版里没有对应物**，它们是：
+//! Android 符号表归属 82 个模块（66 个 scope=graphwar，16 个 scope=other）。
+//! 本目录的自建层包括以下几类。
 //!
-//! * 我们要把复原出来的算法接进 Godot / C / 客户端所必需的**外壳**
-//!   （`gdext.rs` / `gdext_class.rs` / `capi.rs` / `api.rs`）；
+//! * 与 Godot / C / 客户端和原版依赖连接的接口（`gdext.rs`、`capi.rs`、`elf_math.rs` 等）。
 //! * 我们为了**验证**而写的工具（`replaydiff.rs` / `diffconv.rs` / `ai_explain.rs`）；
 //! * 原版用**第三方 crate** 做、不是游戏模块的替代实现（`rng.rs` = `rand_chacha`，
 //!   `replay_inflate.rs` = `flate2`）；
@@ -16,10 +14,7 @@
 //!
 //! 反过来，**这个目录之外**的每个文件都必须能指到原版模块：
 //!
-//! * `graphwar_*.rs`：58 个原版模块之一（一对一见 `docs/02-module-map.md` §17.1）；
-//! * `math_function.rs` / `entity_drawer.rs`：12 个非 `graphwar_` 游戏模块之一（§17.2）；
-//! * `events.rs` / `game.rs` / `plane.rs` / `server.rs` / `turnstate.rs`：**混装**了
-//!   多个原版模块、暂未拆（登记在 §17.4）；
+//! * 原版模块与暂时混装的文件见 `docs/02-module-map.md` 和 `docs/coverage-matrix.tsv`。
 //! * `lib.rs`：crate 根。
 //!
 //! 每个文件"做什么、凭什么"的完整清单见 `README.md`（同目录）。
@@ -27,6 +22,7 @@
 pub mod ai_explain;
 pub mod api;
 pub mod history_probe;
+pub(crate) mod elf_math;
 pub mod obstacle_probe;
 pub mod player_config_file;
 // ⚠️ **这不是原版的东西**：原版 Windows 构建把 x87 的 `exp`/`log`/`pow` 静态链进 DLL
@@ -34,11 +30,10 @@ pub mod player_config_file;
 // `math/x86/*.def.h` 的 Rust/x87 内联汇编移植，用来让数值本机逐位对上原版。
 // 文件头保留完整的 ZPL-2.1 正文 + 修改声明（那是正当的第三方声明，与仓库 `UNLICENSED`
 // 不冲突：它只覆盖这个**移植文件**本身，不覆盖任何复原出来的原版模块）。
-// 逐位真值见 PR #1 的 `fixtures/windows_math_truth.tsv`（本分支未收该夹具）。
+// 逐位真值见 PR #1 的 `fixtures/windows_math_truth.tsv`。
 pub(crate) mod windows_math;
 // `humm.wav` 的 RIFF/PCM 解析 + 归一化（T58）：原版这一步是第三方 **hound**
-// （`0x50a080` @`0x4bf6c3`）+ 归一化 `32767.0f`（`0x4c08f6`）。本 crate 零依赖，
-// 所以这里是 hound 的最小等价物：只收 PCM 16-bit 单声道，其余显式报错。
+// （`0x50a080` @`0x4bf6c3`）+ 归一化 `32767.0f`（`0x4c08f6`）。这里复现 hound 所需子集：只收 PCM 16-bit 单声道，其余显式报错。
 // 纯逻辑、无 gdext ⇒ `cargo test` 直接测（文件末尾有 6 条）。
 pub mod audio_wav;
 pub mod axis_drawer_class;

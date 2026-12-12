@@ -11,9 +11,9 @@
 
 从 `tools/posy_unicorn.py` 与 `analysis/emu.py` 抄来的、**必须照抄**的坑（照抄才可比）：
   1. **libm 必须与 x86 那一路用同一份**。`analysis/gwemu.py` 默认把 `sin/cos/exp/ln…`
-     映射到 python `math`；而 `tools/gen_fixtures.py::install_libm()` 已经证明必须换成
+     映射到 python `math`；而 `tools/eval_oracle.py::load_oracle()` 已经证明必须换成
      **真 glibc `libm.so.6`**（§30：python 对定义域外入参抛异常，真 libm 返回值）。
-     本模块两路都用 `install_libm()` 同一份实现 —— 因此"逐位相同"只证明**代码路径与
+     跨架构对照默认两路都用 `libm()` 同一份实现 —— 因此"逐位相同"只证明**代码路径与
      算术相同**，不证明 bionic 的 libm 与 glibc 的 libm 相同（后者的边界见
      `docs/19-android.md` §7）。`libm_sensitivity()` 专门量这条的**影响面**。
   2. arm64 的**结构体返回走 `x8`（indirect result register）**，不是"隐藏第一个参数"；
@@ -64,7 +64,7 @@ _MATH_NAMES = ('sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tan
 
 
 def libm():
-    """真 glibc libm（与 tools/gen_fixtures.py::install_libm 同一份）。
+    """跨架构控制实验共用宿主 glibc 默认入口。Linux 独立真值另按 ELF 符号版本解析。
 
     定义域外**返回值**而不是抛异常 —— 直接决定 `ln(0)`、`exp(1000)` 这类边界的位数，
     所以两路必须共用。
@@ -200,12 +200,14 @@ class X86:
     ⇒ x86 这一路不是新写的模拟器，"我方既有证据"与"本轮对拍"用的是同一个执行体。
     """
 
-    def __init__(self, so=SO_LINUX):
+    def __init__(self, so=SO_LINUX, libm_impl=None):
         if ANALYSIS not in sys.path:
             sys.path.insert(0, ANALYSIS)
         import emu as _emu
         _emu.SO = so
-        _emu.MATH.update(libm())
+        # Controlled cross-arch studies share libm() on both sides. A Linux
+        # oracle can opt in to the game's actual versioned symbols instead.
+        _emu.MATH.update(libm_impl or libm())
         # 记录"这次调用摸过哪些 libm 符号"（判这一条结论是否受 libm 影响）
         self.libm_calls = []
         for nm in list(_emu.MATH):

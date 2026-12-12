@@ -597,18 +597,18 @@
 ## 30. 最后一批杂项小模块：11 个"至今没定性的东西"逐条结案
 
 - **结论**：`polish_notation_converter` 是**活代码**，而且是**解析器的后半段**：算法是"递归找这一层的根"，**不是** shunting-yard；原版正则 **77 字节**在 arm64 `0x19dcb4` 与 x86 `0x1c4347` **逐字节相同**。
-- **结论**：token 表（判别值）：`x`=0 / `y`=1 / `y'`=2 / `sqrt`=9 / `ln`=11 / `n`=`CONST(π)`（`0x3c10cc`，`ldr d0` = `0x400921fb54442d18`）/ `e`=`CONST(e)`（`0x3c1058`，`0x4005bf0a8b145769`）/ `(`=18 / `)`=19 / **`ˆ`(U+02C6)=8**（**这条以前没有任何文档记过**）。
+- **结论**：token 表（判别值）：`x`=0 / `y`=1 / `y'`=2 / `sqrt`=9 / `ln`=11 / `n`=`CONST(π)`（`0x3c10cc`，`ldr d0` = `0x400921fb54442d18`）/ `e`=`CONST(e)`（`0x3c1058`，`0x4005bf0a8b145769`）/ `(`=18 / `)`=19 / **`ˆ`(U+02C6)=8**（仅单独的片段构造函数，完整公式的正则跳过它）。
 - **结论**：`function_token` = 那个 16 字节 token + 一张字符串表；`graphwar_crash_reporter` = 崩溃日志的**上报端**；`backtracer` = panic 钩子 → 崩溃日志落盘；`graphwar_event_queue` = **全游戏的发件箱**（不是 manager）；`graphwar_mode_manager` = **3 套模式，不是 4 套**。
-- **证据**：x86 入口 `0x4f5450`（`src/polish_notation_converter.rs:36:52` / `116:55` 两个锚，逐位）；调用点 `0x4edd1f`（在 `MathFunction::new 0x4ed670` 内）与两个自递归点 `0x4f56b3`/`0x4f5721`；arm64 同构 `PolishNotationConverter::reorder_recursive 0x44db78` ← `MathFunction::new 0x446c4c`+`0x28c`；`str::replace("pi","n")`（`0x19dcaf` len=2 → `0x19dcb1` len=1）。
+- **证据**：x86 入口 `0x4f5450`（`src/polish_notation_converter.rs:36:52` / `116:55` 两个锚，逐位）；调用点 `0x4edd1f`（在 `MathFunction::new 0x4ed670` 内）与两个自递归点 `0x4f56b3`/`0x4f5721`；arm64 同构 `PolishNotationConverter::reorder_recursive 0x44db78` ← `MathFunction::new 0x446c4c`+`0x568`；`str::replace("pi","n")`（`0x19dcaf` len=2 → `0x19dcb1` len=1）。
 - **档位**：逐位（正则、token 表、结构体布局；两架构一致但 `repr(Rust)` 被重排过）/ 观测（模块职责）。
 
 ### 30.1 `polish_notation_converter` —— 活代码，是解析器的后半段
 
-- 正则 77 字节 `0x1c4347`（x86）= `0x19dcb4`（arm64）逐字节相同；结构体布局逐位（`repr(Rust)` 重排过，两架构一致）；`reorder_recursive` 算法 = 递归找本层根。
+- **[逐位]** 正则 77 字节 `0x1c4347`（x86）与 `0x19dcb4`（arm64）逐字节一致。`MathFunction::new` 改写负号和隐式乘法，传入两个 Vec 组成的转换器。双平台调用点为 `0x4edd1f` 和 `0x4471b4`，见 [03-function-language.md](03-function-language.md) §3。
 
 ### 30.2 `function_token` —— 16 字节 token + 一张字符串表
 
-- token 是 16 字节；字符串表按判别值索引（见上一节的 token 表）。
+- **[逐位]** `FunctionToken::new` 见 `0x4eda69 → [0x9bac20] → 0x47fd60` 和 `0x446ed8 → 0x3c0da0`。片段构造结果为 16 字节，只有常量含有效负载。`tools/math_function_oracle.py` 对照 42 个独立片段与完整公式中匹配到的片段。
 
 ### 30.3 `graphwar_crash_reporter` —— 崩溃日志的上报端
 

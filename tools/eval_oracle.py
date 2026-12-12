@@ -54,11 +54,23 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUB = os.path.dirname(HERE)
 
-ENV_EMU = os.environ.get("EMU", "/home/CG/Myprojects/graphwar2-rebuild/.reference/analysis-repo")
-ENV_SO = os.environ.get(
-    "SO", "/home/CG/Myprojects/graphwar2-rebuild/.reference/steam/2026-08-28/libgraphwarrust.so"
-)
+ENV_EMU = os.environ.get("EMU", os.path.join(SUB, ".reference/analysis-repo"))
+ENV_SO = os.environ.get("SO", os.path.join(SUB, ".reference/upstream/libgraphwarrust.so"))
 
+
+def linux_math_symbol(libm, name, arity=1):
+    """Resolve the ABI that the Linux game requests, not the build host's default."""
+    import ctypes as c
+
+    # objdump -T libgraphwarrust.so: all evaluator imports use GLIBC_2.2.5.
+    # A plain libm.log resolves log@@GLIBC_2.29, which flips ln(-2.5)'s NaN.
+    dlvsym = c.CDLL("libdl.so.2").dlvsym
+    dlvsym.argtypes = (c.c_void_p, c.c_char_p, c.c_char_p)
+    dlvsym.restype = c.c_void_p
+    address = dlvsym(libm._handle, name.encode(), b"GLIBC_2.2.5")
+    if not address:
+        raise RuntimeError(f"missing {name}@GLIBC_2.2.5 in the host libm")
+    return c.CFUNCTYPE(c.c_double, *([c.c_double] * arity))(address)
 
 def load_oracle():
     """导入上游 `analysis/emu.py` + `gwemu.py`，并把数学导入换成真 libm。"""
@@ -75,13 +87,8 @@ def load_oracle():
     import ctypes
 
     libm = ctypes.CDLL("libm.so.6", use_errno=True)
-    for name in list(emu.MATH):
-        fn = getattr(libm, name, None)
-        if fn is None:
-            continue
-        fn.restype = ctypes.c_double
-        fn.argtypes = [ctypes.c_double]
-        emu.MATH[name] = (lambda f: (lambda v: f(ctypes.c_double(v))))(fn)
+    for name in ("sin", "cos", "tan", "log10", "log", "exp", "sqrt"):
+        emu.MATH[name] = linux_math_symbol(libm, name)
 
     # ---- `pow` 也要换成真 libm（2026-11-08，`dispatch/52` 差分矩阵）----
     #
@@ -95,9 +102,7 @@ def load_oracle():
     # 换法：拦 `_do_import`，只劫 `pow` 这一条导入，其余原样交回上游实现。
     # ⚠️ 劫持分支必须**自己做上游那段收尾**（弹返回地址进 RSP/RIP），
     # 否则 emulator 会继续在导入桩上执行 —— 表现为 `UncError: Unhandled CPU exception`。
-    libm_pow = libm.pow
-    libm_pow.restype = ctypes.c_double
-    libm_pow.argtypes = [ctypes.c_double, ctypes.c_double]
+    libm_pow = linux_math_symbol(libm, "pow", 2)
     _orig_do_import = emu.Emu._do_import
 
     def _do_import(self, address):
@@ -115,6 +120,7 @@ def load_oracle():
         return _orig_do_import(self, address)
 
     emu.Emu._do_import = _do_import
+    emu.SO = ENV_SO
     return Gw
 
 

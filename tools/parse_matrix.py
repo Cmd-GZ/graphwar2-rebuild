@@ -26,6 +26,7 @@ $PY tools/parse_matrix.py --gen                    # 写 fixtures/parse_matrix.j
 $PY tools/parse_matrix.py --run --jobs 16          # 并行跑真二进制（写工作目录分片）
 $PY tools/parse_matrix.py --ours                   # cargo 跑 examples/parse_matrix.rs
 $PY tools/parse_matrix.py --compare                # 比对 + 写 fixtures/parse_matrix_truth.tsv
+$PY tools/parse_matrix.py --check-original         # 比对 --run 的完整输出和入库字节，不改写
 $PY tools/parse_matrix.py --all --jobs 16          # 上面四步
 $PY tools/parse_matrix.py --selftest               # **正对照**：故意注入已知错误，验证能抓到
 $PY tools/parse_matrix.py --speed --cases 240      # 串行 vs 并行加速比
@@ -41,13 +42,14 @@ unicorn 是**单核**活，每条式子独立 ⇒ 按条分片、**每进程一�
 
 * `fixtures/parse_matrix.jsonl` —— 矩阵本体（`{id, cat, text}`，一行一条；`cat` 是形状分类）；
 * `fixtures/parse_matrix_truth.tsv` —— **真二进制**的答案（`id / cat / text / tokens / eval 位串`），
-  供以后回归：只要重跑 `--ours` 再 `--compare` 就能知道有没有退。
+  供以后回归：重跑 `--ours --check-truth` 检查回归。`--compare` 会写入真值。
 """
 
 import argparse
 import collections
 import glob
 import gzip
+import io
 import json
 import os
 import random
@@ -61,6 +63,10 @@ ROOT = os.path.dirname(HERE)                       # 仓库根
 MATRIX_PATH = os.path.join(ROOT, "fixtures", "parse_matrix.jsonl")
 TRUTH_PATH = os.path.join(ROOT, "fixtures", "parse_matrix_truth.tsv")
 WORK = os.environ.get("GW2_MX_WORK", os.path.join(ROOT, ".agent-work", "parse-matrix"))
+
+# Only these evaluated pairs differed when rerun on x86-64 hardware.
+# Any other changed NaN payload, sign or matrix coordinate is a regression.
+NAN_SIGN_SLOTS = {(2517, 6)} | {(4372, k) for k in range(6)}
 
 SEED = 52
 
@@ -604,8 +610,8 @@ def dec_tokens(s):
     return out
 
 
-def write_truth(matrix, real):
-    with open(TRUTH_PATH, "w", encoding="utf-8") as f:
+def truth_bytes(matrix, real):
+    with io.StringIO() as f:
         f.write("# 真二进制 0x4ed670（解析）/ 0x4eb9d0（求值）的答案；生成器 tools/parse_matrix.py\n")
         f.write("# 列：id \t cat \t tokens \t eval_bits（7 组 (x,y,dy)，顺序见 tools/parse_matrix.py 的 XY）\n")
         f.write("# tokens 编码：每个 token = 1 个 tag 字符（0-9 / a-j，见 TAG_CH）；tag 'h'(=17 CONST)\n")
@@ -618,6 +624,12 @@ def write_truth(matrix, real):
                 continue
             f.write("%d\t%s\t%s\t%s\n" % (c["id"], c["cat"], enc_tokens(r["tok"]),
                                             ",".join(r["ev"])))
+        return f.getvalue().encode()
+
+
+def write_truth(matrix, real):
+    with open(TRUTH_PATH, "wb") as f:
+        f.write(truth_bytes(matrix, real))
     print("写入 %s（%d 条）" % (TRUTH_PATH, len(matrix)))
 
 
@@ -668,8 +680,17 @@ def check_truth(matrix, ours):
             stat["const"] += 1
             bad.append((i, c["cat"], c["text"], "const", "", ""))
             continue
-        diff_ev = [k for k, (a, b) in enumerate(zip(t["ev"], o["ev"])) if a != b
-                   and not (is_nan_bits(a) and is_nan_bits(b))]
+        if len(t["ev"]) != len(XY) or len(o["ev"]) != len(XY):
+            stat["eval_length"] += 1
+            continue
+        diff_ev = []
+        for k, (a, b) in enumerate(zip(t["ev"], o["ev"])):
+            if a == b:
+                continue
+            if (i, k) in NAN_SIGN_SLOTS and (a, b) == ("7ff8000000000000", "fff8000000000000"):
+                stat["known_nan_sign"] += 1
+            else:
+                diff_ev.append(k)
         if diff_ev:
             stat["eval"] += 1
             bad.append((i, c["cat"], c["text"], "eval", str(diff_ev), ""))
@@ -678,7 +699,7 @@ def check_truth(matrix, ours):
     print("回归闸（读 %s）：%s" % (os.path.basename(TRUTH_PATH), dict(stat)))
     for row in bad[:20]:
         print("  ! %s" % (row,))
-    return len(bad) == 0
+    return bool(matrix) and stat["ok"] == len(matrix)
 
 
 def esc(s):
@@ -752,6 +773,8 @@ def main():
     ap.add_argument("--run", action="store_true", help="并行跑真二进制（unicorn）")
     ap.add_argument("--ours", action="store_true", help="跑我方一侧（cargo example）")
     ap.add_argument("--compare", action="store_true", help="比对并写真值夹具")
+    ap.add_argument("--check-original", action="store_true",
+                    help="将完整 --run 的原版输出与入库 TSV 逐字节比较，不写真值")
     ap.add_argument("--check-truth", action="store_true",
                     help="拿入库的真值夹具比对我方一侧（**不需要 unicorn**，回归用）")
     ap.add_argument("--all", action="store_true", help="gen + run + ours + compare")
@@ -762,6 +785,9 @@ def main():
     ap.add_argument("--cases", type=int, default=240, help="--speed 的子集大小")
     ap.add_argument("--limit", type=int, default=0, help="只跑前 N 条（调试用）")
     args = ap.parse_args()
+    if args.check_original and (args.limit or args.all or args.compare or args.selftest
+                                or args.real_all or args.gen or args.speed):
+        ap.error("--check-original requires a full matrix and cannot rewrite fixtures")
     setup_env()
     os.makedirs(WORK, exist_ok=True)
     real_path = os.path.join(WORK, "real.json")
@@ -780,6 +806,8 @@ def main():
     if args.real_all:
         texts = load_real_texts()
         matrix = [{"id": i, "cat": "real_all", "text": t} for i, t in enumerate(texts)]
+        if not matrix:
+            raise SystemExit("未读取到真实回放公式")
         print("全量真语料 %d 条（去重）" % len(matrix))
         real, dt = run_real(matrix, args.jobs, tag="realall")
         print("真二进制跑完：%d 条 / %.1fs（%.0f 条/s 总吞吐）" % (len(real), dt, len(real) / dt))
@@ -792,6 +820,8 @@ def main():
                 for row in bad:
                     f.write("\t".join(str(x) for x in row) + "\n")
             print("不一致明细 → %s" % os.path.join(WORK, "realall_bad.tsv"))
+        if stat["ok"] != len(matrix) or stat["nan_payload"]:
+            raise SystemExit("真实回放词元或求值存在差异")
         return
 
     if args.speed:
@@ -827,6 +857,17 @@ def main():
             matrix = matrix[:args.limit]
         ours, dt = run_ours(matrix, ours_path)
         print("我方一侧：%d 条 / %.1fs" % (len(ours), dt))
+
+    if args.check_original:
+        matrix = load_matrix()
+        with open(real_path, encoding="utf-8") as f:
+            real = {int(k): v for k, v in json.load(f).items()}
+        if set(real) != {row["id"] for row in matrix} or any("err" in r for r in real.values()):
+            raise SystemExit("原版矩阵不完整")
+        with open(TRUTH_PATH, "rb") as f:
+            if truth_bytes(matrix, real) != f.read():
+                raise SystemExit("原版矩阵与入库真值不一致")
+        print("原版矩阵 %d 条与入库真值逐字节一致" % len(matrix))
 
     if args.check_truth:
         matrix = load_matrix()

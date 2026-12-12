@@ -77,11 +77,14 @@ def fx(name, kind, bucket, why):
 # === A. 测试/客户端**直接读它当期望值**的夹具（类型 expect） ===========================
 # 判据：grep -rn 'fixtures/' tests/ src/ client/tools/ 命中的那些文件
 fx("eval.tsv", "expect", "G-binary",
-   "tools/gen_fixtures.py:56-64,136-143 用 analysis/gwemu.py(unicorn) 直接 call 0x4eb9d0 读回 f64 位模式")
+   "tools/gen_fixtures.py gen_eval 用 analysis/gwemu.py(unicorn) 直接 call 0x4eb9d0 读回 f64 位模式")
 fx("path.tsv", "expect", "G-binary",
-   "tools/gen_fixtures.py:170-181 用 unicorn call 0x3c2530 读回点数组")
+   "tools/gen_fixtures.py gen_path 用 unicorn call 0x3c2530 读回点数组")
+fx("math_function_truth.jsonl", "expect", "G-binary",
+   "tools/math_function_oracle.py 直调 Linux / Android 的片段构造、解析、中缀转换与求值游标")
+
 fx("parse.tsv", "expect", "G-binary",
-   "tools/gen_fixtures.py:104-109 用 analysis/graphwar_curve.py::parse_function；该参照实现对二进制做过 90 例对拍（间接）")
+   "tools/gen_fixtures.py gen_parse 通过 eval_oracle.call_parse 直调原版 0x4ed670")
 fx("to_text.tsv", "expect", "G-binary",
    "tools/gen_to_text_fixture.py 头注释：unicorn 直接 call 0x4ec160 读回 String")
 fx("to_text_roundtrip.tsv", "expect", "G-binary", "同上：两代文本都取自真二进制 0x4ec160")
@@ -546,7 +549,7 @@ def controls():
     """正/负对照：3 个我确定是 G-binary 的 + 2 个我确定是 S-self 的，判法必须全判对。
 
     判据都不是"看起来像"：
-      * path.tsv        —— tools/gen_fixtures.py:170-181 里 `g.call_path(...)` 是 unicorn 直调 0x3c2530；
+      * path.tsv        —— tools/gen_fixtures.py 的 gen_path 里 `g.call_path(...)` 是 unicorn 直调 0x3c2530；
       * protocol.jsonl  —— tools/capture_net.js 在真实对局进程里 hook libc socket 收下来的字节；
       * tests/parse_stray_paren.rs —— 文件头明写『真值来自真二进制 0x4ed670，不是我们自己的模型』；
       * tests/diffconv_parity.rs   —— 文件头明写比的是"我方收敛层 vs 我方内核"两条路径；
@@ -559,7 +562,7 @@ def controls():
     rows = [L.split("\t") for L in open(p, encoding="utf-8").read().split("\n") if L.strip()]
     idx = {r[1]: r for r in rows[1:]}
     cases = [
-        ("fixtures/path.tsv", "G-binary", "unicorn 直调 0x3c2530（gen_fixtures.py:176）"),
+        ("fixtures/path.tsv", "G-binary", "unicorn 直调 0x3c2530（gen_fixtures.py gen_path）"),
         ("fixtures/protocol.jsonl", "G-binary", "真实抓包字节（capture_net.js）"),
         ("tests/parse_stray_paren.rs", "G-binary", "文件头：真值来自真二进制 0x4ed670"),
         ("tests/diffconv_parity.rs", "S-self", "我方收敛层 vs 我方内核"),

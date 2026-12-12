@@ -1,74 +1,11 @@
-//! 原版 `src/polish_notation_converter.rs` —— **中缀 → 波兰（前缀）那一趟**。
+//! 原版 `PolishNotationConverter::reorder_recursive`（Linux `0x4f5450`，Android `0x44db78`）。
+//! [`crate::math_function::MathFunction::new`] 在 `0x4edd1f` / `0x4471b4` 对非空中缀向量调用。
+//! 输入在 +0，输出在 +24。进入这里时乘号和一元负号已经由上一阶段写入。
 //!
-//! ## 这个模块不是死代码（2026-11-07 结案，`docs/16-client.md` §30.1）
-//!
-//! 唯一带符号的函数是 `PolishNotationConverter::reorder_recursive`
-//! （x86-64 目标 `0x4f5450`，arm64 2.0.60 `0x44db78`，324 字节）。它有**两个**调用点，
-//! 都在 `MathFunction::new`（x86 `0x4f5450` ← `0x4edd1f`；arm64 `0x4471b4`）：
-//!
-//! ```text
-//! x86 0x4edcc9  movaps 0x110(%rsp),%xmm0     ; 输入 Vec<FunctionToken> {cap,ptr,len}
-//!      0x4edce9  movq $0x0, 0xa8(%rsp)       ; 输出 Vec::new()（cap=0）
-//!      0x4edcf5  movq $0x8, 0xb0(%rsp)       ;              dangling ptr = 8（16 字节对齐）
-//!      0x4edd01  movq $0x0, 0xb8(%rsp)       ;              len=0
-//!      0x4edd0d  test %rdx,%rdx ; je 跳过    ; —— len == 0 就不 call（Rd 空）
-//!      0x4edd12  dec %rdx                    ; end = len-1
-//!      0x4edd15  lea 0x90(%rsp),%rdi         ; &converter
-//!      0x4edd1d  xor %esi,%esi               ; start = 0
-//!      0x4edd1f  call 0x4f5450
-//! ```
-//!
-//! ⇒ **"`MathFunction::new` 自己就做分词"这句话只对了一半**（`docs/03-function-language.md` §13）：
-//! 它确实自己**分词**（正则 + `FunctionToken::new`），但**括号与优先级完全不在它那里**——
-//! 分词产物是**中缀**的（含 tag 18 `(` / 19 `)` 两个 token），
-//! 变成前缀靠的就是本模块。⇒ 不是死代码，是解析器的**后半段**，删掉它 `sin(x)^2` 的语义就没了。
-//!
-//! ## 结构体布局（逐指令读出，arm64/x86 一致）
-//!
-//! 原版字段顺序被 rustc 重排过（`repr(Rust)`），内存里是 `Vec` 的 `(cap, ptr, len)`：
-//!
-//! | 偏移 | 字段 |
-//! |---|---|
-//! | `+0x00` | `input : Vec<FunctionToken>` 的 **cap** |
-//! | `+0x08` | `input : Vec<FunctionToken>` 的 **ptr**（`0x8(%rdi)`，扫描主指针） |
-//! | `+0x10` | `input : Vec<FunctionToken>` 的 **len**（越界 panic 用，锚 `36:52`） |
-//! | `+0x18` | `output: Vec<FunctionToken>` 的 **cap**（`0x18(%rdi)`，push 前比较） |
-//! | `+0x20` | `output: Vec<FunctionToken>` 的 **ptr**（`0x20(%rdi)`） |
-//! | `+0x28` | `output: Vec<FunctionToken>` 的 **len**（`0x28(%rdi)`，每 push 一次 +1） |
-//!
-//! 本 crate 直接用两个 `Vec` 表达，不模拟字段重排（重排是**布局**细节，
-//! 语义还原不需要；要逐字节对拍布局时再看上表）。
-//!
-//! ## 算法：**递归地找"这一层的根"**
-//!
-//! 不是 shunting-yard（那需要一个操作符栈）。原版是"**递归切分**"：
-//!
-//! 1. 在 `[start, end]`（**闭区间**，`end = len-1`）里扫一遍，用 `depth` 数括号
-//!    （tag 18 `+1`、19 `-1`，见 [`crate::Function::LeftBracket`] / [`crate::Function::RightBracket`]）；
-//! 2. 只在**最浅一层**（`depth` 最小）的 token 里挑**优先级数值最大**的那个——
-//!    数值大 = 结合最松 = 就是这一层表达式的**根**（见 [`PRECEDENCE`]）；
-//! 3. 把根 **push 到 output**（这就是前缀序），然后：
-//!    * 根是一元（`neg` = 5，或 `sqrt..tan` = 9..=16）⇒ 继续扫 `[root+1, end]`（**不递归**）；
-//!    * 根是原子（`0/1/2/17`，及不可能当根的括号 `18/19`）⇒ 本层结束，返回；
-//!    * 根是二元（`+ - * / ^`）⇒ 先递归 `[start, root-1]`，再递归 `[root+1, end]`；
-//!      **`+`/`-` 缺哪边就补一个 `CONST 0`**（见 `docs/03-function-language.md` 的
-//!      "`+` fills missing operands with CONST 0"——补洞的就是这里，不是分词器）。
-//!
-//! ## 三个"看起来像 bug、其实是原版行为"的点
-//!
-//! 1. **平级一律左结合**。同优先级的两个二元操作符相遇时，判据是
-//!    `PRECEDENCE[new] >= PRECEDENCE[best]`（`0x4f55ca` `jae`），`>=` 而不是 `>` ⇒
-//!    后出现的当根 ⇒ `a-b-c` = `(- (- a b) c)`、`a^b^c` = `(^ (^ a b) c)`。
-//!    `docs/03-function-language.md` 里"`^` 是左结合"的**机制**就在这里。
-//! 2. **一元函数是右结合**（`sin cos x` ⇒ `sin (cos x)`）：平级时走的是
-//!    `PRECEDENCE[best] < PRECEDENCE[new]` 这条**严格**小于的判据，先出现的当根。
-//! 3. **词法器不产 `neg`（tag 5）**：`FunctionToken::new("-")` 给的是**二元减**（tag 4）。
-//!    所以 `-x` 走的是"`-` 当根 + 缺左操作数补 `CONST 0`"⇒ 前缀序是 `(- 0 x)`。
-//!    转换器本身**认识** tag 5（走一元分支），但它的**产生点本轮未定位**（`未知`；
-//!    候选：`FunctionRandomizer::mutate_fine_tune` 或 `MathFunction::new` 里的一趟后处理）。
-//! 4. **`depth` 用有符号比较**（`jge`，`0x4f5536`）。正常输入里 `depth` 不会为负，
-//!    但多一个 `)` 会让它跌到 `-1`，而 `-1` 比任何合法深度都"更浅"⇒ 会被优先当根。
-//!    这条**没在真实战报里观测到**，标 `推断`：不保证原版作者有意为之。
+//! 扫描闭区间，先按有符号括号深度取最浅层，再按 [`PRECEDENCE`] 选根。
+//! 同级二元运算取右侧，幂也左结合。一元同级保留先出现者。
+//! 一元根只消费右段，因此 `sin-x` 的中缀 `14 5 0` 产出 `5 0`，而 `sin(-x)` 保留 sin。
+//! 二元根递归左右两段，只有加减在空分支补常数 0。双平台轨迹见 `tools/math_function_oracle.py`。
 
 use crate::{Function, Token};
 
@@ -86,9 +23,7 @@ use crate::{Function, Token};
 /// **数值越大 = 结合越松**（越靠近树根）。所以 `+`/`-` = 7 最松，
 /// 原子 = 2 最紧。判据全部按"取最大"写，容易和直觉反过来，读代码时留神。
 ///
-/// 下标 18/19（括号）原版会**越界读到**下一张表的头（`0x1c487c`/`0x1c4880` = 2/1），
-/// 但括号永远不会被选成根（扫描时只 `+1/-1` 深度），所以这条路径**不可达**；
-/// 这里显式给 0 并标注，不去复刻越界。
+/// 括号先改变深度，不参与优先级比较，末两格是本实现占位。
 pub const PRECEDENCE: [u32; 20] = [
     2, 2, 2, // VarX, VarY, VarDy
     7, 7, // Add, Sub
@@ -120,14 +55,10 @@ pub const MASK_NOT_BINARY_OR_BRACKET: u64 = 0xffe27;
 /// 取自 x86 `0x4f5688` `mov $0xe0007,%ecx` = `{0,1,2,17,18,19}`。
 pub const MASK_LEAF: u64 = 0xe0007;
 
-/// 中缀 → 前缀的转换器。**与原版同名同结构**（两个 `Vec`）。
-///
-/// 原版没有 `new` 符号：结构体是在 `MathFunction::new` 里**就地构造**的
-/// （`0x4eded…` 三句 `movq` 写 `output` 的 cap/ptr/len），所以本模块
-/// `FunctionToken` 数量是 1（`reorder_recursive`），不是 2。
+/// `0x4edcc9..0x4edd1f` 就地构造的两个 Vec。校验见解析器阶段真值测试。
 #[derive(Debug, Default, Clone)]
 pub struct PolishNotationConverter {
-    /// 正则切出来的**中缀** token 序列（含 tag 18/19）。
+    /// 相邻改写后的**中缀** token 序列（含 tag 18/19）。
     pub input: Vec<Token>,
     /// 转换产物：**前缀**（波兰）序列，**不含**括号 token。
     pub output: Vec<Token>,
@@ -171,7 +102,7 @@ impl PolishNotationConverter {
                 return;
             }
 
-            // ---- 扫描 [start, end)：挑"最浅一层里结合最松"的那个当根 ----
+            // ---- 扫描 [start, end]：挑"最浅一层里结合最松"的那个当根 ----
             let mut best: Option<usize> = None;
             let mut best_depth: i32 = i32::MAX; // 0x4f54d7 mov $0x7fffffff
             let mut depth: i32 = 0; // xor %eax,%eax

@@ -1,6 +1,6 @@
 //! 最后一批杂项小模块的验收（`docs/16-client.md` §33）。
 //!
-//! draw_util、mode_manager 与 campaign_control 从实际库引入，其余保留独立编译的历史用例。
+//! function_token、polish_notation_converter、draw_util、mode_manager 与 campaign_control 从实际库引入，其余保留独立编译的历史用例。
 
 //! ⚠️ 按 `AGENTS.md` §0 第 2 条：这些断言是**回归保护**，不是复原证据。
 //! 复原证据是 `docs/16-client.md` §33 里逐条标的地址与字节。
@@ -13,10 +13,7 @@ pub mod events {
     pub use gw2_rebuild::events::{Event, GameInfo, GAME_INFO_FIELD_COUNT};
 }
 
-#[path = "../src/function_token.rs"]
-pub mod function_token;
-#[path = "../src/polish_notation_converter.rs"]
-pub mod polish_notation_converter;
+pub use gw2_rebuild::{function_token, polish_notation_converter};
 pub use gw2_rebuild::graphwar_mode_manager;
 #[path = "../src/graphwar_event_queue.rs"]
 pub mod graphwar_event_queue;
@@ -312,12 +309,11 @@ mod polish_tests {
     /// * 但 `MathFunction::new 0x4ed670` 这条**完整路径**上，前缀位置的 `-` 最终是
     ///   **tag 5 `UnaryMinus`**（`fixtures/parse.tsv` 的真值：`-` → `[5]`、`--x` → `[5,5,0]`、
     ///   `-x^2` → `[5,8,0,17:2.0]`，全部 unicorn 直调产物）⇒ 产生点在**分词那一趟**，
-    ///   不在转换器里（`src/polish_notation_converter.rs` 文件头说「产生点未定位」，本轮把它定位到
-    ///   分词层，见 `docs/06-verification.md` (6-112.5)）。
+    ///   触发点为 `0x4edb75`（首位）和 `0x4ede28`（后续），见 `tools/math_function_oracle.py`。
     /// * **本测试钉的是转换器**：拿 tag 4 的中缀输入喂 `0x4f5450`，真值 M11 = `[Sub, CONST0, VarX]`
     ///   （补洞的是转换器，不是分词器）。
     #[test]
-    fn tokenizer_never_produces_unary_minus() {
+    fn raw_sub_and_contextual_minus_are_distinct() {
         assert_eq!(ft::new("-").unwrap().tag, Function::Sub);
         assert_ne!(ft::new("-").unwrap().tag, Function::UnaryMinus);
         // 真值 M11：4 17:0 0
@@ -333,7 +329,7 @@ mod polish_tests {
 
     #[test]
     fn unary_minus_token_if_present_binds_looser_than_pow() {
-        // 词法器不产 tag 5（见上一条），但转换器**认识**它：
+        // 单个片段只产 tag 4，转换器可接收改写后的 tag 5。
         // 一元（`neg` = 5，或 `sqrt..tan` = 9..=16）走"不递归、接着扫右边"那条路。
         //
         // 真值 M12：把 `[UnaryMinus, VarX, Pow, Const(2)]` 这份**中缀** token 喂 `0x4f5450`

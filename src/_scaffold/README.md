@@ -14,6 +14,7 @@
 
 | 文件 | 是什么 | 为什么不在复原层 | 证据 / 说明 |
 |---|---|---|---|
+| `elf_math.rs` | Linux x86-64 glibc 的版本化数学符号 | 构建环境的 ABI 兼容层 | [原版求值器对照](../../docs/03-function-language.md) §7 |
 | `gdext.rs` | GDExtension 入口（`gdext_rust_init`，唯一的动态导出符号） | 原版的入口在 Godot 模块侧，不在原版模块归属范围内 | 导出符号名是从 `.so` 里读出来的（`nm -D`），但**入口代码**本身无法归属到某个 `src/*.rs` |
 | `gdext_class.rs` | `classdb_register_extension_class4` 等 ABI 封装 | 同上：注册动作不是游戏逻辑 | `docs/116-kernel-api.md` §3 |
 | `capi.rs` | 对外 C ABI，供 Python `ctypes` 对拍 | 纯为验证而加，原版没有 | — |
@@ -22,7 +23,7 @@
 | `protocol.rs` | 报文编解码装配层（`Frame` / `parse_message` / `emit_*`） | 原版没有同名模块：它的事件编解码分散在 `graphwar_event.rs` 与各 handler 里（我方还没按那些边界拆） | 线格式来自真实抓包：`docs/07`、`docs/33`、`fixtures/protocol*.jsonl` |
 | `broker.rs` | **我们自己的一台** broker（房间列表）服务端 | 原版只有**连** broker 的客户端，没有服务端 | `docs/115` |
 | `rng.rs` | ChaCha12 的重写 | 原版用的是 `rand_chacha` crate（第三方依赖），不是游戏模块 | 状态布局 `docs/53` |
-| `replay_inflate.rs` | 手写 DEFLATE / gzip（RFC 1951/1952） | 原版用 `flate2`；本 crate 零依赖，所以自己写 | `docs/133` §6 |
+| `replay_inflate.rs` | 手写 DEFLATE / gzip（RFC 1951/1952） | 原版用 `flate2`；保留可独立复核的解包实现 | `docs/133` §6 |
 | `replaydiff.rs` | 回放**消息级**对拍器（工具） | 原版没有这种工具模块 | `docs/136` |
 | `diffconv.rs` | 上一条的收敛层（模式感知预测 + 分歧归因） | 同上 | `docs/142` |
 | `ai_explain.rs` | AI 决策链解释器（把 evolutionator 的零件按原版顺序跑一遍并留痕） | 同上：它**不引入新行为**，只是把已对过地址的零件串起来读 | `docs/147` |

@@ -1,56 +1,22 @@
 #!/usr/bin/env python3
-"""生成 tests 用的真值夹具。
+"""从原版 0x4ed670 / 0x4eb9d0 / 0x3c2530 生成 parse / eval / path 夹具。
 
-真值来源分两种，不要混为一谈：
-  * path.tsv / eval.tsv —— **真二进制**。分析仓库的 analysis/gwemu.py 用 unicorn
-    把 libgraphwarrust.so 映射进内存，直接调用 calculate_path / eval 读回结果。
-  * parse.tsv          —— 已验证的 Python 参照实现 graphwar_curve.py::parse_function
-    （它本身由 analysis/difftest_parser.py 对二进制做过 90 例对拍）。
-
-用法（需要分析仓库的 .venv）：
-    ../.venv/bin/python tools/gen_fixtures.py
+.reference/venv/bin/python tools/gen_fixtures.py --check
+.reference/venv/bin/python tools/gen_fixtures.py --write
 """
 
+import argparse
 import os
 import struct
 import sys
 
+import eval_oracle as oracle
+from unicorn.x86_const import UC_X86_REG_XMM0
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-SUB = os.path.dirname(HERE)                 # gw2-rebuild/
-ROOT = os.path.dirname(SUB)                 # 分析仓库根
-
-sys.path.insert(0, os.path.join(ROOT, "analysis"))
-sys.path.insert(0, ROOT)
-
-import graphwar_curve as pc          # noqa: E402
-import emu                           # noqa: E402
-from gwemu import Gw                 # noqa: E402
-from unicorn.x86_const import UC_X86_REG_XMM0   # noqa: E402
-
-
-def install_libm():
-    """把 emu 的数学导入换成 **真 libm**（`libm.so.6`），而不是 python 的 `math`。
-
-    为什么必须换（2026-11，`docs/06-verification.md` (6-30)）：
-
-    `analysis/emu.py` 把二进制的动态导入 `log`/`log10`/`exp`/`sin`… 映射到
-    python 的 `math` 模块，而 python 对**定义域外**入参是**抛异常**、外包一层
-    `_safe` 变成 `NaN`；真 libm 是**返回值**（`log(0) = -inf`、`exp(1000) = inf`）。
-    于是旧夹具把 `log(0)` 记成了 `7ff8000000000000`（NaN）——那是 oracle 的假象，
-    不是二进制的行为。逐位复核见 `docs/06-verification.md` (6-30)。
-
-    只覆盖 `emu.MATH` 里存在的名字；`pow` 走 `emu._do_import` 的独立分支
-    （python 的 `a ** b` 对 float 就是 libm `pow`，溢出返回 inf），不受影响。
-    """
-    import ctypes
-    libm = ctypes.CDLL("libm.so.6", use_errno=True)
-    for name in list(emu.MATH):
-        fn = getattr(libm, name, None)
-        if fn is None:
-            continue
-        fn.restype = ctypes.c_double
-        fn.argtypes = [ctypes.c_double]
-        emu.MATH[name] = (lambda f: (lambda v: f(ctypes.c_double(v))))(fn)
+SUB = os.path.dirname(HERE)
+sys.path.insert(0, oracle.ENV_EMU)
+import graphwar_curve as pc  # noqa: E402  只取 token 编号，真值直接调用原版
 
 
 def call_eval(g, toks, x, y, dy):
@@ -80,13 +46,17 @@ def toks_str(tokens) -> str:
     return ";".join(parts) if parts else "-"
 
 
-def write(name: str, lines):
-    os.makedirs(OUT, exist_ok=True)
+def output(name, lines, write):
     path = os.path.join(OUT, name)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(lines))
-        fh.write("\n")
-    print("wrote %-12s %4d cases" % (name, len(lines)))
+    data = ("\n".join(lines) + "\n").encode()
+    if write:
+        with open(path, "wb") as fh:
+            fh.write(data)
+    else:
+        with open(path, "rb") as fh:
+            if fh.read() != data:
+                raise SystemExit(f"{name} differs from the original ELF")
+    print("%s %-12s %4d cases" % ("wrote" if write else "checked", name, len(lines)))
 
 
 # ---------------------------------------------------------------------------
@@ -101,12 +71,13 @@ PARSE_CASES = [
 ]
 
 
-def gen_parse():
+def gen_parse(Gw, write):
     lines = []
     for text in PARSE_CASES:
-        toks = pc.parse_function(text)
+        oracle.reset_heap(Gw)
+        toks = [(t, v if t == 17 else 0.0) for t, v in oracle.call_parse(Gw, text)]
         lines.append("%s\t%d\t%s" % (text, len(toks), toks_str(toks)))
-    write("parse.tsv", lines)
+    output("parse.tsv", lines, write)
 
 
 # ---------------------------------------------------------------------------
@@ -120,7 +91,7 @@ EVAL_TOKS = {
     "log": [pc.LOG, pc.VAR_X],
     "ln": [pc.LN, pc.VAR_X],
     "exp": [pc.EXP, pc.VAR_X],
-    "abs": [(pc.UNARY_MINUS, 0), pc.VAR_X, ],
+    "neg": [pc.UNARY_MINUS, pc.VAR_X],
     "div": [pc.DIVIDE, (pc.CONST, 1.0), pc.VAR_X],
     "tan": [pc.TAN, pc.VAR_X],
     "y": [pc.VAR_Y],
@@ -133,14 +104,14 @@ EVAL_POINTS = [(0.0, 0.0, 0.0), (0.5, 1.0, 2.0), (-2.0, 3.0, 0.0),
                (1e-9, 0.0, 0.0), (25.0, -15.0, 0.0)]
 
 
-def gen_eval(g):
+def gen_eval(g, write):
     lines = []
     for name, toks in EVAL_TOKS.items():
         for (x, y, dy) in EVAL_POINTS:
             r = call_eval(g, toks, x, y, dy)
             lines.append("%s\t%s\t%s\t%s\t%s\t%s"
                          % (name, toks_str(toks), bits(x), bits(y), bits(dy), bits(r)))
-    write("eval.tsv", lines)
+    output("eval.tsv", lines, write)
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +138,7 @@ PATH_PARAMS = [((0.0, 0.0), 0.25), ((-3.0, 1.0), 0.1), ((4.0, -2.0), 0.5),
                ((10.0, 5.0), 0.25)]
 
 
-def gen_path(g):
+def gen_path(g, write):
     lines = []
     for name, toks in PATH_TOKS.items():
         for (x0, y0), step in PATH_PARAMS:
@@ -178,16 +149,23 @@ def gen_path(g):
                     lines.append("%s\t%d\t%d\t%s\t%s\t%s\t%s\t%d\t%s"
                                  % (name, flip, ode, bits(x0), bits(y0), bits(step),
                                     toks_str(toks), len(pts), encoded if encoded else "-"))
-    write("path.tsv", lines)
+    output("path.tsv", lines, write)
 
 
 def main():
-    install_libm()
-    print("映射真二进制…")
-    g = Gw()
-    gen_parse()
-    gen_eval(g)
-    gen_path(g)
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--write", action="store_true")
+    args = parser.parse_args()
+    # Legacy invocation with no arguments also regenerates all three files.
+    args.write = not args.check
+    Gw = oracle.load_oracle()
+    gen_parse(Gw, args.write)
+    oracle.reset_heap(Gw)
+    g = oracle.G(Gw)
+    gen_eval(g, args.write)
+    gen_path(g, args.write)
 
 
 if __name__ == "__main__":

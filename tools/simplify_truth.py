@@ -70,16 +70,14 @@ def C(v):
 # --------------------------------------------------------------------------- 仪器
 class Oracle:
     def __init__(self):
-        self.x = ce.X86()
-        self.g = self.x.g
+        from eval_oracle import linux_math_symbol
         lib = ctypes.CDLL("libm.so.6", use_errno=True)
-        got = {name: getattr(lib, name, None) for name in ("pow", "exp", "log", "log10", "sin", "cos", "tan")}
-        for nm, fn in got.items():
-            if fn is None:
-                raise SystemExit("libm 缺 %s" % nm)
-            fn.restype = ctypes.c_double
-            fn.argtypes = [ctypes.c_double] * (2 if nm == "pow" else 1)
-        self._libm = got
+        versioned = ce.libm().copy()
+        for name in ("sin", "cos", "tan", "exp", "log", "log10", "sqrt"):
+            versioned[name] = linux_math_symbol(lib, name)
+        self.x = ce.X86(libm_impl=versioned)
+        self.g = self.x.g
+        self._libm = {"pow": linux_math_symbol(lib, "pow", 2)}
         self.pow_used = 0
         # ⚠ 预注册 §1.4：把 import `pow` 换成真 libm（MATH 分支只传 xmm0，xmm1 自己读）
         g = self.g
@@ -636,7 +634,7 @@ TSV_HEAD = """# fixtures/simplify_truth.tsv —— 由 tools/simplify_truth.py �
 # 重算：.reference/venv/bin/python tools/simplify_truth.py --write
 # 真值 = 真 Linux x86-64 机器码 `0x4ebbe0`（MathFunction::simplify_recursive，
 #        FDE 0x4ebbe0..0x4ec154 = 1396 B）在 unicorn 下直跑（tools/crossarch_emu.py::X86，
-#        真 glibc libm；import `pow` 按预注册 §1.4 换成真 libm）
+#        真 glibc libm @GLIBC_2.2.5，含预注册 §1.4 的 `pow`）
 # 预注册：fixtures/simplify_truth_plan.txt（commit 90b35b1，**先于本表**）
 # 列：id | 家族 | 说明 | idx_in | in(tag:bits,…) | idx_out | out(tag:bits,…) | 形状与预注册一致 | 摸过的 libm
 # bits = f64 的 16 位十六进制（逐位比较用；十进制反推会差 1 ulp，见 docs/06-verification.md (6-156.3)）
@@ -646,7 +644,9 @@ TSV_HEAD = """# fixtures/simplify_truth.tsv —— 由 tools/simplify_truth.py �
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--write", action="store_true", help="写 fixtures/simplify_truth.tsv")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="写 fixtures/simplify_truth.tsv")
+    mode.add_argument("--check", action="store_true", help="对照入库真值，不改写")
     ap.add_argument("--control", action="store_true", help="只跑 P1/P2/N1–N4")
     args = ap.parse_args()
 
@@ -714,15 +714,21 @@ def main():
     for r in undec:
         print("  待定 %-4s → %s (idx=%s)" % (r["id"], r["out"], r["idx_out"]))
 
-    if args.write:
-        with open(OUT_TSV, "w", encoding="utf-8") as fh:
-            fh.write(TSV_HEAD % dict(n=len(rows), sha=sha))
-            for r in rows:
-                fh.write("\t".join([r["id"], r["family"], r["note"], str(r["idx_in"]),
-                                    r["in_"], str(r["idx_out"]), r["out"],
-                                    "yes" if r["pred"] else ("no" if r["pred"] is False else "undecided"),
-                                    r["libm"]]) + "\n")
-        print("\n写出 %s（%d 行）" % (OUT_TSV, len(rows)))
+    if args.write or args.check:
+        if blocked:
+            raise SystemExit("incomplete simplify oracle")
+        from pathlib import Path
+        header = TSV_HEAD % dict(n=len(rows), sha=sha)
+        lines = ["\t".join([r["id"], r["family"], r["note"], str(r["idx_in"]),
+                            r["in_"], str(r["idx_out"]), r["out"],
+                            "yes" if r["pred"] else ("no" if r["pred"] is False else "undecided"),
+                            r["libm"]]) for r in rows]
+        data = (header + "\n".join(lines) + "\n").encode()
+        if args.write:
+            Path(OUT_TSV).write_bytes(data)
+        elif Path(OUT_TSV).read_bytes() != data:
+            raise SystemExit("simplify_truth.tsv differs from original ELF")
+        print("simplify_truth.tsv %s (%d)" % ("written" if args.write else "verified", len(rows)))
 
 
 if __name__ == "__main__":

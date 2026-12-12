@@ -288,6 +288,7 @@ dependencies = [
  "openh264",
  "openh264-sys2",
  "rand",
+ "regex",
  "serde",
  "serde_json",
 ]

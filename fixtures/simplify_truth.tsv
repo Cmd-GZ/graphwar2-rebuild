@@ -2,10 +2,10 @@
 # 重算：.reference/venv/bin/python tools/simplify_truth.py --write
 # 真值 = 真 Linux x86-64 机器码 `0x4ebbe0`（MathFunction::simplify_recursive，
 #        FDE 0x4ebbe0..0x4ec154 = 1396 B）在 unicorn 下直跑（tools/crossarch_emu.py::X86，
-#        真 glibc libm；import `pow` 按预注册 §1.4 换成真 libm）
+#        真 glibc libm @GLIBC_2.2.5，含预注册 §1.4 的 `pow`）
 # 预注册：fixtures/simplify_truth_plan.txt（commit 90b35b1，**先于本表**）
 # 列：id | 家族 | 说明 | idx_in | in(tag:bits,…) | idx_out | out(tag:bits,…) | 形状与预注册一致 | 摸过的 libm
-# bits = f64 的 16 位十六进制（逐位比较用；十进制反推会差 1 ulp，见 docs/06 §156.3）
+# bits = f64 的 16 位十六进制（逐位比较用；十进制反推会差 1 ulp，见 docs/06-verification.md (6-156.3)）
 # 行数 = 104；二进制 sha256 = 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 A01	A	空 token 流	0		0		yes	
 A02	A	单 VAR_X	0	0:0x0000000000000000	1	0:0x0000000000000000	yes	
@@ -85,7 +85,7 @@ H05	H	-1/0 ⇒ -inf	0	7:0x0000000000000000,17:0xbff0000000000000,17:0x0000000000
 H06	H	exp(1000) ⇒ inf	0	12:0x0000000000000000,17:0x408f400000000000	2	17:0x7ff0000000000000	yes	exp
 H07	H	exp(-1000) ⇒ +0	0	12:0x0000000000000000,17:0xc08f400000000000	2	17:0x0000000000000000	yes	exp
 H08	H	ln(0) ⇒ -inf	0	11:0x0000000000000000,17:0x0000000000000000	2	17:0xfff0000000000000	yes	log
-H09	H	ln(-1) ⇒ NaN	0	11:0x0000000000000000,17:0xbff0000000000000	2	17:0xfff8000000000000	yes	log
+H09	H	ln(-1) ⇒ NaN	0	11:0x0000000000000000,17:0xbff0000000000000	2	17:0x7ff8000000000000	yes	log
 H10	H	log10(0) ⇒ -inf	0	10:0x0000000000000000,17:0x0000000000000000	2	17:0xfff0000000000000	yes	log10
 H11	H	inf-inf ⇒ 负 NaN	0	4:0x0000000000000000,17:0x7ff0000000000000,17:0x7ff0000000000000	3	17:0xfff8000000000000	yes	
 H12	H	5e-324 + 5e-324 ⇒ 次正规**不许 flush**	0	3:0x0000000000000000,17:0x0000000000000001,17:0x0000000000000001	3	17:0x0000000000000002	yes	

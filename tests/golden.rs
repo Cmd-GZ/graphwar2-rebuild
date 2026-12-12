@@ -1,11 +1,11 @@
 //! 金标准验收：Rust 复原实现 vs 真值夹具。
 //!
 //! 夹具由 `tools/gen_fixtures.py` 生成，真值来源：
-//! - `parse.tsv`：已验证的 Python 参照实现（其本身对二进制做过 90 例对拍）
+//! - `parse.tsv`：由 `tools/gen_fixtures.py` 经 unicorn 直接调用原版 `0x4ed670`
 //! - `eval.tsv` / `path.tsv`：**真二进制**（unicorn 直接调用 `0x4eb9d0` / `0x3c2530`）
 //!
-//! 比较语义与上游对拍一致：数值用 `==`（所以 `-0.0 == 0.0` 视为相同），
-//! NaN 只要求双方都是 NaN（不比较载荷位）。
+//! 与原版同平台（Linux x86-64 glibc）的求值位模式包含带符号零与 NaN。
+//! 其余平台及路径点按数值比较，两个 NaN 视为相同。
 
 use std::fs;
 use std::path::PathBuf;
@@ -102,8 +102,10 @@ fn eval_matches_binary() {
         let expected = hex_f64(f[5]);
 
         let got = eval(&toks, x, y, dy);
+        let exact = cfg!(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64",
+                             target_pointer_width = "64"));
         assert!(
-            same(got, expected),
+            if exact { got.to_bits() == expected.to_bits() } else { same(got, expected) },
             "求值不符 [{name}] x={x} y={y} dy={dy}: got {got} expected {expected}"
         );
         n += 1;

@@ -1,8 +1,8 @@
 # 03 · 函数语言与输入框处理
 
-玩家在输入框中输入的不是标准数学表达式，而是一套具有特定词法、结合性与容错规则的小型表达式语言。除另有说明外，本文所有解析、求值与格式化行为均已与原版二进制逐位对拍。
+输入框把文本交给 `MathFunction::new`。本页区分玩家输入、单个片段和已经构造好的前缀序列。三个入口接受的内容不同。
 
-- **解析与求值**：`src/math_function.rs`（解析 `0x4ed670`、求值 `0x4eb9d0`、常量折叠 `0x4eb830`、token→文本 `0x4ec160`）。
+- **解析与求值**由 `src/math_function.rs` 调用 `src/function_token.rs` 和 `src/polish_notation_converter.rs`。Linux 原版入口为解析 `0x4ed670`、递归求值 `0x4eb9d0`、去偏移 `0x4eb830`、简化 `0x4ebbe0` 和转文本 `0x4ec160`。
 - **输入框**：`src/graphwar_function_input.rs`（`GraphwarFunctionInput`，`LineEdit` 子类，仅做 28 条死键字符折叠与刷新期去空格）。
 
 ## 1. Token 内存表示
@@ -31,28 +31,49 @@
    ```
    其中 `y'` 排在 `y` 之前，未匹配字符直接跳过。
 
-内置常量：`e = 2.71828182845904523536`，`n` / `pi` / `π = 3.14159265358979323846`。
+4. `FunctionToken::new` 在 Linux 经 `0x4eda69 → [0x9bac20] → 0x47fd60` 调用，Android 为 `0x446ed8 → 0x3c0da0`。先试浮点数，再按片段字节数分派。未识别片段返回 tag 20，`0x4edae1` 过滤它。内置常量 `e` 为 `0x4005bf0a8b145769`，`n` 为 `0x400921fb54442d18`。直接传片段 `pi` 也能得到同一个 π。**[逐位]** 双平台的 42 组片段对照见 `fixtures/math_function_truth.jsonl`。
 
-## 3. 优先级与语法怪癖
+| 输入 | 直接调用片段构造函数 | 作为整条公式的解析结果 |
+|---|---|---|
+| `1e-2` | 常量 0.01 | `(1 * e) - 2` |
+| `π` | 未识别，tag 20 | 预处理后为 `n`，得到 π |
+| `ˆ`（U+02C6） | 幂，tag 8 | 正则跳过该字符，`2ˆ3` 得 `2 * 3` |
+| `-` | 二元减，tag 4 | 首位改为一元负号，tag 5 |
 
-运算符优先级从紧到松：
+## 3. 从相邻词元到前缀序列
 
-```text
-函数应用  >  ^  >  一元负号  >  * /  >  + -
-```
+**[观测]** `MathFunction::new` 在分词后线性扫描。首个 `-` 在 `0x4edb75` 改为一元负号。后续规则在 `0x4edde3` 读取原始相邻两项，按左邻分类。
 
-核心规则与怪癖（均经 7,106 条差分矩阵 + 16,821 条真实语料逐位验证）：
+| 左邻 | 右邻 | 中缀向量的变化 |
+|---|---|---|
+| 运算符或函数（tag 3 至 16）、左括号 | `-` | `0x4ede28` 写 tag 5 |
+| `x`、`y`、`y'`、常量、右括号 | 满足 `0x7fe27` 位掩码 | `0x4ede69` 在右邻之前写乘号 |
+| 其他组合 | 任意 | 保留原词元 |
 
-1. **`^` 左结合**：`2^3^2 = (2^3)^2 = 64`（而非 512）。
-2. **一元负号比 `^` 松**：`-x^2` 解析为 `NEG POW VAR_X CONST(2)`，即 `-(x^2)`。
-3. **`log` 是常用对数（log10）**，自然对数是 `ln`。
-4. **隐式乘法**：任意相邻的“可结束”与“可开始”单元之间自动插入 `*`，如 `2x`、`2sin(x)`、`(x+1)(x-1)`、`xy`。
-5. **函数可省略括号**：函数名仅作用于紧跟其后的一个 primary（如 `sinx`、`sqrt x`）。由此导致 `sin^2(x)` 被解析为 `sin(缺失) ^ 2 * x = 0^2 * x`。
-6. **缺失操作数补 `CONST 0`**：二元运算符（含 `+` / `-` 缺左操作数时，如 `)-x` → `SUB CONST(0) VAR_X`）或空参数位置不报错，而是填充 `CONST 0`。
-7. **函数链后紧跟 `-` 时丢弃整条函数链**：例如 `sin-x` 解析为 `NEG VAR_X`，`logtan-.5` 解析为 `NEG CONST(0.5)`，`2^sin-x^2` 解析为 `POW(POW(2, NEG(x)), 2)`；但 `sin+2`、`sin*2`、`sin^2` 保留 `sin`。该规则行为已逐位验证，源码层形成原因未逐块读完（未知）。
-8. **括号不进入输出 token 序列**：求值器 `0x4eb9d0` 跳转表仅 18 项（`0..=17`）。未闭合的 `(` 在末尾自动收口；无主的 `)` 在加减层（`expr()`）结束当前整条子表达式，后续 `^`、`*`、`/`、隐式乘法或 `+`/`-` 均以左侧整体为左操作数继续解析（例如 `x)^2` → `POW(x, 2)`，`x+2)3` → `MUL(ADD(x, 2), 3)`）。
+掩码命中变量、常量、一元函数和左括号，还包含原始分词不会单独产生的 tag 5。**[逐位]** 两个平台在每次片段构造前后及转换器入口截获的 19 × 19 种可达原始相邻组合均一致。`2(x)y` 送给转换器的序列为 `2 * ( x ) * y`。空向量跳过转换。
 
-输出为**前缀（Polish）顺序**的 token 列表，例如 `sin(x) + 2` → `[ADD, SIN, VAR_X, CONST(2.0)]`。解析后会执行一趟常量折叠（`0x4eb830`），将纯常量子树压成单个 `CONST`。
+### 3.1 选根与结合性
+
+**[观测]** Linux `0x4edd1f → 0x4f5450`，Android `0x4471b4 → 0x44db78`。`PolishNotationConverter::reorder_recursive` 扫描闭区间。左括号加一层，右括号减一层。括号只改深度。先取**有符号深度最小**的一层，再取该层表值最大的词元作根。表 `0x1c4838` 中原子为 2、函数为 3、幂和一元负号同为 4、乘除为 6、加减为 7。平级仅在二者都是二元运算时改取右边。输出根后，二元根先左再右，一元根只取右段，叶子结束。
+
+**[逐位]** 以下中缀和前缀来自双平台同一条公式的分阶段对照。
+
+| 原文 | 转换器看到的中缀 | 前缀序列 | 影响 |
+|---|---|---|---|
+| `2^3^2` | `2 ^ 3 ^ 2` | `^ ^ 2 3 2` | 右边的幂作根，算得 64 |
+| `-x^2` | `neg x ^ 2` | `neg ^ x 2` | 同级保留先出现的一元根，得到 `-(x^2)` |
+| `x^-y` | `x ^ neg y` | `^ x neg y` | 先出现的幂保留，指数为 `-y` |
+| `sin-x` | `sin neg x` | `neg x` | 一元负号的表值更大。取根时左侧的 sin 被舍去 |
+| `sin(-x)` | `sin ( neg x )` | `sin neg x` | 外层 sin 先当根，内层再取负号 |
+| `x+2)3` | `x + 2 ) * 3` | `* + x 2 3` | 乘号的深度为 −1，结果为 `(x+2)*3` |
+
+### 3.2 缺操作数与求值游标
+
+**[观测]** 只有二元加减在左右子段没有输出时各补一个 `CONST(+0.0)`（`0x4f56f7`、`0x4f575f`）。其他运算符保持缺口。`MathFunction::evaluate_recursive`（`0x4eb9d0` / `0x4452d4`）共用一个游标，读到词元先自增，再取所需个数的参数。游标已经达到或越过序列长度时返回正零且不移动。直接喂入括号会在读走该词元后走错误分支。正常解析生成的前缀不含括号。
+
+**[逐位]** `+` 产生 `+ 0 0`，`*` 只产生 `*`。`sin^2(x)` 的前缀为 `* ^ sin 2 x`，求值时 sin 先读走 2，幂再读走 x，乘法的右侧读到末尾才得到零。在 `x=3` 时输出正零。`x+)3` 的前缀为 `* + x 0 3`，加法的空右段已显式补零。
+
+`MathFunction::new` 返回前缀序列，`2^3^2` 中的两个幂仍在。**[观测]** AI 的常量折叠入口为 `0x4ebbe0`。**[推断]** 两个求值跳表的算子逻辑可能来自同一份源码。**[未知]** 优化前形参借用方式和原始局部变量名。
 
 ## 4. 对数与幂的定义域行为（`0x4eb9d0`）
 
@@ -91,11 +112,43 @@
 
 解析器与求值器差分矩阵（`fixtures/parse_matrix.jsonl` 7,106 条构造式 + 16,821 条真语料去重原文，`fixtures/parse_matrix_truth.tsv`）结果：
 - token 序列：`7,106 / 7,106` 与 `16,821 / 16,821` 全部一致；
-- 求值位模式：真实语料 `117,747 / 117,747` 全一致；构造矩阵 `49,735 / 49,742` 逐位一致，余下 7 槽为双 NaN 异号运算（已证实系 unicorn 软浮点与 x86-64 真硬件的差异，见 [CONFLICTS.md](CONFLICTS.md) C-12）。
+- **[逐位]** 在 Linux x86-64 本机 CPU 直接执行原版 ELF。矩阵求值 `49,742 / 49,742`，真实回放 `117,747 / 117,747`，包括所有 NaN 与有符号零。仅用 Unicorn 跑同一 ELF 时，矩阵求值 `49,735 / 49,742`，差异见 §7.2。
 
 复跑命令（离线，无需 unicorn）：
 
 ```bash
 $PWD/.reference/venv/bin/python tools/parse_matrix.py --ours
 $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
+```
+
+### 7.1 重放原版调用链
+
+`tools/math_function_oracle.py` 校验两份 ELF 的哈希，再比较 77 字节正则、42 个独立片段、81 条公式和 26 组游标。**[逐位]** 比较 tag 与常量的全部 64 位。非恒定词元的未初始化载荷不计入。错误输入在 Linux `0x4ebbda`、Android `0x445528` 的 panic 调用前停止，只核对到达的分支与游标 **[观测]**。
+
+```bash
+.reference/venv/bin/python tools/math_function_oracle.py --check
+cargo test --offline --lib native_parser_stages_and_eval_positions
+.reference/venv/bin/python tools/parse_matrix.py --run --jobs 12
+.reference/venv/bin/python tools/parse_matrix.py --check-original
+.reference/venv/bin/python tools/parse_matrix.py --ours --check-truth
+.reference/venv/bin/python tools/parse_matrix.py --real-all --jobs 16
+```
+
+矩阵真值可从 `--run` 的原版输出重新生成并对比 `fixtures/parse_matrix_truth.tsv`。真实回放通过 `--real-all` 单独读取，未混入构造矩阵。
+
+### 7.2 本机 CPU、原版导入的数学库与模拟器
+
+`tools/math_function_native.py` 校验 ELF 的 SHA-256，从导出符号 `gdext_rust_init` 确定基址。用原版分配器构造字符串，直接调用 `0x4ed670` 和 `0x4eb9d0`，最后用原版释放入口回收向量。比较两套程序从同一原文独立得到的词元、常量和每个求值结果的 64 位。原版的非恒定词元只比较 tag。无需运行 Godot。
+
+**[观测]** 原版 ELF 导入 `log`、`exp` 和 `pow` 的版本都是 `GLIBC_2.2.5`。本机编译器默认导入 `GLIBC_2.29`。`src/_scaffold/elf_math.rs` 在 Linux x86-64 glibc 上选择原版符号版本，模拟器通过 `dlvsym` 解析同一组入口。其他平台沿用各自的数学库。Android 的跨架构实验使用相同宿主数学库作为控制条件，不能推出 bionic 的结果。
+
+**[逐位]** 在本机 glibc 2.44，`ln(-2.5)` 对应的 `log@GLIBC_2.2.5` 返回 `7ff8000000000000`，默认入口返回 `fff8000000000000`。修正前，原版 CPU 与重建程序在构造矩阵有 108 条公式共 177 个差异，冻结语料有 43 条共 135 个差异，全部只差 NaN 符号位且含 `ln`。用原版重新生成的单项夹具中，`eval.tsv` 的 `ln(-2)` 与 `simplify_truth.tsv` 的 H09 同样发生符号翻转。另把一元负号样本的旧标签 `abs` 改为 `neg`，输入 tag 仍为 5。
+
+**[逐位]** 链接修正后，Unicorn 和原版 CPU 仍在矩阵 id 2517 的自变量组 6、id 4372 的组 0 至 5 有差异（组号从零开始）。两边分别为正、负 quiet NaN。`--check-truth` 仅接受这七个位置的这一对位串并单独报告。直接本机对照没有任何豁免。见 [CONFLICTS.md](CONFLICTS.md) C-12。
+
+```bash
+objdump -T .reference/upstream/libgraphwarrust.so | grep -E ' (log|exp|pow)$'
+.reference/venv/bin/python tools/math_function_native.py --check
+.reference/venv/bin/python tools/gen_fixtures.py --check
+.reference/venv/bin/python tools/simplify_truth.py --check
 ```

@@ -827,11 +827,9 @@ mod("graphwar_id_maker.rs", "graphwar", ("src/graphwar_id_maker.rs",), "逐位",
 
 # ---- 非 graphwar_ 前缀：同样是原版 src/ 里的文件，但只有 math_function 等少数是真游戏模块 ----
 mod("math_function.rs", "other", ("src/math_function.rs", "src/math_function/to_text.rs"), "逐位",
-    "docs/03：90 例文法 + 70 条真值夹具与真二进制对拍。**解析器 0x4ed670 的 panic 锚就落在这个"
-    "文件上**（math_function.rs:75）⇒ 函数语言的解析器属于本模块，不属于 graphwar_function_input")
+    "MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。tools/math_function_oracle.py 双平台分词、中缀、前缀、求值游标，含括号错误分支。矩阵 7 个 NaN 位差见 docs/03 §7")
 mod("polish_notation_converter.rs", "other", ("src/polish_notation_converter.rs",), "逐位",
-    "**是活代码**：唯一调用者 0x4edd1f（在 MathFunction::new 0x4ed670 内），另有两条自递归。分词产物是**中缀**且含 tag 18/19 括号；括号/优先级/补 CONST 0 全在这里=> docs/03 §13「解析器自己就做分词」只对了一半。原版正则 77B、优先级表 18 项已逐字节拿到（docs/16 §33）。"
-    "**2026-11-26 升档（T13）**：本模块唯一可归属函数 0x4f5450 `reorder_recursive` 在 unicorn 下对真二进制跑 18 组输入 **18/18 逐位相同**（正对照：求值器 20/20、采样器 4/4、解析器 tag 流 14/14；±1 ulp 变异必报差异）⇒ 观测→逐位，见 `docs/06-verification.md` (6-64) 与 `fixtures/bit_exact_sweep.tsv`")
+    "MathFunction::new 在 0x4edd1f / 0x4471b4 调 reorder_recursive。按有符号深度、优先级与二元同级规则选根，只有加减补零。双平台阶段对照见 docs/03 §3，直接转换器对照见 fixtures/bit_exact_sweep.tsv")
 mod("entity_drawer.rs", "other", ("src/entity_drawer.rs",), "观测",
     "10 个函数定位：draw/ready/process/update_sprite/update_name_label/draw_offset_triangle/get_entity_{hat,name_label,face,skin}。**士兵/靶子不是图元而是子节点**——3 个 Sprite2D"
     "（skin/face/hat 贴图）+ 1 个 RichTextLabel（res://name_label.tscn），懒建缓存于 4 张 HashMap，"
@@ -857,8 +855,8 @@ mod("server_broker_request_connection.rs", "other", ("src/server_broker_request_
     "1/1；process 的 x86 0x3e5a80 是推断（调用指纹+相邻性，非唯一锚）（docs/09 §12）")
 mod("backtracer.rs", "other", ("src/backtracer.rs",), "观测",
     "panic 钩子写 user://crash_log.txt；两侧都**没有** Backtrace::capture（名字误导）（docs/16 §33）")
-mod("function_token.rs", "other", ("src/function_token.rs",), "观测",
-    "16B token {tag,value} + 字符串表；tag 20=无效、`(`=18 `)`=19、**ˆ(U+02C6) 也是 ^**（新发现）（docs/16 §33）")
+mod("function_token.rs", "other", ("src/function_token.rs",), "逐位",
+    "FunctionToken::new 0x47fd60 / 0x3c0da0，42 个片段的 tag 与常量位逐一对拍，含无效值 20。完整公式另受 77 B 正则限制，见 docs/03 §2")
 mod("graphwar_event_queue.rs", "graphwar", ("src/graphwar_event_queue.rs",), "观测",
     "0x3d3530 按 +0x38 分流。0x3d3410 克隆暂存事件到主队尾，清暂存且保留开关。0x4671e1 经重定位槽调用，见 docs/16 §30.5")
 mod("graphwar_game_info.rs", "graphwar", ("src/graphwar_game_info.rs",), "观测",

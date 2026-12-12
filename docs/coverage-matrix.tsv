@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 23ff71adfe52423145596565af31eac98995dd67985f9f913ee7cb0e41f24a3d
+# src_tree_sha256: a0edb1454b23c5482a6c03375631a665d94a4c5a15b9f1acde3288a25a07032d
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
-# src_files: 124
-# src_fns: 6379
+# src_files: 125
+# src_fns: 6375
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -94,11 +94,11 @@ entity_drawer.rs	other	14	6	36	src/entity_drawer.rs	165	观测	10 个函数定�
 function_button_manager.rs	other	2	0	3	src/function_button_manager.rs	6	观测	3 函数：函数输入键盘的**按键分发器**——按钮把自带 &str 交进来，闭包分发给 8 个 GraphwarFunctionInput 方法；按钮文本来自场景（Rust 里 0 个函数名字面量）（docs/16 §36）	3
 function_drawer.rs	other	1	0	1	src/function_drawer.rs	61	观测	5 方法（x86 落 4，唯一锚 0x498c70 = update_function）。**自己不画图元**：持 HashMap<i32(player id), (Gd<Line2D>, 已写入点数)>，GraphwarPlane::init 建 3 个并 add_child；update_function 仅在 new_len > 已写入数时，对 points[written..new_len] 逐点 Line2D::add_point（16B/点，两个 f64）=> **增量追加，不是整条重画**；变短时一点不加（docs/16 §36）	5
 function_history_recorder.rs	other	1	0	3	src/function_history_recorder.rs	15	观测	0x3f10a0 订阅 FunctionInfo(35)，0x3f0e40 按士兵查玩家，追加修正文本、玩家 ID 和士兵 ID。PlayScreen 逆序读取，见 docs/16 §32.4	3
-function_token.rs	other	0	0	0	src/function_token.rs	9	观测	16B token {tag,value} + 字符串表；tag 20=无效、`(`=18 `)`=19、**ˆ(U+02C6) 也是 ^**（新发现）（docs/16 §33）	1
-math_function.rs	other	7	0	15	src/math_function.rs+src/math_function/to_text.rs	112	逐位	docs/03：90 例文法 + 70 条真值夹具与真二进制对拍。**解析器 0x4ed670 的 panic 锚就落在这个文件上**（math_function.rs:75）⇒ 函数语言的解析器属于本模块，不属于 graphwar_function_input	10
+function_token.rs	other	0	0	0	src/function_token.rs	12	逐位	FunctionToken::new 0x47fd60 / 0x3c0da0，42 个片段的 tag 与常量位逐一对拍，含无效值 20。完整公式另受 77 B 正则限制，见 docs/03 §2	1
+math_function.rs	other	7	0	15	src/math_function.rs+src/math_function/to_text.rs	98	逐位	MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。tools/math_function_oracle.py 双平台分词、中缀、前缀、求值游标，含括号错误分支。矩阵 7 个 NaN 位差见 docs/03 §7	10
 obstacle_drawer.rs	other	2	1	7	src/obstacle_drawer.rs	46	观测	0x3ee190 由 r8 收矩形。首次整幅构造 LA8，后续裁剪闭区间、只改 alpha 并建新图。原版执行到 Image::create_from_data，见 docs/08 §6	1
 player_showcase.rs	other	10	0	18	src/player_showcase.rs	82	观测	10 个函数全解：ready 0x4e6480 / on_text_change 0x4efd70 / process 0x4e68f0 / draw 0x4e5400 + 6 个 gdext 生成物。**三次 draw_texture_rect_full**（皮肤→脸→帽），与颜色/段位无关；读根节点 +0x16a8 的 GraphwarPlayerConfig（名字+0x00/皮肤+0x60/脸+0x78/帽+0x90/变更计数+0xa8），process 轮询计数才重画（docs/16 §25）	7
-polish_notation_converter.rs	other	1	0	2	src/polish_notation_converter.rs	6	逐位	**是活代码**：唯一调用者 0x4edd1f（在 MathFunction::new 0x4ed670 内），另有两条自递归。分词产物是**中缀**且含 tag 18/19 括号；括号/优先级/补 CONST 0 全在这里=> docs/03 §13「解析器自己就做分词」只对了一半。原版正则 77B、优先级表 18 项已逐字节拿到（docs/16 §33）。**2026-11-26 升档（T13）**：本模块唯一可归属函数 0x4f5450 `reorder_recursive` 在 unicorn 下对真二进制跑 18 组输入 **18/18 逐位相同**（正对照：求值器 20/20、采样器 4/4、解析器 tag 流 14/14；±1 ulp 变异必报差异）⇒ 观测→逐位，见 `docs/06-verification.md` (6-64) 与 `fixtures/bit_exact_sweep.tsv`	1
+polish_notation_converter.rs	other	1	0	2	src/polish_notation_converter.rs	6	逐位	MathFunction::new 在 0x4edd1f / 0x4471b4 调 reorder_recursive。按有符号深度、优先级与二元同级规则选根，只有加减补零。双平台阶段对照见 docs/03 §3，直接转换器对照见 fixtures/bit_exact_sweep.tsv	1
 server_broker_request_connection.rs	other	0	0	1	src/server_broker_request_connection.rs	19	观测	1/1；process 的 x86 0x3e5a80 是推断（调用指纹+相邻性，非唯一锚）（docs/09 §12）	1
 time_probe.rs	other	0	0	0	src/time_probe.rs	7	观测	**`FUNC = 0` 且 `OBJECT = 0`**，静态侧只剩泛型实例化 `core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>`（arm64 `0x3eabcc`，208 B）。已落码：字段 `+0x00 name: String` / `+0x18 start_time: Instant` / `+0x28 always_print: bool`；`Drop` = `dt = elapsed().as_secs_f64()`，`always_print || dt > 0.005` 时 `println!("{}: dt:{}", name, dt)`（阈值 `.rodata 0x179fa0` 逐位；格式串 `.rodata 0x1918de`）。构造点内联、`always_print` 的调用点未解	0
 weak_caller.rs	other	39	0	2	src/weak_caller.rs	8	观测	Linux 39 个 FDE（call 23，call_0 16）共享两个泛型方法。逐实例执行空弱引用、借用冲突、参数转发和析构，见 tools/weak_caller_oracle.py。0x3d4fa0 属于内联 call 的 GraphwarGameRecorder	35

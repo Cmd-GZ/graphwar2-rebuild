@@ -41,24 +41,8 @@ pub enum Function {
     RightBracket = 19,
 }
 
-/// 原程序里的 token：`{ tag: u64, value: f64 }`，16 字节。
-///
-/// `value` 只在 [`Function::Const`] 时有意义。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Token {
-    pub tag: Function,
-    pub value: f64,
-}
-
-impl Token {
-    pub const fn op(tag: Function) -> Self {
-        Self { tag, value: 0.0 }
-    }
-
-    pub const fn constant(value: f64) -> Self {
-        Self { tag: Function::Const, value }
-    }
-}
+/// 保留 crate 根的短名。实际类型和片段构造函数均归属原版 function_token 模块。
+pub use function_token::FunctionToken as Token;
 
 // ---------------------------------------------------------------------------
 // 调参常量：全部直接读自 `.rodata`，地址见图注。改动前先读 docs/04-path-sampling.md。
@@ -106,7 +90,7 @@ pub const E: f64 = std::f64::consts::E;
 //
 // 核心算法入口（均与真二进制逐位对拍）：
 //
-//     math_function::parse                  文本 -> 前缀 token   @0x4ed670  docs/03-function-language.md
+//     math_function::MathFunction::new      文本 -> 前缀 token   @0x4ed670  docs/03-function-language.md
 //     math_function::eval                   前缀 token -> f64    @0x4eb9d0  docs/03-function-language.md
 //     graphwar_path_calculator::calculate   点序列采样           @0x3c2530  docs/04-path-sampling.md
 //     graphwar_shot_calculator::correction  修正常数             @0x3c5f70  docs/05-shot-pipeline.md

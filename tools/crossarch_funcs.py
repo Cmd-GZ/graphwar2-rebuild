@@ -8,7 +8,7 @@
 
 两路执行体（为什么这样才叫"对拍"）：
   * **x86-64 一路** = `analysis/gwemu.py`（我方 88 条「逐位」结论用的同一个执行体），
-    只把 `emu.MATH` 换成**真 glibc libm**（与 `tools/gen_fixtures.py::install_libm` 同款，
+    只把 `emu.MATH` 换成**真 glibc libm**（两路使用 `tools/crossarch_emu.py::libm` 的宿主默认入口，
     理由见那条函数注释：python `math` 对定义域外**抛异常**、真 libm **返回值**）。
   * **arm64 一路** = `tools/crossarch_emu.py::A64`：unicorn ARM64 直接跑 Android 2.0.60
     那份 `.so` 的**真机器码**。函数入口不是猜的 —— 那份 `.so` 没 strip，入口来自
