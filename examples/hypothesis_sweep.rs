@@ -664,7 +664,7 @@ fn run_pass(replay: &Replay, batches: &[Batch], cfgs: &[Named], verify: bool) ->
         (base_tick, 0),
     );
     for id in inputs.targets.iter() {
-        model.add_target(*id, 1);
+        model.load_live_target(*id, 1);
     }
     for (id, g) in inputs.skins.iter() {
         let _ = model.note_skin_graphics(*id, g);

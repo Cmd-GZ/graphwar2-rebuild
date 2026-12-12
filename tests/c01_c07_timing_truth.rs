@@ -394,7 +394,7 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     let mut bits = ManagerBytes {
         is_server: true,
         players: vec![1, 2],
-        next_entity_id: 100,
+        id_cursor: Some(100),
         ..ManagerBytes::default()
     };
 

@@ -671,11 +671,8 @@ pub struct ManagerBytes {
     pub return_to_setup_tick: Option<u32>,
     /// 按精确触发 tick 索引的待执行触发器表（数据偏移 232，`handle_tick` 第 ① 段消费）。
     pub pending_tick_triggers: BTreeMap<u32, Vec<TickTrigger>>,
-    /// 服务端在 `handle_entity_removed_event` 中发布 `EffectInfo` 时分配的递增特效 id。
-    pub next_effect_id: u32,
-    /// 实体/特效全局自增计数器（原版静态原子计数器初值为 1，每次 `fetch_add(1)` 分配新 id；
-    /// 此处默认 0 并在首次 [`Self::allocate_entity_id`] 时从 1 起递增，以保持 `Default` 兼容）。
-    pub next_entity_id: u32,
+    /// 独立回放或受控对拍可从原版采样时的计数值开始。在线路径用进程全局分配器。
+    pub id_cursor: Option<u32>,
     /// `fire_functions` 产出的待执行结算项列表（原版 `GraphwarGameStateManager` 实例内 Vec 字段），
     /// 在 `execute_results_on_container` 中被逐条取出并消费。
     pub shot_results: Vec<ShotResult>,
@@ -694,12 +691,14 @@ impl ManagerBytes {
 
     /// 分配下一个全局唯一实体/特效 id（初值为 1，逐次加 1，对齐三平台静态原子计数器）。
     pub fn allocate_entity_id(&mut self) -> u32 {
-        if self.next_entity_id == 0 {
-            self.next_entity_id = 1;
+        match &mut self.id_cursor {
+            Some(next) => {
+                let id = *next;
+                *next = next.wrapping_add(1);
+                id
+            }
+            None => crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id(),
         }
-        let id = self.next_entity_id;
-        self.next_entity_id = self.next_entity_id.wrapping_add(1);
-        id
     }
 }
 
@@ -990,8 +989,7 @@ impl GraphwarGameStateManager {
                 continue;
             }
             if let Some(pos) = positions.get_position(sid) {
-                let effect_id = bits.next_effect_id;
-                bits.next_effect_id = bits.next_effect_id.wrapping_add(1);
+                let effect_id = bits.allocate_entity_id();
                 effects.add_effect(effect_id, (pos[0], pos[1]), EffectType::Death, current_tick);
                 self.events.publish(Event::EffectInfo);
                 events.push(Event::EffectInfo);
@@ -2395,6 +2393,32 @@ impl GraphwarGameStateManager {
         updated
     }
 
+    /// Linux 0x46f310。靶子、队伍、皮肤与命中特效依次登记，生命由开局统一写入。
+    pub fn add_target(
+        &mut self,
+        bits: &mut ManagerBytes,
+        targets: &mut GraphwarTargetManager,
+        teams: &mut TeamTable,
+        graphics: &mut GraphwarGraphicsManager,
+        entity_effects: &mut GraphwarEntityEffectManager,
+        team: GraphwarTeam,
+    ) -> u32 {
+        let target_id = bits.allocate_entity_id();
+        targets.add_target(target_id);
+        teams.add_to_team(target_id, team);
+        graphics.set_skin_graphics(target_id, "target");
+        entity_effects.register_target(target_id);
+        for event in [
+            Event::TargetInfo,
+            Event::TeamInfo,
+            Event::SkinGraphicsInfo,
+            Event::EntityEffectInfo,
+        ] {
+            self.events.publish(event);
+        }
+        target_id
+    }
+
     /// 容器装配版 `set_all_alive`（三平台逐指令核验，证据档：**逐位**）：
     /// 将所有已登记士兵与靶子在 `LifeState` 中置为存活（`true`），并返回被置位的实体 id 列表。
     pub fn set_all_alive_on_container(
@@ -2403,20 +2427,7 @@ impl GraphwarGameStateManager {
         targets: &GraphwarTargetManager,
         life: &mut LifeState,
     ) -> Vec<u32> {
-        use crate::graphwar_soldier_manager::SoldierEvent;
-
-        let mut ids: Vec<u32> = soldiers
-            .send_all_info_events()
-            .into_iter()
-            .filter_map(|ev| match ev {
-                SoldierEvent::SoldierInfo { first, .. } => Some(first),
-                SoldierEvent::EntityRemoved { .. } => None,
-            })
-            .collect();
-        ids.sort_unstable();
-        let mut target_ids: Vec<u32> = targets.targets().collect();
-        target_ids.sort_unstable();
-        ids.extend(target_ids);
+        let ids: Vec<_> = soldiers.soldier_ids().chain(targets.targets()).collect();
 
         for &id in &ids {
             life.set_alive(id, true, None);

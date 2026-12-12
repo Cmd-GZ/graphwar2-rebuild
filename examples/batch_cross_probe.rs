@@ -374,7 +374,7 @@ fn main() {
                 (base_tick, 0),
             );
             for id in inp.targets.iter() {
-                m.add_target(*id, 1);
+                m.load_live_target(*id, 1);
             }
             for (id, g) in inp.skins.iter() {
                 let _ = m.note_skin_graphics(*id, g);

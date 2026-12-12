@@ -30,6 +30,8 @@
 
      - **台账**。`F1 = 422/527 (80.1%)`，B `422/426 (99.1%)`，`M1_strict = 417/527 (79.1%)`，R6 `312/527 (59.2%)`。`F2 = 5, F3 = 100, F4 = 0`。分母外 `real-missing = 0/132`。分母与审计范围见 [00-status.md](00-status.md)。
    - **1.2 Wave 1–4 全部批次均已完成落地**：`client/scenes/main.tscn`（及共 20 份 `.tscn` / 44 份 `views/*.gd`）均为原版字节，全部 15 个界面/弹窗、5 绘制器、输入框与四模式 60 Hz 运行时由活体 Rust 控制器驱动，`client/src/` **0 份仿制 GDScript**（C-15 已关闭）。
+     - **实体编号**。在线取号统一走 `GraphwarIdMaker`。校验指定的原版计数起点可设置 `ManagerBytes::id_cursor`。靶子创建、原版十处内联取号与预加载边界见 [06-verification.md](06-verification.md) §22。
+
      - **实际客户端**。`GraphwarGameClient::new` 和 `tick` 已从 F2 移入 F1，`process` 已回到同名类型。原版 22 槽和 69 条订阅的机器码结果在 `fixtures/game_client_truth.jsonl`。按 [管理器台账](161-manager-gaps.md) 补余下 11 条，避免同一事件被旧的外层分派和模块回调重复处理。
 
    - **1.3 后续工作焦点**：P1 客户端切换与活体服务端 `EntityRemoved` GSM 接线均已收官；下一步聚焦下述 **P2（剩余 F2 的源码边界、管理器的真实调用链）**、**P3（需 Windows 宿主机/真机的少量开放冲突）** 与 **P4（179 条无真名函数与攻略手册剩余 `[推断]`/`[未知]` 证据补全）**。

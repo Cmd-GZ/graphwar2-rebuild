@@ -540,13 +540,6 @@ pub enum ReplayStartStep {
     GoToNextCheckpoint,
 }
 
-/// 订阅 id 的全局分配器 —— 原版是 `.data`/`.bss` 里 `0x8b4378` 那个原子计数器
-/// （arm64 `0x406e84 adrp 0x8b4000` + `0x406eb8 add #0x378` + `0x406ebc ldxr` / `0x406ec4 stxr`）。
-///
-/// ⚠️ **初值未知**：没有查到它在哪初始化（是否由某个构造器写 0）⇒ 只保证"每次调用 +1"，
-/// 不保证第一个 id 是 0。单测因此只断言**相对**关系。
-static NEXT_SUBSCRIPTION_ID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-
 /// 内联 `GraphwarGameServer` 槽（`BackendField::STATE` = `+0x60`，0x80 字节）里**我方建模**的那部分。
 ///
 /// 只有 `GraphwarGameServer::new` 的实参与"`start()` 是否已调用"两件事有指令证据：
@@ -740,7 +733,7 @@ impl GraphwarBackend {
     /// 逐指令（arm64 `0x406e80..0x407000` 主路径；`0x407000` 之后是 panic/cleanup 垫片）：
     ///
     /// ```text
-    /// 0x406e84  adrp x8,0x8b4000 / 0x406eb8 add x8,x8,#0x378   ; x8 = 0x8b4378：**全局原子计数器**
+    /// 0x406eb4  adrp x8,0x8b4000 / 0x406eb8 add x8,x8,#0x378   ; x8 = 0x8b4378：**全局原子计数器**
     /// 0x406ebc  ldxr w22,[x8] / 0x406ec0 add w9,w22,#1 / 0x406ec4 stxr
     ///                                                          ; **返回旧值**（fetch_add）⇒ 本次订阅 id
     /// 0x406ecc  ldr x19,[x23,#0x1d8]                            ; 订阅登记表 = Rc<RefCell<HashMap<…>>>
@@ -770,12 +763,11 @@ impl GraphwarBackend {
     /// 3. 借用冲突走的是 `panic_already_borrowed`（`0x406ffc` + Location `0x8526f8`）⇒ 整段在
     ///    一个 `borrow_mut` 里，**不是**逐条 `RefCell` 操作。
     ///
-    /// ⚠️ 档位：**观测**（逐指令）；`+0x1d8` 的值类型本轮只建模成 `String`（沿用 T95 的简化），
-    /// **不是**结论。计数器的**初值未知**（是否在别处初始化没查）⇒ 单测只断言"每次 +1"的相对关系，
-    /// 不断言绝对 id。
+    /// 〔观测〕`+0x1d8` 的值类型仍只保存名字。Android `0x8b4378` 初值为 1，
+    /// 与其他订阅、实体和连接共享，见 `graphwar_id_maker`。
     pub fn subscribe_to_event(&mut self, name: &str) -> bool {
         // 0x406ebc..0x406ec4：全局原子计数器，返回旧值 = 本次订阅 id
-        let id = NEXT_SUBSCRIPTION_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         // 0x406f48：登记进 +0x1d8 的表（键 = id）
         self.subscriptions.insert(id, name.to_string());
         // 0x406fd0：转给 subscribe_to_event_with_id（返回值原样透出）
@@ -2084,7 +2076,7 @@ mod lifecycle_tests {
     }
 
     /// 计数器语义 = **单调 +1、不重复**（`0x406ec0 add w9,w22,#1`）。
-    /// 用 200 次连续调用钉住，而不是断言绝对 id —— 初值未知、且测试并行会推进同一个全局计数器。
+    /// 用 200 次连续调用钉住，而不是断言绝对 id —— 测试并行会推进同一个全局计数器。
     #[test]
     fn subscription_ids_are_strictly_increasing_and_unique() {
         let mut b = GraphwarBackend::new();

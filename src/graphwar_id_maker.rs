@@ -9,10 +9,11 @@
 //! | 事实 | 来源 | 档位 |
 //! |---|---|---|
 //! | 计数器是 4 字节全局，初值 `1` | arm64 `.data` 初值；Linux x86-64 `.so` 里 `mov ebx,1` + `lock xadd [rip+…],ebx`，计数器槽 `0x9c10c0` | **逐位** |
-//! | 取值方式 = 先返回旧值、再 `+1`（`fetch_add(1)`，`lock xadd`） | Linux `0x474b50` 起的那条 `lock xadd` | **逐位** |
-//! | 内存序 | `lock xadd` 是全序指令，`SeqCst` 与 `Relaxed` 在 x86 上编出同一条指令，**无法区分** | **未知**（取 `SeqCst`，行为上是安全超集） |
+//! | 取值方式 = 先返回旧值、再 `+1`（`fetch_add(1)`，`lock xadd`） | Linux `0x474b55` 起的那条 `lock xadd` | **逐位** |
+//! | 内存序 | Android 十处均为 `ldxr/add/stxr/cbnz`，见 `tools/id_maker_oracle.py` | 指令**观测**，源表达式 `Ordering::Relaxed` 为**推断** |
 //!
-//! 未解：哪些模块调用它（内联点分散）；本仓库不在这里编造调用者清单。
+//! Linux 十处 `lock xadd` 读取同一静态地址，见 `docs/06-verification.md` §22。
+//! 进程内的事件订阅、后端订阅、连接、玩家、士兵、靶子、开局同步和特效共用编号。
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -20,10 +21,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub struct GraphwarIdMaker;
 
 impl GraphwarIdMaker {
-    /// 取下一个唯一 ID：第一次调用返回 `1`，之后严格 `+1`。
+    /// 取下一个唯一 ID：进程首次取号返回 `1`，之后按 u32 回绕，包含零。
     pub fn get_unique_id() -> u32 {
         static CURRENT_ID: AtomicU32 = AtomicU32::new(1);
-        CURRENT_ID.fetch_add(1, Ordering::SeqCst)
+        CURRENT_ID.fetch_add(1, Ordering::Relaxed)
     }
 }
 
@@ -32,11 +33,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ids_start_at_one_and_step_by_one() {
+    fn nearby_ids_increase_without_resetting_the_process_counter() {
         // 计数器是进程全局的，别的测试线程也可能取号，所以只断言：不为 0、且单线程内严格递增。
         let a = GraphwarIdMaker::get_unique_id();
         let b = GraphwarIdMaker::get_unique_id();
-        assert!(a >= 1, "初值为 1，永远不会发出 0");
+        assert!(a >= 1);
         assert!(b > a);
     }
 

@@ -799,7 +799,7 @@ fn unregistered_entity_emits_no_death_effect() {
 fn target_birth_registers_spark() {
     use gw2_rebuild::graphwar_effect_manager::EffectType;
     let mut m = field(vec![tgt(10, 0.0, 0.0)], vec![]);
-    m.add_target(1099, 2);
+    m.load_live_target(1099, 2);
     assert_eq!(m.entity_effect_of(1099), Some(EffectType::Spark));
     // 士兵仍是 Death
     assert_eq!(m.entity_effect_of(10), Some(EffectType::Death));

@@ -1345,7 +1345,7 @@ impl Predictor {
         // 与旧实现逐字节相同，问题问不出来。见 `docs/16-client.md` §33.5。
         // 靶子是 **Team2**（`docs/150`：打靶关的胜负 = Team2 全灭），u8 编码 1。
         for id in inputs.targets.iter() {
-            model.add_target(*id, 1);
+            model.load_live_target(*id, 1);
         }
         for (id, g) in inputs.skins.iter() {
             model.note_skin_graphics(*id, g);

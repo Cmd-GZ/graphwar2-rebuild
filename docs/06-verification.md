@@ -391,3 +391,34 @@ cargo test --offline --lib client_subscriptions_follow
 〔逐位〕复原侧每组先对照第 2–48 步的非状态管理器消息和瞬时特效表存量。单步更新逐项比较，整表重发比较带重复次数的完整载荷，另核对皮肤、脸、帽子三张表的相对次序。包含 id 0 与 u32 最大值、重复目标、空串、中文、空段位、重复移除和重复特效 id。特效起始时间覆盖 0、1、100、u32 最大值。时钟从 3,598 到 3,700 取六个边界值，故意令事件中的 tick 与管理器时钟不同。开头状态、5 引出的状态和房名及末段玩家级联尚待补入复原侧对照。
 
 〔观测〕原版末段在玩家 20 名下放一名存活和一名死亡的士兵。先运行 `0x477ae0`（状态管理器）时，`0x476a20` 查到所属士兵，给存活且有位置者添加 44。先运行 `0x455720`（士兵管理器）时，所属关系先被删掉，同样的父级 14 没有引出 44。两支都能观察到子级 14。所用种子 1、12345 先执行士兵回调，77、123 先执行状态回调。`0x476c8f` 从 `0x9c10c0` 分配特效 id，本轮在 69 条订阅后得到 70。该 id 与具体装配及进程内的分配历史有关。
+
+## 22. 跨模块取号与靶子创建
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+.reference/venv/bin/python tools/id_maker_oracle.py --check
+cargo test --offline --test id_maker_truth
+cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
+```
+
+〔逐位〕Linux `0x9c10c0` 和 Android `0x8b4378` 的初值都是 1。以 `0x9bac98 → 0x3c2530` 为阳性对照，Linux RIP 引用表命中下列十处。每处分别执行两平台原指令，输入 0、1、70、`0x7fffffff` 与 `0xffffffff`。返回寄存器保留旧值，内存按 u32 加一，最大值的下一号为 0。
+
+| 取号位置〔观测〕 | Linux `lock xadd` | Android `ldxr` |
+|---|---|---|
+| 事件处理器订阅 | `0x3d4e15` | `0x4882d4` |
+| 接入 TCP 连接 | `0x45b0f0` | `0x48c6d4` |
+| 靶子 | `0x46f389` | `0x4a5770` |
+| 开局同步的临时连接 | `0x46f6a6` | `0x4a5b64` |
+| 轨迹终点爆炸 | `0x472930` | `0x4a89a4` |
+| 命中实体时的特效 | `0x472d9f` | `0x4a8c68` |
+| 玩家 | `0x473a54` | `0x4a991c` |
+| 士兵 | `0x474b55` | `0x4aabc0` |
+| 移除玩家时的死亡特效 | `0x476c8f` | `0x4acf78` |
+| 后端订阅 | `0x514b59` | `0x406ebc` |
+
+〔推断〕十处 Android 指令序列均为 `ldxr/add/stxr/cbnz`。实现选择 `Ordering::Relaxed`。指令能区分这里的读写与带获取或释放语义的指令，原源码写法仍未知。
+
+〔观测〕`fixtures/id_maker_truth.jsonl` 由 Linux 客户端原构造器装配管理器。以自然计数 70 和注入计数 `0xfffffffe` 各跑 30 步，比较每步前后值和原版序列化的事件。`0x4739c0` 在非准备态或已有十位玩家时、`0x474a10` 在已有五名士兵时均不取号。`0x46f310` 接受两队，依次发 23、24（队伍）、51（`target`）、56（`SparkEffect`），生命由开局统一登记。`0x46f690` 开头的 5 与 6 共用一次分配。颜色只比事件与实体 id，开局只比这两条。队伍、靶子皮肤和特效类型都比完整字段。
+
+〔未知〕上述执行不能给出真实多线程调度下的绝对 id。离线对拍用 `ManagerBytes::id_cursor` 指定初值。嵌入式服务端允许预加载，首个握手成功后把尚未绑定的玩家与机器人归给该连接。这是本仓库控制通道的兼容处理。

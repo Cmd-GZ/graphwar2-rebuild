@@ -169,7 +169,8 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
             TimeMode::Timer1m,
         );
         let mut turns = TurnManager::default();
-        let mut next_id = 100u32;
+        let mut graphics =
+            gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager::default();
         let mut seed_state = 0x1234_5678_9abc_def1u64 ^ (i as u64);
         let mut rng_next = || {
             seed_state ^= seed_state << 13;
@@ -181,15 +182,13 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
         let exec = GraphwarLevelManager::execute_setup_level(
             &key,
             1,
-            10,
-            &mut next_id,
             &mut gsm,
             &mut bits,
             &mut players,
             &mut teams,
             &mut soldiers,
             &mut targets,
-            &mut life,
+            &mut graphics,
             &mut entity_effects,
             &mut modes,
             &mut turns,
@@ -212,6 +211,16 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
         assert_eq!(modes.function_mode, LEVELS[i].modes.function);
         assert_eq!(turns.get_turn_mode(), LEVELS[i].modes.turns);
 
+        assert!(
+            !exec
+                .emitted_events
+                .contains(&gw2_rebuild::events::Event::LifeInfo)
+        );
+        for &tid in &exec.target_ids {
+            assert_eq!(graphics.graphics_of(tid)[0].as_deref(), Some("target"));
+            assert_eq!(life.status(tid), None);
+        }
+        gsm.set_all_alive_on_container(&soldiers, &targets, &mut life);
         for &sid in &exec.human_soldier_ids {
             assert_eq!(teams.get_team(sid), Some(GraphwarTeam::Team1));
             assert_eq!(life.status(sid), Some(Status::Alive));
@@ -272,7 +281,7 @@ fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and
         is_server: true,
         removed_entities: vec![10, 99],
         pending_fire: vec![10],
-        next_effect_id: 500,
+        id_cursor: Some(500),
         ..ManagerBytes::default()
     };
     let mut soldiers = SoldierTable::new();
@@ -323,7 +332,7 @@ fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and
     assert_eq!(eff.start_tick, 777);
     assert_eq!(eff.effect_type, EffectType::Death);
     assert_eq!(effects.len(), 1);
-    assert_eq!(bits.next_effect_id, 501);
+    assert_eq!(bits.id_cursor, Some(501));
 }
 
 #[test]

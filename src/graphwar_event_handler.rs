@@ -73,7 +73,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::events::Event;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
@@ -188,8 +187,6 @@ impl Event {
 type PayloadCallback = Box<dyn FnMut(&QueuedEvent)>;
 type Subscribers = HashMap<u32, PayloadCallback>;
 
-static NEXT_SUBSCRIPTION_ID: AtomicU32 = AtomicU32::new(1);
-
 /// 队列 Rc 和按事件判别值、订阅编号索引的两层散列表。见模块文档 §2b。
 #[repr(C)]
 #[derive(Default)]
@@ -231,7 +228,7 @@ impl GraphwarEventHandler {
             return false;
         };
         let callbacks = self.subscribers.entry(u64::from(event.wire_tag())).or_default();
-        let id = NEXT_SUBSCRIPTION_ID.fetch_add(1, Ordering::Relaxed);
+        let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         callbacks.insert(id, Box::new(callback));
         true
     }

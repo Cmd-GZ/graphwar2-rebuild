@@ -1343,16 +1343,9 @@ impl GraphwarGameStateManager {
     //      所以它不参与射手轮转、不进 `soldiers`（那张表是"能被弹道打死、能开火"的集合）；
     //   ③ 存活位在生命表里（靶子有 `LifeInfo`），胜负判定数的正是生命表里的活实体。
 
-    /// 造一个靶子（真值 `0x46f310`）：登记 id、**写队伍**、初始 `alive = true`。
-    // ─────────────────────────────────────────────────────────────────────
-    // 原版边界：`add_target`（`0x46f310`，896 字节）
-    // 我方：`Match::add_target` / `kill_target` / `restore_target` / `set_all_alive`。
-    // 真值 `add_target` 的直接调用：`TeamManager::add_to_team`（写队伍）、
-    // `GraphicsManager::set_skin_graphics`（写外观）、再 4 次模块存取器；行号锚
-    // 593:109 … 603:31。**队伍是入参**（`docs/150`：127/127 个靶子都是
-    // `TeamInfo{Team2}`，不是写死 Team2）。
-    // ─────────────────────────────────────────────────────────────────────
-    pub fn add_target(&mut self, id: i64, team: u8) {
+    /// 载入已开局的离线快照，保留回放记录的 id 和生命状态。
+    /// 实时创建入口为 `graphwar_game_state_manager.rs` 中的 `add_target`（0x46f310）。
+    pub fn load_live_target(&mut self, id: i64, team: u8) {
         self.targets.insert(id, true);
         self.set_team(id, team);
         // 出生登记：靶子恒 `SparkEffect`。

@@ -250,7 +250,7 @@ fn main() {
             let base_tick = replay.msgs[batches[0].start].tick;
             let mut m = Match::new(inputs.room.clone(), inputs.obstacles.clone(), soldiers, (base_tick, 0));
             for id in inputs.targets.iter() {
-                m.add_target(*id, 1);
+                m.load_live_target(*id, 1);
             }
             for (id, g) in inputs.skins.iter() {
                 let _ = m.note_skin_graphics(*id, g);

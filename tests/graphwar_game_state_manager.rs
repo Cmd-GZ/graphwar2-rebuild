@@ -115,7 +115,7 @@ fn ending_agrees_with_the_winner_table_on_reachable_inputs() {
     // Team1 有士兵；Team2 只有一个靶子，先把它打死 ⇒ Team2 全灭 ⇒ 胜方 Team1。
     let mut m = Match::new(room(), vec![], vec![soldier(10, -5.0, -5.1)], (0, 0));
     m.set_team(10, 1); // Team::One.id()
-    m.add_target(1099, 2); // Team::Two.id()
+    m.load_live_target(1099, 2); // Team::Two.id()
     assert_eq!(m.get_alive_teams(), (true, true));
     assert!(m.ending().is_none(), "两边都还有人、又没上限 ⇒ 不结束");
 
@@ -161,8 +161,8 @@ fn auto_fire_needs_the_deadline_the_state_and_the_armed_flag() {
 fn alive_teams_count_live_entities_of_both_kinds() {
     let mut m = Match::new(room(), vec![], vec![soldier(10, -5.0, -5.1)], (0, 0));
     m.set_team(10, 1);
-    m.add_target(1099, 2);
-    m.add_target(1100, 2);
+    m.load_live_target(1099, 2);
+    m.load_live_target(1100, 2);
     assert_eq!(m.get_alive_teams(), (true, true));
 
     // 靶子全灭 ⇒ Team2 没活体；士兵还在 ⇒ Team1 有
@@ -174,7 +174,7 @@ fn alive_teams_count_live_entities_of_both_kinds() {
     // 只有靶子的队伍也一样（打靶关的形态）
     let mut t = Match::new(room(), vec![], vec![soldier(10, -5.0, -5.1)], (0, 0));
     t.set_team(10, 1);
-    t.add_target(2000, 2);
+    t.load_live_target(2000, 2);
     assert_eq!(t.get_alive_teams(), (true, true));
 }
 
@@ -183,8 +183,8 @@ fn alive_teams_count_live_entities_of_both_kinds() {
 fn set_all_alive_restores_targets_and_life_bits() {
     let mut m = Match::new(room(), vec![], vec![soldier(10, -5.0, -5.1)], (0, 0));
     m.set_team(10, 1);
-    m.add_target(1099, 2);
-    m.add_target(1100, 2);
+    m.load_live_target(1099, 2);
+    m.load_live_target(1100, 2);
     assert_eq!(m.targets_alive(), 2);
 
     assert!(m.kill_target(1099));

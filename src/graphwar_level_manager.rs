@@ -1365,15 +1365,13 @@ impl GraphwarLevelManager {
     pub fn execute_setup_level(
         level_name: &str,
         connection_id: u32,
-        human_player_id: u32,
-        next_entity_id: &mut u32,
         gsm: &mut crate::game::GraphwarGameStateManager,
         bits: &mut crate::graphwar_game_state_manager::ManagerBytes,
         players: &mut crate::graphwar_player_manager::GraphwarPlayerManager,
         teams: &mut crate::graphwar_team_manager::TeamTable,
         soldiers: &mut crate::graphwar_soldier_manager::SoldierTable,
         targets: &mut crate::graphwar_target_manager::GraphwarTargetManager,
-        life: &mut crate::graphwar_life_manager::LifeState,
+        graphics: &mut crate::graphwar_graphics_manager::GraphwarGraphicsManager,
         entity_effects: &mut crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager,
         modes: &mut crate::graphwar_mode_manager::GraphwarModeManager,
         turns: &mut crate::graphwar_turn_manager::TurnManager,
@@ -1394,6 +1392,7 @@ impl GraphwarLevelManager {
         emit(QueuedEvent::GameNameInfo { game_name: config.title.to_owned() });
 
         // 2. 人类玩家加入 Team1 并生成士兵
+        let human_player_id = bits.allocate_entity_id();
         players.add_player(human_player_id, connection_id);
         emit(QueuedEvent::PlayerInfo { player_id: human_player_id, connection_id });
         emitted.extend(players.take_outbox());
@@ -1402,17 +1401,14 @@ impl GraphwarLevelManager {
 
         let mut human_soldier_ids = Vec::with_capacity(config.human_soldiers as usize);
         for _ in 0..config.human_soldiers {
-            let sid = *next_entity_id;
-            *next_entity_id = next_entity_id.wrapping_add(1);
+            let sid = bits.allocate_entity_id();
             soldiers.add_soldier(sid, human_player_id);
             emit(QueuedEvent::SoldierInfo { soldier_id: sid, player_id: human_player_id });
             let _ = teams.add_to_team(sid, GraphwarTeam::Team1);
-            life.set_alive(sid, true, None);
             entity_effects.register_soldier(sid, None);
 
             emitted.push(Event::SoldierInfo);
             emitted.push(Event::TeamInfo);
-            emitted.push(Event::LifeInfo);
             emitted.push(Event::EntityEffectInfo);
             human_soldier_ids.push(sid);
         }
@@ -1420,17 +1416,20 @@ impl GraphwarLevelManager {
         // 3. 打靶关：生成 Team2 靶子 + C-04 复原开关 + 回合上限
         let mut target_ids = Vec::with_capacity(config.targets as usize);
         for _ in 0..config.targets {
-            let tid = *next_entity_id;
-            *next_entity_id = next_entity_id.wrapping_add(1);
-            targets.add_target(tid);
-            let _ = teams.add_to_team(tid, GraphwarTeam::Team2);
-            life.set_alive(tid, true, None);
-            entity_effects.register_target(tid);
-
-            emitted.push(Event::TargetInfo);
-            emitted.push(Event::TeamInfo);
-            emitted.push(Event::LifeInfo);
-            emitted.push(Event::EntityEffectInfo);
+            let tid = gsm.add_target(
+                bits,
+                targets,
+                teams,
+                graphics,
+                entity_effects,
+                GraphwarTeam::Team2,
+            );
+            emitted.extend([
+                Event::TargetInfo,
+                Event::TeamInfo,
+                Event::SkinGraphicsInfo,
+                Event::EntityEffectInfo,
+            ]);
             target_ids.push(tid);
         }
         // C-04 三平台一致语义：仅 5 个启用关写入 true；原版每次新局新建 GSM，其余 16 关保留 false。
@@ -1446,8 +1445,7 @@ impl GraphwarLevelManager {
         let mut bot_player_id = None;
         let mut bot_soldier_ids = Vec::with_capacity(config.bot_soldiers as usize);
         if let Some(level) = config.bot_difficulty {
-            let bpid = *next_entity_id;
-            *next_entity_id = next_entity_id.wrapping_add(1);
+            let bpid = bits.allocate_entity_id();
             // 本地玩家判定需要先认识机器人，再观察它的 PlayerInfo。
             emit(QueuedEvent::BotAdded { connection_id, player_id: bpid, level });
             players.add_player(bpid, connection_id);
@@ -1457,17 +1455,14 @@ impl GraphwarLevelManager {
             emitted.push(Event::TeamInfo);
             emitted.push(Event::BotAdded);
             for _ in 0..config.bot_soldiers {
-                let sid = *next_entity_id;
-                *next_entity_id = next_entity_id.wrapping_add(1);
+                let sid = bits.allocate_entity_id();
                 soldiers.add_soldier(sid, bpid);
                 emit(QueuedEvent::SoldierInfo { soldier_id: sid, player_id: bpid });
                 let _ = teams.add_to_team(sid, GraphwarTeam::Team2);
-                life.set_alive(sid, true, None);
                 entity_effects.register_soldier(sid, Some("bot_0"));
 
                 emitted.push(Event::SoldierInfo);
                 emitted.push(Event::TeamInfo);
-                emitted.push(Event::LifeInfo);
                 emitted.push(Event::EntityEffectInfo);
                 bot_soldier_ids.push(sid);
             }

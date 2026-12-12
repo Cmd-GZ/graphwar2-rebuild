@@ -163,6 +163,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
     let mut gsm = new_gsm("Lobby", GameState::Setup);
     let mut bits = ManagerBytes {
         is_server: true,
+        id_cursor: Some(1),
         lock: true, // 三平台确认：request_new_player 不检查 lock，只查 state == Setup 与 len < 10
         ..ManagerBytes::default()
     };
@@ -190,7 +191,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
             &mut rng,
         );
         assert!(res.is_none(), "non-Setup state {non_setup:?} must be rejected");
-        assert_eq!(bits.next_entity_id, 0);
+        assert_eq!(bits.id_cursor, Some(1));
         assert!(players.is_empty());
         assert!(gsm.take_outbox().is_empty());
     }
@@ -232,7 +233,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
         assert_eq!(colors.color_of(expected_id), Some(plan.color.color));
     }
     assert_eq!(players.len(), MAX_PLAYERS);
-    assert_eq!(bits.next_entity_id, (MAX_PLAYERS + 1) as u32);
+    assert_eq!(bits.id_cursor, Some((MAX_PLAYERS + 1) as u32));
 
     // 3) 满 10 人后拒绝第 11 人：不分配 id、不写表、零事件
     let overflow = gsm.request_new_player(
@@ -246,7 +247,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
     );
     assert!(overflow.is_none(), "11th player must be rejected at MAX_PLAYERS=10");
     assert_eq!(players.len(), MAX_PLAYERS);
-    assert_eq!(bits.next_entity_id, (MAX_PLAYERS + 1) as u32);
+    assert_eq!(bits.id_cursor, Some((MAX_PLAYERS + 1) as u32));
     assert!(gsm.take_outbox().is_empty());
 }
 
@@ -257,7 +258,10 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
 #[test]
 fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
     let mut gsm = new_gsm("Lobby", GameState::WaitingForFunctions);
-    let mut bits = ManagerBytes::default();
+    let mut bits = ManagerBytes {
+        id_cursor: Some(1),
+        ..Default::default()
+    };
     let mut soldiers = SoldierTable::new();
     let mut teams = TeamTable::default();
     let mut graphics = GraphwarGraphicsManager::default();
@@ -312,7 +316,7 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
 
     // 第 6 名士兵被 5 人上限拦截，零 id 分配、零事件
     let _ = gsm.take_outbox();
-    let id_before = bits.next_entity_id;
+    let id_before = bits.id_cursor;
     assert!(
         gsm.add_soldier_to_player(
             &mut bits,
@@ -324,7 +328,7 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
         )
         .is_none()
     );
-    assert_eq!(bits.next_entity_id, id_before);
+    assert_eq!(bits.id_cursor, id_before);
     assert!(gsm.take_outbox().is_empty());
 
     // 玩家 501：bot_ 皮肤（长度 >= 4 且以 "bot_" 开头）-> AshEffect
@@ -488,7 +492,7 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     let mut gsm = new_gsm("Match", GameState::SynchronizingResults);
     let mut bits = ManagerBytes {
         is_server: true,
-        next_entity_id: 50,
+        id_cursor: Some(50),
         shot_results: vec![
             ShotResult::FunctionResult {
                 owner_id: 201,
@@ -570,7 +574,11 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     assert_eq!(plan.effects[1].effect_id, 51);
     assert_eq!(plan.effects[1].effect_type, EffectType::Ash);
     assert_eq!(plan.effects[1].start_tick, 1063);
-    assert_eq!(bits.next_entity_id, 52, "missing EntityEffect on 302 must not allocate an id");
+    assert_eq!(
+        bits.id_cursor,
+        Some(52),
+        "missing EntityEffect on 302 must not allocate an id"
+    );
 
     // 5) 状态切入 ExecutingResults
     assert_eq!(gsm.game_state(), GameState::ExecutingResults);
@@ -630,6 +638,7 @@ fn pump_server_to_clients(
 #[test]
 fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     let (_srv_container, mut server) = ModuleContainerClientRemoteHost::with_live_server_modules();
+    server.gsm_bits_mut().id_cursor = Some(1);
     server.set_level_rng_seed([0x2Au8; 32]);
     get_mod::<GraphwarTickHandler>(server.modules())
         .borrow_mut()

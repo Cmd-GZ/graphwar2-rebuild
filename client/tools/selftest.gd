@@ -477,7 +477,7 @@ const GROUP_EXPECT := {
 	"lan_lobby": 9,
 	"ui_text_and_measured_geometry": 10,
 	"tab_fix": 12,
-	"game_setup": 33,
+	"game_setup": 34,
 	"pixel_truth_geometry": 25,
 	"play_screen": 33,
 	"endgame": 13,
@@ -1343,7 +1343,9 @@ func _test_game_setup() -> void:
 	_expect(chat_popup != null and not chat_popup.visible and chat_btn_setup != null,
 		"ChatPopUp 初始隐藏，ChatButtonSetup 就绪")
 	# 未打开时收到聊天事件 -> 图标态切 2 (no_chat_new_chat)
-	native_root.call("setup_push_chat_message", 1, "unread hello")
+	var chat_owner := int((native_root.call("live_state_snapshot") as Dictionary).get("connection_id", -1))
+	_expect(chat_owner >= 0, "聊天发送方取自握手分配的连接号")
+	native_root.call("setup_push_chat_message", chat_owner, "unread hello")
 	await _frames(2)
 	var snap_unread: Dictionary = native_root.call("setup_state_snapshot")
 	_expect(int(snap_unread.get("chat_icon_state", -1)) == 2,

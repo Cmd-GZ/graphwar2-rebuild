@@ -2178,12 +2178,12 @@ fn game_server_thread_inner(
     let mut periodic_checks: u32 = 0;
     let mut commands_handled: Vec<String> = Vec::new();
     let mut last_level: Option<String> = None;
+    // 预加载支持没有 TCP 客户端的独立战役。仅记录尚未绑定连接的这批玩家。
+    let mut pending_campaign_players = Vec::new();
     let mut rng = ChaCha12::from_seed(&config.seed);
     let mut level_color_rng = SeqRng::default();
     let mut current_obstacles: Vec<Obstacle> = Vec::new();
     let mut bot_records: Vec<(u32, u32, u32)> = Vec::new();
-    let mut next_entity_id: u32 = 100;
-    let mut next_connection_id: u32 = 1;
     let mut accepted_connections: u32 = 0;
     let mut peers: Vec<LiveTcpPeer> = Vec::new();
     let mut virtual_nanos: u64 = 0;
@@ -2299,9 +2299,8 @@ fn game_server_thread_inner(
         loop {
             match listener.accept() {
                 Ok((stream, _peer_addr)) => {
+                    let cid = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
                     let _ = stream.set_nonblocking(true);
-                    let cid = next_connection_id;
-                    next_connection_id = next_connection_id.wrapping_add(1);
                     accepted_connections = accepted_connections.wrapping_add(1);
                     peers.push(LiveTcpPeer {
                         connection_id: cid,
@@ -2370,9 +2369,20 @@ fn game_server_thread_inner(
                         }
 
                         // 战役首连允许在预加载关卡后接入；联机房间走原版 handle_server_new_connection 门控。
-                        let preloaded_campaign_first =
-                            last_level.is_some() && peers.len() == 1 && !peers[idx].handshaked;
-                        let accepted = if preloaded_campaign_first {
+                        let accepted = if !pending_campaign_players.is_empty() {
+                            // 控制通道可早于 accept 与握手。让首个合法连接接管人类与 bot，
+                            // 再构造发给它的快照。不能假设连接编号从 1 开始。
+                            let mut players = player_manager.borrow_mut();
+                            for id in pending_campaign_players.drain(..) {
+                                if let Some(owner) = players.players.get_mut(&id) {
+                                    *owner = peer_cid;
+                                }
+                                for (owner, pid, _) in &mut bot_records {
+                                    if *pid == id {
+                                        *owner = peer_cid;
+                                    }
+                                }
+                            }
                             if !client_remote_host.gsm_bits().players.contains(&peer_cid) {
                                 client_remote_host.gsm_bits_mut().players.push(peer_cid);
                             }
@@ -2592,8 +2602,8 @@ fn game_server_thread_inner(
                             &mut default_name,
                             &mut commands_handled,
                             &mut last_level,
+                            &mut pending_campaign_players,
                             &peers,
-                            &mut next_entity_id,
                             &mut rng,
                             &mut level_color_rng,
                             &mut client_remote_host,
@@ -2601,9 +2611,9 @@ fn game_server_thread_inner(
                             &player_manager,
                             &team_manager,
                             &color_manager,
+                            &graphics_manager,
                             &soldier_manager,
                             &target_manager,
-                            &life_manager,
                             &entity_effect_manager,
                             &obstacle_manager,
                             &mode_manager,
@@ -2636,8 +2646,8 @@ fn game_server_thread_inner(
                         &mut default_name,
                         &mut commands_handled,
                         &mut last_level,
+                        &mut pending_campaign_players,
                         &peers,
-                        &mut next_entity_id,
                         &mut rng,
                         &mut level_color_rng,
                         &mut client_remote_host,
@@ -2645,9 +2655,9 @@ fn game_server_thread_inner(
                         &player_manager,
                         &team_manager,
                         &color_manager,
+                        &graphics_manager,
                         &soldier_manager,
                         &target_manager,
-                        &life_manager,
                         &entity_effect_manager,
                         &obstacle_manager,
                         &mode_manager,
@@ -2745,8 +2755,8 @@ fn handle_server_control_command(
     default_name: &mut String,
     commands_handled: &mut Vec<String>,
     last_level: &mut Option<String>,
+    pending_campaign_players: &mut Vec<u32>,
     peers: &[LiveTcpPeer],
-    next_entity_id: &mut u32,
     rng: &mut ChaCha12,
     color_rng: &mut crate::graphwar_color_manager::SeqRng,
     client_remote_host: &mut crate::graphwar_remote_event_handler::ModuleContainerClientRemoteHost,
@@ -2754,9 +2764,9 @@ fn handle_server_control_command(
     player_manager: &Rc<RefCell<crate::graphwar_player_manager::GraphwarPlayerManager>>,
     team_manager: &Rc<RefCell<crate::graphwar_team_manager::GraphwarTeamManager>>,
     color_manager: &Rc<RefCell<crate::graphwar_color_manager::GraphwarColorManager>>,
+    graphics_manager: &Rc<RefCell<crate::graphwar_graphics_manager::GraphwarGraphicsManager>>,
     soldier_manager: &Rc<RefCell<crate::graphwar_soldier_manager::SoldierTable>>,
     target_manager: &Rc<RefCell<crate::graphwar_target_manager::GraphwarTargetManager>>,
-    life_manager: &Rc<RefCell<crate::graphwar_life_manager::LifeState>>,
     entity_effect_manager: &Rc<
         RefCell<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>,
     >,
@@ -2783,28 +2793,28 @@ fn handle_server_control_command(
     }
 
     if cmd.starts_with(SERVER_LEVEL_PREFIX) {
-        let first_conn_id = peers.first().map_or(1, |p| p.connection_id);
-        let human_pid = *next_entity_id;
-        *next_entity_id = next_entity_id.wrapping_add(1);
+        let owner = peers.iter().find(|p| p.handshaked).map(|p| p.connection_id);
         let mut next_rng = || rng.next_u64();
         let exec = GraphwarLevelManager::execute_setup_level(
             cmd,
-            first_conn_id,
-            human_pid,
-            next_entity_id,
+            owner.unwrap_or_default(),
             &mut game_state_manager.borrow_mut(),
             client_remote_host.gsm_bits_mut(),
             &mut player_manager.borrow_mut(),
             &mut team_manager.borrow_mut(),
             &mut soldier_manager.borrow_mut(),
             &mut target_manager.borrow_mut(),
-            &mut life_manager.borrow_mut(),
+            &mut graphics_manager.borrow_mut(),
             &mut entity_effect_manager.borrow_mut(),
             &mut mode_manager.borrow_mut(),
             &mut turn_manager.borrow_mut(),
             &mut next_rng,
         );
         if let Some(done) = exec {
+            if owner.is_none() {
+                pending_campaign_players.push(done.human_player_id);
+                pending_campaign_players.extend(done.bot_player_id);
+            }
             // 为人类与（若为对战关）机器人分配队伍颜色
             color_manager.borrow_mut().add_team_color(done.human_player_id, 0, color_rng);
             if let Some(bot) = done.bot_player_id {

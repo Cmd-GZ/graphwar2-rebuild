@@ -68,8 +68,8 @@ fn soldier(id: i64, x: f64, y: f64) -> Target {
 fn target_level() -> Match {
     let mut m = Match::new(room(), vec![], vec![soldier(10, -5.0, -5.1)], (0, 0));
     m.set_team(10, 0);
-    m.add_target(1099, TEAM_2);
-    m.add_target(1100, TEAM_2);
+    m.load_live_target(1099, TEAM_2);
+    m.load_live_target(1100, TEAM_2);
     m
 }
 
@@ -121,7 +121,7 @@ fn match_from_corpus(composition: &str) -> Match {
                 }
             }
             "target" => {
-                m.add_target(id, team);
+                m.load_live_target(id, team);
                 if !alive {
                     assert!(m.kill_target(id), "靶子 {id} 应能杀掉");
                 }
@@ -223,7 +223,7 @@ fn wiped_team_goes_through_the_same_predicate_in_both_level_kinds() {
 #[test]
 fn team2_with_soldier_and_target_does_not_end_on_targets_alone() {
     let mut m = versus_level();
-    m.add_target(1099, TEAM_2);
+    m.load_live_target(1099, TEAM_2);
     assert_eq!(m.targets_total(), 1);
     assert!(m.kill_target(1099));
     assert_eq!(m.ending(), None, "靶子清空但 Team2 还有士兵 ⇒ 不算结束");

@@ -1204,7 +1204,7 @@ pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
         (base_tick, 0),
     );
     for id in inputs.targets.iter() {
-        kernel.add_target(*id, 1);
+        kernel.load_live_target(*id, 1);
     }
     for (id, g) in inputs.skins.iter() {
         let _ = kernel.note_skin_graphics(*id, g);
