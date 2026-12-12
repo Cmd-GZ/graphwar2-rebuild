@@ -9,6 +9,15 @@
 //! 运行时用 40 万样本核过一遍（`tools/hook_token_tags.js`），
 //! 实测频率与下表逐项吻合到小数点后第二位。
 
+use crate::graphwar_function_manager::GraphwarFunctionData;
+use crate::graphwar_life_manager::{GraphwarLifeData, Status};
+use crate::graphwar_plane_pos_manager::GraphwarPlanePosData;
+use crate::graphwar_shot_calculator::{GraphwarShotCalculator, GraphwarShotResult, ShotConfig};
+use crate::graphwar_team_manager::GraphwarTeam;
+use crate::graphwar_turn_manager::{GraphwarTurnData, TurnHolder};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use crate::graphwar_level_generator::normal;
 use crate::{Function, Token};
 
@@ -22,6 +31,7 @@ pub const CONST_SCALE: f64 = 10.2;
 
 /// 变量模式。**实测**（`docs/71` §5.1）：同一个分派表在两种模式下对"变量槽位"的处理不同。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub enum VarMode {
     /// 普通模式 `y = f(x)`：10 个变量权重全部给 `x`。
     Normal,
@@ -386,7 +396,7 @@ pub const FINE_RANKS: usize = 3;
 /// 反汇编 `0x51c3dc ucomisd 0x19f6d0`：**与粗评步长复用同一个常量 0.5**。
 pub const CONSISTENCY_TOL: f64 = 0.5;
 
-/// 距离项未命中时的哨兵值。常量 `0x19fb30` = 1e6（`0x51ab35` / `0x51afe7` 写入）。
+/// 没有未命中敌人提供更小距离时的哨兵值。常量 `0x19fb30` = 1e6（`0x51ab35` / `0x51afe7` 写入）。
 pub const DIST_SENTINEL: f64 = 1_000_000.0;
 
 /// 队伍字节的"查不到"值 = **2**（`0x51a9ec mov bpl,0x2` / `0x51ac06 mov r15b,0x2` 的初值）。
@@ -481,10 +491,11 @@ impl Phase {
 /// 靠 `f64` 的 8 字节对齐被补齐到 24）——**大小碰巧对、字段数不对**。这类偏差
 /// 不会让任何测试变红，但它是源码级的（使用者读源码会以为评分只有三个分量）。
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[repr(C)]
 pub struct Evaluation {
     /// 排序键（sret `+0x00`）。= `hits*2e6 − dist − V²/100 − (V>limit ? 5e7 : 0)`。
     pub score: f64,
-    /// 距离项 `d`（sret `+0x08`）：初值 [`DIST_SENTINEL`]，按事件取 min，被从分数里减掉。
+    /// 距离项 `d`（sret `+0x08`）。初值 [`DIST_SENTINEL`]，仅对未命中的敌人取 min。
     pub dist: f64,
     /// 命中数项（sret `+0x10`）：适应度里乘 2e6 的整数。
     pub hits: u32,
@@ -497,9 +508,8 @@ pub struct Evaluation {
     /// 分数里只以 `−(esi·step·100)` 出现，且**只在"有效命中数 > 0"时加**
     /// （`0x51b087 jle 0x51b0a5` 跳过整块）。
     ///
-    /// 本实现里恒为 **0**：那个 kind 的结果项在常规对局里不产生（T23 的 40 秒
-    /// hook 里累加点执行 0 次、56925 次采样全 0），见 `docs/06-verification.md` (6-78.3) 的两条硬事实。
-    /// **行为影响 0**：`esi = 0` 时该项就是 `+0.0`，与不加逐位相同。
+    /// `0x3c4c80` 的穿障计数分支产生此值。统计首个命中点之前的受阻采样点，
+    /// 没有命中时统计整个路径。角色是否开启此分支取决于前几次选中的函数。
     pub esi: u32,
 }
 
@@ -558,6 +568,7 @@ where
 /// 再把 sret 的 24 字节原样拷进 `+0x18` / `+0x20` / `+0x28` 三个槽
 /// （`0x51bce5 movdqu [rsp+0x170]` + `0x51bcf4 mov rdx,[rsp+0x180]`）。
 #[derive(Debug, Clone, PartialEq)]
+#[repr(C)]
 pub struct Individual {
     pub tokens: Vec<Token>,
     /// 排序键（个体 `+0x18` ← 评分结果 `+0x00`）。排序比较器读的就是这个字段。
@@ -1102,12 +1113,138 @@ pub fn initial_population(p: &Params, mode: VarMode, next: &mut dyn FnMut() -> u
         .collect()
 }
 
-/// 旧进化入口的纯计算门面。原版对象持有管理器/配置句柄，此门面把状态作为实参
-/// 注入，不声称复原了原版对象布局；现行自由函数接口保持不变。
-#[derive(Debug, Default, Clone, Copy)]
-pub struct GraphwarFunctionEvolutionator;
+/// Linux `0x51eb90` / Android `0x415158` 构造的 96 B 进化器。
+/// 工作线程拥有独立的管理器快照。头部三个句柄与内部 ShotConfig 共享副本。
+#[repr(C)]
+#[derive(Debug)]
+pub struct GraphwarFunctionEvolutionator {
+    pub functions: Arc<Mutex<GraphwarFunctionData>>,
+    pub teams: Arc<Mutex<HashMap<u32, GraphwarTeam>>>,
+    pub positions: Arc<Mutex<GraphwarPlanePosData>>,
+    pub config: ShotConfig,
+    pub limit: u32,
+    pub mode: VarMode,
+    pub through_obstacles: bool,
+}
 
 impl GraphwarFunctionEvolutionator {
+    /// Linux `0x51eb90`。掩膜被移动，五份输入表各自克隆一次。调用者在
+    /// 管理器锁内借出数据。此后评分只修改工作线程持有的函数表及步长。
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        mask: Vec<u8>,
+        positions: &GraphwarPlanePosData,
+        life: &GraphwarLifeData,
+        turn: &GraphwarTurnData,
+        functions: &GraphwarFunctionData,
+        teams: &HashMap<u32, GraphwarTeam>,
+        mode: VarMode,
+        limit: u32,
+        through_obstacles: bool,
+    ) -> Self {
+        let functions = Arc::new(Mutex::new(functions.clone()));
+        let teams = Arc::new(Mutex::new(teams.clone()));
+        let positions = Arc::new(Mutex::new(positions.clone()));
+        let config = ShotConfig {
+            step: FINE_STEP,
+            mask: Arc::new(Mutex::new(mask)),
+            positions: positions.clone(),
+            life: Arc::new(Mutex::new(life.clone())),
+            turn: Arc::new(Mutex::new(turn.clone())),
+            functions: functions.clone(),
+            teams: teams.clone(),
+            rasterize_obstacles: false,
+            function_mode: mode as u8,
+            enabled: !through_obstacles,
+            count_obstacles: through_obstacles,
+        };
+        Self { functions, teams, positions, config, limit, mode, through_obstacles }
+    }
+
+    /// 将离线分析用的单射手局面投影到共享结构。扁平接口允许方向和队号
+    /// 分开指定，按相对敌我关系映射到以队号决定方向的原版表。
+    pub fn from_context(ctx: &ScoringContext, mode: VarMode, through: bool) -> Self {
+        let owner = ctx.shooter_id as u32;
+        let mut pos = GraphwarPlanePosData::default();
+        pos.positions.insert(owner, [ctx.x0, ctx.y0, 0.0]);
+        let mut life = GraphwarLifeData::default();
+        life.set(owner, Status::Alive, None);
+        let mut teams = HashMap::new();
+        let source_team = team_of(ctx.teams, ctx.shooter_id);
+        let swap = source_team != TEAM_UNKNOWN && (source_team == 1) != ctx.flip;
+        for &(id, value) in ctx.teams {
+            if let Some(team) = GraphwarTeam::from_byte(value ^ u8::from(swap)) {
+                teams.insert(id as u32, team);
+            }
+        }
+        for t in ctx.targets {
+            let id = t.id as u32;
+            if id == owner { continue; }
+            pos.positions.insert(id, [t.x, t.y, t.radius]);
+            life.set(id, Status::Alive, None);
+        }
+        let mut turn = GraphwarTurnData::default();
+        turn.order.push(owner);
+        turn.players.insert(owner, TurnHolder { soldiers: vec![owner], current: 0 });
+        Self::new(ctx.mask.to_vec(), &pos, &life, &turn, &GraphwarFunctionData::default(),
+                  &teams, mode, ctx.limit, through)
+    }
+
+    /// Linux `0x51a750`。入参是已修正的前缀序列。清表后仅当前射手可发射，
+    /// 结算结果由 `0x51a9a1` 经槽 `0x9bacb0` 调用 `0x3c2bc0` 产生。
+    pub fn score_function(&mut self, prepared: &[Token], owner: u32, step: f64) -> Evaluation {
+        self.score_with_contacts(prepared, owner, step).0
+    }
+
+    /// 同一次评分也供攻略解释器读取未合并的命中情况。
+    pub(crate) fn score_with_contacts(
+        &mut self, prepared: &[Token], owner: u32, step: f64,
+    ) -> (Evaluation, u32, u32) {
+        {
+            let mut functions = self.functions.lock().unwrap();
+            functions.clear_functions();
+            functions.set_function(owner, prepared.to_vec());
+        }
+        self.config.step = step;
+        let events = GraphwarShotCalculator::calculate_shot_results(&self.config);
+        let teams = self.teams.lock().unwrap();
+        let team = |id: u32| teams.get(&id).map(|team| team.as_byte()).unwrap_or(TEAM_UNKNOWN);
+        let shooter = team(owner);
+        let mut enemies = 0u32;
+        let mut allies = 0u32;
+        let mut dist = DIST_SENTINEL;
+        let mut esi = 0u32;
+        for event in events {
+            match event {
+                GraphwarShotResult::Hit { target, .. } => {
+                    if is_friendly(team(target), shooter) {
+                        allies += 1;
+                    } else {
+                        enemies += 1;
+                    }
+                }
+                GraphwarShotResult::Miss { target, distance, .. } => {
+                    if !is_friendly(team(target), shooter) && distance < dist {
+                        dist = distance;
+                    }
+                }
+                GraphwarShotResult::Count { count, .. } => esi = esi.wrapping_add(count),
+                GraphwarShotResult::Obstacle { .. } | GraphwarShotResult::Path { .. } => {}
+            }
+        }
+        let net = i64::from(enemies.wrapping_sub(allies) as i32);
+        let (score, hits) = score_from_terms(prepared.len(), net, dist, step, self.limit, esi);
+        (Evaluation { score, dist, hits, esi }, enemies, allies)
+    }
+
+    /// 单个候选的评分入口。每次搜索复用同一张掩膜。
+    pub fn evaluate_candidate(&mut self, tokens: &[Token], owner: u32, phase: Phase) -> Evaluation {
+        let pos = self.positions.lock().unwrap().positions.get(&owner).copied().unwrap_or_default();
+        let flip = self.teams.lock().unwrap().get(&owner) == Some(&GraphwarTeam::Team2);
+        let prepared = prepare_score_tokens(tokens, self.mode, (pos[0], pos[1]), flip);
+        self.score_function(&prepared, owner, phase.step())
+    }
+
     /// 原版 `calculate_functions_old`：Linux **`0x51d080`**，arm64 **`0x413da0`**。
     ///
     /// **观测**（两平台全循环对照，尚无整函数机器码值级对拍）：
@@ -1620,7 +1757,10 @@ impl<'a> SoldierEvolver<'a> {
     ) -> SoldierTurn {
         let ctx = &self.ctx;
         let mode = self.mode;
-        let mut score = |tokens: &[Token], phase: Phase| ctx.evaluate_mode(tokens, mode, phase);
+        let mut ai = GraphwarFunctionEvolutionator::from_context(ctx, mode, false);
+        let mut score = |tokens: &[Token], phase: Phase| {
+            ai.evaluate_candidate(tokens, ctx.shooter_id as u32, phase)
+        };
         let survivors = evolve_with_budget(pop, &self.params, self.mode, next, &mut score, self.budget_secs);
         // evolve/next_generation 的返回是"按分数降序"的存活者，第 0 个就是本回合要发的函数。
         let tokens = survivors.first().map(|ind| ind.tokens.clone()).unwrap_or_default();
@@ -1711,16 +1851,9 @@ pub struct ScoringContext<'a> {
     pub limit: u32,
     /// 射手 id = 评分核心的第 4 个参数 `ecx`。
     ///
-    /// 真值拿它去**射手表**（`ctx+0`）查自己的队伍字节（`0x51a9e4` 存 key →
-    /// `0x51aa06 call 0x47dec0` 算哈希 → 命中的桶值 byte 就是队伍）。
-    /// 查不到 ⇒ [`TEAM_UNKNOWN`]。
     pub shooter_id: i64,
-    /// 实体 id → 队伍字节的**扁平表**（`0`/`1` = 两方，[`TEAM_UNKNOWN`] = 查不到）。
-    ///
-    /// 真值里这是两张 hashmap（`ctx+0` = 射手表、`ctx+8` = 实体表，`0x51aa06` /
-    /// `0x51ac21` / `0x51ad49` 三处 `call 0x47dec0` 查），评分核心**每次命中**都要查一次
-    /// 来决定这一击算 `+1` 还是 `−1`。我方用一张扁平表代替两张（查不到的语义与真值一样
-    /// = [`TEAM_UNKNOWN`]）；射手的队伍也从这里查，键 = [`ScoringContext::shooter_id`]。
+    /// 实体 id → 队伍。原版进化器 `+0x08` 的队伍表和配置 `+0x30` 共用同一份数据。
+    /// `+0x00` 是本次评分的函数表，射手和目标都在队伍表里查。
     pub teams: &'a [(i64, u8)],
 }
 
@@ -1762,58 +1895,13 @@ impl<'a> ScoringContext<'a> {
 
 /// 适应度：`2e6·(敌人 − 自己人) − dist − V²/100 − (V > limit ? 5e7 : 0)`。
 ///
-/// ⚠️ **旧版注释写错了两处，2026-11-27 由 `docs/06-verification.md` (6-128) 更正**（真值依据 = unicorn 直调
-/// `0x51a750`，22 条合成结果项逐位对拍 + 17 条局面用例）：
-///
-/// * `docs/74` 的"常规对局里没有友军惩罚项"**不成立**：命中项在二进制里是**带符号**的，
-///   异队 `+1`（`0x51ae62 inc eax`）/ 同队 `−1`（`0x51ae51 dec eax`）；
-/// * "`hits` 是判死的士兵数"**不成立**：它是 `敌人 − 自己人`，打进自己人是**负分**。
-///
-/// 返回值只有分数 —— 两阶段判据另见 [`fitness_eval`]。
+/// 评分中的距离来自未命中的敌对目标。命中项只增减净命中数。
 pub fn fitness(tokens: &[Token], ctx: &ScoringContext) -> f64 {
     fitness_eval(tokens, ctx).score
 }
 
-/// 真值 `0x51a750`（`GraphwarFunctionEvolutionator::score_function`）的**成绩汇总段**。
-///
-/// 返回值的四个分量就是 sret 结构体的前 24 字节（写回点 `0x51b10d` / `0x51b11d` /
-/// `0x51b111` / `0x51b114`），也是两阶段判据要比的东西（`docs/97` §3）。
-///
-/// # 公式（`逐位`：`docs/06-verification.md` (6-128) 的 22 条合成结果项用例，位型全同）
-///
-/// ```text
-/// score = 2e6·eax − dist − V²/100 − (V > limit ? 5e7 : 0)
-/// ```
-///
-/// 各步的指令与语义：
-///
-/// * `eax` = **带符号**命中数：遍历"开火结果项"时异队 `inc`（`0x51ae62`）、
-///   同队 `dec`（`0x51ae51`），累加在 `[rsp+0x28]`；随后 `0x51b0ad cvtsi2sd` 转 f64、
-///   `0x51b0b1 mulsd 2e6`（常量 `0x19fc00`）。队伍由 [`is_friendly`] 判。
-/// * `dist` = 距离项：初值 [`DIST_SENTINEL`]（`0x19fb30` → `0x51ab35 movq [rsp+8],xmm0`），
-///   命中**敌人**时按距离取 min（`0x51aed6 movsd xmm1,[rsp+8]` + `0x51aedc ucomisd` +
-///   `0x51aee0 jbe` 跳过 + `0x51aee2 movsd [rsp+8],xmm0`）。同队命中**不更新**它
-///   （`0x51aec3`–`0x51aed4` 的敌我判断不通过就直接跳到 `0x51aef0`）。
-/// * `−dist`：`0x51b0d9 subsd xmm1, qword ptr [rsp+8]`。**这一项是"未命中就 −1e6"的来源**，
-///   不是常数：旧实现把 `−1e6` 写死在基数里 ⇒ 只要 `dist` 真被更新过就偏低 `1e6 − dist`。
-/// * `−V²/100`：`0x51b0bd imul rcx,rdx`（`V·V`，64 位）→ u64→f64 → `0x51b0eb divsd 100.0`（`0x19f6d8`）。
-/// * 上限惩罚：`0x51b0f8 mov ecx,[rcx+0x58]`（= `limit`）、`0x51b0fb cmp rdx,rcx` +
-///   `0x51b0fe jbe` 跳过、`0x51b100 addsd [0x19f478]`（= **−5e7**）。
-///
-/// # 未复刻的一项（`esi`）
-///
-/// 二进制里还有一路"结果项计数器"（`kind == i64::MIN+3` 的 `payload>>32`，唯一累加点
-/// `0x51acc8`），它只以 `−(esi·step·100)` 进分数（`0x51b087`–`0x51b0a1`）且**只在
-/// `esi != 0 且命中数 > 0` 时**生效，此时 `hits` 字段还会被夹成 `1`（`0x51b063`–`0x51b075`）。
-/// 我方不产生那种结果项 ⇒ `esi` 恒 0、那一项恒为 `−0.0`（`subsd 0,0` 得 `+0.0`，逐位无差）；
-/// 实测也是 0（`docs/06-verification.md` (6-78.3) 的 `0x51acc8` 40 秒 hook 执行 0 次）。**这条差异是"没有触发
-/// 条件的常数项"，不是偏差**；触发条件本身仍是未决项（`docs/06-verification.md` (6-78.7) 遗留 2）。
-///
-/// # 影响面（改这一处会动什么）
-///
-/// 评分是进化器的**选择依据**，所以：`hits` 的符号 → 友军误伤从 `+2e6` 变成 `−2e6`；
-/// `−dist` → 同等命中数的解按"打得更准"排序（旧实现完全不用 `dist`，只有 `hits` 相等时
-/// 才靠运气）。AI 选出的函数会变；`Match::evolve_for_soldier` 的产物随之变。
+/// `0x51a750` 的成绩汇总。命中与距离来自互斥结果，不能从命中点
+/// 反算距离。夹具 `evolutionator_truth.jsonl` 直接穿过原版结算和评分两层。
 /// 评分核心的**尾段**（`0x51b063`–`0x51b108`）：把已经汇总好的五项折算成 sret 的
 /// `{score, hits}`。**这是分数算术的唯一一份实现** —— `fitness_eval` 与
 /// `_scaffold::ai_explain::evaluate` 都调它（`docs/06-verification.md` (6-128.6) 的 C07 收口）。
@@ -1834,10 +1922,8 @@ pub fn fitness(tokens: &[Token], ctx: &ScoringContext) -> f64 {
 ///
 /// * `net` = 带符号命中数（异队 `+1` / 同队 `−1`）；
 /// * `dist` = 距离项（初值 [`DIST_SENTINEL`]）；
-/// * `esi` = 结果项累加器（`0x51acc8`；我方恒 0，只有直接喂合成结果项时才非 0）。
-///
-/// ⚠️ `esi != 0` 且 `net > 0` 时 `hits` 会被夹成 **1**（`0x51b066`/`0x51b06b`）——
-/// 这条只有用合成结果项才测得到，`fixtures/score_truth_synth.tsv` 的 `Y14`/`Y21` 行就是它。
+/// * `esi` = `0x51acc8` 累加的穿障点数。它非零且净命中为正时，命中数
+///   夹成 1，再扣 `esi × (step × 100)`。其余情况保留原净命中。
 pub fn score_from_terms(
     v: usize,
     net: i64,
@@ -1856,8 +1942,8 @@ pub fn score_from_terms(
     }
     score += eax as f64 * 2_000_000.0;
     score -= dist;
-    score -= (v * v) as f64 / 100.0;
-    if v as u32 > limit {
+    score -= v.wrapping_mul(v) as f64 / 100.0;
+    if v > limit as usize {
         score -= 50_000_000.0;
     }
     (score, eax as u32)
@@ -1892,57 +1978,8 @@ pub fn prepare_score_tokens(
 /// 均直接读取入参 token 向量长度。对未修正的候选函数评分应先经
 /// [`prepare_score_tokens`]，或直接调用 [`fitness_eval`] / [`fitness_eval_mode`]。
 pub fn score_prepared_tokens(tokens: &[Token], mode: VarMode, ctx: &ScoringContext) -> Evaluation {
-    use crate::graphwar_path_calculator::{calculate, Mode};
-    use crate::plane::is_occupied;
-
-    let v = tokens.len();
-    if tokens.is_empty() && mode == VarMode::Normal {
-        let (score, hits) = score_from_terms(0, 0, DIST_SENTINEL, ctx.step, ctx.limit, 0);
-        return Evaluation {
-            score,
-            dist: DIST_SENTINEL,
-            hits,
-            esi: 0,
-        };
-    }
-
-    let shooter_team = team_of(ctx.teams, ctx.shooter_id);
-    let path_mode = match mode {
-        VarMode::Normal => Mode::Normal,
-        VarMode::DiffEq => Mode::Ode,
-    };
-    let points = calculate(tokens, ctx.x0, ctx.y0, ctx.step, ctx.flip, path_mode);
-
-    let mut killed: Vec<i64> = Vec::new();
-    let mut dist = DIST_SENTINEL;
-    let mut net: i64 = 0;
-    for &(px, py) in &points {
-        for t in ctx.targets {
-            if killed.contains(&t.id) {
-                continue;
-            }
-            let d = ((px - t.x).powi(2) + (py - t.y).powi(2)).sqrt();
-            if d <= t.radius {
-                killed.push(t.id);
-                let team = team_of(ctx.teams, t.id);
-                if is_friendly(team, shooter_team) {
-                    net -= 1;
-                } else {
-                    net += 1;
-                    if d < dist {
-                        dist = d;
-                    }
-                }
-            }
-        }
-        if is_occupied(ctx.mask, px, py) {
-            break;
-        }
-    }
-
-    let esi = 0;
-    let (score, hits) = score_from_terms(v, net, dist, ctx.step, ctx.limit, esi);
-    Evaluation { score, dist, hits, esi }
+    GraphwarFunctionEvolutionator::from_context(ctx, mode, false)
+        .score_function(tokens, ctx.shooter_id as u32, ctx.step)
 }
 
 /// 按指定模式评估未修正的候选函数：
@@ -2744,97 +2781,7 @@ mod tests {
     // 真值对拍：unicorn 直调评分核心 0x51a750（`docs/06-verification.md` (6-128)）
     // -----------------------------------------------------------------------
 
-    /// 把 `fixtures/score_truth.tsv` 的一行还原成局面。
-    ///
-    /// 夹具是 `tools/score_truth.py --write` 从真二进制拿的返回值（每行一次
-    /// `0x51a750` 调用），**不是**我方输出 —— 这是这条测试唯一的真值来源。
-    /// 结果项模型（夹具头部有写）：每个命中铺 `MIN+1`（进命中数），敌人/无主的命中
-    /// 再铺 `MIN+2`（进距离项），自己人只进命中数 ⇒ 等价于我方的
-    /// 「`ctx.targets` 全进命中数、`dist` 只对敌人更新」。
-    fn truth_row(line: &str) -> Option<(f64, f64, u32, u32)> {
-        let f: Vec<&str> = line.split('\t').collect();
-        if f.len() < 16 || f[0] == "case" {
-            return None;
-        }
-        let bits = |s: &str| u64::from_str_radix(s, 16).expect("十六进制位型");
-        let score = f64::from_bits(bits(f[12]));
-        let dist = f64::from_bits(bits(f[13]));
-        let hits: u32 = f[14].parse().expect("hits");
-        let esi: u32 = f[15].parse().expect("esi");
-        Some((score, dist, hits, esi))
-    }
-
-    /// 夹具每一行：我方 `fitness_eval` 的四个分量必须与真值**逐位**相同。
-    #[test]
-    fn fitness_eval_matches_the_scoring_core_on_the_truth_fixture() {
-        use crate::graphwar_shot_calculator::settle::Target;
-
-        let text = include_str!("../fixtures/score_truth.tsv");
-        let mut n = 0usize;
-        for line in text.lines() {
-            if line.starts_with('#') || line.trim().is_empty() {
-                continue;
-            }
-            let f: Vec<&str> = line.split('\t').collect();
-            if f[0] == "case" {
-                continue;
-            }
-            let Some((t_score, t_dist, t_hits, t_esi)) = truth_row(line) else { continue };
-            let case = f[0];
-            let v: usize = f[1].parse().expect("v");
-            let tokens = crate::math_function::parse(f[2]);
-            assert_eq!(tokens.len(), v, "{case}: V 对不上");
-            let x0: f64 = f[3].parse().expect("x0");
-            let y0: f64 = f[4].parse().expect("y0");
-            let flip = f[5] == "1";
-            let step: f64 = f[6].parse().expect("step");
-            let limit: u32 = f[7].parse().expect("limit");
-            let shooter_id: i64 = f[8].parse().expect("shooter_id");
-            let shooter_team: u8 = f[9].parse().expect("shooter_team");
-            let mut teams: Vec<(i64, u8)> = vec![(shooter_id, shooter_team)];
-            let mut targets: Vec<Target> = Vec::new();
-            for one in f[10].split(';').filter(|s| !s.is_empty()) {
-                let g: Vec<&str> = one.split(',').collect();
-                let id: i64 = g[0].parse().expect("entity id");
-                targets.push(Target {
-                    id,
-                    x: g[1].parse().expect("entity x"),
-                    y: g[2].parse().expect("entity y"),
-                    radius: g[3].parse().expect("entity radius"),
-                });
-                // `kind`（s/t）在 fitness_eval 的模型里不区分：都进命中数。
-                teams.push((id, g[4].parse().expect("entity team")));
-            }
-            let mask = crate::plane::empty_mask();
-            let ctx = ScoringContext {
-                x0,
-                y0,
-                flip,
-                step,
-                mask: &mask,
-                targets: &targets,
-                limit,
-                shooter_id,
-                teams: &teams,
-            };
-            let raw = score_prepared_tokens(&tokens, VarMode::Normal, &ctx);
-            assert_eq!(raw.score.to_bits(), t_score.to_bits(), "{case}: raw score 与真值不同");
-            assert_eq!(raw.dist.to_bits(), t_dist.to_bits(), "{case}: raw dist 与真值不同");
-            assert_eq!(raw.hits, t_hits, "{case}: raw hits 与真值不同");
-            assert_eq!(raw.esi, t_esi, "{case}: raw esi 与真值不同");
-
-            // Normal 模式调用方会先插偏移（V = source_len + 2）再调底层评分核心：
-            let ev = fitness_eval(&tokens, &ctx);
-            let net = (t_hits as i32) as i64;
-            let (shifted_score, shifted_hits) = score_from_terms(v + 2, net, t_dist, step, limit, t_esi);
-            assert_eq!(ev.score.to_bits(), shifted_score.to_bits(), "{case}: Normal shifted score 与 V=source_len+2 不一致");
-            assert_eq!(ev.dist.to_bits(), t_dist.to_bits(), "{case}: Normal shifted dist 与真值不同");
-            assert_eq!(ev.hits, shifted_hits, "{case}: Normal shifted hits 与真值不同");
-            assert_eq!(ev.esi, t_esi, "{case}: Normal shifted esi 与真值不同");
-            n += 1;
-        }
-        assert_eq!(n, 17, "夹具应有用例 17 条（少一条就是漏读）");
-    }
+    // 17 组原始与修正后序列的三方对拍统一见 tests/ai_complexity_c03_truth.rs。
 
     /// `score_from_terms`（尾段 `0x51b063`–`0x51b108` 的唯一实现）对 22 条**合成结果项**
     /// 的逐位对拍 —— 真值那一列是 unicorn 直调 `0x51a750` 的 sret，逐条不经过任何我方代码。
@@ -2868,12 +2815,7 @@ mod tests {
         assert_eq!(n, 22, "合成结果项夹具应 22 条");
     }
 
-    /// 两处**改前错、改后对**的判据，直接钉在具体指令上（不依赖夹具文件）。
-    ///
-    /// * 命中项的符号：`0x51ae51 dec eax`（同队 −1）/ `0x51ae62 inc eax`（异队 +1）
-    ///   ⇒ 打进自己人是**负分**；改前我方数 `killed.len()`，误伤反而 `+2e6`。
-    /// * 距离项：`0x51b0d9 subsd xmm1,[rsp+8]` ⇒ 命中一人是 `2e6 − d`，
-    ///   不是"`2e6 − 1e6` 的常数"。改前把 `−1e6` 写死在基数里。
+    /// `0x51ae51`/`0x51ae62` 决定符号。只有未命中的敌人才贡献距离。
     #[test]
     fn friendly_fire_is_negative_and_hits_are_not_a_constant() {
         use crate::graphwar_shot_calculator::settle::Target;
@@ -2898,7 +2840,7 @@ mod tests {
         };
         let enemy = fitness_eval(&tokens, &enemy_ctx);
         assert_eq!(enemy.hits, 1);
-        assert!(enemy.dist <= 0.5, "命中时 dist 应是命中点距离，实测 {}", enemy.dist);
+        assert_eq!(enemy.dist, DIST_SENTINEL, "命中项不携带距离");
         assert!(
             (enemy.score - (2_000_000.0 - enemy.dist - 0.09)).abs() < 1e-9,
             "Normal 模式命中一人的分数应是 2e6 − d − (source_len+2)²/100，实测 {}",

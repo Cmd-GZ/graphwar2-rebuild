@@ -132,7 +132,7 @@ impl TurnHolder {
 /// 0x5242f0 构造的 Arc<Mutex<GraphwarTurnData>>，ArcInner + 0x18 为数据起点。
 /// +0x20/+0x24 分开保留 Option<u32> 两个字，包含无限时的旧值与探针传入的非规范位。
 #[repr(C)]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct GraphwarTurnData {
     pub order: Vec<u32>,
     pub current: usize,

@@ -707,7 +707,7 @@ mod("graphwar_event_handler.rs", "graphwar", ("src/graphwar_event_handler.rs",),
 mod("graphwar_event.rs", "graphwar", ("src/events.rs",), "观测",
     "docs/114：72 个判别值实测；但 serde 键序只在 41 行抓包上同序，仍是推断（docs/96 §9.1）")
 mod("graphwar_function_evolutionator.rs", "graphwar", ("src/graphwar_function_evolutionator.rs",), "观测",
-    "docs/AI.md：权重/长度/装配/交叉/变异/适应度全部从反汇编 + 40 万次运行时抽样得出；无逐字节对拍")
+    "docs/13-ai.md：Linux 0x51eb90 快照与 0x51a750 评分，tools/evolutionator_oracle.py 对拍结果项和 sret。种群演化未全程逐位")
 mod("graphwar_function_input.rs", "graphwar", ("src/graphwar_function_input.rs",), "观测",
     "17 条函数；7 个原版名 + gui_input 0x4fedc0；**输入框只做一步预处理：删空格**（docs/03 §13）")
 mod("graphwar_function_manager.rs", "graphwar", ("src/graphwar_function_manager.rs",), "观测",
@@ -791,7 +791,7 @@ mod("graphwar_setup_control.rs", "graphwar", ("src/graphwar_setup_control.rs",),
     "18 个 gdext 薄壳与 3 个事件回呼语义未知")
 mod("graphwar_shot_calculator.rs", "graphwar", ("src/graphwar_shot_calculator.rs", "src/graphwar_shot_calculator/settle.rs"), "逐位",
     "docs/86 §14：82 发并集 152/152、漏报 0、时刻判决 38:0；docs/122 按 id 排除射手是"
-    "指令级。注意：0x3c2bc0 那个 12 KB 主函数**没有逐条还原**，逐位的是行为不是函数体")
+    "指令级。0x3c2bc0 与 0x51a750 联跑，直接比较命中、未命中距离、阻挡、穿障计数和路径摘要。范围见 docs/13-ai.md")
 mod("graphwar_soldier_manager.rs", "graphwar", ("src/graphwar_soldier_manager.rs",), "观测",
     "0x455660 / arm64 0x49d478 返回桶序 Vec<u32>。0x444fd0 / 0x468224 在键或值命中时删除该行，值命中另发 14。两端原版操作见 tools/soldier_manager_oracle.py")
 mod("graphwar_target_manager.rs", "graphwar", ("src/graphwar_target_manager.rs",), "观测",

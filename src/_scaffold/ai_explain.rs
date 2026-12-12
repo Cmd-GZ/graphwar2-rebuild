@@ -25,24 +25,18 @@
 //! 适应度函数 `0x51a750` 里**没有**自己写一套近似：它 `call [0x9bacb0]` → `0x3c2bc0`，
 //! 也就是**真正开火时用的那个结算函数**（`graphwar_shot_calculator`；全 `.so` 只有两个
 //! 调用点：`0x471825` 真开火、`0x51a9a1` 这里）。那个函数内部 `call [0x9bac98]` →
-//! `0x3c2530`（同一个弦长采样器），并按 config+0x38 把障碍光栅化进掩膜
-//! （`0x3f11e0`，调用点 `0x3c3957`）。唯一的降级是**步长**：粗评 0.5、精评/真开火 0.01。
-//!
-//! # 证据等级
-//!
-//! * 公式、顺序、参数搬运：**观测**（逐条反汇编，见各函数注释里的地址）；
-//! * 事件标签 0..4 的语义：**观测**（跳转表 `0x1c63a0` 只有 5 项 + 各分支指令）；
-//! * "AI 的模拟沿用真开火那条路" ⇒ 必然也吃障碍掩膜：**推断（强）**
-//!   —— 缺的直接证据是"AI 那份 config 的 +0x38 字节也是 1"（只在真开火侧读到过）；
-//! * 本模块的输出是**回归保护**，不是复原证据（见 `AGENTS.md` §0.2）。
+//! `0x3c2530`。进化器可以截断轨迹或统计穿过障碍的点，两种模式均不挖洞。
+//! 逐位对拍范围见 `fixtures/evolutionator_truth.jsonl`。解释器按首次出手建局，
+//! 没有上一次出手的历史，故只用普通裁剪。进化过程报告本身仅作回归检查。
 
 use crate::graphwar_function_evolutionator::{
     self, factory_child, mutate, random_individual, Params, VarMode, COARSE_STEP,
     DIST_SENTINEL, FINE_RANKS, FINE_STEP,
 };
 use crate::math_function::to_text;
-use crate::graphwar_path_calculator::{calculate, Mode};
-use crate::plane::{is_occupied, rasterize, EMPTY};
+use crate::graphwar_function_evolutionator::{GraphwarFunctionEvolutionator, ScoringContext};
+use crate::graphwar_shot_calculator::settle::Target;
+use crate::plane::{rasterize, EMPTY};
 use crate::_scaffold::rng::ChaCha12;
 use crate::{Function, Token};
 
@@ -57,9 +51,7 @@ pub use crate::graphwar_function_evolutionator::TEAM_UNKNOWN;
 /// 场上的一个可命中实体。
 ///
 /// `team` 的语义照搬 `ctx+0x08` 那张表的值域：`0`/`1` = 两方，`2` = 查不到（无主）。
-/// 士兵与"靶"共用这个结构，用 [`Entity::is_target`] 区分 —— 依据是适应度的事件标签：
-/// tag 2 记命中数（`0x51ae4c dec` / `0x51ae5d inc`），tag 3 只更新距离项
-/// （`0x51aed6`–`0x51aee2` 取 min），两者分开。
+/// `is_target` 仅为解释器的显示标签。原版按生命、位置和队伍处理所有实体。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Entity {
     pub id: i64,
@@ -68,7 +60,7 @@ pub struct Entity {
     pub radius: f64,
     /// 0/1 = 两方；[`TEAM_UNKNOWN`] = 不属于任何人（训练靶、中立物）。
     pub team: u8,
-    /// `true` ⇒ 命中它只更新距离项（tag 3）；`false` ⇒ 记进命中数（tag 2）。
+    /// 仅影响打印时的名称。
     pub is_target: bool,
 }
 
@@ -78,7 +70,7 @@ impl Entity {
         Self { id, x, y, radius, team, is_target: false }
     }
 
-    /// 一个靶（只影响距离项，不影响命中数）。
+    /// 一个标为靶的存活实体。
     pub fn target(id: i64, x: f64, y: f64, radius: f64, team: u8) -> Self {
         Self { id, x, y, radius, team, is_target: true }
     }
@@ -91,7 +83,7 @@ pub struct Situation {
     pub y0: f64,
     /// 是否左右翻转（队 2 的射击方向；`docs/127` §2.1 的 `flip`）。
     pub flip: bool,
-    /// 射手自己的队伍字节（进 `ctx+0x00` 那张表的那一份）。
+    /// 射手自己的队伍字节。查不到时无法生成轨迹。
     pub shooter_team: u8,
     /// 障碍掩膜（`plane::empty_mask()` 的 1000×600，`0xFF` = 空）。
     pub mask: Vec<u8>,
@@ -175,11 +167,7 @@ pub use crate::graphwar_function_evolutionator::is_friendly;
 /// Normal 模式下调用方会先插入修正常数（临时长度 `V = source_len + 2`）再送入
 /// 评分核心；DiffEq 模式见 [`evaluate_in_mode`]（不插修正常数，`V = source_len`）。
 ///
-/// 分数算术**不再在这里重写一遍**：尾段调
-/// [`graphwar_function_evolutionator::score_from_terms`]（唯一一份实现，
-/// `fixtures/score_truth_synth.tsv` 的 22 条合成结果项逐位对拍过）。
-/// 本函数保留的是**实体 → 结果项**的映射（`Entity::is_target` 决定它进命中数还是只进距离项），
-/// 那不是公式而是模型选择（`docs/06-verification.md` (6-128.4)：模型本身仍是未决项）。
+/// 两个入口都调用进化器，由同一批结果项分别统计敌人和队友命中数。
 pub fn evaluate(tokens: &[Token], sit: &Situation, step: f64) -> Score {
     evaluate_in_mode(tokens, sit, step, VarMode::Normal)
 }
@@ -189,53 +177,41 @@ pub fn evaluate(tokens: &[Token], sit: &Situation, step: f64) -> Score {
 ///   插入偏移（`V = source_len + 2`）再按 Normal 路径采样与评分；
 /// - `VarMode::DiffEq`：不插偏移（`V = source_len`），按 ODE 路径采样与评分。
 pub fn evaluate_in_mode(tokens: &[Token], sit: &Situation, step: f64, mode: VarMode) -> Score {
-    let prepared = graphwar_function_evolutionator::prepare_score_tokens(
-        tokens,
-        mode,
-        (sit.x0, sit.y0),
-        sit.flip,
-    );
-    let v = prepared.len();
-    let path_mode = match mode {
-        VarMode::Normal => Mode::Normal,
-        VarMode::DiffEq => Mode::Ode,
-    };
-    let points = calculate(&prepared, sit.x0, sit.y0, step, sit.flip, path_mode);
+    Scorer::new(sit, mode).evaluate(tokens, step)
+}
 
-    let mut dist = DIST_SENTINEL;
-    let mut kills = 0u32;
-    let mut friendly = 0u32;
-    let mut done: Vec<i64> = Vec::new();
+/// 每次搜索只复制一次地图。选择未占用的 u32 作为局面中未显式给出的射手编号。
+struct Scorer {
+    ai: GraphwarFunctionEvolutionator,
+    owner: u32,
+    origin: (f64, f64),
+    flip: bool,
+}
 
-    for &(px, py) in &points {
-        for e in &sit.entities {
-            if done.contains(&e.id) {
-                continue;
-            }
-            let d = ((px - e.x).powi(2) + (py - e.y).powi(2)).sqrt();
-            if d > e.radius {
-                continue;
-            }
-            done.push(e.id);
-            if e.is_target {
-                // tag 3：只有"不是自己人"的目标才更新距离项
-                if !is_friendly(e.team, sit.shooter_team) && d < dist {
-                    dist = d;
-                }
-            } else if is_friendly(e.team, sit.shooter_team) {
-                friendly += 1;
-            } else {
-                kills += 1;
-            }
-        }
-        if is_occupied(&sit.mask, px, py) {
-            break; // 光栅化进来的障碍把弹道截断
-        }
+impl Scorer {
+    fn new(sit: &Situation, mode: VarMode) -> Self {
+        let owner = (0..=u32::MAX).find(|&id| !sit.entities.iter().any(|e| e.id as u32 == id)).unwrap();
+        let targets: Vec<_> = sit.entities.iter().map(|e| Target {
+            id: e.id, x: e.x, y: e.y, radius: e.radius,
+        }).collect();
+        let mut teams = vec![(i64::from(owner), sit.shooter_team)];
+        teams.extend(sit.entities.iter().map(|e| (e.id, e.team)));
+        let ctx = ScoringContext {
+            x0: sit.x0, y0: sit.y0, flip: sit.flip, step: COARSE_STEP,
+            mask: &sit.mask, targets: &targets, limit: sit.limit,
+            shooter_id: i64::from(owner), teams: &teams,
+        };
+        let ai = GraphwarFunctionEvolutionator::from_context(&ctx, mode, false);
+        Self { ai, owner, origin: (sit.x0, sit.y0), flip: sit.flip }
     }
 
-    let net = kills as i64 - friendly as i64;
-    let (score, _) = graphwar_function_evolutionator::score_from_terms(v, net, dist, step, sit.limit, 0);
-    Score { score, dist, kills, friendly }
+    fn evaluate(&mut self, tokens: &[Token], step: f64) -> Score {
+        let prepared = graphwar_function_evolutionator::prepare_score_tokens(
+            tokens, self.ai.mode, self.origin, self.flip,
+        );
+        let (evaluation, kills, friendly) = self.ai.score_with_contacts(&prepared, self.owner, step);
+        Score { score: evaluation.score, dist: evaluation.dist, kills, friendly }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -357,7 +333,7 @@ impl Report {
                 over
             )
         } else if w.score.dist < DIST_SENTINEL {
-            format!("没打死人，但擦到了靶（距离项 {:.3}）", w.score.dist)
+            format!("没有命中，未命中敌方的距离项为 {:.3}", w.score.dist)
         } else {
             format!(
                 "谁都没打到（净命中 {}，距离项还是哨兵 1e6），只是同批里最不差的那条",
@@ -417,6 +393,7 @@ fn rng_from_seed(seed: u64) -> ChaCha12 {
 pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
     let p = settings.params;
     let mode = settings.mode;
+    let mut scorer = Scorer::new(sit, mode);
     let mut rng = rng_from_seed(seed);
     let mut next = move || rng.next_u64();
 
@@ -452,7 +429,7 @@ pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
                 (t, Origin::RandomParent)
             };
 
-            let score = evaluate_in_mode(&parent_tokens, sit, COARSE_STEP, mode);
+            let score = scorer.evaluate(&parent_tokens, COARSE_STEP);
             evaluations += 1;
             born.push(Candidate::new(parent_tokens.clone(), score, parent_origin, slot));
 
@@ -467,7 +444,7 @@ pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
                     Origin::Factory
                 };
                 let tokens = factory_child(&parent_tokens, mode, &mut next);
-                let score = evaluate_in_mode(&tokens, sit, COARSE_STEP, mode);
+                let score = scorer.evaluate(&tokens, COARSE_STEP);
                 evaluations += 1;
                 born.push(Candidate::new(tokens, score, origin, slot));
             }
@@ -484,7 +461,7 @@ pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
         let mut replaced = Vec::new();
         let mut fine_disagreements = Vec::new();
         for rank in 0..FINE_RANKS.min(born.len()) {
-            let fine = evaluate_in_mode(&born[rank].tokens, sit, FINE_STEP, mode);
+            let fine = scorer.evaluate(&born[rank].tokens, FINE_STEP);
             evaluations += 1;
             let coarse = born[rank].score;
             let ok_hits = fine.net_hits() == coarse.net_hits();
@@ -564,7 +541,7 @@ pub fn render(sit: &Situation, report: &Report, verbose: bool) -> String {
             e.y,
             e.radius,
             e.team,
-            if e.is_target { " [靶：只影响距离项]" } else { " [士兵：进命中数]" }
+            if e.is_target { " [靶]" } else { " [士兵]" }
         ));
     }
 

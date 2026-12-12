@@ -106,7 +106,7 @@ fn prepare_score_tokens_matches_normal_and_diffeq_caller_layout() {
 fn score_truth_fixture_matches_raw_core_and_normal_shifted_v_plus_two() {
     let mask = empty_mask();
     let mut rows = 0usize;
-    for line in include_str!("../fixtures/score_truth.tsv").lines() {
+    for line in include_str!("../fixtures/score_scenarios.tsv").lines() {
         if line.starts_with('#') || line.trim().is_empty() || line.starts_with("case\t") {
             continue;
         }
@@ -123,6 +123,7 @@ fn score_truth_fixture_matches_raw_core_and_normal_shifted_v_plus_two() {
         let shooter_id: i64 = f[8].parse().unwrap();
         let shooter_team: u8 = f[9].parse().unwrap();
         let mut teams = vec![(shooter_id, shooter_team)];
+        let mut sit = Situation::empty(x0, y0, flip, shooter_team, limit);
         let mut targets = Vec::new();
         for one in f[10].split(';').filter(|s| !s.is_empty()) {
             let g: Vec<&str> = one.split(',').collect();
@@ -133,7 +134,11 @@ fn score_truth_fixture_matches_raw_core_and_normal_shifted_v_plus_two() {
                 y: g[2].parse().unwrap(),
                 radius: g[3].parse().unwrap(),
             });
-            teams.push((id, g[4].parse().unwrap()));
+            let team = g[4].parse().unwrap();
+            teams.push((id, team));
+            let t = targets.last().unwrap();
+            let entity = if g[5] == "t" { Entity::target } else { Entity::soldier };
+            sit.entities.push(entity(id, t.x, t.y, t.radius, team));
         }
         let t_score = u64::from_str_radix(f[12], 16).unwrap();
         let t_dist = f64::from_bits(u64::from_str_radix(f[13], 16).unwrap());
@@ -161,17 +166,23 @@ fn score_truth_fixture_matches_raw_core_and_normal_shifted_v_plus_two() {
 
         // 2) Normal-mode caller shifts before scoring -> v = source_len + 2.
         let normal = fitness_eval(&tokens, &ctx);
-        let net = (t_hits as i32) as i64;
-        let (want_score, want_hits) = score_from_terms(v + 2, net, t_dist, step, limit, t_esi);
-        assert_eq!(normal.score.to_bits(), want_score.to_bits(), "{case}: Normal shifted score mismatch");
-        assert_eq!(normal.dist.to_bits(), t_dist.to_bits(), "{case}: Normal shifted dist mismatch");
+        let want_score = u64::from_str_radix(f[16], 16).unwrap();
+        let want_dist = u64::from_str_radix(f[17], 16).unwrap();
+        let want_hits: u32 = f[18].parse().unwrap();
+        let want_esi: u32 = f[19].parse().unwrap();
+        assert_eq!(normal.score.to_bits(), want_score, "{case}: Normal shifted score mismatch");
+        assert_eq!(normal.dist.to_bits(), want_dist, "{case}: Normal shifted dist mismatch");
         assert_eq!(normal.hits, want_hits, "{case}: Normal shifted hits mismatch");
-        assert_eq!(normal.esi, t_esi, "{case}: Normal shifted esi mismatch");
+        assert_eq!(normal.esi, want_esi, "{case}: Normal shifted esi mismatch");
+        let report = ai_explain::evaluate(&tokens, &sit, step);
+        assert_eq!(report.score.to_bits(), want_score, "{case}: explanation score");
+        assert_eq!(report.dist.to_bits(), want_dist, "{case}: explanation distance");
+        assert_eq!(report.net_hits() as u32, want_hits, "{case}: explanation hits");
 
         // S14_hit_over_limit has source_len = 1, limit = 1:
         // raw core (v = 1 <= 1) has NO -5e7 penalty, while Normal caller (v = 3 > 1) DOES!
         if case == "S14_hit_over_limit" {
-            assert!(raw.score > 1_000_000.0, "raw v=1 <= limit=1 must not incur -5e7");
+            assert_eq!(raw.score, 1_000_000.0 - 0.01);
             assert!(normal.score < -40_000_000.0, "Normal v=1+2=3 > limit=1 must incur -5e7");
         }
         rows += 1;
@@ -256,7 +267,7 @@ fn diffeq_mode_samples_ode_with_unshifted_complexity() {
     let slope = vec![Token::constant(0.2)];
     let d_fit = fitness_eval_mode(&slope, VarMode::DiffEq, &ctx);
     assert_eq!(d_fit.hits, 1, "DiffEq dy/dx = 0.2 must hit (10, 2.0)");
-    assert!(d_fit.dist <= 0.5);
+    assert_eq!(d_fit.dist, DIST_SENTINEL);
     assert_eq!(
         d_fit.score.to_bits(),
         (2_000_000.0 - d_fit.dist - 0.01).to_bits(),
@@ -275,7 +286,8 @@ fn diffeq_mode_samples_ode_with_unshifted_complexity() {
     // shifted len = 3 > 2 => triggers -5e7 AND misses (10, 2.0).
     let n_fit = fitness_eval(&slope, &ctx);
     assert_eq!(n_fit.hits, 0);
-    assert_eq!(n_fit.score.to_bits(), (-DIST_SENTINEL - 0.09 - 50_000_000.0).to_bits());
+    assert_eq!(n_fit.dist.to_bits(), 0x40000031ffb1e0f4); // S16, same horizontal path
+    assert_eq!(n_fit.score.to_bits(), (-n_fit.dist - 0.09 - 50_000_000.0).to_bits());
 }
 
 #[test]
@@ -308,7 +320,7 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
     let out = evolver.evolve_soldier(&mut slots, 101, 1, pop, &mut next);
     assert_eq!(out.tokens, short_hit, "stored Normal winner must be uncorrected source_len=3");
     assert_eq!(out.survivors.len(), 2);
-    assert!(out.survivors[0].score > 1_000_000.0, "Normal v=5 <= limit=5 winner must not be penalized");
+    assert_eq!(out.survivors[0].score, 1_000_000.0 - 0.25);
     assert_eq!(
         out.survivors[0].score.to_bits(),
         (2_000_000.0 - out.survivors[0].dist - 0.25).to_bits(),
@@ -365,7 +377,7 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
         },
     );
     assert_eq!(seen_lens, [5, 5], "calculate_functions_old must pass len = source_len + 2 to coarse & fine scorer");
-    assert!(old_out[0].score > 1_000_000.0);
+    assert_eq!(old_out[0].score, 1_000_000.0 - 0.25);
     // Final return simplifies 0*0 -> Const(0.0) (uncorrected, NOT wrapped in +offset).
     assert_eq!(old_out[0].tokens, vec![Token::constant(0.0)]);
 

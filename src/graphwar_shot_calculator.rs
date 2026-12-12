@@ -803,116 +803,56 @@ mod denom_truth_tests {
 // 原版 `GraphwarShotCalculator::calculate_shot_results`（Linux `0x3c2bc0`）
 // ---------------------------------------------------------------------------
 //
-// T115（`docs/06-verification.md` (6-162)）：这是**弹道求解核心**，FDE `0x308d` = **12 429 B** /
-// **2624 条指令** / **530 个基本块** / **14 个自然循环**（现算：`tools/heavy2_bbmap.py`）。
-// 一轮写不完，所以本轮按**段**落：段表 = `fixtures/f3_heavy2_segments.tsv`（19 段，J1 已机核：
-// 相邻不重叠、并集 == 整个 FDE），段定义/语义/缺什么 = `fixtures/f3_heavy2_segdef.txt`。
-//
-// ## 证据分档（AGENTS.md §0.3；**每一档都必须能指到**）
-//
-// | 东西 | 档位 | 指到哪 |
-// |---|---|---|
-// | 段边界 / 段内调用点 / 数据偏移 | **观测** | `fixtures/f3_heavy2_segments.tsv`（机算）+ 段定义里的指令地址 |
-// | `mask_index` 的像素换算 | **逐位** | 真机器码在 unicorn 下段内单步执行，与本文件逐位相等（`fixtures/f3_heavy2_segtruth.tsv`） |
-// | `mask_allows` 的越界即命中 / `0xff` = 空 | **观测** | `0x3c3863 cmp eax,0x3e7` + `ja`、`0x3c386a cmp ecx,0x257` + `ja`、`0x3c388e cmp byte [rax+rdi],0xff` |
-// | 事件 tag 0..4 的含义 | **观测**（`docs/147` §4.2 的 5 项跳转表） | 消费侧 `0x51ab6c` 起的 tag 分派 |
-// | S10（主循环 112 块）逐块语义 | **未落** | 段表里 `grade=推断` + `note` 写明"只读到循环头" |
-//
-// ## 为什么不把 2624 条指令逐条写成 Rust
-//
-// 预注册 §5 第 4 条：**不做"整函数一次落地"** —— 那是编语义。本轮做的是
-// ①**段边界**（可机核）②**段内可孤立的算术段逐位对拍**③**函数边界 + 数据结构落码**，
-// ④其余段在段表里逐条写清缺什么。`calculate_shot_results` 本体是 ①②③ 的**组合**，
-// 其中"逐点判命中"那一步复用本文件已经值级验证过的 [`shot_points`] + [`settle::resolve_points`]
-// （`docs/86` §14：82 发并集 152/152），**不是**我新编的模型。
+// 旧分段图见 fixtures/f3_heavy2_segments.tsv。指针字段由构造器 0x51eb90
+// 的复制顺序和评分器 0x51a750 的调用实参共同确定。
+use crate::graphwar_function_manager::GraphwarFunctionData;
+use crate::graphwar_life_manager::{GraphwarLifeData, Status};
+use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, PlanePos};
+use crate::graphwar_team_manager::GraphwarTeam;
+use crate::graphwar_turn_manager::GraphwarTurnData;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
-/// 原版 `calculate_shot_results` 的**入参 config**（`rsi`）字段布局。
-///
-/// 全部偏移逐条读自 `0x3c2bc0` 的序言（**观测**）：
-///
-/// | 偏移 | 类型 | 读它的指令 | 语义（本轮能证到的最强说法） |
-/// |---|---|---|---|
-/// | `+0x00` | `f64` | `0x3c2d0b movsd xmm0,[rax]` | 采样步长（喂给采样器槽 `0x9bac98`） |
-/// | `+0x08` | `u64` | `0x3c3504 mov r12,[r15+8]` | **未知**（只被搬到栈槽；没读到用法） |
-/// | `+0x10` | `Rc` 指针 | `0x3c2cee mov rbx,[rax+0x10]` | 一张表的 `Rc` inner（`+0x10` 处是引用计数，`+0x14` 是 drop 闸） |
-/// | `+0x20` | `Rc` 指针 | `0x3c2bd9 mov r14,[rsi+0x20]` | 同上；其 `+0x18` 喂 `get_current_turn_soldiers` |
-/// | `+0x28` | `Rc` 指针 | `0x3c2cde mov rdx,[rax+0x28]` | 同上 |
-/// | `+0x30` | `Rc` 指针 | `0x3c2cfe mov r13,[rax+0x30]` | 同上 |
-/// | `+0x38` | `u8` | `0x3c3508 movzx eax,[r15+0x38]` → `0x3c390d cmp [rsp+0xa0],1` | **障碍光栅化开关**（`==1` 才调 `0x3f11e0`） |
-/// | `+0x39` | `u8` | `0x3c2d18 movzx eax,[rax+0x39]` | `function_mode`（喂采样器的 mode 字节） |
-/// | `+0x3a` | `u8` | `0x3c34f9 cmp byte [r15+0x3a],0` + `je 0x3c3c51` | **总闸**：`0` 时跳过 S5–S10 整条掩膜/主循环，直接走旁路 |
-/// | `+0x3b` | `u8` | `0x3c4c80 cmp byte [r15+0x3b],0` | 另一条闸（S14 之后） |
-///
-/// 真开火的构造点：`0x4717f7 movabs 0x3f847ae147ae147b`（= **0.01**）写 `+0x00`、
-/// `0x4717ef` 写 `+0x38 = 1`、`0x471806` 写 `+0x39 = function_mode`、`0x47180e` 写 `+0x3a = 1`
-/// （`docs/147` §4.1，**观测**）。
-#[derive(Debug, Clone, Copy, Default)]
+/// Linux `0x3c2bc0` 的第二参数，64 字节。真开火在 `0x4717ef..0x471825`
+/// 开启裁剪和挖洞。评分在 `0x51eb90` 禁止挖洞，裁剪和穿障计数互斥。
+#[repr(C)]
+#[derive(Debug, Clone, Default)]
 pub struct ShotConfig {
-    /// `+0x00`：采样步长（真开火 = `0.01`，见本结构体文档）。
     pub step: f64,
-    /// `+0x38`：障碍光栅化开关。
+    pub mask: Arc<Mutex<Vec<u8>>>,
+    pub positions: Arc<Mutex<GraphwarPlanePosData>>,
+    pub life: Arc<Mutex<GraphwarLifeData>>,
+    pub turn: Arc<Mutex<GraphwarTurnData>>,
+    pub functions: Arc<Mutex<GraphwarFunctionData>>,
+    pub teams: Arc<Mutex<HashMap<u32, GraphwarTeam>>>,
     pub rasterize_obstacles: bool,
-    /// `+0x39`：`function_mode`（0 = `y=f(x)`，1 = `dy/dx=f(x,y)`；与采样器的 mode 字节同源）。
     pub function_mode: u8,
-    /// `+0x3a`：总闸。
     pub enabled: bool,
-    /// `+0x3b`：第二条闸。
-    pub second_gate: bool,
+    pub count_obstacles: bool,
 }
 
-/// 原版 `calculate_shot_results` 内部那张 **32 字节记录表** 的一条（S3 写入）。
-///
-/// 写点：`0x3c2d5e mov [rax+rcx],r15` / `+0x8` / `+0x10` / `0x3c2d7c mov [rax+rcx+0x18],r12d` /
-/// `0x3c2d89 mov byte [rax+rcx+0x1c],dl`，其中 `0x3c2d5a shl rcx,5` ⇒ **元素 32 B**（**观测**）。
-///
-/// 字段语义只证到三个：`+0x00` 是 id（S8 里 `0x3c3bcd cmp [rax],rsi` 按它线性查找）、
-/// `+0x08`/`+0x10` 是一对 f64 坐标（`0x3c37e2 movupd xmm0,[rdx+r12]` 把这两个当 `(x,y)` 取出来做像素换算）、
-/// `+0x18`/`+0x1c` 是 u32/u8（S8 拿来和队伍 u32 比）。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct EntitySnapshot {
-    /// `+0x00`
-    pub id: u64,
-    /// `+0x08`
-    pub x: f64,
-    /// `+0x10`
-    pub y: f64,
-    /// `+0x18`
-    pub key: u32,
-    /// `+0x1c`
-    pub rank: u8,
+/// 0x3c2d5e..0x3c2d89。前三个机器字是 Vec 的容量、指针、长度。
+#[derive(Debug)]
+#[repr(C)]
+struct ShotPath {
+    points: Vec<(f64, f64)>,
+    owner: u32,
+    flip: bool,
 }
 
-impl EntitySnapshot {
-    /// 记录在内存里的字节宽度（`0x3c2d5a shl rcx,5`）。
-    pub const STRIDE: usize = 32;
-}
-
-/// 原版写进 sret 的 **32 字节结果项**（S16/S17 写入点 `0x3c50dc`/`0x3c50eb`/`0x3c51a6`）。
-///
-/// ⚠️ **登记一处冲突**（`docs/06-verification.md` (6-162)）：`docs/147` §4.2 说结果项是
-/// "`+0x00` tag、`+0x08` 值、`+0x10`/`+0x14` 两个 u32"（合计 24 B），
-/// 而 S16 的写点是 `+0x00`(8 B) + `+0x08`(8 B) + `movdqa` **16 B** @`+0x10`（合计 **32 B**）。
-/// 本轮**不裁决**，按"32 B、`+0x10` 起 16 B 形状未定"落成 `[u32; 4]`，等下一轮读消费侧。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ShotEvent {
-    /// `+0x00`：tag（消费侧跳转表 `0x1c63a0` 只有 5 项 ⇒ 0..=4；`docs/147` §4.2）。
-    pub tag: u64,
-    /// `+0x08`：值（tag 3 时是距离，tag 2 时是士兵 id）。
-    pub value: f64,
-    /// `+0x10` 起 16 字节（形状未定，见本结构体文档）。
-    pub payload: [u32; 4],
-}
-
-impl ShotEvent {
-    /// 结果项在内存里的字节宽度（`0x3c50d8 shl rcx,5`）。
-    pub const STRIDE: usize = 32;
-
-    /// tag 2 = 命中一个士兵（`docs/147` §4.2）。
-    pub const TAG_HIT_SOLDIER: u64 = 2;
-    /// tag 3 = 命中一个靶（`docs/147` §4.2）。
-    pub const TAG_HIT_TARGET: u64 = 3;
-    /// tag 4 = 累加器项（`docs/147` §4.2）。
-    pub const TAG_ACCUM: u64 = 4;
+/// Android 符号给出类型名。Linux 返回的每项均为 32 字节，Vec 容量的
+/// 高位空域表示其余四个变体。变体名按消费行为命名，原名未知。
+#[derive(Debug, Clone, PartialEq)]
+pub enum GraphwarShotResult {
+    Path { points: Vec<(f64, f64)>, owner: u32 },
+    /// 0x8000…0000。命中掩膜的点也保留在 Path 中。
+    Obstacle { x: f64, y: f64, owner: u32, index: u32 },
+    /// 0x8000…0001。对同一目标只保留最小下标。
+    Hit { target: u32, index: u32 },
+    /// 0x8000…0002。距离只在这条分支返回，未扫描到任何点时为 f64::MAX。
+    Miss { distance: f64, owner: u32, target: u32 },
+    /// 0x8000…0003。全局首次命中下标之前落入障碍的点数。
+    Count { owner: u32, count: u32 },
 }
 
 /// **S6 的内联像素换算**：棋盘坐标 → 掩膜像素坐标。**逐位**档。
@@ -958,7 +898,7 @@ pub fn mask_pixel(x: f64, y: f64) -> (i32, i32) {
 #[must_use]
 pub fn mask_slot(x: f64, y: f64) -> Option<usize> {
     let (col, row) = mask_pixel(x, y);
-    if col > 999 || row > 599 {
+    if !crate::plane::in_canvas(col, row) {
         return None;
     }
     Some(row as usize * 1000 + col as usize)
@@ -974,162 +914,123 @@ pub fn mask_slot(x: f64, y: f64) -> Option<usize> {
 pub fn mask_allows(mask: &[u8], x: f64, y: f64) -> bool {
     match mask_slot(x, y) {
         None => false,
-        Some(i) => mask.get(i).copied().unwrap_or(0xff) == 0xff,
+        Some(i) => mask[i] == 0xff,
     }
 }
 
-/// **S5**：对快照表按 `+0x10` 那个 f64 求最大值。**观测**档。
-///
-/// 依据：`0x3c3590..0x3c366b` 的 8 路展开归约（`0x3c3685 cmp rsi,rdi` +
-/// `0x3c3688 cmova rdi,rsi`，每轮推进 8×32 B），尾部用 `0x3c3680` 的 `cmova` 收尾；
-/// 空表时初值 `0`（`0x3c3560 xor edi,edi`）。
-///
-/// ⚠️ 只证到"求 `+0x10` 的最大值"以及"它被当分配尺寸用"（`0x3c36aa` 存栈槽
-/// → `0x3c36b2 call* 0x5280a0`）。**这个最大值在语义上是什么，没有证据**（`docs/06-verification.md` (6-162) 登记）。
-#[must_use]
-pub fn max_snapshot_y(table: &[EntitySnapshot]) -> f64 {
-    let mut acc = 0.0f64;
-    for e in table {
-        if e.y > acc {
-            acc = e.y;
+impl ShotPath {
+    /// 0x3c4030..0x3c43e6。二分保留靠近射手的端点，随后只扫到远端边界。
+    /// 未命中时这里的最小距离可能大于整条轨迹的最近距离。
+    fn probe(&self, target: u32, [x, y, radius]: PlanePos) -> GraphwarShotResult {
+        let (near, far) = if self.flip { (x + radius, x - radius) } else { (x - radius, x + radius) };
+        let before = |a, b| if self.flip { a > b } else { a < b };
+        let mut lo = 0;
+        let mut hi = self.points.len().saturating_sub(1);
+        while hi > lo + 1 {
+            let mid = (lo + hi) >> 1;
+            let px = self.points[mid].0;
+            if before(px, near) {
+                lo = mid;
+            } else if px == near {
+                lo = mid;
+                break;
+            } else {
+                hi = mid;
+            }
         }
-    }
-    acc
-}
-
-/// **S8**：按 id 在快照表里线性查找，返回下标。**观测**档。
-///
-/// 依据：`0x3c3bc0 add rax,0x20` + `0x3c3bcd cmp qword [rax],rsi` + `jne 0x3c3bc0`
-/// （L7，15 块）；命中后用 `+0x18`(u32) 与调用方给的队伍值比、用 `+0x1c`(u8)+1
-/// 与 `[r14+0x10]` 比（`0x3c3be1`..`0x3c3bf1`）。
-///
-/// 本函数只做"找到那一条"这一步；后面那两个比较的**语义未证**，所以不在这里落。
-#[must_use]
-pub fn find_snapshot(table: &[EntitySnapshot], id: u64) -> Option<usize> {
-    table.iter().position(|e| e.id == id)
-}
-
-/// **S14**：在 32 B 记录表里按 `+0x00` 匹配，取 `+0x0c` 的**最小值**（初值 `0xffffffff`）。
-///
-/// 依据：`0x3c4d68 mov r14d,0xffffffff` 起（初值）；
-/// `0x3c4d2d cmp qword [rdx],r8` + `0x3c4d32 mov edx,[rdi+0xc]` +
-/// `0x3c4d35 cmp eax,edx` + `0x3c4d37 cmovae eax,edx` ⇒ `if cur >= v { cur = v }`；
-/// 两路展开（`+0x20` 与 `+0x40`），`0x3c4d70 test cl,1` 收尾。
-///
-/// ⚠️ 这里的记录**不是** [`EntitySnapshot`]（步长 `+0x20` 但字段在 `+0x0c`），
-/// 所以本函数用裸 `&[[u8; 32]]` 之外的形式：见 [`MinRecord`]。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MinRecord {
-    /// `+0x00`
-    pub id: u64,
-    /// `+0x0c`
-    pub v: u32,
-}
-
-/// 见 [`MinRecord`] 的文档；`+0x20`/`+0x40` 两路展开 + 初值 `u32::MAX`（**观测**）。
-#[must_use]
-pub fn min_v_by_id(table: &[MinRecord], id: u64) -> u32 {
-    let mut acc = u32::MAX;
-    for r in table {
-        if r.id == id && acc >= r.v {
-            acc = r.v;
+        let mut distance = f64::MAX;
+        for (i, &(px, py)) in self.points.iter().enumerate().skip(lo) {
+            if before(far, px) {
+                break;
+            }
+            let d = sqrt_sumsq(px - x, py - y);
+            if radius > d {
+                return GraphwarShotResult::Hit { target, index: i as u32 };
+            }
+            distance = distance.min(d);
         }
+        GraphwarShotResult::Miss { distance, owner: self.owner, target }
     }
-    acc
 }
 
 impl GraphwarShotCalculator {
-    /// `GraphwarShotCalculator::calculate_shot_results`（Linux **`0x3c2bc0`** / FDE `0x308d`）
-    ///
-    /// 一次开火的**完整结算**：取当前回合士兵 → 逐个查位置建 32 B 快照表 → （可选）掩膜初始化
-    /// 与障碍光栅化 → 逐采样点判命中/阻挡 → 组装 32 B 结果项写回 sret。
-    ///
-    /// ## 段序列（段号 = `fixtures/f3_heavy2_segments.tsv`，地址 = ELF vaddr）
-    ///
-    /// | 段 | 地址 | 本轮状态 |
-    /// |---|---|---|
-    /// | S1 | `0x3c2bc0..0x3c2cbe` | 已落（入参/闸；`get_current_turn_soldiers` 由调用方给快照表替代） |
-    /// | S2 | `0x3c2cbe..0x3c2d4f` | 已落（[`ShotConfig`] 的字段布局） |
-    /// | S3 | `0x3c2d4f..0x3c34aa` | 已落（[`EntitySnapshot`] 表；位置查询/采样在调用方给的表里） |
-    /// | S4 | `0x3c34aa..0x3c3590` | 已落（`+0x3a` 总闸） |
-    /// | S5 | `0x3c3590..0x3c3770` | 已落（[`max_snapshot_y`]） |
-    /// | S6 | `0x3c3770..0x3c3a8b` | 已落（[`mask_pixel`]/[`mask_allows`] + 障碍光栅化**复用** `plane::rasterize`） |
-    /// | S7 | `0x3c3a8b..0x3c3bc0` | **未落**（只读到数据搬运与闸，语义没定性） |
-    /// | S8 | `0x3c3bc0..0x3c3c50` | 部分（[`find_snapshot`]；命中后两个比较的语义未证） |
-    /// | S9 | `0x3c3c50..0x3c3cd0` | **未落**（旁路语义未读） |
-    /// | S10 | `0x3c3cd0..0x3c4848` | **未落**（112 块；用已值级验证的 `shot_points`+`resolve_points` 顶替，见下） |
-    /// | S11 | `0x3c4848..0x3c4940` | **未落** |
-    /// | S12/S13 | `0x3c4940..0x3c4d20` | **未落**（两处 hashbrown 探测，键类型已定、表身份未证） |
-    /// | S14 | `0x3c4d20..0x3c4e20` | 已落（[`min_v_by_id`]） |
-    /// | S15/S16/S17 | `0x3c4e20..0x3c51cc` | 已落（[`ShotEvent`] 的写入形状；逐项内容按 tag 语义填） |
-    /// | S18/S19 | `0x3c51cc..0x3c5c4d` | 已落（panic/drop 臂；Rust 侧由所有权自动完成） |
-    ///
-    /// ## 说清哪一部分不是"照抄"
-    ///
-    /// * **S10 的主体**（逐采样点判掩膜/判士兵半径）本轮**没有**逐块还原。这里用的是
-    ///   [`shot_points`] + [`settle::resolve_points_owned`] —— 它们在 `docs/86` §14 里已经过
-    ///   **82 发并集 152/152、漏报 0** 的对拍，**是既有物证**，不是本轮新编的模型；
-    /// * S3 里"逐 id 查位置 + 调采样器"的那一层，由调用方把[`EntitySnapshot`] 表直接给进来
-    ///   （原版是从 `Rc` 表 + `0x4628d0` 现取）⇒ 这一步的**输入形状**有证据，
-    ///   "谁在什么时候查"没有。
-    #[allow(clippy::too_many_arguments)]
-    pub fn calculate_shot_results(
-        cfg: &ShotConfig,
-        snapshots: &[EntitySnapshot],
-        targets: &[crate::graphwar_shot_calculator::settle::Target],
-        mask: &[u8],
-        func_tokens: &[Token],
-        origin: (f64, f64),
-        flip: bool,
-        owner: Option<i64>,
-    ) -> Vec<ShotEvent> {
-        // ---- S1/S2：入参 + 总闸（`0x3c34f9 cmp byte [r15+0x3a],0`）----------------
-        if !cfg.enabled {
-            // 原版走 `0x3c3c51` 旁路；那条旁路的语义未读（段表 S9 = 未落），
-            // 所以这里**只**给出"仍会返回结果、但跳过掩膜与主循环"这一条已证事实。
-            return Vec::new();
+    /// Linux `0x3c2bc0`，由实战 `0x471825` 和 AI `0x51a9a1` 共用。
+    /// 观测见 `tools/evolutionator_oracle.py`。入表的函数已完成偏移修正。
+    pub fn calculate_shot_results(cfg: &ShotConfig) -> Vec<GraphwarShotResult> {
+        use GraphwarShotResult::{Count, Hit, Obstacle, Path};
+
+        let active = cfg.turn.lock().unwrap().get_current_turn_soldiers();
+        let mode = if cfg.function_mode == 0 { Mode::Normal } else { Mode::Ode };
+        let mut paths = Vec::new();
+        for owner in active {
+            let Some(tokens) = cfg.functions.lock().unwrap().get_function(owner) else { continue };
+            let Some([x, y, _]) = cfg.positions.lock().unwrap().positions.get(&owner).copied() else { continue };
+            let Some(team) = cfg.teams.lock().unwrap().get(&owner).copied() else { continue };
+            let flip = team == GraphwarTeam::Team2;
+            let points = Self::calculate_function(&tokens, flip, mode, x, y, cfg.step);
+            paths.push(ShotPath { points, owner, flip });
         }
-        // ---- S3：快照表（由调用方给）+ S5：表内 f64 最大值 --------------------------
-        let _max_y = max_snapshot_y(snapshots);
-        // ---- S4/S6：掩膜（`+0x38` 才光栅化；掩膜由调用方按原版口径给）-------------
-        let _ = cfg.rasterize_obstacles;
-        // ---- S10：逐采样点（**未逐块还原**，用已验证的等价实现顶替，见函数文档）------
-        let points = shot_points_from_tokens(
-            func_tokens, origin.0, origin.1, cfg.step, flip,
-            if cfg.function_mode == 0 { Mode::Normal } else { Mode::Ode },
-        );
-        let outcome = crate::graphwar_shot_calculator::settle::resolve_points_owned(
-            mask, targets, &points, owner,
-        );
-        // ---- S15/S16/S17：组装 32 B 结果项 --------------------------------------
-        // tag 2 = 命中士兵（`+0x08` = 士兵 id），tag 3 = 命中靶（`+0x08` = 距离）。
-        // 这里 `targets` 不区分士兵/靶（原版的 32 B 记录表里 `+0x18`/`+0x1c` 才是判别位，
-        // 那两个字段的语义未证 ⇒ 一律记 tag 2，并把 id 放 `+0x08`）。
-        let mut out = Vec::with_capacity(outcome.hits.len());
-        for h in &outcome.hits {
-            out.push(ShotEvent {
-                tag: ShotEvent::TAG_HIT_SOLDIER,
-                value: h.id as f64,
-                payload: [h.index as u32, outcome.blocked as u32, 0, 0],
-            });
+
+        let mut out = Vec::new();
+        // 0x3c34f9..0x3c3c51。按采样下标交错。较早的路径在本轮挖出的洞
+        // 会立即改变后续路径的碰撞结果。禁用裁剪仍执行后面的目标检测。
+        if cfg.enabled {
+            let mut mask = cfg.mask.lock().unwrap();
+            let max_len = paths.iter().map(|p| p.points.len()).max().unwrap_or(0);
+            for i in 0..max_len {
+                for path in &mut paths {
+                    let Some(&(x, y)) = path.points.get(i) else { continue };
+                    if !mask_allows(&mask, x, y) {
+                        out.push(Obstacle { x, y, owner: path.owner, index: i as u32 });
+                        path.points.truncate(i + 1);
+                        if cfg.rasterize_obstacles {
+                            crate::plane::rasterize(&mut mask, x, y, 0.5, 0xff);
+                        }
+                    }
+                }
+            }
         }
+
+        // 0x3c3cd0..0x3c4762。每条路径按位置表的桶序检查存活目标。
+        let mut contacts = Vec::new();
+        for path in &paths {
+            let positions = cfg.positions.lock().unwrap();
+            let life = cfg.life.lock().unwrap();
+            for (&target, &pos) in &positions.positions {
+                if target != path.owner && life.status(target) == Some(Status::Alive) {
+                    contacts.push(path.probe(target, pos));
+                }
+            }
+        }
+        // 0x3c53da → 0x41b660 按命中下标稳定排序，距离项的相对次序不变。
+        // 0x3c49b7..0x3c4b7b 只对命中项用 HashSet 去重。
+        contacts.sort_by_key(|event| match event {
+            Hit { index, .. } => *index,
+            _ => u32::MAX,
+        });
+        let mut seen = HashSet::new();
+        contacts.retain(|event| match event {
+            Hit { target, .. } => seen.insert(*target),
+            _ => true,
+        });
+        out.extend(contacts);
+
+        // 0x3c4c80..0x3c50c5。所有路径共用一个截止点，不含命中点本身。
+        if cfg.count_obstacles {
+            let end = out.iter().filter_map(|event| match event {
+                Hit { index, .. } => Some(*index),
+                _ => None,
+            }).min().unwrap_or(u32::MAX);
+            let mask = cfg.mask.lock().unwrap();
+            for path in &paths {
+                let count = path.points.iter().take(end as usize)
+                    .filter(|&&(x, y)| !mask_allows(&mask, x, y)).count() as u32;
+                out.push(Count { owner: path.owner, count });
+            }
+        }
+        out.extend(paths.into_iter().map(|p| Path { owner: p.owner, points: p.points }));
         out
     }
-}
-
-/// 与 [`shot_points`] 同一条路，但**直接吃 token 列表**（S3 拿到的就是 token）。
-///
-/// 原版把 token 列表放在 config 可达的 `Rc` 表里；这里显式传入。修正常数**已经**加过
-/// （`calculate_shot_results` 的调用上下文里，修正是另一支 `0x3c5c50` 干的）。
-fn shot_points_from_tokens(
-    tokens: &[Token],
-    x0: f64,
-    y0: f64,
-    step: f64,
-    flip: bool,
-    mode: Mode,
-) -> Vec<(f64, f64)> {
-    calculate(tokens, x0, y0, step, flip, mode)
 }
 
 // ---------------------------------------------------------------------------
@@ -1379,112 +1280,25 @@ pub fn shot_result_gate(len: usize) -> bool {
 // 所以本节的交付形态是：①能指到指令的结构常数与闸 ②把它们写成可断言的形态
 // ③明确写清"这条断言为什么只能是结构性的"。
 
-/// S10 里那个 **32 字节记录**（B 相 / C 相 push、E 相 memcpy、S7 搬运的都是它）。
-///
-/// ## 字段（全部**观测**：两个 push 点的写指令逐条读出）
-///
-/// | 偏移 | 类型 | B 相 push（命中表 B 之后） | C 相 push（距离归约之后） |
-/// |---|---|---|---|
-/// | `+0x00` | `u64` | `0x8000000000000002`（哨兵 A） | `0x8000000000000001`（哨兵 B） |
-/// | `+0x08` | `f64` / `u32` | `0x7fefffffffffffff` = **`f64::MAX`**（下面两格是 u32） | `u32 [rsp+0xf8]`（下面一格是 u32） |
-/// | `+0x10` | `u32` | 当前记录的键 | `u32 r15d` |
-/// | `+0x14` | `u32` | 命中的那个桶值首 4 字节 | —（落在 `+0x0c`） |
-/// | `+0x18` | `[u8; 8]` | **未写**（未知/填充） | **未写** |
-///
-/// ⚠ 两个哨兵是 `0x7fffffffffffffff + {2,3}` —— **按 f64 读出来是两个最小的负次正规数**
-/// （`-5e-324` / `-1e-323`，**不是** NaN；第一版注释写成 NaN 是本轮自查纠的错误）。`+0x00` 因此**不是**真 f64：
-/// 它起的是"变体标签"的作用（S12 的逐元素循环 `cmp qword [elem],0x8000000000000001` 就是按它分流）。
-/// **本结构照抄这 32 字节的字节布局**（`SIZE = 32` 已机核：`shl rcx,5`），
-/// **不**假装知道原版用的是哪个 `enum`（那是另一轮的事，缺 type-id/Location 证据）。
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[repr(C)]
-pub struct ShotRecord {
-    /// `+0x00`：变体标签（两个 NaN 哨兵之一；**不是**真 f64）
-    pub tag: u64,
-    /// `+0x08`：B 相写 `f64::MAX`（初始"最小值"）；C 相写一个 u32（低 4 字节）
-    pub value: f64,
-    /// `+0x10`
-    pub a: u32,
-    /// `+0x14`
-    pub b: u32,
-    /// `+0x18`：**三条 push 点都没写**这 8 字节（B 相写 24 B、C 相两支各写 24 B / 16 B）。
-    /// 元素宽度是 32 B（`shl 5` 机核），所以这 8 字节在结构里存在但**语义未知** ——
-    /// 不猜它是哪个字段，只把它占出来，让 `size_of` 与真机器的步长对上。
-    pub tail: [u8; 8],
-}
-
-impl ShotRecord {
-    /// 记录的字节宽度（`0x3c3dde`/`0x3c4317`/`0x3c4718` 三处 `shl ...,5` ⇒ 32 B）。
-    pub const SIZE: usize = 32;
-
-    /// B 相 push 用的变体标签（`0x7fffffffffffffff + 3`）。
-    pub const TAG_MIN_ACC: u64 = 0x8000_0000_0000_0002;
-    /// C 相 push 用的变体标签（`0x7fffffffffffffff + 2`）；S12 的循环按它筛元素。
-    pub const TAG_DIST: u64 = 0x8000_0000_0000_0001;
-
-    /// 哨兵 A 那一条的构造（值槽**初始化为 `f64::MAX`** ⇒ 后面用 `minsd` 取最小）。
-    #[must_use]
-    pub fn new_min_acc(record_key: u32, bucket_key: u32) -> Self {
-        Self {
-            tag: Self::TAG_MIN_ACC,
-            value: f64::MAX,
-            a: record_key,
-            b: bucket_key,
-            tail: [0; 8],
-        }
-    }
-
-    /// 哨兵 B 那一条的构造（`+0x08`/`+0x0c` 是两个 u32 —— 落成 `value` 的低 4 字节 + 未用）。
-    #[must_use]
-    pub fn new_dist(a: u32, b: u32) -> Self {
-        Self {
-            tag: Self::TAG_DIST,
-            value: 0.0,
-            a,
-            b,
-            tail: [0; 8],
-        }
-    }
-}
-
 /// **S7**：把 S3 那张 32 B 快照表**整段** append 进结果表所需的**字节数**。**观测**档。
 ///
 /// 依据：`0x3c3b28 shl rdi,5`（目的偏移 = 已有长度 × 32）+ `0x3c3b34 shl rdx,5` +
 /// `0x3c3b3b call *memcpy`（`(dst, src, n)` 三参数）⇒ n = 条数 × 32。
 ///
-/// ⚠ 这条**只能是结构性断言**：S7 除了"搬 32 B × n 字节"和两个 `Rc` 的 refcount 递减以外
-/// 没有可复现的数值结果 —— 搬的是**指针**，不是数值；参照系（哪张表在哪个地址）是我造不出来的运行时状态。
+/// 记录中有进程指针。跨进程只比较已定义字段与路径内容。
 #[must_use]
 pub fn s7_append_bytes(count: usize) -> usize {
-    count * EntitySnapshot::STRIDE
+    count * std::mem::size_of::<ShotPath>()
 }
 
-/// **S9**：`config+0x3a == 0` 时走**旁路**（跳过掩膜/快照，直接进 S10 的头）。**观测**档。
-///
-/// 依据：`S4` 的 `0x3c34f9 cmp byte [r15+0x3a],0` + `je 0x3c3c51`；
-/// S9 的真指令从 `0x3c3c80` 起（**`0x3c3c50..0x3c3c80` 是内联数据，不是指令** —— ADR 见 §176 勘误）：
-/// `0x3c3c85 r13=[r15+0x10]`、`0x3c3c89 rcx=[r15+0x18]` 换一组来源重新绑定
-/// `[rsp+0x70]`（表 B）/`[rsp+0x1a0]`（hasher 键）/`[rsp+0x50]`（refcount 槽）/
-/// `[rsp+0x110]`（迭代终点），然后 `jmp 0x3c3cea` 进主循环。
-///
-/// ⚠ 结构性断言：旁路的**判据**是 `== 0`（不是 `!= 1`），且它**跳过整个掩膜/快照段**。
-/// "旁路之后那两张表是什么"**未证**（缺 S8 的返回值证据），所以本函数只表达判据。
+/// **S9**。`0x3c34f9` 的零值旁路只跳过裁剪与挖洞。`0x3c3c85`
+/// 与 `0x3c3c89` 重新取位置和生命表，继续按采样路径扫描目标。
 #[must_use]
 pub fn s9_takes_bypass(config_enabled: bool) -> bool {
     !config_enabled
 }
 
-/// **S11**：主循环收尾 —— 把累加结果 `Vec` 从内部槽搬到输出槽后按 `len >= 2` 分流。**观测**档。
-///
-/// 依据：`0x3c4876..0x3c4898` 六条 `mov`（`{cap,ptr,len}` 三元组整体搬）；
-/// `0x3c48af cmp rbx,2` + `0x3c48b3 jae 0x3c53bd`（**无符号** ≥）。
-/// 分流的两条腿：`len >= 2` 走主继续（地址区间属 S18，本轮**不碰**）；
-/// `len < 2` 先初始化一个 `Lazy` 句柄（`call *0x94ecd0` + `cmp byte [rax+0x10],1`）再进 S12 的逐元素循环。
-///
-/// ⚠ 结构性断言：元素类型是 **32 B**（`0x3c48a2 lea rax,[rsp+0x37]` 之后的写点与
-/// `0x3c49b3 shl r13,5` 一致），闸是**无符号 ≥ 2**。
-/// 这条**不能**值级对拍：S11 全程只搬 `{cap,ptr,len}` 三个机器字 + 走一个 `Lazy` 初始化，
-/// 没有任何数值结果；拿"我方搬同样的三元组"当真值只能是自洽。
+/// **S11**。`0x3c48af` 比较结果数，至少两项才在 `0x3c53bd` 分派排序。
 #[must_use]
 pub fn s11_moves_result_vec(len: usize) -> bool {
     shot_result_gate(len)
@@ -1535,57 +1349,21 @@ mod heavy2_tests {
         assert!(!mask_allows(&mask, 100.0, 0.0));
     }
 
-    /// S5：8 路展开归约的语义 = `+0x10` 的最大值，初值 0。
     #[test]
-    fn max_snapshot_y_reduction() {
-        let mk = |id: u64, y: f64| EntitySnapshot { id, x: 0.0, y, key: 0, rank: 0 };
-        assert_eq!(max_snapshot_y(&[]), 0.0, "空表初值 = 0（0x3c3560 xor edi,edi）");
-        let t = vec![mk(1, -3.0), mk(2, 4.5), mk(3, 2.0)];
-        assert_eq!(max_snapshot_y(&t), 4.5);
-        // 全负 ⇒ 仍是初值 0（原版的初值就是 0，不是 -inf）
-        let t2 = vec![mk(1, -1.0)];
-        assert_eq!(max_snapshot_y(&t2), 0.0);
-    }
-
-    /// S8：按 `+0x00` 线性查找。
-    #[test]
-    fn find_snapshot_by_id() {
-        let mk = |id: u64| EntitySnapshot { id, x: 0.0, y: 0.0, key: 0, rank: 0 };
-        let t = vec![mk(7), mk(9), mk(11)];
-        assert_eq!(find_snapshot(&t, 9), Some(1));
-        assert_eq!(find_snapshot(&t, 8), None);
-    }
-
-    /// S14：`if cur >= v { cur = v }`，初值 `0xffffffff`。
-    #[test]
-    fn min_v_by_id_cmovae() {
-        let t = vec![
-            MinRecord { id: 5, v: 9 },
-            MinRecord { id: 5, v: 3 },
-            MinRecord { id: 5, v: 7 },
-            MinRecord { id: 6, v: 1 },
-        ];
-        assert_eq!(min_v_by_id(&t, 5), 3);
-        assert_eq!(min_v_by_id(&t, 6), 1);
-        assert_eq!(min_v_by_id(&t, 42), u32::MAX, "没命中 ⇒ 初值 0xffffffff");
-    }
-
-    /// 结构宽度：两个 32 B 结构必须真的是 32 B（原版 `shl rcx,5` 依赖这条）。
-    #[test]
-    fn record_strides_are_32() {
-        use std::mem::size_of;
-        assert_eq!(size_of::<EntitySnapshot>(), EntitySnapshot::STRIDE);
-        assert_eq!(size_of::<ShotEvent>(), ShotEvent::STRIDE);
-    }
-
-    /// 总闸：`+0x3a == 0` 时不产结果项（旁路语义未读 ⇒ 只断言"没有结果项"这一条）。
-    #[test]
-    fn disabled_config_yields_no_events() {
-        let cfg = ShotConfig { enabled: false, ..Default::default() };
-        let out = GraphwarShotCalculator::calculate_shot_results(
-            &cfg, &[], &[], &[0xffu8; 1000 * 600], &[], (0.0, 0.0), false, None,
-        );
-        assert!(out.is_empty());
+    fn shot_layout() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<ShotPath>(), 32);
+        assert_eq!(size_of::<GraphwarShotResult>(), 32);
+        assert_eq!(size_of::<ShotConfig>(), 64);
+        assert_eq!(offset_of!(ShotConfig, step), 0);
+        assert_eq!(offset_of!(ShotConfig, mask), 8);
+        assert_eq!(offset_of!(ShotConfig, positions), 16);
+        assert_eq!(offset_of!(ShotConfig, life), 24);
+        assert_eq!(offset_of!(ShotConfig, turn), 32);
+        assert_eq!(offset_of!(ShotConfig, functions), 40);
+        assert_eq!(offset_of!(ShotConfig, teams), 48);
+        assert_eq!(offset_of!(ShotConfig, rasterize_obstacles), 56);
+        assert_eq!(offset_of!(ShotConfig, count_obstacles), 59);
     }
 }
 
@@ -1889,7 +1667,7 @@ mod heavy2_rest {
     #[test]
     fn s7_s9_s11_structure() {
         // S7：整段 append 的字节数 = 条数 × 32（`shl rdi,5` / `shl rdx,5`）
-        assert_eq!(EntitySnapshot::STRIDE, 32);
+        assert_eq!(std::mem::size_of::<ShotPath>(), 32);
         assert_eq!(s7_append_bytes(0), 0);
         assert_eq!(s7_append_bytes(3), 96);
         // S9：旁路判据是 `config+0x3a == 0`
@@ -1898,24 +1676,6 @@ mod heavy2_rest {
         // S11：闸是**无符号** ≥ 2（不是 > 2，也不是 > 1 的有符号版本）
         assert_eq!(s11_moves_result_vec(1), false);
         assert_eq!(s11_moves_result_vec(2), true);
-        assert_eq!(ShotRecord::SIZE, 32);
-        assert_eq!(ShotEvent::STRIDE, 32);
-        // S10 的 32 B 记录：两个 push 形态的标签与初值（**观测**：两处 movabs 直接读出来的）
-        let a = ShotRecord::new_min_acc(7, 9);
-        assert_eq!(a.tag, 0x8000_0000_0000_0002);
-        assert_eq!(a.value.to_bits(), f64::MAX.to_bits(), "B 相 push 的初值是 f64::MAX");
-        assert_eq!((a.a, a.b), (7, 9));
-        let d = ShotRecord::new_dist(1, 2);
-        assert_eq!(d.tag, 0x8000_0000_0000_0001);
-        // 两个标签只差 1（`0x7fffffffffffffff + {2,3}`）；⚠ 它们**不是** NaN，而是
-        // **两个最小的负次正规数**（-1e-323 / -5e-324）—— 第一版注释写成"NaN 位模式"是错的，
-        // 实测 f64::from_bits(...).is_nan() == false，已就地改正（见 docs/06-verification.md (6-176) 勘误）。
-        assert_eq!(ShotRecord::TAG_MIN_ACC - ShotRecord::TAG_DIST, 1);
-        assert!(!f64::from_bits(ShotRecord::TAG_MIN_ACC).is_nan());
-        assert_eq!(f64::from_bits(ShotRecord::TAG_DIST).to_bits(), 0x8000_0000_0000_0001);
-        assert!(f64::from_bits(ShotRecord::TAG_MIN_ACC) < 0.0);
-        assert!(f64::from_bits(ShotRecord::TAG_DIST) < 0.0);
-        // 内存宽度断言：`#[repr(C)]` + 4 个 8/8/4/4 字段必须正好 32 B（与 `shl 5` 相符）
-        assert_eq!(std::mem::size_of::<ShotRecord>(), ShotRecord::SIZE);
+        assert_eq!(std::mem::size_of::<GraphwarShotResult>(), 32);
     }
 }

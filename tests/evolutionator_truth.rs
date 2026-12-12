@@ -1,0 +1,244 @@
+//! External verdicts from tools/evolutionator_oracle.py. The scorer and the
+//! shot calculator run together in the ELF, including the mask and target scan.
+
+use gw2_rebuild::graphwar_function_evolutionator::{
+    Evaluation, GraphwarFunctionEvolutionator, Individual, VarMode,
+};
+use gw2_rebuild::graphwar_function_manager::GraphwarFunctionData;
+use gw2_rebuild::graphwar_life_manager::{GraphwarLifeData, Status};
+use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosData;
+use gw2_rebuild::graphwar_shot_calculator::{GraphwarShotCalculator, GraphwarShotResult};
+use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
+use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnData, TurnHolder, TurnMode};
+use gw2_rebuild::{Function, Token};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::mem::{offset_of, size_of};
+use std::sync::Arc;
+
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    units: Vec<(u32, f64, f64, f64, Option<u8>)>,
+    dead: Vec<u32>,
+    missing: Vec<u32>,
+    active: Vec<u32>,
+    mode: u8,
+    limit: u32,
+    through: bool,
+    tags: Vec<(u8, f64)>,
+    step: f64,
+    key: u32,
+    walls: Vec<(usize, u8)>,
+    fill: u8,
+    simultaneous: bool,
+    dig: bool,
+    order: Vec<u32>,
+    evaluation: Option<Value>,
+    events: Vec<Value>,
+    mask: Option<String>,
+}
+
+fn digest(bytes: impl IntoIterator<Item = u8>) -> String {
+    let h = bytes.into_iter().fold(0xcbf29ce484222325u64, |h, byte| {
+        (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
+    format!("{h:016x}")
+}
+
+fn bits(x: f64) -> String {
+    format!("{:016x}", x.to_bits())
+}
+
+fn event(result: GraphwarShotResult) -> Value {
+    match result {
+        GraphwarShotResult::Path { points, owner } => {
+            let bytes = points
+                .iter()
+                .flat_map(|&(x, y)| x.to_le_bytes().into_iter().chain(y.to_le_bytes()));
+            json!(["path", owner, points.len(), digest(bytes)])
+        }
+        GraphwarShotResult::Hit { target, index } => json!(["hit", target, index]),
+        GraphwarShotResult::Miss {
+            owner,
+            target,
+            distance,
+        } => json!(["miss", owner, target, bits(distance)]),
+        GraphwarShotResult::Count { owner, count } => json!(["count", owner, count]),
+        GraphwarShotResult::Obstacle { x, y, owner, index } => {
+            json!(["obstacle", owner, index, bits(x), bits(y)])
+        }
+    }
+}
+
+impl Case {
+    fn check(&self) {
+        let mut pos = GraphwarPlanePosData::default();
+        let mut teams = HashMap::new();
+        let mut life = GraphwarLifeData::default();
+        let mut turn = GraphwarTurnData::default();
+        let mut functions = GraphwarFunctionData::default();
+        let tokens: Vec<_> = self
+            .tags
+            .iter()
+            .map(|&(tag, value)| Token {
+                tag: match tag {
+                    0 => Function::VarX,
+                    1 => Function::VarY,
+                    3 => Function::Add,
+                    7 => Function::Divide,
+                    17 => Function::Const,
+                    _ => panic!("unexpected fixture tag {tag}"),
+                },
+                value,
+            })
+            .collect();
+        for &(id, x, y, r, team) in &self.units {
+            pos.positions.insert(id, [x, y, r]);
+            if let Some(t) = team {
+                teams.insert(id, GraphwarTeam::from_byte(t).unwrap());
+            }
+            if self.dead.contains(&id) {
+                life.set(id, Status::Dead, Some(42));
+            } else if !self.missing.contains(&id) {
+                life.set(id, Status::Alive, None);
+            }
+        }
+        if self.simultaneous {
+            turn.mode = TurnMode::SimultaneousTurns;
+        } else {
+            functions.set_function(102, vec![Token::op(Function::VarX)]);
+        }
+        for (n, &unit) in self.active.iter().enumerate() {
+            let player = n as u32 + 7;
+            turn.order.push(player);
+            turn.players.insert(
+                player,
+                TurnHolder {
+                    soldiers: vec![unit],
+                    current: 0,
+                },
+            );
+            if self.simultaneous {
+                functions.set_function(unit, tokens.clone());
+            }
+        }
+        // Match the original bucket order without depending on Rust's per-process seeds.
+        for (holder, &unit) in turn.players.values_mut().zip(&self.active) {
+            holder.soldiers[0] = unit;
+        }
+        let mut mask = vec![self.fill; 600_000];
+        for &(offset, value) in &self.walls {
+            mask[offset] = value;
+        }
+        let mask_ptr = mask.as_ptr();
+        let mode = if self.mode == 0 {
+            VarMode::Normal
+        } else {
+            VarMode::DiffEq
+        };
+        let mut ai = GraphwarFunctionEvolutionator::new(
+            mask,
+            &pos,
+            &life,
+            &turn,
+            &functions,
+            &teams,
+            mode,
+            self.limit,
+            self.through,
+        );
+        let cfg = &ai.config;
+        assert_eq!(cfg.mask.lock().unwrap().as_ptr(), mask_ptr);
+        assert!(Arc::ptr_eq(&ai.positions, &cfg.positions));
+        assert!(Arc::ptr_eq(&ai.functions, &cfg.functions));
+        assert!(Arc::ptr_eq(&ai.teams, &cfg.teams));
+        assert_eq!(cfg.step, 0.01);
+        assert_eq!(cfg.function_mode, self.mode);
+        assert_eq!(cfg.count_obstacles, self.through);
+        assert_eq!(cfg.enabled, !self.through);
+        assert!(!cfg.rasterize_obstacles);
+        assert_eq!(
+            cfg.turn.lock().unwrap().get_current_turn_soldiers(),
+            self.active
+        );
+        pos.positions.clear();
+        turn.players.clear();
+        life.alive.clear();
+        teams.clear();
+        functions.clear_functions();
+        if let Some(want) = &self.evaluation {
+            let ev = ai.score_function(&tokens, self.key, self.step);
+            let got = json!([bits(ev.score), bits(ev.dist), ev.hits, ev.esi]);
+            assert_eq!(&got, want, "score for {}", self.name);
+            let f = ai.functions.lock().unwrap();
+            assert_eq!(f.functions.len(), 1);
+            assert_eq!(f.get_function(self.key).unwrap(), tokens);
+        } else {
+            ai.config.rasterize_obstacles = self.dig;
+            ai.config.step = self.step;
+        }
+        assert_eq!(ai.config.step, self.step);
+        let mut got: Vec<Value> = GraphwarShotCalculator::calculate_shot_results(&ai.config)
+            .into_iter()
+            .map(event)
+            .collect();
+        // Only equal-index hits and misses of the same owner are interchangeable
+        // across different RandomState seeds. Keep every other order constraint.
+        for group in got.chunk_by_mut(|a, b| {
+            (a[0] == "hit" && b[0] == "hit" && a[2] == b[2])
+                || (a[0] == "miss" && b[0] == "miss" && a[1] == b[1])
+        }) {
+            group.sort_by_key(|v| {
+                let id = if v[0] == "hit" { &v[1] } else { &v[2] };
+                self.order.iter().position(|k| id == k)
+            });
+        }
+        assert_eq!(got, self.events, "results for {}", self.name);
+        if let Some(expected) = &self.mask {
+            assert_eq!(
+                &digest(ai.config.mask.lock().unwrap().iter().copied()),
+                expected,
+                "mask for {}",
+                self.name
+            );
+        }
+    }
+}
+
+#[test]
+fn score_and_contacts_from_linux_elf() {
+    let mut names = std::collections::HashSet::new();
+    for line in include_str!("../fixtures/evolutionator_truth.jsonl").lines() {
+        let row: Case = serde_json::from_str(line).unwrap();
+        assert!(names.insert(row.name.clone()));
+        row.check();
+    }
+    for case in [
+        "direct",
+        "near",
+        "through_two",
+        "through_net_zero",
+        "mirror",
+        "ode_rk4",
+        "sim_tie",
+    ] {
+        assert!(names.contains(case));
+    }
+}
+
+#[test]
+fn x86_64_layout() {
+    assert_eq!(size_of::<GraphwarLifeData>(), 96);
+    assert_eq!(size_of::<GraphwarFunctionEvolutionator>(), 96);
+    assert_eq!(offset_of!(GraphwarFunctionEvolutionator, config), 24);
+    assert_eq!(offset_of!(GraphwarFunctionEvolutionator, limit), 88);
+    assert_eq!(offset_of!(GraphwarFunctionEvolutionator, mode), 92);
+    assert_eq!(
+        offset_of!(GraphwarFunctionEvolutionator, through_obstacles),
+        93
+    );
+    assert_eq!(size_of::<Individual>(), 48);
+    assert_eq!(size_of::<Evaluation>(), 24);
+}

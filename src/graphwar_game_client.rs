@@ -2805,7 +2805,8 @@ pub mod live_runtime {
     use crate::graphwar_event_handler::GraphwarEventHandler;
     use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
     use crate::graphwar_function_evolutionator::{
-        difficulty_params, evolve_with_budget, initial_population, ScoringContext, VarMode,
+        difficulty_params, evolve_with_budget, initial_population, GraphwarFunctionEvolutionator,
+        ScoringContext, VarMode,
         COARSE_STEP, GAME_TIME_BUDGET_SECS,
     };
     use crate::graphwar_function_manager::GraphwarFunctionManager;
@@ -4231,13 +4232,14 @@ pub mod live_runtime {
                     shooter_id: i64::from(bot_sid),
                     teams: &team_pairs,
                 };
+                let mut ai = GraphwarFunctionEvolutionator::from_context(&ctx, var_mode, false);
                 let pop = initial_population(&params, var_mode, &mut next);
                 let best = evolve_with_budget(
                     pop,
                     &params,
                     var_mode,
                     &mut next,
-                    |tokens, phase| ctx.evaluate_mode(tokens, var_mode, phase),
+                    |tokens, phase| ai.evaluate_candidate(tokens, bot_sid, phase),
                     Some(GAME_TIME_BUDGET_SECS),
                 );
                 let expr = best

@@ -188,7 +188,8 @@ fn an_obstacle_cuts_the_trajectory_short() {
     walled.add_obstacle(5.0, 0.0, 3.0); // 挡在中间（与真开火同一个光栅化器）
     let s = evaluate(&line, &walled, 0.5);
     assert_eq!(s.kills, 0, "障碍必须把弹道截断（0x3c3957 光栅化 ⇒ 逐点遮挡）");
-    assert!(s.score < -900_000.0);
+    assert!(s.dist > 5. && s.dist < 10.);
+    assert_eq!(s.score, -s.dist - 0.09);
 }
 
 /// 粗评（0.5）会**漏掉**只有精评（0.01）才看得到的命中 ——
@@ -206,9 +207,9 @@ fn coarse_step_can_miss_a_hit_that_the_fine_step_sees() {
     assert_eq!(fine.kills, 1, "步长 0.01 时正好扫到，应当命中");
 }
 
-/// 距离项只在**靶**（tag 3）上更新；士兵只走命中数（tag 2）那一支。
+/// 未命中的敌人贡献距离。命中判定与解释器的展示标签无关。
 #[test]
-fn the_distance_term_only_tracks_targets() {
+fn distance_tracks_enemy_misses_independent_of_display_label() {
     let mut sit = Situation::empty(0.0, 0.0, false, 0, 15);
     sit.entities.push(Entity::soldier(1, 10.0, 0.0, 0.5, 1));
     let line = const_fn(0.0);
@@ -219,8 +220,14 @@ fn the_distance_term_only_tracks_targets() {
     let mut with_target = Situation::empty(0.0, 0.0, false, 0, 15);
     with_target.entities.push(Entity::target(9, 10.0, 0.0, 0.5, 2));
     let s = evaluate(&line, &with_target, 0.5);
-    assert_eq!(s.kills, 0, "靶不进命中数");
-    assert!(s.dist < 0.5, "靶会更新距离项，实得 {}", s.dist);
+    assert_eq!(s.kills, 1);
+    assert_eq!(s.dist, DIST_SENTINEL);
+    with_target.entities[0].y = 2.0;
+    let missed = evaluate(&line, &with_target, 0.5);
+    assert_eq!(missed.kills, 0);
+    assert_eq!(missed.dist.to_bits(), 0x40000031ffb1e0f4); // S16
+    with_target.entities[0].is_target = false;
+    assert_eq!(evaluate(&line, &with_target, 0.5), missed);
 }
 
 /// 超复杂度上限吃 −5e7（`0x51fb0f`–`0x51b100`），而且它**只是扣分不是过滤**。

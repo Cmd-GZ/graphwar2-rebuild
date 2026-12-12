@@ -1,15 +1,8 @@
-//! 评分核心对拍用的**局面执行器**：把一个局面喂给我方的两份评分实现，并把
-//! **弹道点列**原样吐出来，好让 `tools/score_truth.py` 用它构造真二进制要吃的输入。
-//!
-//! 为什么需要它：真值 `0x51a750`（评分核心）的入参不是"局面"，而是**开火结果项向量**
-//! （`0x51a9a1` 调 `0x3c2bc0` 拿到）。要拿真值只能由调用方先跑一遍弹道、把结果项按
-//! 评分核心的读法铺好（`tools/score_truth.py` 里做）；而"弹道长什么样"这件事必须和
-//! 我方实现**同源**，否则比出来的差异是弹道差异、不是评分差异。本程序就是那个同源出口。
-//!
-//! 用法（输入是 `tools/score_truth.py` 生成的一份 TSV，见该脚本的 `write_cases`）：
+//! 输出离线局面的评分与采样点，供手动分析。两个评分入口共用原版结算路径。
+//! 真值由 tools/score_truth.py 直接从 Linux ELF 提取，不依赖本例。
 //!
 //! ```text
-//! cargo run --release --offline -q --example score_probe -- .agent-work/ev/cases.tsv
+//! cargo run --release --offline -q --example score_probe -- cases.tsv
 //! ```
 //!
 //! 输入列（制表符分隔，第一行是表头）：

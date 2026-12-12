@@ -11,9 +11,8 @@
 //! * set_alive 0x11c098 的 mode1 写 alive 和实际死亡记录；mode!=1 在
 //!   0x11c0de 删除旧实际死亡记录。排队通知本身不改变生死。
 //!
-//! LifeState 把三张表及出站事件合并为拥有所有权的语义模型，保持 Send，
-//! 没有重建原版 Arc/Mutex/Rc 对象图，也不声称是 72B/96B ABI。以下旧 Linux
-//! 地址保留作事件名/判别值锚；排队及提交语义以上述 Windows 指令为准。
+//! GraphwarLifeData 单独持有两张表，大小 96 B。LifeState 仍是对局侧拥有者，
+//! 持有 data、待执行队列和出站事件。完整的 72 B 管理器仍待核对。
 
 use std::collections::HashMap;
 
@@ -21,9 +20,10 @@ use crate::events::Event;
 
 /// 一个士兵的存活状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Status {
-    Alive,
-    Dead,
+    Alive = 1,
+    Dead = 0,
 }
 
 // ---------------------------------------------------------------------------
@@ -74,14 +74,21 @@ pub const LIFE_INFO_TAG: u16 = Event::LifeInfo.wire_tag();
 /// 发出去的 `LifeQueuedDeath` 判别值（28）。
 pub const LIFE_QUEUED_DEATH_TAG: u16 = Event::LifeQueuedDeath.wire_tag();
 
-/// 原版 Data 的两表与 manager pending 表的语义组合，不是原版 ABI。
-/// 全部存储拥有所有权；Match 可随 calculation worker 跨线程移动。
-#[derive(Debug, Default)]
-pub struct LifeState {
+/// Linux `0x51eb90` 内依次克隆这两张表（`0x4838a0` / `0x484090`）。
+/// 只有第一张表参与本次弹道的目标筛选（`0x3c4024`）。
+#[repr(C)]
+#[derive(Debug, Default, Clone)]
+pub struct GraphwarLifeData {
     /// Data +0：存活状态，不因收到排队通知而改变。
     pub alive: HashMap<u32, Status>,
     /// Data +0x30：已发生的死亡 tick，mode1 写入、mode!=1 清除。
     pub actual_death_tick: HashMap<u32, u32>,
+}
+
+/// 对局拥有共享数据和独立的待执行队列。进化器只快照 data。
+#[derive(Debug, Default)]
+pub struct LifeState {
+    pub data: GraphwarLifeData,
     /// Manager +0x18：未来精确 tick 对应的实体列表；保留追加次序和重复项。
     pub pending_deaths: HashMap<u32, Vec<u32>>,
     /// 发件箱（原版 `GraphwarEventQueue`；本 crate 用 `Vec` 承接，与别的 manager 同一口径）。
@@ -90,7 +97,7 @@ pub struct LifeState {
     pub subscribed: Vec<&'static str>,
 }
 
-impl LifeState {
+impl GraphwarLifeData {
     /// 原版共享 Data 的无报文写入：Some(actual_tick) 对应 mode1，None
     /// 对应 mode!=1。它不排队；None 必须删旧死亡记录（Windows RVA 0x11c0de）。
     pub fn set(&mut self, soldier_id: u32, status: Status, actual_tick: Option<u32>) {
@@ -106,10 +113,20 @@ impl LifeState {
     pub fn status(&self, soldier_id: u32) -> Option<Status> {
         self.alive.get(&soldier_id).copied()
     }
+}
+
+impl LifeState {
+    pub fn set(&mut self, soldier_id: u32, status: Status, actual_tick: Option<u32>) {
+        self.data.set(soldier_id, status, actual_tick);
+    }
+
+    pub fn status(&self, soldier_id: u32) -> Option<Status> {
+        self.data.status(soldier_id)
+    }
 
     /// 接线层取证口：取走实际死亡记录，不读取或修改 pending 队列。
     pub fn take_death_record(&mut self, soldier_id: u32) -> Option<u32> {
-        self.actual_death_tick.remove(&soldier_id)
+        self.data.actual_death_tick.remove(&soldier_id)
     }
 
     /// 旧测试取证口的兼容别名，历史名字错误；只取实际记录，绝不查询 pending。
@@ -119,7 +136,7 @@ impl LifeState {
 
     /// 原版共享 Data 两表的规模；独立的 manager pending 表不计入。
     pub fn lens(&self) -> (usize, usize) {
-        (self.alive.len(), self.actual_death_tick.len())
+        (self.data.alive.len(), self.data.actual_death_tick.len())
     }
 
     /// 待执行实体总数，保留同 tick 重复追加项的计数，不是 bucket 数。
@@ -199,13 +216,13 @@ impl LifeState {
 
     /// 查询已发生的死亡记录（Data +0x30），不查询未来 pending 队列。
     pub fn get_death_tick(&self, soldier_id: u32) -> Option<u32> {
-        self.actual_death_tick.get(&soldier_id).copied()
+        self.data.actual_death_tick.get(&soldier_id).copied()
     }
 
     /// `get_all_entities`（x86 `0x453c60`）：第一张表的键（排序后返回，
     /// 因为原版的 `HashMap` 迭代序不可复现，排序只影响我方观察，不影响语义）。
     pub fn get_all_entities(&self) -> Vec<u32> {
-        let mut ids: Vec<u32> = self.alive.keys().copied().collect();
+        let mut ids: Vec<u32> = self.data.alive.keys().copied().collect();
         ids.sort_unstable();
         ids
     }
@@ -215,8 +232,8 @@ impl LifeState {
         if tag != ENTITY_REMOVED_EVENT_TAG {
             return Err(());
         }
-        self.alive.remove(&entity_id);
-        self.actual_death_tick.remove(&entity_id);
+        self.data.alive.remove(&entity_id);
+        self.data.actual_death_tick.remove(&entity_id);
         Ok(())
     }
 
@@ -232,7 +249,7 @@ impl LifeState {
     /// 返回 `(soldier_id, 状态字节)`（升序）。
     pub fn send_all_info_events(&mut self) -> Vec<(u32, u8)> {
         let mut out: Vec<(u32, u8)> =
-            self.alive.iter().map(|(&id, _)| (id, self.get_alive(id))).collect();
+            self.data.alive.iter().map(|(&id, _)| (id, self.get_alive(id))).collect();
         out.sort_unstable();
         for _ in 0..out.len() {
             self.outbox.push(Event::LifeInfo);

@@ -240,3 +240,21 @@ cargo test --offline --test gsm_c2s_e2e_truth --test c01_c07_timing_truth
 - 复跑原版与 Rust 的命令、括号和补零例子见 [03-function-language.md](03-function-language.md) §3 与 §7。
 
 **[逐位]** 本机 CPU 直调由 `.reference/venv/bin/python tools/math_function_native.py --check` 复跑，7,106 个构造式和 16,821 条真实语料的词元、常量与 167,489 个求值结果无差异。`eval_oracle.py` 解析原版 `GLIBC_2.2.5` 导入后重新运行上游 Unicorn，`parse_matrix_truth.tsv` 中 108 行共 177 处修正，仅涉及 NaN 的符号。`--check-original` 用原版输出逐字节核验整份 TSV，`--check-truth` 另报 7 个已定位的模拟器差异。明细见 [03-function-language.md](03-function-language.md) §7.2。
+
+## 15. AI 结算与评分
+
+`tools/evolutionator_oracle.py` 校验 Linux ELF 哈希和 `0x9bac98 → 0x3c2530` 阳性槽，使用原版 `0x47dec0` 构造固定桶序的管理器表。执行 `0x51eb90` 后检查原表与副本地址、掩膜所有权、配置初值和共享指针。评分从 `0x51a750` 进入，原版游戏函数全部保留。多人用例直接进入 `0x3c2bc0`，避免评分入口清除其他射手的函数。
+
+- **[逐位]** 65 个局面中，59 个穿过完整评分入口，6 个检查同时回合。按实际结果对拍评分四字段、命中编号与下标、未命中距离、受阻坐标和穿障计数。相切与圆内样本的纵坐标只差一位。只有带浮点意义的字段以 f64 位型比较。
+- **[观测]** 路径使用点数和小端 `(x,y)` 字节流的 FNV-1a 64 摘要，挖洞样本还比较处理后掩膜摘要。Rust 随机哈希种子不同，验收时仅将同下标的命中和同射手的连续未命中按原始桶序归一化。未比较堆地址、未初始化填充和分配容量。
+- **[逐位]** `tools/score_truth.py` 保留 22 条合成记录，仅在这一组替换 `0x3c2bc0` 来检查聚合公式。另读取历史 TSV 的 17 组局面输入，在原版执行解析、求值以及两次完整评分，分别核对原序列与添加普通模式偏移后的返回值。`S15` 同时交换双方队号以表达指定方向，`S11` 直接省去未分配队伍的条目。
+- **[观测]** 旧 `fixtures/score_truth.tsv` 由 Rust 点列和人工事件驱动，曾把命中又拼成距离项。它和 `score_truth_synth.tsv` 由 Windows 取证记录锁定，保留原字节。新脚本按原采集时的 CRLF 验证两份指纹，完整局面的裁判改用 `fixtures/score_scenarios.tsv`。只在重新取证时使用 `--write`。
+- **[未知]** 以上未验证整个进化线程的随机流、计时中断或跨平台浮点极值。见 [13-ai.md §3](13-ai.md#3-适应度评分公式)。
+
+```bash
+.reference/venv/bin/python tools/evolutionator_oracle.py --check
+.reference/venv/bin/python tools/score_truth.py --check
+cargo test --offline --test evolutionator_truth --test ai_complexity_c03_truth --test ai_explain
+cargo test --offline --lib both_wire_teams_generate_scored_paths
+cargo test --offline --test server_match
+```

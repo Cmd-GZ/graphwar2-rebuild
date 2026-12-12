@@ -183,7 +183,7 @@ impl FunctionState {
 /// （arm64 `0x419d2c` / x86 `0x5237aa` / DLL `0x18013f42e`），且 4 组字段偏移
 /// （`+0x00` ctrl、`+0x08` bucket_mask、`+0x10` growth_left、`+0x18` items、`+0x20` hasher）
 /// 与 `HashMap` 逐字对上。**没有**额外字段。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct GraphwarFunctionData {
     /// `士兵 id → 状态`（键宽 4 字节：bucket 里 key 在 `+0x00`，值 112 B）。
     pub functions: HashMap<u32, FunctionState>,

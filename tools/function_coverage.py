@@ -257,10 +257,6 @@ ADDR_MANUAL = {
     "0x4741a0": ("F2", "addr-neighbor",
                  "game.rs:1254 贴到的 `entity_effect_of` 是**测试投影**；注释里的 0x4741a0 是"
                  "`add_entity_effect(_, AshEffect)` 那条循环的出处，不是这个投影 ⇒ 指认不到实现"),
-    "0x51a750": ("F2", "addr-neighbor",
-                 "贴到 function_evolutionator.rs:708 `fine_pass`，但注释是「三名各来一次 "
-                 "`call 0x51a750`」= **调用点**；真正的适应度实现在同文件 `fitness()`(1172) "
-                 "⇒ 有对应代码、指认错位"),
     "0x4f44c0": ("F3", "register-only",
                  "贴到 function_input.rs:705 `delete_chars_at_caret_plan`，但注释说 "
                  "`delete_token_at_caret` **调**它（是**被调用者**）；该原版函数体不存在"),

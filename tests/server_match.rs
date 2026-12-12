@@ -20,7 +20,7 @@
 //!   只能靠**夹具种子**挑一局 AI 真能打死人的（AI 的适应度里含掩膜
 //!   `graphwar_function_evolutionator::ScoringContext.mask`，障碍一多就可能僵成"AI 一直贴着墙打"）。
 //!
-//! ## 为什么种子换过（`[11;32]` → `[53;32]` → `[58;32]` → `[55;32]`，只换 2、3 两条）
+//! ## 为什么种子换过（`[11;32]` → `[53;32]` → `[58;32]` → `[55;32]` → `[12;32]`，只换 2、3 两条）
 //!
 //! 1. `src/game.rs::fire` 的步长从写死的 `0.5` 改成 `SERVER_STEP`（0.01）之后
 //!    （`docs/136`：step=0.01 时 `end_x` 逐位相同 605/739，0.5 只有 27/739），
@@ -33,17 +33,20 @@
 //!
 //! 换种子的依据不是试出来的手气，而是重新运行 `search_ai_seed`（本文件末尾，`#[ignore]`）：
 //! 它先按 `[k;32]`（k = 0..=63）**纯计算**出障碍数（`ChaCha12` + `graphwar_level_generator::generate`，
-//! 与 `graphwar_game_server` 开局同一条），再对障碍最少的 6 个真的跑一局 AI-vs-AI。
+//! 与 `graphwar_game_server` 开局同一条），再按障碍数与种子排序，分批实跑 AI-vs-AI。
 //! 3. Linux 0x4625b0 的末桶和两侧尾部对拍后，AI 进化消耗的随机流发生变化。
 //!    复跑 6 个候选，`[30;32]`、`[62;32]`、`[53;32]`、`[34;32]` 和 `[58;32]` 在
 //!    20 回合均 2 死、未结束。`[55;32]` 有 3 个障碍，第 7 回合 2 死并触发 EndingGame。
 //!    选种只为覆盖完局、轮换和报文往返。采样依据见 `tools/normal_oracle.py`。
+//! 4. `0x51a750 → 0x3c2bc0` 联跑修正了距离项，Match 的 1/2 队号也须先转为 0/1。
+//!    复跑原 6 个候选均在第 20 回合留下两名士兵，未收场。下一候选 `[12;32]`
+//!    有 4 个障碍，第 18 回合 3 死并触发 EndingGame。原 20 回合上限和断言保持不变。
 use gw2_rebuild::graphwar_game_server::{serve_stream, serve_stream_logged, Config, TurnLog};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 
-const AI_FINISH_SEED: [u8; 32] = [55; 32];
+const AI_FINISH_SEED: [u8; 32] = [12; 32];
 
 fn frame(msg: &str) -> Vec<u8> {
     let mut v = (msg.len() as u16).to_be_bytes().to_vec();
@@ -860,56 +863,69 @@ fn search_ai_seed() {
     counts.sort();
     println!("障碍最少的 12 个 `[k;32]` 种子: {:?}", &counts[..12]);
 
-    // ---- 第二轮：对障碍最少的若干个真的跑一局（客户端只会"提交 + 开火"）
-    for (n_obs, k) in counts.iter().copied().take(6) {
-        let cfg = Config {
-            seed: [k; 32],
-            bot_players: vec![229, 230],
-            ai_budget_secs: None,
-            ..Default::default()
-        };
-        let (addr, server) = start_server(cfg, true);
-        let mut client = TcpStream::connect(addr).expect("connect");
-        handshake(&mut client);
-        client.write_all(&frame(r#"{"GameStartRequest":{}}"#)).unwrap();
-        let mut batch = read_batch(&mut client);
-        let mut turns = 0usize;
-        let mut deaths = 0usize;
-        let mut ended = false;
-        for _ in 0..20 {
-            let Some(pid) = read_who(&batch) else { break };
-            client
-                .write_all(&frame(&format!(
-                    r#"{{"FunctionUpdateRequest":{{"player_id":{pid},"function":"0.00"}}}}"#
-                )))
-                .unwrap();
-            let _ = read_batch(&mut client);
-            client
-                .write_all(&frame(&format!(r#"{{"FunctionFireRequest":{{"player_id":{pid}}}}}"#)))
-                .unwrap();
-            let got = read_batch(&mut client);
-            if got.is_empty() {
-                break;
-            }
-            turns += 1;
-            for m in &got {
-                if let Some(rm) = gw2_rebuild::_scaffold::protocol::parse_message(m) {
-                    if rm.kind == "LifeQueuedDeath" {
-                        deaths += 1;
-                    }
+    // 不以障碍数预判是否能结束。每批各自绑定随机回环端口，按候选顺序
+    // 读取结果，取第一批存在收场样本的候选。保留与正式用例相同的超时与回合数。
+    for group in counts.chunks(8) {
+        let handles: Vec<_> = group.iter().map(|&(_, k)| {
+            std::thread::spawn(move || probe_ai_match(k))
+        }).collect();
+        let mut finished = false;
+        for (&(n_obs, k), handle) in group.iter().zip(handles) {
+            let (turns, deaths, ended, records) = handle.join().unwrap();
+            println!("SEED [{k};32] 障碍={n_obs} 回合={turns} 死亡={deaths} ending={ended} 记录={records}");
+            finished |= ended && deaths > 0 && turns == records;
+        }
+        if finished {
+            break;
+        }
+    }
+}
+
+fn probe_ai_match(k: u8) -> (usize, usize, bool, usize) {
+    let cfg = Config {
+        seed: [k; 32],
+        bot_players: vec![229, 230],
+        ai_budget_secs: None,
+        ..Default::default()
+    };
+    let (addr, server) = start_server(cfg, true);
+    let mut client = TcpStream::connect(addr).expect("connect");
+    handshake(&mut client);
+    client.write_all(&frame(r#"{"GameStartRequest":{}}"#)).unwrap();
+    let mut batch = read_batch(&mut client);
+    let mut turns = 0usize;
+    let mut deaths = 0usize;
+    let mut ended = false;
+    for _ in 0..20 {
+        let Some(pid) = read_who(&batch) else { break };
+        client
+            .write_all(&frame(&format!(
+                r#"{{"FunctionUpdateRequest":{{"player_id":{pid},"function":"0.00"}}}}"#
+            )))
+            .unwrap();
+        let _ = read_batch(&mut client);
+        client
+            .write_all(&frame(&format!(r#"{{"FunctionFireRequest":{{"player_id":{pid}}}}}"#)))
+            .unwrap();
+        let got = read_batch(&mut client);
+        if got.is_empty() {
+            break;
+        }
+        turns += 1;
+        for m in &got {
+            if let Some(rm) = gw2_rebuild::_scaffold::protocol::parse_message(m) {
+                if rm.kind == "LifeQueuedDeath" {
+                    deaths += 1;
                 }
             }
-            if got.iter().any(|m| m.contains("EndingGame")) {
-                ended = true;
-                break;
-            }
-            batch = got;
         }
-        drop(client);
-        let log = server.join().unwrap().unwrap();
-        println!(
-            "SEED [{};32] 障碍={} 回合={} 死亡={} ending={} 记录={}",
-            k, n_obs, turns, deaths, ended, log.records.len()
-        );
+        if got.iter().any(|m| m.contains("EndingGame")) {
+            ended = true;
+            break;
+        }
+        batch = got;
     }
+    drop(client);
+    let log = server.join().unwrap().unwrap();
+    (turns, deaths, ended, log.records.len())
 }

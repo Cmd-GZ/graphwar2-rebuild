@@ -288,7 +288,7 @@ pub type PlanePos = [f64; 3];
 ///
 /// 原版是 `type` 别名还是单字段 newtype **未知**（尺寸上二者相同：48 B），本文件用单字段
 /// 结构体，好处是可以在类型上挂方法名（`new` / `get_position` / `get_all_positions`）。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct GraphwarPlanePosData {
     /// `实体 id → (pos_x, pos_y, radius)`。
     pub positions: HashMap<u32, PlanePos>,

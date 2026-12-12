@@ -1280,8 +1280,10 @@ impl GraphwarGameStateManager {
         let out = {
             let Match { soldiers, mask, functions, ai_rng, teams, .. } = self;
             let others: Vec<Target> = soldiers.iter().filter(|t| t.id != soldier_id).copied().collect();
-            // 队伍表铺成扁平切片（评分核心要的是"id → 队伍字节"的查表）。
-            let team_pairs: Vec<(i64, u8)> = teams.iter().map(|(k, v)| (*k, *v)).collect();
+            // Match 使用 1/2，原版评分表使用 0/1，2 在后者表示缺失。
+            let team_pairs: Vec<(i64, u8)> = teams.iter().filter_map(|(&id, &wire)| {
+                graphwar_turn_manager::Team::from_id(wire).map(|t| (id, u8::from(t.flip())))
+            }).collect();
             let ctx = graphwar_function_evolutionator::ScoringContext {
                 x0,
                 y0,
@@ -1432,7 +1434,7 @@ impl GraphwarGameStateManager {
             *alive = true;
         }
         // `LifeState.alive` 是公开表（`docs/112` §2.1 的形状），这里只读键、再翻状态位。
-        let ids: Vec<u32> = self.life.alive.keys().copied().collect();
+        let ids: Vec<u32> = self.life.data.alive.keys().copied().collect();
         for id in ids {
             self.life.set(id, Status::Alive, None);
         }
@@ -2754,6 +2756,17 @@ mod tests {
         assert!(m.functions().slot(233).expect("233 应已登记").is_empty());
         assert_eq!(m.functions().updated_turn(231), Some(0));
         assert_eq!(m.functions().updated_turn(230), None);
+    }
+
+    #[test]
+    fn both_wire_teams_generate_scored_paths() {
+        let mut m = wired(replay_ai(), &[229, 230]);
+        for pid in [229, 230] {
+            let result = m.begin_next_turn(pid, false, 0, "Timer1m").evolution.unwrap();
+            assert!(result.survivors.iter().any(|i| {
+                i.hits != 0 || i.dist < graphwar_function_evolutionator::DIST_SENTINEL
+            }), "player {pid}: a missing team would suppress every path");
+        }
     }
 
     #[test]
