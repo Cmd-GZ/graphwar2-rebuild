@@ -982,7 +982,7 @@ impl RootWiring {
         //    事件队列是本层自己造的（原版那一个由 `GraphwarGameClient::new` 持有并共享，
         //    我方 22 个槽各自独立，这一条记在模块文档"与原版的差别"里）。
         let plane_pos_queue = Rc::clone(&queue);
-        add(&mut c, PlanePosManagerSlot(GraphwarPlanePosManager::new(plane_pos_queue)));
+        add(&mut c, PlanePosManagerSlot(GraphwarPlanePosManager::with_queue(plane_pos_queue)));
 
         // ⑦ GraphwarGameStateManager —— 我方 = `game::Match`（运行实体那一半）。
         //    `Match::new` 的 4 个实参：房间状态 / 障碍 / 已出生的士兵 / tick 基准。
@@ -1008,7 +1008,7 @@ impl RootWiring {
         );
 
         // ⑨ GraphwarTargetManager —— `id → alive` 那张表（空表，演示没有靶子）。
-        add(&mut c, GraphwarTargetManager::new());
+        add(&mut c, GraphwarTargetManager::default());
 
         // ⑩ GraphwarTeamManager —— `player_id → team` 那张表。
         let mut teams = TeamTable::default();
@@ -1037,7 +1037,7 @@ impl RootWiring {
         add(&mut c, turns);
 
         // ⑭ GraphwarEffectManager —— 效果表（空表）。
-        add(&mut c, GraphwarEffectManager::new());
+        add(&mut c, GraphwarEffectManager::default());
 
         // ⑮ GraphwarModeManager —— 三个 mode。初值照 `demo_room()` 的抓包字符串
         //    手对（`EveryUnit` / `NormalFunction` / `Timer1m`）；映射本身是 `docs/07` §5.2
@@ -1052,10 +1052,10 @@ impl RootWiring {
         );
 
         // ⑯ GraphwarGraphicsManager —— 图形登记表（空表）。
-        add(&mut c, GraphwarGraphicsManager::new());
+        add(&mut c, GraphwarGraphicsManager::default());
 
         // ⑰ GraphwarEntityEffectManager —— `entity_id → effect kind` 那张表（空表）。
-        add(&mut c, GraphwarEntityEffectManager::new());
+        add(&mut c, GraphwarEntityEffectManager::default());
 
         // ⑱ GraphwarComputerPlayerManager —— 电脑玩家表（空表：演示没有 bot）。
         add(&mut c, ComputerPlayers::default());
@@ -1064,13 +1064,13 @@ impl RootWiring {
         add(&mut c, History::new());
 
         // ⑳ GraphwarNameManager —— 名字表（空表）。
-        add(&mut c, GraphwarNameManager::new());
+        add(&mut c, GraphwarNameManager::default());
 
         // ㉑ GraphwarColorManager —— 颜色表（空表）。
-        add(&mut c, GraphwarColorManager::new());
+        add(&mut c, GraphwarColorManager::default());
 
         // ㉒ GraphwarRankManager —— 军衔表（空表）。
-        add(&mut c, GraphwarRankManager::new());
+        add(&mut c, GraphwarRankManager::default());
 
         Self { container: Rc::new(RefCell::new(c)) }
     }
@@ -1377,7 +1377,7 @@ impl RootWiring {
             let removed = target.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, 9002).is_ok();
             out.push(("target.removed", removed.to_string()));
             out.push(("target.contains_after", target.contains(9002).to_string()));
-            out.push(("target.subs", target.subscribed.len().to_string()));
+            out.push(("target.subs", crate::graphwar_target_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = target.take_outbox();
         }
 
@@ -1574,7 +1574,7 @@ impl RootWiring {
                 },
             ));
             out.push(("entity_effect.emitted", e.outbox_len().to_string()));
-            out.push(("entity_effect.subs", e.subscribed.len().to_string()));
+            out.push(("entity_effect.subs", crate::graphwar_entity_effect_manager::SUBSCRIPTIONS.len().to_string()));
             let replayed = e.handle_new_connection_event().len();
             out.push(("entity_effect.replayed", replayed.to_string()));
             let removed = e
@@ -1599,7 +1599,11 @@ impl RootWiring {
                 },
             ));
             out.push(("effect.emitted", f.outbox_len().to_string()));
-            out.push(("effect.subs", f.subscribed.len().to_string()));
+            let mut handler = GraphwarEventHandler::new();
+            let _effect = GraphwarEffectManager::new(
+                &mut handler, Default::default(), Default::default(),
+            );
+            out.push(("effect.subs", handler.subscribers().len().to_string()));
             let early = f.handle_tick_event(Event::TickEvent.wire_tag(), 4599).map(|v| v.len()).unwrap_or(0);
             out.push(("effect.due_early", early.to_string()));
             let due = f.handle_tick_event(Event::TickEvent.wire_tag(), 4600).map(|v| v.len()).unwrap_or(0);
@@ -1675,7 +1679,7 @@ impl RootWiring {
             out.push(("rank.outbox_after_replay", m.outbox_len().to_string()));
             out.push(("rank.removed", m.handle_entity_removed_event(9011).to_string()));
             out.push(("rank.present_after", m.rank_of(9011).is_some().to_string()));
-            out.push(("rank.subs", m.subscribed.len().to_string()));
+            out.push(("rank.subs", crate::graphwar_rank_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();
         }
 
@@ -1698,7 +1702,7 @@ impl RootWiring {
             out.push(("name.outbox_after_replay", m.outbox_len().to_string()));
             out.push(("name.removed", m.handle_entity_removed_event(9012).to_string()));
             out.push(("name.present_after", m.name_of(9012).is_some().to_string()));
-            out.push(("name.subs", m.subscribed.len().to_string()));
+            out.push(("name.subs", crate::graphwar_name_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();
         }
 
@@ -1764,7 +1768,7 @@ impl RootWiring {
             out.push(("color.outbox_after_replay", m.outbox_len().to_string()));
             out.push(("color.removed", m.handle_entity_removed_event(9041).to_string()));
             out.push(("color.present_after", m.color_of(9041).is_some().to_string()));
-            out.push(("color.subs", m.subscribed.len().to_string()));
+            out.push(("color.subs", crate::graphwar_color_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();
         }
 
@@ -1827,7 +1831,7 @@ impl RootWiring {
                 m.graphics_of(9044).iter().any(|v| v.is_some()).to_string(),
             ));
             out.push(("graphics.outbox_after_remove", m.outbox_len().to_string()));
-            out.push(("graphics.subs", m.subscribed.len().to_string()));
+            out.push(("graphics.subs", crate::graphwar_graphics_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();
         }
 
@@ -3235,18 +3239,18 @@ mod tests {
         {
             let ee = wiring.entity_effect_manager().unwrap();
             let mut e = ee.borrow_mut();
-            assert_eq!(e.subscribed, vec!["new_connection_event", "entity_removed_event"]);
+            assert_eq!(crate::graphwar_entity_effect_manager::SUBSCRIPTIONS, ["new_connection_event", "entity_removed_event"]);
             let _ = e.take_outbox();
             e.register_soldier(9107, None);
-            assert_eq!(e.outbox, vec![Event::EntityEffectInfo], "EntityEffectInfo(56)");
+            assert_eq!(e.take_outbox(), vec![Event::EntityEffectInfo], "EntityEffectInfo(56)");
         }
         {
             let ef = wiring.effect_manager().unwrap();
             let mut f = ef.borrow_mut();
-            assert_eq!(f.subscribed, vec!["tick_event"]);
+            assert_eq!(GraphwarEffectManager::SUBSCRIPTION, "tick_event");
             let _ = f.take_outbox();
             f.add_effect(9108, (0.0, 0.0), EffectType::Spark, 0);
-            assert_eq!(f.outbox, vec![Event::EffectInfo], "EffectInfo(44)");
+            assert_eq!(f.take_outbox(), vec![Event::EffectInfo], "EffectInfo(44)");
             // tick 只回收、不发事件
             let _ = f.take_outbox();
             assert_eq!(f.handle_tick_event(Event::TickEvent.wire_tag(), 3600), Ok(vec![9108]));

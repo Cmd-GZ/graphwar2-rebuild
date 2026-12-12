@@ -44,20 +44,23 @@ fn effect_type_codes_are_declaration_order() {
 
 #[test]
 fn subscription_is_tick_event() {
-    let m = GraphwarEffectManager::new();
-    assert_eq!(m.subscribed, vec!["tick_event"]);
+    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::new();
+    let bound = GraphwarEffectManager::new(&mut handler, Default::default(), Default::default());
+    assert_eq!(std::rc::Rc::weak_count(&bound), 2);
+    assert_eq!(handler.subscriber_count("tick_event"), 1);
+    assert_eq!(handler.subscribers().len(), 1);
     assert_eq!(GraphwarEffectManager::SUBSCRIPTION.len(), 10);
 }
 
 #[test]
 fn add_effect_registers_and_broadcasts() {
-    let mut m = GraphwarEffectManager::new();
+    let mut m = GraphwarEffectManager::default();
     assert!(m.is_empty());
 
     m.add_effect(237, (-10.452779035793856, -2.651563472451839), EffectType::Death, 514);
 
     assert_eq!(m.len(), 1);
-    assert_eq!(m.outbox, vec![Event::EffectInfo]);
+    assert_eq!(m.take_outbox(), vec![Event::EffectInfo]);
     assert_eq!(EffectInfo::TAG, 44);
     assert_eq!(Event::EffectInfo.wire_tag(), 44);
 
@@ -73,42 +76,42 @@ fn add_effect_registers_and_broadcasts() {
 fn lifetime_is_3600_ticks() {
     assert_eq!(EFFECT_LIFETIME_TICKS, 3600);
 
-    let mut m = GraphwarEffectManager::new();
+    let mut m = GraphwarEffectManager::default();
     m.add_effect(1, (0.0, 0.0), EffectType::Spark, 1000);
 
     // 差一 tick 还在
-    assert!(m.tick(1000 + 3599).is_empty());
+    assert!(m.tick_at(1000 + 3599).is_empty());
     assert_eq!(m.len(), 1);
 
     // 正好 3600 就回收（判据是 `start + 3600 <= now`，`b.hi` 跳过）
-    assert_eq!(m.tick(1000 + 3600), vec![1]);
+    assert_eq!(m.tick_at(1000 + 3600), vec![1]);
     assert!(m.is_empty());
 }
 
 #[test]
 fn tick_emits_nothing() {
-    let mut m = GraphwarEffectManager::new();
+    let mut m = GraphwarEffectManager::default();
     m.add_effect(1, (0.0, 0.0), EffectType::Explosion, 0);
-    let before = m.outbox.len();
-    let _ = m.tick(99999);
-    assert_eq!(m.outbox.len(), before, "回收不该广播事件");
+    let before = m.outbox_len();
+    let _ = m.tick_at(99999);
+    assert_eq!(m.outbox_len(), before, "回收不该广播事件");
     assert_eq!(before, 1);
 }
 
 #[test]
 fn tick_removes_every_expired_entry() {
-    let mut m = GraphwarEffectManager::new();
+    let mut m = GraphwarEffectManager::default();
     m.add_effect(1, (0.0, 0.0), EffectType::Explosion, 0);
     m.add_effect(2, (1.0, 1.0), EffectType::Death, 5000);
     m.add_effect(3, (2.0, 2.0), EffectType::Ash, 5001);
 
-    let mut dead = m.tick(5000);
+    let mut dead = m.tick_at(5000);
     dead.sort_unstable();
     // now=5000：1 号（0+3600）到期；2 号（5000+3600）未到；3 号未到
     assert_eq!(dead, vec![1]);
     assert_eq!(m.len(), 2);
 
-    let mut dead = m.tick(5001 + 3600);
+    let mut dead = m.tick_at(5001 + 3600);
     dead.sort_unstable();
     assert_eq!(dead, vec![2, 3]);
     assert!(m.is_empty());
@@ -118,14 +121,14 @@ fn tick_removes_every_expired_entry() {
 fn payload_layout_matches_the_event_offsets() {
     // 事件里：+0x18 effect_id、+0x1c start_tick、+0x20 effect_type（u8）。
     // 客户端 `audio_control::effect_info_event` 就是按 `+0x20` 的 u8 选音效。
-    let mut m = GraphwarEffectManager::new();
+    let mut m = GraphwarEffectManager::default();
     for (i, t) in [EffectType::Explosion, EffectType::Death, EffectType::Spark, EffectType::Ash]
         .into_iter()
         .enumerate()
     {
         m.add_effect(100 + i as u32, (0.0, 0.0), t, 7);
     }
-    assert_eq!(m.outbox.len(), 4);
+    assert_eq!(m.outbox_len(), 4);
     for i in 0..4u32 {
         assert_eq!(m.get(100 + i).unwrap().effect_type.code(), i as u8);
         assert_eq!(m.get(100 + i).unwrap().start_tick, 7);

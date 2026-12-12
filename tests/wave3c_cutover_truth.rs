@@ -183,7 +183,7 @@ fn rank_icon_chain_maps_campaign_level_through_local_player_and_rank_manager() {
     assert_eq!(rank_req, (RANK_REQUEST_FLAG, 7, 10));
 
     // Apply RankInfo(67) to GraphwarRankManager.
-    let mut rank_mgr = GraphwarRankManager::new();
+    let mut rank_mgr = GraphwarRankManager::default();
     let info = rank_mgr.set_rank(rank_req.2, SET_RANK_INSERT, rank_req.1);
     assert_eq!(info.triple(), (SET_RANK_INSERT, 7, 10));
     assert_eq!(rank_mgr.ranks.get(&10).copied(), Some(7));

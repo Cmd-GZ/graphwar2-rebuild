@@ -360,58 +360,102 @@ impl GraphicsInfo {
     }
 }
 
-/// `GraphwarGraphicsManager` 的可判定状态：三张 `player_id → 名字` 表。
-///
-/// # 事件流（任务 77 补，`wired` 的第二件；见模块文档 §2.3）
-///
-/// `new`（x86 `0x469390`）订阅 [`SUBSCRIPTIONS`] 那两条：
-/// `new_connection_event`@`0x469415` → 闭包槽 `0x958330`（`+0x20` = `0x469350`）→ `0x468d80`；
-/// `entity_removed_event`@`0x469466` → 闭包槽 `0x958358`（`+0x20` = `0x469370`）→ `0x469220`。
-/// 发方向六处：三个 setter 各一条（51/53/55）+ `send_all_info_events` 三处重播
-/// （`0x468eac`/`0x468fe6`/`0x469122`，tag 也是 51/53/55，逐位见模块文档 §2.1）。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::weak_caller::WeakCaller;
+
+/// 〔观测〕Linux `0x469390`。头部三个指针和数据表共 168 B。
+#[repr(C)]
+#[derive(Debug, Clone, Default)]
 pub struct GraphwarGraphicsManager {
-    /// 皮肤表（`self + 0x18`）。
-    pub skins: std::collections::BTreeMap<u32, String>,
-    /// 脸表（`self + 0x48`）。
-    pub faces: std::collections::BTreeMap<u32, String>,
-    /// 帽子表（`self + 0x78`）。
-    pub hats: std::collections::BTreeMap<u32, String>,
-    /// 订阅名（`new` 的两条 `subscribe`，顺序 = 调用序，`观测`）。
-    pub subscribed: Vec<&'static str>,
-    /// 出站缓冲：三个 setter 里那条 `GraphwarEventQueue::add_event`（`观测`）。
-    ///
-    /// 原版 setter **自己**把事件塞进 `self[8]` 那条队列（x86 `0x468cde` 的
-    /// `call *GOT 0x9bac80 -> 0x3d3530`）；本 crate 的 `GraphwarEventQueue` 是
-    /// **无载荷的 tag 队列**，而这里的事件带 `(entity_id, name)`，所以事件先落在这条
-    /// `outbox`，由持有队列的一方（`_scaffold::root_wiring::KernelBus`）搬进去。
-    /// **差异**：搬运点从 setter 体内挪到了调用点；tag 与顺序不变。
-    pub outbox: Vec<crate::events::Event>,
+    self_weak: Weak<RefCell<Self>>,
+    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    container: Weak<RefCell<GraphwarModuleContainer>>,
+    pub skins: std::collections::HashMap<u32, String>,
+    pub faces: std::collections::HashMap<u32, String>,
+    pub hats: std::collections::HashMap<u32, String>,
 }
 
+const _: () = {
+    assert!(std::mem::size_of::<GraphwarGraphicsManager>() == 168);
+    assert!(std::mem::offset_of!(GraphwarGraphicsManager, skins) == 0x18);
+};
+
 impl GraphwarGraphicsManager {
-    /// 新建空管理器 + 两条订阅（原版 `new` 做的同一件事）。
-    ///
-    /// 原版 `new`（x86 `0x469390`）= 建盒（`0x522710`，`0xc0` = 16+8+168）+ 两条订阅；
-    /// 168 B 的切法是 `0x18` 头 + 三张 `0x30` 表（模块文档 §2.2）。
-    pub fn new() -> Self {
-        Self {
-            subscribed: SUBSCRIPTIONS.iter().map(|s| s.name).collect(),
-            ..Self::default()
-        }
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                self_weak: weak.clone(),
+                event_queue,
+                container,
+                skins: Default::default(),
+                faces: Default::default(),
+                hats: Default::default(),
+            })
+        });
+        let replay = WeakCaller::new(Rc::downgrade(&manager));
+        let removed = replay.clone();
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
+                replay.clone().call_0(|m| {
+                    m.send_all_info_events();
+                });
+            })
+        );
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+                removed.clone().call(
+                    |m, event| {
+                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+                            panic!()
+                        };
+                        m.handle_entity_removed_event(entity_id);
+                    },
+                    event,
+                );
+            })
+        );
+        manager
     }
 
-    /// 取走发件箱（`set_*_graphics` 已经写进去了；原版没有这个函数，事件直接进队列）。
+    /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<crate::events::Event> {
-        std::mem::take(&mut self.outbox)
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue.borrow_mut().drain_tags()
     }
 
-    /// 发件箱里现在有几条。
+    /// 队列长度。
     pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
+        self.event_queue.borrow().len()
     }
 
-    fn table_mut(&mut self, kind: GraphicsKind) -> &mut std::collections::BTreeMap<u32, String> {
+    fn emit(&self, kind: GraphicsKind, entity_id: u32, graphics_str: String) {
+        let event = match kind {
+            GraphicsKind::Skin => QueuedEvent::SkinGraphicsInfo {
+                entity_id,
+                graphics_str,
+            },
+            GraphicsKind::Face => QueuedEvent::FaceGraphicsInfo {
+                entity_id,
+                graphics_str,
+            },
+            GraphicsKind::Hat => QueuedEvent::HatGraphicsInfo {
+                entity_id,
+                graphics_str,
+            },
+        };
+        self.event_queue.borrow_mut().add_event(event);
+    }
+
+    fn table_mut(&mut self, kind: GraphicsKind) -> &mut std::collections::HashMap<u32, String> {
         match kind {
             GraphicsKind::Skin => &mut self.skins,
             GraphicsKind::Face => &mut self.faces,
@@ -420,7 +464,7 @@ impl GraphwarGraphicsManager {
     }
 
     /// 某个 kind 的表。
-    pub fn table(&self, kind: GraphicsKind) -> &std::collections::BTreeMap<u32, String> {
+    pub fn table(&self, kind: GraphicsKind) -> &std::collections::HashMap<u32, String> {
         match kind {
             GraphicsKind::Skin => &self.skins,
             GraphicsKind::Face => &self.faces,
@@ -428,13 +472,9 @@ impl GraphwarGraphicsManager {
         }
     }
 
-    /// 三个 setter 的共同实现：写表 + 把该发的那条事件放进发件箱 + 返回它的载荷。
-    ///
-    /// 顺序照原版：**先发事件、再写表**（x86 `0x468cde` 的 `add_event` 在 `HashMap::insert`
-    /// 之前；arm64 `0x49dd00` 同序）。本函数把"发事件"落成 `outbox.push`（见字段注释），
-    /// 所以两件事的**先后**保持为 先 push 后 insert。
+    /// 先在共享队列写入对应的资料，再插入表中（Linux 0x468cde，arm64 0x49dd00）。
     pub fn set_graphics(&mut self, kind: GraphicsKind, player_id: u32, name: &str) -> GraphicsInfo {
-        self.outbox.push(kind.event());
+        self.emit(kind, player_id, name.to_owned());
         self.table_mut(kind).insert(player_id, name.to_string());
         GraphicsInfo { kind, player_id, name: name.to_string() }
     }
@@ -456,14 +496,12 @@ impl GraphwarGraphicsManager {
 
     /// `send_all_info_events`：把三张表全部重播一遍。
     ///
-    /// 播放顺序是**表顺序**（皮肤 → 脸 → 帽子），表内顺序由 `HashMap` 的
-    /// `RandomState` 决定 ⇒ **原版这里的顺序不可复现**（与 `team_manager` 的
-    /// `TeamInfo` 广播同源，`docs/10` §5.4）。本实现用有序表，只为让断言稳定，
-    /// **不代表**原版的遍历顺序（标推断）。
+    /// 表顺序固定为皮肤、脸、帽子，每张表内部的散列桶序随种子变化。
     pub fn send_all_info_events(&self) -> Vec<GraphicsInfo> {
         let mut out = Vec::new();
         for kind in GraphicsKind::ALL {
             for (id, name) in self.table(kind) {
+                self.emit(kind, *id, name.clone());
                 out.push(GraphicsInfo { kind, player_id: *id, name: name.clone() });
             }
         }
@@ -472,11 +510,9 @@ impl GraphwarGraphicsManager {
 
     /// `new_connection_event` 的处理（闭包槽 `0x958330` → `0x469350` → `0x468d80`）：整表重播。
     ///
-    /// 原版三个循环逐条 `add_event`（51 / 53 / 55）；本实现把同样条数记进发件箱并返回载荷。
+    /// 三个循环分别向共享队列写入 51、53、55。
     pub fn handle_new_connection_event(&mut self) -> Vec<GraphicsInfo> {
-        let events = self.send_all_info_events();
-        self.outbox.extend(events.iter().map(|e| e.kind.event()));
-        events
+        self.send_all_info_events()
     }
 
     /// `handle_entity_removed_event`（`0x469220`）：从三张表各删一次。
@@ -590,10 +626,10 @@ mod inline_tests {
         assert_eq!([51u16, 53, 55], GraphicsKind::ALL.map(|k| k.event().wire_tag()));
     }
 
-    /// `set_*_graphics` 把事件放进发件箱（原版直接进队列），写表的语义不变。
+    /// 三个 setter 写入对应的表与队列。
     #[test]
     fn setters_leave_one_event_in_the_outbox() {
-        let mut g = GraphwarGraphicsManager::new();
+        let mut g = GraphwarGraphicsManager::default();
         assert_eq!(g.outbox_len(), 0);
         g.set_skin_graphics(229, "target");
         assert_eq!(g.skins.get(&229).map(String::as_str), Some("target"));
@@ -615,9 +651,13 @@ mod inline_tests {
     /// 两个订阅在 `new` 里落码；头部三个字的偏移与 168 B 的切法（模块文档 §2.2）。
     #[test]
     fn new_subscribes_and_168_splits_into_header_plus_three_tables() {
-        let g = GraphwarGraphicsManager::new();
-        assert_eq!(g.subscribed, vec!["new_connection_event", "entity_removed_event"]);
-        assert_eq!(g.subscribed.len(), SUBSCRIPTIONS.len());
+        let mut handler = GraphwarEventHandler::new();
+        let bound =
+            GraphwarGraphicsManager::new(&mut handler, Default::default(), Default::default());
+        assert_eq!(std::rc::Rc::weak_count(&bound), 3);
+        assert_eq!(handler.subscriber_count("new_connection_event"), 1);
+        assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
+        assert_eq!(handler.subscribers().len(), 2);
         assert_eq!(SUBSCRIPTIONS[0].handler, "send_all_info_events");
         assert_eq!(SUBSCRIPTIONS[1].handler, "handle_entity_removed_event");
         // 168 = 0x18 头 + 3 × 0x30 表，**表后面没有字节**（任务 77 改正）
@@ -632,7 +672,7 @@ mod inline_tests {
     /// 整表重播：三张表逐条发，tag 分别是 51/53/55（第三处 = 55，`0x46903f or rdx,4`）。
     #[test]
     fn replay_emits_51_53_55_in_table_order() {
-        let mut g = GraphwarGraphicsManager::new();
+        let mut g = GraphwarGraphicsManager::default();
         let _ = g.set_skin_graphics(1, "yellow");
         let _ = g.set_face_graphics(1, "smile");
         let _ = g.set_hat_graphics(1, "cap");
@@ -642,7 +682,7 @@ mod inline_tests {
         let tags: Vec<u16> = replayed.iter().map(|i| i.tag()).collect();
         assert_eq!(tags, vec![51, 53, 55]);
         assert_eq!(
-            g.outbox,
+            g.take_outbox(),
             vec![
                 crate::events::Event::SkinGraphicsInfo,
                 crate::events::Event::FaceGraphicsInfo,

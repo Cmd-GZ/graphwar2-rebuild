@@ -375,3 +375,19 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 - **逐位**。`client_request_truth.jsonl` 的 24 个上行事件各测四组，另有主动断开 1 帧。原版写入从 `0x459690` 经 `0x3d89e0`、`0x504500` 到写系统调用边界，分别限制每次最多写 1、3、19、65535 字节。复原侧使用同限制的内存流，比较含长度头的完整字节。原版两次 `0x4592d0` 合计只发一次断开帧并关流一次。
 - **观测**。`connection_route_truth.jsonl` 执行服务端的两条订阅和派发。以六个有连接的 id 加一个不存在的 id，分别投递 5 和 10，模拟写成功与失败，共 28 组。记录传给 `0x3d89e0` 的流地址和失败时产生的 6。流表、写返回值与错误对象释放用探针控制。真实套接字上的回环测试只作回归。
 - **未知**。这些结果不覆盖自然调度下每批 TCP 到达的时间与分段方式。握手探针在第 1、3、7 帧分别核对连接、状态、房名与四个非默认模式，避免把 `Setup` 当成已收齐全部帧。
+
+## 21. 管理器的共享队列和回调次序
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+.reference/venv/bin/python tools/manager_sync_oracle.py --check
+cargo test --offline --test manager_sync_truth
+cargo test --offline --lib client_subscriptions_follow
+```
+
+〔观测〕`tools/manager_sync_oracle.py` 执行 `0x517690` 构造客户端。普通输入交给 `0x3e2830`，指定的本地 0、5 直接投至 `0x3d3530`。在 `0x3d3841` 记录刚出队的 72 B，覆盖内联入队路径，再用原版 `0x504500` 输出 JSON。`fixtures/manager_sync_truth.jsonl` 有四种散列种子，每种 62 步。第一步可看到构造时已经入队的 `GameStateInfo(Connecting)`。
+
+〔逐位〕复原侧每组先对照第 2–48 步的非状态管理器消息和瞬时特效表存量。单步更新逐项比较，整表重发比较带重复次数的完整载荷，另核对皮肤、脸、帽子三张表的相对次序。包含 id 0 与 u32 最大值、重复目标、空串、中文、空段位、重复移除和重复特效 id。特效起始时间覆盖 0、1、100、u32 最大值。时钟从 3,598 到 3,700 取六个边界值，故意令事件中的 tick 与管理器时钟不同。开头状态、5 引出的状态和房名及末段玩家级联尚待补入复原侧对照。
+
+〔观测〕原版末段在玩家 20 名下放一名存活和一名死亡的士兵。先运行 `0x477ae0`（状态管理器）时，`0x476a20` 查到所属士兵，给存活且有位置者添加 44。先运行 `0x455720`（士兵管理器）时，所属关系先被删掉，同样的父级 14 没有引出 44。两支都能观察到子级 14。所用种子 1、12345 先执行士兵回调，77、123 先执行状态回调。`0x476c8f` 从 `0x9c10c0` 分配特效 id，本轮在 69 条订阅后得到 70。该 id 与具体装配及进程内的分配历史有关。

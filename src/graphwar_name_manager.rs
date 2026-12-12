@@ -218,43 +218,66 @@ impl NameInfo {
     }
 }
 
-/// `GraphwarNameManager` 的可判定状态：一张 `player_id → 名字` 表。
-///
-/// 原版是 `HashMap<u32, String>`（entry 0x20 字节）；这里用有序表代替，只为让断言稳定。
-///
-/// # 事件流（任务 74 补，`wired` 的第二件；见模块文档 §8）
-///
-/// `new`（x86 `0x519100`）订阅 [`SUBSCRIPTIONS`] 那两条：
-/// `new_connection_event`@`0x519209` → 跳板 `0x5190c0` → `0x518f10`（整表重播）；
-/// `entity_removed_event`@`0x519255` → 跳板 `0x5190e0` → `0x519030`（删一条）。
-/// 发方向两处都在 `add_event`（`0x9bac80`）上：`0x518fe5`（重播）与 `0x5193e8`（`set_name`），
-/// tag 都是 `0x8000_0000_0000_003c`(60)；`handle_entity_removed_event` 体内**零** `add_event`。
-///
-/// 发件箱只记判别值（[`Event::NameInfo`]），载荷仍由 [`NameInfo`] 返回。
-#[derive(Debug, Clone, PartialEq, Eq)]
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::weak_caller::WeakCaller;
+
+/// 〔观测〕Linux `0x519100`。头部三个指针和数据表共 72 B。
+#[repr(C)]
+#[derive(Debug, Clone, Default)]
 pub struct GraphwarNameManager {
-    /// `HashMap<u32, String>`（`self + 0x18`）。
-    pub names: std::collections::BTreeMap<u32, String>,
-    /// 订阅名（`new` 的两条 `subscribe`，顺序 = 调用序，`观测`）。
-    pub subscribed: Vec<&'static str>,
-    /// 发件箱（判别值；载荷见 [`NameInfo`]）。
-    pub outbox: Vec<Event>,
+    self_weak: Weak<RefCell<Self>>,
+    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    container: Weak<RefCell<GraphwarModuleContainer>>,
+    pub names: std::collections::HashMap<u32, String>,
 }
 
-impl Default for GraphwarNameManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+const _: () = {
+    assert!(std::mem::size_of::<GraphwarNameManager>() == 72);
+    assert!(std::mem::offset_of!(GraphwarNameManager, names) == 0x18);
+};
 
 impl GraphwarNameManager {
-    /// 新建空管理器 + 订阅 [`SUBSCRIPTIONS`] 那两条（原版 `new` 做的同一件事）。
-    pub fn new() -> Self {
-        Self {
-            names: std::collections::BTreeMap::new(),
-            subscribed: SUBSCRIPTIONS.iter().map(|s| s.name).collect(),
-            outbox: Vec::new(),
-        }
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                self_weak: weak.clone(),
+                event_queue,
+                container,
+                names: Default::default(),
+            })
+        });
+        let replay = WeakCaller::new(Rc::downgrade(&manager));
+        let removed = replay.clone();
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
+                replay.clone().call_0(|m| {
+                    m.send_all_info_events();
+                });
+            })
+        );
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+                removed.clone().call(
+                    |m, event| {
+                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+                            panic!()
+                        };
+                        m.handle_entity_removed_event(entity_id);
+                    },
+                    event,
+                );
+            })
+        );
+        manager
     }
 
     /// `set_name(player_id, &name)`：写表 + 发一条 (60)。
@@ -263,7 +286,9 @@ impl GraphwarNameManager {
     /// 再从**入参**取三字段造事件 —— 不是从表里那份副本取。
     pub fn set_name(&mut self, player_id: u32, name: &str) -> NameInfo {
         self.names.insert(player_id, name.to_string());
-        self.outbox.push(Event::NameInfo);
+        self.event_queue.borrow_mut().add_event(QueuedEvent::NameInfo {
+            entity_id: player_id, name: name.to_owned(),
+        });
         NameInfo { name: name.to_string(), player_id }
     }
 
@@ -271,19 +296,27 @@ impl GraphwarNameManager {
     ///
     /// 返回值 = 重播出去的载荷（顺序 = 原版 `HashMap` 迭代序，不可复现）。
     pub fn handle_new_connection_event(&mut self) -> Vec<NameInfo> {
-        let events = self.send_all_info_events();
-        self.outbox.extend(events.iter().map(|_| Event::NameInfo));
-        events
+        self.send_all_info_events()
     }
 
     /// `send_all_info_events`：整表逐条发 (60)。
     ///
-    /// 原版遍历顺序由 `HashMap` 的 `RandomState` 决定 ⇒ **不可复现**；本实现用有序表
-    /// 只为让断言稳定（**不代表**原版顺序，标推断）。
+    /// 散列桶序随种子变化，跨进程只比较载荷的多重集。
     pub fn send_all_info_events(&self) -> Vec<NameInfo> {
         self.names
             .iter()
-            .map(|(id, name)| NameInfo { name: name.clone(), player_id: *id })
+            .map(|(&player_id, name)| {
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(QueuedEvent::NameInfo {
+                        entity_id: player_id,
+                        name: name.clone(),
+                    });
+                NameInfo {
+                    name: name.clone(),
+                    player_id,
+                }
+            })
             .collect()
     }
 
@@ -294,14 +327,15 @@ impl GraphwarNameManager {
         self.names.remove(&player_id).is_some()
     }
 
-    /// 取走发件箱（与原版 `GraphwarEventQueue` 的"取空"同口径）。
+    /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.outbox)
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue.borrow_mut().drain_tags()
     }
 
-    /// 发件箱里有几条。
+    /// 队列长度。
     pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
+        self.event_queue.borrow().len()
     }
 
     /// 查名字（表里没有就是 `None`）。
@@ -334,7 +368,7 @@ mod inline_tests {
 
     #[test]
     fn set_then_remove() {
-        let mut m = GraphwarNameManager::new();
+        let mut m = GraphwarNameManager::default();
         let e = m.set_name(7, "Ann");
         assert_eq!(e.name, "Ann");
         assert_eq!(e.player_id, 7);
@@ -361,17 +395,21 @@ mod inline_tests {
     /// `new` 的两条订阅在代码侧落地（顺序 = `0x519209` 后 `0x519255`）。
     #[test]
     fn new_registers_the_two_subscriptions() {
-        let m = GraphwarNameManager::new();
-        assert_eq!(m.subscribed, vec!["new_connection_event", "entity_removed_event"]);
-        assert_eq!(m.subscribed.len(), SUBSCRIPTIONS.len());
-        assert!(m.outbox.is_empty());
+        let m = GraphwarNameManager::default();
+        let mut handler = GraphwarEventHandler::new();
+        let bound = GraphwarNameManager::new(&mut handler, Default::default(), Default::default());
+        assert_eq!(std::rc::Rc::weak_count(&bound), 3);
+        assert_eq!(handler.subscriber_count("new_connection_event"), 1);
+        assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
+        assert_eq!(handler.subscribers().len(), 2);
+        assert!(m.outbox_len() == 0);
     }
 
     /// 发方向两处：`set_name` 一条 (60)、`handle_new_connection_event` 按表长重播，
     /// `handle_entity_removed_event` **一条都不发**（`0x519030` 体内零 `add_event`）。
     #[test]
     fn outbox_tracks_the_two_emitters() {
-        let mut m = GraphwarNameManager::new();
+        let mut m = GraphwarNameManager::default();
         m.set_name(7, "Ann");
         assert_eq!(m.take_outbox(), vec![Event::NameInfo]);
 
@@ -381,6 +419,9 @@ mod inline_tests {
         assert_eq!(m.take_outbox(), vec![Event::NameInfo]);
 
         assert!(m.handle_entity_removed_event(7));
-        assert!(m.outbox.is_empty(), "删一条不发事件（0x519030 无 add_event）");
+        assert!(
+            m.outbox_len() == 0,
+            "删一条不发事件（0x519030 无 add_event）"
+        );
     }
 }

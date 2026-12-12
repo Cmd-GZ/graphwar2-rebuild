@@ -65,7 +65,7 @@ fn rank_info_is_flag_value_player() {
 /// `set_rank(player_id, op, rank)`：`op == 1` 写入，否则撤销；**两条路都发一条 (67)**。
 #[test]
 fn set_rank_writes_or_removes() {
-    let mut m = GraphwarRankManager::new();
+    let mut m = GraphwarRankManager::default();
 
     let e = m.set_rank(42, SET_RANK_INSERT, 17);
     assert_eq!(e.triple(), (1, 17, 42), "写入路：flag=1、value=rank、player=id");
@@ -92,18 +92,23 @@ fn set_rank_writes_or_removes() {
 /// 广播：每条都是 `flag = 1`，其余两个字段来自表。
 #[test]
 fn send_all_sets_flag_to_one() {
-    let mut m = GraphwarRankManager::new();
+    let mut m = GraphwarRankManager::default();
     m.set_rank(1, SET_RANK_INSERT, 5);
     m.set_rank(2, SET_RANK_INSERT, 9);
 
-    let all = m.send_all_info_events();
+    let mut all = m.send_all_info_events();
+    all.sort_unstable_by_key(|e| e.player_id);
     assert_eq!(all.len(), 2);
     assert!(all.iter().all(|i| i.flag == RANK_INFO_FLAG_SET));
     assert_eq!(all[0].triple(), (1, 5, 1));
     assert_eq!(all[1].triple(), (1, 9, 2));
 
     // 空表广播出空向量。
-    assert!(GraphwarRankManager::new().send_all_info_events().is_empty());
+    assert!(
+        GraphwarRankManager::default()
+            .send_all_info_events()
+            .is_empty()
+    );
 }
 
 /// 只有**一张**表：`self + 0x18`，hasher 在表基 + 0x20（= `self + 0x38`）。
@@ -120,7 +125,7 @@ fn one_map_not_two() {
 /// 删实体：删到了返回 true，没删到返回 false。
 #[test]
 fn entity_removed_drops_one() {
-    let mut m = GraphwarRankManager::new();
+    let mut m = GraphwarRankManager::default();
     m.set_rank(7, SET_RANK_INSERT, 3);
     assert!(m.handle_entity_removed_event(7));
     assert!(!m.handle_entity_removed_event(7));
@@ -136,7 +141,7 @@ fn module_emits_67_not_66() {
 
     // 结构性的负结果：唯一的"分支"是 op 与 1 的比较，表里存的是外部给的值，
     // 不做任何换算（`set_rank(.., op, rank)` 原样入表）。
-    let mut m = GraphwarRankManager::new();
+    let mut m = GraphwarRankManager::default();
     for (id, rank) in [(1u32, 0u32), (2, 21), (3, 1000)] {
         m.set_rank(id, SET_RANK_INSERT, rank);
     }

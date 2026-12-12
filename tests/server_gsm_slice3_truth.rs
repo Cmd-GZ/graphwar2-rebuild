@@ -160,9 +160,9 @@ fn all_21_levels_setup_by_name_and_execute_against_live_managers() {
         let mut players = GraphwarPlayerManager::new();
         let mut teams = TeamTable::default();
         let mut soldiers = SoldierTable::new();
-        let mut targets = GraphwarTargetManager::new();
+        let mut targets = GraphwarTargetManager::default();
         let mut life = LifeState::default();
-        let mut entity_effects = GraphwarEntityEffectManager::new();
+        let mut entity_effects = GraphwarEntityEffectManager::default();
         let mut modes = GraphwarModeManager::with_modes(
             AxisMode::EveryUnit,
             FunctionMode::NormalFunction,
@@ -289,13 +289,13 @@ fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and
     life.set_alive(201, true, None);
 
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let positions = GraphwarPlanePosManager::new(Rc::clone(&queue));
+    let positions = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
     positions.borrow().set_position(101, [-5.5, 2.25, 0.5]);
     positions.borrow().set_position(102, [1.0, 1.0, 0.5]);
     positions.borrow().set_position(103, [2.0, 2.0, 0.5]);
     positions.borrow().set_position(201, [9.0, -3.0, 0.5]);
 
-    let mut effects = GraphwarEffectManager::new();
+    let mut effects = GraphwarEffectManager::default();
 
     let plan = gsm.handle_entity_removed_event(
         &mut bits,
@@ -337,7 +337,7 @@ fn gsm_handle_tick_segments_and_end_turn_trigger_cover_all_three_segments_and_c0
         reset_targets_on_partial_hit: true,
         ..ManagerBytes::default()
     };
-    let mut targets = GraphwarTargetManager::new();
+    let mut targets = GraphwarTargetManager::default();
     targets.add_target(301);
     targets.add_target(302);
     let mut life = LifeState::default();

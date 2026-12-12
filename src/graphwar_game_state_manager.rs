@@ -2187,11 +2187,6 @@ impl GraphwarGameStateManager {
         events.extend(team_events.iter().map(|_| Event::TeamInfo));
         // ⑧ 换队色 → 61 ColorInfo
         let color = colors.add_team_color(player_id, to.as_byte(), rng);
-        teams.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::ColorInfo {
-                entity_id: player_id, r: color.color.r, g: color.color.g, b: color.color.b,
-            },
-        );
         events.push(Event::ColorInfo);
         // ⑩⑪ 名下士兵逐个跟到新队 → 每人一条 24 TeamInfo
         let owned = soldiers.get_soldiers_from_owner(player_id);
@@ -2619,7 +2614,6 @@ impl GraphwarGameStateManager {
                             EffectType::Explosion,
                             explosion_tick,
                         );
-                        let _ = effects.take_outbox();
                         emitted_effects.push(EffectInfo {
                             pos_x: end_x,
                             pos_y: end_y,
@@ -2677,7 +2671,6 @@ impl GraphwarGameStateManager {
                                 effect_type,
                                 death_tick,
                             );
-                            let _ = effects.take_outbox();
                             emitted_effects.push(EffectInfo {
                                 pos_x: pos[0],
                                 pos_y: pos[1],
@@ -4380,7 +4373,7 @@ mod gap_f3_tests {
         let mut teams = TeamTable::default();
         let _ = teams.add_to_team(10, GraphwarTeam::Team1); // 存进去的字节 = 0
         let _ = teams.add_to_team(11, GraphwarTeam::Team2); // = 1
-        let mut colors = GraphwarColorManager::new();
+        let mut colors = GraphwarColorManager::default();
         let mut rng = SeqRng::new(vec![0], vec![10, 20, 30]);
         let mut m = match_with("gw2");
 

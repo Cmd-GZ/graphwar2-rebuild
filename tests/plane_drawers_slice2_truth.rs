@@ -683,7 +683,7 @@ fn plane_draw_live_functions_comet_fade_axis_mode_and_disconnect_clear() {
     let functions = modules.borrow().get_module::<GraphwarFunctionManager>().unwrap();
     let mut func_mgr = functions.borrow_mut();
     let mut soldiers = SoldierTable::new();
-    let mut colors = GraphwarColorManager::new();
+    let mut colors = GraphwarColorManager::default();
     let mut modes = GraphwarModeManager::with_modes(
         AxisMode::EveryFive,
         FunctionMode::NormalFunction,
@@ -907,7 +907,7 @@ fn obstacle_drawer_partial_rect_only_updates_pixels_inside_clipped_inclusive_bou
 fn effect_drawer_core_pending_spawn_fast_forward_pause_gate_and_draw() {
     let mut host = RecordingEffectHost::default();
     let mut fx = EffectDrawerCore::new();
-    let mut mgr = GraphwarEffectManager::new();
+    let mut mgr = GraphwarEffectManager::default();
     let probe = ObstacleTable::new();
     let table = probe.manager.borrow();
     let mut tick_handler = GraphwarTickHandler::default();
@@ -992,11 +992,11 @@ fn effect_drawer_panics_on_non_effect_info_tag() {
 #[test]
 fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let pos_mgr = GraphwarPlanePosManager::new(Rc::clone(&queue));
+    let pos_mgr = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
     let mut life = LifeState::default();
-    let mut graphics = GraphwarGraphicsManager::new();
-    let mut names = GraphwarNameManager::new();
-    let mut colors = GraphwarColorManager::new();
+    let mut graphics = GraphwarGraphicsManager::default();
+    let mut names = GraphwarNameManager::default();
+    let mut colors = GraphwarColorManager::default();
     let mut soldiers = SoldierTable::new();
     let mut turns = GraphwarTurnManager::default();
     let mut tick_handler = GraphwarTickHandler::default();
@@ -1305,7 +1305,7 @@ fn function_input_ready_submit_process_editable_gating_and_fx_button_sync() {
 
     // 搭建活体管理器测 process 与 force_update_cb
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let pos_mgr = GraphwarPlanePosManager::new(Rc::clone(&queue));
+    let pos_mgr = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
     pos_mgr.borrow().set_position(10, [1.0, 2.5, 0.8]);
     let mut soldiers = SoldierTable::new();
     soldiers.add_soldier(10, 1);

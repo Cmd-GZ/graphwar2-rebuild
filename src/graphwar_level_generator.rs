@@ -767,7 +767,7 @@ fn test_generator(
 ) -> (Rc<RefCell<GraphwarModuleContainer>>, GraphwarLevelGenerator) {
     let mut container = GraphwarModuleContainer::new();
     let mut sm = SoldierTable::new();
-    let mut tm = GraphwarTargetManager::new();
+    let mut tm = GraphwarTargetManager::default();
     for &id in soldiers { sm.set_silent(id, 7); }
     for &id in targets { tm.add_target(id); }
     container.add_module(Rc::new(RefCell::new(sm)));
@@ -788,7 +788,7 @@ mod generation_flow_tests {
     use std::{cell::RefCell, rc::Rc};
 
     fn positions() -> Rc<RefCell<GraphwarPlanePosManager>> {
-        GraphwarPlanePosManager::new(Rc::new(RefCell::new(GraphwarEventQueue::new())))
+        GraphwarPlanePosManager::with_queue(Rc::new(RefCell::new(GraphwarEventQueue::new())))
     }
 
     #[test]
@@ -1537,7 +1537,7 @@ mod place_entity_tests {
     }
 
     fn pos_mgr() -> Rc<RefCell<GraphwarPlanePosManager>> {
-        GraphwarPlanePosManager::new(Rc::new(RefCell::new(GraphwarEventQueue::new())))
+        GraphwarPlanePosManager::with_queue(Rc::new(RefCell::new(GraphwarEventQueue::new())))
     }
 
     /// `t = 0.5` 的那个 draw：`(x >> 11) as f64 * 2^-53 == 0.5` ⇔ `x = 2^52 << 11 = 2^63`。

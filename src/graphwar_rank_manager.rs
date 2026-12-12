@@ -117,8 +117,7 @@
 //! ```
 //!
 //! ⇒ 两个方向都指到指令：**订阅 2 条**（名字/长度/跳板/处理器）+ **发布 2 处**（tag 67）。
-//! 本文件的 `subscribed` / `outbox` 就是这两个方向的落地（`我方接线`：原版是
-//! `GraphwarEventQueue::add_event`，本层先落发件箱，再由容器层搬进共享队列）。
+//! 共享处理器按两条订阅回调，更新和重播都写入同一队列。见 `tools/manager_sync_oracle.py`。
 //!
 //! ## 8. 复跑
 //!
@@ -212,41 +211,66 @@ impl RankInfo {
 /// 名字是**推断**：这个值只被拿去与 1 比较，语义只能从"1 走 insert、否则走 remove"反推。
 pub const SET_RANK_INSERT: u32 = 1;
 
-/// `GraphwarRankManager` 的可判定状态：一张 `player_id → 段位` 表。
-///
-/// # 事件流（任务 74 补，`wired` 的第二件；见模块文档 §7）
-///
-/// `new`（x86 `0x454f30`）订阅 [`SUBSCRIPTIONS`] 那两条：
-/// `new_connection_event`@`0x454fb5` → 跳板 `0x454f10` → `0x454d80`（整表重播）；
-/// `entity_removed_event`@`0x455006` → 跳板 `0x454ef0` → `0x454e80`（删一条）。
-/// 发方向两处都在 `add_event`（`0x9bac80`）上：`0x454e35`（重播）与 `0x45511f`（`set_rank`），
-/// tag 都是 `0x8000_0000_0000_0043`(67)；`handle_entity_removed_event` 体内**零** `add_event`。
-///
-/// 发件箱只记判别值（[`Event::RankInfo`]），载荷仍由 [`RankInfo`] 返回。
-#[derive(Debug, Clone, PartialEq, Eq)]
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::weak_caller::WeakCaller;
+
+/// 〔观测〕Linux `0x454f30`。头部三个指针和数据表共 72 B。
+#[repr(C)]
+#[derive(Debug, Clone, Default)]
 pub struct GraphwarRankManager {
-    /// `HashMap<u32, u32>`（用有序表代替，只为让断言稳定；见 `send_all_info_events` 的说明）。
-    pub ranks: std::collections::BTreeMap<u32, u32>,
-    /// 订阅名（`new` 的两条 `subscribe`，顺序 = 调用序，`观测`）。
-    pub subscribed: Vec<&'static str>,
-    /// 发件箱（判别值；载荷见 [`RankInfo`]）。
-    pub outbox: Vec<Event>,
+    self_weak: Weak<RefCell<Self>>,
+    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    container: Weak<RefCell<GraphwarModuleContainer>>,
+    pub ranks: std::collections::HashMap<u32, u32>,
 }
 
-impl Default for GraphwarRankManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+const _: () = {
+    assert!(std::mem::size_of::<GraphwarRankManager>() == 72);
+    assert!(std::mem::offset_of!(GraphwarRankManager, ranks) == 0x18);
+};
 
 impl GraphwarRankManager {
-    /// 新建空管理器 + 订阅 [`SUBSCRIPTIONS`] 那两条（原版 `new` 做的同一件事）。
-    pub fn new() -> Self {
-        Self {
-            ranks: std::collections::BTreeMap::new(),
-            subscribed: SUBSCRIPTIONS.iter().map(|s| s.name).collect(),
-            outbox: Vec::new(),
-        }
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                self_weak: weak.clone(),
+                event_queue,
+                container,
+                ranks: Default::default(),
+            })
+        });
+        let replay = WeakCaller::new(Rc::downgrade(&manager));
+        let removed = replay.clone();
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
+                replay.clone().call_0(|m| {
+                    m.send_all_info_events();
+                });
+            })
+        );
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+                removed.clone().call(
+                    |m, event| {
+                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+                            panic!()
+                        };
+                        m.handle_entity_removed_event(entity_id);
+                    },
+                    event,
+                );
+            })
+        );
+        manager
     }
 
     /// `set_rank(player_id, op, rank)`：`op == 1` 写入，其它撤销；**两条路都发一条 (67)**。
@@ -259,7 +283,9 @@ impl GraphwarRankManager {
         } else {
             self.ranks.remove(&player_id);
         }
-        self.outbox.push(Event::RankInfo);
+        self.event_queue.borrow_mut().add_event(QueuedEvent::RankInfo {
+            entity_id: player_id, rank: (op == SET_RANK_INSERT).then_some(rank),
+        });
         RankInfo { flag: op, rank, player_id }
     }
 
@@ -267,22 +293,27 @@ impl GraphwarRankManager {
     ///
     /// 返回值 = 重播出去的载荷（顺序 = 原版 `HashMap` 迭代序，不可复现）。
     pub fn handle_new_connection_event(&mut self) -> Vec<RankInfo> {
-        let events = self.send_all_info_events();
-        self.outbox.extend(events.iter().map(|_| Event::RankInfo));
-        events
+        self.send_all_info_events()
     }
 
     /// `send_all_info_events`：整表逐条发 (67)，`flag` 恒为 [`RANK_INFO_FLAG_SET`]。
     ///
-    /// 原版遍历顺序由 `HashMap` 的 `RandomState` 决定 ⇒ **不可复现**；本实现用有序表
-    /// 只为让断言稳定（**不代表**原版顺序，标推断）。
+    /// 散列桶序随种子变化，跨进程只比较载荷的多重集。
     pub fn send_all_info_events(&self) -> Vec<RankInfo> {
         self.ranks
             .iter()
-            .map(|(id, rank)| RankInfo {
-                flag: RANK_INFO_FLAG_SET,
-                rank: *rank,
-                player_id: *id,
+            .map(|(&player_id, &rank)| {
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(QueuedEvent::RankInfo {
+                        entity_id: player_id,
+                        rank: Some(rank),
+                    });
+                RankInfo {
+                    flag: RANK_INFO_FLAG_SET,
+                    rank,
+                    player_id,
+                }
             })
             .collect()
     }
@@ -294,14 +325,15 @@ impl GraphwarRankManager {
         self.ranks.remove(&player_id).is_some()
     }
 
-    /// 取走发件箱（与原版 `GraphwarEventQueue` 的"取空"同口径）。
+    /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.outbox)
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue.borrow_mut().drain_tags()
     }
 
-    /// 发件箱里有几条。
+    /// 队列长度。
     pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
+        self.event_queue.borrow().len()
     }
 
     /// 查段位（表里没有就是 `None`）。
@@ -336,7 +368,7 @@ mod inline_tests {
 
     #[test]
     fn set_then_remove() {
-        let mut m = GraphwarRankManager::new();
+        let mut m = GraphwarRankManager::default();
         let e = m.set_rank(7, SET_RANK_INSERT, 3);
         assert_eq!(e.triple(), (1, 3, 7));
         assert_eq!(m.rank_of(7), Some(3));
@@ -348,17 +380,21 @@ mod inline_tests {
     /// `new` 的两条订阅在代码侧落地（顺序 = `0x454fb5` 后 `0x455006`）。
     #[test]
     fn new_registers_the_two_subscriptions() {
-        let m = GraphwarRankManager::new();
-        assert_eq!(m.subscribed, vec!["new_connection_event", "entity_removed_event"]);
-        assert_eq!(m.subscribed.len(), SUBSCRIPTIONS.len());
-        assert!(m.outbox.is_empty());
+        let m = GraphwarRankManager::default();
+        let mut handler = GraphwarEventHandler::new();
+        let bound = GraphwarRankManager::new(&mut handler, Default::default(), Default::default());
+        assert_eq!(std::rc::Rc::weak_count(&bound), 3);
+        assert_eq!(handler.subscriber_count("new_connection_event"), 1);
+        assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
+        assert_eq!(handler.subscribers().len(), 2);
+        assert!(m.outbox_len() == 0);
     }
 
     /// 发方向两处：`set_rank` 两条路各一条 (67)，`handle_new_connection_event` 按表长重播，
     /// `handle_entity_removed_event` **一条都不发**（`0x454e80` 体内零 `add_event`）。
     #[test]
     fn outbox_tracks_the_two_emitters() {
-        let mut m = GraphwarRankManager::new();
+        let mut m = GraphwarRankManager::default();
         m.set_rank(7, SET_RANK_INSERT, 3);
         assert_eq!(m.take_outbox(), vec![Event::RankInfo]);
 
@@ -368,7 +404,10 @@ mod inline_tests {
         assert_eq!(m.take_outbox(), vec![Event::RankInfo], "重播一条 = 一条发件");
 
         assert!(m.handle_entity_removed_event(7));
-        assert!(m.outbox.is_empty(), "删一条不发事件（0x454e80 无 add_event）");
+        assert!(
+            m.outbox_len() == 0,
+            "删一条不发事件（0x454e80 无 add_event）"
+        );
 
         // 撤销支同样发一条（`0x45511f` 在 `cmp edx,1` 的分叉**之后**，两条路共用）。
         m.set_rank(8, 0, 0);

@@ -168,7 +168,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
     };
     let mut players = GraphwarPlayerManager::new();
     let mut teams = TeamTable::default();
-    let mut colors = GraphwarColorManager::new();
+    let mut colors = GraphwarColorManager::default();
     let mut rng = SeqRng::default();
 
     // 1) 非 Setup 状态全部拒绝且零副作用（不消耗 id、不写表、不发事件）
@@ -260,8 +260,8 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
     let mut bits = ManagerBytes::default();
     let mut soldiers = SoldierTable::new();
     let mut teams = TeamTable::default();
-    let mut graphics = GraphwarGraphicsManager::new();
-    let mut entity_effects = GraphwarEntityEffectManager::new();
+    let mut graphics = GraphwarGraphicsManager::default();
+    let mut entity_effects = GraphwarEntityEffectManager::default();
     let life = LifeState::default();
 
     // 玩家 500：Team1 + 完整外观（普通人类皮肤 -> DeathEffect）
@@ -468,12 +468,12 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     container.borrow_mut().add_module(Rc::new(RefCell::new(GraphwarTickHandler::default())));
     let func_mgr = GraphwarFunctionManager::new(Rc::clone(&queue), Rc::downgrade(&container));
-    let positions = GraphwarPlanePosManager::new(Rc::clone(&queue));
+    let positions = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
     let probe = ObstacleTable::with_queue(queue.clone());
     let mut obstacles = probe.manager.borrow_mut();
     let mut life = LifeState::default();
-    let mut entity_effects = GraphwarEntityEffectManager::new();
-    let mut effects = GraphwarEffectManager::new();
+    let mut entity_effects = GraphwarEntityEffectManager::default();
+    let mut effects = GraphwarEffectManager::default();
 
     // 预置两个函数槽与三个实体（其中 302 故意不登记 EntityEffect 以验证无默认回退）
     func_mgr.borrow_mut().set_function(201, "x", Some("x + 0.000"));

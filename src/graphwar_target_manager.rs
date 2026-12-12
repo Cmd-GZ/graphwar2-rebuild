@@ -126,28 +126,75 @@ pub const NEW_CONNECTION_EVENT_TAG: u16 = Event::NewConnection.wire_tag();
 /// `TargetInfo` 的判别值 = **23**。
 pub const TARGET_INFO_TAG: u16 = Event::TargetInfo.wire_tag();
 
-/// 目标管理器：一张 `HashSet<u32>`（**没有 alive 字段**，见模块文档 §2/§3）。
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::weak_caller::WeakCaller;
+
+/// 〔观测〕Linux `0x465910`。头部三个指针和数据表共 72 B。
+#[repr(C)]
 #[derive(Debug, Default)]
 pub struct GraphwarTargetManager {
+    self_weak: Weak<RefCell<Self>>,
+    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    container: Weak<RefCell<GraphwarModuleContainer>>,
     targets: HashSet<u32>,
-    pub outbox: Vec<Event>,
-    pub subscribed: Vec<&'static str>,
 }
 
+const _: () = {
+    assert!(std::mem::size_of::<GraphwarTargetManager>() == 72);
+    assert!(std::mem::offset_of!(GraphwarTargetManager, targets) == 0x18);
+};
+
 impl GraphwarTargetManager {
-    /// `new`（arm64 `0x3dae34` / x86 `0x465910`，Location `:35:24`）。
-    pub fn new() -> Self {
-        Self {
-            targets: HashSet::new(),
-            outbox: Vec::new(),
-            subscribed: SUBSCRIPTIONS.to_vec(),
-        }
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                self_weak: weak.clone(),
+                event_queue,
+                container,
+                targets: Default::default(),
+            })
+        });
+        let replay = WeakCaller::new(Rc::downgrade(&manager));
+        let removed = replay.clone();
+        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0], move |_| {
+            replay.clone().call_0(|m| {
+                m.send_all_info_events();
+            });
+        }));
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[1], move |event| {
+                removed.clone().call(
+                    |m, event| {
+                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+                            panic!()
+                        };
+                        m.handle_entity_removed_event(ENTITY_REMOVED_TAG, entity_id)
+                            .unwrap();
+                    },
+                    event,
+                );
+            })
+        );
+        manager
     }
 
     /// 登记一个靶子（原版 `add_target`，arm64 内联；x86 内联副本在 `0x46f310`，
     /// Location `:65:26`）。语义：把 id 塞进集合。
     pub fn add_target(&mut self, target_id: u32) {
         self.targets.insert(target_id);
+        // 0x46f3ad..0x46f3d1，重复收到同 id 时也发 23。
+        self.event_queue
+            .borrow_mut()
+            .add_event(QueuedEvent::TargetInfo { target_id });
     }
 
     /// 集合内容（迭代序不可复现，原版同样如此）。
@@ -172,7 +219,9 @@ impl GraphwarTargetManager {
     pub fn send_all_info_events(&mut self) -> Vec<u32> {
         let mut out = Vec::with_capacity(self.targets.len());
         for &id in self.targets.iter() {
-            self.outbox.push(Event::TargetInfo);
+            self.event_queue
+                .borrow_mut()
+                .add_event(QueuedEvent::TargetInfo { target_id: id });
             out.push(id);
         }
         out
@@ -204,14 +253,15 @@ impl GraphwarTargetManager {
         Ok(self.send_all_info_events())
     }
 
-    /// 取走发件箱（验收用；原版直接把事件塞进 `GraphwarEventQueue`）。
+    /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.outbox)
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue.borrow_mut().drain_tags()
     }
 
-    /// 发件箱里有几条。
+    /// 队列长度。
     pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
+        self.event_queue.borrow().len()
     }
 }
 

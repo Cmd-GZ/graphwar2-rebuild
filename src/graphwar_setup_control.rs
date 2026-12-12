@@ -5023,7 +5023,7 @@ pub mod godot_host {
                 action_queue: Rc::new(RefCell::new(Vec::new())),
                 state: LiveSetupState {
                     local_player_mgr: GraphwarLocalPlayerManager::new(cfg_profile),
-                    rank_mgr: GraphwarRankManager::new(),
+                    rank_mgr: GraphwarRankManager::default(),
                     players: Vec::new(),
                     modes: ROOM_DEFAULT_OPTIONS,
                     room_name: "Graphwar Game".to_owned(),
@@ -5090,7 +5090,7 @@ pub mod godot_host {
             };
             let mut local_mgr = GraphwarLocalPlayerManager::new(profile.clone());
             let _ = local_mgr.handle_connected_to_server(1);
-            let mut rank_mgr = GraphwarRankManager::new();
+            let mut rank_mgr = GraphwarRankManager::default();
 
             let pid = 1u32;
             let campaign_level = LiveCampaignControl::get_current_level_from_disk();

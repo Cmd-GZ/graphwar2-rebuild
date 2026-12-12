@@ -917,7 +917,7 @@ impl GraphwarGameStateManager {
         // 所以这里补上那次出生登记：`Match::new` 手里还没有任何 `SkinGraphicsInfo`，
         // 走的是"皮肤为空"那条分支 ⇒ 全部登记 `DeathEffect`（§6.1 写点 1）。
         // 迟到的 `bot_` 皮肤会把它们改写成 `AshEffect`，见 [`Match::note_skin_graphics`]。
-        let mut entity_effects = GraphwarEntityEffectManager::new();
+        let mut entity_effects = GraphwarEntityEffectManager::default();
         let mut life = LifeState::default();
         for s in &soldiers {
             if let Ok(id) = u32::try_from(s.id) {

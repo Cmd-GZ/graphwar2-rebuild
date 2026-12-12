@@ -408,7 +408,7 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     teams.add_to_team(20, GraphwarTeam::Team2);
     teams.add_to_team(30, GraphwarTeam::Team2);
 
-    let positions = GraphwarPlanePosManager::new(Rc::clone(&queue));
+    let positions = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
     // Shot 10 goes +x from (-10, 0), hits victim 30 at (-5, 0) (I~500), then obstacle at (0, 0) (I~900).
     // Shot 20 goes -x from (10, 4), hits obstacle at (5, 4) (I~400) earlier than shot 10's hole!
     positions.borrow().set_position(10, [-10.0, 0.0, 0.5]);
@@ -434,11 +434,11 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
         function_mode: FunctionMode::NormalFunction,
         ..GraphwarModeManager::default()
     };
-    let mut entity_effects = GraphwarEntityEffectManager::new();
+    let mut entity_effects = GraphwarEntityEffectManager::default();
     entity_effects.register_soldier(10, None);
     entity_effects.register_soldier(20, None);
     entity_effects.register_soldier(30, None);
-    let mut effects = GraphwarEffectManager::new();
+    let mut effects = GraphwarEffectManager::default();
 
     let plan = gsm.fire_functions_on_container(
         &mut bits,

@@ -199,40 +199,60 @@ impl EffectInfo {
     pub const TAG: u16 = Event::EffectInfo.wire_tag();
 }
 
-/// 瞬时特效管理器。
-///
-/// 原版是 `Rc<RefCell<GraphwarEffectManager>>`（arm64 分配 `0x60` 字节），
-/// 这里只保留**语义**：一张表 + 一个广播出口。
-#[derive(Debug)]
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::weak_caller::WeakCaller;
+
+/// 〔观测〕Linux `0x519ba0`。头部三个指针和数据表共 72 B。
+#[repr(C)]
+#[derive(Debug, Default)]
 pub struct GraphwarEffectManager {
+    self_weak: Weak<RefCell<Self>>,
+    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    container: Weak<RefCell<GraphwarModuleContainer>>,
     effects: HashMap<u32, EffectData>,
-    /// 广播出去的事件（对应原版的 `GraphwarEventQueue`；本 crate 用 `Vec` 承接）。
-    pub outbox: Vec<Event>,
-    /// 本模块订阅的事件名（只有一条）。
-    pub subscribed: Vec<&'static str>,
 }
 
-impl Default for GraphwarEffectManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+const _: () = {
+    assert!(std::mem::size_of::<GraphwarEffectManager>() == 72);
+    assert!(std::mem::offset_of!(GraphwarEffectManager, effects) == 0x18);
+};
 
 impl GraphwarEffectManager {
-    /// 订阅名：`tick_event`（长度立即数 `0xa`，`0x19cb26`）。
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                self_weak: weak.clone(),
+                event_queue,
+                container,
+                effects: Default::default(),
+            })
+        });
+        let tick = WeakCaller::new(Rc::downgrade(&manager));
+        assert!(handler.subscribe_to_payload(Self::SUBSCRIPTION, move |_| {
+            tick.clone().call_0(Self::tick);
+        }));
+        manager
+    }
+
     pub const SUBSCRIPTION: &'static str = "tick_event";
 
-    /// `new`（arm64 `0x40bc0c`）：建空表、记下订阅名。
-    ///
-    /// 原版还接两个引用进来：`Rc<RefCell<GraphwarEventQueue>>`（值 `+0x08`）与
-    /// `Weak<RefCell<GraphwarModuleContainer>>`（值 `+0x10`）。这里由调用方直接
-    /// 传 `outbox` 语义，故构造函数无参。
-    pub fn new() -> Self {
-        Self {
-            effects: HashMap::new(),
-            outbox: Vec::new(),
-            subscribed: vec![Self::SUBSCRIPTION],
-        }
+    /// 0x519b80 → 0x519d80。call_0 不传事件值，0x519dd4 从时钟 Rc 盒 +0x58 读。
+    pub fn tick(&mut self) {
+        let clock = GraphwarModuleContainer::get_module_wk::<
+            crate::graphwar_tick_handler::GraphwarTickHandler,
+        >(&self.container)
+        .unwrap();
+        let now = clock.borrow().current_tick();
+        self.tick_at(now);
     }
 
     /// 登记一条特效并广播 `EffectInfo`（arm64 `0x40bb20`，模块文档 §3）。
@@ -254,7 +274,15 @@ impl GraphwarEffectManager {
                 effect_type,
             },
         );
-        self.outbox.push(Event::EffectInfo);
+        self.event_queue
+            .borrow_mut()
+            .add_event(QueuedEvent::EffectInfo {
+                effect_id,
+                pos_x: pos.0,
+                pos_y: pos.1,
+                effect_type: effect_type.name().to_owned(),
+                start_tick,
+            });
     }
 
     /// 最近一次广播的 `EffectInfo` 载荷（测试与上层装配用；原版没有这个函数）。
@@ -287,7 +315,7 @@ impl GraphwarEffectManager {
     ///
     /// **不发事件**，只回收。返回被删掉的 `effect_id`（按 `HashMap` 迭代序，
     /// 原版同样是 `HashMap` 迭代序 ⇒ 不可复现，别写成排序）。
-    pub fn tick(&mut self, now: u32) -> Vec<u32> {
+    pub fn tick_at(&mut self, now: u32) -> Vec<u32> {
         let mut dead: Vec<u32> = Vec::new();
         for (&id, d) in self.effects.iter() {
             // 原版是 u32 加法（`add w0, w0, #0xe10`）⇒ 用 wrapping，避免调试构建 panic。
@@ -310,17 +338,18 @@ impl GraphwarEffectManager {
         if tag != Event::TickEvent.wire_tag() {
             return Err(());
         }
-        Ok(self.tick(now))
+        Ok(self.tick_at(now))
     }
 
-    /// 取走发件箱。
+    /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.outbox)
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue.borrow_mut().drain_tags()
     }
 
-    /// 发件箱里有几条。
+    /// 队列长度。
     pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
+        self.event_queue.borrow().len()
     }
 }
 
@@ -331,18 +360,22 @@ mod event_flow_tests {
     /// 订阅方向：`new`（`0x519ba0`）只有一条 `subscribe`（`0x519ca5`，名字 `tick_event`，len `0xa`）。
     #[test]
     fn new_registers_the_single_observed_subscription() {
-        let m = GraphwarEffectManager::new();
-        assert_eq!(m.subscribed, vec!["tick_event"]);
-        assert_eq!(GraphwarEffectManager::default().subscribed, m.subscribed);
+        let m = GraphwarEffectManager::default();
+        let mut handler = GraphwarEventHandler::new();
+        let bound =
+            GraphwarEffectManager::new(&mut handler, Default::default(), Default::default());
+        assert_eq!(std::rc::Rc::weak_count(&bound), 2);
+        assert_eq!(handler.subscriber_count("tick_event"), 1);
+        assert_eq!(handler.subscribers().len(), 1);
         assert_eq!(m.outbox_len(), 0);
     }
 
     /// 发方向：`add_effect` 发 `EffectInfo`(44)；`tick` / `handle_tick_event` **不发**。
     #[test]
     fn add_effect_emits_but_tick_does_not() {
-        let mut m = GraphwarEffectManager::new();
+        let mut m = GraphwarEffectManager::default();
         m.add_effect(9006, (1.5, -2.5), EffectType::Death, 100);
-        assert_eq!(m.outbox, vec![Event::EffectInfo]);
+        assert_eq!(m.take_outbox(), vec![Event::EffectInfo]);
         assert_eq!(Event::EffectInfo.wire_tag(), 44);
         // 读回写进去的值
         let info = m.last_effect_info(9006).expect("刚写进去的特效");

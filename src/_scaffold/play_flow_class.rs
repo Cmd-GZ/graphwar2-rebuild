@@ -713,7 +713,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
         });
         match queue {
             Some(queue) => {
-                let ok = rereg(&container, PlanePosManagerSlot(GraphwarPlanePosManager::new(queue)));
+                let ok = rereg(&container, PlanePosManagerSlot(GraphwarPlanePosManager::with_queue(queue)));
                 let after = read_of::<PlanePosManagerSlot, _, _>(&container, |s| {
                     s.0.borrow()
                 .data
@@ -749,7 +749,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // ---- ⑨ GraphwarTargetManager（`new` 0x465910）---------------------------------------
     {
         let before = read_of::<GraphwarTargetManager, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, GraphwarTargetManager::new());
+        let ok = rereg(&container, GraphwarTargetManager::default());
         let after = read_of::<GraphwarTargetManager, _, _>(&container, |m| m.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarTargetManager", before, after, ok });
     }
@@ -800,7 +800,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // ---- ⑭ GraphwarEffectManager（`new` 0x519ba0：1 条 subscribe tick_event）------------
     {
         let before = read_of::<GraphwarEffectManager, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, GraphwarEffectManager::new());
+        let ok = rereg(&container, GraphwarEffectManager::default());
         let after = read_of::<GraphwarEffectManager, _, _>(&container, |m| m.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarEffectManager", before, after, ok });
     }
@@ -823,7 +823,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
         let before = read_of::<GraphwarGraphicsManager, _, _>(&container, |m| {
             (m.skins.len() + m.faces.len() + m.hats.len()) as i64
         });
-        let ok = rereg(&container, GraphwarGraphicsManager::new());
+        let ok = rereg(&container, GraphwarGraphicsManager::default());
         let after = read_of::<GraphwarGraphicsManager, _, _>(&container, |m| {
             (m.skins.len() + m.faces.len() + m.hats.len()) as i64
         });
@@ -833,7 +833,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // ---- ⑰ GraphwarEntityEffectManager（`new` 0x478490）---------------------------------
     {
         let before = read_of::<GraphwarEntityEffectManager, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, GraphwarEntityEffectManager::new());
+        let ok = rereg(&container, GraphwarEntityEffectManager::default());
         let after = read_of::<GraphwarEntityEffectManager, _, _>(&container, |m| m.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarEntityEffectManager", before, after, ok });
     }
@@ -858,7 +858,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // ---- ⑳ GraphwarNameManager（`new` 0x519100：2 条 subscribe）-------------------------
     {
         let before = read_of::<GraphwarNameManager, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, GraphwarNameManager::new());
+        let ok = rereg(&container, GraphwarNameManager::default());
         let after = read_of::<GraphwarNameManager, _, _>(&container, |m| m.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarNameManager", before, after, ok });
     }
@@ -866,7 +866,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // ---- ㉑ GraphwarColorManager（`new` 0x465620：两张 6 色表 + 2 条 subscribe）----------
     {
         let before = read_of::<GraphwarColorManager, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, GraphwarColorManager::new());
+        let ok = rereg(&container, GraphwarColorManager::default());
         let after = read_of::<GraphwarColorManager, _, _>(&container, |m| m.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarColorManager", before, after, ok });
     }
@@ -874,7 +874,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // ---- ㉒ GraphwarRankManager（`new` 0x454f30：2 条 subscribe）-------------------------
     {
         let before = read_of::<GraphwarRankManager, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, GraphwarRankManager::new());
+        let ok = rereg(&container, GraphwarRankManager::default());
         let after = read_of::<GraphwarRankManager, _, _>(&container, |m| m.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarRankManager", before, after, ok });
     }
@@ -2598,7 +2598,7 @@ impl IRefCounted for GwTargetSet {
     fn init(base: Base<RefCounted>) -> Self {
         Self {
             base,
-            manager: GraphwarTargetManager::new(),
+            manager: GraphwarTargetManager::default(),
             positions: Vec::new(),
             alive: Vec::new(),
             hit_radius: 0.5,
@@ -2623,7 +2623,7 @@ impl GwTargetSet {
     /// 装入本局靶子位置表（数组下标即靶子编号），全部初始化为存活。
     #[func]
     fn setup(&mut self, positions: VarArray) {
-        self.manager = GraphwarTargetManager::new();
+        self.manager = GraphwarTargetManager::default();
         self.positions.clear();
         self.alive.clear();
         for i in 0..positions.len() {

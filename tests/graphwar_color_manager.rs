@@ -68,7 +68,7 @@ fn tables_are_disjoint() {
 /// 起点是 `random::<u64>() % 6`，之后**沿表 +1 线性探测**（不是"下一个空闲下标"）。
 #[test]
 fn base_is_random_mod_six_then_probe_plus_one() {
-    let mut m = GraphwarColorManager::new();
+    let mut m = GraphwarColorManager::default();
 
     // 起点 7 % 6 = 1 ⇒ Team1 的第 2 个。
     let mut rng = SeqRng::new(vec![7], vec![]);
@@ -90,7 +90,7 @@ fn base_is_random_mod_six_then_probe_plus_one() {
 /// `used` 里的颜色会被跳过（同一颜色的活人不会出现两次）。
 #[test]
 fn used_colors_are_skipped() {
-    let mut m = GraphwarColorManager::new();
+    let mut m = GraphwarColorManager::default();
     // 占掉 Team1[0] 与 Team1[1]。
     m.set_color(100, TEAM1_COLORS[0]);
     m.set_color(101, TEAM1_COLORS[1]);
@@ -105,7 +105,7 @@ fn used_colors_are_skipped() {
 /// 6 个全被占 ⇒ 兜底 `(random::<u8>() % 180, ×3)`（不是回绕、不是换色相）。
 #[test]
 fn fallback_is_random_rgb_mod_180() {
-    let mut m = GraphwarColorManager::new();
+    let mut m = GraphwarColorManager::default();
     for (i, c) in TEAM1_COLORS.iter().enumerate() {
         m.set_color(100 + i as u32, *c);
     }
@@ -120,7 +120,7 @@ fn fallback_is_random_rgb_mod_180() {
 /// 队号选池：`0` → Team1、`1` → Team2；没有这个队 ⇒ 兜底随机色。
 #[test]
 fn team_key_selects_the_pool() {
-    let mut m = GraphwarColorManager::new();
+    let mut m = GraphwarColorManager::default();
     let mut rng = SeqRng::new(vec![0, 0], vec![10, 20, 30]);
     let a = m.add_team_color(1, TEAM1_KEY, &mut rng);
     let b = m.add_team_color(2, TEAM2_KEY, &mut rng);
@@ -138,7 +138,7 @@ fn team_key_selects_the_pool() {
 /// 服务端 (61) 到了就采纳（`set_color` 不查池子、不判重），并且可以覆盖同一个实体。
 #[test]
 fn set_color_overrides_and_broadcasts() {
-    let mut m = GraphwarColorManager::new();
+    let mut m = GraphwarColorManager::default();
     let e = m.set_color(5, GraphwarColor::new(1, 2, 3));
     assert_eq!((e.entity_id, e.color.triple()), (5, (1, 2, 3)));
     // 覆盖成池子外的颜色也必须原样接受。

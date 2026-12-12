@@ -71,7 +71,7 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
         teams.add_to_team(19, GraphwarTeam::Team2);
         let mut soldiers = SoldierTable::new();
         soldiers.set_silent(7, 12);
-        let mut targets = GraphwarTargetManager::new();
+        let mut targets = GraphwarTargetManager::default();
         targets.add_target(19);
         let obstacles =
             GraphwarObstacleManager::new(&mut handler, queue.clone(), Rc::downgrade(&modules));
@@ -81,7 +81,7 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
             m.add_module(Rc::new(RefCell::new(teams)));
             m.add_module(Rc::new(RefCell::new(soldiers)));
             m.add_module(Rc::new(RefCell::new(targets)));
-            m.add_module(GraphwarPlanePosManager::new(queue.clone()));
+            m.add_module(GraphwarPlanePosManager::with_queue(queue.clone()));
             m.add_module(obstacles);
         }
         let mut words = flow.words.into_iter();

@@ -36,8 +36,12 @@ fn two_subscriptions_are_the_20_byte_names() {
         assert_eq!(s.len(), 20, "{} 的长度不是 20", s);
     }
 
-    let mgr = GraphwarTargetManager::new();
-    assert_eq!(mgr.subscribed, SUBSCRIPTIONS.to_vec());
+    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::new();
+    let bound = GraphwarTargetManager::new(&mut handler, Default::default(), Default::default());
+    assert_eq!(std::rc::Rc::weak_count(&bound), 3);
+    assert_eq!(handler.subscriber_count("new_connection_event"), 1);
+    assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
+    assert_eq!(handler.subscribers().len(), 2);
 }
 
 #[test]
@@ -55,17 +59,18 @@ fn tags_match_the_event_table() {
 
 #[test]
 fn register_then_rebroadcast() {
-    let mut mgr = GraphwarTargetManager::new();
+    let mut mgr = GraphwarTargetManager::default();
     for id in [1099u32, 1100, 1101] {
         mgr.add_target(id);
     }
     assert_eq!(mgr.len(), 3);
+    assert_eq!(mgr.take_outbox(), [Event::TargetInfo; 3]);
 
     let sent = mgr.send_all_info_events();
     assert_eq!(sent.len(), 3);
     // 每个 id 一条 `TargetInfo`（判别值 23）。
-    assert_eq!(mgr.outbox.len(), 3);
-    assert!(mgr.outbox.iter().all(|e| *e == Event::TargetInfo));
+    assert_eq!(mgr.outbox_len(), 3);
+    assert!(mgr.take_outbox().iter().all(|e| *e == Event::TargetInfo));
 
     let mut got = sent;
     got.sort_unstable();
@@ -74,7 +79,7 @@ fn register_then_rebroadcast() {
 
 #[test]
 fn removal_needs_tag_14() {
-    let mut mgr = GraphwarTargetManager::new();
+    let mut mgr = GraphwarTargetManager::default();
     mgr.add_target(7);
 
     // 判别值不是 14 ⇒ 原版走 `panic!()`（串 `0x19be09` = `explicit panic`，长度 14）。
@@ -89,7 +94,7 @@ fn removal_needs_tag_14() {
 
 #[test]
 fn removed_target_is_not_rebroadcast() {
-    let mut mgr = GraphwarTargetManager::new();
+    let mut mgr = GraphwarTargetManager::default();
     mgr.add_target(1);
     mgr.add_target(2);
     let _ = mgr.handle_entity_removed_event(14, 1);
@@ -104,7 +109,7 @@ fn removed_target_is_not_rebroadcast() {
 /// 与 `life_manager::set_alive` 两处。
 #[test]
 fn no_alive_state_means_reset_must_live_elsewhere() {
-    let mut mgr = GraphwarTargetManager::new();
+    let mut mgr = GraphwarTargetManager::default();
     mgr.add_target(5);
     // 唯一的「状态」就是 id 在不在集合里。
     assert!(mgr.contains(5));

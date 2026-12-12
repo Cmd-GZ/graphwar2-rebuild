@@ -171,8 +171,8 @@
 //! | `send_all_info_events` | 遍历所有键，逐个 `get_position` 后发 `PosInfo` | 同（顺序 = `HashMap` 迭代序，**不可依赖**） | **观测** |
 //! | **读表接口**（任务 41） | 原版没有；消费方直接用 `get_all_positions` 的散列序 | [`GraphwarPlanePosManager::get_all_positions_sorted`] / [`GraphwarPlanePosManager::positions_sorted`]（先调原版同名方法再按 id 排序，§八） | 我方补充（顺序口径差异） |
 //! | 发事件 | `PosInfo`(26)，载荷 `{pos, id}` | 解锁后向 [`GraphwarEventQueue`] 追加当时三个 f64 和实体 ID | **观测** |
-//! | 订阅 | 2 条（`new_connection_event` / `entity_removed_event`），注册在 `&mut GraphwarEventHandler` 上 | 订阅名以 [`SUBSCRIBED`] 常量记录 + 单测钉死，`new` 不注册 | 我方差异（**不是**原版行为） |
-//! | `new` 的第一个实参 | `&mut GraphwarEventHandler` | 去掉（同上） | 我方差异 |
+//! | 订阅 | 2 条（`new_connection_event` / `entity_removed_event`） | `new` 用两个弱引用注册到共享处理器 | 观测 |
+//! | `new` 的第一个实参 | `&mut GraphwarEventHandler` | 同左 | 观测 |
 //! | `Mutex` 中毒 | `lock().unwrap()`（arm64 `0x3b8140` `bl core::result::unwrap_failed`，消息 = `called \`Result::unwrap()\` on an \`Err\` value` 43 B） | 同（`.lock().unwrap()`） | **观测** |
 //!
 //! # 六、仍是推断 / 未知（诚实清单）
@@ -273,8 +273,6 @@ pub const ENTITY_REMOVED_EVENT_TAG: u16 = Event::EntityRemoved.wire_tag();
 
 /// `new` 里的两条订阅（原文来自 `.rodata`：arm64 `0x19b2ac` / `0x19b2c0`，各 20 字节）。
 ///
-/// ⚠️ 本 crate 没有 `GraphwarEventHandler` 的实现 ⇒ 这**不是**一个活的订阅表，
-/// 只是一份"原版订了哪两条"的证据记录（`size_of == 24` 的硬闸不允许再加字段）。
 pub const SUBSCRIBED: [&str; 2] = ["new_connection_event", "entity_removed_event"];
 
 /// 值类型：24 字节 POD（`观测`），语义按线格式读作 `(pos_x, pos_y, radius)`（**推断**，见 §四）。
@@ -323,8 +321,7 @@ impl GraphwarPlanePosData {
 /// 字段顺序与偏移来自三份构建（arm64 2.0.60 / x86 Linux 2.0.60 / Windows 2.0.60 DLL）
 /// 的一致指令序列；`size_of` 与 `offset_of` 由本文件末尾的 `const` 硬闸 + 单测钉死。
 ///
-/// ⚠️ 原版的 `new` 还有一个 `&mut GraphwarEventHandler` 实参（用来注册两条订阅）；
-/// 本 crate 没有那个类型，所以 [`GraphwarPlanePosManager::new`] 只收队列（§五）。
+/// `new` 安装连接与移除回调。`with_queue` 留给独立测试与绘制探针。
 #[derive(Debug)]
 pub struct GraphwarPlanePosManager {
     /// `+0x00`：指向**自己**的弱句柄（`Rc::new_cyclic` 给的那个 `Weak` 的克隆；
@@ -350,6 +347,34 @@ const _: () = assert!(std::mem::offset_of!(GraphwarPlanePosManager, data) == 0x1
 
 impl GraphwarPlanePosManager {
     /// 原版尺寸（24 B），给 `root_wiring` 的台账与验收用。
+    /// Linux 0x3c6d30。0x3c6d10 与 0x3c6cf0 分别捕获一个弱引用。
+    pub fn new(
+        handler: &mut crate::graphwar_event_handler::GraphwarEventHandler,
+        queue: Rc<RefCell<GraphwarEventQueue>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Self::with_queue(queue);
+        let replay = crate::weak_caller::WeakCaller::new(Rc::downgrade(&manager));
+        let removed = replay.clone();
+        assert!(handler.subscribe_to_payload(SUBSCRIBED[0], move |_| {
+            replay.clone().call_0(|m| {
+                m.send_all_info_events();
+            });
+        }));
+        assert!(handler.subscribe_to_payload(SUBSCRIBED[1], move |event| {
+            removed.clone().call(
+                |m, event| {
+                    let &QueuedEvent::EntityRemoved { entity_id } = event else {
+                        panic!()
+                    };
+                    m.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, entity_id)
+                        .unwrap();
+                },
+                event,
+            );
+        }));
+        manager
+    }
+
     pub const SIZE: usize = MANAGER_SIZE;
 
     /// 原版 `new`（arm64 `0x3b89a0` / x86 `0x3c6d30` / DLL `0x1800da460`）。
@@ -357,9 +382,8 @@ impl GraphwarPlanePosManager {
     /// 形状照原版：**返回 `Rc<RefCell<Self>>`**，弱自句柄由 `Rc::new_cyclic` 的 `&Weak`
     /// 直接给出（所以 `+0x00` 里存的就是 `RcBox` 指针，见模块文档 §二）。
     ///
-    /// ⚠️ 与 §五 一样，原版的第一个实参 `&mut GraphwarEventHandler` 去掉了；
-    /// 两条订阅的名字记在 [`SUBSCRIBED`]，**不注册**（本 crate 没有那个类型）。
-    pub fn new(event_queue: Rc<RefCell<GraphwarEventQueue>>) -> Rc<RefCell<Self>> {
+    /// 独立驱动只需队列。实机客户端与服务端均通过 `new` 安装两条订阅。
+    pub fn with_queue(event_queue: Rc<RefCell<GraphwarEventQueue>>) -> Rc<RefCell<Self>> {
         Rc::new_cyclic(|weak: &Weak<RefCell<Self>>| {
             RefCell::new(Self {
                 self_weak: weak.clone(),
@@ -533,7 +557,7 @@ mod tests {
     #[test]
     fn position_table_reads_back_what_was_written() {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let manager = GraphwarPlanePosManager::new(Rc::clone(&queue));
+        let manager = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
         let m = manager.borrow();
 
         assert_eq!(m.get_position(7), None);
@@ -584,7 +608,7 @@ mod tests {
             (3, [3.0, 0.5, 1.0]),
         ];
         let new_manager = || {
-            GraphwarPlanePosManager::new(Rc::new(RefCell::new(GraphwarEventQueue::new())))
+            GraphwarPlanePosManager::with_queue(Rc::new(RefCell::new(GraphwarEventQueue::new())))
         };
         let forward = new_manager();
         let backward = new_manager();
@@ -628,7 +652,7 @@ mod tests {
     /// 且 `Arc<Mutex<…>>` 在 `+0x10`（指针非空、强计数 1）。
     #[test]
     fn self_weak_points_at_itself_and_data_arc_is_live() {
-        let m = GraphwarPlanePosManager::new(Rc::new(RefCell::new(GraphwarEventQueue::new())));
+        let m = GraphwarPlanePosManager::with_queue(Rc::new(RefCell::new(GraphwarEventQueue::new())));
         assert_eq!(m.borrow().self_weak.strong_count(), 1, "弱句柄能升成强引用 ⇒ 指的就是自己");
         assert!(Rc::ptr_eq(
             &m.borrow().self_weak.upgrade().expect("弱自句柄必须能升级"),

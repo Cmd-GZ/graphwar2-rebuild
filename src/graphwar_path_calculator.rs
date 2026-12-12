@@ -221,7 +221,7 @@ mod path_grid_tests {
     use std::{cell::RefCell, rc::Rc};
 
     fn positions(points: &[(u32, f64, f64)]) -> Rc<RefCell<GraphwarPlanePosManager>> {
-        let positions = GraphwarPlanePosManager::new(Rc::new(RefCell::new(GraphwarEventQueue::new())));
+        let positions = GraphwarPlanePosManager::with_queue(Rc::new(RefCell::new(GraphwarEventQueue::new())));
         for &(id, x, y) in points {
             positions.borrow().set_position(id, [x, y, 0.5]);
         }

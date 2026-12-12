@@ -41,14 +41,19 @@ fn two_subscriptions_and_their_tags() {
     assert_eq!(Event::EntityRemoved.wire_tag(), 14);
     assert_eq!(Event::EntityEffectInfo.wire_tag(), 56);
 
-    let m = GraphwarEntityEffectManager::new();
-    assert_eq!(m.subscribed, SUBSCRIPTIONS.to_vec());
+    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::new();
+    let bound =
+        GraphwarEntityEffectManager::new(&mut handler, Default::default(), Default::default());
+    assert_eq!(std::rc::Rc::weak_count(&bound), 3);
+    assert_eq!(handler.subscriber_count("new_connection_event"), 1);
+    assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
+    assert_eq!(handler.subscribers().len(), 2);
 }
 
 /// **核心结论**：`AshEffect` 与 `DeathEffect` 的分界在**登记时**，不在死亡那一刻。
 #[test]
 fn ash_in_death_out() {
-    let mut m = GraphwarEntityEffectManager::new();
+    let mut m = GraphwarEntityEffectManager::default();
     m.add_entity_effect(1099, EffectType::Ash);
     assert_eq!(m.death_effect_of(1099), Some(EffectType::Ash));
 
@@ -67,18 +72,18 @@ fn ash_in_death_out() {
 /// 任何 `unwrap_or(DeathEffect)` 都是错的。
 #[test]
 fn unregistered_entity_emits_nothing() {
-    let mut m = GraphwarEntityEffectManager::new();
+    let mut m = GraphwarEntityEffectManager::default();
     m.add_entity_effect(1, EffectType::Death);
     assert_eq!(m.death_effect_of(2), None);
-    let before = m.outbox.len();
+    let before = m.outbox_len();
     // 死亡结算只查表、不写表 ⇒ 不会产生任何事件。
     let _ = m.death_effect_of(2);
-    assert_eq!(m.outbox.len(), before);
+    assert_eq!(m.outbox_len(), before);
 }
 
 #[test]
 fn removal_clears_the_registration() {
-    let mut m = GraphwarEntityEffectManager::new();
+    let mut m = GraphwarEntityEffectManager::default();
     m.add_entity_effect(7, EffectType::Ash);
     assert_eq!(m.death_effect_of(7), Some(EffectType::Ash));
 
@@ -93,15 +98,19 @@ fn removal_clears_the_registration() {
 
 #[test]
 fn rebroadcast_one_per_entity() {
-    let mut m = GraphwarEntityEffectManager::new();
+    let mut m = GraphwarEntityEffectManager::default();
     m.add_entity_effect(11, EffectType::Spark);
     m.add_entity_effect(12, EffectType::Ash);
-    let outbox_before = m.outbox.len();
+    let outbox_before = m.outbox_len();
 
     let sent = m.send_all_info_events();
     assert_eq!(sent.len(), 2);
-    assert_eq!(m.outbox.len(), outbox_before + 2);
-    assert!(m.outbox.iter().all(|e| *e == Event::EntityEffectInfo));
+    assert_eq!(m.outbox_len(), outbox_before + 2);
+    assert!(
+        m.take_outbox()
+            .iter()
+            .all(|e| *e == Event::EntityEffectInfo)
+    );
 
     let mut ids: Vec<u32> = sent.iter().map(|e| e.entity_id).collect();
     ids.sort_unstable();
@@ -124,7 +133,7 @@ fn table_entry_is_eight_bytes() {
     assert!(EffectType::from_code(4).is_none());
 
     // 同一实体重复登记不涨长度（键唯一）。
-    let mut m = GraphwarEntityEffectManager::new();
+    let mut m = GraphwarEntityEffectManager::default();
     m.add_entity_effect(1, EffectType::Death);
     m.add_entity_effect(1, EffectType::Ash);
     assert_eq!(m.len(), 1);
@@ -144,7 +153,7 @@ fn soldier_birth_registers_by_skin_prefix() {
     assert_eq!(BOT_SKIN_PREFIX, "bot_");
     assert_eq!(BOT_SKIN_PREFIX.as_bytes(), &[0x62, 0x6f, 0x74, 0x5f]);
 
-    let mut m = GraphwarEntityEffectManager::new();
+    let mut m = GraphwarEntityEffectManager::default();
     m.register_soldier(1, None);
     m.register_soldier(2, Some(""));
     m.register_soldier(3, Some("yellow"));
@@ -166,7 +175,7 @@ fn soldier_birth_registers_by_skin_prefix() {
 #[test]
 fn target_birth_registers_spark() {
     assert_eq!(TARGET_SKIN, "target");
-    let mut m = GraphwarEntityEffectManager::new();
+    let mut m = GraphwarEntityEffectManager::default();
     m.register_target(350);
     assert_eq!(m.death_effect_of(350), Some(EffectType::Spark));
 }
@@ -175,7 +184,7 @@ fn target_birth_registers_spark() {
 /// 其余名字原版直接 `b.ne` 跳出去、什么都不做。
 #[test]
 fn late_skin_only_rewrites_on_the_bot_prefix() {
-    let mut m = GraphwarEntityEffectManager::new();
+    let mut m = GraphwarEntityEffectManager::default();
     m.register_soldier(880, None);
     assert_eq!(m.death_effect_of(880), Some(EffectType::Death));
 

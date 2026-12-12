@@ -322,10 +322,7 @@ mod tests {
             }
             // These managers are still driven by the outer event loop.
             if matches!(slot["name"].as_str().unwrap(),
-                "GraphwarPlayerManager" | "GraphwarSoldierManager" | "GraphwarPlanePosManager"
-                | "GraphwarGameStateManager" | "GraphwarTargetManager" | "GraphwarEffectManager"
-                | "GraphwarGraphicsManager" | "GraphwarEntityEffectManager" | "GraphwarNameManager"
-                | "GraphwarColorManager" | "GraphwarRankManager"
+                "GraphwarPlayerManager" | "GraphwarSoldierManager" | "GraphwarGameStateManager"
             ) {
                 continue;
             }

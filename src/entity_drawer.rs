@@ -2099,7 +2099,7 @@ impl IControl for EntityDrawer {
             prep: BTreeMap::new(),
             // 位置表：原版从模块容器取回（`0x4b2b28`），本类自己持一份（见字段文档）。
             // 事件队列是原版 `new` 的第二个实参（`Rc<RefCell<GraphwarEventQueue>>`）。
-            pos_manager: GraphwarPlanePosManager::new(Rc::new(RefCell::new(
+            pos_manager: GraphwarPlanePosManager::with_queue(Rc::new(RefCell::new(
                 GraphwarEventQueue::new(),
             ))),
             // 门控 manager 一开始**拿不到**：原版由节点层 `get_module` 取回（见字段文档），

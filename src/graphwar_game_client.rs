@@ -1347,7 +1347,7 @@ pub(crate) fn register_game_modules(
 
     add!(Rc::new(RefCell::new(GraphwarPlayerManager::new()))); // 0x517ac7
     add!(Rc::new(RefCell::new(SoldierTable::new()))); // 0x517b03
-    add!(GraphwarPlanePosManager::new(queue.clone())); // 0x517b32
+    add!(GraphwarPlanePosManager::new(handler, queue.clone())); // 0x517b32
     let room = RoomState {
         room_name: String::new(),
         game_state: GameState::Connecting.as_str().to_string(),
@@ -1360,26 +1360,26 @@ pub(crate) fn register_game_modules(
         room, Vec::new(), Vec::new(), (0, 0),
     )))); // 0x517b71
     add!(GraphwarFunctionManager::new(queue.clone(), weak.clone())); // 0x517baa
-    add!(Rc::new(RefCell::new(GraphwarTargetManager::new()))); // 0x517be6
+    add!(GraphwarTargetManager::new(handler, queue.clone(), weak.clone())); // 0x517be6
     add!(GraphwarTeamManager::new(handler, queue.clone(), weak.clone())); // 0x517c22
     add!(GraphwarLifeManager::new(handler, queue.clone())); // 0x517c51
     add!(GraphwarObstacleManager::new(handler, queue.clone(), weak.clone())); // 0x517c8d
     add!(GraphwarTurnManager::new(handler, queue.clone(), weak.clone())); // 0x517cc9
-    add!(Rc::new(RefCell::new(GraphwarEffectManager::new()))); // 0x517d05
+    add!(GraphwarEffectManager::new(handler, queue.clone(), weak.clone())); // 0x517d05
     add!(GraphwarModeManager::new(handler, queue.clone(), weak.clone())); // 0x517d42
-    add!(Rc::new(RefCell::new(GraphwarGraphicsManager::new()))); // 0x517d7e
-    add!(Rc::new(RefCell::new(GraphwarEntityEffectManager::new()))); // 0x517dba
+    add!(GraphwarGraphicsManager::new(handler, queue.clone(), weak.clone())); // 0x517d7e
+    add!(GraphwarEntityEffectManager::new(handler, queue.clone(), weak.clone())); // 0x517dba
     add!(if enable_bot_workers {
         GraphwarComputerPlayerManager::new(handler, queue.clone(), weak.clone())
     } else {
         GraphwarComputerPlayerManager::with_worker(handler, queue.clone(), weak.clone(), None)
     }); // 0x517df6
     if record_history {
-        add!(FunctionHistoryRecorder::new(handler, queue.clone(), weak)); // 0x517e32
+        add!(FunctionHistoryRecorder::new(handler, queue.clone(), weak.clone())); // 0x517e32
     }
-    add!(Rc::new(RefCell::new(GraphwarNameManager::new()))); // 0x517e6e
-    add!(Rc::new(RefCell::new(GraphwarColorManager::new()))); // 0x517eaa
-    add!(Rc::new(RefCell::new(GraphwarRankManager::new()))); // 0x517ee6
+    add!(GraphwarNameManager::new(handler, queue.clone(), weak.clone())); // 0x517e6e
+    add!(GraphwarColorManager::new(handler, queue.clone(), weak.clone())); // 0x517eaa
+    add!(GraphwarRankManager::new(handler, queue.clone(), weak.clone())); // 0x517ee6
 }
 
 impl GraphwarGameClient {
@@ -2903,8 +2903,7 @@ pub mod live_runtime {
     };
     use crate::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
     use crate::graphwar_computer_player_manager::ComputerPlayers;
-    use crate::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
-    use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
+    use crate::graphwar_effect_manager::EffectType;
     use crate::graphwar_event::GraphwarEvent;
     use crate::graphwar_event_queue::QueuedEvent;
     use crate::graphwar_function_manager::GraphwarFunctionManager;
@@ -2915,7 +2914,7 @@ pub mod live_runtime {
     };
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
     use crate::graphwar_name_manager::GraphwarNameManager;
-    use crate::graphwar_plane_pos_manager::{GraphwarPlanePosManager, ENTITY_REMOVED_EVENT_TAG};
+    use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
     use crate::graphwar_player_manager::GraphwarPlayerManager;
     use crate::graphwar_rank_manager::GraphwarRankManager;
     use crate::graphwar_remote_event_handler::{
@@ -3723,13 +3722,6 @@ pub mod live_runtime {
         fn step_single_tick(&mut self) {
             self.client.tick();
             self.ticks_processed = self.ticks_processed.wrapping_add(1);
-            self.step_tick_managers(self.current_tick());
-        }
-
-        fn step_tick_managers(&mut self, now: u32) {
-            // 生命和障碍管理器已订阅 TickEvent，事件泵统一提交到期项。
-            let em = self.module::<GraphwarEffectManager>();
-            let _ = em.borrow_mut().tick(now);
         }
 
         pub fn dispatch_inbound_event(&mut self, ev: GraphwarEvent) {
@@ -3906,7 +3898,6 @@ pub mod live_runtime {
                 }
             }
 
-            let removed_tag = Event::EntityRemoved.wire_tag();
             for entity_id in removed_entities {
                 let _ = self
                     .module::<GraphwarPlayerManager>()
@@ -3914,34 +3905,6 @@ pub mod live_runtime {
                     .handle_entity_removed_event(entity_id);
                 let _ = self
                     .module::<SoldierTable>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(entity_id);
-                let _ = self
-                    .module::<GraphwarTargetManager>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(removed_tag, entity_id);
-                let _ = self
-                    .module::<GraphwarPlanePosManager>()
-                    .borrow()
-                    .handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, entity_id);
-                let _ = self
-                    .module::<GraphwarGraphicsManager>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(entity_id);
-                let _ = self
-                    .module::<GraphwarEntityEffectManager>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(removed_tag, entity_id);
-                let _ = self
-                    .module::<GraphwarNameManager>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(entity_id);
-                let _ = self
-                    .module::<GraphwarColorManager>()
-                    .borrow_mut()
-                    .handle_entity_removed_event(entity_id);
-                let _ = self
-                    .module::<GraphwarRankManager>()
                     .borrow_mut()
                     .handle_entity_removed_event(entity_id);
                 self.dead_since_tick.remove(&entity_id);

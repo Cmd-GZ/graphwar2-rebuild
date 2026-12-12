@@ -1409,13 +1409,11 @@ impl GraphwarLevelManager {
             let _ = teams.add_to_team(sid, GraphwarTeam::Team1);
             life.set_alive(sid, true, None);
             entity_effects.register_soldier(sid, None);
-            if let Some(effect) = entity_effects.get_entity_effect(sid) {
-                emit(QueuedEvent::EntityEffectInfo { entity_id: sid, effect_type: effect.name().into() });
-            }
+
             emitted.push(Event::SoldierInfo);
             emitted.push(Event::TeamInfo);
             emitted.push(Event::LifeInfo);
-            emitted.extend(entity_effects.take_outbox());
+            emitted.push(Event::EntityEffectInfo);
             human_soldier_ids.push(sid);
         }
 
@@ -1425,17 +1423,14 @@ impl GraphwarLevelManager {
             let tid = *next_entity_id;
             *next_entity_id = next_entity_id.wrapping_add(1);
             targets.add_target(tid);
-            emit(QueuedEvent::TargetInfo { target_id: tid });
             let _ = teams.add_to_team(tid, GraphwarTeam::Team2);
             life.set_alive(tid, true, None);
             entity_effects.register_target(tid);
-            if let Some(effect) = entity_effects.get_entity_effect(tid) {
-                emit(QueuedEvent::EntityEffectInfo { entity_id: tid, effect_type: effect.name().into() });
-            }
+
             emitted.push(Event::TargetInfo);
             emitted.push(Event::TeamInfo);
             emitted.push(Event::LifeInfo);
-            emitted.extend(entity_effects.take_outbox());
+            emitted.push(Event::EntityEffectInfo);
             target_ids.push(tid);
         }
         // C-04 三平台一致语义：仅 5 个启用关写入 true；原版每次新局新建 GSM，其余 16 关保留 false。
@@ -1469,13 +1464,11 @@ impl GraphwarLevelManager {
                 let _ = teams.add_to_team(sid, GraphwarTeam::Team2);
                 life.set_alive(sid, true, None);
                 entity_effects.register_soldier(sid, Some("bot_0"));
-                if let Some(effect) = entity_effects.get_entity_effect(sid) {
-                    emit(QueuedEvent::EntityEffectInfo { entity_id: sid, effect_type: effect.name().into() });
-                }
+
                 emitted.push(Event::SoldierInfo);
                 emitted.push(Event::TeamInfo);
                 emitted.push(Event::LifeInfo);
-                emitted.extend(entity_effects.take_outbox());
+                emitted.push(Event::EntityEffectInfo);
                 bot_soldier_ids.push(sid);
             }
             bot_player_id = Some(bpid);

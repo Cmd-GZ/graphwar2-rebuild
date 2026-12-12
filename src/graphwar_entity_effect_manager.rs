@@ -228,29 +228,81 @@ impl EntityEffectInfo {
     pub const TAG: u16 = ENTITY_EFFECT_INFO_TAG;
 }
 
-/// 实体特效管理器：一张 `HashMap<u32, EffectType>`。
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::weak_caller::WeakCaller;
+
+/// 〔观测〕Linux `0x478490`。头部三个指针和数据表共 72 B。
+#[repr(C)]
 #[derive(Debug, Default)]
 pub struct GraphwarEntityEffectManager {
+    self_weak: Weak<RefCell<Self>>,
+    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    container: Weak<RefCell<GraphwarModuleContainer>>,
     effects: HashMap<u32, EffectType>,
-    pub outbox: Vec<Event>,
-    pub subscribed: Vec<&'static str>,
 }
 
+const _: () = {
+    assert!(std::mem::size_of::<GraphwarEntityEffectManager>() == 72);
+    assert!(std::mem::offset_of!(GraphwarEntityEffectManager, effects) == 0x18);
+};
+
 impl GraphwarEntityEffectManager {
-    /// `new`（arm64 `0x3e9f40` / x86 `0x478490`，Location `:35:31`）。
-    pub fn new() -> Self {
-        Self {
-            effects: HashMap::new(),
-            outbox: Vec::new(),
-            subscribed: SUBSCRIPTIONS.to_vec(),
-        }
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                self_weak: weak.clone(),
+                event_queue,
+                container,
+                effects: Default::default(),
+            })
+        });
+        let replay = WeakCaller::new(Rc::downgrade(&manager));
+        let removed = replay.clone();
+        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0], move |_| {
+            replay.clone().call_0(|m| {
+                m.send_all_info_events();
+            });
+        }));
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[1], move |event| {
+                removed.clone().call(
+                    |m, event| {
+                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+                            panic!()
+                        };
+                        m.handle_entity_removed_event(ENTITY_REMOVED_TAG, entity_id)
+                            .unwrap();
+                    },
+                    event,
+                );
+            })
+        );
+        manager
+    }
+
+    fn emit(&self, entity_id: u32, effect_type: EffectType) {
+        self.event_queue
+            .borrow_mut()
+            .add_event(QueuedEvent::EntityEffectInfo {
+                entity_id,
+                effect_type: effect_type.name().to_owned(),
+            });
     }
 
     /// 登记一个实体的特效（原版符号 `GraphwarEntityEffectManager::set_entity_effect`）：
     /// 写表并广播 `EntityEffectInfo`（判别值 56）。
     pub fn set_entity_effect(&mut self, entity_id: u32, effect_type: EffectType) {
         self.effects.insert(entity_id, effect_type);
-        self.outbox.push(Event::EntityEffectInfo);
+        self.emit(entity_id, effect_type);
     }
 
     /// 历史兼容别名，等价于 [`Self::set_entity_effect`]（原版 `add_entity_effect` 旧称，
@@ -325,7 +377,7 @@ impl GraphwarEntityEffectManager {
     pub fn send_all_info_events(&mut self) -> Vec<EntityEffectInfo> {
         let mut out = Vec::with_capacity(self.effects.len());
         for (&entity_id, &effect_type) in self.effects.iter() {
-            self.outbox.push(Event::EntityEffectInfo);
+            self.emit(entity_id, effect_type);
             out.push(EntityEffectInfo {
                 entity_id,
                 effect_type,
@@ -351,14 +403,15 @@ impl GraphwarEntityEffectManager {
         self.send_all_info_events()
     }
 
-    /// 取走发件箱。
+    /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.outbox)
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue.borrow_mut().drain_tags()
     }
 
-    /// 发件箱里有几条。
+    /// 队列长度。
     pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
+        self.event_queue.borrow().len()
     }
 }
 
@@ -369,8 +422,14 @@ mod event_flow_tests {
     /// 订阅方向：`new`（`0x478490`）的两条 `subscribe`（`0x478515` / `0x478566`）。
     #[test]
     fn new_registers_the_two_observed_subscriptions() {
-        let m = GraphwarEntityEffectManager::new();
-        assert_eq!(m.subscribed, vec!["new_connection_event", "entity_removed_event"]);
+        let m = GraphwarEntityEffectManager::default();
+        let mut handler = GraphwarEventHandler::new();
+        let bound =
+            GraphwarEntityEffectManager::new(&mut handler, Default::default(), Default::default());
+        assert_eq!(std::rc::Rc::weak_count(&bound), 3);
+        assert_eq!(handler.subscriber_count("new_connection_event"), 1);
+        assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
+        assert_eq!(handler.subscribers().len(), 2);
         assert_eq!(m.outbox_len(), 0);
     }
 
@@ -380,11 +439,11 @@ mod event_flow_tests {
     /// `death_effect_of` 读回什么。
     #[test]
     fn registration_is_read_back_by_death_settlement() {
-        let mut m = GraphwarEntityEffectManager::new();
+        let mut m = GraphwarEntityEffectManager::default();
         m.register_soldier(9007, None); // 空皮肤 ⇒ DeathEffect
         assert_eq!(m.get(9007), Some(EffectType::Death));
         assert_eq!(m.death_effect_of(9007), Some(EffectType::Death));
-        assert_eq!(m.outbox.last(), Some(&Event::EntityEffectInfo));
+        assert_eq!(m.take_outbox(), vec![Event::EntityEffectInfo]);
         assert_eq!(Event::EntityEffectInfo.wire_tag(), 56);
         // 后到的 bot_ 皮肤会把登记改写成 AshEffect
         assert!(m.apply_skin_graphics(9007, "bot_2"));
@@ -393,16 +452,15 @@ mod event_flow_tests {
         assert_eq!(m.handle_entity_removed_event(13, 9007), Err(()));
         assert_eq!(m.handle_entity_removed_event(ENTITY_REMOVED_TAG, 9007), Ok(()));
         assert_eq!(m.death_effect_of(9007), None);
-        // 删表不发事件（两条 outbox 都是那两次 add_entity_effect 留下的）
-        assert_eq!(m.outbox.len(), 2);
-        let _ = m.take_outbox();
+        // 删表不发事件，只有第二次皮肤改写的消息
+        assert_eq!(m.take_outbox(), vec![Event::EntityEffectInfo]);
         assert_eq!(m.outbox_len(), 0);
     }
 
     /// `new_connection_event` = 整表重播（闭包 `0x4782f0`）。
     #[test]
     fn new_connection_replays_the_whole_table() {
-        let mut m = GraphwarEntityEffectManager::new();
+        let mut m = GraphwarEntityEffectManager::default();
         m.register_target(9008);
         let _ = m.take_outbox();
         let replayed = m.handle_new_connection_event();

@@ -387,53 +387,83 @@ impl ColorRng for SeqRng {
     }
 }
 
-/// `GraphwarColorManager` 的可判定状态。
-///
-/// # 事件流（任务 77 补，`wired` 的第二件；见模块文档 §8）
-///
-/// `new`（x86 `0x465620`）订阅 [`SUBSCRIPTIONS`] 那两条：
-/// `new_connection_event`@`0x4656a5` → 闭包槽 `0x957dc0`（`+0x20` = `0x465600`）→ `0x465460`；
-/// `entity_removed_event`@`0x4656f6` → 闭包槽 `0x957de8`（`+0x20` = `0x4655e0`）→ `0x465570`。
-/// 发方向两处都在 `add_event`（`0x9bac80`）上：`0x464fb6`（`add_team_color`）与 `0x465517`
-/// （整表重播），tag 都是 `0x8000_0000_0000_003d`(61)；
-/// `handle_entity_removed_event` 体内**零** `add_event`（只删表，颜色自动回池）。
-///
-/// 发件箱只记判别值（[`Event::ColorInfo`]），载荷仍由 [`ColorInfo`] 返回。
-#[derive(Debug, Clone, PartialEq, Eq)]
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::weak_caller::WeakCaller;
+
+/// 〔观测〕Linux `0x465620`。头部三个指针和数据表共 120 B。
+#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct GraphwarColorManager {
-    /// `HashMap<u32, GraphwarColor>`（`self + 0x18`）：当前"实体 → 颜色"。
-    pub used: std::collections::BTreeMap<u32, GraphwarColor>,
-    /// `HashMap<u8, Vec<GraphwarColor>>`（`self + 0x48`）：队号 → 6 色池。
-    pub pools: std::collections::BTreeMap<u8, Vec<GraphwarColor>>,
-    /// 订阅名（`new` 的两条 `subscribe`，顺序 = 调用序，`观测`）。
-    pub subscribed: Vec<&'static str>,
-    /// 发件箱（判别值；载荷见 [`ColorInfo`]）。
-    pub outbox: Vec<crate::events::Event>,
+    self_weak: Weak<RefCell<Self>>,
+    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    container: Weak<RefCell<GraphwarModuleContainer>>,
+    pub used: std::collections::HashMap<u32, GraphwarColor>,
+    pub pools: std::collections::HashMap<u8, Vec<GraphwarColor>>,
 }
+
+const _: () = {
+    assert!(std::mem::size_of::<GraphwarColorManager>() == 120);
+    assert!(std::mem::offset_of!(GraphwarColorManager, used) == 0x18);
+};
 
 impl Default for GraphwarColorManager {
     fn default() -> Self {
-        Self::new()
+        Self {
+            self_weak: Weak::new(),
+            event_queue: Rc::default(),
+            container: Weak::new(),
+            used: Default::default(),
+            pools: Self::init_team_colors(),
+        }
     }
 }
 
 impl GraphwarColorManager {
-    /// 新建：占用表空、两张队池来自 [`Self::init_team_colors`] + 订阅 [`SUBSCRIPTIONS`]。
-    ///
-    /// 原版 `new`（x86 `0x465620`）= 建盒（`0x524140`，`0x90` = 16+8+120）+ 两条订阅；
-    /// 两张 6 色表由 `0x465070`（`init_team_colors`）在建盒里建好。
-    pub fn new() -> Self {
-        Self {
+    pub fn new(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+    ) -> Rc<RefCell<Self>> {
+        let manager = Rc::new_cyclic(|weak| RefCell::new(Self {
+            self_weak: weak.clone(),
+            event_queue,
+            container,
             used: Default::default(),
             pools: Self::init_team_colors(),
-            subscribed: SUBSCRIPTIONS.iter().map(|s| s.name).collect(),
-            outbox: Vec::new(),
-        }
+        }));
+        let replay = WeakCaller::new(Rc::downgrade(&manager));
+        let removed = replay.clone();
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
+                replay.clone().call_0(|m| {
+                    m.send_all_info_events();
+                });
+            })
+        );
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+                removed.clone().call(
+                    |m, event| {
+                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+                            panic!()
+                        };
+                        m.handle_entity_removed_event(entity_id);
+                    },
+                    event,
+                );
+            })
+        );
+        manager
     }
 
     /// `init_team_colors`：两份固定字面量，键 `0`/`1`。
-    pub fn init_team_colors() -> std::collections::BTreeMap<u8, Vec<GraphwarColor>> {
-        let mut pools = std::collections::BTreeMap::new();
+    pub fn init_team_colors() -> std::collections::HashMap<u8, Vec<GraphwarColor>> {
+        let mut pools = std::collections::HashMap::new();
         pools.insert(TEAM1_KEY, TEAM1_COLORS.to_vec());
         pools.insert(TEAM2_KEY, TEAM2_COLORS.to_vec());
         pools
@@ -488,12 +518,23 @@ impl GraphwarColorManager {
         )
     }
 
+    fn emit(&self, entity_id: u32, color: GraphwarColor) {
+        self.event_queue
+            .borrow_mut()
+            .add_event(QueuedEvent::ColorInfo {
+                entity_id,
+                r: color.r,
+                g: color.g,
+                b: color.b,
+            });
+    }
+
     /// `set_color(entity_id, color)`：发 (61) + 写占用表（不查池子、不判重）。
     ///
     /// 逐位：**先发后写**（`add_event` 在 `0x464fb6`，`insert` 在它之后；`set_color`
     /// 内联进 `0x3e2830` 时同序）。本实现同样先 push 再 insert。
     pub fn set_color(&mut self, entity_id: u32, color: GraphwarColor) -> ColorInfo {
-        self.outbox.push(crate::events::Event::ColorInfo);
+        self.emit(entity_id, color);
         self.used.insert(entity_id, color);
         ColorInfo { entity_id, color }
     }
@@ -502,18 +543,18 @@ impl GraphwarColorManager {
     pub fn send_all_info_events(&self) -> Vec<ColorInfo> {
         self.used
             .iter()
-            .map(|(entity_id, color)| ColorInfo { entity_id: *entity_id, color: *color })
+            .map(|(&entity_id, &color)| {
+                self.emit(entity_id, color);
+                ColorInfo { entity_id, color }
+            })
             .collect()
     }
 
     /// `new_connection_event` 的处理（闭包槽 `0x957dc0` → `0x465600` → `0x465460`）：整表重播。
     ///
-    /// 原版每遍历到一行就 `add_event` 一条 (61)（`0x465501`/`0x465517`）；本实现把同样条数
-    /// 记进发件箱并返回载荷。
+    /// 每行发一条 61，见 `0x465501`/`0x465517`。
     pub fn handle_new_connection_event(&mut self) -> Vec<ColorInfo> {
-        let events = self.send_all_info_events();
-        self.outbox.extend(events.iter().map(|_| crate::events::Event::ColorInfo));
-        events
+        self.send_all_info_events()
     }
 
     /// `handle_entity_removed_event`（`0x465570`）：删一条（颜色自动回池），返回是否删到了。
@@ -523,14 +564,15 @@ impl GraphwarColorManager {
         self.used.remove(&entity_id).is_some()
     }
 
-    /// 取走发件箱（与原版 `GraphwarEventQueue` 的"取空"同口径）。
+    /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<crate::events::Event> {
-        std::mem::take(&mut self.outbox)
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue.borrow_mut().drain_tags()
     }
 
-    /// 发件箱里有几条。
+    /// 队列长度。
     pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
+        self.event_queue.borrow().len()
     }
 
     /// 查某实体当前颜色。
@@ -603,14 +645,18 @@ mod inline_tests {
     /// 订阅：两条，名字/长度/处理器与 `0x4656a5` / `0x4656f6` 那两条一致。
     #[test]
     fn new_subscribes_the_two_events() {
-        let m = GraphwarColorManager::new();
-        assert_eq!(m.subscribed, vec!["new_connection_event", "entity_removed_event"]);
-        assert_eq!(m.subscribed.len(), SUBSCRIPTIONS.len());
+        let m = GraphwarColorManager::default();
+        let mut handler = GraphwarEventHandler::new();
+        let bound = GraphwarColorManager::new(&mut handler, Default::default(), Default::default());
+        assert_eq!(std::rc::Rc::weak_count(&bound), 3);
+        assert_eq!(handler.subscriber_count("new_connection_event"), 1);
+        assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
+        assert_eq!(handler.subscribers().len(), 2);
         assert_eq!(SUBSCRIPTIONS[0].tag, 5);
         assert_eq!(SUBSCRIPTIONS[1].tag, 14);
         assert_eq!(SUBSCRIPTIONS[0].handler, "send_all_info_events");
         assert_eq!(SUBSCRIPTIONS[1].handler, "handle_entity_removed_event");
-        assert!(m.outbox.is_empty());
+        assert!(m.outbox_len() == 0);
         assert_eq!(m.used.len(), 0);
     }
 
@@ -619,7 +665,7 @@ mod inline_tests {
     #[test]
     fn outbox_tracks_the_two_emitters() {
         let mut rng = SeqRng::new(vec![0], vec![]);
-        let mut m = GraphwarColorManager::new();
+        let mut m = GraphwarColorManager::default();
         m.set_color(1, GraphwarColor::new(1, 2, 3));
         assert_eq!(m.outbox_len(), 1);
         assert_eq!(m.take_outbox(), vec![crate::events::Event::ColorInfo]);
@@ -630,10 +676,10 @@ mod inline_tests {
         // 整表重播：两行 ⇒ 两条
         let replayed = m.handle_new_connection_event();
         assert_eq!(replayed.len(), 2);
-        assert_eq!(m.outbox.len(), 3);
+        assert_eq!(m.outbox_len(), 3);
         // 删一条不发事件
         assert!(m.handle_entity_removed_event(2));
-        assert_eq!(m.outbox.len(), 3, "0x465570 体内零 add_event");
+        assert_eq!(m.outbox_len(), 3, "0x465570 体内零 add_event");
         assert!(m.color_of(2).is_none(), "删掉之后颜色回到池子");
     }
 }

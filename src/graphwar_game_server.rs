@@ -1648,21 +1648,11 @@ fn fanout_server_entity_removed(
     current_tick: u32,
     player_manager: &Rc<RefCell<GraphwarPlayerManager>>,
     soldier_manager: &Rc<RefCell<crate::graphwar_soldier_manager::SoldierTable>>,
-    target_manager: &Rc<RefCell<crate::graphwar_target_manager::GraphwarTargetManager>>,
     plane_pos_manager: &Rc<RefCell<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>>,
     life_manager: &Rc<RefCell<crate::graphwar_life_manager::LifeState>>,
-    graphics_manager: &Rc<RefCell<crate::graphwar_graphics_manager::GraphwarGraphicsManager>>,
-    entity_effect_manager: &Rc<
-        RefCell<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>,
-    >,
-    name_manager: &Rc<RefCell<crate::graphwar_name_manager::GraphwarNameManager>>,
-    color_manager: &Rc<RefCell<crate::graphwar_color_manager::GraphwarColorManager>>,
-    rank_manager: &Rc<RefCell<crate::graphwar_rank_manager::GraphwarRankManager>>,
     event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
 ) -> bool {
-    use crate::events::Event;
     use crate::graphwar_event_queue::QueuedEvent;
-    use crate::graphwar_plane_pos_manager::ENTITY_REMOVED_EVENT_TAG;
 
     // 被移除的玩家已从生命与队伍表删除。士兵级联消息尚未发布，
     // 此时能用士兵的生命和当前位置产生 tag 44，并检查 pending_fire。
@@ -1686,44 +1676,10 @@ fn fanout_server_entity_removed(
         let _ = gsm.take_outbox();
         plan
     };
-    for eff in &gsm_plan.death_effects {
-        event_queue
-            .borrow_mut()
-            .add_payload_event(QueuedEvent::EffectInfo {
-                effect_id: eff.effect_id,
-                pos_x: eff.pos_x,
-                pos_y: eff.pos_y,
-                effect_type: eff.effect_type.name().to_string(),
-                start_tick: eff.start_tick,
-            });
-    }
-
-    let removed_tag = Event::EntityRemoved.wire_tag();
     let _ = player_manager
         .borrow_mut()
         .handle_entity_removed_event(entity_id);
     let cascaded = soldier_manager.borrow_mut().handle_entity_removed_event(entity_id);
-    let _ = target_manager
-        .borrow_mut()
-        .handle_entity_removed_event(removed_tag, entity_id);
-    let _ = plane_pos_manager
-        .borrow()
-        .handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, entity_id);
-    let _ = graphics_manager
-        .borrow_mut()
-        .handle_entity_removed_event(entity_id);
-    let _ = entity_effect_manager
-        .borrow_mut()
-        .handle_entity_removed_event(removed_tag, entity_id);
-    let _ = name_manager
-        .borrow_mut()
-        .handle_entity_removed_event(entity_id);
-    let _ = color_manager
-        .borrow_mut()
-        .handle_entity_removed_event(entity_id);
-    let _ = rank_manager
-        .borrow_mut()
-        .handle_entity_removed_event(entity_id);
     for event in cascaded {
         if let crate::graphwar_soldier_manager::SoldierEvent::EntityRemoved { entity_id } = event {
             event_queue.borrow_mut().add_payload_event(QueuedEvent::EntityRemoved { entity_id });
@@ -2097,11 +2053,20 @@ fn game_server_thread_inner(
     let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     let weak_modules = Rc::downgrade(&modules);
 
+    let mut server_data = GameServerData::with_queue(
+        Rc::clone(&modules),
+        Arc::clone(&channels.room_state),
+        Arc::clone(&channels.room_info),
+        Rc::clone(&event_queue),
+    );
+    let tick_handler = GraphwarTickHandler::new(&mut server_data.event_handler, Rc::clone(&event_queue));
     let ban_list = Rc::new(RefCell::new(GraphwarBanList::new()));
     let server_conn_handler = Rc::new(RefCell::new(GraphwarServerConnectionHandler::default()));
     let player_manager = Rc::new(RefCell::new(GraphwarPlayerManager::new()));
     let soldier_manager = Rc::new(RefCell::new(SoldierTable::new()));
-    let plane_pos_manager = GraphwarPlanePosManager::new(Rc::clone(&event_queue));
+    let plane_pos_manager = GraphwarPlanePosManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue),
+    );
     let initial_room = RoomState {
         room_name: config.room_name.clone(),
         game_state: "Setup".into(),
@@ -2118,14 +2083,9 @@ fn game_server_thread_inner(
     )));
     let function_manager =
         GraphwarFunctionManager::new(Rc::clone(&event_queue), weak_modules.clone());
-    let target_manager = Rc::new(RefCell::new(GraphwarTargetManager::new()));
-    let mut server_data = GameServerData::with_queue(
-        Rc::clone(&modules),
-        Arc::clone(&channels.room_state),
-        Arc::clone(&channels.room_info),
-        Rc::clone(&event_queue),
+    let target_manager = GraphwarTargetManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
     );
-    let tick_handler = GraphwarTickHandler::new(&mut server_data.event_handler, Rc::clone(&event_queue));
     let team_manager = GraphwarTeamManager::new(
         &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
     );
@@ -2137,15 +2097,27 @@ fn game_server_thread_inner(
     let turn_manager = TurnManager::new(
         &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
     );
-    let effect_manager = Rc::new(RefCell::new(GraphwarEffectManager::new()));
+    let effect_manager = GraphwarEffectManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
+    );
     let mode_manager = GraphwarModeManager::new(
         &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
     );
-    let graphics_manager = Rc::new(RefCell::new(GraphwarGraphicsManager::new()));
-    let entity_effect_manager = Rc::new(RefCell::new(GraphwarEntityEffectManager::new()));
-    let name_manager = Rc::new(RefCell::new(GraphwarNameManager::new()));
-    let color_manager = Rc::new(RefCell::new(GraphwarColorManager::new()));
-    let rank_manager = Rc::new(RefCell::new(GraphwarRankManager::new()));
+    let graphics_manager = GraphwarGraphicsManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
+    );
+    let entity_effect_manager = GraphwarEntityEffectManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
+    );
+    let name_manager = GraphwarNameManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
+    );
+    let color_manager = GraphwarColorManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
+    );
+    let rank_manager = GraphwarRankManager::new(
+        &mut server_data.event_handler, Rc::clone(&event_queue), weak_modules.clone(),
+    );
 
     {
         let mut container = modules.borrow_mut();
@@ -2291,14 +2263,8 @@ fn game_server_thread_inner(
                     current_tick,
                     &player_manager,
                     &soldier_manager,
-                    &target_manager,
                     &plane_pos_manager,
                     &life_manager,
-                    &graphics_manager,
-                    &entity_effect_manager,
-                    &name_manager,
-                    &color_manager,
-                    &rank_manager,
                     &event_queue,
                 );
                 if auto_fire {
@@ -2523,8 +2489,6 @@ fn game_server_thread_inner(
                 &mut current_obstacles,
                 &mut bot_records,
             );
-
-            let _ = effect_manager.borrow_mut().tick(current_tick);
 
             let end_of_turn_opt = turn_manager.borrow().server_deadline();
             let step = game_state_manager.borrow_mut().handle_tick_segments(
@@ -2842,43 +2806,17 @@ fn handle_server_control_command(
         );
         if let Some(done) = exec {
             // 为人类与（若为对战关）机器人分配队伍颜色
-            let human_color =
-                color_manager
-                    .borrow_mut()
-                    .add_team_color(done.human_player_id, 0, color_rng);
-            let _ = color_manager.borrow_mut().take_outbox();
-            let bot_color = done.bot_player_id.map(|bpid| {
-                let c = color_manager.borrow_mut().add_team_color(bpid, 1, color_rng);
-                let _ = color_manager.borrow_mut().take_outbox();
-                (bpid, c)
-            });
+            color_manager.borrow_mut().add_team_color(done.human_player_id, 0, color_rng);
+            if let Some(bot) = done.bot_player_id {
+                color_manager.borrow_mut().add_team_color(bot, 1, color_rng);
+            }
 
-            // 关卡地形与实体布阵（优先满足可达性检查，同时带重试上限以防死循环）
             let mut all_soldiers: Vec<u32> = done.human_soldier_ids.clone();
             all_soldiers.extend_from_slice(&done.bot_soldier_ids);
             all_soldiers.sort_unstable();
             let mut all_targets: Vec<u32> = done.target_ids.clone();
             all_targets.sort_unstable();
 
-            {
-                let mut q = event_queue.borrow_mut();
-                q.add_payload_event(QueuedEvent::ColorInfo {
-                    entity_id: done.human_player_id,
-                    r: human_color.color.r,
-                    g: human_color.color.g,
-                    b: human_color.color.b,
-                });
-                if let Some((entity_id, c)) = bot_color {
-                    q.add_payload_event(QueuedEvent::ColorInfo {
-                        entity_id,
-                        r: c.color.r,
-                        g: c.color.g,
-                        b: c.color.b,
-                    });
-                }
-            }
-
-            // 关卡生成器会在同一队列里保留上述初始化事件，然后追加地形和位置。
             let mut attempts: u32 = 0;
             {
                 let generator = GraphwarLevelGenerator {

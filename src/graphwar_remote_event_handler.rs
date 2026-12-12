@@ -2003,12 +2003,7 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
 
     fn target_add(&mut self, target_id: u32) {
         let tm = self.get_module::<crate::graphwar_target_manager::GraphwarTargetManager>();
-        {
-            let mut m = tm.borrow_mut();
-            m.add_target(target_id);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::TargetInfo { target_id });
+        tm.borrow_mut().add_target(target_id);
     }
 
     fn team_add(&mut self, entity_id: u32, team: GraphwarTeam) {
@@ -2121,18 +2116,7 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
         start_tick: u32,
     ) {
         let em = self.get_module::<crate::graphwar_effect_manager::GraphwarEffectManager>();
-        {
-            let mut m = em.borrow_mut();
-            m.add_effect(effect_id, pos, effect_type, start_tick);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::EffectInfo {
-            effect_id,
-            pos_x: pos.0,
-            pos_y: pos.1,
-            effect_type: effect_type.name().to_string(),
-            start_tick,
-        });
+        em.borrow_mut().add_effect(effect_id, pos, effect_type, start_tick);
     }
 
     fn mode_set_axis(&mut self, mode: AxisMode) {
@@ -2158,99 +2142,40 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
 
     fn graphics_set_skin(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        {
-            let mut m = gm.borrow_mut();
-            let _ = m.set_skin_graphics(entity_id, &graphics_str);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::SkinGraphicsInfo {
-            entity_id,
-            graphics_str,
-        });
+        gm.borrow_mut().set_skin_graphics(entity_id, &graphics_str);
     }
 
     fn graphics_set_face(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        {
-            let mut m = gm.borrow_mut();
-            let _ = m.set_face_graphics(entity_id, &graphics_str);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::FaceGraphicsInfo {
-            entity_id,
-            graphics_str,
-        });
+        gm.borrow_mut().set_face_graphics(entity_id, &graphics_str);
     }
 
     fn graphics_set_hat(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        {
-            let mut m = gm.borrow_mut();
-            let _ = m.set_hat_graphics(entity_id, &graphics_str);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::HatGraphicsInfo {
-            entity_id,
-            graphics_str,
-        });
+        gm.borrow_mut().set_hat_graphics(entity_id, &graphics_str);
     }
 
     fn entity_effect_set(&mut self, entity_id: u32, effect_type: EffectType) {
         let eem =
             self.get_module::<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>();
-        {
-            let mut m = eem.borrow_mut();
-            m.set_entity_effect(entity_id, effect_type);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::EntityEffectInfo {
-            entity_id,
-            effect_type: effect_type.name().to_string(),
-        });
+        eem.borrow_mut().set_entity_effect(entity_id, effect_type);
     }
 
     fn name_set(&mut self, entity_id: u32, name: String) {
         let nm = self.get_module::<crate::graphwar_name_manager::GraphwarNameManager>();
-        {
-            let mut m = nm.borrow_mut();
-            let _ = m.set_name(entity_id, &name);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::NameInfo { entity_id, name });
+        nm.borrow_mut().set_name(entity_id, &name);
     }
 
     fn color_set(&mut self, entity_id: u32, color: GraphwarColor) {
         let cm = self.get_module::<crate::graphwar_color_manager::GraphwarColorManager>();
-        {
-            let mut m = cm.borrow_mut();
-            let _ = m.set_color(entity_id, color);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::ColorInfo {
-            entity_id,
-            r: color.r,
-            g: color.g,
-            b: color.b,
-        });
+        cm.borrow_mut().set_color(entity_id, color);
     }
 
     fn rank_set(&mut self, entity_id: u32, rank: Option<u32>) {
         use crate::graphwar_rank_manager::{GraphwarRankManager, SET_RANK_INSERT};
 
         let rm = self.get_module::<GraphwarRankManager>();
-        {
-            let mut m = rm.borrow_mut();
-            match rank {
-                Some(r) => {
-                    let _ = m.set_rank(entity_id, SET_RANK_INSERT, r);
-                }
-                None => {
-                    let _ = m.set_rank(entity_id, 0, 0);
-                }
-            }
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::RankInfo { entity_id, rank });
+        rm.borrow_mut().set_rank(entity_id, if rank.is_some() { SET_RANK_INSERT } else { 0 }, rank.unwrap_or(0));
     }
 }
 
@@ -2941,16 +2866,9 @@ impl ModuleContainerClientRemoteHost {
             let mut e = eem.borrow_mut();
             for item in &out {
                 e.set_entity_effect(item.entity_id, item.effect_type);
-                let _ = e.take_outbox();
             }
             out
         };
-        for item in &emitted {
-            self.emit(crate::graphwar_event_queue::QueuedEvent::EntityEffectInfo {
-                entity_id: item.entity_id,
-                effect_type: item.effect_type.name().to_string(),
-            });
-        }
         emitted
     }
 
@@ -3091,8 +3009,8 @@ impl ModuleContainerClientRemoteHost {
         }
         self.event_queue.borrow_mut().send_buffer();
 
-        if let Some(ref exec) = plan.executed_immediately {
-            self.emit_execute_results_plan(exec);
+        if plan.executed_immediately.is_some() {
+            self.emit_executing_results();
         } else {
             self.emit(QueuedEvent::GameStateInfo {
                 game_state: GameState::SynchronizingResults.as_str().to_string(),
@@ -3139,26 +3057,12 @@ impl ModuleContainerClientRemoteHost {
             let _ = g.take_outbox();
             plan
         };
-        self.emit_execute_results_plan(&plan);
+        self.emit_executing_results();
         plan
     }
 
-    fn emit_execute_results_plan(
-        &self,
-        plan: &crate::graphwar_game_state_manager::ExecuteResultsPlan,
-    ) {
+    fn emit_executing_results(&self) {
         use crate::graphwar_event_queue::QueuedEvent;
-
-        for eff in &plan.effects {
-            self.emit(QueuedEvent::EffectInfo {
-                effect_id: eff.effect_id,
-                pos_x: eff.pos_x,
-                pos_y: eff.pos_y,
-                effect_type: eff.effect_type.name().to_string(),
-                start_tick: eff.start_tick,
-            });
-        }
-        // 障碍、生命管理器已直接发布 QueueDestroyObstacle 和 LifeQueuedDeath。
         self.emit(QueuedEvent::GameStateInfo {
             game_state: GameState::ExecutingResults.as_str().to_string(),
         });
@@ -3226,7 +3130,6 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
     }
 
     fn gsm_request_new_player(&mut self, connection_id: u32) -> Option<u32> {
-        use crate::graphwar_event_queue::QueuedEvent;
 
         self.pending_new_player_requests.push(connection_id);
         let state = self.gsm_get_state();
@@ -3252,21 +3155,12 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
             );
             let _ = g.take_outbox();
             let _ = p.take_outbox();
-            let _ = c.take_outbox();
             plan
         };
-        let plan = plan?;
-        self.emit(QueuedEvent::ColorInfo {
-            entity_id: plan.player_id,
-            r: plan.color.color.r,
-            g: plan.color.color.g,
-            b: plan.color.color.b,
-        });
-        Some(plan.player_id)
+        plan.map(|plan| plan.player_id)
     }
 
     fn gsm_add_soldier_to_player(&mut self, player_id: u32) {
-        use crate::graphwar_event_queue::QueuedEvent;
 
         self.pending_add_soldier_requests.push(player_id);
         let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
@@ -3275,13 +3169,13 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
         let eem =
             self.get_module::<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>();
-        let plan = {
+        {
             let mut g = gsm.borrow_mut();
             let mut s = sm.borrow_mut();
             let mut t = tm.borrow_mut();
             let mut gr = gm.borrow_mut();
             let mut ee = eem.borrow_mut();
-            let plan = g.add_soldier_to_player(
+            g.add_soldier_to_player(
                 &mut self.gsm_bits,
                 &mut s,
                 &mut t,
@@ -3291,35 +3185,7 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
             );
             let _ = g.take_outbox();
             let _ = s.take_outbox();
-            let _ = gr.take_outbox();
-            let _ = ee.take_outbox();
-            plan
-        };
-        let Some(plan) = plan else {
-            return;
-        };
-        if let Some(skin) = plan.skin {
-            self.emit(QueuedEvent::SkinGraphicsInfo {
-                entity_id: plan.soldier_id,
-                graphics_str: skin,
-            });
         }
-        if let Some(face) = plan.face {
-            self.emit(QueuedEvent::FaceGraphicsInfo {
-                entity_id: plan.soldier_id,
-                graphics_str: face,
-            });
-        }
-        if let Some(hat) = plan.hat {
-            self.emit(QueuedEvent::HatGraphicsInfo {
-                entity_id: plan.soldier_id,
-                graphics_str: hat,
-            });
-        }
-        self.emit(QueuedEvent::EntityEffectInfo {
-            entity_id: plan.soldier_id,
-            effect_type: plan.entity_effect.name().to_string(),
-        });
     }
 
     fn gsm_request_change_team(&mut self, player_id: u32) {
@@ -3332,7 +3198,6 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let mut c = cm.borrow_mut();
         g.request_change_team(state, &mut tm.borrow_mut(), &mut c, &sm.borrow(), player_id, &mut self.color_rng);
         let _ = g.take_outbox();
-        let _ = c.take_outbox();
     }
 
     fn gsm_request_remove_player(&mut self, player_id: u32) {
@@ -3513,70 +3378,29 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
 
     fn graphics_set_skin(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        {
-            let mut m = gm.borrow_mut();
-            let _ = m.set_skin_graphics(entity_id, &graphics_str);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::SkinGraphicsInfo {
-            entity_id,
-            graphics_str,
-        });
+        gm.borrow_mut().set_skin_graphics(entity_id, &graphics_str);
     }
 
     fn graphics_set_face(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        {
-            let mut m = gm.borrow_mut();
-            let _ = m.set_face_graphics(entity_id, &graphics_str);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::FaceGraphicsInfo {
-            entity_id,
-            graphics_str,
-        });
+        gm.borrow_mut().set_face_graphics(entity_id, &graphics_str);
     }
 
     fn graphics_set_hat(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        {
-            let mut m = gm.borrow_mut();
-            let _ = m.set_hat_graphics(entity_id, &graphics_str);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::HatGraphicsInfo {
-            entity_id,
-            graphics_str,
-        });
+        gm.borrow_mut().set_hat_graphics(entity_id, &graphics_str);
     }
 
     fn name_set(&mut self, entity_id: u32, name: String) {
         let nm = self.get_module::<crate::graphwar_name_manager::GraphwarNameManager>();
-        {
-            let mut m = nm.borrow_mut();
-            let _ = m.set_name(entity_id, &name);
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::NameInfo { entity_id, name });
+        nm.borrow_mut().set_name(entity_id, &name);
     }
 
     fn rank_set(&mut self, entity_id: u32, rank: Option<u32>) {
         use crate::graphwar_rank_manager::{GraphwarRankManager, SET_RANK_INSERT};
 
         let rm = self.get_module::<GraphwarRankManager>();
-        {
-            let mut m = rm.borrow_mut();
-            match rank {
-                Some(r) => {
-                    let _ = m.set_rank(entity_id, SET_RANK_INSERT, r);
-                }
-                None => {
-                    let _ = m.set_rank(entity_id, 0, 0);
-                }
-            }
-            let _ = m.take_outbox();
-        }
-        self.emit(crate::graphwar_event_queue::QueuedEvent::RankInfo { entity_id, rank });
+        rm.borrow_mut().set_rank(entity_id, if rank.is_some() { SET_RANK_INSERT } else { 0 }, rank.unwrap_or(0));
     }
 }
 

@@ -95,7 +95,7 @@ fn three_maps_are_thirty_bytes_apart() {
 /// 三个 setter 各写自己的表、各发自己的事件。
 #[test]
 fn setters_write_their_own_table() {
-    let mut g = GraphwarGraphicsManager::new();
+    let mut g = GraphwarGraphicsManager::default();
 
     let e = g.set_skin_graphics(7, "skin_3");
     assert_eq!((e.kind, e.player_id, e.name.as_str()), (GraphicsKind::Skin, 7, "skin_3"));
@@ -120,7 +120,7 @@ fn setters_write_their_own_table() {
 /// 同名玩家被覆盖（`map.insert` 语义，不是 append）。
 #[test]
 fn set_overwrites() {
-    let mut g = GraphwarGraphicsManager::new();
+    let mut g = GraphwarGraphicsManager::default();
     g.set_skin_graphics(1, "a");
     g.set_skin_graphics(1, "b");
     assert_eq!(g.skins.len(), 1);
@@ -130,7 +130,7 @@ fn set_overwrites() {
 /// `send_all_info_events`：皮肤 → 脸 → 帽子，每条一个事件，`flag` 无关。
 #[test]
 fn send_all_replays_skin_face_hat() {
-    let mut g = GraphwarGraphicsManager::new();
+    let mut g = GraphwarGraphicsManager::default();
     g.set_skin_graphics(1, "s1");
     g.set_skin_graphics(2, "s2");
     g.set_face_graphics(1, "f1");
@@ -159,7 +159,7 @@ fn send_all_replays_skin_face_hat() {
 /// `handle_entity_removed_event`：三张表各删一次。
 #[test]
 fn entity_removed_clears_all_three() {
-    let mut g = GraphwarGraphicsManager::new();
+    let mut g = GraphwarGraphicsManager::default();
     g.set_skin_graphics(9, "s");
     g.set_face_graphics(9, "f");
     g.set_hat_graphics(9, "h");

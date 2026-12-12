@@ -68,7 +68,7 @@ fn name_info_is_string_then_player() {
 /// `set_name(player_id, &name)`：写表（旧值释放），再发一条 (60)。
 #[test]
 fn set_name_writes_the_table() {
-    let mut m = GraphwarNameManager::new();
+    let mut m = GraphwarNameManager::default();
     let e = m.set_name(42, "Ann");
     assert_eq!((e.name.as_str(), e.player_id), ("Ann", 42));
     assert_eq!(m.name_of(42), Some("Ann"));
@@ -84,14 +84,15 @@ fn set_name_writes_the_table() {
 /// 广播是"整表逐条"，且删实体会让广播少一条。
 #[test]
 fn send_all_covers_every_entry() {
-    let mut m = GraphwarNameManager::new();
+    let mut m = GraphwarNameManager::default();
     m.set_name(1, "a");
     m.set_name(2, "b");
     m.set_name(3, "c");
     let all = m.send_all_info_events();
     assert_eq!(all.len(), 3);
     assert!(all.iter().all(|e| e.player_id != 0));
-    let ids: Vec<u32> = all.iter().map(|e| e.player_id).collect();
+    let mut ids: Vec<u32> = all.iter().map(|e| e.player_id).collect();
+    ids.sort_unstable();
     assert_eq!(ids, vec![1, 2, 3]);
 
     assert!(m.handle_entity_removed_event(2));
