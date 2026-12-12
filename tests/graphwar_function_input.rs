@@ -63,10 +63,10 @@ fn seventeen_functions_split_thirteen_anchored_plus_four() {
     ] {
         assert_eq!(fi::function_at(a).unwrap().grade, fi::Grade::Observed);
     }
-    // gui_input 的地址归属是推断（无 Location 锚）
+    // gui_input 无 Location 锚，注册名和 trampoline 的重定位均已复核。
     assert_eq!(
         fi::function_at(fi::FN_GUI_INPUT).unwrap().grade,
-        fi::Grade::Inferred
+        fi::Grade::Observed
     );
 }
 
@@ -95,12 +95,9 @@ fn the_only_text_transform_is_removing_ascii_spaces() {
 #[test]
 fn ascii_keys_are_delegated() {
     for c in "0123456789()+-*/^xy'ne ".chars() {
-        if c == '^' {
-            continue; // '^' 单独判，见下一条
-        }
         assert_eq!(
-            fi::classify_key(c, true),
-            fi::KeyAction::Delegated,
+            fi::gui_input_key_action(true, false, 94, c as u32),
+            None,
             "{c:?} 不应被输入框接管"
         );
     }
@@ -123,7 +120,7 @@ fn the_28_composed_folds_are_exact() {
     assert_eq!(fi::fold_composed('³'), Some('3'));
     assert_eq!(fi::fold_composed('¹'), Some('1'));
     assert_eq!(fi::fold_composed('·'), Some('.'));
-    // 表外的重音字符不折（原版只为这 28 个写了分支）
+    // 负控取未命中的重音字符
     for c in ['é', 'à', 'ü', 'ñ', 'ç'] {
         assert_eq!(fi::fold_composed(c), None, "{c:?}");
     }
@@ -133,20 +130,17 @@ fn the_28_composed_folds_are_exact() {
     }
 }
 
-/// 判据 6：`'^'` 走单独分支，且带一个**未知**的附加条件。
-///
-/// 真值：`0x4feeeb`–`0x4fef06` 三次引擎属性读取之后才 `je 0x4fef7a` 插入 `"^"`
-/// （字面量 `0x1c4341`，长度 1）。条件语义未知 ⇒ 用参数显式暴露。
+/// 判据 6。0x4feed8 取 key_label，0x4feefe 取 unicode。后者需为零。
 #[test]
-fn caret_key_is_a_separate_branch_with_an_unknown_condition() {
+fn dead_key_requires_a_caret_label_and_zero_unicode() {
     assert_eq!(fi::CARET_CHAR, '^');
-    assert_eq!(fi::classify_key('^', true), fi::KeyAction::Insert('^'));
-    assert_eq!(fi::classify_key('^', false), fi::KeyAction::Delegated);
-    // '^' 不是表项
-    assert!(fi::COMPOSED_FOLDS.iter().all(|(c, _)| *c != '^'));
+    assert_eq!(fi::gui_input_key_action(true, false, 94, 0).as_deref(), Some("^"));
+    assert_eq!(fi::gui_input_key_action(true, false, 94, 94), None);
+    assert_eq!(fi::gui_input_key_action(true, false, 65, 0), None);
+    assert_eq!(fi::function_at(fi::FN_GUI_INPUT).unwrap().span, 0x4ff3d1 - 0x4fedc0);
 }
 
-/// 判据 7：插入 = `format!("{}", ch)` + `call("force_update_cb")`。
+/// 判据 7。折叠后插入 `format!("^{ch}")`，延迟刷新。
 ///
 /// 真值：所有折叠分支汇合到 `0x4ff1e1`（`mov %eax,0x44(%rsp)` → `format!` →
 /// `0x4ff227 call 0x4f4320`），`0x4f4320` 内 `0x4f4398` 取 `"force_update_cb"`
@@ -158,10 +152,10 @@ fn insertion_refreshes_via_force_update_cb() {
     assert_eq!(fi::REFRESH_PREFIX, "force_update");
     assert_eq!(fi::REFRESH_PREFIX.len(), 12);
     assert_eq!(
-        fi::intent_for_key('â', true),
-        fi::InputIntent::InsertAndRefresh("a".to_string())
+        fi::gui_input_key_action(true, false, 65, 0xe2),
+        Some("^a".to_string())
     );
-    assert_eq!(fi::intent_for_key('!', true), fi::InputIntent::Delegate);
+    assert_eq!(fi::gui_input_key_action(true, false, 65, 33), None);
 }
 
 /// 判据 8：原生回调只收 fire，额外 GDScript 信号单独保留原文。
@@ -245,7 +239,7 @@ fn four_exports_and_three_virtuals() {
 /// 判据 12：未知项必须写成未知（防止后人把推断当结论）。
 #[test]
 fn unknowns_are_declared() {
-    assert_eq!(fi::UNKNOWNS.len(), 3);
+    assert_eq!(fi::UNKNOWNS.len(), 2);
     for u in fi::UNKNOWNS.iter() {
         assert!(u.contains("未知") || u.contains("没有") || u.contains("未"));
     }

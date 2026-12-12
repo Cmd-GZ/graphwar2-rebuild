@@ -409,6 +409,7 @@ impl EntityDrawerHost for RecordingEntityHost {
 
 #[derive(Default)]
 struct RecordingInputHost {
+    key_ops: Vec<serde_json::Value>,
     text: String,
     root_signals: Vec<&'static str>,
     self_signals: Vec<(&'static str, &'static str)>,
@@ -440,6 +441,7 @@ impl FunctionInputHost for RecordingInputHost {
         self.text = text.to_owned();
     }
     fn insert_text_at_caret(&mut self, text: &str) {
+        self.key_ops.push(serde_json::json!(["insert", text]));
         self.text.push_str(text);
         self.inserted.push(text.to_owned());
     }
@@ -453,12 +455,14 @@ impl FunctionInputHost for RecordingInputHost {
         self.caret_ends += 1;
     }
     fn accept_event(&mut self) {
+        self.key_ops.push(serde_json::json!(["accept"]));
         self.accepts += 1;
     }
     fn queue_redraw(&mut self) {
         self.redraws += 1;
     }
     fn call_deferred(&mut self, method: &'static str) {
+        self.key_ops.push(serde_json::json!(["defer", method]));
         self.deferred.push(method);
     }
     fn set_font_size_override(&mut self, font_size: i32) {
@@ -1469,4 +1473,31 @@ fn function_input_gui_input_all_43_folds_dead_caret_and_c07_arrow_keys() {
         graphwar_plane::FULL_CANVAS_RECT,
         graphwar_function_input::OFFSET_SCIENTIFIC_THRESHOLD,
     );
+}
+
+/// 0x4fedc0. Observe call order, including the absence of a refresh on misses.
+/// The trace also marks the entry to 0x4f4320, one level above the Godot sinks.
+#[test]
+fn function_input_gui_dispatch_matches_linux_elf() {
+    use serde_json::{json, Value};
+
+    let mut core = FunctionInputCore::new();
+    for line in include_str!("../fixtures/function_input_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let mut host = RecordingInputHost::default();
+        let accepted = row["key"] == true && core.gui_input(
+            row["pressed"].as_bool().unwrap(),
+            row["echo"].as_bool().unwrap(),
+            row["label"].as_u64().unwrap() as u32,
+            row["unicode"].as_u64().unwrap() as u32,
+            &mut host,
+        );
+        let mut ops = row["ops"].as_array().unwrap().clone();
+        assert_eq!(accepted, !ops.is_empty(), "{line}");
+        if accepted {
+            assert_eq!(ops.remove(0), json!(["insert_text_at_caret"]));
+        }
+        assert_eq!(host.key_ops, ops, "{line}");
+        assert_eq!(host.redraws, 0, "{line}");
+    }
 }

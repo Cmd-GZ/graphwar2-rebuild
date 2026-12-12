@@ -71,6 +71,9 @@ pub mod gdext_class;
 // 官方 gdext 版的绑定层骨架（`docs/18-build.md` §10）。默认不编译，不引入任何依赖。
 #[cfg(feature = "gdext-bindings")]
 pub mod gdext_mod;
+
+#[cfg(feature = "gdext-bindings")]
+pub(crate) mod bot_workers;
 // T57：`graphwar_plane_class` 的 gdext 节点类已搬回 `src/graphwar_plane.rs` —— 原版把 `#[derive(GodotClass)]`
 // struct 与方法体写在同一个 `graphwar_plane.rs` 里（`panic::Location` 为证）。
 // T57：`long_press_animation_class` 的 gdext 节点类已搬回 `src/graphwar_long_press_animation.rs` —— 原版把 `#[derive(GodotClass)]`

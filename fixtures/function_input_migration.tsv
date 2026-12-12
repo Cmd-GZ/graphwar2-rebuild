@@ -1,5 +1,6 @@
 # fixtures/function_input_migration.tsv —— 「函数输入 / 键盘」规则从 client/ 迁回 Rust 的逐段台账
-# （任务 T42 ③，2026-11-26；规格 `.agent-work/specs/T42-truth-fixes.md`）
+# 历史记录（T42 ③，2026-11-26）。2026-12-13 已按 0x4fedc0 替换物理按键规则与入口。
+# 当前映射、证据及复验方法见 docs/03-function-language.md §6.1 与 docs/06-verification.md §19。
 #
 # 为什么要这份台账：`AGENTS.md` §0.4 说原版的界面控制器在 Rust 里，而 `client/src/play/*.gd`
 # 是仿制品。仿制品最坏的地方不是"画得不像"，而是**把同一条规则在 GDScript 里又写了一遍**

@@ -6,10 +6,10 @@
 
 ```text
 ① 输入文本 "sin(x)"
-   │  graphwar_function_input.rs    去空格 + 28 条死键折叠（观测）
+   │  graphwar_function_input.rs    物理键盘单独处理死键 ^ 和 43 种 ^ 前缀插入，更新回调先收到原文（观测）
    ▼
 ② 前缀 token 列表
-   │  math_function.rs @0x4ed670    解析 + 常量折叠 @0x4eb830（逐位）
+   │  math_function.rs @0x4ed670    归一化、分词并转成前缀序列，玩家解析路径不做 AI 常量折叠（观测）
    ▼
 ③ 修正常数与函数串重写（仅 Normal 模式）
    │  graphwar_shot_calculator.rs   取射手坐标 @0x3c2f20；计算 c = y0 - f(±x0) @0x3c5f70

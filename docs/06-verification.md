@@ -315,6 +315,9 @@ export CARGO_HOME="$PWD/.reference/cargo-home"
 export CARGO_TARGET_DIR="$CARGO_HOME/target"
 P=.reference/venv/bin/python
 "$P" tools/function_button_oracle.py --check
+"$P" tools/function_input_oracle.py --check
+cargo test --offline --lib key_property_reads_and_text_match_the_original
+cargo test --offline --test graphwar_function_input --test plane_drawers_slice2_truth
 cargo test --offline --test function_button_truth --test last_five
 cargo test --offline --features gdext-bindings --test function_button_truth
 cargo test --release --offline --features gdext-bindings --test function_button_truth
@@ -326,3 +329,29 @@ cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
 〔观测〕`tools/function_button_oracle.py` 执行固定哈希 Linux ELF 的 `ready` 片段，包括通道构造、两套管理器、真实 `pressed` / 长按循环和发送、接收函数。`fixtures/function_button_truth.jsonl` 包含三种树的路径与引用计数、1,299 组回调序列、单独的长按与回车链。在两次处理 `fire` 之间改变缓存文本，可区分调用时取值和延迟取值。Godot 类型、借用守卫与部分引擎方法由探针提供，客户端在 `0x516ad0` / `0x516510` 的入口截获。`force_update_cb` 在实际更新回调返回时截断，偏移标签的排版不在该探针内。
 
 〔观测〕`tools/function_button_live.py` 检查原版库和 PCK 的哈希，用同一份 `tools/function_button_live.gd` 实例化两边主场景。禁用根节点的逐帧处理以隔离信号与延迟调用。原版 `PlayScreen` 有 58 颗 `GraphwarButton`，47 种非空普通键。1,238 组单键与连续键在触发当下和随后两帧分别比较文本、光标，另测回车后的焦点。这里只比较两端的引擎观测值。启用逐帧处理、真实服务端和绘制器的整端回归见 `client/tools/selftest.gd` 的 `play_screen` 组。
+
+〔观测〕`tools/function_input_oracle.py` 复核注册跳板、重定位与引擎方法名字，从 `0x4fedc0` 执行到返回，记录 471 组输入的属性读取、插入内容、延迟刷新及事件接管顺序。类检查的结果、按键属性和引擎操作由探针提供。覆盖两张表的全部槽、三个直接比较、松开、重复事件、非按键和无效码位。见 [函数语言](03-function-language.md) §6.1。
+
+〔观测〕双端脚本另外向聚焦的输入框派发 774 组物理按键，逐项比较当场及下一帧的文本与光标。包含可编辑和只读两种状态。随后打开根节点的输入派发，保持对局逐帧处理暂停，比较 32 组聚焦与失焦事件。含退格、方向键、空格和带非零 Unicode 的 Ctrl 事件。普通输入保留大小写。`client/tools/selftest.gd` 的屏幕按键检查使用同时回合，避免电脑先手直接淘汰本地士兵。另在顺序回合战役中检查单个准备圈、实际按键和回车开火。
+
+### 19.1 对局退出期间的电脑线程
+
+〔观测〕在复原端，电脑开始搜索后立刻断开并退出，曾在扩展卸载后出现段错误。调试器在卸载入口观察到工作线程仍在给候选函数打分。`src/_scaffold/bot_workers.rs` 保存失去接收方的线程，在下一次代际预算检查时让它结束，并在卸载前等待其退出。正常回合仍由 `handle_tick` 收取结果并等待线程。〔未知〕原版卸载时的处理。此项仅作复原端宿主回归。
+
+先按上节构建并复制动态库。在独立用户目录运行。探针在开始对局前等候准备界面音效释放，观察到同时回合中有电脑行动后断开。以两条标记、进程退出码与错误日志共同判定，脚本末尾的标记早于动态库卸载。
+
+```bash
+set -e
+GODOT="$PWD/.reference/godot/Godot_v4.7.2-stable_linux.x86_64"
+export HOME="$(mktemp -d)"
+export XDG_DATA_HOME="$HOME/.local/share" XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
+mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+for i in $(seq 1 24); do
+    log="$HOME/exit-$i.log"
+    timeout -k 5 25 "$GODOT" --headless --verbose --path client \
+        --script "$PWD/tools/bot_shutdown.gd" >"$log" 2>&1
+    grep -q '^BOT_TURN' "$log"
+    grep -q '^BOT_SHUTDOWN_READY' "$log"
+    if grep -E 'ERROR:|panicked at|SIGSEGV' "$log"; then exit 1; fi
+done
+```

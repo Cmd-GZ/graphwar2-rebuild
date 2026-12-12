@@ -72,6 +72,15 @@ func run(main_root: Node, out_dir: String) -> int:
 		print("shot %s -> %s (%d)" % [name, path, err])
 	return 0
 
+## Exercise the same subscribers and deferred refresh as a real button.
+func _press_buttons(root: Node, commands: Array) -> void:
+	var buttons := {}
+	for button in _screen(root, "PlayScreen").find_children("*", "GraphwarButton", true, false):
+		buttons[button.input_text] = button
+	for command in commands:
+		buttons[command].emit_signal("pressed")
+	await _frames(2)
+
 ## 把状态铺到"看得出内容"的样子（全部走原生 Rust /root/GraphwarRootNode 运行时）。
 func _prepare(root: Node, screen: String) -> void:
 	if screen == "PlayScreen":
@@ -81,16 +90,14 @@ func _prepare(root: Node, screen: String) -> void:
 		await _frames(6)
 		root.call("live_send_start_game")
 		await _frames(10)
-		for cmd in ["sin(", "x", ")"]:
-			root.call("live_key_input", cmd)
+		await _press_buttons(root, ["sin(", "x", ")"])
 	elif screen == "PlayScreenCampaign":
 		root.call("live_start_campaign", 0)
 		await _frames(10)
 	elif screen == "PlayScreenOffset":
 		root.call("live_start_campaign", 0)
 		await _frames(10)
-		for cmd in ["-", "1", "0", "*", "x", "+", "5"]:
-			root.call("live_key_input", cmd)
+		await _press_buttons(root, ["-", "1", "0", "*", "x", "+", "5"])
 		root.call("live_fire_current")
 		await _frames(30)
 	elif screen == "GameSetup":

@@ -189,7 +189,7 @@
 
 ### 12.2 一页结论
 
-- **结论**：原版键盘接了 `GraphwarFunctionInput` **自身**（它是 Rust 的 `LineEdit` 子类，在自己的 `gui_input` 里处理按键）⇒ 输入框聚焦时接管键盘，**不是全局按键**；我方 `PlayScreen._unhandled_key_input()` 是**屏幕级接管 = 自定**（原版是否自动 `grab_focus` **未知**）。
+- 〔观测〕物理键盘交给聚焦的 `GraphwarFunctionInput`。原版主场景中根节点的输入、未处理输入和未处理键盘三个处理开关均关闭，失焦时不代输入框收键。回车提交会通过 `0x4f4250` 重新聚焦。见 §32.2。
 - **结论**：环 = `EntityDrawer::draw`（vaddr **`0x4b2890`**，5984 B，体 `0x4b2890..=0x4b3fea`，`0x4b3feb` 起 `int3` 填充）里 `draw_arc` ×3（调用点 `0x4b366c`/`0x4b36fd`/`0x4b378a`，GOT 槽 `0x9bc020` → 包装 `0x8abca0`），**线宽立即数 `0x1bb2b4` = f32 0.3**；实心箭头 = 多边形 ×3（`0x4b30b7`/`0x4b30e8`/`0x4b3119` → `0x4b9a70` → `draw_polygon`）。
 - **结论**：箭头是**向心三角**：`P0 = C + r·(cosθ, sinθ)`、`P1 = C + (r+0.5)·(cos(θ−12°), sin(θ−12°))`、`P2 = C + (r+0.5)·(cos(θ+12°), sin(θ+12°))`；颜色**不是常量**：从哈希表取打包 `u32`（低字节 = R），三通道各 `/255`（`divps` 槽 `0x19c7c0 = {255,255,255,1}`），每个箭头 push 同一颜色 3 份。
 - **证据**：`tools/ptr_slots.py 0x9bc020`（GOT 槽 → 包装）；立即数 `0x1bb2b4`、`0x19c7c0`；调用点逐条见上。
@@ -681,6 +681,18 @@
 〔观测〕以下 11 个命令只跳过函数管理器的编辑逻辑。普通管理器仍收到它们。`ask_exit_play`、`exit_play`、`play_pause`、`save_clip`、`save_screenshot`、`toggle_view_functions`、`toggle_names`、`toggle_chat`、`toggle_mute`、`⏮︎`（含 U+FE0E）、`⏭`（无选择符）。普通的 `⏮` 和场景自带的 `save_summary` 都按原文插入。
 
 〔观测〕函数管理器收到 `fire` 后经 `0x3a5620` 直接调用后端。普通管理器 `0x3a5660` 同时把命令写入通道，根节点 `0x3a6d7d` 取出后经 `0x3b2266` 再次调后端。两次各从 `+0xe0` 取当时的文本。回车走 `0x4f4250` → `0x3a55e0`，只转发 `fire` 并调用 `Control.grab_focus(false)`。复原端为避免跨引擎借用重入，先按回调顺序保存更新和提交快照，在根节点排空普通命令前交给活体客户端。〔未知〕此处截获的两次客户端调用在各类联机状态下是否都产生网络写入，不能据此判断服务端执行了两次。复跑见 [验收方法](06-verification.md) §19。
+
+〔观测〕物理按键从 `GraphwarFunctionInput.gui_input` 进入。注册闭包 `0x4f8dc0` 引用类名和方法名，`0x425c04` 经重定位槽 `0x9bb7c8` 调 `0x4fedc0`。ELF FDE 终点为 `0x4ff3d1`（不含），按下一条线性起点 `0x4fefd5` 截断会漏掉另一张跳转表和两字符插入。
+
+| 调用位置 | 槽和目标 | 作用 |
+|---|---|---|
+| `0x4fee86` | `0x9bc350 → 0x88d210` | `InputEvent.is_pressed`，松开即返回 |
+| `0x4feeaf` | `0x9bc358 → 0x88d4b0` | `InputEvent.is_echo`，自动重复即返回 |
+| `0x4feed8` | `0x9bc360 → 0x8a2170` | `InputEventKey.get_key_label` |
+| `0x4feefe`、`0x4fef23` | `0x9bc368 → 0x8a1ea0` | `get_unicode`，键帽 94 且值非零时会读两次 |
+| `0x4fefb7`、`0x4ff255` | `0x9bc370 → 0x890bb0` | `Control.accept_event`，在 `0x4f4320` 排入延迟刷新后调用 |
+
+〔观测〕聚焦的只读框仍接收 [死键和 43 种映射](03-function-language.md) §6.1。普通字符和物理退格由基类 `LineEdit` 处理。真实引擎里，`sin(x)` 第 4 列按物理退格后是 `sinx)`。自动重复只说明 Rust 回调放行，基类仍有机会处理。〔未知〕系统、输入法和键盘布局实际会产生哪些事件，无法由注入的 `InputEventKey` 推出。
 
 ### 32.3 `function_drawer` 是怎么把曲线画上屏幕的
 

@@ -375,7 +375,19 @@ impl AxisDrawer {
 struct Gw2RebuildExtension;
 
 #[gdextension]
-unsafe impl ExtensionLibrary for Gw2RebuildExtension {}
+unsafe impl ExtensionLibrary for Gw2RebuildExtension {
+    fn on_stage_init(stage: InitStage) {
+        if matches!(stage, InitStage::MainLoop | InitStage::Scene) {
+            super::bot_workers::WORKERS.start();
+        }
+    }
+
+    fn on_stage_deinit(stage: InitStage) {
+        if matches!(stage, InitStage::MainLoop | InitStage::Scene) {
+            super::bot_workers::WORKERS.shutdown();
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // 5. 单测（**不碰引擎**：只测纯逻辑与契约键名）

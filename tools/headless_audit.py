@@ -581,7 +581,6 @@ OVERRIDES: dict[tuple[str, str], tuple[str, str, str]] = {
     ("plane_on_screen_check", 'plane.get("flip_y")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
     ("signal_classes_check", 'btn.get("input_text")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
     ("signal_classes_check", 'btn.get("long_press_input_text")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
-    ("signal_classes_check", 'inp.get("caret_condition")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
     ("spike_class_check", 'inst.get("axis_mode")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
     ("curve_on_screen_check", 'int(plane.call("feed_functions")) == 60'): ("C", "C3-frozen", '冻结真值 60（30·(12−10)，`0x4b67a0`）；R6 是被上方 T50 注释里的「镜像函数」字样误触发的'),
     ("curve_on_screen_check", 'int(drawer.call("point_count", 3)) == 100'): ("C", "C3-frozen", '冻结真值 100/60（`0x4b67a0` 的两条分支）；R6 误触发同上'),

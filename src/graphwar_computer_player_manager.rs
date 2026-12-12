@@ -401,6 +401,17 @@ pub struct ThreadData {
     pub soldier_id: u32,
 }
 
+// The embedding host must outlive work abandoned on disconnect, turn
+// cancellation or entity removal. This adds no fields to the native layout.
+#[cfg(feature = "gdext-bindings")]
+impl Drop for ThreadData {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            crate::_scaffold::bot_workers::WORKERS.retire(handle);
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BotParams {
@@ -768,7 +779,7 @@ impl GraphwarComputerPlayerManager {
                 });
                 queue.add_event(QueuedEvent::FunctionFireRequest { player_id });
             }
-            if let Some(handle) = bot.thread.take().unwrap().handle {
+            if let Some(handle) = bot.thread.take().unwrap().handle.take() {
                 handle.join().unwrap();
             }
             completed.push(player_id);
@@ -787,6 +798,17 @@ impl GraphwarComputerPlayerManager {
     pub fn is_empty(&self) -> bool {
         self.bots.is_empty()
     }
+}
+
+#[cfg(not(feature = "gdext-bindings"))]
+fn search_clock() -> impl FnMut() -> std::time::Duration {
+    let start = std::time::Instant::now();
+    move || start.elapsed()
+}
+
+#[cfg(feature = "gdext-bindings")]
+fn search_clock() -> impl FnMut() -> std::time::Duration {
+    crate::_scaffold::bot_workers::WORKERS.clock()
 }
 
 impl ComputerFunctionThread {
@@ -828,7 +850,6 @@ impl ComputerFunctionThread {
                 let mut next = || rng.next_u64();
                 let initial = ai.functions.lock().unwrap().get_function(soldier);
                 let (origin, flip) = ai.shooter_origin(soldier);
-                let start = std::time::Instant::now();
                 GraphwarFunctionEvolutionator::calculate_functions_old(
                     initial,
                     &p,
@@ -836,7 +857,7 @@ impl ComputerFunctionThread {
                     origin,
                     flip,
                     &mut next,
-                    &mut || start.elapsed(),
+                    &mut search_clock(),
                     |tokens, phase| ai.score_function(tokens, soldier, phase.step()),
                 )
             },
@@ -844,7 +865,6 @@ impl ComputerFunctionThread {
                 let mut rng = ChaCha12::from_seed(&seed_from_os());
                 let mut next = || rng.next_u64();
                 let (origin, flip) = ai.shooter_origin(soldier);
-                let start = std::time::Instant::now();
                 GraphwarFunctionEvolutionator::calculate_functions(
                     population,
                     &p,
@@ -852,7 +872,7 @@ impl ComputerFunctionThread {
                     origin,
                     flip,
                     &mut next,
-                    &mut || start.elapsed(),
+                    &mut search_clock(),
                     |tokens, phase| ai.score_function(tokens, soldier, phase.step()),
                 )
             },

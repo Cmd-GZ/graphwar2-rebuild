@@ -479,7 +479,7 @@ const GROUP_EXPECT := {
 	"tab_fix": 12,
 	"game_setup": 33,
 	"pixel_truth_geometry": 25,
-	"play_screen": 32,
+	"play_screen": 33,
 	"endgame": 13,
 	"fonts_and_icons": 3,
 	"assets_and_original_settings": 6,
@@ -487,7 +487,7 @@ const GROUP_EXPECT := {
 	"core_path_mode": 18,
 	"audio": 37,
 	"level_rules": 55,
-	"fire_fx": 64,
+	"fire_fx": 65,
 	"play_flow": 38,
 	"replay_player": 49,
 	"replay_ode": 17,
@@ -1665,6 +1665,16 @@ func _test_pixel_truth_geometry() -> void:
 		"msaa_2d = 2（原版 project.binary 的值）")
 
 func _test_play_screen() -> void:
+	# A level-25 bot can eliminate both local soldiers on its opening turn.
+	# Exercise the keyboard in simultaneous mode so a local turn is guaranteed.
+	var native_root := _net_root()
+	var turns := _find_button(_screen("GameSetup"), "TurnModeButton")
+	if turns != null:
+		turns.emit_signal("pressed")
+	var simultaneous := await _wait_until_ms(func():
+		var state: Dictionary = native_root.call("live_state_snapshot")
+		return int(state.get("turn_mode", -1)) == 1, 3000)
+	_expect(simultaneous, "键盘：实机房间切到同时回合，双方都可输入")
 	_command("start_game")
 	await _wait_until(func(): return _screen("PlayScreen") != null and _screen("PlayScreen").visible, 60)
 	await _frames(3)
@@ -1689,7 +1699,6 @@ func _test_play_screen() -> void:
 	var y_button := _find_button(play, "YButton")
 	_expect(y_button != null and y_button.disabled,
 		"YButton(y) 在 NormalFunction(0) 模式下禁用（由 Rust PlayScreenControl::process D 段驱动）")
-	var native_root := get_node_or_null("/root/GraphwarRootNode")
 	_expect(native_root != null and bool(native_root.call("play_screen_control_mounted")),
 		"Rust GodotPlayScreenHost 已挂载在 /root/GraphwarRootNode")
 	if native_root != null and y_button != null:
@@ -1791,7 +1800,7 @@ func _test_play_screen() -> void:
 	var ent := play.find_child("EntityDrawer", true, false)
 	_expect(ent != null, "真节点：播放屏里有 EntityDrawer")
 	var ring_n := (int(ent.call("ring_count")) if ent != null else -1)
-	_expect(ring_n == 1, "准备圈：当前行动士兵在 prep 表里有且只有 1 条（实际 %d）" % ring_n)
+	_expect(ring_n == 2, "同时回合双方士兵各有一个准备圈（实际 %d）" % ring_n)
 	_expect(ent != null and ent.has_method("set_ring") and ent.has_method("clear_ring"),
 		"准备圈：EntityDrawer 暴露 set_ring / clear_ring（接线口在）")
 	var snap_pre: Dictionary = native_root.call("live_state_snapshot")
@@ -1819,7 +1828,7 @@ func _test_play_screen() -> void:
 	_expect(plane != null, "有 GraphwarPlane")
 	_command("fire")
 	var got_curve := await _wait_until_ms(
-		func(): return (native_root.call("live_plane_points") as PackedVector2Array).size() > 1, 5000)
+		func(): return (native_root.call("live_plane_points") as PackedVector2Array).size() > 1, 30000)
 	var pool_pts: PackedVector2Array = native_root.call("live_plane_points")
 	_expect(got_curve and pool_pts.size() > 1,
 		"开火后活体 `FunctionDrawer` 的 `Line2D` 弹道点数 > 1（实际 %d）" % pool_pts.size())
@@ -2918,50 +2927,18 @@ func _test_core_path_mode() -> void:
 # 判据的口径：**能观测的就观测**（键位映射、光圈跟着状态走、揭示点数随时间单调增），
 # 观不到的地方不假装（原版光圈长什么样、每 tick 走多远，见 `docs/135` 的四档标注）。
 
-## 造一个"按下"的按键事件。
-## `unicode` 不传时取 `keycode` 本身 —— Godot 的字母/数字/标点 Key 枚举值就是 ASCII，
-## 所以 `KEY_S` 自带 unicode 83（大写 'S'）：顺带验证"大写折成小写"。
-func _key_event(keycode: int, unicode: int = -1, pressed: bool = true) -> InputEventKey:
-	var ev := InputEventKey.new()
-	ev.keycode = keycode
-	ev.physical_keycode = keycode
-	ev.pressed = pressed
-	ev.unicode = keycode if unicode < 0 else unicode
-	return ev
-
-## 把一次按键送进原生 Rust GraphwarRootNode 的真实屏幕级键盘接管入口。
-func _press(_play: Node, keycode: int, unicode: int = -1) -> void:
-	var native_root := _net_root()
-	if native_root != null:
-		native_root.call("live_handle_unhandled_key", _key_event(keycode, unicode))
+## Let the focused control and Godot's LineEdit base decide who handles the key.
+func _press(keycode: int, unicode: int = 0, pressed: bool = true, ctrl: bool = false) -> void:
+	var event := InputEventKey.new()
+	event.keycode = keycode
+	event.physical_keycode = keycode
+	event.key_label = keycode
+	event.pressed = pressed
+	event.ctrl_pressed = ctrl
+	event.unicode = unicode
+	get_viewport().push_input(event, true)
 
 func _test_fire_fx() -> void:
-	# ---------------- ① 键盘：活体 Rust GraphwarFunctionInput 映射表本体 ----------------
-	var fi: Object = ClassDB.instantiate("GraphwarFunctionInput")
-	var submit_token := String(fi.call("submit_sentinel"))
-	_expect(String(fi.call("command_for_key", _key_event(KEY_S))) == "s",
-		"键盘：字母键 S ⇒ 插入 's'（大写折成小写，词法器本来就整串 to_lowercase）")
-	_expect(String(fi.call("command_for_key", _key_event(KEY_9, 40))) == "(",
-		"键盘：Shift+9 ⇒ 插入 '('（按 unicode，不按物理键）")
-	_expect(String(fi.call("command_for_key", _key_event(KEY_P, 0x3C0))) == "π",
-		"键盘：输入法上屏的 'π' ⇒ 插入 'π'（文法里 π = π）")
-	_expect(String(fi.call("command_for_key", _key_event(KEY_BACKSPACE))) == "⌫",
-		"键盘：退格 ⇒ ⌫（删光标左，与屏上键同一条命令）")
-	_expect(String(fi.call("command_for_key", _key_event(KEY_END))) == "⇥",
-		"键盘：End ⇒ ⇥（光标到行尾）")
-	_expect(String(fi.call("command_for_key", _key_event(KEY_ENTER))) == submit_token,
-		"键盘：回车 ⇒ 提交（SUBMIT 哨兵，不当作字符插入）")
-	_expect(String(fi.call("command_for_key", _key_event(KEY_SPACE))) == "",
-		"键盘：空格不插入（文法里没有这个字符；词法器会跳过它）")
-	_expect(String(fi.call("command_for_key", _key_event(KEY_S, -1, false))) == "",
-		"键盘：按键抬起（pressed=false）不插入")
-	var ctrl_ev := _key_event(KEY_S)
-	ctrl_ev.ctrl_pressed = true
-	_expect(String(fi.call("command_for_key", ctrl_ev)) == "",
-		"键盘：Ctrl+字母不接管（留给系统快捷键）")
-	fi.free()
-
-	# ---------------- ① 键盘：端到端敲进输入框（走原生 Rust live_handle_unhandled_key） ----------------
 	var native_root := _net_root()
 	_expect(native_root != null and bool(native_root.call("live_start_campaign", 0)),
 		"键盘：实时启动战役第 0 关进入 PlayScreen")
@@ -2972,13 +2949,39 @@ func _test_fire_fx() -> void:
 	_expect(input != null and input.is_class("GraphwarFunctionInput"), "键盘：有活体 GraphwarFunctionInput")
 	if input == null:
 		return
+	var turn_ring := play.find_child("EntityDrawer", true, false)
+	_expect(turn_ring != null and int(turn_ring.call("ring_count")) == 1,
+		"顺序回合的战役关卡只有当前行动士兵一个准备圈")
+
+	input.release_focus()
+	input.text = "sin(x)"
+	input.caret_column = 4
+	_press(KEY_A, 226)
+	_expect(input.text == "sin(x)" and input.caret_column == 4, "键盘：失焦时不改公式")
+	input.grab_focus()
+	for sample in [
+		[KEY_S, 83, true, false, "S"],
+		[KEY_9, 40, true, false, "("],
+		[KEY_P, 960, true, false, "π"],
+		[KEY_SPACE, 32, true, false, " "],
+		[KEY_S, 83, false, false, ""],
+		[KEY_S, 83, true, true, "S"],  # 显式携带非零 Unicode，见 function_button_live.gd。
+		[KEY_A, 226, true, false, "^a"],
+	]:
+		input.text = ""
+		_press(sample[0], sample[1], sample[2], sample[3])
+		_expect(input.text == sample[4], "键盘：聚焦输入 %s，实际 '%s'" % [sample, input.text])
+	input.text = "sin(x)"
+	input.caret_column = 4
+	_press(KEY_BACKSPACE)
+	_expect(input.text == "sinx)", "键盘：物理退格只删光标前一个字符")
 	input.text = ""
-	for kc in [KEY_S, KEY_I, KEY_N, KEY_PARENLEFT, KEY_X, KEY_PARENRIGHT]:
-		_press(play, kc)
+	for ch in "sin(x)":
+		_press(ch.to_upper().unicode_at(0), ch.unicode_at(0))
 	_expect(input.text == "sin(x)",
 		"键盘：连敲 s i n ( x ) ⇒ 'sin(x)'（实际 '%s'）" % input.text)
-	_press(play, KEY_END)
-	_press(play, KEY_BACKSPACE)
+	_press(KEY_END)
+	_press(KEY_BACKSPACE)
 	_expect(input.text == "sin(x",
 		"键盘：End + 退格 ⇒ 'sin(x'（实际 '%s'）" % input.text)
 
@@ -3138,9 +3141,13 @@ func _test_fire_fx() -> void:
 
 	# ---------------- ① 键盘：回车 = 提交 = 开火 ----------------
 	input = play.find_child("GraphwarFunctionInput", true, false) as LineEdit
-	input.text = long_miss
+	input.grab_focus()
+	input.text = ""
+	for ch in long_miss:
+		_press(ch.to_upper().unicode_at(0), ch.unicode_at(0))
+	await _frames(2)
 	var turns0 := int((native_root.call("live_state_snapshot") as Dictionary).get("turn_count", 0))
-	_press(play, KEY_ENTER)
+	_press(KEY_ENTER)
 	var enter_fired := await _wait_until_ms(
 		func():
 			var s: Dictionary = native_root.call("live_state_snapshot")

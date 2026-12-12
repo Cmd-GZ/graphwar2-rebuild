@@ -97,26 +97,18 @@
 //! `tools/math_function_oracle.py` 在无 Godot 的环境运行 0x4ed670，
 //! 匹配边界和词元输出见 `math_function.rs` 与 docs/03-function-language.md。
 //!
-//! # 键盘模型（`gui_input`）：28 个"死键合成 / 上标"字符折回 ASCII
+//! # 物理键盘（`gui_input`）
 //!
-//! `gui_input`（[`FN_GUI_INPUT`]）只处理 `InputEventKey`：取 `unicode`（一个 `char`），
-//! 按**字符码**分发（跳转表 `0x1c3d5c`，`0x4fef60` 处 `jmp *`，198 项，覆盖
-//! `0xB2..=0x177`）：
+//! 观测。`tools/function_input_oracle.py` 从虚方法注册闭包 `0x4f8dc0` 跟到
+//! `0x4fedc0`。非键盘事件、松开、自动重复直接返回。键帽 `^` 且
+//! Unicode 为 0 时插入单个 `^`。否则两张跳转表 `0x1c3d5c` / `0x1c4074`
+//! 与三处直接比较共命中 43 个字符，插入带 `^` 前缀的两字符文本。
+//! 例如 `²` → `^2`，`Â` → `^A`。其余字符（含 Unicode 94）由 LineEdit 处理。
 //!
-//! * 198 项里只有 **28 项**不落到"默认返回"（`0x4ff27b`），其余 **170 项**直接返回；
-//! * 这 28 项各自 `mov $0x??,%eax` 后汇合到 `0x4ff1e1`，把该 ASCII 字符
-//!   `format!` 成 `String`，再调 [`FN_INSERT_TEXT`]；
-//! * **ASCII 字符（数字 / 括号 / 运算符 / 字母）根本不在表里** ⇒ 走默认分支返回，
-//!   由基类 `LineEdit` 自己处理。
+//! 命中后顺序为插入、延迟 `force_update_cb`、`accept_event`。这一路
+//! 不检查 `editable`。原版聚焦的只读框见 `tools/function_button_live.py`。
 //!
-//! 也就是说 `gui_input` 的唯一职责是：**把某些键盘布局（死键）和上标产生的字符折回
-//! ASCII**，再把折出来的字符插进去（插入后 `call("force_update_cb")`）。28 条映射见
-//! [`COMPOSED_FOLDS`]。
-//!
-//! `'^'`（码位 `0x5e`）是唯一在表**之前**单独判的字符（`0x4feeeb`–`0x4fef06`）：
-//! 三次引擎属性读取之后才走 `0x4fef7a` 插入 `"^"`（字面量 `0x1c4341`，长度 1）。
-//! ⚠️ 那三次读取的**语义未知**，见末尾"未知"。
-//!
+
 //! # 编辑模型：按 token 移动/删除，落地成 N 次基类退格
 //!
 //! 四个编辑方法都不自己改字符串，而是**退格 N 次**：`0x4f4410`
@@ -178,7 +170,7 @@ pub enum Grade {
 pub struct FunctionEntry {
     /// ELF 虚地址（`objdump` 口径）。Ghidra = 本值 + `0x100000`。
     pub vaddr: u64,
-    /// 线性"下一个起点表"给出的跨度（`analysis/funcstarts_ghidra_va.pkl`）。
+    /// 函数跨度，gui_input 用 ELF FDE，其余沿用线性起点间距。
     /// 读法见 [`LINEAR_END_CAVEAT`]。
     pub span: u32,
     /// 原版方法名；`None` = 没有 Location 锚，名字没落地。
@@ -193,10 +185,8 @@ pub struct FunctionEntry {
 
 /// 线性函数边界表的坑。
 pub const LINEAR_END_CAVEAT: &str = "\
-funcstarts_ghidra_va.pkl 只给起点，不给归属；Rust 的冷段会被放到别的函数之间。
-本模块唯一一处：gui_input 的主块从 0x4fedc0 起，表里下一个起点是 0x4fefd5，但
-Ghidra 的函数体还有 4 段冷块（0x5ff046–0x5ff0ef 等），total 713 B / span 856 B
-⇒ 到 0x4ff117 才结束。判归属请用 REA 的 procedure_info / resolve_containing_procedure。";
+funcstarts_ghidra_va.pkl 把 0x4fedc0 从 0x4fefd5 处分开，线性边界会漏掉
+第二张表及两字符插入。ELF FDE 给出 [0x4fedc0,0x4ff3d1)，探针覆盖到 0x4ff255。";
 
 /// gdext 惰性注册驱动（四兄弟之一）：once 锁 + 遍历静态函数指针表，
 /// 唯一引用的 Location 是 `src/graphwar_function_input.rs:434:1`。
@@ -226,7 +216,7 @@ pub const FN_DELETE_TOKEN_AFTER_CARET: u64 = 0x4f4a_60;
 pub const FN_READY: u64 = 0x4fd1_b0;
 /// `process`（原版名；10 个唯一锚；虚拟 `process` 的实现）。
 pub const FN_PROCESS: u64 = 0x4fd4_a0;
-/// `gui_input`（虚拟 `gui_input` 的实现）。**没有** Location 锚，归属见 [`Grade::Inferred`]。
+/// `gui_input`（虚拟 `gui_input` 的实现）。无 Location 锚，通过注册链与 ELF 执行观测。
 ///
 /// 定位链（三步都可指）：
 /// 1. `.rodata` `0x1c46c9` = `"gui_input"`（9 字节）；
@@ -374,11 +364,11 @@ pub const FUNCTIONS: [FunctionEntry; 17] = [
     },
     FunctionEntry {
         vaddr: FN_GUI_INPUT,
-        span: 0x357,
+        span: 0x611,
         name: None,
         marker: "FN_GUI_INPUT",
-        role: "虚拟 _gui_input：InputEventKey 的 unicode → 28 条折叠 + '^' 特判",
-        grade: Grade::Inferred,
+        role: "虚拟 _gui_input：死键 ^ 与 43 种 ^ 前缀文本",
+        grade: Grade::Observed,
     },
 ];
 
@@ -600,89 +590,15 @@ pub fn strip_spaces(text: &str) -> String {
 pub const STRIPPED_CHAR: char = ' ';
 
 // ---------------------------------------------------------------------------
-// 4. 键盘模型：28 条"死键合成 / 上标"折叠
+// 4. 键盘模型。完整表和按键路径见 gui_input_key_action。
 // ---------------------------------------------------------------------------
 
-/// `gui_input` 跳转表（`0x1c3d5c`，198 项）里**不走默认分支**的 28 个字符，
-/// 以及它们被折叠成的 ASCII。
-///
-/// 左列 = `InputEventKey.unicode` 的码位；右列 = 各分支 `mov $0x??,%eax` 的立即数。
-/// 档位：**观测**（跳转表 + 每个分支的 `mov` 都能逐条对上）。
-///
-/// 语义：这些字符是 **AZERTY/QWERTZ 的 `^` 死键合成结果**（`â ê î ô û` 与
-/// `Ĉ Ĝ Ĥ Ĵ Ŝ Ŵ Ŷ` 及其大写）与 **Unicode 上标**（`² ³ ¹`、`·`）。函数语法里只有
-/// ASCII 字母有意义，所以输入框把它们折回来再插入；不折的话
-/// `delete_token_*` 的字符扫描会把 token 判错。
-pub const COMPOSED_FOLDS: [(char, char); 28] = [
-    ('\u{00b2}', '2'), // ²  0x4fef70: mov $0x32
-    ('\u{00b3}', '3'), // ³  0x4ff1a4: mov $0x33
-    ('\u{00b9}', '1'), // ¹  0x4ff1b9: mov $0x31
-    ('\u{00b7}', '.'), // ·  0x4ff096: mov $0x2e
-    ('\u{00c2}', 'A'), // Â  0x4ff188
-    ('\u{00ca}', 'E'), // Ê  0x4ff181
-    ('\u{00ce}', 'I'), // Î  0x4ff18f
-    ('\u{00d4}', 'O'), // Ô  0x4ff15e
-    ('\u{00db}', 'U'), // Û  0x4ff17a
-    ('\u{00e2}', 'a'), // â  0x4ff173
-    ('\u{00ea}', 'e'), // ê  0x4ff140
-    ('\u{00ee}', 'i'), // î  0x4ff14a
-    ('\u{00f4}', 'o'), // ô  0x4ff1b2
-    ('\u{00fb}', 'u'), // û  0x4ff10e
-    ('\u{0108}', 'C'), // Ĉ  0x4ff19d
-    ('\u{0109}', 'c'), // ĉ  0x4ff122
-    ('\u{011c}', 'G'), // Ĝ  0x4ff154
-    ('\u{011d}', 'g'), // ĝ  0x4ff1ab
-    ('\u{0124}', 'H'), // Ĥ  0x4ff118
-    ('\u{0125}', 'h'), // ĥ  0x4ff196
-    ('\u{0134}', 'J'), // Ĵ  0x4ff1ce
-    ('\u{0135}', 'j'), // ĵ  0x4ff12c
-    ('\u{015c}', 'S'), // Ŝ  0x4ff136
-    ('\u{015d}', 's'), // ŝ  0x4ff16c
-    ('\u{0174}', 'W'), // Ŵ  0x4ff1c7
-    ('\u{0175}', 'w'), // ŵ  0x4ff1d5
-    ('\u{0176}', 'Y'), // Ŷ  0x4ff1c0
-    ('\u{0177}', 'y'), // ŷ  0x4ff165
-];
+/// 第一张跳转表（0x1c3d5c）的 28 个非默认分支，按 Unicode 码位排序。
+pub const COMPOSED_FOLDS: &[(char, char)] = CIRCUMFLEX_SUPERSCRIPT_FOLDS.split_at(28).0;
 
-/// 查折叠表。
+/// 仅查第一张表，用于核对单个分支的 ASCII 立即数。
 pub fn fold_composed(c: char) -> Option<char> {
-    COMPOSED_FOLDS
-        .iter()
-        .find(|(from, _)| *from == c)
-        .map(|(_, to)| *to)
-}
-
-/// `gui_input` 对一次按键的结论。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyAction {
-    /// 输入框**接管**：把该字符插进文本（随后 `call("force_update_cb")`）。
-    Insert(char),
-    /// 输入框不管：默认分支返回，由基类 `LineEdit` 处理。
-    Delegated,
-}
-
-/// 把 `InputEventKey` 的 `unicode` 判成 [`KeyAction`]。顺序与二进制一致：
-///
-/// 1. `char::from_u32` 失败（代理区 `0xD800..=0xDFFF`，`0x4fef2b`–`0x4fef3d`）→ 直接返回
-///    （这一条在本函数签名之外：调用方传进来的已经是 `char`）；
-/// 2. `'^'`（`0x5e`）→ `0x4feee3` 的**附加条件**成立才插入 `'^'`（`0x4fef7a`）；
-/// 3. 跳转表 `0x1c3d5c` 命中 → 插入折叠后的字符；
-/// 4. 其余 → [`KeyAction::Delegated`]。
-///
-/// ⚠️ 第 2 步的附加条件（`0x4fee94` / `0x4feea5` / `0x4feee3` 三次引擎属性读取）
-/// 语义**未知**，这里用参数 `caret_condition` 显式暴露，见末尾"未知"。
-pub fn classify_key(unicode: char, caret_condition: bool) -> KeyAction {
-    if unicode == CARET_CHAR {
-        return if caret_condition {
-            KeyAction::Insert(CARET_CHAR)
-        } else {
-            KeyAction::Delegated
-        };
-    }
-    match fold_composed(unicode) {
-        Some(c) => KeyAction::Insert(c),
-        None => KeyAction::Delegated,
-    }
+    COMPOSED_FOLDS.iter().find(|(from, _)| *from == c).map(|(_, to)| *to)
 }
 
 /// `'^'`：`gui_input` 里唯一在折叠表**之前**单独判的字符。
@@ -817,28 +733,8 @@ impl Buffer {
 }
 
 // ---------------------------------------------------------------------------
-// 6. 一次按键的完整意图（不含 Godot 类型）
+// 6. 提交
 // ---------------------------------------------------------------------------
-
-/// `gui_input` 一次按键的意图。**不含任何 Godot 类型**：原版通过 gdext 调引擎
-/// （`format!("{}", ch)` + `call`），这里只描述"要做什么"，由宿主实现。
-///
-/// 档位：**观测**（分支与调用点）＋**推断**（把 `format!`+`call` 抽象成一个变体）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InputIntent {
-    /// 不处理，交给基类。
-    Delegate,
-    /// 插入这段文本，然后 `call("force_update_cb")`。
-    InsertAndRefresh(String),
-}
-
-/// 把一次按键算成 [`InputIntent`]。
-pub fn intent_for_key(unicode: char, caret_condition: bool) -> InputIntent {
-    match classify_key(unicode, caret_condition) {
-        KeyAction::Delegated => InputIntent::Delegate,
-        KeyAction::Insert(c) => InputIntent::InsertAndRefresh(c.to_string()),
-    }
-}
 
 /// 第一项是原生回调命令（0x4f4269），第二项仅供额外的 GDScript 信号回传。
 pub fn submit_intent(text: &str) -> (&'static str, &str) {
@@ -1002,18 +898,14 @@ impl Buffer {
 // ---------------------------------------------------------------------------
 
 /// 未解清单。写文档时照抄。
-pub const UNKNOWNS: [&str; 3] = [
-    "`'^'` 的附加条件：gui_input 0x4feeeb–0x4fef06 三次读引擎属性（字符串 \"upcast_ref\" \
-经 0x407350）后与 '^' 比较，条件语义未知（shift？键盘布局？caret 是否为空？）。",
+pub const UNKNOWNS: [&str; 2] = [
     "FN_REGISTER_A..E 的表归属：T80 把 **A/B 定成 methods / constants 这一对**（同一个 3 指令 \
 thunk `0x40e670` 先 `call *0x9bb620`(A) 再 `jmp *0x9bb628`(B)；arm64 每类恰好两条 \
 `ImplementsGodotApi::__register_methods` / `__register_constants`，methods 地址更低）。\
 残留未知：C/D/E 各是哪一类 `_::__init::__inner_init`（4 槽相邻表里各占一槽，缺 gdext 版本的 \
 vtable 槽序对齐）；静态表 `[0x9c1088]/[0x9c1090]` 的**填充者**（`.data` 初值为零 ⇒ 静态状态下\
 不迭代，写者未知）。",
-    "process（0x4fd4a0；6.4 KB / 60 个基本块）的逐块语义：已确认它两次 \
-call(\"force_update_cb\")、引用 src/graphwar_game_client.rs:152 的借用位置、入口构造 \
-\"src/graphwar_function_input.rs:519\" 位置串，但没有把与 game_client 的数据流画完。",
+    "process（0x4fd4a0）已有本地新回合和只读同步路径。游戏客户端到输入框的快照传递是桥接，原版逐帧借用时点仍有未核实之处。",
 ];
 
 // ---------------------------------------------------------------------------
@@ -1460,29 +1352,45 @@ mod tests {
         for c in [
             '0', '9', '(', ')', '+', '-', '*', '/', 'x', 'y', '\'', 's', 'n', 'e', ' ',
         ] {
-            assert_eq!(classify_key(c, false), KeyAction::Delegated, "{c:?}");
-            assert_eq!(classify_key(c, true), KeyAction::Delegated, "{c:?}");
+            assert_eq!(gui_input_key_action(true, false, 0, c as u32), None, "{c:?}");
+            assert_eq!(gui_input_key_action(true, false, 94, c as u32), None, "{c:?}");
         }
     }
 
     #[test]
-    fn caret_key_has_the_unknown_extra_condition() {
-        assert_eq!(classify_key('^', true), KeyAction::Insert('^'));
-        assert_eq!(classify_key('^', false), KeyAction::Delegated);
-        assert_eq!(fold_composed('^'), None);
+    fn dead_key_requires_label_and_zero_unicode() {
+        assert_eq!(gui_input_key_action(true, false, 94, 0).as_deref(), Some("^"));
+        assert_eq!(gui_input_key_action(true, false, 94, 94), None);
+        assert_eq!(gui_input_key_action(true, false, 0, 0), None);
     }
 
     #[test]
-    fn key_intent_inserts_and_refreshes() {
-        assert_eq!(
-            intent_for_key('â', true),
-            InputIntent::InsertAndRefresh("a".into())
-        );
-        assert_eq!(intent_for_key('x', true), InputIntent::Delegate);
-        assert_eq!(
-            intent_for_key('^', true),
-            InputIntent::InsertAndRefresh("^".into())
-        );
+    fn key_property_reads_and_text_match_the_original() {
+        use serde_json::{json, Value};
+        use std::cell::RefCell;
+
+        for line in include_str!("../fixtures/function_input_truth.jsonl").lines() {
+            let row: Value = serde_json::from_str(line).unwrap();
+            let reads = RefCell::new(Vec::new());
+            let read = |field: &'static str| {
+                reads.borrow_mut().push(field);
+                &row[field]
+            };
+            let text = if row["key"] == true {
+                read_key(
+                    read("pressed").as_bool().unwrap(),
+                    || read("echo").as_bool().unwrap(),
+                    || read("label").as_u64().unwrap() as u32,
+                    || read("unicode").as_u64().unwrap() as u32,
+                )
+            } else {
+                None
+            };
+            assert_eq!(json!(reads.into_inner()), row["reads"], "{line}");
+            let insert = row["ops"].as_array().unwrap().iter()
+                .find(|op| op[0] == "insert").and_then(|op| op[1].as_str());
+            assert_eq!(text.as_deref(), insert, "{line}");
+        }
     }
 
     #[test]
@@ -1617,7 +1525,7 @@ mod tests {
         assert_eq!(VIRTUALS[1].implementation, FN_PROCESS);
         assert_eq!(VIRTUALS[2].implementation, FN_GUI_INPUT);
         // gui_input 是唯一没有 Location 锚的实现
-        assert_eq!(function_at(FN_GUI_INPUT).unwrap().grade, Grade::Inferred);
+        assert_eq!(function_at(FN_GUI_INPUT).unwrap().grade, Grade::Observed);
         assert_eq!(function_at(FN_READY).unwrap().grade, Grade::Observed);
     }
 
@@ -1769,29 +1677,11 @@ mod node_class {
 //! 以下是搬运前的原始说明（保留：里面逐条写着与原版的差别与证据档）。
 //!
 //!
-//! # 为什么会有这一份
+//! # Godot 绑定
 //!
-//! 原版 `GraphwarFunctionInput` 是 **`LineEdit` 的 Rust 子类**（`ILineEdit` + `GodotClass` +
-//! `ImplementsGodotApi` + `ImplementsGodotVirtual`）：**它不是 `.tscn` 里的 LineEdit 节点**，
-//! 它自己就是输入框，文字状态在 Rust 侧（`docs/06-verification.md` (6-15.3) 的运行时观测）。
-//! `src/graphwar_function_input.rs` 已经把那 17 个函数里**可归属**的部分复原出来了 ——
-//! 尤其是"输入框只做 `text.replace(' ',"")`"这一条 —— 但它按约定**不碰引擎**。
-//! 本文件是那一层的薄壳：
-//!
-//! ```text
-//! src/graphwar_function_input.rs            纯逻辑：strip_spaces / COMPOSED_FOLDS / intent_for_key
-//! src/graphwar_function_input.rs   ← 本文件：connect 三条原生信号、插字、发信号
-//! ```
-//!
-//! 预处理与折叠表**只有一份**，仍然在纯逻辑文件里；本文件不复制任何字符表。
-//!
-//! # 本轮要验的三种机制（结论见 `docs/16-client.md` §35）
-//!
-//! | # | 机制 | 原版形态 | 本文件怎么用 |
-//! |---|---|---|---|
-//! | 1 | **自造 `#[signal]`** | 无 | `#[signal] expression_changed(expression)` / `function_submitted(text)`，用**裸** `emit_signal` 发（与 `GraphwarButton` 的类型安全生成器对照） |
-//! | 2 | **连引擎原生信号** | `ready` 里 3 条 `connect`（[`graphwar_function_input::SIGNAL_WIRING`]） | `size_changed`/`text_changed`/`text_submitted` → `on_size_changed`/`on_text_change`/`on_text_submitted` |
-//! | 3 | **外部注册的闭包表** | **单个** `dyn` 回调（`[self+0x68]`，`0x4f425c`），按名字调 `"fire"`（`0x4f4269`） | 字段写 `Option<Box<dyn FnMut(&str)>>`；另存 `Vec<Callable>` 给 GDScript |
+//! 原版的 `GraphwarFunctionInput` 继承 `LineEdit`。文字与光标由基类持有。
+//! 本模块的 gdext 入口与离线验证共用物理按键、按钮编辑和回合逻辑。
+//! 接口中的计数器、自定义信号和 Callable 订阅供检查脚本使用。
 //!
 //! # 与原版的差别（逐条，别当成"已复原"）
 //!
@@ -1802,8 +1692,8 @@ mod node_class {
 //! | 尺寸回调 / 初次布局 | 根连接后调用 `update_sizes`，`on_size_changed` 也调用它 | 自身 viewport 宽度 / 30，按 UTF-8 字节数与 0.55 宽度系数缩小，写自身 `font_size`；Windows RVA `0x35b00` | **观测** |
 //! | 文本预处理 | `force_update_cb` 里 `str::replace(' ', "")` | 调 [`graphwar_function_input::strip_spaces`]（同一份） | **观测** |
 //! | `pi`/`π` → `n`、小写化 | **不在输入框**，在 `MathFunction::new`（解析器） | **本类不做**（也不该做） | **观测** |
-//! | `gui_input` 的 28 条折叠 | 跳转表 `0x1c3d5c`，198 项里 28 项不落默认 | 调 [`graphwar_function_input::intent_for_key`]（同一张表） | **观测** |
-//! | `'^'` 的附加条件 | `0x4feeeb`–`0x4fef06` 三次读引擎属性，**语义未知** | `#[export] caret_condition : bool` 显式暴露，默认 `false` | 条件**未知**（缺那三次读的语义） |
+//! | `gui_input` | 按下且非重复，死键或 43 项折叠 | `read_key`，沿用插入方法和延迟刷新 | **观测** |
+//! | `^` | `get_key_label() == 94 && get_unicode() == 0` | 同 | **观测** |
 //! | token 边界（`delete_token_*` 的 N） | 四张立即数表（5/4/3/2 字符），见 `DELETE_TOKEN_TOKENS_*` | 调 `token_len_at_caret` / `token_len_after_caret`（同一份表） | **观测** |
 //! | `process` | 区分本地新回合与只读同步 | 根传入回合快照，节点执行 `process_turn` | **观测**（分支与调用顺序），快照传递为桥接 |
 //! | 提交路径 | `[+0x68]` 的 dyn 回调只收 `"fire"` | 后端从更新回调缓存取文本 | **观测** |
@@ -1819,7 +1709,7 @@ mod node_class {
 //!
 //! ```text
 //! GraphwarFunctionInput : LineEdit
-//!   @export caret_condition : bool           # '^' 那个未知条件的替身
+//!
 //!
 //!   signal expression_changed(expression: String)   # 自造：去空格之后
 //!   signal function_submitted(text: String)         # 自造：提交（文本原样）
@@ -1827,7 +1717,7 @@ mod node_class {
 //!   on_text_change(new_text) / on_text_submitted(text) / on_size_changed()
 //!   force_update_cb() -> String               # 读 get_text() → 去空格 → 变了就发信号
 //!   expression() -> String                    # 最近一次去空格的结果
-//!   simulate_key(unicode: int, caret_condition: bool) -> String   # 28 条折叠的可测入口
+//!
 //!   subscribe(cb: Callable) -> int            # 替代方案
 //!   subscribe_native_probe() -> bool          # 原版形态：设那个单 dyn 回调
 //!   gui_input_call_count() / text_change_count() / submit_count() -> int
@@ -1840,9 +1730,9 @@ mod node_class {
 //!
 //! # 必须知道的三条（本轮实测）
 //!
-//! 1. **`--script` 里没有真实按键** ⇒ `gui_input` 不会被引擎调到。可测的是
-//!    [`GraphwarFunctionInput::simulate_key`]（走**同一个** `apply_key`）。
-//! 2. **信号名与处理函数名不同名**（`text_changed` → `on_text_change`），所以这里的
+//! 1. `--script` 可用 `Viewport.push_input` 向聚焦输入框派发按键，见 `tools/function_button_live.gd`。
+//!    `Input.parse_input_event` 的异步派发另见 `client/tools/signal_classes_check.gd`。
+//!//! 2. **信号名与处理函数名不同名**（`text_changed` → `on_text_change`），所以这里的
 //!    `connect` 必须给两个不同的名字 —— 与 `GraphwarButton` 那条"同名"正好对照。
 //! 3. **`Callable` 不能当 `#[export]` 属性**：gdext 的 `impl_property_by_godot_convert!`
 //!    对 `Callable`/`Signal`/`Rid` 只生成 `SimpleVar`、**不生成 `Export`**
@@ -1855,7 +1745,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use godot::classes::{Button, ILineEdit, InputEvent, InputEventKey, Label, LineEdit, Node, Texture2D};
-use godot::global::Key;
 use godot::prelude::*;
 
 use crate::graphwar_function_input::{self as finput};
@@ -1863,13 +1752,6 @@ use crate::graphwar_mode_manager::FunctionMode;
 use crate::graphwar_nodes::GraphwarNodes;
 use crate::graphwar_team_manager::GraphwarTeam;
 use crate::graphwar_texture_loader::GodotTextureLoader;
-
-/// 物理键盘回车提交哨兵。
-const KEY_SUBMIT_SENTINEL: &str = "\n";
-/// 本地键盘命令长度保护上限（与旧输入框一致）。
-const MAX_INPUT_LENGTH: usize = 128;
-/// 物理键盘可插入基础字符白名单（大小写折成小写后校验）。
-const PRINTABLE_ASCII_AND_PI: &str = "0123456789.()+-*/^abcdefghijklmnopqrstuvwxyzπ√";
 
 /// 最多留多少条派发/提交流水。
 const LOG_LIMIT: usize = 32;
@@ -1883,12 +1765,6 @@ const LOG_LIMIT: usize = 32;
 #[class(base = LineEdit)]
 pub struct GraphwarFunctionInput {
     base: Base<LineEdit>,
-
-    /// `'^'` 那个**未知**附加条件（`0x4fee94`/`0x4feea5`/`0x4feee3` 三次引擎属性读取）的替身。
-    ///
-    /// 默认 `false` = "按未知条件不成立处理"；这个默认值**不是**从原版读出来的。
-    #[export]
-    caret_condition: bool,
 
     /// 最近一次去空格之后的表达式（原版 `force_update_cb` 的中间结果）。
     expression: GString,
@@ -2044,7 +1920,6 @@ impl ILineEdit for GraphwarFunctionInput {
     fn init(base: Base<LineEdit>) -> Self {
         Self {
             base,
-            caret_condition: false,
             expression: GString::new(),
             fire_native: None,
             update_native: None,
@@ -2102,22 +1977,16 @@ impl ILineEdit for GraphwarFunctionInput {
         let Ok(key) = event.try_cast::<InputEventKey>() else {
             return;
         };
-        let key_label = key.get_key_label().ord() as u32;
-        let unicode = key.get_unicode();
-        let Some(inserted) =
-            finput::gui_input_key_action(key.is_pressed(), key.is_echo(), key_label, unicode)
-        else {
-            return;
-        };
-        if !self.base().is_editable() {
-            return;
+        if let Some(text) = finput::read_key(
+            key.is_pressed(),
+            || key.is_echo(),
+            || key.get_key_label().ord() as u32,
+            || key.get_unicode(),
+        ) {
+            finput::insert_and_refresh(self, &text);
+            self.insert_count += 1;
+            self.base_mut().accept_event();
         }
-        let payload = GString::from(inserted.as_str());
-        self.base_mut().insert_text_at_caret(&payload);
-        self.insert_count += 1;
-        self.base_mut().accept_event();
-        self.base_mut().call_deferred("force_update_cb", &[]);
-        self.base_mut().queue_redraw();
     }
 }
 
@@ -2148,8 +2017,7 @@ impl GraphwarFunctionInput {
 
     /// 0x4f4320。先调 LineEdit，再排入刷新。
     fn insert_text_at_caret(&mut self, text: &str) {
-        self.base_mut().insert_text_at_caret(&GString::from(text));
-        self.base_mut().call_deferred(finput::REFRESH_METHOD, &[]);
+        finput::insert_and_refresh(self, text);
     }
 
     /// 0x4f4410。每个字符各占一次调用，光标在开头也不跳过。
@@ -2245,12 +2113,6 @@ impl GraphwarFunctionInput {
         self.fire_native = Some(callback);
     }
 
-    /// 返回回车提交命令哨兵，供调用方或测试脚本比对。
-    #[func]
-    pub fn submit_sentinel(&self) -> GString {
-        GString::from(KEY_SUBMIT_SENTINEL)
-    }
-
     /// 0x4f2010 将光标移至当前文本末尾（含只读回放态）。
     #[func]
     pub fn move_caret_end(&mut self) {
@@ -2268,157 +2130,6 @@ impl GraphwarFunctionInput {
             self.move_caret_end();
         }
         self.force_update_cb();
-    }
-
-    /// 触发与回车等价的提交流程：向 `text_submitted` 信号派发当前文本原文。
-    #[func]
-    pub fn submit_current(&mut self) {
-        let text = self.base().get_text();
-        if self.wired > 0 {
-            let _ = self
-                .base_mut()
-                .emit_signal("text_submitted", &[text.to_variant()]);
-        } else {
-            self.on_text_submitted(text);
-        }
-    }
-
-    /// 物理键盘/探针的同步编辑入口。屏幕键盘由 FunctionButtonManager 接管。
-    #[func]
-    pub fn apply_button_command(&mut self, command: GString) -> bool {
-        if !self.base().is_editable() {
-            return false;
-        }
-        let cmd = command.to_string();
-        if cmd.is_empty() {
-            return false;
-        }
-        let current = self.base().get_text().to_string();
-        let caret = self.base().get_caret_column().max(0) as usize;
-        let mut buf = finput::Buffer::new(&current);
-        buf.move_caret_right(caret);
-        match cmd.as_str() {
-            "C" => {
-                buf = finput::Buffer::new("");
-            }
-            "⌫" => {
-                buf.delete_chars_at_caret(1);
-            }
-            "⌦" => {
-                if buf.caret() < buf.len() {
-                    buf.move_caret_right(1);
-                    buf.delete_chars_at_caret(1);
-                }
-            }
-            "←" => buf.move_caret_left(1),
-            "→" => buf.move_caret_right(1),
-            "⇤" => buf.move_caret_home(),
-            "⇥" => buf.move_caret_end(),
-            _ => {
-                let add = cmd.chars().count();
-                if buf.len() + add > MAX_INPUT_LENGTH {
-                    return false;
-                }
-                buf.insert_text_at_caret(&cmd);
-            }
-        }
-        let next_text = buf.text();
-        let next_caret = buf.caret() as i32;
-        let changed = next_text != current;
-        if changed {
-            let gtext = GString::from(next_text.as_str());
-            self.base_mut().set_text(&gtext);
-            self.base_mut().set_caret_column(next_caret);
-            let _ = self
-                .base_mut()
-                .emit_signal("text_changed", &[gtext.to_variant()]);
-            if self.wired == 0 {
-                self.force_update_cb();
-            }
-        } else {
-            self.base_mut().set_caret_column(next_caret);
-            self.base_mut().queue_redraw();
-        }
-        true
-    }
-
-    /// 将物理按键事件映射为输入框命令字符串（空串表示不接管，换行符表示提交）。
-    ///
-    /// 遵循完整 43 项脱字符/上标表与死键脱字符判定，不响应上下方向键历史浏览。
-    #[func]
-    pub fn command_for_key(&self, event: Option<Gd<InputEventKey>>) -> GString {
-        let Some(key) = event else {
-            return GString::new();
-        };
-        if !key.is_pressed()
-            || key.is_ctrl_pressed()
-            || key.is_alt_pressed()
-            || key.is_meta_pressed()
-        {
-            return GString::new();
-        }
-        let kc = key.get_keycode();
-        match kc {
-            Key::BACKSPACE => return GString::from("⌫"),
-            Key::DELETE => return GString::from("⌦"),
-            Key::LEFT => return GString::from("←"),
-            Key::RIGHT => return GString::from("→"),
-            Key::HOME => return GString::from("⇤"),
-            Key::END => return GString::from("⇥"),
-            Key::ENTER | Key::KP_ENTER => return GString::from(KEY_SUBMIT_SENTINEL),
-            Key::UP | Key::DOWN => return GString::new(),
-            _ => {}
-        }
-        let key_label = key.get_key_label().ord() as u32;
-        let unicode = key.get_unicode();
-        if let Some(folded) =
-            finput::gui_input_key_action(true, key.is_echo(), key_label, unicode)
-        {
-            return GString::from(folded.as_str());
-        }
-        let raw_kc = if kc != Key::NONE {
-            kc.ord() as i64
-        } else {
-            key.get_physical_keycode().ord() as i64
-        };
-        let ch = if unicode > 0 {
-            char::from_u32(unicode)
-        } else if (32..=126).contains(&raw_kc) {
-            char::from_u32(raw_kc as u32)
-        } else {
-            None
-        };
-        let Some(ch) = ch else {
-            return GString::new();
-        };
-        if ch == '√' {
-            return GString::from("sqrt(");
-        }
-        let lower = ch.to_lowercase().next().unwrap_or(ch);
-        if PRINTABLE_ASCII_AND_PI.contains(lower) {
-            let mut s = String::new();
-            s.push(lower);
-            GString::from(s.as_str())
-        } else {
-            GString::new()
-        }
-    }
-
-    /// 屏幕级未处理按键路由：在输入框可编辑时执行对应命令或提交。
-    #[func]
-    pub fn handle_unhandled_key(&mut self, event: Option<Gd<InputEventKey>>) -> bool {
-        if !self.base().is_editable() {
-            return false;
-        }
-        let cmd = self.command_for_key(event);
-        if cmd.is_empty() {
-            return false;
-        }
-        if cmd.to_string() == KEY_SUBMIT_SENTINEL {
-            self.submit_current();
-            return true;
-        }
-        self.apply_button_command(cmd)
     }
 
     /// 按原版公式刷新同级 `OffsetLabel`（使用当前输入框文本）。
@@ -2540,22 +2251,6 @@ impl GraphwarFunctionInput {
         self.expression.clone()
     }
 
-    /// **28 条折叠的可测入口**：走与 `gui_input` **同一个** `apply_key`，返回处理之后的文本。
-    ///
-    /// 返回 `""` 表示"没接管"（原版的默认分支，交给基类 `LineEdit`）。
-    #[func]
-    fn simulate_key(&mut self, unicode: i64, caret_condition: bool) -> GString {
-        self.caret_condition = caret_condition;
-        let Some(ch) = char::from_u32(unicode.clamp(0, 0x10ffff) as u32) else {
-            return GString::new();
-        };
-        if self.apply_key(ch) {
-            self.base().get_text()
-        } else {
-            GString::new()
-        }
-    }
-
     /// **机制 3 的替代方案**：登记一个 `Callable`，返回现在有几个。
     #[func]
     fn subscribe(&mut self, cb: Callable) -> i64 {
@@ -2575,7 +2270,7 @@ impl GraphwarFunctionInput {
         self.fire_native.is_some()
     }
 
-    /// `_ready` 里真连上了几条信号（原版写的是 3 条，实测只有 2 条能连上）。
+    /// `_ready` 成功连接的信号数，包括根窗口的 `size_changed` 和自身的两条文本信号。
     #[func]
     fn wired_count(&self) -> i64 {
         self.wired
@@ -2589,7 +2284,7 @@ impl GraphwarFunctionInput {
         GString::from(join_text(&self.connect_errors).as_str())
     }
 
-    /// `gui_input` 被调到几次（`--script` 模式下大概率是 0，见文件头 §3 第 1 条）。
+    /// 引擎对该节点派发 `gui_input` 的次数。
     #[func]
     fn gui_input_call_count(&self) -> i64 {
         self.gui_input_calls
@@ -2717,23 +2412,6 @@ impl GraphwarFunctionInput {
         }
     }
 
-    /// 一次按键的落点：`InsertAndRefresh` ⇒ 往光标处插字 + `force_update_cb`。
-    ///
-    /// 返回 `true` = 本类接管了（原版插完字就返回，不再交给基类）。
-    fn apply_key(&mut self, ch: char) -> bool {
-        match finput::intent_for_key(ch, self.caret_condition) {
-            finput::InputIntent::Delegate => false,
-            finput::InputIntent::InsertAndRefresh(text) => {
-                // 原版是 `format!("{}", ch)` 成 `String` 再调 `FN_INSERT_TEXT`（`0x4f4320`）。
-                let payload = GString::from(text.as_str());
-                self.base_mut().insert_text_at_caret(&payload);
-                self.insert_count += 1;
-                // 插入之后 `call("force_update_cb")`（`REFRESH_METHOD`）。
-                self.force_update_cb();
-                true
-            }
-        }
-    }
 }
 
 /// 把一串字符串接成 `a|b|c`。
@@ -2786,25 +2464,14 @@ mod tests {
         assert!(LOG_LIMIT > 0);
     }
 
-    /// `'^'` 走的是那个未知条件参数：`true` 接管、`false` 交回基类。
     #[test]
-    fn caret_key_depends_on_the_unknown_condition_parameter() {
-        assert_eq!(
-            finput::intent_for_key('^', true),
-            finput::InputIntent::InsertAndRefresh("^".into())
-        );
-        assert_eq!(finput::intent_for_key('^', false), finput::InputIntent::Delegate);
-    }
-
-    /// 折叠表的两端：`â` 折成 `a`、ASCII 一律不接管。
-    #[test]
-    fn composed_keys_fold_and_ascii_is_delegated() {
-        assert_eq!(
-            finput::intent_for_key('\u{00e2}', false),
-            finput::InputIntent::InsertAndRefresh("a".into())
-        );
-        assert_eq!(finput::intent_for_key('x', true), finput::InputIntent::Delegate);
-        assert_eq!(finput::fold_composed('π'), None, "π 的规范化在解析器");
+    fn caret_and_composed_text_are_distinct() {
+        let key = |u| finput::gui_input_key_action(true, false, 94, u);
+        assert_eq!(key(94), None);
+        assert_eq!(key(0).as_deref(), Some("^"));
+        assert_eq!(key(0xe2).as_deref(), Some("^a"));
+        assert_eq!(key(0xc2).as_deref(), Some("^A"));
+        assert_eq!(key(0x3c0), None);
     }
 
     /// 提交路径不改写文本（本类的 `on_text_submitted` 就是照这一条写的）。
@@ -2844,7 +2511,7 @@ pub const CLEAR_METHOD: &str = "clear";
 /// ```
 ///
 /// ⇒ 语义 = **把"清空"推迟到主循环**（Godot 的 `call_deferred`），而不是同步清。
-/// 这解释了为什么本类里同步的 `Buffer` 清空路径另有出处（见模块头 §3）。
+/// `GwFunctionEdit` 桥接的同步 `Buffer` 清空只用于离线和脚本测试。
 ///
 /// 返回方法名供离线测试检查。真正的 `call_deferred` 由 Rust 节点层发起。
 pub fn clear() -> &'static str {
@@ -2874,7 +2541,7 @@ pub const FONT_SIZE_VIEWPORT_DIVISOR: i32 = 30;
 pub const FONT_SIZE_CHAR_WIDTH_FACTOR: f32 = 0.55;
 
 /// `gui_input` 中死键脱字符的 `key_label` 码位（ASCII 94 = `'^'`）。
-pub const KEY_LABEL_CARET: u32 = 94;
+pub const KEY_LABEL_CARET: u32 = CARET_CHAR as u32;
 
 /// C-07 上下方向键历史浏览的逐位核实结论：`GraphwarFunctionInput` 不处理上下键，
 /// 且全类对 `FunctionHistoryRecorder` 零引用。
@@ -2940,7 +2607,7 @@ pub fn fold_circumflex_or_superscript(c: char) -> Option<char> {
         .map(|(_, to)| *to)
 }
 
-/// 原版 `GraphwarFunctionInput::gui_input` 的逐位按键判定：
+/// 原版 `GraphwarFunctionInput::gui_input` 的按键判定，观测见 function_input_truth.jsonl。
 /// - 未按下或回声按键直接忽略（`None`）；
 /// - `key_label == '^'` 且 `unicode == 0`（死键脱字符）返回 `Some("^")`；
 /// - 其余按 `char::from_u32(unicode)` 查 43 项表，命中返回 `Some("^<ascii>")`；
@@ -2951,13 +2618,24 @@ pub fn gui_input_key_action(
     key_label: u32,
     unicode: u32,
 ) -> Option<String> {
-    if !pressed || echo {
+    read_key(pressed, || echo, || key_label, || unicode)
+}
+
+// 0x4fee86..0x4fef23. The dead-key guard reads Unicode only for label 94.
+// A nonzero value there falls through to a second get_unicode call.
+fn read_key(
+    pressed: bool,
+    echo: impl FnOnce() -> bool,
+    label: impl FnOnce() -> u32,
+    mut unicode: impl FnMut() -> u32,
+) -> Option<String> {
+    if !pressed || echo() {
         return None;
     }
-    if key_label == KEY_LABEL_CARET && unicode == 0 {
+    if label() == KEY_LABEL_CARET && unicode() == 0 {
         return Some("^".to_owned());
     }
-    let ch = char::from_u32(unicode)?;
+    let ch = char::from_u32(unicode())?;
     fold_circumflex_or_superscript(ch).map(|ascii| format!("^{ascii}"))
 }
 
@@ -3036,6 +2714,12 @@ pub trait FunctionInputHost {
     fn set_fx_button_icon_mode(&mut self, mode: crate::graphwar_mode_manager::FunctionMode);
     fn on_update_callback(&mut self, text: &str);
     fn on_button_callback(&mut self, command: &'static str);
+}
+
+/// 0x4f4320. Both keyboard paths insert immediately and queue the refresh.
+fn insert_and_refresh(host: &mut dyn FunctionInputHost, text: &str) {
+    host.insert_text_at_caret(text);
+    host.call_deferred(REFRESH_METHOD);
 }
 
 /// 0x4fde93 / 0x4fe112 两处 set_editable(false) 分别通向只读和本地新回合。
@@ -3221,8 +2905,7 @@ impl FunctionInputCore {
         let Some(inserted) = gui_input_key_action(pressed, echo, key_label, unicode) else {
             return false;
         };
-        host.insert_text_at_caret(&inserted);
-        host.call_deferred(REFRESH_METHOD);
+        insert_and_refresh(host, &inserted);
         host.accept_event();
         true
     }

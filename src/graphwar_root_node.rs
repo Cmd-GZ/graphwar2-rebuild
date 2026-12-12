@@ -2976,7 +2976,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use godot::classes::{
-    AudioServer, Button, Control, DisplayServer, INode, InputEvent, InputEventKey,
+    AudioServer, Button, Control, DisplayServer, INode,
     Label, LineEdit, Node, ProjectSettings, TextEdit, VBoxContainer,
 };
 use godot::prelude::*;
@@ -6107,16 +6107,6 @@ impl INode for GraphwarRootNode {
         }
     }
 
-    fn unhandled_key_input(&mut self, event: Gd<InputEvent>) {
-        if let Ok(key_ev) = event.try_cast::<InputEventKey>() {
-            if self.live_handle_unhandled_key(Some(key_ev)) {
-                if let Some(mut vp) = self.base().get_viewport() {
-                    vp.set_input_as_handled();
-                }
-            }
-        }
-    }
-
     /// `_ready`：扫描 `ScreensControl`、先挂载 `ButtonManager`、再挂载 `GraphwarCampaignControl`、
     /// `GodotPlayScreenHost`、`GodotAudioControl`、`LivePlayerScreenControl`、`LiveLobbyControl`、
     /// `LiveReplayScreenControl` 与 `LiveSetupControl`，最后设置 `VersionLabel`。
@@ -8290,37 +8280,6 @@ impl GraphwarRootNode {
             .unwrap_or(0);
         self.sync_live_client_to_scene();
         i64::from(ran)
-    }
-
-    #[func]
-    fn live_key_input(&mut self, cmd: GString) -> bool {
-        self.ensure_scene_graph();
-        self.mount_play_screen_control_if_present();
-        let Some(input) = &mut self.play_func_input else {
-            return false;
-        };
-        let ok = input.bind_mut().apply_button_command(cmd);
-        if ok {
-            self.sync_live_client_to_scene();
-        }
-        ok
-    }
-
-    #[func]
-    fn live_handle_unhandled_key(&mut self, event: Option<Gd<InputEventKey>>) -> bool {
-        self.ensure_scene_graph();
-        self.mount_play_screen_control_if_present();
-        let play_visible = self
-            .screens
-            .get(GAME_SCREEN_NAME)
-            .is_some_and(|n| n.is_visible());
-        if !play_visible {
-            return false;
-        }
-        let Some(input) = &mut self.play_func_input else {
-            return false;
-        };
-        input.bind_mut().handle_unhandled_key(event)
     }
 
     #[func]

@@ -41,8 +41,6 @@ var _exit_requested := 0
 var _chat_message: Array = []
 ## `subscribe(Callable)` 那个替代方案收到的文本（机制 3 的对照组）
 var _callable_hits: Array = []
-## `_probe_virtual_call` 造出来、然后被 SCRIPT ERROR 打断的那个对象（留着最后统一 free）
-var _probe_leftover: Object = null
 
 var _checks := 0
 var _failures: PackedStringArray = []
@@ -101,7 +99,6 @@ func _initialize() -> void:
 	await _check_function_input()
 	await _check_setup_control()
 	_check_mechanism3_limits()
-	_probe_virtual_call()
 
 	_finish()
 
@@ -265,15 +262,9 @@ func _check_function_input() -> void:
 
 	for method in [
 		"on_text_change", "on_text_submitted", "on_size_changed", "force_update_cb",
-		"expression", "simulate_key", "subscribe", "subscribe_native_probe",
+		"expression", "insert_count", "subscribe", "subscribe_native_probe",
 	]:
 		ok(_has_method(inp, method), "方法 %s() 存在" % method)
-
-	# `#[export] bool`
-	inp.set("caret_condition", true)
-	# T50（`docs/06-verification.md` (6-100)）：**契约断言，不含语义** —— 只证明 `@export` 属性真的接到了
-	# Rust 字段（setter/getter 转发），不证明这个值在游戏里被用对。同组的语义断言在下一行/本节后段。
-	ok(bool(inp.get("caret_condition")) == true, "属性 caret_condition 往返一致（true）（契约断言）")
 
 	# 机制 1：注册 + 从 GDScript 连
 	var sigs: PackedStringArray = _signal_names(inp)
@@ -305,7 +296,7 @@ func _check_function_input() -> void:
 	ok(String(inp.call("connect_errors")).is_empty(), "三条原生信号连接均无错误")
 	ok(root.is_connected("size_changed", Callable(inp, "on_size_changed")),
 		"根 Window 的 size_changed 连到输入框")
-	ok(not inp.is_connected("size_changed", Callable(inp, "on_size_changed")),
+	ok(not inp.has_signal("size_changed") or not inp.is_connected("size_changed", Callable(inp, "on_size_changed")),
 		"尺寸信号的发射者是根 Window，自身不连接同名信号")
 
 	# --- 预处理：只有"删空格"这一步 ---
@@ -327,7 +318,7 @@ func _check_function_input() -> void:
 	ok(String(inp.call("expression")) == "PI+π",
 		"PI 与 π 原样保留（π→n 在 MathFunction::new 里，不在输入框）")
 
-	# --- `on_size_changed` 本身是好的（只是连不到那条不存在的信号上）---
+	# 已检查根窗口的连接。这里另测无参数回调。
 	inp.call("on_size_changed")
 	ok(int(inp.call("size_changed_count")) == 1, "直接调 on_size_changed() ⇒ 计数 1（方法本身没问题）")
 
@@ -345,29 +336,36 @@ func _check_function_input() -> void:
 		"机制 1：GDScript 收到 function_submitted 的原文")
 	ok(String(inp.call("emit_errors")) == "", "两次自造信号 emit 都没报错（emit_errors 为空）")
 
-	# --- 28 条折叠（`gui_input` 的判定本体）---
-	# 每次先把文本清空，**只调一次** `simulate_key`（它真的会往输入框里插字）。
-	edit.text = ""
-	var got_a: String = inp.call("simulate_key", 0x00E2, false)
-	ok(got_a == "a", "â（0xE2）折成 \"a\"（实际 \"%s\"）" % got_a)
-
-	edit.text = ""
-	var got_sup: String = inp.call("simulate_key", 0x00B2, false)
-	ok(got_sup == "2", "上标 ²（0xB2）折成 \"2\"（实际 \"%s\"）" % got_sup)
-
-	edit.text = ""
-	var got_ascii: String = inp.call("simulate_key", 0x0078, false)
-	ok(got_ascii == "", "ASCII 'x' 不接管（返回空串 = 交给基类）")
-
-	edit.text = ""
-	var got_caret_true: String = inp.call("simulate_key", 0x5E, true)
-	ok(got_caret_true == "^", "'^' 在条件为真时插入 \"^\"（实际 \"%s\"）" % got_caret_true)
-
-	edit.text = ""
-	var got_caret_false: String = inp.call("simulate_key", 0x5E, false)
-	ok(got_caret_false == "", "'^' 在条件为假时交给基类")
-	ok(int(inp.call("insert_count")) == 3,
-		"插字 3 次（â / ² / '^'；实际 %d）" % int(inp.call("insert_count")))
+	# 0x4fedc0 reads key_label separately from unicode. Send real GUI events.
+	# The last two columns distinguish base LineEdit edits from Rust inserts.
+	edit.focus_mode = Control.FOCUS_ALL
+	edit.grab_focus()
+	ok(edit.has_focus(), "物理键盘测试前，输入框具有焦点")
+	for sample in [
+		[65, 0xe2, true, "^a", 1],
+		[65, 0xc2, true, "^A", 1],
+		[65, 0xb2, false, "^2", 1],
+		[65, 0x207b, false, "^-", 1],
+		[65, 0x1e91, true, "^z", 1],
+		[94, 0, false, "^", 1],
+		[94, 94, false, "", 0],
+		[94, 94, true, "^", 0],
+		[88, 120, true, "x", 0],
+	]:
+		edit.editable = sample[2]
+		edit.text = ""
+		var before_insert := int(inp.call("insert_count"))
+		var event := InputEventKey.new()
+		event.pressed = true
+		event.key_label = sample[0]
+		event.keycode = sample[0]
+		event.unicode = sample[1]
+		root.push_input(event, true)
+		ok(edit.text == sample[3], "物理键盘 %s 插入文本为 '%s'" % [sample, edit.text])
+		ok(int(inp.call("insert_count")) - before_insert == sample[4],
+			"物理键盘 %s 由自定义路径处理 %d 次" % [sample, sample[4]])
+		await process_frame
+	edit.editable = true
 
 	# --- `force_update_cb` 直接调 ---
 	edit.text = "sqrt ( x ) + 1"
@@ -379,11 +377,9 @@ func _check_function_input() -> void:
 	var gui_listed: bool = _has_method(inp, "_gui_input")
 	print("      _gui_input 在 get_method_list() 里: %s；has_method(\"_process\") = %s"
 		% [str(gui_listed), str(inp.has_method("_process"))])
-	# ⚠️ 虚方法**不能**用 `Object.call("_gui_input", …)` 调：那句会
-	# `SCRIPT ERROR: Invalid call. Nonexistent function '_gui_input (via call)'`
-	# **并把当前函数整个中断**（实测：本章后面的断言全被跳过）。
-	# 所以那个实验单独放进 `_probe_virtual_call`，只在全部检查跑完之后才试。
-	#
+	# Calling a virtual directly raises a script error. Check its registration
+	# and let Viewport exercise it, so a real script error remains visible.
+	ok(not inp.has_method("_gui_input"), "虚方法不对外注册为普通可调用方法")
 	# 这里走真输入这条路：`Input.parse_input_event` → 主循环 → `Viewport` 派发 GUI 事件。
 	var before_gui: int = int(inp.call("gui_input_call_count"))
 	var key := InputEventKey.new()
@@ -397,7 +393,7 @@ func _check_function_input() -> void:
 	var after_gui: int = int(inp.call("gui_input_call_count"))
 	print("      Input.parse_input_event(ê) : gui_input_call_count %d -> %d, text=\"%s\""
 		% [before_gui, after_gui, edit.text])
-	ok(after_gui == before_gui + 1,
+	ok(after_gui == before_gui + 1 and edit.text == "^e",
 		"机制 2'：_gui_input 虚方法**被引擎真的派发了**（Input.parse_input_event ⇒ %d -> %d）"
 		% [before_gui, after_gui])
 
@@ -571,33 +567,7 @@ func _check_mechanism3_limits() -> void:
 	btn.free()
 	inp.free()
 
-## 最后一个实验：从 GDScript 直接 `call()` 一个虚方法会怎样。
-##
-## **实测**：`SCRIPT ERROR: Invalid call. Nonexistent function '_gui_input (via call)'`，
-## 而且**当前函数被整个中断**（后面的语句一条都不跑）。所以它必须：
-## ① 单独一个函数；② 放在全部断言**之后**。
-func _probe_virtual_call() -> void:
-	print("--- E. 虚方法能不能从 GDScript call() ---")
-	if not ClassDB.class_exists(INPUT_CLASS):
-		return
-	var inp: Object = ClassDB.instantiate(INPUT_CLASS)
-	if inp == null:
-		return
-	var before: int = int(inp.call("gui_input_call_count"))
-	var key := InputEventKey.new()
-	key.pressed = true
-	key.unicode = 0x00EA
-	print("      has_method(\"_gui_input\") = %s；下面这一句预计会 SCRIPT ERROR 并中断本函数"
-		% str(inp.has_method("_gui_input")))
-	_probe_leftover = inp
-	inp.call("_gui_input", key)
-	# 走不到这里：上面那句会中断本函数。
-	print("      （这一行不该出现）gui_input_call_count %d -> %d"
-		% [before, int(inp.call("gui_input_call_count"))])
-
 func _finish() -> void:
-	if _probe_leftover != null and is_instance_valid(_probe_leftover):
-		_probe_leftover.free()
 	var passed: int = _checks - _failures.size()
 	print("SIGNAL_CLASSES %d passed, %d failed" % [passed, _failures.size()])
 	for f in _failures:
