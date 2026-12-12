@@ -473,71 +473,56 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
     assert_eq!(handle.get_server_port().expect("cached port"), port);
     assert_eq!(handle.room_info_snapshot().room_name, "Slice3 Loopback");
 
-    // 构造真实 GraphwarClientConnectionHandler<TcpStream> 并注册 26 条订阅
-    let mut ev_handler = GraphwarEventHandler::new();
-    let ev_queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-    let client_rc = GraphwarClientConnectionHandler::<TcpStream>::new(
-        &mut ev_handler,
-        addr,
-        Rc::clone(&ev_queue),
-        Rc::downgrade(&modules),
-    );
-    assert_eq!(ev_handler.subscribers().len(), SUBSCRIBED_EVENT_COUNT);
-    assert_eq!(ev_handler.subscriber_count(EVENT_CONNECTED_TO_SERVER_NAME), 1);
-    assert_eq!(ev_handler.subscriber_count(EVENT_TICK), 1);
-    for name in FORWARDED_REQUEST_EVENTS {
-        assert_eq!(ev_handler.subscriber_count(name), 1, "missing {name}");
-    }
+    use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 
-    // 发起真实异步 TCP 连接，轮询 tick 直到进入 Connected 并入队 NewConnectionRequest
-    client_rc.borrow_mut().connect();
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut client = GraphwarGameClient::new(Some(addr), None, || None);
+    let client_rc = client
+        .modules
+        .borrow()
+        .get_module::<GraphwarClientConnectionHandler<TcpStream>>()
+        .unwrap();
+    let gsm = client
+        .modules
+        .borrow()
+        .get_module::<GraphwarGameStateManager>()
+        .unwrap();
+    assert_eq!(FORWARDED_REQUEST_EVENTS.len() + 2, SUBSCRIBED_EVENT_COUNT);
+    for name in [EVENT_CONNECTED_TO_SERVER_NAME, EVENT_TICK]
+        .into_iter()
+        .chain(FORWARDED_REQUEST_EVENTS)
+    {
+        assert!(
+            client.event_handler.subscriber_count(name) > 0,
+            "missing {name}"
+        );
+    }
+    // 从真实连接模块和事件泵走完两向握手，保留服务端实际分配的 ID。
+    client.connect();
     let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        client_rc.borrow_mut().tick();
-        if client_rc.borrow().get_connection_state() == ConnectionState::Connected
-            && client_rc.borrow().latched
-        {
-            break;
+    let mut requests = 0;
+    let mut ids = Vec::new();
+    while ids.is_empty() || gsm.borrow().game_state() != GameState::Setup {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for handshake and Setup"
+        );
+        client.tick();
+        while let Some((event, _)) = client.event_handler.process_next_event() {
+            match event {
+                QueuedEvent::NewConnectionRequest => requests += 1,
+                QueuedEvent::ConnectedToServer { connection_id } => ids.push(connection_id),
+                _ => {}
+            }
         }
-        assert!(Instant::now() < deadline, "timed out waiting for loopback TCP connect");
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(
-        ev_queue.borrow_mut().drain_tags(),
-        vec![Event::NewConnectionRequest]
-    );
-
-    // 发送 NewConnectionRequest 线帧，通过 try_receive_events 收到服务端回发的同步帧
-    let handshake_payload =
-        br#"{"NewConnectionRequest":{"major_version":"2.0","minor_version":"60"}}"#;
-    client_rc.borrow_mut().forward_event(handshake_payload);
-
-    let mut received = Vec::new();
-    let recv_deadline = Instant::now() + Duration::from_secs(3);
-    while received.is_empty() && Instant::now() < recv_deadline {
-        received.extend(client_rc.borrow_mut().try_receive_events());
-        if received.is_empty() {
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-    assert!(
-        !received.is_empty(),
-        "expected NewConnection + room state sync frames from embedded server"
-    );
-    let first = String::from_utf8_lossy(&received[0]);
-    assert!(
-        first.contains("NewConnection"),
-        "first frame should be NewConnection, got {first}"
-    );
-
-    // 确认握手完成 + 主动断开 + 停机收尾
-    client_rc
-        .borrow_mut()
-        .handle_connected_to_server(&Event::ConnectedToServer, 1);
+    assert_eq!(requests, 1);
+    assert_eq!(ids, [client_rc.borrow().connection_id]);
     assert_eq!(client_rc.borrow().connected, 1);
-    client_rc.borrow_mut().disconnect();
+    assert!(client_rc.borrow().latched);
+    client.disconnect();
     assert_eq!(
         client_rc.borrow().get_connection_state(),
         ConnectionState::Disconnected
@@ -708,10 +693,7 @@ fn client_connection_handler_failed_tick_sets_real_gsm_to_disconnected() {
     handler_rc.borrow_mut().tick();
 
     assert!(handler_rc.borrow().latched);
-    assert_eq!(
-        handler_rc.borrow_mut().take_requested_game_state(),
-        Some(GAME_STATE_ON_CONNECT_FAILED)
-    );
+    assert_eq!(GAME_STATE_ON_CONNECT_FAILED, 7);
     assert_eq!(gsm.borrow().game_state(), GameState::Disconnected);
     assert_eq!(gsm.borrow_mut().take_outbox(), vec![Event::GameStateInfo]);
 }

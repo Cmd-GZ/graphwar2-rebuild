@@ -552,3 +552,22 @@ cargo test --offline --test campaign_cycle_truth --test campaign_open_truth --te
 ### 26.1 两份玩家补录的时间口径
 
 〔观测〕历史提交 [3fda852 的第 34b 节](https://github.com/Cmd-GZ/graphwar2-rebuild/blob/3fda852/docs/06-verification.md#L4751) 留下两份补录的事件摘录。`1794176948` 的靶 233 从 tick 3889 死亡到 3990 恢复，相隔 101 tick，3992 记为等待函数。`1794177110` 的两次部分命中分别为 1414→1481 和 2512→2586，相隔 67、74 tick。第三发两靶均死，8479 进入终局。可用 `git show 3fda852:docs/06-verification.md` 回看摘录。这两份均不在冻结语料，本次只能从摘录复算间隔。〔未知〕客户端记录中的 2 tick 间隔由哪一环节引入。服务端原版探针里，复位和等待函数在同一次队列派发中。
+
+## 27. 客户端建连与同步收包
+
+```bash
+.reference/venv/bin/python tools/client_connection_oracle.py --check
+.reference/venv/bin/python tools/game_client_oracle.py --check
+cargo test --offline --test client_connection_truth --test game_client_truth --test server_connection_truth
+cargo test --offline --test server_gsm_slice3_truth embedded_game_server_and_client_connection_handler
+```
+
+〔观测〕从 Linux `0x517690` 构造完整客户端，保留 22 个管理器和 69 个订阅。`0x518320 → 0x45a340` 进入建连，在线程入口 `0x439e80` 取出原版栈上的 48 字节环境，另行执行 `0x438880`。捕获内容依次为 32 字节地址、流和连接状态的两个 Arc。`0x43aa80` 由测试调度器确认句柄已取走并返回成功。`0x516370 → 0x4592d0` 走真实断开逻辑。系统连接、非阻塞设置、套接字读写和关闭、日志输出与时间由测试提供，未连接公网。
+
+〔观测〕`fixtures/client_connection_truth.jsonl` 的 12 组轨迹共 127 步，每组都在原版用两个散列种子运行。以每组第一遍为口径，`0x45a0e1` 共记录 103 个返回值，含 6 个 None 和 52 个 Err（含 WouldBlock）。`0x3e2830` 分发 53 次，其中 8 次为本地合成的断线事件。每次核对流锁为 1、连接对象由回调独占、队列与模块弱引用地址分别指向对象 +56 和 +64。`0x3d3841` 记录 181 个出队事件。双向状态、函数表大小、当前 tick、已用时间和未消费字节数逐步对照。
+
+〔逐位〕每组第一遍合计写出 2,185 字节，含大端帧头。两次运行有 12 步呈现不同的订阅者次序。测试只接受同一遍的出队顺序和对应写出字节，既不单独重排出队结果，也不混用两遍的网络帧。读入的报文按解码字段比对。每次完整帧在 `0x3d8914` 采集反序列化返回的 72 字节，核实其原样传到 `0x45a0e1`。
+
+〔观测〕`fragment` 覆盖单字节头、只有帧头、缺最后一个字节和争锁失败。`invalid` 依次输入坏 JSON、非法 UTF-8、空正文与超长前缀。`failure-retry` 和 `reuse` 区分连接失败与重新连接。`function-retention` 在多次 Setup 之间发送两名持有者的函数，客户端函数表大小依次保留为 1 和 2。各分支后果见 [客户端连接状态机](09-network.md#31-graphwarclientconnectionhandler)。
+
+〔推断〕复原端用泛型替换 TCP 以注入同样的输入，界面统计只记录事件名和近期函数摘要。回放重置和取消宿主工作线程的行为不由这组样本裁决。〔未知〕真实操作系统调度竞态、客户端和另一个进程之间的网络延迟分布，以及未覆盖的散列种子下所有回调的相对次序。

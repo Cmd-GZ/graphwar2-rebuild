@@ -13,19 +13,14 @@
 //! | `read_exact_takes_len_plus_two` | 消费的是 `len+2`，负载从 `+2` 起 | **逐位**（`0x45c684`/`0x45c734`） |
 //! | `error_literals_are_the_ones_in_rodata` | 5 条错误串与其长度 | **逐位**（`.rodata` + `mov w,#len`） |
 //! | `discriminants` | `0x…4a` = `Ok(None)`、`0x…4b` = `Err` | **观测**（`0x45c6fc`/`0x45c5f0`） |
-#![allow(dead_code)]
-
-#[path = "../src/graphwar_stream_buffer.rs"]
-mod graphwar_stream_buffer;
-
-use graphwar_stream_buffer::*;
+use gw2_rebuild::graphwar_stream_buffer::*;
 
 #[test]
 fn length_prefix_is_big_endian() {
     // 抓包实测那一帧：0x0031 = 49（docs/09 §1.1）
     let mut wire = Vec::new();
     GraphwarStreamBuffer::new(&mut wire)
-        .write_event(&[b'x'; 49])
+        .write_frame(&[b'x'; 49])
         .unwrap();
     assert_eq!(&wire[..2], &[0x00, 0x31]);
     assert_eq!(wire.len(), 51);
@@ -44,12 +39,12 @@ fn round_trip_is_byte_identical() {
     ];
     let mut wire = Vec::new();
     for f in frames {
-        GraphwarStreamBuffer::new(&mut wire).write_event(f).unwrap();
+        GraphwarStreamBuffer::new(&mut wire).write_frame(f).unwrap();
     }
     let mut cur = &wire[..];
     for f in frames {
         assert_eq!(
-            GraphwarStreamBuffer::new(&mut cur).read_event(),
+            GraphwarStreamBuffer::new(&mut cur).read_frame(),
             StreamRead::Event(f.to_vec())
         );
     }
@@ -64,7 +59,7 @@ fn max_message_is_4096() {
     ok.extend(std::iter::repeat(b'x').take(4096));
     let mut c = &ok[..];
     assert!(matches!(
-        GraphwarStreamBuffer::new(&mut c).read_event(),
+        GraphwarStreamBuffer::new(&mut c).read_frame(),
         StreamRead::Event(ref v) if v.len() == 4096
     ));
     // 4097 拒收
@@ -72,7 +67,7 @@ fn max_message_is_4096() {
     bad.extend(std::iter::repeat(b'x').take(4097));
     let mut c = &bad[..];
     assert_eq!(
-        GraphwarStreamBuffer::new(&mut c).read_event(),
+        GraphwarStreamBuffer::new(&mut c).read_frame(),
         StreamRead::Failed(ReadError::TooLarge(4097))
     );
 }
@@ -81,12 +76,12 @@ fn max_message_is_4096() {
 fn write_cap_is_u16() {
     let mut out = Vec::new();
     assert!(GraphwarStreamBuffer::new(&mut out)
-        .write_event(&vec![0u8; 0xffff])
+        .write_frame(&vec![0u8; 0xffff])
         .is_ok());
     assert_eq!(out.len(), 0xffff + 2);
     let mut out = Vec::new();
     assert_eq!(
-        GraphwarStreamBuffer::new(&mut out).write_event(&vec![0u8; 0x1_0000]),
+        GraphwarStreamBuffer::new(&mut out).write_frame(&vec![0u8; 0x1_0000]),
         Err(WriteError::TooLong)
     );
     assert!(out.is_empty(), "超长一个字节都不写");
@@ -97,7 +92,7 @@ fn write_cap_is_u16() {
 fn zero_bytes_is_connection_lost() {
     let mut empty = &[][..];
     assert_eq!(
-        GraphwarStreamBuffer::new(&mut empty).read_event(),
+        GraphwarStreamBuffer::new(&mut empty).read_frame(),
         StreamRead::Failed(ReadError::ConnectionLost)
     );
     // EOF 有自己的一条消息，**不**借用 "还没到"
@@ -109,7 +104,7 @@ fn partial_is_pending_and_non_consuming() {
     // 头只到 1 字节
     let mut one = &[0u8][..];
     assert_eq!(
-        GraphwarStreamBuffer::new(&mut one).read_event(),
+        GraphwarStreamBuffer::new(&mut one).read_frame(),
         StreamRead::Pending
     );
     assert_eq!(one.len(), 1, "peek 不消费");
@@ -117,7 +112,7 @@ fn partial_is_pending_and_non_consuming() {
     let wire = [0x00u8, 0x04, b'{', b'}'];
     let mut cur = &wire[..];
     assert!(is_idle(
-        &GraphwarStreamBuffer::new(&mut cur).read_event()
+        &GraphwarStreamBuffer::new(&mut cur).read_frame()
     ));
     assert_eq!(cur.len(), 4, "整帧没齐之前一个字节都不消费");
 }
@@ -128,7 +123,7 @@ fn read_exact_takes_len_plus_two() {
     let wire = [0x00u8, 0x02, b'{', b'}'];
     let mut cur = &wire[..];
     assert_eq!(
-        GraphwarStreamBuffer::new(&mut cur).read_event(),
+        GraphwarStreamBuffer::new(&mut cur).read_frame(),
         StreamRead::Event(b"{}".to_vec())
     );
     assert!(cur.is_empty(), "整帧一次消费干净");

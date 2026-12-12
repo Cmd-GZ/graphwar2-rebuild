@@ -24,7 +24,7 @@ fn framed(payloads: &[&str]) -> Vec<u8> {
     let mut w = Vec::new();
     for p in payloads {
         GraphwarStreamBuffer::new(&mut w)
-            .write_event(p.as_bytes())
+            .write_frame(p.as_bytes())
             .unwrap();
     }
     w
@@ -77,7 +77,7 @@ fn version_info_first_frame() {
     let f = version_info_frame(VERSION, "linux");
     let mut w = Vec::new();
     GraphwarStreamBuffer::new(&mut w)
-        .write_event(f.as_bytes())
+        .write_frame(f.as_bytes())
         .unwrap();
     assert_eq!(u16::from_be_bytes([w[0], w[1]]) as usize, f.len());
     assert_eq!(&w[2..], f.as_bytes());

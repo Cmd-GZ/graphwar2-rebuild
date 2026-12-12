@@ -17,10 +17,7 @@
 
 use gw2_rebuild::graphwar_client_connection_handler as ch;
 
-/// 判据 1：本模块在 arm64 `.symtab` 里是 **11 个 `FUNC`**（8 个方法 + 3 个订阅闭包），
-/// 另加连接线程本体（它挂在 `__rust_begin_short_backtrace` 的一个实例化名下，靠 4 条
-/// 本文件 Location 归属回来）。
-///
+/// Android 上有 7 个方法及 3 个订阅闭包，另有连接线程的编译器入口。
 /// 真值：`readelf -sW libgraphwarrust.so | grep graphwar_client_connection_handler`。
 #[test]
 fn eleven_functions_with_the_expected_arm64_layout() {
@@ -37,9 +34,9 @@ fn eleven_functions_with_the_expected_arm64_layout() {
     for w in ch::FUNCTIONS.windows(2) {
         assert!(w[0].arm64 + u64::from(w[0].arm64_size) <= w[1].arm64);
     }
-    // 8 个方法里有 7 个在 x86 侧有锚；3 个闭包里只有 1 个落地。
-    let with_x86 = ch::FUNCTIONS.iter().filter(|f| f.x86.is_some()).count();
-    assert_eq!(with_x86, 8);
+    let linux: Vec<_> = ch::FUNCTIONS.iter().map(|f| f.x86.unwrap()).collect();
+    assert_eq!(&linux[4..7], &[0x4599b0, 0x4599d0, 0x459990]);
+    assert_eq!(linux[10], 0x438880);
 }
 
 /// 判据 2：`ConnectionState` 是 **4 个变体、1 字节**。
@@ -225,14 +222,14 @@ fn handler_layout_is_consistent_and_ordered() {
 /// （`0x48acc4`）和 `tick` 的读循环（`0x48b690`）是把这个事件**本地**交给
 /// `GraphwarRemoteEventHandler::handle_server_remote_event`（`0x3e6df0`），因为已经写不出去了。
 #[test]
-fn disconnect_paths_differ_only_in_who_gets_the_event() {
+fn disconnect_paths_differ_in_delivery_and_transport_state() {
     use ch::DisconnectCause::*;
     assert!(LocalRequest.writes_event_to_socket());
     assert!(!LocalRequest.dispatches_locally());
     for c in [WriteFailed, ReadFailed] {
         assert!(!c.writes_event_to_socket());
         assert!(c.dispatches_locally());
-        assert_eq!(c.resulting_state(), ch::ConnectionState::Disconnected);
+        assert_eq!(c.resulting_state(), ch::ConnectionState::Connected);
     }
     assert_eq!(LocalRequest.resulting_state(), ch::ConnectionState::Disconnected);
 }

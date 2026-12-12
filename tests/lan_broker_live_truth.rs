@@ -72,7 +72,7 @@ fn read_framed_json(stream: &mut TcpStream) -> io::Result<String> {
 fn encode_frame(json: &str) -> Vec<u8> {
     let mut out = Vec::new();
     GraphwarStreamBuffer::new(&mut out)
-        .write_event(json.as_bytes())
+        .write_frame(json.as_bytes())
         .expect("encode frame");
     out
 }

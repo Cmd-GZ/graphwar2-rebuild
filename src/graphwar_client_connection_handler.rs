@@ -6,9 +6,8 @@
 //!   （Android 版，`.symtab` 有 18793 个 `FUNC`）。本文件的 arm64 地址 = 该 `.so` 的
 //!   ELF 虚地址（`readelf -sW` 口径），直接可用 `objdump`/capstone 复核。
 //! * **x86 steam 2026-08-28 构建**——地址 = ELF 虚地址（`objdump` 口径，Ghidra = `+0x100000`）。
-//!   stripped，只能靠 `fixtures/name_to_addr.tsv` 的 `panic::Location` 锚定。
-//! * `panic::Location`（`{file: &'static str, line: u32, col: u32}`，24 字节，
-//!   在 `.data.rel.ro` 里）是**唯一**能把两条架构对上的东西：同一份源码、同一行、同一列。
+//!   交叉证据包括 panic::Location、本体调用目标和构造时登记的回调虚表。
+//!   线帧、模块状态与事件顺序由 `tools/client_connection_oracle.py` 直接从原版取样。
 //!
 //! # 这个模块是什么
 //!
@@ -59,7 +58,11 @@ pub enum Link {
     /// 无直接一对一锚，但按「一个名字只对应一个地址」消去后只剩一个候选
     /// （`handle_connected_to_server` 就是这样落地的）。
     DeducedByElimination,
-    /// 该函数不引用任何 `Location`，名字无法落地（纯胶水/纯内联）。
+    /// 构造时的闭包虚表、WeakCaller 调用目标和 ARM64 adr 三者吻合。
+    Callback,
+    /// 编译器线程入口。与四个源码位置及传入的闭包环境一起确定。
+    ThreadEntry,
+    /// 共用该表类型的其他模块仍有未定位的入口。
     NoAnchor,
 }
 
@@ -88,15 +91,14 @@ pub const FUNCTIONS: &[Func] = &[
     Func { name: "GraphwarClientConnectionHandler::forward_event", arm64: 0x48ac54, arm64_size: 464, x86: Some(0x459690), link: Link::Unique },
     Func { name: "GraphwarClientConnectionHandler::get_connection_state", arm64: 0x48ae24, arm64_size: 344, x86: Some(0x459840), link: Link::Unique },
     Func { name: "GraphwarClientConnectionHandler::handle_connected_to_server", arm64: 0x48af7c, arm64_size: 64, x86: Some(0x459950), link: Link::DeducedByElimination },
-    // 三个闭包：x86 侧多出一个 0x438880（`module_funcs.tsv` 里本模块共 8 条），
-    // 但没逐条对上"它到底是哪一个闭包"，故只挂在 #1 上并标 NoAnchor。
-    Func { name: "GraphwarClientConnectionHandler::subscribe_to_events_event_handler::{{closure}}#1", arm64: 0x48afbc, arm64_size: 48, x86: Some(0x438880), link: Link::NoAnchor },
-    Func { name: "GraphwarClientConnectionHandler::subscribe_to_events_event_handler::{{closure}}#2", arm64: 0x48afec, arm64_size: 48, x86: None, link: Link::NoAnchor },
-    Func { name: "GraphwarClientConnectionHandler::subscribe_to_events_event_handler::{{closure}}#3", arm64: 0x48b01c, arm64_size: 44, x86: None, link: Link::NoAnchor },
+    // 0x4599c2 / 0x4599e2 / 0x45999f 的 lea 目标与上面三个 adr 顺序一致。
+    Func { name: "GraphwarClientConnectionHandler::subscribe_to_events_event_handler::{{closure}}#1", arm64: 0x48afbc, arm64_size: 48, x86: Some(0x4599b0), link: Link::Callback },
+    Func { name: "GraphwarClientConnectionHandler::subscribe_to_events_event_handler::{{closure}}#2", arm64: 0x48afec, arm64_size: 48, x86: Some(0x4599d0), link: Link::Callback },
+    Func { name: "GraphwarClientConnectionHandler::subscribe_to_events_event_handler::{{closure}}#3", arm64: 0x48b01c, arm64_size: 44, x86: Some(0x459990), link: Link::Callback },
     Func { name: "GraphwarClientConnectionHandler::new", arm64: 0x48b048, arm64_size: 1056, x86: Some(0x4599f0), link: Link::Unique },
     Func { name: "GraphwarClientConnectionHandler::tick", arm64: 0x48b468, arm64_size: 1084, x86: Some(0x459f20), link: Link::Unique },
     Func { name: "GraphwarClientConnectionHandler::connect", arm64: 0x48b8a4, arm64_size: 568, x86: Some(0x45a340), link: Link::Unique },
-    Func { name: "GraphwarClientConnectionHandler::connect::{{closure}}（连接线程本体）", arm64: 0x48dcac, arm64_size: 1156, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarClientConnectionHandler::connect::{{closure}}（连接线程本体）", arm64: 0x48dcac, arm64_size: 1156, x86: Some(0x438880), link: Link::ThreadEntry },
 ];
 
 /// 本模块在 `.data.rel.ro` 里的**全部 16 条** `panic::Location`，按行号排序。
@@ -107,18 +109,18 @@ pub const FUNCTIONS: &[Func] = &[
 ///
 /// ```text
 ///  65 new: Rc::new_cyclic 里 RefCell 重入 panic
-/// 124 connect: thread::spawn().unwrap()
+/// 124 connect: 连接状态 lock().unwrap()
 /// 135 connect 线程: set_nonblocking().unwrap()  <- "Cannot set client tpc stream non-blocking"
 /// 136 connect 线程: 第一个 lock().unwrap()
 /// 137 connect 线程: 第二个 lock().unwrap()
-/// 140 connect 线程: 流缓冲 lock().unwrap()
+/// 140 connect 线程: 失败状态 lock().unwrap()
 /// 150 disconnect: 写事件那段的 unwrap
 /// 156 disconnect: 关流那段的 unwrap
 /// 157 disconnect: ConnectionState lock().unwrap()
 /// 161 get_connection_state: lock().unwrap()
 /// 190 tick: 事件队列 borrow_mut
 /// 198 tick: get_module_wk().unwrap()
-/// 199 tick: 模块容器 borrow_mut
+/// 199 tick: 状态管理器 borrow_mut
 /// 206 tick: join().unwrap()  <- "Failed to join connection thread."
 /// 249 handle_connected_to_server: panic!("explicit panic")  <- 收到的不是 ConnectedToServer
 /// 255 forward_event: 流缓冲 lock().unwrap()
@@ -318,10 +320,9 @@ pub const EVENT_CONNECTION_LOST: u64 = 0x8000_0000_0000_0006;
 
 /// `GraphwarStreamBuffer::read_event` 的两个"没有事件"返回值（arm64 `0x48b5fc`/`0x48b600`）。
 ///
-/// * `0x…4a`：正常收尾（`0x48b624 cmp x8,x28; b.eq` → 直接退出循环）。语义**未知**
-///   （读出来是"无事件"还是"EOF"分不清；没抓到过这个路径）。
-/// * `0x…4b`：`Err(io::Error)`。载荷在 `+0x10`（`io::error::Error`），
-///   要过一道 `Error::kind()`。
+/// * `0x…4a` 为 Ok(None)。原版半包或解码失败都会返回此值。
+/// * `0x…4b` 为 Err(io::Error)。Linux `0x45a146` 从结果 +8 取出错误，
+///   `0x447470` 提取种类，`0x45a156` 比较 WouldBlock。EOF 也走 Err。
 pub const STREAM_READ_NONE: u64 = 0x8000_0000_0000_004a;
 pub const STREAM_READ_ERROR: u64 = 0x8000_0000_0000_004b;
 
@@ -423,11 +424,13 @@ impl HandlerField {
     pub const CONNECTION_ID: usize = 0x04;
     /// `SocketAddr`（32 字节，`::1` + 端口）。
     pub const ADDR: usize = 0x08;
-    /// `Arc<Mutex<GraphwarStreamBuffer>>`——写帧走它，`None`（fd `-1`）= 没连上。
+    /// 自身弱引用。三个闭包入口调用 WeakCaller 前复制它。
+    pub const WEAK_SELF: usize = 0x28;
+    /// `Arc<Mutex<Option<GraphwarStreamBuffer>>>`——写帧走它，`None`（fd `-1`）= 没连上。
     pub const STREAM: usize = 0x30;
-    /// `Arc<RefCell<GraphwarEventQueue>>`——发出去的帧先进这个队列。
+    /// `Rc<RefCell<GraphwarEventQueue>>`——发出去的帧先进这个队列。
     pub const EVENT_QUEUE: usize = 0x38;
-    /// 模块容器的 `Arc`（`tick` 里 `get_module_wk(&self+0x40)` 拿到
+    /// 模块容器的 `Weak`（`tick` 里 `get_module_wk(&self+0x40)` 拿到
     /// `GraphwarGameStateManager`）。
     pub const MODULES: usize = 0x40;
     /// `Arc<Mutex<ConnectionState>>`。
@@ -471,10 +474,8 @@ pub const NO_STREAM_FD: i32 = -1;
 /// | `tick`（读循环） | `read_event` 返回 `Err` 且 `kind != WouldBlock` | `0x48b67c` |
 /// | `disconnect` | 玩家主动断 | `0x48a8c8 cmp w8,#1` |
 ///
-/// 前两个/三个的差别只在"要不要先发一条事件"：`disconnect` 会先把
-/// [`EVENT_CONNECTION_LOST`] **写出去**（`write_event`），而读写错误路径是把这个事件
-/// **本地派发**（`GraphwarRemoteEventHandler::handle_server_remote_event`）——因为连
-/// 已经断了，写不出去。
+/// 主动断开会尝试外发并关闭流。已握手的连接读写失败时本地派发，
+/// 不清流槽、握手标志和连接状态字节，后续 tick 仍然能读到 EOF。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisconnectCause {
     /// 玩家调用 `disconnect()`：往外写一条断线事件，再关流、再置 0。
@@ -496,11 +497,12 @@ impl DisconnectCause {
         !self.writes_event_to_socket()
     }
 
-    /// 走完之后的状态。三条路都回到 0（读写错误路径靠"下一次 `disconnect()` 或
-    /// 重连"落地；`tick` 自己不写状态 —— 这一点是**推断**，因为没观测到读写错误后
-    /// `ConnectionState` 变成什么）。
+    /// 〔观测〕已握手连接的操作返回瞬间。游戏状态和传输状态独立。
     pub const fn resulting_state(self) -> ConnectionState {
-        ConnectionState::Disconnected
+        match self {
+            Self::LocalRequest => ConnectionState::Disconnected,
+            Self::ReadFailed | Self::WriteFailed => ConnectionState::Connected,
+        }
     }
 }
 
@@ -517,16 +519,8 @@ impl DisconnectCause {
 //   FDE 范围 = `addr_probe.py fde`；语义 = `addr_probe.py dis` 全文；
 //   源行 = `addr_probe.py locs`（`panic::Location` 的 (file,line,col)）。
 //
-// ## 我方差异（不许当成原版结构，逐条登记在 `docs/06-verification.md` (6-102.6)）
-//
-// * **传输层是泛型参数 `S`**：原版把 `TcpStream` 写死。这里泛型是为了能用假实现做回归
-//   测试（`graphwar_stream_buffer::GraphwarStreamBuffer<S>` 早就是这么做的）。
-// * **`Event` 无载荷**：原版 `GraphwarEvent` 是带载荷的枚举，本模块签名里用到的
-//   "连接 id" / "序列化负载" 由调用方给（`src/events.rs` 的 `enum Event` 只有判别值）。
-// * **两个接缝**（原版是真函数，我方那一侧还没落码）：`GraphwarRemoteEventHandler::
-//   handle_server_remote_event`（x86 `0x3e2830`）与 `GraphwarGameStateManager::set_state`
-//   （x86 `0x4780c0`，真名由 `fixtures/name_to_addr.tsv` 唯一锚定）。接缝落到
-//   `local_dispatch` / `requested_game_state` 两个**我方观测钩子**字段上。
+// 传输层泛型用于以可控的读写替换 TCP。客户端的统计观察器由订阅闭包持有，
+// 连接处理器自身只含原版字段。读写错误和正常事件共用远端分发入口。
 
 use std::cell::RefCell;
 use std::io::{self, Write};
@@ -536,11 +530,14 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::events::Event;
+use crate::game::GraphwarGameStateManager;
+use crate::graphwar_event::{ConnectionRemovedEvent, GraphwarEvent};
+use crate::graphwar_remote_event_handler::{queued_event_to_graphwar_event, ModuleContainerRemoteHost};
+use crate::weak_caller::WeakCaller;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError, StreamRead};
+use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError};
 use crate::turnstate::GameState;
 
 /// 传输层要的两件**只有 `TcpStream` 才做得到**的事（连接建立 + 置非阻塞）。
@@ -573,6 +570,7 @@ impl Transport for TcpStream {
 /// `SocketAddr`（`0x4388a0` 把它当 `&SocketAddr` 传给 `connect_timeout`）；
 /// `connect` 摆环境的三条指令正是 `0x45a3df/0x45a3e3`（`movups` 两份 16 字节 → `rsp+0x20..0x40`）、
 /// `0x45a3f1 mov [rsp+0x40],rax`（stream `Arc` → `+0x20`）、`0x45a3f6 mov [rsp+0x48],rcx`（state → `+0x28`）。
+#[repr(C)]
 pub struct ConnectThreadEnv<S> {
     /// `+0x00`（32 字节）
     pub addr: SocketAddr,
@@ -593,7 +591,7 @@ pub struct GraphwarClientConnectionHandler<S: Send> {
     /// `+0x08`：`SocketAddr`（32 字节）。
     pub addr: SocketAddr,
     /// `+0x28`：弱自句柄。原版构造返回时为隐含弱引用 + 自句柄 + 26 个闭包。
-    weak_self: Weak<RefCell<Self>>,
+    pub weak_self: Weak<RefCell<Self>>,
     /// `+0x30`：帧层，`None`（fd `-1`）= 没连上。
     pub stream: Arc<Mutex<Option<GraphwarStreamBuffer<S>>>>,
     /// `+0x38`：发件队列（`Rc<RefCell<..>>`：`0x459f90 cmp qword [r14+0x10],0` 是 RefCell 借用位）。
@@ -606,48 +604,7 @@ pub struct GraphwarClientConnectionHandler<S: Send> {
     pub join_handle: Option<JoinHandle<()>>,
     /// `+0x68`：状态机闩锁（`connect` 清 0、`tick` 置 1）。
     pub latched: bool,
-    /// **我方观测钩子**（原版没有这个字段）：接缝 `handle_server_remote_event` 落点。
-    /// 原版把事件交给 `graphwar_remote_event_handler` 的巨型分派（x86 `0x3e2830`，
-    /// 89 条 `panic::Location` 落在那个文件里）；那一侧尚未落码 ⇒ 这里原样收下**负载字节**。
-    pub local_dispatch: Vec<Vec<u8>>,
-    /// **我方观测钩子**（原版没有这个字段）：接缝 `set_state` 落点。
-    pub requested_game_state: Option<u8>,
 }
-
-/// `ConnectionRemoved`(tag **6**) 的线上负载（外部标签 JSON）。
-///
-/// * 字段名/类型：`docs/07` §3.3 第 155 行 —— `connection_id: i64`、`reason: str|null`，
-///   档位 **逐位**（那两行的字段名来自 `serialize_field` 的 `lea rsi/LEN` 序列）。
-/// * 组包点：`disconnect` 的 `0x4592f4..0x459308`（tag `0x8000000000000006` 写 `+0`、
-///   `0x8000000000000000` 哨兵写 `+0x08`、`connection_id` 写 `+0x20`；
-///   `+0x20` 与 `graphwar_player_manager::CONNECTION_REMOVED_ID_OFFSET` 一致）。
-/// * ⚠️ **键序与空白未对拍**（没有抓包样本）= 这一层是 `推断`；字段名与类型是 `逐位`。
-pub fn encode_connection_removed(connection_id: i64, reason: Option<&str>) -> Vec<u8> {
-    let reason = match reason {
-        Some(s) => format!("\"{}\"", s),
-        None => "null".to_string(),
-    };
-    format!(
-        "{{\"ConnectionRemoved\":{{\"connection_id\":{},\"reason\":{}}}}}",
-        connection_id, reason
-    )
-    .into_bytes()
-}
-
-/// `0x447470`（`io::Error::kind`）+ `0x45a156 cmp al,0xd`（`ErrorKind::WouldBlock`）的判据。
-///
-/// 帧层保留非阻塞空读，其他 I/O 失败仍走断线通知。
-const fn read_error_is_would_block(e: ReadError) -> bool {
-    matches!(e, ReadError::WouldBlock)
-}
-
-/// `tick` 里 `get_module_wk::<GraphwarGameStateManager>` 的**类型实参占位**。
-///
-/// 原版这一跳要的是 `GraphwarGameStateManager`（296 字节的对象本体），而我方
-/// `src/graphwar_game_state_manager.rs` 目前只有事件层（没有那个类型）⇒ 用空标记类型
-/// 让 `0x46c7c0`+`0x45a000` 这条控制流（`198` 的 `unwrap`、`199` 的 `borrow_mut`）落下来。
-/// `set_state` 本身是接缝，落 `requested_game_state`。
-pub struct GameStateManagerMarker;
 
 impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// 原版 `GraphwarClientConnectionHandler::new`（三平台唯一锚恢复）。
@@ -665,65 +622,70 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         modules: Weak<RefCell<GraphwarModuleContainer>>,
     ) -> Rc<RefCell<Self>> {
-        let handler = Rc::new_cyclic(|weak| RefCell::new(Self {
-            weak_self: weak.clone(),
-            connected: 0,
-            connection_id: 0,
-            addr,
-            stream: Arc::new(Mutex::new(None)),
-            event_queue,
-            modules,
-            state: Arc::new(Mutex::new(ConnectionState::Disconnected)),
-            join_handle: None,
-            latched: false,
-            local_dispatch: Vec::new(),
-            requested_game_state: None,
-        }));
-        handler.borrow().subscribe_to_events_event_handler(event_handler);
+        Self::with_observer(event_handler, addr, event_queue, modules, |_| {})
+    }
+
+    pub(crate) fn with_observer(
+        event_handler: &mut GraphwarEventHandler,
+        addr: SocketAddr,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        modules: Weak<RefCell<GraphwarModuleContainer>>,
+        observe: impl Fn(&GraphwarEvent) + Clone + 'static,
+    ) -> Rc<RefCell<Self>> {
+        let handler = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                weak_self: weak.clone(),
+                connected: 0,
+                connection_id: 0,
+                addr,
+                stream: Arc::new(Mutex::new(None)),
+                event_queue,
+                modules,
+                state: Arc::new(Mutex::new(ConnectionState::Disconnected)),
+                join_handle: None,
+                latched: false,
+            })
+        });
+        handler
+            .borrow()
+            .subscribe_to_events_event_handler(event_handler, observe);
         handler
     }
 
-    /// 按原版顺序向事件总线注册全部 26 条订阅（1 连接成功 + 1 节拍 + 24 请求转发）。
-    pub fn subscribe_to_events_event_handler(&self, event_handler: &mut GraphwarEventHandler) {
-        let weak = self.weak_self.clone();
-        event_handler.subscribe_to_payload(EVENT_CONNECTED_TO_SERVER_NAME, move |ev| {
-            if let (Some(connection), QueuedEvent::ConnectedToServer { connection_id }) =
-                (weak.upgrade(), ev)
-            {
-                connection.borrow_mut().handle_connected_to_server(&ev.event(), *connection_id);
-            }
-        });
-        let weak = self.weak_self.clone();
-        event_handler.subscribe_to_payload(EVENT_TICK, move |_| {
-            if let Some(connection) = weak.upgrade() {
-                connection.borrow_mut().tick();
-            }
-        });
+    fn subscribe_to_events_event_handler(
+        &self,
+        handler: &mut GraphwarEventHandler,
+        observe: impl Fn(&GraphwarEvent) + Clone + 'static,
+    ) {
+        // 0x4599d0 → 0x3d1670 → 0x459950
+        let connected = WeakCaller::new(self.weak_self.clone());
+        assert!(
+            handler.subscribe_to_payload(EVENT_CONNECTED_TO_SERVER_NAME, move |event| {
+                connected
+                    .clone()
+                    .call(Self::handle_connected_to_server, event);
+            })
+        );
+        // 0x459990 → 0x3d3250 → 0x459f20
+        let tick = WeakCaller::new(self.weak_self.clone());
+        let on_tick = observe.clone();
+        assert!(handler.subscribe_to_payload(EVENT_TICK, move |_| {
+            tick.clone()
+                .call_0(|connection| connection.tick_observed(&on_tick));
+        }));
+        // 0x4599b0 → 0x3d1670 → 0x459690，24 个事件共用同一类闭包。
         for name in FORWARDED_REQUEST_EVENTS {
-            let weak = self.weak_self.clone();
-            event_handler.subscribe_to_payload(name, move |ev| {
-                let Some(connection) = weak.upgrade() else { return };
-                if let Some(wire) = crate::graphwar_remote_event_handler::queued_event_to_graphwar_event(ev) {
-                    if let Ok(payload) = wire.serialize() {
-                        connection.borrow_mut().forward_event(&payload);
-                    }
-                }
-            });
+            let caller = WeakCaller::new(self.weak_self.clone());
+            let observe = observe.clone();
+            assert!(handler.subscribe_to_payload(name, move |event| {
+                caller.clone().call(
+                    |connection, event| connection.forward_event(event, &observe),
+                    event,
+                );
+            }));
         }
     }
 
-    /// 取走已接收并本地排队的原始事件负载帧。
-    pub fn drain_local_dispatch(&mut self) -> Vec<Vec<u8>> {
-        std::mem::take(&mut self.local_dispatch)
-    }
-
-    /// 取走连接失败路径请求写入的 `GameState` 判别值（失败时为 7 = `Disconnected`）。
-    pub fn take_requested_game_state(&mut self) -> Option<u8> {
-        self.requested_game_state.take()
-    }
-}
-
-impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// `GraphwarClientConnectionHandler::connect` —— **x86 `0x45a340`**
     /// （FDE `0x45a340..0x45a55d`，`0x21d` 字节；唯一 Location `124:39`）。
     ///
@@ -752,16 +714,15 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
             state: Arc::clone(&self.state),
         };
         // 0x45a41e call 0x439e80 = std::thread::spawn
-        let handle = std::thread::spawn(move || Self::connect_thread(env));
+        let handle = std::thread::spawn(Self::connect_thread(env));
         self.join_handle = Some(handle);
     }
 
     /// `connect` 里那个 move 闭包的**本体** —— **x86 `0x438880`**
     /// （FDE `0x438880..0x438ca2`，`0x422` 字节；Location `135,136,137,140`）。
     ///
-    /// ⚠️ 原版是**闭包字面量**，Rust 没法给闭包起名;这里把它提成关联函数,
-    /// **"闭包 → 函数"的提出是源码级偏差**（`docs/06-verification.md` (6-102.2) 登记）。
-    /// 提出依据不是"看起来像",而是四条独立证据:
+    /// 〔观测〕连接线程为捕获地址和两把锁的 move 闭包。这里用关联函数返回
+    /// 该闭包，便于单独检验捕获宽度。辅助函数的名字和边界属于复原端。
     /// ① 它引用的 4 条 Location 全在连接线程体内（`135` `set_nonblocking` 的 expect、
     ///    `136`/`137` 两把锁的 unwrap、`140` 失败分支那把锁）；
     /// ② 唯一取址点 `0x43b101` 落在 `std::thread::spawn` 机制函数 `0x43b070` 内；
@@ -781,12 +742,10 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// ---- Err 臂（源行 140）----
     /// 4388ee mov byte [r15+0x15],3        ; **ConnectionState = Failed**
     /// ```
-    pub fn connect_thread(env: ConnectThreadEnv<S>) {
-        match S::connect_timeout(&env.addr, Duration::new(CONNECT_TIMEOUT_SECS, 0)) {
+    fn connect_thread(env: ConnectThreadEnv<S>) -> impl FnOnce() + Send {
+        move || match S::connect_timeout(&env.addr, Duration::new(CONNECT_TIMEOUT_SECS, 0)) {
             Ok(mut stream) => {
-                stream
-                    .set_nonblocking(true)
-                    .expect(MSG_SET_NONBLOCKING); // 135:61
+                stream.set_nonblocking(true).expect(MSG_SET_NONBLOCKING); // 135:61
                 *env.stream.lock().unwrap() = Some(GraphwarStreamBuffer::new(stream)); // 136:40
                 *env.state.lock().unwrap() = ConnectionState::Connected; // 137:46
             }
@@ -814,13 +773,9 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     pub fn disconnect(&mut self) {
         if self.connected == 1 {
             // 0x4592f4..0x459308：合成 ConnectionRemoved{connection_id, reason: None}
-            let payload = encode_connection_removed(i64::from(self.connection_id), None);
-            // 借用检查器要求复制一份 `Arc`（原版直接读 `[rdi+0x30]`）；引用计数多 +1/−1，行为不变。
-            let slot = Arc::clone(&self.stream);
-            let mut guard = slot.lock().unwrap();
-            if let Some(stream) = guard.as_mut() {
-                // 150:71；写失败**不**处理（0x45936c test rax,rax 后只 drop 错误值）
-                let _ = stream.write_event(&payload);
+            if let Some(buffer) = self.stream.lock().unwrap().as_mut() {
+                // 150:71。主动关闭时只尝试一次，忽略写错误。
+                let _ = buffer.write_event(&self.connection_removed());
             }
         }
         // 156:33 —— 0x4593de close(fd) / 0x4593ed `mov dword [r13+0x18],-1`：`*slot = None`
@@ -832,31 +787,20 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// `GraphwarClientConnectionHandler::forward_event` —— **x86 `0x459690`**
     /// （FDE `0x459690..0x459834`，`0x1a4` 字节；唯一 Location `255:67`）。
     ///
-    /// 入参差异见上文「我方差异」：原版是 `&GraphwarEvent`（`write_event` 自己序列化），
-    /// 我方帧层的 `write_event` 入参是**已序列化负载** ⇒ 本函数收负载。
-    ///
-    /// ```text
-    /// 4596a1 mov r15,[rdi+0x30] / 4596b0 lock ; stream 锁（Location 255:67）
-    /// 4596ec cmp dword [r15+0x18],-1 / je     ; 没连上 ⇒ 什么也不做
-    /// 4596f7 call 0x3d89e0                    ; write_event
-    /// 459700 test rax,rax / je 0x45973c       ; Ok ⇒ 直接走
-    /// 459705 cmp byte [r14],0 / je 0x45973c   ; **写失败且已握手**才本地派发
-    /// 45970b…459720 合成 tag 6 + connection_id(+0x20)
-    /// 459735 call 0x3e2830                    ; handle_server_remote_event（接缝）
-    /// 459741 call 0x45f160                    ; drop 错误值
-    /// ```
-    pub fn forward_event(&mut self, payload: &[u8]) {
-        let slot = Arc::clone(&self.stream); // 借用检查器要求，见 disconnect 同注
-        let mut guard = slot.lock().unwrap();
-        if let Some(stream) = guard.as_mut() {
-            // 255:67
-            if stream.write_event(payload).is_err() {
-                if self.connected != 0 {
-                    // 0x459735 call 0x3e2830
-                    self.dispatch_connection_removed();
-                }
-            }
+    fn forward_event(&mut self, event: &QueuedEvent, observe: &impl Fn(&GraphwarEvent)) {
+        let mut guard = self.stream.lock().unwrap(); // 255:67
+        let Some(buffer) = guard.as_mut() else { return };
+        let event = queued_event_to_graphwar_event(event).expect("forwarded request");
+        if buffer.write_event(&event).is_err() && self.connected != 0 {
+            self.dispatch(self.connection_removed(), observe); // 0x459735
         }
+    }
+
+    fn connection_removed(&self) -> GraphwarEvent {
+        GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
+            connection_id: i64::from(self.connection_id),
+            reason: None,
+        })
     }
 
     /// `GraphwarClientConnectionHandler::get_connection_state` —— **x86 `0x459840`**
@@ -883,13 +827,10 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// 45996c …lea rdi @0x1c0ee1 'explicit panic', esi=0xe, Location 249:18, ud2
     /// ```
     ///
-    /// 入参差异：`connection_id` 在原版是事件载荷（`ldr w8,[x1,#8]`），我方 `enum Event`
-    /// 没有载荷 ⇒ 由调用方给。
-    pub fn handle_connected_to_server(&mut self, event: &Event, connection_id: u32) {
-        // 0x45995a：比的是 64 位 tag word `0x8000…7`，判别值 7 = `Event::ConnectedToServer`
-        if event.wire_tag() != Event::ConnectedToServer.wire_tag() {
+    pub fn handle_connected_to_server(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::ConnectedToServer { connection_id } = *event else {
             panic!("explicit panic"); // 249:18
-        }
+        };
         self.connected = 1; // 0x459962
         self.connection_id = connection_id; // 0x459968
     }
@@ -900,9 +841,9 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// 两段：**状态机**（闩锁门控，每个 `connect` 只动作一次）+ **读循环**（每帧把 socket 榨干）。
     ///
     /// ```text
-    /// 459f34 cmp byte [rdi+0x68],0 / jne epilogue   ; 闩锁已置 ⇒ 整段跳过
+    /// 459f34 cmp byte [rdi+0x68],0 / jne 0x45a054   ; 闩锁已置 ⇒ 整段跳过
     /// 459f41 call 0x459840                          ; get_connection_state()
-    /// 459f46 cmp al,2 / jb epilogue                 ; <2（Disconnected|Connecting）⇒ 什么都不做
+    /// 459f46 cmp al,2 / jb 0x45a054                 ; <2（Disconnected|Connecting）⇒ 什么都不做
     /// 459f51 cmp eax,2 / jne 0x459fc6               ; >2 ⇒ Failed 臂
     /// ---- state == 2（Connected）----
     /// 459f56 mov byte [rbx+0x68],1                  ; latched = 1
@@ -918,59 +859,68 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// 45a000 call 0x46c7c0                          ; get_module_wk(&self.modules)（容器 Location 30:28）
     /// 45a005 test rax,rax / je 0x45a223             ; unwrap（Location 198:119 —— 全函数唯一一处）
     /// 45a016 cmp qword [rax+0x10],0 / jne          ; RefCell 借用位（Location 199:31 = borrow_mut）
-    /// 45a030 esi=7 / 45a035 call *[0x9bb0b8] → 0x4780c0 ; set_state(7)（接缝）
+    /// 45a030 esi=7 / 45a035 call *[0x9bb0b8] → 0x4780c0 ; set_state(7)
     /// ---- 两臂都落到这里 ----
     /// 45a054 mov r14,[rbx+0x30] / 45a05f lock cmpxchg ; **try_lock**：抢占失败 45a065 jne epilogue 直接返回
     /// 45a09f cmp dword [r14+0x18],-1 / je unlock     ; stream 为 None ⇒ 走
     /// 45a0dc call 0x3d86a0                           ; read_event(&mut stream)
     /// 45a0e9/45a0fc 与 0x8000…4a / 0x8000…4b 比较     ; Ok(None) ⇒ 退出循环；Err ⇒ 判 kind
-    /// 45a13f call 0x3e2830                           ; Ok(Some) ⇒ 派发（接缝）后 jmp 回循环头
+    /// 45a13f call 0x3e2830                           ; Ok(Some) ⇒ 派发后 jmp 回循环头
     /// 45a151 call 0x447470 / 45a156 cmp al,0xd        ; io::Error::kind()==WouldBlock ⇒ 静默退出
     /// 45a169 cmp byte [rbx],0                        ; 否则：仅当已握手才合成 ConnectionRemoved 派发
     /// ```
     pub fn tick(&mut self) {
-        if !self.latched {
-            // 0x459f41 → 0x459f46/0x459f51：用**数值**比较（`cmp al,2; jb`），不是 enum match
-            let raw = self.get_connection_state().as_u8();
-            if raw < ConnectionState::Connected.as_u8() {
-                // Disconnected(0) / Connecting(1)：不动
-            } else if raw == ConnectionState::Connected.as_u8() {
-                self.latched = true; // 0x459f56
-                self.join_thread(); // 206:32
-                // 190:34 —— `borrow_mut` 已借出即 panic（0x459f90 cmp [r14+0x10],0）
-                self.event_queue
-                    .borrow_mut()
-                    .add_event(QueuedEvent::NewConnectionRequest); // 0x459fa8/0x459fb7
-            } else {
-                self.latched = true; // 0x459fc6
-                self.join_thread(); // 206:32（与上面**同一个** Location ⇒ 源码只有一处 .expect）
-                // 优先尝试真实 GraphwarGameStateManager；若容器仅装有兼容占位 GameStateManagerMarker 则走占位，
-                // 两者均缺失时按原版 unwrap panic。
-                if let Some(gsm_rc) =
-                    GraphwarModuleContainer::get_module_wk::<crate::game::GraphwarGameStateManager>(
-                        &self.modules,
-                    )
-                {
-                    let mut gsm = gsm_rc.borrow_mut();
-                    let _ = gsm.set_state(GameState::Disconnected);
-                } else {
-                    // 198:119 —— 全函数唯一一处 `.unwrap()` 落在这一行
-                    let manager = GraphwarModuleContainer::get_module_wk::<GameStateManagerMarker>(
-                        &self.modules,
-                    )
-                    .unwrap();
-                    let _borrowed = manager.borrow_mut(); // 199:31
-                }
-                self.requested_game_state = Some(GAME_STATE_ON_CONNECT_FAILED);
-            }
-        }
-        self.read_loop();
+        self.tick_observed(&|_| {});
     }
 
-    /// 非阻塞榨干当前 TCP 流中已到达的完整帧并立即返回全部负载（不触发状态机闩锁以外的副作用）。
-    pub fn try_receive_events(&mut self) -> Vec<Vec<u8>> {
-        self.read_loop();
-        self.drain_local_dispatch()
+    fn tick_observed(&mut self, observe: &impl Fn(&GraphwarEvent)) {
+        if !self.latched {
+            match self.get_connection_state() {
+                ConnectionState::Disconnected | ConnectionState::Connecting => {}
+                ConnectionState::Connected => {
+                    self.latched = true;
+                    self.join_thread();
+                    self.event_queue
+                        .borrow_mut()
+                        .add_event(QueuedEvent::NewConnectionRequest);
+                }
+                ConnectionState::Failed => {
+                    self.latched = true;
+                    self.join_thread();
+                    let manager =
+                        GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(
+                            &self.modules,
+                        )
+                        .unwrap(); // 198:119
+                    manager.borrow_mut().set_state(GameState::Disconnected); // 199:31
+                }
+            }
+        }
+        // 0x45a054..0x45a1db。争锁失败跳过本轮。分发在同一把锁内完成，
+        // 生成的本地事件要等当前订阅者返回后再由事件泵取出。
+        let Ok(mut guard) = self.stream.try_lock() else {
+            return;
+        };
+        let Some(buffer) = guard.as_mut() else { return };
+        loop {
+            match buffer.read_event() {
+                Ok(Some(event)) => self.dispatch(event, observe), // 0x45a13f
+                Ok(None) | Err(ReadError::WouldBlock) => break,
+                Err(_) => {
+                    if self.connected != 0 {
+                        self.dispatch(self.connection_removed(), observe); // 0x45a19c
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    fn dispatch(&self, event: GraphwarEvent, observe: &impl Fn(&GraphwarEvent)) {
+        observe(&event);
+        let mut host =
+            ModuleContainerRemoteHost::new(self.event_queue.clone(), self.modules.clone());
+        let _ = host.dispatch_graphwar_event(event);
     }
 
     /// `tick` 的两处 `.expect("Failed to join connection thread.")` 是**同一个** `Location`
@@ -985,62 +935,12 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
             handle.join().expect("Failed to join connection thread."); // 206:32
         }
     }
-
-    /// `tick` 尾段的读循环（`0x45a054..0x45a1db`），语义见 [`Self::tick`] 的指令表。
-    fn read_loop(&mut self) {
-        // 0x45a054→0x45a065：**`try_lock`**。抢不到锁（`0x45a065 jne 0x45a1db` 直接进函数
-        // 收尾）⇒ 这一帧不读。注意这里**一条 Location 都没有**，对比 disconnect/forward_event
-        // 的 `lock().unwrap()` 各自有 Location ⇒ 原版这一处确实不是 `unwrap`。
-        let slot = Arc::clone(&self.stream); // 借用检查器要求，见 disconnect 同注
-        let Ok(mut guard) = slot.try_lock() else {
-            return;
-        };
-        let Some(buffer) = guard.as_mut() else {
-            return; // 0x45a09f cmp dword [r14+0x18],-1 / je
-        };
-        loop {
-            match buffer.read_event() {
-                // 0x45a10b..0x45a13f：把事件搬到栈上再 call 0x3e2830，然后 jmp 回循环头
-                StreamRead::Event(payload) => {
-                    self.local_dispatch.push(payload); // 接缝
-                }
-                // 0x45a0f6 je 0x45a1ab：Ok(None) = 整帧还没到 ⇒ 退出循环
-                StreamRead::Pending => break,
-                StreamRead::Failed(e) => {
-                    // 0x45a151 call 0x447470 + 0x45a156 cmp al,0xd
-                    if !read_error_is_would_block(e) && self.connected != 0 {
-                        // 0x45a191..0x45a19c call 0x3e2830（合成 ConnectionRemoved 本地派发）
-                        self.dispatch_connection_removed();
-                    }
-                    break;
-                }
-            }
-        }
-    }
-
-    /// 三条路共用的"本地合成 `ConnectionRemoved` 并派发"（`0x3e2830` 接缝）。
-    ///
-    /// 三处调用点各给地址：
-    /// * `forward_event` 写失败：`0x459735`
-    /// * `tick` 读循环致命错误：`0x45a19c`
-    /// * （原版第三处 `disconnect`）走的是"写出去"而不是本地派发，见 [`Self::disconnect`]
-    fn dispatch_connection_removed(&mut self) {
-        let payload = encode_connection_removed(i64::from(self.connection_id), None);
-        self.local_dispatch.push(payload);
-    }
 }
 
-// ===========================================================================
-// 10. 回归测试
-// ===========================================================================
-//
-// ⚠️ 按 `AGENTS.md` §0.2：这些是**回归保护，不是复原证据**。
-// 复原证据是 §9 每个函数头部的 FDE + 指令表 + `panic::Location` 行号。
-// 但期望值**不是**从我方输出抄的：每一条的根据都写在断言旁边
-// （哪个地址的哪条指令给出这个值），有争议处明确标「我方近似」。
 #[cfg(test)]
 mod function_bodies_tests {
     use super::*;
+    use crate::events::Event;
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -1106,7 +1006,7 @@ mod function_bodies_tests {
     }
 
     fn addr() -> SocketAddr {
-        // 原版客户端固定连本机（`[::1]:port`，见模块文档 §我方差异）
+        // 测试用本机地址，与回放初始化使用的 IPv6 回环地址相同。
         "[::1]:44444".parse().unwrap()
     }
 
@@ -1135,8 +1035,6 @@ mod function_bodies_tests {
             state: Arc::new(Mutex::new(state)),
             join_handle: None,
             latched: false,
-            local_dispatch: Vec::new(),
-            requested_game_state: None,
         }
     }
 
@@ -1147,11 +1045,13 @@ mod function_bodies_tests {
     fn handle_connected_to_server_writes_two_u32_on_tag7_only() {
         let tx: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
         let mut h = handler(&tx, false, ConnectionState::Connecting, 0);
-        h.handle_connected_to_server(&Event::ConnectedToServer, 0x1234);
+        h.handle_connected_to_server(&QueuedEvent::ConnectedToServer {
+            connection_id: 0x1234,
+        });
         assert_eq!((h.connected, h.connection_id), (1, 0x1234));
         // 证据：边界审计的 `Location` 行 249 是 `panic!`，所以非 7 一定 panic
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            h.handle_connected_to_server(&Event::ConnectionRemoved, 9);
+            h.handle_connected_to_server(&QueuedEvent::TickRequest);
         }))
         .is_err());
         // 失败那次不许改字段（panic 在写之前：0x45995d 跳走）
@@ -1165,25 +1065,35 @@ mod function_bodies_tests {
         CONNECT_OK.store(false, Ordering::SeqCst);
         let tx: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
         let state = Arc::new(Mutex::new(ConnectionState::Connecting));
-        let stream: Arc<Mutex<Option<GraphwarStreamBuffer<FakeSock>>>> =
-            Arc::new(Mutex::new(None));
-        GraphwarClientConnectionHandler::<FakeSock>::connect_thread(ConnectThreadEnv {
-            addr: addr(),
-            stream: Arc::clone(&stream),
-            state: Arc::clone(&state),
-        });
+        let stream: Arc<Mutex<Option<GraphwarStreamBuffer<FakeSock>>>> = Arc::new(Mutex::new(None));
+        let worker =
+            GraphwarClientConnectionHandler::<FakeSock>::connect_thread(ConnectThreadEnv {
+                addr: addr(),
+                stream: Arc::clone(&stream),
+                state: Arc::clone(&state),
+            });
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        assert_eq!(std::mem::size_of_val(&worker), 48);
+        worker();
         assert_eq!(*state.lock().unwrap(), ConnectionState::Failed);
-        assert!(stream.lock().unwrap().is_none(), "失败不碰 stream 槽（0x4388ad 分支不写 +0x18）");
+        assert!(
+            stream.lock().unwrap().is_none(),
+            "失败不碰 stream 槽（0x4388ad 分支不写 +0x18）"
+        );
 
         // Ok 臂：先 set_nonblocking 再写 stream 槽再写 state=2
         CONNECT_OK.store(true, Ordering::SeqCst);
         let state = Arc::new(Mutex::new(ConnectionState::Connecting));
         let stream = Arc::new(Mutex::new(None));
-        GraphwarClientConnectionHandler::<FakeSock>::connect_thread(ConnectThreadEnv {
-            addr: addr(),
-            stream: Arc::clone(&stream),
-            state: Arc::clone(&state),
-        });
+        let worker =
+            GraphwarClientConnectionHandler::<FakeSock>::connect_thread(ConnectThreadEnv {
+                addr: addr(),
+                stream: Arc::clone(&stream),
+                state: Arc::clone(&state),
+            });
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        assert_eq!(std::mem::size_of_val(&worker), 48);
+        worker();
         assert_eq!(*state.lock().unwrap(), ConnectionState::Connected);
         assert!(stream.lock().unwrap().is_some());
         CONNECT_OK.store(false, Ordering::SeqCst);
@@ -1206,8 +1116,10 @@ mod function_bodies_tests {
             bytes.len() - 2
         );
         let text = String::from_utf8(bytes[2..].to_vec()).unwrap();
-        assert!(text.starts_with("{\"ConnectionRemoved\":{\"connection_id\":7"),
-                "实际负载 {text}");
+        assert!(
+            text.starts_with("{\"ConnectionRemoved\":{\"connection_id\":7"),
+            "实际负载 {text}"
+        );
 
         // connected == 0：一个字节都不写（0x4592eb jne 直接跳到 0x4593a0）
         let tx2 = Arc::new(Mutex::new(Vec::new()));
@@ -1221,25 +1133,23 @@ mod function_bodies_tests {
     /// 两条都**不**派发；只有"写失败 + 已握手"才 `0x459735 call 0x3e2830`。
     #[test]
     fn forward_event_dispatches_connection_removed_only_on_write_failure_while_connected() {
-        // 写成功 + 已握手 ⇒ 不派发
-        let tx = Arc::new(Mutex::new(Vec::new()));
-        let mut h = handler(&tx, false, ConnectionState::Connected, 1);
-        h.forward_event(b"{}");
-        assert!(h.local_dispatch.is_empty());
-
-        // 写失败 + 未握手 ⇒ 不派发
-        let tx = Arc::new(Mutex::new(Vec::new()));
-        let mut h = handler(&tx, true, ConnectionState::Connected, 0);
-        h.forward_event(b"{}");
-        assert!(h.local_dispatch.is_empty());
-
-        // 写失败 + 已握手 ⇒ 派发一条 tag 6
-        let tx = Arc::new(Mutex::new(Vec::new()));
-        let mut h = handler(&tx, true, ConnectionState::Connected, 1);
-        h.forward_event(b"{}");
-        assert_eq!(h.local_dispatch.len(), 1);
-        let text = String::from_utf8(h.local_dispatch[0].clone()).unwrap();
-        assert!(text.starts_with("{\"ConnectionRemoved\":{\"connection_id\":7"), "实际 {text}");
+        let (container, host) = ModuleContainerRemoteHost::with_default_modules();
+        for (fail, connected, removed) in [(false, 1, false), (true, 0, false), (true, 1, true)] {
+            let tx = Arc::new(Mutex::new(Vec::new()));
+            let mut h = handler(&tx, fail, ConnectionState::Connected, connected);
+            h.modules = Rc::downgrade(&container);
+            let seen = std::cell::Cell::new(false);
+            h.forward_event(&QueuedEvent::TickRequest, &|event| {
+                assert!(matches!(event, GraphwarEvent::ConnectionRemoved(e)
+                    if e.connection_id == 7 && e.reason.is_none()));
+                assert!(!seen.replace(true));
+            });
+            assert_eq!(seen.get(), removed);
+        }
+        assert_eq!(
+            host.game_state_manager().borrow().game_state(),
+            GameState::Disconnected
+        );
     }
 
     /// `0x45987e movzx eax,byte [r14+0x15]` —— **原样**返回，不做合法性映射。
@@ -1266,7 +1176,6 @@ mod function_bodies_tests {
             h.tick();
             assert!(!h.latched, "0x459f48 jb 直接跳到 0x45a054，不置闩锁");
             assert_eq!(h.event_queue.borrow().len(), 0);
-            assert!(h.requested_game_state.is_none());
         }
     }
 
@@ -1288,24 +1197,21 @@ mod function_bodies_tests {
         }
     }
 
-    /// state > 2（`0x459fc6`）：闩锁置 1 + 要求 `set_state(7)`
-    /// （`0x45a030 mov esi,7`；接缝落 `requested_game_state`）。
-    /// `modules` 为空 ⇒ `0x45a005 test rax,rax / je` 的 `unwrap`（Location 198:119）会 panic，
-    /// 所以本测试必须先把模块容器搭起来。
+    /// 0x45a030。失败只触发一次，即使下一个 tick 之前已切回 Setup。
     #[test]
-    fn tick_failed_branch_requests_game_state_7() {
+    fn tick_failed_branch_sets_game_state_once() {
         let tx = Arc::new(Mutex::new(Vec::new()));
         let mut h = handler(&tx, false, ConnectionState::Failed, 0);
-        let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-        container
-            .borrow_mut()
-            .add_module(Rc::new(RefCell::new(GameStateManagerMarker)));
+        let (container, host) = ModuleContainerRemoteHost::with_default_modules();
         h.modules = Rc::downgrade(&container);
+        let gsm = host.game_state_manager();
         h.tick();
         assert!(h.latched);
-        assert_eq!(h.requested_game_state, Some(GAME_STATE_ON_CONNECT_FAILED));
-        assert_eq!(h.requested_game_state, Some(7), "0x45a030 mov esi,7");
-        assert_eq!(h.event_queue.borrow().len(), 0, "Failed 臂不发 NewConnectionRequest");
+        assert_eq!(gsm.borrow().game_state(), GameState::Disconnected);
+        gsm.borrow_mut().set_state(GameState::Setup);
+        h.tick();
+        assert_eq!(gsm.borrow().game_state(), GameState::Setup);
+        assert_eq!(h.event_queue.borrow().len(), 0);
     }
 
     /// `0x45a0dc call 0x3d86a0` 的读循环：完整帧 ⇒ 派发并继续；
@@ -1317,7 +1223,7 @@ mod function_bodies_tests {
         h.latched = true; // 只看读循环（闩锁已在别的测试里覆盖）
         // 两整帧 + 一个只有**头**的残帧（帧层会把残帧判成 Pending）
         let mut rx = Vec::new();
-        for payload in [b"{\"A\":1}".as_slice(), b"{\"B\":2}".as_slice()] {
+        for payload in [br#"{"NewConnection":{"connection_id":1}}"#, br#"{"NewConnection":{"connection_id":2}}"#] {
             rx.extend_from_slice(&(payload.len() as u16).to_be_bytes());
             rx.extend_from_slice(payload);
         }
@@ -1327,8 +1233,10 @@ mod function_bodies_tests {
             slot.as_mut().unwrap().stream.rx = rx;
         }
         h.tick();
-        assert_eq!(h.local_dispatch.len(), 2, "两整帧各派发一次");
-        assert_eq!(h.local_dispatch[0], b"{\"A\":1}".to_vec());
-        assert_eq!(h.local_dispatch[1], b"{\"B\":2}".to_vec());
+        let mut q = h.event_queue.borrow_mut();
+        for expected in [1, 2] {
+            assert!(matches!(q.pop_entry(), Some(QueuedEvent::ConnectedToServer { connection_id }) if connection_id == expected));
+        }
+        assert!(q.pop_entry().is_none());
     }
 }

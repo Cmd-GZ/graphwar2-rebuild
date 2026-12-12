@@ -1205,49 +1205,6 @@ pub const MSG_OPTION_UNWRAP: &str = "called `Option::unwrap()` on a `None` value
 /// "会 panic" 是观测的，"文案" 是推断。
 pub const MSG_ALREADY_MUTABLY_BORROWED: &str = "already mutably borrowed";
 
-/// 原版 `self+0x40` 那个「模块容器」（`Rc<RefCell<ModuleContainer>>`）的接缝。
-///
-/// 判据：`0x518329 mov r15,[rdi+0x40]` / `0x516379` 同；随后 `[r15+0x10]` 是
-/// **`RefCell` 借用标志**（不是 `Arc` 强计数！）：`0x51832d mov rax,[r15+0x10]` 上界
-/// `isize::MAX` 检查 = borrow 计数溢出，`0x5183b6` 的 `jne` = 已有借用。
-pub trait ClientModules {
-    /// `0x51834b call 0x46b180` —— 取连接模块。`None` ⇒ 原版 `0x5183a7` panic
-    /// （Location `152:22`，槽 `0x9ba870`）。
-    fn conn_handler(&self) -> Option<Rc<RefCell<dyn ConnHandlerSeam>>>;
-}
-
-/// 连接模块上这两条门面需要的两个动作。
-///
-/// 我方对应物是 T52 落的 `GraphwarClientConnectionHandler`（见下面的 blanket impl）；
-/// 用 trait 是为了让门面本体能拿假句柄验借用/panic 序列。
-pub trait ConnHandlerSeam {
-    /// `GraphwarClientConnectionHandler::connect`（**x86 `0x45a340`**）。
-    fn connect(&mut self);
-    /// `GraphwarClientConnectionHandler::disconnect`（**x86 `0x4592d0`**）。
-    fn disconnect(&mut self);
-}
-
-/// 把 T52 落码的真类型接上（**不是**自造语义：两个方法各转发一跳）。
-///
-/// 用自由函数转发是为了避开"trait 方法与同名固有方法"的方法解析歧义（固有方法优先，
-/// 但 UFCS 路径在两种写法间容易写错；自由函数把这件事写死）。
-fn conn_handler_connect<S: Transport + Send + 'static>(h: &mut GraphwarClientConnectionHandler<S>) {
-    GraphwarClientConnectionHandler::connect(h); // 固有方法，0x45a340
-}
-
-fn conn_handler_disconnect<S: Transport + Send + 'static>(h: &mut GraphwarClientConnectionHandler<S>) {
-    GraphwarClientConnectionHandler::disconnect(h); // 固有方法，0x4592d0
-}
-
-impl<S: Transport + Send + 'static> ConnHandlerSeam for GraphwarClientConnectionHandler<S> {
-    fn connect(&mut self) {
-        conn_handler_connect(self)
-    }
-    fn disconnect(&mut self) {
-        conn_handler_disconnect(self)
-    }
-}
-
 /// 〔观测〕Linux `0x517eef..0x517f1d`，返回 72 字节。
 /// 客户端与嵌入的处理器各持一个事件队列强引用。管理器只持模块容器弱引用。
 #[repr(C)]
@@ -1265,21 +1222,46 @@ impl GraphwarGameClient {
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
         current_level: impl Fn() -> Option<u32> + 'static,
     ) -> Self {
+        Self::with_transport::<std::net::TcpStream>(addr, config, current_level, |_| {})
+    }
+
+    /// 同一构造路径。传输泛型用于重放原版套接字读写，观察器只接收临时借用。
+    pub fn with_transport<S: Transport + Send + 'static>(
+        addr: Option<std::net::SocketAddr>,
+        config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
+        current_level: impl Fn() -> Option<u32> + 'static,
+        observe: impl Fn(&crate::graphwar_event::GraphwarEvent) + Clone + 'static,
+    ) -> Self {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-        modules.borrow_mut().add_module(GraphwarTickHandler::new(
-            &mut handler, queue.clone(),
-        )); // 0x517897
-        modules.borrow_mut().add_module(GraphwarClientConnectionHandler::<std::net::TcpStream>::new(
-            &mut handler, addr.unwrap_or_else(|| (std::net::Ipv6Addr::LOCALHOST, 0).into()),
-            queue.clone(), Rc::downgrade(&modules),
-        )); // 0x5178d6
-        modules.borrow_mut().add_module(GraphwarLocalPlayerManager::register(
-            &mut handler, queue.clone(), Rc::downgrade(&modules), config, current_level,
-        )); // 0x517a87
+        modules
+            .borrow_mut()
+            .add_module(GraphwarTickHandler::new(&mut handler, queue.clone())); // 0x517897
+        modules
+            .borrow_mut()
+            .add_module(GraphwarClientConnectionHandler::<S>::with_observer(
+                &mut handler,
+                addr.unwrap_or_else(|| (std::net::Ipv6Addr::LOCALHOST, 0).into()),
+                queue.clone(),
+                Rc::downgrade(&modules),
+                observe,
+            )); // 0x5178d6
+        modules
+            .borrow_mut()
+            .add_module(GraphwarLocalPlayerManager::register(
+                &mut handler,
+                queue.clone(),
+                Rc::downgrade(&modules),
+                config,
+                current_level,
+            )); // 0x517a87
         register_game_modules(&modules, &mut handler, &queue, addr.is_some(), true, false);
-        Self { event_queue: queue, event_handler: handler, modules }
+        Self {
+            event_queue: queue,
+            event_handler: handler,
+            modules,
+        }
     }
 
     /// Linux `0x518240..0x518318`，容器借用先于管理器的独占借用结束。
@@ -1400,17 +1382,16 @@ impl GraphwarGameClient {
     /// ```
     ///
     /// 档位：**观测**（三条 panic 臂 + 借用标志偏移 `+0x10` + 句柄数据 `+0x18` + 被调者）。
-    pub fn connect(modules: &dyn ClientModules) {
-        // 0x518320  —— 本函数起点；FDE 0x518320..0x5183fb（0xdb = 219 B）
-        // 0x51834b：取连接模块（原版是 `borrow()` 后 `get`，这里由接缝一并给出）
-        let handler = modules.conn_handler().expect(MSG_OPTION_UNWRAP); // panic 槽 0x9ba870
-        // 0x5183b1 / 0x5183b8：`[+0x10]` 必须为 0，否则 panic，然后置 -1
-        let mut guard = handler
+    pub fn connect(&self) {
+        let handler = self
+            .modules
+            .borrow()
+            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
+            .expect(MSG_OPTION_UNWRAP);
+        handler
             .try_borrow_mut()
-            .expect(MSG_ALREADY_MUTABLY_BORROWED); // panic 槽 0x9ba6d0
-        // 0x5183c7 call 0x45a340
-        guard.connect();
-        // 0x5183cc..0x5183da：解除借用 + 掉引用 + drop（`Rc` 在这里自然完成）
+            .expect(MSG_ALREADY_MUTABLY_BORROWED)
+            .connect();
     }
 
     /// `GraphwarGameClient::disconnect` —— **x86 `0x516370`**（`0xdb` = 219 B）。
@@ -1419,16 +1400,17 @@ impl GraphwarGameClient {
     /// 序列），唯一差别是内层被调者：`0x5183c7` 的 `0x45a340` ↔ 这里的 `0x5163c7` 的 `0x4592d0`。
     ///
     /// 档位：**观测**。
-    pub fn disconnect(modules: &dyn ClientModules) {
-        // 0x516370  —— 本函数起点；FDE 0x516370..0x51644b（0xdb = 219 B）
-        let handler = modules.conn_handler().expect(MSG_OPTION_UNWRAP); // 0x5163a7
-        let mut guard = handler
+    pub fn disconnect(&self) {
+        let handler = self
+            .modules
+            .borrow()
+            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
+            .expect(MSG_OPTION_UNWRAP);
+        handler
             .try_borrow_mut()
-            .expect(MSG_ALREADY_MUTABLY_BORROWED); // 0x5163b6
-        // 0x5163c7 call 0x4592d0
-        guard.disconnect();
+            .expect(MSG_ALREADY_MUTABLY_BORROWED)
+            .disconnect();
     }
-
 }
 
 // ---------------------------------------------------------------------------
@@ -1438,33 +1420,7 @@ impl GraphwarGameClient {
 #[cfg(test)]
 mod conn_facade_tests {
     use super::*;
-    use std::cell::Cell;
 
-    /// 假连接模块：记调用次数（原版这两个门面各自**只**调一跳）。
-    #[derive(Default)]
-    struct FakeHandler {
-        connects: Cell<u32>,
-        disconnects: Cell<u32>,
-    }
-
-    impl ConnHandlerSeam for FakeHandler {
-        fn connect(&mut self) {
-            self.connects.set(self.connects.get() + 1);
-        }
-        fn disconnect(&mut self) {
-            self.disconnects.set(self.disconnects.get() + 1);
-        }
-    }
-
-    struct FakeModules(Option<Rc<RefCell<dyn ConnHandlerSeam>>>);
-
-    impl ClientModules for FakeModules {
-        fn conn_handler(&self) -> Option<Rc<RefCell<dyn ConnHandlerSeam>>> {
-            self.0.clone()
-        }
-    }
-
-    /// FDE 表自洽：两条 `0xdb`、vaddr 就是 FDE 起点、互不相同。
     #[test]
     fn conn_facade_anchor_table_is_self_consistent() {
         assert_eq!(CONN_FACADE_ANCHORS.len(), 2);
@@ -1483,14 +1439,19 @@ mod conn_facade_tests {
         for (_, target, _) in CONN_FACADE_TARGETS {
             assert!(*target == 0x45_a340 || *target == 0x45_92d0);
         }
-        let h = Rc::new(RefCell::new(FakeHandler::default()));
-        let m = FakeModules(Some(h.clone()));
-        GraphwarGameClient::connect(&m);
-        assert_eq!(h.borrow().connects.get(), 1);
-        assert_eq!(h.borrow().disconnects.get(), 0);
-        GraphwarGameClient::disconnect(&m);
-        assert_eq!(h.borrow().connects.get(), 1);
-        assert_eq!(h.borrow().disconnects.get(), 1);
+        let client = GraphwarGameClient::new(None, None, || None);
+        let handler = client
+            .modules
+            .borrow()
+            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
+            .unwrap();
+        *handler.borrow().state.lock().unwrap() =
+            crate::graphwar_client_connection_handler::ConnectionState::Connected;
+        client.disconnect();
+        assert_eq!(
+            handler.borrow().get_connection_state(),
+            crate::graphwar_client_connection_handler::ConnectionState::Disconnected
+        );
     }
 
     /// 虚表槽：`connect` 2 个引用点、`disconnect` 4 个引用点（`addr_probe.py callers`）。
@@ -1506,18 +1467,23 @@ mod conn_facade_tests {
     #[test]
     #[should_panic(expected = "None")]
     fn missing_module_panics_like_the_original_unwrap() {
-        let m = FakeModules(None);
-        GraphwarGameClient::connect(&m);
+        let client = GraphwarGameClient::new(None, None, || None);
+        *client.modules.borrow_mut() = GraphwarModuleContainer::new();
+        client.connect();
     }
 
     /// `0x5183b6` / `0x5163b6`：句柄已被可变借用 ⇒ `RefCell` 冲突 panic。
     #[test]
     #[should_panic(expected = "already mutably borrowed")]
     fn already_borrowed_panics_like_the_original_refcell() {
-        let h = Rc::new(RefCell::new(FakeHandler::default()));
-        let _held = h.borrow_mut();
-        let m = FakeModules(Some(h.clone()));
-        GraphwarGameClient::disconnect(&m);
+        let client = GraphwarGameClient::new(None, None, || None);
+        let handler = client
+            .modules
+            .borrow()
+            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
+            .unwrap();
+        let _held = handler.borrow_mut();
+        client.disconnect();
     }
 
     /// 取模块的地址 = `docs/02` §22.3 表里 `GraphwarClientConnectionHandler` 的 x86 `get`。
@@ -2898,7 +2864,7 @@ pub mod live_runtime {
     use crate::events::Event;
     use crate::game::GraphwarGameStateManager;
     use crate::graphwar_client_connection_handler::{
-        ConnectionState, GraphwarClientConnectionHandler, GAME_STATE_ON_CONNECT_FAILED,
+        ConnectionState, GraphwarClientConnectionHandler,
     };
     use crate::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
     use crate::graphwar_computer_player_manager::ComputerPlayers;
@@ -2991,6 +2957,50 @@ pub mod live_runtime {
         pub rank: Option<u32>,
     }
 
+    /// 客户端界面与调试计数。接收回调只保留事件名及最近一次函数摘要，
+    /// 不持有原始帧或需要二次分发的游戏事件。
+    #[derive(Default)]
+    struct ReceiveSummary {
+        tags: Vec<Event>,
+        expression: Option<String>,
+        corrected: Option<String>,
+        soldier: Option<u32>,
+        points: Option<(u32, f64, f64, f64)>,
+        function_events: u64,
+    }
+
+    impl ReceiveSummary {
+        fn observe(&mut self, event: &GraphwarEvent) {
+            self.tags.push(graphwar_event_to_event(event));
+            match event {
+                GraphwarEvent::FunctionInfo(info) => {
+                    if let Ok(owner) = u32::try_from(info.owner_id) {
+                        if !info.function.is_empty() || info.corrected_function.is_some() {
+                            self.expression = Some(info.function.clone());
+                            self.soldier = Some(owner);
+                            if let Some(corrected) = &info.corrected_function {
+                                self.corrected = Some(corrected.clone());
+                            }
+                        }
+                        self.function_events = self.function_events.wrapping_add(1);
+                    }
+                }
+                GraphwarEvent::FunctionPoints(info) => {
+                    if let Ok(owner) = u32::try_from(info.owner_id) {
+                        self.points = Some((owner, info.start_x, info.start_y, info.end_x));
+                    }
+                }
+                GraphwarEvent::FunctionFire(info) => {
+                    if let Ok(soldier) = u32::try_from(info.soldier_id) {
+                        self.soldier = Some(soldier);
+                    }
+                    self.function_events = self.function_events.wrapping_add(1);
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub struct LiveGameClient {
         pub mode: LiveClientMode,
         pub client: GraphwarGameClient,
@@ -3003,6 +3013,7 @@ pub mod live_runtime {
         pub local_connection_id: Option<u32>,
         pub request_player_on_connect: bool,
         pub handshake_sent: bool,
+        received: Rc<RefCell<ReceiveSummary>>,
         pub frames_received: u64,
         pub frames_sent: u64,
         pub ticks_processed: u64,
@@ -3092,11 +3103,26 @@ pub mod live_runtime {
             request_player_on_connect: bool,
             current_level: impl Fn() -> Option<u32> + 'static,
         ) -> Self {
-            let mut client = GraphwarGameClient::new(Some(addr), Some(config), current_level);
+            let received = Rc::new(RefCell::new(ReceiveSummary::default()));
+            let observer = received.clone();
+            let mut client = GraphwarGameClient::with_transport::<TcpStream>(
+                Some(addr),
+                Some(config),
+                current_level,
+                move |event| observer.borrow_mut().observe(event),
+            );
             let remote_host = Self::attach_host(&client);
-            let conn = client.modules.borrow().get_module::<GraphwarClientConnectionHandler<TcpStream>>().unwrap();
-            let local_player_mgr = client.modules.borrow().get_module::<GraphwarLocalPlayerManager>().unwrap();
-            conn.borrow_mut().connect();
+            let conn = client
+                .modules
+                .borrow()
+                .get_module::<GraphwarClientConnectionHandler<TcpStream>>()
+                .unwrap();
+            let local_player_mgr = client
+                .modules
+                .borrow()
+                .get_module::<GraphwarLocalPlayerManager>()
+                .unwrap();
+            client.connect();
             let plane_events = PlaneEvents::subscribe(&mut client.event_handler);
             Self {
                 mode,
@@ -3104,6 +3130,7 @@ pub mod live_runtime {
                 remote_host,
                 local_player_mgr,
                 conn_handler: Some(conn),
+                received,
                 replay_player: None,
                 replay_path: None,
                 remote_addr: Some(addr),
@@ -3160,6 +3187,7 @@ pub mod live_runtime {
                 remote_host,
                 local_player_mgr,
                 conn_handler: None,
+                received: Rc::default(),
                 replay_player: Some(player),
                 replay_path,
                 remote_addr: None,
@@ -3645,8 +3673,8 @@ pub mod live_runtime {
 
         /// 0x459360 在连接处理器内直接发送一次 ConnectionRemoved。
         pub fn disconnect(&mut self) {
-            if let Some(conn) = &self.conn_handler {
-                conn.borrow_mut().disconnect();
+            if self.conn_handler.is_some() {
+                self.client.disconnect();
             }
             self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
         }
@@ -3713,47 +3741,35 @@ pub mod live_runtime {
             self.last_frame_ticks
         }
 
-        fn receive_after_tick(&mut self) {
-            let mut inbound_frames = Vec::new();
-            let mut failed_disconnect = false;
-            if let Some(conn) = &self.conn_handler {
-                let mut c = conn.borrow_mut();
-                let st = c.get_connection_state();
-                if st == ConnectionState::Failed
-                    || c.take_requested_game_state() == Some(GAME_STATE_ON_CONNECT_FAILED)
-                {
-                    failed_disconnect = true;
-                }
-                inbound_frames = c.drain_local_dispatch();
-                if c.get_connection_state() == ConnectionState::Disconnected
-                    && self.handshake_sent
-                    && !matches!(
-                        self.game_state(),
-                        GameState::Disconnected | GameState::EndingGame
-                    )
-                {
-                    failed_disconnect = true;
+        fn update_receive_summary(&mut self, from_network: bool) {
+            let mut received = self.received.borrow_mut();
+            if from_network {
+                self.frames_received = self
+                    .frames_received
+                    .wrapping_add(received.tags.len() as u64);
+            }
+            for tag in received.tags.drain(..) {
+                self.state_sync_seen.insert(tag.wire_tag());
+                *self.event_counts.entry(format!("{tag:?}")).or_insert(0) += 1;
+                if tag == Event::BotAdded {
+                    self.setup_state_dirty = true;
                 }
             }
-
-
-            for raw in inbound_frames {
-                self.frames_received = self.frames_received.wrapping_add(1);
-                if let Ok(ev) = GraphwarEvent::deserialize(&raw) {
-                    self.dispatch_inbound_event(ev);
-                }
+            if let Some(expression) = received.expression.take() {
+                self.last_fired_expression = expression;
             }
-
-            if failed_disconnect
-                && !matches!(
-                    self.game_state(),
-                    GameState::Disconnected | GameState::EndingGame
-                )
-            {
-                let gsm = self.module::<GraphwarGameStateManager>();
-                let mut g = gsm.borrow_mut();
-                g.set_state(GameState::Disconnected);
+            if let Some(corrected) = received.corrected.take() {
+                self.last_corrected_function = corrected;
             }
+            if let Some(soldier) = received.soldier.take() {
+                self.last_fired_soldier = Some(soldier);
+            }
+            if let Some(points) = received.points.take() {
+                self.last_function_points = Some(points);
+            }
+            self.function_event_counter = self
+                .function_event_counter
+                .wrapping_add(std::mem::take(&mut received.function_events));
         }
 
         fn step_single_tick(&mut self) {
@@ -3762,62 +3778,26 @@ pub mod live_runtime {
         }
 
         pub fn dispatch_inbound_event(&mut self, ev: GraphwarEvent) {
-            let tag_ev = graphwar_event_to_event(&ev);
-            self.state_sync_seen.insert(tag_ev.wire_tag());
-            *self.event_counts.entry(format!("{tag_ev:?}")).or_insert(0) += 1;
-
-            match &ev {
-                GraphwarEvent::TickReply(_) => {
-                    let prev = self.current_tick();
-                    let _ = self.remote_host.dispatch_graphwar_event(ev);
-                    if self.current_tick() != prev {
-                        self.sync_tick_clock_safe();
-                    }
-                    return;
-                }
-                GraphwarEvent::GameStateInfo(info) => {
-                    if info.game_state == "Setup" {
-                        self.pending_audio_events
-                            .push(LiveAudioEvent::GameStateReset(1));
-                        self.module::<GraphwarFunctionManager>()
-                            .borrow_mut()
-                            .clear_functions();
-                        self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
-                        self.setup_state_dirty = true;
-                    }
-                    let _ = self.remote_host.dispatch_graphwar_event(ev);
-                    return;
-                }
-                GraphwarEvent::FunctionInfo(info) => {
-                    if let Ok(sid) = u32::try_from(info.owner_id) {
-                        if !info.function.is_empty() || info.corrected_function.is_some() {
-                            self.last_fired_expression = info.function.clone();
-                            self.last_fired_soldier = Some(sid);
-                            if let Some(corr) = &info.corrected_function {
-                                self.last_corrected_function = corr.clone();
-                            }
-                        }
-                        self.function_event_counter = self.function_event_counter.wrapping_add(1);
-                    }
-                }
-                GraphwarEvent::FunctionPoints(fp) => {
-                    if let Ok(owner) = u32::try_from(fp.owner_id) {
-                        self.last_function_points = Some((owner, fp.start_x, fp.start_y, fp.end_x));
-                    }
-                }
-                GraphwarEvent::BotAdded(_) => {
-                    self.setup_state_dirty = true;
-                }
-                GraphwarEvent::FunctionFire(info) => {
-                    if let Ok(sid) = u32::try_from(info.soldier_id) {
-                        self.last_fired_soldier = Some(sid);
-                    }
-                    self.function_event_counter = self.function_event_counter.wrapping_add(1);
-                }
-                _ => {}
+            // 回放直接注入事件。网络帧在槽 2 的锁内已分发，不再进入这里。
+            self.received.borrow_mut().observe(&ev);
+            self.update_receive_summary(false);
+            let previous_tick =
+                matches!(ev, GraphwarEvent::TickReply(_)).then(|| self.current_tick());
+            if matches!(&ev, GraphwarEvent::GameStateInfo(info) if info.game_state == "Setup") {
+                self.pending_audio_events
+                    .push(LiveAudioEvent::GameStateReset(1));
+                self.module::<GraphwarFunctionManager>()
+                    .borrow_mut()
+                    .clear_functions();
+                self.module::<ComputerPlayers>()
+                    .borrow_mut()
+                    .cancel_pending();
+                self.setup_state_dirty = true;
             }
-
             let _ = self.remote_host.dispatch_graphwar_event(ev);
+            if previous_tick.is_some_and(|previous| previous != self.current_tick()) {
+                self.sync_tick_clock_safe();
+            }
         }
 
         pub fn drain_client_events(&mut self) {
@@ -3841,7 +3821,12 @@ pub mod live_runtime {
                             self.dead_since_tick.entry(entity_id).or_insert(tick);
                         }
                     }
-                    QueuedEvent::TickEvent { .. } if !is_replay => self.receive_after_tick(),
+                    QueuedEvent::GameStateInfo { game_state } if !is_replay && game_state == "Setup" => {
+                        // Linux 客户端收到 Setup 后仍保留函数表。这里只处理界面与宿主工作线程。
+                        self.pending_audio_events.push(LiveAudioEvent::GameStateReset(1));
+                        self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
+                        self.setup_state_dirty = true;
+                    }
                     QueuedEvent::NewConnectionRequest if !is_replay => {
                         self.handshake_sent = true;
                         self.frames_sent = self.frames_sent.wrapping_add(1);
@@ -3929,7 +3914,9 @@ pub mod live_runtime {
                     _ => {}
                 }
             }
-
+            if !is_replay {
+                self.update_receive_summary(true);
+            }
         }
 
         // ---- 回放控制入口 ----

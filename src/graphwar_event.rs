@@ -92,9 +92,9 @@ pub const TAG_NEW_CONNECTION_REQUEST: u64 = 0x8000_0000_0000_0004;
 /// 反推各变体判别值（如 `0x46ab14 sub x8,x21,#0x40` = `0x4a-0x40` = **10** = `BotAdded`），
 /// 也就是 rustc 把 `0x…004a` 当成"紧邻合法区间的那个 niche 值"复用了。**观测**。
 ///
-/// ⚠️ 同一个常量 `0x8000_0000_0000_004a` 在
-/// [`crate::graphwar_client_connection_handler::STREAM_READ_NONE`] 里出现过（语义未知，见那里）；
-/// 两处**是不是同一个哨兵**未证 —— 地址不同构件、无跨构建键，**未知**。
+/// 〔观测〕Linux `0x3d890e` 调用反序列化后原样复制结果，解码失败的
+/// `0x…004a` 直接交给客户端作为 STREAM_READ_NONE。原版调用链见
+/// `tools/client_connection_oracle.py` 的 invalid 用例。
 pub const TAG_INVALID: u64 = 0x8000_0000_0000_004a;
 
 /// `GraphwarEvent` 的**机器宽度**：72 字节。

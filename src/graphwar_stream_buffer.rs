@@ -61,15 +61,11 @@
 //!
 //! 那里写的是"`read_event` 的 `0x…4a` 返回值 = EOF 还是'暂时无事件'"。本节给出答案：
 //!
-//! * `0x…4a` = **"整帧还没到"**（`Ok(None)`）——它只在"peek 到的字节数 > 0 但 < 需要值"
-//!   时出现（`0x45c584`、`0x45c6c4` 两个分支）。**不是 EOF**；
-//! * EOF 走的是**另一条**路：peek 返回 `Ok(0)` ⇒ `Err("Connection Lost")`（事实 4）。
-//!
-//! ⚠️ 但 `tick` 的读循环里那个 `cmp w8,#0xd`（`ErrorKind::WouldBlock` = 13）与这里的
-//! `0x28` **不是同一个数**：`0xd` 是**底层 `TcpStream::peek` 自己**返回的 `WouldBlock`
-//! （非阻塞空读），`read_event` 在 `Err` 分支把它**原样透传**（`0x45c56c`~`0x45c578`
-//! 只把 `x1` 从寄存器搬到返回槽，不做转换）。⇒ 上层看到三种"没数据"：
-//! `Err(WouldBlock)`（socket 空）、`Ok(None)`（头到了、身子没到）、`Ok(Some(_))`。
+//! * 〔观测〕`0x…4a` = `Ok(None)`。半包停在 peek，不消费数据。完整帧解码失败
+//!   也返回 None，但已消费该帧。Linux `0x3d890e` 调用 `0x5041b0`，
+//!   `0x3d8914..0x3d893f` 原样复制 72 字节，二者在 `0x45a0e1` 汇合。
+//! * 〔观测〕EOF 和非阻塞空读均返回 `0x…4b`。前者产生 Connection Lost，
+//!   后者透传 WouldBlock，调用方在 `0x45a156` 依据错误种类 13 区分。
 //!
 //! ## 4. 调用方（谁在用这套帧，**观测**：arm64 `bl` 目标穷举）
 //!
@@ -101,6 +97,7 @@
 //! {…49 字节 JSON，形如 {"NewConnectionRequest":{…}}}     ← 负载，无 NUL、无换行
 //! ```
 
+use crate::graphwar_event::GraphwarEvent;
 use std::io::{self, Write};
 
 /// 长度前缀的字节数（`u16` 大端）。
@@ -245,11 +242,7 @@ impl WriteError {
     }
 }
 
-/// 一次 `read_event` 的结果。语义与 [`TAG_OK_NONE`]/[`TAG_ERR`] 一一对应：
-///
-/// * `Ok(Some(bytes))` → [`StreamRead::Event`]
-/// * `Ok(None)`        → [`StreamRead::Pending`]（整帧未到）
-/// * `Err(e)`          → [`StreamRead::Failed`]
+/// 解码前的单帧读取结果。只在帧探针和需要原始 JSON 的入口使用。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamRead {
     /// 一帧完整负载（**不含** 2 字节前缀）。
@@ -276,14 +269,17 @@ impl<S> GraphwarStreamBuffer<S> {
 }
 
 impl<S: PeekRead> GraphwarStreamBuffer<S> {
-    /// `read_event`（arm64 `0x45c51c`）：`peek` 头 → 校验 → `peek` 整帧 → `read_exact`。
-    ///
-    /// 返回的 `Vec<u8>` 是 JSON 负载原文，原版紧接着交给
-    /// `GraphwarEvent::deserialize`（arm64 `0x4691a4`，调用点 `0x45c73c`）。
-    ///
-    /// 与 `docs/09` §11 的 `write_event`/`read_event` 命名一致；**不做** JSON 解析，
-    /// 因为解析属于 `graphwar_event` 模块。
-    pub fn read_event(&mut self) -> StreamRead {
+    /// 〔观测〕Linux `0x3d86a0`、ARM64 `0x45c51c`。原版在此处完成解码。
+    pub fn read_event(&mut self) -> Result<Option<GraphwarEvent>, ReadError> {
+        match self.read_frame() {
+            StreamRead::Event(data) => Ok(GraphwarEvent::deserialize(&data).ok()),
+            StreamRead::Pending => Ok(None),
+            StreamRead::Failed(error) => Err(error),
+        }
+    }
+
+    /// 只拆帧。长度前缀和载荷都到齐之后才消费。
+    pub fn read_frame(&mut self) -> StreamRead {
         // ① 头两个字
         let mut head = [0u8; LEN_PREFIX_LEN];
         let got = match self.stream.peek(&mut head) {
@@ -331,11 +327,14 @@ impl<S: PeekRead> GraphwarStreamBuffer<S> {
 }
 
 impl<S: Write> GraphwarStreamBuffer<S> {
-    /// `write_event`（arm64 `0x45c818`）：已经序列化好的 JSON 文本 → 两段 `write_all`。
-    ///
-    /// 原版的入参是 `&GraphwarEvent` 并自己调 `serialize`；这里把"序列化"留在外面，
-    /// 因为它是 `graphwar_event` 模块的事（`docs/07`）。错误种类一一对应。
-    pub fn write_event(&mut self, payload: &[u8]) -> Result<(), WriteError> {
+    /// 〔观测〕Linux `0x3d89e0`、ARM64 `0x45c818`。序列化失败时不写前缀。
+    pub fn write_event(&mut self, event: &GraphwarEvent) -> Result<(), WriteError> {
+        let payload = event.serialize().map_err(|_| WriteError::Serialize)?;
+        self.write_frame(&payload)
+    }
+
+    /// 原始载荷写入。前缀和正文分别执行 write_all。
+    pub fn write_frame(&mut self, payload: &[u8]) -> Result<(), WriteError> {
         if payload.len() > MAX_FRAME_PAYLOAD {
             return Err(WriteError::TooLong);
         }
@@ -381,7 +380,7 @@ mod tests {
         let payload = vec![b'x'; 49];
         let mut buf = Vec::new();
         GraphwarStreamBuffer::new(&mut buf)
-            .write_event(&payload)
+            .write_frame(&payload)
             .unwrap();
         assert_eq!(&buf[..2], &[0x00, 0x31], "大端 49");
         assert_eq!(buf.len(), 51, "前缀只算负载");
@@ -397,16 +396,16 @@ mod tests {
         let frames: Vec<Vec<u8>> = vec![b"{}".to_vec(), b"{\"TickRequest\":{}}".to_vec()];
         let mut wire = Vec::new();
         for f in &frames {
-            GraphwarStreamBuffer::new(&mut wire).write_event(f).unwrap();
+            GraphwarStreamBuffer::new(&mut wire).write_frame(f).unwrap();
         }
         let mut cursor = &wire[..];
         for f in &frames {
-            let out = GraphwarStreamBuffer::new(&mut cursor).read_event();
+            let out = GraphwarStreamBuffer::new(&mut cursor).read_frame();
             assert_eq!(out, StreamRead::Event(f.clone()));
         }
         // 消费干净 ⇒ 再来一次就是 "0 字节" = 对端关闭
         assert_eq!(
-            GraphwarStreamBuffer::new(&mut cursor).read_event(),
+            GraphwarStreamBuffer::new(&mut cursor).read_frame(),
             StreamRead::Failed(ReadError::ConnectionLost)
         );
     }
@@ -415,7 +414,7 @@ mod tests {
     fn empty_stream_is_connection_lost_not_pending() {
         let mut empty = &[][..];
         assert_eq!(
-            GraphwarStreamBuffer::new(&mut empty).read_event(),
+            GraphwarStreamBuffer::new(&mut empty).read_frame(),
             StreamRead::Failed(ReadError::ConnectionLost)
         );
         assert_eq!(ReadError::ConnectionLost.message(), Some("Connection Lost"));
@@ -427,7 +426,7 @@ mod tests {
         // 事实 5：头只到 1 字节 ⇒ Ok(None)，且**不消费**
         let mut half = &[0x00u8][..];
         assert!(is_idle(
-            &GraphwarStreamBuffer::new(&mut half).read_event()
+            &GraphwarStreamBuffer::new(&mut half).read_frame()
         ));
         assert_eq!(half.len(), 1, "peek 不消费");
     }
@@ -438,7 +437,7 @@ mod tests {
         let wire = [0x00u8, 0x04, b'{', b'}'];
         let mut cursor = &wire[..];
         assert!(is_idle(
-            &GraphwarStreamBuffer::new(&mut cursor).read_event()
+            &GraphwarStreamBuffer::new(&mut cursor).read_frame()
         ));
         assert_eq!(cursor.len(), 4, "整帧没齐之前一个字节都不消费");
     }
@@ -450,7 +449,7 @@ mod tests {
         wire.extend(std::iter::repeat(b'x').take(0x1001));
         let mut cursor = &wire[..];
         assert_eq!(
-            GraphwarStreamBuffer::new(&mut cursor).read_event(),
+            GraphwarStreamBuffer::new(&mut cursor).read_frame(),
             StreamRead::Failed(ReadError::TooLarge(0x1001))
         );
         assert_eq!(MSG_TOO_LARGE, "Message too large");
@@ -460,7 +459,7 @@ mod tests {
         ok.extend(std::iter::repeat(b'x').take(0x1000));
         let mut c = &ok[..];
         assert!(matches!(
-            GraphwarStreamBuffer::new(&mut c).read_event(),
+            GraphwarStreamBuffer::new(&mut c).read_frame(),
             StreamRead::Event(ref v) if v.len() == 0x1000
         ));
     }
@@ -470,7 +469,7 @@ mod tests {
         let payload = vec![0u8; MAX_FRAME_PAYLOAD + 1];
         let mut out = Vec::new();
         assert_eq!(
-            GraphwarStreamBuffer::new(&mut out).write_event(&payload),
+            GraphwarStreamBuffer::new(&mut out).write_frame(&payload),
             Err(WriteError::TooLong)
         );
         assert!(out.is_empty(), "超长一个字节都不写");

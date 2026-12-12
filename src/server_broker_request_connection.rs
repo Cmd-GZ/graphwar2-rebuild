@@ -189,7 +189,7 @@ impl<S: PeekRead> ServerBrokerRequestConnectionClient<S> {
     pub fn process(&mut self) -> Drain {
         let mut drained = 0usize;
         loop {
-            match self.buffer.read_event() {
+            match self.buffer.read_frame() {
                 StreamRead::Event(payload) => {
                     self.events.push(payload);
                     drained += 1;
@@ -273,7 +273,7 @@ impl LiveTcpBrokerClient {
 
     /// 发送一帧 `u16` 大端长度前缀 + 原始字节负载（复用 `GraphwarStreamBuffer::write_event`）。
     pub fn send_event(&mut self, payload: &[u8]) -> Result<(), WriteError> {
-        GraphwarStreamBuffer::new(&mut self.stream).write_event(payload)
+        GraphwarStreamBuffer::new(&mut self.stream).write_frame(payload)
     }
 
     /// 发送 broker 首帧 `{"VersionInfo":{"version":...,"system":...}}` 并置位 `requested`。
@@ -358,7 +358,7 @@ mod tests {
         let mut w = Vec::new();
         for p in payloads {
             GraphwarStreamBuffer::new(&mut w)
-                .write_event(p.as_bytes())
+                .write_frame(p.as_bytes())
                 .unwrap();
         }
         w
@@ -398,7 +398,7 @@ mod tests {
         let f = version_info_frame(VERSION, "linux");
         let mut w = Vec::new();
         GraphwarStreamBuffer::new(&mut w)
-            .write_event(f.as_bytes())
+            .write_frame(f.as_bytes())
             .unwrap();
         assert_eq!(
             u16::from_be_bytes([w[0], w[1]]) as usize,

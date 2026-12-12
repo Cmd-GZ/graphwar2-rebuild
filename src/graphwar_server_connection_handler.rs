@@ -20,7 +20,7 @@ use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_remote_event_handler::{
     ModuleContainerClientRemoteHost, queued_event_to_graphwar_event,
 };
-use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError, StreamRead};
+use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 
@@ -301,9 +301,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     }
 
     fn send(stream: &mut L::Stream, event: &GraphwarEvent) -> bool {
-        event
-            .serialize()
-            .is_ok_and(|raw| GraphwarStreamBuffer::new(stream).write_event(&raw).is_ok())
+        GraphwarStreamBuffer::new(stream).write_event(event).is_ok()
     }
 
     fn queue_removal(&self, connection_id: u32) {
@@ -419,12 +417,9 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             let now = clock.borrow().current_tick();
             loop {
                 let event = match GraphwarStreamBuffer::new(&mut *stream).read_event() {
-                    StreamRead::Event(data) => match GraphwarEvent::deserialize(&data) {
-                        Ok(event) => event,
-                        Err(_) => break,
-                    },
-                    StreamRead::Pending | StreamRead::Failed(ReadError::WouldBlock) => break,
-                    StreamRead::Failed(_) => {
+                    Ok(Some(event)) => event,
+                    Ok(None) | Err(ReadError::WouldBlock) => break,
+                    Err(_) => {
                         // 0x45b4b8..0x45b4fd。读错误经同一上行分派入口，不刷新时间。
                         let removal = GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
                             connection_id: i64::from(id),
