@@ -1200,9 +1200,9 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     soldiers.add_soldier(101, 1);
     soldiers.add_soldier(201, 2);
     soldiers.add_soldier(301, 3);
-    names.set_name(1, "Alice");
-    names.set_name(2, "Bot");
-    names.set_name(3, "Bob");
+    names.set_name(1, "Alice".into());
+    names.set_name(2, "Bot".into());
+    names.set_name(3, "Bob".into());
     colors.set_color(1, GraphwarColor::new(10, 20, 30));
     colors.set_color(2, GraphwarColor::new(40, 50, 60));
     colors.set_color(3, GraphwarColor::new(70, 80, 90));

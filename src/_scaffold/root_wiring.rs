@@ -1485,7 +1485,7 @@ impl RootWiring {
         //     → `handle_entity_removed_event`(0x519030，**不发**) 删掉（回到空表 ⇒ 幂等）。
         if let Some(name) = self.name_manager() {
             let mut m = name.borrow_mut();
-            let e = m.set_name(9012, "gw2");
+            m.set_name(9012, "gw2".into());
             out.push((
                 "name.name_of",
                 match m.name_of(9012) {
@@ -1493,12 +1493,19 @@ impl RootWiring {
                     None => "none".to_string(),
                 },
             ));
-            out.push(("name.event", format!("{},{}", e.name, e.player_id)));
-            out.push(("name.emitted", m.outbox_len().to_string()));
-            let replayed = m.handle_new_connection_event();
-            out.push(("name.replayed", replayed.len().to_string()));
-            out.push(("name.outbox_after_replay", m.outbox_len().to_string()));
-            out.push(("name.removed", m.handle_entity_removed_event(9012).to_string()));
+            let emitted = m.outbox_len();
+            m.send_all_info_events();
+            let after = m.outbox_len();
+            let Some(QueuedEvent::NameInfo { entity_id, name }) = m.event_queue.borrow_mut().pop_entry() else {
+                panic!("expected queued NameInfo");
+            };
+            out.push(("name.event", format!("{name},{entity_id}")));
+            out.push(("name.emitted", emitted.to_string()));
+            out.push(("name.replayed", (after - emitted).to_string()));
+            out.push(("name.outbox_after_replay", after.to_string()));
+            let present = m.name_of(9012).is_some();
+            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9012 });
+            out.push(("name.removed", (present && m.name_of(9012).is_none()).to_string()));
             out.push(("name.present_after", m.name_of(9012).is_some().to_string()));
             out.push(("name.subs", crate::graphwar_name_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();

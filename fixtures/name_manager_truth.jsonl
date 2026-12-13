@@ -1,0 +1,15 @@
+{"op":"replay","player":null,"name":null,"moved":false,"table":[],"queued":[]}
+{"op":"set","player":72304,"name":"Player","moved":true,"table":[[72304,"Player",6]],"queued":[[72304,"Player",23]]}
+{"op":"set","player":0,"name":"甲★","moved":true,"table":[[0,"甲★",6],[72304,"Player",6]],"queued":[[0,"甲★",23]]}
+{"op":"set","player":72304,"name":"","moved":true,"table":[[0,"甲★",6],[72304,"",0]],"queued":[[72304,"",17]]}
+{"op":"replay","player":null,"name":null,"moved":false,"table":[[0,"甲★",6],[72304,"",0]],"queued":[[0,"甲★",6],[72304,"",0]]}
+{"op":"set","player":4294967295,"name":"A\u0000B","moved":true,"table":[[0,"甲★",6],[72304,"",0],[4294967295,"A\u0000B",3]],"queued":[[4294967295,"A\u0000B",20]]}
+{"op":"set","player":0,"name":"甲★","moved":true,"table":[[0,"甲★",6],[72304,"",0],[4294967295,"A\u0000B",3]],"queued":[[0,"甲★",23]]}
+{"op":"replay","player":null,"name":null,"moved":false,"table":[[0,"甲★",6],[72304,"",0],[4294967295,"A\u0000B",3]],"queued":[[0,"甲★",6],[72304,"",0],[4294967295,"A\u0000B",3]]}
+{"op":"remove","player":7,"name":null,"moved":false,"table":[[0,"甲★",6],[72304,"",0],[4294967295,"A\u0000B",3]],"queued":[]}
+{"op":"remove","player":72304,"name":null,"moved":false,"table":[[0,"甲★",6],[4294967295,"A\u0000B",3]],"queued":[]}
+{"op":"remove","player":72304,"name":null,"moved":false,"table":[[0,"甲★",6],[4294967295,"A\u0000B",3]],"queued":[]}
+{"op":"replay","player":null,"name":null,"moved":false,"table":[[0,"甲★",6],[4294967295,"A\u0000B",3]],"queued":[[0,"甲★",6],[4294967295,"A\u0000B",3]]}
+{"op":"remove","player":0,"name":null,"moved":false,"table":[[4294967295,"A\u0000B",3]],"queued":[]}
+{"op":"remove","player":4294967295,"name":null,"moved":false,"table":[],"queued":[]}
+{"op":"replay","player":null,"name":null,"moved":false,"table":[],"queued":[]}

@@ -269,8 +269,12 @@ impl GraphwarTurnManager {
                 data: Arc::default(),
             })
         });
-        let caller = WeakCaller::new(Rc::downgrade(&manager));
-        let replay = caller.clone();
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+    }
+
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
+        let replay = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0], move |_| {
                 replay
@@ -278,6 +282,7 @@ impl GraphwarTurnManager {
                     .call_0(|manager| manager.send_all_info_events());
             })
         );
+        let caller = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1], move |event| {
                 caller
@@ -285,7 +290,6 @@ impl GraphwarTurnManager {
                     .call(Self::handle_entity_removed_event, event);
             })
         );
-        manager
     }
 
     /// Linux 0x463580。移除玩家表中的一项，出场序表和其他玩家的士兵表不变。

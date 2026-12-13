@@ -251,12 +251,16 @@ impl FunctionHistoryRecorder {
                 container,
             })
         });
-        let caller = WeakCaller::new(recorder.borrow().self_weak.clone());
+        recorder.borrow_mut().subscribe_to_events_event_handler(handler);
+        recorder
+    }
+
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
+        let caller = WeakCaller::new(self.self_weak.clone());
         // 0x3f115a → 闭包 0x3f1080 → WeakCaller::call 0x3d2520。
         assert!(handler.subscribe_to_payload(SUBSCRIPTION_NAME, move |event| {
             caller.clone().call(Self::handle_function_fire_event, event);
         }));
-        recorder
     }
 
     /// 原版方法名来自 arm64 0x49d71c。Linux 0x3f0e40 实际匹配 FunctionInfo。

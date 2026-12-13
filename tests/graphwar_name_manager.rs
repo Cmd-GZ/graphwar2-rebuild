@@ -1,24 +1,12 @@
-//! `graphwar_name_manager` 的验收：**名字存哪 / `NameInfo` 的载荷 / 谁写这张表**。
-//!
-//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。T66 把本文件原来的 `#[path]` 包含换成真
-//! crate 引用（`src/lib.rs` 的 `pub mod` 早已落地；**断言行一条没动**，只改取源方式）。
-//!
-//! | 测试 | 钉住的东西 | 证据等级 |
-//! |---|---|---|
-//! | `two_subscriptions` | `new_connection_event`/`entity_removed_event` → 两个方法 | **逐位**（两个闭包的 `adr` 目标） |
-//! | `tags_match_the_event_table` | 60/59/5/14 与 `events.rs` 一致 | **逐位**（两侧独立） |
-//! | `name_info_is_string_then_player` | 载荷 `+0x00` = `String`、`+0x18` = `player_id` | **逐位**（arm64 `ldr q0` + `stur` + `str w20`） |
-//! | `set_name_writes_the_table` | 写表 + 同名覆盖 + 删掉 | **逐位**（`insert(self+0x18, ..)`） |
-//! | `send_all_covers_every_entry` | 广播覆盖整表 | **逐位**（hashbrown 迭代 + 逐条 emit） |
-//! | `name_authority_is_not_graphics` | 51/53/55 ≠ 60 | **逐位**（`graphics_manager` 的三条事件判别值） |
-#![allow(dead_code)]
+//! 原版两端的名字表、队列与字符串所有权。重生成见 tools/manager_constructor_oracle.py。
 
 use gw2_rebuild::events;
-
-use gw2_rebuild::graphwar_event_handler;
-use gw2_rebuild::graphwar_name_manager;
-
-use graphwar_name_manager::*;
+use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_name_manager::*;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// 两条订阅，处理方法分别是"全量重播"与"删实体"。
 #[test]
@@ -65,39 +53,75 @@ fn name_info_is_string_then_player() {
     assert_eq!((e.name.as_str(), e.player_id), ("abc", 9));
 }
 
-/// `set_name(player_id, &name)`：写表（旧值释放），再发一条 (60)。
+/// 原版 0x519350 / 0x40b190。传入一个额外预留 17 字节的字符串才能区分移动和复制。
+/// 新连接与移除通过实际订阅进入，逐步核对表、每条载荷、所有权和容量。
 #[test]
-fn set_name_writes_the_table() {
-    let mut m = GraphwarNameManager::default();
-    let e = m.set_name(42, "Ann");
-    assert_eq!((e.name.as_str(), e.player_id), ("Ann", 42));
-    assert_eq!(m.name_of(42), Some("Ann"));
-    assert_eq!(m.len(), 1);
+fn name_changes_and_callbacks_match_both_clients() {
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let manager = GraphwarNameManager::new(&mut handler, queue.clone(), Default::default());
+    for (i, line) in include_str!("../fixtures/name_manager_truth.jsonl")
+        .lines()
+        .enumerate()
+    {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let id = || u32::try_from(row["player"].as_u64().unwrap()).unwrap();
+        let mut moved = None;
+        match row["op"].as_str().unwrap() {
+            "set" => {
+                let data = row["name"].as_str().unwrap();
+                let mut value = String::with_capacity(data.len() + 17);
+                value.push_str(data);
+                moved = Some(value.as_ptr());
+                manager.borrow_mut().set_name(id(), value);
+            }
+            op => {
+                let event = match op {
+                    "remove" => QueuedEvent::EntityRemoved { entity_id: id() },
+                    "replay" => QueuedEvent::NewConnection { connection_id: 88 },
+                    _ => panic!("unknown operation {op}"),
+                };
+                queue.borrow_mut().add_event(event);
+                assert!(matches!(handler.process_next_event(), Some((_, true))));
+            }
+        }
 
-    // 同名覆盖：条数不变，事件带新值。
-    let e = m.set_name(42, "Bob");
-    assert_eq!(e.name, "Bob");
-    assert_eq!(m.len(), 1);
-    assert_eq!(m.name_of(42), Some("Bob"));
+        let m = manager.borrow();
+        let mut stored: Vec<_> = m
+            .names
+            .iter()
+            .map(|(&id, s)| (id, s, s.capacity()))
+            .collect();
+        let mut queued = Vec::new();
+        for event in queue.borrow_mut().drain_entries() {
+            let QueuedEvent::NameInfo { entity_id, name } = event else {
+                panic!("step {i} emitted an unexpected event");
+            };
+            if let Some(original) = moved {
+                assert_eq!(name.as_ptr(), original, "step {i} must transfer the input");
+            }
+            if name.capacity() > 0 {
+                assert_ne!(name.as_ptr(), m.names[&entity_id].as_ptr(), "step {i}");
+            }
+            let cap = name.capacity();
+            queued.push((entity_id, name, cap));
+        }
+        if row["op"] == "replay" {
+            assert!(stored.iter().map(|r| r.0).eq(queued.iter().map(|r| r.0)));
+        }
+        stored.sort_by_key(|row| row.0);
+        queued.sort_by_key(|row| row.0);
+        assert_eq!(row["moved"], moved.is_some());
+        assert_eq!(json!(stored), row["table"], "step {i}");
+        assert_eq!(json!(queued), row["queued"], "step {i}");
+    }
 }
 
-/// 广播是"整表逐条"，且删实体会让广播少一条。
 #[test]
-fn send_all_covers_every_entry() {
-    let mut m = GraphwarNameManager::default();
-    m.set_name(1, "a");
-    m.set_name(2, "b");
-    m.set_name(3, "c");
-    let all = m.send_all_info_events();
-    assert_eq!(all.len(), 3);
-    assert!(all.iter().all(|e| e.player_id != 0));
-    let mut ids: Vec<u32> = all.iter().map(|e| e.player_id).collect();
-    ids.sort_unstable();
-    assert_eq!(ids, vec![1, 2, 3]);
-
-    assert!(m.handle_entity_removed_event(2));
-    assert_eq!(m.send_all_info_events().len(), 2);
-    assert!(!m.handle_entity_removed_event(2), "删两次第二次必须返回 false");
+#[should_panic(expected = "expected EntityRemoved")]
+fn remove_checks_the_variant() {
+    GraphwarNameManager::default()
+        .handle_entity_removed_event(&QueuedEvent::NewConnection { connection_id: 0 });
 }
 
 /// **名字的权威源是本模块，不是 `graphics_manager` 那三张表。**

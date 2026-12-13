@@ -439,15 +439,19 @@ impl GraphwarGameStateManager {
                 is_server,
             ))
         });
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        let state = manager.borrow().state;
+        manager.borrow_mut().set_state(state);
+        manager
+    }
+
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         for sub in SUBSCRIBED_EVENTS {
-            let caller = WeakCaller::new(Rc::downgrade(&manager));
+            let caller = WeakCaller::new(self.self_weak.clone());
             assert!(handler.subscribe_to_payload(sub.name, move |event| {
                 caller.clone().call(Self::receive, event);
             }));
         }
-        let state = manager.borrow().state;
-        manager.borrow_mut().set_state(state);
-        manager
     }
 
     fn receive(&mut self, event: &QueuedEvent) {

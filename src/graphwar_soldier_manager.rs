@@ -236,8 +236,12 @@ impl GraphwarSoldierManager {
                 owners: Default::default(),
             })
         });
-        let replay = WeakCaller::new(Rc::downgrade(&manager));
-        let removed = replay.clone();
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+    }
+
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
+        let replay = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |_| {
                 replay.clone().call_0(|m| {
@@ -245,6 +249,7 @@ impl GraphwarSoldierManager {
                 });
             })
         );
+        let removed = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
                 removed.clone().call(
@@ -258,7 +263,6 @@ impl GraphwarSoldierManager {
                 );
             })
         );
-        manager
     }
 
     /// `add_soldier`：写一行并**发一条 `SoldierInfo`(15)**。

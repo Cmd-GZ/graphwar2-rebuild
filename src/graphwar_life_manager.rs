@@ -110,12 +110,16 @@ impl GraphwarLifeManager {
                 pending_deaths: HashMap::new(),
             })
         });
-        let tick = WeakCaller::new(Rc::downgrade(&manager));
-        let replay = tick.clone();
-        let removed = tick.clone();
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+    }
+
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
+        let replay = WeakCaller::new(self.self_weak.clone());
         assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0], move |_| {
             replay.clone().call_0(Self::send_all_info_events);
         }));
+        let removed = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[1], move |event| {
                 removed
@@ -123,12 +127,12 @@ impl GraphwarLifeManager {
                     .call(Self::handle_entity_removed_event, event);
             })
         );
+        let tick = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[2], move |event| {
                 tick.clone().call(Self::handle_tick_event, event);
             })
         );
-        manager
     }
 
     pub fn set(&mut self, soldier_id: u32, status: Status, actual_tick: Option<u32>) {

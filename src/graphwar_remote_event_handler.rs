@@ -2154,7 +2154,7 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
 
     fn name_set(&mut self, entity_id: u32, name: String) {
         let nm = self.get_module::<crate::graphwar_name_manager::GraphwarNameManager>();
-        nm.borrow_mut().set_name(entity_id, &name);
+        nm.borrow_mut().set_name(entity_id, name);
     }
 
     fn color_set(&mut self, entity_id: u32, color: GraphwarColor) {
@@ -3051,7 +3051,7 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
 
     fn name_set(&mut self, entity_id: u32, name: String) {
         let nm = self.get_module::<crate::graphwar_name_manager::GraphwarNameManager>();
-        nm.borrow_mut().set_name(entity_id, &name);
+        nm.borrow_mut().set_name(entity_id, name);
     }
 
     fn rank_set(&mut self, entity_id: u32, rank: Option<u32>) {
@@ -3317,7 +3317,8 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 calls.push("plane_pos_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.name_manager()) {
-                m.borrow_mut().handle_entity_removed_event(id);
+                use crate::graphwar_event_queue::QueuedEvent;
+                m.borrow_mut().handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: id });
                 drain(&bus, m.borrow_mut().take_outbox());
                 calls.push("name_manager::handle_entity_removed_event");
             }
@@ -3491,7 +3492,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
         WireEvent::NameInfo { entity_id, name } => {
             if let Ok(id) = u32::try_from(entity_id) {
                 if let Some(m) = manager(&bus, |w| w.name_manager()) {
-                    m.borrow_mut().set_name(id, name);
+                    m.borrow_mut().set_name(id, name.to_owned());
                     drain(&bus, m.borrow_mut().take_outbox());
                     calls.push("name_manager::set_name");
                 }

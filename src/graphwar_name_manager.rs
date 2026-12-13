@@ -11,15 +11,16 @@
 //!
 //! | 函数 | x86 vaddr / 字节 | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
-//! | `new` | **`0x519100`** / 472 | `0x40af68` / 552 | 34 | 订阅 `new_connection_event` + `entity_removed_event` | 逐位（两个闭包；x86 侧任务 74 复核） |
-//! | `set_name` | `0x519350` / 256 | `0x40b190` / 264 | 57 | 写表 + 发 `NameInfo`(60) | 逐位 |
-//! | `send_all_info_events` | `0x518f10` / 288 | `0x40ad58` / 284 | 69 | 遍历整表逐条发 (60) | 逐位 |
-//! | `handle_entity_removed_event` | `0x519030` / 144 | `0x40ae74` / 152 | 79 | 删一条 | 逐位 |
+//! | `new` | `0x519100` / 578 | `0x40af68` / 552 | 34 | 订阅 `new_connection_event` + `entity_removed_event` | 逐位（两个闭包；x86 侧任务 74 复核） |
+//! | `set_name` | `0x519350` / 245 | `0x40b190` / 264 | 57 | 写表 + 发 `NameInfo`(60) | 逐位 |
+//! | `send_all_info_events` | `0x518f10` / 285 | `0x40ad58` / 284 | 69 | 遍历整表逐条发 (60) | 逐位 |
+//! | `handle_entity_removed_event` | `0x519030` / 141 | `0x40ae74` / 152 | 79 | 删一条 | 逐位 |
 //!
-//! `new` 的 2 个闭包在 arm64 上是独立符号（`0x40af0c` / 48 B、`0x40af3c` / 44 B），
-//! 两者都用 `adr x1, <handler>` 把方法地址交给 `WeakCaller::call` —— 这就是
-//! "哪个事件名接哪个方法"的唯一证据来源（§2）。
-//! x86 ÷ arm64 尺寸比：`0.97 / 1.01 / 0.95`，全部落在 0.61–1.19 的闸内。
+//! 〔观测〕x86 长度取 `.eh_frame` FDE 的半开区间。arm64 的两个闭包是
+//! `0x40af0c` / 48 B（转交事件）及 `0x40af3c` / 44 B（不转交事件）。
+//! Linux 按登记顺序是 `0x5190c0 → 0x3d2d10 → 0x518f10`、
+//! `0x5190e0 → 0x3d1580 → 0x519030`。两次登记期间借用标志都为 -1，
+//! 含隐含弱引用的计数先 3 后 4。两端复跑见 `tools/manager_constructor_oracle.py`。
 //!
 //! ## 2. 两条订阅（逐位）
 //!
@@ -36,7 +37,7 @@
 //!
 //! ```text
 //! mov  x9, #0x3c ; movk x9, #0x8000, lsl #48 ; str x9, [sp,#0x18]   ; tag = 60
-//! ldr  q0, [x19]        ; 入参 &String 的前 16 字节（cap, ptr）
+//! ldr  q0, [x19]        ; 按值传入的 String 的前 16 字节（cap, ptr）
 //! stur q0, [sp, #0x20]  ; → 载荷 +0x00 = cap、+0x08 = ptr
 //! ldr  x8, [x19, #0x10] ; len
 //! str  x8, [sp, #0x30]  ; → 载荷 +0x10 = len
@@ -44,11 +45,10 @@
 //! ```
 //!
 //! ⇒ 载荷 = `{ String @+0x00（cap/ptr/len）, u32 player_id @+0x18 }`，共 **0x20** 字节，
-//! 事件总长 0x28（`Event` 自身是 0x48，其余为零）。
-//! 与 `docs/112` §4.4 的"field0 = `String`、field1 = `u32`"逐条吻合。
+//! 事件槽宽度 0x48，只比较判别值和有效载荷。未使用的尾部和填充字节无固定值。
 //!
-//! ⚠️ **`set_name` 发的 `String` 是入参，不是表里那份副本**（它先把入参 clone 进表，
-//! 之后又从 `x19`（入参）读三次）——所以"写表"和"广播"读的是同一份字节的两份拷贝。
+//! 〔观测〕两端以含额外 17 字节容量的入参执行。事件保留原指针、长度和容量，
+//! 表内副本的容量等于长度。重播按该次运行的桶序逐条复制，空名也有 NameInfo。
 //!
 //! ## 4. 改名的入口：两个远程事件处理器（逐位，负结果）
 //!
@@ -60,7 +60,7 @@
 //! | `0x3e707c` | `GraphwarRemoteEventHandler::handle_server_remote_event` | 客户端处理服务端消息 |
 //!
 //! 两处都是先 `ldr w24, [<event>+0x20]`（= 载荷里的 `player_id`）再 clone 载荷里的
-//! `String`，然后 `set_name(player_id, &name)`。⇒ **`name_manager` 自己没有任何本地
+//! `String`，然后 `set_name(player_id, name)`。⇒ **`name_manager` 自己没有任何本地
 //! setter 调用者**：名字只从远端进来，本模块只负责"存 + 广播"。
 //!
 //! 与两个名字事件的关系（`docs/07` §7.2.1 已把判别值定死）：
@@ -71,8 +71,10 @@
 //!   （bot 名）。载荷形状与本模块的 (60) **完全相同**：`{String, u32}`。
 //! * **60 `name_info_event`** = **本模块的输出**（`set_name` 一条、`send_all_info_events` 全表）。
 //!
-//! 远端那两个调用点到底比的是 59 还是 60，属于 `remote_event_handler` 的判别表，
-//! 本模块无法单独判定 ⇒ **推断**：59 进、60 出（缺的是远端那张分派表的逐位对照）。
+//! 〔观测〕Linux 分派见 `fixtures/client_remote_dispatch_truth.jsonl` 的
+//! `name_req_owner_ok_long`、`name_req_wrong_owner`、`name_req_unknown_player`。
+//! 服务端处理 59 时，只有归属吻合才调用 `0x519350`。客户端处理 60 的调用记录
+//! 见 `fixtures/remote_dispatch_truth.jsonl` 的 `NameInfo`，该路径还会发本地 60。
 //!
 //! ## 5. 与 `graphics_manager` 的分工（**这是"名字权威源"问题的答案**）
 //!
@@ -81,15 +83,13 @@
 //! 发的是 51 / 53 / 55 三条 `*_graphics_info_event`，值是**外观资源名**（同样是 `String`）。
 //! 三张表与本模块的 `HashMap<u32,String>` 形状一致，这是"看起来像名字"的唯一原因。
 //!
-//! ⇒ **玩家名字的权威源是 `name_manager`**；显示层（`entity_drawer` /
-//! `graphics_manager`）只是订阅 (60) 的消费者。
+//! 〔观测〕显示端从名字管理器读取玩家名，准备页缺名时跳过文本写入。
+//! `fixtures/setup_rows_truth.jsonl` 单独区分了缺名与已有空字符串。
 //!
-//! ## 6. 未确定
+//! ## 6. 表与哈希种子
 //!
-//! * 远端那两个调用点判的是 59 还是 60（§4 末）。
-//! * `handle_entity_removed_event` 里 `find` 用 `self+0x38`、`remove` 用 `self+0x18`
-//!   （`self+0x38` 是同一张表的 `RandomState`）——arm64 的 `hash(self+0x38)` 已经把
-//!   这个歧义解掉，`docs/112` §4.3 的"两处基址不同"是误读。
+//! 〔观测〕`0x519053` 使用 `self+0x18` 的表基，`0x519057` 使用 `self+0x38`
+//! 的 `RandomState`。二者同属名字表，各字段偏移见下节。
 //!
 //! ## 7. 72 B 布局：`new` 的写指令逐条（任务 74，G1 结案）
 //!
@@ -135,11 +135,12 @@
 //! ## 9. 复跑
 //!
 //! ```bash
-//! ../.venv/bin/python tools/addr_probe.py dis    0x519100   # 2 条订阅 + 72 B 全部写入点
-//! ../.venv/bin/python tools/addr_probe.py dis    0x518f10   # 广播 60
-//! ../.venv/bin/python tools/addr_probe.py dis    0x519350   # set_name 60
-//! ../.venv/bin/python tools/addr_probe.py dis    0x5190c0   # 跳板 → 0x518f10
-//! ../.venv/bin/python tools/addr_probe.py dis    0x5190e0   # 跳板 → 0x519030
+//! .reference/venv/bin/python tools/manager_constructor_oracle.py --check
+//! .reference/venv/bin/python tools/addr_probe.py dis    0x519100   # 2 条订阅 + 72 B 全部写入点
+//! .reference/venv/bin/python tools/addr_probe.py dis    0x518f10   # 广播 60
+//! .reference/venv/bin/python tools/addr_probe.py dis    0x519350   # set_name 60
+//! .reference/venv/bin/python tools/addr_probe.py dis    0x5190c0   # 跳板 → 0x518f10
+//! .reference/venv/bin/python tools/addr_probe.py dis    0x5190e0   # 跳板 → 0x519030
 //! ```
 
 use crate::events::Event;
@@ -231,7 +232,7 @@ use crate::weak_caller::WeakCaller;
 #[derive(Debug, Clone, Default)]
 pub struct GraphwarNameManager {
     self_weak: Weak<RefCell<Self>>,
-    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    pub(crate) event_queue: Rc<RefCell<GraphwarEventQueue>>,
     container: Weak<RefCell<GraphwarModuleContainer>>,
     pub names: std::collections::HashMap<u32, String>,
 }
@@ -255,76 +256,46 @@ impl GraphwarNameManager {
                 names: Default::default(),
             })
         });
-        let replay = WeakCaller::new(Rc::downgrade(&manager));
-        let removed = replay.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
-                replay.clone().call_0(|m| {
-                    m.send_all_info_events();
-                });
-            })
-        );
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
-                removed.clone().call(
-                    |m, event| {
-                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
-                            panic!()
-                        };
-                        m.handle_entity_removed_event(entity_id);
-                    },
-                    event,
-                );
-            })
-        );
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
         manager
     }
 
-    /// `set_name(player_id, &name)`：写表 + 发一条 (60)。
-    ///
-    /// 逐位要点（模块文档 §3）：先 `clone` 入参写表（旧值立刻 `dealloc`），
-    /// 再从**入参**取三字段造事件 —— 不是从表里那份副本取。
-    pub fn set_name(&mut self, player_id: u32, name: &str) -> NameInfo {
-        self.names.insert(player_id, name.to_string());
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
+        let replay = WeakCaller::new(self.self_weak.clone());
+        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
+            replay.clone().call_0(Self::send_all_info_events);
+        }));
+        let removed = WeakCaller::new(self.self_weak.clone());
+        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+            removed.clone().call(Self::handle_entity_removed_event, event);
+        }));
+    }
+
+    /// 0x51936a 克隆入表，0x5193c5..0x5193e8 将调用者的 String 移进事件。
+    pub fn set_name(&mut self, player_id: u32, name: String) {
+        self.names.insert(player_id, name.clone());
         self.event_queue.borrow_mut().add_event(QueuedEvent::NameInfo {
-            entity_id: player_id, name: name.to_owned(),
+            entity_id: player_id,
+            name,
         });
-        NameInfo { name: name.to_string(), player_id }
     }
 
-    /// `new_connection_event` 的处理（跳板 `0x5190c0` → `0x518f10`）：**整表重播**。
-    ///
-    /// 返回值 = 重播出去的载荷（顺序 = 原版 `HashMap` 迭代序，不可复现）。
-    pub fn handle_new_connection_event(&mut self) -> Vec<NameInfo> {
-        self.send_all_info_events()
+    /// 0x518f10 依桶序重播。每条单独借用队列，只为事件克隆一次表内字符串。
+    pub fn send_all_info_events(&mut self) {
+        for (&entity_id, name) in &self.names {
+            self.event_queue.borrow_mut().add_event(QueuedEvent::NameInfo {
+                entity_id,
+                name: name.clone(),
+            });
+        }
     }
 
-    /// `send_all_info_events`：整表逐条发 (60)。
-    ///
-    /// 散列桶序随种子变化，跨进程只比较载荷的多重集。
-    pub fn send_all_info_events(&self) -> Vec<NameInfo> {
-        self.names
-            .iter()
-            .map(|(&player_id, name)| {
-                self.event_queue
-                    .borrow_mut()
-                    .add_event(QueuedEvent::NameInfo {
-                        entity_id: player_id,
-                        name: name.clone(),
-                    });
-                NameInfo {
-                    name: name.clone(),
-                    player_id,
-                }
-            })
-            .collect()
-    }
-
-    /// `handle_entity_removed_event`：从表里删掉该玩家，返回是否删到了。
-    ///
-    /// 逐位：`0x519030` 体内**没有** `add_event` ⇒ 这条处理器不发事件（只删表）。
-    pub fn handle_entity_removed_event(&mut self, player_id: u32) -> bool {
-        self.names.remove(&player_id).is_some()
+    /// 0x519047 检查 tag 14。删除缺失的键也不发事件。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!("expected EntityRemoved");
+        };
+        self.names.remove(entity_id);
     }
 
     /// 仅供独立测试取走私有队列。
@@ -369,13 +340,13 @@ mod inline_tests {
     #[test]
     fn set_then_remove() {
         let mut m = GraphwarNameManager::default();
-        let e = m.set_name(7, "Ann");
-        assert_eq!(e.name, "Ann");
-        assert_eq!(e.player_id, 7);
+        m.set_name(7, "Ann".into());
         assert_eq!(m.name_of(7), Some("Ann"));
-        assert!(m.handle_entity_removed_event(7));
+        let removed = QueuedEvent::EntityRemoved { entity_id: 7 };
+        m.handle_entity_removed_event(&removed);
+        m.handle_entity_removed_event(&removed);
         assert_eq!(m.name_of(7), None);
-        assert!(!m.handle_entity_removed_event(7));
+        assert_eq!(m.take_outbox(), vec![Event::NameInfo]);
     }
 
     /// 72 B 布局的三个结论（模块文档 §7，G1 结案）：盒 0x60、自句柄 `+0x00`、
@@ -405,23 +376,17 @@ mod inline_tests {
         assert!(m.outbox_len() == 0);
     }
 
-    /// 发方向两处：`set_name` 一条 (60)、`handle_new_connection_event` 按表长重播，
-    /// `handle_entity_removed_event` **一条都不发**（`0x519030` 体内零 `add_event`）。
     #[test]
     fn outbox_tracks_the_two_emitters() {
         let mut m = GraphwarNameManager::default();
-        m.set_name(7, "Ann");
+        m.set_name(7, "Ann".into());
         assert_eq!(m.take_outbox(), vec![Event::NameInfo]);
-
-        let replayed = m.handle_new_connection_event();
-        assert_eq!(replayed.len(), 1);
-        assert_eq!(replayed[0], NameInfo { name: "Ann".into(), player_id: 7 });
-        assert_eq!(m.take_outbox(), vec![Event::NameInfo]);
-
-        assert!(m.handle_entity_removed_event(7));
-        assert!(
-            m.outbox_len() == 0,
-            "删一条不发事件（0x519030 无 add_event）"
-        );
+        m.send_all_info_events();
+        assert!(matches!(
+            m.event_queue.borrow_mut().get_event(),
+            Some(QueuedEvent::NameInfo { entity_id: 7, name }) if name == "Ann"
+        ));
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
+        assert_eq!(m.outbox_len(), 0);
     }
 }

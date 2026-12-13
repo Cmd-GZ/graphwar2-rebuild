@@ -1391,3 +1391,30 @@ cargo test --offline --test setup_rows_truth --test setup_control_truth
 GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 "$GODOT" --headless --path client --script res://tools/setup_rows_check.gd
 ```
+
+## 53. 客户端构造与名字事件的所有权
+
+〔观测〕`tools/manager_constructor_oracle.py` 在断开连接、无玩家档案的条件下运行 Linux `0x517690` 和 Android `0x409c70`。时钟和散列键由探针提供。记录构造返回的 Rc、紧随其后的类型化 `add` 和表内 `Any` 的 vtable。存在独立 `get` 的类型再执行一次查询。Android 侧用 GNU `nm -nC` 读取未剥离的符号表。
+
+- 〔逐位〕`fixtures/manager_constructor_truth.jsonl` 记录两端 22 槽的类型尺寸、三个句柄的偏移、按订阅 ID 排列的 69 组判别值与事件名、注册时的弱计数与借用字。回调地址按平台分列。第 3 槽就地构造，第 8 槽返回自 `Rc::new_cyclic_in`。其余 20 个构造入口在 Android 有具名的 `new`。
+- 〔观测〕第 1、12 槽在 `new` 内注册，借用字为 0。第 8 槽无订阅。其余 19 槽的闭包均位于 `subscribe_to_events_event_handler` 下，注册时借用字为 -1。每个对象的原始弱计数从首次注册时的 3 逐条增加，包含隐含的 1。复原端使用 `Rc::weak_count`，不含隐含的 1。
+- 〔观测〕Linux 另从两层订阅表取出实际闭包和数据指针，逐一执行到管理器入口。此步在目标方法首条指令截断，检查 `self`、强弱计数、独占借用与事件指针，返回后检查引用状态复原。55 次转交事件，14 次无参。每个 `linux.callbacks` 元素依次记录闭包、`WeakCaller`、目标方法、是否转交事件。转交指针不代表下游必读载荷。Android 只核验了闭包来源和存储结果，此步不推断 Android 方法体。
+- 〔观测〕复原端从客户端类型容器实际取回 22 个对象，核对尺寸、释放后的借用状态、强弱引用、全局订阅顺序和下表初值。原版登记中的瞬时借用字以两端原版探针为准，未在复原端逐指令取样。
+
+| 槽 | 构造 | Linux 调用点 → 入口 | Android 调用点 → 入口 | 核对项 |
+|---:|---|---|---|---|
+| 1 | `GraphwarTickHandler` | `0x517885 → 0x519690` | `0x409dec → 0x40b528` | tick 与累计时间为零，未暂停 |
+| 14 | `GraphwarEffectManager` | `0x517cfa → 0x519ba0` | `0x40a33c → 0x40bc0c` | 空表，订阅 0 |
+| 15 | `GraphwarModeManager` | `0x517d36 → [0x9bbcf0] → 0x5186c0` | `0x40a390 → 0x498090` | 模式字节 `01 03 00` |
+| 19 | `FunctionHistoryRecorder` | `0x517e27 → 0x3f10a0` | `0x40a4e0 → 0x49d9a0` | 历史为空，订阅 35 |
+| 20 | `GraphwarNameManager` | `0x517e63 → 0x519100` | `0x40a534 → 0x40af68` | 空表，订阅 5 和 14 |
+
+〔逐位〕`fixtures/name_manager_truth.jsonl` 通过两端第 20 槽实际对象执行 15 步。`0x519350 / 0x40b190` 接收比内容多预留 17 字节的字符串。表内副本容量等于 UTF-8 字节数，队列 60 保留入参指针与完整容量。覆盖、相同值、空名、内嵌零和最大编号逐步核对。`0x518f10 / 0x40ad58` 重播时按本次运行的散列桶序复制，先核对顺序再按编号归一化。`0x519030 / 0x40ae74` 重复移除不发消息。原版步骤直接调用方法，复原端测试由共享队列触发重播与移除。外部报文到界面的分帧观察另见 §52。
+
+```bash
+.reference/venv/bin/python tools/game_client_oracle.py --check
+.reference/venv/bin/python tools/manager_constructor_oracle.py --check
+cargo test --offline --test game_client_truth --test graphwar_name_manager
+```
+
+〔观测〕按 §42 与 `66d2649` 逐行比较，上表五个入口各有独立 FDE。四个原在 `real-missing`，历史构造原在 `na:gdext-glue`。13,263 个起点中 `implemented` 为 470 个，含 426 条 F1、42 个无项目行号入口和 2 个切段入口。S3 差 49 行，S4 差 93 行，后者包括 44 个实现代表和 47 + 2 个重复分段。19 个订阅方法名由闭包路径获得，没有另算为独立入口。

@@ -20,6 +20,8 @@
 
 〔观测〕`GraphwarGameClient::new` 已按 `0x517897..0x517ee6` 插入全部 22 个具体类型。原版 72 B 返回值的队列、处理器和容器分别在 +0、+8、+64。原版队列强计数为 24，涵盖客户端、处理器及每个管理器。`fixtures/game_client_truth.jsonl` 前 22 行按槽列出 `add`、尺寸、指针偏移、事件名、判别值与回调入口。复跑见 [验证方法 §20](06-verification.md#20-客户端构造事件队列与连接路由)。
 
+〔观测〕两端构造复核见[验证 §53](06-verification.md#53-客户端构造与名字事件的所有权)。19 个具体类型用 `subscribe_to_events_event_handler` 逐项从自身弱句柄创建回调。时钟和障碍物管理器在 `new` 中直接订阅。第 14 槽的 `0x517cfa → 0x519ba0` 有独立 Linux 入口。第 20 槽 `set_name` 将副本入表，原字符串进入队列。重播时只为每条事件克隆表内值，删除只读 14，不发布。
+
 〔观测〕复原客户端在 22 个具体类型上按原版顺序安装 69/69 条订阅。第 8 槽原版没有订阅。`client_subscriptions_follow_the_linux_construction_order` 按管理器核对注册顺序。下面 11 条已由三个管理器自身接管，见 [房间状态验证](06-verification.md#23-房间状态出手与结算)。
 
 | 槽 | 订阅 tag | 表项或状态 |
@@ -127,7 +129,7 @@
 
 1. **`GraphwarComputerPlayerManager`**。〔观测〕`0x438780 → 0x47a300`、两种搜索、Tick 收件和空种群失败分支已核。五份共享表已由工作线程依次复制。原版线程切换发生的确切时间未知。见 [06-verification.md](06-verification.md) §16–18。
 2. **`GraphwarFunctionManager` 的发布与派发**。〔观测〕已执行 Linux 七个方法及淡出、暂存刷新、历史订阅与处理器，确认 35/36/37 载荷及写表先后。原版地址、替身范围与复算命令见 [06-verification.md](06-verification.md) §10。并发收件次序仍需按具体运行核验。
-3. **`fixtures/name_to_addr.tsv` 两处旧条目待更新**：`graphwar_name_manager::new`（真值 `0x519100`）与 `function_history_recorder::new`（真值 `0x3f10a0`）在旧表中仍标歧义/未知。
+3. 〔观测〕`fixtures/name_to_addr.tsv` 的名字管理器构造已由早期人工复核定位到 `0x519100`。历史记录器构造没有可用的位置锚，在该生成表中保留原判。两端实际构造已将其定位到 `0x3f10a0 / 0x49d9a0`，登记在 `fixtures/global_triage_entries.tsv`，不计入 527。
 
 （注：原第 1 项 `FunctionHistoryRecorder` 消费点已随 [`CONFLICTS.md`](CONFLICTS.md) C-07 闭环——唯一消费端为 `GraphwarPlayScreenControl::process` `0x3dcbb0` 内的 `ViewFunctionsLabel` 逆序遍历，`GraphwarFunctionInput` 零上下键与零 `FunctionHistoryRecorder` 引用〔逐位〕。）
 

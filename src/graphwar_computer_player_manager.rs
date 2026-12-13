@@ -580,7 +580,7 @@ impl GraphwarComputerPlayerManager {
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         container: Weak<RefCell<GraphwarModuleContainer>>,
-        mut worker: Option<Worker>,
+        worker: Option<Worker>,
     ) -> Rc<RefCell<Self>> {
         let manager = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
@@ -590,35 +590,51 @@ impl GraphwarComputerPlayerManager {
                 bots: HashMap::new(),
             })
         });
-        let caller = WeakCaller::new(Rc::downgrade(&manager));
-        let tick = caller.clone();
+        manager.borrow_mut().subscribe_to_events_event_handler(handler, worker);
+        manager
+    }
+
+    fn subscribe_to_events_event_handler(
+        &mut self,
+        handler: &mut GraphwarEventHandler,
+        mut worker: Option<Worker>,
+    ) {
+        let tick = WeakCaller::new(self.self_weak.clone());
         assert!(
-            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |_| {
-                tick.clone().call_0(|manager| {
-                    manager.handle_tick();
-                });
+            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |event| {
+                tick.clone().call(
+                    |manager, _| {
+                        manager.handle_tick();
+                    },
+                    event,
+                );
             })
         );
-        let turn = caller.clone();
+        let turn = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
                 if let Some(launch) = worker.as_mut() {
-                    turn.clone()
-                        .call_0(|manager| manager.handle_turn_info_event(event, launch));
+                    turn.clone().call(
+                        |manager, event| manager.handle_turn_info_event(event, launch),
+                        event,
+                    );
                 }
             })
         );
+        let removed = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[2].0, move |event| {
-                let QueuedEvent::EntityRemoved { entity_id } = event else {
-                    panic!()
-                };
-                caller.clone().call_0(|manager| {
-                    manager.handle_entity_removed_event(*entity_id);
-                });
+                removed.clone().call(
+                    |manager, event| {
+                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+                            panic!("expected EntityRemoved");
+                        };
+                        manager.handle_entity_removed_event(entity_id);
+                    },
+                    event,
+                );
             })
         );
-        manager
     }
 
     /// `0x478fc0`。`0x4790fe` 对 thread_rng 的一个 u64 取模。

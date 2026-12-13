@@ -561,7 +561,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3f06b0	function_button_manager.rs::FunctionButtonManager::new::{{closure}}	0x790	0x784	src/function_button_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f0e40	function_history_recorder.rs::FunctionHistoryRecorder::handle_function_fire_event	0x240	0x236	src/function_history_recorder.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f1080		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3f10a0		0x140	0x13c	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（function_info_eventtick_eventinternal error: entered unr）⇒ gdext 侧产物
+0x3f10a0	function_history_recorder.rs::FunctionHistoryRecorder::new	0x140	0x13c	src/function_history_recorder.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x3f10a0..0x3f11dc，Android 0x49d9a0 FunctionHistoryRecorder::new，计于 0x3f10a0，执行见 tools/manager_constructor_oracle.py
 0x3f11e0	graphwar_obstacle_manager.rs::GraphwarObstacleData::draw_circle	0x3d0	0x3c8	src/graphwar_obstacle_manager.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f15b0	graphwar_obstacle_manager.rs::GraphwarObstacleManager::is_obstacle	0x1f0	0x1ec	src/graphwar_obstacle_manager.rs	hard	implemented	F1	L1-location	9	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f17a0	graphwar_obstacle_manager.rs::GraphwarObstacleManager::add_obstacle	0x200	0x1f4	src/graphwar_obstacle_manager.rs	hard	implemented	F1	L1-location	5	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2825,7 +2825,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x518530	graphwar_mode_manager::GraphwarModeManager::set_time_mode	0x70	0x62	src/graphwar_mode_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5185a0	graphwar_mode_manager.rs::GraphwarModeManager::send_all_info_events	0x100	0xfd	src/graphwar_mode_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5186a0		0x20	0x1d	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5186c0		0x130	0x12e	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5186c0	graphwar_mode_manager.rs::GraphwarModeManager::new	0x130	0x12e	src/graphwar_mode_manager.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x5186c0..0x5187ee，Android 0x498090 GraphwarModeManager::new，计于 0x5186c0，执行见 tools/manager_constructor_oracle.py
 0x5187f0		0x220	0x217	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x518a10		0x90	0x83	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x518aa0		0x230	0x22f	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
@@ -2834,17 +2834,17 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x519030	graphwar_name_manager.rs::GraphwarNameManager::handle_entity_removed_event	0x90	0x8d	src/graphwar_name_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5190c0		0x20	0x1d	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x5190e0		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x519100		0x250	0x242	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x519100	graphwar_name_manager.rs::GraphwarNameManager::new	0x250	0x242	src/graphwar_name_manager.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x519100..0x519342，Android 0x40af68 GraphwarNameManager::new，计于 0x519100，执行见 tools/manager_constructor_oracle.py
 0x519350	graphwar_name_manager.rs::GraphwarNameManager::set_name	0x100	0xf5	src/graphwar_name_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x519450		0xe0	0xd9	—	—	na:std-mono	std:	L1-location	3	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x519530		0x100	0xf5	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x519630	graphwar_tick_handler.rs::GraphwarTickHandler::handle_connected_to_server_event	0x60	0x59	src/graphwar_tick_handler.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x519690		0x190	0x181	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x519690	graphwar_tick_handler.rs::GraphwarTickHandler::new	0x190	0x181	src/graphwar_tick_handler.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x519690..0x519811，Android 0x40b528 GraphwarTickHandler::new，计于 0x519690，执行见 tools/manager_constructor_oracle.py
 0x519820		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x519840	graphwar_tick_handler::GraphwarTickHandler::tick	0x110	0x10b	src/graphwar_tick_handler.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x519950		0x230	0x22f	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x519b80		0x20	0x1d	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x519ba0		0x1e0	0x1de	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x519ba0	graphwar_effect_manager.rs::GraphwarEffectManager::new	0x1e0	0x1de	src/graphwar_effect_manager.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x519ba0..0x519d7e，Android 0x40bc0c GraphwarEffectManager::new，计于 0x519ba0，执行见 tools/manager_constructor_oracle.py
 0x519d80	graphwar_effect_manager.rs::GraphwarEffectManager::tick	0x1c0	0x1ba	src/graphwar_effect_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x519f40	graphwar_local_player_manager.rs::GraphwarLocalPlayerManager::handle_player_info	0x630	0x62c	src/graphwar_local_player_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x51a570	graphwar_local_player_manager.rs::GraphwarLocalPlayerManager::handle_connected_to_server	0xa0	0x97	src/graphwar_local_player_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）

@@ -353,13 +353,21 @@ impl GraphwarPlanePosManager {
         queue: Rc<RefCell<GraphwarEventQueue>>,
     ) -> Rc<RefCell<Self>> {
         let manager = Self::with_queue(queue);
-        let replay = crate::weak_caller::WeakCaller::new(Rc::downgrade(&manager));
-        let removed = replay.clone();
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+    }
+
+    fn subscribe_to_events_event_handler(
+        &mut self,
+        handler: &mut crate::graphwar_event_handler::GraphwarEventHandler,
+    ) {
+        let replay = crate::weak_caller::WeakCaller::new(self.self_weak.clone());
         assert!(handler.subscribe_to_payload(SUBSCRIBED[0], move |_| {
             replay.clone().call_0(|m| {
                 m.send_all_info_events();
             });
         }));
+        let removed = crate::weak_caller::WeakCaller::new(self.self_weak.clone());
         assert!(handler.subscribe_to_payload(SUBSCRIBED[1], move |event| {
             removed.clone().call(
                 |m, event| {
@@ -372,7 +380,6 @@ impl GraphwarPlanePosManager {
                 event,
             );
         }));
-        manager
     }
 
     pub const SIZE: usize = MANAGER_SIZE;

@@ -14,11 +14,15 @@
 //!
 //! | 函数 | arm64 vaddr / 字节 | x86 vaddr / 字节 | 职责 | 等级 |
 //! |---|---|---|---|---|
-//! | `new` | `0x40bc0c` / 456 | 无独立函数（内联进宿主） | 建表 + 订阅 `tick_event` | 观测 |
+//! | `new` | `0x40bc0c` / 456 | `0x519ba0` / 478（`0x517cfa` 调用） | 建表 + 订阅 `tick_event` | 观测 |
 //! | `add_effect` | `0x40bb20` / 192 | **无独立函数**：内联进 `0x472470` / `0x476a20`（`:87:26`） | 登记一条特效 + 广播 `EffectInfo` | 观测 |
-//! | `tick` | `0x40bdd4` / 424 | `0x519d80` / 448（`:103:105`、`:104:41`） | 扫表、删掉超期的记录 | 逐位 |
-//! | `subscribe` 闭包 | `0x40bbe0` / 44 | — | `WeakCaller::call_0` → [`GraphwarEffectManager::tick`] | 观测 |
+//! | `tick` | `0x40bdd4` / 424 | `0x519d80` / 442（`:103:105`、`:104:41`） | 扫表、删掉超期的记录 | 逐位 |
+//! | `subscribe` 闭包 | `0x40bbe0` / 44 | `0x519b80` / 29 | `WeakCaller::call_0` → [`GraphwarEffectManager::tick`] | 观测 |
 //! | `EffectType::deserialize` | `0x40b834` / 748 | 无锚 | serde 变体名 → 判别值 | 逐位 |
+//!
+//! 〔观测〕`tools/manager_constructor_oracle.py` 执行两端客户端构造。第 14 槽
+//! `0x519ba0` / `0x40bc0c` 返回的 Rc 分别传给 `0x469630` / `0x49f0b8`。
+//! 原版 Linux 回调 `0x519b80 → 0x3d2fb0 → 0x519d80` 不转交事件。
 //!
 //! `add_effect` 与 `tick` 的归属靠**同一枚 `panic::Location`** 定死：
 //! arm64 `0x40bb20` 引用 `graphwar_effect_manager.rs:87:26`，x86 侧同一枚
@@ -240,11 +244,15 @@ impl GraphwarEffectManager {
                 effects: Default::default(),
             })
         });
-        let tick = WeakCaller::new(Rc::downgrade(&manager));
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+    }
+
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
+        let tick = WeakCaller::new(self.self_weak.clone());
         assert!(handler.subscribe_to_payload(Self::SUBSCRIPTION, move |_| {
             tick.clone().call_0(Self::tick);
         }));
-        manager
     }
 
     pub const SUBSCRIPTION: &'static str = "tick_event";

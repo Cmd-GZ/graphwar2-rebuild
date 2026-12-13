@@ -448,8 +448,12 @@ impl GraphwarColorManager {
             used: Default::default(),
             pools: Self::init_team_colors(),
         }));
-        let replay = WeakCaller::new(Rc::downgrade(&manager));
-        let removed = replay.clone();
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+    }
+
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
+        let replay = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
                 replay.clone().call_0(|m| {
@@ -457,6 +461,7 @@ impl GraphwarColorManager {
                 });
             })
         );
+        let removed = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
                 removed.clone().call(
@@ -470,7 +475,6 @@ impl GraphwarColorManager {
                 );
             })
         );
-        manager
     }
 
     /// `init_team_colors`：两份固定字面量，键 `0`/`1`。

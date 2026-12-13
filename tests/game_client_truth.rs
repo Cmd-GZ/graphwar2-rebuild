@@ -43,34 +43,96 @@ fn constructor_slots_match_the_original_add_monomorphizations() {
         index += 1;
     }
     assert_eq!(index, modules.len());
-    macro_rules! has {
-        ($($module:ident::$ty:ident),*) => {$(
-            assert!(modules.contains::<gw2_rebuild::$module::$ty>(), stringify!($ty));
-        )*};
+    let observed: Vec<Value> = include_str!("../fixtures/manager_constructor_truth.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let mut slots = observed.iter();
+    macro_rules! check_slots {
+        ($($ty:ty),*) => {$({
+            let value = modules.get_module::<$ty>().unwrap();
+            let slot = slots.next().unwrap();
+            let entry = MODULES.iter().find(|m| m.name == slot["name"]).unwrap();
+            let subs = slot["subscriptions"].as_array().unwrap().len();
+            assert_eq!(size_of::<$ty>(), entry.size as usize, "{}", entry.name);
+            assert_eq!(slot["arm64"]["add"][1], entry.arm64.add);
+            assert_eq!(slot["linux"]["add"][1], entry.x86.add);
+            assert_eq!(Rc::strong_count(&value), 2, "{}", entry.name);
+            // Rust's public weak_count omits the implicit weak ref in the allocation.
+            assert_eq!(Rc::weak_count(&value), 1 + subs, "{}", entry.name);
+            assert!(value.try_borrow_mut().is_ok());
+        })*};
     }
-    has!(
-        graphwar_tick_handler::GraphwarTickHandler,
-        graphwar_local_player_manager::GraphwarLocalPlayerManager,
-        graphwar_player_manager::GraphwarPlayerManager,
-        graphwar_soldier_manager::SoldierTable,
-        graphwar_plane_pos_manager::GraphwarPlanePosManager,
-        game::GraphwarGameStateManager,
-        graphwar_function_manager::GraphwarFunctionManager,
-        graphwar_target_manager::GraphwarTargetManager,
-        graphwar_team_manager::GraphwarTeamManager,
-        graphwar_life_manager::GraphwarLifeManager,
-        graphwar_obstacle_manager::GraphwarObstacleManager,
-        graphwar_turn_manager::GraphwarTurnManager,
-        graphwar_effect_manager::GraphwarEffectManager,
-        graphwar_mode_manager::GraphwarModeManager,
-        graphwar_graphics_manager::GraphwarGraphicsManager,
-        graphwar_entity_effect_manager::GraphwarEntityEffectManager,
-        graphwar_computer_player_manager::GraphwarComputerPlayerManager,
-        function_history_recorder::FunctionHistoryRecorder,
-        graphwar_name_manager::GraphwarNameManager,
-        graphwar_color_manager::GraphwarColorManager,
-        graphwar_rank_manager::GraphwarRankManager
+    check_slots!(
+        gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler,
+        GraphwarClientConnectionHandler<TcpStream>,
+        gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager,
+        gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager,
+        gw2_rebuild::graphwar_soldier_manager::SoldierTable,
+        gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager,
+        gw2_rebuild::game::GraphwarGameStateManager,
+        gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager,
+        gw2_rebuild::graphwar_target_manager::GraphwarTargetManager,
+        gw2_rebuild::graphwar_team_manager::GraphwarTeamManager,
+        gw2_rebuild::graphwar_life_manager::GraphwarLifeManager,
+        gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager,
+        gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager,
+        gw2_rebuild::graphwar_effect_manager::GraphwarEffectManager,
+        gw2_rebuild::graphwar_mode_manager::GraphwarModeManager,
+        gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager,
+        gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager,
+        gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager,
+        gw2_rebuild::function_history_recorder::FunctionHistoryRecorder,
+        gw2_rebuild::graphwar_name_manager::GraphwarNameManager,
+        gw2_rebuild::graphwar_color_manager::GraphwarColorManager,
+        gw2_rebuild::graphwar_rank_manager::GraphwarRankManager
     );
+    assert!(slots.next().is_none());
+    assert_eq!(Rc::strong_count(&c.event_queue), 24);
+    assert_eq!(Rc::weak_count(&c.modules), 19);
+    let expected: Vec<_> = observed
+        .iter()
+        .flat_map(|row| row["subscriptions"].as_array().unwrap())
+        .map(|sub| sub[1].as_str().unwrap())
+        .collect();
+    let mut by_id = Vec::new();
+    for (name, count) in c.event_handler.subscribers() {
+        let ids = c.event_handler.subscriber_ids(name);
+        assert_eq!(ids.len(), count);
+        by_id.extend(ids.into_iter().map(|id| (id, name)));
+    }
+    by_id.sort_unstable();
+    assert_eq!(by_id.iter().map(|x| x.1).collect::<Vec<_>>(), expected);
+
+    let modes = modules
+        .get_module::<gw2_rebuild::graphwar_mode_manager::GraphwarModeManager>()
+        .unwrap();
+    let m = modes.borrow();
+    assert_eq!(
+        json!([m.time_mode as u8, m.axis_mode as u8, m.function_mode as u8]),
+        observed[14]["initial"]["modes"]
+    );
+    let history = modules
+        .get_module::<gw2_rebuild::function_history_recorder::FunctionHistoryRecorder>()
+        .unwrap();
+    assert_eq!(
+        observed[18]["initial"]["entries"][2],
+        history.borrow().entries().len()
+    );
+    let effects = modules
+        .get_module::<gw2_rebuild::graphwar_effect_manager::GraphwarEffectManager>()
+        .unwrap();
+    assert_eq!(observed[13]["initial"]["length"], effects.borrow().len());
+    let names = modules
+        .get_module::<gw2_rebuild::graphwar_name_manager::GraphwarNameManager>()
+        .unwrap();
+    assert_eq!(observed[19]["initial"]["length"], names.borrow().len());
+    let tick = modules.get_module::<GraphwarTickHandler>().unwrap();
+    let tick = tick.borrow();
+    assert_eq!(observed[0]["initial"]["tick"], tick.current_tick);
+    assert_eq!(observed[0]["initial"]["elapsed"], json!(tick.accum()));
+    assert!(!tick.is_paused());
+
     let conn = modules
         .get_module::<GraphwarClientConnectionHandler<TcpStream>>()
         .unwrap();

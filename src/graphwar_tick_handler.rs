@@ -22,6 +22,7 @@ use crate::events::Event;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::weak_caller::WeakCaller;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 
 /// 一秒多少个 tick（实测）。
@@ -363,12 +364,11 @@ impl GraphwarTickHandler {
         queue: Rc<RefCell<GraphwarEventQueue>>,
     ) -> Rc<RefCell<Self>> {
         let tick = Rc::new_cyclic(|weak| RefCell::new(Self::with_queue(weak.clone(), queue)));
-        let weak = tick.borrow().weak_self.clone();
-        handler.subscribe_to_payload(SUBSCRIPTION, move |_| {
-            if let Some(tick) = weak.upgrade() {
-                tick.borrow_mut().handle_connected_to_server_event();
-            }
-        });
+        // 0x519820 → 0x3d13b0 转交事件，0x519630 只发送 TickRequest。
+        let connected = WeakCaller::new(tick.borrow().weak_self.clone());
+        assert!(handler.subscribe_to_payload(SUBSCRIPTION, move |event| {
+            connected.clone().call(|tick, _| tick.handle_connected_to_server_event(), event);
+        }));
         tick
     }
 

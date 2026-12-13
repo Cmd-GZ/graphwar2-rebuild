@@ -163,13 +163,18 @@ impl GraphwarTargetManager {
                 targets: Default::default(),
             })
         });
-        let replay = WeakCaller::new(Rc::downgrade(&manager));
-        let removed = replay.clone();
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+    }
+
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
+        let replay = WeakCaller::new(self.self_weak.clone());
         assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0], move |_| {
             replay.clone().call_0(|m| {
                 m.send_all_info_events();
             });
         }));
+        let removed = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[1], move |event| {
                 removed.clone().call(
@@ -184,7 +189,6 @@ impl GraphwarTargetManager {
                 );
             })
         );
-        manager
     }
 
     /// 登记一个靶子（原版 `add_target`，arm64 内联；x86 内联副本在 `0x46f310`，

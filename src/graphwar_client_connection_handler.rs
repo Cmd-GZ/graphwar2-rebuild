@@ -649,13 +649,13 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
             })
         });
         handler
-            .borrow()
+            .borrow_mut()
             .subscribe_to_events_event_handler(event_handler, observe);
         handler
     }
 
     fn subscribe_to_events_event_handler(
-        &self,
+        &mut self,
         handler: &mut GraphwarEventHandler,
         observe: impl Fn(&GraphwarEvent) + Clone + 'static,
     ) {

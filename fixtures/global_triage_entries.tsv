@@ -5,6 +5,7 @@ linux	end	android	module	owner	method	hard	probe
 0x3c5c50	0x3c5f68	0x3b79a8	graphwar_shot_calculator	GraphwarShotCalculator	calculate_corrected_function	—	tools/sampler_oracle.py
 0x3c5f70	0x3c62a7	0x3b7c70	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function_offset_str	—	tools/sampler_oracle.py
 0x3e5a80	0x3e5dad	0x3ea0cc	server_broker_request_connection	ServerBrokerRequestConnectionClient	process	—	tools/broker_events_oracle.py
+0x3f10a0	0x3f11dc	0x49d9a0	function_history_recorder	FunctionHistoryRecorder	new	—	tools/manager_constructor_oracle.py
 0x44f1f0	0x44f2a4	0x48297c	graphwar_game_server	GraphwarGameServer	setup_level	—	tools/server_lifetime_oracle.py
 0x44f2b0	0x44f558	0x482a5c	graphwar_game_server	GraphwarGameServer	get_server_port	—	tools/server_lifetime_oracle.py
 0x44f560	0x44f750	0x482cc4	graphwar_game_server	GraphwarGameServer	new	—	tools/server_lifetime_oracle.py
@@ -43,3 +44,7 @@ linux	end	android	module	owner	method	hard	probe
 0x515140	0x5151b0	0x40745c	graphwar_backend	GraphwarBackend	get_next_clip_checkpoint	—	tools/replay_player_oracle.py
 0x5151b0	0x515319	0x4074f8	graphwar_backend	GraphwarBackend	stop_server_broker_handler	—	tools/broker_lifetime_oracle.py
 0x515500	0x515585	0x4077bc	graphwar_backend	GraphwarBackend	start_server_broker_handler	—	tools/broker_lifetime_oracle.py
+0x5186c0	0x5187ee	0x498090	graphwar_mode_manager	GraphwarModeManager	new	—	tools/manager_constructor_oracle.py
+0x519100	0x519342	0x40af68	graphwar_name_manager	GraphwarNameManager	new	—	tools/manager_constructor_oracle.py
+0x519690	0x519811	0x40b528	graphwar_tick_handler	GraphwarTickHandler	new	—	tools/manager_constructor_oracle.py
+0x519ba0	0x519d7e	0x40bc0c	graphwar_effect_manager	GraphwarEffectManager	new	—	tools/manager_constructor_oracle.py

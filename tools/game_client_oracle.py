@@ -70,7 +70,38 @@ class ClientRuntime(LinuxOracle):
         self.subscriptions.append((len(self.registry), name, uc.reg_read(R8)))
 
 
-class Client(ClientRuntime):
+class ModuleLayout:
+    def layout(self):
+        # Verify against the stored Weak and vtable in both levels of HashMap.
+        slots = sorted((self.u32(row), self.rq(entry), self.rq(self.rq(row + 8)), self.rq(row + 16))
+                       for entry in self.buckets(self.handler + 8, 56)
+                       for row in self.buckets(entry + 8, 24))
+        assert len(slots) == len(self.subscriptions)
+        all_subs = [[] for _ in self.registry]
+        for i, (seq, tag, rc, vtable) in enumerate(slots):
+            owner, name, seen = self.subscriptions[i]
+            assert seq == i + 1 and seen == vtable and rc == self.registry[owner][3]
+            all_subs[owner].append([tag, name, self.rq(vtable + 32)])
+        vtables = {self.rq(slot + 16): self.rq(slot + 24)
+                   for slot in self.buckets(self.modules + ALLOCATION, 32)}
+        assert len(vtables) == len(self.registry)
+        for (site, add, c, rc), subs in zip(self.registry, all_subs, strict=True):
+            name, size, get = self.types[add]
+            assert self.rq(vtables[rc] + 8) == size + 8  # RefCell<T>
+            assert c == self.modules + ALLOCATION and self.rq(rc) == 1
+            assert (self.rq(rc + 8), self.rq(rc + 16)) == (2 + len(subs), 0)
+            if get:
+                assert self.invoke(get, c) == rc and self.rq(rc) == 2
+                self.wq(rc, 1)  # drop the returned clone
+            pointers = [self.rq(rc + ALLOCATION + i) for i in range(0, size, 8)]
+            assert pointers.count(rc) == pointers.count(self.queue) == 1
+            assert pointers.count(self.modules) <= 1
+            offsets = [8 * pointers.index(ptr) if ptr in pointers else None
+                       for ptr in (rc, self.queue, self.modules)]
+            yield dict(op='add', name=name, site=site, add=add, size=size, offsets=offsets, subs=subs)
+
+
+class Client(ClientRuntime, ModuleLayout):
     def __init__(self, seed, level, with_profile, trace_queue=True):
         super().__init__(seed, level, with_profile)
         self.client = self.alloc(72)
@@ -96,31 +127,6 @@ class Client(ClientRuntime):
             self.trace(0x3d3530, self.publish)
         for fn in (0x518240, 0x519840, 0x519450, 0x3d3630):
             self.trace(fn, self.callsite)
-
-    def layout(self):
-        # Verify against the stored Weak and vtable in both levels of HashMap.
-        slots = sorted((self.u32(row), self.rq(entry), self.rq(self.rq(row + 8)), self.rq(row + 16))
-                       for entry in self.buckets(self.handler + 8, 56)
-                       for row in self.buckets(entry + 8, 24))
-        assert len(slots) == len(self.subscriptions)
-        all_subs = [[] for _ in self.registry]
-        for i, (seq, tag, rc, vtable) in enumerate(slots):
-            owner, name, seen = self.subscriptions[i]
-            assert seq == i + 1 and seen == vtable and rc == self.registry[owner][3]
-            all_subs[owner].append([tag, name, self.rq(vtable + 32)])
-        for (site, add, c, rc), subs in zip(self.registry, all_subs, strict=True):
-            name, size, get = self.types[add]
-            assert c == self.modules + ALLOCATION and self.rq(rc) == 1
-            assert (self.rq(rc + 8), self.rq(rc + 16)) == (2 + len(subs), 0)
-            if get:
-                assert self.invoke(get, c) == rc and self.rq(rc) == 2
-                self.wq(rc, 1)  # drop the returned clone
-            pointers = [self.rq(rc + ALLOCATION + i) for i in range(0, size, 8)]
-            assert pointers.count(rc) == pointers.count(self.queue) == 1
-            assert pointers.count(self.modules) <= 1
-            offsets = [8 * pointers.index(ptr) if ptr in pointers else None
-                       for ptr in (rc, self.queue, self.modules)]
-            yield dict(op='add', name=name, site=site, add=add, size=size, offsets=offsets, subs=subs)
 
     def callsite(self, uc, pc):
         if pc == 0x518240:

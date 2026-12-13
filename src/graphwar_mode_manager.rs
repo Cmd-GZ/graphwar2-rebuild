@@ -324,7 +324,12 @@ impl GraphwarModeManager {
                 function_mode: FunctionMode::NormalFunction,
             })
         });
-        let caller = WeakCaller::new(Rc::downgrade(&manager));
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+    }
+
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
+        let caller = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0], move |_| {
                 caller.clone().call_0(|manager| {
@@ -332,7 +337,6 @@ impl GraphwarModeManager {
                 });
             })
         );
-        manager
     }
 
     /// 独立测试用的模式快照，与实机的共享队列隔离。

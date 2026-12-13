@@ -189,7 +189,7 @@ fn layers_hide_at_death_and_reappear_at_revival_like_linux_process() {
     // The ELF's four child getters are supplied handles. Match that boundary
     // using the recording host with 128px textures and 60x18 text bounds.
     for id in [107, 111] {
-        names.set_name(id - 100, "E");
+        names.set_name(id - 100, "E".into());
         gfx.set_skin_graphics(id, "yellow");
         gfx.set_face_graphics(id, "regular_eyes");
         gfx.set_hat_graphics(id, "soldier_helmet");

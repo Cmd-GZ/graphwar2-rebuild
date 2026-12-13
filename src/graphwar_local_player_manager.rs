@@ -429,6 +429,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::weak_caller::WeakCaller;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
@@ -528,29 +529,73 @@ impl GraphwarLocalPlayerManager {
             modules,
             config,
         }));
-        let weak = local.borrow().weak_self.clone();
-        handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |event| {
-            if let (Some(local), QueuedEvent::ConnectedToServer { connection_id }) = (weak.upgrade(), event) {
-                local.borrow_mut().handle_connected_to_server(*connection_id);
-            }
-        });
-        let weak = local.borrow().weak_self.clone();
-        handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
-            if let (Some(local), QueuedEvent::PlayerInfo { player_id, connection_id }) = (weak.upgrade(), event) {
-                let mut local = local.borrow_mut();
-                local.player_info(*player_id, *connection_id, &current_level, |id, modules| {
-                    GraphwarModuleContainer::get_module_wk::<ComputerPlayers>(modules)
-                        .unwrap().borrow().is_computer_player(id)
-                });
-            }
-        });
-        let weak = local.borrow().weak_self.clone();
-        handler.subscribe_to_payload(SUBSCRIPTIONS[2].name, move |event| {
-            if let (Some(local), QueuedEvent::EntityRemoved { entity_id }) = (weak.upgrade(), event) {
-                local.borrow_mut().handle_entity_removed_event(*entity_id);
-            }
-        });
         local
+            .borrow_mut()
+            .subscribe_to_events_event_handler(handler, current_level);
+        local
+    }
+
+    fn subscribe_to_events_event_handler(
+        &mut self,
+        handler: &mut GraphwarEventHandler,
+        current_level: impl Fn() -> Option<u32> + 'static,
+    ) {
+        let connected = WeakCaller::new(self.weak_self.clone());
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |event| {
+                connected.clone().call(
+                    |local, event| {
+                        let &QueuedEvent::ConnectedToServer { connection_id } = event else {
+                            panic!("expected ConnectedToServer");
+                        };
+                        local.handle_connected_to_server(connection_id);
+                    },
+                    event,
+                );
+            })
+        );
+        let player = WeakCaller::new(self.weak_self.clone());
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+                player.clone().call(
+                    |local, event| {
+                        let &QueuedEvent::PlayerInfo {
+                            player_id,
+                            connection_id,
+                        } = event
+                        else {
+                            panic!("expected PlayerInfo");
+                        };
+                        local.player_info(
+                            player_id,
+                            connection_id,
+                            &current_level,
+                            |id, modules| {
+                                GraphwarModuleContainer::get_module_wk::<ComputerPlayers>(modules)
+                                    .unwrap()
+                                    .borrow()
+                                    .is_computer_player(id)
+                            },
+                        );
+                    },
+                    event,
+                );
+            })
+        );
+        let removed = WeakCaller::new(self.weak_self.clone());
+        assert!(
+            handler.subscribe_to_payload(SUBSCRIPTIONS[2].name, move |event| {
+                removed.clone().call(
+                    |local, event| {
+                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+                            panic!("expected EntityRemoved");
+                        };
+                        local.handle_entity_removed_event(entity_id);
+                    },
+                    event,
+                );
+            })
+        );
     }
 
     pub fn local_profile(&self) -> LocalPlayerProfile {

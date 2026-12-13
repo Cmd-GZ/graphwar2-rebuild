@@ -257,15 +257,24 @@ impl GraphwarTeamManager {
                 data: Arc::default(),
             })
         });
-        let removed = WeakCaller::new(Rc::downgrade(&manager));
-        let replay = removed.clone();
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+    }
+
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
+        let replay = WeakCaller::new(self.self_weak.clone());
         assert!(
-            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |_| {
-                replay.clone().call_0(|manager| {
-                    manager.send_all_info_events();
-                });
+            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |event| {
+                // 0x3c1fa0 仍转交事件，0x3c1cf0 重播整张表。
+                replay.clone().call(
+                    |manager, _| {
+                        manager.send_all_info_events();
+                    },
+                    event,
+                );
             })
         );
+        let removed = WeakCaller::new(self.self_weak.clone());
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
                 removed
@@ -273,7 +282,6 @@ impl GraphwarTeamManager {
                     .call(Self::handle_entity_removed_event, event);
             })
         );
-        manager
     }
 
     fn emit_team(&self, entity_id: u32, team: GraphwarTeam) {
