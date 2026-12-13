@@ -1,0 +1,16 @@
+# 已有直接执行证据的函数入口。规则见 global_triage_entry_plan.txt。Linux 地址按 ELF vaddr，end 为开区间上界。
+# hard 为此 FDE 内应有的 527 地址，— 表示没有。原版名与 Android 地址在 denom_outside.tsv 交叉核对。
+linux	end	android	module	owner	method	hard	probe
+0x3c2530	0x3c2bb9	0x3b5374	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function	—	tools/sampler_oracle.py
+0x3c5c50	0x3c5f68	0x3b79a8	graphwar_shot_calculator	GraphwarShotCalculator	calculate_corrected_function	—	tools/sampler_oracle.py
+0x3c5f70	0x3c62a7	0x3b7c70	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function_offset_str	—	tools/sampler_oracle.py
+0x47fd60	0x47ffa9	0x3c0da0	function_token	FunctionToken	new	—	tools/math_function_oracle.py
+0x4eb450	0x4eb82b	0x444d2c	effect_drawer	EffectDrawer	step_effect	—	tools/effect_drawer_oracle.py
+0x4eb830	0x4eb920	0x44510c	math_function	MathFunction	remove_offset	0x4eb86a	tests/support/windows_function.rs
+0x4eb920	0x4eb9cb	0x44520c	math_function	MathFunction	evaluate_token	0x4eb94b	tools/function_token_oracle.py
+0x4eb9d0	0x4ebbe0	0x4452d4	math_function	MathFunction	evaluate_recursive	0x4ebb68	tools/function_token_oracle.py
+0x4ebbe0	0x4ec154	0x44552c	math_function	MathFunction	simplify_recursive	0x4ebbe0	tools/simplify_truth.py
+0x4ec160	0x4ed66e	0x445a38	math_function	MathFunction	to_string_recursive	0x4eccb3	tools/function_token_oracle.py
+0x4ee0e0	0x4ee393	0x447390	math_function	FunctionRandomizer	adjust_tokens	—	tools/ai_gen_parity.py
+0x4ee3a0	0x4ee712	0x4475fc	math_function	FunctionRandomizer	mutate_function	—	tools/ai_gen_parity.py
+0x4ef020	0x4ef390	0x448160	math_function	FunctionRandomizer	create_random_region	—	tools/ai_gen_parity.py
