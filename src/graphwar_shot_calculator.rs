@@ -1,11 +1,11 @@
-//! 开火结算里"让曲线穿过士兵"的那一步。
-//!
-//! 对应二进制：修正常数 `@0x3c5f70`，改写函数串 `@0x3c5c50`。
-//! 见 `docs/05-shot-pipeline.md`。
+//! 函数修正、曲线采样与多条路径的结算。
+//! Linux 0x3c2530、0x3c2bc0、0x3c5c50、0x3c5f70。见 docs/04 和 docs/05。
 
-use crate::math_function::{eval, parse};
-use crate::graphwar_path_calculator::{calculate, Mode};
-use crate::{Function, Token, STEP_DEFAULT};
+use crate::graphwar_mode_manager::FunctionMode;
+use crate::math_function::{eval, parse, MathFunction};
+use crate::{
+    Function, Token, STEP_DEFAULT, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN,
+};
 
 /// 开火结算的"停止点 + 致死"那一半（原版同一个文件，我方按主题拆出）。
 pub mod settle;
@@ -18,15 +18,12 @@ pub fn correction(tokens: &[Token], x0: f64, y0: f64, flip: bool) -> f64 {
 /// 右下角那行字：`" + 0.591"` / `" - 1.000"` / `" + NaN"`（3 位小数）。
 pub fn correction_text(tokens: &[Token], x0: f64, y0: f64, flip: bool) -> String {
     let c = correction(tokens, x0, y0, flip);
-    if c.is_nan() {
-        // 原程序按 `c < 0.0` 分支，NaN 走 '+' 那一侧
-        return " + NaN".to_string();
-    }
-    if c >= 0.0 {
-        format!(" + {:.3}", c)
-    } else {
-        format!(" - {:.3}", -c)
-    }
+    // 0x3c6043 的无序比较和 -0.0 均走加号。先格式化数字，再扩充 3 字节前缀。
+    let (prefix, value) = if c < 0.0 { (" - ", -c) } else { (" + ", c) };
+    let digits = format!("{value:.3}");
+    let mut out = prefix.to_owned();
+    out.push_str(&digits);
+    out
 }
 
 /// 把 `f(x)+c` 表示成前缀 token 列表。
@@ -43,31 +40,37 @@ pub fn shot_points(
     y0: f64,
     step: f64,
     flip: bool,
-    mode: Mode,
+    mode: FunctionMode,
     apply_correction: bool,
 ) -> Vec<(f64, f64)> {
     let mut toks = parse(text);
-    if toks.is_empty() {
-        // 空函数文本（在线回放里真的出现过：`function == ""`）在 **Normal** 局没有弹道可言，
-        // 保持早退。但 `Mode::Ode` 局里"导数恒 0"是合法语义（水平直线），空 token 树交给
-        // `calculate` 就是这条直线 —— 2026-11-08 任务 29 的普查里 4 批（`1782764906` #0/#1/#5、
-        // `1783342151` #2）正是这样，早退会让整条弹道消失（`end_x = 0.0`）。
-        // 闸门写成 `mode != Mode::Ode` ⇒ Normal 的早退逐字保留（实测 Normal 355/331 一条不动）。
-        // 档位：**推断** —— "空 = 导数 0"是从这 4 批的改善反推的，不是从二进制读出来的。
-        if mode != Mode::Ode {
-            return Vec::new();
-        }
-    }
-    if apply_correction && mode == Mode::Normal {
+    // 0x3c2530 对空 token 也采样。实战普通模式先在 0x470eb0 中写入
+    // 带偏移量的文本，微分方程模式将空输入当作零导数。见 room_cycle_truth。
+    if apply_correction && mode == FunctionMode::NormalFunction {
         let c = correction(&toks, x0, y0, flip);
         toks = shifted_tokens(&toks, c);
     }
-    calculate(&toks, x0, y0, step, flip, mode)
+    GraphwarShotCalculator::calculate_function(
+        &MathFunction::from_tokens(toks),
+        flip,
+        mode,
+        x0,
+        y0,
+        step,
+    )
 }
 
 /// 便捷封装：服务端步长 + 普通模式。
 pub fn shot_default(text: &str, x0: f64, y0: f64) -> Vec<(f64, f64)> {
-    shot_points(text, x0, y0, STEP_DEFAULT, false, Mode::Normal, true)
+    shot_points(
+        text,
+        x0,
+        y0,
+        STEP_DEFAULT,
+        false,
+        FunctionMode::NormalFunction,
+        true,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -76,14 +79,8 @@ pub fn shot_default(text: &str, x0: f64, y0: f64) -> Vec<(f64, f64)> {
 //
 // 组成：掩膜（创建 + 光栅化障碍）→ 点序列（采点）→ 逐点查掩膜。
 //
-// 三块积木各自都已与真二进制对拍：
-//   * 采点      `src/graphwar_path_calculator.rs`     （331 条真值夹具）
-//   * 光栅化    `src/plane.rs`    （逐字节一致）
-//   * 点测试    `src/plane.rs`    （300 随机点一致）
-//
-// **但"拼装方式"本身没有在二进制里找到对应的函数**（真正的开火循环还没定位），
-// 所以这里只是把已验证的积木按最自然的顺序组合，并把它当作**可验证的原语**，
-// 而不是"游戏就这么做的"结论。
+// 以下 simulate 是离线单发辅助入口。原版多发结算 0x3c2bc0 的同名实现
+// 在本文件下方的 calculate_shot_results，逐点交错、位置扫描和延迟执行见 docs/05。
 
 use crate::plane::{empty_mask, is_occupied, rasterize, CANVAS_H, CANVAS_W};
 
@@ -114,7 +111,7 @@ pub fn simulate(
     y0: f64,
     step: f64,
     flip: bool,
-    mode: Mode,
+    mode: FunctionMode,
     obstacles: &[Obstacle],
 ) -> ShotOutcome {
     let mut mask = empty_mask();
@@ -150,12 +147,12 @@ mod tests {
     /// 末点 = `(4038ff851eb85168, 40069903c94a8282)`；整条点数组 FNV 另记在夹具表里。
     #[test]
     fn no_obstacles_means_no_hit() {
-        let r = simulate("sin(x)", 5.0, 2.0, 0.01, false, Mode::Normal, &[]);
+        let r = simulate("sin(x)", 5.0, 2.0, 0.01, false, FunctionMode::NormalFunction, &[]);
         assert_eq!(r.hit_index, None);
         // ★ 改前只有 `point_count > 100`（近乎恒真）；现在钉真二进制的点数
         assert_eq!(r.point_count, 2471, "点数与真采样器 0x3c2530 不一致");
         // 点值也钉住（真采样器逐位输出）
-        let pts = shot_points("sin(x)", 5.0, 2.0, 0.01, false, Mode::Normal, true);
+        let pts = shot_points("sin(x)", 5.0, 2.0, 0.01, false, FunctionMode::NormalFunction, true);
         let b = |v: f64| v.to_bits();
         assert_eq!(pts.len(), 2471);
         assert_eq!((b(pts[0].0), b(pts[0].1)), (0x4014_0000_0000_0000, 0x4000_0000_0000_0000));
@@ -178,14 +175,14 @@ mod tests {
         let ob = Obstacle { x: 8.0, y: (8.0f64).sin() + c, size: 0.3 };
         assert_eq!(ob.y.to_bits(), 0x400f_9615_2582_5a2c, "障碍中心与真求值器不一致");
         let r = simulate(
-            "sin(x)", 5.0, 2.0, 0.01, false, Mode::Normal,
+            "sin(x)", 5.0, 2.0, 0.01, false, FunctionMode::NormalFunction,
             &[ob],
         );
         assert!(r.hit_index.is_some(), "曲线上放了障碍却没命中");
         assert!(r.hit_index.unwrap() > 1, "不应在起点就命中");
         // ★ 改前只有 `is_some()` / `> 1`；现在钉真二进制判出来的序号与坐标
         assert_eq!(r.hit_index, Some(341), "首个命中点序号与真二进制不一致");
-        let pts = shot_points("sin(x)", 5.0, 2.0, 0.01, false, Mode::Normal, true);
+        let pts = shot_points("sin(x)", 5.0, 2.0, 0.01, false, FunctionMode::NormalFunction, true);
         assert_eq!(
             (pts[341].0.to_bits(), pts[341].1.to_bits()),
             (0x401e_d5c2_8f5c_2946, 0x400f_9651_0041_1e3c),
@@ -200,7 +197,7 @@ mod tests {
     #[test]
     fn obstacle_away_from_the_curve_is_missed() {
         let r = simulate(
-            "sin(x)", 5.0, 2.0, 0.01, false, Mode::Normal,
+            "sin(x)", 5.0, 2.0, 0.01, false, FunctionMode::NormalFunction,
             &[Obstacle { x: 8.0, y: -12.0, size: 0.3 }],
         );
         assert_eq!(r.hit_index, None, "障碍远离曲线却命中了");
@@ -236,7 +233,7 @@ mod tests {
 /// ⚠️ 2026-11 之前这里是写死的 `format!("{} + {:.3}", …)`：`c < 0` 时会发出
 /// `" + -3.686"`，真机从没这么写过（`docs/127` §5 第 1 条、§2.1 第 3 条）。
 pub fn corrected_text(text: &str, x0: f64, y0: f64, flip: bool) -> String {
-    GraphwarShotCalculator::calculate_corrected_function(text, x0, y0, flip)
+    GraphwarShotCalculator::calculate_corrected_function(text, &[x0, y0], flip)
 }
 
 // ---------------------------------------------------------------------------
@@ -262,39 +259,103 @@ pub fn corrected_text(text: &str, x0: f64, y0: f64, flip: bool) -> String {
 //  3. `panic::Location` 对本批**用不上**：三条体内 gameLOC = 0（T105 观测）—— 这正是它们落在
 //     527 分母**之外**的原因，**不是**"它们不存在"。
 //
-// ABI（三条函数的序言）：`rdi` 全是 sret、**没有 self** ⇒ 关联函数（**推断**：Rust ABI 下
-// `&self` 必然占一个寄存器，而三条的 rdi 都被 sret 占了）。
-//   `calculate_function`:            rdi=sret(Vec<Vec2>), rsi=&Vec<Token>, edx=flip, ecx=mode,
+// ABI（观测）三个输出都经 sret 返回。输入寄存器与调用点可由工具直接复查。
+// 关联函数签名和起点的 Rust 类型为推断，无法仅凭 sret 判定是否有 self。
+//   `calculate_function`:            rdi=sret(Vec<Vec2>), rsi=&MathFunction（24 B）, edx=flip, ecx=mode,
 //                                    xmm0/1/2 = x0, y0, step
 //   `calculate_corrected_function`:   rdi=sret(String), rsi=文本指针, rdx=文本长度,
-//                                    rcx=`&Point{x,y}`（16 B）, r8b=flip
+//                                    rcx=起点地址（读取两个 f64，原类型推断）, r8b=flip
 //   `calculate_function_offset_str`:  同上
 //
-// ⚠️ **为什么不把本体搬进来**（预注册 §2.5 K1）：`calculate_function` 的本体是
-// `src/graphwar_path_calculator.rs::calculate` —— 那个文件不在本任务的写范围，且采样器
-// `0x3c2530` 的**模块归属**按本文的相邻性证据其实属于 `graphwar_shot_calculator`（`docs/02` §20.5
-// 记的是"文档级归属"）。搬迁登记为遗留（`docs/06-verification.md` (6-156.6)），不在这条 commit 里做。
+
+/// 0x3c25bd..0x3c25f1。预算只计新点，保留浮点到整数的饱和语义。
+pub fn point_budget(step: f64) -> i32 {
+    ((TOTAL_LEN / step) as i32).max(1)
+}
+
 pub struct GraphwarShotCalculator;
 
 impl GraphwarShotCalculator {
     /// `GraphwarShotCalculator::calculate_function`（Linux **`0x3c2530`** / arm64 `0x3b5374`）
     ///
-    /// 弹道点序列采样器（等弦长二分追赶），返回 `Vec<{x, y}>`（每点 16 B）。
-    ///
-    /// 指令锚（x86-64 Linux）：
-    ///  * `0x3c2541 mov r15d,ecx` / `0x3c254a mov ebp,edx` ⇒ 第 3/4 参都是**一个字节**（bool + mode）
-    ///  * `0x3c255d`..`0x3c259b` 先给 `Vec` 容量 8，再把 `(x0, y0)` 写成首点
-    ///  * `0x3c25a4 test bpl,bpl` + `0x3c25b5 xorpd xmm1,[0x19e690]` ⇒ `flip` 时把 `x0` 取反
-    ///  * 末尾 `0x3c257d call *[0x9baca0] -> 0x460c20` 是 `Vec` 扩容 helper（另一处 `0x3c2…`）
+    /// 0x3c255d..0x3c259b 从空 Vec 推入首点。空指针占位值是 8，首次扩容为 4 个点。
+    /// 0x3c25f5 按模式分支。每个新点最多试 100 次，步长是目标弦长。
+    /// 0x3c25a4 只反转计算中的 x，写回时恢复。两平台的调用点见 tools/sampler_oracle.py。
     pub fn calculate_function(
-        tokens: &[Token],
+        function: &MathFunction,
         flip: bool,
-        mode: Mode,
+        mode: FunctionMode,
         x0: f64,
         y0: f64,
         step: f64,
     ) -> Vec<(f64, f64)> {
-        calculate(tokens, x0, y0, step, flip, mode)
+        use crate::math_function::hypot;
+        #[cfg(test)]
+        use crate::_scaffold::sampler::truth::eval;
+
+        let tokens = function.tokens();
+        let mut points = Vec::new();
+        points.push((x0, y0));
+        let mut x = if flip { -x0 } else { x0 };
+        let mut y = y0;
+        'next: for _ in 0..point_budget(step) {
+            // Linux 0x3c262f / Android 0x3b5430 在重试循环之外。
+            let k1 = if mode == FunctionMode::DiffEqFunction {
+                eval(tokens, x, y, 0.0)
+            } else {
+                0.0
+            };
+            let mut lo = x;
+            let mut hi = x + step;
+            for _ in 0..MAX_BISECT_STEPS {
+                let mid = (lo + hi) * 0.5;
+                let h = mid - x;
+                let next_y = match mode {
+                    FunctionMode::NormalFunction => eval(tokens, mid, 0.0, 0.0),
+                    FunctionMode::DiffEqFunction => {
+                        let half = x + h * 0.5;
+                        let k2 = eval(tokens, half, y + k1 * h * 0.5, 0.0);
+                        let k3 = eval(tokens, half, y + k2 * h * 0.5, 0.0);
+                        let k4 = eval(tokens, x + h, y + k3 * h, 0.0);
+                        y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+                    }
+                };
+                let chord = hypot(h, next_y - y);
+                if !(LENGTH_TOL > (chord - step).abs()) {
+                    if chord > step || chord.is_nan() {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                    continue;
+                }
+
+                if mode == FunctionMode::NormalFunction {
+                    // 0x3c2a0a..0x3c2a4d。半步未严格缩短时两端都要重设。
+                    let half = (x + mid) * 0.5;
+                    let half_y = eval(tokens, half, 0.0, 0.0);
+                    if !(chord > hypot(half - x, half_y - y)) {
+                        lo = x;
+                        hi = half;
+                        continue;
+                    }
+                }
+
+                if mid.is_nan()
+                    || next_y.is_nan()
+                    || mid.abs() > MAX_ABS_X
+                    || next_y.abs() > MAX_ABS_Y
+                {
+                    return points;
+                }
+                points.push((if flip { -mid } else { mid }, next_y));
+                x = mid;
+                y = next_y;
+                continue 'next;
+            }
+            break;
+        }
+        points
     }
 
     /// `GraphwarShotCalculator::calculate_function_offset_str`（Linux **`0x3c5f70`** / arm64 `0x3b7c70`）
@@ -312,16 +373,10 @@ impl GraphwarShotCalculator {
     ///  * `0x3c604d andpd xmm1,[0x19c050]` ⇒ 负数分支取绝对值（`0x19c050` = 符号位掩膜 `7fff…ffff`）
     ///  * `0x3c60b8 mov byte [rax+2],0x20` + `0x3c60bc mov word [rax],0x2d20` ⇒ 分配 3 字节前缀
     ///    `" - "`；`+` 分支同形，`word = 0x2b20` = `" + "`
-    ///  * `0x3c6125 call *[0x9ba718] -> 0x91ded0` ⇒ `core::fmt`（`` 的格式说明在 `.rodata 0x19f3c8`）
-    pub fn calculate_function_offset_str(text: &str, x0: f64, y0: f64, flip: bool) -> String {
-        // `c = y0 - f(±x0)`（与 `correction()` 同一条算式，故直接复用）
-        let c = correction(&crate::math_function::parse(text), x0, y0, flip);
-        // 分支极性照抄 `ucomisd 0.0, c` + `jbe`：`c` 不小于 0（含 NaN、含 -0.0）都走 `+`
-        if c < 0.0 {
-            format!(" - {:.3}", -c)
-        } else {
-            format!(" + {:.3}", c)
-        }
+    ///  * `0x3c6125 call *[0x9ba718] -> 0x91ded0` ⇒ `core::fmt`（`{:.3}` 的格式说明在 `.rodata 0x19f3c8`）
+    pub fn calculate_function_offset_str(text: &str, start: &[f64; 2], flip: bool) -> String {
+        let function = MathFunction::new(text.to_owned());
+        correction_text(function.tokens(), start[0], start[1], flip)
     }
 
     /// `GraphwarShotCalculator::calculate_corrected_function`（Linux **`0x3c5c50`** / arm64 `0x3b79a8`）
@@ -344,27 +399,21 @@ impl GraphwarShotCalculator {
     /// —— **不会补括号**。真二进制会（本轮值级对拍 `fixtures/denom_drawers_math_truth.tsv`
     /// 的 `V3-01..V3-07`：`"(x" -> "(x) + 1.000"`、`"(()" -> "(()) + 2.000"`、`"x)" -> "x) …"`）。
     /// 这是本轮修掉的一处**真实差异**（不是实现风格）。
-    pub fn calculate_corrected_function(text: &str, x0: f64, y0: f64, flip: bool) -> String {
-        // 净未闭合 `(` 数。照 `setg` 的极性：`)` 只在计数 > 0 时才抵一个。
-        let mut depth = 0usize;
+    pub fn calculate_corrected_function(text: &str, start: &[f64; 2], flip: bool) -> String {
+        let mut depth = 0i32;
         for ch in text.chars() {
             match ch {
-                '(' => depth += 1,
-                ')' => {
-                    if depth > 0 {
-                        depth -= 1;
-                    }
-                }
+                '(' => depth = depth.wrapping_add(1),
+                ')' if depth > 0 => depth -= 1,
                 _ => {}
             }
         }
-        // 容量 = 原文 + 待补的 `)` + 常数文本（原程序也是先按原文长度分配再按需扩容）
-        let mut out = String::with_capacity(text.len() + depth + 8);
-        out.push_str(text);
+        // 0x3c5e3d..0x3c5eef 按原文长度分配，补括号和追加偏移会分别触发扩容。
+        let mut out = text.to_owned();
         for _ in 0..depth {
             out.push(')');
         }
-        out.push_str(&Self::calculate_function_offset_str(text, x0, y0, flip));
+        out.push_str(&Self::calculate_function_offset_str(text, start, flip));
         out
     }
 }
@@ -444,7 +493,7 @@ mod correction_tests {
             (-19.512760846799154_f64, 10.99018276610812_f64, -12.040885846800286_f64, 10.99_f64, false),
         ];
         for (x0, y0, end_x, end_y, flip) in cases {
-            let pts = shot_points("0.00", x0, y0, crate::SERVER_STEP, flip, Mode::Normal, true);
+            let pts = shot_points("0.00", x0, y0, crate::SERVER_STEP, flip, FunctionMode::NormalFunction, true);
             assert!(!pts.is_empty());
             // 水平直线：整条轨迹 y 恒等于修正后的常数
             let c = y0; // f(x)=0 ⇒ 修正后恒为 y0
@@ -592,10 +641,7 @@ mod denom_truth_tests {
     // ---------------------------------------------------------------- ① 采样器
     /// `calculate_function`（`0x3c2530`）20 组值级对拍。
     ///
-    /// 关键点：空 token 流在**真采样器**里不是"没有弹道"，而是一条水平线
-    /// （`V1-06`/`V1-07`/`V1-08` 与常量 0 的 `V1-01` **同一条 sha**）。
-    /// ⇒ 我方 `shot_points()` 里"空文本在 Normal 局早退"是**组合方式**的推断
-    /// （`docs/06-verification.md` (6-156.5)），不是采样器语义；这里测的是采样器本身。
+    /// 空 token 也进入求值器。初始 y 为 0 时 V1-06/07/08 与常量 0 的 V1-01 同轨。
     #[test]
     fn calculate_function_matches_real_machine_code() {
         let (cols, rows) = table();
@@ -619,10 +665,10 @@ mod denom_truth_tests {
             }
             let case = get(row, c_case);
             let toks = parse_tokens(get(row, t_tok));
-            let mode = if get(row, t_mode) == "1" { Mode::Ode } else { Mode::Normal };
+            let mode = if get(row, t_mode) == "1" { FunctionMode::DiffEqFunction } else { FunctionMode::NormalFunction };
             let flip = get(row, t_flip) != "0";
             let pts = GraphwarShotCalculator::calculate_function(
-                &toks,
+                &crate::math_function::MathFunction::from_tokens(toks),
                 flip,
                 mode,
                 bits(get(row, t_x)),
@@ -691,8 +737,8 @@ mod denom_truth_tests {
             // 见 V2-14/V2-15）—— 不是 mode。
             let flip = (get(row, t_flag).parse::<u32>().expect("flag") & 0xff) != 0;
 
-            let corr = GraphwarShotCalculator::calculate_corrected_function(&text, x0, y0, flip);
-            let off = GraphwarShotCalculator::calculate_function_offset_str(&text, x0, y0, flip);
+            let corr = GraphwarShotCalculator::calculate_corrected_function(&text, &[x0, y0], flip);
+            let off = GraphwarShotCalculator::calculate_function_offset_str(&text, &[x0, y0], flip);
 
             assert_eq!(
                 corr.as_bytes().len(),
@@ -731,67 +777,67 @@ mod denom_truth_tests {
     fn corrected_function_quirks_from_real_binary() {
         // ① 原文**逐字**保留（大写/空格都不规范化）：`X^3`, `x ^ 3`, `x^3   `（V2-08/07/09）
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("X^3", 1.0, 0.0, false),
+            GraphwarShotCalculator::calculate_corrected_function("X^3", &[1.0, 0.0], false),
             "X^3 - 1.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("x ^ 3", 1.0, 0.0, false),
+            GraphwarShotCalculator::calculate_corrected_function("x ^ 3", &[1.0, 0.0], false),
             "x ^ 3 - 1.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("x^3   ", 1.0, 0.0, false),
+            GraphwarShotCalculator::calculate_corrected_function("x^3   ", &[1.0, 0.0], false),
             "x^3    - 1.000"
         );
         // ② 未闭合的 `(` 会被补 `)`，多余的 `)` 原样留着（V3-01/02/03/05/06/07）
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("(x", 1.0, 2.0, false),
+            GraphwarShotCalculator::calculate_corrected_function("(x", &[1.0, 2.0], false),
             "(x) + 1.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("((x", 1.0, 2.0, false),
+            GraphwarShotCalculator::calculate_corrected_function("((x", &[1.0, 2.0], false),
             "((x)) + 1.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("x)", 1.0, 2.0, false),
+            GraphwarShotCalculator::calculate_corrected_function("x)", &[1.0, 2.0], false),
             "x) + 1.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("(()", 1.0, 2.0, false),
+            GraphwarShotCalculator::calculate_corrected_function("(()", &[1.0, 2.0], false),
             "(()) + 2.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("x(", 1.0, 2.0, false),
+            GraphwarShotCalculator::calculate_corrected_function("x(", &[1.0, 2.0], false),
             "x() + 2.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("))x((", 1.0, 2.0, false),
+            GraphwarShotCalculator::calculate_corrected_function("))x((", &[1.0, 2.0], false),
             "))x(()) + 2.000"
         );
         // ③ 边界：`c = -0.0` 走 `+` 分支但把 `-0.0` 原样格式化（V3-08）；
         //    `±inf` 打印 `inf`（V3-09/10）；NaN 走 `+`（V2-21）
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("0", 1.0, -0.0, false),
+            GraphwarShotCalculator::calculate_function_offset_str("0", &[1.0, -0.0], false),
             " + -0.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("x", 1e308, -1e308, false),
+            GraphwarShotCalculator::calculate_function_offset_str("x", &[1e308, -1e308], false),
             " - inf"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("x", -1e308, 1e308, false),
+            GraphwarShotCalculator::calculate_function_offset_str("x", &[-1e308, 1e308], false),
             " + inf"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("sqrt(-1)", 1.0, 0.0, false),
+            GraphwarShotCalculator::calculate_function_offset_str("sqrt(-1)", &[1.0, 0.0], false),
             " + NaN"
         );
         // ④ 第 4 参是 **bool**，不是 mode：低字节 0 的 0x100 ⇒ 不反向（V2-14 真值是 `+ 2.402`）
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("sin(x)", 2.5, 3.0, false),
+            GraphwarShotCalculator::calculate_function_offset_str("sin(x)", &[2.5, 3.0], false),
             " + 2.402"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("sin(x)", 2.5, 3.0, true),
+            GraphwarShotCalculator::calculate_function_offset_str("sin(x)", &[2.5, 3.0], true),
             " + 3.598"
         );
         // ⑤ 旧 API 也跟着修好了（之前只 `format!("{}{}")`，不补括号）
@@ -826,7 +872,7 @@ pub struct ShotConfig {
     pub functions: Arc<Mutex<GraphwarFunctionData>>,
     pub teams: Arc<Mutex<HashMap<u32, GraphwarTeam>>>,
     pub rasterize_obstacles: bool,
-    pub function_mode: u8,
+    pub function_mode: FunctionMode,
     pub enabled: bool,
     pub count_obstacles: bool,
 }
@@ -960,14 +1006,15 @@ impl GraphwarShotCalculator {
         use GraphwarShotResult::{Count, Hit, Obstacle, Path};
 
         let active = cfg.turn.lock().unwrap().get_current_turn_soldiers();
-        let mode = if cfg.function_mode == 0 { Mode::Normal } else { Mode::Ode };
+        let mode = cfg.function_mode;
         let mut paths = Vec::new();
         for owner in active {
             let Some(tokens) = cfg.functions.lock().unwrap().get_function(owner) else { continue };
             let Some([x, y, _]) = cfg.positions.lock().unwrap().positions.get(&owner).copied() else { continue };
             let Some(team) = cfg.teams.lock().unwrap().get(&owner).copied() else { continue };
             let flip = team == GraphwarTeam::Team2;
-            let points = Self::calculate_function(&tokens, flip, mode, x, y, cfg.step);
+            let function = MathFunction::from_tokens(tokens);
+            let points = Self::calculate_function(&function, flip, mode, x, y, cfg.step);
             paths.push(ShotPath { points, owner, flip });
         }
 

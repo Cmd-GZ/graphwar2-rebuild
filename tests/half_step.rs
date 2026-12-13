@@ -281,7 +281,7 @@ fn documented_real_case_reproduces_both_production_and_the_old_bug() {
     assert!((real[20000].0 - 23.2128).abs() < 5e-4, "实况末点 x={}", real[20000].0);
     assert!((real[20000].1 - 6.4176).abs() < 5e-4, "实况末点 y={}", real[20000].1);
     assert!(st01.rejects > 0);
-    // `chord2` 为 NaN 的退回一次都没有 ⇒ 汇编的 unordered 分支仍未被观测到（§9.3.1）
+    // 这条曲线不产生 NaN 退回。触发样本见 sampler_truth.jsonl 的 sqrt 和 ln。
     assert_eq!(st.rejects_nan, 0);
 }
 

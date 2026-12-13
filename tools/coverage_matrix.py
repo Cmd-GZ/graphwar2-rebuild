@@ -20,16 +20,13 @@
 ## 三个必须说清的口径（不这样读会得出错误结论）
 
 * **`orig_funcs` 是可度量下限，不是模块规模。**
-  只有带 panic 点的函数才留锚。纯计算模块系统性偏低：求值器 `0x4eb9d0`
-  和采样器 `0x3c2530` 的整个函数体里**一个** `Location` 引用都没有，
-  所以它们归属不出来。`graphwar_path_calculator.rs` 因此只有 1 个归属函数，
-  而它实际装了采样器。**不要拿 `orig_funcs` 当"这个模块有多大"。**
+  采样器 `0x3c2530` 不引用游戏 Location。求值器 `0x4eb9d0` 的错误分支
+  有锚，但位于另一个 Ghidra 分段 `0x4ebb68`。两种情况均不计入入口的 orig_funcs。
 * **一个函数可能引用两个模块的 Location**（内联把别的文件的行号带了进来）。
   这类函数单独计入 `contested`，并按"贡献锚点数最多、并列取字典序最小"的
   规则只算给一个模块，保证各模块相加 == 总归属数，不重复计数。
-* **只有 `src/*.rs` 算实现。** `client/` 里那套 GDScript 是照 `.tscn` 和截图
-  重写的仿制品，不是原版源码（`AGENTS.md` §0.4），所以它**不**计入任何模块的
-  `status`。同样的道理，`api.rs` / `capi.rs` 这类自造装配层也不编到原版模块名下。
+* 本表按 `src/*.rs` 的 Rust 实现统计。`client/` 回收的原版场景与视图脚本
+  独立核对。`api.rs` / `capi.rs` 这类自建装配层也不编到原版模块名下。
 
 ## status 五档的判定规则（严格按证据，不许乐观）
 
@@ -757,7 +754,7 @@ mod("graphwar_nodes.rs", "graphwar", ("src/graphwar_nodes.rs",), "观测",
 mod("graphwar_obstacle_manager.rs", "graphwar", ("src/graphwar_obstacle_manager.rs",), "逐位",
     "80 B 管理器内含 24 B 网格的 Arc 与按 tick 分桶的待销毁表。Linux 0x3f11e0 绘制，0x3f2360 订阅。42 步网格与事件对拍见 tools/obstacle_manager_oracle.py，锁顺序为观测。")
 mod("graphwar_path_calculator.rs", "graphwar", ("src/graphwar_path_calculator.rs",), "逐位",
-    "0x467530 通过容器 Weak 取位置和障碍，0x468639 读取默认开局的有序可达列表。另有轨迹采样 0x3c2530 的 24 组点序列对拍，见 docs/08 与 docs/06。")
+    "0x467530 通过容器 Weak 取位置和障碍，0x468639 读取默认开局的有序可达列表。见 docs/08 与 docs/06。")
 mod("graphwar_plane_pos_manager.rs", "graphwar", ("src/graphwar_plane_pos_manager.rs",), "观测",
     "位置表。set_position 发布 PosInfo(26)，载荷由 emit_pos_info 统一写出。原版 24 B 对象的字段与发报链见 docs/16 §47.2")
 mod("graphwar_plane.rs", "graphwar", ("src/graphwar_plane.rs", "src/plane.rs"), "观测",
@@ -768,8 +765,7 @@ mod("graphwar_player_manager.rs", "graphwar", ("src/graphwar_player_manager.rs",
 mod("graphwar_player_screen_control.rs", "graphwar", ("src/graphwar_player_screen_control.rs",), "观测",
     "8/8：**就是写 GraphwarPlayerConfig 的地方**——set_skin/set_face/set_hat 三条具名 bl 直证，三个 setter 写 +0x60/+0x78/+0x90 且 inc dword [+0xa8]，与 docs/16 §22.9 布局逐字段吻合（§29）")
 mod("graphwar_play_screen_control.rs", "graphwar", ("src/graphwar_play_screen_control.rs",), "观测",
-    "docs/14-turn.md §9 逐函数规格（10 个可归属函数 / 64 个锚）；界面视图仍在 client/ GDScript（仿制），"
-    "但控制器本体已落在 src/graphwar_play_screen_control.rs。旧行写「未做」与 src/lib.rs/文件头冲突 ⇒ 按代码更正")
+    "docs/14-turn.md §9 逐函数规格。控制器位于 src/graphwar_play_screen_control.rs，原版视图脚本见 client/src/views/。")
 mod("graphwar_rank_manager.rs", "graphwar", ("src/graphwar_rank_manager.rs",), "观测",
     "4 函数。段位**只从远端事件进**（RemoteEventHandler::handle_{client,server}_remote_event 各一处 set_rank），模块内零换算；RankInfo(67) = 三个 dword（+8 标志 / +0xc 段位 / +0x10 player_id）；66 由 local_player_manager 发（推断）（docs/10 §14）")
 mod("graphwar_remote_event_handler.rs", "graphwar", ("src/graphwar_remote_event_handler.rs",), "观测",
@@ -793,6 +789,7 @@ mod("graphwar_setup_control.rs", "graphwar", ("src/graphwar_setup_control.rs",),
     "70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），"
     "原版 ready、两枚聊天按钮、两条后端订阅及 clear_state 见 docs/06 §36，剩余闭包需分项核实")
 mod("graphwar_shot_calculator.rs", "graphwar", ("src/graphwar_shot_calculator.rs", "src/graphwar_shot_calculator/settle.rs"), "逐位",
+    "0x3c2530 采样和 0x3c5c50、0x3c5f70 修正函数双平台对拍见 docs/06 §39。"
     "docs/86 §14：82 发并集 152/152、漏报 0、时刻判决 38:0；docs/122 按 id 排除射手是"
     "指令级。0x3c2bc0 与 0x51a750 联跑，直接比较命中、未命中距离、阻挡、穿障计数和路径摘要。范围见 docs/13-ai.md")
 mod("graphwar_soldier_manager.rs", "graphwar", ("src/graphwar_soldier_manager.rs",), "观测",
@@ -916,7 +913,7 @@ SELF_MADE = [
     ("src/_scaffold/broker.rs", "**我们自己的一台 broker 服务端**；原版只有连 broker 的客户端，没有服务端"),
     ("src/_scaffold/protocol.rs", "报文编解码装配层；原版没有同名模块，编解码分散在各 handler 里"),
     ("src/_scaffold/ai_explain.rs", "AI 决策链解释器（工具）；不引入新行为，只把已对过地址的零件按原版顺序跑一遍"),
-    ("client/", "整个 Godot 客户端是照 .tscn 与截图重写的仿制品，**不是**原版源码（AGENTS §0.4）"),
+    ("src/_scaffold/sampler.rs", "旧版离线采样接口与求值输入跟踪。原版采样器在 graphwar_shot_calculator.rs。"),
 ]
 
 
@@ -952,12 +949,14 @@ def build():
     for slot, (module, _l, _c) in locs.items():
         anchors_by_module[module] = anchors_by_module.get(module, 0) + 1
 
-    # 自校验（文档 §1.4 写的那条）：解析器必须落 math_function.rs，求值器必须确实没有锚。
-    # 换二进制时这两条会先炸，比让人读着旧散文猜要可靠。
-    assert 0x4ED670 in by_module.get("math_function.rs", []), (
-        "自校验失败：解析器 0x4ed670 没有落在 math_function.rs")
-    assert 0x4EB9D0 not in per_func, (
-        "自校验失败：求值器 0x4eb9d0 居然有 Location 锚了 —— 文档 §1.4 需要改写")
+    # §1.4 分开检查 Ghidra 起点分区和 FDE 尾部，避免把分区空白当成整条函数无锚。
+    math = by_module.get("math_function.rs", [])
+    assert 0x4ED670 in math, "解析器 0x4ed670 归属改变"
+    assert 0x3C2530 not in per_func, "采样器 0x3c2530 出现 Location"
+    assert locs[0x95FE90] == ("math_function.rs", 184, 24)
+    for entry, tail, pc in ((0x4EB920, 0x4EB94B, 0x4EB9B9), (0x4EB9D0, 0x4EBB68, 0x4EBBCE)):
+        assert entry not in per_func and tail in math, hex(entry)
+        assert pc in refs[0x95FE90], hex(pc)
 
     rows = []
     for module in sorted(M, key=lambda m: (SCOPE_ORDER[M[m]["scope"]], m)):
@@ -1331,10 +1330,10 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
     A("")
     A("**归属率只有 %s，而且偏得厉害 —— 这是本表最重要的一条警告。**\n"
       % fmt_pct(meta["attributed_funcs"], meta["funcstarts_n"]))
-    A("只有带 panic 点（`unwrap`/`expect`/越界/`panic!`）的函数才留锚。纯计算函数没有："
-      "求值器 `0x4eb9d0` 和采样器 `0x3c2530` 的**整个函数体里一个 `Location` 引用都没有**，"
-      "所以它们根本归属不出来。具体后果是 `graphwar_path_calculator.rs` 的 `orig_funcs` 只有 1，"
-      "而采样器就装在那个模块里。\n")
+    A("本表按 Ghidra 分区归属。求值器 `0x4eb9d0` 的行号引用在另一分段（见 §1.4），"
+      "采样器 `0x3c2530` 本身无项目行号引用。这两个入口"
+      "均在 527 条之外。Android 符号和双平台指令对拍将采样器归入 `graphwar_shot_calculator.rs`，"
+      "`graphwar_path_calculator.rs` 的 `0x467530` 处理关卡连通性。详见 docs/06 §39。\n")
     A("⇒ **`orig_funcs` 只能当「有多少函数能被硬证据钉到某个源文件」的下限，不能当模块规模。**"
       "写「这个模块有 N 个函数」是错的。\n")
     # ---- 0.2 模块分母（T112）----
@@ -1406,7 +1405,7 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
       "地址口径。\n" % (meta["text_lo"], meta["text_hi"]))
     A("### 1.2 我们这一半\n")
     A("`src/**/*.rs` 里 `fn` 的条数，先剔除注释、字符串与字符字面量再匹配（否则注释里的 `fn` 会被数进来）。"
-      "**只有 `src/` 算实现**：`client/` 那套 GDScript 是仿制品（`AGENTS.md` §0.4），不计。\n")
+      "`client/` 中回收的场景与小控件脚本见 docs/16，本表只统计 Rust 实现。\n")
     A("### 1.3 五档怎么判\n")
     A("| status | 判据 |")
     A("|---|---|")
@@ -1417,21 +1416,18 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
     A("| `未知` | **没有**实现，且除了模块名没有任何证据 |")
     A("")
     A("`--check` 会验证不变式：`未做`/`未知` 的 `ours_file` 必须为空，其余三档必须非空。\n")
-    A("### 1.4 自校验：那条「求值器/解析器都应落 math_function.rs」只成立一半\n")
-    A("`AGENTS.md` 把「`0x4eb9d0`（求值器）/ `0x4ed670`（解析器）应落 `src/math_function.rs`」"
-      "当成这套方法的自校验。实测（本脚本每次运行都会重算）：\n")
-    A("| 函数 | 体内的 Location 引用 | 归属 |")
+    A("### 1.4 自校验与分段边界\n")
+    A("〔观测〕按 Ghidra 起点切分时，以下两个求值入口的错误分支落入各自尾段。"
+      "本脚本校验两个引用地址、同一重定位槽 `0x95fe90` 及其文件、行、列。"
+      "完整范围可用 `tools/addr_probe.py fde` 复核。\n")
+    A("| 入口 | 行号引用 | Ghidra 归属分段 |")
     A("|---|---|---|")
-    A("| `0x4ed670`（解析器，0xa70 字节） | `0x4edf1f: lea -> 槽 0x95fec0` = "
-      "`math_function.rs:75` | ✅ `math_function.rs` |")
-    A("| `0x4eb9d0`（求值器，0x131 字节） | **一条都没有**（全函数只有 3 处 rip 引用，"
-      "分别指向 `.rodata` 常量和两个 `jmp *GOT`） | ❌ 归属不出来 |")
+    A("| `0x4ed670` 解析器 | `0x4edf1f → 0x95fec0`，`math_function.rs:75` | `0x4ed670` |")
+    A("| `0x4eb920..0x4eb9cb` 单词元求值 | `0x4eb9b9 → 0x95fe90`，`math_function.rs:184:24` | `0x4eb94b` |")
+    A("| `0x4eb9d0..0x4ebbe0` 递归求值 | `0x4ebbce → 0x95fe90`，`math_function.rs:184:24` | `0x4ebb68` |")
+    A("| `0x3c2530` 轨迹采样 | 无项目行号 | 入口未归入 527 条 |")
     A("")
-    A("`0x4eb9d0` 是自递归的求值器（`call 0x4eb9d0` 两次递归左右操作数），"
-      "用 `bt` 位测试分派 tag，**整条路径没有 panic**，所以没有 `Location` 可抓。\n")
-    A("⇒ 这条自校验**只能验解析器**。求值器要归属，得靠人工反编译或调用图推断。"
-      "这不否定它属于 `math_function.rs`（`docs/03` 的函数语言证据链仍然成立），"
-      "但它**不是**这套方法能自动得出的结论，本表也不假装能。\n")
+    A("`fixtures/na_ledger_full.tsv` 将两个尾段归为 `na:ghidra-split`，不能再将它们计作独立的源码函数。\n")
     A("## 2. 逐模块矩阵\n")
     A("`ours_funcs` 是整个文件的 `fn` 条数，**不是**「这个模块实现了多少个函数」；"
       "`src/game.rs` 一个文件服务多个原版模块，所以那些行会重复出现同一个数。\n")
@@ -1476,8 +1472,7 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
     for path, why in SELF_MADE:
         A("| `%s` | %s |" % (path, why))
     A("")
-    A("合计 **%d 处**。其中 `src/_scaffold/broker.rs` 和 `client/` 最容易误判：前者是我们自己写的"
-      "服务端（原版只有连 broker 的客户端），后者整个是仿制品。\n" % len(SELF_MADE))
+    A("这里列举 **%d 处**。场景与视图脚本的回收情况另见 docs/16。\n" % len(SELF_MADE))
     A("## 5. 抽查：三个模块的函数数是手数出来的\n")
     A("`--check` 会重算并断言下面三个数没漂。\n")
     A("| module | 手数 | 脚本 | 怎么核的 |")
@@ -1499,7 +1494,7 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
       "**函数级**归属仍只有 %s（Location 口径，见 §0.1）。"
       % (g["modules"], graphwar_prefixed(), grand["modules"],
          fmt_pct(meta["attributed_funcs"], meta["funcstarts_n"])))
-    A("3. 想提高函数级覆盖，只有两条路：(a) 把 `0x3c2bc0` / `0x3c2530` 这类无锚函数"
+    A("3. 想提高函数级覆盖，只有两条路：(a) 把 `0x3c5c50` / `0x3c2530` 这类无锚函数"
       "**逐个反编译并人工归属**；(b) 沿调用图从锚点扩散 —— 但那是**推断**，"
       "`docs/02` §10 做过（885/13263，6.7%，hub 节点被高估），不能进总账。")
     A("4. 一次 `--check` 只要几秒到一分钟（取决于 capstone 扫 `.text`），"

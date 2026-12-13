@@ -13,7 +13,7 @@
   - **16 个 `scope=other` 模块**（不含 `graphwar_` 前缀的 crate 内模块，如 `math_function`、`entity_drawer`、`effect_drawer`、`axis_drawer`、`player_showcase`、`polish_notation_converter`、`function_history_recorder`、`function_randomizer`、`button_manager`、`weak_caller`、`time_probe` 等）。
   - 注意：`src/parser.rs`、`src/uts46.rs`、`src/zio.rs`、`src/time.rs`、`src/socket.rs` 等属于第三方依赖 crate，不计入原版游戏模块。
 - **函数边界基准**：以 Ghidra 识别的 **13,503** 个函数为准，其中 **13,263** 个位于 `.text`。早期基于 `.eh_frame` 导出的 13,430 条记录因 `0x3b` datarel 编码解析错误，与真实指令边界严重错位，已完全废弃。
-- **Location 归属覆盖面**：通过对 `.data.rel.ro` 中 `R_X86_64_RELATIVE` 重定位的 `panic::Location` 结构体做 `(ptr, len, line, col)` 自校验，全库共识别 **2,042** 个锚点，可归属 **527 / 13,263（4.0%）** 个 `.text` 函数。不含 panic 点的纯计算函数（如求值器 `0x4eb9d0`、采样器 `0x3c2530`）不会产生 `Location`，因此 `orig_funcs` 仅代表可锚定函数的下限，而非模块实际规模。
+- **Location 归属覆盖面**：通过对 `.data.rel.ro` 中 `R_X86_64_RELATIVE` 重定位的 `panic::Location` 结构体做 `(ptr, len, line, col)` 自校验，全库共识别 **2,042** 个锚点，可归属 **527 / 13,263（4.0%）** 个 `.text` 函数。采样器 `0x3c2530` 不含项目行号引用。求值器 `0x4eb9d0` 的引用在 `0x4ebbce`，归入 Ghidra 尾段 `0x4ebb68`，完整 FDE 内确有错误分支。见 [149 §1.4](149-coverage-matrix.md#14-自校验与分段边界)。
 
 ## 2. 按功能域划分的模块总览
 
@@ -104,11 +104,12 @@ Linux `.so` 中有 12,736 个 `.text` 函数不引用任何 `src/*.rs` `panic::L
 
 ## 7. 仍待定位的地址与悬案清单
 
+〔观测〕Android `0x3b5374` 的符号为 `GraphwarShotCalculator::calculate_function`。Linux `0x3c2530` 经 `0x9bac98` 调用，和 Android 的六个求值调用点可以逐项配对，见[验证 §39](06-verification.md#39-轨迹采样与函数修正)。`GraphwarPathCalculator::calculate_paths` 则是关卡生成时使用的连通性检查（Linux `0x467530`）。
+
 下表汇集了此前地址排查中尚未闭环的核心技术悬案（已结案的 `0x3e6830` drop glue、`0x3c2530` 可达性、`0x9baa10 = bcmp`、`0x9bb030 = 0x514b40`、`0x3d38f0 = subscribe_to_event`、`0x554730/750/770` 为第三方 X.509/CRL 代码等不再保留为悬案）：
 
 | 主题 / 地址 | 当前状态 | 缺失的证据 / 建议查法 |
 |---|---|---|
-| 采样器 `0x3c2530` 的原版函数名 | 行为已逐位验证，可达性已闭环（唯一入口 GOT 槽 `0x9bac98`），但零 `Location` 无真名 | 在 arm64 `.symtab` 中按共享常量（`0.01`、`±25`、`±15`）筛选对应符号。 |
 | `0x418820` 修改的战役按钮布尔属性名与 GOT 槽 `0x9ba978` 静态映射 | 已证谓词 `i <= n+1`，行为面指向可见性控制，但 `0x8ab200` 体内未直接引用 `"set_visible"` | 解析 `0x8a9xxx..0x8b4xxx` 的 gdext 接口名注册循环，建立完整「接口名 ↔ GOT 槽」表（见 [CONFLICTS.md](CONFLICTS.md) C-16/C-17）。 |
 | `level_info` 结构体 `+0x30` u32 字段与各战役关卡的验收闭包 | 字段语义及逐关判据未知。`0x466d20` 第二闭包的布尔返回值用于验收布局，默认模式为 `0x4661a0`〔观测〕 | 区分 `0x442aa0` 构造写入与各关的闭包判据。见 [11-levelgen.md](11-levelgen.md) §4。 |
 | `add_soldier`（arm64 `0x49d2fc`）的 x86 地址（注：`FunctionDrawer::draw` arm64 `0x3911b4` 已解出对应 Linux **`0x4993c0`** / Win `0x15c030`，见 [16-client.md](16-client.md) §69） | 未知（`add_soldier`） | 从 arm64 函数体内提取唯一 `Location` 行号回查 x86 引用者。 |

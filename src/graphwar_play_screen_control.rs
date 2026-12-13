@@ -980,7 +980,7 @@ mod lifecycle_tests {
         let _ = (REAL_FUNC_B, REAL_START_B, REAL_END_B); // sigmoid 那发的原文仍登记在真值表里
         for (func, start, end) in [(REAL_FUNC_A, REAL_START_A, REAL_END_A)] {
             let pts = crate::graphwar_shot_calculator::shot_points(
-                func, start.0, start.1, crate::SERVER_STEP, false, crate::graphwar_path_calculator::Mode::Normal, true,
+                func, start.0, start.1, crate::SERVER_STEP, false, crate::graphwar_mode_manager::FunctionMode::NormalFunction, true,
             );
             // 真批的 `end_x` 是**被障碍挡住**那一刻的 x（不是整条曲线的末端），所以点数要按
             // "采样点走到 end_x 为止"来数：找采样序列里最接近 end_x 的那个点的下标。

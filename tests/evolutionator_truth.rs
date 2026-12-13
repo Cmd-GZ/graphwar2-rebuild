@@ -161,7 +161,7 @@ impl Case {
         assert!(Arc::ptr_eq(&ai.functions, &cfg.functions));
         assert!(Arc::ptr_eq(&ai.teams, &cfg.teams));
         assert_eq!(cfg.step, 0.01);
-        assert_eq!(cfg.function_mode, self.mode);
+        assert_eq!(cfg.function_mode as u8, self.mode);
         assert_eq!(cfg.count_obstacles, self.through);
         assert_eq!(cfg.enabled, !self.through);
         assert!(!cfg.rasterize_obstacles);

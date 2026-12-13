@@ -64,7 +64,7 @@
 - **结论**：客户端↔内核只有一层手写 FFI：`GW2Rebuild`（RefCounted）上的方法 + `GwCore` 门面；方法集合见 `src/_scaffold/gdext.rs` 的注册表，`dump` 里 `@@KERNEL methods=…` 是运行时真值。
 - **结论**：`path_calculate(expr, x0, y0, direction)` 返回的 `points` 用**棋盘（平面）坐标**，不是画布像素 —— 与 `GwCore._preview()` 同口径。
 - **结论**：错误码 5 个 + 一个兜底：`start_out_of_bounds`（`|x0|>25` 或 `|y0|>15`，**推断**）/ `undefined_at_start`（修正常数非有限数，逐位）/ `no_points`（首点后再无接受点：越界、NaN、100 次二分不收敛，逐位）/ `bad_arguments`（参数个数类型不对，实测**到不了**）/ `internal_panic`（`catch_unwind` 兜底，**推断**，从未触发）。
-- **证据**：坐标系三步链 —— `client/src/screens/play_screen.gd:454` 传入 `active_soldier.pos`；`board_to_screen(p)` 才做像素换算（`client/src/play/plane_view.gd:46-49`）；点数 2471 / 弦长 0.0090–0.0105 与 `src/graphwar_path_calculator.rs` 单侧值一致。
+- **证据**：坐标系三步链 —— `client/src/screens/play_screen.gd:454` 传入 `active_soldier.pos`；`board_to_screen(p)` 才做像素换算（`client/src/play/plane_view.gd:46-49`）；点数 2471 / 弦长 0.0090–0.0105 与 现行 `src/graphwar_shot_calculator.rs` 的采样结果一致。
 - **证据**：错误码表见 `### 3.1.2` 的历史表与 `src/_scaffold/api.rs`；契约原文在 `client/src/core/core_bridge.gd` 文件头。
 - **档位**：观测（坐标系、契约）/ 推断（两个错误码的触发条件）。
 - **注意**：新增 `.gdextension` 或改了 `.gd` 之后**必须**跑一次 `godot --headless --path client --import`，否则引擎静默不加载（`AGENTS.md` 反复踩坑条）。
@@ -73,7 +73,7 @@
 
 | 事实 | 值 | 档位 |
 |---|---|---|
-| `path_calculate` 的端到端点数（`x0/y0` 取 PlayScreen 实参） | **2471 点**，弦长 0.0090–0.0105 ⇒ 与本仓库 `src/graphwar_path_calculator.rs` 单侧值一致 | 观测（`run.sh dump` 的 `@@ PASS point count == 2471`） |
+| `path_calculate` 的端到端点数（`x0/y0` 取 PlayScreen 实参） | **2471 点**，弦长 0.0090–0.0105 ⇒ 与本仓库 现行 `src/graphwar_shot_calculator.rs` 的采样结果一致 | 观测（`run.sh dump` 的 `@@ PASS point count == 2471`） |
 | `PlayScreen` 真正画出来的点数（含 `flip` 与修正常数） | **5295 点**，弦长 0.0090 / 0.0105（我们早期用 `dx=0.02` 只到 2151 点 / 弦长 0.0200–0.0277 ⇒ 弹道"短一截"的真因） | 观测 |
 | debug / release 两份 `.so` | 端到端结果**逐位相同**（2471 / 5295），不是"debug 差点" | 逐位 |
 

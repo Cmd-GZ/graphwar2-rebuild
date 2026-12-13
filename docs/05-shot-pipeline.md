@@ -16,15 +16,15 @@
    │                                拼装修正文本 "f(x) + c"（3 位小数）并重解析（逐位）
    ▼
 ④ 等弦长点序列采样
-   │  graphwar_path_calculator.rs   经 GOT 槽 0x9bac98 间接调用 0x3c2530，step = 0.01（逐位）
+   │  graphwar_shot_calculator.rs   经 GOT 槽 0x9bac98 间接调用 0x3c2530，step = 0.01（逐位）
    ▼
 ⑤ 障碍掩膜截断与挖洞
-   │  graphwar_obstacle_manager.rs  内联变换 px=20x+500, py=20y+300 查 1000×600 掩膜；
+   │  graphwar_shot_calculator.rs   先乘 1000，再除 50，最后按轴加 500 或 300，查 1000×600 掩膜。
    │                                命中障碍即停并在停点以 fill=0xFF, r=0.5 挖洞（逐位）
    ▼
 ⑥ 实体命中扫描（在保留路径前缀上）
    │  graphwar_shot_calculator.rs   遍历存活士兵与靶子，按 ID 排除射手（0x3c4452/0x3c3e81）；
-   │                                严格 distance < radius（回放恒 0.5）判死，子弹穿过不停止（观测/逐位）
+   │                                严格 distance < radius（位置表第三个 f64）判定命中，弹道继续（观测/逐位）
    ▼
 ⑦ 生命排队与协议事件广播
    │  graphwar_life_manager.rs      产出 FunctionInfo / FunctionPoints / LifeQueuedDeath /
@@ -36,14 +36,14 @@
 
 ## 2. 修正常数 `c`（仅 Normal 模式）
 
-为保证曲线必然从开火士兵站立点 `(x0, y0)` 出发，游戏自动计算竖直平移量：
+〔观测〕采样器直接写入起点 `(x0, y0)`。普通模式还按该位置计算竖直平移量。
 
 ```text
 x0' = flip ? -x0 : x0
 c   = y0 - f(x0')
 ```
 
-- **实现方式**：GW2 将函数改写成字符串 `"f(x) + c"` 后重新解析（`0x3c5c50`），因此精度受浮点格式化影响。界面右下角 `OffsetLabel` 显示该常数（保留 3 位小数，如 ` + 0.591`）。
+- 〔逐位〕`0x3c5c50` 保留原文并补齐未配对的左括号。`0x3c5f70` 按原文求值，将结果以三位小数追加，保留负零的 ` + -0.000`。写入函数管理器后重新解析，曲线值可能与起点纵坐标略有差异。见[验证 §39](06-verification.md#39-轨迹采样与函数修正)。
 - **ODE 模式不做修正**：`Mode::Ode` 直接从 `(x0, y0)` 进行 RK4 积分，不添加修正常数；界面偏移标签置空，API 层返回 `offset = NaN`。
 
 ## 3. 微分方程模式（`Mode::Ode`）

@@ -2398,8 +2398,7 @@ impl GraphwarGameStateManager {
                     if let (Some(team), Some(pos)) = (team, pos) {
                         let corrected = GraphwarShotCalculator::calculate_corrected_function(
                             &raw_text,
-                            pos[0],
-                            pos[1],
+                            &[pos[0], pos[1]],
                             team == GraphwarTeam::Team2,
                         );
                         functions.set_function(sid, &raw_text, Some(&corrected));
@@ -2419,7 +2418,7 @@ impl GraphwarGameStateManager {
             functions: Arc::clone(&functions.data),
             teams: Arc::clone(&teams.data),
             rasterize_obstacles: true,
-            function_mode: modes.function_mode as u8,
+            function_mode: modes.function_mode,
             enabled: true,
             count_obstacles: false,
         };

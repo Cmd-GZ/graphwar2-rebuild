@@ -92,11 +92,10 @@ pub const E: f64 = std::f64::consts::E;
 //
 //     math_function::MathFunction::new      文本 -> 前缀 token   @0x4ed670  docs/03-function-language.md
 //     math_function::eval                   前缀 token -> f64    @0x4eb9d0  docs/03-function-language.md
-//     graphwar_path_calculator::calculate   点序列采样           @0x3c2530  docs/04-path-sampling.md
-//     graphwar_shot_calculator::correction  修正常数             @0x3c5f70  docs/05-shot-pipeline.md
+//     GraphwarShotCalculator::calculate_function   点序列采样           @0x3c2530  docs/04-path-sampling.md
+//     GraphwarShotCalculator::calculate_function_offset_str   修正后缀  @0x3c5f70  docs/05-shot-pipeline.md
 //
-// 说明：原程序还有一趟常量折叠（@0x4eb830），但它不改变数值结果，
-// 现有对拍中解析产物已与该行为相容，故本 crate 暂未单列该步骤。
+// MathFunction::remove_offset @0x4eb830 移除偏移。AI 常量折叠在 simplify_recursive @0x4ebbe0。
 
 // ---- 复原层：每个文件都必须能指到原版模块（docs/02-module-map.md §17）----
 pub mod math_function;

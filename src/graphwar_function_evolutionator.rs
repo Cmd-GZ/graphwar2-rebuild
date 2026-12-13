@@ -1035,7 +1035,10 @@ impl GraphwarFunctionEvolutionator {
             functions: functions.clone(),
             teams: teams.clone(),
             rasterize_obstacles: false,
-            function_mode: mode as u8,
+            function_mode: match mode {
+                VarMode::Normal => crate::graphwar_mode_manager::FunctionMode::NormalFunction,
+                VarMode::DiffEq => crate::graphwar_mode_manager::FunctionMode::DiffEqFunction,
+            },
             enabled: !through_obstacles,
             count_obstacles: through_obstacles,
         };

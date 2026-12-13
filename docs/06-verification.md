@@ -41,7 +41,7 @@
 | 函数解析器（`0x4ed670`） | `fixtures/parse_matrix_truth.tsv` 的 7,106 例构造矩阵，另以 `--real-all` 读取 16,821 条真实回放去重原文 | 两组词元均全部一致（逐位） |
 | 表达式求值器（`0x4eb9d0`） | `fixtures/eval.tsv` 70 例，矩阵 49,742 槽，语料 117,747 槽 | 直接运行 Linux x86-64 ELF 全部一致。Unicorn 在矩阵有 7 个 NaN 符号位差 |
 | `to_text`（`0x4ec160`） | 1,032 例对照 | 1,032/1,032 逐字符一致（逐位） |
-| 等弦长采样器（`0x3c2530`） | `fixtures/path.tsv` 224 条（Normal/ODE × flip 全组合）+ 上游 2,552 条点序列 | 游戏可达参数域内逐点逐位一致；域外退化组合（`step=49.99` 贴边奇点）有 1 例已知差异 |
+| 等弦长采样器（`0x3c2530`） | `fixtures/path.tsv` 224 条，另有 §39 双平台求值输入与点列 | 逐点逐位一致。旧记录 `step=49.99` 的情形以 `y0=0` 复测一致，原脚本未保留 |
 | 障碍光栅化与点测（`0x3f11e0`/`0x3f15b0`） | unicorn 直调 + 300 随机点 + 15 组装配模拟 | 掩膜逐字节一致，命中序号全一致（逐位） |
 | 关卡随机生成（ChaCha12 + ziggurat） | 注入真机捕获的 ChaCha 状态重放 | 13/13 障碍坐标与半径逐位预测一致（逐位） |
 
@@ -975,4 +975,37 @@ cargo test --offline --test function_request_truth --test room_cycle_truth --tes
 .reference/venv/bin/python tools/server_connection_oracle.py --check
 cargo test --offline --test server_loop_truth --test server_connection_truth
 cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
+```
+
+## 39. 轨迹采样与函数修正
+
+〔观测〕Android 2.0.60 `.symtab` 与 Linux 的地址配对见 `fixtures/sym_match.tsv` 和 `fixtures/denom_drawers_math_anchors.tsv`。三条函数均归 `GraphwarShotCalculator`，均无项目 `Location`。故本次调整了函数体、入参和调用关系，527 个可按行号归属的函数分母保持原值。
+
+| 操作 | Linux | Android |
+|---|---|---|
+| 采样入口 | `0x3c2530`，槽 `0x9bac98` | `0x3b5374` |
+| 普通模式全步、半步求值 | `0x3c2990 / 0x3c2a1c` | `0x3b5618 / 0x3b5664` |
+| 半步弦长比较 | `0x3c2a43` | `0x3b567c` |
+| 微分方程首斜率 | `0x3c262f` | `0x3b5430` |
+| 每次重试的其余三次求值 | `0x3c26f0 / 0x3c2734 / 0x3c276f` | `0x3b54a4 / 0x3b54cc / 0x3b54f0` |
+| 补括号与拼接 | `0x3c5c50` | `0x3b79a8` |
+| 偏移后缀 | `0x3c5f70`，槽 `0x9bacf0` | `0x3b7c70` |
+
+〔观测〕Linux `0x3c255d..0x3c259b` 先给空向量写入起点，初始占位指针为 8，第一次分配容量为 4。`0x3c25bd..0x3c25f1` 在这之后计算新点预算。普通模式的半步和微分方程首斜率位置可从两平台的调用次数区分。`fixtures/sampler_truth.jsonl` 记录了 90 组的各调用点计数、容量、寄存器输入与点列摘要，含两组双向的半步 `NaN`，见[路径采样 §5](04-path-sampling.md#5-验证结果与已知边界)。
+
+〔逐位〕以原版解析文本，记录每次顶层求值的 `(x,y,dy)` 三个双精度数，再记录原版输出的点列。普通模式全步 3,070 次、半步 532 次，微分方程 `k1` 352 次、其余三项各 2,866 次。Linux 的 `12,552 × 24 + 504 × 16 = 309,312` 字节与本机 Rust 调试版、优化版逐字节一致。两原版的所有输出点、容量及调用次数相同。仅两例 `step=+∞` 的微分方程求值输入存在差异，每例 300 个 NaN 的符号位相反，Linux 为 `fff8000000000000`，Android 为 `7ff8000000000000`，两份摘要分列保存。
+
+〔观测〕Linux `0x3c5e3d..0x3c5e68` 先复制原文，`0x3c5e90..0x3c5ec3` 逐个补右括号。`0x3c5d9a` 用原文调用后缀函数，后者在 `0x3c6043` 比较符号，格式化数值后追加至三字节前缀。`0x3c5eef` 是拼入后缀时的扩容路径。长度为 80 的原文追加后容量为 160，18 个左括号接 `x` 的样本先从 19 扩至 38，再到 76。
+
+〔逐位〕`fixtures/correction_string_truth.jsonl` 逐条保留 50 组完整输出文本和容量。合法方向位两平台一致。另有两组原始寄存器探针超出 Rust `bool` 值域。`0x100` 在 Linux 只读低字节，在 Android `0x3b7d00` 比较整个 `w21`，分别给出 ` + 2.402` 和 ` + 3.598`。Rust 测试只传入各自对应的合法布尔值。
+
+〔推断〕采样入口按指向单个 24 字节 `MathFunction` 的引用传参。修正入口从同一地址读取两个连续 `f64`，以 `&[f64; 2]` 表示。原始源码中起点类型的拼法未知。离线工具保留 `graphwar_path_calculator::calculate` 入口。普通对局先修正文本再解析，直调 `shot_points` 的全精度偏移选项与实战的三位小数有别。
+
+在仓库根目录运行，原始字节只写入临时目录。下面两次 Rust 命令均读取原始字节验证。
+
+```bash
+export GW2_SAMPLER_BYTES="$(mktemp)"
+.reference/venv/bin/python tools/sampler_oracle.py --check
+cargo test --offline --lib _scaffold::sampler
+cargo test --offline --release --lib _scaffold::sampler
 ```

@@ -1,0 +1,50 @@
+{"case":"V2-01","text":"","start":["0000000000000000","0000000000000000"],"flag":0,"corrected":[8," + 0.000"],"offset":[8," + 0.000"],"android":null}
+{"case":"V2-02","text":"0","start":["0000000000000000","0000000000000000"],"flag":0,"corrected":[9,"0 + 0.000"],"offset":[8," + 0.000"],"android":null}
+{"case":"V2-03","text":"x","start":["4014000000000000","0000000000000000"],"flag":0,"corrected":[9,"x - 5.000"],"offset":[8," - 5.000"],"android":null}
+{"case":"V2-04","text":"x/2","start":["4038800000000000","0000000000000000"],"flag":0,"corrected":[12,"x/2 - 12.250"],"offset":[9," - 12.250"],"android":null}
+{"case":"V2-05","text":"x/2","start":["c038800000000000","0000000000000000"],"flag":0,"corrected":[12,"x/2 + 12.250"],"offset":[9," + 12.250"],"android":null}
+{"case":"V2-06","text":"x^3","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[11,"x^3 - 1.000"],"offset":[8," - 1.000"],"android":null}
+{"case":"V2-07","text":"x ^ 3","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[13,"x ^ 3 - 1.000"],"offset":[8," - 1.000"],"android":null}
+{"case":"V2-08","text":"X^3","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[11,"X^3 - 1.000"],"offset":[8," - 1.000"],"android":null}
+{"case":"V2-09","text":"x^3   ","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[14,"x^3    - 1.000"],"offset":[8," - 1.000"],"android":null}
+{"case":"V2-10","text":"  x^3","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[13,"  x^3 - 1.000"],"offset":[8," - 1.000"],"android":null}
+{"case":"V2-11","text":"sin x","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[13,"sin x - 0.841"],"offset":[8," - 0.841"],"android":null}
+{"case":"V2-12","text":"sin(x)","start":["4004000000000000","4008000000000000"],"flag":0,"corrected":[14,"sin(x) + 2.402"],"offset":[8," + 2.402"],"android":null}
+{"case":"V2-13","text":"sin(x)","start":["4004000000000000","4008000000000000"],"flag":1,"corrected":[14,"sin(x) + 3.598"],"offset":[8," + 3.598"],"android":null}
+{"case":"V2-14","text":"sin(x)","start":["4004000000000000","4008000000000000"],"flag":256,"corrected":[14,"sin(x) + 2.402"],"offset":[8," + 2.402"],"android":[[14,"sin(x) + 3.598"],[8," + 3.598"]]}
+{"case":"V2-15","text":"sin(x)","start":["4004000000000000","4008000000000000"],"flag":2,"corrected":[14,"sin(x) + 3.598"],"offset":[8," + 3.598"],"android":null}
+{"case":"V2-16","text":"tan(x)","start":["0000000000000000","0000000000000000"],"flag":0,"corrected":[14,"tan(x) + 0.000"],"offset":[8," + 0.000"],"android":null}
+{"case":"V2-17","text":"sqrt(x)","start":["4010000000000000","0000000000000000"],"flag":0,"corrected":[15,"sqrt(x) - 2.000"],"offset":[8," - 2.000"],"android":null}
+{"case":"V2-18","text":"exp(x)+ln(x)","start":["3ff8000000000000","0000000000000000"],"flag":0,"corrected":[24,"exp(x)+ln(x) - 4.887"],"offset":[8," - 4.887"],"android":null}
+{"case":"V2-19","text":"abs((abs((-0.57+x))+-4.85))","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[54,"abs((abs((-0.57+x))+-4.85)) - 4.420"],"offset":[8," - 4.420"],"android":null}
+{"case":"V2-20","text":"1/0","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[9,"1/0 - inf"],"offset":[8," - inf"],"android":null}
+{"case":"V2-21","text":"sqrt(-1)","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[16,"sqrt(-1) + NaN"],"offset":[8," + NaN"],"android":null}
+{"case":"V2-22","text":"2+3","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[11,"2+3 - 5.000"],"offset":[8," - 5.000"],"android":null}
+{"case":"V2-23","text":"x/100000","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[16,"x/100000 - 0.000"],"offset":[8," - 0.000"],"android":null}
+{"case":"V2-24","text":"x/100000","start":["bff0000000000000","0000000000000000"],"flag":0,"corrected":[16,"x/100000 + 0.000"],"offset":[8," + 0.000"],"android":null}
+{"case":"V2-25","text":"x^2+1","start":["3ff0000000000000","4000000000000000"],"flag":0,"corrected":[13,"x^2+1 + 0.000"],"offset":[8," + 0.000"],"android":null}
+{"case":"V2-26","text":"x","start":["7ff8000000000000","0000000000000000"],"flag":0,"corrected":[8,"x + NaN"],"offset":[8," + NaN"],"android":null}
+{"case":"V2-27","text":"x","start":["7ff0000000000000","0000000000000000"],"flag":0,"corrected":[8,"x - inf"],"offset":[8," - inf"],"android":null}
+{"case":"V2-28","text":"x","start":["8000000000000000","0000000000000000"],"flag":0,"corrected":[9,"x + 0.000"],"offset":[8," + 0.000"],"android":null}
+{"case":"V2-29","text":"x","start":["3ff0000000000000","7fe1ccf385ebc8a0"],"flag":0,"corrected":[317,"x + 100000000000000001097906362944045541740492309677311846336810682903157585404911491537163328978494688899061249669721172515611590283743140088328307009198146046031271664502933027185697489699588559043338384466165001178426897626212945177628091195786707458122783970171784415105291802893207873272974885715430223118336.000"],"offset":[316," + 100000000000000001097906362944045541740492309677311846336810682903157585404911491537163328978494688899061249669721172515611590283743140088328307009198146046031271664502933027185697489699588559043338384466165001178426897626212945177628091195786707458122783970171784415105291802893207873272974885715430223118336.000"],"android":null}
+{"case":"V2-30","text":"x","start":["3ff0000000000000","7ff8000000000000"],"flag":0,"corrected":[8,"x + NaN"],"offset":[8," + NaN"],"android":null}
+{"case":"V2-31","text":"x+1","start":["c00c000000000000","0000000000000000"],"flag":1,"corrected":[11,"x+1 - 4.500"],"offset":[8," - 4.500"],"android":null}
+{"case":"V2-32","text":"cos((0.19*(6.70+x)))","start":["4027ecd380f88ede","400df47fb5594480"],"flag":1,"corrected":[40,"cos((0.19*(6.70+x))) + 3.204"],"offset":[8," + 3.204"],"android":null}
+{"case":"V2-33","text":"abs((abs((-0.57+x))+-4.85))","start":["402c9c7d82b71ac9","bff63f83a215bd90"],"flag":1,"corrected":[54,"abs((abs((-0.57+x))+-4.85)) - 11.416"],"offset":[9," - 11.416"],"android":null}
+{"case":"V3-01","text":"(x","start":["3ff0000000000000","4000000000000000"],"flag":0,"corrected":[16,"(x) + 1.000"],"offset":[8," + 1.000"],"android":null}
+{"case":"V3-02","text":"((x","start":["3ff0000000000000","4000000000000000"],"flag":0,"corrected":[16,"((x)) + 1.000"],"offset":[8," + 1.000"],"android":null}
+{"case":"V3-03","text":"x)","start":["3ff0000000000000","4000000000000000"],"flag":0,"corrected":[10,"x) + 1.000"],"offset":[8," + 1.000"],"android":null}
+{"case":"V3-04","text":"sin(x","start":["3ff0000000000000","4000000000000000"],"flag":0,"corrected":[20,"sin(x) + 1.159"],"offset":[8," + 1.159"],"android":null}
+{"case":"V3-05","text":"(()","start":["3ff0000000000000","4000000000000000"],"flag":0,"corrected":[16,"(()) + 2.000"],"offset":[8," + 2.000"],"android":null}
+{"case":"V3-06","text":"x(","start":["3ff0000000000000","4000000000000000"],"flag":0,"corrected":[16,"x() + 2.000"],"offset":[8," + 2.000"],"android":null}
+{"case":"V3-07","text":"))x((","start":["3ff0000000000000","4000000000000000"],"flag":0,"corrected":[20,"))x(()) + 2.000"],"offset":[8," + 2.000"],"android":null}
+{"case":"V3-08","text":"0","start":["3ff0000000000000","8000000000000000"],"flag":0,"corrected":[10,"0 + -0.000"],"offset":[9," + -0.000"],"android":null}
+{"case":"V3-09","text":"x","start":["7fe1ccf385ebc8a0","ffe1ccf385ebc8a0"],"flag":0,"corrected":[8,"x - inf"],"offset":[8," - inf"],"android":null}
+{"case":"V3-10","text":"x","start":["ffe1ccf385ebc8a0","7fe1ccf385ebc8a0"],"flag":0,"corrected":[8,"x + inf"],"offset":[8," + inf"],"android":null}
+{"case":"V3-11","text":"(x","start":["3ff0000000000000","4000000000000000"],"flag":1,"corrected":[16,"(x) + 3.000"],"offset":[8," + 3.000"],"android":null}
+{"case":"extend","text":"x                                                                               ","start":["3ff0000000000000","0000000000000000"],"flag":0,"corrected":[160,"x                                                                                - 1.000"],"offset":[8," - 1.000"],"android":null}
+{"case":"repeat","text":"((((((((((((((((((x","start":["3ff0000000000000","3ff0000000000000"],"flag":1,"corrected":[76,"((((((((((((((((((x)))))))))))))))))) + 2.000"],"offset":[8," + 2.000"],"android":null}
+{"case":"unicode","text":"π🙂(x)","start":["3ff0000000000000","4000000000000000"],"flag":0,"corrected":[18,"π🙂(x) - 1.142"],"offset":[8," - 1.142"],"android":null}
+{"case":"unicode-close","text":"(((猫(x","start":["3ff0000000000000","4000000000000000"],"flag":1,"corrected":[32,"(((猫(x)))) + 3.000"],"offset":[8," + 3.000"],"android":null}
+{"case":"mixed","text":"))(((x + 7)(","start":["bff0000000000000","c028b0a3d70a3d71"],"flag":0,"corrected":[24,"))(((x + 7)())) - 12.345"],"offset":[9," - 12.345"],"android":null}
+{"case":"round","text":"(((x","start":["3ff4000000000000","3ff5000000000000"],"flag":0,"corrected":[16,"(((x))) + 0.062"],"offset":[8," + 0.062"],"android":null}

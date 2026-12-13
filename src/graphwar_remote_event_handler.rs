@@ -297,8 +297,9 @@ impl GraphwarRemoteEventHandler {
                 let team = host.team_get(owner_id);
                 if let (Some(team), Some(tokens)) = (team, func) {
                     let mode = host.mode_get_function();
+                    let function = crate::math_function::MathFunction::from_tokens(tokens);
                     let mut points = host.calculate_function(
-                        &tokens,
+                        &function,
                         team,
                         mode,
                         start_x,
@@ -1719,21 +1720,17 @@ pub trait ServerRemoteHost {
     /// 默认直接调用已逐位复原的 `GraphwarShotCalculator::calculate_function`。
     fn calculate_function(
         &mut self,
-        tokens: &[crate::Token],
+        function: &crate::math_function::MathFunction,
         team: GraphwarTeam,
         mode: FunctionMode,
         start_x: f64,
         start_y: f64,
         step: f64,
     ) -> Vec<(f64, f64)> {
-        let calc_mode = match mode {
-            FunctionMode::NormalFunction => crate::graphwar_path_calculator::Mode::Normal,
-            FunctionMode::DiffEqFunction => crate::graphwar_path_calculator::Mode::Ode,
-        };
         crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function(
-            tokens,
+            function,
             team == GraphwarTeam::Team2,
-            calc_mode,
+            mode,
             start_x,
             start_y,
             step,

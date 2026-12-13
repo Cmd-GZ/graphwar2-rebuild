@@ -41,10 +41,10 @@ Linux 目标二进制 `libgraphwarrust.so` 已经过 `strip`（无符号表）�
 玩家输入文本 "sin(x)"
   │  graphwar_function_input.rs    输入框仅移除空格并做 28 条字符折叠
   ▼
-前缀 (Polish) token 列表            math_function.rs  解析 @0x4ed670 + 常量折叠 @0x4eb830
+前缀 (Polish) token 列表            math_function.rs  玩家输入解析 @0x4ed670，AI 常量折叠另见 @0x4ebbe0
   │  graphwar_shot_calculator.rs   计算修正常数 c = y0 - f(±x0) 并重写修正串（ODE 模式无修正）
   ▼
-等弦长采样点序列                     graphwar_path_calculator.rs @0x3c2530（step = 0.01，上限 20,000 点）
+等弦长采样点序列                     graphwar_shot_calculator.rs @0x3c2530（step = 0.01，起点加最多 20,000 个新点）
   │  graphwar_obstacle_manager.rs  在 1000×600 位图掩膜上逐点检测障碍并截断，命中处挖 r = 0.5 圆洞
   │  graphwar_shot_calculator.rs   在保留路径上扫描存活实体（按 ID 排除射手，严格 distance < radius）
   ▼

@@ -28,7 +28,7 @@
 | 其中同时引用两个以上模块 Location 的（已压平，不重复计数） | 86 |
 
 **归属率只有 4.0%，而且偏得厉害 —— 这是本表最重要的一条警告。**
-只有带 panic 点（`unwrap`/`expect`/越界/`panic!`）的函数才留锚。纯计算函数没有：求值器 `0x4eb9d0` 和采样器 `0x3c2530` 的**整个函数体里一个 `Location` 引用都没有**，所以它们根本归属不出来。具体后果是 `graphwar_path_calculator.rs` 的 `orig_funcs` 只有 1，而采样器就装在那个模块里。
+本表按 Ghidra 分区归属。求值器 `0x4eb9d0` 的行号引用在另一分段（见 §1.4），采样器 `0x3c2530` 本身无项目行号引用。这两个入口均在 527 条之外。Android 符号和双平台指令对拍将采样器归入 `graphwar_shot_calculator.rs`，`graphwar_path_calculator.rs` 的 `0x467530` 处理关卡连通性。详见 docs/06 §39。
 ⇒ **`orig_funcs` 只能当「有多少函数能被硬证据钉到某个源文件」的下限，不能当模块规模。**写「这个模块有 N 个函数」是错的。
 
 ### 0.2 模块分母：82 个（2026-11-28 T112 从 78 修正）
@@ -66,7 +66,7 @@
 **地址空间**：本表全部是 **ELF 虚地址**。Ghidra/REA 地址 = 虚地址 + `0x100000`，只能加一次。函数表本身已经是虚地址（`fs[0] = 0x37b940`、`fs[-1] = 0x94eb70`，正好等于 `.text` 区间），四个已知入口 `0x4eb9d0`/`0x4ed670`/`0x3c2530`/`0x3c5f70` 在表里**精确命中** —— 这同时钉死了地址口径。
 
 ### 1.2 我们这一半
-`src/**/*.rs` 里 `fn` 的条数，先剔除注释、字符串与字符字面量再匹配（否则注释里的 `fn` 会被数进来）。**只有 `src/` 算实现**：`client/` 那套 GDScript 是仿制品（`AGENTS.md` §0.4），不计。
+`src/**/*.rs` 里 `fn` 的条数，先剔除注释、字符串与字符字面量再匹配（否则注释里的 `fn` 会被数进来）。`client/` 中回收的场景与小控件脚本见 docs/16，本表只统计 Rust 实现。
 
 ### 1.3 五档怎么判
 
@@ -80,16 +80,17 @@
 
 `--check` 会验证不变式：`未做`/`未知` 的 `ours_file` 必须为空，其余三档必须非空。
 
-### 1.4 自校验：那条「求值器/解析器都应落 math_function.rs」只成立一半
-`AGENTS.md` 把「`0x4eb9d0`（求值器）/ `0x4ed670`（解析器）应落 `src/math_function.rs`」当成这套方法的自校验。实测（本脚本每次运行都会重算）：
+### 1.4 自校验与分段边界
+〔观测〕按 Ghidra 起点切分时，以下两个求值入口的错误分支落入各自尾段。本脚本校验两个引用地址、同一重定位槽 `0x95fe90` 及其文件、行、列。完整范围可用 `tools/addr_probe.py fde` 复核。
 
-| 函数 | 体内的 Location 引用 | 归属 |
+| 入口 | 行号引用 | Ghidra 归属分段 |
 |---|---|---|
-| `0x4ed670`（解析器，0xa70 字节） | `0x4edf1f: lea -> 槽 0x95fec0` = `math_function.rs:75` | ✅ `math_function.rs` |
-| `0x4eb9d0`（求值器，0x131 字节） | **一条都没有**（全函数只有 3 处 rip 引用，分别指向 `.rodata` 常量和两个 `jmp *GOT`） | ❌ 归属不出来 |
+| `0x4ed670` 解析器 | `0x4edf1f → 0x95fec0`，`math_function.rs:75` | `0x4ed670` |
+| `0x4eb920..0x4eb9cb` 单词元求值 | `0x4eb9b9 → 0x95fe90`，`math_function.rs:184:24` | `0x4eb94b` |
+| `0x4eb9d0..0x4ebbe0` 递归求值 | `0x4ebbce → 0x95fe90`，`math_function.rs:184:24` | `0x4ebb68` |
+| `0x3c2530` 轨迹采样 | 无项目行号 | 入口未归入 527 条 |
 
-`0x4eb9d0` 是自递归的求值器（`call 0x4eb9d0` 两次递归左右操作数），用 `bt` 位测试分派 tag，**整条路径没有 panic**，所以没有 `Location` 可抓。
-⇒ 这条自校验**只能验解析器**。求值器要归属，得靠人工反编译或调用图推断。这不否定它属于 `math_function.rs`（`docs/03` 的函数语言证据链仍然成立），但它**不是**这套方法能自动得出的结论，本表也不假装能。
+`fixtures/na_ledger_full.tsv` 将两个尾段归为 `na:ghidra-split`，不能再将它们计作独立的源码函数。
 
 ## 2. 逐模块矩阵
 `ours_funcs` 是整个文件的 `fn` 条数，**不是**「这个模块实现了多少个函数」；`src/game.rs` 一个文件服务多个原版模块，所以那些行会重复出现同一个数。
@@ -138,7 +139,7 @@
 | `graphwar_name_manager.rs` | 3 | 3 | `src/graphwar_name_manager.rs` | 16 | 观测 |
 | `graphwar_nodes.rs` | 11 | 1 | `src/graphwar_nodes.rs` | 41 | 观测 |
 | `graphwar_obstacle_manager.rs` | 8 | 14 | `src/graphwar_obstacle_manager.rs` | 21 | 逐位 |
-| `graphwar_path_calculator.rs` | 1 | 9 | `src/graphwar_path_calculator.rs` | 10 | 逐位 |
+| `graphwar_path_calculator.rs` | 1 | 9 | `src/graphwar_path_calculator.rs` | 8 | 逐位 |
 | `graphwar_plane.rs` | 10 | 19 | `src/graphwar_plane.rs+src/plane.rs` | 179 | 观测 |
 | `graphwar_plane_pos_manager.rs` | 6 | 9 | `src/graphwar_plane_pos_manager.rs` | 21 | 观测 |
 | `graphwar_play_screen_control.rs` | 10 | 64 | `src/graphwar_play_screen_control.rs` | 289 | 观测 |
@@ -154,7 +155,7 @@
 | `graphwar_server_broker_handler.rs` | 3 | 5 | `src/graphwar_server_broker_handler.rs` | 37 | 观测 |
 | `graphwar_server_connection_handler.rs` | 6 | 24 | `src/graphwar_server_connection_handler.rs` | 21 | 逐位 |
 | `graphwar_setup_control.rs` | 21 | 70 | `src/graphwar_setup_control.rs` | 418 | 观测 |
-| `graphwar_shot_calculator.rs` | 1 | 12 | `src/graphwar_shot_calculator.rs+src/graphwar_shot_calculator/settle.rs` | 89 | 逐位 |
+| `graphwar_shot_calculator.rs` | 1 | 12 | `src/graphwar_shot_calculator.rs+src/graphwar_shot_calculator/settle.rs` | 90 | 逐位 |
 | `graphwar_soldier_manager.rs` | 4 | 5 | `src/graphwar_soldier_manager.rs` | 22 | 观测 |
 | `graphwar_stream_buffer.rs` | 0 | 0 | `src/graphwar_stream_buffer.rs` | 26 | 观测 |
 | `graphwar_target_manager.rs` | 3 | 4 | `src/graphwar_target_manager.rs` | 12 | 观测 |
@@ -215,9 +216,9 @@
 | `src/_scaffold/broker.rs` | **我们自己的一台 broker 服务端**；原版只有连 broker 的客户端，没有服务端 |
 | `src/_scaffold/protocol.rs` | 报文编解码装配层；原版没有同名模块，编解码分散在各 handler 里 |
 | `src/_scaffold/ai_explain.rs` | AI 决策链解释器（工具）；不引入新行为，只把已对过地址的零件按原版顺序跑一遍 |
-| `client/` | 整个 Godot 客户端是照 .tscn 与截图重写的仿制品，**不是**原版源码（AGENTS §0.4） |
+| `src/_scaffold/sampler.rs` | 旧版离线采样接口与求值输入跟踪。原版采样器在 graphwar_shot_calculator.rs。 |
 
-合计 **12 处**。其中 `src/_scaffold/broker.rs` 和 `client/` 最容易误判：前者是我们自己写的服务端（原版只有连 broker 的客户端），后者整个是仿制品。
+这里列举 **12 处**。场景与视图脚本的回收情况另见 docs/16。
 
 ## 5. 抽查：三个模块的函数数是手数出来的
 `--check` 会重算并断言下面三个数没漂。
@@ -234,7 +235,7 @@
 
 1. **不要**把 `orig_funcs` 相加当「原版函数总数」。它是可归属下限，而且系统性漏掉所有纯计算模块（求值器、采样器就是现成的反例）。
 2. **模块级分母（`scope=graphwar` 共 66 个，其中 66 个有同名 `src/graphwar_*.rs`；总数 82）现在**不再**是「Location 下限」，而是**未 strip 符号表**的读数（§0.2）：符号路径证明模块存在，与「这个模块有没有 panic 点」无关。它仍然只是**那一个构建**的下限（整模块被内联到只剩 `drop glue` 时只能看见类型名），所以要跨版本并集（N_union）一起来读。**函数级**归属仍只有 4.0%（Location 口径，见 §0.1）。
-3. 想提高函数级覆盖，只有两条路：(a) 把 `0x3c2bc0` / `0x3c2530` 这类无锚函数**逐个反编译并人工归属**；(b) 沿调用图从锚点扩散 —— 但那是**推断**，`docs/02` §10 做过（885/13263，6.7%，hub 节点被高估），不能进总账。
+3. 想提高函数级覆盖，只有两条路：(a) 把 `0x3c5c50` / `0x3c2530` 这类无锚函数**逐个反编译并人工归属**；(b) 沿调用图从锚点扩散 —— 但那是**推断**，`docs/02` §10 做过（885/13263，6.7%，hub 节点被高估），不能进总账。
 4. 一次 `--check` 只要几秒到一分钟（取决于 capstone 扫 `.text`），**`src/` 一改，`ours_funcs` 就会漂，`--check` 会失败** —— 这是故意的：过期矩阵比没有矩阵更糟。
 
 ## 7. 与既有文档的口径差异（别以为是矛盾）
@@ -260,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（134 个文件、6497 条 `fn`） | `2108edae618ac821a8b03a4e5eb07f6894d9fb0cc55f7b3a272145de3a0ed947` |
+| `src/` 树（135 个文件、6503 条 `fn`） | `4a4473161a2ee66b35eb33be9fad884c441797fdbc420ab10694e6fc13cc3df5` |
 

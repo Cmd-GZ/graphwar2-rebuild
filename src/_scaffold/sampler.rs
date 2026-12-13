@@ -1,0 +1,160 @@
+//! Compatibility for offline callers of graphwar_path_calculator::calculate.
+//! The game calls GraphwarShotCalculator directly with its FunctionMode.
+
+use crate::graphwar_mode_manager::FunctionMode;
+use crate::graphwar_shot_calculator::GraphwarShotCalculator;
+use crate::Token;
+use crate::math_function::MathFunction;
+
+#[allow(non_upper_case_globals)]
+impl FunctionMode {
+    pub const Normal: Self = Self::NormalFunction;
+    pub const Ode: Self = Self::DiffEqFunction;
+}
+
+pub fn calculate(
+    tokens: &[Token],
+    x0: f64,
+    y0: f64,
+    step: f64,
+    flip: bool,
+    mode: FunctionMode,
+) -> Vec<(f64, f64)> {
+    let function = MathFunction::from_tokens(tokens.to_vec());
+    GraphwarShotCalculator::calculate_function(&function, flip, mode, x0, y0, step)
+}
+
+#[cfg(test)]
+pub(crate) mod truth {
+    use super::*;
+    use serde_json::Value;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static INPUTS: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn eval(tokens: &[Token], x: f64, y: f64, dy: f64) -> f64 {
+        INPUTS.with(|trace| {
+            if let Some(bytes) = trace.borrow_mut().as_mut() {
+                for v in [x, y, dy] {
+                    bytes.extend(v.to_le_bytes());
+                }
+            }
+        });
+        crate::math_function::eval(tokens, x, y, dy)
+    }
+
+    fn digest(bytes: &[u8]) -> String {
+        let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        });
+        format!("{hash:016x}")
+    }
+
+    fn number(value: &Value) -> f64 {
+        f64::from_bits(u64::from_str_radix(value.as_str().unwrap(), 16).unwrap())
+    }
+
+    #[test]
+    fn correction_strings_and_capacities_match_machine_code() {
+        for line in include_str!("../../fixtures/correction_string_truth.jsonl").lines() {
+            let row: Value = serde_json::from_str(line).unwrap();
+            let text = row["text"].as_str().unwrap();
+            let start = std::array::from_fn(|i| number(&row["start"][i]));
+            let flag = row["flag"].as_u64().unwrap();
+            // Non-bool register probes are tested through their observed boolean equivalents.
+            let outputs = |flip| {
+                let full = GraphwarShotCalculator::calculate_corrected_function(text, &start, flip);
+                let offset =
+                    GraphwarShotCalculator::calculate_function_offset_str(text, &start, flip);
+                serde_json::json!([[full.capacity(), full], [offset.capacity(), offset]])
+            };
+            let linux = serde_json::json!([row["corrected"], row["offset"]]);
+            assert_eq!(outputs(flag as u8 != 0), linux, "Linux {}", row["case"]);
+            let arm = if row["android"].is_null() {
+                &linux
+            } else {
+                &row["android"]
+            };
+            assert_eq!(&outputs(flag != 0), arm, "Android {}", row["case"]);
+        }
+    }
+
+    #[test]
+    fn empty_input_matches_room_cycle_endpoints() {
+        use crate::graphwar_shot_calculator::shot_points;
+        // room_cycle_truth.jsonl empty / timeout_ode. Normal goes through
+        // FunctionInfo before sampling, ODE keeps the original empty text.
+        for (mode, flip, x0, end) in [
+            (
+                FunctionMode::NormalFunction,
+                false,
+                -4.0,
+                24.996874999997523,
+            ),
+            (FunctionMode::DiffEqFunction, true, 4.0, -24.996874999997523),
+        ] {
+            let points = shot_points("", x0, 0., crate::STEP_DEFAULT, flip, mode, true);
+            assert_eq!(points.first(), Some(&(x0, 0.0)));
+            assert_eq!(points.last(), Some(&(end, 0.0)));
+        }
+    }
+
+    #[test]
+    fn sampler_evaluations_and_points_match_machine_code() {
+        let raw = std::env::var_os("GW2_SAMPLER_BYTES").map(|p| std::fs::read(p).unwrap());
+        let mut offset = 0;
+        for (i, line) in include_str!("../../fixtures/sampler_truth.jsonl")
+            .lines()
+            .enumerate()
+        {
+            let row: Value = serde_json::from_str(line).unwrap();
+            let [x, y, step] = std::array::from_fn(|j| number(&row["args"][j]));
+            let mode = if row["mode"] == 0 {
+                FunctionMode::NormalFunction
+            } else {
+                FunctionMode::DiffEqFunction
+            };
+            let function = MathFunction::from_text(row["text"].as_str().unwrap());
+            let flip = row["flip"].as_bool().unwrap();
+            INPUTS.with(|v| v.replace(Some(vec![])));
+            let points =
+                GraphwarShotCalculator::calculate_function(&function, flip, mode, x, y, step);
+            let trace = INPUTS.with(|v| v.take().unwrap());
+            let calls = row["calls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap() as usize)
+                .sum::<usize>();
+            assert_eq!(trace.len(), calls * 24, "input count, case {i}");
+            let got = digest(&trace);
+            if cfg!(target_arch = "aarch64") && row.get("android_trace").is_some() {
+                assert_eq!(got, row["android_trace"], "AArch64 case {i}");
+            } else {
+                assert_eq!(got, row["trace"], "case {i}");
+            }
+            assert_eq!(points.capacity(), row["capacity"], "capacity case {i}");
+            assert_eq!(points.len(), row["size"], "length case {i}");
+            let bytes: Vec<u8> = points
+                .iter()
+                .flat_map(|&(a, b)| a.to_le_bytes().into_iter().chain(b.to_le_bytes()))
+                .collect();
+            assert_eq!(digest(&bytes), row["points"], "points case {i}");
+            if let Some(raw) = raw.as_deref() {
+                for data in [trace.as_slice(), bytes.as_slice()] {
+                    let end = offset + data.len();
+                    assert!(
+                        raw[offset..end] == *data,
+                        "raw Linux bytes, case {i}, offset {offset}"
+                    );
+                    offset = end;
+                }
+            }
+        }
+        if let Some(raw) = raw {
+            assert_eq!(offset, raw.len());
+        }
+    }
+}

@@ -613,7 +613,7 @@ impl ServerRemoteHost for RecorderHost {
 
     fn calculate_function(
         &mut self,
-        _tokens: &[Token],
+        _function: &gw2_rebuild::math_function::MathFunction,
         team: GraphwarTeam,
         mode: FunctionMode,
         start_x: f64,

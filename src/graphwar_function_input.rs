@@ -2641,7 +2641,7 @@ fn read_key(
 
 /// 原版 `GraphwarFunctionInput::force_update_cb` 的 `OffsetLabel` 完整格式化公式：
 /// - `DiffEqFunction`、无队伍（`None`）或无坐标（`None`）时恒返回单空格 `" "`；
-/// - 否则调用 `GraphwarShotCalculator::calculate_function_offset_str(text, pos.x, pos.y, team == Team2)`；
+/// - 否则调用 `GraphwarShotCalculator::calculate_function_offset_str(text, &[pos.x, pos.y], team == Team2)`；
 /// - 去掉空格后尝试解析为 `f64`，若 `|v| > 100_000.0` 则改写为 `" - {:.1e}"` / `" + {:.1e}"`；
 /// - 最终总是追加一个尾随空格 `' '`。
 pub fn format_offset_label(
@@ -2658,7 +2658,7 @@ pub fn format_offset_label(
     };
     let flip = matches!(team, crate::graphwar_team_manager::GraphwarTeam::Team2);
     let mut offset = crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function_offset_str(
-        text, pos[0], pos[1], flip,
+        text, &[pos[0], pos[1]], flip,
     );
     let cleaned = strip_spaces(&offset);
     if let Ok(v) = cleaned.parse::<f64>() {
