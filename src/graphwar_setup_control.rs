@@ -4077,21 +4077,9 @@ pub mod godot_host {
         [2, 85, 63],
     ];
 
-    /// 供 `GraphwarSetupControl` 内存态保存的单名房间玩家记录。
-    #[derive(Debug, Clone)]
-    pub struct LiveSetupPlayer {
-        pub player_id: u32,
-        pub connection_id: u32,
-        pub name: String,
-        pub team: Team,
-        pub soldiers: u8,
-        pub is_bot: bool,
-        pub bot_tier: i32,
-        pub skin: String,
-        pub face: String,
-        pub hat: String,
-        pub color_rgb: [u8; 3],
-    }
+    use crate::graphwar_color_manager::GraphwarColor;
+    pub use crate::graphwar_game_client::live_runtime::LivePlayerRecord as LiveSetupPlayer;
+    use crate::graphwar_team_manager::GraphwarTeam;
 
     /// 原生按钮回调排入的无重入动作队列（由 `LiveSetupControl::process` 统一消费）。
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4306,12 +4294,13 @@ pub mod godot_host {
         find_typed::<Control>(root, name)?.try_cast().ok()
     }
 
-    fn team_color_for(team: Team, existing_in_team: usize) -> [u8; 3] {
+    fn team_color_for(team: GraphwarTeam, existing_in_team: usize) -> GraphwarColor {
         let palette = match team {
-            Team::One => &TEAM1_PALETTE,
-            Team::Two => &TEAM2_PALETTE,
+            GraphwarTeam::Team1 => &TEAM1_PALETTE,
+            GraphwarTeam::Team2 => &TEAM2_PALETTE,
         };
-        palette[existing_in_team % palette.len()]
+        let [r, g, b] = palette[existing_in_team % palette.len()];
+        GraphwarColor::new(r, g, b)
     }
 
     fn skin_index_by_name(name: &str) -> i64 {
@@ -4598,7 +4587,11 @@ pub mod godot_host {
                 .players
                 .iter()
                 .find(|p| p.player_id == player_id)
-                .map(|p| p.team)
+                .and_then(|p| p.team)
+                .map(|team| match team {
+                    GraphwarTeam::Team1 => Team::One,
+                    GraphwarTeam::Team2 => Team::Two,
+                })
         }
 
         fn player_soldier_count(&self, player_id: u32) -> usize {
@@ -4615,7 +4608,7 @@ pub mod godot_host {
                 .players
                 .iter()
                 .find(|p| p.player_id == player_id)
-                .map(|p| p.name.clone())
+                .and_then(|p| p.name.clone())
         }
 
         fn player_rank(&self, player_id: u32) -> Option<u32> {
@@ -4643,23 +4636,24 @@ pub mod godot_host {
                 .iter()
                 .find(|p| p.player_id == player_id)
                 .map(|p| PlayerGraphicsNames {
-                    skin: Some(p.skin.clone()),
-                    face: Some(p.face.clone()),
-                    hat: Some(p.hat.clone()),
+                    skin: p.skin.clone(),
+                    face: p.face.clone(),
+                    hat: p.hat.clone(),
                 })
                 .unwrap_or_default()
         }
 
+        // 原版图标查询用原始资源键。不要把网上收到的键当成路径加载。
         fn skin_texture_path(&self, name: &str) -> Option<String> {
-            Some(format!("res://skins/{name}.svg"))
+            Some(name.to_owned())
         }
 
         fn face_texture_path(&self, name: &str) -> Option<String> {
-            Some(format!("res://faces/{name}.svg"))
+            Some(name.to_owned())
         }
 
         fn hat_texture_path(&self, name: &str) -> Option<String> {
-            Some(format!("res://hats/{name}.svg"))
+            Some(name.to_owned())
         }
 
         fn player_color_rgb(&self, player_id: u32) -> Option<[u8; 3]> {
@@ -4667,7 +4661,8 @@ pub mod godot_host {
                 .players
                 .iter()
                 .find(|p| p.player_id == player_id)
-                .map(|p| p.color_rgb)
+                .and_then(|p| p.color)
+                .map(|c| [c.r, c.g, c.b])
         }
 
         fn current_modes(&self) -> SetupOptions {
@@ -4752,29 +4747,19 @@ pub mod godot_host {
                 return;
             };
             let loader = self.texture_loader.borrow();
-            if let Some(mut skin_rect) = find_icon(&slot_node, "SkinIcon") {
-                if visible {
-                    if let Some(tex) = skin_tex.and_then(|p| resolve_setup_texture(&loader, p)) {
-                        skin_rect.set_texture(&tex);
+            // 0x4c33d7/0x4c3789/0x4c3b44 先设可见性。即使隐藏也查表并写命中的贴图。
+            // 未收到某层或查不到资源时，保留该层原状。
+            for (icon, texture) in [
+                ("SkinIcon", skin_tex.and_then(|name| loader.get_skin_texture(name))),
+                ("FaceIcon", face_tex.and_then(|name| loader.get_face_texture(name))),
+                ("HatIcon", hat_tex.and_then(|name| loader.get_hat_texture(name))),
+            ] {
+                if let Some(mut rect) = find_icon(&slot_node, icon) {
+                    rect.upcast_mut::<CanvasItem>().set_visible(visible);
+                    if let Some(tex) = texture {
+                        rect.set_texture(&tex);
                     }
                 }
-                skin_rect.upcast_mut::<CanvasItem>().set_visible(visible);
-            }
-            if let Some(mut face_rect) = find_icon(&slot_node, "FaceIcon") {
-                if visible {
-                    if let Some(tex) = face_tex.and_then(|p| resolve_setup_texture(&loader, p)) {
-                        face_rect.set_texture(&tex);
-                    }
-                }
-                face_rect.upcast_mut::<CanvasItem>().set_visible(visible);
-            }
-            if let Some(mut hat_rect) = find_icon(&slot_node, "HatIcon") {
-                if visible {
-                    if let Some(tex) = hat_tex.and_then(|p| resolve_setup_texture(&loader, p)) {
-                        hat_rect.set_texture(&tex);
-                    }
-                }
-                hat_rect.upcast_mut::<CanvasItem>().set_visible(visible);
             }
             if let Some(mut empty_rect) = find_icon(&slot_node, "EmptyIcon") {
                 empty_rect.upcast_mut::<CanvasItem>().set_visible(!visible);
@@ -5064,15 +5049,16 @@ pub mod godot_host {
             self.state.players = vec![LiveSetupPlayer {
                 player_id: pid,
                 connection_id: 1,
-                name: profile.name,
-                team: Team::One,
+                name: Some(profile.name),
+                team: Some(GraphwarTeam::Team1),
                 soldiers: INITIAL_PLAYER_SOLDIERS as u8,
                 is_bot: false,
                 bot_tier: -1,
-                skin: profile.skin,
-                face: profile.face,
-                hat: profile.hat,
-                color_rgb: team_color_for(Team::One, 0),
+                skin: Some(profile.skin),
+                face: Some(profile.face),
+                hat: Some(profile.hat),
+                color: Some(team_color_for(GraphwarTeam::Team1, 0)),
+                rank: applied_rank,
             }];
             self.state.modes = ROOM_DEFAULT_OPTIONS;
             self.state.room_name = "Graphwar Game".to_owned();
@@ -5178,28 +5164,8 @@ pub mod godot_host {
             }
             self.state.locked = client.is_locked();
 
-            let snaps = client.players_snapshot();
-            self.state.players = snaps
-                .into_iter()
-                .map(|p| LiveSetupPlayer {
-                    player_id: p.player_id,
-                    connection_id: p.connection_id,
-                    name: if p.name.is_empty() {
-                        format!("Player {}", p.player_id)
-                    } else {
-                        p.name
-                    },
-                    team: if p.team == 1 { Team::Two } else { Team::One },
-                    soldiers: p.soldiers,
-                    is_bot: p.is_bot,
-                    bot_tier: p.bot_tier,
-                    skin: p.skin,
-                    face: p.face,
-                    hat: p.hat,
-                    color_rgb: [p.color.r, p.color.g, p.color.b],
-                })
-                .collect();
-
+            // 0x4d3180 的四个查询各自保留未命中，直到相应的 Info 到达。
+            self.state.players = client.players_snapshot();
             self.state.app_sync_dirty = true;
             if !was_active {
                 self.setup_node.bind_mut().core_mut().prev_is_leader_local = None;
@@ -5241,25 +5207,26 @@ pub mod godot_host {
             self.state.bot_name_counter = self.state.bot_name_counter.wrapping_add(1);
             let bot_display_name = graphwar_computer_player_manager::bot_name(name_idx);
             let team = if self.state.players.len() % 2 == 1 {
-                Team::Two
+                GraphwarTeam::Team2
             } else {
-                Team::One
+                GraphwarTeam::Team1
             };
-            let team_existing = self.state.players.iter().filter(|p| p.team == team).count();
+            let team_existing = self.state.players.iter().filter(|p| p.team == Some(team)).count();
             let pid = self.state.next_player_id;
             self.state.next_player_id = self.state.next_player_id.saturating_add(1);
             self.state.players.push(LiveSetupPlayer {
                 player_id: pid,
                 connection_id: 1,
-                name: bot_display_name.to_owned(),
-                team,
+                name: Some(bot_display_name.to_owned()),
+                team: Some(team),
                 soldiers: INITIAL_PLAYER_SOLDIERS as u8,
                 is_bot: true,
                 bot_tier: i32::from(tier),
-                skin: SKIN_PER_TIER[usize::from(tier)].to_owned(),
-                face: BOT_FACE.to_owned(),
-                hat: BOT_HAT.to_owned(),
-                color_rgb: team_color_for(team, team_existing),
+                skin: Some(SKIN_PER_TIER[usize::from(tier)].to_owned()),
+                face: Some(BOT_FACE.to_owned()),
+                hat: Some(BOT_HAT.to_owned()),
+                color: Some(team_color_for(team, team_existing)),
+                rank: None,
             });
             self.state.app_sync_dirty = true;
             true
@@ -5353,10 +5320,7 @@ pub mod godot_host {
                         .iter_mut()
                         .find(|p| p.player_id == player_id)
                     {
-                        p.team = match p.team {
-                            Team::One => Team::Two,
-                            Team::Two => Team::One,
-                        };
+                        p.team = p.team.map(GraphwarTeam::other);
                         self.state.app_sync_dirty = true;
                     }
                 }
@@ -5487,14 +5451,9 @@ pub mod godot_host {
             for p in &self.state.players {
                 let mut pd = VarDictionary::new();
                 pd.set("player_id", i64::from(p.player_id));
-                pd.set("name", &GString::from(p.name.as_str()));
-                pd.set(
-                    "team",
-                    match p.team {
-                        Team::One => 0i64,
-                        Team::Two => 1i64,
-                    },
-                );
+                pd.set("has_name", p.name.is_some());
+                pd.set("name", &GString::from(p.name.as_deref().unwrap_or_default()));
+                pd.set("team", p.team.map_or(-1, |t| i64::from(t.as_byte())));
                 pd.set("is_bot", p.is_bot);
                 pd.set("bot_tier", i64::from(p.bot_tier));
                 pd.set("soldiers", i64::from(p.soldiers));
@@ -5503,14 +5462,14 @@ pub mod godot_host {
                     if p.is_bot {
                         -1i64
                     } else {
-                        skin_index_by_name(&p.skin)
+                        p.skin.as_deref().map_or(-1, skin_index_by_name)
                     },
                 );
-                pd.set("face", face_index_by_name(&p.face));
-                pd.set("hat", hat_index_by_name(&p.hat));
-                pd.set("skin_name", &GString::from(p.skin.as_str()));
-                pd.set("face_name", &GString::from(p.face.as_str()));
-                pd.set("hat_name", &GString::from(p.hat.as_str()));
+                pd.set("face", p.face.as_deref().map_or(-1, face_index_by_name));
+                pd.set("hat", p.hat.as_deref().map_or(-1, hat_index_by_name));
+                pd.set("skin_name", &GString::from(p.skin.as_deref().unwrap_or_default()));
+                pd.set("face_name", &GString::from(p.face.as_deref().unwrap_or_default()));
+                pd.set("hat_name", &GString::from(p.hat.as_deref().unwrap_or_default()));
                 pd.set(
                     "rank",
                     self.state

@@ -4922,9 +4922,10 @@ impl GraphwarRootNode {
                 RootRuntimeOp::StartGame => {
                     let can_start_local = self.backend.borrow().server.is_some()
                         && self.live_client.as_ref().is_some_and(|c| {
+                            use crate::graphwar_team_manager::GraphwarTeam;
                             let players = c.players_snapshot();
-                            let has_t1 = players.iter().any(|p| p.team == 0);
-                            let has_t2 = players.iter().any(|p| p.team == 1);
+                            let has_t1 = players.iter().any(|p| p.team == Some(GraphwarTeam::Team1));
+                            let has_t2 = players.iter().any(|p| p.team == Some(GraphwarTeam::Team2));
                             has_t1 && has_t2
                         });
                     let sent = self
@@ -5003,14 +5004,16 @@ impl GraphwarRootNode {
         let mut players = Vec::with_capacity(player_snaps.len());
         let mut positions = Vec::with_capacity(entity_snaps.len());
         let mut teams: HashMap<u32, u8> = HashMap::new();
-        let mut looks: HashMap<u32, (String, String, String)> = HashMap::new();
+        let mut looks = HashMap::new();
 
         for p in &player_snaps {
             players.push(p.player_id);
-            teams.insert(p.player_id, p.team);
+            if let Some(team) = p.team {
+                teams.insert(p.player_id, team.as_byte());
+            }
             looks.insert(
                 p.player_id,
-                (p.skin.clone(), p.face.clone(), p.hat.clone()),
+                (p.skin.as_deref(), p.face.as_deref(), p.hat.as_deref()),
             );
         }
         for e in &entity_snaps {
@@ -5018,11 +5021,11 @@ impl GraphwarRootNode {
             teams.insert(e.entity_id, e.team);
             looks
                 .entry(e.entity_id)
-                .or_insert_with(|| (e.skin.clone(), e.face.clone(), e.hat.clone()));
+                .or_insert((Some(e.skin.as_str()), Some(e.face.as_str()), Some(e.hat.as_str())));
             if let Some(owner) = e.owner_player_id {
                 looks
                     .entry(owner)
-                    .or_insert_with(|| (e.skin.clone(), e.face.clone(), e.hat.clone()));
+                    .or_insert((Some(e.skin.as_str()), Some(e.face.as_str()), Some(e.hat.as_str())));
             }
         }
 
@@ -5037,15 +5040,15 @@ impl GraphwarRootNode {
                 let (skin, face, hat) = looks.get(&entity_id)?;
                 match kind {
                     VictoryTextureKind::Skin => {
-                        let short = Self::strip_asset_prefix(skin, "skins/")?;
+                        let short = Self::strip_asset_prefix((*skin)?, "skins/")?;
                         loader.get_skin_texture(short)
                     }
                     VictoryTextureKind::Face => {
-                        let short = Self::strip_asset_prefix(face, "faces/")?;
+                        let short = Self::strip_asset_prefix((*face)?, "faces/")?;
                         loader.get_face_texture(short)
                     }
                     VictoryTextureKind::Hat => {
-                        let short = Self::strip_asset_prefix(hat, "hats/")?;
+                        let short = Self::strip_asset_prefix((*hat)?, "hats/")?;
                         loader.get_hat_texture(short)
                     }
                 }
@@ -7743,12 +7746,13 @@ impl GraphwarRootNode {
             pd.set("connection_id", i64::from(p.connection_id));
             pd.set("is_bot", p.is_bot);
             pd.set("bot_tier", i64::from(p.bot_tier));
-            pd.set("team", i64::from(p.team));
+            pd.set("team", p.team.map_or(-1, |t| i64::from(t.as_byte())));
+            pd.set("has_name", p.name.is_some());
             pd.set("soldiers", i64::from(p.soldiers));
-            pd.set("name", &GString::from(p.name.as_str()));
-            pd.set("skin", &GString::from(p.skin.as_str()));
-            pd.set("face", &GString::from(p.face.as_str()));
-            pd.set("hat", &GString::from(p.hat.as_str()));
+            pd.set("name", &GString::from(p.name.as_deref().unwrap_or_default()));
+            pd.set("skin", &GString::from(p.skin.as_deref().unwrap_or_default()));
+            pd.set("face", &GString::from(p.face.as_deref().unwrap_or_default()));
+            pd.set("hat", &GString::from(p.hat.as_deref().unwrap_or_default()));
             pd.set("rank", p.rank.map(i64::from).unwrap_or(-1));
             players.push(&pd);
         }

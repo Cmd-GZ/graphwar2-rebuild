@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Drive Linux setup rows from independently timed server messages.
+
+Run the original client and the visible row pass of 0x4d3180, including both
+maps, team changes, soldier counts and the name/graphics lookups. Substitute
+the scene, resource handles, row-button registration and unrelated rank
+refresh. Stop at the first leader query, outside the row loop.
+"""
+import json
+import struct
+
+from linux_oracle import ROOT, fixture_mode, jsonl
+from setup_control_oracle import Setup, DI, SI, DX, CX, R8, HIGH
+
+
+class Rows(Setup):
+    def __init__(self):
+        super().__init__()
+        self.start([])
+        self.hook(0x3ac770, self.lookup)
+        self.hook(0x4061a0, lambda _: 0)
+        self.hook(0x3ec130, self.label)
+        self.setup_icons()
+        self.setup_rows()
+        self.modules = self.rq(self.client + 64)
+
+    def label(self, uc):
+        p, s = self.rq(uc.reg_read(DI)), uc.reg_read(SI)
+        assert self.nodes[p] == 'PlayerNameLabel'
+        self.record['names'].append(self.rd(self.rq(s + 8), self.rq(s + 16)).decode())
+
+    def event(self, kind, **kwargs):
+        text = json.dumps({kind: kwargs}, ensure_ascii=False).encode()
+        data, event = self.alloc(len(text)), self.alloc(72)
+        self.wr(data, text)
+        self.invoke_sparse(0x5041b0, event, data, len(text))
+        assert 0 <= self.rq(event) - HIGH < 74
+        self.invoke_sparse(0x3e2830, event, self.client, self.client + 64)
+        self.invoke_sparse(0x3d3630, self.client + 8)
+
+    def setup_icons(self):
+        for p in [0x3acb00, 0x3adc50]:
+            self.hook(p, self.lookup)
+        for p in (0x405c70, self.rq(0x9ba808), 0x407580, self.rq(0x9ba720)):
+            self.hook(p, lambda uc: 0)
+        self.hook(0x447d10, self.hook_funcs[0x447e20])
+        self.hook(self.rq(0x9ba810), lambda uc: 5)
+        self.hook(self.rq(0x9ba818), self.at)
+        self.hook(0x44ccc0, self.margin)
+        self.hook(self.rq(0x9baff0), self.variant)
+        self.hook(0x3a01a0, self.apply)
+        table = self.rq(0x9ba6b0)
+        self.wq(table + 0x3d8, 0x4066c0)
+        self.wq(table + 0xc10, 0x4066c0)
+        self.hook_funcs[self.rq(0x9ba978)] = self.visibility
+        self.tnames = {}
+        self.slot = None
+        self.texture_table(0x150, ["yellow", "bot_0", "green"])
+        self.texture_table(0x180, ["regular_eyes", "no_face"])
+        self.texture_table(0x1b0, ["no_hat", "soldier_helmet"])
+
+    def at(self, uc):
+        self.slot = uc.reg_read(DI)
+        return 2
+
+    def margin(self, uc):
+        uc.reg_write(DX, 2)
+        return 1
+
+    def visibility(self, uc):
+        self.record["icons"].append([self.slot, self.nodes[self.rq(uc.reg_read(DI))], bool(uc.reg_read(SI))])
+
+    def variant(self, uc):
+        self.tex = self.tnames[self.rq(uc.reg_read(SI))]
+
+    def apply(self, uc):
+        prop = self.rd(uc.reg_read(DX), uc.reg_read(CX))
+        assert prop == b'set_texture'
+        self.record["icons"].append([self.slot, self.nodes[self.rq(uc.reg_read(SI))], self.tex])
+
+    def texture_table(self, offset, names):
+        p = self.loader + 24 + offset
+        ctrl = self.alloc(16 * 40 + 32) + 16 * 40
+        group = bytearray([255] * 16)
+        self.wr(p + 32, struct.pack('<2Q', 12345, 67890))
+        for name in names:
+            data = name.encode()
+            key = self.alloc(len(data))
+            self.wr(key, data)
+            h = self.invoke_sparse(0x47daa0, p + 32, key, len(data))
+            i = h & 15
+            while group[i] != 255:
+                i = (i + 1) & 15
+            group[i] = h >> 57
+            self.tnames[key] = name
+            self.wr(ctrl - 40 * (i + 1), struct.pack('<5Q', len(data), key, len(data), key, 2))
+        self.wr(ctrl, group * 2)
+        self.wr(p, struct.pack('<4Q', ctrl, 15, 14 - len(names), len(names)))
+
+
+    def setup_rows(self):
+        # Empty HashMaps with space for 14 rows. Keep their contents across frames.
+        for offset in (0x170, 0x1a0):
+            ctrl = self.alloc(16 * 24 + 32) + 16 * 24
+            self.wr(ctrl, b'\xff' * 32)
+            self.wr(self.scene + offset, struct.pack('<6Q', ctrl, 15, 14, 0, 12345, 67890))
+        self.hook(self.rq(0x9bc168), lambda uc: 1)
+        self.hook(0x3aafa0, self.container)
+        for p in (0x406df0, 0x406b00, self.rq(0x9bb260), 0x4c2140):
+            self.hook(p, lambda uc: 0)
+        self.hook(0x40ca50, self.instantiate)
+        self.hook(0x4c4c20, self.connect_row)
+        self.hook(self.rq(0x9bad70), self.release_row)
+        self.trace(0x4c2ef0, self.scope)
+        self.trace(0x4c1e40, self.scope)
+        self.trace(0x4d449d, self.done)
+        self.rows = {}
+
+    def container(self, uc):
+        name = self.rd(uc.reg_read(CX), uc.reg_read(R8))
+        self.team = [b'Team1Container', b'Team2Container'].index(name)
+        self.lookup(uc)
+
+    def instantiate(self, uc):
+        # +0x1d0 / +0x1e0 are the respective PackedScene handles.
+        assert uc.reg_read(DI) == self.scene + 0x1d0 + 16 * self.team
+        uc.reg_write(DX, 2)
+        return self.alloc(16)
+
+    def connect_row(self, uc):
+        pid, node = uc.reg_read(SI), uc.reg_read(DX)
+        self.rows[node] = (self.team, pid)
+        self.changes.append(['add', self.team, pid])
+
+    def release_row(self, uc):
+        self.changes.append(['free', *self.rows.pop(self.rq(uc.reg_read(DI)))])
+
+    def scope(self, uc, pc):
+        team, pid = self.rows[uc.reg_read(SI)]
+        assert uc.reg_read(DI) == pid and uc.reg_read(CX) == self.modules
+        if pc == 0x4c2ef0:
+            assert uc.reg_read(R8) == self.loader + 24
+            self.record = dict(team=team, pid=pid, names=[], icons=[])
+            self.writes.append(self.record)
+        else:
+            assert (team, pid) == (self.record['team'], self.record['pid'])
+
+    def done(self, uc, pc):
+        raise RowsComplete
+
+    def step(self, *events):
+        for event in events:
+            (tag, fields), = event.items()
+            self.event(tag, **fields)
+        self.changes, self.writes = [], []
+        # The rest of process normally releases two Rc clones and a backend borrow.
+        counters = (self.loader, self.backend - 24, self.backend - 8)
+        before = [self.rq(p) for p in counters]
+        try:
+            self.invoke_sparse(0x4d3180, self.scene)
+        except RowsComplete:
+            for p, old in zip(counters, before):
+                assert self.rq(p) == old + 1
+                self.wq(p, old)
+        else:
+            raise AssertionError("did not reach end of player pass")
+        assert sorted(self.rows.values()) == sorted((r['team'], r['pid']) for r in self.writes)
+        for r in self.writes:
+            # Compress actual writes, asserting their order and the three visibility
+            # bits in every slot. Null texture/name means no setter was called.
+            icons = iter(r.pop('icons'))
+            r['visible'] = []
+            for i in range(5):
+                writes = []
+                entry = next(icons)
+                visible = entry[2]
+                assert isinstance(visible, bool)
+                for layer in ('SkinIcon', 'FaceIcon', 'HatIcon'):
+                    assert entry == [i, layer, visible]
+                    entry = next(icons)
+                    if entry[1] == layer:
+                        assert entry[0] == i and isinstance(entry[2], str)
+                        writes.append(entry[2])
+                        entry = next(icons)
+                    else:
+                        writes.append(None)
+                assert entry == [i, 'EmptyIcon', not visible]
+                assert r.setdefault('textures', writes) == writes
+                r['visible'].append(visible)
+            assert next(icons, None) is None
+            names = r.pop('names')
+            assert len(names) <= 1
+            r['name'] = names[0] if names else None
+        return dict(events=events, changes=self.changes, rows=self.writes)
+
+
+class RowsComplete(Exception):
+    pass
+
+
+def frames():
+    p, b = 72304, 72314
+    x = Rows()
+    yield x.step({'PlayerInfo': dict(player_id=p, connection_id=32)})
+    yield x.step({'TeamInfo': dict(entity_id=p, team='Team2')})
+    yield x.step(*[{'SoldierInfo': dict(soldier_id=p + i, player_id=p)} for i in (1, 2)])
+    yield x.step({'SkinGraphicsInfo': dict(entity_id=p + 1, graphics_str='green')})
+    yield x.step({'SkinGraphicsInfo': dict(entity_id=p, graphics_str='yellow')})
+    yield x.step({'NameInfo': dict(entity_id=p, name='小蓝')})
+    yield x.step({'FaceGraphicsInfo': dict(entity_id=p, graphics_str='regular_eyes')})
+    yield x.step({'HatGraphicsInfo': dict(entity_id=p, graphics_str='soldier_helmet')})
+    yield x.step({'NameInfo': dict(entity_id=p, name='')})
+    yield x.step({'NameInfo': dict(entity_id=p, name='再次加入')})
+    yield x.step({'TeamInfo': dict(entity_id=p, team='Team2')})
+    yield x.step({'TeamInfo': dict(entity_id=p, team='Team1')})
+    yield x.step({'PlayerInfo': dict(player_id=b, connection_id=32)},
+                 {'SoldierInfo': dict(soldier_id=b + 1, player_id=b)})
+    yield x.step({'TeamInfo': dict(entity_id=b, team='Team2')})
+    yield x.step({'SkinGraphicsInfo': dict(entity_id=b, graphics_str='bot_0')})
+    yield x.step({'FaceGraphicsInfo': dict(entity_id=b, graphics_str='no_face')},
+                 {'HatGraphicsInfo': dict(entity_id=b, graphics_str='no_hat')})
+    yield x.step({'NameInfo': dict(entity_id=b, name='Skynet')})
+    yield x.step({'SkinGraphicsInfo': dict(entity_id=p, graphics_str='unknown')})
+    yield x.step({'SkinGraphicsInfo': dict(entity_id=p, graphics_str='green')})
+    yield x.step({'EntityRemoved': dict(entity_id=b + 1)})
+    yield x.step({'EntityRemoved': dict(entity_id=b)})
+    yield x.step({'EntityRemoved': dict(entity_id=p)})
+    yield x.step({'PlayerInfo': dict(player_id=b, connection_id=45)},
+                 {'TeamInfo': dict(entity_id=b, team='Team1')})
+    yield x.step({'NameInfo': dict(entity_id=b, name='new')})
+
+
+def main():
+    write = fixture_mode(__doc__)
+    rows = list(frames())
+    jsonl(ROOT / 'fixtures/setup_rows_truth.jsonl', rows, write)
+
+
+if __name__ == '__main__':
+    main()

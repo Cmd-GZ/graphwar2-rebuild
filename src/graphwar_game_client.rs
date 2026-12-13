@@ -2712,13 +2712,15 @@ pub mod live_runtime {
         pub connection_id: u32,
         pub is_bot: bool,
         pub bot_tier: i32,
-        pub team: u8,
+        // 0x4d3ad6、0x4c1f37 和 0x4c33e7 分别检查各自表的命中情况。
+        // PlayerInfo 已到不代表队伍、名字或外观就在同一帧抵达。
+        pub team: Option<GraphwarTeam>,
         pub soldiers: u8,
-        pub name: String,
-        pub skin: String,
-        pub face: String,
-        pub hat: String,
-        pub color: GraphwarColor,
+        pub name: Option<String>,
+        pub skin: Option<String>,
+        pub face: Option<String>,
+        pub hat: Option<String>,
+        pub color: Option<GraphwarColor>,
         pub rank: Option<u32>,
     }
 
@@ -3953,41 +3955,18 @@ pub mod live_runtime {
                     .get(pid)
                     .map(|b| i32::from(b.params.tier()))
                     .unwrap_or_else(|| if is_bot { 0 } else { -1 });
-                let team = match teams.get_team(pid) {
-                    Some(GraphwarTeam::Team2) => 1u8,
-                    _ => 0u8,
-                };
-                let color = colors.color_of(pid).unwrap_or_else(|| {
-                    if team == 1 {
-                        GraphwarColor::new(180, 40, 40)
-                    } else {
-                        GraphwarColor::new(30, 120, 210)
-                    }
-                });
                 out.push(LivePlayerRecord {
                     player_id: pid,
                     connection_id: cid,
                     is_bot,
                     bot_tier,
-                    team,
+                    team: teams.get_team(pid),
                     soldiers: soldier_counts.get(&pid).copied().unwrap_or(0),
-                    name: names.name_of(pid).unwrap_or("").to_string(),
-                    skin: graphics
-                        .skins
-                        .get(&pid)
-                        .cloned()
-                        .unwrap_or_else(|| "yellow".to_string()),
-                    face: graphics
-                        .faces
-                        .get(&pid)
-                        .cloned()
-                        .unwrap_or_else(|| "regular_eyes".to_string()),
-                    hat: graphics
-                        .hats
-                        .get(&pid)
-                        .cloned()
-                        .unwrap_or_else(|| "soldier_helmet".to_string()),
-                    color,
+                    name: names.name_of(pid).map(str::to_owned),
+                    skin: graphics.skins.get(&pid).cloned(),
+                    face: graphics.faces.get(&pid).cloned(),
+                    hat: graphics.hats.get(&pid).cloned(),
+                    color: colors.color_of(pid),
                     rank: ranks.ranks.get(&pid).copied(),
                 });
             }

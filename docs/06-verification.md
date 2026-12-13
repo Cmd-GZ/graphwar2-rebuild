@@ -1372,3 +1372,22 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 ```
 
 〔观测〕按 §42 与 `9fe66fe` 逐行比较，表中除 `start` 外的七个入口和 §31 的剪辑点查询 `0x515140` 新增到全局实现表。两条原在胶水类，六条原在缺失类。13,263 个起点中 `implemented` 为 465 条，含 426 条 F1、37 个无项目行号入口和 2 个切段入口。S3 为 49 行，S4 为 88 行（39 个独立入口、49 个重复项）。有项目行号的 527 个函数及其中的 426 条 F1 均不变。
+
+## 52. 准备页消息分帧
+
+〔观测〕`tools/setup_rows_oracle.py` 构造 Linux 原版客户端，按 24 个观察点单独供应消息。每条消息经原版 `0x5041b0 → 0x3e2830 → 0x3d3630`，每组之后执行准备页 `0x4d3180` 到 `0x4d449d`，在房主判断前截断。保留行哈希表、事件处理器、五槽循环和名字、外观查询。替代场景、贴图句柄、按钮注册及段位刷新。截断后归还尚未释放的两份引用和一次后端借用。未模拟玩家反馈当天的报文时序。
+
+- `0x4d3acd → 0x3c2120` 查队伍，结果 2 从 `0x4d3ae4` 跳到下一个玩家。两张表分别在 `+0x170/+0x1a0`。原版实测新行和已存在的行均先更新士兵再更新名字。
+- `0x4c1e40` 查 `PlayerNameLabel` 后再看名字表。空表 `0x4c1f3c`、未找到键 `0x4c1fca` 均跳到 `0x4c2047`，命中时 `0x4c2028` 调 `0x3ec130`，包括空字符串。
+- `0x4c2ef0` 在 `0x4c33d7/0x4c3789/0x4c3b44` 先写各层可见性，在 `0x4c365f/0x4c3a16/0x4c3de6` 按实际命中写贴图，最后 `0x4c3f0c` 写反向的空槽可见性。
+
+〔逐位〕`fixtures/setup_rows_truth.jsonl` 保存逐组消息、创建与释放顺序、传入标签的文字、五槽可见位、三层贴图键。探针在压缩记录前核对五槽写入次序和贴图一致性。`null` 表示未调用 setter。Rust 回归将同一组报文送入复原客户端，逐项核对记录和可见位。
+
+〔观测〕`setup_rows_check.gd` 从回环 TCP 将 24 组消息送给实际客户端，等各组抵达后读取 `GameSetup` 节点。第三步主动在空标签中放入探测文字，下一次无名字更新必须保留它。后续检查真名、空名字、队伍迁移、机器人外观、未知贴图和编号复用。三种构建各通过 1,213 项。节点测试核对了可见性、资源名称和实例存活，不推断两端像素一致。
+
+```bash
+.reference/venv/bin/python tools/setup_rows_oracle.py --check
+cargo test --offline --test setup_rows_truth --test setup_control_truth
+GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
+"$GODOT" --headless --path client --script res://tools/setup_rows_check.gd
+```
