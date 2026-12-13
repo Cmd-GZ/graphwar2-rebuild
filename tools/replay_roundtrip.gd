@@ -158,6 +158,60 @@ func check(scene: Node) -> bool:
 			scene.live_disconnect()
 	return true
 
+# Exercise the actual Control below the plane. The last event sets checkpoint 1,
+# so opening dispatches tick 0 and freezes before either group is due.
+func check_effects(scene: Node) -> bool:
+	var fx := scene.find_child("EffectDrawer", true, false)
+	if not fx:
+		return false
+	var text := '{"tick":0,"event":{"EffectInfo":{"effect_id":7301,"effect_type":"DeathEffect","pos_x":-2.5,"pos_y":4.0,"start_tick":3}}}\n'
+	text += '{"tick":1,"event":{"EffectInfo":{"effect_id":7302,"effect_type":"SparkEffect","pos_x":1.0,"pos_y":-2.0,"start_tick":12}}}\n'
+	if not scene.live_start_replay_text(text):
+		return false
+	await process_frame
+	await process_frame
+	if fx.now_tick() != 1 or not fx.group_ids().is_empty() or fx.scheduled_count() < 1:
+		push_error("waiting at tick 1: %s %s %s" % [fx.now_tick(), fx.group_ids(), fx.scheduled_count()])
+		return false
+	var steps: int = fx.actual_particle_tick_steps()
+	if scene.live_replay_step_ticks(2) != 2 or fx.actual_particle_tick_steps() != steps + 2:
+		return false
+	# Construction is deferred until _process, even when both ticks arrived in one frame.
+	if not fx.group_ids().is_empty() or fx.scheduled_count() != 2:
+		return false
+	await process_frame
+	if fx.group_ids() != PackedInt64Array([7301]) or fx.group_kind(7301) != 1 or fx.group_particle_count(7301) != 64:
+		push_error("no Death group at tick 3: %s %s %s" % [fx.now_tick(), fx.group_ids(), fx.scheduled_count()])
+		return false
+	var p: PackedFloat64Array = fx.group_particle_state(7301, 0)
+	if p.size() != 7 or p[0] != -2.5 or p[1] != 4.0 or p[4] != 11 or p[5] != 60 or p[6] != 2:
+		return false
+	await process_frame
+	await process_frame
+	if fx.group_particle_state(7301, 0) != p or fx.actual_particle_tick_steps() != steps + 2:
+		return false
+	if scene.live_replay_step_ticks(8) != 8:
+		return false
+	var q: PackedFloat64Array = fx.group_particle_state(7301, 0)
+	if q[4] != 611 or q[6] != 3 or q == p:
+		return false
+	if scene.live_replay_step_ticks(1) != 1:
+		return false
+	await process_frame
+	if fx.group_particle_count(7302) != 96 or fx.group_kind(7302) != 2 or fx.actual_particle_tick_steps() != steps + 11:
+		return false
+	if not scene.live_start_replay_text(text):
+		return false
+	await process_frame
+	if not fx.group_ids().is_empty() or fx.now_tick() != 1:
+		return false
+	scene.live_disconnect()
+	await process_frame
+	if not fx.group_ids().is_empty() or fx.scheduled_count() != 0:
+		return false
+	print("REPLAY_EFFECTS_READY")
+	return true
+
 func run():
 	var home := OS.get_environment("GW2_TEMP_REPLAY_HOME")
 	var dir := ProjectSettings.globalize_path(REPLAYS)
@@ -172,6 +226,8 @@ func run():
 	var ok: bool = await check(scene)
 	if ok:
 		ok = await check_rows(scene, home)
+	if ok:
+		ok = await check_effects(scene)
 	if not ok:
 		print("FAILED ", scene.live_game_state(), " ", names())
 	scene.audio_stop_all()

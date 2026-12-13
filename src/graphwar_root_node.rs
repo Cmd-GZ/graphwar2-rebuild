@@ -2997,7 +2997,7 @@ use crate::graphwar_campaign_control::{
 use crate::graphwar_function_input::{GraphwarFunctionInput, InputTurn};
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_client::live_runtime::{
-    LiveAudioEvent, LiveClientMode, LiveEffectSpawn, LiveGameClient,
+    LiveAudioEvent, LiveClientMode, LiveGameClient,
 };
 use crate::graphwar_game_server::{EmbeddedServerHandle, GraphwarGameServer, ServerThreadConfig};
 use crate::graphwar_lan_broadcaster_v6::{local_broadcast_address, DEFAULT_BROADCAST_PORT};
@@ -3983,8 +3983,6 @@ pub struct GraphwarRootNode {
     synced_looks: HashMap<u32, (String, String, String)>,
     synced_functions: HashMap<u32, (u32, usize)>,
     live_ring_bases: HashMap<u32, f64>,
-    deferred_effects: Vec<LiveEffectSpawn>,
-    last_effect_tick: u32,
     last_synced_function_events: u64,
     last_disconnect_reason: String,
     campaign_seed_counter: u64,
@@ -4227,7 +4225,7 @@ impl GraphwarRootNode {
             play_screen.clone().upcast::<Node>(),
             "GraphwarPlane",
         ) {
-            plane.bind_mut().mount_live_drawers();
+            plane.bind_mut().mount_live_drawers_on(Some(&self.backend));
             if self.play_plane.is_none() {
                 self.plane_events = crate::_scaffold::plane_events::PlaneEvents::subscribe(
                     &mut self.backend.borrow_mut(),
@@ -4589,8 +4587,6 @@ impl GraphwarRootNode {
         self.synced_looks.clear();
         self.synced_functions.clear();
         self.live_ring_bases.clear();
-        self.deferred_effects.clear();
-        self.last_effect_tick = 0;
         self.last_synced_function_events = 0;
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().reset_for_match();
@@ -5293,12 +5289,12 @@ impl GraphwarRootNode {
             player_colors,
             history,
             obstacle_ops,
-            new_effects,
             audio_events,
         ) = {
             let client = self.live_client.as_mut().expect("checked above");
             let obs_ops = client.take_plane_events();
-            let fx_spawns: Vec<LiveEffectSpawn> = client.pending_effect_spawns.drain(..).collect();
+            // 外部观测队列不参与实机调度。
+            client.pending_effect_spawns.clear();
             let aud_evs: Vec<LiveAudioEvent> = client.pending_audio_events.drain(..).collect();
             let active_audio: Vec<ActiveFunctionSnapshot> = client
                 .active_functions_snapshot()
@@ -5345,7 +5341,6 @@ impl GraphwarRootNode {
                 client.player_colors_map(),
                 client.module::<FunctionHistoryRecorder>().borrow().entries().to_vec(),
                 obs_ops,
-                fx_spawns,
                 aud_evs,
             )
         };
@@ -5488,34 +5483,9 @@ impl GraphwarRootNode {
             }
             plane.bind_mut().feed_and_sync_transform();
 
-            // 特效定时落点与逐 tick 推进
+            // EffectDrawer 自订阅真实 EffectInfo/TickEvent，根节点只同步视角。
             if let Some(mut fx) = fx_drawer {
                 fx.set("mirror_x", &mirror_x.to_variant());
-                for sp in new_effects {
-                    self.deferred_effects.push(sp);
-                }
-                fx.call("set_now_tick", &[i64::from(now_tick).to_variant()]);
-                let mut remaining = Vec::new();
-                for sp in self.deferred_effects.drain(..) {
-                    if sp.start_tick <= now_tick {
-                        fx.call(
-                            "spawn_group",
-                            &[
-                                sp.pos_x.to_variant(),
-                                sp.pos_y.to_variant(),
-                                i64::from(sp.effect_type.code()).to_variant(),
-                            ],
-                        );
-                    } else {
-                        remaining.push(sp);
-                    }
-                }
-                self.deferred_effects = remaining;
-                if now_tick > self.last_effect_tick {
-                    let dt = f64::from(now_tick - self.last_effect_tick) / 60.0;
-                    fx.call("step", &[dt.to_variant()]);
-                    self.last_effect_tick = now_tick;
-                }
             }
         }
 
@@ -6071,8 +6041,6 @@ impl INode for GraphwarRootNode {
             synced_looks: HashMap::new(),
             synced_functions: HashMap::new(),
             live_ring_bases: HashMap::new(),
-            deferred_effects: Vec::new(),
-            last_effect_tick: 0,
             last_synced_function_events: 0,
             last_disconnect_reason: String::new(),
             campaign_seed_counter: 0,

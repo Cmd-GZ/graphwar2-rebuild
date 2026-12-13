@@ -810,3 +810,42 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 ```
 
 〔观测〕按 §30.3 的命令复跑冻结语料。`fire/default` 与 `batch/default` 各命中死亡集合 366/385，`batch_conv/batch/strict` 命中 347/385。三轴各自命中内容 647/1,080、种类序列 1,075/1,080、挖洞点 207/294。各轴仍有 433 批内容差异。
+
+## 34. 特效调度和粒子字段
+
+### 34.1 两次订阅与跨帧状态
+
+〔观测〕`tools/effect_drawer_oracle.py` 在 Linux 原版后端接入一个受控 Control。场景查找、Godot 借用与重画为替身，耗时探针返回零。`0x4e25b0` 在 `0x4e281b` 和 `0x4e28ac` 先后注册两个 24 B 捕获。vtable `0x95fb50/0x95fb78` 的 +32 指向 `0x4e2d50/0x4e2a30`。下行路径执行 `0x5041b0 → 0x3e2830 → 第 14 槽 → 0x3d3630 → 0x5153f0`。事件 44 的闭包只取 +24 的 ID，重复也入队。事件 0 的闭包对每组调用一次 `0x4eb450`，使用缓存时钟和 1/60 秒。时钟与障碍管理器在 `ready` 有客户端时取得，之后逐帧刷新。换客户端后，在刷新前发生的 tick 仍按旧缓存处理。
+
+〔观测〕原版节点 +0 为待处理 ID，+24 为 Godot 句柄，+48 为 64 B 桶步长的组表，+96 和 +104 为两个 Rc。复原端 `EffectRuntime` 保留表到两个 Rc 的相对偏移 0/48/56。本机调试绑定 `Base<Control>` 占 32 B，表起点为 +56。后端弱引用与诊断计数放在这些字段之后。〔未知〕整个节点的二进制互换性未建立。
+
+〔观测〕`0x4e2f80` 的 `0x3cb080` 逐个查第 14 槽。查不到或起点在未来时保留 ID。到期按这次查得的最新数据在 `0x3cb184` 调用 `0x4ea690`，即使刚到起点也调用一次 `0x4eb450`，参数为 `(now - start) / 60.0`。之后才插入或覆盖同 ID 的组。无客户端时清组，保留待处理 ID 和两个缓存。`0x4e346f` 比较时钟 Rc+64 与 10⁹，未暂停才走 `0x444200`。`0x4e35ec` 始终请求重画。另一个比较 `0x4e3667` 用 `0x19fdc0` 的 0.005 秒决定是否打印 `src/effect_drawer.rs:507`。
+
+### 34.2 三组受控对照
+
+〔逐位〕75 步中实际执行 15 次组构造和 62 次组步进（含构造后的快进）。在 `0x47f700` 注入相同的 64 位字，经原版浮点转换和 glibc `sincos`。复原端按 ID 排序后逐字节比较 273,152 B。每组取 ID、中心、起点与两个期限字段，每粒子取 4 个 f64、2 个 u32 和 1 个相位字节。只提交 JSONL 的元数据与 CRC，完整字段流由原版现场生成。指针、散列桶顺序、未读尾字节和生产随机种子不参与。Windows 原生三角函数保留独立入口和既有夹具。
+
+| 种类 | 粒子数 | 每粒子随机字 | 初始 T 相对起点 | 粒子 D | 组延迟 + 组时长 |
+|---|---:|---:|---:|---:|---:|
+| 爆炸 | 80 | 2 | 10 | 15 | 10 + 15 |
+| 死亡 | 64 | 3 | 8 | 60 | 610 + 60 |
+| 火花 | 96 | 4 | 20 | 30 | 15 + 30 |
+| 灰烬 | 64 | 3 | 8 | 60 | 610 + 60 |
+
+〔观测〕暂停仅跳过组回收，手动 tick 仍积分。组过期用 u32 回绕的 `start + delay + duration <= now`。粒子本身按 `T + D >= now` 绘制。障碍命中发生在移动子步后，速度清零，坐标保留。还覆盖了到期就清除、未来与缺失记录、重复编号、跨客户端缓存、回拨与无符号回绕。〔推断〕粒子元素的原始类型名未从符号中确认，暂称 `Particle`。
+
+### 34.3 复跑
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+tmp=$(mktemp -d)
+.reference/venv/bin/python tools/effect_drawer_oracle.py --check --particle-bytes "$tmp/particles.bin"
+GW2_PARTICLE_BYTES=$PWD/"$tmp/particles.bin" cargo test --offline --test effect_drawer_truth --test effect_drawer --test plane_drawers_slice2_truth
+GW2_PARTICLE_BYTES=$PWD/"$tmp/particles.bin" cargo test --release --offline --features gdext-bindings --test effect_drawer_truth
+cargo build --offline --features gdext-bindings
+cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
+python3 tools/live_replay_check.py
+```
+
+实机场景检查的观察点见 [16-client.md](16-client.md) §18.1。三轴命令和冻结语料口径见 §10。

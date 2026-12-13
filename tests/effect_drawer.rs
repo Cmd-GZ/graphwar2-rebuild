@@ -57,8 +57,8 @@ fn addresses_and_wiring() {
     // downcast 用的类名字面量（0x1c1cf5，长 41）
     assert_eq!(CLASS_NAME.len(), 41);
 
-    // process 的探针：阈值 1e9 ns、位置串 24 字节（0x1c4240）
-    assert_eq!(TIME_PROBE_THRESHOLD_NS, 1_000_000_000);
+    // process 的探针：0x4e3667 比较 0x19fdc0 = 0.005 秒、位置串 24 字节（0x1c4240）
+    assert_eq!(TIME_PROBE_THRESHOLD_NS, 5_000_000);
     assert_eq!(TIME_PROBE_LOCATION, "src/effect_drawer.rs:507");
     assert_eq!(TIME_PROBE_LOCATION.len(), 24);
 
@@ -409,7 +409,7 @@ fn c05_effect_data_construction_matches_windows_truth_fixture() {
         let uniform = case["uniform"].as_f64().unwrap();
         let meta = &case["metadata"];
 
-        let group = EffectData::new(Vec2D::new(cx, cy), kind, source_start_tick, || uniform);
+        let group = EffectData::new_windows(Vec2D::new(cx, cy), kind, source_start_tick, || uniform);
         assert_eq!(group.particles.len(), meta["particle_count"].as_u64().unwrap() as usize);
         assert_eq!(group.center.x.to_bits(), hex_f64(meta["center_x_bits"].as_str().unwrap()).to_bits());
         assert_eq!(group.center.y.to_bits(), hex_f64(meta["center_y_bits"].as_str().unwrap()).to_bits());

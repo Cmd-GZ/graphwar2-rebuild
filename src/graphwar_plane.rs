@@ -2181,6 +2181,13 @@ impl GraphwarPlane {
     /// 活体对局挂载入口：开启剪裁、按原版顺序挂载三个子控件并配置相对层序与障碍及曲线绘制层。
     #[func]
     pub fn mount_live_drawers(&mut self) -> bool {
+        self.mount_live_drawers_on(None)
+    }
+
+    pub(crate) fn mount_live_drawers_on(
+        &mut self,
+        backend: Option<&std::rc::Rc<std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>>>,
+    ) -> bool {
         if self.live_mounted {
             self.sync_live_drawer_sizes();
             return true;
@@ -2199,9 +2206,9 @@ impl GraphwarPlane {
             }
         }
 
-        let axis = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[0]);
-        let entity = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[1]);
-        let effect = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[2]);
+        let axis = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[0], None);
+        let entity = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[1], None);
+        let effect = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[2], backend);
 
         if let Some(mut node) = axis.clone() {
             node.set_mouse_filter(godot::classes::control::MouseFilter::IGNORE);
@@ -3267,9 +3274,21 @@ impl GraphwarPlane {
     }
 
     /// 查找或按类名实例化平面直属绘制子控件，并命名挂载为子节点。
-    fn ensure_live_control_child(&mut self, class_name: &str) -> Option<Gd<Control>> {
+    fn ensure_live_control_child(
+        &mut self,
+        class_name: &str,
+        backend: Option<&std::rc::Rc<std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>>>,
+    ) -> Option<Gd<Control>> {
+        let prepare = |ctrl: &Gd<Control>| {
+            if let Some(backend) = backend {
+                if let Ok(mut fx) = ctrl.clone().try_cast::<crate::effect_drawer::EffectDrawer>() {
+                    fx.bind_mut().set_backend(backend);
+                }
+            }
+        };
         if let Some(existing) = self.base().get_node_or_null(class_name) {
             if let Ok(ctrl) = existing.try_cast::<Control>() {
+                prepare(&ctrl);
                 return Some(ctrl);
             }
         }
@@ -3283,6 +3302,7 @@ impl GraphwarPlane {
             godot_error!("GraphwarPlane::mount_live_drawers 实例化 {class_name} 失败");
             return None;
         };
+        prepare(&ctrl);
         ctrl.set_name(class_name);
         let node = ctrl.clone().upcast::<Node>();
         self.base_mut().add_child(&node);

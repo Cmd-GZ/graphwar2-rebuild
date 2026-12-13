@@ -43,6 +43,7 @@ def check(home):
     log = run.stdout
     print(log, end='')
     run.check_returncode()
+    assert 'REPLAY_EFFECTS_READY' in log
     assert 'REPLAY_ROUNDTRIP_READY' in log and 'REPLAY_CALLBACKS_READY' in log
     if snapshot.is_dir():
         assert 'REPLAY_ROWS 390' in log

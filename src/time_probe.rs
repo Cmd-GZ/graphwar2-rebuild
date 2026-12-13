@@ -14,7 +14,7 @@
 //! | 格式串 `"{}: dt:{}\n"`（名字 + `: dt:` + `f64` 秒数） | `.rodata` `0x1918de`：`c0 05 ": dt:" c0 01 "\n"`（`fmt` 的两处实参占位） | **逐位** |
 //! | `dt = start_time.elapsed().as_secs_f64()` | `0x3eabe0` 调 `Instant::elapsed`，随后 `subsec_nanos / 1e9 + secs` | **观测** |
 //!
-//! 未解：谁创建它、`always_print` 在哪些调用点为真（构造点内联，没有符号）。
+//! Linux `EffectDrawer::process` 在 `0x4e2fd0` 开始计时、`0x4e2ff6` 置 false，`0x4e3667` 比较 `0x19fdc0` 的同一阈值。
 
 use std::time::Instant;
 

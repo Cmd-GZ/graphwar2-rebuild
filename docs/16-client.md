@@ -364,10 +364,16 @@
 
 ## 18. `axis_drawer.rs` / `effect_drawer.rs` 规格（坐标轴网格 + 特效状态机）
 
-- **结论**：`AxisDrawer::draw` = **`0x4e05b0`**（`0x670` B）；`EffectDrawer` 5 个方法：`draw` `0x4e1520`（`0x1090`）/ `ready` `0x4e25b0`（`0x480`）+ 两个 `ready` 闭包（`tick_event` `0x4e2a30`、`effect_info_event` `0x4e2d50`）/ `process` `0x4e2f80`（`0xb50`）/ `step_effect` `0x4eb450`（`0x3cc`）；`EffectData::new` 只有 arm64 名字，x86 **未知**。
+- 〔观测〕`AxisDrawer::draw` 在 `0x4e05b0`。`EffectDrawer` 的入口为 `draw 0x4e1520`、`ready 0x4e25b0`、两个闭包 `tick_event 0x4e2a30` 和 `effect_info_event 0x4e2d50`、`process 0x4e2f80`，组的步进在 `0x4eb450`。`EffectData::new` 在 Linux 为 `0x4ea690`，由 `0x3cb184` 调用，对应 Android `0x44486c`。
 - **结论**：`AxisDrawer::draw` 先 `draw_set_transform(pos = size×0.5, rot 0, scale (W/50, −W/50))`（`0x4e0630..0x4e0667`，槽 `0x9bc018`），再 `draw_rect((-25,-15,50,30), 白, filled, width −1, aa false)`（`0x4e069f..0x4e06ca`，槽 `0x9bc028`）；网格自 `mov $0xffffffe8`/`$0xfffffff2` 起的边界画出（上/右无边界），主轴**先竖后横**（`0x4e0b02` → `0x4e0b62`）。
 - **证据**：`fixtures/name_to_addr.tsv`（arm64 名字 + 大小比例 1.02–1.29 作指纹）。
-- **档位**：观测（地址、图元、常量）/ 未知（`EffectData::new` 的 x86 体、`step_effect` 被 Ghidra 切成 8 个"函数"—— 它们都在体内，从 `0x4eb450` 到共同出口 `0x4eb81c`，判据是跳表 `0x1c3bec` 的项落在这些地址上）。
+- 〔观测〕原版 `0x4eb450` 到共同出口 `0x4eb81c` 之间含两条积分路径。跳表分支属于同一个函数。组和粒子的已知字段对照见 [06-verification.md](06-verification.md) §34。
+
+### 18.1 粒子组在场景中的时序
+
+〔观测〕根节点将后端的弱引用交给平面下的 `EffectDrawer`。绘制器在 `ready` 注册两个捕获自身的回调。第一个只把事件 44 的 ID 放入待处理表。第二个在事件 0 到达时用缓存的时钟和障碍管理器推进活跃组，无需重借后端。`process` 每帧查当前客户端，按最新记录建组，已过起点的组执行一次快进。没有客户端则只清空活跃组。根节点显式清场还会清掉待处理 ID，这是复原端场景切换的行为。
+
+〔逐位〕已知粒子字段的受控数据见 [06-verification.md](06-verification.md) §34。〔观测〕实机 `tools/replay_roundtrip.gd` 验证停在第 1 刻时无组，单步至第 3 刻后下一帧才创建 7301，连画两帧仍保持同一粒子状态。第 11 刻转相，第 12 刻创建 7302。切换回放和断开连接均经过原场景。〔未知〕原版现场随机流、组间遍历顺序和最终像素不在这项检查内。
 
 ## 19. `graphwar_button.rs` / `graphwar_long_press_animation.rs` 规格
 
@@ -588,7 +594,7 @@
 ## 29. 靶子 / 特效 / 录像 / 回放 七模块
 
 - **结论**（a）**靶子复原的判定点**在 `GameStateManager::queue_end_turn_trigger::{{closure}}`（arm64 **`0x4abc00`**，`0x58c`）：回合末、两队都还有人活着、`self[+0x11d]==1` ⇒ 遍历 `target_manager` 的集合并 `life.set_alive(id, 1, 0)`（`0x4abea8`–`0x4abef8`）；同一段还 `turn_count += 1` 并 `add_event(TurnCountInfo{58, turn_count})`（`0x4abc20`–`0x4abc5c`）。
-- **结论**（b）死亡/爆炸特效走 `EntityEffectInfo`（判别值 56，`mov x8,#0x38` / `movk x8,#0x8000,lsl #48`）→ `GraphwarEventQueue::add_event(0x3d7a40)` → `HashMap::insert(key, ty)`；`EffectType` 四变体判别值 `0..3` = `ExplosionEffect/DeathEffect/SparkEffect/AshEffect`（`.rodata 0x19caf8` 首尾相接，逐位）。
+- 〔观测〕`EntityEffectInfo`（56）登记实体死亡时选用的种类。`EffectInfo`（44）另带特效 ID、坐标和起始 tick，经第 14 槽交给绘制器。〔逐位〕枚举 0 到 3 依次为 `ExplosionEffect/DeathEffect/SparkEffect/AshEffect`，字符串在 `0x19caf8`。
 - **结论**（c）**录像 = H.264 + MP4**，不是"猜错的名字"：`openh264::encoder::Encoder::new`（`0x4499b0`）/`encode_at`（`0x449cb0`）/`EncodedBitStream::write_vec`（`0x449cd8`）+ `minimp4::Mp4Muxer::init_video`（`0x449550`）/`writer::write_mp4`（`0x449564`）/`MP4E_close`；帧率 `mov w1,#0x3c` = **60**。
 - **证据**：`tools/callers.py --module …` 逐模块；arm64 符号名（不是猜的）；全文 `bl` 扫描（`0x466f14` 那条计数表只有 6 条 `bl`）。
 - **档位**：逐位（特效判别值、编码器调用）/ 观测（录像写入时机）。

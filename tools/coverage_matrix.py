@@ -837,8 +837,8 @@ mod("entity_drawer.rs", "other", ("src/entity_drawer.rs",), "观测",
     "（skin/face/hat 贴图）+ 1 个 RichTextLabel（res://name_label.tscn），懒建缓存于 4 张 HashMap，"
     "由 process 每帧摆位置；draw() 只画准星（3 弧 + 3 箭头）。0x4b347a 按实体取色，视角另从 0x4be6e0 取得，见 docs/16 §23.3、§24")
 mod("effect_drawer.rs", "other", ("src/effect_drawer.rs",), "观测",
-    "7 个 pub fn / 36 常量：draw_circle×4 + polygon×1 + line×2 + 一次 draw_set_transform，半径 0.05/0.06；"
-    "tick 制 60 tick = 1 秒，物理子步 1/600 s，相位推进 600 tick；与 client/ 有 10 处出入（docs/16 §21）")
+    "0x4e25b0 订阅效果 ID 和 tick，0x4e2f80 查询管理器再补建组。Linux 0x4ea690 / 0x4eb450 "
+    "固定随机输入逐字节核对 56 B 组和 48 B 粒子的已知字段，见 docs/06 §34。现场种子未知")
 mod("axis_drawer.rs", "other", ("src/axis_drawer.rs",), "观测",
     "3 个 pub fn / 24 常量：四档轴模式与全部数值逐条登记（docs/16 §21）")
 mod("obstacle_drawer.rs", "other", ("src/obstacle_drawer.rs",), "观测",

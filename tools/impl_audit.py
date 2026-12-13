@@ -287,6 +287,10 @@ MANUAL = {
     "0x4d8d30": ("keep", "ok", "同 0x4c5c00（实例化 B：`change_team_request_event_b`；闭包 + L1/L2 冲突 1:1）", "—"),
     "0x4d9270": ("keep", "ok", "同 0x4c5c00（实例化 B：`add_soldier_request_event_b`；闭包 + L1/L2 冲突 1:1）", "—"),
     "0x4d9370": ("keep", "ok", "同 0x4c5c00（实例化 B：`remove_player_request_event_b`；闭包 + L1/L2 冲突 1:1）", "—"),
+    "0x4e2d50": ("keep", "ok",
+                 "0x4e281b 注册 0x95fb50+32 所指 FnMut，受控原版后端触发 EffectDrawer 的 EffectInfo 回调。"
+                 "只读 tag 44 的 effect_id 入队，实机接在同一类型，见 docs/06 §34", "—"),
+
     "0x4ebbe0": ("keep", "ok", "同名 `MathFunction::simplify_recursive`；T_orig=我方 impl ⇒ 类型对", "—"),
     "0x516450": ("keep", "ok",
                  "原版是 `GraphwarGameClient::get_module::<T>` 的 **TickHandler 单态化**；"
