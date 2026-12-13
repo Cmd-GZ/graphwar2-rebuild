@@ -45,8 +45,7 @@
 //! `__register_constants` / `update_game_list` / `init` = **歧义**；
 //! `__default_virtual_call` / `class_id` / `{{closure}}` = **未知**。
 //!
-//! ⚠️ **不给歧义项挑候选**（`AGENTS.md` §0 第 1 条）：歧义项登记成候选集，
-//! 每个"确定"结论只来自 arm64 `.symtab`（权威边界 + 真名）或 `process` 那一个唯一锚。
+//! Location 只用作候选集。点击回调有双端执行和投递字节的额外观测，见下文。
 //!
 //! ## arm64 2.0.60 `.symtab` 里本模块的 13 个 `FUNC`
 //!
@@ -62,7 +61,7 @@
 //! | `0x443440` | 504 | `__inner_init` | **30:10** | `0x4e9380`（跨度 528） |
 //! | `0x443638` | 448 | `__inner_init` | 54:1 | 歧义（见下） |
 //! | `0x4437f8` | 428 | `__inner_init` | 54:1 | 歧义（见下） |
-//! | `0x449124` | 264 | `update_game_list::{{closure}}::{{closure}}` | **59:40** | 歧义（见下） |
+//! | `0x449124` | 264 | `update_game_list::{{closure}}::{{closure}}` | **59:40** | `0x4f01c0`（双端执行） |
 //! | `0x450a90` | 400 | `<… as IVBoxContainer>::init` | 无本文件锚 | 未归属 |
 //! | `0x450c20` | 14524 | `<… as IVBoxContainer>::process` | **15 个**（90–174 行） | **`0x4f90b0`** |
 //!
@@ -70,7 +69,7 @@
 //! `0x4581d0` / `0x4d7d54`）、4 个 `_1_6__init` 函数指针槽（`0x8aea70`–`0x8aea88`）、
 //! `CLASS_ID`（`0x8b40b8`，8 B）、`__registration_storage`（`0x8b41b0`，56 B）。
 //!
-//! ### 歧义项的候选集（**不替原版挑**）
+//! ### Location 候选集与独立执行证据
 //!
 //! `fixtures/module_funcs.tsv` 把 11 个 x86 地址归到本模块：`0x4dec00`(跨度 528)、
 //! `0x4e3b00`(384)、`0x4e3c80`(384)、`0x4e8f80`(592)、`0x4e91d0`(432)、`0x4e9380`(528)、
@@ -81,8 +80,8 @@
 //!   `(54,1)`（两个 `__register_*` + 两个 `__inner_init`）。4↔4、大小序自洽，但**没有一对一
 //!   证据** ⇒ `__register_methods` 与 `__register_constants` 谁是哪个，**未知**。
 //! * `(59,40)` 的 4 个（`0x4dec00` / `0x4f01c0` / `0x500070` / `0x5005b0`）↔ arm64 **只有一个**。
-//!   ⇒ x86 那份把 `update_game_list` 的多份单态化各留了副本，arm64 只留一份；
-//!   "哪个是本体" **未知**。
+//!   `tools/room_lookup_oracle.py` 在 `0x4f01c0` 重现 `0x449124` 的查表顺序、提前返回与
+//!   32 字节投递参数。其余候选各自承担的职责仍为**未知**。
 //! * `init`（arm64 400 B）**没有本文件锚** ⇒ 被 `fixtures/module_funcs.tsv` 归到了别的模块。**未知**。
 //!
 //! # 版本差异（2.0.60 vs 2024-07-30）
@@ -370,11 +369,13 @@ pub struct FunctionEntry {
     pub link: Link,
 }
 
-/// 跨架构对位的档位（与 `fixtures/name_to_addr.tsv` 的 `join_kind` 同口径）。
+/// 跨架构对位。Location 来源另见 `fixtures/name_to_addr.tsv`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {
     /// 唯一锚：`(file,line,col)` 两侧一对一。
     UniqueAnchor,
+    /// Location 有歧义，另有双端执行证据。
+    Observed,
     /// 该锚两侧不是一对一（内联 / macro）⇒ **不替原版挑**。
     Ambiguous,
     /// 没有锚，名字也落不到地址上。
@@ -470,8 +471,8 @@ pub const FUNCTIONS: [FunctionEntry; 13] = [
         size: 264,
         name: "update_game_list::{{closure}}::{{closure}}",
         anchor: Some((59, 40)),
-        x86: None,
-        link: Link::Ambiguous,
+        x86: Some(0x4f01_c0),
+        link: Link::Observed,
     },
     FunctionEntry {
         arm64: 0x450a_90,
@@ -999,6 +1000,18 @@ pub struct LanVBoxCore<R = RowId> {
     show_global: bool,
 }
 
+/// 0x4f0212..0x4f027b / 0x449174..0x4491d8。只有 LAN 查表未命中才查 Global。
+/// 即使 LAN 命中项的目标为空也直接返回。只在点击时重新读取，忽略行上的调试元数据。
+fn post_join(
+    join_tx: &Sender<SocketAddr>,
+    lan: Option<RoomSnapshot>,
+    broker: impl FnOnce() -> Option<RoomSnapshot>,
+) -> Option<SocketAddr> {
+    let target = lan.or_else(broker)?.address?;
+    let _ = join_tx.send(target);
+    Some(target)
+}
+
 impl<R> Default for LanVBoxCore<R> {
     fn default() -> Self {
         Self::new()
@@ -1081,12 +1094,7 @@ impl<R> LanVBoxCore<R> {
     where
         H: LanVBoxHost,
     {
-        let info = host
-            .get_lan_game_info(&addr)
-            .or_else(|| host.get_broker_game_info(&addr))?;
-        let target = info.address?;
-        let _ = join_tx.send(target);
-        Some(target)
+        post_join(join_tx, host.get_lan_game_info(&addr), || host.get_broker_game_info(&addr))
     }
 
     /// 原版 `GraphwarLanVBox::process` 的精确五步主流程（**逐位/观测**）。
@@ -1248,11 +1256,13 @@ mod tests {
             assert_eq!(f.x86, None);
             assert_eq!(f.anchor, None);
         }
-        // 文档里登记的 11 个 x86 地址，只有 process 被认领
+        let join = function_at(0x4491_24).unwrap();
+        assert_eq!(join.link, Link::Observed);
+        assert_eq!(join.x86, Some(0x4f01_c0));
         assert_eq!(
             FUNCTIONS.iter().filter(|f| f.x86.is_some()).count(),
-            3,
-            "只有 2 个唯一锚 + process 有 x86 地址"
+            4,
+            "三个唯一锚和单独验证的按钮闭包"
         );
     }
 
@@ -1498,13 +1508,13 @@ mod node_class {
 //!
 //! 原版 `GraphwarLanVBox` 是大厅里的**房间列表容器**，基类 **`VBoxContainer`**
 //! （档位：**观测**，arm64 `.symtab` 的 `<GraphwarLanVBox as godot_core::gen::classes::v_box_container::re_export::IVBoxContainer>::process`
-//! 把基类名写在了符号里，见 `docs/09-network.md` §10）。`src/graphwar_lan_vbox.rs` 已经把
+//! 把基类名写在了符号里，见 `docs/09-network.md` §5）。`src/graphwar_lan_vbox.rs` 已经把
 //! 数据模型、选源、行的增删判据、Join 通道、**「没有排序」**都复原成纯逻辑（一行引擎调用都没有），
 //! 本文件只做两件事：
 //!
 //! 1. 让 `process` / `init` 真的被引擎调到（`IVBoxContainer`）；
 //! 2. 让"源表里的一行 → 一个子节点"这条**投影**真的发生 —— 顺序**原样照抄**源表顺序，
-//!    因为原版 `process`（14524 B）里 **0 处 `sort*`**（`docs/09` §10「排序：没有排序」）。
+//!    因为原版 `process`（14524 B）里 **0 处 `sort*`**（`docs/09-network.md` §5「排序：没有排序」）。
 //!
 //! # 换基类：本文件与 [`crate::entity_drawer`]（`Control`）的唯一结构性差别
 //!
@@ -1528,10 +1538,10 @@ mod node_class {
 //!
 //! | 项 | 原版 | 本文件 | 档位 |
 //! |---|---|---|---|
-//! | 行的来源 | 每帧读 `GraphwarRootNode` 的模块容器（`+0x1668`）里 LAN 广播器 / broker 的 `HashMap<SocketAddr, GameInfo>` | **由 GDScript 传进来**（`update_game_list`）—— 容器与两个 handler 都还没接到节点层 | 观测（`docs/09` §10）/ 本文件是**我方选择** |
+//! | 行的来源 | 每帧读 `GraphwarRootNode` 的模块容器（`+0x1668`）里 LAN 广播器 / broker 的 `HashMap<SocketAddr, GameInfo>` | **由 GDScript 传进来**（`update_game_list`）—— 容器与两个 handler 都还没接到节点层 | 观测（`docs/09-network.md` §5）/ 本文件是**我方选择** |
 //! | 行节点 | `load("res://game_room_entry.tscn")` + `instantiate` | **手工造** `Control` + `Label(RoomName)` + `Button(JoinButton)`；场景文件不在 `client/` 里 | 节点名是**观测**（`ROW_NODE_NAMES`）；造法是**我方选择** |
 //! | 7 个字段的投影 | 房名 / 人数（`"  N  "`）/ `locked` / 4 个模式图标 | 只投**房名**、**人数**、**`locked` → `JoinButton.disabled`**；4 个模式图标需要贴图表（本切片没有） | 观测（前 3 项）/ 未做（后 4 项） |
-//! | 选源 Local/Global | `self+0x68` 的 bool（**谁写它未知**） | `#[export] show_global` 属性（GDScript 写） | **推断**（`docs/09` §10 未知 ③） |
+//! | 选源 Local/Global | `self+0x68` 的 bool（**谁写它未知**） | `#[export] show_global` 属性（GDScript 写） | **推断**（`docs/09-network.md` §5 未知 ③） |
 //! | 可见性闸门 | `is_visible_in_tree()`，假就整帧不刷 | 同（树外按"可见"处理，见 [`GraphwarLanVBox::update_game_list`]） | 观测 / 树外这一条是我方约定 |
 //! | Join | 投 `Sender<SocketAddr>`，**下一帧** `process` 排空才 `start_client_to_remote_server` | 投同一个通道；排空后**只记账**（没有 `GraphwarBackend`） | 观测（通道 + 时序）/ 未接后端 |
 //! | 排序 | **没有**（源表 `HashMap` 迭代序 → `add_child` 序） | 没有（源表序 = 调用方给的序） | 观测（0 处 `sort*`） |
@@ -1667,12 +1677,9 @@ impl LanVBoxHost for GodotLanVBoxHost {
                 let backend_rc = Rc::clone(&self.binding.backend);
                 join_btn.bind_mut().push_subscriber(Box::new(move |_text: &str| {
                     let backend = backend_rc.borrow();
-                    let info = backend
-                        .get_lan_game_info(&addr)
-                        .or_else(|| backend.get_broker_game_info(&addr));
-                    if let Some(target) = info.and_then(|snap| snap.address) {
-                        let _ = join_tx.send(target);
-                    }
+                    graphwar_lan_vbox::post_join(&join_tx, backend.get_lan_game_info(&addr), || {
+                        backend.get_broker_game_info(&addr)
+                    });
                 }));
             }
         }
@@ -1806,7 +1813,7 @@ pub struct GraphwarLanVBox {
     /// 原版 `self+0x68`：`false` = Local（LAN 广播器的表），`true` = Global（broker 的表）。
     ///
     /// 档位：偏移/默认值 = **观测**（`init` `strb wzr,[x20,#0x68]`）；「它能被 GDScript 写」
-    /// 是**推断**（`docs/09` §10 未知 ③：谁写这个字节至今没有逐指令对上）。
+    /// 是**推断**（`docs/09-network.md` §5 未知 ③：谁写这个字节至今没有逐指令对上）。
     #[export]
     show_global: bool,
 
@@ -1941,7 +1948,7 @@ impl IVBoxContainer for GraphwarLanVBox {
         }
     }
 
-    /// `_ready`。原版**没有** `ready`（`docs/09` §10：它不订阅任何 `Event`，74 个事件一个都不在这里）
+    /// `_ready`。原版**没有** `ready`（`docs/09-network.md` §5：它不订阅任何 `Event`，74 个事件一个都不在这里）
     /// —— 这里只加一个计数观测点，**不做任何初始化**。
     fn ready(&mut self) {
         self.ready_calls += 1;

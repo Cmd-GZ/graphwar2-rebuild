@@ -8,7 +8,7 @@
 //!
 //! | 函数 | arm64 vaddr / 字节 | x86 vaddr / 字节 | 比 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
-//! | `get_game_info` | `0x3ddce8` / 460  | **无锚** | — | 按发送方地址查房间表 | **观测**（arm64）+ **推断**（语义） |
+//! | `get_game_info` | `0x3ddce8` / 460  | `0x457110` / 418 | 0.909 | 按发送方地址查房间表 | **观测**（双端） |
 //! | `set_room_info` | `0x3ddeb4` / 432  | `0x4572c0` / 448  | 1.037 | 写本机房间信息（含地址串） | **观测** |
 //! | `new`           | `0x3de064` / 312  | `0x457480` / 384  | 1.231 | 解析组播地址、建表、起表 | **观测** |
 //! | `start`         | `0x3de19c` / 372  | `0x457600` / 400  | 1.075 | bind `::` → join 组播 → 非阻塞 | **观测** |
@@ -16,8 +16,8 @@
 //!
 //! `new` 的尺寸比 1.231 略超 0.61–1.19 的闸，但 `fixtures/name_to_addr.tsv` 给了它
 //! **唯一锚** `src/graphwar_lan_broadcaster_v6.rs:35:51`（两侧一对一），所以归属以锚为准，
-//! 尺寸不参与判定。`get_game_info` 在**两侧都一个 `panic::Location` 都没有**，
-//! 所以 **x86 地址无法落地**（这是全模块唯一的"无 x86 对位"，不是漏做）。
+//! 尺寸不参与判定。`get_game_info` 的地址来自 JoinButton 两端调用链：
+//! `0x4f0212 → [0x9bbbc0] → 0x457110` 和 `0x449174 → 0x3ddce8`，见 `tools/room_lookup_oracle.py`。
 //!
 //! ## 2. 结构（字段偏移 **观测**：`new` 的写点 + `process`/`get_game_info` 的读点）
 //!
@@ -506,7 +506,7 @@ impl GraphwarLanBroadcasterV6 {
         true
     }
 
-    /// `get_game_info`（arm64 `0x3ddce8`）：按**发送方地址**查表。
+    /// Linux `0x457110` / Android `0x3ddce8`。按发送方地址查表，返回桶内 +32。
     ///
     /// 原版首条指令就是 `ldr x8,[x0,#0x90]`（条目数）+ `cbz` ⇒ 空表直接 `None`。
     pub fn get_game_info(&self, from: &SocketAddr) -> Option<&Broadcast> {

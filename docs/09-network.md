@@ -103,7 +103,7 @@
 
 ### 3.2 `GraphwarBackend`（18 个方法）与按钮动作
 
-〔观测〕`GraphwarBackend` 控制会话。原版 LAN 广播器位于 `+0x110`，玩家配置和持久订阅表在 `+0x1d0/+0x1d8`。`+0x1e0` 内联客户端的最后一个字段 `+0x220` 是模块容器的 Rc。Broker 槽从 `+0x228` 开始。复原端已在同一槽内装入战役、房间或回放客户端，服务端、LAN 和 Broker 的完整布局仍待核对。
+〔观测〕`GraphwarBackend` 控制会话。原版 LAN 广播器位于 `+0x110`，玩家配置和持久订阅表在 `+0x1d0/+0x1d8`。`+0x1e0` 内联客户端的最后一个字段 `+0x220` 是模块容器的 Rc。Broker 槽从 `+0x228` 开始。复原端已在同一槽内装入战役、房间或回放客户端，Broker 也已按原版内联，处理器内部的字段位置见 §4.2。整个后端的字段偏移、服务端与 LAN 布局仍待核对。
 - 每帧 `process()`（arm64 `0x407ef0`）按固定顺序驱动：`ReplayPlayer`（若 `mode != 2`）→ `GameClient` → `LanBroadcaster`（同步房间信息并广播）→ `Broker`。
 - `GraphwarRootNode::process_button_pressed` 中的关键联机按钮流〔观测〕：
   - `create_game`（arm64 `0x3a9770`）：`start_server` + `start_client_to_local_server`（普通 Create 路径不激活 broker room provider，见 Windows 核对 `fixtures/windows_provider_activation.json`）；
@@ -154,7 +154,13 @@ x86 函数：`set_room_info`（`0x4572c0`）、`new`（`0x457480`）、`start`�
 
 〔逐位〕Linux 首帧为 `00 35` 和 53 字节 `{"VersionInfo":{"version":"2.0.60","system":"linux"}}`。〔观测〕Linux `0x437ef8` 写帧后把连接交给共享槽，Windows `0x180185667..0x18018566e` 写入的是 `windows`。连接线程到此结束，后续由大厅驱动非阻塞读取。
 
-- **房间同步**：`process`（x86 `0x4588d0` / arm64 `0x48a078`）循环读取事件，收到 `GameInfo`(62) 仅在 `game_state == Setup` 时按 `GameInfo.address` 插入/更新 `HashMap<SocketAddr, GameInfo>`、非 `Setup` 时移除（arm64 `0x48a3f4` / Win `0x18017ff24`），收到 `GameRemoved`(64) 删除对应房间，断连/EOF 时关闭连接并清空房间表（arm64 `0x48a1f8` / Win `0x18017fbf5`）；无本地 TTL，完全依赖服务端下发与断连清表〔逐位 + 观测〕。
+〔观测〕`GameInfo` 只有处于 `Setup` 时才按 `GameInfo.address` 插入或覆盖。其余七种状态和 `GameRemoved` 都按地址移除。断线清表。Android `0x48a3f4`、Windows `0x18017ff24` 检查状态，`0x48a1f8`、`0x18017fbf5` 处理连接失败。Linux 原版执行了全部八种状态。未观测到客户端按房间年龄淘汰 Global 记录。
+〔观测〕原版后端 `+0x228` 内联 56 字节的处理器，只有首字为零时才装入。首字是连接的共享指针，其后 48 字节为房间表。线程建连期间重复启动不会另发请求。离开大厅在锁内关闭已有连接，再释放处理器。仍在运行的线程可完成版本握手，最终释放旧连接。它无法访问新处理器的表或连接。
+
+〔观测〕Linux `0x4589e1 → 0x3e5a80` 和 Android `0x48a150 → 0x3ea0cc` 读取一批事件。半帧保留在 TCP 缓冲区。无法解码的完整帧会被消费，后续帧留到下一轮。遇到 EOF 等硬错误时，连同这轮读取的完整事件一起丢弃，清空房间表。Linux 原版单轮实收 132 条完整事件，无复原端原先的 128 条截断。
+
+〔观测〕原版目录客户端只接收房间信息和移除事件。模拟下行 `GameHeartbeat` 命中未预期变体的断言分支。复原端对此记录诊断计数并继续处理，避免外部消息终止宿主。此处理是有意保留的差异。真实房主上行心跳与目录服务端的处理仍为〔未知〕。详见[双端执行记录](06-verification.md#49-房间目录的连接与查表)。
+
 - **房间名来源**：`US Room 1/2/3` 等全球房间名不在二进制或 `.pck` 中，均由官方 broker 运行时下发〔观测〕。
 
 〔观测〕`GraphwarRootNode::user_args`（Android `0x3ab2bc`）保留首个 `--` 后的参数。`broker_address` 是字段名，长选项为 `--broker-address`。原版 Linux 2.0.60 的 `-- --help` 给出 `--broadcast-port` 默认 42968、`--logger-port` 默认 46868、`--server-port` 省略时由系统分配。前两个字段在填入默认值后必须有值，玩家可以省略这两个参数。五项字段的槽地址见 `fixtures/user_args_table.tsv`。这里只核对了目录相关参数的实际接线。原版和复原端的隔离对照见[验证记录](06-verification.md#47-global-房间列表与启动参数)。
@@ -170,7 +176,7 @@ x86 函数：`set_room_info`（`0x4572c0`）、`new`（`0x457480`）、`start`�
 3. 依 `show_global`（`+0x68`，默认 `false` = Local）读取 `GraphwarLanBroadcasterV6` 或 `GraphwarServerBrokerHandler` 的房间表。
 4. 按 `SocketAddr` 缓存复用 `res://game_room_entry.tscn` 行节点（不整页重建、**不排序**），更新 7 个按名查找的子节点：`JoinButton`、`RoomName`、`PlayerCount`（格式 `"  {n}  "` 前后各补 2 空格）、`AxisModeButton`、`FunctionModeButton`、`TurnModeButton`、`TimeModeButton`；`locked == true` 时置 `JoinButton.disabled = true`。
 5. 遍历已有行，若源表 `get_game_info` 已查不到该地址，则 `queue_free` 并移除。
-6. 点击 `JoinButton` 的闭包（arm64 `0x449124`）重查源表后将 `SocketAddr` 投递进 `mpmc` 通道，于**下一帧**触发连接。
+6. 点击 `JoinButton` 时，Linux `0x4f01c0` 与 Android `0x449124` 都先查 LAN，只有未命中才查 Global。优先级与当前显示的页签无关。LAN 桶为 120 字节，Global 桶为 104 字节，两者都返回桶内 `+32` 的记录。投递的是记录中的地址。目标为空时不投递，下一帧只连接通道中实际收到的地址。
 
 ---
 

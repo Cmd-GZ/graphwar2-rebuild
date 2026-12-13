@@ -1,17 +1,10 @@
 //! Wave 3C 网络前置实跑集成测试（LAN 实时 UDP 广播/监听 + Global Broker 实时 TCP + `GraphwarBackend` + `LanVBoxCore`）。
 //!
-//! 全部走真实操作系统环回（`127.0.0.1`）UDP/TCP 套接字，验证：
-//! 1. `GraphwarLanBroadcasterV6`：1 秒广播节拍（`> 1s`）、发送方地址作键、收包覆写 `address`
-//!    主机部为发送方 IP + 广播端口（三平台逐位语义）、兼容无换行与 `\n` 结尾 9 字段 JSON、
-//!    10 秒 TTL 过期（`>= 10s`）、端口占用优雅报错、以及 `stop()` 零套接字泄漏；
-//! 2. `GraphwarServerBrokerHandler` + `LiveTcpBrokerClient`：`u16` 大端 `VersionInfo` 首帧握手、
-//!    拆包（半帧）非阻塞缓冲、`GameInfo`（`Setup` 入表 / 非 `Setup` 移除）→ `GameHeartbeat` →
-//!    `GameRemoved`、直接驱动 `LanVBoxCore` 行建/复用/刷新/锁态/异步 Join/`queue_free`、
-//!    断线清表（三平台逐位语义）与重连、`stop_live()` 零套接字/线程泄漏；
-//! 3. `GraphwarBackend`：`start_lan_broadcaster_live*` / `stop_lan_broadcaster` /
-//!    `start_server_broker_handler_live` / `stop_server_broker_handler` / `process` 主循环
-//!    同时驱动活体 LAN 与 Broker，并直接为 `LanVBoxCore` 提供 Local / Global 两套房间源。
-
+//! 原版双端查表与点击样本在内存中对拍，网络场景使用本机回环。
+//! 1. LAN 发送节拍、发送方地址、广播改写、房间去重和 TTL。
+//! 2. Broker 首帧、分块到达、房间增删、关闭与重新进房。GameHeartbeat
+//!    仅作宿主对意外事件的容错测试，真实下行样本没有此事件。
+//! 3. 后端同时驱动两张表，验证 LanVBoxCore 实际选表、点击与移除。
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -22,7 +15,7 @@ use std::time::{Duration, Instant};
 use gw2_rebuild::_scaffold::broker::{game_info_event, game_removed_event};
 use gw2_rebuild::_scaffold::protocol::Broadcast;
 use gw2_rebuild::graphwar_backend::{
-    GraphwarBackend, LiveNetworkBackendHost, ProcessStep, StopBrokerStep, StopLanBroadcasterStep,
+    GraphwarBackend, LiveNetworkBackendHost, ProcessStep, StopLanBroadcasterStep,
     FALLBACK_SOCKET_ADDR, GLOBAL_SERVER_URL,
 };
 use gw2_rebuild::graphwar_lan_broadcaster_v6::{
@@ -39,6 +32,69 @@ use gw2_rebuild::graphwar_stream_buffer::{decode_len, GraphwarStreamBuffer, LEN_
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
 use gw2_rebuild::server_broker_request_connection::{version_info_frame, VERSION};
 use gw2_rebuild::turnstate::GameState;
+
+
+/// 还原原版 32 字节 SocketAddr 的值，忽略不参与哈希和相等比较的填充。
+fn fixture_addr(value: &serde_json::Value) -> SocketAddr {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
+    let hex = value.as_str().unwrap();
+    let raw: [u8; 32] = std::array::from_fn(|i| {
+        u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()
+    });
+    let u16_at = |n| u16::from_le_bytes(raw[n..n+2].try_into().unwrap());
+    let u32_at = |n| u32::from_le_bytes(raw[n..n+4].try_into().unwrap());
+    match u16_at(0) {
+        0 => SocketAddr::new(Ipv4Addr::new(raw[2], raw[3], raw[4], raw[5]).into(), u16_at(6)),
+        1 => {
+            let ip: [u8; 16] = raw[4..20].try_into().unwrap();
+            SocketAddrV6::new(Ipv6Addr::from(ip), u16_at(28), u32_at(20), u32_at(24)).into()
+        }
+        tag => panic!("unexpected address tag {tag}"),
+    }
+}
+
+#[test]
+fn join_rechecks_lan_then_global_as_on_both_platforms() {
+    use gw2_rebuild::graphwar_lan_broadcaster_v6::Room;
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(std::mem::size_of::<(SocketAddr, Room)>(), 120);
+    for line in include_str!("../fixtures/room_lookup_truth.jsonl").lines() {
+        let r: serde_json::Value = serde_json::from_str(line).unwrap();
+        let case = r["case"].as_str().unwrap();
+        let key = fixture_addr(&r["key"]);
+        let query = fixture_addr(&r["query"]);
+        let mut lan = GraphwarLanBroadcasterV6::new(0);
+        let mut broker = GraphwarServerBrokerHandler::new();
+        if r["lan"] == true {
+            lan.rooms.insert(key, Room {
+                info: sample_broadcast("LAN", GameState::Setup, 1, "198.51.100.1:36120", false),
+                seen_at: Instant::now(),
+            });
+        }
+        if r["broker"] == true {
+            broker.rooms.insert(key, sample_broadcast("Global", GameState::Setup, 1, "[2001:db8::1]:36121", false));
+        }
+        let mut hits = Vec::new();
+        if lan.get_game_info(&query).is_some() {
+            hits.push("lan");
+        }
+        if broker.get_game_info(&query).is_some() {
+            hits.push("global");
+        }
+        assert_eq!(r["hits"], serde_json::json!(hits), "{case}");
+        let mut host = TestLanVBoxHost::from_broker(&broker);
+        host.lan = r["lan"].as_bool().map(|_| &lan);
+        host.broker = r["broker"].as_bool().map(|_| &broker);
+        host.lan_without_target = r["no_target"].as_bool().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let result = LanVBoxCore::<RowId>::handle_join_button_click(query, &tx, &host);
+        let sent: Vec<_> = r["sent"].as_array().unwrap().iter().map(fixture_addr).collect();
+        assert_eq!(r["lookups"], serde_json::json!(*host.lookups.borrow()), "{case}");
+        assert_eq!(sent.first().copied(), result, "{case}");
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), sent, "{case}");
+    }
+}
+
 
 fn sample_broadcast(
     name: &str,
@@ -93,6 +149,8 @@ fn poll_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
 struct TestLanVBoxHost<'a> {
     visible: bool,
     lan: Option<&'a GraphwarLanBroadcasterV6>,
+    lan_without_target: bool,
+    lookups: std::cell::RefCell<Vec<&'static str>>,
     broker: Option<&'a GraphwarServerBrokerHandler>,
     backend: Option<&'a GraphwarBackend>,
     next_id: RowId,
@@ -106,6 +164,8 @@ impl<'a> TestLanVBoxHost<'a> {
         Self {
             visible: true,
             lan: None,
+            lan_without_target: false,
+            lookups: Default::default(),
             broker: Some(broker),
             backend: None,
             next_id: 1,
@@ -119,6 +179,8 @@ impl<'a> TestLanVBoxHost<'a> {
         Self {
             visible: true,
             lan: None,
+            lan_without_target: false,
+            lookups: Default::default(),
             broker: None,
             backend: Some(backend),
             next_id: 1,
@@ -167,14 +229,22 @@ impl<'a> LanVBoxHost for TestLanVBoxHost<'a> {
         if let Some(b) = self.backend {
             return b.get_lan_game_info(addr);
         }
-        self.lan.and_then(|l| l.get_room_snapshot(addr))
+        let lan = self.lan?;
+        self.lookups.borrow_mut().push("lan");
+        let mut room = lan.get_room_snapshot(addr)?;
+        if self.lan_without_target {
+            room.address = None;
+        }
+        Some(room)
     }
 
     fn get_broker_game_info(&self, addr: &SocketAddr) -> Option<RoomSnapshot> {
         if let Some(b) = self.backend {
             return b.get_broker_game_info(addr);
         }
-        self.broker.and_then(|h| h.get_room_snapshot(addr))
+        let broker = self.broker?;
+        self.lookups.borrow_mut().push("global");
+        broker.get_room_snapshot(addr)
     }
 
     fn instantiate_room_row(&mut self, addr: SocketAddr, join_tx: Sender<SocketAddr>) -> RowId {
@@ -382,17 +452,16 @@ fn broker_live_tcp_mock_gameinfo_heartbeat_removed_and_lan_vbox_integration() {
         }
     });
 
-    let mut handler = GraphwarServerBrokerHandler::with_broker_addr(broker_addr);
-    assert_eq!(handler.broker_addr(), Some(broker_addr));
-    assert!(handler.start_live(None));
-    assert!(!handler.start_live(Some(broker_addr)), "幂等守卫：不可重复启动");
+    let mut backend = GraphwarBackend::new();
+    assert!(backend.start_server_broker_handler_live(Some(broker_addr)));
+    assert!(!backend.start_server_broker_handler_live(Some(broker_addr)), "幂等守卫：不可重复启动");
 
     // 1. 验证首帧 VersionInfo 逐字节一致
     let first = ver_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("VersionInfo handshake");
     assert_eq!(first, version_info_frame(VERSION, std::env::consts::OS));
-    assert!(poll_until(Duration::from_secs(1), || handler.is_live_connected()));
+    assert!(poll_until(Duration::from_secs(1), || backend.is_live_broker_connected()));
 
     // 2. 发送完整 GameInfo + 拆分（半帧）GameInfo + GameHeartbeat + 更新的 GameInfo
     let room1_addr: SocketAddr = "127.0.0.1:36101".parse().unwrap();
@@ -420,11 +489,11 @@ fn broker_live_tcp_mock_gameinfo_heartbeat_removed_and_lan_vbox_integration() {
     cmd_tx.send(frame2[..split].to_vec()).unwrap();
 
     assert!(poll_until(Duration::from_secs(1), || {
-        let _ = handler.process_live();
-        handler.len() == 1
+        let _ = backend.process_live_network().broker.unwrap();
+        backend.broker.as_ref().unwrap().len() == 1
     }));
-    assert!(handler.is_live_connected(), "半帧期间连接必须保持健康");
-    assert_eq!(handler.get_game_info(&room1_addr).unwrap().room_name, "Global Alpha");
+    assert!(backend.is_live_broker_connected(), "半帧期间连接必须保持健康");
+    assert_eq!(backend.get_broker_game_info(&room1_addr).unwrap().room_name, "Global Alpha");
 
     // 补发第二帧后半段 + GameHeartbeat + room1 玩家数更新为 3
     cmd_tx.send(frame2[split..].to_vec()).unwrap();
@@ -441,18 +510,18 @@ fn broker_live_tcp_mock_gameinfo_heartbeat_removed_and_lan_vbox_integration() {
     cmd_tx.send(encode_frame(&ev1_updated)).unwrap();
 
     assert!(poll_until(Duration::from_secs(1), || {
-        let _ = handler.process_live();
-        handler.len() == 2
-            && handler.heartbeats_received() == 1
-            && handler
-                .get_game_info(&room1_addr)
+        let _ = backend.process_live_network().broker.unwrap();
+        backend.broker.as_ref().unwrap().len() == 2
+            && backend.live_broker_unexpected() == 1
+            && backend
+                .get_broker_game_info(&room1_addr)
                 .is_some_and(|r| r.current_player_count == 3)
     }));
 
     // 3. 把实时 Broker 房间表直接接入 LanVBoxCore（Global 页）
     let mut vbox: LanVBoxCore<RowId> = LanVBoxCore::new();
     {
-        let mut host = TestLanVBoxHost::from_broker(&handler);
+        let mut host = TestLanVBoxHost::from_backend(&backend);
         assert!(vbox.set_room_source(true, &mut host));
         let frame = vbox.process(&mut host);
         assert!(frame.visible);
@@ -483,7 +552,7 @@ fn broker_live_tcp_mock_gameinfo_heartbeat_removed_and_lan_vbox_integration() {
         assert_eq!(frame2.refreshed.len(), 2);
     }
 
-    // 4. 非 Setup 状态的 GameInfo（原版三平台逐位语义：自动移除）+ GameRemoved
+    // 4. 非 Setup 状态的 GameInfo（自动移除）+ GameRemoved
     let ev1_started = game_info_event(&sample_broadcast(
         "Global Alpha",
         GameState::WaitingForFunctions,
@@ -493,22 +562,22 @@ fn broker_live_tcp_mock_gameinfo_heartbeat_removed_and_lan_vbox_integration() {
     ));
     cmd_tx.send(encode_frame(&ev1_started)).unwrap();
     assert!(poll_until(Duration::from_secs(1), || {
-        let _ = handler.process_live();
-        handler.get_game_info(&room1_addr).is_none()
+        let _ = backend.process_live_network().broker.unwrap();
+        backend.get_broker_game_info(&room1_addr).is_none()
     }));
-    assert_eq!(handler.len(), 1);
+    assert_eq!(backend.broker.as_ref().unwrap().len(), 1);
 
     cmd_tx
         .send(encode_frame(&game_removed_event("127.0.0.1:36102")))
         .unwrap();
     assert!(poll_until(Duration::from_secs(1), || {
-        let _ = handler.process_live();
-        handler.is_empty()
+        let _ = backend.process_live_network().broker.unwrap();
+        backend.broker.as_ref().unwrap().is_empty()
     }));
 
     // 下一帧 LanVBoxCore 必须对两间已移除房间执行 queue_free
     {
-        let mut host = TestLanVBoxHost::from_broker(&handler);
+        let mut host = TestLanVBoxHost::from_backend(&backend);
         let frame = vbox.process(&mut host);
         assert_eq!(frame.removed.len(), 2);
         assert_eq!(vbox.row_count(), 0);
@@ -516,8 +585,8 @@ fn broker_live_tcp_mock_gameinfo_heartbeat_removed_and_lan_vbox_integration() {
     }
 
     // 5. 干净停机与线程退出
-    assert!(handler.stop_live());
-    assert!(!handler.is_live_connected());
+    assert!(backend.stop_server_broker_handler());
+    assert!(!backend.is_live_broker_connected());
     let _ = cmd_tx.send(Vec::new());
     server_thread.join().expect("mock broker thread clean exit");
 }
@@ -560,64 +629,57 @@ fn broker_live_disconnect_clears_rooms_and_reconnects() {
         let _ = s2.read(&mut drain);
     });
 
-    let mut handler = GraphwarServerBrokerHandler::with_broker_addr(broker_addr);
-    assert!(handler.start_live(None));
+    let mut backend = GraphwarBackend::new();
+    assert!(backend.start_server_broker_handler_live(Some(broker_addr)));
 
     // 收到第 1 条房间信息
     let room1: SocketAddr = "127.0.0.1:36201".parse().unwrap();
     assert!(poll_until(Duration::from_secs(2), || {
-        let _ = handler.process_live();
-        handler.get_game_info(&room1).is_some()
+        let _ = backend.process_live_network().broker.unwrap();
+        backend.get_broker_game_info(&room1).is_some()
     }));
 
-    // 服务端关闭后，process_live 必须检测到 EOF 并按原版三平台语义清空房间表
+    // 服务端关闭后，原版处理器在读到 EOF 时清空房间表
     let mut saw_disconnect = false;
     assert!(poll_until(Duration::from_secs(2), || {
-        let tick = handler.process_live();
+        let tick = backend.process_live_network().broker.unwrap();
         if tick.disconnected {
             saw_disconnect = true;
         }
         saw_disconnect
     }));
     assert!(
-        handler.is_empty(),
+        backend.broker.as_ref().unwrap().is_empty(),
         "broker 断线后原版必须清空 rooms 避免大厅显示僵尸房间"
     );
-    assert!(!handler.is_live_connected());
-    assert_eq!(handler.disconnects(), 1);
+    assert!(!backend.is_live_broker_connected());
+    assert_eq!(backend.live_broker_disconnects(), 1);
 
     // 重连并收到新房间
-    assert!(handler.reconnect_live());
+    assert!(backend.stop_server_broker_handler());
+    assert!(backend.start_server_broker_handler_live(Some(broker_addr)));
     let room2: SocketAddr = "127.0.0.1:36202".parse().unwrap();
     assert!(poll_until(Duration::from_secs(2), || {
-        let _ = handler.process_live();
-        handler.get_game_info(&room2).is_some()
+        let _ = backend.process_live_network().broker.unwrap();
+        backend.get_broker_game_info(&room2).is_some()
     }));
     assert_eq!(
-        handler.get_game_info(&room2).unwrap().room_name,
+        backend.get_broker_game_info(&room2).unwrap().room_name,
         "After Reconnect"
     );
 
-    handler.stop_live();
+    backend.stop_server_broker_handler();
     server_thread.join().expect("server thread exit");
 }
 
 #[test]
 fn broker_live_offline_default_without_addr_is_safe_and_nonblocking() {
-    let mut handler = GraphwarServerBrokerHandler::new();
-    assert!(!handler.start_live(None));
-    assert!(!handler.is_live_connected());
-    assert!(
-        handler
-            .last_error()
-            .is_some_and(|m| m.contains(DEFAULT_BROKER_URL)),
-        "未配置显式地址时应说明默认发现 URL 且不发起外网请求"
-    );
+    let mut backend = GraphwarBackend::new();
+    assert!(!backend.start_server_broker_handler_live(None));
+    assert!(!backend.is_live_broker_connected());
+    assert!(!backend.live_broker_running());
+    assert!(backend.broker_rooms().is_none());
 }
-
-// ===========================================================================
-// 3. Full GraphwarBackend::process start/tick/stop lifecycle + LanVBoxCore
-// ===========================================================================
 
 #[test]
 fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
@@ -701,7 +763,7 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
         assert_eq!(steps, vec![ProcessStep::LanBroadcaster, ProcessStep::Broker]);
         client_backend.get_lan_game_info(&host_lan_addr).is_some()
             && client_backend.get_broker_game_info(&global_room_addr).is_some()
-            && client_backend.live_broker_heartbeats() >= 1
+            && client_backend.live_broker_unexpected() >= 1
     });
     assert!(ready, "client_backend.process() 必须同时拉起活体 LAN 与 Broker 房间表");
     assert!(client_backend.is_live_broker_connected());
@@ -750,15 +812,9 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
             StopLanBroadcasterStep::DropTable,
         ]
     );
-    assert_eq!(
-        client_backend.stop_server_broker_handler(),
-        vec![
-            StopBrokerStep::HandlerStop,
-            StopBrokerStep::ArcRelease,
-            StopBrokerStep::ArcDropSlow,
-            StopBrokerStep::MapDrop,
-        ]
-    );
+    assert!(client_backend.stop_server_broker_handler());
+    assert!(!client_backend.stop_server_broker_handler());
+    assert!(client_backend.broker_rooms().is_none());
     assert_eq!(
         host_backend.stop_lan_broadcaster(),
         vec![
@@ -806,14 +862,13 @@ fn lan_default_start_live_on_ephemeral_port_and_broker_refused_port_are_graceful
     let closed_addr = unused_listener.local_addr().unwrap();
     drop(unused_listener);
 
-    let mut handler = GraphwarServerBrokerHandler::with_broker_addr(closed_addr);
-    handler.set_connect_timeout(Duration::from_millis(500));
-    assert!(handler.start_live(None));
+    let mut backend = GraphwarBackend::new();
+    assert!(backend.start_server_broker_handler_live_with_timeout(closed_addr, Duration::from_millis(500)));
     assert!(
-        poll_until(Duration::from_secs(2), || handler.last_error().is_some()),
+        poll_until(Duration::from_secs(2), || backend.live_broker_error().is_some()),
         "连向已关闭端口应在后台记录失败错误且不 panic"
     );
-    assert!(!handler.is_live_connected());
-    assert!(handler.stop_live());
+    assert!(!backend.is_live_broker_connected());
+    assert!(backend.stop_server_broker_handler());
 }
 

@@ -4,6 +4,11 @@ linux	end	android	module	owner	method	hard	probe
 0x3c2530	0x3c2bb9	0x3b5374	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function	—	tools/sampler_oracle.py
 0x3c5c50	0x3c5f68	0x3b79a8	graphwar_shot_calculator	GraphwarShotCalculator	calculate_corrected_function	—	tools/sampler_oracle.py
 0x3c5f70	0x3c62a7	0x3b7c70	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function_offset_str	—	tools/sampler_oracle.py
+0x3e5a80	0x3e5dad	0x3ea0cc	server_broker_request_connection	ServerBrokerRequestConnectionClient	process	—	tools/broker_events_oracle.py
+0x457110	0x4572b2	0x3ddce8	graphwar_lan_broadcaster_v6	GraphwarLanBroadcasterV6	get_game_info	—	tools/room_lookup_oracle.py
+0x458030	0x4581c9	0x489b98	graphwar_server_broker_handler	GraphwarServerBrokerHandler	get_game_info	—	tools/room_lookup_oracle.py
+0x4585e0	0x4586cb	0x489d64	graphwar_server_broker_handler	GraphwarServerBrokerHandler	new	—	tools/broker_lifetime_oracle.py
+0x4587f0	0x4588c1	0x489fa8	graphwar_server_broker_handler	GraphwarServerBrokerHandler	start	—	tools/broker_lifetime_oracle.py
 0x47fd60	0x47ffa9	0x3c0da0	function_token	FunctionToken	new	—	tools/math_function_oracle.py
 0x498b70	0x498c6a	0x390a2c	function_drawer	FunctionDrawer	remove_function	—	tools/function_drawer_oracle.py
 0x499050	0x4992b0	0x390e90	function_drawer	FunctionDrawer	update_transform	—	tools/function_drawer_oracle.py
@@ -26,3 +31,5 @@ linux	end	android	module	owner	method	hard	probe
 0x4ee0e0	0x4ee393	0x447390	math_function	FunctionRandomizer	adjust_tokens	—	tools/ai_gen_parity.py
 0x4ee3a0	0x4ee712	0x4475fc	math_function	FunctionRandomizer	mutate_function	—	tools/ai_gen_parity.py
 0x4ef020	0x4ef390	0x448160	math_function	FunctionRandomizer	create_random_region	—	tools/ai_gen_parity.py
+0x5151b0	0x515319	0x4074f8	graphwar_backend	GraphwarBackend	stop_server_broker_handler	—	tools/broker_lifetime_oracle.py
+0x515500	0x515585	0x4077bc	graphwar_backend	GraphwarBackend	start_server_broker_handler	—	tools/broker_lifetime_oracle.py

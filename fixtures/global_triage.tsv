@@ -486,7 +486,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3dee00	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::handle_client_remote_event	0x3a30	0x3a24	src/graphwar_remote_event_handler.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3e2830	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::handle_server_remote_event	0x30e0	0x30d9	src/graphwar_remote_event_handler.rs	hard	implemented	F1	L1-location	6	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3e5910	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::is_leader	0x170	0x168	src/graphwar_remote_event_handler.rs	hard	implemented	F1	L1-location	12	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3e5a80		0x350	0x32d	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（struct EventInfo）⇒ 源码层只需写 struct + derive
+0x3e5a80	server_broker_request_connection.rs::ServerBrokerRequestConnectionClient::process	0x350	0x32d	src/server_broker_request_connection.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x3e5a80..0x3e5dad，Android 0x3ea0cc ServerBrokerRequestConnectionClient::process，计于 0x3e5a80，执行见 tools/broker_events_oracle.py
 0x3e5dd0		0x1a0	0x196	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x3e5f70		0x1c0	0x19b	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x3e6130		0x10	0x9	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -1309,16 +1309,16 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x456b80	graphwar_function_manager.rs::GraphwarFunctionManager::set_function_active_tick	0x270	0x26c	src/graphwar_function_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x456df0	graphwar_function_manager.rs::GraphwarFunctionManager::get_active_functions_on_tick	0x190	0x182	src/graphwar_function_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x456f80	graphwar_function_manager.rs::GraphwarFunctionManager::get_active_functions_on_tick_no_fade	0x190	0x182	src/graphwar_function_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x457110		0x1b0	0x1a2	—	—	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x1b0 ≤ 上限 0x721；调用点 0、表槽 1）
+0x457110	graphwar_lan_broadcaster_v6.rs::GraphwarLanBroadcasterV6::get_game_info	0x1b0	0x1a2	src/graphwar_lan_broadcaster_v6.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x457110..0x4572b2，Android 0x3ddce8 GraphwarLanBroadcasterV6::get_game_info，计于 0x457110，执行见 tools/room_lookup_oracle.py
 0x4572c0	graphwar_lan_broadcaster_v6.rs::GraphwarLanBroadcasterV6::set_room_info	0x1c0	0x1bf	src/graphwar_lan_broadcaster_v6.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x457480	graphwar_lan_broadcaster_v6.rs::GraphwarLanBroadcasterV6::new	0x180	0x179	src/graphwar_lan_broadcaster_v6.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x457600	graphwar_lan_broadcaster_v6.rs::GraphwarLanBroadcasterV6::start	0x190	0x182	src/graphwar_lan_broadcaster_v6.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x457790	graphwar_lan_broadcaster_v6.rs::GraphwarLanBroadcasterV6::process	0x8a0	0x89e	src/graphwar_lan_broadcaster_v6.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x458030		0x1a0	0x199	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x458030	graphwar_server_broker_handler.rs::GraphwarServerBrokerHandler::get_game_info	0x1a0	0x199	src/graphwar_server_broker_handler.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x458030..0x4581c9，Android 0x489b98 GraphwarServerBrokerHandler::get_game_info，计于 0x458030，执行见 tools/room_lookup_oracle.py
 0x4581d0		0x410	0x408	—	—	real-missing	str-game	L3-str	1	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：https://graphwar.com/graphwar_II_ip.txtFailed to get global serv
-0x4585e0		0xf0	0xeb	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4585e0	graphwar_server_broker_handler.rs::GraphwarServerBrokerHandler::new	0xf0	0xeb	src/graphwar_server_broker_handler.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4585e0..0x4586cb，Android 0x489d64 GraphwarServerBrokerHandler::new，计于 0x4585e0，执行见 tools/broker_lifetime_oracle.py
 0x4586d0	graphwar_server_broker_handler.rs::GraphwarServerBrokerHandler::stop	0x120	0x11b	src/graphwar_server_broker_handler.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4587f0		0xe0	0xd1	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
+0x4587f0	graphwar_server_broker_handler.rs::GraphwarServerBrokerHandler::start	0xe0	0xd1	src/graphwar_server_broker_handler.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4587f0..0x4588c1，Android 0x489fa8 GraphwarServerBrokerHandler::start，计于 0x4587f0，执行见 tools/broker_lifetime_oracle.py
 0x4588d0	graphwar_server_broker_handler.rs::GraphwarServerBrokerHandler::process	0xa00	0x9fb	src/graphwar_server_broker_handler.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4592d0	graphwar_client_connection_handler.rs::GraphwarClientConnectionHandler::disconnect	0x3c0	0x3b5	src/graphwar_client_connection_handler.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x459690	graphwar_client_connection_handler.rs::GraphwarClientConnectionHandler::forward_event	0x1b0	0x1a4	src/graphwar_client_connection_handler.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2800,10 +2800,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x514ea0		0x80	0x71	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x514f20	graphwar_backend.rs::GraphwarBackend::start_client_to_replay	0x220	0x213	src/graphwar_backend.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x515140		0x70	0x70	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5151b0		0x170	0x169	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5151b0	graphwar_backend.rs::GraphwarBackend::stop_server_broker_handler	0x170	0x169	src/graphwar_backend.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x5151b0..0x515319，Android 0x4074f8 GraphwarBackend::stop_server_broker_handler，计于 0x5151b0，执行见 tools/broker_lifetime_oracle.py
 0x515320		0xd0	0xc9	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x5153f0	graphwar_backend::GraphwarBackend::subscribe_to_event_with_id::{{closure}}	0x110	0x10a	src/graphwar_backend.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x515500		0x90	0x85	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x515500	graphwar_backend.rs::GraphwarBackend::start_server_broker_handler	0x90	0x85	src/graphwar_backend.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x515500..0x515585，Android 0x4077bc GraphwarBackend::start_server_broker_handler，计于 0x515500，执行见 tools/broker_lifetime_oracle.py
 0x515590	graphwar_backend::GraphwarBackend::start_client_to_local_server	0x410	0x406	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5159a0	graphwar_backend::GraphwarBackend::start_client_to_remote_server	0x190	0x184	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x515b30		0x290	0x28b	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**

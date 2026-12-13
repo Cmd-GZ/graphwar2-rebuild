@@ -69,6 +69,12 @@ func frame(text: String) -> PackedByteArray:
 	return out
 
 
+
+func version_frame() -> PackedByteArray:
+	var platform := OS.get_name().to_lower()
+	return frame('{"VersionInfo":{"version":"2.0.60","system":"%s"}}' % platform)
+
+
 func request() -> StreamPeerTCP:
 	var got := await until(directory.is_connection_available)
 	check(got, "asynchronous address request")
@@ -120,8 +126,23 @@ func exercise() -> void:
 	check(await until(func(): return not String(main.call("broker_last_error")).is_empty()),
 		"invalid directory result")
 	check("parse global server address" in String(main.call("broker_last_error")), "parse diagnostic")
-	await create_timer(0.1).timeout
-	check(not broker.is_connection_available(), "late result discarded")
+	# Linux 0x43d4f0 / Android 0x45f2e4. The detached old worker completes
+	# the handshake but drops its stream with the last reference to its own Arc.
+	var got_late := await until(broker.is_connection_available)
+	check(got_late, "old worker reaches only its own connection")
+	if not got_late:
+		return
+	var old := broker.take_connection()
+	var late_bytes := await receive(old, "}}")
+	check(late_bytes == version_frame(), "detached worker version frame")
+	check(await until(func():
+		old.poll()
+		return old.get_status() != StreamPeerTCP.STATUS_CONNECTED
+	), "old worker closes its orphaned socket")
+	check(not main.call("broker_connected") and main.call("global_rooms").is_empty(),
+		"old socket cannot populate a new session")
+	check("parse global server address" in String(main.call("broker_last_error")),
+		"old worker cannot overwrite a new diagnostic")
 	await leave()
 	# A failed GET and a truncated body take distinct paths inside reqwest.
 	for truncated in [false, true]:
@@ -150,8 +171,7 @@ func exercise() -> void:
 		return
 	var client := broker.take_connection()
 	var greeting := await receive(client, "}}")
-	var platform := OS.get_name().to_lower()
-	check(greeting == frame('{"VersionInfo":{"version":"2.0.60","system":"%s"}}' % platform),
+	check(greeting == version_frame(),
 		"platform-specific VersionInfo bytes")
 	var room := '{"GameInfo":{"game_info":{"room_name":"Local test","game_state":"Setup",'
 	room += '"current_player_count":1,"address":"127.0.0.1:36911","axis_mode":"EveryUnit",'
@@ -170,9 +190,45 @@ func exercise() -> void:
 	check(await until(func(): return rows().is_empty()), "GameRemoved")
 	await leave()
 	check(main.call("set_broker_address", address), "direct address accepted")
-	check(await until(broker.is_connection_available), "explicit address bypasses directory")
+	var direct := await until(broker.is_connection_available)
+	check(direct, "explicit address bypasses directory")
 	check(not directory.is_connection_available(), "direct address never GETs")
+	if direct:
+		await join_local_room(broker.take_connection(), room)
 	check(main.call("set_broker_address", "") and not main.call("browse_global"), "explicit stop")
+
+
+func join_local_room(directory_peer: StreamPeerTCP, room: String) -> void:
+	check(await receive(directory_peer, "}}") == version_frame(), "directory handshake")
+	var game := TCPServer.new()
+	var listening := game.listen(0, "127.0.0.1") == OK
+	check(listening, "separate loopback game port")
+	if not listening:
+		return
+	await button("LocalButton")
+	await button("ShowGlobalButton")
+	var target := "127.0.0.1:%d" % game.get_local_port()
+	check(directory_peer.put_data(frame(room.replace("127.0.0.1:36911", target))) == OK,
+		"send advertised address")
+	check(await until(func(): return rows() == ["Local test"]), "listed room can be joined")
+	var list := main.find_child("GraphwarLanVBox", true, false)
+	var join := list.find_child("JoinButton", true, false) as Button if list else null
+	check(join != null and join.is_visible_in_tree() and not join.disabled, "Global Join enabled")
+	if join != null:
+		# The metadata is for diagnostics. The callback needs the live backend table.
+		join.set_meta("room_address", "127.0.0.1:%d" % broker.get_local_port())
+		join.emit_signal("pressed")
+		var contacted := await until(game.is_connection_available)
+		check(contacted and not broker.is_connection_available(), "Join uses the advertised game port")
+		if contacted:
+			var peer := game.take_connection()
+			var greeting := await receive(peer, "}}")
+			check(greeting == frame('{"NewConnectionRequest":{"major_version":"2.0","minor_version":"60"}}'),
+				"game handshake differs from directory handshake")
+			main.call("dispatch_button_command", "cancel_connecting")
+			await process_frame
+			peer.disconnect_from_host()
+	game.stop()
 
 
 func public_lobby() -> void:

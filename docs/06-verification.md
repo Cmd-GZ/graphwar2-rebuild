@@ -1207,7 +1207,7 @@ done
 
 〔逐位〕`tools/broker_cli_probe.py` 在私有 Xvfb 中用相同的 Battle 点击测试两个 Linux 客户端。本机代理不转发请求。`-- --broker-address IP:端口` 和 `-- --broker-address=IP:端口` 两种写法，两个客户端都把 `00 35` 和同一份 Linux `VersionInfo` 发往回环 TCP 端口。缺少分隔符时两者都发出 `CONNECT graphwar.com:443 HTTP/1.1`，行尾为 CR LF。这一步没有继续 TLS 握手。帮助文本仅检查原版。
 
-在仓库根目录先部署当前扩展并导入 `client/`，运行以下离线检查。命令行对照需要 `Xvfb`、`xdotool` 和本地原版 Linux 目录。大厅检查脚本使用两个动态回环端口。
+在仓库根目录先部署当前扩展并导入 `client/`，运行以下离线检查。命令行对照需要 `Xvfb`、`xdotool` 和本地原版 Linux 目录。大厅检查脚本为 HTTP 地址服务、TCP 目录和游戏房间分别使用动态回环端口。
 
 ```bash
 PY=.reference/venv/bin/python
@@ -1219,7 +1219,7 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 "$GODOT" --headless --path client --script res://tools/global_broker_check.gd
 ```
 
-〔观测〕`global_broker_check.gd` 通过真实按钮信号验证回包迟到、HTTP 断开或截断、地址格式错误、重复切换、首帧、房间的显示和删除、退出清理与显式直连。Linux 开发版、Linux 发布版和 Wine 中的 Windows 发布版各通过 57 项。Windows 首帧系统名为 `windows`。如需单独访问官方目录，清除 `GW2_BROKER_ADDR` 与 `GW2_BROKER_URL`，执行下列命令。检查要求收到至少一个房间，目录实际为空时需要人工核对。
+〔观测〕`global_broker_check.gd` 通过真实按钮信号验证回包迟到、HTTP 断开或截断、地址格式错误、重复切换、首帧、房间的显示和删除、退出清理与显式直连。首次核对的 57 项已扩展，新增的线程与点击检查见 §49。Windows 首帧系统名为 `windows`。如需单独访问官方目录，清除 `GW2_BROKER_ADDR` 与 `GW2_BROKER_URL`，执行下列命令。检查要求收到至少一个房间，目录实际为空时需要人工核对。
 
 ```bash
 "$GODOT" --path client --script res://tools/global_broker_check.gd -- --public
@@ -1259,3 +1259,45 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$GODOT" --display-driver x11 --rendering-me
 〔观测〕Mesa 的 `ImageTexture.get_image()` 在第二处矩形尚未提交时读到该处 alpha 为 0。提交挖洞和第二处矩形后，第一处圆心为 0，第二处圆心为 255。〔未知〕原版 Godot 内部上传实现和真正的显存传输量。
 
 〔观测〕`0x4b7380` 和 `0x3ee190` 已经在 527 口径内，分别由 `graphwar_plane.rs` 的 `init` 和 `obstacle_drawer.rs` 的 `update` 承接。相对 `180d5e6` 复算 §42 全局台账没有分类变动。此次修正了已归属函数的字段与调用时序，没有增加入口计数。
+
+## 49. 房间目录的连接与查表
+
+〔观测〕`tools/broker_lifetime_oracle.py` 在 Linux 和 Android 运行后端、处理器和线程入口。用固定的哈希种子和模拟的线程句柄，按原版虚表执行捕获的 40 字节。连接、时钟、版本构造、发送和关闭由探针接管。`fixtures/broker_lifetime_truth.jsonl` 中 18 步的记录在两端相同。
+
+| 动作 | Linux | Android | 核对内容 |
+|---|---|---|---|
+| 后端装槽 | `0x515500` | `0x4077bc` | 空槽才构造，已占用时不再启动 |
+| 构造处理器 | `0x4585e0` | `0x489d64` | 80 字节共享分配，强弱计数各 1，连接为空，房间表为空 |
+| 启动线程 | `0x4587f0` | `0x489fa8` | 地址选项 32 字节和共享指针 8 字节，强计数变 2，分离句柄 |
+| 运行线程 | `0x43b210 → 0x437ce0` | `0x491590 → 0x48e130` | 直接地址的两种 IP 版本，非阻塞、版本发送、安装连接和释放 |
+| 后端停用 | `0x5151b0 → 0x4586d0` | `0x4074f8 → 0x489e50` | 先持锁取走连接，再按引用计数决定是否销毁 |
+| 释放最后一份引用 | `0x43d4f0` | `0x45f2e4` | 线程晚于停用完成时，旧连接仍被关闭 |
+
+〔观测〕原版线程入口仍按历史跨版本名指向 `ServerBrokerRequestConnectionClient::new`。它包含内联建连过程，外层是 `GraphwarServerBrokerHandler::start` 的线程体。地址发现分支另见 §47。复原端主线程只保存一份处理器。连接错误和统计记录放在宿主诊断中。线程创建失败时保留错误并返回，未验证与原版的故障处理一致。
+
+〔观测〕`tools/broker_events_oracle.py` 从 Linux `0x4588d0` 经 `0x3e5a80` 到 `0x3d86a0`，接管底层流、时钟和日志，保留帧层和 JSON 解析。`fixtures/broker_events_truth.jsonl` 的 24 轮涵盖半个长度前缀、分段数据、八种对局状态、替换、移除、错误、132 条连读与断开。按每一轮的帧头读取次数、剩余字节、返回数量、表内房间与连接关闭情况对照。最后一个样本只记录意外事件进入原版断言分支。复原端将其计为异常并继续运行。
+
+〔逐位〕`tools/room_lookup_oracle.py` 使用原版 `hash_one` 构造单项表，直接调用两张表的查找方法，再执行点击回调。16 组样本比较了 Linux 与 Android 的返回指针相对位置、实际查找顺序及发往通道的地址字节。数据中查找键和目标地址特意取不同值。IPv6 的端口、地址、作用域和流标记变化均导致未命中，IPv4 尾部填充不参与比较。`fixtures/room_lookup_truth.jsonl` 只含合成地址。
+
+| 路径 | Linux | Android | 返回 |
+|---|---|---|---|
+| LAN | `0x4f0212 → [0x9bbbc0] → 0x457110` | `0x449174 → 0x3ddce8` | 120 字节桶内 +32 或空 |
+| Global | `0x4f022c → [0x9bbbc8] → 0x458030` | `0x449188 → 0x489b98` | 104 字节桶内 +32 或空 |
+| Join | `0x4f01c0` | `0x449124` | 两端均投递记录中 +24 的地址，未取到地址则不投递 |
+
+在仓库根目录执行。客户端脚本使用本机动态端口，需要先部署本轮扩展并导入场景。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/broker_lifetime_oracle.py --check
+$PY tools/broker_events_oracle.py --check
+$PY tools/room_lookup_oracle.py --check
+cargo test --offline --lib broker
+cargo test --offline --test server_broker_request_connection --test graphwar_server_broker_handler --test lan_broker_live_truth
+GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
+"$GODOT" --headless --path client --script res://tools/global_broker_check.gd
+```
+
+〔观测〕按 §42 与 `8718023` 逐行比较，新增七个没有项目行号的实现入口。两个后端入口原归为 `real-missing`，处理器查表和构造原为 `unknown`，余下三条分别来自胶水、标准库和序列化归类。13,263 个起点中 `implemented` 共 455 条，含 426 条 F1、27 个无项目行号入口和 2 个切段入口。S3 仍为 49 行，S4 为 78 行，其中另外 49 行为重复。527 行分母与 F1 数量均未变。
+
+〔观测〕在开发端、独立 Linux 发布构建和 Wine 内的 Windows 发布构建上，目录脚本各通过 70 项。脚本故意修改行节点中的地址元数据，点击 Global 行的 Join 后，只有房间端口收到 `NewConnectionRequest`。目录端口只收到 `VersionInfo`。回环测试未访问公共服务。Windows 本机桌面环境未测。

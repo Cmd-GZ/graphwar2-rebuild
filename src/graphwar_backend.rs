@@ -84,9 +84,9 @@ pub const FUNCTIONS: &[Func] = &[
     Func { name: "GraphwarBackend::start_lan_broadcaster", arm64: 0x407220, arm64_size: 144, x86: None, link: Link::NoAnchor },
     Func { name: "GraphwarBackend::start_client_to_replay", arm64: 0x4072b0, arm64_size: 428, x86: Some(0x514f20), link: Link::Unique },
     Func { name: "GraphwarBackend::get_next_clip_checkpoint", arm64: 0x40745c, arm64_size: 156, x86: None, link: Link::NoAnchor },
-    Func { name: "GraphwarBackend::stop_server_broker_handler", arm64: 0x4074f8, arm64_size: 136, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarBackend::stop_server_broker_handler", arm64: 0x4074f8, arm64_size: 136, x86: Some(0x5151b0), link: Link::Observed },
     Func { name: "GraphwarBackend::subscribe_to_event_with_id", arm64: 0x407580, arm64_size: 264, x86: Some(0x515320), link: Link::Observed },
-    Func { name: "GraphwarBackend::start_server_broker_handler", arm64: 0x4077bc, arm64_size: 140, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarBackend::start_server_broker_handler", arm64: 0x4077bc, arm64_size: 140, x86: Some(0x515500), link: Link::Observed },
     Func { name: "GraphwarBackend::start_client_to_local_server", arm64: 0x407848, arm64_size: 852, x86: Some(0x515590), link: Link::Observed },
     Func { name: "GraphwarBackend::start_client_to_remote_server", arm64: 0x407b9c, arm64_size: 364, x86: Some(0x5159a0), link: Link::Observed },
     Func { name: "GraphwarBackend::new", arm64: 0x407d08, arm64_size: 488, x86: Some(0x515b30), link: Link::Observed },
@@ -431,7 +431,10 @@ use crate::graphwar_event_queue::QueuedEvent;
 use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 
-use crate::graphwar_server_broker_handler::{BrokerEndpoint, GraphwarServerBrokerHandler};
+use crate::_scaffold::broker_runtime::BrokerDiagnostics;
+use crate::graphwar_server_broker_handler::{
+    BrokerEndpoint, BrokerTickSummary, GraphwarServerBrokerHandler, BROKER_CONNECT_TIMEOUT_SECS,
+};
 
 /// 〔观测〕0x514bf2..0x514c23、0x514e18..0x514e52 和 0x5154bb..0x5154c9。
 /// 48 字节桶，键 +0、拥有的名字 +8、回调的环境指针和虚表 +32/+40。
@@ -464,15 +467,14 @@ pub struct GraphwarBackend {
     pub client_addr: Option<([u8; 16], u16)>,
     /// `+0x110`：**内联 `GraphwarLanBroadcasterV6`**（0xC0 字节；空槽编码见 [`LAN_SLOT_EMPTY`]）。
     pub lan_broadcaster: Option<LanBroadcasterSlot>,
-    /// `+0x228`：**内联 `GraphwarServerBrokerHandler`**（0x38 字节；空 = 首字 0，见 [`BrokerSlot`]）。
-    pub broker: Option<BrokerSlot>,
+    /// `+0x228`：**内联 `GraphwarServerBrokerHandler`**（0x38 字节，空时首字为 0）。
+    pub broker: Option<GraphwarServerBrokerHandler>,
     /// 实时非阻塞 UDP 局域网广播器/监听者实例（对应 `GraphwarBackend` 局域网广播槽；
     /// 以 `Arc<Mutex<...>>` 包装供 `GraphwarLanVBox` 直接读表）。
     live_lan_broadcaster:
         Option<std::sync::Arc<std::sync::Mutex<crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>>>,
-    /// 实时非阻塞 TCP Global Broker 处理器实例（对应 `GraphwarBackend` 全局 Broker 槽）。
-    live_broker_handler:
-        Option<std::sync::Arc<std::sync::Mutex<crate::graphwar_server_broker_handler::GraphwarServerBrokerHandler>>>,
+    /// 宿主诊断在原版槽之外。房间表和 TCP 状态只在 broker 槽里。
+    broker_diagnostics: BrokerDiagnostics,
 }
 
 /// 单帧 [`GraphwarBackend::process_live_network`] / [`GraphwarBackend::process_live_network_at`] 的网络层摘要。
@@ -481,7 +483,7 @@ pub struct BackendNetworkTickSummary {
     /// 若本帧存在活体局域网广播器，为其单帧 UDP 收发/TTL/广播摘要。
     pub lan: Option<crate::graphwar_lan_broadcaster_v6::LanTickSummary>,
     /// 若本帧存在活体全局 Broker 处理器，为其单帧 TCP 轮询摘要。
-    pub broker: Option<crate::graphwar_server_broker_handler::BrokerTickSummary>,
+    pub broker: Option<BrokerTickSummary>,
 }
 
 /// `start_client_to_replay` 造的那个 `SocketAddr`：**`[::1]:0`**。
@@ -591,58 +593,6 @@ pub enum StartLanBroadcasterStep {
     StartBroadcaster,
     /// 装槽：`0x407258`–`0x407284` 八组 `ldp q / stp q`，把栈上 0xC0 字节搬进 `self+0x110..+0x1d0`。
     Install,
-}
-
-/// 内联 `GraphwarServerBrokerHandler`（`+0x228..+0x260`，0x38 字节）里**我方建模**的那部分。
-///
-/// 布局证据（都是指令）：槽的**首字**是一个带原子强计数的堆指针（`stop` 里
-/// `0x407520 ldxr` / `0x407524 subs #1` / `0x407528 stlxr` / `0x40753c bl Arc::drop_slow`），
-/// 紧随其后 `+0x230` 是一个 hashbrown 表 ⇒ 对象 = `{ Arc<…>(8) , HashMap(48) }`。
-/// `Option<…>` 的空靠**首字为 0**（`0x407510 cbz x20` / `0x4077d0 cbz x8` / 收尾 `0x407548 str xzr`），
-/// 与 LAN 槽那个 `0x8000_0000_0000_0001` 哨兵**不是同一套编码**。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BrokerSlot {
-    /// `GraphwarServerBrokerHandler::start` 的第 2 个实参（`0x4077f4 mov x1,x19` ⇒
-    /// `start_server_broker_handler` 的实参**原样**透传；宽度本轮未证 —— 用 `u32` 承载只为可测）。
-    pub arg: u32,
-    /// `+0x228`（对象首字）那个 `Arc` 的**强引用计数**。
-    ///
-    /// ⚠️ **推断**：装槽时给 1 是 `Arc::new` 的 std 契约；`GraphwarServerBrokerHandler::new`（0x489d64）
-    /// 的体内本轮**没读**，所以"新建对象时是不是恰好 1"没有指令证据。
-    /// `stop` 侧用得到它：`0x407524 subs #1` 之后 `0x407530 b.ne` ⇒ 归零才 `Arc::drop_slow`。
-    pub arc_strong: usize,
-    /// `+0x230`（对象内 `+0x8`）那个 `HashMap` 里几条 —— 只在文档/测试里用；
-    /// `stop` 里丢表是**无条件**的（`0x407540` 没有守卫）。
-    pub map_entries: usize,
-}
-
-/// `start_server_broker_handler`（arm64 `0x4077bc` / 140 B）的步骤，顺序 = `bl` 地址顺序。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StartBrokerStep {
-    /// `GraphwarServerBrokerHandler::new`（`0x4077f0 bl 0x489d64`，sret = `x8 = sp+0x8`）。
-    /// ⚠️ 该调用点 `x0` 仍是 `self`、`x1` 是 `start` 的第 2 实参 ⇒ `new` 的头两个实参
-    /// **本轮没读明白**（`0x489d64` 的体没读）；只确定 sret 是 `sp+0x8`、对象 0x38 字节。
-    NewHandler,
-    /// `GraphwarServerBrokerHandler::start`（`0x4077fc bl 0x489fa8`，实参 `&mut 栈上对象` + 原实参）。
-    StartHandler,
-    /// 装槽：`0x407814 stp q0,q1,[x8]` / `0x407818 str q2,[x8,#0x20]` / `0x40781c str x9,[x8,#0x30]`
-    /// （`x8 = self+0x228`，共 0x38 字节）。
-    Install,
-}
-
-/// `stop_server_broker_handler`（arm64 `0x4074f8` / 136 B）的步骤，顺序 = 指令地址顺序。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopBrokerStep {
-    /// `GraphwarServerBrokerHandler::stop`（`0x40751c bl 0x489e50`，实参 `&mut self+0x228`）。
-    HandlerStop,
-    /// 槽首字那个 `Arc` 的**强计数 −1**（`0x407520 ldxr` / `0x407524 subs x8,x8,#1` / `0x407528 stlxr`，
-    /// store 失败 `cbnz` 自旋重试）。
-    ArcRelease,
-    /// 计数减到 0 ⇒ `Arc::drop_slow`（`0x407534 dmb ishld` / `0x40753c bl 0x45f2e4`）。
-    /// **只在"减完 == 0"时才走**（`0x407530 b.ne 0x407540` 跳过）。
-    ArcDropSlow,
-    /// 丢 handler 里的 `HashMap`（`0x407540 add x0,x19,#0x230` + `0x407544 bl RawTable::drop`）—— **无条件**。
-    MapDrop,
 }
 
 /// `stop_lan_broadcaster`（arm64 `0x407068` / 172 B）的步骤，顺序 = 指令地址顺序。
@@ -756,7 +706,7 @@ impl GraphwarBackend {
             lan_broadcaster: None,
             broker: None,
             live_lan_broadcaster: None,
-            live_broker_handler: None,
+            broker_diagnostics: BrokerDiagnostics::default(),
         }
     }
 
@@ -1260,111 +1210,44 @@ impl GraphwarBackend {
             .unwrap_or(0)
     }
 
-    /// 活体 Global Broker 处理器是否已启动（含正在后台建连或已建连）。
     pub fn live_broker_running(&self) -> bool {
-        self.live_broker_handler.is_some()
+        self.broker.is_some()
     }
 
-    /// `start_server_broker_handler` —— **原版 arm64 `0x4077bc` / 140 字节**（x86 侧无 Location 锚，527 分母外）。
-    ///
-    /// 逐指令（arm64 `0x4077bc..0x407848`）：
-    ///
-    /// ```text
-    /// 0x4077bc  sub  sp,sp,#0x60 / 存 x29,x30,x20,x19   ; 0x38 字节区给 handler 对象
-    /// 0x4077cc  ldr  x8,[x0,#0x228]                     ; 槽首字（= Arc 指针，0 = 空）
-    /// 0x4077d0  cbz  x8,0x4077e4                        ; **空才装**；非空 ⇒ 0x4077d4 直接 epilogue
-    /// 0x4077e4  add  x8,sp,#0x8                         ; sret = 栈上对象
-    /// 0x4077e8  mov  x20,x0                             ; self
-    /// 0x4077ec  mov  x19,x1                             ; 唯一的实参
-    /// 0x4077f0  bl   0x489d64                           ; GraphwarServerBrokerHandler::new
-    /// 0x4077f4  add  x0,sp,#0x8 / 0x4077f8 mov x1,x19
-    /// 0x4077fc  bl   0x489fa8                           ; GraphwarServerBrokerHandler::start(&mut, 实参)
-    /// 0x407800..0x40781c  ldur q0/q1/q2 + ldr x9（sp+0x8..sp+0x40，共 0x38 字节）
-    ///                     → stp q0,q1,[x8] + str q2,[x8,#0x20] + str x9,[x8,#0x30]（x8 = self+0x228）
-    /// ```
-    ///
-    /// ⇒ 语义：**只在槽为空时装**（与 `start_lan_broadcaster` 同形态、与 `start_server` 相反）：
-    /// `new()` → `start(实参)` → 整块 0x38 字节搬进 `+0x228`。`new`/`start` 都在栈上完成
-    /// ⇒ 中途 panic 不会留下半个槽。
-    ///
-    /// ⚠️ 档位：**观测**（逐指令）。`new`/`start` 的体内没读 ⇒ "装进来的对象里有什么"
-    /// 只有槽首字的 Arc 指针 + 后随 hashbrown 表两条（见 [`BrokerSlot`]）。
-    pub fn start_server_broker_handler(&mut self, arg: u32) -> Vec<StartBrokerStep> {
-        let mut steps = Vec::new();
-        // 0x4077d0 cbz x8：槽非空 ⇒ 一步都不做
+    /// Linux 0x515500 / Android 0x4077bc。先检查 +0x228 的首字，再在栈上 new、
+    /// start，最后一次性移入 56 字节。地址完整透传，建连期间同样禁止重复启动。
+    pub(crate) fn start_server_broker_handler(
+        &mut self,
+        endpoint: &BrokerEndpoint,
+        timeout: std::time::Duration,
+    ) -> bool {
         if self.broker.is_some() {
-            return steps;
+            return false;
         }
-        // 0x4077f0：GraphwarServerBrokerHandler::new（栈上，sret = sp+0x8）
-        steps.push(StartBrokerStep::NewHandler);
-        // 0x4077fc：GraphwarServerBrokerHandler::start(&mut 栈上对象, 实参)
-        steps.push(StartBrokerStep::StartHandler);
-        // 0x407814..0x40781c：0x38 字节整块写进 self+0x228
-        self.broker = Some(BrokerSlot {
-            arg,
-            arc_strong: 1, // Arc::new 的契约初值（**推断**，见 BrokerSlot::arc_strong）
-            map_entries: 0,
-        });
-        steps.push(StartBrokerStep::Install);
-        steps
+        let mut handler = GraphwarServerBrokerHandler::new();
+        self.broker_diagnostics = BrokerDiagnostics::default();
+        let error = self.broker_diagnostics.error.clone();
+        if let Err(e) = handler.start(endpoint.clone(), timeout, error) {
+            let _ = self.broker_diagnostics.error.set(format!("Failed to spawn broker thread: {e}"));
+            return false;
+        }
+        self.broker = Some(handler);
+        true
     }
 
-    /// `stop_server_broker_handler` —— **原版 arm64 `0x4074f8` / 136 字节**（x86 侧无 Location 锚，527 分母外）。
-    ///
-    /// 逐指令（arm64 `0x4074f8..0x407580`，主路径）：
-    ///
-    /// ```text
-    /// 0x4074f8  stp x29,x30,[sp,#-0x30]! / 存 x21,x20,x19
-    /// 0x407508  ldr  x20,[x0,#0x228]      ; 槽首字 = handler 里那个 Arc 的指针
-    /// 0x40750c  add  x21,x0,#0x228
-    /// 0x407510  cbz  x20,0x407548        ; **空槽 ⇒ 跳过全部收尾**（只去写 0）
-    /// 0x407518  add  x0,x0,#0x228
-    /// 0x40751c  bl   0x489e50             ; GraphwarServerBrokerHandler::stop(&mut self+0x228)
-    /// 0x407520  ldxr x8,[x20] / 0x407524 subs x8,x8,#1 / 0x407528 stlxr w9,x8,[x20]
-    /// 0x40752c  cbnz w9,0x407520         ; store 失败 ⇒ 重试（`fetch_sub` 的 LL/SC 循环）
-    /// 0x407530  b.ne 0x407540            ; **减完非 0** ⇒ 还有人持有，跳过 drop_slow
-    /// 0x407534  dmb  ishld
-    /// 0x40753c  bl   0x45f2e4             ; Arc::drop_slow（最后一个引用）
-    /// 0x407540  add  x0,x19,#0x230
-    /// 0x407544  bl   0x3c5f2c             ; RawTable::drop（handler 里的 HashMap，**无条件**）
-    /// 0x407548  str  xzr,[x21]            ; 槽 = 0 = 空（两条路都汇合到这里 ⇒ 空槽调用也幂等）
-    /// ```
-    ///
-    /// ⇒ 语义：**空槽什么都不做；非空则 stop() → Arc 强计数减一 → （减到 0 才）drop_slow
-    /// → 丢 HashMap → 槽置空**。
-    ///
-    /// 三个不显然的点：
-    /// 1. **顺序是 stop 先于解引用**（`0x40751c` < `0x407520`）：先让 handler 自己收尾，
-    ///    再放掉它持有的共享句柄 —— 反过来会让 `stop` 在计数已减的 `Arc` 上跑；
-    /// 2. **`Arc::drop_slow` 只对最后一个引用**（`0x407530 b.ne` 跳过）—— 与 `stop_lan_broadcaster`
-    ///    里"无条件 dealloc"的形态不同（那边没有引用计数）；
-    /// 3. `HashMap` 的释放**在 Arc 之后、且无条件**（`0x407540`）：它是 handler 的**内联字段**
-    ///    （`+0x230`），所以不管 Arc 有没有别人持有，这段必须在本函数的槽被清空前丢掉。
-    ///
-    /// ⚠️ 档位：**观测**（逐指令）。`GraphwarServerBrokerHandler::stop`（0x489e50）的体内没读
-    /// ⇒ "stop 会不会自己清空槽"未知（我方模型：不会，槽由本函数写 0）。
-    pub fn stop_server_broker_handler(&mut self) -> Vec<StopBrokerStep> {
-        let mut steps = Vec::new();
-        // 0x407510 cbz x20：空槽 ⇒ 一步不推（0x407548 的写 0 仍执行，我方 None 等价）
-        if let Some(live) = self.live_broker_handler.take() {
-            if let Ok(mut handler) = live.lock() {
-                handler.stop_live();
-            }
-        }
-        if let Some(slot) = self.broker {
-            steps.push(StopBrokerStep::HandlerStop); // 0x40751c
-            steps.push(StopBrokerStep::ArcRelease); // 0x407520..0x40752c
-            // 0x407524 subs x8,x8,#1 + 0x407530 b.ne：**减完恰好 0** 才 drop_slow
-            if slot.arc_strong.wrapping_sub(1) == 0 {
-                steps.push(StopBrokerStep::ArcDropSlow); // 0x40753c
-            }
-            steps.push(StopBrokerStep::MapDrop); // 0x407540/0x407544
-        }
-        self.broker = None; // 0x407548 str xzr,[x21]
-        steps
+    /// Linux 0x5151b0 / Android 0x4074f8。先在槽内停连接，再释放 Arc 和房间表。
+    /// 建连线程若未结束，原版也由最后一份引用负责释放（0x5151e7 / 0x40753c）。
+    pub fn stop_server_broker_handler(&mut self) -> bool {
+        let Some(handler) = self.broker.as_mut() else {
+            return false;
+        };
+        handler.stop();
+        self.broker = None;
+        self.broker_diagnostics = BrokerDiagnostics::default();
+        true
     }
 
-    /// 直接地址入口保留离线语义。桌面端通过 `start_broker_endpoint` 选择默认目录。
+    /// 无显式地址的离线入口不触发发现。桌面大厅按启动参数选择目录或直接地址。
     pub fn start_server_broker_handler_live(&mut self, addr: Option<std::net::SocketAddr>) -> bool {
         addr.is_some_and(|addr| self.start_broker_endpoint(&BrokerEndpoint::Direct(addr)))
     }
@@ -1374,64 +1257,36 @@ impl GraphwarBackend {
         addr: std::net::SocketAddr,
         timeout: std::time::Duration,
     ) -> bool {
-        self.install_broker(&BrokerEndpoint::Direct(addr), Some(timeout))
+        self.start_server_broker_handler(&BrokerEndpoint::Direct(addr), timeout)
     }
 
     pub(crate) fn start_broker_endpoint(&mut self, endpoint: &BrokerEndpoint) -> bool {
-        self.install_broker(endpoint, None)
-    }
-
-    fn install_broker(
-        &mut self,
-        endpoint: &BrokerEndpoint,
-        timeout: Option<std::time::Duration>,
-    ) -> bool {
-        // Android 0x4077d0。重复的大厅命令也只能安装一次。
-        if self.broker.is_some() || self.live_broker_handler.is_some() {
-            return false;
-        }
-        let mut handler = GraphwarServerBrokerHandler::new();
-        if let Some(timeout) = timeout {
-            handler.set_connect_timeout(timeout);
-        }
-        if !handler.start_endpoint(endpoint.clone()) {
-            return false;
-        }
-        self.broker = Some(BrokerSlot {
-            arg: endpoint.address().map_or(0, |a| u32::from(a.port())),
-            arc_strong: 1,
-            map_entries: 0,
-        });
-        self.live_broker_handler = Some(std::sync::Arc::new(std::sync::Mutex::new(handler)));
-        true
+        self.start_server_broker_handler(
+            endpoint,
+            std::time::Duration::from_secs(BROKER_CONNECT_TIMEOUT_SECS),
+        )
     }
 
     pub fn live_broker_error(&self) -> Option<String> {
-        self.live_broker_handler.as_ref()?.lock().ok()?.last_error()
+        self.broker_diagnostics.error.get().cloned()
     }
 
-    /// 活体 Global Broker TCP 连接是否已握手完成。
     pub fn is_live_broker_connected(&self) -> bool {
-        self.live_broker_handler
-            .as_ref()
-            .and_then(|live| live.lock().ok().map(|h| h.is_live_connected()))
-            .unwrap_or(false)
+        self.broker.as_ref().is_some_and(|h| h.is_live_connected())
     }
 
-    /// 活体 Global Broker 累计收到的 `GameHeartbeat` 帧数。
-    pub fn live_broker_heartbeats(&self) -> u64 {
-        self.live_broker_handler
-            .as_ref()
-            .and_then(|live| live.lock().ok().map(|h| h.heartbeats_received()))
-            .unwrap_or(0)
+    pub fn live_broker_unexpected(&self) -> u64 {
+        self.broker_diagnostics.unexpected
     }
 
-    /// 活体 Global Broker 累计检测到断线并清空房间表的次数。
     pub fn live_broker_disconnects(&self) -> u64 {
-        self.live_broker_handler
-            .as_ref()
-            .and_then(|live| live.lock().ok().map(|h| h.disconnects()))
-            .unwrap_or(0)
+        self.broker_diagnostics.disconnects
+    }
+
+    fn process_broker(&mut self) -> Option<BrokerTickSummary> {
+        let tick = self.broker.as_mut()?.process();
+        self.broker_diagnostics.observe(&tick);
+        Some(tick)
     }
 
     /// 供 `GraphwarLanVBox` / `LanVBoxCore` 直接读取后端 LAN 房间表（原始迭代顺序，无排序）。
@@ -1451,9 +1306,7 @@ impl GraphwarBackend {
     pub fn broker_rooms(
         &self,
     ) -> Option<Vec<(std::net::SocketAddr, crate::graphwar_lan_vbox::RoomSnapshot)>> {
-        let live = self.live_broker_handler.as_ref()?;
-        let handler = live.lock().ok()?;
-        Some(handler.get_games())
+        Some(self.broker.as_ref()?.get_games())
     }
 
     /// 对应 `GraphwarLanBroadcasterV6::get_game_info(addr)` 的快照查询（供 `LanVBoxHost::get_lan_game_info`）。
@@ -1471,9 +1324,7 @@ impl GraphwarBackend {
         &self,
         addr: &std::net::SocketAddr,
     ) -> Option<crate::graphwar_lan_vbox::RoomSnapshot> {
-        let live = self.live_broker_handler.as_ref()?;
-        let handler = live.lock().ok()?;
-        handler.get_room_snapshot(addr)
+        self.broker.as_ref()?.get_room_snapshot(addr)
     }
 
     /// 单独驱动后端已装入的活体 LAN 与 Global Broker 处理器一帧（使用当前单调时钟）。
@@ -1498,15 +1349,7 @@ impl GraphwarBackend {
                 summary.lan = Some(tick);
             }
         }
-        if let Some(ref live) = self.live_broker_handler {
-            if let Ok(mut handler) = live.lock() {
-                let tick = handler.process_live();
-                if let Some(ref mut slot) = self.broker {
-                    slot.map_entries = handler.len();
-                }
-                summary.broker = Some(tick);
-            }
-        }
+        summary.broker = self.process_broker();
         summary
     }
 
@@ -1670,15 +1513,7 @@ impl GraphwarBackend {
             host.process_lan_broadcaster();
             steps.push(ProcessStep::LanBroadcaster);
         }
-        if self.broker.is_some() {
-            if let Some(ref live) = self.live_broker_handler {
-                if let Ok(mut handler) = live.lock() {
-                    let _ = handler.process_live();
-                    if let Some(ref mut slot) = self.broker {
-                        slot.map_entries = handler.len();
-                    }
-                }
-            }
+        if self.process_broker().is_some() {
             host.process_broker();
             steps.push(ProcessStep::Broker);
         }
@@ -2361,66 +2196,26 @@ mod denom_t106_tests {
         assert!(GraphwarBackend::new().broker.is_none(), "new 把这段写成 0（0x407e14/0x407e24）");
     }
 
-    /// `start_server_broker_handler`：**只在空槽时装**（0x4077d0 `cbz`），顺序 new → start → 装。
     #[test]
-    fn start_server_broker_handler_only_installs_into_an_empty_slot() {
+    fn broker_start_and_stop_act_on_the_same_slot() {
         let mut b = GraphwarBackend::new();
-        assert_eq!(
-            b.start_server_broker_handler(35245),
-            vec![StartBrokerStep::NewHandler, StartBrokerStep::StartHandler, StartBrokerStep::Install],
-            "顺序 = bl 地址顺序 0x4077f0 → 0x4077fc → 0x407814"
-        );
-        assert_eq!(b.broker.unwrap().arg, 35245, "0x4077f4 mov x1,x19：实参原样进 start");
-
-        // 第二次：槽非空 ⇒ 0x4077d0 cbz 走 0x4077d4 的 epilogue，连 new 都不调
-        assert!(b.start_server_broker_handler(1).is_empty(), "0x4077d0 cbz 0x4077e4 的反面");
-        assert_eq!(b.broker.unwrap().arg, 35245, "旧槽不被覆盖");
-    }
-
-    /// `stop_server_broker_handler` 的四条分支：①空槽 ②强计数 1（最后一个引用 ⇒ 四步全走）
-    /// ③强计数 2（跳过 `Arc::drop_slow`，0x407530 b.ne）④强计数 0（wrapping：subs 得 MAX ≠ 0 ⇒ 也跳过）。
-    #[test]
-    fn stop_server_broker_handler_walks_arc_and_map_guards() {
-        use StopBrokerStep::*;
-
-        // ① 空槽：一步不推（0x407510 cbz）
-        let mut b = GraphwarBackend::new();
-        assert!(b.stop_server_broker_handler().is_empty(), "0x407510 cbz x20,0x407548");
-        assert!(b.broker.is_none());
-
-        // ② 最后一个引用：stop → 减一 → drop_slow → 丢表
-        let mut b = GraphwarBackend::new();
-        b.broker = Some(BrokerSlot { arg: 35245, arc_strong: 1, map_entries: 3 });
-        assert_eq!(
-            b.stop_server_broker_handler(),
-            vec![HandlerStop, ArcRelease, ArcDropSlow, MapDrop],
-            "地址顺序 0x40751c → 0x407520 → 0x40753c → 0x407544"
-        );
-        assert!(b.broker.is_none(), "0x407548 str xzr");
-
-        // ③ 还有别的引用：drop_slow 被 0x407530 b.ne 跳过
-        let mut b = GraphwarBackend::new();
-        b.broker = Some(BrokerSlot { arg: 1, arc_strong: 2, map_entries: 0 });
-        assert_eq!(b.stop_server_broker_handler(), vec![HandlerStop, ArcRelease, MapDrop]);
-
-        // ④ 强计数 0（模型里的异常态）：`subs` 借位得 usize::MAX ≠ 0 ⇒ 同样跳过 drop_slow
-        let mut b = GraphwarBackend::new();
-        b.broker = Some(BrokerSlot { arg: 2, arc_strong: 0, map_entries: 0 });
-        assert_eq!(b.stop_server_broker_handler(), vec![HandlerStop, ArcRelease, MapDrop]);
-    }
-
-    /// 与 `start_server_broker_handler` 配对的正对照：装（arc_strong=1）再停 ⇒ 必须走到 `ArcDropSlow`
-    /// （证明两个函数的槽语义自洽：装进来的就是"唯一持有者"）。
-    #[test]
-    fn start_then_stop_broker_handler_drops_the_only_arc() {
-        use StopBrokerStep::*;
-        let mut b = GraphwarBackend::new();
-        b.start_server_broker_handler(35245);
-        assert_eq!(
-            b.stop_server_broker_handler(),
-            vec![HandlerStop, ArcRelease, ArcDropSlow, MapDrop]
-        );
-        assert!(b.broker.is_none());
+        assert!(!b.stop_server_broker_handler());
+        let mut handler = GraphwarServerBrokerHandler::new();
+        let info = crate::graphwar_game_info::GameInfo::default();
+        let key = info.address;
+        handler.rooms.insert(key, info);
+        b.broker = Some(handler);
+        assert!(b.live_broker_running());
+        assert!(!b.start_server_broker_handler_live(Some("127.0.0.1:1".parse().unwrap())));
+        assert_eq!(b.broker_rooms().unwrap().len(), 1);
+        assert!(b.get_broker_game_info(&key).is_some());
+        assert!(b.process_live_network().broker.is_some());
+        assert!(b.stop_server_broker_handler());
+        assert!(!b.live_broker_running());
+        assert!(b.broker_rooms().is_none());
+        assert!(b.get_broker_game_info(&key).is_none());
+        assert!(b.process_live_network().broker.is_none());
+        assert!(!b.stop_server_broker_handler());
     }
 
     /// 差分对拍：我方这段循环与 `partition_point(|&c| c <= current)`（upper_bound 的另一种写法）

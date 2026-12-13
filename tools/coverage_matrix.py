@@ -680,7 +680,7 @@ mod("graphwar_ad_switch.rs", "graphwar", ("src/graphwar_ad_switch.rs",), "观测
 mod("graphwar_audio_control.rs", "graphwar", ("src/graphwar_audio_control.rs",), "观测",
     "9 函数 + 4 订阅闭包。订阅 effect_info(44，按 +0x20 的 u8 四臂落三槽) / soldier_info(15) / entity_removed(14) / game_state_info(30)；槽 +0x80/90/a0/b0/c0 = explosion/squash/spark/pop/unpop，音量 -15/-15/-15/0/-5 dB；state==1 清待播队列（docs/16 §30）")
 mod("graphwar_backend.rs", "graphwar", ("src/graphwar_backend.rs",), "观测",
-    "Android 18 个方法及 1 个订阅闭包。Linux +0x1d0 配置、+0x1d8 回调表、+0x1e0 内联客户端。0x514d80 重订阅，0x5153f0 按编号取当前回调，见 docs/06 §33。LAN 与 broker 两槽独立，见 docs/09 §11。")
+    "Android 18 个方法及 1 个订阅闭包。Linux +0x1d0 配置、+0x1d8 回调表、+0x1e0 内联客户端。0x514d80 重订阅，0x5153f0 按编号取当前回调，见 docs/06 §33。0x515500 / 0x5151b0 装卸 56 字节 Broker，见 docs/09 §4.2。")
 mod("graphwar_button.rs", "graphwar", ("src/graphwar_button.rs",), "观测",
     "6 个方法执行见 tools/graphwar_button_oracle.py。0x4e411d 从父节点找 AnimationRect（ColorRect，+0），+0x18 为另一可选动画句柄，实际来源未知。process 首帧消耗长按分支，见 docs/16 §19")
 mod("graphwar_campaign_control.rs", "graphwar", ("src/graphwar_campaign_control.rs",), "观测",
@@ -725,9 +725,9 @@ mod("graphwar_game_state_manager.rs", "graphwar",
 mod("graphwar_graphics_manager.rs", "graphwar", ("src/graphwar_graphics_manager.rs",), "观测",
     "6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）")
 mod("graphwar_lan_broadcaster_v6.rs", "graphwar", ("src/graphwar_lan_broadcaster_v6.rs",), "观测",
-    "5/5（get_game_info 两侧都无锚，不给 x86 地址）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）")
+    "5/5（0x457110 查询 LAN 地址，room_lookup_oracle 双端执行）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）")
 mod("graphwar_lan_vbox.rs", "graphwar", ("src/graphwar_lan_vbox.rs",), "观测",
-    "13 个 FUNC 全登记；process = 0x4f90b0（唯一锚，16 个三元组）。**不消费任何事件**——每帧直读两张表（LAN 广播器 +0x128/+0x1a0 或 broker +0x240/+0x248）；行节点 = 新场景实例 + 按 SocketAddr 缓存复用；Join 走 mpmc 通道下一帧才连；**没有排序**（HashMap 迭代序）（docs/09 §10）")
+    "13 个 FUNC 全登记；process = 0x4f90b0（唯一锚，16 个三元组）。**不消费任何事件**——每帧直读两张表（LAN 广播器 +0x128/+0x1a0 或 broker +0x240/+0x248）；行节点 = 新场景实例 + 按 SocketAddr 缓存复用；0x4f01c0 先查 LAN 再查 Global，下一帧取地址；**没有排序**（HashMap 迭代序）（docs/09 §10）")
 mod("graphwar_level_generator.rs", "graphwar", ("src/graphwar_level_generator.rs", "src/graphwar_level_generator/tables.rs"), "逐位",
     "0x466c40 经弱容器取障碍管理器。0x466d20 暂存关卡事件。13 个抓包障碍、1035 个正态样本、19 组落点与 3 组整轮生成的指定输出逐位对拍，含末桶与两侧尾部。对象总长 16 B 为推断。")
 mod("graphwar_level_manager.rs", "graphwar", ("src/graphwar_level_manager.rs",), "观测",
@@ -781,7 +781,7 @@ mod("graphwar_root_node.rs", "graphwar", ("src/graphwar_root_node.rs",), "观测
     "Screen×15 + Command×12 + 0x3af850 切屏决策表 + 构造初值（docs/16 §15.10）；"
     "0x3a5760 主体 20288B 刻意未猜")
 mod("graphwar_server_broker_handler.rs", "graphwar", ("src/graphwar_server_broker_handler.rs",), "观测",
-    "连接线程 0x437ce0 的显式地址与 HTTP 发现分支见 broker_address_oracle；Setup 增改、非 Setup 与 GameRemoved 删除，服务端过期策略未知（docs/09 §4.2）")
+    "0x4585e0 构造 Arc 与房间表，0x4587f0 启动 0x437ce0，0x4588d0 收包，0x458030 按地址查 104 字节桶，0x4586d0 关流（docs/09 §4.2）")
 mod("graphwar_server_connection_handler.rs", "graphwar", ("src/graphwar_server_connection_handler.rs",), "逐位",
     "Linux 0x45a560/6b0/7b0/ab0/ad0/b020 六个入口与 43 条订阅已接入。128 B 数据区含两张表、监听流、端口与单连接检查位。"
     "服务端原版队列、帧字节和移除路径见 docs/06-verification.md §24。固定握手样例在 _scaffold/offline_handshake.rs。")
@@ -851,7 +851,7 @@ mod("function_history_recorder.rs", "other", ("src/function_history_recorder.rs"
 mod("player_showcase.rs", "other", ("src/player_showcase.rs",), "观测",
     "10 个函数全解：ready 0x4e6480 / on_text_change 0x4efd70 / process 0x4e68f0 / draw 0x4e5400 + 6 个 gdext 生成物。**三次 draw_texture_rect_full**（皮肤→脸→帽），与颜色/段位无关；读根节点 +0x16a8 的 GraphwarPlayerConfig（名字+0x00/皮肤+0x60/脸+0x78/帽+0x90/变更计数+0xa8），process 轮询计数才重画（docs/16 §25）")
 mod("server_broker_request_connection.rs", "other", ("src/server_broker_request_connection.rs",), "观测",
-    "1/1；process 的 x86 0x3e5a80 是推断（调用指纹+相邻性，非唯一锚）（docs/09 §12）")
+    "0x4589e1 调用 0x3e5a80，读出一批事件或在 EOF 等错误时丢弃并返回空值。broker_events_oracle 实测（docs/09 §4.2）")
 mod("backtracer.rs", "other", ("src/backtracer.rs",), "观测",
     "panic 钩子写 user://crash_log.txt；两侧都**没有** Backtrace::capture（名字误导）（docs/16 §33）")
 mod("function_token.rs", "other", ("src/function_token.rs",), "逐位",
