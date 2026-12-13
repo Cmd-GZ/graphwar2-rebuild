@@ -767,3 +767,46 @@ python3 tools/live_replay_check.py
 ```
 
 〔观测〕§30.3 三轴原命令复跑。各轴内容 647/1,080、种类序列 1,075/1,080、挖洞点 207/294。死亡集合 `fire/default` 为 366/385，`batch/default` 为 366/385，`batch_conv/batch/strict` 为 347/385，保留 433 批内容差异。
+
+## 33. 后端订阅与客户端替换
+
+### 33.1 同名事件的两层编号
+
+〔观测〕Linux `0x515b30` 收下玩家配置。`+0xe0` 为空的输入文本，`+0xf8` 是 `Graphwar Game`，`+0x1d0` 和 `+0x1d8` 分别是玩家配置与订阅表的 Rc。客户端槽 `+0x1e0` 及 Broker 槽 `+0x228` 为空。客户端占 72 字节，末尾的模块容器 Rc 位于后端 `+0x220`。自动重订阅只依赖客户槽首字和后端订阅表。
+
+| Linux 入口 | 观测到的动作 |
+|---|---|
+| `0x514b40` | 先取 `0x9c10c0` 的旧值作为登记编号。复制事件名，在可变借用中写入 48 字节桶，释放借用再注册转发器。无客户端时保留登记。 |
+| `0x514d80` | 共享借用整张表，遍历当前所有登记。对同一客户端重复调用会追加转发器。 |
+| `0x515320` | 客户端为空就释放克隆的 Rc。否则分配 16 字节环境，保存表的 Rc 和登记编号，尾调客户端 `+8` 的 `0x3d38f0`。 |
+| `0x3d38f0` | 根据事件名选桶。`0x3d4e15` 用同一计数器另取一个编号。未知名字在 `0x3d46ad` 触发 `explicit panic`，未走到第二次取号。 |
+| `0x5153f0` | 虚表 `0x961fa8 + 32`。独占借用登记表，按编号查找，命中时经回调虚表 `+32` 转交事件。缺项直接返回，调用期间借用标记保持 −1。 |
+| `0x5147f0` | 先调用 `0x516370` 断开，再丢弃客户端和播放器。保留登记表与配置，旧客户端持有的转发器全部释放。 |
+
+〔逐位〕[订阅轨迹](../fixtures/backend_subscription_truth.jsonl) 的 34 步核对下一编号、持久登记、订阅编号集合、载荷与重复投递次数。先登记 tick 和特效，回放客户端内部占用 69 个编号，两个转发器得到 72、73。重订阅后每次投递可产生多次回调。强制将计数器设回 1，再用特效回调覆盖原 tick 的登记，旧 tick 转发器会调用新回调。另从 `u32::MAX` 取号，下一条得到 0。覆盖试验使用通用探针，不据此推断游戏的特定回调接受错误类型。
+
+〔观测〕探针只替换表中回调的最终消费者。原版注册器、散列表、客户端、队列与转发器照常运行。登记后清空调用方的名字缓冲区以验证复制。Rust 与原版的散列种子不同，逐项核对同一事件的投递多重集及编号集合，不要求不同登记在同一轮取号的顺序相同。〔推断〕桶内值用 `(String, Box<dyn FnMut(&QueuedEvent)>)` 表达。原始字段名和类型别名未知。
+
+### 33.2 装槽顺序与切换边界
+
+〔逐位〕[启动轨迹](../fixtures/backend_route_truth.jsonl) 的 10 步从原版构造函数开始，核对队列标签、房名、端口、取号位置、玩家配置新增的强引用数、转发器编号和播放器存活状态。探针供应服务端端口，拦截 `0x45a340` 的连接线程启动及日志输出，网络收发另见 §27。
+
+- 〔观测〕本地入口 `0x515590` 先检查 `+0x60` 是否等于 4，再由 `0x44f2b0` 取端口。缺任一项都不构造客户端。远端入口 `0x5159a0` 接收解析后的地址。
+- 〔观测〕网络路径先构造 22 个管理器，再创建和注册录制器，连接时已登记 69 + 32 条内部订阅。替换旧客户端后才装界面转发器。初始队列已有 30（Connecting），本地路径重写默认房名并追加 22。回放不装录制器。
+- 〔观测〕特殊输入让回放槽在切换到本地、远端时仍有播放器。两个入口都只替换客户端，播放器直至 `stop_client` 才释放。正常离开会话由根节点先停客户端。播放器替换的另一条路径见 §31。
+- 〔观测〕复原端 `GraphwarBackend` 直接持有客户端与播放器。`LiveGameClient` 借用同一客户端并保存界面观察值。平面的 40、41、39 通过后端登记表恢复。〔未知〕服务端、LAN 和 Broker 在复原端的完整布局尚未对齐，不能按原版绝对偏移读取复原端整个后端。
+
+### 33.3 复跑
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+.reference/venv/bin/python tools/backend_subscription_oracle.py --check
+.reference/venv/bin/python tools/replay_player_oracle.py --check
+.reference/venv/bin/python tools/replay_control_oracle.py --check
+cargo test --offline --test backend_subscription_truth --test plane_manager_truth
+cargo test --release --offline --features gdext-bindings --test backend_subscription_truth --test plane_manager_truth
+cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
+```
+
+〔观测〕按 §30.3 的命令复跑冻结语料。`fire/default` 与 `batch/default` 各命中死亡集合 366/385，`batch_conv/batch/strict` 命中 347/385。三轴各自命中内容 647/1,080、种类序列 1,075/1,080、挖洞点 207/294。各轴仍有 433 批内容差异。

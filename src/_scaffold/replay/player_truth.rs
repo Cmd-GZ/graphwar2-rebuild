@@ -2,10 +2,10 @@
 //! including the backend-owned player, queue, and managers.
 use crate::graphwar_backend::{BackendProcessHost, GraphwarBackend, ProcessStep};
 use crate::graphwar_effect_manager::GraphwarEffectManager;
+use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_client::live_runtime::LiveGameClient;
 use crate::graphwar_game_recorder::EventInfo;
 use crate::graphwar_name_manager::GraphwarNameManager;
-use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_remote_event_handler::graphwar_event_to_event;
 use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
 use crate::graphwar_replay_reader::load_game;
@@ -81,11 +81,15 @@ impl BackendProcessHost for Host<'_> {
     fn server_port(&self) -> Option<u16> {
         None
     }
-    fn process_replay_player(&mut self, player: &mut GraphwarReplayPlayer) {
-        player.process(self.0);
+    fn process_replay_player(
+        &mut self,
+        player: &mut GraphwarReplayPlayer,
+        core: &mut GraphwarGameClient,
+    ) {
+        self.0.process_replay_player(player, core);
     }
-    fn process_game_client(&mut self) {
-        self.0.process_game_client();
+    fn process_game_client(&mut self, core: &mut GraphwarGameClient) {
+        self.0.process_game_client(core);
     }
     fn set_lan_room_info(&mut self, _: u16) {
         unreachable!()
@@ -125,13 +129,9 @@ fn run(session: Session, through_backend: bool) -> bool {
     let _guard = ClockGuard;
     NOW.set(Some(now));
     let backend = Rc::new(RefCell::new(GraphwarBackend::new()));
-    let mut client = LiveGameClient::from_replay_on(
-        backend.clone(),
-        row_data,
-        None,
-        Rc::new(RefCell::new(GraphwarPlayerConfig::default())),
-    );
-    let modules = client.client.modules.clone();
+    let events = crate::_scaffold::plane_events::PlaneEvents::subscribe(&mut backend.borrow_mut());
+    let mut client = LiveGameClient::from_replay_on(backend.clone(), events, row_data, None);
+    let modules = client.remote_host.modules().upgrade().unwrap();
     let mut ticks = 0;
     let mut dispatched = HashMap::<String, u32>::new();
     for (index, s) in session.steps.into_iter().enumerate() {
@@ -172,7 +172,10 @@ fn run(session: Session, through_backend: bool) -> bool {
             "step" => client.replay_next_tick(),
             _ => unreachable!(),
         }
-        assert!(Rc::ptr_eq(&modules, &client.client.modules), "{context}");
+        assert!(
+            Rc::ptr_eq(&modules, &backend.borrow().client.as_ref().unwrap().modules),
+            "{context}"
+        );
         let player = client.replay_player().unwrap();
         assert!(std::ptr::eq(
             backend.borrow().replay.as_ref().unwrap(),
@@ -207,7 +210,7 @@ fn run(session: Session, through_backend: bool) -> bool {
         assert_eq!(clock.elapsed.as_nanos() as u64, s.elapsed, "{context}");
         assert_eq!(clock.frozen_now.map(relative), s.frozen, "{context}");
         assert_eq!(client.game_state_byte(), s.state, "{context}");
-        let queue = client.client.event_queue.borrow();
+        let queue = client.remote_host.event_queue().borrow();
         assert_eq!(
             (queue.len(), queue.staged_len()),
             (s.queued, s.staged),

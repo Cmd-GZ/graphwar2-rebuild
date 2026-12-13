@@ -1,0 +1,215 @@
+//! Linux 0x514b40 → 0x515320 → 0x3d38f0 → 0x5153f0.
+//! Compare actual handler IDs independently of per-map RandomState.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use gw2_rebuild::_scaffold::id_probe::IdProbe;
+use gw2_rebuild::graphwar_backend::GraphwarBackend;
+use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
+use gw2_rebuild::graphwar_effect_manager::EffectType;
+use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder;
+use gw2_rebuild::graphwar_replay_player::NoInjectTarget;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Step {
+    op: String,
+    arg: u32,
+    next_id: u32,
+    registry: Vec<(u32, String, u32)>,
+    proxies: Vec<(u16, u32)>,
+    ids: Vec<u32>,
+    profile: usize,
+    seen: Vec<(u32, u16, u32)>,
+}
+
+#[test]
+fn linux_backend_registration_delivery_and_replacement() {
+    let mut ids = IdProbe::install(1);
+    let mut backend = GraphwarBackend::new();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let mut tokens = BTreeMap::new();
+    let mut manager_ids = BTreeSet::new();
+    for (index, line) in include_str!("../fixtures/backend_subscription_truth.jsonl")
+        .lines()
+        .enumerate()
+    {
+        let step: Step = serde_json::from_str(line).unwrap();
+        let ctx = format!("step {index}: {}({})", step.op, step.arg);
+        let arg = step.arg;
+        match step.op.as_str() {
+            name @ ("tick_event" | "effect_info_event") => {
+                let log = seen.clone();
+                tokens.insert(ids.cursor(), arg);
+                let installed = backend.subscribe_to_event(name, move |ev| {
+                    let (tag, value) = match ev {
+                        QueuedEvent::TickEvent { current_tick } => (0, *current_tick),
+                        QueuedEvent::EffectInfo { effect_id, .. } => (44, *effect_id),
+                        other => panic!("unexpected payload {other:?}"),
+                    };
+                    log.borrow_mut().push((arg, tag, value));
+                });
+                assert_eq!(installed, backend.has_client(), "{ctx}");
+            }
+            "seed" => {
+                drop(ids);
+                ids = IdProbe::install(arg);
+            }
+            "open" => {
+                let first = ids.cursor();
+                manager_ids = (0..69).map(|i| first.wrapping_add(i)).collect();
+                backend.start_client_to_replay(vec![], |_| NoInjectTarget);
+            }
+            "stop" => {
+                backend.stop_client();
+                assert!(!backend.has_client() && !backend.is_replay_active());
+            }
+            "again" => {
+                backend.resubscribe_to_events();
+            }
+            "missing" => assert!(backend.subscribe_to_event_with_id("tick_event", arg)),
+            "tick" | "effect" => {
+                let client = backend.client.as_mut().unwrap();
+                if step.op == "tick" {
+                    client.tick();
+                } else {
+                    client
+                        .event_queue
+                        .borrow_mut()
+                        .add_payload_event(QueuedEvent::EffectInfo {
+                            effect_id: arg,
+                            effect_type: EffectType::Explosion,
+                            start_tick: 9,
+                            pos_x: -2.5,
+                            pos_y: 4.0,
+                        });
+                }
+                client.event_handler.process_events();
+            }
+            _ => panic!("{ctx}"),
+        }
+        assert_eq!(ids.cursor(), step.next_id, "{ctx}");
+        assert_eq!(
+            Rc::strong_count(&backend.player_config) - 1,
+            step.profile,
+            "{ctx}"
+        );
+        let registered: Vec<_> = backend
+            .subscription_names()
+            .into_iter()
+            .map(|(id, name)| (id, name, tokens[&id]))
+            .collect();
+        assert_eq!(registered, step.registry, "{ctx}");
+        let mut actual_ids = vec![];
+        if let Some(core) = backend.client.as_ref() {
+            for (tag, name) in [(0, "tick_event"), (44, "effect_info_event")] {
+                let proxies: Vec<_> = core
+                    .event_handler
+                    .subscriber_ids(name)
+                    .into_iter()
+                    .filter(|id| !manager_ids.contains(id))
+                    .collect();
+                assert_eq!(
+                    proxies.len(),
+                    step.proxies.iter().filter(|r| r.0 == tag).count(),
+                    "{ctx}"
+                );
+                actual_ids.extend(proxies);
+            }
+        }
+        actual_ids.sort_unstable();
+        assert_eq!(actual_ids, step.ids, "{ctx}");
+        let mut actual = seen.take();
+        actual.sort_unstable();
+        assert_eq!(actual, step.seen, "{ctx}");
+    }
+}
+
+#[derive(Deserialize)]
+struct Route {
+    op: String,
+    next_id: u32,
+    queued: Vec<u16>,
+    room: String,
+    replay: bool,
+    port: Vec<(u32, u16)>,
+    proxy_ids: Vec<u32>,
+    profile: usize,
+}
+
+#[test]
+fn linux_ctor_guards_replacement_and_network_routes() {
+    let ids = IdProbe::install(1);
+    let mut backend = GraphwarBackend::new();
+    backend.subscribe_to_event("tick_event", |_| {});
+    for line in include_str!("../fixtures/backend_route_truth.jsonl").lines() {
+        let row: Route = serde_json::from_str(line).unwrap();
+        let first = ids.cursor();
+        match row.op.as_str() {
+            "empty" => {}
+            "no-server" => assert!(backend.connect_local_server(Some(11000)).is_empty()),
+            "no-port" => {
+                backend.start_server(0, 0);
+                assert!(backend.connect_local_server(None).is_empty());
+            }
+            "replay" => {
+                backend.start_client_to_replay(vec![], |_| NoInjectTarget);
+            }
+            "local" => {
+                backend.room_name = "old".into();
+                backend.connect_local_server(Some(11000));
+            }
+            "remote" => {
+                backend.connect_remote_server(&"[::1]:12000".parse().unwrap());
+            }
+            "stop" => {
+                backend.stop_client();
+            }
+            _ => panic!("{line}"),
+        }
+        assert_eq!(ids.cursor(), row.next_id, "{line}");
+        assert_eq!(backend.replay.is_some(), row.replay, "{line}");
+        assert_eq!(backend.room_name, row.room, "{line}");
+        assert_eq!(
+            Rc::strong_count(&backend.player_config) - 1,
+            row.profile,
+            "{line}"
+        );
+        let mut queued = vec![];
+        let mut proxies = vec![];
+        let mut ports = vec![];
+        if let Some(core) = backend.client.as_ref() {
+            for ev in core.event_queue.borrow_mut().drain_entries() {
+                queued.push(ev.wire_tag());
+                match ev {
+                    QueuedEvent::GameNameRequest { game_name } => assert_eq!(game_name, row.room),
+                    QueuedEvent::GameStateInfo { game_state } => {
+                        assert_eq!(game_state, gw2_rebuild::turnstate::GameState::Connecting)
+                    }
+                    _ => panic!("{ev:?}"),
+                }
+            }
+            let modules = core.modules.borrow();
+            let recorder = modules.get_module::<GraphwarGameRecorder>().is_some();
+            let end = first + if recorder { 101 } else { 69 };
+            if recorder {
+                let conn = modules
+                    .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
+                    .unwrap();
+                ports.push((end, conn.borrow().addr.port()));
+            }
+            proxies.extend(
+                core.event_handler
+                    .subscriber_ids("tick_event")
+                    .into_iter()
+                    .filter(|&i| i >= end),
+            );
+        }
+        assert_eq!(ports, row.port, "{line}");
+        assert_eq!(proxies, row.proxy_ids, "{line}");
+        assert_eq!(queued, row.queued, "{line}");
+    }
+}

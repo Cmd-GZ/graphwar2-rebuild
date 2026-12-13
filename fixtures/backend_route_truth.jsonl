@@ -1,0 +1,10 @@
+{"op":"empty","next_id":2,"queued":[],"room":"Graphwar Game","replay":false,"port":[],"proxy_ids":[],"profile":0}
+{"op":"no-server","next_id":2,"queued":[],"room":"Graphwar Game","replay":false,"port":[],"proxy_ids":[],"profile":0}
+{"op":"no-port","next_id":2,"queued":[],"room":"Graphwar Game","replay":false,"port":[],"proxy_ids":[],"profile":0}
+{"op":"replay","next_id":72,"queued":[30],"room":"Graphwar Game","replay":true,"port":[],"proxy_ids":[71],"profile":1}
+{"op":"local","next_id":174,"queued":[30,22],"room":"Graphwar Game","replay":true,"port":[[173,11000]],"proxy_ids":[173],"profile":1}
+{"op":"remote","next_id":276,"queued":[30],"room":"Graphwar Game","replay":true,"port":[[275,12000]],"proxy_ids":[275],"profile":1}
+{"op":"stop","next_id":276,"queued":[],"room":"Graphwar Game","replay":false,"port":[],"proxy_ids":[],"profile":0}
+{"op":"remote","next_id":378,"queued":[30],"room":"Graphwar Game","replay":false,"port":[[377,12000]],"proxy_ids":[377],"profile":1}
+{"op":"local","next_id":480,"queued":[30,22],"room":"Graphwar Game","replay":false,"port":[[479,11000]],"proxy_ids":[479],"profile":1}
+{"op":"stop","next_id":480,"queued":[],"room":"Graphwar Game","replay":false,"port":[],"proxy_ids":[],"profile":0}

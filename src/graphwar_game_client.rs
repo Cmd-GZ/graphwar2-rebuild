@@ -374,33 +374,12 @@ pub const FIRE_IMM32: u32 = 0x6572_6966;
 pub enum CommandAction {
     /// 往发送队列里 push 这条事件（`0x514a73` 组 tag → `0x514a84` push）。
     Queue(Event),
-    /// 转给 `0x516510`（语义未解，见模块文档 §7）。
+    /// 转给 `GraphwarGameClient::fire_function`（0x516510）。
     FireRequest,
     /// 立即返回（`0x514a2b` 的公共出口）。
     Ignored,
 }
 
-impl GraphwarBackend {
-    /// `0x514a10` 的纯逻辑等价：`(name) -> 动作`。
-    ///
-    /// 判据全部是**指令立即数**（见模块文档 §2）：
-    ///
-    /// * `name == "start_game"`（len 10）→ [`CommandAction::Queue`]`(Event::GameStartRequest)`；
-    ///   二进制里写进去的 tag 是 `0x800000000000001f`，低位 `0x1f` = 31 =
-    ///   `GameStartRequest`（`docs/07` §7.2 第 31 行）。
-    /// * `name == "fire"`（len 4）→ [`CommandAction::FireRequest`]。
-    /// * 其它一律 [`CommandAction::Ignored`]。
-    ///
-    /// ⚠️ 二进制是**先比长度再比字节**，本函数用 `&str` 比较得到同一张真值表；
-    /// 测试同时钉住长度与字节两个层面。
-    pub fn button_pressed(name: &str) -> CommandAction {
-        match name.len() {
-            10 if name == CMD_START_GAME => CommandAction::Queue(Event::GameStartRequest),
-            4 if name == CMD_FIRE => CommandAction::FireRequest,
-            _ => CommandAction::Ignored,
-        }
-    }
-}
 
 /// 命令入口的兼容封装。
 pub fn on_command(name: &str) -> CommandAction {
@@ -1817,100 +1796,7 @@ pub trait WaitForPlayersHost {
 
 
 // ---------------------------------------------------------------------------
-// 12.8 两条「起客户端」门面（`0x515590` / `0x5159a0`）
-// ---------------------------------------------------------------------------
-//
-// 这两条是**串行编排**函数：8–10 步，每步一个 `call`。两条的**共尾**完全一样：
-// 装配事件（`0x517690`）→ 创建录制器（`0x3d5260`）→ 装入容器（`0x469c70`）→
-// 连接（`0x518320`）→ 把装配结果写进 `self+0x1e0` → `GraphwarBackend::resubscribe_to_events`
-// （`0x514d80`，`docs/02` 表）。差别只有两条：**local 版**多两步
-// （`0x51559c`/`0x5155ad` 的状态守卫 `0x44f2b0`；`0x5157d3` 再发一条 `GameNameRequest`）。
-
-/// `0x515590` / `0x5159a0` 的编排步骤。顺序 = 二进制里的 `call` 顺序（**观测**）。
-pub trait BackendStartSteps {
-    /// `0x51559c cmp dword [%rdi+0x60],4` + `0x5155ad call 0x44f2b0`（**只有 local 版**）。
-    ///
-    /// ⚠️ **推断**：`+0x60` 是个 4 值的状态枚举、`0x44f2b0` 返回 bool 的"还能不能起"；
-    /// 两个语义都没有独立证据。缺的证据：`+0x60` 的写入点、`0x44f2b0` 的函数体。
-    fn start_precondition(&mut self) -> bool;
-    /// `0x51560b` / `0x5159c2` —— `call *0x9bc458` = **`0x517690`**（本模块 §5 的事件装配）。
-    fn assemble_event_wiring(&mut self);
-    /// `0x51564c` / `0x515a03` 调用 `GraphwarGameRecorder::new`（`0x3d5260`）。
-    fn create_game_recorder(&mut self);
-    /// `0x515658` / `0x515a0f` —— `call 0x469c70` = `GraphwarGameRecorder` 的 `add`（`docs/02` 表）。
-    fn register_game_recorder(&mut self);
-    /// `0x515666` / `0x515a1d` —— `call *0x9bc460` = **`0x518320`**（本模块 [`GraphwarGameClient::connect`]）。
-    fn connect(&mut self);
-    /// `0x5156be` / `0x515a73` —— 把装配出来的 0x48 字节客户端写进 `self+0x1e0`（先 drop 旧值）。
-    fn install_assembled(&mut self);
-    /// `0x5156eb` / `0x515aa5` —— `call 0x514d80` = `GraphwarBackend::resubscribe_to_events`。
-    fn resubscribe_to_events(&mut self);
-    /// `0x5157d3 movabs $0x8000000000000016` + `0x5157e4 call *0x9bac80`（**只有 local 版**）
-    /// ⇒ 再 push 一条 `GameNameRequest`（判别值 22）。
-    fn request_game_name(&mut self, game_name: &str);
-}
-
-impl GraphwarBackend {
-    /// `0x515590` —— `GraphwarBackend::start_client_to_local_server`（真名 `hyb:高置信`）
-    /// （FDE 长度 0x410）。
-    ///
-    /// 调用者：`0x3b2b84` / `0x3b363a`（root_node 命令总线，JoinLevelPopUp 路径先收串再进来）。
-    /// 返回 `false` = 被 `0x51559c`/`0x5155ad` 那道前置条件挡住（**推断**：两道守卫的语义未证）。
-    /// 档位：**观测**（步骤顺序与每一跳的地址）。
-    pub fn start_client_to_local_server<S>(steps: &mut S, game_name: &str) -> bool
-    where
-        S: BackendStartSteps + ?Sized,
-    {
-        if !steps.start_precondition() {
-            // 0x5155b4 je 0x5157f3
-            return false;
-        }
-        steps.assemble_event_wiring(); // 0x51560b → 0x517690
-        steps.create_game_recorder(); // 0x51564c → 0x3d5260
-        steps.register_game_recorder(); // 0x515658 → 0x469c70
-        steps.connect(); // 0x515666 → 0x518320
-        steps.install_assembled(); // 0x5156be → self+0x1e0
-        steps.resubscribe_to_events(); // 0x5156eb → graphwar_backend 的 resubscribe_to_events
-        steps.request_game_name(game_name); // 0x5157d3 → tag 22
-        true
-    }
-
-    /// `0x5159a0` —— `GraphwarBackend::start_client_to_remote_server`（`hyb:高置信` 真名）
-    /// （FDE `0x5159a0..0x515b30`，0x190）。
-    ///
-    /// 与 [`Self::start_client_to_local_server`] 的**共尾**逐条相同，少掉两道前置守卫与那条
-    /// `GameNameRequest`（`0x515aaa` 之后直接收尾）。调用者：`0x3b3333`（命令总线）、`0x4f923c`
-    /// （`graphwar_lan_vbox`）。档位：**观测**。
-    pub fn start_client_to_remote_server<S>(steps: &mut S)
-    where
-        S: BackendStartSteps + ?Sized,
-    {
-        // 0x5159a0 本函数起点；FDE 0x5159a0..0x515b30
-        steps.assemble_event_wiring(); // 0x5159c2 → 0x517690
-        steps.create_game_recorder(); // 0x515a03 → 0x3d5260
-        steps.register_game_recorder(); // 0x515a0f → 0x469c70
-        steps.connect(); // 0x515a1d → 0x518320
-        steps.install_assembled(); // 0x515a73 → self+0x1e0
-        steps.resubscribe_to_events(); // 0x515aa5 → 同上一跳
-    }
-}
-
-/// 本地启动入口的兼容封装。
-pub fn start_client_to_local_server<S>(steps: &mut S, game_name: &str) -> bool
-where
-    S: BackendStartSteps + ?Sized,
-{
-    GraphwarBackend::start_client_to_local_server(steps, game_name)
-}
-
-/// 远程启动入口的兼容封装。
-pub fn start_client_to_remote_server<S>(steps: &mut S)
-where
-    S: BackendStartSteps + ?Sized,
-{
-    GraphwarBackend::start_client_to_remote_server(steps)
-}
-
+// 12.8 客户端装配（含 local 的额外命名请求）见 graphwar_backend.rs。
 // ---------------------------------------------------------------------------
 // 12.9 原版回放时钟的两个入口（`0x3d6080` / `0x3d7630`），实现见 graphwar_replay_player.rs
 // ---------------------------------------------------------------------------
@@ -2673,91 +2559,6 @@ mod f3_landing_tests {
         assert_eq!(t.1.iter().filter(|c| **c == 'P').count(), 3);
     }
 
-    // -- 12.8 两条起客户端门面 ---------------------------------------------
-
-    #[derive(Default)]
-    struct FakeStart {
-        log: Vec<&'static str>,
-        precondition: bool,
-    }
-
-    impl BackendStartSteps for FakeStart {
-        fn start_precondition(&mut self) -> bool {
-            self.log.push("precondition");
-            self.precondition
-        }
-        fn assemble_event_wiring(&mut self) {
-            self.log.push("assemble");
-        }
-        fn create_game_recorder(&mut self) {
-            self.log.push("create_recorder");
-        }
-        fn register_game_recorder(&mut self) {
-            self.log.push("register_recorder");
-        }
-        fn connect(&mut self) {
-            self.log.push("connect");
-        }
-        fn install_assembled(&mut self) {
-            self.log.push("install");
-        }
-        fn resubscribe_to_events(&mut self) {
-            self.log.push("resubscribe");
-        }
-        fn request_game_name(&mut self, _name: &str) {
-            self.log.push("game_name");
-        }
-    }
-
-    /// local 版：precondition → 装配 → 重置 → recorder → connect → install → resubscribe →
-    /// GameNameRequest。顺序就是二进制里的 `call` 顺序。
-    #[test]
-    fn start_local_server_runs_the_calls_in_binary_order() {
-        let mut s = FakeStart {
-            log: Vec::new(),
-            precondition: true,
-        };
-        assert!(start_client_to_local_server(&mut s, "room"));
-        assert_eq!(
-            s.log,
-            vec![
-                "precondition",
-                "assemble",
-                "create_recorder",
-                "register_recorder",
-                "connect",
-                "install",
-                "resubscribe",
-                "game_name"
-            ]
-        );
-    }
-
-    /// 前置条件挡住 ⇒ **一步都不走**（`0x5155b4 je 0x5157f3`）。
-    #[test]
-    fn start_local_server_stops_when_precondition_fails() {
-        let mut s = FakeStart {
-            log: Vec::new(),
-            precondition: false,
-        };
-        assert!(!start_client_to_local_server(&mut s, "room"));
-        assert_eq!(s.log, vec!["precondition"]);
-    }
-
-    /// remote 版：没有前置守卫、没有 GameNameRequest，其余同序（`0x515aaa` 直接收尾）。
-    #[test]
-    fn start_remote_server_skips_the_local_only_steps() {
-        let mut s = FakeStart {
-            log: Vec::new(),
-            precondition: true,
-        };
-        start_client_to_remote_server(&mut s);
-        assert_eq!(
-            s.log,
-            vec!["assemble", "create_recorder", "register_recorder", "connect", "install", "resubscribe"]
-        );
-    }
-
     #[test]
     fn backend_button_pressed_matches_legacy_command_entry() {
         for (name, expected) in [
@@ -2771,25 +2572,6 @@ mod f3_landing_tests {
         ] {
             assert_eq!(GraphwarBackend::button_pressed(name), expected);
             assert_eq!(on_command(name), expected);
-        }
-    }
-
-    #[test]
-    fn backend_start_methods_match_legacy_entry_points() {
-        for precondition in [false, true] {
-            let mut direct = FakeStart { precondition, ..Default::default() };
-            let mut legacy = FakeStart { precondition, ..Default::default() };
-            assert_eq!(
-                GraphwarBackend::start_client_to_local_server(&mut direct, "room"),
-                start_client_to_local_server(&mut legacy, "room")
-            );
-            assert_eq!(direct.log, legacy.log);
-
-            direct.log.clear();
-            legacy.log.clear();
-            GraphwarBackend::start_client_to_remote_server(&mut direct);
-            start_client_to_remote_server(&mut legacy);
-            assert_eq!(direct.log, legacy.log);
         }
     }
 
@@ -2988,13 +2770,12 @@ pub mod live_runtime {
 
     pub struct LiveGameClient {
         pub mode: LiveClientMode,
-        pub client: GraphwarGameClient,
+        backend: Rc<RefCell<GraphwarBackend>>,
         pub remote_host: ModuleContainerRemoteHost,
         pub local_player_mgr: Rc<RefCell<GraphwarLocalPlayerManager>>,
         pub conn_handler: Option<Rc<RefCell<GraphwarClientConnectionHandler<TcpStream>>>>,
         // Standalone clients and the UI share the same owner. The backend
         // stores only its client slot metadata and cannot retain LiveGameClient.
-        replay_backend: Option<Rc<RefCell<GraphwarBackend>>>,
         pub replay_path: Option<String>,
         pub remote_addr: Option<SocketAddr>,
         pub local_connection_id: Option<u32>,
@@ -3058,139 +2839,40 @@ pub mod live_runtime {
 
     impl LiveGameClient {
         fn attach_host(client: &GraphwarGameClient) -> ModuleContainerRemoteHost {
-            ModuleContainerRemoteHost::new(client.event_queue.clone(), Rc::downgrade(&client.modules))
+            ModuleContainerRemoteHost::new(
+                client.event_queue.clone(),
+                Rc::downgrade(&client.modules),
+            )
         }
 
         // 0x514f2c..0x514f6f 传 [::1]:0 和后端 +0x1d0 的配置。不会主动连接。
-        fn replay_client(config: Rc<RefCell<GraphwarPlayerConfig>>) -> GraphwarGameClient {
-            GraphwarGameClient::new(None, Some(config), || None)
-        }
-
-        pub fn connect_network(
-            mode: LiveClientMode,
-            addr: SocketAddr,
-            profile: LocalPlayerProfile,
-            request_player_on_connect: bool,
-            campaign_level_rank: Option<u32>,
-        ) -> Self {
-            Self::connect_with_config(
-                mode, addr, Rc::new(RefCell::new(profile.into())), request_player_on_connect,
-                move || campaign_level_rank,
-            )
-        }
-
-        pub fn connect_with_config(
-            mode: LiveClientMode,
-            addr: SocketAddr,
+        fn standalone_backend(
             config: Rc<RefCell<GraphwarPlayerConfig>>,
-            request_player_on_connect: bool,
-            current_level: impl Fn() -> Option<u32> + 'static,
+        ) -> (Rc<RefCell<GraphwarBackend>>, PlaneEvents) {
+            let mut backend = GraphwarBackend::with_config(config);
+            let events = PlaneEvents::subscribe(&mut backend);
+            (Rc::new(RefCell::new(backend)), events)
+        }
+
+        fn attach(
+            backend: Rc<RefCell<GraphwarBackend>>,
+            plane_events: PlaneEvents,
+            core: &GraphwarGameClient,
+            mode: LiveClientMode,
         ) -> Self {
-            let received = Rc::new(RefCell::new(ReceiveSummary::default()));
-            let observer = received.clone();
-            let mut client = GraphwarGameClient::with_transport::<TcpStream>(
-                Some(addr),
-                Some(config),
-                current_level,
-                move |event| observer.borrow_mut().observe(event),
-            );
-            client.add_game_recorder(crate::_scaffold::replay_store::GameFiles);
-            let remote_host = Self::attach_host(&client);
-            let conn = client
-                .modules
-                .borrow()
-                .get_module::<GraphwarClientConnectionHandler<TcpStream>>()
-                .unwrap();
-            let local_player_mgr = client
-                .modules
-                .borrow()
-                .get_module::<GraphwarLocalPlayerManager>()
-                .unwrap();
-            client.connect();
-            let plane_events = PlaneEvents::subscribe(&mut client.event_handler);
+            let is_replay = mode == LiveClientMode::Replay;
+            let remote_host = Self::attach_host(core);
+            let local_player_mgr = remote_host.get_module();
+            let conn_handler = (!is_replay).then(|| remote_host.get_module());
+            plane_events.reset();
             Self {
                 mode,
-                client,
+                backend,
                 remote_host,
                 local_player_mgr,
-                conn_handler: Some(conn),
-                received,
-                replay_backend: None,
-                replay_path: None,
-                remote_addr: Some(addr),
-                local_connection_id: None,
-                request_player_on_connect,
-                handshake_sent: false,
-                frames_received: 0,
-                frames_sent: 0,
-                ticks_processed: 0,
-                last_frame_ticks: 0,
-                state_sync_seen: HashSet::new(),
-                event_counts: HashMap::new(),
-                last_function_points: None,
-                last_corrected_function: String::new(),
-                effect_spawn_counts: HashMap::new(),
-                last_effect_pos: None,
-                last_fired_expression: String::new(),
-                last_fired_soldier: None,
-                function_event_counter: 0,
-                plane_events,
-                pending_effect_spawns: Vec::new(),
-                pending_audio_events: vec![LiveAudioEvent::GameStateReset(1)],
-                pending_chat_messages: Vec::new(),
-                dead_since_tick: HashMap::new(),
-                current_obstacles: Vec::new(),
-                setup_state_dirty: true,
-                winner_saved_once: false,
-            }
-        }
-
-        /// 建立实时回放客户端，装入 `GraphwarReplayPlayer` 并对齐原版 `start_client_to_replay`
-        /// 跳至首个检查点并冻结时钟。
-        pub fn from_replay(
-            events: Vec<EventInfo>,
-            replay_path: Option<String>,
-            profile: LocalPlayerProfile,
-        ) -> Self {
-            Self::from_replay_with_config(events, replay_path, Rc::new(RefCell::new(profile.into())))
-        }
-
-        pub fn from_replay_with_config(
-            events: Vec<EventInfo>,
-            replay_path: Option<String>,
-            config: Rc<RefCell<GraphwarPlayerConfig>>,
-        ) -> Self {
-            Self::from_replay_on(
-                Rc::new(RefCell::new(GraphwarBackend::new())),
-                events,
-                replay_path,
-                config,
-            )
-        }
-
-        pub(crate) fn from_replay_on(
-            backend: Rc<RefCell<GraphwarBackend>>,
-            events: Vec<EventInfo>,
-            replay_path: Option<String>,
-            config: Rc<RefCell<GraphwarPlayerConfig>>,
-        ) -> Self {
-            let mut core = Self::replay_client(config);
-            let remote_host = Self::attach_host(&core);
-            let local_player_mgr = core
-                .modules
-                .borrow()
-                .get_module::<GraphwarLocalPlayerManager>()
-                .unwrap();
-            let plane_events = PlaneEvents::subscribe(&mut core.event_handler);
-            let mut client = Self {
-                mode: LiveClientMode::Replay,
-                client: core,
-                remote_host,
-                local_player_mgr,
-                conn_handler: None,
+                conn_handler,
                 received: Rc::default(),
-                replay_backend: Some(backend.clone()),
-                replay_path,
+                replay_path: None,
                 remote_addr: None,
                 local_connection_id: None,
                 request_player_on_connect: false,
@@ -3214,21 +2896,133 @@ pub mod live_runtime {
                 pending_chat_messages: Vec::new(),
                 dead_since_tick: HashMap::new(),
                 current_obstacles: Vec::new(),
-                setup_state_dirty: false,
+                setup_state_dirty: !is_replay,
                 winner_saved_once: false,
-            };
+            }
+        }
 
-            backend
-                .borrow_mut()
-                .start_client_to_replay(events, &mut client);
-            client
+        pub fn connect_network(
+            mode: LiveClientMode,
+            addr: SocketAddr,
+            profile: LocalPlayerProfile,
+            request_player_on_connect: bool,
+            campaign_level_rank: Option<u32>,
+        ) -> Self {
+            Self::connect_with_config(
+                mode,
+                addr,
+                Rc::new(RefCell::new(profile.into())),
+                request_player_on_connect,
+                move || campaign_level_rank,
+            )
+        }
+
+        pub fn connect_with_config(
+            mode: LiveClientMode,
+            addr: SocketAddr,
+            config: Rc<RefCell<GraphwarPlayerConfig>>,
+            request_player_on_connect: bool,
+            current_level: impl Fn() -> Option<u32> + 'static,
+        ) -> Self {
+            let (backend, plane_events) = Self::standalone_backend(config);
+            Self::connect_on(
+                backend,
+                plane_events,
+                mode,
+                addr,
+                request_player_on_connect,
+                current_level,
+            )
+        }
+
+        pub(crate) fn connect_on(
+            backend: Rc<RefCell<GraphwarBackend>>,
+            plane_events: PlaneEvents,
+            mode: LiveClientMode,
+            addr: SocketAddr,
+            request_player_on_connect: bool,
+            current_level: impl Fn() -> Option<u32> + 'static,
+        ) -> Self {
+            let received = Rc::new(RefCell::new(ReceiveSummary::default()));
+            let observer = received.clone();
+            let connect = move |_, config| {
+                // 嵌入服务端可以绑定 IPv4。实际传输使用它返回的地址。
+                let mut client = GraphwarGameClient::with_transport::<TcpStream>(
+                    Some(addr),
+                    Some(config),
+                    current_level,
+                    move |event| observer.borrow_mut().observe(event),
+                );
+                client.add_game_recorder(crate::_scaffold::replay_store::GameFiles);
+                client.connect();
+                client
+            };
+            let mut b = backend.borrow_mut();
+            if b.server.is_some() {
+                b.start_client_to_local_server(Some(addr.port()), connect);
+            } else {
+                b.start_client_to_remote_server(&addr, connect);
+            }
+            let mut live = Self::attach(
+                backend.clone(),
+                plane_events,
+                b.client.as_ref().unwrap(),
+                mode,
+            );
+            live.received = received;
+            live.remote_addr = Some(addr);
+            live.request_player_on_connect = request_player_on_connect;
+            live
+        }
+
+        pub fn from_replay(
+            events: Vec<EventInfo>,
+            replay_path: Option<String>,
+            profile: LocalPlayerProfile,
+        ) -> Self {
+            Self::from_replay_with_config(
+                events,
+                replay_path,
+                Rc::new(RefCell::new(profile.into())),
+            )
+        }
+
+        pub fn from_replay_with_config(
+            events: Vec<EventInfo>,
+            replay_path: Option<String>,
+            config: Rc<RefCell<GraphwarPlayerConfig>>,
+        ) -> Self {
+            let (backend, plane_events) = Self::standalone_backend(config);
+            Self::from_replay_on(backend, plane_events, events, replay_path)
+        }
+
+        pub(crate) fn from_replay_on(
+            backend: Rc<RefCell<GraphwarBackend>>,
+            plane_events: PlaneEvents,
+            events: Vec<EventInfo>,
+            replay_path: Option<String>,
+        ) -> Self {
+            let mut session = None;
+            backend.borrow_mut().start_client_to_replay(events, |core| {
+                let live = session.insert(Self::attach(
+                    backend.clone(),
+                    plane_events,
+                    core,
+                    LiveClientMode::Replay,
+                ));
+                live.replay_path = replay_path;
+                LiveTarget { live, core }
+            });
+            session.unwrap()
         }
 
         /// Root-node disconnect and ExitPlay save before stopping the client.
         pub fn save_game(&self) {
             if let Some(recorder) =
-                self.client
-                    .modules
+                self.remote_host
+                    .modules()
+                    .upgrade()
+                    .unwrap()
                     .borrow()
                     .get_module::<crate::graphwar_game_recorder::GraphwarGameRecorder>()
             {
@@ -3260,10 +3054,7 @@ pub mod live_runtime {
         }
 
         pub fn module<M: 'static>(&self) -> Rc<RefCell<M>> {
-            self.client.modules
-                .borrow()
-                .get_module::<M>()
-                .expect("client manager missing from GraphwarModuleContainer")
+            self.remote_host.get_module::<M>()
         }
 
         pub fn game_state(&self) -> GameState {
@@ -3519,7 +3310,7 @@ pub mod live_runtime {
                 return false;
             }
             debug_assert!(event.is_client_request());
-            self.client.event_queue.borrow_mut().add_event(event);
+            self.remote_host.event_queue().borrow_mut().add_event(event);
             true
         }
 
@@ -3687,27 +3478,42 @@ pub mod live_runtime {
         /// 0x459360 在连接处理器内直接发送一次 ConnectionRemoved。
         pub fn disconnect(&mut self) {
             if self.conn_handler.is_some() {
-                self.client.disconnect();
+                self.backend.borrow().client.as_ref().unwrap().disconnect();
             }
-            self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
+            self.cancel_pending();
         }
 
-        /// Standalone entry. The Godot root enters through GraphwarBackend::process,
-        /// which passes its own player to the host before calling process_game_client.
+        pub(crate) fn cancel_pending(&self) {
+            self.module::<ComputerPlayers>()
+                .borrow_mut()
+                .cancel_pending();
+        }
+
         pub fn process(&mut self) -> u32 {
-            self.with_player(|player, client| player.process(client));
-            self.process_game_client()
+            let backend = self.backend.clone();
+            let mut backend = backend.borrow_mut();
+            let GraphwarBackend { replay, client, .. } = &mut *backend;
+            let Some(core) = client else { return 0 };
+            if let Some(player) = replay {
+                self.process_replay_player(player, core);
+            }
+            self.process_game_client(core)
         }
 
-        /// Linux 0x515df8. Neither elapsed time nor the number of client ticks
-        /// causes another player sample inside this frame.
-        pub(crate) fn process_game_client(&mut self) -> u32 {
+        pub(crate) fn process_replay_player(
+            &mut self,
+            player: &mut GraphwarReplayPlayer,
+            core: &mut GraphwarGameClient,
+        ) {
+            player.process(&mut LiveTarget { live: self, core });
+        }
+
+        pub(crate) fn process_game_client(&mut self, core: &mut GraphwarGameClient) -> u32 {
             self.last_frame_ticks = 0;
-            // 0x518400。连接处理器只在 TickEvent 回调中读取流，未到期不泵事件。
             let tick = self.module::<GraphwarTickHandler>();
             while tick.borrow_mut().should_tick() {
-                self.step_single_tick();
-                self.drain_client_events();
+                self.step_single_tick(core);
+                self.drain_events(core);
                 self.last_frame_ticks += 1;
             }
             self.last_frame_ticks
@@ -3744,8 +3550,8 @@ pub mod live_runtime {
                 .wrapping_add(std::mem::take(&mut received.function_events));
         }
 
-        fn step_single_tick(&mut self) {
-            self.client.tick();
+        fn step_single_tick(&mut self, core: &GraphwarGameClient) {
+            core.tick();
             self.ticks_processed = self.ticks_processed.wrapping_add(1);
         }
 
@@ -3761,15 +3567,22 @@ pub mod live_runtime {
         }
 
         pub fn drain_client_events(&mut self) {
+            let backend = self.backend.clone();
+            if let Some(core) = backend.borrow_mut().client.as_mut() {
+                self.drain_events(core);
+            };
+        }
+
+        fn drain_events(&mut self, core: &mut GraphwarGameClient) {
             let is_replay = self.is_replay();
 
             loop {
-                let Some(entry) = self.client.event_queue.borrow_mut().pop_entry() else { break };
+                let Some(entry) = core.event_queue.borrow_mut().pop_entry() else { break };
                 // 旁观或回放宿主可显式关闭建人请求。战役与普通房间均通过 8 创建玩家。
                 if matches!(entry, QueuedEvent::NewPlayerRequest { .. }) && !self.request_player_on_connect {
                     continue;
                 }
-                self.client.event_handler.dispatch(&entry);
+                core.event_handler.dispatch(&entry);
                 match entry {
                     // 只记录生命管理器真正提交的变更，排队仍在时入站 LifeInfo 可能被过滤。
                     QueuedEvent::LifeInfo { entity_id, alive } => {
@@ -3876,10 +3689,16 @@ pub mod live_runtime {
         // ---- 回放控制入口 ----
 
         fn reset_managers_for_replay_rewind(&mut self) {
-            let config = self.local_player_mgr.borrow().config.clone().expect("replay profile");
-            self.client = Self::replay_client(config);
-            self.remote_host = Self::attach_host(&self.client);
-            self.plane_events = PlaneEvents::subscribe(&mut self.client.event_handler);
+            let mut backend = self.backend.borrow_mut();
+            backend.client = Some(GraphwarGameClient::new(
+                None,
+                Some(backend.player_config.clone()),
+                || None,
+            ));
+            backend.resubscribe_to_events();
+            let core = backend.client.as_mut().unwrap();
+            self.remote_host = Self::attach_host(core);
+            self.plane_events.reset();
             self.local_player_mgr = self.module::<GraphwarLocalPlayerManager>();
             self.last_fired_expression.clear();
             self.last_fired_soldier = None;
@@ -3897,15 +3716,22 @@ pub mod live_runtime {
 
         fn with_player<R>(
             &mut self,
-            run: impl FnOnce(&mut GraphwarReplayPlayer, &mut Self) -> R,
+            run: impl FnOnce(&mut GraphwarReplayPlayer, &mut LiveTarget<'_>) -> R,
         ) -> Option<R> {
-            let backend = self.replay_backend.clone()?;
+            let backend = self.backend.clone();
             let mut backend = backend.borrow_mut();
-            Some(run(backend.replay.as_mut()?, self))
+            let GraphwarBackend { replay, client, .. } = &mut *backend;
+            Some(run(
+                replay.as_mut()?,
+                &mut LiveTarget {
+                    live: self,
+                    core: client.as_mut()?,
+                },
+            ))
         }
 
         pub fn replay_player(&self) -> Option<std::cell::Ref<'_, GraphwarReplayPlayer>> {
-            let backend = self.replay_backend.as_ref()?.borrow();
+            let backend = self.backend.borrow();
             std::cell::Ref::filter_map(backend, |b| b.replay.as_ref()).ok()
         }
 
@@ -3930,30 +3756,35 @@ pub mod live_runtime {
         }
 
         pub fn replay_first_checkpoint(&mut self) {
-            self.with_player(GraphwarReplayPlayer::go_to_first_checkpoint);
+            self.with_player(|player, target| player.go_to_first_checkpoint(target));
         }
 
         pub fn replay_next_checkpoint(&mut self) {
-            self.with_player(GraphwarReplayPlayer::go_to_next_checkpoint);
+            self.with_player(|player, target| player.go_to_next_checkpoint(target));
         }
 
         pub fn replay_prev_checkpoint(&mut self) {
             // 0x3b0b05..0x3b0bbb. Visuals are cleared by the root. Neither
             // the timeline nor the manager container is reconstructed here.
-            self.with_player(GraphwarReplayPlayer::go_to_previous_checkpoint);
+            self.with_player(|player, target| player.go_to_previous_checkpoint(target));
         }
 
         pub fn replay_next_tick(&mut self) {
-            self.with_player(GraphwarReplayPlayer::go_to_next_tick);
+            self.with_player(|player, target| player.go_to_next_tick(target));
         }
 
         /// Analysis-only absolute seek also includes events at the requested
         /// tick. The original buttons above retain their strict upper bounds.
         pub fn replay_seek_tick(&mut self, target_tick: u32) {
+            if !self.is_replay() {
+                return;
+            }
+            let current = self.current_tick();
+            if target_tick < current {
+                self.reset_managers_for_replay_rewind();
+            }
             self.with_player(|player, client| {
-                let current = client.current_tick();
                 if target_tick < current {
-                    client.reset_managers_for_replay_rewind();
                     player.cursor = None;
                     player.tick = 0;
                     let first_tick = player.events.first().map_or(0, |e| e.tick);
@@ -3966,7 +3797,7 @@ pub mod live_runtime {
                 if target_tick != current {
                     player.pause(client);
                 }
-                client.drain_client_events();
+                client.process_replay_events();
             });
         }
 
@@ -3974,11 +3805,11 @@ pub mod live_runtime {
         pub fn replay_advance_ticks(&mut self, ticks: u32) -> u32 {
             self.with_player(|player, client| {
                 for _ in 0..ticks {
-                    client.step_single_tick();
+                    client.game_client_step();
                     player.process(client);
-                    client.drain_client_events();
+                    client.process_replay_events();
                 }
-                client.sync_tick_clock_safe();
+                client.sync_tick_clock();
                 ticks
             })
             .unwrap_or(0)
@@ -4227,53 +4058,59 @@ pub mod live_runtime {
         }
     }
 
-    impl ReplayInjectTarget for LiveGameClient {
+    // 临时借用后端同一槽，避免在播放器已经独占借用后端时再次借用。
+    struct LiveTarget<'a> {
+        live: &'a mut LiveGameClient,
+        core: &'a mut GraphwarGameClient,
+    }
+
+    impl ReplayInjectTarget for LiveTarget<'_> {
         fn dispatch_replay_event(&mut self, ev: &EventInfo) {
-            self.dispatch_inbound_event(ev.event.clone());
+            self.live.dispatch_inbound_event(ev.event.clone());
         }
 
         fn process_replay_events(&mut self) {
-            self.drain_client_events();
+            self.live.drain_events(self.core);
         }
 
         fn game_state_byte(&self) -> u8 {
-            LiveGameClient::game_state_byte(self)
+            self.live.game_state_byte()
         }
 
         fn tick_handler_tick(&self) -> u32 {
-            self.current_tick()
+            self.live.current_tick()
         }
 
         fn set_tick_handler_tick(&mut self, tick: u32) {
-            self.module::<GraphwarTickHandler>()
+            self.live.module::<GraphwarTickHandler>()
                 .borrow_mut()
                 .set_tick(tick);
         }
 
         fn tick_handler_step(&mut self) {
             // 0x3d641a..0x3d65ec inlines TickHandler::tick in the event loop.
-            self.module::<GraphwarTickHandler>().borrow_mut().tick();
-            self.ticks_processed = self.ticks_processed.wrapping_add(1);
+            self.live.module::<GraphwarTickHandler>().borrow_mut().tick();
+            self.live.ticks_processed = self.live.ticks_processed.wrapping_add(1);
         }
 
         fn game_client_step(&mut self) {
-            self.step_single_tick();
+            self.live.step_single_tick(self.core);
         }
 
         fn sync_tick_clock(&mut self) {
-            self.sync_tick_clock_safe();
+            self.live.sync_tick_clock_safe();
         }
 
         fn tick_handler_base_nanos(&self) -> u32 {
-            self.tick_override_nanos()
+            self.live.tick_override_nanos()
         }
 
         fn freeze_tick_handler(&mut self) {
-            self.module::<GraphwarTickHandler>().borrow_mut().pause();
+            self.live.module::<GraphwarTickHandler>().borrow_mut().pause();
         }
 
         fn toggle_tick_clock(&mut self) {
-            self.module::<GraphwarTickHandler>()
+            self.live.module::<GraphwarTickHandler>()
                 .borrow_mut()
                 .toggle_pause();
         }

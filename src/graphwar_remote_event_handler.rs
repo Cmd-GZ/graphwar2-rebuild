@@ -1892,7 +1892,7 @@ impl ModuleContainerRemoteHost {
         GraphwarRemoteEventHandler::handle_server_remote_event(event.into(), self);
     }
 
-    fn get_module<M: 'static>(&self) -> std::rc::Rc<std::cell::RefCell<M>> {
+    pub(crate) fn get_module<M: 'static>(&self) -> std::rc::Rc<std::cell::RefCell<M>> {
         crate::graphwar_module_container::GraphwarModuleContainer::get_module_wk::<M>(&self.modules)
             .expect("required manager module missing from GraphwarModuleContainer")
     }

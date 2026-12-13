@@ -4,8 +4,8 @@
 //!
 //! * **arm64 2.0.60 未 strip**：`lib/arm64-v8a/libgraphwarrust.so`，`.symtab` 直接给名字；
 //!   本文件里的 arm64 地址 = ELF 虚地址。
-//! * **x86 steam 2026-08-28**：stripped，只有 6 个函数有 `panic::Location` 唯一锚
-//!   （`fixtures/name_to_addr.tsv`），其余 12 个是"未知/歧义"。
+//! * **x86 Steam 2026-08-28**。`Link::Unique` 来自 Location，`Link::Observed`
+//!   来自同源路径实测。后者保留函数名同源推断的限制。
 //! * 地址 = `objdump` 口径；Ghidra = `+0x100000`。
 //!
 //! # 这个模块是什么
@@ -17,6 +17,8 @@
 //! +0x000  Option<GraphwarReplayPlayer>   播放器（空判别字 2）
 //! +0x060  GraphwarGameServer             内嵌服务端（空判别字 4）
 //! +0x110  GraphwarLanBroadcasterV6       LAN(UDP IPv6 组播) 房间广播
+//! +0x1d0  Rc<RefCell<GraphwarPlayerConfig>>
+//! +0x1d8  Rc<RefCell<HashMap<u32, (String, Box<dyn FnMut(…)>)>>>
 //! +0x1e0  Option<GraphwarGameClient>     客户端（内含 graphwar_client_connection_handler）
 //! +0x220  Rc<RefCell<GraphwarModuleContainer>>
 //! +0x228  Option<GraphwarServerBrokerHandler>   全局房间列表（TCP broker）
@@ -64,18 +66,18 @@ pub struct Func {
 /// arm64 `.symtab` 里 `graphwar_backend` 下的 `FUNC` 是这 18 个，另加 3 个
 /// `.llvm.*` 的重复实例化与若干 `drop_in_place` 胶水）。
 ///
-/// x86 锚定情况（`fixtures/name_to_addr.tsv`）：
+/// x86 的原始 Location 锚定情况（`fixtures/name_to_addr.tsv`）。无唯一锚的实测入口另列于表中。
 ///
 /// | 有唯一锚 | 歧义 | 未知（不引用 Location） |
 /// |---|---|---|
 /// | `process` 79:51、`start_client_to_replay` 173:37/173:99、`subscribe_to_event` 344:28、`resubscribe_to_events` 350:70 | `new`、`start_client_to_local_server`、`start_client_to_remote_server`、`subscribe_to_event_with_id` | 其余 10 个 |
 pub const FUNCTIONS: &[Func] = &[
     Func { name: "GraphwarBackend::setup_level", arm64: 0x406b4c, arm64_size: 88, x86: None, link: Link::NoAnchor },
-    Func { name: "GraphwarBackend::stop_client", arm64: 0x406ba4, arm64_size: 104, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarBackend::stop_client", arm64: 0x406ba4, arm64_size: 104, x86: Some(0x5147f0), link: Link::Observed },
     Func { name: "GraphwarBackend::stop_server", arm64: 0x406c0c, arm64_size: 88, x86: None, link: Link::NoAnchor },
     Func { name: "GraphwarBackend::start_server", arm64: 0x406c64, arm64_size: 216, x86: None, link: Link::NoAnchor },
     // button_pressed 的唯一 Location 落在 graphwar_game_client.rs:186（内联），故本文件里无锚。
-    Func { name: "GraphwarBackend::button_pressed", arm64: 0x406d3c, arm64_size: 324, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarBackend::button_pressed", arm64: 0x406d3c, arm64_size: 324, x86: Some(0x514a10), link: Link::Observed },
     Func { name: "GraphwarBackend::subscribe_to_event", arm64: 0x406e80, arm64_size: 488, x86: Some(0x514b40), link: Link::Unique },
     Func { name: "GraphwarBackend::stop_lan_broadcaster", arm64: 0x407068, arm64_size: 172, x86: None, link: Link::NoAnchor },
     Func { name: "GraphwarBackend::resubscribe_to_events", arm64: 0x407114, arm64_size: 268, x86: Some(0x514d80), link: Link::Unique },
@@ -83,11 +85,11 @@ pub const FUNCTIONS: &[Func] = &[
     Func { name: "GraphwarBackend::start_client_to_replay", arm64: 0x4072b0, arm64_size: 428, x86: Some(0x514f20), link: Link::Unique },
     Func { name: "GraphwarBackend::get_next_clip_checkpoint", arm64: 0x40745c, arm64_size: 156, x86: None, link: Link::NoAnchor },
     Func { name: "GraphwarBackend::stop_server_broker_handler", arm64: 0x4074f8, arm64_size: 136, x86: None, link: Link::NoAnchor },
-    Func { name: "GraphwarBackend::subscribe_to_event_with_id", arm64: 0x407580, arm64_size: 264, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarBackend::subscribe_to_event_with_id", arm64: 0x407580, arm64_size: 264, x86: Some(0x515320), link: Link::Observed },
     Func { name: "GraphwarBackend::start_server_broker_handler", arm64: 0x4077bc, arm64_size: 140, x86: None, link: Link::NoAnchor },
-    Func { name: "GraphwarBackend::start_client_to_local_server", arm64: 0x407848, arm64_size: 852, x86: None, link: Link::NoAnchor },
-    Func { name: "GraphwarBackend::start_client_to_remote_server", arm64: 0x407b9c, arm64_size: 364, x86: None, link: Link::NoAnchor },
-    Func { name: "GraphwarBackend::new", arm64: 0x407d08, arm64_size: 488, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarBackend::start_client_to_local_server", arm64: 0x407848, arm64_size: 852, x86: Some(0x515590), link: Link::Observed },
+    Func { name: "GraphwarBackend::start_client_to_remote_server", arm64: 0x407b9c, arm64_size: 364, x86: Some(0x5159a0), link: Link::Observed },
+    Func { name: "GraphwarBackend::new", arm64: 0x407d08, arm64_size: 488, x86: Some(0x515b30), link: Link::Observed },
     Func { name: "GraphwarBackend::process", arm64: 0x407ef0, arm64_size: 1392, x86: Some(0x515dc0), link: Link::Unique },
 ];
 
@@ -398,9 +400,8 @@ impl HostChannel {
 //     `subscribe_to_event_with_id` 在 v2 是"未知"（arm64/win 侧有名字但**没有 Location 锚**），
 //     x86 侧是 `fixtures/hybrid_names.tsv` 的高置信同源预测（`0x515320`，score 0.7115 / margin 0.2116）
 //     ⇒ 档位只能到 **推断**，本文件里明确标注。
-//   * 这三条都**直接操作 gdext 对象图**（`GraphwarGameClient` / `GraphwarEventHandler` / 模块容器），
-//     本仓库 headless 侧没有那套对象图 ⇒ 落码到"可测的装配顺序 + 全部立即数/偏移"，
-//     并把**缺什么**写在每条下面（AGENTS.md §0.3：不许把推断写成结论）。
+//   * 登记、重订阅、客户端替换和闭包转发均可脱离 Godot 运行，
+//     对应 tools/backend_subscription_oracle.py 的原版路径。
 //
 // ## 三个 x86 vaddr 与 FDE
 //
@@ -429,39 +430,36 @@ impl HostChannel {
 // ```
 // arm64 同一段用 `cmge v0.8b` + `and #0x8080…` + `rbit/clz` 扫控制字节
 // （`0x407164`..`0x4071a4`），语义相同 ⇒ **迭代的是 hashbrown 表，不是 Vec**。
-//
-// ⚠️ **值的确切类型未定**（只读到 (ptr,len) 一对）。我方建模为 `u32 → String`（事件名），
-// 因为 `subscribe_to_event_with_id` 的实参形状是 `(name_ptr, name_len, id)`。
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
-/// 回放客户端槽（原版 `GraphwarBackend +0x1e0` 的 `Option<GraphwarGameClient>`，**内联**，不是堆对象）。
-///
-/// 我方只留"已装 / 没装"和"注册进来的按 id 订阅"两件事 —— 真正的 gdext 对象图不在本 crate。
-#[derive(Debug, Default, Clone)]
-pub struct ReplayClientSlot {
-    /// `GraphwarEventHandler` 在内联客户端的 **`+0x08`**（arm64 `0x4075e0 add x0,x23,#8`、
-    /// `inject_events` 里的 `0x3d8f14 add x0,x21,#8`）—— 这里只记"已经注册过的按 id 订阅"。
-    pub registered: Vec<(u32, String)>,
-}
+use crate::graphwar_event_queue::QueuedEvent;
+use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
+use crate::graphwar_player_config::GraphwarPlayerConfig;
 
-/// `GraphwarBackend` 里与回放会话有关的那部分状态。
-///
-/// 字段偏移全部有地址（逐条见各字段注释）；**没有**证据的字段一律不放。
+/// 〔观测〕0x514bf2..0x514c23、0x514e18..0x514e52 和 0x5154bb..0x5154c9。
+/// 48 字节桶，键 +0、拥有的名字 +8、回调的环境指针和虚表 +32/+40。
+type Subscription = (String, Box<dyn FnMut(&QueuedEvent)>);
+type Subscriptions = Rc<RefCell<HashMap<u32, Subscription>>>;
+
+/// 本体只对齐开头的播放器槽。订阅表、配置、客户端的相对次序见下，
+/// 服务端与广播器仍含宿主侧状态，未据此推定后续字段的绝对偏移。
 #[repr(C)]
-#[derive(Debug, Default, Clone)]
 pub struct GraphwarBackend {
     /// `+0x00..0x60`。0x514fe8、0x515041、0x515de3 比较首字与 2。
     /// 〔推断〕外层 Option 复用播放器游标的空余判别值。此槽之后的字段尚未对齐。
     pub replay: Option<crate::graphwar_replay_player::GraphwarReplayPlayer>,
     /// +0xe0。0x3a5570 覆盖 String，0x514a96 在 fire 时复制当时的原文。
     pub function_text: String,
-    /// `+0x1d0`：交给 `GraphwarGameClient::new` 的共享句柄强引用计数
-    /// （`start_client_to_replay` 的 `0x514f4f inc qword [rdi+0x1d0]`）。
-    pub shared_refs: usize,
-    /// `+0x1d8`：按 id 的订阅登记表（原版 `Rc<RefCell<HashMap<u32, …>>>`；我方用 BTreeMap
-    /// 只为了确定性，迭代顺序在原版里是哈希序 —— 这一差异不影响语义）。
-    pub subscriptions: std::collections::BTreeMap<u32, String>,
-    /// `+0x1e0`：`Option<GraphwarGameClient>`（内联）。
-    pub client: Option<ReplayClientSlot>,
+    /// +0xf8。0x515b6b 初始化，0x51574b 在本地连接后重写。
+    pub room_name: String,
+    /// +0x1d0。新客户端把它传给槽 3，换局时释放上一份强引用。
+    pub player_config: Rc<RefCell<GraphwarPlayerConfig>>,
+    /// +0x1d8。每个活跃转发器都持有表的强引用。
+    subscriptions: Subscriptions,
+    /// +0x1e0。内联 72 字节，事件处理器 +8、模块表 +64。
+    pub client: Option<GraphwarGameClient>,
     /// `+0x60`：内联 `GraphwarGameServer` 槽（0x80 字节；判别字 4 = 空，见 [`BackendField::STATE`]）。
     ///
     /// T103 落码 `setup_level` / `start_server` / `stop_server` 时装它；
@@ -474,7 +472,7 @@ pub struct GraphwarBackend {
     /// `+0x228`：**内联 `GraphwarServerBrokerHandler`**（0x38 字节；空 = 首字 0，见 [`BrokerSlot`]）。
     pub broker: Option<BrokerSlot>,
     /// 实时非阻塞 UDP 局域网广播器/监听者实例（对应 `GraphwarBackend` 局域网广播槽；
-    /// 以 `Arc<Mutex<...>>` 包装以保持 `GraphwarBackend: Clone`，并供 `GraphwarLanVBox` 直接读表）。
+    /// 以 `Arc<Mutex<...>>` 包装供 `GraphwarLanVBox` 直接读表）。
     live_lan_broadcaster:
         Option<std::sync::Arc<std::sync::Mutex<crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>>>,
     /// 实时非阻塞 TCP Global Broker 处理器实例（对应 `GraphwarBackend` 全局 Broker 槽）。
@@ -708,6 +706,77 @@ pub enum StartServerStep {
 }
 
 impl GraphwarBackend {
+    /// `0x514a10` 的纯逻辑等价：`(name) -> 动作`。
+    ///
+    /// 判据全部是**指令立即数**（见 graphwar_game_client 模块文档 §2）：
+    ///
+    /// * `name == "start_game"`（len 10）→ [`CommandAction::Queue`]`(Event::GameStartRequest)`；
+    ///   二进制里写进去的 tag 是 `0x800000000000001f`，低位 `0x1f` = 31 =
+    ///   `GameStartRequest`（`docs/07` §7.2 第 31 行）。
+    /// * `name == "fire"`（len 4）→ [`CommandAction::FireRequest`]。
+    /// * 其它一律 [`CommandAction::Ignored`]。
+    ///
+    /// ⚠️ 二进制是**先比长度再比字节**，本函数用 `&str` 比较得到同一张真值表；
+    /// 测试同时钉住长度与字节两个层面。
+    pub fn button_pressed(name: &str) -> CommandAction {
+        use crate::events::Event;
+        use crate::graphwar_game_client::{CMD_FIRE, CMD_START_GAME};
+        match name.len() {
+            10 if name == CMD_START_GAME => CommandAction::Queue(Event::GameStartRequest),
+            4 if name == CMD_FIRE => CommandAction::FireRequest,
+            _ => CommandAction::Ignored,
+        }
+    }
+}
+
+
+impl std::fmt::Debug for GraphwarBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GraphwarBackend")
+            .field("has_client", &self.client.is_some())
+            .field("has_replay", &self.replay.is_some())
+            .field("client_addr", &self.client_addr)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for GraphwarBackend {
+    fn default() -> Self {
+        Self::with_config(Rc::default())
+    }
+}
+
+impl GraphwarBackend {
+    /// Linux 0x515b30，Android 0x407d08。原版收下已有的配置强引用。
+    pub fn with_config(player_config: Rc<RefCell<GraphwarPlayerConfig>>) -> Self {
+        Self {
+            replay: None,
+            function_text: String::new(),
+            room_name: DEFAULT_ROOM_NAME.to_owned(),
+            player_config,
+            subscriptions: Rc::default(),
+            client: None,
+            server: None,
+            client_addr: None,
+            lan_broadcaster: None,
+            broker: None,
+            live_lan_broadcaster: None,
+            live_broker_handler: None,
+        }
+    }
+
+    /// 仅供观察。表的实际迭代顺序由 RandomState 决定。
+    pub fn subscription_names(&self) -> Vec<(u32, String)> {
+        let mut names = self
+            .subscriptions
+            .borrow()
+            .iter()
+            .map(|(&id, (name, _))| (id, name.clone()))
+            .collect::<Vec<_>>();
+        names.sort_unstable_by_key(|v| v.0);
+        names
+    }
+
     /// 空后端。
     pub fn new() -> Self {
         Self::default()
@@ -739,23 +808,17 @@ impl GraphwarBackend {
     ///
     /// ⇒ 语义：**给这条事件分配 id（全局计数器自增）→ 登记进 `+0x1d8` 的表 → 转给
     /// [`Self::subscribe_to_event_with_id`] 去真正订到 handler 上**。
-    /// 三个不显然的点（本轮新证据）：
-    /// 1. **id 不是线上 tag**：它由 `0x8b4378` 的全局原子计数器**分配**（`fetch_add`），
-    ///    与 `Event::wire_tag()` 无关 —— T95 把 `+0x1d8` 的键当"事件 id"是对的，但它是**分配来的**；
-    /// 2. **表项是 4 个字**（`x2/x3/x4` 三个实参 + name）：`0x406f2c`–`0x406f38` 连续存
-    ///    `(name_len, name_ptr, x25=arg3, x24=arg4)` ⇒ 值与"只有名字"不同，本轮**没有**读出
-    ///    arg3/arg4 的类型（落在 vtable 里的可能性最大：`0x406f90` 那次 `blr x8` 是 drop 旧值）；
-    /// 3. 借用冲突走的是 `panic_already_borrowed`（`0x406ffc` + Location `0x8526f8`）⇒ 整段在
-    ///    一个 `borrow_mut` 里，**不是**逐条 `RefCell` 操作。
     ///
-    /// 〔观测〕`+0x1d8` 的值类型仍只保存名字。Android `0x8b4378` 初值为 1，
-    /// 与其他订阅、实体和连接共享，见 `graphwar_id_maker`。
-    pub fn subscribe_to_event(&mut self, name: &str) -> bool {
-        // 0x406ebc..0x406ec4：全局原子计数器，返回旧值 = 本次订阅 id
+    /// 在没有客户端时，登记仍然成功。返回值只供调用方检查是否立即装入转发器。
+    pub fn subscribe_to_event(
+        &mut self,
+        name: &str,
+        callback: impl FnMut(&QueuedEvent) + 'static,
+    ) -> bool {
         let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-        // 0x406f48：登记进 +0x1d8 的表（键 = id）
-        self.subscriptions.insert(id, name.to_string());
-        // 0x406fd0：转给 subscribe_to_event_with_id（返回值原样透出）
+        self.subscriptions
+            .borrow_mut()
+            .insert(id, (name.to_owned(), Box::new(callback)));
         self.subscribe_to_event_with_id(name, id)
     }
 
@@ -799,6 +862,7 @@ impl GraphwarBackend {
         steps
     }
 
+    /// Linux 0x5147f0..0x514838，先断开、释放客户端，再释放播放器。
     /// `stop_client` —— **原版 arm64 `0x406ba4` / 104 字节**（x86 侧**无 Location 锚**，527 外）。
     ///
     /// 逐指令（arm64 `0x406ba4..0x406c0c`）：
@@ -824,7 +888,8 @@ impl GraphwarBackend {
     pub fn stop_client(&mut self) -> Vec<StopClientStep> {
         let mut steps = Vec::new();
         // 0x406bb8：客户端为空就跳过整段
-        if self.client.is_some() {
+        if let Some(client) = &self.client {
+            client.disconnect();
             steps.push(StopClientStep::DisconnectClient); // 0x406bc0
             steps.push(StopClientStep::DropClient); // 0x406bc8
             self.client = None; // 0x406bd0
@@ -1461,20 +1526,14 @@ impl GraphwarBackend {
     /// 返回重订阅条数。客户端槽为空（`+0x1e0 == None`）时**每次调用都走"客户端为 None"的早退分支**
     /// （`0x514e2e mov rsi,[rbx+0x1e0]` + `0x514e38 cmovne`：为 0 就传 null）。
     pub fn resubscribe_to_events(&mut self) -> usize {
-        // 原版先 borrow() 整张表再逐条调；我方按 BTreeMap 的键序（原版是哈希序）。
-        let entries: Vec<(u32, String)> = self
-            .subscriptions
-            .iter()
-            .map(|(&id, name)| (id, name.clone()))
-            .collect();
-        let mut n = 0;
-        for (id, name) in entries {
-            // 0x514e52 call 0x515320：实参 (self, Option<&mut client>, name, id)
-            if self.subscribe_to_event_with_id(name.as_str(), id) {
-                n += 1;
+        let subscriptions = Rc::clone(&self.subscriptions);
+        let mut installed = 0;
+        for (&id, (name, _)) in subscriptions.borrow().iter() {
+            if self.subscribe_to_event_with_id(name, id) {
+                installed += 1;
             }
         }
-        n
+        installed
     }
 
     /// `subscribe_to_event_with_id`（x86 **`0x515320`** / FDE `0xc9`；arm64 `0x407580`）。
@@ -1493,24 +1552,29 @@ impl GraphwarBackend {
     /// **闭包本体（本轮新证据，解掉 T82 的 2 条 `unknown`）**：`0x961fa8` 这张 vtable 是
     /// `dyn FnMut(&GraphwarEvent)` 的布局 —— `+0x00` drop_in_place = `0x520ce0`、
     /// `+0x08` size = `0x10`（= 上面的 16 字节捕获体）、`+0x10` align = `8`、
-    /// **`+0x18` = call_mut = `0x520100`**、**`+0x20` = call_once = `0x5153f0`**。
-    /// ⇒ `fixtures/function_coverage.tsv` 里两条 `F3 parent-missing`（`0x5153f0` / `0x520100`）
-    /// 是**同一份源码闭包的 `call_once` / `call_mut` 两个编译器 shim**，不是两个源码函数。
+    /// `+0x18` 为消费环境的 `0x520100`，`+0x20` 为复用环境的 `0x5153f0`。
+    /// 在事件泵中反复执行的是后者。两者对应同一个闭包。
     /// 闭包体（arm64 `0x407688` 有真名）：`self.<表>.borrow_mut().get_mut(&id)` 命中就
     /// `handler(event)`（arm64 `0x407760 ldp x0,x8,[x15,#-0x10]` + `0x407764 ldr x8,[x8,#0x20]`
     /// + `0x40776c blr x8`：**经 vtable +0x20 = call_mut 再派发一层**）。
     ///
-    /// ⚠️ 档位：**推断**（函数名只有 hyb 预测；`+0x1d8` 容器值类型未定）。注册动作本身是**观测**。
+    /// 〔观测〕捕获体中只有 Rc 和 id。即使 id 被覆盖，旧转发器仍按此刻的值派发。
     pub fn subscribe_to_event_with_id(&mut self, name: &str, id: u32) -> bool {
-        // 0x515334：客户端为 None ⇒ 立刻返回（连捕获体都不分配）。
+        let subscriptions = Rc::clone(&self.subscriptions);
         let Some(client) = self.client.as_mut() else {
             return false;
         };
-        // 0x515355..0x51536d：捕获 (登记表, id)；我方建模成"记一条 (id, name) 到客户端侧"，
-        // 因为闭包体做的事就是"按 id 查表再派发"。
-        client.registered.push((id, name.to_string()));
-        // 0x515393：tail-call GraphwarEventHandler::subscribe_to_event（0x3d38f0）—— 那一条
-        // 已在 `src/graphwar_event_handler.rs` 落过码（本模块不重复实现）。
+        // 0x3d469a..0x3d46ad 对未知名字触发 explicit panic。
+        if !client
+            .event_handler
+            .subscribe_to_payload(name, move |event| {
+                if let Some((_, callback)) = subscriptions.borrow_mut().get_mut(&id) {
+                    callback(event);
+                }
+            })
+        {
+            panic!();
+        }
         true
     }
 
@@ -1521,24 +1585,24 @@ impl GraphwarBackend {
     /// * `0x515041` 同一条比较是**第二次**读，`== 2` 走 panic 分支（`0x515066` 用
     ///   `src/graphwar_backend.rs` 的 Location 报错，`0x1b02f9`）⇒ 装完播放器后判别字**不允许**是 2。
     ///
-    /// 实际客户端由调用方先构造并作为 target 传入。后端拥有播放器和两张检查点表。
+    /// 安装并重订阅之后才附加宿主，首段注入使用的也是内联客户端。
     /// 0x514f20 的原版执行见 tools/replay_player_oracle.py。
-    pub fn start_client_to_replay<T: crate::graphwar_replay_player::ReplayInjectTarget>(
-        &mut self,
+    pub fn start_client_to_replay<'a, T: crate::graphwar_replay_player::ReplayInjectTarget>(
+        &'a mut self,
         events: Vec<crate::graphwar_game_recorder::EventInfo>,
-        target: &mut T,
+        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
     ) -> Vec<ReplayStartStep> {
         let mut steps = Vec::with_capacity(7);
 
-        // ① 0x514f4f inc qword [rdi+0x1d0] + 0x514f6f call 0x517690（GraphwarGameClient::new）
-        self.shared_refs += 1;
+        // 0x514f4f, 0x514f6f
+        let client = GraphwarGameClient::new(None, Some(self.player_config.clone()), || None);
         self.client_addr = Some(REPLAY_CLIENT_ADDR);
         steps.push(ReplayStartStep::NewClient);
 
         // 0x514f9a。0x514fa6..0x514fe4 先替换旧客户端，再检查旧播放器。
         let replay = crate::graphwar_replay_player::GraphwarReplayPlayer::new(events);
         steps.push(ReplayStartStep::NewReplayPlayer);
-        self.client = Some(ReplayClientSlot::default());
+        self.client = Some(client);
         steps.push(ReplayStartStep::InstallClient);
         if self.replay.is_some() {
             steps.push(ReplayStartStep::DropOldPlayer);
@@ -1551,7 +1615,11 @@ impl GraphwarBackend {
         steps.push(ReplayStartStep::Resubscribe);
 
         // 0x515052。首项为 0 时直接跳到下一项。
-        self.replay.as_mut().unwrap().go_to_next_checkpoint(target);
+        let mut target = attach(self.client.as_mut().unwrap());
+        self.replay
+            .as_mut()
+            .unwrap()
+            .go_to_next_checkpoint(&mut target);
         steps.push(ReplayStartStep::GoToNextCheckpoint);
         steps
     }
@@ -1561,7 +1629,7 @@ impl GraphwarBackend {
     /// 逐指令执行顺序（证据档：**逐位/观测**）：
     /// 1. 门控检查客户端槽（偏移 480，`self.client.is_some()`）：
     ///    - 若回放播放器槽非空（`replay.is_some()`），先调用 `host.process_replay_player(player)`；
-    ///    - 随后调用 `host.process_game_client()`；
+    ///    - 随后把同一客户端传给 `host.process_game_client`；
     /// 2. 若 `lan_broadcaster.is_some()`：
     ///    - 当 `server.is_some() && client.is_some()` 且 GSM 当前处于 `Setup` 状态且服务端端口已就绪时，
     ///      先调用 `host.set_lan_room_info(port)` 刷新局域网广播房间信息；
@@ -1578,12 +1646,12 @@ impl GraphwarBackend {
         now: std::time::Instant,
     ) -> Vec<ProcessStep> {
         let mut steps = Vec::new();
-        if self.client.is_some() {
+        if let Some(client) = &mut self.client {
             if let Some(player) = &mut self.replay {
-                host.process_replay_player(player);
+                host.process_replay_player(player, client);
                 steps.push(ProcessStep::ReplayPlayer);
             }
-            host.process_game_client();
+            host.process_game_client(client);
             steps.push(ProcessStep::GameClient);
         }
         if self.lan_broadcaster.is_some() {
@@ -1630,11 +1698,31 @@ impl GraphwarBackend {
     /// 宿主侧有状态入口：对应原版 `start_client_to_local_server`（观测）。
     ///
     /// 双前置守卫：必须先启动本机服务端（`self.server.is_some()`）且拿到有效端口 `Some(port)`。
-    /// 随后构造 IPv6 环回地址 `[::1]:port`、装入客户端槽（旧客户端先替换）、清回放槽判别字为
-    /// `PLAYER_SLOT_EMPTY`、重订阅全部已登记事件并下发默认房名 `"Graphwar Game"` 的命名请求。
-    pub fn connect_local_server(
+    /// 成功时装入客户端，重订阅后请求默认房名。两个网络入口都不改播放器槽。
+    /// 根节点正常切换会话时先调用 stop_client，见 tools/backend_subscription_oracle.py。
+    pub fn connect_local_server(&mut self, server_port: Option<u16>) -> Vec<LocalClientStartStep> {
+        self.start_client_to_local_server(server_port, Self::offline_client)
+    }
+
+    /// 离线装配探针跳过套接字 I/O，使用与实际客户端相同的模块和订阅。
+    fn offline_client(
+        addr: std::net::SocketAddr,
+        config: Rc<RefCell<GraphwarPlayerConfig>>,
+    ) -> GraphwarGameClient {
+        let mut client = GraphwarGameClient::new(Some(addr), Some(config), || None);
+        client.add_game_recorder(crate::_scaffold::replay_store::GameFiles);
+        client
+    }
+
+    /// 〔观测〕0x515590。0x51560b 构造，0x51564c/58 建立并安装录制器，
+    /// 0x515666 连接。0x5156be 替换旧客户端，0x5156eb 重订，0x5157d3 构造 22。
+    pub(crate) fn start_client_to_local_server(
         &mut self,
         server_port: Option<u16>,
+        connect: impl FnOnce(
+            std::net::SocketAddr,
+            Rc<RefCell<GraphwarPlayerConfig>>,
+        ) -> GraphwarGameClient,
     ) -> Vec<LocalClientStartStep> {
         let mut steps = Vec::new();
         if self.server.is_none() {
@@ -1644,7 +1732,10 @@ impl GraphwarBackend {
             return steps;
         };
 
-        self.shared_refs += 1;
+        let client = connect(
+            (std::net::Ipv6Addr::LOCALHOST, port).into(),
+            self.player_config.clone(),
+        );
         self.client_addr = Some((LOCAL_SERVER_IP, port));
         steps.push(LocalClientStartStep::NewClient);
         steps.push(LocalClientStartStep::AttachRecorder);
@@ -1653,12 +1744,20 @@ impl GraphwarBackend {
         if self.client.is_some() {
             steps.push(LocalClientStartStep::DropOldClient);
         }
-        self.client = Some(ReplayClientSlot::default());
-        self.replay = None;
+        self.client = Some(client);
         steps.push(LocalClientStartStep::InstallClient);
 
         self.resubscribe_to_events();
         steps.push(LocalClientStartStep::Resubscribe);
+        self.room_name = DEFAULT_ROOM_NAME.to_owned();
+        self.client
+            .as_ref()
+            .unwrap()
+            .event_queue
+            .borrow_mut()
+            .add_payload_event(QueuedEvent::GameNameRequest {
+                game_name: self.room_name.clone(),
+            });
         steps.push(LocalClientStartStep::QueueGameNameRequest);
         steps
     }
@@ -1666,17 +1765,30 @@ impl GraphwarBackend {
     /// 宿主侧有状态入口：对应原版 `start_client_to_remote_server(&SocketAddr)`（观测）。
     ///
     /// 使用调用方已解析好的 `SocketAddr`（不执行 DNS 解析）创建客户端、连接、替换旧客户端槽、
-    /// 清空回放槽并重订阅全部已登记事件。
+    /// 然后重订阅全部已登记事件。
     pub fn connect_remote_server(
         &mut self,
         addr: &std::net::SocketAddr,
+    ) -> Vec<RemoteClientStartStep> {
+        self.start_client_to_remote_server(addr, Self::offline_client)
+    }
+
+    /// 〔观测〕0x5159a0。0x515a03/0f 建立并安装录制器，0x515a1d 连接，
+    /// 0x515a73 替换客户端，0x515aa5 重订。远端路径不发命名请求。
+    pub(crate) fn start_client_to_remote_server(
+        &mut self,
+        addr: &std::net::SocketAddr,
+        connect: impl FnOnce(
+            std::net::SocketAddr,
+            Rc<RefCell<GraphwarPlayerConfig>>,
+        ) -> GraphwarGameClient,
     ) -> Vec<RemoteClientStartStep> {
         let mut steps = Vec::new();
         let ip_bytes = match addr.ip() {
             std::net::IpAddr::V6(v6) => v6.octets(),
             std::net::IpAddr::V4(v4) => v4.to_ipv6_mapped().octets(),
         };
-        self.shared_refs += 1;
+        let client = connect(*addr, self.player_config.clone());
         self.client_addr = Some((ip_bytes, addr.port()));
         steps.push(RemoteClientStartStep::NewClient);
         steps.push(RemoteClientStartStep::AttachRecorder);
@@ -1685,8 +1797,7 @@ impl GraphwarBackend {
         if self.client.is_some() {
             steps.push(RemoteClientStartStep::DropOldClient);
         }
-        self.client = Some(ReplayClientSlot::default());
-        self.replay = None;
+        self.client = Some(client);
         steps.push(RemoteClientStartStep::InstallClient);
 
         self.resubscribe_to_events();
@@ -1719,7 +1830,6 @@ impl GraphwarBackend {
         if self.client.is_none() {
             return BackendButtonAction::Ignored;
         }
-        use crate::graphwar_game_client::CommandAction;
         match Self::button_pressed(button_name) {
             CommandAction::Queue(_) => BackendButtonAction::GameStartRequest,
             CommandAction::FireRequest => BackendButtonAction::FireFunction(function_text.to_owned()),
@@ -1742,8 +1852,12 @@ impl GraphwarBackend {
 pub trait BackendProcessHost {
     fn gsm_game_state(&self) -> crate::turnstate::GameState;
     fn server_port(&self) -> Option<u16>;
-    fn process_replay_player(&mut self, _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer);
-    fn process_game_client(&mut self);
+    fn process_replay_player(
+        &mut self,
+        _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
+        _client: &mut GraphwarGameClient,
+    );
+    fn process_game_client(&mut self, _client: &mut GraphwarGameClient);
     fn set_lan_room_info(&mut self, port: u16);
     fn process_lan_broadcaster(&mut self);
     fn process_broker(&mut self);
@@ -1780,8 +1894,13 @@ impl BackendProcessHost for LiveNetworkBackendHost {
         self.server_port
     }
 
-    fn process_replay_player(&mut self, _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer) {}
-    fn process_game_client(&mut self) {}
+    fn process_replay_player(
+        &mut self,
+        _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
+        _client: &mut GraphwarGameClient,
+    ) {
+    }
+    fn process_game_client(&mut self, _client: &mut GraphwarGameClient) {}
     fn set_lan_room_info(&mut self, _port: u16) {}
     fn process_lan_broadcaster(&mut self) {}
     fn process_broker(&mut self) {}
@@ -1820,11 +1939,15 @@ impl BackendProcessHost for RecordingBackendHost {
         self.server_port
     }
 
-    fn process_replay_player(&mut self, _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer) {
+    fn process_replay_player(
+        &mut self,
+        _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
+        _client: &mut GraphwarGameClient,
+    ) {
         self.calls.push(ProcessStep::ReplayPlayer);
     }
 
-    fn process_game_client(&mut self) {
+    fn process_game_client(&mut self, _client: &mut GraphwarGameClient) {
         self.calls.push(ProcessStep::GameClient);
     }
 
@@ -1895,7 +2018,7 @@ mod lifecycle_tests {
     fn setup_level_requires_server_then_client() {
         // ① 没有 server：即使 client 在也直接返回（0x406b54 b.eq）
         let mut b = GraphwarBackend::new();
-        b.client = Some(ReplayClientSlot::default());
+        b.client = Some(GraphwarGameClient::new(None, None, || None));
         assert!(b.setup_level(1, 2).is_empty(), "server 槽空 ⇒ 不建栈帧就 ret");
 
         // ② 有 server、没有 client：也返回（0x406b5c cbz）
@@ -1904,7 +2027,7 @@ mod lifecycle_tests {
         assert!(b.setup_level(1, 2).is_empty(), "client 槽空 ⇒ ret");
 
         // ③ 两个都在：先 wait_for_players（0x406b80），再尾调用 server.setup_level（0x406b9c）
-        b.client = Some(ReplayClientSlot::default());
+        b.client = Some(GraphwarGameClient::new(None, None, || None));
         assert_eq!(
             b.setup_level(1, 2),
             vec![SetupLevelStep::WaitForPlayers, SetupLevelStep::ServerSetupLevel],
@@ -1917,7 +2040,7 @@ mod lifecycle_tests {
     fn stop_client_disconnects_then_clears_both_slots() {
         // ① 两个槽都满：disconnect → drop client → drop player → 判别字=2
         let mut b = GraphwarBackend::new();
-        b.client = Some(ReplayClientSlot::default());
+        b.client = Some(GraphwarGameClient::new(None, None, || None));
         b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::default());
         assert_eq!(
             b.stop_client(),
@@ -1988,62 +2111,61 @@ mod lifecycle_tests {
         assert_eq!(b.server.unwrap().arg0, 35246, "新对象覆盖旧槽");
     }
 
-    /// `subscribe_to_event`（arm64 0x406e80 / x86 0x514b40）：**全局计数器分配 id → 登记 → 转给
-    /// `subscribe_to_event_with_id`**。期望值全部来自指令（`0x406ebc`–`0x406ec4` 的 fetch_add、
-    /// `0x406f48` 的 insert、`0x406fd0` 的调用点）。
     #[test]
-    fn subscribe_to_event_allocates_an_id_then_delegates() {
+    fn subscription_layout_and_ownership() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<(u32, Subscription)>(), 48);
+        assert_eq!(size_of::<(Subscriptions, u32)>(), 16);
+        assert_eq!(size_of::<Option<GraphwarGameClient>>(), 72);
+        assert_eq!(
+            offset_of!(GraphwarBackend, client),
+            offset_of!(GraphwarBackend, player_config) + 16
+        );
         let mut b = GraphwarBackend::new();
-        // 没有客户端 ⇒ 被调者 subscribe_to_event_with_id 早退返回 false（0x515334 / 0x4075xx 的判据）
-        assert!(!b.subscribe_to_event("tick_event"), "client 槽空 ⇒ 返回 false");
-        // 但**登记已经发生**（insert 在调用之前：0x406f48 < 0x406fd0）
-        assert_eq!(b.subscriptions.len(), 1, "表项在转调之前就插进去了");
-
-        // 有客户端 ⇒ true，且客户端的按 id 注册表收到 (id, name)
-        b.client = Some(ReplayClientSlot::default());
-        assert!(b.subscribe_to_event("pos_info_event"));
-        let reg = &b.client.as_ref().unwrap().registered;
-        assert_eq!(reg.len(), 1);
-        assert_eq!(reg[0].1, "pos_info_event");
-        assert!(b.subscribe_to_event("name_info_event"), "被调者那一步成功 ⇒ 返回 true");
-        assert_eq!(b.subscriptions.len(), 3);
+        assert!(!b.subscribe_to_event("tick_event", |_| {}));
+        assert_eq!(Rc::strong_count(&b.subscriptions), 1);
+        b.client = Some(GraphwarGameClient::new(
+            None,
+            Some(b.player_config.clone()),
+            || None,
+        ));
+        assert_eq!(b.resubscribe_to_events(), 1);
+        assert!(b.subscribe_to_event("tick_event", |_| {}));
+        assert_eq!(Rc::strong_count(&b.subscriptions), 3);
+        assert_eq!(b.resubscribe_to_events(), 2);
+        assert_eq!(Rc::strong_count(&b.subscriptions), 5);
+        b.stop_client();
+        assert_eq!(Rc::strong_count(&b.subscriptions), 1);
+        assert_eq!(Rc::strong_count(&b.player_config), 1);
+        assert_eq!(b.subscriptions.borrow().len(), 2);
+        assert_eq!(b.resubscribe_to_events(), 0);
+        assert!(!b.subscribe_to_event_with_id("tick_event", 999));
     }
 
-    /// 计数器语义 = **单调 +1、不重复**（`0x406ec0 add w9,w22,#1`）。
-    /// 用 200 次连续调用钉住，而不是断言绝对 id —— 测试并行会推进同一个全局计数器。
     #[test]
-    fn subscription_ids_are_strictly_increasing_and_unique() {
+    fn proxy_holds_mutable_borrow_through_user_callback() {
         let mut b = GraphwarBackend::new();
-        b.client = Some(ReplayClientSlot::default());
-        for i in 0..200u32 {
-            let name = format!("ev{}", i);
-            assert!(b.subscribe_to_event(&name), "{}", name);
-        }
-        let ids: Vec<u32> = b.client.as_ref().unwrap().registered.iter().map(|(i, _)| *i).collect();
-        assert_eq!(ids.len(), 200);
-        for w in ids.windows(2) {
-            assert!(w[1] > w[0], "id 必须严格递增：{:?} → {:?}", w[0], w[1]);
-        }
-        // 登记表（+0x1d8）与客户端按 id 注册（+0x08）用的是**同一个** id
-        for (id, name) in b.client.as_ref().unwrap().registered.iter() {
-            assert_eq!(b.subscriptions.get(id), Some(name), "两处 id 必须一致");
-        }
+        let weak = Rc::downgrade(&b.subscriptions);
+        let hits = Rc::new(std::cell::Cell::new(0));
+        let results = hits.clone();
+        b.subscribe_to_event("tick_event", move |_| {
+            assert!(weak.upgrade().unwrap().try_borrow().is_err());
+            results.set(results.get() + 1);
+        });
+        b.start_client_to_replay(vec![], |_| crate::graphwar_replay_player::NoInjectTarget);
+        let client = b.client.as_mut().unwrap();
+        client.tick();
+        client.event_handler.process_events();
+        assert_eq!(hits.get(), 1);
+        assert!(b.subscriptions.try_borrow_mut().is_ok());
     }
 
-    /// 四条函数都不碰 `+0x1d8` 订阅表与 `+0x1d0` 共享计数（反汇编里 0 条相关指令）——
-    /// 反面对照：`resubscribe_to_events` 会碰，说明"不动"是我方实现的可测差异面。
     #[test]
-    fn lifecycle_functions_do_not_touch_subscription_state() {
+    #[should_panic(expected = "explicit panic")]
+    fn unknown_name_panics_only_when_attaching_a_client() {
         let mut b = GraphwarBackend::new();
-        b.subscriptions.insert(30, "game_state_info_event".into());
-        b.client = Some(ReplayClientSlot::default());
-        b.replay = Some(Default::default());
-        let _ = b.setup_level(0, 0);
-        let _ = b.stop_client();
-        let _ = b.stop_server();
-        let _ = b.start_server(1, 2);
-        assert_eq!(b.subscriptions.len(), 1, "四条函数体内没有访问 +0x1d8 的指令");
-        assert_eq!(b.shared_refs, 0, "也没有 inc/dec [self+0x1d0]");
+        assert!(!b.subscribe_to_event("unknown_event", |_| {}));
+        b.start_client_to_replay(vec![], |_| crate::graphwar_replay_player::NoInjectTarget);
     }
 }
 
@@ -2052,38 +2174,11 @@ mod replay_session_tests {
     use super::*;
 
     #[test]
-    fn resubscribe_walks_every_registered_id() {
-        let mut b = GraphwarBackend::new();
-        b.subscriptions.insert(30, "game_state_info_event".into());
-        b.subscriptions.insert(44, "effect_info_event".into());
-        // 没有客户端 ⇒ 每次都走"客户端为 None"的早退分支（0x515334 je）
-        assert_eq!(b.resubscribe_to_events(), 0);
-        b.client = Some(ReplayClientSlot::default());
-        assert_eq!(b.resubscribe_to_events(), 2);
-        assert_eq!(b.client.as_ref().unwrap().registered.len(), 2);
-        assert_eq!(b.resubscribe_to_events(), 2, "第二次再走一遍（重订阅 = 再来一次）");
-        assert_eq!(b.client.as_ref().unwrap().registered.len(), 4, "两轮各注册 2 条");
-    }
-
-    #[test]
-    fn subscribe_with_id_needs_a_client() {
-        let mut b = GraphwarBackend::new();
-        assert!(!b.subscribe_to_event_with_id("tick_event", 0));
-        b.client = Some(ReplayClientSlot::default());
-        assert!(b.subscribe_to_event_with_id("tick_event", 0));
-        assert_eq!(
-            b.client.as_ref().unwrap().registered,
-            vec![(0u32, "tick_event".to_string())],
-            "捕获体 = (登记表, id)，注册到内联客户端的 +0x08"
-        );
-    }
-
-    #[test]
     fn start_client_to_replay_installs_in_binary_order() {
         let mut b = GraphwarBackend::new();
-        let steps = b.start_client_to_replay(
-            Vec::new(), &mut crate::graphwar_replay_player::NoInjectTarget,
-        );
+        let steps = b.start_client_to_replay(Vec::new(), |_| {
+            crate::graphwar_replay_player::NoInjectTarget
+        });
         assert_eq!(
             steps,
             vec![
@@ -2097,23 +2192,33 @@ mod replay_session_tests {
             "第一次进入时播放器槽为空，跳过 DropOldPlayer"
         );
         assert_eq!(b.client_addr, Some(REPLAY_CLIENT_ADDR));
-        assert_eq!(REPLAY_CLIENT_ADDR.0[15], 1, "IPv6 环回 ::1（0x19d440 的 16 字节）");
-        assert_eq!(REPLAY_CLIENT_ADDR.1, 0, "端口 0（0x514f38 的 qword 0 覆盖出来）");
-        assert_eq!(b.shared_refs, 1, "0x514f4f inc qword [rdi+0x1d0]");
+        assert_eq!(
+            REPLAY_CLIENT_ADDR.0[15], 1,
+            "IPv6 环回 ::1（0x19d440 的 16 字节）"
+        );
+        assert_eq!(
+            REPLAY_CLIENT_ADDR.1, 0,
+            "端口 0（0x514f38 的 qword 0 覆盖出来）"
+        );
+        assert_eq!(Rc::strong_count(&b.player_config), 2, "0x514f4f + 0x5178d6");
     }
 
     #[test]
     fn start_client_to_replay_drops_old_live_player() {
         let mut b = GraphwarBackend::new();
         b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::default());
-        let steps = b.start_client_to_replay(
-            Vec::new(), &mut crate::graphwar_replay_player::NoInjectTarget,
+        let steps = b.start_client_to_replay(Vec::new(), |_| {
+            crate::graphwar_replay_player::NoInjectTarget
+        });
+        assert_eq!(
+            steps[2..5],
+            [
+                ReplayStartStep::InstallClient,
+                ReplayStartStep::DropOldPlayer,
+                ReplayStartStep::InstallPlayer,
+            ],
+            "0x514fe8 判据"
         );
-        assert_eq!(steps[2..5], [
-            ReplayStartStep::InstallClient,
-            ReplayStartStep::DropOldPlayer,
-            ReplayStartStep::InstallPlayer,
-        ], "0x514fe8 判据");
     }
 }
 

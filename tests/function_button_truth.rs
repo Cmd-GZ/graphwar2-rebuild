@@ -4,7 +4,8 @@ use gw2_rebuild::button_manager::{ButtonHandle, ButtonManager, ButtonTree, Subsc
 use gw2_rebuild::function_button_manager::{
     ButtonEdit, FunctionButtonInput, FunctionButtonManager,
 };
-use gw2_rebuild::graphwar_backend::{BackendButtonAction, GraphwarBackend, ReplayClientSlot};
+use gw2_rebuild::graphwar_backend::{BackendButtonAction, GraphwarBackend};
+use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_button::{ButtonState, Stamp};
 use gw2_rebuild::graphwar_function_input as input;
 use serde_json::{json, Value};
@@ -149,7 +150,7 @@ fn original_ready_and_installed_button_subscribers() {
         caret: 0,
     }));
     let backend = Rc::new(RefCell::new(GraphwarBackend::new()));
-    backend.borrow_mut().client = Some(ReplayClientSlot::default());
+    backend.borrow_mut().client = Some(GraphwarGameClient::new(None, None, || None));
     let mut sequences = 0;
     let mut long_press = false;
     for line in TRUTH.lines() {

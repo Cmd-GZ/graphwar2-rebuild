@@ -271,6 +271,10 @@ ADDR_MANUAL = {
 # 地址重名/注释多处提及时，只采用经人工验证的函数体；禁止选择第一个提及该地址的邻居。
 # 这里只指定落点，不指定 F 档，后续 na/模块证据与类型检查照常执行。
 ADDR_TARGETS = {
+    # 客户端的内联 Location 与 play_flow_class.rs 的旁注都可能先被命中。
+    # 要求地址同时贴到实际装配同一客户端的后端方法。
+    "0x515590": ("src/graphwar_backend.rs", "start_client_to_local_server"),
+    "0x5159a0": ("src/graphwar_backend.rs", "start_client_to_remote_server"),
     **{addr: ("src/graphwar_nodes.rs", "get_node_by_name")
        for addr in ("0x3aafa0", "0x3ab0a0", "0x3ab190", "0x3ab590")},
     "0x3d2520": ("src/weak_caller.rs", "call"),

@@ -557,7 +557,8 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
     assert_eq!(host.calls, steps);
     assert_eq!(host.last_lan_port, None);
 
-    // ② 装入本地客户端（回放播放器已清空），在 Setup 下刷新 LanRoomInfo
+    // ② 根节点先停掉旧回放，再启动本地客户端。单独换客户端不会删除播放器。
+    backend.stop_client();
     host.calls.clear();
     let local_steps = backend.connect_local_server(Some(35245));
     assert_eq!(
@@ -605,7 +606,7 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
     // ④ 进入回放模式 + Setup：全部 5 步按精确二进制顺序执行
     host.calls.clear();
     host.game_state = GameState::Setup;
-    backend.start_client_to_replay(Vec::new(), &mut gw2_rebuild::graphwar_replay_player::NoInjectTarget);
+    backend.start_client_to_replay(Vec::new(), |_| gw2_rebuild::graphwar_replay_player::NoInjectTarget);
     assert!(backend.is_replay_active());
     let steps4 = backend.process(&mut host);
     assert_eq!(
@@ -623,7 +624,7 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
 #[test]
 fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
     let mut backend = GraphwarBackend::new();
-    backend.subscribe_to_event("game_state_info_event");
+    backend.subscribe_to_event("game_state_info_event", |_| {});
 
     // 无 server 或无 port 时 connect_local_server 必须空返回
     assert!(backend.connect_local_server(Some(35245)).is_empty());
@@ -655,8 +656,9 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
     );
     assert_eq!(backend.client_addr, Some((LOCAL_SERVER_IP, 45000)));
     assert_eq!(
-        backend.client.as_ref().unwrap().registered.len(),
-        1,
+        backend.client.as_ref().unwrap().event_handler.subscribers().iter()
+            .map(|(_, count)| count).sum::<usize>(),
+        69 + 32 + 1,
         "resubscribe restored pre-registered event"
     );
 

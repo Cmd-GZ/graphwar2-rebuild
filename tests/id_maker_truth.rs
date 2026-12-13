@@ -20,8 +20,8 @@ use serde_json::Value;
 #[test]
 fn process_counter_and_linux_creation_sequence() {
     let mut backend = GraphwarBackend::new();
-    assert!(!backend.subscribe_to_event("tick_event"));
-    assert_eq!(backend.subscriptions.get(&1).unwrap(), "tick_event");
+    assert!(!backend.subscribe_to_event("tick_event", |_| {}));
+    assert_eq!(backend.subscription_names(), [(1, String::from("tick_event"))]);
     let client = GraphwarGameClient::new(None, None, || None);
     let subs: usize = client
         .event_handler

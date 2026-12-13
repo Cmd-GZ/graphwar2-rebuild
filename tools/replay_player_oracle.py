@@ -49,10 +49,9 @@ class Backend(ClientRuntime):
         self.wr(self.root + 0x1704, b'\4')
         self.wq(self.root + 0x1668, b - 24)
         self.wr(b, bytes(768))
-        self.wq(b, 2)                # no player
-        self.wq(b + 0x110, HIGH + 1)  # no LAN broadcaster
-        self.wq(b + 0x1d0, self.profile)
-        self.wq(b + 0x1d8, self.module_container())  # empty subscriptions
+        self.invoke_sparse(0x515b30, b, self.profile)
+        assert self.rq(b) == 2 and self.rq(b + 0x60) == 4
+        assert self.rq(b + 0x1d0) == self.profile
         self.client = b + 0x1e0
         self.trace(0x514d80, self.ready)
         self.trace(0x3e2830, self.dispatch)

@@ -62,6 +62,8 @@ pub enum Link {
     Callback,
     /// 编译器线程入口。与四个源码位置及传入的闭包环境一起确定。
     ThreadEntry,
+    /// 原版执行的调用点、实参及写回与具名版本吻合。无一对一 Location 锚。
+    Observed,
     /// 共用该表类型的其他模块仍有未定位的入口。
     NoAnchor,
 }

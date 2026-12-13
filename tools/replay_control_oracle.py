@@ -301,10 +301,9 @@ class Screen(ClientRuntime):
         self.wq(self.root + 0x16a0, self.textures - 24)
         self.wq(self.root + 0x16e8, self.rc_addr)
         self.wr(b, bytes(768))
-        self.wq(b, 2)
-        self.wq(b + 0x110, (1 << 63) + 1)
-        self.wq(b + 0x1d0, self.profile)
-        self.wq(b + 0x1d8, self.module_container())
+        self.invoke_sparse(0x515b30, b, self.profile)
+        assert self.rq(b) == 2 and self.rq(b + 0x60) == 4
+        assert self.rq(b + 0x1d0) == self.profile
         self.trace(0x514f20, self.into_backend)
         self.trace(0x515dc0, lambda *_: self.log.append(['backend']))
         self.trace(0x4c6f40, lambda *_: self.log.append(['screen']))

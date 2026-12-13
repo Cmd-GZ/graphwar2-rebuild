@@ -2995,6 +2995,7 @@ use crate::graphwar_campaign_control::{
     JoinLevelTimeDisplay, LiveCampaignControl, CAMPAIGN_LEVEL_COUNT,
 };
 use crate::graphwar_function_input::{GraphwarFunctionInput, InputTurn};
+use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_client::live_runtime::{
     LiveAudioEvent, LiveClientMode, LiveEffectSpawn, LiveGameClient,
 };
@@ -3211,16 +3212,20 @@ impl BackendProcessHost for LiveRootBackendHost<'_> {
         self.embedded_server_port
     }
 
-    fn process_replay_player(&mut self, player: &mut GraphwarReplayPlayer) {
+    fn process_replay_player(
+        &mut self,
+        player: &mut GraphwarReplayPlayer,
+        core: &mut GraphwarGameClient,
+    ) {
         if let Some(client) = self.live_client.as_mut() {
-            player.process(client);
+            client.process_replay_player(player, core);
             self.replay_steps = self.replay_steps.saturating_add(1);
         }
     }
 
-    fn process_game_client(&mut self) {
+    fn process_game_client(&mut self, core: &mut GraphwarGameClient) {
         if let Some(client) = self.live_client.as_mut() {
-            self.ticks_stepped = client.process_game_client();
+            self.ticks_stepped = client.process_game_client(core);
         }
     }
 
@@ -3966,6 +3971,7 @@ pub struct GraphwarRootNode {
 
     /// 真场景 `PlayScreen` 内的活体棋盘与函数输入框句柄。
     play_plane: Option<Gd<GraphwarPlane>>,
+    plane_events: crate::_scaffold::plane_events::PlaneEvents,
     play_func_input: Option<Gd<GraphwarFunctionInput>>,
 
     /// 原版更新和提交回调在引擎线程上依次触发。
@@ -4222,6 +4228,11 @@ impl GraphwarRootNode {
             "GraphwarPlane",
         ) {
             plane.bind_mut().mount_live_drawers();
+            if self.play_plane.is_none() {
+                self.plane_events = crate::_scaffold::plane_events::PlaneEvents::subscribe(
+                    &mut self.backend.borrow_mut(),
+                );
+            }
             self.play_plane = Some(plane);
         }
         if let Some(mut func_input) =
@@ -4596,16 +4607,16 @@ impl GraphwarRootNode {
     }
 
     fn stop_live_session(&mut self) {
-        if let Some(mut client) = self.live_client.take() {
-            client.disconnect();
+        if let Some(client) = self.live_client.take() {
+            client.cancel_pending();
         }
+        self.backend.borrow_mut().stop_client();
         if let Some(mut srv) = self.embedded_server.take() {
             let _ = srv.stop();
         }
         self.live_server_port = 0;
         {
             let mut backend = self.backend.borrow_mut();
-            let _ = backend.stop_client();
             let _ = backend.stop_server();
             let _ = backend.clear_live_lan_room_info();
         }
@@ -4687,25 +4698,27 @@ impl GraphwarRootNode {
             std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             port,
         );
-        let profile = self.player_config.clone();
-        let mut client = LiveGameClient::connect_with_config(
+        self.backend.borrow_mut().start_server(0, 0);
+        let mut client = LiveGameClient::connect_on(
+            self.backend.clone(),
+            self.plane_events.clone(),
             LiveClientMode::Campaign {
                 level_key: level_key.to_owned(),
             },
             addr,
-            profile,
             true,
             LiveCampaignControl::get_current_level_from_disk,
         );
         if !client.wait_for_players() || !srv.setup_level(level_key) {
+            client.cancel_pending();
+            self.backend.borrow_mut().stop_client();
+            self.backend.borrow_mut().stop_server();
             let _ = srv.stop();
             return false;
         }
 
         {
             let mut backend = self.backend.borrow_mut();
-            let _ = backend.start_server(0, 0);
-            let _ = backend.connect_local_server(Some(port));
             let _ = backend.clear_live_lan_room_info();
         }
         if let Some(psc) = &self.play_screen_control {
@@ -4805,20 +4818,16 @@ impl GraphwarRootNode {
             return false;
         };
         let port = addr.port();
-        let profile = self.player_config.clone();
-        let client = LiveGameClient::connect_with_config(
+        self.backend.borrow_mut().start_server(0, 0);
+        let client = LiveGameClient::connect_on(
+            self.backend.clone(),
+            self.plane_events.clone(),
             LiveClientMode::MultiplayerHost,
             addr,
-            profile,
             true,
             LiveCampaignControl::get_current_level_from_disk,
         );
 
-        {
-            let mut backend = self.backend.borrow_mut();
-            let _ = backend.start_server(0, 0);
-            let _ = backend.connect_local_server(Some(port));
-        }
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().set_replay_buttons(false);
         }
@@ -4856,18 +4865,17 @@ impl GraphwarRootNode {
         self.control_state.app_mode = AppMode::Multiplayer;
         self.control_state.selected_level = None;
 
-        let profile = self.player_config.clone();
-        let client = LiveGameClient::connect_with_config(
+        let client = LiveGameClient::connect_on(
+            self.backend.clone(),
+            self.plane_events.clone(),
             LiveClientMode::MultiplayerJoin,
             addr,
-            profile,
             request_player,
             LiveCampaignControl::get_current_level_from_disk,
         );
 
         {
             let mut backend = self.backend.borrow_mut();
-            let _ = backend.connect_remote_server(&addr);
             let _ = backend.clear_live_lan_room_info();
         }
         if let Some(psc) = &self.play_screen_control {
@@ -4911,7 +4919,10 @@ impl GraphwarRootNode {
         }
 
         let client = LiveGameClient::from_replay_on(
-            self.backend.clone(), events, path, self.player_config.clone(),
+            self.backend.clone(),
+            self.plane_events.clone(),
+            events,
+            path,
         );
         let _ = self.backend.borrow_mut().clear_live_lan_room_info();
         if let Some(psc) = &self.play_screen_control {
@@ -6012,7 +6023,10 @@ impl INode for GraphwarRootNode {
     fn init(base: Base<Node>) -> Self {
         let mut cfg_file = GodotPlayerConfigFile::default();
         let mut cfg_env = GodotPlayerConfigEnv;
-        let player_config = GraphwarPlayerConfig::new(&mut cfg_file, &mut cfg_env);
+        let player_config = Rc::new(RefCell::new(GraphwarPlayerConfig::new(
+            &mut cfg_file,
+            &mut cfg_env,
+        )));
         let (button_tx, button_rx) = mpsc::channel();
         let (lan_connect_tx, lan_connect_rx) = mpsc::channel();
         let (function_tx, function_rx) = mpsc::channel();
@@ -6025,12 +6039,12 @@ impl INode for GraphwarRootNode {
             screens: BTreeMap::new(),
             screen_order: Vec::new(),
             texture_loader: Rc::new(RefCell::new(GodotTextureLoader::new())),
-            player_config: Rc::new(RefCell::new(player_config)),
+            player_config: player_config.clone(),
             player_screen_control: None,
             campaign_control: None,
             play_screen_control: None,
             audio_control: None,
-            backend: Rc::new(RefCell::new(GraphwarBackend::new())),
+            backend: Rc::new(RefCell::new(GraphwarBackend::with_config(player_config))),
             lobby_control: None,
             replay_screen_control: None,
             setup_control: None,
@@ -6049,6 +6063,7 @@ impl INode for GraphwarRootNode {
             live_client: None,
             live_server_port: 0,
             play_plane: None,
+            plane_events: Default::default(),
             play_func_input: None,
             function_tx,
             function_rx,

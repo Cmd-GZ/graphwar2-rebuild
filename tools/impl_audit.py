@@ -235,15 +235,14 @@ MANUAL = {
                  "（体内 0x4ee99e/0x4eea79 都在 0x4ee720 内）",
                  "impl FunctionRandomizer::mutate_fine_tune（类型**已存在**于 math_function.rs ⇒ 低成本）；"
                  "另需把 pin 改到 `mutate`"),
-    "0x514a10": ("move", "ok",
-                 "自由函数 `on_command` 明写「`0x514a10` 的纯逻辑等价：(name) -> 动作」= 真实现",
-                 "impl GraphwarBackend::button_pressed（类型**已存在** ⇒ 低成本）"),
+    "0x514a10": ("keep", "ok",
+                 "`GraphwarBackend::button_pressed` 已归入 `src/graphwar_backend.rs`。客户端保留调用入口。", "—"),
     "0x515590": ("keep", "ok",
-                 "已归入 `impl GraphwarBackend::start_client_to_local_server`（`src/graphwar_game_client.rs:1749`）；"
-                 "T_orig=`GraphwarBackend` = 我方 impl ⇒ 类型与落点均对（因名字来源 `hyb:高置信` 走 `pin=addr`）", "—"),
+                 "`GraphwarBackend::start_client_to_local_server` 负责本机守卫、装槽、重订阅与 22。"
+                 "内联客户端 Location 与同地址的界面调用注释均不作归属依据。", "—"),
     "0x5159a0": ("keep", "ok",
-                 "已归入 `impl GraphwarBackend::start_client_to_remote_server`（`src/graphwar_game_client.rs:1773`），"
-                 "原 `pin=wrong` 已修至对应方法；T_orig=`GraphwarBackend` = 我方 impl ⇒ 类型与落点均对（因名字来源 `hyb:推断` 走 `pin=addr`）", "—"),
+                 "`GraphwarBackend::start_client_to_remote_server` 负责远端装槽与重订阅。"
+                 "内联客户端 Location 与同地址的界面调用注释均不作归属依据。", "—"),
     # ---- 不该搬 -----------------------------------------------------------
     "0x438880": ("keep", "ok",
                  "落点 `connect_thread`（`impl GraphwarClientConnectionHandler`）注释明写"

@@ -273,6 +273,16 @@ impl GraphwarEventHandler {
             .map_or(0, Subscribers::len)
     }
 
+    /// 按编号查看注册结果。运行时仍按散列表顺序分发。
+    pub fn subscriber_ids(&self, name: &str) -> Vec<u32> {
+        let mut ids = Event::from_dispatch_name(name)
+            .and_then(|event| self.subscribers.get(&u64::from(event.wire_tag())))
+            .map(|callbacks| callbacks.keys().copied().collect::<Vec<_>>())
+            .unwrap_or_default();
+        ids.sort_unstable();
+        ids
+    }
+
     pub fn subscribers(&self) -> Vec<(&'static str, usize)> {
         let mut out: Vec<_> = DISPATCH_NAME_TAGS.iter().filter_map(|&(name, event)| {
             let callbacks = self.subscribers.get(&u64::from(event.wire_tag()))?;

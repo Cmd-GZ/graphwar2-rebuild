@@ -99,12 +99,14 @@
 
 ### 3.2 `GraphwarBackend`（18 个方法）与按钮动作
 
-`GraphwarBackend` 是纯 Rust 内部联机总控（非 Godot 类），内联持有 LAN 广播器（`+0x110`）、客户端（`+0x1e0`）、模块容器（`+0x220`）与可选 Broker 处理器（`+0x228`）〔观测〕：
+〔观测〕`GraphwarBackend` 控制会话。原版 LAN 广播器位于 `+0x110`，玩家配置和持久订阅表在 `+0x1d0/+0x1d8`。`+0x1e0` 内联客户端的最后一个字段 `+0x220` 是模块容器的 Rc。Broker 槽从 `+0x228` 开始。复原端已在同一槽内装入战役、房间或回放客户端，服务端、LAN 和 Broker 的完整布局仍待核对。
 - 每帧 `process()`（arm64 `0x407ef0`）按固定顺序驱动：`ReplayPlayer`（若 `mode != 2`）→ `GameClient` → `LanBroadcaster`（同步房间信息并广播）→ `Broker`。
 - `GraphwarRootNode::process_button_pressed` 中的关键联机按钮流〔观测〕：
   - `create_game`（arm64 `0x3a9770`）：`start_server` + `start_client_to_local_server`（普通 Create 路径不激活 broker room provider，见 Windows 核对 `fixtures/windows_provider_activation.json`）；
   - `exit_lan_lobby`（arm64 `0x3a9520`）：`stop_lan_broadcaster` + `stop_server_broker_handler`；
   - `ok_disconnected`（arm64 `0x3a9484`）：`stop_client` + `stop_server`。
+
+〔观测〕`0x515590` 与 `0x5159a0` 均先装录制器再连接。安装客户端后重订阅，本机路径还将房名重置为 `Graphwar Game` 并在队尾追加 22。两条路径都保留后端原有的回放槽。常规切换由根节点先停旧客户端，`0x5147f0` 同时清除播放器。用旧播放器仍在的受控输入区分两种操作，见[验证 §33](06-verification.md#33-后端订阅与客户端替换)。
 
 ### 3.3 两个远端处理器的方向与分派边界
 

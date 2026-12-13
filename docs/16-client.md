@@ -340,7 +340,7 @@
 
 ### 17.2 客户端的构造与本机身份
 
-〔观测〕`0x514f6f` 回放、`0x51560b` 本地联机与 `0x5159c2` 远端联机都通过 `0x9bc458` 进入 `0x517690`，第三实参都是后端 +0x1d0 的玩家配置。回放传入 `[::1]:0`，不启动连接。槽 2 和槽 3 分别持有连接处理器与本机玩家管理器。回退重建保留同一个配置句柄。
+〔观测〕`0x514f6f` 回放、`0x51560b` 本地联机与 `0x5159c2` 远端联机都通过 `0x9bc458` 进入 `0x517690`，第三实参都是后端 +0x1d0 的玩家配置。回放传入 `[::1]:0`，不启动连接。槽 2 和槽 3 分别持有连接处理器与本机玩家管理器。实际回放按钮回退时保留客户端，分析用绝对回退重建客户端并复用同一玩家配置。
 
 〔逐位〕在 [验证方法 §20](06-verification.md#20-客户端构造事件队列与连接路由) 的输入中，重复收到 7 会替换本机连接号、清空 id 并请求玩家。13 只接收本连接名下的玩家，重复 id 仍追加，14 删除全部相等项。仅空表的首次追加有机会发出 59、50、52、54、66。前四个字段来自 `name`、`saved_skin`、`saved_face`、`saved_hat`，最后读取关卡并在缺失时发送 `Some(0)`。〔观测〕首次为电脑玩家或无配置则保留已追加的 id，跳过资料发送。
 
@@ -474,6 +474,8 @@
 - `init`：三平台（Linux `0x4b7380` / arm64 `0x4bd73c` / Win `0xc43d0`）证实挂载 **3 个** `Control` 子节点（顺序 `["AxisDrawer", "EntityDrawer", "EffectDrawer"]`；`ObstacleDrawer` 与 `FunctionDrawer` 为普通 Rust 字段而非 `GodotClass`），设 `set_clip_contents(true)` 与相对 `z_index`（`Axis = z-1`、`Obstacle = z`、`Function = z+1`、`Entity = z+2`、`Effect = z+3`），初始化 `partial_updates = [(0, 0, 1000, 600)]`；`ready`：3 条 `subscribe`；`process`：无条件 `queue_redraw()` 并遍历全部 `partial_updates` 调 `ObstacleDrawer::update` 后清空；`draw`：无条件 `draw_set_transform` + `function_drawer.update_transform`，未连接时 `clear_functions()` 返回，已连接时画黑框 `(-25,-15,50,30)` 宽 `0.2`、同步 `FunctionManager`、调 `FunctionDrawer::draw`（`0x4993c0`）并推送 `ModeManager::axis_mode` 至 `AxisDrawer`；`on_resized`/`clear_state` 将 `partial_updates` 复位为 `FULL_CANVAS_RECT = (0, 0, 1000, 600)`；`obstacle_partial_update_event`（`0x4be3e0`）仅收 tag `0x28`/`0x29` 并用 `libm::ceil` 计算脏区半径。
 
 〔观测〕`ready 0x4b7a70` 连接 `resized → on_resized` 并立即执行一次尺寸同步。`0x4bddb0` 对 `+0xc8/+0xe0/+0xf8` 调 `Control::set_size`。`0x514b40` 保存后端回调，`0x515320` 在当前客户端处理器上注册转发器，`0x5153f0` 再取原来的回调。40、41 的回调入口均为 `0x4b8210`，39 为 `0x4b8010`。`0x4b842b` 无条件请求重画，`0x4b843e` 在队列为空时跳过总览读取，`0x4b8592` 在客户端缺席时直接清队列。逐帧事件与矩形见 [08-plane.md](08-plane.md) §6。
+
+〔观测〕复原端挂载平面时向后端登记这三条订阅，网络客户端、回放客户端和分析用绝对回退都走同一张表。`PlaneEvents` 将 Godot 节点的可变借用延到事件泵返回后。新局初始化用的 `ClearObstacles` 属于宿主清场，不能把它计入实收事件。编号与重订阅见[验证 §33](06-verification.md#33-后端订阅与客户端替换)。
 
 〔逐位〕`graphwar_draw_util::get_team_overview 0x4be6e0` 从客户端容器取本地玩家、电脑玩家、队伍、回合四个模块。`0x4be7f1` 获取当前行动者，`0x4be997` 查本地玩家的队伍，电脑玩家和无队伍的记录都不计入。`0x4beb95..0x4bebb6` 返回四个布尔字节，按低到高依次表示一队有本地真人、二队有本地真人、一队有本地真人在行动、二队有本地真人在行动。空客户端返回 0。
 
@@ -1212,7 +1214,7 @@
 - **结论**：原版播放时基 = `GraphwarTickHandler` 墙钟（`Instant::now()`）驱动的定步，`delta` **从不被读**；一 tick = **`16_666_666 ns`**（与我方 `TICK_PERIOD_NS` 一致）。
 - **证据**：Linux `0x4c6b40`/`0x4c6cc0`/`0x4c6f40`/`0x4c69a0`、Win `0x180175db0`/`0x180175f30`/`0x180176190`、arm64 `0x4cadfc`/`0x4caeec`/`0x4cb138` 三平台核对；`0x4b5df0` 侧 `get_fractional_tick 0x519530` 喂点。
 - **档位**：逐位 / 观测（主线程每帧 1 条列表加载器、无时钟、定步形状）。
-- 〔观测〕后端持有播放器，活体客户端提供真实时钟、队列与管理器。`0x3d7380` 在客户端 `0x518400` 前运行，正常帧读到当前 tick，跳转 `0x3d61a0` 停在目标 tick 之前。原先接受浮点 `dt` 的分析入口保留在 `src/_scaffold/replay.rs`。复跑见[验证 §31](06-verification.md#31-回放播放与检查点)。
+- 〔观测〕后端同时持有播放器和内联客户端。时钟、队列与管理器来自该客户端。`0x3d7380` 在客户端 `0x518400` 前运行，正常帧读到当前 tick，跳转 `0x3d61a0` 停在目标 tick 之前。原先接受浮点 `dt` 的分析入口保留在 `src/_scaffold/replay.rs`。复跑见[验证 §31](06-verification.md#31-回放播放与检查点)。
 
 ## 66. 视图层的现状：27 份是原版字节、25 份仍是我们写的
 
