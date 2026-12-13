@@ -150,17 +150,18 @@ fn linux_ctor_guards_replacement_and_network_routes() {
         let first = ids.cursor();
         match row.op.as_str() {
             "empty" => {}
-            "no-server" => assert!(backend.connect_local_server(Some(11000)).is_empty()),
+            "no-server" => assert!(backend.connect_local_server().is_empty()),
             "no-port" => {
-                backend.start_server(0, 0);
-                assert!(backend.connect_local_server(None).is_empty());
+                backend.server = Some(gw2_rebuild::graphwar_game_server::GraphwarGameServer::new(None, false));
+                assert!(backend.connect_local_server().is_empty());
             }
             "replay" => {
                 backend.start_client_to_replay(vec![], |_| NoInjectTarget);
             }
             "local" => {
                 backend.room_name = "old".into();
-                backend.connect_local_server(Some(11000));
+                backend.server.as_mut().unwrap().cached_port = Some(11000);
+                backend.connect_local_server();
             }
             "remote" => {
                 backend.connect_remote_server(&"[::1]:12000".parse().unwrap());

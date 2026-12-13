@@ -846,10 +846,9 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
 }
 
 // ---------------------------------------------------------------------------
-// 7. 端口交接（2026-11-28 T109 落码；`fixtures/denom_outside.tsv` 判 real-missing 0x482a5c）
+// 7. 端口交接与线程生命周期。Linux 0x44f1f0..0x4500c0，详见 docs/06 §51。
 //
-// 「服务器线程算完端口之后，怎么把端口交给主线程」—— 原版用一条
-// **std::sync::mpmc 通道** + 两个 u16 缓存字段，并把"已经取过"写成哨兵值 3。
+// 原版用一条端口结果通道 + 一份 Option<u16> 缓存，取走接收端时写入 3。
 // 这个函数体内没有 `panic::Location`，所以 527 分母一直看不见它。
 // ---------------------------------------------------------------------------
 
@@ -901,83 +900,14 @@ pub const SERVER_BIND_FAILED_PREFIX: &str = "Server failed to bind: ";
 /// 不进 527 分母（`AGENTS.md` §0.2 的盲区）。
 pub const LOG_FMT_FILE_LINE: &str = "src/graphwar_game_server.rs:175";
 
-/// 端口交接的**内存模型**：原版 `GraphwarGameServer` 的 `+0x20 / +0x74 / +0x76` 三个字段。
-///
-/// 通道类型：原版是 **`std::sync::mpmc::Receiver<u16>`**（符号名直读，**观测**）；
-/// 这里用 `std::sync::mpsc::Receiver<u16>` —— 单生产者单消费者的用法与 mpmc 完全一致，
-/// 换类型只是为了不依赖 `mpmc` 的稳定版本，**语义等价**（替代本身是**推断**）。
-#[derive(Debug, Default)]
-pub struct ServerPortSlot {
-    /// `+0x20`：服务器线程 → 主线程的端口通道；`None` = 已经取过（原版写哨兵 `3`）。
-    pub channel: Option<std::sync::mpsc::Receiver<u16>>,
-    /// `+0x74`：已经拿到端口的标志（`u16`，非 0 = 有）。
-    pub got_port: u16,
-    /// `+0x76`：端口号本体（`u16`）。
-    pub port: u16,
-}
-
-impl ServerPortSlot {
-    /// `GraphwarGameServer::get_server_port`（arm64 **`0x482a5c`** / **616** B）：
-    /// 取服务器端口 —— **返回 `(是否拿到, 端口)` 两个值**。
-    ///
-    /// 逐条语义（全部指到指令）：
-    ///
-    /// 1. `0x482a70 ldrh w8,[x0,#0x74]; cbz w8 → 0x482a7c`：已有标志 ⇒ 直接
-    ///    `return (true, [x0+0x76])`（`0x482a7c mov w0,#1` / `0x482a80 ldrh w1,[x19,#0x76]`）。
-    /// 2. 否则 `0x482a98 ldp x8,x9,[x19,#0x20]` 取通道；`0x482aa0 str x10(==3),[x19,#0x20]`
-    ///    **先把通道打成哨兵**；`0x482aa4 cmp x8,#3; b.ne 0x482ac8` —— 已经是 3 ⇒
-    ///    `return (false, [x0+0x76])`（`0x482aac mov w0,wzr`）。⇒ **只取一次**。
-    /// 3. `0x482ad4 bl mpmc::Receiver::recv`；`0x482ad8 ldr x8,[sp,#0x18]` 取判别字：
-    ///    * `== i64::MIN` ⇒ `0x482b74`：`ldrh w8,[sp,#0x20]` 拿到端口 ⇒ 写
-    ///      `[x19+0x74] = 1`、`[x19+0x76] = 端口` ⇒ `return (true, 端口)`；
-    ///    * `== -0x7fff_ffff_ffff_ffff` ⇒ `0x482af4`：`Utc::now()` +
-    ///      41 字节 `"Server thread died before reporting port."` + `_print`
-    ///      ⇒ 落到 `0x482c28 mov w20,wzr` ⇒ `return (false, [x0+0x76])`；
-    ///    * 其他 ⇒ `0x482b8c`：`format!("Server failed to bind: {…}")` + 带
-    ///      `src/graphwar_game_server.rs:175` 的日志行 ⇒ 同样返回 `(false, 端口)`。
-    /// 4. 收尾 `0x482c30 bl mpmc::Receiver::drop` ⇒ 通道被丢掉。
-    ///
-    /// 返回值：`(bool, u16)`（`w0` = 是否拿到、`w1` = 端口），**观测**
-    /// （两条返回臂各自 `mov w0,#1` / `mov w0,wzr` 后都 `ldrh w1,[x19,#0x76]`）。
-    pub fn get_server_port(&mut self) -> (bool, u16) {
-        // 1) 已有标志
-        if self.got_port != 0 {
-            return (true, self.port);
-        }
-        // 2) 通道已被打过哨兵（= 取过）⇒ 不再等
-        let Some(rx) = self.channel.take() else {
-            return (false, self.port);
-        };
-        // 3) 等服务器线程报告端口
-        match rx.recv() {
-            Ok(port) => {
-                self.got_port = 1;
-                self.port = port;
-                (true, port)
-            }
-            // 断开/失败两条臂都只打日志，返回 (false, 端口)
-            Err(_) => (false, self.port),
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 8. 服务端启动（F3 复原：`GraphwarGameServer::start`）
-//
-// 原版：x86 `0x44f990` / arm64 `0x483090`（1,252 B）。
-// 档位：**观测**（符号名 + `.symtab` 地址 + `st_size`；线程名字面量与 panic 文案在
-// `.rodata` 里逐字节核对）。三通道的**元素类型**只到"两条双向 + 一条端口结果"这一层，
-// 线上载荷的精确 Rust 类型**未知**（见 [`RxTxData`] 的注释）。
-// ---------------------------------------------------------------------------
-
-/// 没有房间号（自动分配端口）时，服务端线程的名字。
+/// 未请求端口（自动分配端口）时，服务端线程的名字。
 ///
 /// 档位：**观测**（arm64 `.rodata 0x1a013f` = `"room-auto"`，长度 9）。
 pub const AUTO_THREAD_NAME: &str = "room-auto";
 
-/// 有房间号时，服务端线程名的前缀。
+/// 已请求端口时，服务端线程名的前缀。
 ///
-/// 档位：**观测**（arm64 `.rodata 0x18f34e` = `"room-"`；完整名 = 前缀 + 十进制 id）。
+/// 档位：**观测**（arm64 `.rodata 0x18f34e` = `"room-"`；完整名 = 前缀 + 十进制端口）。
 pub const THREAD_NAME_PREFIX: &str = "room-";
 
 /// `Builder::spawn` 失败时 `.expect(...)` 的 panic 文案（34 字节）。
@@ -985,145 +915,133 @@ pub const THREAD_NAME_PREFIX: &str = "room-";
 /// 档位：**观测**（arm64 `.rodata 0x1a0148` / x86 `0x1c0ebf`，长度立即数 34）。
 pub const SPAWN_FAILED_MSG: &str = "Failed to spawn game server thread";
 
-/// 服务端线程与外部之间两条定向通道的**载荷**。
-///
-/// 原版把游戏服务端放在独立线程里，用两条 `std::sync::mpmc` 通道做双向收发
-/// （**观测**：`start` 建 3 条通道；本文件 [`ServerPortSlot`] 一侧的端口通道在
-/// arm64 `0x482a98` 被 `mpmc::Receiver::recv` 消费）。
-///
-/// # 未观测到的细节（如实登记）
-///
-/// * 通道元素在二进制里**没有类型名**，只能确认是"一个可搬移的载荷"⇒ 本枚举的
-///   [`RxTxData::Text`] / [`RxTxData::Bytes`] 两个变体是 **推断**，不是原版结论；
-/// * 哪条通道承载请求、哪条承载应答由**方向**决定（两条通道各自单向），不是由变体决定
-///   （**推断**：原版两条对称通道的最自然用法）；
-/// * 原版是否有更多变体 / 是否为 `enum` 本身 **未知**。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RxTxData {
-    /// 文本帧（JSON / 控制台文本）。档位：**推断**（载荷类型未从二进制读出）。
-    Text(String),
-    /// 原始字节帧（线上二进制报文）。档位：**推断**（同上）。
-    Bytes(Vec<u8>),
+/// 〔观测〕Android 0x433870 的 Channel<RxTxData> 与 Channel<String>
+/// 共用析构。0x483534、0x483564 分别清理两条通道，0x482a20 和 0x482f04
+/// 发送的命令占 24 B（容量、指针、字节长），后接 8 B 队列状态。
+/// 〔推断〕两个方向暂用同一透明包装。符号合并使各方向的具体泛型实参、
+/// 原始字段名仍不可辨。未观测到反向帧，不假设有独立的二进制变体。
+#[derive(Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct RxTxData(pub String);
+
+impl From<&str> for RxTxData {
+    fn from(command: &str) -> Self {
+        Self(command.to_owned())
+    }
 }
 
-/// 服务端线程侧的**双向端点**：一条出站发送端 + 一条入站接收端。
-///
-/// 这两端来自 `start` 里创建的两条**不同** `mpsc` 通道（**观测**：原版建 3 条通道，
-/// 其中两条用于双向收发）；外部的互补两端由 [`GraphwarGameServer`] 持有。
-pub struct RxTxEndpoints {
-    /// 服务端线程 → 外部（写进"出站"通道）。
-    pub outbound: mpsc::Sender<RxTxData>,
-    /// 外部 → 服务端线程（从"入站"通道读）。
-    pub inbound: mpsc::Receiver<RxTxData>,
-}
-
-/// 原版 `GraphwarGameServer` 的**启动/线程部分**。
-///
-/// 本结构只承载 [`GraphwarGameServer::start`] 会建立的状态：线程名、外部侧的两条
-/// 双向通道端点、以及后台线程的 `JoinHandle`。原版对象还有端口缓存与配置字段，
-/// 分别由本文件的 [`ServerPortSlot`] / [`Config`] 建模（**观测** + **我方拆分**）。
-///
-/// 生命周期：`start` 返回后线程已在跑；调用 [`Self::join`] 等它结束。
+/// 〔观测〕Linux 0x44f560..0x44f6d1 / Android 0x482cc4。Backend +0x60 的
+/// 128 B 本体。线程、端口结果和房间信息只在这里持有，三个 Option 通道
+/// 在构造时均为空。+0x30 的空容器按字节分配（0x521754..0x521766），
+/// 具体用途未知，Vec<u8> 和反向通道元素的源码拼写均为推断。
+#[repr(C)]
 pub struct GraphwarGameServer {
-    /// 实际使用的线程名：`"room-auto"` 或 `"room-{id}"`（**观测**，见 [`Self::thread_name`]）。
-    pub thread_name: String,
-    /// 外部 → 服务端线程的发送端（与 [`RxTxEndpoints::inbound`] 同一条通道）。
-    pub to_server: mpsc::Sender<RxTxData>,
-    /// 服务端线程 → 外部的接收端（与 [`RxTxEndpoints::outbound`] 同一条通道）。
-    pub from_server: mpsc::Receiver<RxTxData>,
-    /// 后台线程句柄；[`Self::join`] 取走后为 `None`。
+    pub to_server: Option<mpsc::Sender<RxTxData>>,
+    pub from_server: Option<mpsc::Receiver<RxTxData>>,
+    pub port_rx: Option<mpsc::Receiver<Result<u16, String>>>,
+    buffer: Vec<u8>,
+    pub room_info: Arc<Mutex<GameInfo>>,
+    pub room_state: Arc<Mutex<bool>>,
     pub thread: Option<std::thread::JoinHandle<()>>,
+    pub requested_port: Option<u16>,
+    pub cached_port: Option<u16>,
+    pub check_single_connection: bool,
 }
 
 impl GraphwarGameServer {
-    /// 由房间号（= 监听端口标识）算线程名。
-    ///
-    /// * `Some(id)` ⇒ `format!("room-{}", id)`（前缀 `.rodata 0x18f34e`，**观测**）；
-    /// * `None` ⇒ `"room-auto"`（`.rodata 0x1a013f`，长度 9，**观测**）。
-    pub fn thread_name(room_id: Option<u16>) -> String {
-        match room_id {
-            Some(id) => format!("{THREAD_NAME_PREFIX}{id}"),
+    pub fn new(requested_port: Option<u16>, check_single_connection: bool) -> Self {
+        use crate::graphwar_mode_manager::{AxisMode, TimeMode};
+        // 0x44f5e2..0x44f62e。由 0x5060d0 / 0x46b210 将原版初值序列化核实。
+        let info = GameInfo {
+            game_state: GameState::Disconnected,
+            address: (std::net::Ipv6Addr::UNSPECIFIED, 0).into(),
+            axis_mode: AxisMode::EveryUnit,
+            time_mode: TimeMode::Timer1m,
+            ..GameInfo::default()
+        };
+        Self {
+            to_server: None,
+            from_server: None,
+            port_rx: None,
+            buffer: Vec::new(),
+            room_info: Arc::new(Mutex::new(info)),
+            room_state: Arc::new(Mutex::new(false)),
+            thread: None,
+            requested_port,
+            cached_port: None,
+            check_single_connection,
+        }
+    }
+
+    pub fn thread_name(port: Option<u16>) -> String {
+        match port {
+            Some(n) => format!("{THREAD_NAME_PREFIX}{n}"),
             None => AUTO_THREAD_NAME.to_owned(),
         }
     }
 
-    /// `GraphwarGameServer::start` —— **x86 `0x44f990` / arm64 `0x483090`**（1,252 B）。
-    ///
-    /// 档位：**观测**（以下每条都指到指令/字面量）：
-    ///
-    /// 1. **先建 3 条通道**：
-    ///    * 两条 [`RxTxData`] 通道，一条"外部 → 服务端线程"、一条"服务端线程 → 外部"
-    ///      （`std::sync::mpsc` 单生产者/单消费者与 arm64 侧 `mpmc` 的用法等价；换类型是
-    ///      **推断**，理由同 [`ServerPortSlot`] 的注释）；
-    ///    * 一条 `Result<u16, String>` 通道：服务端线程报告**实际绑定端口**，或启动错误。
-    /// 2. **线程名**：`Builder::new().name(Self::thread_name(room_id))`
-    ///    （`Some(id)` ⇒ `room-{id}`，`None` ⇒ `room-auto`；**观测**）。
-    /// 3. **`Builder::spawn(...)` 失败** ⇒ `.expect(SPAWN_FAILED_MSG)`，
-    ///    即 panic 文案 `"Failed to spawn game server thread"`（**观测**）。
-    ///
-    /// `runner` 在后台线程里拿到服务端侧的双向端点与端口上报发送端；外部拿返回的
-    /// `Receiver<Result<u16, String>>` 等端口，拿返回的 [`GraphwarGameServer`] 收发数据。
-    ///
-    /// # 与原版的差异
-    ///
-    /// * 原版 `start` 是 `&mut self` 方法（由 `graphwar_backend::start_server` 在栈上
-    ///   `new` 后调用，**观测**：arm64 `0x406c90 mov x0,sp / bl 0x483090`）；本仓尚无
-    ///   对应的 `GraphwarGameServer::new` 装配，故按 F3 验收接口落成**关联函数**并返回新对象。
-    /// * 原版 1,252 B 里还包含配置字段搬运/错误日志等收尾；本函数只落**已观测到的**
-    ///   通道、线程名、spawn 失败文案三件事，其余细节**未知**。
-    pub fn start<F>(
-        room_id: Option<u16>,
-        runner: F,
-    ) -> (Self, mpsc::Receiver<Result<u16, String>>)
-    where
-        F: FnOnce(RxTxEndpoints, mpsc::Sender<Result<u16, String>>) + Send + 'static,
-    {
-        // ① 两条定向的 RxTxData 通道（外部 → 线程、线程 → 外部）。
-        let (to_server_tx, to_server_rx) = mpsc::channel::<RxTxData>();
-        let (from_server_tx, from_server_rx) = mpsc::channel::<RxTxData>();
-        // ② 一条端口/启动结果通道。
-        let (port_tx, port_rx) = mpsc::channel::<Result<u16, String>>();
+    /// 0x44f990 / 0x483090。名称取请求端口，允许 None 与 Some(0) 走不同路径。
+    pub fn start(&mut self, config: ServerThreadConfig) {
+        self.start_on(move |channels| {
+            game_server_thread(config, channels);
+        });
+    }
 
-        // ③ 命名线程；spawn 失败按原版文案 panic。
-        let thread_name = Self::thread_name(room_id);
-        let builder_name = thread_name.clone();
-        let thread = std::thread::Builder::new()
-            .name(builder_name)
-            .spawn(move || {
-                runner(
-                    RxTxEndpoints {
-                        outbound: from_server_tx,
-                        inbound: to_server_rx,
-                    },
-                    port_tx,
-                );
-            })
+    /// 允许对拍时仅替换线程体。三对通道、两个 Arc 和线程名均走同一条路径。
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn start_on(&mut self, run: impl FnOnce(ServerThreadChannels) + Send + 'static) {
+        let (to_server, inbound) = mpsc::channel();
+        let (outbound, from_server) = mpsc::channel();
+        let (port_tx, port_rx) = mpsc::channel();
+        let channels = ServerThreadChannels {
+            port_tx,
+            inbound,
+            outbound,
+            room_info: self.room_info.clone(),
+            room_state: self.room_state.clone(),
+            requested_port: self.requested_port,
+            check_single_connection: self.check_single_connection,
+        };
+        let handle = std::thread::Builder::new()
+            .name(Self::thread_name(self.requested_port))
+            .spawn(move || run(channels))
             .expect(SPAWN_FAILED_MSG);
-
-        (
-            Self {
-                thread_name,
-                to_server: to_server_tx,
-                from_server: from_server_rx,
-                thread: Some(thread),
-            },
-            port_rx,
-        )
+        self.to_server = Some(to_server);
+        self.from_server = Some(from_server);
+        self.port_rx = Some(port_rx);
+        self.thread = Some(handle);
     }
 
-    /// 等后台服务端线程结束（原版对象析构时同样会 join/drop 线程，**推断**）。
-    ///
-    /// 已经 join 过 ⇒ 直接返回 `Ok(())`（幂等）。
-    pub fn join(&mut self) -> std::thread::Result<()> {
-        match self.thread.take() {
-            Some(handle) => handle.join(),
-            None => Ok(()),
+    /// 0x44f1f0 / 0x48297c。原样传递关卡键，包括前缀、空串和非 ASCII 字符。
+    pub fn setup_level(&self, name: &str) -> bool {
+        self.to_server.as_ref().is_some_and(|tx| tx.send(name.into()).is_ok())
+    }
+
+    /// 0x44f2b0 / 0x482a5c。先检查缓存，再取走接收端。包含错误和断线在内
+    /// 只阻塞接收一次。成功缓存 Some(0) 也必须命中，不能用端口零代替 None。
+    pub fn get_server_port(&mut self) -> Option<u16> {
+        if self.cached_port.is_none() {
+            let rx = self.port_rx.take()?;
+            match rx.recv() {
+                Ok(Ok(port)) => self.cached_port = Some(port),
+                Ok(Err(err)) => eprintln!("{LOG_FMT_FILE_LINE} - {SERVER_BIND_FAILED_PREFIX}{err}"),
+                Err(_) => eprintln!("{LOG_FMT_FILE_LINE} - {SERVER_THREAD_DIED}"),
+            }
         }
+        self.cached_port
     }
 
-    /// 后台线程句柄还在（尚未 join）⇒ `true`。
-    pub fn is_running(&self) -> bool {
-        self.thread.is_some()
+    /// 0x44f750 / 0x482e74。先 take 句柄。无 sender 时直接释放句柄，
+    /// 有 sender 时即使发送失败也 join。工作线程异常只记录日志。
+    pub fn stop(&mut self) {
+        let Some(thread) = self.thread.take() else { return };
+        if let Some(tx) = &self.to_server {
+            let _ = tx.send(SERVER_STOP_CMD.into());
+            if thread.join().is_err() {
+                eprintln!("{SERVER_JOIN_FAILED_MSG}");
+            }
+        }
     }
 }
 
@@ -1181,7 +1099,7 @@ pub const ROOM_INFO_LOCAL_ADDR: &str = "::1";
 /// `game_name`/`game_state`/`lock` → `GraphwarGameStateManager`；
 /// `player` → `GraphwarPlayerManager`；`axis`/`function`/`time` → `GraphwarModeManager`；
 /// `turn` → `GraphwarTurnManager`；第 5 个 `get_module` 取
-/// `GraphwarServerConnectionHandler`（对象 `+0x94` 的本地端口，会复制到 [`RoomInfoState::local_port`]）。
+/// `GraphwarServerConnectionHandler`（对象 `+0x94` 的本地端口，会写进 `GameInfo.address`）。
 pub const ROOM_INFO_UPDATE_EVENTS: [&str; 9] = [
     "game_name_info_event",
     "player_info_event",
@@ -1194,53 +1112,6 @@ pub const ROOM_INFO_UPDATE_EVENTS: [&str; 9] = [
     "lock_info_event",
 ];
 
-/// 供跨线程读取的标志快照。真实字段在第 7 槽。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RoomManagerSnapshot {
-    pub lock: bool,
-    pub reset_targets_on_partial_hit: bool,
-}
-
-impl From<&GraphwarGameStateManager> for RoomManagerSnapshot {
-    fn from(gsm: &GraphwarGameStateManager) -> Self {
-        Self {
-            lock: gsm.lock,
-            reset_targets_on_partial_hit: gsm.reset_targets_on_partial_hit,
-        }
-    }
-}
-
-/// 闭包捕获的第二个句柄（闭包 `+0x08`，来自 `GameServerData +0x68`）所指向的状态。
-///
-/// 闭包在写 `GameInfo` 之前先锁它，并把数据首字节写成 **1**
-/// （x86 `0x44eb8e mov byte ptr [rbx+0x15],1`；arm64 `0x48230c strb w8,[x20,#0x15]`
-/// 的同一形状）⇒ 每次房间信息整播都置一次"有更新"。
-///
-/// 房间快照只复制跨线程查询用到的两个布尔量，状态管理器与它的队列留在服务器线程。
-///
-/// | 本字段 | 原版对象偏移 | 原版含义 | 档位 |
-/// |---|---|---|---|
-/// | [`Self::manager_bytes`]`.lock` | `GraphwarGameStateManager +0x136` | 房间已锁 | **观测** |
-/// | [`Self::local_port`] | `GraphwarServerConnectionHandler +0x94` | 本地监听端口（`u16`） | **观测**（偏移/类型）/ **推断**（类型名） |
-/// | [`Self::dirty`] | 捕获 `+0x08` 的 `Mutex` 数据首字节 `+0x15` | "房间信息已更新"标志 | **推断**（写入的字节值 = 1 是观测；布尔语义是推断） |
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RoomInfoState {
-    /// 原版 `GraphwarGameStateManager` 数据 `+0x11e`（对象 `+0x136`）的锁位。
-    ///
-    /// 闭包读的是对象 `+0x136`（x86 `0x44e9ee movzx ecx,byte ptr [r15+0x136]`），
-    /// 写进 `GameInfo.locked`（`0x44ecc6`）。本仓同一格在 [`GraphwarGameStateManager::lock`]。
-    pub manager_bytes: RoomManagerSnapshot,
-    /// 原版 `GraphwarServerConnectionHandler +0x94` 的 `u16` 本地端口。
-    ///
-    /// 闭包读的是 `word ptr [rax+0x94]`（x86 `0x44ea90`；arm64 `0x48221c ldrh w9,[x0,#0x94]`）。
-    /// 这个管理器的 `drop_slow` 会 `close([+0x90])` 并遍历连接表逐条 `close`
-    /// （arm64 `0x41a320`、`0x41a378`）⇒ "监听 fd 在 `+0x90`、端口在 `+0x94`"的
-    /// 形状与 `GraphwarServerConnectionHandler` 吻合；**类型名本身是推断**。
-    pub local_port: u16,
-    /// 每次整播置 1 的"有更新"标志（原版捕获 `+0x08` 的 `Mutex` 数据首字节）。
-    pub dirty: bool,
-}
-
 /// 〔观测〕Linux 0x451981..0x451a1a 的 120 B 局部对象。三个房间信息捕获物
 /// 在本体内依次为容器、共享 GameInfo 和更新标志。0x4514bb 组装闭包时交换后两项。
 #[repr(C)]
@@ -1250,7 +1121,7 @@ pub struct GameServerData {
     pub event_handler: GraphwarEventHandler,
     pub modules: Rc<RefCell<GraphwarModuleContainer>>,
     pub room_info: Arc<Mutex<GameInfo>>,
-    pub state: Arc<Mutex<RoomInfoState>>,
+    pub state: Arc<Mutex<bool>>,
     pub running: bool,
 }
 
@@ -1265,7 +1136,7 @@ impl GameServerData {
     /// 这里只构造队列与局部字段。随后 [`Self::assemble`] 填充容器并登记回调。
     pub fn new(
         modules: Rc<RefCell<GraphwarModuleContainer>>,
-        state: Arc<Mutex<RoomInfoState>>,
+        state: Arc<Mutex<bool>>,
         room_info: Arc<Mutex<GameInfo>>,
     ) -> Self {
         Self::with_queue(modules, state, room_info, Rc::new(RefCell::new(GraphwarEventQueue::new())))
@@ -1273,7 +1144,7 @@ impl GameServerData {
 
     fn with_queue(
         modules: Rc<RefCell<GraphwarModuleContainer>>,
-        state: Arc<Mutex<RoomInfoState>>,
+        state: Arc<Mutex<bool>>,
         room_info: Arc<Mutex<GameInfo>>,
         queue: Rc<RefCell<GraphwarEventQueue>>,
     ) -> Self {
@@ -1440,7 +1311,7 @@ impl GameServerData {
 #[derive(Clone)]
 pub struct RoomInfoUpdate {
     modules: Rc<RefCell<GraphwarModuleContainer>>,
-    state: Arc<Mutex<RoomInfoState>>,
+    state: Arc<Mutex<bool>>,
     room_info: Arc<Mutex<GameInfo>>,
 }
 
@@ -1473,7 +1344,7 @@ impl RoomInfoUpdate {
     }
 
     fn call_for<L: ServerListener>(&self) {
-        let (room_name, game_state, current_player_count, local_port, axis_mode, function_mode, time_mode, turn_mode, snapshot) = {
+        let (room_name, game_state, current_player_count, local_port, axis_mode, function_mode, time_mode, turn_mode, locked) = {
             let modules = self.modules.borrow();
             let game_state_manager = modules
                 .get_module::<GraphwarGameStateManager>()
@@ -1504,17 +1375,11 @@ impl RoomInfoUpdate {
                 mode_manager.function_mode,
                 mode_manager.time_mode,
                 turn_manager.get_turn_mode(),
-                RoomManagerSnapshot::from(&*game_state_manager),
+                game_state_manager.lock,
             )
         };
 
-        let locked = snapshot.lock;
-        {
-            let mut state = self.state.lock().expect("RoomInfoState mutex poisoned");
-            state.dirty = true;
-            state.manager_bytes = snapshot;
-            state.local_port = local_port;
-        }
+        *self.state.lock().expect("room update mutex poisoned") = true;
 
         // `IpAddr::from_str("::1")` + 端口 ⇒ `[::1]:<port>`。
         let ip = IpAddr::from_str(ROOM_INFO_LOCAL_ADDR).expect("\"::1\" 是合法 IpAddr");
@@ -1588,8 +1453,6 @@ pub const SERVER_MANAGER_NAMES: [&str; SERVER_MANAGER_COUNT] = [
 pub struct ServerThreadConfig {
     /// 监听地址（原版默认 `"[::]:0"`；支持指定端口或 `"127.0.0.1:0"`）。
     pub bind_addr: String,
-    /// 若宿主禁用 IPv6 且默认地址绑定失败时，允许回落到 `"127.0.0.1:0"`。
-    pub fallback_ipv4: bool,
     /// 第 7 槽的初始房间名。`reset_modes` 恢复最近的 `name_` 值，未设置时为空。
     pub room_name: String,
     /// 关卡障碍生成使用的确定性种子。
@@ -1607,7 +1470,6 @@ impl Default for ServerThreadConfig {
     fn default() -> Self {
         Self {
             bind_addr: SERVER_DEFAULT_BIND_ADDR.to_string(),
-            fallback_ipv4: true,
             room_name: "Graphwar Game".to_string(),
             seed: [0u8; 32],
             virtual_clock: false,
@@ -1617,18 +1479,17 @@ impl Default for ServerThreadConfig {
     }
 }
 
-/// `game_server_thread` 与外部线程之间的通道集合（对齐 `GraphwarGameServer::start` 的 3 条通道 + 共享状态）。
+/// 〔观测〕0x44f990 中传给 0x438830 的 72 B 捕获区。三个指针对分别
+/// 对应服务端对象 +0x20、+0x00、+0x10 的另一端。反向通道的实际载荷未知。
+#[repr(C)]
 pub struct ServerThreadChannels {
-    /// 外部 → 服务端线程的控制/消息输入通道。
-    pub inbound: mpsc::Receiver<RxTxData>,
-    /// 服务端线程 → 外部的状态/事件输出通道。
-    pub outbound: mpsc::Sender<RxTxData>,
-    /// 服务端线程 → 主线程的监听端口上报通道。
     pub port_tx: mpsc::Sender<Result<u16, String>>,
-    /// 与 `GameServerData` 共享的房间信息快照。
+    pub inbound: mpsc::Receiver<RxTxData>,
+    pub outbound: mpsc::Sender<RxTxData>,
     pub room_info: Arc<Mutex<GameInfo>>,
-    /// 与 `GameServerData` 共享的锁位/本地端口/脏标志状态。
-    pub room_state: Arc<Mutex<RoomInfoState>>,
+    pub room_state: Arc<Mutex<bool>>,
+    pub requested_port: Option<u16>,
+    pub check_single_connection: bool,
 }
 
 /// `game_server_thread` 退出时返回的运行摘要（便于主线程与外部真值测试校验）。
@@ -1663,36 +1524,35 @@ pub struct ServerThreadSummary {
 /// 原版 `graphwar_game_server::game_server_thread`（独立自由函数，三平台反汇编恢复）。
 ///
 /// 〔观测〕Linux 0x4500c0。端口上报后启动时钟循环，订阅者在 Tick 出队时读写网络。
-/// 未到期才读取控制命令并再次查时钟。停机时先通知宿主，再清理玩家和剩余事件。
+/// 未到期才读取控制命令并再次查时钟。停机时先写日志，再清理玩家和剩余事件。
 /// 逐次时钟读数、两条事件泵路径和参考运行见 docs/06 §38。
 pub fn game_server_thread(
     config: ServerThreadConfig,
     channels: ServerThreadChannels,
 ) -> ServerThreadSummary {
-    game_server_thread_inner(config, channels, None)
+    game_server_thread_with(config, channels, |addr| TcpListener::bind(addr))
 }
 
-fn game_server_thread_inner(
+/// 对拍只替换 bind 边界。保留监听地址选择、端口回报、主循环和收尾。
+#[inline(always)]
+#[doc(hidden)]
+pub fn game_server_thread_with<L: ServerListener>(
     config: ServerThreadConfig,
     channels: ServerThreadChannels,
-    bound_addr_slot: Option<Arc<Mutex<Option<std::net::SocketAddr>>>>,
+    bind: impl FnOnce(&str) -> std::io::Result<L>,
 ) -> ServerThreadSummary {
     use crate::_scaffold::server_clock::ThreadClock;
     use std::time::Duration;
 
-    // 1. 绑定非阻塞 TCP 监听套接字（原版在构造 ServerConnectionHandler 时执行）
-    let bind_res = TcpListener::bind(&config.bind_addr).or_else(|err| {
-        if config.fallback_ipv4 && config.bind_addr == SERVER_DEFAULT_BIND_ADDR {
-            TcpListener::bind("0.0.0.0:0")
-        } else {
-            Err(err)
-        }
-    });
-    let listener = match bind_res {
+    // 0x450599..0x4506f6。错误原样走端口通道，日志前缀属于接收端。
+    let bind_addr = match channels.requested_port {
+        Some(port) => format!("[::]:{port}"),
+        None => config.bind_addr.clone(),
+    };
+    let listener = match bind(&bind_addr) {
         Ok(l) => l,
         Err(e) => {
-            let msg = format!("{SERVER_BIND_FAILED_PREFIX}{e}");
-            let _ = channels.port_tx.send(Err(msg));
+            let _ = channels.port_tx.send(Err(e.to_string()));
             let final_room_info = channels
                 .room_info
                 .lock()
@@ -1719,7 +1579,7 @@ fn game_server_thread_inner(
         wait_for_commands: false,
         sleep_limit: (config.max_sleep_ms != 0).then(|| Duration::from_millis(config.max_sleep_ms)),
     };
-    game_server_thread_on(config, channels, bound_addr_slot, listener, &mut clock)
+    game_server_thread_on(config, channels, listener, &mut clock)
 }
 
 /// 端口与时钟可由测试替换。这里和 `handle_server_control_command` 在原版都属于
@@ -1729,7 +1589,6 @@ fn game_server_thread_inner(
 pub fn game_server_thread_on<L: ServerListener>(
     config: ServerThreadConfig,
     channels: ServerThreadChannels,
-    bound_addr_slot: Option<Arc<Mutex<Option<std::net::SocketAddr>>>>,
     listener: L,
     clock: &mut impl crate::_scaffold::server_clock::ServerClock,
 ) -> ServerThreadSummary {
@@ -1740,11 +1599,6 @@ pub fn game_server_thread_on<L: ServerListener>(
         .local_addr()
         .expect("bound listener must have local_addr");
     let local_port = local_addr.port();
-    if let Some(slot) = &bound_addr_slot {
-        if let Ok(mut guard) = slot.lock() {
-            *guard = Some(local_addr);
-        }
-    }
     let mut data = GameServerData::new(
         Rc::new(RefCell::new(GraphwarModuleContainer::new())),
         channels.room_state.clone(),
@@ -1752,7 +1606,7 @@ pub fn game_server_thread_on<L: ServerListener>(
     );
     let accepted = Rc::new(std::cell::Cell::new(0));
     let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&config.seed)));
-    data.assemble(listener, false, rng.clone(), accepted.clone());
+    data.assemble(listener, channels.check_single_connection, rng.clone(), accepted.clone());
     let assembled_managers = data.modules.borrow().len();
     // 初始名字在第 7 槽。GameServerData +0 在收到 name_ 之前仍是空串。
     data.module::<GraphwarGameStateManager>()
@@ -1790,8 +1644,17 @@ pub fn game_server_thread_on<L: ServerListener>(
             }
         } else {
             // 0x451c95..0x45246a。stop 仅清 running，仍读到通道暂空。
-            for item in channels.inbound.try_iter() {
-                let RxTxData::Text(cmd) = item else { continue };
+            loop {
+                let cmd = match channels.inbound.try_recv() {
+                    Ok(RxTxData(cmd)) => cmd,
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        // 宿主回收保护。替换对象时句柄被释放，避免留下无人可停的监听器。
+                        // 0x3faf60 将断开和暂空合并，原版此时的后续清理时机未知。
+                        data.running = false;
+                        break;
+                    }
+                };
                 handle_server_control_command::<L>(&mut data, &cmd, &mut last_level, &rng);
                 commands_handled.push(cmd);
             }
@@ -1813,9 +1676,7 @@ pub fn game_server_thread_on<L: ServerListener>(
     }
 
     // 0x45271a 先记录停止消息，0x45278e 移除玩家，0x45279b 最后泵一次。
-    let _ = channels
-        .outbound
-        .send(RxTxData::Text(SERVER_STOP_LOG_MSG.to_string()));
+    eprintln!("{SERVER_STOP_LOG_MSG}");
     let removed = data
         .module::<GraphwarGameStateManager>()
         .borrow_mut()
@@ -1898,138 +1759,6 @@ fn handle_server_control_command<L: ServerListener>(
     }
 }
 
-/// 托管内嵌 `game_server_thread` 的高层句柄（供 Wave 4 Slice 3 战役/LAN 房主路径使用）。
-pub struct EmbeddedServerHandle {
-    pub server: GraphwarGameServer,
-    port_rx: Option<mpsc::Receiver<Result<u16, String>>>,
-    cached_port: Option<u16>,
-    bound_addr: Arc<Mutex<Option<std::net::SocketAddr>>>,
-    pub room_info: Arc<Mutex<GameInfo>>,
-    pub room_state: Arc<Mutex<RoomInfoState>>,
-    pub summary: Arc<Mutex<Option<ServerThreadSummary>>>,
-}
-
-impl GraphwarGameServer {
-    /// 以原版 `start` 线程模型拉起真实的 `game_server_thread`（含 20-manager 装配与 60 Hz 循环）。
-    pub fn spawn_embedded(
-        room_id: Option<u16>,
-        config: ServerThreadConfig,
-    ) -> EmbeddedServerHandle {
-        let room_info = Arc::new(Mutex::new(GameInfo::default()));
-        let room_state = Arc::new(Mutex::new(RoomInfoState::default()));
-        let summary = Arc::new(Mutex::new(None));
-        let bound_addr = Arc::new(Mutex::new(None));
-
-        let ri = Arc::clone(&room_info);
-        let rs = Arc::clone(&room_state);
-        let sum = Arc::clone(&summary);
-        let ba = Arc::clone(&bound_addr);
-
-        let (server, port_rx) = Self::start(room_id, move |endpoints, port_tx| {
-            let channels = ServerThreadChannels {
-                inbound: endpoints.inbound,
-                outbound: endpoints.outbound,
-                port_tx,
-                room_info: ri,
-                room_state: rs,
-            };
-            let result = game_server_thread_inner(config, channels, Some(ba));
-            if let Ok(mut slot) = sum.lock() {
-                *slot = Some(result);
-            }
-        });
-
-        EmbeddedServerHandle {
-            server,
-            port_rx: Some(port_rx),
-            cached_port: None,
-            bound_addr,
-            room_info,
-            room_state,
-            summary,
-        }
-    }
-}
-
-impl EmbeddedServerHandle {
-    /// 首次调用时阻塞读取 `game_server_thread` 上报的端口并缓存（与 `ServerPortSlot::get_server_port` 同口径）。
-    pub fn get_server_port(&mut self) -> Result<u16, String> {
-        if let Some(p) = self.cached_port {
-            return Ok(p);
-        }
-        let Some(rx) = self.port_rx.take() else {
-            return Err(SERVER_THREAD_DIED.to_string());
-        };
-        match rx.recv() {
-            Ok(Ok(port)) => {
-                self.cached_port = Some(port);
-                Ok(port)
-            }
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err(SERVER_THREAD_DIED.to_string()),
-        }
-    }
-
-    /// 返回实际监听地址（在 `get_server_port()` 成功后可用）。
-    pub fn bound_addr(&self) -> Option<std::net::SocketAddr> {
-        self.bound_addr.lock().ok().and_then(|g| *g)
-    }
-
-    /// 返回本机客户端应连向此内嵌服务端的环回地址（IPv6 双栈优先 `[::1]:port`，IPv4 回退 `127.0.0.1:port`）。
-    pub fn local_connect_addr(&mut self) -> Result<std::net::SocketAddr, String> {
-        let port = self.get_server_port()?;
-        let is_v6 = self.bound_addr().is_some_and(|a| a.is_ipv6());
-        let ip = if is_v6 {
-            std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
-        } else {
-            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
-        };
-        Ok(std::net::SocketAddr::new(ip, port))
-    }
-
-    /// 向服务端线程下发战役关卡命令（如 `"level_6"`）。
-    pub fn setup_level(&self, level_name: &str) -> bool {
-        self.server
-            .to_server
-            .send(RxTxData::Text(level_name.to_string()))
-            .is_ok()
-    }
-
-    /// 向服务端线程下发改名命令（自动加 `"name_"` 前缀）。
-    pub fn set_room_name(&self, name: &str) -> bool {
-        self.server
-            .to_server
-            .send(RxTxData::Text(format!("{SERVER_NAME_PREFIX}{name}")))
-            .is_ok()
-    }
-
-    /// 向服务端线程下发 `"reset_modes"` 命令。
-    pub fn reset_modes(&self) -> bool {
-        self.server
-            .to_server
-            .send(RxTxData::Text(SERVER_RESET_MODES_CMD.to_string()))
-            .is_ok()
-    }
-
-    /// 读取当前共享的 `GameInfo` 快照。
-    pub fn room_info_snapshot(&self) -> GameInfo {
-        self.room_info
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
-    }
-
-    /// 发送 `"stop"` 命令并 join 后台服务端线程（失败按 `SERVER_JOIN_FAILED_MSG` 报错），返回退出摘要。
-    pub fn stop(&mut self) -> Option<ServerThreadSummary> {
-        let _ = self
-            .server
-            .to_server
-            .send(RxTxData::Text(SERVER_STOP_CMD.to_string()));
-        self.server.join().expect(SERVER_JOIN_FAILED_MSG);
-        self.summary.lock().ok().and_then(|s| s.clone())
-    }
-}
-
 #[cfg(test)]
 mod f3_start_tests {
     use super::*;
@@ -2046,73 +1775,19 @@ mod f3_start_tests {
         assert_eq!(SPAWN_FAILED_MSG.len(), 34);
     }
 
-    /// `start` 真的拉起命名线程，三条通道全部接通：端口结果、双向收发、正常 join。
     #[test]
-    fn start_spawns_a_named_thread_and_wires_three_channels() {
-        let (mut server, port_rx) = GraphwarGameServer::start(Some(7), |endpoints, port_tx| {
-            assert_eq!(std::thread::current().name(), Some("room-7"));
-            // 外部 → 服务端线程
-            let inbound = endpoints.inbound.recv().expect("外部 → 服务端消息");
-            assert_eq!(inbound, RxTxData::Text("ping".into()));
-            // 服务端线程 → 外部
-            endpoints
-                .outbound
-                .send(RxTxData::Text("pong".into()))
-                .expect("服务端 → 外部消息");
-            // 端口结果
-            port_tx.send(Ok(40404)).expect("端口上报");
+    fn stop_joins_even_after_a_failed_send_and_does_not_rethrow_a_panic() {
+        let mut server = GraphwarGameServer::new(None, false);
+        let (tx, rx) = mpsc::channel();
+        server.start_on(move |channels| {
+            drop(channels);
+            tx.send(()).unwrap();
+            panic!("worker failure");
         });
-
-        assert_eq!(server.thread_name, "room-7");
-        server
-            .to_server
-            .send(RxTxData::Text("ping".into()))
-            .expect("外部发送");
-        assert_eq!(port_rx.recv().expect("端口结果"), Ok(40404));
-        assert_eq!(
-            server.from_server.recv().expect("服务端应答"),
-            RxTxData::Text("pong".into())
-        );
-        assert!(server.is_running());
-        server.join().expect("服务端线程正常退出");
-        assert!(!server.is_running());
-        // 幂等。
-        server.join().expect("重复 join 不 panic");
-    }
-
-    /// `room_id = None` ⇒ 线程名就是 `room-auto`，字节帧也能原样过通道。
-    #[test]
-    fn start_with_none_names_the_thread_room_auto() {
-        let (mut server, port_rx) = GraphwarGameServer::start(None, |endpoints, port_tx| {
-            assert_eq!(std::thread::current().name(), Some(AUTO_THREAD_NAME));
-            endpoints
-                .outbound
-                .send(RxTxData::Bytes(vec![1, 2, 3]))
-                .expect("字节帧");
-            port_tx.send(Ok(0)).expect("端口上报");
-        });
-
-        assert_eq!(
-            server.from_server.recv().expect("字节帧"),
-            RxTxData::Bytes(vec![1, 2, 3])
-        );
-        assert_eq!(port_rx.recv().expect("端口结果"), Ok(0));
-        server.join().expect("join");
-    }
-
-    /// 启动错误也走同一条结果通道（`Err(String)` 原样到达外部）。
-    #[test]
-    fn start_forwards_the_bind_error_over_the_port_channel() {
-        let (mut server, port_rx) = GraphwarGameServer::start(Some(9), |_endpoints, port_tx| {
-            port_tx
-                .send(Err("Server failed to bind: address in use".into()))
-                .expect("错误上报");
-        });
-        assert_eq!(
-            port_rx.recv().expect("结果"),
-            Err("Server failed to bind: address in use".into())
-        );
-        server.join().expect("join");
+        rx.recv().unwrap();
+        server.stop();
+        assert!(server.thread.is_none());
+        server.stop();
     }
 }
 
@@ -2130,7 +1805,7 @@ mod f3_room_info_update_tests {
         player_manager: Rc<RefCell<GraphwarPlayerManager>>,
         mode_manager: Rc<RefCell<GraphwarModeManager>>,
         turn_manager: Rc<RefCell<TurnManager>>,
-        state: Arc<Mutex<RoomInfoState>>,
+        state: Arc<Mutex<bool>>,
         room_info: Arc<Mutex<GameInfo>>,
     }
 
@@ -2162,14 +1837,7 @@ mod f3_room_info_update_tests {
             container.add_module(Rc::clone(&turn_manager));
         }
 
-        let state = Arc::new(Mutex::new(RoomInfoState {
-            manager_bytes: RoomManagerSnapshot {
-                lock: true,
-                ..RoomManagerSnapshot::default()
-            },
-            local_port: 35245,
-            dirty: false,
-        }));
+        let state = Arc::new(Mutex::new(false));
         let room_info = Arc::new(Mutex::new(GameInfo::default()));
         let mut data = GameServerData::new(
             Rc::clone(&modules),
@@ -2221,13 +1889,7 @@ mod f3_room_info_update_tests {
         drop(info);
 
         // 捕获 `+0x08` 的"有更新"字节：每次整播都置 1。
-        let state = f.state.lock().expect("RoomInfoState");
-        assert!(state.dirty);
-        assert_eq!(state.local_port, 35245);
-        assert!(
-            state.manager_bytes.lock,
-            "锁位只从 GameStateManager 的同一格（RoomManagerSnapshot.lock）读"
-        );
+        assert!(*f.state.lock().unwrap());
     }
 
     /// 管理器状态改了之后再触发一次，`GameInfo` **整份覆盖**（不是只改变化的字段）。
@@ -2257,13 +1919,10 @@ mod f3_room_info_update_tests {
             .borrow_mut()
             .set_turn_mode(TurnMode::SequentialTurns);
 
-        // ② 改捕获 `+0x08` 的状态（锁位 + 端口），并把 dirty 先清掉。
+        // ② 连接管理器提供新端口，共享更新位从 false 起步。
         {
-            let mut state = f.state.lock().expect("RoomInfoState");
-            state.manager_bytes.lock = true;
-            state.local_port = 9;
             f.data.module::<GraphwarServerConnectionHandler>().borrow_mut().local_port = 40000;
-            state.dirty = false;
+            *f.state.lock().unwrap() = false;
         }
 
         // ③ 第二次触发。
@@ -2281,7 +1940,7 @@ mod f3_room_info_update_tests {
         assert!(!info.locked);
         drop(info);
 
-        assert!(f.state.lock().expect("RoomInfoState").dirty);
+        assert!(*f.state.lock().unwrap());
     }
 
     /// 9 条事件名逐条登记（与 arm64 `0x484624..0x484a3c` / x86 `0x451560..0x451913` 同序）。

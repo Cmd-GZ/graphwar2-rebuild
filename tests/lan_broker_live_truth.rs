@@ -725,23 +725,27 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
 
     // 3. 房主 GraphwarBackend：走 GraphwarBackend::process_at 刷新 LanRoomInfo 并广播到 client_lan_addr
     let mut host_backend = GraphwarBackend::new();
-    host_backend.start_server(0, 0);
-    host_backend.connect_local_server(Some(35245));
+    let mut server = gw2_rebuild::graphwar_game_server::GraphwarGameServer::new(None, false);
+    server.cached_port = Some(35245);
+    host_backend.server = Some(server);
+    host_backend.connect_local_server();
     let host_lan_addr = host_backend
         .start_lan_broadcaster_live_with_addrs(loop_any, client_lan_addr)
         .expect("start host live LAN");
 
-    let mut host_process = LiveNetworkBackendHost {
-        game_state: GameState::Setup,
-        server_port: Some(35245),
-        room_info: Some(sample_broadcast(
-            "Backend LAN Room",
-            GameState::Setup,
-            2,
-            "192.0.2.3:4567",
-            false,
-        )),
-    };
+    {
+        use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
+        use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
+        let modules = host_backend.client.as_ref().unwrap().modules.borrow();
+        let state = modules.get_module::<GraphwarGameStateManager>().unwrap();
+        state.borrow_mut().game_name = "Backend LAN Room".into();
+        state.borrow_mut().state = GameState::Setup;
+        let players = modules.get_module::<GraphwarPlayerManager>().unwrap();
+        for id in [101, 102] {
+            players.borrow_mut().add_player(id, 1);
+        }
+    }
+    let mut host_process = LiveNetworkBackendHost;
 
     let t0 = Instant::now();
     let host_steps = host_backend.process_at(&mut host_process, t0 + Duration::from_secs(2));
@@ -755,7 +759,7 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
     );
 
     // 4. 驱动 client_backend.process() 直到同时收到实时 LAN 房间和实时 Broker 房间
-    let mut client_host = LiveNetworkBackendHost::default();
+    let mut client_host = LiveNetworkBackendHost;
     let ready = poll_until(Duration::from_secs(2), || {
         let steps = client_backend.process(&mut client_host);
         assert_eq!(steps, vec![ProcessStep::LanBroadcaster, ProcessStep::Broker]);

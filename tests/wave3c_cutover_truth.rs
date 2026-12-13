@@ -119,7 +119,7 @@ fn lan_broadcaster_ephemeral_port_sync_and_room_info_accessors() {
 #[test]
 fn backend_live_lan_and_broker_accessors_reflect_lifecycle() {
     let mut backend = GraphwarBackend::new();
-    let mut host = LiveNetworkBackendHost::default();
+    let mut host = LiveNetworkBackendHost;
     assert!(!backend.live_lan_has_room_info());
     assert_eq!(backend.live_lan_packets_received(), 0);
     assert_eq!(backend.live_lan_broadcasts_sent(), 0);

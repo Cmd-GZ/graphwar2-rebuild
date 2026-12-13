@@ -25,7 +25,7 @@ use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_game_info::GameInfo;
 use gw2_rebuild::graphwar_game_server::{
-    game_server_thread, GraphwarGameServer, RoomInfoState, RxTxData, ServerThreadChannels,
+    game_server_thread, GraphwarGameServer, ServerThreadChannels,
     ServerThreadConfig, ROOM_INFO_UPDATE_EVENTS, SERVER_JOIN_FAILED_MSG, SERVER_MANAGER_COUNT,
     SERVER_MANAGER_NAMES, SERVER_PERIODIC_TICK_MODULO, SERVER_RESET_MODES_CMD, SERVER_STOP_CMD,
     SERVER_STOP_LOG_MSG,
@@ -348,19 +348,18 @@ fn game_server_thread_assembles_20_managers_runs_60hz_and_handles_all_control_co
     let (out_tx, out_rx) = mpsc::channel();
     let (port_tx, port_rx) = mpsc::channel();
     let room_info = Arc::new(Mutex::new(GameInfo::default()));
-    let room_state = Arc::new(Mutex::new(RoomInfoState::default()));
+    let room_state = Arc::new(Mutex::new(false));
 
     // 预注入 4 类原版控制命令（不含 stop，让 605 tick 完整跑完两次 300-tick 周期检查）
     cmd_tx
-        .send(RxTxData::Text("name_MyRoom".into()))
+        .send("name_MyRoom".into())
         .expect("send name");
     cmd_tx
-        .send(RxTxData::Text("level_6".into()))
+        .send("level_6".into())
         .expect("send level");
 
     let cfg = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".into(),
-        fallback_ipv4: false,
         room_name: "Graphwar Game".into(),
         seed: [7u8; 32],
         virtual_clock: true,
@@ -373,6 +372,8 @@ fn game_server_thread_assembles_20_managers_runs_60hz_and_handles_all_control_co
         port_tx,
         room_info: Arc::clone(&room_info),
         room_state: Arc::clone(&room_state),
+        requested_port: None,
+        check_single_connection: false,
     };
 
     let summary = game_server_thread(cfg, channels);
@@ -391,10 +392,8 @@ fn game_server_thread_assembles_20_managers_runs_60hz_and_handles_all_control_co
     assert_eq!(summary.removed_players_on_shutdown, 0);
     assert_eq!(summary.final_room_info.room_name, "MyRoom");
     assert_eq!(summary.final_room_info.time_mode, TimeMode::Timer1m);
-    assert!(!room_state.lock().unwrap().manager_bytes.reset_targets_on_partial_hit);
-    let out_msgs: Vec<RxTxData> = out_rx.try_iter().collect();
-    assert!(!out_msgs.contains(&RxTxData::Text("level_ready:level_6".into())));
-    assert!(out_msgs.contains(&RxTxData::Text(SERVER_STOP_LOG_MSG.into())));
+    assert!(*room_state.lock().unwrap());
+    assert!(out_rx.try_iter().next().is_none());
 }
 
 #[test]
@@ -403,20 +402,19 @@ fn game_server_thread_reset_modes_and_stop_command_restore_defaults() {
     let (out_tx, _out_rx) = mpsc::channel();
     let (port_tx, port_rx) = mpsc::channel();
     let room_info = Arc::new(Mutex::new(GameInfo::default()));
-    let room_state = Arc::new(Mutex::new(RoomInfoState::default()));
+    let room_state = Arc::new(Mutex::new(false));
 
-    cmd_tx.send(RxTxData::Text("name_HostAlpha".into())).unwrap();
-    cmd_tx.send(RxTxData::Text("level_17".into())).unwrap();
+    cmd_tx.send("name_HostAlpha".into()).unwrap();
+    cmd_tx.send("level_17".into()).unwrap();
     cmd_tx
-        .send(RxTxData::Text(SERVER_RESET_MODES_CMD.into()))
+        .send(SERVER_RESET_MODES_CMD.into())
         .unwrap();
     cmd_tx
-        .send(RxTxData::Text(SERVER_STOP_CMD.into()))
+        .send(SERVER_STOP_CMD.into())
         .unwrap();
 
     let cfg = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".into(),
-        fallback_ipv4: false,
         room_name: "Graphwar Game".into(),
         seed: [3u8; 32],
         virtual_clock: true,
@@ -431,6 +429,8 @@ fn game_server_thread_reset_modes_and_stop_command_restore_defaults() {
             port_tx,
             room_info: Arc::clone(&room_info),
             room_state: Arc::clone(&room_state),
+            requested_port: None,
+            check_single_connection: false,
         },
     );
     assert!(port_rx.recv().unwrap().is_ok());
@@ -445,30 +445,23 @@ fn game_server_thread_reset_modes_and_stop_command_restore_defaults() {
     assert_eq!(summary.final_room_info.turn_mode, TurnMode::SequentialTurns);
     assert_eq!(summary.final_room_info.game_state, GameState::Setup);
     assert!(!summary.final_room_info.locked);
-    assert!(
-        !room_state
-            .lock()
-            .unwrap()
-            .manager_bytes
-            .reset_targets_on_partial_hit
-    );
+    assert!(*room_state.lock().unwrap());
 }
 
 #[test]
 fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_handshake() {
-    let mut handle = GraphwarGameServer::spawn_embedded(
-        None,
-        ServerThreadConfig {
+    let mut handle = GraphwarGameServer::new(None, false);
+    let (tx, rx) = std::sync::mpsc::channel();
+    handle.start_on(move |channels| {
+        let config = ServerThreadConfig {
             bind_addr: "127.0.0.1:0".into(),
-            fallback_ipv4: false,
             room_name: "Slice3 Loopback".into(),
             seed: [9u8; 32],
-            virtual_clock: false,
-            max_ticks: None,
-            max_sleep_ms: 0,
-        },
-    );
-    assert_eq!(handle.server.thread_name, "room-auto");
+            ..Default::default()
+        };
+        tx.send(game_server_thread(config, channels)).unwrap();
+    });
+    assert_eq!(handle.thread.as_ref().unwrap().thread().name(), Some("room-auto"));
     let port = handle.get_server_port().expect("embedded server port");
     assert_eq!(handle.get_server_port().expect("cached port"), port);
 
@@ -519,7 +512,7 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
     }
     assert_eq!(requests, 1);
     // 0x451a99 上报端口时 Setup 尚在队列，第一次 0x451bdf 才更新房间信息。
-    assert_eq!(handle.room_info_snapshot().room_name, "Slice3 Loopback");
+    assert_eq!(handle.room_info.lock().unwrap().room_name, "Slice3 Loopback");
     assert_eq!(ids, [client_rc.borrow().connection_id]);
     assert_eq!(client_rc.borrow().connected, 1);
     assert!(client_rc.borrow().latched);
@@ -529,7 +522,8 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
         ConnectionState::Disconnected
     );
 
-    let summary = handle.stop().expect("server thread summary");
+    handle.stop();
+    let summary = rx.recv().unwrap();
     assert_eq!(summary.accepted_connections, 1);
     assert_eq!(summary.stop_log, SERVER_STOP_LOG_MSG);
 }
@@ -541,16 +535,18 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
 #[test]
 fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_tailcall() {
     let mut backend = GraphwarBackend::new();
-    let mut host = RecordingBackendHost {
-        game_state: GameState::Setup,
-        server_port: Some(35245),
-        ..RecordingBackendHost::default()
+    let mut host = RecordingBackendHost::default();
+    let set_state = |b: &GraphwarBackend, state| {
+        b.client.as_ref().unwrap().modules.borrow()
+            .get_module::<GraphwarGameStateManager>().unwrap().borrow_mut().state = state;
     };
 
     // ① 客户端槽为空（[backend+0x1e0] == 0），即使 回放播放器存在 且 server+lan 均存在，
     //    也不运行 ReplayPlayer / GameClient / LanRoomInfo，仅运行 LanBroadcaster + Broker。
     backend.replay = Some(GraphwarReplayPlayer::default());
-    backend.start_server(0, 0);
+    let mut server = GraphwarGameServer::new(None, false);
+    server.cached_port = Some(35245);
+    backend.server = Some(server);
     backend.start_lan_broadcaster(0).unwrap();
     backend.broker = Some(Default::default());
     let steps = backend.process(&mut host);
@@ -561,7 +557,7 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
     // ② 根节点先停掉旧回放，再启动本地客户端。单独换客户端不会删除播放器。
     backend.stop_client();
     host.calls.clear();
-    let local_steps = backend.connect_local_server(Some(35245));
+    let local_steps = backend.connect_local_server();
     assert_eq!(
         local_steps,
         vec![
@@ -579,6 +575,7 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
     assert!(!backend.is_replay_active());
     assert!(backend.replay.is_none());
 
+    set_state(&backend, GameState::Setup);
     let steps2 = backend.process(&mut host);
     assert_eq!(
         steps2,
@@ -593,7 +590,7 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
 
     // ③ 对局进入 WaitingForFunctions 后，LanRoomInfo 必须跳过（仅 Setup 刷新）
     host.calls.clear();
-    host.game_state = GameState::WaitingForFunctions;
+    set_state(&backend, GameState::WaitingForFunctions);
     let steps3 = backend.process(&mut host);
     assert_eq!(
         steps3,
@@ -606,9 +603,9 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
 
     // ④ 进入回放模式 + Setup：全部 5 步按精确二进制顺序执行
     host.calls.clear();
-    host.game_state = GameState::Setup;
     backend.start_client_to_replay(Vec::new(), |_| gw2_rebuild::graphwar_replay_player::NoInjectTarget);
     assert!(backend.is_replay_active());
+    set_state(&backend, GameState::Setup);
     let steps4 = backend.process(&mut host);
     assert_eq!(
         steps4,
@@ -628,9 +625,9 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
     backend.subscribe_to_event("game_state_info_event", |_| {});
 
     // 无 server 或无 port 时 connect_local_server 必须空返回
-    assert!(backend.connect_local_server(Some(35245)).is_empty());
-    backend.start_server(0, 0);
-    assert!(backend.connect_local_server(None).is_empty());
+    assert!(backend.connect_local_server().is_empty());
+    backend.server = Some(GraphwarGameServer::new(None, false));
+    assert!(backend.connect_local_server().is_empty());
 
     // 无 client 时 dispatch_button_pressed 全部忽略
     assert_eq!(

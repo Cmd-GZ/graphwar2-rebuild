@@ -156,6 +156,37 @@ class Installation(TempCase):
             self.assertEqual(toolchain.download(url, digest, True).read_bytes(), data)
             self.assertEqual(fetch.call_count, 2)
 
+    def test_engine_separator_for_play_and_first_launch(self):
+        marker = self.tmp / build.MARKER
+        marker.touch()
+        engine = self.tmp / "Godot 4.7.exe"
+        extra = ["--server-port=0", "--broker-address", "[::1]:42970", "--broadcast-port", "45000"]
+        with patch.object(build, "CLIENT", self.tmp), patch.object(build, "WINDOWS", True), \
+                patch.object(build, "verify_client"), patch.object(build, "godot_path", return_value=(engine, None)), \
+                patch.object(build.subprocess, "Popen") as launch, patch.object(build, "build", return_value=engine) as make:
+            self.assertEqual(build.main(["--play"]), 0)
+            launch.assert_called_once_with([engine, "--path", self.tmp], cwd=self.tmp)
+            self.assertEqual(build.main(["--play", "--", *extra]), 0)
+            make.assert_not_called()
+            command = [engine, "--path", self.tmp, "--", *extra]
+            launch.assert_called_with(command, cwd=self.tmp)
+            self.assertEqual(build.main(["source.zip", "--", *extra]), 0)
+            self.assertEqual(make.call_args.args[0].source, Path("source.zip"))
+            launch.assert_called_with(command, cwd=self.tmp)
+            with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                build.main(["--build-only", "--", *extra])
+            self.assertEqual(launch.call_count, 3)
+
+    def test_linux_play_forwards_user_arguments_after_separator(self):
+        (self.tmp / build.MARKER).touch()
+        extra = ["--server-port", "65535"]
+        with patch.object(build, "CLIENT", self.tmp), patch.object(build, "WINDOWS", False), \
+                patch.object(build, "verify_client"), patch.object(build, "godot_path", return_value=("godot", None)), \
+                patch.object(build.platform, "machine", return_value="x86_64"), patch.object(build.sys, "platform", "linux"), \
+                patch.object(build.os, "execv") as launch:
+            build.main(["--play", "--", *extra])
+            launch.assert_called_once_with("godot", ["godot", "--path", self.tmp, "--", *extra])
+
     def test_smoke_requires_marker_and_no_errors_even_on_exit_zero(self):
         def run(args, stdout, **kwargs):
             if "--script" in args:

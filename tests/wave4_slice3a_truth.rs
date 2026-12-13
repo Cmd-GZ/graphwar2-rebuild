@@ -26,6 +26,16 @@ use gw2_rebuild::graphwar_replay_reader::{load_game_at, ReplayReadError};
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::turnstate::GameState;
 
+fn start_server(config: ServerThreadConfig) -> GraphwarGameServer {
+    let mut server = GraphwarGameServer::new(None, false);
+    server.start(config);
+    server
+}
+
+fn ipv4_endpoint(server: &mut GraphwarGameServer) -> SocketAddr {
+    (Ipv4Addr::LOCALHOST, server.get_server_port().unwrap()).into()
+}
+
 fn make_seed(v: u64) -> [u8; 32] {
     let mut seed = [0u8; 32];
     seed[..8].copy_from_slice(&v.to_le_bytes());
@@ -75,14 +85,13 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
     // 1) Level 0: miss does not end match, direct hit clears target and ends with Team1 winner
     let cfg = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".to_string(),
-        fallback_ipv4: true,
         room_name: "Level 0".to_string(),
         seed: make_seed(0x0102_0304),
         virtual_clock: false,
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     };
-    let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
+    let mut srv = start_server(cfg);
     let port = srv.get_server_port().expect("embedded server port");
 
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
@@ -157,19 +166,18 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
     );
 
     client.disconnect();
-    let _ = srv.stop();
+    srv.stop();
 
     // 2) Level 6 (C-04 target reset): hitting only one of two targets resets both alive
     let cfg6 = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".to_string(),
-        fallback_ipv4: true,
         room_name: "Level 6".to_string(),
         seed: make_seed(0x0607_0809),
         virtual_clock: false,
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     };
-    let mut srv6 = GraphwarGameServer::spawn_embedded(None, cfg6);
+    let mut srv6 = start_server(cfg6);
     let port6 = srv6.get_server_port().expect("embedded server port for level 6");
     let addr6 = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port6);
     let mut client6 = LiveGameClient::connect_network(
@@ -223,7 +231,7 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
     );
 
     client6.disconnect();
-    let _ = srv6.stop();
+    srv6.stop();
 }
 
 /// 一台真实的回环服务器，客户端同时控制两名电脑玩家和一名真人。
@@ -240,10 +248,10 @@ fn live_bot_turns_use_the_queue_and_independent_receivers() {
             max_sleep_ms: 0,
             ..ServerThreadConfig::default()
         };
-        let mut server = GraphwarGameServer::spawn_embedded(None, cfg);
+        let mut server = start_server(cfg);
         let mut host = LiveGameClient::connect_network(
             LiveClientMode::MultiplayerHost,
-            server.local_connect_addr().unwrap(),
+            ipv4_endpoint(&mut server),
             test_profile("BotHost"),
             true,
             Some(0),
@@ -298,7 +306,7 @@ fn live_bot_turns_use_the_queue_and_independent_receivers() {
             }));
         }
         host.disconnect();
-        let _ = server.stop();
+        server.stop();
     }
 }
 
@@ -306,13 +314,13 @@ fn live_bot_turns_use_the_queue_and_independent_receivers() {
 #[test]
 fn connection_id_and_bot_worker_belong_to_the_target_peer() {
     use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
-    let mut server = GraphwarGameServer::spawn_embedded(None, ServerThreadConfig {
+    let mut server = start_server(ServerThreadConfig {
         bind_addr: "127.0.0.1:0".into(),
         seed: make_seed(0x45aab0),
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     });
-    let addr = server.local_connect_addr().unwrap();
+    let addr = ipv4_endpoint(&mut server);
     let mut owner = LiveGameClient::connect_network(
         LiveClientMode::MultiplayerHost, addr, test_profile("Owner"), true, None,
     );
@@ -345,22 +353,21 @@ fn connection_id_and_bot_worker_belong_to_the_target_peer() {
     assert_eq!(peer.event_counts.get("NewConnection"), Some(&1));
     peer.disconnect();
     owner.disconnect();
-    let _ = server.stop();
+    server.stop();
 }
 
 #[test]
 fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
     let cfg = ServerThreadConfig {
         bind_addr: SERVER_DEFAULT_BIND_ADDR.to_string(),
-        fallback_ipv4: true,
         room_name: "Graphwar Game".to_string(),
         seed: make_seed(0x0000_0008),
         virtual_clock: false,
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     };
-    let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
-    let host_addr = srv.local_connect_addr().expect("host dual-stack connect addr");
+    let mut srv = start_server(cfg);
+    let host_addr = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, srv.get_server_port().unwrap()));
     let port = host_addr.port();
     let v4_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
 
@@ -469,7 +476,7 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
 
     peer.disconnect();
     host.disconnect();
-    let _ = srv.stop();
+    srv.stop();
 }
 
 #[test]
@@ -823,15 +830,14 @@ fn check_departure(client: &LiveGameClient, departed: &[LiveEntityRecord]) {
 fn live_server_entity_removed_auto_fires_sequential() {
     let cfg = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".to_string(),
-        fallback_ipv4: true,
         room_name: "EntityRemSeq".to_string(),
         seed: make_seed(0x0047_6a20),
         virtual_clock: false,
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     };
-    let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
-    let addr = srv.local_connect_addr().expect("embedded server addr");
+    let mut srv = start_server(cfg);
+    let addr = ipv4_endpoint(&mut srv);
 
     let mut host = LiveGameClient::connect_network(
         LiveClientMode::MultiplayerHost,
@@ -903,7 +909,7 @@ fn live_server_entity_removed_auto_fires_sequential() {
 
     check_departure(survivor, &departed);
     survivor.disconnect();
-    let _ = srv.stop();
+    srv.stop();
 }
 
 #[test]
@@ -912,15 +918,14 @@ fn live_server_entity_removed_simultaneous_auto_fires_remaining_shot() {
 
     let cfg = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".to_string(),
-        fallback_ipv4: true,
         room_name: "EntityRemSim".to_string(),
         seed: make_seed(0x0047_6a21),
         virtual_clock: false,
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     };
-    let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
-    let addr = srv.local_connect_addr().expect("embedded server addr");
+    let mut srv = start_server(cfg);
+    let addr = ipv4_endpoint(&mut srv);
 
     let mut host = LiveGameClient::connect_network(
         LiveClientMode::MultiplayerHost,
@@ -995,5 +1000,5 @@ fn live_server_entity_removed_simultaneous_auto_fires_remaining_shot() {
 
     check_departure(&host, &departed);
     host.disconnect();
-    let _ = srv.stop();
+    srv.stop();
 }

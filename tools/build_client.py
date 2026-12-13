@@ -158,8 +158,11 @@ def build(args):
     return engine
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="分隔符 -- 后的参数原样交给游戏。例如 --play -- --server-port=35245",
+    )
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("source", type=Path, nargs="?", help="Graphwar.exe、Graphwar.pck 或原版 ZIP")
     inputs.add_argument("--select", action="store_true", help="重新选择资源包")
@@ -168,7 +171,12 @@ def main():
     parser.add_argument("--offline", action="store_true", help="仅使用本地工具与 Cargo 缓存")
     parser.add_argument("--godot", help="指定本机 Godot 4.7.2 可执行文件")
     parser.add_argument("--portable", action="store_true", help="Windows 强制使用独立 GNU 工具链")
-    args = parser.parse_args()
+    argv = sys.argv[1:] if argv is None else argv
+    separator = argv.index("--") if "--" in argv else len(argv)
+    args = parser.parse_args(argv[:separator])
+    game_args = argv[separator + 1:]
+    if args.build_only and game_args:
+        parser.error("--build-only 不会启动游戏，不能同时传入游戏参数")
     if args.play and args.build_only:
         parser.error("--play 与 --build-only 不能同时使用")
     if args.portable and not WINDOWS:
@@ -186,6 +194,8 @@ def main():
         return 0
     print("启动 Graphwar II 复原端", flush=True)
     command = [engine, "--path", CLIENT]
+    if game_args:
+        command.extend(["--", *game_args])
     if WINDOWS:
         subprocess.Popen(command, cwd=CLIENT)
         return 0

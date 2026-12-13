@@ -11,12 +11,14 @@
 //! # 这个模块是什么
 //!
 //! **后端总开关**：它自己不懂协议，只负责"把哪个子模块装上/拆掉"，以及每帧把活着的
-//! 子模块挨个 `process()` 一遍。下列偏移来自原版，当前字段次序仅对齐首个播放器槽。
+//! 子模块挨个 `process()` 一遍。下列偏移由 Linux / Android 的实测入口和 64 位布局断言核对。
 //!
 //! ```text
 //! +0x000  Option<GraphwarReplayPlayer>   播放器（空判别字 2）
-//! +0x060  GraphwarGameServer             内嵌服务端（空判别字 4）
-//! +0x110  GraphwarLanBroadcasterV6       LAN(UDP IPv6 组播) 房间广播
+//! +0x060  Option<GraphwarGameServer>             内嵌服务端（空判别字 4）
+//! +0x0e0  String                         待发函数
+//! +0x0f8  String                         当前房间名
+//! +0x110  Option<GraphwarLanBroadcasterV6>       LAN(UDP IPv6 组播) 房间广播
 //! +0x1d0  Rc<RefCell<GraphwarPlayerConfig>>
 //! +0x1d8  Rc<RefCell<HashMap<u32, (String, Box<dyn FnMut(…)>)>>>
 //! +0x1e0  Option<GraphwarGameClient>     客户端（内含 graphwar_client_connection_handler）
@@ -72,10 +74,10 @@ pub struct Func {
 /// |---|---|---|
 /// | `process` 79:51、`start_client_to_replay` 173:37/173:99、`subscribe_to_event` 344:28、`resubscribe_to_events` 350:70 | `new`、`start_client_to_local_server`、`start_client_to_remote_server`、`subscribe_to_event_with_id` | 其余 10 个 |
 pub const FUNCTIONS: &[Func] = &[
-    Func { name: "GraphwarBackend::setup_level", arm64: 0x406b4c, arm64_size: 88, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarBackend::setup_level", arm64: 0x406b4c, arm64_size: 88, x86: Some(0x5147b0), link: Link::Observed },
     Func { name: "GraphwarBackend::stop_client", arm64: 0x406ba4, arm64_size: 104, x86: Some(0x5147f0), link: Link::Observed },
-    Func { name: "GraphwarBackend::stop_server", arm64: 0x406c0c, arm64_size: 88, x86: None, link: Link::NoAnchor },
-    Func { name: "GraphwarBackend::start_server", arm64: 0x406c64, arm64_size: 216, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarBackend::stop_server", arm64: 0x406c0c, arm64_size: 88, x86: Some(0x514860), link: Link::Observed },
+    Func { name: "GraphwarBackend::start_server", arm64: 0x406c64, arm64_size: 216, x86: Some(0x5148a0), link: Link::Observed },
     // button_pressed 的唯一 Location 落在 graphwar_game_client.rs:186（内联），故本文件里无锚。
     Func { name: "GraphwarBackend::button_pressed", arm64: 0x406d3c, arm64_size: 324, x86: Some(0x514a10), link: Link::Observed },
     Func { name: "GraphwarBackend::subscribe_to_event", arm64: 0x406e80, arm64_size: 488, x86: Some(0x514b40), link: Link::Unique },
@@ -83,7 +85,7 @@ pub const FUNCTIONS: &[Func] = &[
     Func { name: "GraphwarBackend::resubscribe_to_events", arm64: 0x407114, arm64_size: 268, x86: Some(0x514d80), link: Link::Unique },
     Func { name: "GraphwarBackend::start_lan_broadcaster", arm64: 0x407220, arm64_size: 144, x86: Some(0x514ea0), link: Link::Observed },
     Func { name: "GraphwarBackend::start_client_to_replay", arm64: 0x4072b0, arm64_size: 428, x86: Some(0x514f20), link: Link::Unique },
-    Func { name: "GraphwarBackend::get_next_clip_checkpoint", arm64: 0x40745c, arm64_size: 156, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarBackend::get_next_clip_checkpoint", arm64: 0x40745c, arm64_size: 156, x86: Some(0x515140), link: Link::Observed },
     Func { name: "GraphwarBackend::stop_server_broker_handler", arm64: 0x4074f8, arm64_size: 136, x86: Some(0x5151b0), link: Link::Observed },
     Func { name: "GraphwarBackend::subscribe_to_event_with_id", arm64: 0x407580, arm64_size: 264, x86: Some(0x515320), link: Link::Observed },
     Func { name: "GraphwarBackend::start_server_broker_handler", arm64: 0x4077bc, arm64_size: 140, x86: Some(0x515500), link: Link::Observed },
@@ -264,7 +266,7 @@ pub enum ProcessStep {
 ///     GameClient::process                    // 0x407f38
 /// }
 /// if lan.is_some() {                         // 0x407f48 cmp x8,#-0x8000…
-///     if backend.state != 4 && lan_ready {   // 0x407f54 cmp x8,#4 / 0x407f60 cbz
+///     if backend.state != 4 && client.is_some() && lan_ready {   // 0x407f54 cmp x8,#4 / 0x407f60 cbz
 ///         if let Some(port) = server_port() { set_room_info(...) }
 ///     }
 ///     LanBroadcaster::process                // 0x408224
@@ -272,8 +274,8 @@ pub enum ProcessStep {
 /// if broker.is_some() { Broker::process }    // 0x40822c -> 尾调用 0x48a078
 /// ```
 ///
-/// `lan_ready` 对应 `ldr x8,[x25,#0x180] != 0`（`0x407f5c`）——那个字段是什么**未知**，
-/// 只知道"为 0 就不刷新广播房间信息"。
+/// 0x407f50 的预索引先将 x25 推到 +0x60，故 0x407f5c 的 +0x180
+/// 就是后端 +0x1e0 的客户端槽。lan_ready 另概括 Setup 和端口就绪。
 pub fn process_steps(
     mode: u64,
     has_client: bool,
@@ -290,7 +292,7 @@ pub fn process_steps(
         steps.push(ProcessStep::GameClient);
     }
     if has_lan {
-        if backend_state != 4 && lan_ready {
+        if backend_state != 4 && has_client && lan_ready {
             steps.push(ProcessStep::LanRoomInfo);
         }
         steps.push(ProcessStep::LanBroadcaster);
@@ -428,7 +430,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::graphwar_event_queue::QueuedEvent;
-use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
+use crate::graphwar_game_client::{CommandAction, GraphwarGameClient, WaitForPlayersHost};
+use crate::graphwar_game_server::{GraphwarGameServer, ServerThreadConfig};
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 
 use crate::_scaffold::broker_runtime::BrokerDiagnostics;
@@ -443,34 +446,31 @@ use crate::graphwar_server_broker_handler::{
 type Subscription = (String, Box<dyn FnMut(&QueuedEvent)>);
 type Subscriptions = Rc<RefCell<HashMap<u32, Subscription>>>;
 
-/// 本体只对齐开头的播放器槽。订阅表、配置、客户端的相对次序见下，
-/// 服务端仍含宿主侧状态，未据此推定后续字段的绝对偏移。
+/// Linux 0x515b6b 和四条启停路径所见的内联槽。宿主诊断追加在 +0x260 起，
+/// 不参与原版偏移约束。Rust 编译器的 Option niche 编码不视为跨版本 ABI。
 #[repr(C)]
 pub struct GraphwarBackend {
     /// `+0x00..0x60`。0x514fe8、0x515041、0x515de3 比较首字与 2。
-    /// 〔推断〕外层 Option 复用播放器游标的空余判别值。此槽之后的字段尚未对齐。
+    /// 〔推断〕外层 Option 复用播放器游标的空余判别值。
     pub replay: Option<crate::graphwar_replay_player::GraphwarReplayPlayer>,
+    /// +0x60。0x5147b0 读 4 判空，0x5148a0 在 start 之后搬入整个 128 B。
+    pub server: Option<GraphwarGameServer>,
     /// +0xe0。0x3a5570 覆盖 String，0x514a96 在 fire 时复制当时的原文。
     pub function_text: String,
     /// +0xf8。0x515b6b 初始化，0x51574b 在本地连接后重写。
     pub room_name: String,
+    /// `+0x110`：**内联 `GraphwarLanBroadcasterV6`**（0xC0 字节；空槽编码见 [`LAN_SLOT_EMPTY`]）。
+    pub lan_broadcaster: Option<GraphwarLanBroadcasterV6>,
     /// +0x1d0。新客户端把它传给槽 3，换局时释放上一份强引用。
     pub player_config: Rc<RefCell<GraphwarPlayerConfig>>,
     /// +0x1d8。每个活跃转发器都持有表的强引用。
     subscriptions: Subscriptions,
     /// +0x1e0。内联 72 字节，事件处理器 +8、模块表 +64。
     pub client: Option<GraphwarGameClient>,
-    /// `+0x60`：内联 `GraphwarGameServer` 槽（0x80 字节；判别字 4 = 空，见 [`BackendField::STATE`]）。
-    ///
-    /// T103 落码 `setup_level` / `start_server` / `stop_server` 时装它；
-    /// 槽里只有 [`ServerSlot`] 记的那三件事有指令证据。
-    pub server: Option<ServerSlot>,
-    /// `start_client_to_replay` 造出来的 `SocketAddr`（`([::1], 端口)`；见 [`REPLAY_CLIENT_ADDR`]）。
-    pub client_addr: Option<([u8; 16], u16)>,
-    /// `+0x110`：**内联 `GraphwarLanBroadcasterV6`**（0xC0 字节；空槽编码见 [`LAN_SLOT_EMPTY`]）。
-    pub lan_broadcaster: Option<GraphwarLanBroadcasterV6>,
     /// `+0x228`：**内联 `GraphwarServerBrokerHandler`**（0x38 字节，空时首字为 0）。
     pub broker: Option<GraphwarServerBrokerHandler>,
+    /// `start_client_to_replay` 造出来的 `SocketAddr`（`([::1], 端口)`；见 [`REPLAY_CLIENT_ADDR`]）。
+    pub client_addr: Option<([u8; 16], u16)>,
     lan_diagnostics: LanDiagnostics,
     /// 宿主诊断在原版槽之外。房间表和 TCP 状态只在 broker 槽里。
     broker_diagnostics: BrokerDiagnostics,
@@ -519,21 +519,6 @@ pub enum ReplayStartStep {
     GoToNextCheckpoint,
 }
 
-/// 内联 `GraphwarGameServer` 槽（`BackendField::STATE` = `+0x60`，0x80 字节）里**我方建模**的那部分。
-///
-/// 只有 `GraphwarGameServer::new` 的实参与"`start()` 是否已调用"两件事有指令证据：
-/// arm64 `0x406c8c bl GraphwarGameServer::new`（实参 `w1`,`w2`,`wzr`）、`0x406c94 bl …::start`。
-/// 槽里其余字节（0x80 − 12）本轮**没有**读出来 ⇒ 不建模（AGENTS.md §0.3：不猜）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ServerSlot {
-    /// `GraphwarGameServer::new(w1, w2, wzr)` 的前两个实参（arm64 `0x406c80`–`0x406c88`：
-    /// `mov w0,w1` / `mov w1,w2` / `mov w2,wzr` ⇒ **第三个实参恒为 0**）。
-    pub arg0: u32,
-    pub arg1: u32,
-    /// `start()` 在**搬进槽之前**就调过了（`0x406c94` 在 `0x406ccc` 的整块写入之前）。
-    pub started: bool,
-}
-
 /// 槽空的判别字（`+0x00` 回放播放器槽 = `2`、`+0x60` 服务器槽 = `4`）。
 ///
 /// 值来自指令立即数（`0x406be8 mov w8,#0x2` / `0x406c48 mov w8,#0x4`），
@@ -558,15 +543,6 @@ pub const LAN_SLOT_EMPTY: u64 = 0x8000_0000_0000_0001;
 /// `stop_lan_broadcaster` `0x407090 cmn w0,#0x1` 用它判"要不要 close"。
 pub const LAN_FD_CLOSED: i32 = -1;
 
-/// `setup_level`（arm64 `0x406b4c` / 88 B）的步骤。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SetupLevelStep {
-    /// `GraphwarGameClient::wait_for_players`（arm64 `0x406b80 bl 0x4094ec`）。
-    WaitForPlayers,
-    /// `GraphwarGameServer::setup_level`（arm64 `0x406b9c` 的**尾调用** `b 0x48297c`）。
-    ServerSetupLevel,
-}
-
 /// `stop_client`（arm64 `0x406ba4` / 104 B）的步骤。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopClientStep {
@@ -576,26 +552,6 @@ pub enum StopClientStep {
     DropClient,
     /// `drop_in_place<GraphwarReplayPlayer>`（`0x406be0 bl 0x417b84`，实参 `self+0x00`）。
     DropPlayer,
-}
-
-/// `stop_server`（arm64 `0x406c0c` / 88 B）的步骤。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopServerStep {
-    /// `GraphwarGameServer::stop`（`0x406c2c bl 0x482e74`，实参 `self+0x60`）。
-    StopServer,
-    /// `drop_in_place<GraphwarGameServer>`（`0x406c40 bl 0x4178dc`）。
-    DropServer,
-}
-
-/// `start_server`（arm64 `0x406c64` / 216 B）的步骤。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StartServerStep {
-    /// `GraphwarGameServer::new(w1, w2, 0)`（`0x406c8c bl 0x482cc4`），对象建在**栈上**。
-    NewServer,
-    /// `GraphwarGameServer::start`（`0x406c94 bl 0x483090`），也在栈上、**先**于搬移。
-    StartServer,
-    /// 旧槽非空 ⇒ `drop_in_place<GraphwarGameServer>`（`0x406cc8 bl 0x4178dc`）。
-    DropOldServer,
 }
 
 impl GraphwarBackend {
@@ -715,46 +671,23 @@ impl GraphwarBackend {
         self.subscribe_to_event_with_id(name, id)
     }
 
-    /// `setup_level` —— **原版 arm64 `0x406b4c` / 88 字节**（x86 侧**无 Location 锚**，527 外）。
-    ///
-    /// 逐指令（arm64 `llvm-objdump`，`0x406b4c..0x406ba4`）：
-    ///
-    /// ```text
-    /// 0x406b4c  ldr  x8,[x0,#0x60]!      ; 前索引：x0 += 0x60，x8 = [self+0x60]（server 槽判别字）
-    /// 0x406b50  cmp  x8,#0x4
-    /// 0x406b54  b.eq 0x406ba0            ; 没有 server ⇒ 直接 ret（连栈帧都不建）
-    /// 0x406b58  ldr  x8,[x0,#0x180]      ; x0 已是 self+0x60 ⇒ 读 [self+0x1e0] = 内联客户端槽
-    /// 0x406b5c  cbz  x8,0x406ba0         ; 没有客户端 ⇒ ret
-    /// 0x406b70  mov  x19,x0              ; x19 = self+0x60 = &server
-    /// 0x406b74  add  x0,x0,#0x180        ; x0 = self+0x1e0 = &client
-    /// 0x406b78  mov  x20,x2 / 0x406b7c mov x21,x1   ; 实参 a,b 存到 callee-saved
-    /// 0x406b80  bl   0x4094ec            ; GraphwarGameClient::wait_for_players(&client, a, b)
-    /// 0x406b84  mov  x0,x19 / x1=x21 / x2=x20       ; 换成 &server 与同一对实参
-    /// 0x406b9c  b    0x48297c            ; **尾调用** GraphwarGameServer::setup_level(&server, a, b)
-    /// ```
-    ///
-    /// ⇒ 语义：**两个前置守卫（server 非空、client 非空）→ 让客户端等玩家 → 转给服务端**。
-    /// 守卫顺序也是证据（先 server 后 client：`0x406b50` 在 `0x406b5c` 之前）。
-    ///
-    /// ⚠️ 档位：**观测**（逐指令读出，两侧名字由 arm64 `.symtab` 给出）。
-    /// 不声称"逐位"：x86 侧没有锚，无法逐字节对拍同一函数；`wait_for_players` 的**语义**
-    /// （阻塞轮询，见 `graphwar_game_client` 的 `0x516fd0`）不在本函数体内。
-    pub fn setup_level(&mut self, arg0: u32, arg1: u32) -> Vec<SetupLevelStep> {
-        let mut steps = Vec::new();
-        // 0x406b50：cmp x8,#4 —— server 槽空就直接返回（此时 `arg0/arg1` 一个都不用）
-        if self.server.is_none() {
-            return steps;
+    /// 〔观测〕Linux 0x5147b0、Android 0x406b4c。先查 server 和 client，
+    /// 再 wait_for_players，最后尾调 0x44f1f0。等待时 process 需要借用同一个
+    /// 后端，故此处不跨帧持有 Ref。wait_failed 是宿主处理连接失败的退出条件。
+    pub fn setup_level(
+        backend: &RefCell<Self>,
+        client: &mut impl WaitForPlayersHost,
+        level: &str,
+    ) -> bool {
+        {
+            let b = backend.borrow();
+            if b.server.is_none() || b.client.is_none() {
+                return false;
+            }
         }
-        // 0x406b58：ldr x8,[self+0x1e0] / cbz —— client 槽空也直接返回
-        if self.client.is_none() {
-            return steps;
-        }
-        let _ = (arg0, arg1); // 两个实参原样透传（0x406b78/0x406b7c → 0x406b88/0x406b8c）
-        steps.push(SetupLevelStep::WaitForPlayers); // 0x406b80
-        steps.push(SetupLevelStep::ServerSetupLevel); // 0x406b9c（尾调用 ⇒ 本函数不再有指令）
-        steps
+        GraphwarGameClient::wait_for_players(client);
+        !client.wait_failed() && backend.borrow().server.as_ref().is_some_and(|s| s.setup_level(level))
     }
-
     /// Linux 0x5147f0..0x514838，先断开、释放客户端，再释放播放器。
     /// `stop_client` —— **原版 arm64 `0x406ba4` / 104 字节**（x86 侧**无 Location 锚**，527 外）。
     ///
@@ -795,83 +728,28 @@ impl GraphwarBackend {
         steps
     }
 
-    /// `stop_server` —— **原版 arm64 `0x406c0c` / 88 字节**（x86 侧**无 Location 锚**，527 外）。
-    ///
-    /// 逐指令（arm64 `0x406c0c..0x406c58`）：
-    ///
-    /// ```text
-    /// 0x406c1c  ldr  x8,[x19,#0x60]!     ; x19 += 0x60；x8 = server 槽判别字
-    /// 0x406c20  cmp  x8,#0x4
-    /// 0x406c24  b.eq 0x406c44            ; 已经是空的（4）⇒ 只写一次 4 就 ret
-    /// 0x406c2c  bl   0x482e74            ; GraphwarGameServer::stop(&self.server)
-    /// 0x406c34  ldr  x8,[x19]            ; **stop 之后重读**判别字（stop 可能自己把它写成 4）
-    /// 0x406c38  cmp  x8,#0x4
-    /// 0x406c3c  b.eq 0x406c44            ; 变成 4 了 ⇒ 不再 drop_in_place（避免二次析构）
-    /// 0x406c40  bl   0x4178dc            ; drop_in_place<GraphwarGameServer>(self+0x60)
-    /// 0x406c48  str  x8(=4),[x19]        ; 判别字写 4 = 空
-    /// ```
-    ///
-    /// ⇒ 语义：**有 server 才停；stop 之后按"新判别字"决定要不要 drop**（这条二次判据是本函数的
-    /// 不显然之处，`stop` 自己可能把槽清空 ⇒ 不允许重复 drop）。
-    ///
-    /// ⚠️ 档位：**观测**（逐指令）。"`stop` 会不会自己清空"本轮**没有**读 `0x482e74` 的体
-    /// ⇒ 双判据的**必要性**是观测，**怎么发生**的未知。
-    pub fn stop_server(&mut self) -> Vec<StopServerStep> {
-        let mut steps = Vec::new();
-        // 0x406c20：空槽直接返回（`0x406c48` 的写入是幂等的，这里不重复推步骤）
-        if self.server.is_none() {
-            self.server = None; // 幂等：相当于 0x406c48 写 4
-            return steps;
-        }
-        steps.push(StopServerStep::StopServer); // 0x406c2c
-        // 0x406c34：stop 之后**重读**判别字
-        if self.server.is_some() {
-            steps.push(StopServerStep::DropServer); // 0x406c40
-        }
-        self.server = None; // 0x406c48
-        steps
+    /// 场景读取已完成的交接，避免渲染帧阻塞等待端口。
+    pub fn local_server_port(&self) -> Option<u16> {
+        self.server.as_ref()?.cached_port
     }
 
-    /// `start_server` —— **原版 arm64 `0x406c64` / 216 字节**（x86 侧**无 Location 锚**，527 外）。
-    ///
-    /// 逐指令（arm64 `0x406c64..0x406d00`，主路径）：
-    ///
-    /// ```text
-    /// 0x406c64..0x406c78  sub sp,#0x130 / 存 x29,x30,x28,x20,x19   ; 0x100 字节栈区留给 server 对象
-    /// 0x406c80  mov  w0,w1 / 0x406c84 mov w1,w2 / 0x406c88 mov w2,wzr
-    /// 0x406c8c  bl   0x482cc4            ; GraphwarGameServer::new(a, b, 0) → 写到 [sp]
-    /// 0x406c90  mov  x0,sp / 0x406c94 bl 0x483090   ; GraphwarGameServer::start(&mut on-stack)
-    /// 0x406c9c  ldr  x8,[x19,#0x60]!     ; x19 += 0x60；读旧槽判别字（**在 new+start 之后**）
-    /// 0x406ca8  cmp  x8,#0x4
-    /// 0x406ca8..0x406cc0 四组 ldp/stp 把栈上 0x80 字节重排到 [sp+0x80..0x100]
-    /// 0x406cc0  b.eq 0x406ccc            ; 旧槽空 ⇒ 不 drop
-    /// 0x406cc8  bl   0x4178dc            ; drop_in_place<GraphwarGameServer>(self+0x60)
-    /// 0x406ccc..0x406ce8 四组 ldp/stp 把 0x80 字节写进 self+0x60..0xe0（含判别字）
-    /// ```
-    ///
-    /// ⇒ 语义：**先在栈上 `new` + `start`，再（必要时）拆旧槽，最后整块 0x80 字节装进去**。
-    /// 顺序是证据：`0x406c94`（start）**先于** `0x406c9c`（读旧判别字）与 `0x406cc8`（drop 旧槽）
-    /// ⇒ 新 server 建好之后才动旧的（`start` 失败/panic 时旧槽仍完好）。
-    ///
-    /// ⚠️ 档位：**观测**（逐指令）。对象 0x80 字节我方只建模 `new` 的两个实参 + `started` 标志；
-    /// 其余字节没读出来。
-    pub fn start_server(&mut self, arg0: u32, arg1: u32) -> Vec<StartServerStep> {
-        let mut steps = Vec::new();
-        steps.push(StartServerStep::NewServer); // 0x406c8c
-        steps.push(StartServerStep::StartServer); // 0x406c94
-        if self.server.is_some() {
-            // 0x406ca8：cmp x8,#4 —— 旧槽非空才 drop（顺序在 new+start 之后）
-            steps.push(StartServerStep::DropOldServer); // 0x406cc8
+    /// 0x514860 / 0x406c0c。stop 取走线程，随后由外层 Option 析构其余字段。
+    pub fn stop_server(&mut self) {
+        if let Some(server) = self.server.as_mut() {
+            server.stop();
         }
-        self.server = Some(ServerSlot {
-            arg0,
-            arg1,
-            started: true,
-        }); // 0x406ccc..0x406ce8
-        steps
+        self.server = None;
     }
 
-    /// `get_next_clip_checkpoint` —— **原版 arm64 `0x40745c` / 156 字节**（x86 侧**无 Location 锚**，527 分母外）。
+    /// 0x5148a0 / 0x406c64。第三个 new 实参恒为 false。先启动新线程，再
+    /// 替换旧槽（0x521700 释放旧句柄，不调用 stop）。config 仅为宿主输入。
+    pub fn start_server(&mut self, port: Option<u16>, config: ServerThreadConfig) {
+        let mut server = GraphwarGameServer::new(port, false);
+        server.start(config);
+        self.server = Some(server);
+    }
+
+    /// 〔观测〕Linux 0x515140、Android 0x40745c、Windows 0x18018e8a0。
     ///
     /// 逐指令（arm64 `0x40745c..0x4074f8`；T106 逐条读，`llvm-objdump -d --start-address=0x40745c`）：
     ///
@@ -920,7 +798,8 @@ impl GraphwarBackend {
     /// `graphwarrust::graphwar_backend::GraphwarBackend::get_next_clip_checkpoint::h9639fc97afa47d4`）。
     /// 读取播放器自己的 `+0x40` 向量，`0x407468` 只取其中的指针和长度。
     pub fn get_next_clip_checkpoint(&self, current: u32) -> Option<u32> {
-        self.replay.as_ref()?.get_next_clip_checkpoint(current)
+        let clips = &self.replay.as_ref()?.clip_checkpoints;
+        clips.get(clips.partition_point(|&tick| tick <= current)).copied()
     }
 
     /// Linux 0x514ea0 / Android 0x407220。只有整个 +0x110 槽为空才 new。
@@ -1248,9 +1127,9 @@ impl GraphwarBackend {
     ///    - 随后把同一客户端传给 `host.process_game_client`；
     /// 2. 若 `lan_broadcaster.is_some()`：
     ///    - 当 `server.is_some() && client.is_some()` 且 GSM 当前处于 `Setup` 状态且服务端端口已就绪时，
-    ///      先调用 `host.set_lan_room_info(port)` 刷新局域网广播房间信息；
-    ///    - 随后调用 `host.process_lan_broadcaster()`；
-    /// 3. 若 `broker.is_some()`，尾调用 `host.process_broker()`。
+    ///      直接读客户端四个管理器，构造当帧房间信息。
+    ///    - 随后处理 LAN 的接收、发送与过期。
+    /// 3. 最后处理已安装的 broker。
     pub fn process(&mut self, host: &mut dyn BackendProcessHost) -> Vec<ProcessStep> {
         self.process_inner(host, None)
     }
@@ -1279,17 +1158,9 @@ impl GraphwarBackend {
             steps.push(ProcessStep::GameClient);
         }
         if self.lan_broadcaster.is_some() {
-            let lan_ready = self.server.is_some()
-                && self.client.is_some()
-                && host.gsm_game_state() == crate::turnstate::GameState::Setup;
-            if lan_ready {
-                if let Some(port) = host.server_port() {
-                    if let Some(info) = host.lan_room_info(port) {
-                        self.set_live_lan_room_info(info, port);
-                    }
-                    host.set_lan_room_info(port);
-                    steps.push(ProcessStep::LanRoomInfo);
-                }
+            if let Some(port) = self.refresh_lan_room() {
+                host.set_lan_room_info(port);
+                steps.push(ProcessStep::LanRoomInfo);
             }
             self.process_lan(now);
             host.process_lan_broadcaster();
@@ -1302,13 +1173,52 @@ impl GraphwarBackend {
         steps
     }
 
+    /// 内联于原版 process（Linux 0x515e22..0x5160d5、Android 0x407f4c..0x4081a4）。
+    /// 只在客户端完成本帧处理后读表。缺服务端、非 Setup 或未取到端口时
+    /// 跳过刷新，LAN 自身的定时收发照常进行。空房名也原样传给 set_room_info。
+    #[inline(always)]
+    fn refresh_lan_room(&mut self) -> Option<u16> {
+        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        use crate::graphwar_mode_manager::GraphwarModeManager;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        use crate::graphwar_turn_manager::TurnManager;
+        use crate::turnstate::GameState;
+
+        let server = self.server.as_mut()?;
+        let modules = self.client.as_ref()?.modules.borrow();
+        let state = modules.get_module::<GraphwarGameStateManager>().expect("game state");
+        let state = state.borrow();
+        if state.game_state() != GameState::Setup {
+            return None;
+        }
+        let modes = modules.get_module::<GraphwarModeManager>().expect("modes");
+        let turns = modules.get_module::<TurnManager>().expect("turns");
+        let players = modules.get_module::<GraphwarPlayerManager>().expect("players");
+        let name = state.game_name.clone();
+        let count = players.borrow().len() as u32;
+        let port = server.get_server_port()?;
+        let modes = modes.borrow();
+        self.lan_broadcaster.as_mut()?.set_room_info(
+            name,
+            GameState::Setup,
+            count,
+            port,
+            modes.axis_mode,
+            modes.function_mode,
+            turns.borrow().get_turn_mode(),
+            modes.time_mode,
+            state.lock,
+        );
+        Some(port)
+    }
+
     /// 宿主侧有状态入口：对应原版 `start_client_to_local_server`（观测）。
     ///
     /// 双前置守卫：必须先启动本机服务端（`self.server.is_some()`）且拿到有效端口 `Some(port)`。
     /// 成功时装入客户端，重订阅后请求默认房名。两个网络入口都不改播放器槽。
     /// 根节点正常切换会话时先调用 stop_client，见 tools/backend_subscription_oracle.py。
-    pub fn connect_local_server(&mut self, server_port: Option<u16>) -> Vec<LocalClientStartStep> {
-        self.start_client_to_local_server(server_port, Self::offline_client)
+    pub fn connect_local_server(&mut self) -> Vec<LocalClientStartStep> {
+        self.start_client_to_local_server(Self::offline_client)
     }
 
     /// 离线装配探针跳过套接字 I/O，使用与实际客户端相同的模块和订阅。
@@ -1325,17 +1235,13 @@ impl GraphwarBackend {
     /// 0x515666 连接。0x5156be 替换旧客户端，0x5156eb 重订，0x5157d3 构造 22。
     pub(crate) fn start_client_to_local_server(
         &mut self,
-        server_port: Option<u16>,
         connect: impl FnOnce(
             std::net::SocketAddr,
             Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> GraphwarGameClient,
     ) -> Vec<LocalClientStartStep> {
         let mut steps = Vec::new();
-        if self.server.is_none() {
-            return steps;
-        }
-        let Some(port) = server_port else {
+        let Some(port) = self.server.as_mut().and_then(GraphwarGameServer::get_server_port) else {
             return steps;
         };
 
@@ -1457,50 +1363,23 @@ impl GraphwarBackend {
 
 /// [`GraphwarBackend::process`] 的运行时宿主回调接口（解耦 60 Hz 编排逻辑与具体子系统实现）。
 pub trait BackendProcessHost {
-    fn gsm_game_state(&self) -> crate::turnstate::GameState;
-    fn server_port(&self) -> Option<u16>;
     fn process_replay_player(
         &mut self,
         _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
         _client: &mut GraphwarGameClient,
     );
     fn process_game_client(&mut self, _client: &mut GraphwarGameClient);
-    fn set_lan_room_info(&mut self, port: u16);
-    fn process_lan_broadcaster(&mut self);
-    fn process_broker(&mut self);
-    /// 可选：在 `Setup` 状态下向活体 `GraphwarLanBroadcasterV6` 提供本机 9 字段房间广播信息。
-    fn lan_room_info(&self, _port: u16) -> Option<crate::_scaffold::protocol::Broadcast> {
-        None
-    }
+    // 仅观察已完成的操作，不能代替后端提供端口或广播内容。
+    fn set_lan_room_info(&mut self, _port: u16) {}
+    fn process_lan_broadcaster(&mut self) {}
+    fn process_broker(&mut self) {}
 }
 
-/// 轻量级实时网络宿主：用于驱动 `GraphwarBackend::process` 刷新本机房间信息并轮询活体 LAN 与 Broker。
-#[derive(Debug, Clone)]
-pub struct LiveNetworkBackendHost {
-    pub game_state: crate::turnstate::GameState,
-    pub server_port: Option<u16>,
-    pub room_info: Option<crate::_scaffold::protocol::Broadcast>,
-}
-
-impl Default for LiveNetworkBackendHost {
-    fn default() -> Self {
-        Self {
-            game_state: crate::turnstate::GameState::Setup,
-            server_port: None,
-            room_info: None,
-        }
-    }
-}
+/// 离线装配跳过客户端事件处理，LAN 和 Broker 仍然走原路径。
+#[derive(Debug, Clone, Default)]
+pub struct LiveNetworkBackendHost;
 
 impl BackendProcessHost for LiveNetworkBackendHost {
-    fn gsm_game_state(&self) -> crate::turnstate::GameState {
-        self.game_state
-    }
-
-    fn server_port(&self) -> Option<u16> {
-        self.server_port
-    }
-
     fn process_replay_player(
         &mut self,
         _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
@@ -1508,44 +1387,16 @@ impl BackendProcessHost for LiveNetworkBackendHost {
     ) {
     }
     fn process_game_client(&mut self, _client: &mut GraphwarGameClient) {}
-    fn set_lan_room_info(&mut self, _port: u16) {}
-    fn process_lan_broadcaster(&mut self) {}
-    fn process_broker(&mut self) {}
-
-    fn lan_room_info(&self, _port: u16) -> Option<crate::_scaffold::protocol::Broadcast> {
-        self.room_info.clone()
-    }
 }
 
 /// 记录每次调用轨迹的轻量 [`BackendProcessHost`] 实现，便于控制器接线与真值测试。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RecordingBackendHost {
-    pub game_state: crate::turnstate::GameState,
-    pub server_port: Option<u16>,
     pub calls: Vec<ProcessStep>,
     pub last_lan_port: Option<u16>,
 }
 
-impl Default for RecordingBackendHost {
-    fn default() -> Self {
-        Self {
-            game_state: crate::turnstate::GameState::Setup,
-            server_port: None,
-            calls: Vec::new(),
-            last_lan_port: None,
-        }
-    }
-}
-
 impl BackendProcessHost for RecordingBackendHost {
-    fn gsm_game_state(&self) -> crate::turnstate::GameState {
-        self.game_state
-    }
-
-    fn server_port(&self) -> Option<u16> {
-        self.server_port
-    }
-
     fn process_replay_player(
         &mut self,
         _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
@@ -1605,7 +1456,7 @@ pub enum BackendButtonAction {
 
 #[cfg(test)]
 mod lifecycle_tests {
-    //! T103 落码的四条生命周期函数（`setup_level` / `stop_client` / `stop_server` / `start_server`）。
+    //! 槽位与客户端生命周期。服务端线程和通道见 tests/server_lifetime_truth.rs。
     //!
     //! **期望值来源**：全部来自 arm64 反汇编里读出来的**分支条件与调用点顺序**
     //! （`llvm-objdump -d --start-address=0x406b4c --stop-address=0x406d3c <arm64 so>`），
@@ -1618,28 +1469,6 @@ mod lifecycle_tests {
     fn empty_slot_tags_match_the_instruction_immediates() {
         assert_eq!(PLAYER_SLOT_EMPTY, 2, "0x406be8 mov w8,#0x2；0x406bd4 cmp x8,#0x2");
         assert_eq!(SERVER_SLOT_EMPTY, 4, "0x406c48 mov w8,#0x4；0x406c20 cmp x8,#0x4");
-    }
-
-    /// `setup_level` 的两道守卫，**顺序**是被测点（arm64 先 server `0x406b50` 后 client `0x406b5c`）。
-    #[test]
-    fn setup_level_requires_server_then_client() {
-        // ① 没有 server：即使 client 在也直接返回（0x406b54 b.eq）
-        let mut b = GraphwarBackend::new();
-        b.client = Some(GraphwarGameClient::new(None, None, || None));
-        assert!(b.setup_level(1, 2).is_empty(), "server 槽空 ⇒ 不建栈帧就 ret");
-
-        // ② 有 server、没有 client：也返回（0x406b5c cbz）
-        let mut b = GraphwarBackend::new();
-        b.server = Some(ServerSlot { arg0: 0, arg1: 0, started: true });
-        assert!(b.setup_level(1, 2).is_empty(), "client 槽空 ⇒ ret");
-
-        // ③ 两个都在：先 wait_for_players（0x406b80），再尾调用 server.setup_level（0x406b9c）
-        b.client = Some(GraphwarGameClient::new(None, None, || None));
-        assert_eq!(
-            b.setup_level(1, 2),
-            vec![SetupLevelStep::WaitForPlayers, SetupLevelStep::ServerSetupLevel],
-            "顺序 = 调用点地址顺序 0x406b80 → 0x406b9c"
-        );
     }
 
     /// `stop_client`：客户端那段是**有才拆**；播放器那段按判别字 2 决定 drop。
@@ -1667,57 +1496,22 @@ mod lifecycle_tests {
         assert!(b.replay.is_none());
     }
 
-    /// `stop_server`：**stop 之后要重读判别字**（`0x406c34`）⇒ 二次判据。
     #[test]
-    fn stop_server_stops_then_drops_only_if_still_present() {
-        // ① 空槽：一步都不做（0x406c24 b.eq 直接跳 0x406c44 写 4）
-        let mut b = GraphwarBackend::new();
-        assert!(b.stop_server().is_empty());
-        assert!(b.server.is_none());
-
-        // ② 有 server：stop → drop → 清空
-        let mut b = GraphwarBackend::new();
-        b.server = Some(ServerSlot { arg0: 7, arg1: 9, started: true });
-        assert_eq!(
-            b.stop_server(),
-            vec![StopServerStep::StopServer, StopServerStep::DropServer],
-            "0x406c2c → 0x406c40"
-        );
-        assert!(b.server.is_none(), "0x406c48 str w8(=4)");
-        // `stop` 自己把槽清空那条岔路（0x406c38 b.eq）我方建模不出来：
-        // 需要 `GraphwarGameServer::stop` 的函数体，本轮**未读** ⇒ 不写断言（plan L3）。
+    #[cfg(target_pointer_width = "64")]
+    fn inline_backend_slots_match_both_elfs() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<Option<GraphwarGameServer>>(), 0x80);
+        assert_eq!(offset_of!(GraphwarBackend, replay), 0);
+        assert_eq!(offset_of!(GraphwarBackend, server), 0x60);
+        assert_eq!(offset_of!(GraphwarBackend, function_text), 0xe0);
+        assert_eq!(offset_of!(GraphwarBackend, room_name), 0xf8);
+        assert_eq!(offset_of!(GraphwarBackend, lan_broadcaster), 0x110);
+        assert_eq!(offset_of!(GraphwarBackend, player_config), 0x1d0);
+        assert_eq!(offset_of!(GraphwarBackend, subscriptions), 0x1d8);
+        assert_eq!(offset_of!(GraphwarBackend, client), 0x1e0);
+        assert_eq!(offset_of!(GraphwarBackend, broker), 0x228);
+        assert_eq!(offset_of!(GraphwarBackend, client_addr), 0x260);
     }
-
-    /// `start_server`：`new` + `start` **先于**"拆旧槽"，这条顺序是不显然之处。
-    #[test]
-    fn start_server_builds_then_replaces() {
-        // ① 首次装：只有 new + start
-        let mut b = GraphwarBackend::new();
-        assert_eq!(
-            b.start_server(35245, 1),
-            vec![StartServerStep::NewServer, StartServerStep::StartServer],
-            "0x406c8c → 0x406c94，此时 0x406ca8 判据为 **空**"
-        );
-        assert_eq!(
-            b.server,
-            Some(ServerSlot { arg0: 35245, arg1: 1, started: true }),
-            "0x406ccc..0x406ce8 把栈上对象整块搬进 self+0x60"
-        );
-
-        // ② 再装一次：旧槽非空 ⇒ 多一步 DropOldServer，且它排在 new/start **之后**
-        let steps = b.start_server(35246, 2);
-        assert_eq!(
-            steps,
-            vec![
-                StartServerStep::NewServer,
-                StartServerStep::StartServer,
-                StartServerStep::DropOldServer
-            ],
-            "顺序证据：0x406c94(start) < 0x406c9c(读旧判别字) < 0x406cc8(drop 旧)"
-        );
-        assert_eq!(b.server.unwrap().arg0, 35246, "新对象覆盖旧槽");
-    }
-
     #[test]
     fn subscription_layout_and_ownership() {
         use std::mem::{offset_of, size_of};
@@ -1846,7 +1640,10 @@ mod denom_t106_tests {
     fn get_next_clip_checkpoint_is_a_strict_upper_bound() {
         let mut b = GraphwarBackend::new();
         b.replay = Some(Default::default()); // != 2 ⇒ 槽里有活的播放器（0x407460 判据）
-        b.replay.as_mut().unwrap().clip_checkpoints = vec![100, 200, 300, 400];
+        let p = b.replay.as_mut().unwrap();
+        p.tick = 999;
+        p.checkpoints = vec![1, 2, 3];
+        p.clip_checkpoints = vec![100, 200, 300, 400];
 
         // ① 等值 ⇒ 返回**下一个**（0x4074c4 相等就 lo+1）
         assert_eq!(b.get_next_clip_checkpoint(200), Some(300), "0x4074c4：相等不算命中");

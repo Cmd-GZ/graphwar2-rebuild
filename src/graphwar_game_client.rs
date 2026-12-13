@@ -2920,24 +2920,25 @@ pub mod live_runtime {
                 backend,
                 plane_events,
                 mode,
-                addr,
+                Some(addr),
                 request_player_on_connect,
                 current_level,
-            )
+            ).expect("remote client always installs its endpoint")
         }
 
         pub(crate) fn connect_on(
             backend: Rc<RefCell<GraphwarBackend>>,
             plane_events: PlaneEvents,
             mode: LiveClientMode,
-            addr: SocketAddr,
+            remote: Option<SocketAddr>,
             request_player_on_connect: bool,
             current_level: impl Fn() -> Option<u32> + 'static,
-        ) -> Self {
+        ) -> Option<Self> {
             let received = Rc::new(RefCell::new(ReceiveSummary::default()));
             let observer = received.clone();
-            let connect = move |_, config| {
-                // 嵌入服务端可以绑定 IPv4。实际传输使用它返回的地址。
+            let mut connected = None;
+            let connect = |addr, config| {
+                connected = Some(addr);
                 let mut client = GraphwarGameClient::with_transport::<TcpStream>(
                     Some(addr),
                     Some(config),
@@ -2949,11 +2950,12 @@ pub mod live_runtime {
                 client
             };
             let mut b = backend.borrow_mut();
-            if b.server.is_some() {
-                b.start_client_to_local_server(Some(addr.port()), connect);
-            } else {
+            if let Some(addr) = remote {
                 b.start_client_to_remote_server(&addr, connect);
+            } else {
+                b.start_client_to_local_server(connect);
             }
+            let addr = connected?;
             let mut live = Self::attach(
                 backend.clone(),
                 plane_events,
@@ -2963,7 +2965,7 @@ pub mod live_runtime {
             live.received = received;
             live.remote_addr = Some(addr);
             live.request_player_on_connect = request_player_on_connect;
-            live
+            Some(live)
         }
 
         pub fn from_replay(

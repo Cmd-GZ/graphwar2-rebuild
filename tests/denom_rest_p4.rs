@@ -21,7 +21,7 @@ use gw2_rebuild::graphwar_audio_control::{GraphwarAudioControl, SoundSlot};
 use gw2_rebuild::graphwar_campaign_control::{get_current_level, save_current_level};
 use gw2_rebuild::graphwar_function_input::clear as finput_clear;
 use gw2_rebuild::graphwar_game_server::{
-    ServerPortSlot, LOG_FMT_FILE_LINE, PORT_CHANNEL_OFFSET, PORT_CHANNEL_SENTINEL,
+    GraphwarGameServer, LOG_FMT_FILE_LINE, PORT_CHANNEL_OFFSET, PORT_CHANNEL_SENTINEL,
     PORT_FLAG_OFFSET, PORT_VALUE_OFFSET, SERVER_BIND_FAILED_PREFIX, SERVER_THREAD_DIED,
 };
 use gw2_rebuild::graphwar_level_manager::{LevelData, LevelDataTable, LEVEL_DATA_SIZE};
@@ -90,35 +90,25 @@ fn server_port_once_only() {
     assert_eq!(PORT_CHANNEL_OFFSET, 0x20);
     assert_eq!(PORT_CHANNEL_SENTINEL, 3);
 
-    // ① 没通道、没标志 ⇒ (false, 0)
-    let mut slot = ServerPortSlot::default();
-    assert_eq!(slot.get_server_port(), (false, 0));
-    // 第二次仍然 (false, 0)：原版靠把通道第一个字打成 3 来记"取过"
-    assert_eq!(slot.get_server_port(), (false, 0));
+    let mut server = GraphwarGameServer::new(None, false);
+    assert_eq!(server.get_server_port(), None);
+    assert_eq!(server.get_server_port(), None);
 
-    // ② 通道里有端口 ⇒ (true, port)，并写进两个 u16 缓存
     let (tx, rx) = std::sync::mpsc::channel();
-    tx.send(27015u16).unwrap();
-    let mut slot = ServerPortSlot {
-        channel: Some(rx),
-        ..Default::default()
-    };
-    assert_eq!(slot.get_server_port(), (true, 27015));
-    assert_eq!(slot.got_port, 1);
-    assert_eq!(slot.port, 27015);
-    // 已缓存 ⇒ 即使通道被拿走，也直接命中第一条臂（0x482a70 的 cbz 不跳）
-    assert_eq!(slot.get_server_port(), (true, 27015));
+    server.port_rx = Some(rx);
+    tx.send(Ok(27015)).unwrap();
+    assert_eq!(server.get_server_port(), Some(27015));
+    assert_eq!(server.cached_port, Some(27015));
+    assert!(server.port_rx.is_none());
+    assert_eq!(server.get_server_port(), Some(27015));
 
-    // ③ 发送端已死 ⇒ (false, 端口)，且标志仍是 0（原版两条错误臂都落 mov w20,wzr）
-    let (tx, rx) = std::sync::mpsc::channel::<u16>();
+    let (tx, rx) = std::sync::mpsc::channel();
     drop(tx);
-    let mut slot = ServerPortSlot {
-        channel: Some(rx),
-        ..Default::default()
-    };
-    assert_eq!(slot.get_server_port(), (false, 0));
-    assert_eq!(slot.got_port, 0);
-    assert!(slot.channel.is_none(), "通道已被取走（原版写哨兵 3）");
+    let mut server = GraphwarGameServer::new(None, false);
+    server.port_rx = Some(rx);
+    assert_eq!(server.get_server_port(), None);
+    assert_eq!(server.cached_port, None);
+    assert!(server.port_rx.is_none());
 }
 
 #[test]

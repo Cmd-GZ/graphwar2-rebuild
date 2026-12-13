@@ -115,10 +115,10 @@ impl ServerClock for Clock {
         }
         for cmd in self.step()["send"].as_array().unwrap() {
             self.sender
-                .send(RxTxData::Text(cmd.as_str().unwrap().to_owned()))
+                .send(cmd.as_str().unwrap().into())
                 .unwrap();
         }
-        data.state.lock().unwrap().dirty = false;
+        *data.state.lock().unwrap() = false;
         let ns = self.step()["first"].as_u64().unwrap();
         module::<GraphwarTickHandler>(data)
             .borrow_mut()
@@ -162,7 +162,7 @@ impl ServerClock for Clock {
         assert_eq!(data.event_queue.borrow().len(), s["queue"]);
         assert_eq!(data.default_name, s["default"]);
         assert_eq!(data.running, s["running"]);
-        assert_eq!(data.state.lock().unwrap().dirty, s["dirty"]);
+        assert_eq!(*data.state.lock().unwrap(), s["dirty"]);
         let state = module::<GraphwarGameStateManager>(data);
         let g = state.borrow();
         assert_eq!(g.game_name, s["name"]);
@@ -216,9 +216,11 @@ fn server_from_port_to_final_pump_matches_linux() {
             port_tx,
             room_info: Default::default(),
             room_state: Default::default(),
+            requested_port: None,
+            check_single_connection: false,
         };
         let summary =
-            game_server_thread_on(config, channels, None, clock.listener.clone(), &mut clock);
+            game_server_thread_on(config, channels, clock.listener.clone(), &mut clock);
         assert_eq!(port_rx.try_recv().unwrap(), Ok(9876));
         assert_eq!(clock.i, clock.row["steps"].as_array().unwrap().len());
         clock.compare(&clock.row["shutdown"], true);
@@ -228,9 +230,7 @@ fn server_from_port_to_final_pump_matches_linux() {
             summary.removed_players_on_shutdown,
             usize::from(clock.row["case"] == "join")
         );
-        assert_eq!(
-            rx.try_iter().collect::<Vec<_>>(),
-            [RxTxData::Text(SERVER_STOP_LOG_MSG.into())]
-        );
+        assert_eq!(summary.stop_log, SERVER_STOP_LOG_MSG);
+        assert!(rx.try_iter().next().is_none());
     }
 }

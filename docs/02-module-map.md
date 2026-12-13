@@ -115,7 +115,7 @@ Linux `.so` 中有 12,736 个 `.text` 函数不引用任何 `src/*.rs` `panic::L
 | `add_soldier`（arm64 `0x49d2fc`）的 x86 地址（注：`FunctionDrawer::draw` arm64 `0x3911b4` 已解出对应 Linux **`0x4993c0`** / Win `0x15c030`，见 [16-client.md](16-client.md) §69） | 未知（`add_soldier`） | 从 arm64 函数体内提取唯一 `Location` 行号回查 x86 引用者。 |
 | `computer_function_thread`（Linux `0x47a300`，Android `0x4afef0`） | 〔观测〕无 `Location`。闭包 `0x438780` 的 `0x438810` 调用，两个模式均执行到原版通道发送 | 已定位。`tools/computer_player_oracle.py` 和 [13-ai.md](13-ai.md) §4–5 |
 | `GraphwarPlane` 4 个注册胶水的方法级配对 | 集合归属已观测，具体哪个是 `__register_methods` / `__register_constants` 为推断 | 见 [CONFLICTS.md](CONFLICTS.md) C-10。 |
-| 零锚小函数簇（`0x5147b0/7f0/8a0`、`0x4a0810..0x4ae320`、绘制薄壳） | 全为 0 `Location` 锚点 | 需结合调用方上下文或运行时断点确认（注：原误猜的 `0x4993c0` 已逐位确认为 `FunctionDrawer::draw`，绘制 5 枚彗星头圆，见 [16-client.md](16-client.md) §69）。 |
+| 零锚函数簇（`0x4a0810..0x4ae320`、绘制薄壳） | 需结合调用上下文、Android 符号或运行时观测辨认 | `0x5147b0/7f0/8a0` 已分别定位到后端的关卡设置、停客户端和启服务端，见 [§33](06-verification.md#33-后端订阅与客户端替换) 与 [§51](06-verification.md#51-本机服务端与房间广播)。`0x4993c0` 是 `FunctionDrawer::draw`，绘制 5 枚彗星头圆，见 [16-client.md](16-client.md) §69。 |
 | `EntityDrawer::draw` 第三箭头角度 `0x198` 来源及两组是否共绘 | 未知 | 交叉核对 `0x4b2ebe` 附近浮点常量，验证 `0x198` 与 `A0 + 4π/3` 关系。 |
 | `GraphwarGameClient` 订阅表第 25 个栈槽（`0x196af0`） | 未知（循环仅读 24 项） | 按 0x18 步长展开该只读表，确认第 25 项是否为表尾填充。 |
 | Android 商店/内购 `0x450744`（324 B，与 `lock`/`unlock` 同尺寸） | 推断（疑似 pending 分支） | 结合三形态 `callers` 比对 `lock`/`unlock` 调用者集合。 |

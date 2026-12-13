@@ -2997,7 +2997,7 @@ use crate::graphwar_campaign_control::{
 use crate::graphwar_function_input::{GraphwarFunctionInput, InputTurn};
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameClient};
-use crate::graphwar_game_server::{EmbeddedServerHandle, GraphwarGameServer, ServerThreadConfig};
+use crate::graphwar_game_server::ServerThreadConfig;
 use crate::graphwar_lan_broadcaster_v6::{local_broadcast_address, DEFAULT_BROADCAST_PORT};
 use crate::graphwar_lan_vbox::{LiveLanVBoxBinding, RoomSnapshot};
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
@@ -3188,30 +3188,13 @@ enum RootRuntimeOp {
     FireFunction,
 }
 
-/// 将 `GraphwarBackend::process` 接到 `GraphwarRootNode` 的实时客户端与本地房源广播上。
+/// 将回放和客户端事件泵接到后端。房间信息由后端在处理完本帧事件后直接读取。
 struct LiveRootBackendHost<'a> {
     live_client: &'a mut Option<LiveGameClient>,
-    embedded_server_port: Option<u16>,
-    room_info: Option<Broadcast>,
     ticks_stepped: u32,
-    replay_steps: u32,
-    lan_pumps: u32,
-    broker_pumps: u32,
-    last_lan_port: Option<u16>,
 }
 
 impl BackendProcessHost for LiveRootBackendHost<'_> {
-    fn gsm_game_state(&self) -> GameState {
-        self.live_client
-            .as_ref()
-            .map(|c| c.game_state())
-            .unwrap_or(GameState::Setup)
-    }
-
-    fn server_port(&self) -> Option<u16> {
-        self.embedded_server_port
-    }
-
     fn process_replay_player(
         &mut self,
         player: &mut GraphwarReplayPlayer,
@@ -3219,7 +3202,6 @@ impl BackendProcessHost for LiveRootBackendHost<'_> {
     ) {
         if let Some(client) = self.live_client.as_mut() {
             client.process_replay_player(player, core);
-            self.replay_steps = self.replay_steps.saturating_add(1);
         }
     }
 
@@ -3227,22 +3209,6 @@ impl BackendProcessHost for LiveRootBackendHost<'_> {
         if let Some(client) = self.live_client.as_mut() {
             self.ticks_stepped = client.process_game_client(core);
         }
-    }
-
-    fn set_lan_room_info(&mut self, port: u16) {
-        self.last_lan_port = Some(port);
-    }
-
-    fn process_lan_broadcaster(&mut self) {
-        self.lan_pumps = self.lan_pumps.saturating_add(1);
-    }
-
-    fn process_broker(&mut self) {
-        self.broker_pumps = self.broker_pumps.saturating_add(1);
-    }
-
-    fn lan_room_info(&self, _port: u16) -> Option<Broadcast> {
-        self.room_info.clone()
     }
 }
 
@@ -3533,21 +3499,6 @@ impl LiveCommandBusHost<'_> {
             self.actions.push(AppBridgeAction::StopMatch);
         }
     }
-
-    fn sync_local_room_broadcast(&self) {
-        let Some(setup) = self.setup_control else {
-            return;
-        };
-        let mut backend = self.backend.borrow_mut();
-        if !backend.is_live_lan_running() {
-            return;
-        }
-        if let Some(info) = setup.borrow().to_broadcast(DEFAULT_LOCAL_SERVER_PORT) {
-            let _ = backend.set_live_lan_room_info(info, DEFAULT_LOCAL_SERVER_PORT);
-        } else {
-            let _ = backend.clear_live_lan_room_info();
-        }
-    }
 }
 
 impl CommandBusHost for LiveCommandBusHost<'_> {
@@ -3594,7 +3545,6 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_start_server(&mut self) {
-        let _ = self.backend.borrow_mut().start_server(0, 0);
         self.runtime_ops.push(RootRuntimeOp::StartServer);
     }
 
@@ -3642,7 +3592,6 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     fn on_start_lan_broadcaster(&mut self) {
         // 槽位门控由后端处理，包括已装入但绑定失败的情形。
         let _ = self.backend.borrow_mut().start_lan_broadcaster(self.lan_listen_port);
-        self.sync_local_room_broadcast();
         self.actions.push(AppBridgeAction::StartLanAndBroker);
     }
 
@@ -3676,7 +3625,6 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
             self.runtime_ops.push(RootRuntimeOp::AddBot(strength));
         } else if let Some(setup) = self.setup_control {
             let _ = setup.borrow_mut().add_bot_with_strength(strength);
-            self.sync_local_room_broadcast();
         }
         self.actions.push(AppBridgeAction::AddBot(strength));
         self.actions.push(AppBridgeAction::SyncSetupState);
@@ -3954,14 +3902,10 @@ pub struct GraphwarRootNode {
     audio_plays: Vec<AudioPlayedRecord>,
     manual_audio_functions: Vec<ActiveFunctionSnapshot>,
 
-    /// 实时嵌入式对局服务端线程句柄（战役与房主局共用）。
-    embedded_server: Option<EmbeddedServerHandle>,
-
+    /// 0x3b2b4f / 0x3b3605。两个本地主机入口读取同一份启动参数。
+    requested_server_port: Option<u16>,
     /// 实时 60 Hz 游戏客户端内核（覆盖战役、房主、客机联机与回放四种模式）。
     live_client: Option<LiveGameClient>,
-
-    /// 当前嵌入式服务端的实际 TCP 监听端口（未启动时为 0）。
-    live_server_port: u16,
 
     /// 真场景 `PlayScreen` 内的活体棋盘与函数输入框句柄。
     play_plane: Option<Gd<GraphwarPlane>>,
@@ -4573,13 +4517,9 @@ impl GraphwarRootNode {
             client.cancel_pending();
         }
         self.backend.borrow_mut().stop_client();
-        if let Some(mut srv) = self.embedded_server.take() {
-            let _ = srv.stop();
-        }
-        self.live_server_port = 0;
         {
             let mut backend = self.backend.borrow_mut();
-            let _ = backend.stop_server();
+            backend.stop_server();
             let _ = backend.clear_live_lan_room_info();
         }
         if let Some(setup) = &self.setup_control {
@@ -4638,38 +4578,29 @@ impl GraphwarRootNode {
         self.control_state.selected_level = Some(level_key.to_owned());
 
         let cfg = ServerThreadConfig {
-            bind_addr: "127.0.0.1:0".to_owned(),
-            fallback_ipv4: true,
             room_name: format!("Level {level_idx}"),
             seed: self.build_campaign_seed(level_idx as usize),
             virtual_clock: false,
             ..ServerThreadConfig::default()
         };
-        let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
-        let Ok(port) = srv.get_server_port() else {
-            let _ = srv.stop();
-            return false;
-        };
-        let addr = std::net::SocketAddr::new(
-            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-            port,
-        );
-        self.backend.borrow_mut().start_server(0, 0);
-        let mut client = LiveGameClient::connect_on(
+        self.backend.borrow_mut().start_server(self.requested_server_port, cfg);
+        let Some(mut client) = LiveGameClient::connect_on(
             self.backend.clone(),
             self.plane_events.clone(),
             LiveClientMode::Campaign {
                 level_key: level_key.to_owned(),
             },
-            addr,
+            None,
             true,
             LiveCampaignControl::get_current_level_from_disk,
-        );
-        if !client.wait_for_players() || !srv.setup_level(level_key) {
+        ) else {
+            self.backend.borrow_mut().stop_server();
+            return false;
+        };
+        if !GraphwarBackend::setup_level(&self.backend, &mut client, level_key) {
             client.cancel_pending();
             self.backend.borrow_mut().stop_client();
             self.backend.borrow_mut().stop_server();
-            let _ = srv.stop();
             return false;
         }
 
@@ -4684,8 +4615,6 @@ impl GraphwarRootNode {
             setup.borrow_mut().enable_play_chat_button(false);
         }
 
-        self.embedded_server = Some(srv);
-        self.live_server_port = port;
         self.live_client = Some(client);
         self.control_state.previous_game_state = Some(GraphwarGameState::WaitingForFunctions);
         self.settle_local_loopback(|c| {
@@ -4700,7 +4629,7 @@ impl GraphwarRootNode {
     where
         F: Fn(&LiveGameClient) -> bool,
     {
-        if self.embedded_server.is_none() {
+        if self.backend.borrow().server.is_none() {
             return;
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
@@ -4723,28 +4652,16 @@ impl GraphwarRootNode {
         let Some(setup_ctrl) = &self.setup_control else {
             return;
         };
+        let local_port = self.backend.borrow().local_server_port();
         if let Some(client) = self.live_client.as_mut() {
             client.setup_state_dirty = false;
             setup_ctrl.borrow_mut().sync_from_live_client(
                 client,
-                self.embedded_server.is_some(),
-                self.live_server_port,
+                local_port.is_some(),
+                local_port.unwrap_or_default(),
             );
         }
         let _ = setup_ctrl.borrow_mut().process();
-        let port = if self.live_server_port > 0 {
-            self.live_server_port
-        } else {
-            DEFAULT_LOCAL_SERVER_PORT
-        };
-        {
-            let mut backend = self.backend.borrow_mut();
-            if backend.is_live_lan_running() {
-                if let Some(info) = setup_ctrl.borrow().to_broadcast(port) {
-                    let _ = backend.set_live_lan_room_info(info, port);
-                }
-            }
-        }
     }
 
     fn start_live_host_session(&mut self) -> bool {
@@ -4757,28 +4674,20 @@ impl GraphwarRootNode {
         self.control_state.app_mode = AppMode::Multiplayer;
         self.control_state.selected_level = None;
 
-        let cfg = ServerThreadConfig {
-            bind_addr: crate::graphwar_game_server::SERVER_DEFAULT_BIND_ADDR.to_owned(),
-            fallback_ipv4: true,
-            room_name: "Graphwar Game".to_owned(),
-            virtual_clock: false,
-            ..ServerThreadConfig::default()
-        };
-        let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
-        let Ok(addr) = srv.local_connect_addr() else {
-            let _ = srv.stop();
-            return false;
-        };
-        let port = addr.port();
-        self.backend.borrow_mut().start_server(0, 0);
-        let client = LiveGameClient::connect_on(
+        self.backend.borrow_mut().start_server(
+            self.requested_server_port, ServerThreadConfig::default(),
+        );
+        let Some(client) = LiveGameClient::connect_on(
             self.backend.clone(),
             self.plane_events.clone(),
             LiveClientMode::MultiplayerHost,
-            addr,
+            None,
             true,
             LiveCampaignControl::get_current_level_from_disk,
-        );
+        ) else {
+            self.backend.borrow_mut().stop_server();
+            return false;
+        };
 
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().set_replay_buttons(false);
@@ -4789,8 +4698,6 @@ impl GraphwarRootNode {
             s.enable_play_chat_button(true);
         }
 
-        self.embedded_server = Some(srv);
-        self.live_server_port = port;
         self.live_client = Some(client);
         self.control_state.previous_game_state = Some(GraphwarGameState::Setup);
         self.settle_local_loopback(|c| {
@@ -4821,10 +4728,10 @@ impl GraphwarRootNode {
             self.backend.clone(),
             self.plane_events.clone(),
             LiveClientMode::MultiplayerJoin,
-            addr,
+            Some(addr),
             request_player,
             LiveCampaignControl::get_current_level_from_disk,
-        );
+        ).expect("remote client always installs its endpoint");
 
         {
             let mut backend = self.backend.borrow_mut();
@@ -4940,7 +4847,7 @@ impl GraphwarRootNode {
                         .live_client
                         .as_mut()
                         .is_some_and(|c| c.send_add_bot(strength));
-                    if sent && self.embedded_server.is_some() {
+                    if sent && self.backend.borrow().server.is_some() {
                         self.settle_local_loopback(|c| c.players_snapshot().len() > prev_players);
                         self.sync_setup_control_now();
                     }
@@ -5013,7 +4920,7 @@ impl GraphwarRootNode {
                     self.check_and_save_live_campaign_level();
                 }
                 RootRuntimeOp::StartGame => {
-                    let can_start_local = self.embedded_server.is_some()
+                    let can_start_local = self.backend.borrow().server.is_some()
                         && self.live_client.as_ref().is_some_and(|c| {
                             let players = c.players_snapshot();
                             let has_t1 = players.iter().any(|p| p.team == 0);
@@ -5047,32 +4954,6 @@ impl GraphwarRootNode {
         } else if wants_start_server && wants_connect_local {
             let _ = self.start_live_host_session();
         }
-    }
-
-    fn build_live_broadcast(&self, port: u16) -> Option<Broadcast> {
-        if let Some(client) = &self.live_client {
-            if self.embedded_server.is_some() && client.game_state() == GameState::Setup {
-                let name = client.room_name();
-                return Some(Broadcast {
-                    room_name: if name.is_empty() {
-                        "Graphwar Game".to_owned()
-                    } else {
-                        name
-                    },
-                    game_state: GameState::Setup,
-                    current_player_count: client.players_snapshot().len() as u32,
-                    address: local_broadcast_address(port),
-                    axis_mode: client.axis_mode(),
-                    function_mode: client.function_mode(),
-                    turn_mode: client.turn_mode(),
-                    time_mode: client.time_mode(),
-                    locked: client.is_locked(),
-                });
-            }
-        }
-        self.setup_control
-            .as_ref()
-            .and_then(|s| s.borrow().to_broadcast(port))
     }
 
     fn check_and_save_live_campaign_level(&mut self) {
@@ -5209,7 +5090,7 @@ impl GraphwarRootNode {
             };
             sent_any |= ok;
         }
-        if sent_any && self.embedded_server.is_some() {
+        if sent_any && self.backend.borrow().server.is_some() {
             self.settle_local_loopback(|c| c.frames_received > prev_rx);
             self.sync_setup_control_now();
         }
@@ -5357,21 +5238,9 @@ impl GraphwarRootNode {
     }
 
     fn pump_live_backend_frame(&mut self) -> u32 {
-        let embedded_port = if self.embedded_server.is_some() && self.live_server_port > 0 {
-            Some(self.live_server_port)
-        } else {
-            None
-        };
-        let room_info = embedded_port.and_then(|p| self.build_live_broadcast(p));
         let mut host = LiveRootBackendHost {
             live_client: &mut self.live_client,
-            embedded_server_port: embedded_port,
-            room_info,
             ticks_stepped: 0,
-            replay_steps: 0,
-            lan_pumps: 0,
-            broker_pumps: 0,
-            last_lan_port: None,
         };
         let _steps = self.backend.borrow_mut().process(&mut host);
         let ticks_stepped = host.ticks_stepped;
@@ -5452,29 +5321,15 @@ impl GraphwarRootNode {
         if let Some(setup_ctrl) = &self.setup_control {
             if sync_setup {
                 if let Some(client) = &self.live_client {
+                    let embedded_port = self.backend.borrow().local_server_port();
                     setup_ctrl.borrow_mut().sync_from_live_client(
                         client,
-                        self.embedded_server.is_some(),
-                        self.live_server_port,
+                        embedded_port.is_some(),
+                        embedded_port.unwrap_or_default(),
                     );
                 }
             }
-            let dirty = setup_ctrl.borrow_mut().process();
-            if dirty {
-                let port = if self.live_server_port > 0 {
-                    self.live_server_port
-                } else {
-                    DEFAULT_LOCAL_SERVER_PORT
-                };
-                {
-                    let mut backend = self.backend.borrow_mut();
-                    if backend.is_live_lan_running() {
-                        if let Some(info) = setup_ctrl.borrow().to_broadcast(port) {
-                            let _ = backend.set_live_lan_room_info(info, port);
-                        }
-                    }
-                }
-            }
+            setup_ctrl.borrow_mut().process();
         }
         self.dispatch_setup_outbound_c2s();
 
@@ -5756,18 +5611,22 @@ impl GraphwarRootNode {
 }
 
 /// 只读 user_args 交给游戏的选项。原版长名见 CLI_ARG_TABLE。
-fn initial_broadcast_port(args: &[String]) -> u16 {
+fn initial_port(args: &[String], key: &str) -> Option<u16> {
     for (i, arg) in args.iter().enumerate().skip(1) {
-        let value = if arg == "--broadcast-port" {
+        let value = if arg == key {
             args.get(i + 1).map(String::as_str)
         } else {
-            arg.strip_prefix("--broadcast-port=")
+            arg.strip_prefix(key).and_then(|s| s.strip_prefix('='))
         };
         if let Some(raw) = value {
-            return raw.parse().unwrap_or(DEFAULT_BROADCAST_PORT);
+            return raw.parse().ok();
         }
     }
-    DEFAULT_BROADCAST_PORT
+    None
+}
+
+fn initial_broadcast_port(args: &[String]) -> u16 {
+    initial_port(args, "--broadcast-port").unwrap_or(DEFAULT_BROADCAST_PORT)
 }
 
 /// 正常桌面沿用原版目录。分析与回归脚本默认离线，可显式选择环回服务器。
@@ -5846,9 +5705,8 @@ impl INode for GraphwarRootNode {
             audio_tick: 0,
             audio_plays: Vec::new(),
             manual_audio_functions: Vec::new(),
-            embedded_server: None,
+            requested_server_port: initial_port(&argv, "--server-port"),
             live_client: None,
-            live_server_port: 0,
             play_plane: None,
             plane_events: Default::default(),
             play_func_input: None,
@@ -7689,12 +7547,12 @@ impl GraphwarRootNode {
 
     #[func]
     fn live_server_active(&self) -> bool {
-        self.embedded_server.is_some()
+        self.backend.borrow().server.is_some()
     }
 
     #[func]
     fn live_server_port(&self) -> i64 {
-        i64::from(self.live_server_port)
+        i64::from(self.backend.borrow().local_server_port().unwrap_or_default())
     }
 
     #[func]
@@ -7777,7 +7635,7 @@ impl GraphwarRootNode {
         d.set("mirror_x", client.mirror_x());
         d.set("frames_sent", client.frames_sent as i64);
         d.set("frames_received", client.frames_received as i64);
-        d.set("server_port", i64::from(self.live_server_port));
+        d.set("server_port", i64::from(self.backend.borrow().local_server_port().unwrap_or_default()));
         d.set("can_fire", client.active_local_human_turn().is_some());
         d.set("state_sync_count", client.state_sync_progress() as i64);
         d.set(
@@ -7908,7 +7766,7 @@ impl GraphwarRootNode {
     #[func]
     fn live_create_host(&mut self) -> i64 {
         if self.start_live_host_session() {
-            i64::from(self.live_server_port)
+            i64::from(self.backend.borrow().local_server_port().unwrap_or_default())
         } else {
             -1
         }
@@ -8132,6 +7990,18 @@ mod tests {
         assert_eq!(port(&["game", "--", "--broadcast-port", "0"]), 0);
         assert_eq!(port(&["game", "--", "--broadcast-port=65535"]), 65535);
         assert_eq!(port(&["game", "--", "--broker-address=[::1]:80", "--broadcast-port", "65432"]), 65432);
+    }
+
+    #[test]
+    fn requested_server_port_keeps_zero_separate_from_no_argument() {
+        let parse = |args: &[&str]| {
+            let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
+            initial_port(&argv, "--server-port")
+        };
+        assert_eq!(parse(&["game", "--server-port=42"]), None);
+        assert_eq!(parse(&["game", "--", "--broadcast-port", "42"]), None);
+        assert_eq!(parse(&["game", "--", "--server-port", "0"]), Some(0));
+        assert_eq!(parse(&["game", "--", "--server-port=65535"]), Some(65535));
     }
 
     #[test]

@@ -301,11 +301,6 @@ impl GraphwarReplayPlayer {
         self.inject_events(from, self.tick.wrapping_add(1), target);
     }
 
-    /// 下一个剪辑检查点（Android 后端 `0x40745c`，Windows `0x18018e8a0`）：严格大于实参 current，不读 self.tick。
-    pub fn get_next_clip_checkpoint(&self, current: u32) -> Option<u32> {
-        let idx = self.clip_checkpoints.partition_point(|&c| c <= current);
-        self.clip_checkpoints.get(idx).copied()
-    }
 
     /// 幂等暂停（Windows `0x18018efe0`）：仅在未冻结时冻结 TickHandler。
     pub fn pause<T: ReplayInjectTarget>(&self, target: &mut T) {
@@ -928,22 +923,6 @@ mod replay_player_orig_tests {
         assert_eq!(t.calls, vec![Call::Sync(u32::MAX)]);
     }
 
-    /// Windows 0x18018e8a0：剪辑表 upper_bound 使用实参，与播放器 tick/普通表无关。
-    #[test]
-    fn next_clip_checkpoint_is_strictly_after_argument() {
-        let mut p = player(&[], &[100, 200]);
-        p.clip_checkpoints = vec![10, 40, 90];
-        p.tick = 999;
-        assert_eq!(p.get_next_clip_checkpoint(0), Some(10));
-        assert_eq!(p.get_next_clip_checkpoint(10), Some(40));
-        assert_eq!(p.get_next_clip_checkpoint(39), Some(40));
-        assert_eq!(p.get_next_clip_checkpoint(90), None);
-        assert_eq!(p.get_next_clip_checkpoint(u32::MAX), None);
-        assert_eq!(
-            GraphwarReplayPlayer::default().get_next_clip_checkpoint(0),
-            None
-        );
-    }
 
     /// Windows pause/is_paused/toggle_pause：共享 TickHandler 的暂停状态，不造第二份状态机。
     #[test]

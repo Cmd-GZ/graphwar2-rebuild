@@ -4,12 +4,13 @@
 The client has its real 22 modules. No server, LAN, broker or scene is
 attached. Time, TLS and the player profile are the controlled inputs.
 For the frozen corpus, pass the original loader's Vec to the constructor.
+Compare both backend binaries' clip queries, including the empty slot.
 """
 import gzip
 import json
 import struct
 
-from unicorn.x86_const import UC_X86_REG_RBX as BX
+from unicorn.x86_const import UC_X86_REG_RBX as BX, UC_X86_REG_RDX as DX
 
 from event_codec_oracle import replay
 from game_client_oracle import ClientRuntime, DI, SI, HIGH, START
@@ -254,6 +255,8 @@ def corpus():
     elf = Reader()
     android = AndroidTables()
     player = elf.alloc(96)
+    elf.wq(player, 2)
+    assert elf.invoke(0x515140, player, 0) & 0xffffffff == 0
     elf.base = elf.heap_ptr
     assert 0x3d6d70 not in elf.hook_funcs
     files = sorted(p for p in SNAPSHOT.iterdir() if p.name.isdigit())
@@ -267,6 +270,11 @@ def corpus():
         assert elf.rq(player + 8) == 0x5555555555555555
         expected = tables(elf, player)
         lookups = android.check(elf, vec, count, expected)
+        for current, tick in lookups:
+            some = elf.invoke(0x515140, player, current) & 0xffffffff
+            assert some in (0, 1)
+            found = (elf.uc.reg_read(DX) & 0xffffffff) if some else None
+            assert found == tick, (path.name, current, found, tick)
         yield dict(replay=path.name, count=count, **expected, lookups=lookups)
 
 
@@ -281,7 +289,7 @@ def main():
     print(len(frozen), 'replays,', sum(r['count'] for r in frozen), 'events,',
           sum(len(r['checkpoints']) for r in frozen), 'checkpoints,',
           sum(len(r['clips']) for r in frozen), 'clips,',
-          sum(len(r['lookups']) for r in frozen), 'Android queries')
+          sum(len(r['lookups']) for r in frozen), 'Linux/Android queries')
     jsonl(OUT, rows + frozen, write)
 
 

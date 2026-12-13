@@ -1,0 +1,99 @@
+extends SceneTree
+## Drive the same server slot via the lobby and the campaign. With a nonzero
+## --server-port, first hold the port open to test a failed start and retry.
+
+var main: Node
+var checks := 0
+var failures := 0
+
+
+func _initialize() -> void:
+	run.call_deferred()
+
+
+func check(ok: bool, label: String) -> bool:
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error(label)
+	return ok
+
+
+func press(screen: String, name: String, command := "") -> void:
+	var page := main.find_child(screen, true, false)
+	var button: BaseButton
+	if page:
+		for node in page.find_children(name, "GraphwarButton", true, false):
+			if command.is_empty() or str(node.get("input_text")) == command:
+				button = node as BaseButton
+				break
+	if check(button != null and button.is_visible_in_tree() and not button.disabled, screen + "/" + name):
+		button.emit_signal("pressed")
+	await process_frame
+	await process_frame
+
+
+func active(requested: int, state: String) -> int:
+	var snapshot: Dictionary = main.call("live_state_snapshot")
+	var port: int = main.call("live_server_port")
+	check(main.call("live_server_active") and main.call("live_client_active"), "both slots active")
+	check(port > 0 and (not requested or port == requested), "listening port")
+	check(snapshot.get("server_port") == port and snapshot.get("game_state") == state, "snapshot " + state)
+	check(snapshot.get("frames_received", 0) > 0, "received handshake")
+	return port
+
+
+func idle(port: int) -> void:
+	check(not main.call("live_server_active") and not main.call("live_client_active"), "slots released")
+	check(main.call("live_server_port") == 0, "port cache released")
+	var probe := TCPServer.new()
+	check(port > 0 and probe.listen(port, "::") == OK, "listener released")
+	probe.stop()
+
+
+func exercise(requested: int) -> void:
+	await press("MainMenu", "LocalButton")
+	if requested:
+		var busy := TCPServer.new()
+		if not check(busy.listen(requested, "::") == OK, "reserve port before create"):
+			return
+		await press("LanLobby", "CreateButton")
+		check(not main.call("live_server_active"), "failed start releases server")
+		check(not main.call("live_client_active"), "failed start skips client")
+		check(main.call("live_server_port") == 0, "no false port after conflict")
+		busy.stop()
+	await press("LanLobby", "CreateButton")
+	var host := active(requested, "Setup")
+	check(main.call("lan_has_local_room"), "LAN room registered")
+	await press("GameSetup", "LongPressButton")
+	idle(host)
+	check(not main.call("lan_has_local_room"), "LAN room withdrawn")
+	await press("LanLobby", "LongPressButton")
+	await press("MainMenu", "PlayButton")
+	await press("Campaign", "level_0")
+	await press("JoinLevelPopUp", "GraphwarButton", "start_level")
+	var campaign := active(requested, "WaitingForFunctions")
+	main.call("live_disconnect")
+	idle(campaign)
+
+
+func run() -> void:
+	OS.set_environment("GW2_BROKER_ADDR", "off")
+	var args := OS.get_cmdline_user_args()
+	var port := 0
+	for i in args.size():
+		if args[i].begins_with("--server-port="):
+			port = args[i].get_slice("=", 1).to_int()
+		elif args[i] == "--server-port" and i + 1 < args.size():
+			port = args[i + 1].to_int()
+	main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+	await exercise(port)
+	main.call("live_disconnect")
+	main.call("lan_stop")
+	main.queue_free()
+	await create_timer(0.2).timeout
+	print("SERVER_LIFETIME %d passed, %d failed, port %d" % [checks - failures, failures, port])
+	quit(1 if failures else 0)

@@ -7,19 +7,6 @@
 //! 地址口径同 `tests/graphwar_client_connection_handler.rs`：arm64 = Android 2.0.60
 //! 未 strip 构建的 ELF 虚地址；x86 = steam 2026-08-28（Ghidra = `+0x100000`）。
 //!
-//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。T66 把本文件原来的 `#[path]` 包含换成真
-//! crate 引用（`src/lib.rs` 的 `pub mod` 早已落地；**断言行一条没动**，只改取源方式）。
-
-// T52：`src/graphwar_client_connection_handler.rs` 落了函数体之后开始 `use crate::…`
-// （帧层 / 事件队列 / 模块容器 / 事件枚举），`#[path]` 包含时 `crate::` 指到**测试二进制根**，
-// 所以下面把它的四个依赖也一并按 `#[path]` 挂到测试根上（`graphwar_event_queue` 只用
-// `crate::events::Event`，所以 `events` 必须在前）。
-use gw2_rebuild::graphwar_event_handler;
-use gw2_rebuild::events;
-use gw2_rebuild::graphwar_stream_buffer;
-use gw2_rebuild::graphwar_module_container;
-use gw2_rebuild::graphwar_event_queue;
-use gw2_rebuild::graphwar_client_connection_handler;
 use gw2_rebuild::graphwar_backend as be;
 
 /// 判据 1：本模块在 arm64 `.symtab` 里是 **18 个方法**。
@@ -28,9 +15,12 @@ use gw2_rebuild::graphwar_backend as be;
 /// 给出 18 个 `FUNC`（另有 3 个 `.llvm.*` 重复实例化与 `drop_in_place` 胶水）。
 /// `docs/07` 记的"15 个方法名"是只数到其中一部分；**不是**"15 个函数"的意思。
 #[test]
-fn eighteen_methods_and_only_four_have_x86_anchors() {
+fn eighteen_methods_match_both_elfs_with_four_unique_location_anchors() {
     use be::FUNCTIONS;
     assert_eq!(FUNCTIONS.len(), 18);
+    let addresses: std::collections::BTreeSet<_> =
+        FUNCTIONS.iter().map(|f| f.x86.expect(f.name)).collect();
+    assert_eq!(addresses.len(), 18);
     for w in FUNCTIONS.windows(2) {
         assert!(w[0].arm64 + u64::from(w[0].arm64_size) <= w[1].arm64);
     }
@@ -66,7 +56,7 @@ fn eighteen_methods_and_only_four_have_x86_anchors() {
 /// 真值（arm64 `0x407ef0`）：
 /// `0x407f20 cmp x8,#2`（模式 2 跳过 `ReplayPlayer::process`）、
 /// `0x407f54 cmp x8,#4`（后端状态 4 跳过房间信息刷新）、
-/// `0x407f60 cbz x8`（`+0x180` 为 0 也跳过）、
+/// `0x407f60 cbz x8`（预索引后 +0x60 +0x180，即客户端槽为空也跳过）、
 /// `0x407f38 / 0x408110 / 0x408224 / 0x408250`（四个子模块的 `process`，最后一个尾调用）。
 #[test]
 fn process_is_five_ordered_steps_with_two_guards() {
@@ -81,6 +71,7 @@ fn process_is_five_ordered_steps_with_two_guards() {
     assert_eq!(be::process_steps(2, true, false, 0, false, false), vec![GameClient]);
     // 状态 4 / lan_ready 只挡"刷新房间信息"，LAN 广播者本身照跑
     assert_eq!(be::process_steps(0, false, true, 4, true, false), vec![LanBroadcaster]);
+    assert_eq!(be::process_steps(0, false, true, 0, true, false), vec![LanBroadcaster]);
     assert_eq!(be::process_steps(0, false, true, 0, false, false), vec![LanBroadcaster]);
     // broker 永远最后、且是尾调用
     assert_eq!(be::process_steps(0, false, false, 0, false, true), vec![Broker]);

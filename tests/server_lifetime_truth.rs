@@ -1,0 +1,330 @@
+//! Native channel halves and captured Linux/Android lifecycle results.
+//! The worker comparison only substitutes the OS bind and clock boundaries.
+#[path = "support/server_io.rs"]
+mod server_io;
+
+use gw2_rebuild::graphwar_backend::GraphwarBackend;
+use gw2_rebuild::graphwar_game_client::{GraphwarGameClient, WaitForPlayersHost};
+use gw2_rebuild::graphwar_game_server::{
+    game_server_thread_with, GraphwarGameServer as Server, RxTxData, ServerThreadChannels,
+    ServerThreadConfig,
+};
+use serde_json::{json, Value};
+use std::{
+    cell::RefCell,
+    io,
+    mem::{offset_of, size_of},
+    net::TcpListener,
+    sync::{mpsc, Arc},
+    time::Duration,
+};
+
+fn rows(case: &str) -> impl Iterator<Item = Value> + '_ {
+    include_str!("../fixtures/server_lifetime_truth.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(move |row| row["case"] == case)
+}
+
+fn compare(server: &Server, expected: &Value) {
+    let tags = [
+        server.to_server.is_some(),
+        server.from_server.is_some(),
+        server.port_rx.is_some(),
+    ]
+    .map(|present| if present { 1 } else { 3 });
+    assert_eq!(json!(tags), expected["channels"]);
+    assert_eq!(
+        json!([
+            Arc::strong_count(&server.room_info),
+            Arc::strong_count(&server.room_state)
+        ]),
+        expected["refs"]
+    );
+    assert_eq!(*server.room_state.lock().unwrap(), expected["dirty"]);
+    assert_eq!(json!(*server.room_info.lock().unwrap()), expected["info"]);
+    assert_eq!(server.thread.is_some(), expected["thread"]);
+    assert_eq!(json!(server.requested_port), expected["requested"]);
+    assert_eq!(json!(server.cached_port), expected["cached"]);
+    assert_eq!(server.check_single_connection, expected["flag"]);
+}
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn server_and_capture_offsets() {
+    assert_eq!(size_of::<Server>(), 128);
+    assert_eq!(size_of::<Option<Server>>(), 128);
+    assert_eq!(offset_of!(Server, to_server), 0);
+    assert_eq!(offset_of!(Server, from_server), 0x10);
+    assert_eq!(offset_of!(Server, port_rx), 0x20);
+    assert_eq!(offset_of!(Server, room_info), 0x48);
+    assert_eq!(offset_of!(Server, room_state), 0x50);
+    assert_eq!(offset_of!(Server, thread), 0x58);
+    assert_eq!(offset_of!(Server, requested_port), 0x70);
+    assert_eq!(offset_of!(Server, cached_port), 0x74);
+    assert_eq!(offset_of!(Server, check_single_connection), 0x78);
+    assert_eq!(size_of::<RxTxData>(), 24);
+    assert_eq!(size_of::<ServerThreadChannels>(), 72);
+    assert_eq!(offset_of!(ServerThreadChannels, port_tx), 0);
+    assert_eq!(offset_of!(ServerThreadChannels, inbound), 16);
+    assert_eq!(offset_of!(ServerThreadChannels, outbound), 32);
+    assert_eq!(offset_of!(ServerThreadChannels, room_info), 48);
+    assert_eq!(offset_of!(ServerThreadChannels, room_state), 56);
+    assert_eq!(offset_of!(ServerThreadChannels, requested_port), 64);
+    assert_eq!(
+        offset_of!(ServerThreadChannels, check_single_connection),
+        68
+    );
+}
+
+struct Player<'a>(&'a RefCell<GraphwarBackend>, usize);
+impl WaitForPlayersHost for Player<'_> {
+    fn local_player_present(&mut self) -> bool {
+        // As in live play, the backend may be borrowed during the wait.
+        assert!(self.0.borrow_mut().client.is_some());
+        self.1 += 1;
+        true
+    }
+    fn process_frame(&mut self) {
+        unreachable!()
+    }
+    fn sleep_one_millisecond(&mut self) {
+        unreachable!()
+    }
+}
+
+#[test]
+fn backend_guards_and_unstarted_server() {
+    let row = rows("constructor").next().unwrap();
+    let backend = RefCell::new(GraphwarBackend::new());
+    let mut player = Player(&backend, 0);
+    backend.borrow_mut().client = Some(GraphwarGameClient::new(None, None, || None));
+    assert!(!GraphwarBackend::setup_level(
+        &backend,
+        &mut player,
+        "no server"
+    ));
+    backend.borrow_mut().stop_server();
+    let server = Server::new(Some(4242), true);
+    compare(&server, &row["initial"]);
+    backend.borrow_mut().server = Some(server);
+    assert!(!GraphwarBackend::setup_level(
+        &backend,
+        &mut player,
+        "no sender"
+    ));
+    assert_eq!(player.1, row["steps"].as_array().unwrap().len());
+    backend.borrow_mut().stop_server();
+    assert!(backend.borrow().server.is_none());
+}
+
+#[test]
+fn actual_threads_match_port_cache_commands_and_stop() {
+    for row in rows("run") {
+        let backend = RefCell::new(GraphwarBackend::new());
+        let mut player = Player(&backend, 0);
+        let mut server = Server::new(
+            serde_json::from_value(row["before"]["requested"].clone()).unwrap(),
+            false,
+        );
+        let (tx, rx) = mpsc::channel();
+        // Ensure the two reports have been buffered before the receiver is taken.
+        let (ready, wait) = mpsc::channel();
+        let report = row["report"].clone();
+        server.start_on(move |channels| {
+            let ServerThreadChannels {
+                port_tx, inbound, ..
+            } = channels;
+            if !report.is_null() {
+                let result = if let Some(n) = report.as_u64() {
+                    Ok(n as u16)
+                } else {
+                    Err(report.as_str().unwrap().to_owned())
+                };
+                port_tx.send(result).unwrap();
+                port_tx.send(Ok(1337)).unwrap();
+            }
+            drop(port_tx);
+            ready.send(()).unwrap();
+            for RxTxData(command) in inbound {
+                let done = command == "stop";
+                tx.send(command).unwrap();
+                if done {
+                    break;
+                }
+            }
+        });
+        wait.recv_timeout(Duration::from_secs(3)).unwrap();
+        compare(&server, &row["before"]);
+        assert_eq!(
+            server.thread.as_ref().unwrap().thread().name().unwrap(),
+            row["steps"][0][1]
+        );
+        backend.borrow_mut().server = Some(server);
+        assert!(!GraphwarBackend::setup_level(
+            &backend,
+            &mut player,
+            "no client"
+        ));
+        backend.borrow_mut().client = Some(GraphwarGameClient::new(None, None, || None));
+        for cmd in ["level_1", "raw_中文", ""] {
+            assert!(GraphwarBackend::setup_level(&backend, &mut player, cmd));
+        }
+        assert_eq!(
+            player.1,
+            row["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| **s == "wait")
+                .count()
+        );
+        let mut b = backend.borrow_mut();
+        let s = b.server.as_mut().unwrap();
+        assert_eq!(
+            json!([s.get_server_port(), s.get_server_port()]),
+            row["readings"]
+        );
+        compare(s, &row["after"]);
+        b.stop_server();
+        b.stop_server();
+        assert!(b.server.is_none());
+        assert_eq!(json!(rx.try_iter().collect::<Vec<_>>()), row["commands"]);
+    }
+}
+
+#[test]
+fn linux_worker_binding_log_and_final_room_snapshot() {
+    for row in rows("linux_worker") {
+        let occupied = row["occupied"].as_bool().unwrap();
+        let port = serde_json::from_value(row["after"]["requested"].clone()).unwrap();
+        let mut server = Server::new(port, false);
+        let (ready, wait) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        server.start_on(move |channels| {
+            wait.recv().unwrap();
+            let config = ServerThreadConfig {
+                virtual_clock: true,
+                max_ticks: Some(4),
+                ..Default::default()
+            };
+            let mut binds = Vec::new();
+            let result = game_server_thread_with(config, channels, |addr| {
+                binds.push(addr.to_owned());
+                if occupied {
+                    Err(io::Error::new(
+                        io::ErrorKind::AddrInUse,
+                        "Address already in use (os error 98)",
+                    ))
+                } else {
+                    Ok(server_io::Listener::default())
+                }
+            });
+            tx.send((binds, result)).unwrap();
+        });
+        assert_eq!(
+            server.thread.as_ref().unwrap().thread().name().unwrap(),
+            row["steps"][0][1]
+        );
+        assert!(server.setup_level("name_局域网"));
+        assert!(server.setup_level("stop"));
+        ready.send(()).unwrap();
+        let (binds, result) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(json!(binds), row["binds"]);
+        let logs: Vec<_> = (!result.stop_log.is_empty())
+            .then_some(result.stop_log)
+            .into_iter()
+            .collect();
+        assert_eq!(json!(logs), row["logs"]);
+        if occupied {
+            // Observe the raw worker message before handing the same value to the receiver.
+            let report = server.port_rx.take().unwrap().recv().unwrap();
+            assert_eq!(report.as_ref().unwrap_err(), &row["errors"][0]);
+            let (tx, rx) = mpsc::channel();
+            tx.send(report).unwrap();
+            server.port_rx = Some(rx);
+        }
+        assert_eq!(
+            json!([server.get_server_port(), server.get_server_port()]),
+            row["readings"]
+        );
+        compare(&server, &row["after"]);
+        let outbound = server
+            .from_server
+            .as_ref()
+            .unwrap()
+            .try_iter()
+            .map(|RxTxData(message)| message)
+            .collect::<Vec<_>>();
+        assert_eq!(json!(outbound), row["outbound"]);
+        server.stop();
+    }
+}
+
+#[test]
+fn replaced_server_and_missing_sender_detach_without_stop() {
+    let row = rows("replace_then_detach").next().unwrap();
+    let mut backend = GraphwarBackend::new();
+    let mut old = Server::new(None, false);
+    let (tx, rx) = mpsc::channel();
+    old.start_on(move |channels| {
+        let command = channels.inbound.recv_timeout(Duration::from_secs(5));
+        tx.send(command).unwrap();
+    });
+    assert_eq!(
+        old.thread.as_ref().unwrap().thread().name().unwrap(),
+        row["steps"][0][1]
+    );
+    backend.server = Some(old);
+    // Replace an active slot. Use an ephemeral port here to avoid binding a privileged port.
+    backend.start_server(Some(0), Default::default());
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    backend.stop_server();
+
+    let mut new = Server::new(Some(11), false);
+    let (tx, rx) = mpsc::channel();
+    new.start_on(move |channels| {
+        let command = channels.inbound.recv_timeout(Duration::from_secs(5));
+        tx.send(command).unwrap();
+    });
+    assert_eq!(
+        new.thread.as_ref().unwrap().thread().name().unwrap(),
+        row["steps"][1][1]
+    );
+    let sender = new.to_server.take().unwrap();
+    new.stop();
+    assert!(new.thread.is_none());
+    drop(sender);
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+}
+
+#[test]
+fn occupied_ipv6_port_then_retry_through_backend() {
+    let block = TcpListener::bind("[::]:0").unwrap();
+    let port = block.local_addr().unwrap().port();
+    let mut backend = GraphwarBackend::new();
+    backend.start_server(Some(port), Default::default());
+    assert!(backend.connect_local_server().is_empty());
+    assert!(backend.connect_local_server().is_empty());
+    assert!(backend.client.is_none());
+    assert_eq!(backend.local_server_port(), None);
+    backend.stop_server();
+    drop(block);
+    backend.start_server(Some(port), Default::default());
+    assert!(!backend.connect_local_server().is_empty());
+    assert_eq!(backend.local_server_port(), Some(port));
+    assert_eq!(
+        backend.client_addr,
+        Some((std::net::Ipv6Addr::LOCALHOST.octets(), port))
+    );
+    backend.stop_client();
+    backend.stop_server();
+    assert_eq!(backend.local_server_port(), None);
+    assert!(TcpListener::bind(("::", port)).is_ok());
+}

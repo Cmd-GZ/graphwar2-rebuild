@@ -7,7 +7,7 @@ if not exist ".gw2-build\client\.gw2-ready" (
     popd
     exit /b 1
 )
-call build.cmd --play
+call build.cmd --play %*
 set "result=%errorlevel%"
 if not "%result%"=="0" pause
 popd

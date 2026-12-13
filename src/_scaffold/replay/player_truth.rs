@@ -10,7 +10,6 @@ use crate::graphwar_remote_event_handler::graphwar_event_to_event;
 use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
 use crate::graphwar_replay_reader::load_game;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
-use crate::turnstate::GameState;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -75,12 +74,6 @@ struct Step {
 
 struct Host<'a>(&'a mut LiveGameClient);
 impl BackendProcessHost for Host<'_> {
-    fn gsm_game_state(&self) -> GameState {
-        self.0.game_state()
-    }
-    fn server_port(&self) -> Option<u16> {
-        None
-    }
     fn process_replay_player(
         &mut self,
         player: &mut GraphwarReplayPlayer,

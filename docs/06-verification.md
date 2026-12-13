@@ -680,7 +680,7 @@ cargo run --release --offline -q --example batch_conv -- --dir "$R" --policy str
 
 - 普通表取 `ExecutingResults` 的事件 tick，以及 `ExplosionEffect.start_tick` 按 u32 加 9 的结果。剪辑表取 `WaitingForFunctions` 的事件 tick。
 - 非空文件将**最后一条**的 tick 加入两张表，然后各自排序去重。事件向量保持文件顺序。空文件两表皆空。
-- Android 后端 `0x40745c` 查找严格大于传入值的下一剪辑点。对各文件取 0、u32 最大值和每项前后各一拍及本拍，去重后 5,568 次查询的有无与值全部相符。样本 `1782763999` 在 14 查询得到 79，在 79 查询得到空。
+- Linux 后端 `0x515140` 与 Android `0x40745c` 均查找严格大于传入值的下一剪辑点。对各文件取 0、u32 最大值和每项前后各一拍及本拍，去重后 5,568 次查询的有无与值全部相符。样本 `1782763999` 在 14 查询得到 79，在 79 查询得到空。
 
 ### 31.2 一帧内的顺序
 
@@ -794,7 +794,7 @@ python3 tools/live_replay_check.py
 - 〔观测〕本地入口 `0x515590` 先检查 `+0x60` 是否等于 4，再由 `0x44f2b0` 取端口。缺任一项都不构造客户端。远端入口 `0x5159a0` 接收解析后的地址。
 - 〔观测〕网络路径先构造 22 个管理器，再创建和注册录制器，连接时已登记 69 + 32 条内部订阅。替换旧客户端后才装界面转发器。初始队列已有 30（Connecting），本地路径重写默认房名并追加 22。回放不装录制器。
 - 〔观测〕特殊输入让回放槽在切换到本地、远端时仍有播放器。两个入口都只替换客户端，播放器直至 `stop_client` 才释放。正常离开会话由根节点先停客户端。播放器替换的另一条路径见 §31。
-- 〔观测〕复原端 `GraphwarBackend` 直接持有客户端与播放器。`LiveGameClient` 借用同一客户端并保存界面观察值。平面的 40、41、39 通过后端登记表恢复。〔未知〕服务端、LAN 和 Broker 在复原端的完整布局尚未对齐，不能按原版绝对偏移读取复原端整个后端。
+- 〔观测〕复原端 `GraphwarBackend` 直接持有客户端与播放器。`LiveGameClient` 借用同一客户端并保存界面观察值。平面的 40、41、39 通过后端登记表恢复。〔观测〕后端内联槽已逐项核对，见 §49–51。复原端仍有尾随的诊断字段。
 
 ### 33.3 复跑
 
@@ -1333,3 +1333,42 @@ GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash client/run.sh
 ```
 
 〔观测〕按 §42 与 `85b03e4` 逐行比较，两个原先按区域归为 `real-missing` 的后端入口转为 `entry:no-loc`。13,263 个起点中的 `implemented` 为 457 条，其中 426 条 F1、29 个无项目行号入口和 2 个切段入口。S3 为 49 行，S4 为 80 行，后者包含 49 行重复。527 行硬归属分母未变。
+
+## 51. 本机服务端与房间广播
+
+〔观测〕`tools/server_lifetime_oracle.py` 执行两个平台的构造、通道、端口回报、命令和析构路径。探针截取线程名和闭包，模拟生成、等待和释放线程句柄，拦截客户端等待及日志输出。两个平台前六例的字段值、命令内容及调用序列一致。`fixtures/server_lifetime_truth.jsonl` 另含四例只在 Linux 原版执行的工作线程。
+
+| 调用 | Linux | Android | 核对结果 |
+|---|---|---|---|
+| `GraphwarGameServer::new` | `0x44f560` | `0x482cc4` | 三条空通道、两个独立的共享对象，初始房间为 Disconnected |
+| `start` | `0x44f990` | `0x483090` | `room-auto` 和 `room-0` 的线程名不同，均请求系统分配端口 |
+| `get_server_port` | `0x44f2b0` | `0x482a5c` | 接收端只取一次。首次成功后命中缓存，错误和断线不再等待。注入的成功值 0 也会缓存 |
+| `setup_level` | `0x44f1f0` | `0x48297c` | 原样复制 UTF-8 字节，保留空串与已有前缀 |
+| `stop` | `0x44f750` | `0x482e74` | 先取句柄。有发送端时发 `stop` 并等待退出，缺发送端时释放句柄 |
+| `GraphwarBackend::start_server` | `0x5148a0` | `0x406c64` | 新线程先启动，替换时旧句柄直接释放 |
+| `stop_server` | `0x514860` | `0x406c0c` | 停止后清空服务端槽，重复调用不再触发 join |
+| `setup_level` | `0x5147b0` | `0x406b4c` | 客户端和服务端俱在时先等玩家，再传关卡键 |
+
+〔观测〕服务端本体 128 B。`+0x00/+0x10/+0x20` 依次是命令发送、反向接收、端口接收端，另一半在 72 B 闭包的 `+16/+32/+0`。对象 `+0x48/+0x50` 和闭包 `+48/+56` 指向同两块共享内存。对象 `+0x58` 为线程句柄，`+0x70/+0x74` 为请求和已得端口，`+0x78` 是传给工作线程的布尔值。`0x5148b8` 将该值清零。复原端 64 位 Linux 的布局断言逐项检查上述偏移。
+
+〔逐位〕连续派发 `level_1`、`raw_中文`、空串，两侧在实际出队前读到 32 B 步幅，每项前三字为容量、指针、字节长，尾字为 1。Android 的 `0x483534/0x483564` 均调用 `0x433870`，符号表在同址列出 `Channel<RxTxData>` 和 `Channel<String>` 的析构。〔推断〕复原端两向均用 24 B 的 `RxTxData(String)`。仅凭合并符号无法分辨各方向的原始类型写法。反向通道的消息含义和对象 `+0x30` 空容器的用途仍未知。
+
+〔观测〕Linux 直接执行捕获的 `0x438830 → 0x4500c0`，模拟监听、TLS、时钟、熵和系统输出。省略端口、指定 0、指定 9876 的成功样本均得到 9876。注入绑定错误 98 后 `0x452a1c` 报错，未执行 `0x45271a` 的正常退出日志。房间初值和结束值用原版 `0x5060d0` 序列化，Android 构造值用 `0x46b210`。〔未知〕主线程直接丢弃仍运行的服务端后，旧线程的最终回收时刻。复原端在命令发送端全部断开时退出，避免丢失监听器的控制权。
+
+〔逐位〕`tools/backend_lan_oracle.py` 从 Linux `0x515dc0` 和 Android `0x407ef0` 进入。接管客户端单帧更新、模块查询、端口回报和 UDP，保留原版状态判断、字段复制和报文编码。两侧 12 帧中有 8 帧发送，报文字节、调用次序与 `fixtures/backend_lan_truth.jsonl` 一致。`tests/backend_lan_truth.rs` 用复原端真实 IPv6 回环接收这些报文。未在本轮覆盖跨设备投递。
+
+〔观测〕`tools/server_cli_probe.py` 在独立 Xvfb 下点击 Linux 原版和复原端的 Battle → Create 与战役首关。四次均在请求的端口看到了本进程的 IPv6 监听和回环连接两端，进程退出后重新绑定成功。目录只用回环替身。端口冲突和游戏内返回由复原端脚本另测，见[客户端](16-client.md#94-开房和战役端口)。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/server_lifetime_oracle.py --check
+$PY tools/backend_lan_oracle.py --check
+$PY tools/replay_player_oracle.py --check
+$PY tools/server_cli_probe.py
+cargo test --offline --lib graphwar_backend
+cargo test --offline --test server_lifetime_truth --test backend_lan_truth --test server_loop_truth --test server_gsm_slice3_truth --test replay_player_truth
+GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
+"$GODOT" --headless --path client --script res://tools/server_lifetime_check.gd -- --broadcast-port=0 --server-port=35245
+```
+
+〔观测〕按 §42 与 `9fe66fe` 逐行比较，表中除 `start` 外的七个入口和 §31 的剪辑点查询 `0x515140` 新增到全局实现表。两条原在胶水类，六条原在缺失类。13,263 个起点中 `implemented` 为 465 条，含 426 条 F1、37 个无项目行号入口和 2 个切段入口。S3 为 49 行，S4 为 88 行（39 个独立入口、49 个重复项）。有项目行号的 527 个函数及其中的 426 条 F1 均不变。

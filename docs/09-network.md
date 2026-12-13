@@ -103,7 +103,7 @@
 
 ### 3.2 `GraphwarBackend`（18 个方法）与按钮动作
 
-〔观测〕`GraphwarBackend` 控制会话。原版 LAN 广播器位于 `+0x110`，玩家配置和持久订阅表在 `+0x1d0/+0x1d8`。`+0x1e0` 内联客户端的最后一个字段 `+0x220` 是模块容器的 Rc。Broker 槽从 `+0x228` 开始。复原端已在同一槽内装入战役、房间或回放客户端，Broker 也已按原版内联，处理器内部的字段位置见 §4.2。整个后端的字段偏移、服务端与 LAN 布局仍待核对。
+〔观测〕`GraphwarBackend` 控制会话。原版 LAN 广播器位于 `+0x110`，玩家配置和持久订阅表在 `+0x1d0/+0x1d8`。`+0x1e0` 内联客户端的最后一个字段 `+0x220` 是模块容器的 Rc。Broker 槽从 `+0x228` 开始。复原端已在同一槽内装入战役、房间或回放客户端，Broker 也已按原版内联，处理器内部的字段位置见 §4.2。前缀依次为播放器 `+0`、服务端 `+0x60`、函数文本 `+0xe0` 和房名 `+0xf8`。原版 `+0 == 2` 和 `+0x60 == 4` 分别表示播放器、服务端为空。复原端在 `+0x260` 后另有诊断字段。
 - 每帧 `process()`（arm64 `0x407ef0`）按固定顺序驱动：`ReplayPlayer`（若 `mode != 2`）→ `GameClient` → `LanBroadcaster`（同步房间信息并广播）→ `Broker`。
 - `GraphwarRootNode::process_button_pressed` 中的关键联机按钮流〔观测〕：
   - `create_game`（arm64 `0x3a9770`）：`start_server` + `start_client_to_local_server`（普通 Create 路径不激活 broker room provider，见 Windows 核对 `fixtures/windows_provider_activation.json`）；
@@ -111,6 +111,8 @@
   - `ok_disconnected`（arm64 `0x3a9484`）：`stop_client` + `stop_server`。
 
 〔观测〕`0x515590` 与 `0x5159a0` 均先装录制器再连接。安装客户端后重订阅，本机路径还将房名重置为 `Graphwar Game` 并在队尾追加 22。两条路径都保留后端原有的回放槽。常规切换由根节点先停旧客户端，`0x5147f0` 同时清除播放器。用旧播放器仍在的受控输入区分两种操作，见[验证 §33](06-verification.md#33-后端订阅与客户端替换)。
+
+〔观测〕开房和战役共用一次端口回报。`0x5148a0` 先构造 `GraphwarGameServer`、启动线程再安装。端口由工作线程实际绑定后经 `Result<u16, String>` 发回，主线程用 `0x44f2b0` 消费并缓存。成功后本机客户端连接 `[::1]:<已绑定端口>`，房间广播也从同一缓存读取。`0x5147b0` 在等待玩家时允许客户端推进，再把关卡键原样传给服务端。对象偏移与异常路径见[本机服务端](06-verification.md#51-本机服务端与房间广播)。
 
 ### 3.3 两个远端处理器的方向与分派边界
 
@@ -143,6 +145,8 @@
 
 〔观测〕后端只向空槽安装。绑定失败也会安装无套接字的广播器，原版不自动切换到 IPv4。加组失败仍尝试设非阻塞。接收时 `WouldBlock` 继续清表与发送，其他错误关闭套接字且本轮直接返回。无套接字时不更新，退出大厅后再进入才能重试。见[局域网实测](06-verification.md#50-局域网广播器与大厅端口)。
 
+〔观测〕Linux `0x515e22..0x5160d5` 和 Android `0x407f4c..0x4081a4` 在客户端本帧更新之后刷新广播内容。服务端和客户端同时存在、状态为 Setup 且能取得端口时，读取最新人数、模式、锁定状态和房名。空房名保留。任一条件不满足只跳过这次写入，已缓存的上次内容仍可在本轮发送。显式撤销房间是另一条路径。
+
 ### 4.2 Global Broker（`graphwar_server_broker_handler` & `server_broker_request_connection`）
 
 〔观测〕进入 Battle 时，`GraphwarBackend` 仅在槽为空时安装处理器（Android `0x4077d0`）。原版工作线程从 Linux `0x437ce0`、Android `0x48e130` 开始。显式地址直接进入 TCP 建连。未指定地址时，Linux `0x437cff` 调用 `0x4581d0`。
@@ -167,7 +171,7 @@
 
 - **房间名来源**：`US Room 1/2/3` 等全球房间名不在二进制或 `.pck` 中，均由官方 broker 运行时下发〔观测〕。
 
-〔观测〕`GraphwarRootNode::user_args`（Android `0x3ab2bc`）保留首个 `--` 后的参数。`broker_address` 是字段名，长选项为 `--broker-address`。原版 Linux 2.0.60 的 `-- --help` 给出 `--broadcast-port` 默认 42968、`--logger-port` 默认 46868、`--server-port` 省略时由系统分配。前两个字段在填入默认值后必须有值，玩家可以省略这两个参数。五项字段的槽地址见 `fixtures/user_args_table.tsv`。这里只核对了目录相关参数的实际接线。原版和复原端的隔离对照见[验证记录](06-verification.md#47-global-房间列表与启动参数)。
+〔观测〕`GraphwarRootNode::user_args`（Android `0x3ab2bc`）保留首个 `--` 后的参数。`broker_address` 是字段名，长选项为 `--broker-address`。原版 Linux 2.0.60 的 `-- --help` 给出 `--broadcast-port` 默认 42968、`--logger-port` 默认 46868、`--server-port` 省略时由系统分配。前两个字段在填入默认值后必须有值，玩家可以省略这两个参数。五项字段的槽地址见 `fixtures/user_args_table.tsv`。目录、广播和本机服务端的按钮接线分别见[§47](06-verification.md#47-global-房间列表与启动参数)、[§50](06-verification.md#50-局域网广播器与大厅端口) 和 [§51](06-verification.md#51-本机服务端与房间广播)。
 
 ---
 
@@ -197,5 +201,5 @@
 
 1. **房主向官方 broker 登记房间与心跳/淘汰机制**：尚未抓到房主侧对官方 broker 的上行注册帧，`GameHeartbeat` 与 broker 端真实 TTL 均属〔未知〕。
 2. **联机房权威结算落点**：已知 `EffectInfo`(44) 与 `QueueDestroyObstacle`(42) 由本地 `execute_results` 产出，但联机对局中是仅房主运行还是每端各自运行缺乏双端同步录像〔未知〕。
-3. **`GraphwarLanVBox` 的 `show_global`（`+0x68`）精确写入点**与 `GraphwarBackend` 内部若干状态位（`+0x00 == 2`、`+0x60 == 4`）〔未知〕。
+3. **`GraphwarLanVBox` 的 `show_global`（`+0x68`）精确写入点**〔未知〕。
 4. 〔未知〕早期直连 `0.0.0.0:46868` 未获应答。原版帮助将 46868 列为调试日志默认端口。复核对局首帧应以当局实际公布的游戏监听端口为准。

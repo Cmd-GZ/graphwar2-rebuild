@@ -4040,7 +4040,6 @@ pub mod godot_host {
         SetupBoundNodes, SetupButtonTarget, SetupControlCore, SetupControlHost, SetupModeButton,
         SetupOptions, SetupSignalSource, Team, MAX_SOLDIERS_PER_PLAYER, ROOM_DEFAULT_OPTIONS,
     };
-    use crate::_scaffold::protocol::Broadcast;
     use crate::events::Event;
     use crate::graphwar_backend::GraphwarBackend;
     use crate::graphwar_button::GraphwarButton;
@@ -4056,7 +4055,6 @@ pub mod godot_host {
     use crate::graphwar_texture_loader::{
         load_texture_resource, GodotTextureLoader, DEFAULT_ASSETS_ROOT, FACES, HATS, SKINS,
     };
-    use crate::turnstate::GameState;
 
     /// 默认本地局域网服务端展示端口（用于 `GameIpLabel` 与本机房间广播）。
     pub const DEFAULT_LOCAL_SERVER_PORT: u16 = 35245;
@@ -5451,24 +5449,6 @@ pub mod godot_host {
             let dirty = self.state.app_sync_dirty;
             self.state.app_sync_dirty = false;
             dirty
-        }
-
-        /// 供 LAN 广播器构造当前本机房间的 9 字段 `Broadcast`。
-        pub fn to_broadcast(&self, server_port: u16) -> Option<Broadcast> {
-            if !self.state.active_client || !self.state.has_local_server {
-                return None;
-            }
-            Some(Broadcast {
-                room_name: self.state.room_name.clone(),
-                game_state: GameState::Setup,
-                current_player_count: self.state.players.len() as u32,
-                address: crate::graphwar_lan_broadcaster_v6::local_broadcast_address(server_port),
-                axis_mode: self.state.modes.axis,
-                function_mode: self.state.modes.function,
-                turn_mode: self.state.modes.turns,
-                time_mode: self.state.modes.time,
-                locked: self.state.locked,
-            })
         }
 
         /// 导出给过渡层 `/root/App.state` 及验收探针的房间状态字典。

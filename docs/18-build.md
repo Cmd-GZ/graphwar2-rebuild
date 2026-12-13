@@ -16,6 +16,8 @@
 
 〔观测〕Linux x86_64 和 Wine 下的 Windows x64 工具链均用无 `.reference/` 的独立检出目录试跑，含中文、空格和 `&`。Linux 以独立 PCK 构建。Windows 以 EXE 构建，另用原版 ZIP 在工具和 Cargo 缓存均空的目录运行 `build.cmd --build-only`。测试通过 Wine 调用 Windows 版 PowerShell 7.4.6，实际下载并校验 Python、Godot 与五个 Rust 组件，完成编译、导入和主场景检查。还单独核验了文件选择框、文本形式的符号链接、离线复用与 `play.cmd` 进入可见主菜单。〔未知〕原生 Windows 宿主、系统自带 Windows PowerShell 5.1 和不同显卡驱动仍待实测。上述检查只说明构建与加载路径，不计入源码复原分子。
 
+〔观测〕`play.cmd` 和 `./build.sh --play` 把首个 `--` 之后的内容作为游戏参数传给 Godot。在隔离副本内用临时启动脚本点击 Create，Windows 经 Wine 运行 `play.cmd -- --server-port=58857 --broadcast-port=0`，Linux 运行 `./build.sh --play -- --server-port 49943 --broadcast-port 0`，游戏中读回的端口分别为 58857 和 49943。正式入口不含该测试脚本。端口的原版行为见[本机服务端](06-verification.md#51-本机服务端与房间广播)。
+
 下列命令会临时解包到测试目录，三种输入均提供时会对比完整 PCK。未指定本地样本时跳过相应原包测试。
 
 ```bash
