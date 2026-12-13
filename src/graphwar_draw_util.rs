@@ -7,7 +7,8 @@
 //! 〔推断〕原始类型的字段拼写及工具类型是否为空结构体。
 
 use crate::graphwar_computer_player_manager::ComputerPlayers;
-use crate::graphwar_game_client::live_runtime::LiveGameClient;
+use crate::graphwar_game_client::GraphwarGameClient;
+use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_turn_manager::GraphwarTurnManager;
@@ -51,13 +52,19 @@ pub struct GraphwarDrawUtil;
 
 impl GraphwarDrawUtil {
     /// Linux `0x4be6e0`，空客户端在 `0x4beaf7` 返回 0。
-    pub fn get_team_overview(client: Option<&LiveGameClient>) -> TeamOverview {
+    pub fn get_team_overview(client: Option<&GraphwarGameClient>) -> TeamOverview {
+        let Some(client) = client else {
+            return TeamOverview::default();
+        };
+        Self::from_modules(&client.modules.borrow())
+    }
+
+    pub(crate) fn from_modules(modules: &GraphwarModuleContainer) -> TeamOverview {
         let mut overview = TeamOverview::default();
-        let Some(client) = client else { return overview };
-        let local = client.module::<GraphwarLocalPlayerManager>(); // 0x46c430
-        let bots = client.module::<ComputerPlayers>(); // 0x46b460
-        let teams = client.module::<GraphwarTeamManager>(); // 0x46b8b0
-        let turns = client.module::<GraphwarTurnManager>(); // 0x46b740
+        let local = modules.get_module::<GraphwarLocalPlayerManager>().unwrap(); // 0x46c430
+        let bots = modules.get_module::<ComputerPlayers>().unwrap(); // 0x46b460
+        let teams = modules.get_module::<GraphwarTeamManager>().unwrap(); // 0x46b8b0
+        let turns = modules.get_module::<GraphwarTurnManager>().unwrap(); // 0x46b740
         let current = turns.borrow().get_current_turn_players(); // 0x4be7f1
         for &id in &local.borrow().player_ids {
             let team = teams.borrow().get_team(id); // 0x4be997

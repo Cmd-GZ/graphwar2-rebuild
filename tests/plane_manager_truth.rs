@@ -3,7 +3,8 @@
 use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
 use gw2_rebuild::graphwar_draw_util::GraphwarDrawUtil;
 use gw2_rebuild::graphwar_event_queue::QueuedEvent;
-use gw2_rebuild::graphwar_game_client::live_runtime::LiveGameClient;
+use gw2_rebuild::graphwar_game_client::{live_runtime::LiveGameClient, GraphwarGameClient};
+use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_plane::{self as gp, PixelRect};
@@ -26,20 +27,32 @@ struct Roster {
 impl Roster {
     fn client(&self) -> LiveGameClient {
         let c = LiveGameClient::from_replay(vec![], None, Default::default());
-        let local = c.module::<GraphwarLocalPlayerManager>();
-        assert!(Rc::ptr_eq(&local, &c.local_player_mgr));
+        self.populate(&c.remote_host.modules().upgrade().unwrap().borrow());
+        assert!(Rc::ptr_eq(
+            &c.module::<GraphwarLocalPlayerManager>(),
+            &c.local_player_mgr
+        ));
+        c
+    }
+
+    fn populate(&self, modules: &GraphwarModuleContainer) {
+        let local = modules.get_module::<GraphwarLocalPlayerManager>().unwrap();
         local.borrow_mut().player_ids.clone_from(&self.local);
         for &(id, team) in &self.teams {
-            c.module::<GraphwarTeamManager>()
+            modules
+                .get_module::<GraphwarTeamManager>()
+                .unwrap()
                 .borrow_mut()
                 .add_to_team(id, GraphwarTeam::from_byte(team).unwrap());
         }
         for &bot in &self.bots {
-            c.module::<ComputerPlayers>()
+            modules
+                .get_module::<ComputerPlayers>()
+                .unwrap()
                 .borrow_mut()
                 .add_computer_player_params(bot, 1, 1, 5, 100);
         }
-        let turns = c.module::<GraphwarTurnManager>();
+        let turns = modules.get_module::<GraphwarTurnManager>().unwrap();
         for (i, id) in self.turn.iter().enumerate() {
             turns.borrow_mut().set_turn(*id, i as u32 + 1000);
         }
@@ -48,7 +61,6 @@ impl Roster {
         } else {
             TurnMode::SimultaneousTurns
         });
-        c
     }
 }
 
@@ -67,7 +79,9 @@ fn packed_team_overview_matches_linux_for_both_turn_modes() {
         let row: Row = serde_json::from_str(line).unwrap();
         let client = row.roster.client();
         let strong = Rc::strong_count(&client.local_player_mgr);
-        let overview = GraphwarDrawUtil::get_team_overview(Some(&client));
+        let core = GraphwarGameClient::new(None, None, || None);
+        row.roster.populate(&core.modules.borrow());
+        let overview = GraphwarDrawUtil::get_team_overview(Some(&core));
         assert_eq!(overview.packed(), row.packed, "{} #{i}", row.roster.case);
         assert_eq!(client.team_overview(), overview);
         assert_eq!(Rc::strong_count(&client.local_player_mgr), strong);

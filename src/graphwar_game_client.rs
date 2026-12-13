@@ -4050,7 +4050,9 @@ pub mod live_runtime {
         }
 
         pub fn team_overview(&self) -> crate::graphwar_draw_util::TeamOverview {
-            crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(self))
+            let modules = self.remote_host.modules().upgrade().unwrap();
+            let container = modules.borrow();
+            crate::graphwar_draw_util::GraphwarDrawUtil::from_modules(&container)
         }
 
         pub fn mirror_x(&self) -> bool {

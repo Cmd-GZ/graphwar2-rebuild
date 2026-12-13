@@ -5359,7 +5359,6 @@ impl GraphwarRootNode {
 
             plane.bind_mut().sync_obstacle_events(obstacle_data, &obstacle_ops);
             let ent_drawer = plane.bind().entity_drawer();
-            let fx_drawer = plane.bind().effect_drawer();
             if let Some(mut ed) = ent_drawer {
                 ed.set("team_overview", &i64::from(overview).to_variant());
                 ed.set("show_ring_arrows", &(!is_replay).to_variant());
@@ -5482,11 +5481,6 @@ impl GraphwarRootNode {
                 }
             }
             plane.bind_mut().feed_and_sync_transform();
-
-            // EffectDrawer 自订阅真实 EffectInfo/TickEvent，根节点只同步视角。
-            if let Some(mut fx) = fx_drawer {
-                fx.set("mirror_x", &mirror_x.to_variant());
-            }
         }
 
         // 输入节点自行处理回合切换与延迟刷新。这里仅提取当帧读取的对局数据。

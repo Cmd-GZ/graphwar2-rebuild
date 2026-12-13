@@ -849,3 +849,33 @@ python3 tools/live_replay_check.py
 ```
 
 实机场景检查的观察点见 [16-client.md](16-client.md) §18.1。三轴命令和冻结语料口径见 §10。
+
+## 35. 七种粒子相位的绘制参数
+
+### 35.1 观察范围
+
+〔观测〕`tools/effect_draw_oracle.py` 复用 §34 的原版后端，执行 `EffectDrawer::draw 0x4e1520`。初始无客户端时不发调用，打开后即使绘制器的时钟缓存仍为空也能发出变换。停止后到下一帧清组之前仍不发调用。六种队伍输入经 `0x4be6e0` 真查表，`0x4e17c0` 设置变换后在 `0x4e17f7` 重新查询当前客户端的时钟。棋盘宽高固定为 712.25 和 427.75，视角改变 X 符号，Y 始终取负。
+
+〔逐位〕向同一组按相位 0 到 6 依次写入受控粒子。44 行涵盖 6 种队伍状态、12 种到期边界、8 种几何输入和 18 种距离取值。`fixtures/effect_draw_truth.jsonl` 比较 331 条调用中的 3,008 个 f32 参数位型，含 44 次变换、164 个圆、82 条线、41 个三角形。原版在 `0x8870b0` 执行向量归一化。对照包含零速度、负零、平方下溢或上溢、时长为零、无符号回绕和距离阈值相邻值。
+
+〔观测〕Godot 数组构造、push、绘制和释放边界由探针承接。三角形按 `0x4e1b22/55/88` 和 `0x4e1c22/5e/9a` 的真实追加实参记录，最终调用 `0x4e1d8f`。圆的 filled 为真，圆和线均关闭抗锯齿，线宽参数为 −1。〔未知〕后端三角剖分、混色和跨组遮挡像素未在这里验证。
+
+### 35.2 颜色和几何
+
+- 〔逐位〕相位 0 圆半径 0.05，RGB 为 (0.6, 0.2, 0.1)。相位 2、3、6 半径 0.06，前两种 RGB 为 (0.7, 0, 0)，后一种为 (0.1, 0.1, 0.1)。小圆和三角形的初始透明度为 0.9，大圆为 0.7。超过 T 后，用 `max(0, 1 − (now − T) / D)` 乘初始透明度。`0x4e1bcd` 的除数是 D。
+- 〔观测〕相位 1 三角形尖端在粒子位置 P，两个底角为组中心 C 加上 `P−C` 的左右单位法向量乘 0.2。P 与 C 重合时，原版仍提交三点。尖端 RGB 为 (1, 0.8, 0)，两个底角为 (1, 0.3, 0)。
+- 〔观测〕相位 4、5 沿速度单位向量画长 0.2 的线，零速度时两个端点相同。RGB 为 (0.9, 0.6, 0.1)。`0x4e2030` 用 f64 距离平方与 `0x19f2a0` 的 `0x3ff0000010000000` 比较。大于阈值时以 f32 计算 `max(0, 2 − distance²)`，否则透明度为 1。
+
+### 35.3 复跑
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+.reference/venv/bin/python tools/effect_draw_oracle.py --check
+.reference/venv/bin/python tools/draw_util_oracle.py --check
+cargo test --offline --test effect_draw_truth --test plane_manager_truth --test effect_drawer
+cargo test --release --offline --features gdext-bindings --test effect_draw_truth
+cargo build --offline --features gdext-bindings
+cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
+.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --script res://tools/draw_classes_check.gd
+```

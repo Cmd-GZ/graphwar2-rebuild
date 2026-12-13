@@ -172,10 +172,11 @@ fn alpha_fades_linearly_to_zero() {
     assert_eq!(alpha_at(90, 100, 100), 0.9); // now <= start ⇒ 默认 0.9
     assert_eq!(alpha_at(100, 100, 0), 0.9); // duration = 0 的退化情形
 
-    // 相位 1 的分母是 0.9 而不是 duration：alpha = max(0, (1 - t/0.9) * 0.9)
+    // 0x4e1bcd 除以 D，0x4e1bdd 乘 0.9。
     assert_eq!(polygon_alpha(0.0), 0.9);
-    assert!(polygon_alpha(0.45) < 0.9);
-    assert_eq!(polygon_alpha(0.9), 0.0);
+    assert_eq!(polygon_alpha(0.5), 0.45);
+    assert!((polygon_alpha(0.9) - 0.09).abs() < 1e-6);
+    assert_eq!(polygon_alpha(1.0), 0.0);
     assert_eq!(polygon_alpha(2.0), 0.0);
 }
 
@@ -273,12 +274,12 @@ fn per_phase_primitives() {
     let size = (1600.0, 900.0);
     let mk = |phase: Phase| Particle::new(Vec2D::new(3.0, -2.0), 0, 100, phase);
 
-    // 相位 0：小圆 r=0.05，(0.6,0.6,0.1, α)
+    // 相位 0：小圆 r=0.05，(0.6,0.2,0.1, α)
     match effect_primitive(&mk(Phase::CircleSmall), 0, true, size).unwrap() {
         Primitive::Circle { radius, color, filled, width, antialiased, .. } => {
             assert_eq!(radius, RADIUS_SMALL);
             assert_eq!(radius.to_bits(), 0x3d4c_cccd); // 槽 0x1ba860
-            assert_eq!((color.r, color.g, color.b), (0.6, 0.6, 0.1));
+            assert_eq!((color.r, color.g, color.b), (0.6, 0.2, 0.1));
             assert_eq!(color.a, 0.9);
             assert!(filled);
             assert_eq!(width, WIDTH_UNUSED);
@@ -287,43 +288,45 @@ fn per_phase_primitives() {
         other => panic!("相位 0 应该是圆：{other:?}"),
     }
 
-    // 相位 2/3：大圆 r=0.06，(0.7,0.7,0.0, α)
+    // 相位 2/3：大圆 r=0.06，(0.7,0.0,0.0, α)
     for p in [Phase::CircleLargeA, Phase::CircleLargeB] {
         match effect_primitive(&mk(p), 0, true, size).unwrap() {
             Primitive::Circle { radius, color, .. } => {
                 assert_eq!(radius, RADIUS_LARGE);
                 assert_eq!(radius.to_bits(), 0x3d75_c28f); // 槽 0x1b9e98
-                assert_eq!((color.r, color.g, color.b), (0.7, 0.7, 0.0));
+                assert_eq!((color.r, color.g, color.b), (0.7, 0.0, 0.0));
             }
             other => panic!("相位 {p:?} 应该是圆：{other:?}"),
         }
     }
 
-    // 相位 6：大圆 + (0.1,0.1,0.1)，alpha 固定 0.7（不是淡出）
+    // 相位 6：大圆 + (0.1,0.1,0.1)，alpha 从 0.7 淡出
     match effect_primitive(&mk(Phase::CircleDark), 50, true, size).unwrap() {
         Primitive::Circle { radius, color, .. } => {
             assert_eq!(radius, RADIUS_LARGE);
-            assert_eq!(color, Color::new(0.1, 0.1, 0.1, 0.7));
-            assert_eq!(color.a, ALPHA_PHASE6);
+            assert_eq!(color, Color::new(0.1, 0.1, 0.1, 0.35));
+            assert_eq!(color.a, ALPHA_PHASE6 * 0.5);
         }
         other => panic!("相位 6 应该是圆：{other:?}"),
     }
 
-    // 相位 4/5：线段，(0.9,0.9,0.1, α)
+    // 相位 4/5：线段，(0.9,0.6,0.1, α)
     for p in [Phase::LineA, Phase::LineB] {
         match effect_primitive(&mk(p), 50, true, size).unwrap() {
             Primitive::Line { color, .. } => {
-                assert_eq!((color.r, color.g, color.b), (0.9, 0.9, 0.1));
+                assert_eq!((color.r, color.g, color.b), (0.9, 0.6, 0.1));
             }
             other => panic!("相位 {p:?} 应该是线：{other:?}"),
         }
     }
 
-    // 相位 1：多边形（顶点未知，但"画多边形"这个事实必须保留）
+    // 0x4e1c22、0x4e1c5e、0x4e1c9a 依次提交尖端和两个底角的颜色。
     match effect_primitive(&mk(Phase::Polygon), 0, true, size).unwrap() {
-        Primitive::Polygon { colors, .. } => {
-            assert_eq!(colors.len(), 1);
-            assert_eq!((colors[0].r, colors[0].g, colors[0].b), (0.6, 0.6, 0.1));
+        Primitive::Polygon { points, colors } => {
+            assert_eq!(points[0], (3.0, -2.0));
+            assert_eq!(colors[0], Color::new(1.0, 0.8, 0.0, 0.9));
+            assert_eq!(colors[1], Color::new(1.0, 0.3, 0.0, 0.9));
+            assert_eq!(colors[1], colors[2]);
         }
         other => panic!("相位 1 应该是多边形：{other:?}"),
     }

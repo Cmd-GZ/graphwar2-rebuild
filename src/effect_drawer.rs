@@ -26,11 +26,12 @@
 //!
 //! # 2. 它画什么（`draw`，x86 `0x4e1520`）
 //!
-//! 一个 `draw` = 1 次 `draw_set_transform` + 每个元素按"相位字节"选一种图元：
+//! 原版无客户端时不发图元。有客户端时先读取实时队伍总览并设置变换，再读本帧时钟。
+//! 七分支的逐位实参见 `tools/effect_draw_oracle.py` 和 `fixtures/effect_draw_truth.jsonl`。
 //!
 //! | 原语 | 调用点 | 档位 |
 //! |---|---|---|
-//! | `draw_set_transform(pos = size/2, rot = 0, scale = (W/50, ±W/50))` | `0x4e17c0` | 观测 |
+//! | `draw_set_transform(pos = size/2, rot = 0, scale = (±W/50, −W/50))` | `0x4e17c0` | 观测 |
 //! | `draw_circle` ×4 | `0x4e1a23` `0x4e1ef2` `0x4e1fd2` `0x4e2313` | 观测 |
 //! | `draw_polygon` ×1 | `0x4e1d8f` | 观测 |
 //! | `draw_line` ×2 | `0x4e2104` `0x4e2234` | 观测 |
@@ -45,13 +46,13 @@
 //!
 //! | 相位 | case 入口 | 图元 | 半径 | 颜色 | 证据 |
 //! |---|---|---|---|---|---|
-//! | 0 | `0x4e1950` | `draw_circle` | `0.05`（`0x1ba860`） | `(0.6, 0.6, 0.1, α)`（`0x19c930` + 立即数 `0x3dcccccd`） | `0x4e19e1..0x4e1a23` |
-//! | 1 | `0x4e1a30` | `draw_polygon` | — | 顶点由 `×0.2` 的两组点构成 | `0x4e1ab8`/`0x4e1aed`/`0x4e1d8f` |
-//! | 2 | `0x4e1e20` | `draw_circle` | `0.06`（`0x1b9e98`） | `(0.7, 0.7, 0.0, α)`（`0x1bb820`） | `0x4e1eb1..0x4e1ef2` |
-//! | 3 | `0x4e1f00` | `draw_circle` | `0.06` | `(0.7, 0.7, 0.0, α)` | `0x4e1f91..0x4e1fd2` |
-//! | 4 | `0x4e1fe0` | `draw_line` | — | `(0.9, 0.9, 0.1, α)`（`0x19c450`） | `0x4e20c9..0x4e2104` |
-//! | 5 | `0x4e2110` | `draw_line` | — | `(0.9, 0.9, 0.1, α)` | `0x4e21f9..0x4e2234` |
-//! | 6 | `0x4e2240` | `draw_circle` | `0.06` | `(0.1, 0.1, 0.1, 0.7)`（`0x19c440`） | `0x4e22d1..0x4e2313` |
+//! | 0 | `0x4e1950` | `draw_circle` | 0.05 | (0.6, 0.2, 0.1)，α 从 0.9 淡出 | `0x4e19e1..0x4e1a23` |
+//! | 1 | `0x4e1a30` | `draw_polygon` | — | 顶点 (1,0.8,0)，底角 (1,0.3,0)，α 从 0.9 淡出 | `0x4e1ab8..0x4e1d8f` |
+//! | 2 | `0x4e1e20` | `draw_circle` | 0.06 | (0.7, 0, 0)，α 从 0.7 淡出 | `0x4e1eb1..0x4e1ef2` |
+//! | 3 | `0x4e1f00` | `draw_circle` | 0.06 | 同 2 | `0x4e1f91..0x4e1fd2` |
+//! | 4 | `0x4e1fe0` | `draw_line` | — | (0.9, 0.6, 0.1)，α 取决于到组中心的距离 | `0x4e20c9..0x4e2104` |
+//! | 5 | `0x4e2110` | `draw_line` | — | 同 4 | `0x4e21f9..0x4e2234` |
+//! | 6 | `0x4e2240` | `draw_circle` | 0.06 | (0.1, 0.1, 0.1)，α 从 0.7 淡出 | `0x4e22d1..0x4e2313` |
 //!
 //! 圆 / 线的 `filled = true`、`width = -1.0`、`antialiased = false`；
 //! 线的宽度参数 `xmm4 = -1.0`（槽 `0x1b9d08`）。
@@ -166,11 +167,9 @@ pub const STATE_TERMINAL_MASK: u32 = 0x5b;
 /// `tick_event` 闭包交给 `step_effect` 的 delta（秒）= `1/60`。槽 `0x19f2a8`。**逐位**
 pub const TICK_DELTA_SECONDS: f64 = 0.016_666_666_666_666_666;
 
-/// 透明度上限 / 衰减系数 `0.9f32`：槽 `0x1b9534`（`66 66 66 3f`），
-/// `mulss` @ `0x4e19a6`（`alpha = (1-t) * 0.9`）、`0x4e1bdd`（`alpha = (1 - t/0.9) * 0.9`）。
+/// 透明度上限来自 `0x1b9534`（`66 66 66 3f`）。
+/// 小圆和三角形的初始透明度。`0x4e19a6` 和 `0x4e1bdd` 都乘 0.9。
 pub const ALPHA_GAIN: f32 = 0.9;
-/// 相位 1 的淡出分母 `0.9`：`divss xmm0, [0x1b9534]` @ `0x4e1bcd`。**逐位**
-pub const POLYGON_FADE_DIVISOR: f32 = 0.9;
 
 // ---------------------------------------------------------------------------
 // 图元常数
@@ -192,7 +191,7 @@ pub const HALF: f32 = 0.5;
 pub const Y_FLIP: f32 = -0.0;
 
 // ---------------------------------------------------------------------------
-// `EffectData`：元素的**逐字节**布局（stride 0x30 = 48）
+// `Particle` 的元素步长为 48，组 `EffectData` 为 56 B。
 // ---------------------------------------------------------------------------
 
 /// 元素步长：`lea r15,[rax+rax*2]` 其中 `rax = len << 4`（`0x4eb471`、`0x4eb475`）⇒ `len × 48`。
@@ -269,34 +268,28 @@ impl Color {
     }
 }
 
-/// 相位 0 的基色 `(0.6, 0.6, 0.1)`：槽 `0x19c930`（两个 `0.6f32`）+ 立即数 `0x3dcccccd`（`0.1f32`）。
-pub const COLOR_PHASE0: Color = Color::new(0.6, 0.6, 0.1, 1.0);
-/// 相位 2/3 的基色 `(0.7, 0.7, 0.0)`：槽 `0x1bb820` + `mov dword [rsp+0x28], 0`。
-pub const COLOR_PHASE23: Color = Color::new(0.7, 0.7, 0.0, 1.0);
-/// 相位 4/5 的基色 `(0.9, 0.9, 0.1)`：槽 `0x19c450`（两个 `0.9f32`）+ `0.1f32`。
-pub const COLOR_PHASE45: Color = Color::new(0.9, 0.9, 0.1, 1.0);
-/// 相位 6 的基色 `(0.1, 0.1, 0.1)`：槽 `0x19c440`（两个 `0.1f32`）+ `0.1f32`。
+/// `movsd` 从 0x19c930 装入两个 f32 分量。
+pub const COLOR_PHASE0: Color = Color::new(0.6, 0.2, 0.1, 1.0);
+pub const COLOR_POLYGON_TIP: Color = Color::new(1.0, 0.8, 0.0, 1.0);
+pub const COLOR_POLYGON_BASE: Color = Color::new(1.0, 0.3, 0.0, 1.0);
+/// `movss` 读取 0x1bb820 后绿色通道为 0。
+pub const COLOR_PHASE23: Color = Color::new(0.7, 0.0, 0.0, 1.0);
+/// `movsd` 从 0x19c450 装入两个 f32 分量。
+pub const COLOR_PHASE45: Color = Color::new(0.9, 0.6, 0.1, 1.0);
 pub const COLOR_PHASE6: Color = Color::new(0.1, 0.1, 0.1, 1.0);
-/// 相位 6 的固定透明度 `0.7f32`：`movss xmm1,[0x1b952c=1.0]; mulss xmm1,[0x1bb820=0.7]` @ `0x4e228a`。
+/// 相位 2、3、6 的初始透明度，之后按粒子时长淡出。
 pub const ALPHA_PHASE6: f32 = 0.7;
 
 /// 相位（`+0x28` 那个字节）。7 个值来自跳表 `0x1c3b8c` 的有效项数（0..=6）。**观测**
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Phase {
-    /// 小圆 + `(0.6,0.6,0.1)`。
     CircleSmall = 0,
-    /// 多边形（顶点公式未知）。
     Polygon = 1,
-    /// 大圆 + `(0.7,0.7,0)`。
     CircleLargeA = 2,
-    /// 大圆 + `(0.7,0.7,0)`。
     CircleLargeB = 3,
-    /// 线段 + `(0.9,0.9,0.1)`。
     LineA = 4,
-    /// 线段 + `(0.9,0.9,0.1)`。
     LineB = 5,
-    /// 大圆 + `(0.1,0.1,0.1)`，alpha 固定 0.7。
     CircleDark = 6,
 }
 
@@ -332,11 +325,11 @@ impl Phase {
         }
     }
 
-    /// 该相位的基色（alpha 由 [`alpha_at`] 决定，相位 6 例外：固定 0.7）。
+    /// 相位基色。三角形返回尖端的颜色，底角另取 COLOR_POLYGON_BASE。
     pub fn base_color(self) -> Color {
         match self {
             Phase::CircleSmall => COLOR_PHASE0,
-            Phase::Polygon => COLOR_PHASE0, // 推断：多边形 case 没有独立的颜色槽，沿用 0x19c930/0x3dcccccd
+            Phase::Polygon => COLOR_POLYGON_TIP,
             Phase::CircleLargeA | Phase::CircleLargeB => COLOR_PHASE23,
             Phase::LineA | Phase::LineB => COLOR_PHASE45,
             Phase::CircleDark => COLOR_PHASE6,
@@ -351,31 +344,17 @@ impl Phase {
 /// 原版 56 字节组为 `EffectData`，`EffectGroup` 是诊断接口沿用的别名。
 pub use particles::{EffectData, EffectGroup, Particle};
 
-/// 相位 0 / 2 / 3 的透明度：`max(0, (1 - t) * 0.9)`，`t = 0` 之前恒为 `0.9`。
-///
-/// 完整指令序列（`0x4e1970..0x4e19b5`）：
-/// ```text
-/// movss xmm0, [0x1b9534 = 0.9]      ; 默认 0.9
-/// sub   edx, ecx                    ; edx = now - start
-/// jbe   .keep                       ; now <= start ⇒ 0.9
-/// cvtsi2ss xmm0, edx ; cvtsi2ss xmm1, eax(duration)
-/// divss  xmm0, xmm1                 ; t
-/// movss  xmm1, [0x1b952c = 1.0] ; subss xmm1, xmm0   ; 1 - t
-/// mulss  xmm1, [0x1b9534 = 0.9]  ; ×0.9
-/// maxss  xmm1, 0                     ; 夹到 >= 0
-/// ```
+/// 相位 0 和 1 的透明度（`0x4e1970` / `0x4e1ba9`）。
 pub fn alpha_at(now_tick: u32, start_tick: u32, duration_ticks: u32) -> f32 {
-    if now_tick <= start_tick || duration_ticks == 0 {
+    if now_tick <= start_tick {
         return ALPHA_GAIN;
     }
-    let t = (now_tick - start_tick) as f32 / duration_ticks as f32;
-    ((1.0 - t) * ALPHA_GAIN).max(0.0)
+    polygon_alpha((now_tick - start_tick) as f32 / duration_ticks as f32)
 }
 
-/// 相位 1（多边形）的透明度：`max(0, (1 - t/0.9) * 0.9)`。
-/// 指令 @ `0x4e1ba9..0x4e1be4`（分母是 `0.9` 而不是 duration）。**逐位**
+/// `0x4e1bcd` 除以粒子时长 D，`0x4e1bdd` 才乘 0.9。
 pub fn polygon_alpha(t: f32) -> f32 {
-    ((1.0 - t / POLYGON_FADE_DIVISOR) * ALPHA_GAIN).max(0.0)
+    ((1.0 - t) * ALPHA_GAIN).max(0.0)
 }
 
 // ---------------------------------------------------------------------------
@@ -394,80 +373,14 @@ pub fn ticks_for_delta(delta_seconds: f64) -> u32 {
     t as u32
 }
 
-/// 一个「特效元素集合」按 `delta` 推进一帧。
-///
-/// 复原的是 `EffectDrawer::step_effect`（x86 `0x4eb450`）的**可验证骨架**：
-///
-/// ```text
-/// ticks   = clamp(60 * delta, 0, u32::MAX)        0x4eb479
-/// elapsed = now_tick.saturating_sub(ticks)        0x4eb4aa (sub + cmovb 0)
-/// for e in effects:
-///     快路径（delta <= 0，0x4eb4b7 ja 反向）：
-///         若 phase 不是终态（bt 0x5b）且 e.start_tick <= elapsed：
-///             phase = 下一相位；e.start_tick += 600     0x4eb4c2 / 0x4eb530
-///     慢路径（delta > 0）：按 1/600 s 固定子步长积分——
-///         pos += vel * (1/600)                        0x4eb56f mulpd + addpd
-///         若 is_obstacle(pos)：vel = (0, 0)            0x4eb585 call + 0x4eb592
-///         acc += 1/600 ; 剩余 tick = clamp((delta-acc)*60)   0x4eb59e..0x4eb5d0
-/// ```
-///
-/// `is_obstacle` 是原版对 `graphwar_obstacle_manager` 的**唯一**外部调用
-/// （`0x4eb585`，arm64 那侧符号名 = `GraphwarObstacleManager::is_obstacle`）：
-/// 这里做成参数，避免本模块依赖别的模块。
-///
-/// **推断**部分：快路径里"下一相位"的落点（`2 → 3`、其余 `→ 6`）是按
-/// `0x4eb4f6`（`mov byte [rbx+rax+0x28],3`）与 `0x4eb507`（`... ,6`）写的；
-/// 慢路径里每个相位自己的分支（跳表 `0x1c3bb8`）没有逐条读完，这里统一按
-/// "撞了就停 + 到期换相位"表达。
-pub fn step_effects<F>(effects: &mut [Particle], now_tick: u32, delta_seconds: f64, mut is_obstacle: F)
-where
-    F: FnMut(Vec2D) -> bool,
-{
-    let ticks = ticks_for_delta(delta_seconds);
-    let elapsed = now_tick.saturating_sub(ticks);
-
-    if delta_seconds <= 0.0 {
-        // 快路径：不积分，只推进到期相位。
-        for e in effects.iter_mut() {
-            if e.phase.is_terminal() {
-                continue;
-            }
-            if e.start_tick > elapsed {
-                continue;
-            }
-            e.phase = match e.phase {
-                Phase::CircleLargeA => Phase::CircleLargeB, // 2 → 3
-                _ => Phase::CircleDark,                     // 其余 → 6
-            };
-            e.start_tick = e.start_tick.wrapping_add(PHASE_TICKS);
-        }
-        return;
-    }
-
-    // 慢路径：固定 1/600 s 子步。
-    let mut acc = 0.0_f64;
-    for e in effects.iter_mut() {
-        loop {
-            e.pos = e.pos.add(e.vel.scale(FIXED_STEP_SECONDS));
-            if is_obstacle(e.pos) {
-                e.vel = Vec2D::ZERO;
-            }
-            acc += FIXED_STEP_SECONDS;
-            // 循环条件是 **f64 比较**（`ucomisd xmm0(delta), xmm3(acc); ja` @ `0x4eb628`），
-            // 不是 tick 计数：一帧 1/60 s 正好 10 个子步。
-            if !(delta_seconds > acc) {
-                break;
-            }
-        }
-        // 子步结束后再按"到期换相位"处理一次（快路径同款）。
-        if !e.phase.is_terminal() && e.start_tick <= elapsed {
-            e.phase = match e.phase {
-                Phase::CircleLargeA => Phase::CircleLargeB,
-                _ => Phase::CircleDark,
-            };
-            e.start_tick = e.start_tick.wrapping_add(PHASE_TICKS);
-        }
-    }
+/// 诊断接口没有组的起始 tick，显式选用含障碍采样的路径。
+pub fn step_effects(
+    effects: &mut [Particle],
+    now_tick: u32,
+    delta_seconds: f64,
+    is_obstacle: impl FnMut(Vec2D) -> bool,
+) {
+    particles::integrate(effects, now_tick, delta_seconds, true, is_obstacle);
 }
 
 // ---------------------------------------------------------------------------
@@ -548,8 +461,8 @@ impl EffectDrawerCore {
         }
     }
 
-    /// 推进所有活跃粒子组（对应原版 `EffectDrawer::step_effect`）。
-    pub fn step_effect<F>(&mut self, now_tick: u32, delta_seconds: f64, mut is_obstacle: F)
+    /// 诊断入口，给整个表指定步长。
+    pub fn step_groups<F>(&mut self, now_tick: u32, delta_seconds: f64, mut is_obstacle: F)
     where
         F: FnMut(Vec2D) -> bool,
     {
@@ -653,12 +566,7 @@ pub type EffectDrawer = EffectDrawerCore;
 // 绘制计划
 // ---------------------------------------------------------------------------
 
-/// `EffectDrawer::draw` 的变换（`0x4e17c0`，槽 `0x9bc018`）。
-///
-/// `position = size * 0.5`、`rotation = 0.0`、`scale = (W/50, ±W/50)`；
-/// y 的符号由 `self+0x1f8` 的位掩码决定（`and 0x101` / `test 0x10000` /
-/// `cmp 0x1000000` @ `0x4e175f..0x4e1783`），**三个标志的语义未知**（推断：
-/// 与 y 轴朝向有关），所以这里把 `flip_y` 作为参数。
+/// 单独实例化的诊断绘制器可选 Y 轴朝向。实机使用 `board_draw_transform`。
 pub fn draw_transform(size_w: f32, size_h: f32, flip_y: bool) -> Transform {
     let unit = size_w / SCALE_DIVISOR;
     Transform {
@@ -700,54 +608,16 @@ pub enum Primitive {
     },
     /// `CanvasItem::draw_polygon(points, colors)`。
     ///
-    /// ⚠️ 顶点公式**未知**（见模块文档 §5）：这里只保留"确实调了 draw_polygon"这个事实
-    /// 与颜色，顶点一律留空，避免把猜的几何当成观测。
+    /// `0x4e1b22..0x4e1c9a` 按顺序追加三点和三种对应的颜色。
     Polygon {
-        points: Vec<(f32, f32)>,
-        colors: Vec<Color>,
+        points: [(f32, f32); 3],
+        colors: [Color; 3],
     },
 }
 
-/// 相位 → 图元。返回 `None` 表示"这一帧不画"（已过期）。
-///
-/// 与 `0x4e1950` 起 7 个 case 的对应关系见模块文档 §2 的表。
-pub fn effect_primitive(e: &Particle, now_tick: u32, flip_y: bool, size: (f32, f32)) -> Option<Primitive> {
-    if !e.is_alive_at(now_tick) {
-        return None;
-    }
-    let center = (e.pos.x as f32, e.pos.y as f32);
-    let alpha = alpha_at(now_tick, e.start_tick, e.duration_ticks);
-    let _ = (flip_y, size); // 变换由调用方先发一次，这里不重复
-
-    match e.phase {
-        Phase::CircleSmall | Phase::CircleLargeA | Phase::CircleLargeB => Some(Primitive::Circle {
-            center,
-            radius: e.phase.circle_radius().unwrap(),
-            color: e.phase.base_color().with_alpha(alpha),
-            filled: true,
-            width: WIDTH_UNUSED,
-            antialiased: ANTIALIASED,
-        }),
-        Phase::CircleDark => Some(Primitive::Circle {
-            center,
-            radius: RADIUS_LARGE,
-            color: COLOR_PHASE6.with_alpha(ALPHA_PHASE6),
-            filled: true,
-            width: WIDTH_UNUSED,
-            antialiased: ANTIALIASED,
-        }),
-        Phase::Polygon => Some(Primitive::Polygon {
-            points: Vec::new(), // 未知：顶点公式未复原（§5）
-            colors: vec![COLOR_PHASE0.with_alpha(polygon_alpha(e.progress(now_tick)))],
-        }),
-        Phase::LineA | Phase::LineB => Some(Primitive::Line {
-            from: center,
-            to: center, // 未知：端点公式未复原（§5），先保留"画在 center 的线"这一事实
-            color: COLOR_PHASE45.with_alpha(alpha),
-            width: WIDTH_UNUSED,
-            antialiased: ANTIALIASED,
-        }),
-    }
+/// 无组的诊断调用以原点为中心。实机使用每个 EffectData 自己的中心。
+pub fn effect_primitive(e: &Particle, now_tick: u32, _flip_y: bool, _size: (f32, f32)) -> Option<Primitive> {
+    particles::primitive(Vec2D::ZERO, e, now_tick)
 }
 
 /// 整帧的图元清单：1 条变换 + 每个存活元素 1 条图元（顺序同二进制：HashMap 迭代顺序，
@@ -814,54 +684,9 @@ mod node_class {
 //! `ready` 的两个闭包各自捕获绘制器，`process` 再查当前客户端。
 //! `spawn_effect`、`receive_at`、`step` 和自定义信号只服务独立诊断。
 //!
-//! # 怎么打开
-//!
-//! ```text
-//! cargo build --release --features gdext-bindings
-//! cp $CARGO_TARGET_DIR/release/libgw2_rebuild.so client/libgw2_rebuild.so
-//! godot --headless --path client --import
-//! godot --headless --path client --script res://tools/draw_classes_check.gd
-//! ```
-//!
-//! 默认**关闭**：不打开 `gdext-bindings` 时本文件整个不参与编译，crate 仍然零依赖。
-//!
-//! # 暴露给 GDScript 的契约
-//!
-//! ```text
-//! EffectDrawer : Control
-//!   @export flip_y : bool = false        # 原版读 self+0x1f8 的位掩码（语义未知），这里由调用方给
-//!
-//!   spawn_effect(x, y, phase, duration_ticks) -> int   # 建一个 EffectData，返回 effect_count()
-//!   clear_effects() -> void
-//!   effect_count() -> int
-//!   now_tick() -> int
-//!   set_now_tick(t: int) -> void
-//!   step(delta_seconds: float) -> int                  # 推进 tick + 物理子步（step_effects）
-//!   retain_alive() -> int                              # 丢掉过期元素（推断判据），返回剩下几个
-//!   effect_phase(i: int) -> int
-//!   effect_alpha(i: int) -> float                      # 走 effect_drawer::alpha_at
-//!   set_polygon_placeholder(points: PackedVector2Array) -> void
-//!   draw_call_count() / process_call_count() / ready_call_count() -> int
-//!   drawn_transform_total() / drawn_circle_total() / drawn_polygon_total() / drawn_line_total() -> int
-//!   polygon_skipped_total() -> int                     # "这一帧本来要画多边形但没顶点"的次数
-//! ```
-//!
-//! 后面那串计数是**观测点**：没有它们，headless 里分不清"引擎没调 `_draw`"和"调了但一个图元都没发"。
-//!
-//! # 写这种类必须知道的几条（`docs/16-client.md` §34.4 实测过，这里只记与本类有关的）
-//!
-//! 1. **`base_mut()` 是独占借用**（`WithBaseField::base_mut` 返回 `BaseMut<'_, Self>`，握着
-//!    `&mut self`）⇒ 循环里既画东西又改 `self.xxx` 编译不过（`E0499`）。本类的做法：
-//!    先在**局部变量**里累计计数，`base` 的作用域结束后再写回字段。
-//! 2. **不用写 `set_process(true)`**：Godot 4.7 对实现了 `_process` 虚方法的扩展类自己开；
-//!    原版 `process` 的证据里也没有这一句。
-//! 3. **`draw_*` 只能在 `NOTIFICATION_DRAW` 里调**（引擎侧 `ERR_DRAW_GUARD`）⇒ 本类绝不从
-//!    `#[func]` 里发图元，只发 `queue_redraw()`，等引擎回调 `_draw`。
-//! 4. **`draw_polygon` 少于 3 个顶点会打印引擎错误**（`CanvasItem::draw_polygon` 的
-//!    `ERR_FAIL_COND_MSG`）⇒ 顶点不足时本类**不调**（记到 `polygon_skipped_total`），
-//!    而不是"调一下看它抱不抱怨"。
-
-
+//! 对照覆盖七相位、整帧变换与客户端缺席，详见 `docs/06-verification.md` §35。
+//! 通过 `client/tools/draw_classes_check.gd` 在独立节点检查引擎调用。
+//! 只有独立诊断入口接受手动时钟和 Y 轴朝向。
 
 use godot::classes::{Control, IControl};
 use godot::prelude::*;
@@ -925,10 +750,6 @@ pub struct EffectDrawer {
     #[export]
     flip_y: bool,
 
-    /// 绘制时是否水平镜像（对应原版队伍总览镜像标志）。
-    #[export]
-    mirror_x: bool,
-
     /// 按特效种类累计的本局生成次数（爆炸、死亡、火花、灰烬）。
     spawned_counts: [i64; 4],
 
@@ -941,11 +762,6 @@ pub struct EffectDrawer {
 
     /// 独立运行时的诊断时钟。挂接后端后按缓存的整数时钟读取。
     now_tick: u32,
-
-    /// 多边形占位顶点（`effect_drawer` 模块文档 §5：顶点公式未复原）。
-    ///
-    /// **顺序无关的调试口**：空 = 不画多边形（原版的几何我们不知道）；给了 ≥3 个点才画。
-    polygon_placeholder: Vec<(f32, f32)>,
 
     /// `_draw` 被引擎调用过几次（观测点）。
     draw_calls: i64,
@@ -962,8 +778,6 @@ pub struct EffectDrawer {
     polygon_total: i64,
     /// 累计发出的 `draw_line` 条数。
     line_total: i64,
-    /// 「这一帧本来要画多边形、但没有顶点可用」的次数（原版这里**会**画一个三角形）。
-    polygon_skipped: i64,
 }
 
 #[cfg(all(test, target_pointer_width = "64"))]
@@ -990,7 +804,6 @@ impl IControl for EffectDrawer {
         Self {
             base,
             flip_y: false,
-            mirror_x: false,
             spawned_counts: [0; 4],
             effects: Vec::new(),
             scheduled: Vec::new(),
@@ -1001,7 +814,6 @@ impl IControl for EffectDrawer {
             local_effect_id: u32::MAX,
             shared_clock: false,
             now_tick: 0,
-            polygon_placeholder: Vec::new(),
             draw_calls: 0,
             process_calls: 0,
             ready_calls: 0,
@@ -1009,7 +821,6 @@ impl IControl for EffectDrawer {
             circle_total: 0,
             polygon_total: 0,
             line_total: 0,
-            polygon_skipped: 0,
         }
     }
 
@@ -1050,55 +861,39 @@ impl IControl for EffectDrawer {
         self.base_mut().queue_redraw();
     }
 
-    /// `_draw`：原版 `EffectDrawer::draw`（vaddr `0x4e1520`）。
-    ///
-    /// 顺序与二进制一致：**先一条** `draw_set_transform`（`0x4e17c0`），然后每个存活元素一条图元。
-    /// 图元清单整个来自 [`effect_drawer::frame_primitives`]，本函数只做「Rust 图元 → `draw_*`」。
+    /// `0x4e1520`。与 tick 回调的缓存读法不同，绘制从当前客户端取得视角和时间。
     fn draw(&mut self) {
         self.draw_calls += 1;
-        self.now_tick = self.now_tick() as u32;
-
-        // 尺寸先在**语句内**取完（`base()` 借的是 `&self`，出语句就结束）。
         let size = self.base().get_size();
-        let diag_particles: Vec<Particle> = self
-            .effects
-            .iter()
-            .flat_map(|group| group.particles.iter().copied())
-            .collect();
-        let mut primitives = effect_drawer::frame_primitives(
-            &diag_particles,
-            self.now_tick,
-            self.flip_y,
-            (size.x, size.y),
-        );
-        if self.mirror_x {
-            if let Some(Primitive::SetTransform(t)) = primitives.first_mut() {
-                t.scale.0 = -t.scale.0;
-            }
-        }
-        for group in self.runtime.groups.values() {
-            primitives.extend(group.primitives(self.now_tick));
+        let (now, mut primitives) = if let Some(backend) = &self.backend {
+            let Some(backend) = backend.upgrade() else {
+                return;
+            };
+            let backend = backend.borrow();
+            let Some(frame) = self
+                .runtime
+                .draw_frame(backend.client.as_ref(), (size.x, size.y))
+            else {
+                return;
+            };
+            frame
+        } else {
+            let now = self.now_tick() as u32;
+            let t = effect_drawer::draw_transform(size.x, size.y, self.flip_y);
+            let mut out = vec![Primitive::SetTransform(t)];
+            self.runtime.append_groups(now, &mut out);
+            (now, out)
+        };
+        for group in &self.effects {
+            primitives.extend(group.primitives(now));
         }
         for effect in &self.scheduled {
-            if effect.visible_at(self.now_tick) {
-                if let Some(primitive) = effect_drawer::effect_primitive(
+            if effect.visible_at(now) {
+                primitives.extend(effect_drawer::particles::primitive(
+                    Vec2D::ZERO,
                     &effect.data,
-                    self.now_tick,
-                    self.flip_y,
-                    (size.x, size.y),
-                ) {
-                    primitives.push(primitive);
-                }
-            }
-        }
-
-        // 顶点公式未复原 ⇒ 纯逻辑给的是空 `points`。调用方给了占位顶点才补上（见文件头对照表）。
-        let placeholder = self.polygon_placeholder.clone();
-        for prim in primitives.iter_mut() {
-            if let Primitive::Polygon { points, .. } = prim {
-                if points.is_empty() {
-                    *points = placeholder.clone();
-                }
+                    now,
+                ));
             }
         }
 
@@ -1108,7 +903,6 @@ impl IControl for EffectDrawer {
         let mut circle = 0i64;
         let mut polygon = 0i64;
         let mut line = 0i64;
-        let mut skipped = 0i64;
 
         {
             let mut base = self.base_mut();
@@ -1145,31 +939,20 @@ impl IControl for EffectDrawer {
                         antialiased,
                     } => {
                         line += 1;
-                        // 端点公式未复原 ⇒ `from == to == center`（退化线段）。原版**照样**
-                        // 调一次 `draw_line`（`0x4e1520` 的 2 个 `0x9bc228` 调用点），不跳过。
                         base.draw_line_ex(v2(*from), v2(*to), color_of(*color))
                             .width(*width)
                             .antialiased(*antialiased)
                             .done();
                     }
                     Primitive::Polygon { points, colors } => {
-                        // `CanvasItem::draw_polygon` 要求 ≥3 个点，否则打印引擎错误
-                        // ⇒ 顶点没复原时**不调**（文件头第 4 条）。
-                        if points.len() < 3 || colors.is_empty() {
-                            skipped += 1;
-                            continue;
-                        }
                         polygon += 1;
                         let mut pts = PackedVector2Array::new();
-                        for p in points {
-                            pts.push(v2(*p));
+                        for &point in points {
+                            pts.push(v2(point));
                         }
-                        // 单个颜色 → 每个顶点一份（原版观测到「3 份同色」；份数 = 顶点数，
-                        // 是**推断**，不硬编码 3）。见文件头对照表。
                         let mut cols = PackedColorArray::new();
-                        for i in 0..points.len() {
-                            let c = colors[i % colors.len()];
-                            cols.push(color_of(c));
+                        for &color in colors {
+                            cols.push(color_of(color));
                         }
                         base.draw_polygon(&pts, &cols);
                     }
@@ -1181,7 +964,6 @@ impl IControl for EffectDrawer {
         self.circle_total += circle;
         self.polygon_total += polygon;
         self.line_total += line;
-        self.polygon_skipped += skipped;
     }
 }
 
@@ -1427,7 +1209,7 @@ impl EffectDrawer {
         let center = Vec2D::new(x, y);
         let particle = Particle::new(center, self.now_tick, duration_ticks, phase);
         self.effects.push(EffectGroup::single_particle(
-            center,
+            Vec2D::ZERO,
             particle,
             self.now_tick,
             0,
@@ -1512,14 +1294,14 @@ impl EffectDrawer {
             .saturating_add(effect_drawer::ticks_for_delta(delta_seconds));
         let now = self.now_tick;
         for group in &mut self.effects {
-            effect_drawer::step_effects(&mut group.particles, now, delta_seconds, |_pos| false);
+            group.step_effect(now, delta_seconds, |_| false);
         }
         let obstacle = crate::_scaffold::root_wiring::kernel_bus()
             .and_then(|bus| bus.borrow().wiring().obstacle_manager());
         if let Some(obstacle) = obstacle {
             let obstacle = obstacle.borrow();
             for group in self.runtime.groups.values_mut() {
-                group.step_effect(now, delta_seconds, |p| obstacle.is_obstacle([p.x, p.y]));
+                EffectDrawer::step_effect(group, &obstacle, now, delta_seconds);
             }
         } else {
             for group in self.runtime.groups.values_mut() {
@@ -1550,41 +1332,20 @@ impl EffectDrawer {
             .unwrap_or(-1)
     }
 
-    /// 第 `index` 个元素此刻的透明度（走 [`effect_drawer::alpha_at`]；越界返回 `-1.0`）。
-    ///
-    /// 相位 6 是特例（固定 `ALPHA_PHASE6`），相位 1 走 `polygon_alpha` ⇒ 这两种情况
-    /// 这里返回 `-1.0`，让调用方知道"这个相位不看 `alpha_at`"。
+    /// 独立诊断元素的透明度。以相同的图元生成器读取最终值。
     #[func]
     fn effect_alpha(&self, index: i64) -> f64 {
         let Some(e) = self.visible_data(index) else {
             return -1.0;
         };
-        match e.phase {
-            Phase::CircleDark | Phase::Polygon => -1.0,
-            _ => effect_drawer::alpha_at(self.now_tick() as u32, e.start_tick, e.duration_ticks)
-                as f64,
+        let now = self.now_tick() as u32;
+        match effect_drawer::particles::primitive(Vec2D::ZERO, e, now) {
+            Some(Primitive::Circle { color, .. } | Primitive::Line { color, .. }) => {
+                f64::from(color.a)
+            }
+            Some(Primitive::Polygon { colors, .. }) => f64::from(colors[0].a),
+            _ => 0.0,
         }
-    }
-
-    /// 给多边形相位一组**占位顶点**（棋盘坐标）。
-    ///
-    /// 原版的顶点公式**没复原**（`effect_drawer` 模块文档 §5：只读到两组点各乘 `0.2`）。
-    /// 本类绝不发明几何 ⇒ 默认不画；调用方（验收脚本 / 未来的几何复原）给了点才画。
-    /// 少于 3 个点等价于清空。
-    #[func]
-    fn set_polygon_placeholder(&mut self, points: PackedVector2Array) {
-        self.polygon_placeholder = if points.len() < 3 {
-            Vec::new()
-        } else {
-            points.as_slice().iter().map(|p| (p.x, p.y)).collect()
-        };
-        self.base_mut().queue_redraw();
-    }
-
-    /// 当前有几条占位顶点（0 = 不画多边形）。
-    #[func]
-    fn polygon_placeholder_count(&self) -> i64 {
-        self.polygon_placeholder.len() as i64
     }
 
     /// `_draw` 被引擎调用过几次。
@@ -1627,12 +1388,6 @@ impl EffectDrawer {
     #[func]
     fn drawn_line_total(&self) -> i64 {
         self.line_total
-    }
-
-    /// 「本来要画多边形、但没有顶点」的次数。
-    #[func]
-    fn polygon_skipped_total(&self) -> i64 {
-        self.polygon_skipped
     }
 }
 
@@ -1725,28 +1480,26 @@ mod tests {
             .any(|p| matches!(p, Primitive::Circle { .. })));
     }
 
-    /// 多边形相位在纯逻辑里**故意没有顶点**（本类据此记 `polygon_skipped`）。
     #[test]
-    fn polygon_phase_has_no_vertices_to_draw() {
-        let e = Particle::new(Vec2D::new(5.0, 5.0), 0, 60, Phase::Polygon);
-        let prims = effect_drawer::frame_primitives(&[e], 0, false, (500.0, 300.0));
-        let Primitive::Polygon { points, colors } = &prims[1] else {
-            panic!("相位 1 应该是多边形，实际 {:?}", prims[1]);
-        };
-        assert!(points.is_empty(), "顶点公式未复原 ⇒ 故意留空");
-        assert_eq!(colors.len(), 1, "纯逻辑给 1 个颜色，本类按顶点数复制");
+    fn polygon_has_a_tip_and_two_base_colors() {
+        let e = Particle::new(Vec2D::new(5.0, 0.0), 0, 60, Phase::Polygon);
+        let prims = effect_drawer::frame_primitives(&[e], 30, false, (500.0, 300.0));
+        let Primitive::Polygon { points, colors } = &prims[1] else { panic!() };
+        assert_eq!(*points, [(5.0, 0.0), (0.0, 0.2), (0.0, -0.2)]);
+        assert_eq!(colors[0], effect_drawer::COLOR_POLYGON_TIP.with_alpha(0.45));
+        assert_eq!(colors[1], effect_drawer::COLOR_POLYGON_BASE.with_alpha(0.45));
+        assert_eq!(colors[1], colors[2]);
     }
 
-    /// 线段相位给的是**退化**线段（`from == to == center`）—— 原版端点未复原。
     #[test]
-    fn line_phase_is_a_degenerate_segment() {
-        let e = Particle::new(Vec2D::new(3.0, -4.0), 0, 60, Phase::LineA);
-        let prims = effect_drawer::frame_primitives(&[e], 0, false, (500.0, 300.0));
-        let Primitive::Line { from, to, .. } = &prims[1] else {
-            panic!("相位 4 应该是线段，实际 {:?}", prims[1]);
-        };
-        assert_eq!(from, to, "端点公式未复原 ⇒ 两端同点");
-        assert_eq!(*from, (3.0, -4.0));
+    fn line_uses_velocity_direction_and_squared_distance() {
+        let mut e = Particle::new(Vec2D::new(1.0, 0.5), 0, 60, Phase::LineA);
+        e.vel = Vec2D::new(0.0, -3.0);
+        let prims = effect_drawer::frame_primitives(&[e], 10, false, (500.0, 300.0));
+        let Primitive::Line { from, to, color, .. } = &prims[1] else { panic!() };
+        assert_eq!(*from, (1.0, 0.5));
+        assert_eq!(*to, (1.0, 0.3));
+        assert_eq!(color.a, 0.75);
     }
 
     /// `ticks_for_delta`：60 tick = 1 秒，1/60 s 一帧 = 1 tick（`60 × 0.016666…` 截断后是 0 还是 1，
@@ -1771,6 +1524,26 @@ mod tests {
 
 #[cfg(feature = "gdext-bindings")]
 pub use node_class::*;
+
+impl EffectDrawer {
+    /// Linux 0x4eb450 / Android 0x444d2c。rdi 为一组，rsi 为障碍管理器，
+    /// edx 为当前 tick，xmm0 为秒数。组起点严格小于当前 tick 才走碰撞路径。
+    pub fn step_effect(
+        group: &mut EffectData,
+        obstacles: &crate::graphwar_obstacle_manager::GraphwarObstacleManager,
+        now_tick: u32,
+        delta_seconds: f64,
+    ) {
+        let collision_path = group.source_start_tick < now_tick;
+        particles::integrate(
+            &mut group.particles,
+            now_tick,
+            delta_seconds,
+            collision_path,
+            |p| obstacles.is_obstacle([p.x, p.y]),
+        );
+    }
+}
 
 #[cfg(test)]
 mod denom_step_effect_tests {
@@ -1807,28 +1580,28 @@ mod denom_step_effect_tests {
         // 相位 2 → 3（`cmp edx,2` / `mov byte ..,3`），start_tick += 600
         let mut fx = EffectDrawerCore::new();
         fx.effects.insert(1, group_with(Phase::CircleLargeA, 0, 0));
-        fx.step_effect(600, 0.0, |_| false); // delta=0 ⇒ 快路径：只推进相位
+        fx.step_groups(600, 0.0, |_| false); // delta=0 ⇒ 快路径：只推进相位
         assert_eq!(fx.effects[&1].particles[0].phase, Phase::CircleLargeB);
         assert_eq!(fx.effects[&1].particles[0].start_tick, 600, "`add eax,0x258` 的 600");
 
         // 相位 5 → 6（`_ => 6` 那一臂）
         let mut fx2 = EffectDrawerCore::new();
         fx2.effects.insert(1, group_with(Phase::LineB, 0, 0));
-        fx2.step_effect(600, 0.0, |_| false);
+        fx2.step_groups(600, 0.0, |_| false);
         assert_eq!(fx2.effects[&1].particles[0].phase, Phase::CircleDark);
         assert_eq!(fx2.effects[&1].particles[0].start_tick, 600);
 
         // 终态相位一律不动（`bt` + `jb` 跳过）
         let mut fx3 = EffectDrawerCore::new();
         fx3.effects.insert(1, group_with(Phase::CircleSmall, 0, 0));
-        fx3.step_effect(600, 0.0, |_| false);
+        fx3.step_groups(600, 0.0, |_| false);
         assert_eq!(fx3.effects[&1].particles[0].phase, Phase::CircleSmall);
         assert_eq!(fx3.effects[&1].particles[0].start_tick, 0);
 
         // `start_tick > elapsed` 不推进（`0x4eb4f0 cmp edx,[rsp+4]` + `ja`）
         let mut fx4 = EffectDrawerCore::new();
         fx4.effects.insert(1, group_with(Phase::CircleLargeA, 1000, 0));
-        fx4.step_effect(600, 0.0, |_| false);
+        fx4.step_groups(600, 0.0, |_| false);
         assert_eq!(fx4.effects[&1].particles[0].phase, Phase::CircleLargeA);
     }
 
@@ -1838,7 +1611,7 @@ mod denom_step_effect_tests {
         // ⇒ `vel.x = 60` 时一步 0.1、十步 1.0（浮点累加，允许 1 ulp 量级误差）
         let mut fx = EffectDrawerCore::new();
         fx.effects.insert(1, group_with(Phase::CircleSmall, 0, 0));
-        fx.step_effect(1, TICK_DELTA_SECONDS, |_| false);
+        fx.step_groups(1, TICK_DELTA_SECONDS, |_| false);
         // 初值 pos.x = 1.0 ⇒ 十步之后应是 2.0（位移 1.0）
         assert!(
             (fx.effects[&1].particles[0].pos.x - 2.0).abs() < 1e-15,
@@ -1850,13 +1623,13 @@ mod denom_step_effect_tests {
         // `delta = 0` ⇒ 快路径，**不积分**（`0x4eb4b3 ucomisd/ja`：只有 >0 才进慢路径）
         let mut fx2 = EffectDrawerCore::new();
         fx2.effects.insert(1, group_with(Phase::CircleSmall, 0, 0));
-        fx2.step_effect(1, 0.0, |_| false);
+        fx2.step_groups(1, 0.0, |_| false);
         assert_eq!(fx2.effects[&1].particles[0].pos, Vec2D::new(1.0, 2.0), "delta=0 不应移动");
 
         // 撞障碍 ⇒ 速度清零（仅在 source_start_tick < now_tick 时启用碰撞分支）
         let mut fx3 = EffectDrawerCore::new();
         fx3.effects.insert(1, group_with(Phase::CircleSmall, 0, 0));
-        fx3.step_effect(1, TICK_DELTA_SECONDS, |p| p.x >= 1.05);
+        fx3.step_groups(1, TICK_DELTA_SECONDS, |p| p.x >= 1.05);
         assert_eq!(fx3.effects[&1].particles[0].vel, Vec2D::ZERO, "撞障碍后速度必须清零");
         assert!(fx3.effects[&1].particles[0].pos.x > 1.0 && fx3.effects[&1].particles[0].pos.x <= 1.1 + 1e-15);
     }
@@ -1865,7 +1638,7 @@ mod denom_step_effect_tests {
     #[test]
     fn empty_effect_table_returns_early() {
         let mut fx = EffectDrawerCore::new();
-        fx.step_effect(12345, TICK_DELTA_SECONDS, |_| {
+        fx.step_groups(12345, TICK_DELTA_SECONDS, |_| {
             panic!("len=0 时不该调障碍判定（`0x4eb462 je 0x4eb81c`）")
         });
         assert!(fx.effects.is_empty());
@@ -1882,7 +1655,8 @@ pub mod particles {
 //! Linux `0x4ea690` / Windows `0xc7400` 的 56 字节组和 48 字节粒子。
 //! 对照保留平台的三角函数入口。种子、组的遍历顺序和未读尾字节未知。
 
-use super::{Color, Phase, Primitive, Vec2D};
+use super::{Phase, Primitive, Vec2D, ALPHA_GAIN, ALPHA_PHASE6, COLOR_POLYGON_BASE,
+    COLOR_POLYGON_TIP, COLOR_PHASE45, WIDTH_UNUSED, ANTIALIASED};
 use crate::{_scaffold::windows_math, graphwar_effect_manager::EffectType};
 
 /// Windows tick caller RVA 0xbfe0b; substep constant RVA 0x14d4620.
@@ -2092,52 +1866,16 @@ impl EffectData {
         &mut self,
         now_tick: u32,
         delta_seconds: f64,
-        mut is_obstacle: impl FnMut(Vec2D) -> bool,
+        is_obstacle: impl FnMut(Vec2D) -> bool,
     ) {
-        if self.particles.is_empty() {
-            return;
-        }
-        // Rust's saturating float cast matches the recorded clamp/truncate values,
-        // including NaN -> 0 (the x86 invalid sentinel's low 32 bits).
-        let before = now_tick.saturating_sub((60.0 * delta_seconds) as u32);
         let collision_path = self.source_start_tick < now_tick;
-        for p in &mut self.particles {
-            if !(delta_seconds > 0.0) {
-                if p.start_tick <= before {
-                    p.transition();
-                }
-                continue;
-            }
-            if matches!(p.phase, Phase::CircleLargeB | Phase::CircleDark) {
-                continue;
-            }
-            if p.has_motion_cutoff() && p.start_tick <= before {
-                p.transition();
-                continue;
-            }
-            let free_step = p.vel.scale(FIXED_STEP_SECONDS);
-            let mut acc = 0.0;
-            loop {
-                if collision_path {
-                    p.pos = p.vel.scale(FIXED_STEP_SECONDS).add(p.pos);
-                    if is_obstacle(p.pos) {
-                        p.vel = Vec2D::ZERO;
-                    }
-                } else {
-                    p.pos = p.pos.add(free_step);
-                }
-                acc += FIXED_STEP_SECONDS;
-                let remaining_ticks = ((delta_seconds - acc) * 60.0) as u32;
-                let at = now_tick.saturating_sub(remaining_ticks);
-                if p.has_motion_cutoff() && p.start_tick <= at {
-                    p.transition();
-                    break;
-                }
-                if !(delta_seconds > acc) {
-                    break;
-                }
-            }
-        }
+        integrate(
+            &mut self.particles,
+            now_tick,
+            delta_seconds,
+            collision_path,
+            is_obstacle,
+        );
     }
 
     /// Particle append order only; the caller supplies the HashMap group order
@@ -2150,74 +1888,121 @@ impl EffectData {
     }
 
     pub fn particle_primitive(&self, p: &Particle, now_tick: u32) -> Option<Primitive> {
-        if !p.is_alive_at(now_tick) {
-            return None;
-        }
-        let position = narrow(p.pos);
-        let primitive = match p.phase {
-            Phase::Polygon => {
-                // RVAs 0xbe9e9..0xbeacc: the base is at GROUP center C.
-                let dx = p.pos.x - self.center.x;
-                let dy = p.pos.y - self.center.y;
-                let left = normalise(Vec2D::new(sign_flip(dy), dx)).scale(0.2);
-                let right = normalise(Vec2D::new(dy, sign_flip(dx))).scale(0.2);
-                let a = fade(p, now_tick, 0.9);
-                Primitive::Polygon {
-                    points: vec![
-                        position,
-                        narrow(left.add(self.center)),
-                        narrow(self.center.add(right)),
-                    ],
-                    colors: vec![
-                        Color::new(1.0, 0.8, 0.0, a),
-                        Color::new(1.0, 0.3, 0.0, a),
-                        Color::new(1.0, 0.3, 0.0, a),
-                    ],
-                }
-            }
-            Phase::LineA | Phase::LineB => {
-                let dx = p.pos.x - self.center.x;
-                let dy = p.pos.y - self.center.y;
-                let xx = dx * dx;
-                let yy = dy * dy;
-                let distance2 = yy + xx;
-                let a = if distance2 > f64::from_bits(0x3ff0_0000_1000_0000) {
-                    maxss_zero(2.0 - distance2 as f32)
-                } else {
-                    1.0
-                };
-                let offset = normalise(p.vel).scale(0.2);
-                Primitive::Line {
-                    from: position,
-                    to: narrow(offset.add(p.pos)),
-                    color: Color::new(0.9, 0.6, 0.1, a),
-                    width: -1.0,
-                    antialiased: false,
-                }
-            }
-            phase => {
-                // Windows RVAs 0xbe8c0/0xbed80/0xbee50/0xbf180; constants
-                // 0x14d4400=(.6,.2), 0x14d4360=.7, 0x14d4370=(.1,.1).
-                // MOVSS XMM10,[.7] at 0xbe7fa clears its green lane to zero.
-                // Phase6 also fades with gain .7, rather than constant alpha.
-                let (radius, rgb, gain) = match phase {
-                    Phase::CircleSmall => (0.05, (0.6, 0.2, 0.1), 0.9),
-                    Phase::CircleLargeA | Phase::CircleLargeB => (0.06, (0.7, 0.0, 0.0), 0.7),
-                    Phase::CircleDark => (0.06, (0.1, 0.1, 0.1), 0.7),
-                    _ => unreachable!(),
-                };
-                Primitive::Circle {
-                    center: position,
-                    radius,
-                    color: Color::new(rgb.0, rgb.1, rgb.2, fade(p, now_tick, gain)),
-                    filled: true,
-                    width: -1.0,
-                    antialiased: false,
-                }
-            }
-        };
-        Some(primitive)
+        primitive(self.center, p, now_tick)
     }
+}
+
+pub(super) fn integrate(
+    particles: &mut [Particle],
+    now_tick: u32,
+    delta_seconds: f64,
+    collision_path: bool,
+    mut is_obstacle: impl FnMut(Vec2D) -> bool,
+) {
+    if particles.is_empty() {
+        return;
+    }
+    // Rust's saturating float cast matches the recorded clamp/truncate values,
+    // including NaN -> 0 (the x86 invalid sentinel's low 32 bits).
+    let before = now_tick.saturating_sub((60.0 * delta_seconds) as u32);
+    for p in particles {
+        if !(delta_seconds > 0.0) {
+            if p.start_tick <= before {
+                p.transition();
+            }
+            continue;
+        }
+        if matches!(p.phase, Phase::CircleLargeB | Phase::CircleDark) {
+            continue;
+        }
+        if p.has_motion_cutoff() && p.start_tick <= before {
+            p.transition();
+            continue;
+        }
+        let free_step = p.vel.scale(FIXED_STEP_SECONDS);
+        let mut acc = 0.0;
+        loop {
+            if collision_path {
+                p.pos = p.vel.scale(FIXED_STEP_SECONDS).add(p.pos);
+                if is_obstacle(p.pos) {
+                    p.vel = Vec2D::ZERO;
+                }
+            } else {
+                p.pos = p.pos.add(free_step);
+            }
+            acc += FIXED_STEP_SECONDS;
+            let remaining_ticks = ((delta_seconds - acc) * 60.0) as u32;
+            let at = now_tick.saturating_sub(remaining_ticks);
+            if p.has_motion_cutoff() && p.start_tick <= at {
+                p.transition();
+                break;
+            }
+            if !(delta_seconds > acc) {
+                break;
+            }
+        }
+    }
+}
+
+/// Linux `0x4e1950..0x4e2313`。原版先做 f64 几何运算，再逐点窄化。
+pub(super) fn primitive(center: Vec2D, p: &Particle, now_tick: u32) -> Option<Primitive> {
+    if !p.is_alive_at(now_tick) {
+        return None;
+    }
+    let position = narrow(p.pos);
+    let primitive = match p.phase {
+        Phase::Polygon => {
+            let dx = p.pos.x - center.x;
+            let dy = p.pos.y - center.y;
+            let left = normalise(Vec2D::new(sign_flip(dy), dx)).scale(0.2);
+            let right = normalise(Vec2D::new(dy, sign_flip(dx))).scale(0.2);
+            let a = fade(p, now_tick, ALPHA_GAIN);
+            let base = COLOR_POLYGON_BASE.with_alpha(a);
+            Primitive::Polygon {
+                points: [
+                    position,
+                    narrow(left.add(center)),
+                    narrow(center.add(right)),
+                ],
+                colors: [COLOR_POLYGON_TIP.with_alpha(a), base, base],
+            }
+        }
+        Phase::LineA | Phase::LineB => {
+            let dx = p.pos.x - center.x;
+            let dy = p.pos.y - center.y;
+            let distance2 = dy * dy + dx * dx;
+            // 0x4e2017 一带按距离平方淡出。比较用 f64，减法用 f32。
+            let a = if distance2 > f64::from_bits(0x3ff0_0000_1000_0000) {
+                maxss_zero(2.0 - distance2 as f32)
+            } else {
+                1.0
+            };
+            let offset = normalise(p.vel).scale(0.2);
+            Primitive::Line {
+                from: position,
+                to: narrow(offset.add(p.pos)),
+                color: COLOR_PHASE45.with_alpha(a),
+                width: WIDTH_UNUSED,
+                antialiased: ANTIALIASED,
+            }
+        }
+        phase => {
+            let gain = if phase == Phase::CircleSmall {
+                ALPHA_GAIN
+            } else {
+                ALPHA_PHASE6
+            };
+            Primitive::Circle {
+                center: position,
+                radius: phase.circle_radius().unwrap(),
+                color: phase.base_color().with_alpha(fade(p, now_tick, gain)),
+                filled: true,
+                width: WIDTH_UNUSED,
+                antialiased: ANTIALIASED,
+            }
+        }
+    };
+    Some(primitive)
 }
 
 fn jitter(draw: f64) -> f64 {
@@ -2328,11 +2113,41 @@ pub mod runtime {
             let obstacles = self.obstacles.as_ref()?.borrow();
             let now = self.now()?;
             for group in self.groups.values_mut() {
-                group.step_effect(now, TICK_DELTA_SECONDS, |p| {
-                    obstacles.is_obstacle([p.x, p.y])
-                });
+                super::EffectDrawer::step_effect(group, &obstacles, now, TICK_DELTA_SECONDS);
             }
             Some(self.groups.len())
+        }
+
+        /// `0x4e1721` 查询队伍，`0x4e17c0` 发变换，`0x4e17f7` 再取当前时钟。
+        /// 空表也发变换。无客户端则在视角查询前返回。
+        pub fn draw_frame(
+            &self,
+            client: Option<&GraphwarGameClient>,
+            size: (f32, f32),
+        ) -> Option<(u32, Vec<super::Primitive>)> {
+            let client = client?;
+            let team = crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(client));
+            let transform = super::board_draw_transform(size.0, size.1, team.packed());
+            let mut out = vec![super::Primitive::SetTransform(transform)];
+            let clock = client
+                .modules
+                .borrow()
+                .get_module::<GraphwarTickHandler>()
+                .unwrap();
+            let now = clock.borrow().current_tick();
+            self.append_groups(now, &mut out);
+            Some((now, out))
+        }
+
+        pub(super) fn append_groups(&self, now: u32, out: &mut Vec<super::Primitive>) {
+            for group in self.groups.values() {
+                out.extend(
+                    group
+                        .particles
+                        .iter()
+                        .filter_map(|p| group.particle_primitive(p, now)),
+                );
+            }
         }
 
         /// 0x4e2f80。消费就绪 ID，返回实际构造次数（包含同 ID 覆盖）。
@@ -2392,7 +2207,7 @@ pub mod runtime {
                 &mut uniform,
             );
             let elapsed = f64::from(now - info.start_tick) / TICKS_PER_SECOND;
-            group.step_effect(now, elapsed, |p| obstacles.is_obstacle([p.x, p.y]));
+            super::EffectDrawer::step_effect(&mut group, obstacles, now, elapsed);
             groups.insert(id, group);
             false
         });

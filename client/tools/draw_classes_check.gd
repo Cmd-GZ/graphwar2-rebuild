@@ -12,7 +12,7 @@ extends SceneTree
 ##
 ## 1. 四个类都注册进了 `ClassDB`、都是 `Control` 子类、能 `instantiate`；
 ## 2. `EffectDrawer`：7 个相位各发**恰好**一条图元（圆 / 多边形 / 线段），
-##    多边形在"顶点未复原"时**不画**而是记 `polygon_skipped`；
+##    同时用完整的爆炸组检查 64 个三角形和 16 个小圆。
 ## 3. `GraphwarLongPressAnimation`：位置与尺寸读自父 Control，宽度和全局横坐标决定绘制方向，
 ##    每次 `_draw` 发**两条** `draw_arc`，越过 2π 后自己写哨兵；
 ## 4. `GraphwarPlane`：建 **3 个**子节点、画 1 个棋盘框、脏矩形进出、`resized` 真的连上；
@@ -35,10 +35,10 @@ const FX_SIZE := Vector2(500.0, 300.0)
 
 ## 7 个相位的期望图元（见 `effect_drawer::Phase`）。
 ## `"circle"` = 发一条 `draw_circle`；`"line"` = 发一条 `draw_line`；
-## `"polygon_skip"` = 顶点未复原 ⇒ 记一次 skipped、不调 `draw_polygon`。
+## 三角形有三个顶点和三个对应的颜色。
 const PHASE_KINDS := [
 	"circle",       # 0 CircleSmall  r=0.05
-	"polygon_skip", # 1 Polygon      顶点公式未复原
+	"polygon",      # 1 Polygon
 	"circle",       # 2 CircleLargeA r=0.06
 	"circle",       # 3 CircleLargeB r=0.06
 	"line",         # 4 LineA
@@ -107,10 +107,10 @@ func _check_effect_drawer() -> void:
 	var drawer: Object = _check_class(FX, [
 		"spawn_effect", "clear_effects", "effect_count", "now_tick", "set_now_tick",
 		"step", "retain_alive", "effect_phase", "effect_alpha",
-		"set_polygon_placeholder", "polygon_placeholder_count",
+		"spawn_group", "group_particle_count",
 		"draw_call_count", "process_call_count", "ready_call_count",
 		"drawn_transform_total", "drawn_circle_total", "drawn_polygon_total",
-		"drawn_line_total", "polygon_skipped_total",
+		"drawn_line_total", "group_kind",
 	])
 	if drawer == null:
 		return
@@ -169,7 +169,7 @@ func _check_effect_drawer() -> void:
 	# ---- 7 个相位，各自一个**独立实例**（这样计数可以直接比）----
 	var n_circle := 0
 	var n_line := 0
-	var n_skip := 0
+	var n_polygon := 0
 	for phase in range(PHASE_KINDS.size()):
 		var node := await _fx_make(phase)
 		var kind: String = PHASE_KINDS[phase]
@@ -181,46 +181,44 @@ func _check_effect_drawer() -> void:
 		var circles: int = int(node.call("drawn_circle_total"))
 		var lines: int = int(node.call("drawn_line_total"))
 		var polys: int = int(node.call("drawn_polygon_total"))
-		var skips: int = int(node.call("polygon_skipped_total"))
 		if kind == "circle":
 			n_circle += 1
 			ok(circles == draws, "相位 %d：每次 _draw 发 1 个 draw_circle（%d/%d）" % [phase, circles, draws])
-			ok(lines == 0 and polys == 0 and skips == 0, "相位 %d：不画线 / 多边形" % phase)
+			ok(lines == 0 and polys == 0, "相位 %d：不画线 / 多边形" % phase)
 		elif kind == "line":
 			n_line += 1
 			ok(lines == draws, "相位 %d：每次 _draw 发 1 条 draw_line（%d/%d）" % [phase, lines, draws])
-			ok(circles == 0 and polys == 0 and skips == 0, "相位 %d：不画圆 / 多边形" % phase)
+			ok(circles == 0 and polys == 0, "相位 %d：不画圆 / 多边形" % phase)
 		else:
-			n_skip += 1
-			ok(skips == draws, "相位 %d：顶点未复原 ⇒ 每次 _draw 记一次 skipped（%d/%d）"
-				% [phase, skips, draws])
-			ok(polys == 0, "相位 %d：没有顶点就**不调** draw_polygon（否则引擎会报错）" % phase)
+			n_polygon += 1
+			ok(polys == draws, "相位 1 每帧提交一个三角形")
+			ok(circles == 0 and lines == 0, "相位 1 不提交圆或线")
 		ok(int(node.call("process_call_count")) >= 1,
 			"相位 %d：_process 被引擎调到（≥1）" % phase)
 		node.queue_free()
 	await process_frame
-	ok(n_circle == 4 and n_line == 2 and n_skip == 1,
+	ok(n_circle == 4 and n_line == 2 and n_polygon == 1,
 		"7 个相位分档：圆 4 个（0/2/3/6）、线 2 个（4/5）、多边形 1 个（1）—— 实际 %d/%d/%d"
-			% [n_circle, n_line, n_skip])
+			% [n_circle, n_line, n_polygon])
 
-	# ---- 多边形占位顶点：给了才画 ----
-	var poly_node := await _fx_make(1)
-	ok(int(poly_node.call("polygon_placeholder_count")) == 0, "默认没有占位顶点")
-	poly_node.call("set_polygon_placeholder", PackedVector2Array([
-		Vector2(-1.0, -1.0), Vector2(1.0, -1.0), Vector2(0.0, 1.0),
-	]))
-	ok(int(poly_node.call("polygon_placeholder_count")) == 3, "给了 3 个占位顶点")
+	# 单独的组走真实构造器。先离开中心，再锁住过程回调以固定观察窗口。
+	var burst: Control = EffectDrawer.new()
+	burst.size = FX_SIZE
+	var group: int = burst.call("spawn_group", 2.0, -3.0, 0)
+	ok(int(burst.call("group_kind", group)) == 0, "爆炸事件构造爆炸组")
+	ok(int(burst.call("group_particle_count", group)) == 80, "爆炸组含 80 个粒子")
+	burst.call("step", 1.0 / 60.0)
+	root.add_child(burst)
+	burst.set_process(false)
+	burst.queue_redraw()
 	await process_frame
 	await process_frame
-	var pd: int = int(poly_node.call("draw_call_count"))
-	ok(int(poly_node.call("drawn_polygon_total")) >= 1,
-		"给了 3 个顶点之后真的调了 draw_polygon（%d 次，_draw 共 %d 次）"
-			% [int(poly_node.call("drawn_polygon_total")), pd])
-	ok(int(poly_node.call("drawn_polygon_total")) + int(poly_node.call("polygon_skipped_total")) == pd,
-		"每次 _draw 要么画多边形、要么记 skipped，二者之和 == _draw 次数")
-	poly_node.call("set_polygon_placeholder", PackedVector2Array([Vector2.ZERO]))
-	ok(int(poly_node.call("polygon_placeholder_count")) == 0, "少于 3 个点等价于清空")
-	poly_node.queue_free()
+	var frames: int = burst.call("draw_call_count")
+	ok(frames > 0, "爆炸组收到绘制回调")
+	ok(int(burst.call("drawn_polygon_total")) == 64 * frames, "爆炸组每帧提交 64 个三角形")
+	ok(int(burst.call("drawn_circle_total")) == 16 * frames, "爆炸组每帧提交 16 个小圆")
+	ok(int(burst.call("drawn_line_total")) == 0, "爆炸组没有线段")
+	burst.queue_free()
 	await process_frame
 
 	drawer.call("clear_effects")

@@ -375,6 +375,12 @@
 
 〔逐位〕已知粒子字段的受控数据见 [06-verification.md](06-verification.md) §34。〔观测〕实机 `tools/replay_roundtrip.gd` 验证停在第 1 刻时无组，单步至第 3 刻后下一帧才创建 7301，连画两帧仍保持同一粒子状态。第 11 刻转相，第 12 刻创建 7302。切换回放和断开连接均经过原场景。〔未知〕原版现场随机流、组间遍历顺序和最终像素不在这项检查内。
 
+### 18.2 每帧重新读取视角和时钟
+
+〔观测〕Linux `0x4e1520` 在没有客户端时返回。有客户端时先取队伍视角，再发一次变换，然后查该客户端的时钟。即便组表为空也会发变换。复原端绘制路径直接读后端当前客户端。根节点不再单独给特效层设置镜像。缓存时钟的用途限于步进和诊断。
+
+〔逐位〕四种圆、两种线和三角形的参数见 [七个分支的原版记录](06-verification.md#35-七种粒子相位的绘制参数)。诊断单粒子缺少组中心时取原点。`client/tools/draw_classes_check.gd` 用真实爆炸组检查每次绘制调用 64 个三角形和 16 个圆，另逐一检查七相位。
+
 ## 19. `graphwar_button.rs` / `graphwar_long_press_animation.rs` 规格
 
 - 〔观测〕Linux `GraphwarButton` 的六个入口为 `init 0x4e3e00`、`ready 0x4e3f20`、`process 0x4e42a0`、`button_down 0x4ef390`、`pressed 0x4ef560`、`button_up 0x4ef6a0`。`ready` 依次连接 `pressed`、`button_up`、`button_down`。`0x4e40da` 经 `0x9bc158 → 0x8ae770` 取父节点。`0x4e411d` 在父节点的子树中递归查找名为 `AnimationRect` 的 `ColorRect`（`0x3aed10 → 0x448780`）。同名但类型不符时继续搜索，结果写入 `+0`。
