@@ -4,13 +4,15 @@
 
 ## 1. 范围与诚实边界
 
-1. **客户端控制器已全面切回原版 Rust，复原进度仍严格按原版函数分母判定**：经过 Wave 2–4（含最终 Slice 3B），`client/scenes/main.tscn` 已与 `recovered-src/main.tscn` 逐字节一致，`client/src/` 中 **0 份仿制 GDScript 控制器或外壳脚本**（仅保留 44 份原版视图 `views/*.gd`），全部 15 屏与四模式 60 Hz 运行时均由原版同名 Rust 控制器驱动（[CONFLICTS.md](CONFLICTS.md) C-15 已关闭）。但客户端整端切完不等于 13,503 个原版函数全部复原，剩余函数边界与管理器窄缺口仍以 `fixtures/function_coverage.tsv` 与 [161-manager-gaps.md](161-manager-gaps.md) 为准。
-2. **测试通过数不代表复原进度**：`cargo test` 与 `client/run.sh selftest` 仅作回归保护（`selftest` 有效判据为 `missing=0` 且 `silent=0`）。复原完成度只按原版二进制的函数/模块分母以及外部物证判定。
+1. **客户端控制器已全面切回原版 Rust，仍需按原版起点与模块逐项核验**：经过 Wave 2–4（含最终 Slice 3B），`client/scenes/main.tscn` 已与 `recovered-src/main.tscn` 逐字节一致，`client/src/` 中 **0 份仿制 GDScript 控制器或外壳脚本**（仅保留 44 份原版视图 `views/*.gd`），全部 15 屏与四模式 60 Hz 运行时均由原版同名 Rust 控制器驱动（[CONFLICTS.md](CONFLICTS.md) C-15 已关闭）。但客户端整端切完不等于 13,503 个原版函数全部复原，剩余函数边界与管理器窄缺口仍以 `fixtures/function_coverage.tsv` 与 [161-manager-gaps.md](161-manager-gaps.md) 为准。
+2. **指认与验证分开记**。`cargo test` 与 `client/run.sh selftest` 用于回归保护。表内起点能否找到实现、类型是否对应、源码边界能否独立确认、行为是否与原版一致，需要分别举证。
 3. **本页不写死易变计数**：测试条数随提交变化，不作为固定指标录入文档。
 
 ## 2. 复原进度
 
 ### 2.1 函数级进度
+
+这里按原版入口统计**指认覆盖范围**。F1 要求名称或地址指认到实现，且证据档位满足台账判据。一个入口通过指认后，仍可能需要拆分函数、纠正调用关系或补做行为对拍。
 
 复算命令：
 
@@ -23,12 +25,27 @@ python3 tools/function_coverage.py --stats
 | **A**（全量 `Location` 分母 527） | `426 / 527 = 80.8%` | 保守口径，分母包含标准库单态化与宏生成胶水（`na`） |
 | **B**（剔除 `na`，分母 426） | `426 / 426 = 100.0%` | 仅看剔除 `na:*` 后的地址指认。多对一、行为差异和无 Location 的函数仍需核对 |
 | **B′**（仅剔强 `na`，分母 433） | `426 / 433 = 98.4%` | 区间下界，将 7 条 `na:other` 保留在分母中 |
-| **D_A**（分母 527 + 132 = 659） | `426 / 659 = 64.6%` | 计入通过符号表发现的分母外 132 个源码函数（194 条机器码，玩家档案 `new`/`load` 已补齐，`real-missing` 为 `0/132`；其余裸名命中不等于完整复原） |
-| **D_B / D_B′** | `426 / 558 = 76.3%` / `426 / 565 = 75.4%` | 含分母外函数的去 `na` 口径 |
-| **`M1_strict` / `M1_1to1`** | `424 / 527 = 80.5%` / `316 / 527 = 60.0%` | F1 中类型检查为 ok 或 ok-free / 按我方落点去重的 1:1 上限（30 个目标由多个原版地址共用） |
+| **D_A**（分母 527 + 132 = 659） | `426 / 659 = 64.6%` | T105 的扩展口径。分子只含 Linux 归属表内的 F1，分母加上 Android 的 X 个源码组。跨平台没有逐项去重。 |
+| **D_B / D_B′** | `426 / 558 = 76.3%` / `426 / 565 = 75.4%` | 在 B 或 B′ 的分母中同样加入 X，分子仍只取 F1。 |
+| **`M1_strict` / `M1_1to1`** | `424 / 527 = 80.5%` / `316 / 527 = 60.0%` | 前者为 423 条同类型及 1 条自由函数。后者把全部 F1 按文件和行号去重，忽略括号中的注释位置。 |
+
+**如何读上限**　固定 527 行归属表、101 条排除项和 X = 132 时，F1 最多有 426 条。B 和 D_A 已分别达到这套规则的上限 100.0% 和 64.6%。新增表外入口、拆开共享实现或纠正游戏行为都可能不改变这两个数。两者都不能换算为项目完成率或剩余工时。
+
+**如何读落点**　316 个不同落点中，286 个各对应一条 F1，另有 30 个由 140 条 F1 共用。泛型实例可合理共用实现，闭包与父函数也可能暂时落在同一位置。逐项查类型、调用者和数据流才能判断是否需要拆分。行为证据只覆盖实际对拍的输入、输出和时序。
+
+#### 三张表中的 `real-missing`
+
+| 台账和单位 | 当前读数 | 这个标签能说明什么 |
+|---|---|---|
+| Linux `fixtures/function_coverage.tsv` 的 `na` 列，527 个归属起点 | `419` 条 `real-missing`，7 条 `unknown`，101 条 `na:*` | 在排除审查中没有归入免手写类别。是否已指认另看 F1–F4 分档，当前 419 条均为 F1。 |
+| Android `fixtures/denom_outside.tsv`，194 个无项目行号的机器码入口归并为 132 个源码组 | `0/132` 组未命中同名实现，131 组本模块同名，1 组跨模块同名 | 〔观测〕按模块、类型、方法归组。检索实现时优先本模块同名，类型未必相同。跨模块的 `new` 实际命中了 `Vec2::new`，见 [C-22](CONFLICTS.md)。〔推断〕Linux 对应实现也没有项目行号。 |
+| Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | `425` 条候选，区域推断 193、邻居传播 193、字符串线索 39 | 〔推断〕可能属于游戏逻辑的起点。尚需排除泛型副本、内部切段等，不能据此认定缺少 425 个源码函数。 |
+
+Linux 全局表的 `implemented = 474` 由 426 条 F1、46 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[大厅入口核算](06-verification.md#55-大厅控制器与房间来源)。可用 `python3 tools/check_status.py` 从台账复核。
+
+#### 指认与调用证据
 
 - **分母 527**。`F1 = 426`，`F2 = 0`，`F3 = 101`，`F4 = 0`。全量台账排除 101 条，含 74 条 gdext 胶水、18 条标准库实例、2 条 Ghidra 拆分、7 条 `na:other`。F3 的匹配子类分为缺边界 7、未匹配 35、na 子类 59，查全量 `na` 列后 101 条均在排除范围。`0x3caa20` 经确认属于 `Vec::retain`，登记后按 N1 排除，见 [验证 §37](06-verification.md#37-更新函数与提前提交)。子类不适合直接当作待手写清单。
-- **全局起点**。`fixtures/global_triage.tsv` 中的 474 个 `implemented` 包含 426 条 F1、46 个没有项目行号的入口、2 个行号落在切段里的入口。后两项不并入 527 分子，也不与 Android 的 132 个源码组相加。见[大厅入口核算](06-verification.md#55-大厅控制器与房间来源)。
 
 - **F1 地址审计**。`python3 tools/impl_audit.py --check` 复算 `S-A = 70`（F1 且 `pin=addr`），`keep 70`，其余判词均为零。此项检查落点，不代替行为对拍。
 - **准备页**。原版 `0x4cf670` 安装的 `0x4d1f10`、`0x4d2600`、`0x4d2f70` 各自落到 `GraphwarSetupControl` 上的独立方法。聊天和状态由后端事件直接驱动，见 [验证 §36](06-verification.md)。
@@ -68,7 +85,7 @@ python3 tools/coverage_matrix.py --check
 | 维度 | 现状 | 分母 | 剩余差距 |
 |---|---|---|---|
 | 函数身份归属 | 527 个有项目行号归属，另有 48 个独立实现入口 | 13,263 个 `.text` 起点 | 归属含 101 条排除项。独立实现、内部分段与未定身份分列，见 §2.1 |
-| 符号命名 | 348 / 527 有原版真名（三份符号表并集） | 527 个可归属函数 | 179 条无真名（138 族级候选 + 41 未知，见 `fixtures/name_to_addr.tsv`） |
+| 符号命名 | 当前取名来源为 v2 锚定 312 条、Android 补名 52 条 | `fixtures/function_coverage.tsv` 的 527 个起点 | 其余来源含预测及未命名。T87 的 179 条是当时的输入集，含 52 条位置键补名、21 条非游戏符号和 106 条未定，见 `fixtures/naming_android.tsv`。 |
 | 离线回放行为对拍 | `fire` / `batch` / `batch_conv` 内容命中均为 `647 / 1080` | 401 份冻结回放的 1080 结算批 | 失败 433 批中：A 档（回放自相矛盾）211 批、B 档（机制已定位）210 批、C 档（三条开放线）12 批；离线硬上界 869 / 1080（80.5%） |
 | 客户端源码化 | 20 份屏幕与条目场景、入口 `main.tscn` 和 `name_label.tscn`，另有 44 份视图 `.gd`。入口和名字标签与回收文本逐字节一致。15/15 屏、5 绘制器、输入框和四模式 60 Hz 运行时使用 Rust | 原版 Rust 控制器 | `client/src/` 已无仿制 GDScript 控制器（C-15 关闭）。实体绘制的实机路径与结构差异见 [§87](16-client.md) |
 
@@ -82,6 +99,8 @@ cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fir
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json b.jsonl
 cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch --json c.jsonl
 python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline
+python3 tools/bit_exact_attrib.py --json b.jsonl --axis batch --check-baseline
+python3 tools/bit_exact_attrib.py --json c.jsonl --axis batch_conv --check-baseline
 ```
 
 | 指标 | `fire` | `batch` | `batch_conv`（收敛层） |
@@ -111,7 +130,7 @@ python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline
 | 关卡生成与 21 关战役 | 逐位 | 13/13 障碍坐标逐位预测；21/21 关参数与描述完整 | [10-campaign.md](10-campaign.md)、[11-levelgen.md](11-levelgen.md) |
 | AI 搜索 | 逐位 / 观测 | 71 组参数、67 组随机化及 30 组 Linux 完整线程输入，覆盖普通和微分方程两种模式 | [13-ai.md](13-ai.md) |
 | GDExtension 15 类注册 | 观测 | Godot 4.7.2 真引擎注册通过，原版 12 类全部节点化 | [18-build.md](18-build.md) |
-| 客户端 15 界面 | 逐位 / 观测（纯原版 `main.tscn` + 全活体 Rust 控制器，0 仿制 GDScript） | 9/9 静态与核心屏 Xvfb `0 px` 逐位一致，回放 `0.0384%`，活体 60 Hz 实局 `0.0723%` | [16-client.md](16-client.md) |
+| 客户端 15 界面 | 入口场景逐字节核对，画面为观测 | Wave 4 Slice 3B 的 Linux OpenGL 样本中，9 屏差异为 0 px。回放播放、回放结束和实局飞行的差异分别为 0.0384%、0.0506% 和 0.0723%。桌面抗锯齿另测。 | [客户端 §58、§89](16-client.md) |
 
 ## 5. 明确未知与不可复现项
 
@@ -120,13 +139,14 @@ python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline
 | 回合出场顺序 / 开局广播批内序 | **A 类非确定性**（缺熵）：源于 `HashMap` 随机种子。钉住 `getrandom` 16 字节与 ChaCha 种子后可跨进程一致（345/370 帧逐字节相同）。 | [12-rng.md](12-rng.md) |
 | 25 s 墙钟截断 / 多客户端竞态 | **B 类非确定性**：本质受宿主机负载与网络到达时序影响，无法按输入完全复现。 | [06-verification.md](06-verification.md) |
 | 1 ulp 残差来源 | 已暂停追查：四条路线（含 LAN+AI 实测）均未复现，现有打印级观测无判别力。 | [06-verification.md](06-verification.md) |
-| 12,736 个无 `Location` 函数名 | 静态无符号，结构指纹仅能给出同源候选（留出半预注册 76.4%）；需借助运行时观测按需确认。 | [02-module-map.md](02-module-map.md) |
+| 527 之外的 12,736 个起点 | 包含独立入口、重复分段和其他库代码。项目行号可能只出现在另一个分段，身份与边界须结合调用和符号逐一确认。 | [02-module-map.md](02-module-map.md) |
 | 官方远程服务端（撮合 / Broker）逻辑 | 不在客户端二进制内（注：玩家「段位」并非远程服务端算法，已逐位证实由本地 `GraphwarLocalPlayerManager::handle_player_info` `0x51a408..0x51a451` 调 `0x418170` 读 `user://campaign.save` 发出 `RankRequest`(66) = `Some(level.unwrap_or(0))`，服务端 `0x3dee00` 仅校验归属后广播 `RankInfo`(67)，`GraphwarSetupControl::update_rank` `0x4c2140` 渲染 `res://ranks/rank_<n>.svg`）。 | [09-network.md](09-network.md)、[10-campaign.md](10-campaign.md) |
 | 美术 `.svg` / `.ttf` 原始工程文件 | `.pck` 内仅含导出产物（167 `.ctex`、7 `.fontdata` 等；Windows 侧可从 `FontFile.data` 提取两份 TTF 字节）。 | [17-resources.md](17-resources.md)、[19-android.md](19-android.md) |
 | 跨平台真机完整运行验证 | 数值核心已跨架构验证（175 组中 168 组逐位相等，7 组仅差 NaN 符号位）；Windows/Android 真机完整流程尚未全部验收。 | [19-android.md](19-android.md) |
 
 ## 6. 交付侧剩余工作
 
-- **当前主线：客户端控制器源码复原与替换**。Wave 1–2 已完成：玩家外观档案 10 方法、战役控制器 5 方法、服务端下行分发 `handle_server_remote_event`（`0x3e2830` 74/74）、基础控制面（`GraphwarRootNode` 39+2 命令总线等）、对局/音频核心、大厅/回放/房间设置控制器核，以及接入 19 个真实管理器的活体 `ModuleContainerRemoteHost`（`0x4780c0` `GraphwarGameStateManager::set_state` 升至 F1）。**PlayerScreen 是首个整屏切换完成的屏**：仿制 `player_screen.gd` + `player_showcase.gd` 共 400 行已删除，由 `LivePlayerScreenControl` + 活体 `PlayerShowcase` + 共享 `GraphwarPlayerConfig` 接管，Xvfb 对原版三种状态 `tol>32: 0 px`（C-19 已关闭）。**Wave 3 Batch 3A 已切换退役**：10 个仿制 GDScript 文件共 **599 行**（`MainMenu`/`Campaign`/`JoinLevelPopUp`/6 个小弹窗及 `app/campaign.gd`）已删除，由活体 Rust `GraphwarCampaignControl`、`ButtonManager`（`0x3aae60`/`0x3b70b0` 升至 F1）与 `GraphwarRootNode` 39+2 命令总线接管，Xvfb 1920×1160 关键屏与弹窗面板 `tol>32: 0 px` 且 `user://campaign.save` 逐字节一致。**Wave 3 Batch 3B 已切换退役**：删除 `endgame_pop_up.gd`（237 行）、`gw_audio.gd`（385 行）共 **622 行**（连同 `app.gd`/`play_screen.gd` 胶水净减 **784 行** GDScript）及 `_scaffold/{endgame_class,audio_control_class}.rs` **479 行** Rust，由挂载在 `GraphwarRootNode` 上的活体 `GodotPlayScreenHost` + `GodotEndGamePopUpHost` + `GodotAudioControl` 接管，Xvfb `EndGamePopUp` 950×690 面板 `0 px (max|Δ|=0)`、`replay_play`/`replay_end` 保持 `856 px (0.0384%)` 基线。**Wave 3 Batch 3C 已切换退役**：删除 13 个文件共 **1,852 行**（`lan_lobby.gd`/`replay_lobby.gd`/`game_setup.gd`/`chat_pop_up.gd`/`net/{discovery,broker}.gd` 6 份仿制脚本共 1,360 行 + `app/replay_index.gd` 50 行 + `src/_scaffold/lan_v6_class.rs` 437 行），迁入 `recovered-src/{game_room_entry,team1_entry,team2_entry}.tscn` 与 `SoldierIconMarginContainer.gd`，由挂载在 `GraphwarRootNode` 上的活体 `LiveLobbyControl` + `GraphwarLanVBox` + `LiveReplayScreenControl` + `LiveSetupControl`（含 `RankRequest(66)->RankInfo(67)`、`user://local_ip.config` 金丝雀、3 态聊天图标与逆序 `ChatBox`）与 `GraphwarBackend` 活体 LAN UDP / Broker TCP 接管，Xvfb 1920×1160 实测 `lan_lobby_local` / `menu` / `replay_lobby` 均为 **`0 px (0.000%)`**、`game_setup`/`add_bot` 剔除 5 位随机端口数字后 **`0 px (0.000%)`**（原始 `718 px / 0.032%`）、`chat_popup` 浮层与顶栏图标 `0 px`（总 `1,675 px / 0.075%`，`L2=0`）。至此 **Wave 3 全部三批（3A/3B/3C）收官**，全部 14 个非对局屏与弹窗均已由活体 Rust 控制器接管。**Wave 4 Slice 2 已切换退役**：在 `play_screen.tscn` 与 `GraphwarRootNode` 上挂接活体 `GraphwarPlane`（5 绘制器 `AxisDrawer`/`ObstacleDrawer`/`FunctionDrawer`/`EntityDrawer`/`EffectDrawer` + `GwTargetSet`）与 `GraphwarFunctionInput`，删除 5 个文件共 **644 行**（`play/{function_input.gd 264, keyboard_input.gd 80}`、`game/{effect_layer.gd 151, target_set.gd 149}` 与 `.uid`），并将 `play_screen.gd` 精简 −365 行至 3,407 行（共净减 **1,009 行** GDScript，零命令式画布绘制残留）；Xvfb 1920×1160 实测 `replay_play`/`replay_end` 保持 `856 px (0.0384%)` 掩膜（`1,126 px` 原始）、`match_ready` `1,822 px (0.0818%)` 掩膜、`match_play` `2,050 px (0.0920%)`（`L2=0`）。**Wave 4 Slice 3A 已切换退役**：解除 [16-client.md](16-client.md) §58 门禁，在 `GraphwarRootNode` 上正式启用 60 Hz `GraphwarBackend::process`（`LiveGameClient` + 内嵌双栈 `[::]:0` `GraphwarGameServer` + 活体 TCP `GraphwarClientConnectionHandler` + `GraphwarReplayPlayer`），全四模式（战役 / 双栈主机 / 远端加入 / 回放）端到端接入活体 Rust 控制器与绘制器（含 `FunctionDrawer` 彗星头升至 `z+1`、未钳位 C-03 Bot 参数与 25.0 s 墙钟、`GraphwarFunctionInput` 精确 `process` 同步）；退役删除 **8 份仿制 GDScript + 2 `.uid`（−5,359 行：`play_screen.gd` 3,407、`screen.gd` 150、`replay_file.gd` 197、`net/{session,link,net,frame,wire_samples}.gd` 1,603）** 与 **4 份无用 `_scaffold/*_class.rs`（−1,421 行）**，`app.gd` 压薄至 361 行（非视图 GDScript 净减 5,823 行至 2,698 行），`client/src/{screens,play,game,net}/` **全面清零（0 份 `.gd`）**；`GraphwarGameClient::process` 与 `GraphwarTurnManager::get_end_of_turn_tick` 升至 F1（`F1 = 366/527`）；Xvfb 1920×1160 实测 `endgame_popup` / `menu` / `replay_lobby` / `lan_lobby_local` 均 **`0 px (0.000%)`**、`match_play` `1,643 px (0.0738%)`、`replay_play` `856 px (0.0384%)`（`L2=0`）。**Wave 4 Slice 3B（最终外壳切换，关闭 C-15）已完成**：`client/scenes/main.tscn` 已替换为与 `recovered-src/main.tscn` **逐字节一致**的原版入口场景（配套 15 份 `*.tscn.remap` 与 6 份平台 holder 链接），从 `client/project.godot` 移除 `[autoload] App`，删除最后 **14 份仿制 GDScript（2,698 行）+ 12 `.uid`**（`main.gd`、`app/*`、`core/*`、`ui/*`），`client/src/` 现仅余 44 份原版视图 `views/*.gd`（**0 份仿制 GDScript**）；Xvfb 1920×1160 实测 **9/9 静态与核心屏 `0 px (0.0000%)`**（`menu`/`campaign`/`level_popup`/`player_skins`/`player_faces`/`player_hats`/`lan_lobby_local`/`replay_lobby`/`endgame_popup`）、`replay_play` `856 px (0.0384%)`、`match_play` `1,611 px (0.0723%)`、`game_setup`/`add_bot` 仅随机端口数字差异（全部 `L2=0`）。至此 **Wave 1–4 客户端控制器全端切回原版 Rust 全面收官**，并三平台逐位关闭 **C-01 / C-02 / C-03 / C-04 / C-05 / C-07 / C-11 / C-15**。下一阶段聚焦 P2 的 F2 逐项复核和仍由脚手架承接的管理器逻辑，以及 P4 179 条无真名函数与攻略手册剩余 `[推断]`/`[未知]` 条目（详见 [HANDOVER.md](HANDOVER.md)）。
+- **已完成的切换**。Wave 1–4 的控制器切换及 C-15 已收官，分阶段记录见[客户端台账](16-client.md)。实际界面还需按具体场景检验。曲线边缘的采样结果见[验证 §45](06-verification.md#45-函数曲线的实际渲染结果)，准备页分帧和大厅来源见[验证 §52–55](06-verification.md#52-准备页消息分帧)。
+- **源码边界与行为**。按[交接 P2–P4](HANDOVER.md)复核共享落点、调用链和类型不一致项，继续核查表外入口与跨平台证据。F2 已为零。玩家反馈作为定位线索，结论按相应场景的物证更新。
 - **管理器槽位接线**。实际客户端按原版次序安装 22 个管理器、69/69 条订阅。`_scaffold/root_wiring.rs` 的 22 槽演示验收另计，回合、历史两槽使用独立探针。第 4、5、7 槽分别恢复玩家、士兵与房间状态，见 [管理器台账](161-manager-gaps.md) 和 [房间轨迹](06-verification.md#23-房间状态出手与结算)。
-- **无内置媒体资产**：构建可玩客户端仍需使用者本地提供正版 `Graphwar.pck` 提取资源。
+- **构建与实机验证**。资源由玩家在本地提供。Windows x64 用 `build.cmd` 选择 2.0.60 的 `Graphwar.exe`、原版 ZIP 或独立 `Graphwar.pck`，以后用 `play.cmd` 启动。Linux x86_64 可用 `./build.sh "/path/to/Graphwar.pck"`。见[试玩说明](../client/README.md)和[构建记录](18-build.md)。Wine 下的验证不能关闭原生 Windows 的 C-12。

@@ -11,7 +11,7 @@
 
 在阅读进度数字之前，有两条核心前提需要明确：
 
-1. **客户端控制器层已完成原版化切换，但源码级复原仍按原版函数分母判定**：原版 `.pck` 中的 105 个 `.gdc` 仅包含小控件和移动端 AdMob 插件，所有主要界面控制器（如 `graphwar_root_node`、`play_screen_control`、`entity_drawer`、`player_screen_control`）都位于 Rust `.so` 中。经过 Wave 2–4 切换，**`client/scenes/main.tscn` 已与 `recovered-src/main.tscn` 逐字节一致，`client/src/` 仅保留 44 份原版视图脚本 `views/*.gd`（0 份仿制 GDScript 控制器或外壳脚本），全部 15 屏与四模式 60 Hz 运行时均由原版同名 Rust 控制器驱动**（[docs/CONFLICTS.md](docs/CONFLICTS.md) C-15 已关闭）。切勿将整端切换等同于 13,503 个原版函数全部复原完成，剩余函数边界与管理器细节缺口仍以 `fixtures/function_coverage.tsv` 与 [docs/161-manager-gaps.md](docs/161-manager-gaps.md) 为准。
+1. **客户端控制器层已完成原版化切换，但源码级复原仍按原版函数分母判定**：原版 `.pck` 中的 105 个 `.gdc` 仅包含小控件和移动端 AdMob 插件，所有主要界面控制器（如 `graphwar_root_node`、`play_screen_control`、`entity_drawer`、`player_screen_control`）都位于 Rust `.so` 中。经过 Wave 2–4 切换，**`client/scenes/main.tscn` 已与 `recovered-src/main.tscn` 逐字节一致，`client/src/` 下的 GDScript 仅有 44 份原版视图脚本 `views/*.gd`（0 份仿制 GDScript 控制器或外壳脚本），全部 15 屏与四模式 60 Hz 运行时均由原版同名 Rust 控制器驱动**（[docs/CONFLICTS.md](docs/CONFLICTS.md) C-15 已关闭）。切勿将整端切换等同于 13,503 个原版函数全部复原完成，剩余函数边界与管理器细节缺口仍以 `fixtures/function_coverage.tsv` 与 [docs/161-manager-gaps.md](docs/161-manager-gaps.md) 为准。
 2. **测试条数不等于复原进度**：`cargo test` 与客户端 `selftest` 属于回归保护，只能保证改动不破坏既有实现。复原进度以原版二进制函数分母和外部物证（反汇编地址、真实抓包、真机渲染帧、原生机器码对拍）为准。
 
 > 关于文档整理与跨平台证据中尚未裁定的分歧，集中登记在 [docs/CONFLICTS.md](docs/CONFLICTS.md)。
@@ -25,21 +25,25 @@ export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
 
 python3 tools/function_coverage.py --stats
+python3 tools/check_status.py
 COVERAGE_MATRIX_UPSTREAM=$PWD/.reference/upstream \
 COVERAGE_MATRIX_PYTHON=$PWD/.reference/venv/bin/python \
 python3 tools/coverage_matrix.py --check
 ```
 
+**如何读进度**　A、B、B′、D_A 的分子都只算 Linux 归属表中的 F1。固定 527 行、101 条排除项与 Android 的 132 个源码组，B 和 D_A 已分别达到当前上限 100.0% 和 64.6%。新增表外入口不会改变它们。源码边界、实际行为和剩余工作量须另行评估。详见[统计口径](docs/00-status.md#21-函数级进度)。
+
 | 维度 | 当前状态 | 说明 |
 |---|---|---|
-| **函数级指认率** | A `426/527 (80.8%)`，B（剔除 `na`）`426/426 (100.0%)`，B′（只剔强 `na`）`426/433 (98.4%)`，D_A（含分母外 132 组）`426/659 (64.6%)` | 同 impl 类型 `M1_strict = 424/527 (80.5%)`，按我方落点去重的 1:1 上限 `316/527 (60.0%)`。B 只统计排除表之外可指认的入口，仍需核对源码边界和实际行为。39 个原版 `WeakCaller` 实例共用两个泛型方法。复算用 `python3 tools/function_coverage.py --stats`。 |
+| **函数级指认率** | A `426/527 (80.8%)`，B（剔除 `na`）`426/426 (100.0%)`，B′（只剔强 `na`）`426/433 (98.4%)`，D_A（只扩充分母）`426/659 (64.6%)` | 类型检查通过 `M1_strict = 424/527 (80.5%)`，全部 F1 按文件与行号去重为 `316/527 (60.0%)`。泛型实例可能共用一个落点，独立源码边界需另证。 |
 | **函数缺口分档** | `F1 = 426` / `F2 = 0` / `F3 = 101` / `F4 = 0`，`na = 101` | 按全量台账，F3 的 101 条均已排除。按名入口 11 个均有类型与原版调用证据，旧台账排除其中 7 个，见 [C-20](docs/CONFLICTS.md)。[验证方法](docs/06-verification.md) 记录证据范围。 |
 | **模块级覆盖** | 模块粒度 `82/82`（66 `scope=graphwar` + 16 `other`） | `graphwar_id_maker`（逐位）与 `time_probe`（观测）在原版 `.symtab` 中 `FUNC = 0`，对 527 函数分母贡献为 0 行；527 个可归属函数占 Ghidra 全部 13,263 个 `.text` 函数的 4.0%。 |
-| **管理器接线与分母外缺口** | 客户端 22 槽、69/69 条订阅。演示装配 22 槽可交互，其中 20 槽直接使用复原类型，回合与历史使用独立探针。分母外 132 个源码函数中，真实缺失为 `0`。 | 详见 [管理器接线台账](docs/161-manager-gaps.md)与[状态总览](docs/00-status.md)。 |
-| **符号命名** | `348 / 527` 已有原版真名（三份符号表并集） | 其余 179 条中 138 条有族级候选、41 条暂无证据锚定（台账见 `fixtures/name_to_addr.tsv`）。 |
+| **管理器接线** | 客户端 22 槽、69/69 条订阅。演示装配单列，其中 20 槽直接使用复原类型，回合与历史使用独立探针。 | 见[管理器接线台账](docs/161-manager-gaps.md)。 |
+| **表外入口与候选** | Linux 全局表记录 474 个实现入口（426 + 46 + 2），另有 425 条待查线索。Android 有 132 个无项目行号的源码组，其中 1 个仅跨模块同名。 | 两平台统计单位不同，不能相加。`real-missing` 的判据见[状态总览](docs/00-status.md#三张表中的-real-missing)，跨模块误配见 [C-22](docs/CONFLICTS.md)。 |
+| **符号命名** | 在 527 个起点中，312 条采用 v2 锚定，52 条采用 Android 位置键补名。 | 按 `fixtures/function_coverage.tsv` 的名称来源统计。符号来源与实现指认独立，见[模块地图](docs/02-module-map.md)。 |
 | **网络协议** | `74 / 74` 事件字段、74 条判别值、7 个线上枚举全集已闭合 | 详见 [docs/07-protocol.md](docs/07-protocol.md)。 |
 | **回放三轴对拍** | 内容命中：`fire` 647 / `batch` 647 / `batch_conv` 647（共 1080 批）；种类序列 1075×3；死亡集合 366/385（收敛层 347/385）；挖洞点 207/294 | 基于 401 份冻结回放语料（`fixtures/guardrails.json`）。离线口径硬上界为 869/1080（80.5%），其余 211 批为回放文件自身有损/字段互斥（见 `docs/CONFLICTS.md` C-13）。 |
-| **客户端像素对拍** | 9/9 静态与核心屏（`menu` / `campaign` / `level_popup` / `player_skins` / `player_faces` / `player_hats` / `lan_lobby_local` / `replay_lobby` / `endgame_popup`）为 `0 px`；`replay_play` / `replay_end` 为 `856 px (0.0384%)` / `1,126 px (0.0506%)`；活体 60 Hz 实局 `match_play` 为 `1,611 px (0.0723%)` | L2 宏观块差异全部为 0；字体栅格化等 L3 逐像素全等不作硬性追逐（详见 [docs/16-client.md](docs/16-client.md)）。 |
+| **客户端像素对拍（Wave 4 历史样本）** | 9/9 静态与核心屏（`menu` / `campaign` / `level_popup` / `player_skins` / `player_faces` / `player_hats` / `lan_lobby_local` / `replay_lobby` / `endgame_popup`）为 `0 px`；`replay_play` / `replay_end` 为 `856 px (0.0384%)` / `1,126 px (0.0506%)`；活体 60 Hz 实局 `match_play` 为 `1,611 px (0.0723%)` | 限定于[当时截取的画面](docs/16-client.md)。桌面渲染器和曲线抗锯齿另见[实测](docs/06-verification.md#45-函数曲线的实际渲染结果)。 |
 
 ## 目标二进制规格
 
@@ -50,7 +54,7 @@ python3 tools/coverage_matrix.py --check
 | `Graphwar.pck` | Godot pack v4 资源包 | 692 个文件（105 `.gdc`、31 `.scn`、167 `.ctex`、7 `.fontdata` 等） |
 
 - **函数边界基准**：采用 Ghidra 识别的 13,503 个函数（其中 13,263 个位于 `.text`）。旧版 Godot 4.2.2 构建不是本工程目标。
-- **地址约定**：本仓库文档和工具输出中的地址默认均为 **ELF 虚拟地址（vaddr / RVA）**。仅 Ghidra / REA 反编译文本中的 `FUN_` / `_DAT_` 地址需要加 `0x100000` 偏移。
+- **地址约定**：本仓库文档和工具输出中的地址默认均为 **ELF 虚拟地址（vaddr / RVA）**。Ghidra/REA 反编译文本中的 `FUN_` / `_DAT_` 地址等于 `vaddr + 0x100000`，换回本仓库地址时减去 `0x100000`。
 
 ## 各子系统复原现状
 
@@ -69,7 +73,7 @@ python3 tools/coverage_matrix.py --check
 | AI 进化与难度映射 | 逐位 / 观测 | 71 组参数、67 组随机化输入。两种搜索模式的 30 组受控 Linux 线程输入，逐项核对 1,252 次评分与 132 个返回个体 | 自然对局的熵与调度未知，见 [搜索过程](docs/13-ai.md) 和 [复跑方法](docs/06-verification.md#17-电脑玩家的完整搜索) |
 | GDExtension 与跨平台构建 | 观测 | Godot 4.7.2 注册成功（原版 12 类 + 自建 3 类）；Windows/Android 可交叉编译 | 跨平台真机完整验收与 Windows 宿主机复跑未齐（C-12，[docs/18](docs/18-build.md)、[docs/19](docs/19-android.md)） |
 | 资源提取与音频播放 | 观测 / 逐位 | 692 个包内文件 MD5 校验通过；活体 `GraphwarAudioControl`（5 静态音量槽 + `humm` 合成器 + 总线静音）已挂载 | 剩余音频边角触发点复核（[docs/17](docs/17-resources.md)） |
-| Godot 客户端 | 逐位 / 观测 | 纯原版 `main.tscn`（20 份 `.tscn` + 44 份原版 `views/*.gd`），全部 15 屏与四模式 60 Hz 运行时由原版 Rust 控制器驱动，`client/src/` 0 份仿制 GDScript（C-15 已关闭） | 仍需核验剩余 F2 函数边界与部分管理器的事件派发（[docs/16](docs/16-client.md)、[docs/161-manager-gaps.md](docs/161-manager-gaps.md)） |
+| Godot 客户端 | 逐位 / 观测 | 纯原版 `main.tscn`、名字标签、20 份屏幕与条目场景、44 份原版 `views/*.gd`，全部 15 屏与四模式 60 Hz 运行时由原版 Rust 控制器驱动，`client/src/` 0 份仿制 GDScript（C-15 已关闭） | 仍需检查多个入口共用的实现、管理器调用与实际绘制路径（[docs/16](docs/16-client.md)、[docs/161-manager-gaps.md](docs/161-manager-gaps.md)） |
 
 ## 常用验证命令
 
@@ -98,7 +102,7 @@ tests/          对齐真二进制与回放夹具的验收测试
 fixtures/       纯文本真值夹具与统计台账
 tools/          静态分析、对拍、资源提取与校验脚本
 examples/       命令行工具（serve_match / replay_attrib / batch_conv / ai_explain 等）
-client/         Godot 4.7 客户端工程（`scenes/main.tscn` 等 20 份 `.tscn` 与 44 份原版 `views/*.gd` 已回收，全部界面与四模式由 Rust 控制器驱动，`client/src/` 0 份仿制 GDScript）
+client/         Godot 4.7 客户端工程（入口 `scenes/main.tscn`、`name_label.tscn`、20 份屏幕与条目场景及 44 份原版 `views/*.gd` 已回收，全部界面与四模式由 Rust 控制器驱动，`client/src/` 0 份仿制 GDScript）
 docs/           按主题组织的技术文档（索引见 docs/INDEX.md，未决冲突见 docs/CONFLICTS.md）
 docs/guide/     面向攻略作者的游戏机制行为手册
 recovered-src/  从正版 .pck 回收的原始文本脚本与场景（164 个文件）

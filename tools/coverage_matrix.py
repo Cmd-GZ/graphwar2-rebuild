@@ -1372,7 +1372,7 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
           "| 名字带 `graphwar_` 前缀 |")
         A("")
         A("读法：只按 FUNC 数模块会漏掉这两个「FUNC = 0」的模块（分母 78 → 82）；"
-          "补行后**模块级完成度 %d/%d = %s**，未实现模块 %d 个。\n"
+          "补行后**有实现记录的模块 %d/%d = %s**，未实现模块 %d 个。模块登记不证明模块中的每个函数都有对应实现。\n"
           % (grand["done_modules"], grand["modules"],
              fmt_pct(grand["done_modules"], grand["modules"]),
              su["n_matrix"] - grand["done_modules"]))
@@ -1713,7 +1713,7 @@ def main(argv):
 
 def grand_line(grand):
     return ("原版可归属函数 %d 个（Location 口径），分布在 %d 个模块（scope=graphwar %d + other %d；"
-            "其中 %d 个有同名 `graphwar_*.rs` 文件）；所属模块已有实现的函数 %d 个（按模块状态加权，非函数级复原率）；按模块档位分布：逐位 %d / 观测 %d / "
+            "其中 %d 个有同名 `graphwar_*.rs` 文件）；落在有实现记录的模块中的起点 %d 个（按模块状态加权，逐项指认另见 `fixtures/function_coverage.tsv`）；按模块档位分布：逐位 %d / 观测 %d / "
             "推断 %d；未做模块内函数 %d；完全未知的模块 %d 个（graphwar 里 %d 个）；"
             "**没实现的模块 %d 个**（`未做`/`未知`；这里的「未做 %d」是**函数**条数，别混）"
             "；`sym_funcs` 合计 %d（Android 符号表 FUNC，**另一条轴，不进上面的分母**）。"

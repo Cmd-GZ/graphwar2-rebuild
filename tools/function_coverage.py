@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""T39 —— 527 个原版可归属函数的**函数级**复原率（F1 / F2 / F3 / F4）。
+"""T39 —— 527 个可归属起点的实现指认统计（F1 / F2 / F3 / F4）。
 
 ## 这个脚本回答什么
 
-`docs/coverage-matrix.tsv` 的招牌数字是「原版可归属函数 **527 / 527 已实现**」，
+T39 当时将 `docs/coverage-matrix.tsv` 的模块统计概括为「原版可归属函数 **527 / 527 已实现**」，
 但它的"已实现"是**模块级**判断：模块条目存在（`mod()` 写了一行）+ 有人给它标了档位。
 T30 已证伪（`docs/06-verification.md` (6-80)）：`boundary_audit` 的 10 条 mismatch 里**只有 1 条我方有函数体**，
 其余 9 条原版函数**从未落码**（那个 `events.rs` 里从来只有 `enum` + 一张表）。
@@ -44,12 +44,12 @@ T85 接进计分的那份台账（`fixtures/f3_triage.tsv`，T82 人工裁决）
    * `C3` 形态回潮：`F1` 且名字形态落在宏族（`_` 模块段 / `::_::` / 末段 `__*` / `drop_in_place` /
      `__rust_*` / `vtable.shim`）且 `na` 不是 `na:*` 的条数必须 = 0（未来又冒出 `__register_*` 之类 ⇒ 红）。
 2. **`--stats` 三口径**：A（含 na，分母 527）/ B（剔 `na:*`，分母 527−n_na）/ B′（只剔强 na
-   `std-mono+gdext-glue+ghidra-split`，分母 527−n_strong）；分子分母都打，**招牌数 = 口径 B**，并同时印出
+   `std-mono+gdext-glue+ghidra-split`，分母 527−n_strong）；分子分母都打，**口径 B 统计排除后的指认率**，并同时印出
    **旧口径（不带负向排除）的 A** 供与历史读数（`docs/06-verification.md` (6-129.0) 的 277/527）对照。
 3. **P2 负向排除（N1）**：判了 `na:*` 的地址，即使出现在我方注释里（P2 会命中）**也不算 F1 证据**，
    一律降 `F3`+子类 `na:<原类别>`。理由：T71 §123.5 实测假抬 5 条，T80 之后同一机制假抬 **33 条**
    （文件顶部的"台账注释块"被 `attach_addr` 贴到第一个 fn 上 —— 那是**登记**不是实现）。
-4. **`--no-na` = 完全旧行为**：不读台账、不写 `na` 列、不做 N1，生成物与 `--stats` 与改动前**逐字节相同**。
+4. **`--no-na` 历史对照**：不读台账、不写 `na` 列、不做 N1。B 与 D 系列依赖排除表，仅在启用台账时报告。
 
 **闸**（任一不满足 ⇒ 打印全部违例后 `exit(2)`，不写 TSV、不出三口径）：
 `M1` 值域 / `M2` 台账 addr 必须在 `boundary_audit` 的 527 行里 / `M3` 台账 addr 不重复 /
@@ -116,7 +116,7 @@ OUT = "fixtures/function_coverage.tsv"
 NA_LEDGER = "fixtures/f3_triage.tsv"                 # T82 的 F3 台账：**降为溯源交叉核对**（M8）
 NA_LEDGER_FULL = "fixtures/na_ledger_full.tsv"        # T172：**全 527 行** na 台账（na 的唯一权威来源）
 NA_FULL_MIN_ROWS = 500                                # 全量台账少于这个数 ⇒ 明显不是"全 527 行"（防线，不是判据）
-# T105：527 **分母之外**的真实源码函数（预注册 fixtures/denom_outside_plan.txt；生成器
+# T105：Android 无项目行号的源码组（预注册 fixtures/denom_outside_plan.txt；生成器
 # `tools/global_triage.py --denom-outside`）。本工具只**读**它，不重算（重算需要 capstone + Android .so）。
 DENOM_TSV = "fixtures/denom_outside.tsv"
 
@@ -124,7 +124,7 @@ GRADES_WITH_EVIDENCE = ("逐位", "观测")
 SCAFFOLD_PREFIX = "src/_scaffold/"
 
 # ---------------------------------------------------------------------------
-# T105：分母外源码函数（`lin_fns_noloc` 列 + 第四口径 D）
+# T105：Android 无项目行号的源码组（`lin_fns_noloc` 列 + 第四口径 D）
 # ---------------------------------------------------------------------------
 def load_noloc(path=DENOM_TSV):
     """读 `fixtures/denom_outside.tsv` → dict(per_module, X, X_impl, X_alt, X_missing, X_mc, serde)。
@@ -1434,10 +1434,10 @@ HEADER = ("# function_coverage.tsv —— 由 tools/function_coverage.py 生成�
 # T105：启用分母外口径时追加的说明与一列（`--no-noloc` 时不追加 ⇒ 与 T105 之前逐字节相同）
 NOLOC_HEADER_EXTRA = (
     "# ── T105 追加一列（预注册 fixtures/denom_outside_plan.txt）──────────────────────────────\n"
-    "#   lin_fns_noloc = 该**原版模块**里「有源码身份但体内**没有** `panic::Location`」的原版**源码函数**数\n"
+    "#   lin_fns_noloc = 对应 Android 模块中没有项目 `panic::Location` 的源码组数\n"
     "#     （= fixtures/denom_outside.tsv 里 verdict 以 `/denom:no-loc` 结尾的**源码组**数；生成器\n"
     "#      `tools/global_triage.py --denom-outside`；本工具只读不重算）。\n"
-    "#     ⚠️ 这些函数**结构上进不了 527 分母** ⇒ 本表 527 行**看不见它们**；所以第四口径 D 把它们加进分母。\n"
+    "#     Android 缺项目行号不证明 Linux 同样缺失。D 仅将组数加到分母，未跨平台逐项去重。\n"
     "#     ⚠️ 本列是**模块级**属性（同一模块的 527 行拿到同一个数），**不要**跨行求和。\n"
     "#   `--stats` 会并列打第四口径 D = F1/(527+X) 等（口径 A/B/B′ 一个数不动）。\n"
 )
@@ -1454,7 +1454,7 @@ NA_HEADER_EXTRA = (
     "#              后接台账「evidence」列前 120 字）。\n"
     "#   **负向排除 N1/N1b**：na:* 的地址出现在我方注释里（P2）/ 被宏 wrapper 指认到 `fn init`（P0，\n"
     "#      pin=macro）**都不算**实现证据 ⇒ 该行判 F3 + 子类 na:*；这是 na 口径，不是 F 档判据。\n"
-    "#   口径见 --stats：A 含 na（分母 527）/ B 剔 na:*（分母 527−n_na）/ B′ 只剔强 na；招牌 = B。\n"
+    "#   口径见 --stats：A 含 na（分母 527）/ B 剔 na:*（分母 527−n_na）/ B′ 只剔强 na；B 只衡量排除后起点的指认，不测行为或源码完整性。\n"
     "#   防复发机检 C1/C2/C3：`python3 tools/function_coverage.py --check`（任一条非 0 ⇒ rc=2）。\n"
 )
 
@@ -1472,7 +1472,7 @@ def stats(out, verbose=True, na=None, noloc=None):
     m2 = c["F1"] + c["F2"]
     m3 = m2 + c["F3"]
     print(f"\n=== 分母 {n}（= fixtures/boundary_audit.tsv 的 527 行，Ghidra funcstarts 口径）")
-    print(f"  F1 有实现+有物证   {c['F1']:4d}  ({c['F1']*100.0/n:5.1f}%)   <- M1 严格函数级复原")
+    print(f"  F1 有实现+有物证   {c['F1']:4d}  ({c['F1']*100.0/n:5.1f}%)   <- M1 地址或名称指认（不判行为等价）")
     print(f"  F2 有实现+无物证   {c['F2']:4d}  ({c['F2']*100.0/n:5.1f}%)")
     print(f"  F3 只有文件/骨架   {c['F3']:4d}  ({c['F3']*100.0/n:5.1f}%)")
     print(f"  F4 完全没有        {c['F4']:4d}  ({c['F4']*100.0/n:5.1f}%)")
@@ -1505,9 +1505,11 @@ def stats(out, verbose=True, na=None, noloc=None):
     print(f"  敏感度 R1：F2 里 {sum(1 for o in out if o['sub']=='scaffold-only')} 条是 scaffold-only"
           f"（代码只在自造桥接层）⇒ 只算「实现住在 src/ 原版模块里」时 M2_noscaffold = {m2n} / {n}"
           f" ({m2n*100.0/n:5.1f}%)")
-    print(f"  敏感度 R6：F1 只指向 {len(tgt)} 个不同我方函数；"
-          f"{sum(1 for v in tgt.values() if v > 1)} 个目标被 ≥2 个原版函数共用 "
-          f"⇒ 1:1 边界上限 M1_1to1 = {m1 - extra} / {n} ({(m1-extra)*100.0/n:5.1f}%)")
+    shared = [count for count in tgt.values() if count > 1]
+    print(f"  敏感度 R6：F1 按文件和行号去重后有 {len(tgt)} 个落点（忽略括号中的注释位置），"
+          f"其中 {len(shared)} 个由 {sum(shared)} 条 F1 共用。"
+          f"按每个落点至多计一次，M1_1to1 = {m1 - extra} / {n} ({(m1-extra)*100.0/n:5.1f}%)。"
+          "是否对应独立源码边界仍需核对。")
     print("  子类分布:")
     for k, v in sub.most_common():
         print(f"    {k:22s} {v:4d}")
@@ -1530,7 +1532,7 @@ def stats(out, verbose=True, na=None, noloc=None):
         f3_scope = collections.Counter((o.get("na") or {}).get("category", "unknown")
                                        for o in out if o["bucket"] == "F3")
         excluded = {k: v for k, v in sorted(f3_scope.items()) if k.startswith(NA_PREFIX)}
-        print(f"  F3 按全量台账（na）统计：需手写 {f3_scope['real-missing']}，"
+        print(f"  F3 按全量台账（na）统计：未排除 {f3_scope['real-missing']}，"
               f"待裁决 {f3_scope['unknown']}，排除 {sum(excluded.values())} "
               f"（{', '.join(f'{k} {v}' for k, v in excluded.items())}）")
 
@@ -1547,18 +1549,18 @@ def stats(out, verbose=True, na=None, noloc=None):
         n_std = sum(1 for e in na.values() if e["category"] == "na:std-mono")
         n_oth = sum(1 for e in na.values() if e["category"] == "na:other")
         n_unk = sum(1 for e in na.values() if e["category"] == "unknown")
-        print(f"\n=== 函数级复原率**三口径**（na 台账 = {NA_LEDGER_FULL}，**全 {n} 行**覆盖 "
+        print(f"\n=== 可归属起点的指认率（三口径）（na 台账 = {NA_LEDGER_FULL}，**全 {n} 行**覆盖 "
               f"{n_ledger}/{n} 条；其中 na:* = {n_na}（强 na {n_strong}）"
               f" = gdext 胶水 {n_glue} + std 单态化 {n_std} + ghidra 拆分 {n_gh} + other {n_oth}；"
               f"unknown {n_unk} 不进 na）")
         print(f"  口径 A  含 na（分母 {dA}）：{m1:4d} / {dA}  = {m1*100.0/dA:5.1f}%"
               f"   保守/历史对照（分母把'标准库/宏产物'也算成我们的缺口）")
         print(f"  口径 B  剔 na（分母 {dB}）：{m1:4d} / {dB}  = {m1*100.0/dB:5.1f}%"
-              f"   <- **招牌数**（分子分母同口径剔 na）")
+              f"   <- 排除表之外的指认率（分子分母同口径剔 na）")
         print(f"  口径 B′ 只剔强 na（分母 {dBp}）：{m1:4d} / {dBp}  = {m1*100.0/dBp:5.1f}%"
               f"   区间下界（na:other 那 {n_na - n_strong} 条留回分母）")
         print(f"  口径 C  参照（含 F2）：{cB:4d} / {dB}  = {cB*100.0/dB:5.1f}%"
-              f"   ⚠️ F2 未做 na 专项（T82 §129.5.3）⇒ 仍虚高")
+              f"   F2 缺少 F1 所要求的指认证据，单列供参考")
         n_n1 = sum(1 for o in out if o.get("na_blocked") and "N1b" not in o.get("judge_method", ""))
         n_n1b = blocked - n_n1
         print(f"  na 负向排除：共 {blocked} 条 na:* 行被降档 ⇒ 不算 F1（F1 {legacy_f1} → {m1}）："
@@ -1570,35 +1572,33 @@ def stats(out, verbose=True, na=None, noloc=None):
         if n_gh:
             print(f"  `na:ghidra-split`（{n_gh} 条）= **不是独立函数边界**（Ghidra 把一个函数切成两条，"
                   f"vaddr 不是 .eh_frame FDE 起点）⇒ 只减分母、不动分子；它**不是**「判不了」"
-                  f"（`unknown` 才是判不了，本轮 {n_unk} 条仍在缺口里）。")
+                  f"（`unknown` 才是判不了，{n_unk} 条仍在分母里）。")
 
     # --------------------------------------------------------------
-    # T105：第四口径 D（分母 = 527 + **分母外**真实源码函数 X）
+    # T105：第四口径 D（分母 = Linux 527 个起点 + Android X 个源码组）
     #   预注册 fixtures/denom_outside_plan.txt；数据 fixtures/denom_outside.tsv
     # --------------------------------------------------------------
-    if noloc is not None:
+    if noloc is not None and na:
         X = noloc["X"]
-        dA, dB, dBp = n, n - n_na, n - n_strong
-        lo = X - noloc["n_serde"]          # serde 派生/手写待定的那批：下限口径
-        print(f"\n=== 第四口径 D（T105：分母扩到 527 **之外**；预注册 fixtures/denom_outside_plan.txt）")
-        print(f"  X = **{X}** 个「有源码身份但体内**没有** `panic::Location`」的原版**源码函数**"
-              f"（机器码 {noloc['X_mc']}）：我方已实现 {noloc['X_impl'] + noloc['X_alt']}"
-              f"（本模块 {noloc['X_impl']} + 跨模块同名 {noloc['X_alt']}）/ scaffold-only "
-              f"{noloc['X_scaf']} / **真缺 {noloc['X_missing']}**")
-        print(f"  口径 D_A  = F1 / ({dA}+X) = {m1:4d} / {dA + X}  = {m1*100.0/(dA+X):5.1f}%"
-              f"   严口径（分子只认 F1 有物证）")
-        print(f"  口径 D_B  = F1 / ({dB}+X) = {m1:4d} / {dB + X}  = {m1*100.0/(dB+X):5.1f}%"
-              f"   对应招牌口径 B")
+        lo = X - noloc["n_serde"]
+        print(f"\n=== 第四口径 D（T105，预注册 fixtures/denom_outside_plan.txt）")
+        print(f"  X = Android 无项目行号的 {noloc['X_mc']} 个机器码入口归并的 {X} 个源码组。"
+              f"本模块同名 {noloc['X_impl']} / 跨模块同名（弱匹配）{noloc['X_alt']} / "
+              f"scaffold-only {noloc['X_scaf']} / 未找到同名落点（real-missing）{noloc['X_missing']}。"
+              "同名不保证类型、源码边界或行为一致。")
+        print("  D 系列的分子只计 Linux 归属表内的 F1。X 只扩充分母，两平台未按源码身份逐一去重。")
+        print(f"  口径 D_A  = F1 / ({dA}+X) = {m1:4d} / {dA + X}  = {m1*100.0/(dA+X):5.1f}%")
+        print(f"  口径 D_B  = F1 / ({dB}+X) = {m1:4d} / {dB + X}  = {m1*100.0/(dB+X):5.1f}%")
         print(f"  口径 D_B′ = F1 / ({dBp}+X) = {m1:4d} / {dBp + X}  = {m1*100.0/(dBp+X):5.1f}%")
+        print(f"  固定归属表、排除表和 X，F1 最多 {dB} 条，B 上限 100.0%，D_A 上限 "
+              f"{dB*100.0/(dA+X):.1f}%。新增表外入口不改变 B 或 D_A。这些比例不能估算全项目完成度或剩余工作量。")
         nu = m1 + noloc["X_impl"] + noloc["X_alt"]
-        print(f"  敏感度 D_A+ = (F1 + 分母外已实现) / ({dA}+X) = {nu} / {dA + X}"
-              f" = {nu*100.0/(dA+X):5.1f}%   ⚠️ 分子混档：分母外的「已实现」只是**名字命中**，无逐位/观测档")
-        print(f"  证据档：X 的「体内无 Location」= **观测**；「Linux 侧也没有」= **推断**（stripped + 无键）；"
-              f"其中 {noloc['n_serde']} 组是 `serialize`/`deserialize`（serde 派生 vs 手写名字上分不开）")
-        print(f"          ⇒ X ∈ [{lo}, {X}] ⇒ D_A ∈ [{m1*100.0/(dA+lo):.1f}%, {m1*100.0/(dA+X):.1f}%]"
-              f"、D_B ∈ [{m1*100.0/(dB+lo):.1f}%, {m1*100.0/(dB+X):.1f}%]")
-        print(f"  ⚠️ 口径 A/B/B′ 一个数没动（本轮不碰判据）；D 是**并列新增**，不替代招牌数。"
-              f"分母变大 ⇒ 完成度**下降**，这就是它的价值。")
+        print(f"  敏感度 D_A+ = (F1 + X 中同名组) / ({dA}+X) = {nu} / {dA + X}"
+              f" = {nu*100.0/(dA+X):.1f}%（混合指认与名字命中，仅供对照）")
+        print(f"  Android 中没有项目 Location 属于观测，推广到 Linux 属于推断。"
+              f"{noloc['n_serde']} 组 serialize/deserialize 仅凭名字无法区分派生和手写。")
+        print(f"  按是否计入这些组，X ∈ [{lo}, {X}]，D_A ∈ [{m1*100.0/(dA+X):.1f}%, {m1*100.0/(dA+lo):.1f}%]"
+              f"、D_B ∈ [{m1*100.0/(dB+X):.1f}%, {m1*100.0/(dB+lo):.1f}%]")
 
     GAP = ("skel", "register-only", "named-miss", "parent-missing")
     UNK = ("hyb-miss", "noname")
@@ -1608,19 +1608,19 @@ def stats(out, verbose=True, na=None, noloc=None):
         permod[mod][o["group"]] += 1
         permod[mod]["tot"] += 1
         permod[mod][o["bucket"]] += 1
-    print("\n=== 按模块：**确证缺函数边界**（gap）占比最高的 10 个（orig_funcs >= 5）")
-    print("    gap = F3 里的 skel/register-only/named-miss/parent-missing（有证据表明没有这个函数体）")
-    print("    unk = F3 里的 hyb-miss/noname（判不了）  na = gdext 宏产物（源码层无独立 fn）")
+    print("\n=== 按模块：F3 匹配子类 gap 占比前 10（orig_funcs >= 5）")
+    print("    gap = F3 里的 skel/register-only/named-miss/parent-missing，仅描述未匹配原因，是否排除须查 na 列")
+    print("    unk = F3 里的 hyb-miss/noname（判不了）  na = 匹配时标为排除的其他子类")
     rank = sorted([(m, cc) for m, cc in permod.items() if cc["tot"] >= 5],
                   key=lambda x: (-x[1]["gap"] * 1.0 / x[1]["tot"], -x[1]["gap"]))
     for mod, cc in rank[:10]:
         print(f"  gap {cc['gap']*100.0/cc['tot']:5.1f}%  {cc['gap']:3d}/{cc['tot']:3d}  {mod:42s}"
               f" F1={cc['F1']:3d} F2={cc['F2']:3d} F3={cc['F3']:3d}  unk={cc['unk']:2d} na={cc['na']:2d}"
               f"  (矩阵={matrix.get(mod, {}).get('status', '?')})")
-    print("\n=== 按模块：gap **绝对条数**最多的 10 个（不看比例，看补工作量）")
+    print("\n=== 按模块：gap **绝对条数**最多的 10 个（按匹配子类计数，不估算工作量）")
     for mod, cc in sorted(rank, key=lambda x: (-x[1]["gap"], x[1]["tot"]))[:10]:
         print(f"  {cc['gap']:3d}/{cc['tot']:3d} = {cc['gap']*100.0/cc['tot']:5.1f}%  {mod}")
-    print("\n=== 最严重的 12 个具体函数（F3 + 符号表真名，按 Location 锚点数降序）")
+    print("\n=== F3 的 gap 子类中有 v2 名称的起点（按 Location 锚点数降序，至多 12 条）")
     def anchors(o):
         r = o["row"]
         return (r["loc_main_lines"].count(",") + 1) if r["loc_main_lines"] else 0

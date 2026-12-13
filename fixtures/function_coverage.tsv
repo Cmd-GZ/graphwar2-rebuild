@@ -24,13 +24,13 @@
 #              后接台账「evidence」列前 120 字）。
 #   **负向排除 N1/N1b**：na:* 的地址出现在我方注释里（P2）/ 被宏 wrapper 指认到 `fn init`（P0，
 #      pin=macro）**都不算**实现证据 ⇒ 该行判 F3 + 子类 na:*；这是 na 口径，不是 F 档判据。
-#   口径见 --stats：A 含 na（分母 527）/ B 剔 na:*（分母 527−n_na）/ B′ 只剔强 na；招牌 = B。
+#   口径见 --stats：A 含 na（分母 527）/ B 剔 na:*（分母 527−n_na）/ B′ 只剔强 na；B 只衡量排除后起点的指认，不测行为或源码完整性。
 #   防复发机检 C1/C2/C3：`python3 tools/function_coverage.py --check`（任一条非 0 ⇒ rc=2）。
 # ── T105 追加一列（预注册 fixtures/denom_outside_plan.txt）──────────────────────────────
-#   lin_fns_noloc = 该**原版模块**里「有源码身份但体内**没有** `panic::Location`」的原版**源码函数**数
+#   lin_fns_noloc = 对应 Android 模块中没有项目 `panic::Location` 的源码组数
 #     （= fixtures/denom_outside.tsv 里 verdict 以 `/denom:no-loc` 结尾的**源码组**数；生成器
 #      `tools/global_triage.py --denom-outside`；本工具只读不重算）。
-#     ⚠️ 这些函数**结构上进不了 527 分母** ⇒ 本表 527 行**看不见它们**；所以第四口径 D 把它们加进分母。
+#     Android 缺项目行号不证明 Linux 同样缺失。D 仅将组数加到分母，未跨平台逐项去重。
 #     ⚠️ 本列是**模块级**属性（同一模块的 527 行拿到同一个数），**不要**跨行求和。
 #   `--stats` 会并列打第四口径 D = F1/(527+X) 等（口径 A/B/B′ 一个数不动）。
 0x3a2e10	graphwar_root_node.rs::GraphwarRootNode::ready	v2唯一锚	graphwar_root_node.rs	src/graphwar_root_node.rs	src/graphwar_root_node.rs:5763	F1	pinned	name	ok	multi	name 指认 + 档位=观测		real-missing	full#26 T172:none；K1=未命中；K2=未命中；K3=未命中；CALLERS=0；SLOTS 1/used-by 1；strides=—；bulk=70；FDE=0x3a2e10..0x3a54d8；Location=src/graphwa	5

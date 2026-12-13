@@ -1,4 +1,4 @@
-# denom_outside.tsv —— T105：**527 分母之外**的真实源码函数全量量化（do not edit）
+# denom_outside.tsv —— T105：Android 源码组与项目行号，供 Linux 归属表扩展口径使用（do not edit）
 # 重算：$PY tools/global_triage.py --denom-outside   判据：fixtures/denom_outside_plan.txt（预注册，commit 342b534）
 # 地址口径：ELF vaddr（RVA）。android_addr = **Android 2.0.60 arm64**；linux 侧只出现在 linux_pair 列的 K/N-join 里
 # 来源：Android = .reference/steam/android-2.0.60/libgraphwarrust.so（未 strip，sha256 8a612e95…54df）
@@ -22,8 +22,8 @@
 #   na:gdext-glue                      176
 #   na:other                           504
 #   unknown                            5
-# **分母外真实源码函数 X = 132 组 / 194 条机器码**：
-#   real-missing 0 组 / 0 条｜implemented(本模块) 131 组 / 193 条｜implemented-alt(跨模块同名, 弱证据) 1 组 / 1 条｜scaffold-only 0 组 / 0 条
+# **Android 无项目行号的 X = 132 个源码组 / 194 条机器码**：
+#   real-missing(未命中同名) 0 组 / 0 条｜implemented(本模块同名) 131 组 / 193 条｜implemented-alt(跨模块同名, 弱证据) 1 组 / 1 条｜scaffold-only 0 组 / 0 条
 # ⚠️ 「implemented」= 我方 `src/` 里有同名 `fn`（名义 + 模块级文件映射），**不是**逐位/行为证据；
 #    「implemented-alt」名字命中的是**别的模块**的 fn，只算弱证据（可能不是同一个函数）。X（分母）与二者的拆分无关。
 # MANUAL 层（T110 新增 + T137 扩）：L1-t107+t110+t137；本轮应用（T107_MANUAL_NA 13 条 + T110_MANUAL_IMPL 2 条 + T137_MANUAL_IMPL 2 条，逐行留痕见文件尾 §MANUAL-T110 / §MANUAL-T137；关掉用 --no-manual）

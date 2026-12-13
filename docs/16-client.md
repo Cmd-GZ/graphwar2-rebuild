@@ -876,7 +876,7 @@
 ## 43. 把原版视图脚本换进 `client/`：换 24 个 / 跳 15 个
 
 - **结论**：§39 那份"40 个可直接换"的清单**口径对不上**（就地更正）：按"能被现有装配跑起来"重算 = **换 24 个文件 / 79 个运行实例、跳 15 个**（跳的理由逐条在 §43.3）。
-- **结论**：换进去的是**原版字节**（`recovered-src/` 里那一份），`client/` 侧只留别名层（当前机制 = §80 的 41 B 继承 stub）。视图层**现状**以 §66（27 份原版字节 + 25 份自写）与 §82（54 个别名文件）为准，本节记的是第一批 24 个。
+- **历史记录**。首批替换了 24 份视图脚本。后续批次的文件数和归属见 §66、§82，现行别名与构建时的处理见 §80。
 - **证据**：`fixtures/view_layer_ledger.tsv`（逐份：文件名 / 原版字节数 / sha256 / 换或跳 / 理由）；`bash client/run.sh selftest`。
 - **档位**：观测（换了哪些、字节数）/ 推断（跳掉的那些何时能换）。
 
@@ -1228,9 +1228,9 @@
 - **档位**：逐位 / 观测（主线程每帧 1 条列表加载器、无时钟、定步形状）。
 - 〔观测〕后端同时持有播放器和内联客户端。时钟、队列与管理器来自该客户端。`0x3d7380` 在客户端 `0x518400` 前运行，正常帧读到当前 tick，跳转 `0x3d61a0` 停在目标 tick 之前。原先接受浮点 `dt` 的分析入口保留在 `src/_scaffold/replay.rs`。复跑见[验证 §31](06-verification.md#31-回放播放与检查点)。
 
-## 66. 视图层的现状：27 份是原版字节、25 份仍是我们写的
+## 66. 视图层迁移快照（T10，2026-11-26）
 
-- **结论**：视图层 **27 份是原版字节**（`recovered-src/` 同一份，逐字节）、**25 份仍是我方写的**；逐份理由在 `fixtures/view_layer_ledger.tsv` 的 `need` 列。
+- **历史快照**。`git show 6660066:fixtures/view_layer_ledger.tsv` 记录 T10 的 52 份视图，24 份原先相同、3 份当批替换、25 份受阻。该表后续更新到 T33（`f77bd78`），不能据此推算现行脚本数量。控制器切换见 §58，当前路径见 §80。
 - **结论**：还没换的 25 份按缺口分成 7 类（A–G），其中 **G 类是"Rust 侧未接"** —— 例如 `endgame_pop_up.gd` 只有 9 行空壳、那份 `.scn` 的根节点**根本没有脚本**，内容由 `src/graphwar_play_screen_control.rs` 的 `0x3d9000`/`0x3da130` 画。
 - **证据**：`git hash-object` 对 `recovered-src/` 逐份相同；台账 tsv。
 - **档位**：观测。
@@ -1404,15 +1404,15 @@
 ## 80. 原版 `.tscn` 回来了：节点树从"代码手抄"改成"原版场景"
 
 - **结论**：装上原版 `.tscn` 要两步：① 铺 `res://` **扁平别名层**（原版 `.tscn` 里的 `res://<Name>.gd`/`.tres` 路径必须能解析）② 原版 `.tscn` 的**根节点没有 `script`** ⇒ 脚本必须在**进树之前**挂。
-- **结论（当前事实，旧机制已废弃）**：别名层现在是 **41 字节的继承 stub**：`client/<Name>.gd` = 一行 `extends "res://src/views/<Name>.gd"`（PR #1，共 **37 份**，为 Windows 兼容 —— Windows 上 git 的符号链接不可靠）。**旧机制「`client/<Name>.gd` 符号链接 → `src/views/<Name>.gd`」已废弃**，不要再按符号链接理解这套别名层。
+- **当前检出与构建**。〔观测〕Git 中 `client/` 根目录的 45 份 `.gd` 为符号链接，44 份指向 `src/views/`，`Ad_holder.gd` 指向 `tools/recovered_ad_holder_stub.gd`。Windows 可能将链接检出为路径文本。[一键构建](18-build.md)在临时工程内按这两种来源复制脚本，原工作树保持不变。
 - **结论**：剩下 13 屏当时一份都装不上，原因**不是资产缺失**，是**我们自己的断言把方向挡住了**（§82 解掉）。
-- **证据**：`git show origin/pr/1:client/AdContainer.gd` ⇒ 41 B 的 `extends "res://src/views/AdContainer.gd"`；`recovered-src/` 的原版 `.tscn` 逐字节 `cmp`；`client/scenes/screens/` 16 份全等（§84）。
-- **档位**：观测（stub 字节数、逐字节 `.tscn`）/ 自定（别名层本身是我方接线）。
-- **风险**：别名层是我方接线，有漂移风险 ⇒ 应改成**生成物**（由脚本从 `recovered-src/` 生成，别手写）。
+- **复核**。`git ls-files -s -- client` 中模式 `120000` 表示符号链接。用 `git show HEAD:client/AdContainer.gd` 可读到目标 `src/views/AdContainer.gd`。临时工程的复制规则见 `tools/build_client.py`。
+- **历史方案**。PR #1 的 37 份继承脚本用一行 `extends` 转向视图文件。这个数量和写法只描述当时的方案。
+- **内容核对**。〔逐位〕`b7c001a` 的 `client/src/views/` 下 44 份脚本和 `client/scenes/screens/` 下 20 份场景均与 `recovered-src/` 对应文件逐字节一致。比较时将 `game_setup.tscn` 对应到 `GameSetup.tscn`，其余按同名文件比较。该结论只涉及文本内容。
 
 ### 80.1 为什么装原版 `.tscn` 需要先补一层 `res://` 扁平别名
 
-- 原版 `.tscn` 里的 `script = ExtResource(...)` / `res://<Name>.gd` 是**扁平**路径（原工程把这些 `.gd` 放在工程根），而我们的视图脚本按 `src/views/` 分目录 ⇒ 必须有一层 `res://<Name>.gd` → `src/views/<Name>.gd` 的映射（当前实现 = 41 B 继承 stub，见上条）。
+- 原版 `.tscn` 里的 `script = ExtResource(...)` / `res://<Name>.gd` 是**扁平**路径（原工程把这些 `.gd` 放在工程根），而我们的视图脚本按 `src/views/` 分目录 ⇒ 必须有一层 `res://<Name>.gd` → `src/views/<Name>.gd` 的映射（检出和构建分别按上文处理）。
 
 ## 81. 两个新脚手架类：`GwNetConsts` 与 `GwFunctionEdit`
 
@@ -1436,18 +1436,18 @@
 ## 82. 13 屏的总闸是我们自己的断言
 
 - **结论**：13 屏装不上的总闸 = **我方断言**认死了"按钮必须是我们自己的 `GwButton`"；改成认**原生 `GraphwarButton`** 之后，原版 `.tscn` 一次装上 **6 份**。
-- **结论（当前事实）**：`client/<Name>.gd` 现在是 **41 B 继承 stub**（`extends "res://src/views/<Name>.gd"`，PR #1，37 份）⇒ 原版脚本能接管子树；**旧的符号链接别名层已废弃**。—— 关键点：`GwViews.owns()` 必须认这套 stub/别名路径（否则"原版脚本自己接管了子树"这件事在代码里看不见）。
+- **迁移记录**。旧版 `GwViews.owns()` 按别名路径识别已经挂载原版脚本的子树。该 GDScript 控制层已移除，当前路径映射见 §80。
 - **结论**：原生 `GraphwarButton` 自带 `#[func] fn pressed()`（原版 `0x4ef560`），它在 GDScript 里**遮蔽**同名成员 —— 这是最容易静默出错的一条。
 - **证据**：`client/tools/*_check.gd`；`0x4ef560`；`client/src/ui/gw_views.gd` 的 `owns()`。
 - **档位**：观测（断言改了之后就装上）/ 自定（断言本身是我方标准，不是原版证据）。
 
 ### 82.3 装上原版 `.tscn` 之后，原版脚本自己接管子树 —— `GwViews.owns()` 必须认别名
 
-- 原版 `.tscn` 的子树一旦有原版脚本在跑，我方就不能再往里塞节点；`owns()` 判定依据 = 别名层路径（现在是 41 B stub 的 `res://` 路径）。
+- 旧版 `owns()` 通过 `res://` 路径辨认已由原版视图脚本接管的子树，避免再次添加节点。
 
-### 82.5 别名层的 54 个文件（全部是我方接线，不是原版字节）
+### 82.5 迁移期间的 54 个别名文件
 
-- 54 个 = `res://` 扁平别名；它们的**内容**分两类：一类是原版字节的视图脚本（住 `src/views/`、`client/<Name>.gd` 是 41 B stub），一类是我方脚手架。逐份见 `fixtures/view_layer_ledger.tsv`。
+- 这一批次的 54 个别名包含多种资源。`fixtures/view_layer_ledger.tsv` 另按视图脚本分类。两者的单位都与当前 Git 的脚本链接数不同。
 
 ## 83. 播放屏的节点树回到原版
 
@@ -1458,10 +1458,10 @@
 
 ## 84. 最后 7 屏的节点树回到原版
 
-- **结论**：`client/scenes/screens/` 现在 **16 份逐字节全等、0 份存根**（16 屏全部换成原版 `.tscn`）。
-- **结论**：别名层又补了 **9 个 `.gd` + 1 份 `.tres`**（`client/<Name>.gd` 仍是 **41 B 继承 stub**：`extends "res://src/views/<Name>.gd"`；**旧的符号链接机制已废弃**，Windows 兼容）。
+- **结论**：`client/scenes/screens/` 在这一批次为 **16 份逐字节全等、0 份存根**（16 屏全部换成原版 `.tscn`）。
+- **迁移记录**。本批次新增 9 个 `.gd` 和 1 个 `.tres` 路径。当前 45 个脚本链接与 Windows 构建处理见 §80。
 - **结论**：三个新坑：① `ShopButtonsSize` 的 **deferred 负数**（延迟设置里的负值被引擎当合法尺寸，静默错位）② **GDScript 类型推断**（`:=` 推出的类型与赋值对象不符，运行期才炸）③ `PlayerShowcase` 替身（真类没接时不要用假节点冒充）。
-- **证据**：`cmp` 逐字节（`client/scenes/screens/` vs `recovered-src/`）；`git show origin/pr/1:client/AdContainer.gd`（stub 形态）。
+- **证据**。当时使用 `cmp` 比较 `client/scenes/screens/` 与 `recovered-src/` 中对应的场景。继承脚本来自 PR #1。
 - **档位**：观测。
 - **还缺的（不是"屏"是消费者）**：`FN_SHOW_VICTORY 0x3da130` 的节点层接法、`player_screen_control::load_items 0x4f57d0` 才能装 `shop_button_entry.tscn`、`endgame_pop_up.gd::build()` 按 `0x3da130` 的节点表取句柄。
 

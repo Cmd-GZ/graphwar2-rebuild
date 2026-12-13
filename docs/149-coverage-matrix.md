@@ -5,7 +5,7 @@
 ## 0. 一句话总账
 
 ```
-原版可归属函数 527 个（Location 口径），分布在 82 个模块（scope=graphwar 66 + other 16；其中 66 个有同名 `graphwar_*.rs` 文件）；所属模块已有实现的函数 527 个（按模块状态加权，非函数级复原率）；按模块档位分布：逐位 89 / 观测 438 / 推断 0；未做模块内函数 0；完全未知的模块 0 个（graphwar 里 0 个）；**没实现的模块 0 个**（`未做`/`未知`；这里的「未做 0」是**函数**条数，别混）；`sym_funcs` 合计 740（Android 符号表 FUNC，**另一条轴，不进上面的分母**）。
+原版可归属函数 527 个（Location 口径），分布在 82 个模块（scope=graphwar 66 + other 16；其中 66 个有同名 `graphwar_*.rs` 文件）；落在有实现记录的模块中的起点 527 个（按模块状态加权，逐项指认另见 `fixtures/function_coverage.tsv`）；按模块档位分布：逐位 89 / 观测 438 / 推断 0；未做模块内函数 0；完全未知的模块 0 个（graphwar 里 0 个）；**没实现的模块 0 个**（`未做`/`未知`；这里的「未做 0」是**函数**条数，别混）；`sym_funcs` 合计 740（Android 符号表 FUNC，**另一条轴，不进上面的分母**）。
 ```
 
 以下按模块状态对所属函数数加权，**不是函数级复原率**；模块有实现不代表其中每个函数已复原。函数级判档见 `fixtures/function_coverage.tsv` 与 `tools/function_coverage.py --stats`。
@@ -51,7 +51,7 @@
 | `time_probe.rs` | **补行**：已实现（观测） | Android 只剩 `core::ptr::drop_in_place<…TimeProbe>`，字段与 Drop 逻辑从这条 drop glue 读出 |
 | `graphwar_texture_loader.rs` | **改 scope**：`other` → `graphwar`（分类错，不是新模块） | 名字带 `graphwar_` 前缀 |
 
-读法：只按 FUNC 数模块会漏掉这两个「FUNC = 0」的模块（分母 78 → 82）；补行后**模块级完成度 82/82 = 100.0%**，未实现模块 0 个。
+读法：只按 FUNC 数模块会漏掉这两个「FUNC = 0」的模块（分母 78 → 82）；补行后**有实现记录的模块 82/82 = 100.0%**，未实现模块 0 个。模块登记不证明模块中的每个函数都有对应实现。
 `sym_funcs` 列合计 **740**（Android 符号表 FUNC）—— 这是**另一条轴**，**不并入** 527（Location 可归属），两者不可混报。
 正/负对照 8 条：PASS 8 / FAIL 0 / SKIP 0（明细见 `fixtures/module_denom_audit.tsv` 头部；三方差集表也在那里）。
 

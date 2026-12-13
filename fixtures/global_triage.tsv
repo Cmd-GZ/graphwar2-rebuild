@@ -1,5 +1,5 @@
 # global_triage.tsv —— 由 tools/global_triage.py 生成，**不要手改**
-# 一行 = 一个 Ghidra funcstart（13,263 个 .text 可分析函数），六类分类见文件头判据
+# 一行 = 一个 Linux Ghidra 起点。real-missing 是游戏逻辑候选，不代表确认缺失的源码函数。计数单位见 docs/00-status.md §2.1。
 # 重算：.reference/venv/bin/python tools/global_triage.py
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。

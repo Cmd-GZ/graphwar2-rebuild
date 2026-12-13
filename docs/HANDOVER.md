@@ -8,7 +8,7 @@
 
 〔观测〕协议与回放共用 `src/graphwar_event.rs` 的 72 字节事件，房间载荷类型位于 `src/graphwar_game_info.rs`。改动字段时先复跑[验证 §29](06-verification.md#29-事件类型与内存布局)，保留解码端浮点舍入、可选键和 IPv6 作用域。`QueuedEvent` 仍用于内部派发。录制器、读取器与播放器共用 80 字节 `EventInfo`，原版压缩、损坏输入与保存时机见[验证 §30](06-verification.md#30-回放录制与读取)。
 
-当前任务优先级（Wave 2 收尾后重写；行数均为本轮 `wc -l` 实测，指标均为本轮本机复算）：
+P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接手时先看 P2–P4 和[现行统计口径](00-status.md#21-函数级进度)。
 
 1. **P1 — 客户端控制器源码全端切换（Wave 1–4 全部收官，C-15 已关闭）**
    - **总原则**：以原版同名 Rust 模块承载全部界面控制器，视图层使用回收的原版 `.tscn` / `views/*.gd`；自建 Godot 适配留在 `_scaffold/`。客户端全端切换不等于全库 13,503 个函数复原完成，函数级进度仍以 `fixtures/function_coverage.tsv` 为准。
@@ -34,19 +34,19 @@
 
      - **特效调度**。`EffectDrawer` 以两个后端闭包接收 ID 和单步。回放暂停时仍可单步，切勿在场景同步里追加按帧步进。`0x4e2d50` 的归属、已知字段流与真实场景检查见 [06-verification.md](06-verification.md) §34。
 
-     - **台账**。`F1 = 426/527 (80.8%)`，B `426/426 (100.0%)`，`M1_strict = 424/527 (80.5%)`，R6 `316/527 (60.0%)`。`F2 = 0, F3 = 101, F4 = 0`。分母外 `real-missing = 0/132`。分母与审计范围见 [00-status.md](00-status.md)。
-   - **1.2 Wave 1–4 全部批次均已完成落地**：`client/scenes/main.tscn`（及共 20 份 `.tscn` / 44 份 `views/*.gd`）均为原版字节，全部 15 个界面/弹窗、5 绘制器、输入框与四模式 60 Hz 运行时由活体 Rust 控制器驱动，`client/src/` **0 份仿制 GDScript**（C-15 已关闭）。
+     - **台账**。F1 指认、类型核对、按行号去重和三类 `real-missing` 分开读，见[现行统计](00-status.md#21-函数级进度)。B 和 D_A 已到固定排除表及 X 下的上限，不宜据此排列后续工作。
+   - **1.2 Wave 1–4 全部批次均已完成落地**：入口 `client/scenes/main.tscn` 与回收文本逐字节一致，另有名字标签、20 份屏幕与条目场景、44 份 `views/*.gd`，全部 15 个界面/弹窗、5 绘制器、输入框与四模式 60 Hz 运行时由活体 Rust 控制器驱动，`client/src/` **0 份仿制 GDScript**（C-15 已关闭）。
      - **实体编号**。在线取号统一走 `GraphwarIdMaker`。测试线程可用 `IdProbe::install` 指定原版计数起点。靶子创建、原版十处内联取号与预加载边界见 [06-verification.md](06-verification.md) §22。
 
      - **实际服务端**。20 槽、79 项管理器订阅及 9 项房间更新由 `GameServerData::assemble` 安装，原版证据和复跑见 [06-verification.md](06-verification.md) §24。新连接会让老连接再收到公开玩家资料。原版客户端的本地编号向量允许重复，保留此行为。固定握手样例限离线使用。原版线程补拍、房间命令与停机见 [验证 §38](06-verification.md#38-服务端线程与时钟)。
      - **战役开局**。内嵌客户端先等待本连接的玩家，再提交 `level_n`。21 个 `setup_level_N` 分别设置房间和布阵。修改选色、回合洗牌或路径时复查同一条随机流，入口见 [06-verification.md](06-verification.md) §25。`level_4` 有第 61 次才通过的原版样本。
      - **实际客户端**。原版 22 槽和 69 条订阅已接回，机器码依据见 `fixtures/game_client_truth.jsonl`。原版第 4、5、7 槽和 18 条房间轨迹见 [06-verification.md](06-verification.md) §21、§23。不要恢复已删除的手工移除或 Tick 分发，否则会重复执行。
 
-   - **1.3 后续工作焦点**：P1 客户端切换与活体服务端 `EntityRemoved` GSM 接线均已收官；下一步聚焦下述 **P2（共享落点的源码边界、管理器的真实调用链）**、**P3（需 Windows 宿主机/真机的少量开放冲突）** 与 **P4（179 条无真名函数与攻略手册剩余 `[推断]`/`[未知]` 证据补全）**。
-   - **1.4 质量准入纪律**：F1 地址审计已清账（`fake=0`、`move=0`、类型不一致 0）；不据此消除真实源码缺口。函数边界与片段模型以 `fixtures/function_coverage.tsv` 的逐行判词为准。
-2. **P2 — 剩余函数边界和接线**。设置页三个闭包已经实跑，见 [验证 §36](06-verification.md)。提交函数时的 `Vec::retain` 闭包已在两架构实跑，见 [验证 §37](06-verification.md#37-更新函数与提前提交)。30 个落点被多个原版函数共用，仍需逐项检查源码边界。原版 `0x3dee00`、`0x3e2830`、`0x4500c0` 和 `0x517690` 已有对应实现，见 [管理器台账](161-manager-gaps.md) 及 `fixtures/remote_dispatch_entries.tsv`。服务端连接表与实时流、战役设置与默认开局的调用边界仍需逐个核对。旧台账的七个节点排除见 C-20。
-3. **P3 — 解决跨平台与机制冲突**：按 [CONFLICTS.md](CONFLICTS.md) 收口剩余开放冲突（当前主缺口为 **C-12 Windows 宿主机超越函数复跑**，以及需真机/长期取证的 C-06/C-08/C-10/C-13；**C-01/C-02/C-03/C-04/C-05/C-07/C-09/C-11/C-15/C-16/C-17/C-18/C-19 均已关闭**）。
-4. **P4 — 符号命名与手册证据补全**：179 个无真名可归属函数与 `docs/guide/` 剩余的推断/未知条目（需补真机样本或运行时观测，单纯重读反汇编收益极低）。
+   - **1.3 后续工作焦点**：P1 客户端切换与活体服务端 `EntityRemoved` GSM 接线均已收官；下一步聚焦下述 **P2（共享落点的源码边界、管理器的真实调用链）**、**P3（需 Windows 宿主机/真机的少量开放冲突）** 与 **P4（符号来源复核与攻略手册剩余 `[推断]`/`[未知]` 证据补全）**。
+   - **1.4 地址审计**。`impl_audit.py` 对 `pin=addr` 的 `keep` 仅表示保留落点。`0x438880` 和 `0x444fd0` 在 `fixtures/impl_mismatch.tsv` 中为 `keep`，在 `fixtures/function_coverage.tsv` 的严格类型检查中仍为 `tight-mismatch`，不能视作已证同类型。
+2. **P2 — 源码边界与调用关系**。优先检查共用实现的 30 个落点及两条严格类型不匹配记录，区分泛型复用、父方法内的闭包与尚待拆分的独立实现。节点排除与构造函数弱匹配见 C-20、C-22。查服务端、准备页、构造订阅、双端评分与大厅来源前，先读[验证 §51–55](06-verification.md#51-本机服务端与房间广播)和[管理器台账](161-manager-gaps.md)，按已观测路径划定缺口。
+3. **P3 — 证据冲突**。原生 Windows 的数学库与浮点环境见 C-12。生命语义、跨构建定名、注册胶水与回放字段互斥分别见 C-06、C-08、C-10、C-13。开放状态以[冲突表](CONFLICTS.md)为准。
+4. **P4 — 定名与攻略手册**。按 `fixtures/function_coverage.tsv` 的现用名称来源和 `fixtures/naming_android.tsv` 的逐行裁决复核。179 条是 T87 输入样本，其中已有位置键补名和非游戏符号。攻略手册按[证据索引](guide/README.md)补齐缺失的真机观测。
 
 ## 2. 环境与常用复算命令
 
@@ -55,7 +55,7 @@
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-export HOME=$PWD/.agent-work/fakehome
+mkdir -p .agent-work
 
 # 1. 单元测试与扩展测试（回归保护，非复原进度）
 cargo test --offline
@@ -72,6 +72,7 @@ python3 tools/coverage_matrix.py --check
 
 # 3. 文档结构与引用检查
 python3 tools/check_doc_refs.py
+python3 tools/check_status.py
 python3 tools/docsec.py check docs/06-verification.md
 python3 tools/docsec.py check docs/16-client.md
 python3 fixtures/guide_debt_recount.py --check
@@ -82,15 +83,19 @@ cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fir
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json .agent-work/b.jsonl
 cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch --json .agent-work/c.jsonl
 python3 tools/bit_exact_attrib.py --json .agent-work/f.jsonl --axis fire --check-baseline
+python3 tools/bit_exact_attrib.py --json .agent-work/b.jsonl --axis batch --check-baseline
+python3 tools/bit_exact_attrib.py --json .agent-work/c.jsonl --axis batch_conv --check-baseline
 
 # 5. 客户端视觉帧对拍（回放流必须带 --seed-replays）
 cargo build --offline --features gdext-bindings && cp $CARGO_TARGET_DIR/debug/libgw2_rebuild.so client/
-Xvfb :99 -screen 0 1920x1160x24 -listen tcp -ac -nolisten unix &
+# frame_capture.py 自行启动 Xvfb。这里使用空闲的 :81，桌面抗锯齿验证另见 docs/06-verification.md §45。
 for S in original ours; do
-  python3 tools/frame_capture.py --side $S --flow replay --seed-replays \
+  .reference/venv/bin/python tools/frame_capture.py --side "$S" --flow replay --seed-replays \
     --stop-plan fixtures/frame_capture_freeze_plan.txt --out .agent-work/cap_$S --display-num 81
 done
-python3 tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/cap_ours --screens replay_play,replay_end
+# 停帧需要 Frida。下方的像素对比使用已安装 NumPy 与 Pillow 的系统 Python。
+python3 tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/cap_ours \
+  --screens replay_play,replay_end --out .agent-work/frame_diff.tsv
 ```
 
 ## 3. 已验证关闭的方向（避免重复试错）
@@ -124,7 +129,7 @@ python3 tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/c
 
 ## 5. 开发与合并常见陷阱
 
-1. **地址空间**：仓库文档与工具输出一律使用 **ELF vaddr（= RVA）**，frida 下断为 `base + RVA`；只有 Ghidra/REA 反编译文本中的 `FUN_` / `_DAT_` 地址需加 `0x100000`。
+1. **地址空间**：仓库文档与工具输出一律使用 **ELF vaddr（= RVA）**，frida 下断为 `base + RVA`。Ghidra/REA 反编译文本中的 `FUN_` / `_DAT_` 地址等于 `vaddr + 0x100000`，换回本仓库地址时减去 `0x100000`。
 2. **函数指针与 GOT 槽**：gdext 引擎调用与大量回调走 GOT 槽间接调用（`call *0x…(%rip)`），仅扫 `call rel32` 会严重漏报。凡给出“零调用/无写入者”的负结论，必须先用已知阳性槽（如 `0x9bac98`）验证扫描器有效。
 3. **静默不生效的三处陷阱**：
    - 增删 `.gd` / `.gdextension` 后未执行 `godot --headless --path client --import`；

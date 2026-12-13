@@ -147,7 +147,7 @@
 
 〔观测〕Linux `0x515e22..0x5160d5` 和 Android `0x407f4c..0x4081a4` 在客户端本帧更新之后刷新广播内容。服务端和客户端同时存在、状态为 Setup 且能取得端口时，读取最新人数、模式、锁定状态和房名。空房名保留。任一条件不满足只跳过这次写入，已缓存的上次内容仍可在本轮发送。显式撤销房间是另一条路径。
 
-### 4.2 Global Broker（`graphwar_server_broker_handler` & `server_broker_request_connection`）
+### 4.2 Global Broker （`graphwar_server_broker_handler` & `server_broker_request_connection`）
 
 〔观测〕进入 Battle 时，`GraphwarBackend` 仅在槽为空时安装处理器（Android `0x4077d0`）。原版工作线程从 Linux `0x437ce0`、Android `0x48e130` 开始。显式地址直接进入 TCP 建连。未指定地址时，Linux `0x437cff` 调用 `0x4581d0`。
 

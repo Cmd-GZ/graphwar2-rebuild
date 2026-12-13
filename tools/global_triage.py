@@ -41,7 +41,7 @@ T82（`docs/06-verification.md` (6-129)）给了 F3 的 153 条的判据（`na:s
     $PY tools/global_triage.py --control           # 正/负对照（T82 的 F3 裁决 + T71 的 31 条）
     $PY tools/global_triage.py                     # 全量：写 fixtures/global_triage.tsv + 打印统计
     $PY tools/global_triage.py --android-census    # 兄弟构建真名普查 + fixtures/global_triage_modules.tsv
-    $PY tools/global_triage.py --denom-outside     # T105：527 分母**之外**的真实源码函数 → fixtures/denom_outside.tsv
+    $PY tools/global_triage.py --denom-outside     # T105：Android 无项目行号的源码组 → fixtures/denom_outside.tsv
                                                    #   （预注册 fixtures/denom_outside_plan.txt；C0–C5 全过才写文件）
                                                    #   --control-only 只跑对照；--no-noloc 让 --android-census 输出与 T105 之前逐字节相同
     # T137 新增（预注册 fixtures/denom_refresh2_plan.txt）：分母外台账的**只读新鲜度闸**
@@ -1152,7 +1152,7 @@ def write_tsv(rows, path=OUT):
     cols = GLOBAL_COLS
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("# global_triage.tsv —— 由 tools/global_triage.py 生成，**不要手改**\n")
-        fh.write("# 一行 = 一个 Ghidra funcstart（13,263 个 .text 可分析函数），六类分类见文件头判据\n")
+        fh.write("# 一行 = 一个 Linux Ghidra 起点。real-missing 是游戏逻辑候选，不代表确认缺失的源码函数。计数单位见 docs/00-status.md §2.1。\n")
         fh.write("# 重算：.reference/venv/bin/python tools/global_triage.py\n")
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
@@ -2449,8 +2449,8 @@ def cmd_denom_outside(argv=None):
     print("\n   form × verdict：")
     for (f, v), n in sorted(form_mat.items()):
         print("     %-14s %-34s %4d" % (f, v, n))
-    print("\n   **分母外真实源码函数 X = %d**（机器码 %d）："
-          "real-missing %d / implemented(本模块) %d / implemented(跨模块同名) %d / scaffold-only %d"
+    print("\n   **Android 无项目行号的源码组 X = %d**（机器码 %d）："
+          "real-missing(未命中同名) %d / implemented(本模块同名) %d / implemented-alt(跨模块弱匹配) %d / scaffold-only %d"
           % (x_total, x_mc, len(g_miss), len(g_impl), len(g_alt), len(g_scaf)))
     # mixed 组灵敏度
     mixed = sum(1 for v in groups.values()
@@ -2465,7 +2465,7 @@ def cmd_denom_outside(argv=None):
 
     # ---- 写 TSV ----
     head = []
-    head.append("denom_outside.tsv —— T105：**527 分母之外**的真实源码函数全量量化（do not edit）")
+    head.append("denom_outside.tsv —— T105：Android 源码组与项目行号，供 Linux 归属表扩展口径使用（do not edit）")
     head.append("重算：$PY tools/global_triage.py --denom-outside   判据：fixtures/denom_outside_plan.txt（预注册，commit 342b534）")
     head.append("地址口径：ELF vaddr（RVA）。android_addr = **Android 2.0.60 arm64**；linux 侧只出现在 linux_pair 列的 K/N-join 里")
     head.append("来源：Android = .reference/steam/android-2.0.60/libgraphwarrust.so（未 strip，sha256 8a612e95…54df）")
@@ -2485,8 +2485,8 @@ def cmd_denom_outside(argv=None):
     head.append("计数（机器码 %d / 源码组 %d）：" % (len(rows), len(groups)))
     for k, v in sorted(agg.items()):
         head.append("  %-34s %d" % (k, v))
-    head.append("**分母外真实源码函数 X = %d 组 / %d 条机器码**：" % (x_total, x_mc))
-    head.append("  real-missing %d 组 / %d 条｜implemented(本模块) %d 组 / %d 条｜implemented-alt(跨模块同名, 弱证据) %d 组 / %d 条｜scaffold-only %d 组 / %d 条"
+    head.append("**Android 无项目行号的 X = %d 个源码组 / %d 条机器码**：" % (x_total, x_mc))
+    head.append("  real-missing(未命中同名) %d 组 / %d 条｜implemented(本模块同名) %d 组 / %d 条｜implemented-alt(跨模块同名, 弱证据) %d 组 / %d 条｜scaffold-only %d 组 / %d 条"
                 % (len(g_miss), sum(len(v) for v in g_miss.values()),
                    len(g_impl), sum(len(v) for v in g_impl.values()),
                    len(g_alt), sum(len(v) for v in g_alt.values()),
@@ -3068,7 +3068,7 @@ def main(argv=None):
     p.add_argument("--sample", action="store_true")
     p.add_argument("--android-census", action="store_true")
     p.add_argument("--denom-outside", dest="denom_outside", action="store_true",
-                   help="T105：量化 527 分母**之外**的真实源码函数 → fixtures/denom_outside.tsv"
+                   help="T105：量化 Android 无项目行号的源码组 → fixtures/denom_outside.tsv"
                         "（预注册 fixtures/denom_outside_plan.txt；C0–C5 全过才写）")
     p.add_argument("--control-only", dest="control_only", action="store_true",
                    help="--denom-outside 只跑 C0–C5 正/负对照，不写文件")

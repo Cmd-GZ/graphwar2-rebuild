@@ -3,7 +3,7 @@
 本文档汇总原版 `libgraphwarrust.so` 的模块划分、GDExtension 类清单、`GraphwarModuleContainer` 容器结构、与本仓库 `src/` 的文件级对照、跨构建符号匹配结论，以及当前尚未定位的地址悬案。
 
 > - **机器可读权威矩阵**：全部 82 个模块的逐行归属、锚点数与状态由 `tools/coverage_matrix.py` 自动维护，见 [coverage-matrix.tsv](coverage-matrix.tsv) 与 [149-coverage-matrix.md](149-coverage-matrix.md)。
-> - **逐函数真名台账**：348 个已定名函数的地址映射见 `fixtures/name_to_addr.tsv`；527 个可归属函数的实现分档见 `fixtures/function_coverage.tsv`。
+> - **逐项指认与命名**。`fixtures/name_to_addr.tsv`、`fixtures/name_to_addr_v2.tsv` 记录符号映射，同一地址可有多条记录。按 Linux 起点查当前采用的名字来源与实现分档，请看 `fixtures/function_coverage.tsv`。T87 补名输入与结果见 `fixtures/naming_android.tsv`。
 > - **地址约定**：本文一律使用 **ELF 虚拟地址（vaddr / RVA）**；Ghidra/REA 反编译地址等于 `vaddr + 0x100000`。
 
 ## 1. 模块分母与函数边界基准
@@ -87,9 +87,9 @@ pub struct GraphwarModuleContainer {
 
 > 文件内函数顺序对照见 `fixtures/file_structure.tsv`（基于 `Location` 源码行号），共识别出 8 处我方文件内函数排列与原版顺序不同（主要在 `graphwar_game_client.rs`、`graphwar_turn_manager.rs`、`graphwar_function_input.rs`）。
 
-## 6. 12,736 个无 `Location` 函数的跨构建匹配结论
+## 6. 归属表外 12,736 个起点的跨构建匹配结论
 
-Linux `.so` 中有 12,736 个 `.text` 函数不引用任何 `src/*.rs` `panic::Location`，无法直接定名。项目已系统评估了多种跨构建匹配方法（工具 `tools/callgraph_fingerprint.py`、`tools/hybrid_names.py`，台账 `fixtures/callgraph_fingerprint.tsv`、`fixtures/hybrid_names.tsv`），核心结论如下：
+Linux `.so` 的 13,263 个 `.text` 起点中，12,736 个未进 527 行项目行号归属表。切段会把行号与入口分开，完整函数仍可能引用项目行号。独立入口与候选的区分见[统计口径](00-status.md#21-函数级进度)。项目已系统评估了多种跨构建匹配方法（工具 `tools/callgraph_fingerprint.py`、`tools/hybrid_names.py`，台账 `fixtures/callgraph_fingerprint.tsv`、`fixtures/hybrid_names.tsv`），核心结论如下：
 
 | 方法 / 维度 | 留出半指标（正对照） | 结论与边界 |
 |---|---|---|
