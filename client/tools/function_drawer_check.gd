@@ -1,5 +1,5 @@
 extends SceneTree
-## `FunctionDrawer` 真节点验收脚本（`docs/16-client.md` §40）。
+## GraphwarPlane 内的 FunctionDrawer 与直接子节点 Line2D（docs/16-client.md §92）。
 ##
 ## ```text
 ## cargo build --features gdext-bindings
@@ -10,7 +10,7 @@ extends SceneTree
 ##
 ## 它验证的是「**复原的增量追加语义能不能真的落到 `Line2D` 上**」，不验证复原逻辑本身：
 ##
-## 1. `FunctionDrawer` 注册进了 `ClassDB`、是 `Control` 子类、能 `instantiate`；
+## 1. 棋盘在构造时建立三个不同控件，曲线表与实际的 Line2D 对应。
 ## 2. **增量**：喂 10 点 ⇒ 10 点；再喂 **12 个"前 10 个都不一样"**的点 ⇒ 只加到 12 点，
 ##    且 `get_point_position(0..9)` **仍是第一次喂的值**（这是"没重画"的**引擎侧**证据，
 ##    不是只看计数）；
@@ -18,12 +18,10 @@ extends SceneTree
 ## 4. 每个 player id 一条 `Line2D`，互不干扰；`remove_function` 之后重建是**新线**（从 0 点开始）；
 ## 5. `update_function_fade` 改的是 value 里那份 `Color` 的 alpha，再写回 `Line2D`；
 ## 6. `update_transform` 的 4 个被调者：位置 / 宽度 **0.125** / 缩放（`flip` 取负）/ 接点 **2**；
-## 7. `GraphwarPlane::build_children` 建出来的 3 个子节点**就是 `FunctionDrawer`**
-##    （不再是 `@Control@N`），进树之后 `ready` 不会重建。
+## 7. 验证入树与清场时的控件身份、队列释放和实体刷新。
 ##
 ## 这是**验收工具**，不是游戏逻辑（与 `selftest.gd` 一样放在 `tools/` 下，不进运行时路径）。
 
-const FD := "FunctionDrawer"
 const PLANE := "GraphwarPlane"
 const EXTENSION_PATH := "res://gw2rebuild.gdextension"
 
@@ -78,6 +76,9 @@ func _make_points(base: float, n: int) -> PackedVector2Array:
 	return out
 
 ## 从 drawer 的子节点里按 `line_instance_id()` 找出那条 `Line2D`。
+func _count_lines(c: Control) -> int:
+	return c.get_children().filter(func(node): return node is Line2D).size()
+
 func _line_by_id(drawer: Control, player_id: int) -> Line2D:
 	var want: int = int(drawer.call("line_instance_id", player_id))
 	if want == -1:
@@ -96,8 +97,8 @@ func _check_incremental(drawer: Object) -> void:
 	print("--- 增量追加（10 → 12 → 5）")
 	var c: Control = drawer
 
-	ok(int(drawer.call("function_count")) == 0, "刚建出来 function_count() == 0")
-	ok(c.get_child_count() == 0, "刚建出来没有子节点")
+	ok(int(drawer.call("line_count")) == 0, "刚建出来 line_count() == 0")
+	ok(_count_lines(c) == 0, "初始没有曲线")
 	ok(int(drawer.call("point_count", 1)) == -1, "没有的 id：point_count(1) == -1")
 	ok(int(drawer.call("written", 1)) == -1, "没有的 id：written(1) == -1")
 	ok(is_equal_approx(float(drawer.call("stored_alpha", 1)), -1.0),
@@ -108,8 +109,8 @@ func _check_incremental(drawer: Object) -> void:
 	print("      第一次 10 点：%s … %s" % [a[0], a[9]])
 	ok(int(drawer.call("update_function", 1, a, PACKED_COLOR)) == 10,
 		"第一次喂 10 点 ⇒ 返回 10（追加了 10 个）")
-	ok(int(drawer.call("function_count")) == 1, "function_count() == 1")
-	ok(c.get_child_count() == 1, "子节点个数 == 1（每个 player id 一条 Line2D）")
+	ok(int(drawer.call("line_count")) == 1, "line_count() == 1")
+	ok(_count_lines(c) == 1, "线条数 == 1（每个 player id 一条 Line2D）")
 	ok(int(drawer.call("created_line_total")) == 1, "created_line_total() == 1")
 	var line := _line_by_id(c, 1)
 	ok(line != null, "那条子节点是 Line2D（line_instance_id 能对到它）")
@@ -161,7 +162,7 @@ func _check_incremental(drawer: Object) -> void:
 	ok(int(drawer.call("written", 1)) == 12,
 		"已写入数仍是 12（原版提前 return 的那条不写回）")
 	ok(line.get_point_position(0).is_equal_approx(a[0]), "点还是老的（第一点没动）")
-	ok(c.get_child_count() == 1, "变短没有建新节点（还是 1 条线）")
+	ok(_count_lines(c) == 1, "变短没有建新节点（还是 1 条线）")
 	ok(int(drawer.call("rejected_call_total")) == 0, "正常调用没有被计入 rejected")
 
 # ---------------------------------------------------------------------------
@@ -174,8 +175,8 @@ func _check_players(drawer: Object) -> void:
 	var p2 := _make_points(7.0, 4)
 	ok(int(drawer.call("update_function", 2, p2, 0xff_00_00)) == 4,
 		"player 2 喂 4 点 ⇒ 返回 4")
-	ok(int(drawer.call("function_count")) == 2, "function_count() == 2")
-	ok(c.get_child_count() == 2, "子节点 == 2")
+	ok(int(drawer.call("line_count")) == 2, "line_count() == 2")
+	ok(_count_lines(c) == 2, "线条数 == 2")
 	ok(int(drawer.call("point_count", 1)) == 12, "player 1 仍是 12 点（互不干扰）")
 	ok(int(drawer.call("point_count", 2)) == 4, "player 2 是 4 点")
 	ok(int(drawer.call("written", 2)) == 4, "player 2 的已写入数 == 4")
@@ -200,7 +201,7 @@ func _check_remove(drawer: Object) -> void:
 	var c: Control = drawer
 	var old_id: int = int(drawer.call("line_instance_id", 1))
 	ok(bool(drawer.call("remove_function", 1)) == true, "remove_function(1) == true")
-	ok(int(drawer.call("function_count")) == 1, "function_count() == 1")
+	ok(int(drawer.call("line_count")) == 1, "line_count() == 1")
 	ok(int(drawer.call("removed_line_total")) == 1, "removed_line_total() == 1")
 	ok(int(drawer.call("line_instance_id", 1)) == -1, "表里已经没有 player 1")
 	ok(int(drawer.call("point_count", 1)) == -1, "player 1 的 point_count() == -1")
@@ -209,14 +210,14 @@ func _check_remove(drawer: Object) -> void:
 
 	# `queue_free` 要到帧末才回收 ⇒ 等一帧再数子节点。
 	await process_frame
-	ok(c.get_child_count() == 1, "queue_free 生效后子节点 == 1（实际 %d）" % c.get_child_count())
+	ok(_count_lines(c) == 1, "queue_free 生效后线条数 == 1（实际 %d）" % _count_lines(c))
 
 	# 重建：**新线、从 0 点开始**（原版 `remove_function` 是 queue_free，重建不复用旧点）。
 	var fresh := _make_points(200.0, 10)
 	ok(int(drawer.call("update_function", 1, fresh, PACKED_COLOR)) == 10,
 		"重建 player 1：喂 10 点 ⇒ 返回 10（新线从 0 开始，不是 0 增量）")
 	await process_frame
-	ok(c.get_child_count() == 2, "重建后子节点 == 2（实际 %d）" % c.get_child_count())
+	ok(_count_lines(c) == 2, "重建后线条数 == 2（实际 %d）" % _count_lines(c))
 	ok(int(drawer.call("created_line_total")) == 3, "created_line_total() == 3")
 	var line := _line_by_id(c, 1)
 	ok(line != null and line.get_instance_id() != old_id, "重建出来的是一条**新** Line2D")
@@ -257,8 +258,8 @@ func _check_fade(drawer: Object) -> void:
 func _check_transform(drawer: Object) -> void:
 	print("--- update_transform")
 	var c: Control = drawer
-	ok(int(drawer.call("update_transform", 2.0, 3.0, Vector2(1.5, 0.5), false)) == 2,
-		"update_transform(2,3,Vector2(1.5,0.5),false) 动了 2 条线")
+	ok(int(drawer.call("update_transform", 2.0, 3.0, 1.5, false)) == 2,
+		"update_transform(2,3,1.5,false) 动了 2 条线")
 	ok(int(drawer.call("transform_line_total")) == 2, "transform_line_total() == 2")
 	var line := _line_by_id(c, 1)
 	var other := _line_by_id(c, 2)
@@ -267,12 +268,12 @@ func _check_transform(drawer: Object) -> void:
 			"每条线 set_position(Vector2(2,3))：%s" % str(line.position))
 		ok(is_equal_approx(line.width, LINE_WIDTH),
 			"set_width(0.125)：实际 %f" % line.width)
-		ok(line.scale.is_equal_approx(Vector2(1.5, 0.5)),
-			"flip=false ⇒ set_scale(原样)：%s" % str(line.scale))
+		ok(line.scale.is_equal_approx(Vector2(1.5, -1.5)),
+			"flip=false ⇒ set_scale(s,-s)：%s" % str(line.scale))
 		ok(line.joint_mode == LINE_JOINT, "set_joint_mode(2)：实际 %d" % line.joint_mode)
 	if other != null:
 		ok(is_equal_approx(other.width, LINE_WIDTH), "player 2 的线也被设了宽度 0.125")
-	ok(int(drawer.call("update_transform", 0.0, 0.0, Vector2(2.0, 2.0), true)) == 2,
+	ok(int(drawer.call("update_transform", 0.0, 0.0, 2.0, true)) == 2,
 		"flip=true 也动了 2 条线")
 	ok(int(drawer.call("transform_line_total")) == 4, "transform_line_total() 累加到 4")
 	if line != null:
@@ -290,8 +291,8 @@ func _check_edges(drawer: Object) -> void:
 	var c: Control = drawer
 	ok(int(drawer.call("update_function", 7, PackedVector2Array(), PACKED_COLOR)) == 0,
 		"喂空数组 ⇒ 返回 0（一个点都没加）")
-	ok(int(drawer.call("function_count")) == 3,
-		"但节点已经建了（原版建节点在长度判定之前）⇒ function_count() == 3")
+	ok(int(drawer.call("line_count")) == 3,
+		"但节点已经建了（原版建节点在长度判定之前）⇒ line_count() == 3")
 	ok(int(drawer.call("point_count", 7)) == 0, "那条线 0 个点")
 	ok(int(drawer.call("written", 7)) == 0, "那条线的已写入数 0")
 	ok(bool(drawer.call("remove_function", 7)) == true, "把空线删掉")
@@ -306,73 +307,52 @@ func _check_edges(drawer: Object) -> void:
 		"player_id 超出 i32 ⇒ remove_function 返回 false")
 	ok(int(drawer.call("rejected_call_total")) == before + 3, "三次越界都被计入 rejected")
 	await process_frame
-	ok(c.get_child_count() == 2, "删掉空线、拒绝越界之后子节点仍是 2（实际 %d）"
-		% c.get_child_count())
+	ok(_count_lines(c) == 2, "删掉空线、拒绝越界之后线条数仍是 2（实际 %d）"
+		% _count_lines(c))
 
 # ---------------------------------------------------------------------------
 # 7. GraphwarPlane 的 3 个子节点**就是** FunctionDrawer
 # ---------------------------------------------------------------------------
 
 func _check_plane() -> void:
-	print("--- %s" % PLANE)
-	var plane: Object = _check_class(PLANE, ["build_children", "function_drawer_count"])
-	if plane == null:
+	var c := _check_class(PLANE, ["axis_drawer", "entity_drawer", "effect_drawer"]) as Control
+	if c == null:
 		return
-	var c: Control = plane
-	c.set_size(Vector2(1000.0, 600.0))
-
-	ok(int(plane.call("build_children")) == 3, "build_children() 返回 3")
-	ok(c.get_child_count() == 3, "子节点个数 == 3（实际 %d）" % c.get_child_count())
-	var names := PackedStringArray()
-	var fd_count := 0
-	var ctrl_count := 0
-	for i in range(c.get_child_count()):
-		var kid: Node = c.get_child(i)
-		names.append("%s(%s)" % [kid.get_class(), kid.name])
-		if kid is FunctionDrawer:
-			fd_count += 1
-		if kid is Control:
-			ctrl_count += 1
-	print("      子节点: %s" % ", ".join(names))
-	ok(fd_count == 3, "3 个子节点全是 FunctionDrawer（实际 %d）" % fd_count)
-	ok(ctrl_count == 3, "它们仍然是 Control 子类（实际 %d）" % ctrl_count)
-	ok(String(c.get_child(0).name).contains("FunctionDrawer"),
-		"自动名里带类名：%s（不再是 @Control@N）" % String(c.get_child(0).name))
-
-	# 真的能喂：只喂第 1 个 drawer，另外两个必须还是 0 条线。
-	var pts := _make_points(0.0, 6)
-	ok(int(c.get_child(0).call("update_function", 5, pts, 0x00_00_ff)) == 6,
-		"plane 的第 0 个子节点能 update_function（追加 6）")
-	ok(int(c.get_child(0).call("point_count", 5)) == 6, "它的 player 5 有 6 个点")
-	ok(int(c.get_child(1).call("function_count")) == 0, "第 1 个子节点没有曲线")
-	ok(int(c.get_child(2).call("function_count")) == 0, "第 2 个子节点没有曲线")
-	ok(int(plane.call("function_drawer_count")) == 3, "plane.function_drawer_count() == 3")
-
+	c.size = Vector2(1000.0, 600.0)
+	ok(c.clip_contents and c.get_child_count() == 3, "构造后已裁剪且恰有三个控件")
+	var children := c.get_children()
+	var classes := ["AxisDrawer", "EntityDrawer", "EffectDrawer"]
+	var fields := ["axis_drawer", "entity_drawer", "effect_drawer"]
+	var z := [-1, 2, 3]
+	for i in 3:
+		var node := children[i] as Control
+		ok(node != null and node.is_class(classes[i]) and node == c.call(fields[i]),
+			"第 %d 个直接子节点对应 %s" % [i, classes[i]])
+		ok(node.z_index == c.z_index + z[i], "相对层级 %d" % z[i])
+	ok(c.call("line_count") == 0, "棋盘曲线表初始为空")
+	c.call("update_function", 210, PackedVector2Array(), 0x00_00_ff)
+	var first := _line_by_id(c, 210)
+	ok(first != null and first.get_parent() == c and first.z_index == c.z_index + 1,
+		"空前缀已经建线，直接挂在棋盘并保存 z+1")
+	ok(c.call("update_function", 210, _make_points(0.0, 6), 0x00_00_ff) == 6,
+		"同一条线追加 6 点")
 	root.add_child(c)
 	await process_frame
 	await process_frame
-	ok(int(plane.call("ready_call_count")) >= 1, "进树之后 _ready 被引擎调到")
-	ok(c.get_child_count() == 3, "`ready` 没有重复建子节点（还是 3 个）")
-	var still_fd := 0
-	for i in range(c.get_child_count()):
-		if c.get_child(i) is FunctionDrawer:
-			still_fd += 1
-	ok(still_fd == 3, "进树之后 3 个还是 FunctionDrawer（实际 %d）" % still_fd)
-	ok(int(c.get_child(0).call("point_count", 5)) == 6,
-		"进树/`_ready` 不会清掉已经喂进去的点（还是 6）")
-
-	var first_drawer := c.get_child(0)
-	ok(bool(plane.call("mount_live_drawers")), "挂载实机绘制层")
-	var ent := plane.call("entity_drawer") as Control
-	ok(ent != null, "实体层可见")
-	plane.call("clear_live_state")
-	ok(int(first_drawer.call("function_count")) == 0, "清场移除已有线条")
-	if ent != null:
-		ok(bool(ent.call("kernel_dirty")), "清场设置实体层脏标志")
-		await process_frame
-		await process_frame
-		ok(not bool(ent.call("kernel_dirty")), "实体层处理后清除脏标志")
-
+	ok(c.call("ready_call_count") == 1, "首次入树只触发一次 ready")
+	ok(c.get_child_count() == 4 and first == _line_by_id(c, 210)
+		and first.get_point_count() == 6, "入树后保留曲线及各点")
+	ok(c.call("mount_live_drawers"), "绑定显示参数")
+	for i in 3:
+		ok(children[i] == c.get_child(i), "入树和绑定均保留 %s" % classes[i])
+	var ent := c.call("entity_drawer") as Control
+	c.call("clear_live_state")
+	ok(c.call("line_count") == 0 and first.is_queued_for_deletion(), "清场立即删除表项并排队释放线条")
+	ok(ent.call("kernel_dirty"), "清场设置实体层脏标志")
+	await process_frame
+	await process_frame
+	ok(c.get_children() == children and not is_instance_valid(first), "释放曲线后只留下原有三个控件")
+	ok(not ent.call("kernel_dirty"), "实体层处理后清除脏标志")
 	c.queue_free()
 	await process_frame
 
@@ -380,9 +360,36 @@ func _check_plane() -> void:
 # 入口
 # ---------------------------------------------------------------------------
 
+func _check_disconnect() -> void:
+	var c := ClassDB.instantiate(PLANE) as Control
+	c.size = Vector2(712.25, 427.75)
+	root.add_child(c)
+	await process_frame
+	await process_frame
+	c.call("update_function", 211, PackedVector2Array(), PACKED_COLOR)
+	c.call("update_function", 212, _make_points(0.0, 1), PACKED_COLOR)
+	var empty := _line_by_id(c, 211)
+	var full := _line_by_id(c, 212)
+	ok(empty != null and full != null, "断线前同时存在空线和非空线")
+	var before := int(c.call("drawn_rect_total"))
+	var transforms := int(c.call("transform_total"))
+	c.set("game_client_present", false)
+	c.queue_redraw()
+	await process_frame
+	await process_frame
+	ok(c.call("transform_total") > transforms, "无客户端时仍执行棋盘变换")
+	ok(c.call("drawn_rect_total") == before, "无客户端时跳过黑框")
+	ok(c.call("line_count") == 0 and c.get_child_count() == 3, "无客户端的绘制分支清空曲线表")
+	ok(not is_instance_valid(empty) and not is_instance_valid(full), "空线与非空线都已释放")
+	await process_frame
+	ok(c.call("line_count") == 0 and c.get_child_count() == 3, "第二帧仍保留三个控件")
+	c.queue_free()
+	await process_frame
+
+
 func _initialize() -> void:
 	# 0) 扩展加载了吗？第一次跑到（没有 `.godot/extension_list.cfg`）时不会，显式补一次。
-	if not ClassDB.class_exists(FD):
+	if not ClassDB.class_exists(PLANE):
 		var err: int = GDExtensionManager.load_extension(EXTENSION_PATH)
 		print("      GDExtensionManager.load_extension(%s) -> %d" % [EXTENSION_PATH, err])
 
@@ -391,19 +398,14 @@ func _initialize() -> void:
 	ok(ClassDB.class_exists("EntityDrawer"), "对照组：EntityDrawer 仍在（§34）")
 	ok(ClassDB.class_exists("EffectDrawer"), "对照组：EffectDrawer 仍在（§37）")
 
-	var drawer: Object = _check_class(FD, [
+	ok(not ClassDB.class_exists("FunctionDrawer"), "曲线绘制器为棋盘内部字段")
+	var drawer: Object = _check_class(PLANE, [
 		"update_function", "remove_function", "update_transform", "update_function_fade",
-		"function_count", "point_count", "written", "stored_alpha", "line_instance_id",
+		"line_count", "point_count", "written", "stored_alpha", "line_instance_id",
 		"add_point_total", "created_line_total", "removed_line_total",
 		"rejected_call_total", "transform_line_total", "fade_call_total",
 	])
 	if drawer != null:
-		# 有界否定：原版 `FunctionDrawer::draw` 在 x86 侧没有落点 ⇒ 本类**没有** `_draw`。
-		var has_draw := false
-		for m in drawer.get_method_list():
-			if String(m.name) == "draw_call_count":
-				has_draw = true
-		ok(not has_draw, "有界否定：本类不暴露 `draw` 计数（x86 侧 FunctionDrawer::draw 未定位）")
 		await _check_incremental(drawer)
 		await _check_players(drawer)
 		await _check_remove(drawer)
@@ -413,15 +415,8 @@ func _initialize() -> void:
 		drawer.queue_free()
 		await process_frame
 
-	# GDScript 的 `.new()`：扩展类的第三条实例化路径。
-	var fresh: Object = FunctionDrawer.new()
-	ok(fresh != null and fresh is Control, "FunctionDrawer.new() 出来的是 Control")
-	if fresh != null:
-		var fw: Control = fresh
-		ok(int(fw.call("function_count")) == 0, "新实例是空的")
-		fw.free()
-
 	await _check_plane()
+	await _check_disconnect()
 	_finish()
 
 func _finish() -> void:

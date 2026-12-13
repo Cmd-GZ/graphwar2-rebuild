@@ -14,11 +14,15 @@ func run() -> void:
 			root.add_child(main)
 			await process_frame
 			await process_frame
+			var plane := main.find_child("GraphwarPlane", true, false) as Control
 			ok = main.is_class("GraphwarRootNode") \
 				and main.has_method("audio_loaded_count") \
 				and int(main.call("audio_loaded_count")) == 6 \
 				and main.find_child("MainMenu", true, false) != null \
-				and main.find_child("EntityDrawer", true, false) != null \
+				and plane != null and plane.clip_contents and plane.get_child_count() >= 3 \
+				and plane.get_child(0).is_class("AxisDrawer") \
+				and plane.get_child(1).is_class("EntityDrawer") \
+				and plane.get_child(2).is_class("EffectDrawer") \
 				and load("res://assets/basic_soldier.ctex") is Texture2D \
 				and load("res://assets/button_font.res") is Font
 			main.queue_free()

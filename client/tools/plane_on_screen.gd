@@ -6,9 +6,8 @@ extends Control
 ##
 ## # 它证明什么
 ##
-## 场景里那一个 `GraphwarPlane` 节点是 **Rust 侧的扩展类**（`src/_scaffold/graphwar_plane_class.rs`），
-## 不是 GDScript 仿制品。它进树后自己建 3 个 `FunctionDrawer` 子节点（§40），本脚本只做
-## 原版播放屏该做的三件事：
+## GraphwarPlane（src/graphwar_plane.rs）自行管理三个控件、线条和障碍贴图。
+## 本脚本负责提供测试数据和时钟。
 ##
 ## ```text
 ## ① 拿一条**真实弹道**的点序列      —— 内核 `GW2Rebuild.path_calculate()`（复原的
@@ -40,12 +39,8 @@ extends Control
 ## 交给 `set_function_points` —— 这一次窄化发生在**内核 API 边界**，与 `FunctionDrawer`
 ## 里 `cvtsd2ss`（§40.4b）是同一处掉队，不额外丢精度。
 ##
-## # 屏幕上的位置（`update_transform` 的实参是**我方选择**）
-##
-## 原版的 `FunctionDrawer::update_transform`（`0x499050`）调用点在 `GraphwarPlane::draw`
-## 里（`0x4b6147`），三个实参只解出一半（§42.5 第 4 条）⇒ 本类**没有**接。
-## 但 `Line2D` 的点是**棋盘坐标**（`x ∈ [-25,25]`、`y ∈ [-15,15]`），不摆位置就是挤在
-## 原点附近 50×30 像素的一团。本场景按 `graphwar_plane::to_pixel` 那套换算摆一次：
+## 棋盘在 GraphwarPlane::draw 内（0x4b6147）调用 FunctionDrawer::update_transform。
+## 在这个 1000 × 600 场景中，实参对应下面的值。
 ##
 ## ```text
 ## position = PIXEL_OFFSET = (500, 300)      ; 像素 = 20*棋盘 + (500,300)
@@ -68,7 +63,6 @@ extends Control
 
 const KERNEL_CLASS := "GW2Rebuild"
 const PLANE_CLASS := "GraphwarPlane"
-const DRAWER_CLASS := "FunctionDrawer"
 const SCENE_PATH := "res://tools/plane_on_screen.tscn"
 
 ## 真实抓包里的函数文本（`fixtures/protocol_match.jsonl` 第 20 行）。
@@ -89,8 +83,6 @@ const TEAM_COLOR := 0x00_00_68_7D
 const POINTS_PER_TICK := 30.0
 ## `graphwar_plane::PX_PER_UNIT` = CANVAS_W / BOARD_W = 1000 / 50。
 const PX_PER_UNIT := 20.0
-## `graphwar_plane::PIXEL_OFFSET` = (500, 300)（`to_pixel` 的加法项，逐位）。
-const PIXEL_OFFSET := Vector2(500.0, 300.0)
 ## 自动播放时每帧推进几个 tick（**我方选择**：只影响看的速度，不影响最终点数）。
 const AUTOPLAY_TICKS_PER_FRAME := 4.0
 
@@ -101,13 +93,11 @@ const AUTOPLAY_TICKS_PER_FRAME := 4.0
 var capture_path := ""
 
 var _plane: Control
-var _drawer: Control
 var _kernel: Object
 var _points: PackedFloat64Array
 var _total := 0
 var _tick := 0.0
 var _install_error := ""
-var _transform_done := false
 var _settle_frames := 0
 var _shot_done := false
 
@@ -176,7 +166,6 @@ func install() -> bool:
 	for i in _total:
 		_points[i * 2] = pts[i].x
 		_points[i * 2 + 1] = pts[i].y
-	_plane.call("build_children")
 	_plane.call("set_function_points", PLAYER_ID, _points, ACTIVE_TICK, TEAM_COLOR)
 
 	# ③ 推到第一个"在场"的 tick（原版 `active_tick < tick` 才在场，§42.2 的 `jbe`）。
@@ -191,14 +180,6 @@ func install() -> bool:
 func _process(_delta: float) -> void:
 	if _plane == null or _total == 0:
 		return
-
-	# `update_transform` 只对**已经建出来**的 `Line2D` 生效，所以等第一条线出现再摆一次
-	# （原版这个调用在 `GraphwarPlane::draw` 里，`0x4b6147`，本类尚未接 —— §42.5 第 4 条）。
-	_drawer = _plane.get_child(0) if _plane.get_child_count() > 0 else null
-	if not _transform_done and _drawer != null and int(_drawer.call("function_count")) > 0:
-		_drawer.call("update_transform", PIXEL_OFFSET.x, PIXEL_OFFSET.y,
-			Vector2(PX_PER_UNIT, -PX_PER_UNIT), false)
-		_transform_done = true
 
 	if autoplay and _tick < final_tick():
 		_tick = minf(_tick + AUTOPLAY_TICKS_PER_FRAME, final_tick())
@@ -228,9 +209,9 @@ func final_tick() -> float:
 
 ## 曲线是否已经全揭出来（`Line2D` 上的点数 == 喂进去的点数）。
 func is_fully_revealed() -> bool:
-	if _drawer == null:
+	if _plane == null:
 		return false
-	return int(_drawer.call("point_count", PLAYER_ID)) >= _total
+	return int(_plane.call("point_count", PLAYER_ID)) >= _total
 
 func install_error() -> String:
 	return _install_error
@@ -247,20 +228,17 @@ func player_id() -> int:
 func plane() -> Control:
 	return _plane
 
-func drawer() -> Control:
-	return _drawer
-
 ## 一条记录（验收脚本打印/断言用；键名就是文档里那张表的行）。
 func report() -> Dictionary:
 	var line_points := -1
 	var written := -1
 	var add_points := -1
 	var line_instance := -1
-	if _drawer != null:
-		line_points = int(_drawer.call("point_count", PLAYER_ID))
-		written = int(_drawer.call("written", PLAYER_ID))
-		add_points = int(_drawer.call("add_point_total"))
-		line_instance = int(_drawer.call("line_instance_id", PLAYER_ID))
+	if _plane != null:
+		line_points = int(_plane.call("point_count", PLAYER_ID))
+		written = int(_plane.call("written", PLAYER_ID))
+		add_points = int(_plane.call("add_point_total"))
+		line_instance = int(_plane.call("line_instance_id", PLAYER_ID))
 	var out := {
 		"kernel": KERNEL_CLASS,
 		"kernel_ok": _install_error == "",
@@ -285,7 +263,7 @@ func report() -> Dictionary:
 		out["function_write_total"] = int(_plane.call("function_write_total"))
 		out["function_point_total"] = int(_plane.call("function_point_total"))
 		out["reveal_redraw_count"] = int(_plane.call("reveal_redraw_count"))
-		out["function_drawer_count"] = int(_plane.call("function_drawer_count"))
+		out["line_count"] = int(_plane.call("line_count"))
 	return out
 
 # ---------------------------------------------------------------------------

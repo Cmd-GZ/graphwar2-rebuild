@@ -4559,16 +4559,8 @@ impl GraphwarRootNode {
     fn clear_live_play_visuals(&mut self) {
         self.clear_plane_state();
         if let Some(plane) = &mut self.play_plane {
-            let entity_drawer = plane.bind().entity_drawer();
-            let obstacle_drawer = plane.bind().obstacle_drawer();
-            if let Some(mut ed) = entity_drawer
-                .and_then(|ed| ed.try_cast::<crate::entity_drawer::EntityDrawer>().ok())
-            {
-                ed.bind_mut().sync_live_entities(&[], 0, true, 0);
-            }
-            if let Some(mut obs) = obstacle_drawer {
-                obs.call("clear_obstacles", &[]);
-            }
+            let mut drawer = plane.bind().entity_drawer();
+            drawer.bind_mut().sync_live_entities(&[], 0, true, 0);
         }
         self.last_synced_function_events = 0;
         if let Some(psc) = &self.play_screen_control {
@@ -4607,9 +4599,6 @@ impl GraphwarRootNode {
             let mut a = audio.borrow_mut();
             a.stop_all();
             a.set_hidden_muted(false);
-        }
-        if let Some(plane) = &mut self.play_plane {
-            plane.set("game_client_present", &false.to_variant());
         }
         self.clear_live_play_visuals();
         self.control_state.previous_game_state = None;
@@ -4708,9 +4697,6 @@ impl GraphwarRootNode {
         self.live_server_port = port;
         self.live_client = Some(client);
         self.control_state.previous_game_state = Some(GraphwarGameState::WaitingForFunctions);
-        if let Some(plane) = &mut self.play_plane {
-            plane.set("game_client_present", &true.to_variant());
-        }
         self.settle_local_loopback(|c| {
             c.game_state() == GameState::WaitingForFunctions && !c.entities_snapshot().is_empty()
         });
@@ -4913,9 +4899,6 @@ impl GraphwarRootNode {
         let cur_state = GraphwarGameState::from_u8(client.game_state_byte());
         self.live_client = Some(client);
         self.control_state.previous_game_state = cur_state;
-        if let Some(plane) = &mut self.play_plane {
-            plane.set("game_client_present", &true.to_variant());
-        }
         self.show_screen_internal(Screen::PlayScreen);
         self.sync_live_client_to_scene();
         true
@@ -5260,7 +5243,6 @@ impl GraphwarRootNode {
             axis_mode,
             func_mode,
             overview,
-            obstacle_data,
             end_of_turn_tick,
             turn_limit,
             turn_count,
@@ -5296,8 +5278,6 @@ impl GraphwarRootNode {
                 client.axis_mode(),
                 client.function_mode(),
                 client.team_overview().packed(),
-                client.module::<crate::graphwar_obstacle_manager::GraphwarObstacleManager>()
-                    .borrow().data.clone(),
                 client.end_of_turn_tick(),
                 client.turn_limit(),
                 client.turn_count(),
@@ -5315,22 +5295,16 @@ impl GraphwarRootNode {
 
         // 1. 棋盘与五大绘制层（Axis / Obstacle / Entity / Function / Effect）
         if let Some(plane) = &mut self.play_plane {
-            let client_present = game_state != GameState::Disconnected;
-            plane.set("game_client_present", &client_present.to_variant());
             let mirror_x = crate::entity_drawer::team_mirror(overview);
             plane.set("mirror_x", &mirror_x.to_variant());
             {
                 let mut board = plane.bind_mut();
                 board.begin_live_frame();
                 board.set_axis_mode(i64::from(axis_mode.as_u8()));
-                board.sync_obstacle_events(obstacle_data, &obstacle_ops);
+                board.sync_obstacle_events(&obstacle_ops);
             }
-            let ent_drawer = plane.bind().entity_drawer();
-            if let Some(mut ed) = ent_drawer
-                .and_then(|ed| ed.try_cast::<crate::entity_drawer::EntityDrawer>().ok())
-            {
-                ed.bind_mut().sync_live_entities(&entities, overview, show_names, now_tick);
-            }
+            let mut drawer = plane.bind().entity_drawer();
+            drawer.bind_mut().sync_live_entities(&entities, overview, show_names, now_tick);
 
             // 0x4b6339，棋盘从当前客户端读取活跃函数及原始点列。
             plane.bind_mut().feed_and_sync_transform();
@@ -5604,14 +5578,14 @@ impl GraphwarRootNode {
         let size = Vector2::new(VIEWPORT_SIZE.0, VIEWPORT_SIZE.1);
         screen.set_size(size);
 
-        // 棋盘本体：`GraphwarPlane`（画一个棋盘框 + 3 个 `FunctionDrawer` 占位子节点）。
+        // 使用棋盘 init 创建的同一套绘制器。
         let mut plane = GraphwarPlane::new_alloc();
         plane.set_name(&StringName::from(PLANE_NODE_NAME));
         plane.set_size(size);
 
         // 实体绘制器：原版是 `GraphwarPlane` 的**子节点**、**没** `set_name`
         // ⇒ 这里也不命名（引擎会给 `@EntityDrawer@N`，与 dump 里一致）。
-        let mut drawer = EntityDrawer::new_alloc();
+        let mut drawer = plane.bind().entity_drawer();
         drawer.set_size(size);
         // 3 个假士兵：`spawn_entity` / `set_entity_name` 是本类的 `#[func]`
         // （`entity_drawer.rs` 里是私有方法）⇒ 走动态调用，等价于 GDScript 那一侧。
@@ -5626,7 +5600,6 @@ impl GraphwarRootNode {
             );
         }
 
-        plane.add_child(&drawer.clone().upcast::<Node>());
         screen.add_child(&plane.clone().upcast::<Node>());
 
         self.plane = Some(plane);
@@ -8112,25 +8085,14 @@ impl GraphwarRootNode {
         let Some(plane) = &self.play_plane else {
             return PackedVector2Array::new();
         };
-        let mut out = PackedVector2Array::new();
         for child in plane.get_children().iter_shared() {
-            if child.get_class().to_string() != "FunctionDrawer" {
-                continue;
-            }
-            for sub in child.get_children().iter_shared() {
-                if let Ok(line) = sub.try_cast::<godot::classes::Line2D>() {
-                    if line.is_queued_for_deletion() {
-                        continue;
-                    }
-                    let pts = line.get_points();
-                    if !pts.is_empty() {
-                        out = pts;
-                        return out;
-                    }
+            if let Ok(line) = child.try_cast::<godot::classes::Line2D>() {
+                if !line.is_queued_for_deletion() && line.get_point_count() > 0 {
+                    return line.get_points();
                 }
             }
         }
-        out
+        PackedVector2Array::new()
     }
 
     #[func]

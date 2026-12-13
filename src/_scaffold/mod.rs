@@ -53,8 +53,9 @@ pub mod axis_drawer_class;
 pub mod broker;
 pub mod capi;
 pub mod diffconv;
-// T57：`function_drawer_class` 的 gdext 节点类已搬回 `src/function_drawer.rs` —— 原版把 `#[derive(GodotClass)]`
-// struct 与方法体写在同一个 `function_drawer.rs` 里（`panic::Location` 为证）。
+// 棋盘持有两个普通 Rust 绘制器。供 GDScript 验收的读写接口集中在这里。
+#[cfg(feature = "gdext-bindings")]
+pub mod plane_probes;
 // T57：`entity_drawer_class` 的 gdext 节点类已搬回 `src/entity_drawer.rs` —— 原版把 `#[derive(GodotClass)]`
 // struct 与方法体写在同一个 `entity_drawer.rs` 里（`panic::Location` 为证）。
 // T63：`graphwar_ad_switch_class` 的 gdext 节点类已搬回 `src/graphwar_ad_switch.rs` —— 原版把
@@ -91,8 +92,6 @@ pub(crate) mod bot_workers;
 // struct 与方法体写在同一个 `graphwar_plane.rs` 里（`panic::Location` 为证）。
 // T57：`long_press_animation_class` 的 gdext 节点类已搬回 `src/graphwar_long_press_animation.rs` —— 原版把 `#[derive(GodotClass)]`
 // struct 与方法体写在同一个 `graphwar_long_press_animation.rs` 里（`panic::Location` 为证）。
-// T57：`obstacle_drawer_class` 的 gdext 节点类已搬回 `src/obstacle_drawer.rs` —— 原版把 `#[derive(GodotClass)]`
-// struct 与方法体写在同一个 `obstacle_drawer.rs` 里（`panic::Location` 为证）。
 // Wave 4 Slice 3A 已退役：`net_events_class` 已由实时 `LiveGameClient` + `ModuleContainerRemoteHost` 接管。
 // 两个**原版 Rust 模块里本来就有**的时间常量的取值口（T42）：连接超时
 // `graphwar_client_connection_handler::CONNECT_TIMEOUT_SECS = 30`（arm64 `0x48dccc mov w1,#0x1e`）

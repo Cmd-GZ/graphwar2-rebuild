@@ -2,11 +2,9 @@
 //!
 //! # 它是什么（一句话）
 //!
-//! 它**不用任何绘图图元**：把障碍物**画进一张 CPU 侧的 `Image`**（`PackedByteArray` 逐字节填），
-//! 再 `ImageTexture::create_from_image` 上传，挂到**自己建的 `Sprite2D`** 上，
-//! 最后按平面 `Control::get_size()` 设 `position` / `scale`。
-//! ⇒ 障碍物是**节点 + 纹理**，和 `entity_drawer`（士兵）、`function_drawer`（曲线）同一个设计取向：
-//! 图元只有 7 个函数会用（`docs/16-client.md` §23.4 的有界穷举），本模块**不在**那 7 个里。
+//! 〔观测〕棋盘内嵌一个 ObstacleDrawer。首轮建立纹理和直接挂在棋盘上的 Sprite2D。
+//! 随后每次更新先同步位置和缩放，再改写矩形内的 alpha 并提交纹理。
+//! LA8 的亮度恒为零，alpha 为障碍掩膜字节的按位取反。
 //!
 //! # 函数表（arm64 2.0.60 未 strip）
 //!
@@ -22,19 +20,17 @@
 //! |---|---|---|---|
 //! | `GraphwarPlane::init` | **`0x4b7380`** | 1776 | `src/obstacle_drawer.rs:37:97`（槽 `0x954ea0`） |
 //!
-//! 也就是说 **`ObstacleDrawer` 的构造发生在 `GraphwarPlane::init` 里**（那一行是 `init` 体内的
-//! `ObstacleDrawer::new(..)` 调用/字段初始化）。⇒ 平面的 `init` 被 `docs/02` §21 同时记在
-//! `graphwar_plane`（3 个 FunctionDrawer）与本节（`obstacle_drawer.rs:37:97`）名下，
-//! 两处都对：**同一个函数体里有来自两个源文件的行**。
+//! 〔观测〕两种架构的 init 均在这里创建 LA8 图像。纹理与精灵这时均为空。
+//! `tools/plane_init_oracle.py` 对照字段、图像参数和独立的三个子控件。
 //!
 //! # `update` 干了什么（**观测**，arm64 被调者穷举 + x86 引用字符串穷举）
 //!
-//! 顺序（按地址）：
+//! 以下按指令地址列出静态调用点。首建和复用走不同分支。
 //!
 //! ```text
 //! Control::get_size        ×2   0x422608 / 0x42262c   ; 平面的像素尺寸
-//! Node2D::set_position      ×1   0x422658             ; Sprite2D 摆在原点
-//! Node2D::set_scale         ×1   0x42267c             ; 缩放 = 1/尺寸 之类
+//! Node2D::set_position      ×1   0x422658             ; 中心 = 棋盘尺寸 / 2
+//! Node2D::set_scale         ×1   0x42267c             ; s = 宽 / 1000，缩放 = (±s, -s)
 //! GraphwarModuleContainer::get_module ×2  0x4226a0 / 0x422ad0   ; 取管理器
 //! Image::create_from_data   ×2   0x422780 / 0x422d1c
 //! PackedArray<u8>::op_push_back ×2 + ffi_index_mut      ; 往字节缓冲里填像素
@@ -63,8 +59,8 @@
 //! 〔观测〕平面接收 40/41 后追加矩形，39 或 resized 复位为全幅。`0x4b8649`
 //! 与 `0x4b867f` 是两个互斥调用点，每个矩形触发一次 `0x3ee190`，r8 指向四个 i32。
 //! 〔逐位〕首次整幅编码 (0, !m)，后续在闭区间与画布的交集写入 alpha，见
-//! `tools/obstacle_drawer_oracle.py`。原版执行截至 `Image::create_from_data`，
-//! 引擎内部上传与首帧最终摆放仍待原版帧核对。
+//! `tools/obstacle_drawer_oracle.py`。`tools/obstacle_lifetime_oracle.py` 跑至返回，
+//! 记录 Godot 边界的调用与句柄。引擎内部上传和最终屏幕像素需另行验证。
 
 //! # 地址约定
 //!
@@ -255,15 +251,13 @@ pub fn sprite_transform(size: (f32, f32), flip_x: bool) -> ((f32, f32), (f32, f3
 
 /// `ObstacleDrawerCore` 面向引擎（或测试记录器）的宿主接缝。
 pub trait ObstacleDrawerHost {
-    /// 首次更新：由整张 `LA8` 像素构建 `Image` / `ImageTexture` / `Sprite2D`，挂载到父平面并摆好变换。
+    /// 首次更新：由整张 `LA8` 像素构建 `Image` / `ImageTexture` / `Sprite2D`，直接挂载到棋盘。变换从下一次更新开始。
     fn create_texture_and_sprite(
         &mut self,
         width: u32,
         height: u32,
         format_la8: i64,
         pixels: &[u8],
-        position: (f32, f32),
-        scale: (f32, f32),
     );
     /// 后续增量更新：仅更新 `Sprite2D` 变换并将修改后的 `LA8` 像素经 `ImageTexture::update` 上传。
     fn update_texture_and_sprite(
@@ -280,8 +274,7 @@ pub trait ObstacleDrawerHost {
 /// 原版 `ObstacleDrawer` 的活体纯 Rust 内核（普通字段结构体，非 `GodotClass`）。
 ///
 /// 首次调用 `update_rect` 时整幅构造 `1000 x 600` `LA8` 缓冲并建 `ImageTexture`/`Sprite2D`；
-/// 后续每次调用仅改写闭区间 `[min_x..=max_x] x [min_y..=max_y]`（裁剪至画布范围）内的
-/// alpha 通道字节，再上传纹理并同步 `Sprite2D` 变换。
+/// 后续先同步 `Sprite2D` 变换，再改写矩形与画布交集内的 alpha 并上传纹理。
 #[derive(Clone, Debug, Default)]
 pub struct ObstacleDrawerCore {
     initialized: bool,
@@ -332,11 +325,9 @@ impl ObstacleDrawerCore {
         flip_x: bool,
         host: &mut dyn ObstacleDrawerHost,
     ) -> usize {
-        let (position, scale) = sprite_transform(size, flip_x);
-        self.last_position = position;
-        self.last_scale = scale;
-
         if !self.initialized {
+            self.last_position = (0.0, 0.0);
+            self.last_scale = (1.0, 1.0);
             fill_pixels(mask, &mut self.pixels);
             self.initialized = true;
             host.create_texture_and_sprite(
@@ -344,11 +335,12 @@ impl ObstacleDrawerCore {
                 crate::plane::CANVAS_H,
                 IMAGE_FORMAT_LA8,
                 &self.pixels,
-                position,
-                scale,
             );
             return mask.len();
         }
+        let (position, scale) = sprite_transform(size, flip_x);
+        self.last_position = position;
+        self.last_scale = scale;
         let updated = update_alpha(mask, &mut self.pixels, rect);
         host.update_texture_and_sprite(
             crate::plane::CANVAS_W,
@@ -376,577 +368,97 @@ impl ObstacleDrawerCore {
 
 
 // ===========================================================================
-// 原版方法体：原版 `ObstacleDrawer` 的 gdext 节点类（`Control` 子类）（T57 从 `src/obstacle_drawer.rs` 搬回）
+// GraphwarPlane 内嵌绘制状态，Godot 资源与节点的边界见 docs/16-client.md §92。
 // ===========================================================================
 #[cfg(feature = "gdext-bindings")]
-mod node_class {
-//! [T57 已搬回原版模块] 这里是**原版 原版 `ObstacleDrawer` 的 gdext 节点类（`Control` 子类）** 的方法体。
-//!
-//! 2026-11-27 从 `src/obstacle_drawer.rs` 搬进 `src/obstacle_drawer.rs`：原版把 `#[derive(GodotClass)]`
-//! 的 struct 与方法体**写在同一个 `obstacle_drawer.rs` 里**，证据：
-//! `panic::Location` 证据：`update 0x3ee190` → `src/obstacle_drawer.rs:92:49`（6 个锚；`fixtures/name_to_addr_v2.tsv`）。
-//!
-//! **本仓唯一的结构差异**：原版整个 crate 都是 gdext 扩展（不需要 `cfg`）；本仓 `cargo test`
-//! （不带 `gdext-bindings`）必须能编，所以这一层挂在
-//! `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;` 把对外路径
-//! 抬平 ⇒ `crate::obstacle_drawer::EntityDrawer` 这类路径与原版一致。
-//!
-//! ---
-//! 以下是搬运前的原始说明（保留：里面逐条写着与原版的差别与证据档）。
-//!
-//!
-//! # 为什么会有这一份
-//!
-//! 原版 `ObstacleDrawer`（`src/obstacle_drawer.rs`，arm64 `update` = `0x422590` / 4688 B）
-//! 是**唯一**把障碍物送上屏的东西：它把 1000×600 的掩膜拼成一张 **`LA8`** 的 `Image`
-//! （`Image::create_from_data(1000, 600, false, 1, ..)`），`ImageTexture` 上传，
-//! 再交给**一个** `Sprite2D`，按平面的 `Control::get_size()` 摆位置与缩放。
-//! 纯逻辑模块只留了地址表/常量表（它按约定**不碰引擎**），本文件是那层薄壳：
-//!
-//! ```text
-//! src/obstacle_drawer.rs                 纯逻辑：Location / 字面量 / 调用表 / 分区写入
-//! src/plane.rs                           纯逻辑：掩膜光栅化（rasterize / empty_mask）
-//! src/obstacle_drawer.rs ← 本文件：真的拼 Image、真的建 ImageTexture 与 Sprite2D
-//! ```
-//!
-//! **算术本体只有一份**：掩膜仍是 `plane::rasterize`，像素映射仍是本文件那两个有地址的常量
-//! （[`OBSTACLE_LUMA`] / [`alpha_of`]，见下），本文件不复制任何复原出来的算式。
-//!
-//! # 基类：**原版没有基类**（这条必须先说清，别把它当成"已复原的 Control"）
-//!
-//! 任务书问"基类要有证据"。本轮查完的答案是：**原版 `ObstacleDrawer` 根本不是 Godot 类**，
-//! 所以它没有基类可抄。证据（**观测**，arm64 2.0.60 未 strip）：
-//!
-//! | 判据 | 结果 | 说明 |
-//! |---|---|---|
-//! | `__registration_storage::STORAGE` 符号 | **12 个**，`ObstacleDrawer` **不在其中** | 该符号是 gdext 给"注册成 Godot 类"的类型生成的；12 个与 `docs/16` §35.3 那张表逐个对上 |
-//! | `impl I<Base>`（符号名里的 `gen::classes::<base>::`） | **11 个类**，`ObstacleDrawer` **不在其中** | 同 §35.3 的复现命令 |
-//! | `.rodata` 里的类名字面量（`GraphwarAdSwitch` 那种 `type_name` 游程） | **没有** `ObstacleDrawer` | 全文件只有 4 处 `ObstacleDrawer`，全是 `.strtab`/`.rodata` 里的 **mangled 符号名** |
-//! | 运行时的真·节点树 dump（`docs/16` §2.1.10） | `GraphwarPlane` 的子节点只有 `@AxisDrawer@N` / `@EntityDrawer@N` / `@EffectDrawer@N` / `@Line2D@N` | **没有** `@ObstacleDrawer@N` |
-//! | `GraphwarPlane::init`（`0x4b7380`）里有 `obstacle_drawer.rs:37:97` 的 Location | 有 | ⇒ 它是在平面 `init` 里**当普通字段构造**的（`src/obstacle_drawer.rs` 的 `FUNCTIONS[1]` 已记） |
-//!
-//! 正对照（证明扫法有效）：同一个命令扫出来的 12 个类里既有 `entity_drawer::EntityDrawer`
-//! 也有 `function_drawer` **之外**的 11 个 `I<Base>`；而 `FunctionDrawer` 与 `ObstacleDrawer`
-//! 都**不在**那 12 个里 —— 这不是"我扫漏了"，是一条**有界**的负面结论。
-//!
-//! ⇒ 基类 `Control` 是**推断 + 我方选择**，两条理由（都不是原版证据）：
-//!
-//! 1. **同族**：四个 `*Drawer` 里凡是真注册成类的（`AxisDrawer` / `EffectDrawer` / `EntityDrawer`）
-//!    基类**全是 `Control`**（§35.3 观测）；`ObstacleDrawer` 与它们同属"平面上的绘制层"。
-//! 2. **它按 `Control` 的语义布局**：`update` 里那两次 `Control::get_size()` 拿的是**平面的**
-//!    尺寸（`0x422608` / `0x42262c`），Sprite2D 的 `position` / `scale` 直接由它算出（见下）。
-//!    `Control` 是唯一"有 `get_size()` 的容器"。
-//!
-//! **缺的证据**（写清楚，不硬说定死）：原版那个结构体在场景树里**没有对应节点**，
-//! 所以"它该是 `Control` 还是 `Node2D`"没有可观测对象；要定死只能拿到 2024 版带
-//! `impl I<…>` 的符号表的二进制，或抓到原版 `GraphwarPlane::init` 里那次构造的
-//! `Gd::default_instance` 目标类名。⇒ 本类的 `Control` 是**推断**。
-//!
-//! # 本轮从指令里读出来的东西（**观测 / 逐位**，都带地址）
-//!
-//! ## (a) 结构体只有 4 个字段（**观测**：`drop_in_place<ObstacleDrawer>` @ `0x39518c`，268 B）
-//!
-//! 那个 drop glue 只碰 3 个需要析构的字段 + 1 个不需要析构的，拼起来正好是一条 24/24/16/24 的链：
-//!
-//! ```text
-//! +0x00  Gd<ImageTexture>     24 B   drop: upcast_ref<RefCounted> + unreference（0x3951bc）
-//! +0x18  Gd<Sprite2D>         24 B   drop: 无（Node 不是 RefCounted；`Gd<Node>` 不保活）
-//! +0x30  PackedByteArray      16 B   drop: PackedElement::ffi_destroy（0x3951f8）
-//! +0x40  Gd<Image>            24 B   drop: 同上（cleanup 路径里直接写 drop_in_place<Gd<Image>>）
-//! ```
-//!
-//! ⇒ **只有一张图、一个贴图、一个 sprite**（不是"每个障碍一个 Sprite2D"），
-//! 且 **结构体里没有 `HashMap`、没有父节点句柄** ⇒ `src/obstacle_drawer.rs` 文档里那句
-//! "`hashbrown::rustc_entry` ×3 按 key 缓存那些节点"读作"缓存的是**障碍数据**里的表"更合适
-//! —— 那 3 次 entry 的 map 不在本结构体的字段里（本文件只照实测的 4 个字段落）。
-//!
-//! ## (b) 图是 **1000×600 / `LA8` / 无 mipmap**（**逐位**）
-//!
-//! 两处 `Image::create_from_data`（`0x422780` / `0x422d1c`）的实参完全相同：
-//!
-//! ```text
-//! 0x422764  mov w0, #0x3e8     ; 1000
-//! 0x422768  mov w1, #0x258     ; 600
-//! 0x42276c  mov w2, wzr        ; use_mipmaps = false
-//! 0x422770  mov w3, #0x1       ; Format = 1 = LA8（Godot 4：L8=0 / LA8=1 / R8=2 / RG8=3 / RGB8=4 / RGBA8=5）
-//! 0x422760  add x4, x19, #0x30 ; &self.pixels（+0x30 那个 PackedByteArray）
-//! ```
-//!
-//! 600×1000 与 `plane::CANVAS_W/H` 一致 ⇒ 掩膜像素与图片像素**一对一**。
-//!
-//! ## (c) 掩膜字节 → 像素：**L = 0、A = `!m`**（**逐位**）
-//!
-//! `0x422cbc`–`0x422cf0` 那个循环（每个 mask 字节 push 两个字节）：
-//!
-//! ```text
-//! 0x422cbc  ldrb  w23, [x22, x20]   ; m = mask[i]
-//! 0x422cc0  sturh wzr, [x29,#-0xa8] ; pair = [0, 0]
-//! 0x422ccc  bl    op_push_back      ; 推 L = 0（`sturb wzr` 写的就是它）
-//! 0x422cd0  mvn   w8, w23           ; !m
-//! 0x422cd8  sturb w8, [x29,#-0xa7]  ; pair[1] = !m
-//! 0x422ce4  bl    op_push_back      ; 推 A = !m
-//! ```
-//!
-//! 掩膜口径（`plane::rasterize`）：`0x00` = 障碍、`0xFF` = 空 ⇒ **障碍 = 不透明黑（0,255）、
-//! 空 = 全透明（0,0）**。同一个循环在另一条路径上改用 `ffi_index_mut(2*(row*1000+col)+1)`
-//! （`0x422c2c`）直接写 **A 通道**，写的还是 `mvn`（`0x422c38`）——两条路径的映射一致。
-//!
-//! ## (d) Sprite2D 的摆法（**观测 / 逐位**）
-//!
-//! ```text
-//! 0x422608 / 0x42262c  Control::get_size ×2      ; 平面的像素尺寸（原版调两次，本类调一次，同值）
-//! 0x42260c  fmov s2, #0.5                        ; 0.5
-//! 0x42261c  fmul s8, s0, s2  / fmul s9, s1, s2   ; position = size * 0.5（居中）
-//! 0x422630  mov w8, #0x447a0000                  ; 1000.0f32
-//! 0x422644  fdiv s10, s0, s1                     ; k = size.x / 1000
-//! 0x42266c  fneg s1, s10                         ; scale.y = -k（永远取负）
-//! 0x422678  fcsel s0, s1, s10, ne                ; scale.x = (w5 != 0) ? -k : k
-//! ```
-//!
-//! 那个 `w5` 是第 5 个入参（`0x4225fc` 存进 `w20`），语义**未知**（本类命名 [`ObstacleDrawer::flip_x`]）。
-//!
-//! ## (e) `update` 的入参形状（**观测**，语义多半**未知**）
-//!
-//! ```text
-//! x0        = &mut self
-//! x1, x2    = 一个 16 B 的 RawGd（`stp x1,x2,[sp,#0x50]` → 0x4225dc），
-//!             紧接着 `upcast_ref`（字面量 `"upcast_ref"`，`0x19d85a`，长 10）再 `Control::get_size`
-//!             ⇒ **平面节点**
-//! x3        = 指针（`mov x19, x3`），它的 `+0x40` 被当成 `GraphwarModuleContainer` 用
-//!             （`ldr x19,[x19,#0x40]` → `get_module(x19+0x18)` @ `0x4226a0`）
-//! x4        = 一份 `ptr/len` 借用（`[x23]`/`[x23+0x8]`/`[x23+0x20]`）——**障碍数据**那一侧
-//! w5        = bool（见 (d)）
-//! ```
-//!
-//! `add_child_full` 的父（`0x4231cc`~`0x423224`）是**传入的那个节点**再 `upcast_ref` 一次：
-//! ⇒ 原版把 Sprite2D 挂到**平面上**（因为本结构体不是节点、也不存父句柄）。
-//! **本类的差别**：把 sprite 挂成自己的子节点（任务书要求"`Sprite2D` 子节点"），
-//! 于是 sprite 的坐标原点 = 本节点的原点；只要本节点贴在平面左上角（`position = (0,0)`），
-//! `position = size * 0.5` 的语义与原版**逐像素相同**。
-//!
-//! # 与原版的差别（逐条，别当成"已复原"）
-//!
-//! | 项 | 原版 | 本文件 | 档位 |
-//! |---|---|---|---|
-//! | 基类 | **没有**（不是 Godot 类，是 `GraphwarPlane` 的字段） | `Control`（`add_child` 要求它是节点） | 原版**观测**（负面）；`Control` 是**推断** |
-//! | 像素缓冲 | `PackedByteArray`（+0x30），逐字节 `op_push_back` | 先拼 `Vec<u8>` 再 `PackedByteArray::from(..)` 一次交出去 | 布局**观测**；批量是**我方选择**（逐字节 FFI 每帧 120 万次，不划算） |
-//! | 贴图 | 首次与后续建图点分别为 0x3ee845 与 0x3ee3ca | 每次建图，复用纹理和精灵 | 观测 |
-//! | 掩膜 | 从模块容器取障碍管理器 | 实机共享 Arc，独立探针使用本地掩膜 | 观测 |
-//! | 逐帧 | 每个待更新矩形一次 | 非空时按队列顺序刷新 | 观测 |
-//! | 名字 | 无（不是节点，没有 `set_name` 的机会） | 不 `set_name` ⇒ 引擎自动名 `@ObstacleDrawer@N` | 我方选择（与 §40 的 `FunctionDrawer` 一致） |
-//!
-//! ⇒ 这个类证明的是「**掩膜能不能真的落成一张上屏的 `LA8` 贴图，并随掩膜变化而更新**」，
-//! **不是**"障碍物已经画得和原版一样"：原版的**颜色**还没解（本类是黑色，见 (c)，
-//! 那是从 `L=0` 逐位读出来的，不是我们挑的颜色），`w5` 的语义**未知**。
-//!
-//! # 怎么打开
-//!
-//! ```text
-//! cargo build --features gdext-bindings
-//! cp $CARGO_TARGET_DIR/debug/libgw2_rebuild.so client/libgw2_rebuild.so
-//! godot --headless --path client --import
-//! godot --headless --path client --script res://tools/obstacle_drawer_check.gd
-//! ```
-//!
-//! 默认**关闭**：不打开 `gdext-bindings` 时本文件整个不参与编译，crate 仍然零依赖。
-//!
-//! # 暴露给 GDScript 的契约
-//!
-//! ```text
-//! ObstacleDrawer : Control
-//!   @export flip_x : bool                 # scale.x 取负（原版第 5 个入参 w5，语义未知）
-//!
-//!   add_obstacle(x, y, radius) -> int     # 掩膜画实心圆（fill 0x00），返回此刻被占像素数
-//!   carve_hole(x, y, radius) -> int       # 掩膜挖洞（fill 0xFF），返回此刻被占像素数
-//!   clear_obstacles() -> int              # 掩膜刷空（返回 0）
-//!   update(plane: Control) -> bool        # 原版 update：拼图 → 贴图 → 摆 sprite
-//!   mask_value_at(px, py) -> int          # 掩膜探针（0 / 255；越界 -1）
-//!   occupied_pixels() -> int              # 掩膜里 != 0xFF 的像素数
-//!
-//!   child_count() -> int                  # 子节点数（首次 update 之后恒 1）
-//!   sprite_count() -> int                 # 子节点里有几个 Sprite2D
-//!   texture_is_null() -> bool
-//!   image_size() -> Vector2i              # 恒 (1000, 600)
-//!   image_format() -> int                 # 恒 1（LA8）
-//!   sprite_position() / sprite_scale() -> Vector2   # 最近一次摆的值
-//!   update_call_count() / image_build_count() /
-//!   texture_update_count() / sprite_build_count() -> int
-//! ```
-//!
-//! 最后那组计数是**观测点**：没有它们，headless 里分不清"没刷"和"刷了但贴图没变"。
-
-
+mod live {
+//! Linux 0x4b7380 和 Android 0x4bd73c 把四个字段放在 GraphwarPlane 的起始处。
+//! 两个 Option 起初为空，PackedByteArray 和 1000 × 600 的 LA8 图像在 init 中创建。
+//! 原版创建与复用的调用次序见 tools/obstacle_lifetime_oracle.py。
 
 use godot::classes::image::Format;
-use godot::classes::{Control, IControl, Image, ImageTexture, Node, Sprite2D, Texture2D};
-use godot::obj::EngineEnum;
+use godot::classes::{Control, Image, ImageTexture, Sprite2D};
 use godot::prelude::*;
+use std::sync::Mutex;
 
-use crate::obstacle_drawer::{self as od, fill_pixels, sprite_transform};
+use crate::graphwar_obstacle_manager::GraphwarObstacleData;
+use crate::graphwar_plane::PixelRect;
+use crate::obstacle_drawer::{self as od, sprite_transform};
+use crate::plane::{CANVAS_H, CANVAS_W};
+#[cfg(test)]
+use crate::plane::EMPTY;
 #[cfg(test)]
 use crate::obstacle_drawer::{
-    alpha_of, BYTES_PER_PIXEL, EMPTY_LUMA, IMAGE_BYTES, IMAGE_FORMAT_LA8, OBSTACLE_LUMA,
+    alpha_of, fill_pixels, BYTES_PER_PIXEL, EMPTY_LUMA, IMAGE_BYTES, IMAGE_FORMAT_LA8, OBSTACLE_LUMA,
 };
-use crate::plane::{CANVAS_H, CANVAS_W, EMPTY};
-use crate::graphwar_plane::{PixelRect, FULL_CANVAS_RECT};
-use crate::graphwar_obstacle_manager::GraphwarObstacleData;
-use std::sync::{Arc, Mutex};
 
-// ---------------------------------------------------------------------------
-// 1. 从指令里读出来的常量（每条都带地址；**不是我方挑的数**）
-// ---------------------------------------------------------------------------
-
-/// 图的格式：Godot 4 的 `Format::LA8`（枚举值 **1**）。
-///
-/// **逐位**：`0x422770` / `0x422d18` 的 `mov w3, #0x1`（见文件头 (b)）。
 pub const IMAGE_FORMAT: Format = Format::LA8;
 
-// ---------------------------------------------------------------------------
-// 2. 类本体（注册 + 虚方法 + 属性 + 方法）
-// ---------------------------------------------------------------------------
-
-/// `ObstacleDrawer`：把 1000×600 的障碍掩膜落成一张 `LA8` `ImageTexture` + 一个 `Sprite2D`。
-///
-/// 字段**照原版那 4 个**（文件头 (a) 的 drop glue 证据）：
-/// `texture` / `sprite` / `pixels` / `image`，只是像素缓冲从 `PackedByteArray` 换成
-/// `Vec<u8>`（拼完一次性交给引擎，见对照表）。
-///
-/// **本类不实现 `ready` / `process`**：原版 `ObstacleDrawer` 只有 `update` 与 drop glue
-/// （`src/obstacle_drawer.rs` 的 `FUNCTIONS`），按平面的待更新矩形顺序调用
-/// ⇒ 也不写 `set_process(true)`（见 `docs/16` §33.4 第 5 条）。
-#[derive(GodotClass)]
-#[class(base = Control)]
 pub struct ObstacleDrawer {
-    base: Base<Control>,
-
-    /// `scale.x` 取负（原版入参 `w5`，队伍总览镜像标志，见文件头 (d)）。
-    ///
-    /// 默认 `false` ⇒ `scale = (k, -k)`，验收脚本按这个手算。
-    #[export]
-    flip_x: bool,
-
-    /// 对局直接绑定管理器持有的 Arc。独立预览的编辑接口只改自己的掩膜。
-    mask: Arc<Mutex<GraphwarObstacleData>>,
-
-    /// `LA8` 像素缓冲（原版 `+0x30` 的 `PackedByteArray`；这里是拼完再交出去的 `Vec<u8>`）。
-    pixels: Vec<u8>,
-
-    /// 原版 `+0x00`：`Gd<ImageTexture>`（`drop_in_place` 里 `upcast_ref<RefCounted>` + `unreference`）。
-    texture: Option<Gd<ImageTexture>>,
-
-    /// 原版 `+0x40`：`Gd<Image>`（cleanup 路径里那条 `drop_in_place<Gd<Image>>`）。
-    ///
-    /// 保存最近一次上传的图，供无显示器检查读取 alpha。
-    image: Option<Gd<Image>>,
-
-    /// 原版 `+0x18`：`Gd<Sprite2D>`（drop glue 里**没有**它 —— `Gd<Node>` 不保活）。
-    sprite: Option<Gd<Sprite2D>>,
-
-    /// 最近一次摆出去的 `position` / `scale`（观测点；headless 里比对用）。
-    last_position: Vector2,
-    last_scale: Vector2,
-
-    update_calls: i64,
-    image_builds: i64,
-    frame_updates: i64,
-    frame_images: i64,
-    /// `ImageTexture::create_from_image` / `update` 加起来几次。
-    texture_uploads: i64,
-    /// `Sprite2D::new_alloc` 调过几次（原版只在首次建，`add_child_full` 只在 `0x423224`）。
-    sprite_builds: i64,
-    /// `add_obstacle` / `carve_hole` / `clear_obstacles` 各调过几次。
-    mask_edits: i64,
-}
-
-#[godot_api]
-impl IControl for ObstacleDrawer {
-    fn init(base: Base<Control>) -> Self {
-        Self {
-            base,
-            flip_x: false,
-            mask: Arc::default(),
-            pixels: Vec::new(),
-            texture: None,
-            image: None,
-            sprite: None,
-            last_position: Vector2::ZERO,
-            last_scale: Vector2::ZERO,
-            update_calls: 0,
-            image_builds: 0,
-            frame_updates: 0,
-            frame_images: 0,
-            texture_uploads: 0,
-            sprite_builds: 0,
-            mask_edits: 0,
-        }
-    }
-
+    pub(crate) texture: Option<Gd<ImageTexture>>,
+    pub(crate) sprite: Option<Gd<Sprite2D>>,
+    pub(crate) pixels: PackedByteArray,
+    pub(crate) image: Gd<Image>,
 }
 
 impl ObstacleDrawer {
-    pub(crate) fn bind_live_data(&mut self, data: Arc<Mutex<GraphwarObstacleData>>) {
-        self.mask = data;
+    #[allow(deprecated)] // Image::create is the call in the 2.0.60 export.
+    pub(crate) fn new() -> Self {
+        let pixels = PackedByteArray::new();
+        let image = Image::create(CANVAS_W as i32, CANVAS_H as i32, false, IMAGE_FORMAT)
+            .expect("ObstacleDrawer: create initial LA8 image");
+        Self { texture: None, sprite: None, pixels, image }
     }
 
-    pub(crate) fn begin_frame(&mut self) {
-        self.frame_updates = 0;
-        self.frame_images = 0;
-    }
-
-    /// 预览编辑不允许回写到对局管理器。
-    fn edit_mask(&mut self, edit: impl FnOnce(&mut GraphwarObstacleData)) -> i64 {
-        if Arc::strong_count(&self.mask) > 1 {
-            let cells = self.mask.lock().unwrap().cells.clone();
-            self.mask = Arc::new(Mutex::new(GraphwarObstacleData { cells }));
-        }
-        edit(&mut self.mask.lock().unwrap());
-        self.mask_edits += 1;
-        self.occupied_pixels()
-    }
-}
-
-#[godot_api]
-impl ObstacleDrawer {
-    /// 加一个障碍：往掩膜里画实心圆（`fill = 0x00`），返回此刻**被占**的像素数。
-    ///
-    /// 算法是 `plane::rasterize`（与 `GraphwarObstacleManager::add_obstacle` `0x3f17a0` 同构，
-    /// 已 unicorn 对拍）——本类**不重新实现**光栅化。
-    #[func]
-    fn add_obstacle(&mut self, x: f64, y: f64, radius: f64) -> i64 {
-        self.edit_mask(|data| data.add_obstacle([x, y], radius))
-    }
-
-    /// 挖一个洞：同一条光栅化，`fill = [EMPTY]`（`0xFF`）。
-    ///
-    /// 纯逻辑侧对应 `GraphwarObstacleManager::destroy_obstacle`（`0x3f1b30`）里的那次
-    /// `rasterize(mask, .., 0xFF)`。
-    #[func]
-    fn carve_hole(&mut self, x: f64, y: f64, radius: f64) -> i64 {
-        self.edit_mask(|data| data.destroy_obstacle([x, y], radius))
-    }
-
-    /// 清空掩膜（`GraphwarObstacleManager::clear_obstacles` `0x3f19a0`）。返回 `0`。
-    #[func]
-    fn clear_obstacles(&mut self) -> i64 {
-        self.mask = Arc::default();
-        self.mask_edits += 1;
-        self.occupied_pixels()
-    }
-
-    /// 脱离对局单独调用时请求全幅更新。
-    #[func]
-    pub fn update(&mut self, plane: Gd<Control>) -> bool {
-        self.begin_frame();
-        self.update_rect(plane.get_size(), FULL_CANVAS_RECT, self.flip_x)
-    }
-
-    /// Linux 0x3ee190。每个待更新矩形生成一张 LA8 图，复用已有贴图和精灵。
-    pub(crate) fn update_rect(&mut self, size: Vector2, rect: PixelRect, flip_x: bool) -> bool {
-        self.update_calls += 1;
-        self.frame_updates += 1;
-        self.flip_x = flip_x;
-        let dims = (size.x, size.y);
-        {
-            let data = self.mask.lock().unwrap();
-            if self.texture.is_none() {
-                fill_pixels(&data.cells, &mut self.pixels);
-            } else {
-                od::update_alpha(&data.cells, &mut self.pixels, rect);
+    /// Linux 0x3ee190。首轮构造整图、贴图、精灵。其后仅更新矩形内的
+    /// alpha，再以新的临时 Image 上传到已有贴图。保留首次上传的 image 字段。
+    pub(crate) fn update(
+        &mut self,
+        plane: &mut Gd<Control>,
+        data: &Mutex<GraphwarObstacleData>,
+        rect: PixelRect,
+        flip_x: bool,
+    ) -> bool {
+        if self.texture.is_some() {
+            if let Some(sprite) = self.sprite.as_mut() {
+                let size = plane.get_size();
+                let (position, _) = sprite_transform((size.x, size.y), flip_x);
+                sprite.set_position(Vector2::new(position.0, position.1));
+                let size = plane.get_size();
+                let (_, scale) = sprite_transform((size.x, size.y), flip_x);
+                sprite.set_scale(Vector2::new(scale.0, scale.1));
+            }
+            let mask = data.lock().expect("obstacle data mutex poisoned");
+            od::update_alpha(&mask.cells, self.pixels.as_mut_slice(), rect);
+        } else {
+            let mask = data.lock().expect("obstacle data mutex poisoned");
+            self.pixels.resize(mask.cells.len() * od::BYTES_PER_PIXEL);
+            for (pixel, &cell) in self.pixels.as_mut_slice().chunks_exact_mut(2).zip(&mask.cells) {
+                pixel.copy_from_slice(&[od::OBSTACLE_LUMA, od::alpha_of(cell)]);
             }
         }
-        let data = PackedByteArray::from(&self.pixels[..]);
         let Some(image) = Image::create_from_data(
-            CANVAS_W as i32,
-            CANVAS_H as i32,
-            false,
-            IMAGE_FORMAT,
-            &data,
+            CANVAS_W as i32, CANVAS_H as i32, false, IMAGE_FORMAT, &self.pixels,
         ) else {
             godot_error!("ObstacleDrawer::update Image::create_from_data 返回空");
             return false;
         };
-        self.image_builds += 1;
-        self.frame_images += 1;
         if let Some(texture) = self.texture.as_mut() {
             texture.update(&image);
         } else {
-            let Some(texture) = ImageTexture::create_from_image(&image) else {
-                godot_error!("ObstacleDrawer::update ImageTexture::create_from_image 返回空");
-                return false;
-            };
-            self.texture = Some(texture);
-        }
-        self.texture_uploads += 1;
-        self.image = Some(image);
-
-        // ⑤ sprite：只建一次（原版 `add_child_full` 在 `0x423224`，一条路）。
-        if self.sprite.is_none() {
-            let Some(texture) = self.texture.clone() else {
+            self.image = image;
+            self.texture = ImageTexture::create_from_image(&self.image);
+            let Some(texture) = self.texture.as_ref() else {
                 return false;
             };
             let mut sprite = Sprite2D::new_alloc();
-            sprite.set_texture(&texture.upcast::<Texture2D>());
-            let node = sprite.clone().upcast::<Node>();
-            // 原版挂到**平面**上（文件头 (e)）；本类挂到自己身上（任务书要求子节点）。
-            self.base_mut().add_child(&node);
-            self.sprite_builds += 1;
+            sprite.set_texture(texture);
+            plane.add_child(&sprite);
             self.sprite = Some(sprite);
         }
-
-        // ⑥ 摆位置 / 缩放（逐位常量在 [`sprite_transform`] 里）。
-        let ((px, py), (sx, sy)) = sprite_transform(dims, self.flip_x);
-        if let Some(sprite) = self.sprite.as_mut() {
-            sprite.set_position(Vector2::new(px, py));
-            sprite.set_scale(Vector2::new(sx, sy));
-        }
-        self.last_position = Vector2::new(px, py);
-        self.last_scale = Vector2::new(sx, sy);
-
-        self.texture.is_some() && self.sprite.is_some()
-    }
-
-    /// 掩膜探针：`(px, py)` 处的字节（`0` = 障碍、`255` = 空、`-1` = 越界）。
-    ///
-    /// 越界返回 `-1` 而**不是**"算命中"：`plane::is_occupied` 的口径（越界算撞墙）属于
-    /// **碰撞**，这里只是探针，两者别混。
-    #[func]
-    fn mask_value_at(&self, px: i64, py: i64) -> i64 {
-        if px < 0 || py < 0 || px >= CANVAS_W as i64 || py >= CANVAS_H as i64 {
-            return -1;
-        }
-        match self.mask.lock().unwrap().cells.get(py as usize * CANVAS_W as usize + px as usize) {
-            Some(&v) => v as i64,
-            None => -1,
-        }
-    }
-
-    /// 掩膜里 `!= 0xFF` 的像素数（"有多少个像素被障碍挡住"）。
-    #[func]
-    fn occupied_pixels(&self) -> i64 {
-        self.mask.lock().unwrap().cells.iter().filter(|&&b| b != EMPTY).count() as i64
-    }
-
-    /// 子节点数（首次 `update` 之后恒 `1`）。
-    #[func]
-    fn child_count(&self) -> i64 {
-        self.base().get_child_count() as i64
-    }
-
-    /// 子节点里有几个是 `Sprite2D`（原版只有一个，见文件头 (a)）。
-    #[func]
-    fn sprite_count(&self) -> i64 {
-        let mut count = 0;
-        for i in 0..self.base().get_child_count() {
-            let Some(child) = self.base().get_child(i) else {
-                continue;
-            };
-            if child.is_class("Sprite2D") {
-                count += 1;
-            }
-        }
-        count
-    }
-
-    /// 贴图还是空的吗（首次 `update` 之前是 `true`）。
-    #[func]
-    fn texture_is_null(&self) -> bool {
-        self.texture.is_none()
-    }
-
-    /// 图的尺寸（恒 `(1000, 600)`；没建图时 `(0, 0)`）。
-    #[func]
-    fn image_size(&self) -> Vector2i {
-        match self.image.as_ref() {
-            Some(image) => image.get_size(),
-            None => Vector2i::ZERO,
-        }
-    }
-
-    /// 图的格式（恒 [`IMAGE_FORMAT_LA8`] = 1；没建图时 `-1`）。
-    #[func]
-    fn image_format(&self) -> i64 {
-        match self.image.as_ref() {
-            Some(image) => image.get_format().ord() as i64,
-            None => -1,
-        }
-    }
-
-    /// 最近一次 `set_position` 的值（观测点）。
-    #[func]
-    fn sprite_position(&self) -> Vector2 {
-        self.last_position
-    }
-
-    /// 最近一次 `set_scale` 的值（观测点）。
-    #[func]
-    fn sprite_scale(&self) -> Vector2 {
-        self.last_scale
-    }
-
-    /// `update` 被调用过几次。
-    #[func]
-    pub fn update_call_count(&self) -> i64 {
-        self.update_calls
-    }
-
-    /// `Image::create_from_data` 调过几次。
-    #[func]
-    fn image_build_count(&self) -> i64 {
-        self.image_builds
-    }
-
-    /// `ImageTexture` 的 `create_from_image` + `update` 一共几次。
-    #[func]
-    fn texture_update_count(&self) -> i64 {
-        self.texture_uploads
-    }
-
-    /// `Sprite2D` 建过几个（原版只有一个，恒 `<= 1`）。
-    #[func]
-    fn sprite_build_count(&self) -> i64 {
-        self.sprite_builds
-    }
-
-    /// 掩膜被改过几次（`add` / `carve` / `clear` 之和）。
-    #[func]
-    fn mask_edit_count(&self) -> i64 {
-        self.mask_edits
-    }
-
-    /// 最近一次棋盘 process 实际调用次数，空队列为 0。
-    #[func]
-    fn updates_per_frame(&self) -> i64 {
-        self.frame_updates
-    }
-
-    #[func]
-    fn images_per_frame(&self) -> i64 {
-        self.frame_images
-    }
-
-    /// 贴图上某个像素的 alpha（`0..=255`）。没建图时 `-1`。
-    ///
-    /// 这条是**引擎侧**探针：它经过 `Image` 真的取到了像素，所以"挖洞之后贴图变了"
-    /// 这件事不是只看我们的计数器。`LA8` 下 `Image::get_pixel` 的 alpha 就是 `A/255`。
-    #[func]
-    fn texture_alpha_at(&self, px: i64, py: i64) -> i64 {
-        let Some(image) = self.image.as_ref() else {
-            return -1;
-        };
-        if px < 0 || py < 0 || px >= CANVAS_W as i64 || py >= CANVAS_H as i64 {
-            return -1;
-        }
-        let color = image.get_pixel(px as i32, py as i32);
-        (color.a * 255.0 + 0.5) as i64
+        true
     }
 }
-
-// ---------------------------------------------------------------------------
-// 3. 单测（**不碰引擎**：只测纯函数与"类用的是哪份常量"）
-// ---------------------------------------------------------------------------
-//
-// 真正的验收在 `client/tools/obstacle_drawer_check.gd`（headless，真引擎）。
-// 这里钉住的是"像素映射 / 摆法 / 调用点"这三份**有地址的**常量没被改跑偏。
 
 #[cfg(test)]
 mod tests {
@@ -1006,4 +518,4 @@ mod tests {
 }
 
 #[cfg(feature = "gdext-bindings")]
-pub use node_class::*;
+pub use live::*;

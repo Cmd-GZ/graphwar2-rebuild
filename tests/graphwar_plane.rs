@@ -173,14 +173,14 @@ fn ready_connects_resized_and_subscribes_three_events() {
 }
 
 #[test]
-fn init_makes_three_function_drawers() {
-    let mut p = PlaneIntent::new();
-    p.init_children(|class| {
-        assert_eq!(class, "FunctionDrawer");
-        7
-    });
-    assert_eq!(p.function_drawers, vec![7, 7, 7]);
-    assert_eq!(FUNCTION_DRAWER_CHILDREN, 3);
+fn init_contains_three_controls_and_an_empty_curve_table() {
+    for line in include_str!("../fixtures/plane_init_truth.jsonl").lines() {
+        let frame: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(frame["created"], serde_json::json!(PLANE_CHILD_CLASSES));
+        assert_eq!(frame["clip"], serde_json::json!([10, 1]));
+        assert_eq!(frame["image"], serde_json::json!([CANVAS_W, CANVAS_H, 0, 1]));
+        assert_eq!(frame["rect"], serde_json::json!([0, 0, CANVAS_W, CANVAS_H]));
+    }
 }
 
 #[test]

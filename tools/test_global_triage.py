@@ -53,9 +53,9 @@ class GlobalEntryChecks(unittest.TestCase):
             with mock.patch.object(gt, "_denom_read_src", return_value=lines):
                 return gt._denom_typed_lookup("function_drawer", "FunctionDrawer", "draw", index, index)
 
-        for header in ("impl FunctionDrawer", "impl godot::classes::IControl for FunctionDrawer"):
-            self.assertEqual(draw(header), ("own-module", "src/function_drawer.rs:2"))
-        for header in ("impl FunctionDrawerCore", "impl IControl for Other", "impl Other for FunctionDrawer"):
+        self.assertEqual(draw("impl FunctionDrawer"), ("own-module", "src/function_drawer.rs:2"))
+        for header in ("impl FunctionDrawerCore", "impl godot::classes::IControl for FunctionDrawer",
+                       "impl IControl for Other", "impl Other for FunctionDrawer"):
             self.assertEqual(draw(header), ("missing", ""))
 
     def test_fde_and_symbol(self):

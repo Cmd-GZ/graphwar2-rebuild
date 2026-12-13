@@ -8,8 +8,7 @@ extends SceneTree
 ## "$GODOT" --headless --path client --script res://tools/curve_on_screen_check.gd
 ## ```
 ##
-## 它验的是「**`GraphwarPlane` 真的把点喂进那 3 个 `FunctionDrawer` 子节点、`Line2D` 上真的长点**」，
-## 不验复原逻辑本身（复原逻辑的真值在反汇编里，`cargo test` 只是回归保护）。
+## 验证 GraphwarPlane 自己的曲线表与直接子节点 Line2D。
 ##
 ## 期望值**不**调 Rust 里的 `revealed_points` 去算，而是照反汇编的算式在 GDScript 里独立重写一遍：
 ##
@@ -24,7 +23,6 @@ extends SceneTree
 ## 这是**验收工具**，不是游戏逻辑（与 `selftest.gd` 一样放在 `tools/` 下，不进运行时路径）。
 
 const PLANE := "GraphwarPlane"
-const FD := "FunctionDrawer"
 
 ## 原版的每 tick 揭示速率（`.rodata 0x19ef90` = f64 30.0）。
 const POINTS_PER_TICK := 30.0
@@ -93,27 +91,19 @@ func _point_at(k: int) -> Vector2:
 	return Vector2(x, 0.02 * x * x - 3.0)
 
 # ---------------------------------------------------------------------------
-# 找节点：plane → 第 0 个 FunctionDrawer → 它那条 Line2D
+# 由玩家 id 找出棋盘对应的 Line2D。
 # ---------------------------------------------------------------------------
 
 ## `active_function_ids()` 的返回集（单独包一层，免得 `int(...)` 拿到整数再 `.size()`）。
 func _active_ids(plane: Object) -> PackedInt32Array:
 	return plane.call("active_function_ids")
 
-func _drawer_of(plane: Control) -> Control:
-	if plane.get_child_count() == 0:
-		return null
-	var kid: Node = plane.get_child(0)
-	if kid is Control and kid.get_class() == FD:
-		return kid
-	return null
-
-func _line_of(drawer: Control, player_id: int) -> Line2D:
-	var want: int = int(drawer.call("line_instance_id", player_id))
+func _line_of(plane: Control, player_id: int) -> Line2D:
+	var want: int = int(plane.call("line_instance_id", player_id))
 	if want == -1:
 		return null
-	for i in range(drawer.get_child_count()):
-		var kid: Node = drawer.get_child(i)
+	for i in range(plane.get_child_count()):
+		var kid: Node = plane.get_child(i)
 		if kid is Line2D and kid.get_instance_id() == want:
 			return kid
 	return null
@@ -140,7 +130,7 @@ func _check_surface() -> Object:
 	]:
 		ok(names.has(w), "%s 的方法 %s() 存在" % [PLANE, w])
 	# 对照组：老方法还在（本切片没删东西）。
-	for w in ["build_children", "function_drawer_count", "to_pixel", "draw_call_count"]:
+	for w in ["line_count", "line_instance_id", "to_pixel", "draw_call_count"]:
 		ok(names.has(w), "对照组：老方法 %s() 仍在" % w)
 	return plane
 
@@ -150,13 +140,7 @@ func _check_surface() -> Object:
 
 func _check_reveal(plane: Control) -> void:
 	print("--- 一条曲线：60 → 90 → 100 → 停住")
-	ok(int(plane.call("function_drawer_count")) == 3, "build_children 之后 function_drawer_count() == 3")
-	ok(int(plane.call("build_children")) == 3, "build_children() 幂等，仍返回 3")
-	var drawer := _drawer_of(plane)
-	ok(drawer != null, "第 0 个子节点是 FunctionDrawer")
-	if drawer == null:
-		return
-	ok(drawer.get_class() == FD, "第 0 个子节点的 get_class() == FunctionDrawer")
+	ok(plane.get_child_count() == 3 and plane.call("line_count") == 0, "初始三个控件、零条曲线")
 
 	# 空表时喂点：什么都不该发生（不是 panic）。
 	ok(int(plane.call("feed_functions")) == 0, "还没有函数时 feed_functions() == 0（直接返回）")
@@ -188,14 +172,14 @@ func _check_reveal(plane: Control) -> void:
 		"实现侧点数也是 60（与上面同一条真值的另一面）")
 	ok(int(plane.call("function_write_total")) == 1, "function_write_total() == 1（喂了一次）")
 	ok(int(plane.call("function_point_total")) == 60, "function_point_total() == 60")
-	ok(int(drawer.call("add_point_total")) == 60, "FunctionDrawer.add_point_total() == 60")
+	ok(int(plane.call("add_point_total")) == 60, "FunctionDrawer.add_point_total() == 60")
 
-	var line := _line_of(drawer, 7)
+	var line := _line_of(plane, 7)
 	ok(line != null, "drawer 里有了 id 7 的 Line2D")
 	if line == null:
 		return
 	ok(line.get_point_count() == 60, "**Line2D.get_point_count() == 60**（屏幕上真有的点数）")
-	ok(int(drawer.call("point_count", 7)) == 60, "FunctionDrawer.point_count(7) == 60")
+	ok(int(plane.call("point_count", 7)) == 60, "FunctionDrawer.point_count(7) == 60")
 	# 引擎侧证据：第 0 个 / 第 59 个点就是注入值（f32 化），不是"只涨计数"。
 	ok(line.get_point_position(0).is_equal_approx(_point_at(0)), "第 0 个点 == 注入的第 0 个点")
 	ok(line.get_point_position(59).is_equal_approx(_point_at(59)), "第 59 个点 == 注入的第 59 个点")
@@ -234,10 +218,6 @@ func _check_reveal(plane: Control) -> void:
 
 func _check_window(plane: Control) -> void:
 	print("--- 活跃窗口（30*d < len+1800，且 active_tick < tick）")
-	var drawer := _drawer_of(plane)
-	if drawer == null:
-		ok(false, "第 0 个子节点不是 FunctionDrawer")
-		return
 	# 上一节留下的：id 7，active_tick=10，len=100 ⇒ 尾巴到 d=63（1890 < 1900），d=64 出界。
 	plane.call("set_fractional_tick", 10.0 + 63.0)
 	# ⚠️ T50：原来这条是 `ok(_expected_active(73, 10, 100))` —— **只测脚本里的镜像函数**。
@@ -247,7 +227,7 @@ func _check_window(plane: Control) -> void:
 		"边界内侧：d=63（30·63 = 1890 < 100+1800 = 1900）⇒ plane 里仍有 1 条（`0x3be5f6` 严格小于）")
 	ok(_active_ids(plane).size() == 1, "d=63 ⇒ active_function_ids() 仍有 1 条")
 	ok(int(plane.call("feed_functions")) == 0, "d=63 喂点 ⇒ 追加 0（曲线早已满）")
-	ok(_line_of(drawer, 7) != null, "d=63 时那条 Line2D 还在")
+	ok(_line_of(plane, 7) != null, "d=63 时那条 Line2D 还在")
 
 	plane.call("set_fractional_tick", 10.0 + 64.0)
 	# 冻结真值：d=64 ⇒ 30·64 = 1920 ≥ 1900 ⇒ 出界（严格小于的另一侧）
@@ -259,8 +239,8 @@ func _check_window(plane: Control) -> void:
 	ok(_active_ids(plane).size() == 0, "d=64 ⇒ active_function_ids() 空")
 	ok(int(plane.call("feed_functions")) == 0, "出界后喂点 ⇒ 追加 0")
 	ok(int(plane.call("removed_function_total")) == 1, "出界 ⇒ remove_function 调了 1 次（0x4b6418）")
-	ok(int(drawer.call("function_count")) == 0, "drawer 里那条线被删了（function_count() == 0）")
-	ok(_line_of(drawer, 7) == null, "旧的 Line2D 句柄查不到了")
+	ok(int(plane.call("line_count")) == 0, "曲线表已清空（line_count() == 0）")
+	ok(_line_of(plane, 7) == null, "旧的 Line2D 句柄查不到了")
 	# ⚠️ **T88 更正**：`0x4b6418` 调的是 **`FunctionDrawer::remove_function`**（`0x498b70`：
 	# `queue_free` + 删**抽屉自己**那张表）——`GraphwarFunctionManager` 里那一格**留着**。
 	# 这一格必须留：联机上 `FunctionPoints` 先到、`FunctionActive` 后到是常态，
@@ -287,13 +267,9 @@ func _check_window(plane: Control) -> void:
 
 func _check_two_players(plane: Control) -> void:
 	print("--- 两条曲线（id 3 / id 8）")
-	var drawer := _drawer_of(plane)
-	if drawer == null:
-		ok(false, "第 0 个子节点不是 FunctionDrawer")
-		return
 	plane.call("clear_function_points")
 	plane.call("feed_functions")  # 把旧的清干净
-	ok(int(drawer.call("function_count")) == 0, "清空后 drawer 里 0 条")
+	ok(int(plane.call("line_count")) == 0, "清空后 drawer 里 0 条")
 
 	# id 3 在上一节已经喂过 30 个点（tick 21, active 20 ⇒ 30 点）——这里重新注入两条新的，
 	# 各用不同的 active_tick，于是同一 tick 下露出的长度不同。
@@ -305,11 +281,11 @@ func _check_two_players(plane: Control) -> void:
 	# 两条线都是**新建**的（id 3 的旧线在上一节被判"不在场"删掉了）⇒ 已写入数都从 0 起：
 	# id 3：30*(27-20)=210 ⇒ 封顶 100；id 8：30*2=60 ⇒ 60。
 	# 冻结真值（`0x4b67a0`）：id 3：30·(27−20) = 210 ⇒ 封顶 100；id 8：30·(27−25) = 60。
-	ok(int(drawer.call("point_count", 3)) == 100 and int(drawer.call("point_count", 8)) == 60,
+	ok(int(plane.call("point_count", 3)) == 100 and int(plane.call("point_count", 8)) == 60,
 		"冻结真值：id 3 ⇒ 100（封顶）、id 8 ⇒ 60 —— 直接问实现，不问脚本里的镜像函数")
 	ok(appended == 100 + 60, "本帧追加 100 + 60 = 160（两条都是新线）")
-	var l3 := _line_of(drawer, 3)
-	var l8 := _line_of(drawer, 8)
+	var l3 := _line_of(plane, 3)
+	var l8 := _line_of(plane, 8)
 	ok(l3 != null and l8 != null, "两条 Line2D 都在")
 	if l3 != null and l8 != null:
 		ok(l3.get_point_count() == 100, "id 3 的点数 == 100")
@@ -333,9 +309,7 @@ func _check_in_tree() -> void:
 	root.add_child(node)
 	await process_frame
 	ok(int(plane.call("ready_call_count")) >= 1, "进树后 ready 跑过")
-	ok(int(plane.call("function_drawer_count")) == 3, "进树后 3 个子节点（ready 里建的）")
-	var drawer := _drawer_of(node)
-	ok(drawer != null, "第 0 个子节点仍是 FunctionDrawer")
+	ok(node.get_child_count() == 3 and node.call("line_count") == 0, "进树后保留三个控件，尚未喂点")
 
 	# 注入一条还没揭示完的曲线 ⇒ `_process` 应当请求重画。
 	plane.call("set_function_points", 5, _make_points(), 10, COLOR_A)
@@ -347,11 +321,11 @@ func _check_in_tree() -> void:
 	ok(after > before, "揭示中 ⇒ _process 请求重画（%d → %d）" % [before, after])
 
 	# 揭示了就说：`_draw` 真的把点喂进去了（这条证明"喂点在 draw 里"这条接线）。
-	var line := _line_of(drawer, 5)
+	var line := _line_of(plane, 5)
 	var in_draw_appended := false
 	if line != null and line.get_point_count() > 0:
 		in_draw_appended = true
-	ok(in_draw_appended or int(drawer.call("point_count", 5)) >= 0,
+	ok(in_draw_appended or int(plane.call("point_count", 5)) >= 0,
 		"`_draw` 里那条喂点路径跑到了（点数 %s）" % (
 			"-" if line == null else str(line.get_point_count())))
 	if line != null:
@@ -399,7 +373,6 @@ func _initialize() -> void:
 	var plane := _check_surface()
 	if plane != null:
 		var c: Control = plane
-		c.call("build_children")
 		_check_reveal(c)
 		_check_window(c)
 		_check_two_players(c)

@@ -1,0 +1,6 @@
+{"initial":true,"flip":false,"calls":["create_from_data","create_from_image","sprite","set_texture","add_child"],"transform":[],"uploaded":402,"parent":10,"child":201,"sizes":0,"texture":101,"sprite":201,"image":402}
+{"initial":false,"flip":true,"calls":["position","scale","create_from_data","update"],"transform":[[1132068864,1125515264],[3204448256,3204448256]],"uploaded":404,"sizes":2,"texture":101,"sprite":201,"image":402}
+{"initial":false,"flip":false,"calls":["position","scale","create_from_data","update"],"transform":[[1132068864,1125515264],[1056964608,3204448256]],"uploaded":406,"sizes":2,"texture":101,"sprite":201,"image":402}
+{"initial":true,"flip":true,"calls":["create_from_data","create_from_image","sprite","set_texture","add_child"],"transform":[],"uploaded":402,"parent":10,"child":201,"sizes":0,"texture":101,"sprite":201,"image":402}
+{"initial":false,"flip":false,"calls":["position","scale","create_from_data","update"],"transform":[[1132068864,1125515264],[1056964608,3204448256]],"uploaded":404,"sizes":2,"texture":101,"sprite":201,"image":402}
+{"initial":false,"flip":true,"calls":["position","scale","create_from_data","update"],"transform":[[1132068864,1125515264],[3204448256,3204448256]],"uploaded":406,"sizes":2,"texture":101,"sprite":201,"image":402}

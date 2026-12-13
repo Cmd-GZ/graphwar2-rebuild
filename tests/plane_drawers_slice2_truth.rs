@@ -118,7 +118,7 @@ impl FunctionDrawerHost for RecordingFunctionHost {
 
 #[derive(Default)]
 struct RecordingObstacleHost {
-    creates: Vec<(u32, u32, i64, usize, (f32, f32), (f32, f32))>,
+    creates: Vec<(u32, u32, i64, usize)>,
     updates: Vec<(u32, u32, i64, usize, (f32, f32), (f32, f32))>,
 }
 
@@ -129,12 +129,10 @@ impl ObstacleDrawerHost for RecordingObstacleHost {
         height: u32,
         format_la8: i64,
         pixels: &[u8],
-        position: (f32, f32),
-        scale: (f32, f32),
     ) {
-        self.creates
-            .push((width, height, format_la8, pixels.len(), position, scale));
+        self.creates.push((width, height, format_la8, pixels.len()));
     }
+
     fn update_texture_and_sprite(
         &mut self,
         width: u32,
@@ -509,9 +507,43 @@ fn plane_init_hierarchy_clip_and_relative_z_index() {
         }
     );
 
-    for base_z in [0, 10, -5] {
-        let mut host = RecordingPlaneHost::default();
-        let plane = GraphwarPlaneCore::init(base_z, &mut host);
+    use serde_json::{json, Value};
+
+    // tools/plane_init_oracle.py checks both x86-64 and arm64 before writing.
+    let corpus = include_str!("../fixtures/plane_init_truth.jsonl");
+    assert_eq!(corpus.lines().count(), 4);
+    for raw in corpus.lines() {
+        let row: Value = serde_json::from_str(raw).unwrap();
+        let base_z = i32::try_from(row["plane_z"].as_i64().unwrap()).unwrap();
+        let mut host = RecordingPlaneHost { next_child: 20, ..Default::default() };
+        let mut plane = GraphwarPlaneCore::init(base_z, &mut host);
+        let ids = [plane.axis_drawer_handle, plane.entity_drawer_handle, plane.effect_drawer_handle];
+        assert_eq!(json!(ids), row["fields"]);
+        assert_eq!(json!(host.children_added.iter().map(|c| c.0).collect::<Vec<_>>()), row["created"]);
+        assert_eq!(json!([10, u8::from(host.clip_contents[0])]), row["clip"]);
+        let full = &plane.partial_updates[0];
+        assert_eq!(json!([full.min_x, full.min_y, full.max_x, full.max_y]), row["rect"]);
+        assert_eq!(json!(plane.function_drawer.z_index()), row["line_z"]);
+        assert!(!plane.obstacle_drawer.is_initialized());
+        assert!(plane.function_drawer.get_all_functions().is_empty());
+        host.function.next_handle = host.next_child;
+        let mut stages = Vec::new();
+        for prefix in [0, 1] {
+            plane.function_drawer.update_function(
+                210, &[(1.0, -3.0)], prefix, 0xff00ff, &mut host.function,
+            );
+            stages.push([host.children_added.len() + host.function.created.len(), host.function.points.len()]);
+        }
+        assert_eq!(json!(stages), row["line_stages"]);
+        assert_eq!(host.function.created.len(), 1);
+        let (line, _, z) = host.function.created[0];
+        let mut children = ids.map(|id| [10, id]).to_vec();
+        children.push([10, line]);
+        assert_eq!(json!(children), row["children"]);
+        let mut layers = host.child_z.clone();
+        layers.push((line, z));
+        assert_eq!(json!(layers), row["z"]);
+        assert_eq!(json!(host.function.points.iter().map(|p| p.0).collect::<Vec<_>>()), row["points"]);
 
         assert_eq!(
             host.children_added
@@ -774,6 +806,53 @@ fn plane_draw_live_functions_comet_fade_axis_mode_and_disconnect_clear() {
     assert_eq!(host.axis_modes.len(), 1, "断线分支不更新 AxisMode");
 }
 
+/// The no-client branch runs after the canvas and every line transform.
+#[test]
+fn plane_draw_without_client_matches_linux_after_clear_and_reuse() {
+    use serde_json::{json, Value};
+
+    let mut host = RecordingPlaneHost::default();
+    let mut plane = GraphwarPlaneCore::init(0, &mut host);
+    host.function.next_handle = 23;
+    let corpus = include_str!("../fixtures/plane_disconnect_truth.jsonl");
+    assert_eq!(corpus.lines().count(), 4);
+    for (frame, raw) in corpus.lines().enumerate() {
+        let row: Value = serde_json::from_str(raw).unwrap();
+        let additions: &[(u32, usize)] = match frame {
+            0 => &[(210, 1)],
+            2 => &[(211, 0), (212, 1)],
+            _ => &[],
+        };
+        for &(id, count) in additions {
+            plane.function_drawer.update_function(
+                id, &[(4.0, 2.0)], count, 0xff00ff, &mut host.function,
+            );
+        }
+        let before = plane.function_drawer.line_count();
+        assert_eq!(json!(before), row["before"]);
+        plane.draw((712.25, 427.75), 0, None, &mut host);
+        assert_eq!(json!(plane.function_drawer.line_count()), row["after"]);
+        assert!(host.rects.is_empty() && host.function.circles.is_empty());
+        let ((x, y), rotation, (sx, sy)) = host.transforms.pop().unwrap();
+        let mut actions = vec![json!(["canvas", x.to_bits(), y.to_bits(), rotation.to_bits(),
+                                     sx.to_bits(), sy.to_bits()])];
+        // The order within a hash-table traversal depends on its seed.
+        host.function.transforms.sort_by_key(|t| t.0);
+        host.function.freed.sort_unstable();
+        for (h, pos, width, scale, joint) in host.function.transforms.drain(..) {
+            actions.push(json!(["position", h, pos.0.to_bits(), pos.1.to_bits()]));
+            actions.push(json!(["width", h, width.to_bits()]));
+            actions.push(json!(["scale", h, scale.0.to_bits(), scale.1.to_bits()]));
+            actions.push(json!(["joint", h, joint]));
+        }
+        for h in host.function.freed.drain(..) {
+            actions.push(json!(["queue_free", h]));
+        }
+        actions.push(json!(["clear", before]));
+        assert_eq!(json!(actions), row["calls"], "frame {frame}");
+    }
+}
+
 // ===========================================================================
 // 2. FunctionDrawer::draw (0x4993c0 / Win 0x15c030 / arm64 0x3911b4) 真值
 // ===========================================================================
@@ -926,6 +1005,49 @@ fn function_drawer_panics_when_new_len_exceeds_points_len() {
 // ===========================================================================
 // 3. ObstacleDrawerCore 首次全量建图 + 后续局部脏矩形仅改矩形内 alpha
 // ===========================================================================
+
+#[test]
+fn obstacle_first_upload_and_reuse_match_linux_call_arguments() {
+    use serde_json::{json, Value};
+
+    let probe = ObstacleTable::new();
+    let table = probe.manager.borrow();
+    let rows: Vec<Value> = include_str!("../fixtures/obstacle_lifetime_truth.jsonl")
+        .lines().map(|raw| serde_json::from_str(raw).unwrap()).collect();
+    assert_eq!(rows.len(), 6);
+    for group in rows.chunks_exact(3) {
+        let mut host = RecordingObstacleHost::default();
+        let mut drawer = ObstacleDrawerCore::new();
+        for (index, row) in group.iter().enumerate() {
+            let initial = !drawer.is_initialized();
+            assert_eq!(json!(initial), row["initial"]);
+            let rect = PixelRect { min_x: 2, min_y: 0, max_x: 4, max_y: 0 };
+            drawer.update_from_table(
+                (500.0, 300.0), &table, rect, row["flip"].as_bool().unwrap(), &mut host,
+            );
+            assert_eq!(host.creates.len(), 1);
+            assert_eq!(host.updates.len(), index);
+            if initial {
+                assert_eq!(drawer.last_transform(), ((0.0, 0.0), (1.0, 1.0)));
+                assert_eq!(row["sizes"], 0);
+                assert_eq!(row["transform"], json!([]));
+                assert_eq!(row["calls"], json!(["create_from_data", "create_from_image",
+                                               "sprite", "set_texture", "add_child"]));
+            } else {
+                let (_, _, _, _, pos, scale) = host.updates[index - 1];
+                assert_eq!(drawer.last_transform(), (pos, scale));
+                let transform = [pos, scale].map(|(x, y)| [x.to_bits(), y.to_bits()]);
+                assert_eq!(json!(transform), row["transform"]);
+                assert_eq!(row["sizes"], 2);
+                assert_eq!(row["calls"], json!(["position", "scale", "create_from_data", "update"]));
+                assert_ne!(row["uploaded"], row["image"]);
+            }
+            assert_eq!(row["image"], group[0]["uploaded"]);
+            assert_eq!(row["sprite"], group[0]["sprite"]);
+            assert_eq!(row["texture"], group[0]["texture"]);
+        }
+    }
+}
 
 #[test]
 fn obstacle_drawer_partial_rect_only_updates_pixels_inside_clipped_inclusive_bounds() {

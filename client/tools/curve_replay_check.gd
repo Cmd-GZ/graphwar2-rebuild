@@ -53,21 +53,18 @@ func seek(tick: int, count: int) -> void:
 	await process_frame
 	var expected: Dictionary = main.call("live_state_snapshot")
 	check(expected.active_function_count == count, "manager active count at %d" % tick)
-	var visible := 0
-	for node in plane.get_children():
-		if node.is_class("FunctionDrawer"):
-			visible += int(node.call("function_count"))
+	var visible := int(plane.call("line_count"))
+	var children := plane.get_children().filter(func(node): return node is Line2D)
+	check(children.size() == visible, "all active lines are direct plane children at %d" % tick)
 	check(visible == count, "visible lines at %d, got %d instead of %d" % [tick, visible, count])
 
 
 func line(id: int) -> Line2D:
-	for node in plane.get_children():
-		if node.is_class("FunctionDrawer"):
-			var key := int(node.call("line_instance_id", id))
-			if key != -1:
-				return instance_from_id(key) as Line2D
-	return null
-
+	var key := int(plane.call("line_instance_id", id))
+	if key == -1:
+		return null
+	var result := instance_from_id(key) as Line2D
+	return result if result != null and result.get_parent() == plane else null
 
 func run() -> void:
 	main = load("res://scenes/main.tscn").instantiate()

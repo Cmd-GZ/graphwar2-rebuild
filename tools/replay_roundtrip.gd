@@ -161,7 +161,10 @@ func check(scene: Node) -> bool:
 # Exercise the actual Control below the plane. The last event sets checkpoint 1,
 # so opening dispatches tick 0 and freezes before either group is due.
 func check_effects(scene: Node) -> bool:
-	var fx := scene.find_child("EffectDrawer", true, false)
+	var plane := scene.find_child("GraphwarPlane", true, false)
+	if plane == null:
+		return false
+	var fx := plane.call("effect_drawer") as Control
 	if not fx:
 		return false
 	var text := '{"tick":0,"event":{"EffectInfo":{"effect_id":7301,"effect_type":"DeathEffect","pos_x":-2.5,"pos_y":4.0,"start_tick":3}}}\n'

@@ -181,10 +181,16 @@ fn fd_curve_store_only_appends_the_new_tail() {
     assert_eq!(s.len(), 2);
 }
 
-/// 兼容早期独立绘制探针。原版三个控件的实际类型由 plane_drawers_slice2_truth 校验。
+/// 原版 init 后仅有三个 Control，首条曲线直接挂在棋盘下。
 #[test]
-fn fd_legacy_probe_child_count() {
-    assert_eq!(fd::CHILDREN_PER_PLANE, 3);
+fn fd_line_is_a_child_of_the_plane() {
+    for line in include_str!("../fixtures/plane_init_truth.jsonl").lines() {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["children"][3][0], row["children"][0][0]);
+        assert_eq!(row["line_stages"], serde_json::json!([[4, 0], [4, 1]]));
+        assert_eq!(row["z"][3][1], row["line_z"]);
+        assert_eq!(row["points"][0], row["children"][3][1]);
+    }
 }
 
 /// **两版不一致**：2024-07-30 的符号表里有 `clear_functions` / `set_z_index`，

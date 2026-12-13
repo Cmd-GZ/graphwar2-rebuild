@@ -1230,3 +1230,32 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 〔推断〕Linux `0x4581d0` 使用的 Rust 名称暂按功能写为 `get_global_server_address`。Android 对应操作在 `0x48e130` 线程体内，未找到可配对的独立同名入口。全局分类仍保留该地址按字符串产生的 `real-missing` 推断，未把地址分支另计为一个已确认的源码函数。
 
 〔观测〕按 §42 对照 `06ab4a1`，本次只改动 §46 已执行过的四个曲线入口。`0x498b70`、`0x499050`、`0x4992b0`、`0x4993c0` 各从 `na:gdext-glue` 归入 `implemented`。`0x498c70` 已在 527 中，维持原计数。13,263 个起点中 `implemented` 为 448 行，含 426 行 F1、20 个无项目行号入口与 2 个切段入口。S3 控制差 49 行，S4 差 71 行，后者含 22 个实现代表及 47 + 2 个重复分段。
+
+## 48. 棋盘构造与节点释放
+
+〔观测〕[棋盘的三个控件与两组绘制状态](16-client.md#92-棋盘的三个控件与两组绘制状态) 区分原版的 Rust 字段与 Godot 节点。以下三个探针只保存调用、数值和替身句柄。运行需要已登记的 Linux、Android 2.0.60 库和本地分析环境。`--check` 重新执行原版指令并核对入库的文本。
+
+```bash
+for script in plane_init obstacle_lifetime plane_disconnect; do
+    .reference/venv/bin/python "tools/${script}_oracle.py" --check || exit 1
+done
+cargo test --offline --test plane_drawers_slice2_truth
+```
+
+- 〔逐位〕[plane_init_truth.jsonl](../fixtures/plane_init_truth.jsonl) 的四行由 Linux `0x4b7380` 和 Android `0x4bd73c` 分别产生，两端记录全部相等才写出。预填 `0xa5` 后核对构造结果，包括起初为空的纹理、精灵和曲线表。随后分别在原对象 `+0x80` 调用 `0x498c70 / 0x390b40`，检查零点和一点的两次更新共用首条线。引擎操作与线程本地哈希种子由探针提供。
+- 〔观测〕[obstacle_lifetime_truth.jsonl](../fixtures/obstacle_lifetime_truth.jsonl) 在精简的 256 字节掩膜上运行 Linux `0x3ee190`，首次普通和首次镜像各三次，第二次反转镜像、第三次还原。记录构造、更新、父子关系、位置及缩放实参。引擎上传和句柄操作由探针替换，掩膜写入和完整画布的边界另见 §12 与[障碍事件](08-plane.md#6-从障碍事件到局部像素刷新)。
+- 〔逐位〕[plane_disconnect_truth.jsonl](../fixtures/plane_disconnect_truth.jsonl) 从真实初始化得到第一条线，再令后端客户端槽为空。四次执行 Linux `0x4b5df0`，进入时分别有 1、0、2、0 条线，其中第三帧有一条空线。用 712.25 × 427.75 的尺寸核对 f32 位模式、`queue_free` 调用及清表后的长度。表内遍历顺序取决于哈希种子。
+
+〔观测〕部署开发端扩展后，以下脚本分别检查棋盘曲线、掩膜、回放跨发与实体层。无窗口模式可核对首建纹理和上传前的字节缓冲，更新后的真实纹理需要有渲染器的最后一条命令。核对曲线选区 RGB 的命令见 §45。
+
+```bash
+for check in function_drawer obstacle_drawer curve_replay entity_replay; do
+    "$GODOT" --headless --path client --script "res://tools/${check}_check.gd" || exit 1
+done
+LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$GODOT" --display-driver x11 --rendering-method gl_compatibility \
+    --audio-driver Dummy --path client --script res://tools/obstacle_drawer_check.gd
+```
+
+〔观测〕Mesa 的 `ImageTexture.get_image()` 在第二处矩形尚未提交时读到该处 alpha 为 0。提交挖洞和第二处矩形后，第一处圆心为 0，第二处圆心为 255。〔未知〕原版 Godot 内部上传实现和真正的显存传输量。
+
+〔观测〕`0x4b7380` 和 `0x3ee190` 已经在 527 口径内，分别由 `graphwar_plane.rs` 的 `init` 和 `obstacle_drawer.rs` 的 `update` 承接。相对 `180d5e6` 复算 §42 全局台账没有分类变动。此次修正了已归属函数的字段与调用时序，没有增加入口计数。

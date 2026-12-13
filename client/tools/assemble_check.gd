@@ -658,8 +658,9 @@ func _initialize() -> void:
 			"贴图子节点是引擎自动名 @Sprite2D@N（原版 dump 如此，实际 %s）" % kids[0].name)
 	else:
 		ok(false, "子节点不是 12 个，跳过逐实体类型断言")
-	ok(plane.get_child_count() == 1,
-		"进树之前棋盘只有我们的 1 个子节点（EntityDrawer 那个；实际 %d）" % plane.get_child_count())
+	var initial_children := plane.get_children()
+	ok(initial_children.size() == 3 and initial_children[1] == drawer,
+		"入树前已有三个控件，实体绘制使用第二个控件")
 
 	# ------------------------------------------------------------------
 	# 5) 进树：`_ready` / `_process` / **Plane 的 _draw** 真的被引擎调到
@@ -703,10 +704,7 @@ func _initialize() -> void:
 	ok(after >= before, "_draw 的计数只增不减（%d → %d）" % [before, after])
 	ok(int(plane.call("drawn_rect_total")) == after, "draw_rect 条数 == _draw 次数（%d）" % after)
 
-	# 进树之后 `GraphwarPlane::ready` 会补上 3 个 FunctionDrawer **占位**子节点
-	ok(plane.get_child_count() == 4,
-		"进树后棋盘有 4 个子节点（3 个 FunctionDrawer 占位 + 我们的 EntityDrawer，实际 %d）"
-			% plane.get_child_count())
+	ok(plane.get_children() == initial_children, "入树保留原有三个控件及顺序")
 	ok(drawer.get_child_count() == 12, "进树后绘制器的 12 个子节点没变（实际 %d）" % drawer.get_child_count())
 
 	# 装配是幂等的：再调一次不会重建容器/屏

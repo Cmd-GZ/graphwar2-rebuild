@@ -92,7 +92,7 @@ func _run() -> void:
 	var started := bool(main.call("live_start_replay_text", replay_text()))
 	check(started, "load replay")
 	main.call("live_replay_set_paused", true)
-	drawer = main.get_node("VBoxContainer/ScreensControl/PlayScreen").find_child("EntityDrawer", true, false)
+	drawer = main.get_node("VBoxContainer/ScreensControl/PlayScreen").find_child("GraphwarPlane", true, false).call("entity_drawer") as Control
 	check(drawer != null, "mount EntityDrawer")
 	if started and drawer != null:
 		await seek(10)

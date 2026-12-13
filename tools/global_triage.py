@@ -1790,15 +1790,9 @@ def _denom_typed_lookup(module, owner, method, own_idx, all_idx):
             if text.lstrip().startswith(("//", "#[")) or not pat.search(text):
                 continue
             relative = os.path.relpath(path, ROOT)
-            ty, head, proven = _denom_enclosing_impl(relative, line)
+            ty, _, proven = _denom_enclosing_impl(relative, line)
             if not proven:
                 continue
-            # Only this audited callback can stand in for its original owner.
-            # In particular a serde trait method is never an inherent GraphwarEvent method.
-            if (module, owner, method, ty) == ("function_drawer", "FunctionDrawer", "draw", "IControl"):
-                if re.fullmatch(r"\s*impl\s+(?:\w+::)*IControl\s+for\s+FunctionDrawer\s*\{\s*",
-                                _denom_read_src(relative)[head - 1]):
-                    return how, "%s:%d" % (relative, line)
             if ty == owner:
                 return how, "%s:%d" % (relative, line)
     return "missing", ""

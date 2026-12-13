@@ -38,7 +38,6 @@ extends SceneTree
 const SCENE_PATH := "res://tools/plane_on_screen.tscn"
 const EXTENSION_PATH := "res://gw2rebuild.gdextension"
 const PLANE := "GraphwarPlane"
-const DRAWER := "FunctionDrawer"
 const KERNEL := "GW2Rebuild"
 
 ## 原版每 tick 揭示的点数（`.rodata 0x19ef90` = f64 30.0）。
@@ -118,7 +117,7 @@ func _initialize() -> void:
 		print("      load_extension(%s) -> %d" % [EXTENSION_PATH,
 			GDExtensionManager.load_extension(EXTENSION_PATH)])
 
-	for c in [PLANE, DRAWER, KERNEL]:
+	for c in [PLANE, KERNEL]:
 		ok(ClassDB.class_exists(c), "ClassDB.class_exists(\"%s\")" % c)
 	if not ClassDB.class_exists(PLANE) or not ClassDB.class_exists(KERNEL):
 		_finish()
@@ -171,7 +170,7 @@ func _initialize() -> void:
 	ok(bool(plane.get("mirror_x")) == false, "mirror_x（= 原版 flip 位）默认 false")
 	var names := _method_names(plane)
 	for w in ["draw_call_count", "drawn_rect_total", "set_function_points", "feed_functions",
-			"function_point_total", "function_drawer_count", "process_call_count",
+			"function_point_total", "line_count", "process_call_count",
 			"transform_total", "last_transform", "integer_tick_now", "flip_from_overview_bits",
 			"team_color_pool"]:
 		ok(names.has(w), "GraphwarPlane 的方法 %s() 存在" % w)
@@ -186,21 +185,11 @@ func _initialize() -> void:
 	ok(int(scene.call("total_points")) == kernel_pts.size(),
 		"场景喂进去的点数 == 内核弹道点数（%d）" % int(scene.call("total_points")))
 	ok(int(plane.call("ready_call_count")) >= 1, "_ready 被引擎调到过")
-	ok(int(plane.call("function_drawer_count")) == 3, "平面自己建了 3 个 FunctionDrawer 子节点")
-	ok(plane.get_child_count() == 3, "子节点数 == 3")
-	if plane.get_child_count() == 0:
-		_finish()
-		return
-	var drawer := plane.get_child(0) as Control
-	ok(drawer != null and drawer.get_class() == DRAWER,
-		"第 0 个子节点是 FunctionDrawer（%s）" % (drawer.get_class() if drawer != null else "null"))
-	if drawer == null:
-		_finish()
-		return
-
-	# 4) 第一条线：颜色 / 位置 / 变换（`update_transform` 由场景按 to_pixel 摆的）
+	ok(plane.call("line_count") == 1, "只有一条曲线")
+	ok(plane.get_child_count() == 4, "三个控件、一条曲线")
+	# 4) 第一条线的颜色、位置与棋盘根据实时尺寸传递的变换
 	var player_id := int(scene.call("player_id"))
-	var line := _line_of(drawer, player_id)
+	var line := _line_of(plane, player_id)
 	ok(line != null, "player %d 的 Line2D 建出来了（曲线载体）" % player_id)
 	if line == null:
 		_finish()
@@ -262,7 +251,7 @@ func _initialize() -> void:
 	# frac=1.0、active=0 ⇒ 30；上限 `total=100` 还没到。改算式/改常数这条立刻红。
 	ok(line.get_point_count() == 30,
 		"**tick 1.0：Line2D.get_point_count() == 30**（冻结真值 30·(1−0)，`0x4b67a0`）")
-	ok(int(drawer.call("point_count", player_id)) == 30,
+	ok(int(plane.call("point_count", player_id)) == 30,
 		"FunctionDrawer.point_count(%d) == 30（同一条真值的另一面）" % player_id)
 	# tick 源：`get_fractional_tick`（0x519530）在**内核里**算，场景只是把时钟摆过去。
 	ok(is_equal_approx(float(plane.call("fractional_tick")), 1.0),
@@ -291,10 +280,10 @@ func _initialize() -> void:
 			"tick %.0f：`_draw` 又被调了（%d → %d）"
 			% [t, before_draws, int(plane.call("draw_call_count"))])
 		ok(line.get_instance_id() == line_id, "tick %.0f：还是同一条 Line2D（增量，不是重建）" % t)
-	ok(int(drawer.call("written", player_id)) == 5310,
+	ok(int(plane.call("written", player_id)) == 5310,
 		"value 里的已写入数 == **5310**（冻结真值 30·177；`0x4b67a0`，比 total 5314 少 4 ⇒ 还没揭满）")
-	ok(int(drawer.call("add_point_total")) == int(line.get_point_count()),
-		"add_point 调用次数 == Line2D 点数（%d）" % int(drawer.call("add_point_total")))
+	ok(int(plane.call("add_point_total")) == int(line.get_point_count()),
+		"add_point 调用次数 == Line2D 点数（%d）" % int(plane.call("add_point_total")))
 
 	# 5c) 队色两张表（`init_team_colors`，x86 `0x4650a3`–`0x465297`）+ flip 真值表
 	print("--- 队色两张表 / flip 位组合")
@@ -337,7 +326,7 @@ func _initialize() -> void:
 	await process_frame
 	await process_frame
 	await process_frame
-	ok(int(drawer.call("written", player_id)) == 5314 and int(plane.call("function_point_total")) == 5314,
+	ok(int(plane.call("written", player_id)) == 5314 and int(plane.call("function_point_total")) == 5314,
 		"揭完后喂点累计 == **5314** = 全部点（冻结真值；以前这里断的是镜像函数自己）")
 	ok(line.get_point_count() == total,
 		"**Line2D.get_point_count() == 喂进去的点数（%d == %d）**"

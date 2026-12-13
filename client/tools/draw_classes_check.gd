@@ -325,7 +325,7 @@ func _check_long_press() -> void:
 func _check_plane() -> void:
 	print("--- %s" % PLANE)
 	var plane: Object = _check_class(PLANE, [
-		"build_children", "function_drawer_count", "to_pixel",
+		"axis_drawer", "entity_drawer", "effect_drawer", "to_pixel",
 		"on_obstacle_partial_update", "partial_update_count", "drain_partial_updates",
 		"ready_event_names", "on_resized",
 		"draw_call_count", "drawn_rect_total", "process_call_count",
@@ -338,17 +338,12 @@ func _check_plane() -> void:
 	var c: Control = plane
 	c.set_size(Vector2(1000.0, 600.0))
 
-	ok(int(plane.call("function_drawer_count")) == 0, "还没建子节点时 function_drawer_count() == 0")
-	ok(int(plane.call("build_children")) == 3, "build_children() 返回 3（FUNCTION_DRAWER_CHILDREN）")
-	ok(int(plane.call("function_drawer_count")) == 3, "function_drawer_count() == 3")
-	ok(c.get_child_count() == 3, "子节点个数 == 3（实际 %d）" % c.get_child_count())
-	ok(int(plane.call("build_children")) == 3, "build_children() 幂等（再调一次还是 3）")
-	ok(c.get_child_count() == 3, "幂等：子节点还是 3 个（实际 %d）" % c.get_child_count())
-	var kinds := PackedStringArray()
-	for i in range(c.get_child_count()):
-		kinds.append("%s(%s)" % [c.get_child(i).get_class(), c.get_child(i).name])
-	print("      子节点: %s" % ", ".join(kinds))
-	ok(c.get_child(0) is Control, "子节点是 Control（**占位**：FunctionDrawer 类还不存在）")
+	ok(c.clip_contents and c.get_child_count() == 3, "构造后已启用裁剪、子节点恰有三个")
+	var expected := ["AxisDrawer", "EntityDrawer", "EffectDrawer"]
+	for i in 3:
+		ok(c.get_child(i).is_class(expected[i]), "直接子节点 %d = %s" % [i, expected[i]])
+	ok(plane.call("partial_update_count") == 1, "初始只有一个全图刷新请求")
+	ok(plane.call("drain_partial_updates") == 1, "清空初始全图请求")
 
 	# 像素换算（`to_pixel`：x*1000/50 + 500、y*1000/50 + 300）。
 	ok(Vector2i(plane.call("to_pixel", 5.0, 5.0)) == Vector2i(600, 400),
@@ -388,7 +383,7 @@ func _check_plane() -> void:
 	var procs: int = int(plane.call("process_call_count"))
 	ok(procs >= 1, "_process 被引擎调到（%d 次）" % procs)
 	ok(int(plane.call("obstacle_update_total")) == 0,
-		"此探针未安装障碍层，只消费矩形，不上传纹理")
+		"此探针没有对局或测试掩膜，只消费矩形，不上传纹理")
 	ok(c.get_child_count() == 3, "进树之后 `ready` 没有重复建子节点（还是 3 个）")
 
 	# 脏矩形 → 下一帧被 `_process` 冲掉 + 请求重画。

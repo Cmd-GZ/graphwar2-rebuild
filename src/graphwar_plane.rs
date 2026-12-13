@@ -465,9 +465,6 @@ pub const DRAW_LINE_CALLS_IN_PLANE: usize = 0;
 // `init` / `ready` / `process` 的意图结构
 // ---------------------------------------------------------------------------
 
-/// 独立探针的兼容槽数，实际三个原版控件见 [`PLANE_CHILD_CLASSES`]。
-pub const FUNCTION_DRAWER_CHILDREN: usize = 3;
-
 /// Linux `0x4b85f8` 与 `0x4b85fd` 选择两条互斥的循环。每条记录只调用一次。
 pub const OBSTACLE_UPDATE_CALL_SITES: [u32; 2] = [0x4b8649, 0x4b867f];
 
@@ -506,7 +503,7 @@ pub const DRAW_GAME_CALLS: [(&str, u64); 16] = [
     ("get_module::<GraphwarModeManager>", 0x46abc0),
 ];
 
-/// 子节点的运行时句柄占位：真值是 Godot 对象 id（本仓库不链接 Godot，只留类型）。
+/// 纯逻辑层使用数值句柄，实机从 EntityDrawer 的 Godot 实例取得 id。
 pub type NodeRef = u64;
 
 /// 本类的**意图结构**：不依赖 Godot 运行时，只描述「原版身上挂着哪些东西」。
@@ -514,12 +511,6 @@ pub type NodeRef = u64;
 /// 每组字段都有独立证据（见各自注释）；**字段名都是描述性的**（原版名字未知）。
 #[derive(Clone, Debug, Default)]
 pub struct PlaneIntent {
-    /// 独立探针的曲线节点句柄。
-    /// 函数曲线由它们画，**不在** `draw` 里（`docs/16-client.md` §23）。
-    pub function_drawers: Vec<NodeRef>,
-    /// 障碍绘制器（每个待刷新矩形一次，`process` 观测；
-    /// `init` / drop glue 里出现 `ObstacleDrawer` 也印证本类持有它）。
-    pub obstacle_drawers: Vec<NodeRef>,
     /// 脏矩形队列（`obstacle_partial_update_event` 往里 push；原版是 `Vec`，
     /// 字段在 `+0x50`(cap) / `+0x58`(ptr) / `+0x60`(len) —— rustc 会重排字段序）。
     pub partial_updates: Vec<PixelRect>,
@@ -536,16 +527,6 @@ impl PlaneIntent {
     /// 空状态（`init` 之前的形状）。
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// 旧单节点探针独立挂载的曲线槽。实机原版初始化见 [`GraphwarPlaneCore::init`]。
-    ///
-    /// `allocate` 对应原版的 `Gd::default_instance` + `Node::add_child`（真版本由 Godot 提供）。
-    pub fn init_children(&mut self, mut allocate: impl FnMut(&'static str) -> NodeRef) {
-        for _ in 0..FUNCTION_DRAWER_CHILDREN {
-            let node = allocate("FunctionDrawer");
-            self.function_drawers.push(node);
-        }
     }
 
     /// `ready` 的意图：connect 一个信号 + 按顺序订阅 [`READY_EVENTS`]。
@@ -1368,12 +1349,7 @@ mod tests {
     #[test]
     fn init_children_and_plans() {
         let mut p = PlaneIntent::new();
-        let mut n = 0;
-        p.init_children(|_| {
-            n += 1;
-            n as NodeRef
-        });
-        assert_eq!(p.function_drawers.len(), FUNCTION_DRAWER_CHILDREN);
+        assert_eq!(PLANE_CHILD_CLASSES, ["AxisDrawer", "EntityDrawer", "EffectDrawer"]);
         let ((sig, handler), events) = p.ready_plan();
         assert_eq!((sig, handler), (RESIZED_SIGNAL, RESIZED_HANDLER));
         assert_eq!(events, READY_EVENTS.iter().map(|(n, _)| *n).collect::<Vec<_>>());
@@ -1451,92 +1427,17 @@ mod tests {
 // ===========================================================================
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
-//! [T57 已搬回原版模块] 这里是**原版 原版 `GraphwarPlane` 的 gdext 节点类（`Control` 子类）** 的方法体。
-//!
-//! 2026-11-27 从 `src/graphwar_plane.rs` 搬进 `src/graphwar_plane.rs`：原版把 `#[derive(GodotClass)]`
-//! 的 struct 与方法体**写在同一个 `graphwar_plane.rs` 里**，证据：
-//! `panic::Location` 证据：`ready 0x4b7a70` → `src/graphwar_plane.rs:218:129`、`process 0x4b83f0` → `:254:133`、`draw 0x4b5df0` → `:110:95`；`init 0x4b7380` 的唯一 Location 落 `src/obstacle_drawer.rs:37:97` = 内联进来的 `ObstacleDrawer::new` 的锚（不是本模块的锚，归属靠 funcstart + arm64 `.symtab` 名字双证据）。
-//!
-//! **本仓唯一的结构差异**：原版整个 crate 都是 gdext 扩展（不需要 `cfg`）；本仓 `cargo test`
-//! （不带 `gdext-bindings`）必须能编，所以这一层挂在
-//! `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;` 把对外路径
-//! 抬平 ⇒ `crate::graphwar_plane::<类名>` 这类路径与原版一致。
-//!
-//! # 节点与引擎边界
-//!
-//! `0x4b7380` 中的三个 Control 为 AxisDrawer、EntityDrawer、EffectDrawer。
-//! 我方实机由 `mount_live_drawers` 挂载，另附用于驱动 Line2D、Sprite2D 的
-//! FunctionDrawer 和 ObstacleDrawer 节点。原版将后两者放在平面字段中。
-//! 单独运行 `build_children` 创建三个曲线槽，是早期探针接口，不代表原版的字段数。
-//!
-//! `0x4b7a70` 连接 resized、同步三个尺寸、订阅加圆/挖洞/清图。我方通过
-//! `PlaneEvents` 在客户端事件派发后交给 `sync_obstacle_events`，避开重入借用。
-//! `0x4b83f0` 持续请求重画，按队列刷新。断线时丢弃矩形。
-//! GDScript 探针会先拒绝错误事件，Rust 回调保留 `0x4be510` 的 panic。
-//! `draw` 驱动棋盘黑框、曲线变换、逐刻揭示和淡出。采样数据来自
-//! `graphwar_function_manager`，实机队伍视角来自 `graphwar_draw_util`。
-//!
-//! `docs/16-client.md` §23 说明原版调用点，§23.3 列出引擎层尚未对拍的范围。
-//!
-//! # 怎么打开
-//!
-//! ```text
-//! cargo build --release --features gdext-bindings
-//! cp $CARGO_TARGET_DIR/release/libgw2_rebuild.so client/libgw2_rebuild.so
-//! godot --headless --path client --import
-//! godot --headless --path client --script res://tools/draw_classes_check.gd
-//! ```
-//!
-//! 不打开 `gdext-bindings` 时只编译平面逻辑，不编译本节的节点绑定。
-//!
-//! # 暴露给 GDScript 的契约
-//!
-//! ```text
-//! GraphwarPlane : Control
-//!   @export board_scale : float = 20.0    # 棋盘单位 → 像素（PX_PER_UNIT = 1000/50）
-//!   @export flip_y      : bool  = true    # 棋盘 y 向上、画布 y 向下 ⇒ 默认取负（原版**永远**取负）
-//!   @export mirror_x    : bool  = false   # 原版的 `flip`（镜像 x）= get_team_overview 的位组合
-//!   @export board_fill  : bool  = false   # 打开就补画 AxisDrawer 的白色棋盘底（原版在 0x4e069f）
-//!
-//!   build_children() -> int                       # 建 3 个 FunctionDrawer 子节点（幂等），返回个数
-//!   function_drawer_count() -> int                # 纯逻辑记下的子节点数（FUNCTION_DRAWER_CHILDREN）
-//!   to_pixel(x, y) -> Vector2i                    # graphwar_plane::to_pixel 的搬运
-//!   on_obstacle_partial_update(tag, x, y, size) -> PackedInt32Array
-//!                                                 # [min_x, min_y, max_x, max_y]；坏 tag 返回空
-//!   partial_update_count() -> int
-//!   drain_partial_updates() -> int                # 冲刷队列并返回冲掉几个
-//!   ready_event_names() -> PackedStringArray      # 原版 ready 会订的 3 个事件（实机经客户端订阅）
-//!   draw_call_count() / drawn_rect_total() -> int
-//!   process_call_count() / obstacle_update_total() / resized_call_count() / ready_call_count() -> int
-//!
-//!   # 曲线喂点（docs/16-client.md §41）
-//!   set_fractional_tick(tick) -> float            # 原版每帧自己从 tick handler 读
-//!   fractional_tick() -> float
-//!   set_function_points(id, points, active_tick, color) -> int   # points 是扁平 f64 [x0,y0,x1,y1,…]
-//!   clear_function_points() -> int
-//!   active_function_ids() -> PackedInt32Array     # = get_active_functions_on_tick(0x456df0) 的返回集
-//!   feed_functions() -> int                       # = 原版 draw 尾部那段循环；返回本帧追加几点
-//!   function_count() / function_point_count(id) -> int
-//!   function_write_total() / function_point_total() / removed_function_total() / reveal_redraw_count() -> int
-//! ```
-//!
-//! # 写这种类必须知道的几条（`docs/16-client.md` §34.4 实测过，这里只记与本类有关的）
-//!
-//! 1. **`Gd<Node>` 不保活**：子节点归父节点所有，`add_child` 之后把 `Gd` 丢掉是安全的；
-//!    反过来"父节点被回收而手里还留着 `Gd`"就成了野句柄（碰一下就 `1337` + 卡死）。
-//!    ⇒ 本类**只**把子节点的 `instance_id()`（`u64`，纯逻辑的 `NodeRef`）记进
-//!    [`graphwar_plane::GraphwarPlane::function_drawers`]，一个 `Gd` 都不留。
-//! 2. **树外 `add_child` 只记父子关系**：`--script` 模式的 `_initialize()` 跑在根节点进树之前，
-//!    那一刻子节点的 `_ready` / `_process` 不会来。本类不依赖它们（`build_children` 自己就完事）。
-//! 3. **`resized` 只在 `ready` 里连** ⇒ 树外 `set_size` 不会触发 `on_resized`（连都还没连）。
-//! 4. **不用写 `set_process(true)`**：实现了 `_process` 的扩展类由 Godot 4.7 自己开。
-//! 5. **`base_mut()` 是独占借用** ⇒ `add_child` 那段里不能同时碰 `self.plane`。本类的做法：
-//!    先把父节点取成**局部** `Gd<Node>`（`self.to_gd().upcast()`），再把
-//!    `self.plane.init_children(|_| …)` 的闭包只捕获那个局部的父节点。
+//! Linux 0x4b7380、Android 0x4bd73c。三个 Control 在 init 挂载。
+//! 两个普通字段直接管理 Line2D 和 Sprite2D。初始化与首线的双端对照为
+//! tools/plane_init_oracle.py，控件测试的读写入口在 _scaffold/plane_probes.rs。
 
-
-
-use godot::classes::{Control, IControl, Node};
+use godot::classes::{Control, IControl};
+use crate::_scaffold::gdext_mod::AxisDrawer;
+use crate::_scaffold::plane_probes::PlaneProbes;
+use crate::entity_drawer::EntityDrawer;
+use crate::effect_drawer::EffectDrawer;
+use crate::graphwar_obstacle_manager::{GraphwarObstacleData, GraphwarObstacleManager};
+use std::sync::{Arc, Mutex};
 use godot::prelude::*;
 
 use std::cell::RefCell;
@@ -1809,7 +1710,7 @@ fn pixels_of(r: PixelRect) -> PackedInt32Array {
     out
 }
 
-/// `GraphwarPlane`：棋盘本体（`Control` 子类）。画棋盘框 + 持 3 个 `FunctionDrawer` + 收脏矩形。
+/// 棋盘持有坐标轴、实体、特效三个子控件，以及函数和障碍的绘制状态。
 #[derive(GodotClass)]
 #[class(base = Control)]
 pub struct GraphwarPlane {
@@ -1837,42 +1738,18 @@ pub struct GraphwarPlane {
     #[export]
     board_fill: bool,
 
-    /// **原版 `0x4b614c` 的绘制闸门**（`GraphwarPlane::draw` 里 `test rbx,rbx` / `je 0x4b6a6a`）。
-    ///
-    /// `rbx = [模块容器 + 0x1f8]`（`0x4b5f2c`）—— 容器 = `[root + 0x1668]`，是
-    /// `Rc<RefCell<ModuleContainer>>` 的**载荷指针**：`[r12]` 是强计数、`[r12+0x10]` 是
-    /// `RefCell` 借用旗标（`0x4b5f17..0x4b5f23` 写 −1 = 借出）、`r12+0x1f8` = 载荷 `+0x1e8`。
-    /// 值 ≠ 0 = **`GraphwarGameClient` 在场**。
-    ///
-    /// 原版把**棋盘框（`0x4b61ab` 的 `draw_rect`，空心黑框）+ 整段喂点循环（`0x4b6339..`）**
-    /// 都挂在这条闸门上：跳过区间 `0x4b6155..0x4b6a69`；`0x4b6a6a` 起是 gdext `upcast_ref`
-    /// 的 drop 循环（`@0x1c21a7 "upcast_ref"`），与绘制无关 ⇒ 闸门关掉时**只剩**收尾。
-    ///
-    /// **动态读数**（`docs/06-verification.md` (6-161.3.2)）：frida 只读探针挂 `libgraphwarrust.so+0x4b614c`
-    /// 读 `rbx`，整个"对局 → 断线"窗口里**只有 2 条值变化**：
-    /// `0x53a91140`（对局中）→ `0x0`（服务端关连接那一刻），此后不再变。
-    /// ⇒ 原版断线后**不再画棋盘框**（白底仍由 `AxisDrawer::draw` 画，那是另一个节点）。
-    ///
-    /// 我方没有那格容器 ⇒ 用一个显式输入替身：播放屏进对局时置 `true`、**断线**时置 `false`
-    /// （**我方接线**，见 `docs/06-verification.md` (6-161.3.4)）。默认 `true` = 与改前逐像素一致（框照画），
-    /// 既有断言（"每次 `_draw` 发 1 条 `draw_rect`"）因此不受影响。
+    /// 独立测试场景的客户端开关。已绑定后端的棋盘直接看后端的 client 槽。
     #[export]
     game_client_present: bool,
 
-    /// 纯逻辑的**意图结构**：3 个 `FunctionDrawer` 的 `NodeRef` + 脏矩形队列 + ready 标志。
-    ///
-    /// 原版 Vec<PixelRect> 位于 +0x50 / +0x58 / +0x60，
-    /// 本类只存 id（文件头第 1 条）。
+    /// Vec<PixelRect> 位于原版 +0x50..+0x68。
     plane: gp::PlaneIntent,
-
-    /// 障碍层子节点（独立模式按需构造，活体模式由平面自动挂载）。
-    obstacle_drawer: Option<Gd<ObstacleDrawer>>,
-    /// 活体对局场景中由平面直接挂载并管理层序的三个原始子控件。
-    live_mounted: bool,
-    axis_drawer: Option<Gd<Control>>,
-    entity_drawer: Option<Gd<Control>>,
-    effect_drawer: Option<Gd<Control>>,
-
+    pub(crate) obstacle_drawer: ObstacleDrawer,
+    pub(crate) function_drawer: FunctionDrawer,
+    axis_drawer: Gd<AxisDrawer>,
+    entity_drawer: Gd<EntityDrawer>,
+    effect_drawer: Gd<EffectDrawer>,
+    pub(crate) probes: PlaneProbes,
     /// `_draw` 被引擎调用过几次。
     draw_calls: i64,
     /// 累计发出过几条 `draw_rect`（恒 `draw_calls`，除非 `_draw` 中途返回）。
@@ -1893,7 +1770,7 @@ pub struct GraphwarPlane {
     /// 挂载时只记根节点的弱引用，换局后从当前客户端取得模块。
     backend: Option<Weak<RefCell<GraphwarBackend>>>,
     /// 未挂载的 GDScript 单节点探针用，实机不复制点列到此表。
-    /// None 表示没有接入表，独立的 FunctionDrawer 可由调用者直接写入。
+    /// None 表示不替换当前曲线。
     probe_functions: Option<std::collections::BTreeMap<i32, FunctionEntry>>,
 
     /// 独立探针时钟。截取原版帧时允许临时指定亚帧，下一次场景同步即失效。
@@ -1941,6 +1818,24 @@ pub struct GraphwarPlane {
 #[godot_api]
 impl IControl for GraphwarPlane {
     fn init(base: Base<Control>) -> Self {
+        // 在构造阶段只使用基类句柄。三个控件均采用引擎自动名称。
+        let mut axis_drawer = AxisDrawer::new_alloc();
+        let mut entity_drawer = EntityDrawer::new_alloc();
+        let mut effect_drawer = EffectDrawer::new_alloc();
+        let mut parent = base.to_init_gd();
+        parent.add_child(&axis_drawer);
+        parent.add_child(&entity_drawer);
+        parent.add_child(&effect_drawer);
+        parent.set_clip_contents(true);
+        axis_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_AXIS);
+        let line_z = parent.get_z_index() + gp::Z_OFFSET_FUNCTION;
+        entity_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_ENTITY);
+        effect_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_EFFECT);
+        let function_drawer = FunctionDrawer::new(parent, line_z);
+        let obstacle_drawer = ObstacleDrawer::new();
+        let mut plane = gp::PlaneIntent::new();
+        plane.entity_drawer = Some(entity_drawer.instance_id().to_i64() as u64);
+        gp::reset_partial_updates(&mut plane.partial_updates);
         Self {
             base,
             board_scale: DEFAULT_BOARD_SCALE,
@@ -1949,12 +1844,13 @@ impl IControl for GraphwarPlane {
             mirror_x: false,
             // 闸门默认**开**：与改前逐像素一致（棋盘框照画）；只有播放屏在断线时置 false。
             game_client_present: true,
-            plane: gp::PlaneIntent::new(),
-            obstacle_drawer: None,
-            live_mounted: false,
-            axis_drawer: None,
-            entity_drawer: None,
-            effect_drawer: None,
+            plane,
+            obstacle_drawer,
+            function_drawer,
+            axis_drawer,
+            entity_drawer,
+            effect_drawer,
+            probes: PlaneProbes::default(),
             draw_calls: 0,
             rect_total: 0,
             process_calls: 0,
@@ -1988,7 +1884,6 @@ impl IControl for GraphwarPlane {
     /// 的 PlaneEvents 订阅，场景同步时再交给这里，避免 Godot 可变借用重入。
     fn ready(&mut self) {
         self.ready_calls += 1;
-        self.build_children();
         let ((signal, handler), _events) = self.plane.ready_plan();
         let callable = self.to_gd().callable(handler);
         let err = self.base_mut().connect(signal, &callable);
@@ -2006,24 +1901,19 @@ impl IControl for GraphwarPlane {
         if self.has_revealing_function() {
             self.reveal_redraws += 1;
         }
-        if let Some(drawer) = self.obstacle_drawer.as_mut() {
-            drawer.bind_mut().begin_frame();
-        }
+        self.probes.begin_frame();
         let count = self.plane.partial_updates.len();
         if count == 0 {
             return;
         }
-        let size = self.base().get_size();
+        let data = self.obstacle_data();
+        let mut parent = self.to_gd().upcast::<Control>();
         self.obstacle_update_total += gp::flush_obstacle_updates(
             &mut self.plane.partial_updates,
-            || {
-                if !self.game_client_present {
-                    return None;
-                }
-                Some((self.obstacle_drawer.as_mut()?.bind_mut(), self.mirror_x))
-            },
-            |drawer, rect, flip| {
-                drawer.update_rect(size, rect, flip);
+            || Some((data?, self.mirror_x)),
+            |mask, rect, flip| {
+                let ok = self.obstacle_drawer.update(&mut parent, mask, rect, flip);
+                self.probes.record_upload(ok);
             },
         ) as i64;
         self.flushed_total += count as i64;
@@ -2048,14 +1938,15 @@ impl IControl for GraphwarPlane {
         let flip = self.mirror_x;
         let (sx, sy) = board_scale_xy(s, flip, self.flip_y);
         let draw_fill = self.board_fill;
-        // 原版 `0x4b614c test rbx,rbx` / `0x4b614f je 0x4b6a6a`：闸门开（client 在场）
-        // 才画棋盘框 + 喂点；闸门关就**只剩** `draw_set_transform` 与收尾
-        // （跳过区间 `0x4b6155..0x4b6a69`，见 [`GraphwarPlane::game_client_present`]）。
-        let draw_frame = self.game_client_present;
+        // 0x4b5f2c 读 Rc<RefCell<GraphwarBackend>> +0x1f8。只在独立测试时使用导出属性。
+        let draw_frame = match &self.backend {
+            Some(backend) => backend.upgrade().is_some_and(|b| b.borrow().client.is_some()),
+            None => self.game_client_present,
+        };
         let mut extra_rects = 0i64;
 
         {
-            let mut base = self.base_mut();
+            let mut base = self.to_gd().upcast::<Control>();
             // 实参来自原版 `draw_set_transform`（`0x4b607d`，槽 `0x9bc018`）：
             // `pos = size × 0.5`、`rotation = 0`、`scale = flip ? (-s,-s) : (s,-s)`，`s = size.x/50`。
             // ⚠️ 这条在闸门**之前**（`0x4b607d` < `0x4b614c`）⇒ 无条件发，与原版一致。
@@ -2064,6 +1955,7 @@ impl IControl for GraphwarPlane {
                 .scale(Vector2::new(sx, sy))
                 .done();
 
+            self.apply_update_transform((x, y), s, flip);
             // 四个常量全部来自 `graphwar_plane::BOARD_*`（逐位：`.rodata 0x19cc20` / `0x19cf70`
             // / `0x1ba598`，两个 `xor` 给的 `false`）——原版 `0x4b61ab` 就画这一条**空心黑框**。
             //
@@ -2115,15 +2007,13 @@ impl IControl for GraphwarPlane {
         // 既有断言 `rect_total == draw_calls` 只在闸门开时成立，与改前逐值一致）。
         let frame_rects: i64 = if draw_frame { 1 } else { 0 };
         self.rect_total += frame_rects + extra_rects;
-
-        // 原版 `0x4b6147`：摆曲线容器（`0x499050`，**在** `0x4b614c` 的闸门之前 ⇒ 无条件调）。
-        self.apply_update_transform((x, y), s, flip);
-
-        // 原版 `draw` 在画完棋盘框之后（`0x4b61ab` 之后）紧接着就是那一段喂点循环
-        // （`0x4b6339` → `0x4b69ec`）。本类放在这里，位置与原版一致；**同样在闸门内**
-        // （喂点循环整段落在 `je 0x4b6a6a` 跳过的那 0x915 字节里）。
         if draw_frame {
             self.feed_functions();
+            let mut canvas = self.to_gd().upcast::<Control>();
+            self.function_drawer.draw(&mut canvas);
+        } else {
+            // 0x4b614f → 0x4b6a6a。对每条线调用 Node::queue_free，然后清空表。
+            self.function_drawer.clear_functions();
         }
     }
 }
@@ -2134,14 +2024,18 @@ impl GraphwarPlane {
         self.plane.partial_updates.push(gp::queued_obstacle_rect(event));
     }
 
-    pub(crate) fn sync_obstacle_events(
-        &mut self,
-        data: std::sync::Arc<std::sync::Mutex<crate::graphwar_obstacle_manager::GraphwarObstacleData>>,
-        events: &[crate::graphwar_event_queue::QueuedEvent],
-    ) {
-        if let Some(drawer) = self.obstacle_drawer.as_mut() {
-            drawer.bind_mut().bind_live_data(data);
+    /// 0x4b843e，空队列不取模块。切换回放后由当前客户端重新取得数据。
+    pub(crate) fn obstacle_data(&self) -> Option<Arc<Mutex<GraphwarObstacleData>>> {
+        if self.backend.is_none() {
+            return self.probes.mask.clone().filter(|_| self.game_client_present);
         }
+        let modules = self.live_modules()?;
+        let manager = modules.borrow().get_module::<GraphwarObstacleManager>()?;
+        let data = Arc::clone(&manager.borrow().data);
+        Some(data)
+    }
+
+    pub(crate) fn sync_obstacle_events(&mut self, events: &[crate::graphwar_event_queue::QueuedEvent]) {
         for event in events {
             if matches!(event, crate::graphwar_event_queue::QueuedEvent::ClearObstacles) {
                 // 0x4b8010。清障碍只重置待刷新范围，不能在这里清弹道和特效。
@@ -2155,110 +2049,47 @@ impl GraphwarPlane {
 
 #[godot_api]
 impl GraphwarPlane {
-    /// 活体对局挂载入口：开启剪裁、按原版顺序挂载三个子控件并配置相对层序与障碍及曲线绘制层。
+    /// 控件已经由 init 挂载。这里仅接入后端和当前屏幕的显示参数。
     #[func]
     pub fn mount_live_drawers(&mut self) -> bool {
         self.mount_live_drawers_on(None)
     }
 
-    pub(crate) fn mount_live_drawers_on(
-        &mut self,
-        backend: Option<&std::rc::Rc<std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>>>,
-    ) -> bool {
+    pub(crate) fn mount_live_drawers_on(&mut self, backend: Option<&Rc<RefCell<GraphwarBackend>>>) -> bool {
         if let Some(backend) = backend {
             self.backend = Some(Rc::downgrade(backend));
+            self.entity_drawer.bind_mut().set_backend(backend);
+            self.effect_drawer.bind_mut().set_backend(backend);
         }
-        if self.live_mounted {
-            self.sync_live_drawer_sizes();
-            return true;
-        }
-        self.live_mounted = true;
-        self.board_scale = DEFAULT_BOARD_SCALE;
-        self.flip_y = true;
-        self.base_mut().set_clip_contents(true);
-        let plane_z = self.base().get_z_index();
-
-        self.build_children();
-        for i in 0..gp::FUNCTION_DRAWER_CHILDREN as i32 {
-            if let Some(mut fd) = self.function_drawer(i) {
-                fd.bind_mut()
-                    .set_line_z_index((plane_z + gp::Z_OFFSET_FUNCTION) as i64);
-            }
-        }
-
-        let axis = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[0], None);
-        let entity = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[1], backend);
-        let effect = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[2], backend);
-
-        if let Some(mut node) = axis.clone() {
-            node.set_mouse_filter(godot::classes::control::MouseFilter::IGNORE);
-            node.set_z_as_relative(false);
-            node.set_z_index(plane_z + gp::Z_OFFSET_AXIS);
-            node.set("axis_mode", &3i32.to_variant());
-            self.base_mut().move_child(&node.clone().upcast::<Node>(), 0);
-        }
-        if let Some(mut node) = entity.clone() {
-            node.set_mouse_filter(godot::classes::control::MouseFilter::IGNORE);
-            node.set_z_index(plane_z + gp::Z_OFFSET_ENTITY);
-            self.plane.entity_drawer = Some(node.instance_id().to_i64() as u64);
-            self.base_mut().move_child(&node.clone().upcast::<Node>(), 1);
-        }
-        if let Some(mut node) = effect.clone() {
-            node.set_mouse_filter(godot::classes::control::MouseFilter::IGNORE);
-            node.set_z_index(plane_z + gp::Z_OFFSET_EFFECT);
-            node.set("flip_y", &true.to_variant());
-            self.base_mut().move_child(&node.clone().upcast::<Node>(), 2);
-        }
-
-        self.axis_drawer = axis;
-        self.entity_drawer = entity;
-        self.effect_drawer = effect;
-
-        self.build_obstacle_drawer();
-        if let Some(mut obs) = self.obstacle_drawer.clone() {
-            obs.set_mouse_filter(godot::classes::control::MouseFilter::IGNORE);
-            obs.set_z_index(plane_z + gp::Z_OFFSET_OBSTACLE);
-        }
-
-        gp::reset_partial_updates(&mut self.plane.partial_updates);
+        use godot::classes::control::MouseFilter;
+        self.axis_drawer.set_mouse_filter(MouseFilter::IGNORE);
+        self.entity_drawer.set_mouse_filter(MouseFilter::IGNORE);
+        self.effect_drawer.set_mouse_filter(MouseFilter::IGNORE);
+        self.effect_drawer.set("flip_y", &true.to_variant());
         self.sync_live_drawer_sizes();
         self.live_drawers_ready()
     }
 
-    /// 活体挂载的绘制子节点是否全部就位。
     #[func]
     pub fn live_drawers_ready(&self) -> bool {
-        self.live_mounted
-            && self.axis_drawer.is_some()
-            && self.entity_drawer.is_some()
-            && self.effect_drawer.is_some()
-            && self.obstacle_drawer.is_some()
+        self.axis_drawer.is_instance_valid()
+            && self.entity_drawer.is_instance_valid()
+            && self.effect_drawer.is_instance_valid()
     }
 
-    /// 返回活体挂载的网格绘制节点。
     #[func]
-    pub fn axis_drawer(&self) -> Option<Gd<Control>> {
+    pub fn axis_drawer(&self) -> Gd<AxisDrawer> {
         self.axis_drawer.clone()
     }
 
-    /// 返回活体挂载的实体绘制节点。
     #[func]
-    pub fn entity_drawer(&self) -> Option<Gd<Control>> {
+    pub fn entity_drawer(&self) -> Gd<EntityDrawer> {
         self.entity_drawer.clone()
     }
 
-    /// 返回活体挂载的特效绘制节点。
     #[func]
-    pub fn effect_drawer(&self) -> Option<Gd<Control>> {
+    pub fn effect_drawer(&self) -> Gd<EffectDrawer> {
         self.effect_drawer.clone()
-    }
-
-    /// 返回活体挂载的障碍绘制节点。
-    #[func]
-    pub fn obstacle_drawer(&self) -> Option<Gd<Control>> {
-        self.obstacle_drawer
-            .clone()
-            .map(|drawer| drawer.upcast::<Control>())
     }
 
     /// 兼容已导出的诊断入口。原版调用者直接调用 `clear_state`。
@@ -2270,81 +2101,9 @@ impl GraphwarPlane {
     /// 切换网格档位并请求重绘。
     #[func]
     pub fn set_axis_mode(&mut self, mode: i64) {
-        if let Some(mut axis) = self.axis_drawer.clone() {
-            let clamped = mode.clamp(0, 3) as i32;
-            axis.set("axis_mode", &clamped.to_variant());
-            axis.queue_redraw();
-        }
-    }
-
-    /// 同步整批障碍圆至障碍绘制层，并按上取整公式登记脏矩形。
-    #[func]
-    pub fn sync_obstacles(&mut self, list: VarArray) {
-        let Some(mut obs) = self.obstacle_drawer.clone() else {
-            return;
-        };
-        obs.call("clear_obstacles", &[]);
-        gp::reset_partial_updates(&mut self.plane.partial_updates);
-        for i in 0..list.len() {
-            let Some(item) = list.get(i) else { continue };
-            let Ok(dict) = item.try_to::<VarDictionary>() else {
-                continue;
-            };
-            let pos = dict
-                .get("pos")
-                .and_then(|v| v.try_to::<Vector2>().ok())
-                .unwrap_or(Vector2::ZERO);
-            let radius = dict
-                .get("size")
-                .and_then(|v| v.try_to::<f64>().ok())
-                .unwrap_or(0.0);
-            obs.call(
-                "add_obstacle",
-                &[
-                    (pos.x as f64).to_variant(),
-                    (pos.y as f64).to_variant(),
-                    radius.to_variant(),
-                ],
-            );
-            self.plane
-                .partial_updates
-                .push(gp::obstacle_partial_update_rect(
-                    pos.x as f64,
-                    pos.y as f64,
-                    radius,
-                ));
-        }
-        self.base_mut().queue_redraw();
-    }
-
-    /// 按上取整公式计算并入队单条障碍局部脏矩形。
-    #[func]
-    pub fn on_obstacle_partial_update_ceil(
-        &mut self,
-        tag: i64,
-        x: f64,
-        y: f64,
-        size: f64,
-    ) -> PackedInt32Array {
-        let tag = tag.clamp(0, u32::MAX as i64) as u32;
-        if !gp::is_partial_update_tag(tag) {
-            return PackedInt32Array::new();
-        }
-        pixels_of(self.plane.on_obstacle_partial_update(tag, x, y, size))
-    }
-
-    /// 清空当前曲线登记表并同步移除对应玩家的线段节点。
-    #[func]
-    pub fn clear_curve(&mut self, player_id: i64) {
-        self.probe_functions = None;
-        if player_id >= 0 {
-            for i in 0..self.plane.function_drawers.len() as i32 {
-                if let Some(mut fd) = self.function_drawer(i) {
-                    fd.bind_mut().remove_function(player_id);
-                }
-            }
-        }
-        self.base_mut().queue_redraw();
+        let clamped = mode.clamp(0, 3) as i32;
+        self.axis_drawer.set("axis_mode", &clamped.to_variant());
+        self.axis_drawer.queue_redraw();
     }
 
     /// 立即喂点、同步当前棋盘几何变换并请求重绘。
@@ -2365,100 +2124,15 @@ impl GraphwarPlane {
     /// 返回指定玩家在主曲线绘制层中已落点的数量。
     #[func]
     pub fn curve_point_count(&self, player_id: i64) -> i64 {
-        if player_id < 0 {
-            return 0;
-        }
-        let Some(mut fd) = self.function_drawer(0) else {
-            return 0;
-        };
-        fd.call("point_count", &[player_id.to_variant()])
-            .to::<i64>()
-            .max(0)
+        self.point_count(player_id).max(0)
     }
 
-    /// 返回指定玩家在主曲线绘制层中已落点的棋盘坐标列表。
     #[func]
     pub fn curve_points(&self, player_id: i64) -> PackedVector2Array {
-        if player_id < 0 {
-            return PackedVector2Array::new();
-        }
-        let Some(fd) = self.function_drawer(0) else {
-            return PackedVector2Array::new();
-        };
-        let out = fd.bind().points_of(player_id);
-        out
-    }
-    /// 建 3 个 `FunctionDrawer` 子节点（`FUNCTION_DRAWER_CHILDREN`）。幂等：已经有就不重复建。
-    ///
-    /// 名字**不自拟**：原版没 `set_name` ⇒ 引擎自动名（运行时是 `@FunctionDrawer@N`）。
-    ///
-    /// 返回子节点个数（恒 `3`）。
-    #[func]
-    fn build_children(&mut self) -> i64 {
-        if !self.plane.function_drawers.is_empty() {
-            return self.plane.function_drawers.len() as i64;
-        }
-
-        // 父节点取成**局部** `Gd<Node>`：闭包里就不必再借 `self`（`base_mut()` 是独占借用）。
-        let mut parent: Gd<Node> = self.to_gd().upcast::<Node>();
-
-        // `init_children` 把闭包返回的 id 依次记进 `plane.function_drawers`（纯逻辑的意图结构）。
-        self.plane.init_children(|_class_name| {
-            // 原版这里是 `Gd::default_instance::<FunctionDrawer>()`；现在是**真的**
-            // `FunctionDrawer` 节点类（`docs/16-client.md` §38）。
-            let child = FunctionDrawer::new_alloc();
-            let node = child.clone().upcast::<Node>();
-            parent.add_child(&node);
-            // 原版没 `set_name` ⇒ 自动名（`@FunctionDrawer@N`）。
-            // 句柄到这里就可以丢掉：节点归**父节点**所有（文件头第 1 条）。
-            // `InstanceId::to_i64()` 就是原版 `NodeRef` 要的那个 u64（纯逻辑只拿它当不透明 id）。
-            child.instance_id().to_i64() as u64
-        });
-        debug_assert_eq!(self.plane.function_drawers.len(), gp::FUNCTION_DRAWER_CHILDREN);
-        self.plane.function_drawers.len() as i64
-    }
-
-    /// 纯逻辑记下的子节点数（`FUNCTION_DRAWER_CHILDREN` = 3）；还没建时是 0。
-    #[func]
-    fn function_drawer_count(&self) -> i64 {
-        self.plane.function_drawers.len() as i64
-    }
-
-    // -----------------------------------------------------------------------
-    // 障碍层（`ObstacleDrawer`，`docs/16-client.md` §45）
-    // -----------------------------------------------------------------------
-
-    /// 建障碍层：一个 [`ObstacleDrawer`] 子节点。幂等：已经有了就直接返回 `1`。
-    ///
-    /// 返回：平面上现在有几个 `ObstacleDrawer` 子节点（`0` / `1`）。
-    ///
-    /// **为什么是显式调用而不是 `ready` 里自动建**：见字段 `obstacle_drawer` 的注释
-    /// 建完由 [`GraphwarPlane::process`] 按实际矩形队列刷新。
-    #[func]
-    fn build_obstacle_drawer(&mut self) -> i64 {
-        if self.obstacle_drawer.is_some() {
-            return 1;
-        }
-        let drawer = ObstacleDrawer::new_alloc();
-        let node = drawer.clone().upcast::<Node>();
-        self.base_mut().add_child(&node);
-        self.obstacle_drawer = Some(drawer);
-        1
-    }
-
-    /// 障碍层建了吗（`0` / `1`）。
-    #[func]
-    fn obstacle_drawer_count(&self) -> i64 {
-        i64::from(self.obstacle_drawer.is_some())
-    }
-
-    /// 障碍层自己记的 `update` 次数（**由那一侧计数**，用来证明"平面真的在每帧驱动它"）。
-    #[func]
-    fn obstacle_drawer_updates(&self) -> i64 {
-        match self.obstacle_drawer.clone() {
-            Some(drawer) => drawer.bind().update_call_count(),
-            None => 0,
-        }
+        i32::try_from(player_id).ok()
+            .and_then(|id| self.function_drawer.line(id))
+            .map(|line| line.get_points())
+            .unwrap_or_default()
     }
 
     /// 棋盘坐标 → 像素（`graphwar_plane::to_pixel`：`x*1000/50 + 500`、`y*1000/50 + 300`）。
@@ -2859,9 +2533,9 @@ impl GraphwarPlane {
 
     /// Linux 0x4b6354..0x4b64b8。遍历的是抽屉里仍有 Line2D 的键。
     /// 即使管理器已经清空，仍需删除那些失去来源的线。
-    fn retain_lines(&mut self, drawer: &mut FunctionDrawer, active: &[i32]) {
-        for id in drawer.get_all_functions() {
-            if !active.contains(&id) && drawer.remove_function(i64::from(id)) {
+    fn retain_lines(&mut self, active: &[i32]) {
+        for id in self.function_drawer.get_all_functions() {
+            if !active.contains(&id) && self.function_drawer.remove_function(id) {
                 self.removed_function_total += 1;
             }
         }
@@ -2870,18 +2544,12 @@ impl GraphwarPlane {
     /// 分析用跳转可能从同一士兵前一发直接跨到后一发，跳过两者之间的空窗。
     /// 按新表在跳转前的时刻检查旧线，只保留贯穿这次跳转的曲线。
     pub(crate) fn reconcile_replay_seek(&mut self, previous_tick: u32) {
-        if let Some(mut drawer) = self.function_drawer(0) {
-            self.retain_lines(&mut drawer.bind_mut(), &self.visible_ids(previous_tick));
-        }
+        self.retain_lines(&self.visible_ids(previous_tick));
     }
 
     /// 0x4b6339..0x4b6a13。先清不在场的键，再逐条借用完整点列，追加和淡出共用同一把锁。
     #[func]
     fn feed_functions(&mut self) -> i64 {
-        let Some(mut drawer) = self.function_drawer(0) else {
-            return if self.function_count() == 0 { 0 } else { -1 };
-        };
-        let mut drawer = drawer.bind_mut();
         let mut appended = 0;
         if let Some(modules) = self.live_modules() {
             let modules = modules.borrow();
@@ -2894,7 +2562,7 @@ impl GraphwarPlane {
             let functions = functions.borrow();
             let active: Vec<_> = functions.get_active_functions_on_tick(tick)
                 .into_iter().map(|id| id as i32).collect();
-            self.retain_lines(&mut drawer, &active);
+            self.retain_lines(&active);
             let soldiers = soldiers.borrow();
             let colors = colors.borrow();
             for id in active {
@@ -2908,27 +2576,29 @@ impl GraphwarPlane {
                 };
                 let count = revealed_points(ftick, i64::from(start), points.len());
                 let color = crate::function_drawer::function_color(id as u32, &soldiers, &colors);
-                appended += drawer.update_function(id, points, count, color);
+                appended += self.function_drawer.update_function(id, points, count, color);
                 self.function_write_total += 1;
                 let alpha = data.get_function_fade_on_tick(id as u32, tick);
-                self.last_fade_alpha = drawer.update_function_fade(i64::from(id), alpha);
+                self.last_fade_alpha = self.function_drawer.update_function_fade(id, alpha)
+                    .expect("updated line missing");
                 self.function_fade_total += 1;
             }
         } else if self.probe_functions.is_some() {
             // 独立探针可在没有客户端的情况下模拟延迟收到 FunctionActive。
             let (tick, ftick) = self.frame_ticks();
             let active = self.visible_ids(tick);
-            self.retain_lines(&mut drawer, &active);
+            self.retain_lines(&active);
             let table = self.probe_functions.as_ref().unwrap();
             for id in active {
                 let entry = &table[&id];
                 let count = revealed_points(ftick, entry.active_tick, entry.points.len());
-                appended += drawer.update_function(id, &entry.points, count, entry.color);
+                appended += self.function_drawer.update_function(id, &entry.points, count, entry.color);
                 self.function_write_total += 1;
                 let alpha = crate::graphwar_function_manager::function_fade_on_tick(
                     tick, entry.active_tick as u32, entry.points.len(),
                 );
-                self.last_fade_alpha = drawer.update_function_fade(i64::from(id), alpha);
+                self.last_fade_alpha = self.function_drawer.update_function_fade(id, alpha)
+                    .expect("updated line missing");
                 self.function_fade_total += 1;
             }
         }
@@ -3010,7 +2680,7 @@ impl GraphwarPlane {
 
     /// 累计追加了几个点（**我方计数**，应与 `FunctionDrawer::add_point_total()` 相等）。
     #[func]
-    fn function_point_total(&self) -> i64 {
+    pub(crate) fn function_point_total(&self) -> i64 {
         self.function_point_total
     }
 
@@ -3062,44 +2732,11 @@ impl GraphwarPlane {
     /// 3 × child(+0xc8/+0xe0/+0xf8).set_size(size)  ; 槽 0x9bc0c8 → thunk 0x8910e0 ('Control','set_size')
     /// partial_updates = vec![FULL_CANVAS_RECT] ; +0x50(cap)/+0x58(ptr)/+0x60(len) 重置
     /// ```
-    ///
-    /// ⚠️ **`queue_redraw()` 是我方接线**：原版 `0x4bddb0` 的 12 个调用目标里**没有** `queue_redraw`
-    /// （槽表只出现 0x9ba680 / 0x9bb000 / 0x9bc0c8 / 0x9bbdf0 四个）。留着是因为我们的客户端
-    /// 会在"树外显式调 `on_resized`"时依赖它重画（`client/tools/*.gd` 的既有断言）；登记在 §148.6。
     #[func]
     fn on_resized(&mut self) {
         self.resized_calls += 1;
-
-        // ① `Control::get_size()`，取得当前平面像素矩形。
-        let size = self.base().get_size();
-
-        if self.live_mounted {
-            // 活体模式：同步原始三子控件与障碍层矩形，曲线容器保持零尺寸，重置满幅脏矩形。
-            self.sync_live_drawer_sizes();
-            gp::reset_partial_updates(&mut self.plane.partial_updates);
-        } else {
-            // 独立探针同步三个曲线槽，复位为全幅矩形。
-            let children = self
-                .plane
-                .function_drawers
-                .len()
-                .min(gp::FUNCTION_DRAWER_CHILDREN);
-            for index in 0..children {
-                let Ok(child_index) = i32::try_from(index) else {
-                    break;
-                };
-                let Some(child) = self.base_mut().get_child(child_index) else {
-                    continue;
-                };
-                let Ok(mut control) = child.try_cast::<Control>() else {
-                    continue;
-                };
-                control.set_size(size);
-            }
-            gp::reset_partial_updates(&mut self.plane.partial_updates);
-        }
-
-        self.base_mut().queue_redraw();
+        self.sync_live_drawer_sizes();
+        gp::reset_partial_updates(&mut self.plane.partial_updates);
     }
 
     /// `_draw` 被引擎调用过几次。
@@ -3155,176 +2792,40 @@ impl GraphwarPlane {
 impl GraphwarPlane {
     /// Linux 0x4be270 / arm64 0x4c378c。一次可变借用，只写实体绘制器的 +0x108。
     pub fn update_entities(&mut self) {
-        if let Some(mut drawer) = self
-            .entity_drawer
-            .clone()
-            .and_then(|node| node.try_cast::<crate::entity_drawer::EntityDrawer>().ok())
-        {
-            drawer.bind_mut().kernel_dirty = true;
-        }
+        self.entity_drawer.bind_mut().kernel_dirty = true;
     }
 
     /// Linux 0x4bded0 / arm64 0x4c3408。借用按顺序释放，随后逐条释放曲线。
-    /// 当前客户端保留多个绘制子节点。原版遍历 +0x80 的单个曲线表。
     pub fn clear_state(&mut self) {
         // 0x4bdf1d 与 0x4be2a3 是同一操作，前者在原版函数体内展开。
         self.update_entities();
-        if let Some(mut drawer) = self
-            .effect_drawer
-            .clone()
-            .and_then(|node| node.try_cast::<crate::effect_drawer::EffectDrawer>().ok())
-        {
-            // 0x4eb3f6..0x4eb412 / arm64 0x4c34b4..0x4c34e0。
-            // 只重建活跃组。待取 ID、障碍和时钟 Rc 保留。
-            drawer.bind_mut().runtime.groups = std::collections::HashMap::new();
-        }
-        for i in 0..self.plane.function_drawers.len() as i32 {
-            if let Some(mut drawer) = self.function_drawer(i) {
-                drawer.bind_mut().clear_functions();
-            }
-        }
+        self.effect_drawer.bind_mut().runtime.groups = std::collections::HashMap::new();
+        self.function_drawer.clear_functions();
         self.probe_functions = None;
         gp::reset_partial_updates(&mut self.plane.partial_updates);
     }
 
-    /// 原版 `update_transform`（`0x4b6147`）的落地：把 `(x, y, s, flip)` 交给每个
-    /// `FunctionDrawer`（原版的目标是 `self+0x80` 那个绘制器；本类是 3 个里的第 0 个 —— §42.4）。
-    ///
-    /// ⚠️ **喂给 [`FunctionDrawer::update_transform`] 的 `scale` 是“预取负”过的**：
-    /// 原版 `0x499232`–`0x499241` 把 `s` 与 `-s` 分别当两个 f32 喂 `set_scale`
-    /// （`xmm0 = [rsp+0x20]` 原值 / `xmm1 = [rsp+0x10]` 取负那份），而本类的 `FunctionDrawer`
-    /// （另一个文件）拿到 `flip` 为真时**两个分量都取负**、为假时原样用。
-    /// ⇒ 想得到 `flip ? (-s,-s) : (s,-s)`，就得传 `flip ? (s,s) : (s,-s)`。
-    ///
-    /// 返回动了几条线（3 个绘制器加起来）。
+    /// Linux 0x4b6147。对棋盘内的一张表做变换，镜像只改变 x 的符号。
     fn apply_update_transform(&mut self, (x, y): (f32, f32), s: f32, flip: bool) -> i64 {
-        // 目标值 = [`board_scale_xy`]；`FunctionDrawer` 的 `flip` 分支会把两个分量都取负，
-        // 所以 `flip` 为真时先喂"反的那份"，它取负之后就正好是目标值。
-        let (sx, sy) = board_scale_xy(s, flip, self.flip_y);
-        let scale = if flip {
-            Vector2::new(-sx, -sy)
-        } else {
-            Vector2::new(sx, sy)
-        };
-        let n = self.plane.function_drawers.len() as i32;
-        let mut touched = 0i64;
-        for i in 0..n {
-            if let Some(mut d) = self.function_drawer(i) {
-                // `update_transform` 是 `function_drawer.rs` 的 `#[func]`（非 `pub`）
-                // ⇒ 只能走动态调用（与 GDScript 侧同一条路）。
-                let _ = d.call(
-                    "update_transform",
-                    &[
-                        (x as f64).to_variant(),
-                        (y as f64).to_variant(),
-                        scale.to_variant(),
-                        flip.to_variant(),
-                    ],
-                );
-                touched += 1;
-            }
-        }
         self.transform_total += 1;
         self.last_transform = (x as f64, y as f64, s as f64, flip);
-        touched
+        self.function_drawer.update_transform(x, y, s, flip)
     }
 
-    /// 第 `index` 个 `FunctionDrawer` 子节点：优先按登记实例标识取回，兼容活体模式子节点重排。
-    fn function_drawer(&self, index: i32) -> Option<Gd<FunctionDrawer>> {
-        if let Ok(slot) = usize::try_from(index) {
-            if let Some(&raw_id) = self.plane.function_drawers.get(slot) {
-                if let Some(id) = InstanceId::try_from_i64(raw_id as i64) {
-                    if let Ok(drawer) = Gd::<FunctionDrawer>::try_from_instance_id(id) {
-                        return Some(drawer);
-                    }
-                }
-            }
-        }
-        let mut seen = 0i32;
-        let total = self.base().get_child_count();
-        for i in 0..total {
-            let Some(child) = self.base().get_child(i) else {
-                continue;
-            };
-            if let Ok(drawer) = child.try_cast::<FunctionDrawer>() {
-                if seen == index {
-                    return Some(drawer);
-                }
-                seen += 1;
-            }
-        }
-        None
-    }
-
-    /// 查找或按类名实例化平面直属绘制子控件，并命名挂载为子节点。
-    fn ensure_live_control_child(
-        &mut self,
-        class_name: &str,
-        backend: Option<&std::rc::Rc<std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>>>,
-    ) -> Option<Gd<Control>> {
-        let prepare = |ctrl: &Gd<Control>| {
-            if let Some(backend) = backend {
-                if let Ok(mut fx) = ctrl.clone().try_cast::<crate::effect_drawer::EffectDrawer>() {
-                    fx.bind_mut().set_backend(backend);
-                } else if let Ok(mut entity) = ctrl.clone().try_cast::<crate::entity_drawer::EntityDrawer>() {
-                    entity.bind_mut().set_backend(backend);
-                }
-            }
-        };
-        if let Some(existing) = self.base().get_node_or_null(class_name) {
-            if let Ok(ctrl) = existing.try_cast::<Control>() {
-                prepare(&ctrl);
-                return Some(ctrl);
-            }
-        }
-        let class_db = godot::classes::ClassDb::singleton();
-        if !class_db.class_exists(class_name) {
-            godot_error!("GraphwarPlane::mount_live_drawers 找不到扩展类 {class_name}");
-            return None;
-        }
-        let instantiated = class_db.instantiate(class_name);
-        let Ok(mut ctrl) = instantiated.try_to::<Gd<Control>>() else {
-            godot_error!("GraphwarPlane::mount_live_drawers 实例化 {class_name} 失败");
-            return None;
-        };
-        prepare(&ctrl);
-        ctrl.set_name(class_name);
-        let node = ctrl.clone().upcast::<Node>();
-        self.base_mut().add_child(&node);
-        Some(ctrl)
-    }
-
-    /// 将活体挂载的网格、障碍、实体与特效四个子控件铺满当前平面矩形。
+    /// Linux 0x4bddb0。严格同步三个 Control。障碍精灵由 update 自行读取棋盘尺寸。
     fn sync_live_drawer_sizes(&mut self) {
         let size = self.base().get_size();
-        if size.x <= 1.0 || size.y <= 1.0 {
-            return;
-        }
-        for slot in [
-            self.axis_drawer.clone(),
-            self.entity_drawer.clone(),
-            self.effect_drawer.clone(),
-            self.obstacle_drawer
-                .clone()
-                .map(|drawer| drawer.upcast::<Control>()),
-        ] {
-            if let Some(mut ctrl) = slot {
-                ctrl.set_position(Vector2::ZERO);
-                ctrl.set_size(size);
-            }
-        }
+        self.axis_drawer.set_size(size);
+        self.entity_drawer.set_size(size);
+        self.effect_drawer.set_size(size);
     }
 
     /// 仅作重绘计数。直接看抽屉的实际游标，最后不足 30 点也应算在内。
     fn has_revealing_function(&self) -> bool {
-        let Some(drawer) = self.function_drawer(0) else {
-            return false;
-        };
-        let drawer = drawer.bind();
         let (tick, ftick) = self.frame_ticks();
         let tick = i64::from(tick);
         let pending = |id: i32, start, len| {
-            let written = drawer.written(i64::from(id)).max(0) as usize;
+            let written = self.function_drawer.written(id).unwrap_or(0);
             is_active_function(tick, start, len) && revealed_points(ftick, start, len) > written
         };
         if let Some(manager) = self.function_manager() {
@@ -3347,20 +2848,14 @@ impl GraphwarPlane {
 mod tests {
     use super::*;
 
-    /// 3 个子节点这个数字来自纯逻辑，不是本类自己写的 3。
     #[test]
-    fn child_count_comes_from_the_pure_module() {
-        assert_eq!(gp::FUNCTION_DRAWER_CHILDREN, 3);
-        let mut plane = gp::PlaneIntent::new();
-        let mut n = 0;
-        plane.init_children(|_name| {
-            n += 1;
-            n as u64
-        });
-        assert_eq!(plane.function_drawers.len(), gp::FUNCTION_DRAWER_CHILDREN);
-        assert_eq!(plane.function_drawers, vec![1, 2, 3]);
+    fn child_classes_match_the_original_init_calls() {
+        for row in include_str!("../fixtures/plane_init_truth.jsonl").lines() {
+            let value: serde_json::Value = serde_json::from_str(row).unwrap();
+            assert_eq!(value["created"], serde_json::json!(gp::PLANE_CHILD_CLASSES));
+            assert_eq!(value["fields"], serde_json::json!([21, 22, 23]));
+        }
     }
-
     /// 默认缩放取的是 `PX_PER_UNIT`（1000/50 = 20），棋盘框是 50×30 个单位 ⇒ 1000×600 像素。
     #[test]
     fn default_scale_maps_the_board_onto_the_canvas() {

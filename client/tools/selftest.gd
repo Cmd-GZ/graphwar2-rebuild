@@ -1295,6 +1295,24 @@ func _collect_labels(node: Node, out: Array[String]) -> void:
 	for c in node.get_children():
 		_collect_labels(c, out)
 
+# 本地联机按钮先入队，快照要等服务端回送。每次只发一次，超时保留实际值供断言。
+func _setup_soldiers(root: Node, player_id: int) -> int:
+	var snap: Dictionary = root.call("setup_state_snapshot")
+	for player in snap.get("players", []):
+		if player.player_id == player_id:
+			return int(player.soldiers)
+	return -1
+
+
+func _wait_for_setup(name: String, read_value: Callable, expected: Variant) -> Variant:
+	var start := Engine.get_process_frames()
+	await _wait_until_ms(func(): return read_value.call() == expected, 2500)
+	var value: Variant = read_value.call()
+	print("@@SETUP_ECHO %s frames=%d value=%s expected=%s" %
+		[name, Engine.get_process_frames() - start, str(value), str(expected)])
+	return value
+
+
 func _test_game_setup() -> void:
 	_command("exit_campaign")
 	await _frames(2)
@@ -1384,31 +1402,30 @@ func _test_game_setup() -> void:
 
 	# LockButton 原生回调切换锁定态
 	var lock_btn := _find_button(screen, "LockButton")
-	var lock_before := bool((native_root.call("setup_state_snapshot") as Dictionary).get("locked", false))
+	var read_lock := func(): return (native_root.call("setup_state_snapshot") as Dictionary).locked
+	var lock_before := bool(read_lock.call())
+	var lock_after := lock_before
+	var lock_reset := lock_before
 	if lock_btn != null:
 		lock_btn.emit_signal("pressed")
-		await _frames(2)
-	var lock_after := bool((native_root.call("setup_state_snapshot") as Dictionary).get("locked", false))
-	_expect(lock_after == (not lock_before),
-		"LockButton 原生回调切换房间锁定态（%s -> %s）" % [str(lock_before), str(lock_after)])
-	if lock_btn != null:
+		lock_after = bool(await _wait_for_setup("lock", read_lock, not lock_before))
 		lock_btn.emit_signal("pressed")
-		await _frames(2)
+		lock_reset = bool(await _wait_for_setup("unlock", read_lock, lock_before))
+	_expect(lock_after != lock_before and lock_reset == lock_before,
+		"LockButton 连续切换并恢复（%s -> %s -> %s）" % [lock_before, lock_after, lock_reset])
 
 	# 验证 team1_entry 行内按钮原生回调（AddSoldierButton / RemoveSoldierButton）
 	var add_sol_btn: Button = t1_container.find_child("AddSoldierButton", true, false) as Button if t1_container != null else null
 	var rem_sol_btn: Button = t1_container.find_child("RemoveSoldierButton", true, false) as Button if t1_container != null else null
-	var players_sol: Array = Array((native_root.call("setup_state_snapshot") as Dictionary).get("players", []))
-	var sol_before := int((players_sol[0] as Dictionary).get("soldiers", 0)) if players_sol.size() > 0 else -1
-	if add_sol_btn != null and rem_sol_btn != null:
+	var players_sol: Array = (native_root.call("setup_state_snapshot") as Dictionary).players
+	if add_sol_btn != null and rem_sol_btn != null and not players_sol.is_empty():
+		var player_id := int(players_sol[0].player_id)
+		var soldiers := func(): return _setup_soldiers(native_root, player_id)
+		var sol_before := int(soldiers.call())
 		add_sol_btn.emit_signal("pressed")
-		await _frames(2)
-		var p_add: Array = Array((native_root.call("setup_state_snapshot") as Dictionary).get("players", []))
-		var sol_after_add := int((p_add[0] as Dictionary).get("soldiers", 0)) if p_add.size() > 0 else -1
+		var sol_after_add := int(await _wait_for_setup("add", soldiers, sol_before + 1))
 		rem_sol_btn.emit_signal("pressed")
-		await _frames(2)
-		var p_rem: Array = Array((native_root.call("setup_state_snapshot") as Dictionary).get("players", []))
-		var sol_after_rem := int((p_rem[0] as Dictionary).get("soldiers", 0)) if p_rem.size() > 0 else -1
+		var sol_after_rem := int(await _wait_for_setup("remove", soldiers, sol_before))
 		_expect(sol_after_add == sol_before + 1 and sol_after_rem == sol_before,
 			"team1_entry 原生 Add/RemoveSoldierButton 回调生效（%d -> %d -> %d）"
 			% [sol_before, sol_after_add, sol_after_rem])
@@ -1416,27 +1433,32 @@ func _test_game_setup() -> void:
 		_expect(false, "team1_entry 存在 AddSoldierButton 与 RemoveSoldierButton")
 
 	# 四个选项按钮的循环（数值来自 docs/92 §6 的连点枚举）
-	var t0: int = int((native_root.call("setup_state_snapshot") as Dictionary).get("time_mode", -1))
+	var read_time := func(): return (native_root.call("setup_state_snapshot") as Dictionary).time_mode
+	var t0 := int(read_time.call())
 	_expect(t0 == _TIME_DEFAULT, "时间档初值 = 1m（实际 index %d）" % t0)
 	_command("")  # no-op，确认空命令不炸
 	var time_button := _find_button(screen, "TurnTimeButton")
+	var t_now := t0
 	if time_button != null:
 		time_button.emit_signal("pressed")
 		time_button.emit_signal("pressed")
-		await _frames(2)
-	var t_now: int = int((native_root.call("setup_state_snapshot") as Dictionary).get("time_mode", -1))
+		t_now = int(await _wait_for_setup("time x2", read_time, _TIME_3M))
 	_expect(t_now == _TIME_3M,
 		"时间档按 2 次到 3 分钟档（docs/92 §6，实际 index %d）" % t_now)
 	_expect(int(_TIME_SECONDS[wrapi(t_now, 0, _TIME_SECONDS.size())]) == 180, "3 分钟档 = 180 秒")
 	_expect(_format_clock(180.0) == "03:00", "时钟格式 MM:SS")
 	var axis_button := _find_button(screen, "AxisModeButton")
-	var axis_start: int = int((native_root.call("setup_state_snapshot") as Dictionary).get("axis_mode", -1))
+	var read_axis := func(): return (native_root.call("setup_state_snapshot") as Dictionary).axis_mode
+	var axis_start := int(read_axis.call())
+	var axis_changed := false
+	var axis_end := -1
 	if axis_button != null:
-		for i in 4:
+		axis_button.emit_signal("pressed")
+		axis_changed = await _wait_until_ms(func(): return read_axis.call() != axis_start, 2500)
+		for i in 3:
 			axis_button.emit_signal("pressed")
-		await _frames(2)
-	var axis_end: int = int((native_root.call("setup_state_snapshot") as Dictionary).get("axis_mode", -1))
-	_expect(axis_end == axis_start, "Axis 4 档循环回到初值（docs/92 §6）")
+		axis_end = int(await _wait_for_setup("axis x3", read_axis, axis_start))
+	_expect(axis_changed and axis_end == axis_start, "Axis 4 档切换后回到初值（docs/92 §6）")
 
 	# 没有对手时 Start 不开始（原版静默；我们额外给提示）
 	_command("start_game")
@@ -1813,7 +1835,7 @@ func _test_play_screen() -> void:
 		"3 分钟档的时刻是 02:xx（实际 %s）" % (timer_label.text if timer_label != null else "<null>"))
 
 	# 活体准备圈与实体外观（由实时服务端 PosInfo / SkinGraphicsInfo 驱动）
-	var ent := play.find_child("EntityDrawer", true, false)
+	var ent := play.find_child("GraphwarPlane", true, false).call("entity_drawer") as Control
 	_expect(ent != null, "真节点：播放屏里有 EntityDrawer")
 	var ring_n := (int(ent.call("ring_count")) if ent != null else -1)
 	_expect(ring_n == 2, "同时回合双方士兵各有一个准备圈（实际 %d）" % ring_n)
@@ -2674,7 +2696,7 @@ func _test_level_rules() -> void:
 		"② 部分命中 ⇒ 不通关（state=%s）" % String(partial.get("game_state", "")))
 	_expect(int(partial.get("turn_count", -1)) == 1,
 		"② 部分命中仍消耗 1 回合（turn_count=%d）" % int(partial.get("turn_count", -1)))
-	var ent6 := _screen("PlayScreen").find_child("EntityDrawer", true, false)
+	var ent6 := _screen("PlayScreen").find_child("GraphwarPlane", true, false).call("entity_drawer") as Control
 	_expect(ent6 != null and int(ent6.call("entity_count")) >= 3,
 		"② EntityDrawer 同步保留复原后的全部实体（count=%d）"
 			% (int(ent6.call("entity_count")) if ent6 != null else -1))
@@ -2965,7 +2987,7 @@ func _test_fire_fx() -> void:
 	_expect(input != null and input.is_class("GraphwarFunctionInput"), "键盘：有活体 GraphwarFunctionInput")
 	if input == null:
 		return
-	var turn_ring := play.find_child("EntityDrawer", true, false)
+	var turn_ring := play.find_child("GraphwarPlane", true, false).call("entity_drawer") as Control
 	_expect(turn_ring != null and int(turn_ring.call("ring_count")) == 1,
 		"顺序回合的战役关卡只有当前行动士兵一个准备圈")
 
@@ -3001,32 +3023,25 @@ func _test_fire_fx() -> void:
 	_expect(input.text == "sin(x",
 		"键盘：End + 退格 ⇒ 'sin(x'（实际 '%s'）" % input.text)
 
-	# ---------------- ② 六个真 GDExtension 节点 ----------------
+	# ② 棋盘及其三个直接子控件
 	var plane := play.find_child("GraphwarPlane", true, false) as Control
 	_expect(plane != null, "真节点：播放屏里有 GraphwarPlane")
 	_expect(plane != null and plane.is_class("GraphwarPlane"),
 		"真节点：它是 Rust 扩展类，不是 GDScript 仿制品")
-	for cls in ["GraphwarPlane", "FunctionDrawer", "EntityDrawer", "AxisDrawer",
-			"EffectDrawer", "ObstacleDrawer"]:
-		_expect(ClassDB.class_exists(cls), "真节点：ClassDB 里有 %s" % cls)
-	var fd_count := 0
-	var fd: Object = null
-	var obs: Object = null
-	for ch in plane.get_children():
-		if String(ch.get_class()) == "FunctionDrawer":
-			fd_count += 1
-			if fd == null:
-				fd = ch
-		elif String(ch.get_class()) == "ObstacleDrawer":
-			obs = ch
-	var axis := plane.get_node_or_null("AxisDrawer") as Control
-	var entities := plane.get_node_or_null("EntityDrawer") as Control
-	var fx_node := plane.get_node_or_null("EffectDrawer") as Control
-	_expect(fd_count == 3 and axis != null and entities != null and fx_node != null and obs != null,
-		"真节点：六个位置都装上了真类（fd=%d）" % fd_count)
+	for cls in ["GraphwarPlane", "EntityDrawer", "AxisDrawer", "EffectDrawer"]:
+		_expect(ClassDB.class_exists(cls), "ClassDB 里有 %s" % cls)
+	for field in ["FunctionDrawer", "ObstacleDrawer"]:
+		_expect(not ClassDB.class_exists(field), "%s 是棋盘的 Rust 字段" % field)
+	var axis := plane.call("axis_drawer") as Control
+	var entities := plane.call("entity_drawer") as Control
+	var fx_node := plane.call("effect_drawer") as Control
+	_expect(plane.clip_contents and plane.get_child(0) == axis and plane.get_child(1) == entities
+		and plane.get_child(2) == fx_node, "棋盘启用裁剪，并保持三个控件的身份和顺序")
+
+	_expect(axis.size == plane.size and entities.size == plane.size and fx_node.size == plane.size,
+		"坐标轴、实体和特效均已同步真实棋盘尺寸")
 	_expect(plane.size.x > 1.0 and plane.size.y > 1.0,
 		"真节点：GraphwarPlane 拿到容器矩形 %s" % str(plane.size))
-	_expect(fd_count == 3, "真节点：平面下有 3 个 FunctionDrawer")
 	_expect(int(plane.call("draw_call_count")) > 0,
 		"真节点：平面 `_draw` 真被引擎调过（%d 次）" % int(plane.call("draw_call_count")))
 	_expect(int(plane.call("drawn_rect_total")) == int(plane.call("draw_call_count")),
@@ -3082,20 +3097,18 @@ func _test_fire_fx() -> void:
 		_expect(hidden_labels > 0, "名字：关闭显示后存活士兵的标签不可见")
 	_command("toggle_names")
 	await _frames(1)
-	_expect(obs != null, "真节点：障碍层是 ObstacleDrawer")
-	_expect(obs != null and int(obs.call("occupied_pixels")) == 0,
-		"障碍：第 0 关无障碍 ⇒ 掩膜为空（实际 %d）" % (int(obs.call("occupied_pixels")) if obs != null else -1))
-	_expect(obs != null and int(obs.call("update_call_count")) > 0,
-		"障碍：ObstacleDrawer::update 已被刷新（%d 次）" % (int(obs.call("update_call_count")) if obs != null else -1))
-	_expect(obs == null or int(obs.call("child_count")) == 1,
-		"障碍：掩膜贴图挂在单个 Sprite2D 上")
+	var obstacle := plane.call("obstacle_sprite") as Sprite2D
+	_expect(obstacle != null and obstacle.get_parent() == plane, "障碍贴图直接挂在棋盘")
+	_expect(plane.call("occupied_pixels") == 0, "第 0 关无障碍，掩膜为空")
+	_expect(plane.call("update_call_count") > 0, "已调用 ObstacleDrawer::update")
+	_expect(plane.call("sprite_count") == 1, "障碍使用单个 Sprite2D")
 	# 切到有障碍的关卡（Level 2 = 少量障碍 / Level 10 = 中等障碍）验证实时掩膜光栅化
 	_expect(bool(native_root.call("live_start_campaign", 10)), "障碍：启动带障碍的战役第 10 关")
 	await _frames(3)
-	_expect(obs != null and int(obs.call("occupied_pixels")) > 0,
-		"障碍：实时服务端 AddObstacle 后掩膜非空（%d 像素）"
-			% (int(obs.call("occupied_pixels")) if obs != null else -1))
-	_expect(fx_node != null and fx_node.is_class("EffectDrawer"), "真节点：特效层是独立的 EffectDrawer 子节点")
+	_expect(plane.call("occupied_pixels") > 0, "第 10 关的实时障碍掩膜非空")
+	_expect(plane.call("obstacle_sprite") == obstacle and plane.call("sprite_count") == 1,
+		"切换关卡后复用障碍贴图节点")
+	_expect(fx_node != null and fx_node.is_class("EffectDrawer"), "特效层是独立的 EffectDrawer 子节点")
 	_expect(play.find_child("EffectLayer", true, false) == null
 		and not FileAccess.file_exists("res://src/game/effect_layer.gd")
 		and not FileAccess.file_exists("res://src/screens/play_screen.gd"),
@@ -3115,10 +3128,9 @@ func _test_fire_fx() -> void:
 			"特效：EffectDrawer 的 `_draw` 真被调过（%d 次）" % int(fx_node.call("draw_call_count")))
 		_expect(int(fx_node.call("drawn_circle_total")) > 0,
 			"特效：真发过 `draw_circle`（%d 个）" % int(fx_node.call("drawn_circle_total")))
-	_expect(fd != null, "真节点：曲线载体是 FunctionDrawer 子节点")
 	var plane_child_names: Array[String] = []
 	for ci in mini(3, plane.get_child_count()):
-		plane_child_names.append(String(plane.get_child(ci).name))
+		plane_child_names.append(String(plane.get_child(ci).get_class()))
 	_expect(plane_child_names == ["AxisDrawer", "EntityDrawer", "EffectDrawer"],
 		"真节点：GraphwarPlane 前三子节点顺序 = [AxisDrawer, EntityDrawer, EffectDrawer]（实际 %s）"
 			% [plane_child_names])
@@ -3137,12 +3149,11 @@ func _test_fire_fx() -> void:
 	_expect(revealed_any and pts1.size() > 1,
 		"tick：实时 60 Hz 揭示出曲线第一段（%d 点）" % pts1.size())
 	var line: Object = null
-	if fd != null:
-		for sub in (fd as Node).get_children():
-			if sub is Line2D:
-				line = sub
-				break
-	_expect(line != null, "曲线：FunctionDrawer 下真的建了一条 `Line2D`")
+	for sub in plane.get_children():
+		if sub is Line2D:
+			line = sub
+			break
+	_expect(line != null and plane.call("line_count") == 1, "开火后棋盘下有一条 Line2D")
 	_expect(line != null and is_equal_approx(float(line.get("width")), 0.125),
 		"曲线：线宽 = 0.125（逐位常量）")
 	var grew := await _wait_until_ms(
@@ -4815,7 +4826,7 @@ func _test_play_online_real_server() -> void:
 	_expect(no_local_spawn, "① 士兵坐标全部来自服务端 PosInfo（x=±10，非本地假坐标）")
 	var obstacles: Array = st["obstacles"]
 	_expect(obstacles.size() > 0, "① 服务端 AddObstacle 障碍非空（%d 个）" % obstacles.size())
-	var ent_drawer := play.find_child("EntityDrawer", true, false)
+	var ent_drawer := play.find_child("GraphwarPlane", true, false).call("entity_drawer") as Control
 	_expect(ent_drawer != null and int(ent_drawer.call("entity_count")) == 4,
 		"① EntityDrawer 实画 4 名服务端士兵（实际 %d）" % (int(ent_drawer.call("entity_count")) if ent_drawer != null else -1))
 
@@ -5076,7 +5087,7 @@ func _test_play_flow() -> void:
 		native_root_pf.call("audio_clear_played_log")
 	var play := _screen("PlayScreen")
 	var plane := play.find_child("GraphwarPlane", true, false) as Control
-	var fx_drawer := plane.get_node_or_null("EffectDrawer") as Control
+	var fx_drawer := plane.call("effect_drawer") as Control
 	_expect(fx_drawer != null and fx_drawer.is_class("EffectDrawer"),
 		"① 棋盘上直接挂载活体 Rust `EffectDrawer`（GwEffectLayer 已退役）")
 	_expect(play.find_child("EffectLayer", true, false) == null,
