@@ -4,10 +4,8 @@
 //! §1 是其中的 `draw` = **vaddr `0x4b2890`**（Ghidra `0x5b2890`），
 //! 函数体 `0x4b2890..=0x4b3fea`（`0x4b3feb` 起是 `int3` 填充；`0x4b3ff0` 是 `IControl::init`）。
 //!
-//! 这个模块**不调用任何 Godot API**。它把二进制里读出来的
-//! 几何 / 颜色 / 线宽 / 折点数 / 层序，表达成一份"要画什么"的清单，
-//! 以及一份"子节点该摆成什么样"的清单，
-//! 由客户端（GDScript）或 GDExtension 照着画。
+//! 纯布局函数与 GDExtension 控制器共用计算。`tools/entity_ring_oracle.py`、
+//! `tools/entity_layout_oracle.py` 从 Linux ELF 取图元、属性与标签生命周期。
 //!
 //! # 它画什么（证据档位见每一条）
 //!
@@ -28,11 +26,10 @@
 //! 实际情况是：`EntityDrawer` 有一棵**子节点树**，
 //!
 //! * 皮肤 / 脸 / 帽子 = 3 个 `Sprite2D`（贴图来自 `GraphwarTextureLoader`），
-//! * 名字 = 1 个 `RichTextLabel`（`res://name_label.tscn`），
+//! * 士兵所属玩家有名字时才建 `RichTextLabel`（`res://name_label.tscn`）。
 //!
-//! 由 `get_entity_*_sprite` / `get_entity_name_label` **懒建并缓存**，
-//! 由 `process` 每帧调 [`sprite_transform`] / [`name_label_layout`] 摆位置。
-//! ⇒ **`draw()` 只画准星（三段弧 + 三个箭头）；弹道仍不归本模块**（见 [`UNKNOWNS`] 第 7 条所在节）。
+//! 三层精灵和标签分四张表缓存。阵亡当帧隐藏精灵，已有名字的士兵仍淡出 60 tick。
+//! `draw` 先发三段弧，本机的人类玩家再发三个箭头。
 
 /// 圆周率，仅用于把二进制里的弧度临界值表达成人能读的角度。
 pub const PI: f64 = std::f64::consts::PI;
@@ -218,7 +215,7 @@ pub fn drawn_radius(pos_radius: f64) -> f64 {
 /// 指令：`0x4b9b13`（P0）/ `0x4b9b56`（`r += 0.5`）/ `0x4b9b6e`（`θ − 12°`，立即数在槽 `0x19fc80`）/
 /// `0x4b9b92`（P1）/ `0x4b9bcf`（P2）。**观测**（指令顺序 + 立即数地址）
 ///
-/// 形态：**向心三角**（尖端在环心半径上，底边在外侧 `r+0.5`、张 12°）。
+/// 形态：**向心三角**（尖端在环心半径上，底边在外侧 `r+0.5`、张 24°）。
 /// 与真帧实测"外沿等半径扇形、外径/环心 = 1.55"独立吻合（**推断**，见 docs/16-client.md §12）。
 pub fn arrow_head(center: Vec2, r: f64, theta: f64) -> [Vec2; 3] {
     let r_outer = r + ARROW_RADIUS_DELTA;
@@ -268,10 +265,10 @@ pub fn ring_primitives(input: EntityRingInput) -> Vec<Primitive> {
 
 /// 三个箭头（实心多边形）的图元清单，角度与三段弧一一对应。
 ///
-/// 原版每个箭头 push `colors` 的**同一个颜色 3 份**（`0x4b9c3c` / `0x4b4c5c` / `0x4b4c76`
-/// 三次 `movupd (%r14)` 后 push）。**观测**
+/// 原版为每个箭头 push 同一个颜色 3 份（`0x4b9c19` / `0x4b9c3c` / `0x4b9c5c`），
+/// 均在 `movupd (%r14)` 后 push。**观测**
 pub fn arrow_primitives(input: EntityRingInput) -> Vec<Primitive> {
-    let r = drawn_radius(input.pos_radius);
+    let r = input.pos_radius * RADIUS_SCALE;
     segment_angles(input.v)
         .iter()
         .map(|&a| Primitive::Polygon {
@@ -281,17 +278,11 @@ pub fn arrow_primitives(input: EntityRingInput) -> Vec<Primitive> {
         .collect()
 }
 
-/// `EntityDrawer::draw` 对**一具士兵**输出的全部图元，按代码里的先后顺序：
-/// 先 3 个箭头（`0x4b30b7`…），再 3 段弧（`0x4b366c`…）。
-///
-/// ⚠️ 两者各自被不同的条件挡住（箭头侧在 `0x4b307d` 之后、弧侧在
-/// `0x4b32e2 test %r14b,%r14b` 与 `0x4b34c3 test %bl,%bl` 之后，
-/// 两处的分支目标都是同一个循环尾 `0x4b37f0`），
-/// **这两个条件是否互斥 = 未知**（没把两处哈希表语义解出来）。
-/// 本函数按"同一具士兵两组都画"给出清单，顺序取代码地址序（**观测**）。
+/// 本地非电脑玩家当前行动士兵的全部图元。Linux `0x4b366c..0x4b378a`
+/// 先发三段弧，满足本地归属条件时回跳 `0x4b2fa1` 再发三个箭头。
 pub fn entity_primitives(input: EntityRingInput) -> Vec<Primitive> {
-    let mut out = arrow_primitives(input);
-    out.extend(ring_primitives(input));
+    let mut out = ring_primitives(input);
+    out.extend(arrow_primitives(input));
     out
 }
 
@@ -457,7 +448,7 @@ pub const READY_FLAG_OFFSET: usize = 0x108;
 // §2.2  士兵由**子节点**画，不是由 `draw()` 画（本节最重要的一条）
 // ---------------------------------------------------------------------------
 
-/// 名字标签的预制体路径（x86 `0x1c2b1d` = arm64 `0x1a14b5`）。
+/// 名字标签场景路径（x86 `0x1c2bb9`，`0x4baa29` 取址）。
 ///
 /// `get_entity_name_label` 里 `godot_core::tools::save_load::load("res://name_label.tscn")`
 /// → `PackedScene::instantiate_as::<RichTextLabel>()`。**观测（字符串 + 两个具名调用）**
@@ -500,11 +491,7 @@ impl EntityChildNode {
     }
 
     /// 这一层在 [`ENTITY_CHILD_NODES`] 里的序号（= `add_child` 顺序 = 叠放顺序）。
-    ///
-    /// 原版**没有**这个函数：它靠 4 张独立 `HashMap` 各管一层。我方把 4 个句柄合成一条
-    /// `Vec`（见 `EntityNodes` 的注释），所以需要一个"层 → 下标"的映射把
-    /// `get_entity_{skin,face,hat}_sprite` 接回原版的**函数边界**。档位：**我方化简**
-    /// （下标顺序 = [`ENTITY_CHILD_NODES`] 的声明序，而那一条是**观测**）。
+    /// 独立缓存表的下标，与 `0x4b503b` 后三次 getter 的调用顺序一致。
     pub const fn sprite_index(self) -> Option<usize> {
         match self {
             EntityChildNode::SkinSprite => Some(0),
@@ -804,23 +791,43 @@ pub fn offset_triangle(center: Vec2, r: f64, theta: f64, color: Color) -> Primit
 // §2.7  诚实清单
 // ---------------------------------------------------------------------------
 
-/// 本模块**没解出来**的东西，照实登记（`docs/16-client.md` §21 同步）。
-///
-/// * `process` 里"要不要画名字"的那个 `bool` 取自某个模块对象的 `+0xa1`
-///   （`ldrb w9,[x27,#0xa1]` @ arm64 `0x4bb748`），**哪个模块 / 字段真名 = 未知**。
-/// * 4 张 `HashMap::retain`（arm64 `0x4bbc54/0x4bbc60/0x4bbc6c/0x4bbc78`）的
-///   谓词只看得出是"清掉已消失实体的节点"，**"消失"的判据 = 未知**。
-/// * `process` 里有一个 `TimeProbe`（`Instant::now` / `elapsed` / `std::io::_print`）
-///   ⇒ 开了帧耗时打印；**打印内容 = 未解**（只有一句 `: dt:` 片段）。
-/// * 贴图节点 `+0xc0/+0xa8` 等偏移是 `HashMap` 的字段位置，**字段名 = 推断**。
-/// * `ready` 之后 `+0x108` 那个 `bool` 的名字（"已就绪"）是 **推断**。
-pub const UNKNOWNS: [&str; 5] = [
-    "名字开关 bool 的所属模块与偏移来源（arm64 0x4bb748 的 [+0xa1]）",
-    "4 次 HashMap::retain 的\"实体已消失\"判据",
+/// 尚缺直接证据的标识。清理条件由 0x444468/0x444658 调位置管理器 0x3c62b0 确定。
+pub const UNKNOWNS: [&str; 3] = [
     "TimeProbe 打印的具体格式串",
-    "4 个 HashMap 字段名（只有偏移：0xa8/0xc0 等）",
-    "ready 之后 +0x108 那个 bool 的真名",
+    "四张子节点表的原始标识符",
+    "ready 后 +0x108 脏标志的原始标识符",
 ];
+
+/// Linux 0x4ba771..0x4bac91。只有士兵所属玩家有 NameInfo 时才建立标签。
+/// ColorInfo 未命中使用不透明黑色。实际 RichTextLabel 调用见 get_entity_name_label。
+#[derive(Debug, Clone, PartialEq)]
+pub struct NameLabelContent {
+    pub text: String,
+    pub color: Color,
+    pub font_size: i32,
+    pub outline_size: i32,
+    pub outline_color: Color,
+}
+
+impl NameLabelContent {
+    pub fn for_soldier(
+        id: u32,
+        width: f32,
+        soldiers: &crate::graphwar_soldier_manager::SoldierTable,
+        names: &crate::graphwar_name_manager::GraphwarNameManager,
+        colors: &crate::graphwar_color_manager::GraphwarColorManager,
+    ) -> Option<Self> {
+        let owner = soldiers.owner_of(id)?;
+        let name = names.name_of(owner)?;
+        Some(Self {
+            text: format!(" {name} "),
+            color: Color::from_packed_rgb(colors.color_of(owner).map_or(0, |c| c.to_u32())),
+            font_size: (width / PIXELS_PER_UNIT_DIVISOR) as i32,
+            outline_size: 2,
+            outline_color: Color::from_packed_rgb(0),
+        })
+    }
+}
 
 // ---------------------------------------------------------------------------
 // 活体容器读取接缝（Wave 4 Slice 2：直接消费 PlanePos/Life/Turn/Graphics/Name/Color/Texture）
@@ -840,15 +847,10 @@ pub trait EntityDrawerHost {
     fn set_sprite_texture(&mut self, handle: u64, texture_path: &str) -> u32;
     fn update_sprite(&mut self, handle: u64, transform: SpriteTransform, visible: bool);
     fn set_sprite_visible(&mut self, handle: u64, visible: bool);
-    fn create_name_label(
-        &mut self,
-        entity_id: u32,
-        scene_path: &str,
-        text: &str,
-        color: Color,
-    ) -> (u64, Vec2);
+    fn create_name_label(&mut self, entity_id: u32, content: &NameLabelContent) -> (u64, Vec2);
     fn get_name_label_min_size(&self, handle: u64) -> Vec2;
     fn update_name_label(&mut self, handle: u64, layout: NameLabelLayout, visible: bool);
+    fn name_label_visible(&self, handle: u64) -> bool;
     fn set_name_label_visible(&mut self, handle: u64, visible: bool);
     fn queue_free_node(&mut self, handle: u64);
     fn draw_set_transform(&mut self, position: Vec2, rotation: f32, scale: Vec2);
@@ -892,8 +894,52 @@ pub struct EntityDrawContext<'a> {
     pub colors: &'a crate::graphwar_color_manager::GraphwarColorManager,
     pub local_players: &'a [u32],
     pub ai_players: &'a [u32],
-    pub closing_soldiers: &'a [u32],
+    /// GraphwarGameStateManager +0x48。重复 ID 只影响表长。
+    pub pending_fire: &'a [u32],
     pub tick_handler: &'a crate::graphwar_tick_handler::GraphwarTickHandler,
+}
+
+impl EntityDrawContext<'_> {
+    /// 0x4b2e10..0x4b35ae。先按位置表更新时钟，再按生命和回合决定画谁。
+    /// 每次待提交时都删除旧起点。第一次不在名单时写入这一帧的 V。
+    fn rings(
+        &self,
+        closing_ticks: &mut std::collections::HashMap<u32, f64>,
+    ) -> Vec<(u32, EntityRingInput, bool)> {
+        let v = self.tick_handler.get_fractional_tick();
+        let mut rings = Vec::new();
+        for id in self.pos_mgr.get_all_positions() {
+            let Some(pos) = self.pos_mgr.get_position(id) else {
+                continue;
+            };
+            let alive = self.life.get_alive(id);
+            let on_turn = self.turns.is_on_turn(id);
+            if self.pending_fire.contains(&id) {
+                closing_ticks.remove(&id); // 0x4b321d
+            } else {
+                closing_ticks.entry(id).or_insert(v); // 0x4b32dd
+            }
+            if !crate::graphwar_life_manager::is_drawable_alive_byte(alive) || !on_turn {
+                continue;
+            }
+            let owner = self.soldiers.owner_of(id);
+            let color = owner
+                .and_then(|o| self.colors.color_of(o))
+                .map(|c| Color::from_packed_rgb(c.to_u32()))
+                .unwrap_or_else(|| Color::from_packed_rgb(0));
+            let local =
+                owner.is_some_and(|p| self.local_players.contains(&p) && !self.ai_players.contains(&p));
+            let input = EntityRingInput {
+                center: Vec2::new(pos[0], pos[1]),
+                pos_radius: pos[2],
+                v,
+                base: closing_ticks.get(&id).copied(),
+                color,
+            };
+            rings.push((id, input, local));
+        }
+        rings
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -911,7 +957,7 @@ struct SpriteSlot {
 #[derive(Clone, Debug)]
 pub struct EntityDrawerCore {
     pub dirty: bool,
-    turn_start_ticks: std::collections::BTreeMap<u32, f64>,
+    closing_ticks: std::collections::HashMap<u32, f64>,
     sprites: std::collections::BTreeMap<(u32, u8), SpriteSlot>,
     name_labels: std::collections::BTreeMap<u32, u64>,
 }
@@ -927,7 +973,7 @@ impl EntityDrawerCore {
     pub fn new() -> Self {
         Self {
             dirty: true,
-            turn_start_ticks: std::collections::BTreeMap::new(),
+            closing_ticks: std::collections::HashMap::new(),
             sprites: std::collections::BTreeMap::new(),
             name_labels: std::collections::BTreeMap::new(),
         }
@@ -958,17 +1004,33 @@ impl EntityDrawerCore {
         self.name_labels.len()
     }
 
-    /// 查询某实体在 `turn_start_ticks` 中记录的起始小数 tick。
+    /// 诊断入口。返回本次离开待提交名单后首次绘制的小数 tick。
     pub fn turn_start_tick(&self, entity_id: u32) -> Option<f64> {
-        self.turn_start_ticks.get(&entity_id).copied()
+        self.closing_ticks.get(&entity_id).copied()
+    }
+
+    pub fn label_for(
+        &mut self,
+        id: u32,
+        ctx: &EntityProcessContext<'_>,
+        host: &mut dyn EntityDrawerHost,
+    ) -> Option<(u64, Vec2)> {
+        if let Some(&handle) = self.name_labels.get(&id) {
+            if !self.dirty {
+                return Some((handle, host.get_name_label_min_size(handle)));
+            }
+            host.queue_free_node(handle);
+            self.name_labels.remove(&id);
+        }
+        let content =
+            NameLabelContent::for_soldier(id, ctx.size.x as f32, ctx.soldiers, ctx.names, ctx.colors)?;
+        let (handle, size) = host.create_name_label(id, &content);
+        self.name_labels.insert(id, handle);
+        Some((handle, size))
     }
 
     /// 执行一次活体 `EntityDrawer::process`：同步精灵与名字标签、执行死亡淡出、清理已移除实体并请求重绘。
-    pub fn process_live(
-        &mut self,
-        ctx: &EntityProcessContext<'_>,
-        host: &mut dyn EntityDrawerHost,
-    ) {
+    pub fn process_live(&mut self, ctx: &EntityProcessContext<'_>, host: &mut dyn EntityDrawerHost) {
         use crate::graphwar_graphics_manager::GraphicsKind;
 
         let positions = ctx.pos_mgr.positions_sorted();
@@ -976,154 +1038,89 @@ impl EntityDrawerCore {
 
         for (id, pos) in positions {
             live_ids.insert(id);
-            let alive = ctx.life.get_alive(id) == 1;
+            let alive = crate::graphwar_life_manager::is_drawable_alive_byte(ctx.life.get_alive(id));
 
-            if alive {
-                if self.dirty {
-                    for (layer_idx, (child_kind, gfx_kind)) in [
-                        (EntityChildNode::SkinSprite, GraphicsKind::Skin),
-                        (EntityChildNode::FaceSprite, GraphicsKind::Face),
-                        (EntityChildNode::HatSprite, GraphicsKind::Hat),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        let tex_path = ctx
-                            .graphics
-                            .table(gfx_kind)
-                            .get(&id)
-                            .and_then(|name| match gfx_kind {
-                                GraphicsKind::Skin => ctx.textures.get_skin_texture(name),
-                                GraphicsKind::Face => ctx.textures.get_face_texture(name),
-                                GraphicsKind::Hat => ctx.textures.get_hat_texture(name),
-                            })
-                            .map(|s| s.as_str());
+            if self.dirty {
+                for (layer_idx, (child_kind, gfx_kind)) in [
+                    (EntityChildNode::SkinSprite, GraphicsKind::Skin),
+                    (EntityChildNode::FaceSprite, GraphicsKind::Face),
+                    (EntityChildNode::HatSprite, GraphicsKind::Hat),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let tex_path = ctx
+                        .graphics
+                        .table(gfx_kind)
+                        .get(&id)
+                        .and_then(|name| match gfx_kind {
+                            GraphicsKind::Skin => ctx.textures.get_skin_texture(name),
+                            GraphicsKind::Face => ctx.textures.get_face_texture(name),
+                            GraphicsKind::Hat => ctx.textures.get_hat_texture(name),
+                        })
+                        .map(|s| s.as_str());
 
-                        let Some(tex_path) = tex_path else {
-                            continue;
-                        };
+                    let Some(tex_path) = tex_path else {
+                        continue;
+                    };
 
-                        let key = (id, layer_idx as u8);
-                        let (handle, tex_width) = match self.sprites.get_mut(&key) {
-                            Some(slot) => {
-                                if slot.texture_path != tex_path {
-                                    slot.tex_width = host.set_sprite_texture(slot.handle, tex_path);
-                                    slot.texture_path = tex_path.to_owned();
-                                }
-                                (slot.handle, slot.tex_width)
+                    let key = (id, layer_idx as u8);
+                    let (handle, tex_width) = match self.sprites.get_mut(&key) {
+                        Some(slot) => {
+                            if slot.texture_path != tex_path {
+                                slot.tex_width = host.set_sprite_texture(slot.handle, tex_path);
+                                slot.texture_path = tex_path.to_owned();
                             }
-                            None => {
-                                let (handle, tex_width) = host.create_sprite(
-                                    id,
-                                    child_kind,
-                                    tex_path,
-                                    SPRITE_TEXTURE_FILTER,
-                                    SPRITE_FLIP_V,
-                                );
-                                self.sprites.insert(
-                                    key,
-                                    SpriteSlot {
-                                        handle,
-                                        texture_path: tex_path.to_owned(),
-                                        tex_width,
-                                    },
-                                );
-                                (handle, tex_width)
-                            }
-                        };
-
-                        let transform = sprite_transform(
-                            ctx.size,
-                            ctx.team_overview,
-                            tex_width,
-                            pos[0],
-                            pos[1],
-                        );
-                        host.update_sprite(handle, transform, true);
-                    }
-
-                    if ctx.show_names {
-                        let owner = ctx.soldiers.owner_of(id);
-                        let label_text = ctx
-                            .names
-                            .name_of(id)
-                            .or_else(|| owner.and_then(|o| ctx.names.name_of(o)));
-                        if let Some(text) = label_text {
-                            let label_color = owner
-                                .and_then(|o| ctx.colors.color_of(o))
-                                .or_else(|| ctx.colors.color_of(id))
-                                .map(|c| Color::from_packed_rgb(c.to_u32()))
-                                .unwrap_or_else(|| Color::from_packed_rgb(255));
-                            let (handle, min_size) = match self.name_labels.get(&id).copied() {
-                                Some(h) => (h, host.get_name_label_min_size(h)),
-                                None => {
-                                    let (h, min_size) = host.create_name_label(
-                                        id,
-                                        NAME_LABEL_SCENE,
-                                        text,
-                                        label_color,
-                                    );
-                                    self.name_labels.insert(id, h);
-                                    (h, min_size)
-                                }
-                            };
-                            let layout = name_label_layout(
-                                ctx.size,
-                                min_size,
-                                ctx.team_overview,
-                                pos[0],
-                                pos[1],
-                                1.0,
+                            (slot.handle, slot.tex_width)
+                        }
+                        None => {
+                            let (handle, tex_width) = host.create_sprite(
+                                id,
+                                child_kind,
+                                tex_path,
+                                SPRITE_TEXTURE_FILTER,
+                                SPRITE_FLIP_V,
                             );
-                            host.update_name_label(handle, layout, true);
-                        } else if let Some(&handle) = self.name_labels.get(&id) {
-                            host.set_name_label_visible(handle, false);
+                            self.sprites.insert(
+                                key,
+                                SpriteSlot {
+                                    handle,
+                                    texture_path: tex_path.to_owned(),
+                                    tex_width,
+                                },
+                            );
+                            (handle, tex_width)
                         }
-                    } else if let Some(&handle) = self.name_labels.get(&id) {
-                        host.set_name_label_visible(handle, false);
-                    }
-                }
-            } else {
-                if self.dirty {
-                    for layer_idx in 0u8..3 {
-                        if let Some(slot) = self.sprites.get(&(id, layer_idx)) {
-                            host.set_sprite_visible(slot.handle, false);
-                        }
-                    }
-                }
-                if let Some(&handle) = self.name_labels.get(&id) {
-                    if ctx.show_names {
-                        if let Some(death_tick) = ctx.life.get_death_tick(id) {
-                            let elapsed = ctx
-                                .tick_handler
-                                .current_tick
-                                .saturating_sub(death_tick);
-                            if elapsed < DEATH_FADE_TICKS {
-                                let alpha = death_alpha(elapsed);
-                                if alpha > 0.0 {
-                                    let min_size = host.get_name_label_min_size(handle);
-                                    let layout = name_label_layout(
-                                        ctx.size,
-                                        min_size,
-                                        ctx.team_overview,
-                                        pos[0],
-                                        pos[1],
-                                        alpha,
-                                    );
-                                    host.update_name_label(handle, layout, true);
-                                } else {
-                                    host.set_name_label_visible(handle, false);
-                                }
-                            } else {
-                                host.set_name_label_visible(handle, false);
-                            }
-                        } else {
-                            host.set_name_label_visible(handle, false);
-                        }
+                    };
+
+                    if alive {
+                        let transform =
+                            sprite_transform(ctx.size, ctx.team_overview, tex_width, pos[0], pos[1]);
+                        host.update_sprite(handle, transform, true);
                     } else {
-                        host.set_name_label_visible(handle, false);
+                        host.set_sprite_visible(handle, false);
                     }
                 }
+            } else if alive {
+                continue;
+            }
+            let Some((handle, min_size)) = self.label_for(id, ctx, host) else {
+                continue;
+            };
+            // 0x4b5306..0x4b5373 的死亡路径不再检查活体的 show_names。
+            let alpha = if alive {
+                ctx.show_names.then_some(1.0)
+            } else {
+                ctx.life.get_death_tick(id).map(|death_tick| {
+                    death_alpha(ctx.tick_handler.current_tick.saturating_sub(death_tick))
+                })
+            };
+            if let Some(alpha) = alpha.filter(|a| *a > 0.0) {
+                let layout =
+                    name_label_layout(ctx.size, min_size, ctx.team_overview, pos[0], pos[1], alpha);
+                host.update_name_label(handle, layout, true);
+            } else if alive || host.name_label_visible(handle) {
+                host.set_name_label_visible(handle, false);
             }
         }
 
@@ -1152,11 +1149,7 @@ impl EntityDrawerCore {
     /// 并为本地人类玩家的实体额外绘制 3 个偏移三角。
     ///
     /// 返回本次发出的弧与多边形原语总数。
-    pub fn draw_live(
-        &mut self,
-        ctx: &EntityDrawContext<'_>,
-        host: &mut dyn EntityDrawerHost,
-    ) -> usize {
+    pub fn draw_live(&mut self, ctx: &EntityDrawContext<'_>, host: &mut dyn EntityDrawerHost) -> usize {
         let k = ctx.size.x as f32 / PIXELS_PER_UNIT_DIVISOR;
         let sx = team_mirror_sign(ctx.team_overview) * k;
         host.draw_set_transform(
@@ -1165,44 +1158,8 @@ impl EntityDrawerCore {
             Vec2::new(sx as f64, (-k) as f64),
         );
 
-        let ftick = ctx.tick_handler.get_fractional_tick();
-        self.turn_start_ticks
-            .retain(|id, _| ctx.closing_soldiers.contains(id));
-        for &id in ctx.closing_soldiers {
-            self.turn_start_ticks.entry(id).or_insert(ftick);
-        }
-
         let mut emitted = 0usize;
-        for (id, pos) in ctx.pos_mgr.positions_sorted() {
-            if ctx.life.get_alive(id) != 1 || !ctx.turns.is_on_turn(id) {
-                continue;
-            }
-            let owner = ctx.soldiers.owner_of(id);
-            let color = owner
-                .and_then(|o| ctx.colors.color_of(o))
-                .or_else(|| ctx.colors.color_of(id))
-                .map(|c| Color::from_packed_rgb(c.to_u32()))
-                .unwrap_or_else(|| Color::from_packed_rgb(255));
-            let is_local_human = owner
-                .is_some_and(|o| ctx.local_players.contains(&o) && !ctx.ai_players.contains(&o));
-
-            let input = EntityRingInput {
-                center: Vec2::new(pos[0], pos[1]),
-                pos_radius: pos[2],
-                v: ftick,
-                base: self.turn_start_ticks.get(&id).copied(),
-                color,
-            };
-
-            if is_local_human {
-                for prim in arrow_primitives(input) {
-                    if let Primitive::Polygon { points, colors } = prim {
-                        host.draw_polygon(&points, &colors);
-                        emitted += 1;
-                    }
-                }
-            }
-
+        for (_, input, is_local_human) in ctx.rings(&mut self.closing_ticks) {
             for prim in ring_primitives(input) {
                 if let Primitive::Arc {
                     center,
@@ -1228,6 +1185,14 @@ impl EntityDrawerCore {
                     emitted += 1;
                 }
             }
+            if is_local_human {
+                for prim in arrow_primitives(input) {
+                    if let Primitive::Polygon { points, colors } = prim {
+                        host.draw_polygon(&points, &colors);
+                        emitted += 1;
+                    }
+                }
+            }
         }
         emitted
     }
@@ -1239,59 +1204,14 @@ impl EntityDrawerCore {
 // ===========================================================================
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
-//! [T57 已搬回原版模块] 这里是**原版 原版 `EntityDrawer` 的 gdext 节点类（`Control` 子类）** 的方法体。
+//! 原版 `Control` 子类。Linux `panic::Location` 把 `ready`、`process`、`draw`、
+//! 四个子节点 getter 与 `update_sprite` 锚在 `src/entity_drawer.rs`。
 //!
-//! 2026-11-27 从 `src/entity_drawer.rs` 搬进 `src/entity_drawer.rs`：原版把 `#[derive(GodotClass)]`
-//! 的 struct 与方法体**写在同一个 `entity_drawer.rs` 里**，证据：
-//! `panic::Location` 证据：`ready 0x4b4130` → `src/entity_drawer.rs:532:129`、`process 0x4b4b60` →
-// `:587:133`、`draw 0x4b2890` → `:606:133`；`get_entity_{skin,face,hat}_sprite 0x4bb6b0/0x4bb0a0/0x4b9e70`、
-// `get_entity_name_label 0x4ba4a0`、`update_sprite 0x4b9530` 的 Location 也全落本文件
-// （`fixtures/name_to_addr_v2.tsv` + `tools/addr_probe.py locs`）。
-//!
-//! **本仓唯一的结构差异**：原版整个 crate 都是 gdext 扩展（不需要 `cfg`）；本仓 `cargo test`
-//! （不带 `gdext-bindings`）必须能编，所以这一层挂在
-//! `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;` 把对外路径
-//! 抬平 ⇒ `crate::entity_drawer::EntityDrawer` 这类路径与原版一致。
-//!
-//! ---
-//! 以下是搬运前的原始说明（保留：里面逐条写着与原版的差别与证据档）。
-//!
-//!
-//! # 为什么会有这一份
-//!
-//! 原版的 `EntityDrawer` 是一个 **`Control` 子类**（`docs/16-client.md` §21）：它自己**不画士兵**，
-//! 而是给每个实体建 **4 个子节点**——3 个 `Sprite2D`（皮肤 / 脸 / 帽子）+ 1 个 `RichTextLabel`（名字）——
-//! 每帧由 `process` 调 `update_sprite` / `update_name_label` 摆位置。
-//!
-//! `src/entity_drawer.rs` 已经把那 10 个函数的**算术**复原出来了，但它按约定**不碰引擎**（一行 Godot
-//! 调用都没有）。本文件是"让那份算术**真的挂出节点树**"的那层薄壳：
-//!
-//! ```text
-//! src/entity_drawer.rs         纯逻辑：常量表 / 几何 / 布局算式 / 子节点种类（无引擎）
-//! src/entity_drawer.rs   ← 本文件：建节点、读引擎尺寸、把算式结果写回节点
-//! ```
-//!
-//! 算术本体**只有一份**，仍然在 `src/entity_drawer.rs` 里；本文件不复制任何算式。
-//!
-//! # 与原版的差别（逐条，别当成"已复原"）
-//!
-//! | 项 | 原版 | 本文件 | 档位 |
-//! |---|---|---|---|
-//! | 贴图 | `GraphwarTextureLoader` 的三张 `HashMap<String, Gd<Texture2D>>`（`+0x150/+0x180/+0x1b0`）按**名字**查，名字来自 `EntityDrawer` 自己的 `HashMap<i32, String>`（`+0x30`，见 §51） | **接上了**：`crate::graphwar_texture_loader` 的三张表给名字→`res://skins|faces|hats/*.svg`，再从 `res://assets/<dir>/<name>.ctex` 加载真贴图；取不到才退回**程序生成的纯色 `ImageTexture`**（颜色由我方选定） | 原版的表/名字/查找是**观测**（x86 `0x4bb6b0` 的 `cmpq $0x0,0x168(%r13)` = 皮肤表）；`assets/*.ctex` 是 pck 解出的真资源；纯色是**我方兜底** |
-//! | 名字文本 | `GraphwarNameManager` / backtracer | 调用方用 [`EntityDrawer::set_entity_name`] 给 | **未解**（名字从哪来不归本模块） |
-//! | 名字标签预制体 | `load("res://name_label.tscn").instantiate_as::<RichTextLabel>()` | **不加载场景**，按 `recovered-src/name_label.tscn` 的 6 个属性手工造（[`new_name_label`]） | 场景属性是**观测**（pck 回收资源）；属性语义是**推断** |
-//! | 名字标签的 `theme` | 内联 `Theme` + `StyleBoxFlat`（bg/border 全 alpha 0） | 同值重建 | **观测**（`recovered-src/name_label.tscn`） |
-//! | `ready` | 连 `resized` 信号 + 订 **6 个**后端事件 | 只连 `resized`；6 个事件**未接**（`GraphwarBackend` 还没有） | 信号名/方法名是**观测**（原版常量）；事件订阅**未做** |
-//! | `process` | 每帧 `update_sprite` ×3、`update_name_label` ×2、死亡淡出、4 次 `HashMap::retain` | 每帧重摆所有实体（`relayout`）；`retain` 的判据仍是 `entity_drawer::UNKNOWNS` 第 2 条 | 布局是**观测**；清理判据**未知** |
-//! | `draw` | 三段弧 + 三个箭头（准星）；角度 / 线宽 / 折点 / 抗锯齿全是立即数 | **实现了**：`entity_drawer::entity_primitives` 的 6 条图元 → 3 次 `draw_polygon`（箭头）+ 3 次 `draw_arc`（弧） | 准星几何 **观测**（`docs/16` §12 逐条立即数）；坐标单位是**推断**（见下两行） |
-//! | 准备圈的**输入** | `draw` 从两张哈希表取中心的 x/y、半径、时钟 `V`、`map[i]`（栈槽 `[rsp+0xb0]/[rsp+0xa8]`、`[rsp+0x90]`，`map[i]` 在 `0x4b34d3`–`0x4b35ae` 那段读） | 调用方用 `set_ring()` / `set_ring_base()` 给 | 原版**观测**（`0x4b2e94`–`0x4b35b4`）；本类**我方接线**（`GraphwarBackend` 的 `pos_info_event` 没接） |
-//! | 准备圈的**坐标** | `PosInfo` 的第 1/2/3 个 f64 是否已是画布像素：**未知** | 按 [`ring_center_px`] 那条棋盘 → 像素投影（`k = size.x / 50`，与 sprite 同一条算式），半径乘同一个 `k` | **推断**（缺"PosInfo 的单位"这一条证据） |
-//! | 准备圈颜色 | `0x4b347a` 取当前实体 RGB | 实机颜色按实体设置，探针后备值为 `team_color` | 观测，颜色传递接口为推断 |
-//! | 准备圈的**实体顺序 / x,y,radius 来源** | `draw` 在 `0x4b2e32` 调 `GraphwarPlanePosManager::get_all_positions`（**散列序**），循环里 `0x4b314b` 逐 id `get_position` 取三份 f64；门是 `get_alive`(`0x454950`) + `is_on_turn`(`0x462b50`)（任务 41 新证） | 读本类持有的那张表：[`GraphwarPlanePosManager::positions_sorted`]（先 `get_all_positions` 再按 **id 升序**）→ `x/y/radius`；**门**：`gate_attach()` 拿到两份真 manager 后就是 `get_alive != 0` ∧ `is_on_turn`（任务 46），拿不到 / 开关关掉 / 表空 ⇒ 回到 `prep` 那条代偿路径 | 原版读表与两个门**观测**（`docs/16` §46/§48；第二处 `process` 在 `0x4b4f24`）；**排序是我方差异**（原版无排序调用）；门回落与开关是**我方接线** |
-//! | 子节点命名 | 3 个 sprite 是引擎自动名 `@Sprite2D@N`；名字标签是场景根名 `RichTextLabel`；本类自己挂在 `GraphwarPlane` 下时也是自动名 `@EntityDrawer@N` | 同：sprite **不命名**、名字标签叫 `RichTextLabel` | **观测**（`docs/16` §2.1.10 的节点树 dump） |
-//!
-//! ⇒ 这个类解决的是"**能不能真的建出一棵节点树、并把纯逻辑算出来的位置写进去**"，
-//! **不是**"`EntityDrawer` 已经复原完了"。
+//! 实机从当前客户端模块读待提交名单、本地归属、回合和标签。
+//! 位置、外观与死亡记录经 `sync_live_entities` 输入。客户端仍以快照变化、平面刷新
+//! 和尺寸变化置脏，独立的 `pos_*`、`kernel_*`、`gate_*`、`set_ring` 接口供无后端检查。
+//! `GraphwarTextureLoader` 的纹理路径适配用户本地解包目录，资源缺失时保留检查用纯色。
+//! 证据范围与差异见 `docs/16-client.md` §87。
 //!
 //! # 怎么打开
 //!
@@ -1377,7 +1297,7 @@ mod node_class {
 //!   drawn_arc_total() / drawn_polygon_total() -> int
 //!   last_arc_count() -> int                       # 最近一次 `_draw` 发了几条弧（一具士兵 = 3）
 //!   last_arc(i: int) -> PackedFloat64Array        # 12 个数：cx, cy, r, start, end, 折点数, 线宽, AA, r, g, b, a
-//!   last_polygon(i: int) -> PackedVector2Array    # 箭头顶点（画布像素）
+//!   last_polygon(i: int) -> PackedVector2Array    # 箭头顶点（棋盘坐标）
 //! ```
 //!
 //! 计数与 `last_*` 是**观测点**：没有它们，headless 里分不清"引擎没回调 `_draw`"和
@@ -1407,13 +1327,13 @@ mod node_class {
 
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use godot::classes::image::Format;
 use godot::classes::{
-    canvas_item::TextureFilter, text_server::AutowrapMode, Control, FileAccess, IControl, Image,
-    ImageTexture, Node, ResourceLoader, RichTextLabel, Sprite2D, StyleBoxFlat, Texture2D, Theme,
+    canvas_item::TextureFilter, Control, FileAccess, IControl, Image, ImageTexture, PackedScene,
+    ResourceLoader, RichTextLabel, Sprite2D, Texture2D,
 };
 use godot::obj::Singleton;
 use godot::prelude::*;
@@ -1472,12 +1392,10 @@ use crate::player_showcase::{DEFAULT_FACE, DEFAULT_HAT, DEFAULT_SKIN};
 /// 纯色只在"取不到真贴图"时出现，边长是**我方选择**。
 pub const DEFAULT_TEXTURE_SIZE: i32 = 8;
 
-/// 资产根目录。与 `client/src/ui/assets.gd` 的 `DEFAULT_DIR` 是**同一个字符串**
-/// （那边是仿制品自己的资产层，缺资产时的行为由 `main.gd` 决定；本类不许改 `client/src/`）。
+/// 从本地解包的美术目录读取贴图。
 pub const DEFAULT_ASSETS_ROOT: &str = "res://assets";
 
-/// 资产清单文件名。`client/src/ui/assets.gd` 的 `GwAssets::available()` 也以它为准
-/// （"解了一半的目录不算就绪"）。
+/// 本地资产清单文件名。
 pub const ASSETS_MANIFEST: &str = "MANIFEST.tsv";
 
 /// 依次尝试的容器扩展名。`.ctex` = pck 解出来的 `CompressedTexture2D`（`tools/extract_assets.py`
@@ -1641,81 +1559,13 @@ fn load_asset_texture(assets_root: &str, res_path: &str) -> Option<(String, Gd<T
 }
 
 // ---------------------------------------------------------------------------
-// 2. 名字标签：照 `recovered-src/name_label.tscn` 的属性造（不加载那个场景）
+// 3. 实体显示数据
 // ---------------------------------------------------------------------------
 
-/// 名字标签的初始尺寸 = `recovered-src/name_label.tscn` 的 `offset_right` / `offset_bottom`。
-///
-/// 那个文件的根节点没有写 anchor ⇒ 四个 anchor 全是默认 0、四个 offset 里只有 right/bottom
-/// 有值 ⇒ 控件左上角在 `(0, 0)`、尺寸 `25 × 40`。**观测（pck 回收资源，`docs/16` §21 提到的
-/// `res://name_label.tscn`）**
-pub const NAME_LABEL_SIZE: (f32, f32) = (25.0, 40.0);
-
-/// 造一个与 `recovered-src/name_label.tscn` 等价的 `RichTextLabel`。
-///
-/// 逐项对应（左 = 场景文件里的键，右 = 这里设的属性）：
-///
-/// | `name_label.tscn` | 这里 |
-/// |---|---|
-/// | 根节点 `name="RichTextLabel"`、`type="RichTextLabel"` | `RichTextLabel::new_alloc()` + `set_name("RichTextLabel")` |
-/// | `offset_right = 25.0` / `offset_bottom = 40.0` | [`NAME_LABEL_SIZE`] |
-/// | `fit_content = true` | `set_fit_content(true)`（最小尺寸跟着文本走，名字一长布局就变） |
-/// | `scroll_active = false` | `set_scroll_active(false)` |
-/// | `autowrap_mode = 0` | `AutowrapMode::OFF` |
-/// | 内联 `Theme`：`RichTextLabel/styles/normal` = `StyleBoxFlat`（bg `(0.6,0.6,0.6,0)`、四边 2px、边框 `(0,0,0,0)`、圆角 20） | 同值重建 |
-///
-/// 边框与底色**全是 alpha 0**，所以看上去没有框——它是原版就这么写的，不是我们省掉的。
-/// **观测（pck 回收资源）**；Godot 侧属性的语义是**推断**（照 Godot 4 文档）。
-fn new_name_label() -> Gd<RichTextLabel> {
-    let mut label = RichTextLabel::new_alloc();
-    label.set_name(&StringName::from("RichTextLabel"));
-    label.set_fit_content(true);
-    label.set_scroll_active(false);
-    label.set_autowrap_mode(AutowrapMode::OFF);
-    label.set_size(Vector2::new(NAME_LABEL_SIZE.0, NAME_LABEL_SIZE.1));
-
-    // 内联 Theme（只有一条 `RichTextLabel/styles/normal`）。
-    let mut style = StyleBoxFlat::new_gd();
-    style.set_bg_color(Color::from_rgba(0.6, 0.6, 0.6, 0.0));
-    style.set_border_width_all(2);
-    style.set_border_color(Color::from_rgba(0.0, 0.0, 0.0, 0.0));
-    style.set_corner_radius_all(20);
-    let mut theme = Theme::new_gd();
-    theme.set_stylebox(
-        &StringName::from("normal"),
-        &StringName::from("RichTextLabel"),
-        &style.upcast::<godot::classes::StyleBox>(),
-    );
-    label.set_theme(&theme);
-    // 描边：**观测**（真帧上名字是"队色笔画 + 黑描边"，`orig` 帧士兵名 `cmdgz` 的笔画色
-    // (125,104,0) = 该士兵 `ColorInfo` 的颜色，笔画四周是黑）。RichTextLabel 的描边由
-    // `outline_size`（constants）+ `font_outline_color`（colors）两个 theme 项给；
-    // **数值是推断**：4 取自同一份 `.tscn` 里 `ViewFunctionsLabel` 用的 `[outline_size=4]`
-    // （同一工程的描边惯例），缺的证据是 `Graphwar` 侧给 name_label 设描边的**那条调用**。
-    label.add_theme_constant_override(&StringName::from("outline_size"), 4);
-    label.add_theme_color_override(
-        &StringName::from("font_outline_color"),
-        Color::from_rgba(0.0, 0.0, 0.0, 1.0),
-    );
-    label
-}
-
-// ---------------------------------------------------------------------------
-// 3. 一个实体的 4 个子节点
-// ---------------------------------------------------------------------------
-
-/// 一个实体持有的 4 个子节点 + 它的棋盘状态。
-///
-/// 对应原版 `EntityDrawer` 的 4 张 `HashMap<i32, Gd<…>>`（字段偏移 `+0xa8/+0xc0/…`，
-/// 名字是**推断**）——这里合成**一张** `HashMap`，装 4 个句柄。**这是化简，不是原版形态**
-/// （原版 4 张表的插入/删除时机可能不同，我们没证据）。
-struct EntityNodes {
+/// 供客户端快照和独立绘制检查传入的显示数据。节点句柄分属 EntityDrawer 的四张表。
+struct EntityDisplay {
     /// 活体 ColorInfo 对应的颜色。独立绘制探针可回退到 team_color。
     ring_color: Option<entity_drawer::Color>,
-    /// 三个贴图层，顺序 = `ENTITY_CHILD_NODES` 里的三个 sprite（皮肤 / 脸 / 帽子）。
-    sprites: Vec<Gd<Sprite2D>>,
-    /// 名字标签。
-    name_label: Gd<RichTextLabel>,
     /// 这个实体的外观（三张贴图的名字）。
     ///
     /// 原版是 `HashMap<i32, String>`（`+0x30`，键 = 实体 id）：`get_entity_skin_sprite`
@@ -1735,28 +1585,23 @@ struct EntityNodes {
 // 3.5  准备圈（`EntityDrawer::draw`，vaddr `0x4b2890`）
 // ---------------------------------------------------------------------------
 //
-// 纯逻辑那一侧**已经复原完了**，一条算术都不在本文件里：
+// 计算与证据对应关系
 //
 //   0x4b2e94..0x4b2ee4  A_i = V/120 + {0, 2π/3, 4π/3}      → entity_drawer::segment_angles
 //   0x4b34d3..0x4b35ae  H = min(π/6 + (V−map[i])/60, 61.5°) → entity_drawer::half_angle
 //   0x4b35ba/0x4b35be   r = f32(pos_radius) × 1.5f32        → entity_drawer::drawn_radius
-//   0x4b9a70            r += 0.5、θ ∓ 6°、3 个顶点           → entity_drawer::arrow_head
+//   0x4b9a70            r += 0.5、θ ∓ 12°、3 个顶点          → entity_drawer::arrow_head
 //   0x4b366c/…/0x4b378a 3 次 `draw_arc`（10 折点 / 0.3 宽 / 关 AA） → entity_drawer::ring_primitives
 //
-// 本文件只做**两件**纯接线的事，两件都标了档位：
-//
-// 1. **坐标**：**不用接线 —— 原版就是棋盘单位**。`EntityDrawer::draw` 在 `0x4b2af8` 调
+// `EntityDrawer::draw` 在 `0x4b2af8` 调
 //    `draw_set_transform(pos = size×0.5, rotation = 0, scale = (mirror ? -k : k, -k))`、
 //    `k = size.x/50`（`0x4b2a80 divss [0x1b9fc8]`），**所有** `draw_arc` / `draw_polygon`
 //    的实参都在这条变换之下 ⇒ `[rsp+0xb0]/[rsp+0xa8]` 是 `PosInfo` 的 f64 原值（棋盘单位），
 //    半径 = `pos_radius × 1.5` 棋盘单位，线宽 `0.3` 也是棋盘单位。见 [`ring_transform`]。
 //    （2026-11-26 本轮由指令定死；旧版这里标的是"未知/推断"，做法是逐条预投影成像素。）
-// 2. **颜色**：原版从哈希表取打包 RGB；这里用导出属性 `team_color`（**我方接线**）。
+// 颜色取士兵所属玩家的 RGB，未命中为不透明黑色。
 
-/// 一具士兵一次 `_draw` 发出的图元条数：**3 个箭头（`draw_polygon`）+ 3 段弧（`draw_arc`）**。
-///
-/// 顺序取 [`entity_drawer::entity_primitives`]（= 代码地址序：箭头 `0x4b30b7`/`0x4b30e8`/`0x4b3119`
-/// 在前，弧 `0x4b366c`/`0x4b36fd`/`0x4b378a` 在后）。**观测**
+/// 本地非电脑士兵一次画三段弧，再回跳绘制三个箭头。其他行动士兵只发三段弧。
 pub const RING_PRIMITIVES_PER_ENTITY: usize = 6;
 
 /// 棋盘坐标 → **控件像素**：`(size.x/2 + s·k·x, size.y/2 − k·y)`。
@@ -1768,8 +1613,7 @@ pub const RING_PRIMITIVES_PER_ENTITY: usize = 6;
 /// 这样"环心落在士兵身上"靠的是**同一条**算式，而不是本文件里第二份投影
 /// （`tex_width` 只影响 `scale`，不影响 `position`，所以随便传 1）。
 ///
-/// 档位：投影本身是**观测**（`0x4b9679` 的 `divss [0x1b9fc8]=50.0` 等）；
-/// **"准备圈的坐标也走这条投影"是推断**（见上）。
+/// 原版通过 `draw_set_transform` 作用于棋盘坐标。
 pub fn ring_center_px(size: BoardVec2, packed: u32, board: BoardVec2) -> BoardVec2 {
     entity_drawer::sprite_transform(size, packed, 1, board.x, board.y).position
 }
@@ -1912,8 +1756,18 @@ struct ArcRecord {
 /// 即原版 `process` 里首次取用它们的顺序 —— 这个顺序同时是叠放顺序（`add_child` 的先后）。
 #[derive(GodotClass)]
 #[class(base = Control)]
+#[repr(C)]
 pub struct EntityDrawer {
     base: Base<Control>,
+    // 0x4b34d3 从 +0x18 的表取长度。值为首次观察到不在 pending_fire 时的时钟。
+    closing_ticks: HashMap<u32, f64>,
+    // 0x4bb6b0 / 0x4bb0a0 / 0x4b9e70 / 0x4ba4a0 各查一张表。
+    sprites: [HashMap<u32, Gd<Sprite2D>>; 3],
+    name_labels: HashMap<u32, Gd<RichTextLabel>>,
+    pub(crate) kernel_dirty: bool,
+
+    backend: Option<std::rc::Weak<RefCell<crate::graphwar_backend::GraphwarBackend>>>,
+    show_names: bool,
 
     /// 打包队伍色（低字节 = R）。默认 [`DEFAULT_TEAM_COLOR`]。
     ///
@@ -1938,44 +1792,20 @@ pub struct EntityDrawer {
     #[export]
     assets_root: GString,
 
-    /// **位置表开关**（任务 41）：`true` = `_draw` 读 [`Self::pos_manager`] 这张表；
-    /// `false` = 回到代偿路径（[`Self::prep`] 自己那套坐标，`set_ring` 填的）。
-    ///
-    /// **这是我方接线**：原版没有这个开关——`draw` 无条件读位置表（`0x4b2e32`）。
-    /// 留在导出属性上是为了"表空了/接线坏了还能退回上一轮的行为"，验收脚本两种都断言。
+    /// 独立节点选择从插入的位置表或 prep 中取坐标。
     #[export]
     pos_table_enabled: bool,
 
-    /// **门控开关**（任务 46）：`true`（默认）= 门走真 manager 查询（`get_alive` + `is_on_turn`），
-    /// 但**得先 [`Self::gate_attach`] 拿到两份 manager**；`false` / 没 attach / 拿不到
-    /// ⇒ 回落 [`Self::prep`] 成员近似（第九轮 41 号那条代偿路径）。
-    ///
-    /// **这是我方接线**：原版 `draw` 无条件从容器 `get_module` 取那两个 manager
-    /// （`0x46c2c0` / `0x46b740`），没有开关。开关留在这里是因为**播放屏那侧还没有人把
-    /// 生命/回合状态喂进容器**（`client/src/**` 是禁区）——一把默认接上会让准备圈少东西
-    /// （`AGENTS.md` 合并纪律 3b 记过的同类事故），所以默认路径与上一轮逐字相同。
+    /// 独立节点选择是否使用 gate_attach 取回的生命与回合管理器。
     #[export]
     gate_query_enabled: bool,
 
-    /// **箭头开关**（默认 `true`）：`_draw` 发不发那 3 个 `draw_polygon`（准备圈的外凸箭头）。
-    ///
-    /// 原版箭头与三段弧**各有各的门**（同一次 `_draw` 里两段互不相干的控制流）：
-    /// * 弧侧：`0x4b32e2 test %r14b,%r14b` → `0x4b32e5 je 0x4b37f0`（假 ⇒ 这具士兵不发弧）；
-    /// * 箭头侧：先在 `get_all_positions()` 的 `Vec` 里找到 id（`0x4b2f65 je 0x4b2fa1`），
-    ///   再拿 id 去 **`[[rsp+0x120]+0x20]` 那张 `Vec<u32>`** 里顺序查（`0x4b2fc0 cmp [rax+rdx],ebx`
-    ///   / `0x4b2fc3 je 0x4b37f0`）——**查不到就整块跳过**（连弧都不发）。
-    ///   那张表是什么（回合顺序？准备顺序？）= **未知**。
-    /// ⇒ 回放真帧（本样本，冻结回放 `1793897298`）上**只有三段弧、没有箭头**：
-    /// 径向直方图在 `r ∈ [15.3, 23.3] px` 之外**一个像素都没有**（箭头外沿会到 `r+0.5` 单位
-    /// ≈ 32 px）。⇒ 播放屏把本属性设成 `false`。**观测**（真帧径向分布）；
-    /// 机制（那张表的内容）**未知**。
-    ///
-    /// 这是**我方接线**（原版没有这个开关）：门没解出来之前，只能由调用方按"观测到的形态"选。
+    /// 独立绘制检查开关。实机从本地玩家表和电脑玩家表判断箭头归属。
     #[export]
     show_ring_arrows: bool,
 
-    /// 实体 id → 4 个子节点。`BTreeMap` 而不是 `HashMap`：遍历顺序稳定，日志/断言可复现。
-    entities: BTreeMap<i64, EntityNodes>,
+    /// 当前帧显示输入，不持有节点。
+    entities: BTreeMap<i64, EntityDisplay>,
 
     /// `GraphwarTextureLoader` 的三张表：名字 → `res://skins|faces|hats/*.svg`。
     ///
@@ -1998,33 +1828,13 @@ pub struct EntityDrawer {
     /// 缺哪些资产（`"skins/yellow"` 这种，去重、保序；`push_warning` 也用它）。
     missing_assets: Vec<String>,
 
-    /// 准备态：实体 id → 这一帧的 `PosInfo` + 时钟 `V`。
-    ///
-    /// `_draw` **只画这张表里的实体**（原版 `draw` 也只遍历自己那两张哈希表）。
-    /// 空表 ⇒ 一个绘制图元都不发 —— 这就是"关掉准备态就不画"的那条分支。
-    ///
-    /// 任务 41 起它**只是门 + 时钟**：实体的 id 顺序与 `x/y/radius` 改由
-    /// [`Self::pos_manager`] 的位置表给（表空时仍用这里的坐标，即代偿路径）。
+    /// 独立节点显式传入的实体坐标和动画时间。
     prep: BTreeMap<i64, PrepRing>,
 
-    /// **位置表**（原版 `GraphwarPlanePosManager`，24 B / `docs/16` §46）。
-    ///
-    /// 原版 `EntityDrawer::draw`（x86 `0x4b2890`）从根节点取它的路径是：
-    ///
-    /// ```text
-    /// [root+0x1668] → 游戏客户端单元 → [+0x238] 模块容器
-    ///   → get_module::<GraphwarPlanePosManager>(0x46ad30) → Rc<RefCell<Manager>>
-    ///   → get_all_positions(0x3c66a0) → 逐 id get_position(0x3c62b0)
-    /// ```
-    ///
-    /// **我方接线差异**：本任务不许改 `root_wiring.rs` / `graphwar_root_node.rs`
-    /// （容器取回那条路在那边），所以本类**自己持有一个**真类型的
-    /// `Rc<RefCell<GraphwarPlanePosManager>>`；表的内容由 [`Self::pos_set_position`] 写入
-    /// （等价于原版 `pos_info_event` 那条生产者）。**不是**"从容器里取回来"的那一份。
+    /// 无后端的独立检查使用自己的位置管理器，实机通过模块容器取当前对局的实例。
     pos_manager: Rc<RefCell<GraphwarPlanePosManager>>,
 
-    /// 门控用的两份真 manager（任务 46）。`None` = **拿不到**（没 `gate_attach` / 容器里没有）
-    /// ⇒ `_draw` 的门回落 [`Self::prep`] 成员近似。取回路径见 [`Self::gate_attach`]。
+    /// 独立节点的生命与回合管理器。
     gate_managers: Option<GateManagers>,
 
     /// 最近一次 `_draw` 的门数据源：`"managers"`（真查询）或 `"prep"`（近似/代偿）。
@@ -2060,8 +1870,6 @@ pub struct EntityDrawer {
     // ---- 内核事件通道（任务 42，§46）----
     /// 真的订上去几条（原版 `ready` 里那 6 条；`0` = 还没调 `kernel_subscribe`）。
     kernel_subscriptions: i64,
-    /// 原版的脏标志 `+0x108`（六条订阅闭包唯一会写的那一格；`process` 末尾清 0）。
-    kernel_dirty: bool,
     /// `kernel_pump()` 被调过几次。
     kernel_pumps: i64,
     /// 累计投递给本类的订阅事件条数。
@@ -2076,11 +1884,29 @@ pub struct EntityDrawer {
     kernel_last_tags: Vec<i64>,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    // 原版 Base<Control> 24 B。与 EffectDrawer 一样，调试绑定可多 8 B 初始化跟踪。
+    let base = size_of::<Base<Control>>();
+    assert!(matches!(base, 24 | 32));
+    assert!(offset_of!(EntityDrawer, closing_ticks) == base);
+    assert!(offset_of!(EntityDrawer, sprites) == base + 0x30);
+    assert!(offset_of!(EntityDrawer, name_labels) == base + 0xc0);
+    assert!(offset_of!(EntityDrawer, kernel_dirty) == base + 0xf0);
+};
+
 #[godot_api]
 impl IControl for EntityDrawer {
     fn init(base: Base<Control>) -> Self {
         Self {
             base,
+            closing_ticks: HashMap::new(),
+            sprites: Default::default(),
+            name_labels: HashMap::new(),
+            kernel_dirty: false,
+            backend: None,
+            show_names: true,
             team_color: DEFAULT_TEAM_COLOR,
             team_overview: 0,
             texture_size: DEFAULT_TEXTURE_SIZE as i64,
@@ -2118,7 +1944,6 @@ impl IControl for EntityDrawer {
             process_calls: 0,
             resized_calls: 0,
             kernel_subscriptions: 0,
-            kernel_dirty: false,
             kernel_pumps: 0,
             kernel_events: 0,
             kernel_pulls: 0,
@@ -2131,7 +1956,7 @@ impl IControl for EntityDrawer {
     /// `_ready`：原版在这里连 `resized` 信号（[`entity_drawer::RESIZED_SIGNAL`] →
     /// [`entity_drawer::RESIZED_HANDLER`]）并订 6 个后端事件（[`entity_drawer::READY_EVENTS`]）。
     ///
-    /// 本切片**只连信号**：6 个事件要 `GraphwarBackend`，那个模块还没接到节点层。
+    /// 信号在这里连接。实机通过平面和快照差异标记刷新，六条订阅的接线仍有差异。
     ///
     /// 这里**没有** `set_process(true)`，两条理由：
     ///
@@ -2154,239 +1979,283 @@ impl IControl for EntityDrawer {
         }
     }
 
-    /// `_process`：原版每帧调 `update_sprite` ×3 + `update_name_label` ×2 并做死亡淡出
-    /// （`docs/16-client.md` §21）。这里收敛成一次 [`Self::relayout`] ——
-    /// 摆位置的算术仍然来自 `entity_drawer::sprite_transform` / `name_label_layout`。
+    /// 原版 `0x4b4b60` 对脏帧更新三层，死亡标签在非脏帧也要继续淡出。
     ///
     /// 末尾那句 `queue_redraw()` 是**准备圈**要的：`_draw` 只在引擎认为"这块画布脏了"时才来，
     /// 而准备圈的驱动量 `V` 每帧都在变（原版 `draw` 也是每帧重算角度）。
     /// 子节点（sprite / 标签）不受影响：它们自己有自己的 `NOTIFICATION_DRAW`。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
-        self.relayout();
+        self.layout_entities(self.kernel_dirty || self.backend.is_none());
+        self.kernel_dirty = false;
         self.base_mut().queue_redraw();
     }
 
-    /// `_draw`：原版 `EntityDrawer::draw`（vaddr `0x4b2890`，5984 B）里**准星那一段**。
-    ///
-    /// 原版对**每一具**准备态士兵发 6 条图元：3 次 `draw_polygon`（`0x4b30b7` / `0x4b30e8` /
-    /// `0x4b3119`，各自经 `0x4b9a70`）画外凸箭头、3 次 `draw_arc`（`0x4b366c` / `0x4b36fd` /
-    /// `0x4b378a`，经 GOT 槽 `0x9bc020`）画三段弧。本函数逐条照发，顺序也照代码地址序。
-    ///
-    /// ```text
-    /// 图元来源：entity_drawer::entity_primitives(EntityRingInput)
-    ///           = arrow_primitives (3 × Polygon)  ++  ring_primitives (3 × Arc)
-    /// 实参来源：Arc{radius,start,end,point_count,width,antialiased}  ← 全是立即数（docs/140 §2）
-    /// 投影：一条 draw_set_transform（0x4b2af8，槽 0x9bc018）—— 实参保持**棋盘单位**，
-    ///       见 [`ring_transform`]；本文件不逐条预投影（2026-11-26 更正，见函数体注释）。
-    /// ```
-    ///
-    /// ⚠️ **要画东西得先有准备态**：`prep` 空表时这里一条图元都不发（原版也只看自己的哈希表）。
-    /// 谁来填这张表 = 还没接的 `pos_info_event`（`entity_drawer::READY_EVENTS` 第 1 个）。
-    ///
-    /// **任务 41**：循环的 id / 顺序 / `x,y,radius` 改由位置表给
-    /// （[`Self::rings_for_frame`]），`prep` 退化成"门 + 时钟"。
+    /// `0x4b2890` 取当前客户端的管理器，三段弧在前，本地非电脑士兵的箭头在后。
+    /// 无后端时保留 `prep` 供独立节点检查。
     fn draw(&mut self) {
         self.draw_calls += 1;
-
-        // ① 先把这一帧要发的图元**全部算成实参**：纯逻辑（`entity_primitives`）。
-        //    `self.base_mut()` 会独占借用 `&mut self`，那段里碰不到 `self.xxx`（`E0499`）。
-        //
-        // **2026-11-26 更正（本轮）**：实参一律保持**棋盘单位**，投影交给 `draw_set_transform`
-        // ——这就是原版的结构（见 [`ring_transform`] 的指令证据）。以前这里把每个实参逐条
-        // 预投影成画布像素（`ring_center_px` / `radius × k`），漏了两件**只有变换才能正确
-        // 表达**的事：① 线宽 `0.3` 是棋盘单位（要变成 `0.3 × k` 像素）；② y 轴在变换里被
-        // 取负（镜像/上下翻转），角度也跟着翻 —— 预投影时角度原样送进去 ⇒ 三段弧的**方位
-        // 是上下镜像的**。两条都在同一处坏，而当时环是"看不见"的（线宽 0.3 px），所以没暴露。
         let size = self.base().get_size();
-        let packed = self.team_overview as u32;
-        let fallback_color = entity_drawer::Color::from_packed_rgb(self.team_color as u32);
-        let arrows_on = self.show_ring_arrows;
-
-        // **位置表就接在这里**：原版 `draw` 的循环头（`0x4b3130`）就是从
-        // `get_all_positions` 的 `Vec<u32>` 里取 id（见 `rings_for_frame` 的文档）。
-        let rings = self.rings_for_frame();
-
-        let mut arcs: Vec<ArcRecord> = Vec::new();
-        let mut polys: Vec<(Vec<Vector2>, Color)> = Vec::new();
-
-        for (id, prep) in &rings {
-            let ring_color = self.entities.get(id)
-                .and_then(|entity| entity.ring_color)
-                .unwrap_or(fallback_color);
-            let input = entity_drawer::EntityRingInput {
-                center: prep.board,
-                pos_radius: prep.pos_radius,
-                v: prep.v,
-                base: prep.base,
-                color: ring_color,
+        let mut packed = self.team_overview as u32;
+        let rings = if let Some(backend) = self.backend.as_ref() {
+            let Some(backend) = backend.upgrade() else {
+                return;
             };
+            let backend = backend.borrow();
+            let Some(client) = backend.client.as_ref() else {
+                self.last_drawn_ids.clear();
+                self.last_arcs.clear();
+                self.last_polys.clear();
+                return;
+            };
+            packed =
+                crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(client)).packed();
+            self.live_rings(client, size, packed)
+        } else {
+            // 独立控件预览与探针保留显式输入。
+            let fallback = entity_drawer::Color::from_packed_rgb(self.team_color as u32);
+            self.rings_for_frame()
+                .into_iter()
+                .map(|(id, prep)| {
+                    let color = self
+                        .entities
+                        .get(&id)
+                        .and_then(|e| e.ring_color)
+                        .unwrap_or(fallback);
+                    let input = entity_drawer::EntityRingInput {
+                        center: prep.board,
+                        pos_radius: prep.pos_radius,
+                        v: prep.v,
+                        base: prep.base,
+                        color,
+                    };
+                    (id, input, self.show_ring_arrows)
+                })
+                .collect()
+        };
 
-            // 箭头侧 = 原版 `draw` 里**三次** `call 0x4b9a70`（`0x4b30b7` / `0x4b30e8` / `0x4b3119`，
-            // `addr_probe callers 0x4b9a70` 实测 3 个调用点全在 `draw` 体内）⇒ 这里也逐次调
-            // 真名方法 [`Self::draw_offset_triangle`]，每次产出一条 `draw_polygon`。
-            if arrows_on {
-                let r = entity_drawer::drawn_radius(input.pos_radius);
-                for &a in entity_drawer::segment_angles(input.v).iter() {
-                    if let entity_drawer::Primitive::Polygon { points, colors } =
-                        self.draw_offset_triangle(input.center, r, a, ring_color)
-                    {
-                        let pts: Vec<Vector2> = points
-                            .iter()
-                            .map(|p| Vector2::new(p.x as f32, p.y as f32))
-                            .collect();
-                        let c = colors.first().copied().unwrap_or(ring_color);
-                        polys.push((pts, color_of(c)));
-                    }
-                }
-            }
-            // 弧侧 = 原版三次 `draw_arc`（经 GOT 槽 `0x9bc020`：`0x4b366c` / `0x4b36fd` / `0x4b378a`）
-            for prim in entity_drawer::ring_primitives(input) {
-                match prim {
-                    entity_drawer::Primitive::Arc {
-                        radius,
-                        start_angle,
-                        end_angle,
-                        point_count,
-                        color: arc_color,
-                        width,
-                        antialiased,
-                        ..
-                    } => {
-                        arcs.push(ArcRecord {
-                            // 环心 = `PosInfo` 的 x/y（棋盘单位，`[rsp+0xb0]/[rsp+0xa8]`）。
-                            center: (prep.board.x as f32, prep.board.y as f32),
-                            // `radius` 已经是 `f32(pos_radius) × 1.5f32`（棋盘单位）。
-                            radius: radius as f32,
-                            // 角度**不改**：原版直接送 `A_i ∓ H`（`subsd`/`addsd` 之后 cvtsd2ss），
-                            // y 翻转由 `draw_set_transform` 的 `-k` 完成。
-                            start_angle: start_angle as f32,
-                            end_angle: end_angle as f32,
-                            point_count: point_count as i32,
-                            // 线宽 `0.3` 是**棋盘单位**（槽 `0x1bb2b4`），变换会乘成 `0.3×k` 像素。
-                            width: width as f32,
-                            antialiased,
-                            color: (arc_color.r, arc_color.g, arc_color.b, arc_color.a),
-                        });
-                    }
-                    // `ring_primitives` 只产 `Arc`；箭头（`Polygon`）已在上面走
-                    // `Self::draw_offset_triangle`（原版那三次 `call 0x4b9a70`）。
-                    entity_drawer::Primitive::Polygon { .. } => {}
-                }
-            }
-        }
-
-        // ② 逐条发出去。计数在局部变量里累计，`base` 的作用域结束后再写回字段。
-        let mut arc_n = 0i64;
-        let mut poly_n = 0i64;
-        {
-            let (tx, ty, sx, sy) = ring_transform(size, packed);
-            self.last_transform = [tx as f64, ty as f64, sx as f64, sy as f64];
-            let mut base = self.base_mut();
-            // 原版 `0x4b2af8` 的 `draw_set_transform`（槽 `0x9bc018`）：
-            // `pos = size × 0.5`、`rotation = 0`、`scale = (mirror ? -k : k, -k)`、`k = size.x/50`。
-            base.draw_set_transform_ex(Vector2::new(tx, ty))
-                .rotation(0.0)
-                .scale(Vector2::new(sx, sy))
-                .done();
-            for a in &arcs {
-                // 后三个参数在 Godot 4 有默认值 ⇒ gdext 生成的是 `draw_arc_ex` builder。
-                // 这里三个都显式给：`width` 是 0.3、`antialiased` 是 false —— 都是立即数。
-                base.draw_arc_ex(
-                    Vector2::new(a.center.0, a.center.1),
-                    a.radius,
-                    a.start_angle,
-                    a.end_angle,
-                    a.point_count,
-                    Color::from_rgba(a.color.0, a.color.1, a.color.2, a.color.3),
-                )
-                .width(a.width)
-                .antialiased(a.antialiased)
-                .done();
-                arc_n += 1;
-            }
-
-            for (pts, c) in &polys {
-                // `CanvasItem::draw_polygon` 少于 3 个顶点会打印引擎错误 ⇒ 顶点不足就不调
-                // （`arrow_head` 恒给 3 个，这条防御只在几何被改坏时才生效）。
-                if pts.len() < 3 {
+        let (tx, ty, sx, sy) = ring_transform(size, packed);
+        self.last_transform = [tx as f64, ty as f64, sx as f64, sy as f64];
+        self.base_mut()
+            .draw_set_transform_ex(Vector2::new(tx, ty))
+            .rotation(0.0)
+            .scale(Vector2::new(sx, sy))
+            .done();
+        self.last_arcs.clear();
+        self.last_polys.clear();
+        self.last_drawn_ids.clear();
+        for (id, input, arrows) in rings {
+            self.last_drawn_ids.push(id);
+            // 0x4b366c / 0x4b36fd / 0x4b378a，三个弧之后才查本地玩家与电脑玩家。
+            for primitive in entity_drawer::ring_primitives(input) {
+                let entity_drawer::Primitive::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                    point_count,
+                    color,
+                    width,
+                    antialiased,
+                } = primitive
+                else {
                     continue;
-                }
-                let mut pv = PackedVector2Array::new();
-                for p in pts {
-                    pv.push(*p);
-                }
-                // 原版每个箭头 push **同一个颜色 3 份**（`0x4b9c3c`/`0x4b4c5c`/`0x4b4c76`），
-                // 所以份数 = 顶点数（**观测**）。
-                let mut cv = PackedColorArray::new();
-                for _ in 0..pts.len() {
-                    cv.push(*c);
-                }
-                base.draw_polygon(&pv, &cv);
-                poly_n += 1;
+                };
+                let arc = ArcRecord {
+                    center: (center.x as f32, center.y as f32),
+                    radius: radius as f32,
+                    start_angle: start_angle as f32,
+                    end_angle: end_angle as f32,
+                    point_count: point_count as i32,
+                    width: width as f32,
+                    antialiased,
+                    color: (color.r, color.g, color.b, color.a),
+                };
+                self.base_mut()
+                    .draw_arc_ex(
+                        Vector2::new(arc.center.0, arc.center.1),
+                        arc.radius,
+                        arc.start_angle,
+                        arc.end_angle,
+                        arc.point_count,
+                        color_of(color),
+                    )
+                    .width(arc.width)
+                    .antialiased(arc.antialiased)
+                    .done();
+                self.last_arcs.push(arc);
             }
-            // 复位（**我方防御**）：原版 `_draw` 里只有这一个变换、发完就结束，没有复位那一句；
-            // 这里复位一句，免得本类将来在同一帧里加别的图元时被这条变换带歪。
-            base.draw_set_transform_ex(Vector2::new(0.0, 0.0))
-                .rotation(0.0)
-                .scale(Vector2::new(1.0, 1.0))
-                .done();
+            if arrows {
+                // 0x4b3083，箭头的半径乘法用 f64，弧的乘法用 f32。
+                let r = input.pos_radius * entity_drawer::RADIUS_SCALE;
+                for angle in entity_drawer::segment_angles(input.v) {
+                    self.draw_offset_triangle(input.center, r, angle, input.color);
+                }
+            }
         }
-
-        self.arc_total += arc_n;
-        self.polygon_total += poly_n;
-        self.last_arcs = arcs;
-        self.last_polys = polys.into_iter().map(|(p, _)| p).collect();
-        // 观测点：这一帧**实际画的 id 顺序**（验收脚本拿它断言"排序生效"）。
-        self.last_drawn_ids = rings.iter().map(|(id, _)| *id).collect();
+        self.arc_total += self.last_arcs.len() as i64;
+        self.polygon_total += self.last_polys.len() as i64;
     }
 }
 
-// ---------------------------------------------------------------------------
-// T108（docs/06-verification.md (6-156)）：两条**分母外**源码函数的真名边界
-// ---------------------------------------------------------------------------
-//
-// 归属/地址（预注册 fixtures/denom_drawers_math_plan.txt §1；台账
-// fixtures/denom_drawers_math_anchors.tsv）：
-//
-// | 原版函数 | Android 2.0.60 arm64 `.symtab` | Linux x86-64 `.eh_frame`（addr_probe fde 现取） |
-// |---|---|---|
-// | `EntityDrawer::update_name_label` | `0x4bf690`, 496 B | `0x4b9810`..`0x4b9a6f`（0x25f） |
-// | `EntityDrawer::draw_offset_triangle` | `0x4bf880`, 816 B | `0x4b9a70`..`0x4b9e63`（0x3f3） |
-//
-// 两条体内 `panic::Location` = 0（T105 观测）⇒ 结构上进不了 527 分母；它们在 527 之外**真缺**
-// 的是**函数边界**：语义（算术/几何）此前已按指令逐条复原，但挂在同名自由函数上
-// （`entity_drawer::name_label_layout` / `offset_triangle` + `arrow_head`），源码层没有这两个方法。
-//
-// 调用者（`tools/addr_probe.py callers`，**观测**）：
-//  * `update_name_label`：`0x4b4fdb` / `0x4b5373` 两点，**都在 `EntityDrawer::process`（`0x4b4b60`）体内**
-//    —— 与我们 `relayout()` 每帧摆一遍的调用序一致。
-//  * `draw_offset_triangle`：`0x4b30b7` / `0x4b30e8` / `0x4b3119` 三点，**都在 `EntityDrawer::draw`
-//    （`0x4b2890`）体内** —— 与我们 `draw()` 里"每具士兵 3 个箭头"一致。
-//
-// ABI（两条序言都读到**接收者**，所以写成 `&self` 方法而不是自由函数）：
-//  * `update_name_label`：rdi=self（`mov rsi,rdi` 后 `0x4b1800` 是 `Gd::upcast`，
-//    再对 upcast 后的 Control 调 `0x8925f0` = `Control::get_size`）；rsi=标签对象
-//    （`0x4b990a` 调 `0x891640` = `Control::get_minimum_size`）；rdx=打包色/标志
-//    （`0x4b988d call 0x4be6e0` 后按 `0x10000`/`0x1000000`/`0x101` 掩码判镜像）；
-//    xmm0=x, xmm1=y, xmm2=alpha（三个 f64）。
-//  * `draw_offset_triangle`：rdi=self（**末尾** `0x4b9c84 mov rsi,rbx` + `0x4b1800` 再 `upcast`
-//    成 `Object` 供 `Object::call("draw_polygon")`）；rsi=`&Color`（`0x4b9c19/0x4b9c3c/0x4b9c5c`
-//    三次 `movupd [r14]` = 同一个 16 B 颜色 push 三份）；xmm0/xmm1=环心 Vec2（16 B 打包），
-//    xmm2=半径，xmm3=角度（`0x4b9ab2 movaps xmm0,xmm3` 直接送 sincos）。
 impl EntityDrawer {
+    /// 原版通过根节点取当前客户端。只保存后端弱引用，换局后重新查询九个模块。
+    pub(crate) fn set_backend(
+        &mut self,
+        backend: &Rc<RefCell<crate::graphwar_backend::GraphwarBackend>>,
+    ) {
+        self.backend = Some(Rc::downgrade(backend));
+    }
+
+    /// 承接客户端位置、外观和生命快照。事件脏帧与快照变化均只触发一次整表布局。
+    /// 死亡的第 0 刻也必须进入隐藏分支。无死亡记录时跳过标签淡出。
+    pub(crate) fn sync_live_entities(
+        &mut self,
+        entities: &[crate::graphwar_game_client::live_runtime::LiveEntityRecord],
+        overview: u32,
+        show_names: bool,
+        tick: u32,
+    ) {
+        let mut dirty = self.kernel_dirty
+            || self.team_overview != i64::from(overview)
+            || self.show_names != show_names;
+        self.team_overview = i64::from(overview);
+        self.show_names = show_names;
+
+        let stale: Vec<_> = self
+            .entities
+            .keys()
+            .copied()
+            .filter(|&id| !entities.iter().any(|e| i64::from(e.entity_id) == id))
+            .collect();
+        for id in stale {
+            self.remove_entity(id);
+        }
+        for e in entities {
+            let id = i64::from(e.entity_id);
+            let board = BoardVec2::new(e.pos_x, e.pos_y);
+            let dead_ticks = (!e.alive).then(|| {
+                e.dead_since_tick
+                    .map(|t| tick.saturating_sub(t))
+                    .unwrap_or(entity_drawer::DEATH_FADE_TICKS)
+            });
+            let color = entity_drawer::Color::from_packed_rgb(e.color.to_u32());
+            let look = || EntityLook {
+                skin: e.skin.clone(),
+                face: e.face.clone(),
+                hat: e.hat.clone(),
+            };
+            let Some(entity) = self.entities.get_mut(&id) else {
+                self.entities.insert(
+                    id,
+                    EntityDisplay {
+                        ring_color: Some(color),
+                        look: look(),
+                        board,
+                        name: GString::from(e.name.as_str()),
+                        dead_ticks,
+                    },
+                );
+                dirty = true;
+                continue;
+            };
+            dirty |= entity.board != board || entity.dead_ticks.is_some() != dead_ticks.is_some();
+            entity.board = board;
+            entity.dead_ticks = dead_ticks;
+            let name = GString::from(e.name.as_str());
+            if entity.name != name || entity.ring_color != Some(color) {
+                entity.name = name;
+                entity.ring_color = Some(color);
+                dirty = true;
+            }
+            if entity.look.skin != e.skin || entity.look.face != e.face || entity.look.hat != e.hat {
+                entity.look = look();
+                self.refresh_textures(id);
+                dirty = true;
+            }
+        }
+        self.layout_entities(dirty);
+        self.kernel_dirty = false;
+    }
+
+    fn live_rings(
+        &mut self,
+        client: &crate::graphwar_game_client::GraphwarGameClient,
+        size: Vector2,
+        team_overview: u32,
+    ) -> Vec<(i64, entity_drawer::EntityRingInput, bool)> {
+        use crate::graphwar_color_manager::GraphwarColorManager;
+        use crate::graphwar_computer_player_manager::ComputerPlayers;
+        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
+        use crate::graphwar_soldier_manager::SoldierTable;
+        use crate::graphwar_tick_handler::GraphwarTickHandler;
+        use crate::graphwar_turn_manager::GraphwarTurnManager;
+
+        let modules = client.modules.borrow();
+        let pos = modules.get_module::<GraphwarPlanePosManager>().unwrap();
+        let life = modules.get_module::<LifeState>().unwrap();
+        let turns = modules.get_module::<GraphwarTurnManager>().unwrap();
+        let local = modules.get_module::<GraphwarLocalPlayerManager>().unwrap();
+        let bots = modules.get_module::<ComputerPlayers>().unwrap();
+        let soldiers = modules.get_module::<SoldierTable>().unwrap();
+        let gsm = modules.get_module::<GraphwarGameStateManager>().unwrap();
+        let colors = modules.get_module::<GraphwarColorManager>().unwrap();
+        let tick = modules.get_module::<GraphwarTickHandler>().unwrap();
+        drop(modules);
+        let local = local.borrow();
+        let bots = bots.borrow();
+        let ai: Vec<_> = local
+            .player_ids
+            .iter()
+            .copied()
+            .filter(|&id| bots.is_computer_player(id))
+            .collect();
+        let ctx = entity_drawer::EntityDrawContext {
+            size: BoardVec2::new(size.x as f64, size.y as f64),
+            team_overview,
+            pos_mgr: &pos.borrow(),
+            life: &life.borrow(),
+            turns: &turns.borrow(),
+            soldiers: &soldiers.borrow(),
+            colors: &colors.borrow(),
+            local_players: &local.player_ids,
+            ai_players: &ai,
+            pending_fire: &gsm.borrow().pending_fire,
+            tick_handler: &tick.borrow(),
+        };
+        ctx.rings(&mut self.closing_ticks)
+            .into_iter()
+            .map(|(id, ring, local)| (i64::from(id), ring, local))
+            .collect()
+    }
+
     /// `EntityDrawer::update_sprite`（x86 `0x4b9530` / arm64 `0x4bf418`，632 B）。
     ///
-    /// **观测**。复用 [`entity_drawer::sprite_transform`] 的算术片段。
-    /// `position`、`scale` 和 `flip_h` 仍由调用侧写回精灵。
-    pub fn update_sprite(
-        size: BoardVec2,
-        packed: u32,
-        tex_width: u32,
-        x: f64,
-        y: f64,
-    ) -> entity_drawer::SpriteTransform {
-        entity_drawer::sprite_transform(size, packed, tex_width, x, y)
+    /// 从绘制控件取尺寸，按原版顺序写回精灵。复活时必须显式恢复可见性。
+    fn update_sprite(&self, sprite: &mut Gd<Sprite2D>, board: BoardVec2) {
+        let size = self.base().get_size();
+        let tex_width = sprite
+            .get_texture()
+            .map(|t| t.get_width().max(1) as u32)
+            .unwrap_or(1);
+        let transform = entity_drawer::sprite_transform(
+            BoardVec2::new(size.x as f64, size.y as f64),
+            self.team_overview as u32,
+            tex_width,
+            board.x,
+            board.y,
+        );
+        sprite.set_scale(Vector2::new(
+            transform.scale.x as f32,
+            transform.scale.y as f32,
+        ));
+        sprite.set_position(Vector2::new(
+            transform.position.x as f32,
+            transform.position.y as f32,
+        ));
+        sprite.set_visible(true);
+        sprite.set_flip_h(transform.flip_h);
     }
 
     /// `EntityDrawer::update_name_label`（Linux **`0x4b9810`** / arm64 `0x4bf690`，496 B）
@@ -2401,23 +2270,24 @@ impl EntityDrawer {
     ///    ⇒ 本地阵营和行动状态决定镜像（[`entity_drawer::team_mirror_sign`] 判据）
     ///  * `0x4b990a call *[0x9bc080] -> 0x891640` ⇒ 标签的 `Control::get_minimum_size`
     ///  * `0x4b98b0 xorps xmm0,[0x19e880]`（符号位掩膜）⇒ 镜像时 x 取反
-    ///  * 末尾 `0x4b… mov w1,#0x1` = `CanvasItem::set_visible(true)`
-    ///
-    /// ⚠️ 本方差的**边界**：原版这一个函数同时干"算位置 + 写 `position`/`modulate`/`visible`"。
-    /// 我方把"写属性"留在 [`Self::relayout`]（那里还要处理"死亡淡出后藏起来"的分支，
-    /// 见 [`entity_drawer::death_alpha`]），这里只产**纯布局结果**。语义等价、边界不同（登记遗留）。
-    fn update_name_label(
-        &self,
-        label_size: BoardVec2,
-        min_size: BoardVec2,
-        packed: u32,
-        x: f64,
-        y: f64,
-        alpha: f64,
-    ) -> entity_drawer::NameLabelLayout {
-        // `self` 在原版里只用来取本控件的 `size`（已由调用方 `relayout` 传成 `label_size`）。
-        let _ = self;
-        entity_drawer::name_label_layout(label_size, min_size, packed, x, y, alpha)
+    ///  * 0x4b99fe / 0x4b9a23 / 0x4b9a41 依次写 modulate、position、visible。
+    fn update_name_label(&self, label: &mut Gd<RichTextLabel>, board: BoardVec2, alpha: f64) {
+        let size = self.base().get_size();
+        let min_size = label.get_minimum_size();
+        let layout = entity_drawer::name_label_layout(
+            BoardVec2::new(size.x as f64, size.y as f64),
+            BoardVec2::new(min_size.x as f64, min_size.y as f64),
+            self.team_overview as u32,
+            board.x,
+            board.y,
+            alpha,
+        );
+        label.set_modulate(color_of(layout.modulate));
+        label.set_position(Vector2::new(
+            layout.position.x as f32,
+            layout.position.y as f32,
+        ));
+        label.set_visible(true);
     }
 
     /// `EntityDrawer::draw_offset_triangle`（Linux **`0x4b9a70`** / arm64 `0x4bf880`，816 B）
@@ -2427,23 +2297,24 @@ impl EntityDrawer {
     /// 指令锚（x86-64 Linux，几何见 [`entity_drawer::offset_triangle`] 的注释）：
     ///  * `0x4b9a7d mov r14,rsi` ⇒ 第 2 个整数参 = `&Color`（16 B）
     ///  * `0x4b9ab2 movaps xmm0,xmm3` + `0x4b9ab5 call *[0x9bbed0]` ⇒ 对**角度**调 sincos
-    ///  * `0x4b9ab8 movsd xmm0,[0x19fb68]` + `0x4b9ac0 addsd xmm0,[rsp+0x68]` ⇒ `θ + 0.20943951023931953`（+12°/2）
+    ///  * `0x4b9ab8 movsd xmm0,[0x19fb68]` + `0x4b9ac0 addsd xmm0,[rsp+0x68]` ⇒ `θ + 0.20943951023931953`（+12°）
     ///  * `0x4b9b5c addsd`（槽 `0x19f6d0` = `0.5`）⇒ 外沿 `r + 0.5`
     ///  * `0x4b9c19/0x4b9c3c/0x4b9c5c movupd xmm0,[r14]` ⇒ 三次 push 同一个颜色
     ///  * `0x4b9d2f lea rdx,[0x1c2bad]`（'draw_polygon'）+ `0x4b9d41 mov ecx,0xc` ⇒ `Object::call("draw_polygon", …)`
     ///
-    /// ⚠️ 边界：原版在这个函数里**同时**建 `PackedVector2Array` / `PackedColorArray` 并调
-    /// `Object::call`。我方这里只产**图元描述**（[`entity_drawer::Primitive::Polygon`]），
-    /// 真正的 `draw_polygon` 发在 [`Self::draw`] 里（统一发图元的那一段）。语义等价、边界不同。
     fn draw_offset_triangle(
-        &self,
+        &mut self,
         center: BoardVec2,
         r: f64,
         theta: f64,
         color: entity_drawer::Color,
-    ) -> entity_drawer::Primitive {
-        let _ = self;
-        entity_drawer::offset_triangle(center, r, theta, color)
+    ) {
+        let points =
+            entity_drawer::arrow_head(center, r, theta).map(|p| Vector2::new(p.x as f32, p.y as f32));
+        let vertices = PackedVector2Array::from(&points[..]);
+        let colors = PackedColorArray::from(&[color_of(color); 3][..]);
+        self.base_mut().draw_polygon(&vertices, &colors);
+        self.last_polys.push(points.to_vec());
     }
 }
 
@@ -2457,96 +2328,42 @@ impl EntityDrawer {
     /// 返回：这个实体现在有**几个子节点**（恒 `4`，即 `ENTITY_CHILD_NODES.len()`）。
     #[func]
     fn spawn_entity(&mut self, id: i64, x: f64, y: f64) -> i64 {
-        let board = BoardVec2::new(x, y);
-        if let Some(existing) = self.entities.get_mut(&id) {
-            existing.board = board;
-            self.relayout();
-            return 4;
-        }
-
-        let mut sprites: Vec<Gd<Sprite2D>> = Vec::new();
-        let mut name_label: Option<Gd<RichTextLabel>> = None;
-        // 新实体先按**默认外观**建（`GraphwarPlayerConfig` 的三条默认字面量）；
-        // 想换成 bot / 靶子的外观就接着调 [`Self::set_entity_look`]（原版是 graphics 事件写进来的）。
-        let look = EntityLook::default_look();
-
-        // 顺序**直接取**原版常量：皮肤 → 脸 → 帽子 → 名字（叠放顺序就是 `add_child` 的先后）。
-        for kind in entity_drawer::ENTITY_CHILD_NODES {
-            if kind.is_sprite() {
-                // **不显式命名**：`docs/16` §2.1.10 的节点树 dump 里这三个 sprite 就叫
-                // `@Sprite2D@N`（Godot 的自动名）⇒ 原版也没给它们起名字。**观测**
-                let mut sprite = Sprite2D::new_alloc();
-
-                // 贴图：名字 → `GraphwarTextureLoader` 的表 → `res://…svg` → `client/assets/*.ctex`。
-                // 取不到就给纯色兜底（"没有 assets 的机器"这条路也要能跑）。
-                if let Some(name) = look.name_for(kind) {
-                    if let Some(texture) = self.texture_for(kind, name) {
-                        sprite.set_texture(&texture);
-                    }
-                }
-                // 两个**原版常量**（`entity_drawer::SPRITE_TEXTURE_FILTER` / `SPRITE_FLIP_V`）：
-                // 三个 sprite 建好后统一 `texture_filter = 4`、`flip_v = true`。
-                sprite.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS);
-                sprite.set_flip_v(entity_drawer::SPRITE_FLIP_V);
-
-                // `add_child` 必须在**持有 `&mut self` 的时候**做：节点树是引擎状态，
-                // 而 `self.base_mut()` 只是把 `Base` 借出去，不会重入我们自己的方法。
-                let node = sprite.clone().upcast::<Node>();
-                self.base_mut().add_child(&node);
-                sprites.push(sprite);
-            } else {
-                // 原版是 `load("res://name_label.tscn").instantiate_as::<RichTextLabel>()`；
-                // 那个场景不在 `client/` 里，所以按它回收出来的属性**直接造一个**
-                // （逐项对应见 [`new_name_label`] 的表格）。
-                let mut label = new_name_label();
-                label.set_text(&GString::from(""));
-                let node = label.clone().upcast::<Node>();
-                self.base_mut().add_child(&node);
-                name_label = Some(label);
-            }
-        }
-
-        // `name_label` 一定是 `Some`：`ENTITY_CHILD_NODES` 里有且只有一个非 sprite。
-        let Some(name_label) = name_label else {
-            godot_error!("EntityDrawer::spawn_entity 没建出名字标签（ENTITY_CHILD_NODES 被改了？）");
+        if u32::try_from(id).is_err() {
             return 0;
-        };
-
-        self.entities.insert(
-            id,
-            EntityNodes {
-                ring_color: None,
-                sprites,
-                name_label,
-                look,
-                board,
-                name: GString::from(""),
-                dead_ticks: None,
-            },
-        );
-        self.relayout();
+        }
+        let board = BoardVec2::new(x, y);
         self.entities
-            .get(&id)
-            .map(|e| (e.sprites.len() + 1) as i64)
-            .unwrap_or(0)
+            .entry(id)
+            .and_modify(|existing| existing.board = board)
+            .or_insert_with(|| EntityDisplay {
+                ring_color: None,
+                look: EntityLook::default_look(),
+                board,
+                name: GString::new(),
+                dead_ticks: None,
+            });
+        self.relayout();
+        4
     }
 
-    /// 移除一个实体：4 个子节点 `queue_free`，并把缓存句柄丢掉。
-    ///
-    /// 用 `queue_free`（延迟到本帧末）而不是 `free`：`free` 在信号/物理回调里是危险的，
-    /// 而 `remove_entity` 完全可能被这类回调调到。⇒ 调用方**要等一帧**才看得到子节点消失。
-    ///
-    /// 顺手把它的准备态也删掉：实体没了还在画环没有意义（原版 `entity_removed_event`
-    /// 那条路径也会把哈希表里那一项去掉；**具体时机未知**，这里取"同一刻"）。
+    /// 移除三张精灵表和标签表中存在的句柄。原版 retain 逐 id 查询位置
+    /// （0x444468、0x444658 → 0x3c62b0），queue_free 在帧末释放节点。
     #[func]
     fn remove_entity(&mut self, id: i64) -> bool {
-        let Some(entity) = self.entities.remove(&id) else {
+        let Ok(key) = u32::try_from(id) else {
             return false;
         };
-        for sprite in &entity.sprites {
-            sprite.clone().upcast::<Node>().queue_free();
+        if self.entities.remove(&id).is_none() {
+            return false;
         }
-        entity.name_label.clone().upcast::<Node>().queue_free();
+        for table in &mut self.sprites {
+            if let Some(mut sprite) = table.remove(&key) {
+                sprite.queue_free();
+            }
+        }
+        if let Some(mut label) = self.name_labels.remove(&key) {
+            label.queue_free();
+        }
         if self.prep.remove(&id).is_some() {
             self.base_mut().queue_redraw();
         }
@@ -2565,147 +2382,83 @@ impl EntityDrawer {
     /// 节点还没进树（`process` 不会来）、以及验收脚本要在"刚 spawn 完"的同一帧里断言。
     #[func]
     fn relayout(&mut self) {
-        // 先读尺寸再用：`self.base()` 与 `self.entities` 是**不同字段**，可以同时借。
-        let size = self.base().get_size();
-        let packed = self.team_overview as u32;
-        let control_size = BoardVec2::new(size.x as f64, size.y as f64);
+        self.layout_entities(true);
+    }
 
-        // **同一条位置表的第二个消费方**（任务 41）：原版 `EntityDrawer::process`
-        // （x86 `0x4b4b60`）在 `0x4b4f24` 调 `get_all_positions`、`0x4b5004` 调
-        // `get_position`，拿到的 x/y 就是 `update_sprite` 用的那两个值（sprite 与名字标签
-        // 都按它摆）。⇒ 表里有这个 id 就以表为准；表空/开关关掉 ⇒ 用实体自己的坐标。
-        let table = if self.pos_table_enabled {
+    fn layout_entities(&mut self, dirty: bool) {
+        if self.backend.is_some() {
+            self.kernel_dirty = dirty;
+        }
+        // 独立检查可经 pos_info 注入位置。实机直接采用同一帧的客户端快照。
+        let table = if self.backend.is_none() && self.pos_table_enabled {
             self.pos_manager.borrow().positions_sorted()
         } else {
             Vec::new()
         };
-
-        // **子节点只从原版那 4 个函数取**（T102）：`get_entity_{skin,face,hat}_sprite` +
-        // `get_entity_name_label`。原版 `process` 也是这么拿的（`docs/16` §21.5 的调用序）。
-        // 先收 id 列表再做：那 4 个 getter 要 `&mut self`，而下面还要 `&self.entities` 取
-        // `board` / `dead_ticks` —— 顺序固定成「取句柄 → 再读状态」，就没有两份可变借用。
-        let ids: Vec<i64> = self.entities.keys().copied().collect();
+        let ids: Vec<_> = self.entities.keys().copied().collect();
         for id in ids {
-            let mut sprites = [
-                self.get_entity_skin_sprite(id),
-                self.get_entity_face_sprite(id),
-                self.get_entity_hat_sprite(id),
-            ];
-            let Some(mut name_label) = self.get_entity_name_label(id) else {
-                continue;
-            };
-            let Some(entity) = self.entities.get(&id) else {
-                continue;
-            };
-            // 表命中 ⇒ 棋盘坐标换成表里的 x/y（`[*]` 是 `PlanePos = [f64;3]`）；
-            // 不命中 ⇒ 仍用 `spawn_entity` / `set_ring` 给的那一份（代偿路径）。
-            // 只影响本帧的摆位，**不写回** `entity.board`（表清空后不会留残值）。
-            let board = match table.iter().find(|(table_id, _)| *table_id as i64 == id) {
-                Some((_, pos)) => BoardVec2::new(pos[0], pos[1]),
-                None => entity.board,
-            };
+            let entity = &self.entities[&id];
+            let board = table
+                .iter()
+                .find(|(key, _)| i64::from(*key) == id)
+                .map(|(_, pos)| BoardVec2::new(pos[0], pos[1]))
+                .unwrap_or(entity.board);
             let dead_ticks = entity.dead_ticks;
-            // 三个贴图层：用 update_sprite 计算位置、缩放和水平翻面。
-            for sprite in sprites.iter_mut().flatten() {
-                // 原版每一层都读自己贴图的宽度（`Texture2D::get_width`）。
-                let tex_width = sprite
-                    .get_texture()
-                    .map(|t| t.get_width().max(1) as u32)
-                    .unwrap_or(1);
-                let transform = Self::update_sprite(
-                    control_size,
-                    packed,
-                    tex_width,
-                    board.x,
-                    board.y,
-                );
-                sprite.set_position(Vector2::new(
-                    transform.position.x as f32,
-                    transform.position.y as f32,
-                ));
-                sprite.set_scale(Vector2::new(transform.scale.x as f32, transform.scale.y as f32));
-                sprite.set_flip_h(transform.flip_h);
+            if dirty {
+                // 0x4b503b..0x4b52c3。死亡只隐藏三层，缓存到实体离开位置表才释放。
+                let sprites = [
+                    self.get_entity_skin_sprite(id),
+                    self.get_entity_face_sprite(id),
+                    self.get_entity_hat_sprite(id),
+                ];
+                for mut sprite in sprites.into_iter().flatten() {
+                    if dead_ticks.is_some() {
+                        sprite.set_visible(false);
+                    } else {
+                        self.update_sprite(&mut sprite, board);
+                    }
+                }
             }
-
-            // 名字标签：位置 / 不透明度来自 `entity_drawer::name_label_layout`，
-            // 死亡淡出的 alpha 来自 `entity_drawer::death_alpha`。
-            let alpha = match dead_ticks {
-                None => 1.0,
-                Some(ticks) => entity_drawer::death_alpha(ticks),
+            if !dirty && dead_ticks.is_none() {
+                continue;
+            }
+            let Some(mut label) = self.get_entity_name_label(id) else {
+                continue;
             };
-            //
-            // ⚠️ **第 1 个实参是"控件尺寸"，不是标签自己的尺寸**（2026-11-26 更正）：原版
-            // `update_name_label` 的 `k = label_size.x / 50` 是**棋盘单位 → 像素**的比例，
-            // 只能来自 `EntityDrawer` 自己的 `get_size()`（1000×600 ⇒ k = 20）；公式后两行
-            // 把结果夹进 `[0, w − mw]` 也只有在 `w` = 控件宽时才有意义（`tests/entity_drawer.rs`
-            // 那条 `name_label_layout_matches_update_name_label_arithmetic` 传的就是控件尺寸
-            // 500×300）。以前这里把 `name_label.get_size()`（58×40）当第一个实参 ⇒ k = 1.16、
-            // `cx` 被夹到 0 ⇒ 名字标签被摆到控件**左上角**（实测 `pos=(0, 14.7)`），
-            // 于是士兵头上没有 `cmdgz`（真帧：标签在 (772,783)–(842,854)）。
-            let min_size = name_label.clone().get_minimum_size();
-            // 真名边界：`EntityDrawer::update_name_label`（原版 x86 `0x4b9810`）——
-            // 算术仍是 `entity_drawer::name_label_layout`（那边有逐条指令证据）。
-            let layout = self.update_name_label(
-                BoardVec2::new(size.x as f64, size.y as f64),
-                BoardVec2::new(min_size.x as f64, min_size.y as f64),
-                packed,
-                board.x,
-                board.y,
-                alpha,
-            );
-            name_label.set_position(Vector2::new(
-                layout.position.x as f32,
-                layout.position.y as f32,
-            ));
-            name_label.set_modulate(Color::from_rgba(
-                layout.modulate.r,
-                layout.modulate.g,
-                layout.modulate.b,
-                layout.modulate.a,
-            ));
-            // 原版：`t >= 60` 走"藏起来"那条分支（见 `entity_drawer::death_alpha` 的文档）。
-            name_label.set_visible(layout.modulate.a > 0.0);
+            match dead_ticks {
+                Some(t) if t < entity_drawer::DEATH_FADE_TICKS => {
+                    self.update_name_label(&mut label, board, entity_drawer::death_alpha(t));
+                }
+                None if self.show_names => self.update_name_label(&mut label, board, 1.0),
+                _ if label.is_visible() => label.set_visible(false),
+                _ => {}
+            }
         }
     }
 
-    /// 设置某个实体的名字文本（`RichTextLabel::text`）。
-    ///
-    /// 名字**从哪来**不归本模块（原版走名字管理器 / backtracer，`entity_drawer::UNKNOWNS` 之外的事），
-    /// 所以这里由调用方给。设完立刻重摆一次：文本变了 ⇒ 最小尺寸变了 ⇒ 布局跟着变。
+    /// 独立检查显式给名字，文本变化后立即重排。
     #[func]
     fn set_entity_name(&mut self, id: i64, name: GString) {
-        // 先把「改文本」做完再 `relayout()`：`relayout` 借 `*self`，
-        // 而 `entities.get_mut()` 的借用必须在那之前结束（否则 E0499）。
-        {
-            let Some(entity) = self.entities.get_mut(&id) else {
-                return;
-            };
-            entity.name = name.clone();
-            entity.name_label.clone().set_text(&name);
+        let Some(entity) = self.entities.get_mut(&id) else {
+            return;
+        };
+        entity.name = name.clone();
+        if let Some(mut label) = self.get_entity_name_label(id) {
+            label.set_text(&name);
         }
         self.relayout();
     }
 
-    /// 给某个实体的名字标签**上色**（队色）。
-    ///
-    /// 真帧观测：士兵名 `cmdgz` 的笔画色 = **(125,104,0)**，与这名士兵 `ColorInfo` 的
-    /// 颜色逐值相同（`_soldiers[i]["color"]`）⇒ 名字用的是**这个玩家自己的队色**，不是
-    /// `EntityDrawer` 那个全局 `team_color`。
-    ///
-    /// ⚠️ **我方接线**（推断）：原版这条颜色从哪来没解出来（`update_name_label` 的算术只
-    /// 产出 modulate 的 alpha，RGB 恒 1；颜色更可能是建 label 时按实体设的 theme override，
-    /// 或者由 graphics/color 事件链写进标签）。缺的证据：`get_entity_name_label`
-    /// （x86 `0x4bb…`）里对 `RichTextLabel` 的颜色/描边 theme 项的写入指令。
+    /// 独立检查的队色设置。实机由 0x4baa8c 对应的 push_color 传入。
     #[func]
     fn set_entity_name_color(&mut self, id: i64, color: Color) {
         let Some(entity) = self.entities.get_mut(&id) else {
             return;
         };
         entity.ring_color = Some(entity_drawer::Color::new(color.r, color.g, color.b, 1.0));
-        entity.name_label.clone().add_theme_color_override(
-            &StringName::from("default_color"),
-            color,
-        );
+        if let Some(mut label) = self.get_entity_name_label(id) {
+            label.add_theme_color_override(&StringName::from("default_color"), color);
+        }
     }
 
     /// 设置"死了多少刻"（`None` 等价 = 还活着），返回这一帧的名字标签不透明度。
@@ -2734,40 +2487,8 @@ impl EntityDrawer {
         self.ready_calls
     }
 
-    /// 这一帧要画哪些实体、按什么顺序（**位置表接线**，任务 41）。
-    ///
-    /// 原版 `EntityDrawer::draw` 的循环头（x86 `0x4b3130`）就是从
-    /// `PlanePosManager::get_all_positions`（`0x4b2e32`）返回的 `Vec<u32>` 里逐个取 id：
-    ///
-    /// ```text
-    /// 0x4b3135  mov  r15d, [rcx]      ; id = *it（**原序**，那一段没有排序调用）
-    /// 0x4b314b  call get_position     ; None ⇒ 跳过（0x4b3155 jne 0x4b37f0）
-    /// 0x4b315b…0x4b317f               ; x/y/radius ← 三份 f64（[rsp+0xb0]/[rsp+0xa8]/[rsp+0x60]）
-    /// 0x4b3199 call get_alive         ; 门 1（GraphwarLifeManager，0x454950）
-    /// 0x4b31ac call is_on_turn        ; 门 2（GraphwarTurnManager，0x462b50）
-    /// ```
-    ///
-    /// 本函数的规则（每一条都写清出处）：
-    ///
-    /// 1. **表非空 ⇒ 表驱动**：id 与顺序来自
-    ///    [`GraphwarPlanePosManager::positions_sorted`]（= `get_all_positions` 后按 id 升序）。
-    ///    排序是**我方差异**：原版直接用散列序（顺序 `未知`），见 `docs/16` §46 与本文件头。
-    /// 2. **门**（任务 46）：**attach 到两份真 manager 且开关打开**时用真查询 —
-    ///    `get_alive(id) != 0` ∧ `is_on_turn(id)`（`0x4b3199` / `0x4b31ac` 两个调用，
-    ///    判据在 `0x4b32e2` / `0x4b34c3`）。**拿不到 manager / 开关关掉**时回落 `prep`
-    ///    成员近似（上一轮的行为，逐字保留：第九轮 41 号的教训，见 `docs/16` §48）。
-    /// 3. **`V`**：真查询那一支用 `GraphwarTickHandler::get_fractional_tick`
-    ///    （原版 `0x4b2e10`，本层经 KernelBus 取，`kernel_set_clock` 可摆）；`prep` 那一支
-    ///    仍用 `prep` 里的 `v`。`base`（`map[i]`）两支撑都来自 `prep`（来源仍 `未知`）。
-    ///    ⇒ 表里有、`prep` 里没有的实体：**真查询那一支照画**（`V` 从 tick handler 取，
-    ///    `base = None`），`prep` 那一支仍**不画**（它的门就是 `prep` 成员）。
-    /// 4. **表空（或 [`Self::pos_table_enabled`] = `false`）⇒ 代偿路径**：用 `prep` 自己那套
-    ///    坐标（`set_ring` 填的，`play_screen.gd::_sync_entities` 走的就是它）—— 这条路径
-    ///    **保留可回退**，本轮没有删。
-    ///    **任务 124**：这条路径上**门 2 也生效**（attach + 开关打开 ⇒ 按 `is_on_turn` 过滤；
-    ///    否则 `gate_source = "prep"` 与改前逐字相同）。理由：原版的门只看实体 id，与坐标/V
-    ///    从哪张表来无关；而**客户端当前只能走这条路径**（`pos_manager` 表由 `pos_set_position`
-    ///    写，`client/src/**` 里没有调用点）⇒ 门接在这条上才有意义。
+    /// 独立检查入口。位置表有实体时按 id 顺序走表，未绑定时用 prep。
+    /// 实机通过 live_rings 读当前客户端的管理器并按位置表散列序迭代。
     fn rings_for_frame(&mut self) -> Vec<(i64, PrepRing)> {
         if self.pos_table_enabled {
             let table = self.pos_manager.borrow().positions_sorted();
@@ -2802,7 +2523,7 @@ impl EntityDrawer {
                             board: BoardVec2::new(pos[0], pos[1]),
                             pos_radius: pos[2],
                             v,
-                            // `map[i]` 仍只由 `prep` 给（来源 `未知`，见文档第 3 条）。
+                            // `map[i]` 仍只由 `prep` 给（独立节点输入）。
                             base: self.prep.get(&id).and_then(|p| p.base),
                         },
                     ));
@@ -3249,17 +2970,7 @@ impl EntityDrawer {
     // 准备圈（`_draw` 的输入与观测口）
     // -----------------------------------------------------------------------
 
-    /// 把一具士兵标成「准备态」，给出这一帧的 `PosInfo` + 时钟 `V`。
-    ///
-    /// 参数口径与原版 `draw` 读到的一致：
-    ///
-    /// * `x` / `y` —— **棋盘坐标**（与 [`Self::spawn_entity`] 同一个口径；`draw` 里那两个栈槽
-    ///   `[rsp+0xb0]` / `[rsp+0xa8]` 的单位**未知**，本类按棋盘坐标处理，见文件头对照表）；
-    /// * `pos_radius` —— `PosInfo` 的第 3 个 f64（**未标定**：乘 1.5 才是画出来的半径）；
-    /// * `v` —— 驱动张开/闭合的那个时间量（`0x4b2e10 call 0x519530` 的返回值，原版**不知道是什么时钟**）。
-    ///
-    /// 同一个 `id` 再调一次 = 更新 `x/y/radius/V`（`base` 保留，除非用
-    /// [`Self::clear_ring_base`] 清掉）——原版那两张哈希表也是"每帧覆盖"。
+    /// 独立检查显式指定棋盘坐标、半径和小数 tick，保留手动设置的闭合起点。
     #[func]
     fn set_ring(&mut self, id: i64, x: f64, y: f64, pos_radius: f64, v: f64) {
         // 更新时**保留**已有的 base：原版 `map[i]` 是"该士兵的起始量"，不随每帧调用而变。
@@ -3311,10 +3022,7 @@ impl EntityDrawer {
         ok
     }
 
-    /// 把这具士兵从准备态里删掉 ⇒ 它的环与箭头**一个图元都不再发**。
-    ///
-    /// 返回"之前是否在准备态"。这就是"关掉准备态就不画"的那个开关
-    /// （原版靠 `draw` 里 `test %r14b,%r14b` / `test %bl,%bl` 两处分支实现，语义**未知**）。
+    /// 删除独立节点的准备圈输入，返回删除前是否存在。
     #[func]
     fn clear_ring(&mut self, id: i64) -> bool {
         let removed = self.prep.remove(&id).is_some();
@@ -3327,6 +3035,19 @@ impl EntityDrawer {
     /// 现在有几具士兵处于准备态（`_draw` 只画这些）。
     #[func]
     fn ring_count(&self) -> i64 {
+        if let Some(backend) = &self.backend {
+            let Some(backend) = backend.upgrade() else { return 0 };
+            let backend = backend.borrow();
+            let Some(client) = &backend.client else { return 0 };
+            let modules = client.modules.borrow();
+            let pos = modules.get_module::<GraphwarPlanePosManager>().unwrap();
+            let turns = modules.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>().unwrap();
+            let life = modules.get_module::<LifeState>().unwrap();
+            let ids = pos.borrow().get_all_positions();
+            return ids.into_iter().filter(|&id| {
+                is_drawable_alive_byte(life.borrow().get_alive(id)) && turns.borrow().is_on_turn(id)
+            }).count() as i64;
+        }
         self.prep.len() as i64
     }
 
@@ -3442,7 +3163,10 @@ impl EntityDrawer {
     #[func]
     fn on_resized(&mut self) {
         self.resized_calls += 1;
-        self.relayout();
+        self.kernel_dirty = true;
+        if self.backend.is_none() {
+            self.relayout();
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -3477,28 +3201,11 @@ impl EntityDrawer {
     /// 原版 `get_entity_*_sprite` 那条路）**共用这一份**，所以两条路的贴图/缩放/relayout
     /// 一定一致。
     fn apply_look(&mut self, id: i64, look: EntityLook) -> bool {
-        if !self.entities.contains_key(&id) {
-            return false;
-        }
-
-        // 先把三张贴图取出来（`texture_for` 要 `&mut self`），再改实体——
-        // 否则 `self.entities.get_mut(id)` 与 `self.texture_for(…)` 会撞两次可变借用（E0499）。
-        let mut textures: Vec<(EntityChildNode, Option<Gd<Texture2D>>)> = Vec::new();
-        for kind in entity_drawer::ENTITY_CHILD_NODES.iter().filter(|k| k.is_sprite()) {
-            let name = look.name_for(*kind).unwrap_or("");
-            textures.push((*kind, self.texture_for(*kind, name)));
-        }
-
         let Some(entity) = self.entities.get_mut(&id) else {
             return false;
         };
         entity.look = look;
-        for (sprite, (_kind, texture)) in entity.sprites.iter_mut().zip(textures.iter()) {
-            if let Some(texture) = texture {
-                sprite.set_texture(texture);
-            }
-        }
-        // 换图之后 `tex_w` 可能变（512 / 128 两种），`scale` 里那个 `128/tex_w` 要重算。
+        self.refresh_textures(id);
         self.relayout();
         true
     }
@@ -3524,10 +3231,14 @@ impl EntityDrawer {
     #[func]
     fn sprite_texture_path(&self, id: i64, layer: i64) -> GString {
         let empty = GString::new();
-        let Some(entity) = self.entities.get(&id) else {
+        let Ok(key) = u32::try_from(id) else {
             return empty;
         };
-        let Some(sprite) = usize::try_from(layer).ok().and_then(|i| entity.sprites.get(i)) else {
+        let Some(sprite) = usize::try_from(layer)
+            .ok()
+            .and_then(|i| self.sprites.get(i))
+            .and_then(|table| table.get(&key))
+        else {
             return empty;
         };
         sprite
@@ -3577,12 +3288,7 @@ impl EntityDrawer {
     // skin → face → hat → label，三次 `?` 早退）。返回值 = 子节点句柄，
     // **取不到就不画**（原版是 `Option`，`?` 掉整具实体）。
     //
-    // **我方化简（明写）**：原版是 4 张独立 `HashMap<i32, Gd<…>>` + 4 个**各自重复**
-    // get-or-create 体的 1236/2832 B 函数；我方是 1 张 `BTreeMap<i64, EntityNodes>` 装 4 个句柄、
-    // 节点在 [`Self::spawn_entity`] 里**急建**。所以这里的 4 个函数是"取"而不是"懒建"，
-    // 而 `spawn_entity` 那一侧走的是同一套常量（[`SPRITE_TEXTURE_FILTER`] / [`SPRITE_FLIP_V`] /
-    // [`ENTITY_CHILD_NODES`]）⇒ 节点形状与原版一致，**差异只在时机**（急建 vs 首次取用时建）。
-    // 这条差异登记在 `docs/06-verification.md` (6-148.6)。
+    // 三张精灵表各自按实体 id 懒建。共用取贴图和创建 Sprite2D 的代码。
 
     /// 原版 `EntityDrawer::get_entity_skin_sprite` —— **x86 `0x4bb6b0` / arm64 `0x4c1068`**（1236 B）。
     ///
@@ -3626,36 +3332,92 @@ impl EntityDrawer {
 
     /// 原版 `EntityDrawer::get_entity_name_label` —— **x86 `0x4ba4a0` / arm64 `0x4c0084`**（2832 B）。
     ///
-    /// 这是 4 个里唯一"建节点"路径有明确物证的（**观测**）：
-    ///
-    /// ```text
-    /// [rsi+0xd8] / [rsi+0xf0]                       ; 第 4 张表（label 缓存，再 +0x30）
-    /// lea …  'res://name_label.tscn'                ; 见 NAME_LABEL_SCENE（0x1c2b1d）
-    /// PackedScene::instantiate_as::<RichTextLabel>() ; 节点类型由那次 cast 定死
-    /// Node::add_child
-    /// ```
-    ///
-    /// 我方对应：节点由 [`new_name_label`] 造（逐项照抄 `name_label.tscn` 的 Theme/StyleBox），
-    /// 这里只取。**边界**：原版一次调用里既查名字表又建节点，我方查+建分在
-    /// `spawn_entity` 与这里两处（登记 §148.6）。
-    ///
-    /// 体 > `VOL_CAP = 0x800`（0xbf9）⇒ 按预注册 §7 L4 **整函数读过**才下的这条结论：
-    /// 逐指令读下来剩下的部分全是 hashbrown 的表操作与 `RichTextLabel` 的 8 个属性写入，
-    /// **没有第三张表、没有第二条创建路径**。
+    /// 0x4ba581 检查脏标志。只有标签在脏帧要释放旧节点后重建。
+    /// 0x4baa29 的场景路径为 res://name_label.tscn，文本由原版 append_text 写入。
     fn get_entity_name_label(&mut self, id: i64) -> Option<Gd<RichTextLabel>> {
-        let entity = self.entities.get(&id)?;
-        Some(entity.name_label.clone())
+        let key = u32::try_from(id).ok()?;
+        if let Some(label) = self.name_labels.get(&key) {
+            if self.backend.is_none() || !self.kernel_dirty {
+                return Some(label.clone());
+            }
+            self.name_labels.remove(&key)?.queue_free();
+        }
+
+        let content = if let Some(backend) = &self.backend {
+            use crate::graphwar_color_manager::GraphwarColorManager;
+            use crate::graphwar_name_manager::GraphwarNameManager;
+            let backend = backend.upgrade()?;
+            let backend = backend.borrow();
+            let modules = backend.client.as_ref()?.modules.borrow();
+            let soldiers = modules.get_module::<crate::graphwar_soldier_manager::SoldierTable>()?;
+            let names = modules.get_module::<GraphwarNameManager>()?;
+            let colors = modules.get_module::<GraphwarColorManager>()?;
+            let data = entity_drawer::NameLabelContent::for_soldier(
+                key,
+                self.base().get_size().x,
+                &soldiers.borrow(),
+                &names.borrow(),
+                &colors.borrow(),
+            )?;
+            Some(data)
+        } else {
+            None
+        };
+        let mut label =
+            load::<PackedScene>(entity_drawer::NAME_LABEL_SCENE).instantiate_as::<RichTextLabel>();
+        if let Some(content) = content {
+            label.push_color(color_of(content.color));
+            label.push_font_size(content.font_size);
+            label.push_outline_size(content.outline_size);
+            label.push_outline_color(color_of(content.outline_color));
+            label.append_text(&GString::from(content.text.as_str()));
+            // 0x4bac57、0x4bac74、0x4bac91。实测恰好三个 pop。
+            label.pop();
+            label.pop();
+            label.pop();
+        } else {
+            // 独立节点接口的脚本可以在没有客户端模块时显式指定名字。
+            label.set_text(&self.entities.get(&id)?.name);
+        }
+        self.base_mut().add_child(&label);
+        self.name_labels.insert(key, label.clone());
+        Some(label)
     }
 
-    /// 三个 sprite getter 的共同形状（**我方化简的公共体**，见本节开头的说明）。
-    ///
-    /// 判据与 [`Self::get_entity_skin_sprite`] 里那张调用序表一致：
-    /// 表未命中（这里 = 没有这个实体）⇒ `None`；命中 ⇒ 克隆句柄（原版 `Gd` 是引用计数智能指针，
-    /// 克隆只加引用、不复制节点）。
     fn entity_sprite(&mut self, id: i64, kind: EntityChildNode) -> Option<Gd<Sprite2D>> {
+        let key = u32::try_from(id).ok()?;
         let index = kind.sprite_index()?;
-        let entity = self.entities.get(&id)?;
-        entity.sprites.get(index).cloned()
+        if let Some(sprite) = self.sprites[index].get(&key) {
+            return Some(sprite.clone());
+        }
+        let name = self.entities.get(&id)?.look.name_for(kind)?.to_owned();
+        let mut sprite = Sprite2D::new_alloc();
+        if let Some(texture) = self.texture_for(kind, &name) {
+            sprite.set_texture(&texture);
+        }
+        sprite.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS);
+        sprite.set_flip_v(entity_drawer::SPRITE_FLIP_V);
+        self.base_mut().add_child(&sprite);
+        self.sprites[index].insert(key, sprite.clone());
+        Some(sprite)
+    }
+
+    fn refresh_textures(&mut self, id: i64) {
+        let Ok(key) = u32::try_from(id) else { return };
+        for kind in entity_drawer::ENTITY_CHILD_NODES {
+            let Some(i) = kind.sprite_index() else {
+                continue;
+            };
+            let Some(mut sprite) = self.sprites[i].get(&key).cloned() else {
+                continue;
+            };
+            let Some(name) = self.entities[&id].look.name_for(kind) else {
+                continue;
+            };
+            if let Some(texture) = self.texture_for(kind, &name.to_owned()) {
+                sprite.set_texture(&texture);
+            }
+        }
     }
 
     /// 取某一层、某个名字的贴图（懒加载 + 缓存 + 兜底）。
@@ -3894,7 +3656,7 @@ impl EntityDrawer {
         for (id, pos) in positions {
             let id = i64::from(id);
             live.push(id);
-            // `map[i]`（`base`）照旧由 `set_ring_base` 那条路给，拉的时候**保留**（§46.6 未解项）
+            // `map[i]`（`base`）照旧由 `set_ring_base` 那条路给，拉的时候**保留**（独立检查）
             let base = self.prep.get(&id).and_then(|p| p.base);
             self.prep.insert(
                 id,
@@ -4218,13 +3980,13 @@ mod tests {
         assert!((ring_canvas_scale(size) - 10.0).abs() < 1e-9);
     }
 
-    /// 一具准备态士兵发 **6** 条图元：先 3 个箭头（`Polygon`）、再 3 段弧（`Arc`），
+    /// 一具准备态士兵发 **6** 条图元：先 3 段弧（`Arc`）、再 3 个箭头（`Polygon`），
     /// 且弧的实参就是 `docs/140` §2 的那几条立即数（10 折点 / 0.3 宽 / 关 AA / `∓H`）。
     ///
     /// 这条测试钉的是"脚手架**没有**偷偷改算术"：它把
     /// [`entity_drawer::entity_primitives`] 原样跑一遍，逐条对形参。
     #[test]
-    fn ring_issues_three_arrows_then_three_arcs_with_the_immediate_values() {
+    fn ring_issues_three_arcs_then_three_arrows_with_the_immediate_values() {
         let input = entity_drawer::EntityRingInput {
             center: BoardVec2::new(5.0, 5.0),
             pos_radius: 2.0,
@@ -4242,9 +4004,9 @@ mod tests {
         for (i, prim) in prims.iter().enumerate() {
             match prim {
                 entity_drawer::Primitive::Polygon { points, colors } => {
-                    assert!(i < 3, "箭头必须都在弧之前（代码地址序）：i={i}");
+                    assert!(i >= 3, "回跳后才绘制箭头，i={i}");
                     assert_eq!(points.len(), 3);
-                    assert_eq!(colors.len(), 3, "同一个颜色 3 份（0x4b9c3c/0x4b4c5c/0x4b4c76）");
+                    assert_eq!(colors.len(), 3, "同一个颜色 3 份（0x4b9c19/0x4b9c3c/0x4b9c5c）");
                     // 尖端在 `r` 上、底边两点在 `r + 0.5` 上
                     let d0 = (points[0].x - 5.0).hypot(points[0].y - 5.0);
                     let d1 = (points[1].x - 5.0).hypot(points[1].y - 5.0);
@@ -4263,12 +4025,12 @@ mod tests {
                     antialiased,
                     ..
                 } => {
-                    assert!(i >= 3, "弧必须在箭头之后：i={i}");
+                    assert!(i < 3, "先绘制弧，i={i}");
                     assert_eq!(*point_count, entity_drawer::ARC_POINT_COUNT); // 10
                     assert_eq!(*width, entity_drawer::ARC_WIDTH as f64); // 0.3f32 加宽
                     assert!(!*antialiased); // 关 AA
                     assert_eq!(*r, radius); // f32(pos_radius) × 1.5f32
-                    let a = angles[i - 3];
+                    let a = angles[i];
                     assert_eq!(*start_angle, a - h); // subsd @0x4b3620
                     assert_eq!(*end_angle, a + h); // addsd @0x4b362c
                 }
@@ -4382,8 +4144,7 @@ mod tests {
 
     /// 层 → 下标映射与 `ENTITY_CHILD_NODES` 的声明序一致；名字标签不是 sprite。
     ///
-    /// 这条钉的是[我方化简]的**唯一**自由量（`EntityNodes.sprites` 的下标序）：
-    /// 只要它等于 `ENTITY_CHILD_NODES` 的序，四个 getter 的返回就与原版 4 张表一一对应。
+    /// 每个 getter 的下标和原版四张表的顺序一致。
     #[test]
     fn sprite_index_mirrors_child_node_order() {
         let sprites: Vec<EntityChildNode> = entity_drawer::ENTITY_CHILD_NODES

@@ -2207,7 +2207,7 @@ impl GraphwarPlane {
         }
 
         let axis = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[0], None);
-        let entity = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[1], None);
+        let entity = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[1], backend);
         let effect = self.ensure_live_control_child(gp::PLANE_CHILD_CLASSES[2], backend);
 
         if let Some(mut node) = axis.clone() {
@@ -2281,20 +2281,10 @@ impl GraphwarPlane {
             .map(|drawer| drawer.upcast::<Control>())
     }
 
-    /// 执行活体平面清场：清曲线、清特效、重置满幅障碍脏矩形并请求重绘。
+    /// 兼容已导出的诊断入口。原版调用者直接调用 `clear_state`。
     #[func]
     pub fn clear_live_state(&mut self) {
-        self.functions.clear();
-        for i in 0..self.plane.function_drawers.len() as i32 {
-            if let Some(mut fd) = self.function_drawer(i) {
-                fd.bind_mut().clear_functions();
-            }
-        }
-        if let Some(mut fx) = self.effect_drawer.clone() {
-            fx.call("clear_effects", &[]);
-        }
-        gp::reset_partial_updates(&mut self.plane.partial_updates);
-        self.base_mut().queue_redraw();
+        self.clear_state();
     }
 
     /// 切换网格档位并请求重绘。
@@ -3190,10 +3180,38 @@ impl GraphwarPlane {
 
 /// 不走 `#[godot_api]` 的内部小工具（`#[godot_api]` 块里只能放 `#[func]` / signal / constant）。
 impl GraphwarPlane {
-    /// `GraphwarPlane::update_entities`（x86 `0x4be270`）：转交纯逻辑 [`gp::PlaneIntent::update_entities`]，
-    /// 返回应被置脏的 `EntityDrawer` id。节点侧的置脏（写 `EntityDrawer` 的 `+0x108`）**还没接**。
-    pub fn update_entities(&mut self) -> Option<u64> {
-        self.plane.update_entities()
+    /// Linux 0x4be270 / arm64 0x4c378c。一次可变借用，只写实体绘制器的 +0x108。
+    pub fn update_entities(&mut self) {
+        if let Some(mut drawer) = self
+            .entity_drawer
+            .clone()
+            .and_then(|node| node.try_cast::<crate::entity_drawer::EntityDrawer>().ok())
+        {
+            drawer.bind_mut().kernel_dirty = true;
+        }
+    }
+
+    /// Linux 0x4bded0 / arm64 0x4c3408。借用按顺序释放，随后逐条释放曲线。
+    /// 当前客户端保留多个绘制子节点。原版遍历 +0x80 的单个曲线表。
+    pub fn clear_state(&mut self) {
+        // 0x4bdf1d 与 0x4be2a3 是同一操作，前者在原版函数体内展开。
+        self.update_entities();
+        if let Some(mut drawer) = self
+            .effect_drawer
+            .clone()
+            .and_then(|node| node.try_cast::<crate::effect_drawer::EffectDrawer>().ok())
+        {
+            // 0x4eb3f6..0x4eb412 / arm64 0x4c34b4..0x4c34e0。
+            // 只重建活跃组。待取 ID、障碍和时钟 Rc 保留。
+            drawer.bind_mut().runtime.groups = std::collections::HashMap::new();
+        }
+        for i in 0..self.plane.function_drawers.len() as i32 {
+            if let Some(mut drawer) = self.function_drawer(i) {
+                drawer.bind_mut().clear_functions();
+            }
+        }
+        self.functions.clear();
+        gp::reset_partial_updates(&mut self.plane.partial_updates);
     }
 
     /// 整数 tick：原版是 `[tick_handler+0x58]` 的 **u32**（`0x4b6317` 的 `mov 0x58(%rbp),%ebx`
@@ -3283,6 +3301,8 @@ impl GraphwarPlane {
             if let Some(backend) = backend {
                 if let Ok(mut fx) = ctrl.clone().try_cast::<crate::effect_drawer::EffectDrawer>() {
                     fx.bind_mut().set_backend(backend);
+                } else if let Ok(mut entity) = ctrl.clone().try_cast::<crate::entity_drawer::EntityDrawer>() {
+                    entity.bind_mut().set_backend(backend);
                 }
             }
         };

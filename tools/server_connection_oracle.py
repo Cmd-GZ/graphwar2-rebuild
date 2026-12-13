@@ -26,7 +26,7 @@ LISTENER = 300
 PORT = 9876
 
 
-def frame(name, **fields):
+def frame(name, /, **fields):
     data = json.dumps({name: fields}, separators=(',', ':'), ensure_ascii=False).encode()
     return len(data).to_bytes(2, 'big') + data
 

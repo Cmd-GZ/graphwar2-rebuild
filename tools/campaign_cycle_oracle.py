@@ -107,7 +107,13 @@ class TargetRoom(RoomSnapshot, Campaign):
         return dict(**self.snapshot_room(), life=rows)
 
     def pump(self, tick, requests=()):
-        data = b''.join(frame(**request) for request in requests)
+        # Here 'name' is the event tag. Wire payloads can also have their own
+        # 'name' field (NameInfo), so frame takes the tag positionally.
+        chunks = []
+        for request in requests:
+            payload = request.copy()
+            chunks.append(frame(payload.pop('name'), **payload))
+        data = b''.join(chunks)
         result = self.step(tick, receive=[(8, data)] if data else ())
         assert not result['closed'] and result['connections'] == [[89, 8]]
         expected = [e for e in result['stream'] if 'Tick' not in e and 'FunctionsCalculated' not in e]

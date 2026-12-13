@@ -423,7 +423,7 @@ struct FunctionLineEntry {
 /// 并直接对接活体 `GraphwarFunctionManager` / `SoldierTable` / `GraphwarColorManager`。
 #[derive(Clone, Debug)]
 pub struct FunctionDrawerCore {
-    lines: std::collections::BTreeMap<u32, FunctionLineEntry>,
+    lines: std::collections::HashMap<u32, FunctionLineEntry>,
     z_index: i32,
 }
 
@@ -437,7 +437,7 @@ impl FunctionDrawerCore {
     /// 构造空的 `FunctionDrawerCore`（默认 `z_index = 1`）。
     pub fn new() -> Self {
         Self {
-            lines: std::collections::BTreeMap::new(),
+            lines: std::collections::HashMap::new(),
             z_index: DEFAULT_Z_INDEX,
         }
     }
@@ -457,7 +457,9 @@ impl FunctionDrawerCore {
 
     /// 当前正在绘制的全部士兵/函数 ID（有序）。
     pub fn get_all_functions(&self) -> Vec<u32> {
-        self.lines.keys().copied().collect()
+        let mut ids: Vec<_> = self.lines.keys().copied().collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// 当前维护的 `Line2D` 数量。
@@ -546,9 +548,10 @@ impl FunctionDrawerCore {
     /// 清空并 `queue_free` 全部曲线（供 `GraphwarPlane::clear_state` 与断线分支调用）。
     pub fn clear_functions(&mut self, host: &mut dyn FunctionDrawerHost) -> usize {
         let count = self.lines.len();
-        for (_, entry) in std::mem::take(&mut self.lines) {
+        for entry in self.lines.values() {
             host.queue_free_line(entry.handle);
         }
+        self.lines.clear();
         count
     }
 
@@ -679,7 +682,7 @@ mod node_class {
 //! | 项 | 原版 | 本文件 | 档位 |
 //! |---|---|---|---|
 //! | 曲线载体 | 每个 player id 一条 `Line2D` 子节点（`add_child_full`，`0x498e93`） | 同：`Line2D::new_alloc()` + `add_child` | **观测** |
-//! | 容器 | `HashMap<i32, (Gd<Line2D>, Color, usize)>`，entry **40 B**（`Gd` 16 + `Color` 16 + `usize` 8，entry 48 B） | `BTreeMap<i32, Curve{Gd, Color, written}>`——**只改成有序**，value 字段与顺序照原版 | 布局**观测**（`0x498f13`–`0x498f36` 的插入块）；`BTreeMap` 是**我方选择**（同 `CurveStore`） |
+//! | 容器 | `HashMap<i32, (Gd<Line2D>, Color, usize)>`，原版桶宽 48 B | `HashMap<i32, Curve>`，清场时按桶遍历后保留容量 | **观测**（`0x498f13`–`0x498f36`、`0x4bdfe0`–`0x4be055`） |
 //! | 追加语义 | `new_len <= 已写入数` ⇒ 一个点都不加（`0x498d5a` 的 `ja`）；否则只补 `points[written..new_len]`，每点 `add_point(Vector2, -1)`（`0x498fab`，`esi = 0xffffffff`） | 同：走 [`function_drawer::append_window`] + [`function_drawer::ADD_POINT_INDEX`] | **逐位** |
 //! | `new_len` 从哪来 | **独立入参**（`r8`）；`new_len > points.len()` 走切片越界 panic（`function_drawer.rs:45:38`） | 取 `points.len()` ⇒ 那条 panic 分支**按构造不可达**（不变量交给类型，不是把证据删掉） | 原版**逐位**；化简是**我方选择** |
 //! | 点的精度 | 点 16 B = 两个 **f64**（`movsd` ×2 + `cvtsd2ss`），`POINT_STRIDE/POINT_X_OFFSET/POINT_Y_OFFSET` | `PackedVector2Array`（Godot 的 `Vector2` 是 **f32**）⇒ 窄化发生在**数组边界**，等价于原版那两条 `cvtsd2ss` | 原版**逐位**；边界窄化**推断**（同一份数只掉一次精度） |
@@ -687,7 +690,7 @@ mod node_class {
 //! | `z_index` | 建节点时 `set_z_index([self+0x40] 的 i32)`（`0x498dee` 取值 / `0x498e49` 传参 / `0x9bb028`）；那个字段就是 2024 符号表里被内联掉的 `set_z_index` 的宿主（§36.1 的**推断**在这一条上更站得住） | **不设**：字段的**初值未知**，本类不发明一个数字（`Line2D` 默认 0） | 原版**观测**；值是**未知** |
 //! | `update_transform` 的 4 个被调者 | 每条线：`set_position(Vector2(x,y))`（`0x9bb230`）、`set_width(0.125f32)`（`0x9bbfa0`）、`set_scale(±scale)`（`0x9bb238`）、`set_joint_mode(2)`（`0x9bbfa8`） | 同：顺序、常量、取负都照做 | 常量与取负**逐位**（见 [`LINE_WIDTH`]）；`flip` 标志**观测**；三个入参的**含义未知**（调用方给） |
 //! | `update_function_fade` | 按 id 查 entry，把 `alpha as f32` 写进 value 里 `Color` 的**第 4 个 f32**（`0x499377`），写回，再 `set_default_color(那个 Color)`（`0x4993a3`） | 同 | **观测**（指令级） |
-//! | `remove_function` | `Node::queue_free` + hashbrown `remove_entry`（`0x498b70`） | 同：`queue_free` + `BTreeMap::remove` | **观测** |
+//! | `remove_function` | `Node::queue_free` + hashbrown `remove_entry`（`0x498b70`） | 同：`queue_free` + `HashMap::remove` | **观测** |
 //! | `draw` | arm64 有（560 B：`get_point_count` + `get_point_position` + `draw_circle` 各 1 处在循环里）；x86 **未定位** | **不实现 `_draw`**（画什么本来就不是本类的职责：曲线是节点） | **未知** |
 //! | 返回值 | 5 个方法都是 `()` | `update_function` 返回**本次追加了几个点**，其它回 `bool` / 计数 | **我方选择**（验收口；没有它 headless 里分不清"没加"和"加错了"） |
 //!
@@ -751,7 +754,7 @@ mod node_class {
 
 
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use godot::classes::line_2d::LineJointMode;
 use godot::classes::{Control, IControl, Line2D, Node};
@@ -800,9 +803,8 @@ pub struct FunctionDrawer {
     /// ⚠️ `src/function_drawer.rs` 的文档写的是"`self+0x20` 的 `HashMap`"——
     /// 本轮按指令读到的表在 `self+0`（见 `docs/16-client.md` §38.3）。
     ///
-    /// 换成 `BTreeMap` 只为**确定性**（与 [`function_drawer::CurveStore`] 同一个理由：
-    /// 迭代顺序不参与任何判定）。key 是玩家 id，**没排序**也照样工作。
-    lines: BTreeMap<i32, Curve>,
+    /// Linux 0x4bdfaa 取条数，0x4bdfe0 按桶遍历，0x4971e0 重置控制字节并保留桶。
+    lines: HashMap<i32, Curve>,
 
     /// 曲线节点层序（独立模式默认 0，活体平面挂载时同步为平面层序加一）。
     line_z_index: i32,
@@ -837,7 +839,7 @@ impl IControl for FunctionDrawer {
     fn init(base: Base<Control>) -> Self {
         Self {
             base,
-            lines: BTreeMap::new(),
+            lines: HashMap::new(),
             line_z_index: 0,
             add_point_total: 0,
             created_line_total: 0,
@@ -1029,15 +1031,12 @@ impl FunctionDrawer {
     /// 清空并释放全部曲线子节点，返回清掉的条数。
     #[func]
     pub fn clear_functions(&mut self) -> i64 {
-        let mut removed = 0i64;
-        for (_, mut curve) in std::mem::take(&mut self.lines) {
+        let removed = self.lines.len() as i64;
+        for curve in self.lines.values_mut() {
             curve.line.queue_free();
-            removed += 1;
         }
+        self.lines.clear();
         self.removed_line_total += removed;
-        if self.line_z_index != 0 {
-            self.base_mut().queue_redraw();
-        }
         removed
     }
 

@@ -3048,11 +3048,19 @@ func _test_fire_fx() -> void:
 			% [int(entities.call("entity_count")) if entities != null else -1, live_ents])
 	_expect(entities != null, "真节点：士兵层是独立的 EntityDrawer 子节点")
 	if entities != null:
-		var per_entity := 0
-		if entities.get_child_count() > 0:
-			per_entity = entities.get_child_count() / maxi(1, int(entities.call("entity_count")))
-		_expect(per_entity == 4,
-			"真节点：每个实体 4 个子节点（3×Sprite2D + 1×RichTextLabel，实际 %d）" % per_entity)
+		var sprites := 0
+		var labels := 0
+		var named := 0
+		for entity in snap0.get("entities", []):
+			if int(entity.get("owner_id", -1)) >= 0:
+				named += 1
+		for child in entities.get_children():
+			if child is Sprite2D:
+				sprites += 1
+			elif child is RichTextLabel:
+				labels += 1
+		_expect(sprites == 3 * live_ents and labels == named,
+			"真节点：每个实体三层精灵，只有具名玩家的士兵有标签（%d 层，%d 标签）" % [sprites, labels])
 		_expect(int(entities.call("process_call_count")) > 0,
 			"真节点：EntityDrawer 的 `_process` 真在跑（%d 次）" % int(entities.call("process_call_count")))
 	_expect(bool(snap0.get("show_names", false)), "名字：默认开着")
@@ -3061,10 +3069,11 @@ func _test_fire_fx() -> void:
 	var snap_off: Dictionary = native_root.call("live_state_snapshot")
 	_expect(not bool(snap_off.get("show_names", true)), "名字：toggle_names 之后关掉")
 	if entities != null and entities.get_child_count() > 0:
-		var label := entities.get_child(entities.get_child_count() - 1) as RichTextLabel
-		_expect(label == null or String(label.text) == "",
-			"名字：关掉之后 RichTextLabel 文本清空（实际 '%s'）"
-				% (String(label.text) if label != null else "<null>"))
+		var hidden_labels := 0
+		for child in entities.get_children():
+			if child is RichTextLabel and not child.visible:
+				hidden_labels += 1
+		_expect(hidden_labels > 0, "名字：关闭显示后存活士兵的标签不可见")
 	_command("toggle_names")
 	await _frames(1)
 	_expect(obs != null, "真节点：障碍层是 ObstacleDrawer")

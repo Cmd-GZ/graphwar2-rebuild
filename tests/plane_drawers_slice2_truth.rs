@@ -14,7 +14,7 @@ use gw2_rebuild::effect_drawer::{
 use gw2_rebuild::entity_drawer::{
     self, Color as EntColor, EntityChildNode, EntityDrawContext, EntityDrawerCore,
     EntityDrawerHost, EntityProcessContext, NameLabelLayout, SpriteTransform, Vec2 as EntVec2,
-    DEATH_FADE_TICKS, NAME_LABEL_SCENE, READY_EVENTS as ENTITY_READY_EVENTS, SPRITE_FLIP_V,
+    DEATH_FADE_TICKS, READY_EVENTS as ENTITY_READY_EVENTS, SPRITE_FLIP_V,
     SPRITE_TEXTURE_FILTER,
 };
 use gw2_rebuild::events::Event;
@@ -163,6 +163,7 @@ struct RecordingPlaneHost {
     rects: Vec<((f32, f32, f32, f32), (f32, f32, f32, f32), bool, f32, bool)>,
     entity_dirty_marks: usize,
     effect_clears: usize,
+    effects: EffectDrawerCore,
     axis_modes: Vec<AxisMode>,
     obstacle: RecordingObstacleHost,
     function: RecordingFunctionHost,
@@ -217,6 +218,7 @@ impl PlaneHost for RecordingPlaneHost {
     }
     fn clear_effect_drawer_effects(&mut self) {
         self.effect_clears += 1;
+        self.effects.clear();
     }
     fn set_axis_drawer_mode(&mut self, mode: AxisMode) {
         self.axis_modes.push(mode);
@@ -310,9 +312,10 @@ struct RecordingEntityHost {
     sprites_created: Vec<(u64, u32, EntityChildNode, String, i32, bool)>,
     sprite_updates: Vec<(u64, SpriteTransform, bool)>,
     sprite_vis: Vec<(u64, bool)>,
-    labels_created: Vec<(u64, u32, String, String, EntColor)>,
+    labels_created: Vec<(u64, u32, entity_drawer::NameLabelContent)>,
     label_updates: Vec<(u64, NameLabelLayout, bool)>,
     label_vis: Vec<(u64, bool)>,
+    visible_labels: std::collections::HashMap<u64, bool>,
     freed: Vec<u64>,
     transforms: Vec<(EntVec2, f32, EntVec2)>,
     arcs: Vec<(EntVec2, f64, f64, f64, u32, EntColor, f64, bool)>,
@@ -355,23 +358,25 @@ impl EntityDrawerHost for RecordingEntityHost {
     fn create_name_label(
         &mut self,
         entity_id: u32,
-        scene_path: &str,
-        text: &str,
-        color: EntColor,
+        content: &entity_drawer::NameLabelContent,
     ) -> (u64, EntVec2) {
         self.next_handle += 1;
         let h = self.next_handle;
-        self.labels_created
-            .push((h, entity_id, scene_path.to_owned(), text.to_owned(), color));
+        self.labels_created.push((h, entity_id, content.clone()));
         (h, EntVec2::new(60.0, 18.0))
     }
     fn get_name_label_min_size(&self, _handle: u64) -> EntVec2 {
         EntVec2::new(60.0, 18.0)
     }
     fn update_name_label(&mut self, handle: u64, layout: NameLabelLayout, visible: bool) {
+        self.visible_labels.insert(handle, visible);
         self.label_updates.push((handle, layout, visible));
     }
+    fn name_label_visible(&self, handle: u64) -> bool {
+        self.visible_labels.get(&handle).copied().unwrap_or(true)
+    }
     fn set_name_label_visible(&mut self, handle: u64, visible: bool) {
+        self.visible_labels.insert(handle, visible);
         self.label_vis.push((handle, visible));
     }
     fn queue_free_node(&mut self, handle: u64) {
@@ -1062,7 +1067,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     assert!(host
         .labels_created
         .iter()
-        .all(|l| l.2 == NAME_LABEL_SCENE));
+        .all(|l| l.2.font_size == 20 && l.2.outline_size == 2));
 
     // 第二帧 dirty=false：存活精灵与名字标签不应重复 update
     let updates_before = host.sprite_updates.len();
@@ -1142,7 +1147,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
         colors: &colors,
         local_players: &[1, 2],
         ai_players: &[2],
-        closing_soldiers: &[101],
+        pending_fire: &[201],
         tick_handler: &tick_handler,
     };
     let prims = ed.draw_live(&dctx, &mut host);
@@ -1152,6 +1157,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     assert!(ed.turn_start_tick(101).is_some());
 
     // 移除实体 301：4 个子节点（3 sprite + 1 name label）必须被 queue_free
+    let freed_before = host.freed.len();
     pos_mgr.borrow().handle_entity_removed_event(14, 301).unwrap();
     let pctx_rem = EntityProcessContext {
         size: EntVec2::new(1000.0, 600.0),
@@ -1167,7 +1173,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
         textures: &textures,
     };
     ed.process_live(&pctx_rem, &mut host);
-    assert_eq!(host.freed.len(), 4);
+    assert_eq!(host.freed.len() - freed_before, 4);
     assert_eq!(ed.sprite_node_count(), 6);
     assert_eq!(ed.name_label_count(), 2);
 }
@@ -1501,3 +1507,6 @@ fn function_input_gui_dispatch_matches_linux_elf() {
         assert_eq!(host.redraws, 0, "{line}");
     }
 }
+
+#[path = "support/entity_drawers.rs"]
+mod entity_drawers;

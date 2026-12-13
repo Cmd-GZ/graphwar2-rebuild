@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 09d585e82c66d9bf923ae77d5b8b16829fe26c10c872475ea14b2cb1eebcf6c2
+# src_tree_sha256: 4e1d7c183a4a7d14a3dfe4ee6648d307f6cb1af5027f9dc1a1b2e9ebd60f0bf8
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 136
-# src_fns: 6512
+# src_fns: 6523
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -61,7 +61,7 @@ graphwar_name_manager.rs	graphwar	3	0	3	src/graphwar_name_manager.rs	16	观测	4
 graphwar_nodes.rs	graphwar	11	0	1	src/graphwar_nodes.rs	41	观测	11 个按名入口、17 个按名递归、1 个按类型递归。Linux 80 个直接调用点含 42 个不同的固定名字。ClassId 和调试库类型检查见 tools/graphwar_nodes_oracle.py 及 docs/16 §25	29
 graphwar_obstacle_manager.rs	graphwar	8	0	14	src/graphwar_obstacle_manager.rs	21	逐位	80 B 管理器内含 24 B 网格的 Arc 与按 tick 分桶的待销毁表。Linux 0x3f11e0 绘制，0x3f2360 订阅。42 步网格与事件对拍见 tools/obstacle_manager_oracle.py，锁顺序为观测。	10
 graphwar_path_calculator.rs	graphwar	1	0	9	src/graphwar_path_calculator.rs	8	逐位	0x467530 通过容器 Weak 取位置和障碍，0x468639 读取默认开局的有序可达列表。见 docs/08 与 docs/06。	1
-graphwar_plane.rs	graphwar	10	1	19	src/graphwar_plane.rs+src/plane.rs	179	观测	0x4b7a70 订阅 40/41/39，0x4be3e0 半径先 ceil 后换算，0x4b83f0 无条件重画且每个矩形只调用一次更新。tools/plane_oracle.py 核对 35 组矩形与异常、7 组逐帧转发。Godot 调用以外部桩记录，见 docs/16 §23.3	10
+graphwar_plane.rs	graphwar	10	1	19	src/graphwar_plane.rs+src/plane.rs	180	观测	0x4b7a70 订阅 40/41/39，0x4be3e0 半径先 ceil 后换算，0x4b83f0 无条件重画且每个矩形只调用一次更新。tools/plane_oracle.py 核对 35 组矩形与异常、7 组逐帧转发。Godot 调用以外部桩记录，见 docs/16 §23.3	10
 graphwar_plane_pos_manager.rs	graphwar	6	0	9	src/graphwar_plane_pos_manager.rs	21	观测	位置表。set_position 发布 PosInfo(26)，载荷由 emit_pos_info 统一写出。原版 24 B 对象的字段与发报链见 docs/16 §47.2	8
 graphwar_play_screen_control.rs	graphwar	10	3	64	src/graphwar_play_screen_control.rs	289	观测	docs/14-turn.md §9 逐函数规格。控制器位于 src/graphwar_play_screen_control.rs，原版视图脚本见 client/src/views/。	13
 graphwar_player_config.rs	graphwar	0	0	0	src/graphwar_player_config.rs	11	观测	七个 String/计数/双 bool；六函数状态及存档文本经原版机器码夹具验收；new/load 与 Godot 宿主待复原（docs/16 §26.4）	8
@@ -72,7 +72,7 @@ graphwar_remote_event_handler.rs	graphwar	3	1	171	src/graphwar_remote_event_hand
 graphwar_replay_control.rs	graphwar	2	0	9	src/graphwar_replay_control.rs	12	观测	0x4c6b40 构造 160 字节控制器，0x4c6cc0 刷新，0x4c6f40 逐帧加载。0x4c69a0 重读后交根节点 0x3a6dd8 逐项启动	4
 graphwar_replay_player.rs	graphwar	5	5	18	src/graphwar_replay_player.rs	51	观测	0x3d6d70 接管 Vec<EventInfo>，0x515dc0 每帧先 0x3d7380 再 0x518400。普通播放 <=，0x3d61a0 跳转用 <。离线时钟与 C ABI 已分离	9
 graphwar_replay_reader.rs	graphwar	0	0	0	src/graphwar_replay_reader.rs	13	观测	Linux 0x3d76f0 保存目录列表，0x3d7950 读取，单成员 gzip，按行解码 80 字节 EventInfo。tools/replay_reader_oracle.py 跑读取与重新保存	2
-graphwar_root_node.rs	graphwar	23	3	178	src/graphwar_root_node.rs	460	观测	Screen×15 + Command×12 + 0x3af850 切屏决策表 + 构造初值（docs/16 §15.10）；0x3a5760 主体 20288B 刻意未猜	24
+graphwar_root_node.rs	graphwar	23	3	178	src/graphwar_root_node.rs	462	观测	Screen×15 + Command×12 + 0x3af850 切屏决策表 + 构造初值（docs/16 §15.10）；0x3a5760 主体 20288B 刻意未猜	24
 graphwar_server_broker_handler.rs	graphwar	3	1	5	src/graphwar_server_broker_handler.rs	37	观测	6/6（含线程体；get_game_info/new 无锚不给地址）。Global 一路无 TTL 扫描——疑靠 GameRemoved，该报文从未抓到（docs/09 §12）	5
 graphwar_server_connection_handler.rs	graphwar	6	0	24	src/graphwar_server_connection_handler.rs	21	逐位	Linux 0x45a560/6b0/7b0/ab0/ad0/b020 六个入口与 43 条订阅已接入。128 B 数据区含两张表、监听流、端口与单连接检查位。服务端原版队列、帧字节和移除路径见 docs/06-verification.md §24。固定握手样例在 _scaffold/offline_handshake.rs。	12
 graphwar_setup_control.rs	graphwar	21	8	70	src/graphwar_setup_control.rs	418	观测	70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），原版 ready、两枚聊天按钮、两条后端订阅及 clear_state 见 docs/06 §36，剩余闭包需分项核实	27
@@ -90,7 +90,7 @@ axis_drawer.rs	other	6	0	3	src/axis_drawer.rs	30	观测	3 个 pub fn / 24 常量
 backtracer.rs	other	0	0	0	src/backtracer.rs	13	观测	panic 钩子写 user://crash_log.txt；两侧都**没有** Backtrace::capture（名字误导）（docs/16 §33）	2
 button_manager.rs	other	2	0	3	src/button_manager.rs	17	观测	0x3a2e10 是根节点 ready，内联 ButtonManager::new。0x3aaca0 收集全树按钮，0x3aae60/0x3b70b0 是同一订阅的 FnMut/FnOnce 入口（docs/16 §32.2）	2
 effect_drawer.rs	other	11	3	17	src/effect_drawer.rs	118	观测	0x4e25b0 订阅效果 ID 和 tick，0x4e2f80 查询管理器再补建组。Linux 0x4ea690 / 0x4eb450 固定随机输入逐字节核对 56 B 组和 48 B 粒子的已知字段，见 docs/06 §34。现场种子未知	6
-entity_drawer.rs	other	14	6	36	src/entity_drawer.rs	165	观测	10 个函数定位：draw/ready/process/update_sprite/update_name_label/draw_offset_triangle/get_entity_{hat,name_label,face,skin}。**士兵/靶子不是图元而是子节点**——3 个 Sprite2D（skin/face/hat 贴图）+ 1 个 RichTextLabel（res://name_label.tscn），懒建缓存于 4 张 HashMap，由 process 每帧摆位置；draw() 只画准星（3 弧 + 3 箭头）。0x4b347a 按实体取色，视角另从 0x4be6e0 取得，见 docs/16 §23.3、§24	13
+entity_drawer.rs	other	14	6	36	src/entity_drawer.rs	173	观测	10 个函数定位：draw/ready/process/update_sprite/update_name_label/draw_offset_triangle/get_entity_{hat,name_label,face,skin}。**士兵/靶子不是图元而是子节点**——3 个 Sprite2D（skin/face/hat 贴图）+ 1 个 RichTextLabel（res://name_label.tscn），懒建缓存于 4 张 HashMap，由 process 每帧摆位置；draw() 只画准星（3 弧 + 3 箭头）。0x4b347a 按实体取色，视角另从 0x4be6e0 取得，见 docs/16 §23.3、§24	13
 function_button_manager.rs	other	2	0	3	src/function_button_manager.rs	8	观测	0x3f00b0 收集 PlayScreen 后代，0x3f0270 构造，0x3f06b0 追加的回调分发 8 种输入操作、fire 或忽略。原版 ELF 与双端 Godot 场景复核见 docs/16 §32.2	3
 function_drawer.rs	other	1	0	1	src/function_drawer.rs	61	观测	5 方法（x86 落 4，唯一锚 0x498c70 = update_function）。**自己不画图元**：持 HashMap<i32(player id), (Gd<Line2D>, 已写入点数)>，GraphwarPlane::init 建 3 个并 add_child；update_function 仅在 new_len > 已写入数时，对 points[written..new_len] 逐点 Line2D::add_point（16B/点，两个 f64）=> **增量追加，不是整条重画**；变短时一点不加（docs/16 §36）	5
 function_history_recorder.rs	other	1	0	3	src/function_history_recorder.rs	15	观测	0x3f10a0 订阅 FunctionInfo(35)，0x3f0e40 按士兵查玩家，追加修正文本、玩家 ID 和士兵 ID。PlayScreen 逆序读取，见 docs/16 §32.4	3

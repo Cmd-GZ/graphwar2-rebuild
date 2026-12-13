@@ -2968,7 +2968,7 @@ mod node_class {
 
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -3175,6 +3175,7 @@ enum RootRuntimeOp {
     AddBot(u32),
     ReplayNextCheckpoint,
     ReplayPrevCheckpoint,
+    ReplayFirstCheckpoint,
     ReplayTogglePause,
     EnableReplayButtons(bool),
     PlaneClearState,
@@ -3747,6 +3748,10 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
         self.runtime_ops.push(RootRuntimeOp::ReplayPrevCheckpoint);
     }
 
+    fn on_replay_first_checkpoint(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::ReplayFirstCheckpoint);
+    }
+
     fn on_replay_toggle_pause(&mut self) {
         self.live_replay_paused = !self.live_replay_paused;
         self.runtime_ops.push(RootRuntimeOp::ReplayTogglePause);
@@ -3979,10 +3984,7 @@ pub struct GraphwarRootNode {
     function_rx: Receiver<FunctionRequest>,
 
     /// 活体对局渲染同步状态（避免重复建节点/覆盖未完成的编辑文本/重放旧特效）。
-    synced_entities: BTreeSet<u32>,
-    synced_looks: HashMap<u32, (String, String, String)>,
     synced_functions: HashMap<u32, (u32, usize)>,
-    live_ring_bases: HashMap<u32, f64>,
     last_synced_function_events: u64,
     last_disconnect_reason: String,
     campaign_seed_counter: u64,
@@ -4569,25 +4571,28 @@ impl GraphwarRootNode {
         }
     }
 
+    // 0x3a89e7 / 0x3b0b37 / 0x3b3cc6。清绘制状态不拆场景，不清输入框。
+    fn clear_plane_state(&mut self) {
+        if let Some(plane) = &mut self.play_plane {
+            plane.bind_mut().clear_state();
+        }
+        self.synced_functions.clear();
+    }
+
     fn clear_live_play_visuals(&mut self) {
+        self.clear_plane_state();
         if let Some(plane) = &mut self.play_plane {
             let entity_drawer = plane.bind().entity_drawer();
             let obstacle_drawer = plane.bind().obstacle_drawer();
-            plane.bind_mut().clear_live_state();
-            if let Some(mut ed) = entity_drawer {
-                for &eid in &self.synced_entities {
-                    ed.call("clear_ring", &[i64::from(eid).to_variant()]);
-                    ed.call("remove_entity", &[i64::from(eid).to_variant()]);
-                }
+            if let Some(mut ed) = entity_drawer
+                .and_then(|ed| ed.try_cast::<crate::entity_drawer::EntityDrawer>().ok())
+            {
+                ed.bind_mut().sync_live_entities(&[], 0, true, 0);
             }
             if let Some(mut obs) = obstacle_drawer {
                 obs.call("clear_obstacles", &[]);
             }
         }
-        self.synced_entities.clear();
-        self.synced_looks.clear();
-        self.synced_functions.clear();
-        self.live_ring_bases.clear();
         self.last_synced_function_events = 0;
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().reset_for_match();
@@ -4997,8 +5002,14 @@ impl GraphwarRootNode {
                     }
                     self.sync_live_client_to_scene();
                 }
+                RootRuntimeOp::ReplayFirstCheckpoint => {
+                    // 0x3b3c8d，在 save_summary 的平面清场之前。
+                    if let Some(client) = self.live_client.as_mut() {
+                        client.replay_first_checkpoint();
+                    }
+                }
                 RootRuntimeOp::ReplayPrevCheckpoint => {
-                    self.clear_live_play_visuals();
+                    // 0x3b0b37 已由前置 PlaneClearState 处理。
                     if let Some(client) = self.live_client.as_mut() {
                         client.replay_prev_checkpoint();
                     }
@@ -5021,7 +5032,7 @@ impl GraphwarRootNode {
                     }
                 }
                 RootRuntimeOp::PlaneClearState => {
-                    self.clear_live_play_visuals();
+                    self.clear_plane_state();
                 }
                 RootRuntimeOp::PlayScreenClearState => {
                     if let Some(psc) = &self.play_screen_control {
@@ -5034,7 +5045,10 @@ impl GraphwarRootNode {
                     }
                 }
                 RootRuntimeOp::PlaneUpdateEntities => {
-                    self.sync_live_client_to_scene();
+                    // 0x3b16ad / 0x3b36e4。下一帧由正常的绘制循环读取新开关。
+                    if let Some(plane) = &mut self.play_plane {
+                        plane.bind_mut().update_entities();
+                    }
                 }
                 RootRuntimeOp::SetHiddenMuted(hidden) => {
                     if let Some(audio) = &self.audio_control {
@@ -5280,7 +5294,6 @@ impl GraphwarRootNode {
             display_soldier,
             func_input_turn,
             entities,
-            turn_soldiers,
             scheduled_fns,
             active_audio_fns,
             pending_fns,
@@ -5332,7 +5345,6 @@ impl GraphwarRootNode {
                 client.active_display_soldier(),
                 client.function_input_turn_info(),
                 client.entities_snapshot(),
-                client.current_turn_soldiers(),
                 client.all_scheduled_functions(),
                 active_audio,
                 pending_entries,
@@ -5358,104 +5370,10 @@ impl GraphwarRootNode {
 
             plane.bind_mut().sync_obstacle_events(obstacle_data, &obstacle_ops);
             let ent_drawer = plane.bind().entity_drawer();
-            if let Some(mut ed) = ent_drawer {
-                ed.set("team_overview", &i64::from(overview).to_variant());
-                ed.set("show_ring_arrows", &(!is_replay).to_variant());
-                let present_ids: BTreeSet<u32> = entities.iter().map(|e| e.entity_id).collect();
-                let removed: Vec<u32> = self
-                    .synced_entities
-                    .iter()
-                    .copied()
-                    .filter(|id| !present_ids.contains(id))
-                    .collect();
-                for id in removed {
-                    ed.call("clear_ring", &[i64::from(id).to_variant()]);
-                    ed.call("remove_entity", &[i64::from(id).to_variant()]);
-                    self.synced_entities.remove(&id);
-                    self.synced_looks.remove(&id);
-                    self.live_ring_bases.remove(&id);
-                }
-
-                for e in &entities {
-                    let id_i64 = i64::from(e.entity_id);
-                    ed.call(
-                        "spawn_entity",
-                        &[id_i64.to_variant(), e.pos_x.to_variant(), e.pos_y.to_variant()],
-                    );
-                    self.synced_entities.insert(e.entity_id);
-
-                    let look_key = (e.skin.clone(), e.face.clone(), e.hat.clone());
-                    if self.synced_looks.get(&e.entity_id) != Some(&look_key) {
-                        ed.call(
-                            "set_entity_look",
-                            &[
-                                id_i64.to_variant(),
-                                GString::from(e.skin.as_str()).to_variant(),
-                                GString::from(e.face.as_str()).to_variant(),
-                                GString::from(e.hat.as_str()).to_variant(),
-                            ],
-                        );
-                        self.synced_looks.insert(e.entity_id, look_key);
-                    }
-
-                    let shown_name = if !e.is_target && show_names {
-                        e.name.as_str()
-                    } else {
-                        ""
-                    };
-                    ed.call(
-                        "set_entity_name",
-                        &[id_i64.to_variant(), GString::from(shown_name).to_variant()],
-                    );
-                    let name_col = Color::from_rgba(
-                        f32::from(e.color.r) / 255.0,
-                        f32::from(e.color.g) / 255.0,
-                        f32::from(e.color.b) / 255.0,
-                        1.0,
-                    );
-                    ed.call(
-                        "set_entity_name_color",
-                        &[id_i64.to_variant(), name_col.to_variant()],
-                    );
-
-                    let dead_ticks: i64 = if e.alive {
-                        -1
-                    } else {
-                        let since = e.dead_since_tick.unwrap_or(now_tick);
-                        i64::from(now_tick.saturating_sub(since).max(1))
-                    };
-                    ed.call(
-                        "set_entity_dead_ticks",
-                        &[id_i64.to_variant(), dead_ticks.to_variant()],
-                    );
-
-                    let on_turn_ring =
-                        e.alive && !e.is_target && turn_soldiers.contains(&e.entity_id);
-                    if on_turn_ring {
-                        ed.call(
-                            "set_ring",
-                            &[
-                                id_i64.to_variant(),
-                                e.pos_x.to_variant(),
-                                e.pos_y.to_variant(),
-                                e.radius.to_variant(),
-                                ftick.to_variant(),
-                            ],
-                        );
-                        let base_v = if is_replay {
-                            ftick
-                        } else {
-                            *self.live_ring_bases.entry(e.entity_id).or_insert(ftick)
-                        };
-                        ed.call(
-                            "set_ring_base",
-                            &[id_i64.to_variant(), base_v.to_variant()],
-                        );
-                    } else {
-                        ed.call("clear_ring", &[id_i64.to_variant()]);
-                        self.live_ring_bases.remove(&e.entity_id);
-                    }
-                }
+            if let Some(mut ed) = ent_drawer
+                .and_then(|ed| ed.try_cast::<crate::entity_drawer::EntityDrawer>().ok())
+            {
+                ed.bind_mut().sync_live_entities(&entities, overview, show_names, now_tick);
             }
 
             // 活跃与待飞曲线同步至 GraphwarPlane -> FunctionDrawer
@@ -5614,7 +5532,7 @@ impl GraphwarRootNode {
         );
         if transitioned {
             if collector.plane_clear_state {
-                self.clear_live_play_visuals();
+                self.clear_plane_state();
             }
             if collector.update_endgame_popup {
                 self.populate_live_endgame_popup();
@@ -6026,10 +5944,7 @@ impl INode for GraphwarRootNode {
             play_func_input: None,
             function_tx,
             function_rx,
-            synced_entities: BTreeSet::new(),
-            synced_looks: HashMap::new(),
             synced_functions: HashMap::new(),
-            live_ring_bases: HashMap::new(),
             last_synced_function_events: 0,
             last_disconnect_reason: String::new(),
             campaign_seed_counter: 0,
@@ -8180,11 +8095,12 @@ impl GraphwarRootNode {
 
     #[func]
     fn live_replay_prev_checkpoint(&mut self) -> i64 {
-        self.clear_live_play_visuals();
-        if let Some(client) = self.live_client.as_mut() {
-            client.replay_prev_checkpoint();
-        }
-        self.sync_live_client_to_scene();
+        self.apply_runtime_ops(vec![
+            RootRuntimeOp::PlaneClearState,
+            RootRuntimeOp::PlayScreenClearState,
+            RootRuntimeOp::ReplayPrevCheckpoint,
+            RootRuntimeOp::PlaneQueueRedraw,
+        ]);
         self.live_client
             .as_ref()
             .map(|c| i64::from(c.current_tick()))

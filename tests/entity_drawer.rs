@@ -251,7 +251,7 @@ fn three_arrows_share_angles_and_colour_with_the_arcs() {
     assert_eq!(arrows.len(), 3);
 
     let angles = segment_angles(inp.v);
-    let r = (0.5716666_f32 * 1.5_f32) as f64;
+    let r = inp.pos_radius * 1.5;
 
     for (i, p) in arrows.iter().enumerate() {
         match p {
@@ -296,16 +296,12 @@ fn packed_colour_is_divided_by_255_per_channel() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn entity_primitives_emits_arrows_then_arcs() {
+fn entity_primitives_emits_arcs_then_arrows() {
     let prims = entity_primitives(input(180.0, Some(120.0)));
+    // 原版 0x4b378a 后跳回 0x4b2fa1。tools/entity_ring_oracle.py 记录实际调用顺序。
     assert_eq!(prims.len(), 6);
-    // 地址序：0x4b30b7/0x4b30e8/0x4b3119（箭头）先于 0x4b366c/0x4b36fd/0x4b378a（弧）
-    assert!(matches!(prims[0], Primitive::Polygon { .. }));
-    assert!(matches!(prims[1], Primitive::Polygon { .. }));
-    assert!(matches!(prims[2], Primitive::Polygon { .. }));
-    assert!(matches!(prims[3], Primitive::Arc { .. }));
-    assert!(matches!(prims[4], Primitive::Arc { .. }));
-    assert!(matches!(prims[5], Primitive::Arc { .. }));
+    assert!(prims[..3].iter().all(|p| matches!(p, Primitive::Arc { .. })));
+    assert!(prims[3..].iter().all(|p| matches!(p, Primitive::Polygon { .. })));
 }
 
 #[test]
@@ -716,7 +712,7 @@ fn offset_triangle_is_the_arrow_polygon_from_draw() {
 
     // `draw` 的 3 个箭头 == 3 次 `draw_offset_triangle`
     let inp = input(180.0, Some(120.0));
-    let scale = (0.5716666_f32 * 1.5_f32) as f64;
+    let scale = inp.pos_radius * 1.5;
     let angles = segment_angles(inp.v);
     let expect: Vec<Primitive> = angles
         .iter()

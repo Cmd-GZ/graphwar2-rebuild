@@ -412,25 +412,25 @@
 
 ## 21. `entity_drawer.rs` 全量规格（10 个函数；士兵到底在哪画）
 
-- **结论**：**士兵/靶子是贴图子节点，不是 `draw()` 的图元**。`EntityDrawer` 自己有一棵树，按 `add_child` 顺序：`Sprite2D`(skin) → `Sprite2D`(face) → `Sprite2D`(hat) → `RichTextLabel`（`load("res://name_label.tscn")` + `instantiate_as`），三个 sprite 统一 `texture_filter = 4`、`flip_v = true`；名字标签走 `push_font_size`/`push_outline_size`/`push_outline_color`/`push_color`/`append_text`/`pop`×3。
+- 〔观测〕士兵和靶子使用 `EntityDrawer` 的贴图子节点。三个 `Sprite2D` 依次为皮肤、脸、帽，均设 `texture_filter = 4`、`flip_v = true`。有主人且能查到名字的士兵还会从 `res://name_label.tscn` 实例化 `RichTextLabel`。详见 §87。
 - **结论**：三个 `get_entity_*_sprite` 在 arm64 上**字节数完全相同（1236）**、归一化指令序列相同 ⇒ 是同一段"懒建 + 缓存"代码的 3 份副本（差别只有取哪张贴图、落哪个 `HashMap` 字段）；`update_sprite` **不建节点**，只做每帧变换。
 - **证据**：`fixtures/name_to_addr.tsv`（x86↔arm64 大小比 1.02–1.28 作指纹）+ 8 条字符串对照（x86 `0x1c2a7a`… ↔ arm64 `0x1a1380`…）。
 - **档位**：观测（节点树、地址、常量）/ 未知（见 §21.10）。
 
 ### 21.3 最重要的一条：士兵/靶子在哪画
 
-- **结论**：`EntityDrawer` 自己有一棵子节点树，士兵是**贴图子节点**、不是 `draw()` 的图元：按 `add_child` 顺序 = `Sprite2D`(skin) → `Sprite2D`(face) → `Sprite2D`(hat) → `RichTextLabel`（`load("res://name_label.tscn")` + `instantiate_as`）；三个 sprite 统一 `texture_filter = 4`、`flip_v = true`。
+- 〔观测〕三个贴图层各有独立缓存。名字另查士兵归属和名字表，靶子无需标签。
 - **结论**：`update_sprite` **不建节点**，只算 `set_scale` / `set_position` / `set_visible(true)` / `set_flip_h` —— 纯变换函数。
 - **档位**：观测（`add_child` 顺序 + 三个 `get_entity_*_sprite` 的懒建分支）。
 
 ### 21.10 诚实清单（未知）
 
-- 三个 sprite **不命名**是观测，但"为什么不命名（是否依赖自动名）"**未知**；`draw_offset_triangle`（`0x4b9a70`）与 §12.2 箭头的对应关系（同族不同用途）**未知**；弹道不归本模块（§69）。
+- 三层贴图的自动命名是否承担逻辑作用仍未知。`draw_offset_triangle` 的调用条件和顶点见 §87。弹道见 §69。
 
 
 ### 21.5 `process`（`0x4b4b60`）：每帧的子节点驱动
 
-- 每帧对 4 个已建子节点做 `set_position`/`set_scale`/`set_visible`/`set_flip_h`；节点不存在则本帧不画（懒建只在 `get_entity_*` 一侧发生）。
+- 〔观测〕脏帧才刷新三个精灵。存活实体在干净帧跳过，死亡实体仍检查名字的淡出进度。丢失位置才清理节点，详见 §87。
 
 ### 21.6 `update_sprite`（`0x4b9530`）：棋盘单位 → 控件像素
 
@@ -440,8 +440,7 @@
 
 ### 21.7 名字标签：`update_name_label`（`0x4b9810`）与死亡淡出
 
-- `divss [0x1b9fc8]`（`50.0f32`）缩放 + 位测试串 `test 0x10000`/`sete`/`cmp 0x1000000`/`setae`/`and 0x101`/`cmp 0x100` 判定可见性与淡出档（与 arm64 `0x4bf690` 的 `lsr #24`/`tst 0x10000`/`csel`/`and 0x101` 一致）。
-- **档位**：观测（指令）/ 推断（这些位各自的名字）。
+- 〔观测〕`0x4b988d` 返回的位字段参与水平镜像。`divss [0x1b9fc8]` 按 `50.0f32` 缩放。透明度在调用者 `process` 中由死亡时刻算出，随后传给本方法，详见 §87。
 ## 22. `player_showcase.rs` 规格（4 个方法体 / 10 个函数 / 三层贴图 + 档案字段）
 
 - **结论**：`player_showcase` 画的是**三层贴图**（皮肤 / 脸 / 帽子）+ 一个档案：`draw` = `0x4e5400`（真实边界 `0x4e60bf`，其后 `0x4e60bf..0x4e6476` 是**外置冷路径** `lea "Upcast failed…"(47)` + `core::result::unwrap_failed`）/ `ready` `0x4e6480`（1136 B）/ `process` `0x4e68f0`（656 B）/ `on_text_change` `0x4efd70`（672 B）。
@@ -467,15 +466,15 @@
 
 ## 23. `graphwar_plane.rs` 规格（最后一个 GDExtension 类）+ 弹道的画法
 
-- **结论**：7 个函数全定位（x86 vaddr / arm64 / 判据）：`draw` **`0x4b5df0`**（`0x1590`，键集 9/9）/ `init` **`0x4b7380`**（`0x6f0`，`obstacle_drawer.rs:37:97` 双向唯一，挂载 3 个 `Control` 子节点 `["AxisDrawer", "EntityDrawer", "EffectDrawer"]`，设 `clip_contents = true`，相对 `z_index` 为 `Axis = z-1`、`Obstacle = z`、`Function (Line2D) = z+1`、`Entity = z+2`、`Effect = z+3`，并初始化 `partial_updates = [(0, 0, 1000, 600)]`）/ `ready` **`0x4b7a70`**（`0x5a0`，键集 4/4 + 3× subscribe）/ `ready::{{closure}}` **`0x4b8210`**（`0x1e0`）/ `process` **`0x4b83f0`**（`0x3f0`，无条件 `queue_redraw()` 并全量刷完 `partial_updates`，旧“2/帧”读法为 LLVM 循环拆分）/ `on_resized` **`0x4bddb0`**（`0x120`，重设为 `FULL_CANVAS_RECT = (0, 0, 1000, 600)`，Linux `.rodata 0x19c0e0` / Win `0x14d4590`）/ `clear_state` **`0x4bded0`**（`0x3a0`，同样重置为 `FULL_CANVAS_RECT` 并清空 `EntityDrawer`/`EffectDrawer`/`FunctionDrawer`）。
+- **结论**：7 个函数全定位（x86 vaddr / arm64 / 判据）：`draw` **`0x4b5df0`**（`0x1590`，键集 9/9）/ `init` **`0x4b7380`**（`0x6f0`，`obstacle_drawer.rs:37:97` 双向唯一，挂载 3 个 `Control` 子节点 `["AxisDrawer", "EntityDrawer", "EffectDrawer"]`，设 `clip_contents = true`，相对 `z_index` 为 `Axis = z-1`、`Obstacle = z`、`Function (Line2D) = z+1`、`Entity = z+2`、`Effect = z+3`，并初始化 `partial_updates = [(0, 0, 1000, 600)]`）/ `ready` **`0x4b7a70`**（`0x5a0`，键集 4/4 + 3× subscribe）/ `ready::{{closure}}` **`0x4b8210`**（`0x1e0`）/ `process` **`0x4b83f0`**（`0x3f0`，无条件 `queue_redraw()` 并全量刷完 `partial_updates`，旧“2/帧”读法为 LLVM 循环拆分）/ `on_resized` **`0x4bddb0`**（`0x120`，重设为 `FULL_CANVAS_RECT = (0, 0, 1000, 600)`，Linux `.rodata 0x19c0e0` / Win `0x14d4590`）/ `clear_state` **`0x4bded0`**（`0x3a0`，重置为 `FULL_CANVAS_RECT`，各绘制器分别处理，见 §87）。
 - **结论**：**弹道不是 `draw_line` 画的** —— 有界穷举全 `.text`，`draw_line` 的 GOT 槽在本类没有任何调用点；实际是 `Line2D` 子节点 + 逐帧 `add_point` + `FunctionDrawer::draw`（`0x4993c0`）彗星头圆（见 §69）。⇒ 否证 §12 早期与 `docs/06` 的旧说。
-- **证据**：函数**首尾相接**是硬判据 —— `0x4bddb0 + 0x120 = 0x4bded0`（`on_resized`→`clear_state`）、`0x4bded0 + 0x3a0 = 0x4be270`（→`update_entities`）、`0x4be270 + 0x170 = 0x4be3e0`（→`obstacle_partial_update_event`，仅接收 tag `0x28`/`0x29`，其余 panic，按 `r = (size.ceil() * 1000.0 / 50.0) as i32` 算脏区，Linux `0x4be41f -> GOT 0x9bb288 -> 0x930650 libm::ceil` / Win `0xcc602`）；arm64 侧同样相接（`0x4c3308`+256=`0x4c3408`，+900=+0x3a0、+332）。
+- 〔观测〕`on_resized` 后是 `clear_state`（`0x4bded0..0x4be270`），接着是 `update_entities`（`0x4be270..0x4be3d1`）。末尾有 15 字节对齐填充，下一入口 `obstacle_partial_update_event` 在 `0x4be3e0`，只收 tag `0x28`/`0x29`。脏区半径取 `(size.ceil() * 1000.0 / 50.0) as i32`（Linux `0x4be41f → GOT 0x9bb288 → 0x930650 libm::ceil`，Windows `0xcc602`）。arm64 的清场和更新分别从 `0x4c3408` 和 `0x4c378c` 开始。
 - **档位**：逐位（`init` 子节点序与 `z_index` `z-1..z+3`、`FULL_CANVAS_RECT (0,0,1000,600)`、`obstacle_partial_update_event` `0x28`/`0x29` + `libm::ceil`、`process` 全量刷脏与 `draw` 逻辑）/ 观测（地址/大小/键集）。
 - **注意**：`2026-08-28` 那份 `.so` **不是同一次构建**（同一行号 `:274:129` 它归 `0x4b7a70`）⇒ 跨版本对地址必须先定构建。
 
 ### 23.1 名字从哪来，地址怎么钉的（三类指纹）
 
-- 三类指纹：① arm64 `.symtab` 名字 ② `panic::Location` 的 `(file,line,col)` ③ **函数首尾相接**（`0x4bddb0+0x120=0x4bded0`、`0x4bded0+0x3a0=0x4be270`、`0x4be270+0x170=0x4be3e0`）。⚠️ 当时的归属列带 `+0x1000` 平移 bug，已由 §24.1 更正。
+- 三类指纹包括 arm64 `.symtab` 名字、`panic::Location` 和相邻入口。相邻入口的距离可能含对齐填充，范围以 FDE 为准。历史地址偏移已由 §24.1 更正。
 
 
 ### 23.2 地址表（观测；x86 虚地址，Ghidra = `+0x100000`）
@@ -492,7 +491,7 @@
 
 〔逐位〕`graphwar_draw_util::get_team_overview 0x4be6e0` 从客户端容器取本地玩家、电脑玩家、队伍、回合四个模块。`0x4be7f1` 获取当前行动者，`0x4be997` 查本地玩家的队伍，电脑玩家和无队伍的记录都不计入。`0x4beb95..0x4bebb6` 返回四个布尔字节，按低到高依次表示一队有本地真人、二队有本地真人、一队有本地真人在行动、二队有本地真人在行动。空客户端返回 0。
 
-〔观测〕只有二队有本地真人，或只有二队有正在行动的本地真人时，横向镜像生效。平面、精灵、名字、准备圈和特效共享这个判据。准备圈在 `0x4b347a` 另取当前实体颜色。实机桥接按实体传递 RGB，由客户端计算视角并同步至绘制节点。
+〔观测〕只有二队有本地真人，或只有二队有正在行动的本地真人时，横向镜像生效。平面、精灵、名字、准备圈和特效共享这个判据。准备圈由实体查所属玩家，再取玩家颜色，缺值时为不透明黑色。
 
 〔推断〕当前桥接直接在客户端的事件处理器上订阅，等可变借用结束后向平面交付。重建客户端时补一次全幅刷新。订阅的完整跨客户端生命周期仍需与后端转发器对齐。Godot 侧另有曲线和障碍辅助节点，和原版普通字段的结构差异仍在。引擎像素复核范围见 [06-verification.md](06-verification.md) §12。
 
@@ -1314,14 +1313,14 @@
 ## 73. 回放屏的准备圈（三段弧）怎么接；光标 3 px 的落点；`EntityDrawer::draw` 的坐标系
 
 - **结论**：`EntityDrawer::draw` 的第一条图元是 `draw_set_transform`（槽 `0x9bc018`，调用点 **`0x4b2af8`**），其中 `divss [0x1b9fc8]`（= `0x42480000` = **50.0f32**）⇒ 之后所有 `draw_arc`/`draw_polygon` 的坐标都是**棋盘单位**；`GraphwarPlane::draw`（`0x4b5df0`，调用点 `0x4b607d`）与 `AxisDrawer::draw`（`0x4e05b0`）同一条。
-- **结论**：回放屏**要**画准备圈（旧注释"回放不画准备圈"被证伪）：3 段 `draw_arc`（半径 `pos_radius×1.5`、宽 `0.3`、H=π/6、A0=V/120）在真帧里**有**（弧侧 `0x4b32e2 test %r14b,%r14b`）；3 个 `draw_polygon`（外凸箭头）在回放屏真帧里**没有**（径向直方图 r>23.3 px 为 0，箭头侧 `0x4b2fc0 cmp [rax+rdx],ebx` / `0x4b2fc3 je 0x4b37f0`：id 不在集合就跳过）。
+- 〔观测〕采集的回放帧有三段 `draw_arc`，半径 `pos_radius × 1.5`、宽 `0.3`、半张角 `π/6`、起始角 `V/120`。该帧没有外凸箭头（径向直方图 r > 23.3 px 为 0）。半张角与箭头随状态而变，详见 §87。
 - **结论**：光标 3 px 的落点由"当前揭示点数 × 点间距"决定，**它永远对不准是预期**（点序列是采样点，光标在采样点之间）。
 - **证据**：上列 vaddr；真帧径向直方图。
 - **档位**：观测（坐标系、弧/箭头有无）/ 推断（光标对不准的语义）。
 
-### 73.4 回放屏残余（客户端侧还没做的三件）
+### 73.4 回放屏后续核验
 
-- 真贴图（士兵/靶子仍是纯色方块）、`TimerLabel` 的显示、播完态的收尾动作。
+播放栏与 `TimerLabel` 见 §86，实体贴图、准备圈、死亡和回退见 §87。
 
 ## 74. 按真值修三屏：三个时序/取值错误、一处结构性列宽、GameSetup 玩家行重做
 
@@ -1507,3 +1506,26 @@
 
 - **〔Wave 3 Batch 3B 已切换〕**：5 节点回放版式与 `TimerLabel` / `ViewFunctionsLabel` / `PlayPauseButton` / `YButton` 均已迁入挂载于 `GraphwarRootNode` 的活体 Rust `GodotPlayScreenHost`（`src/graphwar_play_screen_control.rs`），`play_screen.gd` 仅委托 `/root/GraphwarRootNode`；只写那 5 个节点的 `visible`（含 `FireContainer`），Xvfb 1920×1160 `--flow replay --seed-replays` 实测 `replay_play` / `replay_end` 保持 `856 px (0.0384%)` 冻结基线且顶/底/回放栏 `0 px` 差。量版式用**真窗口** + `GW2_REPLAY_LAYOUT_DUMP=1`（headless 量不到）。
 
+## 87. 准备圈、阵亡显示和场景清理
+
+### 87.1 准备圈何时开始合拢
+
+〔观测〕Linux `EntityDrawer::draw`（`0x4b2890..0x4b3feb`）在 `0x4b2d1a` 访问游戏状态管理器。它逐个读取位置表里的 ID，先更新计时表，再看生命状态和是否轮到行动。等待发射名单 `pending_fire` 中的 ID 会被移出计时表（`0x4b321d → 0x486150`）。其余 ID 只在缺项时记下当前绘制刻 `V`（`0x4b32dd → 0x441c90`）。所以每个士兵独立计时。主场景由绘制器从当前客户端取数据，不再由根节点在轮到行动时写起点。
+
+〔逐位〕无起点时半张角 `H = π/6`。有起点 `V₀` 时按 `min(π/6 + (V − V₀)/60, 1.0733774899765125)` 计算。每个中心角隔 120°，三段弧在 `V − V₀ = 10π` 时相接。`0x4b366c/0x4b36fd/0x4b378a` 的弧半径先将位置半径转成 `f32` 再乘 1.5。本地真人额外调用 `0x4b30b7/0x4b30e8/0x4b3119 → 0x4b9a70`，这里半径用 `f64` 乘 1.5。记录的三角形每个顶点使用同一颜色。
+
+〔观测〕两种回合模式的合成事件均经客户端解帧与派发进入原版管理器。在等待阶段，`FunctionFire` 令相应 ID 退出等待名单，再发同一事件不会重置计时。进入 `SynchronizingResults` 后名单刷新，样本中单独的 `FunctionPoints` 没让该 ID 出列。回放快进跳过中间帧时，计时起点仍取第一次观察到出列的绘制刻。不能从圈的宽度精确倒推出提交报文的时间。
+
+### 87.2 为什么命中当帧贴图消失，名字却还在
+
+〔观测〕`process` 在 `0x4b5036` 查询生命，`0x4b503b` 检查脏标志。存活实体在脏帧由 `0x4b9530` 依次写缩放、位置、显示和水平翻转。死亡时 `0x4b5215/0x4b526c/0x4b52c3` 对三层都写 `visible=false`。这时三个节点仍在缓存里，之后恢复生命可再次显示。位置消失时才由 `0x4b548c..0x4b54b6` 对四张表做保留检查，释放失去位置的节点。
+
+〔逐位〕存活时由 `0x4b5188` 读取名字开关。死亡时 `0x4b5306` 单独查询死亡刻，用当前整数刻饱和减去死亡刻。差值 `d < 60` 时，即使名字开关关闭，也以 `1 + d/(−60)` 调 `update_name_label`。`0x4b99fe/0x4b9a23/0x4b9a41` 顺序写调色、位置和显示。满 60 刻或缺失死亡刻时隐藏已有的可见标签。靶子没有这段名字动画。
+
+〔观测〕标签查找入口 `0x4ba4a0` 在脏帧释放旧标签，查不到士兵归属或名字就不再创建，空字符串仍算查到。`0x4baa29` 使用 `res://name_label.tscn`。按所属玩家颜色、截断为整数的 `width / 50` 字号、2 像素黑描边和两侧各一个空格的名字写入，三次 `pop` 后挂载。`client/name_label.tscn` 与回收文本逐字节一致。
+
+### 87.3 清场会留下哪些状态
+
+〔观测〕`GraphwarPlane::update_entities` 将实体绘制器 `+0x108` 置 1，`process` 在 `0x4b5409` 清零。`clear_state` 同样置脏，保留实体节点缓存。效果绘制器更换活动粒子组的哈希表并保留待处理项。函数绘制器按桶顺序对各条线调用 `queue_free` 再清表，保留表容量。局部更新向量重置为一个 `(0, 0, 1000, 600)`。对照命令见 [验证 §43](06-verification.md)。
+
+〔未知〕当前主场景以客户端快照变化、尺寸与平面更新触发脏帧，未逐个还原六条订阅闭包的对象关系。效果与函数绘制器的持有方式、贴图加载路径也保留了工程适配。引擎接口实参的对拍范围不覆盖最终字体栅格化、节点自动名和全屏像素。

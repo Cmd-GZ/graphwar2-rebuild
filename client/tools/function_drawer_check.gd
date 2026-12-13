@@ -361,6 +361,18 @@ func _check_plane() -> void:
 	ok(int(c.get_child(0).call("point_count", 5)) == 6,
 		"进树/`_ready` 不会清掉已经喂进去的点（还是 6）")
 
+	var first_drawer := c.get_child(0)
+	ok(bool(plane.call("mount_live_drawers")), "挂载实机绘制层")
+	var ent := plane.call("entity_drawer") as Control
+	ok(ent != null, "实体层可见")
+	plane.call("clear_live_state")
+	ok(int(first_drawer.call("function_count")) == 0, "清场移除已有线条")
+	if ent != null:
+		ok(bool(ent.call("kernel_dirty")), "清场设置实体层脏标志")
+		await process_frame
+		await process_frame
+		ok(not bool(ent.call("kernel_dirty")), "实体层处理后清除脏标志")
+
 	c.queue_free()
 	await process_frame
 

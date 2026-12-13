@@ -2014,8 +2014,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4b8fe0		0x4b0	0x4ab	—	—	real-missing	str-game	L3-str	1	2	引用**强**游戏侧串（res:// / 类名 / 场景文件）：<unnamed>unknowndraw_polygonres://name_label.tscnexplicit panicM
 0x4b9490		0xa0	0x9b	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4b9530	entity_drawer.rs::EntityDrawer::update_sprite	0x2e0	0x2df	src/entity_drawer.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4b9810		0x260	0x25f	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
-0x4b9a70		0x400	0x3f3	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4b9810	entity_drawer.rs::EntityDrawer::update_name_label	0x260	0x25f	src/entity_drawer.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4b9810..0x4b9a6f，Android 0x4bf690 EntityDrawer::update_name_label，计于 0x4b9810，执行见 tools/entity_layout_oracle.py
+0x4b9a70	entity_drawer.rs::EntityDrawer::draw_offset_triangle	0x400	0x3f3	src/entity_drawer.rs	entry	implemented	entry:no-loc	L6-entry	3	0	观测 FDE 0x4b9a70..0x4b9e63，Android 0x4bf880 EntityDrawer::draw_offset_triangle，计于 0x4b9a70，执行见 tools/entity_ring_oracle.py
 0x4b9e70	entity_drawer.rs::EntityDrawer::get_entity_hat_sprite	0x630	0x62c	src/entity_drawer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4ba4a0	entity_drawer.rs::EntityDrawer::get_entity_name_label	0xc00	0xbf9	src/entity_drawer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bb0a0	entity_drawer.rs::EntityDrawer::get_entity_face_sprite	0x610	0x60d	src/entity_drawer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2039,8 +2039,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4bdc00		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（EntityDrawerprocessUpcast failed. This is a bug; please ；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4bdcc0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（EntityDrawerprocessUpcast failed. This is a bug; please ；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4bddb0		0x120	0x11b	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
-0x4bded0		0x3a0	0x3a0	—	—	na:gdext-glue	loc-gdext	L1-location	3	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
-0x4be270		0x170	0x161	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
+0x4bded0	graphwar_plane.rs::GraphwarPlane::clear_state	0x3a0	0x3a0	src/graphwar_plane.rs	entry	implemented	entry:no-loc	L6-entry	3	0	观测 FDE 0x4bded0..0x4be270，Android 0x4c3408 GraphwarPlane::clear_state，计于 0x4bded0，执行见 tools/plane_state_oracle.py
+0x4be270	graphwar_plane.rs::GraphwarPlane::update_entities	0x170	0x161	src/graphwar_plane.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4be270..0x4be3d1，Android 0x4c378c GraphwarPlane::update_entities，计于 0x4be270，执行见 tools/plane_state_oracle.py
 0x4be3e0	graphwar_plane.rs::GraphwarPlane::obstacle_partial_update_event	0x150	0x142	src/graphwar_plane.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4be530		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4be5f0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物

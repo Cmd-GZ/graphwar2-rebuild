@@ -3864,7 +3864,7 @@ pub mod live_runtime {
                     Some(GraphwarTeam::Team2) => 1u8,
                     _ => 0u8,
                 };
-                let alive = is_alive_byte(lm.get_alive(eid));
+                let alive = crate::graphwar_life_manager::is_drawable_alive_byte(lm.get_alive(eid));
                 let look_owner = owner.unwrap_or(eid);
                 let name = if is_target {
                     String::new()
@@ -3927,7 +3927,7 @@ pub mod live_runtime {
                     pos_y: coords[1],
                     radius: coords[2],
                     alive,
-                    dead_since_tick: self.dead_since_tick.get(&eid).copied(),
+                    dead_since_tick: lm.get_death_tick(eid),
                     name,
                     skin,
                     face,

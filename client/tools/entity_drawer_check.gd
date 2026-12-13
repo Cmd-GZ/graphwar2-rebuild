@@ -468,12 +468,23 @@ func _initialize() -> void:
 		+ "——布局被夹到下方时红")
 
 	# 8) 死亡淡出：alpha 来自 `entity_drawer::death_alpha`（0→1.0 / 30→0.5 / ≥60→0）
+	var death_alpha_zero := float(drawer.call("set_entity_dead_ticks", 0, 0))
+	ok(death_alpha_zero == 1.0 and label.visible and label.modulate.a == 1.0, "死亡当刻标签仍不透明")
+	for i in range(3):
+		ok(not kids[i].visible, "死亡当刻隐藏精灵层 %d" % i)
+	drawer.call("relayout")
 	var a30: float = float(drawer.call("set_entity_dead_ticks", 0, 30))
+	for i in range(3):
+		ok(not kids[i].visible, "淡出期间保持隐藏，层 %d" % i)
 	ok(is_equal_approx(a30, 0.5), "死了 30 刻 ⇒ alpha = 0.5（实际 %f）" % a30)
 	ok(is_equal_approx(label.modulate.a, 0.5), "label.modulate.a == 0.5（实际 %f）" % label.modulate.a)
 	var a60: float = float(drawer.call("set_entity_dead_ticks", 0, 60))
 	ok(is_equal_approx(a60, 0.0) and label.visible == false, "死了 ≥60 刻 ⇒ alpha = 0 且标签隐藏")
+	for i in range(3):
+		ok(not kids[i].visible, "淡出结束仍隐藏，层 %d" % i)
 	var a_back: float = float(drawer.call("set_entity_dead_ticks", 0, -1))
+	for i in range(3):
+		ok(kids[i].visible and kids[i] == control.get_child(i), "复活复用并显示原精灵层 %d" % i)
 	ok(is_equal_approx(a_back, 1.0) and label.visible == true, "复活（ticks = −1）⇒ alpha = 1 且标签可见")
 
 	# 9) 第二个实体：独立布局（x < 0 ⇒ 不翻面）

@@ -850,7 +850,7 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 13 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 17 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     out, files = {}, {}
     prev_end = 0
@@ -1806,6 +1806,12 @@ def _denom_ours_lookup(module, method, own_idx, all_idx, own_fn=None, all_fn=Non
         return "missing", ""
     if module == "graphwar_player_config" and method in ("new", "load"):
         return _denom_typed_lookup(module, "GraphwarPlayerConfig", method, own_idx, all_idx)
+    # 同名函数还出现在 PlaneIntent、GraphwarPlaneCore 和 EntityDrawerHost。
+    # 它们没有原版的节点借用与写入边界。按原版名选择节点 impl。
+    if module == "graphwar_plane" and method in ("clear_state", "update_entities"):
+        return _denom_typed_lookup(module, "GraphwarPlane", method, own_idx, all_idx)
+    if module == "entity_drawer" and method in ("update_name_label", "draw_offset_triangle"):
+        return _denom_typed_lookup(module, "EntityDrawer", method, own_idx, all_idx)
     if own_fn is not None and all_fn is not None:
         hit = own_fn.get(module, {}).get(method)
         if hit:

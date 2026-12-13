@@ -5,6 +5,10 @@ linux	end	android	module	owner	method	hard	probe
 0x3c5c50	0x3c5f68	0x3b79a8	graphwar_shot_calculator	GraphwarShotCalculator	calculate_corrected_function	—	tools/sampler_oracle.py
 0x3c5f70	0x3c62a7	0x3b7c70	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function_offset_str	—	tools/sampler_oracle.py
 0x47fd60	0x47ffa9	0x3c0da0	function_token	FunctionToken	new	—	tools/math_function_oracle.py
+0x4b9810	0x4b9a6f	0x4bf690	entity_drawer	EntityDrawer	update_name_label	—	tools/entity_layout_oracle.py
+0x4b9a70	0x4b9e63	0x4bf880	entity_drawer	EntityDrawer	draw_offset_triangle	—	tools/entity_ring_oracle.py
+0x4bded0	0x4be270	0x4c3408	graphwar_plane	GraphwarPlane	clear_state	—	tools/plane_state_oracle.py
+0x4be270	0x4be3d1	0x4c378c	graphwar_plane	GraphwarPlane	update_entities	—	tools/plane_state_oracle.py
 0x4eb450	0x4eb82b	0x444d2c	effect_drawer	EffectDrawer	step_effect	—	tools/effect_drawer_oracle.py
 0x4eb830	0x4eb920	0x44510c	math_function	MathFunction	remove_offset	0x4eb86a	tools/function_token_oracle.py
 0x4eb920	0x4eb9cb	0x44520c	math_function	MathFunction	evaluate_token	0x4eb94b	tools/function_token_oracle.py

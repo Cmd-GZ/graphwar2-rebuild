@@ -1085,9 +1085,9 @@ wine "$WIN"/deps/function_token_truth-*.exe --include-ignored --nocapture
 
 〔观测〕与 `81c8950` 的全局表比较，238 行有字段变化。101 条 F3 改用当前排除台账，69 条旧 F2 已是 F1，另 6 条成为 F1，3 行受推断传播影响，59 行来自区间核对。历史 T82 控制表实际读到 143 个地址，其中 89 个同类、52 个已有实现、2 个是切段。旧模块表漏掉的 10 条 GDExtension 记录已补齐。模块表中 `lin_F3` 共 101 条，`lin_F3_real` 为零。历史快照 `global_triage_refresh_diff.tsv` 保留。
 
-〔推断〕全局表的 `implemented` 436 条含 426 条 F1 和 10 个独立入口。其余类别为 `real-missing` 439、`unknown` 3,135、`na:std-mono` 1,495、`na:gdext-glue` 1,497、`na:other` 6,261。布局和邻居推断仍混在这些类别中，尤其不能把 439 当成确有缺口的源码函数数。一个源码函数可以有多份机器码。`GraphwarNodes` 泛型归属争议见 [C-20](CONFLICTS.md)。
+〔推断〕在 `6b94cd6`，全局表的 `implemented` 436 条含 426 条 F1 和 10 个独立入口。其余类别为 `real-missing` 439、`unknown` 3,135、`na:std-mono` 1,495、`na:gdext-glue` 1,497、`na:other` 6,261。布局和邻居推断仍混在这些类别中，尤其不能把 439 当成确有缺口的源码函数数。一个源码函数可以有多份机器码。`GraphwarNodes` 泛型归属争议见 [C-20](CONFLICTS.md)。
 
-〔未知〕不在入口表内的函数不依赖邻近 FDE 自动归并。`fixtures/denom_drawers_math_anchors.tsv` 中的 `landing` 只记录落点。两条实体绘制和两条平面更新仍须按原版执行顺序核对节点写入。
+〔未知〕不在入口表内的函数不依赖邻近 FDE 自动归并。`fixtures/denom_drawers_math_anchors.tsv` 中的 `landing` 只记录落点。两条实体绘制和两条平面更新在 §43 另做节点写入核对。
 
 复跑时先生成现行的 `function_coverage.tsv` 和 `denom_outside.tsv`。两项控制分别只关闭 T93 和入口核对。自检逐列比较完整 13,263 行，也会从结果反查每个区间是否恰有一个实现代表。
 
@@ -1102,4 +1102,30 @@ $PY tools/global_triage.py --self-check --baseline /tmp/no-t93.tsv --entries-bas
 $PY tools/test_global_triage.py
 $PY tools/function_token_oracle.py --check
 cargo test --offline --test function_token_truth
+```
+
+## 43. 实体绘制与清场的原版调用
+
+〔观测〕Linux 与 Android 的地址配对见 `fixtures/denom_drawers_math_anchors.tsv` 的 E1、E2、P1、P2。按 §42 的办法对照 `6b94cd6`，只有这四个 Linux 起点从 `na:gdext-glue` 移入 `implemented`。该类现为 440 行，其中 426 行有项目行号归属，12 行无行号，2 行的行号落在独立切段。内部重复分段 47 行，已有实现代表的分段 2 行。原有 527 分母与 82 个模块均不变。
+
+| Linux 范围（右端不含） | Android 入口 | 原版调用与核对范围 |
+|---|---|---|
+| `0x4b9810..0x4b9a6f` | `0x4bf690` | `process` 直接调用 `update_name_label`。记录 `modulate`、位置与显隐 |
+| `0x4b9a70..0x4b9e63` | `0x4bf880` | `draw` 三次调用 `draw_offset_triangle`。记录三角形的坐标与顶点颜色 |
+| `0x4bded0..0x4be270` | `0x4c3408` | `clear_state`，实体置脏、效果表、曲线释放、脏矩形 |
+| `0x4be270..0x4be3d1` | `0x4c378c` | `update_entities`，只将实体绘制器 `+0x108` 写为 1 |
+
+〔逐位〕Linux `0x4b2890` 读取真实客户端管理器。`entity_ring_truth.jsonl` 的 30 帧覆盖两种回合模式、分别提交、重复提交、同步、死亡与重新进入等待。对拍圆弧和三角形的浮点实参及各 ID 的计时表。`0x4b4b60` 和 `0x4ba4a0` 分别生成 `entity_layout_truth.jsonl` 的 17 组布局和 `entity_label_truth.jsonl` 的 12 组标签调用。固定控件最小尺寸与贴图宽度，比较每次写入的顺序、浮点实参及文本。前两行只执行 Linux 端，Android 地址来自符号配对。
+
+〔逐位〕`plane_state_truth.jsonl` 的 20 组同时执行两平台原码，比较调用次序、标志、矩形内容、容器长度与容量、哈希种子变化和待处理项。释放前后的裸地址不跨进程比较。以上均在引擎调用边界记录，未作像素等价断言。实机节点接线另由 `entity_replay_check.gd` 走合成回放验证，机制与剩余差异见 [客户端](16-client.md) 的“准备圈、阵亡显示和场景清理”。
+
+复跑时先按 [构建说明](18-build.md) 将带 `gdext-bindings` 的库放到 `client/`。入口对照另跑 §42 的控制组。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/entity_ring_oracle.py --check
+$PY tools/entity_layout_oracle.py --check
+$PY tools/plane_state_oracle.py --check
+cargo test --offline --test plane_drawers_slice2_truth --test entity_drawer
+godot --headless --path client --script res://tools/entity_replay_check.gd
 ```

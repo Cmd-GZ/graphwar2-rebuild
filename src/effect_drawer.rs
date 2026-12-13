@@ -471,9 +471,9 @@ impl EffectDrawerCore {
         }
     }
 
-    /// 清空全部活跃粒子组（对应 `GraphwarPlane::clear_state` 与断线分支）。
+    /// 平面清场重建活跃表，保留待取 ID（Linux 0x4eb2c0）。
     pub fn clear(&mut self) {
-        self.effects.clear();
+        self.effects = std::collections::HashMap::new();
     }
 
     /// 执行一次原版 `EffectDrawer::process`：
@@ -742,7 +742,7 @@ fn shared_integer_tick() -> Option<u32> {
 pub struct EffectDrawer {
     pending_effects: Vec<u32>,
     base: Base<Control>,
-    runtime: EffectRuntime,
+    pub(crate) runtime: EffectRuntime,
 
     backend: Option<Weak<RefCell<GraphwarBackend>>>,
     actual_tick_steps: i64,
