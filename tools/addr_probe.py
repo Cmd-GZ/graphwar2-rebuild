@@ -165,7 +165,8 @@ class Ctx:
         key = "%s:%d:%d" % (os.path.abspath(self.so), stat.st_size, int(stat.st_mtime))
         if cache and os.path.exists(cache):
             try:
-                k, idx = pickle.load(open(cache, "rb"))
+                with open(cache, "rb") as stream:
+                    k, idx = pickle.load(stream)
                 if k == key:
                     self._idx = idx
                     return idx
@@ -190,7 +191,8 @@ class Ctx:
         if cache:
             try:
                 os.makedirs(os.path.dirname(cache), exist_ok=True)
-                pickle.dump((key, idx), open(cache, "wb"))
+                with open(cache, "wb") as stream:
+                    pickle.dump((key, idx), stream)
             except Exception:
                 pass
         self._idx = idx
@@ -277,7 +279,8 @@ def ghidra_starts():
                 break
             d = os.path.dirname(d)
     if p and os.path.exists(p):
-        raw = pickle.load(open(p, "rb"))
+        with open(p, "rb") as stream:
+            raw = pickle.load(stream)
         _ST = sorted(int(x, 16) if isinstance(x, str) else int(x) for x in raw)
     return _ST
 

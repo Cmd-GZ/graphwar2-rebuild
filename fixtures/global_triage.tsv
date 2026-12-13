@@ -2,6 +2,7 @@
 # 一行 = 一个 Ghidra funcstart（13,263 个 .text 可分析函数），六类分类见文件头判据
 # 重算：.reference/venv/bin/python tools/global_triage.py
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
+# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
 #   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA
 addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
@@ -162,24 +163,24 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3a5620	graphwar_root_node::GraphwarRootNode::ready::{{closure}}	0x40	0x3c	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3a5660	graphwar_root_node.rs::GraphwarRootNode::ready::{{closure}}	0x100	0xf6	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3a5760	graphwar_root_node.rs::GraphwarRootNode::process	0x4f40	0x4f36	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3aa6a0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_root_node.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3aa820	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_root_node.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3aa6a0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x3aa820	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x3aa9a0		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	1	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
 0x3aaa60		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyProjectSettingsglobalize_pathOSget_environmentOshas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x3aab20		0x180	0x172	—	—	real-missing	str-game	L3-str	2	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：Graphwar II0.1.0The following required argument was not provided
 0x3aaca0		0x1c0	0x1b4	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refUpcast failed. This is a bug; please report it）⇒ gdext 侧产物
-0x3aae60	button_manager::ButtonManager::new::{{closure}}	0x40	0x3d	src/button_manager.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3aaea0	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	T82	L1-t82	9	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3aae60	button_manager::ButtonManager::new::{{closure}}	0x40	0x3d	src/button_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3aaea0	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	F3	L1-ledger	9	0	F3，na_ledger_full.tsv 核准 na:other
 0x3aafa0	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	implemented	F1	L1-location	7	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3ab0a0	graphwar_nodes::GraphwarNodes::get_node_by_name	0xf0	0xe2	src/graphwar_nodes.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3ab190	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	implemented	F1	L1-location	17	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3ab290	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	T82	L1-t82	4	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3ab390	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	T82	L1-t82	7	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3ab490	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	T82	L1-t82	5	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3ab290	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	F3	L1-ledger	4	0	F3，na_ledger_full.tsv 核准 na:other
+0x3ab390	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	F3	L1-ledger	7	0	F3，na_ledger_full.tsv 核准 na:other
+0x3ab490	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	F3	L1-ledger	5	0	F3，na_ledger_full.tsv 核准 na:other
 0x3ab590	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	implemented	F1	L1-location	24	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3ab690	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3ab790	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3ab890	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3ab690	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:other
+0x3ab790	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	F3	L1-ledger	2	0	F3，na_ledger_full.tsv 核准 na:other
+0x3ab890	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:other
 0x3ab990		0x390	0x38d	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3abd20		0x330	0x328	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3ac050		0x390	0x38a	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
@@ -208,10 +209,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3b4ec0	graphwar_root_node.rs::GraphwarRootNode::request_permissions_result	0x3d0	0x3c8	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b5290		0x100	0xff	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3b5390		0x330	0x328	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3b56c0	axis_drawer::?::_	0x250	0x24f	src/graphwar_root_node.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3b5910	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_root_node.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x3b5ac0	graphwar_root_node.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_root_node.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x220 ≤ 上限 0x721；调用点 0、表槽 1）
-0x3b5ce0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_root_node.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3b56c0	axis_drawer::?::_	0x250	0x24f	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x3b5910	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x3b5ac0	graphwar_root_node.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x3b5ce0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x3b5e90		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
 0x3b5f50		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
 0x3b6010		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
@@ -237,13 +238,13 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3b67c0		0x1e0	0x1d3	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3b69a0		0x180	0x17a	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3b6b20		0x150	0x145	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x3b6c70	—	0xd0	0xd0	src/graphwar_logger.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3b6c70	—	0xd0	0xd0	src/graphwar_logger.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x3b6d40		0xc0	0xba	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3b6e00	graphwar_root_node::GraphwarRootNode::ready::{{closure}}	0x90	0x85	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b6e90		0x40	0x3b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3b6ed0	graphwar_root_node::GraphwarRootNode::ready::{{closure}}	0x150	0x14a	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b7020	graphwar_root_node::GraphwarRootNode::ready::{{closure}}	0x90	0x85	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3b70b0	button_manager::ButtonManager::new::{{closure}}	0x90	0x86	src/button_manager.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
+0x3b70b0	button_manager::ButtonManager::new::{{closure}}	0x90	0x86	src/button_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b7140		0x10	0x1	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3b7150		0x310	0x2ad	—	—	na:gdext-glue	prop:gdext	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3b7460		0xf0	0xe9	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -302,7 +303,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3bf620		0x280	0x271	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3bf8a0		0x2b0	0x2ab	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3bfb50		0x280	0x271	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3bfdd0	—	0x260	0x25b	src/graphwar_audio_control.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3bfdd0	—	0x260	0x25b	src/graphwar_audio_control.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x3c0030		0x380	0x371	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3c03b0		0x210	0x20e	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3c05c0		0x200	0x1f2	—	—	na:other	third-party	L1-location	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs
@@ -323,10 +324,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3c1fc0	graphwar_team_manager.rs::GraphwarTeamManager::new	0x160	0x159	src/graphwar_team_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3c2120	graphwar_team_manager.rs::GraphwarTeamManager::get_team	0x1f0	0x1e2	src/graphwar_team_manager.rs	hard	implemented	F1	L1-location	22	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3c2310		0x220	0x217	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3c2530		0x690	0x689	—	—	na:std-mono	struct:sortmono	L2-struct	0	1	std 单态化特征 B：自递归 0/步长 /比较器 10+2/搬运 6/cmov 2/尺寸成对 True（0x690 字节）
+0x3c2530	graphwar_shot_calculator.rs::GraphwarShotCalculator::calculate_function	0x690	0x689	src/graphwar_shot_calculator.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x3c2530..0x3c2bb9，Android 0x3b5374 GraphwarShotCalculator::calculate_function，计于 0x3c2530，执行见 tools/sampler_oracle.py
 0x3c2bc0	graphwar_shot_calculator.rs::GraphwarShotCalculator::calculate_shot_results	0x3090	0x308d	src/graphwar_shot_calculator.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3c5c50		0x320	0x318	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3c5f70		0x340	0x337	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3c5c50	graphwar_shot_calculator.rs::GraphwarShotCalculator::calculate_corrected_function	0x320	0x318	src/graphwar_shot_calculator.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x3c5c50..0x3c5f68，Android 0x3b79a8 GraphwarShotCalculator::calculate_corrected_function，计于 0x3c5c50，执行见 tools/sampler_oracle.py
+0x3c5f70	graphwar_shot_calculator.rs::GraphwarShotCalculator::calculate_function_offset_str	0x340	0x337	src/graphwar_shot_calculator.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x3c5f70..0x3c62a7，Android 0x3b7c70 GraphwarShotCalculator::calculate_function_offset_str，计于 0x3c5f70，执行见 tools/sampler_oracle.py
 0x3c62b0	graphwar_plane_pos_manager.rs::GraphwarPlanePosManager::get_position	0x210	0x203	src/graphwar_plane_pos_manager.rs	hard	implemented	F1	L1-location	35	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3c64c0	graphwar_plane_pos_manager.rs::GraphwarPlanePosManager::set_position	0x1e0	0x1d9	src/graphwar_plane_pos_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3c66a0	graphwar_plane_pos_manager.rs::GraphwarPlanePosManager::get_all_positions	0x370	0x368	src/graphwar_plane_pos_manager.rs	hard	implemented	F1	L1-location	7	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -361,7 +362,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3ca530		0x2a0	0x66	—	—	na:gdext-glue	prop:gdext	L4-prop	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3ca7d0		0x1e0	0x1db	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3ca9b0		0x70	0x6a	—	—	real-missing	prop:game	L4-prop	9	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3caa20	graphwar_game_state_manager::GraphwarGameStateManager::request_update_function	0x430	0x426	src/graphwar_game_state_manager.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x3caa20	graphwar_game_state_manager::GraphwarGameStateManager::request_update_function	0x430	0x426	src/graphwar_game_state_manager.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x3cae50		0xa0	0xa0	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3caef0		0x190	0x184	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refvariant identifiera Display implementation ret）⇒ gdext 侧产物
 0x3cb080		0x1d0	0x1cd	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -411,45 +412,45 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3d0e30		0x30	0x29	—	—	unknown	str-weak-game	L3-str	0	1	只命中**弱**游戏词（SystemTimeErrorplayer_info_evententity_removed_e）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
 0x3d0e60		0x220	0x220	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/param_tuple/impls.rs
 0x3d1080		0x60	0x5b	—	—	na:other	prop:third	L4-prop	93	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x3d10e0	weak_caller::WeakCaller::call	0xf0	0xe7	src/weak_caller.rs	hard	implemented	F2	L1-location	3	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d11d0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d12c0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d13b0	weak_caller::WeakCaller::call	0xe0	0xd9	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1490	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	3	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1580	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1670	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	2	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1760	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1850	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	3	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1940	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	2	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1a30	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	7	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1b20	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1c10	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1d00	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	2	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1df0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	3	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1ee0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d1fd0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d20c0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d21b0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	5	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d22a0	weak_caller::WeakCaller::call	0xa0	0x95	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2340	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2430	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2520	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2610	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d26f0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d27d0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d28b0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2990	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2a70	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2b50	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	2	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2c30	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2d10	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2df0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2ed0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d2fb0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d3090	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d3170	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d3250	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3d3330	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x3d10e0	weak_caller::WeakCaller::call	0xf0	0xe7	src/weak_caller.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d11d0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d12c0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d13b0	weak_caller::WeakCaller::call	0xe0	0xd9	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1490	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1580	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1670	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1760	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1850	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1940	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1a30	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	7	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1b20	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1c10	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1d00	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1df0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1ee0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d1fd0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d20c0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d21b0	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	5	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d22a0	weak_caller::WeakCaller::call	0xa0	0x95	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2340	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2430	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2520	weak_caller::WeakCaller::call	0xf0	0xe4	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2610	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d26f0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d27d0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d28b0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2990	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2a70	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2b50	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2c30	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2d10	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2df0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2ed0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d2fb0	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d3090	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d3170	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d3250	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3d3330	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d3410		0x120	0x119	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3d3530		0x100	0xf8	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3d3630	graphwar_event_handler.rs::GraphwarEventHandler::process_events	0x2c0	0x2b7	src/graphwar_event_handler.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -471,17 +472,17 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3d86a0		0x340	0x33c	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（Message too largeFailed to write to tcp_stream.Failed to）⇒ gdext 侧产物
 0x3d89e0		0x5f0	0x5e9	—	—	na:std-mono	std:	L1-location	6	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3d8fd0		0x30	0x26	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（upcast_refMessage too largeFailed to write to tcp_stream）⇒ gdext 侧产物
-0x3d9000	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::add_tie_icon	0x3c0	0x3bc	src/graphwar_play_screen_control.rs	hard	implemented	F2	L1-location	2	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x3d9000	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::add_tie_icon	0x3c0	0x3bc	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d93c0		0x1d0	0x1c7	—	—	na:gdext-glue	str-godot	L3-str	6	0	引用 Godot 引擎/gdext 字符串（upcast_refMessage too largeFailed to write to tcp_stream）⇒ gdext 侧产物
 0x3d9590		0x5c0	0x5bc	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refMessage too largeFailed to write to tcp_stream）⇒ gdext 侧产物
 0x3d9b50	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::enable_replay_buttons	0x2f0	0x2ed	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	7	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d9e40	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::disable_replay_buttons	0x2f0	0x2ea	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3da130	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::update_end_game_pop_up	0x12b0	0x12ae	src/graphwar_play_screen_control.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x3da130	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::update_end_game_pop_up	0x12b0	0x12ae	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3db3e0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::add_player_victory_icon	0x1090	0x108e	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3dc470	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::update_names_button_texture	0x1c0	0x1c0	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3dc630	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::update_view_function_button_texture	0x1c0	0x1c0	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3dc7f0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::new	0x3c0	0x398	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3dcbb0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::process	0x2250	0x2242	src/graphwar_play_screen_control.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x3dcbb0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::process	0x2250	0x2242	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3dee00	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::handle_client_remote_event	0x3a30	0x3a24	src/graphwar_remote_event_handler.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3e2830	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::handle_server_remote_event	0x30e0	0x30d9	src/graphwar_remote_event_handler.rs	hard	implemented	F1	L1-location	6	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3e5910	graphwar_remote_event_handler.rs::GraphwarRemoteEventHandler::is_leader	0x170	0x168	src/graphwar_remote_event_handler.rs	hard	implemented	F1	L1-location	12	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -556,12 +557,12 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3f0070		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3f0090		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3f00b0		0x1c0	0x1b4	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refShowLocalButtonGraphwarLanVBoxexplicit panicfu；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x3f0270	function_button_manager.rs::FunctionButtonManager::new	0x440	0x440	src/function_button_manager.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3f06b0	function_button_manager.rs::FunctionButtonManager::new::{{closure}}	0x790	0x784	src/function_button_manager.rs	hard	implemented	F2	L1-location	1	1	Location src/… 硬归属；T38 台账 F2（已实现）
-0x3f0e40	function_history_recorder.rs::FunctionHistoryRecorder::handle_function_fire_event	0x240	0x236	src/function_history_recorder.rs	hard	implemented	F2	L1-location	0	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x3f0270	function_button_manager.rs::FunctionButtonManager::new	0x440	0x440	src/function_button_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3f06b0	function_button_manager.rs::FunctionButtonManager::new::{{closure}}	0x790	0x784	src/function_button_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x3f0e40	function_history_recorder.rs::FunctionHistoryRecorder::handle_function_fire_event	0x240	0x236	src/function_history_recorder.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f1080		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3f10a0		0x140	0x13c	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（function_info_eventtick_eventinternal error: entered unr）⇒ gdext 侧产物
-0x3f11e0	graphwar_obstacle_manager.rs::GraphwarObstacleData::draw_circle	0x3d0	0x3c8	src/graphwar_obstacle_manager.rs	hard	implemented	F2	L1-location	3	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x3f11e0	graphwar_obstacle_manager.rs::GraphwarObstacleData::draw_circle	0x3d0	0x3c8	src/graphwar_obstacle_manager.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f15b0	graphwar_obstacle_manager.rs::GraphwarObstacleManager::is_obstacle	0x1f0	0x1ec	src/graphwar_obstacle_manager.rs	hard	implemented	F1	L1-location	9	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f17a0	graphwar_obstacle_manager.rs::GraphwarObstacleManager::add_obstacle	0x200	0x1f4	src/graphwar_obstacle_manager.rs	hard	implemented	F1	L1-location	5	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f19a0	graphwar_obstacle_manager.rs::GraphwarObstacleManager::clear_obstacles	0x190	0x189	src/graphwar_obstacle_manager.rs	hard	implemented	F1	L1-location	8	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -606,7 +607,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x400790		0x90	0x88	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x400820		0x80	0x9	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x4008a0		0x280	0x50	—	—	real-missing	prop:game	L4-prop	5	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x400b20		0xc0	0xbd	—	—	unknown	no-evidence	L-none	3	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x400b20		0xc0	0xbd	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x400be0		0x120	0x41	—	—	real-missing	prop:game	L4-prop	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x400d00		0xd0	0x47	—	—	na:std-mono	prop:std	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
 0x400dd0		0x250	0x87	—	—	na:std-mono	prop:std	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
@@ -841,7 +842,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x417ef0		0x280	0x272	—	—	na:gdext-glue	str-godot	L3-str	4	0	引用 Godot 引擎/gdext 字符串（_user://campaign.savea Display implementation returned a）⇒ gdext 侧产物
 0x418170		0x240	0x233	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x4183b0		0x470	0x466	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x418820	graphwar_campaign_control.rs::GraphwarCampaignControl::show_hide_campaign_levels	0x2e0	0x2dd	src/graphwar_campaign_control.rs	hard	implemented	F2	L1-location	2	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x418820	graphwar_campaign_control.rs::GraphwarCampaignControl::show_hide_campaign_levels	0x2e0	0x2dd	src/graphwar_campaign_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x418b00		0x10	0x9	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x418b10		0x70	0x66	—	—	na:gdext-glue	prop:gdext	L4-prop	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x418b80		0x70	0x6c	—	—	na:gdext-glue	prop:gdext	L4-prop	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
@@ -862,15 +863,15 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x419fa0		0x630	0x568	—	—	na:gdext-glue	prop:gdext	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x41a5d0		0x2f0	0x2e7	—	—	na:gdext-glue	prop:gdext	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x41a8c0		0x110	0x101	—	—	na:gdext-glue	prop:gdext	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x41a9d0	—	0x170	0x164	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x41ab40	—	0x170	0x164	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x41a9d0	—	0x170	0x164	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	2	0	F3，na_ledger_full.tsv 核准 na:std-mono
+0x41ab40	—	0x170	0x164	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	2	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x41acb0		0x1b0	0x1a5	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x41ae60		0x6a0	0x69b	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x41b500	—	0x160	0x158	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x41b500	—	0x160	0x158	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x41b660		0xc0	0xbc	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x41b720	—	0x160	0x158	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x41b880	—	0x570	0x564	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x41bdf0	—	0x570	0x564	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x41b720	—	0x160	0x158	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
+0x41b880	—	0x570	0x564	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
+0x41bdf0	—	0x570	0x564	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x41c360		0x3c0	0x3b9	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x41c720		0x760	0x756	—	—	unknown	no-evidence	L-none	6	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x41ce80		0xa0	0xa0	—	—	na:gdext-glue	loc-gdext	L1-location	59	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/bounds.rs
@@ -955,7 +956,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x425a20		0x3b0	0x3a6	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
 0x425dd0		0x330	0x32d	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
 0x426100		0x330	0x32e	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
-0x426430	—	0x3b0	0x3ac	src/graphwar_root_node.rs	hard	na:gdext-glue	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x426430	—	0x3b0	0x3ac	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4267e0		0x200	0x1f1	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
 0x4269e0		0x330	0x32d	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
 0x426d10		0x360	0x35a	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
@@ -1017,7 +1018,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4330a0		0x2e0	0x2df	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
 0x433380		0x440	0x43f	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
 0x4337c0		0x440	0x43f	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
-0x433c00	—	0x4c0	0x4b7	src/graphwar_root_node.rs	hard	na:gdext-glue	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x433c00	—	0x4c0	0x4b7	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4340c0		0x440	0x43f	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
 0x434500		0x3a0	0x3a0	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
 0x4348a0		0x380	0x376	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/private.rs
@@ -1263,12 +1264,12 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x44e390		0x360	0x359	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x44e6f0		0x130	0x121	—	—	na:gdext-glue	region:gdext	L5-region	0	1	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x44e820		0xd0	0xc8	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x44e8f0	graphwar_game_server.rs::GameServerData::subscribe_to_room_info_updates::{{closure}}	0x900	0x8f9	src/graphwar_game_server.rs	hard	na:gdext-glue	region:gdext	L5-region	1	1	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x44e8f0	graphwar_game_server.rs::GameServerData::subscribe_to_room_info_updates::{{closure}}	0x900	0x8f9	src/graphwar_game_server.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x44f1f0		0xc0	0xb4	—	—	na:gdext-glue	region:gdext	L5-region	0	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x44f2b0		0x2b0	0x2a8	—	—	real-missing	str-game	L3-str	2	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：ed before reporting port.Failed to join server thread.Failed to 
 0x44f560		0x1f0	0x1f0	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x44f750		0x240	0x23c	—	—	real-missing	str-game	L3-str	4	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：Failed to join server thread.Failed to spawn game server threade
-0x44f990	graphwar_game_server.rs::GraphwarGameServer::start	0x730	0x72c	src/graphwar_game_server.rs	hard	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x44f990	graphwar_game_server.rs::GraphwarGameServer::start	0x730	0x72c	src/graphwar_game_server.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4500c0	graphwar_game_server.rs::game_server_thread	0x39a0	0x3999	src/graphwar_game_server.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x453a60	graphwar_life_manager.rs::GraphwarLifeManager::get_death_tick	0x200	0x1fe	src/graphwar_life_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x453c60	graphwar_life_manager.rs::GraphwarLifeManager::get_all_entities	0x180	0x174	src/graphwar_life_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1326,7 +1327,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x459990		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4599b0		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4599d0		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4599f0	graphwar_client_connection_handler.rs::GraphwarClientConnectionHandler::new	0x530	0x527	src/graphwar_client_connection_handler.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x4599f0	graphwar_client_connection_handler.rs::GraphwarClientConnectionHandler::new	0x530	0x527	src/graphwar_client_connection_handler.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x459f20	graphwar_client_connection_handler.rs::GraphwarClientConnectionHandler::tick	0x420	0x415	src/graphwar_client_connection_handler.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x45a340	graphwar_client_connection_handler.rs::GraphwarClientConnectionHandler::connect	0x220	0x21d	src/graphwar_client_connection_handler.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x45a560	graphwar_server_connection_handler.rs::GraphwarServerConnectionHandler::forward_event	0x150	0x14d	src/graphwar_server_connection_handler.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1389,13 +1390,13 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x45e530		0x50	0x41	—	—	real-missing	prop:game	L4-prop	7	3	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x45e580		0x50	0x41	—	—	real-missing	prop:game	L4-prop	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x45e5d0		0x540	0x2fb	—	—	na:std-mono	struct:sortmono	L2-struct	9	0	std 单态化特征 A：自递归 2/步长 0x68,0x68/比较器 0+0/搬运 0/cmov 0/尺寸成对 True（0x540 字节）
-0x45eb10		0x90	0x8c	—	—	unknown	no-evidence	L-none	4	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x45eb10		0x90	0x8c	—	—	real-missing	prop:game	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x45eba0		0x260	0x41	—	—	real-missing	prop:game	L4-prop	13	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x45ee00		0xc0	0x93	—	—	real-missing	prop:game	L4-prop	4	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x45eec0		0x50	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x45ef10		0x190	0x41	—	—	real-missing	prop:game	L4-prop	19	4	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x45f0a0		0xc0	0xc0	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x45f160		0xd0	0xaf	—	—	unknown	no-evidence	L-none	41	3	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x45f160		0xd0	0xaf	—	—	real-missing	prop:game	L4-prop	41	3	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x45f230		0x300	0x258	—	—	unknown	no-evidence	L-none	7	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x45f530		0x140	0xdc	—	—	unknown	no-evidence	L-none	7	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x45f670		0x1d0	0xd5	—	—	real-missing	prop:game	L4-prop	10	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -1409,9 +1410,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4600b0		0x10	0xd	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（description() is deprecated; use Displaycalled `Result::）⇒ gdext 侧产物
 0x4600c0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4600d0		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4600e0	—	0x100	0x100	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4600e0	—	0x100	0x100	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x4601e0		0x110	0x10e	—	—	na:std-mono	struct:sortmono	L2-struct	1	0	std 单态化特征 A：自递归 3/步长 0xe0/比较器 0+0/搬运 0/cmov 1/尺寸成对 True（0x110 字节）
-0x4602f0	—	0x100	0x100	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4602f0	—	0x100	0x100	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x4603f0		0xd0	0xc2	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4604c0		0x130	0x12d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4605f0		0x130	0x12d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -1478,7 +1479,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x462b50		0xc0	0xb7	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x462c10	graphwar_turn_manager.rs::GraphwarTurnManager::get_turn_mode	0x110	0x104	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x462d20	graphwar_turn_manager.rs::GraphwarTurnManager::set_turn_mode	0x1a0	0x19e	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	6	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x462ec0	graphwar_turn_manager.rs::GraphwarTurnManager::get_end_of_turn_tick	0x120	0x111	src/graphwar_turn_manager.rs	hard	implemented	F2	L1-location	2	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x462ec0	graphwar_turn_manager.rs::GraphwarTurnManager::get_end_of_turn_tick	0x120	0x111	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x462fe0	graphwar_turn_manager.rs::GraphwarTurnManager::send_all_info_events	0x190	0x18e	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x463170	graphwar_turn_manager.rs::GraphwarTurnManager::set_end_of_turn_tick	0x1d0	0x1c9	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x463340	graphwar_turn_manager.rs::GraphwarTurnManager::get_current_turn_players	0x120	0x11f	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1488,7 +1489,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x463770		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x463790	graphwar_turn_manager.rs::GraphwarTurnManager::new	0x160	0x159	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4638f0	graphwar_turn_manager.rs::GraphwarTurnManager::set_turn	0x4b0	0x4af	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x463da0	graphwar_turn_manager.rs::GraphwarTurnManager::next_turn	0xc40	0xc36	src/graphwar_turn_manager.rs	hard	implemented	F2	L1-location	2	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x463da0	graphwar_turn_manager.rs::GraphwarTurnManager::next_turn	0xc40	0xc36	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4649e0		0x220	0x217	—	—	na:other	prop:third	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x464c00		0x110	0x107	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（rgbConnectingSetupWaitingForFunctionsCalculating）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
 0x464d10	graphwar_color_manager.rs::GraphwarColorManager::add_team_color	0x360	0x351	src/graphwar_color_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1504,11 +1505,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4658f0		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x465910	graphwar_target_manager.rs::GraphwarTargetManager::new	0x160	0x159	src/graphwar_target_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x465a70	graphwar_level_generator.rs::GraphwarLevelGenerator::place_entity	0x730	0x72c	src/graphwar_level_generator.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4661a0	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_level::{{closure}}	0xa80	0xa75	src/graphwar_level_generator.rs	hard	real-missing	T82	L1-t82	1	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4661a0	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_level::{{closure}}	0xa80	0xa75	src/graphwar_level_generator.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x466c20		0x20	0x1e	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x466c40	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_terrain	0xe0	0xdc	src/graphwar_level_generator.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x466d20	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_level_custom	0x810	0x806	src/graphwar_level_generator.rs	hard	implemented	F1	L1-location	22	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x467530	graphwar_path_calculator.rs::GraphwarPathCalculator::calculate_paths	0x1520	0x1517	src/graphwar_path_calculator.rs	hard	real-missing	T82	L1-t82	17	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x467530	graphwar_path_calculator.rs::GraphwarPathCalculator::calculate_paths	0x1520	0x1517	src/graphwar_path_calculator.rs	hard	implemented	F1	L1-location	17	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x468a50	graphwar_graphics_manager.rs::GraphwarGraphicsManager::set_hat_graphics	0x110	0x107	src/graphwar_graphics_manager.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x468b60	graphwar_graphics_manager.rs::GraphwarGraphicsManager::set_face_graphics	0x110	0x107	src/graphwar_graphics_manager.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x468c70	graphwar_graphics_manager.rs::GraphwarGraphicsManager::set_skin_graphics	0x110	0x107	src/graphwar_graphics_manager.rs	hard	implemented	F1	L1-location	5	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1599,7 +1600,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4739c0	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_new_player	0x340	0x337	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x473d00	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_chat_message	0x150	0x145	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x473e50	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_change_team	0x350	0x343	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4741a0	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_graphics_info	0x2f0	0x2e8	src/graphwar_game_state_manager.rs	hard	implemented	F2	L1-location	0	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x4741a0	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_graphics_info	0x2f0	0x2e8	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x474490	graphwar_game_state_manager.rs::GraphwarGameStateManager::setup_and_start_game	0x580	0x574	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x474a10	graphwar_game_state_manager.rs::GraphwarGameStateManager::add_soldier_to_player	0xab0	0xaaf	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	6	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4754c0	graphwar_game_state_manager.rs::GraphwarGameStateManager::request_fire_function	0xd0	0xc5	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1729,7 +1730,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x47faf0		0xa0	0x9b	—	—	na:gdext-glue	loc-gdext	L1-location	5	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
 0x47fb90		0x160	0x15e	—	—	na:gdext-glue	loc-gdext	L1-location	257	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
 0x47fcf0		0x70	0x62	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x47fd60		0x250	0x249	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x47fd60	function_token.rs::FunctionToken::new	0x250	0x249	src/function_token.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x47fd60..0x47ffa9，Android 0x3c0da0 FunctionToken::new，计于 0x47fd60，执行见 tools/math_function_oracle.py
 0x47ffb0		0x1e0	0x1d2	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：VAR_XVAR_YVAR_DYADDUNARY_MINUSDIVIDEPOWLOGLNEXPABSSINCOSTANCONST
 0x480190		0x10	0x9	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4801a0		0xd	0x18	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -1745,11 +1746,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x480790		0x90	0x81	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
 0x480820		0x250	0x249	—	—	real-missing	prop:game	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x480a70		0x6d0	0x6cf	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x481140	—	0x730	0x721	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x481870	—	0x730	0x721	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	2	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x481140	—	0x730	0x721	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	2	0	F3，na_ledger_full.tsv 核准 na:std-mono
+0x481870	—	0x730	0x721	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	2	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x481fa0		0x610	0x60a	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x4825b0	—	0x670	0x66f	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x482c20	—	0x670	0x66f	src/graphwar_function_evolutionator.rs	hard	na:std-mono	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4825b0	—	0x670	0x66f	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:std-mono
+0x482c20	—	0x670	0x66f	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:std-mono
 0x483290		0x170	0x166	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rand-0.8.5/src/seq/mod.rs
 0x483400		0x20	0x11	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x483420		0x130	0x12c	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -1982,10 +1983,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4b1c80		0x120	0x114	—	—	unknown	no-evidence	L-none	119	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4b1da0		0x120	0x114	—	—	unknown	no-evidence	L-none	5	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4b1ec0		0xa0	0xa0	—	—	na:gdext-glue	loc-gdext	L1-location	3	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/tools/save_load.rs
-0x4b1f60	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/entity_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4b20e0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/entity_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4b2260	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_plane.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4b23e0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_plane.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4b1f60	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/entity_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4b20e0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/entity_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4b2260	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_plane.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4b23e0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_plane.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4b2560		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4b2620		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（EntityDrawerprocessUpcast failed. This is a bug; please ；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4b26e0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（EntityDrawerprocessUpcast failed. This is a bug; please ；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
@@ -2007,8 +2008,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4b83f0	graphwar_plane.rs::GraphwarPlane::process	0x3f0	0x3e2	src/graphwar_plane.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b87e0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyEntityDrawerprocessUpcast failed. This is a bug; pl；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4b88a0		0x30	0x2b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4b88d0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_setup_control.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4b8a50	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_setup_control.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4b88d0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_setup_control.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4b8a50	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_setup_control.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4b8bd0		0x410	0x401	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x4b8fe0		0x4b0	0x4ab	—	—	real-missing	str-game	L3-str	1	2	引用**强**游戏侧串（res:// / 类名 / 场景文件）：<unnamed>unknowndraw_polygonres://name_label.tscnexplicit panicM
 0x4b9490		0xa0	0x9b	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2019,31 +2020,31 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4ba4a0	entity_drawer.rs::EntityDrawer::get_entity_name_label	0xc00	0xbf9	src/entity_drawer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bb0a0	entity_drawer.rs::EntityDrawer::get_entity_face_sprite	0x610	0x60d	src/entity_drawer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bb6b0	entity_drawer.rs::EntityDrawer::get_entity_skin_sprite	0x610	0x60d	src/entity_drawer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4bbcc0	axis_drawer::?::_	0x220	0x219	src/entity_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bbee0	axis_drawer::?::_	0x1b0	0x1a6	src/entity_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bc090	graphwar_button::?::_	0x1b0	0x1a8	src/entity_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bc240	axis_drawer::?::_	0x250	0x24f	src/entity_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bc490	axis_drawer::?::_	0x220	0x219	src/graphwar_plane.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bc6b0	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_plane.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bc860	axis_drawer::?::_	0x250	0x24f	src/graphwar_plane.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bcab0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_plane.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bcc60	graphwar_setup_control.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_setup_control.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x220 ≤ 上限 0x721；调用点 0、表槽 1）
-0x4bce80	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_setup_control.rs	hard	na:gdext-glue	struct:G1	L2-struct	0	1	结构证据 G1（体积 0x1b0 ≤ 上限 0x721；调用点 0、表槽 1）
-0x4bd030	axis_drawer::?::_	0x250	0x24f	src/graphwar_setup_control.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x250 ≤ 上限 0x721；调用点 0、表槽 1）
-0x4bd280	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_setup_control.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x1b0 ≤ 上限 0x721；调用点 0、表槽 1）
-0x4bd430	graphwar_long_press_animation.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x220 ≤ 上限 0x721；调用点 0、表槽 1）
-0x4bd650	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bd800	axis_drawer::?::_	0x250	0x24f	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4bda50	axis_drawer::?::_	0x1b0	0x1aa	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4bbcc0	axis_drawer::?::_	0x220	0x219	src/entity_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bbee0	axis_drawer::?::_	0x1b0	0x1a6	src/entity_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bc090	graphwar_button::?::_	0x1b0	0x1a8	src/entity_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bc240	axis_drawer::?::_	0x250	0x24f	src/entity_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bc490	axis_drawer::?::_	0x220	0x219	src/graphwar_plane.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bc6b0	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_plane.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bc860	axis_drawer::?::_	0x250	0x24f	src/graphwar_plane.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bcab0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_plane.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bcc60	graphwar_setup_control.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_setup_control.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bce80	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_setup_control.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bd030	axis_drawer::?::_	0x250	0x24f	src/graphwar_setup_control.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bd280	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_setup_control.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bd430	graphwar_long_press_animation.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bd650	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bd800	axis_drawer::?::_	0x250	0x24f	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4bda50	axis_drawer::?::_	0x1b0	0x1aa	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4bdc00		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（EntityDrawerprocessUpcast failed. This is a bug; please ；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4bdcc0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（EntityDrawerprocessUpcast failed. This is a bug; please ；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4bddb0		0x120	0x11b	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
 0x4bded0		0x3a0	0x3a0	—	—	na:gdext-glue	loc-gdext	L1-location	3	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
 0x4be270		0x170	0x161	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
-0x4be3e0	graphwar_plane.rs::GraphwarPlane::obstacle_partial_update_event	0x150	0x142	src/graphwar_plane.rs	hard	implemented	F2	L1-location	2	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x4be3e0	graphwar_plane.rs::GraphwarPlane::obstacle_partial_update_event	0x150	0x142	src/graphwar_plane.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4be530		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4be5f0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4be6e0	graphwar_draw_util.rs::GraphwarDrawUtil::get_team_overview	0x690	0x68d	src/graphwar_draw_util.rs	hard	implemented	F2	L1-location	8	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x4be6e0	graphwar_draw_util.rs::GraphwarDrawUtil::get_team_overview	0x690	0x68d	src/graphwar_draw_util.rs	hard	implemented	F1	L1-location	8	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bed70		0x1b0	0x1a7	—	—	na:gdext-glue	str-godot	L3-str	6	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
 0x4bef20	graphwar_audio_control.rs::GraphwarAudioControl::game_state_event	0xe0	0xd4	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bf000		0x90	0x86	—	—	na:gdext-glue	str-godot	L3-str	5	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
@@ -2055,7 +2056,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4bf460		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4bf480		0xd0	0xc1	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
 0x4bf550	graphwar_audio_control.rs::GraphwarAudioControl::new	0x8c0	0x8b6	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4bfe10	graphwar_audio_control.rs::GraphwarAudioControl::process	0x13c0	0x13bc	src/graphwar_audio_control.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
+0x4bfe10	graphwar_audio_control.rs::GraphwarAudioControl::process	0x13c0	0x13bc	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c11d0	graphwar_audio_control.rs::GraphwarAudioControl::set_muted	0x250	0x242	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c1420		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4c14e0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
@@ -2065,7 +2066,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4c1810		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4c1900		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4c19f0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4c1ae0	graphwar_setup_control::GraphwarSetupControl::clear_state	0x360	0x35b	src/graphwar_texture_loader.rs	hard	real-missing	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4c1ae0	graphwar_setup_control::GraphwarSetupControl::clear_state	0x360	0x35b	src/graphwar_texture_loader.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c1e40	graphwar_setup_control.rs::GraphwarSetupControl::update_name	0x300	0x2fe	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c2140	graphwar_setup_control.rs::GraphwarSetupControl::update_rank	0x6b0	0x6a7	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c27f0	graphwar_setup_control.rs::GraphwarSetupControl::on_text_change	0x3a0	0x39c	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2096,14 +2097,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d1d50	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xb0	0xa2	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d1e00	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0x60	0x58	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d1e60	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xb0	0xa2	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4d1f10	graphwar_setup_control::GraphwarSetupControl::ready	0x640	0x63e	src/graphwar_setup_control.rs	hard	implemented	F2	L1-location	1	1	Location src/… 硬归属；T38 台账 F2（已实现）
+0x4d1f10	graphwar_setup_control::GraphwarSetupControl::ready	0x640	0x63e	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d2550	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xb0	0xa2	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4d2600	graphwar_setup_control::GraphwarSetupControl::ready	0x970	0x96f	src/graphwar_setup_control.rs	hard	implemented	F2	L1-location	1	1	Location src/… 硬归属；T38 台账 F2（已实现）
-0x4d2f70	graphwar_setup_control::GraphwarSetupControl::ready	0x210	0x202	src/graphwar_setup_control.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
-0x4d3180	graphwar_setup_control.rs::GraphwarSetupControl::process	0x3e40	0x3e37	src/graphwar_setup_control.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
+0x4d2600	graphwar_setup_control::GraphwarSetupControl::ready	0x970	0x96f	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4d2f70	graphwar_setup_control::GraphwarSetupControl::ready	0x210	0x202	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4d3180	graphwar_setup_control.rs::GraphwarSetupControl::process	0x3e40	0x3e37	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d6fc0		0xc00	0xbfa	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x4d7bc0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4d7d40	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4d7bc0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4d7d40	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4d7ec0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（processUpcast failed. This is a bug; please report it.on；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4d7f80		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	1	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarLongPressAnimationuser://crash_log.txt<unnamed>unknowndr
 0x4d8040		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyEntityDrawerprocessUpcast failed. This is a bug; pl；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
@@ -2217,8 +2218,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4dcbc0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4dcc80		0x30	0x24	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dccb0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4dcd70	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/axis_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4dcef0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/axis_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4dcd70	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/axis_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4dcef0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/axis_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4dd070		0x2e0	0x2d9	—	—	na:gdext-glue	loc-gdext	L1-location	3	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /mnt/m2/godot/projects/Graphwar/rust/target/x86_64-unknown-linux-gnu/release/build/godot-ffi-f36ae4379ea843e6/out/table_servers_classes.rs
 0x4dd350		0x2e0	0x2d7	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /mnt/m2/godot/projects/Graphwar/rust/target/x86_64-unknown-linux-gnu/release/build/godot-ffi-f36ae4379ea843e6/out/table_scene_classes.rs
 0x4dd630		0x1b0	0x1a9	—	—	na:gdext-glue	loc-gdext	L1-location	3	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/traits.rs
@@ -2245,25 +2246,25 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4e0070		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e0130		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（AxisDrawerprocessupcast_refEffectDrawerGraphwarSetupCont；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e01f0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（AxisDrawerprocessupcast_refEffectDrawerGraphwarSetupCont；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e02b0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/effect_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e0430	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/effect_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4e02b0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/effect_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e0430	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/effect_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e05b0		0x670	0x668	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（upcast_refEffectDrawerGraphwarSetupControlGraphwarFuncti；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e0c20		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e0ce0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（processupcast_refEffectDrawerGraphwarSetupControlGraphwa；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e0da0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（EffectDrawerGraphwarSetupControlGraphwarFunctionInputUpc；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e0e60	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_button.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e0fe0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_button.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e1160	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/player_showcase.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e12e0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/player_showcase.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4e0e60	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_button.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e0fe0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_button.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e1160	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/player_showcase.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e12e0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/player_showcase.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e1460		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e1520	effect_drawer.rs::EffectDrawer::draw	0x1090	0x108f	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e25b0	effect_drawer.rs::EffectDrawer::ready	0x480	0x473	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e2a30	effect_drawer.rs::EffectDrawer::ready::{{closure}}	0x320	0x317	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4e2d50	effect_drawer::EffectDrawer::ready	0x230	0x222	src/effect_drawer.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
+0x4e2d50	effect_drawer::EffectDrawer::ready	0x230	0x222	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e2f80	effect_drawer.rs::EffectDrawer::process	0xb50	0xb45	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e3ad0		0x30	0x24	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4e3b00	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e3c80	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4e3b00	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e3c80	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e3e00		0x120	0x118	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4e3f20		0x380	0x37d	—	—	na:gdext-glue	loc-gdext	L1-location	0	1	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
 0x4e42a0		0x160	0x160	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
@@ -2281,44 +2282,44 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4e4ec0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（PlayerShowcaseGraphwarLanVBoxAudioServerget_bus_indexCon；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e4f80		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e5040		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（PlayerShowcaseGraphwarLanVBoxAudioServerget_bus_indexCon；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e5100	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_ad_switch.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e5280	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_ad_switch.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4e5100	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_ad_switch.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e5280	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_ad_switch.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e5400	player_showcase.rs::PlayerShowcase::draw	0x1080	0x1076	src/player_showcase.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e6480	player_showcase.rs::PlayerShowcase::ready	0x470	0x46b	src/player_showcase.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e68f0	player_showcase.rs::PlayerShowcase::process	0x290	0x290	src/player_showcase.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e6b80		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e6c40		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarLanVBoxAudioServerget_bus_indexControladd_theme_；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e6d00		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e6dc0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_function_input.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e6f40	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_function_input.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e70c0	graphwar_root_node::?::_	0x1a0	0x19c	src/axis_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e7260	graphwar_root_node::?::_	0x210	0x20f	src/axis_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e7470	axis_drawer.rs::_::__init::__inner_init	0x250	0x245	src/axis_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e76c0	axis_drawer::?::_	0x1b0	0x1aa	src/axis_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e7870	axis_drawer::?::_	0x1b0	0x1aa	src/effect_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e7a20	graphwar_root_node::?::_	0x1a0	0x19c	src/effect_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e7bc0	effect_drawer.rs::_::__init::__inner_init	0x250	0x245	src/effect_drawer.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x250 ≤ 上限 0x721；调用点 0、表槽 1）
-0x4e7e10	graphwar_root_node::?::_	0x210	0x20f	src/effect_drawer.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e8020	graphwar_button.rs::_::__init::__inner_init	0x210	0x20f	src/graphwar_button.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x210 ≤ 上限 0x721；调用点 0、表槽 1）
-0x4e8230	graphwar_root_node::?::_	0x1a0	0x19c	src/graphwar_button.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e83d0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_button.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e8580	graphwar_root_node::?::_	0x250	0x245	src/graphwar_button.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e87d0	graphwar_root_node::?::_	0x1a0	0x19c	src/player_showcase.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e8970	graphwar_button::?::_	0x1b0	0x1a8	src/player_showcase.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e8b20	graphwar_root_node::?::_	0x250	0x245	src/player_showcase.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e8d70	graphwar_root_node::?::_	0x210	0x20f	src/player_showcase.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e8f80	graphwar_root_node::?::_	0x250	0x245	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e91d0	axis_drawer::?::_	0x1b0	0x1aa	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e9380	graphwar_root_node::?::_	0x210	0x20f	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e9590	graphwar_root_node::?::_	0x1a0	0x19c	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e9730	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_ad_switch.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e98e0	graphwar_root_node::?::_	0x210	0x20f	src/graphwar_ad_switch.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e9af0	graphwar_root_node::?::_	0x1a0	0x19c	src/graphwar_ad_switch.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4e9c90	graphwar_ad_switch.rs::_::__init::__inner_init	0x250	0x245	src/graphwar_ad_switch.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x250 ≤ 上限 0x721；调用点 0、表槽 1）
-0x4e9ee0	graphwar_root_node::?::_	0x1a0	0x19c	src/graphwar_function_input.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4ea080	graphwar_root_node::?::_	0x250	0x245	src/graphwar_function_input.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4ea2d0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_function_input.rs	hard	na:gdext-glue	T82	L1-t82	0	1	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4ea480	graphwar_function_input.rs::_::__init::__inner_init	0x210	0x20f	src/graphwar_function_input.rs	hard	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x210 ≤ 上限 0x721；调用点 0、表槽 1）
+0x4e6dc0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_function_input.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e6f40	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_function_input.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e70c0	graphwar_root_node::?::_	0x1a0	0x19c	src/axis_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e7260	graphwar_root_node::?::_	0x210	0x20f	src/axis_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e7470	axis_drawer.rs::_::__init::__inner_init	0x250	0x245	src/axis_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e76c0	axis_drawer::?::_	0x1b0	0x1aa	src/axis_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e7870	axis_drawer::?::_	0x1b0	0x1aa	src/effect_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e7a20	graphwar_root_node::?::_	0x1a0	0x19c	src/effect_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e7bc0	effect_drawer.rs::_::__init::__inner_init	0x250	0x245	src/effect_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e7e10	graphwar_root_node::?::_	0x210	0x20f	src/effect_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e8020	graphwar_button.rs::_::__init::__inner_init	0x210	0x20f	src/graphwar_button.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e8230	graphwar_root_node::?::_	0x1a0	0x19c	src/graphwar_button.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e83d0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_button.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e8580	graphwar_root_node::?::_	0x250	0x245	src/graphwar_button.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e87d0	graphwar_root_node::?::_	0x1a0	0x19c	src/player_showcase.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e8970	graphwar_button::?::_	0x1b0	0x1a8	src/player_showcase.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e8b20	graphwar_root_node::?::_	0x250	0x245	src/player_showcase.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e8d70	graphwar_root_node::?::_	0x210	0x20f	src/player_showcase.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e8f80	graphwar_root_node::?::_	0x250	0x245	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e91d0	axis_drawer::?::_	0x1b0	0x1aa	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e9380	graphwar_root_node::?::_	0x210	0x20f	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e9590	graphwar_root_node::?::_	0x1a0	0x19c	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e9730	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_ad_switch.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e98e0	graphwar_root_node::?::_	0x210	0x20f	src/graphwar_ad_switch.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e9af0	graphwar_root_node::?::_	0x1a0	0x19c	src/graphwar_ad_switch.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e9c90	graphwar_ad_switch.rs::_::__init::__inner_init	0x250	0x245	src/graphwar_ad_switch.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4e9ee0	graphwar_root_node::?::_	0x1a0	0x19c	src/graphwar_function_input.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4ea080	graphwar_root_node::?::_	0x250	0x245	src/graphwar_function_input.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4ea2d0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_function_input.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
+0x4ea480	graphwar_function_input.rs::_::__init::__inner_init	0x210	0x20f	src/graphwar_function_input.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4ea690		0x4c	0xc2d	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ea6dc		0x1c4	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4ea8a0		0x11c	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2327,68 +2328,68 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4eab32		0x174	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4eaca6		0x61a	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4eb2c0		0x190	0x184	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb450		0xde	0x3db	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4eb52e		0x2b	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb559		0x24	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb57d		0x72	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb5ef		0x6c	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb65b		0x145	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb7a0		0x51	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb7f1		0x1d	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb80e		0x6	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb814		0x1c	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb830		0x3a	0xf0	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4eb450	effect_drawer.rs::EffectDrawer::step_effect	0xde	0x3db	src/effect_drawer.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py
+0x4eb52e		0x2b	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py
+0x4eb559		0x24	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py
+0x4eb57d		0x72	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py
+0x4eb5ef		0x6c	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py
+0x4eb65b		0x145	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py
+0x4eb7a0		0x51	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py
+0x4eb7f1		0x1d	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py
+0x4eb80e		0x6	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py
+0x4eb814		0x1c	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py
+0x4eb830	math_function.rs::MathFunction::remove_offset	0x3a	0xf0	src/math_function.rs	entry	na:other	dup:represented	L6-entry	0	1	观测 FDE 0x4eb830..0x4eb920，Android 0x44510c MathFunction::remove_offset，计于 0x4eb86a，执行见 tools/function_token_oracle.py
 0x4eb86a	math_function.rs::MathFunction::remove_offset	0xb6	—	src/math_function.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4eb920		0x2b	0xab	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eb94b	—	0x85	—	src/math_function.rs	hard	unknown	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
-0x4eb9d0		0x131	0x210	—	—	real-missing	prop:game	L4-prop	16	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4ebb01		0x58	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ebb59		0xf	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ebb68	—	0x78	—	src/math_function.rs	hard	unknown	T82	L1-t82	0	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x4eb920	math_function.rs::MathFunction::evaluate_token	0x2b	0xab	src/math_function.rs	entry	implemented	entry:split-loc	L6-entry	1	0	观测 FDE 0x4eb920..0x4eb9cb，Android 0x44520c MathFunction::evaluate_token，计于 0x4eb920，执行见 tools/function_token_oracle.py
+0x4eb94b	—	0x85	—	src/math_function.rs	hard	na:other	dup:ghidra-split	L1-ledger	0	0	F3，na_ledger_full.tsv 核准 na:ghidra-split
+0x4eb9d0	math_function.rs::MathFunction::evaluate_recursive	0x131	0x210	src/math_function.rs	entry	implemented	entry:split-loc	L6-entry	16	0	观测 FDE 0x4eb9d0..0x4ebbe0，Android 0x4452d4 MathFunction::evaluate_recursive，计于 0x4eb9d0，执行见 tools/function_token_oracle.py
+0x4ebb01		0x58	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb9d0..0x4ebbe0，Android 0x4452d4 MathFunction::evaluate_recursive，计于 0x4eb9d0，执行见 tools/function_token_oracle.py
+0x4ebb59		0xf	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb9d0..0x4ebbe0，Android 0x4452d4 MathFunction::evaluate_recursive，计于 0x4eb9d0，执行见 tools/function_token_oracle.py
+0x4ebb68	—	0x78	—	src/math_function.rs	hard	na:other	dup:ghidra-split	L1-ledger	0	0	F3，na_ledger_full.tsv 核准 na:ghidra-split
 0x4ebbe0	math_function::MathFunction::simplify_recursive	0x4fd	0x574	src/math_function.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4ec0dd		0xd	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec0ea		0x2f	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec119		0x47	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec160		0x5b	0x150e	—	—	real-missing	prop:game	L4-prop	21	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4ec1bb		0xa6	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec261		0x9f	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4ec300		0xbd	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4ec3bd		0xd	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec3ca		0x2f	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec3f9		0xb7	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec4b0		0x130	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4ec5e0		0x11e	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4ec6fe		0x1d1	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4ec8cf		0xbd	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4ec98c		0xd	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec999		0x46	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ec9df		0x6c	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eca4b		0x145	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4ecb90		0x5b	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ecbeb		0x6f	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ecc5a		0x59	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4ec0dd		0xd	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ebbe0..0x4ec154，Android 0x44552c MathFunction::simplify_recursive，计于 0x4ebbe0，执行见 tools/simplify_truth.py
+0x4ec0ea		0x2f	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ebbe0..0x4ec154，Android 0x44552c MathFunction::simplify_recursive，计于 0x4ebbe0，执行见 tools/simplify_truth.py
+0x4ec119		0x47	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ebbe0..0x4ec154，Android 0x44552c MathFunction::simplify_recursive，计于 0x4ebbe0，执行见 tools/simplify_truth.py
+0x4ec160	math_function.rs::MathFunction::to_string_recursive	0x5b	0x150e	src/math_function.rs	entry	na:other	dup:represented	L6-entry	21	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec1bb		0xa6	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec261		0x9f	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec300		0xbd	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec3bd		0xd	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec3ca		0x2f	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec3f9		0xb7	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec4b0		0x130	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec5e0		0x11e	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec6fe		0x1d1	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec8cf		0xbd	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec98c		0xd	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec999		0x46	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ec9df		0x6c	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4eca4b		0x145	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ecb90		0x5b	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ecbeb		0x6f	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ecc5a		0x59	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
 0x4eccb3	math_function.rs::MathFunction::to_string_recursive	0x224	—	src/math_function.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4eced7		0x7	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ecede		0xaa	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ecf88		0x1c8	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed150		0x2e0	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed430		0x6	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed436		0x4b	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed481		0x1d	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed49e		0xe	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed4ac		0x41	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed4ed		0xd	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed4fa		0x2f	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed529		0x6	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed52f		0x3f	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed56e		0x20	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed58e		0x4d	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed5db		0x95	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ed670	math_function.rs::MathFunction::new	0xa70	0xa6a	src/math_function.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
-0x4ee0e0		0x2c0	0x2b3	—	—	real-missing	prop:game	L4-prop	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4ee3a0		0x380	0x372	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
+0x4eced7		0x7	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ecede		0xaa	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ecf88		0x1c8	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed150		0x2e0	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed430		0x6	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed436		0x4b	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed481		0x1d	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed49e		0xe	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed4ac		0x41	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed4ed		0xd	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed4fa		0x2f	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed529		0x6	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed52f		0x3f	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed56e		0x20	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed58e		0x4d	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed5db		0x95	—	src/math_function.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ec160..0x4ed66e，Android 0x445a38 MathFunction::to_string_recursive，计于 0x4eccb3，执行见 tools/function_token_oracle.py
+0x4ed670	math_function.rs::MathFunction::new	0xa70	0xa6a	src/math_function.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4ee0e0	math_function.rs::FunctionRandomizer::adjust_tokens	0x2c0	0x2b3	src/math_function.rs	entry	implemented	entry:no-loc	L6-entry	7	0	观测 FDE 0x4ee0e0..0x4ee393，Android 0x447390 FunctionRandomizer::adjust_tokens，计于 0x4ee0e0，执行见 tools/ai_gen_parity.py
+0x4ee3a0	math_function.rs::FunctionRandomizer::mutate_function	0x380	0x372	src/math_function.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4ee3a0..0x4ee712，Android 0x4475fc FunctionRandomizer::mutate_function，计于 0x4ee3a0，执行见 tools/ai_gen_parity.py
 0x4ee720	math_function.rs::FunctionRandomizer::mutate_fine_tune	0x900	0x900	src/math_function.rs	hard	implemented	F1	L1-location	7	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4ef020		0x370	0x370	—	—	real-missing	prop:game	L4-prop	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x4ef020	math_function.rs::FunctionRandomizer::create_random_region	0x370	0x370	src/math_function.rs	entry	implemented	entry:no-loc	L6-entry	7	0	观测 FDE 0x4ef020..0x4ef390，Android 0x448160 FunctionRandomizer::create_random_region，计于 0x4ef020，执行见 tools/ai_gen_parity.py
 0x4ef390		0x1d0	0x1cf	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
 0x4ef560		0x140	0x140	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x4ef6a0		0x1c0	0x1bc	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
@@ -2806,7 +2807,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x515590	graphwar_backend::GraphwarBackend::start_client_to_local_server	0x410	0x406	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5159a0	graphwar_backend::GraphwarBackend::start_client_to_remote_server	0x190	0x184	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x515b30		0x290	0x28b	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x515dc0	graphwar_backend.rs::GraphwarBackend::process	0x5b0	0x5a9	src/graphwar_backend.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
+0x515dc0	graphwar_backend.rs::GraphwarBackend::process	0x5b0	0x5a9	src/graphwar_backend.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x516370	graphwar_game_client.rs::GraphwarGameClient::disconnect	0xe0	0xdb	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x516450	graphwar_game_client::GraphwarGameClient::get_module	0x60	0x5b	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5164b0	graphwar_game_client::GraphwarGameClient::get_module	0x60	0x5b	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2817,11 +2818,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x5172d0	graphwar_game_client.rs::GraphwarGameClient::send_chat_message	0x1c0	0x1bd	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x517490	graphwar_game_client.rs::GraphwarGameClient::request_lock_change	0x120	0x11c	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5175b0	graphwar_game_client::GraphwarGameClient::request_game_name_change	0xe0	0xd4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x517690	graphwar_game_client.rs::GraphwarGameClient::new	0xbb0	0xbaa	src/graphwar_game_client.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
-0x518240	graphwar_game_client::GraphwarGameClient::tick	0xe0	0xd8	src/graphwar_game_client.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
+0x517690	graphwar_game_client.rs::GraphwarGameClient::new	0xbb0	0xbaa	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x518240	graphwar_game_client::GraphwarGameClient::tick	0xe0	0xd8	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x518320	graphwar_game_client.rs::GraphwarGameClient::connect	0xe0	0xdb	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x518400	graphwar_game_client.rs::GraphwarGameClient::process	0x130	0x127	src/graphwar_game_client.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
-0x518530	graphwar_mode_manager::GraphwarModeManager::set_time_mode	0x70	0x62	src/graphwar_mode_manager.rs	hard	implemented	F2	L1-location	0	1	Location src/… 硬归属；T38 台账 F2（已实现）
+0x518400	graphwar_game_client.rs::GraphwarGameClient::process	0x130	0x127	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x518530	graphwar_mode_manager::GraphwarModeManager::set_time_mode	0x70	0x62	src/graphwar_mode_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5185a0	graphwar_mode_manager.rs::GraphwarModeManager::send_all_info_events	0x100	0xfd	src/graphwar_mode_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5186a0		0x20	0x1d	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x5186c0		0x130	0x12e	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
@@ -2851,9 +2852,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x51a6f0		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x51a710		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x51a730		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x51a750	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::score_function	0xcf0	0xcf0	src/graphwar_function_evolutionator.rs	hard	implemented	F2	L1-location	8	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x51b440	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::calculate_functions	0x1c40	0x1c37	src/graphwar_function_evolutionator.rs	hard	implemented	F2	L1-location	1	0	Location src/… 硬归属；T38 台账 F2（已实现）
-0x51d080	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::calculate_functions_old	0x1b10	0x1b06	src/graphwar_function_evolutionator.rs	hard	real-missing	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x51a750	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::score_function	0xcf0	0xcf0	src/graphwar_function_evolutionator.rs	hard	implemented	F1	L1-location	8	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x51b440	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::calculate_functions	0x1c40	0x1c37	src/graphwar_function_evolutionator.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x51d080	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::calculate_functions_old	0x1b10	0x1b06	src/graphwar_function_evolutionator.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x51eb90	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::new	0x10a0	0x1079	src/graphwar_function_evolutionator.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x51fc30		0xc0	0xbf	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x51fcf0		0xf0	0xe5	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
@@ -2928,7 +2929,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x521ca0		0x240	0xc3	—	—	real-missing	prop:game	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x521ee0		0x16	0x7e	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x521ef6		0x17a	—	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
-0x522070	—	0x480	0x477	src/graphwar_play_screen_control.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x522070	—	0x480	0x477	src/graphwar_play_screen_control.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x5224f0		0x220	0x21d	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x522710		0x180	0x17e	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x522890		0x140	0x13d	—	—	real-missing	prop:game	L4-prop	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -2937,9 +2938,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x522e50		0x1d0	0x1d0	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x523020		0x230	0x22e	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x523250		0x1c0	0x1bb	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x523410	—	0x2d0	0x2c1	src/graphwar_replay_control.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x523410	—	0x2d0	0x2c1	src/graphwar_replay_control.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x5236e0		0x1e0	0x1d6	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x5238c0	—	0x360	0x358	src/graphwar_audio_control.rs	hard	na:std-mono	T82	L1-t82	1	0	T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）
+0x5238c0	—	0x360	0x358	src/graphwar_audio_control.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x523c20		0x1c0	0x1b8	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
 0x523de0		0x360	0x359	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x524140		0x1b0	0x1a3	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了

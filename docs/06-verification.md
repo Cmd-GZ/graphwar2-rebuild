@@ -1069,3 +1069,37 @@ wine "$WIN"/deps/function_token_truth-*.exe --include-ignored --nocapture
 ```
 
 在原生 Windows x64 上可以直接运行 `cargo test --release --offline --test function_token_truth -- --include-ignored --nocapture`。日志中 `archived vs runtime` 表示真机夹具和本次原版 DLL 的差异，`candidate vs runtime` 表示复原程序和本次原版 DLL 的差异，后者必须为空。
+
+## 42. 从行号归属核对到实际入口
+
+〔观测〕`fixtures/global_triage_entry_plan.txt` 与 `fixtures/global_triage_entries.tsv` 记录 Linux 区间、Android 同名符号、执行脚本和 527 中的预期地址。固定 13,263 个 Ghidra 起点。先验证 `0x3c262f` 调用 `0x4eb9d0`、`0x3c30c1` 引用槽 `0x9bac98` 且重定位到 `0x3c2530`，再核对 FDE 边界、独立调用、重定位和区间外跳入。每个区间与 Android 源码组、Rust 同名类型的函数体交叉核对。分类只使用已登记的原版执行记录。
+
+| 区间 | 计入实现的地址 | 其余起点的处理 |
+|---|---|---|
+| 采样、两种修正、词元构造、特效步进和三个随机化入口 | 无项目行号的 8 个实际入口 | 特效步进有 9 个内部分段 |
+| `evaluate_token`、`evaluate_recursive` | `0x4eb920`、`0x4eb9d0` | `0x4eb94b`、`0x4ebb68` 是 527 里的切段，再有 2 个内部分段 |
+| `remove_offset`、`to_string_recursive` | 保留原 F1 位置 `0x4eb86a`、`0x4eccb3` | `0x4eb830`、`0x4ec160` 标明对应关系，另有 33 个内部分段 |
+| `simplify_recursive` | `0x4ebbe0` 原有 F1 | 3 个内部分段 |
+
+〔逐位〕`tools/function_token_oracle.py` 从 Linux `0x4eb830` 和 Android `0x44510c` 直接传入 109 个向量，含缺操作数、嵌套加减、负零、括号和尾随词元。两边都保留分配地址和容量，有 33 个向量改变，3 个在读取括号时走到求值器的错误分支。`tests/function_token_truth.rs` 比较结果标签、常数位串、分配是否保持和错误分支。对无载荷的枚举成员不读取未初始化内存。Windows 独立执行见 §41。其余函数的范围见 §17、§34、§39–40、`tools/simplify_truth.py` 与 `tools/math_function_oracle.py`。
+
+〔观测〕与 `81c8950` 的全局表比较，238 行有字段变化。101 条 F3 改用当前排除台账，69 条旧 F2 已是 F1，另 6 条成为 F1，3 行受推断传播影响，59 行来自区间核对。历史 T82 控制表实际读到 143 个地址，其中 89 个同类、52 个已有实现、2 个是切段。旧模块表漏掉的 10 条 GDExtension 记录已补齐。模块表中 `lin_F3` 共 101 条，`lin_F3_real` 为零。历史快照 `global_triage_refresh_diff.tsv` 保留。
+
+〔推断〕全局表的 `implemented` 436 条含 426 条 F1 和 10 个独立入口。其余类别为 `real-missing` 439、`unknown` 3,135、`na:std-mono` 1,495、`na:gdext-glue` 1,497、`na:other` 6,261。布局和邻居推断仍混在这些类别中，尤其不能把 439 当成确有缺口的源码函数数。一个源码函数可以有多份机器码。`GraphwarNodes` 泛型归属争议见 [C-20](CONFLICTS.md)。
+
+〔未知〕不在入口表内的函数不依赖邻近 FDE 自动归并。`fixtures/denom_drawers_math_anchors.tsv` 中的 `landing` 只记录落点。两条实体绘制和两条平面更新仍须按原版执行顺序核对节点写入。
+
+复跑时先生成现行的 `function_coverage.tsv` 和 `denom_outside.tsv`。两项控制分别只关闭 T93 和入口核对。自检逐列比较完整 13,263 行，也会从结果反查每个区间是否恰有一个实现代表。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/global_triage.py --control
+$PY tools/global_triage.py --android-census
+$PY tools/global_triage.py --no-manual --out /tmp/no-t93.tsv
+$PY tools/global_triage.py --no-entries --out /tmp/no-entries.tsv
+$PY tools/global_triage.py
+$PY tools/global_triage.py --self-check --baseline /tmp/no-t93.tsv --entries-baseline /tmp/no-entries.tsv
+$PY tools/test_global_triage.py
+$PY tools/function_token_oracle.py --check
+cargo test --offline --test function_token_truth
+```

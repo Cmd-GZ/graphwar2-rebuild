@@ -104,3 +104,35 @@ fn appending_an_offset_preserves_the_prefix_order() {
     assert_eq!(h.simplify().tokens(), &[CONST(8.)]);
     assert_eq!(h.tokens(), &[ADD, CONST(3.), CONST(5.), VAR_Y]);
 }
+
+#[test]
+fn removing_offsets_follows_both_images_in_place() {
+    #[derive(Deserialize)]
+    struct Offset {
+        before: Vec<(usize, String)>,
+        after: Vec<(usize, String)>,
+        panic: bool,
+    }
+
+    for line in include_str!("../fixtures/function_offset_truth.jsonl").lines() {
+        let case: Offset = serde_json::from_str(line).unwrap();
+        let mut tokens = Vec::with_capacity(case.before.len() + 3);
+        for (tag, payload) in case.before {
+            let value = if tag == 17 { double(&payload) } else { 0. };
+            tokens.push(FunctionToken::from_parts(Function::ALL[tag], value));
+        }
+        let storage = (tokens.as_ptr(), tokens.capacity());
+        let mut function = MathFunction::from_tokens(tokens);
+        let result = catch_unwind(std::panic::AssertUnwindSafe(|| function.remove_offset()));
+        assert_eq!(result.is_err(), case.panic, "{line}");
+        let after = function.into_tokens();
+        assert_eq!((after.as_ptr(), after.capacity()), storage);
+        assert_eq!(after.len(), case.after.len(), "{line}");
+        for (tok, (tag, payload)) in after.iter().zip(case.after) {
+            assert_eq!(tok.tag() as usize, tag, "{line}");
+            if let FunctionToken::CONST(v) = tok {
+                assert_eq!(v.to_bits(), double(&payload).to_bits(), "{line}");
+            }
+        }
+    }
+}

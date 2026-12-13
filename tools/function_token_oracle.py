@@ -8,7 +8,7 @@ hand that argument to the same image's String formatter. Only tags 18 and
 import ctypes as ct
 import struct
 
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UcError
 from unicorn.x86_const import (
     UC_X86_REG_RDI, UC_X86_REG_RDX, UC_X86_REG_RIP, UC_X86_REG_RSI, UC_X86_REG_XMM0,
 )
@@ -129,6 +129,62 @@ def rows():
         yield row
 
 
+def offset_cases():
+    # These are token vectors supplied to remove_offset directly, including
+    # incomplete trees which the parser would not normally produce.
+    yield []
+    for tag in range(20):
+        yield [tag]
+        yield [3, tag, 17]
+        if tag < 18:
+            yield [4, tag, 17, 17]
+            yield [3, tag, 17, 17, 17]
+    for tree in ([0], [1], [2], [6, 0, 17], [5, 17], [17], [3, 17, 1]):
+        yield [3, *tree, 0]
+        yield [3, *tree, 17, 17]
+        yield [4, 3, *tree, 17, 17]
+        yield [3, 4, 4, *tree, 17, 17, 17]
+    yield [3] * 16 + [0] + [17] * 16
+    yield [4, 0, 18]
+    yield [4, 19, 0]
+    yield [3, 0, 17, 18]
+
+
+def offset_result(vm, raw):
+    e = vm.e
+    n = len(raw) // 16
+    cap = n + 3
+    vec, p = e.alloc(24), e.alloc(cap * 16)
+    e.wr(p, raw + bytes([0x59]) * 48)
+    e.wr(vec, struct.pack('<3Q', cap, p, n))
+    try:
+        e.call(0x44510c if vm.arm else 0x4eb830, (vec,), max_steps=500000)
+    except UcError:
+        # Emu.call dereferences RAX even on a void return or a stopped panic.
+        if vm.arm or e.uc.reg_read(vm.pc) not in (vm.ret, vm.panic[1]):
+            raise
+    pc = e.uc.reg_read(vm.pc)
+    assert pc in (vm.ret, vm.panic[1]), hex(pc)
+    size, ptr, end = struct.unpack('<3Q', e.rd(vec, 24))
+    assert size == cap and ptr == p and end <= n
+    assert e.rd(p + len(raw), 48) == bytes([0x59]) * 48
+    return pc != vm.ret, e.rd(ptr, end * 16) if end else b''
+
+
+def offset_rows():
+    def fields(buf):
+        return [[tag, f'{v:016x}' if tag == 17 else ''] for tag, v in struct.iter_unpack('<QQ', buf)]
+
+    x, a = Tokens(LinuxOracle()), Tokens(AndroidOracle())
+    constants = (-0., -5.25, .125, 3., 22.)
+    for tags in offset_cases():
+        raw = b''.join(struct.pack('<Qd', tag, constants[i % len(constants)])
+                       for i, tag in enumerate(tags))
+        left, right = offset_result(x, raw), offset_result(a, raw)
+        assert left == right, (tags, left, right)
+        yield dict(before=fields(raw), after=fields(left[1]), panic=left[0])
+
+
 class Printer(Tokens):
     """Recursive String returns, including absent operands, in return order."""
     def __init__(self, machine):
@@ -214,6 +270,7 @@ def text_rows():
 if __name__ == '__main__':
     write = fixture_mode(__doc__)
     jsonl(ROOT / 'fixtures/function_token_truth.jsonl', list(rows()), write)
+    jsonl(ROOT / 'fixtures/function_offset_truth.jsonl', list(offset_rows()), write)
     traces = list(text_rows())
     print('subtree returns', sum(len(row['frames']) for row in traces),
           'errors', sum(row['error'] is not None for row in traces))

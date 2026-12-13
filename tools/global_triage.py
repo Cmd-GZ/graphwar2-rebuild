@@ -56,10 +56,12 @@ T82（`docs/06-verification.md` (6-129)）给了 F3 的 153 条的判据（`na:s
 
     # T96 新增（预注册 fixtures/global_triage_refresh_plan.txt）：
     $PY tools/global_triage.py --no-manual --out BASE.tsv   # 不含 T93 人工裁决的基线（不写 fixtures）
-    $PY tools/global_triage.py --self-check --baseline BASE.tsv   # 自校验 S1/S2/S3（只读，rc≠0 即失败）
+    $PY tools/global_triage.py --no-entries --out PRE.tsv  # 不含直接调用证据和 FDE 归并
+    $PY tools/global_triage.py --self-check --baseline BASE.tsv --entries-baseline PRE.tsv  # S1–S4
     $PY tools/global_triage.py --write-diff OLD.tsv          # 逐行改判台账 fixtures/global_triage_refresh_diff.tsv
 
-`T93_MANUAL_NA`（49 行 → `na:other`）是**唯一**在五层判据之外的人工裁决表，应用在 L4/L5 **之后**；
+`fixtures/global_triage_entries.tsv` 在 L4/L5 完成后核对原版调用、FDE、跨构建符号及源码位置。
+`T93_MANUAL_NA`（49 行 → `na:other`）最后应用。
 它的地址集合每次运行都与 `fixtures/gap_modcontainer.tsv` 交叉校验（多一条/少一条直接退出）。
 
 地址一律 **ELF vaddr（RVA）**。本工具**不改**任何既有计分工具。
@@ -98,6 +100,8 @@ INDEX_PKL = os.path.join(WORK, "text_index.pkl")
 BOUNDARY = os.path.join(ROOT, "fixtures", "boundary_audit.tsv")
 F3TSV = os.path.join(ROOT, "fixtures", "f3_triage.tsv")
 COV = os.path.join(ROOT, "fixtures", "function_coverage.tsv")
+FULL_NA = os.path.join(ROOT, "fixtures", "na_ledger_full.tsv")
+ENTRIES = os.path.join(ROOT, "fixtures", "global_triage_entries.tsv")
 
 # ---------------------------------------------------------------------------
 # 预注册常量（写死；改这里必须同时改 fixtures/global_triage_plan.txt）
@@ -123,7 +127,7 @@ DERIVE_RE = re.compile(r"struct [A-Za-z0-9_]+ with \d+ element|"
 # ---------------------------------------------------------------------------
 # 类别
 # ---------------------------------------------------------------------------
-CLS_IMPL = "implemented"          # 已在 527 台账里判为 F1/F2（有实现）
+CLS_IMPL = "implemented"          # F1/F2，或另列的已核对入口。子类分开计数。
 CLS_REAL = "real-missing"
 CLS_STD = "na:std-mono"
 CLS_GDX = "na:gdext-glue"
@@ -263,14 +267,16 @@ def resolve_target(ctx, t, strcache):
 def build_index(verbose=True):
     ctx = ap.Ctx(ap.SO_DEFAULT)
     p = os.environ.get("GW2_FUNCSTARTS") or _find_funcstarts()
-    raw = pickle.load(open(p, "rb"))
+    with open(p, "rb") as stream:
+        raw = pickle.load(stream)
     starts = sorted(int(x, 16) if isinstance(x, str) else int(x) for x in raw)
     key = "%s:%d:%d:%s" % (os.path.abspath(ctx.so), os.path.getsize(ctx.so),
                            os.stat(ctx.so).st_mtime_ns,
                            hashlib.sha256(b",".join(b"%x" % s for s in starts)).hexdigest()[:16])
     if os.path.exists(INDEX_PKL):
         try:
-            k, data = pickle.load(open(INDEX_PKL, "rb"))
+            with open(INDEX_PKL, "rb") as stream:
+                k, data = pickle.load(stream)
             if k == key:
                 if verbose:
                     print("index cache 命中：%s" % INDEX_PKL)
@@ -350,7 +356,8 @@ def build_index(verbose=True):
                 resolve_target(ctx, t, strcache)
         f["rips"] = sorted(set(f["rips"]))
     data = dict(funcs=funcs, callers=dict(callers), targets=strcache)
-    pickle.dump((key, data), open(INDEX_PKL, "wb"))
+    with open(INDEX_PKL, "wb") as stream:
+        pickle.dump((key, data), stream)
     if verbose:
         print("index 建好：%d funcs，%d 个 rip 目标，%.1fs → %s"
               % (len(funcs), len(strcache), __import__("time").time() - t0, INDEX_PKL))
@@ -398,18 +405,42 @@ def read_cov():
     """`fixtures/function_coverage.tsv` **没有表头行**（列名写在文件头注释里）⇒ 位置解析。"""
     out = []
     cols = ["addr", "name", "name_src", "module", "ours", "ours_loc", "bucket",
-            "sub", "pin", "type_check", "verdict", "why", "missing"]
+            "sub", "pin", "type_check", "verdict", "why", "missing",
+            "na_category", "na_evidence", "lin_fns_noloc"]
+    authority = read_tsv(FULL_NA, False)
+    expected = {r["vaddr"]: r["category"] for r in authority}
+    if len(authority) != 527 or len(expected) != len(authority):
+        raise ValueError("na_ledger_full.tsv 须有 527 个唯一地址")
     with open(COV, encoding="utf-8") as fh:
         for ln in fh:
             if ln.startswith("#") or not ln.strip():
                 continue
             p = ln.rstrip("\n").split("\t")
-            if not p[0].startswith("0x"):
-                continue
+            if not p[0].startswith("0x") or len(p) != len(cols):
+                raise ValueError("function_coverage.tsv 列数或地址错误 %s" % p[0])
             d = dict(zip(cols, p))
             d["addr"] = d["addr"].split(".")[0]
+            a = d["addr"]
+            if a not in expected or d.get("na_category") != expected.pop(a):
+                raise ValueError("%s 重复、缺失或与 na_ledger_full.tsv 不符" % a)
             out.append(d)
+    if expected:
+        raise ValueError("function_coverage.tsv 缺地址 %s" % sorted(expected)[:5])
     return out
+
+
+def ledger_label(row):
+    """全 527 台账优先。T82 只保留作历史控制，不向现在的类别回填。"""
+    if row["bucket"] in ("F1", "F2"):
+        return CLS_IMPL, row["bucket"]
+    category = row["na_category"]
+    if row["bucket"] != "F3":
+        raise ValueError("未覆盖的档位 %s/%s" % (row["addr"], row["bucket"]))
+    if category == "na:ghidra-split":
+        return CLS_OTHER, "dup:ghidra-split"
+    if category not in (CLS_STD, CLS_OTHER, CLS_GDX, CLS_REAL, CLS_UNK):
+        raise ValueError("未知排除类别 %s/%s" % (row["addr"], category))
+    return category, "F3"
 
 
 # ---------------------------------------------------------------------------
@@ -533,17 +564,14 @@ def classify(ctx, s, f, callers, bnd, cov, cls_index, size_freq, shared_locs,
     if has_crate and use_ledger:
         row = cov.get(s)
         b = bnd.get(s)
-        # 527 台账里 F1/F2 ⇒ 已实现；F3 ⇒ 交给 T82 的判据
-        bucket = (row or {}).get("bucket") or ""
-        if bucket in ("F1", "F2"):
-            return dict(cls=CLS_IMPL, sub=bucket,
-                        evid="Location src/… 硬归属；T38 台账 %s（已实现）" % bucket,
-                        layer="L1-location")
-        if bucket == "F3":
-            t82 = F3_LABEL.get(s)
-            if t82:
-                return dict(cls=t82, sub="T82", evid="T82 §129 逐条裁决（见 fixtures/f3_triage.tsv）",
-                            layer="L1-t82")
+        if row:
+            cls, sub = ledger_label(row)
+            if cls == CLS_IMPL:
+                return dict(cls=cls, sub=sub,
+                            evid="Location src/… 硬归属；T38 台账 %s（已实现）" % sub,
+                            layer="L1-location")
+            return dict(cls=cls, sub=sub, layer="L1-ledger",
+                        evid="F3，na_ledger_full.tsv 核准 %s" % row["na_category"])
         # 引用 crate Location 但不在 527：**先**走 T82 的结构 na 规则（宏产物也会引用模块 Location，
         # 例 0x4e3b00 = `__register_methods` 引用 graphwar_lan_vbox.rs:54 仍判 na:gdext-glue）。
         sh = struct_na(s, f, callers, size_freq)
@@ -805,9 +833,94 @@ def apply_manual(rows, verbose=True):
     return hit
 
 
-def build_all(verbose=True, use_manual=True):
+# 独立于 T93 的末层。地址只来自逐项核对过的输入，不按名字相似度猜入口。
+# 原版直接调用和跨架构配对证据见 fixtures/global_triage_entry_plan.txt。
+def observed_entries(ctx, starts, cov):
+    """逐个验证 FDE、源函数和 Android 分组，返回允许覆盖的非 527 行。"""
+    import function_coverage as fc
+    from pathlib import Path
+
+    calls, rips, imms = ctx.index()
+    if (0x3c262f not in calls.get(0x4eb9d0, ())
+            or 0x3c30c1 not in rips.get(0x9bac98, ())
+            or ctx.rel.get(0x9bac98) != 0x3c2530):
+        raise ValueError("入口核对的直接调用/GOT 正对照失败")
+    targets = set(ctx.rel.values()) | set(calls)
+    android = collections.defaultdict(list)
+    for row in read_tsv(DENOM_TSV):
+        android[row["android_addr"]].append(row)
+    entries = read_tsv(ENTRIES, False)
+    if len(entries) != 13 or len({r["android"] for r in entries}) != len(entries):
+        raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
+    out, files = {}, {}
+    prev_end = 0
+    for row in entries:
+        s, e = (int(row[k], 16) for k in ("linux", "end"))
+        mod, owner, method = (row[k] for k in ("module", "owner", "method"))
+        key = "%s::%s" % (owner, method)
+        if (s < prev_end or s not in starts or ctx.fde_extent(s) != (s, e)
+                or any(s < addr < e for addr in ctx.fde_lo)):
+            raise ValueError("%#x FDE 边界、次序或分段不符" % s)
+        prev_end = e
+        if (any(s < t < e for t in targets)
+                or any(s < t < e and any(i < s or i >= e for i in sites)
+                       for t, sites in imms.items())):
+            raise ValueError("%#x FDE 内另有调用、重定位或外部跳转，需单独复核" % s)
+        members = [a for a in starts if s <= a < e]
+        hard = None if row["hard"] == "—" else int(row["hard"], 16)
+        if [a for a in members if a in cov] != ([] if hard is None else [hard]):
+            raise ValueError("%#x 与 527 地址交集不符" % s)
+        if set(members).intersection(T93_MANUAL_NA):
+            raise ValueError("%#x 与 T93 重叠" % s)
+        matched = android[row["android"]]
+        if len(matched) != 1 or any(matched[0][k] != row[k] for k in ("module", "owner", "method")):
+            raise ValueError("%#x Android 同名符号不符" % s)
+        sibling = matched[0]
+        verdict = "denom:in" if hard else "implemented/denom:no-loc"
+        if (sibling["form"] != "business" or sibling["verdict"] != verdict
+                or (sibling["game_loc"] == "0") != (hard is None)):
+            raise ValueError("%#x Android 源码分组不符" % s)
+        probe = Path(row["probe"])
+        if (probe.parts[:1] not in (("tools",), ("tests",)) or ".." in probe.parts
+                or not (Path(ROOT) / probe).is_file()):
+            raise ValueError("%#x 缺执行证据 %s" % (s, probe))
+        if mod not in files:
+            src = Path(ROOT) / "src" / mod
+            paths = [src.with_suffix(".rs"), *sorted(src.glob("*.rs"))]
+            files[mod] = [f for p in paths for f in fc.scan_file(str(p.relative_to(ROOT)))[0]
+                          if f.has_body and not f.is_test]
+        bodies = [f for f in files[mod] if (f.impl_type, f.name) == (owner, method)]
+        if len(bodies) != 1 or (not hard and sibling["ours_src"] !=
+                                "%s:%d" % (bodies[0].file, bodies[0].line)):
+            raise ValueError("%#x 复原函数体或位置不符 %s" % (s, key))
+        rep = s
+        if hard:
+            c = cov[hard]
+            if c["module"] != mod + ".rs":
+                raise ValueError("%#x 527 模块不符" % hard)
+            if c["bucket"] in ("F1", "F2") and c["name"].endswith("::" + key):
+                rep = hard
+            elif c["bucket"] != "F3" or c["na_category"] != "na:ghidra-split" or hard == s:
+                raise ValueError("%#x 527 身份与 %s 不符" % (hard, key))
+        evidence = ("观测 FDE %#x..%#x，Android %s %s，计于 %#x，执行见 %s"
+                    % (s, e, row["android"], key, rep, probe))
+        for addr in members:
+            if addr == hard:   # 已有 F1/F2 或 na:ghidra-split。保留 L1 原行。
+                continue
+            if addr == rep:
+                cls, sub = CLS_IMPL, "entry:split-loc" if hard else "entry:no-loc"
+            elif addr == s:
+                cls, sub = CLS_OTHER, "dup:represented"
+            else:
+                cls, sub = CLS_OTHER, "dup:ghidra-split"
+            out[addr] = dict(cls=cls, sub=sub, layer="L6-entry" if addr == s else "L6-fde",
+                             module="src/%s.rs" % mod, name=mod + ".rs::" + key if addr == s else "",
+                             attributed="entry" if addr == s else "split", evid=evidence)
+    return out
+
+
+def build_all(verbose=True, use_manual=True, use_entries=True):
     ctx, starts, data = build_index(verbose=verbose)
-    load_f3_label()
     funcs = data["funcs"]
     callers = {k: v for k, v in data["callers"].items()}
     idx = data["targets"]
@@ -852,6 +965,12 @@ def build_all(verbose=True, use_manual=True):
         ))
     apply_region_prior(rows, verbose=verbose)      # 先补布局局部性（强于邻居投票）
     apply_propagation(rows, data, verbose=verbose)
+    if use_entries:
+        checked = observed_entries(ctx, starts, cov)
+        for row in rows:
+            row.update(checked.get(int(row["addr"], 16), {}))
+        if verbose:
+            print("L6 入口及分段（不含 527）", dict(collections.Counter(r["sub"] for r in checked.values())))
     if use_manual:
         apply_manual(rows, verbose=verbose)        # **最后一步**：T93 人工裁决（改判面恰好 49 行）
     return ctx, starts, data, rows
@@ -864,14 +983,14 @@ PROP_ROUNDS = 3
 PROP_MIN_EDGES = 2
 PROP_MAJORITY = 2.0 / 3.0
 
-HARD_LAYERS = ("L1-location", "L1-t82", "L2-struct", "L3-str")
+HARD_LAYERS = ("L1-location", "L1-ledger", "L2-struct", "L3-str")
 FAMILY_CLS = {"std": CLS_STD, "gdext": CLS_GDX, "third": CLS_OTHER, "game": CLS_REAL}
 
 
 def family_of(r):
-    """一行 → 族。`dup:ghidra-split` 是**本 crate 代码被重复切分**，族仍是 game。"""
+    """同一 FDE 的切段没有独立投票权。"""
     if r["sub"].startswith("dup:"):
-        return "game"
+        return None
     return {CLS_IMPL: "game", CLS_REAL: "game", CLS_STD: "std",
             CLS_GDX: "gdext", CLS_OTHER: "third"}.get(r["cls"])
 
@@ -925,7 +1044,7 @@ def apply_propagation(rows, data, verbose=True):
     n_seed = sum(1 for o in origin.values() if o == "seed")
     filled = collections.Counter()
     for r in rows:
-        if r["cls"] != CLS_UNK:
+        if r["cls"] != CLS_UNK or r["layer"] == "L1-ledger":
             continue
         fam = label.get(int(r["addr"], 16))
         if not fam:
@@ -980,7 +1099,7 @@ def apply_region_prior(rows, verbose=True):
         now = family_of(r) if r["cls"] != CLS_UNK else None
         if now is not None and now == fam:
             continue                       # 已一致
-        if now is not None and r["layer"] == "L1-location":
+        if r["layer"] in ("L1-location", "L1-ledger"):
             continue                       # **硬证据优先于布局推断**，不许被 region 覆盖
         if now is not None and r["layer"] in HARD_LAYERS and fam in ("game",):
             pass                           # gdext/std/third 的强结构证据也保留（下面 continue）
@@ -1025,17 +1144,21 @@ def module_propagation(data, bnd, verbose=True):
     return label, origin
 
 
+GLOBAL_COLS = ["addr", "name", "size", "size_fde", "module", "attributed",
+               "cls", "sub", "layer", "callers", "slots", "evid"]
+
+
 def write_tsv(rows, path=OUT):
-    cols = ["addr", "name", "size", "size_fde", "module", "attributed",
-            "cls", "sub", "layer", "callers", "slots", "evid"]
+    cols = GLOBAL_COLS
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("# global_triage.tsv —— 由 tools/global_triage.py 生成，**不要手改**\n")
         fh.write("# 一行 = 一个 Ghidra funcstart（13,263 个 .text 可分析函数），六类分类见文件头判据\n")
         fh.write("# 重算：.reference/venv/bin/python tools/global_triage.py\n")
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
+        fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
                  "#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA\n"
-                 % len(T93_MANUAL_NA))
+                 % sum(r["layer"] == MANUAL_LAYER for r in rows))
         fh.write("\t".join(cols) + "\n")
         for r in rows:
             fh.write("\t".join(str(r[c]) for c in cols) + "\n")
@@ -1137,28 +1260,29 @@ def cmd_control(argv):
         print("  %s %-10s 台账=%-13s 独立=%-13s %s"
               % ("✓" if ok else "✗", a, r["cls"], r2["cls"], r["evid"][:58]))
     print("\n=== D：T82 的 F3 裁决 %d 条（回归闸：不许把 F3 判坏）===" % len(F3_LABEL))
-    n = agree = drift = 0
+    n = agree = drift = split = 0
     for s, want in sorted(F3_LABEL.items()):
-        if s not in funcs:
-            print("  ? %#x 不在 13263" % s)
-            continue
         n += 1
+        if s not in funcs or s not in cov:
+            print("  ✗ %#x 缺少函数或 527 台账行" % s)
+            continue
         r = judge(s)
         if r["cls"] == want:
             agree += 1
-            continue
-        b = (cov.get(s) or {}).get("bucket")
-        if b in ("F1", "F2"):
+        elif cov[s]["bucket"] in ("F1", "F2") and r["cls"] == CLS_IMPL:
             drift += 1
-            continue
-        print("  ✗ %-10s T82=%-14s 本工具=%-14s %s"
-              % ("%#x" % s, want, r["cls"], r["evid"][:58]))
-    print("  T82 的 %d 条裁决：一致 %d ／ 台账已变档（现为 F1/F2，**不是本工具判错**，是 T82 之后"
-          "有人把这些函数落码了）%d ／ 真不一致 %d" % (n, agree, drift, n - agree - drift))
-    fails += 0 if agree + drift == n else 1
+        elif (want == CLS_UNK and cov[s]["na_category"] == "na:ghidra-split"
+              and (r["cls"], r["sub"]) == (CLS_OTHER, "dup:ghidra-split")):
+            split += 1
+        else:
+            print("  ✗ %-10s T82=%-14s 本工具=%-14s %s"
+                  % ("%#x" % s, want, r["cls"], r["evid"][:58]))
+    print("  历史 %d 条，一致 %d，已落码 %d，已核为切段 %d，其余 %d"
+          % (n, agree, drift, split, n - agree - drift - split))
+    fails += int(agree + drift + split != n)
     print("\n  [诊断] C 组独立模式（不看台账）判对 %d/5：结构规则在真业务大函数上会假阳性 2 条"
           "（`0x3b4ec0` / `0x519840`），已登记 docs/06-verification.md (6-132.4/6-132.5)；它们**只影响无 Location 的行**，"
-          "故 L2 结构规则只占 41 条" % diag)
+          "独立列仅用于诊断" % diag)
     print("\n控制组结论（预注册 A–D 的**台账模式**）：%s（失败项 %d）"
           % ("全对 ✓" if fails == 0 else "有失败 ✗", fails))
     return 0 if fails == 0 else 1
@@ -1318,12 +1442,12 @@ def cmd_android_census(argv):
                 lin_f12[mod] += 1
     f3 = collections.Counter()
     f3real = collections.Counter()
-    for a, lab in F3_LABEL.items():
-        if (cov.get(a) or {}).get("bucket") != "F3":
-            continue                      # T82 之后已落码（现为 F1/F2）的不算今天的缺口
-        mod = os.path.basename(bnd.get(a, {}).get("loc_main_file") or "")
+    for a, row in cov.items():
+        if row["bucket"] != "F3":
+            continue
+        mod = os.path.basename(bnd[a]["loc_main_file"])
         f3[mod] += 1
-        if lab == CLS_REAL:
+        if ledger_label(row)[0] == CLS_REAL:
             f3real[mod] += 1
     allmods = sorted(set(k + ".rs" if not k.endswith(".rs") else k for k in mods)
                      | set(lin) | set(f3))
@@ -1331,9 +1455,8 @@ def cmd_android_census(argv):
         fh.write("# global_triage_modules.tsv —— 按模块的全局缺口表（tools/global_triage.py --android-census）\n")
         fh.write("# android_fns = 同源 Android 构建里该模块的**真名**函数数（观测，但属**兄弟构建**）\n")
         fh.write("# lin527 = Linux 侧能按 panic::Location 硬归属到该模块的函数数；lin_F1F2 = 其中已实现\n")
-        fh.write("# lin_F3 = **今天仍是** F3 的条数（口径 = 在 f3_triage.tsv 主表里且 function_coverage.tsv 现在 bucket=F3；"
-                 "T82 原判 153 条，到 2026-11-28 已有 11 条落码归档、1 条 T89 新登记；主表另留 6 条 T94 落码后待归档的陈旧行被本列过滤）；"
-                 "lin_F3_real = 其中 T82 判 real-missing\n")
+        fh.write("# lin_F3 = function_coverage.tsv 中所有 F3，含 T82 之后登记的地址。"
+                 "lin_F3_real = 其中 na_ledger_full.tsv 判 real-missing 的条数。\n")
         fh.write("# gap_proxy = android_fns − lin_F1F2（**代理估计**：Android 比 Linux 少 654 条函数，平台层差异未扣）\n")
         if noloc is not None:
             fh.write("# lin_fns_noloc = **T105 新增**：该模块「有源码身份但**没有** `panic::Location`」的**原版源码函数**数\n")
@@ -1546,7 +1669,8 @@ def _denom_linux_selftest(lin):
     import naming_android as NA
     import pickle
     l = NA.Side(DENOM_BINARY, "linux")
-    g = pickle.load(open(NA.find(NA.GHIDRA_REL), "rb"))
+    with open(NA.find(NA.GHIDRA_REL), "rb") as stream:
+        g = pickle.load(stream)
     gs = sorted(int(x, 16) if isinstance(x, str) else int(x) for x in g)
     fdes = dict(NA.fde_ranges(l.elf))
     starts = sorted(set(gs) | set(fdes))
@@ -2705,12 +2829,8 @@ def cmd_sample(args):
 
 
 # ---------------------------------------------------------------------------
-# 自校验（预注册：fixtures/global_triage_refresh_plan.txt §5 的 S1–S3）
-#   只读：不写任何 fixtures。rc≠0 = 失败。
+# 自校验沿用 T96 的三项对照并核准完整台账和入口。只读 fixtures。
 # ---------------------------------------------------------------------------
-MODULES_TSV_X = MODULES_TSV          # 同一路径（下面用得到，起个别名防止被误改）
-
-
 def _expected_modules():
     """独立重算模块表（只用 read_boundary/read_cov/f3 标签 + Android 普查表，**不经过 classify**）。"""
     bnd = read_boundary()
@@ -2723,13 +2843,12 @@ def _expected_modules():
             if r["bucket"] in ("F1", "F2"):
                 f12[mod] += 1
     f3, f3real = collections.Counter(), collections.Counter()
-    for a, lab in F3_LABEL.items():
-        if (cov.get(a) or {}).get("bucket") != "F3":
-            continue
-        mod = os.path.basename(bnd.get(a, {}).get("loc_main_file") or "")
-        f3[mod] += 1
-        if lab == CLS_REAL:
-            f3real[mod] += 1
+    for a, row in cov.items():
+        if row["bucket"] == "F3":
+            mod = row["module"]
+            f3[mod] += 1
+            if row["na_category"] == CLS_REAL:
+                f3real[mod] += 1
     mods = {}
     if os.path.exists(CENSUS_TSV):
         with open(CENSUS_TSV, encoding="utf-8") as fh:
@@ -2737,197 +2856,139 @@ def _expected_modules():
                 if ln.startswith("game_module\t"):
                     _, k, v = ln.rstrip("\n").split("\t")
                     mods[k] = int(v)
+    noloc = collections.defaultdict(set)
+    for r in read_tsv(DENOM_TSV):
+        if r["form"] == "business" and r["verdict"].endswith("/denom:no-loc"):
+            noloc[r["module"] + ".rs"].add(r["src_fn_group"])
     allmods = sorted(set(k + ".rs" if not k.endswith(".rs") else k for k in mods) | set(lin) | set(f3))
     rows = []
     for m in allmods:
         key = m[:-3] if m.endswith(".rs") else m
         rows.append((m, mods.get(key, 0), lin.get(m, 0), f12.get(m, 0),
-                     f3.get(m, 0), f3real.get(m, 0), mods.get(key, 0) - f12.get(m, 0)))
+                     f3.get(m, 0), f3real.get(m, 0), mods.get(key, 0) - f12.get(m, 0), len(noloc[m])))
     rows.sort(key=lambda r: (-r[1], -r[2]))
     return rows
 
 
 def _read_modules_tsv(path):
     out = {}
-    with open(path, encoding="utf-8") as fh:
-        for ln in fh:
-            if ln.startswith("#"):
-                continue
-            p = ln.rstrip("\n").split("\t")
-            if p[0] == "module" or len(p) < 7:
-                continue
-            # T105：第 8 列 lin_fns_noloc 不参与 S1 比对（S1 的口径是 T96 那 6 列）
-            out[p[0]] = tuple(int(x) for x in p[1:7])
+    for row in read_tsv(path, False):
+        mod = row["module"]
+        if mod in out:
+            raise ValueError("模块重复 %s" % mod)
+        out[mod] = tuple(int(row[key]) for key in (
+            "android_fns", "lin527", "lin_F1F2", "lin_F3", "lin_F3_real", "gap_proxy", "lin_fns_noloc"))
     return out
 
 
+def checked_rows(path, starts):
+    """不能先转成 dict 再数行，否则重复地址会被覆盖。"""
+    out = {}
+    with open(path, encoding="utf-8") as src:
+        lines = (line.rstrip("\n").split("\t") for line in src
+                 if line.strip() and not line.startswith("#"))
+        if next(lines, None) != GLOBAL_COLS:
+            raise ValueError("%s 表头不符" % path)
+        for fields in lines:
+            a = int(fields[0], 16)
+            if len(fields) != len(GLOBAL_COLS) or a in out or fields[0] != "%#x" % a:
+                raise ValueError("%s 列数、地址格式或重复地址 %s" % (path, fields[0]))
+            out[a] = dict(zip(GLOBAL_COLS, fields))
+    if list(out) != list(starts):
+        raise ValueError("%s 起点缺失、多余或行序不符，读到 %d 条" % (path, len(out)))
+    return out
+
+
+def check_control(rows, baseline, allowed):
+    """完整比较每一列。控制输出中恰好只有登记过的行可变动。"""
+    if rows.keys() != baseline.keys():
+        raise ValueError("控制输出与默认表的地址集合不同")
+    changed = {a for a, r in rows.items() if r != baseline[a]}
+    if changed != set(allowed):
+        raise ValueError("差集不符，多 %s，少 %s" % (
+            [hex(a) for a in sorted(changed - set(allowed))[:5]],
+            [hex(a) for a in sorted(set(allowed) - changed)[:5]]))
+
+
+def check_hard(rows, cov, bnd):
+    if len(cov) != 527 or set(cov) != set(bnd) or set(cov) != {
+            a for a, r in rows.items() if r["attributed"] == "hard"}:
+        raise ValueError("527 归属地址集合不符")
+    for a, c in cov.items():
+        out = rows[a]
+        cls, sub = ledger_label(c)
+        layer = "L1-location" if c["bucket"] in ("F1", "F2") else "L1-ledger"
+        if (out["name"] != c["name"] or out["module"] != bnd[a]["loc_main_file"]
+                or os.path.basename(out["module"]) != c["module"]
+                or (out["cls"], out["sub"], out["layer"]) != (cls, sub, layer)):
+            raise ValueError("%#x 527 名称、模块、档位或排除类别不符" % a)
+
+
+def check_representatives(rows):
+    """从已落盘的类别反查每个代表，独立于构造 L6 行的代码。"""
+    for record in read_tsv(ENTRIES, False):
+        s, e = (int(record[k], 16) for k in ("linux", "end"))
+        inside = {a: r for a, r in rows.items() if s <= a < e}
+        reps = [a for a, r in inside.items() if r["cls"] == CLS_IMPL]
+        hard = [a for a, r in inside.items() if r["sub"] in ("F1", "F2")]
+        if reps != (hard or [s]) or len(reps) != 1:
+            raise ValueError("%#x 区间内代表地址应唯一，实为 %s" % (s, [hex(a) for a in reps]))
+        for addr, row in inside.items():
+            if addr == reps[0]:
+                continue
+            expected = "dup:represented" if addr == s else "dup:ghidra-split"
+            if (row["cls"], row["sub"]) != (CLS_OTHER, expected):
+                raise ValueError("%#x 分段重复标识不符" % addr)
+
+
 def cmd_self_check(argv):
-    fails = []
-
-    def bad(msg):
-        fails.append(msg)
-        print("  ✗ %s" % msg)
-
-    # ---- S1：模块表逐值 = 独立重算（含 §4.1 的合计期望） ----
-    print("\n=== S1 模块表（fixtures/global_triage_modules.tsv）逐值核 ===")
-    if not os.path.exists(MODULES_TSV_X):
-        bad("缺 %s" % MODULES_TSV_X)
-    else:
-        want_rows = _expected_modules()
-        want = {r[0]: tuple(r[1:]) for r in want_rows}
-        got = _read_modules_tsv(MODULES_TSV_X)
-        tot = dict(android=sum(r[1] for r in want_rows), lin527=sum(r[2] for r in want_rows),
-                   f12=sum(r[3] for r in want_rows), f3=sum(r[4] for r in want_rows),
-                   f3real=sum(r[5] for r in want_rows))
-        print("  独立重算：模块 %d／android_fns %d／lin527 %d／lin_F1F2 %d／lin_F3 %d／lin_F3_real %d"
-              % (len(want_rows), tot["android"], tot["lin527"], tot["f12"], tot["f3"], tot["f3real"]))
-        if set(want) != set(got):
-            bad("模块集合不一致：多 %s / 少 %s"
-                % (sorted(set(got) - set(want))[:5], sorted(set(want) - set(got))[:5]))
-        else:
-            diff = [m for m in want if want[m] != got[m]]
-            if diff:
-                for m in diff[:10]:
-                    bad("模块行不一致 %s：期望 %s 实为 %s" % (m, want[m], got[m]))
-            else:
-                print("  ✓ %d 个模块逐值相同（含 §4.1 预注册的 15 行变化）" % len(want))
-        # 行序也要一致（表是机读表）
-        if os.path.exists(MODULES_TSV_X):
-            order = [m for m in _read_modules_tsv(MODULES_TSV_X)]
-            if order != [r[0] for r in want_rows]:
-                bad("模块行序与独立重算不同（前 3 个差异：期望 %s 实为 %s）"
-                    % ([r[0] for r in want_rows][:3], order[:3]))
-
-    # ---- S2：527 行的类逐条 = 今天台账的期望 ----
-    # 注意（本轮实测更正预注册的写法）：layer=`L1-location` **不等于**"在 527 里" ——
-    # 走 registry/std/gdext Location 分支的行 layer 也是 L1-location（2579 条，不在 527）。
-    # 所以 S2 的正确写法是**以 527 台账为循环对象**：bucket F1/F2 ⇒ implemented；bucket F3 ⇒ f3_triage 标签。
-    print("\n=== S2 527 行的类（按 bucket/f3 标签逐条核）===")
-    gt = {}
-    with open(OUT, encoding="utf-8") as fh:
-        for ln in fh:
-            if ln.startswith("#"):
-                continue
-            p = ln.rstrip("\n").split("\t")
-            if len(p) < 12 or not p[0].startswith("0x"):
-                continue
-            gt[int(p[0], 16)] = dict(zip(["addr", "name", "size", "size_fde", "module", "attributed",
-                                          "cls", "sub", "layer", "callers", "slots", "evid"], p))
-    cov = {int(r["addr"], 16): r for r in read_cov()}
-    lc = collections.Counter(gt[a]["layer"] for a in cov if a in gt)
-    print("  527 行的 layer 分布：%s" % dict(lc.most_common()))
-    n_f12 = n_f12_ok = n_f3 = n_f3_ok = 0
-    anomalies = []
-    for a, row in cov.items():
-        g = gt.get(a)
-        if not g:
-            bad("%#x 在 527 台账里但不在 13,263 输出里" % a)
-            continue
-        b = row["bucket"]
-        if b in ("F1", "F2"):
-            n_f12 += 1
-            if g["cls"] == CLS_IMPL:
-                n_f12_ok += 1
-            else:
-                bad("%#x bucket=%s ⇒ 期望 implemented，实为 %s" % (a, b, g["cls"]))
-        elif b == "F3":
-            n_f3 += 1
-            want = F3_LABEL.get(a)
-            if not want:
-                bad("%#x 是 F3 但 f3_triage.tsv 没有它的裁决" % a)
-            elif g["cls"] == want:
-                n_f3_ok += 1
-            elif g["layer"] in ("L5-region", "L4-prop"):
-                anomalies.append((a, b, want, g["cls"], g["sub"], g["layer"]))
-            else:
-                bad("%#x bucket=F3 标签=%s ⇒ 期望 %s，实为 %s/%s（layer=%s）"
-                    % (a, want, want, g["cls"], g["sub"], g["layer"]))
-        else:
-            bad("%#x 的 bucket = %r" % (a, b))
-    print("  F1/F2 行 %d（全是 implemented：%d）；F3 行 %d（按 T82 标签对上 %d，落在推断层 %d）"
-          % (n_f12, n_f12_ok, n_f3, n_f3_ok, len(anomalies)))
-    # 推断层异常行是**旧快照就有**的既有性质（旧 7 条 → 今天 %d 条），不在本轮修的范围：
-    for a, b, want, got, sub, layer in anomalies:
-        print("    △ %#x F3 标签=%s，但该地址落在 %s（%s/%s）⇒ 台账在推断层被覆盖（既有性质，登记不改）"
-              % (a, want, layer, got, sub))
-    if len(anomalies) > 7:
-        bad("落在推断层的 527 行 %d 条 > 旧快照的 7 条（本轮不该变多）" % len(anomalies))
-
-    # ---- S3：MANUAL 面 = 恰好 49 行（默认跑 vs --no-manual 基线） ----
-    print("\n=== S3 T93 MANUAL 面（默认 vs --no-manual）===")
-    err = _manual_cross_check()
-    if err:
-        bad(err)
-    else:
-        print("  ✓ 人工表 49 地址与 fixtures/gap_modcontainer.tsv 逐条相等（48 own-generic-mono + 1 drop-glue）")
-    n_manual = sum(1 for r in gt.values() if r["layer"] == MANUAL_LAYER)
-    if n_manual != len(T93_MANUAL_NA):
-        bad("输出里 layer=L1-t93 的行 %d ≠ 人工表 %d" % (n_manual, len(T93_MANUAL_NA)))
-    for a, (sub, _n) in T93_MANUAL_NA.items():
-        r = gt.get(a)
-        if not r:
-            bad("%#x 不在输出里" % a)
-        elif (r["cls"], r["sub"]) != (CLS_OTHER, sub):
-            bad("%#x 应为 %s/%s，实为 %s/%s" % (a, CLS_OTHER, sub, r["cls"], r["sub"]))
-    base = getattr(argv, "baseline", None)
-    if base:
-        if not os.path.exists(base):
-            bad("基线文件不存在：%s" % base)
-        else:
-            old = {}
-            with open(base, encoding="utf-8") as fh:
-                for ln in fh:
-                    if ln.startswith("#"):
-                        continue
-                    p = ln.rstrip("\n").split("\t")
-                    if len(p) < 12 or not p[0].startswith("0x"):
-                        continue
-                    old[int(p[0], 16)] = p
-            changed = {a for a in gt if a in old and
-                       (old[a][6], old[a][7]) != (gt[a]["cls"], gt[a]["sub"])}
-            want = set(T93_MANUAL_NA)
-            extra = sorted("%#x" % a for a in changed - want)
-            missing = sorted("%#x" % a for a in want - changed)
-            print("  --no-manual 基线 ↔ 默认：类别/子类有差异的行 %d（期望恰好 %d）"
-                  % (len(changed), len(want)))
-            if extra:
-                bad("出现第 50 类改判（人工表之外）：%s" % extra[:10])
-            if missing:
-                bad("人工表里这些行没被改判：%s" % missing[:10])
-            if not extra and not missing:
-                print("  ✓ 改判面恰好 = 人工表 49 行，没有多一条")
-    else:
-        print("  （未给 --baseline，跳过\"改判面恰好 49 行\"的差集核；建议："
-              "--no-manual --out <path> 后带 --baseline <path> 重跑）")
-
-    print("\n自校验结论：%s（失败 %d 项）" % ("通过 ✓" if not fails else "失败 ✗", len(fails)))
-    return 0 if not fails else 1
+    """只读。两份控制可由调用者提供，省略时从 L1–L5 重算并在内存中扣除对应层。"""
+    try:
+        mods = _expected_modules()
+        if list(_read_modules_tsv(MODULES_TSV).items()) != [(r[0], r[1:]) for r in mods]:
+            raise ValueError("模块、行序或字段与当前台账不符，请重算 --android-census")
+        print("S1 模块 %d，Android %d，Linux %d，F1/F2 %d，F3 %d，无 Location 源码组 %d"
+              % (len(mods), *(sum(r[i] for r in mods) for i in (1, 2, 3, 4, 7))))
+        ctx, starts, _, initial = build_all(verbose=False, use_manual=False, use_entries=False)
+        if len(starts) != 13263:
+            raise ValueError("Ghidra 起点分母变化")
+        actual = checked_rows(argv.out or OUT, starts)
+        cov = {int(r["addr"], 16): r for r in read_cov()}
+        check_hard(actual, cov, read_boundary())
+        print("S2 全部 527 条名称、模块与档位一致", dict(collections.Counter(r["bucket"] for r in cov.values())))
+        changes = observed_entries(ctx, starts, cov)
+        no_manual = [dict(r, **changes.get(int(r["addr"], 16), {})) for r in initial]
+        no_entries = [dict(r) for r in initial]
+        apply_manual(no_entries, verbose=False)
+        expected = [dict(r) for r in no_manual]
+        apply_manual(expected, verbose=False)
+        for r in expected:
+            a = int(r["addr"], 16)
+            if actual[a] != {k: str(v) for k, v in r.items()}:
+                raise ValueError("%#x 与同源重算结果不符" % a)
+        for name, path, control, allowed in (
+                ("S3 T93", argv.baseline, no_manual, T93_MANUAL_NA),
+                ("S4 入口", argv.entries_baseline, no_entries, changes)):
+            baseline = {int(r["addr"], 16): {k: str(v) for k, v in r.items()} for r in control}
+            if path and checked_rows(path, starts) != baseline:
+                raise ValueError("%s 控制文件与重算结果不符" % name)
+            check_control(actual, baseline, allowed)
+            print("%s 差集恰好 %d 行（%s）" % (name, len(allowed), "已核文件" if path else "内存对照"))
+        check_representatives(actual)
+        print("各区间均只有一个实现代表，增列", dict(collections.Counter(r["sub"] for r in changes.values())))
+    except (KeyError, ValueError, OSError) as exc:
+        print("自检失败：%s" % exc)
+        return 1
+    print("自检通过")
+    return 0
 
 
-def cmd_write_diff(old_path):
+def cmd_write_diff(old_path, path=None):
     """写 `fixtures/global_triage_refresh_diff.tsv`：逐行改判台账（哪一行、原值、新值、依据）。"""
     if not os.path.exists(old_path):
         raise SystemExit("找不到旧快照：%s" % old_path)
-    old = {}
-    with open(old_path, encoding="utf-8") as fh:
-        for ln in fh:
-            if ln.startswith("#"):
-                continue
-            p = ln.rstrip("\n").split("\t")
-            if len(p) < 12 or not p[0].startswith("0x"):
-                continue
-            old[int(p[0], 16)] = dict(zip(["addr", "name", "size", "size_fde", "module", "attributed",
-                                           "cls", "sub", "layer", "callers", "slots", "evid"], p))
-    new = {}
-    with open(OUT, encoding="utf-8") as fh:
-        for ln in fh:
-            if ln.startswith("#"):
-                continue
-            p = ln.rstrip("\n").split("\t")
-            if len(p) < 12 or not p[0].startswith("0x"):
-                continue
-            new[int(p[0], 16)] = dict(zip(["addr", "name", "size", "size_fde", "module", "attributed",
-                                           "cls", "sub", "layer", "callers", "slots", "evid"], p))
+    starts = build_index(verbose=False)[1]
+    old, new = checked_rows(old_path, starts), checked_rows(OUT, starts)
     cov = {int(r["addr"], 16): r for r in read_cov()}
     out = []
     kinds = collections.Counter()
@@ -2949,63 +3010,30 @@ def cmd_write_diff(old_path):
 
     for a in sorted(set(old) | set(new)):
         o, n = old.get(a), new.get(a)
-        if a in T93_MANUAL_NA:
-            sub, note = T93_MANUAL_NA[a]
-            add("manual-t93", a,
-                "T93 人工裁决：%s（源码层没有独立 fn）" % note,
-                "docs/06-verification.md (6-139.2–6-139.4) + fixtures/gap_modcontainer.tsv（%s）" % sub)
+        if o == n:
             continue
-        if o is None or n is None:
-            add("row-set", a, "13,263 funcstart 集合变了（不该发生）", "—")
-            continue
-        cls_changed = o["cls"] != n["cls"]
-        sub_changed = (o["cls"], o["sub"]) != (n["cls"], n["sub"])
-        name_changed = o["name"] != n["name"]
-        if not cls_changed and not sub_changed and not name_changed:
-            continue
-        row = cov.get(a)
-        bucket = row["bucket"] if row else ""
-        if not cls_changed and sub_changed and o["cls"] == CLS_IMPL == n["cls"]:
-            # 类没变、只把 F2（有实现无物证）升成 F1（有物证）：T87/T89/T94 定名/落码带来的物证升档
-            add("sub-refresh", a,
-                "527 台账物证升档 %s→%s（类不变，仍是 implemented）" % (o["sub"], n["sub"]),
-                "fixtures/function_coverage.tsv 今天 bucket=%s" % bucket)
-            continue
-        if cls_changed:
-            if n["layer"] in ("L1-location", "L1-t82"):
-                if o["cls"] == CLS_IMPL:
-                    kind = "ledger-lost"
-                    cause = ("527 台账 F 档下滑：旧快照 F1/F2 ⇒ 今天 F3（%s）⇒ 按 f3_triage 的 T82 裁决改判"
-                             % bucket)
-                    ev = "fixtures/function_coverage.tsv 今天 bucket=%s；fixtures/f3_triage.tsv 标签=%s" % (
-                        bucket, F3_LABEL.get(a, "—"))
-                elif n["cls"] == CLS_IMPL:
-                    kind = "ledger-gain"
-                    cause = "527 台账 F 档上抬：旧快照 F3/T82 ⇒ 今天 F%s（被落码/定名）" % bucket[1:]
-                    ev = "fixtures/function_coverage.tsv 今天 bucket=%s" % bucket
-                else:
-                    kind = "t82-label"
-                    cause = "f3_triage 标签被人工裁决改过（T89 §138.5）"
-                    ev = "fixtures/f3_triage.tsv 今天标签=%s（旧快照标签见 old_sub）" % F3_LABEL.get(a, "—")
-                add(kind, a, cause, ev)
+        if n["layer"].startswith("L6-"):
+            add("entry", a, n["evid"], "fixtures/global_triage_entries.tsv")
+        elif a in T93_MANUAL_NA:
+            add("manual-t93", a, T93_MANUAL_NA[a][1], "fixtures/gap_modcontainer.tsv")
+        elif a in cov:
+            if (o["cls"], o["sub"]) != (n["cls"], n["sub"]):
+                kind = ("ledger-gain" if o["cls"] != CLS_IMPL and n["cls"] == CLS_IMPL
+                        else "ledger-lost" if o["cls"] == CLS_IMPL and n["cls"] != CLS_IMPL
+                        else "sub-refresh" if n["cls"] == CLS_IMPL else "ledger-label")
             else:
-                add("cascade", a, "L4/L5 级联（种子族变了：34 行换成 third/gdext/std、15 行换成 game）",
-                    "逐行 region/调用图归因见 docs/06-verification.md (6-142.4.1)（%s/%s → %s/%s）"
-                    % (o["cls"], o["layer"], n["cls"], n["layer"]))
+                kind = "name-refresh" if o["name"] != n["name"] else "metadata"
+            add(kind, a, n["evid"], "fixtures/function_coverage.tsv + fixtures/na_ledger_full.tsv")
         else:
-            add("name-refresh", a, "T87/T89 定名结果进了 527 台账的 name 列（类未变）",
-                "fixtures/function_coverage.tsv name 列")
+            add("cascade" if n["layer"] in ("L4-prop", "L5-region") else "metadata",
+                a, n["evid"], "fixtures/global_triage.tsv")
     cols = ["kind", "addr", "old_name", "name", "module", "old_cls", "old_sub", "old_layer",
             "new_cls", "new_sub", "new_layer", "cause", "evidence"]
-    path = os.path.join(ROOT, "fixtures", "global_triage_refresh_diff.tsv")
+    path = path or os.path.join(ROOT, "fixtures", "global_triage_refresh_diff.tsv")
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("# global_triage_refresh_diff.tsv —— T96：T86 旧快照 → 今天 的**逐行改判台账**（由 tools/global_triage.py --write-diff 生成，不要手改）\n")
-        fh.write("# 旧快照 = HEAD 版 fixtures/global_triage.tsv（T86 d877738 产出）；新表 = 同目录 global_triage.tsv\n")
-        fh.write("# kind：ledger-lost=527 台账 F 档下滑导致 implemented 掉档 / ledger-gain=台账上抬后改判 implemented /\n")
-        fh.write("#       sub-refresh=类不变、F2→F1 物证升档 / t82-label=f3_triage 标签被人工裁决改过 /\n")
-        fh.write("#       manual-t93=T93 人工裁决 49 行 / cascade=L4-L5 级联 / name-refresh=只换名字（名字变化在所有行都可比 old_name 列）\n")
+        fh.write("# 全局分类逐行变化，由 tools/global_triage.py --write-diff OLD.tsv 生成。\n")
+        fh.write("# 比较 %s 与 fixtures/global_triage.tsv，包含仅依据更新的行。\n" % os.path.basename(old_path))
         fh.write("# 计数：" + " / ".join("%s %d" % (k, v) for k, v in kinds.most_common()) + "\n")
-        fh.write("# 判据与期望值见 fixtures/global_triage_refresh_plan.txt（预注册）；本轮逐行说明见 docs/06-verification.md (6-142)\n")
         fh.write("\t".join(cols) + "\n")
         for r in sorted(out, key=lambda x: (x["kind"], int(x["addr"], 16))):
             fh.write("\t".join(str(r[c]) for c in cols) + "\n")
@@ -3037,13 +3065,15 @@ def main(argv=None):
                    help="旧行为：--android-census 不写 lin_fns_noloc 列（输出与 T105 之前逐字节相同）")
     p.add_argument("--seed", type=int, default=20261127)
     p.add_argument("--no-write", action="store_true")
+    p.add_argument("--no-entries", action="store_true", help="跳过直接调用和分段归并，生成 S4 对照")
+    p.add_argument("--entries-baseline", metavar="PATH", help="S4 对照文件（--no-entries --out 的产物）")
     p.add_argument("--no-manual", action="store_true",
-                   help="不应用人工裁决表：--android-census 不应用 T93_MANUAL_NA（复现\"未人工改判\"的"
+                   help="不应用人工裁决表：全局分类不应用 T93_MANUAL_NA（复现\"未人工改判\"的"
                         "基线，自校验 S3 用）；--denom-outside 不应用 T107_MANUAL_NA/T110_MANUAL_IMPL"
                         "（T110；复现无 MANUAL 的算式，见 fixtures/denom_outside_refresh_plan.txt §4.3）")
     p.add_argument("--out", metavar="PATH", help="TSV 写到别处（默认 fixtures/global_triage.tsv）")
     p.add_argument("--self-check", action="store_true",
-                   help="自校验 S1/S2/S3（只读，不写 fixtures）；可配 --baseline <--no-manual 的输出>")
+                   help="自校验 S1/S2/S3/S4（只读，不写 fixtures）；可配 --baseline <--no-manual 的输出>")
     p.add_argument("--baseline", metavar="PATH", help="--self-check 的基线（--no-manual --out 的产物）")
     p.add_argument("--write-diff", metavar="OLD_TSV",
                    help="写 fixtures/global_triage_refresh_diff.tsv（逐行改判台账），OLD_TSV = 旧快照")
@@ -3064,14 +3094,12 @@ def main(argv=None):
             return cmd_denom_check_ledger(a)
         return cmd_denom_outside(a)
     if a.android_census:
-        load_f3_label()
         return cmd_android_census(a)
     if a.self_check:
-        load_f3_label()
         return cmd_self_check(a)
     if a.write_diff:
-        return cmd_write_diff(a.write_diff)
-    ctx, starts, data, rows = build_all(verbose=True, use_manual=not a.no_manual)
+        return cmd_write_diff(a.write_diff, a.out)
+    ctx, starts, data, rows = build_all(verbose=True, use_manual=not a.no_manual, use_entries=not a.no_entries)
     stats(rows)
     if not a.no_write and not a.stats:
         path = write_tsv(rows, a.out or OUT)
