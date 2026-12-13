@@ -134,7 +134,7 @@ def load_noloc(path=DENOM_TSV):
     """
     if not os.path.exists(os.path.join(ROOT, path)):
         return None
-    groups, serde = {}, set()
+    groups, serde, owners = {}, set(), {}
     for ln in open(os.path.join(ROOT, path), encoding="utf-8"):
         if ln.startswith("#"):
             continue
@@ -144,6 +144,8 @@ def load_noloc(path=DENOM_TSV):
         if not p[13].endswith("denom:no-loc"):
             continue
         groups[p[15]] = (p[3], p[13])
+        if owners.setdefault(p[15], p[14]) != p[14]:
+            raise ValueError("同一 Android 源码组归属不一致：" + p[15])
         if p[5] in ("serialize", "deserialize"):
             serde.add(p[15])
     per = collections.Counter()
@@ -161,7 +163,7 @@ def load_noloc(path=DENOM_TSV):
         if not ln.startswith("#") and ln.split("\t")[0].startswith("0x")
         and ln.rstrip("\n").split("\t")[13].endswith("denom:no-loc")),
         X_impl=n_impl, X_alt=n_alt, X_scaf=n_scaf, X_missing=n_miss,
-        n_serde=len(serde))
+        n_serde=len(serde), owner_counts=collections.Counter(owners.values()))
 
 
 # ---------------------------------------------------------------------------
@@ -330,8 +332,8 @@ NA_CONTROL_NEG = {
 CHAR_LIT = re.compile(r"'(?:\\x[0-9a-fA-F]{2}|\\u\{[0-9a-fA-F]{1,6}\}|\\.[^']*|[^\\'])'")
 FN_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
 IMPL_RE = re.compile(r"\bimpl\b")
-MOD_RE = re.compile(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{")
-CFG_TEST = "#[cfg(test)]"
+TRAIT_RE = re.compile(r"\btrait\s+(\w+)[^{;]*\{")
+TEST_ATTR = re.compile(r"#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]")
 HEX_RE = re.compile(r"0x([0-9a-fA-F][0-9a-fA-F_]*)")
 
 
@@ -434,10 +436,21 @@ def _last_ident(header):
     return idents[-1] if idents else ""
 
 
-class FnDef:
-    __slots__ = ("name", "file", "line", "end_line", "has_body", "impl_type", "is_test")
+def _impl_trait(header):
+    """Return the trait's final identifier, leaving inherent impls unqualified."""
+    head = re.split(r"\bwhere\b", header, maxsplit=1)[0]
+    while re.search(r"<[^<>]*>", head):
+        head = re.sub(r"<[^<>]*>", "", head)
+    trait = re.search(r"(\w+)\s+for\b", head)
+    return trait[1] if trait else ""
 
-    def __init__(self, name, file, line, end_line, has_body, impl_type, is_test):
+
+class FnDef:
+    __slots__ = ("name", "file", "line", "end_line", "has_body", "impl_type", "is_test",
+                 "impl_trait", "is_local")
+
+    def __init__(self, name, file, line, end_line, has_body, impl_type, is_test,
+                 impl_trait="", is_local=False):
         self.name = name
         self.file = file
         self.line = line
@@ -445,6 +458,8 @@ class FnDef:
         self.has_body = has_body
         self.impl_type = impl_type
         self.is_test = is_test
+        self.impl_trait = impl_trait
+        self.is_local = is_local
 
     def __repr__(self):
         return f"<fn {self.name} {self.file}:{self.line} body={self.has_body} test={self.is_test}>"
@@ -494,32 +509,39 @@ def scan_file(rel):
             continue
         header = stripped[m.start():ob]
         cb = brace_match(stripped, ob)
-        impls.append((ob, cb, _last_ident(header)))
+        impls.append((ob, cb, _last_ident(header), _impl_trait(header)))
 
-    # #[cfg(test)] mod 块范围
+    # Trait defaults have a body but do not define module-level free functions.
+    for m in TRAIT_RE.finditer(stripped):
+        ob = m.end() - 1
+        impls.append((ob, brace_match(stripped, ob), "", m[1]))
+
+    # Bound the attributed item itself. A test-only impl or function need not
+    # live inside a test module, and must not hide the next unrelated module.
     test_ranges = []
-    for m in re.finditer(re.escape(CFG_TEST), stripped):
-        mm = MOD_RE.search(stripped, m.end())
-        if not mm:
-            continue
-        ob = stripped.find("{", mm.start())
-        cb = brace_match(stripped, ob)
-        test_ranges.append((line_of(stripped, ob), line_of(stripped, cb)))
+    for m in TEST_ATTR.finditer(stripped):
+        ob, has_body = signature_end(stripped, m.end())
+        if has_body:
+            test_ranges.append((m.end(), brace_match(stripped, ob)))
 
     fns = []
+    body_end = -1
     for m, end, has_body in signatures:
         name = m.group(1)
-        end_line = line_of(stripped, brace_match(stripped, end) if has_body else end)
+        stop_pos = brace_match(stripped, end) if has_body else end
+        end_line = line_of(stripped, stop_pos)
         start_line = line_of(stripped, m.start())
-        impl_type = ""
+        impl_type = impl_trait = ""
         best = None
-        for (start, stop, ty) in impls:
+        for (start, stop, ty, trait) in impls:
             if start < m.start() < stop and (best is None or start > best[0]):
-                best = (start, ty)
+                best = (start, ty, trait)
         if best:
-            impl_type = best[1]
-        is_test = any(sl <= start_line <= el for (sl, el) in test_ranges)
-        fns.append(FnDef(name, rel, start_line, end_line, has_body, impl_type, is_test))
+            impl_type, impl_trait = best[1:]
+        is_test = any(sl <= m.start() < el for (sl, el) in test_ranges)
+        fns.append(FnDef(name, rel, start_line, end_line, has_body, impl_type, is_test,
+                         impl_trait, m.start() < body_end))
+        body_end = max(body_end, stop_pos)
 
     # 注释里的地址引用
     cites = collections.defaultdict(list)  # addr_int -> [(line, text)]
@@ -1582,10 +1604,14 @@ def stats(out, verbose=True, na=None, noloc=None):
         X = noloc["X"]
         lo = X - noloc["n_serde"]
         print(f"\n=== 第四口径 D（T105，预注册 fixtures/denom_outside_plan.txt）")
+        owners = noloc["owner_counts"]
         print(f"  X = Android 无项目行号的 {noloc['X_mc']} 个机器码入口归并的 {X} 个源码组。"
-              f"本模块同名 {noloc['X_impl']} / 跨模块同名（弱匹配）{noloc['X_alt']} / "
-              f"scaffold-only {noloc['X_scaf']} / 未找到同名落点（real-missing）{noloc['X_missing']}。"
-              "同名不保证类型、源码边界或行为一致。")
+              f"T105 含人工裁决，本模块命中 {noloc['X_impl']} / 跨模块同名 {noloc['X_alt']} / "
+              f"scaffold-only {noloc['X_scaf']} / real-missing {noloc['X_missing']}。")
+        methods = sum(owners["no-loc:" + tag] for tag in ("inherent", "trait", "typed-anchor"))
+        print(f"  独立复核 ours_src：同类型方法 {methods} / 自由函数 {owners['no-loc:free']} / "
+              f"分层锚点 {owners['no-loc:layered']} / 待核查 {owners['no-loc:review']}。"
+              "词法匹配不保证源码边界或行为一致。")
         print("  D 系列的分子只计 Linux 归属表内的 F1。X 只扩充分母，两平台未按源码身份逐一去重。")
         print(f"  口径 D_A  = F1 / ({dA}+X) = {m1:4d} / {dA + X}  = {m1*100.0/(dA+X):5.1f}%")
         print(f"  口径 D_B  = F1 / ({dB}+X) = {m1:4d} / {dB + X}  = {m1*100.0/(dB+X):5.1f}%")
@@ -1593,8 +1619,8 @@ def stats(out, verbose=True, na=None, noloc=None):
         print(f"  固定归属表、排除表和 X，F1 最多 {dB} 条，B 上限 100.0%，D_A 上限 "
               f"{dB*100.0/(dA+X):.1f}%。新增表外入口不改变 B 或 D_A。这些比例不能估算全项目完成度或剩余工作量。")
         nu = m1 + noloc["X_impl"] + noloc["X_alt"]
-        print(f"  敏感度 D_A+ = (F1 + X 中同名组) / ({dA}+X) = {nu} / {dA + X}"
-              f" = {nu*100.0/(dA+X):.1f}%（混合指认与名字命中，仅供对照）")
+        print(f"  敏感度 D_A+ = (F1 + X 中 T105 命中组) / ({dA}+X) = {nu} / {dA + X}"
+              f" = {nu*100.0/(dA+X):.1f}%（混合指认与检索命中，含人工裁决，仅供对照）")
         print(f"  Android 中没有项目 Location 属于观测，推广到 Linux 属于推断。"
               f"{noloc['n_serde']} 组 serialize/deserialize 仅凭名字无法区分派生和手写。")
         print(f"  按是否计入这些组，X ∈ [{lo}, {X}]，D_A ∈ [{m1*100.0/(dA+X):.1f}%, {m1*100.0/(dA+lo):.1f}%]"

@@ -1,5 +1,5 @@
 //! 原版 `src/graphwar_campaign_control.rs` —— **战役模式的关卡进度 + `campaign.save`**
-//! + **21 关的参数表**（`level_info()` 的形状）。
+//! + **21 关的参数表**（静态查询视图）。
 //!
 //! ## 定性（2026-12-11，Linux / arm64 / Windows 三平台反汇编 + Unicorn 真机对拍，`逐位`）
 //!
@@ -28,20 +28,19 @@
 //! | 项 | 对应原版 | 证据档 |
 //! |---|---|---|
 //! | [`GraphwarCampaignControl`] + [`CampaignFileAccess`] / [`CampaignLevelNodes`]（5 个原版方法） | Linux `0x417ef0` / `0x418170` / `load_current_level` 内联 / `0x4183b0` / `0x418820` | **逐位**（`tools/campaign_control_oracle.py` 91 场景 vs `tests/campaign_control_truth.rs`） |
-//! | [`LEVEL_INFO`]：21 关 × （障碍模式 / `min_count` / 士兵数 / 目标数 / Bot 难度 / 回合上限 / 标题+描述 / 模式四字节） + [`CampaignLevel::popup_turn_limit`] | `level_info()` = `0x4ad380` 的 21 分支 `match`；数值参数在 `start_level` 各分支 | **逐位 + 运行时**（`docs/10` §1 的 `S`/`C` 与 385 份回放 `R` 三源一致，21/21；`level_10` 弹窗 `LevelData` 回合上限为 `Some(4)` 而对局内为 `Some(6)`） |
+//! | [`LEVEL_INFO`]：21 关 × （障碍模式 / `min_count` / 士兵数 / 目标数 / Bot 难度 / 回合上限 / 标题+描述 / 模式四字节） + [`CampaignLevel::popup_turn_limit`] | `GraphwarLevelManager::new`（`0x4ad380`）的 21 次插入；数值参数在 `start_level` 各分支 | **逐位 + 运行时**（`docs/10` §1 的 `S`/`C` 与 385 份回放 `R` 三源一致，21/21；`level_10` 弹窗 `LevelData` 回合上限为 `Some(4)` 而对局内为 `Some(6)`） |
 //! | [`parse_level_key`] / [`encode_save`] / [`save_action`] / [`save_level`] / [`refresh_index`] / [`CampaignSave`] / [`CampaignProgress`] | 既有纯函数与兼容层 | **逐位**（兼容既有单测；与原版细节差异在各函数文档注明） |
 //!
-//! ⚠️ **与 `graphwar_level_manager.rs` 的重复**：`docs/10-campaign.md` §12.6 记着
-//! `level_info()` 与 `campaign.save` 那一簇**没有 `panic::Location` 锚**，暂时挂在
-//! `graphwar_level_manager.rs` 名下，并写明"`graphwar_campaign_control.rs` 落地时必须搬走"。
-//! 两份由 `tests/campaign_data.rs` 的 `table_matches_level_manager_copy` 与
-//! `save_cluster_matches_level_manager_copy` 钉住，删旧副本留待允许修改 `graphwar_level_manager.rs` 的任务。
+//! `0x4ad380` 的构造与 `0x4a51c0` 的查询属于 `GraphwarLevelManager`。
+//! [`LEVEL_INFO`] 合并了预览数据和开局参数，供构造与静态查询使用。
+//! 与 `graphwar_level_manager.rs` 的静态视图及存档辅助接口的交叉检查见
+//! `tests/campaign_data.rs`。存档的归属与关卡预览表分别核对。
 
 /// 战役关卡数（`docs/10` §1 的三处独立证据，`逐位`）。
 pub const CAMPAIGN_LEVEL_COUNT: u32 = 21;
 
 // ===========================================================================
-// 1. 21 关的参数表（`level_info()` = `0x4ad380` 的 21 个分支，形状照抄）
+// 1. 21 关的参数表（关卡预览与对局参数的合并视图）
 // ===========================================================================
 
 /// 一关的**障碍预设**（原版 `.data.rel.ro` 里那一族 0x28 字节闭包记录，A 侧）。
@@ -130,7 +129,7 @@ pub struct BotOpponent {
 
 /// `level_info()` 的一条记录（21 条）。
 ///
-/// 原版 72 字节 `LevelData` 在 `+0x30..+0x38` 存放 `Option<u32>`（判别字 `+0x30`、
+/// 原版 64 字节 `LevelData` 在 `+0x30..+0x38` 存放 `Option<u32>`（判别字 `+0x30`、
 /// 载荷 `+0x34`），由 `GraphwarRootNode::process_button_pressed` 填充 `JoinLevelPopUp`
 /// 的 `TimeModeButton` 消费（`逐位`）。其中 20 关与对局内 [`Self::turn_limit`] 一致，
 /// 唯独 `level_10` 原版弹窗字段写死 `Some(4)` 而对局 `start_level` 给 `Some(6)`；
@@ -563,8 +562,8 @@ pub const LEVEL_INFO: [CampaignLevel; 21] = [
 
 /// 按**关卡下标**（0 基，= 二进制里的 `level_<n>`）查一关；越界 `None`。
 ///
-/// 这就是 `level_info()`（`0x4ad380`）的查询语义：原版是一个 21 分支的 `match`，
-/// 这里换成查表，返回同一份记录。
+/// 供静态数据分析使用。原版预览走 GraphwarLevelManager 的字符串键查询，
+/// 对局开局走独立的 setup_level 分派。
 pub fn level_info(index: usize) -> Option<&'static CampaignLevel> {
     LEVEL_INFO.get(index)
 }

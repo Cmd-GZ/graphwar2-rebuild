@@ -1904,7 +1904,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4a3df0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_8::{{closure}}	0x5b0	0x5ab	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a43a0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_9	0x8e0	0x8d2	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a4c80	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_9::{{closure}}	0x540	0x53c	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4a51c0		0x1d0	0x1c4	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x4a51c0	graphwar_level_manager.rs::GraphwarLevelManager::get_level_data	0x1d0	0x1c4	src/graphwar_level_manager.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4a51c0..0x4a5384，Android 0x3fc6d4 GraphwarLevelManager::get_level_data，计于 0x4a51c0，执行见 tools/level_manager_oracle.py
 0x4a5390	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_10::{{closure}}	0x5b0	0x5ab	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a5940	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_11::{{closure}}	0x540	0x53c	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a5e80	graphwar_level_manager::GraphwarLevelManager::setup_level_12	0x1a0	0x191	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1925,7 +1925,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4abf00	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_19::{{closure}}	0x540	0x53c	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4ac440	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_20	0xa00	0x9f9	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4ace40	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_20::{{closure}}	0x540	0x53c	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4ad380		0x21d0	0x21ca	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x4ad380	graphwar_level_manager.rs::GraphwarLevelManager::new	0x21d0	0x21ca	src/graphwar_level_manager.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4ad380..0x4af54a，Android 0x404760 GraphwarLevelManager::new，计于 0x4ad380，执行见 tools/level_manager_oracle.py
 0x4af550		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x4af560		0x20	0x12	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x4af580		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**

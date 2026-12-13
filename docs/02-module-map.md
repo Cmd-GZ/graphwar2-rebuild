@@ -24,7 +24,7 @@
 | **对战流程与规则** | `graphwar_game_state_manager`、`graphwar_turn_manager`、`graphwar_mode_manager`、`graphwar_team_manager`、`graphwar_player_manager`、`graphwar_local_player_manager`、`graphwar_soldier_manager`、`graphwar_life_manager`、`graphwar_target_manager`、`graphwar_obstacle_manager`、`graphwar_level_manager`、`graphwar_level_generator` | 回合末判定 `0x4759f0`、存活队伍统计 `0x473520`、造靶子 `0x46f310`、障碍光栅化 `0x3f11e0`、点测 `0x3f15b0`、关卡散布 `0x3f1e50` |
 | **AI 进化** | `graphwar_computer_player_manager`、`graphwar_function_evolutionator`、`math_function::FunctionRandomizer` | 评分核心 `0x51a750`、Normal 进化 `0x51b440`、ODE 爬山 `0x51d080`、难度分档 `0x3e3d75` |
 | **网络与联机** | `graphwar_event`、`graphwar_event_handler`、`graphwar_remote_event_handler`、`graphwar_event_queue`、`graphwar_game_server`、`graphwar_game_client`、`graphwar_server_broker_handler`、`graphwar_server_connection_handler`、`graphwar_client_connection_handler`、`graphwar_lan_broadcaster_v6`、`graphwar_lan_vbox`、`graphwar_backend`、`graphwar_stream_buffer`、`graphwar_ban_list`、`graphwar_version` | 订阅分派 `0x3d38f0`（GOT `0x9bac88`）、事件入队 `0x3d3530`（GOT `0x9bac80`）、客户端事件装配 `0x517690`、客户端 `process` `0x518400`、服务端线程 `0x4500c0` |
-| **界面控制与外围** | `graphwar_play_screen_control`、`graphwar_player_screen_control`、`graphwar_setup_control`、`graphwar_lobby_control`、`graphwar_campaign_control`、`graphwar_replay_control`、`graphwar_replay_player`、`graphwar_replay_reader`、`graphwar_button`、`graphwar_long_press_animation`、`button_manager`、`graphwar_audio_control`、`graphwar_name_manager`、`graphwar_color_manager`、`graphwar_rank_manager`、`graphwar_tick_handler`、`graphwar_game_recorder`、`graphwar_video_writer`、`graphwar_ad_switch`、`graphwar_crash_reporter`、`graphwar_logger`、`graphwar_nodes`、`graphwar_module_container`、`function_history_recorder`、`weak_caller` | 根节点命令总线 `0x3b0830`、状态机 `0x3a5760`、广告闸门 `0x3af850`、关卡信息表 `0x4ad380`、存档读写 `0x418170`/`0x4183b0`、`RankManager::set_rank` `0x455090` |
+| **界面控制与外围** | `graphwar_play_screen_control`、`graphwar_player_screen_control`、`graphwar_setup_control`、`graphwar_lobby_control`、`graphwar_campaign_control`、`graphwar_replay_control`、`graphwar_replay_player`、`graphwar_replay_reader`、`graphwar_button`、`graphwar_long_press_animation`、`button_manager`、`graphwar_audio_control`、`graphwar_name_manager`、`graphwar_color_manager`、`graphwar_rank_manager`、`graphwar_tick_handler`、`graphwar_game_recorder`、`graphwar_video_writer`、`graphwar_ad_switch`、`graphwar_crash_reporter`、`graphwar_logger`、`graphwar_nodes`、`graphwar_module_container`、`function_history_recorder`、`weak_caller` | 根节点命令总线 `0x3b0830`、状态机 `0x3a5760`、广告闸门 `0x3af850`、关卡预览表构造 `0x4ad380` 与查表 `0x4a51c0`、存档读写 `0x418170`/`0x4183b0`、`RankManager::set_rank` `0x455090` |
 
 > 〔观测〕`graphwar_backend.rs` 负责客户端、回放、内嵌服务端、LAN 和 Broker。Android 2.0.60 的 `.symtab` 中有 18 个同名类型方法，另有 1 个订阅闭包。表中的 19 包括该闭包。`button_pressed` 和本地、远端两个启动方法的内联 Location 落在 `graphwar_game_client.rs`，实现按方法属主归回后端。复跑见[验证 §33](06-verification.md#33-后端订阅与客户端替换)。广告开关属于 `graphwar_ad_switch.rs`。
 
@@ -81,7 +81,7 @@ pub struct GraphwarModuleContainer {
 | `src/graphwar_function_evolutionator.rs` | 进化器本体 + 自建接线层（`SoldierEvolver`/`FunctionSlot`） | 接线层在原版归 `graphwar_computer_player_manager`，待后续迁出。 |
 | `src/graphwar_replay_control.rs` | 列表构造、刷新、逐帧填行、点击回读 | 控制器直接存放行节点和读取器。Godot 接线与调试目录在 `src/_scaffold/replay_screen.rs`。见[验证 §32](06-verification.md#32-回放列表与点击回读)。 |
 | `src/graphwar_replay_player.rs` | 原版播放器、检查点和回放事件注入 | `src/graphwar_replay_reader.rs` 管读取。离线快照、分析时钟、测试接口与 C ABI 已迁入 `src/_scaffold/replay.rs`，保留旧导入路径。 |
-| `src/graphwar_level_manager.rs` | 关卡管理器 + 无锚的 `level_info` / `campaign.save` 副本 | `src/graphwar_campaign_control.rs` 已落独立副本并由测试钉住等价性，旧副本待清理。 |
+| `src/graphwar_level_manager.rs` | 关卡开局分派、预览表构造与查表，另保留静态查询与存档辅助接口 | 预览表归属见[验证 §56](06-verification.md#56-安卓源码组归属与关卡预览表)。`src/graphwar_campaign_control.rs` 的合并参数表供预览构造读取，重复静态视图和存档接口仍需清理。 |
 | `src/effect_drawer.rs` | 原版单文件模块（含内联 `particles` / `runtime` 子模块） | 已按原版单文件边界并回单一 `.rs` 文件。 |
 | `src/graphwar_shot_calculator/settle.rs` / `src/graphwar_level_generator/tables.rs` | 按主题/纯数据表拆分 | 保持现状以利阅读，无归属歧义。 |
 
@@ -111,7 +111,7 @@ Linux `.so` 的 13,263 个 `.text` 起点中，12,736 个未进 527 行项目行
 | 主题 / 地址 | 当前状态 | 缺失的证据 / 建议查法 |
 |---|---|---|
 | `0x418820` 修改的战役按钮布尔属性名与 GOT 槽 `0x9ba978` 静态映射 | 已证谓词 `i <= n+1`，行为面指向可见性控制，但 `0x8ab200` 体内未直接引用 `"set_visible"` | 解析 `0x8a9xxx..0x8b4xxx` 的 gdext 接口名注册循环，建立完整「接口名 ↔ GOT 槽」表（见 [CONFLICTS.md](CONFLICTS.md) C-16/C-17）。 |
-| `level_info` 结构体 `+0x30` u32 字段与各战役关卡的验收闭包 | 字段语义及逐关判据未知。`0x466d20` 第二闭包的布尔返回值用于验收布局，默认模式为 `0x4661a0`〔观测〕 | 区分 `0x442aa0` 构造写入与各关的闭包判据。见 [11-levelgen.md](11-levelgen.md) §4。 |
+| `LevelData` 与开局验收闭包的边界 | 〔观测〕预览值 `+0x30` 存放可选回合上限。`0x442aa0` 插入预览数据，开局的 `0x466d20` 另用闭包验收布局。 | 预览字段见[战役 §7](10-campaign.md)，布局谓词与重试路径按关卡另验。 |
 | `add_soldier`（arm64 `0x49d2fc`）的 x86 地址（注：`FunctionDrawer::draw` arm64 `0x3911b4` 已解出对应 Linux **`0x4993c0`** / Win `0x15c030`，见 [16-client.md](16-client.md) §69） | 未知（`add_soldier`） | 从 arm64 函数体内提取唯一 `Location` 行号回查 x86 引用者。 |
 | `computer_function_thread`（Linux `0x47a300`，Android `0x4afef0`） | 〔观测〕无 `Location`。闭包 `0x438780` 的 `0x438810` 调用，两个模式均执行到原版通道发送 | 已定位。`tools/computer_player_oracle.py` 和 [13-ai.md](13-ai.md) §4–5 |
 | `GraphwarPlane` 4 个注册胶水的方法级配对 | 集合归属已观测，具体哪个是 `__register_methods` / `__register_constants` 为推断 | 见 [CONFLICTS.md](CONFLICTS.md) C-10。 |

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """用已提交的 TSV 核对 README 和状态页的现行数字。只读，不改历史快照。"""
 import csv
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -11,6 +12,13 @@ def rows(name, *, header=True):
     with (ROOT / "fixtures" / (name + ".tsv")).open(encoding="utf-8") as src:
         reader = csv.DictReader if header else csv.reader
         return list(reader((s for s in src if s.strip() and not s.startswith("#")), delimiter="\t"))
+
+
+def contains_field(line, field):
+    """不能把 1131、1,131、0.131 里的后缀当成独立的 131。"""
+    left = r"(?<![\d.,+-])" if field[0].isdigit() else ""
+    right = r"(?!\d|[.,]\d)" if field[-1].isdigit() else ""
+    return re.search(left + re.escape(field) + right, line) is not None
 
 
 def main():
@@ -30,11 +38,18 @@ def main():
     groups = {}
     for r in android:
         key = r["src_fn_group"]
-        verdict = r["verdict"].split("/")[0]
-        if groups.setdefault(key, verdict) != verdict:
-            raise SystemExit(f"同一源码组的判词不一致，{key}")
-    matches = Counter(groups.values())
+        evidence = (r["verdict"].split("/")[0], r["subclass"], r["ours_src"])
+        if groups.setdefault(key, evidence) != evidence:
+            raise SystemExit(f"同一源码组的判词或落点不一致，{key}")
+        if (r["subclass"] == "no-loc:review") != (r["ours_src"] == "—"):
+            raise SystemExit(f"待查标记与落点不符，{key}")
+    matches = Counter(v for v, _, _ in groups.values())
+    owners = Counter(tag for _, tag, _ in groups.values())
+    methods = sum(owners["no-loc:" + k] for k in ("inherent", "trait", "typed-anchor"))
+    free, layered, review = (owners["no-loc:" + k] for k in ("free", "layered", "review"))
     x = len(groups)
+    if methods + free + layered + review != x:
+        raise SystemExit(f"未识别的 Android 归属判词，{owners}")
 
     linux = rows("global_triage")
     entries = [r for r in linux if r["cls"] == "implemented"]
@@ -53,7 +68,7 @@ def main():
             errors.append(f"{label} 匹配到 {len(lines)} 行")
             return
         for value in values:
-            if value not in lines[0]:
+            if not contains_field(lines[0], value):
                 errors.append(f"{label} 应包含 {value}")
 
     for label, num, den in [
@@ -72,13 +87,20 @@ def main():
     check(status, "| Linux `fixtures/function_coverage.tsv`", f"`{na['real-missing']}` 条 `real-missing`",
           f"{na['unknown']} 条 `unknown`", f"{excluded} 条 `na:*`")
     check(status, "| Android `fixtures/denom_outside.tsv`", f"{len(android)} 个无项目行号",
-          f"`{matches['real-missing']}/{x}`", f"{matches['implemented']} 组本模块同名",
-          f"{matches['implemented-alt']} 组跨模块同名")
+          f"归并为 {x} 个源码组", f"`{matches['real-missing']}/{x}`",
+          f"{matches['implemented'] - layered} 组本模块同名",
+          f"{matches['implemented-alt']} 组跨模块同名", f"{layered} 组分层锚点")
+    check(status, "**Android 类型复核**", f"{methods} 组同类型方法", f"{free} 组自由函数",
+          f"{layered} 组分层锚点", f"{review} 组待核查")
     check(status, "| Linux `fixtures/global_triage.tsv`", f"{len(linux):,} 个", f"`{sum(candidates.values())}`",
           f"区域推断 {candidates['region:game']}", f"邻居传播 {candidates['prop:game']}",
           f"字符串线索 {candidates['str-game']}")
     check(status, "Linux 全局表的", f"`implemented = {len(entries)}`", f"{m} 条 F1",
           f"{by_sub['entry:no-loc']} 个 `entry:no-loc`", f"{by_sub['entry:split-loc']} 个 `entry:split-loc`")
+    check(readme, "| **表外入口与候选**", f"{len(entries)} 个实现入口",
+          f"（{m} + {by_sub['entry:no-loc']} + {by_sub['entry:split-loc']}）",
+          f"{sum(candidates.values())} 条待查线索", f"{x} 个无项目行号的源码组",
+          f"{methods} 组同类型方法", f"{free} 组自由函数", f"{layered} 组分层锚点", f"{review} 组待核查")
     if errors:
         raise SystemExit("\n".join(errors))
     print(f"现行统计核对通过，Linux {n} 行、全局 {len(linux):,} 个起点，Android {x} 组。")

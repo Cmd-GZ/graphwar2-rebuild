@@ -850,7 +850,7 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 51 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 53 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     out, files = {}, {}
     prev_end = 0
@@ -1953,13 +1953,79 @@ def _denom_verdicts(rows, own_idx, all_idx):
             r["subclass"] = "denom:no-loc"
             r["ours_hint"], r["ours_how"] = where, how
             r["note"] = ("组内全部地址 gameLOC=0（**观测**）⇒ 结构上进不了 527 分母"
-                         "（Linux 侧亦无 = **推断**，缺跨构建键）"
-                         + ("；我方 %s: %s" % (how, where) if where else ""))
+                         "（Linux 侧亦无 = **推断**，缺跨构建键）")
             if r["ident"][0] == "graphwar_player_config" and r["ident"][2] in ("new", "load"):
                 r["note"] += "；类型边界已审计：排除其他类型裸名碰撞，只接受 GraphwarPlayerConfig 的 impl 方法（docs/16 §26.4）"
         if r["st_size"] > DENOM_VOL_CAP:
             r["note"] += "；st_size 0x%x > VOL_CAP（business 不受体积闸约束，只登记）" % r["st_size"]
     return rows, grp_loc, grp_ours
+
+
+def _denom_owner_key(r):
+    """原符号区分 T::f、<T as Trait>::f 与模块自由函数。无法解析时不猜。"""
+    module, owner, method = r["ident"]
+    sym = _DENOM_HASH.sub("", r["d"])
+    prefix = "graphwarrust::" + module + "::"
+    if owner == "_":
+        return ("", "", method) if sym == prefix + method else None
+    if sym == prefix + owner + "::" + method:
+        return owner, "", method
+    m = re.fullmatch(r"<" + re.escape(prefix + owner) + r" as ([\w:]+)>::"
+                     + re.escape(method), sym)
+    if m:
+        return owner, m[1].split("::")[-1], method
+    return None
+
+
+def _denom_resolve_owners(rows, own_idx):
+    """T105 判词和 MANUAL 对照保持独立。只为 X 组选择唯一、同模块的词法落点。"""
+    import function_coverage as fc
+
+    groups = collections.defaultdict(list)
+    for r in rows:
+        if r["verdict"].endswith("/denom:no-loc"):
+            groups[r["ident"]].append(r)
+
+    files = {}
+    candidates = collections.defaultdict(list)
+    for module in sorted({k[0] for k in groups}):
+        for path in sorted({p for p, _, _ in own_idx.get(module, [])}):
+            if path not in files:
+                files[path] = fc.scan_file(path)[0]
+            for fn in files[path]:
+                if fn.has_body and not fn.is_test and not fn.is_local:
+                    key = (fn.impl_type, fn.impl_trait, fn.name)
+                    candidates[module, key].append("%s:%d" % (os.path.relpath(path, ROOT), fn.line))
+
+    counts = collections.Counter()
+    for ident, members in groups.items():
+        module, owner, method = ident
+        keys = {_denom_owner_key(r) for r in members}
+        key = next(iter(keys)) if len(keys) == 1 else None
+        hits = candidates.get((module, key), [])
+        tags = {r["subclass"] for r in members}
+        if tags == {"no-loc:layered"}:
+            # T110 的分层锚点指向安装代码标记，不是同名函数。
+            counts["layered"] += 1
+            continue
+        if "no-loc:typed-anchor" in tags:
+            if tags != {"no-loc:typed-anchor"} or any(hits != [r["ours_hint"]] for r in members):
+                raise SystemExit("MANUAL 锚点与类型复核不符：%s" % (ident,))
+            counts["typed-anchor"] += 1
+            continue
+        if len(hits) == 1:
+            kind = "free" if owner == "_" else "trait" if key[1] else "inherent"
+            detail = ("trait " + key[1]) if key[1] else ("自由函数" if not key[0] else "固有方法")
+        else:
+            kind = "review"
+            detail = ("组内符号不一致或未解析" if key is None else
+                      "同模块无类型与方法均匹配的函数" if not hits else "同模块有多个匹配函数")
+        counts[kind] += 1
+        for r in members:
+            r["subclass"] = "no-loc:" + kind
+            r["ours_hint"] = hits[0] if len(hits) == 1 else ""
+            r["note"] += "；" + detail
+    return counts
 
 
 def _denom_control(rows, by_verdict, verbose=True):
@@ -2412,6 +2478,11 @@ def cmd_denom_outside(argv=None):
     else:
         print("\n（--no-manual：不应用 T107/T110/T137 人工表 ⇒ 复现无 MANUAL 的算式）")
 
+    # 判词是预注册的检索口径。判词及其正负对照完成后，独立核验 ours_src。
+    owners = _denom_resolve_owners(rows, own_idx)
+    owner_summary = "按源码组复核归属：" + " / ".join("%s %d" % item for item in sorted(owners.items()))
+    print("   " + owner_summary)
+
     # ---- 计数 ----
     groups = collections.defaultdict(list)
     for r in rows:
@@ -2450,7 +2521,7 @@ def cmd_denom_outside(argv=None):
     for (f, v), n in sorted(form_mat.items()):
         print("     %-14s %-34s %4d" % (f, v, n))
     print("\n   **Android 无项目行号的源码组 X = %d**（机器码 %d）："
-          "real-missing(未命中同名) %d / implemented(本模块同名) %d / implemented-alt(跨模块弱匹配) %d / scaffold-only %d"
+          "real-missing(未命中) %d / implemented(本模块含人工裁决) %d / implemented-alt(跨模块弱匹配) %d / scaffold-only %d"
           % (x_total, x_mc, len(g_miss), len(g_impl), len(g_alt), len(g_scaf)))
     # mixed 组灵敏度
     mixed = sum(1 for v in groups.values()
@@ -2486,13 +2557,15 @@ def cmd_denom_outside(argv=None):
     for k, v in sorted(agg.items()):
         head.append("  %-34s %d" % (k, v))
     head.append("**Android 无项目行号的 X = %d 个源码组 / %d 条机器码**：" % (x_total, x_mc))
-    head.append("  real-missing(未命中同名) %d 组 / %d 条｜implemented(本模块同名) %d 组 / %d 条｜implemented-alt(跨模块同名, 弱证据) %d 组 / %d 条｜scaffold-only %d 组 / %d 条"
+    head.append("  real-missing(未命中) %d 组 / %d 条｜implemented(本模块含人工裁决) %d 组 / %d 条｜implemented-alt(跨模块同名, 弱证据) %d 组 / %d 条｜scaffold-only %d 组 / %d 条"
                 % (len(g_miss), sum(len(v) for v in g_miss.values()),
                    len(g_impl), sum(len(v) for v in g_impl.values()),
                    len(g_alt), sum(len(v) for v in g_alt.values()),
                    len(g_scaf), sum(len(v) for v in g_scaf.values())))
-    head.append("⚠️ 「implemented」= 我方 `src/` 里有同名 `fn`（名义 + 模块级文件映射），**不是**逐位/行为证据；")
-    head.append("   「implemented-alt」名字命中的是**别的模块**的 fn，只算弱证据（可能不是同一个函数）。X（分母）与二者的拆分无关。")
+    head.append("verdict 保留 T105 同名检索与 MANUAL 裁决，含分层锚点。implemented-alt 仅跨模块同名，均不证明行为。")
+    head.append(owner_summary)
+    head.append("X 的 subclass 区分固有方法、trait 方法、自由函数、人工类型锚点、分层实现与待核查。")
+    head.append("ours_src 只列本模块唯一词法匹配或人工分层锚点。review 留空，不据此认定缺实现。")
     head.append("MANUAL 层（T110 新增 + T137 扩）：%s；本轮%s应用（T107_MANUAL_NA 13 条 + "
                 "T110_MANUAL_IMPL 2 条 + T137_MANUAL_IMPL 2 条，逐行留痕见文件尾 §MANUAL-T110 / §MANUAL-T137；"
                 "关掉用 --no-manual）"
@@ -2504,9 +2577,9 @@ def cmd_denom_outside(argv=None):
     head.append("正/负对照（本轮实跑，全过；**MANUAL 层之前**）：")
     for tag, msg, good_ in ctl:
         head.append("  %-4s %s %s" % (tag, "✓" if good_ else "✗", msg))
-    head.append("按模块（X 组数 / 机器码 / 其中已实现）：")
+    head.append("按模块（X 组数 / 机器码 / T105 含人工裁决的命中组数）：")
     for m, n in per_mod.most_common():
-        head.append("  %-34s %3d 组 / %4d 条 / 已实现 %d" % (m, n, per_mod_mc[m], per_mod_impl[m]))
+        head.append("  %-34s %3d 组 / %4d 条 / 命中 %d" % (m, n, per_mod_mc[m], per_mod_impl[m]))
     lineno = {}                                 # addr -> 本表里的**行号**（留痕用）
     out_target = getattr(argv, "out_path", None) or DENOM_TSV
     with _denom_out(out_target) as fh:

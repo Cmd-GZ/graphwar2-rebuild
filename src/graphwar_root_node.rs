@@ -2991,8 +2991,8 @@ use crate::graphwar_audio_control::{
 };
 use crate::graphwar_backend::{BackendButtonAction, BackendProcessHost, GraphwarBackend};
 use crate::graphwar_campaign_control::{
-    level_info_by_key, CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl,
-    JoinLevelTimeDisplay, LiveCampaignControl, CAMPAIGN_LEVEL_COUNT,
+    CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl, LiveCampaignControl,
+    CAMPAIGN_LEVEL_COUNT,
 };
 use crate::graphwar_function_input::{GraphwarFunctionInput, InputTurn};
 use crate::graphwar_game_client::GraphwarGameClient;
@@ -3000,6 +3000,7 @@ use crate::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameClient};
 use crate::graphwar_game_server::ServerThreadConfig;
 use crate::graphwar_lan_broadcaster_v6::{local_broadcast_address, DEFAULT_BROADCAST_PORT};
 use crate::graphwar_lan_vbox::{LiveLanVBoxBinding, RoomSnapshot};
+use crate::graphwar_level_manager::GraphwarLevelManager;
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
 use crate::graphwar_logger::GraphwarLogger;
 use crate::graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL};
@@ -3402,9 +3403,10 @@ fn apply_mute_to_tree(
 fn populate_join_level_popup_nodes(
     screens: &BTreeMap<String, Gd<Control>>,
     texture_loader: &Rc<RefCell<GodotTextureLoader>>,
+    level_manager: &GraphwarLevelManager,
     level_key: &str,
 ) -> bool {
-    let Some(level) = level_info_by_key(level_key) else {
+    let Some(level) = level_manager.get_level_data(level_key) else {
         return false;
     };
     let Some(popup_ctrl) = screens.get(Screen::JoinLevelPopUp.name()) else {
@@ -3415,12 +3417,12 @@ fn populate_join_level_popup_nodes(
     if let Some(mut title) =
         GraphwarNodes::get_node_by_name_rec::<Label>(popup_node.clone(), "LevelTitleLabel")
     {
-        title.set_text(&GString::from(level.title));
+        title.set_text(&GString::from(level.title.as_str()));
     }
     if let Some(mut desc) =
         GraphwarNodes::get_node_by_name_rec::<TextEdit>(popup_node.clone(), "LevelDescriptionEdit")
     {
-        desc.set_text(&GString::from(level.description));
+        desc.set_text(&GString::from(level.description.as_str()));
     }
 
     let loader = texture_loader.borrow();
@@ -3448,14 +3450,14 @@ fn populate_join_level_popup_nodes(
     if let Some(mut time_btn) =
         GraphwarNodes::get_node_by_name_rec::<Button>(popup_node, "TimeModeButton")
     {
-        match level.join_level_time_display() {
-            JoinLevelTimeDisplay::TurnLimit(n) => {
+        match level.turn_limit {
+            Some(n) => {
                 time_btn.call("set_button_icon", &[Variant::nil()]);
                 let text = n.to_string();
                 time_btn.set_text(&GString::from(text.as_str()));
             }
-            JoinLevelTimeDisplay::TimeIcon(mode) => {
-                if let Some(tex) = loader.get_time_mode_texture(mode) {
+            None => {
+                if let Some(tex) = loader.get_time_mode_texture(level.modes.time()) {
                     time_btn.set_button_icon(&tex);
                 }
                 time_btn.set_text(&GString::new());
@@ -3475,6 +3477,7 @@ struct LiveCommandBusHost<'a> {
     visibility_writes: &'a mut i64,
     last_queried: &'a mut GString,
     texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
+    level_manager: &'a GraphwarLevelManager,
     player_config: &'a Rc<RefCell<GraphwarPlayerConfig>>,
     backend: &'a Rc<RefCell<GraphwarBackend>>,
     lobby_control: Option<&'a Rc<RefCell<LiveLobbyControl>>>,
@@ -3532,7 +3535,12 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_populate_join_level_popup(&mut self, level_key: &str) {
-        populate_join_level_popup_nodes(self.screens, self.texture_loader, level_key);
+        populate_join_level_popup_nodes(
+            self.screens,
+            self.texture_loader,
+            self.level_manager,
+            level_key,
+        );
         self.actions
             .push(AppBridgeAction::SelectLevel(level_key.to_owned()));
     }
@@ -3860,6 +3868,9 @@ pub struct GraphwarRootNode {
 
     /// 玩家选项屏控制器（原版 `GraphwarPlayerScreenControl`，在 `ready` 中挂载）。
     player_screen_control: Option<Rc<RefCell<LivePlayerScreenControl>>>,
+
+    /// 〔观测〕0x3a2977 构造，0x3b0eb9 取根节点 +0x1670，0x3b0ec6 查表。
+    level_manager: GraphwarLevelManager,
 
     /// 战役控制器（原版 `GraphwarCampaignControl`，在 `ready` 中挂载并执行 `load_current_level`）。
     campaign_control: Option<Rc<RefCell<LiveCampaignControl>>>,
@@ -4412,6 +4423,7 @@ impl GraphwarRootNode {
                 visibility_writes: &mut self.visibility_writes,
                 last_queried: &mut self.last_queried,
                 texture_loader: &self.texture_loader,
+                level_manager: &self.level_manager,
                 player_config: &self.player_config,
                 backend: &self.backend,
                 lobby_control: self.lobby_control.as_ref(),
@@ -5691,6 +5703,7 @@ impl INode for GraphwarRootNode {
             texture_loader: Rc::new(RefCell::new(GodotTextureLoader::new())),
             player_config: player_config.clone(),
             player_screen_control: None,
+            level_manager: GraphwarLevelManager::new(),
             campaign_control: None,
             play_screen_control: None,
             audio_control: None,
@@ -6412,6 +6425,7 @@ impl GraphwarRootNode {
         populate_join_level_popup_nodes(
             &self.screens,
             &self.texture_loader,
+            &self.level_manager,
             &level_key.to_string(),
         )
     }

@@ -1470,3 +1470,46 @@ cargo test --offline --test graphwar_lobby_control --test lobby_replay_control_t
 ```
 
 〔观测〕按 §42 对照 `6da3df3`，只有两枚按钮的方法从 `na:gdext-glue` 改为独立实现。它们的行号锚属于绑定借用检查。13,263 个起点中 `implemented` 为 474 个，含 426 条 F1、46 个无项目行号入口和 2 个切段入口。S3 差 49 行，S4 差 97 行，后者包括 48 个实现代表和 47 + 2 个重复分段。
+
+## 56. 安卓源码组归属与关卡预览表
+
+### 56.1. 同名检索和类型复核
+
+〔观测〕对 `707542b` 的 194 个 Android 入口按原来的 `src_fn_group` 归并，得到 132 组。用同一版源码复核旧 `ours_src`，102 组已指向同类型同名方法或自由函数，19 组能在同文件找到更准确的定义，10 组没有对应的本模块方法。余下 1 组 `Backtracer::install_panic_log_hook` 按 T110 保留安装代码标记。19 处改动纠正了台账的指向，不能据此判定原有程序行为有误。
+
+〔观测〕`global_triage.py --denom-outside` 先跑 T105 对照与人工裁决，保留 `verdict` 的原判据，再按 Android 符号复核 `ours_src`。在模块映射文件里匹配定义所属类型、方法名及 trait 末段名，区分固有方法和自由函数。跳过没有函数体的声明、测试项、函数内的局部函数。无法解析、同组符号冲突、无匹配或有多处匹配都标为 `no-loc:review`，落点留空。这里只做词法检查，不能解析重导出、类型别名、所有条件编译分支或验证行为。
+
+- `0x44486c` 对应 `EffectData::new`。旧落点是 `Vec2D::new`，新落点为生成粒子的固有方法。Linux 入口 `0x4ea690` 的证据见 `tests/effect_drawer_truth.rs`。
+- `GraphwarFunctionInput::insert_text_at_caret` 和 `move_caret_end` 有同类型同名的 trait 转发方法。按原符号选择固有方法。反过来，`GraphwarButton::process` 对应 `IButton` 的实现。
+- 关卡表的两个入口按下节补回后，122 组方法包括 111 组固有方法、8 组 trait 方法和 3 组另有人工锚点的 `GraphwarEvent` 方法。另有 1 组自由函数、1 组分层锚点和 8 组待核查。`real-missing = 0/132` 只说明 T105 含人工裁决的检索均有命中。
+
+〔未知〕以下 8 组尚未确认原版方法边界和实际调用是否一致。七组在同模块可见同名自由函数，绘制的一组另有桥接。均不直接判为缺实现。
+
+| Android 入口 | 源码组 | 待查边界 |
+|---|---|---|
+| `0x3ab19c`、`0x3ab2bc` | `GraphwarRootNode` 的 `print_help_and_exit_if_requested`、`user_args` | 启动参数与退出路径 |
+| `0x3deec8`、`0x3df07c` | `GraphwarPlayScreenControl` 的 `append_debug_text`、`append_function_entry` | 面板写入与辅助函数 |
+| `0x43b400` | `AxisDrawer` 的 `IControl::draw` | `AxisDrawerCore` 与 `_scaffold/gdext_mod.rs` 里的节点回调 |
+| `0x450020` | `GraphwarPlayerScreenControl::update_buttons_background_in_vbox` | 自由函数与 `LivePlayerScreenControl` 的节点操作 |
+| `0x4afef0` | `GraphwarComputerPlayerManager::computer_function_thread` | 线程入口与计算循环 |
+| `0x4ca8b4` | `GraphwarCrashReporter::resolve_default_address` | 地址解析与调用者 |
+
+### 56.2. 关卡管理器的构造与查询
+
+〔观测〕Linux `0x3a2977` 调 `0x4ad380`，`0x3a2af0..0x3a2b0f` 将返回的 48 字节写到根节点 `+0x1670`。`0x3b0eb9..0x3b0ec6` 取同一地址调用 `0x4a51c0`。Android 对应符号为 `GraphwarLevelManager::new`（`0x404760`）与 `get_level_data`（`0x3fc6d4`）。分别在两个 ELF 上执行，固定哈希种子，沿用模拟器的分配器和内存操作，保留原版插入和查表代码。
+
+〔观测〕一次构造得到 `level_0` 至 `level_20` 共 21 项。逐键另分配输入后查询，双端均返回槽首加 `0x18`。先前把从槽尾减 `0x40` 误读为从槽首加 `0x10`。槽宽 `0x58`，故键占 24 字节，值占 64 字节。空串、缺数字、大小写不同、前导零、越界和末尾附加零字节的六次查询都返回空指针。〔推断〕以 `HashMap<String, LevelData>` 表达该布局和按内容匹配的语义，精确源码类型仍无法从 ABI 唯一确定。
+
+〔逐位〕双端比较键、标题、描述原字节、回合上限判别字与有效载荷、模式四字节。跳过堆地址、`None` 时未使用的载荷与尾部填充。`fixtures/level_manager_truth.jsonl` 仅以长度和 CRC32 记录描述，Rust 回归按这两项核对描述。`level_10` 的预览上限仍为 4，实战上限仍为 6。
+
+〔观测〕按 §42 核对，与 `707542b` 相比只有 `0x4a51c0..0x4a5384` 和 `0x4ad380..0x4af54a` 的两个入口由区域推断改为 `entry:no-loc`。全局 476 个实现入口含 426 条 F1、48 个无位置入口及 2 个拆段入口。区域推断剩 191 条，邻居传播 193 条、字符串线索 39 条，合计 423 条候选。两侧地址不重复计入 F1。关卡开局分派 `0x499740` 不在本次变更范围。
+
+```bash
+.reference/venv/bin/python tools/level_manager_oracle.py --check
+.reference/venv/bin/python tools/global_triage.py --denom-outside --check-ledger
+.reference/venv/bin/python tools/test_denom_owners.py
+python3 tools/function_coverage.py --stats
+python3 tools/check_status.py
+cargo test --offline --test denom_rest_p4 --test campaign_control_truth --test campaign_data
+bash client/run.sh selftest
+```

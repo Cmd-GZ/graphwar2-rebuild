@@ -409,7 +409,7 @@ fn all_21_levels_match_docs_118_s7_field_by_field() {
         );
         hits[6] += 1;
 
-        // 模式四字节（level_info() 记录里 +0x38..+0x3b 的那一个 imm32）
+        // 模式四字节（LevelData 记录里 +0x38..+0x3b 的那一个 imm32）
         assert_eq!(
             lv.modes.mode_word, doc.mode_word,
             "{ctx}：模式 dword 必须是 §4.3 的 imm32"
@@ -873,17 +873,8 @@ fn client_campaign_table_is_gone_and_reads_the_kernel() {
 // 4. `campaign.save` 那一簇：**两份拷贝互相钉住**（2026-11-26 新增）
 // ===========================================================================
 //
-// 背景（`docs/02-module-map.md` §17.4）：`level_info()`(`0x4ad380`) 与
-// `campaign.save` 簇(`0x417ef0`/`0x418170`/`0x4183b0`) **没有 `panic::Location` 锚**，
-// 所以当初暂时挂在 `graphwar_level_manager.rs`；`graphwar_campaign_control.rs` 落地后
-// 应当搬走旧副本，但那次任务只允许改自己那份 ⇒ 两份并存。
-//
-// `src/graphwar_campaign_control.rs` 的文件头**原来**就写着"两份由
-// `save_cluster_matches_level_manager_copy` 逐字段钉住" —— 但全库**零命中**：
-// 这个测试从来没有被写出来（`docs/02` §17.4「判不清」第 6 条记的就是这件事）。
-// 本条把它补上：两份实现必须在**整个输入空间**上给出同一个答案，
-// 谁先漂、漂在哪一类输入上，断言会点名。
-
+// 关卡预览由 GraphwarLevelManager 构造。存档辅助接口另行保留，
+// 这里继续对照 graphwar_campaign_control 与 graphwar_level_manager 的存档逻辑。
 /// 一串精心挑的 `campaign.save` 内容（合法 / 边界 / 脏数据）——两份实现都要在这些输入上一致。
 const SAVE_SAMPLES: &[&str] = &[
     "",                 // 空文件

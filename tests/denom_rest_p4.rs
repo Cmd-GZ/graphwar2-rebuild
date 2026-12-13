@@ -1,15 +1,15 @@
 //! T109 P4–P5 落码的验收：campaign 文件层 2 条 + level_manager 1 条 + game_server 1 条
 //! + function_input 1 条 + audio 的 2 个**真名**入口。
 //!
-//! 期望值全部来自 arm64 反汇编里的立即数 / 分支 / 字符串 —— 不是来自我方输出。
+//! 期望值来自 arm64 反汇编及双端原版关卡表的实际返回值。
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
 //! | `current_level_reads_save` | 读 `campaign.save` → `level_<n>` → `n` | **观测**（`0x392fb8 bl get_level_as_int`） |
 //! | `current_level_none_when_unreadable` | 打不开 ⇒ `None` | **观测**（`0x393060 mov w19,wzr`） |
 //! | `save_current_level_decision` | 新 ≤ 旧不写 / 旧坏必写 / 新坏不写 | **观测**（`0x3932a0`/`0x3932b4` 两次 parse） |
-//! | `level_data_is_keyed_by_bytes` | 键 = 按内容相等的字节串 | **观测**（`0x3fc7c0 bl memcmp`） |
-//! | `level_data_value_is_72_bytes` | 值宽度 72 | **观测**（`0x3fc770 mov w24,#0x58` − 0x10） |
+//! | `level_data_matches_originals` | 键 = 按内容相等的字节串 | **观测**（`0x3fc7c0 bl memcmp`） |
+//! | `level_data_layout` | 值宽度 64 | **观测**（双端实际返回指针距槽首 24 字节） |
 //! | `server_port_once_only` | 只取一次 + 两个 u16 缓存 | **观测**（`0x482aa0` 哨兵 3 / `0x482a70` 标志） |
 //! | `server_port_log_strings` | 41 字节原话 + `src/graphwar_game_server.rs:175` | **观测**（`.rodata 0x1a00f9` / `0x186a40`） |
 //! | `clear_defers_the_literal_method_name` | `"clear"` 5 字节 | **观测**（`.rodata 0x19de23`） |
@@ -24,7 +24,7 @@ use gw2_rebuild::graphwar_game_server::{
     GraphwarGameServer, LOG_FMT_FILE_LINE, PORT_CHANNEL_OFFSET, PORT_CHANNEL_SENTINEL,
     PORT_FLAG_OFFSET, PORT_VALUE_OFFSET, SERVER_BIND_FAILED_PREFIX, SERVER_THREAD_DIED,
 };
-use gw2_rebuild::graphwar_level_manager::{LevelData, LevelDataTable, LEVEL_DATA_SIZE};
+use gw2_rebuild::graphwar_level_manager::{GraphwarLevelManager, LevelData, LEVEL_DATA_SIZE};
 
 #[test]
 fn current_level_reads_save() {
@@ -58,28 +58,42 @@ fn save_current_level_decision() {
 }
 
 #[test]
-fn level_data_is_keyed_by_bytes() {
-    let mut table = LevelDataTable::default();
-    // 0x3fc744 的空表短路
-    assert!(table.get_level_data(b"anything").is_none());
+fn level_data_matches_originals() {
+    use gw2_rebuild::_scaffold::replaydiff::gz::crc32;
 
-    let mut d = LevelData::default();
-    d.0[0] = 0x11;
-    table.insert(b"level_0", d);
-    assert!(table.get_level_data(b"level_0").is_some());
-    assert_eq!(table.get_level_data(b"level_0").unwrap().0[0], 0x11);
-    // 键按**内容**相等（0x3fc7c0 bl memcmp）：同内容新切片命中、差一个字节不命中
-    assert!(table.get_level_data(&b"level_0".to_vec()).is_some());
-    assert!(table.get_level_data(b"level_1").is_none());
-    assert!(table.get_level_data(b"level_").is_none());
+    let manager = GraphwarLevelManager::new();
+    let truth = include_str!("../fixtures/level_manager_truth.jsonl");
+    assert_eq!(truth.lines().count(), 21);
+    for (i, line) in truth.lines().enumerate() {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let key = row["key"].as_str().unwrap();
+        assert_eq!(key, format!("level_{i}"));
+        let level = manager.get_level_data(key).unwrap();
+        assert_eq!(row["title"], level.title);
+        assert_eq!(row["description_len"], level.description.len());
+        assert_eq!(row["description_crc32"], crc32(level.description.as_bytes()));
+        assert_eq!(row["turn_limit"], serde_json::json!(level.turn_limit));
+        assert_eq!(row["mode_word"], level.modes.mode_word);
+        let copy = key.to_owned();
+        assert!(std::ptr::eq(manager.get_level_data(&copy).unwrap(), level));
+    }
+    for miss in ["", "level_", "Level_0", "level_00", "level_21", "level_0\0"] {
+        assert!(manager.get_level_data(miss).is_none());
+    }
 }
 
+#[cfg(target_pointer_width = "64")]
 #[test]
-fn level_data_value_is_72_bytes() {
-    // 0x3fc770 mov w24,#0x58（槽位步长 0x58）− 0x10（键 16 字节 Box<[u8]>）= 0x48
-    assert_eq!(LEVEL_DATA_SIZE, 72);
-    assert_eq!(LEVEL_DATA_SIZE, 0x58 - 0x10);
-    assert_eq!(std::mem::size_of::<LevelData>(), LEVEL_DATA_SIZE);
+fn level_data_layout() {
+    use std::mem::{offset_of, size_of};
+
+    assert_eq!(size_of::<GraphwarLevelManager>(), 48);
+    assert_eq!(LEVEL_DATA_SIZE, 0x58 - 0x18);
+    assert_eq!(size_of::<LevelData>(), LEVEL_DATA_SIZE);
+    assert_eq!(offset_of!(LevelData, title), 0);
+    assert_eq!(offset_of!(LevelData, description), 0x18);
+    assert_eq!(offset_of!(LevelData, turn_limit), 0x30);
+    assert_eq!(offset_of!(LevelData, modes), 0x38);
 }
 
 #[test]

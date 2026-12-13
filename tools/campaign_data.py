@@ -2,8 +2,8 @@
 """Extract the 21 Graphwar II campaign level definitions straight out of `libgraphwarrust.so`.
 
 Why this exists (docs/118): the campaign level data is **not** in `rsc/`, not in
-`user://campaign.save`, and not fetched from a server. It is 21 hard-coded arms of a
-`match` in the Rust binary — each arm builds `"level_<n>"` as the command key,
+`user://campaign.save`, and not fetched from a server. GraphwarLevelManager::new (Linux 0x4ad380)
+inserts 21 hard-coded records. Each has `"level_<n>"` as the command key,
 `"Level <n>"` as the popup title, one of 21 literal description strings from `.rodata`,
 and a 4-byte mode quadruple. Everything below is read out of the shipped bytes; nothing
 is guessed.
@@ -14,14 +14,15 @@ How each number was located (all reproducible from this file):
     (`c7 40 03 65 6c 20 <digit>` + `c7 00 4c 65 76 65`), so the ASCII never appears
     contiguously — a plain `strings` search finds nothing for them. Long titles
     (`Level 10`..`Level 20`) use a single `movabs` and do appear.
-  * The description is copied out of `.rodata` in 16-byte `movups` chunks; the arm then
+  * The description is copied out of `.rodata` in 16-byte `movups` chunks. The constructor then
     stores the length with `mov qword [rsp+0x38], <len>`. That immediate is the
     authoritative length, so the 21 descriptions can be cut out of the concatenated
     `.rodata` blob without guessing at sentence boundaries.
   * The mode quadruple is written at struct offsets +0x38..+0x3b, i.e. the dword
-    `mov dword ptr [rsp+0x58], imm32` immediately before the arm calls `0x442aa0`.
+    `mov dword ptr [rsp+0x58], imm32` immediately before each call to `0x442aa0`.
 
-Run:  ../.venv/bin/python tools/campaign_data.py [--tsv]
+Run: GW2_SO=.reference/game/libgraphwarrust.so python3 tools/campaign_data.py [--tsv]
+See tools/level_manager_oracle.py for execution of both shipped constructors.
 """
 
 import sys
@@ -32,7 +33,7 @@ SO = os.environ.get("GW2_SO") or os.path.join(
 )
 
 # (vaddr, length) of the 21 description literals, in level order.  Read off the
-# `movups` chunk bases + the `[rsp+0x38]` length immediate of each arm.
+# `movups` chunk bases + the `[rsp+0x38]` length immediate of each record.
 DESC = [
     (0x1C21B1, 40), (0x1C21D9, 153), (0x1C2272, 129), (0x1C22F3, 94),
     (0x1C2351, 45), (0x1C237E, 42), (0x1C23A8, 60), (0x1C23E4, 38),
@@ -42,7 +43,7 @@ DESC = [
     (0x1C2709, 46), (0x1C2737, 67), (0x1C277A, 64),
 ]
 
-# The `mov dword ptr [rsp+0x58], imm32` of each arm, in level order.  Memory byte order
+# The `mov dword ptr [rsp+0x58], imm32` of each record, in level order.  Memory byte order
 # is little endian, so the four bytes are (func_mode, turn_mode, axis_mode, 0x05).
 MODE_WORD = [
     0x05030000, 0x05030000, 0x05030000, 0x05030000, 0x05030000,

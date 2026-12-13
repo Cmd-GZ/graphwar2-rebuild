@@ -4,17 +4,17 @@
 //!
 //! `client/src/app/campaign.gd`（改前 157 行）里有一张 **21 条全参数表** `const LEVELS`：
 //! 标题 / 描述 / 四分模式字节 / 士兵数 / 靶子数 / Bot 皮肤号 / 回合上限 / 障碍模式 / `min_count`。
-//! 那是 `src/graphwar_campaign_control.rs::LEVEL_INFO`（= 原版 `level_info()` `0x4ad380`）
+//! 那是 `src/graphwar_campaign_control.rs::LEVEL_INFO`（合并预览表与开局参数）
 //! 的**第二份拷贝**：改内核不改 `.gd`，界面就显示旧数据（两份只靠一条 `cargo test` 拉着）。
 //!
 //! 本类只做**取值出口**：谁要关卡数据就经过 Rust，`.gd` 里不再有第二份表。
 //!
 //! # 原版里没有这个类
 //!
-//! 原版 `libgraphwarrust.so` 里没有 `GwCampaignControl`：`level_info()` 是
-//! `graphwar_campaign_control` 模块里的函数，原版 `Campaign` 屏的控制器（同为 Rust）
-//! 直接在自己的 crate 里调它，**不需要**跨语言出口。我们的客户端是 GDScript 仿制品
-//! （`AGENTS.md` §0.4），所以这一层是**脚手架**，只为把"数据从哪来"这条线接回 Rust。
+//! `GwCampaignControl` 是历史诊断接口。客户端根节点直接持有
+//! `GraphwarLevelManager`，预览走 `get_level_data`。
+//! 下方静态查询还提供开局参数。`0x4ad380` 只构造预览表，
+//! 对局开局参数来自 `0x499740` 及其各关分派。
 //!
 //! # 数据来源（每个字段的档位见 `graphwar_campaign_control.rs` 的 `LEVEL_INFO` 文档）
 //!
@@ -216,7 +216,10 @@ impl GwCampaignControl {
         let mut d = VarDictionary::new();
         d.set("level_count", cc::LEVEL_INFO.len() as i64);
         d.set("kernel_const", &GString::from("graphwar_campaign_control::LEVEL_INFO"));
-        d.set("kernel_func", &GString::from("graphwar_campaign_control::level_info"));
+        d.set(
+            "kernel_func",
+            &GString::from("graphwar_level_manager::GraphwarLevelManager::new"),
+        );
         d.set(
             "kernel_func_vaddr",
             &GString::from("0x4ad380（ELF vaddr；Ghidra/REA = 0x5ad380）"),
@@ -224,7 +227,7 @@ impl GwCampaignControl {
         d.set(
             "evidence",
             &GString::from(
-                "描述/标题 = .rodata 21 段逐字节；四模式 = 21 条 mov dword [rsp+0x58],imm32；\
+                "预览标题、描述和模式字 = 双端构造与查询 21 项，见 tools/level_manager_oracle.py。\
                  士兵/靶子/回合上限 = 立即数 + 385 份 replay 运行时；bot_tier = SkinGraphicsInfo bot_N",
             ),
         );

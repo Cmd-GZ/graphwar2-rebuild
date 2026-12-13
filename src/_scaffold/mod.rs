@@ -123,11 +123,8 @@ pub mod stream_buffer_class;
 pub mod function_input_rules_class;
 // Batch 3B 已退役：`audio_control_class` 已由实时 `GodotAudioControl` + `GraphwarRootNode` 接管。
 // Wave 4 Slice 3A 已退役：`color_manager_class` 已由实时 `GraphwarGameServer` + `LiveGameClient` 接管。
-// 战役关卡表的出口（T67 / `docs/06-verification.md` (6-90) C 档第 10 段）：`client/src/app/campaign.gd`（157 行）
-// 改前有 21 条全参数表的**第二份拷贝**（`const LEVELS`）。真值在
-// `graphwar_campaign_control::LEVEL_INFO`（= 原版 `level_info()` `0x4ad380`；描述/标题逐字节、
-// 四模式 21 条 `mov dword [rsp+0x58],imm32`、士兵/靶子/回合上限立即数 + 运行时三源 21/21）。
-// `.gd` 只留"确定性种子（自造）+ 布局算法（原版视图 .gd）"。只在 `gdext-bindings` 下编译。
+// T67 留下的战役数据诊断出口。预览表由 GraphwarLevelManager::new
+// （Linux 0x4ad380）构造，开局分派另见 0x499740。
 #[cfg(feature = "gdext-bindings")]
 pub mod campaign_control_class;
 // Batch 3C 已退役：`lan_v6_class` 已由实时 `GraphwarBackend` + `GraphwarLanVBox` + `GraphwarLobbyControl` 接管。

@@ -13,7 +13,7 @@
 
 21 个战役关卡（`level_0` … `level_20`）的元数据与开场配置均硬编码在 `libgraphwarrust.so` 的 `.text` 与 `.data.rel.ro` 中，不来自外部数据文件或服务器下发〔观测 + 逐位〕：
 
-- **元数据表**：`level_info()`（`0x4ad380`..`0x4af100`）是一个 21 分支的 `match`，为每关构造 `level_<n>` 键、`Level <n>` 标题、`.rodata` 英文描述文本，以及 4 字节模式字（`+0x38..+0x3b`），交由 `0x442aa0` 组装记录〔逐位〕。
+- **元数据表**　〔观测〕`GraphwarLevelManager::new`（Linux `0x4ad380..0x4af54a`）连续调用 `0x442aa0` 插入 21 项。键为 `level_<n>`，值包含标题、描述、可选回合上限和模式字。`get_level_data`（`0x4a51c0`）在预览时按键查表。双端返回指针和字段比对见[验证 §56](06-verification.md#56-安卓源码组归属与关卡预览表)。
 - **开场配置与命令分派**：`0x499740` 接收按钮的 `level_<n>` 命令键（7 字节键 `level_0..9` 在 `0x49976d`..`0x49983e`，8 字节键 `level_10..20` 在 `0x499865`..`0x49992d`），内联了 8 关（0/10/1/11/2/12/3/13），其余 13 关为独立开场函数〔逐位〕。
 - **生成驱动**：每关开场调用 `0x466d20` 并传入两个闭包（fat pointer：data + `.data.rel.ro` vtable），分别对应障碍生成预设（闭包 A）与布局接受谓词（闭包 B）〔观测〕。
 - **代码落点**：`src/graphwar_campaign_control.rs::LEVEL_INFO`（以及 `src/graphwar_level_manager.rs` 中与内核逐字段对齐的 21 关配置；旧仿制 `client/src/app/campaign.gd` 已于 Wave 3 Batch 3A 退役删除）。
@@ -55,7 +55,7 @@
 
 ## 3. 解锁规则
 
-1. **关卡总数 = 21**：三处独立证据一致——`CampaingLevelsButtons.gdc` 的 `for i in 21:` 循环、`level_info()` 的 21 个分支、`0x418820` 内的 `0..=20` 循环上界 `cmp ebp, 0x14`（`RangeInclusive` 迭代边界，不对入参 `max_visible` 钳位；缺节点在 Linux `Location 0x955598` 触发 `Option::unwrap` panic）〔逐位〕。
+1. **关卡总数 = 21**：三处独立证据一致——`CampaingLevelsButtons.gdc` 的 `for i in 21:` 循环、`GraphwarLevelManager::new` 的 21 个表项、`0x418820` 内的 `0..=20` 循环上界 `cmp ebp, 0x14`（`RangeInclusive` 迭代边界，不对入参 `max_visible` 钳位；缺节点在 Linux `Location 0x955598` 触发 `Option::unwrap` panic）〔逐位〕。
 2. **解锁谓词与 UI 属性（C-16 / C-17 已闭环）**：`0x418820(self, limit)` 遍历 `0..=20` 号按钮，计算无符号比较 `setbe sil`（即 `i <= limit`，`0x418a10`..`0x418a14`），并仅经 `*0x9ba978 -> 0x8ab200`（绑定 `CanvasItem` / `set_visible` / hash `0x9a2976c2`，与 arm64 `0x393700` 及 Win `0x18015dcf5` 一致）调用 **`CanvasItem::set_visible(i <= limit)`**，绝不调用 `BaseButton::set_disabled`〔逐位〕。
 3. **语义与开机载入**：开机时 `load_current_level`（Win `0x18015d670`，Linux 内联于 `RootNode::ready` `0x3a3ec5..0x3a3edf`）取 `get_current_level().map(|n| n.wrapping_add(1)).unwrap_or(0)` 并刷新可见性；通关第 `n` 关（存档为无尾换行 `level_<n>`）后，写路径以 `n.wrapping_add(1)` 调用 `0x418820`，使 `0..=(n + 1)` 号按钮可见，即已通关关卡与下一关均可进入（详见 [CONFLICTS.md](CONFLICTS.md) C-16/C-17 与 `fixtures/campaign_control_truth.jsonl`）〔逐位〕。
 
@@ -98,7 +98,7 @@
   - `axis`：`3 = EveryUnit`、`2 = EveryFive`、`1 = OnlyMain`、`0 = NoAxis`（21/21 与运行时 `AxisModeInfo` 一一对应）〔逐位 + 观测〕；
   - `byte3`：21 关恒为 `0x05`，运行时 `TimeModeInfo` 21/21 为 `TimerInf`〔观测〕。
 - **Bot 难度值**：即 `bot_added_event` 载荷中的代数上限 `level`（`3/25/50/100/250`）。其分档与皮肤映射见 [`13-ai.md`](13-ai.md) §1（`Level 11` 的 `50` 落入 `26..=100` 区间，对应 `bot_3`、种群 200、`limit = 15`，跑 50 代）〔逐位〕。
-- **弹窗回合上限（`LevelData +0x30..+0x38`，`Option<u32>`）与 `level_10` 原版差异**：`JoinLevelPopUp` 预览框的 `TimeModeButton` 读取 `LevelData +0x30..+0x38`：为 `Some(n)` 时清空按钮图标并设置文本为 `n`（`TurnLimitText.gd`），为 `None` 时显示 `texture_loader.time[mode]` 并清空文本。**原版二进制特异点**：`level_10` 在 `level_info()`（Linux `0x4ae240` / Win `0x18007de29`）中 `LevelData.turn_limit = Some(4)`，而实际开局回合上限为 `Some(6)`；代码已通过 `CampaignLevel::popup_turn_limit()` 与 `join_level_time_display()` 区分保留〔逐位〕。
+- **弹窗回合上限（`LevelData +0x30..+0x38`，`Option<u32>`）与 `level_10` 原版差异**：`JoinLevelPopUp` 预览框的 `TimeModeButton` 读取 `LevelData +0x30..+0x38`：为 `Some(n)` 时清空按钮图标并设置文本为 `n`（`TurnLimitText.gd`），为 `None` 时显示 `texture_loader.time[mode]` 并清空文本。**原版二进制特异点**：`level_10` 在构造预览表时（Linux `0x4ae240` / Win `0x18007de29`）中 `LevelData.turn_limit = Some(4)`，而实际开局回合上限为 `Some(6)`；`GraphwarLevelManager::new` 通过 `CampaignLevel::popup_turn_limit()` 取预览上限，客户端读取查表所得的 `LevelData.turn_limit`〔逐位〕。
 - **单发全清关卡（C-04 已关闭）**：三平台 21/21 指令确认仅 `Level 6/8/10/13/17` 经 `RcInner + 0x135`（即 `gsm + 0x11d`）写入 `1`（Linux `0x4a16c4`/`0x4a37cf`/`0x49a1b4`/`0x49c2e0`/`0x4a9875`，构造清零 `0x522d44`），详见 [`15-target-life.md`](15-target-life.md) §4 与 [`CONFLICTS.md`](CONFLICTS.md) C-04〔逐位〕。
 - **障碍公式**：散布式先取 `n = max(trunc(normal() * 7.0 + 15.0), min_count)`，再按 `r = max(normal() * 1.6 + 2.6, 0.8)` 生成；中心单障碍在 `(0, 0)` 生成 1 颗半径 `u * 5.0 + 3.0` 的圆〔逐位〕。详情见 [`11-levelgen.md`](11-levelgen.md)。
 

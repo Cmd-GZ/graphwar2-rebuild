@@ -23,6 +23,8 @@ linux	end	android	module	owner	method	hard	probe
 0x499050	0x4992b0	0x390e90	function_drawer	FunctionDrawer	update_transform	—	tools/function_drawer_oracle.py
 0x4992b0	0x4993b3	0x3910a0	function_drawer	FunctionDrawer	update_function_fade	—	tools/function_drawer_oracle.py
 0x4993c0	0x499736	0x3911b4	function_drawer	FunctionDrawer	draw	—	tools/function_drawer_oracle.py
+0x4a51c0	0x4a5384	0x3fc6d4	graphwar_level_manager	GraphwarLevelManager	get_level_data	—	tools/level_manager_oracle.py
+0x4ad380	0x4af54a	0x404760	graphwar_level_manager	GraphwarLevelManager	new	—	tools/level_manager_oracle.py
 0x4b9810	0x4b9a6f	0x4bf690	entity_drawer	EntityDrawer	update_name_label	—	tools/entity_layout_oracle.py
 0x4b9a70	0x4b9e63	0x4bf880	entity_drawer	EntityDrawer	draw_offset_triangle	—	tools/entity_ring_oracle.py
 0x4bded0	0x4be270	0x4c3408	graphwar_plane	GraphwarPlane	clear_state	—	tools/plane_state_oracle.py

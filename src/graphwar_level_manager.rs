@@ -19,9 +19,9 @@
 //!
 //! ## 已还原的部分（以及每一格证据在哪）
 //!
-//! 1. **21 关的 UI 记录**（[`LEVELS`]）—— 来自 `level_info()` 的 21 分支（`0x4ad380`…`0x4af100`）：
+//! 1. **21 关的 UI 记录**（[`LEVELS`]）—— 来自 [`GraphwarLevelManager::new`] 的 21 次插入（`0x4ad380`）：
 //!    `level_<n>` 键、`Level <n>` 标题、`.rodata` 里的描述、以及每关 4 字节模式四元组。
-//!    **逐位**：描述串在 `.rodata` 里首尾相接，21 个分支各有一条
+//!    **逐位**：描述串在 `.rodata` 里按固定长度读取，每条记录各有一条
 //!    `mov qword ptr [rsp + 0x38], <len>`，`<len>` 与串长 21/21 相等；
 //!    模式四元组是 21 条 `mov dword ptr [rsp + 0x58], <imm32>`（`0x4ad4dd`…`0x4aefdf`）。
 //! 2. **21 关的开局参数**（[`SETUPS`]）—— 障碍预设 / `min_count` / 士兵数 / 目标数 /
@@ -44,7 +44,7 @@
 //!
 //! ## 归属边界
 //!
-//! `level_info()`（`0x4ad380`）没有独立 Location 锚。这里的 [`LEVELS`] 是描述与模式的
+//! `GraphwarLevelManager::new`（`0x4ad380`）没有独立 Location 锚。这里的 [`LEVELS`] 是描述与模式的
 //! 静态视图。弹窗回合上限另见 `graphwar_campaign_control::CampaignLevel::popup_turn_limit`。
 //! 存档函数 `0x417ef0` / `0x418170` / `0x4183b0` 与 CampaignControl 的对应关系见该模块，
 //! 这里保留兼容查询。静态视图的源码分组属推断。
@@ -147,7 +147,7 @@ pub const FUNCTIONS: [FunctionEntry; 40] = [
     FunctionEntry { addr: 0x4ace40, role: Role::SecondClosure, level: Some(20) },
 ];
 
-/// 关卡数：`level_info` 的 21 个分支（另有两处独立证据，见 `docs/10` §5）。
+/// 关卡数：构造函数的 21 次插入（另有两处独立证据，见 `docs/10` §5）。
 pub const LEVEL_COUNT: usize = 21;
 
 /// 最后一个关卡下标（0 基）＝ 20。`0x418820` 里 `cmp ebp, 0x14` 的立即数。
@@ -183,10 +183,10 @@ pub struct LevelModes {
 pub const TIME_BYTE_ALL_LEVELS: u8 = 0x05;
 
 // ---------------------------------------------------------------------------
-// 3. 21 关的 UI 记录（`level_info()`，`0x4ad380`）
+// 3. 21 关的 UI 记录（`GraphwarLevelManager::new`，`0x4ad380`）
 // ---------------------------------------------------------------------------
 
-/// `level_info()` 的一条记录。
+/// 供下标访问的静态记录。
 ///
 /// 弹窗记录另含 `+0x30..+0x38` 的回合上限，见 CampaignLevel::popup_turn_limit。
 /// `level_10` 的弹窗给 4，实战给 6。此处仅列静态标题、描述与模式。
@@ -392,7 +392,7 @@ pub const LEVELS: [LevelInfo; LEVEL_COUNT] = [
     },
 ];
 
-/// `level_info()` 的下标访问。越界返回 `None`（原版是 `match`，没有"第 22 关"）。
+/// `level_info()` 的下标访问。越界返回 `None`。
 pub fn level_info(index: usize) -> Option<&'static LevelInfo> {
     LEVELS.get(index)
 }
@@ -772,8 +772,10 @@ impl CampaignSetup<'_> {
     }
 }
 
-/// Linux 0x499740 的独立分派，调用方没有传入管理器自身指针。
-pub struct GraphwarLevelManager;
+/// 关卡元数据表。Linux 0x499740 的开局分派不借用这张表。
+pub struct GraphwarLevelManager {
+    levels: std::collections::HashMap<String, LevelData>,
+}
 
 impl GraphwarLevelManager {
     /// 关卡命令分派（原版 `GraphwarLevelManager::setup_level`）。
@@ -2312,81 +2314,46 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------
-// 6. `get_level_data`（2026-11-28 T109 落码；此前该模块 40 条里有它一条是真缺）
-//
-// 体内**没有** `panic::Location` ⇒ 527 分母看不见（`fixtures/denom_outside.tsv`
-// 的 `0x3fc6d4` 行）。语义是**一张哈希表的查表**，不是"生成关卡"。
+// 6. 关卡预览表。双端构造和查询见 tools/level_manager_oracle.py。
 // ---------------------------------------------------------------------------
 
-/// `get_level_data` 表里**值**的机器宽度：**72 字节**（`0x58` 槽位 − 16 字节键）。
-///
-/// 档位：**观测**（`0x3fc770 mov w24,#0x58` 是槽位步长、`0x3fc7a0 mneg x8,x8,x24` 用它算偏移；
-/// 返回时 `0x3fc830 sub x8,x27,#0x40` 把"槽位基址 − 0x40"当 `Some(&值)` 的指针 ⇒
-/// 值从槽位 `+0x10` 起 ⇒ `0x58 − 0x10 = 0x48 = 72`）。
-pub const LEVEL_DATA_SIZE: usize = 0x48;
+/// 〔观测〕槽步长 0x58，两个原版查询函数都返回槽首 +0x18。剩余 0x40 为值。
+pub const LEVEL_DATA_SIZE: usize = 0x40;
 
-/// 表里那张表的值类型：**内容未知的 72 字节**。
-///
-/// 档位：宽度**观测**（见 [`LEVEL_DATA_SIZE`]）；**字段语义未知** ——
-/// 本轮没有找到任何消费者读它的字段（`get_level_data` 的调用者都只判 `Option` 是否为空）。
-/// 因此这里**不编字段**，只保留机器宽度。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LevelData(pub [u8; LEVEL_DATA_SIZE]);
-
-impl Default for LevelData {
-    fn default() -> Self {
-        Self([0u8; LEVEL_DATA_SIZE])
-    }
+/// 〔观测〕两个字符串分别在 +0x00、+0x18，可选上限在 +0x30，模式字在 +0x38。
+/// 〔推断〕用拥有缓冲区的 String 表达三字的容量、指针和长度。
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelData {
+    pub title: String,
+    pub description: String,
+    pub turn_limit: Option<u32>,
+    pub modes: crate::graphwar_campaign_control::LevelModes,
 }
 
-/// 关卡数据表的**键**：`Box<[u8]>`（16 字节胖指针 = `ptr@+0`、`len@+0x8`）。
-///
-/// 档位：**观测** —— `0x3fc740 memcpy` 把入参字节拷进 `alloc(len,1)`（= `to_vec().into_boxed_slice()`），
-/// 探测时 `0x3fc7a8 ldur x8,[x27,#-0x48]; cmp x19,x8` 比**长度**、
-/// `0x3fc7c0 bl memcmp` 比**内容** ⇒ 键是"按内容相等"的字节串。
-pub type LevelDataKey = Box<[u8]>;
-
-/// 原版 `GraphwarLevelManager` 的 **`+0x00` 字段**：`HashMap<Box<[u8]>, LevelData>`。
-///
-/// 字段偏移（**观测**，与 `graphwar_ban_list` 同一套 hashbrown 形状）：
-/// ctrl `+0x00`、bucket_mask `+0x08`、`items`（空判）`+0x18`、hasher `+0x20`。
-///
-/// ⚠️ 原版这个表是 `GraphwarLevelManager` **自己的第一个字段**；我方
-/// `GraphwarLevelManager` 是零尺寸的函数边界载体（字段集未知，不建模），
-/// 所以把这张表单独建模 —— 语义等价、承载不同，函数名仍是原版真名。
-#[derive(Debug, Default)]
-pub struct LevelDataTable {
-    map: std::collections::HashMap<LevelDataKey, LevelData>,
-}
-
-impl LevelDataTable {
-    /// `0x3fc718`/`0x3fc728` 那两次 alloc 的等价物：插入一条（键按内容拥有）。
-    ///
-    /// ⚠️ 原版的**写入点未定位**（谁 `insert` 这张表本轮没解），这个方法是给测试造状态用的；
-    /// 它不是"原版函数"。
-    pub fn insert(&mut self, key: &[u8], data: LevelData) {
-        self.map.insert(key.to_vec().into_boxed_slice(), data);
-    }
-
-    /// `GraphwarLevelManager::get_level_data`（arm64 **`0x3fc6d4`** / **452** B）：
-    /// 按字节内容查这张表。
-    ///
-    /// 逐条证据：
-    /// * `0x3fc718..0x3fc740`：`alloc(len,1)` + `memcpy` ⇒ 先**复制入参字节**当键；
-    /// * `0x3fc744 ldr x8,[x21,#0x18]; cbz x8 → 0x3fc820`：表空 ⇒ `None`；
-    /// * `0x3fc754..`：`hash_one`（hasher 在 `+0x20`）+ 探测循环，先比长度（`0x3fc7ac cmp x19,x8`）
-    ///   再 `memcmp`（`0x3fc7c0`）；
-    /// * `0x3fc7e4 tbnz w8,#0 → 0x3fc82c`：没命中 ⇒ `x27 = 0` ⇒ `csel` 出 `None`；
-    /// * `0x3fc830 sub x8,x27,#0x40` + `csel x21, xzr, x8, eq`：命中 ⇒ 返回 `Some(&值)`
-    ///   （值 = 槽位 `+0x10`，见 [`LEVEL_DATA_SIZE`]）。
-    ///
-    /// ⇒ 签名 `fn get_level_data(&self, data: &[u8]) -> Option<&LevelData>`（返回裸指针 + 0 表示 `None`
-    /// = `Option<&T>` 的 niche 优化，**观测**）。
-    pub fn get_level_data(&self, data: &[u8]) -> Option<&LevelData> {
-        // 0x3fc744 的空表短路
-        if self.map.is_empty() {
-            return None;
+impl GraphwarLevelManager {
+    /// 〔观测〕Linux 0x4ad380 / Android 0x404760 一次返回含 21 个键的 48 字节表。
+    /// 复用静态常量，预览回合数从弹窗字段取，不能直接使用对局上限。
+    pub fn new() -> Self {
+        let mut levels = std::collections::HashMap::new();
+        for level in &crate::graphwar_campaign_control::LEVEL_INFO {
+            levels.insert(
+                level.key.to_owned(),
+                LevelData {
+                    title: level.title.to_owned(),
+                    description: level.description.to_owned(),
+                    turn_limit: level.popup_turn_limit(),
+                    modes: level.modes,
+                },
+            );
         }
-        self.map.get(data)
+        Self { levels }
+    }
+
+    /// 〔观测〕Linux 0x4a51c0 / Android 0x3fc6d4 复制查询键，按长度和内容查表。
+    /// 命中返回表内的值地址，未命中返回空指针。
+    pub fn get_level_data(&self, key: &str) -> Option<&LevelData> {
+        let key = key.to_owned();
+        self.levels.get(&key)
     }
 }

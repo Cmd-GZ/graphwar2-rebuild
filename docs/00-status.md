@@ -38,10 +38,12 @@ python3 tools/function_coverage.py --stats
 | 台账和单位 | 当前读数 | 这个标签能说明什么 |
 |---|---|---|
 | Linux `fixtures/function_coverage.tsv` 的 `na` 列，527 个归属起点 | `419` 条 `real-missing`，7 条 `unknown`，101 条 `na:*` | 在排除审查中没有归入免手写类别。是否已指认另看 F1–F4 分档，当前 419 条均为 F1。 |
-| Android `fixtures/denom_outside.tsv`，194 个无项目行号的机器码入口归并为 132 个源码组 | `0/132` 组未命中同名实现，131 组本模块同名，1 组跨模块同名 | 〔观测〕按模块、类型、方法归组。检索实现时优先本模块同名，类型未必相同。跨模块的 `new` 实际命中了 `Vec2::new`，见 [C-22](CONFLICTS.md)。〔推断〕Linux 对应实现也没有项目行号。 |
-| Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | `425` 条候选，区域推断 193、邻居传播 193、字符串线索 39 | 〔推断〕可能属于游戏逻辑的起点。尚需排除泛型副本、内部切段等，不能据此认定缺少 425 个源码函数。 |
+| Android `fixtures/denom_outside.tsv`，194 个无项目行号的机器码入口归并为 132 个源码组 | T105 含人工裁决，`real-missing` 为 `0/132`。131 组本模块同名，0 组跨模块同名，1 组分层锚点 | 〔观测〕`verdict` 记录检索结果。按模块、类型、方法归组后，同名检索仍能命中不同类型或自由函数。〔推断〕仅凭 Android 缺项目行号，无法逐一确定 Linux 情况。 |
+| Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | `423` 条候选，区域推断 191、邻居传播 193、字符串线索 39 | 〔推断〕可能属于游戏逻辑的起点。尚需排除泛型副本、内部切段等，不能据此认定缺少 423 个源码函数。 |
 
-Linux 全局表的 `implemented = 474` 由 426 条 F1、46 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[大厅入口核算](06-verification.md#55-大厅控制器与房间来源)。可用 `python3 tools/check_status.py` 从台账复核。
+**Android 类型复核**　〔观测〕`subclass` 把 132 组分为 122 组同类型方法、1 组自由函数、1 组分层锚点、8 组待核查。`ours_src` 只指向本模块唯一匹配的定义或人工核验的分层标记，待核查行显示 `—`。同类型同名仍需核对调用关系和行为。原来跨模块误配的构造函数已由双端执行确认，见 [C-22](CONFLICTS.md)。
+
+Linux 全局表的 `implemented = 476` 由 426 条 F1、48 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)。可用 `python3 tools/check_status.py` 从台账复核。
 
 #### 指认与调用证据
 
