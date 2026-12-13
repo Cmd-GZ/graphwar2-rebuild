@@ -468,7 +468,7 @@ pub mod godot_host {
 
     use godot::classes::file_access::ModeFlags;
     use godot::classes::{
-        Button, Control, DirAccess, FileAccess, Label, Node, PackedScene, ResourceLoader,
+        Button, Control, FileAccess, Label, Node, PackedScene, ResourceLoader,
         VBoxContainer,
     };
     use godot::prelude::*;
@@ -493,7 +493,7 @@ pub mod godot_host {
     }
 
     fn read_replay_files(reader: &mut GraphwarReplayReader, dir: &str) {
-        let packed = DirAccess::get_files_at(&GString::from(dir));
+        let packed = crate::_scaffold::replay_store::replay_file_names(dir);
         reader.load_games(packed.as_slice().iter().map(|s| s.to_string()));
     }
 

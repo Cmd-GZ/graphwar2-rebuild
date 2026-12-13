@@ -3210,16 +3210,16 @@ impl BackendProcessHost for LiveRootBackendHost<'_> {
         self.embedded_server_port
     }
 
-    fn process_replay_player(&mut self) {
+    fn process_replay_player(&mut self, player: &mut GraphwarReplayPlayer) {
         if let Some(client) = self.live_client.as_mut() {
-            client.pump_replay_events_only();
+            player.process(client);
             self.replay_steps = self.replay_steps.saturating_add(1);
         }
     }
 
     fn process_game_client(&mut self) {
         if let Some(client) = self.live_client.as_mut() {
-            self.ticks_stepped = client.process();
+            self.ticks_stepped = client.process_game_client();
         }
     }
 
@@ -4906,14 +4906,10 @@ impl GraphwarRootNode {
             self.last_selected_replay_path = p.clone();
         }
 
-        let client = LiveGameClient::from_replay_with_config(
-            events, path, self.player_config.clone(),
+        let client = LiveGameClient::from_replay_on(
+            self.backend.clone(), events, path, self.player_config.clone(),
         );
-        {
-            let mut backend = self.backend.borrow_mut();
-            let _ = backend.start_client_to_replay(GraphwarReplayPlayer::from_events(Vec::new()));
-            let _ = backend.clear_live_lan_room_info();
-        }
+        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().set_replay_buttons(true);
         }

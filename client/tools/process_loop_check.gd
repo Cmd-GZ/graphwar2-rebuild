@@ -144,10 +144,13 @@ func _initialize() -> void:
 	ok(int(host.call("time_to_tick_nanos")) == NANOS_PER_TICK,
 		"离下一个 tick 还有 16 666 666 ns（1/60 s）")
 
-	# 2) 一帧里喂 1/60 s ⇒ 恰好 1 个 tick、1 次泵，探针 2 次（1 帧 + 1 tick）
+	# 2) Linux 0x51848e 要求返回 1e9 哨兵。零时长仍然退出。
 	ok(bool(host.call("set_elapsed_nanos", NANOS_PER_TICK)) == true, "墙钟推进一个 tick")
+	ok(int(host.call("drive_frame", 0.0)) == 0, "16 666 666 ns 正好相等，尚未超期")
+	ok(int(host.call("time_to_tick_nanos")) == 0, "剩余时长为 0")
+	host.call("set_elapsed_nanos", NANOS_PER_TICK + 1)
 	var t1: int = int(host.call("drive_frame", 0.0))
-	ok(t1 == 1, "1/60 s ⇒ 1 个 tick（实际 %d）" % t1)
+	ok(t1 == 1, "再过 1 ns 补一个 tick（实际 %d）" % t1)
 	ok(int(host.call("last_pumps")) == 1, "每个 tick 后恰好一次泵")
 	ok(int(host.call("last_probes")) == 2, "探针 = 1 + tick 数 = 2")
 	ok(int(host.call("tick_handler_tick")) == 1, "tick handler 的 current_tick == 1")
@@ -173,7 +176,7 @@ func _initialize() -> void:
 	ok(t25 == 2, "2.5 个 tick ⇒ 转 2 圈（实际 %d）" % t25)
 	ok(int(host.call("time_to_tick_nanos")) == 8_333_333,
 		"留下 0.5 个 tick（8 333 333 ns）")
-	# 余数真的会累加：再喂 0.4 tick 仍不转；再喂 0.1 tick 正好到 3 个 tick 的边界 ⇒ 转 1 圈
+	# 再推进到 2.9 和 3.0 个 tick，严格超期后才补第 3 个。
 	var t_04: int = int(host.call("drive_frame", 0.0))
 	ok(t_04 == 0, "同一时刻再推一帧 ⇒ 0 个 tick（余数没丢，但也还没到期）")
 	ok(bool(host.call("set_elapsed_nanos", two_half + 6_666_666)) == true, "再推进 0.4 个 tick")
@@ -181,13 +184,15 @@ func _initialize() -> void:
 	ok(t_29 == 0, "2.9 个 tick 的墙钟 ⇒ 仍然 0 个（余数 0.5 + 0.4 还没攒够）")
 	ok(bool(host.call("set_elapsed_nanos", 3 * NANOS_PER_TICK)) == true, "正好推进到第 3 个 tick")
 	var t3: int = int(host.call("drive_frame", 0.0))
-	ok(t3 == 1, "累计到 3 个 tick ⇒ 补 1 圈（实际 %d）" % t3)
+	ok(t3 == 0, "恰好抵达第 3 个边界，仍不推进")
+	host.call("set_elapsed_nanos", 3 * NANOS_PER_TICK + 1)
+	ok(int(host.call("drive_frame", 0.0)) == 1, "越过边界才补第 3 个 tick")
 
 	# 5) **先 tick 后泵**：`TickEvent`（判别值 0）在同一次泵里就投递
 	host = _host()
 	ok(bool(host.call("subscribe", "tick_event")) == true, "订阅 `tick_event`（判别值 0）")
 	ok(int(host.call("subscriber_count", "tick_event")) == 1, "订阅数读回 1")
-	ok(bool(host.call("set_elapsed_nanos", 2 * NANOS_PER_TICK)) == true, "墙钟推进 2 个 tick")
+	ok(bool(host.call("set_elapsed_nanos", 2 * NANOS_PER_TICK + 1)) == true, "墙钟推进 2 个 tick")
 	var t2: int = int(host.call("drive_frame", 0.0))
 	var tags: PackedInt64Array = host.call("delivered_tags")
 	ok(t2 == 2, "两个 tick（实际 %d）" % t2)
@@ -201,10 +206,10 @@ func _initialize() -> void:
 
 	# 6) **delta 不被使用**：同一个墙钟、0.0 与 1e6 的 delta ⇒ 同样圈数
 	host = _host()
-	ok(bool(host.call("set_elapsed_nanos", 5 * NANOS_PER_TICK)) == true, "墙钟推进 5 个 tick")
+	ok(bool(host.call("set_elapsed_nanos", 5 * NANOS_PER_TICK + 1)) == true, "墙钟推进 5 个 tick")
 	var d0: int = int(host.call("drive_frame", 0.0))
 	host = _host()
-	ok(bool(host.call("set_elapsed_nanos", 5 * NANOS_PER_TICK)) == true, "重装后同样推进 5 个 tick")
+	ok(bool(host.call("set_elapsed_nanos", 5 * NANOS_PER_TICK + 1)) == true, "重装后同样推进 5 个 tick")
 	var d1: int = int(host.call("drive_frame", 1_000_000.0))
 	ok(d0 == 5 and d1 == d0, "delta=0.0 与 delta=1e6 都是 %d 个 tick（原版不读 delta）" % [d0])
 
@@ -213,7 +218,7 @@ func _initialize() -> void:
 	ok(bool(host.call("subscribe", "tick_event")) == true, "再订阅一次（重装后订阅表是空的）")
 	var frames := 60
 	for k in range(1, frames + 1):
-		host.call("set_elapsed_nanos", k * 8_333_333)  # 1/120 s
+		host.call("set_elapsed_nanos", k * 8_333_333 + 1)  # 每两帧超过一个边界 1 ns
 		host.call("drive_frame", 1.0 / 120.0)
 	ok(int(host.call("tick_handler_tick")) == 30,
 		"60 帧 × 半 tick ⇒ 30 个 tick（不随帧率走）实际 %d" % int(host.call("tick_handler_tick")))
@@ -224,10 +229,10 @@ func _initialize() -> void:
 
 	# 8) 掉帧在下一帧补回来（不是丢掉），且 `V` 与 tick 读的是同一台 handler
 	host = _host()
-	ok(bool(host.call("set_elapsed_nanos", 3 * NANOS_PER_TICK)) == true, "墙钟一次跳 3 个 tick（掉帧）")
+	ok(bool(host.call("set_elapsed_nanos", 3 * NANOS_PER_TICK + 1)), "墙钟一次跳过 3 个 tick")
 	var t_catch: int = int(host.call("drive_frame", 0.0))
 	ok(t_catch == 3, "掉掉的 3 个 tick 在下一帧一次补回来（实际 %d）" % t_catch)
-	ok(bool(host.call("set_elapsed_nanos", 60 * NANOS_PER_TICK)) == true, "墙钟推进到 60 个 tick")
+	ok(bool(host.call("set_elapsed_nanos", 60 * NANOS_PER_TICK + 1)) == true, "墙钟推进到 60 个 tick")
 	host.call("drive_frame", 0.0)
 	var frac: float = float(host.call("fractional_tick"))
 	ok(absf(frac - 60.0) < 1e-6,
@@ -262,7 +267,7 @@ func _initialize() -> void:
 		ok(bool(drawer.call("kernel_push_position", 7, 5.0, 5.0, 2.0)) == true,
 			"位置表写入一条 ⇒ 共享队列里压 1 条 `PosInfo(26)`")
 		ok(int(host.call("queue_len")) == 1, "队列长度 1（还没泵）")
-		ok(bool(host.call("set_elapsed_nanos", NANOS_PER_TICK)) == true, "墙钟推进 1 个 tick")
+		ok(bool(host.call("set_elapsed_nanos", NANOS_PER_TICK + 1)), "墙钟超过 1 个 tick")
 		var one: int = int(host.call("drive_frame", 0.0))
 		ok(one == 1 and int(host.call("last_pumps")) == 1,
 			"1 个 tick ⇒ 1 次泵（§44.3 的 `pumps ≡ ticks` 同口径）")
@@ -272,7 +277,7 @@ func _initialize() -> void:
 	# 9.3 正对照：有人订阅才收得到（同一台 host、同一条 tick 路径）
 	host = _host()
 	ok(bool(host.call("subscribe", "tick_event")) == true, "订阅 `tick_event`（正对照）")
-	host.call("set_elapsed_nanos", 2 * NANOS_PER_TICK)
+	host.call("set_elapsed_nanos", 2 * NANOS_PER_TICK + 1)
 	var two: int = int(host.call("drive_frame", 0.0))
 	ok(two == 2 and int(host.call("delivered_count")) == 2,
 		"有订阅者 ⇒ 2 个 tick 投递 2 条（接线要有效果，**先得有收件人**）")

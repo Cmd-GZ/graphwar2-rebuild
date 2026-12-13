@@ -24,8 +24,8 @@ PROFILE = ('名字', 'saved_skin', 'saved_face', 'saved_hat', 'skin', 'face', 'h
 OUT = ROOT / 'fixtures/game_client_truth.jsonl'
 
 
-class Client(LinuxOracle):
-    def __init__(self, seed, level, with_profile, trace_queue=True):
+class ClientRuntime(LinuxOracle):
+    def __init__(self, seed, level, with_profile):
         super().__init__()
         self.init_event_bus((seed, 45678))  # install deterministic TLS and RandomState
         self.timer = START
@@ -50,6 +50,29 @@ class Client(LinuxOracle):
                 self.wr(ptr, data)
                 self.wr(self.profile + ALLOCATION + 24 * i,
                         struct.pack('<3Q', len(data), ptr, len(data)))
+
+    def now(self, uc):
+        secs, nanos = divmod(self.timer, 10**9)
+        uc.reg_write(DX, nanos)
+        return secs
+
+    def current_level(self, uc):
+        uc.reg_write(DX, self.level if self.level is not None else MASK)
+        return int(self.level is not None)
+
+    def add(self, uc, add):
+        c = uc.reg_read(DI)
+        assert self.rq(c - 8) == (1 << 64) - 1
+        self.registry.append((self.rq(uc.reg_read(SP)) - 5, add, c, uc.reg_read(SI)))
+
+    def subscribe(self, uc, _):
+        name = self.rd(uc.reg_read(SI), uc.reg_read(DX)).decode()
+        self.subscriptions.append((len(self.registry), name, uc.reg_read(R8)))
+
+
+class Client(ClientRuntime):
+    def __init__(self, seed, level, with_profile, trace_queue=True):
+        super().__init__(seed, level, with_profile)
         self.client = self.alloc(72)
         addr = self.alloc(64)
         self.wr(addr, bytes(64))
@@ -73,24 +96,6 @@ class Client(LinuxOracle):
             self.trace(0x3d3530, self.publish)
         for fn in (0x518240, 0x519840, 0x519450, 0x3d3630):
             self.trace(fn, self.callsite)
-
-    def now(self, uc):
-        secs, nanos = divmod(self.timer, 10**9)
-        uc.reg_write(DX, nanos)
-        return secs
-
-    def current_level(self, uc):
-        uc.reg_write(DX, self.level if self.level is not None else MASK)
-        return int(self.level is not None)
-
-    def add(self, uc, add):
-        c = uc.reg_read(DI)
-        assert self.rq(c - 8) == (1 << 64) - 1
-        self.registry.append((self.rq(uc.reg_read(SP)) - 5, add, c, uc.reg_read(SI)))
-
-    def subscribe(self, uc, _):
-        name = self.rd(uc.reg_read(SI), uc.reg_read(DX)).decode()
-        self.subscriptions.append((len(self.registry), name, uc.reg_read(R8)))
 
     def layout(self):
         # Verify against the stored Weak and vtable in both levels of HashMap.

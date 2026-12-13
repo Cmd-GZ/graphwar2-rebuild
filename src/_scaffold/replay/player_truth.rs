@@ -1,0 +1,248 @@
+//! Only the monotonic clock is substituted. Run the actual live client,
+//! including the backend-owned player, queue, and managers.
+use crate::graphwar_backend::{BackendProcessHost, GraphwarBackend, ProcessStep};
+use crate::graphwar_effect_manager::GraphwarEffectManager;
+use crate::graphwar_game_client::live_runtime::LiveGameClient;
+use crate::graphwar_game_recorder::EventInfo;
+use crate::graphwar_name_manager::GraphwarNameManager;
+use crate::graphwar_player_config::GraphwarPlayerConfig;
+use crate::graphwar_remote_event_handler::graphwar_event_to_event;
+use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
+use crate::graphwar_replay_reader::load_game;
+use crate::graphwar_tick_handler::GraphwarTickHandler;
+use crate::turnstate::GameState;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+type Delivery = (usize, u16, u32, u32);
+
+thread_local! {
+    static DELIVERIES: RefCell<Vec<Delivery>> = const { RefCell::new(Vec::new()) };
+    static NOW: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+pub(crate) fn read_clock() -> Instant {
+    NOW.get().unwrap_or_else(Instant::now)
+}
+
+pub(crate) fn observe(player: &GraphwarReplayPlayer, target: &impl ReplayInjectTarget) {
+    if NOW.get().is_some() {
+        let index = player.cursor.unwrap();
+        let tag = graphwar_event_to_event(&player.events[index].event).wire_tag();
+        DELIVERIES.with_borrow_mut(|events| {
+            events.push((index, tag, target.tick_handler_tick(), player.tick));
+        });
+    }
+}
+
+struct ClockGuard;
+impl Drop for ClockGuard {
+    fn drop(&mut self) {
+        NOW.set(None);
+        DELIVERIES.take();
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Session {
+    case: String,
+    rows: Option<Vec<EventInfo>>,
+    steps: Vec<Step>,
+}
+
+#[derive(serde::Deserialize)]
+struct Step {
+    op: String,
+    dt: u64,
+    calls: String,
+    events: Vec<Delivery>,
+    cursor: Option<usize>,
+    tick: u32,
+    clock: u32,
+    state: u8,
+    queued: usize,
+    staged: usize,
+    names: usize,
+    effects: usize,
+    base: i64,
+    elapsed: u64,
+    frozen: Option<i64>,
+    checkpoints: Option<Vec<u32>>,
+    clips: Option<Vec<u32>>,
+}
+
+struct Host<'a>(&'a mut LiveGameClient);
+impl BackendProcessHost for Host<'_> {
+    fn gsm_game_state(&self) -> GameState {
+        self.0.game_state()
+    }
+    fn server_port(&self) -> Option<u16> {
+        None
+    }
+    fn process_replay_player(&mut self, player: &mut GraphwarReplayPlayer) {
+        player.process(self.0);
+    }
+    fn process_game_client(&mut self) {
+        self.0.process_game_client();
+    }
+    fn set_lan_room_info(&mut self, _: u16) {
+        unreachable!()
+    }
+    fn process_lan_broadcaster(&mut self) {
+        unreachable!()
+    }
+    fn process_broker(&mut self) {
+        unreachable!()
+    }
+}
+
+fn run(session: Session, through_backend: bool) -> bool {
+    let row_data = match session.rows {
+        Some(events) => events,
+        None => {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(".reference/replays/gw2-replays-snapshot/replays");
+            if !path.exists() {
+                return false;
+            }
+            load_game(
+                &session.case,
+                &std::fs::read(path.join(&session.case)).unwrap(),
+            )
+        }
+    };
+    let epoch = Instant::now() + Duration::from_secs(1_000_000);
+    let mut now = epoch;
+    let relative = |t: Instant| {
+        if t < epoch {
+            -((epoch - t).as_nanos() as i64)
+        } else {
+            (t - epoch).as_nanos() as i64
+        }
+    };
+    let _guard = ClockGuard;
+    NOW.set(Some(now));
+    let backend = Rc::new(RefCell::new(GraphwarBackend::new()));
+    let mut client = LiveGameClient::from_replay_on(
+        backend.clone(),
+        row_data,
+        None,
+        Rc::new(RefCell::new(GraphwarPlayerConfig::default())),
+    );
+    let modules = client.client.modules.clone();
+    let mut ticks = 0;
+    let mut dispatched = HashMap::<String, u32>::new();
+    for (index, s) in session.steps.into_iter().enumerate() {
+        now += Duration::from_nanos(s.dt);
+        NOW.set(Some(now));
+        let context = format!(
+            "{}[{index}] {} backend={through_backend}",
+            session.case, s.op
+        );
+        match s.op.as_str() {
+            "open" => assert_eq!(index, 0),
+            "frame" => {
+                if through_backend {
+                    let order = backend.borrow_mut().process(&mut Host(&mut client));
+                    assert_eq!(
+                        order,
+                        [ProcessStep::ReplayPlayer, ProcessStep::GameClient],
+                        "{context}"
+                    );
+                } else {
+                    client.process();
+                }
+                assert_eq!(
+                    client.last_frame_ticks as usize,
+                    s.calls.matches('T').count(),
+                    "{context}"
+                );
+            }
+            "next" => client.replay_next_checkpoint(),
+            "previous" => client.replay_prev_checkpoint(),
+            "first" => client.replay_first_checkpoint(),
+            "toggle" => {
+                client.replay_toggle_pause();
+            }
+            "pause" => {
+                client.replay_set_paused(true);
+            }
+            "step" => client.replay_next_tick(),
+            _ => unreachable!(),
+        }
+        assert!(Rc::ptr_eq(&modules, &client.client.modules), "{context}");
+        let player = client.replay_player().unwrap();
+        assert!(std::ptr::eq(
+            backend.borrow().replay.as_ref().unwrap(),
+            &*player
+        ));
+        if let Some(checkpoints) = s.checkpoints {
+            assert_eq!(player.checkpoints, checkpoints, "{context}");
+            assert_eq!(player.clip_checkpoints, s.clips.unwrap(), "{context}");
+        }
+        assert_eq!(
+            (player.cursor, player.tick),
+            (s.cursor, s.tick),
+            "{context}"
+        );
+        assert_eq!(
+            DELIVERIES.take(),
+            s.events,
+            "{context} dispatch order and clocks"
+        );
+        for (i, tag, _, _) in s.events {
+            let event = graphwar_event_to_event(&player.events[i].event);
+            assert_eq!(event.wire_tag(), tag, "{context}");
+            *dispatched.entry(format!("{event:?}")).or_default() += 1;
+        }
+        assert_eq!(client.event_counts, dispatched, "{context}");
+        ticks += (s.calls.matches('I').count() + s.calls.matches('T').count()) as u64;
+        assert_eq!(client.ticks_processed, ticks, "{context}");
+        let clock = client.module::<GraphwarTickHandler>();
+        let clock = clock.borrow();
+        assert_eq!(clock.current_tick, s.clock, "{context}");
+        assert_eq!(relative(clock.base), s.base, "{context}");
+        assert_eq!(clock.elapsed.as_nanos() as u64, s.elapsed, "{context}");
+        assert_eq!(clock.frozen_now.map(relative), s.frozen, "{context}");
+        assert_eq!(client.game_state_byte(), s.state, "{context}");
+        let queue = client.client.event_queue.borrow();
+        assert_eq!(
+            (queue.len(), queue.staged_len()),
+            (s.queued, s.staged),
+            "{context}"
+        );
+        assert_eq!(
+            client.module::<GraphwarNameManager>().borrow().names.len(),
+            s.names,
+            "{context}"
+        );
+        assert_eq!(
+            client.module::<GraphwarEffectManager>().borrow().len(),
+            s.effects,
+            "{context}"
+        );
+    }
+    true
+}
+
+#[test]
+fn backend_clock_queue_and_manager_state_follow_original() {
+    let mut count = 0;
+    for line in include_str!("../../../fixtures/replay_player_truth.jsonl")
+        .lines()
+        .filter(|l| l.starts_with("{\"case\""))
+    {
+        for through_backend in [true, false] {
+            if run(serde_json::from_str(line).unwrap(), through_backend) {
+                count += 1;
+            }
+        }
+    }
+    let have_corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".reference/replays/gw2-replays-snapshot/replays")
+        .is_dir();
+    assert_eq!(count, if have_corpus { 22 } else { 16 });
+    eprintln!("{count} replay sessions checked");
+}

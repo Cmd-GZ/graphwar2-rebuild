@@ -13,7 +13,7 @@ use gw2_rebuild::events::Event;
 use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_backend::{
     BackendButtonAction, GraphwarBackend, LocalClientStartStep, ProcessStep, RecordingBackendHost,
-    RemoteClientStartStep, DEFAULT_ROOM_NAME, LOCAL_SERVER_IP, PLAYER_SLOT_EMPTY,
+    RemoteClientStartStep, DEFAULT_ROOM_NAME, LOCAL_SERVER_IP,
 };
 use gw2_rebuild::graphwar_client_connection_handler::{
     ConnectionState, GraphwarClientConnectionHandler, EVENT_CONNECTED_TO_SERVER_NAME, EVENT_TICK,
@@ -546,9 +546,9 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
         ..RecordingBackendHost::default()
     };
 
-    // ① 客户端槽为空（[backend+0x1e0] == 0），即使 replay_slot_tag != 2 且 server+lan 均存在，
+    // ① 客户端槽为空（[backend+0x1e0] == 0），即使 回放播放器存在 且 server+lan 均存在，
     //    也不运行 ReplayPlayer / GameClient / LanRoomInfo，仅运行 LanBroadcaster + Broker。
-    backend.replay_slot_tag = 0;
+    backend.replay = Some(GraphwarReplayPlayer::default());
     backend.start_server(0, 0);
     backend.start_lan_broadcaster(35245);
     backend.start_server_broker_handler(35245);
@@ -557,7 +557,7 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
     assert_eq!(host.calls, steps);
     assert_eq!(host.last_lan_port, None);
 
-    // ② 装入本地客户端（非回放模式：replay_slot_tag == PLAYER_SLOT_EMPTY），在 Setup 下刷新 LanRoomInfo
+    // ② 装入本地客户端（回放播放器已清空），在 Setup 下刷新 LanRoomInfo
     host.calls.clear();
     let local_steps = backend.connect_local_server(Some(35245));
     assert_eq!(
@@ -575,7 +575,7 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
     assert_eq!(DEFAULT_ROOM_NAME, "Graphwar Game");
     assert!(backend.has_client());
     assert!(!backend.is_replay_active());
-    assert_eq!(backend.replay_slot_tag, PLAYER_SLOT_EMPTY);
+    assert!(backend.replay.is_none());
 
     let steps2 = backend.process(&mut host);
     assert_eq!(
@@ -605,7 +605,7 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
     // ④ 进入回放模式 + Setup：全部 5 步按精确二进制顺序执行
     host.calls.clear();
     host.game_state = GameState::Setup;
-    backend.start_client_to_replay(GraphwarReplayPlayer::new());
+    backend.start_client_to_replay(Vec::new(), &mut gw2_rebuild::graphwar_replay_player::NoInjectTarget);
     assert!(backend.is_replay_active());
     let steps4 = backend.process(&mut host);
     assert_eq!(

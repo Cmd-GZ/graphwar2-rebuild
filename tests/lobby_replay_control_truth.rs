@@ -890,7 +890,7 @@ fn ev(name: &str, body: &str, tick: u32) -> EventInfo {
 }
 
 /// 证据（逐位）：Win `new` (`0x180175db0`)、`update` (`0x180175f30`)、`process` (`0x180176190`)；
-/// Linux `0x4c6ce0`/`0x4c6f40`；arm64 `0x4cadfc`/`0x4caeec`/`0x4cb138`：
+/// Linux `0x4c6cc0`/`0x4c6f40`；arm64 `0x4cadfc`/`0x4caeec`/`0x4cb138`：
 /// `update` 释放旧行、清空并按 `games.iter().rev()` 逆序填入 `VecDeque`；
 /// `process` 在主线程每帧只弹出 1 份回放。
 #[test]

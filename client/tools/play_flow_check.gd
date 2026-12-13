@@ -452,7 +452,7 @@ func _initialize() -> void:
 		var host: Object = ClassDB.instantiate("KernelProcessHost")
 		host.call("reset")
 		var t0: int = int(host.call("last_ticks"))
-		host.call("set_elapsed_nanos", 16_666_666)
+		host.call("set_elapsed_nanos", 16_666_667)
 		var t1: int = int(host.call("drive_frame", 0.0))
 		ok(t0 == 0 and t1 == 1,
 			"drive_frame：摆 1 个 tick 的墙钟 ⇒ 转 1 圈（%d → %d）" % [t0, t1])
@@ -502,7 +502,7 @@ func _initialize() -> void:
 				"生产口径：H = π/6 ⇒ 张开 %.9f rad（V = base = 1.0）" % (a0[4] - a0[3]))
 			ok(String(ed.call("kernel_clock_source")) == "tick_handler",
 				"内核钟读数来自真 tick handler（不是验收用的 override）")
-			host2.call("set_elapsed_nanos", 60 * 16_666_666)
+			host2.call("set_elapsed_nanos", 60 * 16_666_666 + 1)
 			var n60: int = int(host2.call("drive_frame", 0.0))
 			await process_frame
 			await process_frame

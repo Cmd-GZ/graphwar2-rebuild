@@ -107,7 +107,7 @@ python3 tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/c
 | “换证据类型（crash 栈 / 关卡表 / 截图）突破命名瓶颈” | 否 | crash 栈构建无符号；关卡表覆盖率极度偏斜仅能作锚；仓库无通用标注帧。 |
 | “视觉三屏差异来自引擎版本或部署形态” | 否 | 2×2 因子对照中仅换引擎或部署形态均为 0 px 差异，差异完全来自我方 UI 实现。 |
 | “原版弹道用 `draw_*` 绘图原语绘制” | 否 | 弹道通过 `Line2D::add_point`（GOT `0x9bbf98`，唯一引用 `0x498f6e`）逐点追加，线宽 `f32 = 0.125`。 |
-| “回放播放时钟是浮点累加器” | 否 | 时基为 `GraphwarTickHandler`，每 tick 精确加 `16,666,666 ns`，暂停状态以 `nanos == 1e9` 表示。 |
+| “回放播放时钟是浮点累加器” | 否 | `GraphwarTickHandler` 每 tick 加 16,666,666 ns。冻结时刻的 `nanos == 1e9` 表示**未暂停**，其余合法纳秒值表示已暂停，见[验证 §31](06-verification.md#31-回放播放与检查点)。 |
 | “掩膜每帧重建 / 持有者未知” | 否 | 由 `GraphwarObstacleManager` 偏移 `+0x18` 的 `Arc<Mutex<...>>` 持有（长度 `600,000`），仅开局建一次，随后按事件增量更新。 |
 | “存在独立的远程服务端段位算法” | 否（实际即本地战役进度） | `rank_manager` 仅作存储转发，但 `GraphwarLocalPlayerManager::handle_player_info`（`0x51a408..0x51a451`）直接调 `0x418170`（`GraphwarCampaignControl::get_current_level()` 读 `user://campaign.save`）发出 `RankRequest`(66) = `Some(level.unwrap_or(0))`，服务端 `0x3dee00` 仅校验归属后广播 `RankInfo`(67)，`GraphwarSetupControl::update_rank`（`0x4c2140`）显示 `res://ranks/rank_<n>.svg`。 |
 

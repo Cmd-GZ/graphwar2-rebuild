@@ -337,10 +337,18 @@ impl Default for GraphwarTickHandler {
     }
 }
 
+#[cfg(test)]
+use crate::_scaffold::replay::player_truth::read_clock;
+
+#[cfg(not(test))]
+fn read_clock() -> Instant {
+    Instant::now()
+}
+
 impl GraphwarTickHandler {
     fn with_queue(weak_self: Weak<RefCell<Self>>, queue: Rc<RefCell<GraphwarEventQueue>>) -> Self {
         Self {
-            base: Instant::now(),
+            base: read_clock(),
             elapsed: Duration::ZERO,
             frozen_now: None,
             weak_self,
@@ -369,7 +377,7 @@ impl GraphwarTickHandler {
     }
 
     pub fn now(&self) -> Instant {
-        self.frozen_now.unwrap_or_else(Instant::now)
+        self.frozen_now.unwrap_or_else(read_clock)
     }
 
     /// 以基准时刻为零点，供虚拟时钟、逐帧检查和独立绘制器使用。
@@ -386,11 +394,11 @@ impl GraphwarTickHandler {
     }
 
     pub fn pause(&mut self) {
-        self.frozen_now.get_or_insert_with(Instant::now);
+        self.frozen_now.get_or_insert_with(read_clock);
     }
 
     pub fn toggle_pause(&mut self) {
-        self.toggle_pause_at(Instant::now());
+        self.toggle_pause_at(read_clock());
     }
 
     pub(crate) fn toggle_pause_at(&mut self, now: Instant) {
@@ -401,7 +409,7 @@ impl GraphwarTickHandler {
     }
 
     pub fn sync_to_now(&mut self) {
-        self.sync_with(Instant::now);
+        self.sync_with(read_clock);
     }
 
     fn sync_with(&mut self, mut now: impl FnMut() -> Instant) {

@@ -79,7 +79,7 @@ pub struct GraphwarModuleContainer {
 | `src/plane.rs` | `graphwar_obstacle_manager.rs` 的位图掩膜逻辑 | 像素变换已迁入 `src/graphwar_plane.rs`，布局类型已建独立文件，掩膜实现暂留 `plane.rs`。 |
 | `src/server.rs` | `graphwar_tick_handler.rs` 的 `on_tick_request` 薄封装 | 第 3 槽的真实订阅和读写位于 `src/graphwar_server_connection_handler.rs`。固定握手样例移至 `src/_scaffold/offline_handshake.rs`，保留再导出。 |
 | `src/graphwar_function_evolutionator.rs` | 进化器本体 + 自建接线层（`SoldierEvolver`/`FunctionSlot`） | 接线层在原版归 `graphwar_computer_player_manager`，待后续迁出。 |
-| `src/graphwar_replay_player.rs` | 原版回放播放器 + 自定播放时钟 `ReplayPlayer` | 文件读取已拆至 `src/graphwar_replay_reader.rs`；播放时钟待迁入 `_scaffold/`。 |
+| `src/graphwar_replay_player.rs` | 原版播放器、检查点和回放事件注入 | `src/graphwar_replay_reader.rs` 管读取。离线快照、分析时钟、测试接口与 C ABI 已迁入 `src/_scaffold/replay.rs`，保留旧导入路径。 |
 | `src/graphwar_level_manager.rs` | 关卡管理器 + 无锚的 `level_info` / `campaign.save` 副本 | `src/graphwar_campaign_control.rs` 已落独立副本并由测试钉住等价性，旧副本待清理。 |
 | `src/effect_drawer.rs` | 原版单文件模块（含内联 `particles` / `runtime` 子模块） | 已按原版单文件边界并回单一 `.rs` 文件。 |
 | `src/graphwar_shot_calculator/settle.rs` / `src/graphwar_level_generator/tables.rs` | 按主题/纯数据表拆分 | 保持现状以利阅读，无归属歧义。 |

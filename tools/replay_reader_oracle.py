@@ -107,7 +107,7 @@ class Reader(Recorder):
         self.read_count += 1
         return out
 
-    def through(self, name, data, open_ok=True):
+    def load(self, name, data, open_ok=True):
         # Each read moves its Vec to the writer. Clear the now-empty Vec
         # before reclaiming scratch allocations in this monotonic test heap.
         self.heap_ptr = self.base
@@ -125,7 +125,11 @@ class Reader(Recorder):
         assert self.read_count == int(open_ok)
         cap, _, n = struct.unpack('<3Q', self.rd(self.dest, 24))
         assert n <= cap < 100000
-        self.wr(self.me + 24, self.rd(self.dest, 24))
+        return self.dest, n
+
+    def through(self, name, data, open_ok=True):
+        dest, n = self.load(name, data, open_ok)
+        self.wr(self.me + 24, self.rd(dest, 24))
         result = self.record('root_a')
         assert result['plain'].count('\n') == n
         return result['plain'], self.files.pop()

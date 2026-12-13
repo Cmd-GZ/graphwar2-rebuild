@@ -3409,7 +3409,7 @@ mod process_host_tests {
         uninstall_kernel_bus();
         let bus = install_kernel_bus();
         assert!(bus.borrow_mut().subscribe("tick_event"));
-        set_bus_clock_ns(2 * NANOS_PER_TICK as u64);
+        set_bus_clock_ns(2 * NANOS_PER_TICK as u64 + 1);
         let out = bus.borrow_mut().drive_frame(0.0);
         assert_eq!(out.ticks, 2);
         let tags: Vec<u16> = bus.borrow().delivered().iter().map(|e| e.wire_tag()).collect();
@@ -3422,7 +3422,7 @@ mod process_host_tests {
     fn without_a_subscriber_the_pump_still_runs_but_delivers_nothing() {
         uninstall_kernel_bus();
         let bus = install_kernel_bus();
-        set_bus_clock_ns(3 * NANOS_PER_TICK as u64);
+        set_bus_clock_ns(3 * NANOS_PER_TICK as u64 + 1);
         let out = bus.borrow_mut().drive_frame(0.0);
         assert_eq!(out.ticks, 3);
         assert_eq!(bus.borrow().pumps(), 3);
@@ -3451,7 +3451,7 @@ mod process_host_tests {
         let bus = install_kernel_bus();
         let mut ns = 0u64;
         for _ in 0..10 {
-            ns += 8_333_333; // 半 tick 一帧 ⇒ 5 帧涨 1 tick
+            ns += 8_333_333; // 半 tick 一帧，末帧恰好落在第 5 个边界。
             set_bus_clock_ns(ns);
             bus.borrow_mut().drive_frame(1.0 / 120.0);
         }
@@ -3460,7 +3460,9 @@ mod process_host_tests {
             (b.frames(), b.ticks(), b.probes())
         };
         assert_eq!(frames, 10);
-        assert_eq!(ticks, 5, "10 × 0.5 tick = 5");
+        assert_eq!(ticks, 4, "第 5 个边界还没有超期");
+        set_bus_clock_ns(ns + 1);
+        assert_eq!(bus.borrow_mut().drive_frame(0.0).ticks, 1);
         assert_eq!(probes, frames + ticks);
         uninstall_kernel_bus();
     }

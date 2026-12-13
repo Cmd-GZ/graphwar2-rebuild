@@ -780,7 +780,7 @@ mod("graphwar_remote_event_handler.rs", "graphwar", ("src/graphwar_remote_event_
 mod("graphwar_replay_control.rs", "graphwar", ("src/graphwar_replay_control.rs",), "观测",
     "0x4c6e59 列目录，0x4c70f2 逐份读取布局信息，0x4c69ce..0x4c69ef 点击时用独立读取器重读。共享 80 字节 EventInfo")
 mod("graphwar_replay_player.rs", "graphwar", ("src/graphwar_replay_player.rs",), "观测",
-    "从读取器直接接管 Vec<EventInfo>。普通推进和跳转的边界分别为 <= 与 <。时钟与原版组合运行的缺口见 docs/16")
+    "0x3d6d70 接管 Vec<EventInfo>，0x515dc0 每帧先 0x3d7380 再 0x518400。普通播放 <=，0x3d61a0 跳转用 <。离线时钟与 C ABI 已分离")
 mod("graphwar_root_node.rs", "graphwar", ("src/graphwar_root_node.rs",), "观测",
     "Screen×15 + Command×12 + 0x3af850 切屏决策表 + 构造初值（docs/16 §15.10）；"
     "0x3a5760 主体 20288B 刻意未猜")

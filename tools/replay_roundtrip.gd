@@ -21,6 +21,11 @@ func names() -> PackedStringArray:
 	return DirAccess.get_files_at(REPLAYS)
 
 func check(scene: Node) -> bool:
+	scene.replay_update()
+	if not scene.replay_control_mounted() or scene.replay_pending_count() != 0:
+		return false
+	if DirAccess.dir_exists_absolute(REPLAYS) or scene.replay_entry_count() != 0:
+		return false
 	if not scene.live_start_campaign(7) or not await wait_for(scene, "WaitingForFunctions"):
 		return false
 	if not names().is_empty():

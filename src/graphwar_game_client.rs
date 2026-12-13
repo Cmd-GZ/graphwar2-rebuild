@@ -181,9 +181,9 @@
 //! | ~~`0x516510` / `0x516ad0` / `0x516fd0` 的语义~~ **已解，见 §12.6/§12.7** | 判别值不是没定位，而是走 `add r12,0x21` / `add r13,0x23`（不是 `movabs`）：`0x516510` = `fire_function`（tag 32）、`0x516ad0` = `update_function`（tag 34）、`0x516fd0` = `wait_for_players`（`process` + 1 ms `sleep` 的阻塞轮询） |
 //! | `0x515590` / `0x5159a0` / `0x5175b0` 的语义 | 见 §12.8/§12.3。两条启动路径都在 `0x517690` 后创建录制器（`0x3d5260`），装入容器（`0x469c70`），再连接（`0x518320`）并重订阅（`0x514d80`）。local 版额外发 `GameNameRequest`。 |
 //! | ~~`0x516450` / `0x5164b0` / `0x5172d0` / `0x517490`~~ **已解，见 §12.2/§12.5/§12.4** | 内层是 `get_module::<T>` 的两个单态化（`0x46aa50`=TickHandler、`0x46aea0`=GameRecorder、`0x46b180`=ClientConnectionHandler、`0x46be70`=GameStateManager，`docs/02` §22.3 表）⇒ 这两条**不是**「状态查询」，`ORIG_FUNCS.class` 里那个 `StateQuery` 已过时（`tests/` 写死不改） |
-//! | ~~`0x518240` / `0x518400`~~ **已解，见 §8** | 上面那一行只描述了这两个函数**前 8 条指令**（取句柄 → `get_module`）。真实主体：`0x518240` = **`GraphwarGameClient::tick`**（推进一个 tick）、`0x518400` = **`GraphwarGameClient::process`**（每帧进来一次、里面按 1/60 s **定步追赶**、每圈**先 tick 后泵**）。逐指令读法在 `docs/16-client.md` §48.3，落地在本文 §8。`ORIG_FUNCS` 里这两条的 `class` **仍记 `StateQuery`**（`tests/graphwar_game_client.rs` 把 4 条那个划分写死了，本任务不许改 `tests/`），但 `role` 已改成 `Role::Tick` / `Role::ProcessLoop` |
-//! | `0x3d7380` / `0x3dcbb0` | 同时引用本模块与别模块的 Location（contested）⇒ 判据只能给 F2。`0x3d7380` = `GraphwarReplayPlayer::process`；`0x3dcbb0` 的落点是本文 §8 的 `process`（跨模块自由函数同名） |
-//! | ~~`0x3d6080` / `0x3d7630`~~ **已解，见 §12.9** | `GraphwarReplayPlayer::{toggle_pause,is_paused}`：切 TickHandler 的 `now` 覆盖值（`+0x20`/`+0x28`，其中 `+0x28` 的 `1e9` 是「没设」哨兵）。落点在本文件 `impl ReplayPlayer`（panic 主锚在本文件，`also_in` 才记 `graphwar_replay_player.rs`）|
+//! | `0x518240` / `0x518400` | 前者执行 `GraphwarGameClient::tick`，后者运行每帧循环。两者都先取时钟，保留 `StateQuery` 分类以追踪最初的取柄证据。 |
+//! | `0x3d7380` / `0x3dcbb0` | 前者是 `GraphwarReplayPlayer::process`（后端 `0x515df0` 调用），后者是 `GraphwarPlayScreenControl::process`。共享 Location 和函数归属分列。 |
+//! | `0x3d6080` / `0x3d7630` | `GraphwarReplayPlayer::{toggle_pause,is_paused}`。时钟查询与本文件共用 152 行 Location，两条入口的行为与原版调用点在 `graphwar_replay_player.rs`。 |
 //! | 屏名表 / 命令总线的 12 条键 | **不在本模块**：那些在 `graphwar_root_node.rs`（`docs/16` §15.6/§15.10）。本模块只拿到总线**兜底转发**的两条键（§2）与 `add_bot_N` 六条（§4） |
 
 use crate::events::Event;
@@ -260,6 +260,11 @@ pub enum Role {
     /// `GraphwarGameClient::process`（`0x518400`）：**60 Hz 定步追赶循环**
     /// （先 tick 后泵）。逐指令读法见 `docs/16-client.md` §48.3，落地见本文 §8。
     ProcessLoop,
+    /// Shared Location at 152:22 and 152:49. The backend and root call
+    /// these player methods with a client to resolve the clock.
+    ReplayTogglePause,
+    ReplayProcess,
+    ReplayIsPaused,
     /// 看得到调用图但说不出一句语义
     Undetermined,
 }
@@ -288,9 +293,9 @@ pub struct OrigFn {
 /// **不是** `fixtures/module_funcs.tsv` 的 68 行。
 pub const ORIG_FUNCS: &[OrigFn] = &[
     // --- 3 个与 replay_player 共用 Location 的（归属有歧义）---
-    OrigFn { vaddr: 0x3d6080, size: 0x120, class: Class::ReplayRemote, role: Role::Undetermined, anchors: &[(152, 22), (152, 49)], also_in: &["graphwar_replay_player.rs"] },
-    OrigFn { vaddr: 0x3d7380, size: 0x2b0, class: Class::ReplayRemote, role: Role::Undetermined, anchors: &[(152, 22), (152, 49)], also_in: &["graphwar_replay_player.rs"] },
-    OrigFn { vaddr: 0x3d7630, size: 0xc0, class: Class::ReplayRemote, role: Role::Undetermined, anchors: &[(152, 22), (152, 49)], also_in: &["graphwar_replay_player.rs"] },
+    OrigFn { vaddr: 0x3d6080, size: 0x120, class: Class::ReplayRemote, role: Role::ReplayTogglePause, anchors: &[(152, 22), (152, 49)], also_in: &["graphwar_replay_player.rs"] },
+    OrigFn { vaddr: 0x3d7380, size: 0x2b0, class: Class::ReplayRemote, role: Role::ReplayProcess, anchors: &[(152, 22), (152, 49)], also_in: &["graphwar_replay_player.rs"] },
+    OrigFn { vaddr: 0x3d7630, size: 0xc0, class: Class::ReplayRemote, role: Role::ReplayIsPaused, anchors: &[(152, 22), (152, 49)], also_in: &["graphwar_replay_player.rs"] },
     // --- 16 个请求事件构造器 = 8 × 2（§3）---
     OrigFn { vaddr: 0x4c5b50, size: 0xb0, class: Class::RequestConstruction, role: Role::ChangeTeam, anchors: &[(190, 26)], also_in: &["graphwar_setup_control.rs"] },
     OrigFn { vaddr: 0x4c5c00, size: 0xb0, class: Class::RequestConstruction, role: Role::AddSoldier, anchors: &[(198, 26)], also_in: &["graphwar_setup_control.rs"] },
@@ -832,15 +837,9 @@ pub const DUE_SENTINEL_NANOS: u32 = 1_000_000_000;
 
 /// `0x519450` 的返回值该不该进循环体：`0x51848e` 的 `cmp edx,0x3b9aca00` + `0x518494` 的 `jne`。
 ///
-/// ⚠️ **我方差异（`AGENTS.md` §0.3，必须写清）**：`src/graphwar_tick_handler.rs` 的
-/// `get_time_to_tick` 在"欠账"时把下溢**夹成 `(0, 0)`**（原版那条路径在别处落
-/// `panic!("overflow when subtracting durations")`），而"**刚好**落在 tick 边界"也返回
-/// `(0, 0)` ⇒ 本层**分不开**这两种情况，所以这里把 `(0, 0)` 也算"到期"。
-/// 可测的后果只有一处：帧边界**正好**压在 tick 边界上时，本层比原版**早一帧** tick
-/// （总 tick 数不变 —— 原版晚一帧补上）。墙钟下这条路径概率为 0；测试里是有意用它来
-/// 把"喂 1 秒 ⇒ 恰好 60 个 tick"钉成确定值。
+/// 相等时剩余 Duration 为零，Linux 仍退出。只有严格超期才返回 1e9 哨兵。
 pub fn tick_is_due(time_to_tick: (u64, u32)) -> bool {
-    time_to_tick.1 == DUE_SENTINEL_NANOS || time_to_tick == (0, 0)
+    time_to_tick.1 == DUE_SENTINEL_NANOS
 }
 
 /// `0x518400` 循环体用到的三个动作。
@@ -997,7 +996,7 @@ mod process_loop_tests {
     fn the_due_check_is_the_sentinel_compare() {
         assert_eq!(DUE_SENTINEL_NANOS, 0x3b9a_ca00, "0x51848e 的立即数");
         assert!(tick_is_due((0, DUE_SENTINEL_NANOS)), "哨兵 = 欠一个 tick");
-        assert!(tick_is_due((0, 0)), "我方差异：下溢被夹成 (0,0) ⇒ 到期");
+        assert!(!tick_is_due((0, 0)), "恰好到期时尚未下溢");
         assert!(!tick_is_due((0, NANOS_PER_TICK)));
         assert!(!tick_is_due((0, 1)));
         assert!(!tick_is_due((1, 0)));
@@ -1051,7 +1050,7 @@ mod process_loop_tests {
         );
     }
 
-    /// 帧率不影响 tick 数：60 帧 × 1/120 s 与 120 帧 × 1/240 s 都是 30 个 tick。
+    /// 采样频率不同，时间刚好等于边界时仍需等待。
     ///
     /// 这就是 §48.4 实测的"帧 52/s 时 tick 仍 60/s"的可执行版本。
     #[test]
@@ -1061,7 +1060,9 @@ mod process_loop_tests {
             fast.set_clock_ns(k * 8_333_333); // 1/120 s
             fast.frame(1.0 / 120.0);
         }
-        assert_eq!(fast.handler.current_tick, 30, "60 帧 × 半 tick = 30 tick");
+        assert_eq!(fast.handler.current_tick, 29, "最后一次恰好等于第 30 个边界");
+        fast.set_clock_ns(30 * NANOS_PER_TICK as u64 + 1);
+        assert_eq!(fast.frame(0.0).ticks, 1, "再过 1 ns 补到 30");
 
         let mut slower = Host::new();
         for k in 1..=120u64 {
@@ -1076,11 +1077,11 @@ mod process_loop_tests {
     fn dropped_frames_are_caught_up_in_the_next_frame() {
         let mut host = Host::new();
         // 第一帧掉 3 个 tick 的时间，只走一帧。
-        host.set_clock_ns(3 * NANOS_PER_TICK as u64);
+        host.set_clock_ns(3 * NANOS_PER_TICK as u64 + 1);
         assert_eq!(host.frame(0.0).ticks, 3);
         // 之后每帧 1 tick 的墙钟 ⇒ 每帧正好 1 个。
         for k in 4..=8u64 {
-            host.set_clock_ns(k * NANOS_PER_TICK as u64);
+            host.set_clock_ns(k * NANOS_PER_TICK as u64 + 1);
             assert_eq!(host.frame(0.0).ticks, 1, "第 {k} 个 tick 的墙钟");
         }
         assert_eq!(host.handler.current_tick, 8);
@@ -1091,7 +1092,7 @@ mod process_loop_tests {
     #[test]
     fn tick_runs_before_process_events() {
         let mut host = Host::new();
-        host.set_clock_ns(3 * NANOS_PER_TICK as u64);
+        host.set_clock_ns(3 * NANOS_PER_TICK as u64 + 1);
         host.frame(0.0);
         assert_eq!(host.trace, vec!['T', 'P', 'T', 'P', 'T', 'P'], "每圈都是 T 然后 P");
         assert_eq!(host.ticks_seen_by_pump, vec![1, 2, 3], "泵看到 tick 计数已经涨过");
@@ -1104,7 +1105,7 @@ mod process_loop_tests {
     #[test]
     fn the_sixtieth_tick_queues_a_tick_request_before_the_pump() {
         let mut host = Host::new();
-        host.set_clock_ns(60 * NANOS_PER_TICK as u64);
+        host.set_clock_ns(60 * NANOS_PER_TICK as u64 + 1);
         host.frame(0.0);
         assert_eq!(host.outbox_seen_by_pump.len(), 60);
         assert_eq!(
@@ -1264,8 +1265,6 @@ impl GraphwarGameClient {
         }
     }
 
-    /// Linux `0x518240..0x518318`，容器借用先于管理器的独占借用结束。
-    /// `0x518297` 调用 `0x519840` 后直接返回，外层决定何时分派。
     /// Linux 0x515611..0x515660 / 0x515a0f. Only the two connected
     /// backends register slot 23. Construction and replay keep 22 slots.
     pub fn add_game_recorder<S: crate::_scaffold::replay_store::ReplayStorage + Clone + 'static>(
@@ -1282,6 +1281,8 @@ impl GraphwarGameClient {
         ));
     }
 
+    /// Linux `0x518240..0x518318`，先释放对容器的借用再独占借用时钟。
+    /// 调用者在 `0x518297` 的单步返回后决定何时派发事件。
     pub fn tick(&self) {
         let tick = self.modules.borrow().get_module::<GraphwarTickHandler>().unwrap();
         tick.borrow_mut().tick();
@@ -1537,7 +1538,6 @@ mod conn_facade_tests {
 
 use crate::graphwar_game_recorder::GraphwarGameRecorder;
 use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
-use crate::graphwar_replay_player::ReplayPlayer;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 
 /// 一条 `Event` 记录（原版 `Vec<Event>` 的元素，固定 **0x48** 字节，见 [`EVENT_RECORD_SIZE`]）
@@ -1912,7 +1912,7 @@ where
 }
 
 // ---------------------------------------------------------------------------
-// 12.9 回放时钟的两个门面（`0x3d6080` / `0x3d7630`）
+// 12.9 原版回放时钟的两个入口（`0x3d6080` / `0x3d7630`），实现见 graphwar_replay_player.rs
 // ---------------------------------------------------------------------------
 //
 // 这两条在 `fixtures/boundary_audit.tsv` 里记的是 `ours_file = src/graphwar_game_client.rs`
@@ -2222,38 +2222,6 @@ impl GraphwarGameClient {
             host.sleep_one_millisecond(); // 0x51718d esi=0xf4240 → 0x517192 call 0x906f70
             rounds += 1;
         }
-    }
-}
-
-/// `ReplayPlayer` 上的 2 条方法（`0x3d6080` / `0x3d7630`）。
-///
-/// ⚠️ **类型被改名**：原版真名是 `GraphwarReplayPlayer::toggle_pause` / `::is_paused`
-/// （v2 符号锚），我方 `src/graphwar_replay_player.rs` 的类型叫 `ReplayPlayer`。
-/// 这两条的 `panic::Location` 主锚落在**本文件**（`152:22` / `152:49`，与 `connect`/`disconnect`
-/// 共用同一对辅助函数），`also_in` 才记 `graphwar_replay_player.rs` ⇒ 归属 contested，
-/// 按 `fixtures/boundary_audit.tsv` 的 `ours_file` 落在本文件。
-impl ReplayPlayer {
-    /// `0x3d7630` —— `GraphwarReplayPlayer::is_paused`（FDE `0x3d7630..0x3d76ef`，0xbf）。
-    ///
-    /// `0x3d7685 cmp %ebp,0x3b9aca00` + `0x3d768b setne %al` ⇒
-    /// 返回 **`frozen_now` 是否已设**。档位：**观测**。
-    pub fn is_paused(handler: &GraphwarTickHandler) -> bool {
-        // 0x3d7630 本函数起点；FDE 0x3d7630..0x3d76ef（0xbf）
-        // 0x3d7659 call 0x46aa50 = get_module::<GraphwarTickHandler>()
-        // 0x3d7674 mov ebp,dword [rbx+0x40] = T+0x28（frozen nanos）
-        // 0x3d7685 cmp ebp,0x3b9aca00 ; 0x3d768b setne al
-        handler.frozen_now.is_some()
-    }
-
-    /// `0x3d6080` —— `GraphwarReplayPlayer::toggle_pause`（FDE `0x3d6080..0x3d619e`，0x11e）。
-    ///
-    /// 切换 `GraphwarTickHandler` 的"`now` 覆盖值"，返回**切换后**是否处于暂停（**我方观测值**；
-    /// 原版没有返回值 —— 它只改字段）。`now` 这一参数对应 `0x3d60e4`/`0x3d60f0`
-    /// 那条 `call *0x9ba8f8`（原版取系统时钟；本层把它显式化以便可测）。
-    /// 档位：**观测**（两条分支、`+0x38`/`+0x40` 落位、0x1e9 哨兵、base 偏移 `+0x18`）。
-    pub fn toggle_pause(handler: &mut GraphwarTickHandler, now: std::time::Instant) -> bool {
-        handler.toggle_pause_at(now);
-        handler.is_paused()
     }
 }
 
@@ -2832,11 +2800,11 @@ mod f3_landing_tests {
     #[test]
     fn is_paused_is_exactly_frozen_now_is_some() {
         let mut h = GraphwarTickHandler::default();
-        assert!(!ReplayPlayer::is_paused(&h));
+        assert!(!h.is_paused());
         h.set_elapsed_time(std::time::Duration::new(1_000, 5));
-        assert!(ReplayPlayer::is_paused(&h));
+        assert!(h.is_paused());
         h.clear_now();
-        assert!(!ReplayPlayer::is_paused(&h));
+        assert!(!h.is_paused());
     }
 
     /// 第一次 `toggle_pause` = **冻结**到 now，base 不动；
@@ -2846,11 +2814,13 @@ mod f3_landing_tests {
         let mut h = GraphwarTickHandler::default();
         let start = h.base;
         let freeze = start + std::time::Duration::new(900, 250);
-        assert!(ReplayPlayer::toggle_pause(&mut h, freeze), "切换后是暂停");
+        h.toggle_pause_at(freeze);
+        assert!(h.is_paused(), "切换后是暂停");
         assert_eq!(h.frozen_now, Some(freeze));
         assert_eq!(h.base, start, "冻结不动 base");
         let resume = start + std::time::Duration::new(903, 1_000);
-        assert!(!ReplayPlayer::toggle_pause(&mut h, resume), "切换后是播放");
+        h.toggle_pause_at(resume);
+        assert!(!h.is_paused(), "切换后是播放");
         assert_eq!(h.frozen_now, None, "解冻写回的是 1e9 哨兵");
         assert_eq!(h.base, start + std::time::Duration::new(3, 750), "base 前进暂停时长");
     }
@@ -2871,7 +2841,7 @@ mod f3_landing_tests {
 //
 // 驱动 Campaign / LAN Host / LAN&Online Join / Replay 四种模式的统一活体客户端：
 // 持有 22 管理器容器、`ModuleContainerRemoteHost`、`GraphwarLocalPlayerManager`、
-// 非阻塞 `GraphwarClientConnectionHandler<TcpStream>`、`Option<GraphwarReplayPlayer>`
+// 非阻塞 `GraphwarClientConnectionHandler<TcpStream>`、拥有播放器的后端句柄
 // 以及异步 C-03 Bot 进化工作线程。
 
 pub mod live_runtime {
@@ -2915,7 +2885,7 @@ pub mod live_runtime {
     use crate::graphwar_turn_manager::{TurnManager, TurnMode};
     use crate::turnstate::GameState;
 
-    const MAX_CATCHUP_TICKS_PER_FRAME: u32 = 12;
+    use crate::graphwar_backend::GraphwarBackend;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum LiveClientMode {
@@ -3022,7 +2992,9 @@ pub mod live_runtime {
         pub remote_host: ModuleContainerRemoteHost,
         pub local_player_mgr: Rc<RefCell<GraphwarLocalPlayerManager>>,
         pub conn_handler: Option<Rc<RefCell<GraphwarClientConnectionHandler<TcpStream>>>>,
-        pub replay_player: Option<GraphwarReplayPlayer>,
+        // Standalone clients and the UI share the same owner. The backend
+        // stores only its client slot metadata and cannot retain LiveGameClient.
+        replay_backend: Option<Rc<RefCell<GraphwarBackend>>>,
         pub replay_path: Option<String>,
         pub remote_addr: Option<SocketAddr>,
         pub local_connection_id: Option<u32>,
@@ -3091,11 +3063,7 @@ pub mod live_runtime {
 
         // 0x514f2c..0x514f6f 传 [::1]:0 和后端 +0x1d0 的配置。不会主动连接。
         fn replay_client(config: Rc<RefCell<GraphwarPlayerConfig>>) -> GraphwarGameClient {
-            let client = GraphwarGameClient::new(None, Some(config), || None);
-            let gsm = client.modules.borrow().get_module::<GraphwarGameStateManager>().unwrap();
-            let mut state = gsm.borrow_mut();
-            let _ = state.set_state(GameState::Setup);
-            client
+            GraphwarGameClient::new(None, Some(config), || None)
         }
 
         pub fn connect_network(
@@ -3147,7 +3115,7 @@ pub mod live_runtime {
                 local_player_mgr,
                 conn_handler: Some(conn),
                 received,
-                replay_player: None,
+                replay_backend: None,
                 replay_path: None,
                 remote_addr: Some(addr),
                 local_connection_id: None,
@@ -3192,10 +3160,27 @@ pub mod live_runtime {
             replay_path: Option<String>,
             config: Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> Self {
+            Self::from_replay_on(
+                Rc::new(RefCell::new(GraphwarBackend::new())),
+                events,
+                replay_path,
+                config,
+            )
+        }
+
+        pub(crate) fn from_replay_on(
+            backend: Rc<RefCell<GraphwarBackend>>,
+            events: Vec<EventInfo>,
+            replay_path: Option<String>,
+            config: Rc<RefCell<GraphwarPlayerConfig>>,
+        ) -> Self {
             let mut core = Self::replay_client(config);
             let remote_host = Self::attach_host(&core);
-            let player = GraphwarReplayPlayer::from_events(events);
-            let local_player_mgr = core.modules.borrow().get_module::<GraphwarLocalPlayerManager>().unwrap();
+            let local_player_mgr = core
+                .modules
+                .borrow()
+                .get_module::<GraphwarLocalPlayerManager>()
+                .unwrap();
             let plane_events = PlaneEvents::subscribe(&mut core.event_handler);
             let mut client = Self {
                 mode: LiveClientMode::Replay,
@@ -3204,7 +3189,7 @@ pub mod live_runtime {
                 local_player_mgr,
                 conn_handler: None,
                 received: Rc::default(),
-                replay_player: Some(player),
+                replay_backend: Some(backend.clone()),
                 replay_path,
                 remote_addr: None,
                 local_connection_id: None,
@@ -3233,11 +3218,9 @@ pub mod live_runtime {
                 winner_saved_once: false,
             };
 
-            if let Some(mut player) = client.replay_player.take() {
-                player.go_to_next_checkpoint(&mut client);
-                client.replay_player = Some(player);
-            }
-            client.drain_client_events();
+            backend
+                .borrow_mut()
+                .start_client_to_replay(events, &mut client);
             client
         }
 
@@ -3256,7 +3239,7 @@ pub mod live_runtime {
         }
 
         pub fn is_replay(&self) -> bool {
-            // process/seek 暂时取走播放器，期间的 TickRequest 仍然属于回放。
+            // 播放器在后端被借用时，TickRequest 仍属于回放。
             self.mode == LiveClientMode::Replay
         }
 
@@ -3709,58 +3692,17 @@ pub mod live_runtime {
             self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
         }
 
-        /// 推进一次回放播放器事件注入（对应 `GraphwarBackend::process` 的第 1 步 `ReplayPlayer`）。
-        pub fn pump_replay_events_only(&mut self) {
-            if !self.is_replay() {
-                return;
-            }
-            if let Some(mut player) = self.replay_player.take() {
-                player.process(self);
-                self.replay_player = Some(player);
-            }
-            self.drain_client_events();
+        /// Standalone entry. The Godot root enters through GraphwarBackend::process,
+        /// which passes its own player to the host before calling process_game_client.
+        pub fn process(&mut self) -> u32 {
+            self.with_player(|player, client| player.process(client));
+            self.process_game_client()
         }
 
-        /// 单帧主入口：对齐 `GraphwarBackend::process` 的 ReplayPlayer -> GameClient 顺序。
-        pub fn process(&mut self) -> u32 {
+        /// Linux 0x515df8. Neither elapsed time nor the number of client ticks
+        /// causes another player sample inside this frame.
+        pub(crate) fn process_game_client(&mut self) -> u32 {
             self.last_frame_ticks = 0;
-
-            if self.is_replay() {
-                if let Some(mut player) = self.replay_player.take() {
-                    player.process(self);
-                    self.replay_player = Some(player);
-                }
-                self.drain_client_events();
-
-                let mut ticks_this_frame = 0u32;
-                if !self.is_paused() {
-                    while ticks_this_frame < MAX_CATCHUP_TICKS_PER_FRAME {
-                        let due = {
-                            let th = self.module::<GraphwarTickHandler>();
-                            let ttt = th.borrow().get_time_to_tick();
-                            super::tick_is_due(ttt)
-                        };
-                        if !due {
-                            break;
-                        }
-                        self.step_single_tick();
-                        if let Some(mut player) = self.replay_player.take() {
-                            player.process(self);
-                            self.replay_player = Some(player);
-                        }
-                        self.drain_client_events();
-                        ticks_this_frame += 1;
-                    }
-                    // 若回放积压超过单帧上限，重锚时钟基以防卡死
-                    if ticks_this_frame >= MAX_CATCHUP_TICKS_PER_FRAME {
-                        self.sync_tick_clock_safe();
-                    }
-                }
-                self.last_frame_ticks = ticks_this_frame;
-                return ticks_this_frame;
-            }
-
-            // 联机 / 战役网络轮询
             // 0x518400。连接处理器只在 TickEvent 回调中读取流，未到期不泵事件。
             let tick = self.module::<GraphwarTickHandler>();
             while tick.borrow_mut().should_tick() {
@@ -3811,23 +3753,11 @@ pub mod live_runtime {
             // 回放直接注入事件。网络帧在槽 2 的锁内已分发，不再进入这里。
             self.received.borrow_mut().observe(&ev);
             self.update_receive_summary(false);
-            let previous_tick =
-                matches!(ev, GraphwarEvent::TickReply(_)).then(|| self.current_tick());
             if matches!(&ev, GraphwarEvent::GameStateInfo(info) if info.game_state == crate::turnstate::GameState::Setup) {
-                self.pending_audio_events
-                    .push(LiveAudioEvent::GameStateReset(1));
-                self.module::<GraphwarFunctionManager>()
-                    .borrow_mut()
-                    .clear_functions();
-                self.module::<ComputerPlayers>()
-                    .borrow_mut()
-                    .cancel_pending();
+                self.pending_audio_events.push(LiveAudioEvent::GameStateReset(1));
                 self.setup_state_dirty = true;
             }
             self.remote_host.dispatch_graphwar_event(ev);
-            if previous_tick.is_some_and(|previous| previous != self.current_tick()) {
-                self.sync_tick_clock_safe();
-            }
         }
 
         pub fn drain_client_events(&mut self) {
@@ -3965,119 +3895,108 @@ pub mod live_runtime {
                 .push(LiveAudioEvent::GameStateReset(1));
         }
 
+        fn with_player<R>(
+            &mut self,
+            run: impl FnOnce(&mut GraphwarReplayPlayer, &mut Self) -> R,
+        ) -> Option<R> {
+            let backend = self.replay_backend.clone()?;
+            let mut backend = backend.borrow_mut();
+            Some(run(backend.replay.as_mut()?, self))
+        }
+
+        pub fn replay_player(&self) -> Option<std::cell::Ref<'_, GraphwarReplayPlayer>> {
+            let backend = self.replay_backend.as_ref()?.borrow();
+            std::cell::Ref::filter_map(backend, |b| b.replay.as_ref()).ok()
+        }
+
         pub fn replay_toggle_pause(&mut self) -> bool {
-            let Some(player) = self.replay_player.take() else {
-                return false;
-            };
-            player.toggle_pause(self);
-            let paused = player.is_paused(self);
-            self.replay_player = Some(player);
-            paused
+            self.with_player(|player, client| {
+                player.toggle_pause(client);
+                player.is_paused(client)
+            })
+            .unwrap_or(false)
         }
 
         pub fn replay_set_paused(&mut self, paused: bool) -> bool {
-            if self.is_paused() != paused {
-                self.replay_toggle_pause()
-            } else {
-                paused
-            }
+            self.with_player(|player, client| {
+                if paused {
+                    player.pause(client);
+                } else if player.is_paused(client) {
+                    player.toggle_pause(client);
+                }
+                player.is_paused(client)
+            })
+            .unwrap_or(false)
+        }
+
+        pub fn replay_first_checkpoint(&mut self) {
+            self.with_player(GraphwarReplayPlayer::go_to_first_checkpoint);
         }
 
         pub fn replay_next_checkpoint(&mut self) {
-            if let Some(mut player) = self.replay_player.take() {
-                player.go_to_next_checkpoint(self);
-                self.replay_player = Some(player);
-            }
-            self.drain_client_events();
+            self.with_player(GraphwarReplayPlayer::go_to_next_checkpoint);
         }
 
         pub fn replay_prev_checkpoint(&mut self) {
-            if let Some(mut player) = self.replay_player.take() {
-                self.reset_managers_for_replay_rewind();
-                player.go_to_previous_checkpoint(self);
-                self.replay_player = Some(player);
-            }
-            self.drain_client_events();
+            // 0x3b0b05..0x3b0bbb. Visuals are cleared by the root. Neither
+            // the timeline nor the manager container is reconstructed here.
+            self.with_player(GraphwarReplayPlayer::go_to_previous_checkpoint);
         }
 
         pub fn replay_next_tick(&mut self) {
-            if let Some(mut player) = self.replay_player.take() {
-                player.go_to_next_tick(self);
-                self.replay_player = Some(player);
-            }
-            self.drain_client_events();
+            self.with_player(GraphwarReplayPlayer::go_to_next_tick);
         }
 
+        /// Analysis-only absolute seek also includes events at the requested
+        /// tick. The original buttons above retain their strict upper bounds.
         pub fn replay_seek_tick(&mut self, target_tick: u32) {
-            let Some(mut player) = self.replay_player.take() else {
-                return;
-            };
-            let current = self.current_tick();
-            if target_tick < current {
-                self.reset_managers_for_replay_rewind();
-                player.started = 0;
-                player.cursor = 0;
-                player.tick = 0;
-                let first_tick = player
-                    .events
-                    .first()
-                    .map(|e| e.tick.max(0) as u32)
-                    .unwrap_or(0);
-                self.set_tick_handler_tick(first_tick.min(target_tick));
-                player.inject_events(0, target_tick, self);
-                player.process(self);
-                player.pause(self);
-            } else if target_tick > current {
-                let from = if player.started != 0 {
-                    player.cursor + 1
-                } else {
-                    0
-                };
-                player.inject_events(from, target_tick, self);
-                player.process(self);
-                player.pause(self);
-            } else {
-                player.process(self);
-            }
-            self.replay_player = Some(player);
-            self.drain_client_events();
+            self.with_player(|player, client| {
+                let current = client.current_tick();
+                if target_tick < current {
+                    client.reset_managers_for_replay_rewind();
+                    player.cursor = None;
+                    player.tick = 0;
+                    let first_tick = player.events.first().map_or(0, |e| e.tick);
+                    client.set_tick_handler_tick(first_tick.min(target_tick));
+                }
+                if target_tick != current {
+                    player.inject_events(player.next_index(), target_tick, client);
+                }
+                player.process(client);
+                if target_tick != current {
+                    player.pause(client);
+                }
+                client.drain_client_events();
+            });
         }
 
-        /// 确定性推进回放 `ticks` 个 60 Hz 节拍（不依赖真实墙钟睡眠，供测试/自检推进）。
+        /// Deterministic stepping for selftest and frame capture.
         pub fn replay_advance_ticks(&mut self, ticks: u32) -> u32 {
-            let Some(mut player) = self.replay_player.take() else {
-                return 0;
-            };
-            let mut ran = 0u32;
-            for _ in 0..ticks {
-                self.step_single_tick();
-                player.process(self);
-                self.drain_client_events();
-                ran += 1;
-            }
-            self.sync_tick_clock_safe();
-            self.replay_player = Some(player);
-            ran
+            self.with_player(|player, client| {
+                for _ in 0..ticks {
+                    client.step_single_tick();
+                    player.process(client);
+                    client.drain_client_events();
+                }
+                client.sync_tick_clock_safe();
+                ticks
+            })
+            .unwrap_or(0)
         }
 
         pub fn replay_end_tick(&self) -> u32 {
-            self.replay_player
+            self.replay_player()
                 .as_ref()
                 .and_then(|p| p.events.last())
-                .map(|e| e.tick.max(0) as u32)
-                .unwrap_or(0)
+                .map_or(0, |e| e.tick)
         }
 
         pub fn replay_event_count(&self) -> usize {
-            self.replay_player
-                .as_ref()
-                .map(|p| p.events.len())
-                .unwrap_or(0)
+            self.replay_player().map_or(0, |p| p.events.len())
         }
 
         pub fn replay_checkpoints(&self) -> Vec<u32> {
-            self.replay_player
-                .as_ref()
+            self.replay_player()
                 .map(|p| p.checkpoints.clone())
                 .unwrap_or_default()
         }
@@ -4332,7 +4251,9 @@ pub mod live_runtime {
         }
 
         fn tick_handler_step(&mut self) {
-            self.step_single_tick();
+            // 0x3d641a..0x3d65ec inlines TickHandler::tick in the event loop.
+            self.module::<GraphwarTickHandler>().borrow_mut().tick();
+            self.ticks_processed = self.ticks_processed.wrapping_add(1);
         }
 
         fn game_client_step(&mut self) {

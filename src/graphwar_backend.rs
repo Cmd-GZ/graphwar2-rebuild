@@ -11,10 +11,12 @@
 //! # 这个模块是什么
 //!
 //! **后端总开关**：它自己不懂协议，只负责"把哪个子模块装上/拆掉"，以及每帧把活着的
-//! 子模块挨个 `process()` 一遍。四个子模块全都放在它肚子里（**内联字段，不是堆对象**）：
+//! 子模块挨个 `process()` 一遍。下列偏移来自原版，当前字段次序仅对齐首个播放器槽。
 //!
 //! ```text
-//! +0x110  GraphwarLanBroadcasterV        LAN(UDP IPv6 组播) 房间广播
+//! +0x000  Option<GraphwarReplayPlayer>   播放器（空判别字 2）
+//! +0x060  GraphwarGameServer             内嵌服务端（空判别字 4）
+//! +0x110  GraphwarLanBroadcasterV6       LAN(UDP IPv6 组播) 房间广播
 //! +0x1e0  Option<GraphwarGameClient>     客户端（内含 graphwar_client_connection_handler）
 //! +0x220  Rc<RefCell<GraphwarModuleContainer>>
 //! +0x228  Option<GraphwarServerBrokerHandler>   全局房间列表（TCP broker）
@@ -177,7 +179,7 @@ impl BackendField {
     /// 把栈上 `sp+0x00..sp+0xc0` 整块搬到 `self+0x110..self+0x1d0`。
     pub const LAN_SLOT_SIZE: usize = 0xc0;
     /// `+0x48` / `+0x50`（**内联回放播放器对象内**）：clip 检查点表的 `(ptr, len)`。
-    /// 见 [`GraphwarBackend::clip_checkpoints`] / [`GraphwarBackend::get_next_clip_checkpoint`]。
+    /// 见 [`GraphwarBackend::replay`] 与 [`GraphwarBackend::get_next_clip_checkpoint`]。
     pub const CLIP_CHECKPOINTS: usize = 0x48;
 }
 
@@ -245,7 +247,7 @@ pub const MSG_NO_GLOBAL_ADDR: &str = "Failed to get global server address.";
 /// `process()` 一帧里会对哪个子对象做什么。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessStep {
-    /// `GraphwarReplayPlayer::process(&mut self, &mut self+0x1e0)`——**只有**模式 != 2 才跑。
+    /// `GraphwarReplayPlayer::process` 仅在播放器槽非空时运行。
     ReplayPlayer,
     /// `GraphwarGameClient::process(&mut self+0x1e0)`。
     GameClient,
@@ -444,20 +446,17 @@ pub struct ReplayClientSlot {
 /// `GraphwarBackend` 里与回放会话有关的那部分状态。
 ///
 /// 字段偏移全部有地址（逐条见各字段注释）；**没有**证据的字段一律不放。
+#[repr(C)]
 #[derive(Debug, Default, Clone)]
 pub struct GraphwarBackend {
+    /// `+0x00..0x60`。0x514fe8、0x515041、0x515de3 比较首字与 2。
+    /// 〔推断〕外层 Option 复用播放器游标的空余判别值。此槽之后的字段尚未对齐。
+    pub replay: Option<crate::graphwar_replay_player::GraphwarReplayPlayer>,
     /// +0xe0。0x3a5570 覆盖 String，0x514a96 在 fire 时复制当时的原文。
     pub function_text: String,
     /// `+0x1d0`：交给 `GraphwarGameClient::new` 的共享句柄强引用计数
     /// （`start_client_to_replay` 的 `0x514f4f inc qword [rdi+0x1d0]`）。
     pub shared_refs: usize,
-    /// `+0x00..0x60`：回放播放器槽（`GraphwarReplayPlayer` 本体就是 0x60 字节，
-    /// 见 `graphwar_replay_player::GraphwarReplayPlayer`；`0x3d9b00` 起 `new` 写它）。
-    pub replay: Option<crate::graphwar_replay_player::GraphwarReplayPlayer>,
-    /// `+0x00` 那个 `u32` 判别字与播放器首字段共址：**`== 2` 表示"槽里不是活的播放器"**
-    /// （`0x514fe8 cmp dword [rbx],2` 决定要不要 `drop_in_place<GraphwarReplayPlayer>`；
-    ///  `0x515041` 是同一判据的第二次读）。**2 的来源与语义：未知**。
-    pub replay_slot_tag: u32,
     /// `+0x1d8`：按 id 的订阅登记表（原版 `Rc<RefCell<HashMap<u32, …>>>`；我方用 BTreeMap
     /// 只为了确定性，迭代顺序在原版里是哈希序 —— 这一差异不影响语义）。
     pub subscriptions: std::collections::BTreeMap<u32, String>,
@@ -470,20 +469,6 @@ pub struct GraphwarBackend {
     pub server: Option<ServerSlot>,
     /// `start_client_to_replay` 造出来的 `SocketAddr`（`([::1], 端口)`；见 [`REPLAY_CLIENT_ADDR`]）。
     pub client_addr: Option<([u8; 16], u16)>,
-    /// 内联回放播放器对象的 **`+0x48` = 表指针 / `+0x50` = 表长**：**clip 检查点**表（升序 `u32`）。
-    ///
-    /// ⚠️ 这**不是** [`crate::graphwar_replay_player::GraphwarReplayPlayer::checkpoints`]（那个在
-    /// `+0x28/+0x30/+0x38`）：两个表是不同的东西，判别依据是 arm64 侧两条函数的取址偏移 ——
-    /// `go_to_next_checkpoint`（`0x3d929c`）读 `+0x30`/`+0x38` + tick `+0x58`，
-    /// 而 [`Self::get_next_clip_checkpoint`]（`0x40745c`）读 `+0x48`/`+0x50`。
-    ///
-    /// 原版这里是**两字的切片**（`(ptr, len)`；`0x407468 ldp x8,x9,[x0,#0x48]` 只读两个字，
-    /// 且 `+0x58` 已经被 tick 占掉）⇒ 更可能是 `Box<[u32]>` / `&'static [u32]`；
-    /// 我方用 `Vec<u32>` 承载，只读 ⇒ 语义等价。
-    ///
-    /// 播放器结构体本身（`src/graphwar_replay_player.rs`）**不在 T106 的写范围** ⇒ 这个字段暂挂在本结构上，
-    /// 偏移以注释为准；表值类型 `u32` 来自 `0x4074a4 ldr w14,[x8,x13,lsl #2]`（4 字节元素 = tick 口径）。
-    pub clip_checkpoints: Vec<u32>,
     /// `+0x110`：**内联 `GraphwarLanBroadcasterV6`**（0xC0 字节；空槽编码见 [`LAN_SLOT_EMPTY`]）。
     pub lan_broadcaster: Option<LanBroadcasterSlot>,
     /// `+0x228`：**内联 `GraphwarServerBrokerHandler`**（0x38 字节；空 = 首字 0，见 [`BrokerSlot`]）。
@@ -528,7 +513,7 @@ pub enum ReplayStartStep {
     NewClient,
     /// `GraphwarReplayPlayer::new`（x86 `0x3d6d70` / arm64 `0x3d9878`）。
     NewReplayPlayer,
-    /// 旧槽若是活的播放器（`tag != 2`）先 `drop_in_place<GraphwarReplayPlayer>`（`0x514fed`）。
+    /// `0x514fe8` 在客户端安装后检查旧播放器，非空时于 `0x514ff0` 析构。
     DropOldPlayer,
     /// 装新客户端：先 `drop_in_place<GraphwarGameClient>`（`0x514fb3`），再整块搬 0x50 字节进去。
     InstallClient,
@@ -845,11 +830,10 @@ impl GraphwarBackend {
             self.client = None; // 0x406bd0
         }
         // 0x406bd4：播放器槽判别字 == 2（空）就不 drop
-        if self.replay_slot_tag != PLAYER_SLOT_EMPTY {
+        if self.replay.is_some() {
             steps.push(StopClientStep::DropPlayer); // 0x406be0
             self.replay = None;
         }
-        self.replay_slot_tag = PLAYER_SLOT_EMPTY; // 0x406be8
         steps
     }
 
@@ -976,42 +960,9 @@ impl GraphwarBackend {
     ///
     /// ⚠️ 档位：**观测**（逐指令；函数名来自 arm64 `.symtab` 的
     /// `graphwarrust::graphwar_backend::GraphwarBackend::get_next_clip_checkpoint::h9639fc97afa47d4`）。
-    /// 不能标"逐位"：x86 侧没有锚，无法同函数对拍；两颗星的语义等价性只经过"指令顺序 → 我方同构循环"的对读。
+    /// 读取播放器自己的 `+0x40` 向量，`0x407468` 只取其中的指针和长度。
     pub fn get_next_clip_checkpoint(&self, current: u32) -> Option<u32> {
-        // 0x407460 cmp x8,#0x2 / 0x407464 b.eq —— 回放槽空 ⇒ None
-        if self.replay_slot_tag == PLAYER_SLOT_EMPTY {
-            return None;
-        }
-        // 0x407468 ldp x8,x9,[x0,#0x48]：内联播放器的 (ptr, len)
-        let cps = &self.clip_checkpoints;
-        let len = cps.len();
-        if len == 0 {
-            // 0x40746c cbz x9 → 0x407480 → b.hs 0x4074d4
-            return None;
-        }
-        // 0x407498..0x4074b4：二分，收敛到"最后一个 <= current"的位置（`hi` 折半、`lo` 只在
-        // `表[mid] <= current` 时前移 —— 与 0x4074ac 的 `csel …, hi` 同构）
-        let (mut lo, mut hi) = (0usize, len);
-        while hi > 1 {
-            let half = hi / 2; // 0x407498
-            let mid = lo + half; // 0x40749c
-            hi -= half; // 0x4074a0
-            if cps[mid] > current {
-                // 0x4074a8 cmp / 0x4074ac csel hi ⇒ lo 不动
-            } else {
-                lo = mid;
-            }
-        }
-        // 0x4074b8..0x4074e0：等值也 +1（严格大于），否则按大小取 lo 或 lo+1
-        let idx = if cps[lo] == current {
-            lo + 1 // 0x4074c4 mov w11,#1 / 0x4074c8 add x10,x11,x10
-        } else if cps[lo] < current {
-            lo + 1 // 0x4074dc cinc x10,x10,lo
-        } else {
-            lo // 0x4074e0 add x10,xzr,x10
-        };
-        // 0x4074cc / 0x4074e4 越界 ⇒ None（w0=0）；否则 0x4074ec ldr w1 + 0x4074f0 mov w0,#1
-        cps.get(idx).copied()
+        self.replay.as_ref()?.get_next_clip_checkpoint(current)
     }
 
     /// `start_lan_broadcaster` —— **原版 arm64 `0x407220` / 144 字节**（x86 侧无 Location 锚，527 分母外）。
@@ -1570,12 +1521,12 @@ impl GraphwarBackend {
     /// * `0x515041` 同一条比较是**第二次**读，`== 2` 走 panic 分支（`0x515066` 用
     ///   `src/graphwar_backend.rs` 的 Location 报错，`0x1b02f9`）⇒ 装完播放器后判别字**不允许**是 2。
     ///
-    /// ⚠️ 缺什么（写清，不猜）：这条函数**没有任何局面/网络副作用**能在 headless 里复现 ——
-    /// 它建的是 gdext 客户端对象。我方落的是"装配顺序 + 地址常量"，返回步骤列表供测试钉顺序；
-    /// **不**声称行为已逐位对上。
-    pub fn start_client_to_replay(
+    /// 实际客户端由调用方先构造并作为 target 传入。后端拥有播放器和两张检查点表。
+    /// 0x514f20 的原版执行见 tools/replay_player_oracle.py。
+    pub fn start_client_to_replay<T: crate::graphwar_replay_player::ReplayInjectTarget>(
         &mut self,
-        replay: crate::graphwar_replay_player::GraphwarReplayPlayer,
+        events: Vec<crate::graphwar_game_recorder::EventInfo>,
+        target: &mut T,
     ) -> Vec<ReplayStartStep> {
         let mut steps = Vec::with_capacity(7);
 
@@ -1584,36 +1535,23 @@ impl GraphwarBackend {
         self.client_addr = Some(REPLAY_CLIENT_ADDR);
         steps.push(ReplayStartStep::NewClient);
 
-        // ② 0x514f9a call 0x3d6d70（GraphwarReplayPlayer::new）
+        // 0x514f9a。0x514fa6..0x514fe4 先替换旧客户端，再检查旧播放器。
+        let replay = crate::graphwar_replay_player::GraphwarReplayPlayer::new(events);
         steps.push(ReplayStartStep::NewReplayPlayer);
-
-        // ③ 0x514fe8 cmp dword [rbx],2：旧槽不是活的播放器(tag==2)才 drop 旧的
-        if self.replay_slot_tag != 2 && self.replay.is_some() {
-            steps.push(ReplayStartStep::DropOldPlayer);
-        }
-
-        // ④ 0x514fa6 cmp qword [rbx+0x1e0],0 / 0x514fb3 call drop_in_place<GraphwarGameClient>
-        //    然后把新客户端整块搬进 +0x1e0（0x514fb8..0x514fe4）。
         self.client = Some(ReplayClientSlot::default());
         steps.push(ReplayStartStep::InstallClient);
-
-        // ⑤ 0x514ff5..0x515036：把新播放器整块搬进 +0x00..0x60（0x60 字节）。
+        if self.replay.is_some() {
+            steps.push(ReplayStartStep::DropOldPlayer);
+        }
         self.replay = Some(replay);
-        self.replay_slot_tag = 0;
         steps.push(ReplayStartStep::InstallPlayer);
 
         // ⑥ 0x51503c call 0x514d80
         self.resubscribe_to_events();
         steps.push(ReplayStartStep::Resubscribe);
 
-        // ⑦ 0x515052 call 0x3d68b0（实参：self = 播放器槽地址、rsi = &self.client）
-        //    前置：0x515041 tag != 2、0x515046 client 非空（否则 panic）。
-        if let Some(client) = self.client.as_mut() {
-            if let Some(player) = self.replay.as_mut() {
-                let _ = client; // 原版把客户端也传进去；trait 侧的注入目标不在本模块
-                player.go_to_next_checkpoint(&mut crate::graphwar_replay_player::NoInjectTarget);
-            }
-        }
+        // 0x515052。首项为 0 时直接跳到下一项。
+        self.replay.as_mut().unwrap().go_to_next_checkpoint(target);
         steps.push(ReplayStartStep::GoToNextCheckpoint);
         steps
     }
@@ -1622,7 +1560,7 @@ impl GraphwarBackend {
     ///
     /// 逐指令执行顺序（证据档：**逐位/观测**）：
     /// 1. 门控检查客户端槽（偏移 480，`self.client.is_some()`）：
-    ///    - 若回放播放器槽非空（`replay_slot_tag != PLAYER_SLOT_EMPTY`），先调用 `host.process_replay_player()`；
+    ///    - 若回放播放器槽非空（`replay.is_some()`），先调用 `host.process_replay_player(player)`；
     ///    - 随后调用 `host.process_game_client()`；
     /// 2. 若 `lan_broadcaster.is_some()`：
     ///    - 当 `server.is_some() && client.is_some()` 且 GSM 当前处于 `Setup` 状态且服务端端口已就绪时，
@@ -1641,8 +1579,8 @@ impl GraphwarBackend {
     ) -> Vec<ProcessStep> {
         let mut steps = Vec::new();
         if self.client.is_some() {
-            if self.replay_slot_tag != PLAYER_SLOT_EMPTY {
-                host.process_replay_player();
+            if let Some(player) = &mut self.replay {
+                host.process_replay_player(player);
                 steps.push(ProcessStep::ReplayPlayer);
             }
             host.process_game_client();
@@ -1717,7 +1655,6 @@ impl GraphwarBackend {
         }
         self.client = Some(ReplayClientSlot::default());
         self.replay = None;
-        self.replay_slot_tag = PLAYER_SLOT_EMPTY;
         steps.push(LocalClientStartStep::InstallClient);
 
         self.resubscribe_to_events();
@@ -1750,7 +1687,6 @@ impl GraphwarBackend {
         }
         self.client = Some(ReplayClientSlot::default());
         self.replay = None;
-        self.replay_slot_tag = PLAYER_SLOT_EMPTY;
         steps.push(RemoteClientStartStep::InstallClient);
 
         self.resubscribe_to_events();
@@ -1798,7 +1734,7 @@ impl GraphwarBackend {
 
     /// 当前是否处于活体回放模式（客户端槽非空且回放槽判别字不等于 `PLAYER_SLOT_EMPTY`）。
     pub fn is_replay_active(&self) -> bool {
-        self.client.is_some() && self.replay_slot_tag != PLAYER_SLOT_EMPTY
+        self.client.is_some() && self.replay.is_some()
     }
 }
 
@@ -1806,7 +1742,7 @@ impl GraphwarBackend {
 pub trait BackendProcessHost {
     fn gsm_game_state(&self) -> crate::turnstate::GameState;
     fn server_port(&self) -> Option<u16>;
-    fn process_replay_player(&mut self);
+    fn process_replay_player(&mut self, _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer);
     fn process_game_client(&mut self);
     fn set_lan_room_info(&mut self, port: u16);
     fn process_lan_broadcaster(&mut self);
@@ -1844,7 +1780,7 @@ impl BackendProcessHost for LiveNetworkBackendHost {
         self.server_port
     }
 
-    fn process_replay_player(&mut self) {}
+    fn process_replay_player(&mut self, _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer) {}
     fn process_game_client(&mut self) {}
     fn set_lan_room_info(&mut self, _port: u16) {}
     fn process_lan_broadcaster(&mut self) {}
@@ -1884,7 +1820,7 @@ impl BackendProcessHost for RecordingBackendHost {
         self.server_port
     }
 
-    fn process_replay_player(&mut self) {
+    fn process_replay_player(&mut self, _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer) {
         self.calls.push(ProcessStep::ReplayPlayer);
     }
 
@@ -1982,8 +1918,7 @@ mod lifecycle_tests {
         // ① 两个槽都满：disconnect → drop client → drop player → 判别字=2
         let mut b = GraphwarBackend::new();
         b.client = Some(ReplayClientSlot::default());
-        b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::new());
-        b.replay_slot_tag = 0; // != 2 ⇒ 槽里是活的播放器
+        b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::default());
         assert_eq!(
             b.stop_client(),
             vec![
@@ -1994,13 +1929,12 @@ mod lifecycle_tests {
             "0x406bc0 → 0x406bc8 → 0x406be0"
         );
         assert!(b.client.is_none(), "0x406bd0 str xzr,[x19,#0x1e0]");
-        assert_eq!(b.replay_slot_tag, PLAYER_SLOT_EMPTY, "0x406be8");
+        assert!(b.replay.is_none(), "0x406be8");
 
         // ② 客户端为空：跳过前两步；播放器槽已经是 2 ⇒ 连 drop 也不做
         let mut b = GraphwarBackend::new();
-        b.replay_slot_tag = PLAYER_SLOT_EMPTY;
         assert!(b.stop_client().is_empty(), "0x406bb8 cbz + 0x406bd8 b.eq 两条都命中");
-        assert_eq!(b.replay_slot_tag, PLAYER_SLOT_EMPTY);
+        assert!(b.replay.is_none());
     }
 
     /// `stop_server`：**stop 之后要重读判别字**（`0x406c34`）⇒ 二次判据。
@@ -2103,7 +2037,7 @@ mod lifecycle_tests {
         let mut b = GraphwarBackend::new();
         b.subscriptions.insert(30, "game_state_info_event".into());
         b.client = Some(ReplayClientSlot::default());
-        b.replay_slot_tag = 0;
+        b.replay = Some(Default::default());
         let _ = b.setup_level(0, 0);
         let _ = b.stop_client();
         let _ = b.stop_server();
@@ -2148,7 +2082,7 @@ mod replay_session_tests {
     fn start_client_to_replay_installs_in_binary_order() {
         let mut b = GraphwarBackend::new();
         let steps = b.start_client_to_replay(
-            crate::graphwar_replay_player::GraphwarReplayPlayer::new(),
+            Vec::new(), &mut crate::graphwar_replay_player::NoInjectTarget,
         );
         assert_eq!(
             steps,
@@ -2160,7 +2094,7 @@ mod replay_session_tests {
                 ReplayStartStep::Resubscribe,
                 ReplayStartStep::GoToNextCheckpoint,
             ],
-            "第一次进来旧槽 tag != 2 但 replay 为空 ⇒ 没有 DropOldPlayer"
+            "第一次进入时播放器槽为空，跳过 DropOldPlayer"
         );
         assert_eq!(b.client_addr, Some(REPLAY_CLIENT_ADDR));
         assert_eq!(REPLAY_CLIENT_ADDR.0[15], 1, "IPv6 环回 ::1（0x19d440 的 16 字节）");
@@ -2171,12 +2105,15 @@ mod replay_session_tests {
     #[test]
     fn start_client_to_replay_drops_old_live_player() {
         let mut b = GraphwarBackend::new();
-        b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::new());
-        b.replay_slot_tag = 0; // 0 != 2 ⇒ 旧槽是活的播放器，要先 drop
+        b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::default());
         let steps = b.start_client_to_replay(
-            crate::graphwar_replay_player::GraphwarReplayPlayer::new(),
+            Vec::new(), &mut crate::graphwar_replay_player::NoInjectTarget,
         );
-        assert!(steps.contains(&ReplayStartStep::DropOldPlayer), "0x514fe8 判据");
+        assert_eq!(steps[2..5], [
+            ReplayStartStep::InstallClient,
+            ReplayStartStep::DropOldPlayer,
+            ReplayStartStep::InstallPlayer,
+        ], "0x514fe8 判据");
     }
 }
 
@@ -2196,8 +2133,8 @@ mod denom_t106_tests {
     #[test]
     fn get_next_clip_checkpoint_is_a_strict_upper_bound() {
         let mut b = GraphwarBackend::new();
-        b.replay_slot_tag = 0; // != 2 ⇒ 槽里有活的播放器（0x407460 判据）
-        b.clip_checkpoints = vec![100, 200, 300, 400];
+        b.replay = Some(Default::default()); // != 2 ⇒ 槽里有活的播放器（0x407460 判据）
+        b.replay.as_mut().unwrap().clip_checkpoints = vec![100, 200, 300, 400];
 
         // ① 等值 ⇒ 返回**下一个**（0x4074c4 相等就 lo+1）
         assert_eq!(b.get_next_clip_checkpoint(200), Some(300), "0x4074c4：相等不算命中");
@@ -2216,11 +2153,11 @@ mod denom_t106_tests {
     #[test]
     fn get_next_clip_checkpoint_skips_duplicates() {
         let mut b = GraphwarBackend::new();
-        b.replay_slot_tag = 0;
-        b.clip_checkpoints = vec![100, 100, 200];
+        b.replay = Some(Default::default());
+        b.replay.as_mut().unwrap().clip_checkpoints = vec![100, 100, 200];
         assert_eq!(b.get_next_clip_checkpoint(100), Some(200));
         // 单个元素 + 等值 ⇒ 空（0x407478 len==1 的 `mov x10,xzr` 路径）
-        b.clip_checkpoints = vec![7];
+        b.replay.as_mut().unwrap().clip_checkpoints = vec![7];
         assert_eq!(b.get_next_clip_checkpoint(7), None, "len==1 且相等 ⇒ 越界 None");
         assert_eq!(b.get_next_clip_checkpoint(6), Some(7), "len==1 且小于 ⇒ 该元素");
     }
@@ -2228,15 +2165,13 @@ mod denom_t106_tests {
     /// 两个早退判据：槽空（0x407464）与空表（0x40746c → 0x407480）。
     #[test]
     fn get_next_clip_checkpoint_early_returns() {
-        // ① 槽判别字 == 2（空）：表里就算有东西也不读
+        // ① 播放器槽空（判别字 2）
         let mut b = GraphwarBackend::new();
-        b.clip_checkpoints = vec![10, 20];
-        b.replay_slot_tag = PLAYER_SLOT_EMPTY;
         assert_eq!(b.get_next_clip_checkpoint(5), None, "0x407464 b.eq");
 
         // ② 槽活着但表空
-        b.replay_slot_tag = 0;
-        b.clip_checkpoints.clear();
+        b.replay = Some(Default::default());
+        b.replay.as_mut().unwrap().clip_checkpoints.clear();
         assert_eq!(b.get_next_clip_checkpoint(5), None, "0x40746c cbz x9");
     }
 
@@ -2410,8 +2345,8 @@ mod denom_t106_tests {
             let mut table: Vec<u32> = (0..n).map(|_| (next() % 64) as u32).collect();
             table.sort_unstable(); // 原版假设升序
             let mut b = GraphwarBackend::new();
-            b.replay_slot_tag = 0;
-            b.clip_checkpoints = table.clone();
+            b.replay = Some(Default::default());
+            b.replay.as_mut().unwrap().clip_checkpoints = table.clone();
             for key in 0..=66u32 {
                 let want = {
                     let i = table.partition_point(|&c| c <= key);
