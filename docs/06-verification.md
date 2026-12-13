@@ -1418,3 +1418,32 @@ cargo test --offline --test game_client_truth --test graphwar_name_manager
 ```
 
 〔观测〕按 §42 与 `66d2649` 逐行比较，上表五个入口各有独立 FDE。四个原在 `real-missing`，历史构造原在 `na:gdext-glue`。13,263 个起点中 `implemented` 为 470 个，含 426 条 F1、42 个无项目行号入口和 2 个切段入口。S3 差 49 行，S4 差 93 行，后者包括 44 个实现代表和 47 + 2 个重复分段。19 个订阅方法名由闭包路径获得，没有另算为独立入口。
+
+## 54. 函数表与双端评分
+
+〔观测〕沿 §53 的第 8 槽取两个原版客户端的 `GraphwarFunctionManager`。管理器 `+24` 持有共享函数表的句柄。锁内的表按 120 B 步长存储，键是士兵编号，`+8` 开始为 112 B 的值。下列方法都在这些实际对象上执行。
+
+| 动作 | Linux | Android | 核对内容 |
+|---|---|---|---|
+| 写入文本、点列、激活 tick | `0x455e30 / 0x456810 / 0x456b80` | `0x488a9c / 0x489278 / 0x4895ec` | 重写、缺字段、空点列、多个编号 |
+| 从表和管理器读函数 | `0x4558c0 / 0x455b60` | `0x488460 / 0x4887f4` | 缺键与空序列分开，非空时表内缓冲区和两个副本地址互异 |
+| 透明度 | `0x455a40` | `0x4886a4` | 返回寄存器中 f64 的位型 |
+| 可见、仍在揭示的编号 | `0x456df0 / 0x456f80` | `0x489858 / 0x4899f8` | 分别排序后核对两组 ID |
+
+〔逐位〕`fixtures/function_data_truth.jsonl` 前 28 步共 146 次按 tick 取样。编号 210 在 100 激活，长度 214。107 仍在两组，108 起退出揭示组，167 透明度已是零但仍列为可见，168 退出可见组。另取 `30 × (tick − 100)` 发生 u32 回绕前后的 7 点。两端列表判断保留乘法回绕，淡出计算按长度整除 30，不随该乘法重新开始。
+
+〔观测〕最后一步只运行 Android `0x4885d8`，把长度 1、容量 8 的函数移入已有条目。缓冲区地址和容量不变，两份文本、点列、两个 tick 全部清空。Linux 评分路径 `0x51a93d` 和管理器 `0x4561db` 都调用 `0x4413b0` 写表，不能把通用插表函数另算作该 setter。〔推断〕首字段的 24 B 与 `Vec<Token>` 同布局。参考解析、修正和评分之间的传递关系，复原端用 `MathFunction` 贯穿函数表、事件和评分。原字段拼写未知。
+
+〔观测〕Linux `0x51eb90` 和 Android `0x415158` 都产生 96 B 进化器。构造器对函数、位置、生命两张表、回合、队伍取样时仅持有对应源锁。掩膜沿用传入的缓冲区。`0x51a750 / 0x411ddc` 评分后表内只有一个函数副本，五个可选项均为空。〔逐位〕复跑 §15 的 59 个评分局面及 6 个直接结算局面，两端结果序列和评分四字段均与原夹具相符。8 个评分局面穿障计数非零，含 `through` 的 2 和 `through_miss` 的 51。无有效命中时仍可返回非零计数。
+
+〔观测〕结构审计复核 Linux `0x51acc8` 至 `0x51bcfc` 范围的 20 条指令，核对返回值 24 B 和种群元素 48 B 的写入偏移，同时检查 `Individual.function` 及 `MathFunction.tokens` 的类型。`fixtures/struct_audit.tsv` 的 80 项中 79 项匹配。〔未知〕剩余的 `ScoringContext` 是复原端的离线输入，原版评分调用点传进化器指针和分开的参数，无法据此证明有同型辅助结构。
+
+```bash
+.reference/venv/bin/python tools/function_data_oracle.py --check
+.reference/venv/bin/python tools/evolutionator_oracle.py --check
+.reference/venv/bin/python tools/score_truth.py --check
+.reference/venv/bin/python tools/struct_audit.py tsv --check
+cargo test --offline --test function_manager_truth --test evolutionator_truth --test evolution_search_truth --test remote_dispatch_truth
+```
+
+〔观测〕按 §42 与 `746409e` 逐行比较，仅 `0x4558c0` 与 `0x455a40` 从 `na:gdext-glue` 改为独立实现。正对照 `0x3c30c1 → [0x9bac98]` 通过。前者经槽 `0x9bacc0` 由 `0x3c2e1c` 等调用，后者经 `0x9bbd08` 由 `0x4b69fe` 调用。13,263 个起点中 `implemented` 为 472 个，含 426 条 F1、44 个无项目行号入口和 2 个切段入口。S3 差 49 行，S4 差 95 行，后者包括 46 个实现代表和 47 + 2 个重复分段。

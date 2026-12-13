@@ -208,7 +208,7 @@ impl Scorer {
     }
 
     fn detail(&mut self, tokens: &[Token], step: f64) -> (Evaluation, Score) {
-        let prepared = graphwar_function_evolutionator::prepare_score_tokens(
+        let prepared = graphwar_function_evolutionator::prepare_score_function(
             tokens, self.ai.mode, self.origin, self.flip,
         );
         let (evaluation, kills, friendly) = self.ai.score_with_contacts(&prepared, self.owner, step);

@@ -295,9 +295,8 @@ impl GraphwarRemoteEventHandler {
             ServerRemoteEvent::FunctionPoints { owner_id, start_x, start_y, end_x } => {
                 let func = host.function_get(owner_id);
                 let team = host.team_get(owner_id);
-                if let (Some(team), Some(tokens)) = (team, func) {
+                if let (Some(team), Some(function)) = (team, func) {
                     let mode = host.mode_get_function();
-                    let function = crate::math_function::MathFunction::from_tokens(tokens);
                     let mut points = host.calculate_function(
                         &function,
                         team,
@@ -1713,7 +1712,7 @@ pub trait ServerRemoteHost {
     fn life_set_queued_death(&mut self, entity_id: u32, tick: u32);
 
     fn function_set(&mut self, owner_id: u32, function: &str, corrected_function: Option<&str>);
-    fn function_get(&mut self, owner_id: u32) -> Option<Vec<crate::Token>>;
+    fn function_get(&mut self, owner_id: u32) -> Option<crate::math_function::MathFunction>;
     fn function_set_active_tick(&mut self, owner_id: u32, active_tick: Option<u32>);
     fn function_set_points(&mut self, owner_id: u32, points: Vec<(f64, f64)>);
 
@@ -2040,10 +2039,10 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
             .set_function(owner_id, function, corrected_function);
     }
 
-    fn function_get(&mut self, owner_id: u32) -> Option<Vec<crate::Token>> {
+    fn function_get(&mut self, owner_id: u32) -> Option<crate::math_function::MathFunction> {
         let fm = self.get_module::<crate::graphwar_function_manager::GraphwarFunctionManager>();
-        let tokens = fm.borrow().get_function(owner_id);
-        tokens
+        let function = fm.borrow().get_function(owner_id);
+        function
     }
 
     fn function_set_active_tick(&mut self, owner_id: u32, active_tick: Option<u32>) {

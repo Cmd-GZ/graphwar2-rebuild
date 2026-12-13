@@ -2058,47 +2058,75 @@ def _ours_fields(path, name):
     return None, []
 
 
+def _scoring_layout(definitions):
+    """Check the source side of the fixed-offset cases, including the Vec wrapper."""
+    score = [('score', 'f64'), ('dist', 'f64'), ('hits', 'u32'), ('esi', 'u32')]
+    fields = {name: members for name, (_, members) in definitions.items()}
+    evaluation = fields.get('Evaluation') == score
+    individual = (fields.get('Individual') == [('function', 'MathFunction'), *score]
+                  and fields.get('MathFunction') == [('tokens', 'Vec<Token>')])
+    return evaluation, individual
+
+
 def _layout_rows(p, rows):
-    """非 serde 结构体：`Evaluation` / `Individual`（sret + 固定偏移证据）+ 1 条 unknown。"""
-    ev_path = "src/graphwar_function_evolutionator.rs"
-    ev_line, ev_fields = _ours_fields(ev_path, "Evaluation")
-    ind_line, ind_fields = _ours_fields(ev_path, "Individual")
-    ev_ok = ev_fields == ["score", "dist", "hits", "esi"]
-    ind_ok = ind_fields == ["tokens", "score", "dist", "hits", "esi"]
+    """非 serde 结构体。写回位置、加载宽度与种群步长直接在 Linux ELF 上复验。"""
+    ok, detail = _check_cites(p, (
+        '0x51acc8|add dword ptr [rsp + 0x34], eax',
+        '0x51b10d|movsd qword ptr [rcx], xmm1',
+        '0x51b111|mov dword ptr [rcx + 0x10], eax',
+        '0x51b114|mov dword ptr [rcx + 0x14], esi',
+        '0x51b11d|movsd qword ptr [rcx + 8], xmm0',
+        '0x51bc75|mov rsi, qword ptr [rsp + 0x50]',
+        '0x51bc7a|lea rdi, [rsp + 0x170]',
+        '0x51bc82|lea rdx, [rsp + 0x10]',
+        '0x51bc87|mov ecx, dword ptr [rsp + 0x4c]',
+        '0x51bc8b|movq xmm0, qword ptr',
+        '0x51bc93|call 0x51a750',
+        '0x51bccf|lea rcx, [r14 + r14*2]',
+        '0x51bcd3|shl rcx, 4',
+        '0x51bcd7|mov qword ptr [rax + rcx], rbp',
+        '0x51bcdb|mov qword ptr [rax + rcx + 8], rbx',
+        '0x51bce0|mov qword ptr [rax + rcx + 0x10], r15',
+        '0x51bce5|movdqu xmm0, xmmword ptr [rsp + 0x170]',
+        '0x51bcee|movdqu xmmword ptr [rax + rcx + 0x18], xmm0',
+        '0x51bcf4|mov rdx, qword ptr [rsp + 0x180]',
+        '0x51bcfc|mov qword ptr [rax + rcx + 0x28], rdx',
+    ))
+    if not ok:
+        raise ValueError("评分与种群布局引文失配：" + detail)
+    paths = ['src/graphwar_function_evolutionator.rs', 'src/math_function.rs']
+    defs = {name: (loc, members) for name, loc, members in
+            rust_structs([os.path.join(REPO, path) for path in paths])}
+    ev_ok, ind_ok = _scoring_layout(defs)
+
+    def source(name):
+        loc, members = defs.get(name, ('未找到', []))
+        return [loc, ', '.join('%s: %s' % item for item in members)]
+
     rows.append([
-        "Evaluation",
-        "%s:%s" % (ev_path, ev_line),
-        ",".join("%s" % f for f in ev_fields) + "（24 字节）",
+        "Evaluation", *source('Evaluation'),
         "E4 sret 写回 0x51b10d[rcx]=score / 0x51b11d[rcx+8]=dist / 0x51b111[rcx+0x10]=hits / "
-        "0x51b114[rcx+0x14]=esi；上界：调用点 0x51bc93 之后只拷 24 字节（0x51bce5+0x51bcf4）",
+        "0x51b114[rcx+0x14]=esi。调用点 0x51bc93 之后拷 24 字节（0x51bce5 和 0x51bcf4）",
         "24 字节：f64@0, f64@8, u32@0x10, u32@0x14",
-        "match" if ev_ok else "mismatch", "逐位 E4(尺寸上下界夹逼) + 观测 E3(写回偏移)",
-        "**本轮已修（审计发现=mismatch，改后=match）**：改前只有 3 字段（score/dist/hits，"
-        "20 字节逻辑大小，靠 f64 的 8 字节对齐被补到 24 ⇒ **大小碰巧对、字段数不对**）。"
-        "补上的第 4 字段 `esi`：语义 = 开火结果项 `payload>>32` 的累加器（`0x51acc8` 唯一累加点，"
-        "T28 §78.3），本实现恒 0、行为影响 0。struct_size/offset 已加断言钉住"])
+        "match" if ev_ok else "mismatch", "观测 E3 写回偏移与 E4 调用方复制宽度",
+        "初审缺第 4 分量，现核对四个字段的顺序和类型。0x51acc8 累加穿障采样点，"
+        "双端原版 through / through_miss 分别返回 2 和 51，见 fixtures/evolutionator_truth.jsonl"])
     rows.append([
-        "Individual",
-        "%s:%s" % (ev_path, ind_line),
-        ",".join("%s" % f for f in ind_fields) + "（48 字节）",
-        "E3 步长 `rcx = n*3*16`（= n*48，0x51bccf）；评分四元组拷到 +0x18/+0x20/+0x28"
-        "（0x51bce5 movdqu → +0x18；0x51bcf4/0x51bcfc → +0x28）",
+        "Individual", *source('Individual'),
+        "E3 步长 0x51bccf、0x51bcd3 算出 n×48。0x51bcd7..0x51bce0 写前三字，"
+        "0x51bcee、0x51bcfc 将评分写入 +0x18 和 +0x28",
         "48 字节：Vec@0(24), f64@0x18, f64@0x20, u32@0x28, u32@0x2c",
-        "match" if ind_ok else "mismatch", "逐位 E3(偏移) 复核 + 我方 layout 断言",
-        "**本轮补齐**第 4 个评分字段 `esi`（改前 +0x28 只放 hits、+0x2c 空着；"
-        "因对齐大小恰好也是 48 ⇒ 只看 sizeof 发现不了）" + ("" if ind_ok else "｜⚠️ 现有字段序列不对")])
+        "match" if ind_ok else "mismatch", "观测 E3 偏移与类型宽度，原字段名未知",
+        "初审缺 +0x2c。首字段内部另核 " + ' '.join(source('MathFunction')) +
+        "。编译布局由 Individual 与 MathFunction 的 Rust 测试核对"])
     rows.append([
-        "ScoringContext（我方）",
-        "src/graphwar_function_evolutionator.rs（`ScoringContext`）",
-        "step:f64, mask:&[u8], targets:&[Target], limit:u32",
-        "E3 调用点 0x51bc7a-0x51bc93：评分核心 `0x51a750` 是**自由函数**，参数是 "
-        "`rdi`=sret、`rsi`=[rsp+0x50]、`rdx`=[rsp+0x10]、`ecx`=[rsp+0x4c]、`xmm0`=步长常量 ⇒ "
-        "**没有任何「上下文结构体」被传进去**",
-        "无结构体：4 个独立参数（2 指针 + 1 u32 + 1 f64）+ sret",
-        "unknown", "推断 E3（只能证明「没传结构体」）",
-        "**源码级差异，只登记**：我方把这 4 个参数打包成 `ScoringContext` 结构体。"
-        "缺的证据：二进制无法证明原版「没有」这个结构体（可能只是被内联/拆成参数），"
-        "要 frida 在构造点看栈/寄存器才能定 ⇒ 标 unknown"])
+        "ScoringContext（我方）", *source('ScoringContext'),
+        "E3 0x51bc75..0x51bc93 调 0x51a750，rdi=输出、rsi=进化器、rdx=函数、"
+        "ecx=射手、xmm0=步长。Android 对应方法为 0x411ddc",
+        "96 字节进化器及独立实参，见 tools/evolutionator_oracle.py",
+        "unknown", "观测 E3 实参，离线辅助结构的原版对应未知",
+        "ScoringContext 供离线分析转换，实机从共享表构造 GraphwarFunctionEvolutionator。"
+        "调用点无法推出原项目是否另有同形辅助结构"])
 
 
 def cmd_tsv(p, args):

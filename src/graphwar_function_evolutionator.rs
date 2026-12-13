@@ -471,7 +471,8 @@ impl Phase {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[repr(C)]
 pub struct Evaluation {
-    /// 排序键（sret `+0x00`）。= `hits*2e6 − dist − V²/100 − (V>limit ? 5e7 : 0)`。
+    /// 排序键（sret `+0x00`）。有效命中按有符号数计，每次 2e6，扣除距离、
+    /// `V²/100` 和超限罚分。有效命中为正时另扣 `esi × (step × 100)`，见 [`score_from_terms`]。
     pub score: f64,
     /// 距离项 `d`（sret `+0x08`）。初值 [`DIST_SENTINEL`]，仅对未命中的敌人取 min。
     pub dist: f64,
@@ -1084,20 +1085,20 @@ impl GraphwarFunctionEvolutionator {
         )
     }
 
-    /// Linux `0x51a750`。入参是已修正的前缀序列。清表后仅当前射手可发射，
+    /// Linux `0x51a750`、Android `0x411ddc`。清表后写入当前射手的函数副本，
     /// 结算结果由 `0x51a9a1` 经槽 `0x9bacb0` 调用 `0x3c2bc0` 产生。
-    pub fn score_function(&mut self, prepared: &[Token], owner: u32, step: f64) -> Evaluation {
+    pub fn score_function(&mut self, prepared: &MathFunction, owner: u32, step: f64) -> Evaluation {
         self.score_with_contacts(prepared, owner, step).0
     }
 
     /// 同一次评分也供攻略解释器读取未合并的命中情况。
     pub(crate) fn score_with_contacts(
-        &mut self, prepared: &[Token], owner: u32, step: f64,
+        &mut self, prepared: &MathFunction, owner: u32, step: f64,
     ) -> (Evaluation, u32, u32) {
         {
             let mut functions = self.functions.lock().unwrap();
             functions.clear_functions();
-            functions.set_function(owner, prepared.to_vec());
+            functions.set_function(owner, prepared.clone());
         }
         self.config.step = step;
         let events = GraphwarShotCalculator::calculate_shot_results(&self.config);
@@ -1127,7 +1128,7 @@ impl GraphwarFunctionEvolutionator {
             }
         }
         let net = i64::from(enemies.wrapping_sub(allies) as i32);
-        let (score, hits) = score_from_terms(prepared.len(), net, dist, step, self.limit, esi);
+        let (score, hits) = score_from_terms(prepared.tokens().len(), net, dist, step, self.limit, esi);
         (Evaluation { score, dist, hits, esi }, enemies, allies)
     }
 
@@ -1140,7 +1141,7 @@ impl GraphwarFunctionEvolutionator {
     /// 单个候选的评分入口。每次搜索复用同一张掩膜。
     pub fn evaluate_candidate(&mut self, tokens: &[Token], owner: u32, phase: Phase) -> Evaluation {
         let (origin, flip) = self.shooter_origin(owner);
-        let prepared = prepare_score_tokens(tokens, self.mode, origin, flip);
+        let prepared = prepare_score_function(tokens, self.mode, origin, flip);
         self.score_function(&prepared, owner, phase.step())
     }
 
@@ -1162,11 +1163,11 @@ impl GraphwarFunctionEvolutionator {
         mut score: F,
     ) -> Vec<Individual>
     where
-        F: FnMut(&[Token], Phase) -> Evaluation,
+        F: FnMut(&MathFunction, Phase) -> Evaluation,
     {
         evolve_with_clock(
             previous, p, mode, next,
-            |tokens, phase| score(&prepare_score_tokens(tokens, mode, origin, flip), phase),
+            |tokens, phase| score(&prepare_score_function(tokens, mode, origin, flip), phase),
             Some(GAME_TIME_BUDGET_SECS), now,
         )
     }
@@ -1203,7 +1204,7 @@ impl GraphwarFunctionEvolutionator {
     /// 现有 40 条同流机器码夹具（token 标签、CONST 有效载荷逐位；非 CONST
     /// 未初始化载荷不比较）。完整线程对拍见 `tools/evolution_search_oracle.py`。
     pub fn calculate_functions_old<F>(
-        initial: Option<Vec<Token>>,
+        initial: Option<MathFunction>,
         p: &Params,
         mode: VarMode,
         origin: (f64, f64),
@@ -1213,18 +1214,18 @@ impl GraphwarFunctionEvolutionator {
         mut score: F,
     ) -> Vec<Individual>
     where
-        F: FnMut(&[Token], Phase) -> Evaluation,
+        F: FnMut(&MathFunction, Phase) -> Evaluation,
     {
         evolve_old_with_clock(
             initial, p, mode, next,
-            |tokens, phase| score(&prepare_score_tokens(tokens, mode, origin, flip), phase),
+            |tokens, phase| score(&prepare_score_function(tokens, mode, origin, flip), phase),
             Some(GAME_TIME_BUDGET_SECS), now,
         )
     }
 }
 
 fn evolve_old_with_clock<F>(
-    initial: Option<Vec<Token>>,
+    initial: Option<MathFunction>,
     p: &Params,
     mode: VarMode,
     next: &mut dyn FnMut() -> u64,
@@ -1236,14 +1237,11 @@ where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
     let mut w = Words::new(next);
-    let tokens = initial.unwrap_or_else(|| fresh_candidate(mode, &mut w));
-    let mut function = MathFunction::from_tokens(tokens);
+    let mut function = initial.unwrap_or_else(|| MathFunction::from_tokens(fresh_candidate(mode, &mut w)));
     if mode == VarMode::Normal {
         function.remove_offset();
     }
-    let mut best = Individual::with_evaluation(
-        function.into_tokens(), Evaluation { score: 0.0, dist: 0.0, hits: 0, esi: 0 },
-    );
+    let mut best = Individual { function, score: 0.0, dist: 0.0, hits: 0, esi: 0 };
     let started = now();
     for _ in 0..p.generations {
         if let Some(limit) = max_secs {
@@ -1312,7 +1310,7 @@ mod old_evolution_tests {
         for input in [Some(Vec::new()), Some(parse("2+3"))] {
             let expected = MathFunction::simplify_recursive(input.as_ref().unwrap(), &mut 0);
             let out = GraphwarFunctionEvolutionator::calculate_functions_old(
-                input, &config(0, 40), VarMode::DiffEq, (0.0, 0.0), false,
+                input.map(MathFunction::from_tokens), &config(0, 40), VarMode::DiffEq, (0.0, 0.0), false,
                 &mut || panic!("Some must not initialize randomly"), &mut || Duration::ZERO,
                 |_, _| panic!("zero generations must not score"),
             );
@@ -1334,9 +1332,10 @@ mod old_evolution_tests {
     fn normal_strips_old_offset_then_uses_unrounded_mirrored_correction() {
         let mut phases = Vec::new();
         let out = GraphwarFunctionEvolutionator::calculate_functions_old(
-            Some(parse("x+7")), &config(1, 1), VarMode::Normal, (2.0, 3.1256789), true,
+            Some(MathFunction::from_text("x+7")), &config(1, 1), VarMode::Normal, (2.0, 3.1256789), true,
             &mut || panic!("one incumbent consumes no RNG"), &mut || Duration::ZERO,
-            |tokens, phase| {
+            |prepared, phase| {
+                let tokens = prepared.tokens();
                 phases.push(phase.step());
                 assert_eq!(tokens, [Token::op(Function::Add), Token::op(Function::VarX),
                     // 两个 f64 相减的舍入值；不是十进制 5.1256789 的最近数。
@@ -1357,9 +1356,10 @@ mod old_evolution_tests {
         let mut coarse = Vec::new();
         let mut fine_calls = 0;
         let out = GraphwarFunctionEvolutionator::calculate_functions_old(
-            Some(parse("x")), &config(1, 3), VarMode::DiffEq, (0.0, 0.0), false,
+            Some(MathFunction::from_text("x")), &config(1, 3), VarMode::DiffEq, (0.0, 0.0), false,
             &mut || rng.next_u64(), &mut || Duration::ZERO,
-            |tokens, phase| {
+            |prepared, phase| {
+                let tokens = prepared.tokens();
                 match phase {
                     Phase::Coarse => {
                         coarse.push(tokens.to_vec());
@@ -1392,7 +1392,7 @@ mod old_evolution_tests {
         let mut coarse_calls = 0;
         let mut fine_calls = 0;
         let out = GraphwarFunctionEvolutionator::calculate_functions_old(
-            Some(parse("x")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
+            Some(MathFunction::from_text("x")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
             &mut || panic!("no mutation slots"), &mut || Duration::ZERO,
             |_, phase| match phase {
                 Phase::Coarse => { coarse_calls += 1;
@@ -1412,7 +1412,7 @@ mod old_evolution_tests {
                          Duration::new(125, 1)].into_iter();
         let mut scores = 0;
         let out = GraphwarFunctionEvolutionator::calculate_functions_old(
-            Some(parse("x")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
+            Some(MathFunction::from_text("x")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
             &mut || panic!("no mutation slots"), &mut || clock.next().unwrap(),
             |_, _| { scores += 1; Evaluation::scalar(4.0) },
         );
@@ -1420,7 +1420,7 @@ mod old_evolution_tests {
         assert_eq!(out[0].score, 4.0);
         let mut clock = [Duration::ZERO, Duration::from_secs(26)].into_iter();
         let out = GraphwarFunctionEvolutionator::calculate_functions_old(
-            Some(parse("2+3")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
+            Some(MathFunction::from_text("2+3")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
             &mut || panic!("no mutation slots"), &mut || clock.next().unwrap(),
             |_, _| panic!("budget checked before scoring"),
         );
@@ -1435,9 +1435,10 @@ mod old_evolution_tests {
             let mut coarse_calls = 0;
             let mut fine_calls = 0;
             let out = GraphwarFunctionEvolutionator::calculate_functions_old(
-                Some(parse("x+2*3")), &config(2, 40), VarMode::DiffEq, (0.0, 0.0), false,
+                Some(MathFunction::from_text("x+2*3")), &config(2, 40), VarMode::DiffEq, (0.0, 0.0), false,
                 &mut || rng.next_u64(), &mut || Duration::ZERO,
-                |tokens, phase| {
+                |prepared, phase| {
+                    let tokens = prepared.tokens();
                     assert!(is_well_formed(tokens));
                     match phase {
                         Phase::Coarse => coarse_calls += 1,
@@ -1688,7 +1689,7 @@ impl<'a> SoldierEvolver<'a> {
         let mut ai = GraphwarFunctionEvolutionator::from_context(ctx, mode, self.through_obstacles);
         let owner = ctx.shooter_id as u32;
         let score = |tokens: &[Token], phase: Phase| {
-            let prepared = prepare_score_tokens(tokens, mode, (ctx.x0, ctx.y0), ctx.flip);
+            let prepared = prepare_score_function(tokens, mode, (ctx.x0, ctx.y0), ctx.flip);
             ai.score_function(&prepared, owner, phase.step())
         };
         let params = self.params.for_mode(mode);
@@ -1697,7 +1698,7 @@ impl<'a> SoldierEvolver<'a> {
                 pop, &params, mode, next, score, self.budget_secs,
             ),
             VarMode::DiffEq => {
-                let initial = slots.tokens(soldier_id).map(<[Token]>::to_vec);
+                let initial = slots.tokens(soldier_id).map(|s| MathFunction::from_tokens(s.to_vec()));
                 let start = std::time::Instant::now();
                 evolve_old_with_clock(
                     initial, &params, mode, next, score, self.budget_secs, || start.elapsed(),
@@ -1766,9 +1767,9 @@ pub fn sort_scores(scores: &mut [f64]) {
 
 /// 一次评分的上下文。
 ///
-/// ⚠️ **我方结构体，原版没有对应物**（`docs/06-verification.md` (6-82.5) 的 `unknown` 条款未结案）：
-/// 原版把这几样东西拆成**函数参数**传（`rdi`=sret、`rsi`=上下文指针、`rdx`=`&Vec<Token>`、
-/// `ecx`=射手 id、`xmm0`=step，调用点 `0x51bc7a`–`0x51bc93`）。字段与真值的对应：
+/// 离线分析输入，尚无原版同型结构的证据。原版调用 [`GraphwarFunctionEvolutionator::score_function`]
+/// 时 `rdi`=sret、`rsi`=进化器、`rdx`=函数引用、`ecx`=射手 id、`xmm0`=step
+/// （`0x51bc7a`–`0x51bc93`）。下表中 `ctx` 指进化器。
 ///
 /// | 我方字段 | 真值里的来源 |
 /// |---|---|
@@ -1777,7 +1778,7 @@ pub fn sort_scores(scores: &mut [f64]) {
 /// | `mask`/`targets` | 同上那份开火上下文（弹道与命中由 `0x3c2bc0` 算） |
 /// | `limit` | `ctx+0x58`（`0x51b0f8 mov ecx,[rcx+0x58]`） |
 /// | `shooter_id` | 参数 `ecx`（`0x51a767` 存进 `[rsp+0x28]`，`0x51a9e4` 交给射手表查表） |
-/// | `teams` | `[ctx+0]` 与 `[ctx+8]` 两张 hashmap（`0x51aa06` / `0x51ac21` 查表） |
+/// | `teams` | `[ctx+8]` 的队伍表（`0x51aa06` / `0x51ac21` 查表），`[ctx+0]` 为函数表 |
 pub struct ScoringContext<'a> {
     pub x0: f64,
     pub y0: f64,
@@ -1895,19 +1896,29 @@ pub fn score_from_terms(
 /// - `VarMode::Normal`：头部插入 `Add`、尾部追加 `Const(y0 - eval(tokens, ±x0, 0, 0))`，
 ///   临时序列长度为 `source_len + 2`；调用方写回种群时保留未修正序列。
 /// - `VarMode::DiffEq`：原样拷贝未修正序列，长度为 `source_len`。
-pub fn prepare_score_tokens(
+pub(crate) fn prepare_score_function(
     tokens: &[Token],
     mode: VarMode,
     origin: (f64, f64),
     flip: bool,
-) -> Vec<Token> {
+) -> MathFunction {
     let mut function = MathFunction::from_tokens(tokens.to_vec());
     if mode == VarMode::Normal {
         let start = [origin.0, origin.1];
         let offset = GraphwarShotCalculator::calculate_function_offset(&function, &start, flip);
         function.add_offset(offset);
     }
-    function.into_tokens()
+    function
+}
+
+/// 分析接口需要检查临时前缀序列，取走所有权。
+pub fn prepare_score_tokens(
+    tokens: &[Token],
+    mode: VarMode,
+    origin: (f64, f64),
+    flip: bool,
+) -> Vec<Token> {
+    prepare_score_function(tokens, mode, origin, flip).into_tokens()
 }
 
 /// 对**已准备好的** token 序列直接评分（不附加修正常数），`V = tokens.len()`。
@@ -1916,16 +1927,18 @@ pub fn prepare_score_tokens(
 /// 均直接读取入参 token 向量长度。对未修正的候选函数评分应先经
 /// [`prepare_score_tokens`]，或直接调用 [`fitness_eval`] / [`fitness_eval_mode`]。
 pub fn score_prepared_tokens(tokens: &[Token], mode: VarMode, ctx: &ScoringContext) -> Evaluation {
+    let function = MathFunction::from_tokens(tokens.to_vec());
     GraphwarFunctionEvolutionator::from_context(ctx, mode, false)
-        .score_function(tokens, ctx.shooter_id as u32, ctx.step)
+        .score_function(&function, ctx.shooter_id as u32, ctx.step)
 }
 
 /// 按指定模式评估未修正的候选函数：
 /// - `VarMode::Normal`：先通过 [`prepare_score_tokens`] 插入偏移（`V = source_len + 2`）再评分；
 /// - `VarMode::DiffEq`：跳过偏移插入（`V = source_len`），按 ODE 路径评分。
 pub fn fitness_eval_mode(tokens: &[Token], mode: VarMode, ctx: &ScoringContext) -> Evaluation {
-    let prepared = prepare_score_tokens(tokens, mode, (ctx.x0, ctx.y0), ctx.flip);
-    score_prepared_tokens(&prepared, mode, ctx)
+    let prepared = prepare_score_function(tokens, mode, (ctx.x0, ctx.y0), ctx.flip);
+    GraphwarFunctionEvolutionator::from_context(ctx, mode, false)
+        .score_function(&prepared, ctx.shooter_id as u32, ctx.step)
 }
 
 /// Normal 模式候选函数评分：先插入修正常数再送入评分核心（`V = source_len + 2`）。

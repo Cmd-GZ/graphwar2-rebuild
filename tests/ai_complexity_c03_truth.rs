@@ -17,7 +17,7 @@ use gw2_rebuild::graphwar_function_evolutionator::{
     SoldierEvolver, SoldierFunctions, VarMode, COARSE_STEP, DIST_SENTINEL, FINE_STEP,
 };
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
-use gw2_rebuild::math_function::{eval, parse};
+use gw2_rebuild::math_function::{eval, parse, MathFunction};
 use gw2_rebuild::plane::empty_mask;
 use gw2_rebuild::{Function, Token};
 use std::time::Duration;
@@ -361,7 +361,7 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
     let mut seen_lens = Vec::new();
     let old_ctx = empty_ctx(&mask, &targets, 5, &teams);
     let old_out = GraphwarFunctionEvolutionator::calculate_functions_old(
-        Some(parse("0*0")),
+        Some(MathFunction::from_text("0*0")),
         &Params { generations: 1, population: 1, per_slot: 5, limit: 5 },
         VarMode::Normal,
         (0.0, 0.0),
@@ -369,8 +369,8 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
         &mut || panic!("population=1 consumes no RNG"),
         &mut || Duration::ZERO,
         |prepared, phase| {
-            seen_lens.push(prepared.len());
-            score_prepared_tokens(prepared, VarMode::Normal, &old_ctx.with_step(phase.step()))
+            seen_lens.push(prepared.tokens().len());
+            score_prepared_tokens(prepared.tokens(), VarMode::Normal, &old_ctx.with_step(phase.step()))
         },
     );
     assert_eq!(seen_lens, [5, 5], "calculate_functions_old must pass len = source_len + 2 to coarse & fine scorer");
@@ -381,7 +381,7 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
     // 3) calculate_functions_old (DiffEq mode) passes source_len unchanged.
     let mut seen_diffeq_lens = Vec::new();
     let old_diffeq = GraphwarFunctionEvolutionator::calculate_functions_old(
-        Some(parse("sin(x)")),
+        Some(MathFunction::from_text("sin(x)")),
         &Params { generations: 1, population: 1, per_slot: 5, limit: 5 },
         VarMode::DiffEq,
         (0.0, 0.0),
@@ -389,8 +389,8 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
         &mut || panic!("population=1 consumes no RNG"),
         &mut || Duration::ZERO,
         |prepared, phase| {
-            seen_diffeq_lens.push(prepared.len());
-            Evaluation::scalar(-(prepared.len() as f64) + phase.step() * 0.0)
+            seen_diffeq_lens.push(prepared.tokens().len());
+            Evaluation::scalar(-(prepared.tokens().len() as f64) + phase.step() * 0.0)
         },
     );
     assert_eq!(seen_diffeq_lens, [2, 2], "DiffEq calculate_functions_old must pass unshifted source_len");

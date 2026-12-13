@@ -10,6 +10,7 @@ use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosData;
 use gw2_rebuild::graphwar_shot_calculator::{GraphwarShotCalculator, GraphwarShotResult};
 use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnData, TurnHolder, TurnMode};
+use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::{Function, Token};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -98,7 +99,7 @@ impl Case {
         if self.simultaneous {
             turn.mode = TurnMode::SimultaneousTurns;
         } else {
-            functions.set_function(102, vec![Token::op(Function::VarX)]);
+            functions.set_function(102, MathFunction::from_tokens(vec![Token::op(Function::VarX)]));
         }
         for (n, &unit) in self.active.iter().enumerate() {
             let player = n as u32 + 7;
@@ -111,7 +112,7 @@ impl Case {
                 },
             );
             if self.simultaneous {
-                functions.set_function(unit, tokens.clone());
+                functions.set_function(unit, MathFunction::from_tokens(tokens.clone()));
             }
         }
         // Match the original bucket order without depending on Rust's per-process seeds.
@@ -165,12 +166,19 @@ impl Case {
         teams.lock().unwrap().clear();
         functions.lock().unwrap().clear_functions();
         if let Some(want) = &self.evaluation {
-            let ev = ai.score_function(&tokens, self.key, self.step);
+            let prepared = MathFunction::from_tokens(tokens);
+            let ev = ai.score_function(&prepared, self.key, self.step);
             let got = json!([bits(ev.score), bits(ev.dist), ev.hits, ev.esi]);
             assert_eq!(&got, want, "score for {}", self.name);
             let f = ai.functions.lock().unwrap();
             assert_eq!(f.functions.len(), 1);
-            assert_eq!(f.get_function(self.key).unwrap(), tokens);
+            assert_eq!(f.get_function(self.key).unwrap(), prepared);
+            let stored = &f.functions[&self.key];
+            if !prepared.tokens().is_empty() {
+                assert_ne!(stored.function.tokens().as_ptr(), prepared.tokens().as_ptr());
+            }
+            assert!(stored.function_text.is_none() && stored.corrected_function_text.is_none());
+            assert!(stored.points.is_none() && stored.update_tick.is_none() && stored.active_tick.is_none());
         } else {
             ai.config.rasterize_obstacles = self.dig;
             ai.config.step = self.step;

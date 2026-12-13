@@ -39,12 +39,13 @@ fn event_fields(event: &QueuedEvent) -> Value {
 }
 
 fn slot(fm: &GraphwarFunctionManager, sid: u32) -> Value {
-    let Some(tokens) = fm.get_function(sid) else {
+    let Some(function) = fm.get_function(sid) else {
         assert_eq!(fm.get_function_text(sid), None);
         return Value::Null;
     };
     // Only Const carries a defined floating-point value.
-    let tokens: Vec<_> = tokens
+    let tokens: Vec<_> = function
+        .tokens()
         .iter()
         .map(|t| {
             [
@@ -202,4 +203,94 @@ fn linux_function_manager_and_history_trace() {
     assert!(queue.borrow().is_empty());
     assert_eq!(queue.borrow().staged_len(), 0);
     assert!(!queue.borrow().is_buffering());
+}
+
+/// Both clients execute these mutations on a single real manager. The final
+/// replacement is the independent Android GraphwarFunctionData setter.
+#[test]
+fn table_copies_and_fade_match_the_two_client_libraries() {
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    use gw2_rebuild::math_function::MathFunction;
+    use gw2_rebuild::Token;
+    let client = GraphwarGameClient::new(None, None, || None);
+    let manager = client
+        .modules
+        .borrow()
+        .get_module::<GraphwarFunctionManager>()
+        .unwrap();
+    let mut fm = manager.borrow_mut();
+    for line in include_str!("../fixtures/function_data_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let id = u32::try_from(row["key"].as_u64().unwrap()).unwrap();
+        let arg = &row["arg"];
+        match row["op"].as_str().unwrap() {
+            "set" => fm.set_function(id, "raw", arg.as_str()),
+            "points" => {
+                let points = arg.as_u64().map(|n| vec![(0.0, 0.0); n as usize]);
+                fm.set_function_points(id, points);
+            }
+            "active" => fm.set_function_active_tick(id, arg.as_u64().map(|v| v as u32)),
+            "read" => {}
+            "replace" => {
+                let mut tokens = Vec::with_capacity(8);
+                tokens.push(Token::constant(arg.as_f64().unwrap()));
+                let buffer = tokens.as_ptr();
+                let mut table = fm.data.lock().unwrap();
+                let old = &table.functions[&id];
+                assert!(
+                    old.points.is_some() && old.update_tick.is_some() && old.active_tick.is_some()
+                );
+                table.set_function(id, MathFunction::from_tokens(tokens));
+                let new = &table.functions[&id];
+                assert_eq!(new.function.tokens().as_ptr(), buffer);
+                assert!(new.function_text.is_none() && new.corrected_function_text.is_none());
+                assert!(
+                    new.points.is_none() && new.update_tick.is_none() && new.active_tick.is_none()
+                );
+            }
+            op => panic!("unrecognized operation {op}"),
+        }
+
+        let returned = fm.get_function(id);
+        {
+            let table = fm.data.lock().unwrap();
+            let copied = table.get_function(id);
+            assert_eq!(returned, copied);
+            let actual = returned.as_ref().map(|function| {
+                if !function.tokens().is_empty() {
+                    let source = table.functions[&id].function.tokens().as_ptr();
+                    let other = copied.as_ref().unwrap().tokens().as_ptr();
+                    assert_ne!(source, function.tokens().as_ptr());
+                    assert_ne!(source, other);
+                    assert_ne!(function.tokens().as_ptr(), other);
+                }
+                function
+                    .tokens()
+                    .iter()
+                    .map(|token| {
+                        let bits = if token.tag() == Function::Const {
+                            token.value().to_bits()
+                        } else {
+                            0
+                        };
+                        [token.tag() as u64, bits]
+                    })
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(json!(actual), row["tokens"], "{line}");
+        }
+        for sample in row["samples"].as_array().unwrap() {
+            let tick = u32::try_from(sample[0].as_u64().unwrap()).unwrap();
+            let mut visible = fm.get_active_functions_on_tick(tick);
+            let mut revealing = fm.get_active_functions_on_tick_no_fade(tick);
+            visible.sort_unstable();
+            revealing.sort_unstable();
+            let fade = fm.get_function_fade_on_tick(id, tick);
+            assert_eq!(
+                json!([tick, fade.to_bits(), visible, revealing]),
+                *sample,
+                "{line}"
+            );
+        }
+    }
 }

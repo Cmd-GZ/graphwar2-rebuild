@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
-"""Read score_function and calculate_shot_results from the pinned Linux ELF.
+"""Check score_function and calculate_shot_results in both 2.0.60 ELFs.
 
 All branches from 0x51eb90 (constructor) through 0x51a750 and 0x3c2bc0
 execute original instructions. The trace at 0x51a9a7 only reads the returned
 enum vector before the scorer consumes it. Multi-owner cases invoke 0x3c2bc0
 directly, since the scorer intentionally clears all but one function.
+Android runs 0x415158, 0x411ddc, 0x3b5770 and the read-only trace at
+0x411f8c. Both layouts and result streams must match before writing.
 """
 
 import struct
 
+from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_RSP
 
+from crossarch_emu import STACK, STACK_SZ
 from linux_oracle import LinuxOracle, ROOT, emu, fixture_mode, jsonl
+from module_container_oracle import AndroidOracle, MAGIC, a64c
 
 HIGH = 1 << 63
 ZERO = ((17, 0.),)
@@ -25,29 +30,10 @@ def fnv64(data):
     return f'{h:016x}'
 
 
-class Evolutionator(LinuxOracle):
-    def __init__(self):
-        super().__init__()
-        self.top = emu.STACK + emu.STACK_SZ - 0x1000
-        self.obj = self.alloc(96)
-        self.ret = self.alloc(24)
-        self.trace(0x51a9a7, lambda uc, _: self.read_results(uc.reg_read(UC_X86_REG_RSP) + 0xf8))
-
-        # Register-relative arguments in 0x51eb90 are saved to these stack slots.
-        # At each clone only its own source mutex is held. Both Life tables share it.
-        self.locks = []
-        for address in (0x51ec71, 0x51edc7, 0x51ef16, 0x51ef41, 0x51f1c9, 0x51f352, 0x51f455):
-            self.trace(address, self.read_mutexes)
-
-    def read_mutexes(self, uc, pc):
-        sp = uc.reg_read(UC_X86_REG_RSP)
-        words = [self.u32(self.rq(sp + i) + 16) for i in (0x90, 0x98, 0xa0, 0xb0, 0x290)]
-        assert sum(words) <= 1
-        self.locks.append(words.index(1) if any(words) else None)
-
+class ScoringCases:
     def table(self, obj, entries):
         """Build a legal hashbrown table with a fixed key and the original SipHash."""
-        self.wr(obj, self.rd(0x953228, 32) + struct.pack('<2Q', 12345, 67890))
+        self.wr(obj, self.empty + struct.pack('<2Q', 12345, 67890))
         if not entries:
             return
         width = 16
@@ -60,7 +46,7 @@ class Evolutionator(LinuxOracle):
         for row in entries:
             assert len(row) == stride
             self.wr(key, row[:4])
-            h = self.invoke(0x47dec0, obj + 32, key)
+            h = self.invoke(self.hash_key, obj + 32, key)
             i = h & (width - 1)
             while group[i] != 255:
                 i = (i + 1) & (width - 1)
@@ -127,9 +113,7 @@ class Evolutionator(LinuxOracle):
         self.table(functions + 24, [self.state(k, tags) for k in active] if simultaneous
                    else [self.state(102, ((0, 0.),))])
         self.table(teams + 24, [struct.pack('<II', k, t) for k, x, y, r, t in units if t is not None])
-        self.wr(self.top + 8, struct.pack('<4Q', teams, mode, limit, through))
-        self.locks.clear()
-        self.invoke(0x51eb90, self.obj, plane, pos, life, turn, functions)
+        self.construct(plane, pos, life, turn, functions, teams, mode, limit, through)
         assert self.locks == [3, 0, 1, 1, 2, 4, None]
         assert all(self.rq(ptr) == 7 for ptr in (pos, life, turn, functions, teams))
         f, t, p, initial, m, p2, l, tr, f2, t2 = struct.unpack('<QQQd6Q', self.rd(self.obj, 80))
@@ -147,14 +131,23 @@ class Evolutionator(LinuxOracle):
         if simultaneous:
             self.wr(self.obj + 24, struct.pack('<d', step))
             self.wr(self.obj + 80, bytes([dig]))
-            self.invoke(0x3c2bc0, self.ret, self.obj + 24, max_steps=30000000)
+            self.calculate()
             self.read_results(self.ret)
         else:
             v = self.alloc(24)
             self.wr(v, self.tokens(tags))
-            self.invoke(0x51a750, self.ret, self.obj, v, key, xmm=[step], max_steps=30000000)
+            self.score(v, key, step)
             assert self.rq(self.obj + 24) == struct.unpack('<Q', struct.pack('<d', step))[0]
-            assert [self.u32(b) for b in self.buckets(f + 24, 120)] == [key]
+            slot, = self.buckets(f + 24, 120)
+            assert self.u32(slot) == key
+            state = slot + 8
+            assert self.rq(state) == self.rq(state + 16) == len(tags)
+            if tags:
+                assert self.rq(state + 8) != self.rq(v + 8)
+                assert (self.rd(self.rq(state + 8), 16 * len(tags))
+                        == self.rd(self.rq(v + 8), 16 * len(tags)))
+            assert all(self.rq(state + offset) == HIGH for offset in (24, 48, 72))
+            assert self.u32(state + 96) == self.u32(state + 104) == 0
             s, d, hits, count = struct.unpack('<QQII', self.rd(self.ret, 24))
             row['evaluation'] = [f'{s:016x}', f'{d:016x}', hits, count]
         assert self.events is not None
@@ -162,6 +155,87 @@ class Evolutionator(LinuxOracle):
         if dig:
             row['mask'] = fnv64(self.rd(self.rq(m + 32), 600000))
         return row
+
+
+class Evolutionator(ScoringCases, LinuxOracle):
+    hash_key = 0x47dec0
+
+    def __init__(self):
+        super().__init__()
+        self.empty = self.rd(0x953228, 32)
+        self.top = emu.STACK + emu.STACK_SZ - 0x1000
+        self.obj = self.alloc(96)
+        self.ret = self.alloc(24)
+        self.trace(0x51a9a7, lambda uc, _: self.read_results(uc.reg_read(UC_X86_REG_RSP) + 0xf8))
+
+        # Register-relative arguments in 0x51eb90 are saved to these stack slots.
+        # At each clone only its own source mutex is held. Both Life tables share it.
+        self.locks = []
+        for address in (0x51ec71, 0x51edc7, 0x51ef16, 0x51ef41, 0x51f1c9, 0x51f352, 0x51f455):
+            self.trace(address, self.read_mutexes)
+
+    def read_mutexes(self, uc, pc):
+        sp = uc.reg_read(UC_X86_REG_RSP)
+        words = [self.u32(self.rq(sp + i) + 16) for i in (0x90, 0x98, 0xa0, 0xb0, 0x290)]
+        assert sum(words) <= 1
+        self.locks.append(words.index(1) if any(words) else None)
+
+    def construct(self, plane, pos, life, turn, functions, teams, mode, limit, through):
+        self.wr(self.top + 8, struct.pack('<4Q', teams, mode, limit, through))
+        self.locks.clear()
+        self.invoke(0x51eb90, self.obj, plane, pos, life, turn, functions)
+
+    def score(self, function, key, step):
+        self.invoke(0x51a750, self.ret, self.obj, function, key, xmm=[step], max_steps=30000000)
+
+    def calculate(self):
+        self.invoke(0x3c2bc0, self.ret, self.obj + 24, max_steps=30000000)
+
+
+class AndroidEvolutionator(ScoringCases, AndroidOracle):
+    hash_key = 0x3ec7f0
+    u32 = LinuxOracle.u32
+
+    def __init__(self):
+        super().__init__()
+        ctrl = self.alloc(32)
+        self.wr(ctrl, b'\xff' * 32)
+        self.empty = struct.pack('<4Q', ctrl, 0, 0, 0)
+        self.obj = self.alloc(96)
+        self.ret = self.alloc(24)
+        self.locks = []
+        for pc in (0x41521c, 0x415314, 0x415410, 0x415424, 0x4155c4, 0x4156c4, 0x415778):
+            self.uc.hook_add(UC_HOOK_CODE, self.read_mutexes, begin=pc, end=pc)
+        self.uc.hook_add(UC_HOOK_CODE, self.shot_result, begin=0x411f8c, end=0x411f8c)
+
+    def read_mutexes(self, uc, pc, *_):
+        sp = uc.reg_read(a64c.UC_ARM64_REG_SP)
+        sources = [self.rq(sp + offset) for offset in range(0x10, 0x38, 8)]
+        assert sources == list(self.sources)
+        words = [self.u32(p + 16) for p in sources]
+        assert sum(words) <= 1
+        self.locks.append(words.index(1) if any(words) else None)
+
+    def shot_result(self, uc, pc, *_):
+        self.read_results(uc.reg_read(a64c.UC_ARM64_REG_SP) + 0x28)
+
+    def execute(self, pc, args, floats=(), sret=None):
+        self.call(pc, args, floats, sret=sret, max_steps=30000000)
+        assert self.uc.reg_read(a64c.UC_ARM64_REG_PC) == MAGIC
+
+    def construct(self, plane, pos, life, turn, functions, teams, mode, limit, through):
+        self.locks.clear()
+        self.sources = pos, life, turn, functions, teams
+        self.wq((STACK + STACK_SZ - 0x2000) & ~15, int(through))
+        self.execute(0x415158, (plane, *self.sources, mode, limit), sret=self.obj)
+
+    def score(self, function, key, step):
+        # This entry takes the output pointer in x0. The other two use x8.
+        self.execute(0x411ddc, (self.ret, self.obj, function, key), (step,))
+
+    def calculate(self):
+        self.execute(0x3b5770, (self.obj + 24,), sret=self.ret)
+
 
 def cases():
     owner = DEFAULT[0]
@@ -241,7 +315,12 @@ def cases():
 
 def main():
     write = fixture_mode(__doc__)
-    rows = [Evolutionator().run(name, **args) for name, args in cases()]
+    rows = []
+    for name, args in cases():
+        linux = Evolutionator().run(name, **args)
+        android = AndroidEvolutionator().run(name, **args)
+        assert linux == android, (name, linux, android)
+        rows.append(linux)
     assert len({r['name'] for r in rows}) == len(rows)
     jsonl(ROOT / 'fixtures/evolutionator_truth.jsonl', rows, write)
 

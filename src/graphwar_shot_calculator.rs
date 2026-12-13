@@ -1022,11 +1022,10 @@ impl GraphwarShotCalculator {
         let mode = cfg.function_mode;
         let mut paths = Vec::new();
         for owner in active {
-            let Some(tokens) = cfg.functions.lock().unwrap().get_function(owner) else { continue };
+            let Some(function) = cfg.functions.lock().unwrap().get_function(owner) else { continue };
             let Some([x, y, _]) = cfg.positions.lock().unwrap().positions.get(&owner).copied() else { continue };
             let Some(team) = cfg.teams.lock().unwrap().get(&owner).copied() else { continue };
             let flip = team == GraphwarTeam::Team2;
-            let function = MathFunction::from_tokens(tokens);
             let points = Self::calculate_function(&function, flip, mode, x, y, cfg.step);
             paths.push(ShotPath { points, owner, flip });
         }

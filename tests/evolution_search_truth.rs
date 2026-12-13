@@ -7,6 +7,7 @@ use gw2_rebuild::graphwar_function_evolutionator::{
     Evaluation, GraphwarFunctionEvolutionator as AI, Individual, Phase, ScoringContext, VarMode,
 };
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
+use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::{Function, Token};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -135,7 +136,7 @@ impl Case {
         let mut times = self.times.iter();
         let mut now = || Duration::from_nanos(*times.next().expect("extra clock read"));
         let mut i = 0;
-        let score = |tokens: &[Token], phase: Phase| {
+        let score = |function: &MathFunction, phase: Phase| {
             let (site, words, step, prepared, eval) = &self.scores[i];
             let at = format!("{name} #{i} {site}");
             // Words takes two u32s from the injected u64 stream and caches
@@ -151,8 +152,8 @@ impl Case {
                 assert_ne!(last, bits);
                 *last = json!(bits);
             }
-            assert_eq!(encoded(tokens), expected, "{at} expression");
-            let e = ai.score_function(tokens, 101, phase.step());
+            assert_eq!(encoded(function.tokens()), expected, "{at} expression");
+            let e = ai.score_function(function, 101, phase.step());
             assert_eq!(evaluation(e), *eval, "{at} evaluation");
             i += 1;
             e
@@ -170,7 +171,7 @@ impl Case {
             )
         } else {
             AI::calculate_functions_old(
-                self.initial.as_ref().map(input),
+                self.initial.as_ref().map(input).map(MathFunction::from_tokens),
                 &params,
                 mode,
                 self.origin,

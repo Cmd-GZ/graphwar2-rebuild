@@ -10,6 +10,8 @@ linux	end	android	module	owner	method	hard	probe
 0x44f2b0	0x44f558	0x482a5c	graphwar_game_server	GraphwarGameServer	get_server_port	—	tools/server_lifetime_oracle.py
 0x44f560	0x44f750	0x482cc4	graphwar_game_server	GraphwarGameServer	new	—	tools/server_lifetime_oracle.py
 0x44f750	0x44f98c	0x482e74	graphwar_game_server	GraphwarGameServer	stop	—	tools/server_lifetime_oracle.py
+0x4558c0	0x455a37	0x488460	graphwar_function_manager	GraphwarFunctionData	get_function	—	tools/function_data_oracle.py
+0x455a40	0x455b59	0x4886a4	graphwar_function_manager	GraphwarFunctionData	get_function_fade_on_tick	—	tools/function_data_oracle.py
 0x457110	0x4572b2	0x3ddce8	graphwar_lan_broadcaster_v6	GraphwarLanBroadcasterV6	get_game_info	—	tools/room_lookup_oracle.py
 0x458030	0x4581c9	0x489b98	graphwar_server_broker_handler	GraphwarServerBrokerHandler	get_game_info	—	tools/room_lookup_oracle.py
 0x4585e0	0x4586cb	0x489d64	graphwar_server_broker_handler	GraphwarServerBrokerHandler	new	—	tools/broker_lifetime_oracle.py

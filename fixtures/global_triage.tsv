@@ -1300,8 +1300,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x455720		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x455740		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x455760	graphwar_soldier_manager.rs::GraphwarSoldierManager::new	0x160	0x159	src/graphwar_soldier_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4558c0		0x180	0x177	—	—	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x180 ≤ 上限 0x721；调用点 0、表槽 1）
-0x455a40		0x120	0x119	—	—	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x120 ≤ 上限 0x721；调用点 0、表槽 1）
+0x4558c0	graphwar_function_manager.rs::GraphwarFunctionData::get_function	0x180	0x177	src/graphwar_function_manager.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4558c0..0x455a37，Android 0x488460 GraphwarFunctionData::get_function，计于 0x4558c0，执行见 tools/function_data_oracle.py
+0x455a40	graphwar_function_manager.rs::GraphwarFunctionData::get_function_fade_on_tick	0x120	0x119	src/graphwar_function_manager.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x455a40..0x455b59，Android 0x4886a4 GraphwarFunctionData::get_function_fade_on_tick，计于 0x455a40，执行见 tools/function_data_oracle.py
 0x455b60	graphwar_function_manager.rs::GraphwarFunctionManager::get_function	0x2d0	0x2cb	src/graphwar_function_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x455e30	graphwar_function_manager.rs::GraphwarFunctionManager::set_function	0x7c0	0x7b9	src/graphwar_function_manager.rs	hard	implemented	F1	L1-location	5	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4565f0	graphwar_function_manager.rs::GraphwarFunctionManager::get_function_text	0x220	0x211	src/graphwar_function_manager.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）

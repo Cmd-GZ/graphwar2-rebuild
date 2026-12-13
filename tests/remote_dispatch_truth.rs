@@ -21,6 +21,7 @@ use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
 use gw2_rebuild::turnstate::GameState;
 use gw2_rebuild::Token;
+use gw2_rebuild::math_function::MathFunction;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -588,12 +589,12 @@ impl ServerRemoteHost for RecorderHost {
         ));
     }
 
-    fn function_get(&mut self, owner_id: u32) -> Option<Vec<Token>> {
+    fn function_get(&mut self, owner_id: u32) -> Option<MathFunction> {
         self.calls.push((
             "GraphwarFunctionManager::get_function".into(),
             json!({ "owner_id": owner_id, "returned_some": self.has_function }),
         ));
-        self.has_function.then(|| vec![Token::constant(0.0)])
+        self.has_function.then(|| MathFunction::from_tokens(vec![Token::constant(0.0)]))
     }
 
     fn function_set_active_tick(&mut self, owner_id: u32, active_tick: Option<u32>) {
@@ -930,7 +931,7 @@ fn function_points_uses_real_shot_calculator_and_directional_clip() {
         fn life_set_alive(&mut self, _: u32, _: bool, _: Option<u32>) {}
         fn life_set_queued_death(&mut self, _: u32, _: u32) {}
         fn function_set(&mut self, _: u32, _: &str, _: Option<&str>) {}
-        fn function_get(&mut self, _: u32) -> Option<Vec<Token>> { Some(self.tokens.clone()) }
+        fn function_get(&mut self, _: u32) -> Option<MathFunction> { Some(MathFunction::from_tokens(self.tokens.clone())) }
         fn function_set_active_tick(&mut self, _: u32, _: Option<u32>) {}
         fn function_set_points(&mut self, owner_id: u32, points: Vec<(f64, f64)>) {
             self.saved = Some((owner_id, points));

@@ -15,8 +15,8 @@
 //! | `GraphwarFunctionManager::set_function_points` | `0x489278` (884) | `0x456810` | `:192:41` |
 //! | `GraphwarFunctionManager::get_active_functions_on_tick` | `0x489858` (416) | `0x456df0` | `:208:37` |
 //! | `GraphwarFunctionManager::get_active_functions_on_tick_no_fade` | `0x4899f8` (416) | `0x456f80` | `:213:37` |
-//! | `GraphwarFunctionData::get_function` | `0x488460` (376) | — | 无锚 |
-//! | `GraphwarFunctionData::set_function` | `0x4885d8` (204) | — | 无锚 |
+//! | `GraphwarFunctionData::get_function` | `0x488460` (376) | `0x4558c0` | 无锚，GOT `0x9bacc0` |
+//! | `GraphwarFunctionData::set_function` | `0x4885d8` (204) | `0x51a93d` 写表 | 无锚，Linux 仅观测到内联路径 |
 //! | `GraphwarFunctionData::get_function_fade_on_tick` | `0x4886a4` (336) | `0x455a40` | 无锚，GOT `0x9bbd08` |
 //! | `GraphwarFunctionManager::new` | **内联**（见 §三） | **内联** `0x5236e0` | — |
 //!
@@ -148,13 +148,15 @@ use crate::events::Event;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
-use crate::math_function;
+use crate::math_function::{self, MathFunction};
 use crate::Token;
 
 /// `FunctionState` 是本仓给 112 字节值结构取的名字，字段偏移见 §四。
 ///
-/// 字段顺序与宽度严格对应原版 `GraphwarFunctionData` 与 `GraphwarFunctionManager` 的机器码布局：
-/// - `function: Vec<Token>`（24 B）：`MathFunction::new(corrected_function.unwrap_or(""))` 解析结果；
+/// `tools/function_data_oracle.py` 在两端实测字段偏移、所有权和缺失值。
+/// 首字段与 `Vec<Token>` 同布局，沿用解析器返回类型 `MathFunction` 属推断。
+/// 其余字段的原名未知。
+/// - `function: MathFunction`（24 B）：`MathFunction::new(corrected_function.unwrap_or(""))` 解析结果；
 /// - `function_text: Option<String>`（24 B）：玩家输入的原始函数文本；
 /// - `corrected_function_text: Option<String>`（24 B）：修正后的函数文本；
 /// - `points: Option<Vec<(f64, f64)>>`（24 B）：传入的弹道点列；
@@ -164,7 +166,7 @@ use crate::Token;
 #[repr(C)]
 #[derive(Debug, Default, Clone)]
 pub struct FunctionState {
-    pub function: Vec<Token>,
+    pub function: MathFunction,
     pub function_text: Option<String>,
     pub corrected_function_text: Option<String>,
     pub points: Option<Vec<(f64, f64)>>,
@@ -195,8 +197,9 @@ impl GraphwarFunctionData {
         Self::default()
     }
 
-    /// 对应原版 `GraphwarFunctionData::set_function`：仅写入解析后的 token 列表，其余字段置 `None`。
-    pub fn set_function(&mut self, owner_id: u32, function: Vec<Token>) {
+    /// Android `0x4885d8` 接管函数的缓冲区，同时清掉旧文本、点列和两个 tick。
+    /// Linux `0x51a93d` 和 `0x4561db` 共用 `0x4413b0` 插表，后者也能写入完整元数据。
+    pub fn set_function(&mut self, owner_id: u32, function: MathFunction) {
         self.functions.insert(
             owner_id,
             FunctionState {
@@ -210,8 +213,8 @@ impl GraphwarFunctionData {
         );
     }
 
-    /// 对应原版 `GraphwarFunctionData::get_function`：存在时克隆并返回解析后的 token 列表。
-    pub fn get_function(&self, owner_id: u32) -> Option<Vec<Token>> {
+    /// Linux `0x4558c0`、Android `0x488460`。缺项返回 None，空函数仍返回独立的 Some。
+    pub fn get_function(&self, owner_id: u32) -> Option<MathFunction> {
         self.functions.get(&owner_id).map(|st| st.function.clone())
     }
 
@@ -448,9 +451,8 @@ impl GraphwarFunctionManager {
             .expect("GraphwarFunctionManager requires GraphwarTickHandler")
             .borrow()
             .current_tick;
-        let tokens = math_function::parse(corrected_function.unwrap_or(""));
         let state = FunctionState {
-            function: tokens,
+            function: MathFunction::from_text(corrected_function.unwrap_or("")),
             function_text: Some(function.to_owned()),
             corrected_function_text: corrected_function.map(str::to_owned),
             points: None,
@@ -470,7 +472,7 @@ impl GraphwarFunctionManager {
     }
 
     /// 对应原版 `GraphwarFunctionManager::get_function`。
-    pub fn get_function(&self, owner_id: u32) -> Option<Vec<Token>> {
+    pub fn get_function(&self, owner_id: u32) -> Option<MathFunction> {
         self.data
             .lock()
             .expect("function data mutex poisoned")
