@@ -79,7 +79,7 @@ fn main() {
             if k > 0 {
                 line.push(',');
             }
-            line.push_str(&format!("[{},\"{:016x}\"]", t.tag as u32, t.value.to_bits()));
+            line.push_str(&format!("[{},\"{:016x}\"]", t.tag() as u32, t.value().to_bits()));
         }
         line.push_str("],\"ev\":[");
         for (k, &(x, y, dy)) in xy.iter().enumerate() {

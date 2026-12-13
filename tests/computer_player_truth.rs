@@ -1,6 +1,7 @@
 //! Linux 0x47a720 → 0x478fc0 → 原版事件泵 / std mpsc。由
 //! tools/computer_player_oracle.py 产生外部真值，仅控制线程完成的时间与返回种群。
 
+use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::_scaffold::rng::ChaCha12;
 use gw2_rebuild::graphwar_computer_player_manager::{
     BotParams, ComputerFunctionThread, ComputerPlayers, NewBot, SUBSCRIBED_EVENTS,
@@ -13,17 +14,17 @@ use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_remote_event_handler::{
     assemble_remote_modules, queued_event_to_graphwar_event,
 };
-use gw2_rebuild::{Function, Token};
+use gw2_rebuild::Token;
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 fn individual(i: &Individual) -> Value {
-    let [token] = i.tokens.as_slice() else {
+    let [token] = i.function.tokens() else {
         panic!("{i:?}")
     };
     json!([
-        token.tag as u64,
-        token.value,
+        token.tag() as u64,
+        token.value(),
         i.score,
         i.dist,
         i.hits,
@@ -212,14 +213,14 @@ fn callbacks_and_channel_match_linux() {
             "send" => {
                 let tx = pending.borrow_mut().remove(&arg(1)).unwrap();
                 let first = Individual {
-                    tokens: vec![Token::constant(action[2].as_f64().unwrap())],
+                    function: MathFunction::from_tokens(vec![Token::CONST(action[2].as_f64().unwrap())]),
                     score: 12.5,
                     dist: 10.,
                     hits: action[3].as_i64().unwrap() as u32,
                     esi: arg(4),
                 };
                 let second = Individual {
-                    tokens: vec![Token::op(Function::VarX)],
+                    function: MathFunction::from_tokens(vec![Token::VAR_X]),
                     score: 500.,
                     dist: 3.,
                     hits: 0,

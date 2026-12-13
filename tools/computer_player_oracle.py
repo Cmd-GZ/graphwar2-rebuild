@@ -74,6 +74,14 @@ class ComputerPlayer(Evolutionator):
         for address in (0x47a6e0, 0x4785f0, 0x47a6c0, 0x479520, 0x47a700, 0x47a520):
             self.trace(address, lambda _, pc: self.callbacks.append(pc))
 
+        for call in (0x478727, 0x4789b3, 0x4789dc):
+            self.trace(call, self.print_winner)
+
+    def print_winner(self, uc, pc):
+        assert self.rq(uc.reg_read(UC_X86_REG_RDX)) == 0
+        p = uc.reg_read(UC_X86_REG_RSI)
+        self.prints.append((pc, p, self.individual(p)))
+
     def getrandom(self, uc):
         assert uc.reg_read(UC_X86_REG_RDI) == 318
         n = uc.reg_read(UC_X86_REG_RDX)
@@ -157,6 +165,8 @@ class ComputerPlayer(Evolutionator):
     def run(self, op, *args):
         self.row = {'do': [op, *args], 'posted': []}
         self.callbacks = []
+        self.prints = []
+        before = self.bots() if op == 'tick' else []
         if op == 'add':
             self.invoke(0x478fc0, self.manager, *args)
         elif op == 'send':
@@ -173,6 +183,22 @@ class ComputerPlayer(Evolutionator):
         assert self.callbacks == {'turn': [0x47a6c0, 0x479520], 'tick': [0x47a6e0, 0x4785f0],
                                   'remove': [0x47a700, 0x47a520]}.get(op, [])
         self.row['bots'] = self.bots()
+        # Only completed jobs print. Lookup by player and soldier, since a bot
+        # may have a winner for a different soldier when this one's entry is new.
+        previous = {pid: (sid, dict((s[0], s[1]) for s in soldiers))
+                    for pid, _, _, sid, soldiers in before}
+        after = {(pid, s[0]): s[1] for pid, _, _, _, soldiers in self.row['bots'] for s in soldiers}
+        for tag, pid, *_ in self.row['posted']:
+            if tag != 34:
+                continue
+            sid, winners = previous[pid]
+            sent, p, winner = self.prints.pop(0)
+            assert (sent, winner) == (0x478727, after[pid, sid])
+            if sid in winners:
+                pc, old, prior = self.prints.pop(0)
+                assert (pc, prior) == (0x4789b3, winners[sid]) and old != p
+                assert self.prints.pop(0) == (0x4789dc, p, winner)
+        assert not self.prints, self.prints
         return self.row
 
 

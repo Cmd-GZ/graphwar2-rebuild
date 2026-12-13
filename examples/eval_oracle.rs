@@ -151,7 +151,7 @@ fn main() {
                 let ours = eval(&toks, xa, 0.0, 0.0);
                 let tok_json: Vec<String> = toks
                     .iter()
-                    .map(|t| format!("[{},{}]", t.tag as u32, jbits(t.value)))
+                    .map(|t| format!("[{},{}]", t.tag() as u32, jbits(t.value())))
                     .collect();
                 let oy = obs_expl_y.get(si).copied().unwrap_or(f64::NAN);
                 writeln!(

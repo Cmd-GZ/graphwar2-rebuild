@@ -202,7 +202,7 @@ fn main() {
     let out = graphwar_function_evolutionator::evolve(pop, &p, mode, &mut next, &mut score);
     let best = &out[0];
     println!("我们的模型 ({} 代 × {} 种群) 最优 = {:.0}（{} token）",
-             p.generations, p.population, best.score, best.tokens.len());
+             p.generations, p.population, best.score, best.function.len());
     let diff = best.score - real_score;
     if diff.abs() < 1.0 {
         println!("⇒ 打平");

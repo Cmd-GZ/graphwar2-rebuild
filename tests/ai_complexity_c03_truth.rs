@@ -77,24 +77,24 @@ fn prepare_score_tokens_matches_normal_and_diffeq_caller_layout() {
     // Normal, unflipped: [Add, ..source, Const(y0 - f(x0))]
     let normal = prepare_score_tokens(&source, VarMode::Normal, (2.0, 3.5), false);
     assert_eq!(normal.len(), source.len() + 2);
-    assert_eq!(normal[0].tag, Function::Add);
+    assert_eq!(normal[0].tag(), Function::Add);
     assert_eq!(&normal[1..=source.len()], source.as_slice());
-    assert_eq!(normal[source.len() + 1].tag, Function::Const);
+    assert_eq!(normal[source.len() + 1].tag(), Function::Const);
     let expected_offset = 3.5 - eval(&source, 2.0, 0.0, 0.0);
-    assert_eq!(normal[source.len() + 1].value.to_bits(), expected_offset.to_bits());
+    assert_eq!(normal[source.len() + 1].value().to_bits(), expected_offset.to_bits());
 
     // Normal, flipped: evaluates at -x0
     let flipped = prepare_score_tokens(&source, VarMode::Normal, (2.0, 3.5), true);
     assert_eq!(flipped.len(), source.len() + 2);
     let expected_flipped_offset = 3.5 - eval(&source, -2.0, 0.0, 0.0);
-    assert_eq!(flipped[source.len() + 1].value.to_bits(), expected_flipped_offset.to_bits());
+    assert_eq!(flipped[source.len() + 1].value().to_bits(), expected_flipped_offset.to_bits());
 
     // Normal with empty source still inserts Add + Const(y0) (len = 0 + 2 = 2)
     let empty_normal = prepare_score_tokens(&[], VarMode::Normal, (1.5, -4.0), false);
     assert_eq!(empty_normal.len(), 2);
-    assert_eq!(empty_normal[0].tag, Function::Add);
-    assert_eq!(empty_normal[1].tag, Function::Const);
-    assert_eq!(empty_normal[1].value.to_bits(), (-4.0f64).to_bits());
+    assert_eq!(empty_normal[0].tag(), Function::Add);
+    assert_eq!(empty_normal[1].tag(), Function::Const);
+    assert_eq!(empty_normal[1].value().to_bits(), (-4.0f64).to_bits());
 
     // DiffEq: unchanged, len == source_len
     let diffeq = prepare_score_tokens(&source, VarMode::DiffEq, (2.0, 3.5), false);
@@ -332,7 +332,7 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
         "Normal len=4 candidate (v=4+2=6 > limit=5) must take -5e7 penalty, got {}",
         out.survivors[1].score
     );
-    assert_eq!(out.survivors[1].tokens, long_hit, "stored Normal runner-up must stay uncorrected");
+    assert_eq!(out.survivors[1].function.tokens(), long_hit, "stored Normal runner-up must stay uncorrected");
 
     // 1b) DiffEq uses the old loop. One slot scores its current function without a
     // length reset or offset. Only the returned tokens are folded, keeping the coarse score.
@@ -376,7 +376,7 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
     assert_eq!(seen_lens, [5, 5], "calculate_functions_old must pass len = source_len + 2 to coarse & fine scorer");
     assert_eq!(old_out[0].score, 1_000_000.0 - 0.25);
     // Final return simplifies 0*0 -> Const(0.0) (uncorrected, NOT wrapped in +offset).
-    assert_eq!(old_out[0].tokens, vec![Token::constant(0.0)]);
+    assert_eq!(old_out[0].function.tokens(), vec![Token::constant(0.0)]);
 
     // 3) calculate_functions_old (DiffEq mode) passes source_len unchanged.
     let mut seen_diffeq_lens = Vec::new();
@@ -394,5 +394,5 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
         },
     );
     assert_eq!(seen_diffeq_lens, [2, 2], "DiffEq calculate_functions_old must pass unshifted source_len");
-    assert_eq!(old_diffeq[0].tokens, parse("sin(x)"));
+    assert_eq!(old_diffeq[0].function.tokens(), parse("sin(x)"));
 }

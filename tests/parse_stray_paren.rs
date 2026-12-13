@@ -53,10 +53,10 @@ fn got(text: &str) -> Vec<T> {
     parse(text)
         .iter()
         .map(|t: &Token| {
-            if t.tag == Const {
-                T(t.tag as u32, t.value)
+            if t.tag() == Const {
+                T(t.tag() as u32, t.value())
             } else {
-                T(t.tag as u32, 0.0)
+                T(t.tag() as u32, 0.0)
             }
         })
         .collect()
@@ -148,8 +148,8 @@ fn real_corpus_shot_keeps_its_tail() {
     let text = "14/(1+exp(100*(x-19)^2)))+24/(1+exp(100*(x-24)^2)) - 4.323";
     let toks = parse(text);
     assert_eq!(toks.len(), 27, "括号不平衡时不该截断");
-    assert_eq!(toks[0].tag, Sub, "根是 SUB");
-    assert_eq!(toks[1].tag, Add, "左子是 ADD");
-    assert_eq!(toks.last().unwrap().tag, Const);
-    assert_eq!(toks.last().unwrap().value, 4.323);
+    assert_eq!(toks[0].tag(), Sub, "根是 SUB");
+    assert_eq!(toks[1].tag(), Add, "左子是 ADD");
+    assert_eq!(toks.last().unwrap().tag(), Const);
+    assert_eq!(toks.last().unwrap().value(), 4.323);
 }

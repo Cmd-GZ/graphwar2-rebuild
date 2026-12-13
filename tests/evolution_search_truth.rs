@@ -59,9 +59,9 @@ fn encoded(tokens: &[Token]) -> Value {
     Value::Array(
         tokens
             .iter()
-            .map(|t| match t.tag {
-                Function::Const => json!(bits(t.value)),
-                _ => json!(t.tag as u64),
+            .map(|t| match t.tag() {
+                Function::Const => json!(bits(t.value())),
+                _ => json!(t.tag() as u64),
             })
             .collect(),
     )
@@ -190,7 +190,7 @@ impl Case {
         let sent = Value::Array(
             emitted
                 .iter()
-                .map(|v| json!([encoded(&v.tokens), evaluation(v.evaluation())]))
+                .map(|v| json!([encoded(v.function.tokens()), evaluation(v.evaluation())]))
                 .collect(),
         );
         assert_eq!(sent, self.sent, "{name} queued population");

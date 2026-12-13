@@ -87,11 +87,8 @@ fn nudge(v: f64, k: i64) -> f64 {
 fn const_shifted(toks: &[gw2_rebuild::Token], k: i64) -> Vec<gw2_rebuild::Token> {
     toks.iter()
         .map(|t| {
-            if t.tag == gw2_rebuild::Function::Const {
-                gw2_rebuild::Token {
-                    tag: t.tag,
-                    value: nudge(t.value, k),
-                }
+            if let gw2_rebuild::Token::CONST(c) = *t {
+                gw2_rebuild::Token::CONST(nudge(c, k))
             } else {
                 *t
             }

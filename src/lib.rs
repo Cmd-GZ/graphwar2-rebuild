@@ -10,36 +10,8 @@
 
 #![allow(dead_code)]
 
-/// `enum Function` 的判别值，等价于原程序里 16 字节 token 的 `tag` 字段。
-///
-/// 编号不是猜的：`.rodata` 里这些变体名以连续字符串形式存在
-/// （`VAR_X VAR_Y VAR_DY ADD ... CONST LEFT_BRACKET RIGHT_BRACKET`），
-/// 与解析器里产生的编号一一对应。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u64)]
-pub enum Function {
-    VarX = 0,
-    VarY = 1,
-    VarDy = 2,
-    Add = 3,
-    Sub = 4,
-    UnaryMinus = 5,
-    Mul = 6,
-    Divide = 7,
-    Pow = 8,
-    Sqrt = 9,
-    /// 注意：是 log10，不是自然对数。
-    Log = 10,
-    Ln = 11,
-    Exp = 12,
-    Abs = 13,
-    Sin = 14,
-    Cos = 15,
-    Tan = 16,
-    Const = 17,
-    LeftBracket = 18,
-    RightBracket = 19,
-}
+/// 旧版工具以独立整数表示判别值。原版的枚举本体是 `FunctionToken`。
+pub use _scaffold::token::Function;
 
 /// 保留 crate 根的短名。实际类型和片段构造函数均归属原版 function_token 模块。
 pub use function_token::FunctionToken as Token;

@@ -94,27 +94,48 @@ HOME="$H" GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash cli
 
 ## 4. 跨平台编译（Windows x86_64 / Android arm64）
 
-`src/` 中不含 `std::os::unix` 平台专用调用，可直接在 Linux 主机上交叉编译 Windows DLL 与 Android `.so`〔观测〕：
+〔观测〕在 Linux 主机上用默认功能交叉编译 Windows DLL 和 Android `.so`。本节只涉及手写入口。
 
 | 目标三元组 | 所需工具链 | 产物路径 | `.gdextension` 映射 |
 |---|---|---|---|
-| `x86_64-pc-windows-gnu` | 便携 `llvm-mingw`（UCRT；需在库目录软链 `libunwind.a → libgcc_eh.a`、`libclang_rt.builtins → libgcc.a`） | `target/x86_64-pc-windows-gnu/release/gw2_rebuild.dll` | `res://gw2_rebuild.dll` |
-| `aarch64-linux-android` | 便携 Android NDK r27c（`aarch64-linux-android21-clang`） | `target/aarch64-linux-android/release/libgw2_rebuild.so` | `res://android/arm64-v8a/libgw2_rebuild.so` |
+| `x86_64-pc-windows-gnu` | 便携 `llvm-mingw`（UCRT；需在库目录软链 `libunwind.a → libgcc_eh.a`、`libclang_rt.builtins → libgcc.a`） | `$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/gw2_rebuild.dll` | `res://gw2_rebuild.dll` |
+| `aarch64-linux-android` | 便携 Android NDK r27c（`aarch64-linux-android21-clang`） | `$CARGO_TARGET_DIR/aarch64-linux-android/release/libgw2_rebuild.so` | `res://android/arm64-v8a/libgw2_rebuild.so` |
 
-编译示例：
+本机的便携 Rust 工具链已安装这两个目标。`minimp4-sys` 同时使用 `cc` 和 `bindgen`，后者也要指定 NDK 的目标和头文件目录，否则可能读到宿主的 `bits/floatn.h`。
 
 ```bash
+export CARGO_HOME="$PWD/.reference/cargo-home"
+export CARGO_TARGET_DIR="$CARGO_HOME/target-cross"
 LMW=$PWD/.reference/toolkits/llvm-mingw-20240917-ucrt-ubuntu-20.04-x86_64/bin
 NDK=$PWD/.reference/toolkits/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin
+export PATH="$PWD/.reference/rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:$LMW:$PATH"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android21-clang"
+export CC_aarch64_linux_android="$NDK/aarch64-linux-android21-clang"
+export CXX_aarch64_linux_android="$NDK/aarch64-linux-android21-clang++"
+export AR_aarch64_linux_android="$NDK/llvm-ar"
+export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$NDK/../sysroot --target=aarch64-linux-android21"
+cargo build --release --offline --target x86_64-pc-windows-gnu
+cargo build --release --offline --target aarch64-linux-android
 
-PATH="$LMW:$PATH" cargo build --release --offline --target x86_64-pc-windows-gnu
-CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android21-clang" \
-  cargo build --release --offline --target aarch64-linux-android
+WIN="$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release"
+x86_64-w64-mingw32-gcc -O1 -o "$WIN/gdext_probe.exe" tools/gdext_probe.c
+(cd "$WIN" && wine gdext_probe.exe gw2_rebuild.dll)
+cargo test --release --offline --target x86_64-pc-windows-gnu --test function_token_truth --no-run
+wine "$WIN"/deps/function_token_truth-*.exe
 ```
 
-**已验证项**：
-- 产物导出表一致：Windows `gw2_rebuild.dll`（2.79 MB，仅依赖系统 UCRT/Win32 DLL，无额外 mingw 运行库）与 Android `libgw2_rebuild.so`（827 KB，仅依赖 bionic `libc/libm/libdl`）均导出同名 14 符号（`gdext_rust_init` + 13 个 `gw2_*`）〔观测〕。
-- Windows DLL 在 Wine 11.21 下经 PE 版 `gdext_probe` 验证 `LoadLibrary` / `GetProcAddress` / 回调计数 `1/1/1` 通过〔观测（Wine）〕。
+〔观测〕用 `objdump -p` 查看 Windows 导出和依赖，Android 则用 `nm -D --defined-only` 和 `readelf -d`。本机两个构建都导出 `gdext_rust_init` 和 13 个 `gw2_*` 函数。Windows 依赖系统 UCRT 和 Win32 DLL，Android 依赖 `libc`、`libm` 和 `libdl`。在 Wine 下，PE 版 `gdext_probe` 通过 `LoadLibraryA` 与 `GetProcAddress` 加载入口，入口、初始化与反初始化调用次数均为 1。词元测试也通过，非 Linux 目标仅比较 NaN 分类，未要求符号位一致。如果目录有多个同名测试产物，应使用 Cargo 本次打印的路径。
+
+交叉链接 `tools/windows_path_probe.rs` 还需要宿主端过程宏所在的依赖目录。
+
+```bash
+rustc --edition=2021 --crate-type=cdylib --target x86_64-pc-windows-gnu \
+  -C opt-level=3 -C target-feature=+crt-static tools/windows_path_probe.rs \
+  --extern gw2_rebuild="$WIN/libgw2_rebuild.rlib" \
+  -L dependency="$WIN/deps" -L dependency="$CARGO_TARGET_DIR/release/deps" \
+  -o "$WIN/windows_path_probe.dll"
+```
+
 - 平台适配（位于 `src/_scaffold/`）：`rng.rs` 在 Windows 下改用 `std::collections::hash_map::RandomState` 获取系统熵（替代 `/dev/urandom`）；`replaydiff.rs` 在 Windows 下将默认回放路径切至 `%APPDATA%\Godot\app_userdata\Graphwar\replays`。
 
 **尚未在真机验证**：Windows 真机加载 DLL、Android 真机/APK 导出（缺 `export_presets.cfg`、Android SDK 与 JDK）、macOS `.dylib` 及 `arm64` 桌面目标。

@@ -27,7 +27,6 @@ use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, GraphwarPlanePosManager};
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_turn_manager::{GraphwarTurnData, GraphwarTurnManager};
-use crate::math_function::to_text;
 use crate::weak_caller::WeakCaller;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -379,9 +378,13 @@ impl SoldierBotData {
 
     /// 0x4789b3..0x478b26。按格式化文本比较。不同且有净命中、
     /// 零障碍计数才清除，其他不同结果沿用旧标志。
-    pub(crate) fn update(&mut self, population: Vec<Individual>, text: &str) {
+    pub(crate) fn update(&mut self, population: Vec<Individual>) {
         let winner = &population[0];
-        if to_text(&self.winner.tokens) == text {
+        // 0x4789b3 与 0x4789dc 各从下标 0 开始。此处重新打印新胜者，
+        // 0x478727 生成的那份仍归待发送的 FunctionUpdateRequest。
+        let previous = self.winner.function.to_string_recursive(&mut 0);
+        let current = winner.function.to_string_recursive(&mut 0);
+        if previous == current {
             self.through_obstacles = true;
         } else if (winner.hits as i32) > 0 && winner.esi == 0 {
             self.through_obstacles = false;
@@ -491,13 +494,13 @@ impl BotData {
         }
     }
 
-    fn remember(&mut self, soldier: u32, population: Vec<Individual>, text: &str) {
+    fn remember(&mut self, soldier: u32, population: Vec<Individual>) {
         use std::collections::hash_map::Entry;
         match self.soldiers.entry(soldier) {
             Entry::Vacant(slot) => {
                 slot.insert(SoldierBotData::first(population[0].clone()));
             }
-            Entry::Occupied(mut slot) => slot.get_mut().update(population, text),
+            Entry::Occupied(mut slot) => slot.get_mut().update(population),
         }
     }
 }
@@ -777,8 +780,8 @@ impl GraphwarComputerPlayerManager {
             let soldier = thread.soldier_id;
             // 0x4786fb → 0x478e84。原版第 221 行在这里对首个体调用 unwrap。
             let winner = population.first().unwrap();
-            let function = to_text(&winner.tokens);
-            bot.remember(soldier, population, &function);
+            let function = winner.function.to_string_recursive(&mut 0);
+            bot.remember(soldier, population);
             {
                 let mut queue = self.event_queue.borrow_mut();
                 queue.add_event(QueuedEvent::FunctionUpdateRequest {

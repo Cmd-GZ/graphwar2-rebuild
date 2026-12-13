@@ -4,13 +4,33 @@
 //! [`crate::math_function::MathFunction::new`]。例如这里能直接接受 `"1e-2"` 与 `"ˆ"`，
 //! 正则却不会把它们整段传进来。两套入口的真值见 `tools/math_function_oracle.py`。
 
-use crate::Function;
-
-/// 16 字节。只有 `Const` 的 `value` 有意义，原版算子上的另 8 字节未定义。
+/// Linux 0x47ffb0 / Android 0x3c10fc 的格式化分派逐项给出名称。
+/// tag 占 8 字节，只有 CONST 读 +8 的 f64。None 用 tag 20。
+/// 原版是否显式声明 repr 未知，这里固定观测到的判别值布局。
+#[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FunctionToken {
-    pub tag: Function,
-    pub value: f64,
+#[repr(u64)]
+pub enum FunctionToken {
+    VAR_X = 0,
+    VAR_Y = 1,
+    VAR_DY = 2,
+    ADD = 3,
+    SUBTRACT = 4,
+    UNARY_MINUS = 5,
+    MULTIPLY = 6,
+    DIVIDE = 7,
+    POW = 8,
+    SQRT = 9,
+    LOG = 10,
+    LN = 11,
+    EXP = 12,
+    ABS = 13,
+    SIN = 14,
+    COS = 15,
+    TAN = 16,
+    CONST(f64) = 17,
+    LEFT_BRACKET = 18,
+    RIGHT_BRACKET = 19,
 }
 
 /// 原版正则，Linux `0x1c4347`、Android `0x19dcb4` 共 77 字节。
@@ -24,49 +44,40 @@ pub const PI_ALIAS_UNREACHABLE: &str = "pi";
 pub const CARET_ALIAS: char = 'ˆ';
 
 impl FunctionToken {
-    pub const fn op(tag: Function) -> Self {
-        Self { tag, value: 0.0 }
-    }
-
-    pub const fn constant(value: f64) -> Self {
-        Self { tag: Function::Const, value }
-    }
-
     /// `0x4eda69` 经槽 `0x9bac20` 调用。先试浮点数，失败再按字节长度分派。
     /// 未识别返回 tag 20（Linux `0x47fd85`），用 `None` 表示。
     pub fn new(text: &str) -> Option<Self> {
         if let Ok(value) = text.parse::<f64>() {
-            return Some(Self::constant(value));
+            return Some(Self::CONST(value));
         }
-        let tag = match text {
+        Some(match text {
             // 1 字节：0x3c0e90 的 82 项字符跳转表（覆盖 '('.=0x79 即 'y'）
-            "x" => Function::VarX,
-            "y" => Function::VarY,
-            "+" => Function::Add,
-            "-" => Function::Sub,
-            "*" => Function::Mul,
-            "/" => Function::Divide,
-            "^" | "ˆ" => Function::Pow,
-            "(" => Function::LeftBracket,
-            ")" => Function::RightBracket,
-            "n" => return Some(Self::constant(crate::PI)),
-            "e" => return Some(Self::constant(crate::E)),
+            "x" => Self::VAR_X,
+            "y" => Self::VAR_Y,
+            "+" => Self::ADD,
+            "-" => Self::SUBTRACT,
+            "*" => Self::MULTIPLY,
+            "/" => Self::DIVIDE,
+            "^" | "ˆ" => Self::POW,
+            "(" => Self::LEFT_BRACKET,
+            ")" => Self::RIGHT_BRACKET,
+            "n" => Self::CONST(crate::PI),
+            "e" => Self::CONST(crate::E),
             // 2 字节：0x3c0de8 的四次 16 位比较
-            "y'" => Function::VarDy,
-            "ln" => Function::Ln,
-            PI_ALIAS_UNREACHABLE => return Some(Self::constant(crate::PI)),
+            "y'" => Self::VAR_DY,
+            "ln" => Self::LN,
+            PI_ALIAS_UNREACHABLE => Self::CONST(crate::PI),
             // 3 字节：0x3c0ee0 的六次 (16 位 + 8 位) 比较
-            "log" => Function::Log,
-            "abs" => Function::Abs,
-            "sin" => Function::Sin,
-            "cos" => Function::Cos,
-            "tan" => Function::Tan,
-            "exp" => Function::Exp,
+            "log" => Self::LOG,
+            "abs" => Self::ABS,
+            "sin" => Self::SIN,
+            "cos" => Self::COS,
+            "tan" => Self::TAN,
+            "exp" => Self::EXP,
             // 4 字节：0x3c0e64 的一次 32 位比较
-            "sqrt" => Function::Sqrt,
+            "sqrt" => Self::SQRT,
             _ => return None,
-        };
-        Some(Self::op(tag))
+        })
     }
 }
 
@@ -82,7 +93,7 @@ pub fn new_with_caret_alias(text: &str) -> Option<FunctionToken> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Token;
+    use crate::{Function, Token};
 
     #[test]
     fn numbers_become_const_tokens() {
@@ -114,8 +125,8 @@ mod tests {
         // 这两个值决定 polish_notation_converter 的深度计数
         assert_eq!(Function::LeftBracket as u64, 18);
         assert_eq!(Function::RightBracket as u64, 19);
-        assert_eq!(new("(").unwrap().tag as u64, 18);
-        assert_eq!(new(")").unwrap().tag as u64, 19);
+        assert_eq!(new("(").unwrap().tag() as u64, 18);
+        assert_eq!(new(")").unwrap().tag() as u64, 19);
     }
 
     #[test]
@@ -143,7 +154,10 @@ mod tests {
 
     #[test]
     fn caret_alias_maps_to_pow() {
-        assert_eq!(new_with_caret_alias("\u{02c6}"), Some(Token::op(Function::Pow)));
+        assert_eq!(
+            new_with_caret_alias("\u{02c6}"),
+            Some(Token::op(Function::Pow))
+        );
     }
 
     #[test]

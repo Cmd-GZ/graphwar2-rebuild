@@ -1009,3 +1009,33 @@ export GW2_SAMPLER_BYTES="$(mktemp)"
 cargo test --offline --lib _scaffold::sampler
 cargo test --offline --release --lib _scaffold::sampler
 ```
+
+## 40. 词元枚举与递归打印
+
+〔观测〕原版的诊断格式化函数以判别值选择名称。Linux 的相对跳转表在 `0x1c1ea8`，`0x4800c5` 通过 `+8` 读取 `CONST` 的浮点载荷。Android 的表在 `0x19b746`。按只读区的字符串排列顺序会漏掉 `SUBTRACT`、`MULTIPLY`、`SQRT` 等名称。`fixtures/function_token_truth.jsonl` 按编号记录实际输出，含 `CONST(-0.0)`、`CONST(inf)` 和两种括号。
+
+| 操作 | Linux x86-64 | Android arm64 |
+|---|---|---|
+| 单词元求值、递归求值 | `0x4eb920`、`0x4eb9d0` | `0x44520c`、`0x4452d4` |
+| 上述两处的报错调用 | `0x4eb9c5`、`0x4ebbda` | `0x4452d0`、`0x445528` |
+| 词元诊断回调、分配字符串 | `0x47ffb0`、`0x91ded0` | `0x3c10fc`、`0x82fa28` |
+| 转文本入口、返回、报错调用 | `0x4ec160`、`0x4ece6c`、`0x4ece9b` | `0x445a38`、`0x446504`、`0x446530` |
+
+〔逐位〕82 个单词元样本中，80 个数值结果取自本机 CPU 上的 Linux 原版。模拟器遇到的差异另列。Linux 的 `log(0)` 和 `ln(0)` 在模拟器中为正 NaN，而本机为负无穷。Android 模拟结果中 `0/0`、`sqrt(-1)` 和 `ln(-1)` 的 NaN 符号位与本机 Linux 不同。〔未知〕模拟器对外部数学函数的转接无法证明 Android 设备上系统库的具体返回位串。
+
+〔逐位〕只有两个括号会真正走到求值错误分支，递归入口先消耗一个词元。脚本在进入 panic 运行时之前检查传参，包括指向该词元的引用、模板、回调与 `src/math_function.rs:184:24`。其余变体由脚本主动传入同一模板与回调以核对名称，不代表它们也会触发错误。
+
+〔观测〕转文本时，两个构建的头三个参数依次是返回槽、函数对象和可变游标，arm64 在这里使用 `x0` 传返回槽。每次递归返回独立的 `String`。Linux 的 `0x4eccb3` 是 `0x4ec160` 内部的 Ghidra 切段。〔逐位〕把 `fixtures/to_text.tsv` 中 1,032 条和 17 个边界输入交给两个构建，按返回顺序比较每次的起止下标、容量和 UTF-8 文本。`fixtures/function_string_truth.jsonl` 共 5,065 次正常子树返回，4 个输入另有 `src/math_function.rs:285:28` 的报错。越界返回零容量空串且游标不动。部分子树已返回再遇到错误时，保留这些子树的记录。
+
+〔观测〕Linux `GraphwarComputerPlayerManager::handle_tick` 在 `0x478727` 传入本轮首个体。已有该士兵的记录时，`0x4789b3` 和 `0x4789dc` 依次传旧、新优胜个体。探针在每处调用前检查游标为零，旧对象与本轮对象不同，最后一次的指针与首次相同。三个调用点均通往 `0x4ec160`。不同常数打印成同一文本的案例见 [电脑玩家](13-ai.md)。
+
+〔推断〕用带数据的枚举和按值返回的 `String` 表达上述布局。原版是否使用显式 `repr`、如何派生格式化实现及局部变量名均未知。复跑命令如下。
+
+```bash
+.reference/venv/bin/python tools/function_token_oracle.py --check
+.reference/venv/bin/python tools/computer_player_oracle.py --check
+cargo test --offline --test function_token_truth --test to_text --test computer_player_truth
+cargo test --offline --lib recursive_strings_match_every_original_return
+cargo test --offline --release --test function_token_truth
+cargo test --offline --release --lib recursive_strings_match_every_original_return
+```

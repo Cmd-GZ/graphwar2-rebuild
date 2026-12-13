@@ -230,7 +230,7 @@ pub fn mutate(tokens: &mut Vec<Token>, next: &mut dyn FnMut() -> u64) -> bool {
 
 /// [`mutate`] 的字流版。
 pub fn mutate_w(tokens: &mut Vec<Token>, w: &mut Words<'_>) -> bool {
-    let any = tokens.iter().any(|t| matches!(t.tag, Function::VarX | Function::VarY | Function::Const));
+    let any = tokens.iter().any(|t| matches!(t, Token::VAR_X | Token::VAR_Y | Token::CONST(_)));
     *tokens = FunctionRandomizer::mutate_fine_tune(std::mem::take(tokens), w);
     any
 }
@@ -539,7 +539,7 @@ where
 /// 一个个体：token 序列 + 一次评分的 **4 个分量**。
 ///
 /// 字段布局与二进制里 **48 字节**的个体逐一对应（`docs/97` §2；T32 复算了拷贝点）：
-/// `Vec<Token>`（24 字节：ptr/len/cap），接着 `score`(`+0x18`)、`dist`(`+0x20`)、
+/// `MathFunction`（24 字节，cap/ptr/len），接着 `score`(`+0x18`)、`dist`(`+0x20`)、
 /// `hits`(`+0x28`)、`esi`(`+0x2c`)，共 48 字节。
 ///
 /// `逐位` 判据：`0x51bcaf` 起用 `rcx = n*3*16`（= `n*48`）算步长，
@@ -548,7 +548,8 @@ where
 #[derive(Debug, Clone, PartialEq)]
 #[repr(C)]
 pub struct Individual {
-    pub tokens: Vec<Token>,
+    /// 0x478727、0x4789b3、0x4789dc 将首 24 字节直接交给 to_string_recursive。
+    pub function: MathFunction,
     /// 排序键（个体 `+0x18` ← 评分结果 `+0x00`）。排序比较器读的就是这个字段。
     pub score: f64,
     /// 距离项（个体 `+0x20` ← 评分结果 `+0x08`）。
@@ -566,12 +567,12 @@ pub struct Individual {
 impl Individual {
     /// 还没评过分的新个体（分数 0、距离项取哨兵、命中 0）。
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, score: 0.0, dist: DIST_SENTINEL, hits: 0, esi: 0 }
+        Self { function: MathFunction::from_tokens(tokens), score: 0.0, dist: DIST_SENTINEL, hits: 0, esi: 0 }
     }
 
     /// 带上一次评分结果的个体。
     pub fn with_evaluation(tokens: Vec<Token>, eval: Evaluation) -> Self {
-        Self { tokens, score: eval.score, dist: eval.dist, hits: eval.hits, esi: eval.esi }
+        Self { function: MathFunction::from_tokens(tokens), score: eval.score, dist: eval.dist, hits: eval.hits, esi: eval.esi }
     }
 
     /// 取出评分四元组（用于两阶段比对）。
@@ -607,7 +608,7 @@ pub fn is_well_formed(tokens: &[Token]) -> bool {
     let mut need: i64 = 1;
     for t in tokens {
         need -= 1;
-        need += arity(t.tag);
+        need += arity(t.tag());
         if need < 0 {
             return false;
         }
@@ -724,13 +725,13 @@ fn fine_pass<F>(
     for rank in 0..FINE_RANKS.min(survivors.len()) {
         // 反汇编：三名各来一次 `call 0x51a750`，xmm0 = 0.01
         let coarse = survivors[rank].evaluation();
-        let fine = score(&survivors[rank].tokens, Phase::Fine);
+        let fine = score(survivors[rank].function.tokens(), Phase::Fine);
         if fine.consistent_with(&coarse) {
             continue; // 一致 → 保留粗评结果，什么都不写
         }
         // 不一致 → 整条换新：生成（0x4ef020）→ 装配（0x4ee0e0）→ 变异（0x4ee720）
         // （三个调用点成对出现：0x51c3f6 / 0x51c40a / 0x51c44c，`docs/97` §3）
-        survivors[rank].tokens = fresh_candidate(mode, w);
+        survivors[rank].function = MathFunction::from_tokens(fresh_candidate(mode, w));
         // 注意：分数字段保持旧值（反汇编只覆盖 Vec 的 ptr/len/cap）。
     }
 }
@@ -814,7 +815,7 @@ where
         // 0x51b829 / 0x51b900。空种群与缺少部分槽走同一路径。
         let fresh;
         let source = if let Some(previous) = pop.get(i) {
-            &previous.tokens
+            &previous.function.tokens
         } else {
             fresh = fresh_candidate(mode, w);
             &fresh
@@ -1254,7 +1255,7 @@ where
             best = accepted;
         }
     }
-    best.tokens = MathFunction::simplify_recursive(&best.tokens, &mut 0);
+    best.function = MathFunction::from_tokens(MathFunction::simplify_recursive(&best.function.tokens, &mut 0));
     vec![best]
 }
 
@@ -1269,13 +1270,13 @@ pub(crate) fn old_generation_w<F>(
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
-    let simplified = MathFunction::simplify_recursive(&best.tokens, &mut 0);
+    let simplified = MathFunction::simplify_recursive(&best.function.tokens, &mut 0);
     let mut candidates = Vec::with_capacity(p.population as usize);
     for slot in 0..p.population {
         let tokens = match slot {
-            0 => best.tokens.clone(),
+            0 => best.function.tokens.clone(),
             1..=20 => fresh_candidate(mode, w),
-            21..=35 => factory_child_w(&best.tokens, mode, w),
+            21..=35 => factory_child_w(best.function.tokens(), mode, w),
             _ => factory_child_w(&simplified, mode, w),
         };
         let evaluation = score(&tokens, Phase::Coarse);
@@ -1283,7 +1284,7 @@ where
     }
     candidates.sort_by(|a, b| score_ordering(b.score, a.score));
     candidates.into_iter().find(|candidate| {
-        let fine = score(&candidate.tokens, Phase::Fine);
+        let fine = score(candidate.function.tokens(), Phase::Fine);
         variant_b_converged(candidate.hits, fine.hits, candidate.dist, fine.dist)
     })
 }
@@ -1325,7 +1326,7 @@ mod old_evolution_tests {
             |_, _| panic!("zero generations must not score"),
         );
         assert_eq!(out.len(), 1);
-        assert!(draws > 0 && is_well_formed(&out[0].tokens));
+        assert!(draws > 0 && is_well_formed(out[0].function.tokens()));
         assert_eq!(out[0].evaluation(), zero);
     }
 
@@ -1346,7 +1347,7 @@ mod old_evolution_tests {
             },
         );
         assert_eq!(phases, [0.5, 0.01]);
-        assert_eq!(out[0].tokens, parse("x"));
+        assert_eq!(out[0].function.tokens(), parse("x"));
         assert_eq!(out[0].evaluation(), Evaluation { score: 10.0, dist: 4.0, hits: 2, esi: 3 });
     }
 
@@ -1379,10 +1380,10 @@ mod old_evolution_tests {
         assert_eq!(out[0].score, 100.0);
         assert_eq!(out[0].dist, 2.0);
         let expected = MathFunction::simplify_recursive(&coarse[2], &mut 0);
-        assert_eq!(out[0].tokens.len(), expected.len());
-        for (a, b) in out[0].tokens.iter().zip(expected) {
-            assert_eq!(a.tag, b.tag);
-            assert_eq!(a.value.to_bits(), b.value.to_bits());
+        assert_eq!(out[0].function.tokens().len(), expected.len());
+        for (a, b) in out[0].function.tokens().iter().zip(expected) {
+            assert_eq!(a.tag(), b.tag());
+            assert_eq!(a.value().to_bits(), b.value().to_bits());
         }
     }
 
@@ -1401,7 +1402,7 @@ mod old_evolution_tests {
             },
         );
         assert_eq!((coarse_calls, fine_calls), (3, 3));
-        assert_eq!(out[0].tokens, parse("x"));
+        assert_eq!(out[0].function.tokens(), parse("x"));
         assert_eq!(out[0].evaluation(), Evaluation { score: 0.0, dist: 0.0, hits: 0, esi: 0 });
     }
 
@@ -1423,7 +1424,7 @@ mod old_evolution_tests {
             &mut || panic!("no mutation slots"), &mut || clock.next().unwrap(),
             |_, _| panic!("budget checked before scoring"),
         );
-        assert_eq!(out[0].tokens, [Token::constant(5.0)]);
+        assert_eq!(out[0].function.tokens(), [Token::constant(5.0)]);
         assert_eq!(out[0].dist, 0.0);
     }
 
@@ -1462,8 +1463,10 @@ mod old_evolution_tests {
         let decode = |text: &str| -> Vec<Token> {
             text.split(',').filter(|s| !s.is_empty()).map(|entry| {
                 let (tag, bits) = entry.split_once(':').unwrap();
-                Token { tag: tags[tag.parse::<usize>().unwrap()],
-                    value: f64::from_bits(u64::from_str_radix(bits, 16).unwrap()) }
+                Token::from_parts(
+                    tags[tag.parse::<usize>().unwrap()],
+                    f64::from_bits(u64::from_str_radix(bits, 16).unwrap()),
+                )
             }).collect()
         };
         let mut checked = 0;
@@ -1481,9 +1484,9 @@ mod old_evolution_tests {
             let expected = decode(fields[6]);
             assert_eq!(got.len(), expected.len(), "{} length", fields[0]);
             for (a, b) in got.iter().zip(expected) {
-                assert_eq!(a.tag, b.tag, "{} tag", fields[0]);
-                if a.tag == Const {
-                    assert_eq!(a.value.to_bits(), b.value.to_bits(), "{} constant", fields[0]);
+                assert_eq!(a.tag(), b.tag(), "{} tag", fields[0]);
+                if a.tag() == Const {
+                    assert_eq!(a.value().to_bits(), b.value().to_bits(), "{} constant", fields[0]);
                 }
             }
             checked += 1;
@@ -1701,7 +1704,7 @@ impl<'a> SoldierEvolver<'a> {
                 )
             }
         };
-        let tokens = survivors.first().map(|ind| ind.tokens.clone()).unwrap_or_default();
+        let tokens = survivors.first().map(|ind| ind.function.tokens.clone()).unwrap_or_default();
         slots.set(soldier_id, tokens.clone(), turn);
         SoldierTurn { soldier_id, turn, tokens, survivors }
     }
@@ -1989,7 +1992,7 @@ mod tests {
     }
 
     fn tags_bits(t: &[Token]) -> Vec<(u64, u64)> {
-        t.iter().map(|x| (x.tag as u64, x.value.to_bits())).collect()
+        t.iter().map(|x| (x.tag() as u64, x.value().to_bits())).collect()
     }
 
     fn parse_key_hex(s: &str) -> [u8; 32] {
@@ -2029,7 +2032,7 @@ mod tests {
     /// 夹具里的 `(tag, value_bits)` → `Token`。
     fn to_tokens(v: &[(u64, u64)]) -> Vec<Token> {
         v.iter()
-            .map(|&(tag, bits)| Token { tag: fn_of_tag(tag), value: f64::from_bits(bits) })
+            .map(|&(tag, bits)| Token::from_parts(fn_of_tag(tag), f64::from_bits(bits)))
             .collect()
     }
 
@@ -2125,8 +2128,8 @@ mod tests {
         let mut values = Vec::new();
         while values.len() < 20_000 {
             let t = draw_token(&mut next, VarMode::Normal);
-            if t.tag == Function::Const {
-                values.push(t.value);
+            if t.tag() == Function::Const {
+                values.push(t.value());
             }
         }
         let n = values.len() as f64;
@@ -2194,11 +2197,11 @@ mod tests {
         assert!(mutate(&mut tokens, &mut next));
         assert_eq!(tokens.len(), 3, "y 应与 x 一样被包成 (op const y)");
         assert!(matches!(
-            tokens[0].tag,
+            tokens[0].tag(),
             Function::Add | Function::Mul | Function::Divide
         ));
-        assert_eq!(tokens[1].tag, Function::Const);
-        assert_eq!(tokens[2].tag, Function::VarY);
+        assert_eq!(tokens[1].tag(), Function::Const);
+        assert_eq!(tokens[2].tag(), Function::VarY);
 
         // ---- T59 真值：真二进制 mutate([VarY]) 的逐 token 结果（含常数的 f64 位型）----
         let real = real_mutate(&[(1, 0)]); // 真二进制的输入 = [VarY]
@@ -2222,7 +2225,7 @@ mod tests {
             let mut tokens = vec![Token::constant(3.0)];
             let mut next = stream(seed * 7919 + 13);
             assert!(mutate(&mut tokens, &mut next));
-            if tokens[0].value != 3.0 {
+            if tokens[0].value() != 3.0 {
                 changed += 1;
             }
         }
@@ -2238,7 +2241,7 @@ mod tests {
         let mut w = Words::new(&mut src);
         let mut t = vec![Token::constant(3.0)];
         assert!(mutate_w(&mut t, &mut w));
-        assert_ne!(t[0].value.to_bits(), 3.0f64.to_bits(), "同 key 下也必须改变");
+        assert_ne!(t[0].value().to_bits(), 3.0f64.to_bits(), "同 key 下也必须改变");
     }
 
     #[test]
@@ -2249,12 +2252,12 @@ mod tests {
         for _ in 0..400 {
             let mut t = tokens.clone();
             mutate(&mut t, &mut next);
-            if t[0].tag == Function::Const && t.len() == 1 {
+            if t[0].tag() == Function::Const && t.len() == 1 {
                 tokens = t;
             }
         }
         assert!(
-            (tokens[0].value - 10.0).abs() > 1e-9,
+            (tokens[0].value() - 10.0).abs() > 1e-9,
             "多轮变异后常数不应仍是原值"
         );
         // T59 真值：真二进制 mutate(Const) 的三个样本值都不是原值，且都是有限数
@@ -2271,12 +2274,12 @@ mod tests {
         assert!(mutate(&mut tokens, &mut next));
         assert_eq!(tokens.len(), 3, "x 应被包成 (op const x)");
         assert!(
-            matches!(tokens[0].tag, Function::Add | Function::Mul | Function::Divide),
+            matches!(tokens[0].tag(), Function::Add | Function::Mul | Function::Divide),
             "最外层应是 +/*/ 之一，实测 {:?}",
-            tokens[0].tag
+            tokens[0].tag()
         );
-        assert_eq!(tokens[1].tag, Function::Const, "中间是常数");
-        assert_eq!(tokens[2].tag, Function::VarX, "原来是 x 的位置仍在最后");
+        assert_eq!(tokens[1].tag(), Function::Const, "中间是常数");
+        assert_eq!(tokens[2].tag(), Function::VarX, "原来是 x 的位置仍在最后");
 
         // ---- T59 真值：真二进制 mutate([VarX]) 的逐 token 结果，常数位型与 [VarY] 相同 ----
         let real = real_mutate(&[(0, 0)]); // 真二进制的输入 = [VarX]
@@ -2352,7 +2355,7 @@ mod tests {
         fn well_formed(tokens: &[Token]) -> bool {
             let mut needed: i64 = 1;
             for t in tokens {
-                match t.tag {
+                match t.tag() {
                     Function::VarX | Function::VarY | Function::Const => needed -= 1,
                     Function::Add
                     | Function::Sub
@@ -2539,7 +2542,7 @@ mod tests {
                 factory_rows += 1;
             }
 
-            let got_tags: Vec<u64> = got.iter().map(|t| t.tag as u64).collect();
+            let got_tags: Vec<u64> = got.iter().map(|t| t.tag() as u64).collect();
             let want_tags: Vec<u64> = want.iter().map(|(tag, _)| *tag).collect();
             assert!(
                 got_tags == want_tags,
@@ -2548,14 +2551,14 @@ mod tests {
                 want_tags
             );
             for (i, (g, w2)) in got.iter().zip(want.iter()).enumerate() {
-                if g.tag != Function::Const {
+                if g.tag() != Function::Const {
                     continue;
                 }
                 assert_eq!(
-                    g.value.to_bits(),
+                    g.value().to_bits(),
                     w2.1,
                     "常数 {i} 的 f64 位型与真二进制不同（{name}）：我方 {} / 二进制 0x{:016x}",
-                    g.value,
+                    g.value(),
                     w2.1
                 );
             }
@@ -2607,7 +2610,7 @@ mod tests {
         assert_eq!(g1.len(), (p.population / p.per_slot) as usize, "应返回 s = 种群/5 个存活者");
         // 来自输入的前 10 个，故意逆序的旧分数不参与预排序。
         for (k, t) in pop.iter().take(10).enumerate() {
-            assert_eq!(seen[k * p.per_slot as usize], t.tokens, "槽 {k} 应按序继承");
+            assert_eq!(seen[k * p.per_slot as usize], t.function.tokens(), "槽 {k} 应按序继承");
         }
         // 克隆必须**重新粗评**（不是沿用父代分数）
         assert!(g1.iter().any(|i| i.score != 0.0), "克隆/子代都应带着自己的评分");
@@ -2669,7 +2672,7 @@ mod tests {
             best.score > 0.0,
             "8 代内应学会命中，最好的分数是 {}（函数 {} 个 token）",
             best.score,
-            best.tokens.len()
+            best.function.len()
         );
     }
 
@@ -2796,7 +2799,7 @@ mod tests {
     fn individual_layout_matches_the_48_byte_stride() {
         // 0x51b440 里 `rcx = n*3*16 = n*48` 是个体步长；评分四元组抄到 +0x18/+0x20/+0x28。
         assert_eq!(std::mem::size_of::<Individual>(), 48, "个体 sizeof");
-        assert_eq!(std::mem::offset_of!(Individual, tokens), 0x00);
+        assert_eq!(std::mem::offset_of!(Individual, function), 0x00);
         assert_eq!(std::mem::offset_of!(Individual, score), 0x18);
         assert_eq!(std::mem::offset_of!(Individual, dist), 0x20);
         assert_eq!(std::mem::offset_of!(Individual, hits), 0x28);
@@ -2879,7 +2882,7 @@ mod tests {
             |t: &[Token], phase| ctx.evaluate(t, phase),
         );
         assert_eq!(out.len(), 1, "s = 种群/5 = 1");
-        assert_ne!(out[0].tokens, straight, "不一致 ⇒ 该名次被换成新随机函数");
+        assert_ne!(out[0].function.tokens(), straight, "不一致 ⇒ 该名次被换成新随机函数");
         // 分数**不写回**：仍是粗评（旧）值（反汇编 0x51c480 只覆盖 Vec）
         assert_eq!(out[0].score, coarse.score, "换新后仍保留旧粗评分数");
     }
@@ -2920,7 +2923,7 @@ mod tests {
             &mut next,
             |t: &[Token], phase| ctx.evaluate(t, phase),
         );
-        assert_eq!(out[0].tokens, straight, "一致 ⇒ 函数原样保留");
+        assert_eq!(out[0].function.tokens(), straight, "一致 ⇒ 函数原样保留");
         assert_eq!(out[0].score, coarse.score, "一致 ⇒ 分数保持粗评");
     }
 
@@ -2988,7 +2991,7 @@ mod tests {
         for _ in 0..N {
             let mut v: Vec<Token> = Vec::new();
             repair(&mut v, VarMode::DiffEq, &mut next);
-            match v.first().map(|t| t.tag) {
+            match v.first().map(|t| t.tag()) {
                 Some(Function::Const) => c += 1,
                 Some(Function::VarX) => x += 1,
                 Some(Function::VarY) => y += 1,
@@ -3016,7 +3019,7 @@ mod tests {
             &mut || panic!("expired budget consumed a random word"),
             scalar_scorer(|_: &[Token]| 0.0), Some(0.0), || clock.next().unwrap(),
         );
-        assert!(out.iter().map(|v| &v.tokens).eq(pop.iter().map(|v| &v.tokens)));
+        assert!(out.iter().map(|v| &v.function).eq(pop.iter().map(|v| &v.function)));
 
         // 原版用严格大于。两次读数相同允许第一代，下一纳秒才停止。
         let mut clock = [t, t, past].into_iter();
@@ -3225,7 +3228,7 @@ mod tests {
         let mut next = stream(0x5157_u64);
         let out = ev.evolve_soldier(&mut slots, 42, 7, const_zero_pop(), &mut next);
         assert_eq!(out.survivors.len(), 1, "种群 5 / 每槽 5 ⇒ s = 1");
-        assert_eq!(out.tokens, out.survivors[0].tokens, "槽里是第 0 名");
+        assert_eq!(out.tokens, out.survivors[0].function.tokens(), "槽里是第 0 名");
         assert_eq!(slots.tokens(42), Some(out.tokens.as_slice()));
         assert_eq!(out.turn, 7);
     }

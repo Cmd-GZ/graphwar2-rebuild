@@ -55,7 +55,7 @@ fn tokens(s: &str) -> Vec<Token> {
                 19 => Function::RightBracket,
                 n => panic!("未知 tag {n}"),
             };
-            Token { tag, value: hex_f64(bits) }
+            Token::from_parts(tag, hex_f64(bits))
         })
         .collect()
 }
@@ -77,12 +77,12 @@ fn parse_matches_reference() {
         let got = parse(src);
         assert_eq!(got.len(), ntok, "「{src}」token 个数不符: 期望 {ntok} 得到 {}", got.len());
         for (i, (g, e)) in got.iter().zip(expected.iter()).enumerate() {
-            assert_eq!(g.tag, e.tag, "「{src}」第 {i} 个 token 的 tag 不符");
+            assert_eq!(g.tag(), e.tag(), "「{src}」第 {i} 个 token 的 tag 不符");
             assert!(
-                same(g.value, e.value),
+                same(g.value(), e.value()),
                 "「{src}」第 {i} 个 token 的值不符: {} vs {}",
-                g.value,
-                e.value
+                g.value(),
+                e.value()
             );
         }
         n += 1;

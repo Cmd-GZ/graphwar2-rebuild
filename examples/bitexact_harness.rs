@@ -82,7 +82,7 @@ fn rd_tokens(s: &str) -> Vec<Token> {
         }
         let (t, b) = item.split_once(':').expect("token needs tag:bits");
         let tag = tag_of(t.parse::<u64>().expect("bad tag")).expect("tag > 19 我方 Function 装不进");
-        out.push(Token { tag, value: rd_hex(b) });
+        out.push(Token::from_parts(tag, rd_hex(b)));
     }
     out
 }
@@ -90,7 +90,7 @@ fn rd_tokens(s: &str) -> Vec<Token> {
 fn wr_tokens(out: &mut impl Write, toks: &[Token]) -> io::Result<()> {
     write!(out, "{}", toks.len())?;
     for t in toks {
-        write!(out, "|{}:{}", t.tag as u64, hex16(t.value))?;
+        write!(out, "|{}:{}", t.tag() as u64, hex16(t.value()))?;
     }
     Ok(())
 }

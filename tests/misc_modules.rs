@@ -62,10 +62,10 @@ mod function_token_tests {
 
     #[test]
     fn brackets_are_18_and_19() {
-        assert_eq!(tok("(").tag as u64, 18);
-        assert_eq!(tok(")").tag as u64, 19);
-        assert_eq!(tok("(").tag, Function::LeftBracket);
-        assert_eq!(tok(")").tag, Function::RightBracket);
+        assert_eq!(tok("(").tag() as u64, 18);
+        assert_eq!(tok(")").tag() as u64, 19);
+        assert_eq!(tok("(").tag(), Function::LeftBracket);
+        assert_eq!(tok(")").tag(), Function::RightBracket);
     }
 
     #[test]
@@ -168,12 +168,12 @@ mod polish_tests {
         );
         for (i, (g, (tag, val))) in got.iter().zip(real).enumerate() {
             assert_eq!(
-                g.tag, *tag,
+                g.tag(), *tag,
                 "reorder({infix_tokens:?}) 第 {i} 个 token 的 tag 与真二进制 0x4f5450 不一致"
             );
             if *tag == Function::Const {
                 assert_eq!(
-                    g.value.to_bits(),
+                    g.value().to_bits(),
                     val.to_bits(),
                     "reorder({infix_tokens:?}) 第 {i} 个 CONST 的 value 位型与真二进制不一致"
                 );
@@ -230,7 +230,7 @@ mod polish_tests {
         assert_eq!(out.len(), 5, "真值 M05：输出 5 个 token");
         assert!(!out
             .iter()
-            .any(|t| matches!(t.tag, Function::LeftBracket | Function::RightBracket)));
+            .any(|t| matches!(t.tag(), Function::LeftBracket | Function::RightBracket)));
     }
 
     #[test]
@@ -312,8 +312,8 @@ mod polish_tests {
     ///   （补洞的是转换器，不是分词器）。
     #[test]
     fn raw_sub_and_contextual_minus_are_distinct() {
-        assert_eq!(ft::new("-").unwrap().tag, Function::Sub);
-        assert_ne!(ft::new("-").unwrap().tag, Function::UnaryMinus);
+        assert_eq!(ft::new("-").unwrap().tag(), Function::Sub);
+        assert_ne!(ft::new("-").unwrap().tag(), Function::UnaryMinus);
         // 真值 M11：4 17:0 0
         assert_reorder(
             &["-", "x"],

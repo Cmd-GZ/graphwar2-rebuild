@@ -1,4 +1,4 @@
-/* 用 dlopen 直接验证重建出的 .so 是否符合 GDExtension 的入口约定。
+/* 在 Linux 或 Windows 上验证重建的动态库是否符合 GDExtension 的入口约定。
  *
  * 这一步不需要 Godot：它模拟 Godot 的调用序列——
  *   dlopen -> dlsym(gdext_rust_init) -> 传入 get_proc_address 与初始化结构 ->
@@ -8,7 +8,20 @@
  *   gcc -o /tmp/gdext_probe tools/gdext_probe.c -ldl
  *   /tmp/gdext_probe <path-to-libgw2_rebuild.so>
  */
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#define load_library(path) LoadLibraryA(path)
+#define load_symbol(handle, symbol) GetProcAddress((HMODULE)(handle), (symbol))
+#define close_library(handle) FreeLibrary((HMODULE)(handle))
+#define report_error(step) printf("FAIL %s: Win32 error %lu\n", step, GetLastError())
+#else
 #include <dlfcn.h>
+#define load_library(path) dlopen(path, RTLD_NOW)
+#define load_symbol(handle, symbol) dlsym(handle, symbol)
+#define close_library(handle) dlclose(handle)
+#define report_error(step) printf("FAIL %s: %s\n", step, dlerror())
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -33,20 +46,20 @@ static void *stub_get_proc(const char *name) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2) { printf("usage: %s <lib.so>\n", argv[0]); return 64; }
+    if (argc < 2) { printf("usage: %s <library>\n", argv[0]); return 64; }
 
-    void *h = dlopen(argv[1], RTLD_NOW);
-    if (!h) { printf("FAIL dlopen: %s\n", dlerror()); return 1; }
+    void *h = load_library(argv[1]);
+    if (!h) { report_error("load_library"); return 1; }
 
-    entry_t entry = (entry_t)dlsym(h, "gdext_rust_init");
-    if (!entry) { printf("FAIL dlsym(gdext_rust_init): %s\n", dlerror()); return 1; }
+    entry_t entry = (entry_t)load_symbol(h, "gdext_rust_init");
+    if (!entry) { report_error("gdext_rust_init"); close_library(h); return 1; }
     printf("ok   dlsym(gdext_rust_init) = %p\n", (void *)entry);
 
-    count_t n_entry = (count_t)dlsym(h, "gw2_rebuild_entry_calls");
-    count_t n_resolved = (count_t)dlsym(h, "gw2_rebuild_resolved_count");
-    const char *(*names)(void) = (const char *(*)(void))dlsym(h, "gw2_rebuild_requested_names");
-    count_t n_init = (count_t)dlsym(h, "gw2_rebuild_initialize_calls");
-    count_t n_deinit = (count_t)dlsym(h, "gw2_rebuild_deinitialize_calls");
+    count_t n_entry = (count_t)load_symbol(h, "gw2_rebuild_entry_calls");
+    count_t n_resolved = (count_t)load_symbol(h, "gw2_rebuild_resolved_count");
+    const char *(*names)(void) = (const char *(*)(void))load_symbol(h, "gw2_rebuild_requested_names");
+    count_t n_init = (count_t)load_symbol(h, "gw2_rebuild_initialize_calls");
+    count_t n_deinit = (count_t)load_symbol(h, "gw2_rebuild_deinitialize_calls");
 
     init_t init;
     memset(&init, 0, sizeof init);
@@ -93,7 +106,7 @@ int main(int argc, char **argv) {
         failed |= (r != 0);
     }
 
-    dlclose(h);
+    close_library(h);
     printf(failed ? "RESULT: FAIL\n" : "RESULT: PASS\n");
     return failed ? 2 : 0;
 }

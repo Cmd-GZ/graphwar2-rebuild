@@ -115,7 +115,7 @@ impl GwMathExpr {
     fn prefix_tags(&self) -> PackedInt32Array {
         let mut out = PackedInt32Array::new();
         for t in &self.tokens {
-            out.push(t.tag as i32);
+            out.push(t.tag() as i32);
         }
         out
     }

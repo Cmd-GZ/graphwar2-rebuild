@@ -33,7 +33,7 @@ fn main() {
         let text = buf.trim_end_matches('\n');
         let cells: Vec<String> = parse(text)
             .iter()
-            .map(|t| format!("{}:{:016x}", t.tag as u32, t.value.to_bits()))
+            .map(|t| format!("{}:{:016x}", t.tag() as u32, t.value().to_bits()))
             .collect();
         println!("{text}\t{}", cells.join(";"));
     }

@@ -82,17 +82,7 @@ impl Case {
         let tokens: Vec<_> = self
             .tags
             .iter()
-            .map(|&(tag, value)| Token {
-                tag: match tag {
-                    0 => Function::VarX,
-                    1 => Function::VarY,
-                    3 => Function::Add,
-                    7 => Function::Divide,
-                    17 => Function::Const,
-                    _ => panic!("unexpected fixture tag {tag}"),
-                },
-                value,
-            })
+            .map(|&(tag, value)| Token::from_parts(Function::ALL[tag as usize], value))
             .collect();
         for &(id, x, y, r, team) in &self.units {
             pos.positions.insert(id, [x, y, r]);

@@ -61,7 +61,7 @@ fn tokens(s: &str) -> Vec<Token> {
                 19 => Function::RightBracket,
                 n => panic!("未知 tag {n}"),
             };
-            Token { tag, value: hex_f64(bits) }
+            Token::from_parts(tag, hex_f64(bits))
         })
         .collect()
 }
@@ -87,7 +87,7 @@ fn parse_fixture_exprs() -> Vec<String> {
 }
 
 fn tags(t: &[Token]) -> Vec<Function> {
-    t.iter().map(|t| t.tag).collect()
+    t.iter().map(|t| t.tag()).collect()
 }
 
 fn arity(tag: Function) -> usize {
@@ -111,7 +111,7 @@ fn arity(tag: Function) -> usize {
 
 fn walk_complete(toks: &[Token], pos: &mut usize) -> bool {
     let tag = match toks.get(*pos) {
-        Some(t) => t.tag,
+        Some(t) => t.tag(),
         None => return false,
     };
     *pos += 1;
@@ -135,13 +135,13 @@ fn const_roundtrips(v: f64) -> bool {
 /// 这类流不参与"语义不变"的断言。
 fn pow_with_negated_base(toks: &[Token], pos: &mut usize) -> bool {
     let tag = match toks.get(*pos) {
-        Some(t) => t.tag,
+        Some(t) => t.tag(),
         None => return false,
     };
     if tag == Function::Pow {
         if let Some(first) = toks.get(*pos + 1) {
-            let negated = first.tag == Function::UnaryMinus
-                || (first.tag == Function::Const && first.value.is_sign_negative());
+            let negated = first.tag() == Function::UnaryMinus
+                || (first.tag() == Function::Const && first.value().is_sign_negative());
             if negated {
                 return true;
             }
@@ -238,8 +238,8 @@ fn roundtrip_constants_only_lose_decimal_digits() {
         let t0 = parse(e);
         let s1 = to_text(&t0);
         let t1 = parse(&s1);
-        let c0: Vec<f64> = t0.iter().filter(|t| t.tag == Function::Const).map(|t| t.value).collect();
-        let c1: Vec<f64> = t1.iter().filter(|t| t.tag == Function::Const).map(|t| t.value).collect();
+        let c0: Vec<f64> = t0.iter().filter(|t| t.tag() == Function::Const).map(|t| t.value()).collect();
+        let c1: Vec<f64> = t1.iter().filter(|t| t.tag() == Function::Const).map(|t| t.value()).collect();
         assert_eq!(c0.len(), c1.len(), "{e:?}: 常量个数变了");
         let mut ok = true;
         for (a, b) in c0.iter().zip(c1.iter()) {
@@ -265,8 +265,8 @@ fn roundtrip_constants_only_lose_decimal_digits() {
     for e in &snapped {
         let t0 = parse(e);
         assert!(
-            t0.iter().any(|t| t.tag == Function::Const
-                && (t.value == gw2_rebuild::PI || t.value == gw2_rebuild::E)),
+            t0.iter().any(|t| t.tag() == Function::Const
+                && (t.value() == gw2_rebuild::PI || t.value() == gw2_rebuild::E)),
             "{e:?} 截断了，但它的常量不是 π/e：{:?}",
             t0
         );
@@ -285,7 +285,7 @@ fn semantics_survive_the_roundtrip() {
     for (toks, _) in &cases {
         if !complete(toks)
             || has_negated_pow_base(toks)
-            || !toks.iter().filter(|t| t.tag == Function::Const).all(|t| const_roundtrips(t.value))
+            || !toks.iter().filter(|t| t.tag() == Function::Const).all(|t| const_roundtrips(t.value()))
         {
             continue;
         }

@@ -4,12 +4,16 @@
 
 use crate::function_token::{FunctionToken, TOKEN_PATTERN};
 use crate::polish_notation_converter::PolishNotationConverter;
-use crate::Function::{self, *};
+use crate::Function;
+#[cfg(test)]
+use crate::Function::*;
+use crate::function_token::FunctionToken::*;
 use crate::Token;
 use regex::Regex;
 
 mod to_text;
-pub use to_text::{const_text, is_printable, to_text, try_to_text, InvalidToken, CONST_DECIMALS};
+pub use crate::_scaffold::token::{is_printable, to_text, try_to_text, InvalidToken};
+pub use to_text::{const_text, CONST_DECIMALS};
 
 // ---------------------------------------------------------------------------
 // 1. MathFunction::new 的分词与相邻词元改写
@@ -45,18 +49,18 @@ fn infix(raw: &[Token]) -> Vec<Token> {
     let mut input = Vec::new();
     let Some(&first) = raw.first() else { return input };
     // 0x4edb5f..0x4edb75，首位的减号单独处理。
-    input.push(if first.tag == Sub { Token::op(UnaryMinus) } else { first });
+    input.push(if first == SUBTRACT { UNARY_MINUS } else { first });
     for pair in raw.windows(2) {
         // 0x4edde3 从原始数组读相邻两项。左边是 3..=16 或 18 时还缺操作数。
-        let previous = pair[0].tag;
+        let previous = pair[0].tag();
         let mut next = pair[1];
-        if (3..=16).contains(&(previous as u64)) || previous == LeftBracket {
-            if next.tag == Sub {
-                next = Token::op(UnaryMinus); // 0x4ede28
+        if (3..=16).contains(&(previous as u64)) || previous == Function::LeftBracket {
+            if next == SUBTRACT {
+                next = UNARY_MINUS; // 0x4ede28
             }
-        } else if (0x7fe27_u64 >> next.tag as u64) & 1 != 0 {
+        } else if (0x7fe27_u64 >> next.tag() as u64) & 1 != 0 {
             // 0x4ede40..0x4ede69，左边 x/y/y'/常量/右括号，右边可开始一个项。
-            input.push(Token::op(Mul));
+            input.push(MULTIPLY);
         }
         input.push(next);
     }
@@ -181,7 +185,7 @@ impl FunctionRandomizer {
     pub fn adjust_tokens(self, mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
         let mut missing = 1i32;
         for (i, t) in tokens.iter().enumerate() {
-            missing += TOKEN_ARITY[t.tag as usize];
+            missing += TOKEN_ARITY[t.tag() as usize];
             if missing == 0 {
                 tokens.truncate(i + 1);
                 return tokens;
@@ -189,9 +193,9 @@ impl FunctionRandomizer {
         }
         for _ in 0..missing {
             tokens.push(match rng.word() % 50 {
-                0..=24 => Token::constant(rng.normal(0.0, ADJUST_CONST_RANGE)),
-                42..=49 if self.diff_eq => Token::op(Function::VarY),
-                _ => Token::op(Function::VarX),
+                0..=24 => CONST(rng.normal(0.0, ADJUST_CONST_RANGE)),
+                42..=49 if self.diff_eq => VAR_Y,
+                _ => VAR_X,
             });
         }
         tokens
@@ -206,7 +210,7 @@ impl FunctionRandomizer {
     pub(crate) fn draw_token(self, rng: &mut impl FunctionRng) -> Token {
         let tag = self.draw_tag(rng.word());
         if tag == Function::Const {
-            Token::constant(rng.normal(0.0, ADJUST_CONST_RANGE))
+            CONST(rng.normal(0.0, ADJUST_CONST_RANGE))
         } else {
             Token::op(tag)
         }
@@ -237,28 +241,28 @@ impl FunctionRandomizer {
     /// Linux `0x4ee720`。无可选叶子时原样返回，也不取索引。
     pub fn mutate_fine_tune(mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
         let leaves = tokens.iter().enumerate()
-            .filter(|(_, t)| matches!(t.tag, Function::VarX | Function::VarY | Function::Const));
+            .filter(|(_, t)| matches!(t, VAR_X | VAR_Y | CONST(_)));
         let count = leaves.clone().count();
         if count == 0 {
             return tokens;
         }
         let (i, leaf) = leaves.into_iter().nth(rng.index() % count).unwrap();
-        if leaf.tag == Function::Const {
-            tokens[i].value = if (rng.word() as i32) < 0 {
+        if let CONST(value) = *leaf {
+            tokens[i] = CONST(if (rng.word() as i32) < 0 {
                 rng.normal(0.0, ADJUST_CONST_RANGE)
             } else {
-                leaf.value * (1.0 + rng.normal(0.0, 1.0))
-            };
+                value * (1.0 + rng.normal(0.0, 1.0))
+            });
         } else {
             let c = rng.normal(0.0, ADJUST_CONST_RANGE);
             let op = if (rng.word() as i32) >= 0 {
-                Function::Add
+                ADD
             } else if (rng.word() as i32) >= 0 {
-                Function::Divide
+                DIVIDE
             } else {
-                Function::Mul
+                MULTIPLY
             };
-            tokens.splice(i..i, [Token::op(op), Token::constant(c)]);
+            tokens.splice(i..i, [op, CONST(c)]);
         }
         tokens
     }
@@ -320,16 +324,17 @@ pub(crate) use m_hypot as hypot;
 
 /// 原版 `math_function::MathFunction`。转换器的 output 成为唯一的前缀向量。
 #[derive(Debug, Clone, Default, PartialEq)]
+#[repr(transparent)]
 pub struct MathFunction {
-    tokens: Vec<Token>,
+    pub(crate) tokens: Vec<Token>,
 }
 
 /// 一元算子集合 = 二进制 `0x4ebc45 mov eax,0x1fe20` + `0x4ebc4a bt rax,rbp` 的**立即数位掩码**
 /// （bit{5,9,10,11,12,13,14,15,16} = `NEG`/`SQRT`/`LOG`/`LN`/`EXP`/`ABS`/`SIN`/`COS`/`TAN`）。
-fn is_unary_tag(tag: Function) -> bool {
+fn is_unary_tag(tag: Token) -> bool {
     matches!(
         tag,
-        UnaryMinus | Sqrt | Log | Ln | Exp | Abs | Sin | Cos | Tan
+        UNARY_MINUS | SQRT | LOG | LN | EXP | ABS | SIN | COS | TAN
     )
 }
 
@@ -338,10 +343,10 @@ fn is_unary_tag(tag: Function) -> bool {
 ///
 /// ⇒ 剩下的 tag 只有 5 个（`ADD`/`SUB`/`MUL`/`DIV`/`POW`）走二元臂，
 /// 括号是**叶子**（不配对、不被剥掉），含变量不折。
-fn is_leaf_tag(tag: Function) -> bool {
+fn is_leaf_tag(tag: Token) -> bool {
     matches!(
         tag,
-        VarX | VarY | VarDy | Const | LeftBracket | RightBracket
+        VAR_X | VAR_Y | VAR_DY | CONST(_) | LEFT_BRACKET | RIGHT_BRACKET
     )
 }
 
@@ -388,9 +393,9 @@ impl MathFunction {
     pub fn evaluate_recursive(tokens: &[Token], i: &mut usize, x: f64, y: f64, dy: f64) -> f64 {
         let Some(token) = tokens.get(*i) else { return 0.0 };
         *i += 1;
-        let (left, right) = if is_unary_tag(token.tag) {
+        let (left, right) = if is_unary_tag(*token) {
             (Self::evaluate_recursive(tokens, i, x, y, dy), 0.0)
-        } else if is_leaf_tag(token.tag) {
+        } else if is_leaf_tag(*token) {
             (0.0, 0.0)
         } else {
             let left = Self::evaluate_recursive(tokens, i, x, y, dy);
@@ -399,10 +404,10 @@ impl MathFunction {
         };
 
         // 0x4ebab7 使用带变量值的专用跳表。其余与常量折叠共用算子语义。
-        match token.tag {
-            VarX => x,
-            VarY => y,
-            VarDy => dy,
+        match *token {
+            VAR_X => x,
+            VAR_Y => y,
+            VAR_DY => dy,
             _ => Self::evaluate_token(token, left, right),
         }
     }
@@ -456,8 +461,8 @@ impl MathFunction {
         let mut len = self.tokens.len(); // 4eb83b
         while len != 0 {
             // 4eb83f（首次）+ 4eb8e7（jne 回跳）
-            let first = self.tokens[0].tag; // 4eb864
-            if !matches!(first, Add | Sub) {
+            let first = self.tokens[0]; // 4eb864
+            if !matches!(first, ADD | SUBTRACT) {
                 return; // 4eb868 add -3 / cmp 2 / jae
             }
             let mut n = 1usize; // 4eb870
@@ -465,7 +470,7 @@ impl MathFunction {
             if n != len - 1 {
                 return; // 4eb890..4eb897
             }
-            if self.tokens[len - 1].tag != Const {
+            if !matches!(self.tokens[len - 1], CONST(_)) {
                 return; // 4eb899（读的是 tag 的低 32 位）
             }
             self.tokens.pop(); // 4eb8c0 + 4eb8c3：remove(len-1)
@@ -510,25 +515,25 @@ impl MathFunction {
     /// 两个分派复用同一个 match 是推断，原始调用签名未知
     /// （详见 `simplify_recursive` 的注释与 `docs/06-verification.md` (6-169.3)）。
     pub fn evaluate_token(t: &Token, a: f64, b: f64) -> f64 {
-        match t.tag {
-            VarX | VarY | VarDy => 0.0,
-            Add => a + b,
-            Sub => a - b,
-            UnaryMinus => -a,
-            Mul => a * b,
-            Divide => m_div(a, b),
-            Pow => m_pow(a, b),
-            Sqrt => m_sqrt(a),
-            Log => m_log10(a),
-            Ln => m_ln(a),
-            Exp => crate::_scaffold::elf_math::exp(a),
-            Abs => a.abs(),
-            Sin => a.sin(),
-            Cos => a.cos(),
-            Tan => a.tan(),
-            Const => t.value,
+        match *t {
+            VAR_X | VAR_Y | VAR_DY => 0.0,
+            ADD => a + b,
+            SUBTRACT => a - b,
+            UNARY_MINUS => -a,
+            MULTIPLY => a * b,
+            DIVIDE => m_div(a, b),
+            POW => m_pow(a, b),
+            SQRT => m_sqrt(a),
+            LOG => m_log10(a),
+            LN => m_ln(a),
+            EXP => crate::_scaffold::elf_math::exp(a),
+            ABS => a.abs(),
+            SIN => a.sin(),
+            COS => a.cos(),
+            TAN => a.tan(),
+            CONST(value) => value,
             // 简化器跳过括号叶子。递归求值器直接收到括号时命中此分支。
-            LeftBracket | RightBracket => panic!("Invalid token "),
+            LEFT_BRACKET | RIGHT_BRACKET => panic!("Invalid token {t:?}"),
         }
     }
 
@@ -606,12 +611,12 @@ impl MathFunction {
         let t = tokens[*i];
         *i += 1; // 0x4ebc3f inc rax + 0x4ebc42 mov [rdx],rax
 
-        if is_unary_tag(t.tag) {
+        if is_unary_tag(t) {
             // 0x4ebcba call 0x4ebbe0
             let sub = Self::simplify_recursive(tokens, i);
-            if sub.len() == 1 && sub[0].tag == Const {
+            if let [CONST(value)] = sub.as_slice() {
                 // 0x4ebcd4 cmp dword [r14],0x11 ⇒ 跳表 0x1c3cb4 ⇒ 0x4ebfab 写回 CONST
-                out.push(Token::constant(Self::evaluate_token(&t, sub[0].value, 0.0)));
+                out.push(CONST(Self::evaluate_token(&t, *value, 0.0)));
                 return out;
             }
             // 0x4ebd08..：push(op) 后 extend(子式)（子式**保留**）
@@ -620,7 +625,7 @@ impl MathFunction {
             return out;
         }
 
-        if is_leaf_tag(t.tag) {
+        if is_leaf_tag(t) {
             // 0x4ebc5f..0x4ebc96：叶子原样返回（len = 1）
             out.push(t);
             return out;
@@ -629,17 +634,9 @@ impl MathFunction {
         // 二元（ADD/SUB/MUL/DIV/POW）：0x4ebd87 左、0x4ebda2 右
         let left = Self::simplify_recursive(tokens, i);
         let right = Self::simplify_recursive(tokens, i);
-        if left.len() == 1
-            && right.len() == 1
-            && left[0].tag == Const
-            && right[0].tag == Const
-        {
+        if let ([CONST(a)], [CONST(b)]) = (left.as_slice(), right.as_slice()) {
             // 0x4ebde3 call 0x4eb920
-            out.push(Token::constant(Self::evaluate_token(
-                &t,
-                left[0].value,
-                right[0].value,
-            )));
+            out.push(CONST(Self::evaluate_token(&t, *a, *b)));
             return out;
         }
         // 0x4ebe2d..0x4ebef0：push(op) + extend(左) + extend(右)
@@ -670,8 +667,8 @@ mod parser_tests {
     }
 
     fn encode(tokens: &[Token]) -> String {
-        tokens.iter().map(|t| match t.tag {
-            Const => format!("17:{:016x}", t.value.to_bits()),
+        tokens.iter().map(|t| match t.tag() {
+            Const => format!("17:{:016x}", t.value().to_bits()),
             tag => (tag as u64).to_string(),
         }).collect::<Vec<_>>().join(" ")
     }
@@ -696,7 +693,7 @@ mod parser_tests {
                     assert_eq!(fragments(&normalized), matched, "{text:?}");
                     let tokens = lex(&text);
                     assert_eq!(encode(&tokens), raw, "{text:?}");
-                    pairs.extend(tokens.windows(2).map(|w| (w[0].tag as u64, w[1].tag as u64)));
+                    pairs.extend(tokens.windows(2).map(|w| (w[0].tag() as u64, w[1].tag() as u64)));
                     assert_eq!(encode(&infix(&tokens)), expected, "{text:?}");
                     let function = MathFunction::new(text.clone());
                     assert_eq!(encode(function.tokens()), prefix, "{text:?}");
@@ -718,7 +715,8 @@ mod parser_tests {
                     let output = match value {
                         Ok(y) => format!("{:016x}", y.to_bits()),
                         Err(payload) => {
-                            assert_eq!(payload.downcast_ref::<&str>(), Some(&"Invalid token "));
+                            let expected = format!("Invalid token {:?}", tokens[pos - 1]);
+                            assert_eq!(payload.downcast_ref::<String>(), Some(&expected));
                             "panic".to_owned()
                         }
                     };
@@ -735,7 +733,7 @@ mod parser_tests {
     }
 
     fn tags(text: &str) -> Vec<u32> {
-        parse(text).iter().map(|t| t.tag as u32).collect()
+        parse(text).iter().map(|t| t.tag() as u32).collect()
     }
 
     /// 括号**平衡**的文本：解析结果与"遇到 `)` 就收工"的老实现完全一样。
@@ -778,10 +776,10 @@ mod parser_tests {
         let text = "14/(1+exp(100*(x-19)^2)))+24/(1+exp(100*(x-24)^2)) - 4.323";
         let toks = parse(text);
         assert_eq!(toks.len(), 27, "括号不平衡时不该截断");
-        assert_eq!(toks[0].tag, Sub, "根是 SUB");
-        assert_eq!(toks[1].tag, Add, "左子是 ADD");
-        assert_eq!(toks.last().unwrap().tag, Const);
-        assert_eq!(toks.last().unwrap().value, 4.323);
+        assert_eq!(toks[0].tag(), Sub, "根是 SUB");
+        assert_eq!(toks[1].tag(), Add, "左子是 ADD");
+        assert_eq!(toks.last().unwrap().tag(), Const);
+        assert_eq!(toks.last().unwrap().value(), 4.323);
     }
 
     /// **函数链后面紧跟 `-`：整条链被丢掉，`-` 当一元负号**（`docs/03` §3）。
@@ -879,7 +877,7 @@ mod denom_randomizer_tests {
     use super::*;
 
     fn arity_sum(tokens: &[Token]) -> i32 {
-        tokens.iter().map(|t| TOKEN_ARITY[t.tag as usize]).sum()
+        tokens.iter().map(|t| TOKEN_ARITY[t.tag() as usize]).sum()
     }
 
     #[test]
@@ -945,7 +943,7 @@ mod remove_offset_tests {
     }
 
     fn tags(tokens: &[Token]) -> Vec<u64> {
-        tokens.iter().map(|t| t.tag as u64).collect()
+        tokens.iter().map(|t| t.tag() as u64).collect()
     }
 
     /// 表 1–2：最外层 `± CONST` 被剥掉（`4eb868` 的 {3,4} 两支都走同一条路）。
@@ -998,7 +996,7 @@ mod remove_offset_tests {
     fn keeps_middle_constant() {
         let v = run(vec![Token::op(Function::Add), c(8.0), c(3.0)]);
         assert_eq!(tags(&v), vec![Function::Const as u64]);
-        assert_eq!(v[0].value, 8.0, "留下的必须是**中间**那个 8，不是末位的 3");
+        assert_eq!(v[0].value(), 8.0, "留下的必须是**中间**那个 8，不是末位的 3");
     }
 
     /// 表 6–8：四条"剥不动"的路（首 token 不是 ±、或 n != len-1）。
@@ -1051,7 +1049,7 @@ mod remove_offset_tests {
         let sub = Token::op(Function::Sub);
         let v = run(vec![sub, sub, sub, x, c(1.0), c(2.0), c(3.0)]);
         assert_eq!(tags(&v), vec![0], "真函数：[SUB×3,VAR_X,C1,C2,C3] -> [VAR_X]");
-        assert_eq!(add.tag, Function::Add);
+        assert_eq!(add.tag(), Function::Add);
     }
 
     /// 空表：`4eb83f test rbx,rbx ; je` ⇒ 立刻返回。
@@ -1113,10 +1111,10 @@ mod simplify_tests {
         s.split(',')
             .map(|item| {
                 let (t, b) = item.split_once(':').expect("token 编码 tag:bits");
-                Token {
-                    tag: tag_of(t.parse().unwrap()),
-                    value: f64::from_bits(u64::from_str_radix(&b[2..], 16).unwrap()),
-                }
+                Token::from_parts(
+                    tag_of(t.parse().unwrap()),
+                    f64::from_bits(u64::from_str_radix(&b[2..], 16).unwrap()),
+                )
             })
             .collect()
     }
@@ -1152,16 +1150,16 @@ mod simplify_tests {
                 "{id}: token 数不同（我方 {got:?} / 二进制 {want:?}）"
             );
             for (k, (g, w)) in got.iter().zip(want.iter()).enumerate() {
-                assert_eq!(g.tag, w.tag, "{id}: 第 {k} 个 token 的 tag 不同");
+                assert_eq!(g.tag(), w.tag(), "{id}: 第 {k} 个 token 的 tag 不同");
                 assert_eq!(
-                    g.value.to_bits(),
-                    w.value.to_bits(),
+                    g.value().to_bits(),
+                    w.value().to_bits(),
                     "{id}: 第 {k} 个 token 的 value 位型不同（我方 {:?} / 二进制 0x{:016x}）",
-                    g.value,
-                    w.value.to_bits()
+                    g.value(),
+                    w.value().to_bits()
                 );
             }
-            if got.len() == 1 && got[0].tag == Const && want.len() == 1 {
+            if got.len() == 1 && got[0].tag() == Const && want.len() == 1 {
                 folded += 1;
             }
             n += 1;
@@ -1181,7 +1179,7 @@ mod simplify_tests {
             &mut i,
         );
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].value.to_bits(), 6.0f64.to_bits(), "真值 MUL(2,3) = 6.0");
+        assert_eq!(got[0].value().to_bits(), 6.0f64.to_bits(), "真值 MUL(2,3) = 6.0");
 
         let one_ulp_up = f64::from_bits(3.0f64.to_bits() + 1);
         let mut i = 0;
@@ -1195,12 +1193,12 @@ mod simplify_tests {
         );
         assert_eq!(got.len(), 1);
         assert_ne!(
-            got[0].value.to_bits(),
+            got[0].value().to_bits(),
             6.0f64.to_bits(),
             "输入改 1 ulp 后仍与真值相同 ⇒ 判据是空的"
         );
         assert_eq!(
-            got[0].value.to_bits(),
+            got[0].value().to_bits(),
             (2.0f64 * one_ulp_up).to_bits(),
             "扰动后必须等于 mulsd 的结果"
         );
@@ -1209,21 +1207,18 @@ mod simplify_tests {
     /// 两个集合的**位掩码立即数**与机器码逐位相同（`0x4ebc45` / `0x4ebc50`）。
     #[test]
     fn operator_sets_are_the_two_immediates_from_the_machine_code() {
-        let all = [
-            VarX, VarY, VarDy, Add, Sub, UnaryMinus, Mul, Divide, Pow, Sqrt, Log, Ln, Exp,
-            Abs, Sin, Cos, Tan, Const, LeftBracket, RightBracket,
-        ];
+        let all = Function::ALL;
         let mut unary = 0u32;
         let mut leaf = 0u32;
         for t in all {
-            if is_unary_tag(t) {
+            if is_unary_tag(Token::op(t)) {
                 unary |= 1 << (t as u32);
             }
-            if is_leaf_tag(t) {
+            if is_leaf_tag(Token::op(t)) {
                 leaf |= 1 << (t as u32);
             }
             assert!(
-                !(is_unary_tag(t) && is_leaf_tag(t)),
+                !(is_unary_tag(Token::op(t)) && is_leaf_tag(Token::op(t))),
                 "两个集合不许相交（机器码是两支互斥的 bt）"
             );
         }
@@ -1233,7 +1228,7 @@ mod simplify_tests {
         let binary: Vec<Function> = all
             .iter()
             .copied()
-            .filter(|t| !is_unary_tag(*t) && !is_leaf_tag(*t))
+            .filter(|t| !is_unary_tag(Token::op(*t)) && !is_leaf_tag(Token::op(*t)))
             .collect();
         assert_eq!(binary, vec![Add, Sub, Mul, Divide, Pow]);
     }
@@ -1274,15 +1269,15 @@ mod simplify_tests {
     fn parser_and_evaluator_do_not_fold_but_agree_in_value() {
         let toks = parse("2*3+1");
         assert_eq!(
-            toks.iter().map(|t| t.tag as u64).collect::<Vec<_>>(),
+            toks.iter().map(|t| t.tag() as u64).collect::<Vec<_>>(),
             vec![Add as u64, Mul as u64, Const as u64, Const as u64, Const as u64],
             "解析器不折叠（docs/06-verification.md (6-125.4a) 的值级读数：真解析器给 5 个 token）"
         );
         let mut i = 0;
         let folded = MathFunction::simplify_recursive(&toks, &mut i);
         assert_eq!(folded.len(), 1, "折叠才是把 5 个 token 压成 1 个");
-        assert_eq!(folded[0].tag, Const);
-        assert_eq!(folded[0].value.to_bits(), 7.0f64.to_bits());
+        assert_eq!(folded[0].tag(), Const);
+        assert_eq!(folded[0].value().to_bits(), 7.0f64.to_bits());
         // 折叠不改数值 ⇒ 两条路径的值必须逐位相同（这也是"它不该进玩家求值路径"的
         // 语义依据：接不接它，玩家看到的值都一样，接了只会把 AI 专用的中间结构写进
         // 玩家的函数文本）
@@ -1303,8 +1298,8 @@ mod simplify_tests {
             &mut i,
         );
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].value.to_bits(), 0x401b_ffff_ffff_ffff);
-        assert_ne!(got[0].value.to_bits(), 7.0f64.to_bits());
+        assert_eq!(got[0].value().to_bits(), 0x401b_ffff_ffff_ffff);
+        assert_ne!(got[0].value().to_bits(), 7.0f64.to_bits());
         // (1+1)^(2*2) = 16，不是 2^2
         let mut i = 0;
         let got = MathFunction::simplify_recursive(
@@ -1320,14 +1315,14 @@ mod simplify_tests {
             &mut i,
         );
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].value.to_bits(), 16.0f64.to_bits());
+        assert_eq!(got[0].value().to_bits(), 16.0f64.to_bits());
         // sqrt(-1) 是 `sqrtsd` 给的**负** NaN
         let mut i = 0;
         let got = MathFunction::simplify_recursive(
             &vec![Token::op(Sqrt), Token::constant(-1.0)],
             &mut i,
         );
-        assert_eq!(got[0].value.to_bits(), 0xfff8_0000_0000_0000);
+        assert_eq!(got[0].value().to_bits(), 0xfff8_0000_0000_0000);
     }
 
     /// 部分折叠：外层不可折时，**子式已经被折过了**（`E07` 直证；`I04` 是空右操作数）。
@@ -1345,8 +1340,8 @@ mod simplify_tests {
             &mut i,
         );
         assert_eq!(i, 5);
-        assert_eq!(got.iter().map(|t| t.tag).collect::<Vec<_>>(), vec![Add, VarX, Const]);
-        assert_eq!(got[2].value.to_bits(), 6.0f64.to_bits(), "右子式必须已折成 CONST(6)");
+        assert_eq!(got.iter().map(|t| t.tag()).collect::<Vec<_>>(), vec![Add, VarX, Const]);
+        assert_eq!(got[2].value().to_bits(), 6.0f64.to_bits(), "右子式必须已折成 CONST(6)");
 
         // I04：`[ADD, [ADD,1,2]]` ⇒ 左子式折成 C(3)、右子式是空流 ⇒ 外层不折
         let mut i = 0;
@@ -1360,8 +1355,8 @@ mod simplify_tests {
             &mut i,
         );
         assert_eq!(i, 4);
-        assert_eq!(got.iter().map(|t| t.tag).collect::<Vec<_>>(), vec![Add, Const]);
-        assert_eq!(got[1].value.to_bits(), 3.0f64.to_bits());
+        assert_eq!(got.iter().map(|t| t.tag()).collect::<Vec<_>>(), vec![Add, Const]);
+        assert_eq!(got[1].value().to_bits(), 3.0f64.to_bits());
     }
 }
 
@@ -1392,9 +1387,9 @@ mod randomizer_region_tests {
                     let mut rng = Draws::new(&[r + 85], &[], &[1., 7.5]);
                     let toks = FunctionRandomizer { diff_eq }.create_random_region(&mut rng);
                     assert_eq!(toks.len(), 1);
-                    assert_eq!(toks[0].tag, want, "r={r}");
+                    assert_eq!(toks[0].tag(), want, "r={r}");
                     if want == Function::Const {
-                        assert_eq!(toks[0].value, 7.5);
+                        assert_eq!(toks[0].value(), 7.5);
                         assert_eq!(rng.requested[1], (0., 10.2));
                     }
                     r += 1;

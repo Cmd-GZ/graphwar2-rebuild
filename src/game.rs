@@ -1270,8 +1270,7 @@ impl OfflineMatch {
         };
         if let Some(winner) = out.survivors.first() {
             if let Some(memory) = self.ai_pops.get_mut(&key) {
-                let text = crate::math_function::to_text(&winner.tokens);
-                memory.update(out.survivors.clone(), &text);
+                memory.update(out.survivors.clone());
             } else {
                 self.ai_pops.insert(key, SoldierBotData::first(winner.clone()));
             }

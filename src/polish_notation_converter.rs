@@ -111,12 +111,12 @@ impl PolishNotationConverter {
             // `cmp %r15,%rdi ; jae`），所以 `i == end` 那个 token 也会被扫到。
             while i <= end {
                 // 0x4f5590: cmp %r15,%rdi ; jae 结束扫描
-                let tag = self.input[i].tag;
-                match tag {
+                let token = self.input[i];
+                match token {
                     // 0x4f550c/0x4f5510: cmp $0x12 ; je → inc %eax
-                    Function::LeftBracket => depth += 1,
+                    Token::LEFT_BRACKET => depth += 1,
                     // 0x4f5512/0x4f5518: cmp $0x13 ; → dec %eax
-                    Function::RightBracket => depth -= 1,
+                    Token::RIGHT_BRACKET => depth -= 1,
                     _ => {
                         // 0x4f5533: cmp %r9d,%eax ; jge → 只看 == 的分支
                         if depth < best_depth {
@@ -124,7 +124,7 @@ impl PolishNotationConverter {
                             best_depth = depth;
                         } else if depth == best_depth {
                             if let Some(b) = best {
-                                if take_new(self.input[b].tag, tag) {
+                                if take_new(self.input[b].tag(), token.tag()) {
                                     best = Some(i);
                                 }
                             }
@@ -138,7 +138,7 @@ impl PolishNotationConverter {
             let Some(root) = best else { return };
 
             // ---- 0x4f5490: push root ----
-            let root_tag = self.input[root].tag;
+            let root_tag = self.input[root].tag();
             self.output.push(self.input[root]);
 
             // ---- 0x4f54b4: tag-9 < 8 ⇒ 一元函数，接着扫右边（不递归） ----
@@ -164,13 +164,13 @@ impl PolishNotationConverter {
             }
             if fills_with_zero && self.output.len() == len_before_left {
                 // 0x4f56f7: movq $0x11,(%rax,%rbx,1) —— tag 17 = CONST，值 0.0
-                self.output.push(Token::constant(0.0));
+                self.output.push(Token::CONST(0.0));
             }
             let len_before_right = self.output.len();
             self.reorder_recursive(root + 1, end); // 0x4f5721
             if fills_with_zero && self.output.len() == len_before_right {
                 // 0x4f575f: 同上，右边也补
-                self.output.push(Token::constant(0.0));
+                self.output.push(Token::CONST(0.0));
             }
             return;
         }

@@ -633,7 +633,7 @@ mod denom_truth_tests {
             .split(';')
             .map(|t| {
                 let (tag, val) = t.split_once(':').expect("tag:value");
-                Token { tag: tag_fn(u64::from_str_radix(tag, 10).expect("tag")), value: bits(val) }
+                Token::from_parts(tag_fn(u64::from_str_radix(tag, 10).expect("tag")), bits(val))
             })
             .collect()
     }

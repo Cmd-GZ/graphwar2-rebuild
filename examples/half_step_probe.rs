@@ -281,7 +281,7 @@ fn parse_tokens(s: &str) -> Vec<Token> {
                 19 => Function::RightBracket,
                 n => panic!("未知 tag {n}"),
             };
-            Token { tag, value: hex_f64(bits) }
+            Token::from_parts(tag, hex_f64(bits))
         })
         .collect()
 }

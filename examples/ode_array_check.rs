@@ -146,10 +146,7 @@ fn parse_calc(line: &str, source: &str) -> Option<Calc> {
             let obj = obj.trim_start_matches('{');
             let t = get_u64(obj, "t")?;
             let v = get_str(obj, "v").and_then(f64_of_le)?;
-            tokens.push(Token {
-                tag: tag_of(t)?,
-                value: v,
-            });
+            tokens.push(Token::from_parts(tag_of(t)?, v));
         }
     }
     Some(Calc {

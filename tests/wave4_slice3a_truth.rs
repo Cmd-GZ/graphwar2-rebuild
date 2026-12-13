@@ -280,7 +280,7 @@ fn live_bot_turns_use_the_queue_and_independent_receivers() {
                 let slot = &bot.soldiers[soldier];
                 // 开局 set_function(sid, "", None)。Linux 0x51d080 在
                 // Some([]) 取胜时确实发送空串，普通模式的优胜个体须有表达式。
-                if slot.winner.tokens.is_empty() {
+                if slot.winner.function.is_empty() {
                     assert_eq!(mode, FunctionMode::DiffEqFunction);
                 }
                 assert!(slot.population.is_empty());

@@ -19,10 +19,8 @@ unsafe fn tokens(input: *const WireToken, len: usize) -> Option<Vec<Token>> {
     if input.is_null() && len != 0 { return None; }
     if len == 0 { return Some(Vec::new()); }
     std::slice::from_raw_parts(input, len).iter().map(|raw| {
-        if raw.tag > 19 { return None; }
-        // Production Function is repr(u64), with every discriminant 0..=19 defined.
-        let tag: Function = std::mem::transmute(raw.tag);
-        Some(Token { tag, value: f64::from_bits(raw.bits) })
+        let tag = *Function::ALL.get(usize::try_from(raw.tag).ok()?)?;
+        Some(Token::from_parts(tag, f64::from_bits(raw.bits)))
     }).collect()
 }
 
@@ -52,7 +50,7 @@ pub unsafe extern "C" fn probe_simplify(
     let result = MathFunction::simplify_recursive(&tokens, &mut *index);
     if result.len() > cap { return -1; }
     for (i, token) in result.iter().enumerate() {
-        *output.add(i) = WireToken { tag: token.tag as u64, bits: token.value.to_bits() };
+        *output.add(i) = WireToken { tag: token.tag() as u64, bits: token.value().to_bits() };
     }
     result.len() as i64
 }

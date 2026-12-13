@@ -484,7 +484,7 @@ pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
                 } else {
                     Origin::RandomParent
                 };
-                let mut c = Candidate::new(ind.tokens.clone(), score, origin, slot);
+                let mut c = Candidate::new(ind.function.tokens().to_vec(), score, origin, slot);
                 if origin == Origin::Replaced {
                     c.scored_source = Some(source);
                 }
@@ -651,7 +651,7 @@ pub fn text_of(tokens: &[Token]) -> String {
 
 /// 该序列是否含某个 tag（粗筛用）。
 pub fn contains_tag(tokens: &[Token], tag: Function) -> bool {
-    tokens.iter().any(|t| t.tag == tag)
+    tokens.iter().any(|t| t.tag() == tag)
 }
 
 /// 一个最小的示范局面：射手在原点，两个敌人在斜前方，一个自己在近处。

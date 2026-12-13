@@ -131,7 +131,7 @@ fn parse_calc(line: &str) -> Option<Calc> {
             let obj = obj.trim_start_matches('{');
             let t = get_u64(obj, "t")?;
             let v = get_str(obj, "v").and_then(f64_of_le)?;
-            tokens.push(Token { tag: tag_of(t)?, value: v });
+            tokens.push(Token::from_parts(tag_of(t)?, v));
         }
     }
     Some(Calc {
@@ -257,11 +257,11 @@ fn main() {
             //   `c = y0 − f(flip ? −x0 : x0)` 在 `flip` 取真机值 / 取反值下哪一个对。
             let mut const_bits: Option<u64> = None;
             if c.mode == 0 && c.tokens.len() >= 3 {
-                let first = c.tokens[0].tag;
+                let first = c.tokens[0].tag();
                 let last = *c.tokens.last().unwrap();
-                if (first == Function::Add || first == Function::Sub) && last.tag == Function::Const {
+                if (first == Function::Add || first == Function::Sub) && last.tag() == Function::Const {
                     let sign = if first == Function::Sub { -1.0 } else { 1.0 };
-                    const_bits = Some((sign * last.value).to_bits());
+                    const_bits = Some((sign * last.value()).to_bits());
                 }
             }
             let mut c_flip_ok: Option<bool> = None;

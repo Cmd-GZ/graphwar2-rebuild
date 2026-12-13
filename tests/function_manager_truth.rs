@@ -48,9 +48,9 @@ fn slot(fm: &GraphwarFunctionManager, sid: u32) -> Value {
         .iter()
         .map(|t| {
             [
-                t.tag as u64,
-                if t.tag == Function::Const {
-                    t.value.to_bits()
+                t.tag() as u64,
+                if t.tag() == Function::Const {
+                    t.value().to_bits()
                 } else {
                     0
                 },
