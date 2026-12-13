@@ -332,3 +332,135 @@ fn run(case: &Value) {
         assert_eq!(io.input.len(), row["pending"], "{label}");
     }
 }
+
+/// Full receive path. The source fixture deliberately sends e.g. FunctionInfo and
+/// SoldierInfo in one read cycle. Dispatching each queued event immediately after
+/// its corresponding input frame gives different owner lookup results.
+#[test]
+fn linux_function_packets_to_history_samples_and_windows() {
+    use gw2_rebuild::function_history_recorder::FunctionHistoryRecorder;
+    use gw2_rebuild::graphwar_client_connection_handler::ConnectionState;
+
+    let expected = std::env::var_os("GW2_ORACLE_PYTHON").map(|python| {
+        let output = std::process::Command::new(python)
+            .args(["tools/client_function_oracle.py", "--point-bytes"])
+            .output()
+            .expect("Linux function oracle");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    });
+    let mut compared = 0;
+    let socket = Arc::new(Mutex::new(Socket::default()));
+    let trace = socket.clone();
+    let mut client = GraphwarGameClient::with_transport::<Stream>(
+        None,
+        None,
+        || None,
+        move |ev| trace.lock().unwrap().remote.push(as_value(ev)),
+    );
+    let c = module::<GraphwarClientConnectionHandler<Stream>>(&client);
+    let functions = module::<GraphwarFunctionManager>(&client);
+    let history = module::<FunctionHistoryRecorder>(&client);
+    // The native script runs one idle tick, then the successful worker and
+    // a handshake tick. The worker itself is covered by linux_client_tcp_and_event_pump.
+    client.tick();
+    client.event_handler.process_events();
+    *c.borrow().stream.lock().unwrap() = Some(GraphwarStreamBuffer::new(Stream(socket.clone())));
+    *c.borrow().state.lock().unwrap() = ConnectionState::Connected;
+    client.tick();
+    client.event_handler.process_events();
+    for line in include_str!("../fixtures/client_function_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let label = row["case"].as_str().unwrap();
+        let before = history.borrow().entries().len();
+        {
+            let mut io = socket.lock().unwrap();
+            assert!(io.input.is_empty());
+            io.remote.clear();
+            for pkt in row["frames"].as_array().unwrap() {
+                let bytes = pkt.as_str().unwrap().as_bytes();
+                io.input.extend((bytes.len() as u16).to_be_bytes());
+                io.input.extend(bytes);
+            }
+        }
+        client.tick();
+        let mut events = Vec::new();
+        while let Some((event, _)) = client.event_handler.process_next_event() {
+            events.push(as_value(&queued_event_to_graphwar_event(&event).unwrap()));
+        }
+        assert_eq!(
+            json!(socket.lock().unwrap().remote),
+            row["remote"],
+            "{label}: decoded"
+        );
+        assert!(socket.lock().unwrap().input.is_empty(), "{label}");
+        assert_eq!(json!(events), row["events"], "{label}: queued");
+        let added: Vec<_> = history.borrow().entries()[before..]
+            .iter()
+            .map(|f| json!([f.text, f.player_id, f.soldier_id]))
+            .collect();
+        assert_eq!(json!(added), row["history"], "{label}: history");
+        let f = functions.borrow();
+        let mut ids = f.all_owner_ids();
+        ids.sort_unstable();
+        let records: Vec<_> = ids
+            .into_iter()
+            .map(|sid| {
+                let points = f.get_function_points(sid).map(|pts| {
+                    let bytes: Vec<_> = pts
+                        .iter()
+                        .flat_map(|(x, y)| x.to_le_bytes().into_iter().chain(y.to_le_bytes()))
+                        .collect();
+                    if let Some(ref want) = expected {
+                        let end = compared + bytes.len();
+                        if let Some(offset) = bytes
+                            .iter()
+                            .zip(&want[compared..end])
+                            .position(|(a, b)| a != b)
+                        {
+                            panic!(
+                                "{label} owner {sid} point {} byte {}",
+                                offset / 16,
+                                offset % 16
+                            );
+                        }
+                        compared = end;
+                    }
+                    let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, &byte| {
+                        (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+                    });
+                    json!([pts.len(), format!("{hash:016x}")])
+                });
+                json!({
+                    "id": sid, "text": f.get_function_text(sid),
+                    "corrected": f.get_corrected_function_text(sid),
+                    "points": points, "updated": f.get_function_update_tick(sid),
+                    "active": f.get_function_active_tick(sid),
+                })
+            })
+            .collect();
+        assert_eq!(json!(records), row["records"], "{label}: stored");
+        for sample in row["samples"].as_array().unwrap() {
+            let t = sample["tick"].as_u64().unwrap() as u32;
+            let mut visible = f.get_active_functions_on_tick(t);
+            let mut revealing = f.get_active_functions_on_tick_no_fade(t);
+            visible.sort_unstable();
+            revealing.sort_unstable();
+            assert_eq!(json!(visible), sample["visible"], "{label} {t}");
+            assert_eq!(json!(revealing), sample["revealing"], "{label} {t}");
+            assert_eq!(
+                f.get_function_fade_on_tick(210, t).to_bits(),
+                sample["fade_bits"],
+                "{label} {t}"
+            );
+        }
+    }
+    if let Some(want) = expected {
+        assert_eq!(compared, want.len());
+        assert!(compared > 0);
+    }
+}

@@ -30,12 +30,11 @@
 //! | `0x3e5910` `is_leader` | **已落码（T114 + Unicorn 逐位验收）** | 见 §3 的逐条证据 + `impl GraphwarRemoteEventHandler::is_leader`（单测在 `mod leader_tests`，机器码对拍在 `tests/client_remote_dispatch_truth.rs`）；语义 = **"连接 id 最小的那个玩家是 leader"** |
 //! | `0x3e2830` `handle_server_remote_event`（处理服务端广播） | **已落码（全 41 显式臂 + 33 默认臂）** | 三向（Linux / Android arm64 / Windows 2.0.60）与 Unicorn 机器码对拍（`tools/remote_dispatch_oracle.py`、`fixtures/remote_dispatch_truth.jsonl` 133 例）逐位验收，见 [`GraphwarRemoteEventHandler::handle_server_remote_event`]；对象图接线经 [`ServerRemoteHost`] 抽象，另有若干跨模块 manager 方法缺口留待后续波次补齐 |
 //!
-//! ⚠️ **T49 更正**：这段派发层的**语义**已经搬回本文件（§5）——`WireEvent` / `dispatch` /
-//! `parse_*` / `is_bot_skin` 现在住在这里，`_scaffold/net_events_class.rs` 只剩 GDExtension 外壳。
+//! 实时客户端通过 `GraphwarClientConnectionHandler` 从套接字解码并同步调用
+//! `handle_server_remote_event`。`WireEvent` 是演示检查使用的兼容入口。
+//! 函数、连接确认和障碍消息共用下行分派与完整载荷队列。
+//! 参见 `tools/client_function_oracle.py` 与 `tools/client_connection_oracle.py`。
 //!
-//! 我方现在能指到"远端事件"这条链路的只有**自造桥接**，按 §4 不进复原层：
-//! `src/_scaffold/net_events_class.rs`（`GwNetEvents`：线上事件 → 复原 manager 的派发桥，
-//! 文件头自述"**不是复原物**"，该桥已有局部实现，但不等于原版完整处理器）。
 //! 枚举/判别值侧的证据在 `src/events.rs`（`enum Event`，74 变体）与
 //! `src/graphwar_event_handler.rs`（`DISPATCH_NAME_TAGS`，72 条名字→判别值）。
 //!
@@ -223,6 +222,11 @@ impl GraphwarRemoteEventHandler {
     /// 架构差异：原版函数签名为 `(GraphwarEvent, &Rc<RefCell<GraphwarEventQueue>>, &Weak<RefCell<GraphwarModuleContainer>>)`，
     /// 本实现通过 [`ServerRemoteHost`] 抽象容器查找、队列写入与诊断输出，保证无引擎依赖下可与真值逐位对拍。
     pub fn handle_server_remote_event<H: ServerRemoteHost>(event: ServerRemoteEvent, host: &mut H) {
+        Self::dispatch_server(event, host);
+    }
+
+    // 兼容入口记录 FunctionPoints 和 DestroyObstacle 是否实际调用了写端。
+    fn dispatch_server<H: ServerRemoteHost>(event: ServerRemoteEvent, host: &mut H) -> bool {
         match event {
             ServerRemoteEvent::TickReply { current_tick } => {
                 let state = host.gsm_get_state();
@@ -303,6 +307,8 @@ impl GraphwarRemoteEventHandler {
                     );
                     clip_function_points(&mut points, team, start_x, end_x);
                     host.function_set_points(owner_id, points);
+                } else {
+                    return false;
                 }
             }
             ServerRemoteEvent::ClearObstacles => {
@@ -312,9 +318,10 @@ impl GraphwarRemoteEventHandler {
                 host.obstacle_add(pos_x, pos_y, radius);
             }
             ServerRemoteEvent::DestroyObstacle { pos_x, pos_y, radius } => {
-                if !host.obstacle_has_queued_destruction(pos_x, pos_y, radius) {
-                    host.obstacle_destroy(pos_x, pos_y, radius);
+                if host.obstacle_has_queued_destruction(pos_x, pos_y, radius) {
+                    return false;
                 }
+                host.obstacle_destroy(pos_x, pos_y, radius);
             }
             ServerRemoteEvent::QueueDestroyObstacle { pos_x, pos_y, radius, tick } => {
                 host.obstacle_queue_destroy(pos_x, pos_y, radius, tick);
@@ -388,6 +395,7 @@ impl GraphwarRemoteEventHandler {
                 host.log_unhandled_event(ev);
             }
         }
+        true
     }
 
     /// 原版 `GraphwarRemoteEventHandler::handle_client_remote_event`（服务端接收客户端上行请求分派）：
@@ -3056,27 +3064,8 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
 // ——写在了 `src/_scaffold/net_events_class.rs`（文件头自述"**不是复原物**"），
 // 违反 `AGENTS.md` §4「文件名就是证据」。T36 审计（`docs/06-verification.md` (6-86.4)）把这列为第 ④ 处。
 //
-// # 搬的是什么、没搬什么
-//
-// * **搬**：[`WireEvent`]（30 个线上变体）、[`WireEvent::tag`] / [`WireEvent::name`]、
-//   [`Calls`]、[`dispatch`]（逐事件落点表）、[`parse_team`] 等 6 个"线上字符串 → 判别值"
-//   解析器、[`is_bot_skin`]，以及三个接线小工具 `manager` / `drain` / `set_graphics`；
-// * **没搬**（留在 scaffold，见台账 `a-*` / `n-05`）：`GwNetEvents` 的 40 个 `#[func]`
-//   ——那是 **GDExtension 外壳，原版没有**；`ensure_installed` / `dispatch_installed`
-//   ——那是本仓的 thread-local 通道（原版的对象图是 节点→backend→容器，本层没有）。
-//
-// # 形态差异（诚实登记，别当成逐位复原）
-//
-// 1. 原版分派体吃 **0x48 字节的 tagged union `Event`**，并在体内内联了大量 setter；
-//    本层吃的是解析后的字段（[`WireEvent`]），再调复原 manager 的同名 setter。
-// 2. 判别值 → 落点这张表**逐事件档位不同**：`PosInfo` / `NameInfo` / `Skin|Face|HatGraphics` /
-//    `EntityEffect` / `EffectInfo` / `EntityRemoved` / `TeamInfo` / `RemoveTeam` / `ColorInfo` /
-//    `SoldierInfo` / 三个 `*_mode_info` 是 **观测**（每个 manager 的模块文档都记着自己那几个
-//    调用点地址）；`TargetInfo` / `LifeInfo` / `PlayerInfo` / `Function*` 是 **推断**
-//    （客户端侧入口没有直接证据）；`FunctionFire` 是 **未知**（有意识不接）。
-// 3. 本层用 `KernelBus`（thread-local）取 manager，原版是 `GraphwarBackend +0x220` 的容器
-//    ⇒ 本文件**依赖 scaffold 的接线层**（`crate::_scaffold::root_wiring`）。这不是"复原"，
-//    是把语义放回它该在的文件之后仍然缺少的对象图（登记在 `docs/06-verification.md` (6-99) 遗留）。
+// 演示入口保留解析过的借用字段及调用记录。连接、函数、障碍消息在此处
+// 转回 ServerRemoteEvent。该接线只供调试，线上由下行分派直接处理。
 
 use crate::events::Event;
 use crate::graphwar_color_manager::GraphwarColor;
@@ -3248,14 +3237,12 @@ impl WireEvent<'_> {
 
 /// 一条事件分派后**实际调到的** manager 方法（按调用顺序，形如 `"name_manager::set_name"`）。
 ///
-/// 这是**自检口**：GDScript 侧拿它证明"事件真的进了哪个 manager 的哪个方法"，不用相信注释；
-/// Rust 侧的单测也用它钉住映射表。
+/// 演示入口的诊断记录。原版证据独立取自 ELF。
 pub type Calls = Vec<&'static str>;
 
 /// 把一条事件派发给复原出来的 manager，返回**调到的 manager 方法**。
 ///
-/// 返回空表有两种原因：① 这条事件本来就没有落点（`FunctionFire` / `NewConnection`，见文件头）；
-/// ② 内核通道没装（先调 [`ensure_installed`]）。
+/// 内核通道未安装、字段不能转换或被派发器的前置判断拦下时，返回空表。
 #[cfg(feature = "gdext-bindings")]
 pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
     let Some(bus) = kernel_bus() else {
@@ -3263,9 +3250,11 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
     };
     let mut calls = Calls::new();
     match *ev {
-        WireEvent::NewConnection { .. } => {
-            // 原版各 manager 的 `handle_new_connection_event` 是**服务端**侧"整表重播"，
-            // 客户端收到这条只记 `connection_id`（界面层 `session.gd` 自己管）。
+        WireEvent::NewConnection { connection_id } => {
+            if let Ok(connection_id) = u32::try_from(connection_id) {
+                dispatch_session(&bus, ServerRemoteEvent::NewConnection { connection_id });
+                calls.push("event_queue::connected_to_server");
+            }
         }
         WireEvent::PlayerInfo { player_id, connection_id } => {
             if let (Ok(pid), Ok(cid)) = (u32::try_from(player_id), u32::try_from(connection_id)) {
@@ -3313,8 +3302,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             let tag = Event::EntityRemoved.wire_tag();
             // 每个 manager 自己都订了 `entity_removed_event`（逐 manager 证据见文件头表）。
             if let Some(slot) = manager(&bus, |w| w.plane_pos_manager()) {
-                let inner = Rc::clone(&slot.borrow().0);
-                let _ = inner.borrow().handle_entity_removed_event(tag, id);
+                let _ = slot.borrow().handle_entity_removed_event(tag, id);
                 calls.push("plane_pos_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.name_manager()) {
@@ -3390,30 +3378,23 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             }
         }
         WireEvent::AddObstacle { x, y, radius } => {
-            if let Some(m) = manager(&bus, |w| w.obstacle_manager()) {
-                m.borrow_mut().table.add_obstacle(x, y, radius);
-                calls.push("obstacle_manager::add_obstacle");
-            }
+            dispatch_session(&bus, ServerRemoteEvent::AddObstacle { pos_x: x, pos_y: y, radius });
+            calls.push("obstacle_manager::add_obstacle");
         }
         WireEvent::ClearObstacles => {
-            if let Some(m) = manager(&bus, |w| w.obstacle_manager()) {
-                m.borrow_mut().table.clear_obstacles();
-                calls.push("obstacle_manager::clear_obstacles");
-            }
+            dispatch_session(&bus, ServerRemoteEvent::ClearObstacles);
+            calls.push("obstacle_manager::clear_obstacles");
         }
         WireEvent::QueueDestroyObstacle { x, y, radius, tick } => {
-            // T49：原版 `queue_destroy_obstacle`（`0x3f20f0`）的**键就是线上载荷里的 tick**
-            // （`0x3f20fe mov ebx,edx`，体内没有 `now + delay`）⇒ 这里把 tick 直接当键传；
-            // 负数 tick（线上不会出现）按 0 处理，不 panic。
-            let tick = u32::try_from(tick).unwrap_or(0);
-            if let Some(m) = manager(&bus, |w| w.obstacle_manager()) {
-                m.borrow_mut().table.queue_destroy_obstacle(tick, x, y, radius);
+            if let Ok(tick) = u32::try_from(tick) {
+                dispatch_session(&bus, ServerRemoteEvent::QueueDestroyObstacle {
+                    pos_x: x, pos_y: y, radius, tick,
+                });
                 calls.push("obstacle_manager::queue_destroy_obstacle");
             }
         }
         WireEvent::DestroyObstacle { x, y, radius } => {
-            if let Some(m) = manager(&bus, |w| w.obstacle_manager()) {
-                m.borrow_mut().table.destroy_obstacle(x, y, radius);
+            if dispatch_session(&bus, ServerRemoteEvent::DestroyObstacle { pos_x: x, pos_y: y, radius }) {
                 calls.push("obstacle_manager::destroy_obstacle");
             }
         }
@@ -3514,35 +3495,29 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 }
             }
         }
-        WireEvent::FunctionFire { .. } => {
-            // **没有落点**（证据缺口，见文件头"为什么 FunctionFire 不硬接"）：不猜。
+        WireEvent::FunctionFire { soldier_id } => {
+            if let Ok(soldier_id) = u32::try_from(soldier_id) {
+                dispatch_session(&bus, ServerRemoteEvent::FunctionFire { soldier_id });
+                calls.push("game_state_manager::report_fired_function");
+            }
         }
         WireEvent::FunctionInfo { owner_id, function, corrected } => {
-            let _ = corrected; // 修正文本只做交叉证据；token 槽存的是**原始**函数
-            if let (Ok(id), Some(m)) =
-                (u32::try_from(owner_id), manager(&bus, |w| w.function_manager()))
-            {
-                let tokens = crate::math_function::parse(function);
-                m.borrow_mut().table.set_function(id, tokens);
-                drain(&bus, m.borrow_mut().table.take_outbox());
+            if let Ok(owner_id) = u32::try_from(owner_id) {
+                dispatch_session(&bus, ServerRemoteEvent::FunctionInfo {
+                    owner_id, function: function.into(), corrected_function: Some(corrected.into()),
+                });
                 calls.push("function_manager::set_function");
             }
         }
         WireEvent::FunctionActive { owner_id, active_tick } => {
-            if let (Ok(id), Ok(tick)) = (u32::try_from(owner_id), u32::try_from(active_tick)) {
-                if let Some(m) = manager(&bus, |w| w.function_manager()) {
-                    m.borrow_mut().table.set_function_active_tick(id, tick);
-                    drain(&bus, m.borrow_mut().table.take_outbox());
-                    calls.push("function_manager::set_function_active_tick");
-                }
+            if let (Ok(owner_id), Ok(active_tick)) = (u32::try_from(owner_id), u32::try_from(active_tick)) {
+                dispatch_session(&bus, ServerRemoteEvent::FunctionActive { owner_id, active_tick });
+                calls.push("function_manager::set_function_active_tick");
             }
         }
         WireEvent::FunctionPoints { owner_id, start_x, start_y, end_x } => {
-            let _ = end_x; // 终点只给界面画"落点标记"；表里存的是**起点**
-            if let Ok(id) = u32::try_from(owner_id) {
-                if let Some(m) = manager(&bus, |w| w.function_manager()) {
-                    m.borrow_mut().table.set_function_points(id, start_x, start_y);
-                    drain(&bus, m.borrow_mut().table.take_outbox());
+            if let Ok(owner_id) = u32::try_from(owner_id) {
+                if dispatch_session(&bus, ServerRemoteEvent::FunctionPoints { owner_id, start_x, start_y, end_x }) {
                     calls.push("function_manager::set_function_points");
                 }
             }
@@ -3645,6 +3620,24 @@ pub fn is_bot_skin(s: &str) -> bool {
 // ---------------------------------------------------------------------------
 // 4. 小工具（取 manager / 搬 outbox）
 // ---------------------------------------------------------------------------
+
+/// 复用原版的远端分派。只有条件调用的两条需要为兼容层的调用记录读取结果。
+#[cfg(feature = "gdext-bindings")]
+fn dispatch_session(bus: &Rc<RefCell<KernelBus>>, event: ServerRemoteEvent) -> bool {
+    let bus = bus.borrow();
+    let wiring = bus.wiring();
+    let mut host = ModuleContainerRemoteHost::new(
+        wiring.session_queue(),
+        Rc::downgrade(&wiring.container()),
+    );
+    let called = GraphwarRemoteEventHandler::dispatch_server(event, &mut host);
+    let queue = bus.queue();
+    let mut queue = queue.borrow_mut();
+    for entry in wiring.pump_session() {
+        queue.add_event(entry);
+    }
+    called
+}
 
 /// 从内核通道里按类型取一个 manager（`Rc` 克隆出来，借用只活在这一次调用里）。
 #[cfg(feature = "gdext-bindings")]

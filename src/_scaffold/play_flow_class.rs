@@ -43,15 +43,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::_scaffold::root_wiring::{
-    install_kernel_bus, kernel_bus, FunctionManagerSlot, ObstacleManagerSlot,
-    PlanePosManagerSlot, TickHandlerSlot, Wired, DEMO_LOCAL_PROFILE,
+    install_kernel_bus, kernel_bus, ClientConnection, Wired, DEMO_LOCAL_PROFILE,
 };
 use crate::function_history_recorder::History;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_effect_manager::GraphwarEffectManager;
 use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
-use crate::graphwar_function_manager::{FunctionTable, GraphwarFunctionManager};
+use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_game_state_manager::{PlannedKill, ShotEvent, ShotLifecycle};
 use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
 use crate::graphwar_life_manager::LifeState;
@@ -59,7 +58,7 @@ use crate::graphwar_local_player_manager::{GraphwarLocalPlayerManager, LocalPlay
 use crate::graphwar_mode_manager::GraphwarModeManager;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_name_manager::GraphwarNameManager;
-use crate::graphwar_obstacle_manager::ObstacleTable;
+use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_rank_manager::GraphwarRankManager;
@@ -639,29 +638,45 @@ fn read_of<M: 'static, T, F: FnOnce(&M) -> T>(
     Some(f(&module))
 }
 
-/// **每局一次**：把原版 `GraphwarGameClient::new` 注册的 22 个模块里，除
-/// `GraphwarTurnManager`（由 [`register_fresh_online_turn_manager`] 单独做）与连接槽
-/// （见 [`OnlineModules::skipped`]）之外，全部换成新实例。
+/// 演示入口每局按 `GraphwarGameClient::new` 的顺序处理 22 个槽。
+/// `GraphwarTurnManager` 的探针由 [`register_fresh_online_turn_manager`] 单独替换。
 ///
 /// 顺序 = 原版注册序（`add_module` 进的是 `HashMap`，顺序本身无语义；照抄是为了可核对）。
 /// 每一项都记"改前 / 改后"的状态量 —— 这就是"残留到底存不存在"的可复算读数。
 fn register_fresh_online_match_modules() -> OnlineModules {
     let bus = install_kernel_bus();
-    let container = bus.borrow().wiring().container();
+    let wiring = bus.borrow().wiring().clone();
+    let container = wiring.container();
     let mut out = OnlineModules::default();
 
     // ---- ① GraphwarTickHandler（`new` 0x519690：只订 connected_to_server_event）--------
-    // 状态 = 时钟（`current_tick` / 两对基准）。原版每局取 `SystemTime::now()` 当基准 ⇒
-    // 每局从"刚建"开始；我方装配值本来就是 (0, 0)，重建等于把它退回"刚建"。
+    // 先换内部处理器，随后所有新订阅都绑定在本局。旧实例即使被观察口持有也收不到新事件。
     {
-        let before = read_of::<TickHandlerSlot, _, _>(&container, |s| i64::from(s.0.current_tick));
-        let ok = rereg(&container, TickHandlerSlot(GraphwarTickHandler::default()));
-        let after = read_of::<TickHandlerSlot, _, _>(&container, |s| i64::from(s.0.current_tick));
-        out.resets.push(ModuleReset { name: "GraphwarTickHandler", before, after, ok });
+        let count = |m: &GraphwarTickHandler| i64::from(m.current_tick);
+        let before = read_of::<GraphwarTickHandler, _, _>(&container, count);
+        container.borrow_mut().add_module(wiring.fresh_tick());
+        let after = read_of::<GraphwarTickHandler, _, _>(&container, count);
+        out.resets.push(ModuleReset {
+            name: "GraphwarTickHandler",
+            before,
+            after,
+            ok: after == Some(0),
+        });
     }
 
-    // ---- ② GraphwarClientConnectionHandler —— **不重建**，见 out.skipped -----------------
-    // 我方这一槽是 `ClientConnectionHandlerSlot`（unit 标记，档位 layout）：没有状态可残留。
+    // ② 连接槽保持离线。网络会话由独立的 GraphwarGameClient 持有。
+    {
+        let count = |m: &ClientConnection| i64::from(m.connection_id);
+        let before = read_of::<ClientConnection, _, _>(&container, count);
+        container.borrow_mut().add_module(wiring.fresh_connection());
+        let after = read_of::<ClientConnection, _, _>(&container, count);
+        out.resets.push(ModuleReset {
+            name: "GraphwarClientConnectionHandler",
+            before,
+            after,
+            ok: after == Some(0),
+        });
+    }
 
     // ---- ③ GraphwarLocalPlayerManager（`new` 内联在 0x517690 体内，3 条 subscribe）-----
     // 状态 = `player_ids`（我名下的玩家，**对局数据**）+ `connected` / `connection_id`
@@ -701,42 +716,23 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // 状态 = 位置表（`Arc<Mutex<…>>` 里）。`+0x08` 那条事件队列 `Rc` 是**通道**、不是本局
     // 数据（原版由 `GameClient` 持有并共享给所有 manager）⇒ **结转**。
     {
-        let before = read_of::<PlanePosManagerSlot, _, _>(&container, |s| {
-            s.0.borrow()
-                .data
-                .lock()
-                .map(|d| d.positions.len() as i64)
-                .unwrap_or(-1)
+        let count = |m: &GraphwarPlanePosManager| m.data.lock().map(|d| d.positions.len() as i64).unwrap_or(-1);
+        let before = read_of::<GraphwarPlanePosManager, _, _>(&container, count);
+        container.borrow_mut().add_module(wiring.fresh_plane_pos(bus.borrow().queue()));
+        let after = read_of::<GraphwarPlanePosManager, _, _>(&container, count);
+        out.resets.push(ModuleReset {
+            name: "GraphwarPlanePosManager",
+            before,
+            after,
+            ok: after == Some(0),
         });
-        let queue = read_of::<PlanePosManagerSlot, _, _>(&container, |s| {
-            Rc::clone(&s.0.borrow().event_queue)
-        });
-        match queue {
-            Some(queue) => {
-                let ok = rereg(&container, PlanePosManagerSlot(GraphwarPlanePosManager::with_queue(queue)));
-                let after = read_of::<PlanePosManagerSlot, _, _>(&container, |s| {
-                    s.0.borrow()
-                .data
-                .lock()
-                .map(|d| d.positions.len() as i64)
-                .unwrap_or(-1)
-                });
-                out.resets.push(ModuleReset { name: "GraphwarPlanePosManager", before, after, ok });
-            }
-            // 旧实例里没有队列 ⇒ 没有结转来源，**不**自己造一条（造出来的队列与原版共享的
-            // 那一条不是同一个对象，等于发明通道）。如实记进 skipped。
-            None => out.skipped.push((
-                "GraphwarPlanePosManager",
-                "旧实例不存在 ⇒ 没有可结转的事件队列（不自己造通道）",
-            )),
-        }
     }
 
     {
         use crate::game::GraphwarGameStateManager;
         let count = |g: &GraphwarGameStateManager| i64::from(g.turn_count);
         let before = read_of::<GraphwarGameStateManager, _, _>(&container, count);
-        let fresh = bus.borrow().wiring().fresh_game_state();
+        let fresh = wiring.fresh_game_state();
         container.borrow_mut().add_module(fresh);
         let after = read_of::<GraphwarGameStateManager, _, _>(&container, count);
         out.resets.push(ModuleReset {
@@ -748,15 +744,17 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     }
 
     // ---- ⑧ GraphwarFunctionManager（`new` 0x5236e0：**0 条 subscribe**，正面证据）-------
-    // 两张都是"本局函数"：真布局（32 B）+ 我方函数槽表。
     {
-        let before = read_of::<FunctionManagerSlot, _, _>(&container, |s| s.table.len() as i64);
-        let ok = rereg(
-            &container,
-            FunctionManagerSlot { layout: GraphwarFunctionManager::skeleton(), table: FunctionTable::new() },
-        );
-        let after = read_of::<FunctionManagerSlot, _, _>(&container, |s| s.table.len() as i64);
-        out.resets.push(ModuleReset { name: "GraphwarFunctionManager", before, after, ok });
+        let count = |m: &GraphwarFunctionManager| m.all_owner_ids().len() as i64;
+        let before = read_of::<GraphwarFunctionManager, _, _>(&container, count);
+        container.borrow_mut().add_module(wiring.fresh_functions());
+        let after = read_of::<GraphwarFunctionManager, _, _>(&container, count);
+        out.resets.push(ModuleReset {
+            name: "GraphwarFunctionManager",
+            before,
+            after,
+            ok: after == Some(0),
+        });
     }
 
     // ---- ⑨ GraphwarTargetManager（`new` 0x465910）---------------------------------------
@@ -790,15 +788,18 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     }
 
     // ---- ⑫ GraphwarObstacleManager（`new` 0x3f2360：600000 B 网格 + 1 条 subscribe）-----
-    // 状态量不取（网格 1000×600 没有"条数"口径）；重建本身就是判据（`add_module` 能取回）。
+    // 记录待销毁桶数。网格清空另由坐标读取验证。
     {
-        let ok = rereg(
-            &container,
-            ObstacleManagerSlot {
-                table: ObstacleTable::new(),
-            },
-        );
-        out.resets.push(ModuleReset { name: "GraphwarObstacleManager", before: None, after: None, ok });
+        let count = |m: &GraphwarObstacleManager| m.pending_destroy.len() as i64;
+        let before = read_of::<GraphwarObstacleManager, _, _>(&container, count);
+        container.borrow_mut().add_module(wiring.fresh_obstacles());
+        let after = read_of::<GraphwarObstacleManager, _, _>(&container, count);
+        out.resets.push(ModuleReset {
+            name: "GraphwarObstacleManager",
+            before,
+            after,
+            ok: after == Some(0),
+        });
     }
 
     // ---- ⑬ GraphwarTurnManager —— 由 register_fresh_online_turn_manager() 做（T117）----
@@ -891,13 +892,6 @@ fn register_fresh_online_match_modules() -> OnlineModules {
         let after = read_of::<GraphwarRankManager, _, _>(&container, |m| m.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarRankManager", before, after, ok });
     }
-
-    // 第 2 槽的演示标记不持有连接状态。
-    out.skipped.push((
-        "GraphwarClientConnectionHandler",
-        "我方这一槽是 unit 标记 `ClientConnectionHandlerSlot`（档位 layout），没有状态可残留；\
-         原版那台的状态是连接级（订 connected_to_server_event / tick_event），一局一连接",
-    ));
 
     out
 }
@@ -1405,6 +1399,187 @@ mod tests {
         crate::_scaffold::root_wiring::install_kernel_bus()
     }
 
+    #[test]
+    fn replacing_a_match_isolates_callbacks_and_queued_payloads_even_if_old_handles_survive() {
+        use crate::graphwar_event_queue::QueuedEvent;
+        use std::rc::Rc;
+
+        let bus = fresh_bus();
+        let wiring = bus.borrow().wiring().clone();
+        let old_queue = wiring.session_queue();
+        let old_tick = wiring.tick_handler().unwrap();
+        let old_conn = wiring.client_connection().unwrap();
+        let old_game = wiring.game_state().unwrap();
+        let old_plane = wiring.plane_pos_manager().unwrap();
+        let old_function = wiring.function_manager().unwrap();
+        let old_obstacles = wiring.obstacle_manager().unwrap();
+
+        old_conn.borrow_mut().connection_id = 71;
+        old_function.borrow_mut().set_function(91, "1", Some("1"));
+        old_plane.borrow().set_position(91, [1.0, 2.0, 0.5]);
+        old_obstacles.borrow().add_obstacle([0.0, 0.0], 1.0);
+        old_obstacles
+            .borrow_mut()
+            .queue_destroy_obstacle([0.0, 0.0], 1.0, 1);
+        let result = super::register_fresh_online_match_modules();
+        for (name, before) in [
+            ("GraphwarClientConnectionHandler", 71),
+            ("GraphwarFunctionManager", 1),
+            ("GraphwarObstacleManager", 1),
+            ("GraphwarPlanePosManager", 1),
+        ] {
+            let reset = result.resets.iter().find(|r| r.name == name).unwrap();
+            assert_eq!(
+                (reset.before, reset.after),
+                (Some(before), Some(0)),
+                "{name}"
+            );
+        }
+        assert!(!Rc::ptr_eq(&old_queue, &wiring.session_queue()));
+        assert!(Rc::ptr_eq(
+            &bus.borrow().queue(),
+            &wiring.plane_pos_manager().unwrap().borrow().event_queue
+        ));
+        assert_eq!(Rc::weak_count(&old_conn), 1);
+        assert_eq!(Rc::weak_count(&old_tick), 1);
+        assert_eq!(Rc::weak_count(&old_plane), 1);
+        assert_eq!(Rc::weak_count(&old_game), 1);
+        assert_eq!(Rc::weak_count(&old_obstacles), 1);
+        old_tick.borrow_mut().tick();
+        assert!(old_queue.borrow().len() > 0);
+        assert!(wiring.pump_session().is_empty());
+        assert_eq!(
+            wiring
+                .function_manager()
+                .unwrap()
+                .borrow()
+                .get_function_text(91),
+            None
+        );
+        assert!(!wiring
+            .obstacle_manager()
+            .unwrap()
+            .borrow()
+            .is_obstacle([0.0, 0.0]));
+
+        wiring
+            .session_queue()
+            .borrow_mut()
+            .add_event(QueuedEvent::ConnectedToServer { connection_id: 98 });
+        wiring.tick_handler().unwrap().borrow_mut().tick();
+        let events = wiring.pump_session();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, QueuedEvent::TickRequest))
+                .count(),
+            1
+        );
+        assert_eq!(
+            wiring.client_connection().unwrap().borrow().connection_id,
+            98
+        );
+        assert_eq!(old_conn.borrow().connection_id, 71);
+        assert!(old_obstacles.borrow().is_obstacle([0.0, 0.0]));
+        assert!(old_obstacles.borrow().pending_destroy.contains_key(&1));
+    }
+
+    #[test]
+    fn demo_wire_dispatch_uses_the_client_sampling_and_obstacle_guards() {
+        use crate::graphwar_event_queue::QueuedEvent;
+        use crate::graphwar_remote_event_handler::{dispatch, WireEvent::*};
+
+        let bus = fresh_bus();
+        let wiring = bus.borrow().wiring().clone();
+        let queue = bus.borrow().queue();
+        let _ = queue.borrow_mut().drain_entries();
+        dispatch(&NewConnection { connection_id: 74 });
+        assert_eq!(
+            wiring.client_connection().unwrap().borrow().connection_id,
+            74
+        );
+        let points = FunctionPoints {
+            owner_id: 75,
+            start_x: -1.0,
+            start_y: 0.0,
+            end_x: 1.0,
+        };
+        assert!(dispatch(&points).is_empty());
+        dispatch(&FunctionFire { soldier_id: 75 });
+        dispatch(&FunctionInfo {
+            owner_id: 75,
+            function: "x",
+            corrected: "0",
+        });
+        assert!(dispatch(&points).is_empty());
+        dispatch(&TeamInfo {
+            entity_id: 75,
+            team: "Team1",
+        });
+        assert_eq!(dispatch(&points), ["function_manager::set_function_points"]);
+        dispatch(&FunctionActive {
+            owner_id: 75,
+            active_tick: 51,
+        });
+        let functions = wiring.function_manager().unwrap();
+        let f = functions.borrow();
+        assert_eq!(f.get_function_text(75).as_deref(), Some("x"));
+        assert_eq!(f.get_corrected_function_text(75).as_deref(), Some("0"));
+        assert_eq!(f.get_function_active_tick(75), Some(51));
+        let samples = f.get_function_points(75).unwrap();
+        assert!(samples.len() > 2);
+        assert!(samples
+            .iter()
+            .all(|&(x, y)| (-1.0..=1.0).contains(&x) && y == 0.0));
+        let events = queue.borrow_mut().drain_entries();
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, QueuedEvent::FunctionFire { soldier_id: 75 })));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, QueuedEvent::FunctionPoints {
+            owner_id: 75, start_x: -1.0, start_y: 0.0, end_x
+        } if *end_x == samples.last().unwrap().0)));
+        drop(f);
+
+        dispatch(&AddObstacle {
+            x: 0.0,
+            y: 0.0,
+            radius: 2.0,
+        });
+        dispatch(&QueueDestroyObstacle {
+            x: 0.0,
+            y: 0.0,
+            radius: 0.5,
+            tick: 2,
+        });
+        let destroy = DestroyObstacle {
+            x: 0.0,
+            y: 0.0,
+            radius: 0.5,
+        };
+        assert!(dispatch(&destroy).is_empty());
+        let obstacles = wiring.obstacle_manager().unwrap();
+        for current_tick in [1, 2] {
+            wiring
+                .session_queue()
+                .borrow_mut()
+                .add_event(QueuedEvent::TickEvent { current_tick });
+            let events = wiring.pump_session();
+            assert_eq!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, QueuedEvent::DestroyObstacle { .. })),
+                current_tick == 2
+            );
+            assert_eq!(
+                obstacles.borrow().is_obstacle([0.0, 0.0]),
+                current_tick == 1
+            );
+        }
+        assert_eq!(dispatch(&destroy), ["obstacle_manager::destroy_obstacle"]);
+    }
+
     /// T117：**注册换掉的必须是一台空表**。
     ///
     /// 判据（`fixtures/client_flow2_plan.txt` P2-1）：
@@ -1513,20 +1688,13 @@ mod tests {
             "重建集合 ∪ 跳过集合必须与原版 22 型逐一对应"
         );
         assert_eq!(modules.ok_count(), rebuilt, "每一台重建后都必须能按类型取回：{:?}", modules);
-        let skipped_names: Vec<_> = modules.skipped.iter().map(|(n, _)| *n).collect();
-        assert_eq!(skipped_names, ["GraphwarClientConnectionHandler"]);
+        assert_eq!((rebuilt, skipped), (22, 0));
         // 顺序 = 原版注册序（`add_module` 进 HashMap，顺序无语义；照抄是为了可核对）。
         let names: Vec<&str> = modules.resets.iter().map(|r| r.name).collect();
         assert_eq!(names.first(), Some(&"GraphwarTickHandler"));
         assert_eq!(names.last(), Some(&"GraphwarRankManager"));
-        // 原版注册序里 `TurnManager` 是**第 13** 条（`0x517cc9`，见 §165.2 的表）；
-        // 第 2 槽只保留演示标记。
-        // 都在它前面 ⇒ 重建列表里的下标 = 13 − 1 − 2 = **10**。这条同时钉住了"顺序照抄"。
-        assert_eq!(
-            names.iter().position(|n| *n == "GraphwarTurnManager"),
-            Some(11),
-            "#13 之前仅跳过第 2 槽"
-        );
+        assert_eq!(names[1], "GraphwarClientConnectionHandler");
+        assert_eq!(names[12], "GraphwarTurnManager");
     }
 
     /// T120：**演示装配的残留必须全部消失**（重建前非空 → 重建后空）。
@@ -1576,7 +1744,7 @@ mod tests {
         assert_eq!(count(Wired::TeamManager), Some(2), "演示队伍 2 条");
         assert_eq!(count(Wired::TurnManager), Some(2), "演示回合表 2 个玩家（同时回合支把整表返回）");
 
-        // ② 局开始：给第 2 槽以外的 21 型换上新实例
+        // ② 局开始。按注册顺序替换 22 槽。
         let modules = register_fresh_online_match_modules();
         let _ = register_fresh_online_turn_manager();
         assert_eq!(modules.ok_count(), modules.resets.len(), "全部取回成功：{:?}", modules);
@@ -1605,7 +1773,7 @@ mod tests {
         use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
         use crate::graphwar_player_manager::GraphwarPlayerManager;
         use crate::graphwar_tick_handler::GraphwarTickHandler;
-        use crate::_scaffold::root_wiring::{PlanePosManagerSlot, TickHandlerSlot};
+        use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
         use std::rc::Rc;
 
         let bus = fresh_bus();
@@ -1622,9 +1790,9 @@ mod tests {
             local.borrow_mut().player_ids.push(229); // 对局数据 ⇒ 该清
             let players = g.get_module::<GraphwarPlayerManager>().expect("PlayerManager");
             players.borrow_mut().add_player(229, 7); // 对局数据 ⇒ 该清
-            let tick = g.get_module::<TickHandlerSlot>().expect("TickHandler");
-            tick.borrow_mut().0.current_tick = 42; // 对局内状态 ⇒ 该清
-            Rc::clone(&g.get_module::<PlanePosManagerSlot>().expect("PlanePos").borrow().0.borrow().event_queue)
+            let tick = g.get_module::<GraphwarTickHandler>().expect("TickHandler");
+            tick.borrow_mut().current_tick = 42; // 对局内状态 ⇒ 该清
+            Rc::clone(&g.get_module::<GraphwarPlanePosManager>().expect("PlanePos").borrow().event_queue)
         };
 
         // ② 局开始
@@ -1644,16 +1812,15 @@ mod tests {
             assert_eq!(local.local_profile().name, "cmdgz", "本机配置必须结转（不是对局数据）");
             assert!(local.player_ids.is_empty(), "`player_ids` 是对局数据 ⇒ 必须清空");
             assert_eq!(local.connected, 0, "`connected` 是对局数据 ⇒ 必须清空");
-            let plane = g.get_module::<PlanePosManagerSlot>().expect("PlanePos");
-            let plane = plane.borrow();
-            let plane_mgr = plane.0.borrow();
+            let plane = g.get_module::<GraphwarPlanePosManager>().expect("PlanePos");
+            let plane_mgr = plane.borrow();
             assert!(
                 Rc::ptr_eq(&plane_mgr.event_queue, &queue_before),
                 "事件队列必须结转成**同一条** `Rc`（原版由 GameClient 持有并共享）"
             );
             assert!(plane_mgr.data.lock().map(|d| d.positions.is_empty()).unwrap_or(false), "位置表必须空");
-            let tick = g.get_module::<TickHandlerSlot>().expect("TickHandler");
-            assert_eq!(tick.borrow().0.current_tick, 0, "时钟 tick 计数不许带过去");
+            let tick = g.get_module::<GraphwarTickHandler>().expect("TickHandler");
+            assert_eq!(tick.borrow().current_tick, 0, "时钟 tick 计数不许带过去");
             let players = g.get_module::<GraphwarPlayerManager>().expect("PlayerManager");
             assert_eq!(players.borrow().len(), 0, "玩家表不许带过去");
             // 正面证据式的两条：`FunctionManager::new`（0x5236e0）**0 条 subscribe**，

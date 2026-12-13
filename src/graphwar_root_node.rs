@@ -2884,10 +2884,8 @@ mod node_class {
 //!   取回走 `get_module::<M>()`；**没有任何 `+0xNN` 偏移**；
 //! * 按类型逐个可查：`container_has_module("GraphwarTurnManager")` 之类，
 //!   还能再走一档 `container_module_live(...)`（真 downcast 回来）；
-//!   22 型按**四档**记账（2026-11-08 任务 28 起，判据见
-//!   [`super::root_wiring`] 的模块文档与 `docs/16` §47）：`wired` 4 / `layout` 2 /
-//!   `assembled` 15 / `stub` **1**（只剩 `GraphwarPlanePosManager`：24 B 布局未知）。
-//!   ⚠️ 旧文写的"17 个复原类型 + 5 个零行为空占位"是**三档时代**的口径，已作废；
+//!   演示检查中 22 型都能读写。回合与历史两槽使用独立探针，详见
+//!   [`crate::_scaffold::root_wiring`] 的装配表。
 //!   客户端**不**注册的那 3 型
 //!   （`GraphwarBanList` / `GraphwarServerConnectionHandler` / `GraphwarGameRecorder`）
 //!   如实回 `placeholder`（[`GraphwarRootNode::module_slot_status`]）；
@@ -2900,8 +2898,7 @@ mod node_class {
 //! |---|---|
 //! | `0x3a5760`（20288 B 状态机）的主体 | 原版形状本身没解出来（可能是 `_process` + 大量内联），不猜 |
 //! | `0x3b0830`（命令总线）的**全部**键 | 只解到 12 条（[`crate::graphwar_root_node::Command`]），131 KB 反编译没过完 |
-//! | **17 个 manager 的行为** | 本轮只做"构造 + 注册"（任务书 §4 明令不实现行为）；容器里是**空表**，没人驱动它们 |
-//! | **只剩 1 个槽结构未知** | `GraphwarPlanePosManager`（24 B 布局未知、无事件流）⇒ 档位 `stub`。另外四型已升级：`ClientConnectionHandler`(112 B) / `FunctionManager`(32 B) 布局全解但行为未做完 ⇒ `layout`；`TickHandler` / `ObstacleManager` ⇒ `wired`（`docs/16` §47.2） |
+//! | 管理器证据 | 演示读数独立于实时客户端，源码缺口见 `docs/161-manager-gaps.md` |
 //! | 两个 `Rc<RefCell<T>>`（`+0x1668` / `+0x16c8`） | 那两个控制器的类型与生命周期未解（`docs/16` §15.3 只给了偏移） |
 //! | `GraphwarTextureLoader`（`+0x16a0`） | 模块存在（`docs/16` §28），但节点层还没有 |
 //!
@@ -7671,8 +7668,7 @@ impl GraphwarRootNode {
     /// **按类型**查在不在容器里（名字 → `TypeId` → `contains::<M>()`）。
     ///
     /// 名字是原版类型名（`graphwar_module_container::MODULES` 的原文）；未知名字一律 `false`。
-    /// 这一条**不是**按数量判的：`container_has_module("GraphwarBanList")` 在装了 3 个之后
-    /// 仍然是 `false`（那 22 型只有占位槽，容器里没有键）。
+    /// `GraphwarBanList` 等三个未注册在这里的类型同样返回 `false`。
     #[func]
     fn container_has_module(&mut self, type_name: GString) -> bool {
         self.ensure_scene_graph();
@@ -7802,7 +7798,7 @@ impl GraphwarRootNode {
         }
     }
 
-    /// 22 个槽里"我方有真复原类型"的个数（`docs/16` §41.2 的 17）。
+    /// 演示容器直接装入复原类型的槽数。
     #[func]
     fn container_real_manager_count(&mut self) -> i64 {
         self.ensure_scene_graph();
@@ -7812,12 +7808,8 @@ impl GraphwarRootNode {
         }
     }
 
-    /// 22 个槽里**容器类型来源为 `SlotKind::Stub`** 的个数（= **5**，`docs/16` §41.2 那批）。
-    ///
-    /// ⚠️ 这**不是**档位 `stub` 的个数（那个现在是 **1**，只剩 `GraphwarPlanePosManager`）：
-    /// 本函数数的是"装配表里标为占位"的槽，档位则是"按证据判到第几档"。两者口径不同，
-    /// 2026-11-08 任务 28 起在 `assemble_check.gd` 里已分别断言（四档计数 + `SlotKind` 计数）。
-    /// 函数名保留是为了不破坏既有断言；改名留给下一轮与 gd 断言同批做。
+    /// 演示容器里使用独立探针的槽数，按 `SlotKind::Stub` 计数。
+    /// 对应的交互档位由 `module_slot_status` 单独报告。
     #[func]
     fn container_stub_manager_count(&mut self) -> i64 {
         self.ensure_scene_graph();
@@ -7840,8 +7832,7 @@ impl GraphwarRootNode {
         }
     }
 
-    /// 这一槽装的是**我方的哪个类型**（`graphwar_turn_manager::TurnManager` 之类）；
-    /// 空占位回 `"—"`；未知名字回空串。
+    /// 返回演示槽实际登记的类型路径。未知名字回空串。
     #[func]
     fn manager_impl_type(&mut self, type_name: GString) -> GString {
         match Wired::from_type_name(&type_name.to_string()) {
@@ -7850,8 +7841,7 @@ impl GraphwarRootNode {
         }
     }
 
-    /// 本层装了几个 manager（= `Wired::COUNT`，**22** = 原版 `GraphwarGameClient::new`
-    /// 的 `add_module` 条数；其中 17 个真类型 + 5 个空占位）。
+    /// 原版注册点与演示容器均为 22 槽，类型来源另计。
     #[func]
     fn assembled_manager_total(&self) -> i64 {
         Wired::COUNT as i64
@@ -7884,24 +7874,10 @@ impl GraphwarRootNode {
     // ------------------------------------------------------------------
     // ⚠️ 下面两个是**我方自造的观测口**（2026-11 任务 19），原版**没有**这两个方法。
     //
-    // 为什么必须加：`RootWiring` 是 Rust 结构体，GDScript 只能调 `#[func]`；
-    // 在它之前，headless 侧**没有任何办法**触发一次 manager 交互（只能"数个数"）。
-    // 它们只做一件事：把 `RootWiring::interaction_selftest`（5 个 manager 各一次
-    // 最小交互，写 → 读回）**原样**交给验收脚本，**自己不返回任何常量**。
-    //
-    // 口径（`docs/16-client.md` §43）：
-    // * **只读**：不改变 22 个槽的注册、不碰 `Match` / `TurnManager` / `PlayerManager`
-    //   （那三个是别的断言在读的）；动的只有这 5 个 manager 自己表里的固定 id
-    //   （`9001..=9003`）与固定坐标，且每次调用末尾把发件箱取走；
-    // * **幂等**：连调两次返回**同一串** `名字=值`（验收脚本就是这么比的）；
-    // * **不是复原成果**：它证明的是"装配好的对象能交互"，不证明原版行为。
+    // 演示用读写测试。对局状态由实时客户端另行持有。
     // ------------------------------------------------------------------
 
-    /// 5 个 manager 的"一次最小交互"结果，每条一个 `"名字=值"`（27 条）。
-    ///
-    /// 名字与期望值见 `docs/16-client.md` §43 的表；
-    /// Rust 侧的同一条断言是 `root_wiring.rs::tests::
-    /// one_minimal_interaction_per_manager_reads_back_the_written_value`。
+    /// 输出按每个演示槽读回的 `名字=值`，见 `client/tools/assemble_check.gd`。
     #[func]
     fn manager_probe_selftest(&mut self) -> PackedStringArray {
         self.ensure_scene_graph();

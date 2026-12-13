@@ -1962,11 +1962,11 @@ T137_MANUAL_IMPL = {
                ("src/graphwar_event.rs", "fn", "deserialize"),
                "t126 落码：`pub fn GraphwarEvent::deserialize()` 体已复原（`from_utf8` → `serde_json::from_str` "
                "＋两条失败臂 `Utc::now()`/`format!`/`print!`），doc 注释指到 arm64 0x4691a4 / 540 B；"
-               "逐位见 `docs/06-verification.md` (6-173.4)（1717 帧 + 103183 帧）。工具盲区同 0x4693c0"),
+               "逐位见 `tools/event_codec_oracle.py`，Linux 0x5041b0 读入 1717 条抓包和 103183 条回放事件。工具盲区同 0x4693c0"),
     0x46947c: ("no-loc:module-file-split",
                ("src/graphwar_event.rs", "fn", "serialize"),
                "t126 落码：`pub fn GraphwarEvent::serialize()` 体已复原（= `serde_json::to_vec(self)`，"
-               "判据是 serde_json 库源码行号，见 docs/06-verification.md (6-173.4)），doc 注释指到 arm64 0x46947c / 304 B；"
+               "发送字节与 Linux 0x504500 重编码分开校验，见 tools/event_codec_oracle.py），doc 注释指到 arm64 0x46947c / 304 B；"
                "工具盲区同 0x4693c0"),
 }
 

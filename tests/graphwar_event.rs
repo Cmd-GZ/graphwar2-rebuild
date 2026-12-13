@@ -4,20 +4,9 @@
 //! 每条右侧的真值都能指到 arm64 指令立即数 / `.rodata` 字节，出处逐条写在断言上方
 //! （以及 `fixtures/denom_serde_evidence.tsv` 与 `docs/06-verification.md` (6-153)）。
 //!
-//! ## 为什么用 `#[path]` 取源（而不是 `use gw2_rebuild::…`）
-//!
-//! `src/graphwar_event.rs` **还没进 crate**：`src/lib.rs` 加 `pub mod graphwar_event;` 是
-//! `AGENTS.md`「合并纪律」的**禁区**，本轮不动。用 `#[path]` 把它直接编进本测试二进制，
-//! 代码因此**有编译、有单测**，只是还没被生产路径调用（同款先例：
-//! `tests/graphwar_computer_player_manager.rs`）。要真正进 crate 需要
-//! `src/lib.rs` 一行或 `src/events.rs` 两行 `#[path] mod` —— 两条都在本轮写范围之外。
-//!
-//! 地址口径：本文件的 `0x…` 一律 **Android 2.0.60 arm64 的 ELF vaddr**。
+//! 地址以 Android 2.0.60 arm64 ELF vaddr 为准。收发字节另由 Linux ELF 直接裁决。
 
-#[path = "../src/graphwar_event.rs"]
-mod graphwar_event;
-
-use graphwar_event::*;
+use gw2_rebuild::graphwar_event::*;
 
 // ---------------------------------------------------------------------------
 // 1. 与 crate 现有实现的**交叉一致性**（两个独立落点必须给出同一真值）
@@ -29,8 +18,14 @@ use graphwar_event::*;
 #[test]
 fn version_strings_agree_with_client_connection_handler_constants() {
     use gw2_rebuild::graphwar_client_connection_handler as cch;
-    assert_eq!(NEW_CONNECTION_REQUEST_MAJOR, cch::NEW_CONNECTION_REQUEST_MAJOR);
-    assert_eq!(NEW_CONNECTION_REQUEST_MINOR, cch::NEW_CONNECTION_REQUEST_MINOR);
+    assert_eq!(
+        NEW_CONNECTION_REQUEST_MAJOR,
+        cch::NEW_CONNECTION_REQUEST_MAJOR
+    );
+    assert_eq!(
+        NEW_CONNECTION_REQUEST_MINOR,
+        cch::NEW_CONNECTION_REQUEST_MINOR
+    );
     // 0x4693e0 的 alloc(3) / 0x4693fc 的 alloc(2) ⇒ 两个串的长度就是这两个立即数
     assert_eq!(NEW_CONNECTION_REQUEST_MAJOR.len(), 3);
     assert_eq!(NEW_CONNECTION_REQUEST_MINOR.len(), 2);
@@ -44,7 +39,10 @@ fn version_strings_agree_with_client_connection_handler_constants() {
 #[test]
 fn tag_low_word_equals_the_events_enum_discriminant() {
     use gw2_rebuild::events::Event;
-    assert_eq!((TAG_NEW_CONNECTION_REQUEST & 0xffff_ffff) as u16, Event::NewConnectionRequest as u16);
+    assert_eq!(
+        (TAG_NEW_CONNECTION_REQUEST & 0xffff_ffff) as u16,
+        Event::NewConnectionRequest as u16
+    );
     assert_eq!(Event::NewConnectionRequest as u16, 4);
 }
 
@@ -146,7 +144,10 @@ fn graphwar_event_machine_width_is_72_bytes() {
 fn inner_deserialize_message_prefix_is_22_bytes() {
     assert_eq!(MSG_DESERIALIZE_INNER, "Failed to deserialize {}");
     assert_eq!(MSG_DESERIALIZE_INNER.len(), 24);
-    assert_eq!(MSG_DESERIALIZE_INNER.strip_suffix("{}").unwrap(), "Failed to deserialize ");
+    assert_eq!(
+        MSG_DESERIALIZE_INNER.strip_suffix("{}").unwrap(),
+        "Failed to deserialize "
+    );
     assert_eq!(MSG_DESERIALIZE_INNER.strip_suffix("{}").unwrap().len(), 22);
 }
 
@@ -177,10 +178,8 @@ fn roundtrip_serialize_then_deserialize_is_identity() {
     let cases = [
         GraphwarEvent::make_new_connection_request_event(),
         // 真实报文（`fixtures/protocol_live_frames.jsonl` 里出现过的形状）
-        GraphwarEvent::deserialize(
-            br#"{"Tick":{"current_tick":123456}}"#,
-        )
-        .expect("Tick 帧必须能解（tag 0，字段 current_tick）"),
+        GraphwarEvent::deserialize(br#"{"Tick":{"current_tick":123456}}"#)
+            .expect("Tick 帧必须能解（tag 0，字段 current_tick）"),
         GraphwarEvent::deserialize(
             br#"{"ColorInfo":{"entity_id":7,"color":{"r":149,"g":5,"b":62}}}"#,
         )
@@ -194,58 +193,6 @@ fn roundtrip_serialize_then_deserialize_is_identity() {
         let back = GraphwarEvent::deserialize(&bytes).expect("自己吐的字节必须能解回来");
         assert_eq!(back, ev, "往返不相等：{}", String::from_utf8_lossy(&bytes));
     }
-}
-
-/// **逐位对拍（唯一能到"逐位"的方式）**：`fixtures/protocol_live_frames.jsonl` 的
-/// **1717 条官服真帧**逐条 `deserialize` → `serialize`，要求输出**逐字节等于**输入。
-///
-/// 为什么这是逐位：输入字节就是原版 `GraphwarEvent::serialize` 吐出来的东西（抓包），
-/// 我们的 `deserialize` 必须能吃、`serialize` 必须一字不差地吐回去 —— 任何字段名、
-/// 字段顺序、字段类型、`Option` 的有无、浮点格式、字符串转义规则错一处，字节就会变。
-/// 失败时点名 `event` / `sha256` / 首个不同字节偏移。
-#[test]
-fn all_live_frames_roundtrip_byte_for_byte() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/protocol_live_frames.jsonl");
-    let text = std::fs::read_to_string(path).expect("读不到官服真帧夹具");
-    let mut n = 0usize;
-    let mut fails: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let v: serde_json::Value = serde_json::from_str(line).expect("夹具每一行都该是 JSON");
-        let Some(hex) = v.get("hex").and_then(|h| h.as_str()) else {
-            continue; // `_meta` 行
-        };
-        let bytes = decode_hex(hex);
-        let event = v.get("event").and_then(|e| e.as_str()).unwrap_or("?");
-        let sha = v.get("sha256").and_then(|s| s.as_str()).unwrap_or("?");
-        n += 1;
-        match GraphwarEvent::deserialize(&bytes) {
-            Err(()) => fails.push(format!("{event} {sha}: deserialize 返回 Err")),
-            Ok(ev) => match ev.serialize() {
-                Err(e) => fails.push(format!("{event} {sha}: serialize 报错 {e}")),
-                Ok(out) if out == bytes => {}
-                Ok(out) => {
-                    let off = out
-                        .iter()
-                        .zip(bytes.iter())
-                        .position(|(a, b)| a != b)
-                        .unwrap_or(out.len().min(bytes.len()));
-                    fails.push(format!(
-                        "{event} {sha}: 字节不同（首个不同偏移 {off}；len {} vs {}）；got={} want={}",
-                        out.len(),
-                        bytes.len(),
-                        String::from_utf8_lossy(&out[..out.len().min(160)]),
-                        String::from_utf8_lossy(&bytes[..bytes.len().min(160)]),
-                    ));
-                }
-            },
-        }
-    }
-    assert!(n >= 1700, "夹具条数不对：{n}（预期 1717）");
-    assert!(fails.is_empty(), "{} / {n} 条不等：\n{}", fails.len(), fails.join("\n"));
 }
 
 /// 小工具：hex → bytes（不引第三方 crate）。
@@ -299,14 +246,18 @@ fn failure_arms_print_to_stdout_with_original_line_numbers() {
     );
     // JSON 臂：`:1149` + 内层 `{}` 打在入参 &str 上 ⇒ 原文回显
     assert!(
-        stdout.contains(
-            r#"src/graphwar_event.rs:1149 - Failed to deserialize {"NoSuchEvent":{}}"#
-        ),
+        stdout.contains(r#"src/graphwar_event.rs:1149 - Failed to deserialize {"NoSuchEvent":{}}"#),
         "JSON 臂没往 stdout 打对形状：\nstdout={stdout}\nstderr={stderr}"
     );
     // 反向：这两条串不该在 stderr（`_print` 是 stdout）
-    assert!(!stderr.contains("graphwar_event.rs:1154"), "打到 stderr 去了");
-    assert!(!stderr.contains("graphwar_event.rs:1149"), "打到 stderr 去了");
+    assert!(
+        !stderr.contains("graphwar_event.rs:1154"),
+        "打到 stderr 去了"
+    );
+    assert!(
+        !stderr.contains("graphwar_event.rs:1149"),
+        "打到 stderr 去了"
+    );
 }
 
 /// 非 UTF-8 输入必须停在**第一条**臂（`:1154`），不是 `:1149` —— 这条挡"先 JSON 后 UTF-8"的顺序错。
@@ -339,165 +290,106 @@ fn every_variant_discriminant_is_tag_base_or_its_wire_tag() {
 }
 
 // ---------------------------------------------------------------------------
-// 4b. **真实回放**对拍（`fixtures/replay_event_frames.jsonl` + 全量 103183 帧）
-// ---------------------------------------------------------------------------
-//
-// 回放每行长这样（`docs/78` §2，**观测**）：
-//   {"event":{"FunctionInfo":{…}},"tick":1234}
-// 中间那段 `{"<EventName>":{…}}` 就是原版 `GraphwarEvent::serialize` 的产物
-// （`graphwar_replay_reader` 用 serde 把它反序列化成 `EventInfo` 里的 `event` 字段）
-// ⇒ 拿它当输入，就是拿**原版自己的输出**当输入。
 
-/// 读一份 `{"event": …, "hex": …}` 形状的夹具，逐条对拍。返回 (条数, 失败清单)。
-fn roundtrip_hex_fixture(path: &str) -> (usize, Vec<String>) {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) => return (0, vec![format!("读不到 {path}: {e}")]),
-    };
-    let mut n = 0usize;
-    let mut fails = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let v: serde_json::Value = serde_json::from_str(line).expect("夹具每一行都该是 JSON");
-        let Some(hex) = v.get("hex").and_then(|h| h.as_str()) else {
-            continue; // `_meta` 行
-        };
-        let bytes = decode_hex(hex);
-        let event = v.get("event").and_then(|e| e.as_str()).unwrap_or("?");
-        let sha = v.get("sha256").and_then(|s| s.as_str()).unwrap_or("?");
-        n += 1;
-        match GraphwarEvent::deserialize(&bytes) {
-            Err(()) => fails.push(format!("{event} {sha}: deserialize 返回 Err")),
-            Ok(ev) => match ev.serialize() {
-                Err(e) => fails.push(format!("{event} {sha}: serialize 报错 {e}")),
-                Ok(out) if out == bytes => {}
-                Ok(out) => {
-                    let off = out
-                        .iter()
-                        .zip(bytes.iter())
-                        .position(|(a, b)| a != b)
-                        .unwrap_or(out.len().min(bytes.len()));
-                    fails.push(format!(
-                        "{event} {sha}: 字节不同（首个不同偏移 {off}）got={} want={}",
-                        String::from_utf8_lossy(&out[..out.len().min(160)]),
-                        String::from_utf8_lossy(&bytes[..bytes.len().min(160)]),
-                    ));
+/// Linux 0x5041b0 -> 0x504500, from tools/event_codec_oracle.py. Byte edits
+/// are relative to the unmodified input and applied in descending offset order.
+#[derive(serde::Deserialize)]
+struct Transcript {
+    source: String,
+    count: usize,
+    changed: Vec<(usize, Vec<(usize, usize, String)>)>,
+}
+
+fn transcripts() -> impl Iterator<Item = Transcript> {
+    include_str!("../fixtures/event_codec_truth.jsonl")
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+}
+
+impl Transcript {
+    fn check(&self, frames: impl Iterator<Item = impl AsRef<[u8]>>) {
+        let mut changes = self.changed.iter().peekable();
+        let mut count = 0;
+        for (i, frame) in frames.enumerate() {
+            let bytes = frame.as_ref();
+            // Sender-side control. Preserve the captured decimal literals
+            // until Number::deserialize_f64, bypassing the receiver's rounding.
+            let literal: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            let sent: GraphwarEvent = serde_json::from_value(literal).unwrap();
+            let archived = sent.serialize().unwrap();
+            assert_eq!(archived, bytes, "{}:{i} sender", self.source);
+
+            // Receiver-side control. Use the actual runtime decoder and compare
+            // against the complete native output, including every untouched byte.
+            let mut want = archived;
+            if let Some((_, patches)) = changes.next_if(|(index, _)| *index == i) {
+                assert!(!patches.is_empty());
+                for (offset, len, text) in patches {
+                    want.splice(*offset..offset + len, text.bytes());
                 }
-            },
+                assert_ne!(want, bytes, "{}:{i} ineffective patch", self.source);
+            }
+            let received = GraphwarEvent::deserialize(bytes).unwrap();
+            let actual = received.serialize().unwrap();
+            assert_eq!(actual, want, "{}:{i} receiver", self.source);
+            count += 1;
         }
+        assert!(changes.next().is_none(), "{} missing frame", self.source);
+        assert_eq!(count, self.count, "{} length", self.source);
     }
-    (n, fails)
 }
 
-/// 回放侧抽样夹具（**入库**，4646 帧 / 32 种事件）：`deserialize` → `serialize` 必须
-/// **逐字节**等于回放里的原始切片。
-#[test]
-fn replay_event_frames_roundtrip_byte_for_byte() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/replay_event_frames.jsonl");
-    let (n, fails) = roundtrip_hex_fixture(path);
-    assert!(n >= 4600, "夹具条数不对：{n}（预期 4646）");
-    assert!(fails.is_empty(), "{} / {n} 条不等：\n{}", fails.len(), fails.join("\n"));
+fn check_hex(source: &str, raw: &str) {
+    let row = transcripts().find(|r| r.source == source).unwrap();
+    row.check(raw.lines().filter_map(|line| {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        v.get("hex").map(|s| decode_hex(s.as_str().unwrap()))
+    }));
 }
 
-/// **全量**：401 份冻结回放里的 **103183** 条事件帧全部对拍（逐字节）。
-///
-/// 需要 `.reference/replays/gw2-replays-snapshot/replays`（本机有，CI 未必有）——
-/// 缺目录时**跳过并打印**（不静默通过：`eprintln!` 会出现在 `--nocapture` 里）。
 #[test]
-fn all_replay_frames_roundtrip_byte_for_byte() {
-    let dir = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/.reference/replays/gw2-replays-snapshot/replays"
+fn all_live_frames_match_sender_and_linux_receiver() {
+    check_hex(
+        "protocol_live_frames.jsonl",
+        include_str!("../fixtures/protocol_live_frames.jsonl"),
     );
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        eprintln!("跳过 all_replay_frames_roundtrip_byte_for_byte：没有 {dir}");
-        return;
-    };
-    let mut n = 0usize;
-    let mut replays = 0usize;
-    let mut fails: Vec<String> = Vec::new();
-    let mut names: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-    names.sort();
-    for p in names {
-        let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        // 目录里 403 条目 = 401 回放 + MANIFEST.tsv + SHA256SUMS
-        if fname == "MANIFEST.tsv" || fname == "SHA256SUMS" || !p.is_file() {
-            continue;
-        }
-        let gz = std::fs::read(&p).expect("读不到回放");
-        let raw = gunzip_or_skip(&gz);
-        let Ok(text) = String::from_utf8(raw) else {
-            fails.push(format!("{fname}: 解压后不是 UTF-8"));
-            continue;
-        };
-        replays += 1;
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            // {"event":<body>,"tick":N} → 取 body 的**原始字节切片**（不重新序列化）
-            let Some(rest) = line.strip_prefix(r#"{"event":"#) else {
-                fails.push(format!("{fname}: 行首不是 {{\"event\":"));
-                continue;
-            };
-            let Some(i) = rest.rfind(r#","tick":"#) else {
-                fails.push(format!("{fname}: 行里没有 ,\"tick\":"));
-                continue;
-            };
-            let bytes = rest[..i].as_bytes();
-            n += 1;
-            match GraphwarEvent::deserialize(bytes) {
-                Err(()) => fails.push(format!("{fname}: deserialize 返回 Err")),
-                Ok(ev) => match ev.serialize() {
-                    Err(e) => fails.push(format!("{fname}: serialize 报错 {e}")),
-                    Ok(out) if out == bytes => {}
-                    Ok(out) => fails.push(format!(
-                        "{fname}: 字节不同 got={} want={}",
-                        String::from_utf8_lossy(&out[..out.len().min(120)]),
-                        String::from_utf8_lossy(&bytes[..bytes.len().min(120)]),
-                    )),
-                },
-            }
-            if fails.len() > 20 {
-                break;
-            }
-        }
-        if fails.len() > 20 {
-            break;
-        }
-    }
-    assert!(replays >= 400, "回放份数不对：{replays}");
-    assert!(n >= 100_000, "事件帧条数不对：{n}（预期 103183）");
-    assert!(fails.is_empty(), "{} / {n} 条不等：\n{}", fails.len(), fails.join("\n"));
 }
 
-/// 解 gzip（只为此测试用；`flate2` 不在依赖里，走 `libz` 的进程调用会引入外部依赖 ⇒
-/// 这里用最小的 inflate 实现在测试里解 —— 见 `tests/graphwar_event.rs` 的 `gunzip_or_skip`）。
-/// gzip 解压：优先用系统 `gzip -dc`（回放是标准 gzip）。失败返回空 Vec。
-fn gunzip_or_skip(gz: &[u8]) -> Vec<u8> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    let Ok(mut child) = Command::new("gzip")
-        .arg("-dc")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return Vec::new();
-    };
-    child
-        .stdin
-        .as_mut()
-        .expect("stdin")
-        .write_all(gz)
-        .expect("写 gzip 输入失败");
-    let out = child.wait_with_output().expect("gzip 子进程失败");
-    out.stdout
+#[test]
+fn replay_event_frames_match_sender_and_linux_receiver() {
+    check_hex(
+        "replay_event_frames.jsonl",
+        include_str!("../fixtures/replay_event_frames.jsonl"),
+    );
+}
+
+#[test]
+fn all_replay_frames_match_sender_and_linux_receiver() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".reference/replays/gw2-replays-snapshot/replays");
+    if !dir.exists() {
+        eprintln!("no frozen replay directory, only testing checked-in frames");
+        return;
+    }
+    let mut count = 0;
+    let mut sources = std::collections::HashSet::new();
+    for row in transcripts().filter(|r| !r.source.ends_with(".jsonl")) {
+        let gz = std::fs::read(dir.join(&row.source)).unwrap();
+        let raw = gw2_rebuild::_scaffold::replay_inflate::gunzip(&gz).unwrap();
+        let text = std::str::from_utf8(&raw).unwrap();
+        let frames = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                line.strip_prefix(r#"{"event":"#)
+                    .unwrap()
+                    .rsplit_once(r#","tick":"#)
+                    .unwrap()
+                    .0
+            });
+        row.check(frames);
+        count += row.count;
+        assert!(sources.insert(row.source));
+    }
+    assert_eq!((sources.len(), count), (401, 103_183));
 }

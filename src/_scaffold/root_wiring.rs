@@ -1,17 +1,8 @@
-//! **不是原版的东西**：`GraphwarModuleContainer` 的**装载器** —— 按原版
-//! `GraphwarGameClient::new` 的**注册序**把 **22 个 manager** 装进容器，并只走 `TypeId` 取回。
+//! 演示与装配检查使用的客户端容器。
 //!
-//! # 这一份解决什么
-//!
-//! 容器本体（[`crate::graphwar_module_container::GraphwarModuleContainer`]，
-//! `HashMap<TypeId, Rc<dyn Any>>` / 48 字节 / 3 个方法）已经有实现、有 17 条结构断言，
-//! 但**没有任何东西往里塞过模块**：原版的 25 个 `add_module` 全在**别的模块**里
-//! （`GraphwarGameClient::new` 22 条、`game_server_thread` 20 条、
-//! `GraphwarBackend::start_*` 各 1 条，见 `graphwar_module_container::REGISTRATION_SITES`）。
-//!
-//! 第一轮（`docs/16-client.md` §38）只装了 3 个（`GameStateManager` / `TurnManager` /
-//! `PlayerManager`），而且**顺序是我方挑的**。本轮（§41）把**顺序 + 逐条类型**都对到了
-//! 指令级证据上，并装齐 22 条。
+//! 原版注册序来自 `GraphwarGameClient::new`。实时客户端由
+//! [`crate::graphwar_game_client::GraphwarGameClient`] 自行构造。
+//! 两处均以 TypeId 为键。演示容器的类型与交互档位分列如下。
 //!
 //! ```text
 //! 原版 GraphwarGameClient::new（arm64 0x409c70 / x86 0x517690）22 条 add_module
@@ -28,18 +19,18 @@
 //!
 //! | # | 原版类型 | `size_of::<M>()` | arm64 `<Type>::new` | 我方类型 | 档位 | 证据 |
 //! |---|---|---|---|---|---|---|
-//! | 1 | `GraphwarTickHandler` | 72 | `0x40b528` | [`TickHandlerSlot`]（内含 [`GraphwarTickHandler`]） | `wired` | 类型**观测**；布局**部分观测**（4 个偏移有指令证据） |
-//! | 2 | `GraphwarClientConnectionHandler` | 112 | `0x48b048` | —（只有 [`HandlerField`](crate::graphwar_client_connection_handler::HandlerField) 偏移表，没有结构体） | `layout` | 类型**观测**；布局**逐字段观测**（`docs/16` §47.2） |
+//! | 1 | `GraphwarTickHandler` | 72 | `0x40b528` | [`GraphwarTickHandler`] | `wired` | 〔观测〕Linux `0x519630`、`0x519840` |
+//! | 2 | `GraphwarClientConnectionHandler` | 112 | `0x48b048` | [`GraphwarClientConnectionHandler`] | `wired` | 〔观测〕Linux `0x4599f0` 注册 26 条，见验证方法第 27 节 |
 //! | 3 | `GraphwarLocalPlayerManager` | 64 | 内联（`0x409eac` 处 `alloc 0x58`；x86 `0x51792a` 同一条） | [`GraphwarLocalPlayerManager`] | `wired` | 类型**观测**；布局**逐字段观测**（64 B / 8 条写入点，`docs/16` §54.3）；事件流**指令级** |
 //! | 4 | `GraphwarPlayerManager` | 72 | `0x49d170` | [`GraphwarPlayerManager`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
 //! | 5 | `GraphwarSoldierManager` | 72 | `0x49d590` | [`SoldierTable`] | `wired` | 类型**观测**；布局**逐字段观测**（72 B = 0x18 头 + 48 表，模块 §2）；事件流**指令级**（x86 `0x455760`，含 `add_soldier` 内联块 `0x474a10`） |
-//! | 6 | `GraphwarPlanePosManager` | 24 | `0x3b89a0` | [`PlanePosManagerSlot`]（内含 [`GraphwarPlanePosManager`]） | `wired` | 类型**观测**；布局**逐字段观测**（24 B / 3 字段，`docs/16` §44） |
+//! | 6 | `GraphwarPlanePosManager` | 24 | `0x3b89a0` | [`GraphwarPlanePosManager`] | `wired` | 〔观测〕位置表与两条订阅，见客户端第 44 节 |
 //! | 7 | `GraphwarGameStateManager` | 296 | `0x4ade6c` | [`GraphwarGameStateManager`] | `wired` | 七条订阅和初态通知见 `tools/state_callbacks_oracle.py` |
-//! | 8 | `GraphwarFunctionManager` | 32 | 内联（arm64 `0x419c80` / x86 `0x5236e0`，由 `0x40a158` / `0x517b9f` 调用） | [`FunctionManagerSlot`]：`layout` = 原版 32 字节布局（**任务 22 解开**，4 字段）+ `table` = 我方行为表 | `layout` | 类型**观测**；布局**逐字段观测**（`docs/16` §46） |
+//! | 8 | `GraphwarFunctionManager` | 32 | 内联 | [`GraphwarFunctionManager`] | `wired` | 〔观测〕原版无订阅，发布 35/36/37 |
 //! | 9 | `GraphwarTargetManager` | 72 | `0x3dae34` | [`GraphwarTargetManager`] | `wired` | 类型**观测** |
 //! | 10 | `GraphwarTeamManager` | 32 | `0x49960c` | [`TeamTable`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
 //! | 11 | `GraphwarLifeManager` | 72 | `0x4977b8` | [`LifeState`] | `wired` | 类型**观测** |
-//! | 12 | `GraphwarObstacleManager` | 80 | `0x426300` | [`ObstacleManagerSlot`]：`table` 直接使用 80 字节的原版管理器与真实订阅 | `wired` | 类型**观测**；布局**逐字段观测**（`docs/16` §46） |
+//! | 12 | `GraphwarObstacleManager` | 80 | `0x426300` | [`GraphwarObstacleManager`] | `wired` | 〔观测〕Linux `0x3f2360`、`0x3f20f0` |
 //! | 13 | `GraphwarTurnManager` | 32 | `0x49adf8` | [`TurnManager`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
 //! | 14 | `GraphwarEffectManager` | 72 | `0x40bc0c` | [`GraphwarEffectManager`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
 //! | 15 | `GraphwarModeManager` | 32 | `0x498090` | [`GraphwarModeManager`] | `wired` | 类型**观测**；布局**新解**（32 B，§50） |
@@ -61,95 +52,21 @@
 //! —— 全 `.text` 扫下来，这 3 个的 `add_module` 调用点只在
 //! `game_server_thread`（20 条，含前两个）与 `GraphwarBackend::start_*`（各 1 条）里）。
 //!
-//! # 槽位复原档位（**四档判据 + 词表**，2026-11 任务 28 定；代码与断言共用这一套词）
+//! # 演示容器与实时客户端
 //!
-//! 起因（`AGENTS.md` §0.6 就地更正）：任务 19 / 22 把事实推进了两步，但档位字符串停在
-//! 旧口径上（"`stub` = 零行为 / 结构未复原"），**先后误导过两轮报告**。病根是**一个词
-//! 承担了两条轴**：结构（原版字段布局解没解）和行为（接没接容器 / 事件流 / 交互断言）。
-//! 现在拆开判、合成**一个**字符串，取值只能是下面四个之一：
+//! `wired` 记录可用类型取回、收发方向有指令依据并有最小交互检查的槽。
+//! 此处的 22 槽演示检查保留回合与历史两个独立探针，分别登记为
+//! [`SlotKind::Stub`]。真实客户端 [`crate::graphwar_game_client::GraphwarGameClient`]
+//! 统一使用 22 个具体类型，与该演示容器分别构造。
 //!
-//! | 档位 | 判据（**按序判断，第一个命中者为准**） | 现值 |
-//! |---|---|---|
-//! | [`SLOT_WIRED`] | 已接容器 **+** 已接事件流 **+** 有最小交互断言（[`RootWiring::interaction_selftest`] 覆盖这一槽） | **20** |
-//! | [`SLOT_LAYOUT`] | 原版字段布局**已逐字段解出**（有证据档），但**不满足** `wired` | **2** |
-//! | [`SLOT_ASSEMBLED`] | 容器里装的是**我方复原类型**（`our_type` 非 `—`，能按类型取回并调用），但**不满足**上面两条 | **0** |
-//! | [`SLOT_STUB`] | 以上都不是：**我方形状占位**，原版字段布局**未知** | **0** |
-//!
-//! ```text
-//! 结构轴：stub（布局未知） ──→ layout（布局逐字段解出）
-//! 行为轴：assembled（装上我方复原类型） ──→ wired（+ 事件流 + 最小交互断言）
-//! 一个槽只报**它达到的更高那一档**；两条轴都到顶 = wired（**20** + 2 + **0** + 0 = 22）。
-//! ⇒ "结构已解但行为未做" = layout；"结构也没解" = stub —— 这两个词的分工就是本轮要根治的模糊。
-//! ```
-//!
-//! ⚠️ **2026-11 任务 36 就地更正**：上一版这里写 `wired` **10** / `stub` **1**（那个 `stub`
-//! 就是 `GraphwarPlanePosManager`）。任务 36 把 24 B 布局逐字段解出、并把事件流两个方向
-//! 接上之后它是 `wired` ⇒ 11 / 2 / 9 / 0，**22 个槽里一个 `stub` 都不剩**。
-//!
-//! ⚠️ **任务 74**：`Rank` / `Name` / `LocalPlayer` 三格 11 / 2 / 9 / 0 → **14 / 2 / 6 / 0**
-//! （三格各自的两条轴都到顶：订阅/发布都指到指令 + 交互断言，见 `docs/16` §54）。
-//!
-//! ⚠️ **任务 77（本轮）**：`Soldier` / `Graphics` / `FunctionHistoryRecorder` / `Color` 四格
-//! **14 / 2 / 6 / 0 → 18 / 2 / 2 / 0**（四格各自补了「布局逐字段 + 订阅/发布指令级 + 3 条交互
-//! 断言」，证据在各自 manager 文件的模块文档与 `docs/161` §2.2）。
-//!
-//! ⚠️ **任务 79**：`ComputerPlayer` **18 / 2 / 2 / 0 → 19 / 2 / 1 / 0**（`state` 3/1 结案 +
-//! `docs/06-verification.md` (6-46) 的运行时读数 ⇒ 交互断言补齐，见 `docs/161` §2.3）。
-//! 第 7 槽现在使用与实时客户端相同的 296 字节类型与七条订阅。演示装配为此槽
-//! 保留独立队列，便于多次执行交互自检。实时客户端的所有槽共用一个队列。
-//! 旧装配档位仍为 20 / 2 / 0 / 0。
-//!
-//! 三条读法（每条都有反例撑着，别合并省略）：
-//!
-//! 1. **`wired` 不要求布局逐字段解出**：`GraphwarTickHandler` 三件齐但字段只落到有地址证据的
-//!    4 个偏移，它就是 `wired`；布局那一轴单独记在 §3 的事实表与各 manager 文件的文档块里，
-//!    **不**并进档位字符串。
-//! 2. **`layout` 不等于"零行为"**：`GraphwarFunctionManager` 布局全解、容器能取回、6 条交互断言
-//!    都在跑，但**发方向的事件流没接**（原版 3 个 `set_*` 各发一条 `FunctionInfo` 类事件，
-//!    我方 [`FunctionTable`] 一条都不发）⇒ 它停在 `layout`；`ClientConnectionHandler` 才是
-//!    "布局全解、行为一行没写"。
-//! 3. **`assembled` 不等于"复原了"**：现在**一个都不剩**。它的含义是"类型 + 部分行为 + 按类型可调"，
-//!    不要求原版布局逐字段解出（任务 40 之后 6 个升到 `wired`，见 §50；任务 74 又升 3 个，见 §54；
-//!    任务 77 再升 4 个，任务 79 升 1 个；`GameStateManager` 在处理器与交互断言补齐后升档，
-//!    见上文"后续复核"）。
-//!
-//! ⚠️ 与本文件里的 [`SlotKind`] **不是一回事**：`SlotKind` 回答"容器里放的是原版模块类型本身、
-//! 还是 `_scaffold` 的包装"（**容器类型来源**的二分类，17 / 5，
-//! `container_real_manager_count()` / `container_stub_manager_count()` 报的就是这两个数）；
-//! 档位回答"这一槽离原版还有多远"。**两者别混着引用**，`SlotKind::Stub` 的 5 个里现在
-//! 有 3 个是 `wired`、2 个是 `layout`、**0** 个是 `stub`。
-//!
-//! # 与原版的差别（逐条，别当成"已复原"）
-//!
-//! | 项 | 原版 | 本文件 | 证据档 |
-//! |---|---|---|---|
-//! | 注册几个 | `GraphwarGameClient::new` **22** 条 `add_module` | **22**（档位 19 `wired` + 2 `layout` + 1 `assembled` + 0 `stub`；容器类型来源 17 + 5） | 22 是**逐位**（§41）；档位是我方现状 |
-//! | 注册顺序 | 22 条的调用序 | **同序**（[`Wired::ALL`] / [`SLOTS`]） | **逐位**（两架构尺寸序列相等） |
-//! | 谁在装 | `GraphwarGameClient::new`（客户端对象） | 本文件（`GraphwarRootNode` 调的 `assemble_demo`） | 装载者**不同**，容器语义相同 |
-//! | 各 manager 是否共享实例 | 第 7 槽按类型经弱容器取依赖 | 演示装配仍含转接类型，仅验证所列路径 | 观测 |
-//! | 尺寸 | `size_of::<M>()` 见 [`SLOTS`] | 第 7 槽 296 字节，部分演示槽为单独包装 | 观测 |
-//! | 构造参数 | 各 `new` 的实参（大多来自 `GameClient` 的字段/配置） | 演示数据（[`DEMO_SOLDIERS`] / [`DEMO_PLAYERS`] / [`demo_room`] / [`DEMO_LOCAL_PROFILE`]） | **我方选择**（假数据） |
-//! | `Weak` 环 | 各 manager 持 `Weak<RefCell<GraphwarModuleContainer>>`（§22.5） | 22 个都**不**反向持有容器，`get_module_wk` 这条路没接 | 原版**观测**；本层未用 |
-//!
-//! # 暴露给别处的契约（不含引擎）
+//! 演示时钟、连接、状态、函数和障碍管理器共用一条本地事件队列。位置管理器
+//! 向外层 KernelBus 发布。其余独立探针保留原有测试数据及各自的收集入口。
+//! 订阅回调使用弱引用，开始下一局时连同事件处理器重新注册。
+//! [`RootWiring::interaction_selftest`] 的返回值仅作回归检查，原版依据见
+//! `fixtures/game_client_truth.jsonl` 和 `fixtures/client_connection_truth.jsonl`。
 //!
 //! ```text
-//! Wired::ALL / COUNT / REAL_COUNT / STUB_COUNT / type_name / module_path / status
-//! Wired::from_type_name / from_module_path
-//! SLOTS: [Slot; 22]                        # 逐条台账（含 arm64 new 地址与我方类型名）
-//! RootWiring::empty()                      # 空容器（用来验"按类型查不到"那一侧）
-//! RootWiring::assemble_demo()              # 按原版顺序装 22 个
-//! RootWiring::container() -> Rc<RefCell<GraphwarModuleContainer>>
-//! RootWiring::len() -> usize
-//! RootWiring::has(Wired) -> bool                # TypeId 键在不在（contains）
-//! RootWiring::retrievable(Wired) -> bool        # get_module::<M>() 真的 downcast 成功
-//! RootWiring::has_name(&str) / retrievable_name(&str)
-//! RootWiring::registered() -> Vec<Wired>        # 按类型查成立的那几个，注册序
-//! RootWiring::game_state() / turn_manager() / player_manager() -> Option<Rc<RefCell<T>>>
-//! RootWiring::tick_handler() / life_manager() / target_manager()
-//! RootWiring::function_manager() / obstacle_manager()   # 任务 19 那 5 个
-//! RootWiring::plane_pos_manager()                       # 任务 36（原版 24 B 布局 + 位置表）
-//! RootWiring::interaction_selftest() -> Vec<(&str, String)>   # 5 个各一次最小交互（幂等）
+//! RootWiring::interaction_selftest() -> Vec<(&str, String)>
 //! RootWiring::interaction_selftest_strings() -> Vec<String>   # "名字=值"
 //! slot_status(&str) -> "wired" | "layout" | "assembled" | "stub" | "placeholder" | "unknown"
 //! SLOT_WIRED / SLOT_LAYOUT / SLOT_ASSEMBLED / SLOT_STUB / SLOT_PLACEHOLDER / SLOT_UNKNOWN / SLOT_TIERS
@@ -169,7 +86,7 @@ use crate::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use crate::graphwar_graphics_manager::{GraphicsKind, GraphwarGraphicsManager};
 use crate::graphwar_life_manager::{
-    LifeState, ENTITY_REMOVED_EVENT_TAG, TICK_EVENT_TAG,
+    LifeState, ENTITY_REMOVED_EVENT_TAG,
 };
 use crate::graphwar_local_player_manager::{
     GraphwarLocalPlayerManager, LocalPlayerProfile, MetadataRequest,
@@ -187,27 +104,13 @@ use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
 use crate::graphwar_turn_manager::{Team};
 use crate::server::RoomState;
-use crate::Token;
-
-// ---------------------------------------------------------------------------
-// 0. 两个**原版模块文件**的挂载（任务 22）
-// ---------------------------------------------------------------------------
-//
-// `GraphwarFunctionManager`（32 字节）与 `GraphwarObstacleManager`（80 字节）的**字段布局**
-// 本轮解出来了，落在**原版模块名对应的文件**里：
-// `src/graphwar_function_manager.rs` / `src/graphwar_obstacle_manager.rs`。
-//
-// ⚠️ 但本轮 `src/lib.rs` 在禁区（任务书 §5 的 ❌），那两个文件没法从 crate 根 `pub mod` 进来。
-// 所以这里用 `#[path]` 把它们挂到 `_scaffold::root_wiring` 下面——**这是临时通道，不是设计**：
-// `lib.rs` 一旦允许改，把下面两行换成 crate 根的
-// `pub mod graphwar_function_manager;` / `pub mod graphwar_obstacle_manager;`，
-// 再把本文件里的路径改成 `crate::graphwar_function_manager::…`，那两个文件**一行都不用改**。
-// 2026-11-08：`src/lib.rs` 的禁区已解除，两个模块改在 crate 根 `pub mod`
-// （见 `src/lib.rs` 末尾的注释与 `docs/16` §46；原第 46.8 节的逐轮记录已删，历史见 git log）。这里只留 import。
+use crate::graphwar_client_connection_handler::{ConnectionState, GraphwarClientConnectionHandler};
 use crate::graphwar_function_manager::GraphwarFunctionManager;
+use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+use std::net::TcpStream;
 // 任务 36：24 B 布局 + 位置表行为（`src/graphwar_plane_pos_manager.rs`，`docs/16` §44）
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::GraphwarEventQueue;
+use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 // `ENTITY_REMOVED_EVENT_TAG`（= 14）本文件已经从 `graphwar_life_manager` 引进来了，
 // 本模块的同名常量与它同值（`graphwar_plane_pos_manager::tests` 里有一条断言钉住这一点）。
 use crate::graphwar_plane_pos_manager::{GraphwarPlanePosManager, POS_INFO_EVENT_TAG, SUBSCRIBED};
@@ -220,11 +123,9 @@ use crate::graphwar_plane_pos_manager::{GraphwarPlanePosManager, POS_INFO_EVENT_
 /// **顺序 = 原版 `GraphwarGameClient::new` 的注册序**（`docs/16-client.md` §41）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Wired {
-    /// `GraphwarTickHandler`（72 字节）⇔ [`TickHandlerSlot`]（内含
-    /// `graphwar_tick_handler::GraphwarTickHandler`，任务 19 补的接线层）。
+    /// 72 B，连接确认后发 TickRequest。
     TickHandler,
-    /// `GraphwarClientConnectionHandler`（112 字节）⇔ [`ClientConnectionHandlerSlot`]。
-    /// 档位 `layout`（112 B 布局逐字段解出、行为 0 行，`docs/16` §47.2）。
+    /// 112 B，演示装配保持离线。
     ClientConnectionHandler,
     /// `GraphwarLocalPlayerManager`（64 字节）⇔ [`GraphwarLocalPlayerManager`]。
     LocalPlayerManager,
@@ -232,14 +133,12 @@ pub enum Wired {
     PlayerManager,
     /// `GraphwarSoldierManager`（72 字节）⇔ [`SoldierTable`]。
     SoldierManager,
-    /// `GraphwarPlanePosManager`（24 字节）⇔ [`PlanePosManagerSlot`]（内含
-    /// [`GraphwarPlanePosManager`]，**任务 36 解开的原版 24 B 布局 + 位置表行为**）。
+    /// 24 B，向 KernelBus 共享队列发布位置。
     /// 档位 `wired`（订 2 / 发 1 / 处理 1 + 9 条交互断言，`docs/16` §44）。
     PlanePosManager,
     /// `GraphwarGameStateManager`（296 字节）。
     GameStateManager,
-    /// `GraphwarFunctionManager`（32 字节）⇔ [`FunctionManagerSlot`]（**原版布局已复原**，
-    /// 任务 22；外加我方行为表 [`FunctionTable`]）。
+    /// 32 B，按类型取本局时钟。
     FunctionManager,
     /// `GraphwarTargetManager`（72 字节）⇔ [`GraphwarTargetManager`]。
     TargetManager,
@@ -247,8 +146,7 @@ pub enum Wired {
     TeamManager,
     /// `GraphwarLifeManager`（72 字节）⇔ [`LifeState`]。
     LifeManager,
-    /// `GraphwarObstacleManager`（80 字节）⇔ [`ObstacleManagerSlot`]（**原版布局已复原**，
-    /// [`ObstacleTable`] 仅提供验收读口）。
+    /// 80 B，按精确 tick 销毁障碍。
     ObstacleManager,
     /// `GraphwarTurnManager`（32 字节）⇔ [`TurnManager`]。
     TurnManager,
@@ -272,26 +170,12 @@ pub enum Wired {
     RankManager,
 }
 
-/// 槽的**容器类型来源**（二分类，`docs/16` §41.2 的既有口径）。
-///
-/// ⚠️ **这不是复原档位**——档位看 [`Wired::status`]（`wired` / `layout` / `assembled` / `stub`，
-/// 判据在本文件顶部的模块文档）。两者正交：`SlotKind::Stub` 的 5 个槽里现在有 2 个档位是
-/// `wired`、2 个是 `layout`、1 个是 `stub`。
+/// 演示容器实际存储的类型来源，与交互检查档位分开记录。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlotKind {
-    /// 容器里装的是**原版模块文件里的类型本身**（`our_type` 指向 `graphwar_*::T`，17 个）。
-    /// 行为可能不完整，但类型是真的；`container_real_manager_count()` 报这个数。
+    /// 直接注册复原模块类型。
     RealType,
-    /// 容器里装的是**本文件（`_scaffold`）为这一型造的包装/占位**（原版那里是裸的
-    /// `Rc<RefCell<M>>`，我们没有那个类型，才造了包装），5 个；
-    /// `container_stub_manager_count()` 报这个数。
-    ///
-    /// ⚠️ **2026-11 任务 22 / 28 / 36 就地更正**：其中 4 个包装里**已经装了东西**——
-    /// [`TickHandlerSlot`] 里是 [`GraphwarTickHandler`]，[`FunctionManagerSlot`] /
-    /// [`ObstacleManagerSlot`] 通过订阅探针持有一份原版管理器；
-    /// 最后 1 个（[`ClientConnectionHandlerSlot`]）仍是纯标记；[`PlanePosManagerSlot`]
-    /// **任务 36 起也装了东西**（原版 24 B 布局 + 位置表行为）。
-    /// ⇒ "Stub = 零行为 / 结构未复原"**两条都不成立**；这一槽做到哪一档看 [`Wired::status`]。
+    /// 演示容器使用的独立探针。实时客户端另有完整的原版类型装配。
     Stub,
 }
 
@@ -311,11 +195,7 @@ pub struct Slot {
     /// arm64 2.0.60 里 `<Type>::new` 的地址；`0` = 该型构造在调用点**被内联**
     /// （`LocalPlayerManager` / `FunctionManager` 两个，见 [`Slot::new_note`]）。
     pub arm64_new: u32,
-    /// 这一槽**里面装的我方类型**路径（`graphwar_turn_manager::TurnManager` 之类）。
-    ///
-    /// `kind() == Stub` 的包装槽写**包装里面**的那个类型（包装本身是 `_scaffold` 的），
-    /// 因为读这一列的人想知道"能不能调到一个真类型"；`"—"` = 里面什么都没有
-    /// （纯标记：只剩 `ClientConnectionHandler` 一个）。
+    /// 演示容器中按 TypeId 获取的实际类型。
     pub our_type: &'static str,
     /// 容器类型来源（原版模块类型 / `_scaffold` 包装）——**不是档位**，见 [`SlotKind`]。
     pub kind: SlotKind,
@@ -351,10 +231,10 @@ impl Slot {
 pub const SLOTS: [Slot; Wired::COUNT] = [
     Slot { wired: Wired::TickHandler, type_name: "GraphwarTickHandler",
            module_path: "graphwar_tick_handler", size: 72, arm64_new: 0x40b528,
-           our_type: "graphwar_tick_handler::GraphwarTickHandler", kind: SlotKind::Stub },
+           our_type: "graphwar_tick_handler::GraphwarTickHandler", kind: SlotKind::RealType },
     Slot { wired: Wired::ClientConnectionHandler, type_name: "GraphwarClientConnectionHandler",
            module_path: "graphwar_client_connection_handler", size: 112, arm64_new: 0x48b048,
-           our_type: "—", kind: SlotKind::Stub },
+           our_type: "graphwar_client_connection_handler::GraphwarClientConnectionHandler", kind: SlotKind::RealType },
     Slot { wired: Wired::LocalPlayerManager, type_name: "GraphwarLocalPlayerManager",
            module_path: "graphwar_local_player_manager", size: 64, arm64_new: 0,
            our_type: "graphwar_local_player_manager::GraphwarLocalPlayerManager",
@@ -367,13 +247,13 @@ pub const SLOTS: [Slot; Wired::COUNT] = [
            our_type: "graphwar_soldier_manager::SoldierTable", kind: SlotKind::RealType },
     Slot { wired: Wired::PlanePosManager, type_name: "GraphwarPlanePosManager",
            module_path: "graphwar_plane_pos_manager", size: 24, arm64_new: 0x3b89a0,
-           our_type: "graphwar_plane_pos_manager::GraphwarPlanePosManager", kind: SlotKind::Stub },
+           our_type: "graphwar_plane_pos_manager::GraphwarPlanePosManager", kind: SlotKind::RealType },
     Slot { wired: Wired::GameStateManager, type_name: "GraphwarGameStateManager",
            module_path: "graphwar_game_state_manager", size: 296, arm64_new: 0x4ade6c,
            our_type: "graphwar_game_state_manager::GraphwarGameStateManager", kind: SlotKind::RealType },
     Slot { wired: Wired::FunctionManager, type_name: "GraphwarFunctionManager",
            module_path: "graphwar_function_manager", size: 32, arm64_new: 0,
-           our_type: "graphwar_function_manager::GraphwarFunctionManager", kind: SlotKind::Stub },
+           our_type: "graphwar_function_manager::GraphwarFunctionManager", kind: SlotKind::RealType },
     Slot { wired: Wired::TargetManager, type_name: "GraphwarTargetManager",
            module_path: "graphwar_target_manager", size: 72, arm64_new: 0x3dae34,
            our_type: "graphwar_target_manager::GraphwarTargetManager", kind: SlotKind::RealType },
@@ -385,10 +265,10 @@ pub const SLOTS: [Slot; Wired::COUNT] = [
            our_type: "graphwar_life_manager::LifeState", kind: SlotKind::RealType },
     Slot { wired: Wired::ObstacleManager, type_name: "GraphwarObstacleManager",
            module_path: "graphwar_obstacle_manager", size: 80, arm64_new: 0x426300,
-           our_type: "graphwar_obstacle_manager::GraphwarObstacleManager", kind: SlotKind::Stub },
+           our_type: "graphwar_obstacle_manager::GraphwarObstacleManager", kind: SlotKind::RealType },
     Slot { wired: Wired::TurnManager, type_name: "GraphwarTurnManager",
            module_path: "graphwar_turn_manager", size: 32, arm64_new: 0x49adf8,
-           our_type: "graphwar_turn_manager::TurnManager", kind: SlotKind::RealType },
+           our_type: "_scaffold::turn_probe::TurnProbe", kind: SlotKind::Stub },
     Slot { wired: Wired::EffectManager, type_name: "GraphwarEffectManager",
            module_path: "graphwar_effect_manager", size: 72, arm64_new: 0x40bc0c,
            our_type: "graphwar_effect_manager::GraphwarEffectManager", kind: SlotKind::RealType },
@@ -409,7 +289,7 @@ pub const SLOTS: [Slot; Wired::COUNT] = [
            kind: SlotKind::RealType },
     Slot { wired: Wired::FunctionHistoryRecorder, type_name: "FunctionHistoryRecorder",
            module_path: "function_history_recorder", size: 48, arm64_new: 0x49d9a0,
-           our_type: "function_history_recorder::History", kind: SlotKind::RealType },
+           our_type: "_scaffold::history_probe::History", kind: SlotKind::Stub },
     Slot { wired: Wired::NameManager, type_name: "GraphwarNameManager",
            module_path: "graphwar_name_manager", size: 72, arm64_new: 0x40af68,
            our_type: "graphwar_name_manager::GraphwarNameManager", kind: SlotKind::RealType },
@@ -450,22 +330,9 @@ pub const SLOT_UNKNOWN: &str = "unknown";
 pub const SLOT_TIERS: [&str; 4] = [SLOT_WIRED, SLOT_LAYOUT, SLOT_ASSEMBLED, SLOT_STUB];
 
 /// 四档的**现值计数**（顺序同 [`SLOT_TIERS`]；合计 = [`Wired::COUNT`] = 22）。
-///
-/// 任务 40 起：**10** wired（任务 19 的 4 + 任务 40 的 6）/ 2 layout / **9** assembled / 1 stub；
-/// **任务 36 起：11 / 2 / 9 / 0**（`PlanePosManager` 从 `stub` 升到 `wired`，见 `docs/16` §44）。
-/// **任务 74 起：14 / 2 / 6 / 0**（`Rank` / `Name` / `LocalPlayer` 三格从 `assembled` 升到
-/// `wired`：容器 + 事件流两方向指到指令 + 交互断言，见 `docs/16` §54 与 `docs/161` §2）。
-/// **任务 77 起：18 / 2 / 2 / 0**（`Color` / `Soldier` / `Graphics` / `FunctionHistoryRecorder`
-/// 四格同款升档，见 `docs/161` §2.2）。
-/// **任务 79 起：19 / 2 / 1 / 0**（`ComputerPlayer` 升档，见 `docs/161` §2.3）。
-/// **后续复核：20 / 2 / 0 / 0**（`GameState` 的 7 个处理器都已落码、入方向与 5 条交互断言补齐，
-/// 升到 `wired`；此前 `landed` 标志与档位都没跟着 T94–T128 的落码更新）。
-///
-/// 改任何一槽的档位必须**同批**改这里、[`Wired::status`] 与
-/// `client/tools/assemble_check.gd` 的 `WIRED_TIER`（任务 28 的病根就是只有一处改）。
-pub const WIRED_TIER_COUNT: usize = 20;
+pub const WIRED_TIER_COUNT: usize = 22;
 /// 见 [`WIRED_TIER_COUNT`]。
-pub const LAYOUT_TIER_COUNT: usize = 2;
+pub const LAYOUT_TIER_COUNT: usize = 0;
 /// 见 [`WIRED_TIER_COUNT`]。
 pub const ASSEMBLED_TIER_COUNT: usize = 0;
 /// 见 [`WIRED_TIER_COUNT`]。**任务 36 起为 0**——22 个槽里没有一个报 `stub` 了。
@@ -481,13 +348,10 @@ impl Wired {
     /// 本层装了几个（**= 原版 `GraphwarGameClient::new` 的 22 条 `add_module`**）。
     pub const COUNT: usize = 22;
 
-    /// 其中"容器里装的是原版模块类型本身"的个数（[`SlotKind::RealType`]；
-    /// `container_real_manager_count()` 报这个数。**不是**档位 `assembled` 的个数）。
-    pub const REAL_COUNT: usize = 17;
+    /// 演示容器里直接取回的复原类型。实时客户端的类型清单见 game_client_truth。
+    pub const REAL_COUNT: usize = 20;
 
-    /// 其中"容器类型是 `_scaffold` 包装/标记"的个数（[`SlotKind::Stub`]；
-    /// `container_stub_manager_count()` 报这个数。⚠️ **不是**档位 `stub` 的个数，
-    /// 档位 `stub` 现在是 **0** 个）。
+    /// 两个演示探针仍按其自身类型存取。
     pub const STUB_COUNT: usize = Wired::COUNT - Wired::REAL_COUNT;
 
     /// 全部 22 个，顺序 = **原版注册序**（`docs/16-client.md` §41 的表）。
@@ -575,41 +439,17 @@ impl Wired {
     /// 这一槽的**容器类型来源**（真类型 / `_scaffold` 包装）——**不是档位**，见 [`SlotKind`]。
     pub const fn kind(self) -> SlotKind {
         match self {
-            Wired::TickHandler
-            | Wired::ClientConnectionHandler
-            | Wired::PlanePosManager
-            | Wired::FunctionManager
-            | Wired::ObstacleManager => SlotKind::Stub,
+            Wired::TurnManager | Wired::FunctionHistoryRecorder => SlotKind::Stub,
             _ => SlotKind::RealType,
         }
     }
 
-    /// 这一槽的**复原档位**（[`SLOT_WIRED`] / [`SLOT_LAYOUT`] / [`SLOT_ASSEMBLED`] / [`SLOT_STUB`]）。
-    ///
-    /// 判据（**按序，第一个命中者为准**；全表与逐槽理由在模块文档"槽位复原档位"一节）：
-    ///
-    /// 1. `wired` —— 容器 + 事件流 + 最小交互断言三件齐：
-    ///    任务 19 的 4 个：`TickHandler`（订 1 发 2，4 条断言）/ `TargetManager`（订 2 发 1，5 条）/
-    ///    `LifeManager`（订 3 发 2，5 条）/ `ObstacleManager`（订 1 发 4，7 条）；
-    ///    任务 40 的 6 个：`TurnManager`（订 2 发 1，6 条）/ `PlayerManager`（订 2 发 2，6 条）/
-    ///    `TeamManager`（订 2 发 2，7 条）/ `ModeManager`（订 1 发 3，5 条）/
-    ///    `EntityEffectManager`（订 2 发 1，7 条）/ `EffectManager`（订 1 发 1，7 条）；
-    ///    任务 36 的 1 个：`PlanePosManager`（订 2 发 1 处理 1，8 条，`docs/16` §44）；
-    /// 2. `layout` —— 原版布局逐字段解出、但没到 `wired`：
-    ///    `ClientConnectionHandler`（112 B 的 9 个偏移全解，行为 0 行）/
-    ///    `FunctionManager`（32 B / 4 字段全解，容器 + 6 条交互断言都在，但**发方向**
-    ///    的事件流没接：原版 3 个 `set_*` 各发一条 `FunctionInfo` 类事件，我方的
-    ///    [`FunctionTable`] 一条都不发）；
-    /// 3. `assembled` —— 容器里是我方复原类型但缺事件流 / 交互断言：**现在 0 个**
-    ///    （最后一个 `GameStateManager` 已升 `wired`：7 个处理器都有函数体，入方向 + 5 条交互断言补齐）；
-    /// 4. `stub` —— 都不是：**任务 36 起 0 个**（最后一个 `PlanePosManager` 已升 `wired`；
-    ///    24 B 布局逐字段解出，见 `src/graphwar_plane_pos_manager.rs`）。
-    ///
-    /// ⚠️ 这是**静态台账**（"这一槽做到哪一档"），不看容器；"真的装进去了没有"是运行时判据
-    /// [`RootWiring::has`] / [`RootWiring::retrievable`]，两者在 `assemble_check.gd` 里分别断言。
+    /// 各槽的交互检查档位。新增类型必须在下方穷举。
     pub const fn status(self) -> &'static str {
         match self {
             Wired::TickHandler
+            | Wired::ClientConnectionHandler
+            | Wired::FunctionManager
             | Wired::TargetManager
             | Wired::LifeManager
             | Wired::ObstacleManager
@@ -641,7 +481,6 @@ impl Wired {
             | Wired::ComputerPlayerManager
             // 第 7 槽接入七条原版订阅。
             | Wired::GameStateManager => SLOT_WIRED,
-            Wired::ClientConnectionHandler | Wired::FunctionManager => SLOT_LAYOUT,
         }
     }
 
@@ -686,120 +525,11 @@ pub fn slot_status(name: &str) -> &'static str {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 3. `SlotKind::Stub` 的 5 个槽：**逐槽事实表**（布局解没解 / 事件流接没接 / 有没有交互断言）
-// ---------------------------------------------------------------------------
-//
-// ⚠️ **2026-11 任务 28 就地更正（`AGENTS.md` §0.6）**：任务 19 与 22 的结论都已经写进代码，
-// 但档位字符串停在旧口径上（"`stub` = 零行为 / 结构未复原"），**先后误导过两轮报告**。
-// 本节按模块文档的四档判据把这 5 个槽逐个重判，字符串与 `client/tools/assemble_check.gd`
-// 的逐槽断言**同批**改（上一轮就是因为"断言在禁区"只改注释，才留下这个坑）。
-//
-// | 槽（原版尺寸） | 原版字段布局 | 事件流（订阅 / 发） | 最小交互断言 | 档位 | 差什么才能上一档 |
-// |---|---|---|---|---|---|
-// | `GraphwarTickHandler`（72 B） | **部分**：`+0x00..0x0f` 壁钟、`+0x28` 1e9 ns、`+0x38` 事件队列、`+0x40` `current_tick` 有指令证据，其余是我方形状 | 订 **1**（`connected_to_server_event`）/ 发 **2**（`TickEvent`、`TickRequest`）——与原版一致 | **4** 条 | `wired` | 布局：`get_fractional_tick`/`get_time_to_tick` 的算式（§44.7 仍列未知） |
-// | `GraphwarClientConnectionHandler`（112 B） | **逐字段全解**：`HandlerField` 9 条偏移 + `SIZE = 0x70 = 112`，与 §41.2 的 vtable size 对上（`观测`） | **未接**（订阅名/处理器/`forward_event` 的 24 个事件名都有证据，代码里一条没接） | **0** 条 | `layout` | 行为：`connect`/`tick`/`disconnect`/`forward_event` 的状态机没落码（4 状态表只有纯函数） |
-// | `GraphwarPlanePosManager`（24 B） | **逐字段全解**：3 字段 `+0x00` 弱自句柄 / `+0x08` 事件队列 `Rc` / `+0x10` `Arc<Mutex<GraphwarPlanePosData>>`（内层 48 B 一张 `HashMap<u32, 24 B POD>`），三构建偏移序列逐条相同（`docs/16` §44） | 订 **2**（`new_connection_event` → `send_all_info_events`；`entity_removed_event` → `handle_entity_removed_event`）/ 发 **1**（`PosInfo` tag 26）处理 **1**（`EntityRemoved` tag 14）—— 与原版一致（§44.3） | **8** 条（`plane_pos.*`） | `wired` | 行为：值类型的精确写法（`[f64;3]` 是**推断**）、`get_all_positions` 的迭代序（散列序，不可依赖） |
-// | `GraphwarFunctionManager`（32 B） | **逐字段全解**：4 字段，三构建偏移序列相同（§46.2） | 订 **0**（正面证据：原版也不订阅）/ 发 **0**，而原版 3 个 `set_*` 各发 1 条 `FunctionInfo` 类事件 ⇒ **发方向未接** | **6** 条 | `layout` | 事件流：把 `FunctionInfo`/`FunctionActive` 写进 [`FunctionTable::outbox`]（并核对载荷 `(id, 文本, tick)`） |
-// | `GraphwarObstacleManager`（80 B） | **逐字段全解**：5 字段，三构建偏移序列相同（§46.3） | 订 **1**（`tick_event`）/ 发 **4**（`AddObstacle`/`DestroyObstacle`/`QueueDestroyObstacle`/`ClearObstacles`）——与原版一致 | **7** 条 | `wired` | 行为：`draw_circle` 写什么值、`queue_destroy_obstacle` 的到期加法（§46.8） |
-//
-// 三条要点（都是本轮才显式化的）：
-//
-// 1. **"事件流已接"包含"原版也是零条"**：`FunctionManager` 不订阅是**正面证据**（§44.3 有正对照），
-//    所以订阅方向算接对；但它**发**的那 3 条原版有、我方没有 ⇒ 停在 `layout`，不是 `wired`。
-// 2. **`layout` 不等于"零行为"**：`FunctionManager` 的 6 条交互断言都在跑；
-//    真正"布局全解、行为 0 行"的是 `ClientConnectionHandler`。
-// 3. **`wired` 不要求布局全解**：`TickHandler` 的字段只落到有地址证据的 4 个偏移，三件齐就是 `wired`。
+/// 演示装配采用同一个 TCP 类型，保持未连接状态。
+pub type ClientConnection = GraphwarClientConnectionHandler<TcpStream>;
 
-/// 空标记：原版 `GraphwarClientConnectionHandler`（112 字节），档位 **`layout`**。
-///
-/// `src/graphwar_client_connection_handler.rs` 有**逐字段的偏移表**（
-/// [`HandlerField`](crate::graphwar_client_connection_handler::HandlerField)：9 条偏移 +
-/// `SIZE = 0x70 = 112`）与全部函数/订阅点，但**没有**那个 `RefCell` 里的结构体、也没有一行行为
-/// ⇒ 结构已解、行为未做，这正是 `layout` 这一档要表达的现状。
-pub struct ClientConnectionHandlerSlot;
-
-/// 接线层：原版 `GraphwarPlanePosManager`（24 字节）的容器槽，档位 **`wired`**（任务 36）。
-///
-/// ⚠️ **2026-11 任务 36 就地更正**（`AGENTS.md` §0.6）：上一版这里写「该模块**没有**
-/// `src/graphwar_plane_pos_manager.rs`，24 字节的字段布局**一条都没解**」。**已解**，而且是
-/// 三份构建（arm64 2.0.60 / x86 Linux 2.0.60 / Windows 2.0.60 DLL）逐偏移一致：
-///
-/// * `+0x00` `Weak<RefCell<GraphwarPlanePosManager>>`（弱自句柄）；
-/// * `+0x08` `Rc<RefCell<GraphwarEventQueue>>`（发事件用；析构是**非原子** `decq`）；
-/// * `+0x10` `Arc<Mutex<GraphwarPlanePosData>>`（析构是 `lock decq`）；
-/// * 内层 `GraphwarPlanePosData` = **48 B = 一张 `HashMap<u32, 24 B POD>`**。
-///
-/// 布局 + `size_of == 24` 的编译期硬闸 + 行为（位置表 + `PosInfo` 事件的两个方向）都在
-/// [`graphwar_plane_pos_manager`]（**观测**，`docs/16` §44）。
-///
-/// 与别的包装槽一样，容器里放的是 `_scaffold` 的包装（`SlotKind::Stub`），里面装的是
-/// **原版模块文件里的类型**（`Rc<RefCell<GraphwarPlanePosManager>>`，就是原版 `new`
-/// 返回的形状）。交互断言 8 条（[`RootWiring::interaction_selftest`] 的 `plane_pos.*`）。
-pub struct PlanePosManagerSlot(pub Rc<RefCell<GraphwarPlanePosManager>>);
-
-/// 接线层：原版 `GraphwarTickHandler`（72 字节）的容器槽，档位 **`wired`**。
-///
-/// 里面装的是 [`GraphwarTickHandler`]——在**原版模块文件**（`src/graphwar_tick_handler.rs`）
-/// 里补的类型，字段只落有地址证据的那几个（`+0x00..0x0f` / `+0x28` / `+0x38` / `+0x40`，`观测`）。
-/// 事件流：订 `connected_to_server_event` 1 条、发 `TickEvent` / `TickRequest` 2 条（`观测`）；
-/// 交互断言 4 条（[`RootWiring::interaction_selftest`] 的 `tick.*`）。
-pub struct TickHandlerSlot(pub GraphwarTickHandler);
-
-/// 接线层：原版 `GraphwarFunctionManager`（32 字节）的容器槽，档位 **`layout`**。
-///
-/// ⚠️ **2026-11 任务 22 就地更正**（`AGENTS.md` §0.6）：任务 19 时这里写「原版那个 32 字节结构体
-/// 的字段一个都没解（`未知`）」。**已解**：`+0x00` 弱自句柄 / `+0x08` 事件队列 `Rc` /
-/// `+0x10` 容器 `Weak` / `+0x18` `Arc<Mutex<GraphwarFunctionData>>`，
-/// 逐偏移有三份构建（arm64 / x86 Linux / Windows DLL）的一致指令证据，
-/// 布局与 `size_of == 32` 的硬闸在 [`graphwar_function_manager`] 里（`观测`）。
-///
-/// 本槽因此装两样东西，**故意分开命名**：
-///
-/// * [`layout`](Self::layout)：原版的真布局（任务 22 解出来的；本层的 [`skeleton`] 构造只有布局，
-///   不含原版 `new` 的订阅与发事件）；
-/// * [`table`](Self::table)：我方的最小函数槽表 [`FunctionTable`]（**不是**原版的类型），
-///   容器里那些"能交互"的验收（`manager_probe_selftest`）读的是它。
-///
-/// **为什么不是 `wired`**（任务 28 重判）：订阅方向与原版一致（0 条，正面证据），
-/// 交互断言 6 条也在跑，但**发方向没接**——原版 `set_function` / `set_function_points` /
-/// `set_function_active_tick` 各发一条 `FunctionInfo` 类事件（`docs/16` §46.0 的就地更正 2），
-/// 我方 [`FunctionTable`] 的 `outbox` 一条都不写。补齐这一条就能升到 `wired`。
-///
-/// [`skeleton`]: GraphwarFunctionManager::skeleton
-pub struct FunctionManagerSlot {
-    /// 原版 32 字节布局（任务 22 解开；见 `src/graphwar_function_manager.rs`）。
-    pub layout: GraphwarFunctionManager,
-    /// 我方行为表（探针/验收读它）。**不是**原版的类型。
-    pub table: FunctionTable,
-}
-
-/// 独立装配探针使用私有队列，活体客户端与服务端直接登记原版管理器。
-pub struct ObstacleManagerSlot {
-    pub table: ObstacleTable,
-}
-
-// ---------------------------------------------------------------------------
-// 3b. 两个"我方形状"的表（**不是**原版的类型）
-// ---------------------------------------------------------------------------
-
-/// 函数槽表：**我方形状**的类型名 —— **定义已经搬回原版模块**（T49 / `task-45`）。
-///
-/// 原版把行为写成 `GraphwarFunctionManager` 自己的 6 个方法（`impl` 就在
-/// `src/graphwar_function_manager.rs`）；我方历史上写在**本文件**，违反 `AGENTS.md` §4
-/// 「文件名就是证据」——T36 审计（`docs/06-verification.md` (6-86.4)）把这列成第 ② 处。
-///
-/// 现在：类型与 6 个方法体都在 [`crate::graphwar_function_manager::FunctionTable`]，
-/// 本文件只 `pub use` 再导出 ⇒ **调用方（`net_events_class`、交互断言、`assemble_check.gd`）
-/// 一字未改**（路径 `root_wiring::FunctionTable` 不变）。
-///
-/// ⚠️ 搬过去时按指令补上了"发方向"：三个 `set_*` 各发一条事件（tag 35 / 36 / 37，
-/// 立即数见那个文件的 §七）。**但档位字符串仍是 `layout`**：它被
-/// `client/tools/assemble_check.gd:144` 与 `TIER_TALLY` 钉死，本任务禁止改 `client/**`
-/// ⇒ 升档要两边同时改（登记在 `docs/06-verification.md` (6-99) 遗留）。
+// 旧探针公开路径。实际插入容器的是上面的管理器类型。
 pub use crate::graphwar_function_manager::FunctionTable;
-
-/// 保留旧探针路径。所有行为与网格都在同一个 GraphwarObstacleManager 中。
 pub use crate::graphwar_obstacle_manager::ObstacleTable;
 
 // ---------------------------------------------------------------------------
@@ -892,8 +622,22 @@ pub fn demo_targets() -> Vec<Target> {
 pub struct RootWiring {
     /// 容器本体（与 `GraphwarGameClient` 持有的是同一种 `Rc<RefCell<_>>`，§22.5）。
     container: Rc<RefCell<GraphwarModuleContainer>>,
-    state_queue: Rc<RefCell<GraphwarEventQueue>>,
-    state_handler: Rc<RefCell<GraphwarEventHandler>>,
+    session: Rc<RefCell<DemoSession>>,
+}
+
+/// 演示入口沿用界面持有的容器，但每局更换整套内部事件连接。
+/// 旧管理器即使还被调试口持有，也只能往旧队列写。
+struct DemoSession {
+    queue: Rc<RefCell<GraphwarEventQueue>>,
+    handler: GraphwarEventHandler,
+}
+
+impl DemoSession {
+    fn new() -> Self {
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let handler = GraphwarEventHandler::with_queue(queue.clone());
+        Self { queue, handler }
+    }
 }
 
 /// `add_module::<M>(Rc::new(RefCell::new(m)))` 的一行版（形状照 §22.5 的
@@ -905,24 +649,42 @@ fn add<M: 'static>(container: &mut GraphwarModuleContainer, module: M) {
 impl RootWiring {
     /// 一个空容器：什么都不装（用来验"按类型查不到"那一侧，别拿它当"装配失败"）。
     pub fn empty() -> Self {
-        let state_queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         Self {
             container: Rc::new(RefCell::new(GraphwarModuleContainer::new())),
-            state_handler: Rc::new(RefCell::new(GraphwarEventHandler::with_queue(
-                state_queue.clone(),
-            ))),
-            state_queue,
+            session: Rc::new(RefCell::new(DemoSession::new())),
         }
     }
 
+    /// 开局先更换内部队列和订阅表，再按注册顺序安装管理器。
+    pub(crate) fn fresh_tick(&self) -> Rc<RefCell<GraphwarTickHandler>> {
+        let mut fresh = DemoSession::new();
+        let tick = GraphwarTickHandler::new(&mut fresh.handler, fresh.queue.clone());
+        *self.session.borrow_mut() = fresh;
+        tick
+    }
+
+    pub(crate) fn fresh_connection(&self) -> Rc<RefCell<ClientConnection>> {
+        let DemoSession { handler, queue } = &mut *self.session.borrow_mut();
+        ClientConnection::new(
+            handler,
+            (std::net::Ipv6Addr::LOCALHOST, 0).into(),
+            queue.clone(),
+            Rc::downgrade(&self.container),
+        )
+    }
+
+    pub(crate) fn fresh_plane_pos(
+        &self,
+        queue: Rc<RefCell<GraphwarEventQueue>>,
+    ) -> Rc<RefCell<GraphwarPlanePosManager>> {
+        GraphwarPlanePosManager::new(&mut self.session.borrow_mut().handler, queue)
+    }
+
     pub(crate) fn fresh_game_state(&self) -> Rc<RefCell<GraphwarGameStateManager>> {
-        let queue = self.state_queue.clone();
-        queue.borrow_mut().drain_entries();
-        let mut handler = self.state_handler.borrow_mut();
-        *handler = GraphwarEventHandler::with_queue(queue.clone());
+        let DemoSession { handler, queue } = &mut *self.session.borrow_mut();
         let state = GraphwarGameStateManager::new(
-            &mut handler,
-            queue,
+            handler,
+            queue.clone(),
             Rc::downgrade(&self.container),
             false,
         );
@@ -930,38 +692,40 @@ impl RootWiring {
         state
     }
 
-    /// **按原版注册序装配 22 个 manager**（本文件的主入口）。
-    ///
-    /// 每一槽都走原版的形状 `Rc::new(RefCell::new(<M as>::new(…)))` + `add_module::<M>`；
-    /// 17 个的 `new` 是各自模块里**已有**的实现，本函数不再写第二份逻辑。
-    /// 5 个包装槽（[`SlotKind::Stub`]）构造我们自己的值：2 个是纯标记
-    /// （`ClientConnectionHandler` / `PlanePosManager`），3 个装了真东西
-    /// （`TickHandler` 是原版模块里的类型，另两个是原版布局 + 我方行为表）。
-    ///
-    /// 演示数据见 [`DEMO_SOLDIERS`] / [`DEMO_PLAYERS`] / [`demo_room`] /
-    /// [`DEMO_LOCAL_PROFILE`]（**我方选择**）。
-    pub fn assemble_demo() -> Self {
-        // 原版**只有一条** `Rc<RefCell<GraphwarEventQueue>>`（`GraphwarGameClient::new` 里造的，
-        // 其余 manager 拿 `Weak`/`Rc` 共享，`src/graphwar_event_queue.rs` 模块文档）。
-        // 任务 42 起本层也共用一条：容器外的 [`KernelBus`] 与容器内的 manager 拿的是同一个 `Rc`。
-        Self::assemble_demo_with_queue(Rc::new(RefCell::new(GraphwarEventQueue::new())))
+    pub(crate) fn fresh_functions(&self) -> Rc<RefCell<GraphwarFunctionManager>> {
+        GraphwarFunctionManager::new(self.session_queue(), Rc::downgrade(&self.container))
     }
 
-    /// 同 [`RootWiring::assemble_demo`]，但事件队列由调用方给（任务 42 的 [`KernelBus`] 用）。
-    ///
-    /// 为什么需要这个入口：原版那条"事件从哪个 manager 出、进哪个队列"是**同一个对象**
-    /// （`GraphwarGameClient +0x1d8` 那一个 `Rc<RefCell<GraphwarEventQueue>>`），
-    /// 而本层 22 个槽各自独立（模块文档"与原版的差别"里记着）。
-    /// 有了它，[`GraphwarPlanePosManager::set_position`] 发的那条 `PosInfo`(26)
-    /// 与 [`KernelBus::pump`] 读的是**同一条队列**——事件通道这才算通。
+    pub(crate) fn fresh_obstacles(&self) -> Rc<RefCell<GraphwarObstacleManager>> {
+        let DemoSession { handler, queue } = &mut *self.session.borrow_mut();
+        GraphwarObstacleManager::new(handler, queue.clone(), Rc::downgrade(&self.container))
+    }
+
+    pub(crate) fn session_queue(&self) -> Rc<RefCell<GraphwarEventQueue>> {
+        self.session.borrow().queue.clone()
+    }
+
+    /// 将内部队列的事件交给真实订阅者，保留出队载荷供 KernelBus 观察。
+    pub(crate) fn pump_session(&self) -> Vec<QueuedEvent> {
+        let mut entries = Vec::new();
+        let mut session = self.session.borrow_mut();
+        while let Some((entry, _)) = session.handler.process_next_event() {
+            entries.push(entry);
+        }
+        entries
+    }
+
+    pub fn assemble_demo() -> Self {
+        Self::assemble_demo_with_queue(Rc::default())
+    }
+
+    /// 按 `0x517690` 的注册顺序构造，演示数据从 DEMO_PLAYERS 填入。
     pub fn assemble_demo_with_queue(queue: Rc<RefCell<GraphwarEventQueue>>) -> Self {
         let mut c = GraphwarModuleContainer::new();
 
-        // ① 独立演示时钟。实机客户端通过 GraphwarTickHandler::new 共享事件队列。
-        add(&mut c, TickHandlerSlot(GraphwarTickHandler::default()));
-
-        // ② GraphwarClientConnectionHandler —— 空标记（档位 layout：布局全解、行为未做）。
-        add(&mut c, ClientConnectionHandlerSlot);
+        let wiring = Self::empty();
+        c.add_module(wiring.fresh_tick());
+        c.add_module(wiring.fresh_connection());
 
         // ③ GraphwarLocalPlayerManager —— 本机玩家（配置四个字段我方给空串）。
         add(&mut c, GraphwarLocalPlayerManager::new(DEMO_LOCAL_PROFILE));
@@ -989,27 +753,9 @@ impl RootWiring {
         }
         add(&mut c, soldiers);
 
-        // ⑥ GraphwarPlanePosManager —— **原版 24 字节布局 + 位置表行为**（任务 36）。
-        //    `new` 的形状照原版：`Rc::new_cyclic` 造、返回 `Rc<RefCell<Self>>`；
-        //    事件队列是本层自己造的（原版那一个由 `GraphwarGameClient::new` 持有并共享，
-        //    我方 22 个槽各自独立，这一条记在模块文档"与原版的差别"里）。
-        let plane_pos_queue = Rc::clone(&queue);
-        add(&mut c, PlanePosManagerSlot(GraphwarPlanePosManager::with_queue(plane_pos_queue)));
-
-        let wiring = Self::empty();
+        c.add_module(wiring.fresh_plane_pos(queue));
         c.add_module(wiring.fresh_game_state());
-
-        // ⑧ GraphwarFunctionManager —— **原版 32 字节布局**（任务 22 解开）+ 我方行为表。
-        //    布局 = `src/graphwar_function_manager.rs`（4 个字段、`size_of == 32` 有编译期硬闸）。
-        //    `subscribed` 恒空是**正面证据**（该模块不订阅）；`outbox` 不再声明"恒空"
-        //    （`set_*` **会**发 `FunctionInfo`，见 `FunctionTable` 的类型文档与本轮更正）。
-        add(
-            &mut c,
-            FunctionManagerSlot {
-                layout: GraphwarFunctionManager::skeleton(),
-                table: FunctionTable::new(),
-            },
-        );
+        c.add_module(wiring.fresh_functions());
 
         // ⑨ GraphwarTargetManager —— `id → alive` 那张表（空表，演示没有靶子）。
         add(&mut c, GraphwarTargetManager::default());
@@ -1030,8 +776,7 @@ impl RootWiring {
         // ⑪ 独立探针用私有队列，运行时由 GraphwarLifeManager::new 注册三条订阅。
         add(&mut c, LifeState::default());
 
-        // ⑫ 一个真实管理器，探针不再额外分配一张空网格。
-        add(&mut c, ObstacleManagerSlot { table: ObstacleTable::new() });
+        c.add_module(wiring.fresh_obstacles());
 
         // ⑬ GraphwarTurnManager —— 直接 `TurnManager::new()` + 2 个玩家。
         let mut turns = TurnManager::new();
@@ -1102,18 +847,18 @@ impl RootWiring {
     pub fn has(&self, which: Wired) -> bool {
         let c = self.container.borrow();
         match which {
-            Wired::TickHandler => c.contains::<TickHandlerSlot>(),
-            Wired::ClientConnectionHandler => c.contains::<ClientConnectionHandlerSlot>(),
+            Wired::TickHandler => c.contains::<GraphwarTickHandler>(),
+            Wired::ClientConnectionHandler => c.contains::<ClientConnection>(),
             Wired::LocalPlayerManager => c.contains::<GraphwarLocalPlayerManager>(),
             Wired::PlayerManager => c.contains::<GraphwarPlayerManager>(),
             Wired::SoldierManager => c.contains::<SoldierTable>(),
-            Wired::PlanePosManager => c.contains::<PlanePosManagerSlot>(),
+            Wired::PlanePosManager => c.contains::<GraphwarPlanePosManager>(),
             Wired::GameStateManager => c.contains::<GraphwarGameStateManager>(),
-            Wired::FunctionManager => c.contains::<FunctionManagerSlot>(),
+            Wired::FunctionManager => c.contains::<GraphwarFunctionManager>(),
             Wired::TargetManager => c.contains::<GraphwarTargetManager>(),
             Wired::TeamManager => c.contains::<TeamTable>(),
             Wired::LifeManager => c.contains::<LifeState>(),
-            Wired::ObstacleManager => c.contains::<ObstacleManagerSlot>(),
+            Wired::ObstacleManager => c.contains::<GraphwarObstacleManager>(),
             Wired::TurnManager => c.contains::<TurnManager>(),
             Wired::EffectManager => c.contains::<GraphwarEffectManager>(),
             Wired::ModeManager => c.contains::<GraphwarModeManager>(),
@@ -1135,18 +880,18 @@ impl RootWiring {
     pub fn retrievable(&self, which: Wired) -> bool {
         let c = self.container.borrow();
         match which {
-            Wired::TickHandler => c.get_module::<TickHandlerSlot>().is_some(),
-            Wired::ClientConnectionHandler => c.get_module::<ClientConnectionHandlerSlot>().is_some(),
+            Wired::TickHandler => c.get_module::<GraphwarTickHandler>().is_some(),
+            Wired::ClientConnectionHandler => c.get_module::<ClientConnection>().is_some(),
             Wired::LocalPlayerManager => c.get_module::<GraphwarLocalPlayerManager>().is_some(),
             Wired::PlayerManager => c.get_module::<GraphwarPlayerManager>().is_some(),
             Wired::SoldierManager => c.get_module::<SoldierTable>().is_some(),
-            Wired::PlanePosManager => c.get_module::<PlanePosManagerSlot>().is_some(),
+            Wired::PlanePosManager => c.get_module::<GraphwarPlanePosManager>().is_some(),
             Wired::GameStateManager => c.get_module::<GraphwarGameStateManager>().is_some(),
-            Wired::FunctionManager => c.get_module::<FunctionManagerSlot>().is_some(),
+            Wired::FunctionManager => c.get_module::<GraphwarFunctionManager>().is_some(),
             Wired::TargetManager => c.get_module::<GraphwarTargetManager>().is_some(),
             Wired::TeamManager => c.get_module::<TeamTable>().is_some(),
             Wired::LifeManager => c.get_module::<LifeState>().is_some(),
-            Wired::ObstacleManager => c.get_module::<ObstacleManagerSlot>().is_some(),
+            Wired::ObstacleManager => c.get_module::<GraphwarObstacleManager>().is_some(),
             Wired::TurnManager => c.get_module::<TurnManager>().is_some(),
             Wired::EffectManager => c.get_module::<GraphwarEffectManager>().is_some(),
             Wired::ModeManager => c.get_module::<GraphwarModeManager>().is_some(),
@@ -1186,16 +931,14 @@ impl RootWiring {
         self.registered().into_iter().map(|w| w.type_name()).collect()
     }
 
-    /// 装配序里"容器里装的是原版模块类型本身"的几个（[`SlotKind::RealType`]，17 个）。
+    /// 装配序里"容器里装的是原版模块类型本身"的几个（[`SlotKind::RealType`]，20 个）。
     ///
     /// ⚠️ **不是**档位 `assembled` 的那 1 个；档位看 [`Wired::status`]。
     pub fn real_managers(&self) -> Vec<Wired> {
         self.registered().into_iter().filter(|w| w.kind() == SlotKind::RealType).collect()
     }
 
-    /// 装配序里"容器类型是 `_scaffold` 包装/标记"的几个（[`SlotKind::Stub`]，5 个）。
-    ///
-    /// ⚠️ **不是**档位 `stub` 的那 1 个：这 5 个的档位分别是 2 `wired` + 2 `layout` + 1 `stub`。
+    /// 演示用回合和历史探针。
     pub fn stub_managers(&self) -> Vec<Wired> {
         self.registered().into_iter().filter(|w| w.kind() == SlotKind::Stub).collect()
     }
@@ -1232,16 +975,11 @@ impl RootWiring {
         self.container.borrow().get_module::<GraphwarModeManager>()
     }
 
-    // ---- 本轮（任务 19）第一批 5 个：按类型取回 ----
-
-    /// `get_module::<TickHandler>()`（原版 arm64 `0x4a0ab4`）。
-    ///
-    /// 容器里的类型是 [`TickHandlerSlot`]（槽的类型名**没有**变），
-    /// 里面是 [`GraphwarTickHandler`]（原版模块文件里的那个类型）。
-    /// 档位是 `wired`（任务 28 重判：订 1 发 2 与原版一致 + 4 条交互断言）；
-    /// 但 `SlotKind` 仍是 `Stub`（容器类型是 `_scaffold` 包装）——两件事别混。
-    pub fn tick_handler(&self) -> Option<Rc<RefCell<TickHandlerSlot>>> {
-        self.container.borrow().get_module::<TickHandlerSlot>()
+    pub fn client_connection(&self) -> Option<Rc<RefCell<ClientConnection>>> {
+        self.container.borrow().get_module::<ClientConnection>()
+    }
+    pub fn tick_handler(&self) -> Option<Rc<RefCell<GraphwarTickHandler>>> {
+        self.container.borrow().get_module::<GraphwarTickHandler>()
     }
 
     /// `get_module::<LifeManager>()`（原版 arm64 `0x4a1324`）。
@@ -1254,23 +992,16 @@ impl RootWiring {
         self.container.borrow().get_module::<GraphwarTargetManager>()
     }
 
-    /// `get_module::<FunctionManager>()`（原版 arm64 `0x4a1834`）。装的是 [`FunctionManagerSlot`]：
-    /// `slot.layout` = 原版 32 字节布局，`slot.table` = 我方行为表。
-    pub fn function_manager(&self) -> Option<Rc<RefCell<FunctionManagerSlot>>> {
-        self.container.borrow().get_module::<FunctionManagerSlot>()
+    pub fn function_manager(&self) -> Option<Rc<RefCell<GraphwarFunctionManager>>> {
+        self.container.borrow().get_module::<GraphwarFunctionManager>()
     }
 
-    /// `get_module::<ObstacleManager>()`（原版 arm64 `0x4a14d4`）。装的是 [`ObstacleManagerSlot`]：
-    /// `slot.table.manager` 指向 80 字节的管理器。
-    pub fn obstacle_manager(&self) -> Option<Rc<RefCell<ObstacleManagerSlot>>> {
-        self.container.borrow().get_module::<ObstacleManagerSlot>()
+    pub fn obstacle_manager(&self) -> Option<Rc<RefCell<GraphwarObstacleManager>>> {
+        self.container.borrow().get_module::<GraphwarObstacleManager>()
     }
 
-    /// `get_module::<PlanePosManager>()`（原版 arm64 `0x4a0904`）。装的是 [`PlanePosManagerSlot`]：
-    /// `slot.0` = 原版模块文件里的 [`GraphwarPlanePosManager`]（**任务 36**，24 B 布局 +
-    /// 位置表；`new` 返回的就是 `Rc<RefCell<Self>>`，所以这里多一层 `.0.clone()`）。
-    pub fn plane_pos_manager(&self) -> Option<Rc<RefCell<PlanePosManagerSlot>>> {
-        self.container.borrow().get_module::<PlanePosManagerSlot>()
+    pub fn plane_pos_manager(&self) -> Option<Rc<RefCell<GraphwarPlanePosManager>>> {
+        self.container.borrow().get_module::<GraphwarPlanePosManager>()
     }
 
     // ---- 本轮（任务 40）第二批 6 个：按类型取回 ----
@@ -1329,24 +1060,9 @@ impl RootWiring {
 
     // ---- 一次最小交互：18 个 manager 各走一遍"从容器取回 → 写 → 读回" ----
 
-    /// **18 个 manager 的最小交互自检**（任务 19 的 5 个 + 任务 40 的 6 个
-    /// + 任务 36 的 `PlanePosManager` + 任务 74 的 `Rank` / `Name` / `LocalPlayer`
-    /// + 任务 77 的 `Color` / `Soldier` / `Graphics` / `FunctionHistoryRecorder`）：
-    /// 每个都"从容器按类型取回 → 调一个入口 → 读回真值"。
-    ///
-    /// 返回值是 `(名字, 值)`；**每一条的值都是那次交互真算出来的**，没有一条是常量返回：
-    /// 判据写在各条的注释里（读回来的表就是被写的那张表）。
-    ///
-    /// ## 幂等（可以重复调用，每次返回同一串 `名字=值`）
-    ///
-    /// 用**固定 id**（`9001..=9003`）与固定坐标，末尾把发件箱取走 ⇒ 第二次调用开始时的
-    /// 状态与第一次相同。`client/tools/assemble_check.gd` 的 `manager_probe_selftest`
-    /// 就是**连调两次比对**这一条。
-    ///
-    /// ## 这是验收，不是复原证据
-    ///
-    /// 它只证明"装配好的对象能交互"。每个入口**为什么**是这个语义，证据在各 manager
-    /// 文件的文档块与 `docs/16-client.md` §43。
+    /// 演示容器 22 槽的最小读写。只在离线装配上执行，会修改各表的固定测试记录。
+    /// 重复执行应读回同样的值，返回顺序与 `client/tools/assemble_check.gd` 一致。
+    /// 原版证据见各模块的指令地址和 `tools/*_oracle.py`。
     pub fn interaction_selftest(&self) -> Vec<(&'static str, String)> {
         let mut out: Vec<(&'static str, String)> = Vec::new();
 
@@ -1395,76 +1111,147 @@ impl RootWiring {
         // 期望字符串（本函数末尾的 `expected_selftest` 与 `client/tools/assemble_check.gd`）
         // 因此**一个字都不用改**。
         if let Some(obstacle) = self.obstacle_manager() {
-            let mut obstacle = obstacle.borrow_mut();
-            obstacle.table.clear_obstacles();
-            obstacle.table.add_obstacle(0.0, 0.0, 1.0);
-            out.push(("obstacle.hit_after_add", obstacle.table.is_obstacle(0.0, 0.0).to_string()));
-            out.push(("obstacle.hit_far", obstacle.table.is_obstacle(20.0, 12.0).to_string()));
-            obstacle.table.queue_destroy_obstacle(165, 0.0, 0.0, 1.0);
-            out.push(("obstacle.pending", obstacle.table.pending_len().to_string()));
-            let early = obstacle.table.handle_tick_event(TICK_EVENT_TAG, 164).map(|v| v.len()).unwrap_or(0);
-            out.push(("obstacle.due_164", early.to_string()));
-            let due = obstacle.table.handle_tick_event(TICK_EVENT_TAG, 165).map(|v| v.len()).unwrap_or(0);
-            out.push(("obstacle.due_165", due.to_string()));
-            out.push(("obstacle.hit_after_destroy", obstacle.table.is_obstacle(0.0, 0.0).to_string()));
-            out.push(("obstacle.subs", obstacle.table.subscriber_count().to_string()));
-            let _ = obstacle.table.take_outbox();
+            {
+                let mut obstacle = obstacle.borrow_mut();
+                obstacle.clear_obstacles();
+                obstacle.add_obstacle([0.0, 0.0], 1.0);
+                out.push((
+                    "obstacle.hit_after_add",
+                    obstacle.is_obstacle([0.0, 0.0]).to_string(),
+                ));
+                out.push((
+                    "obstacle.hit_far",
+                    obstacle.is_obstacle([20.0, 12.0]).to_string(),
+                ));
+                obstacle.queue_destroy_obstacle([0.0, 0.0], 1.0, 165);
+                out.push((
+                    "obstacle.pending",
+                    obstacle.pending_destroy.len().to_string(),
+                ));
+            }
+            self.pump_session();
+            for (key, current_tick) in [("obstacle.due_164", 164), ("obstacle.due_165", 165)] {
+                self.session_queue()
+                    .borrow_mut()
+                    .add_event(QueuedEvent::TickEvent { current_tick });
+                let due = self
+                    .pump_session()
+                    .into_iter()
+                    .filter(|e| matches!(e, QueuedEvent::DestroyObstacle { .. }))
+                    .count();
+                out.push((key, due.to_string()));
+            }
+            out.push((
+                "obstacle.hit_after_destroy",
+                obstacle.borrow().is_obstacle([0.0, 0.0]).to_string(),
+            ));
+            out.push(("obstacle.subs", (Rc::weak_count(&obstacle) - 1).to_string()));
         }
 
-        // ④ FunctionManager：`set_function`(0x455e30) → `get_function_text`(0x4565f0)
         if let Some(function) = self.function_manager() {
-            let mut function = function.borrow_mut();
-            function.table.set_function(9003, vec![Token::op(crate::Function::VarX)]);
-            out.push((
-                "function.text",
-                function.table.get_function_text(9003).unwrap_or_else(|| "none".to_string()),
-            ));
-            function.table.set_function_active_tick(9003, 100);
-            out.push((
-                "function.active_tick",
-                match function.table.active_tick_of(9003) {
-                    Some(t) => t.to_string(),
-                    None => "none".to_string(),
-                },
-            ));
-            out.push((
-                "function.active_at_101",
-                function.table.get_active_functions_on_tick(101).len().to_string(),
-            ));
-            out.push((
-                "function.active_at_100",
-                function.table.get_active_functions_on_tick(100).len().to_string(),
-            ));
-            out.push((
-                "function.active_at_200",
-                function.table.get_active_functions_on_tick(200).len().to_string(),
-            ));
-            out.push(("function.subs", function.table.subscribed.len().to_string()));
-            let _ = function.table.take_outbox();
+            {
+                let mut f = function.borrow_mut();
+                f.set_function(9003, "x", Some("x"));
+                out.push((
+                    "function.text",
+                    f.get_function_text(9003).unwrap_or_default(),
+                ));
+                f.set_function_active_tick(9003, Some(100));
+                out.push((
+                    "function.active_tick",
+                    f.get_function_active_tick(9003).unwrap().to_string(),
+                ));
+                out.push((
+                    "function.without_points",
+                    f.get_active_functions_on_tick(101)
+                        .contains(&9003)
+                        .to_string(),
+                ));
+                f.set_function_points(9003, vec![(0.0, 0.0), (1.0, 1.0)]);
+                for (key, tick) in [
+                    ("function.active_at_101", 101),
+                    ("function.active_at_100", 100),
+                    ("function.active_at_200", 200),
+                ] {
+                    out.push((
+                        key,
+                        u8::from(f.get_active_functions_on_tick(tick).contains(&9003)).to_string(),
+                    ));
+                }
+            }
+            out.push(("function.subs", (Rc::weak_count(&function) - 1).to_string()));
+            let published = self
+                .pump_session()
+                .iter()
+                .map(|e| e.wire_tag().to_string())
+                .collect::<Vec<_>>();
+            out.push(("function.published", published.join(",")));
         }
 
-        // ⑤ TickHandler：`tick()`(0x519840) 推进计数并发 TickEvent
         if let Some(tick) = self.tick_handler() {
-            let mut tick = tick.borrow_mut();
-            let before = tick.0.current_tick;
-            let now = tick.0.tick();
+            let before = tick.borrow().current_tick;
+            let now = tick.borrow_mut().tick();
             out.push(("tick.delta", now.wrapping_sub(before).to_string()));
             out.push((
                 "tick.event_tag",
-                match tick.0.take_outbox().last() {
-                    Some(ev) => ev.wire_tag().to_string(),
-                    None => "none".to_string(),
-                },
+                self.pump_session()[0].wire_tag().to_string(),
             ));
-            out.push(("tick.at_500ms", crate::graphwar_tick_handler::tick_at(0, 0, 500).to_string()));
-            let mut handler = GraphwarEventHandler::new();
-            let _clock = GraphwarTickHandler::new(&mut handler, Rc::default());
-            out.push(("tick.subs", handler.subscriber_count("connected_to_server_event").to_string()));
+            out.push((
+                "tick.at_500ms",
+                crate::graphwar_tick_handler::tick_at(0, 0, 500).to_string(),
+            ));
+            out.push(("tick.subs", (Rc::weak_count(&tick) - 1).to_string()));
         }
 
-        // ⑥ TurnManager（任务 40）：`begin_turn`(0x463da0) → `Announce` → 发 `TurnInfo`(43)
-        //
-        // 幂等手法：末尾把这一条玩家记录删掉（`0x463580` 的同一入口），下次从游标 0 重来。
+        // 离线探针只注入线程结果。时钟和连接回调仍走本局的处理器。
+        if let Some(connection) = self.client_connection() {
+            let count = Rc::weak_count(&connection) - 1;
+            out.push(("connection.subs", count.to_string()));
+            let saved = {
+                let mut c = connection.borrow_mut();
+                let saved = (
+                    c.connected,
+                    c.connection_id,
+                    c.latched,
+                    c.get_connection_state(),
+                );
+                *c.state.lock().unwrap() = ConnectionState::Connected;
+                c.latched = false;
+                saved
+            };
+            for (key, current_tick) in [("connection.first", 1), ("connection.repeat", 2)] {
+                self.session_queue()
+                    .borrow_mut()
+                    .add_event(QueuedEvent::TickEvent { current_tick });
+                let sent = self
+                    .pump_session()
+                    .iter()
+                    .filter(|e| matches!(e, QueuedEvent::NewConnectionRequest))
+                    .count();
+                out.push((key, sent.to_string()));
+            }
+            self.session_queue()
+                .borrow_mut()
+                .add_event(QueuedEvent::ConnectedToServer { connection_id: 92 });
+            let events = self.pump_session();
+            let mut c = connection.borrow_mut();
+            out.push(("connection.id", c.connection_id.to_string()));
+            out.push((
+                "connection.sync",
+                events
+                    .iter()
+                    .any(|e| matches!(e, QueuedEvent::TickRequest))
+                    .to_string(),
+            ));
+            c.disconnect();
+            out.push((
+                "connection.state",
+                c.get_connection_state().as_u8().to_string(),
+            ));
+            (c.connected, c.connection_id, c.latched) = (saved.0, saved.1, saved.2);
+            *c.state.lock().unwrap() = saved.3;
+        }
+
         if let Some(turn) = self.turn_manager() {
             let mut turn = turn.borrow_mut();
             let _ = turn.take_outbox();
@@ -1633,8 +1420,7 @@ impl RootWiring {
         // 值是 24 字节；发的事件是 `PosInfo`(26)，认的是 `EntityRemoved`(14)。
         // 逐指令证据见 `src/graphwar_plane_pos_manager.rs` 文件头（`docs/16` §44）。
         if let Some(slot) = self.plane_pos_manager() {
-            let manager = slot.borrow().0.clone();
-            let manager = manager.borrow();
+            let manager = slot.borrow();
             let queue = Rc::clone(&manager.event_queue);
             // 干净起点（上一次调用末尾也清过 ⇒ 连调两次返回同一串）
             let _ = queue.borrow_mut().drain_tags();
@@ -1978,9 +1764,8 @@ impl RootWiring {
         // 与客户端共用构造器。只向第 7 槽的演示队列投递空闲 tick。
         if let Some(game) = self.game_state() {
             use crate::graphwar_event_queue::QueuedEvent;
-            let queue = &self.state_queue;
-            let mut handler = self.state_handler.borrow_mut();
-            out.push(("game_state.subs", handler.subscribers().len().to_string()));
+            let DemoSession { handler, queue } = &mut *self.session.borrow_mut();
+            out.push(("game_state.subs", (Rc::weak_count(&game) - 1).to_string()));
             queue
                 .borrow_mut()
                 .add_event(QueuedEvent::TickEvent { current_tick: 0 });
@@ -2212,16 +1997,13 @@ impl KernelBus {
         let Some(slot) = self.wiring.plane_pos_manager() else {
             return false;
         };
-        let manager = Rc::clone(&slot.borrow().0);
-        manager.borrow().set_position(id, pos);
+        slot.borrow().set_position(id, pos);
         true
     }
 
     /// `GraphwarGraphicsManager::set_*_graphics`（x86 `0x468c70` / `0x468b60` / `0x468a50`）。
     ///
-    /// 写 `entity_id → 名字` 三张表之一，并把 manager 产出的那条事件搬到**共享队列**。
-    /// ⚠️ 差异（**我方接线**）：原版那条 `add_event` 在 setter 体内（x86 `0x468cde`）；
-    /// 我方 manager 没有队列句柄，事件先落在它的 `outbox`，由这里搬过去 —— tag/顺序不变。
+    /// 演示图形表使用独立队列，将本次修改的通知转给外层观察者。
     pub fn set_graphics(&self, kind: GraphicsKind, id: u32, name: &str) -> bool {
         let Some(graphics) = self.wiring.graphics_manager() else {
             return false;
@@ -2249,8 +2031,7 @@ impl KernelBus {
         let Some(slot) = self.wiring.plane_pos_manager() else {
             return Vec::new();
         };
-        let manager = Rc::clone(&slot.borrow().0);
-        let m = manager.borrow();
+        let m = slot.borrow();
         m.get_all_positions()
             .into_iter()
             .filter_map(|id| m.get_position(id).map(|p| (id, p)))
@@ -2273,7 +2054,7 @@ impl KernelBus {
             return v;
         }
         match self.wiring.tick_handler() {
-            Some(handler) => handler.borrow().0.get_fractional_tick(),
+            Some(handler) => handler.borrow().get_fractional_tick(),
             None => 0.0,
         }
     }
@@ -2307,7 +2088,7 @@ impl crate::graphwar_game_client::ProcessLoop for KernelBus {
     fn time_to_tick(&mut self) -> (u64, u32) {
         self.probes += 1;
         match self.wiring.tick_handler() {
-            Some(slot) => slot.borrow().0.get_time_to_tick(),
+            Some(slot) => slot.borrow().get_time_to_tick(),
             // 容器里没有 tick handler（装配失败）⇒ 给"还差一个 tick"。若返回 (0,0)，
             // 本层的到期判据会把它当"欠账"，`drive_frame` 立刻变成死循环。
             None => (0, crate::graphwar_tick_handler::NANOS_PER_TICK),
@@ -2316,20 +2097,13 @@ impl crate::graphwar_game_client::ProcessLoop for KernelBus {
 
     /// `GraphwarGameClient::tick`（x86 `0x518240`）→ `GraphwarTickHandler::tick`（`0x519840`）。
     ///
-    /// ⚠️ 差异（**我方接线**）：原版 `tick` 把 `TickEvent`/`TickRequest` 直接 push 进
-    /// **共享**的 `GraphwarEventQueue`（`GraphwarTickHandler +0x38` 那个 `Rc`）；
-    /// 本层的 tick handler 只有自己的 `outbox`（见 `graphwar_tick_handler.rs` 文件头）
-    /// ⇒ 这里就在 [`Self::process_events`] **之前**把它们搬进共享队列：tag/顺序不变，
-    /// 只多一次搬运。搬运放在泵之前是"先 tick 后泵"的落地条件（`0x518496` → `0x51849c`）。
+    /// 内层按完整载荷执行回调，再把相同顺序的出队记录送往外层观察者。
     fn tick(&mut self) {
         let Some(slot) = self.wiring.tick_handler() else {
             return;
         };
-        let produced = {
-            let mut handler = slot.borrow_mut();
-            handler.0.tick();
-            handler.0.take_outbox()
-        };
+        slot.borrow_mut().tick();
+        let produced = self.wiring.pump_session();
         self.ticks += 1;
         let mut queue = self.queue.borrow_mut();
         for ev in produced {
@@ -2358,9 +2132,7 @@ impl KernelBus {
     /// `delta` **不使用**（原版两架构都不读 delta 寄存器，见 §48.3）；参数只是为了与
     /// 引擎 `_process(delta)` / `GraphwarBackend::process(delta)` 的签名一致。
     ///
-    /// ⚠️ **未接**：`client/src/**`（播放屏那一帧）是禁区 ⇒ 现在**没有任何节点每帧调这里**，
-    /// 播放屏那两处代偿（`set_ring` / `id >= 1000 ⇒ set_entity_look`）也还在。这一条
-    /// 是"定步语义落在内核、但没接到播放屏"，写在 `docs/16-client.md` §50 的差异表里。
+    /// 入口属于演示总线。联网客户端通过 `GraphwarGameClient::process` 驱动。
     pub fn drive_frame(&mut self, delta: f64) -> crate::graphwar_game_client::FrameTicks {
         self.frames += 1;
         crate::graphwar_game_client::process(self, delta)
@@ -2433,7 +2205,10 @@ pub fn anchor_tick_handler_to_now(wiring: &RootWiring) -> bool {
         return false;
     };
     let mut handler = slot.borrow_mut();
-    handler.0 = GraphwarTickHandler::default();
+    handler.base = std::time::Instant::now();
+    handler.elapsed = std::time::Duration::ZERO;
+    handler.frozen_now = None;
+    handler.current_tick = 0;
     true
 }
 
@@ -2539,18 +2314,9 @@ mod tests {
         assert_eq!(slot_status("GraphwarBanList"), SLOT_PLACEHOLDER);
         assert_eq!(slot_status("GraphwarServerConnectionHandler"), SLOT_PLACEHOLDER);
         assert_eq!(slot_status("GraphwarGameRecorder"), SLOT_PLACEHOLDER);
-        // 四档各举一个（"结构已解但行为未做" vs "结构都没解"就是 layout vs stub）
-        assert_eq!(slot_status("GraphwarTickHandler"), SLOT_WIRED, "容器+事件流+交互断言三件齐");
-        assert_eq!(
-            slot_status("GraphwarClientConnectionHandler"),
-            SLOT_LAYOUT,
-            "112 B 布局逐字段解出、行为 0 行 ⇒ 结构已解但行为未做"
-        );
-        assert_eq!(
-            slot_status("GraphwarFunctionManager"),
-            SLOT_LAYOUT,
-            "布局全解，但发方向的事件流没接"
-        );
+        assert_eq!(slot_status("GraphwarTickHandler"), SLOT_WIRED);
+        assert_eq!(slot_status("GraphwarClientConnectionHandler"), SLOT_WIRED);
+        assert_eq!(slot_status("GraphwarFunctionManager"), SLOT_WIRED);
         assert_eq!(
             slot_status("GraphwarPlanePosManager"),
             SLOT_WIRED,
@@ -2597,34 +2363,7 @@ mod tests {
     #[test]
     fn slot_tiers_are_the_four_word_vocabulary() {
         let tiers: Vec<&str> = Wired::ALL.iter().map(|w| w.status()).collect();
-        assert_eq!(
-            tiers,
-            vec![
-                SLOT_WIRED,     // 1  TickHandler（订 1 发 2 + 4 条交互）
-                SLOT_LAYOUT,    // 2  ClientConnectionHandler（布局全解，行为 0 行）
-                SLOT_WIRED,     // 3  LocalPlayerManager（订 3 发 6 + 12 条交互，任务 74）
-                SLOT_WIRED,     // 4  PlayerManager（订 2 发 2 + 6 条交互，任务 40）
-                SLOT_WIRED,     // 5  SoldierManager（订 2 + add_soldier 发 15 + 级联 14 + 7 条交互，任务 77）
-                SLOT_WIRED,     // 6  PlanePosManager（24 B 布局全解 + 事件流两方向 + 9 条交互，任务 36）
-                SLOT_WIRED,     // 7  GameStateManager（订 7 + 7 个处理器有函数体 + 11 条交互，后续复核）
-                SLOT_LAYOUT,    // 8  FunctionManager（布局全解，发方向未接）
-                SLOT_WIRED,     // 9  TargetManager（订 2 发 1 + 5 条）
-                SLOT_WIRED,     // 10 TeamManager（订 2 发 2 + 7 条交互，任务 40）
-                SLOT_WIRED,     // 11 LifeManager（订 3 发 2 + 5 条）
-                SLOT_WIRED,     // 12 ObstacleManager（订 1 发 4 + 7 条）
-                SLOT_WIRED,     // 13 TurnManager（订 2 发 1 + 6 条交互，任务 40）
-                SLOT_WIRED,     // 14 EffectManager（订 1 发 1 + 7 条交互，任务 40）
-                SLOT_WIRED,     // 15 ModeManager（订 1 发 3 + 5 条交互，任务 40）
-                SLOT_WIRED,     // 16 GraphicsManager（订 2 + 6 处发布 51/53/55 + 9 条交互，任务 77）
-                SLOT_WIRED,     // 17 EntityEffectManager（订 2 发 1 + 7 条交互，任务 40）
-                SLOT_WIRED,     // 18 ComputerPlayerManager（订 3 发 5 + state 3/1 写入点 + 10 条交互，任务 79）（要抓一次 bot 局）
-                SLOT_WIRED,     // 19 FunctionHistoryRecorder（订 1 发 0 + 8 条交互，任务 77）
-                SLOT_WIRED,     // 20 NameManager（订 2 发 2 + 9 条交互，任务 74）
-                SLOT_WIRED,     // 21 ColorManager（订 2 发 2 + 8 条交互，任务 77）
-                SLOT_WIRED,     // 22 RankManager（订 2 发 2 + 10 条交互，任务 74）
-            ]
-        );
-        // 每个返回值都必须是词表里的四个之一（不许出现旧口径"真类型/空占位"这种编外值）
+        assert_eq!(tiers, [SLOT_WIRED; 22]);
         for w in Wired::ALL {
             assert!(
                 SLOT_TIERS.contains(&w.status()),
@@ -2634,30 +2373,14 @@ mod tests {
             );
             assert_eq!(slot_status(w.type_name()), w.status(), "静态台账与 slot_status 必须同源");
         }
-        // 5 个 `SlotKind::Stub` 槽：**不再全是 stub**（这正是任务 28 要修的那件事）
-        let former_stubs: Vec<&str> = [
-            Wired::TickHandler,
-            Wired::ClientConnectionHandler,
-            Wired::PlanePosManager,
-            Wired::FunctionManager,
-            Wired::ObstacleManager,
-        ]
-        .iter()
-        .map(|w| w.status())
-        .collect();
-        assert_eq!(former_stubs, vec![SLOT_WIRED, SLOT_LAYOUT, SLOT_WIRED, SLOT_LAYOUT, SLOT_WIRED]);
-        assert_eq!(
-            former_stubs.iter().filter(|t| **t == SLOT_STUB).count(),
-            0,
-            "任务 36 起：5 个 SlotKind::Stub 槽里一个档位 stub 都不剩"
-        );
-        // 结构轴与行为轴不是同一个问题：ClientConnectionHandler 行为没做（layout）、
-        // PlanePosManager 三件齐（wired）；而 LifeManager 结构（原版 72 B 布局）没解也能是
-        // wired；TickHandler 反过来是 SlotKind::Stub（容器是包装）却 wired —— 两件事不许混。
-        assert_ne!(
-            slot_status("GraphwarClientConnectionHandler"),
-            slot_status("GraphwarPlanePosManager")
-        );
+        let probes = Wired::ALL
+            .into_iter()
+            .filter(|w| w.kind() == SlotKind::Stub)
+            .collect::<Vec<_>>();
+        assert_eq!(probes, [Wired::TurnManager, Wired::FunctionHistoryRecorder]);
+        for slot in SLOTS {
+            assert_eq!(slot.wired.kind(), slot.kind, "{}", slot.wired.type_name());
+        }
         assert_eq!(slot_status("GraphwarLifeManager"), SLOT_WIRED);
         // 任务 74 的三格：容器 + 事件流两方向（订阅/发布都指到指令）+ 交互断言
         assert_eq!(
@@ -2676,7 +2399,7 @@ mod tests {
             "订 3（0x5179d4/0x517a27/0x517a77）+ 发 6（5 连发 + 0x51a5bb）+ local_player.* 12 条读数"
         );
         assert_eq!(Wired::LifeManager.kind(), SlotKind::RealType);
-        assert_eq!(Wired::TickHandler.kind(), SlotKind::Stub, "容器类型来源 ≠ 档位");
+        assert_eq!(Wired::TickHandler.kind(), SlotKind::RealType);
     }
 
     /// 空容器：22 个都查不到（这一条是"按类型断言"的反面——数量 0，但不是靠数量判的）。
@@ -2801,9 +2524,7 @@ mod tests {
     // headless 那一侧（`client/tools/assemble_check.gd` 的 `manager_probe_selftest`）
     // 读的是同一个 [`RootWiring::interaction_selftest`]，**两边数字必须一致**。
 
-    /// 期望值：`interaction_selftest()` 的完整输出（**156 条**，顺序即 21 个 manager 的序：
-    /// 任务 19 的 5 个 27 条 + 任务 40 的 6 个 38 条 + 任务 36 的 9 条
-    /// + 任务 74 的 29 条 + 任务 77 的四格 32 条；**旧条目一个字都没动**，新条目只往后追加）。
+    /// 22 个演示槽的读回顺序，与引擎检查脚本互校。
     fn expected_selftest() -> Vec<(&'static str, String)> {
         [
             // ① LifeManager
@@ -2829,15 +2550,23 @@ mod tests {
             // ④ FunctionManager
             ("function.text", "x"),
             ("function.active_tick", "100"),
+            ("function.without_points", "false"),
             ("function.active_at_101", "1"),
             ("function.active_at_100", "0"),
             ("function.active_at_200", "0"),
             ("function.subs", "0"),
+            ("function.published", "35,36,37"),
             // ⑤ TickHandler
             ("tick.delta", "1"),
             ("tick.event_tag", "0"),
             ("tick.at_500ms", "30"),
             ("tick.subs", "1"),
+            ("connection.subs", "26"),
+            ("connection.first", "1"),
+            ("connection.repeat", "0"),
+            ("connection.id", "92"),
+            ("connection.sync", "true"),
+            ("connection.state", "0"),
             // ⑥ TurnManager（任务 40）：begin_turn → Announce → TurnInfo(43)
             ("turn.soldier", "9023"),
             ("turn.flip", "false"),
@@ -3015,7 +2744,7 @@ mod tests {
         assert!(Rc::ptr_eq(&a, &b));
     }
 
-    /// **一次最小交互后取回正确值**：**156** 条逐条比对（这就是 headless probe 的期望串；
+    /// **一次最小交互后取回正确值**：**164** 条逐条比对（这就是 headless probe 的期望串；
     /// 任务 36 之前是 65 条（+`PlanePosManager` 9 条 = 74）；任务 74 再加 29 条
     /// （`Rank` 9 + `Name` 8 + `LocalPlayer` 12）；任务 77 再加 32 条；任务 79 再加 10 条（`Computer`）。
     #[test]
@@ -3030,8 +2759,7 @@ mod tests {
     fn the_plane_pos_slot_holds_the_real_type_and_tracks_writes() {
         let wiring = RootWiring::assemble_demo();
         let slot = wiring.plane_pos_manager().expect("PlanePosManager 取不回来");
-        let manager = slot.borrow().0.clone();
-        let m = manager.borrow();
+        let m = slot.borrow();
         // 布局：3 个字段的偏移就是原版那三个（`src/graphwar_plane_pos_manager.rs` 的硬闸已断，
         // 这里再从"容器里那一份"断一次尺寸）
         assert_eq!(std::mem::size_of_val(&*m), 24, "原版 24 字节");
@@ -3064,34 +2792,15 @@ mod tests {
         let first = wiring.interaction_selftest_strings();
         let second = wiring.interaction_selftest_strings();
         assert_eq!(first, second, "重复调用必须给出同一串 名字=值");
-        assert_eq!(first.len(), 156);
-        assert_eq!(first[0], "life.alive=1");
-        assert_eq!(first[64], "effect.outbox=1");
-        // 任务 36 新增的 9 条（顺序接在 ⑪ 之后）
-        assert_eq!(first[65], "plane_pos.empty=true");
-        assert_eq!(first[73], "plane_pos.subs=2");
-        // 任务 74 新增的 29 条（顺序接在 ⑫ 之后）
-        assert_eq!(first[74], "rank.rank_of=3");
-        assert_eq!(first[82], "rank.subs=2");
-        assert_eq!(first[83], "name.name_of=gw2");
-        assert_eq!(first[90], "name.subs=2");
-        assert_eq!(first[91], "local_player.before_connect=0");
-        assert_eq!(first[102], "local_player.subs=3");
-        // 任务 77 新增的 32 条（顺序接在 ⑮ 之后：8 + 7 + 9 + 8）
-        assert_eq!(first[103], "color.rgb=186,42,32");
-        assert_eq!(first[110], "color.subs=2");
-        assert_eq!(first[111], "soldier.owner=9043");
-        assert_eq!(first[117], "soldier.subs=2");
-        assert_eq!(first[118], "graphics.skin=yellow");
-        assert_eq!(first[126], "graphics.subs=2");
-        assert_eq!(first[127], "history.recorded=true");
-        assert_eq!(first[134], "history.subs=1");
-        // 任务 80 的 10 条（computer.*）之后，任务 95 新增的 6 条（game_state.*）
-        assert_eq!(first[145], "game_state.subs=7");
-        assert_eq!(first[150], "game_state.turn_count=7");
-        // 后续复核：另 4 个处理器的 5 条交互
-        assert_eq!(first[151], "game_state.new_connection=30,29");
-        assert_eq!(first[155], "game_state.connection_removed=14,73|settle=true");
+        assert_eq!(first.len(), 164);
+        let expected: Vec<_> = expected_selftest()
+            .into_iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect();
+        assert_eq!(first, expected);
+        let c = wiring.client_connection().unwrap();
+        let c = c.borrow();
+        assert_eq!((c.connected, c.connection_id, c.latched), (0, 0, false));
     }
 
     /// 取回来的值不是常量：换一个输入，读回来的就变了（防"probe 直接 return 常量"）。
@@ -3137,42 +2846,48 @@ mod tests {
         // ObstacleManager：另一个坐标、另一个半径
         let obstacle = wiring.obstacle_manager().expect("ObstacleManager 取不回来");
         {
-            let mut o = obstacle.borrow_mut();
-            let o = &mut o.table;
-            o.clear_obstacles();
-            assert!(!o.is_obstacle(10.0, 5.0));
-            o.add_obstacle(10.0, 5.0, 2.0);
-            assert!(o.is_obstacle(10.0, 5.0), "画上去就该命中");
-            assert!(o.is_obstacle(11.0, 5.0), "半径 2 内也算命中");
-            assert!(!o.is_obstacle(-10.0, -5.0), "别的角落没有障碍");
-            o.destroy_obstacle(10.0, 5.0, 2.0);
-            assert!(!o.is_obstacle(10.0, 5.0), "挖洞之后不再命中");
+            let o = obstacle.borrow();
+            assert!(!o.is_obstacle([10.0, 5.0]));
+            o.add_obstacle([10.0, 5.0], 2.0);
+            assert!(o.is_obstacle([10.0, 5.0]));
+            assert!(o.is_obstacle([11.0, 5.0]));
+            assert!(!o.is_obstacle([-10.0, -5.0]));
+            o.destroy_obstacle([10.0, 5.0], 2.0);
+            assert!(!o.is_obstacle([10.0, 5.0]));
         }
+        wiring.pump_session();
 
-        // FunctionManager：换一条函数
         let function = wiring.function_manager().expect("FunctionManager 取不回来");
         {
             let mut f = function.borrow_mut();
-            let f = &mut f.table;
-            f.set_function(9014, vec![Token::constant(2.0)]);
-            assert_eq!(f.get_function_text(9014).as_deref(), Some("2.00"),
-                "常数项按 to_text 的两位小数写出来（1032/1032 对拍过的那个函数）");
-            f.set_function_active_tick(9014, 1000);
-            assert_eq!(f.active_tick_of(9014), Some(1000));
+            f.set_function(9014, "2", Some("2.00"));
+            assert_eq!(f.get_function_text(9014).as_deref(), Some("2"));
+            assert_eq!(f.get_corrected_function_text(9014).as_deref(), Some("2.00"));
+            f.set_function_active_tick(9014, Some(1000));
+            assert_eq!(f.get_function_active_tick(9014), Some(1000));
+            assert!(f.get_active_functions_on_tick(1001).is_empty());
+            f.set_function_points(9014, vec![(1.0, 2.0)]);
             assert!(f.get_active_functions_on_tick(1001).contains(&9014));
-            assert!(f.get_active_functions_on_tick(1000).is_empty(), "等于 active_tick 不在场");
+            assert!(f.get_active_functions_on_tick(1000).is_empty());
         }
+        assert_eq!(
+            wiring
+                .pump_session()
+                .iter()
+                .map(QueuedEvent::wire_tag)
+                .collect::<Vec<_>>(),
+            [35, 36, 37]
+        );
 
-        // TickHandler：连发 3 次
         let tick = wiring.tick_handler().expect("TickHandler 取不回来");
         {
             let mut t = tick.borrow_mut();
-            let base = t.0.current_tick;
-            let a = t.0.tick();
-            let b = t.0.tick();
-            let c = t.0.tick();
+            let base = t.current_tick;
+            let a = t.tick();
+            let b = t.tick();
+            let c = t.tick();
             assert_eq!((a, b, c), (base + 1, base + 2, base + 3));
-            assert_eq!(t.0.outbox_len(), 3);
+            assert_eq!(t.outbox_len(), 3);
         }
     }
 
@@ -3328,8 +3043,7 @@ mod tests {
         let bus = install_kernel_bus();
         let queue = bus.borrow().queue();
         let slot = bus.borrow().wiring().plane_pos_manager().expect("PlanePosManager");
-        let manager = slot.borrow().0.clone();
-        assert!(Rc::ptr_eq(&queue, &manager.borrow().event_queue));
+        assert!(Rc::ptr_eq(&queue, &slot.borrow().event_queue));
         // 幂等：第二次拿到的是同一个对象
         let again = install_kernel_bus();
         assert!(Rc::ptr_eq(&bus, &again));
@@ -3487,7 +3201,7 @@ mod kernel_process_class {
             let Some(slot) = bus.borrow().wiring().tick_handler() else { return false };
             let ns = ns.max(0) as u64;
             self.clock_ns = ns as i64;
-            slot.borrow_mut().0.set_elapsed_time(std::time::Duration::from_nanos(ns));
+            slot.borrow_mut().set_elapsed_time(std::time::Duration::from_nanos(ns));
             true
         }
 
@@ -3540,7 +3254,7 @@ mod kernel_process_class {
         fn tick_handler_tick(&self) -> i64 {
             match kernel_bus() {
                 Some(bus) => match bus.borrow().wiring().tick_handler() {
-                    Some(slot) => slot.borrow().0.current_tick as i64,
+                    Some(slot) => slot.borrow().current_tick as i64,
                     None => -1,
                 },
                 None => -1,
@@ -3582,7 +3296,7 @@ mod kernel_process_class {
             match kernel_bus() {
                 Some(bus) => match bus.borrow().wiring().tick_handler() {
                     Some(slot) => {
-                        let (secs, nanos) = slot.borrow().0.get_time_to_tick();
+                        let (secs, nanos) = slot.borrow().get_time_to_tick();
                         (secs as i64)
                             .saturating_mul(NANOS_PER_SECOND as i64)
                             .saturating_add(nanos as i64)
@@ -3656,7 +3370,7 @@ mod process_host_tests {
     fn set_bus_clock_ns(ns: u64) {
         let bus = kernel_bus().expect("总线必须装上");
         let slot = bus.borrow().wiring().tick_handler().expect("TickHandler 取不回来");
-        slot.borrow_mut().0.set_elapsed_time(std::time::Duration::from_nanos(ns));
+        slot.borrow_mut().set_elapsed_time(std::time::Duration::from_nanos(ns));
     }
 
     /// 不欠账 ⇒ 一帧里一次都不转；`get_time_to_tick` 只调 1 次。
@@ -3684,7 +3398,7 @@ mod process_host_tests {
         assert_eq!(bus.borrow().ticks(), 60);
         assert_eq!(bus.borrow().pumps(), 60, "每个 tick 后一次泵");
         let slot = bus.borrow().wiring().tick_handler().expect("TickHandler");
-        assert_eq!(slot.borrow().0.current_tick, 60);
+        assert_eq!(slot.borrow().current_tick, 60);
         uninstall_kernel_bus();
     }
 
@@ -3726,7 +3440,7 @@ mod process_host_tests {
         let out = bus.borrow_mut().drive_frame(0.0);
         assert_eq!((out.ticks, out.pumps), (2, 2));
         let slot = bus.borrow().wiring().tick_handler().expect("TickHandler");
-        assert_eq!(slot.borrow().0.get_time_to_tick(), (0, 8_333_333));
+        assert_eq!(slot.borrow().get_time_to_tick(), (0, 8_333_333));
         uninstall_kernel_bus();
     }
 

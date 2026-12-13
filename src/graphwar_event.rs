@@ -42,15 +42,11 @@
 //!   其中 **10 个字段的类型是降级表达**（9 个枚举 + 1 个 socket 地址 → `String`），
 //!   逐条列在 §「类型降级清单」。**没有用一个猜的字段名凑数**。
 //!
-//! ⚠️ **本文件当前不在 crate 里**：`src/lib.rs` 是 `AGENTS.md`「合并纪律」列出的**禁区**，
-//! 本轮不动它。文件通过 `tests/graphwar_event.rs` 的 `#[path = "../src/graphwar_event.rs"]`
-//! 编进测试二进制（先例：`tests/graphwar_computer_player_manager.rs`）⇒ 代码**有编译、有单测**，
-//! 但还没被生产路径调用。要真正进 crate 需要**二选一**（都在本轮写范围之外，交 lead 决定）：
-//! ① `src/lib.rs` 加一行 `pub mod graphwar_event;`；
-//! ② `src/events.rs` 加两行 `#[path = "graphwar_event.rs"] pub mod graphwar_event;`。
-//!
-//! 地址口径：本文件所有 `0x…` 都是 **Android 2.0.60 arm64 的 ELF vaddr**（未 strip，
-//! `.symtab` 真名可用）。**不要**与 Linux x86-64 那份换算 —— 两份布局无关。
+//! 实时客户端、服务端与回放注入共用此类型。下文地址默认是 Android 2.0.60 arm64
+//! ELF vaddr。Linux 端另以 `0x5041b0` 解码、`0x504500` 编码，同一输入逐字节比较。
+//! 真实抓包是发送端字节。接收端浮点读取使用 serde_json 默认路径。
+//! 1,717 帧里 24 帧由 Linux 读写后变化，见 `tools/event_codec_oracle.py`。
+//! `float_roundtrip` 会改变 `FunctionPoints.end_x` 与裁剪后的最后一个点。
 
 use serde::{Deserialize, Serialize};
 

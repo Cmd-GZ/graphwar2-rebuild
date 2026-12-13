@@ -217,7 +217,9 @@ impl Case {
 fn score_and_contacts_from_linux_elf() {
     let mut names = std::collections::HashSet::new();
     for line in include_str!("../fixtures/evolutionator_truth.jsonl").lines() {
-        let row: Case = serde_json::from_str(line).unwrap();
+        // The native probe writes f64 arguments directly, including the two adjacent
+        // values either side of a contact. There is no network decode before scoring.
+        let row: Case = serde_json::from_value(serde_json::from_str(line).unwrap()).unwrap();
         assert!(names.insert(row.name.clone()));
         row.check();
     }

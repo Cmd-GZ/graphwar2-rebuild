@@ -571,3 +571,37 @@ cargo test --offline --test server_gsm_slice3_truth embedded_game_server_and_cli
 〔观测〕`fragment` 覆盖单字节头、只有帧头、缺最后一个字节和争锁失败。`invalid` 依次输入坏 JSON、非法 UTF-8、空正文与超长前缀。`failure-retry` 和 `reuse` 区分连接失败与重新连接。`function-retention` 在多次 Setup 之间发送两名持有者的函数，客户端函数表大小依次保留为 1 和 2。各分支后果见 [客户端连接状态机](09-network.md#31-graphwarclientconnectionhandler)。
 
 〔推断〕复原端用泛型替换 TCP 以注入同样的输入，界面统计只记录事件名和近期函数摘要。回放重置和取消宿主工作线程的行为不由这组样本裁决。〔未知〕真实操作系统调度竞态、客户端和另一个进程之间的网络延迟分布，以及未覆盖的散列种子下所有回调的相对次序。
+
+## 28. 收包舍入与客户端点列
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$CARGO_HOME/target
+.reference/venv/bin/python tools/event_codec_oracle.py --check
+.reference/venv/bin/python tools/client_function_oracle.py --check
+.reference/venv/bin/python tools/replay_function_oracle.py --check
+cargo test --offline --test graphwar_event
+GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --release --offline --test client_connection_truth --test replay_function_truth -- --nocapture
+```
+
+〔逐位〕对相同的 JSON，分别检验发送字节和原版解码后重编码的字节。前者直接传入距离十进制原文最近的双精度值。后者将原始字节交给 Linux `0x5041b0 → 0x504500`。`fixtures/event_codec_truth.jsonl` 保存输入、输出摘要与每处替换，测试按字节偏移倒序应用修改，逐帧核对完整输出。三组输入合计 52,499 种不同的切片，相同切片复用原版执行结果。
+
+| 输入 | 事件数 | 重编码后变化 | 变化范围 |
+|---|---:|---:|---|
+| 官服帧 | 1,717 | 24 | 26 个字段，涉及 AddObstacle 10 帧、PosInfo 7 帧、EffectInfo 3 帧、FunctionPoints 2 帧、QueueDestroyObstacle 与 DestroyObstacle 各 1 帧 |
+| 回放摘录 | 4,646 | 15 | FunctionPoints |
+| 冻结的 401 份回放 | 103,183 | 101 | 分布在 80 份文件中，均为 FunctionPoints.end_x |
+
+〔观测〕回放摘录和全量回放有重合。复原端用 `serde_json` 的默认浮点读取路径处理报文。测试依赖的 `arbitrary_precision` 只用于保存夹具数值原文，不能让 `from_value` 代替实际收包调用。原版编译时的依赖版本或特性组合仍〔未知〕。
+
+〔逐位〕`fixtures/client_function_truth.jsonl` 从原版离线连接送入 76 个完整帧，按 36 步观察 105 次队列出队、26 次点列写入与 257 组可见时间查询。沿 `0x3e2830 → 0x3c2530 → 0x3cae50 → 0x456810` 和队列泵 `0x3d3630` 保留实际函数执行。开启 `GW2_ORACLE_PYTHON` 后从原版另取 14,962 对坐标，逐字节核对。普通模式 Team1 从 `(-1,0)` 到 `end_x=1`，修正式 `0`，得 214 点，末点横坐标 `0.9968750000000041`。只把起点纵坐标改为 0.5 就只保留起点。终点改为 `-0.9906250000000001` 或 `-0.9906250000000002` 分别得到 2 点和 1 点。
+
+〔观测〕缺队伍时已有点列保持原状，区间反向则能写入 `Some([])`。同批的 `FunctionInfo` 早于士兵归属信息到达时，队列回调仍可把历史记在玩家 20 下。同批移除实体并发送点列时，移除队伍的回调尚未执行，当前批仍可写入，新一批才会因缺队伍跳过。
+
+〔逐位〕`fixtures/replay_function_truth.jsonl` 记录每条路径所用的队伍、模式、函数与点列报文在回放中的下标（从 0 开始），另记点数、CRC32 与可选的对照点数。`tools/replay_function_oracle.py` 在 x86-64 CPU 上加载指纹匹配的原版库，用 `0x517690` 构造离线客户端，经 `0x46bb90` 取槽 8，读取步幅为 120 的记录。在普通模式 741 条与微分方程 550 条路径上，直接核对 8,069,269 对坐标共 129,108,304 字节。未设置 `GW2_ORACLE_PYTHON` 时仅检验长度与摘要。
+
+〔逐位〕对 101 条端点值变化的路径，在原版内只把解码后事件 `+24` 的 `end_x` 换为距 JSON 原文最近的双精度值再执行一次。正常解码比对照少一个点的有 Team1 14 条和 Team2 3 条，另 84 条长度不变。两组的共同前缀均逐字节相同。这项实验只重放每条曲线的输入，未播放整局，也未用客户端末点反推服务端命中。
+
+〔观测〕脚本另直调 `0x3c2530`，从 `(-25,0)` 向右画 `0`，无裁剪和碰撞。步长参数 `0.01` 返回 5,334 点，首个单位区间 107 点，末点横坐标 `24.9968749999951`。参数 `0.5` 返回 101 点，首个单位区间 3 点，末点横坐标 `24.90234375`。两者均包含起点。
+
+演示装配的回合和历史探针仍单列。槽位连通、测试条数和以上路径数均不追加到 527 个可归属函数的分子。三轴独立复跑时，`fire/default` 与 `batch/default` 死亡集合分别为 366/385 和 366/385，`batch_conv/batch/strict` 为 347/385。各轴内容 647/1,080、种类 1,075/1,080、挖洞点 207/294，均与原基线一致。

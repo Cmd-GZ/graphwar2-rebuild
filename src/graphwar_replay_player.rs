@@ -108,7 +108,10 @@ impl ReplayEvent {
     }
 
     pub fn get_f64(&self, key: &str) -> Option<f64> {
-        protocol::get_f64(&self.msg(), key)
+        // ReplayEvent preserves the original bytes. A playback read uses the
+        // same typed decimal conversion as GraphwarEvent::deserialize (Linux
+        // 0x5041b0). The archival protocol helper reads the literal losslessly.
+        serde_json::from_str(protocol::top_level_value(&self.body, key)?).ok()
     }
 
     pub fn get_bool(&self, key: &str) -> Option<bool> {

@@ -72,8 +72,8 @@ const WIRED_SIZE := [
 const WIRED_TIER := [
 	# 1  TickHandler          订 1 发 2 与原版一致 + 4 条交互 ⇒ 三件齐
 	"wired",
-	# 2  ClientConnectionHandler  112 B 的 9 个偏移全解，行为 0 行
-	"layout",
+	# 2  ClientConnectionHandler  26 条真实订阅，离线注入连接结果
+	"wired",
 	# 3  LocalPlayerManager    订 3 发 6 + 12 条交互（任务 74：0x5179d4/0x517a27/0x517a77，
 	#                          5 连发 59/50/52/54/66 + 0x51a5bb 的 8）
 	"wired",
@@ -87,8 +87,8 @@ const WIRED_TIER := [
 	# 7  GameStateManager    7 条订阅 + 7 个处理器都有函数体（3 个读写 Match、4 个读写 ManagerBytes，
 	#                         见 `graphwar_game_state_manager.rs` §4）+ 入方向 + 11 条交互 ⇒ 三件齐
 	"wired",
-	# 8  FunctionManager      32 B / 4 字段全解，容器 + 6 条交互都在，但**发方向**事件流没接
-	"layout",
+	# 8  FunctionManager      原版 0 条订阅，发布 35 / 36 / 37
+	"wired",
 	# 9  TargetManager        订 2 发 1 + 5 条交互
 	"wired",
 	# 10 TeamManager         订 2 发 2 + 7 条交互（任务 40）
@@ -123,23 +123,11 @@ const WIRED_TIER := [
 	"wired",
 ]
 ## 四档现值计数（顺序固定：wired / layout / assembled / stub；合计 = 22）。
-## 任务 95 复核后**仍是**这组数：那一格卡的是"4/7 个处理器没有实现"，不是"搬不动"。
-const TIER_TALLY := {"wired": 20, "layout": 2, "assembled": 0, "stub": 0}
-## 容器里**什么都没有**的两个槽（纯标记）：只有它们的 `manager_impl_type()` 回 `"—"`。
-const EMPTY_IMPL := ["GraphwarClientConnectionHandler"]
-## 容器类型是 `_scaffold` 包装/标记的 5 个（`SlotKind::Stub`，**不是**档位 `stub`）；
-## `container_stub_manager_count()` 数的就是这一组（`docs/16` §41.2 的既有口径，17 + 5 = 22）。
-const PACKAGED := [
-	"GraphwarTickHandler", "GraphwarClientConnectionHandler", "GraphwarPlanePosManager",
-	"GraphwarFunctionManager", "GraphwarObstacleManager",
-]
-## 上面那 5 个的档位（任务 28 逐个重判：**不再清一色 `stub`**）。
-const PACKAGED_TIER := {
-	"GraphwarTickHandler": "wired",
-	"GraphwarClientConnectionHandler": "layout",
-	"GraphwarPlanePosManager": "wired",
-	"GraphwarFunctionManager": "layout",
-	"GraphwarObstacleManager": "wired",
+const TIER_TALLY := {"wired": 22, "layout": 0, "assembled": 0, "stub": 0}
+## 只有演示入口这两个槽仍从独立探针读值。实时客户端另由 GraphwarGameClient 装配。
+const PACKAGED := {
+	"GraphwarTurnManager": "_scaffold::turn_probe::TurnProbe",
+	"FunctionHistoryRecorder": "_scaffold::history_probe::History",
 }
 ## 客户端**不**注册的那 3 型（25 − 22；服务端线程 / backend 才装）：
 ## 容器里查不到，`module_slot_status` 必须是 `placeholder`。
@@ -232,17 +220,12 @@ func _initialize() -> void:
 		"container_live_count() == %d（每个槽都能 `get_module` 取回）" % WIRED.size())
 	ok(int(root_node.call("assembled_manager_total")) == WIRED.size(),
 		"assembled_manager_total() == %d（= 原版 22 条 add_module）" % WIRED.size())
-	# 17 + 5 = 22：17 个槽容器里直接装原版模块类型，5 个槽容器类型是 `_scaffold` 包装/标记
-	# （`SlotKind::RealType` / `SlotKind::Stub`，§41.2 的既有口径）。
-	# ⚠️ 这**不是档位**：档位是 20 wired + 2 layout + 0 assembled + 0 stub（见 `WIRED_TIER`）。
-	# 两个口子的函数名（尤其 `container_stub_manager_count`）是 §41 遗留措辞，函数在
-	# `graphwar_root_node_class.rs`（本轮禁区），`docs/16` §47.6 记了这条待改。
+	# 容器类型与交互档位分别检查。
 	ok(int(root_node.call("container_real_manager_count")) == WIRED.size() - PACKAGED.size(),
-		"容器里直接装原版模块类型的槽 == %d（SlotKind::RealType，22 − 5 个包装）"
+		"容器里直接装原版模块类型的槽 == %d（SlotKind::RealType）"
 			% (WIRED.size() - PACKAGED.size()))
 	ok(int(root_node.call("container_stub_manager_count")) == PACKAGED.size(),
-		("容器类型是 `_scaffold` 包装/标记的槽 == %d（SlotKind::Stub；"
-			+ "**不是**档位 stub —— 任务 86 起档位 stub = 0 个）") % PACKAGED.size())
+		"演示容器里的独立探针 == %d（SlotKind::Stub）" % PACKAGED.size())
 
 	# —— 档位（四个词）：这里断总数与词表，逐槽在下面那个 22 循环里断 ——
 	var tally := {"wired": 0, "layout": 0, "assembled": 0, "stub": 0}
@@ -279,10 +262,8 @@ func _initialize() -> void:
 		ok(got_status == want_status,
 			"%s 的档位 = %s（实际 %s）" % [type_name, want_status, got_status])
 		var impl_type := String(root_node.call("manager_impl_type", type_name))
-		var want_empty: bool = EMPTY_IMPL.has(type_name)
-		ok((impl_type == "—") == want_empty,
-			"%s 的 impl_type %s（实际 %s）" % [type_name,
-				"应为 —（容器里什么都没有）" if want_empty else "应为复原类型路径", impl_type])
+		ok(impl_type != "" and impl_type != "—" and impl_type.begins_with("_scaffold::") == PACKAGED.has(type_name),
+			"%s 的实现路径 %s 与容器类型一致" % [type_name, impl_type])
 
 	# —— 注册序（逐位证据的运行时版本）：22 个名字 + 22 个原版 size ——
 	var names: PackedStringArray = root_node.call("container_module_names")
@@ -337,8 +318,7 @@ func _initialize() -> void:
 	#
 	# 上面 2) 那一段只证明"22 个槽都能按类型取回"——**取回来的是活对象**这件事，
 	# 得真调一个入口再读回来才算。这里用 `manager_probe_selftest()`（**我方自造**的
-	# 观测口，原版没有；理由见 §44）：它在容器里对 21 个 manager 各跑一遍
-	# "取回 → 写 → 读回"，返回 156 条 `名字=值`。
+	# 观测口，原版没有），依次写入和读回 22 个槽。
 	#
 	# ⚠️ 期望值**不是**从返回值抄下来的：它们逐条对应 `root_wiring.rs` 的单测
 	# `one_minimal_interaction_per_manager_reads_back_the_written_value`，
@@ -360,10 +340,13 @@ func _initialize() -> void:
 		"obstacle.due_164=0", "obstacle.due_165=1", "obstacle.hit_after_destroy=false",
 		"obstacle.subs=1",
 		# ④ FunctionManager：set_function → get_function_text；active_tick 三条窗口
-		"function.text=x", "function.active_tick=100", "function.active_at_101=1",
-		"function.active_at_100=0", "function.active_at_200=0", "function.subs=0",
+		"function.text=x", "function.active_tick=100", "function.without_points=false",
+		"function.active_at_101=1", "function.active_at_100=0", "function.active_at_200=0",
+		"function.subs=0", "function.published=35,36,37",
 		# ⑤ TickHandler：tick() 推进计数并发 TickEvent(0)
 		"tick.delta=1", "tick.event_tag=0", "tick.at_500ms=30", "tick.subs=1",
+		"connection.subs=26", "connection.first=1", "connection.repeat=0",
+		"connection.id=92", "connection.sync=true", "connection.state=0",
 		# ⑥ TurnManager（任务 40）：begin_turn → Announce → TurnInfo(43)
 		"turn.soldier=9023", "turn.flip=false", "turn.emitted=1", "turn.subs=2",
 		"turn.removed=true", "turn.present_after=false",
@@ -437,9 +420,8 @@ func _initialize() -> void:
 	var probe: PackedStringArray = root_node.call("manager_probe_selftest")
 	print("      manager_probe_selftest() 给出 %d 条（期望 %d 条）" % [probe.size(), expected_probe.size()])
 	ok(probe == PackedStringArray(expected_probe),
-		"20 个 manager 的最小交互结果 == 156 条 名字=值（实际 %s）" % probe)
-	ok(probe.size() == expected_probe.size(),
-		"交互条数 == 156（20 个 manager：5+5+7+6+4 + 6+6+7+5+7+7 + 9 + 9+8+12 + 8+7+9+8 + 10 + 11）")
+		"22 槽最小交互结果与预期一致（实际 %s）" % probe)
+	ok(probe.size() == expected_probe.size(), "交互条数 == %d" % expected_probe.size())
 
 	# 逐个 manager 各取一条最关键的值再查一遍（单条查询口）
 	ok(String(root_node.call("manager_probe", "life.alive")) == "1",
@@ -566,14 +548,10 @@ func _initialize() -> void:
 		and String(root_node.call("manager_probe", "game_state.connection_removed")) == "14,73|settle=true",
 		"GameStateManager「chat_message / connection_removed」-skip 全员投票 ⇒ AllVoted；房主连接断开 ⇒ EntityRemoved(14)+ClearBansRequest(73)")
 
-	# 反面对照（任务 28 重判）：这 5 个 `SlotKind::Stub` 槽的档位**跟着事实走**，
-	# 不再是清一色 `stub`——"能交互"不等于"复原了原版结构"，两件事分开记（§43 / §47）：
-	#   TickHandler / ObstacleManager = wired（三件齐）
-	#   ClientConnectionHandler / FunctionManager = layout（布局逐字段解出，行为没做完）
-	#   PlanePosManager = wired（任务 36：24 B / 3 字段全解 + 事件流两方向 + 9 条交互，§44）
+	# 逐个确认保留的两个探针，不能用 wired 数量代替类型检查。
 	for type_name in PACKAGED:
-		ok(String(root_node.call("module_slot_status", type_name)) == PACKAGED_TIER[type_name],
-			"%s 的档位 = %s（不再是清一色 stub）" % [type_name, PACKAGED_TIER[type_name]])
+		ok(String(root_node.call("manager_impl_type", type_name)) == PACKAGED[type_name],
+			"%s 使用记录中的探针类型" % type_name)
 	ok(int(tally["stub"]) == 0,
 		"22 个槽里**一个真 stub 都不剩**（最后一个 PlanePosManager 任务 36 升 wired），不是 5 个")
 

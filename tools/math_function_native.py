@@ -28,6 +28,7 @@ class Math:
         self.lib = ct.CDLL(str(path))
         p, u, d = ct.c_void_p, ct.c_size_t, ct.c_double
         base = ct.cast(self.lib.gdext_rust_init, p).value - 0x4dc6e0
+        self.base = base
         self.alloc = ct.CFUNCTYPE(p, u, u)(base + 0x528060)
         self.dealloc = ct.CFUNCTYPE(None, p, u, u)(base + 0x528070)
         self.new = ct.CFUNCTYPE(None, p, p)(base + 0x4ed670)

@@ -1025,7 +1025,7 @@ impl ScheduledEffect {
 fn shared_integer_tick() -> Option<u32> {
     let bus = crate::_scaffold::root_wiring::kernel_bus()?;
     let slot = bus.borrow().wiring().tick_handler()?;
-    let tick = slot.borrow().0.current_tick;
+    let tick = slot.borrow().current_tick;
     Some(tick)
 }
 
@@ -1305,14 +1305,14 @@ impl EffectDrawer {
                 .retain(|_, group| group.data.is_retained_at(now));
             return;
         };
-        let paused = self.shared_clock && clock.borrow().0.is_paused();
+        let paused = self.shared_clock && clock.borrow().is_paused();
         let obstacle = obstacle.borrow();
         let mut rng = rand::thread_rng();
         self.runtime.borrow_mut().process(
             now,
             paused,
             &manager.borrow(),
-            |p| obstacle.table.is_obstacle(p.x, p.y),
+            |p| obstacle.is_obstacle([p.x, p.y]),
             || rng.gen::<f64>(),
         );
     }
@@ -1545,7 +1545,7 @@ impl EffectDrawer {
                 group.data.step_effect(
                     now,
                     delta_seconds,
-                    |p| obstacle.table.is_obstacle(p.x, p.y),
+                    |p| obstacle.is_obstacle([p.x, p.y]),
                 );
             }
         } else {
