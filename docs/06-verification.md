@@ -1200,3 +1200,33 @@ for check in curve_replay curve_on_screen function_drawer; do
     "$GODOT" --headless --path client --script "res://tools/${check}_check.gd" || exit 1
 done
 ```
+
+## 47. Global 房间列表与启动参数
+
+〔观测〕`tools/broker_address_oracle.py` 在 Linux 原版 `0x437ce0` 进入连接线程。桩替换的是网络、日志及其外部对象的析构。原版自己执行可选地址分支、去空白与地址解析，探针取出建连实参。`fixtures/broker_address_truth.jsonl` 含 15 组。显式地址绕过取址，5 个合法文本进入建连，其中包含 Unicode 空白、带作用域的 IPv6 以及零端口。取址或读取失败各一组，另有 7 个非法文本，均未建连。接收零端口只说明解析通过。原版调用点见[网络章节](09-network.md#42-global-broker-graphwar_server_broker_handler--server_broker_request_connection)。
+
+〔逐位〕`tools/broker_cli_probe.py` 在私有 Xvfb 中用相同的 Battle 点击测试两个 Linux 客户端。本机代理不转发请求。`-- --broker-address IP:端口` 和 `-- --broker-address=IP:端口` 两种写法，两个客户端都把 `00 35` 和同一份 Linux `VersionInfo` 发往回环 TCP 端口。缺少分隔符时两者都发出 `CONNECT graphwar.com:443 HTTP/1.1`，行尾为 CR LF。这一步没有继续 TLS 握手。帮助文本仅检查原版。
+
+在仓库根目录先部署当前扩展并导入 `client/`，运行以下离线检查。命令行对照需要 `Xvfb`、`xdotool` 和本地原版 Linux 目录。大厅检查脚本使用两个动态回环端口。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/broker_address_oracle.py --check
+$PY tools/broker_cli_probe.py
+cargo test --offline --features gdext-bindings --lib broker_
+cargo test --offline --test lan_broker_live_truth
+GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
+"$GODOT" --headless --path client --script res://tools/global_broker_check.gd
+```
+
+〔观测〕`global_broker_check.gd` 通过真实按钮信号验证回包迟到、HTTP 断开或截断、地址格式错误、重复切换、首帧、房间的显示和删除、退出清理与显式直连。Linux 开发版、Linux 发布版和 Wine 中的 Windows 发布版各通过 57 项。Windows 首帧系统名为 `windows`。如需单独访问官方目录，清除 `GW2_BROKER_ADDR` 与 `GW2_BROKER_URL`，执行下列命令。检查要求收到至少一个房间，目录实际为空时需要人工核对。
+
+```bash
+"$GODOT" --path client --script res://tools/global_broker_check.gd -- --public
+```
+
+〔观测〕原版 Linux 含 `reqwest 0.12.5` 的构建路径。复原端锁定 `0.12.28`，Linux 使用 rustls，Windows 用系统 TLS 以保留便携 GNU 构建。〔未知〕原版与复原端在代理、证书链错误及请求超时时的全部差异。命令行桥仅接入了目录地址，未复原其余选项的完整解析行为。
+
+〔推断〕Linux `0x4581d0` 使用的 Rust 名称暂按功能写为 `get_global_server_address`。Android 对应操作在 `0x48e130` 线程体内，未找到可配对的独立同名入口。全局分类仍保留该地址按字符串产生的 `real-missing` 推断，未把地址分支另计为一个已确认的源码函数。
+
+〔观测〕按 §42 对照 `06ab4a1`，本次只改动 §46 已执行过的四个曲线入口。`0x498b70`、`0x499050`、`0x4992b0`、`0x4993c0` 各从 `na:gdext-glue` 归入 `implemented`。`0x498c70` 已在 527 中，维持原计数。13,263 个起点中 `implemented` 为 448 行，含 426 行 F1、20 个无项目行号入口与 2 个切段入口。S3 控制差 49 行，S4 差 71 行，后者含 22 个实现代表及 47 + 2 个重复分段。

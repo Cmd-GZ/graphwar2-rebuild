@@ -1,13 +1,14 @@
 # user_args_table.tsv —— T113：`graphwar_root_node::Args` 的 5 条命令行参数（真二进制实测）
-# 复算：见 docs/06 §157 与 fixtures/denom_rest2_plan.txt §1/P3
+# 复算：见 docs/06-verification.md §47 与 fixtures/denom_rest2_plan.txt §1/P3
 # 口径：arm64 = Android 2.0.60 未 strip 版（.reference/steam/android-2.0.60/libgraphwarrust.so，地址 = ELF vaddr）
 #   slot_* = 该串在 .rodata 的槽地址；len_* = 该槽的字节长度（从调用点的 (ptr,len) 实参直接读出）
 #   类型依据：`_<u16 as clap_builder::builder::value_parser::ValueParserFactory>::value_parser` 在
 #   augment_args 里出现 3 次（arm64 0x3b1178 / 0x3b1518 / 0x3b1890）；String 的 Arg::value_parser 单态 2 次
 #   required 依据：from_arg_matches_mut（0x3b2250）里 5 次 try_remove_one 的长度 = 14/14/11/11/20，
 #   之后 2 次 clap_builder::error::Error::raw（长度 64 / 61 = "The following required argument was not
-#   provided: broadcast_port" / 同句 + "logger_port") ⇒ 只有这两个必填，其余是 Option<..>
-# 证据档：观测（id/long/value_name/help/类型/必填都有指令或槽）；value_name 与参数的**逐条配对**是推断
+#   provided: broadcast_port" / 同句 + "logger_port") ⇒ 只有这两个在默认值填充后必须有值，其余是 Option<..>
+# Linux -- --help 和 tools/broker_cli_probe.py 实测 broadcast-port 默认 42968，logger-port 默认 46868，可省略。
+# 证据档：观测（id/long/value_name/help/类型/字段约束都有指令或槽）；value_name 与参数的**逐条配对**是推断
 #   （5 次 Arg::value_names + 5 条大写串，命名与 id 一一对应，但没有把每次调的实参逐个配对）
 id	long	value_name	rust_type	required	is_port	slot_id	slot_value_name	slot_help	slot_long	len_id	len_value_name	len_help	len_long	help
 broker_address	broker-address	BROKER_ADDRESS	Option<String>	no	no	0x19ad2b	0x19ad71	0x19ad7f	0x19ae14	14	14	149	14	Address of the broker server to connect (e.g. 127.0.0.1:42970). If not specified, the address is fetched from https://graphwar.com/graphwar_II_ip.txt

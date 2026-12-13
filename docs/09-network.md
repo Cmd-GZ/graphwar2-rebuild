@@ -13,7 +13,7 @@
 | 通道 | 协议 | 编码与分帧 | 默认端口 / 地址 | 证据等级 |
 |---|---|---|---|---|
 | 对局（Client ↔ Server） | TCP | `u16` 大端长度 + UTF-8 JSON（长度不含帧头） | 监听任意端口（`--server_port` 可指定；本机默认 `[::1]:<port>`） | 逐位 + 观测 |
-| Global Broker | TCP | 与对局共用 `GraphwarStreamBuffer`（`u16` BE + JSON） | `--broker_address` 或 `GET https://graphwar.com/graphwar_II_ip.txt`（默认示例端口 `42970`） | 逐位 + 观测 |
+| Global Broker | TCP | 与对局共用 `GraphwarStreamBuffer`（`u16` BE + JSON） | `--broker-address` 或 `GET https://graphwar.com/graphwar_II_ip.txt`（`42970` 是帮助中的示例端口） | 逐位 + 观测 |
 | LAN 局域网发现 | UDP | 裸 9 字段 `GameInfo` JSON，无长度前缀（数据报边界） | IPv6 多播 `[ff02::1]:42968`（`0xA7D8`；旧记录 `55463` 系字节序写反） | 逐位 + 观测 |
 
 ### 1.1 `GraphwarStreamBuffer` 帧层语义
@@ -141,10 +141,23 @@ x86 函数：`set_room_info`（`0x4572c0`）、`new`（`0x457480`）、`start`�
 
 ### 4.2 Global Broker（`graphwar_server_broker_handler` & `server_broker_request_connection`）
 
-- **连接线程**（x86 `0x437ce0` / arm64 `0x48e130`）：同步内联了 `ServerBrokerRequestConnection` 的建连（超时 60 s，Linux `0x437d40` / arm64 `0x48e350`）与首帧发送——连上 broker 后设置非阻塞并发送 `{"VersionInfo":{"version":"2.0.60","system":"linux"}}`〔逐位 + 观测〕。
+〔观测〕进入 Battle 时，`GraphwarBackend` 仅在槽为空时安装处理器（Android `0x4077d0`）。原版工作线程从 Linux `0x437ce0`、Android `0x48e130` 开始。显式地址直接进入 TCP 建连。未指定地址时，Linux `0x437cff` 调用 `0x4581d0`。
+
+| 步骤 | Linux | 其他构建 |
+|---|---|---|
+| `reqwest::blocking::get` 读取 `https://graphwar.com/graphwar_II_ip.txt` | `0x4581e1..0x4581f5` | Android `0x48e178`，Windows `0x180185135` |
+| `Response::text` | `0x4582ea`，经 `0x9bbd50` 到 `0x52f450` | Android `0x48e258`，Windows `0x180185254` |
+| 去首尾空白，再按整个字符串解析 `SocketAddr` | `0x4583e5 → 0x502700`，`0x4583f0 → 0x92eaf0` | Windows `0x180185361`、`0x180185371` |
+| `TcpStream::connect_timeout`，60 秒 | `0x437d40..0x437d4a` | Android `0x48e350`，Windows `0x1801854bc` |
+
+〔观测〕取址失败时 `0x437d04..0x437d0a` 跳到 `0x43802a` 结束线程。`127.0.0.1:8080` 的两个 Android 解析点 `0x487fe8`、`0x4880e0` 属于 `GraphwarEventHandler::subscribe_to_event`（`0x486bc8`）的示例事件。`user://local_ip.config` 记录[本机 IP 探测是否异常退出](10-campaign.md#23-userlocal_ipconfig)。两者都没有参与这里的重试。
+
+〔逐位〕Linux 首帧为 `00 35` 和 53 字节 `{"VersionInfo":{"version":"2.0.60","system":"linux"}}`。〔观测〕Linux `0x437ef8` 写帧后把连接交给共享槽，Windows `0x180185667..0x18018566e` 写入的是 `windows`。连接线程到此结束，后续由大厅驱动非阻塞读取。
+
 - **房间同步**：`process`（x86 `0x4588d0` / arm64 `0x48a078`）循环读取事件，收到 `GameInfo`(62) 仅在 `game_state == Setup` 时按 `GameInfo.address` 插入/更新 `HashMap<SocketAddr, GameInfo>`、非 `Setup` 时移除（arm64 `0x48a3f4` / Win `0x18017ff24`），收到 `GameRemoved`(64) 删除对应房间，断连/EOF 时关闭连接并清空房间表（arm64 `0x48a1f8` / Win `0x18017fbf5`）；无本地 TTL，完全依赖服务端下发与断连清表〔逐位 + 观测〕。
 - **房间名来源**：`US Room 1/2/3` 等全球房间名不在二进制或 `.pck` 中，均由官方 broker 运行时下发〔观测〕。
-- **CLI 参数解析**：`GraphwarRootNode::user_args`（arm64 `0x3ab2bc`）仅解析命令行中第一个 `"--"` 之后的参数，且 `broadcast_port` 与 `logger_port` 为必填项（全部 5 个 CLI 参数见 `fixtures/user_args_table.tsv`：`--broker_address`、`--broadcast_port`、`--logger_port`、`--server_port`、`--crash_report_address`）〔观测〕。当 CLI 未传入 `--broker_address` 时，通过内置 `rustls-webpki` 拉取 `https://graphwar.com/graphwar_II_ip.txt`，失败则回退 `user://local_ip.config` 或 `127.0.0.1:8080`。
+
+〔观测〕`GraphwarRootNode::user_args`（Android `0x3ab2bc`）保留首个 `--` 后的参数。`broker_address` 是字段名，长选项为 `--broker-address`。原版 Linux 2.0.60 的 `-- --help` 给出 `--broadcast-port` 默认 42968、`--logger-port` 默认 46868、`--server-port` 省略时由系统分配。前两个字段在填入默认值后必须有值，玩家可以省略这两个参数。五项字段的槽地址见 `fixtures/user_args_table.tsv`。这里只核对了目录相关参数的实际接线。原版和复原端的隔离对照见[验证记录](06-verification.md#47-global-房间列表与启动参数)。
 
 ---
 
@@ -175,4 +188,4 @@ x86 函数：`set_room_info`（`0x4572c0`）、`new`（`0x457480`）、`start`�
 1. **房主向官方 broker 登记房间与心跳/淘汰机制**：尚未抓到房主侧对官方 broker 的上行注册帧，`GameHeartbeat` 与 broker 端真实 TTL 均属〔未知〕。
 2. **联机房权威结算落点**：已知 `EffectInfo`(44) 与 `QueueDestroyObstacle`(42) 由本地 `execute_results` 产出，但联机对局中是仅房主运行还是每端各自运行缺乏双端同步录像〔未知〕。
 3. **`GraphwarLanVBox` 的 `show_global`（`+0x68`）精确写入点**与 `GraphwarBackend` 内部若干状态位（`+0x00 == 2`、`+0x60 == 4`）〔未知〕。
-4. **自建客户端直连原版游戏监听端口**：早期尝试直连 `0.0.0.0:46868` 未获应答，需核对开房后的实际监听端口与建连首字节〔未知〕。
+4. 〔未知〕早期直连 `0.0.0.0:46868` 未获应答。原版帮助将 46868 列为调试日志默认端口。复核对局首帧应以当局实际公布的游戏监听端口为准。

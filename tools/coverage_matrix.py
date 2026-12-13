@@ -781,7 +781,7 @@ mod("graphwar_root_node.rs", "graphwar", ("src/graphwar_root_node.rs",), "观测
     "Screen×15 + Command×12 + 0x3af850 切屏决策表 + 构造初值（docs/16 §15.10）；"
     "0x3a5760 主体 20288B 刻意未猜")
 mod("graphwar_server_broker_handler.rs", "graphwar", ("src/graphwar_server_broker_handler.rs",), "观测",
-    "6/6（含线程体；get_game_info/new 无锚不给地址）。Global 一路无 TTL 扫描——疑靠 GameRemoved，该报文从未抓到（docs/09 §12）")
+    "连接线程 0x437ce0 的显式地址与 HTTP 发现分支见 broker_address_oracle；Setup 增改、非 Setup 与 GameRemoved 删除，服务端过期策略未知（docs/09 §4.2）")
 mod("graphwar_server_connection_handler.rs", "graphwar", ("src/graphwar_server_connection_handler.rs",), "逐位",
     "Linux 0x45a560/6b0/7b0/ab0/ad0/b020 六个入口与 43 条订阅已接入。128 B 数据区含两张表、监听流、端口与单连接检查位。"
     "服务端原版队列、帧字节和移除路径见 docs/06-verification.md §24。固定握手样例在 _scaffold/offline_handshake.rs。")

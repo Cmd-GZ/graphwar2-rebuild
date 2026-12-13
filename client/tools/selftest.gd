@@ -4269,8 +4269,9 @@ func _test_net_broker_global() -> void:
 			break
 		await _frames(1)
 	var frames: Array = _wire_decode(buf)["frames"]
-	_expect(frames.size() >= 1 and String(frames[0]) == _WIRE_VERSION_INFO,
-		"broker：客户端第一帧是 VersionInfo 抓包原文")
+	var expected_version := _WIRE_VERSION_INFO.replace("linux", OS.get_name().to_lower())
+	_expect(frames.size() >= 1 and String(frames[0]) == expected_version,
+		"broker：客户端按当前系统发送 VersionInfo 首帧")
 	peer.put_data(_wire_encode_many([_WIRE_GAME_INFO_1, _WIRE_GAME_INFO_2]))
 	var one_setup := await _wait_until(func(): return Array(native_root.call("global_rooms")).size() == 1, 120)
 	_expect(one_setup, "broker：Setup-only 过滤生效（ExecutingResults 忽略、Setup 收录 1 条，实际 %d）"

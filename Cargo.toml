@@ -22,7 +22,7 @@ video-codecs = ["dep:openh264", "dep:openh264-sys2", "dep:minimp4"]
 # 打开后 `src/_scaffold/gdext_mod.rs` 用 gdext 重新注册 `GW2Rebuild` 与 `AxisDrawer`；
 # 两份入口都导出 `gdext_rust_init`，所以手写的 `src/_scaffold/gdext.rs` 在
 # `_scaffold/mod.rs` 里被 `#[cfg(not(feature = "gdext-bindings"))]` 关掉。
-gdext-bindings = ["dep:godot", "dep:rand"]
+gdext-bindings = ["dep:godot", "dep:rand", "dep:reqwest"]
 
 [dependencies]
 # ⚠️ **2026-11-29 起本 crate 不再是"零依赖"** —— 这是为**忠实还原原版**付出的代价：
@@ -63,6 +63,14 @@ rand = { version = "=0.8.5", optional = true }
 openh264 = { version = "=0.6.1", optional = true }
 openh264-sys2 = { version = "=0.6.0", default-features = false, optional = true }
 minimp4 = { git = "https://github.com/darkskygit/minimp4.rs", rev = "f528d5dba523f926b575c1f1f60274233890d0c7", optional = true }
+
+# 0x48e178 / 0x48e258 (Android 2.0.60) 分别调 reqwest::blocking::get 和 Response::text。
+# Linux 使用 rustls。Windows 便携构建使用系统证书库与 Schannel，不要求安装 C 编译器。
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "charset", "rustls-tls"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "charset", "native-tls"], optional = true }
 
 [dev-dependencies]
 # 夹具中的 Value 是外部测量，保留十进制原文直到 as_f64 / from_value。

@@ -43,7 +43,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// 帮助文本里的示例端口：`--broker_address … (e.g. 127.0.0.1:42970)`（观测）。
+/// 帮助文本里的示例端口：`--broker-address … (e.g. 127.0.0.1:42970)`（观测）。
 pub const DEFAULT_PORT: u16 = 42970;
 
 // ---------------------------------------------------------------------------

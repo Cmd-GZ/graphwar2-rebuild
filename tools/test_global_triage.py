@@ -45,6 +45,19 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.subTest(address=hex(address)), self.assertRaises(ValueError):
                 gt.check_hard(rows, self.cov, self.bnd)
 
+    def test_trait_method_owner(self):
+        def draw(header):
+            lines = [header + " {", "    fn draw(&mut self) {}", "}"]
+            path = Path(gt.ROOT) / "src/function_drawer.rs"
+            index = {"function_drawer": [(str(path), 2, lines[1])]}
+            with mock.patch.object(gt, "_denom_read_src", return_value=lines):
+                return gt._denom_typed_lookup("function_drawer", "FunctionDrawer", "draw", index, index)
+
+        for header in ("impl FunctionDrawer", "impl godot::classes::IControl for FunctionDrawer"):
+            self.assertEqual(draw(header), ("own-module", "src/function_drawer.rs:2"))
+        for header in ("impl FunctionDrawerCore", "impl IControl for Other", "impl Other for FunctionDrawer"):
+            self.assertEqual(draw(header), ("missing", ""))
+
     def test_fde_and_symbol(self):
         source = gt.read_tsv(gt.ENTRIES)
         read = gt.read_tsv

@@ -1874,11 +1874,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x498930		0xc0	0xbf	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/storage/mod.rs
 0x4989f0		0xc0	0xbf	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/storage/mod.rs
 0x498ab0		0xc0	0xbf	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/storage/mod.rs
-0x498b70		0x100	0xfa	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refWrite a function of x to hit the target.A cons）⇒ gdext 侧产物
+0x498b70	function_drawer.rs::FunctionDrawer::remove_function	0x100	0xfa	src/function_drawer.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x498b70..0x498c6a，Android 0x390a2c FunctionDrawer::remove_function，计于 0x498b70，执行见 tools/function_drawer_oracle.py
 0x498c70	function_drawer.rs::FunctionDrawer::update_function	0x3e0	0x3d4	src/function_drawer.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x499050		0x260	0x260	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refWrite a function of x to hit the target.A cons）⇒ gdext 侧产物
-0x4992b0		0x110	0x103	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refWrite a function of x to hit the target.A cons）⇒ gdext 侧产物
-0x4993c0		0x380	0x376	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refWrite a function of x to hit the target.A cons）⇒ gdext 侧产物
+0x499050	function_drawer.rs::FunctionDrawer::update_transform	0x260	0x260	src/function_drawer.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x499050..0x4992b0，Android 0x390e90 FunctionDrawer::update_transform，计于 0x499050，执行见 tools/function_drawer_oracle.py
+0x4992b0	function_drawer.rs::FunctionDrawer::update_function_fade	0x110	0x103	src/function_drawer.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4992b0..0x4993b3，Android 0x3910a0 FunctionDrawer::update_function_fade，计于 0x4992b0，执行见 tools/function_drawer_oracle.py
+0x4993c0	function_drawer.rs::FunctionDrawer::draw	0x380	0x376	src/function_drawer.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4993c0..0x499736，Android 0x3911b4 FunctionDrawer::draw，计于 0x4993c0，执行见 tools/function_drawer_oracle.py
 0x499740	graphwar_level_manager.rs::GraphwarLevelManager::setup_level	0x4e30	0x4e2a	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x49e570	graphwar_level_manager::GraphwarLevelManager::setup_level_0	0xe0	0xd9	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x49e650	graphwar_level_manager::GraphwarLevelManager::setup_level_0	0x230	0x22a	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）

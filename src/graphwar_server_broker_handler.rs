@@ -1,4 +1,4 @@
-//! `graphwar_server_broker_handler`：**Global 一路的房间表**——房主侧连 broker、
+//! `graphwar_server_broker_handler`：**Global 一路的房间表**——浏览大厅时连 broker、
 //! 把 `GameInfo` 累积成表，供大厅读。
 //!
 //! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
@@ -59,15 +59,15 @@
 //!     client.process();                     // 0x48a… → ServerBrokerRequestConnectionClient::process
 //! }
 //! for ev in … {                             // hash_one ×2 + insert / remove_entry ×2
-//!     match ev { GameInfo    => rooms.insert(addr, info),
-//!                GameRemoved => rooms.remove(addr) }
+//!     match ev { GameInfo if state == Setup => rooms.insert(addr, info),
+//!                GameInfo | GameRemoved => rooms.remove(addr), _ => {} }
 //! }
 //! // TimeProbe::drop：耗时 > 5 ms 才打印（0.005 = 0x3f747ae147ae147b）
 //! ```
 //!
 //! * `hashbrown::HashMap::insert` 与 `RawTable::remove_entry` **成对出现** ⇒ 表既增也删，
 //!   与 `_scaffold::broker` 的 `GameInfo` / `GameRemoved` 两条事件一一对应
-//!   （那两条的线上形状见 `docs/09` §6）；
+//!   （线上形状见 `docs/09` §4.2，非 Setup 的 GameInfo 也走删除分支）；
 //! * `Instant::now` + `Instant::elapsed` + 常量 **`0.005`**（`0.179fa0`）⇒ `TimeProbe`
 //!   的 5 ms 阈值：**这是原版留在里面的计时打印**，不是业务逻辑（**推断**：
 //!   `TimeProbe` 是游戏自己的小类型，`drop_in_place<time_probe::TimeProbe>` 有符号）。
@@ -79,22 +79,20 @@
 //! | 传输 | UDP + IPv6 组播 `ff02::1` | **TCP** + `u16` 大端帧（`graphwar_stream_buffer`） |
 //! | 谁发 | 自己广播 | 连 **broker**，由它转发 |
 //! | 表键 | **发送方** `SocketAddr`（广播里带 `address`） | **房间** `SocketAddr`（`GameInfo` 里带 `address`） |
-//! | 过期 | 10 s（本地 TTL） | **未知**（本模块里没找到 TTL 常量；可能有 `GameRemoved`，也可能靠 broker 断线） |
-//! | 线程 | 无（每帧跑在 `process` 里） | **有**：`start` 起一条分离线程持有连接 |
+//! | 过期 | 10 s（本地 TTL） | 非 Setup 的 `GameInfo` 或 `GameRemoved` 删除，断开清表。服务端 TTL **未知** |
+//! | 线程 | 无（每帧跑在 `process` 里） | **有**：`start` 在分离线程中建连，写首帧后把连接交给 `process` |
 //!
 //! 两条路最终在 `IVBoxContainer::process`（`0x450c20`）里汇成同一张 9 字段表
 //! （`docs/09` §10）。
 //!
-//! ## 5. 未知
+//! ## 5. 地址与线程生命周期
 //!
-//! * 房间表的**过期**：LAN 侧有 10 s TTL，这里的 `process` 只看到 `insert`/`remove_entry`，
-//!   **没有** `Instant::now - entry.instant` 那种扫描 ⇒ 可能完全依赖 broker 的
-//!   `GameRemoved`；没观测到 `GameRemoved` 真实报文（`docs/09` §6 也是"从未抓到"）⇒ **未知**；
-//! * `get_game_info` 的表偏移：与 LAN 那一路同尺寸（460 B）、同形状
-//!   （首条 `ldr …#0x90` 查条目数），但**偏移没逐个读**⇒ **推断**同构；
-//! * `start` 起的线程**怎么结束**：`JoinHandle` 一拿到就 `drop`（`0x48a020`）⇒ 分离；
-//!   线程退出条件 = 连接读到 `Err`/EOF（`server_broker_request_connection` 的 `process` 里没有
-//!   "重连"分支）⇒ 关流即线程结束（**推断**）。
+//! * Linux `0x437cff` 在没有显式地址时调用 `0x4581d0`，读取目录、去掉首尾空白并解析
+//!   `SocketAddr`。失败走 `0x43802a` 返回。显式地址直接跳到建连路径。见
+//!   `tools/broker_address_oracle.py` 及 `docs/09-network.md` §4.2。
+//! * `start` 放弃 `JoinHandle`（Android `0x48a020`）。连接线程写完首帧后安装共享连接并
+//!   结束，后续读取由大厅线程的 `process` 驱动。服务端过期策略仍为**未知**。
+//! * `get_game_info` 的表偏移与 LAN 同构属**推断**，依据为大小和查条目数的首条指令。
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -110,30 +108,67 @@ use crate::server_broker_request_connection::{
 };
 use crate::turnstate::GameState;
 
-/// 原版全局 broker 地址发现 URL（当未通过 `--global_server_address` 覆盖时由后台连接线程拉取）。
-///
-/// 档位：**逐位**（三平台 `.rodata` 字面量 39 字节，与 `graphwar_backend::GLOBAL_SERVER_URL` 同源）。
-pub const DEFAULT_BROKER_URL: &str = "https://graphwar.com/graphwar_II_ip.txt";
+/// Linux 0x4581e1、Android 0x48e168。仅在未指定地址时发起此 GET。
+pub const DEFAULT_BROKER_URL: &str = crate::graphwar_backend::GLOBAL_SERVER_URL;
 
-/// 原版 CLI 帮助文案中的默认示例 broker 端口（`--broker_address`，例如 `127.0.0.1:42970`）。
+/// 原版 CLI 帮助文案中的默认示例 broker 端口（`--broker-address`，例如 `127.0.0.1:42970`）。
 ///
 /// 档位：**观测**。
 pub const DEFAULT_BROKER_PORT: u16 = 42970;
 
-/// 原版兜底地址字面量（与 `graphwar_backend::FALLBACK_SOCKET_ADDR` 一致）。
-///
-/// 档位：**逐位**。
-pub const FALLBACK_BROKER_ADDR: &str = "127.0.0.1:8080";
+/// 旧 API 中的常量。此字面量只在事件订阅示例中出现，地址发现失败时直接返回。
+pub const FALLBACK_BROKER_ADDR: &str = crate::graphwar_backend::FALLBACK_SOCKET_ADDR;
 
 /// Broker 连接超时（秒），对齐三平台 `TcpStream::connect_timeout` 的 60 秒参数。
 ///
 /// 档位：**逐位**。
 pub const BROKER_CONNECT_TIMEOUT_SECS: u64 = CONNECT_TIMEOUT_SECS;
 
-/// Linux 构建在首帧 `VersionInfo` 中发送的 `system` 字段字面量。
-///
-/// 档位：**逐位**（Linux 连接线程体直接写入 `"linux"` 5 字节）。
-pub const DEFAULT_SYSTEM_NAME: &str = "linux";
+/// 原版首帧中的系统名。Windows 0x180185667..0x18018566e 写入 windows，
+/// Linux 0x437e8e 之后写入 linux。
+pub const DEFAULT_SYSTEM_NAME: &str = std::env::consts::OS;
+
+/// 根节点从命令行与环境选择来源，处理器只负责在连接线程中解析和建连。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum BrokerEndpoint {
+    Direct(SocketAddr),
+    #[cfg(feature = "gdext-bindings")]
+    Directory(String),
+}
+
+impl BrokerEndpoint {
+    pub(crate) fn address(&self) -> Option<SocketAddr> {
+        match self {
+            Self::Direct(addr) => Some(*addr),
+            #[cfg(feature = "gdext-bindings")]
+            Self::Directory(_) => None,
+        }
+    }
+
+    fn resolve(&self) -> Result<SocketAddr, String> {
+        match self {
+            Self::Direct(addr) => Ok(*addr),
+            #[cfg(feature = "gdext-bindings")]
+            Self::Directory(url) => get_global_server_address(url),
+        }
+    }
+}
+
+/// Linux 0x4581d0..0x458500，Android 0x48e178 / 0x48e258，Windows 0x180185135 / 0x180185254。
+/// 无独立 Android 符号，名称据用途推断。在原版连接线程内先取文本，再解析整个 trim 后的值。
+#[cfg(feature = "gdext-bindings")]
+fn get_global_server_address(url: &str) -> Result<SocketAddr, String> {
+    let text = reqwest::blocking::get(url)
+        .and_then(reqwest::blocking::Response::text)
+        .map_err(|e| format!("{} {e}", crate::graphwar_backend::MSG_NO_GLOBAL_ADDR))?;
+    parse_global_server_address(&text)
+}
+
+#[cfg(any(feature = "gdext-bindings", test))]
+fn parse_global_server_address(text: &str) -> Result<SocketAddr, String> {
+    // 0x4583e5 -> 0x502700，0x4583f0 -> 0x92eaf0。格式错误不会转去连接本机。
+    text.trim().parse().map_err(|e| format!("Failed to parse global server address: {e}."))
+}
 
 /// 模块路径（`.symtab` 的 mangled 前缀）。档位：**观测**。
 pub const MODULE_PATH: &str = "graphwarrust::graphwar_server_broker_handler";
@@ -199,7 +234,7 @@ pub struct BrokerTickSummary {
 ///   - `GameRemoved`：按 `game_address` 移除（**逐位**）；
 ///   - `GameHeartbeat`：计数保活且不 panic（**观测**：原版 broker 处理器未对心跳分支做写表）；
 ///   - 连接 EOF/错误：关闭连接并**清空房间表**（**逐位**）；
-/// - `stop_live()` / `stop()` / `Drop`：置位取消标志并关闭 TCP 连接，保证后台线程与 socket 零泄漏。
+/// - `stop_live()` / `stop()` / `Drop`：置位取消标志并关闭已安装的 TCP 连接。
 #[derive(Debug)]
 pub struct GraphwarServerBrokerHandler {
     /// 房间表：键 = **房间地址**（`GameInfo.address` 解析出来的那个）。
@@ -212,7 +247,7 @@ pub struct GraphwarServerBrokerHandler {
     live_conn: Arc<Mutex<Option<LiveTcpBrokerClient>>>,
     /// 取消标志：调用 `stop`/`stop_live`/`Drop` 后，尚未完成的后台连接线程不会把陈旧连接装回槽内。
     cancelled: Arc<AtomicBool>,
-    /// 可配置的显式 broker 地址（`None` 表示未覆盖，保留默认发现 URL 常量而不离线外连）。
+    /// 显式地址覆盖。HTTP 返回的地址只属于当次连接。
     configured_addr: Option<SocketAddr>,
     /// 实时建连超时（默认 60 秒，测试中可调短以验证超时/重连）。
     connect_timeout: Duration,
@@ -231,7 +266,7 @@ impl Default for GraphwarServerBrokerHandler {
             bad_address: 0,
             conn: None,
             live_conn: Arc::new(Mutex::new(None)),
-            cancelled: Arc::new(AtomicBool::new(false)),
+            cancelled: Arc::new(AtomicBool::new(true)),
             configured_addr: None,
             connect_timeout: Duration::from_secs(BROKER_CONNECT_TIMEOUT_SECS),
             last_error: Arc::new(Mutex::new(None)),
@@ -342,7 +377,7 @@ impl GraphwarServerBrokerHandler {
     /// 槽里没有才建；这里用"已有连接就返回 `false`"表达同一语义。
     /// 需要真实非阻塞 TCP 连接时请调用 [`Self::start_live`]。
     pub fn start(&mut self, broker: SocketAddr) -> bool {
-        if self.conn.is_some() {
+        if self.conn.is_some() || !self.cancelled.load(Ordering::Acquire) {
             return false;
         }
         self.configured_addr = Some(broker);
@@ -354,76 +389,83 @@ impl GraphwarServerBrokerHandler {
         true
     }
 
-    /// 启动真实非阻塞 TCP broker 连接（分离后台线程建连 + 发送 `VersionInfo` 首帧）。
-    ///
-    /// 实参为 `Some(addr)` 时直连该地址；为 `None` 时优先使用预配置的 `configured_addr`。
-    /// 当两者均为 `None` 时不会在离线环境中发外网 HTTP 请求，而是记录错误并返回 `false`。
-    /// 幂等：若当前已有连接或正在建连则返回 `false`。
+    /// 纯 TCP 入口。没有预配置地址时保持离线。桌面端通过 start_endpoint 指明目录来源。
     pub fn start_live(&mut self, broker: Option<SocketAddr>) -> bool {
-        if self.conn.is_some() || self.is_live_connected() {
-            return false;
-        }
-        let Some(target) = broker.or(self.configured_addr) else {
+        let Some(addr) = broker.or(self.configured_addr) else {
             if let Ok(mut err) = self.last_error.lock() {
-                *err = Some(format!(
-                    "No explicit broker address configured (default discovery URL: {DEFAULT_BROKER_URL})"
-                ));
+                *err = Some(format!("No explicit broker address configured ({DEFAULT_BROKER_URL})"));
             }
             return false;
         };
+        self.start_endpoint(BrokerEndpoint::Direct(addr))
+    }
 
-        self.configured_addr = Some(target);
-        self.conn = Some(BrokerConn {
-            broker: target,
+    /// Linux 0x437cf4..0x437d4a。地址发现、TCP 建连和首帧发送都在同一个分离线程。
+    pub(crate) fn start_endpoint(&mut self, endpoint: BrokerEndpoint) -> bool {
+        if self.conn.is_some() || !self.cancelled.load(Ordering::Acquire) {
+            return false;
+        }
+
+        self.configured_addr = endpoint.address();
+        self.conn = self.configured_addr.map(|broker| BrokerConn {
+            broker,
             requested: false,
             detached: true,
         });
-
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let live_conn = Arc::new(Mutex::new(None));
-        let last_error = Arc::new(Mutex::new(None));
-        self.cancelled = Arc::clone(&cancelled);
-        self.live_conn = Arc::clone(&live_conn);
-        self.last_error = Arc::clone(&last_error);
-
+        // 每一轮有独立的结果槽。离开大厅后回来的响应不能覆盖下一轮。
+        self.cancelled = Arc::new(AtomicBool::new(false));
+        self.live_conn = Arc::new(Mutex::new(None));
+        self.last_error = Arc::new(Mutex::new(None));
+        let cancelled = Arc::clone(&self.cancelled);
+        let live_conn = Arc::clone(&self.live_conn);
+        let last_error = Arc::clone(&self.last_error);
         let timeout = self.connect_timeout;
-        let _ = std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("gw2-broker-conn".to_string())
             .spawn(move || {
+                let fail = |message: String| {
+                    if let Ok(mut error) = last_error.lock() {
+                        *error = Some(message);
+                    }
+                };
+                if cancelled.load(Ordering::Acquire) {
+                    return;
+                }
+                let target = match endpoint.resolve() {
+                    Ok(addr) => addr,
+                    Err(e) => return fail(e),
+                };
                 if cancelled.load(Ordering::Acquire) {
                     return;
                 }
                 let mut client = match LiveTcpBrokerClient::connect_timeout(target, timeout) {
                     Ok(c) => c,
-                    Err(e) => {
-                        if let Ok(mut err) = last_error.lock() {
-                            *err = Some(format!("Failed to connect to broker at {target}: {e}"));
-                        }
-                        return;
-                    }
+                    Err(e) => return fail(format!("Failed to connect to broker at {target}: {e}")),
                 };
                 if cancelled.load(Ordering::Acquire) {
                     client.shutdown();
                     return;
                 }
-                let _ = client.send_version_info(VERSION, DEFAULT_SYSTEM_NAME);
-                if cancelled.load(Ordering::Acquire) {
-                    client.shutdown();
-                    return;
+                if let Err(e) = client.send_version_info(VERSION, DEFAULT_SYSTEM_NAME) {
+                    // 0x437f05..0x437f21 丢弃写入错误后仍装入连接槽。
+                    fail(format!("Failed to send broker version: {e:?}"));
                 }
                 if let Ok(mut guard) = live_conn.lock() {
-                    if cancelled.load(Ordering::Acquire) {
-                        client.shutdown();
-                    } else {
-                        if let Some(mut old) = guard.replace(client) {
-                            old.shutdown();
-                        }
+                    if !cancelled.load(Ordering::Acquire) {
+                        *guard = Some(client);
+                        return;
                     }
-                } else {
-                    client.shutdown();
                 }
+                client.shutdown();
             });
 
+        if let Err(e) = worker {
+            self.stop();
+            if let Ok(mut err) = self.last_error.lock() {
+                *err = Some(format!("Failed to spawn broker thread: {e}"));
+            }
+            return false;
+        }
         true
     }
 
@@ -436,7 +478,7 @@ impl GraphwarServerBrokerHandler {
 
     /// 线程体里发的第一帧（`{"VersionInfo":{…}}`），发完把 `requested` 置位。
     ///
-    /// 档位：**推断**（见 `server_broker_request_connection` 模块文档 §5）。
+    /// Linux 0x437ef8 的首帧发送见 docs/09-network.md §4.2。
     pub fn request(&mut self) -> Option<String> {
         let conn = self.conn.as_mut()?;
         if conn.requested {
@@ -451,9 +493,9 @@ impl GraphwarServerBrokerHandler {
 
     /// `stop`（arm64 `0x489e50`）：锁住槽、把连接取走（`Drop` 即关流）。
     ///
-    /// 同时置位取消标志并关闭任何活跃的实时 TCP 连接，确保无 socket/线程泄漏。
+    /// 复原端额外取消尚未交接的线程。阻塞请求仍可能等到自身返回或超时。
     pub fn stop(&mut self) -> bool {
-        self.cancelled.store(true, Ordering::Release);
+        let started = !self.cancelled.swap(true, Ordering::AcqRel);
         let live_had = self
             .live_conn
             .lock()
@@ -465,7 +507,7 @@ impl GraphwarServerBrokerHandler {
             })
             .is_some();
         let meta_had = self.conn.take().is_some();
-        live_had || meta_had
+        live_had || meta_had || started
     }
 
     /// 停止实时 broker 连接并清空房间表（对应 `GraphwarBackend::stop_server_broker_handler`
@@ -570,19 +612,24 @@ impl GraphwarServerBrokerHandler {
     pub fn process_live(&mut self) -> BrokerTickSummary {
         let mut summary = BrokerTickSummary::default();
 
-        let poll_result: Option<(Option<Vec<Vec<u8>>>, bool)> = {
+        let poll_result = {
             let Ok(mut guard) = self.live_conn.lock() else {
                 return summary;
             };
             if let Some(ref mut client) = *guard {
                 let requested = client.requested();
                 match client.process() {
-                    Some(frames) => Some((Some(frames), requested)),
+                    Some(frames) => Some((frames, client.peer_addr(), requested)),
                     None => {
                         if let Some(mut dead) = guard.take() {
                             dead.shutdown();
                         }
-                        Some((None, requested))
+                        self.cancelled.store(true, Ordering::Release);
+                        self.conn = None;
+                        self.rooms.clear();
+                        self.disconnects += 1;
+                        summary.disconnected = true;
+                        return summary;
                     }
                 }
             } else {
@@ -590,21 +637,10 @@ impl GraphwarServerBrokerHandler {
             }
         };
 
-        let Some((maybe_frames, requested)) = poll_result else {
+        let Some((frames, broker, requested)) = poll_result else {
             return summary;
         };
-
-        if let Some(ref mut meta) = self.conn {
-            meta.requested = requested;
-        }
-
-        let Some(frames) = maybe_frames else {
-            self.conn = None;
-            self.rooms.clear();
-            self.disconnects += 1;
-            summary.disconnected = true;
-            return summary;
-        };
+        self.conn = Some(BrokerConn { broker, requested, detached: true });
 
         summary.frames_read = frames.len();
         for raw in frames {
@@ -663,6 +699,31 @@ mod tests {
             time_mode: crate::graphwar_mode_manager::TimeMode::Timer1m,
             locked: false,
         })
+    }
+
+    /// 夹具通过 Linux 0x437ce0 的真实解析路径生成，见 tools/broker_address_oracle.py。
+    #[test]
+    fn broker_address_selection_matches_linux_thread() {
+        for line in include_str!("../fixtures/broker_address_truth.jsonl").lines() {
+            let sample: serde_json::Value = serde_json::from_str(line).unwrap();
+            let target = if let Some(direct) = sample["override"].as_str() {
+                assert_eq!(sample["calls"], serde_json::json!(["connect"]));
+                BrokerEndpoint::Direct(addr(direct)).resolve().ok()
+            } else {
+                assert_eq!(sample["url"], DEFAULT_BROKER_URL);
+                if sample.get("error").is_some() {
+                    assert!(!sample["calls"].as_array().unwrap().iter().any(|op| op == "connect"));
+                    None
+                } else {
+                    parse_global_server_address(sample["body"].as_str().unwrap()).ok()
+                }
+            };
+            assert_eq!(serde_json::json!(target), sample["target"], "{line}");
+            if target.is_some() {
+                assert_eq!(sample["seconds"], BROKER_CONNECT_TIMEOUT_SECS);
+                assert_eq!(sample["nanos"], 0);
+            }
+        }
     }
 
     #[test]

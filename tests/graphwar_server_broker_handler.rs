@@ -77,7 +77,7 @@ fn start_stop_and_first_frame() {
     let f = h.request().unwrap();
     assert_eq!(
         f,
-        "{\"VersionInfo\":{\"version\":\"2.0.60\",\"system\":\"linux\"}}"
+        format!("{{\"VersionInfo\":{{\"version\":\"2.0.60\",\"system\":\"{}\"}}}}", std::env::consts::OS)
     );
     assert!(h.request().is_none(), "请求只发一次");
     assert!(h.stop(), "有连接才能停");

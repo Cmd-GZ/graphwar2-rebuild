@@ -1,0 +1,15 @@
+{"body":"192.0.2.99:1111","calls":["connect"],"override":"192.0.2.44:8081","target":"192.0.2.44:8081","seconds":60,"nanos":0}
+{"body":"","calls":["resolve","get"],"error":"get","url":"https://graphwar.com/graphwar_II_ip.txt"}
+{"body":"","calls":["resolve","get","text"],"error":"text","url":"https://graphwar.com/graphwar_II_ip.txt"}
+{"body":"192.0.2.123:42970\n","calls":["resolve","get","text","trim","parse","connect"],"url":"https://graphwar.com/graphwar_II_ip.txt","target":"192.0.2.123:42970","seconds":60,"nanos":0}
+{"body":" \r\t198.51.100.2:80 \n","calls":["resolve","get","text","trim","parse","connect"],"url":"https://graphwar.com/graphwar_II_ip.txt","target":"198.51.100.2:80","seconds":60,"nanos":0}
+{"body":"　[2001:db8::a]:65535 ","calls":["resolve","get","text","trim","parse","connect"],"url":"https://graphwar.com/graphwar_II_ip.txt","target":"[2001:db8::a]:65535","seconds":60,"nanos":0}
+{"body":"[fe80::c%3]:9191","calls":["resolve","get","text","trim","parse","connect"],"url":"https://graphwar.com/graphwar_II_ip.txt","target":"[fe80::c%3]:9191","seconds":60,"nanos":0}
+{"body":"[::1]:0","calls":["resolve","get","text","trim","parse","connect"],"url":"https://graphwar.com/graphwar_II_ip.txt","target":"[::1]:0","seconds":60,"nanos":0}
+{"body":"","calls":["resolve","get","text","trim","parse"],"url":"https://graphwar.com/graphwar_II_ip.txt"}
+{"body":"127.0.0.1","calls":["resolve","get","text","trim","parse"],"url":"https://graphwar.com/graphwar_II_ip.txt"}
+{"body":"example.org:42970","calls":["resolve","get","text","trim","parse"],"url":"https://graphwar.com/graphwar_II_ip.txt"}
+{"body":"1.2.3.4:65536","calls":["resolve","get","text","trim","parse"],"url":"https://graphwar.com/graphwar_II_ip.txt"}
+{"body":"192.0.2.1:69\n198.51.100.1:80","calls":["resolve","get","text","trim","parse"],"url":"https://graphwar.com/graphwar_II_ip.txt"}
+{"body":"::1:80","calls":["resolve","get","text","trim","parse"],"url":"https://graphwar.com/graphwar_II_ip.txt"}
+{"body":"192.0.2.7:8080\u0000","calls":["resolve","get","text","trim","parse"],"url":"https://graphwar.com/graphwar_II_ip.txt"}

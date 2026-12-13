@@ -3002,6 +3002,7 @@ use crate::graphwar_lan_broadcaster_v6::{local_broadcast_address, DEFAULT_BROADC
 use crate::graphwar_lan_vbox::{LiveLanVBoxBinding, RoomSnapshot};
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
 use crate::graphwar_logger::GraphwarLogger;
+use crate::graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL};
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_module_container::{self, MODULES};
 use crate::graphwar_nodes::GraphwarNodes;
@@ -3516,7 +3517,7 @@ struct LiveCommandBusHost<'a> {
     play_screen_control: Option<&'a Rc<RefCell<GodotPlayScreenHost>>>,
     audio_control: Option<&'a Rc<RefCell<GodotAudioControl>>>,
     lan_listen_port: u16,
-    broker_addr: Option<std::net::SocketAddr>,
+    broker_endpoint: Option<&'a BrokerEndpoint>,
     from_button_channel: bool,
     has_live_client: bool,
     live_replay_paused: bool,
@@ -3660,13 +3661,8 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_start_server_broker_handler(&mut self) {
-        if let Some(addr) = self.broker_addr {
-            if !self.backend.borrow().live_broker_running() {
-                let _ = self
-                    .backend
-                    .borrow_mut()
-                    .start_server_broker_handler_live(Some(addr));
-            }
+        if let Some(endpoint) = self.broker_endpoint {
+            self.backend.borrow_mut().start_broker_endpoint(endpoint);
         }
     }
 
@@ -3954,8 +3950,8 @@ pub struct GraphwarRootNode {
     /// 当前局域网 UDP 监听端口（默认 42968；支持运行时改绑临时端口用于隔离测试）。
     lan_listen_port: u16,
 
-    /// 显式配置的 Global Broker 地址（可选来自环境变量 `GW2_BROKER_ADDR` 或 `set_broker_address`）。
-    broker_addr: Option<std::net::SocketAddr>,
+    /// 目录或显式 TCP 地址。None 保持离线。
+    broker_endpoint: Option<BrokerEndpoint>,
 
     /// 独立检查用时钟与实播日志。主场景由音频控制器直接查询当前客户端。
     audio_tick: u32,
@@ -4466,7 +4462,6 @@ impl GraphwarRootNode {
         let self_node = self.to_gd().upcast::<Node>();
         let ads_slot = self.ads_slot;
         let lan_listen_port = self.lan_listen_port;
-        let broker_addr = self.broker_addr;
         let has_live_client = self.live_client.is_some();
         let live_replay_paused = self
             .live_client
@@ -4490,7 +4485,7 @@ impl GraphwarRootNode {
                 play_screen_control: self.play_screen_control.as_ref(),
                 audio_control: self.audio_control.as_ref(),
                 lan_listen_port,
-                broker_addr,
+                broker_endpoint: self.broker_endpoint.as_ref(),
                 from_button_channel,
                 has_live_client,
                 live_replay_paused,
@@ -5796,6 +5791,38 @@ impl GraphwarRootNode {
     }
 }
 
+/// 正常桌面沿用原版目录。分析与回归脚本默认离线，可显式选择环回服务器。
+/// 只扫描 user_args 已截取的首个 `--` 之后部分，名称来自 CLI_ARG_TABLE。
+fn initial_broker_endpoint(
+    args: &[String],
+    configured: Option<&str>,
+    directory: Option<&str>,
+    headless: bool,
+) -> Option<BrokerEndpoint> {
+    let direct = |s: &str| s.trim().parse().ok().map(BrokerEndpoint::Direct);
+    for (i, arg) in args.iter().enumerate().skip(1) {
+        if arg == "--broker-address" {
+            return direct(args.get(i + 1)?);
+        }
+        if let Some(value) = arg.strip_prefix("--broker-address=") {
+            return direct(value);
+        }
+    }
+    if let Some(s) = configured {
+        // 旧脚本可用空串或 off 禁止外连，错误的覆盖值也不触发公网查询。
+        return direct(s);
+    }
+    if let Some(url) = directory {
+        return (!url.trim().is_empty()).then(|| BrokerEndpoint::Directory(url.trim().to_owned()));
+    }
+    if headless || args.iter().any(|arg| {
+        arg == "--selftest" || arg == "--dump-tree" || arg.starts_with("--shots=")
+    }) {
+        return None;
+    }
+    Some(BrokerEndpoint::Directory(DEFAULT_BROKER_URL.to_owned()))
+}
+
 #[godot_api]
 impl INode for GraphwarRootNode {
     fn init(base: Base<Node>) -> Self {
@@ -5808,9 +5835,12 @@ impl INode for GraphwarRootNode {
         let (button_tx, button_rx) = mpsc::channel();
         let (lan_connect_tx, lan_connect_rx) = mpsc::channel();
         let (function_tx, function_rx) = mpsc::channel();
-        let broker_addr = std::env::var("GW2_BROKER_ADDR")
-            .ok()
-            .and_then(|s| s.trim().parse::<std::net::SocketAddr>().ok());
+        let broker_endpoint = initial_broker_endpoint(
+            &crate::graphwar_root_node::user_args(),
+            std::env::var("GW2_BROKER_ADDR").ok().as_deref(),
+            std::env::var("GW2_BROKER_URL").ok().as_deref(),
+            DisplayServer::singleton().get_name().to_string() == "headless",
+        );
         Self {
             base,
             ads_slot: false,
@@ -5832,7 +5862,7 @@ impl INode for GraphwarRootNode {
             replay_path_rx: None,
             last_selected_replay_path: String::new(),
             lan_listen_port: DEFAULT_BROADCAST_PORT,
-            broker_addr,
+            broker_endpoint,
             audio_tick: 0,
             audio_plays: Vec::new(),
             manual_audio_functions: Vec::new(),
@@ -6094,14 +6124,7 @@ impl GraphwarRootNode {
                 if let Some(lobby) = &self.lobby_control {
                     lobby.borrow_mut().show_global_button();
                 }
-                if let Some(addr) = self.broker_addr {
-                    if !self.backend.borrow().live_broker_running() {
-                        let _ = self
-                            .backend
-                            .borrow_mut()
-                            .start_server_broker_handler_live(Some(addr));
-                    }
-                }
+                self.browse_global();
                 self.last_command = GString::from("show_global");
                 return VarArray::new();
             }
@@ -6274,39 +6297,24 @@ impl GraphwarRootNode {
     /// 设置或清空显式 Global Broker 地址（空串停止并清空 Global 列表；有效 `ip:port` 立即建连）。
     #[func]
     fn set_broker_address(&mut self, addr: GString) -> bool {
-        let trimmed = addr.to_string();
-        let trimmed = trimmed.trim();
-        let _ = self.backend.borrow_mut().stop_server_broker_handler();
-        if let Some(lobby) = &self.lobby_control {
-            if lobby.borrow().show_global() {
-                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
-            }
-        }
-        if trimmed.is_empty() {
-            self.broker_addr = None;
-            return true;
-        }
-        let Ok(parsed) = trimmed.parse::<std::net::SocketAddr>() else {
-            self.broker_addr = None;
-            return false;
-        };
-        self.broker_addr = Some(parsed);
-        self.backend
-            .borrow_mut()
-            .start_server_broker_handler_live(Some(parsed))
+        self.stop_broker();
+        let text = addr.to_string();
+        self.broker_endpoint = text.trim().parse().ok().map(BrokerEndpoint::Direct);
+        text.trim().is_empty() || self.browse_global()
     }
 
     #[func]
     fn browse_global(&mut self) -> bool {
-        let Some(addr) = self.broker_addr else {
+        let Some(endpoint) = &self.broker_endpoint else {
             return false;
         };
-        if self.backend.borrow().live_broker_running() {
-            return true;
-        }
-        self.backend
-            .borrow_mut()
-            .start_server_broker_handler_live(Some(addr))
+        let mut backend = self.backend.borrow_mut();
+        backend.live_broker_running() || backend.start_broker_endpoint(endpoint)
+    }
+
+    #[func]
+    fn broker_last_error(&self) -> GString {
+        GString::from(self.backend.borrow().live_broker_error().unwrap_or_default().as_str())
     }
 
     #[func]
@@ -8144,6 +8152,32 @@ mod tests {
     use super::*;
     use crate::graphwar_root_node::{screen_swap, ScreenSwap, SPECIAL_MAP_KEYS};
 
+    #[test]
+    fn broker_source_is_selected_before_entering_the_lobby() {
+        let endpoint = |args: &[&str], cfg: Option<&str>, url: Option<&str>, headless| {
+            let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
+            initial_broker_endpoint(&argv, cfg, url, headless)
+        };
+        let directory = BrokerEndpoint::Directory(DEFAULT_BROKER_URL.to_owned());
+        assert_eq!(endpoint(&["game"], None, None, false), Some(directory.clone()));
+        assert_eq!(endpoint(&["game"], None, None, true), None);
+        assert_eq!(endpoint(&["game", "--", "--shots=shots"], None, None, false), None);
+        assert_eq!(endpoint(&["game"], Some("off"), None, false), None);
+        assert_eq!(endpoint(&["game"], Some("bad"), None, false), None);
+        let url = "http://127.0.0.1:1234/address";
+        assert_eq!(endpoint(&[], None, Some(url), true), Some(BrokerEndpoint::Directory(url.to_owned())));
+        let local = BrokerEndpoint::Direct("127.0.0.1:9090".parse().unwrap());
+        assert_eq!(endpoint(&[], Some("127.0.0.1:9090"), Some(url), true), Some(local));
+        let direct = BrokerEndpoint::Direct("[::1]:90".parse().unwrap());
+        assert_eq!(endpoint(&["game", "--broker-address", "[::1]:90"], None, None, false), Some(directory));
+        for args in [
+            &["game", "--", "--broker-address", "[::1]:90"][..],
+            &["game", "--", "--broker-address=[::1]:90"],
+        ] {
+            assert_eq!(endpoint(args, Some("off"), Some(url), true), Some(direct.clone()));
+        }
+    }
+
     /// 三个 holder 名字就是 `READY_NODES`（不是重新编的）。
     #[test]
     fn holder_names_are_the_ready_nodes() {
@@ -8396,11 +8430,8 @@ pub fn print_help_and_exit_if_requested(error_kind: Option<u8>) -> HelpOutcome {
 // ⇒ **`user_args()` = `["graphwar"] ++ argv[pos("--")+1..]`**，`pos` 取**第一个** `"--"`
 // （命中即跳进构造臂，不再扫）。
 //
-// ⚠️ 这条解释了一个挂着的观测：`docs/09-network.md` §9.3 记「`--broker_address` 在这个
-// 构建里完全不生效（6 组受控实验全无效）」。原因是**参数只在 `--` 之后才被读**：
-// 直接传 `--broker-address …`（没有 `--` 分隔符）时 `user_args()` 只返回 `["graphwar"]`，
-// clap 拿到的是空参数表 ⇒ 既不报错也不生效。**这一条是推断**（6 组实验的 argv 原文没留档，
-// 无法确认它们是否试过 `-- --broker-address …`）；确定性来自上面那段指令。
+// 例如没有前导分隔符时，`--broker-address …` 不会到达解析器。长选项为连字符，
+// `broker_address` 是解析器内部的 id，参照 fixtures/user_args_table.tsv。
 
 /// 合成 argv[0]：**`"graphwar"`**（8 字节，`0x3ab3a0`–`0x3ab3b8` 的四条 `movk` 拼出
 /// `0x7261_7768_7061_7267`，`0x3ab3c0 str x8,[x0]` 写进新分配的首元素）。
@@ -8460,7 +8491,7 @@ pub struct CliArgSpec {
     pub help: &'static str,
     /// 值类型：`true` = `u16`（端口），`false` = `String`（地址）。
     pub is_port: bool,
-    /// 是否**必填**（`from_arg_matches_mut` 里 `try_remove_one` + `Error::raw`）。
+    /// 解析完默认值后字段是否必须有值（`from_arg_matches_mut`）。
     pub required: bool,
     /// id / value_name / help / long 四个串在 `.rodata` 的槽地址（arm64）。
     pub slots: [u64; 4],
@@ -8482,7 +8513,7 @@ pub struct CliArgSpec {
 ///   **14/11/11** 三处用（⇒ 3 个端口），String 那份被 **14/20** 两处用（⇒ 2 个地址）；
 ///   随后 2 次 `clap_builder::error::Error::raw`（长度 **64** = `"The following required
 ///   argument was not provided: broadcast_port"`、**61** = 同句 + `logger_port`）
-///   ⇒ **只有这两个是必填**；
+///   这两个字段有默认值，原版 Linux `-- --help` 分别显示 42968、46868。
 /// * 命令名/版本：`Command::new("Graphwar II")` + 版本 `"0.1.0"`（`.rodata 0x19afd2` / `0x19afdd`）。
 pub const CLI_ARG_TABLE: [CliArgSpec; 5] = [
     CliArgSpec {
@@ -8568,7 +8599,7 @@ mod user_args_tests {
         assert_eq!(got, argv(&["graphwar", "--logger_port", "2"]));
     }
 
-    /// 没有 `--` ⇒ 只剩 `["graphwar"]`（这是 `--broker_address` 不生效的机制）。
+    /// 没有 `--` ⇒ 只剩 `["graphwar"]`（前面的 `--broker-address` 也会被丢弃）。
     #[test]
     fn without_separator_everything_is_dropped() {
         assert_eq!(

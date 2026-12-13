@@ -391,7 +391,7 @@ fn broker_live_tcp_mock_gameinfo_heartbeat_removed_and_lan_vbox_integration() {
     let first = ver_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("VersionInfo handshake");
-    assert_eq!(first, version_info_frame(VERSION, "linux"));
+    assert_eq!(first, version_info_frame(VERSION, std::env::consts::OS));
     assert!(poll_until(Duration::from_secs(1), || handler.is_live_connected()));
 
     // 2. 发送完整 GameInfo + 拆分（半帧）GameInfo + GameHeartbeat + 更新的 GameInfo
@@ -628,7 +628,7 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
     let broker_thread = thread::spawn(move || {
         let (mut stream, _) = broker_listener.accept().expect("accept client backend");
         let ver = read_framed_json(&mut stream).expect("read VersionInfo");
-        assert_eq!(ver, version_info_frame(VERSION, "linux"));
+        assert_eq!(ver, version_info_frame(VERSION, std::env::consts::OS));
 
         let ev = game_info_event(&sample_broadcast(
             "Backend Global Room",

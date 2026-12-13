@@ -102,7 +102,7 @@ fn local_server_address_is_ipv6_loopback() {
     assert_eq!(ip[15], 1);
     assert!(ip[..15].iter().all(|b| *b == 0));
     assert_eq!(be::SOCKET_ADDR_V6, 1);
-    // 兜底地址是另一条路（全局/broker），别和本机地址混为一谈
+    // 事件订阅示例中的地址，与本机对局和 Global 目录失败分支无关。
     assert_eq!(be::FALLBACK_SOCKET_ADDR, "127.0.0.1:8080");
     assert!(be::ClientTarget::Local { server_port: 35245 }.opens_socket());
 }

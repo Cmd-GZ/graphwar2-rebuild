@@ -850,7 +850,7 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 21 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 25 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     out, files = {}, {}
     prev_end = 0
@@ -1790,8 +1790,16 @@ def _denom_typed_lookup(module, owner, method, own_idx, all_idx):
             if text.lstrip().startswith(("//", "#[")) or not pat.search(text):
                 continue
             relative = os.path.relpath(path, ROOT)
-            ty, _, proven = _denom_enclosing_impl(relative, line)
-            if proven and ty == owner:
+            ty, head, proven = _denom_enclosing_impl(relative, line)
+            if not proven:
+                continue
+            # Only this audited callback can stand in for its original owner.
+            # In particular a serde trait method is never an inherent GraphwarEvent method.
+            if (module, owner, method, ty) == ("function_drawer", "FunctionDrawer", "draw", "IControl"):
+                if re.fullmatch(r"\s*impl\s+(?:\w+::)*IControl\s+for\s+FunctionDrawer\s*\{\s*",
+                                _denom_read_src(relative)[head - 1]):
+                    return how, "%s:%d" % (relative, line)
+            if ty == owner:
                 return how, "%s:%d" % (relative, line)
     return "missing", ""
 
@@ -1813,6 +1821,10 @@ def _denom_ours_lookup(module, method, own_idx, all_idx, own_fn=None, all_fn=Non
     # 它们没有原版的节点借用与写入边界。按原版名选择节点 impl。
     if module == "graphwar_plane" and method in ("clear_state", "update_entities"):
         return _denom_typed_lookup(module, "GraphwarPlane", method, own_idx, all_idx)
+    # FunctionDrawerCore 也有同名的模拟方法。原版入口操作的是实机的 Line2D 和画布。
+    if module == "function_drawer" and method in (
+            "remove_function", "update_transform", "update_function_fade", "draw"):
+        return _denom_typed_lookup(module, "FunctionDrawer", method, own_idx, all_idx)
     if module == "entity_drawer" and method in ("update_name_label", "draw_offset_triangle"):
         return _denom_typed_lookup(module, "EntityDrawer", method, own_idx, all_idx)
     if own_fn is not None and all_fn is not None:

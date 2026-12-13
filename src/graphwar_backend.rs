@@ -221,22 +221,15 @@ pub const LAN_LOOPBACK: &str = "::1";
 ///
 /// 真值：一个 `thread::spawn` 闭包（arm64 `0x48e130`）里
 /// `mov w1,#0x27`（= 39）后 `bl reqwest::blocking::get`；失败走
-/// `"Failed to get global server address."`（36 字节，日志）。同 `docs/09` §6.5 的结论。
+/// `"Failed to get global server address."`（36 字节，日志）。见 `docs/09-network.md` §4.2。
 pub const GLOBAL_SERVER_URL: &str = "https://graphwar.com/graphwar_II_ip.txt";
 
-/// 拿到的地址文本缓存文件（Godot 用户目录）。
-///
-/// 真值：`0x1a16ca` 的字面量 `"user://local_ip.config"`，被
-/// `godot_core::tools::save_load::{load,save}` 用（`IControl::process` 里成对出现）。
-/// 缓存格式（几行、有无换行）**未知**——没读到过真实文件。
+/// `GraphwarSetupControl::process` 为本机 IP 查询写入的崩溃标志，见 docs/10-campaign.md §2.3。
 pub const LOCAL_IP_CACHE: &str = "user://local_ip.config";
 
-/// 全局地址拿不到时的兜底（14 字节）。
-///
-/// 真值：`"127.0.0.1:8080"`（arm64 `0x1a067a`）。它被 `SocketAddr::from_str`
-/// 解析（`0x487fe8` / `0x4880e0`），因此在**没有** `--broker_address`、也没能
-/// 从 HTTPS 取到地址时生效。⚠️ 注意**不是**本机对局地址：对局走 `::1`（见
-/// [`LOCAL_SERVER_IP`]），`127.0.0.1:8080` 只出现在这个兜底/调试点。
+/// 保留旧常量名。Android 0x487fe8 / 0x4880e0 位于
+/// GraphwarEventHandler::subscribe_to_event (0x486bc8) 的示例事件分支。
+/// Linux 0x437d04 发现目录解析失败后直接结束工作线程。
 pub const FALLBACK_SOCKET_ADDR: &str = "127.0.0.1:8080";
 
 /// 全局地址取不到时的日志文案（36 字节，arm64 `0x1a06f4`）。
@@ -437,6 +430,8 @@ use std::rc::Rc;
 use crate::graphwar_event_queue::QueuedEvent;
 use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
 use crate::graphwar_player_config::GraphwarPlayerConfig;
+
+use crate::graphwar_server_broker_handler::{BrokerEndpoint, GraphwarServerBrokerHandler};
 
 /// 〔观测〕0x514bf2..0x514c23、0x514e18..0x514e52 和 0x5154bb..0x5154c9。
 /// 48 字节桶，键 +0、拥有的名字 +8、回调的环境指针和虚表 +32/+40。
@@ -1369,24 +1364,41 @@ impl GraphwarBackend {
         steps
     }
 
-    /// 实时入口：启动真实非阻塞 TCP Global Broker 处理器并装入 `GraphwarBackend` Broker 槽。
-    ///
-    /// 遵循原版空槽守卫（已有处理器时返回 `false`）。传入 `Some(addr)` 可直连本地/环回 mock broker；
-    /// 传入 `None` 时保留默认发现 URL 常量而不触发离线外网请求。
-    pub fn start_server_broker_handler_live(
+    /// 直接地址入口保留离线语义。桌面端通过 `start_broker_endpoint` 选择默认目录。
+    pub fn start_server_broker_handler_live(&mut self, addr: Option<std::net::SocketAddr>) -> bool {
+        addr.is_some_and(|addr| self.start_broker_endpoint(&BrokerEndpoint::Direct(addr)))
+    }
+
+    pub fn start_server_broker_handler_live_with_timeout(
         &mut self,
-        addr: Option<std::net::SocketAddr>,
+        addr: std::net::SocketAddr,
+        timeout: std::time::Duration,
     ) -> bool {
+        self.install_broker(&BrokerEndpoint::Direct(addr), Some(timeout))
+    }
+
+    pub(crate) fn start_broker_endpoint(&mut self, endpoint: &BrokerEndpoint) -> bool {
+        self.install_broker(endpoint, None)
+    }
+
+    fn install_broker(
+        &mut self,
+        endpoint: &BrokerEndpoint,
+        timeout: Option<std::time::Duration>,
+    ) -> bool {
+        // Android 0x4077d0。重复的大厅命令也只能安装一次。
         if self.broker.is_some() || self.live_broker_handler.is_some() {
             return false;
         }
-        let mut handler =
-            crate::graphwar_server_broker_handler::GraphwarServerBrokerHandler::new();
-        if !handler.start_live(addr) {
+        let mut handler = GraphwarServerBrokerHandler::new();
+        if let Some(timeout) = timeout {
+            handler.set_connect_timeout(timeout);
+        }
+        if !handler.start_endpoint(endpoint.clone()) {
             return false;
         }
         self.broker = Some(BrokerSlot {
-            arg: addr.map(|a| u32::from(a.port())).unwrap_or(0),
+            arg: endpoint.address().map_or(0, |a| u32::from(a.port())),
             arc_strong: 1,
             map_entries: 0,
         });
@@ -1394,30 +1406,8 @@ impl GraphwarBackend {
         true
     }
 
-    /// 实时入口（自定义建连超时版）：供环回测试配置较短超时验证失败/重连行为。
-    pub fn start_server_broker_handler_live_with_timeout(
-        &mut self,
-        addr: std::net::SocketAddr,
-        timeout: std::time::Duration,
-    ) -> bool {
-        if self.broker.is_some() || self.live_broker_handler.is_some() {
-            return false;
-        }
-        let mut handler =
-            crate::graphwar_server_broker_handler::GraphwarServerBrokerHandler::with_broker_addr(
-                addr,
-            );
-        handler.set_connect_timeout(timeout);
-        if !handler.start_live(Some(addr)) {
-            return false;
-        }
-        self.broker = Some(BrokerSlot {
-            arg: u32::from(addr.port()),
-            arc_strong: 1,
-            map_entries: 0,
-        });
-        self.live_broker_handler = Some(std::sync::Arc::new(std::sync::Mutex::new(handler)));
-        true
+    pub fn live_broker_error(&self) -> Option<String> {
+        self.live_broker_handler.as_ref()?.lock().ok()?.last_error()
     }
 
     /// 活体 Global Broker TCP 连接是否已握手完成。
