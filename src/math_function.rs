@@ -2,6 +2,7 @@
 //! 经过正则匹配、片段解析、相邻词元改写、波兰式转换得到前缀序列。
 //! 求值 `0x4eb9d0` 消费这条序列。见 `docs/03-function-language.md`。
 
+use crate::_scaffold::function_math;
 use crate::function_token::{FunctionToken, TOKEN_PATTERN};
 use crate::polish_notation_converter::PolishNotationConverter;
 use crate::Function;
@@ -102,7 +103,7 @@ fn m_div(a: f64, b: f64) -> f64 {
 
 /// 幂。Linux 原版经 `0x9bc278` 导入 `pow@GLIBC_2.2.5`。
 fn m_pow(a: f64, b: f64) -> f64 {
-    crate::_scaffold::elf_math::pow(a, b)
+    function_math::pow(a, b)
 }
 
 /// `log10`：**就是 libm 的 `log10`**（二进制 tag 10 → GOT `0x9bc270` = `log10`）。
@@ -113,12 +114,12 @@ fn m_pow(a: f64, b: f64) -> f64 {
 /// 是**抛异常**、被 `_safe` 兜成 NaN；真 libm 是**返回 `-inf`**。
 /// 也就是说那一条是 **oracle 的假象**，不是二进制的行为。
 pub(crate) fn m_log10(v: f64) -> f64 {
-    v.log10()
+    function_math::log10(v)
 }
 
 /// 自然对数：同 [`m_log10`]（tag 11 → GOT `0x9bbec0` = libm `log`）。
 pub(crate) fn m_ln(v: f64) -> f64 {
-    crate::_scaffold::elf_math::ln(v)
+    function_math::ln(v)
 }
 
 /// 前缀序列求值。`dy` 在游戏里永远传 0。
@@ -383,8 +384,22 @@ impl MathFunction {
         self.tokens.is_empty()
     }
 
-    pub fn eval(&self, x: f64, y: f64, dy: f64) -> f64 {
+    /// Windows RVA 0x2f4f0 到 0x2f507，先把游标置零，再求一棵子树。
+    pub fn evaluate(&self, x: f64, y: f64, dy: f64) -> f64 {
         Self::evaluate_recursive(&self.tokens, &mut 0, x, y, dy)
+    }
+
+    /// Windows RVA 0x2f520。返回新向量，不改原函数，忽略首棵树后面的词元。
+    pub fn simplify(&self) -> Self {
+        Self { tokens: Self::simplify_recursive(&self.tokens, &mut 0) }
+    }
+
+    /// Windows RVA 0x2c920。先在开头插入 ADD，再追加常数。
+    /// 0x2c95f 和 0x2c983 之间可以再次扩容。输入不完整时，常数可能
+    /// 被原有子树消费，不能把常数与原树交换。
+    pub fn add_offset(&mut self, offset: f64) {
+        self.tokens.insert(0, ADD);
+        self.tokens.push(CONST(offset));
     }
 
     /// Linux `0x4eb9d0`、Android `0x4452d4`。只消费从 `i` 开始的一棵前缀子树。
@@ -526,11 +541,11 @@ impl MathFunction {
             SQRT => m_sqrt(a),
             LOG => m_log10(a),
             LN => m_ln(a),
-            EXP => crate::_scaffold::elf_math::exp(a),
+            EXP => function_math::exp(a),
             ABS => a.abs(),
-            SIN => a.sin(),
-            COS => a.cos(),
-            TAN => a.tan(),
+            SIN => function_math::sin(a),
+            COS => function_math::cos(a),
+            TAN => function_math::tan(a),
             CONST(value) => value,
             // 简化器跳过括号叶子。递归求值器直接收到括号时命中此分支。
             LEFT_BRACKET | RIGHT_BRACKET => panic!("Invalid token {t:?}"),

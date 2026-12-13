@@ -70,3 +70,37 @@ fn token_layout_and_diagnostics_follow_the_supplied_images() {
     }
     assert!(tags.into_iter().all(|seen| seen));
 }
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+#[path = "support/windows_function.rs"]
+mod windows_function;
+
+/// Windows 0x2c920 and 0x2c9b0, verified with the incomplete MUL(x, _) input.
+/// A trailing constant fills that slot. No complete right operand remains for ADD.
+#[test]
+fn appending_an_offset_preserves_the_prefix_order() {
+    use gw2_rebuild::graphwar_shot_calculator::{shifted_tokens, GraphwarShotCalculator};
+    use FunctionToken::*;
+    let tokens = [MULTIPLY, VAR_X];
+    let mut f = MathFunction::new("x*".to_owned());
+    assert_eq!(f.tokens(), &tokens);
+    f.add_offset(3.125);
+    assert_eq!(f.tokens(), &[ADD, MULTIPLY, VAR_X, CONST(3.125)]);
+    assert_eq!(f.tokens(), shifted_tokens(&tokens, 3.125));
+    assert_eq!(f.to_string(), "((x*3.12)+)");
+    assert_eq!(f.evaluate(2., 0., 0.), 6.25);
+    f.remove_offset();
+    assert_eq!(f.tokens(), &[ADD, MULTIPLY, VAR_X, CONST(3.125)]);
+
+    let mut g = MathFunction::new("x+1".to_owned());
+    let c = GraphwarShotCalculator::calculate_function_offset(&g, &[1.25, -3.], true);
+    assert_eq!(c, -2.75);
+    g.add_offset(c);
+    assert_eq!(g.evaluate(-1.25, 0., 0.), -3.);
+    g.remove_offset();
+    assert_eq!(g.tokens(), &[VAR_X]);
+
+    let h = MathFunction::from_tokens(vec![ADD, CONST(3.), CONST(5.), VAR_Y]);
+    assert_eq!(h.simplify().tokens(), &[CONST(8.)]);
+    assert_eq!(h.tokens(), &[ADD, CONST(3.), CONST(5.), VAR_Y]);
+}

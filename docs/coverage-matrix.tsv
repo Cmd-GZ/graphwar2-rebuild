@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 4a16c54b32e8aa6f9d19e79d6ac2578fd302d253a351c43483f6a541ee465fa1
+# src_tree_sha256: 09d585e82c66d9bf923ae77d5b8b16829fe26c10c872475ea14b2cb1eebcf6c2
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 136
-# src_fns: 6505
+# src_fns: 6512
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -76,7 +76,7 @@ graphwar_root_node.rs	graphwar	23	3	178	src/graphwar_root_node.rs	460	观测	Scr
 graphwar_server_broker_handler.rs	graphwar	3	1	5	src/graphwar_server_broker_handler.rs	37	观测	6/6（含线程体；get_game_info/new 无锚不给地址）。Global 一路无 TTL 扫描——疑靠 GameRemoved，该报文从未抓到（docs/09 §12）	5
 graphwar_server_connection_handler.rs	graphwar	6	0	24	src/graphwar_server_connection_handler.rs	21	逐位	Linux 0x45a560/6b0/7b0/ab0/ad0/b020 六个入口与 43 条订阅已接入。128 B 数据区含两张表、监听流、端口与单连接检查位。服务端原版队列、帧字节和移除路径见 docs/06-verification.md §24。固定握手样例在 _scaffold/offline_handshake.rs。	12
 graphwar_setup_control.rs	graphwar	21	8	70	src/graphwar_setup_control.rs	418	观测	70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），原版 ready、两枚聊天按钮、两条后端订阅及 clear_state 见 docs/06 §36，剩余闭包需分项核实	27
-graphwar_shot_calculator.rs	graphwar	1	1	12	src/graphwar_shot_calculator.rs+src/graphwar_shot_calculator/settle.rs	90	逐位	0x3c2530 采样和 0x3c5c50、0x3c5f70 修正函数双平台对拍见 docs/06 §39。docs/86 §14：82 发并集 152/152、漏报 0、时刻判决 38:0；docs/122 按 id 排除射手是指令级。0x3c2bc0 与 0x51a750 联跑，直接比较命中、未命中距离、阻挡、穿障计数和路径摘要。范围见 docs/13-ai.md	4
+graphwar_shot_calculator.rs	graphwar	1	1	12	src/graphwar_shot_calculator.rs+src/graphwar_shot_calculator/settle.rs	92	逐位	0x3c2530 采样和 0x3c5c50、0x3c5f70 修正函数双平台对拍见 docs/06 §39。Windows RVA 0x120410 calculate_function_offset 及 0x11d000 采样逐点对拍见 §41。docs/86 §14：82 发并集 152/152、漏报 0、时刻判决 38:0；docs/122 按 id 排除射手是指令级。0x3c2bc0 与 0x51a750 联跑，直接比较命中、未命中距离、阻挡、穿障计数和路径摘要。范围见 docs/13-ai.md	4
 graphwar_soldier_manager.rs	graphwar	4	0	5	src/graphwar_soldier_manager.rs	22	观测	0x455660 / arm64 0x49d478 返回桶序 Vec<u32>。0x444fd0 / 0x468224 在键或值命中时删除该行，值命中另发 14。两端原版操作见 tools/soldier_manager_oracle.py	7
 graphwar_stream_buffer.rs	graphwar	0	0	0	src/graphwar_stream_buffer.rs	26	观测	2/2：**不是 TCP 拆包队列**——内部无字节队列，靠 TcpStream::peek 前瞻：写侧 u16 大端(len)+两段 write_all（限 0xffff）；读侧 peek 2 -> 校验 <=0x1000 -> peek(len+2) 不足即 Ok(None) **一个字节都不消费** -> read_exact 整帧取走。顺带结掉 docs/09 §11.7#4：0x…4a 是「整帧未到」，不是 EOF（docs/09 §12）	2
 graphwar_target_manager.rs	graphwar	3	0	4	src/graphwar_target_manager.rs	12	观测	3 + 内联 add_target。**只是 HashSet<u32>：无 alive 字段、唯一写操作是 remove**。「打不全就全部复原」的判定点**不在这里**（见 game_state_manager 那条）（docs/16 §32）	3
@@ -94,8 +94,8 @@ entity_drawer.rs	other	14	6	36	src/entity_drawer.rs	165	观测	10 个函数定�
 function_button_manager.rs	other	2	0	3	src/function_button_manager.rs	8	观测	0x3f00b0 收集 PlayScreen 后代，0x3f0270 构造，0x3f06b0 追加的回调分发 8 种输入操作、fire 或忽略。原版 ELF 与双端 Godot 场景复核见 docs/16 §32.2	3
 function_drawer.rs	other	1	0	1	src/function_drawer.rs	61	观测	5 方法（x86 落 4，唯一锚 0x498c70 = update_function）。**自己不画图元**：持 HashMap<i32(player id), (Gd<Line2D>, 已写入点数)>，GraphwarPlane::init 建 3 个并 add_child；update_function 仅在 new_len > 已写入数时，对 points[written..new_len] 逐点 Line2D::add_point（16B/点，两个 f64）=> **增量追加，不是整条重画**；变短时一点不加（docs/16 §36）	5
 function_history_recorder.rs	other	1	0	3	src/function_history_recorder.rs	15	观测	0x3f10a0 订阅 FunctionInfo(35)，0x3f0e40 按士兵查玩家，追加修正文本、玩家 ID 和士兵 ID。PlayScreen 逆序读取，见 docs/16 §32.4	3
-function_token.rs	other	0	0	0	src/function_token.rs	10	逐位	FunctionToken::new 0x47fd60 / 0x3c0da0，42 个片段的 tag 与常量位逐一对拍，含无效值 20。0x47ffb0 / 0x3c10fc 给出 20 个枚举名和 CONST 的 f64 载荷，见 docs/06 §40。完整公式另受 77 B 正则限制，见 docs/03 §2	1
-math_function.rs	other	7	0	15	src/math_function.rs+src/math_function/to_text.rs	98	逐位	MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。双平台分词、前缀和求值游标。0x4eb920 单词元与 0x4ec160 各层 String 容量、文本和游标见 docs/06 §40。FunctionRandomizer 四个入口同流对拍见 docs/13。模拟器 NaN 与 CPU 差异见 docs/03 §7 和 docs/06 §17	10
+function_token.rs	other	0	0	0	src/function_token.rs	11	逐位	FunctionToken::new 0x47fd60 / 0x3c0da0，42 个片段的 tag 与常量位逐一对拍，含无效值 20。0x47ffb0 / 0x3c10fc 给出 20 个枚举名和 CONST 的 f64 载荷，见 docs/06 §40。Windows RVA 0x4a330 precedes 比较全部 400 对变体，见 §41。完整公式另受 77 B 正则限制，见 docs/03 §2	1
+math_function.rs	other	7	0	15	src/math_function.rs+src/math_function/to_text.rs	101	逐位	MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。双平台分词、前缀和求值游标。0x4eb920 单词元与 0x4ec160 各层 String 容量、文本和游标见 docs/06 §40。Windows 的 add_offset、evaluate、simplify、to_string 和两种 x87 精度的数值对照见 §41。FunctionRandomizer 四个入口同流对拍见 docs/13。模拟器 NaN 与 CPU 差异见 docs/03 §7 和 docs/06 §17	10
 obstacle_drawer.rs	other	2	1	7	src/obstacle_drawer.rs	46	观测	0x3ee190 由 r8 收矩形。首次整幅构造 LA8，后续裁剪闭区间、只改 alpha 并建新图。原版执行到 Image::create_from_data，见 docs/08 §6	1
 player_showcase.rs	other	10	0	18	src/player_showcase.rs	82	观测	10 个函数全解：ready 0x4e6480 / on_text_change 0x4efd70 / process 0x4e68f0 / draw 0x4e5400 + 6 个 gdext 生成物。**三次 draw_texture_rect_full**（皮肤→脸→帽），与颜色/段位无关；读根节点 +0x16a8 的 GraphwarPlayerConfig（名字+0x00/皮肤+0x60/脸+0x78/帽+0x90/变更计数+0xa8），process 轮询计数才重画（docs/16 §25）	7
 polish_notation_converter.rs	other	1	0	2	src/polish_notation_converter.rs	6	逐位	MathFunction::new 在 0x4edd1f / 0x4471b4 调 reorder_recursive。按有符号深度、优先级与二元同级规则选根，只有加减补零。双平台阶段对照见 docs/03 §3，直接转换器对照见 fixtures/bit_exact_sweep.tsv	1

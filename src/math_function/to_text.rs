@@ -13,6 +13,12 @@ pub fn const_text(value: f64) -> String {
 }
 
 impl MathFunction {
+    /// Windows RVA 0x2f550。原版固有方法直接返回递归生成的 String。
+    #[allow(clippy::inherent_to_string)]
+    pub fn to_string(&self) -> String {
+        self.to_string_recursive(&mut 0)
+    }
+
     /// 自 0x4ec174 取当前游标，0x4ec195 在分派前自增。
     /// 每次调用独立构造一个字符串，0x4ece5b 返回前已释放中间子串。
     /// 越过末尾时返回空串。括号在转换前缀时已消去，直接传入会走 0x4ece6d。

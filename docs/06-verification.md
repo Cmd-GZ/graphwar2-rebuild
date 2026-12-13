@@ -86,7 +86,7 @@ $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
 ## 6. 跨架构与跨平台验证
 
 - **Linux x86-64 vs Android arm64**：在 175 组跨架构数值核心对拍中，168 组逐位相同，其余 7 组仅差 `NaN` 符号位；7 张核心常量表中有 5 张逐字节相同（详见 [19-android.md](19-android.md)）。
-- **Windows 2.0.60 DLL（PE32+）**：仓库吸收了 PR #1 的证据层（10 个 probe 与 16 份真值/静态锚夹具）。在 Linux 本机使用 `tools/windows_pe_check.py` 独立复核的结果：298 条 `(rva, bytes)` 静态指令锚逐字节全中；30,106 行数学真值中 18,422 行经 unicorn 逐位匹配（0 diff），另有 3,834 行经 x87 超越单元、7,850 行经 `msvcrt.dll` IAT 跳板，需在 Windows x64 宿主机复跑（见 [CONFLICTS.md](CONFLICTS.md) C-12）。
+- **Windows 2.0.60 DLL（PE32+）**：仓库吸收了 PR #1 的证据层（10 个 probe 与 16 份真值/静态锚夹具）。在 Linux 本机使用 `tools/windows_pe_check.py` 独立复核的结果：298 条 `(rva, bytes)` 静态指令锚逐字节全中；30,106 行数学真值中 18,422 行经 unicorn 逐位匹配（0 diff），另有 3,834 行经 x87 超越单元、7,850 行经 `msvcrt.dll` IAT 跳板。§41 在 Wine 中直接执行全部 30,106 个输入，同进程对照和历史真机结果分别统计，见 [CONFLICTS.md](CONFLICTS.md) C-12。
 
 ## 7. 函数级与模块级覆盖率校验
 
@@ -1039,3 +1039,33 @@ cargo test --offline --lib recursive_strings_match_every_original_return
 cargo test --offline --release --test function_token_truth
 cargo test --offline --release --lib recursive_strings_match_every_original_return
 ```
+
+## 41. Windows 公式入口与浮点环境
+
+〔观测〕`tests/support/windows_function.rs` 在加载前校验 Windows 2.0.60 DLL 的 SHA-256（`ab490af6…b69fb8`）。下列地址为 PE 的 RVA，已将 COFF 节内偏移加上 `.text` 的 `0x1000`。输入文本由原版 `0x1e3150` 分配并交给解析器消费，原版返回的缓冲区由 `0x1e3160` 释放。候选与原版的内存独立。词元只比较判别值以及 `CONST` 的有效载荷。
+
+| 原版入口 | Windows RVA | 直接核对的内容 |
+|---|---|---|
+| `FunctionToken::precedes` | `0x4a330` | `0x14ce994` 表的 20 × 20 有序对，严格小于的 152 对返回真 |
+| `MathFunction::new`、`evaluate` | `0x2ead0`、`0x2f4f0` | 7,106 个构造输入和 16,821 个去重回放输入，每个 7 组参数。另用 `eval.tsv` 的 70 组输入核对零游标入口 |
+| `MathFunction::evaluate_token` | `0x2cab0` | 取 `windows_math_truth.tsv` 的全部 30,106 组输入，直接走算子分派 |
+| `MathFunction::simplify`、`to_string` | `0x2f520`、`0x2f550` | `to_text.tsv` 的 1,032 个输入加 6 个边界例子，比较输出序列、文本、长度和容量 |
+| `GraphwarShotCalculator::calculate_function_offset` | `0x120410` | 上述 1,038 个输入各取 3 个起点、两个方向，共 6,228 次 |
+| `MathFunction::add_offset`、`remove_offset` | `0x2c920`、`0x2c9b0` | 在原版分配的向量上逐次追加 `3.125`、`-0.0` 和 `-17.0625`，每次比较词元、容量和求值位串，最后移除偏移再比较向量 |
+| `GraphwarShotCalculator::calculate_function` | `0x11d000` | `path.tsv` 224 条曲线，13,511 个点的横纵坐标位串及向量容量 |
+
+〔观测〕`0x2f507`、`0x2f536`、`0x2f566` 分别把从零开始的游标交给 `0x2cbd0`、`0x2ce80` 和 `0x2d420`。`0x2c95f` 写入首项 `ADD`，`0x2c983` 写入末尾 `CONST`。复原时把这几个具名入口接到词元转换、采样与电脑评分。Linux 和 Android 上的内联片段不另算为新的独立函数。
+
+〔逐位〕本机 AMD Ryzen 9 7945HX、Wine 11.23、Windows GNU 目标。原先的 Windows 构建经默认数学库计算，`ln(-2)` 的 NaN 符号位与原版相反，且 `path.tsv` 的零基序号 64、66、71 三条正弦曲线有坐标差异。在 Windows x64 的正式求值路径使用 `src/_scaffold/windows_math.rs` 后，控制字 `0x037f` 和 `0x027f` 下，同一进程内上表每项与原版一致。构造矩阵有 49,742 次求值，真实回放文本有 117,747 次。控制字在测试结束后还原。
+
+〔观测〕另外将原版 DLL 本次输出与**历史 Windows 真机夹具**比较，保留两组结果。控制字 `0x037f` 时 `sin`、`cos` 各相差 1,216 条，`exp` 相差 472 条，`pow` 相差 1,948 条。切换至历史记录注明的 `0x027f` 后，这四项全部一致。其余三项在两种精度下都仍有 139 条差异，分为 `ln` 1 条、`log10` 66 条、`tan` 72 条。〔未知〕尚无同一台原生 Windows 主机上的复跑来区分处理器与系统库版本的影响。没有用 Wine 结果改写真机夹具。见 [C-12](CONFLICTS.md)。
+
+先按 [构建 §4](18-build.md) 配好 Windows 目标、`WIN` 和运行库。下面的测试需要本地原版 DLL 和冻结快照。交叉编译在 Linux 上进行，Wine 从仓库根目录启动。
+
+```bash
+.reference/venv/bin/python tools/math_function_oracle.py --check
+cargo test --release --offline --target x86_64-pc-windows-gnu --test function_token_truth --no-run
+wine "$WIN"/deps/function_token_truth-*.exe --include-ignored --nocapture
+```
+
+在原生 Windows x64 上可以直接运行 `cargo test --release --offline --test function_token_truth -- --include-ignored --nocapture`。日志中 `archived vs runtime` 表示真机夹具和本次原版 DLL 的差异，`candidate vs runtime` 表示复原程序和本次原版 DLL 的差异，后者必须为空。

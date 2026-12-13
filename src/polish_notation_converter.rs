@@ -9,33 +9,8 @@
 
 use crate::{Function, Token};
 
-/// 运算符优先级，**下标 = tag**（`0..=17`）。
-///
-/// 逐项取自 `.rodata`：x86 目标 `0x1c4838`（`0x1c4888` 是同一张表的第二份拷贝，
-/// 链接器没合并）；arm64 2.0.60 里同一个函数用的也是同一套数值。
-///
-/// ```text
-/// tag  0  1  2   3  4   5   6  7   8   9 10 11 12 13 14 15 16  17
-/// 值   2  2  2   7  7   4   6  6   4   3  3  3  3  3  3  3  3   2
-///      x  y  y'  +  -  neg  *  /   ^  sqrt log ln exp abs sin cos tan const
-/// ```
-///
-/// **数值越大 = 结合越松**（越靠近树根）。所以 `+`/`-` = 7 最松，
-/// 原子 = 2 最紧。判据全部按"取最大"写，容易和直觉反过来，读代码时留神。
-///
-/// 括号先改变深度，不参与优先级比较，末两格是本实现占位。
-pub const PRECEDENCE: [u32; 20] = [
-    2, 2, 2, // VarX, VarY, VarDy
-    7, 7, // Add, Sub
-    4, // UnaryMinus
-    6, 6, // Mul, Divide
-    4, // Pow
-    3, 3, 3, 3, // Sqrt, Log, Ln, Exp
-    3, 3, 3, // Abs, Sin, Cos
-    3, // Tan
-    2, // Const
-    0, 0, // LeftBracket, RightBracket —— 原版不可达，见上
-];
+// 同一张表由 FunctionToken::precedes 使用。0x1c4888 只重复前 18 项。
+pub use crate::function_token::PRECEDENCE;
 
 /// `bt` 的掩码 1：**不是二元操作符**的 tag 集合。
 ///
@@ -124,7 +99,7 @@ impl PolishNotationConverter {
                             best_depth = depth;
                         } else if depth == best_depth {
                             if let Some(b) = best {
-                                if take_new(self.input[b].tag(), token.tag()) {
+                                if take_new(&self.input[b], &token) {
                                     best = Some(i);
                                 }
                             }
@@ -194,24 +169,12 @@ fn is_unary_function(tag: Function) -> bool {
 ///    判据是 `档位 >= PRECEDENCE[best]` 的 **`>=`**（`jae`）⇒ 平级换新的 ⇒ **左结合**。
 /// 3. 其余（新的是二元、最优是一元/原子）⇒ 回到路径 1 的严格小于
 ///    （`0x4f555f` `bt` 命中 ⇒ 不跳 `0x4f55a3`，直接落到 `0x4f5565`）。
-fn take_new(best: Function, new: Function) -> bool {
-    let prec = |t: Function| -> u32 { PRECEDENCE[t as u64 as usize] };
-    if MASK_NOT_BINARY & (1u64 << (new as u64)) != 0 {
-        // 路径 1
-        return prec(best) < prec(new);
+fn take_new(best: &Token, new: &Token) -> bool {
+    let new_is_binary = MASK_NOT_BINARY & (1u64 << new.tag() as u64) == 0;
+    let best_is_binary = MASK_NOT_BINARY_OR_BRACKET & (1u64 << best.tag() as u64) == 0;
+    if new_is_binary && best_is_binary {
+        !new.precedes(best)
+    } else {
+        best.precedes(new)
     }
-    if MASK_NOT_BINARY_OR_BRACKET & (1u64 << (best as u64)) == 0 {
-        // 路径 2：两个都是二元操作符
-        let new_rank = match new {
-            Function::Add | Function::Sub => 7,
-            Function::Mul | Function::Divide => 6,
-            Function::Pow => 4,
-            // 机器码里这条分支的跳转表只覆盖 tag 3..=8（`(new_tag-3)` 索引 0..=5）；
-            // 走不到这里。
-            _ => return prec(best) < prec(new),
-        };
-        return new_rank >= prec(best);
-    }
-    // 路径 3
-    prec(best) < prec(new)
 }

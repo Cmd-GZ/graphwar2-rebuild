@@ -382,8 +382,8 @@ impl SoldierBotData {
         let winner = &population[0];
         // 0x4789b3 与 0x4789dc 各从下标 0 开始。此处重新打印新胜者，
         // 0x478727 生成的那份仍归待发送的 FunctionUpdateRequest。
-        let previous = self.winner.function.to_string_recursive(&mut 0);
-        let current = winner.function.to_string_recursive(&mut 0);
+        let previous = self.winner.function.to_string();
+        let current = winner.function.to_string();
         if previous == current {
             self.through_obstacles = true;
         } else if (winner.hits as i32) > 0 && winner.esi == 0 {
@@ -780,7 +780,7 @@ impl GraphwarComputerPlayerManager {
             let soldier = thread.soldier_id;
             // 0x4786fb → 0x478e84。原版第 221 行在这里对首个体调用 unwrap。
             let winner = population.first().unwrap();
-            let function = winner.function.to_string_recursive(&mut 0);
+            let function = winner.function.to_string();
             bot.remember(soldier, population);
             {
                 let mut queue = self.event_queue.borrow_mut();

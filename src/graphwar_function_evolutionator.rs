@@ -815,14 +815,14 @@ where
         // 0x51b829 / 0x51b900。空种群与缺少部分槽走同一路径。
         let fresh;
         let source = if let Some(previous) = pop.get(i) {
-            &previous.function.tokens
+            &previous.function
         } else {
-            fresh = fresh_candidate(mode, w);
+            fresh = MathFunction::from_tokens(fresh_candidate(mode, w));
             &fresh
         };
         // 0x51b993 / 0x51bdd7。每个子代都取原父代的简化结果。
         // simplify_recursive 无随机读，故一槽只需生成一次这份副本。
-        let parent = MathFunction::simplify_recursive(source, &mut 0);
+        let parent = source.simplify().into_tokens();
         for k in 0..per_slot {
             let mut tokens = if k == 0 {
                 parent.clone()
@@ -1255,7 +1255,7 @@ where
             best = accepted;
         }
     }
-    best.function = MathFunction::from_tokens(MathFunction::simplify_recursive(&best.function.tokens, &mut 0));
+    best.function = best.function.simplify();
     vec![best]
 }
 
@@ -1270,7 +1270,7 @@ pub(crate) fn old_generation_w<F>(
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
-    let simplified = MathFunction::simplify_recursive(&best.function.tokens, &mut 0);
+    let simplified = best.function.simplify().into_tokens();
     let mut candidates = Vec::with_capacity(p.population as usize);
     for slot in 0..p.population {
         let tokens = match slot {
@@ -1901,16 +1901,13 @@ pub fn prepare_score_tokens(
     origin: (f64, f64),
     flip: bool,
 ) -> Vec<Token> {
-    if mode == VarMode::DiffEq {
-        return tokens.to_vec();
+    let mut function = MathFunction::from_tokens(tokens.to_vec());
+    if mode == VarMode::Normal {
+        let start = [origin.0, origin.1];
+        let offset = GraphwarShotCalculator::calculate_function_offset(&function, &start, flip);
+        function.add_offset(offset);
     }
-    let x = if flip { -origin.0 } else { origin.0 };
-    let offset = origin.1 - crate::math_function::eval(tokens, x, 0.0, 0.0);
-    let mut corrected = Vec::with_capacity(tokens.len() + 2);
-    corrected.push(Token::op(Function::Add));
-    corrected.extend_from_slice(tokens);
-    corrected.push(Token::constant(offset));
-    corrected
+    function.into_tokens()
 }
 
 /// 对**已准备好的** token 序列直接评分（不附加修正常数），`V = tokens.len()`。

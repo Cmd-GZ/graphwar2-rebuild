@@ -2,9 +2,11 @@
 //! Linux 0x3c2530、0x3c2bc0、0x3c5c50、0x3c5f70。见 docs/04 和 docs/05。
 
 use crate::graphwar_mode_manager::FunctionMode;
-use crate::math_function::{eval, parse, MathFunction};
+use crate::math_function::{eval, MathFunction};
+#[cfg(test)]
+use crate::Function;
 use crate::{
-    Function, Token, STEP_DEFAULT, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN,
+    Token, STEP_DEFAULT, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN,
 };
 
 /// 开火结算的"停止点 + 致死"那一半（原版同一个文件，我方按主题拆出）。
@@ -17,7 +19,10 @@ pub fn correction(tokens: &[Token], x0: f64, y0: f64, flip: bool) -> f64 {
 
 /// 右下角那行字：`" + 0.591"` / `" - 1.000"` / `" + NaN"`（3 位小数）。
 pub fn correction_text(tokens: &[Token], x0: f64, y0: f64, flip: bool) -> String {
-    let c = correction(tokens, x0, y0, flip);
+    format_offset(correction(tokens, x0, y0, flip))
+}
+
+fn format_offset(c: f64) -> String {
     // 0x3c6043 的无序比较和 -0.0 均走加号。先格式化数字，再扩充 3 字节前缀。
     let (prefix, value) = if c < 0.0 { (" - ", -c) } else { (" + ", c) };
     let digits = format!("{value:.3}");
@@ -28,9 +33,9 @@ pub fn correction_text(tokens: &[Token], x0: f64, y0: f64, flip: bool) -> String
 
 /// 把 `f(x)+c` 表示成前缀 token 列表。
 pub fn shifted_tokens(tokens: &[Token], c: f64) -> Vec<Token> {
-    let mut out = vec![Token::op(Function::Add), Token::constant(c)];
-    out.extend_from_slice(tokens);
-    out
+    let mut function = MathFunction::from_tokens(tokens.to_vec());
+    function.add_offset(c);
+    function.into_tokens()
 }
 
 /// 端到端：一次射击产生的点序列。
@@ -43,15 +48,15 @@ pub fn shot_points(
     mode: FunctionMode,
     apply_correction: bool,
 ) -> Vec<(f64, f64)> {
-    let mut toks = parse(text);
+    let mut function = MathFunction::new(text.to_owned());
     // 0x3c2530 对空 token 也采样。实战普通模式先在 0x470eb0 中写入
     // 带偏移量的文本，微分方程模式将空输入当作零导数。见 room_cycle_truth。
     if apply_correction && mode == FunctionMode::NormalFunction {
-        let c = correction(&toks, x0, y0, flip);
-        toks = shifted_tokens(&toks, c);
+        let c = GraphwarShotCalculator::calculate_function_offset(&function, &[x0, y0], flip);
+        function.add_offset(c);
     }
     GraphwarShotCalculator::calculate_function(
-        &MathFunction::from_tokens(toks),
+        &function,
         flip,
         mode,
         x0,
@@ -276,6 +281,13 @@ pub fn point_budget(step: f64) -> i32 {
 pub struct GraphwarShotCalculator;
 
 impl GraphwarShotCalculator {
+    /// Windows RVA 0x120410。Linux 0x3c6003..0x3c6035 内联了相同的过程。
+    /// 仅对起点的 x 取反，代入的 y 和 dy 都是正零。
+    pub fn calculate_function_offset(function: &MathFunction, start: &[f64; 2], flip: bool) -> f64 {
+        let x = if flip { -start[0] } else { start[0] };
+        start[1] - function.evaluate(x, 0.0, 0.0)
+    }
+
     /// `GraphwarShotCalculator::calculate_function`（Linux **`0x3c2530`** / arm64 `0x3b5374`）
     ///
     /// 0x3c255d..0x3c259b 从空 Vec 推入首点。空指针占位值是 8，首次扩容为 4 个点。
@@ -290,10 +302,11 @@ impl GraphwarShotCalculator {
         step: f64,
     ) -> Vec<(f64, f64)> {
         use crate::math_function::hypot;
-        #[cfg(test)]
-        use crate::_scaffold::sampler::truth::eval;
-
-        let tokens = function.tokens();
+        let evaluate = |x, y| {
+            #[cfg(test)]
+            crate::_scaffold::sampler::truth::record(x, y, 0.0);
+            function.evaluate(x, y, 0.0)
+        };
         let mut points = Vec::new();
         points.push((x0, y0));
         let mut x = if flip { -x0 } else { x0 };
@@ -301,7 +314,7 @@ impl GraphwarShotCalculator {
         'next: for _ in 0..point_budget(step) {
             // Linux 0x3c262f / Android 0x3b5430 在重试循环之外。
             let k1 = if mode == FunctionMode::DiffEqFunction {
-                eval(tokens, x, y, 0.0)
+                evaluate(x, y)
             } else {
                 0.0
             };
@@ -311,12 +324,12 @@ impl GraphwarShotCalculator {
                 let mid = (lo + hi) * 0.5;
                 let h = mid - x;
                 let next_y = match mode {
-                    FunctionMode::NormalFunction => eval(tokens, mid, 0.0, 0.0),
+                    FunctionMode::NormalFunction => evaluate(mid, 0.0),
                     FunctionMode::DiffEqFunction => {
                         let half = x + h * 0.5;
-                        let k2 = eval(tokens, half, y + k1 * h * 0.5, 0.0);
-                        let k3 = eval(tokens, half, y + k2 * h * 0.5, 0.0);
-                        let k4 = eval(tokens, x + h, y + k3 * h, 0.0);
+                        let k2 = evaluate(half, y + k1 * h * 0.5);
+                        let k3 = evaluate(half, y + k2 * h * 0.5);
+                        let k4 = evaluate(x + h, y + k3 * h);
                         y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
                     }
                 };
@@ -333,7 +346,7 @@ impl GraphwarShotCalculator {
                 if mode == FunctionMode::NormalFunction {
                     // 0x3c2a0a..0x3c2a4d。半步未严格缩短时两端都要重设。
                     let half = (x + mid) * 0.5;
-                    let half_y = eval(tokens, half, 0.0, 0.0);
+                    let half_y = evaluate(half, 0.0);
                     if !(chord > hypot(half - x, half_y - y)) {
                         lo = x;
                         hi = half;
@@ -376,7 +389,7 @@ impl GraphwarShotCalculator {
     ///  * `0x3c6125 call *[0x9ba718] -> 0x91ded0` ⇒ `core::fmt`（`{:.3}` 的格式说明在 `.rodata 0x19f3c8`）
     pub fn calculate_function_offset_str(text: &str, start: &[f64; 2], flip: bool) -> String {
         let function = MathFunction::new(text.to_owned());
-        correction_text(function.tokens(), start[0], start[1], flip)
+        format_offset(Self::calculate_function_offset(&function, start, flip))
     }
 
     /// `GraphwarShotCalculator::calculate_corrected_function`（Linux **`0x3c5c50`** / arm64 `0x3b79a8`）

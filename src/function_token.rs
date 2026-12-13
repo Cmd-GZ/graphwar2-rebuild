@@ -43,7 +43,18 @@ pub const PI_ALIAS_UNREACHABLE: &str = "pi";
 /// U+02C6，构造函数认得的第二个 ^ 写法，未列入正则。
 pub const CARET_ALIAS: char = 'ˆ';
 
+/// Linux 0x1c4838、Android 0x19e18c 和 Windows RVA 0x14ce994 的完整 20 项表。
+/// 数值越小，结合越紧。括号的值为 1，转换器在比较前单独处理括号。
+pub const PRECEDENCE: [u32; 20] = [
+    2, 2, 2, 7, 7, 4, 6, 6, 4, 3, 3, 3, 3, 3, 3, 3, 3, 2, 1, 1,
+];
+
 impl FunctionToken {
+    /// Windows RVA 0x4a330。0x4a343 的 setb 是无符号严格小于。
+    pub fn precedes(&self, other: &Self) -> bool {
+        PRECEDENCE[self.tag() as usize] < PRECEDENCE[other.tag() as usize]
+    }
+
     /// `0x4eda69` 经槽 `0x9bac20` 调用。先试浮点数，失败再按字节长度分派。
     /// 未识别返回 tag 20（Linux `0x47fd85`），用 `None` 表示。
     pub fn new(text: &str) -> Option<Self> {

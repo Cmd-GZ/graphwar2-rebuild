@@ -380,10 +380,10 @@ mod polish_tests {
 
     #[test]
     fn precedence_table_is_the_binary_copy() {
-        // .rodata 0x1c4838 / 0x1c4888 两份拷贝，值逐项相同
+        // Linux 0x1c4838 与 Windows RVA 0x14ce994。0x1c4888 仅有前 18 项。
         assert_eq!(
-            &PRECEDENCE[..18],
-            &[2, 2, 2, 7, 7, 4, 6, 6, 4, 3, 3, 3, 3, 3, 3, 3, 3, 2]
+            PRECEDENCE,
+            [2, 2, 2, 7, 7, 4, 6, 6, 4, 3, 3, 3, 3, 3, 3, 3, 3, 2, 1, 1]
         );
         // 数值越大 = 结合越松
         assert!(PRECEDENCE[Function::Add as usize] > PRECEDENCE[Function::Mul as usize]);

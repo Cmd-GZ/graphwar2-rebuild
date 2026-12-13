@@ -22,6 +22,7 @@
 pub mod ai_explain;
 pub mod api;
 pub mod history_probe;
+#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 pub(crate) mod elf_math;
 pub mod obstacle_probe;
 pub mod player_config_file;
@@ -32,6 +33,18 @@ pub mod player_config_file;
 // 不冲突：它只覆盖这个**移植文件**本身，不覆盖任何复原出来的原版模块）。
 // 逐位真值见 PR #1 的 `fixtures/windows_math_truth.tsv`。
 pub(crate) mod windows_math;
+
+// The numerical ABI is part of the build. Windows x64 uses the DLL's x87
+// kernels and MSVCRT thunks. Elsewhere sin/cos/tan/log10 delegate to f64,
+// while the three versioned glibc imports are handled separately.
+pub(crate) mod function_math {
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+    pub(crate) use super::elf_math::{exp, ln, pow};
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    pub(crate) use super::windows_math::{exp, ln, pow};
+    pub(crate) use super::windows_math::{cos, log10, sin, tan};
+}
+
 // `humm.wav` 的 RIFF/PCM 解析 + 归一化（T58）：原版这一步是第三方 **hound**
 // （`0x50a080` @`0x4bf6c3`）+ 归一化 `32767.0f`（`0x4c08f6`）。这里复现 hound 所需子集：只收 PCM 16-bit 单声道，其余显式报错。
 // 纯逻辑、无 gdext ⇒ `cargo test` 直接测（文件末尾有 6 条）。

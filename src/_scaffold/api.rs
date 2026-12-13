@@ -123,17 +123,15 @@ pub fn calculate_path(expr: &str, x0: f64, y0: f64, direction: f64) -> PathOutco
         return PathOutcome::err(E_START_FINITE);
     }
     // 采样器把 (x0, y0) 无条件塞成首点，之后再逐点检查边界；
-    // 起点本身越界时那条曲线整体在平面外，直接拒绝（AGENTS.md 的 |x|<=25 / |y|<=15）。
+    // 离线 API 直接拒绝越界起点。
     if x0.abs() > MAX_ABS_X || y0.abs() > MAX_ABS_Y {
         return PathOutcome::err(E_START_BOUNDS);
     }
 
     let tokens: Vec<Token> = parse(expr);
     if tokens.is_empty() {
-        // 原程序能画 `""`（抓包里 `"function":""` → 修正文本 `" + 10.990"`，水平直线），
-        // 但 `graphwar_shot_calculator::shot_points` 与 C ABI `gw2_shot_points` 都按“空 = 没有点”处理，
-        // 客户端也在调内核之前就把空串拦下了。这里保持与既有内核一致：
-        // 空表达式返回错误而不是直线（`docs/116` §6 记为待定）。
+        // 离线接口约定空表达式返回错误。原版房间的普通模式会先构造
+        // 带偏移量的文本，采样器本身也能接受空序列，见 docs/06 §39。
         return PathOutcome::err(E_EMPTY);
     }
 

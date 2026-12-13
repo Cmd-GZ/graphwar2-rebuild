@@ -34,7 +34,7 @@ pub(crate) mod truth {
         static INPUTS: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     }
 
-    pub(crate) fn eval(tokens: &[Token], x: f64, y: f64, dy: f64) -> f64 {
+    pub(crate) fn record(x: f64, y: f64, dy: f64) {
         INPUTS.with(|trace| {
             if let Some(bytes) = trace.borrow_mut().as_mut() {
                 for v in [x, y, dy] {
@@ -42,7 +42,6 @@ pub(crate) mod truth {
                 }
             }
         });
-        crate::math_function::eval(tokens, x, y, dy)
     }
 
     fn digest(bytes: &[u8]) -> String {

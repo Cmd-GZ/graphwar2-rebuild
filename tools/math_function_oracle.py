@@ -145,6 +145,12 @@ class Parser:
 
 def rows():
     x, a = Parser(LinuxOracle()), Parser(AndroidOracle())
+    # Complete 20-entry table and a second table truncated before the two brackets.
+    expected = struct.pack('<20I', 2, 2, 2, 7, 7, 4, 6, 6, 4, 3, 3, 3, 3, 3, 3, 3, 3, 2, 1, 1)
+    for vm, address in [(x.e, 0x1c4838), (a.e, 0x19e18c)]:
+        assert vm.rd(address, 80) == expected
+        assert vm.rd(address + 80, 72) == expected[:72]
+        assert vm.rd(address + 152, 8) != expected[72:]
     assert x.pattern == a.pattern
     yield dict(pattern=x.pattern)
     for tags, start in CURSORS:

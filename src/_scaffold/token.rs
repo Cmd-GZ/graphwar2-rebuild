@@ -121,6 +121,13 @@ impl FunctionToken {
     }
 }
 
+impl crate::math_function::MathFunction {
+    /// Compatibility spelling for the original `evaluate` entry.
+    pub fn eval(&self, x: f64, y: f64, dy: f64) -> f64 {
+        self.evaluate(x, y, dy)
+    }
+}
+
 /// Legacy inspection API for untrusted prefix buffers. Validate just the
 /// subtree that will be consumed, leaving trailing tokens untouched.
 pub fn try_to_text(tokens: &[FunctionToken]) -> Option<String> {
@@ -139,7 +146,7 @@ pub fn try_to_text(tokens: &[FunctionToken]) -> Option<String> {
         end += 1;
     }
     let function = MathFunction::from_tokens(tokens[..end].to_vec());
-    Some(function.to_string_recursive(&mut 0))
+    Some(function.to_string())
 }
 
 pub fn to_text(tokens: &[FunctionToken]) -> String {
