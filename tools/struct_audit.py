@@ -1341,6 +1341,11 @@ def cmd_tsv2(p, args):
         if nf and inside and nf * 2 <= len(inside) and judge == "unknown":
             # 我方字段数远少于窗口偏移数 ⇒ 窗口几乎不可能是我方这个结构体（多字段/多对象混采）
             note += "；⚠️ 我方只 %d 个字段而窗口有 %d 个偏移 ⇒ 窗口大概率不是该结构体" % (nf, len(inside))
+        if name == "EffectAudioData" and anchor == 0x5238c0:
+            # 保留 E7/E8 预注册判词，单列已实测的窗口身份，防止把错误上界用作元素大小。
+            note = ("此窗口为整个音频控制器的分配与初始化，E7/E8 的区间不适用于元素。"
+                    "另据 tools/audio_control_oracle.py 观测，0x4bed70 返回的队列元素步长 0x18，"
+                    "值与启动标志位于 +0x10 和 +0x14。详见 docs/06-verification.md §44。")
         rows.append([name, "%s（%s）" % (ours_path, oline), "%d 字段：%s" % (
                          nf, ", ".join("%s: %s" % (f, t) for f, t in ofields) if ofields else "?"),
                      "E7 @%s：基址 %s，%d 个不同偏移 [%s]，跨度 %d，下界 **0x%x**；%s" % (

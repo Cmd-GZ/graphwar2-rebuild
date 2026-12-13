@@ -1106,7 +1106,7 @@ cargo test --offline --test function_token_truth
 
 ## 43. 实体绘制与清场的原版调用
 
-〔观测〕Linux 与 Android 的地址配对见 `fixtures/denom_drawers_math_anchors.tsv` 的 E1、E2、P1、P2。按 §42 的办法对照 `6b94cd6`，只有这四个 Linux 起点从 `na:gdext-glue` 移入 `implemented`。该类现为 440 行，其中 426 行有项目行号归属，12 行无行号，2 行的行号落在独立切段。内部重复分段 47 行，已有实现代表的分段 2 行。原有 527 分母与 82 个模块均不变。
+〔观测〕Linux 与 Android 的地址配对见 `fixtures/denom_drawers_math_anchors.tsv` 的 E1、E2、P1、P2。按 §42 的办法对照 `6b94cd6`，只有这四个 Linux 起点从 `na:gdext-glue` 移入 `implemented`。该类在 `7be9c70` 为 440 行，其中 426 行有项目行号归属，12 行无行号，2 行的行号落在独立切段。内部重复分段 47 行，已有实现代表的分段 2 行。原有 527 分母与 82 个模块均不变。
 
 | Linux 范围（右端不含） | Android 入口 | 原版调用与核对范围 |
 |---|---|---|
@@ -1128,4 +1128,34 @@ $PY tools/entity_layout_oracle.py --check
 $PY tools/plane_state_oracle.py --check
 cargo test --offline --test plane_drawers_slice2_truth --test entity_drawer
 godot --headless --path client --script res://tools/entity_replay_check.gd
+```
+
+## 44. 音频控制器与客户端订阅
+
+〔观测〕Linux `0x4bf550` 读五个音效流和一个 WAV，调用 `0x5238c0`。`0x5238da` 申请的 `0xf0` 字节包含 Rc 的强弱计数和 RefCell 的借用标志。构造完成时三个字分别是 `1, 6, 0`，值从分配首址 `+0x18` 开始，长度 `0xd8`。`0x523a95..0x523b13` 写入一次性队列、自身弱引用、共享纹理加载器、函数音源表、PCM、父节点、按钮、五个音效流及两个静音标志。`struct_audit2.tsv` 的 E7/E8 历史窗口命中这个父对象，保留该算法的 `unknown`。元素本身由 `0x4bed70` 构造，在 `0x4c0c70` 附近以 24 字节步长读取。发布版 64 位绑定另检查字段偏移，调试绑定可能加宽句柄。
+
+〔观测〕`0x4bfa63..0x4bfb65` 调 `0x514b40` 注册四个弱调用者。后端表中 vtable 的 `+0x20` 是 `FnMut`，`+0x18` 是 `FnOnce`。Linux `0x4bf400/420/460/440` 经 `0x3d1df0` 依次派到 `0x4bf090/340/480` 和 `0x4bef20`。Android 四个 `FnMut` 分别是 `0x4c47cc/482c/47fc/485c`，这里只对照符号、表和跳转。
+
+〔逐位〕`tools/audio_control_oracle.py` 执行 Linux 构造器、四个闭包、事件接收、静音和 `process`。`audio_control_truth.jsonl` 用 8 组样本、53 步对照入队内容、启动次序、清理、函数通道状态、双声道浮点位串和总线操作。用合成的 7 个 i16 输入跑原版 WAV 解码器，替代引擎对象与音频设备，在宿主执行 `expf`。无按钮图标的静音样本不覆盖真实贴图。播放器调用和 PCM 位串不证明物理声卡输出、设备延迟或削波。
+
+〔观测〕旧日志 `cov-09` 和 `cx-03` 里的 `play` 时间戳来自 `tools/frida_audio_map.js` 缓存的 `TickHandler::tick` 入口值。`0x519878..0x51987d` 随即递增 `+0x40`。`check_tick_source` 用四个历史激活刻各造一条水平轨迹，执行 `0x518240`、`0x3d3630`、`0x4bfe10`，分别在递增前和 `0x4c01de` 播放返回点实读时钟，得到 `615→616`、`1550→1551`、`87→88`、`3525→3526`。原始标记仍可用于事件归属，不能据此把起播条件改成 `d ≥ 0`。
+
+〔观测〕按 §42 的办法对照 `7be9c70`，四个由字符串推断为 `na:gdext-glue` 的入口归入 `implemented`。每个区间有一次独立计数。分母仍为 13,263 个起点，444 条实现中有 426 条 F1、16 个无项目行号入口和 2 个切段入口。S3 的 49 行独立，S4 为 67 行，含上述 18 个入口及 47 + 2 个重复分段。四个闭包跳板没有另加进实现数。
+
+| Linux | Android | 函数 | 执行对照 |
+|---|---|---|---|
+| `0x4bed70` | `0x4c4144` | `EffectAudioData::new` | 挂接节点、流、音量、到期刻和启动标志 |
+| `0x4bf000` | `0x4c439c` | `set_hidden_muted` | 两个标志的八步交替与 Master |
+| `0x4bf340` | `0x4c46f4` | `soldier_info_event` | 连续 14 个入队和本轮唯一的播放 |
+| `0x4bf480` | `0x4c488c` | `entity_removed_event` | 先移除再加入，共享同一次播放机会 |
+
+〔观测〕`tools/replay_roundtrip.gd` 也核对断开后的特效。`plane_state_truth.jsonl` 的两平台清场均保留待处理 ID。`effect_drawer_truth.jsonl` 的第 1 号会话中，`0x5147f0` 停客户端，`0x4e2f80` 清活动组，ID 77 仍在。重开后同 ID 再次抵达，两次构造只留下一个组。因此回读检查同时验旧粒子消失、未到期 ID 保留、下一客户端消费重复 ID 和最终清空。
+
+```bash
+.reference/venv/bin/python tools/audio_control_oracle.py --check
+.reference/venv/bin/python tools/effect_drawer_oracle.py --check
+.reference/venv/bin/python tools/plane_state_oracle.py --check
+cargo test --offline --test graphwar_audio_control --test play_screen_slice1_truth --test wave3b_cutover_truth
+godot --headless --path client --script res://tools/audio_replay_check.gd
+python3 tools/live_replay_check.py
 ```

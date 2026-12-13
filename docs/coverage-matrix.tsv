@@ -10,18 +10,18 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 4e1d7c183a4a7d14a3dfe4ee6648d307f6cb1af5027f9dc1a1b2e9ebd60f0bf8
+# src_tree_sha256: 50343b042690b814c9c965361aeabda5d3bd631d6078141494dd09a42348fb35
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 136
-# src_fns: 6523
+# src_fns: 6527
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
-graphwar_audio_control.rs	graphwar	7	1	16	src/graphwar_audio_control.rs	94	观测	9 函数 + 4 订阅闭包。订阅 effect_info(44，按 +0x20 的 u8 四臂落三槽) / soldier_info(15) / entity_removed(14) / game_state_info(30)；槽 +0x80/90/a0/b0/c0 = explosion/squash/spark/pop/unpop，音量 -15/-15/-15/0/-5 dB；state==1 清待播队列（docs/16 §30）	13
+graphwar_audio_control.rs	graphwar	7	1	16	src/graphwar_audio_control.rs	97	观测	9 函数 + 4 订阅闭包。订阅 effect_info(44，按 +0x20 的 u8 四臂落三槽) / soldier_info(15) / entity_removed(14) / game_state_info(30)；槽 +0x80/90/a0/b0/c0 = explosion/squash/spark/pop/unpop，音量 -15/-15/-15/0/-5 dB；state==1 清待播队列（docs/16 §30）	13
 graphwar_backend.rs	graphwar	6	1	12	src/graphwar_backend.rs	105	观测	Android 18 个方法及 1 个订阅闭包。Linux +0x1d0 配置、+0x1d8 回调表、+0x1e0 内联客户端。0x514d80 重订阅，0x5153f0 按编号取当前回调，见 docs/06 §33。LAN 与 broker 两槽独立，见 docs/09 §11。	19
 graphwar_ban_list.rs	graphwar	0	0	0	src/graphwar_ban_list.rs	2	观测	**Android 2.0.60 `.symtab`: 2 FUNC**（`GraphwarBanList::new` 0x4086a0 / `is_connection_banned` 0x408460）。96 字节值 + 120 B `RcInner<RefCell<…>>`；两张表 ctrl+0x00/mask+0x08/items+0x18/hasher+0x20。Linux 0x45b1a0 记录地址，0x45af72 写入封禁表，0x45a9e1 解除连接号映射。IPv4、IPv6 及同址不同端口的对照见 docs/06-verification.md §24。	2
 graphwar_button.rs	graphwar	6	0	3	src/graphwar_button.rs	72	观测	6 个方法执行见 tools/graphwar_button_oracle.py。0x4e411d 从父节点找 AnimationRect（ColorRect，+0），+0x18 为另一可选动画句柄，实际来源未知。process 首帧消耗长按分支，见 docs/16 §19	13

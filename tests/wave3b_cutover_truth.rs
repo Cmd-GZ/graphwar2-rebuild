@@ -14,7 +14,7 @@ use std::path::Path;
 use gw2_rebuild::function_history_recorder::FunctionData;
 use gw2_rebuild::graphwar_audio_control::{
     AudioControlHost, EFFECT_VOLUME_DB, GAME_STATE_CLEAR, GraphwarAudioControl,
-    HUM_BUFFER_LENGTH, HUM_FRAMES_PER_BUFFER, HUM_MIX_RATE, HUMM_PAUSED_SENTINEL,
+    HUM_BUFFER_LENGTH, HUM_FRAMES_PER_BUFFER, HUM_MIX_RATE, HUMM_RUNNING_NANOS,
     SOLDIER_VOLUME_DB, SoundSlot, UNPOP_VOLUME_DB, humm_phase_step, synthesize_humm_frames_f32,
 };
 use gw2_rebuild::graphwar_play_screen_control::{
@@ -629,7 +629,6 @@ fn replay_five_node_layout_complement_matches_original_order() {
 struct MockAudioHost {
     has_client: bool,
     now_tick: u32,
-    fractional_tick: f32,
     tick_override_nanos: u32,
     active_ids: Vec<u32>,
     humm_ids: Vec<u32>,
@@ -649,9 +648,6 @@ impl AudioControlHost for MockAudioHost {
     fn now_tick(&self) -> u32 {
         self.now_tick
     }
-    fn fractional_tick(&self) -> f32 {
-        self.fractional_tick
-    }
     fn tick_override_nanos(&self) -> u32 {
         self.tick_override_nanos
     }
@@ -670,33 +666,22 @@ impl AudioControlHost for MockAudioHost {
     fn free_humm_player(&mut self, id: u32) {
         self.humm_ids.retain(|x| *x != id);
     }
-    fn humm_frames_available(&mut self, _id: u32) -> usize {
-        self.frames_available
-    }
-    fn function_trajectory(&self, id: u32) -> Option<(u32, Vec<(f64, f64)>)> {
-        self.trajectories.get(&id).cloned()
-    }
-    fn pump_humm_frames(
-        &mut self,
-        _id: u32,
-        active_tick: u32,
-        points: &[(f64, f64)],
-        frames_available: usize,
-    ) -> usize {
+    fn pump_humm_frames(&mut self, id: u32) -> usize {
+        let (active, points) = &self.trajectories[&id];
         let wav = vec![0.25_f32; 64];
-        let mut st = gw2_rebuild::graphwar_audio_control::HummStreamState::new(self.fractional_tick);
-        synthesize_humm_frames_f32(&wav, points, active_tick, &mut st, frames_available).len()
+        let mut st = gw2_rebuild::graphwar_audio_control::HummStreamState::new(self.now_tick as f32);
+        synthesize_humm_frames_f32(&wav, points, *active, &mut st, self.frames_available).len()
     }
-    fn is_effect_playing(&self, index: usize) -> bool {
+    fn is_effect_playing(&self, index: usize, _: &SoundSlot) -> bool {
         self.effect_playing.get(index).copied().unwrap_or(false)
     }
-    fn play_effect(&mut self, index: usize) {
+    fn play_effect(&mut self, index: usize, _: &mut gw2_rebuild::graphwar_audio_control::EffectAudioData) {
         self.effects_played.push(index);
         if let Some(flag) = self.effect_playing.get_mut(index) {
             *flag = true;
         }
     }
-    fn free_effect(&mut self, index: usize) {
+    fn free_effect(&mut self, index: usize, _: &mut SoundSlot) {
         self.effects_freed.push(index);
         if index < self.effect_playing.len() {
             self.effect_playing.remove(index);
@@ -728,7 +713,7 @@ fn audio_control_slots_dual_mute_clear_and_process_match_original() {
     let mut host = MockAudioHost {
         has_client: true,
         now_tick: 10,
-        fractional_tick: 10.5,
+        tick_override_nanos: HUMM_RUNNING_NANOS,
         frames_available: 32,
         ..Default::default()
     };
@@ -776,7 +761,7 @@ fn audio_control_slots_dual_mute_clear_and_process_match_original() {
     host.effect_playing = vec![false, false];
     host.active_ids = vec![42];
     let traj: Vec<(f64, f64)> = (0..64).map(|i| (i as f64 * 0.1, (i as f64 * 0.1).sin())).collect();
-    host.trajectories.insert(42, (10, traj));
+    host.trajectories.insert(42, (9, traj));
 
     let step = humm_phase_step((0.0, 0.0), (1.0, 0.0));
     assert!((step - 1.0).abs() < 1e-6);
@@ -789,8 +774,8 @@ fn audio_control_slots_dual_mute_clear_and_process_match_original() {
     assert_eq!(rep.effects_freed, 0);
     assert_eq!(ctrl.pending(), 2);
 
-    // Pause sentinel suppresses humm PCM push; finished effect gets freed.
-    host.tick_override_nanos = HUMM_PAUSED_SENTINEL;
+    // A frozen Instant suppresses PCM generation but still releases the effect.
+    host.tick_override_nanos = 125_000_000;
     host.effect_playing[0] = false;
     let rep_paused = ctrl.process(&mut host);
     assert_eq!(rep_paused.humm_frames_pushed, 0);

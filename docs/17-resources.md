@@ -2,7 +2,7 @@
 
 本篇记录 `Graphwar.pck`（PCK v4）的包格式与文件构成、音频资产的完整性校验结果，以及 `graphwar_audio_control`（`SoundHandler`）的播放链路、音量常量与事件映射。
 
-- 客户端播放层（`GwAudio`）见 [`16-client.md`](16-client.md) §9
+- 客户端播放层见 [`16-client.md` §88](16-client.md)
 - 文本源码（`.gd` / `.tscn` / `.tres`）回收见 [`20-source-recovery.md`](20-source-recovery.md)
 - 地址统一为 **ELF vaddr**（Ghidra 地址 = ELF vaddr + `0x100000`）。
 
@@ -84,13 +84,15 @@ PCK 中共有 **11 个音频内容文件**（6 个 `.mp3str`、3 个 `.sample`�
 | `+0xb0` | `res://sounds/pop.mp3` | `SoldierInfo` | `0.0 dB`（未覆写） |
 | `+0xc0` | `res://sounds/unpop.mp3` | `EntityRemoved` | `-5.0 dB` |
 
-注：`+0x80..+0xc0` 是 5 个**资源句柄槽**（非 player 槽）；每次播放经 `EffectAudioData::new`（`0x4bed70`）调用 `AudioStreamPlayer::set_stream`（`0x3eb8b0`）+ `set_volume_db`（`0x8adf10`）+ `play`（`0x8ae4c0`）〔观测〕。
+〔观测〕`+0x80..+0xc0` 为五个资源句柄。入队时 `EffectAudioData::new`（`0x4bed70`）创建播放器并调用 `set_stream`（`0x3eb8b0`）、`set_volume_db`（`0x8adf10`）。`process` 在 `0x4c0c7a..0x4c0c9e` 查找已到期、未播放且未启动的第一条，`0x4c0cba` 调 `play`（`0x8ae4c0`），`0x4c0cc0` 标记已启动，接着直接进入清理。`0x4c0cd5` 调 `0x3caef0`，只留下未到期或正在播放的记录。
+
+〔逐位〕例如同轮 14 个士兵出现，建立 14 条，实际调用一次 `pop.mp3` 的 `play`，其余 13 条当轮释放。两类不同音效也共享这个限制。即便首个播放器启动失败，本轮也不尝试第二个。见 `fixtures/audio_control_truth.jsonl` 的 `load`、`one-shot`、`failed-start`。
 
 ### 3.2 `humm.wav` 的流式播放路径
 
 - **读取**：`0x4bf681` 通过 `FileAccess::get_file_as_bytes("res://sounds/humm.wav")` 直接读取原始 WAV 字节，不走 Godot 资源导入器，再交由 **`hound-3.5.1`**（`0x50a080`）解码为 16-bit PCM——这就是为何 `humm.wav` 是包内唯一保留的原始 WAV 文件〔观测〕。
 - **播放**：`SoundHandler::process`（`0x4bfe10`）使用 `AudioStreamGenerator`（`mix_rate = 16000.0f`、`buffer_length = 0.1f`），将 `i16` 样本除以 `32767.0f` 后调用 `AudioStreamGeneratorPlayback::push_buffer`（`0x8ba630`）〔观测〕。
-- **触发时机**：实测与 `FunctionActive.active_tick` 精确同步（0 tick 差），作为弹道飞行期间的连续嗡鸣音〔观测〕。
+- 〔观测〕`0x4bff08` 调 `0x456f80`，在 `0x3bf6e1..0x3bf6ed` 判断 `d = 当前整数刻 − active_tick > 0` 且 `30d < 点数`。绘制侧 `0x4b6339` 调 `0x456df0`，`0x3be60b` 给点数加 1800，通常多显示 60 刻。旧实测记录的是上一条 tick 入口缓存值，见 [C-21](CONFLICTS.md)。
 
 ### 3.3 静音机制
 
@@ -101,5 +103,5 @@ PCK 中共有 **11 个音频内容文件**（6 个 `.mp3str`、3 个 `.sample`�
 ## 4. 孤儿音频与未确定项
 
 1. **4 个未引用音频**：`tear.mp3`、`humm_2.wav`、`humm_b.wav`、`shepard_2.wav` 在 `.so`、`ResourceLoader::load` 实机日志及反编译 `.gd`/`.tscn` 中均无引用〔观测（负结果）〕。
-2. **`self+0xd1` 第二静音源**：参与 `mute | self[0xd1]`，写入点与语义〔未知〕。
-3. **`pop.mp3` / `unpop.mp3` 的合并播放行为**：实机观测到连续入队 11 条 `SoldierInfo` 时仅实际调用 `play` 1 次，队列去重/清理细节待进一步确认〔未知〕。
+2. 〔观测〕`0x4bf000` 的 `set_hidden_muted` 写 `+0xd1`，与用户静音相或控制 Master 总线，单独改变该位不会换按钮图标。
+3. 〔观测〕实机连续入队 11 个士兵时仅播放一次，符合 §3.1 的队列控制流。不同帧已开始的声音可以重叠。

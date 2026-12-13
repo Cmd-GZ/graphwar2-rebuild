@@ -445,7 +445,7 @@ def build_tsv(runs, replay_dir):
          % sum(1 for r in runs for a in r['inst'] if (a['handler'] or {}).get('_name') == 'SoldierInfo')),
         ('EntityRemoved', '→ unpop.mp3', '已覆盖（入队；同样多数没 play()）'),
         ('GameStateInfo', 'state==1(Setup) 清队列 / 其余状态', '已覆盖：**不出声**（负对照）'),
-        ('SoundHandler::process', 'humm generator 路（`0x4c01de`）', '已观测 2 次/每局：play tick == '
+        ('SoundHandler::process', 'humm generator 路（`0x4c01de`）', '已观测 2 次/每局：play 的 tick 入口缓存值 == '
          '回放 `FunctionActive.active_tick`；**不属于 5 个槽**，不出映射行'),
         ('—', '`tear.mp3` / `humm_2` / `humm_b` / `shepard_2`', '**仍无引用**：本轮 2 局里 `load` 只见到'
          ' 5 个 mp3 + `humm.wav` 一次 ⇒ 与 docs/17 §5.1.2 的负结果一致'),
@@ -476,13 +476,13 @@ def build_tsv(runs, replay_dir):
          '确认（5 槽 = 5 资源，来自 ctor 载荷顺序 + `qslot` 读数）'),
         ('孤儿 1（有音频、找不到事件）',
          '`SoundHandler::process` 的 **humm generator 路**（`play` 的 ret = `0x4c01de`）不由 4 条订阅事件触发；'
-         '实测 play 的 tick 与回放 `FunctionActive.active_tick` **相等**（615 / 1550、87 / 3525）',
+         '实测 play 的 tick 入口缓存值与回放 `FunctionActive.active_tick` **相等**（615 / 1550、87 / 3525）',
          '已归属：它不是"事件音效"，是弹道在飞时的连续音（本轮只观测，不出映射行）'),
         ('孤儿 2（入队了但没播）', '；'.join(per_run) + '。**入队 ≠ 播放**：载入期批量入队的那一批里，'
          '只有 1 条走到 `play()`，其余被 `process` 尾部的清理调用 `0x3caef0`'
          '（`Vec::retain(tick < entry.value || AudioStreamPlayer::is_playing(entry))`，'
          'is_playing = 绑定 `0x8adc70`，名字串 `0x29effb`）移走 ⇒ **映射仍成立，但"响了几次"要按 play 计**',
-         '**观测到丢弃 + 机制部分闭合**；为什么同一帧里它们既没播又被删 **未闭合 ⇒ 推断**'),
+         '后续复核：0x4c0cba 播放首个合格项，0x4c0cc0 写 started 后直落 0x4c0cc5，0x4c0cd5 调 retain。其余到期且未播放项当轮移除。见 tools/audio_control_oracle.py 的 load / one-shot / failed-start。'),
         ('沉默（有事件、没音频）',
          '两局里 `game_state_info_event` 被派发了 %s 次、`EntityEffectInfo`/`LifeInfo`/`PosInfo`/'
          '`FunctionInfo`/`FunctionFire` 全都有出现 —— 前者一次 `eaud` 都没有、后者**一次 handler 都没进**'

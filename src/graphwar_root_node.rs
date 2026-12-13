@@ -2985,8 +2985,8 @@ use crate::function_button_manager::FunctionButtonManager;
 use crate::graphwar_button::GraphwarButton;
 use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use crate::graphwar_audio_control::{
-    godot_host::{ActiveFunctionSnapshot, GodotAudioControl},
-    GraphwarAudioControl, SoundSlot, HUMM_PAUSED_SENTINEL, HUM_BUFFER_LENGTH, HUM_MIX_RATE,
+    godot_host::{ActiveFunctionSnapshot, AudioPlayedRecord, GodotAudioControl},
+    GraphwarAudioControl, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE,
     MASTER_BUS, MUTE_BUTTON_NODE, PCM_FULL_SCALE, SFX_HUMM,
 };
 use crate::graphwar_backend::{BackendButtonAction, BackendProcessHost, GraphwarBackend};
@@ -2996,9 +2996,7 @@ use crate::graphwar_campaign_control::{
 };
 use crate::graphwar_function_input::{GraphwarFunctionInput, InputTurn};
 use crate::graphwar_game_client::GraphwarGameClient;
-use crate::graphwar_game_client::live_runtime::{
-    LiveAudioEvent, LiveClientMode, LiveGameClient,
-};
+use crate::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameClient};
 use crate::graphwar_game_server::{EmbeddedServerHandle, GraphwarGameServer, ServerThreadConfig};
 use crate::graphwar_lan_broadcaster_v6::{local_broadcast_address, DEFAULT_BROADCAST_PORT};
 use crate::graphwar_lan_vbox::{LiveLanVBoxBinding, RoomSnapshot};
@@ -3959,10 +3957,9 @@ pub struct GraphwarRootNode {
     /// 显式配置的 Global Broker 地址（可选来自环境变量 `GW2_BROKER_ADDR` 或 `set_broker_address`）。
     broker_addr: Option<std::net::SocketAddr>,
 
-    /// 供实时音频宿主推进 `process` 的帧时钟与活跃弹道快照。
+    /// 独立检查用时钟与实播日志。主场景由音频控制器直接查询当前客户端。
     audio_tick: u32,
-    audio_tick_override_nanos: u32,
-    audio_active_functions: Vec<ActiveFunctionSnapshot>,
+    audio_plays: Vec<AudioPlayedRecord>,
     manual_audio_functions: Vec<ActiveFunctionSnapshot>,
 
     /// 实时嵌入式对局服务端线程句柄（战役与房主局共用）。
@@ -4299,36 +4296,23 @@ impl GraphwarRootNode {
             return;
         }
         let self_node = self.to_gd().upcast::<Node>();
-        let mut audio = GodotAudioControl::new(self_node.clone(), None);
-        if let Some(mute_btn) =
-            GraphwarNodes::get_node_by_name_rec::<Button>(self_node, MUTE_BUTTON_NODE)
-        {
-            let loader = self.texture_loader.borrow();
-            audio.attach_mute_button(
-                mute_btn,
-                loader.get_mute_button_texture(false),
-                loader.get_mute_button_texture(true),
-            );
-        }
-        let initial_muted = self.player_config.borrow().muted;
-        audio.set_muted(initial_muted);
-        self.audio_control = Some(Rc::new(RefCell::new(audio)));
+        let button = GraphwarNodes::get_node_by_name_rec::<Button>(self_node.clone(), MUTE_BUTTON_NODE);
+        let audio = GodotAudioControl::new(self_node, self.texture_loader.clone(), button, None);
+        audio.borrow().subscribe_to_events(&mut self.backend.borrow_mut());
+        audio.borrow_mut().set_muted(self.player_config.borrow().muted);
+        self.audio_control = Some(audio);
     }
 
-    /// 推动一次 `GodotAudioControl::process`（播放到期音效、维护活跃 `humm` 通道并释放已完成节点）。
     fn pump_audio_frame(&mut self) {
-        let Some(audio) = &self.audio_control else {
-            return;
-        };
-        let mut combined = self.audio_active_functions.clone();
-        combined.extend(self.manual_audio_functions.iter().cloned());
-        audio.borrow_mut().process(
-            true,
-            self.audio_tick,
-            self.audio_tick as f32,
-            self.audio_tick_override_nanos,
-            &combined,
-        );
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().process(
+                &self.backend.borrow(),
+                (self.live_client.is_none() || !self.manual_audio_functions.is_empty())
+                    .then_some(self.audio_tick),
+                &self.manual_audio_functions,
+                &mut self.audio_plays,
+            );
+        }
     }
 
     /// 真场景模式下挂载 `ButtonManager`：递归收集所有子孙 `GraphwarButton` 并压入原生回调闭包。
@@ -4625,9 +4609,7 @@ impl GraphwarRootNode {
         if let Some(setup) = &self.setup_control {
             setup.borrow_mut().stop_session();
         }
-        self.audio_active_functions.clear();
         self.manual_audio_functions.clear();
-        self.audio_tick_override_nanos = 0;
         if let Some(audio) = &self.audio_control {
             let mut a = audio.borrow_mut();
             a.stop_all();
@@ -5295,28 +5277,16 @@ impl GraphwarRootNode {
             func_input_turn,
             entities,
             scheduled_fns,
-            active_audio_fns,
             pending_fns,
             player_names,
             player_colors,
             history,
             obstacle_ops,
-            audio_events,
         ) = {
             let client = self.live_client.as_mut().expect("checked above");
             let obs_ops = client.take_plane_events();
             // 外部观测队列不参与实机调度。
             client.pending_effect_spawns.clear();
-            let aud_evs: Vec<LiveAudioEvent> = client.pending_audio_events.drain(..).collect();
-            let active_audio: Vec<ActiveFunctionSnapshot> = client
-                .active_functions_snapshot()
-                .into_iter()
-                .map(|(id, active_tick, _color, points)| ActiveFunctionSnapshot {
-                    id,
-                    active_tick,
-                    points,
-                })
-                .collect();
             let pending_entries: Vec<PendingFunctionEntry> = client
                 .pending_function_entries()
                 .into_iter()
@@ -5346,13 +5316,11 @@ impl GraphwarRootNode {
                 client.function_input_turn_info(),
                 client.entities_snapshot(),
                 client.all_scheduled_functions(),
-                active_audio,
                 pending_entries,
                 client.player_names_map(),
                 client.player_colors_map(),
                 client.module::<FunctionHistoryRecorder>().borrow().entries().to_vec(),
                 obs_ops,
-                aud_evs,
             )
         };
 
@@ -5450,40 +5418,9 @@ impl GraphwarRootNode {
             let _ = psc.borrow_mut().process_snapshot(&snap);
         }
 
-        // 4. 实时音频控制器（事件音效 + 飞行 humm 流式音高调制）
+        // 4. 四种音频回调在事件泵内入队。每帧只处理一次整个队列。
         self.audio_tick = now_tick;
-        self.audio_tick_override_nanos = tick_override;
-        self.audio_active_functions = active_audio_fns;
-        if let Some(audio) = &self.audio_control {
-            let mut a = audio.borrow_mut();
-            for ev in audio_events {
-                match ev {
-                    LiveAudioEvent::EffectInfo {
-                        kind_code,
-                        start_tick,
-                    } => {
-                        let _ = a.effect_info_event(kind_code, start_tick);
-                    }
-                    LiveAudioEvent::SoldierInfo => {
-                        let _ = a.soldier_info_event();
-                    }
-                    LiveAudioEvent::EntityRemoved => {
-                        let _ = a.entity_removed_event();
-                    }
-                    LiveAudioEvent::GameStateReset(st) => {
-                        let _ = a.game_state_event(st);
-                    }
-                }
-            }
-            let mut combined = self.audio_active_functions.clone();
-            combined.extend(self.manual_audio_functions.iter().cloned());
-            let (aud_tick, aud_ftick, aud_override) = if !self.manual_audio_functions.is_empty() {
-                (self.audio_tick, self.audio_tick as f32, 0)
-            } else {
-                (now_tick, ftick as f32, tick_override)
-            };
-            a.process(true, aud_tick, aud_ftick, aud_override, &combined);
-        }
+        self.pump_audio_frame();
     }
 
     fn pump_live_backend_frame(&mut self) -> u32 {
@@ -5612,25 +5549,16 @@ impl GraphwarRootNode {
         if self.live_client.is_some() {
             self.sync_live_client_to_scene();
         } else if let Some(audio) = &self.audio_control {
-            let has_funcs =
-                !self.audio_active_functions.is_empty() || !self.manual_audio_functions.is_empty();
+            let has_funcs = !self.manual_audio_functions.is_empty();
             let needs_pump = {
                 let a = audio.borrow();
                 a.core.pending() > 0 || has_funcs || a.has_active_humm_players()
             };
             if needs_pump {
-                if has_funcs && self.audio_tick_override_nanos != HUMM_PAUSED_SENTINEL {
+                if has_funcs {
                     self.audio_tick = self.audio_tick.wrapping_add(1);
                 }
-                let mut combined = self.audio_active_functions.clone();
-                combined.extend(self.manual_audio_functions.iter().cloned());
-                audio.borrow_mut().process(
-                    true,
-                    self.audio_tick,
-                    self.audio_tick as f32,
-                    self.audio_tick_override_nanos,
-                    &combined,
-                );
+                self.pump_audio_frame();
             }
         }
 
@@ -5933,8 +5861,7 @@ impl INode for GraphwarRootNode {
             lan_listen_port: DEFAULT_BROADCAST_PORT,
             broker_addr,
             audio_tick: 0,
-            audio_tick_override_nanos: 0,
-            audio_active_functions: Vec::new(),
+            audio_plays: Vec::new(),
             manual_audio_functions: Vec::new(),
             embedded_server: None,
             live_client: None,
@@ -7438,49 +7365,41 @@ impl GraphwarRootNode {
     /// 清除所有活跃 `humm` 弹道并释放对应生成器节点。
     #[func]
     fn audio_clear_humm_trajectories(&mut self) {
-        self.audio_active_functions.clear();
         self.manual_audio_functions.clear();
-        self.audio_tick_override_nanos = 0;
         self.pump_audio_frame();
     }
 
     /// 停止并释放所有活跃的一次性音效与 `humm` 播放器。
     #[func]
     fn audio_stop_all(&mut self) {
-        self.audio_active_functions.clear();
         self.manual_audio_functions.clear();
-        self.audio_tick_override_nanos = 0;
         if let Some(audio) = &self.audio_control {
             audio.borrow_mut().stop_all();
         }
     }
 
-    /// 诊断：读取已触发事件音效日志。
+    /// 诊断只记录实际调用的 play，不计入仅设置过资源的播放器。
     #[func]
     fn audio_played_log(&self) -> VarArray {
         let mut arr = VarArray::new();
-        if let Some(audio) = &self.audio_control {
-            for rec in audio.borrow().played_log() {
-                let mut d = VarDictionary::new();
-                let label = Self::sound_slot_hex_label(rec.slot);
-                d.set("slot", &GString::from(label.as_str()));
-                d.set("path", &GString::from(rec.slot.path()));
-                d.set("event", &GString::from(rec.event));
-                d.set("start_tick", rec.start_tick as i64);
-                d.set("volume_db", rec.volume_db as f64);
-                d.set("loaded", rec.loaded);
-                arr.push(&d);
-            }
+        for rec in &self.audio_plays {
+            let mut d = VarDictionary::new();
+            let label = Self::sound_slot_hex_label(rec.slot);
+            d.set("slot", &GString::from(label.as_str()));
+            d.set("path", &GString::from(rec.slot.path()));
+            d.set("event", &GString::from(rec.event));
+            d.set("start_tick", rec.start_tick as i64);
+            d.set("played_tick", rec.played_tick as i64);
+            d.set("volume_db", rec.volume_db as f64);
+            d.set("loaded", true);
+            arr.push(&d);
         }
         arr
     }
 
-    /// 清空事件音效诊断日志。
     #[func]
     fn audio_clear_played_log(&mut self) {
-        if let Some(audio) = &self.audio_control {
-            audio.borrow_mut().clear_played_log();
-        }
+        self.audio_plays.clear();
     }
 
     /// 诊断：读取当前挂载在场景树上的活跃 `AudioStreamPlayer` 的真实 `(slot, volume_db)`。
@@ -7503,9 +7422,11 @@ impl GraphwarRootNode {
     #[func]
     fn audio_probe_missing_assets(&self, bogus_assets_root: GString) -> PackedStringArray {
         let dummy = Node::new_alloc();
-        let probe = GodotAudioControl::new(dummy.clone(), Some(&bogus_assets_root.to_string()));
+        let probe = GodotAudioControl::new(
+            dummy.clone(), self.texture_loader.clone(), None, Some(&bogus_assets_root.to_string()),
+        );
         let mut out = PackedStringArray::new();
-        for p in probe.missing_assets() {
+        for p in probe.borrow().missing_assets() {
             out.push(&GString::from(p.as_str()));
         }
         drop(probe);

@@ -2688,14 +2688,6 @@ pub mod live_runtime {
         pub start_tick: u32,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum LiveAudioEvent {
-        EffectInfo { kind_code: u8, start_tick: u32 },
-        SoldierInfo,
-        EntityRemoved,
-        GameStateReset(u8),
-    }
-
     #[derive(Debug, Clone)]
     pub struct LiveEntityRecord {
         pub entity_id: u32,
@@ -2797,7 +2789,6 @@ pub mod live_runtime {
         pub function_event_counter: u64,
         plane_events: PlaneEvents,
         pub pending_effect_spawns: Vec<LiveEffectSpawn>,
-        pub pending_audio_events: Vec<LiveAudioEvent>,
         /// 独立网络探针观察副本。实机 GraphwarSetupControl 由 Backend 直接订阅。
         pub pending_chat_messages: Vec<(u32, String)>,
         pub dead_since_tick: HashMap<u32, u32>,
@@ -2893,7 +2884,6 @@ pub mod live_runtime {
                 function_event_counter: 0,
                 plane_events,
                 pending_effect_spawns: Vec::new(),
-                pending_audio_events: vec![LiveAudioEvent::GameStateReset(1)],
                 pending_chat_messages: Vec::new(),
                 dead_since_tick: HashMap::new(),
                 current_obstacles: Vec::new(),
@@ -3100,7 +3090,7 @@ pub mod live_runtime {
             }
         }
 
-        /// 返回给 `GodotPlayScreenHost` 与 `GodotAudioControl` 的暂停哨兵（`NANOS_PER_SECOND` 表示已暂停，`0` 表示运行中）。
+        /// 返回给 `GodotPlayScreenHost` 的界面暂停标记（`NANOS_PER_SECOND` 表示已暂停，`0` 表示运行中）。
         pub fn ui_pause_override_nanos(&self) -> u32 {
             if self.is_paused() {
                 NANOS_PER_SECOND
@@ -3561,7 +3551,6 @@ pub mod live_runtime {
             self.received.borrow_mut().observe(&ev);
             self.update_receive_summary(false);
             if matches!(&ev, GraphwarEvent::GameStateInfo(info) if info.game_state == crate::turnstate::GameState::Setup) {
-                self.pending_audio_events.push(LiveAudioEvent::GameStateReset(1));
                 self.setup_state_dirty = true;
             }
             self.remote_host.dispatch_graphwar_event(ev);
@@ -3597,7 +3586,6 @@ pub mod live_runtime {
                     }
                     QueuedEvent::GameStateInfo { game_state } if !is_replay && game_state == crate::turnstate::GameState::Setup => {
                         // Linux 客户端收到 Setup 后仍保留函数表。这里只处理界面与宿主工作线程。
-                        self.pending_audio_events.push(LiveAudioEvent::GameStateReset(1));
                         self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
                         self.setup_state_dirty = true;
                     }
@@ -3614,13 +3602,10 @@ pub mod live_runtime {
                     }
                     QueuedEvent::SoldierInfo { .. } => {
                         self.setup_state_dirty = true;
-                        self.pending_audio_events.push(LiveAudioEvent::SoldierInfo);
                     }
                     QueuedEvent::EntityRemoved { entity_id } => {
                         self.setup_state_dirty = true;
                         self.dead_since_tick.remove(&entity_id);
-                        self.pending_audio_events
-                            .push(LiveAudioEvent::EntityRemoved);
                     }
                     QueuedEvent::ClearObstacles => {
                         self.current_obstacles.clear();
@@ -3649,10 +3634,6 @@ pub mod live_runtime {
                             pos_x,
                             pos_y,
                             effect_type,
-                            start_tick,
-                        });
-                        self.pending_audio_events.push(LiveAudioEvent::EffectInfo {
-                            kind_code: effect_type.code(),
                             start_tick,
                         });
                     }
@@ -3711,8 +3692,6 @@ pub mod live_runtime {
             self.dead_since_tick.clear();
             self.current_obstacles.clear();
             self.pending_effect_spawns.clear();
-            self.pending_audio_events
-                .push(LiveAudioEvent::GameStateReset(1));
         }
 
         fn with_player<R>(

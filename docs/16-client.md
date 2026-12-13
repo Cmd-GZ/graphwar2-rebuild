@@ -143,7 +143,7 @@
 
 ## 9. 音频播放层
 
-- **结论**：播放层已于 **Wave 3 Batch 3B** 切至原版活体 Rust **`GodotAudioControl`**（挂载在 `GraphwarRootNode`，退役删除旧仿制 `client/src/audio/gw_audio.gd` 385 行与 `src/_scaffold/audio_control_class.rs` 219 行），10 个音效与 `humm` 合成器均能真出声；资产从包内 `.mp3str`/`.sample` 还原到 `client/assets/sounds/`（**不入库**）。
+- 〔观测〕`GraphwarRootNode` 挂载 Rust 的 `GodotAudioControl`。客户端从本地 `client/assets/sounds/` 使用五个一次性音效与一条 `humm` 波形。资源不入库。订阅和播放条件见 §88。
 - **结论**：音量是**逐 player 的静态常量**：`0x80/0x90/0xa0 = −15.0 dB`、`0xc0 = −5.0 dB`、`0xb0` 未设置（默认 0 dB）；静音走 `AudioServer.set_bus_mute("Master")`（**不是**逐 player 调音量），`store.muted` ↔ 总线**双向**同步。
 - **结论**：事件 → 音效已结案（逐位，见 §27）：按资源槽 `+0x80/+0x90/+0xa0/+0xb0/+0xc0` 选音，`effect_info_event` 按 payload `+0x20` 分四臂；客户端早期 3 条接线带 `PENDING_MAPPING` 标记，属自定（详见 `docs/17-resources.md`）。
 - **证据**：`17-resources.md` §4.5 的音量常量 + 实测峰值比 0.1778 = 10^(-15/20)；`0x4c13a4/0x4c13c7`（静音）+ 总线 −200 dB；端到端 `sfx_played=["explosion@0xa0"]`、32768 帧、峰值 0.20081。
@@ -580,7 +580,7 @@
 ## 27. `graphwar_audio_control.rs` 规格（音效 ↔ 游戏事件已解）
 
 - **结论**：事件 → 音效是逐位确定的（见 `docs/17-resources.md`）：三个处理方法按资源槽选音，槽 = `self+0x80/+0x90/+0xa0/+0xb0/+0xc0`；`effect_info_event` 按 payload `+0x20` 的 u8 分四臂落三槽；`game_state_info_event` 的 payload `+0x8 == 1` 时清空待播队列。
-- **结论**：静音 = `+0xd0`（用户）`|` `+0xd1`（隐式，`set_hidden_muted` `0x4bf000` 第一件事就是 `mov %bl,0xd1(%rdi)`），只设 Master 总线；结构体 `0xf0 = 240` 字节（构造助手 `alloc(0xf0,8)`），队列元素 `0x18 = 24` 字节。
+- 〔观测〕`+0xd0` 为用户静音，`+0xd1` 为隐式静音。`0x4bf000` 写入后者，两者相或控制 Master 总线。控制器值占 `0xd8` 字节，连同 `Rc<RefCell<_>>` 头共 `0xf0` 字节。队列元素占 `0x18` 字节。
 - **证据**：`soldier_info_event 0x4bf340`（`lea rdi,[rbx+0xb0]` = `pop` 槽）；`entity_removed_event 0x4bf480`（`lea rdi,[rbx+0xc0]` = `unpop` 槽 + `movss 0x1b9ba0` = `-5.0f`）；`EffectAudioData::new 0x4bed70`；`process 0x4c5040`（`humm` 的 PCM 泵，每帧）；`new 0x4c4964`（载 6 个资源 + 订阅 4 条）。
 - **档位**：逐位（槽位、分臂、静音、结构体尺寸）/ 观测（`new`/`process`）。
 
@@ -1529,3 +1529,13 @@
 〔观测〕`GraphwarPlane::update_entities` 将实体绘制器 `+0x108` 置 1，`process` 在 `0x4b5409` 清零。`clear_state` 同样置脏，保留实体节点缓存。效果绘制器更换活动粒子组的哈希表并保留待处理项。函数绘制器按桶顺序对各条线调用 `queue_free` 再清表，保留表容量。局部更新向量重置为一个 `(0, 0, 1000, 600)`。对照命令见 [验证 §43](06-verification.md)。
 
 〔未知〕当前主场景以客户端快照变化、尺寸与平面更新触发脏帧，未逐个还原六条订阅闭包的对象关系。效果与函数绘制器的持有方式、贴图加载路径也保留了工程适配。引擎接口实参的对拍范围不覆盖最终字体栅格化、节点自动名和全屏像素。
+
+## 88. 士兵音效和曲线嗡鸣何时播放
+
+〔观测〕原版后端分别订阅 `effect_info_event`、`soldier_info_event`、`entity_removed_event` 和 `game_state_info_event`。复原端通过这四条弱引用接收事件。换客户端时转发器重装，控制器保留。进入 `Setup` 清一次性队列，停止会话释放动态播放器。静音按钮与暂停状态分别写两个标志。
+
+〔观测〕一次调用 `GraphwarAudioControl::process` 最多启动一个一次性音效。队头尚未到期时，会继续找后面的可播条目。播放以后立即保留尚未到期或正在播放的条目。同轮到期又没有播放的条目直接移除。例子见 [资源 §3.1](17-resources.md)。诊断接口 `audio_played_log` 记录实际 `play` 调用的槽位、原到期刻、实播刻和增益。已挂接的节点数不代表播放次数。
+
+〔观测〕嗡鸣走独立的函数表。令 `d = 当前整数刻 − active_tick`、`n = 轨迹点数`，两条路径都要求 `d > 0`。音频要 `30d < n`，绘制要 `30d < n + 1800`。例如 214 点、`active_tick = 100` 的样本，第 101 到 107 刻播放，第 108 刻释放音源，第 167 刻仍有线条，第 168 刻连线条也退出。暂停时仍同步活跃集合，跳过 PCM 推送。两个函数都在飞时各有自己的通道。
+
+〔逐位〕原版调用和 PCM 浮点位串见 [验证 §44](06-verification.md)。主场景检查 `audio_replay_check.gd` 通过合成回放装入真实客户端，检查函数数目、播放器启动和移除、回退、重复订阅。〔未知〕没有同一设备的输出录音，无法断言玩家听见的响声已发生削波，设备缓冲的尾音也未测量。

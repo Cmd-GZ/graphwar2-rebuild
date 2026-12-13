@@ -4,32 +4,22 @@
 //! `set_mix_rate(16000.0f)` / `set_buffer_length(0.1f)` → `push_buffer`），
 //! 归一化常数 `32767.0f` 在 `0x4c08f6`（**逐位**）。
 //!
-//! 本 crate **零第三方依赖**（`Cargo.toml` 只有可选的 `godot`），所以这里是 `hound` 的
-//! **最小等价物**：只支持原版实际会遇到的形状（RIFF/WAVE + `fmt ` + `data` + PCM 16-bit +
-//! 单声道），其余一律**显式报错**，不猜、不降级（原版 `hound` 会自己判错，我方也一样）。
-//!
-//! 为什么落在 `_scaffold/`：原版这段代码**不在** `graphwar_audio_control` 里（它只是调
-//! `hound` 的公开 API），所以照 `AGENTS.md` 第 4 条"指不到原版模块的进 `_scaffold/`"。
-//! 纯逻辑、无 gdext，所以 `cargo test` 直接测（`#[cfg(test)]` 在本文件末尾）。
-//!
-//! # 与 `.gd` 改前那份的关系
-//!
-//! `client/src/audio/gw_audio.gd:177-226`（改前）是同一件事的 GDScript 版（50 行）。
-//! 本轮把它搬到这里，`.gd` 只把 Rust 交回的 `PackedVector2Array` 塞进
-//! `AudioStreamGeneratorPlayback`。逐段判定见 `fixtures/controller_migration2_ledger.tsv` A07。
+//! 只解析本工程用到的 RIFF/WAVE PCM16 单声道子集。
+//! 原版构造器持有 Vec<i16>，启动生成器后才按相位取样并归一化。
+//! 引擎实机走 `decode_wav_i16`，旧的 `decode_wav` 仍返回归一化样本。
 
 /// 原版用到的 PCM 满量程（`0x4c08f6` = `32767.0f`）。**逐位**。
 pub const PCM_FULL_SCALE: f32 = 32767.0;
 
 /// 解析成功的 PCM。
 #[derive(Debug, Clone, PartialEq)]
-pub struct WavPcm {
+pub struct WavPcm<T = f32> {
     /// 采样率（原版 humm.wav = 16000）。
     pub rate: u32,
     /// 声道数（本实现只接受 1）。
     pub channels: u16,
-    /// 逐样本归一化值：`i16 / 32767.0`（**单声道**，所以只有一条轨）。
-    pub samples: Vec<f32>,
+    /// 原始单声道样本（i16）或供旧接口使用的归一化值（f32）。
+    pub samples: Vec<T>,
 }
 
 /// 解析失败原因（每条都能直接显示给用户；`.gd` 改前那批措辞照搬）。
@@ -94,7 +84,7 @@ fn chunk_id(b: &[u8], off: usize) -> String {
 /// 解析一段 WAV 字节（原版 `hound::WavReader::new(bytes)` 的等价物）。
 ///
 /// 块遍历照 RIFF 规矩：`[id 4][size 4 LE][body size]`，`size` 为奇数时补 1 字节对齐。
-pub fn decode_wav(bytes: &[u8]) -> Result<WavPcm, WavError> {
+pub fn decode_wav_i16(bytes: &[u8]) -> Result<WavPcm<i16>, WavError> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(WavError::NotRiffWave);
     }
@@ -131,7 +121,10 @@ pub fn decode_wav(bytes: &[u8]) -> Result<WavPcm, WavError> {
     }
 
     if !format_ok {
-        return Err(WavError::UnsupportedFormat { format: le_u16(bytes, 20), bits });
+        return Err(WavError::UnsupportedFormat {
+            format: le_u16(bytes, 20),
+            bits,
+        });
     }
     let Some(start) = data_off else {
         return Err(WavError::NoData);
@@ -146,9 +139,31 @@ pub fn decode_wav(bytes: &[u8]) -> Result<WavPcm, WavError> {
     let mut samples = Vec::with_capacity(sample_count);
     for i in 0..sample_count {
         let v = i16::from_le_bytes([bytes[start + i * 2], bytes[start + i * 2 + 1]]);
-        samples.push(v as f32 / PCM_FULL_SCALE);
+        samples.push(v);
     }
-    Ok(WavPcm { rate, channels, samples })
+    Ok(WavPcm {
+        rate,
+        channels,
+        samples,
+    })
+}
+
+/// 兼容已归一化的读取接口。游戏的生成器保留原始样本，在插值时做除法。
+pub fn decode_wav(bytes: &[u8]) -> Result<WavPcm, WavError> {
+    let WavPcm {
+        rate,
+        channels,
+        samples,
+    } = decode_wav_i16(bytes)?;
+    let samples = samples
+        .into_iter()
+        .map(|v| f32::from(v) / PCM_FULL_SCALE)
+        .collect();
+    Ok(WavPcm {
+        rate,
+        channels,
+        samples,
+    })
 }
 
 #[cfg(test)]
@@ -211,7 +226,10 @@ mod tests {
         }
         // 位深 8
         let wav8 = make_wav(16000, 1, 8, 1, &[0]);
-        assert!(matches!(decode_wav(&wav8), Err(WavError::UnsupportedFormat { bits: 8, .. })));
+        assert!(matches!(
+            decode_wav(&wav8),
+            Err(WavError::UnsupportedFormat { bits: 8, .. })
+        ));
     }
 
     #[test]
@@ -232,7 +250,10 @@ mod tests {
         let n = broken.len();
         broken[n - 8] = 0xff;
         broken[n - 7] = 0xff;
-        assert!(matches!(decode_wav(&broken), Err(WavError::ChunkOutOfBounds { .. })));
+        assert!(matches!(
+            decode_wav(&broken),
+            Err(WavError::ChunkOutOfBounds { .. })
+        ));
     }
 
     #[test]

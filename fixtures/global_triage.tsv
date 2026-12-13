@@ -2045,16 +2045,16 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4be530		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4be5f0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4be6e0	graphwar_draw_util.rs::GraphwarDrawUtil::get_team_overview	0x690	0x68d	src/graphwar_draw_util.rs	hard	implemented	F1	L1-location	8	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4bed70		0x1b0	0x1a7	—	—	na:gdext-glue	str-godot	L3-str	6	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
+0x4bed70	graphwar_audio_control.rs::EffectAudioData::new	0x1b0	0x1a7	src/graphwar_audio_control.rs	entry	implemented	entry:no-loc	L6-entry	6	0	观测 FDE 0x4bed70..0x4bef17，Android 0x4c4144 EffectAudioData::new，计于 0x4bed70，执行见 tools/audio_control_oracle.py
 0x4bef20	graphwar_audio_control.rs::GraphwarAudioControl::game_state_event	0xe0	0xd4	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4bf000		0x90	0x86	—	—	na:gdext-glue	str-godot	L3-str	5	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4bf000	graphwar_audio_control.rs::GraphwarAudioControl::set_hidden_muted	0x90	0x86	src/graphwar_audio_control.rs	entry	implemented	entry:no-loc	L6-entry	5	0	观测 FDE 0x4bf000..0x4bf086，Android 0x4c439c GraphwarAudioControl::set_hidden_muted，计于 0x4bf000，执行见 tools/audio_control_oracle.py
 0x4bf090	graphwar_audio_control.rs::GraphwarAudioControl::effect_info_event	0x2b0	0x2a9	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4bf340		0xc0	0xbc	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
+0x4bf340	graphwar_audio_control.rs::GraphwarAudioControl::soldier_info_event	0xc0	0xbc	src/graphwar_audio_control.rs	entry	implemented	entry:no-loc	L6-entry	0	0	观测 FDE 0x4bf340..0x4bf3fc，Android 0x4c46f4 GraphwarAudioControl::soldier_info_event，计于 0x4bf340，执行见 tools/audio_control_oracle.py
 0x4bf400		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4bf420		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4bf440		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4bf460		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4bf480		0xd0	0xc1	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
+0x4bf480	graphwar_audio_control.rs::GraphwarAudioControl::entity_removed_event	0xd0	0xc1	src/graphwar_audio_control.rs	entry	implemented	entry:no-loc	L6-entry	0	0	观测 FDE 0x4bf480..0x4bf541，Android 0x4c488c GraphwarAudioControl::entity_removed_event，计于 0x4bf480，执行见 tools/audio_control_oracle.py
 0x4bf550	graphwar_audio_control.rs::GraphwarAudioControl::new	0x8c0	0x8b6	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bfe10	graphwar_audio_control.rs::GraphwarAudioControl::process	0x13c0	0x13bc	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c11d0	graphwar_audio_control.rs::GraphwarAudioControl::set_muted	0x250	0x242	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）

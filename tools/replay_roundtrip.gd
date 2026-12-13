@@ -205,9 +205,34 @@ func check_effects(scene: Node) -> bool:
 	await process_frame
 	if not fx.group_ids().is_empty() or fx.now_tick() != 1:
 		return false
+	# Original plane.clear_state keeps the pending IDs. The next frame without
+	# a client drops active groups only (effect_drawer_truth.jsonl, session 1).
+	var pending: int = fx.scheduled_count()
+	if pending != 1:
+		push_error("expected one pending effect before disconnect, got %d" % pending)
+		return false
+	scene.live_disconnect()
+	await process_frame
+	if not fx.group_ids().is_empty() or fx.scheduled_count() != pending:
+		push_error("disconnect: groups %s, pending %d" % [fx.group_ids(), fx.scheduled_count()])
+		return false
+	# The new manager supplies the data for both copies of the same ID.
+	if not scene.live_start_replay_text(text):
+		return false
+	await process_frame
+	if fx.scheduled_count() != pending + 1:
+		push_error("reopen: pending %d" % fx.scheduled_count())
+		return false
+	if scene.live_replay_step_ticks(11) != 11:
+		return false
+	await process_frame
+	if fx.scheduled_count() != 0 or fx.group_particle_count(7301) != 64 or fx.group_particle_count(7302) != 96:
+		push_error("replay: groups %s, pending %d" % [fx.group_ids(), fx.scheduled_count()])
+		return false
 	scene.live_disconnect()
 	await process_frame
 	if not fx.group_ids().is_empty() or fx.scheduled_count() != 0:
+		push_error("stale effects after the final disconnect")
 		return false
 	print("REPLAY_EFFECTS_READY")
 	return true

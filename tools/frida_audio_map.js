@@ -10,7 +10,7 @@
 //   ② **事件身份**：4 条订阅的 `dyn FnMut` 胶合 shim(`0x4bf400/0x4bf420/0x4bf440/0x4bf460`)
 //      与 4 个处理方法(`0x4bf090/0x4bf340/0x4bf480/0x4bef20`) 的入口，读 payload 的
 //      tag / `+0x1c` u32 / `+0x20` u8，并抓**调用者的返回地址**（= 事件派发方）。
-//   ③ **播放时刻**：`AudioStreamPlayer::play`(`0x8ae4c0`) 每次调用 + 当前 tick。
+//   ③ **播放时刻**：`AudioStreamPlayer::play`(`0x8ae4c0`) 每次调用 + 最近的 tick 入口标记。
 //      tick 读 `GraphwarTickHandler[+0x40]`（`0x519840` 的 `rdi` 缓存下来），
 //      不读墙钟 —— 软渲染下帧率会抖，墙钟不能当对齐轴。
 //
@@ -242,7 +242,8 @@ function install() {
     });
   }
 
-  // ④ tick：只更新 curTick（60/s，逐次入库会淹掉真数据）
+  // ④ 记录 tick 入口值。0x519878..0x51987d 随即将 +0x40 加一。
+  // 后续 play 沿用此标记。不能把它当作播放时处理器内部的当前刻。
   Interceptor.attach(A.tick, {
     onEnter() {
       bump('tick');

@@ -9,6 +9,10 @@ linux	end	android	module	owner	method	hard	probe
 0x4b9a70	0x4b9e63	0x4bf880	entity_drawer	EntityDrawer	draw_offset_triangle	—	tools/entity_ring_oracle.py
 0x4bded0	0x4be270	0x4c3408	graphwar_plane	GraphwarPlane	clear_state	—	tools/plane_state_oracle.py
 0x4be270	0x4be3d1	0x4c378c	graphwar_plane	GraphwarPlane	update_entities	—	tools/plane_state_oracle.py
+0x4bed70	0x4bef17	0x4c4144	graphwar_audio_control	EffectAudioData	new	—	tools/audio_control_oracle.py
+0x4bf000	0x4bf086	0x4c439c	graphwar_audio_control	GraphwarAudioControl	set_hidden_muted	—	tools/audio_control_oracle.py
+0x4bf340	0x4bf3fc	0x4c46f4	graphwar_audio_control	GraphwarAudioControl	soldier_info_event	—	tools/audio_control_oracle.py
+0x4bf480	0x4bf541	0x4c488c	graphwar_audio_control	GraphwarAudioControl	entity_removed_event	—	tools/audio_control_oracle.py
 0x4eb450	0x4eb82b	0x444d2c	effect_drawer	EffectDrawer	step_effect	—	tools/effect_drawer_oracle.py
 0x4eb830	0x4eb920	0x44510c	math_function	MathFunction	remove_offset	0x4eb86a	tools/function_token_oracle.py
 0x4eb920	0x4eb9cb	0x44520c	math_function	MathFunction	evaluate_token	0x4eb94b	tools/function_token_oracle.py

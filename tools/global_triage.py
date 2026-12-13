@@ -850,7 +850,7 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 17 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 21 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     out, files = {}, {}
     prev_end = 0
@@ -1804,6 +1804,9 @@ def _denom_ours_lookup(module, method, own_idx, all_idx, own_fn=None, all_fn=Non
     """
     if not method or method == "_":
         return "missing", ""
+    # 构造器还有同名控制器和 PCM 状态方法，核对实机播放器记录。
+    if module == "graphwar_audio_control" and method == "new":
+        return _denom_typed_lookup(module, "EffectAudioData", method, own_idx, all_idx)
     if module == "graphwar_player_config" and method in ("new", "load"):
         return _denom_typed_lookup(module, "GraphwarPlayerConfig", method, own_idx, all_idx)
     # 同名函数还出现在 PlaneIntent、GraphwarPlaneCore 和 EntityDrawerHost。

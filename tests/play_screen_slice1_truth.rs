@@ -13,7 +13,7 @@ use gw2_rebuild::function_history_recorder::FunctionData;
 use gw2_rebuild::graphwar_audio_control::{
     audio_asset_candidates, humm_phase_step, sample_humm_pcm_f32, sample_humm_pcm_i16,
     synthesize_humm_frames_f32, synthesize_humm_frames_i16, AudioControlHost, GraphwarAudioControl,
-    HummStreamState, SoundSlot, GAME_STATE_CLEAR, HUMM_PAUSED_SENTINEL, HUM_BUFFER_LENGTH,
+    HummStreamState, SoundSlot, GAME_STATE_CLEAR, HUMM_RUNNING_NANOS, HUM_BUFFER_LENGTH,
     HUM_HEIGHT_DIVISOR, HUM_MIX_RATE, HUM_MOD_DEPTH, HUM_POINTS_PER_TICK, HUM_SLOPE_SCALE,
     HUM_TICKS_PER_SAMPLE, MUTE_BUTTON_NODE, MUTE_BUTTON_OFFSET, MUTE_ICON_PATH, PCM_FULL_SCALE,
     SOUND_PARENT_OFFSET, TEXTURE_LOADER_OFFSET, UNMUTE_ICON_PATH,
@@ -688,7 +688,7 @@ fn audio_constants_and_layout_offsets_match_arm64_and_x86() {
     assert_eq!(HUM_HEIGHT_DIVISOR, 15.0);
     assert_eq!(HUM_SLOPE_SCALE, -0.5);
     assert_eq!(HUM_POINTS_PER_TICK, 30.0);
-    assert_eq!(HUMM_PAUSED_SENTINEL, 1_000_000_000);
+    assert_eq!(HUMM_RUNNING_NANOS, 1_000_000_000);
     assert_eq!(TEXTURE_LOADER_OFFSET, 0x20);
     assert_eq!(SOUND_PARENT_OFFSET, 0x60);
     assert_eq!(MUTE_BUTTON_OFFSET, 0x70);
@@ -737,7 +737,6 @@ fn humm_pitch_modulation_and_linear_interpolation_match_disassembly() {
 struct MockAudioHost {
     has_client: bool,
     now_tick: u32,
-    fractional_tick: f32,
     tick_override_nanos: u32,
     active_fns: Vec<u32>,
     trajectories: BTreeMap<u32, (u32, Vec<(f64, f64)>)>,
@@ -759,9 +758,6 @@ impl AudioControlHost for MockAudioHost {
     fn now_tick(&self) -> u32 {
         self.now_tick
     }
-    fn fractional_tick(&self) -> f32 {
-        self.fractional_tick
-    }
     fn tick_override_nanos(&self) -> u32 {
         self.tick_override_nanos
     }
@@ -780,38 +776,27 @@ impl AudioControlHost for MockAudioHost {
     fn free_humm_player(&mut self, id: u32) {
         self.humm_states.remove(&id);
     }
-    fn humm_frames_available(&mut self, _id: u32) -> usize {
-        self.humm_avail
-    }
-    fn function_trajectory(&self, id: u32) -> Option<(u32, Vec<(f64, f64)>)> {
-        self.trajectories.get(&id).cloned()
-    }
-    fn pump_humm_frames(
-        &mut self,
-        id: u32,
-        active_tick: u32,
-        points: &[(f64, f64)],
-        frames_available: usize,
-    ) -> usize {
+    fn pump_humm_frames(&mut self, id: u32) -> usize {
+        let (active_tick, points) = &self.trajectories[&id];
         let Some(state) = self.humm_states.get_mut(&id) else {
             return 0;
         };
         let frames =
-            synthesize_humm_frames_i16(&self.humm_pcm, points, active_tick, state, frames_available);
+            synthesize_humm_frames_i16(&self.humm_pcm, points, *active_tick, state, self.humm_avail);
         let n = frames.len();
         self.pushed_buffers.push((id, n));
         n
     }
-    fn is_effect_playing(&self, index: usize) -> bool {
+    fn is_effect_playing(&self, index: usize, _: &SoundSlot) -> bool {
         self.effect_playing.get(index).copied().unwrap_or(false)
     }
-    fn play_effect(&mut self, index: usize) {
+    fn play_effect(&mut self, index: usize, _: &mut gw2_rebuild::graphwar_audio_control::EffectAudioData) {
         self.effect_play_calls.push(index);
         if let Some(flag) = self.effect_playing.get_mut(index) {
             *flag = true;
         }
     }
-    fn free_effect(&mut self, index: usize) {
+    fn free_effect(&mut self, index: usize, _: &mut SoundSlot) {
         self.effect_playing.remove(index);
         self.effect_freed_count += 1;
     }
@@ -856,10 +841,9 @@ fn audio_process_pumps_humm_and_drains_effect_queue_by_start_tick() {
     let mut host = MockAudioHost {
         has_client: true,
         now_tick: 100,
-        fractional_tick: 101.0,
-        tick_override_nanos: 0,
+        tick_override_nanos: HUMM_RUNNING_NANOS,
         active_fns: vec![7],
-        trajectories: BTreeMap::from([(7, (100, pts))]),
+        trajectories: BTreeMap::from([(7, (99, pts))]),
         humm_avail: 64,
         humm_pcm: vec![0, 16384, 32767, -16384],
         ..Default::default()
@@ -873,37 +857,40 @@ fn audio_process_pumps_humm_and_drains_effect_queue_by_start_tick() {
     audio.effect_info_event(1, 150);
     host.effect_playing.push(false);
 
-    // 帧 1（tick=100）：spawn humm #7、推送帧；#0/#1 开播并保持在队中；#2 未到点保持未启动
+    // 帧 1（tick=100）：spawn humm #7、推送帧；只播 #0，#1 同轮到期后释放，#2 留到未来
     let r1 = audio.process(&mut host);
     assert!(r1.ran);
     assert_eq!(r1.humm_spawned, vec![7]);
     assert!(r1.humm_frames_pushed > 0);
-    assert_eq!(r1.effects_started, 2);
-    assert_eq!(r1.effects_freed, 0);
-    assert_eq!(audio.pending(), 3);
-    assert!(audio.queue[0].started && audio.queue[1].started && !audio.queue[2].started);
+    assert_eq!(r1.effects_started, 1);
+    assert_eq!(r1.effects_freed, 1);
+    assert_eq!(host.effect_play_calls, [0]);
+    assert_eq!(audio.pending(), 2);
+    assert!(audio.queue[0].started && !audio.queue[1].started);
+    assert_eq!(audio.queue[1].slot, SoundSlot::Squash);
+    assert_eq!(host.humm_states[&7].base_tick, 100.0);
 
-    // 暂停帧：tick_override_nanos == 1_000_000_000 ⇒ 不再推送 humm 帧
-    host.tick_override_nanos = HUMM_PAUSED_SENTINEL;
+    // 有冻结时刻，暂停推帧。
+    host.tick_override_nanos = 0;
     let r_pause = audio.process(&mut host);
     assert_eq!(r_pause.humm_frames_pushed, 0);
 
     // 帧 2（tick=120）：#0 播完（is_playing=false）⇒ 被 retain 清理释放；#7 结束 ⇒ humm 被释放
-    host.tick_override_nanos = 0;
+    host.tick_override_nanos = HUMM_RUNNING_NANOS;
     host.now_tick = 120;
     host.active_fns.clear();
     host.effect_playing[0] = false;
     let r2 = audio.process(&mut host);
     assert_eq!(r2.humm_freed, vec![7]);
     assert_eq!(r2.effects_freed, 1);
-    assert_eq!(audio.pending(), 2);
-    assert_eq!(audio.queue[0].slot, SoundSlot::Explosion);
-    assert_eq!(audio.queue[1].slot, SoundSlot::Squash);
+    assert_eq!(audio.pending(), 1);
+    assert_eq!(audio.queue[0].slot, SoundSlot::Squash);
+    assert_eq!(host.effect_play_calls, [0]);
 
     // 帧 3（tick=150）：#2 到点开播；随后 game_state_event(1) 一次性清空队列
     host.now_tick = 150;
     let r3 = audio.process(&mut host);
     assert_eq!(r3.effects_started, 1);
-    assert_eq!(audio.game_state_event(GAME_STATE_CLEAR), 2);
+    assert_eq!(audio.game_state_event(GAME_STATE_CLEAR), 1);
     assert_eq!(audio.pending(), 0);
 }

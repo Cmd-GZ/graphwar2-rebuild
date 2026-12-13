@@ -28,7 +28,7 @@ python3 tools/function_coverage.py --stats
 | **`M1_strict` / `M1_1to1`** | `424 / 527 = 80.5%` / `316 / 527 = 60.0%` | F1 中类型检查为 ok 或 ok-free / 按我方落点去重的 1:1 上限（30 个目标由多个原版地址共用） |
 
 - **分母 527**。`F1 = 426`，`F2 = 0`，`F3 = 101`，`F4 = 0`。全量台账排除 101 条，含 74 条 gdext 胶水、18 条标准库实例、2 条 Ghidra 拆分、7 条 `na:other`。F3 的匹配子类分为缺边界 7、未匹配 35、na 子类 59，查全量 `na` 列后 101 条均在排除范围。`0x3caa20` 经确认属于 `Vec::retain`，登记后按 N1 排除，见 [验证 §37](06-verification.md#37-更新函数与提前提交)。子类不适合直接当作待手写清单。
-- **全局起点**。`fixtures/global_triage.tsv` 中的 440 个 `implemented` 包含 426 条 F1、12 个没有项目行号的入口、2 个行号落在切段里的入口。后两项不并入 527 分子，也不与 Android 的 132 个源码组相加。见 [验证 §42–43](06-verification.md)。
+- **全局起点**。`fixtures/global_triage.tsv` 中的 444 个 `implemented` 包含 426 条 F1、16 个没有项目行号的入口、2 个行号落在切段里的入口。后两项不并入 527 分子，也不与 Android 的 132 个源码组相加。见 [验证 §42–44](06-verification.md)。
 
 - **F1 地址审计**。`python3 tools/impl_audit.py --check` 复算 `S-A = 72`（F1 且 `pin=addr`），`keep 72`，其余判词均为零。此项检查落点，不代替行为对拍。
 - **准备页**。原版 `0x4cf670` 安装的 `0x4d1f10`、`0x4d2600`、`0x4d2f70` 各自落到 `GraphwarSetupControl` 上的独立方法。聊天和状态由后端事件直接驱动，见 [验证 §36](06-verification.md)。

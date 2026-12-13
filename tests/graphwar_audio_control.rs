@@ -21,7 +21,6 @@
 
 use gw2_rebuild::events;
 
-use gw2_rebuild::graphwar_event_handler;
 use gw2_rebuild::graphwar_audio_control;
 
 use graphwar_audio_control::*;
@@ -206,7 +205,8 @@ fn mute_is_the_or_of_two_flags() {
     assert_eq!(MUTED_OFFSET, 0xd0);
     assert_eq!(HIDDEN_MUTED_OFFSET, 0xd1);
     assert_eq!(MASTER_BUS, "Master");
-    assert_eq!(GraphwarAudioControl::SIZE, 0xf0);
+    assert_eq!(GraphwarAudioControl::SIZE, 0xd8);
+    assert_eq!(GraphwarAudioControl::RC_SIZE, 0xf0);
 }
 
 /// `humm.wav` 那条链路的常量：16000 Hz / 0.1 s / 32767 归一化。
@@ -231,3 +231,6 @@ fn payload_offsets() {
     assert_eq!(GAME_STATE_OFFSET, 0x08);
     assert_eq!(GAME_STATE_CLEAR, 1);
 }
+
+#[path = "support/audio_control.rs"]
+mod original_calls;
