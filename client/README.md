@@ -9,7 +9,7 @@
 3. 首次构建需联网。窗口会显示资源校验、工具准备、Rust 编译和 Godot 导入的进度。完成后自动启动。
 4. 以后双击 **`play.cmd`** 直接玩。更新仓库后再跑一次 `build.cmd`，已有的资源通过校验后会复用。
 
-首次构建使用系统 PowerShell。没有 Rust 时脚本会下载独立工具链，无需管理员权限、Visual Studio 或全局安装 Python。全新环境建议留出 4 GB 空间。下载需要能访问 python.org、GitHub、static.rust-lang.org 和 crates.io。
+首次构建使用系统 PowerShell。没有 Rust 时脚本会下载独立工具链，无需管理员权限、Visual Studio 或全局安装 Python。全新环境建议留出 4 GB 空间。Python 和 GitHub 都有备用下载地址。首次安装独立 Rust 仍需访问 `static.rust-lang.org`，缺少的 Cargo 包从 `crates.io` 下载。
 
 在命令提示符中也可以指定路径。
 
@@ -20,6 +20,24 @@ build.cmd --select
 build.cmd --offline --build-only
 play.cmd
 ```
+
+### 网络慢或下载失败
+
+通常直接双击 `build.cmd` 即可。窗口会显示当前站点、下载进度和失败原因。
+
+- **Python**　先连 python.org，再依次试[阿里云](https://mirrors.aliyun.com/python-release/windows/)和[华为云](https://mirrors.huaweicloud.com/python/3.14.11/)。等待响应或传输停顿 15 秒、单站总计超过 2 分钟、HTTP 报错或 SHA-256 校验失败都会换源。
+- **GitHub**　Godot 压缩包优先从 GitHub 下载，失败后尝试 [gh-proxy.org](https://gh-proxy.org/)，所有来源都按同一 SHA-512 校验。Cargo 取不到锁定的 `minimp4.rs` 时也会用该代理。已有代理缓存可以直接复用。代理只接收上述公开资源的请求，不需要账号或令牌。
+
+如果已知 GitHub 直连不可用，可以在仓库目录的**命令提示符（cmd）**里运行下面两行，跳过直连等待。
+
+```bat
+set "GW2_GITHUB=proxy"
+build.cmd
+```
+
+PowerShell 中先运行 `$env:GW2_GITHUB = "proxy"`，再运行 `.\build.cmd`。关闭窗口后设置失效。默认值 `auto` 表示自动切换，`direct` 只使用 GitHub 直连。Linux 的 `build.sh` 同样支持该变量。它不影响 Python、Rust 组件、crates.io 或游戏联机。
+
+如果三个 Python 站点都失败，可手动下载 [python-3.14.11-embed-amd64.zip](https://mirrors.aliyun.com/python-release/windows/python-3.14.11-embed-amd64.zip)，原样保存到仓库下的 `.gw2-build\downloads\`，不用解压，再运行 `build.cmd`。脚本仍会校验文件。也可以设置 `GW2_PYTHON` 指向已有的 Python 3.9+ 可执行文件。
 
 ## Linux x86_64
 
@@ -45,7 +63,7 @@ play.cmd
 
 - **选择了不匹配的包**　确认选择的是原版 2.0.60 游戏文件。源码 ZIP、安装向导和单独的 DLL 都不能作为资源包。下次使用 `--select` 重选。
 - **已有 Rust 但提示缺链接器**　Windows 下运行 `build.cmd --portable`，改用独立的 GNU 工具链。此选项也适用于装了 Rust 但缺少 MSVC 构建工具的机器。
-- **下载失败**　检查上面列出的站点能否访问，恢复网络后重跑。`--offline` 仅使用现有下载和 Cargo 缓存。`--build-only` 完成检查后退出，便于阅读终端输出。
+- **下载失败**　先看[失败站点和备用方案](#网络慢或下载失败)。`--offline` 仅使用现有下载和 Cargo 缓存。`--build-only` 完成检查后退出，便于阅读终端输出。
 - **指定本地工具**　`GW2_PYTHON` 可指向 Python 可执行文件，`GODOT` 可指向 Godot 4.7.2 stable，`GW2_PCK` 可指向游戏包。也可在每次构建或启动时传 `--godot 路径`。
 - **Global 列表为空**　进入 Battle 时，桌面端会从 `https://graphwar.com/graphwar_II_ip.txt` 读取目录地址。请确认网络允许访问该网址和它返回的 TCP 地址，再退出大厅重新进入。`GW2_BROKER_ADDR` 可以指定目录服务器的 `IP:端口`，请勿填入游戏房间的地址。只玩本地时可在启动前设为 `off`。构建参数 `--offline` 仅限制构建期间的下载。
 - **曲线边缘有锯齿**　桌面默认使用 Godot 的桌面渲染器。Linux 上若看到 `switching to OpenGL 3` 和 `2D MSAA is not yet supported for GLES3`，请在反馈里附上显卡和渲染器日志。详见[实帧对比](../docs/16-client.md)。

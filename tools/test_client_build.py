@@ -103,6 +103,79 @@ class Package(TempCase):
 
 
 class Installation(TempCase):
+    def test_github_release_fallback_and_shared_cache(self):
+        url = "https://github.com/godotengine/godot-builds/releases/download/test/godot.zip"
+        data = b"verified archive"
+        digest = hashlib.sha512(data).hexdigest()
+        for failure in (TimeoutError("no response"), BytesIO(b"bad mirror page")):
+            with self.subTest(failure=failure), TemporaryDirectory() as tmp, \
+                    patch.object(toolchain, "CACHE", Path(tmp)), \
+                    patch.dict(os.environ, GW2_GITHUB="auto"), \
+                    patch.object(toolchain, "urlopen", side_effect=[failure, BytesIO(data)]) as fetch:
+                cached = toolchain.download(url, digest, False, github_release=True)
+                self.assertEqual(cached.read_bytes(), data)
+                self.assertEqual([c.args[0] for c in fetch.call_args_list], [url, toolchain.GITHUB_PROXY + url])
+                self.assertEqual(toolchain.download(url, digest, True, github_release=True), cached)
+                self.assertEqual(list(Path(tmp).iterdir()), [cached])
+
+    def test_github_modes_and_checksum_failure(self):
+        url = "https://github.com/godotengine/godot-builds/releases/download/test/godot.zip"
+        digest = hashlib.sha512(b"trusted").hexdigest()
+        for mode, expected in (("direct", url), ("proxy", toolchain.GITHUB_PROXY + url)):
+            with self.subTest(mode=mode), patch.dict(os.environ, GW2_GITHUB=mode), \
+                    patch.object(toolchain, "CACHE", self.tmp), \
+                    patch.object(toolchain, "urlopen", return_value=BytesIO(b"bad")) as fetch:
+                with self.assertRaisesRegex(ValueError, "校验失败"):
+                    toolchain.download(url, digest, False, github_release=True)
+                fetch.assert_called_once_with(expected, timeout=15)
+                self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_cargo_proxy_pins_only_the_locked_repository(self):
+        config = toolchain.CARGO_PROXY.read_text(encoding="utf-8")
+        lock = (toolchain.ROOT / "Cargo.lock").read_text(encoding="utf-8")
+        source, = {line for line in lock.splitlines() if line.startswith('source = "git+')}
+        url, locked = source.removeprefix('source = "git+').rstrip('"').split("?rev=")
+        rev, resolved = locked.split("#")
+        self.assertEqual(url, toolchain.GIT_DEPENDENCY)
+        self.assertEqual(rev, resolved)
+        self.assertEqual(config.count(f'rev = "{rev}"'), 2)
+        self.assertIn(f'git = "{url}"', config)
+        self.assertIn(f'git = "{toolchain.GITHUB_PROXY}{url}"', config)
+        self.assertNotIn("crates-io", config)
+
+    def test_cargo_retries_only_the_pinned_git_failure(self):
+        git_error = f"  unable to update {toolchain.GIT_DEPENDENCY}?rev=test"
+        for message in (git_error, "failed to download reqwest", "could not compile gw2-rebuild"):
+            with self.subTest(message=message), patch.dict(os.environ, GW2_GITHUB="auto"), \
+                    patch.object(toolchain.subprocess, "run") as run, \
+                    patch.object(toolchain.subprocess, "Popen") as popen, redirect_stderr(StringIO()):
+                run.return_value.returncode = 1  # No usable offline proxy cache.
+                proc = popen.return_value.__enter__.return_value
+                proc.stderr = [message]
+                proc.returncode = 101
+                result = toolchain.run_cargo("cargo", "host", {}, False)
+                self.assertNotIn("--config", popen.call_args.args[0])
+                if message == git_error:
+                    self.assertEqual(result, 1)
+                    self.assertEqual(run.call_count, 2)
+                    self.assertEqual(run.call_args.args[0][-2:], ["--config", toolchain.CARGO_PROXY])
+                else:
+                    self.assertEqual(result, 101)
+                    self.assertEqual(run.call_count, 1)
+
+    def test_cargo_cached_proxy_and_explicit_modes(self):
+        for mode in ("auto", "direct", "proxy"):
+            with self.subTest(mode=mode), patch.dict(os.environ, GW2_GITHUB=mode), \
+                    patch.object(toolchain.subprocess, "run") as run:
+                run.return_value.returncode = 0
+                self.assertEqual(toolchain.run_cargo("cargo", "host", {}, True), 0)
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual([c[1] for c in commands], ["tree", "build"] if mode == "auto" else ["build"])
+                for cmd in commands:
+                    self.assertIn("--locked", cmd)
+                    self.assertIn("--offline", cmd)
+                    self.assertEqual(toolchain.CARGO_PROXY in cmd, mode != "direct")
+
     def test_windows_text_checkout(self):
         source, stage = self.tmp / "client", self.tmp / "build"
         (source / "src/views").mkdir(parents=True)

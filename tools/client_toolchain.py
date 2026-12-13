@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+from time import monotonic
 from urllib.request import urlopen
 from zipfile import ZipFile
 
@@ -29,6 +30,9 @@ RUST_COMPONENTS = {
 }
 # https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/SHA512-SUMS.txt
 GODOT = "4.7.2"
+GITHUB_PROXY = "https://gh-proxy.org/"
+GIT_DEPENDENCY = "https://github.com/darkskygit/minimp4.rs"
+CARGO_PROXY = ROOT / "tools/cargo-github-proxy.toml"
 ENGINE = f"Godot_v{GODOT}-stable_" + ("win64.exe" if WINDOWS else "linux.x86_64")
 ENGINE_SHA = (
     "83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb7"
@@ -38,7 +42,14 @@ ENGINE_SHA = (
 )
 
 
-def download(url, digest, offline):
+def github_mode():
+    mode = os.environ.get("GW2_GITHUB", "auto").strip().lower()
+    if mode not in ("auto", "direct", "proxy"):
+        raise ValueError("GW2_GITHUB 仅支持 auto、direct 或 proxy")
+    return mode
+
+
+def download(url, digest, offline, *, github_release=False):
     """Only publish a complete archive whose digest matches a pinned release."""
     dest = CACHE / url.rsplit("/", 1)[-1]
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -54,18 +65,38 @@ def download(url, digest, offline):
         return dest
     if offline:
         raise ValueError(f"离线缓存缺失或损坏，请先联网运行一次或校验 {dest}")
-    print(f"下载并校验 {url}", flush=True)
+    sources = [url]
+    if github_release:
+        mode = github_mode()
+        if mode != "direct":
+            sources = ([url] if mode == "auto" else []) + [GITHUB_PROXY + url]
+    errors = []
     with TemporaryDirectory(dir=CACHE) as tmp:
         partial = Path(tmp) / dest.name
-        try:
-            with urlopen(url, timeout=90) as src, partial.open("wb") as out:
-                shutil.copyfileobj(src, out, 1024 * 1024)
-        except (OSError, HTTPException) as error:
-            raise ValueError(f"下载失败。也可手动将 {url} 保存到 {dest} 再重试。\n{error}") from error
-        if not valid(partial):
-            raise ValueError(f"{dest.name} 校验失败，未使用下载内容")
-        partial.replace(dest)
-    return dest
+        for source in sources:
+            print(f"下载并校验 {source}", flush=True)
+            try:
+                started = monotonic()
+                report = started + 3
+                with urlopen(source, timeout=15 if github_release else 90) as src, partial.open("wb") as out:
+                    while block := src.read1(256 * 1024):
+                        out.write(block)
+                        now = monotonic()
+                        if github_release and now - started >= 600:
+                            raise TimeoutError("单站下载超过 10 分钟")
+                        if now >= report:
+                            print(f"  已下载 {out.tell() / 1048576:.1f} MiB", flush=True)
+                            report = now + 3
+                if not valid(partial):
+                    raise ValueError(f"{dest.name} 校验失败，未使用下载内容")
+            except (OSError, HTTPException, ValueError) as error:
+                errors.append(f"{source} 下载失败。{error}")
+                if source != sources[-1]:
+                    print(f"{errors[-1]}，尝试下一个站点。", flush=True)
+                continue
+            partial.replace(dest)
+            return dest
+    raise ValueError("\n".join(errors) + f"\n也可手动将 {url} 保存到 {dest} 再重试。")
 
 
 def godot_path(explicit, offline):
@@ -79,7 +110,7 @@ def godot_path(explicit, offline):
             engine = existing
         else:
             url = f"https://github.com/godotengine/godot-builds/releases/download/{GODOT}-stable/{ENGINE}.zip"
-            package = download(url, ENGINE_SHA, offline)
+            package = download(url, ENGINE_SHA, offline, github_release=True)
             TOOLS.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=TOOLS) as tmp, ZipFile(package) as archive:
                 root = Path(tmp) / "godot"
@@ -153,6 +184,36 @@ def local_rust():
     return None
 
 
+def run_cargo(cargo, host, env, offline):
+    """Use Cargo source replacement for the single locked GitHub dependency."""
+    common = ["--locked", "--target", host, "--no-default-features", "--features", "gdext-bindings"]
+    command = [cargo, "build", "--release", "--lib", "--target-dir", WORK / "target", *common]
+    if offline:
+        command.append("--offline")
+    mode = github_mode()
+    proxy = ["--config", CARGO_PROXY]
+    if mode == "direct":
+        return subprocess.run(command, cwd=ROOT, env=env).returncode
+    if mode == "auto":
+        # Cargo keys its Git cache by URL. Reuse an already cached proxy checkout
+        # without making players wait for an unreachable origin on every build.
+        probe = [cargo, "tree", "--offline", "--depth", "0", *common, *proxy]
+        if subprocess.run(probe, cwd=ROOT, env=env, capture_output=True).returncode == 0:
+            return subprocess.run([*command, *proxy], cwd=ROOT, env=env).returncode
+        # Keep diagnostics live. Never retry compiler or registry failures.
+        git_error = False
+        with subprocess.Popen(command, cwd=ROOT, env=env, stderr=subprocess.PIPE,
+                              encoding="utf-8", errors="replace") as proc:
+            for line in proc.stderr:
+                print(line, end="", file=sys.stderr, flush=True)
+                if "unable to update " + GIT_DEPENDENCY + "?" in line:
+                    git_error = True
+        if proc.returncode == 0 or not git_error:
+            return proc.returncode
+    print("使用 gh-proxy.org 对应的 minimp4.rs 依赖源，仍按 Cargo.lock 锁定提交。", flush=True)
+    return subprocess.run([*command, *proxy], cwd=ROOT, env=env).returncode
+
+
 def compile_library(offline, portable):
     host = None if portable else local_rust()
     if host == TRIPLE and not all(shutil.which(t) for t in ("dlltool", "as", "gcc")):
@@ -173,16 +234,11 @@ def compile_library(offline, portable):
         cargo = "cargo"
     if not WINDOWS and not shutil.which("cc"):
         raise ValueError("缺少链接器 cc，请安装系统构建工具，例如 Debian 的 build-essential")
-    target = WORK / "target"
-    command = [cargo, "build", "--locked", "--release", "--lib", "--target", host,
-               "--target-dir", target, "--no-default-features", "--features", "gdext-bindings"]
-    if offline:
-        command.append("--offline")
     print(f"编译 {host}，首次构建可能需要几分钟", flush=True)
-    if subprocess.run(command, cwd=ROOT, env=env).returncode:
+    if run_cargo(cargo, host, env, offline):
         hint = "。本机工具链缺少组件时可加 --portable" if WINDOWS and cargo == "cargo" else ""
         raise ValueError("Cargo 构建失败，请检查上面的错误" + hint)
-    lib = target / host / "release" / ("gw2_rebuild.dll" if WINDOWS else "libgw2_rebuild.so")
+    lib = WORK / "target" / host / "release" / ("gw2_rebuild.dll" if WINDOWS else "libgw2_rebuild.so")
     if not lib.is_file():
         raise ValueError(f"编译未生成预期的库 {lib}")
     return lib

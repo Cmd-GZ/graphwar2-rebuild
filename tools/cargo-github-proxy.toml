@@ -1,0 +1,9 @@
+# Only for the player build. Keep both revisions in sync with Cargo.lock.
+[source.minimp4-direct]
+git = "https://github.com/darkskygit/minimp4.rs"
+rev = "f528d5dba523f926b575c1f1f60274233890d0c7"
+replace-with = "minimp4-cn"
+
+[source.minimp4-cn]
+git = "https://gh-proxy.org/https://github.com/darkskygit/minimp4.rs"
+rev = "f528d5dba523f926b575c1f1f60274233890d0c7"

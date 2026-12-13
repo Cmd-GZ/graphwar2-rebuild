@@ -11,10 +11,22 @@
 1. `tools/build_client.py` 在 `.gw2-build/` 中创建临时工程。即使 Git 把 45 个符号链接检出为普通文本，也从 `client/src/views/` 和 `client/tools/recovered_ad_holder_stub.gd` 复制真实脚本。无需修改 Git 全局设置。
 2. 按[原始清单与客户端清单](17-resources.md)准备资源。ZIP 只读取唯一的 `Graphwar.exe` 或 `Graphwar.pck` 成员，目录其他内容不会写到磁盘。
 3. Windows 首次启动用 PowerShell 获取 [Python 3.14.11 嵌入包](https://www.python.org/downloads/release/python-31411/)。本机无合适 Rust 或传入 `--portable` 时，在项目内准备 [Rust 1.99.0 GNU](https://static.rust-lang.org/dist/channel-rust-1.99.0.toml) 的 cargo、rustc、rust-std、rust-mingw 和 llvm-tools。扩展用 `rust-lld` 链接，导入库使用 LLVM 的 dlltool 入口。Linux 使用本机 Rust、Cargo 和 `cc`。工具包下载后校验 SHA-256，[Godot 4.7.2](https://godotengine.org/download/archive/4.7.2-stable/) 另按[官方 SHA-512 清单](https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/SHA512-SUMS.txt)核对。
-4. `cargo build --locked --release --lib --no-default-features --features gdext-bindings` 构建实际加载的控制器。工具指定目标三元组和独立的 `.gw2-build/target`。桌面试玩目前没有调用视频编码器，故省去 `video-codecs` 的 C++ 与 libclang 编译。常规默认构建仍启用该功能。Cargo 在新缓存上仍会访问锁文件中指定的 Git 仓库。
+4. `cargo build --locked --release --lib --no-default-features --features gdext-bindings` 构建实际加载的控制器。工具指定目标三元组和独立的 `.gw2-build/target`。桌面试玩目前没有调用视频编码器，故省去 `video-codecs` 的 C++ 与 libclang 编译。常规默认构建仍启用该功能。Cargo 解析锁文件时仍可能需要读取可选依赖 `minimp4.rs` 的 Git 仓库。
 5. 放入 DLL 或 SO 后运行 `--headless --import`，再由 `tools/client_smoke.gd` 实例化主场景，检查 Rust 类、主菜单、实体绘制节点、贴图、字体和六个游戏音频。仅当退出码为零、没有错误且出现 `GW2_CLIENT_READY` 时，替换 `.gw2-build/client/`。若换入失败则恢复旧工程。`--play` 校验资源后直接启动，不编译。
 
+**下载与校验**　Windows 的 `build.cmd` 只为引导脚本的 PowerShell 子进程指定 `-ExecutionPolicy Bypass`，不会改写机器或用户的执行策略。`tools/bootstrap_python.ps1` 先检查缓存，再依次尝试 python.org、[阿里云](https://mirrors.aliyun.com/python-release/windows/)和[华为云](https://mirrors.huaweicloud.com/python/3.14.11/)。响应和每次读数据各等待至多 15 秒，单站限时 120 秒。只有 SHA-256 正确才替换 ZIP，并在临时目录解压。`--offline` 与 `--play` 禁止引导脚本联网。`GW2_PYTHON` 或已装好的本地解释器优先。
+
+**GitHub 回退范围**　`tools/client_toolchain.py` 支持 `GW2_GITHUB=auto`（默认）、`direct` 和 `proxy`，用法见[玩家指南](../client/README.md#网络慢或下载失败)。仅 Godot Release ZIP 和锁定的公开 Git 仓库使用 [gh-proxy.org](https://gh-proxy.org/)。
+
+- ZIP 两个来源共享文件名和固定 SHA-512。联网时套接字超时设为 15 秒，读取过程中检查单站 10 分钟的总时长。网络错误或摘要不符会触发自动回退。
+- Cargo 的 Git 缓存按 URL 分开保存。自动模式先用 `cargo tree --offline` 检查代理缓存是否齐全，否则尝试正常构建。只有锁定仓库更新失败才换源。`tools/cargo-github-proxy.toml` 由单次 Cargo 命令通过 `--config` 加载，两个源指定相同的完整提交号。保留 `--locked` 和调用者的 `--offline`，不写全局 Git 或 Cargo 配置。升级该依赖时同步修改代理配置并复跑构建测试。
+- `static.rust-lang.org` 与 `crates.io` 仍走原有路径。GitHub 代理无法修复这两个站点的访问错误。
+
 〔观测〕Linux x86_64 和 Wine 下的 Windows x64 工具链均用无 `.reference/` 的独立检出目录试跑，含中文、空格和 `&`。Linux 以独立 PCK 构建。Windows 以 EXE 构建，另用原版 ZIP 在工具和 Cargo 缓存均空的目录运行 `build.cmd --build-only`。测试通过 Wine 调用 Windows 版 PowerShell 7.4.6，实际下载并校验 Python、Godot 与五个 Rust 组件，完成编译、导入和主场景检查。还单独核验了文件选择框、文本形式的符号链接、离线复用与 `play.cmd` 进入可见主菜单。〔未知〕原生 Windows 宿主、系统自带 Windows PowerShell 5.1 和不同显卡驱动仍待实测。上述检查只说明构建与加载路径，不计入源码复原分子。
+
+〔观测〕2026-12-13 在三个站点下载的 Python ZIP 均为 12,663,205 字节，SHA-256 均与脚本固定值相同。在隔离副本中将首站替换成拒绝连接的回环地址，用 Wine 和 Windows 版 PowerShell 7.4.6 分别观察到阿里云下载成功、阿里云返回 HTTP 403 后由华为云下载成功。回环测试另覆盖等待首个响应、正文中断、低速超时、摘要不符和离线禁网。
+
+〔观测〕同次验证从 gh-proxy.org 下载的 Windows 和 Linux Godot ZIP 均通过固定的 SHA-512 校验。Wine 测试目录已有 Python ZIP、Rust 组件和部分 crates.io 缓存，尚无 Git 缓存和 Godot。设置 `GW2_GITHUB=proxy` 后用原版 ZIP 构建，Cargo 取回锁定的 `f528d5d`，Godot 返回 `GW2_CLIENT_READY`。取消该变量，再执行 `build.cmd --offline --build-only` 也通过主场景检查。这些结果限于测试网络与 Wine 环境。
 
 〔观测〕`play.cmd` 和 `./build.sh --play` 把首个 `--` 之后的内容作为游戏参数传给 Godot。在隔离副本内用临时启动脚本点击 Create，Windows 经 Wine 运行 `play.cmd -- --server-port=58857 --broadcast-port=0`，Linux 运行 `./build.sh --play -- --server-port 49943 --broadcast-port 0`，游戏中读回的端口分别为 58857 和 49943。正式入口不含该测试脚本。端口的原版行为见[本机服务端](06-verification.md#51-本机服务端与房间广播)。
 
@@ -25,6 +37,8 @@ GW2_PCK="/path/to/Graphwar.pck" \
 GW2_TEST_EXE="/path/to/Graphwar.exe" \
 GW2_TEST_ZIP="/path/to/GraphwarII-Win.zip" \
 python3 tools/test_client_build.py -v
+# 仅监听本机回环，需要 Windows PowerShell 或 pwsh
+python3 tools/test_bootstrap_python.py -v
 ./build.sh --build-only "/path/to/Graphwar.pck"
 ./build.sh --offline --build-only
 ```
