@@ -21,7 +21,7 @@ use gw2_rebuild::graphwar_game_server::{
 };
 use gw2_rebuild::graphwar_local_player_manager::LocalPlayerProfile;
 use gw2_rebuild::graphwar_mode_manager::FunctionMode;
-use gw2_rebuild::graphwar_replay_player::ReplayEvent;
+use gw2_rebuild::graphwar_game_recorder::EventInfo;
 use gw2_rebuild::graphwar_replay_reader::{load_game_at, ReplayReadError};
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::turnstate::GameState;
@@ -60,30 +60,14 @@ fn pump_until(
     pred(clients)
 }
 
-fn load_replay_events(path: &Path) -> Vec<ReplayEvent> {
+fn load_replay_events(path: &Path) -> Vec<EventInfo> {
     let raw = std::fs::read(path).expect("snapshot replay readable");
     parse_replay_events(path, &raw)
 }
 
-fn parse_replay_events(path: &Path, raw: &[u8]) -> Vec<ReplayEvent> {
-    let loaded = load_game_at(&path.to_string_lossy(), raw)
-        .unwrap_or_else(|err| panic!("snapshot {path:?} failed to parse: {err:?}"));
-    loaded
-        .into_iter()
-        .map(|info| {
-            let trimmed = info.event.body.trim();
-            let body = if trimmed.starts_with('{') && trimmed.ends_with('}') && trimmed.len() >= 2 {
-                trimmed[1..trimmed.len() - 1].to_owned()
-            } else {
-                trimmed.to_owned()
-            };
-            ReplayEvent {
-                tick: i64::from(info.tick),
-                kind: info.event.name,
-                body,
-            }
-        })
-        .collect()
+fn parse_replay_events(path: &Path, raw: &[u8]) -> Vec<EventInfo> {
+    load_game_at(&path.to_string_lossy(), raw)
+        .unwrap_or_else(|err| panic!("snapshot {path:?} failed to parse: {err:?}"))
 }
 
 #[test]

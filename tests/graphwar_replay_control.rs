@@ -76,10 +76,9 @@ impl ReplayScreenHost for MiniReplayHost {
 
 fn game_name_event(name: &str) -> EventInfo {
     EventInfo {
-        event: GraphwarEvent {
-            name: "GameNameInfo".to_string(),
-            body: format!("\"game_name\":\"{name}\""),
-        },
+        event: GraphwarEvent::GameNameInfo(gw2_rebuild::graphwar_event::GameNameInfoEvent {
+            game_name: name.to_owned(),
+        }),
         tick: 2,
     }
 }
@@ -158,7 +157,7 @@ fn play_replay_callback_reloads_and_sends_events() {
 
     let received = rx.try_recv().expect("PlayReplayButton 回调应发送事件流");
     assert_eq!(received.len(), 1);
-    assert!(received[0].event.body.contains("Match B"));
+    assert_eq!(received[0], game_name_event("Match B"));
     assert!(rx.try_recv().is_err());
 }
 

@@ -883,10 +883,8 @@ impl ReplayScreenHost for RecordingReplayHost {
 
 fn ev(name: &str, body: &str, tick: u32) -> EventInfo {
     EventInfo {
-        event: GraphwarEvent {
-            name: name.to_string(),
-            body: body.to_string(),
-        },
+        event: GraphwarEvent::deserialize(format!(r#"{{"{name}":{{{body}}}}}"#).as_bytes())
+            .expect("typed lobby event"),
         tick,
     }
 }
@@ -1234,7 +1232,7 @@ fn replay_control_time_mode_button_and_turn_limit_override_and_play_callback() {
     assert_eq!(host.load_games_calls, lg_before + 1);
     let sent = rx.try_recv().expect("通道应收到完整的 Vec<EventInfo>");
     assert_eq!(sent.len(), 3);
-    assert_eq!(sent[2].event.name, "TurnLimitInfo");
+    assert!(matches!(sent[2].event, GraphwarEvent::TurnLimitInfo(_)));
 }
 
 /// 证据（观测）：使用从冻结真实回放语料抽样的原样 JSONL 行，端到端验证

@@ -717,7 +717,7 @@ mod("graphwar_game_client.rs", "graphwar", ("src/graphwar_game_client.rs",), "�
     "36 个函数分 8 类（docs/16 §17）：8 种请求事件判别值 11/12/16/17/18/19/20/21 + 0x48 记录形状 + "
     "add_bot_0..5 -> 3/10/25/100/250/1000 + 0x517690 的 3 订阅名/14 manager；6 个入口函数语义未知")
 mod("graphwar_game_recorder.rs", "graphwar", ("src/graphwar_game_recorder.rs",), "观测",
-    "3：订 32 条服务端广播事件（24 条 *_info_event + 8 条不带 info 的；*_request_event 一条不订）；GameStateInfo==6 EndingGame 上升沿落盘 user://replays/<unix 秒>（gzip + 每行 {event,tick}），==1 Setup 且上一条是 6 时清缓冲（docs/16 §32）")
+    "Linux 0x3d5260 与 Android 0x3d7e3c 注册 32 个订阅。0x3d4fa0 按客户端时钟记录，0x3d5740 写单成员 gzip 后清空，打开失败也清空。见 tools/game_recorder_oracle.py")
 mod("graphwar_game_server.rs", "graphwar", ("src/graphwar_game_server.rs", "src/server.rs"), "逐位",
     "0x4500c0 装配 20 个管理器。GameServerData 120 B，管理器订阅 79 条，房间更新订阅 9 条。"
     "docs/06-verification.md §24 核验原版回调与帧字节，部署、线程调度与传输时序不在逐位口径内。")
@@ -778,9 +778,9 @@ mod("graphwar_remote_event_handler.rs", "graphwar", ("src/graphwar_remote_event_
     "（`impl GraphwarRemoteEventHandler::is_leader`，观测档），`handle_{client,server}_remote_event` 的落码情况见 docs/06-verification.md (6-161/6-163)；"
     "**升的只是档位、判据一个字没动**（`观测` 要求'有 src/ 实现 + 能指到地址'，两条都满足）。仍缺的证据：arm64 2.0.60 对照、0x46d8c0 是哪个单态化实例、调用点分析（docs/06-verification.md (6-80) 遗留 2）")
 mod("graphwar_replay_control.rs", "graphwar", ("src/graphwar_replay_control.rs",), "观测",
-    "4：回放控制；时钟字段仍未解（docs/16 §32.7）")
+    "0x4c6e59 列目录，0x4c70f2 逐份读取布局信息，0x4c69ce..0x4c69ef 点击时用独立读取器重读。共享 80 字节 EventInfo")
 mod("graphwar_replay_player.rs", "graphwar", ("src/graphwar_replay_player.rs",), "观测",
-    "docs/136/142：消息级对拍 400 份回放里 71 份完全一致 ⇒ 已实现但未到逐位")
+    "从读取器直接接管 Vec<EventInfo>。普通推进和跳转的边界分别为 <= 与 <。时钟与原版组合运行的缺口见 docs/16")
 mod("graphwar_root_node.rs", "graphwar", ("src/graphwar_root_node.rs",), "观测",
     "Screen×15 + Command×12 + 0x3af850 切屏决策表 + 构造初值（docs/16 §15.10）；"
     "0x3a5760 主体 20288B 刻意未猜")
@@ -866,7 +866,7 @@ mod("graphwar_game_info.rs", "graphwar", ("src/graphwar_game_info.rs",), "观测
 mod("graphwar_player_config.rs", "graphwar", ("src/graphwar_player_config.rs",), "观测",
     "七个 String/计数/双 bool；六函数状态及存档文本经原版机器码夹具验收；new/load 与 Godot 宿主待复原（docs/16 §26.4）")
 mod("graphwar_replay_reader.rs", "graphwar", ("src/graphwar_replay_reader.rs",), "观测",
-    "2/2：文件归它（FileAccess::open + get_buffer + GzDecoder + StrSearcher 逐行 -> Vec<EventInfo>，被调者里**零时间函数**）；时钟归 replay_player（tick += dt*60*speed）（docs/09 §12）")
+    "Linux 0x3d76f0 保存目录列表，0x3d7950 读取，单成员 gzip，按行解码 80 字节 EventInfo。tools/replay_reader_oracle.py 跑读取与重新保存")
 mod("graphwar_stream_buffer.rs", "graphwar", ("src/graphwar_stream_buffer.rs",), "观测",
     "2/2：**不是 TCP 拆包队列**——内部无字节队列，靠 TcpStream::peek 前瞻：写侧 u16 大端(len)+两段 write_all（限 0xffff）；读侧 peek 2 -> 校验 <=0x1000 -> peek(len+2) 不足即 Ok(None) **一个字节都不消费** -> read_exact 整帧取走。顺带结掉 docs/09 §11.7#4：0x…4a 是「整帧未到」，不是 EOF（docs/09 §12）")
 mod("time_probe.rs", "other", ("src/time_probe.rs",), "观测",

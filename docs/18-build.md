@@ -1,6 +1,6 @@
 # 18 · 构建、GDExtension 集成与跨平台编译
 
-本篇说明如何离线构建 `gw2_rebuild` 动态库（默认零依赖与 `--features gdext-bindings` 官方绑定两种模式）、如何与 Godot 4.7 集成和运行客户端自检，以及 Windows / Android 跨平台编译方法。
+本篇说明如何离线构建 `gw2_rebuild` 动态库、与 Godot 4.7 集成和运行客户端自检，以及 Windows 与 Android 的跨平台编译方法。
 
 ---
 
@@ -10,8 +10,10 @@
 
 | 构建模式 | 命令 | 特点与用途 |
 |---|---|---|
-| 默认（手写 FFI，零依赖） | `cargo build --release --offline` | `src/_scaffold/gdext.rs` 实现 `gdext_rust_init`（`classdb_register_extension_class4` + `GDExtensionClassCreationInfo4`）与 13 个 `gw2_*` C ABI 符号；产物约 400–800 KB；`cargo tree` 零外部依赖 |
-| 官方 gdext 绑定 | `cargo build --release --offline --features gdext-bindings` | `src/_scaffold/gdext_mod.rs` 使用 `godot` crate 0.5.x（与原版同源），支持 `impl IControl::draw` 等虚方法重写；产物约 5.2 MB |
+| 默认（手写 FFI） | `cargo build --release --offline` | `src/_scaffold/gdext.rs` 实现 `gdext_rust_init`。协议、数学解析、时间与回放使用 `serde`、`serde_json`、`regex`、`chrono` 和 `flate2` |
+| 官方 gdext 绑定 | `cargo build --release --offline --features gdext-bindings` | `src/_scaffold/gdext_mod.rs` 使用 `godot` crate 0.5.x，启用客户端与 Godot 文件接口 |
+
+离线构建需先备齐 `Cargo.lock` 中的依赖。若本地缓存缺包，在下方导出变量后联网执行 `cargo fetch --locked`。回放压缩使用 `flate2 1.0.30` 与锁文件中的 `miniz_oxide 0.7.4`。调整版本时复跑[录制和读取对拍](06-verification.md#30-回放录制与读取)。
 
 ### 1.1 本机环境设置（必填）
 
@@ -75,13 +77,9 @@ cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
 .reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --import
 ```
 
-### `selftest` 四个前置条件
+### `selftest` 的运行环境
 
-运行 `client/run.sh selftest` 时，必须满足以下 4 项（验收判据为 `missing=0` 且 `silent=0`）：
-1. **已构建 `serve_match` 示例**：`cargo build --offline --example serve_match`；
-2. **不要预设外部 `XDG_*` 环境变量**（`run.sh` 会自动将 `XDG_*` 指向仓库内 `.agent-work/client/`）；
-3. **提供可写 `HOME` 并放入 2 份冻结回放**（供 `replay_player` / `replay_ode` 用例只读）；
-4. **保持客户端自身 `user://replays/` 目录为空**（避免“空回放列表”断言失败）。
+先构建 `serve_match`，为 `replay_player` 和 `replay_ode` 准备两份只读样本。自检从 `HOME` 下的原版路径读取样本。启动器每次为复原端 `user://` 分配独立的 `XDG_DATA_HOME`，退出时清理本次目录。即使 GUI 已有回放，也可以直接复跑空列表检查。保留 GUI 的所有文件。自检报告应为 `missing=0`、`silent=0` 且失败数为 0。
 
 ```bash
 cargo build --offline --example serve_match
@@ -89,7 +87,7 @@ H=$PWD/.agent-work/fakehome
 mkdir -p "$H/.local/share/godot/app_userdata/Graphwar/replays"
 cp .reference/replays/gw2-replays-snapshot/replays/{1793897298,1783255495} \
    "$H/.local/share/godot/app_userdata/Graphwar/replays/"
-env -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_CONFIG_HOME HOME="$H" bash client/run.sh selftest
+HOME="$H" GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash client/run.sh selftest
 ```
 
 ---

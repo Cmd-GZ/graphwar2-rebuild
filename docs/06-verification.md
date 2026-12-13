@@ -626,3 +626,44 @@ done
 〔观测〕73 种原版事件首字为最高位与编号的按位或，另一个 `GameInfo` 的样本首字为 17，与房名容量相同。失败首字为最高位与 74 的按位或。复原测试核对编号映射、房名容量、类型大小及字段偏移，未把编译器填充、堆地址或隐藏的判别编码作跨版本承诺。〔推断〕`SocketAddr` 等源码类型的选择符合上述接受域、重编码和布局，原作者的类型别名仍未知。
 
 〔观测〕Android 固有方法 `0x4691a4`、`0x4693c0`、`0x46947c` 与 serde 实现 `0x4695ac`、`0x469c54` 按所在 `impl` 区分。字段数、架构数和用例数均不计入原版函数分子。三轴按本篇回放命令复跑，`fire/default` 与 `batch/default` 的死亡集合各为 366/385，`batch_conv/batch/strict` 为 347/385。三轴各自内容 647/1,080、种类 1,075/1,080、挖洞点 207/294。
+
+## 30. 回放录制与读取
+
+### 30.1 从订阅到落盘
+
+〔观测〕本地与远程客户端分别在 Linux `0x51564c` 和 `0x515a03` 调用 `0x3d5260`，随后 `0x515658` / `0x515a0f` 调用 `0x469c70`，最后才到 `connect`。用原版 `0x517690` 构造客户端，再执行 `0x515611..0x515660`，22 个模块 69 条订阅变为 23 个模块 101 条订阅。两条路径共同的第 23 个模块是 `GraphwarGameRecorder`。回放客户端沿用 22 个模块。去掉探针自身的事件计数，Linux 与 arm64 `0x3d7e3c` 新登记的 32 个名字次序相同，前五个依次是玩家、实体移除、士兵、目标、队伍。arm64 仅截取订阅调用，Linux 继续执行真实订阅、派发与保存。
+
+〔观测〕Linux `0x3d4fa0` 在弱引用失效时返回。缺少时钟、时钟已被可变借用、录制器本身已被借用，分别进入 `graphwar_game_recorder.rs:107:105`、`:108:41` 和 `weak_caller.rs:17:28`。`0x3d5044` 克隆事件，`0x3d508b` 写入派发当时槽 1 时钟的 `u32`。内存记录 `EventInfo` 从 `+0` 放 72 字节事件，从 `+72` 放 tick，步幅 80。录制器本体 56 字节，依次为事件向量、自身弱引用、队列、容器弱引用和上次状态。〔推断〕末字段按 `Option<GameState>` 表达，构造值 8 及对 6、1 的比较已见，原声明未见。
+
+〔观测〕先追加，后换状态。进入 `EndingGame` 时，若上一状态不是 `EndingGame` 则自动保存。重复的结束事件只追加。从结束转入 `Setup` 时把本条也清空。`0x3a70a1` 和 `0x3b3f96` 两条根节点路径另行保存，空向量也写出 20 字节的 gzip。脚本在模式和客户端存在性检查之后分别从 `0x3a7077` 和 `0x3b3f64` 进入，继续执行 `0x5164b0` 取录制器和 `0x3d5740` 保存。〔推断〕把外围 `mode - 1 < 2` 解释为战役和多人模式，未穷举原版整个根节点输入。
+
+〔逐位〕`0x3d59bf`、`0x3d59e6` 先写 `event`、后写 `tick`，每条结尾都有 LF。`0x3d5c1d` 与 `0x3d5c3d` 取压缩等级 6。喂给写入器整段 UTF-8 后核对交给 Godot 的 gzip。`fixtures/game_recorder_truth.jsonl` 共 55 行，包括 5 次成功写入的 1,141 字节与 2 次打开失败。〔观测〕目录为 `user://replays/`，文件名取 Unix 秒数，写模式 2。成功路径在 `close` 后清空向量（`0x3d5e3a`），打开失败也清空（`0x3d5b3f`）。此处替换了系统时钟、Godot 文件和数组接口。离线 Rust 测试注入存储端，不会触碰用户目录。
+
+### 30.2 从文件读回事件
+
+〔观测〕`0x3d76f0` 更新 24 字节的文件名向量，保留宿主顺序、重名和空名。列表更新使用控制器 `+16` 的常驻读取器（`0x4c6e59`），点击播放使用栈上新读取器（`0x4c69ce..0x4c69ef`）。加载文件的入口是 `0x3d7950`。目录前缀由 `0x3d79af`、`0x3d79bd` 的重叠立即数写入。`0x3d7a3d` 读模式 1，`0x3d7a89` 请求上限 10,000,000 字节。〔推断〕根据 `0x3d83ae` 释放文件名时读取的容量和前面使用的指针与长度，参数取按值 `String`。
+
+〔观测〕`fixtures/replay_reader_truth.jsonl` 的 422 行包括 4 轮目录刷新、17 组边界和 401 份冻结回放。首个 gzip 成员 CRC 错误、截断、非 UTF-8、无法打开或直接给明文均得空表。串接第二个成员或附尾字节不影响首个成员。有效 UTF-8 内，局部坏行只跳本行，保留其后的合法行、重复与倒退的 tick。载荷接受全部 74 个事件变体，录制器仅订阅其中 32 种。分析工具额外接受的纯文本输入不进入正式读取入口。
+
+〔逐位〕分两次比较同一批文件。第一遍只解压再压缩，10,608,266 字节明文还原出 1,025,984 字节，401 个文件逐份等于原文件。第二遍走原版 `0x3d7950`，直接把读出的向量交给 `0x3d5740` 重写。103,183 条事件全部保留，321 个文件等于输入。其余 80 个文件合计改写 101 行，对应 §28 的 `FunctionPoints.end_x`。设置 `GW2_ORACLE_PYTHON` 后，Rust 输出与原版第二遍生成的 1,025,938 字节逐字节相同。未设置时只比对大小、CRC、行数、改写数量与是否等于原文件。
+
+〔观测〕另用复原端 Godot 在临时用户目录运行第 7 关自动保存和第 0 关中途退出保存，回读两份文件，确认播放不再生成新录像。局面和记录长度随运行变化。这是客户端集成检查，原版证据来自上述 ELF 和冻结语料。399 份非空原始文件中，285 份从 tick 1 的 `Connecting` 开始，217 份以 `EndingGame` 结束。〔未知〕两份空回放与其余文件的实际保存调用栈。
+
+### 30.3 复跑
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+.reference/venv/bin/python tools/game_recorder_oracle.py --check
+.reference/venv/bin/python tools/replay_reader_oracle.py --check
+GW2_ORACLE_PYTHON=$PWD/.reference/venv/bin/python cargo test --release --offline --test game_recorder_truth --test replay_reader_truth -- --nocapture
+cargo build --offline --features gdext-bindings
+cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
+python3 tools/live_replay_check.py
+R=.reference/replays/gw2-replays-snapshot/replays
+cargo run --release --offline -q --example replay_attrib -- --dir "$R" --drive fire --policy default --json f.jsonl
+cargo run --release --offline -q --example replay_attrib -- --dir "$R" --drive batch --policy default --json b.jsonl
+cargo run --release --offline -q --example batch_conv -- --dir "$R" --policy strict --drive batch
+```
+
+〔观测〕三轴各自内容 647/1,080、种类序列 1,075/1,080、挖洞点 207/294。死亡集合 `fire/default` 为 366/385，`batch/default` 为 366/385，`batch_conv/batch/strict` 为 347/385。保留 433 批内容差异。回放文件对拍与结构核验均不增加函数分子。

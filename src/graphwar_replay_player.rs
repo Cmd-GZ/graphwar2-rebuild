@@ -909,8 +909,8 @@ impl ReplayPlayer {
 //      `rsi=client`、`rdx=&Weak<RefCell<…>>`（arm64 `0x3d8eb8 ldr x9,[x26,8]; adds x8,x9,1;
 //      str x8,[x26,8]` = 弱引用 +1，调用后 `0x3d8ef4` 起再 -1 并在 0 上 `__rust_dealloc(0x48,8)`）
 //      ⇒ 原版是**静态方法**（没有 `&self`），本文件用 [`ReplayInjectTarget`] 把这一步抽出来。
-//   2. 为什么 `GameStateManager+0x138` 的字节 `<2` 才同步 tick —— 那个字节的语义**未知**
-//      （只知道比较值 2，不猜它是不是 "game_state"）。
+//   2. 时钟分支按 GameStateManager 的状态字节（RcInner +0x138）判断。
+//      Connecting、Setup 直接设 tick，其余状态逐步补 tick，具体调用见下文。
 //
 // ## 检查点按钮的三条路径（`GraphwarRootNode::process_button_pressed` = `0x3b0830` 调它们）
 //
@@ -918,18 +918,18 @@ impl ReplayPlayer {
 // `nanos == 1e9` ⇔ 未冻结，见 `src/graphwar_tick_handler.rs` 的 `NANOS_PER_SECOND`；
 // 冻结 = 写 `Instant::now()` 到 `+0x38/+0x40`）。等价源码：`if !paused { pause() }`。
 
-/// 原版 `GraphwarReplayPlayer`（回放**注入器**）。字段偏移见本节开头表。
+use crate::graphwar_game_recorder::EventInfo;
+
+/// 原版 `GraphwarReplayPlayer`（回放注入器）。字段偏移见本节开头表。
 #[derive(Debug, Clone, Default)]
+#[repr(C)]
 pub struct GraphwarReplayPlayer {
     /// `+0x00`：是否已经开始注入过（`usize` 口径，`inject_events` 写 1）。
     pub started: u64,
     /// `+0x08`：最近注入的事件下标（`go_to_next_checkpoint` 的起点从它 +1 起）。
     pub cursor: usize,
-    /// `+0x10/+0x18/+0x20`：`Vec<GraphwarEvent>`（元素 0x50 字节、tick 在 `+0x48`）。
-    ///
-    /// 我方用 [`ReplayEvent`] 承载同一个东西（`tick` + 原始 JSON 载荷）；
-    /// **元素大小与 tick 偏移是原版的**（有地址），类型名是我方的。
-    pub events: Vec<ReplayEvent>,
+    /// `+0x10/+0x18/+0x20` 的向量直接接管读取器产出的 80 字节元素。
+    pub events: Vec<EventInfo>,
     /// `+0x28/+0x30/+0x38`：`Vec<u32>`，普通检查点 tick 表（升序、去重）。
     pub checkpoints: Vec<u32>,
     /// `+0x40/+0x48/+0x50`：剪辑检查点（WaitingForFunctions + 文件末条 tick；升序、去重）。
@@ -958,7 +958,7 @@ pub const TICK_HANDLER_TICK_OFFSET: usize = 0x58;
 pub trait ReplayInjectTarget {
     /// 仅分发远端事件：`handle_server_remote_event`（Windows `0x18019b180`）。
     /// 正常 `process` 不泵事件；注入路径在此调用后显式调用 `process_replay_events`。
-    fn dispatch_replay_event(&mut self, ev: &ReplayEvent);
+    fn dispatch_replay_event(&mut self, ev: &EventInfo);
     /// 泵待处理事件：`GraphwarEventHandler::process_events`（Windows `0x180134690`）。
     fn process_replay_events(&mut self);
     /// `GraphwarGameStateManager` 的 `+0x138` 字节（Windows `0x18018e077` 读）。
@@ -993,7 +993,7 @@ pub trait ReplayInjectTarget {
 pub struct NoInjectTarget;
 
 impl ReplayInjectTarget for NoInjectTarget {
-    fn dispatch_replay_event(&mut self, _ev: &ReplayEvent) {}
+    fn dispatch_replay_event(&mut self, _ev: &EventInfo) {}
     fn process_replay_events(&mut self) {}
     fn game_state_byte(&self) -> u8 {
         GAME_STATE_GATE_LIMIT
@@ -1022,37 +1022,41 @@ impl GraphwarReplayPlayer {
     ///
     /// 普通表：ExecutingResults 的事件 tick、ExplosionEffect 的 start_tick + 9；
     /// 剪辑表：WaitingForFunctions 的事件 tick。两表都追加文件末条 tick，再排序去重。
-    /// 事件保留文件顺序；原版 tick 是 u32，本接线层把 ReplayEvent 的 i64 转回 u32。
-    pub fn from_events(events: Vec<ReplayEvent>) -> Self {
+    /// 事件保留文件顺序；原版 tick 是 u32，本接线层把 EventInfo 的 u32 转回 u32。
+    pub fn from_events(events: Vec<EventInfo>) -> Self {
         let mut checkpoints = Vec::new();
         let mut clip_checkpoints = Vec::new();
+        use crate::graphwar_effect_manager::EffectType;
+        use crate::graphwar_event::GraphwarEvent;
+        use crate::turnstate::GameState;
         for ev in &events {
-            match ev.kind.as_str() {
-                "GameStateInfo" => match ev.get_str("game_state").as_deref() {
-                    // Windows 0x18018ebd6/ebdb：状态 2 / 5 分到两张表。
-                    Some("ExecutingResults") => checkpoints.push(ev.tick as u32),
-                    Some("WaitingForFunctions") => clip_checkpoints.push(ev.tick as u32),
+            match &ev.event {
+                GraphwarEvent::GameStateInfo(e) => match e.game_state {
+                    GameState::ExecutingResults => checkpoints.push(ev.tick),
+                    GameState::WaitingForFunctions => clip_checkpoints.push(ev.tick),
                     _ => {}
                 },
-                "EffectInfo" if ev.get_str("effect_type").as_deref() == Some("ExplosionEffect") => {
-                    if let Some(start_tick) = ev.get_i64("start_tick") {
-                        // Windows 0x18018eba7/eb60：取 start_tick，u32 加 9。
-                        checkpoints.push((start_tick as u32).wrapping_add(9));
-                    }
+                GraphwarEvent::EffectInfo(e) if e.effect_type == EffectType::Explosion => {
+                    checkpoints.push(e.start_tick.wrapping_add(9));
                 }
                 _ => {}
             }
         }
         // Windows 0x18018ec3a/ec5a/ec80：末条文件事件，不是 tick 最大值。
         if let Some(last) = events.last() {
-            checkpoints.push(last.tick as u32);
-            clip_checkpoints.push(last.tick as u32);
+            checkpoints.push(last.tick);
+            clip_checkpoints.push(last.tick);
         }
         checkpoints.sort_unstable();
         checkpoints.dedup();
         clip_checkpoints.sort_unstable();
         clip_checkpoints.dedup();
-        Self { events, checkpoints, clip_checkpoints, ..Self::default() }
+        Self {
+            events,
+            checkpoints,
+            clip_checkpoints,
+            ..Self::default()
+        }
     }
 
     /// 正常播放（Windows `0x18018f0f0`，观测）：一次采样 TickHandler 计数器，
@@ -1062,14 +1066,13 @@ impl GraphwarReplayPlayer {
         let captured_tick = target.tick_handler_tick(); // 0x18018f158：只读一次。
         let mut i = if self.started != 0 { self.cursor + 1 } else { 0 };
         while i < self.events.len() {
-            if self.events[i].tick as u32 > captured_tick { // 0x18018f1b0/1b4：ja。
+            if self.events[i].tick > captured_tick { // 0x18018f1b0/1b4：ja。
                 break;
             }
             // 0x18018f1ba/1c1：先写标志与下标，再 clone / dispatch。
             self.started = 1;
             self.cursor = i;
-            let ev = self.events[i].clone();
-            target.dispatch_replay_event(&ev);
+            target.dispatch_replay_event(&self.events[i]);
             i += 1;
         }
         self.tick = captured_tick; // 0x18018f2f8：包括 EOF 和空表。
@@ -1089,15 +1092,14 @@ impl GraphwarReplayPlayer {
     ) {
         let mut i = from;
         while i < self.events.len() {
-            let tick = self.events[i].tick as u32;
+            let tick = self.events[i].tick;
             // Windows 0x18018df9d/dfa1：cmp / jae，严格小于才注入。
             if tick >= until_tick {
                 break;
             }
             self.started = 1;
             self.cursor = i;
-            let ev = self.events[i].clone();
-            target.dispatch_replay_event(&ev);
+            target.dispatch_replay_event(&self.events[i]);
             target.process_replay_events(); // 0x18018e063：先泵，再读状态。
             if target.game_state_byte() < GAME_STATE_GATE_LIMIT {
                 target.set_tick_handler_tick(tick); // 0x18018e08f：只写计数器。
@@ -1219,7 +1221,7 @@ mod replay_player_orig_tests {
 
     #[derive(Debug, PartialEq, Eq)]
     enum Call {
-        Dispatch(i64),
+        Dispatch(u32),
         Pump(u32),
         SetTick(u32),
         ForcedTick(u32),
@@ -1232,14 +1234,14 @@ mod replay_player_orig_tests {
     /// 记录独立的计数器、事件泵、强制 tick、客户端 tick 与最终时钟同步。
     /// 这里只验证调用顺序；时间相位的真值在 TickHandler 的 Windows 证据里。
     struct Recorder {
-        dispatched: Vec<i64>,
+        dispatched: Vec<u32>,
         tick_handler_tick: Vec<u32>,
         clock_tick: u32,
         tick_reads: Cell<usize>,
         state_byte: u8,
         state_after_pump: Option<u8>,
         counter_after_dispatch: Option<u32>,
-        panic_on_dispatch: Option<i64>,
+        panic_on_dispatch: Option<u32>,
         base_nanos: u32,
         freezes: usize,
         calls: Vec<Call>,
@@ -1264,7 +1266,7 @@ mod replay_player_orig_tests {
     }
 
     impl ReplayInjectTarget for Recorder {
-        fn dispatch_replay_event(&mut self, ev: &ReplayEvent) {
+        fn dispatch_replay_event(&mut self, ev: &EventInfo) {
             self.dispatched.push(ev.tick);
             self.calls.push(Call::Dispatch(ev.tick));
             if let Some(tick) = self.counter_after_dispatch {
@@ -1319,11 +1321,12 @@ mod replay_player_orig_tests {
         }
     }
 
-    fn ev(tick: i64) -> ReplayEvent {
-        ReplayEvent { tick, kind: "TickEvent".into(), body: String::new() }
+    fn ev(tick: u32) -> EventInfo {
+        use crate::graphwar_event::{GraphwarEvent, TickEvent};
+        EventInfo { tick, event: GraphwarEvent::Tick(TickEvent { current_tick: tick }) }
     }
 
-    fn player(ticks: &[i64], checkpoints: &[u32]) -> GraphwarReplayPlayer {
+    fn player(ticks: &[u32], checkpoints: &[u32]) -> GraphwarReplayPlayer {
         GraphwarReplayPlayer {
             started: 0,
             cursor: 0,
@@ -1505,15 +1508,32 @@ mod replay_player_orig_tests {
     /// Windows new 0x18018eb60/ebd6/ebdb/ec3a/ec5a/ec80：两表分流、末条、wrapping +9。
     #[test]
     fn from_events_builds_distinct_sorted_checkpoint_tables_in_file_order() {
+        use crate::graphwar_effect_manager::EffectType;
+        use crate::graphwar_event::{GraphwarEvent, GameStateInfoEvent, EffectInfoEvent};
+        use crate::turnstate::GameState;
+        let state = |tick, game_state| EventInfo {
+            tick,
+            event: GraphwarEvent::GameStateInfo(GameStateInfoEvent { game_state }),
+        };
+        let effect = |tick, effect_type, start_tick| EventInfo {
+            tick,
+            event: GraphwarEvent::EffectInfo(EffectInfoEvent {
+                effect_id: 1,
+                pos_x: 0.,
+                pos_y: 0.,
+                effect_type,
+                start_tick,
+            }),
+        };
         let events = vec![
             ev(900),
-            ReplayEvent { tick: 30, kind: "GameStateInfo".into(), body: r#""game_state":"ExecutingResults""#.into() },
-            ReplayEvent { tick: 12, kind: "GameStateInfo".into(), body: r#""game_state":"WaitingForFunctions""#.into() },
-            ReplayEvent { tick: 90, kind: "EffectInfo".into(), body: r#""effect_type":"ExplosionEffect","start_tick":21"#.into() },
-            ReplayEvent { tick: 91, kind: "EffectInfo".into(), body: r#""effect_type":"ExplosionEffect","start_tick":4294967292"#.into() },
-            ReplayEvent { tick: 92, kind: "EffectInfo".into(), body: r#""effect_type":"OtherEffect","start_tick":90"#.into() },
-            ReplayEvent { tick: 93, kind: "GameStateInfo".into(), body: r#""game_state":"Setup""#.into() },
-            ReplayEvent { tick: 12, kind: "GameStateInfo".into(), body: r#""game_state":"WaitingForFunctions""#.into() },
+            state(30, GameState::ExecutingResults),
+            state(12, GameState::WaitingForFunctions),
+            effect(90, EffectType::Explosion, 21),
+            effect(91, EffectType::Explosion, 4294967292),
+            effect(92, EffectType::Death, 90),
+            state(93, GameState::Setup),
+            state(12, GameState::WaitingForFunctions),
             ev(20),
         ];
         let p = GraphwarReplayPlayer::from_events(events.clone());

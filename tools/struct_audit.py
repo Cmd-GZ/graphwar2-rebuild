@@ -1220,7 +1220,8 @@ def cmd_tsv2(p, args):
                      judge, "逐位 E5+E6（变体名 LEN 自校验 + 跳表下标 = 判别值）",
                      ("变体名逐字相同、判别值逐项相同" if judge == "match" else "见左列差异") + dup])
 
-    # ---- (3) EventInfo（serde，但只有 Deserialize；字段名/顺序走 visitor）----
+    # ---- (3) EventInfo: independent visitor and inlined save_game ----
+    wire, type_match = _event_info_serialization(p)
     ev = [(n, kk, v, sl) for n, kk, v, sl in p.serde_names() if n == "EventInfo"]
     mine = ours_struct.get("EventInfo")
     ofields = [f for f, _ in mine[2]] if mine else []
@@ -1237,19 +1238,18 @@ def cmd_tsv2(p, args):
         if n not in [x[0] for x in names]:
             names.append((n, tgt, L))
     rows.append(["EventInfo",
-                 "%s（`EventInfo`；T32 记成「我方没有」= **错的**）" % (mine[1] if mine else "-"),
+                 mine[1] if mine else "-",
                  "%d 字段：%s" % (len(ofields), ", ".join(ofields)),
-                 "E1 slot=%s→%s N=%s；字段名 = Deserialize visitor 的 missing_field 路徑（%s）；"
-                 "顺序 = missing_field 调用顺序 `event`@0x397592 先于 `tick`@0x397843；"
-                 "E3 内存布局：event@0x00（GraphwarEvent 0x48 字节）、tick@0x48（4 字节，"
-                 "`0x3d62ac mov ecx,dword ptr [rax+rsi+0x48]` 在 save_game 0x3d5740 里）、元素步长 0x50（0x3d4fa0 闭包）" % (
-                     fmt(slot), fmt(sva), k1, ", ".join("%s@%s(len=%d)" % (n, fmt(t), L) for n, t, L in names)),
-                 "%d 字段：event, tick（顺序 event→tick）" % k1,
-                 "match" if (k1 == len(ofields) and ofields == ["event", "tick"]) else "mismatch",
-                 "逐位 E1 + 观测 E2(集合) / E3(顺序+宽度)",
-                 "**审计发现 = mismatch（我方 3 字段且顺序反了 tick,event,body）、改后 = match**："
-                 "本轮把 `EventInfo` 改成 `{ event: GraphwarEvent, tick: u32 }` 两字段；"
-                 "`GraphwarEvent{name,body}` 承载原版 0x48 字节外部标签枚举的**表示差异仍登记**"])
+                 "E1 slot=%s→%s N=%s，E2 visitor %s。save_game 0x3d59bf、0x3d59e6 依次写 %s，"
+                 "0x3d59d0 前移 72 字节。0x3d508b 存 u32 时钟，inject_events 0x3d62ac 从 +72 读 u32。"
+                 "记录闭包 0x3d50a7..0x3d50b2 步长 80。" % (
+                     fmt(slot), fmt(sva), k1, ", ".join("%s@%s(len=%d)" % (n, fmt(t), L) for n, t, L in names),
+                     ",".join(wire)),
+                 "%d 字段：event, tick" % k1,
+                 "match" if (type_match and k1 == len(ofields) and ofields == wire
+                              and set(wire) == {n for n, _, _ in names}) else "mismatch",
+                 "逐位 E1 + 观测 E2 / E3",
+                 "事件本体见 tests/event_layout_truth.rs，读取和重写见 tools/replay_reader_oracle.py"])
 
     # ---- (4) 非 serde 结构体：E7 窗口 + **E8 上界夹逼**（T66）----
     # 判定按 fixtures/struct_audit_plan3.txt §1.2/§1.3 的规则**现场重算**：
@@ -1589,7 +1589,7 @@ def cmd_tsv4(p, args):
         "`borrow_mut`、arm64 `drop_in_place<RefCell<GraphwarGameRecorder>>`（`0x4b2864`）由 **weak 归零**"
         "触发 `dealloc(0x50)`；结构体 = 0x38 = **56**（`add_module` 的 size 实参）⇒ 逐字段："
         "`Vec<EventInfo>`@0x00 / `Weak<RefCell<Self>>`@0x18（自指）/ `Rc<RefCell<GraphwarEventQueue>>`@0x20 / "
-        "`Weak<RefCell<GraphwarModuleContainer>>`@0x28 / `u8 last_state`@0x30（= RcInner +0x48）；"
+        "`Weak<RefCell<GraphwarModuleContainer>>`@0x28 / `last_state` 的 1 字节状态值@0x30（= RcInner +0x48）；"
         "元素步长 **0x50**（`lea rcx,[r13*4]` + `add rcx,r13` + `shl rcx,4` @0x3d50a7..0x3d50b2 ⇒ ×5×16）"
         "⇒ `EventInfo` 0x50 字节" % (
             w5[0] if w5 else "?", " ".join(w5[1]) if w5 else "?"),
@@ -1598,7 +1598,7 @@ def cmd_tsv4(p, args):
         "**T78 的 `mismatch` 与「3 个 24 字节字段 + byte@0x48 = 0x50」口径已作废**（见 `docs/06-verification.md` (6-132)）："
         "0x50 是 RcInner，结构体是 0x38、5 字段；`last_state` 在结构体内 +0x30、从 RcInner 基址算才是 +0x48"
         "（旧注释与本表都把两个口径混写了）。我方已按真值改成 5 字段 0x38 且 `size_of`/`offset_of!` 有 pin 单测；"
-        "剩余差异只有 `GraphwarEvent` 的内部表示（占位 0x30 vs 真值 0x48 ⇒ 我方 `EventInfo` 0x38）",
+        "`EventInfo` 实测 80 字节。`Option<GameState>` 类型为推断，初始状态值 8 由原版确认。",
     ])
 
     # ---- ⑥ address 身份 ----
@@ -1967,12 +1967,43 @@ def _wire_fields_json(p):
             pass
 
 
+def _event_info_serialization(p):
+    """save_game inlines EventInfo serialization, with the cursor in r12.
+
+    The generic ser_triples pass expects the length after the address
+    and the payload relative to an unchanged receiver. Neither holds here.
+    """
+    ok, why = _check_cites(p, [
+        "0x3d59bc|mov rcx, r12", "0x3d59bf|call 0x3cb910",
+        "0x3d59d0|add r12, 0x48",
+        "0x3d59e3|mov rcx, r12", "0x3d59e6|call 0x3cc060",
+        "0x3d5038|mov r13d, dword ptr [r14 + 0x58]",
+        "0x3d508b|mov dword ptr [rsp + 0x68], r13d",
+        "0x3d62ac|mov ecx, dword ptr [rax + rsi + 0x48]",
+    ])
+    if not ok:
+        raise ValueError(why)
+    fields = []
+    for mov, lea in [(0x3d59a5, 0x3d59b5), (0x3d59d4, 0x3d59dc)]:
+        size = next(p.cs.disasm(p.elf.read(mov, 8), mov))
+        key = next(p.cs.disasm(p.elf.read(lea, 8), lea))
+        if (size.mnemonic != "mov" or size.reg_name(size.operands[0].reg) != "edx"
+                or size.operands[1].type != X86_OP_IMM or key.mnemonic != "lea"
+                or key.reg_name(key.operands[0].reg) != "rsi"
+                or key.operands[1].mem.base != X86_REG_RIP):
+            raise ValueError("EventInfo field load changed at %s" % fmt(lea))
+        address = key.address + key.size + key.operands[1].mem.disp
+        fields.append(p.elf.read(address, size.operands[1].imm).decode())
+    path = os.path.join(REPO, "src/graphwar_game_recorder.rs")
+    ours = _ours_layout(path, "EventInfo")
+    matches = ours and ours[1] == [("event", "GraphwarEvent"), ("tick", "u32")]
+    return fields, bool(matches)
+
 def _payload_rows(p, rows):
     """3 个负载结构体（不是事件）：`GameInfo` / `GraphwarColor` / `EventInfo`。
 
     前两个有独立的 `Serialize` 实现（地址在下面写死，**每次跑都现场复核键序**）；
-    `EventInfo` 没找到 Serialize 实现，只能从 `Deserialize` visitor 的
-    `missing field` / `duplicate field` 路径读出字段名 ⇒ 顺序与宽度都**未知**。
+    `EventInfo` 在 save_game 内直接序列化，另由反序列化 visitor 核对字段集合。
     """
     PAYLOAD_SER = {"GraphwarColor": 0x464c00, "GameInfo": 0x5060d0}
     for name, f in PAYLOAD_SER.items():
@@ -1989,7 +2020,7 @@ def _payload_rows(p, rows):
                 if name == "GameInfo" else "三通道单态 0x3cc330，0x5041b0 接受 0..=255")
         judge = "match" if names == fields and fields else "mismatch"
         rows.append([name, ours, ofields, ev, "%d 字段" % len(names), judge, "逐位 E1+E2+E3", note])
-    # EventInfo：只能从 visitor 读
+    wire, type_match = _event_info_serialization(p)
     k, sva, slot = [(kk, v, s) for n, kk, v, s in p.serde_names() if n == "EventInfo"][0]
     vis = []
     for r in p.refs_to(sva):
@@ -2009,9 +2040,9 @@ def _payload_rows(p, rows):
                      fmt(slot), fmt(sva), k, fmt(first) if first else "?",
                      ", ".join("%s@%s(len=%d)" % (n, fmt(v), L) for n, v, L in names) or "（无）"),
                  "%d 字段：%s" % (k, ",".join(n for n, _, _ in names)),
-                 "unknown" if len(actual) == k and set(actual) == found else "mismatch",
-                 "逐位 E1 + 观测 E2(仅集合)",
-                 "此项只检验 visitor 给出的字段集合，顺序与宽度另见 struct_audit2.tsv"])
+                 "match" if type_match and len(actual) == k and set(actual) == found and actual == wire else "mismatch",
+                 "逐位 E1 + 观测 E2 / E3",
+                 "0x3d59bf→0x3d59e6 两次字段写入顺序 %s，见 struct_audit2.tsv" % ",".join(wire)])
 
 
 def _ours_fields(path, name):

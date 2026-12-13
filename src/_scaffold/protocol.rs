@@ -80,11 +80,8 @@ pub fn parse_message(text: &str) -> Option<RawMessage> {
 /// 判据（与原版 serde 外部标签同口径）：整段文本必须是**恰好一个**顶层键、它的值必须是
 /// **对象**、尾部只许空白。多一个键 / 值不是对象 / 尾随垃圾 ⇒ `None`。
 ///
-/// 为什么要两个入口（T76 台账 `fixtures/protocol_parse_audit.tsv` 的 2 号行）：
-/// [`parse_message`] 的契约是"**按前缀**取第一个键的对象"—— 回放行是
-/// `{"event":{…},"tick":N}`，`graphwar_replay_reader::parse_event_line` 正靠这个前缀语义
-/// 取 `event` 再回到原文取 `tick`；把它改严会让**整条回放读取链路**失效。
-/// 线上帧没有这个需求（帧本身就是单键 map）⇒ 线上路径（`_scaffold/broker.rs`）用本函数。
+/// `parse_message` 保留供离线分析按前缀读取旧数据。回放读取器直接用
+/// `serde_json::from_str::<EventInfo>`，此处只负责单键对象帧的结构检查。
 pub fn parse_frame_message(text: &str) -> Option<RawMessage> {
     let text = text.trim();
     let inner = match text.strip_prefix('{').and_then(|_| {

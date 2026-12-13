@@ -22,7 +22,7 @@
 //! | 函数 | arm64 vaddr / 字节 | x86 vaddr / 字节 | 职责 | 等级 |
 //! |---|---|---|---|---|
 //! | `new` | `0x4cadfc` / 240 | 内联 + `Rc::new_cyclic_in` | 建 `mpmc` 通道、找 `ReplaysContainer`、返回 `(Rc<RefCell<Self>>, Receiver)` | 逐位 |
-//! | `update` | `0x4caeec` / 588 | `0x4c6ce0` | 对旧行 `queue_free` 并清空 `entries` → `load_games()` → 清空并**逆序**压入 `pending_replays` | 逐位 |
+//! | `update` | `0x4caeec` / 588 | `0x4c6cc0` | 对旧行 `queue_free` 并清空 `entries` → `load_games()` → 清空并**逆序**压入 `pending_replays` | 逐位 |
 //! | `update_replay_list::{{closure}}` | `0x4cac88` / 372 | `0x4c69a0` | `PlayReplayButton` 回调：重读该回放并 `send(Vec<EventInfo>)` | 逐位 |
 //! | `process` | `0x4cb138` / 6760 | `0x4c6f40` / 8784 | 主线程每帧弹 1 份回放 → 解析时间戳与 6 类元数据事件 → 建行并填 UI | 逐位 |
 //!
@@ -173,21 +173,7 @@ pub fn format_replay_timestamp(file_name: &str) -> String {
     dt.format(TIMESTAMP_FORMAT).to_string()
 }
 
-/// 把 `EventInfo.event.body` 解析成 JSON 对象。
-///
-/// 兼容两种输入形态：
-/// * `graphwar_replay_reader::parse_event_line` 产出的内层体（不含外层 `{}`）；
-/// * 完整 JSON 对象文本（带外层 `{}`）。
-fn parse_event_body_json(body: &str) -> Option<serde_json::Value> {
-    let trimmed = body.trim();
-    if trimmed.starts_with('{') && trimmed.ends_with('}') {
-        serde_json::from_str::<serde_json::Value>(trimmed).ok()
-    } else {
-        serde_json::from_str::<serde_json::Value>(&format!("{{{trimmed}}}")).ok()
-    }
-}
-
-/// 扫描回放事件流并提取 [`ReplayEntryInfo`]（**逐位**）。
+/// 扫描回放事件流并提取 [`ReplayEntryInfo`]。
 ///
 /// 仅消费 6 种元数据事件（同名事件后出现者覆盖先出现者）：
 /// * `GameNameInfo` → `game_name`
@@ -200,76 +186,18 @@ pub fn extract_replay_entry_info(file_name: &str, events: &[EventInfo]) -> Repla
     let mut info = ReplayEntryInfo::with_defaults(file_name.to_string());
     info.replay_name = format_replay_timestamp(file_name);
 
+    use crate::graphwar_event::GraphwarEvent;
     for ev in events {
-        match ev.event.name.as_str() {
-            "GameNameInfo" => {
-                if let Some(val) = parse_event_body_json(&ev.event.body) {
-                    if let Some(name) = val.get("game_name").and_then(|v| v.as_str()) {
-                        info.game_name = name.to_string();
-                    }
-                }
-            }
-            "AxisModeInfo" => {
-                if let Some(val) = parse_event_body_json(&ev.event.body) {
-                    if let Some(mode) = val
-                        .get("axis_mode")
-                        .and_then(|v| v.as_str())
-                        .and_then(AxisMode::from_str)
-                    {
-                        info.axis_mode = mode;
-                    }
-                }
-            }
-            "FunctionModeInfo" => {
-                if let Some(val) = parse_event_body_json(&ev.event.body) {
-                    if let Some(mode) = val
-                        .get("function_mode")
-                        .and_then(|v| v.as_str())
-                        .and_then(FunctionMode::from_str)
-                    {
-                        info.function_mode = mode;
-                    }
-                }
-            }
-            "TurnModeInfo" => {
-                if let Some(val) = parse_event_body_json(&ev.event.body) {
-                    if let Some(mode) = val
-                        .get("turn_mode")
-                        .and_then(|v| v.as_str())
-                        .and_then(TurnMode::from_str)
-                    {
-                        info.turn_mode = mode;
-                    }
-                }
-            }
-            "TimeModeInfo" => {
-                if let Some(val) = parse_event_body_json(&ev.event.body) {
-                    if let Some(mode) = val
-                        .get("time_mode")
-                        .and_then(|v| v.as_str())
-                        .and_then(TimeMode::from_str)
-                    {
-                        info.time_mode = mode;
-                    }
-                }
-            }
-            "TurnLimitInfo" => {
-                if let Some(val) = parse_event_body_json(&ev.event.body) {
-                    if let Some(raw) = val.get("turn_limit") {
-                        if raw.is_null() {
-                            info.turn_limit = None;
-                        } else if let Some(n) =
-                            raw.as_u64().and_then(|x| u32::try_from(x).ok())
-                        {
-                            info.turn_limit = Some(n);
-                        }
-                    }
-                }
-            }
+        match &ev.event {
+            GraphwarEvent::GameNameInfo(e) => info.game_name.clone_from(&e.game_name),
+            GraphwarEvent::AxisModeInfo(e) => info.axis_mode = e.axis_mode,
+            GraphwarEvent::FunctionModeInfo(e) => info.function_mode = e.function_mode,
+            GraphwarEvent::TurnModeInfo(e) => info.turn_mode = e.turn_mode,
+            GraphwarEvent::TimeModeInfo(e) => info.time_mode = e.time_mode,
+            GraphwarEvent::TurnLimitInfo(e) => info.turn_limit = e.turn_limit,
             _ => {}
         }
     }
-
     info
 }
 
@@ -552,7 +480,7 @@ pub mod godot_host {
     };
     use crate::graphwar_button::GraphwarButton;
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-    use crate::graphwar_replay_reader::{self, FILE_READ_CAP, REPLAY_DIR};
+    use crate::graphwar_replay_reader::{GraphwarReplayReader, REPLAY_DIR};
     use crate::graphwar_texture_loader::GodotTextureLoader;
     use crate::graphwar_turn_manager::TurnMode;
 
@@ -564,24 +492,22 @@ pub mod godot_host {
         }
     }
 
-    fn read_replay_files(dir: &str) -> Vec<String> {
-        let gdir = GString::from(dir);
-        if DirAccess::open(&gdir).is_none() {
-            return Vec::new();
-        }
-        let packed = DirAccess::get_files_at(&gdir);
-        let names = packed.as_slice().iter().map(|s| s.to_string());
-        graphwar_replay_reader::load_games(names)
+    fn read_replay_files(reader: &mut GraphwarReplayReader, dir: &str) {
+        let packed = DirAccess::get_files_at(&GString::from(dir));
+        reader.load_games(packed.as_slice().iter().map(|s| s.to_string()));
     }
 
-    fn read_replay_events(dir: &str, file_name: &str) -> LoadedGame {
-        let full_path = join_replay_path(dir, file_name);
-        let Some(mut file) = FileAccess::open(&GString::from(full_path.as_str()), ModeFlags::READ)
-        else {
-            return Vec::new();
-        };
-        let bytes = file.get_buffer(i64::from(FILE_READ_CAP));
-        graphwar_replay_reader::load_game(file_name, bytes.as_slice())
+    fn read_replay_events(reader: &GraphwarReplayReader, dir: &str, file_name: &str) -> LoadedGame {
+        reader.load_game(file_name.to_owned(), |path, cap| {
+            // Only the debug scan override changes the directory.
+            let path = if dir == REPLAY_DIR {
+                GString::from(path)
+            } else {
+                GString::from(join_replay_path(dir, file_name).as_str())
+            };
+            let mut file = FileAccess::open(&path, ModeFlags::READ)?;
+            Some(file.get_buffer(i64::from(cap)).to_vec())
+        })
     }
 
     fn find_row_child(row: &Gd<Node>, name: &str) -> Option<Gd<Node>> {
@@ -596,16 +522,18 @@ pub mod godot_host {
         texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
         rows: &'a mut HashMap<ReplayRowId, Gd<Node>>,
         scan_dir: &'a str,
+        reader: &'a mut GraphwarReplayReader,
         selected_path_tx: &'a Sender<String>,
     }
 
     impl ReplayScreenHost for GodotReplayHost<'_> {
         fn load_games(&mut self) -> Vec<String> {
-            read_replay_files(self.scan_dir)
+            read_replay_files(self.reader, self.scan_dir);
+            self.reader.games.clone()
         }
 
         fn load_game(&mut self, file_name: &str) -> LoadedGame {
-            read_replay_events(self.scan_dir, file_name)
+            read_replay_events(self.reader, self.scan_dir, file_name)
         }
 
         fn queue_free_row(&mut self, row_id: ReplayRowId) {
@@ -642,8 +570,10 @@ pub mod godot_host {
                     let full_owned = full_path.clone();
                     let path_tx = self.selected_path_tx.clone();
                     btn.bind_mut().push_subscriber(Box::new(move |_text: &str| {
-                        let _ = read_replay_files(&dir_owned);
-                        let events = read_replay_events(&dir_owned, &name_owned);
+                        // 0x4c69b1..0x4c69ef initializes another reader on the stack.
+                        let mut reader = GraphwarReplayReader::default();
+                        read_replay_files(&mut reader, &dir_owned);
+                        let events = read_replay_events(&reader, &dir_owned, &name_owned);
                         let _ = replay_tx.send(events);
                         let _ = path_tx.send(full_owned.clone());
                     }));
@@ -764,6 +694,7 @@ pub mod godot_host {
         texture_loader: Rc<RefCell<GodotTextureLoader>>,
         rows: HashMap<ReplayRowId, Gd<Node>>,
         scan_dir: String,
+        reader: GraphwarReplayReader,
         selected_path_tx: Sender<String>,
     }
 
@@ -789,6 +720,7 @@ pub mod godot_host {
                 texture_loader,
                 rows: HashMap::new(),
                 scan_dir: REPLAY_DIR.to_owned(),
+                reader: GraphwarReplayReader::default(),
                 selected_path_tx,
             }));
             Some((ctrl, replay_rx, selected_path_rx))
@@ -812,6 +744,7 @@ pub mod godot_host {
                 texture_loader: &self.texture_loader,
                 rows: &mut self.rows,
                 scan_dir: &self.scan_dir,
+                reader: &mut self.reader,
                 selected_path_tx: &self.selected_path_tx,
             };
             self.core.update(&mut host)
@@ -824,6 +757,7 @@ pub mod godot_host {
                 texture_loader: &self.texture_loader,
                 rows: &mut self.rows,
                 scan_dir: &self.scan_dir,
+                reader: &mut self.reader,
                 selected_path_tx: &self.selected_path_tx,
             };
             self.core.process(&mut host)

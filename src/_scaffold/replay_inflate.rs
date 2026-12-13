@@ -1,10 +1,7 @@
 //! 纯 Rust 的 DEFLATE / gzip 解压（RFC 1951 + RFC 1952）。
 //!
-//! ## 为什么不加 `flate2` 依赖
-//!
-//! 本 crate 的 `[dependencies]` 是**空的**（`Cargo.toml`），`cargo test --offline`
-//! 才在任何机器上都能跑。加一个 crate 就要联网 + 改 `Cargo.lock`，与这条约定冲突。
-//! 回放只需要"把字节流还原"，DECODER 本体不到 300 行，所以自己写。
+//! 离线工具保留的独立解压器，支持多成员。游戏读取路径在
+//! `graphwar_replay_reader.rs` 使用与原版对应的 flate2 单成员解码器。
 //!
 //! ## 覆盖范围（都是**观测**：400 份真实回放全部解得出）
 //!

@@ -2886,7 +2886,7 @@ mod node_class {
 //!   还能再走一档 `container_module_live(...)`（真 downcast 回来）；
 //!   演示检查中 22 型都能读写。回合与历史两槽使用独立探针，详见
 //!   [`crate::_scaffold::root_wiring`] 的装配表。
-//!   客户端**不**注册的那 3 型
+//!   演示装配省去这 3 型。联网和战役在连接前另注册录制器。
 //!   （`GraphwarBanList` / `GraphwarServerConnectionHandler` / `GraphwarGameRecorder`）
 //!   如实回 `placeholder`（[`GraphwarRootNode::module_slot_status`]）；
 //! * 屏里的 3 个假实体与容器里 `GameStateManager` 的 3 个 `Target` **是同一份数据**
@@ -3016,7 +3016,7 @@ use crate::graphwar_play_screen_control::{
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_player_screen_control::{LivePlayerScreenControl, SKINS_VBOX};
 use crate::graphwar_replay_control::{godot_host::LiveReplayScreenControl, LoadedGame};
-use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayEvent};
+use crate::graphwar_replay_player::GraphwarReplayPlayer;
 use crate::graphwar_replay_reader::{load_game_at, parse_event_lines};
 use crate::graphwar_root_node::{
     apply_show_screen, encode_optional_game_state, process_button_pressed as dispatch_button_pressed,
@@ -3181,6 +3181,7 @@ enum RootRuntimeOp {
     PlaneUpdateEntities,
     SetHiddenMuted(bool),
     CheckSaveLevel,
+    SaveGame,
     StartGame,
     FireFunction,
 }
@@ -3246,6 +3247,7 @@ struct TransitionCollector {
     show_screens: Vec<Screen>,
     show_popups: Vec<Screen>,
     check_save_level: bool,
+    save_game: bool,
     stop_session: bool,
     stop_lan_and_broker: bool,
     plane_clear_state: bool,
@@ -3295,7 +3297,7 @@ impl GameStateTransitionHost for TransitionCollector {
     }
 
     fn on_save_game(&mut self) {
-        self.check_save_level = true;
+        self.save_game = true;
     }
 
     fn on_disconnect_reason(&self) -> Option<String> {
@@ -3766,6 +3768,10 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
 
     fn on_set_hidden_muted(&mut self, hidden: bool) {
         self.runtime_ops.push(RootRuntimeOp::SetHiddenMuted(hidden));
+    }
+
+    fn on_save_game(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::SaveGame);
     }
 
     fn on_check_save_level(&mut self) {
@@ -4900,23 +4906,8 @@ impl GraphwarRootNode {
             self.last_selected_replay_path = p.clone();
         }
 
-        let replay_events: Vec<ReplayEvent> = events
-            .into_iter()
-            .map(|ev| {
-                let trimmed = ev.event.body.trim();
-                let inner = trimmed
-                    .strip_prefix('{')
-                    .and_then(|s| s.strip_suffix('}'))
-                    .unwrap_or(trimmed);
-                ReplayEvent {
-                    tick: i64::from(ev.tick),
-                    kind: ev.event.name,
-                    body: inner.to_owned(),
-                }
-            })
-            .collect();
         let client = LiveGameClient::from_replay_with_config(
-            replay_events, path, self.player_config.clone(),
+            events, path, self.player_config.clone(),
         );
         {
             let mut backend = self.backend.borrow_mut();
@@ -5042,6 +5033,11 @@ impl GraphwarRootNode {
                 RootRuntimeOp::SetHiddenMuted(hidden) => {
                     if let Some(audio) = &self.audio_control {
                         audio.borrow_mut().set_hidden_muted(hidden);
+                    }
+                }
+                RootRuntimeOp::SaveGame => {
+                    if let Some(client) = &self.live_client {
+                        client.save_game();
                     }
                 }
                 RootRuntimeOp::CheckSaveLevel => {
@@ -5644,6 +5640,11 @@ impl GraphwarRootNode {
             if collector.update_endgame_popup {
                 self.populate_live_endgame_popup();
                 self.check_and_save_live_campaign_level();
+            }
+            if collector.save_game {
+                if let Some(client) = &self.live_client {
+                    client.save_game();
+                }
             }
             if collector.check_save_level {
                 self.check_and_save_live_campaign_level();

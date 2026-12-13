@@ -179,7 +179,7 @@
 //! | 缺口 | 缺什么证据 |
 //! |---|---|
 //! | ~~`0x516510` / `0x516ad0` / `0x516fd0` 的语义~~ **已解，见 §12.6/§12.7** | 判别值不是没定位，而是走 `add r12,0x21` / `add r13,0x23`（不是 `movabs`）：`0x516510` = `fire_function`（tag 32）、`0x516ad0` = `update_function`（tag 34）、`0x516fd0` = `wait_for_players`（`process` + 1 ms `sleep` 的阻塞轮询） |
-//! | ~~`0x515590` / `0x5159a0` / `0x5175b0` 的语义~~ **已解，见 §12.8/§12.3** | 两条是 8 步/6 步串行编排（`0x517690` 装配 → `0x518320` connect → `0x514d80` resubscribe），local 版额外发 `GameNameRequest`(22)。**仍有 5 跳身份未定**（`0x44f2b0`/`0x3d5260`/`0x469c70`/`0x5215a0`/`0x906630`），见 `docs/06-verification.md` (6-111.9) |
+//! | `0x515590` / `0x5159a0` / `0x5175b0` 的语义 | 见 §12.8/§12.3。两条启动路径都在 `0x517690` 后创建录制器（`0x3d5260`），装入容器（`0x469c70`），再连接（`0x518320`）并重订阅（`0x514d80`）。local 版额外发 `GameNameRequest`。 |
 //! | ~~`0x516450` / `0x5164b0` / `0x5172d0` / `0x517490`~~ **已解，见 §12.2/§12.5/§12.4** | 内层是 `get_module::<T>` 的两个单态化（`0x46aa50`=TickHandler、`0x46aea0`=GameRecorder、`0x46b180`=ClientConnectionHandler、`0x46be70`=GameStateManager，`docs/02` §22.3 表）⇒ 这两条**不是**「状态查询」，`ORIG_FUNCS.class` 里那个 `StateQuery` 已过时（`tests/` 写死不改） |
 //! | ~~`0x518240` / `0x518400`~~ **已解，见 §8** | 上面那一行只描述了这两个函数**前 8 条指令**（取句柄 → `get_module`）。真实主体：`0x518240` = **`GraphwarGameClient::tick`**（推进一个 tick）、`0x518400` = **`GraphwarGameClient::process`**（每帧进来一次、里面按 1/60 s **定步追赶**、每圈**先 tick 后泵**）。逐指令读法在 `docs/16-client.md` §48.3，落地在本文 §8。`ORIG_FUNCS` 里这两条的 `class` **仍记 `StateQuery`**（`tests/graphwar_game_client.rs` 把 4 条那个划分写死了，本任务不许改 `tests/`），但 `role` 已改成 `Role::Tick` / `Role::ProcessLoop` |
 //! | `0x3d7380` / `0x3dcbb0` | 同时引用本模块与别模块的 Location（contested）⇒ 判据只能给 F2。`0x3d7380` = `GraphwarReplayPlayer::process`；`0x3dcbb0` 的落点是本文 §8 的 `process`（跨模块自由函数同名） |
@@ -1266,6 +1266,22 @@ impl GraphwarGameClient {
 
     /// Linux `0x518240..0x518318`，容器借用先于管理器的独占借用结束。
     /// `0x518297` 调用 `0x519840` 后直接返回，外层决定何时分派。
+    /// Linux 0x515611..0x515660 / 0x515a0f. Only the two connected
+    /// backends register slot 23. Construction and replay keep 22 slots.
+    pub fn add_game_recorder<S: crate::_scaffold::replay_store::ReplayStorage + Clone + 'static>(
+        &mut self,
+        storage: S,
+    ) {
+        let mut modules = self.modules.borrow_mut();
+        assert!(!modules.contains::<GraphwarGameRecorder>());
+        modules.add_module(GraphwarGameRecorder::new_with_storage(
+            &mut self.event_handler,
+            self.event_queue.clone(),
+            Rc::downgrade(&self.modules),
+            storage,
+        ));
+    }
+
     pub fn tick(&self) {
         let tick = self.modules.borrow().get_module::<GraphwarTickHandler>().unwrap();
         tick.borrow_mut().tick();
@@ -1805,7 +1821,7 @@ pub trait WaitForPlayersHost {
 // ---------------------------------------------------------------------------
 //
 // 这两条是**串行编排**函数：8–10 步，每步一个 `call`。两条的**共尾**完全一样：
-// 装配事件（`0x517690`）→ 重置事件处理器（`0x3d5260`）→ 建 recorder（`0x469c70`）→
+// 装配事件（`0x517690`）→ 创建录制器（`0x3d5260`）→ 装入容器（`0x469c70`）→
 // 连接（`0x518320`）→ 把装配结果写进 `self+0x1e0` → `GraphwarBackend::resubscribe_to_events`
 // （`0x514d80`，`docs/02` 表）。差别只有两条：**local 版**多两步
 // （`0x51559c`/`0x5155ad` 的状态守卫 `0x44f2b0`；`0x5157d3` 再发一条 `GameNameRequest`）。
@@ -1819,13 +1835,13 @@ pub trait BackendStartSteps {
     fn start_precondition(&mut self) -> bool;
     /// `0x51560b` / `0x5159c2` —— `call *0x9bc458` = **`0x517690`**（本模块 §5 的事件装配）。
     fn assemble_event_wiring(&mut self);
-    /// `0x51564c` / `0x515a03` —— `call 0x3d5260`（`graphwar_event_handler.rs` 一族）。
-    fn reset_event_handler(&mut self);
-    /// `0x515658` / `0x515a0f` —— `call 0x469c70` = `GraphwarGameRecorder` 的 `add`（`docs/02` 表）。
+    /// `0x51564c` / `0x515a03` 调用 `GraphwarGameRecorder::new`（`0x3d5260`）。
     fn create_game_recorder(&mut self);
+    /// `0x515658` / `0x515a0f` —— `call 0x469c70` = `GraphwarGameRecorder` 的 `add`（`docs/02` 表）。
+    fn register_game_recorder(&mut self);
     /// `0x515666` / `0x515a1d` —— `call *0x9bc460` = **`0x518320`**（本模块 [`GraphwarGameClient::connect`]）。
     fn connect(&mut self);
-    /// `0x5156be` / `0x515a73` —— 把装配出来的那块 0x40 字节写进 `self+0x1e0`（先 drop 旧值）。
+    /// `0x5156be` / `0x515a73` —— 把装配出来的 0x48 字节客户端写进 `self+0x1e0`（先 drop 旧值）。
     fn install_assembled(&mut self);
     /// `0x5156eb` / `0x515aa5` —— `call 0x514d80` = `GraphwarBackend::resubscribe_to_events`。
     fn resubscribe_to_events(&mut self);
@@ -1850,8 +1866,8 @@ impl GraphwarBackend {
             return false;
         }
         steps.assemble_event_wiring(); // 0x51560b → 0x517690
-        steps.reset_event_handler(); // 0x51564c → 0x3d5260
-        steps.create_game_recorder(); // 0x515658 → 0x469c70
+        steps.create_game_recorder(); // 0x51564c → 0x3d5260
+        steps.register_game_recorder(); // 0x515658 → 0x469c70
         steps.connect(); // 0x515666 → 0x518320
         steps.install_assembled(); // 0x5156be → self+0x1e0
         steps.resubscribe_to_events(); // 0x5156eb → graphwar_backend 的 resubscribe_to_events
@@ -1871,8 +1887,8 @@ impl GraphwarBackend {
     {
         // 0x5159a0 本函数起点；FDE 0x5159a0..0x515b30
         steps.assemble_event_wiring(); // 0x5159c2 → 0x517690
-        steps.reset_event_handler(); // 0x515a03 → 0x3d5260
-        steps.create_game_recorder(); // 0x515a0f → 0x469c70
+        steps.create_game_recorder(); // 0x515a03 → 0x3d5260
+        steps.register_game_recorder(); // 0x515a0f → 0x469c70
         steps.connect(); // 0x515a1d → 0x518320
         steps.install_assembled(); // 0x515a73 → self+0x1e0
         steps.resubscribe_to_events(); // 0x515aa5 → 同上一跳
@@ -2402,7 +2418,11 @@ mod f3_landing_tests {
         // 并用"缓冲里有 1 条记录"当区分标志。**断言强度不变**（仍要求取到的是 recorder
         // 而不是 tick_handler）。
         let mut r = GraphwarGameRecorder::detached();
-        r.record_game_state(7, 5);
+        r.record(7, crate::graphwar_event::GraphwarEvent::GameStateInfo(
+            crate::graphwar_event::GameStateInfoEvent {
+                game_state: crate::turnstate::GameState::ExecutingResults,
+            },
+        ));
         let mut c = FakeContainer {
             tick: Some(h),
             recorder: Some(r),
@@ -2701,11 +2721,11 @@ mod f3_landing_tests {
         fn assemble_event_wiring(&mut self) {
             self.log.push("assemble");
         }
-        fn reset_event_handler(&mut self) {
-            self.log.push("reset");
-        }
         fn create_game_recorder(&mut self) {
-            self.log.push("recorder");
+            self.log.push("create_recorder");
+        }
+        fn register_game_recorder(&mut self) {
+            self.log.push("register_recorder");
         }
         fn connect(&mut self) {
             self.log.push("connect");
@@ -2735,8 +2755,8 @@ mod f3_landing_tests {
             vec![
                 "precondition",
                 "assemble",
-                "reset",
-                "recorder",
+                "create_recorder",
+                "register_recorder",
                 "connect",
                 "install",
                 "resubscribe",
@@ -2766,7 +2786,7 @@ mod f3_landing_tests {
         start_client_to_remote_server(&mut s);
         assert_eq!(
             s.log,
-            vec!["assemble", "reset", "recorder", "connect", "install", "resubscribe"]
+            vec!["assemble", "create_recorder", "register_recorder", "connect", "install", "resubscribe"]
         );
     }
 
@@ -2886,7 +2906,8 @@ pub mod live_runtime {
         graphwar_event_to_event,
         ModuleContainerRemoteHost,
     };
-    use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayEvent, ReplayInjectTarget};
+    use crate::graphwar_game_recorder::EventInfo;
+    use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
     use crate::graphwar_soldier_manager::SoldierTable;
     use crate::graphwar_target_manager::GraphwarTargetManager;
     use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
@@ -3105,6 +3126,7 @@ pub mod live_runtime {
                 current_level,
                 move |event| observer.borrow_mut().observe(event),
             );
+            client.add_game_recorder(crate::_scaffold::replay_store::GameFiles);
             let remote_host = Self::attach_host(&client);
             let conn = client
                 .modules
@@ -3158,7 +3180,7 @@ pub mod live_runtime {
         /// 建立实时回放客户端，装入 `GraphwarReplayPlayer` 并对齐原版 `start_client_to_replay`
         /// 跳至首个检查点并冻结时钟。
         pub fn from_replay(
-            events: Vec<ReplayEvent>,
+            events: Vec<EventInfo>,
             replay_path: Option<String>,
             profile: LocalPlayerProfile,
         ) -> Self {
@@ -3166,7 +3188,7 @@ pub mod live_runtime {
         }
 
         pub fn from_replay_with_config(
-            events: Vec<ReplayEvent>,
+            events: Vec<EventInfo>,
             replay_path: Option<String>,
             config: Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> Self {
@@ -3217,6 +3239,20 @@ pub mod live_runtime {
             }
             client.drain_client_events();
             client
+        }
+
+        /// Root-node disconnect and ExitPlay save before stopping the client.
+        pub fn save_game(&self) {
+            if let Some(recorder) =
+                self.client
+                    .modules
+                    .borrow()
+                    .get_module::<crate::graphwar_game_recorder::GraphwarGameRecorder>()
+            {
+                recorder
+                    .borrow_mut()
+                    .save_game(&crate::_scaffold::replay_store::GameFiles);
+            }
         }
 
         pub fn is_replay(&self) -> bool {
@@ -4273,11 +4309,8 @@ pub mod live_runtime {
     }
 
     impl ReplayInjectTarget for LiveGameClient {
-        fn dispatch_replay_event(&mut self, ev: &ReplayEvent) {
-            let wire_json = format!("{{\"{}\":{{{}}}}}", ev.kind, ev.body);
-            if let Ok(ge) = GraphwarEvent::deserialize(wire_json.as_bytes()) {
-                self.dispatch_inbound_event(ge);
-            }
+        fn dispatch_replay_event(&mut self, ev: &EventInfo) {
+            self.dispatch_inbound_event(ev.event.clone());
         }
 
         fn process_replay_events(&mut self) {

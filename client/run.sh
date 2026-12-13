@@ -12,7 +12,7 @@
 #   ② `<ws>/<checkout>/` 且**所有外部件都在 checkout 里**（`<repo>/.reference/godot/…`，本机即此）
 # 以前 `ws="$here/../.."` 只认 ①，在 ② 上会把 XDG 目录指到 checkout **外**的只读/不存在位置
 # ⇒ `user://` 不可写 ⇒ `selftest` 静默降级成 `missing=78`（2026-11-26 实测：632/7 + 一串 SKIP）。
-# 现在：`repo` 恒定 = checkout 根；XDG 目录恒在 `$repo/.agent-work/client/`；Godot 按候选表探测。
+# XDG 目录默认在 `$repo/.agent-work/client/`。selftest 单独分配本次 user://。
 # 仍可用环境变量覆盖：`GODOT=/path/to/godot`、`GW2_WS=/path/to/ws`。
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,7 +34,15 @@ if [ ! -x "${godot:-/nonexistent}" ]; then
     exit 3
 fi
 
-# Godot 会往 XDG 目录写东西；**恒指到 checkout 内**（本机家目录与 checkout 外都受限）
+mode="${1:-gui}"
+# Real saves from a previous run (or the GUI) must never leak into the
+# empty-list test. Give selftest its own user:// even when XDG is set.
+if [ "$mode" = selftest ]; then
+    mkdir -p "$repo/.agent-work/client"
+    selftest_data="$(mktemp -d "$repo/.agent-work/client/selftest.XXXXXXXX")"
+    trap 'rm -rf -- "$selftest_data"' EXIT
+    export XDG_DATA_HOME="$selftest_data"
+fi
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$repo/.agent-work/client/data}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$repo/.agent-work/client/cache}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$repo/.agent-work/client/config}"
@@ -63,7 +71,6 @@ if [ ! -d "$here/.godot" ]; then
     "$godot" --headless --path "$here" --import >/dev/null 2>&1 || true
 fi
 
-mode="${1:-gui}"
 case "$mode" in
     assets)
         exec python3 "$extract" "${@:2}"
@@ -82,7 +89,8 @@ case "$mode" in
             echo "[run.sh] 注意：没检测到完整的 client/assets/，图标/字体断言会被显式跳过" >&2
         fi
         if [ "$mode" = "selftest" ]; then
-            exec "$godot" --headless --path "$here" --script res://tools/selftest_runner.gd -- --selftest
+            "$godot" --headless --path "$here" --script res://tools/selftest_runner.gd -- --selftest
+            exit "$?"
         fi
         exec "$godot" --headless --path "$here" --script res://tools/selftest_runner.gd -- --dump-tree
         ;;

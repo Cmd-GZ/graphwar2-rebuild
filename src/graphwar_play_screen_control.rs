@@ -179,7 +179,7 @@ pub const FN_SET_WIDGETS_B: u64 = 0x3d9e_40;
 /// # 这条为什么重要
 ///
 /// 15 条远程事件名（[`REMOTE_EVENT_NAMES`]）在 `.rodata` 里是**一段连续的字面量**，
-/// 整段只被 **`0x3d5260`** 一个函数引用（那是"名字 → 分派"的表，不在本模块）。
+/// `0x3d5260` 是录制器构造器，它会订阅其中的事件，详见 `GraphwarGameRecorder`。
 /// 本模块内部**只有** `0x3dc7f0` 订阅了其中两个名字。
 ///
 /// ⇒ 静态上，`play_screen_control` **没有**把自己挂到 `function_active_event` /
@@ -201,7 +201,7 @@ pub const PANIC_LOCATION: (&str, u32) = ("src/graphwar_play_screen_control.rs", 
 
 /// 15 条远程事件名，**按 `.rodata` 里的先后顺序**（`0x1bf5b0` 起）。
 ///
-/// 档位：**观测**（连续字面量，整段只被 `0x3d5260` 引用）。
+/// 档位为观测。这里仅列连续字面量，完整录制顺序见 `graphwar_game_recorder::SUBSCRIPTIONS`。
 /// ⚠️ **推断**：这段顺序是本仓库此前踩过坑的那种"串里的位置 ≠ 判别值"
 /// （见 `src/events.rs` 头部），所以这里**只记名字与顺序，不声称任何判别值**。
 pub const REMOTE_EVENT_NAMES: [&str; 15] = [

@@ -8,7 +8,7 @@
 //!
 //! 三个子层：
 //!
-//! 1. [`gz`] —— 纯 std 的 gzip/DEFLATE 解压（`Cargo.toml` 零依赖，不许引 flate2）；
+//! 1. [`gz`] —— 独立的 gzip/DEFLATE 解压，用于冻结语料对拍；
 //! 2. [`wire`] —— 保**原始文本**的 JSON 读取（`1.0` 与 `1` 是两种字节，必须区分）；
 //! 3. [`cmp`] —— 口径 + 逐字段/逐块比对 + 第一处分歧定位。
 //!
@@ -20,9 +20,7 @@
 
 /// gzip 解压。支持**多成员**（一个文件里串多个 gzip 流），校验 CRC32 + ISIZE。
 ///
-/// 为什么自己写：本 crate 零依赖（`Cargo.toml` 的 `[dependencies]` 是空的），
-/// 而回放是 gzip（`docs/78` §2）。引 `flate2` 会让 `cargo test --offline`
-/// 依赖 registry；调外部 `gzip` 会把"能不能跑"绑在机器上。
+/// 这里保留多成员解码，实时回放读取器另用单成员 flate2。
 pub mod gz {
     /// 单个成员解压后的上限（防止畸形流把内存吃光）。真实回放解压后约 160 KB。
     pub const MAX_MEMBER_BYTES: usize = 64 << 20;
