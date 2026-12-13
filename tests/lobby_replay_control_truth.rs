@@ -17,7 +17,8 @@ use gw2_rebuild::graphwar_lobby_control::{GraphwarLobbyControl, LobbyButtons, Lo
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_replay_control::{
     extract_replay_entry_info, format_replay_timestamp, GraphwarReplayScreenControl, LoadedGame,
-    ReplayEntryInfo, ReplayProcessStep, ReplayRowId, ReplayScreenHost, DEFAULT_AXIS_MODE,
+    ReplayEntryInfo, ReplayFiles, ReplayProcessStep, ReplayRowId, ReplayScreenHost, ReplaySelection,
+    DEFAULT_AXIS_MODE,
     DEFAULT_FUNCTION_MODE, DEFAULT_TIME_MODE, DEFAULT_TURN_MODE, ENTRY_INFO_SIZE, RC_INNER_SIZE,
     STRUCT_SIZE,
 };
@@ -775,10 +776,12 @@ struct RecordingReplayHost {
     games: Vec<String>,
     files: HashMap<String, LoadedGame>,
     initial_time_button_text: String,
+    time_button_lookups: usize,
+    icon_before_limit: Option<TimeMode>,
     load_games_calls: usize,
     load_game_calls: Vec<String>,
     rows: HashMap<ReplayRowId, RecordedReplayRow>,
-    callbacks: HashMap<String, Sender<LoadedGame>>,
+    callbacks: HashMap<String, ReplaySelection>,
     freed_rows: Vec<ReplayRowId>,
 }
 
@@ -793,34 +796,52 @@ impl RecordingReplayHost {
     }
 }
 
-impl ReplayScreenHost for RecordingReplayHost {
-    fn find_replays_container(&mut self) -> bool {
-        self.find_container_calls += 1;
-        self.container_exists
-    }
-
+impl ReplayFiles for RecordingReplayHost {
     fn load_games(&mut self) -> Vec<String> {
         self.load_games_calls += 1;
         self.games.clone()
     }
 
-    fn load_game(&mut self, file_name: &str) -> LoadedGame {
+    fn load_game(
+        &mut self,
+        reader: &gw2_rebuild::graphwar_replay_reader::GraphwarReplayReader,
+        file_name: &str,
+    ) -> LoadedGame {
+        assert_eq!(reader.games, self.games);
         self.load_game_calls.push(file_name.to_string());
         self.files.get(file_name).cloned().unwrap_or_default()
     }
+}
 
-    fn queue_free_row(&mut self, row_id: ReplayRowId) {
+impl ReplayScreenHost for RecordingReplayHost {
+    type Node = ReplayRowId;
+    type Container = ReplayRowId;
+    type Button = ReplayRowId;
+
+    fn find_replays_container(&mut self, _root: &ReplayRowId) -> Option<ReplayRowId> {
+        self.find_container_calls += 1;
+        self.container_exists.then_some([3, 4])
+    }
+
+    fn time_mode_button(&mut self, row: &ReplayRowId) -> ReplayRowId {
+        self.time_button_lookups += 1;
+        *row
+    }
+
+    fn queue_free_row(&mut self, &mut row_id: &mut ReplayRowId) {
         self.freed_rows.push(row_id);
         self.rows.remove(&row_id);
     }
 
     fn instantiate_replay_row(
         &mut self,
-        row_id: ReplayRowId,
-        file_name: &str,
-        replay_tx: Sender<LoadedGame>,
-    ) {
-        self.callbacks.insert(file_name.to_string(), replay_tx);
+        container: &mut ReplayRowId,
+        selection: ReplaySelection,
+    ) -> ReplayRowId {
+        assert_eq!(*container, [3, 4]);
+        let row_id = [self.callbacks.len() as u64 + 10, 11];
+        let file_name = selection.file_name.clone();
+        self.callbacks.insert(file_name.clone(), selection);
         self.rows.insert(
             row_id,
             RecordedReplayRow {
@@ -830,50 +851,52 @@ impl ReplayScreenHost for RecordingReplayHost {
                 ..Default::default()
             },
         );
+        row_id
     }
 
-    fn set_replay_name(&mut self, row_id: ReplayRowId, text: &str) {
-        let row = self.rows.get_mut(&row_id).unwrap();
+    fn set_replay_name(&mut self, row_id: &ReplayRowId, text: &str) {
+        let row = self.rows.get_mut(row_id).unwrap();
         row.replay_name = text.to_string();
         row.ops.push("ReplayName");
     }
 
-    fn set_game_name(&mut self, row_id: ReplayRowId, text: &str) {
-        let row = self.rows.get_mut(&row_id).unwrap();
+    fn set_game_name(&mut self, row_id: &ReplayRowId, text: &str) {
+        let row = self.rows.get_mut(row_id).unwrap();
         row.game_name = text.to_string();
         row.ops.push("GameName");
     }
 
-    fn set_axis_mode_icon(&mut self, row_id: ReplayRowId, mode: AxisMode) {
-        let row = self.rows.get_mut(&row_id).unwrap();
+    fn set_axis_mode_icon(&mut self, row_id: &ReplayRowId, mode: AxisMode) {
+        let row = self.rows.get_mut(row_id).unwrap();
         row.axis_mode = Some(mode);
         row.ops.push("AxisModeButton");
     }
 
-    fn set_function_mode_icon(&mut self, row_id: ReplayRowId, mode: FunctionMode) {
-        let row = self.rows.get_mut(&row_id).unwrap();
+    fn set_function_mode_icon(&mut self, row_id: &ReplayRowId, mode: FunctionMode) {
+        let row = self.rows.get_mut(row_id).unwrap();
         row.function_mode = Some(mode);
         row.ops.push("FunctionModeButton");
     }
 
-    fn set_turn_mode_icon(&mut self, row_id: ReplayRowId, mode: TurnMode) {
-        let row = self.rows.get_mut(&row_id).unwrap();
+    fn set_turn_mode_icon(&mut self, row_id: &ReplayRowId, mode: TurnMode) {
+        let row = self.rows.get_mut(row_id).unwrap();
         row.turn_mode = Some(mode);
         row.ops.push("TurnModeButton");
     }
 
-    fn time_mode_button_text(&self, row_id: ReplayRowId) -> String {
-        self.rows[&row_id].time_mode_text.clone()
+    fn time_mode_button_text(&self, row_id: &ReplayRowId) -> String {
+        self.rows[row_id].time_mode_text.clone()
     }
 
-    fn set_time_mode_icon(&mut self, row_id: ReplayRowId, mode: TimeMode) {
-        let row = self.rows.get_mut(&row_id).unwrap();
+    fn set_time_mode_icon(&mut self, row_id: &mut ReplayRowId, mode: TimeMode) {
+        let row = self.rows.get_mut(row_id).unwrap();
+        self.icon_before_limit = Some(mode);
         row.time_mode_icon = Some(mode);
         row.ops.push("TimeModeButton.icon");
     }
 
-    fn clear_time_mode_icon_and_set_text(&mut self, row_id: ReplayRowId, text: &str) {
-        let row = self.rows.get_mut(&row_id).unwrap();
+    fn clear_time_mode_icon_and_set_text(&mut self, row_id: &mut ReplayRowId, text: &str) {
+        let row = self.rows.get_mut(row_id).unwrap();
         row.time_mode_icon = None;
         row.time_icon_cleared_count += 1;
         row.time_mode_text = text.to_string();
@@ -914,17 +937,22 @@ fn replay_control_new_update_reverses_queue_and_drains_one_per_frame() {
         ),
     ]);
     let mut host = RecordingReplayHost::new(
-        vec!["1700000001".into(), "1700000002".into(), "1700000003".into()],
+        vec![
+            "1700000001".into(),
+            "1700000002".into(),
+            "1700000003".into(),
+        ],
         files,
     );
 
-    let (mut ctrl, _rx) = GraphwarReplayScreenControl::new_with_host(&mut host);
+    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let mut ctrl = handle.borrow_mut();
     assert_eq!(host.find_container_calls, 1);
-    assert!(ctrl.container_found());
+    assert_eq!(ctrl.reader().games.len(), 0);
     assert_eq!(ctrl.process(&mut host), ReplayProcessStep::Idle);
 
     // update 逆序压入 pending_replays
-    assert!(ctrl.update(&mut host).is_empty());
+    assert_eq!(ctrl.update(&mut host), 0);
     let queued: Vec<&str> = ctrl.pending_replays().iter().map(|s| s.as_str()).collect();
     assert_eq!(queued, vec!["1700000003", "1700000002", "1700000001"]);
     assert_eq!(ctrl.entry_count(), 0);
@@ -964,7 +992,7 @@ fn replay_control_new_update_reverses_queue_and_drains_one_per_frame() {
 
     // 再次 update：queue_free 全部 3 个旧行并重新逆序入队
     let freed = ctrl.update(&mut host);
-    assert_eq!(freed.len(), 3);
+    assert_eq!(freed, 3);
     assert_eq!(host.freed_rows.len(), 3);
     assert!(host.rows.is_empty());
     assert_eq!(ctrl.entry_count(), 0);
@@ -981,7 +1009,10 @@ fn replay_control_timestamp_formatting_and_error_fallbacks() {
     assert_eq!(format_replay_timestamp("-1"), "1969-12-31 23:59:59");
     // docs/16-client.md 真机帧实测时间戳
     assert_eq!(format_replay_timestamp("1793897298"), "2026-11-05 16:48:18");
-    assert_eq!(format_replay_timestamp("+1782640359"), "2026-06-28 09:52:39");
+    assert_eq!(
+        format_replay_timestamp("+1782640359"),
+        "2026-06-28 09:52:39"
+    );
 
     // 各类非法或越界输入一律返回 ""
     for bad in [
@@ -1010,7 +1041,8 @@ fn replay_control_timestamp_formatting_and_error_fallbacks() {
             vec![ev("GameNameInfo", "\"game_name\":\"Custom Match\"", 2)],
         )]),
     );
-    let mut ctrl = GraphwarReplayScreenControl::new();
+    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let mut ctrl = handle.borrow_mut();
     ctrl.update(&mut host);
     match ctrl.process(&mut host) {
         ReplayProcessStep::Added { row_id, info } => {
@@ -1062,13 +1094,21 @@ fn replay_control_defaults_event_scanning_latest_wins_and_skip_guards() {
         &[
             ev("GameNameInfo", "\"game_name\":\"Graphwar Game\"", 2),
             ev("AxisModeInfo", "\"axis_mode\":\"NoAxis\"", 2),
-            ev("FunctionModeInfo", "\"function_mode\":\"DiffEqFunction\"", 2),
+            ev(
+                "FunctionModeInfo",
+                "\"function_mode\":\"DiffEqFunction\"",
+                2,
+            ),
             ev("TurnModeInfo", "\"turn_mode\":\"SimultaneousTurns\"", 2),
             ev("TimeModeInfo", "\"time_mode\":\"Timer30s\"", 2),
             ev("TurnLimitInfo", "\"turn_limit\":5", 5),
             ev("GameNameInfo", "\"game_name\":\"Final Arena\"", 10),
             ev("AxisModeInfo", "\"axis_mode\":\"EveryFive\"", 10),
-            ev("FunctionModeInfo", "\"function_mode\":\"NormalFunction\"", 10),
+            ev(
+                "FunctionModeInfo",
+                "\"function_mode\":\"NormalFunction\"",
+                10,
+            ),
             ev("TurnModeInfo", "\"turn_mode\":\"SequentialTurns\"", 10),
             ev("TimeModeInfo", "\"time_mode\":\"TimerInf\"", 10),
             ev("TurnLimitInfo", "\"turn_limit\":null", 12),
@@ -1103,7 +1143,8 @@ fn replay_control_defaults_event_scanning_latest_wins_and_skip_guards() {
         ],
         files,
     );
-    let mut ctrl = GraphwarReplayScreenControl::new();
+    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let mut ctrl = handle.borrow_mut();
     ctrl.update(&mut host);
 
     assert!(matches!(
@@ -1157,7 +1198,8 @@ fn replay_control_time_mode_button_and_turn_limit_override_and_play_callback() {
         ),
     ]);
     let mut host = RecordingReplayHost::new(vec!["1782640359".into(), "1782640433".into()], files);
-    let (mut ctrl, rx) = GraphwarReplayScreenControl::new_with_host(&mut host);
+    let (handle, rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let mut ctrl = handle.borrow_mut();
     ctrl.update(&mut host);
 
     // 第 1 帧：1782640433（含 TurnLimitInfo = Some(5)）
@@ -1183,7 +1225,10 @@ fn replay_control_time_mode_button_and_turn_limit_override_and_play_callback() {
         ],
         "必须按原版精确节点顺序写入"
     );
-    assert_eq!(r_lim.time_mode_icon, None, "TurnLimitInfo 必须清空 TimeModeButton 图标");
+    assert_eq!(
+        r_lim.time_mode_icon, None,
+        "TurnLimitInfo 必须清空 TimeModeButton 图标"
+    );
     assert_eq!(r_lim.time_icon_cleared_count, 1);
     assert_eq!(r_lim.time_mode_text, "5");
 
@@ -1212,7 +1257,8 @@ fn replay_control_time_mode_button_and_turn_limit_override_and_play_callback() {
         )]),
     );
     preset_host.initial_time_button_text = "PRESET".into();
-    let mut preset_ctrl = GraphwarReplayScreenControl::new();
+    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut preset_host).unwrap();
+    let mut preset_ctrl = handle.borrow_mut();
     preset_ctrl.update(&mut preset_host);
     let row_preset = match preset_ctrl.process(&mut preset_host) {
         ReplayProcessStep::Added { row_id, .. } => row_id,
@@ -1224,11 +1270,7 @@ fn replay_control_time_mode_button_and_turn_limit_override_and_play_callback() {
     // 子用例：点击 PlayReplayButton 回调
     let tx = host.callbacks.get("1782640433").unwrap().clone();
     let lg_before = host.load_games_calls;
-    assert!(GraphwarReplayScreenControl::play_replay_clicked(
-        "1782640433",
-        &tx,
-        &mut host,
-    ));
+    assert!(tx.play_replay_clicked(&mut host));
     assert_eq!(host.load_games_calls, lg_before + 1);
     let sent = rx.try_recv().expect("通道应收到完整的 Vec<EventInfo>");
     assert_eq!(sent.len(), 3);
@@ -1261,7 +1303,8 @@ fn replay_control_parses_real_replay_jsonl_end_to_end() {
         ("1782640433".into(), parse_event_lines(raw_1782640433)),
     ]);
     let mut host = RecordingReplayHost::new(vec!["1782640359".into(), "1782640433".into()], files);
-    let mut ctrl = GraphwarReplayScreenControl::new();
+    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let mut ctrl = handle.borrow_mut();
     ctrl.update(&mut host);
 
     // 帧 1：1782640433（较新）
@@ -1290,4 +1333,202 @@ fn replay_control_parses_real_replay_jsonl_end_to_end() {
     };
     assert_eq!(host.rows[&r2].time_mode_icon, Some(TimeMode::TimerInf));
     assert_eq!(host.rows[&r2].time_mode_text, "");
+}
+
+/// Linux 0x4c6b40 / 0x4c6cc0 / 0x4c6f40 and installed callback 0x4c69a0.
+/// The original sees labelled texture handles for every valid mode, including
+/// the icon briefly installed before a turn limit overwrites the button.
+#[test]
+fn replay_list_and_clicks_match_supplied_controller() {
+    use gw2_rebuild::graphwar_replay_reader::load_game;
+    use serde::Deserialize;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    #[derive(Deserialize)]
+    struct Directory {
+        source: String,
+        names: Vec<String>,
+        inputs: Option<HashMap<String, serde_json::Value>>,
+        steps: Vec<Row>,
+        clicked: Option<String>,
+        replacements: Option<Vec<Option<LoadedGame>>>,
+        order: Option<Vec<serde_json::Value>>,
+        freed: usize,
+    }
+
+    #[derive(Deserialize)]
+    struct Row {
+        file: String,
+        replay: String,
+        game: String,
+        turn_limit: Option<u32>,
+        modes: [u8; 4],
+        preset: String,
+        result: String,
+        icons: [Option<u8>; 4],
+        text: Option<String>,
+    }
+
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".reference/replays/gw2-replays-snapshot/replays");
+    let mut checked = 0;
+    let mut added = 0;
+    for line in include_str!("../fixtures/replay_control_truth.jsonl").lines() {
+        let sample: Directory = serde_json::from_str(line).unwrap();
+        let mut files = HashMap::new();
+        if let Some(inputs) = sample.inputs {
+            for (name, input) in inputs {
+                let events = match input {
+                    serde_json::Value::Null => continue,
+                    serde_json::Value::String(bad) => load_game(&name, bad.as_bytes()),
+                    rows => serde_json::from_value(rows).unwrap(),
+                };
+                files.insert(name, events);
+            }
+        } else {
+            assert_eq!(sample.source, "snapshot");
+            if !base.is_dir() {
+                continue;
+            }
+            for name in &sample.names {
+                files.insert(
+                    name.clone(),
+                    load_game(name, &std::fs::read(base.join(name)).unwrap()),
+                );
+            }
+        }
+        let mut host = RecordingReplayHost::new(sample.names.clone(), files);
+        let (control, rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+        assert_eq!(Rc::strong_count(&control), 1);
+        assert_eq!(Rc::weak_count(&control), 1);
+        let weak = Rc::downgrade(&control);
+        let mut c = control.borrow_mut();
+        assert_eq!(c.process(&mut host), ReplayProcessStep::Idle);
+        if sample.clicked.is_some() {
+            host.games = vec!["discarded".into(), "unfinished".into()];
+            c.update(&mut host);
+            host.games.clone_from(&sample.names);
+        }
+        assert_eq!(c.update(&mut host), 0);
+        assert_eq!(c.reader().games, sample.names);
+        assert!(c.pending_replays().iter().eq(sample.names.iter().rev()));
+        assert_eq!(sample.steps.len(), sample.names.len());
+
+        for step in sample.steps {
+            host.initial_time_button_text = step.preset;
+            host.icon_before_limit = None;
+            let before = host.time_button_lookups;
+            let name = step.file;
+            let info = extract_replay_entry_info(
+                &name,
+                host.files.get(&name).map(Vec::as_slice).unwrap_or_default(),
+            );
+            assert_eq!(info.game_name, step.game, "{name}");
+            assert_eq!(info.replay_name, step.replay, "{name}");
+            assert_eq!(info.turn_limit, step.turn_limit, "{name}");
+            assert_eq!(
+                [
+                    info.axis_mode as u8,
+                    info.function_mode as u8,
+                    info.turn_mode as u8,
+                    info.time_mode as u8
+                ],
+                step.modes,
+                "{name}"
+            );
+
+            match c.process(&mut host) {
+                ReplayProcessStep::Added {
+                    row_id,
+                    info: actual,
+                } => {
+                    assert_eq!(step.result, "added", "{name}");
+                    assert_eq!(actual, info, "{name}");
+                    assert_eq!(c.row_id_of(&name), Some(&row_id));
+                    let row = &host.rows[&row_id];
+                    assert_eq!(host.time_button_lookups - before, 2);
+                    assert_eq!(row.file_name, name);
+                    assert_eq!(row.game_name, step.game);
+                    assert_eq!(row.replay_name, step.replay);
+                    assert_eq!(
+                        [
+                            row.axis_mode.map(|x| x as u8),
+                            row.function_mode.map(|x| x as u8),
+                            row.turn_mode.map(|x| x as u8),
+                            host.icon_before_limit.map(|x| x as u8)
+                        ],
+                        step.icons,
+                        "{name}"
+                    );
+                    assert_eq!(
+                        row.time_mode_text,
+                        step.text
+                            .as_ref()
+                            .unwrap_or(&host.initial_time_button_text)
+                            .as_str()
+                    );
+                    assert_eq!(
+                        row.time_icon_cleared_count,
+                        usize::from(step.text.is_some())
+                    );
+                    if step.text.is_some() {
+                        assert_eq!(row.time_mode_icon, None);
+                    }
+                    added += 1;
+                }
+                ReplayProcessStep::SkippedEmptyGameName { file_name } => {
+                    assert_eq!(step.result, "empty");
+                    assert_eq!(name, file_name);
+                }
+                ReplayProcessStep::SkippedDuplicate { file_name } => {
+                    assert_eq!(step.result, "duplicate");
+                    assert_eq!(name, file_name);
+                }
+                ReplayProcessStep::Idle => panic!("missing frame for {name}"),
+            }
+            assert_eq!(host.load_game_calls.last(), Some(&name));
+            checked += 1;
+        }
+        assert_eq!(c.process(&mut host), ReplayProcessStep::Idle);
+        assert!(host.load_game_calls.iter().eq(sample.names.iter().rev()));
+        if let Some(name) = sample.clicked {
+            let action = host.callbacks[&name].clone();
+            let selections = sample.replacements.unwrap();
+            host.games = vec!["other".into()];
+            for input in &selections {
+                if let Some(rows) = input {
+                    host.files.insert(name.clone(), rows.clone());
+                } else {
+                    host.files.remove(&name);
+                }
+                let before = host.load_games_calls;
+                assert!(action.play_replay_clicked(&mut host));
+                assert_eq!(host.load_games_calls, before + 1);
+                assert_eq!(host.load_game_calls.last(), Some(&name));
+                assert_eq!(c.reader().games, sample.names);
+            }
+            let order = sample.order.unwrap();
+            for (i, input) in selections.into_iter().enumerate() {
+                let actual = rx.try_recv().unwrap();
+                assert_eq!(order[i], serde_json::json!(["start", actual.len()]));
+                assert_eq!(actual, input.unwrap_or_default());
+            }
+            assert!(rx.try_recv().is_err());
+            drop(rx);
+            assert!(!action.play_replay_clicked(&mut host));
+        }
+
+        host.games.clear();
+        assert_eq!(c.update(&mut host), sample.freed);
+        assert_eq!(host.freed_rows.len(), sample.freed);
+        assert!(c.reader().games.is_empty() && c.pending_replays().is_empty());
+        assert_eq!(c.entry_count(), 0);
+        assert!(host.rows.is_empty());
+        drop(c);
+        drop(control);
+        assert!(weak.upgrade().is_none());
+    }
+    assert_eq!(checked, if base.is_dir() { 429 } else { 28 });
+    eprintln!("replay controller: {checked} files, {added} rows");
 }

@@ -717,3 +717,53 @@ cargo test --offline --test replay_player_truth -- --nocapture
 ```
 
 〔观测〕使用 §30.3 的三条命令分别复跑，各轴内容 647/1,080、种类序列 1,075/1,080、挖洞点 207/294。死亡集合 `fire/default` 为 366/385，`batch/default` 为 366/385，`batch_conv/batch/strict` 为 347/385。433 批内容差异保留。播放轨迹不用于抬升函数覆盖分子。
+
+## 32. 回放列表与点击回读
+
+### 32.1 控制器与条目
+
+〔观测〕Linux 根节点 `0x3a4046` 调 `0x4c6b40`，对应 Android 2.0.60 `0x4cadfc`。Linux 建通道后在 `0x4c6c50` 调 `Rc::new_cyclic_in` 单态化实例 `0x523410`。后者分配 184 字节，按 `ReplaysContainer` 查找容器。返回时强计数 1、弱计数 2（包括隐含弱引用）、借用计数 0。接收端随控制器一起返回。根节点用 `+0xa0` 存接收端、`+0x16e8` 存控制器句柄。
+
+| 控制器偏移 | 观测到的内容 | 读写位置 |
+|---|---|---|
+| 0 | 发送端，16 字节 | `0x5235d3`、`0x4c7bb4` |
+| 16 | 读取器的文件名向量 | `0x5235c0`、`0x4c6e59`、`0x4c70f2` |
+| 40 | 待处理文件名双端队列 | `0x4c6e5e`、`0x4c6f51` |
+| 72 | 指回自身分配的弱引用 | `0x5235eb` |
+| 80 | 文件名到行节点的哈希表，桶步长 40 字节 | `0x4c6d0e`、`0x4c7d71` |
+| 128、144 | 根节点和列表容器，各占 16 字节 | `0x523617..0x52362c` |
+
+〔观测〕正式构建中控制器占 160 字节，按上表存储节点。离线宿主以两个字标识节点。Godot 调试构建可带附加类型检查字段。生产控制器直接持有节点，调试目录、路径报告及 Godot 调用留在 `src/_scaffold/replay_screen.rs`。`ReplayEntryInfo` 在 `0x4c7023..0x4c7083` 从栈 `+0x90` 起初始化，三个字符串依次为文件名、UTC 时间和对局名，条目 `+72` 为可选回合上限，`+80..+83` 依次为函数、回合、坐标和时间模式。只对照可识别字段，未比较空选项的无效载荷或填充字节。
+
+〔观测〕`fixtures/struct_audit2.tsv` 的历史键 `ReplayControl` 保留原扫描口径的 `unknown`。该行按 `0x4c6f40` 内的 `r14` 聚合偏移。`0x4c6fd8` 先保存第二实参，`0x4c7cf3` 取回至 `r14`，`0x4c7fd6`、`0x4c8197`、`0x4c8359` 和 `0x4c85db` 依次读四张纹理表。这个窗口不能用来判断控制器的尺寸。上表来自 `0x523427` 的分配、字段写入和原版构造结果。`0x523410` 仍按标准库单态化登记。
+
+### 32.2 文件如何变成行
+
+〔观测〕`tools/replay_control_oracle.py` 执行 Linux 构造、刷新 `0x4c6cc0`、处理 `0x4c6f40` 和按钮回调。宿主提供 Godot 目录、文件、节点、文本和带编号的纹理句柄。gzip、事件反序列化、时间格式化、哈希查找、按钮订阅向量和消息通道走原函数。脚本从原版写入的回调环境与虚表 `0x95f150 + 32` 核对入口 `0x4c69a0`。纹理编号验证选择了哪个模式，未比对图片像素。
+
+- 刷新先释放全部行再清表。读取器保留目录顺序，待处理队列清空后逆序填入。每帧弹出一项，空名和重复项也各占一帧。原版先读文件，再按对局名为空、文件名已存在的顺序检查。
+- 依文件顺序取 29、45、46、47、48、57 六类事件最后一次出现的值。`0x4c84f3` 和 `0x4c8713` 两次查找 `TimeModeButton`。第一次仅在文字为空时设时间图标。第二次如有限额，先清图标再写十进制文字。0 和 4,294,967,295 都能显示。
+- 28 个受控目录项得到 22 行、2 个重复文件名和 4 个空对局名。另把 401 份冻结文件分 11 组运行，逐帧得到 390 行、11 个空名、21 行限额。限额 1、5、6、10 分别出现 1、8、7、5 次。11 个空名含两份空记录，另九份合计 66 条事件，无 `GameNameInfo`。分组用于限制模拟堆占用，Godot 端另跑整目录。
+
+### 32.3 同帧点击与根节点
+
+〔观测〕点击时 `0x4c69ce` 对栈上新读取器列目录，`0x4c69ef` 用捕获的文件名重新打开，`0x4c6a01` 发送。原版的 40 字节捕获区含发送端和文件名。复原端 `ReplaySelection` 保持这两个字段，外层 Godot 测试桥另带目录覆盖和路径报告。原件改写两次又移走，三次点击得到长度 2、1、0 的向量。文件名已不在目录里也尝试打开。读取器原有目录保持不变。
+
+〔观测〕从 `0x3a6a23` 执行到 `0x3a6b18`。`0x3a6dd8` 接收后每次都在 `0x3a6e3d` 通过槽 `0x9ba948` 调 `0x514f20`。逐次核对送入后端的向量与发送时的容量、指针和长度相同。三次启动后才运行 `0x3a6a4e → 0x515dc0` 和 `0x3a6b0b → 0x4c6f40`。最后的空回放也替换播放器。原版探针未挂接对局屏、服务端、LAN 或 Broker。对局屏存在时另有 `0x3a6e69` 和 `0x3a6aaf` 调用，未据此断言声画同步。
+
+〔观测〕复原端 Godot 在临时用户目录中另做集成检查。整目录每帧消耗一个文件，逐行对照顺序、日期、对局名、限额文字与图标有无。用单独的临时文件验证改写、移走和同帧连点。调试用 `live_start_replay_path` 与 `live_start_replay_text` 仍会拒绝空输入，实际行按钮走事件通道。
+
+### 32.4 复跑
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+.reference/venv/bin/python tools/replay_control_oracle.py --check
+cargo test --offline --test graphwar_replay_control --test lobby_replay_control_truth -- --nocapture
+cargo test --release --offline --features gdext-bindings --test graphwar_replay_control --test lobby_replay_control_truth -- --nocapture
+cargo build --offline --features gdext-bindings
+cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
+python3 tools/live_replay_check.py
+```
+
+〔观测〕§30.3 三轴原命令复跑。各轴内容 647/1,080、种类序列 1,075/1,080、挖洞点 207/294。死亡集合 `fire/default` 为 366/385，`batch/default` 为 366/385，`batch_conv/batch/strict` 为 347/385，保留 433 批内容差异。

@@ -1189,14 +1189,14 @@
 ## 63. 回放列表（S2）行结构按原版重做：五段
 
 - **结论**：一行 = **[录制时间(带秒·UTC)] [关卡名] [4 个模式图标] [▶]**；整屏做到 **0 像素差**。
-- **结论**：列表行要的两样东西（录制时间、关卡名）**只在回放内容里**，所以新增 Rust 侧 `GwReplayMeta` 读出来；列表本身不解析回放点序列。
-- **证据**：真帧（正版二进制）；`tools/frame_capture.py --flow replay`。
+- 〔观测〕列表左侧的 UTC 时间来自**文件名**，对局名来自最后一条 `GameNameInfo`。后者缺席或为空就不建行。现由 `GraphwarReplayScreenControl` 从读取器的 `EventInfo` 中提取，见[验证 §32](06-verification.md#32-回放列表与点击回读)。
+- **证据**：真帧（正版二进制）；`tools/frame_capture.py --flow replay --seed-replays`。
 - **档位**：观测（行结构、像素差）。
-- **附带缺陷（既有）**：返回键 `ClipButton` 少了 `clip_children = 2`（同 §64 的根因，见那里）。
+- 〔观测〕`client/scenes/screens/replay_lobby.tscn` 的 `ClipButton` 已设置 `clip_children = 2`。
 
-### 63.5 本客户端没有 `GameNameContainer.gd` 视图脚本，所以行为是"照抄"而非"挂原版"
+### 63.5 对局名容器的视图脚本
 
-- 该脚本在 `recovered-src/` 里没有对应件 ⇒ 关卡名那段是**照真帧重写**（标自定）；后来 §78.4 用原版 `GameNameContainer.gd` 接管并删掉我方 29 行。
+- 〔观测〕`client/scenes/screens/replay_entry.tscn` 通过 `res://GameNameContainer.gd` 使用原版视图，脚本位于 `client/src/views/GameNameContainer.gd`，见 §78.4。
 
 ## 64. 战役选择屏 / 关卡弹窗：两处源码级修正让两屏逐像素相同
 
@@ -1207,9 +1207,10 @@
 
 ## 65. 回放列表与播放时钟
 
-- **结论**：**`0x4c6f40`（`GraphwarReplayScreenControl::process`，8784 B）里没有播放时钟，也没有后台线程** —— 它是**主线程每帧加载 1 条回放条目**的列表构建器（`update 0x4c6cc0` 清理旧行、调用 `load_games()` 并逆序压入 `pending_replays: VecDeque<String>`；`process` 每帧 `pop_front` 1 份，调用 `load_game()` 扫描 6 类事件生成 `ReplayEntryInfo`〔默认 `0x01030000`：`EveryUnit`/`NormalFunction`/`SequentialTurns`/`Timer1m`/`turn_limit=None`，UTC `"%Y-%m-%d %H:%M:%S"`，失败回退 `""`〕，经空名与去重守卫后实例化 `res://replay_entry.tscn` 并挂 `PlayReplayButton` 回调，有 `TurnLimitInfo(Some(n))` 时清图标并覆写文本）。已于 `src/graphwar_replay_control.rs` 复原并于 **Wave 3 Batch 3C 活体挂载**至 `GraphwarRootNode`（退役 `client/src/screens/replay_lobby.gd` 205 行与 `app/replay_index.gd` 50 行，Xvfb `replay_lobby` 实测 `0 px` 差，验收见 `tests/lobby_replay_control_truth.rs` / `tests/wave3c_cutover_truth.rs`）；旧文档“时钟/后台线程在这个函数里”**证伪**。
+- 〔观测〕主线程 `0x4c6b40` 建通道并返回控制器和接收端。`0x4c6cc0` 释放旧行并清空待处理队列，按目录逆序排入文件名。`0x4c6f40` 每帧取一份，扫描六类元数据，按对局名与重复文件名过滤。时间按钮的文字为空时才设图标。如有回合上限，再清图标写数字。完整字段、受控目录和 401 份回放见[验证 §32](06-verification.md#32-回放列表与点击回读)。
+- 〔观测〕按钮 `0x4c69a0` 点击时新建读取器重读文件，发送空表也会启动。根节点 `0x3a6dd8` 逐项接收，每次调用 `0x514f20`，随后执行后端和列表处理。复原端保留调试目录和路径报告。
 - **结论**：原版播放时基 = `GraphwarTickHandler` 墙钟（`Instant::now()`）驱动的定步，`delta` **从不被读**；一 tick = **`16_666_666 ns`**（与我方 `TICK_PERIOD_NS` 一致）。
-- **证据**：Linux `0x4c6f40`/`0x4c6cc0`/`0x4c69a0`、Win `0x180175db0`/`0x180175f30`/`0x180176190`、arm64 `0x4cadfc`/`0x4caeec`/`0x4cb138` 三平台核对；`0x4b5df0` 侧 `get_fractional_tick 0x519530` 喂点。
+- **证据**：Linux `0x4c6b40`/`0x4c6cc0`/`0x4c6f40`/`0x4c69a0`、Win `0x180175db0`/`0x180175f30`/`0x180176190`、arm64 `0x4cadfc`/`0x4caeec`/`0x4cb138` 三平台核对；`0x4b5df0` 侧 `get_fractional_tick 0x519530` 喂点。
 - **档位**：逐位 / 观测（主线程每帧 1 条列表加载器、无时钟、定步形状）。
 - 〔观测〕后端持有播放器，活体客户端提供真实时钟、队列与管理器。`0x3d7380` 在客户端 `0x518400` 前运行，正常帧读到当前 tick，跳转 `0x3d61a0` 停在目标 tick 之前。原先接受浮点 `dt` 的分析入口保留在 `src/_scaffold/replay.rs`。复跑见[验证 §31](06-verification.md#31-回放播放与检查点)。
 

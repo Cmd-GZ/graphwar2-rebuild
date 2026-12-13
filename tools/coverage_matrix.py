@@ -778,7 +778,7 @@ mod("graphwar_remote_event_handler.rs", "graphwar", ("src/graphwar_remote_event_
     "（`impl GraphwarRemoteEventHandler::is_leader`，观测档），`handle_{client,server}_remote_event` 的落码情况见 docs/06-verification.md (6-161/6-163)；"
     "**升的只是档位、判据一个字没动**（`观测` 要求'有 src/ 实现 + 能指到地址'，两条都满足）。仍缺的证据：arm64 2.0.60 对照、0x46d8c0 是哪个单态化实例、调用点分析（docs/06-verification.md (6-80) 遗留 2）")
 mod("graphwar_replay_control.rs", "graphwar", ("src/graphwar_replay_control.rs",), "观测",
-    "0x4c6e59 列目录，0x4c70f2 逐份读取布局信息，0x4c69ce..0x4c69ef 点击时用独立读取器重读。共享 80 字节 EventInfo")
+    "0x4c6b40 构造 160 字节控制器，0x4c6cc0 刷新，0x4c6f40 逐帧加载。0x4c69a0 重读后交根节点 0x3a6dd8 逐项启动")
 mod("graphwar_replay_player.rs", "graphwar", ("src/graphwar_replay_player.rs",), "观测",
     "0x3d6d70 接管 Vec<EventInfo>，0x515dc0 每帧先 0x3d7380 再 0x518400。普通播放 <=，0x3d61a0 跳转用 <。离线时钟与 C ABI 已分离")
 mod("graphwar_root_node.rs", "graphwar", ("src/graphwar_root_node.rs",), "观测",

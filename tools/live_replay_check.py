@@ -11,8 +11,29 @@ ROOT = Path(__file__).resolve().parents[1]
 GODOT = ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
 
 
+def prepare_menu(home):
+    truth = ROOT / 'fixtures/replay_control_truth.jsonl'
+    groups = [json.loads(line) for line in truth.read_text().splitlines()]
+    sample = groups[0]
+    menu = home / 'menu'
+    menu.mkdir()
+    for name in ('zero', 'limit'):
+        data = sample['inputs'][name]
+        (menu / name).write_bytes(gzip.compress(b''.join(
+            json.dumps(event).encode() + b'\n' for event in data), mtime=0))
+    (home / 'replace').write_bytes(gzip.compress(
+        json.dumps(sample['replacements'][1][0]).encode() + b'\n', mtime=0))
+    records = {step['file']: [step['replay'], step['game'], step['text']]
+               for group in groups if group['source'] == 'snapshot'
+               for step in group['steps'] if step['result'] == 'added'}
+    (home / 'rows.json').write_text(json.dumps(records))
+
+
 def check(home):
+    prepare_menu(home)
+    snapshot = ROOT / '.reference/replays/gw2-replays-snapshot/replays'
     env = dict(os.environ, HOME=str(home), GW2_TEMP_REPLAY_HOME=str(home),
+               GW2_SCREEN_SNAPSHOT=str(snapshot) if snapshot.is_dir() else "",
                XDG_DATA_HOME=str(home / 'data'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_CACHE_HOME=str(home / 'cache'), LIBGL_ALWAYS_SOFTWARE='1')
     run = subprocess.run([env.get('GODOT') or str(GODOT), '--headless', '--path', str(ROOT / 'client'),
@@ -22,7 +43,9 @@ def check(home):
     log = run.stdout
     print(log, end='')
     run.check_returncode()
-    assert 'REPLAY_ROUNDTRIP_READY' in log
+    assert 'REPLAY_ROUNDTRIP_READY' in log and 'REPLAY_CALLBACKS_READY' in log
+    if snapshot.is_dir():
+        assert 'REPLAY_ROWS 390' in log
     assert not any(key in log for key in ('ERROR:', 'panicked at', 'SIGSEGV', 'leaked at exit'))
     markers = {}
     for line in log.splitlines():

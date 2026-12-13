@@ -20,6 +20,99 @@ func names() -> PackedStringArray:
 		return PackedStringArray()
 	return DirAccess.get_files_at(REPLAYS)
 
+# The headless client reads the untouched frozen directory, including its two
+# manifest files. The expected row strings come from the original controller.
+func list_rows(scene: Node, directory: String) -> Array:
+	var names_on_disk := DirAccess.get_files_at(directory)
+	names_on_disk.reverse()
+	scene.replay_set_scan_dir(directory)
+	for pending in range(names_on_disk.size(), 0, -1):
+		if scene.replay_pending_count() != pending:
+			push_error("unexpected replay queue size, expected %s" % pending)
+			return []
+		await process_frame
+	await process_frame
+	var box := scene.find_child("ReplaysContainer", true, false)
+	if scene.replay_pending_count() != 0 or not box or box.get_child_count() != scene.replay_entry_count():
+		return []
+	var rows := box.get_children()
+	var index := 0
+	for row in rows:
+		var file: String = row.get_meta("replay_file")
+		while index < names_on_disk.size() and names_on_disk[index] != file:
+			index += 1
+		if index == names_on_disk.size():
+			return []
+		index += 1
+	return rows
+
+func check_rows(scene: Node, home: String) -> bool:
+	var snapshot := OS.get_environment("GW2_SCREEN_SNAPSHOT")
+	if not snapshot.is_empty():
+		var truth: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(home + "/rows.json"))
+		var rows: Array = await list_rows(scene, snapshot)
+		if rows.size() != truth.size():
+			return false
+		for row in rows:
+			var name: String = row.get_meta("replay_file")
+			var time_button: Button = row.find_child("TimeModeButton", true, false)
+			if not truth.has(name) or time_button == null:
+				return false
+			var fields: Array = truth[name]
+			if row.find_child("ReplayName", true, false).text != fields[0] or row.find_child("GameName", true, false).text != fields[1]:
+				return false
+			if fields[2] == null:
+				if not time_button.text.is_empty() or time_button.icon == null:
+					return false
+			elif time_button.text != fields[2] or time_button.icon != null:
+				return false
+			for key in ["AxisModeButton", "FunctionModeButton", "TurnModeButton"]:
+				if row.find_child(key, true, false).icon == null:
+					return false
+			truth.erase(name)
+		if not truth.is_empty():
+			return false
+		print("REPLAY_ROWS ", rows.size())
+
+	# Only these two throwaway files can be replaced or moved. Retain the
+	# existing row buttons, then change their files before the clicks.
+	var dir := home + "/menu"
+	var small: Array = await list_rows(scene, dir)
+	if small.size() != 2:
+		return false
+	var buttons := {}
+	for row in small:
+		var file: String = row.get_meta("replay_file")
+		var limit: Button = row.find_child("TimeModeButton", true, false)
+		if limit.icon != null or limit.text != ("0" if file == "zero" else "4294967295"):
+			return false
+		buttons[file] = row.find_child("PlayReplayButton", true, false)
+	if DirAccess.rename_absolute(dir + "/zero", home + "/old") != OK:
+		return false
+	if DirAccess.rename_absolute(home + "/replace", dir + "/zero") != OK:
+		return false
+	buttons.zero.emit_signal("pressed")
+	await process_frame
+	if scene.live_state_snapshot().get("replay_event_count", -1) != 1:
+		return false
+	scene.live_disconnect()
+	if DirAccess.rename_absolute(dir + "/limit", home + "/moved") != OK:
+		return false
+	buttons.zero.emit_signal("pressed")
+	buttons.limit.emit_signal("pressed")
+	# Both responses must be consumed before the next backend frame.
+	await process_frame
+	var snap: Dictionary = scene.live_state_snapshot()
+	if not snap.get("is_replay", false) or snap.get("replay_event_count", -1) != 0:
+		return false
+	if scene.replay_selected_path() != dir + "/limit":
+		return false
+	scene.live_disconnect()
+	scene.replay_set_scan_dir("")
+	await process_frame
+	print("REPLAY_CALLBACKS_READY")
+	return true
+
 func check(scene: Node) -> bool:
 	scene.replay_update()
 	if not scene.replay_control_mounted() or scene.replay_pending_count() != 0:
@@ -77,6 +170,8 @@ func run():
 	root.add_child(scene)
 	await process_frame
 	var ok: bool = await check(scene)
+	if ok:
+		ok = await check_rows(scene, home)
 	if not ok:
 		print("FAILED ", scene.live_game_state(), " ", names())
 	scene.audio_stop_all()

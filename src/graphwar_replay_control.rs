@@ -21,12 +21,12 @@
 //!
 //! | 函数 | arm64 vaddr / 字节 | x86 vaddr / 字节 | 职责 | 等级 |
 //! |---|---|---|---|---|
-//! | `new` | `0x4cadfc` / 240 | 内联 + `Rc::new_cyclic_in` | 建 `mpmc` 通道、找 `ReplaysContainer`、返回 `(Rc<RefCell<Self>>, Receiver)` | 逐位 |
+//! | `new` | `0x4cadfc` / 240 | `0x4c6b40` / 373 + `Rc::new_cyclic_in` | 建 `mpmc` 通道、找 `ReplaysContainer`、返回 `(Rc<RefCell<Self>>, Receiver)` | 逐位 |
 //! | `update` | `0x4caeec` / 588 | `0x4c6cc0` | 对旧行 `queue_free` 并清空 `entries` → `load_games()` → 清空并**逆序**压入 `pending_replays` | 逐位 |
 //! | `update_replay_list::{{closure}}` | `0x4cac88` / 372 | `0x4c69a0` | `PlayReplayButton` 回调：重读该回放并 `send(Vec<EventInfo>)` | 逐位 |
 //! | `process` | `0x4cb138` / 6760 | `0x4c6f40` / 8784 | 主线程每帧弹 1 份回放 → 解析时间戳与 6 类元数据事件 → 建行并填 UI | 逐位 |
 //!
-//! ## 2. 结构体布局（逐位，`RcInner = 0xb8`，结构体本体 = `0xa0`）
+//! ## 2. 发布版结构体布局（观测，`RcInner = 0xb8`，结构体本体 = `0xa0`）
 //!
 //! ```text
 //! +0x00 (16 B)  replay_tx: mpmc::Sender<Vec<EventInfo>>
@@ -38,7 +38,7 @@
 //! +0x90 (16 B)  replays_container: Gd<VBoxContainer>
 //! ```
 //!
-//! ## 3. `ReplayEntryInfo`（逐位，`0x58` 字节）与 `process` 逐步骤语义
+//! ## 3. `ReplayEntryInfo`（0x4c7023..0x4c7083，位于栈 +0x90，0x58 字节）
 //!
 //! 1. `let Some(file_name) = self.pending_replays.pop_front() else { return; };`（每帧最多 1 份）；
 //! 2. 初始化默认值：`axis_mode = EveryUnit(3)`、`function_mode = NormalFunction(0)`、
@@ -57,7 +57,10 @@
 //!    随后若 `turn_limit == Some(n)`，则先 `call("set_button_icon", &[Variant::nil()])` 清空图标，
 //!    再 `set_text(&n.to_string())`。
 
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 use std::collections::{HashMap, VecDeque};
+use crate::graphwar_replay_reader::GraphwarReplayReader;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::graphwar_game_recorder::EventInfo;
@@ -117,11 +120,13 @@ pub const DEFAULT_TIME_MODE: TimeMode = TimeMode::Timer1m;
 /// `load_game` 的返回类型别名：一局的全部事件（replay 文件 = gzip JSONL）。
 pub type LoadedGame = Vec<EventInfo>;
 
-/// 回放列表行句柄 id（Godot 宿主可将它映射到 `Gd<Node>`）。
-pub type ReplayRowId = u64;
+pub use crate::_scaffold::replay_screen::{
+    ReplayFiles, ReplayProcessStep, ReplayRowId, ReplayScreenHost,
+};
 
 /// 一个回放条目的完整元数据（原版 `ReplayEntryInfo`，8 个字段，**逐位**）。
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[repr(C)]
 pub struct ReplayEntryInfo {
     /// 磁盘上的回放文件名（通常为 Unix 秒字符串，不含扩展名）。
     pub file_name: String,
@@ -129,16 +134,16 @@ pub struct ReplayEntryInfo {
     pub replay_name: String,
     /// 最新一条 `GameNameInfo` 事件给出的对局名；为空时该回放会被跳过。
     pub game_name: String,
-    /// 最新一条 `AxisModeInfo`（默认 [`DEFAULT_AXIS_MODE`]）。
-    pub axis_mode: AxisMode,
+    /// 最新一条 `TurnLimitInfo`（默认 `None`；为 `Some(n)` 时清空 `TimeModeButton` 图标并显示 `n`）。
+    pub turn_limit: Option<u32>,
     /// 最新一条 `FunctionModeInfo`（默认 [`DEFAULT_FUNCTION_MODE`]）。
     pub function_mode: FunctionMode,
     /// 最新一条 `TurnModeInfo`（默认 [`DEFAULT_TURN_MODE`]）。
     pub turn_mode: TurnMode,
+    /// 最新一条 `AxisModeInfo`（默认 [`DEFAULT_AXIS_MODE`]）。
+    pub axis_mode: AxisMode,
     /// 最新一条 `TimeModeInfo`（默认 [`DEFAULT_TIME_MODE`]）。
     pub time_mode: TimeMode,
-    /// 最新一条 `TurnLimitInfo`（默认 `None`；为 `Some(n)` 时清空 `TimeModeButton` 图标并显示 `n`）。
-    pub turn_limit: Option<u32>,
 }
 
 impl ReplayEntryInfo {
@@ -183,13 +188,18 @@ pub fn format_replay_timestamp(file_name: &str) -> String {
 /// * `TimeModeInfo` → `time_mode`
 /// * `TurnLimitInfo` → `turn_limit`（`Some(u32)` 或 `None`）
 pub fn extract_replay_entry_info(file_name: &str, events: &[EventInfo]) -> ReplayEntryInfo {
-    let mut info = ReplayEntryInfo::with_defaults(file_name.to_string());
-    info.replay_name = format_replay_timestamp(file_name);
+    replay_entry(file_name.to_owned(), events.iter().cloned())
+}
+
+// 0x4c754e..0x4c7792 消费 80 字节的事件，0x4c7626 将名称所有权移入条目。
+fn replay_entry(file_name: String, events: impl IntoIterator<Item = EventInfo>) -> ReplayEntryInfo {
+    let mut info = ReplayEntryInfo::with_defaults(file_name);
+    info.replay_name = format_replay_timestamp(&info.file_name);
 
     use crate::graphwar_event::GraphwarEvent;
     for ev in events {
-        match &ev.event {
-            GraphwarEvent::GameNameInfo(e) => info.game_name.clone_from(&e.game_name),
+        match ev.event {
+            GraphwarEvent::GameNameInfo(e) => info.game_name = e.game_name,
             GraphwarEvent::AxisModeInfo(e) => info.axis_mode = e.axis_mode,
             GraphwarEvent::FunctionModeInfo(e) => info.function_mode = e.function_mode,
             GraphwarEvent::TurnModeInfo(e) => info.turn_mode = e.turn_mode,
@@ -201,581 +211,160 @@ pub fn extract_replay_entry_info(file_name: &str, events: &[EventInfo]) -> Repla
     info
 }
 
-/// 单帧 [`GraphwarReplayScreenControl::process`] 的执行结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReplayProcessStep {
-    /// 待加载队列 `pending_replays` 为空：本帧无操作。
-    Idle,
-    /// 弹出 1 份回放并解析，但 `game_name` 为空：按原版守卫跳过，不实例化行。
-    SkippedEmptyGameName { file_name: String },
-    /// 弹出 1 份回放并解析，但 `entries` 中已存在同 `file_name`：按原版守卫跳过，不重复建行。
-    SkippedDuplicate { file_name: String },
-    /// 弹出 1 份回放并在主线程完成建行与字段填充。
-    Added {
-        row_id: ReplayRowId,
-        info: ReplayEntryInfo,
-    },
-}
-
-/// Godot 宿主桥接 trait：供 Wave 2B/3 将 [`GraphwarReplayScreenControl`] 挂载到真实
-/// `res://replay_lobby.tscn` 与 `res://replay_entry.tscn` 节点树上，同时允许纯 Rust 测试验证全部行为。
-pub trait ReplayScreenHost {
-    /// 在 `new` 中查找 `"ReplaysContainer"` 容器节点（`get_node_by_name_rec`）。
-    fn find_replays_container(&mut self) -> bool {
-        true
-    }
-
-    /// `GraphwarReplayReader::load_games()`：返回 `user://replays/` 目录下的文件名列表。
-    fn load_games(&mut self) -> Vec<String>;
-
-    /// `GraphwarReplayReader::load_game(file_name)`：读取并解析单份回放文件。
-    fn load_game(&mut self, file_name: &str) -> LoadedGame;
-
-    /// 对清空的旧行调用 `Node::queue_free()`。
-    fn queue_free_row(&mut self, row_id: ReplayRowId);
-
-    /// 加载 `res://replay_entry.tscn`、`instantiate_as()`、挂进 `ReplaysContainer`，
-    /// 并给 `"PlayReplayButton"` 注册点击回调（携带 `replay_tx` 与 `file_name`）。
-    fn instantiate_replay_row(
-        &mut self,
-        row_id: ReplayRowId,
-        file_name: &str,
-        replay_tx: Sender<LoadedGame>,
-    );
-
-    /// 设置 `"ReplayName"` 标签文本（`Label::set_text`）。
-    fn set_replay_name(&mut self, row_id: ReplayRowId, text: &str);
-
-    /// 设置 `"GameName"` 标签文本（`Label::set_text`）。
-    fn set_game_name(&mut self, row_id: ReplayRowId, text: &str);
-
-    /// 设置 `"AxisModeButton"` 图标（`Button::set_button_icon`）。
-    fn set_axis_mode_icon(&mut self, row_id: ReplayRowId, mode: AxisMode);
-
-    /// 设置 `"FunctionModeButton"` 图标（`Button::set_button_icon`）。
-    fn set_function_mode_icon(&mut self, row_id: ReplayRowId, mode: FunctionMode);
-
-    /// 设置 `"TurnModeButton"` 图标（`Button::set_button_icon`）。
-    fn set_turn_mode_icon(&mut self, row_id: ReplayRowId, mode: TurnMode);
-
-    /// 读取 `"TimeModeButton"` 当前文本（`Button::get_text()`）。
-    ///
-    /// 原版在写 `time_mode` 图标前先检查 `get_text() == ""`，为空时才设置时间模式图标。
-    fn time_mode_button_text(&self, row_id: ReplayRowId) -> String;
-
-    /// 设置 `"TimeModeButton"` 图标（`Button::set_button_icon`）。
-    fn set_time_mode_icon(&mut self, row_id: ReplayRowId, mode: TimeMode);
-
-    /// 当 `TurnLimitInfo` 为 `Some(limit)` 时：
-    /// 先 `Object::call("set_button_icon", &[Variant::nil()])` 清空图标，再 `Button::set_text(text)`。
-    fn clear_time_mode_icon_and_set_text(&mut self, row_id: ReplayRowId, text: &str);
-}
-
-/// 回放屏控制器（原版 `GraphwarReplayScreenControl`，主线程分帧加载核心）。
-///
-/// 对应原版关键状态：
-/// * `replay_tx`：点击 `PlayReplayButton` 时把选中的 `Vec<EventInfo>` 发往 `GraphwarRootNode`；
-/// * `pending_replays`：`update()` 逆序填入的待加载队列，`process()` 每帧弹出 1 份；
-/// * `entries`：已上屏的 `file_name -> row_id` 映射（兼做重复文件名守卫）；
-/// * `entry_infos`：已上屏条目的元数据镜像（供查询与验收）。
-#[derive(Debug)]
-pub struct GraphwarReplayScreenControl {
+/// 〔观测〕0x4c7c63 分配 40 字节，0x4c7cce 安装 vtable 0x95f150，
+/// +32 指向 0x4c69a0。显式命名原版匿名闭包捕获的两个字段。
+#[derive(Clone, Debug)]
+#[repr(C)]
+pub struct ReplaySelection {
     replay_tx: Sender<LoadedGame>,
-    replay_rx: Option<Receiver<LoadedGame>>,
+    pub file_name: String,
+}
+
+impl ReplaySelection {
+    /// 0x4c69a0。每次都重新读目录和文件，即使目录里已无该名字仍打开并发送。
+    /// 0x4c6a01 的 send 失败分支直接释放返回的向量。
+    pub fn play_replay_clicked(&self, files: &mut impl ReplayFiles) -> bool {
+        let mut reader = GraphwarReplayReader::default();
+        reader.load_games(files.load_games());
+        let events = files.load_game(&reader, &self.file_name);
+        self.replay_tx.send(events).is_ok()
+    }
+}
+
+/// Linux 0x4c6b40 构造，0x4c6c50 调用 Rc::new_cyclic_in 单态化实例
+/// 0x523410。根节点持有接收端，控制器自己的弱引用不延长生命周期。
+#[repr(C)]
+#[derive(Debug)]
+pub struct GraphwarReplayScreenControl<N = ReplayRowId, C = ReplayRowId> {
+    replay_tx: Sender<LoadedGame>,
+    replay_reader: GraphwarReplayReader,
     pending_replays: VecDeque<String>,
-    entries: HashMap<String, ReplayRowId>,
-    entry_infos: HashMap<String, ReplayEntryInfo>,
-    next_row_id: ReplayRowId,
-    container_found: bool,
+    self_weak: Weak<RefCell<Self>>,
+    entries: HashMap<String, N>,
+    root_node: N,
+    replays_container: C,
 }
 
-impl Default for GraphwarReplayScreenControl {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    type Controller = GraphwarReplayScreenControl;
+    assert!(size_of::<Controller>() == STRUCT_SIZE);
+    assert!(size_of::<RefCell<Controller>>() + 16 == RC_INNER_SIZE);
+    assert!(offset_of!(Controller, replay_tx) == 0);
+    assert!(offset_of!(Controller, replay_reader) == 16);
+    assert!(offset_of!(Controller, pending_replays) == 40);
+    assert!(offset_of!(Controller, self_weak) == 72);
+    assert!(offset_of!(Controller, entries) == 80);
+    assert!(offset_of!(Controller, root_node) == 128);
+    assert!(offset_of!(Controller, replays_container) == 144);
+    assert!(size_of::<(String, ReplayRowId)>() == 40);
+    assert!(size_of::<ReplaySelection>() == 40);
+    assert!(offset_of!(ReplaySelection, file_name) == 16);
+    assert!(size_of::<ReplayEntryInfo>() == ENTRY_INFO_SIZE);
+    assert!(offset_of!(ReplayEntryInfo, file_name) == 0);
+    assert!(offset_of!(ReplayEntryInfo, replay_name) == 24);
+    assert!(offset_of!(ReplayEntryInfo, game_name) == 48);
+    assert!(offset_of!(ReplayEntryInfo, turn_limit) == 72);
+    assert!(offset_of!(ReplayEntryInfo, function_mode) == 80);
+    assert!(offset_of!(ReplayEntryInfo, turn_mode) == 81);
+    assert!(offset_of!(ReplayEntryInfo, axis_mode) == 82);
+    assert!(offset_of!(ReplayEntryInfo, time_mode) == 83);
+};
 
-impl GraphwarReplayScreenControl {
-    /// 便捷构造：建内部通道（接收端留在本对象内，可用 [`Self::try_recv_selected_replay`] 读取）。
-    pub fn new() -> Self {
-        let (replay_tx, replay_rx) = mpsc::channel();
-        Self {
-            replay_tx,
-            replay_rx: Some(replay_rx),
-            pending_replays: VecDeque::new(),
-            entries: HashMap::new(),
-            entry_infos: HashMap::new(),
-            next_row_id: 1,
-            container_found: true,
-        }
-    }
-
-    /// 原版风格构造：返回 `(Self, Receiver<Vec<EventInfo>>)`，接收端交由 `GraphwarRootNode` 持有（**逐位**）。
-    pub fn new_with_channel() -> (Self, Receiver<LoadedGame>) {
-        let (replay_tx, replay_rx) = mpsc::channel();
-        let ctrl = Self {
-            replay_tx,
-            replay_rx: None,
-            pending_replays: VecDeque::new(),
-            entries: HashMap::new(),
-            entry_infos: HashMap::new(),
-            next_row_id: 1,
-            container_found: true,
-        };
-        (ctrl, replay_rx)
-    }
-
-    /// 宿主驱动版 `new`：查找 `"ReplaysContainer"` 并建通道返回 `(Self, Receiver)`（**逐位**）。
-    pub fn new_with_host<H: ReplayScreenHost>(host: &mut H) -> (Self, Receiver<LoadedGame>) {
-        let container_found = host.find_replays_container();
-        let (mut ctrl, rx) = Self::new_with_channel();
-        ctrl.container_found = container_found;
-        (ctrl, rx)
-    }
-
-    /// `new_with_host` 是否成功定位 `"ReplaysContainer"`。
-    pub fn container_found(&self) -> bool {
-        self.container_found
-    }
-
-    /// 克隆发送端（供 `PlayReplayButton` 回调捕获）。
-    pub fn replay_sender(&self) -> Sender<LoadedGame> {
-        self.replay_tx.clone()
+impl<N: Clone, C> GraphwarReplayScreenControl<N, C> {
+    /// 0x3a4046 → 0x4c6b40。缺少场景时宿主可以放弃挂载。
+    pub fn new(
+        root_node: N,
+        host: &mut impl ReplayScreenHost<Node = N, Container = C>,
+    ) -> Option<(Rc<RefCell<Self>>, Receiver<LoadedGame>)> {
+        let (replay_tx, rx) = mpsc::channel();
+        let replays_container = host.find_replays_container(&root_node)?;
+        let control = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                replay_tx,
+                replay_reader: GraphwarReplayReader::default(),
+                pending_replays: VecDeque::new(),
+                self_weak: weak.clone(),
+                entries: HashMap::new(),
+                root_node,
+                replays_container,
+            })
+        });
+        Some((control, rx))
     }
 
-    /// 若由 [`Self::new`] 构造，非阻塞取出一条由 `PlayReplayButton` 送来的回放事件流。
-    pub fn try_recv_selected_replay(&self) -> Option<LoadedGame> {
-        self.replay_rx.as_ref()?.try_recv().ok()
+    pub fn reader(&self) -> &GraphwarReplayReader {
+        &self.replay_reader
     }
 
-    /// 当前待在主线程逐帧加载的队列（队首 = 下一帧将要弹出的文件名）。
     pub fn pending_replays(&self) -> &VecDeque<String> {
         &self.pending_replays
     }
 
-    /// 当前已上屏的回放行数量。
     pub fn entry_count(&self) -> usize {
         self.entries.len()
     }
 
-    /// 判断某文件名是否已上屏。
-    pub fn contains_entry(&self, file_name: &str) -> bool {
-        self.entries.contains_key(file_name)
+    pub fn row_id_of(&self, file_name: &str) -> Option<&N> {
+        self.entries.get(file_name)
     }
 
-    /// 查询某文件名的行句柄。
-    pub fn row_id_of(&self, file_name: &str) -> Option<ReplayRowId> {
-        self.entries.get(file_name).copied()
-    }
-
-    /// 查询某文件名已解析并上屏的 [`ReplayEntryInfo`]。
-    pub fn entry_info(&self, file_name: &str) -> Option<&ReplayEntryInfo> {
-        self.entry_infos.get(file_name)
-    }
-
-    /// 原版 `GraphwarReplayScreenControl::update`（点击 `"replay"` 按钮进入回放屏时调用，**逐位**）：
-    ///
-    /// 1. 对 `self.entries` 中全部已有行调用 `host.queue_free_row(row_id)` 并清空映射；
-    /// 2. 调用 `host.load_games()` 获取回放文件名列表；
-    /// 3. 清空 `self.pending_replays`；
-    /// 4. 按 `games.into_iter().rev()` **逆序**压入 `self.pending_replays` 队尾（最新时间戳排最前）。
-    pub fn update<H: ReplayScreenHost>(&mut self, host: &mut H) -> Vec<ReplayRowId> {
-        let mut freed = Vec::with_capacity(self.entries.len());
-        for (_, row_id) in self.entries.drain() {
-            host.queue_free_row(row_id);
-            freed.push(row_id);
+    /// 0x4c6cc0。先逐行 queue_free，再清映射。目录原序留在读取器里，
+    /// 0x4c6ee8 逐个克隆文件名到反向队列，旧队列尚未处理的部分也会被丢弃。
+    pub fn update(&mut self, host: &mut impl ReplayScreenHost<Node = N, Container = C>) -> usize {
+        let freed = self.entries.len();
+        for row in self.entries.values_mut() {
+            host.queue_free_row(row);
         }
-        self.entry_infos.clear();
-
-        let games = host.load_games();
+        self.entries.clear();
+        self.replay_reader.load_games(host.load_games());
         self.pending_replays.clear();
-        for name in games.into_iter().rev() {
-            self.pending_replays.push_back(name);
+        for name in self.replay_reader.games.iter().rev() {
+            self.pending_replays.push_back(name.clone());
         }
         freed
     }
 
-    /// 原版 `GraphwarReplayScreenControl::process`（由 `GraphwarRootNode::process` 每帧调用，**逐位**）：
-    ///
-    /// 主线程每帧最多从 `pending_replays` 队首弹出 **1 份**回放并完成加载与行创建：
-    /// 1. `pop_front()` 为空 → 返回 [`ReplayProcessStep::Idle`]；
-    /// 2. 调用 `host.load_game(&file_name)` → [`extract_replay_entry_info`]；
-    /// 3. 守卫 ①：`info.game_name.is_empty()` → 跳过，不建行；
-    /// 4. 守卫 ②：`self.entries.contains_key(&info.file_name)` → 跳过，不建重复行；
-    /// 5. 实例化 `res://replay_entry.tscn` 并挂 `PlayReplayButton` 回调 → 写入 `entries` →
-    ///    依次写 `ReplayName`、`GameName`、`AxisModeButton`、`FunctionModeButton`、`TurnModeButton`；
-    /// 6. `TimeModeButton`：先检查 `get_text().is_empty()`，为空则设置 `time_mode` 图标；
-    ///    随后若 `turn_limit` 为 `Some(limit)`，清空图标并把文本设为 `limit.to_string()`。
-    pub fn process<H: ReplayScreenHost>(&mut self, host: &mut H) -> ReplayProcessStep {
+    /// 0x4c6f40。即使当前文件被跳过，也要等下一帧才取下一项。
+    pub fn process(
+        &mut self,
+        host: &mut impl ReplayScreenHost<Node = N, Container = C>,
+    ) -> ReplayProcessStep<N> {
         let Some(file_name) = self.pending_replays.pop_front() else {
             return ReplayProcessStep::Idle;
         };
-
-        let events = host.load_game(&file_name);
-        let info = extract_replay_entry_info(&file_name, &events);
-
+        let events = host.load_game(&self.replay_reader, &file_name);
+        let info = replay_entry(file_name.clone(), events);
         if info.game_name.is_empty() {
             return ReplayProcessStep::SkippedEmptyGameName { file_name };
         }
-        if self.entries.contains_key(&info.file_name) {
+        if self.entries.contains_key(&file_name) {
             return ReplayProcessStep::SkippedDuplicate { file_name };
         }
 
-        let row_id = self.next_row_id;
-        self.next_row_id += 1;
-
-        host.instantiate_replay_row(row_id, &info.file_name, self.replay_tx.clone());
-        self.entries.insert(info.file_name.clone(), row_id);
-        self.entry_infos.insert(info.file_name.clone(), info.clone());
-
-        host.set_replay_name(row_id, &info.replay_name);
-        host.set_game_name(row_id, &info.game_name);
-        host.set_axis_mode_icon(row_id, info.axis_mode);
-        host.set_function_mode_icon(row_id, info.function_mode);
-        host.set_turn_mode_icon(row_id, info.turn_mode);
-
-        if host.time_mode_button_text(row_id).is_empty() {
-            host.set_time_mode_icon(row_id, info.time_mode);
+        let row = host.instantiate_replay_row(
+            &mut self.replays_container,
+            ReplaySelection {
+                replay_tx: self.replay_tx.clone(),
+                file_name: file_name.clone(),
+            },
+        );
+        self.entries.insert(file_name, row.clone());
+        host.set_replay_name(&row, &info.replay_name);
+        host.set_game_name(&row, &info.game_name);
+        host.set_axis_mode_icon(&row, info.axis_mode);
+        host.set_function_mode_icon(&row, info.function_mode);
+        host.set_turn_mode_icon(&row, info.turn_mode);
+        // 0x4c84f3 与 0x4c8713 独立查找同一个按钮，第二次在判断限额之前。
+        let mut button = host.time_mode_button(&row);
+        if host.time_mode_button_text(&button).is_empty() {
+            host.set_time_mode_icon(&mut button, info.time_mode);
         }
+        let mut button = host.time_mode_button(&row);
         if let Some(limit) = info.turn_limit {
-            host.clear_time_mode_icon_and_set_text(row_id, &limit.to_string());
+            host.clear_time_mode_icon_and_set_text(&mut button, &limit.to_string());
         }
-
-        ReplayProcessStep::Added { row_id, info }
-    }
-
-    /// 原版 `PlayReplayButton` 点击回调（`update_replay_list::{{closure}}`，**逐位**）。
-    ///
-    /// 捕获 `{ replay_tx, file_name }`：点击时先调 `load_games()`，再调 `load_game(file_name)`，
-    /// 把加载到的 `Vec<EventInfo>` 发送给 `replay_tx`（由 `GraphwarRootNode` 接收并启动回放播放）。
-    pub fn play_replay_clicked<H: ReplayScreenHost>(
-        file_name: &str,
-        replay_tx: &Sender<LoadedGame>,
-        host: &mut H,
-    ) -> bool {
-        let _ = host.load_games();
-        let events = host.load_game(file_name);
-        replay_tx.send(events).is_ok()
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-pub mod godot_host {
-    use std::cell::RefCell;
-    use std::collections::HashMap;
-    use std::rc::Rc;
-    use std::sync::mpsc::{self, Receiver, Sender};
-
-    use godot::classes::file_access::ModeFlags;
-    use godot::classes::{
-        Button, Control, FileAccess, Label, Node, PackedScene, ResourceLoader,
-        VBoxContainer,
-    };
-    use godot::prelude::*;
-
-    use super::{
-        GraphwarReplayScreenControl, LoadedGame, ReplayProcessStep, ReplayRowId, ReplayScreenHost,
-        ENTRY_GAME_NAME_LABEL, ENTRY_NAME_LABEL, ENTRY_SCENE, MODE_BUTTONS, PLAY_REPLAY_BUTTON,
-        REPLAYS_CONTAINER, SET_BUTTON_ICON,
-    };
-    use crate::graphwar_button::GraphwarButton;
-    use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-    use crate::graphwar_replay_reader::{GraphwarReplayReader, REPLAY_DIR};
-    use crate::graphwar_texture_loader::GodotTextureLoader;
-    use crate::graphwar_turn_manager::TurnMode;
-
-    fn join_replay_path(dir: &str, file_name: &str) -> String {
-        if dir.ends_with('/') {
-            format!("{dir}{file_name}")
-        } else {
-            format!("{dir}/{file_name}")
-        }
-    }
-
-    fn read_replay_files(reader: &mut GraphwarReplayReader, dir: &str) {
-        let packed = crate::_scaffold::replay_store::replay_file_names(dir);
-        reader.load_games(packed.as_slice().iter().map(|s| s.to_string()));
-    }
-
-    fn read_replay_events(reader: &GraphwarReplayReader, dir: &str, file_name: &str) -> LoadedGame {
-        reader.load_game(file_name.to_owned(), |path, cap| {
-            // Only the debug scan override changes the directory.
-            let path = if dir == REPLAY_DIR {
-                GString::from(path)
-            } else {
-                GString::from(join_replay_path(dir, file_name).as_str())
-            };
-            let mut file = FileAccess::open(&path, ModeFlags::READ)?;
-            Some(file.get_buffer(i64::from(cap)).to_vec())
-        })
-    }
-
-    fn find_row_child(row: &Gd<Node>, name: &str) -> Option<Gd<Node>> {
-        row.find_child_ex(name)
-            .recursive(true)
-            .owned(false)
-            .done()
-    }
-
-    struct GodotReplayHost<'a> {
-        replays_container: &'a mut Gd<VBoxContainer>,
-        texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
-        rows: &'a mut HashMap<ReplayRowId, Gd<Node>>,
-        scan_dir: &'a str,
-        reader: &'a mut GraphwarReplayReader,
-        selected_path_tx: &'a Sender<String>,
-    }
-
-    impl ReplayScreenHost for GodotReplayHost<'_> {
-        fn load_games(&mut self) -> Vec<String> {
-            read_replay_files(self.reader, self.scan_dir);
-            self.reader.games.clone()
-        }
-
-        fn load_game(&mut self, file_name: &str) -> LoadedGame {
-            read_replay_events(self.reader, self.scan_dir, file_name)
-        }
-
-        fn queue_free_row(&mut self, row_id: ReplayRowId) {
-            if let Some(mut row) = self.rows.remove(&row_id) {
-                row.queue_free();
-            }
-        }
-
-        fn instantiate_replay_row(
-            &mut self,
-            row_id: ReplayRowId,
-            file_name: &str,
-            replay_tx: Sender<LoadedGame>,
-        ) {
-            let mut loader = ResourceLoader::singleton();
-            let mut row = loader
-                .load(ENTRY_SCENE)
-                .and_then(|res| res.try_cast::<PackedScene>().ok())
-                .and_then(|scene| scene.instantiate())
-                .unwrap_or_else(|| {
-                    let fallback = Control::new_alloc();
-                    fallback.upcast::<Node>()
-                });
-
-            let full_path = join_replay_path(self.scan_dir, file_name);
-            row.set_meta("replay_path", &GString::from(full_path.as_str()).to_variant());
-            row.set_meta("replay_file", &GString::from(file_name).to_variant());
-            self.replays_container.add_child(&row);
-
-            if let Some(btn_node) = find_row_child(&row, PLAY_REPLAY_BUTTON) {
-                if let Ok(mut btn) = btn_node.try_cast::<GraphwarButton>() {
-                    let dir_owned = self.scan_dir.to_owned();
-                    let name_owned = file_name.to_owned();
-                    let full_owned = full_path.clone();
-                    let path_tx = self.selected_path_tx.clone();
-                    btn.bind_mut().push_subscriber(Box::new(move |_text: &str| {
-                        // 0x4c69b1..0x4c69ef initializes another reader on the stack.
-                        let mut reader = GraphwarReplayReader::default();
-                        read_replay_files(&mut reader, &dir_owned);
-                        let events = read_replay_events(&reader, &dir_owned, &name_owned);
-                        let _ = replay_tx.send(events);
-                        let _ = path_tx.send(full_owned.clone());
-                    }));
-                }
-            }
-            self.rows.insert(row_id, row);
-        }
-
-        fn set_replay_name(&mut self, row_id: ReplayRowId, text: &str) {
-            if let Some(row) = self.rows.get(&row_id) {
-                if let Some(node) = find_row_child(row, ENTRY_NAME_LABEL) {
-                    if let Ok(mut label) = node.try_cast::<Label>() {
-                        label.set_text(&GString::from(text));
-                    }
-                }
-            }
-        }
-
-        fn set_game_name(&mut self, row_id: ReplayRowId, text: &str) {
-            if let Some(row) = self.rows.get(&row_id) {
-                if let Some(node) = find_row_child(row, ENTRY_GAME_NAME_LABEL) {
-                    if let Ok(mut label) = node.try_cast::<Label>() {
-                        label.set_text(&GString::from(text));
-                    }
-                }
-            }
-        }
-
-        fn set_axis_mode_icon(&mut self, row_id: ReplayRowId, mode: AxisMode) {
-            if let Some(row) = self.rows.get(&row_id) {
-                if let Some(node) = find_row_child(row, MODE_BUTTONS[0]) {
-                    if let Ok(mut btn) = node.try_cast::<Button>() {
-                        if let Some(tex) = self
-                            .texture_loader
-                            .borrow()
-                            .get_axis_mode_texture(mode as u8)
-                        {
-                            btn.set_button_icon(&tex);
-                        }
-                    }
-                }
-            }
-        }
-
-        fn set_function_mode_icon(&mut self, row_id: ReplayRowId, mode: FunctionMode) {
-            if let Some(row) = self.rows.get(&row_id) {
-                if let Some(node) = find_row_child(row, MODE_BUTTONS[1]) {
-                    if let Ok(mut btn) = node.try_cast::<Button>() {
-                        if let Some(tex) = self
-                            .texture_loader
-                            .borrow()
-                            .get_function_mode_texture(mode as u8)
-                        {
-                            btn.set_button_icon(&tex);
-                        }
-                    }
-                }
-            }
-        }
-
-        fn set_turn_mode_icon(&mut self, row_id: ReplayRowId, mode: TurnMode) {
-            if let Some(row) = self.rows.get(&row_id) {
-                if let Some(node) = find_row_child(row, MODE_BUTTONS[2]) {
-                    if let Ok(mut btn) = node.try_cast::<Button>() {
-                        if let Some(tex) = self
-                            .texture_loader
-                            .borrow()
-                            .get_turn_mode_texture(mode as u8)
-                        {
-                            btn.set_button_icon(&tex);
-                        }
-                    }
-                }
-            }
-        }
-
-        fn time_mode_button_text(&self, row_id: ReplayRowId) -> String {
-            self.rows
-                .get(&row_id)
-                .and_then(|row| find_row_child(row, MODE_BUTTONS[3]))
-                .and_then(|node| node.try_cast::<Button>().ok())
-                .map(|btn| btn.get_text().to_string())
-                .unwrap_or_default()
-        }
-
-        fn set_time_mode_icon(&mut self, row_id: ReplayRowId, mode: TimeMode) {
-            if let Some(row) = self.rows.get(&row_id) {
-                if let Some(node) = find_row_child(row, MODE_BUTTONS[3]) {
-                    if let Ok(mut btn) = node.try_cast::<Button>() {
-                        if let Some(tex) = self
-                            .texture_loader
-                            .borrow()
-                            .get_time_mode_texture(mode as u8)
-                        {
-                            btn.set_button_icon(&tex);
-                        }
-                    }
-                }
-            }
-        }
-
-        fn clear_time_mode_icon_and_set_text(&mut self, row_id: ReplayRowId, text: &str) {
-            if let Some(row) = self.rows.get(&row_id) {
-                if let Some(node) = find_row_child(row, MODE_BUTTONS[3]) {
-                    if let Ok(mut btn) = node.try_cast::<Button>() {
-                        btn.call(SET_BUTTON_ICON, &[Variant::nil()]);
-                        btn.set_text(&GString::from(text));
-                    }
-                }
-            }
-        }
-    }
-
-    /// 挂在真实 `replay_lobby.tscn` 节点树上的实时 `GraphwarReplayScreenControl` 控制器。
-    pub struct LiveReplayScreenControl {
-        core: GraphwarReplayScreenControl,
-        replays_container: Gd<VBoxContainer>,
-        texture_loader: Rc<RefCell<GodotTextureLoader>>,
-        rows: HashMap<ReplayRowId, Gd<Node>>,
-        scan_dir: String,
-        reader: GraphwarReplayReader,
-        selected_path_tx: Sender<String>,
-    }
-
-    impl LiveReplayScreenControl {
-        /// 在场景树中定位 `ReplaysContainer` 并构建主线程每帧 1 条的实时回放列表控制器。
-        pub fn mount(
-            root_scope: &Gd<Node>,
-            texture_loader: Rc<RefCell<GodotTextureLoader>>,
-        ) -> Option<(Rc<RefCell<Self>>, Receiver<LoadedGame>, Receiver<String>)> {
-            let replays_container = root_scope
-                .find_child_ex(REPLAYS_CONTAINER)
-                .recursive(true)
-                .owned(false)
-                .done()?
-                .try_cast::<VBoxContainer>()
-                .ok()?;
-
-            let (core, replay_rx) = GraphwarReplayScreenControl::new_with_channel();
-            let (selected_path_tx, selected_path_rx) = mpsc::channel();
-            let ctrl = Rc::new(RefCell::new(Self {
-                core,
-                replays_container,
-                texture_loader,
-                rows: HashMap::new(),
-                scan_dir: REPLAY_DIR.to_owned(),
-                reader: GraphwarReplayReader::default(),
-                selected_path_tx,
-            }));
-            Some((ctrl, replay_rx, selected_path_rx))
-        }
-
-        /// 覆盖扫描目录（传入空串恢复默认 `user://replays/`）并立即触发一次 `update()`。
-        pub fn set_scan_dir(&mut self, dir: &str) {
-            let trimmed = dir.trim();
-            self.scan_dir = if trimmed.is_empty() {
-                REPLAY_DIR.to_owned()
-            } else {
-                trimmed.to_owned()
-            };
-            let _ = self.update();
-        }
-
-        /// 对应原版 `update`：清理旧行并把目录文件逆序压入主线程待加载队列。
-        pub fn update(&mut self) -> Vec<ReplayRowId> {
-            let mut host = GodotReplayHost {
-                replays_container: &mut self.replays_container,
-                texture_loader: &self.texture_loader,
-                rows: &mut self.rows,
-                scan_dir: &self.scan_dir,
-                reader: &mut self.reader,
-                selected_path_tx: &self.selected_path_tx,
-            };
-            self.core.update(&mut host)
-        }
-
-        /// 对应原版 `process`：主线程每帧最多弹出并渲染 1 份回放条目。
-        pub fn process(&mut self) -> ReplayProcessStep {
-            let mut host = GodotReplayHost {
-                replays_container: &mut self.replays_container,
-                texture_loader: &self.texture_loader,
-                rows: &mut self.rows,
-                scan_dir: &self.scan_dir,
-                reader: &mut self.reader,
-                selected_path_tx: &self.selected_path_tx,
-            };
-            self.core.process(&mut host)
-        }
-
-        /// 已渲染上屏的回放条目数。
-        pub fn entry_count(&self) -> usize {
-            self.core.entry_count()
-        }
-
-        /// 队列中尚未渲染的待加载回放数。
-        pub fn pending_count(&self) -> usize {
-            self.core.pending_replays().len()
-        }
-
-        /// 当前扫描目录路径。
-        pub fn scan_dir(&self) -> &str {
-            &self.scan_dir
-        }
+        ReplayProcessStep::Added { row_id: row, info }
     }
 }

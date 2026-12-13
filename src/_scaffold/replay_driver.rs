@@ -576,11 +576,9 @@ pub fn time_index(s: &str) -> i64 {
 //
 // # ⚠️ 这 20 条断言**不构成复原证据**（T64 口径登记，`fixtures/test_expectation_plan3.tsv` B02）
 //
-// `ReplayDriver` 是我方**自造的回放播放驱动**：原版对应物是
-// `GraphwarReplayScreenControl::process`（ELF vaddr **`0x3c6f40`**，8784 字节）+
-// `GraphwarReplayPlayer`，而**我方这个驱动不是它的等价物** —— 播放时钟/暂停语义历史上就是
-// 「自定模型」（`docs/00` §0.1b.2 的 D 档）。T12 已经把原版时钟的真值单独挖过一次
-// （`docs/06-verification.md` (6-63)，frida 真机读数 + 静态指令），那才是本模块该对的东西。
+// `ReplayDriver` 是离线分析驱动。实际客户端走 `GraphwarBackend` 和
+// `GraphwarReplayPlayer`。列表只从 `0x4c6f40` 载入每帧一条的元数据，
+// 播放时钟与事件派发另见 docs/06-verification.md §31。
 //
 // 因此 20 条断言分两类：
 //
@@ -600,8 +598,7 @@ pub fn time_index(s: &str) -> i64 {
 // | | | `replay_without_batches_still_plays`、`batches_come_from_split_batches`、
 // | | | `delta_is_used_only_as_a_wall_clock_stand_in` —— 有外部出处，但**粒度是表/档位，不是时序行为** |
 //
-// ⇒ 一句话：**这 20 条只防「我方驱动退化」**。要判"回放播放时序与原版一致"，得回到
-// `docs/06-verification.md` (6-63) 的 frida 读数 / `0x3c6f40` 的指令级证据 —— 不是这张表。
+// 本组只检查分析工具。原版后端与播放时序由 tools/replay_player_oracle.py 验证。
 
 #[cfg(test)]
 mod tests {

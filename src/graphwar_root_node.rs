@@ -3015,7 +3015,8 @@ use crate::graphwar_play_screen_control::{
 };
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_player_screen_control::{LivePlayerScreenControl, SKINS_VBOX};
-use crate::graphwar_replay_control::{godot_host::LiveReplayScreenControl, LoadedGame};
+use crate::_scaffold::replay_screen::godot_host::LiveReplayScreenControl;
+use crate::graphwar_replay_control::LoadedGame;
 use crate::graphwar_replay_player::GraphwarReplayPlayer;
 use crate::graphwar_replay_reader::{load_game_at, parse_event_lines};
 use crate::graphwar_root_node::{
@@ -3506,7 +3507,7 @@ struct LiveCommandBusHost<'a> {
     player_config: &'a Rc<RefCell<GraphwarPlayerConfig>>,
     backend: &'a Rc<RefCell<GraphwarBackend>>,
     lobby_control: Option<&'a Rc<RefCell<LiveLobbyControl>>>,
-    replay_screen_control: Option<&'a Rc<RefCell<LiveReplayScreenControl>>>,
+    replay_screen_control: Option<&'a mut LiveReplayScreenControl>,
     setup_control: Option<&'a Rc<RefCell<LiveSetupControl>>>,
     play_screen_control: Option<&'a Rc<RefCell<GodotPlayScreenHost>>>,
     audio_control: Option<&'a Rc<RefCell<GodotAudioControl>>>,
@@ -3717,8 +3718,8 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_replay_update(&mut self) {
-        if let Some(replay_ctrl) = self.replay_screen_control {
-            let _ = replay_ctrl.borrow_mut().update();
+        if let Some(replay_ctrl) = self.replay_screen_control.as_deref_mut() {
+            replay_ctrl.update();
         }
         self.actions.push(AppBridgeAction::ReplayUpdate);
     }
@@ -3928,7 +3929,7 @@ pub struct GraphwarRootNode {
     lobby_control: Option<Rc<RefCell<LiveLobbyControl>>>,
 
     /// 回放屏主线程分帧加载控制器（原版 `GraphwarReplayScreenControl`）。
-    replay_screen_control: Option<Rc<RefCell<LiveReplayScreenControl>>>,
+    replay_screen_control: Option<LiveReplayScreenControl>,
 
     /// 房间设置与聊天控制器（原版 `GraphwarSetupControl` + `ChatPopUp` + `RankIcon`）。
     setup_control: Option<Rc<RefCell<LiveSetupControl>>>,
@@ -4489,7 +4490,7 @@ impl GraphwarRootNode {
                 player_config: &self.player_config,
                 backend: &self.backend,
                 lobby_control: self.lobby_control.as_ref(),
-                replay_screen_control: self.replay_screen_control.as_ref(),
+                replay_screen_control: self.replay_screen_control.as_mut(),
                 setup_control: self.setup_control.as_ref(),
                 play_screen_control: self.play_screen_control.as_ref(),
                 audio_control: self.audio_control.as_ref(),
@@ -4896,10 +4897,13 @@ impl GraphwarRootNode {
         self.mount_audio_control_if_present();
         self.mount_setup_control_if_present();
 
-        if events.is_empty() {
-            return false;
+        // 0x3a6dd8..0x3a6e3d 接受包括空 Vec 在内的每个成功接收值。
+        // 从一个回放切往另一个时，旧槽由 0x514f20 按原顺序替换。
+        if self.live_client.as_ref().is_some_and(LiveGameClient::is_replay) {
+            self.clear_live_play_visuals();
+        } else {
+            self.stop_live_session();
         }
-        self.stop_live_session();
         self.control_state.app_mode = AppMode::Replay;
         self.control_state.selected_level = None;
         if let Some(p) = &path {
@@ -5612,6 +5616,11 @@ impl GraphwarRootNode {
         self.backend_process_calls += 1;
         self.live_ticks_total += i64::from(ticks_stepped);
 
+        // 0x3a6a4e 后端先于 0x3a6b0b 回放列表。设置页与对局屏仍各有宿主同步步骤。
+        if let Some(replay_ctrl) = &mut self.replay_screen_control {
+            replay_ctrl.process();
+        }
+
         // 1. 驱动原版对局状态迁移表（Connecting / Setup / Match / EndingGame / Disconnected）
         let current_state = self
             .live_client
@@ -6138,30 +6147,21 @@ impl INode for GraphwarRootNode {
             let _ = self.start_live_remote_session(addr, true);
         }
 
-        // 驱动主线程每帧 1 条回放扫描，并直接启动实时 Rust GraphwarReplayPlayer。
-        if let Some(replay_ctrl) = &self.replay_screen_control {
-            let _ = replay_ctrl.borrow_mut().process();
-        }
-        let mut pending_replay_events: Option<LoadedGame> = None;
-        if let Some(events_rx) = &self.replay_events_rx {
-            while let Ok(evs) = events_rx.try_recv() {
-                pending_replay_events = Some(evs);
+        // 0x3a6a23 → 0x3a6dd8。每次成功接收立即交给后端，直到通道为空。
+            // 路径只供调试显示，不能由路径另开一次文件或合并多次选择。
+            while let Some(events) = self
+                .replay_events_rx
+                .as_ref()
+                .and_then(|rx| rx.try_recv().ok())
+            {
+                let path = self
+                    .replay_path_rx
+                    .as_ref()
+                    .and_then(|rx| rx.try_recv().ok());
+                self.start_live_replay_events(events, path);
             }
-        }
-        let mut pending_replay_path: Option<String> = None;
-        if let Some(path_rx) = &self.replay_path_rx {
-            while let Ok(path) = path_rx.try_recv() {
-                self.last_selected_replay_path = path.clone();
-                pending_replay_path = Some(path);
-            }
-        }
-        if let Some(events) = pending_replay_events {
-            let _ = self.start_live_replay_events(events, pending_replay_path);
-        } else if let Some(path) = pending_replay_path {
-            let _ = self.start_live_replay_path(&path);
-        }
 
-        // 驱动原版 60 Hz GraphwarBackend::process（回放/游戏客户端/LAN/Broker）及全套实时控制器同步。
+            // 驱动原版 60 Hz GraphwarBackend::process（回放/游戏客户端/LAN/Broker）及全套实时控制器同步。
         if self.wiring.is_none() {
             let _ = self.pump_live_backend_frame();
         }
@@ -6563,8 +6563,8 @@ impl GraphwarRootNode {
     fn replay_set_scan_dir(&mut self, dir: GString) {
         self.ensure_scene_graph();
         self.mount_replay_screen_if_present();
-        if let Some(ctrl) = &self.replay_screen_control {
-            ctrl.borrow_mut().set_scan_dir(&dir.to_string());
+        if let Some(ctrl) = &mut self.replay_screen_control {
+            ctrl.set_scan_dir(&dir.to_string());
         }
     }
 
@@ -6572,8 +6572,8 @@ impl GraphwarRootNode {
     fn replay_update(&mut self) {
         self.ensure_scene_graph();
         self.mount_replay_screen_if_present();
-        if let Some(ctrl) = &self.replay_screen_control {
-            let _ = ctrl.borrow_mut().update();
+        if let Some(ctrl) = &mut self.replay_screen_control {
+            ctrl.update();
         }
     }
 
@@ -6581,7 +6581,7 @@ impl GraphwarRootNode {
     fn replay_entry_count(&self) -> i64 {
         self.replay_screen_control
             .as_ref()
-            .map(|c| c.borrow().entry_count() as i64)
+            .map(|c| c.entry_count() as i64)
             .unwrap_or(0)
     }
 
@@ -6589,7 +6589,7 @@ impl GraphwarRootNode {
     fn replay_pending_count(&self) -> i64 {
         self.replay_screen_control
             .as_ref()
-            .map(|c| c.borrow().pending_count() as i64)
+            .map(|c| c.pending_count() as i64)
             .unwrap_or(0)
     }
 
@@ -8163,7 +8163,7 @@ impl GraphwarRootNode {
     #[func]
     fn live_start_replay_text(&mut self, text: GString) -> bool {
         let events = parse_event_lines(&text.to_string());
-        self.start_live_replay_events(events, None)
+        !events.is_empty() && self.start_live_replay_events(events, None)
     }
 
     #[func]
