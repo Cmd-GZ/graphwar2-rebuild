@@ -5,6 +5,8 @@
 - **与上游分析仓库的关系**：[`graphwar2-analysis`](https://github.com/Cmd-GZ/graphwar2-analysis) 存放逆向报告与对拍脚本；本仓库（`Cmd-GZ/graphwar2-rebuild`）存放复原后的 Rust 源码、客户端工程、验证夹具与技术文档，两者互不包含。
 - **版权与素材边界**：本仓库**不包含任何官方美术、字体、音频等版权素材或二进制导出包**（`.svg` / `.ttf` / `.png` / `.ctex` / `.pck` 等均在 `.gitignore` 中）。需要使用者自备正版游戏的 `Graphwar.pck`（或官方二进制包），通过仓库内脚本本地提取资源后方可构建和运行客户端。
 
+**[试玩与一键构建](client/README.md)**　Windows x64 双击 `build.cmd`，选择自己的 2.0.60 `Graphwar.exe` 或原版 ZIP。以后双击 `play.cmd`。Linux x86_64 可运行 `./build.sh "/path/to/Graphwar.pck"`。
+
 ## 项目边界与进度说明
 
 在阅读进度数字之前，有两条核心前提需要明确：

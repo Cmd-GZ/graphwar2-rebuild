@@ -15,7 +15,7 @@
 | **A** | Android 2.0.60 `libgraphwarrust.so` | 14,979,192 | `8a612e954a030f86` | aarch64 ELF，NDK r27-beta2，**未 strip**（18,670 个 `FUNC` 符号） |
 | **W** | Windows 2.0.60 `graphwarrust.dll` | 41,259,197 | `ab490af668612248` | x86-64 PE32+，带完整 COFF 符号表（147,444 符号，14.19 MB） |
 
-另：Windows `Graphwar.exe`（129,610,560 B，SHA-256 `49a45569f0153205…`）在尾部偏移 `109,041,152` 处内嵌 PCK v4（长度 `20,569,396` B）。
+另：Windows `Graphwar.exe`（129,610,560 B，SHA-256 `49a45569f0153205a1b8eafa1d8763ebb15fa61f0ffc6a528cb469b7f93e8f8d`）在尾部偏移 `109,041,152` 处内嵌 PCK v4（长度 `20,569,396` B）。
 
 ### 地址换算（按段查表，勿混用）
 
@@ -33,7 +33,7 @@
 
 ### 2.1 游戏资产完全一致〔逐位〕
 
-- Linux `Graphwar.pck` 与 Windows `Graphwar.exe` 内嵌 PCK 的全部 692 条目路径、大小、MD5 **逐条相同（0 差异）**。
+- Linux `Graphwar.pck` 与 Windows `Graphwar.exe` 内嵌 PCK 整包逐字节一致，SHA-256 均为 `24fe9ec5c61415eb1ddcd3441c47bea84739a6a916e18817d660b1d54d9bbe7a`。692 条路径、大小和内容还与 `rsc/MANIFEST.tsv` 一致。复跑命令见[构建文档](18-build.md)。
 - Linux `Graphwar.pck` 与 Android `split_assetPackInstallTime.apk` 的 452 个非 `.godot/` 资产 MD5 **全部相同**。
 - `project.binary`（1,346 B）与 `Graphwar.gdextension`（1,491 B）在三平台上逐字节一致。
 

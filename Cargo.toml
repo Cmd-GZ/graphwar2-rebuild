@@ -13,9 +13,12 @@ name = "gw2_rebuild"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = []
+# 保留常规构建对原版编码依赖的检查。桌面试玩入口只运行当前已接线的控制器，
+# 用 --no-default-features --features gdext-bindings，免装 C++ 和 libclang。
+default = ["video-codecs"]
+video-codecs = ["dep:openh264", "dep:openh264-sys2", "dep:minimp4"]
 # 用**官方 gdext**（`godot` crate）替代手写的 GDExtension 绑定层。
-# 默认构建的直接依赖为 serde、serde_json、chrono、regex 和 flate2。
+# CLI 和客户端共享 serde、serde_json、chrono、regex 和 flate2。
 # 打开后 `src/_scaffold/gdext_mod.rs` 用 gdext 重新注册 `GW2Rebuild` 与 `AxisDrawer`；
 # 两份入口都导出 `gdext_rust_init`，所以手写的 `src/_scaffold/gdext.rs` 在
 # `_scaffold/mod.rs` 里被 `#[cfg(not(feature = "gdext-bindings"))]` 关掉。
@@ -57,9 +60,9 @@ rand = { version = "=0.8.5", optional = true }
 # OpenH264：原版路径串 `openh264-0.6.1`；`WelsGetCodecVersionEx` 报 Cisco 2.4.1/2401。
 # sys2 的**原版版本本身未知**（推断档）：0.6.0 是能嵌入观察到的那份 2.4.1 原生编解码器的版本，
 # **版本对上 ≠ 码流逐位**。
-openh264 = "=0.6.1"
-openh264-sys2 = { version = "=0.6.0", default-features = false }
-minimp4 = { git = "https://github.com/darkskygit/minimp4.rs", rev = "f528d5dba523f926b575c1f1f60274233890d0c7" }
+openh264 = { version = "=0.6.1", optional = true }
+openh264-sys2 = { version = "=0.6.0", default-features = false, optional = true }
+minimp4 = { git = "https://github.com/darkskygit/minimp4.rs", rev = "f528d5dba523f926b575c1f1f60274233890d0c7", optional = true }
 
 [dev-dependencies]
 # 夹具中的 Value 是外部测量，保留十进制原文直到 as_f64 / from_value。

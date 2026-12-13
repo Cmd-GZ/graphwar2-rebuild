@@ -41,3 +41,10 @@ __pycache__/
 .godot-cache/
 .godot-config/
 .godot-data/
+
+# 一键构建的私有工具、导入产物和玩家自己的安装包
+/.gw2-build/
+*.pck
+[Gg]raphwar.[Ee][Xx][Ee]
+[Gg]raphwar*.[Zz][Ii][Pp]
+[Gg]raphwarrust.[Dd][Ll][Ll]

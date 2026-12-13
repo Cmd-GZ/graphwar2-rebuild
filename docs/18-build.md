@@ -4,6 +4,29 @@
 
 ---
 
+## 试玩构建与验收
+
+[玩家指南](../client/README.md)介绍 `build.cmd`、`play.cmd` 和 `build.sh` 的日常用法。全新目录无需 `.reference/`。本节说明构建边界和复核方法，§1–4 保留开发者的离线编译与部署流程。
+
+1. `tools/build_client.py` 在 `.gw2-build/` 中创建临时工程。即使 Git 把 45 个符号链接检出为普通文本，也从 `client/src/views/` 和 `client/tools/recovered_ad_holder_stub.gd` 复制真实脚本。无需修改 Git 全局设置。
+2. 按[原始清单与客户端清单](17-resources.md)准备资源。ZIP 只读取唯一的 `Graphwar.exe` 或 `Graphwar.pck` 成员，目录其他内容不会写到磁盘。
+3. Windows 首次启动用 PowerShell 获取 [Python 3.14.11 嵌入包](https://www.python.org/downloads/release/python-31411/)。本机无合适 Rust 或传入 `--portable` 时，在项目内准备 [Rust 1.99.0 GNU](https://static.rust-lang.org/dist/channel-rust-1.99.0.toml) 的 cargo、rustc、rust-std、rust-mingw 和 llvm-tools。扩展用 `rust-lld` 链接，导入库使用 LLVM 的 dlltool 入口。Linux 使用本机 Rust、Cargo 和 `cc`。工具包下载后校验 SHA-256，[Godot 4.7.2](https://godotengine.org/download/archive/4.7.2-stable/) 另按[官方 SHA-512 清单](https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/SHA512-SUMS.txt)核对。
+4. `cargo build --locked --release --lib --no-default-features --features gdext-bindings` 构建实际加载的控制器。工具指定目标三元组和独立的 `.gw2-build/target`。桌面试玩目前没有调用视频编码器，故省去 `video-codecs` 的 C++ 与 libclang 编译。常规默认构建仍启用该功能。Cargo 在新缓存上仍会访问锁文件中指定的 Git 仓库。
+5. 放入 DLL 或 SO 后运行 `--headless --import`，再由 `tools/client_smoke.gd` 实例化主场景，检查 Rust 类、主菜单、实体绘制节点、贴图、字体和六个游戏音频。仅当退出码为零、没有错误且出现 `GW2_CLIENT_READY` 时，替换 `.gw2-build/client/`。若换入失败则恢复旧工程。`--play` 校验资源后直接启动，不编译。
+
+〔观测〕Linux x86_64 和 Wine 下的 Windows x64 工具链均用无 `.reference/` 的独立检出目录试跑，含中文、空格和 `&`。Linux 以独立 PCK 构建。Windows 以 EXE 构建，另用原版 ZIP 在工具和 Cargo 缓存均空的目录运行 `build.cmd --build-only`。测试通过 Wine 调用 Windows 版 PowerShell 7.4.6，实际下载并校验 Python、Godot 与五个 Rust 组件，完成编译、导入和主场景检查。还单独核验了文件选择框、文本形式的符号链接、离线复用与 `play.cmd` 进入可见主菜单。〔未知〕原生 Windows 宿主、系统自带 Windows PowerShell 5.1 和不同显卡驱动仍待实测。上述检查只说明构建与加载路径，不计入源码复原分子。
+
+下列命令会临时解包到测试目录，三种输入均提供时会对比完整 PCK。未指定本地样本时跳过相应原包测试。
+
+```bash
+GW2_PCK="/path/to/Graphwar.pck" \
+GW2_TEST_EXE="/path/to/Graphwar.exe" \
+GW2_TEST_ZIP="/path/to/GraphwarII-Win.zip" \
+python3 tools/test_client_build.py -v
+./build.sh --build-only "/path/to/Graphwar.pck"
+./build.sh --offline --build-only
+```
+
 ## 1. GDExtension 入口与两种绑定模式
 
 原版 `libgraphwarrust.so` 仅导出一个业务符号 `gdext_rust_init`（godot-rust ABI 入口）。本仓库在 `Cargo.toml` 中同时产出 `cdylib` 与 `rlib`，提供两种互斥的绑定模式：
@@ -15,7 +38,7 @@
 
 离线构建需先备齐 `Cargo.lock` 中的依赖。若本地缓存缺包，在下方导出变量后联网执行 `cargo fetch --locked`。回放压缩使用 `flate2 1.0.30` 与锁文件中的 `miniz_oxide 0.7.4`。调整版本时复跑[录制和读取对拍](06-verification.md#30-回放录制与读取)。
 
-### 1.1 本机环境设置（必填）
+### 1.1 本机离线开发环境设置
 
 本机离线依赖与工具链位于仓库内 `.reference/`（已 gitignore）。`CARGO_HOME` 与 `CARGO_TARGET_DIR` **必须分行导出**（同一行展开会读到空 `$CARGO_HOME`）：
 

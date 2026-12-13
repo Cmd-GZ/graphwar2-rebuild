@@ -3,7 +3,7 @@
 
 为什么需要这个脚本（而不是直接 `load("res://sounds/xxx.mp3")`）
 ==============================================================
-原版播放链路（`docs/111` §4.3/§4.4）分两条：
+原版播放链路（`docs/17-resources.md` §3）分两条：
 
 * 5 个 mp3 走 Godot `load("res://sounds/explosion.mp3")` —— 在**导出的包**里这条路径被
   `explosion.mp3.remap` 改写到 `res://.godot/imported/explosion.mp3-<md5>.mp3str`；
@@ -20,7 +20,7 @@
 （解析必须恰好停在文件末尾的 `RSRC` 魔数之后），解析失败就报错退出。
 
 Godot 4 二进制资源（`RSRC`）的布局（对照 `core/io/resource_format_binary.cpp`，
-`FORMAT_VERSION = 5`，这些产物是 4.2.5 写的；`docs/111` §2.2 已逐字节验过）：
+`FORMAT_VERSION = 5`，这些产物是 4.2.5 写的；`docs/17-resources.md` §2 已逐字节验过）：
 
     "RSRC" | u32 big_endian | u32 use_real64 | u32 ver_major/minor/format
     ustring type | u64 importmd_ofs | u32 flags |
@@ -41,101 +41,34 @@ COLOR=20, OBJECT=24, DICTIONARY=26, ARRAY=30, PACKED_BYTE_ARRAY=31, ...`），
     python3 client/src/audio/extract_audio.py --pck /path/to/Graphwar.pck
     python3 client/src/audio/extract_audio.py --pck ... --out client/assets/sounds
     python3 client/src/audio/extract_audio.py --list      # 只打印会解出什么
-    python3 client/src/audio/extract_audio.py --check     # 只看产物是否齐备（缺就非零退出）
+    python3 client/src/audio/extract_audio.py --check     # 校验清单、文件大小与 SHA-256
 
 产出目录已 gitignore（`client/assets/` 整目录），**不会**进仓库。
 
-> 位置说明：为什么不是 `tools/extract_assets.py`？那个脚本目前只解图标/字体
-> （`docs/121` §5），音频这条线是本轮新加的；按任务边界本 agent 只被允许新建
-> `client/src/audio/`，所以把提取器放在它**输出**的模块旁边。若要合并进
-> `tools/extract_assets.py`，是父 agent 一行 `plan()` 的事（见 `docs/128` §8）。
+`tools/extract_assets.py` 直接调用本模块的 `decode`，任一音频缺失会中止构建。
 """
 
 import argparse
-import hashlib
 import os
+from pathlib import Path
 import struct
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-CLIENT = os.path.dirname(os.path.dirname(HERE))       # client/
-REPO = os.path.dirname(CLIENT)                        # gw2-rebuild/
-WS = os.path.dirname(REPO)                            # 上一级（Graphwar.pck 所在处）
-DEFAULT_PCK = os.path.join(WS, "Graphwar.pck")
-DEFAULT_OUT = os.path.join(CLIENT, "assets", "sounds")
-
-MAGIC = 0x43504447  # 'GDPC'
+CLIENT = Path(__file__).resolve().parents[2]
+DEFAULT_OUT = CLIENT / "assets/sounds"
+sys.path.insert(0, str(CLIENT.parent / "tools"))
+from client_assets import (DEFAULT_PCK, SOUNDS, PackError, check_assets, import_map,
+                           read_entry, verified_pack, write_assets)
 
 # 要解的 10 个导入产物：源路径（不含扩展名）→ 落盘名。
-# 6 个 mp3 + 1 个 wav 源是**原版真的会播放/读取**的（docs/111 §4.4 的 6 条路径）；
-# tear/humm_2/humm_b/shepard_2 在原版代码里没有引用（docs/111 §5.2 的负结果），
-# 但仍然解出来 —— 客户端把它们作为"可用但未接线"的资源（docs/128 §4）。
+# 原版会实际读取五个 mp3 和源文件 humm.wav。
+# 包含可提取但未见原版播放调用的音频，见 docs/17-resources.md §4。
 MP3 = ["explosion", "squash", "spark", "pop", "unpop", "tear"]
 SAMPLE = ["humm_2", "humm_b", "shepard_2"]
 RAW_WAV = ["humm"]                 # 包里直接有源文件（原版自己用 hound 解析）
 
 # AudioStreamWAV 的 format 枚举（Godot 4）：0 = 8-bit, 1 = 16-bit, 2 = IMA-ADPCM, 3 = QOA
 WAV_FORMAT = {0: 8, 1: 16}
-
-
-# --------------------------------------------------------------------- PCK
-
-def iter_pck(path):
-    """逐条产出 (文件名, 绝对偏移, 长度, md5)。Godot 4 的索引在包尾。"""
-    with open(path, "rb") as f:
-        data = f.read()
-    mv = memoryview(data)
-    magic, _pack_ver, _vmaj, _vmin, _vpat = struct.unpack_from("<IIIII", mv, 0)
-    if magic != MAGIC:
-        raise SystemExit("不是 Godot PCK（magic=0x%08x）：%s" % (magic, path))
-    file_base, = struct.unpack_from("<Q", mv, 0x18)
-    dir_offset, = struct.unpack_from("<Q", mv, 0x20)
-    off = dir_offset
-    count, = struct.unpack_from("<I", mv, off)
-    off += 4
-    for _ in range(count):
-        plen, = struct.unpack_from("<I", mv, off)
-        off += 4
-        raw = mv[off:off + plen]
-        off += (plen + 3) & ~3
-        name = bytes(raw).rstrip(b"\x00").decode("utf-8", "replace")
-        foff, fsize = struct.unpack_from("<QQ", mv, off)
-        off += 16
-        md5 = bytes(mv[off:off + 16])
-        off += 16 + 4
-        yield name, file_base + foff, fsize, md5, data
-
-
-def read_entry(entry):
-    _, off, size, _, data = entry
-    return data[off:off + size]
-
-
-def import_map(entries):
-    """{导入产物路径: 源路径}，来源是每条 `<源路径>.import` 存根里的 `path=`。"""
-    out = {}
-    for e in entries:
-        name = e[0]
-        if not name.endswith(".import"):
-            continue
-        text = read_entry(e).decode("utf-8", "replace")
-        src = dest = None
-        for line in text.splitlines():
-            line = line.strip()
-            if line.startswith("source_file="):
-                src = line.split("=", 1)[1].strip().strip('"')
-            elif line.startswith("path="):
-                dest = line.split("=", 1)[1].strip().strip('"')
-        if src is None:
-            src = "res://" + name[:-len(".import")]
-        if dest:
-            out[_clean(dest)] = _clean(src)
-    return out
-
-
-def _clean(p):
-    p = p.strip().strip('"')
-    return p[len("res://"):] if p.startswith("res://") else p
 
 
 # ------------------------------------------------------- RSRC 容器解析
@@ -390,71 +323,47 @@ def plan(entries):
     return todo
 
 
-def check_ready(out_dir):
-    missing = [n for n in [m + ".mp3" for m in MP3] + [s + ".wav" for s in SAMPLE]
-               + [w + ".wav" for w in RAW_WAV]
-               if not os.path.isfile(os.path.join(out_dir, n))]
-    if missing:
-        print("音频资产不齐（%s）：缺 %d 个：%s"
-              % (out_dir, len(missing), ", ".join(missing)), file=sys.stderr)
-        return 1
-    print("音频资产齐备：%d 个文件在 %s" % (len(MP3) + len(SAMPLE) + len(RAW_WAV), out_dir))
-    return 0
+def decode(entries):
+    files = {}
+    for _, dst, ent, kind in plan(entries):
+        blob = read_entry(ent)
+        if kind == "mp3str":
+            data = mp3_from_container(blob)
+        elif kind == "sample":
+            data = wav_from_container(blob)
+        else:
+            if not blob.startswith(b"RIFF"):
+                raise PackError(f"{ent[0]} 不是 RIFF/WAV")
+            data = blob
+        if dst in files:
+            raise PackError(f"重复的音频条目 {dst}")
+        files[dst] = ent[0], data
+    expected = {n + ".mp3" for n in MP3} | {n + ".wav" for n in SAMPLE + RAW_WAV}
+    if files.keys() != expected:
+        raise PackError("缺少音频 " + ", ".join(sorted(expected - files.keys())))
+    return files
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(description="从 Graphwar.pck 解出客户端音频")
-    ap.add_argument("--pck", default=DEFAULT_PCK)
-    ap.add_argument("--out", default=DEFAULT_OUT)
-    ap.add_argument("--list", action="store_true", help="只列出会解出什么")
-    ap.add_argument("--check", action="store_true", help="只检查产物是否齐备")
+    ap = argparse.ArgumentParser(description="从 Graphwar.exe 或 Graphwar.pck 提取客户端音频")
+    ap.add_argument("--pck", "--exe", "--zip", default=DEFAULT_PCK)
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    ap.add_argument("--list", action="store_true", help="只列出音频")
+    ap.add_argument("--check", action="store_true", help="只校验清单、文件大小与 SHA-256")
     args = ap.parse_args(argv)
-
-    if args.check:
-        return check_ready(args.out)
-
-    if not os.path.isfile(args.pck):
-        raise SystemExit("找不到 %s\n  用 --pck /path/to/Graphwar.pck 指定" % args.pck)
-
-    entries = list(iter_pck(args.pck))
-    todo = plan(entries)
-    got = {t[0] for t in todo}
-    for n in MP3 + SAMPLE + RAW_WAV:
-        if n not in got:
-            print("[warn] 包里找不到 %s 的导入产物（跳过）" % n, file=sys.stderr)
-
-    if args.list:
-        for name, dst, ent, kind in todo:
-            print("  %-22s <- %-46s (%s, %d B)" % (dst, ent[0], kind, ent[2]))
-        print("共 %d 个" % len(todo))
+    try:
+        if not args.check:
+            entries = verified_pack(args.pck)
+            if args.list:
+                for _, dest, entry, kind in plan(entries):
+                    print(f"{dest} <- {entry[0]} ({kind}, {entry[2]} B)")
+                return 0
+            write_assets(args.out, decode(entries), SOUNDS)
+        check_assets(args.out, SOUNDS)
+        print(f"音频校验通过，共 {SOUNDS[2]} 个文件，位于 {args.out}")
         return 0
-
-    os.makedirs(args.out, exist_ok=True)
-    rows = []
-    for name, dst, ent, kind in todo:
-        blob = read_entry(ent)
-        if kind == "mp3str":
-            out = mp3_from_container(blob)
-        elif kind == "sample":
-            out = wav_from_container(blob)
-        else:
-            if blob[:4] != b"RIFF":
-                raise SystemExit("源文件 %s 不是 RIFF/WAV（%r）" % (ent[0], blob[:4]))
-            out = blob
-        path = os.path.join(args.out, dst)
-        with open(path, "wb") as f:
-            f.write(out)
-        rows.append((dst, ent[0], len(out), hashlib.sha256(out).hexdigest()))
-        print("  %-22s %7d B  (%s → %s)" % (dst, len(out), kind, ent[0]))
-
-    man = os.path.join(args.out, "AUDIO_MANIFEST.tsv")
-    with open(man, "w", encoding="utf-8") as f:
-        f.write("# file\tsource\tbytes\tsha256\n")
-        for dst, src, n, h in rows:
-            f.write("%s\t%s\t%d\t%s\n" % (dst, src, n, h))
-    print("解出 %d 个音频文件到 %s（%d B）" % (len(rows), args.out,
-                                              sum(r[2] for r in rows)))
-    return 0
+    except (OSError, ValueError, struct.error) as error:
+        ap.error(str(error))
 
 
 if __name__ == "__main__":

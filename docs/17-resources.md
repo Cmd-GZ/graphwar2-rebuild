@@ -10,13 +10,19 @@
 
 ## 1. PCK v4 解包与资源构成
 
-游戏资源不随仓库分发（`rsc/` 已加入 `.gitignore`，仓库仅保存哈希清单 `MANIFEST.tsv`）。拥有原版 `Graphwar.pck` 时，可用纯标准库脚本无损还原并校验 MD5：
+游戏资源不随仓库分发。`rsc/` 仅跟踪 `MANIFEST.tsv`，原始工件留在本地。玩家请使用[一键构建](../client/README.md)。下列开发命令分别用于全量解包、准备开发用客户端和复核本地资源。
 
 ```bash
-python3 tools/pck_extract.py --verify
-# 输出：PCK: Graphwar.pck  godot 4.7.0  pack v4  文件 692 个  file_base=0x70
-#       692/692 MD5 全部相符，共 19.6 MiB
+python3 tools/pck_extract.py --pck /path/to/Graphwar.pck --verify
+python3 tools/extract_assets.py --exe /path/to/Graphwar.exe
+python3 tools/extract_assets.py --check
 ```
+
+两种提取器都接受 `--pck`、`--exe` 和 `--zip`。省略路径时先读 `GW2_PCK`，再找本机 `.reference/game/Graphwar.pck`、仓库根目录和上一级目录的 `Graphwar.pck`。前一条解包命令会重建原始清单。核对其他包时使用独立的 `--out`，避免覆盖基准。
+
+〔逐位〕2.0.60 Windows EXE 的末 12 B 依次为小端 `u64` 长度和 `GDPC`。从文件末尾减去这 12 B 和长度，得到包起点。下表及目录项的偏移均在截出的 PCK 内解释。Linux 独立包和 Windows 内嵌包的文件内容与目录均一致，见[跨平台对拍](19-android.md)。[Godot 4.7 PCK 读取实现](https://github.com/godotengine/godot/blob/4.7-stable/core/io/file_access_pack.cpp)可供对照。
+
+〔观测〕玩家入口先核验 692 条 MD5，再逐条比对 `rsc/MANIFEST.tsv` 的路径、大小和 SHA-256。`tools/client_assets.py` 另固定客户端两份清单及项目设置的 SHA-256。图形、字体和样式资源 148 份，音频 10 份（6 个 MP3、3 个转换后的 WAV 和原始 `humm.wav`，未导出 Ogg）。`--check` 对清单本身和每个文件进行复核，缺音频也会非零退出。原版实际播放的六个资源见 §3。
 
 ### 1.1 PCK v4 头部布局（实测）
 
