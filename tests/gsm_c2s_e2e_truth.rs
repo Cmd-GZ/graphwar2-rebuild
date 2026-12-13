@@ -364,58 +364,51 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
 
 #[test]
 fn gsm_request_update_function_matches_three_platform_binary_truth() {
-    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-    let mut tick_handler = GraphwarTickHandler::default();
-    tick_handler.set_tick(420);
-    container
-        .borrow_mut()
-        .add_module(Rc::new(RefCell::new(tick_handler)));
-    let func_mgr = GraphwarFunctionManager::new(Rc::clone(&queue), Rc::downgrade(&container));
+    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None, || None);
+    let queue = client.event_queue.clone();
+    let modules = client.modules.borrow();
+    let clock = modules.get_module::<GraphwarTickHandler>().unwrap();
+    clock.borrow_mut().set_tick(420);
+    let func_mgr = modules.get_module::<GraphwarFunctionManager>().unwrap();
+    let gsm = modules.get_module::<GraphwarGameStateManager>().unwrap();
+    let soldiers = modules.get_module::<SoldierTable>().unwrap();
+    let turns = modules.get_module::<TurnManager>().unwrap();
+    drop(modules);
 
-    let mut gsm = new_gsm("Match", GameState::WaitingForFunctions);
+    let mut gsm = gsm.borrow_mut();
     gsm.pending_fire = vec![201, 203];
-    let mut soldiers = SoldierTable::default();
-    let _ = soldiers.add_soldier(201, 101);
-    let _ = soldiers.add_soldier(202, 101);
-    let _ = soldiers.add_soldier(203, 102);
+    soldiers.borrow_mut().set_silent(201, 101);
+    soldiers.borrow_mut().set_silent(202, 101);
+    soldiers.borrow_mut().set_silent(203, 102);
+    turns
+        .borrow_mut()
+        .set_turn_mode(gw2_rebuild::graphwar_turn_manager::TurnMode::SimultaneousTurns);
+    turns.borrow_mut().set_turn(101, 202);
+    turns.borrow_mut().set_turn(101, 201);
+    turns.borrow_mut().set_turn(102, 203);
+    queue.borrow_mut().clear();
 
-    let mut turns = TurnManager::default();
-    turns.set_turn_mode(gw2_rebuild::graphwar_turn_manager::TurnMode::SimultaneousTurns);
-    turns.set_turn(101, 202);
-    turns.set_turn(101, 201);
-    turns.set_turn(102, 203);
-
-    // 1) 非 WaitingForFunctions 状态：零写表、零事件
-    for bad_state in [
-        GameState::Setup,
-        GameState::CalculatingResults,
-        GameState::SynchronizingResults,
-        GameState::ExecutingResults,
-        GameState::EndingGame,
-    ] {
-        let updated = gsm.request_update_function(
-            bad_state,
-            &turns,
-            &soldiers,
-            &mut func_mgr.borrow_mut(),
-            101,
-            "sin(x)",
-        );
-        assert!(updated.is_empty());
+    // 0x475f6c 先检查状态。即使三个依赖已被独占借用也应直接返回。
+    {
+        let _turns = turns.borrow_mut();
+        let _soldiers = soldiers.borrow_mut();
+        let _functions = func_mgr.borrow_mut();
+        for state in GameState::VARIANTS {
+            if state != GameState::WaitingForFunctions {
+                gsm.state = state;
+                gsm.request_update_function(101, "sin(x)");
+                assert!(queue.borrow().is_empty());
+            }
+        }
+    }
+    gsm.state = GameState::WaitingForFunctions;
+    // 0x4760c7 只在归属匹配后取函数管理器。
+    {
+        let _functions = func_mgr.borrow_mut();
+        gsm.request_update_function(404, "x");
         assert!(queue.borrow().is_empty());
     }
-
-    // 2) WaitingForFunctions 状态：只更新归属 101 的当前回合士兵 201（不碰非回合士兵 202 或他人 203）
-    let updated = gsm.request_update_function(
-        GameState::WaitingForFunctions,
-        &turns,
-        &soldiers,
-        &mut func_mgr.borrow_mut(),
-        101,
-        "0.25*sin(x",
-    );
-    assert_eq!(updated, vec![201]);
+    gsm.request_update_function(101, "0.25*sin(x");
     assert_eq!(
         gsm.pending_fire,
         vec![201, 203],

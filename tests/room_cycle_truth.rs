@@ -163,3 +163,15 @@ fn two_connections_through_shot_ack_execution_and_turn_or_lobby() {
         run(case, &cases);
     }
 }
+
+#[test]
+fn same_turn_with_early_submission_timeout_and_delayed_ack() {
+    let cases = include_str!("../fixtures/early_submit_truth.jsonl")
+        .lines()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(cases.len(), 3);
+    for case in &cases {
+        run(case, &cases);
+    }
+}

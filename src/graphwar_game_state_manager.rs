@@ -1601,80 +1601,34 @@ impl GraphwarGameStateManager {
         RemovePlayerRequest { ban, events }
     }
 
-    /// 原版 `GraphwarGameStateManager::request_fire_function`（**`0x4754c0`**，`0xc5` = 197 B）。
-    ///
-    /// T111 §159 留下"只差两格语义"（`data+0x48` 的 Vec 与 `data+0x11c` 的字节）。
-    /// 本轮把两格都钉死（`docs/06-verification.md` (6-161.1–6-161.2)），函数体逐指令如下：
-    ///
-    /// ```text
-    /// 0x4754c9  cmp byte [rdi+0x120], 2        ; ① 闸门：状态必须是 2 = WaitingForFunctions
-    /// 0x4754d0  jne 0x47553b                   ;    否则直接 ret（一个字节都不改）
-    /// 0x4754d5  add rdi, 0xe0 / 0x4754dc call 0x46e580
-    ///                                          ; ② get_module_wk::<GraphwarSoldierManager>
-    ///                                          ;    （单态的型由 docs/02 §22.3 的 wk 列钉死）
-    /// 0x4754e1  test rax,rax / je panic        ;    None ⇒ Option::unwrap panic（loc 655:111）
-    /// 0x4754eb  lea rdi, [rbx+0x48]            ; ③ ③-a 被 retain 的 Vec = data+0x48
-    /// 0x4754f6..0x47550a  闭包环境 = { &Gd<士兵管理器>, &player_id, &self+0xd8 }
-    /// 0x475514  call <Vec::retain 的单态化>     ;    谓词 = 士兵表[元素] == player_id
-    /// 0x475519  cmp qword [rbx+0x58], 0        ; ④ 表空了吗（len = +0x58）
-    /// 0x47551e  jne 0x475531                   ;    不空 ⇒ 后面都不做
-    /// 0x475520  cmp byte [rbx+0x11c], 0        ; ④-b 而且我是服务端（is_server，见 GraphwarGameStateManager）
-    /// 0x475527  je 0x475531                    ;    不是服务端 ⇒ 不在这里开火（客户端等报文）
-    /// 0x475529  mov rdi, rbx / 0x47552c call 0x470eb0
-    ///                                          ; ⑤ fire_functions (0x470eb0)
-    /// ```
-    ///
-    /// **③ 的谓词逐条**（`Vec::retain` 的闭包被整个内联进单态化体，两个架构同形）：
-    ///
-    /// ```text
-    /// 元素 = 表[i]（4 字节步长 ⇒ Vec<u32>，元素是**士兵 id**）
-    /// 查士兵管理器的 hashbrown：先比桶的控制字节，再比桶的 key = 士兵 id
-    /// 命中之后再比桶的**第 2 个 u32**（= owner_id）与 player_id：
-    ///   相等 ⇒ 发一条事件、并且 **丢弃这个元素**（命中路径不写回）
-    ///   不相等 / 没命中 ⇒ 保留（写回：`str w8,[x24,x22,lsl#2]`）
-    /// 事件 = tag word 0x8000_0000_0000_0021 ⇒ 判别值 **33 = FunctionFire**，
-    ///        载荷 = 被摘掉的**士兵 id**（`docs/07` §3.3：`FunctionFire{ soldier_id: i64 }`）
-    /// ```
-    ///
-    /// ⇒ 语义 = **"这个玩家开火了：把他名下每个士兵从待开火表里摘掉，各播一条 `FunctionFire`；
-    /// 摘完表空了、而且我是服务端 ⇒ 立刻 `fire_functions()` 算这一批"**。
-    ///
-    /// 证据档：**逐位**（闸门立即数 `2`、len 偏移 `+0x58`、字节偏移 `+0x11c`、tag word
-    /// `…0021`、`lea rdi,[rbx+0x48]` 与闭包环境三元组的形状、`0x470eb0` 的被调者地址）
-    /// + **观测**（"命中即丢弃"由保留/丢弃两条路径的写回指令方向钉住；
-    /// `is_server` 的 0/1 由两个 `new` 调用点立即数钉住）。
-    ///
-    /// 连接分发器根据 `auto_fire` 在释放士兵表借用后调用 [`Self::fire_functions`]。
-    /// 〔逐位〕手动出手先发 33 再发 30，超时先发 30 再补发 33，见 room_cycle_truth。
-    pub fn request_fire_function(
-        &mut self,
-        state: GameState,
-        soldiers: &SoldierTable,
-        player_id: u32,
-    ) -> FireFunctionPlan {
-        // ① 闸门：`0x4754c9 cmpb $0x2`（`[+0x120]` 的判别值 = `turnstate::GameState::index()`）
-        if state != GameState::WaitingForFunctions {
-            return FireFunctionPlan::default();
+    /// Linux 0x4754c0 / Android 0x4ab6c8。等待输入时，从原表摘掉这个玩家的士兵。
+    /// Linux 0x475514 调用 0x3caa20，Android 0x4ab718 调用 0x3bc2cc。
+    /// 两处都是 `Vec::retain` 的单态化，闭包捕获士兵管理器、玩家 ID 和事件队列。
+    /// 每次匹配立即发布 33。同一个 ID 可多次出现，未知归属保留。
+    /// 返回值只供宿主统计是否进入 `fire_functions`。见 docs/06 §37。
+    pub fn request_fire_function(&mut self, player_id: u32) -> bool {
+        if self.state != GameState::WaitingForFunctions {
+            return false;
         }
-        // ③ retain：命中（= 这个士兵属于 player_id）⇒ 发 33 并**丢弃**；否则保留。
-        let mut fired = Vec::new();
-        let mut kept = Vec::with_capacity(self.pending_fire.len());
-        for &soldier_id in &self.pending_fire {
-            if soldiers.owner_of(soldier_id) == Some(player_id) {
-                fired.push(soldier_id);
-            } else {
-                kept.push(soldier_id);
+        let soldiers = self.get_module::<SoldierTable>();
+        self.pending_fire.retain(|&soldier_id| {
+            let soldiers = soldiers.borrow();
+            if soldiers.owner_of(soldier_id) != Some(player_id) {
+                return true;
             }
+            self.event_queue
+                .borrow_mut()
+                .add_event(QueuedEvent::FunctionFire { soldier_id });
+            false
+        });
+
+        // 0x475519..0x47552c。入口时已空也会计算，士兵表的借用已经释放。
+        if self.pending_fire.is_empty() && self.is_server {
+            self.fire_functions();
+            true
+        } else {
+            false
         }
-        self.pending_fire = kept;
-        // ③ 的**每一条**命中都发一条 33（tag word 0x8000…0021，载荷 = 士兵 id）。
-        let events: Vec<Event> = fired.iter().map(|_| Event::FunctionFire).collect();
-        for &soldier_id in &fired {
-            self.emit(QueuedEvent::FunctionFire { soldier_id });
-        }
-        // ④ 表空 ∧ 服务端 ⇒ 原版在这里尾调 fire_functions
-        let auto_fire = self.pending_fire.is_empty() && self.is_server;
-        FireFunctionPlan { fired, auto_fire, events }
     }
 
     /// 原版 `GraphwarGameStateManager::set_state`（**`0x4780c0`**，`0x22d` = 557 B）里
@@ -1724,7 +1678,7 @@ impl GraphwarGameStateManager {
     ///
     /// ⚠️ **架构差异**（不是证据缺口）：
     /// * 原版自己 `get_module_wk::<TurnManager>()` 再调 `get_current_turn_soldiers()`；我方把
-    ///   **本回合士兵表**当入参（与 [`Self::request_fire_function`] 把 `&SoldierTable` 当入参同一手法）；
+    ///   **本回合士兵表**当入参；
     /// * 原版 ② 那条 `GameStateInfo`(30) 由**调用方**发（本函数只做表这一半，避免重复发 30）。
     ///
     /// ⚠️ **T114 的前提在这里被证伪**：往这张表"登记"的代码**不在** `request_update_function`
@@ -2075,35 +2029,23 @@ impl GraphwarGameStateManager {
         })
     }
 
-    /// 原版 `GraphwarGameStateManager::request_update_function`（Linux / Android arm64 / Windows 2.0.60
-    /// 三平台逐指令核验，证据档：**逐位**）。
-    ///
-    /// 逐条规则：
-    /// 1. 仅在 `state == GameState::WaitingForFunctions` 时执行，否则直接返回空；
-    /// 2. 读取 `turns.get_current_turn_soldiers()`；
-    /// 3. 对每个归属 `player_id`（`soldiers.owner_of(sid) == Some(player_id)`）的当前回合士兵，
-    ///    调用 `functions.set_function(sid, function, None)`（不做额外语法预检，也不修改 `pending_fire`）；
-    ///    `GraphwarFunctionManager::set_function` 会直接向共享 `GraphwarEventQueue` 广播 tag 35 `FunctionInfo`。
-    pub fn request_update_function(
-        &mut self,
-        state: GameState,
-        turns: &TurnManager,
-        soldiers: &SoldierTable,
-        functions: &mut GraphwarFunctionManager,
-        player_id: u32,
-        function: &str,
-    ) -> Vec<u32> {
-        if state != GameState::WaitingForFunctions {
-            return Vec::new();
+    /// Linux 0x475f50。只看当轮名单与士兵归属，不读写待提交列表。
+    /// 0x4760c7 每命中一次才查询函数管理器。0x476106 原样传入文本与 None。
+    pub fn request_update_function(&mut self, player_id: u32, function: &str) {
+        if self.state != GameState::WaitingForFunctions {
+            return;
         }
-        let mut updated = Vec::new();
+        let turns = self.get_module::<TurnManager>();
+        let soldiers = self.get_module::<SoldierTable>();
+        let turns = turns.borrow();
         for sid in turns.get_current_turn_soldiers() {
+            let soldiers = soldiers.borrow();
             if soldiers.owner_of(sid) == Some(player_id) {
-                functions.set_function(sid, function, None);
-                updated.push(sid);
+                self.get_module::<GraphwarFunctionManager>()
+                    .borrow_mut()
+                    .set_function(sid, function, None);
             }
         }
-        updated
     }
 
     /// Linux 0x46f310。靶子、队伍、皮肤与命中特效依次登记，生命由开局统一写入。
@@ -2436,10 +2378,11 @@ impl GraphwarGameStateManager {
     ) -> FireFunctionsPlan {
         let _ = self.set_state(GameState::CalculatingResults);
 
-        let flushed_fires = std::mem::take(&mut self.pending_fire);
-        for &soldier_id in &flushed_fires {
+        // 0x470f1f..0x470fa8 逐项广播，然后只清 len，保留原分配。
+        for &soldier_id in &self.pending_fire {
             self.emit(QueuedEvent::FunctionFire { soldier_id });
         }
+        self.pending_fire.clear();
 
         let turn_soldiers: Vec<u32> = turns.get_current_turn_soldiers();
 
@@ -2493,7 +2436,6 @@ impl GraphwarGameStateManager {
                 effects,
             );
             return FireFunctionsPlan {
-                flushed_fires,
                 shot_count: 0,
                 sync_waiting: Vec::new(),
                 next_state: GameState::ExecutingResults,
@@ -2518,7 +2460,6 @@ impl GraphwarGameStateManager {
         let _ = self.set_state_with_turns(GameState::SynchronizingResults, Some(&turn_soldiers));
 
         FireFunctionsPlan {
-            flushed_fires,
             shot_count,
             sync_waiting,
             next_state: GameState::SynchronizingResults,
@@ -2593,7 +2534,6 @@ pub struct ExecuteResultsPlan {
 /// [`GraphwarGameStateManager::fire_functions_on_container`] 的执行回执。
 #[derive(Debug, Clone, PartialEq)]
 pub struct FireFunctionsPlan {
-    pub flushed_fires: Vec<u32>,
     pub shot_count: usize,
     pub sync_waiting: Vec<u32>,
     pub next_state: GameState,
@@ -2620,22 +2560,6 @@ pub struct ChangeTeamPlan {
     /// 每个士兵各一发 `add_to_team` 的载荷（`24 TeamInfo` × N）。
     pub soldier_events: Vec<TeamEvent>,
     /// 进事件队列的判别值序列：`24(玩家) → 61(玩家) → 24(士兵) × N`。
-    pub events: Vec<Event>,
-}
-
-/// `request_fire_function`（`0x4754c0`）的判决 + 交回接线层的那一步。
-///
-/// 三个字段全部来自反汇编：`fired` = 被摘掉的士兵 id（顺序 = 我方表序，见函数文档的
-/// 顺序差异登记）；`auto_fire` = `0x475519`/`0x475520` 两个闸门同时成立 ⇒ 原版尾调
-/// `fire_functions`；`events` = 每条 ‖ 判别值 33（tag word `0x8000_0000_0000_0021`）。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct FireFunctionPlan {
-    /// 从待开火表里摘掉的士兵 id（每条对应一条 `FunctionFire`）。
-    pub fired: Vec<u32>,
-    /// 原版在这次调用末尾要不要 `fire_functions()`（= 表空 ∧ 服务端）。
-    /// 派发器释放借用后调用 [`GraphwarGameStateManager::fire_functions`]。
-    pub auto_fire: bool,
-    /// 发出去的报文判别值（**顺序 = `fired` 的顺序**，每条一个 33）。
     pub events: Vec<Event>,
 }
 
@@ -3747,66 +3671,70 @@ mod gap_f3_tests {
     ///   （is_server）⇒ `auto_fire = 表空 ∧ 服务端`。
     #[test]
     fn request_fire_function_drops_the_players_soldiers_and_fires_only_when_armed() {
-        // 判别值 33 本身来自 tag word（`Event::wire_tag` 是线上 tag，不是本函数自造）
         assert_eq!(Event::FunctionFire.wire_tag(), 33);
-
-        // 士兵表：1,2 属玩家 10；3 属玩家 11；4 不在表里（owner_of == None）
-        let mut soldiers = SoldierTable::default();
-        soldiers.set_silent(1, 10);
-        soldiers.set_silent(2, 10);
-        soldiers.set_silent(3, 11);
-
-        let mut m = match_with("gw2");
+        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None, || None);
+        let gsm = client
+            .modules
+            .borrow()
+            .get_module::<GraphwarGameStateManager>()
+            .unwrap();
+        let soldiers = client
+            .modules
+            .borrow()
+            .get_module::<SoldierTable>()
+            .unwrap();
+        soldiers.borrow_mut().set_silent(1, 10);
+        soldiers.borrow_mut().set_silent(2, 10);
+        soldiers.borrow_mut().set_silent(3, 11);
+        client.event_queue.borrow_mut().clear();
+        let mut m = gsm.borrow_mut();
         m.pending_fire = vec![1, 4, 2, 3];
         m.is_server = true;
-        let ready = GameState::WaitingForFunctions;
 
-        // ① 闸门：不是 WaitingForFunctions ⇒ 什么都不改、什么都不发
-        for st in [GameState::Setup, GameState::CalculatingResults, GameState::EndingGame] {
-            let plan = m.request_fire_function(st, &soldiers, 10);
-            assert_eq!(plan, FireFunctionPlan::default(), "{st:?}");
+        // 非等待状态直接返回，甚至不需要借用士兵管理器。
+        let locked = soldiers.borrow_mut();
+        for state in GameState::VARIANTS {
+            if state != GameState::WaitingForFunctions {
+                m.state = state;
+                assert!(!m.request_fire_function(10));
+            }
         }
-        assert_eq!(m.pending_fire, vec![1, 4, 2, 3], "闸门没过 ⇒ 表一格不动");
-        assert_eq!(m.event_queue.borrow().len(), 0);
+        drop(locked);
+        assert_eq!(m.pending_fire, vec![1, 4, 2, 3]);
+        assert!(client.event_queue.borrow().is_empty());
 
-        // ② 正常路径：摘掉 1、2（玩家 10 的），留下 4（不在表里）与 3（玩家 11 的）。
-        //    顺序 = 我方表序（原版是 hashbrown 序，不可复现 —— 函数文档已登记）。
-        let plan = m.request_fire_function(ready, &soldiers, 10);
-        assert_eq!(plan.fired, vec![1, 2]);
-        assert_eq!(m.pending_fire, vec![4, 3], "只摘命中的，其余保持原序");
-        assert_eq!(plan.events, vec![Event::FunctionFire, Event::FunctionFire]);
-        assert_eq!(m.take_outbox(), vec![Event::FunctionFire, Event::FunctionFire]);
-        assert!(!plan.auto_fire, "表不空（还剩 4、3）⇒ 不开火");
-
-        // ③ 表还非空时，即使是服务端也不开火（`0x475519` 那个闸门）
-        let plan = m.request_fire_function(ready, &soldiers, 11);
-        assert_eq!(plan.fired, vec![3]);
+        m.state = GameState::WaitingForFunctions;
+        let buf = m.pending_fire.as_ptr();
+        assert!(!m.request_fire_function(10));
+        assert_eq!(m.pending_fire.as_ptr(), buf);
+        assert_eq!(m.pending_fire, vec![4, 3]);
+        assert_eq!(
+            client.event_queue.borrow_mut().drain_entries(),
+            vec![
+                QueuedEvent::FunctionFire { soldier_id: 1 },
+                QueuedEvent::FunctionFire { soldier_id: 2 },
+            ]
+        );
+        assert!(!m.request_fire_function(11));
         assert_eq!(m.pending_fire, vec![4]);
-        assert!(!plan.auto_fire);
+        assert_eq!(
+            client.event_queue.borrow_mut().drain_entries(),
+            vec![QueuedEvent::FunctionFire { soldier_id: 3 }]
+        );
+        assert!(!m.request_fire_function(11));
+        assert_eq!(m.pending_fire, vec![4]);
+        assert!(client.event_queue.borrow().is_empty());
+        soldiers.borrow_mut().set_silent(4, 99);
+        assert!(!m.request_fire_function(10));
+        assert_eq!(m.pending_fire, vec![4]);
 
-        // ④ 玩家 11 再来一次没有可摘的（4 不在士兵表里）⇒ 表仍是 [4]，不开火
-        let plan = m.request_fire_function(ready, &soldiers, 11);
-        assert!(plan.fired.is_empty());
-        assert!(!plan.auto_fire);
-
-        // ⑤ 表空 + 服务端 ⇒ auto_fire（原版在这里尾调 fire_functions）
         m.pending_fire.clear();
-        let plan = m.request_fire_function(ready, &soldiers, 10);
-        assert!(plan.fired.is_empty() && plan.events.is_empty());
-        assert!(plan.auto_fire, "表空 ∧ is_server ⇒ 原版 `call fire_functions`");
-
-        // ⑥ 反面对照：同一局面把 is_server 换成 false ⇒ 不开火（客户端等服务器的报文）
         m.is_server = false;
-        assert!(!m.request_fire_function(ready, &soldiers, 10).auto_fire);
-
-        // ⑦ 反面对照：把 owner 改掉之后同一次调用不再摘任何人（谓词真的在查士兵表）
-        let mut other = SoldierTable::default();
-        other.set_silent(1, 99);
-        m.pending_fire = vec![1];
+        assert!(!m.request_fire_function(10));
+        assert!(client.event_queue.borrow().is_empty());
         m.is_server = true;
-        let plan = m.request_fire_function(ready, &other, 10);
-        assert!(plan.fired.is_empty());
-        assert_eq!(m.pending_fire, vec![1]);
+        assert!(m.request_fire_function(10));
+        assert_eq!(m.state, GameState::ExecutingResults);
     }
 
     /// `set_state`（`0x4780c0`）的**登记半边**：**状态 2 / 4 ⇒ 待开火表整表 ← 本回合士兵表**。

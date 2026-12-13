@@ -2590,10 +2590,8 @@ pub fn assemble_server_remote_modules(
 /// `fire_functions_on_container`），并将包含 tag 5 / 6 / 10 / 71 在内的完整载荷事件写入共享
 /// [`crate::graphwar_event_queue::GraphwarEventQueue`]。
 ///
-/// 开启完整自动对局生命周期（`GameStartRequest` 自动生成关卡并 `start_game`、`FunctionFireRequest`
-/// 齐射自动进入 `fire_functions`）请使用 [`Self::with_live_server_modules`] 或
-/// [`Self::set_live_lifecycle`]；[`Self::with_default_modules`] 保留仅记录门控结果的默认模式以兼容
-/// 逐臂单元测试。
+/// [`Self::with_live_server_modules`] 和 [`Self::set_live_lifecycle`] 可开启自动建图与换图。
+/// 两种宿主都由游戏状态管理器自行处理最后一次提交后的结算。
 pub struct ModuleContainerClientRemoteHost {
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     modules: std::rc::Weak<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
@@ -2632,7 +2630,7 @@ impl ModuleContainerClientRemoteHost {
         self.setup_and_start_results.clear();
     }
 
-    /// 绑定既有共享事件队列与模块容器弱句柄（`live_lifecycle` 默认 `false`，兼容单臂测试）。
+    /// 绑定共享队列与模块容器。默认不自动建图或换图。
     pub fn new(
         event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
         modules: std::rc::Weak<
@@ -2686,18 +2684,18 @@ impl ModuleContainerClientRemoteHost {
         (container, host)
     }
 
-    /// 链式设置是否启用完整自动对局生命周期（`start_game` / `fire_functions` 自动串联）。
+    /// 链式设置是否自动建图和换图。
     pub fn with_live_lifecycle(mut self, enabled: bool) -> Self {
         self.live_lifecycle = enabled;
         self
     }
 
-    /// 切换是否启用完整自动对局生命周期。
+    /// 切换是否自动建图和换图。
     pub fn set_live_lifecycle(&mut self, enabled: bool) {
         self.live_lifecycle = enabled;
     }
 
-    /// 查询当前是否启用完整自动对局生命周期。
+    /// 查询是否自动建图和换图。
     pub fn is_live_lifecycle(&self) -> bool {
         self.live_lifecycle
     }
@@ -2823,15 +2821,6 @@ impl ModuleContainerClientRemoteHost {
         self.game_state_manager()
             .borrow_mut()
             .start_game(&mut self.level_rng.borrow_mut())
-    }
-
-    /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::fire_functions_on_container`]，
-    /// 按原版顺序发布 `GameStateInfo(CalculatingResults)`、`FunctionFire`、`FunctionInfo`、
-    /// `FunctionPoints` 及 `GameStateInfo(SynchronizingResults)`（或空结算时直推 `execute_results` 事件）。
-    pub fn execute_fire_functions(
-        &mut self,
-    ) -> crate::graphwar_game_state_manager::FireFunctionsPlan {
-        self.game_state_manager().borrow_mut().fire_functions()
     }
 
     /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::execute_results_on_container`]，
@@ -3015,36 +3004,21 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
     }
 
     fn gsm_request_fire_function(&mut self, player_id: u32) {
-        let state = self.gsm_get_state();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let plan = {
-            let mut g = gsm.borrow_mut();
-            let s = sm.borrow();
-            let p = g.request_fire_function(state, &s, player_id);
-            p
-        };
-        if plan.auto_fire {
+        if self
+            .game_state_manager()
+            .borrow_mut()
+            .request_fire_function(player_id)
+        {
             self.auto_fire_triggers += 1;
-            if self.live_lifecycle {
-                let _ = self.execute_fire_functions();
-            }
         }
     }
 
     fn gsm_request_update_function(&mut self, player_id: u32, function: &str) {
         self.pending_function_updates
             .push((player_id, function.to_string()));
-        let state = self.gsm_get_state();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let turns = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
-        let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let fm = self.get_module::<crate::graphwar_function_manager::GraphwarFunctionManager>();
-        let mut g = gsm.borrow_mut();
-        let tr = turns.borrow();
-        let s = sm.borrow();
-        let mut f = fm.borrow_mut();
-        let _ = g.request_update_function(state, &tr, &s, &mut f, player_id, function);
+        self.game_state_manager()
+            .borrow_mut()
+            .request_update_function(player_id, function);
     }
 
     fn gsm_sync_waiting_retain_and_is_empty(&mut self, connection_id: u32) -> bool {

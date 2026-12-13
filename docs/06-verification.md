@@ -913,3 +913,29 @@ cargo build --offline --features gdext-bindings
 cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
 python3 tools/live_replay_check.py
 ```
+
+## 37. 更新函数与提前提交
+
+### 37.1 两份名单和两种事件顺序
+
+〔观测〕Linux `0x3dee00` 检查请求者的连接。把同一名玩家的提交从连接 12 改由所属连接 11 发送，前者无事件，后者经过下列分支。地址均为 ELF RVA。
+
+- **更新文本**。`0x475f50` 在 `0x475f6c` 检查状态 2，才经 `0x46ce20`、`0x46e580` 取得回合表和士兵表。`0x463460` 取得当前回合士兵。遇到所属士兵时才在 `0x4760c7` 取得函数管理器，`0x476106` 写入原文。事件 35 出现时第 13、5 槽为共享借用，第 8 槽为独占借用。重复文本、空串和未闭合的表达式均能更新，待提交表保持不变。这里不裁决后续求值。
+- **提交**。Linux `0x4754c0` 和 Android `0x4ab6c8` 均先检查状态 2，再从第 5 槽查归属。`0x475514 → 0x3caa20` 对应 `0x4ab718 → 0x3bc2cc`，后者具名为 `Vec::retain`。对 `self+0x48` 原地筛选，匹配一次便发一条 33，重复项各发一次。未知 ID 和其他玩家的项保持原顺序。Linux `0x3cabc4/0x3cacb8 → [0x9bac80] → 0x3d3530` 入队时士兵表借用计数为 1，队列为 −1。`0x475519..0x47552c` 在剩余长度为零且角色是服务端时直接进入 `0x470eb0`，包括传入空表的情形。
+- **到期**。`0x470f1f..0x470fa8` 先发 30（`CalculatingResults`），再发剩余的 33 并清空向量，保留缓冲区。手动提交最后一项时先发 33，再发 30。两条路径都能在同一拍进入同步。
+
+〔观测〕`fixtures/function_request_truth.jsonl` 记录 36 种提交、3 种直接结算和 90 种文本更新。提交在两份原版执行，Android 追到 `0x4a7160` 入口，Linux 继续走完空房间的计算。直接结算和更新仅测 Linux。同时回合的更新按士兵归属比较，散列表枚举次序不作跨进程承诺。`fixtures/function_coverage.tsv` 中 `0x3caa20` 的 hyb 候选名仍是旧工具预测。已依原有 N1 规则排除标准库实例，F1 数不变。
+
+### 37.2 截止前一拍与确认延迟
+
+〔观测〕`fixtures/early_submit_truth.jsonl` 由 Linux 原版双人房间生成，起点 100，注入截止 105，函数 `x-x`，相同墙面和初始位置。两连接都立即确认时，在 104 提交与等到 105 自动结算分别从 234 和 235 开始下一回合。把连接 12 的确认延至 126，连接 11 重复确认不会使状态越过同步。下一回合从 256 开始。三条记录的下一次绝对截止分别为 3834、3835、3856。这里只测得该布置在进入执行后再过 130 拍开始下一回合。
+
+〔观测〕战役第 0 关沿用 `campaign_cycle_truth.jsonl` 第一条原版记录。第 3 拍两次 `0x3dee00` 分别进入更新和提交，随后经过 `0x3caa20 → 0x470eb0 → 0x3c2bc0 → 0x4780c0`，转入同步。第 4 拍确认走 `0x472470`，第 270 拍从 `0x4759f0` 经 `0x4780c0` 回到等待，发送 `EndOfTurnInfo{0,TimerInf}`。下一发于 271 提交，272 确认，538 结束关卡。其余关卡是否经过相同指令序列〔未知〕。
+
+### 37.3 复跑
+
+```bash
+.reference/venv/bin/python tools/function_request_oracle.py --check
+.reference/venv/bin/python tools/campaign_cycle_oracle.py --check
+cargo test --offline --test function_request_truth --test room_cycle_truth --test gsm_c2s_e2e_truth --test campaign_cycle_truth
+```

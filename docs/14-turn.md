@@ -205,7 +205,7 @@ Setup
 | 43–44 | `set_lock` / `set_name` | `0x477fa0` / `0x478010` | 112 / 176 | 设置房间锁/房名并发 info | `set_lock` / `set_name` |
 | 45 | `set_state` | `0x4780c0` | 560 / 652 | 写状态字节、发 `GameStateInfo`(30)、算胜方字节 | `set_state` / `set_state_with_turns` |
 
-注：`0x3caa20` 是 HashMap 泛型探测实例而非本模块方法，不计入 45 项。
+〔观测〕`0x475514` 调用的 `0x3caa20` 是 `Vec::retain` 实例。它从待提交表中摘除该玩家的士兵，并在遍历中逐个广播 `FunctionFire`。该实例不计入 45 项。见[更新函数与提前提交](06-verification.md#37-更新函数与提前提交)。
 
 ---
 
