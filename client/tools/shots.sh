@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 逐界面截图（需要 Xvfb + OpenGL；headless 拿不到画面）。
+# 逐界面截图（Xvfb）。默认跟随桌面配置，兼容性对照可设置 GW2_SHOTS_METHOD=gl_compatibility。
 #
 #   bash client/tools/shots.sh [输出目录]
 #
@@ -16,6 +16,10 @@ export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$ws/.agent-work/client/cache}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$ws/.agent-work/client/config}"
 
 mkdir -p "$out"
-xvfb-run -a "$godot" --path "$client" --display-driver x11 --rendering-method gl_compatibility --audio-driver Dummy --resolution 1280x720 \
+renderer=()
+if [[ -n "${GW2_SHOTS_METHOD:-}" ]]; then
+    renderer=(--rendering-method "$GW2_SHOTS_METHOD")
+fi
+xvfb-run -a "$godot" --path "$client" --display-driver x11 "${renderer[@]}" --audio-driver Dummy --resolution 1280x720 \
     --script res://tools/selftest_runner.gd -- --shots="$(cd "$out" && pwd)" 2>&1 | grep -v "^$" | tail -20
 echo "screenshots in $out"

@@ -478,7 +478,7 @@ const GROUP_EXPECT := {
 	"ui_text_and_measured_geometry": 10,
 	"tab_fix": 12,
 	"game_setup": 36,
-	"pixel_truth_geometry": 25,
+	"pixel_truth_geometry": 26,
 	"play_screen": 33,
 	"endgame": 13,
 	"fonts_and_icons": 3,
@@ -1673,6 +1673,12 @@ func _test_pixel_truth_geometry() -> void:
 	_expect(int(ProjectSettings.get_setting(
 		"rendering/anti_aliasing/quality/msaa_2d", -1)) == 2,
 		"msaa_2d = 2（原版 project.binary 的值）")
+	var settings := ConfigFile.new()
+	var loaded := settings.load("res://project.godot") == OK
+	var method := "renderer/rendering_method"
+	_expect(loaded and not settings.has_section_key("rendering", method)
+		and settings.get_value("rendering", method + ".mobile", "") == "gl_compatibility",
+		"按原版只覆盖移动端渲染器，桌面使用引擎默认值")
 
 func _test_play_screen() -> void:
 	# A level-25 bot can eliminate both local soldiers on its opening turn.

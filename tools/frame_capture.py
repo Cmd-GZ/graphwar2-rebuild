@@ -6,7 +6,7 @@
 * 本机的 bash 每条命令是一个**独立 PID namespace** ⇒ 后台 `nohup` 起的游戏在下一条命令里
   **不存在**（实测：窗口 id 还在、进程没了；frida 也看不到）。所以"起 Xvfb → 起游戏 → 点 → 截"
   必须在**同一个进程树**里完成；
-* `/tmp` 是逐命令 tmpfs ⇒ **不能用 unix socket**，Xvfb 必须 `-listen tcp -ac`，`DISPLAY=127.0.0.1:<n>`；
+* Xvfb 与采集器在同一进程树内共享 Unix socket。无需开放 X11 TCP 监听，也避免远程显示使 Vulkan 失效。
 * 本机是 Wayland 会话（`DISPLAY=:0` / `WAYLAND_DISPLAY=wayland-1` 都在环境里）⇒ 不显式盖掉
   `DISPLAY`、不 `unset WAYLAND_DISPLAY`，Godot 会直接跑在 Wayland 上（窗口不在 Xvfb 里）；
 * Vulkan 不可用 ⇒ 两路都回落 OpenGL3（日志里留证）；
@@ -14,14 +14,14 @@
 
 固定的东西（写死在 `fixtures/frame_diff_thresholds.txt` §1，本脚本只是执行者）：
 
-    私有 Xvfb 1920x1160x24 (TCP) ｜ 游戏 `--resolution 1920x1160 --position 0,0`
+    私有 Xvfb 1920x1160x24 (Unix socket) ｜ 游戏 `--resolution 1920x1160 --position 0,0`
     mesa llvmpipe（GLX/EGL 都只给 mesa）｜ 取帧 = ImageMagick `import -window <id>`
     三屏的统一点击脚本见 §STEPS；每屏 3 帧、帧间隔 1.2 s
 
 用法（两路各跑一次；产物 = PNG + `manifest.json` + 两侧日志）：
 
-    python3 tools/frame_capture.py --side original --out <可写目录>/orig --display-num 81
-    python3 tools/frame_capture.py --side ours     --out <可写目录>/mine --display-num 82
+    python3 tools/frame_capture.py --side original --flow replay --seed-replays --out <可写目录>/orig --display-num 81
+    python3 tools/frame_capture.py --side ours     --flow replay --seed-replays --out <可写目录>/mine --display-num 82
 
 `--side ours` 需要 `client/libgw2_rebuild.so` 已就位（`cargo build --features gdext-bindings`
 之后拷进去），否则 gdext 类全空、界面起不来。
@@ -603,12 +603,13 @@ def snap(env, win, path):
 def start_xvfb(num, log_path):
     env = dict(os.environ, **MESA_ENV)
     env.pop('WAYLAND_DISPLAY', None)
-    display = '127.0.0.1:%d' % num
-    # TCP 端口（6000+n）已被占 ⇒ 说明这个 display 有人用，直接报错（**不换号**，避免截到别人的窗口）
+    display = ':%d' % num
+    if os.path.exists('/tmp/.X11-unix/X%d' % num) or os.path.exists('/tmp/.X%d-lock' % num):
+        raise RuntimeError('显示器 %s 已被占用，请更换 --display-num' % display)
     f = open(log_path, 'wb')
     proc = subprocess.Popen(
         ['Xvfb', ':%d' % num, '-screen', '0', '1920x1160x24',
-         '-listen', 'tcp', '-ac', '-nolisten', 'unix'],
+         '-nolisten', 'tcp'],
         stdout=f, stderr=subprocess.STDOUT, env=env)
     return proc, display, env, f
 
@@ -633,7 +634,11 @@ def start_game(side, display, home, log_path, extra_args, engine=None, game_dir=
       所以想让它跑我方工程，只有这一条合法路子：把工程导出成 `<basename>.pck` 放在
       二进制旁边（`<basename>.x86_64` + `<basename>.pck` + `libgw2_rebuild.so` 三件同目录）。
     """
-    env = dict(os.environ, **MESA_ENV)
+    # Follow each project's desktop default. Only explicit compatibility runs
+    # use software GL. Forcing it on the rebuild disables 2D MSAA on GLES3.
+    env = os.environ.copy()
+    if 'opengl3' in extra_args or 'gl_compatibility' in extra_args:
+        env.update(MESA_ENV)
     env.pop('WAYLAND_DISPLAY', None)
     env['DISPLAY'] = display
     env['HOME'] = home
@@ -659,15 +664,18 @@ def start_game(side, display, home, log_path, extra_args, engine=None, game_dir=
             stem = base[:-len('.x86_64')] if base.endswith('.x86_64') else base
             if not os.path.exists(os.path.join(cwd, stem + '.pck')):
                 raise RuntimeError('%s/%s.pck 不存在（导出模板只认"二进制同名 .pck"）' % (cwd, stem))
-            argv = [eng, '--rendering-driver', 'opengl3',
+            argv = [eng,
                     '--resolution', '1920x1160', '--position', '0,0'] + extra_args
         else:
             cwd = CLIENT
-            argv = [eng, '--path', CLIENT, '--rendering-driver', 'opengl3',
+            argv = [eng, '--path', CLIENT,
                     '--resolution', '1920x1160', '--position', '0,0'] + extra_args
         title = 'Graphwar'
     for d in ('data', 'cache', 'config'):
         os.makedirs(os.path.join(home, d), exist_ok=True)
+    # The export template only logs the selected renderer with --verbose.
+    if '--verbose' not in argv:
+        argv.insert(1, '--verbose')
     f = open(log_path, 'wb')
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=f, stderr=subprocess.STDOUT)
     return proc, env, title, f
@@ -1165,13 +1173,13 @@ def main(argv=None):
 
     engine_bin = os.path.abspath(args.engine or GODOT) if args.side == 'ours' else None
     manifest = {'side': args.side, 'flow': args.flow,
-                'display': '127.0.0.1:%d' % args.display_num,
+                'display': ':%d' % args.display_num,
                 'out': out, 'frames_dir': frames_dir, 'home': home,
                 'started_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
                 'frames_per_screen': FRAMES_PER_SCREEN, 'frame_gap_s': FRAME_GAP_S,
                 'steps': [], 'frames': [], 'notes': [],
                 # 引擎身份（**T2 的对照量**：原版 4.7.0 / 我方 4.7.2 的混淆项就消在这一行）
-                'ours_mode': args.ours_mode,
+                'ours_mode': args.ours_mode, 'game_args': args.game_arg,
                 'engine': engine_bin,
                 'engine_version': engine_version(engine_bin) if engine_bin else
                                   engine_version(os.path.join(os.path.abspath(args.game_dir or GAME_DIR),
@@ -1292,7 +1300,7 @@ def main(argv=None):
     ok = False
     try:
         xvfb, display, env, xlog = start_xvfb(args.display_num, os.path.join(out, 'xvfb.log'))
-        if not wait_display(display, env):
+        if not wait_display(display, env) or xvfb.poll() is not None:
             raise RuntimeError('Xvfb %s 起不来（见 xvfb.log）' % display)
         log('Xvfb %s 就绪' % display)
 
@@ -1498,6 +1506,12 @@ def main(argv=None):
                 pass
             manifest.setdefault('silent_listener', {})['rc'] = (
                 silent_srv.returncode if silent_srv is not None else None)
+        game_log = os.path.join(out, 'game.log')
+        if game is not None and os.path.isfile(game_log):
+            with open(game_log, encoding='utf-8', errors='replace') as stream:
+                lines = stream.readlines()
+            manifest['renderer'] = next((line.strip() for line in lines if ' - Using Device' in line), None)
+            manifest['msaa_2d_unsupported'] = any('2D MSAA is not yet supported' in line for line in lines)
         manifest.pop('_t0', None)
         manifest['ok'] = ok
         manifest['finished_at'] = time.strftime('%Y-%m-%dT%H:%M:%S')

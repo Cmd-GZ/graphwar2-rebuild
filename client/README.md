@@ -38,6 +38,7 @@ play.cmd
 - **已有 Rust 但提示缺链接器**　Windows 下运行 `build.cmd --portable`，改用独立的 GNU 工具链。此选项也适用于装了 Rust 但缺少 MSVC 构建工具的机器。
 - **下载失败**　检查上面列出的站点能否访问，恢复网络后重跑。`--offline` 仅使用现有下载和 Cargo 缓存。`--build-only` 完成检查后退出，便于阅读终端输出。
 - **指定本地工具**　`GW2_PYTHON` 可指向 Python 可执行文件，`GODOT` 可指向 Godot 4.7.2 stable，`GW2_PCK` 可指向游戏包。也可在每次构建或启动时传 `--godot 路径`。
+- **曲线边缘有锯齿**　桌面默认使用 Godot 的桌面渲染器。Linux 上若看到 `switching to OpenGL 3` 和 `2D MSAA is not yet supported for GLES3`，请在反馈里附上显卡和渲染器日志。详见[实帧对比](../docs/16-client.md)。
 - **导入或启动检查失败**　查看仓库根目录下的 `.gw2-build/import.log` 和 `.gw2-build/smoke.log`。反馈时请附上系统、所选包类型和首条报错，无需分享游戏文件。
 - **清理**　退出客户端后移除 `.gw2-build/` 即可清除本地试玩工程、独立工具和构建缓存。玩家设置与回放位于 Godot 的用户数据目录，独立于该文件夹。
 

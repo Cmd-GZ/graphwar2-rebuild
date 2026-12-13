@@ -32,7 +32,7 @@ config/description="Godot 4 client for the Graphwar II reconstruction. Not affil
 ; 原版 `application/config/version` 的观测值（docs/17-resources.md）。VersionLabel 显示的就是它。
 config/version="2.0.60"
 run/main_scene="res://scenes/main.tscn"
-config/features=PackedStringArray("4.7", "GL Compatibility")
+config/features=PackedStringArray("4.7", "Mobile")
 boot_splash/show_image=false
 boot_splash/bg_color=Color(0.054902, 0.145098, 0.109804, 1)
 
@@ -49,8 +49,9 @@ theme/default_font_multichannel_signed_distance_field=false
 
 [rendering]
 
-renderer/rendering_method="gl_compatibility"
+; 原版 2.0.60 只在 mobile 覆盖渲染方法。桌面保留引擎默认值，GLES3 下不支持 2D MSAA。
 renderer/rendering_method.mobile="gl_compatibility"
 environment/defaults/default_clear_color=Color(0.054902, 0.145098, 0.109804, 1)
 textures/canvas_textures/default_texture_filter=2
+textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_2d=2

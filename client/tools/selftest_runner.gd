@@ -5,7 +5,7 @@ extends SceneTree
 ## Usage:
 ##   godot --headless --path client --script res://tools/selftest_runner.gd -- --selftest
 ##   godot --headless --path client --script res://tools/selftest_runner.gd -- --dump-tree
-##   xvfb-run -a godot --path client --rendering-driver opengl3 --script res://tools/selftest_runner.gd -- --shots=<dir>
+##   xvfb-run -a godot --path client --script res://tools/selftest_runner.gd -- --shots=<dir>
 
 const MAIN_SCENE_PATH := "res://scenes/main.tscn"
 const ASSETS_MANIFEST := "res://assets/MANIFEST.tsv"

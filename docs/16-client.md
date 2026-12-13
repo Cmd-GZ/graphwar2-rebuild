@@ -10,7 +10,7 @@
 
 ### 1.1 一页结论
 
-- **工程与场景**：`client/` 是 Godot 4.7.2 工程（与原版同版本），15/15 界面均可启动并按原版路由跳转；`client/scenes/screens/` 下 16 份原版 `.tscn` 逐字节一致、无存根（§84）。
+- **工程与场景**：`client/` 是 Godot 4.7.2 工程（原版 Linux 导出模板为 4.7.0），15/15 界面均可启动并按原版路由跳转；`client/scenes/screens/` 下 16 份原版 `.tscn` 逐字节一致、无存根（§84）。
 - **逻辑不在 `.gdc` 中**：启动快照 2724 条信号连接中仅 27 条为人为连接（12 广告 + 9 内购 + 6 游戏 UI：`ShowExtraButtons.pressed`、`GraphwarFunctionInput.text_changed/text_submitted`、`RoomNameLineEdit.text_changed`、`ChatLineEdit.text_submitted`、`PlayerNameLineEdit.text_changed`），按钮触发后的业务全由 Rust `GraphwarRootNode` 处理。
 - **命令键**：每个按钮的 `input_text` 即 Rust 侧命令键（`campaign` / `add_bot_3` / `fire` / `toggle_names` 等）。
 - **证据与档位**：运行时快照 `boot_all_screens`（858 节点 / 283 `GraphwarButton` / 25 `Label` / 4 `LineEdit`，46 个活动节点脚本）；105 个 `.gdc` 字符串池全解；25 个 `.scn` 中 22 个观测到实例化。入口命令：`bash client/run.sh selftest|shots|dump`。档位：观测（节点树、信号、路由）；推断（未观测到的 3 个 `.scn`）。
@@ -1539,3 +1539,20 @@
 〔观测〕嗡鸣走独立的函数表。令 `d = 当前整数刻 − active_tick`、`n = 轨迹点数`，两条路径都要求 `d > 0`。音频要 `30d < n`，绘制要 `30d < n + 1800`。例如 214 点、`active_tick = 100` 的样本，第 101 到 107 刻播放，第 108 刻释放音源，第 167 刻仍有线条，第 168 刻连线条也退出。暂停时仍同步活跃集合，跳过 PCM 推送。两个函数都在飞时各有自己的通道。
 
 〔逐位〕原版调用和 PCM 浮点位串见 [验证 §44](06-verification.md)。主场景检查 `audio_replay_check.gd` 通过合成回放装入真实客户端，检查函数数目、播放器启动和移除、回退、重复订阅。〔未知〕没有同一设备的输出录音，无法断言玩家听见的响声已发生削波，设备缓冲的尾音也未测量。
+
+## 89. 桌面渲染器与函数曲线的边缘覆盖
+
+〔观测〕原版 `project.binary` 的 `rendering/anti_aliasing/quality/msaa_2d` 为 2。`renderer/rendering_method.mobile` 为 `gl_compatibility`，没有为桌面设置该覆盖项。原版与复原端的两份 Linux 日志都记录了 Vulkan 1.4.357、Forward+ 和 RTX 4060 Laptop GPU。复原端先前对桌面也强制使用兼容渲染器，4.7.2 的 GLES3 运行日志明确告警不支持 2D MSAA。移除桌面覆盖后，保留了原有的线宽、函数采样间距、纹理过滤和 MSAA 值。另按 `recovered-src/project.godot` 恢复 `Mobile` 特性与 ETC2/ASTC 导入标记。
+
+〔逐位〕冻结回放 `1793897298` 的第一条曲线为 `x+2sin(20x)`，第二条为 `x+2sin(10x)`。在同一块显卡和 1920×1160 窗口上对齐实际的小数 tick 后，两次独立采集各四帧的指定区域 RGB 逐像素一致。第一次的四行原版记录见 [curve_raster_truth.tsv](../fixtures/curve_raster_truth.tsv)。点数来自原版 `FunctionDrawer::update_function`，与各次暂停时刻对应。区域按左闭右开解释。
+
+| tick | 画到的点数 | 横向范围 | 纵向范围 | 原版与修复后的过渡像素 | 旧 OpenGL |
+|---:|---:|---|---|---:|---:|
+| 798 | 5,507 | [811,869) | [675,775) | 639 | 0 |
+| 1117 | 15,088 | [871,1160) | [410,846) | 2,008 | 0 |
+| 1879 | 9,890 | [871,1160) | [410,846) | 2,306 | 0 |
+| 2080 | 15,929 | [871,1160) | [410,846) | 4,412 | 0 |
+
+〔观测〕选区内只有灰度网格和同色曲线。该玩家曲线的满覆盖色为 `(125,104,0)`。令 `C = max(R,G,B) − min(R,G,B)`，则背景为 0，曲线过渡处可见 31/32、62/63、93/94 和完全覆盖的 125。表中只计 `0 < C < 125`。验收还比较整个区域的 RGB 字节，包含背景。复跑见[实帧验证](06-verification.md#45-函数曲线的实际渲染结果)。
+
+〔观测〕同一轮全屏仍有不同像素，分布在播放键、士兵和名称附近、输入光标。原版截图经鼠标操作，复原端按刻定位。〔未知〕这些差异的归因及其他显卡的逐像素一致性。Linux 屏蔽 Vulkan 驱动时实测会自动回退 OpenGL，此时仍没有 2D MSAA。无窗口测试与显式 `gl_compatibility` 截图均不能验证桌面抗锯齿。

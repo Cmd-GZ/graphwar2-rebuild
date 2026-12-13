@@ -1159,3 +1159,26 @@ cargo test --offline --test graphwar_audio_control --test play_screen_slice1_tru
 godot --headless --path client --script res://tools/audio_replay_check.gd
 python3 tools/live_replay_check.py
 ```
+
+## 45. 函数曲线的实际渲染结果
+
+〔观测〕`tools/curve_raster.py capture` 在单独的 Xvfb 中使用与 `tools/frame_capture.py --flow replay --seed-replays` 相同的两份回放副本。选中第一行后，原版 `GraphwarReplayPlayer::process`（Linux `0x3d7380`）返回时的 `self+0x58` 为 558。通过播放键暂停，连续读取两次，要求处理次数增加、整数 tick 与绘制参数稳定。`GraphwarPlane::draw` 在 `0x4b67ad` 取栈上 `+0x130` 的小数 tick，在 `0x4b69ec` 调 `0x498c70`。入口 `rcx` 为总长，`r8` 为当前应画的点数，`r9d` 为颜色。两次发射的起飞 tick 分别为 615 和 1550。测得点数与 `trunc(30 × (ftick − active_tick))` 一致。两次采集还都观察到 `0x498b70` 移除 230 的旧线。
+
+〔逐位〕用冻结样本和已部署的开发端库复核 [客户端曲线选区](16-client.md#89-桌面渲染器与函数曲线的边缘覆盖) 的 RGB 摘要。`tools/curve_frame.gd` 通过实机回放路径载入事件，按录下的小数 tick 喂给棋盘，等渲染结束后回读视口。显式 `--compatibility` 是负对照，预期四行均报告 `edge=0 RGB=different` 并非零退出。
+
+```bash
+work=$(mktemp -d)
+screen="-screen 0 1920x1160x24 -nolisten tcp"
+xvfb-run -a -s "$screen" python3 tools/curve_raster.py check "$work/check"
+xvfb-run -a -s "$screen" python3 tools/curve_raster.py check "$work/compat" --compatibility
+```
+
+在同一台机器重新观测原版时，按钮响应时间会改变具体暂停时刻。可用新观测的 TSV 独立复测，无需覆盖仓库基准。原版采集需要 `frida`、`xdotool` 和 ImageMagick，读取 PNG 使用带 Pillow 的系统 Python。`GW2_GAME_DIR`、`GW2_ENGINE` 和 `GW2_SNAPSHOT` 的含义与 `frame_capture.py` 相同。
+
+```bash
+xvfb-run -a -s "$screen" .reference/venv/bin/python tools/curve_raster.py capture "$work/original"
+python3 tools/curve_raster.py measure "$work/original" > "$work/observed.tsv"
+xvfb-run -a -s "$screen" python3 tools/curve_raster.py check "$work/rebuilt" --reference "$work/observed.tsv"
+```
+
+普通屏幕采集的 `manifest.json` 记录实际设备行 `renderer` 和 `msaa_2d_unsupported` 告警。原版和复原端都默认沿用项目设置。`client/tools/shots.sh` 也跟随桌面默认设置，需要兼容性对照时设置 `GW2_SHOTS_METHOD=gl_compatibility`。
