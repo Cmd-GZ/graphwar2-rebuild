@@ -558,7 +558,7 @@ fn lan_vbox_process_projects_seven_fields_formats_player_count_and_reuses_rows()
     let gi = GameInfo {
         room_name: "FromGameInfo".into(),
         current_player_count: 3,
-        address: "[::1]:35245".into(),
+        address: "[::1]:35245".parse().unwrap(),
         axis_mode: AxisMode::EveryUnit,
         function_mode: FunctionMode::DiffEqFunction,
         turn_mode: TurnMode::SimultaneousTurns,

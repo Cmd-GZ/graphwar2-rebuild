@@ -4,7 +4,7 @@ use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use gw2_rebuild::graphwar_life_manager::LifeState;
-use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
+use gw2_rebuild::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
@@ -104,19 +104,19 @@ fn payload(e: &QueuedEvent) -> Vec<u32> {
             player_id,
             soldier_id,
         } => vec![43, *player_id, *soldier_id],
-        AxisModeInfo { axis_mode } => vec![45, AxisMode::from_str(axis_mode).unwrap() as u32],
+        AxisModeInfo { axis_mode } => vec![45, *axis_mode as u32],
         FunctionModeInfo { function_mode } => {
-            vec![46, FunctionMode::from_str(function_mode).unwrap() as u32]
+            vec![46, *function_mode as u32]
         }
-        TurnModeInfo { turn_mode } => vec![47, TurnMode::from_str(turn_mode).unwrap() as u32],
-        TimeModeInfo { time_mode } => vec![48, TimeMode::from_str(time_mode).unwrap() as u32],
+        TurnModeInfo { turn_mode } => vec![47, *turn_mode as u32],
+        TimeModeInfo { time_mode } => vec![48, *time_mode as u32],
         EndOfTurnInfo {
             end_of_turn_tick,
             time_mode,
         } => vec![
             49,
             *end_of_turn_tick,
-            TimeMode::from_str(time_mode).unwrap() as u32,
+            *time_mode as u32,
         ],
         _ => vec![u32::from(e.wire_tag())],
     }

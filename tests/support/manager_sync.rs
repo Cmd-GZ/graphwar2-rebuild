@@ -95,7 +95,7 @@ fn exercise(steps: usize, set_order: impl Fn(&mut GraphwarGameClient, &[Value]))
                             connection_id: ev.connection_id as u32,
                         });
                 }
-                _ => remote.dispatch_graphwar_event(event).unwrap(),
+                _ => remote.dispatch_graphwar_event(event),
             }
             c.event_handler.process_events();
             let got = seen.take();

@@ -798,7 +798,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
 
     fn connection_removed(&self) -> GraphwarEvent {
         GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-            connection_id: i64::from(self.connection_id),
+            connection_id: self.connection_id,
             reason: None,
         })
     }
@@ -920,7 +920,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         observe(&event);
         let mut host =
             ModuleContainerRemoteHost::new(self.event_queue.clone(), self.modules.clone());
-        let _ = host.dispatch_graphwar_event(event);
+        host.dispatch_graphwar_event(event);
     }
 
     /// `tick` 的两处 `.expect("Failed to join connection thread.")` 是**同一个** `Location`

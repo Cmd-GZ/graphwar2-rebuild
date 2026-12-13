@@ -669,25 +669,23 @@ fn client_remote_event_from_graphwar_event_covers_all_25_explicit_and_unhandled(
 
     let mut seen_tags = Vec::new();
     for ev in explicit_events {
-        let typed = ClientRemoteEvent::from_graphwar_event(ev).unwrap();
+        let typed = ClientRemoteEvent::from(ev);
         assert!(!matches!(typed, ClientRemoteEvent::Unhandled(_)));
         seen_tags.push(typed.tag());
     }
     assert_eq!(seen_tags, EXPLICIT_CLIENT_TAGS);
 
     // Non-C2S events become Unhandled with their exact Event variant
-    let unhandled = ClientRemoteEvent::from_graphwar_event(GraphwarEvent::TickReply(
+    let unhandled = ClientRemoteEvent::from(GraphwarEvent::TickReply(
         TickReplyEvent { current_tick: 12 },
-    ))
-    .unwrap();
+    ));
     assert_eq!(unhandled, ClientRemoteEvent::Unhandled(Event::TickReply));
     assert_eq!(unhandled.tag(), 2);
 
-    // Negative integer field out of u32 range is rejected cleanly
-    let bad = ClientRemoteEvent::from_graphwar_event(GraphwarEvent::NewPlayerRequest(
-        NewPlayerRequestEvent { connection_id: -1 },
-    ));
-    assert!(bad.is_err());
+    // Out-of-range IDs are rejected before dispatch by the wire decoder.
+    assert!(GraphwarEvent::deserialize(
+        br#"{"NewPlayerRequest":{"connection_id":-1}}"#
+    ).is_err());
 
     // Verify truncate_game_name directly
     assert_eq!(truncate_game_name("123456789012345"), "123456789012");
@@ -759,8 +757,7 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     }
 
     // 1. TickRequest -> stream TickReply(777)
-    host.dispatch_graphwar_event(10, GraphwarEvent::TickRequest(TickRequestEvent {}))
-        .unwrap();
+    host.dispatch_graphwar_event(10, GraphwarEvent::TickRequest(TickRequestEvent {}));
     assert_eq!(host.stream_tick_replies, vec![777]);
 
     // 2. NewConnectionRequest: bad version, banned, ok
@@ -770,24 +767,21 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             major_version: "1.0".into(),
             minor_version: "0".into(),
         }),
-    )
-    .unwrap();
+    );
     host.dispatch_graphwar_event(
         88,
         GraphwarEvent::NewConnectionRequest(NewConnectionRequestEvent {
             major_version: REQUIRED_MAJOR_VERSION.into(),
             minor_version: "60".into(),
         }),
-    )
-    .unwrap();
+    );
     host.dispatch_graphwar_event(
         56,
         GraphwarEvent::NewConnectionRequest(NewConnectionRequestEvent {
             major_version: REQUIRED_MAJOR_VERSION.into(),
             minor_version: "60".into(),
         }),
-    )
-    .unwrap();
+    );
     assert_eq!(
         host.pushed_client_events,
         vec![
@@ -810,15 +804,13 @@ fn module_container_client_remote_host_wires_real_server_managers() {
         GraphwarEvent::GameNameRequest(GameNameRequestEvent {
             game_name: "NotLeaderName".into(),
         }),
-    )
-    .unwrap();
+    );
     host.dispatch_graphwar_event(
         10,
         GraphwarEvent::GameNameRequest(GameNameRequestEvent {
             game_name: "Graphwar Arena Deluxe".into(),
         }),
-    )
-    .unwrap();
+    );
     {
         let gsm = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(host.modules())
             .unwrap();
@@ -826,30 +818,25 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     }
 
     // 4. LockRequest + Mode change requests (leader only)
-    host.dispatch_graphwar_event(10, GraphwarEvent::LockRequest(LockRequestEvent { lock: true }))
-        .unwrap();
+    host.dispatch_graphwar_event(10, GraphwarEvent::LockRequest(LockRequestEvent { lock: true }));
     assert!(host.game_state_manager().borrow().lock);
 
     host.dispatch_graphwar_event(
         10,
         GraphwarEvent::AxisModeChangeRequest(AxisModeChangeRequestEvent {}),
-    )
-    .unwrap();
+    );
     host.dispatch_graphwar_event(
         10,
         GraphwarEvent::FunctionModeChangeRequest(FunctionModeChangeRequestEvent {}),
-    )
-    .unwrap();
+    );
     host.dispatch_graphwar_event(
         10,
         GraphwarEvent::TimeModeChangeRequest(TimeModeChangeRequestEvent {}),
-    )
-    .unwrap();
+    );
     host.dispatch_graphwar_event(
         10,
         GraphwarEvent::TurnModeChangeRequest(TurnModeChangeRequestEvent {}),
-    )
-    .unwrap();
+    );
     {
         let mm = GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(host.modules())
             .unwrap();
@@ -869,24 +856,21 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             entity_id: 101,
             graphics_str: "bot_3".into(),
         }),
-    )
-    .unwrap();
+    );
     host.dispatch_graphwar_event(
         20,
         GraphwarEvent::NameRequest(NameRequestEvent {
             entity_id: 102,
             name: "VeryLongPlayerName12345".into(),
         }),
-    )
-    .unwrap();
+    );
     host.dispatch_graphwar_event(
         20,
         GraphwarEvent::RankRequest(RankRequestEvent {
             entity_id: 102,
             rank: Some(1450),
         }),
-    )
-    .unwrap();
+    );
     {
         let gm = GraphwarModuleContainer::get_module_wk::<GraphwarGraphicsManager>(host.modules())
             .unwrap();
@@ -905,8 +889,7 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     }
 
     // 6. GameStartRequest (Setup gate -> both teams present => true)
-    host.dispatch_graphwar_event(10, GraphwarEvent::GameStartRequest(GameStartRequestEvent {}))
-        .unwrap();
+    host.dispatch_graphwar_event(10, GraphwarEvent::GameStartRequest(GameStartRequestEvent {}));
     assert_eq!(host.setup_and_start_results, vec![true]);
 
     // 7. NewBotRequest with next_new_player_id -> 2x add_soldier + BotAdded
@@ -917,8 +900,7 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             connection_id: 10,
             level: 4,
         }),
-    )
-    .unwrap();
+    );
     assert_eq!(host.pending_new_player_requests, vec![10]);
     assert_eq!(host.pending_add_soldier_requests, vec![301, 301]);
     assert_eq!(
@@ -940,8 +922,7 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     host.dispatch_graphwar_event(
         20,
         GraphwarEvent::FunctionFireRequest(FunctionFireRequestEvent { player_id: 102 }),
-    )
-    .unwrap();
+    );
     assert!(host.game_state_manager().borrow().pending_fire.is_empty());
     assert_eq!(host.auto_fire_triggers, 1);
 
@@ -953,12 +934,10 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             .set_state(GameState::SynchronizingResults);
     }
     host.game_state_manager().borrow_mut().sync_waiting = vec![10, 20];
-    host.dispatch_graphwar_event(10, GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}))
-        .unwrap();
+    host.dispatch_graphwar_event(10, GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}));
     assert_eq!(host.game_state_manager().borrow().sync_waiting, vec![20]);
     assert_eq!(host.execute_results_triggers, 0);
-    host.dispatch_graphwar_event(20, GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}))
-        .unwrap();
+    host.dispatch_graphwar_event(20, GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}));
     assert!(host.game_state_manager().borrow().sync_waiting.is_empty());
     assert_eq!(host.execute_results_triggers, 1);
 
@@ -970,8 +949,7 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             entity_id: 20,
             message: "-skip".into(),
         }),
-    )
-    .unwrap();
+    );
     let drained = host.event_queue().borrow_mut().drain_payload_events();
     assert_eq!(
         drained,

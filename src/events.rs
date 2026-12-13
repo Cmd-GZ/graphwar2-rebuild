@@ -53,7 +53,7 @@
 //!    (`0x19e770`，74 格)，`[63]` 臂写 `"GameHeartbeat"`、`[65]` 臂写 `"VersionInfo"`。
 //!
 //! **旧写法作废**：曾说"`enum Event` 至少有 75 个变体"并把 `0x800000000000004a`(74)
-//! 当成第 75 个——那个常量不在 `GraphwarEvent` 的判别值空间里（是别处的 `HashMap<u64,_>` 键）。
+//! 当成第 75 个。实际 `0x3d37e8` 比到这个值就结束派发，解码失败也会返回同一首字。
 
 //! ## 2026-11-26（T30 / `task-27`）：本文件只管 `graphwar_event.rs`
 //!
@@ -65,11 +65,8 @@
 //! * `DISPATCH_NAME_TAGS`（72 条 名字→判别值）、`NAMED_VARIANT_COUNT`、`Event::from_dispatch_name`
 //!   —— 下面用 `pub use` / 同 crate 的 `impl` 块保**老路径不变**（调用方零改动）。
 //!
-//! 本文件现在装的是 **`graphwar_event.rs` 的主体**：`enum Event`（74 变体）、`ALL_VARIANTS`、
-//! `VARIANT_COUNT`、`Event::wire_tag`。还剩一处**有证据但不在本任务范围**的混装：
-//! `GameInfo` / `GAME_INFO_FIELD_COUNT` 原版属 `graphwar_game_info.rs`
-//! （serde impl 全路径 `graphwarrust::graphwar_game_info::…`，`docs/16` §30.9），
-//! 现已由 `src/graphwar_game_info.rs` `pub use` 再导出；就地留下见 `docs/02` §17.4。
+//! 此处保留 `Event` 的 74 个逻辑编号与顺序。
+//! `GameInfo` 定义在原版 serde 符号所属的 `graphwar_game_info`。
 
 // ---- graphwar_event_handler.rs 的再导出（保老路径，调用方零改动）----
 //
@@ -277,92 +274,4 @@ impl Event {
 /// `enum Event` 的**变体总数** = 74（判别值 `0..=73` 连续无缺号，2026-11-07 定死）。
 pub const VARIANT_COUNT: usize = 74;
 
-/// `GameInfo` 结构体（`docs/07` §3.1，**9 个字段** —— `struct GameInfo with 9 elements`）。
-///
-/// **字段名与顺序：`逐位`**（`tools/wire_fields.py --struct 0x5060d0`：`GameInfo::serialize`
-/// 的 `lea rsi / mov edx,LEN / call <serialize_field 单态>` 序列）。
-///
-/// ⚠️ **本结构体下方这些字段类型不是从二进制读出来的**，是按名字和上下文挑的最小表示。
-/// 每种类型在二进制里都有 `serialize_field` 单态作证（同单态 = 同类型），实测是：
-///
-/// ```text
-/// 0x3cb250  room_name            0x3cc260  game_state            ← enum GameState
-/// 0x3cc060  current_player_count ← 整数族（i64/u64/usize 未分）
-/// 0x3cbab0  address              ← 与 room_name **不是同一个串类型**（两个单态）
-/// 0x3cb560  axis_mode            ← enum AxisMode
-/// 0x3cb670  function_mode        ← enum FunctionMode
-/// 0x3cbf70  turn_mode            ← enum TurnMode
-/// 0x3cbce0  time_mode            ← enum TimeMode
-/// 0x3cbb80  locked               ← bool
-/// ```
-///
-/// ⇒ 原版这 9 个字段里有 **5 个是枚举**、1 个是整数、2 个是**不同**的串类型。
-///
-/// **T56（`docs/06-verification.md` (6-109)）取证结论**：`current_player_count` 确证是 **`u32`**（4 字节 + itoa 的
-/// 无符号路径）；5 个枚举字段的真类型就是我方**已复原且逐位复核过**的那 5 个枚举
-/// （`turnstate::GameState` / `graphwar_mode_manager::{AxisMode,FunctionMode,TimeMode}` /
-/// `graphwar_turn_manager::TurnMode`，变体名与判别值**逐项** match）。
-///
-/// **T66（`docs/06-verification.md` (6-111)）已把 5 个枚举字段落成真类型**（此前是 `u8`）：拦路石是 `tests/` 里
-/// **14 个**文件用 `#[path = "../src/events.rs"] mod events;` 直接包含本文件 —— 本文件一旦出现
-/// `crate::turnstate::…` 就 `E0433: cannot find turnstate in the crate root`。本轮先把那批测试
-/// （连同 4 个 `#[path]` 包含 `_scaffold/protocol.rs` 的）换成**真 crate 引用**
-/// （`use gw2_rebuild::events;`，**断言行一条没动**，T52 先例），再改字段类型。
-///
-/// **仍登记（只登记不改）**：
-/// * `address` 原版是 **32 字节、1 字节 tag、2 变体**的枚举：形状 = 观测（`0x3cbab0` 单态 →
-///   尾调用 `0x3e73a0`，首指令 `cmp byte ptr [rdi], 0`；V4 分支 `add rdi,4`）；身份
-///   （`std::net::SocketAddr`）= **推断**，拿不到符号 ⇒ **继续用 `String`**。
-/// * 本结构体在**原版**的归属模块：serde impl 的完整路径是
-///   `graphwarrust::graphwar_game_info::…`（`docs/16` §30.9）⇒ 正确位置是
-///   [`crate::graphwar_game_info`]；本 crate 把结构体留在这里（历史原因），由
-///   `graphwar_game_info.rs` 再导出，`docs/02` §17.4 已登记。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GameInfo {
-    /// `String`（24 字节，值偏移 `0x00`；单态 `0x3cb250`）。
-    pub room_name: String,
-    /// `enum GameState`（8 变体；单态 `0x3cc260`，表现 `0x46f020`、跳表 `0x1c17c0`）。
-    /// 值偏移 `0x41`。
-    pub game_state: crate::turnstate::GameState,
-    /// **`u32`**（4 字节：由 `GameInfo` 内存布局的偏移差定；且 `0x3cc060` 单态体里是
-    /// itoa 的 u32 阈值 `0x2710`/`0x5f5e0ff` 且**无**符号检查 ⇒ 无符号 32 位）。值偏移 `0x38`。
-    pub current_player_count: u32,
-    /// socket 地址（`"[::1]:35245"`）。原版是 **32 字节、1 字节 tag、2 变体**的枚举
-    /// （`0x3cbab0` 单态 → 尾调用 `0x3e73a0`，首指令 `cmp byte ptr [rdi], 0`）。
-    /// 形状是 `std::net::SocketAddr`，但**拿不到符号** ⇒ 身份=推断，本轮仍用 `String`（登记）。
-    /// 值偏移 `0x18`、占 `0x18..0x38` = 32 字节。
-    pub address: String,
-    /// `enum AxisMode`（4 变体；单态 `0x3cb560`、跳表 `0x1be124`）。值偏移 `0x3f`。
-    pub axis_mode: crate::graphwar_mode_manager::AxisMode,
-    /// `enum FunctionMode`（2 变体；单态 `0x3cb670`）。值偏移 `0x3c`。
-    pub function_mode: crate::graphwar_mode_manager::FunctionMode,
-    /// `enum TurnMode`（2 变体；单态 `0x3cbf70`）。值偏移 `0x3d`。
-    pub turn_mode: crate::graphwar_turn_manager::TurnMode,
-    /// `enum TimeMode`（6 变体；单态 `0x3cbce0`、表现 `0x518a10`、跳表 `0x1c6350`）。值偏移 `0x40`。
-    pub time_mode: crate::graphwar_mode_manager::TimeMode,
-    /// `bool`（值偏移 `0x3e`；单态 `0x3cbb80`）。
-    pub locked: bool,
-}
-
-/// 手写 `Default`（**不**给 5 个枚举加 `Default` 依赖：原版这些枚举的 `Default` 无证据，
-/// 不去猜）。9 个字段全给"空/零/首变体"，只为「能默认构造」这一条用途
-/// （`tests/events.rs::game_info_field_count_is_pinned` 钉的就是这个）。
-impl Default for GameInfo {
-    fn default() -> Self {
-        Self {
-            room_name: String::new(),
-            game_state: crate::turnstate::GameState::Connecting,
-            current_player_count: 0,
-            address: String::new(),
-            axis_mode: crate::graphwar_mode_manager::AxisMode::NoAxis,
-            function_mode: crate::graphwar_mode_manager::FunctionMode::NormalFunction,
-            turn_mode: crate::graphwar_turn_manager::TurnMode::SequentialTurns,
-            time_mode: crate::graphwar_mode_manager::TimeMode::Timer30s,
-            locked: false,
-        }
-    }
-}
-
-/// 观测到的字段个数，供测试钉住，防止"顺手加一个字段"。
-pub const GAME_INFO_FIELD_COUNT: usize = 9;
-
+pub use crate::graphwar_game_info::{GameInfo, GAME_INFO_FIELD_COUNT};

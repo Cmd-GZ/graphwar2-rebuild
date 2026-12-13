@@ -51,7 +51,7 @@ fn sample_broadcast(
         room_name: name.to_string(),
         game_state: state,
         current_player_count: players,
-        address: address.to_string(),
+        address: address.parse().unwrap(),
         axis_mode: AxisMode::EveryUnit,
         function_mode: FunctionMode::NormalFunction,
         turn_mode: TurnMode::SequentialTurns,
@@ -222,7 +222,7 @@ fn lan_live_udp_broadcast_discovery_address_rewrite_and_ttl_expiry() {
 
     // 配置本机房间：线上 address 字段固定为 [::1]:35245
     host.set_room_info(
-        sample_broadcast("Alpha LAN", GameState::Setup, 3, "ignored", false),
+        sample_broadcast("Alpha LAN", GameState::Setup, 3, "192.0.2.3:4567", false),
         35245,
     );
     let payload = host.broadcast_payload().unwrap();
@@ -254,7 +254,7 @@ fn lan_live_udp_broadcast_discovery_address_rewrite_and_ttl_expiry() {
     assert_eq!(discovered.room_name, "Alpha LAN");
     assert_eq!(discovered.current_player_count, 3);
     assert_eq!(
-        discovered.address, "127.0.0.1:35245",
+        discovered.address.to_string(), "127.0.0.1:35245",
         "收包必须把 [::1]:35245 覆写为发送方 IP + 游戏 TCP 端口"
     );
 
@@ -678,7 +678,7 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
             "Backend LAN Room",
             GameState::Setup,
             2,
-            "ignored",
+            "192.0.2.3:4567",
             false,
         )),
     };

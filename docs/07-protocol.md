@@ -24,92 +24,103 @@
 
 〔观测〕`FunctionPoints` 的裁剪使用解码后的 `end_x`。原式和修正式都能保留，采样用修正式。缺少函数记录或队伍时不写点列，存在记录且裁剪结果为空时会写入空向量。复跑与边界样例见[验证 §28](06-verification.md#28-收包舍入与客户端点列)。
 
+### 1.2 解码器接受的范围
+
+〔逐位〕两份原版分别运行同一组 1,454 个输入，详见[验证 §29](06-verification.md#29-事件类型与内存布局)。64 种有字段的事件在复制首个字段后均被拒绝。74 种事件都接受多出的陌生字段，重编码时去掉它。按字段顺序写成数组也能读入，例如 `{"Tick":[1]}` 被重编码为 `{"Tick":{"current_tick":1}}`。空体能读 `[]`，事件体直接写成 `null` 均被拒绝。
+
+〔逐位〕62 个整数位置含 3 处可选整数，计入 `GameInfo.current_player_count`，不含颜色分量。它们均接受 `0`、`2147483648` 和 `4294967295`，拒绝 `-1`、`4294967296`、`1.0`、`true` 和 `"1"`。RGB 各分量接受 0 和 255，拒绝负一和 256。下列五处可以缺键，也可以显式传 `null`，两者重编码都写出带键的 `null`。
+
+- `ConnectionRemoved.reason` 和 `FunctionInfo.corrected_function` 是可选字符串。
+- `TurnLimitInfo.turn_limit`、`RankRequest.rank` 和 `RankInfo.rank` 是可选无符号整数。
+
+〔观测〕`GameInfo.address` 和 `GameRemoved.game_address` 线上都是带端口的字符串。原版接受 `127.0.0.1:0`、`192.0.2.1:65535`、`[::1]:9876` 和带数字作用域的 IPv6，拒绝缺端口、端口 65536、`localhost:9876` 和 `[::1%eth0]:9`。复原端采用 `SocketAddr`。这些结果只证明解码器的接受范围，不表示房间可达或服务端允许具体操作。
+
 ## 2. 74 个事件权威目录（按判别值升序）
 
-类型记号：`str|null` = `Option<String>`，`i64|null` = `Option<i64>`，`enum(str)` = 线上序列化为字符串的枚举（完整值域见 §4）。
+类型记号：`str|null` = `Option<String>`，`u32|null` = `Option<u32>`，`enum(str)` = 线上序列化为字符串的枚举（完整值域见 §4）。
 “实机流量”列指该事件是否已在 401 份冻结回放或官服实机抓包（`fixtures/protocol_live_frames.jsonl`，1,717 帧）中观测到真实报文；全部 74 行的键名与键序均已从二进制 `Serialize` 逐位核对（`tools/wire_fields.py --verify`、`tools/protocol_recount.py`）。
 
 | Tag | 线上事件名 | 内部事件名（`0x3d38f0`） | 线上字段（按序列化顺序） | 证据等级 |
 |---:|---|---|---|---|
-| 0 | `Tick` | `tick_event` | `current_tick`: i64 | 逐位（无抓包） |
+| 0 | `Tick` | `tick_event` | `current_tick`: u32 | 逐位（无抓包） |
 | 1 | `TickRequest` | `tick_request_event` | `{}` | 逐位 + 观测 |
-| 2 | `TickReply` | `tick_reply_event` | `current_tick`: i64 | 逐位 + 观测 |
-| 3 | `Subscribe` | `subscribe_event` | `subscriber_id`: i64, `subscribed_event_type`: str | 逐位（无抓包） |
+| 2 | `TickReply` | `tick_reply_event` | `current_tick`: u32 | 逐位 + 观测 |
+| 3 | `Subscribe` | `subscribe_event` | `subscriber_id`: u32, `subscribed_event_type`: str | 逐位（无抓包） |
 | 4 | `NewConnectionRequest` | `new_connection_request_event` | `major_version`: str, `minor_version`: str | 逐位 + 观测 |
-| 5 | `NewConnection` | `new_connection_event` | `connection_id`: i64 | 逐位 + 观测 |
-| 6 | `ConnectionRemoved` | `connection_removed_event` | `connection_id`: i64, `reason`: str\|null | 逐位（无抓包） |
-| 7 | `ConnectedToServer` | `connected_to_server_event` | `connection_id`: i64 | 逐位（无抓包） |
-| 8 | `NewPlayerRequest` | `new_player_request_event` | `connection_id`: i64 | 逐位 + 观测 |
-| 9 | `NewBotRequest` | `new_bot_request_event` | `connection_id`: i64, `level`: i64 | 逐位 + 观测 |
-| 10 | `BotAdded` | `bot_added_event` | `connection_id`: i64, `player_id`: i64, `level`: i64 | 逐位 + 观测 |
-| 11 | `ChangeTeamRequest` | `change_team_request_event` | `player_id`: i64 | 逐位（无抓包） |
-| 12 | `RemovePlayerRequest` | `remove_player_request_event` | `player_id`: i64 | 逐位（无抓包） |
-| 13 | `PlayerInfo` | `player_info_event` | `player_id`: i64, `connection_id`: i64 | 逐位 + 观测 |
-| 14 | `EntityRemoved` | `entity_removed_event` | `entity_id`: i64 | 逐位 + 观测 |
-| 15 | `SoldierInfo` | `soldier_info_event` | `soldier_id`: i64, `player_id`: i64 | 逐位 + 观测 |
-| 16 | `AddSoldierRequest` | `add_soldier_request_event` | `player_id`: i64 | 逐位（无抓包） |
-| 17 | `RemoveSoldierRequest` | `remove_soldier_request_event` | `player_id`: i64 | 逐位（无抓包） |
+| 5 | `NewConnection` | `new_connection_event` | `connection_id`: u32 | 逐位 + 观测 |
+| 6 | `ConnectionRemoved` | `connection_removed_event` | `connection_id`: u32, `reason`: str\|null | 逐位（无抓包） |
+| 7 | `ConnectedToServer` | `connected_to_server_event` | `connection_id`: u32 | 逐位（无抓包） |
+| 8 | `NewPlayerRequest` | `new_player_request_event` | `connection_id`: u32 | 逐位 + 观测 |
+| 9 | `NewBotRequest` | `new_bot_request_event` | `connection_id`: u32, `level`: u32 | 逐位 + 观测 |
+| 10 | `BotAdded` | `bot_added_event` | `connection_id`: u32, `player_id`: u32, `level`: u32 | 逐位 + 观测 |
+| 11 | `ChangeTeamRequest` | `change_team_request_event` | `player_id`: u32 | 逐位（无抓包） |
+| 12 | `RemovePlayerRequest` | `remove_player_request_event` | `player_id`: u32 | 逐位（无抓包） |
+| 13 | `PlayerInfo` | `player_info_event` | `player_id`: u32, `connection_id`: u32 | 逐位 + 观测 |
+| 14 | `EntityRemoved` | `entity_removed_event` | `entity_id`: u32 | 逐位 + 观测 |
+| 15 | `SoldierInfo` | `soldier_info_event` | `soldier_id`: u32, `player_id`: u32 | 逐位 + 观测 |
+| 16 | `AddSoldierRequest` | `add_soldier_request_event` | `player_id`: u32 | 逐位（无抓包） |
+| 17 | `RemoveSoldierRequest` | `remove_soldier_request_event` | `player_id`: u32 | 逐位（无抓包） |
 | 18 | `AxisModeChangeRequest` | `axis_mode_change_request_event` | `{}` | 逐位（无抓包） |
 | 19 | `FunctionModeChangeRequest` | `function_mode_change_request_event` | `{}` | 逐位（无抓包） |
 | 20 | `TurnModeChangeRequest` | `turn_mode_change_request_event` | `{}` | 逐位 + 观测 |
 | 21 | `TimeModeChangeRequest` | `time_mode_change_request_event` | `{}` | 逐位 + 观测 |
 | 22 | `GameNameRequest` | `game_name_request_event` | `game_name`: str | 逐位 + 观测 |
-| 23 | `TargetInfo` | `target_info_event` | `target_id`: i64 | 逐位 + 观测 |
-| 24 | `TeamInfo` | `team_info_event` | `entity_id`: i64, `team`: enum(str) | 逐位 + 观测 |
-| 25 | `RemoveTeam` | `remove_team_event` | `entity_id`: i64 | 逐位 + 观测 |
-| 26 | `PosInfo` | `pos_info_event` | `entity_id`: i64, `pos_x`: f64, `pos_y`: f64, `radius`: f64 | 逐位 + 观测 |
-| 27 | `LifeInfo` | `life_info_event` | `entity_id`: i64, `alive`: bool | 逐位 + 观测 |
-| 28 | `LifeQueuedDeath` | `life_queued_death_event` | `entity_id`: i64, `tick`: i64 | 逐位 + 观测 |
+| 23 | `TargetInfo` | `target_info_event` | `target_id`: u32 | 逐位 + 观测 |
+| 24 | `TeamInfo` | `team_info_event` | `entity_id`: u32, `team`: enum(str) | 逐位 + 观测 |
+| 25 | `RemoveTeam` | `remove_team_event` | `entity_id`: u32 | 逐位 + 观测 |
+| 26 | `PosInfo` | `pos_info_event` | `entity_id`: u32, `pos_x`: f64, `pos_y`: f64, `radius`: f64 | 逐位 + 观测 |
+| 27 | `LifeInfo` | `life_info_event` | `entity_id`: u32, `alive`: bool | 逐位 + 观测 |
+| 28 | `LifeQueuedDeath` | `life_queued_death_event` | `entity_id`: u32, `tick`: u32 | 逐位 + 观测 |
 | 29 | `GameNameInfo` | `game_name_info_event` | `game_name`: str | 逐位 + 观测 |
 | 30 | `GameStateInfo` | `game_state_info_event` | `game_state`: enum(str) | 逐位 + 观测 |
 | 31 | `GameStartRequest` | `game_start_request_event` | `{}` | 逐位 + 观测 |
-| 32 | `FunctionFireRequest` | `function_fire_request_event` | `player_id`: i64 | 逐位 + 观测 |
-| 33 | `FunctionFire` | `function_fire_event` | `soldier_id`: i64 | 逐位 + 观测 |
-| 34 | `FunctionUpdateRequest` | `function_update_request_event` | `player_id`: i64, `function`: str | 逐位 + 观测 |
-| 35 | `FunctionInfo` | `function_info_event` | `owner_id`: i64, `function`: str, `corrected_function`: str\|null | 逐位 + 观测 |
-| 36 | `FunctionActive` | `function_active_event` | `owner_id`: i64, `active_tick`: i64 | 逐位 + 观测 |
-| 37 | `FunctionPoints` | `function_points_event` | `owner_id`: i64, `start_x`: f64, `start_y`: f64, `end_x`: f64 | 逐位 + 观测 |
+| 32 | `FunctionFireRequest` | `function_fire_request_event` | `player_id`: u32 | 逐位 + 观测 |
+| 33 | `FunctionFire` | `function_fire_event` | `soldier_id`: u32 | 逐位 + 观测 |
+| 34 | `FunctionUpdateRequest` | `function_update_request_event` | `player_id`: u32, `function`: str | 逐位 + 观测 |
+| 35 | `FunctionInfo` | `function_info_event` | `owner_id`: u32, `function`: str, `corrected_function`: str\|null | 逐位 + 观测 |
+| 36 | `FunctionActive` | `function_active_event` | `owner_id`: u32, `active_tick`: u32 | 逐位 + 观测 |
+| 37 | `FunctionPoints` | `function_points_event` | `owner_id`: u32, `start_x`: f64, `start_y`: f64, `end_x`: f64 | 逐位 + 观测 |
 | 38 | `FunctionsCalculated` | `functions_calculated_event` | `{}` | 逐位 + 观测 |
 | 39 | `ClearObstacles` | `clear_obstacles_event` | `{}` | 逐位 + 观测 |
 | 40 | `AddObstacle` | `add_obstacle_event` | `pos_x`: f64, `pos_y`: f64, `radius`: f64 | 逐位 + 观测 |
 | 41 | `DestroyObstacle` | `destroy_obstacle_event` | `pos_x`: f64, `pos_y`: f64, `radius`: f64 | 逐位 + 观测 |
-| 42 | `QueueDestroyObstacle` | `queue_destroy_obstacle_event` | `pos_x`: f64, `pos_y`: f64, `radius`: f64, `tick`: i64 | 逐位 + 观测 |
-| 43 | `TurnInfo` | `turn_info_event` | `player_id`: i64, `soldier_id`: i64 | 逐位 + 观测 |
-| 44 | `EffectInfo` | `effect_info_event` | `effect_id`: i64, `pos_x`: f64, `pos_y`: f64, `effect_type`: enum(str), `start_tick`: i64 | 逐位 + 观测 |
+| 42 | `QueueDestroyObstacle` | `queue_destroy_obstacle_event` | `pos_x`: f64, `pos_y`: f64, `radius`: f64, `tick`: u32 | 逐位 + 观测 |
+| 43 | `TurnInfo` | `turn_info_event` | `player_id`: u32, `soldier_id`: u32 | 逐位 + 观测 |
+| 44 | `EffectInfo` | `effect_info_event` | `effect_id`: u32, `pos_x`: f64, `pos_y`: f64, `effect_type`: enum(str), `start_tick`: u32 | 逐位 + 观测 |
 | 45 | `AxisModeInfo` | `axis_mode_info_event` | `axis_mode`: enum(str) | 逐位 + 观测 |
 | 46 | `FunctionModeInfo` | `function_mode_info_event` | `function_mode`: enum(str) | 逐位 + 观测 |
 | 47 | `TurnModeInfo` | `turn_mode_info_event` | `turn_mode`: enum(str) | 逐位 + 观测 |
 | 48 | `TimeModeInfo` | `time_mode_info_event` | `time_mode`: enum(str) | 逐位 + 观测 |
-| 49 | `EndOfTurnInfo` | `end_of_turn_info_event` | `end_of_turn_tick`: i64, `time_mode`: enum(str) | 逐位 + 观测 |
-| 50 | `SkinGraphicsRequest` | `skin_graphics_request_event` | `entity_id`: i64, `graphics_str`: str | 逐位 + 观测 |
-| 51 | `SkinGraphicsInfo` | `skin_graphics_info_event` | `entity_id`: i64, `graphics_str`: str | 逐位 + 观测 |
-| 52 | `FaceGraphicsRequest` | `face_graphics_request_event` | `entity_id`: i64, `graphics_str`: str | 逐位 + 观测 |
-| 53 | `FaceGraphicsInfo` | `face_graphics_info_event` | `entity_id`: i64, `graphics_str`: str | 逐位 + 观测 |
-| 54 | `HatGraphicsRequest` | `hat_graphics_request_event` | `entity_id`: i64, `graphics_str`: str | 逐位 + 观测 |
-| 55 | `HatGraphicsInfo` | `hat_graphics_info_event` | `entity_id`: i64, `graphics_str`: str | 逐位 + 观测 |
-| 56 | `EntityEffectInfo` | `entity_effect_info_event` | `entity_id`: i64, `effect_type`: enum(str) | 逐位 + 观测 |
-| 57 | `TurnLimitInfo` | `turn_limit_info_event` | `turn_limit`: i64\|null | 逐位 + 观测 |
-| 58 | `TurnCountInfo` | `turn_count_info_event` | `turn_count`: i64 | 逐位 + 观测 |
-| 59 | `NameRequest` | `name_request_event` | `entity_id`: i64, `name`: str | 逐位 + 观测 |
-| 60 | `NameInfo` | `name_info_event` | `entity_id`: i64, `name`: str | 逐位 + 观测 |
-| 61 | `ColorInfo` | `color_info_event` | `entity_id`: i64, `color`: `GraphwarColor` | 逐位 + 观测 |
+| 49 | `EndOfTurnInfo` | `end_of_turn_info_event` | `end_of_turn_tick`: u32, `time_mode`: enum(str) | 逐位 + 观测 |
+| 50 | `SkinGraphicsRequest` | `skin_graphics_request_event` | `entity_id`: u32, `graphics_str`: str | 逐位 + 观测 |
+| 51 | `SkinGraphicsInfo` | `skin_graphics_info_event` | `entity_id`: u32, `graphics_str`: str | 逐位 + 观测 |
+| 52 | `FaceGraphicsRequest` | `face_graphics_request_event` | `entity_id`: u32, `graphics_str`: str | 逐位 + 观测 |
+| 53 | `FaceGraphicsInfo` | `face_graphics_info_event` | `entity_id`: u32, `graphics_str`: str | 逐位 + 观测 |
+| 54 | `HatGraphicsRequest` | `hat_graphics_request_event` | `entity_id`: u32, `graphics_str`: str | 逐位 + 观测 |
+| 55 | `HatGraphicsInfo` | `hat_graphics_info_event` | `entity_id`: u32, `graphics_str`: str | 逐位 + 观测 |
+| 56 | `EntityEffectInfo` | `entity_effect_info_event` | `entity_id`: u32, `effect_type`: enum(str) | 逐位 + 观测 |
+| 57 | `TurnLimitInfo` | `turn_limit_info_event` | `turn_limit`: u32\|null | 逐位 + 观测 |
+| 58 | `TurnCountInfo` | `turn_count_info_event` | `turn_count`: u32 | 逐位 + 观测 |
+| 59 | `NameRequest` | `name_request_event` | `entity_id`: u32, `name`: str | 逐位 + 观测 |
+| 60 | `NameInfo` | `name_info_event` | `entity_id`: u32, `name`: str | 逐位 + 观测 |
+| 61 | `ColorInfo` | `color_info_event` | `entity_id`: u32, `color`: `GraphwarColor` | 逐位 + 观测 |
 | 62 | `GameInfo` | `game_info_event` | `game_info`: `GameInfo` | 逐位 + 观测 |
 | 63 | `GameHeartbeat` | `game_heartbeat_event`（无订阅分支） | `{}` | 逐位（无抓包） |
-| 64 | `GameRemoved` | `game_removed_event` | `game_address`: str | 逐位 + 观测 |
+| 64 | `GameRemoved` | `game_removed_event` | `game_address`: SocketAddr（字符串） | 逐位 + 观测 |
 | 65 | `VersionInfo` | `version_info_event`（无订阅分支） | `version`: str, `system`: str | 逐位 + 观测 |
-| 66 | `RankRequest` | `rank_request_event` | `entity_id`: i64, `rank`: i64\|null | 逐位 + 观测 |
-| 67 | `RankInfo` | `rank_info_event` | `entity_id`: i64, `rank`: i64\|null | 逐位 + 观测 |
+| 66 | `RankRequest` | `rank_request_event` | `entity_id`: u32, `rank`: u32\|null | 逐位 + 观测 |
+| 67 | `RankInfo` | `rank_info_event` | `entity_id`: u32, `rank`: u32\|null | 逐位 + 观测 |
 | 68 | `LockRequest` | `lock_request_event` | `lock`: bool | 逐位 + 观测 |
 | 69 | `LockInfo` | `lock_info_event` | `lock`: bool | 逐位 + 观测 |
-| 70 | `ChatMessageRequest` | `chat_message_request_event` | `entity_id`: i64, `message`: str | 逐位 + 观测 |
-| 71 | `ChatMessage` | `chat_message_event` | `entity_id`: i64, `message`: str | 逐位 + 观测 |
-| 72 | `BanConnectionRequest` | `ban_connection_request_event` | `player_connection_id`: i64, `leader_connection_id`: i64 | 逐位（无抓包） |
+| 70 | `ChatMessageRequest` | `chat_message_request_event` | `entity_id`: u32, `message`: str | 逐位 + 观测 |
+| 71 | `ChatMessage` | `chat_message_event` | `entity_id`: u32, `message`: str | 逐位 + 观测 |
+| 72 | `BanConnectionRequest` | `ban_connection_request_event` | `player_connection_id`: u32, `leader_connection_id`: u32 | 逐位（无抓包） |
 | 73 | `ClearBansRequest` | `clear_bans_request_event` | `{}` | 逐位（无抓包） |
 
 **判别值来源**：
 - `0..=73` 中除 `63`/`65` 外的 72 条均由 `GraphwarEventHandler::subscribe_to_event`（`0x3d38f0`）的长度跳表与 SIMD 比较指令逐位解出（`tools/event_tags.py`）〔逐位〕；
 - `63 = GameHeartbeat`、`65 = VersionInfo` 以及总变体数 `74` 由 x86 `.data.rel.ro 0x961608` 的 `VARIANTS: [&str; 74]` 与 arm64 `GraphwarEvent::serialize`（`0x4695ac`）的 74 格跳转表双重定死（`tools/event_tags_arm64.py --verify`）〔逐位〕。
-- 另有 `0x3d3660` 处出现 `0x8000_0000_0000_004a`（74），它属于 `HashMap` 内部哨兵键而非 `GraphwarEvent` 变体。
+- 〔观测〕`0x3d3656..0x3d3660` 构造 `0x8000_0000_0000_004a`。队列取出 72 字节后，`0x3d37e8` 将首字与该常量比较，相等直接跳向 `0x3d38be` 返回。继续执行才会在 `0x3d3824..0x3d3839` 把非负首字归到 62，随后检查订阅表并计算哈希。解码失败也返回同一首字。把 74 当成哈希表键或额外事件名都会误解这里的控制流。
 
 ---
 
@@ -122,6 +133,8 @@
 | `EventInfo` | `event`, `tick`（内存 `+0x00` `GraphwarEvent` 0x48 B、`+0x48` `tick: u32`，步长 `0x50`） | 回放文件 JSONL 行结构（`src/graphwar_game_recorder.rs`） | 逐位 |
 
 注：`GameInfo` 的锁定字段名是 `locked`，而 `LockRequest` / `LockInfo` 的字段名是 `lock`，两者不同。
+
+〔观测〕`GameInfo` 在事件内从偏移 0 开始，内存位置与 JSON 键序不同。房名起于 0，地址起于 24，人数在 56。随后 60 至 65 依次为函数模式、回合模式、锁、坐标轴模式、时间模式和游戏状态。地址内部的 IPv4 样本以 0 开头，IP 和端口在相对偏移 2 和 6。IPv6 样本以 1 开头，IP 在 4，流信息、作用域编号和端口在 20、24 和 28。`GameRemoved` 的地址从事件偏移 8 开始。
 
 ---
 

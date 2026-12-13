@@ -86,7 +86,7 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
         host.event_queue().borrow_mut().drain_payload_events(),
         vec![
             QueuedEvent::GameNameInfo { game_name: "gw2-live".into() },
-            QueuedEvent::GameStateInfo { game_state: "Setup".into() },
+            QueuedEvent::GameStateInfo { game_state: GameState::Setup },
             QueuedEvent::LockInfo { lock: true },
         ]
     );
@@ -765,7 +765,7 @@ fn wire_json_round_trip_and_all_33_unhandled_tags() {
     ];
     for raw in wire_frames {
         let ev = GraphwarEvent::deserialize(raw).expect("valid wire json");
-        host.dispatch_graphwar_event(ev).expect("valid S2C conversion");
+        host.dispatch_graphwar_event(ev);
     }
     assert_eq!(
         container.borrow().get_module::<GraphwarTickHandler>().unwrap().borrow().current_tick(),
@@ -775,7 +775,7 @@ fn wire_json_round_trip_and_all_33_unhandled_tags() {
         host.event_queue().borrow_mut().drain_payload_events(),
         vec![
             QueuedEvent::ConnectedToServer { connection_id: 42 },
-            QueuedEvent::GameStateInfo { game_state: "Setup".into() },
+            QueuedEvent::GameStateInfo { game_state: GameState::Setup },
             QueuedEvent::ChatMessage {
                 entity_id: 42,
                 message: "hello".into(),

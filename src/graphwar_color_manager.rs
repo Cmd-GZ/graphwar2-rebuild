@@ -257,7 +257,7 @@ pub const SUBSCRIPTIONS: [Subscription; 2] = [
 ];
 
 /// 一个颜色：**3 字节**，字段序 `r` / `g` / `b`（`graphics_manager` 那边不是它）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub struct GraphwarColor {
     /// 红。
     pub r: u8,

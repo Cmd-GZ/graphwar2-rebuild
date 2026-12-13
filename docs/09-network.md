@@ -24,6 +24,10 @@
 
 ---
 
+### 1.2 解码与派发边界
+
+〔逐位〕传输层交给 `GraphwarEvent::deserialize` 的是去掉帧头的负载。两份原版均在这里检查 ID、排名、颜色分量、模式枚举和房间地址，详见[协议 §1.2](07-protocol.md#12-解码器接受的范围)。例如 `RankRequest.rank` 可缺省，负数会导致整条事件解码失败。房间地址在 JSON 内写成字符串，进入 LAN 或 broker 管理器时已经解析。复原端从 `GraphwarEvent` 到 `QueuedEvent` 的转换直接传递这些类型，后者仍是内部派发表示。对局阶段、请求归属和权限判断另由各处理器负责。
+
 ## 2. 握手、版本校验与房间容量
 
 ### 2.1 连接准入（`NewConnectionRequest`）

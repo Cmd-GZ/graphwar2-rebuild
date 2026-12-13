@@ -721,7 +721,7 @@ impl GraphwarGameStateManager {
     fn set_state_with_turns(&mut self, state: GameState, turns: Option<&[u32]>) -> Vec<Event> {
         self.state = state;
         self.emit(QueuedEvent::GameStateInfo {
-            game_state: state.as_str().to_string(),
+            game_state: state,
         });
         match state {
             GameState::WaitingForFunctions | GameState::SynchronizingResults => {
@@ -1038,7 +1038,7 @@ impl GraphwarGameStateManager {
             }
             // ③-a `0x477283`：tag 30 `GameStateInfo`，载荷 = 1 字节枚举判别值 = `Setup`
             self.emit(QueuedEvent::GameStateInfo {
-                game_state: state.as_str().to_string(),
+                game_state: state,
             });
             events.push(Event::GameStateInfo);
             // ③-b/③-c `0x4772b6`/`0x4772d0`：tag 29 `GameNameInfo`，载荷 = `data+0x00` 的克隆

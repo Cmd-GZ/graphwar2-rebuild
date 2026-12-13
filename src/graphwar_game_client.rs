@@ -2974,26 +2974,20 @@ pub mod live_runtime {
             self.tags.push(graphwar_event_to_event(event));
             match event {
                 GraphwarEvent::FunctionInfo(info) => {
-                    if let Ok(owner) = u32::try_from(info.owner_id) {
-                        if !info.function.is_empty() || info.corrected_function.is_some() {
-                            self.expression = Some(info.function.clone());
-                            self.soldier = Some(owner);
-                            if let Some(corrected) = &info.corrected_function {
-                                self.corrected = Some(corrected.clone());
-                            }
+                    if !info.function.is_empty() || info.corrected_function.is_some() {
+                        self.expression = Some(info.function.clone());
+                        self.soldier = Some(info.owner_id);
+                        if let Some(corrected) = &info.corrected_function {
+                            self.corrected = Some(corrected.clone());
                         }
-                        self.function_events = self.function_events.wrapping_add(1);
                     }
+                    self.function_events = self.function_events.wrapping_add(1);
                 }
                 GraphwarEvent::FunctionPoints(info) => {
-                    if let Ok(owner) = u32::try_from(info.owner_id) {
-                        self.points = Some((owner, info.start_x, info.start_y, info.end_x));
-                    }
+                    self.points = Some((info.owner_id, info.start_x, info.start_y, info.end_x));
                 }
                 GraphwarEvent::FunctionFire(info) => {
-                    if let Ok(soldier) = u32::try_from(info.soldier_id) {
-                        self.soldier = Some(soldier);
-                    }
+                    self.soldier = Some(info.soldier_id);
                     self.function_events = self.function_events.wrapping_add(1);
                 }
                 _ => {}
@@ -3783,7 +3777,7 @@ pub mod live_runtime {
             self.update_receive_summary(false);
             let previous_tick =
                 matches!(ev, GraphwarEvent::TickReply(_)).then(|| self.current_tick());
-            if matches!(&ev, GraphwarEvent::GameStateInfo(info) if info.game_state == "Setup") {
+            if matches!(&ev, GraphwarEvent::GameStateInfo(info) if info.game_state == crate::turnstate::GameState::Setup) {
                 self.pending_audio_events
                     .push(LiveAudioEvent::GameStateReset(1));
                 self.module::<GraphwarFunctionManager>()
@@ -3794,7 +3788,7 @@ pub mod live_runtime {
                     .cancel_pending();
                 self.setup_state_dirty = true;
             }
-            let _ = self.remote_host.dispatch_graphwar_event(ev);
+            self.remote_host.dispatch_graphwar_event(ev);
             if previous_tick.is_some_and(|previous| previous != self.current_tick()) {
                 self.sync_tick_clock_safe();
             }
@@ -3821,7 +3815,7 @@ pub mod live_runtime {
                             self.dead_since_tick.entry(entity_id).or_insert(tick);
                         }
                     }
-                    QueuedEvent::GameStateInfo { game_state } if !is_replay && game_state == "Setup" => {
+                    QueuedEvent::GameStateInfo { game_state } if !is_replay && game_state == crate::turnstate::GameState::Setup => {
                         // Linux 客户端收到 Setup 后仍保留函数表。这里只处理界面与宿主工作线程。
                         self.pending_audio_events.push(LiveAudioEvent::GameStateReset(1));
                         self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
@@ -3867,24 +3861,18 @@ pub mod live_runtime {
                     } => {
                         *self
                             .effect_spawn_counts
-                            .entry(effect_type.clone())
+                            .entry(effect_type.name().to_owned())
                             .or_insert(0) += 1;
                         self.last_effect_pos = Some((pos_x, pos_y));
-                        let etype = match effect_type.as_str() {
-                            "ExplosionEffect" => EffectType::Explosion,
-                            "DeathEffect" => EffectType::Death,
-                            "SparkEffect" => EffectType::Spark,
-                            _ => EffectType::Ash,
-                        };
                         self.pending_effect_spawns.push(LiveEffectSpawn {
                             effect_id,
                             pos_x,
                             pos_y,
-                            effect_type: etype,
+                            effect_type,
                             start_tick,
                         });
                         self.pending_audio_events.push(LiveAudioEvent::EffectInfo {
-                            kind_code: etype.code(),
+                            kind_code: effect_type.code(),
                             start_tick,
                         });
                     }

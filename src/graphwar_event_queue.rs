@@ -106,7 +106,7 @@ pub enum QueuedEvent {
     /// tag 29 `GameNameInfo`
     GameNameInfo { game_name: String },
     /// tag 30 `GameStateInfo`
-    GameStateInfo { game_state: String },
+    GameStateInfo { game_state: crate::turnstate::GameState },
     /// tag 32 `FunctionFireRequest`
     FunctionFireRequest { player_id: u32 },
     /// tag 34 `FunctionUpdateRequest`
@@ -133,17 +133,17 @@ pub enum QueuedEvent {
     /// tag 43 `TurnInfo`
     TurnInfo { player_id: u32, soldier_id: u32 },
     /// tag 44 `EffectInfo`
-    EffectInfo { effect_id: u32, pos_x: f64, pos_y: f64, effect_type: String, start_tick: u32 },
+    EffectInfo { effect_id: u32, pos_x: f64, pos_y: f64, effect_type: crate::graphwar_effect_manager::EffectType, start_tick: u32 },
     /// tag 45 `AxisModeInfo`
-    AxisModeInfo { axis_mode: String },
+    AxisModeInfo { axis_mode: crate::graphwar_mode_manager::AxisMode },
     /// tag 46 `FunctionModeInfo`
-    FunctionModeInfo { function_mode: String },
+    FunctionModeInfo { function_mode: crate::graphwar_mode_manager::FunctionMode },
     /// tag 47 `TurnModeInfo`
-    TurnModeInfo { turn_mode: String },
+    TurnModeInfo { turn_mode: crate::graphwar_turn_manager::TurnMode },
     /// tag 48 `TimeModeInfo`
-    TimeModeInfo { time_mode: String },
+    TimeModeInfo { time_mode: crate::graphwar_mode_manager::TimeMode },
     /// tag 49 `EndOfTurnInfo`
-    EndOfTurnInfo { end_of_turn_tick: u32, time_mode: String },
+    EndOfTurnInfo { end_of_turn_tick: u32, time_mode: crate::graphwar_mode_manager::TimeMode },
     /// tag 50 `SkinGraphicsRequest`
     SkinGraphicsRequest { entity_id: u32, graphics_str: String },
     /// tag 51 `SkinGraphicsInfo`
@@ -157,7 +157,7 @@ pub enum QueuedEvent {
     /// tag 55 `HatGraphicsInfo`
     HatGraphicsInfo { entity_id: u32, graphics_str: String },
     /// tag 56 `EntityEffectInfo`
-    EntityEffectInfo { entity_id: u32, effect_type: String },
+    EntityEffectInfo { entity_id: u32, effect_type: crate::graphwar_effect_manager::EffectType },
     /// tag 57 `TurnLimitInfo`
     TurnLimitInfo { turn_limit: Option<u32> },
     /// tag 58 `TurnCountInfo`

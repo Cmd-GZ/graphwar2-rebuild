@@ -28,7 +28,7 @@ fn info(address: &str) -> protocol::Broadcast {
         room_name: "Graphwar Game".into(),
         game_state: gw2_rebuild::turnstate::GameState::Setup,
         current_player_count: 2,
-        address: address.into(),
+        address: address.parse().unwrap(),
         axis_mode: gw2_rebuild::graphwar_mode_manager::AxisMode::EveryUnit,
         function_mode: gw2_rebuild::graphwar_mode_manager::FunctionMode::NormalFunction,
         turn_mode: gw2_rebuild::graphwar_turn_manager::TurnMode::SequentialTurns,
@@ -98,9 +98,9 @@ fn dedup_by_sender() {
 
 #[test]
 fn address_is_loopback() {
-    assert_eq!(local_broadcast_address(35245), "[::1]:35245");
+    assert_eq!(local_broadcast_address(35245).to_string(), "[::1]:35245");
     let mut b = GraphwarLanBroadcasterV6::new(55463);
-    b.set_room_info(info("whatever"), 35245);
+    b.set_room_info(info("192.0.2.2:5"), 35245);
     let payload = b.broadcast_payload().unwrap();
     assert!(payload.contains("\"address\":\"[::1]:35245\""));
     // 无换行、无 NUL（一条 UDP = 一条 JSON）
@@ -160,7 +160,7 @@ fn ingest_rejects_garbage_and_oversize() {
 fn process_pipeline() {
     let t0 = Instant::now();
     let mut b = GraphwarLanBroadcasterV6::new(55463);
-    b.set_room_info(info("x"), 35245);
+    b.set_room_info(info("[::1]:0"), 35245);
     let (e, out) = b.process(t0, &[(addr(1), info("[::1]:1").to_json().into_bytes())]);
     assert_eq!(e, 0);
     assert!(out.is_none(), "刚起表，不到 1 s 不发");

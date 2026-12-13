@@ -34,7 +34,7 @@
 /// 本枚举的**声明顺序 = 那张表的顺序**，所以判别值就是原版的判别值（[`GameState::index`]）。
 /// 抓包里只出现过中间 6 个：`Connecting` / `Disconnected` 是连接期状态，对局报文里不发
 /// （`docs/14` §11.2）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum GameState {
     Connecting,

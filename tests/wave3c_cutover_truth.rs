@@ -38,7 +38,7 @@ fn sample_broadcast(name: &str, address: &str, players: u32, locked: bool) -> Br
         room_name: name.to_string(),
         game_state: GameState::Setup,
         current_player_count: players,
-        address: address.to_string(),
+        address: address.parse().unwrap(),
         axis_mode: AxisMode::EveryUnit,
         function_mode: FunctionMode::NormalFunction,
         turn_mode: TurnMode::SequentialTurns,
@@ -65,7 +65,7 @@ fn lan_broadcaster_unmaps_ipv4_mapped_v6_sender_and_preserves_native_v6() {
         .get_game_info(&expected_v4)
         .expect("sender key normalized to IPv4");
     assert_eq!(stored.room_name, "Mapped Room");
-    assert_eq!(stored.address, "127.0.0.1:17777");
+    assert_eq!(stored.address.to_string(), "127.0.0.1:17777");
 
     // Native IPv6 sender must remain IPv6.
     let native_v6 = SocketAddr::new(
@@ -75,7 +75,7 @@ fn lan_broadcaster_unmaps_ipv4_mapped_v6_sender_and_preserves_native_v6() {
     let payload_v6 = sample_broadcast("V6 Room", "[::]:18888", 1, true).to_json();
     assert!(lan.ingest(native_v6, payload_v6.as_bytes(), now));
     let stored_v6 = lan.get_game_info(&native_v6).expect("native v6 key kept");
-    assert_eq!(stored_v6.address, "[fe80::1]:18888");
+    assert_eq!(stored_v6.address.to_string(), "[fe80::1]:18888");
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn lan_broadcaster_ephemeral_port_sync_and_room_info_accessors() {
     assert!(lan.packets_received() >= 1);
     let (_, room) = lan.get_all_games().next().expect("ingested self room");
     assert_eq!(room.room_name, "Loopback LAN");
-    assert_eq!(room.address, "127.0.0.1:19001");
+    assert_eq!(room.address.to_string(), "127.0.0.1:19001");
 
     lan.clear_room_info();
     assert!(!lan.has_room_info());

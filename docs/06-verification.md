@@ -605,3 +605,24 @@ GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --release --offli
 〔观测〕脚本另直调 `0x3c2530`，从 `(-25,0)` 向右画 `0`，无裁剪和碰撞。步长参数 `0.01` 返回 5,334 点，首个单位区间 107 点，末点横坐标 `24.9968749999951`。参数 `0.5` 返回 101 点，首个单位区间 3 点，末点横坐标 `24.90234375`。两者均包含起点。
 
 演示装配的回合和历史探针仍单列。槽位连通、测试条数和以上路径数均不追加到 527 个可归属函数的分子。三轴独立复跑时，`fire/default` 与 `batch/default` 死亡集合分别为 366/385 和 366/385，`batch_conv/batch/strict` 为 347/385。各轴内容 647/1,080、种类 1,075/1,080、挖洞点 207/294，均与原基线一致。
+
+## 29. 事件类型与内存布局
+
+```bash
+.reference/venv/bin/python tools/event_layout_oracle.py --check
+cargo test --offline --test event_layout_truth --test graphwar_event --test wire_format
+.reference/venv/bin/python tools/test_event_accounting.py
+for mode in tsv tsv2 tsv4; do
+    .reference/venv/bin/python tools/struct_audit.py "$mode" --check
+done
+```
+
+〔逐位〕Linux x86-64 的 `0x5041b0 → 0x504500` 与 Android arm64 的 `0x4691a4 → 0x46947c` 各解码一次，成功时再序列化。取两组帧摘录中的 58 种事件字段，另补 16 种，全部换成可定位的样本值。74 个基准输入加 1,380 个变体，两端各接受 616 个、拒绝 838 个，成功输出逐字节一致。原版输出保存在 [event_layout_truth.jsonl](../fixtures/event_layout_truth.jsonl)，`checks` 中 `true` 表示原样输出，字符串表示改写后的完整输出，`null` 表示失败。接受的容器形态、可选字段和整数边界见[协议的解码范围](07-protocol.md#12-解码器接受的范围)。
+
+〔逐位〕另送入空字节、未知事件和非法 UTF-8 三例。两端时间固定为 2025-01-01 零时 UTC，截取 fd 1，逐字节核对全部 841 次失败输出，包括行号、原文或十进制字节数组、句点和换行。有效 UTF-8 解码事件失败打印 `src/graphwar_event.rs:1149`，无效 UTF-8 打印 `:1154`。复原端子进程检查这三例打印的正文和输出流，跳过实时时间戳。
+
+〔观测〕两种架构均写入 72 字节返回区，前后各 8 字节保护区保持原值。嵌套字段展开后，两端 124 个位置与复原端按借用字段地址计算的偏移均吻合。`FunctionInfo` 的原式在 +8、修正式在 +32、所有者在 +56。`EffectInfo` 的坐标在 +8 和 +16，编号在 +24，开始时钟在 +28，效果种类在 +32。`RankInfo` 的可选排名在 +8，实体编号在 +16。
+
+〔观测〕73 种原版事件首字为最高位与编号的按位或，另一个 `GameInfo` 的样本首字为 17，与房名容量相同。失败首字为最高位与 74 的按位或。复原测试核对编号映射、房名容量、类型大小及字段偏移，未把编译器填充、堆地址或隐藏的判别编码作跨版本承诺。〔推断〕`SocketAddr` 等源码类型的选择符合上述接受域、重编码和布局，原作者的类型别名仍未知。
+
+〔观测〕Android 固有方法 `0x4691a4`、`0x4693c0`、`0x46947c` 与 serde 实现 `0x4695ac`、`0x469c54` 按所在 `impl` 区分。字段数、架构数和用例数均不计入原版函数分子。三轴按本篇回放命令复跑，`fire/default` 与 `batch/default` 的死亡集合各为 366/385，`batch_conv/batch/strict` 为 347/385。三轴各自内容 647/1,080、种类 1,075/1,080、挖洞点 207/294。

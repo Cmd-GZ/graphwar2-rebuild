@@ -61,16 +61,12 @@ pub fn game_info_event(info: &Broadcast) -> String {
 
 /// 反向：从一条线上报文里取出房间表项。
 ///
-/// **T76 收严**：帧用 [`parse_frame_message`]（单键 + 值必须是对象 + 尾部只许空白），
-/// 外壳下钻交给 `GameInfo::parse` 自己（它按 `JsonObject::is_event_payload` 区分
-/// "事件负载"与"裸广播原文"两种形态）。改前这里靠本文件的 `inner_object()`（又一次
-/// `body.find("\"game_info\":")` 子串查找），现在整条链上**没有**第二处子串解析。
+/// 走完整的事件解码，九字段负载只在通过地址、枚举和人数检查后交给房间表。
 pub fn parse_game_info_event(text: &str) -> Option<Broadcast> {
-    let raw = parse_frame_message(text)?;
-    if raw.kind != "GameInfo" {
-        return None;
+    match serde_json::from_str(text).ok()? {
+        crate::graphwar_event::GraphwarEvent::GameInfo(event) => Some(event.game_info),
+        _ => None,
     }
-    Broadcast::parse(&raw)
 }
 
 /// `{"GameRemoved":{"game_address":"<host:port>"}}` —— 房间从列表里消失。
@@ -86,11 +82,10 @@ pub fn game_removed_event(game_address: &str) -> String {
 
 /// 反向：取出被移除的房间地址。
 pub fn parse_game_removed_event(text: &str) -> Option<String> {
-    let raw = parse_frame_message(text)?;
-    if raw.kind != "GameRemoved" {
-        return None;
+    match serde_json::from_str(text).ok()? {
+        crate::graphwar_event::GraphwarEvent::GameRemoved(event) => Some(event.game_address.to_string()),
+        _ => None,
     }
-    crate::_scaffold::protocol::get_str(&raw, "game_address")
 }
 
 // ---------------------------------------------------------------------------
@@ -119,9 +114,10 @@ impl RoomTable {
 
     /// 登记或刷新一个房间。返回 `true` 表示这是一个新地址。
     pub fn upsert(&mut self, info: Broadcast, owner: u64) -> bool {
-        let is_new = !self.rooms.contains_key(&info.address);
+        let address = info.address.to_string();
+        let is_new = !self.rooms.contains_key(&address);
         self.rooms.insert(
-            info.address.clone(),
+            address,
             Room { info, owner, last_seen: Instant::now() },
         );
         is_new
@@ -148,7 +144,7 @@ impl RoomTable {
             .rooms
             .values()
             .filter(|r| r.owner == owner)
-            .map(|r| r.info.address.clone())
+            .map(|r| r.info.address.to_string())
             .collect();
         for a in &gone {
             self.rooms.remove(a);
@@ -163,7 +159,7 @@ impl RoomTable {
             .rooms
             .values()
             .filter(|r| now.duration_since(r.last_seen) > ttl)
-            .map(|r| r.info.address.clone())
+            .map(|r| r.info.address.to_string())
             .collect();
         for a in &gone {
             self.rooms.remove(a);
@@ -390,7 +386,7 @@ fn serve_conn(mut sock: TcpStream, id: u64, state: Arc<Mutex<State>>) -> std::io
                 // 房主登记/刷新房间（**推断**：真会话只抓到浏览方）。
                 "GameInfo" => {
                     if let Some(info) = parse_game_info_event(&msg) {
-                        let addr = info.address.clone();
+                        let addr = info.address.to_string();
                         let mut st = state.lock().unwrap();
                         st.table.upsert(info.clone(), id);
                         let out = game_info_event(&info);
@@ -409,7 +405,7 @@ fn serve_conn(mut sock: TcpStream, id: u64, state: Arc<Mutex<State>>) -> std::io
                 "GameHeartbeat" => {
                     let mut st = state.lock().unwrap();
                     let addrs: Vec<String> =
-                        st.table.snapshot().iter().map(|i| i.address.clone()).collect();
+                        st.table.snapshot().iter().map(|i| i.address.to_string()).collect();
                     for a in addrs {
                         if st.table.get(&a).map(|r| r.owner) == Some(id) {
                             st.table.touch(&a);
@@ -522,7 +518,7 @@ mod tests {
             room_name: "Graphwar Game".into(),
             game_state: crate::turnstate::GameState::Setup,
             current_player_count: players,
-            address: addr.into(),
+            address: addr.parse().unwrap(),
             axis_mode: crate::graphwar_mode_manager::AxisMode::EveryUnit,
             function_mode: crate::graphwar_mode_manager::FunctionMode::NormalFunction,
             turn_mode: crate::graphwar_turn_manager::TurnMode::SequentialTurns,
@@ -578,7 +574,7 @@ mod tests {
         let mut got: Vec<(String, String)> = Vec::new();
         for line in f.iter().filter(|l| l.contains("GameInfo")) {
             let info = parse_game_info_event(line).expect("真报文可解析");
-            got.push((info.room_name.clone(), info.address.clone()));
+            got.push((info.room_name.clone(), info.address.to_string()));
         }
         // 借用 REAL_ROOMS 的 'static 串做逐项比对
         for (k, (room, addr)) in REAL_ROOMS.iter().enumerate() {
@@ -796,19 +792,19 @@ mod tests {
     #[test]
     fn room_table_upsert_remove_expire() {
         let mut t = RoomTable::new();
-        assert!(t.upsert(sample("a:1", 0), 7));
-        assert!(!t.upsert(sample("a:1", 2), 7), "同一地址是更新不是新房间");
+        assert!(t.upsert(sample("192.0.2.1:1", 0), 7));
+        assert!(!t.upsert(sample("192.0.2.1:1", 2), 7), "同一地址是更新不是新房间");
         assert_eq!(t.len(), 1);
         assert_eq!(t.snapshot()[0].current_player_count, 2, "更新覆盖旧值");
 
-        assert!(t.upsert(sample("b:2", 1), 8));
-        assert_eq!(t.remove_owner(7), vec!["a:1".to_string()]);
+        assert!(t.upsert(sample("192.0.2.2:2", 1), 8));
+        assert_eq!(t.remove_owner(7), vec!["192.0.2.1:1".to_string()]);
         assert_eq!(t.len(), 1);
 
-        assert!(t.touch("b:2"));
+        assert!(t.touch("192.0.2.2:2"));
         assert!(!t.touch("nope:0"));
         assert_eq!(t.expire(Duration::from_secs(3600)), Vec::<String>::new());
-        assert_eq!(t.remove("b:2").unwrap().info.address, "b:2");
+        assert_eq!(t.remove("192.0.2.2:2").unwrap().info.address.to_string(), "192.0.2.2:2");
         assert!(t.is_empty());
     }
 
@@ -822,10 +818,10 @@ mod tests {
     #[test]
     fn snapshot_is_sorted_and_stable() {
         let mut t = RoomTable::new();
-        t.upsert(sample("z:9", 0), 1);
-        t.upsert(sample("a:1", 0), 1);
+        t.upsert(sample("192.0.2.9:9", 0), 1);
+        t.upsert(sample("192.0.2.1:1", 0), 1);
         let s = t.snapshot();
-        assert_eq!(s.iter().map(|i| i.address.as_str()).collect::<Vec<_>>(), vec!["a:1", "z:9"]);
+        assert_eq!(s.iter().map(|i| i.address.to_string()).collect::<Vec<_>>(), vec!["192.0.2.1:1", "192.0.2.9:9"]);
         // T59：**换不了**（如实登记）。真抓包里 broker 广播房间的顺序是
         // US Room 2 → US Room 1 → US Room 3（既不是按名字也不是按地址排序）⇒ 原版对房间列表
         // 的顺序没有可观测的不变量；本表"按地址排序"是我方**自造服务端**的确定性选择，

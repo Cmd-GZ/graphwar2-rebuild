@@ -5,14 +5,14 @@
 ## 0. 一句话总账
 
 ```
-原版可归属函数 527 个（Location 口径），分布在 82 个模块（scope=graphwar 66 + other 16；其中 65 个有同名 `graphwar_*.rs` 文件）；所属模块已有实现的函数 527 个（按模块状态加权，非函数级复原率）；按模块档位分布：逐位 89 / 观测 438 / 推断 0；未做模块内函数 0；完全未知的模块 0 个（graphwar 里 0 个）；**没实现的模块 0 个**（`未做`/`未知`；这里的「未做 0」是**函数**条数，别混）；`sym_funcs` 合计 740（Android 符号表 FUNC，**另一条轴，不进上面的分母**）。
+原版可归属函数 527 个（Location 口径），分布在 82 个模块（scope=graphwar 66 + other 16；其中 66 个有同名 `graphwar_*.rs` 文件）；所属模块已有实现的函数 527 个（按模块状态加权，非函数级复原率）；按模块档位分布：逐位 89 / 观测 438 / 推断 0；未做模块内函数 0；完全未知的模块 0 个（graphwar 里 0 个）；**没实现的模块 0 个**（`未做`/`未知`；这里的「未做 0」是**函数**条数，别混）；`sym_funcs` 合计 740（Android 符号表 FUNC，**另一条轴，不进上面的分母**）。
 ```
 
 以下按模块状态对所属函数数加权，**不是函数级复原率**；模块有实现不代表其中每个函数已复原。函数级判档见 `fixtures/function_coverage.tsv` 与 `tools/function_coverage.py --stats`。
 
 | 口径 | 模块数 | 可归属函数 | 所属模块已有实现 | 逐位模块内函数 | 观测模块内函数 | 推断模块内函数 | 未做模块内函数 | 未知模块 |
 |---|---|---|---|---|---|---|---|---|
-| 65 个有同名 `graphwar_*.rs` 文件的模块（`scope=graphwar` 共 66 个） | 66 | 431 | 431 | 81 | 350 | 0 | 0 | 0 |
+| 66 个有同名 `graphwar_*.rs` 文件的模块（`scope=graphwar` 共 66 个） | 66 | 431 | 431 | 81 | 350 | 0 | 0 | 0 |
 | 16 个 `scope=other` 的模块（16 个不带 `graphwar_` 前缀；带 `graphwar_` 前缀的已于 T112 全部归回 graphwar） | 16 | 96 | 96 | 8 | 88 | 0 | 0 | 0 |
 
 `weak_caller.rs` 在上表里算进 **scope=`other`** 那一档（39 个 `orig_funcs`，TSV 里单列一行）。**审计 2026-11-08 更正**：旧文写「40 个归属函数 …… **不计入**任何合计」，两处都不对——① 表值是 **39**（`docs/coverage-matrix.tsv` 的 `orig_funcs` 列，另 1 个符号查明是内联进 `GraphwarGameRecorder` 的方法，不是本模块的函数）；② 它**确实**计入 `other` 的 96 与总数的 527（431 + 96 = 527）。它也不是第三方依赖：`docs/02` §34 已按符号表判它是 crate 内模块（`graphwarrust::weak_caller`），只是文件名不带 `graphwar_` 前缀。
@@ -94,7 +94,7 @@
 ## 2. 逐模块矩阵
 `ours_funcs` 是整个文件的 `fn` 条数，**不是**「这个模块实现了多少个函数」；`src/game.rs` 一个文件服务多个原版模块，所以那些行会重复出现同一个数。
 
-### 2.1 65 个有同名 `graphwar_*.rs` 文件的模块
+### 2.1 66 个有同名 `graphwar_*.rs` 文件的模块
 
 | module | orig_funcs | anchors | ours_file | ours_funcs | status |
 |---|---|---|---|---|---|
@@ -111,14 +111,14 @@
 | `graphwar_draw_util.rs` | 1 | 4 | `src/graphwar_draw_util.rs` | 3 | 观测 |
 | `graphwar_effect_manager.rs` | 1 | 3 | `src/graphwar_effect_manager.rs` | 16 | 观测 |
 | `graphwar_entity_effect_manager.rs` | 3 | 4 | `src/graphwar_entity_effect_manager.rs` | 20 | 观测 |
-| `graphwar_event.rs` | 0 | 0 | `src/events.rs` | 2 | 观测 |
+| `graphwar_event.rs` | 0 | 0 | `src/graphwar_event.rs+src/events.rs` | 10 | 观测 |
 | `graphwar_event_handler.rs` | 2 | 4 | `src/graphwar_event_handler.rs` | 16 | 观测 |
 | `graphwar_event_queue.rs` | 0 | 0 | `src/graphwar_event_queue.rs` | 29 | 观测 |
 | `graphwar_function_evolutionator.rs` | 16 | 25 | `src/graphwar_function_evolutionator.rs` | 158 | 观测 |
 | `graphwar_function_input.rs` | 13 | 33 | `src/graphwar_function_input.rs` | 172 | 观测 |
 | `graphwar_function_manager.rs` | 7 | 12 | `src/graphwar_function_manager.rs` | 65 | 观测 |
 | `graphwar_game_client.rs` | 36 | 59 | `src/graphwar_game_client.rs` | 247 | 观测 |
-| `graphwar_game_info.rs` | 0 | 0 | `src/graphwar_game_info.rs` | 0 | 观测 |
+| `graphwar_game_info.rs` | 0 | 0 | `src/graphwar_game_info.rs` | 1 | 观测 |
 | `graphwar_game_recorder.rs` | 2 | 4 | `src/graphwar_game_recorder.rs` | 37 | 观测 |
 | `graphwar_game_server.rs` | 3 | 86 | `src/graphwar_game_server.rs+src/server.rs` | 56 | 逐位 |
 | `graphwar_game_state_manager.rs` | 33 | 207 | `src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs` | 258 | 逐位 |
@@ -146,7 +146,7 @@
 | `graphwar_player_manager.rs` | 3 | 6 | `src/graphwar_player_manager.rs` | 18 | 观测 |
 | `graphwar_player_screen_control.rs` | 8 | 22 | `src/graphwar_player_screen_control.rs` | 82 | 观测 |
 | `graphwar_rank_manager.rs` | 4 | 4 | `src/graphwar_rank_manager.rs` | 16 | 观测 |
-| `graphwar_remote_event_handler.rs` | 3 | 171 | `src/graphwar_remote_event_handler.rs` | 237 | 观测 |
+| `graphwar_remote_event_handler.rs` | 3 | 171 | `src/graphwar_remote_event_handler.rs` | 235 | 观测 |
 | `graphwar_replay_control.rs` | 2 | 9 | `src/graphwar_replay_control.rs` | 55 | 观测 |
 | `graphwar_replay_player.rs` | 5 | 18 | `src/graphwar_replay_player.rs` | 125 | 观测 |
 | `graphwar_replay_reader.rs` | 0 | 0 | `src/graphwar_replay_reader.rs` | 12 | 观测 |
@@ -189,7 +189,7 @@
 完整的 evidence（每行一句话的依据）在 `docs/coverage-matrix.tsv`，那张表是本脚本的唯一真源，本页的表格由它渲染。
 
 ## 3. 哪些模块连「它干什么」都不知道（问题 1）
-**65 个有同名文件的 graphwar 模块里有 0 个**属于这一类 —— 判据是：没有实现、且除模块名之外**没有任何**能指到地址/报文/真机的观测。
+**66 个有同名文件的 graphwar 模块里有 0 个**属于这一类 —— 判据是：没有实现、且除模块名之外**没有任何**能指到地址/报文/真机的观测。
 
 | module | orig_funcs | anchors | 现状 |
 |---|---|---|---|
@@ -233,7 +233,7 @@
 ## 6. 怎么读这把尺（以及它现在量不了什么）
 
 1. **不要**把 `orig_funcs` 相加当「原版函数总数」。它是可归属下限，而且系统性漏掉所有纯计算模块（求值器、采样器就是现成的反例）。
-2. **模块级分母（`scope=graphwar` 共 66 个，其中 65 个有同名 `src/graphwar_*.rs`；总数 82）现在**不再**是「Location 下限」，而是**未 strip 符号表**的读数（§0.2）：符号路径证明模块存在，与「这个模块有没有 panic 点」无关。它仍然只是**那一个构建**的下限（整模块被内联到只剩 `drop glue` 时只能看见类型名），所以要跨版本并集（N_union）一起来读。**函数级**归属仍只有 4.0%（Location 口径，见 §0.1）。
+2. **模块级分母（`scope=graphwar` 共 66 个，其中 66 个有同名 `src/graphwar_*.rs`；总数 82）现在**不再**是「Location 下限」，而是**未 strip 符号表**的读数（§0.2）：符号路径证明模块存在，与「这个模块有没有 panic 点」无关。它仍然只是**那一个构建**的下限（整模块被内联到只剩 `drop glue` 时只能看见类型名），所以要跨版本并集（N_union）一起来读。**函数级**归属仍只有 4.0%（Location 口径，见 §0.1）。
 3. 想提高函数级覆盖，只有两条路：(a) 把 `0x3c2bc0` / `0x3c2530` 这类无锚函数**逐个反编译并人工归属**；(b) 沿调用图从锚点扩散 —— 但那是**推断**，`docs/02` §10 做过（885/13263，6.7%，hub 节点被高估），不能进总账。
 4. 一次 `--check` 只要几秒到一分钟（取决于 capstone 扫 `.text`），**`src/` 一改，`ours_funcs` 就会漂，`--check` 会失败** —— 这是故意的：过期矩阵比没有矩阵更糟。
 
@@ -243,9 +243,9 @@
 |---|---|---|
 | 「544 个函数归属 / 56 个模块」 | `docs/02` §8 | 那张表把引用两个模块的函数在两个模块下**各算一次**。本表压平后不重复计数，并把跨模块数单独列为 `contested` |
 | 「885/13263，观测 441 + 推断 444」 | `docs/02` §10 | 那是**调用图扩散**，属推断层。本表只收硬证据，不把扩散数写进总账 |
-| 「57 个模块」 | 各处 | 旧读数 `57` 已作废（连它自己的两个口径都不对）：按**文件** `src/graphwar_*.rs` 是 **66** 个；只匹配 `[a-z_]+` 会漏掉`graphwar_lan_broadcaster_v6.rs` ⇒ **65**。本表的口径是**模块**：有同名文件的模块 **65** 个（66 个文件里有一个不是模块名，见 §17）。计数一律算出来、不写死 |
+| 「57 个模块」 | 各处 | 旧读数 `57` 已作废（连它自己的两个口径都不对）：按**文件** `src/graphwar_*.rs` 是 **66** 个；只匹配 `[a-z_]+` 会漏掉`graphwar_lan_broadcaster_v6.rs` ⇒ **65**。本表的口径是**模块**：有同名文件的模块 **66** 个（66 个文件里有一个不是模块名，见 §17）。计数一律算出来、不写死 |
 | 「`fixtures/module_funcs.tsv` 的地址清单」 | `docs/02` §14.2 | 那张表已自我更正为「不能判定函数身份」；本表用 Ghidra 边界 + 冲突压平重算 |
-| 「解析器 `0x4ed670` 在 `graphwar_function_input.rs`」 | `docs/02` §1 | 该函数体内唯一的 Location 锚是 `math_function.rs:75`，按证据归 `math_function.rs`；所以函数语言的实现落在本表的 `other` 口径，不在带前缀的那 65 个模块里 |
+| 「解析器 `0x4ed670` 在 `graphwar_function_input.rs`」 | `docs/02` §1 | 该函数体内唯一的 Location 锚是 `math_function.rs:75`，按证据归 `math_function.rs`；所以函数语言的实现落在本表的 `other` 口径，不在带前缀的那 66 个模块里 |
 
 ## 8. 复现
 
@@ -260,5 +260,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（129 个文件、6480 条 `fn`） | `40023bdd4f11f0e6cc9747e0c64662798c1716417785635cd7d4f7f7f38ec772` |
+| `src/` 树（129 个文件、6474 条 `fn`） | `a66bfc387d5b51edc3ba6219838985b31e8ef658ade71007179531ef669f960d` |
 

@@ -26,8 +26,7 @@ pub use gw2_rebuild::graphwar_draw_util;
 #[path = "../src/graphwar_player_config.rs"]
 pub mod graphwar_player_config;
 pub use gw2_rebuild::graphwar_campaign_control;
-#[path = "../src/graphwar_game_info.rs"]
-pub mod graphwar_game_info;
+pub use gw2_rebuild::graphwar_game_info;
 
 // ===========================================================================
 // §33.10 function_token：字符串 → token

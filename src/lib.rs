@@ -116,7 +116,7 @@ pub mod graphwar_event_handler;
 /// 原版 `graphwar_remote_event_handler.rs`：远端事件处理器
 /// （`0x3dee00` `handle_client_remote_event` / `0x3e5910` `is_leader` 的 `panic::Location`
 /// 落在这个文件上 —— `fixtures/boundary_audit.tsv`）。
-/// ⚠️ **两个函数体尚未落码**，本文件目前装的是证据行（见文件头 §2「我方现状」）。
+/// 0x3e2830 的下行 41 臂与 0x3dee00 的上行 25 臂共用类型化事件。
 pub mod graphwar_remote_event_handler;
 pub mod graphwar_life_manager;
 pub mod graphwar_turn_manager;

@@ -135,16 +135,20 @@ pub const EFFECT_TYPE_VARIANTS: [&str; 4] = [
 ];
 
 /// 一条瞬时特效的类型（`docs/07` §5 的 `enum(str)`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum EffectType {
     /// 弹道停止 / 命中处的爆炸。`execute_results` 里用自增 id 的那条。
+    #[serde(rename = "ExplosionEffect")]
     Explosion = 0,
     /// 士兵死亡。**只有在实体登记过 `DeathEffect` 时才会出现**（见 §5）。
+    #[serde(rename = "DeathEffect")]
     Death = 1,
     /// 火花（靶子等实体的默认效果）。
+    #[serde(rename = "SparkEffect")]
     Spark = 2,
     /// 灰烬（`docs/141` 里 19 例「死亡块整块是 AshEffect」的来源）。
+    #[serde(rename = "AshEffect")]
     Ash = 3,
 }
 
@@ -280,7 +284,7 @@ impl GraphwarEffectManager {
                 effect_id,
                 pos_x: pos.0,
                 pos_y: pos.1,
-                effect_type: effect_type.name().to_owned(),
+                effect_type,
                 start_tick,
             });
     }

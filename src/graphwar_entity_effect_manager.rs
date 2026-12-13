@@ -294,7 +294,7 @@ impl GraphwarEntityEffectManager {
             .borrow_mut()
             .add_event(QueuedEvent::EntityEffectInfo {
                 entity_id,
-                effect_type: effect_type.name().to_owned(),
+                effect_type,
             });
     }
 

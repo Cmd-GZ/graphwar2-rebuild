@@ -895,7 +895,7 @@ impl From<&GameInfo> for RoomSnapshot {
         Self {
             room_name: info.room_name.clone(),
             current_player_count: info.current_player_count,
-            address: info.address.trim().parse::<SocketAddr>().ok(),
+            address: Some(info.address),
             axis_mode: info.axis_mode,
             function_mode: info.function_mode,
             turn_mode: info.turn_mode,

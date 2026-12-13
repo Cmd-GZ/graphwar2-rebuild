@@ -602,8 +602,7 @@ fn pump_server_to_clients(
                 continue;
             }
             client
-                .dispatch_graphwar_event(wire.clone())
-                .expect("client handle_server_remote_event must accept server broadcast");
+                .dispatch_graphwar_event(wire.clone());
         }
         forwarded.push(entry);
     }
@@ -626,8 +625,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     // Stage 1: TickRequest + Setup + Two client connections join (NewConnectionRequest -> NewConnection)
     // -----------------------------------------------------------------------
     server
-        .dispatch_graphwar_event(10, GraphwarEvent::TickRequest(TickRequestEvent {}))
-        .unwrap();
+        .dispatch_graphwar_event(10, GraphwarEvent::TickRequest(TickRequestEvent {}));
     assert_eq!(server.stream_tick_replies, vec![500]);
 
     for conn in [10u32, 20u32] {
@@ -638,8 +636,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
                     major_version: REQUIRED_MAJOR_VERSION.to_string(),
                     minor_version: "60".to_string(),
                 }),
-            )
-            .unwrap();
+            );
     }
     let join_events = server.event_queue().borrow_mut().drain_entries();
     assert_eq!(
@@ -662,11 +659,9 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     assert_eq!(server.game_state_manager().borrow().players, vec![10, 20]);
 
     client1
-        .dispatch_graphwar_event(queued_event_to_graphwar_event(&join_events[0]).unwrap())
-        .unwrap();
+        .dispatch_graphwar_event(queued_event_to_graphwar_event(&join_events[0]).unwrap());
     client2
-        .dispatch_graphwar_event(queued_event_to_graphwar_event(&join_events[1]).unwrap())
-        .unwrap();
+        .dispatch_graphwar_event(queued_event_to_graphwar_event(&join_events[1]).unwrap());
     assert_eq!(
         client1.event_queue().borrow_mut().drain_payload_events(),
         vec![QueuedEvent::ConnectedToServer { connection_id: 10 }]
@@ -690,14 +685,12 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::NewPlayerRequest(NewPlayerRequestEvent { connection_id: 10 }),
-        )
-        .unwrap();
+        );
     server
         .dispatch_graphwar_event(
             20,
             GraphwarEvent::NewPlayerRequest(NewPlayerRequestEvent { connection_id: 20 }),
-        )
-        .unwrap();
+        );
 
     // NewPlayerRequest automatically creates 2 initial soldiers per player:
     // conn 10 -> player 1 (Team1) + soldiers 2, 3
@@ -712,10 +705,9 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::AddSoldierRequest(AddSoldierRequestEvent {
-                player_id: i64::from(p1),
+                player_id: p1,
             }),
-        )
-        .unwrap();
+        );
     let soldiers = get_mod::<SoldierTable>(server.modules());
     let candidates = soldiers.borrow().get_soldiers_from_owner(p1);
     assert_eq!(candidates.len(), 3);
@@ -724,10 +716,9 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::RemoveSoldierRequest(RemoveSoldierRequestEvent {
-                player_id: i64::from(p1),
+                player_id: p1,
             }),
-        )
-        .unwrap();
+        );
     // Clear the removed soldier from removed_entities (simulating server entity_removed subscription)
     // and remove from SoldierTable so setup_and_start_game gate stays clean.
     let removed_sid = server
@@ -746,21 +737,18 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
                 connection_id: 10,
                 level: 3,
             }),
-        )
-        .unwrap();
+        );
     // Toggle bot team twice (Team1 -> Team2 -> Team1) via ChangeTeamRequest
     server
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::ChangeTeamRequest(ChangeTeamRequestEvent { player_id: 8 }),
-        )
-        .unwrap();
+        );
     server
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::ChangeTeamRequest(ChangeTeamRequestEvent { player_id: 8 }),
-        )
-        .unwrap();
+        );
     // Add and immediately remove a temporary bot via RemovePlayerRequest (same conn as leader -> no ban)
     server
         .dispatch_graphwar_event(
@@ -769,14 +757,12 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
                 connection_id: 10,
                 level: 1,
             }),
-        )
-        .unwrap();
+        );
     server
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::RemovePlayerRequest(RemovePlayerRequestEvent { player_id: 11 }),
-        )
-        .unwrap();
+        );
     assert_eq!(
         server
             .game_state_manager()
@@ -828,95 +814,83 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             GraphwarEvent::GameNameRequest(GameNameRequestEvent {
                 game_name: "Wave4 Live Arena".to_string(),
             }),
-        )
-        .unwrap();
+        );
     server
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::TimeModeChangeRequest(TimeModeChangeRequestEvent {}),
-        )
-        .unwrap(); // Timer1m -> Timer2m
+        ); // Timer1m -> Timer2m
     server
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::AxisModeChangeRequest(AxisModeChangeRequestEvent {}),
-        )
-        .unwrap();
+        );
     // Toggle FunctionMode & TurnMode twice so both requests are exercised and end back on Normal/Sequential
     for _ in 0..2 {
         server
             .dispatch_graphwar_event(
                 10,
                 GraphwarEvent::FunctionModeChangeRequest(FunctionModeChangeRequestEvent {}),
-            )
-            .unwrap();
+            );
         server
             .dispatch_graphwar_event(
                 10,
                 GraphwarEvent::TurnModeChangeRequest(TurnModeChangeRequestEvent {}),
-            )
-            .unwrap();
+            );
     }
     server
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::LockRequest(LockRequestEvent { lock: true }),
-        )
-        .unwrap();
+        );
     server
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::NameRequest(NameRequestEvent {
-                entity_id: i64::from(p1),
+                entity_id: p1,
                 name: "Alice".to_string(),
             }),
-        )
-        .unwrap();
+        );
     server
         .dispatch_graphwar_event(
             20,
             GraphwarEvent::NameRequest(NameRequestEvent {
-                entity_id: i64::from(p2),
+                entity_id: p2,
                 name: "Bob".to_string(),
             }),
-        )
-        .unwrap();
+        );
     server
         .dispatch_graphwar_event(
             20,
             GraphwarEvent::RankRequest(RankRequestEvent {
-                entity_id: i64::from(p2),
+                entity_id: p2,
                 rank: Some(1520),
             }),
-        )
-        .unwrap();
+        );
     server
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::SkinGraphicsRequest(SkinGraphicsRequestEvent {
-                entity_id: i64::from(bot_player_id),
+                entity_id: bot_player_id,
                 graphics_str: "bot_3".to_string(),
             }),
-        )
-        .unwrap();
+        );
     server
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::FaceGraphicsRequest(FaceGraphicsRequestEvent {
-                entity_id: i64::from(p1),
+                entity_id: p1,
                 graphics_str: "face_cool".to_string(),
             }),
-        )
-        .unwrap();
+        );
     server
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::HatGraphicsRequest(HatGraphicsRequestEvent {
-                entity_id: i64::from(p1),
+                entity_id: p1,
                 graphics_str: "hat_top".to_string(),
             }),
-        )
-        .unwrap();
+        );
     // Server GSM skin_graphics_info subscription upgrades bot soldiers (9, 10) to AshEffect
     let ash_emitted = server.handle_server_skin_graphics_info(bot_player_id, "bot_3");
     assert_eq!(ash_emitted.len(), 2);
@@ -952,8 +926,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     // Stage 4: StartGame -> LevelGenerator + start_game -> WaitingForFunctions
     // -----------------------------------------------------------------------
     server
-        .dispatch_graphwar_event(10, GraphwarEvent::GameStartRequest(GameStartRequestEvent {}))
-        .unwrap();
+        .dispatch_graphwar_event(10, GraphwarEvent::GameStartRequest(GameStartRequestEvent {}));
     assert_eq!(server.setup_and_start_results, vec![true]);
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(server.modules())
@@ -971,7 +944,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     assert!(start_events.iter().any(|e| matches!(
         e,
         QueuedEvent::EndOfTurnInfo { end_of_turn_tick, time_mode }
-            if *end_of_turn_tick == expected_deadline && time_mode == "Timer2m"
+            if *end_of_turn_tick == expected_deadline && *time_mode == TimeMode::Timer2m
     )));
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(client1.modules())
@@ -1019,11 +992,10 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .dispatch_graphwar_event(
             active_conn,
             GraphwarEvent::FunctionUpdateRequest(FunctionUpdateRequestEvent {
-                player_id: i64::from(active_player),
+                player_id: active_player,
                 function: "0.2*sin(x)".to_string(),
             }),
-        )
-        .unwrap();
+        );
     let update_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
     assert_eq!(
         update_events,
@@ -1046,10 +1018,9 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .dispatch_graphwar_event(
             active_conn,
             GraphwarEvent::FunctionFireRequest(FunctionFireRequestEvent {
-                player_id: i64::from(active_player),
+                player_id: active_player,
             }),
-        )
-        .unwrap();
+        );
     assert_eq!(server.auto_fire_triggers, 1);
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(server.modules())
@@ -1070,7 +1041,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     )));
     assert!(fire_events.iter().any(|e| matches!(
         e,
-        QueuedEvent::GameStateInfo { game_state } if game_state == "CalculatingResults"
+        QueuedEvent::GameStateInfo { game_state } if *game_state == GameState::CalculatingResults
     )));
     assert!(fire_events.iter().any(|e| matches!(
         e,
@@ -1084,7 +1055,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     assert_eq!(
         fire_events.last(),
         Some(&QueuedEvent::GameStateInfo {
-            game_state: "SynchronizingResults".to_string(),
+            game_state: GameState::SynchronizingResults,
         })
     );
 
@@ -1120,8 +1091,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .dispatch_graphwar_event(
             10,
             GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}),
-        )
-        .unwrap();
+        );
     assert_eq!(server.game_state_manager().borrow().sync_waiting, vec![20]);
     assert_eq!(server.execute_results_triggers, 0);
 
@@ -1129,8 +1099,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .dispatch_graphwar_event(
             20,
             GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}),
-        )
-        .unwrap();
+        );
     assert!(server.game_state_manager().borrow().sync_waiting.is_empty());
     assert_eq!(server.execute_results_triggers, 1);
     assert_eq!(
@@ -1159,13 +1128,13 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     assert!(exec_events.iter().any(|e| matches!(
         e,
         QueuedEvent::EffectInfo { effect_type, start_tick, .. }
-            if effect_type == "ExplosionEffect"
+            if *effect_type == EffectType::Explosion
                 && *start_tick == 600 + EXECUTION_LEAD_IN_TICKS + (srv_pts.len() as u32) / 30
     )));
     assert_eq!(
         exec_events.last(),
         Some(&QueuedEvent::GameStateInfo {
-            game_state: "ExecutingResults".to_string(),
+            game_state: GameState::ExecutingResults,
         })
     );
     assert_eq!(
@@ -1191,8 +1160,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
                 entity_id: 10,
                 message: "gg!".to_string(),
             }),
-        )
-        .unwrap();
+        );
     let chat_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
     assert_eq!(
         chat_events,
@@ -1214,8 +1182,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
                 connection_id: 20,
                 reason: Some("client-supplied reason must be stripped".to_string()),
             }),
-        )
-        .unwrap();
+        );
     let dc_queued = server.event_queue().borrow_mut().drain_entries();
     assert_eq!(
         dc_queued,
@@ -1233,8 +1200,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
 
     // Deliver disconnect event to client2 -> transitions client2 to Disconnected
     client2
-        .dispatch_graphwar_event(queued_event_to_graphwar_event(&dc_queued[0]).unwrap())
-        .unwrap();
+        .dispatch_graphwar_event(queued_event_to_graphwar_event(&dc_queued[0]).unwrap());
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(client2.modules())
             .borrow()

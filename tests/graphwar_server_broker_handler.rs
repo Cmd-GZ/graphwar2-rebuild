@@ -32,7 +32,7 @@ fn info_event(address: &str, name: &str) -> String {
         room_name: name.into(),
         game_state: gw2_rebuild::turnstate::GameState::Setup,
         current_player_count: 2,
-        address: address.into(),
+        address: address.parse().unwrap(),
         axis_mode: gw2_rebuild::graphwar_mode_manager::AxisMode::EveryUnit,
         function_mode: gw2_rebuild::graphwar_mode_manager::FunctionMode::NormalFunction,
         turn_mode: gw2_rebuild::graphwar_turn_manager::TurnMode::SequentialTurns,
@@ -130,7 +130,7 @@ fn removed_deletes() {
         Some(Applied::NotFound)
     );
     // 地址非法 ⇒ 记一笔，不算事件
-    assert_eq!(h.apply_event(&info_event("nope", "X")), None);
+    assert_eq!(h.apply_event(&info_event("[::1]:1", "X").replace("[::1]:1", "nope")), None);
     assert_eq!(h.bad_address, 1);
 }
 

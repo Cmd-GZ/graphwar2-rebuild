@@ -863,17 +863,17 @@ impl QueuedRemoteEvent {
         match self {
             QueuedRemoteEvent::ConnectedToServer { connection_id } => {
                 GraphwarEvent::ConnectedToServer(ConnectedToServerEvent {
-                    connection_id: i64::from(connection_id),
+                    connection_id,
                 })
             }
             QueuedRemoteEvent::EntityRemoved { entity_id } => {
                 GraphwarEvent::EntityRemoved(EntityRemovedEvent {
-                    entity_id: i64::from(entity_id),
+                    entity_id,
                 })
             }
             QueuedRemoteEvent::ChatMessage { entity_id, message } => {
                 GraphwarEvent::ChatMessage(ChatMessageEvent {
-                    entity_id: i64::from(entity_id),
+                    entity_id,
                     message,
                 })
             }
@@ -1031,192 +1031,174 @@ impl ServerRemoteEvent {
     pub const fn tag(&self) -> u16 {
         self.event().wire_tag()
     }
+}
 
+impl From<crate::graphwar_event::GraphwarEvent> for ServerRemoteEvent {
     /// 将完整线格式 [`crate::graphwar_event::GraphwarEvent`] 解包为类型化的下行 [`ServerRemoteEvent`]。
     ///
     /// 41 个显式下行判别值转换为对应变体；其余 33 个判别值转换为 `ServerRemoteEvent::Unhandled`。
-    pub fn from_graphwar_event(
-        event: crate::graphwar_event::GraphwarEvent,
-    ) -> Result<Self, &'static str> {
+    fn from(event: crate::graphwar_event::GraphwarEvent) -> Self {
         use crate::graphwar_event::GraphwarEvent;
 
-        fn to_u32(v: i64) -> Result<u32, &'static str> {
-            u32::try_from(v).map_err(|_| "integer field out of u32 range")
-        }
-
         match event {
-            GraphwarEvent::TickReply(e) => Ok(ServerRemoteEvent::TickReply {
-                current_tick: to_u32(e.current_tick)?,
-            }),
-            GraphwarEvent::NewConnection(e) => Ok(ServerRemoteEvent::NewConnection {
-                connection_id: to_u32(e.connection_id)?,
-            }),
-            GraphwarEvent::ConnectionRemoved(e) => Ok(ServerRemoteEvent::ConnectionRemoved {
-                connection_id: to_u32(e.connection_id)?,
+            GraphwarEvent::TickReply(e) => ServerRemoteEvent::TickReply {
+                current_tick: e.current_tick,
+            },
+            GraphwarEvent::NewConnection(e) => ServerRemoteEvent::NewConnection {
+                connection_id: e.connection_id,
+            },
+            GraphwarEvent::ConnectionRemoved(e) => ServerRemoteEvent::ConnectionRemoved {
+                connection_id: e.connection_id,
                 reason: e.reason,
-            }),
-            GraphwarEvent::BotAdded(e) => Ok(ServerRemoteEvent::BotAdded {
-                connection_id: to_u32(e.connection_id)?,
-                player_id: to_u32(e.player_id)?,
-                level: to_u32(e.level)?,
-            }),
-            GraphwarEvent::PlayerInfo(e) => Ok(ServerRemoteEvent::PlayerInfo {
-                player_id: to_u32(e.player_id)?,
-                connection_id: to_u32(e.connection_id)?,
-            }),
-            GraphwarEvent::EntityRemoved(e) => Ok(ServerRemoteEvent::EntityRemoved {
-                entity_id: to_u32(e.entity_id)?,
-            }),
-            GraphwarEvent::SoldierInfo(e) => Ok(ServerRemoteEvent::SoldierInfo {
-                soldier_id: to_u32(e.soldier_id)?,
-                player_id: to_u32(e.player_id)?,
-            }),
-            GraphwarEvent::TargetInfo(e) => Ok(ServerRemoteEvent::TargetInfo {
-                target_id: to_u32(e.target_id)?,
-            }),
-            GraphwarEvent::TeamInfo(e) => Ok(ServerRemoteEvent::TeamInfo {
-                entity_id: to_u32(e.entity_id)?,
-                team: parse_team(&e.team).ok_or("unknown TeamInfo.team variant")?,
-            }),
-            GraphwarEvent::RemoveTeam(e) => Ok(ServerRemoteEvent::RemoveTeam {
-                entity_id: to_u32(e.entity_id)?,
-            }),
-            GraphwarEvent::PosInfo(e) => Ok(ServerRemoteEvent::PosInfo {
-                entity_id: to_u32(e.entity_id)?,
+            },
+            GraphwarEvent::BotAdded(e) => ServerRemoteEvent::BotAdded {
+                connection_id: e.connection_id,
+                player_id: e.player_id,
+                level: e.level,
+            },
+            GraphwarEvent::PlayerInfo(e) => ServerRemoteEvent::PlayerInfo {
+                player_id: e.player_id,
+                connection_id: e.connection_id,
+            },
+            GraphwarEvent::EntityRemoved(e) => ServerRemoteEvent::EntityRemoved {
+                entity_id: e.entity_id,
+            },
+            GraphwarEvent::SoldierInfo(e) => ServerRemoteEvent::SoldierInfo {
+                soldier_id: e.soldier_id,
+                player_id: e.player_id,
+            },
+            GraphwarEvent::TargetInfo(e) => ServerRemoteEvent::TargetInfo {
+                target_id: e.target_id,
+            },
+            GraphwarEvent::TeamInfo(e) => ServerRemoteEvent::TeamInfo {
+                entity_id: e.entity_id,
+                team: e.team,
+            },
+            GraphwarEvent::RemoveTeam(e) => ServerRemoteEvent::RemoveTeam {
+                entity_id: e.entity_id,
+            },
+            GraphwarEvent::PosInfo(e) => ServerRemoteEvent::PosInfo {
+                entity_id: e.entity_id,
                 pos_x: e.pos_x,
                 pos_y: e.pos_y,
                 radius: e.radius,
-            }),
-            GraphwarEvent::LifeInfo(e) => Ok(ServerRemoteEvent::LifeInfo {
-                entity_id: to_u32(e.entity_id)?,
+            },
+            GraphwarEvent::LifeInfo(e) => ServerRemoteEvent::LifeInfo {
+                entity_id: e.entity_id,
                 alive: e.alive,
-            }),
-            GraphwarEvent::LifeQueuedDeath(e) => Ok(ServerRemoteEvent::LifeQueuedDeath {
-                entity_id: to_u32(e.entity_id)?,
-                tick: to_u32(e.tick)?,
-            }),
-            GraphwarEvent::GameNameInfo(e) => Ok(ServerRemoteEvent::GameNameInfo {
+            },
+            GraphwarEvent::LifeQueuedDeath(e) => ServerRemoteEvent::LifeQueuedDeath {
+                entity_id: e.entity_id,
+                tick: e.tick,
+            },
+            GraphwarEvent::GameNameInfo(e) => ServerRemoteEvent::GameNameInfo {
                 game_name: e.game_name,
-            }),
-            GraphwarEvent::GameStateInfo(e) => Ok(ServerRemoteEvent::GameStateInfo {
-                game_state: parse_game_state(&e.game_state)
-                    .ok_or("unknown GameStateInfo.game_state variant")?,
-            }),
-            GraphwarEvent::FunctionFire(e) => Ok(ServerRemoteEvent::FunctionFire {
-                soldier_id: to_u32(e.soldier_id)?,
-            }),
-            GraphwarEvent::FunctionInfo(e) => Ok(ServerRemoteEvent::FunctionInfo {
-                owner_id: to_u32(e.owner_id)?,
+            },
+            GraphwarEvent::GameStateInfo(e) => ServerRemoteEvent::GameStateInfo {
+                game_state: e.game_state,
+            },
+            GraphwarEvent::FunctionFire(e) => ServerRemoteEvent::FunctionFire {
+                soldier_id: e.soldier_id,
+            },
+            GraphwarEvent::FunctionInfo(e) => ServerRemoteEvent::FunctionInfo {
+                owner_id: e.owner_id,
                 function: e.function,
                 corrected_function: e.corrected_function,
-            }),
-            GraphwarEvent::FunctionActive(e) => Ok(ServerRemoteEvent::FunctionActive {
-                owner_id: to_u32(e.owner_id)?,
-                active_tick: to_u32(e.active_tick)?,
-            }),
-            GraphwarEvent::FunctionPoints(e) => Ok(ServerRemoteEvent::FunctionPoints {
-                owner_id: to_u32(e.owner_id)?,
+            },
+            GraphwarEvent::FunctionActive(e) => ServerRemoteEvent::FunctionActive {
+                owner_id: e.owner_id,
+                active_tick: e.active_tick,
+            },
+            GraphwarEvent::FunctionPoints(e) => ServerRemoteEvent::FunctionPoints {
+                owner_id: e.owner_id,
                 start_x: e.start_x,
                 start_y: e.start_y,
                 end_x: e.end_x,
-            }),
-            GraphwarEvent::ClearObstacles(_) => Ok(ServerRemoteEvent::ClearObstacles),
-            GraphwarEvent::AddObstacle(e) => Ok(ServerRemoteEvent::AddObstacle {
+            },
+            GraphwarEvent::ClearObstacles(_) => ServerRemoteEvent::ClearObstacles,
+            GraphwarEvent::AddObstacle(e) => ServerRemoteEvent::AddObstacle {
                 pos_x: e.pos_x,
                 pos_y: e.pos_y,
                 radius: e.radius,
-            }),
-            GraphwarEvent::DestroyObstacle(e) => Ok(ServerRemoteEvent::DestroyObstacle {
+            },
+            GraphwarEvent::DestroyObstacle(e) => ServerRemoteEvent::DestroyObstacle {
                 pos_x: e.pos_x,
                 pos_y: e.pos_y,
                 radius: e.radius,
-            }),
-            GraphwarEvent::QueueDestroyObstacle(e) => Ok(ServerRemoteEvent::QueueDestroyObstacle {
+            },
+            GraphwarEvent::QueueDestroyObstacle(e) => ServerRemoteEvent::QueueDestroyObstacle {
                 pos_x: e.pos_x,
                 pos_y: e.pos_y,
                 radius: e.radius,
-                tick: to_u32(e.tick)?,
-            }),
-            GraphwarEvent::TurnInfo(e) => Ok(ServerRemoteEvent::TurnInfo {
-                player_id: to_u32(e.player_id)?,
-                soldier_id: to_u32(e.soldier_id)?,
-            }),
-            GraphwarEvent::EffectInfo(e) => Ok(ServerRemoteEvent::EffectInfo {
-                effect_id: to_u32(e.effect_id)?,
+                tick: e.tick,
+            },
+            GraphwarEvent::TurnInfo(e) => ServerRemoteEvent::TurnInfo {
+                player_id: e.player_id,
+                soldier_id: e.soldier_id,
+            },
+            GraphwarEvent::EffectInfo(e) => ServerRemoteEvent::EffectInfo {
+                effect_id: e.effect_id,
                 pos_x: e.pos_x,
                 pos_y: e.pos_y,
-                effect_type: parse_effect_type(&e.effect_type)
-                    .ok_or("unknown EffectInfo.effect_type variant")?,
-                start_tick: to_u32(e.start_tick)?,
-            }),
-            GraphwarEvent::AxisModeInfo(e) => Ok(ServerRemoteEvent::AxisModeInfo {
-                axis_mode: parse_axis_mode(&e.axis_mode)
-                    .ok_or("unknown AxisModeInfo.axis_mode variant")?,
-            }),
-            GraphwarEvent::FunctionModeInfo(e) => Ok(ServerRemoteEvent::FunctionModeInfo {
-                function_mode: parse_function_mode(&e.function_mode)
-                    .ok_or("unknown FunctionModeInfo.function_mode variant")?,
-            }),
-            GraphwarEvent::TurnModeInfo(e) => Ok(ServerRemoteEvent::TurnModeInfo {
-                turn_mode: parse_turn_mode(&e.turn_mode)
-                    .ok_or("unknown TurnModeInfo.turn_mode variant")?,
-            }),
-            GraphwarEvent::TimeModeInfo(e) => Ok(ServerRemoteEvent::TimeModeInfo {
-                time_mode: parse_time_mode(&e.time_mode)
-                    .ok_or("unknown TimeModeInfo.time_mode variant")?,
-            }),
-            GraphwarEvent::EndOfTurnInfo(e) => Ok(ServerRemoteEvent::EndOfTurnInfo {
-                end_of_turn_tick: to_u32(e.end_of_turn_tick)?,
-                time_mode: parse_time_mode(&e.time_mode)
-                    .ok_or("unknown EndOfTurnInfo.time_mode variant")?,
-            }),
-            GraphwarEvent::SkinGraphicsInfo(e) => Ok(ServerRemoteEvent::SkinGraphicsInfo {
-                entity_id: to_u32(e.entity_id)?,
+                effect_type: e.effect_type,
+                start_tick: e.start_tick,
+            },
+            GraphwarEvent::AxisModeInfo(e) => ServerRemoteEvent::AxisModeInfo {
+                axis_mode: e.axis_mode,
+            },
+            GraphwarEvent::FunctionModeInfo(e) => ServerRemoteEvent::FunctionModeInfo {
+                function_mode: e.function_mode,
+            },
+            GraphwarEvent::TurnModeInfo(e) => ServerRemoteEvent::TurnModeInfo {
+                turn_mode: e.turn_mode,
+            },
+            GraphwarEvent::TimeModeInfo(e) => ServerRemoteEvent::TimeModeInfo {
+                time_mode: e.time_mode,
+            },
+            GraphwarEvent::EndOfTurnInfo(e) => ServerRemoteEvent::EndOfTurnInfo {
+                end_of_turn_tick: e.end_of_turn_tick,
+                time_mode: e.time_mode,
+            },
+            GraphwarEvent::SkinGraphicsInfo(e) => ServerRemoteEvent::SkinGraphicsInfo {
+                entity_id: e.entity_id,
                 graphics_str: e.graphics_str,
-            }),
-            GraphwarEvent::FaceGraphicsInfo(e) => Ok(ServerRemoteEvent::FaceGraphicsInfo {
-                entity_id: to_u32(e.entity_id)?,
+            },
+            GraphwarEvent::FaceGraphicsInfo(e) => ServerRemoteEvent::FaceGraphicsInfo {
+                entity_id: e.entity_id,
                 graphics_str: e.graphics_str,
-            }),
-            GraphwarEvent::HatGraphicsInfo(e) => Ok(ServerRemoteEvent::HatGraphicsInfo {
-                entity_id: to_u32(e.entity_id)?,
+            },
+            GraphwarEvent::HatGraphicsInfo(e) => ServerRemoteEvent::HatGraphicsInfo {
+                entity_id: e.entity_id,
                 graphics_str: e.graphics_str,
-            }),
-            GraphwarEvent::EntityEffectInfo(e) => Ok(ServerRemoteEvent::EntityEffectInfo {
-                entity_id: to_u32(e.entity_id)?,
-                effect_type: parse_effect_type(&e.effect_type)
-                    .ok_or("unknown EntityEffectInfo.effect_type variant")?,
-            }),
-            GraphwarEvent::TurnLimitInfo(e) => Ok(ServerRemoteEvent::TurnLimitInfo {
-                turn_limit: match e.turn_limit {
-                    Some(v) => Some(to_u32(v)?),
-                    None => None,
-                },
-            }),
-            GraphwarEvent::TurnCountInfo(e) => Ok(ServerRemoteEvent::TurnCountInfo {
-                turn_count: to_u32(e.turn_count)?,
-            }),
-            GraphwarEvent::NameInfo(e) => Ok(ServerRemoteEvent::NameInfo {
-                entity_id: to_u32(e.entity_id)?,
+            },
+            GraphwarEvent::EntityEffectInfo(e) => ServerRemoteEvent::EntityEffectInfo {
+                entity_id: e.entity_id,
+                effect_type: e.effect_type,
+            },
+            GraphwarEvent::TurnLimitInfo(e) => ServerRemoteEvent::TurnLimitInfo {
+                turn_limit: e.turn_limit,
+            },
+            GraphwarEvent::TurnCountInfo(e) => ServerRemoteEvent::TurnCountInfo {
+                turn_count: e.turn_count,
+            },
+            GraphwarEvent::NameInfo(e) => ServerRemoteEvent::NameInfo {
+                entity_id: e.entity_id,
                 name: e.name,
-            }),
-            GraphwarEvent::ColorInfo(e) => Ok(ServerRemoteEvent::ColorInfo {
-                entity_id: to_u32(e.entity_id)?,
-                color: GraphwarColor::new(e.color.r, e.color.g, e.color.b),
-            }),
-            GraphwarEvent::RankInfo(e) => Ok(ServerRemoteEvent::RankInfo {
-                entity_id: to_u32(e.entity_id)?,
-                rank: match e.rank {
-                    Some(v) => Some(to_u32(v)?),
-                    None => None,
-                },
-            }),
-            GraphwarEvent::LockInfo(e) => Ok(ServerRemoteEvent::LockInfo { lock: e.lock }),
-            GraphwarEvent::ChatMessage(e) => Ok(ServerRemoteEvent::ChatMessage {
-                entity_id: to_u32(e.entity_id)?,
+            },
+            GraphwarEvent::ColorInfo(e) => ServerRemoteEvent::ColorInfo {
+                entity_id: e.entity_id,
+                color: e.color,
+            },
+            GraphwarEvent::RankInfo(e) => ServerRemoteEvent::RankInfo {
+                entity_id: e.entity_id,
+                rank: e.rank,
+            },
+            GraphwarEvent::LockInfo(e) => ServerRemoteEvent::LockInfo { lock: e.lock },
+            GraphwarEvent::ChatMessage(e) => ServerRemoteEvent::ChatMessage {
+                entity_id: e.entity_id,
                 message: e.message,
-            }),
-            other => Ok(ServerRemoteEvent::Unhandled(graphwar_event_to_event(&other))),
+            },
+            other => ServerRemoteEvent::Unhandled(graphwar_event_to_event(&other)),
         }
     }
 }
@@ -1313,24 +1295,36 @@ pub fn queued_event_to_graphwar_event(
 
     Some(match event {
         QueuedEvent::TagOnly(_) => return None,
-        QueuedEvent::TickEvent { current_tick } => {
-            GraphwarEvent::Tick(TickEvent { current_tick: i64::from(*current_tick) })
-        }
+        QueuedEvent::TickEvent { current_tick } => GraphwarEvent::Tick(TickEvent {
+            current_tick: *current_tick,
+        }),
         QueuedEvent::TickRequest => GraphwarEvent::TickRequest(TickRequestEvent {}),
-        QueuedEvent::NewBotRequest { connection_id, level } => {
-            GraphwarEvent::NewBotRequest(NewBotRequestEvent { connection_id: i64::from(*connection_id), level: i64::from(*level) })
-        }
+        QueuedEvent::NewBotRequest {
+            connection_id,
+            level,
+        } => GraphwarEvent::NewBotRequest(NewBotRequestEvent {
+            connection_id: *connection_id,
+            level: *level,
+        }),
         QueuedEvent::ChangeTeamRequest { player_id } => {
-            GraphwarEvent::ChangeTeamRequest(ChangeTeamRequestEvent { player_id: i64::from(*player_id) })
+            GraphwarEvent::ChangeTeamRequest(ChangeTeamRequestEvent {
+                player_id: *player_id,
+            })
         }
         QueuedEvent::RemovePlayerRequest { player_id } => {
-            GraphwarEvent::RemovePlayerRequest(RemovePlayerRequestEvent { player_id: i64::from(*player_id) })
+            GraphwarEvent::RemovePlayerRequest(RemovePlayerRequestEvent {
+                player_id: *player_id,
+            })
         }
         QueuedEvent::AddSoldierRequest { player_id } => {
-            GraphwarEvent::AddSoldierRequest(AddSoldierRequestEvent { player_id: i64::from(*player_id) })
+            GraphwarEvent::AddSoldierRequest(AddSoldierRequestEvent {
+                player_id: *player_id,
+            })
         }
         QueuedEvent::RemoveSoldierRequest { player_id } => {
-            GraphwarEvent::RemoveSoldierRequest(RemoveSoldierRequestEvent { player_id: i64::from(*player_id) })
+            GraphwarEvent::RemoveSoldierRequest(RemoveSoldierRequestEvent {
+                player_id: *player_id,
+            })
         }
         QueuedEvent::AxisModeChangeRequest => {
             GraphwarEvent::AxisModeChangeRequest(AxisModeChangeRequestEvent {})
@@ -1346,269 +1340,328 @@ pub fn queued_event_to_graphwar_event(
         }
         QueuedEvent::GameStartRequest => GraphwarEvent::GameStartRequest(GameStartRequestEvent {}),
         QueuedEvent::GameNameRequest { game_name } => {
-            GraphwarEvent::GameNameRequest(GameNameRequestEvent { game_name: game_name.clone() })
+            GraphwarEvent::GameNameRequest(GameNameRequestEvent {
+                game_name: game_name.clone(),
+            })
         }
-        QueuedEvent::LockRequest { lock } => GraphwarEvent::LockRequest(LockRequestEvent { lock: *lock }),
+        QueuedEvent::LockRequest { lock } => {
+            GraphwarEvent::LockRequest(LockRequestEvent { lock: *lock })
+        }
         QueuedEvent::ChatMessageRequest { entity_id, message } => {
-            GraphwarEvent::ChatMessageRequest(ChatMessageRequestEvent { entity_id: i64::from(*entity_id), message: message.clone() })
+            GraphwarEvent::ChatMessageRequest(ChatMessageRequestEvent {
+                entity_id: *entity_id,
+                message: message.clone(),
+            })
         }
         QueuedEvent::NewConnectionRequest => GraphwarEvent::make_new_connection_request_event(),
-        QueuedEvent::NewPlayerRequest { connection_id } => GraphwarEvent::NewPlayerRequest(
-            NewPlayerRequestEvent { connection_id: i64::from(*connection_id) },
-        ),
+        QueuedEvent::NewPlayerRequest { connection_id } => {
+            GraphwarEvent::NewPlayerRequest(NewPlayerRequestEvent {
+                connection_id: *connection_id,
+            })
+        }
         QueuedEvent::NewConnection { connection_id } => {
             GraphwarEvent::NewConnection(NewConnectionEvent {
-                connection_id: i64::from(*connection_id),
+                connection_id: *connection_id,
             })
         }
-        QueuedEvent::ConnectionRemoved { connection_id, reason } => {
-            GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-                connection_id: i64::from(*connection_id),
-                reason: reason.clone(),
-            })
-        }
+        QueuedEvent::ConnectionRemoved {
+            connection_id,
+            reason,
+        } => GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
+            connection_id: *connection_id,
+            reason: reason.clone(),
+        }),
         QueuedEvent::ConnectedToServer { connection_id } => {
             GraphwarEvent::ConnectedToServer(ConnectedToServerEvent {
-                connection_id: i64::from(*connection_id),
+                connection_id: *connection_id,
             })
         }
-        QueuedEvent::BotAdded { connection_id, player_id, level } => {
-            GraphwarEvent::BotAdded(BotAddedEvent {
-                connection_id: i64::from(*connection_id),
-                player_id: i64::from(*player_id),
-                level: i64::from(*level),
-            })
-        }
-        QueuedEvent::PlayerInfo { player_id, connection_id } => {
-            GraphwarEvent::PlayerInfo(PlayerInfoEvent {
-                player_id: i64::from(*player_id),
-                connection_id: i64::from(*connection_id),
-            })
-        }
-        QueuedEvent::EntityRemoved { entity_id } => {
-            GraphwarEvent::EntityRemoved(EntityRemovedEvent { entity_id: i64::from(*entity_id) })
-        }
-        QueuedEvent::SoldierInfo { soldier_id, player_id } => {
-            GraphwarEvent::SoldierInfo(SoldierInfoEvent {
-                soldier_id: i64::from(*soldier_id),
-                player_id: i64::from(*player_id),
-            })
-        }
-        QueuedEvent::TargetInfo { target_id } => {
-            GraphwarEvent::TargetInfo(TargetInfoEvent { target_id: i64::from(*target_id) })
-        }
-        QueuedEvent::TeamInfo { entity_id, team } => GraphwarEvent::TeamInfo(TeamInfoEvent {
-            entity_id: i64::from(*entity_id),
-            team: team.wire_name().to_owned(),
+        QueuedEvent::BotAdded {
+            connection_id,
+            player_id,
+            level,
+        } => GraphwarEvent::BotAdded(BotAddedEvent {
+            connection_id: *connection_id,
+            player_id: *player_id,
+            level: *level,
         }),
-        QueuedEvent::RemoveTeam { entity_id } => {
-            GraphwarEvent::RemoveTeam(RemoveTeamEvent { entity_id: i64::from(*entity_id) })
-        }
-        QueuedEvent::PosInfo { entity_id, pos_x, pos_y, radius } => {
-            GraphwarEvent::PosInfo(PosInfoEvent {
-                entity_id: i64::from(*entity_id),
-                pos_x: *pos_x,
-                pos_y: *pos_y,
-                radius: *radius,
+        QueuedEvent::PlayerInfo {
+            player_id,
+            connection_id,
+        } => GraphwarEvent::PlayerInfo(PlayerInfoEvent {
+            player_id: *player_id,
+            connection_id: *connection_id,
+        }),
+        QueuedEvent::EntityRemoved { entity_id } => {
+            GraphwarEvent::EntityRemoved(EntityRemovedEvent {
+                entity_id: *entity_id,
             })
         }
+        QueuedEvent::SoldierInfo {
+            soldier_id,
+            player_id,
+        } => GraphwarEvent::SoldierInfo(SoldierInfoEvent {
+            soldier_id: *soldier_id,
+            player_id: *player_id,
+        }),
+        QueuedEvent::TargetInfo { target_id } => GraphwarEvent::TargetInfo(TargetInfoEvent {
+            target_id: *target_id,
+        }),
+        QueuedEvent::TeamInfo { entity_id, team } => GraphwarEvent::TeamInfo(TeamInfoEvent {
+            entity_id: *entity_id,
+            team: *team,
+        }),
+        QueuedEvent::RemoveTeam { entity_id } => GraphwarEvent::RemoveTeam(RemoveTeamEvent {
+            entity_id: *entity_id,
+        }),
+        QueuedEvent::PosInfo {
+            entity_id,
+            pos_x,
+            pos_y,
+            radius,
+        } => GraphwarEvent::PosInfo(PosInfoEvent {
+            entity_id: *entity_id,
+            pos_x: *pos_x,
+            pos_y: *pos_y,
+            radius: *radius,
+        }),
         QueuedEvent::LifeInfo { entity_id, alive } => GraphwarEvent::LifeInfo(LifeInfoEvent {
-            entity_id: i64::from(*entity_id),
+            entity_id: *entity_id,
             alive: *alive,
         }),
         QueuedEvent::LifeQueuedDeath { entity_id, tick } => {
             GraphwarEvent::LifeQueuedDeath(LifeQueuedDeathEvent {
-                entity_id: i64::from(*entity_id),
-                tick: i64::from(*tick),
+                entity_id: *entity_id,
+                tick: *tick,
             })
         }
-        QueuedEvent::GameNameInfo { game_name } => {
-            GraphwarEvent::GameNameInfo(GameNameInfoEvent { game_name: game_name.clone() })
-        }
+        QueuedEvent::GameNameInfo { game_name } => GraphwarEvent::GameNameInfo(GameNameInfoEvent {
+            game_name: game_name.clone(),
+        }),
         QueuedEvent::GameStateInfo { game_state } => {
-            GraphwarEvent::GameStateInfo(GameStateInfoEvent { game_state: game_state.clone() })
+            GraphwarEvent::GameStateInfo(GameStateInfoEvent {
+                game_state: *game_state,
+            })
         }
         QueuedEvent::FunctionFireRequest { player_id } => {
-            GraphwarEvent::FunctionFireRequest(FunctionFireRequestEvent { player_id: i64::from(*player_id) })
-        }
-        QueuedEvent::FunctionUpdateRequest { player_id, function } => {
-            GraphwarEvent::FunctionUpdateRequest(FunctionUpdateRequestEvent {
-                player_id: i64::from(*player_id), function: function.clone(),
+            GraphwarEvent::FunctionFireRequest(FunctionFireRequestEvent {
+                player_id: *player_id,
             })
         }
+        QueuedEvent::FunctionUpdateRequest {
+            player_id,
+            function,
+        } => GraphwarEvent::FunctionUpdateRequest(FunctionUpdateRequestEvent {
+            player_id: *player_id,
+            function: function.clone(),
+        }),
 
         QueuedEvent::FunctionFire { soldier_id } => {
-            GraphwarEvent::FunctionFire(FunctionFireEvent { soldier_id: i64::from(*soldier_id) })
-        }
-        QueuedEvent::FunctionInfo { owner_id, function, corrected_function } => {
-            GraphwarEvent::FunctionInfo(FunctionInfoEvent {
-                owner_id: i64::from(*owner_id),
-                function: function.clone(),
-                corrected_function: corrected_function.clone(),
+            GraphwarEvent::FunctionFire(FunctionFireEvent {
+                soldier_id: *soldier_id,
             })
         }
-        QueuedEvent::FunctionActive { owner_id, active_tick } => {
-            GraphwarEvent::FunctionActive(FunctionActiveEvent {
-                owner_id: i64::from(*owner_id),
-                active_tick: i64::from(*active_tick),
-            })
-        }
-        QueuedEvent::FunctionPoints { owner_id, start_x, start_y, end_x } => {
-            GraphwarEvent::FunctionPoints(FunctionPointsEvent {
-                owner_id: i64::from(*owner_id),
-                start_x: *start_x,
-                start_y: *start_y,
-                end_x: *end_x,
-            })
-        }
+        QueuedEvent::FunctionInfo {
+            owner_id,
+            function,
+            corrected_function,
+        } => GraphwarEvent::FunctionInfo(FunctionInfoEvent {
+            owner_id: *owner_id,
+            function: function.clone(),
+            corrected_function: corrected_function.clone(),
+        }),
+        QueuedEvent::FunctionActive {
+            owner_id,
+            active_tick,
+        } => GraphwarEvent::FunctionActive(FunctionActiveEvent {
+            owner_id: *owner_id,
+            active_tick: *active_tick,
+        }),
+        QueuedEvent::FunctionPoints {
+            owner_id,
+            start_x,
+            start_y,
+            end_x,
+        } => GraphwarEvent::FunctionPoints(FunctionPointsEvent {
+            owner_id: *owner_id,
+            start_x: *start_x,
+            start_y: *start_y,
+            end_x: *end_x,
+        }),
         QueuedEvent::FunctionsCalculated => {
             GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {})
         }
         QueuedEvent::ClearObstacles => GraphwarEvent::ClearObstacles(ClearObstaclesEvent {}),
-        QueuedEvent::AddObstacle { pos_x, pos_y, radius } => {
-            GraphwarEvent::AddObstacle(AddObstacleEvent {
-                pos_x: *pos_x,
-                pos_y: *pos_y,
-                radius: *radius,
-            })
-        }
-        QueuedEvent::DestroyObstacle { pos_x, pos_y, radius } => {
-            GraphwarEvent::DestroyObstacle(DestroyObstacleEvent {
-                pos_x: *pos_x,
-                pos_y: *pos_y,
-                radius: *radius,
-            })
-        }
-        QueuedEvent::QueueDestroyObstacle { pos_x, pos_y, radius, tick } => {
-            GraphwarEvent::QueueDestroyObstacle(QueueDestroyObstacleEvent {
-                pos_x: *pos_x,
-                pos_y: *pos_y,
-                radius: *radius,
-                tick: i64::from(*tick),
-            })
-        }
-        QueuedEvent::TurnInfo { player_id, soldier_id } => GraphwarEvent::TurnInfo(TurnInfoEvent {
-            player_id: i64::from(*player_id),
-            soldier_id: i64::from(*soldier_id),
+        QueuedEvent::AddObstacle {
+            pos_x,
+            pos_y,
+            radius,
+        } => GraphwarEvent::AddObstacle(AddObstacleEvent {
+            pos_x: *pos_x,
+            pos_y: *pos_y,
+            radius: *radius,
         }),
-        QueuedEvent::EffectInfo { effect_id, pos_x, pos_y, effect_type, start_tick } => {
-            GraphwarEvent::EffectInfo(EffectInfoEvent {
-                effect_id: i64::from(*effect_id),
-                pos_x: *pos_x,
-                pos_y: *pos_y,
-                effect_type: effect_type.clone(),
-                start_tick: i64::from(*start_tick),
-            })
-        }
-        QueuedEvent::AxisModeInfo { axis_mode } => {
-            GraphwarEvent::AxisModeInfo(AxisModeInfoEvent { axis_mode: axis_mode.clone() })
-        }
+        QueuedEvent::DestroyObstacle {
+            pos_x,
+            pos_y,
+            radius,
+        } => GraphwarEvent::DestroyObstacle(DestroyObstacleEvent {
+            pos_x: *pos_x,
+            pos_y: *pos_y,
+            radius: *radius,
+        }),
+        QueuedEvent::QueueDestroyObstacle {
+            pos_x,
+            pos_y,
+            radius,
+            tick,
+        } => GraphwarEvent::QueueDestroyObstacle(QueueDestroyObstacleEvent {
+            pos_x: *pos_x,
+            pos_y: *pos_y,
+            radius: *radius,
+            tick: *tick,
+        }),
+        QueuedEvent::TurnInfo {
+            player_id,
+            soldier_id,
+        } => GraphwarEvent::TurnInfo(TurnInfoEvent {
+            player_id: *player_id,
+            soldier_id: *soldier_id,
+        }),
+        QueuedEvent::EffectInfo {
+            effect_id,
+            pos_x,
+            pos_y,
+            effect_type,
+            start_tick,
+        } => GraphwarEvent::EffectInfo(EffectInfoEvent {
+            effect_id: *effect_id,
+            pos_x: *pos_x,
+            pos_y: *pos_y,
+            effect_type: *effect_type,
+            start_tick: *start_tick,
+        }),
+        QueuedEvent::AxisModeInfo { axis_mode } => GraphwarEvent::AxisModeInfo(AxisModeInfoEvent {
+            axis_mode: *axis_mode,
+        }),
         QueuedEvent::FunctionModeInfo { function_mode } => {
             GraphwarEvent::FunctionModeInfo(FunctionModeInfoEvent {
-                function_mode: function_mode.clone(),
+                function_mode: *function_mode,
             })
         }
-        QueuedEvent::TurnModeInfo { turn_mode } => {
-            GraphwarEvent::TurnModeInfo(TurnModeInfoEvent { turn_mode: turn_mode.clone() })
-        }
-        QueuedEvent::TimeModeInfo { time_mode } => {
-            GraphwarEvent::TimeModeInfo(TimeModeInfoEvent { time_mode: time_mode.clone() })
-        }
-        QueuedEvent::EndOfTurnInfo { end_of_turn_tick, time_mode } => {
-            GraphwarEvent::EndOfTurnInfo(EndOfTurnInfoEvent {
-                end_of_turn_tick: i64::from(*end_of_turn_tick),
-                time_mode: time_mode.clone(),
-            })
-        }
-        QueuedEvent::SkinGraphicsRequest { entity_id, graphics_str } => {
-            GraphwarEvent::SkinGraphicsRequest(SkinGraphicsRequestEvent {
-                entity_id: i64::from(*entity_id),
-                graphics_str: graphics_str.clone(),
-            })
-        }
-        QueuedEvent::SkinGraphicsInfo { entity_id, graphics_str } => {
-            GraphwarEvent::SkinGraphicsInfo(SkinGraphicsInfoEvent {
-                entity_id: i64::from(*entity_id),
-                graphics_str: graphics_str.clone(),
-            })
-        }
-        QueuedEvent::FaceGraphicsRequest { entity_id, graphics_str } => {
-            GraphwarEvent::FaceGraphicsRequest(FaceGraphicsRequestEvent {
-                entity_id: i64::from(*entity_id),
-                graphics_str: graphics_str.clone(),
-            })
-        }
-        QueuedEvent::FaceGraphicsInfo { entity_id, graphics_str } => {
-            GraphwarEvent::FaceGraphicsInfo(FaceGraphicsInfoEvent {
-                entity_id: i64::from(*entity_id),
-                graphics_str: graphics_str.clone(),
-            })
-        }
-        QueuedEvent::HatGraphicsRequest { entity_id, graphics_str } => {
-            GraphwarEvent::HatGraphicsRequest(HatGraphicsRequestEvent {
-                entity_id: i64::from(*entity_id),
-                graphics_str: graphics_str.clone(),
-            })
-        }
-        QueuedEvent::HatGraphicsInfo { entity_id, graphics_str } => {
-            GraphwarEvent::HatGraphicsInfo(HatGraphicsInfoEvent {
-                entity_id: i64::from(*entity_id),
-                graphics_str: graphics_str.clone(),
-            })
-        }
-        QueuedEvent::EntityEffectInfo { entity_id, effect_type } => {
-            GraphwarEvent::EntityEffectInfo(EntityEffectInfoEvent {
-                entity_id: i64::from(*entity_id),
-                effect_type: effect_type.clone(),
-            })
-        }
+        QueuedEvent::TurnModeInfo { turn_mode } => GraphwarEvent::TurnModeInfo(TurnModeInfoEvent {
+            turn_mode: *turn_mode,
+        }),
+        QueuedEvent::TimeModeInfo { time_mode } => GraphwarEvent::TimeModeInfo(TimeModeInfoEvent {
+            time_mode: *time_mode,
+        }),
+        QueuedEvent::EndOfTurnInfo {
+            end_of_turn_tick,
+            time_mode,
+        } => GraphwarEvent::EndOfTurnInfo(EndOfTurnInfoEvent {
+            end_of_turn_tick: *end_of_turn_tick,
+            time_mode: *time_mode,
+        }),
+        QueuedEvent::SkinGraphicsRequest {
+            entity_id,
+            graphics_str,
+        } => GraphwarEvent::SkinGraphicsRequest(SkinGraphicsRequestEvent {
+            entity_id: *entity_id,
+            graphics_str: graphics_str.clone(),
+        }),
+        QueuedEvent::SkinGraphicsInfo {
+            entity_id,
+            graphics_str,
+        } => GraphwarEvent::SkinGraphicsInfo(SkinGraphicsInfoEvent {
+            entity_id: *entity_id,
+            graphics_str: graphics_str.clone(),
+        }),
+        QueuedEvent::FaceGraphicsRequest {
+            entity_id,
+            graphics_str,
+        } => GraphwarEvent::FaceGraphicsRequest(FaceGraphicsRequestEvent {
+            entity_id: *entity_id,
+            graphics_str: graphics_str.clone(),
+        }),
+        QueuedEvent::FaceGraphicsInfo {
+            entity_id,
+            graphics_str,
+        } => GraphwarEvent::FaceGraphicsInfo(FaceGraphicsInfoEvent {
+            entity_id: *entity_id,
+            graphics_str: graphics_str.clone(),
+        }),
+        QueuedEvent::HatGraphicsRequest {
+            entity_id,
+            graphics_str,
+        } => GraphwarEvent::HatGraphicsRequest(HatGraphicsRequestEvent {
+            entity_id: *entity_id,
+            graphics_str: graphics_str.clone(),
+        }),
+        QueuedEvent::HatGraphicsInfo {
+            entity_id,
+            graphics_str,
+        } => GraphwarEvent::HatGraphicsInfo(HatGraphicsInfoEvent {
+            entity_id: *entity_id,
+            graphics_str: graphics_str.clone(),
+        }),
+        QueuedEvent::EntityEffectInfo {
+            entity_id,
+            effect_type,
+        } => GraphwarEvent::EntityEffectInfo(EntityEffectInfoEvent {
+            entity_id: *entity_id,
+            effect_type: *effect_type,
+        }),
         QueuedEvent::TurnLimitInfo { turn_limit } => {
             GraphwarEvent::TurnLimitInfo(TurnLimitInfoEvent {
-                turn_limit: turn_limit.map(i64::from),
+                turn_limit: *turn_limit,
             })
         }
         QueuedEvent::TurnCountInfo { turn_count } => {
             GraphwarEvent::TurnCountInfo(TurnCountInfoEvent {
-                turn_count: i64::from(*turn_count),
+                turn_count: *turn_count,
             })
         }
         QueuedEvent::NameRequest { entity_id, name } => {
             GraphwarEvent::NameRequest(NameRequestEvent {
-                entity_id: i64::from(*entity_id),
+                entity_id: *entity_id,
                 name: name.clone(),
             })
         }
         QueuedEvent::NameInfo { entity_id, name } => GraphwarEvent::NameInfo(NameInfoEvent {
-            entity_id: i64::from(*entity_id),
+            entity_id: *entity_id,
             name: name.clone(),
         }),
         QueuedEvent::ColorInfo { entity_id, r, g, b } => GraphwarEvent::ColorInfo(ColorInfoEvent {
-            entity_id: i64::from(*entity_id),
-            color: crate::graphwar_event::GraphwarColor { r: *r, g: *g, b: *b },
+            entity_id: *entity_id,
+            color: crate::graphwar_event::GraphwarColor {
+                r: *r,
+                g: *g,
+                b: *b,
+            },
         }),
         QueuedEvent::RankRequest { entity_id, rank } => {
             GraphwarEvent::RankRequest(RankRequestEvent {
-                entity_id: i64::from(*entity_id),
-                rank: rank.map(i64::from),
+                entity_id: *entity_id,
+                rank: *rank,
             })
         }
         QueuedEvent::RankInfo { entity_id, rank } => GraphwarEvent::RankInfo(RankInfoEvent {
-            entity_id: i64::from(*entity_id),
-            rank: rank.map(i64::from),
+            entity_id: *entity_id,
+            rank: *rank,
         }),
         QueuedEvent::LockInfo { lock } => GraphwarEvent::LockInfo(LockInfoEvent { lock: *lock }),
         QueuedEvent::BanConnectionRequest {
             player_connection_id,
             leader_connection_id,
         } => GraphwarEvent::BanConnectionRequest(BanConnectionRequestEvent {
-            player_connection_id: i64::from(*player_connection_id),
-            leader_connection_id: i64::from(*leader_connection_id),
+            player_connection_id: *player_connection_id,
+            leader_connection_id: *leader_connection_id,
         }),
         QueuedEvent::ClearBansRequest => GraphwarEvent::ClearBansRequest(ClearBansRequestEvent {}),
 
         QueuedEvent::ChatMessage { entity_id, message } => {
             GraphwarEvent::ChatMessage(ChatMessageEvent {
-                entity_id: i64::from(*entity_id),
+                entity_id: *entity_id,
                 message: message.clone(),
             })
         }
@@ -1835,10 +1888,8 @@ impl ModuleContainerRemoteHost {
     pub fn dispatch_graphwar_event(
         &mut self,
         event: crate::graphwar_event::GraphwarEvent,
-    ) -> Result<(), &'static str> {
-        let typed = ServerRemoteEvent::from_graphwar_event(event)?;
-        GraphwarRemoteEventHandler::handle_server_remote_event(typed, self);
-        Ok(())
+    ) {
+        GraphwarRemoteEventHandler::handle_server_remote_event(event.into(), self);
     }
 
     fn get_module<M: 'static>(&self) -> std::rc::Rc<std::cell::RefCell<M>> {
@@ -2204,14 +2255,14 @@ impl ClientQueuedRemoteEvent {
         match self {
             ClientQueuedRemoteEvent::NewConnection { connection_id } => {
                 GraphwarEvent::NewConnection(NewConnectionEvent {
-                    connection_id: i64::from(connection_id),
+                    connection_id,
                 })
             }
             ClientQueuedRemoteEvent::ConnectionRemoved {
                 connection_id,
                 reason,
             } => GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-                connection_id: i64::from(connection_id),
+                connection_id,
                 reason,
             }),
             ClientQueuedRemoteEvent::BotAdded {
@@ -2219,13 +2270,13 @@ impl ClientQueuedRemoteEvent {
                 player_id,
                 level,
             } => GraphwarEvent::BotAdded(BotAddedEvent {
-                connection_id: i64::from(connection_id),
-                player_id: i64::from(player_id),
-                level: i64::from(level),
+                connection_id,
+                player_id,
+                level,
             }),
             ClientQueuedRemoteEvent::ChatMessage { entity_id, message } => {
                 GraphwarEvent::ChatMessage(ChatMessageEvent {
-                    entity_id: i64::from(entity_id),
+                    entity_id,
                     message,
                 })
             }
@@ -2392,97 +2443,88 @@ impl ClientRemoteEvent {
     pub const fn tag(&self) -> u16 {
         self.event().wire_tag()
     }
+}
 
+impl From<crate::graphwar_event::GraphwarEvent> for ClientRemoteEvent {
     /// 将完整线格式 [`crate::graphwar_event::GraphwarEvent`] 解包为类型化的上行 [`ClientRemoteEvent`]。
     ///
     /// 25 个显式上行判别值转换为对应变体；其余 49 个判别值转换为 `ClientRemoteEvent::Unhandled`。
-    pub fn from_graphwar_event(
-        event: crate::graphwar_event::GraphwarEvent,
-    ) -> Result<Self, &'static str> {
+    fn from(event: crate::graphwar_event::GraphwarEvent) -> Self {
         use crate::graphwar_event::GraphwarEvent;
 
-        fn to_u32(v: i64) -> Result<u32, &'static str> {
-            u32::try_from(v).map_err(|_| "integer field out of u32 range")
-        }
-
         match event {
-            GraphwarEvent::TickRequest(_) => Ok(ClientRemoteEvent::TickRequest),
-            GraphwarEvent::NewConnectionRequest(e) => Ok(ClientRemoteEvent::NewConnectionRequest {
+            GraphwarEvent::TickRequest(_) => ClientRemoteEvent::TickRequest,
+            GraphwarEvent::NewConnectionRequest(e) => ClientRemoteEvent::NewConnectionRequest {
                 major_version: e.major_version,
                 minor_version: e.minor_version,
-            }),
-            GraphwarEvent::ConnectionRemoved(e) => Ok(ClientRemoteEvent::ConnectionRemoved {
-                connection_id: to_u32(e.connection_id)?,
+            },
+            GraphwarEvent::ConnectionRemoved(e) => ClientRemoteEvent::ConnectionRemoved {
+                connection_id: e.connection_id,
                 reason: e.reason,
-            }),
-            GraphwarEvent::NewPlayerRequest(e) => Ok(ClientRemoteEvent::NewPlayerRequest {
-                connection_id: to_u32(e.connection_id)?,
-            }),
-            GraphwarEvent::NewBotRequest(e) => Ok(ClientRemoteEvent::NewBotRequest {
-                connection_id: to_u32(e.connection_id)?,
-                level: to_u32(e.level)?,
-            }),
-            GraphwarEvent::ChangeTeamRequest(e) => Ok(ClientRemoteEvent::ChangeTeamRequest {
-                player_id: to_u32(e.player_id)?,
-            }),
-            GraphwarEvent::RemovePlayerRequest(e) => Ok(ClientRemoteEvent::RemovePlayerRequest {
-                player_id: to_u32(e.player_id)?,
-            }),
-            GraphwarEvent::AddSoldierRequest(e) => Ok(ClientRemoteEvent::AddSoldierRequest {
-                player_id: to_u32(e.player_id)?,
-            }),
-            GraphwarEvent::RemoveSoldierRequest(e) => Ok(ClientRemoteEvent::RemoveSoldierRequest {
-                player_id: to_u32(e.player_id)?,
-            }),
-            GraphwarEvent::AxisModeChangeRequest(_) => Ok(ClientRemoteEvent::AxisModeChangeRequest),
+            },
+            GraphwarEvent::NewPlayerRequest(e) => ClientRemoteEvent::NewPlayerRequest {
+                connection_id: e.connection_id,
+            },
+            GraphwarEvent::NewBotRequest(e) => ClientRemoteEvent::NewBotRequest {
+                connection_id: e.connection_id,
+                level: e.level,
+            },
+            GraphwarEvent::ChangeTeamRequest(e) => ClientRemoteEvent::ChangeTeamRequest {
+                player_id: e.player_id,
+            },
+            GraphwarEvent::RemovePlayerRequest(e) => ClientRemoteEvent::RemovePlayerRequest {
+                player_id: e.player_id,
+            },
+            GraphwarEvent::AddSoldierRequest(e) => ClientRemoteEvent::AddSoldierRequest {
+                player_id: e.player_id,
+            },
+            GraphwarEvent::RemoveSoldierRequest(e) => ClientRemoteEvent::RemoveSoldierRequest {
+                player_id: e.player_id,
+            },
+            GraphwarEvent::AxisModeChangeRequest(_) => ClientRemoteEvent::AxisModeChangeRequest,
             GraphwarEvent::FunctionModeChangeRequest(_) => {
-                Ok(ClientRemoteEvent::FunctionModeChangeRequest)
+                ClientRemoteEvent::FunctionModeChangeRequest
             }
-            GraphwarEvent::TurnModeChangeRequest(_) => Ok(ClientRemoteEvent::TurnModeChangeRequest),
-            GraphwarEvent::TimeModeChangeRequest(_) => Ok(ClientRemoteEvent::TimeModeChangeRequest),
-            GraphwarEvent::GameNameRequest(e) => Ok(ClientRemoteEvent::GameNameRequest {
+            GraphwarEvent::TurnModeChangeRequest(_) => ClientRemoteEvent::TurnModeChangeRequest,
+            GraphwarEvent::TimeModeChangeRequest(_) => ClientRemoteEvent::TimeModeChangeRequest,
+            GraphwarEvent::GameNameRequest(e) => ClientRemoteEvent::GameNameRequest {
                 game_name: e.game_name,
-            }),
-            GraphwarEvent::GameStartRequest(_) => Ok(ClientRemoteEvent::GameStartRequest),
-            GraphwarEvent::FunctionFireRequest(e) => Ok(ClientRemoteEvent::FunctionFireRequest {
-                player_id: to_u32(e.player_id)?,
-            }),
-            GraphwarEvent::FunctionUpdateRequest(e) => {
-                Ok(ClientRemoteEvent::FunctionUpdateRequest {
-                    player_id: to_u32(e.player_id)?,
-                    function: e.function,
-                })
-            }
-            GraphwarEvent::FunctionsCalculated(_) => Ok(ClientRemoteEvent::FunctionsCalculated),
-            GraphwarEvent::SkinGraphicsRequest(e) => Ok(ClientRemoteEvent::SkinGraphicsRequest {
-                entity_id: to_u32(e.entity_id)?,
+            },
+            GraphwarEvent::GameStartRequest(_) => ClientRemoteEvent::GameStartRequest,
+            GraphwarEvent::FunctionFireRequest(e) => ClientRemoteEvent::FunctionFireRequest {
+                player_id: e.player_id,
+            },
+            GraphwarEvent::FunctionUpdateRequest(e) => ClientRemoteEvent::FunctionUpdateRequest {
+                player_id: e.player_id,
+                function: e.function,
+            },
+            GraphwarEvent::FunctionsCalculated(_) => ClientRemoteEvent::FunctionsCalculated,
+            GraphwarEvent::SkinGraphicsRequest(e) => ClientRemoteEvent::SkinGraphicsRequest {
+                entity_id: e.entity_id,
                 graphics_str: e.graphics_str,
-            }),
-            GraphwarEvent::FaceGraphicsRequest(e) => Ok(ClientRemoteEvent::FaceGraphicsRequest {
-                entity_id: to_u32(e.entity_id)?,
+            },
+            GraphwarEvent::FaceGraphicsRequest(e) => ClientRemoteEvent::FaceGraphicsRequest {
+                entity_id: e.entity_id,
                 graphics_str: e.graphics_str,
-            }),
-            GraphwarEvent::HatGraphicsRequest(e) => Ok(ClientRemoteEvent::HatGraphicsRequest {
-                entity_id: to_u32(e.entity_id)?,
+            },
+            GraphwarEvent::HatGraphicsRequest(e) => ClientRemoteEvent::HatGraphicsRequest {
+                entity_id: e.entity_id,
                 graphics_str: e.graphics_str,
-            }),
-            GraphwarEvent::NameRequest(e) => Ok(ClientRemoteEvent::NameRequest {
-                entity_id: to_u32(e.entity_id)?,
+            },
+            GraphwarEvent::NameRequest(e) => ClientRemoteEvent::NameRequest {
+                entity_id: e.entity_id,
                 name: e.name,
-            }),
-            GraphwarEvent::RankRequest(e) => Ok(ClientRemoteEvent::RankRequest {
-                entity_id: to_u32(e.entity_id)?,
-                rank: match e.rank {
-                    Some(v) => Some(to_u32(v)?),
-                    None => None,
-                },
-            }),
-            GraphwarEvent::LockRequest(e) => Ok(ClientRemoteEvent::LockRequest { lock: e.lock }),
-            GraphwarEvent::ChatMessageRequest(e) => Ok(ClientRemoteEvent::ChatMessageRequest {
-                entity_id: to_u32(e.entity_id)?,
+            },
+            GraphwarEvent::RankRequest(e) => ClientRemoteEvent::RankRequest {
+                entity_id: e.entity_id,
+                rank: e.rank,
+            },
+            GraphwarEvent::LockRequest(e) => ClientRemoteEvent::LockRequest { lock: e.lock },
+            GraphwarEvent::ChatMessageRequest(e) => ClientRemoteEvent::ChatMessageRequest {
+                entity_id: e.entity_id,
                 message: e.message,
-            }),
-            other => Ok(ClientRemoteEvent::Unhandled(graphwar_event_to_event(&other))),
+            },
+            other => ClientRemoteEvent::Unhandled(graphwar_event_to_event(&other)),
         }
     }
 }
@@ -2699,10 +2741,8 @@ impl ModuleContainerClientRemoteHost {
         &mut self,
         connection_id: u32,
         event: crate::graphwar_event::GraphwarEvent,
-    ) -> Result<(), &'static str> {
-        let typed = ClientRemoteEvent::from_graphwar_event(event)?;
-        GraphwarRemoteEventHandler::handle_client_remote_event(connection_id, typed, self);
-        Ok(())
+    ) {
+        GraphwarRemoteEventHandler::handle_client_remote_event(connection_id, event.into(), self);
     }
 
     /// 服务端消费一条 `NewConnection(connection_id)` 事件并驱动 `GraphwarGameStateManager::handle_new_connection_event`。

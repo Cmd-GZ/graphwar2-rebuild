@@ -705,8 +705,8 @@ mod("graphwar_entity_effect_manager.rs", "graphwar", ("src/graphwar_entity_effec
     "3 + 内联 add_entity_effect。登记表 = u32->u8 的 entity_effect_map（全库唯一，桶距 8）；**死亡特效照抄出生登记**：execute_results 用 effect_type=map[entity_id]，查不到就一条都不发（0x4a8c38）=> Ash/Death 的分界在出生登记处，正是 docs/141 那 19 例的成因（docs/16 §32）")
 mod("graphwar_event_handler.rs", "graphwar", ("src/graphwar_event_handler.rs",), "观测",
     "0x3d38f0 解析订阅名，0x3d4e15 分配 ID。0x3d3630 经两层哈希桶派发 FnMut(&GraphwarEvent)，回调时主队列借用已归还。历史订阅已接入，其他管理器仍有手动分派，见 docs/06 §10")
-mod("graphwar_event.rs", "graphwar", ("src/events.rs",), "观测",
-    "docs/114：72 个判别值实测；但 serde 键序只在 41 行抓包上同序，仍是推断（docs/96 §9.1）")
+mod("graphwar_event.rs", "graphwar", ("src/graphwar_event.rs", "src/events.rs"), "观测",
+    "0x5041b0 → 0x504500。74 个变体、124 个字段偏移和 72 B 事件，见 docs/06 §28–29。GameInfo 首字为字符串容量，其他变体首字为高位加编号。")
 mod("graphwar_function_evolutionator.rs", "graphwar", ("src/graphwar_function_evolutionator.rs",), "观测",
     "docs/13-ai.md。Linux 0x51eb90 构造，0x51a750 评分。tools/evolution_search_oracle.py 核对 0x51b440 和 0x51d080 完整多代搜索的候选、评分和返回种群，随机熵和时钟受控")
 mod("graphwar_function_input.rs", "graphwar", ("src/graphwar_function_input.rs",), "观测",
@@ -862,7 +862,7 @@ mod("function_token.rs", "other", ("src/function_token.rs",), "逐位",
 mod("graphwar_event_queue.rs", "graphwar", ("src/graphwar_event_queue.rs",), "观测",
     "0x3d3530 按 +0x38 分流。0x3d3410 克隆暂存事件到主队尾，清暂存且保留开关。0x4671e1 经重定位槽调用，见 docs/16 §30.5")
 mod("graphwar_game_info.rs", "graphwar", ("src/graphwar_game_info.rs",), "观测",
-    "GameInfo 结构体（9 字段）在此模块，**不在** graphwar_event.rs；我方只做 pub use 复用（docs/16 §33）")
+    "九字段 GameInfo 复用同一 serde 类型。0x5060d0 键序，0x5041b0 的 +24 地址、+56 人数与 5 个枚举的位置均已复核，见 docs/06 §29。")
 mod("graphwar_player_config.rs", "graphwar", ("src/graphwar_player_config.rs",), "观测",
     "七个 String/计数/双 bool；六函数状态及存档文本经原版机器码夹具验收；new/load 与 Godot 宿主待复原（docs/16 §26.4）")
 mod("graphwar_replay_reader.rs", "graphwar", ("src/graphwar_replay_reader.rs",), "观测",
@@ -1098,6 +1098,9 @@ def module_denominator_audit(rows, loc_lit, android=None, legacy=None):
             and "src/graphwar_event.rs" not in (matrix.get("graphwar_event.rs", {}).get("ours_file") or ""):
         notes["graphwar_event.rs"] = ("⚠ `src/graphwar_event.rs` 存在，但矩阵的 ours_file 只指 "
                                       "`src/events.rs` ⇒ 该模块的内容分在两个文件里（本轮**只登记、未改**）")
+
+    elif "src/events.rs" in matrix.get("graphwar_event.rs", {}).get("ours_file", ""):
+        notes["graphwar_event.rs"] = "主枚举和载荷在 src/graphwar_event.rs，逻辑编号在 src/events.rs（docs/06 §29）"
 
     # ---- 正对照 ----
     def pc(tag, ok, ev):

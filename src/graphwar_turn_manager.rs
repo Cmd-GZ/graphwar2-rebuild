@@ -45,7 +45,7 @@ pub use crate::_scaffold::turn_probe::{
 /// （照二进制，不替它拒绝未知值）。
 ///
 /// 关卡信息 +0x39 也使用此枚举，见 `graphwar_level_manager` 的重导出。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TurnMode {
     /// 顺序回合：一回合只有"当前玩家 + 它当前的那个士兵"在回合内。判别值 `0`
     /// （0x5242f0 初值）。
@@ -302,7 +302,7 @@ impl GraphwarTurnManager {
         self.event_queue
             .borrow_mut()
             .add_event(QueuedEvent::TurnModeInfo {
-                turn_mode: data.mode.as_str().into(),
+                turn_mode: data.mode,
             });
     }
 
@@ -318,7 +318,7 @@ impl GraphwarTurnManager {
         self.event_queue
             .borrow_mut()
             .add_event(QueuedEvent::TurnModeInfo {
-                turn_mode: data.mode.as_str().into(),
+                turn_mode: data.mode,
             });
     }
 
@@ -364,7 +364,7 @@ impl GraphwarTurnManager {
             .borrow_mut()
             .add_event(QueuedEvent::EndOfTurnInfo {
                 end_of_turn_tick: if timer_on as u8 == 0 { 0 } else { tick },
-                time_mode: time.as_str().into(),
+                time_mode: time,
             });
     }
 
@@ -417,7 +417,7 @@ impl GraphwarTurnManager {
             .borrow_mut()
             .add_event(QueuedEvent::EndOfTurnInfo {
                 end_of_turn_tick: deadline.unwrap_or(0),
-                time_mode: mode.as_str().into(),
+                time_mode: mode,
             });
     }
 }
@@ -449,7 +449,7 @@ mod event_flow_tests {
         assert_eq!(
             tm.event_queue.borrow_mut().drain_entries(),
             [QueuedEvent::TurnModeInfo {
-                turn_mode: "SequentialTurns".into(),
+                turn_mode: TurnMode::SequentialTurns,
             }]
         );
     }

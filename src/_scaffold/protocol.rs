@@ -701,7 +701,7 @@ mod tests {
             room_name: "Graphwar Game".into(),
             game_state: crate::turnstate::GameState::Setup,
             current_player_count: 2,
-            address: "[::1]:35245".into(),
+            address: "[::1]:35245".parse().unwrap(),
             axis_mode: crate::graphwar_mode_manager::AxisMode::EveryUnit,
             function_mode: crate::graphwar_mode_manager::FunctionMode::NormalFunction,
             turn_mode: crate::graphwar_turn_manager::TurnMode::SequentialTurns,
@@ -1442,7 +1442,7 @@ mod match_tests {
             .expect("夹具里应有广播");
         let b = Broadcast::parse(line).expect("广播应能解析");
         assert_eq!(b.room_name, "Graphwar Game");
-        assert!(b.address.contains(':'));
+        assert_eq!(b.address.to_string(), "[::1]:43717");
         assert_eq!(b.time_mode, crate::graphwar_mode_manager::TimeMode::Timer1m,
                    "实测广播与 TCP 用的是同一种拼写");
     }
@@ -2491,11 +2491,11 @@ impl BotAdded {
 //
 // | 单态 | 类型 | 判据 |
 // |---|---|---|
-// | `0x3cc060` | `i64` | 抓包里是整数 |
+// | `0x3cc060` | `u32` | Linux `0x5041b0` 接受 0..=4294967295，拒绝负值和越界值 |
 // | `0x3cb250` | `String` | 抓包里是字符串 |
 // | `0x3cb760` | `f64` | 抓包里是小数 |
 // | `0x3cbb80` | `bool` | 该单态体内写 `true` / `false`（观测） |
-// | `0x3cc4b0` | `Option<i64>` | 该单态体内写 `null`，且 `rank` 抓到过 `null` |
+// | `0x3cc4b0` | `Option<u32>` | 同一数值边界，缺字段与 `null` 均解为 None |
 // | `0x3cb440` | `Option<String>` | 该单态体内写 `null` |
 // | `0x3cc330` | `u8` | 与 `GraphwarColor.r/g/b` 同一个单态 |
 // | `0x3cbab0` | socket 地址（线上是 JSON 字符串） | `GameInfo.address` 与 `GameRemoved.game_address` 同一单态 |
@@ -2518,8 +2518,7 @@ impl BotAdded {
 //
 // ⚠️ **判别值（tag）不上线**：线上是 serde 外部标签 JSON，`{"事件名":{…}}` 里的键是
 // **名字**，不是数字。tag 列只用于和 `src/events.rs` 对账（`docs/07` §7）。
-// `None` 的两个（`GameHeartbeat` / `VersionInfo`）正是 `docs/07` §7.3 里
-// **63 / 65 缺号**的候选——它们有 `Serialize` 实现、有线上名字，但没有已知判别值。
+// 74 个编号均由原版解码结果和派发表交叉复核，见 docs/06 §29。
 
 /// 一个字段在线上能取到的值形状。
 ///
@@ -2527,8 +2526,8 @@ impl BotAdded {
 /// 名字带 `enum` 语义的（`axis_mode` 等）线上就是字符串，所以统一记 [`ValType::Str`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValType {
-    /// `i64`（`serialize_u64`/`i64` 一族，单态 `0x3cc060`）。
-    I64,
+    /// `u32`，同单态 `0x3cc060`，各字段独立核对过上下界。
+    U32,
     /// `u8`（单态 `0x3cc330`，只出现在颜色的 `r`/`g`/`b`）。
     U8,
     /// `f64`（单态 `0x3cb760`）。
@@ -2537,8 +2536,8 @@ pub enum ValType {
     Bool,
     /// 字符串；枚举也走这条（线上就是字符串）。
     Str,
-    /// `Option<i64>`（单态 `0x3cc4b0`，可写 `null`）。
-    OptI64,
+    /// `Option<u32>`（单态 `0x3cc4b0`，可写 `null`）。
+    OptU32,
     /// `Option<String>`（单态 `0x3cb440`，可写 `null`）。
     OptStr,
     /// [`GraphwarColor`]（`{"r":..,"g":..,"b":..}`）。
@@ -2558,12 +2557,6 @@ pub struct WireEvent {
     pub fields: &'static [(&'static str, ValType)],
 }
 
-/// 74 个事件的线上形状，按事件名升序。**这是对外协议的唯一权威表。**
-///
-/// 「74」而不是「73」：`docs/07` 早先记的 73 是按 `src/events.rs` 的 72 个
-/// **有判别值的**变体 + `GameHeartbeat` 数的，漏了 [`VersionInfo`]——它同样有
-/// `Serialize` 实现和线上名字（`{"VersionInfo":{"version":..,"system":..}}`），
-/// 只是判别值未知（63 或 65）。本轮从二进制里数出来是 **74**。
 /// **线上枚举的完整取值集合**（2026-11-07 穷举，`docs/07` §5.2）。
 ///
 /// 穷尽性判据是**结构性**的：serde 的 `unknown_variant` 会把 `VARIANTS` 表的
@@ -2588,34 +2581,34 @@ pub const WIRE_VALUE_ENUMS: &[(&str, &[&str])] = &[
 
 pub const WIRE_SPEC: &[WireEvent] = &[
     WireEvent { name: "AddObstacle", tag: Some(40), fields: &[("pos_x", ValType::F64), ("pos_y", ValType::F64), ("radius", ValType::F64)] },
-    WireEvent { name: "AddSoldierRequest", tag: Some(16), fields: &[("player_id", ValType::I64)] },
+    WireEvent { name: "AddSoldierRequest", tag: Some(16), fields: &[("player_id", ValType::U32)] },
     WireEvent { name: "AxisModeChangeRequest", tag: Some(18), fields: &[] },
     WireEvent { name: "AxisModeInfo", tag: Some(45), fields: &[("axis_mode", ValType::Str)] },
-    WireEvent { name: "BanConnectionRequest", tag: Some(72), fields: &[("player_connection_id", ValType::I64), ("leader_connection_id", ValType::I64)] },
-    WireEvent { name: "BotAdded", tag: Some(10), fields: &[("connection_id", ValType::I64), ("player_id", ValType::I64), ("level", ValType::I64)] },
-    WireEvent { name: "ChangeTeamRequest", tag: Some(11), fields: &[("player_id", ValType::I64)] },
-    WireEvent { name: "ChatMessage", tag: Some(71), fields: &[("entity_id", ValType::I64), ("message", ValType::Str)] },
-    WireEvent { name: "ChatMessageRequest", tag: Some(70), fields: &[("entity_id", ValType::I64), ("message", ValType::Str)] },
+    WireEvent { name: "BanConnectionRequest", tag: Some(72), fields: &[("player_connection_id", ValType::U32), ("leader_connection_id", ValType::U32)] },
+    WireEvent { name: "BotAdded", tag: Some(10), fields: &[("connection_id", ValType::U32), ("player_id", ValType::U32), ("level", ValType::U32)] },
+    WireEvent { name: "ChangeTeamRequest", tag: Some(11), fields: &[("player_id", ValType::U32)] },
+    WireEvent { name: "ChatMessage", tag: Some(71), fields: &[("entity_id", ValType::U32), ("message", ValType::Str)] },
+    WireEvent { name: "ChatMessageRequest", tag: Some(70), fields: &[("entity_id", ValType::U32), ("message", ValType::Str)] },
     WireEvent { name: "ClearBansRequest", tag: Some(73), fields: &[] },
     WireEvent { name: "ClearObstacles", tag: Some(39), fields: &[] },
-    WireEvent { name: "ColorInfo", tag: Some(61), fields: &[("entity_id", ValType::I64), ("color", ValType::Color)] },
-    WireEvent { name: "ConnectedToServer", tag: Some(7), fields: &[("connection_id", ValType::I64)] },
-    WireEvent { name: "ConnectionRemoved", tag: Some(6), fields: &[("connection_id", ValType::I64), ("reason", ValType::OptStr)] },
+    WireEvent { name: "ColorInfo", tag: Some(61), fields: &[("entity_id", ValType::U32), ("color", ValType::Color)] },
+    WireEvent { name: "ConnectedToServer", tag: Some(7), fields: &[("connection_id", ValType::U32)] },
+    WireEvent { name: "ConnectionRemoved", tag: Some(6), fields: &[("connection_id", ValType::U32), ("reason", ValType::OptStr)] },
     WireEvent { name: "DestroyObstacle", tag: Some(41), fields: &[("pos_x", ValType::F64), ("pos_y", ValType::F64), ("radius", ValType::F64)] },
-    WireEvent { name: "EffectInfo", tag: Some(44), fields: &[("effect_id", ValType::I64), ("pos_x", ValType::F64), ("pos_y", ValType::F64), ("effect_type", ValType::Str), ("start_tick", ValType::I64)] },
-    WireEvent { name: "EndOfTurnInfo", tag: Some(49), fields: &[("end_of_turn_tick", ValType::I64), ("time_mode", ValType::Str)] },
-    WireEvent { name: "EntityEffectInfo", tag: Some(56), fields: &[("entity_id", ValType::I64), ("effect_type", ValType::Str)] },
-    WireEvent { name: "EntityRemoved", tag: Some(14), fields: &[("entity_id", ValType::I64)] },
-    WireEvent { name: "FaceGraphicsInfo", tag: Some(53), fields: &[("entity_id", ValType::I64), ("graphics_str", ValType::Str)] },
-    WireEvent { name: "FaceGraphicsRequest", tag: Some(52), fields: &[("entity_id", ValType::I64), ("graphics_str", ValType::Str)] },
-    WireEvent { name: "FunctionActive", tag: Some(36), fields: &[("owner_id", ValType::I64), ("active_tick", ValType::I64)] },
-    WireEvent { name: "FunctionFire", tag: Some(33), fields: &[("soldier_id", ValType::I64)] },
-    WireEvent { name: "FunctionFireRequest", tag: Some(32), fields: &[("player_id", ValType::I64)] },
-    WireEvent { name: "FunctionInfo", tag: Some(35), fields: &[("owner_id", ValType::I64), ("function", ValType::Str), ("corrected_function", ValType::OptStr)] },
+    WireEvent { name: "EffectInfo", tag: Some(44), fields: &[("effect_id", ValType::U32), ("pos_x", ValType::F64), ("pos_y", ValType::F64), ("effect_type", ValType::Str), ("start_tick", ValType::U32)] },
+    WireEvent { name: "EndOfTurnInfo", tag: Some(49), fields: &[("end_of_turn_tick", ValType::U32), ("time_mode", ValType::Str)] },
+    WireEvent { name: "EntityEffectInfo", tag: Some(56), fields: &[("entity_id", ValType::U32), ("effect_type", ValType::Str)] },
+    WireEvent { name: "EntityRemoved", tag: Some(14), fields: &[("entity_id", ValType::U32)] },
+    WireEvent { name: "FaceGraphicsInfo", tag: Some(53), fields: &[("entity_id", ValType::U32), ("graphics_str", ValType::Str)] },
+    WireEvent { name: "FaceGraphicsRequest", tag: Some(52), fields: &[("entity_id", ValType::U32), ("graphics_str", ValType::Str)] },
+    WireEvent { name: "FunctionActive", tag: Some(36), fields: &[("owner_id", ValType::U32), ("active_tick", ValType::U32)] },
+    WireEvent { name: "FunctionFire", tag: Some(33), fields: &[("soldier_id", ValType::U32)] },
+    WireEvent { name: "FunctionFireRequest", tag: Some(32), fields: &[("player_id", ValType::U32)] },
+    WireEvent { name: "FunctionInfo", tag: Some(35), fields: &[("owner_id", ValType::U32), ("function", ValType::Str), ("corrected_function", ValType::OptStr)] },
     WireEvent { name: "FunctionModeChangeRequest", tag: Some(19), fields: &[] },
     WireEvent { name: "FunctionModeInfo", tag: Some(46), fields: &[("function_mode", ValType::Str)] },
-    WireEvent { name: "FunctionPoints", tag: Some(37), fields: &[("owner_id", ValType::I64), ("start_x", ValType::F64), ("start_y", ValType::F64), ("end_x", ValType::F64)] },
-    WireEvent { name: "FunctionUpdateRequest", tag: Some(34), fields: &[("player_id", ValType::I64), ("function", ValType::Str)] },
+    WireEvent { name: "FunctionPoints", tag: Some(37), fields: &[("owner_id", ValType::U32), ("start_x", ValType::F64), ("start_y", ValType::F64), ("end_x", ValType::F64)] },
+    WireEvent { name: "FunctionUpdateRequest", tag: Some(34), fields: &[("player_id", ValType::U32), ("function", ValType::Str)] },
     WireEvent { name: "FunctionsCalculated", tag: Some(38), fields: &[] },
     WireEvent { name: "GameHeartbeat", tag: Some(63), fields: &[] },
     WireEvent { name: "GameInfo", tag: Some(62), fields: &[("game_info", ValType::GameInfo)] },
@@ -2624,40 +2617,40 @@ pub const WIRE_SPEC: &[WireEvent] = &[
     WireEvent { name: "GameRemoved", tag: Some(64), fields: &[("game_address", ValType::Str)] },
     WireEvent { name: "GameStartRequest", tag: Some(31), fields: &[] },
     WireEvent { name: "GameStateInfo", tag: Some(30), fields: &[("game_state", ValType::Str)] },
-    WireEvent { name: "HatGraphicsInfo", tag: Some(55), fields: &[("entity_id", ValType::I64), ("graphics_str", ValType::Str)] },
-    WireEvent { name: "HatGraphicsRequest", tag: Some(54), fields: &[("entity_id", ValType::I64), ("graphics_str", ValType::Str)] },
-    WireEvent { name: "LifeInfo", tag: Some(27), fields: &[("entity_id", ValType::I64), ("alive", ValType::Bool)] },
-    WireEvent { name: "LifeQueuedDeath", tag: Some(28), fields: &[("entity_id", ValType::I64), ("tick", ValType::I64)] },
+    WireEvent { name: "HatGraphicsInfo", tag: Some(55), fields: &[("entity_id", ValType::U32), ("graphics_str", ValType::Str)] },
+    WireEvent { name: "HatGraphicsRequest", tag: Some(54), fields: &[("entity_id", ValType::U32), ("graphics_str", ValType::Str)] },
+    WireEvent { name: "LifeInfo", tag: Some(27), fields: &[("entity_id", ValType::U32), ("alive", ValType::Bool)] },
+    WireEvent { name: "LifeQueuedDeath", tag: Some(28), fields: &[("entity_id", ValType::U32), ("tick", ValType::U32)] },
     WireEvent { name: "LockInfo", tag: Some(69), fields: &[("lock", ValType::Bool)] },
     WireEvent { name: "LockRequest", tag: Some(68), fields: &[("lock", ValType::Bool)] },
-    WireEvent { name: "NameInfo", tag: Some(60), fields: &[("entity_id", ValType::I64), ("name", ValType::Str)] },
-    WireEvent { name: "NameRequest", tag: Some(59), fields: &[("entity_id", ValType::I64), ("name", ValType::Str)] },
-    WireEvent { name: "NewBotRequest", tag: Some(9), fields: &[("connection_id", ValType::I64), ("level", ValType::I64)] },
-    WireEvent { name: "NewConnection", tag: Some(5), fields: &[("connection_id", ValType::I64)] },
+    WireEvent { name: "NameInfo", tag: Some(60), fields: &[("entity_id", ValType::U32), ("name", ValType::Str)] },
+    WireEvent { name: "NameRequest", tag: Some(59), fields: &[("entity_id", ValType::U32), ("name", ValType::Str)] },
+    WireEvent { name: "NewBotRequest", tag: Some(9), fields: &[("connection_id", ValType::U32), ("level", ValType::U32)] },
+    WireEvent { name: "NewConnection", tag: Some(5), fields: &[("connection_id", ValType::U32)] },
     WireEvent { name: "NewConnectionRequest", tag: Some(4), fields: &[("major_version", ValType::Str), ("minor_version", ValType::Str)] },
-    WireEvent { name: "NewPlayerRequest", tag: Some(8), fields: &[("connection_id", ValType::I64)] },
-    WireEvent { name: "PlayerInfo", tag: Some(13), fields: &[("player_id", ValType::I64), ("connection_id", ValType::I64)] },
-    WireEvent { name: "PosInfo", tag: Some(26), fields: &[("entity_id", ValType::I64), ("pos_x", ValType::F64), ("pos_y", ValType::F64), ("radius", ValType::F64)] },
-    WireEvent { name: "QueueDestroyObstacle", tag: Some(42), fields: &[("pos_x", ValType::F64), ("pos_y", ValType::F64), ("radius", ValType::F64), ("tick", ValType::I64)] },
-    WireEvent { name: "RankInfo", tag: Some(67), fields: &[("entity_id", ValType::I64), ("rank", ValType::OptI64)] },
-    WireEvent { name: "RankRequest", tag: Some(66), fields: &[("entity_id", ValType::I64), ("rank", ValType::OptI64)] },
-    WireEvent { name: "RemovePlayerRequest", tag: Some(12), fields: &[("player_id", ValType::I64)] },
-    WireEvent { name: "RemoveSoldierRequest", tag: Some(17), fields: &[("player_id", ValType::I64)] },
-    WireEvent { name: "RemoveTeam", tag: Some(25), fields: &[("entity_id", ValType::I64)] },
-    WireEvent { name: "SkinGraphicsInfo", tag: Some(51), fields: &[("entity_id", ValType::I64), ("graphics_str", ValType::Str)] },
-    WireEvent { name: "SkinGraphicsRequest", tag: Some(50), fields: &[("entity_id", ValType::I64), ("graphics_str", ValType::Str)] },
-    WireEvent { name: "SoldierInfo", tag: Some(15), fields: &[("soldier_id", ValType::I64), ("player_id", ValType::I64)] },
-    WireEvent { name: "Subscribe", tag: Some(3), fields: &[("subscriber_id", ValType::I64), ("subscribed_event_type", ValType::Str)] },
-    WireEvent { name: "TargetInfo", tag: Some(23), fields: &[("target_id", ValType::I64)] },
-    WireEvent { name: "TeamInfo", tag: Some(24), fields: &[("entity_id", ValType::I64), ("team", ValType::Str)] },
-    WireEvent { name: "Tick", tag: Some(0), fields: &[("current_tick", ValType::I64)] },
-    WireEvent { name: "TickReply", tag: Some(2), fields: &[("current_tick", ValType::I64)] },
+    WireEvent { name: "NewPlayerRequest", tag: Some(8), fields: &[("connection_id", ValType::U32)] },
+    WireEvent { name: "PlayerInfo", tag: Some(13), fields: &[("player_id", ValType::U32), ("connection_id", ValType::U32)] },
+    WireEvent { name: "PosInfo", tag: Some(26), fields: &[("entity_id", ValType::U32), ("pos_x", ValType::F64), ("pos_y", ValType::F64), ("radius", ValType::F64)] },
+    WireEvent { name: "QueueDestroyObstacle", tag: Some(42), fields: &[("pos_x", ValType::F64), ("pos_y", ValType::F64), ("radius", ValType::F64), ("tick", ValType::U32)] },
+    WireEvent { name: "RankInfo", tag: Some(67), fields: &[("entity_id", ValType::U32), ("rank", ValType::OptU32)] },
+    WireEvent { name: "RankRequest", tag: Some(66), fields: &[("entity_id", ValType::U32), ("rank", ValType::OptU32)] },
+    WireEvent { name: "RemovePlayerRequest", tag: Some(12), fields: &[("player_id", ValType::U32)] },
+    WireEvent { name: "RemoveSoldierRequest", tag: Some(17), fields: &[("player_id", ValType::U32)] },
+    WireEvent { name: "RemoveTeam", tag: Some(25), fields: &[("entity_id", ValType::U32)] },
+    WireEvent { name: "SkinGraphicsInfo", tag: Some(51), fields: &[("entity_id", ValType::U32), ("graphics_str", ValType::Str)] },
+    WireEvent { name: "SkinGraphicsRequest", tag: Some(50), fields: &[("entity_id", ValType::U32), ("graphics_str", ValType::Str)] },
+    WireEvent { name: "SoldierInfo", tag: Some(15), fields: &[("soldier_id", ValType::U32), ("player_id", ValType::U32)] },
+    WireEvent { name: "Subscribe", tag: Some(3), fields: &[("subscriber_id", ValType::U32), ("subscribed_event_type", ValType::Str)] },
+    WireEvent { name: "TargetInfo", tag: Some(23), fields: &[("target_id", ValType::U32)] },
+    WireEvent { name: "TeamInfo", tag: Some(24), fields: &[("entity_id", ValType::U32), ("team", ValType::Str)] },
+    WireEvent { name: "Tick", tag: Some(0), fields: &[("current_tick", ValType::U32)] },
+    WireEvent { name: "TickReply", tag: Some(2), fields: &[("current_tick", ValType::U32)] },
     WireEvent { name: "TickRequest", tag: Some(1), fields: &[] },
     WireEvent { name: "TimeModeChangeRequest", tag: Some(21), fields: &[] },
     WireEvent { name: "TimeModeInfo", tag: Some(48), fields: &[("time_mode", ValType::Str)] },
-    WireEvent { name: "TurnCountInfo", tag: Some(58), fields: &[("turn_count", ValType::I64)] },
-    WireEvent { name: "TurnInfo", tag: Some(43), fields: &[("player_id", ValType::I64), ("soldier_id", ValType::I64)] },
-    WireEvent { name: "TurnLimitInfo", tag: Some(57), fields: &[("turn_limit", ValType::OptI64)] },
+    WireEvent { name: "TurnCountInfo", tag: Some(58), fields: &[("turn_count", ValType::U32)] },
+    WireEvent { name: "TurnInfo", tag: Some(43), fields: &[("player_id", ValType::U32), ("soldier_id", ValType::U32)] },
+    WireEvent { name: "TurnLimitInfo", tag: Some(57), fields: &[("turn_limit", ValType::OptU32)] },
     WireEvent { name: "TurnModeChangeRequest", tag: Some(20), fields: &[] },
     WireEvent { name: "TurnModeInfo", tag: Some(47), fields: &[("turn_mode", ValType::Str)] },
     WireEvent { name: "VersionInfo", tag: Some(65), fields: &[("version", ValType::Str), ("system", ValType::Str)] },
@@ -2682,21 +2675,12 @@ pub fn wire_field_order(name: &str) -> Option<Vec<&'static str>> {
 /// `{"r":149,"g":5,"b":62}` 一致。⚠️ `docs/07` §3.2 记的字段名 `rgb` 是**错的**
 /// （`.rodata` 里确实有 `rgb` 这三个连续字节，但那只是 `r`/`g`/`b` 三个 1 字节
 /// 字面量在内存里紧挨着，`strings` 会把它读成一条）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct GraphwarColor {
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-}
+pub use crate::graphwar_color_manager::GraphwarColor;
 
 impl GraphwarColor {
-    pub const fn new(r: u8, g: u8, b: u8) -> Self {
-        Self { r, g, b }
-    }
-
     /// `{"r":..,"g":..,"b":..}`（键序 = 二进制里的 `serialize_field` 顺序）。
     pub fn to_json(&self) -> String {
-        format!(r#"{{"r":{},"g":{},"b":{}}}"#, self.r, self.g, self.b)
+        serde_json::to_string(self).expect("three u8 color channels")
     }
 
     /// `{"r":..,"g":..,"b":..}` 的三个通道。
@@ -2708,11 +2692,7 @@ impl GraphwarColor {
     /// ⚠️ 这里**没有**变体名闸：本结构体是 `ColorInfo.color` 的值（不是事件），
     /// `tests/wire_format.rs` 用 `{"X":{"r":…}}` 这种合成外壳解它。
     pub fn parse(m: &RawMessage) -> Option<Self> {
-        Some(Self {
-            r: as_u8_literal(top_level_value(&m.body, "r")?)?,
-            g: as_u8_literal(top_level_value(&m.body, "g")?)?,
-            b: as_u8_literal(top_level_value(&m.body, "b")?)?,
-        })
+        serde_json::from_str(&format!("{{{}}}", m.body)).ok()
     }
 }
 
@@ -2724,46 +2704,16 @@ impl GraphwarColor {
 /// turn_mode, time_mode, locked`（`tools/wire_fields.py --struct 0x5060d0`；与真实 LAN 广播
 /// 报文逐字节一致 —— `docs/07` §1、`docs/06-verification.md` (6-109.4)）。
 ///
-/// ## 形态归属（T66，`docs/06-verification.md` (6-112)）
-///
-/// **权威形态 = [`crate::events::GameInfo`]**（该文件是原版 `graphwar_game_info` 模块的结构体本体，
-/// 经 [`crate::graphwar_game_info`] 再导出）。本模块**不再定义第二个 `GameInfo`**：
-/// 这里是 `pub use` 的**同一类型**，只额外提供两个**线上进出口**：
-/// * [`GameInfo::to_json`] —— serde 的 `Serialize`（键序 = `0x5060d0` 的 `serialize_field` 顺序）；
-/// * [`GameInfo::parse`] —— serde 的 `Deserialize`（5 个枚举字段按**变体名**严格解析，
-///   未知名字 ⇒ `None`，与 serde「未知变体 = 反序列化失败」同口径）。
-///
-/// `Broadcast` 是本类型的**别名**（LAN 广播是裸对象、事件负载是 `{"GameInfo":{"game_info":…}}`，
-/// 两者在原版里用的是同一个结构体）⇒ 我方 `GameInfo` 的结构体**定义数：3 → 1**。
-///
-/// **字段类型**（逐位证据见 `docs/06-verification.md` (6-109.4)）：5 个枚举（`GameState`/`AxisMode`/`FunctionMode`/
-/// `TurnMode`/`TimeMode`）+ `current_player_count: u32`（4 字节 + itoa u32 路径）+ `address: String`
-/// （原版是 32 字节 / 1 字节 tag / 2 变体的枚举，形状 = 观测、身份 = 推断 ⇒ 仍用 `String` 并登记）。
-///
-/// ⚠️ 注意与 [`LockInfo`]/[`LockRequest`] 的字段名**不同**：这里是 `locked`，那两条是 `lock`。
-pub use crate::events::GameInfo;
+/// 结构体与 serde 派生均在原版符号对应的模块。LAN 广播使用裸对象，
+/// 事件使用 `GameInfoEvent.game_info`。两侧的地址都必须解码为 `SocketAddr`。
+pub use crate::graphwar_game_info::GameInfo;
 
 impl GameInfo {
     /// 键序 = 二进制里的 `serialize_field` 顺序（9 个，`docs/06-verification.md` (6-109.4)）。
     ///
     /// 串按 JSON 规则转义（与 serde_json 对 `String` 的表示一致）；枚举写变体名；布尔小写。
     pub fn to_json(&self) -> String {
-        format!(
-            concat!(
-                r#"{{"room_name":{},"game_state":{},"current_player_count":{},"#,
-                r#""address":{},"axis_mode":{},"function_mode":{},"#,
-                r#""turn_mode":{},"time_mode":{},"locked":{}}}"#
-            ),
-            json_str(&self.room_name),
-            json_str(self.game_state.as_str()),
-            self.current_player_count,
-            json_str(&self.address),
-            json_str(self.axis_mode.as_str()),
-            json_str(self.function_mode.as_str()),
-            json_str(self.turn_mode.as_str()),
-            json_str(self.time_mode.as_str()),
-            self.locked,
-        )
+        serde_json::to_string(self).expect("GameInfo has no fallible fields")
     }
 
     /// 解析（两种输入形态见 [`JsonObject`]）：广播 = 整段对象文本，
@@ -2789,35 +2739,13 @@ impl GameInfo {
     /// 是 `u32` 范围；缺任何必填字段 ⇒ `None`；**多余字段忽略**（serde derive 默认）。
     pub fn parse(obj: impl JsonObject) -> Option<Self> {
         let text = obj.json_object_text().trim();
-        let body = if obj.is_event_payload() {
-            // 事件负载：`{"game_info":{…}}` 就下钻一层；否则体本身就是 9 字段结构体。
-            match top_level_value(text, "game_info") {
-                Some(raw) => object_body(raw)?,
-                None => text,
-            }
-        } else {
-            // 线上裸对象原文（LAN 数据报）：必须是完整对象字面量，**绝不下钻**。
-            object_body(text)?
-        };
-        Some(Self {
-            room_name: top_str_unescaped(body, "room_name")?,
-            game_state: crate::turnstate::GameState::from_str(&top_str_unescaped(body, "game_state")?)?,
-            current_player_count: u32::try_from(top_int(body, "current_player_count")?).ok()?,
-            address: top_str_unescaped(body, "address")?,
-            axis_mode: crate::graphwar_mode_manager::AxisMode::from_str(&top_str_unescaped(
-                body, "axis_mode",
-            )?)?,
-            function_mode: crate::graphwar_mode_manager::FunctionMode::from_str(
-                &top_str_unescaped(body, "function_mode")?,
-            )?,
-            turn_mode: crate::graphwar_turn_manager::TurnMode::from_str(&top_str_unescaped(
-                body, "turn_mode",
-            )?)?,
-            time_mode: crate::graphwar_mode_manager::TimeMode::from_str(&top_str_unescaped(
-                body, "time_mode",
-            )?)?,
-            locked: top_bool(body, "locked")?,
-        })
+        if !obj.is_event_payload() {
+            return serde_json::from_str(text).ok();
+        }
+        match top_level_value(text, "game_info") {
+            Some(raw) => serde_json::from_str(raw).ok(),
+            None => serde_json::from_str(&format!("{{{text}}}")).ok(),
+        }
     }
 }
 

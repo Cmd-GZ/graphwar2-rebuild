@@ -78,7 +78,7 @@ fn replay_endpoints_and_original_point_vectors() {
             for source in [team, mode, info] {
                 assert!(source < index);
                 let event = GraphwarEvent::deserialize(events[source].as_bytes()).unwrap();
-                host.dispatch_graphwar_event(event).unwrap();
+                host.dispatch_graphwar_event(event);
                 client.event_handler.process_events();
             }
             let event = GraphwarEvent::deserialize(events[index].as_bytes()).unwrap();
@@ -94,7 +94,7 @@ fn replay_endpoints_and_original_point_vectors() {
                 end.to_bits()
             );
             assert!(functions.borrow().get_function_points(sid).is_none());
-            host.dispatch_graphwar_event(event).unwrap();
+            host.dispatch_graphwar_event(event);
             client.event_handler.process_events();
             let points = functions.borrow().get_function_points(sid).unwrap();
             let data = point_bytes(&points);
@@ -142,7 +142,7 @@ fn replay_endpoints_and_original_point_vectors() {
                 };
                 p.end_x = literal["FunctionPoints"]["end_x"].as_f64().unwrap();
                 assert_ne!(end.to_bits(), p.end_x.to_bits(), "{label}");
-                host.dispatch_graphwar_event(event).unwrap();
+                host.dispatch_graphwar_event(event);
                 client.event_handler.process_events();
                 let ctrl = functions.borrow().get_function_points(sid).unwrap();
                 if ctrl.len() != expected || !point_bytes(&ctrl).starts_with(&data) {

@@ -422,20 +422,20 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                     Err(_) => {
                         // 0x45b4b8..0x45b4fd。读错误经同一上行分派入口，不刷新时间。
                         let removal = GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-                            connection_id: i64::from(id),
+                            connection_id: id,
                             reason: None,
                         });
-                        let _ = host.dispatch_graphwar_event(id, removal);
+                        host.dispatch_graphwar_event(id, removal);
                         break;
                     }
                 };
-                let _ = host.dispatch_graphwar_event(id, event);
+                host.dispatch_graphwar_event(id, event);
                 if let Some(tick) = host.stream_tick_replies.pop() {
                     // 0x3dee00 的直接回复不走广播，也不因写失败追加断线。
                     Self::send(
                         stream,
                         &GraphwarEvent::TickReply(TickReplyEvent {
-                            current_tick: i64::from(tick),
+                            current_tick: tick,
                         }),
                     );
                 }

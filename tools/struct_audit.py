@@ -1015,7 +1015,7 @@ def cmd_structs(p, args):
 #   * 非 serde  ⇒ 用 `cmd_structs` 的同一判据现场算窗口下界（只有下界 ⇒ unknown）。
 AUDIT2_SERDE = [
     # (结构体, 我方文件（**权威形态**所在）, 我方类型名, Serialize 地址, E1 名串槽说明)
-    ("GameInfo", "src/events.rs", "GameInfo", 0x5060D0),
+    ("GameInfo", "src/graphwar_game_info.rs", "GameInfo", 0x5060D0),
 ]
 AUDIT2_ENUM = [
     # (枚举, 我方文件, 我方类型名, 单态地址, 枚举 Serialize 实现地址)
@@ -1152,13 +1152,10 @@ def cmd_tsv2(p, args):
     e1 = {n: (k, v, s) for n, k, v, s in p.serde_names()}
 
     # ---- (1) serde 负载：GameInfo ----
-    # T66：权威形态在 `src/events.rs`（5 个真枚举 + u32 + address String），
-    # `src/_scaffold/protocol.rs` 只剩一个 **JSON 视图**（枚举字段用线上串承载，
-    # `Broadcast` 是它的别名）⇒ 「我方字段集」按**权威形态**列，视图单独在备注里点明。
     for name, ours_path, ours_ty, serf in AUDIT2_SERDE:
         lay = serde_layout(p, serf)
         bnames = [r["name"] for r in lay]
-        mine = ours_struct.get("GameInfo")  # 取 `src/events.rs` 那份（_scaffold 不在 allsrc 里）
+        mine = next((r for r in rust_structs([os.path.join(REPO, ours_path)]) if r[0] == ours_ty), None)
         ofields = [f for f, _ in mine[2]] if mine else []
         otypes = dict(mine[2]) if mine else {}
         k, sva, slot = e1.get(name, (None, None, None))
@@ -1173,8 +1170,11 @@ def cmd_tsv2(p, args):
         for r in lay:
             kk = r["kind"]["kind"]
             t = otypes.get(r["name"], "")
-            if r["off"] == 0x18:
-                ok.append("%s@0x18 我方 `String`(24B)（原版 32 字节枚举，身份=推断，登记）" % r["name"])
+            if r["name"] == "address":
+                if r["off"] == 0x18 and t.split("::")[-1] == "SocketAddr":
+                    ok.append("address@+24 SocketAddr（32B，类型名为推断）")
+                else:
+                    bad.append("address 偏移或类型不一致 %s %s" % (r["off"], t))
             elif r["name"] in WANT_TY:
                 if WANT_TY[r["name"]] in t:
                     ok.append("%s=%s ✅" % (r["name"], WANT_TY[r["name"]]))
@@ -1186,14 +1186,8 @@ def cmd_tsv2(p, args):
                 else:
                     bad.append("%s@%s：u32（4 字节），我方 `%s`" % (r["name"], fmt(r["off"]), t or "?"))
         judge = "match" if (len(bnames) == len(ofields) == (k or -1) and bnames == ofields and not bad) else "mismatch"
-        note = ("**字段数/键序 match；5 个枚举字段已落地成真类型**（T66）：" + "；".join(ok)
-                if not bad else "**类型 mismatch**：" + "；".join(bad))
-        note += ("｜**我方 3 处 → 1 处（T66，lead 授权后达成）**：结构体定义只剩 `src/events.rs` 一处"
-                 "（本行「我方字段集」列）；`src/_scaffold/protocol.rs` 里的是 `pub use crate::events::GameInfo;`"
-                 "（**同一类型**，只提供 serde 两个进出口 `to_json`/`parse`），`Broadcast` 是该类型的**别名**"
-                 "（原版只有一个 `struct GameInfo`）。达成条件 = lead 批准改 `tests/wire_format.rs` 的 "
-                 "`\"Timers1m\"` 错字（真值 `Timer1m`）+ `_scaffold/broker.rs` 的 `i64`→`u32`")
-        note += "｜**仍登记**：`address` 身份（32B/1B tag/2 变体，形状=观测、身份=推断）"
+        note = "；".join(bad or ok)
+        note += "｜0x5041b0 解码的九字段位置、地址格式与数值边界见 docs/06 §29"
         rows.append([name,
                      "%s（`GameInfo`，**唯一结构体定义**；`_scaffold/protocol.rs` 里是同一类型的 `pub use` + serde 进出口，`Broadcast` = 别名）" % ours_path,
                      "%d 字段：%s" % (len(ofields), ",".join("%s:%s" % (f, t) for f, t in mine[2]) if mine else "?"),
@@ -1359,7 +1353,7 @@ def cmd_tsv2(p, args):
     rows.sort(key=lambda r: (r[0].lower(), r[1]))
     head = [
         "# struct_audit2.tsv —— T56 数据结构审计表（第二轮；T66 第三轮**重算**：GameInfo 枚举落地 + 3 处形态 2 处 + E8 上界）",
-        "# 重算：../.reference/venv/bin/python tools/struct_audit.py tsv2        只校验：tsv2 --check",
+        "# 重算：.reference/venv/bin/python tools/struct_audit.py tsv2        只校验：tsv2 --check",
         "# 预注册：fixtures/struct_audit_plan2.txt（判据 E1–E7，第一轮）与 fixtures/struct_audit_plan3.txt（E8 上界 + 本轮改法，先于本表提交）",
         "#",
         "# 列：结构体 | 我方定义位置 | 我方字段集 | 二进制证据(地址→指令/串/单态/跳表) | 二进制字段集 | 判定 | 依据档 | 备注",
@@ -1610,18 +1604,13 @@ def cmd_tsv4(p, args):
     # ---- ⑥ address 身份 ----
     rows.append([
         "⑥ `GameInfo.address` 身份",
-        "`src/events.rs` 的 `GameInfo::address: String`（24B）",
-        "E3 `layout 0x5060d0`：`address` off=**0x18**、类型类单态 **0x3cbab0**（`layout` 判「未命中已知指纹」）；"
-        "0x18 起的下一个字段 `current_player_count` off=**0x38** ⇒ 占 **0x18..0x38 = 32 字节**（E3 逐位）；"
-        "单态体 **0x3cbab0**：`cmp byte ptr [rdi+8], 1`（**1 字节判别/状态**）、"
-        "`mov byte ptr [rax+rsi], 0x2c`（向 String 追加 `','` 分隔符）、`mov byte ptr [rdi+8], 2`"
-        "⇒ 被序列化的是一个**带 1 字节 tag 的复合值**（不是裸 `String`）",
+        "src/graphwar_game_info.rs 的 GameInfo.address（%s）" %
+        dict(_ours_layout(os.path.join(REPO, "src", "graphwar_game_info.rs"), "GameInfo")[1]).get("address", "?"),
+        "E3 0x5060d0 的 address@+24 至 current_player_count@+56 占 32 B。"
+        "0x5041b0 以 0/1 区分 IPv4 和 IPv6，0x504500 保留数值 scope ID，规范化 IPv6 写法。",
         "推断",
         "观测（形状）+ 推断（身份）",
-        "身份 `SocketAddr` **仍未证**：缺 ① x86 侧 `core::net::socket_addr::*` 的名字映射"
-        "（arm64 `.symtab` 有这些名，但现成符号桥 `sym_match.py` 只匹配提到 `graphwarrust` 的符号，"
-        "扩它会变成第二个工具 ⇒ 本轮不做）；② 构造点把 32 字节当整体读写的指令（两个已知 GameInfo 调用者"
-        "`0x3cbdb0`/`0x457790` 里都没有 32 字节整体写）⇒ **不许写成结论**",
+        "tools/event_layout_oracle.py 复核两个事件的地址、端口、scope 和错误路径。源码类型名无直接符号。",
     ])
 
     # ---- ⑦ PatternSegment 窗口归属 ----
@@ -1642,7 +1631,7 @@ def cmd_tsv4(p, args):
 
     head = [
         "# struct_audit4.tsv —— T78 数据结构审计表（第四轮：`docs/06-verification.md` (6-119.9) 的 6 条遗留）",
-        "# 重算/校验：`../.reference/venv/bin/python tools/struct_audit.py tsv4` / `tsv4 --check`",
+        "# 重算/校验：`.reference/venv/bin/python tools/struct_audit.py tsv4` / `tsv4 --check`",
         "# 预注册：fixtures/struct_audit_plan4.txt（判据 E1–E8 + 本轮 E8b 完整版 + 期望值，先于本表提交）",
         "#",
         "# 列：目标 | 我方 | 二进制证据（地址→指令/槽/单态） | 判定 | 依据档 | 卡点/下一步",
@@ -1912,12 +1901,12 @@ def main(argv):
 # 枚举各自一个单态（`AxisMode`/`FunctionMode`/`TurnMode`/`TimeMode`/`GameState`/
 # `GraphwarTeam`/`EffectType` 各一个），所以"枚举字段"是可判定的、不是猜的。
 MONO_CLASS = {
-    0x3cc060: "整数族 serialize（i64/u64/usize 单态）",
+    0x3cc060: "u32",
     0x3cb250: "String",
-    0x3cbab0: "另一个串类型（与 String 单态不同）",
+    0x3cbab0: "SocketAddr",
     0x3cb760: "f64",
     0x3cbb80: "bool",
-    0x3cc4b0: "Option<i64>",
+    0x3cc4b0: "Option<u32>",
     0x3cb440: "Option<String>",
     0x3cb330: "enum EffectType",
     0x3cb560: "enum AxisMode",
@@ -1931,14 +1920,14 @@ MONO_CLASS = {
 }
 # 我方 `ValType` → 与二进制类型类的相容集合（ValType 只描述**线上值的形状**）
 VALUETYPE_OK = {
-    "I64": {"整数族 serialize（i64/u64/usize 单态）"},
+    "U32": {"u32"},
     "U8": {"u8"},
     "F64": {"f64"},
     "Bool": {"bool"},
-    "Str": {"String", "另一个串类型（与 String 单态不同）",
+    "Str": {"String", "SocketAddr",
             "enum AxisMode", "enum FunctionMode", "enum TurnMode", "enum TimeMode",
             "enum GameState", "enum GraphwarTeam", "enum EffectType"},
-    "OptI64": {"Option<i64>"},
+    "OptU32": {"Option<u32>"},
     "OptStr": {"Option<String>"},
     "Color": {"GraphwarColor"},
     "GameInfo": {"GameInfo"},
@@ -1991,21 +1980,14 @@ def _payload_rows(p, rows):
         names = [t[0] for t in tri]
         ev = "E2 ser=%s: %s" % (fmt(f), ", ".join(
             "%s@%s(mono=%s)" % (t[0], fmt(t[1]), fmt(t[4]) if t[4] else "?") for t in tri))
-        if name == "GameInfo":
-            ours = "src/_scaffold/protocol.rs:1844（`GameInfo`）+ src/events.rs:356（同名第二处）"
-            ofields = ("room_name,g ame_state,current_player_count,address,axis_mode,"
-                       "function_mode,turn_mode,time_mode,locked").replace("g ame", "game")
-            note = ("**类型不一致（登记不改）**：二进制 5 个枚举字段（game_state=enum GameState、"
-                    "axis_mode/function_mode/turn_mode/time_mode 各一个独立单态）+ "
-                    "current_player_count=整数族 + address 与 room_name **不是同一个串类型**；"
-                    "我方两处定义分别用 String/u8/… ⇒ 源码级差异")
-            judge = "match" if len(names) == 9 else "mismatch"
-        else:
-            ours = ("src/_scaffold/protocol.rs:1809 与 src/graphwar_color_manager.rs:261"
-                    "（同名两处，字段一致）")
-            ofields = "r,g,b（u8×3，偏移 0/1/2）"
-            note = "三字段与顺序、类型（u8 单态 0x3cc330）逐一相同；我方两处定义都是 r,g,b: u8"
-            judge = "match"
+        path = ("src/graphwar_game_info.rs" if name == "GameInfo"
+                else "src/graphwar_color_manager.rs")
+        line, fields = _ours_fields(path, name)
+        ours = "%s:%s（%s）" % (path, line, name)
+        ofields = ",".join(fields)
+        note = ("九字段中的整数、枚举和地址另经 0x5041b0 核对，见 docs/06 §29"
+                if name == "GameInfo" else "三通道单态 0x3cc330，0x5041b0 接受 0..=255")
+        judge = "match" if names == fields and fields else "mismatch"
         rows.append([name, ours, ofields, ev, "%d 字段" % len(names), judge, "逐位 E1+E2+E3", note])
     # EventInfo：只能从 visitor 读
     k, sva, slot = [(kk, v, s) for n, kk, v, s in p.serde_names() if n == "EventInfo"][0]
@@ -2020,15 +2002,16 @@ def _payload_rows(p, rows):
             if n not in [x[0] for x in names]:
                 names.append((n, va, L))
     first = vis[0][0] if vis else None
-    rows.append(["EventInfo", "(我方没有这个结构体)", "—",
+    line, actual = _ours_fields("src/graphwar_game_recorder.rs", "EventInfo")
+    found = {n for n, _, _ in names}
+    rows.append(["EventInfo", "src/graphwar_game_recorder.rs:%s" % line, ",".join(actual),
                  "E1 slot=%s→%s N=%d; E2 Deserialize visitor %s 读到 %s" % (
                      fmt(slot), fmt(sva), k, fmt(first) if first else "?",
                      ", ".join("%s@%s(len=%d)" % (n, fmt(v), L) for n, v, L in names) or "（无）"),
-                 "%d 字段：%s（**顺序与宽度未知**）" % (k, ",".join(n for n, _, _ in names)),
-                 "mismatch", "逐位 E1 + 观测 E2(仅集合)",
-                 "**我方缺这个结构体**；处置=登记。缺的证据：它的 `Serialize` 实现（全 .text 里"
-                 "没有函数按 `lea rsi/mov edx/.../call` 形状序列化 `event`+`tick`），"
-                 "⇒ 顺序与字段宽度要 frida 在构造点取样才能定"])
+                 "%d 字段：%s" % (k, ",".join(n for n, _, _ in names)),
+                 "unknown" if len(actual) == k and set(actual) == found else "mismatch",
+                 "逐位 E1 + 观测 E2(仅集合)",
+                 "此项只检验 visitor 给出的字段集合，顺序与宽度另见 struct_audit2.tsv"])
 
 
 def _ours_fields(path, name):
@@ -2085,18 +2068,25 @@ def _layout_rows(p, rows):
 def cmd_tsv(p, args):
     rows = []
     ours = _wire_spec()
+    payloads = {name: (loc, fields) for name, loc, fields in rust_structs(
+        [os.path.join(REPO, "src", "graphwar_event.rs")])}
     wf = _wire_fields_json(p)
     e1 = {n: (k, v, s) for n, k, v, s in p.serde_names()}
     for e in wf["events"]:
         wname = e["event"]
         sname = e["struct"]
         nl, ofields = ours.get(wname, (None, []))
-        onames = [f for f, _ in ofields]
+        location, fields = payloads[sname]
+        onames = [f for f, _ in fields]
         bnames = list(e["fields"])
         monos = e["field_monos"]
         bad_type = []
-        for (f, t), mo in zip(ofields, monos):
+        if [f for f, _ in ofields] != onames:
+            bad_type.append("WIRE_SPEC 字段与事件载荷定义不同")
+        for (f, t), mo, (_, ty) in zip(ofields, monos, fields):
             cls = MONO_CLASS.get(int(mo, 16) if isinstance(mo, str) else mo, "?")
+            if cls != "?" and ty != cls.removeprefix("enum "):
+                bad_type.append("%s:载荷%s≠%s" % (f, ty, cls))
             if cls != "?" and cls not in VALUETYPE_OK.get(t, set()):
                 bad_type.append("%s:我方%s≠%s" % (f, t, cls))
         k, sva, slot = e1.get(sname, (e["n"], None, None))
@@ -2104,12 +2094,12 @@ def cmd_tsv(p, args):
                  else "E1 slot=%s→%s N=%d" % (fmt(slot), fmt(sva), e["n"]))
         judge = "match" if (len(onames) == len(bnames) == e["n"] and onames == bnames
                             and not bad_type) else "mismatch"
-        note = ""
+        note = "载荷字段类型 " + ", ".join(ty for _, ty in fields)
         if bad_type:
             note = "类型冲突：" + "; ".join(bad_type)
         elif not bnames:
             note = "空体事件：没有 `struct … with N elements` 串（0 字段结构体走 `expecting` 短形式）"
-        rows.append([sname, "src/_scaffold/protocol.rs:%s（WIRE_SPEC/%s）" % (nl, wname),
+        rows.append([sname, "%s + src/_scaffold/protocol.rs:%s（WIRE_SPEC/%s）" % (location, nl, wname),
                      ",".join(onames) or "（0 字段）",
                      "%s; E2 ser=%s: %s" % (
                          e1txt, fmt(e["func"]),
@@ -2122,13 +2112,13 @@ def cmd_tsv(p, args):
 
     head = [
         "# struct_audit.tsv —— T32 数据结构审计表",
-        "# 重算：../.reference/venv/bin/python tools/struct_audit.py tsv           只校验：tsv --check",
+        "# 重算：.reference/venv/bin/python tools/struct_audit.py tsv           只校验：tsv --check",
         "# 预注册（判据 + 清单 + 我方字段数）：fixtures/struct_audit_plan.txt（先于本表提交）",
         "#",
         "# 列：结构体 | 我方定义位置 | 我方字段集 | 二进制证据(地址→指令/串/单态) | 二进制字段集 | 判定 | 依据档 | 备注",
         "# 判定 = **当前源码** vs 二进制的状态（按预注册：E1 的 N == 我方字段数 且 E2 的字段名顺序",
         "# 与我方一致 ⇒ match）。**本轮审计发现的偏差**写在备注：已修的会注明「审计发现=mismatch，改后=match」。",
-        "# 类型（E3 单态）**另设一列备注**，不参与 match/mismatch 判定（预注册里它是 E3 档）。",
+        "# 复核实际事件声明、WIRE_SPEC 与原版键序。类型冲突另记备注，详见 docs/06 §29。",
         "# 证据等级：逐位 = 串/表/指令里的编译期常量逐字节复核；观测 = 指令级偏移；推断 = 只有尺寸下限。",
         "# 地址口径：ELF vaddr（RVA）。Ghidra/REA 地址 = 本表地址 + 0x100000（只加一次）。",
     ]

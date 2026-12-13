@@ -1519,7 +1519,7 @@ impl RoomInfoUpdate {
 
         // `IpAddr::from_str("::1")` + 端口 ⇒ `[::1]:<port>`。
         let ip = IpAddr::from_str(ROOM_INFO_LOCAL_ADDR).expect("\"::1\" 是合法 IpAddr");
-        let address = SocketAddr::new(ip, local_port).to_string();
+        let address = SocketAddr::new(ip, local_port);
 
         let mut info = self.room_info.lock().expect("GameInfo mutex poisoned");
         info.room_name = room_name;
@@ -2212,7 +2212,7 @@ mod f3_room_info_update_tests {
         assert_eq!(info.room_name, "Alpha");
         assert_eq!(info.game_state, GameState::WaitingForFunctions);
         assert_eq!(info.current_player_count, 2);
-        assert_eq!(info.address, "[::1]:35245");
+        assert_eq!(info.address.to_string(), "[::1]:35245");
         assert_eq!(info.axis_mode, AxisMode::OnlyMain);
         assert_eq!(info.function_mode, FunctionMode::DiffEqFunction);
         assert_eq!(info.turn_mode, TurnMode::SimultaneousTurns);
@@ -2273,7 +2273,7 @@ mod f3_room_info_update_tests {
         assert_eq!(info.room_name, "Beta");
         assert_eq!(info.game_state, GameState::ExecutingResults);
         assert_eq!(info.current_player_count, 5);
-        assert_eq!(info.address, "[::1]:40000");
+        assert_eq!(info.address.to_string(), "[::1]:40000");
         assert_eq!(info.axis_mode, AxisMode::EveryFive);
         assert_eq!(info.function_mode, FunctionMode::NormalFunction);
         assert_eq!(info.turn_mode, TurnMode::SequentialTurns);

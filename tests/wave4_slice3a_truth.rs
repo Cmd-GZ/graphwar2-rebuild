@@ -502,14 +502,14 @@ fn replay_life_events_respect_pending_deaths_and_id_reuse() {
     let due = client.current_tick().wrapping_add(2);
     for id in [17, 33] {
         client.dispatch_inbound_event(GraphwarEvent::TeamInfo(TeamInfoEvent {
-            entity_id: id, team: "Team2".into(),
+            entity_id: id, team: gw2_rebuild::graphwar_team_manager::GraphwarTeam::Team2,
         }));
         client.dispatch_inbound_event(GraphwarEvent::LifeInfo(LifeInfoEvent {
             entity_id: id, alive: true,
         }));
         for _ in 0..2 {
             client.dispatch_inbound_event(GraphwarEvent::LifeQueuedDeath(LifeQueuedDeathEvent {
-                entity_id: id, tick: i64::from(due),
+                entity_id: id, tick: due,
             }));
         }
         // An early update is suppressed even for the rendering clock.
@@ -545,7 +545,7 @@ fn replay_tick_consumes_the_queued_radius_once() {
 
     let mut client = LiveGameClient::from_replay(Vec::new(), None, test_profile("Viewer"));
     let manager = client.module::<GraphwarObstacleManager>();
-    let tick = i64::from(client.current_tick()) + 2;
+    let tick = client.current_tick().wrapping_add(2);
     client.dispatch_inbound_event(GraphwarEvent::AddObstacle(AddObstacleEvent {
         pos_x: 0.0, pos_y: 0.0, radius: 2.0,
     }));

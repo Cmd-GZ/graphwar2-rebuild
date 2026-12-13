@@ -133,7 +133,7 @@ fn server_object_graph_and_subscriptions() {
     assert!(weak.ptr_eq(&h.borrow().weak_self));
     assert!(Rc::ptr_eq(&h.borrow().event_queue, &server.event_queue));
     assert_eq!(h.borrow().local_port, rows[20]["port"]);
-    assert_eq!(server.room_info.lock().unwrap().address, "[::1]:9876");
+    assert_eq!(server.room_info.lock().unwrap().address.to_string(), "[::1]:9876");
     // The room update reads managers, not a cached value of the queued payload.
     let gsm = module::<gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager>(&server);
     gsm.borrow_mut().set_name("new room");
@@ -288,7 +288,7 @@ fn local(v: &Value) -> QueuedEvent {
             tick: u("tick"),
         },
         "GameStateInfo" => GameStateInfo {
-            game_state: s("game_state"),
+            game_state: serde_json::from_value(e["game_state"].clone()).unwrap(),
         },
         "FunctionFire" => FunctionFire {
             soldier_id: u("soldier_id"),
@@ -333,24 +333,24 @@ fn local(v: &Value) -> QueuedEvent {
             effect_id: u("effect_id"),
             pos_x: f("pos_x"),
             pos_y: f("pos_y"),
-            effect_type: s("effect_type"),
+            effect_type: serde_json::from_value(e["effect_type"].clone()).unwrap(),
             start_tick: u("start_tick"),
         },
         "AxisModeInfo" => AxisModeInfo {
-            axis_mode: s("axis_mode"),
+            axis_mode: serde_json::from_value(e["axis_mode"].clone()).unwrap(),
         },
         "FunctionModeInfo" => FunctionModeInfo {
-            function_mode: s("function_mode"),
+            function_mode: serde_json::from_value(e["function_mode"].clone()).unwrap(),
         },
         "TurnModeInfo" => TurnModeInfo {
-            turn_mode: s("turn_mode"),
+            turn_mode: serde_json::from_value(e["turn_mode"].clone()).unwrap(),
         },
         "TimeModeInfo" => TimeModeInfo {
-            time_mode: s("time_mode"),
+            time_mode: serde_json::from_value(e["time_mode"].clone()).unwrap(),
         },
         "EndOfTurnInfo" => EndOfTurnInfo {
             end_of_turn_tick: u("end_of_turn_tick"),
-            time_mode: s("time_mode"),
+            time_mode: serde_json::from_value(e["time_mode"].clone()).unwrap(),
         },
         "GameNameInfo" => GameNameInfo {
             game_name: s("game_name"),
@@ -369,7 +369,7 @@ fn local(v: &Value) -> QueuedEvent {
         },
         "EntityEffectInfo" => EntityEffectInfo {
             entity_id: u("entity_id"),
-            effect_type: s("effect_type"),
+            effect_type: serde_json::from_value(e["effect_type"].clone()).unwrap(),
         },
         "TurnLimitInfo" => TurnLimitInfo { turn_limit: None },
         "TurnCountInfo" => TurnCountInfo {
@@ -431,7 +431,7 @@ fn feed(client: &mut GraphwarGameClient, buf: &[u8]) -> Value {
         ModuleContainerRemoteHost::new(client.event_queue.clone(), Rc::downgrade(&client.modules));
     for f in frames(buf) {
         let wire = GraphwarEvent::deserialize(&f[2..]).unwrap();
-        remote.dispatch_graphwar_event(wire).unwrap();
+        remote.dispatch_graphwar_event(wire);
     }
     client.event_handler.process_events();
     let m = client

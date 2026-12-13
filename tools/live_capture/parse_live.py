@@ -71,18 +71,18 @@ MASK_NAME_OF = {'name', 'player_name', 'room_name'}
 MASK_EVENTS = {'ChatMessage', 'ChatMessageRequest'}
 
 VALTYPE_OF_JSON = {
-    'bool': 'Bool', 'int': 'I64', 'float': 'F64', 'str': 'Str',
+    'bool': 'Bool', 'int': 'U32', 'float': 'F64', 'str': 'Str',
     'null': 'Null', 'object': 'Object', 'list': 'Array',
 }
 
 # WIRE_SPEC 里 ValType ↔ 实测 JSON 形态的相容关系（Option<...> 允许 null）
 COMPAT = {
     'Bool': {'bool'},
-    'I64': {'int'},
+    'U32': {'int'},
     'U8': {'int'},
     'F64': {'float', 'int'},
     'Str': {'str'},
-    'OptI64': {'int', 'null'},
+    'OptU32': {'int', 'null'},
     'OptStr': {'str', 'null'},
     'Color': {'object'},
     'GameInfo': {'object'},
@@ -344,6 +344,9 @@ def wire_spec_compare(parsed, spec):
         allowed = COMPAT.get(want_t[k], set())
         if actual not in allowed:
             problems.append('字段 %r 类型实测 %s，WIRE_SPEC 说 %s' % (k, actual, want_t[k]))
+        elif want_t[k] in ('U32', 'OptU32') and actual == 'int':
+            if not 0 <= dict(parsed['fields'])[k] <= 0xffffffff:
+                problems.append('字段 %r 超出 u32 范围' % k)
     return ('一致' if not problems else '不一致', '; '.join(problems) or '字段顺序与类型逐项相同')
 
 

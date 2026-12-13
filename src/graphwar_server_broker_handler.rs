@@ -102,8 +102,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::_scaffold::broker::{parse_game_info_event, parse_game_removed_event};
-use crate::_scaffold::protocol::{parse_frame_message, Broadcast};
+use crate::graphwar_event::GraphwarEvent;
+use crate::_scaffold::protocol::Broadcast;
 use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::server_broker_request_connection::{
     LiveTcpBrokerClient, CONNECT_TIMEOUT_SECS, VERSION,
@@ -509,45 +509,39 @@ impl GraphwarServerBrokerHandler {
     /// - `GameRemoved`：按 `game_address` 移除（**逐位**）；
     /// - `GameHeartbeat`：累加心跳计数并返回 `Some(Applied::Heartbeat)`（不改动房间表）。
     pub fn apply_event(&mut self, text: &str) -> Option<Applied> {
-        if let Some(info) = parse_game_info_event(text) {
-            match info.address.parse::<SocketAddr>() {
-                Ok(a) => {
-                    if info.game_state == GameState::Setup {
-                        self.rooms.insert(a, info);
-                        return Some(Applied::Inserted);
-                    }
-                    return Some(if self.rooms.remove(&a).is_some() {
-                        Applied::Removed
-                    } else {
-                        Applied::NotFound
-                    });
+        let address = match serde_json::from_str::<GraphwarEvent>(text) {
+            Ok(GraphwarEvent::GameInfo(event)) => {
+                let info = event.game_info;
+                if info.game_state == GameState::Setup {
+                    self.rooms.insert(info.address, info);
+                    return Some(Applied::Inserted);
                 }
-                Err(_) => {
-                    self.bad_address += 1;
-                    return None;
-                }
+                info.address
             }
-        }
-        if let Some(addr) = parse_game_removed_event(text) {
-            match addr.parse::<SocketAddr>() {
-                Ok(a) => {
-                    return Some(if self.rooms.remove(&a).is_some() {
-                        Applied::Removed
-                    } else {
-                        Applied::NotFound
-                    })
-                }
-                Err(_) => {
-                    self.bad_address += 1;
-                    return None;
-                }
+            Ok(GraphwarEvent::GameRemoved(event)) => event.game_address,
+            Ok(GraphwarEvent::GameHeartbeat(_)) => {
+                self.heartbeats_received += 1;
+                return Some(Applied::Heartbeat);
             }
-        }
-        if parse_game_heartbeat_event(text) {
-            self.heartbeats_received += 1;
-            return Some(Applied::Heartbeat);
-        }
-        None
+            Ok(_) => return None,
+            Err(_) => {
+                // Local diagnostic on rejected frames only. Invalid addresses
+                // never become room entries, even temporarily.
+                let data: serde_json::Value = serde_json::from_str(text).ok()?;
+                let address = data["GameInfo"]["game_info"]["address"]
+                    .as_str()
+                    .or_else(|| data["GameRemoved"]["game_address"].as_str());
+                if address.is_some_and(|s| s.parse::<SocketAddr>().is_err()) {
+                    self.bad_address += 1;
+                }
+                return None;
+            }
+        };
+        Some(if self.rooms.remove(&address).is_some() {
+            Applied::Removed
+        } else {
+            Applied::NotFound
+        })
     }
 
     /// `process`（arm64 `0x48a078`）的纯逻辑：把这一轮的事件全部吃进表。
@@ -641,7 +635,7 @@ impl GraphwarServerBrokerHandler {
 
 /// 判断一条 broker JSON 事件是否为 `{"GameHeartbeat":{...}}` 保活帧。
 pub fn parse_game_heartbeat_event(text: &str) -> bool {
-    parse_frame_message(text).is_some_and(|raw| raw.kind == "GameHeartbeat")
+    matches!(serde_json::from_str(text), Ok(GraphwarEvent::GameHeartbeat(_)))
 }
 
 /// 按名字取 [`FUNCTIONS`] 的一行。
@@ -662,7 +656,7 @@ mod tests {
             room_name: "Room".into(),
             game_state: crate::turnstate::GameState::Setup,
             current_player_count: 1,
-            address: address.into(),
+            address: address.parse().unwrap(),
             axis_mode: crate::graphwar_mode_manager::AxisMode::EveryUnit,
             function_mode: crate::graphwar_mode_manager::FunctionMode::NormalFunction,
             turn_mode: crate::graphwar_turn_manager::TurnMode::SequentialTurns,
@@ -746,7 +740,7 @@ mod tests {
     fn unrelated_events_are_ignored_and_bad_addresses_counted() {
         let mut h = GraphwarServerBrokerHandler::new();
         assert_eq!(h.apply_event("{\"TickRequest\":{}}"), None);
-        assert_eq!(h.apply_event(&info_event("not-an-address")), None);
+        assert_eq!(h.apply_event(&info_event("[::1]:1").replace("[::1]:1", "not-an-address")), None);
         assert_eq!(h.bad_address, 1);
         assert!(h.is_empty());
         assert_eq!(h.process(["{\"TickRequest\":{}}"].into_iter()), (0, 0));

@@ -109,7 +109,7 @@ use crate::weak_caller::WeakCaller;
 /// `GraphwarTeam` 的两支。
 ///
 /// 原版 `0x3cbe80` 写出 0 → Team1、1 → Team2。见模块文档 §3。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum GraphwarTeam {
     Team1 = 0,

@@ -58,7 +58,7 @@ use std::rc::{Rc, Weak};
 /// `axis_mode`（`docs/07` §5.2，判别值 = 声明顺序，`逐位`）。
 ///
 /// 语义：坐标轴网格画多密。`OnlyMain` 只画主轴，`EveryUnit` 每格都画。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum AxisMode {
     #[default]
@@ -69,7 +69,7 @@ pub enum AxisMode {
 }
 
 /// `function_mode`（`docs/07` §5.2，`逐位`）。2 个变体。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum FunctionMode {
     #[default]
@@ -92,7 +92,7 @@ pub enum FunctionMode {
 /// 仍写在 `graphwar_setup_control.rs` 的 `impl TimeMode` 里 —— 同一个 crate 内给
 /// 别处定义的类型写 inherent impl 是合法的，而且那些项的证据（图标表 `0x4c9190`、
 /// 名字表 `.data.rel.ro`）属于界面侧。**`ALL` 只在界面侧存在一处**。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum TimeMode {
     #[default]
@@ -352,13 +352,13 @@ impl GraphwarModeManager {
     fn publish(&self, event: ModeInfoEvent) -> ModeInfoEvent {
         self.event_queue.borrow_mut().add_event(match event {
             ModeInfoEvent::AxisModeInfo(mode) => QueuedEvent::AxisModeInfo {
-                axis_mode: mode.as_str().into(),
+                axis_mode: mode,
             },
             ModeInfoEvent::FunctionModeInfo(mode) => QueuedEvent::FunctionModeInfo {
-                function_mode: mode.as_str().into(),
+                function_mode: mode,
             },
             ModeInfoEvent::TimeModeInfo(mode) => QueuedEvent::TimeModeInfo {
-                time_mode: mode.as_str().into(),
+                time_mode: mode,
             },
         });
         event

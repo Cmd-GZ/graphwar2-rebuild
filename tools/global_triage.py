@@ -1748,6 +1748,35 @@ def _denom_norm(d):
     return "::".join(x for x in d.split("::") if x)
 
 
+def _denom_event_lookup(r, own_idx, all_idx, own_fn, all_fn):
+    """A serde impl and the inherent GraphwarEvent method share a bare name.
+
+    Only exclude a proven inherent hit for the trait. The original D1/D2
+    checks still decide whether a missing method belongs to the derive.
+    """
+    module, owner, method = r["ident"]
+    if owner == "GraphwarEvent":
+        return _denom_typed_lookup(module, owner, method, own_idx, all_idx)
+    how, hit = _denom_ours_lookup(module, method, own_idx, all_idx, own_fn, all_fn)
+    trait = _DENOM_SERDE_IMPL.search(r["d"])
+    if (how == "own-module" and owner == "_" and trait
+            and trait.group(2).split("::")[-1] == "GraphwarEvent"):
+        # A real trait impl may follow the inherent one. The fast index
+        # retains only the first hit, so check every same-name candidate
+        # before allowing the derive evidence to count.
+        pat = re.compile(r"\bfn\s+" + re.escape(method) + r"\s*(?:<|\()")
+        for filename, line, text in own_idx[module]:
+            if text.lstrip().startswith(("//", "#[")) or not pat.search(text):
+                continue
+            path = os.path.relpath(filename, ROOT)
+            ty, head, proven = _denom_enclosing_impl(path, line)
+            if not (proven and ty == "GraphwarEvent" and re.fullmatch(
+                    r"\s*impl\s+GraphwarEvent\s*\{\s*", _denom_read_src(path)[head - 1])):
+                return how, "%s:%d" % (path, line)
+        return "missing", ""
+    return how, hit
+
+
 def _denom_verdicts(rows, own_idx, all_idx):
     grp_loc, grp_ours = {}, {}
     # T137：fn 索引只建一次（纯性能；语义与 `_denom_find_fn` 逐字等价，见 `_denom_fn_index` 的注释）。
@@ -1758,7 +1787,10 @@ def _denom_verdicts(rows, own_idx, all_idx):
         k = r["ident"]
         grp_loc[k] = grp_loc.get(k, False) or bool(r["game"])
         if k not in grp_ours:
-            grp_ours[k] = _denom_ours_lookup(k[0], k[2], own_idx, all_idx, own_fn, all_fn)
+            if k[0] == "graphwar_event":
+                grp_ours[k] = _denom_event_lookup(r, own_idx, all_idx, own_fn, all_fn)
+            else:
+                grp_ours[k] = _denom_ours_lookup(k[0], k[2], own_idx, all_idx, own_fn, all_fn)
     for r in rows:
         form = r["form"]
         if form != "business":
@@ -1937,13 +1969,9 @@ T107_MANUAL_NA = {
 #     ("<path>", "fn", "<fn 名>")                 ⇒ 非注释行里 `fn <名>` 必须**恰好 1 处**（C-ANCHOR）
 #     ("<path>", "marker", "<hex>", "<必需子串>"…) ⇒ 同时含标记与全部子串的行取第一处，且其后同文件有 fn
 T110_MANUAL_IMPL = {
-    0x4693c0: ("no-loc:module-file-split",
+    0x4693c0: ("no-loc:typed-anchor",
                ("src/graphwar_event.rs", "fn", "make_new_connection_request_event"),
-               "T107 B 组落码 `pub fn make_new_connection_request_event()`。"
-               "工具查不到 = C-IMPL-2 盲区：`_denom_ours_index` 按 `docs/coverage-matrix.tsv` 把模块 "
-               "graphwar_event.rs 映射到 src/events.rs，而 `all_idx` 循环 `if mod == module: continue` "
-               "把**同名文件** src/graphwar_event.rs 跳过了。"
-               "⚠️ 锚点原写死 :207，t126 重写该文件后 :207 已变成文档注释行（T137 改为按 fn 名解析）"),
+               "0x4693c0 的握手构造与 0x196c60 常量。矩阵映射两个源文件后按固有方法自动命中。"),
     0x4becec: ("no-loc:layered",
                ("src/backtracer.rs", "marker", "0x4becec", "落码"),
                "T106 分层落码（C-IMPL-3）：模块注释「T106 落码：Backtracer::install_panic_log_hook"
@@ -1952,22 +1980,18 @@ T110_MANUAL_IMPL = {
                "（副作用「装全局 panic hook」按预注册 P1/P2 故意不落）"),
 }
 
-# T137（任务 `task-127`；判据 = `fixtures/denom_refresh2_plan.txt` §1 的 C-IMPL-2 + C-ANCHOR）：
-#   2 条 = t126 落码的 **固有方法**（T107 C 组），体在 `impl GraphwarEvent` 里，工具同样因
-#   「矩阵映射到 src/events.rs + 第 ② 级跳过同名文件」而查不到 ⇒ 与 0x4693c0 同一个盲区。
-#   为什么不是"改分类器"：那是工具语义变更（T110 §157.7-① 已登记、需单独立项 + 重跑全台账），
-#   T137 只把证据钉进 MANUAL 层，分类器行为一行未改。
+# T137 的两个固有方法现为正对照。自动落点、impl 类型和唯一 fn 锚点必须一致。
 T137_MANUAL_IMPL = {
-    0x4691a4: ("no-loc:module-file-split",
+    0x4691a4: ("no-loc:typed-anchor",
                ("src/graphwar_event.rs", "fn", "deserialize"),
                "t126 落码：`pub fn GraphwarEvent::deserialize()` 体已复原（`from_utf8` → `serde_json::from_str` "
                "＋两条失败臂 `Utc::now()`/`format!`/`print!`），doc 注释指到 arm64 0x4691a4 / 540 B；"
-               "逐位见 `tools/event_codec_oracle.py`，Linux 0x5041b0 读入 1717 条抓包和 103183 条回放事件。工具盲区同 0x4693c0"),
-    0x46947c: ("no-loc:module-file-split",
+               "逐位见 `tools/event_codec_oracle.py`，Linux 0x5041b0 读入 1717 条抓包和 103183 条回放事件。与 0x4693c0 同为固有方法"),
+    0x46947c: ("no-loc:typed-anchor",
                ("src/graphwar_event.rs", "fn", "serialize"),
                "t126 落码：`pub fn GraphwarEvent::serialize()` 体已复原（= `serde_json::to_vec(self)`，"
                "发送字节与 Linux 0x504500 重编码分开校验，见 tools/event_codec_oracle.py），doc 注释指到 arm64 0x46947c / 304 B；"
-               "工具盲区同 0x4693c0"),
+               "与 0x4693c0 同为固有方法"),
 }
 
 _DENOM_SERDE_IMPL = re.compile(r"<impl\s+serde::(ser|de)::\w+\s+for\s+([A-Za-z0-9_:]+)>")
@@ -2125,15 +2149,21 @@ def _denom_manual_check(rows, by_verdict, dems_all):
             if r is None:
                 errs.append("%#x 不在 G 里" % a)
                 continue
-            if r["verdict"] != "real-missing/denom:no-loc":
-                errs.append("%#x（%s 表）前置 verdict 应为 real-missing/denom:no-loc，实为 %s"
-                            % (a, tag, r["verdict"]))
+            expected = ("implemented/denom:no-loc" if sub == "no-loc:typed-anchor"
+                        else "real-missing/denom:no-loc")
+            if r["verdict"] != expected:
+                errs.append("%#x（%s 表）前置 verdict 应为 %s，实为 %s"
+                            % (a, tag, expected, r["verdict"]))
             anchor, detail, err = _denom_resolve_anchor(a, spec)
             if err:
                 errs.append("%#x（%s 表）C-ANCHOR 失败：%s" % (a, tag, err))
                 continue
             anchors[a] = anchor
-            if sub == "no-loc:module-file-split":
+            if sub == "no-loc:typed-anchor":
+                if (r.get("ours_how") != "own-module" or r.get("ours_hint") != anchor
+                        or r["ident"][:2] != ("graphwar_event", "GraphwarEvent")):
+                    errs.append("%#x（%s 表）固有方法的自动落点 %r 与锚点 %s 不一致"
+                                % (a, tag, r.get("ours_hint"), anchor))
                 if spec[1] != "fn" or spec[2] != r["ident"][2]:
                     errs.append("%#x（%s 表）锚点 fn 名 %r 与台账 method %r 不符"
                                 % (a, tag, spec[2] if spec[1] == "fn" else spec, r["ident"][2]))
@@ -2391,7 +2421,7 @@ def cmd_denom_outside(argv=None):
                 fh.write("# L%d\t0x%06x\t%s\t%s（subclass=%s）\tP1 trait impl（`<impl serde::… for M::T>`）+ "
                          "P2 同类型 serde_derive 私有名兄弟（%s）+ T110 独立扫 .symtab 复算：105 条 serde trait impl "
                          "全部 D1∧D2 成立，缺的恰好这 13 条%s\n" % (lineno[a], a, pre, post, sub, why, drift))
-            fh.write("# ---- B 组：T110_MANUAL_IMPL（2 行 / 2 组）= 已落码但工具检测不到 ⇒ implemented ----\n")
+            fh.write("# ---- B 组：T110_MANUAL_IMPL（2 行 / 2 组）= 固有方法正对照 + 分层实现 ----\n")
             for a in sorted(T110_MANUAL_IMPL):
                 if a not in bychange:
                     continue
@@ -2424,7 +2454,7 @@ def cmd_denom_outside(argv=None):
                          % (lineno[a], a, pre, post, sub, manual_collisions[a]))
             fh.write("# 裁决二（锚点）：T110 的 C-IMPL-2 结论仍成立（体在），错在**把行号写死** ⇒ C-ANCHOR：\n")
             fh.write("#   锚点规格改为「fn 名唯一解析 / vaddr 标记+必需子串」，行号每次运行时重算。\n")
-            fh.write("# ---- D 组：T137_MANUAL_IMPL（2 行 / 2 组）= t126 落码的固有方法（C-IMPL-2 同名文件盲区）----\n")
+            fh.write("# ---- D 组：T137_MANUAL_IMPL（2 行 / 2 组）= t126 落码的固有方法（按 impl 自动命中并核对锚点）----\n")
             for a in sorted(T137_MANUAL_IMPL):
                 if a not in bychange:
                     continue
@@ -2440,9 +2470,8 @@ def cmd_denom_outside(argv=None):
                         len(g_scaf), sum(len(v) for v in g_scaf.values())))
             fh.write("# D_A 分母 = 527 + X = %d（X 改前改后都是 %d ⇒ **D_A 分母没变**）。\n"
                      % (527 + x_total, x_total))
-            fh.write("# ⚠️ 本轮**没变**的东西：判据/阈值（VOL_CAP、group 归并、na 形态规则、C0–C5、T107 的 P1–P5）\n")
-            fh.write("#   一条没改；分类器（_denom_ours_lookup 的跨模块裸名匹配）也没改 —— 它的假阳性只在\n")
-            fh.write("#   MANUAL 层自校验里被 C-COLLIDE 证伪，台账里那 8 条 implemented-alt 仍是弱证据、不进 D_A 分子。\n")
+            fh.write("# docs/06 §29。事件模块同时映射主枚举与编号表。固有方法按所属类型命中，\n")
+            fh.write("#   T110/T137 的 3 个事件锚点核对自动落点。两个同名 serde 展开体仍须通过 D1 与 D2。\n")
     if hasattr(out_target, "write"):
         print("\n（--check-ledger：渲染到内存 %d 行，**不写文件**）" % len(rows))
     else:

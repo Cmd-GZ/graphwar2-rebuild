@@ -500,9 +500,7 @@ impl GraphwarLanBroadcasterV6 {
             return false;
         };
         let from = normalize_socket_addr(from);
-        if let Ok(advertised) = info.address.trim().parse::<SocketAddr>() {
-            info.address = SocketAddr::new(from.ip(), advertised.port()).to_string();
-        }
+        info.address = SocketAddr::new(from.ip(), info.address.port());
         self.rooms.insert(from, Room { info, seen_at: now });
         self.seq += 1;
         true
@@ -684,9 +682,9 @@ fn should_fallback_ipv4_bind(addr: SocketAddr, err: &io::Error) -> bool {
 ///
 /// 单独抽出来是因为它可测：`SocketAddrV6` 的 `Display` 会给 IPv6 加方括号，
 /// 与抓包样本 `"[::1]:35245"` 逐字节一致。
-pub fn local_broadcast_address(port: u16) -> String {
+pub fn local_broadcast_address(port: u16) -> SocketAddr {
     let ip: IpAddr = LOCAL_ADDR.parse().expect("::1 解析失败");
-    SocketAddr::new(ip, port).to_string()
+    SocketAddr::new(ip, port)
 }
 
 /// 广播目标是不是"组播 + 期望端口"（`start` 的 join 参数检查）。
@@ -706,7 +704,7 @@ mod tests {
             room_name: "Graphwar Game".into(),
             game_state: crate::turnstate::GameState::Setup,
             current_player_count: 2,
-            address: address.into(),
+            address: address.parse().unwrap(),
             axis_mode: crate::graphwar_mode_manager::AxisMode::EveryUnit,
             function_mode: crate::graphwar_mode_manager::FunctionMode::NormalFunction,
             turn_mode: crate::graphwar_turn_manager::TurnMode::SequentialTurns,
@@ -781,9 +779,9 @@ mod tests {
 
     #[test]
     fn broadcast_address_is_loopback_with_port() {
-        assert_eq!(local_broadcast_address(35245), "[::1]:35245");
+        assert_eq!(local_broadcast_address(35245).to_string(), "[::1]:35245");
         let mut b = GraphwarLanBroadcasterV6::new(55463);
-        b.set_room_info(info("ignored"), 35245);
+        b.set_room_info(info("127.0.0.1:1"), 35245);
         let payload = b.broadcast_payload().unwrap();
         assert!(payload.contains("\"address\":\"[::1]:35245\""), "{payload}");
         assert!(!payload.contains('\n'), "无换行");
@@ -793,7 +791,7 @@ mod tests {
     fn process_orders_expire_then_ingest_then_send() {
         let t0 = Instant::now();
         let mut b = GraphwarLanBroadcasterV6::new(55463);
-        b.set_room_info(info("x"), 35245);
+        b.set_room_info(info("[::1]:0"), 35245);
         assert!(b.ingest(addr(1), info("[::1]:1").to_json().as_bytes(), t0));
         // 0.5 s：还没到点
         let (exp, out) = b.process(t0 + Duration::from_millis(500), &[]);

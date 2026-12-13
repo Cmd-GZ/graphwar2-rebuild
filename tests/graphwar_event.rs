@@ -92,7 +92,7 @@ fn make_new_connection_request_event_wire_shape() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. `deserialize` / `serialize` 的**结构常量**（函数体未落码，见模块文档）
+// 3. `deserialize` / `serialize` 的**结构常量**（执行对拍另见 event_layout_truth）
 // ---------------------------------------------------------------------------
 
 /// 两条失败臂的 source 行号：JSON = `:1149`，UTF-8 = `:1154`。
@@ -133,7 +133,7 @@ fn serialize_buffer_capacity_is_128() {
 #[test]
 fn graphwar_event_machine_width_is_72_bytes() {
     assert_eq!(EVENT_BYTES, 72);
-    assert_eq!(format!("{:#x}", EVENT_BYTES), "0x48");
+    assert_eq!(std::mem::size_of::<GraphwarEvent>(), EVENT_BYTES);
 }
 
 /// 内层格式串：`.rodata 0x180e61` 的长度前缀 `0x16` = 22 ⇒ **`{}` 之前那截**正好 22 字符
@@ -142,13 +142,13 @@ fn graphwar_event_machine_width_is_72_bytes() {
 /// 这条挡两种镜像错误：⑴ 把 `{}` 也算进长度（会写成 24）；⑵ 少一个尾空格（会写成 21）。
 #[test]
 fn inner_deserialize_message_prefix_is_22_bytes() {
-    assert_eq!(MSG_DESERIALIZE_INNER, "Failed to deserialize {}");
-    assert_eq!(MSG_DESERIALIZE_INNER.len(), 24);
+    assert_eq!(MSG_DESERIALIZE_INNER, "Failed to deserialize {}.");
+    assert_eq!(MSG_DESERIALIZE_INNER.len(), 25);
     assert_eq!(
-        MSG_DESERIALIZE_INNER.strip_suffix("{}").unwrap(),
+        MSG_DESERIALIZE_INNER.strip_suffix("{}.").unwrap(),
         "Failed to deserialize "
     );
-    assert_eq!(MSG_DESERIALIZE_INNER.strip_suffix("{}").unwrap().len(), 22);
+    assert_eq!(MSG_DESERIALIZE_INNER.strip_suffix("{}.").unwrap().len(), 22);
 }
 
 // ---------------------------------------------------------------------------
@@ -225,6 +225,7 @@ fn failure_arms_print_to_stdout_with_original_line_numbers() {
         // 子进程：①非 UTF-8 ②合法 UTF-8 但不是合法事件 JSON
         assert!(GraphwarEvent::deserialize(&[0xff, 0xfe, 0x80]).is_err());
         assert!(GraphwarEvent::deserialize(br#"{"NoSuchEvent":{}}"#).is_err());
+        assert!(GraphwarEvent::deserialize(b"").is_err());
         return;
     }
     let exe = std::env::current_exe().expect("拿不到自身路径");
@@ -237,18 +238,22 @@ fn failure_arms_print_to_stdout_with_original_line_numbers() {
         .env(PRINT_CHILD_ENV, "1")
         .output()
         .expect("起不了子进程");
+    assert!(out.status.success(), "child failed with {}", out.status);
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     // UTF-8 臂：`:1154` + 内层 `{:?}` 打在入参 byte slice 上 ⇒ `Failed to deserialize [255, 254, 128]`
     assert!(
-        stdout.contains("src/graphwar_event.rs:1154 - Failed to deserialize [255, 254, 128]"),
+        stdout.contains("src/graphwar_event.rs:1154 - Failed to deserialize [255, 254, 128].\n"),
         "UTF-8 臂没往 stdout 打对形状：\nstdout={stdout}\nstderr={stderr}"
     );
     // JSON 臂：`:1149` + 内层 `{}` 打在入参 &str 上 ⇒ 原文回显
     assert!(
-        stdout.contains(r#"src/graphwar_event.rs:1149 - Failed to deserialize {"NoSuchEvent":{}}"#),
+        stdout
+            .contains("src/graphwar_event.rs:1149 - Failed to deserialize {\"NoSuchEvent\":{}}.\n"),
         "JSON 臂没往 stdout 打对形状：\nstdout={stdout}\nstderr={stderr}"
     );
+    assert!(stdout.contains("src/graphwar_event.rs:1149 - Failed to deserialize .\n"));
+    assert_eq!(stdout.matches(" - Failed to deserialize ").count(), 3);
     // 反向：这两条串不该在 stderr（`_print` 是 stdout）
     assert!(
         !stderr.contains("graphwar_event.rs:1154"),

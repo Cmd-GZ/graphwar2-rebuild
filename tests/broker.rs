@@ -17,7 +17,7 @@ fn sample(addr: &str, players: u32, state: &str) -> Broadcast {
         room_name: "Graphwar Game".into(),
         game_state: gw2_rebuild::turnstate::GameState::from_str(state).expect("合法状态名"),
         current_player_count: players,
-        address: addr.into(),
+        address: addr.parse().unwrap(),
         axis_mode: gw2_rebuild::graphwar_mode_manager::AxisMode::EveryUnit,
         function_mode: gw2_rebuild::graphwar_mode_manager::FunctionMode::NormalFunction,
         turn_mode: gw2_rebuild::graphwar_turn_manager::TurnMode::SequentialTurns,
@@ -176,7 +176,7 @@ fn host_disconnect_removes_its_rooms() {
 fn room_table_expires_silent_rooms() {
     // 不需要网络：直接测过期逻辑。⚠️ TTL 的真值**未知**（broker 服务端原版没有对应物）。
     let mut t = RoomTable::new();
-    t.upsert(sample("a:1", 0, "Setup"), 1);
-    assert_eq!(t.expire(Duration::from_secs(0)), vec!["a:1".to_string()]);
+    t.upsert(sample("192.0.2.1:1", 0, "Setup"), 1);
+    assert_eq!(t.expire(Duration::from_secs(0)), vec!["192.0.2.1:1".to_string()]);
     assert!(t.is_empty());
 }

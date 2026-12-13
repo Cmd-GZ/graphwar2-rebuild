@@ -67,8 +67,7 @@ fn run(case: &Value, variants: &[Value]) {
             .add_event(QueuedEvent::NewConnection { connection_id });
         client.event_handler.process_events();
         let request = wire(&json!({"NewPlayerRequest": {"connection_id":connection_id}}));
-        host.dispatch_graphwar_event(connection_id, request)
-            .unwrap();
+        host.dispatch_graphwar_event(connection_id, request);
         client.event_handler.process_events();
     }
     if case["ode"] == true {
@@ -125,7 +124,7 @@ fn run(case: &Value, variants: &[Value]) {
         let context = format!("{name} step {i} {}", step["event"]);
         let input = wire(&step["event"]);
         if let Some(conn) = step["conn"].as_u64() {
-            host.dispatch_graphwar_event(conn as u32, input).unwrap();
+            host.dispatch_graphwar_event(conn as u32, input);
         } else if let GraphwarEvent::Tick(t) = input {
             let current_tick = t.current_tick as u32;
             clock.borrow_mut().set_tick(current_tick);
