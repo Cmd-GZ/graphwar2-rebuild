@@ -52,6 +52,7 @@ pub mod audio_wav;
 pub mod axis_drawer_class;
 pub mod broker;
 pub(crate) mod broker_runtime;
+pub mod lan_runtime;
 pub mod capi;
 pub mod diffconv;
 // 棋盘持有两个普通 Rust 绘制器。供 GDScript 验收的读写接口集中在这里。

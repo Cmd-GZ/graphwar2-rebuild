@@ -3,8 +3,10 @@
 
 A private HTTP proxy stops directory lookup at CONNECT. It forwards nothing.
 Explicit addresses go to a separate, loopback-only broker. No room is joined.
+Check the LAN port is free before Battle, busy after it and free on exit.
 """
 import argparse
+import errno
 import os
 from pathlib import Path
 import select
@@ -28,11 +30,11 @@ def check_help(home):
     exe = Path(frames.GAME_DIR).resolve() / "Graphwar.x86_64"
     result = subprocess.run(
         [exe, "--headless", "--", "--help"], cwd=exe.parent, timeout=15, check=True,
-        env={**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home / "data"),
+        env={**os.environ, "XDG_DATA_HOME": str(home / "data"),
              "XDG_CONFIG_HOME": str(home / "config"), "XDG_CACHE_HOME": str(home / "cache")},
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
-    for expected in ("--broker-address <BROKER_ADDRESS>", "[default: 42968]", "[default: 46868]"):
+    for expected in ("--broker-address <BROKER_ADDRESS>", "--broadcast-port <BROADCAST_PORT>", "[default: 42968]", "[default: 46868]"):
         if expected not in result.stdout:
             raise ValueError(f"original help lacks {expected}")
 
@@ -51,12 +53,26 @@ def observe(broker, proxy):
             return "broker", size + stream.read(int.from_bytes(size, "big"))
 
 
+def lan_port(port, occupied=False):
+    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as udp:
+        try:
+            udp.bind(("::", port))
+        except OSError as error:
+            if occupied and error.errno == errno.EADDRINUSE:
+                return port
+            raise
+        if occupied:
+            raise RuntimeError(f"LAN UDP port {port} is still free after Battle")
+        return udp.getsockname()[1]
+
 def probe(side, style, display, home):
     with listener() as broker, listener() as proxy:
         address = "127.0.0.1:%d" % broker.getsockname()[1]
-        args = ["--broker-address", address]
+        custom = lan_port(0)
+        port = 42968 if style == "before" else custom
+        args = ["--broker-address", address, "--broadcast-port", str(custom)]
         if style == "equals":
-            args = ["--broker-address=" + address]
+            args = ["--broker-address=" + address, f"--broadcast-port={custom}"]
         if style != "before":
             args.insert(0, "--")
         proxy_url = "http://127.0.0.1:%d" % proxy.getsockname()[1]
@@ -76,11 +92,18 @@ def probe(side, style, display, home):
             time.sleep(1.7)
             if select.select([broker, proxy], [], [], 0)[0]:
                 raise RuntimeError(f"{side}: unexpected connection before Battle")
+            lan_port(port)
             frames.click(child_env, frames.MENU_PLAY, 0.15)
-            return observe(broker, proxy)
+            result = observe(broker, proxy)
+            lan_port(port, occupied=True)
+            if port != custom:
+                lan_port(custom)
         finally:
             frames.kill_proc(proc)
             output.close()
+        lan_port(port)
+        print(f"{side} {style}: LAN UDP {port} free → bound → released", flush=True)
+        return result
 
 
 def main():

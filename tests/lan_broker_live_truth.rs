@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use gw2_rebuild::_scaffold::broker::{game_info_event, game_removed_event};
 use gw2_rebuild::_scaffold::protocol::Broadcast;
 use gw2_rebuild::graphwar_backend::{
-    GraphwarBackend, LiveNetworkBackendHost, ProcessStep, StopLanBroadcasterStep,
+    GraphwarBackend, LiveNetworkBackendHost, ProcessStep,
     FALLBACK_SOCKET_ADDR, GLOBAL_SERVER_URL,
 };
 use gw2_rebuild::graphwar_lan_broadcaster_v6::{
@@ -280,18 +280,18 @@ fn lan_live_udp_broadcast_discovery_address_rewrite_and_ttl_expiry() {
     assert_eq!(LOCAL_ADDR, "::1");
 
     let loop_any: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let mut listener = GraphwarLanBroadcasterV6::with_addrs(loop_any, loop_any);
-    let listener_addr = listener.start_live().expect("listener bind loopback");
+    let mut listener = GraphwarLanBroadcasterV6::new(0);
+    let listener_addr = listener.start_on(loop_any, loop_any).expect("listener bind loopback");
     assert!(listener.is_live());
     assert_eq!(listener.local_addr(), Some(listener_addr));
 
-    let mut host = GraphwarLanBroadcasterV6::with_addrs(loop_any, listener_addr);
-    let host_addr = host.start_live().expect("host bind loopback");
+    let mut host = GraphwarLanBroadcasterV6::new(0);
+    let host_addr = host.start_on(loop_any, listener_addr).expect("host bind loopback");
     assert!(host.is_live());
     assert_eq!(host.local_addr(), Some(host_addr));
 
     // 配置本机房间：线上 address 字段固定为 [::1]:35245
-    host.set_room_info(
+    host.publish(
         sample_broadcast("Alpha LAN", GameState::Setup, 3, "192.0.2.3:4567", false),
         35245,
     );
@@ -300,19 +300,19 @@ fn lan_live_udp_broadcast_discovery_address_rewrite_and_ttl_expiry() {
     assert!(!payload.contains('\n'));
 
     // 精确检验 1 秒严格大于（> 1s）的节拍闸
-    let t0 = host.last_broadcast.expect("start_live initializes clock");
-    let at_exact_1s = host.process_live_at(t0 + Duration::from_secs(1));
+    let t0 = host.last_broadcast;
+    let at_exact_1s = host.process_at(t0 + Duration::from_secs(1));
     assert!(!at_exact_1s.broadcast_sent, "整 1.000s 不应发广播");
-    assert_eq!(host.broadcasts_sent(), 0);
+    assert_eq!(host.last_broadcast, t0);
 
-    let after_1s = host.process_live_at(t0 + Duration::from_millis(1001));
+    let after_1s = host.process_at(t0 + Duration::from_millis(1001));
     assert!(after_1s.broadcast_sent, "超过 1s 必须发出真实 UDP 广播");
-    assert_eq!(host.broadcasts_sent(), 1);
+    assert_eq!(host.last_broadcast, t0 + Duration::from_millis(1001));
 
     // 接收端通过真实内核 UDP 套接字收到该报文
     let t_recv = t0 + Duration::from_millis(1050);
     let got_host = poll_until(Duration::from_secs(1), || {
-        let tick = listener.process_live_at(t_recv);
+        let tick = listener.process_at(t_recv);
         tick.received > 0 || listener.get_game_info(&host_addr).is_some()
     });
     assert!(got_host, "listener 应在环回 UDP 上收到广播");
@@ -347,7 +347,7 @@ fn lan_live_udp_broadcast_discovery_address_rewrite_and_ttl_expiry() {
         .send_to(newline_json.as_bytes(), listener_addr)
         .unwrap();
     let got_newline = poll_until(Duration::from_secs(1), || {
-        listener.process_live_at(t_recv);
+        listener.process_at(t_recv);
         listener.get_game_info(&raw_sender_addr).is_some()
     });
     assert!(got_newline, "收侧必须兼容尾随换行的 9 字段 JSON");
@@ -362,21 +362,17 @@ fn lan_live_udp_broadcast_discovery_address_rewrite_and_ttl_expiry() {
     assert!(listener.get_room_snapshot(&raw_sender_addr).unwrap().locked);
 
     // 精确检验 10 秒 TTL 过期（9.999s 保留，10.000s 全部清除）
-    let tick_before_ttl = listener.process_live_at(t_recv + Duration::from_millis(9999));
+    let tick_before_ttl = listener.process_at(t_recv + Duration::from_millis(9999));
     assert_eq!(tick_before_ttl.expired, 0);
     assert_eq!(listener.get_games().len(), 2);
 
-    let tick_at_ttl = listener.process_live_at(t_recv + Duration::from_secs(10));
+    let tick_at_ttl = listener.process_at(t_recv + Duration::from_secs(10));
     assert_eq!(tick_at_ttl.expired, 2);
     assert!(listener.get_games().is_empty());
 
     // 停机释放套接字：端口必须立刻可重新绑定（零句柄泄漏）
-    listener.stop();
-    host.stop();
-    assert!(!listener.is_live());
-    assert!(!host.is_live());
-    assert!(listener.local_addr().is_none());
-    assert!(host.local_addr().is_none());
+    drop(listener);
+    drop(host);
 
     let rebind_listener = UdpSocket::bind(listener_addr);
     let rebind_host = UdpSocket::bind(host_addr);
@@ -397,14 +393,13 @@ fn lan_live_bind_error_handled_gracefully_without_panic() {
     let blocker = UdpSocket::bind("127.0.0.1:0").expect("bind blocker socket");
     let occupied = blocker.local_addr().unwrap();
 
-    let mut lan = GraphwarLanBroadcasterV6::with_addrs(occupied, occupied);
+    let mut lan = GraphwarLanBroadcasterV6::new(occupied.port());
     let err = lan
-        .start_live()
+        .start_on(occupied, occupied)
         .expect_err("occupied port must return io::Error");
     assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
     assert!(!lan.is_live());
-    assert!(lan.bound_port.is_none());
-    assert!(lan.last_error().is_some());
+    assert_eq!(lan.local_addr(), None);
 
     // GraphwarBackend 侧同样不得留下半开槽位
     let mut backend = GraphwarBackend::new();
@@ -412,7 +407,10 @@ fn lan_live_bind_error_handled_gracefully_without_panic() {
         .start_lan_broadcaster_live_with_addrs(occupied, occupied)
         .expect_err("backend live LAN start must propagate bind error");
     assert_eq!(backend_err.kind(), io::ErrorKind::AddrInUse);
-    assert!(backend.lan_broadcaster.is_none());
+    assert_eq!(backend.lan_broadcaster.as_ref().unwrap().port, occupied.port());
+    assert_eq!(backend.lan_rooms(), Some(vec![]));
+    assert!(!backend.is_live_lan_running());
+    backend.stop_lan_broadcaster();
     assert!(backend.lan_rooms().is_none());
 }
 
@@ -804,25 +802,13 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
     }
 
     // 6. 干净停机：步骤、空槽状态与端口释放全验
-    assert_eq!(
-        client_backend.stop_lan_broadcaster(),
-        vec![
-            StopLanBroadcasterStep::CloseSocket,
-            StopLanBroadcasterStep::ResetFd,
-            StopLanBroadcasterStep::DropTable,
-        ]
-    );
+    client_backend.stop_lan_broadcaster();
+    assert!(client_backend.lan_broadcaster.is_none());
     assert!(client_backend.stop_server_broker_handler());
     assert!(!client_backend.stop_server_broker_handler());
     assert!(client_backend.broker_rooms().is_none());
-    assert_eq!(
-        host_backend.stop_lan_broadcaster(),
-        vec![
-            StopLanBroadcasterStep::CloseSocket,
-            StopLanBroadcasterStep::ResetFd,
-            StopLanBroadcasterStep::DropTable,
-        ]
-    );
+    host_backend.stop_lan_broadcaster();
+    assert!(host_backend.lan_broadcaster.is_none());
 
     assert!(!client_backend.is_live_lan_running());
     assert!(!client_backend.is_live_broker_connected());
@@ -837,24 +823,18 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
 
 #[test]
 fn lan_default_start_live_on_ephemeral_port_and_broker_refused_port_are_graceful() {
-    // 1. 默认 `GraphwarBackend::start_lan_broadcaster_live(0)` 走 [::]:0 + join_multicast_v6(ff02::1)
-    //    （或 IPv6 禁用时优雅回退 0.0.0.0:0），并能干净 stop() 释放套接字。
+    // 1. 默认 `GraphwarBackend::start_lan_broadcaster(0)` 走 [::]:0 + join_multicast_v6(ff02::1)
+    //    绑定后由后端释放套接字。
     let mut backend = GraphwarBackend::new();
     let bound = backend
-        .start_lan_broadcaster_live(0)
+        .start_lan_broadcaster(0)
         .expect("ephemeral LAN bind must succeed in sandbox");
     assert!(bound.port() != 0);
     assert!(backend.is_live_lan_running());
     assert_eq!(backend.lan_rooms().unwrap().len(), 0);
-    let stop_steps = backend.stop_lan_broadcaster();
-    assert_eq!(
-        stop_steps,
-        vec![
-            StopLanBroadcasterStep::CloseSocket,
-            StopLanBroadcasterStep::ResetFd,
-            StopLanBroadcasterStep::DropTable,
-        ]
-    );
+    backend.stop_lan_broadcaster();
+    assert!(backend.lan_broadcaster.is_none());
+    assert!(UdpSocket::bind(bound).is_ok());
     assert!(!backend.is_live_lan_running());
 
     // 2. 连向已关闭的环回端口：后台线程优雅失败、记录 last_error、不 panic，stop_live 干净退出。

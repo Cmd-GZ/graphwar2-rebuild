@@ -1301,3 +1301,35 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 〔观测〕按 §42 与 `8718023` 逐行比较，新增七个没有项目行号的实现入口。两个后端入口原归为 `real-missing`，处理器查表和构造原为 `unknown`，余下三条分别来自胶水、标准库和序列化归类。13,263 个起点中 `implemented` 共 455 条，含 426 条 F1、27 个无项目行号入口和 2 个切段入口。S3 仍为 49 行，S4 为 78 行，其中另外 49 行为重复。527 行分母与 F1 数量均未变。
 
 〔观测〕在开发端、独立 Linux 发布构建和 Wine 内的 Windows 发布构建上，目录脚本各通过 70 项。脚本故意修改行节点中的地址元数据，点击 Global 行的 Join 后，只有房间端口收到 `NewConnectionRequest`。目录端口只收到 `VersionInfo`。回环测试未访问公共服务。Windows 本机桌面环境未测。
+
+## 50. 局域网广播器与大厅端口
+
+〔逐位〕`tools/lan_lifetime_oracle.py` 使用 Linux 和 Android 原版，固定哈希种子与时钟，接管 UDP 调用和诊断输出。两侧 38 步的调用序列、时间戳、实际发送字节、表项及待收包数一致，结果在 `fixtures/lan_lifetime_truth.jsonl`。每次有表项时也检查 `get_game_info` 返回桶内 +32 的指针。未比较内存填充、哈希桶的排列和真实系统分配的句柄号。
+
+| 动作 | Linux | Android | 核对内容 |
+|---|---|---|---|
+| 安装 | `0x514ea0` | `0x407220` | 空槽才构造，绑定失败仍装入 |
+| 构造 | `0x457480` | `0x3de064` | 无本机房间、起始时刻、组播目标、空表、无套接字 |
+| 绑定 | `0x457600` | `0x3de19c` | 先绑定再替换，原版加组失败仍设非阻塞 |
+| 写房间 | `0x4572c0` | `0x3ddeb4` | 九个入参、中文房间名、引号转义、游戏端口 |
+| 更新 | `0x457790` | `0x3de310` | 一包、坏包、地址覆盖、1 秒与 10 秒两侧边界、发送及接收错误 |
+| 释放 | `0x514d20` | `0x407068` | 有效句柄只关一次，释放表后可再次安装 |
+
+〔观测〕复原端 64 位 Linux 实测内联槽大小 `0xc0`，UDP 套接字在 `+0xb8`，目的端口在目标 `SocketAddr` 内，原版偏移为 `+0x74`。房间表在 `+0x78`，同一张表从模块容器的 `+0x128` 再加 `0x78` 访问。Rust 回归在收发边界回放上述序列，另用真实回环套接字验证重绑和连续收包。原版加组与非阻塞调用的错误分支由探针注入，复原测试没有诱发实际系统设置非阻塞失败。
+
+〔观测〕`tools/broker_cli_probe.py` 在独立 Xvfb 下点击两端 Battle。默认端口 42968、分开传值、等号传值三组均由空闲转为已绑定，进程结束后恢复空闲。`lan_broadcast_check.gd` 另在开发构建、Linux 发布构建和 Wine 内 Windows x64 发布构建验证退出大厅即可释放，见[客户端](16-client.md#93-local-房间发现与重入)。
+
+`selftest.gd`、`play_flow_check.gd` 和 `replay_entity_dump.gd` 通过 `replay_samples.gd` 只读固定样本。显式 `GW2_SNAPSHOT` 应指向含时间戳文件的目录。未指定时先查冻结快照，再查本机原版存档。导出脚本另接受单文件 `GW2_REPLAY`。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/lan_lifetime_oracle.py --check
+$PY tools/broker_cli_probe.py
+cargo test --offline --lib graphwar_lan_broadcaster_v6
+cargo test --offline --test graphwar_lan_broadcaster_v6 --test lan_broker_live_truth --test wave3c_cutover_truth
+GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
+"$GODOT" --headless --path client --script res://tools/lan_broadcast_check.gd -- --broadcast-port=0
+GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash client/run.sh selftest
+```
+
+〔观测〕按 §42 与 `85b03e4` 逐行比较，两个原先按区域归为 `real-missing` 的后端入口转为 `entry:no-loc`。13,263 个起点中的 `implemented` 为 457 条，其中 426 条 F1、29 个无项目行号入口和 2 个切段入口。S3 为 49 行，S4 为 80 行，后者包含 49 行重复。527 行硬归属分母未变。

@@ -142,12 +142,9 @@ const REPLAY_CALLS := [
 	"GwReplayDriver.axis_index(", "GwReplayDriver.function_index(",
 	"GwReplayDriver.turn_index(", "GwReplayDriver.time_index(",
 ]
-## 本机真实回放样本的**文件名**（与 `selftest.gd` 的 `REPLAY_SAMPLE` 同一份，
-## `docs/133` §5 的样本）。
-##
-## ⚠️ 不能写 `user://replays/…`：`user://` 是**本重建版**自己的目录
-## （`app_userdata/Graphwar II — Client Rebuild`），原版存档在
-## `app_userdata/Graphwar/replays/`（与 `selftest.gd::_real_replay_dir()` 同一条路）。
+## 与 selftest 共用只读样本，优先取冻结快照。
+const ReplaySamples = preload("res://tools/replay_samples.gd")
+
 const REPLAY_REAL_NAME := "1793897298"
 
 ## 合成回放（**不依赖任何外部文件**，所以本组的条数在每台机器上都一样）。
@@ -833,7 +830,7 @@ func _initialize() -> void:
 		% [int(d12.call("cursor")), want_kinds.size()])
 
 	# ---------------- 15. 真实回放（有样本才做；`docs/133` §5 的同一份） ----------------
-	var real_path := _real_replay_path()
+	var real_path := ReplaySamples.sample(REPLAY_REAL_NAME)
 	if real_path != "":
 		var real: Object = ClassDB.instantiate(REPLAY_DRIVER_CLASS)
 		ok(bool(real.call("load", real_path))
@@ -1080,18 +1077,6 @@ func _gd_files(dir_path: String, out: PackedStringArray) -> void:
 				out.append(p)
 		entry = d.get_next()
 	d.list_dir_end()
-
-## 本机原版存档目录里的那个样本的**绝对路径**（没有则返回空串）。
-##
-## 与 `selftest.gd::_real_replay_dir()` 同一条路：`$HOME/.local/share/godot/app_userdata/
-## Graphwar/replays/<时间戳>`（原版存档目录，**只读**；仓库里不放任何回放文件）。
-func _real_replay_path() -> String:
-	var home := OS.get_environment("HOME")
-	if home == "":
-		return ""
-	var p := home.path_join(".local/share/godot/app_userdata/Graphwar/replays")
-	p = p.path_join(REPLAY_REAL_NAME)
-	return p if FileAccess.file_exists(p) else ""
 
 ## 新建一个加载好合成回放的驱动器并 `play()`（每条的起点都干净）。
 func _driver_fresh() -> Object:

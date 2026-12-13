@@ -112,9 +112,4 @@ func _replay_path() -> String:
 	var env := OS.get_environment("GW2_REPLAY")
 	if env != "" and FileAccess.file_exists(env):
 		return env
-	var home := OS.get_environment("HOME")
-	for p in [home + "/.local/share/godot/app_userdata/Graphwar/replays/1793897298",
-			OS.get_environment("GW2_SNAPSHOT") + "/1793897298"]:
-		if p != "/1793897298" and FileAccess.file_exists(p):
-			return p
-	return ""
+	return preload("res://tools/replay_samples.gd").sample("1793897298")

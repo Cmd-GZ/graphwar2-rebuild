@@ -79,9 +79,9 @@ pub const FUNCTIONS: &[Func] = &[
     // button_pressed 的唯一 Location 落在 graphwar_game_client.rs:186（内联），故本文件里无锚。
     Func { name: "GraphwarBackend::button_pressed", arm64: 0x406d3c, arm64_size: 324, x86: Some(0x514a10), link: Link::Observed },
     Func { name: "GraphwarBackend::subscribe_to_event", arm64: 0x406e80, arm64_size: 488, x86: Some(0x514b40), link: Link::Unique },
-    Func { name: "GraphwarBackend::stop_lan_broadcaster", arm64: 0x407068, arm64_size: 172, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarBackend::stop_lan_broadcaster", arm64: 0x407068, arm64_size: 172, x86: Some(0x514d20), link: Link::Observed },
     Func { name: "GraphwarBackend::resubscribe_to_events", arm64: 0x407114, arm64_size: 268, x86: Some(0x514d80), link: Link::Unique },
-    Func { name: "GraphwarBackend::start_lan_broadcaster", arm64: 0x407220, arm64_size: 144, x86: None, link: Link::NoAnchor },
+    Func { name: "GraphwarBackend::start_lan_broadcaster", arm64: 0x407220, arm64_size: 144, x86: Some(0x514ea0), link: Link::Observed },
     Func { name: "GraphwarBackend::start_client_to_replay", arm64: 0x4072b0, arm64_size: 428, x86: Some(0x514f20), link: Link::Unique },
     Func { name: "GraphwarBackend::get_next_clip_checkpoint", arm64: 0x40745c, arm64_size: 156, x86: None, link: Link::NoAnchor },
     Func { name: "GraphwarBackend::stop_server_broker_handler", arm64: 0x4074f8, arm64_size: 136, x86: Some(0x5151b0), link: Link::Observed },
@@ -177,7 +177,7 @@ impl BackendField {
     /// `0x407098 bl close@plt` / `0x4070a0 str w8(=-1),[x19,#0x1c8]`（关完立刻写回 −1）。
     pub const LAN_FD: usize = 0x1c8;
     /// `+0x110..+0x1d0` = `GraphwarLanBroadcasterV6` 本体 **0xC0 = 192 字节**（内联，不是堆对象）。
-    /// 真值：`start_lan_broadcaster` `0x407258`–`0x407284` 共 8 组 `ldp q/stp q`，
+    /// 真值：`start_lan_broadcaster` `0x407258`–`0x407284` 共 6 组 `ldp q/stp q`，
     /// 把栈上 `sp+0x00..sp+0xc0` 整块搬到 `self+0x110..self+0x1d0`。
     pub const LAN_SLOT_SIZE: usize = 0xc0;
     /// `+0x48` / `+0x50`（**内联回放播放器对象内**）：clip 检查点表的 `(ptr, len)`。
@@ -372,7 +372,7 @@ impl HostChannel {
     /// 传输层（`docs/09` §1.1 / §6.2 已实测）。
     pub const fn transport(self) -> &'static str {
         match self {
-            HostChannel::LanBroadcast => "UDP / IPv6 组播 ff02::1 / 明文 JSON / 无长度前缀（换行分帧）",
+            HostChannel::LanBroadcast => "UDP / IPv6 组播 ff02::1 / 明文 JSON / 无长度前缀（一包一条）",
             HostChannel::Broker => "TCP / u16 大端长度 + JSON",
         }
     }
@@ -432,6 +432,8 @@ use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 
 use crate::_scaffold::broker_runtime::BrokerDiagnostics;
+use crate::_scaffold::lan_runtime::{LanDiagnostics, LanTickSummary};
+use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
 use crate::graphwar_server_broker_handler::{
     BrokerEndpoint, BrokerTickSummary, GraphwarServerBrokerHandler, BROKER_CONNECT_TIMEOUT_SECS,
 };
@@ -442,7 +444,7 @@ type Subscription = (String, Box<dyn FnMut(&QueuedEvent)>);
 type Subscriptions = Rc<RefCell<HashMap<u32, Subscription>>>;
 
 /// 本体只对齐开头的播放器槽。订阅表、配置、客户端的相对次序见下，
-/// 服务端与广播器仍含宿主侧状态，未据此推定后续字段的绝对偏移。
+/// 服务端仍含宿主侧状态，未据此推定后续字段的绝对偏移。
 #[repr(C)]
 pub struct GraphwarBackend {
     /// `+0x00..0x60`。0x514fe8、0x515041、0x515de3 比较首字与 2。
@@ -466,13 +468,10 @@ pub struct GraphwarBackend {
     /// `start_client_to_replay` 造出来的 `SocketAddr`（`([::1], 端口)`；见 [`REPLAY_CLIENT_ADDR`]）。
     pub client_addr: Option<([u8; 16], u16)>,
     /// `+0x110`：**内联 `GraphwarLanBroadcasterV6`**（0xC0 字节；空槽编码见 [`LAN_SLOT_EMPTY`]）。
-    pub lan_broadcaster: Option<LanBroadcasterSlot>,
+    pub lan_broadcaster: Option<GraphwarLanBroadcasterV6>,
     /// `+0x228`：**内联 `GraphwarServerBrokerHandler`**（0x38 字节，空时首字为 0）。
     pub broker: Option<GraphwarServerBrokerHandler>,
-    /// 实时非阻塞 UDP 局域网广播器/监听者实例（对应 `GraphwarBackend` 局域网广播槽；
-    /// 以 `Arc<Mutex<...>>` 包装供 `GraphwarLanVBox` 直接读表）。
-    live_lan_broadcaster:
-        Option<std::sync::Arc<std::sync::Mutex<crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>>>,
+    lan_diagnostics: LanDiagnostics,
     /// 宿主诊断在原版槽之外。房间表和 TCP 状态只在 broker 槽里。
     broker_diagnostics: BrokerDiagnostics,
 }
@@ -481,7 +480,7 @@ pub struct GraphwarBackend {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BackendNetworkTickSummary {
     /// 若本帧存在活体局域网广播器，为其单帧 UDP 收发/TTL/广播摘要。
-    pub lan: Option<crate::graphwar_lan_broadcaster_v6::LanTickSummary>,
+    pub lan: Option<LanTickSummary>,
     /// 若本帧存在活体全局 Broker 处理器，为其单帧 TCP 轮询摘要。
     pub broker: Option<BrokerTickSummary>,
 }
@@ -550,9 +549,7 @@ pub const SERVER_SLOT_EMPTY: u32 = 4;
 /// * `stop_lan_broadcaster` `0x407080`/`0x407084`（`cmp x20,x21` / `b.eq` 早退）与 `0x4070cc`（写回）；
 /// * `start_lan_broadcaster` `0x407234`/`0x407238`/`0x40723c`（`cmp x8,x9` / `b.ne` 早退）。
 ///
-/// ⚠️ **这个哨兵由什么机制产生（`Option<…>` 的 niche？哪个字段承载？）本轮未知** ——
-/// 已知的只是"它是 `+0x110` 首字（同时也是 `stop` 里 `__rust_dealloc` 的 size 实参）的非法值"。
-/// `0x8000_0000_0000_0000` 与 `0` 是另外两个"跳过 dealloc"的特例（`0x4070ac`/`0x4070b8`）。
+/// [推断] 外层 Option 复用内层 Option<GameInfo> 的 String 容量空余编码。
 pub const LAN_SLOT_EMPTY: u64 = 0x8000_0000_0000_0001;
 
 /// LAN 广播者 socket fd 的"未打开"值（`i32` 的 −1）。
@@ -560,55 +557,6 @@ pub const LAN_SLOT_EMPTY: u64 = 0x8000_0000_0000_0001;
 /// `GraphwarLanBroadcasterV6::new` arm64 `0x3de0f0 str w8(=-1),[x19,#0xb8]` 写它；
 /// `stop_lan_broadcaster` `0x407090 cmn w0,#0x1` 用它判"要不要 close"。
 pub const LAN_FD_CLOSED: i32 = -1;
-
-/// 内联 `GraphwarLanBroadcasterV6`（`+0x110..+0x1d0`，0xC0 字节）里**我方建模**的那部分。
-///
-/// 只有两件事有指令证据：socket fd 与那个被 `__rust_dealloc` 释放的堆缓冲长度。
-/// 其余 0xC0−12 字节没读出来 ⇒ 不建模（AGENTS.md §0.3：不猜）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LanBroadcasterSlot {
-    /// `GraphwarLanBroadcasterV6::new` 的第 1 个实参（`start_lan_broadcaster` `0x407244 mov x8,sp` /
-    /// `0x407248 mov w0,w1` ⇒ 本函数第 2 实参原样传进去，且是 **32 位**）。
-    pub port: u32,
-    /// `+0x1c8`（对象内 `+0xb8`）：原始 socket fd，`−1` = 未打开（见 [`LAN_FD_CLOSED`]）。
-    ///
-    /// ⚠️ **已知语义损失**：`GraphwarLanBroadcasterV6::start`（arm64 `0x3de19c`）的**体内本轮没读**
-    /// ⇒ "`start` 之后 fd 变成几"未知。因此 [`GraphwarBackend::start_lan_broadcaster`] 装进来的槽
-    /// 保持 `−1`，`stop` 时也就不会推 `CloseSocket` 步骤。要补这一格，缺的是 `0x3de19c` 的逐指令读
-    /// （`socket()`/`bind()`/`setsockopt()` 的返回值落地位置）。
-    pub fd: i32,
-    /// `+0x110`（对象首字）：堆缓冲的**长度**（`stop` 里的 `__rust_dealloc` 拿它当 `size`，
-    /// 指针取 `+0x118`：`0x4070bc ldr x0,[x19,#0x118]`）。`0` 与 `0x8000_0000_0000_0000` 时**跳过**释放
-    /// （`0x4070b0`/`0x4070b8` 两条判据）—— 也就是"空缓冲不收尾"。
-    pub buffer_len: u64,
-}
-
-/// `start_lan_broadcaster`（arm64 `0x407220` / 144 B）的步骤，顺序 = `bl` 地址顺序。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StartLanBroadcasterStep {
-    /// `GraphwarLanBroadcasterV6::new`（`0x40724c bl 0x3de064`，sret = `x8 = sp`，实参 `w0 = 端口`）。
-    /// 对象建在**栈上**（本函数 `sub sp,sp,#0xe0` 的 0xC0 字节区）。
-    NewBroadcaster,
-    /// `GraphwarLanBroadcasterV6::start`（`0x407254 bl 0x3de19c`，实参 `&mut 栈上对象`）。
-    StartBroadcaster,
-    /// 装槽：`0x407258`–`0x407284` 八组 `ldp q / stp q`，把栈上 0xC0 字节搬进 `self+0x110..+0x1d0`。
-    Install,
-}
-
-/// `stop_lan_broadcaster`（arm64 `0x407068` / 172 B）的步骤，顺序 = 指令地址顺序。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopLanBroadcasterStep {
-    /// `close(fd)`（`0x407098 bl close@plt`）—— **只有 `fd != -1` 才调**
-    /// （`0x407090 cmn w0,#0x1` / `0x407094 b.eq` 跳过）。
-    CloseSocket,
-    /// `+0x1c8` 写回 `-1`（`0x40709c mov w8,#-1` + `0x4070a0 str`）—— **无条件**（close 两条路汇合到这里）。
-    ResetFd,
-    /// 丢 LAN 广播者里的 hashbrown 表（`0x4070a4 add x0,x19,#0x188` + `0x4070a8 bl RawTable::drop`）—— 无条件。
-    DropTable,
-    /// 释放那块的堆缓冲（`0x4070bc ldr x0,[x19,#0x118]` + `w2=1` + `0x4070c8 bl __rust_dealloc`）。
-    /// **两条跳过判据**：长度 `== 0x8000_0000_0000_0000`（`0x4070b0`/`0x4070b4`）或 `== 0`（`0x4070b8 cbz`）。
-    DeallocBuffer,
-}
 
 /// `setup_level`（arm64 `0x406b4c` / 88 B）的步骤。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -705,7 +653,7 @@ impl GraphwarBackend {
             client_addr: None,
             lan_broadcaster: None,
             broker: None,
-            live_lan_broadcaster: None,
+            lan_diagnostics: LanDiagnostics::default(),
             broker_diagnostics: BrokerDiagnostics::default(),
         }
     }
@@ -975,239 +923,86 @@ impl GraphwarBackend {
         self.replay.as_ref()?.get_next_clip_checkpoint(current)
     }
 
-    /// `start_lan_broadcaster` —— **原版 arm64 `0x407220` / 144 字节**（x86 侧无 Location 锚，527 分母外）。
-    ///
-    /// 逐指令（arm64 `0x407220..0x4072b0`）：
-    ///
-    /// ```text
-    /// 0x407220  sub  sp,sp,#0xe0 / 存 x29,x30,x19     ; 0xC0 字节区给广播者对象，0x20 给帧
-    /// 0x407230  ldr  x8,[x0,#0x110]                   ; 槽首字（判别位，见 LAN_SLOT_EMPTY）
-    /// 0x407234  mov  x9,#-0x7fffffffffffffff
-    /// 0x407238  cmp  x8,x9
-    /// 0x40723c  b.ne 0x407288                        ; **已经装着 ⇒ 一步都不做**（直接 epilogue）
-    /// 0x407244  mov  x8,sp                           ; sret = 栈上对象
-    /// 0x407248  mov  w0,w1                           ; 实参 = 本函数第 2 实参（32 位口径）
-    /// 0x40724c  bl   0x3de064                        ; GraphwarLanBroadcasterV6::new
-    /// 0x407250  mov  x0,sp
-    /// 0x407254  bl   0x3de19c                        ; GraphwarLanBroadcasterV6::start(&mut 栈上)
-    /// 0x407258..0x407284  8 组 ldp q/stp q            ; 把 0xC0 字节从 sp 搬到 self+0x110..+0x1d0
-    ///                                                       （顺序：+0x190/+0x1b0 → +0x150/+0x170 → +0x110/+0x130）
-    /// 0x407288..  epilogue / ret
-    /// ```
-    ///
-    /// ⇒ 语义：**只在槽为空时装**（与 `start_server` 的"无条件重建"相反，见 [`Self::start_server`]）；
-    /// 装配顺序 = `new(端口)` → `start()` → **整块 0xC0 字节搬进槽**（`new`+`start` 都在栈上完成，
-    /// 失败/panic 时槽仍是原样）。
-    ///
-    /// ⚠️ 档位：**观测**（逐指令）。`start` 的体内没读 ⇒ 开 socket 之后 `+0x1c8` 的 fd 值未知
-    /// （见 [`LanBroadcasterSlot::fd`] 的已知语义损失）。
-    pub fn start_lan_broadcaster(&mut self, port: u32) -> Vec<StartLanBroadcasterStep> {
-        let mut steps = Vec::new();
-        // 0x407238/0x40723c：槽首字 != 空哨兵 ⇒ 直接返回（不 new、不 start）
-        if self.lan_broadcaster.is_some() {
-            return steps;
-        }
-        // 0x40724c：GraphwarLanBroadcasterV6::new(w0 = 端口)，对象在栈上
-        steps.push(StartLanBroadcasterStep::NewBroadcaster);
-        // 0x407254：GraphwarLanBroadcasterV6::start(&mut 栈上对象)
-        steps.push(StartLanBroadcasterStep::StartBroadcaster);
-        // 0x407258..0x407284：整块 0xC0 字节写入 self+0x110
-        self.lan_broadcaster = Some(LanBroadcasterSlot {
-            port,
-            fd: LAN_FD_CLOSED,
-            buffer_len: 0,
-        });
-        steps.push(StartLanBroadcasterStep::Install);
-        steps
+    /// Linux 0x514ea0 / Android 0x407220。只有整个 +0x110 槽为空才 new。
+    pub fn start_lan_broadcaster(&mut self, port: u16) -> std::io::Result<std::net::SocketAddr> {
+        self.install_lan(port, GraphwarLanBroadcasterV6::start)
     }
 
-    /// `stop_lan_broadcaster` —— **原版 arm64 `0x407068` / 172 字节**（x86 侧无 Location 锚，527 分母外）。
-    ///
-    /// 逐指令（arm64 `0x407068..0x407114`，主路径；`0x4070e0` 之后是 panic 垫片）：
-    ///
-    /// ```text
-    /// 0x407078  ldr  x20,[x0,#0x110]           ; 槽首字（空哨兵见 LAN_SLOT_EMPTY）
-    /// 0x407084  cmp  x20,x21                   ; x21 = 0x8000_0000_0000_0001
-    /// 0x407088  b.eq 0x4070cc                  ; **已经是空 ⇒ 跳过全部收尾**（只写回哨兵）
-    /// 0x40708c  ldr  w0,[x19,#0x1c8]           ; socket fd
-    /// 0x407090  cmn  w0,#0x1 / 0x407094 b.eq   ; fd == -1 ⇒ 不 close
-    /// 0x407098  bl   close@plt
-    /// 0x40709c  mov  w8,#-1 / 0x4070a0 str w8,[x19,#0x1c8]   ; fd = -1（无条件）
-    /// 0x4070a4  add  x0,x19,#0x188
-    /// 0x4070a8  bl   RawTable::drop            ; 丢掉 hashbrown 表（无条件）
-    /// 0x4070ac  mov  x8,#-0x8000000000000000
-    /// 0x4070b0  cmp  x20,x8 / 0x4070b4 b.eq     ; 长度 == i64::MIN ⇒ 不 dealloc
-    /// 0x4070b8  cbz  x20,0x4070cc              ; 长度 == 0 ⇒ 不 dealloc
-    /// 0x4070bc  ldr  x0,[x19,#0x118]           ; 指针（注意：**指针在 +0x118，长度在 +0x110**）
-    /// 0x4070c0  mov  x1,x20 / 0x4070c4 mov w2,#1
-    /// 0x4070c8  bl   __rustc::__rust_dealloc   ; dealloc(ptr, size=长度, align=1)
-    /// 0x4070cc  str  x21,[x19,#0x110]          ; 槽 = 空哨兵（空槽时也走这一句）
-    /// ```
-    ///
-    /// ⇒ 语义：**空槽什么都不做；非空则 close(fd) → fd=-1 → 丢表 → （长度合法才）释放缓冲 → 写空哨兵**。
-    /// 三个不显然的点：
-    /// 1. `fd` 与"长度"是**同一个对象里**的两个字段（`+0x1c8` / `+0x110`），所以"关 socket"和
-    ///    "释放缓冲"是**两件独立的事**（一个成功另一个也可能跳过）；
-    /// 2. 释放用的 `size` 是槽的**首字**（既是空哨兵位、又是 dealloc 的 size 实参）
-    ///    ⇒ 这也是为什么"空/未分配"必须用哨兵和 0 两个特例把它排掉（`0x4070b0`/`0x4070b8`）；
-    /// 3. 收尾的写哨兵（`0x4070cc`）在**两条路汇合之后** ⇒ 空槽调用也是幂等的（写回同一个值）。
-    ///
-    /// ⚠️ 档位：**观测**（逐指令）。不声称"逐位"：x86 侧没有锚。
-    pub fn stop_lan_broadcaster(&mut self) -> Vec<StopLanBroadcasterStep> {
-        let mut steps = Vec::new();
-        // 0x407084/0x407088：空槽 ⇒ 一步都不推（但 0x4070cc 的写哨兵是汇合后的，照做）
-        if let Some(live) = self.live_lan_broadcaster.take() {
-            if let Ok(mut lan) = live.lock() {
-                lan.stop();
-            }
-        }
-        if let Some(slot) = self.lan_broadcaster {
-            // 0x407090 cmn w0,#0x1 / b.eq：fd == -1 就不 close
-            if slot.fd != LAN_FD_CLOSED {
-                steps.push(StopLanBroadcasterStep::CloseSocket); // 0x407098
-            }
-            steps.push(StopLanBroadcasterStep::ResetFd); // 0x40709c/0x4070a0（无条件）
-            steps.push(StopLanBroadcasterStep::DropTable); // 0x4070a4/0x4070a8（无条件）
-            // 0x4070b0/0x4070b4 + 0x4070b8：两个"跳过 dealloc"的特例
-            if slot.buffer_len != 0 && slot.buffer_len != 0x8000_0000_0000_0000 {
-                steps.push(StopLanBroadcasterStep::DeallocBuffer); // 0x4070bc..0x4070c8
-            }
-        }
-        self.lan_broadcaster = None; // 0x4070cc str x21(哨兵),[x19,#0x110]
-        steps
-    }
-
-    /// 实时入口：启动真实非阻塞 UDP 局域网广播器/监听者并装入 `GraphwarBackend` 局域网槽。
-    ///
-    /// 遵循原版「空槽才装、栈上 `new` + `start` 成功后才写槽」的幂等与原子语义：
-    /// - 若已装入活体广播器，返回其当前绑定地址；
-    /// - 端口绑定失败（如端口已被占用）时不会留下半开槽位，原样返回 `io::Error`。
-    pub fn start_lan_broadcaster_live(
+    pub(crate) fn install_lan(
         &mut self,
         port: u16,
+        start: impl FnOnce(&mut GraphwarLanBroadcasterV6) -> std::io::Result<std::net::SocketAddr>,
     ) -> std::io::Result<std::net::SocketAddr> {
-        if let Some(ref live) = self.live_lan_broadcaster {
-            if let Ok(lan) = live.lock() {
-                if let Some(addr) = lan.local_addr() {
-                    return Ok(addr);
-                }
-            }
-        }
-        if self.lan_broadcaster.is_some() {
-            return Err(std::io::Error::new(
+        if let Some(lan) = &self.lan_broadcaster {
+            return lan.local_addr().ok_or_else(|| std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
-                "LAN broadcaster slot already occupied",
+                "LAN broadcaster already installed without an open socket",
             ));
         }
-        let mut lan = crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6::new(port);
-        let actual = lan.start_live()?;
-        self.lan_broadcaster = Some(LanBroadcasterSlot {
-            port: u32::from(actual.port()),
-            fd: 1,
-            buffer_len: 0,
-        });
-        self.live_lan_broadcaster = Some(std::sync::Arc::new(std::sync::Mutex::new(lan)));
-        Ok(actual)
+        let mut lan = GraphwarLanBroadcasterV6::new(port);
+        let result = start(&mut lan);
+        // 0x514eeb 即使 bind 失败也搬入整块。只有 stop 才会解除启动门控。
+        self.lan_broadcaster = Some(lan);
+        result
     }
 
-    /// 实时入口（显式绑定/发送目标地址版）：供环回/本地沙箱测试启动真实 UDP 广播器。
-    pub fn start_lan_broadcaster_live_with_addrs(
-        &mut self,
-        bind_addr: std::net::SocketAddr,
-        target_addr: std::net::SocketAddr,
-    ) -> std::io::Result<std::net::SocketAddr> {
-        if let Some(ref live) = self.live_lan_broadcaster {
-            if let Ok(lan) = live.lock() {
-                if let Some(addr) = lan.local_addr() {
-                    return Ok(addr);
-                }
-            }
+    /// Linux 0x514d20 / Android 0x407068。先释放套接字，再析构房间信息和表。
+    pub fn stop_lan_broadcaster(&mut self) {
+        if let Some(lan) = &mut self.lan_broadcaster {
+            lan.close();
+            self.lan_broadcaster = None;
+            self.lan_diagnostics = LanDiagnostics::default();
         }
-        if self.lan_broadcaster.is_some() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                "LAN broadcaster slot already occupied",
-            ));
-        }
-        let mut lan = crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6::with_addrs(
-            bind_addr,
-            target_addr,
-        );
-        let actual = lan.start_live()?;
-        self.lan_broadcaster = Some(LanBroadcasterSlot {
-            port: u32::from(actual.port()),
-            fd: 1,
-            buffer_len: 0,
-        });
-        self.live_lan_broadcaster = Some(std::sync::Arc::new(std::sync::Mutex::new(lan)));
-        Ok(actual)
     }
 
-    /// 向活体局域网广播器写入本机房间信息（`address` 由 `set_room_info` 生成为 `[::1]:server_port`）。
     pub fn set_live_lan_room_info(
         &mut self,
-        info: crate::_scaffold::protocol::Broadcast,
+        info: crate::graphwar_game_info::GameInfo,
         server_port: u16,
     ) -> bool {
-        let Some(ref live) = self.live_lan_broadcaster else {
+        let Some(lan) = &mut self.lan_broadcaster else {
             return false;
         };
-        if let Ok(mut lan) = live.lock() {
-            lan.set_room_info(info, server_port);
-            return true;
-        }
-        false
+        lan.publish(info, server_port);
+        true
     }
 
-    /// 清除活体局域网广播器的本机房间信息（保持监听，停止对外发送本机房间）。
     pub fn clear_live_lan_room_info(&mut self) -> bool {
-        let Some(ref live) = self.live_lan_broadcaster else {
+        let Some(lan) = &mut self.lan_broadcaster else {
             return false;
         };
-        if let Ok(mut lan) = live.lock() {
-            lan.clear_room_info();
-            return true;
-        }
-        false
+        lan.clear_room_info();
+        true
     }
 
-    /// 当前活体局域网广播器是否处于已绑定运行状态。
     pub fn is_live_lan_running(&self) -> bool {
-        self.live_lan_broadcaster
-            .as_ref()
-            .and_then(|live| live.lock().ok().map(|lan| lan.is_live()))
-            .unwrap_or(false)
+        self.lan_broadcaster.as_ref().is_some_and(GraphwarLanBroadcasterV6::is_live)
     }
 
-    /// 当前活体局域网广播器绑定的真实本地 UDP 地址。
     pub fn live_lan_local_addr(&self) -> Option<std::net::SocketAddr> {
-        self.live_lan_broadcaster
-            .as_ref()
-            .and_then(|live| live.lock().ok().and_then(|lan| lan.local_addr()))
+        self.lan_broadcaster.as_ref()?.local_addr()
     }
 
-    /// 活体局域网广播器当前是否已配置本机房间广播信息。
     pub fn live_lan_has_room_info(&self) -> bool {
-        self.live_lan_broadcaster
-            .as_ref()
-            .and_then(|live| live.lock().ok().map(|lan| lan.has_room_info()))
-            .unwrap_or(false)
+        self.lan_broadcaster.as_ref().is_some_and(GraphwarLanBroadcasterV6::has_room_info)
     }
 
-    /// 活体局域网广播器累计收到并入表的 UDP 数据报条数。
     pub fn live_lan_packets_received(&self) -> u64 {
-        self.live_lan_broadcaster
-            .as_ref()
-            .and_then(|live| live.lock().ok().map(|lan| lan.packets_received()))
-            .unwrap_or(0)
+        self.lan_diagnostics.received
     }
 
-    /// 活体局域网广播器累计发送的 UDP 广播次数。
     pub fn live_lan_broadcasts_sent(&self) -> u64 {
-        self.live_lan_broadcaster
-            .as_ref()
-            .and_then(|live| live.lock().ok().map(|lan| lan.broadcasts_sent()))
-            .unwrap_or(0)
+        self.lan_diagnostics.sent
+    }
+
+    fn process_lan(&mut self, now: Option<std::time::Instant>) -> Option<LanTickSummary> {
+        let lan = self.lan_broadcaster.as_mut()?;
+        let tick = match now {
+            Some(t) => lan.process_at(t),
+            None => lan.process(),
+        };
+        self.lan_diagnostics.record(&tick);
+        Some(tick)
     }
 
     pub fn live_broker_running(&self) -> bool {
@@ -1295,9 +1090,7 @@ impl GraphwarBackend {
     pub fn lan_rooms(
         &self,
     ) -> Option<Vec<(std::net::SocketAddr, crate::graphwar_lan_vbox::RoomSnapshot)>> {
-        let live = self.live_lan_broadcaster.as_ref()?;
-        let lan = live.lock().ok()?;
-        Some(lan.get_games())
+        Some(self.lan_broadcaster.as_ref()?.get_games())
     }
 
     /// 供 `GraphwarLanVBox` / `LanVBoxCore` 直接读取后端 Global Broker 房间表（原始迭代顺序，无排序）。
@@ -1314,9 +1107,7 @@ impl GraphwarBackend {
         &self,
         addr: &std::net::SocketAddr,
     ) -> Option<crate::graphwar_lan_vbox::RoomSnapshot> {
-        let live = self.live_lan_broadcaster.as_ref()?;
-        let lan = live.lock().ok()?;
-        lan.get_room_snapshot(addr)
+        self.lan_broadcaster.as_ref()?.get_room_snapshot(addr)
     }
 
     /// 对应 `GraphwarServerBrokerHandler::get_game_info(addr)` 的快照查询（供 `LanVBoxHost::get_broker_game_info`）。
@@ -1329,7 +1120,10 @@ impl GraphwarBackend {
 
     /// 单独驱动后端已装入的活体 LAN 与 Global Broker 处理器一帧（使用当前单调时钟）。
     pub fn process_live_network(&mut self) -> BackendNetworkTickSummary {
-        self.process_live_network_at(std::time::Instant::now())
+        BackendNetworkTickSummary {
+            lan: self.process_lan(None),
+            broker: self.process_broker(),
+        }
     }
 
     /// 使用显式单调时间戳驱动后端已装入的活体 LAN 与 Global Broker 处理器一帧。
@@ -1337,22 +1131,11 @@ impl GraphwarBackend {
         &mut self,
         now: std::time::Instant,
     ) -> BackendNetworkTickSummary {
-        let mut summary = BackendNetworkTickSummary::default();
-        if let Some(ref live) = self.live_lan_broadcaster {
-            if let Ok(mut lan) = live.lock() {
-                let tick = lan.process_live_at(now);
-                if tick.socket_closed_on_error {
-                    if let Some(ref mut slot) = self.lan_broadcaster {
-                        slot.fd = LAN_FD_CLOSED;
-                    }
-                }
-                summary.lan = Some(tick);
-            }
+        BackendNetworkTickSummary {
+            lan: self.process_lan(Some(now)),
+            broker: self.process_broker(),
         }
-        summary.broker = self.process_broker();
-        summary
     }
-
     /// `resubscribe_to_events`（x86 **`0x514d80`** / FDE `0x112`；arm64 `0x407114`）。
     ///
     /// 把 `+0x1d8` 那张登记表**逐条**再走一次 [`Self::subscribe_to_event_with_id`]，
@@ -1469,7 +1252,7 @@ impl GraphwarBackend {
     ///    - 随后调用 `host.process_lan_broadcaster()`；
     /// 3. 若 `broker.is_some()`，尾调用 `host.process_broker()`。
     pub fn process(&mut self, host: &mut dyn BackendProcessHost) -> Vec<ProcessStep> {
-        self.process_at(host, std::time::Instant::now())
+        self.process_inner(host, None)
     }
 
     /// 使用显式单调时间戳执行原版 `GraphwarBackend::process` 主循环（同步驱动活体 LAN 与 Broker 处理器）。
@@ -1477,6 +1260,14 @@ impl GraphwarBackend {
         &mut self,
         host: &mut dyn BackendProcessHost,
         now: std::time::Instant,
+    ) -> Vec<ProcessStep> {
+        self.process_inner(host, Some(now))
+    }
+
+    fn process_inner(
+        &mut self,
+        host: &mut dyn BackendProcessHost,
+        now: Option<std::time::Instant>,
     ) -> Vec<ProcessStep> {
         let mut steps = Vec::new();
         if let Some(client) = &mut self.client {
@@ -1500,16 +1291,7 @@ impl GraphwarBackend {
                     steps.push(ProcessStep::LanRoomInfo);
                 }
             }
-            if let Some(ref live) = self.live_lan_broadcaster {
-                if let Ok(mut lan) = live.lock() {
-                    let tick = lan.process_live_at(now);
-                    if tick.socket_closed_on_error {
-                        if let Some(ref mut slot) = self.lan_broadcaster {
-                            slot.fd = LAN_FD_CLOSED;
-                        }
-                    }
-                }
-            }
+            self.process_lan(now);
             host.process_lan_broadcaster();
             steps.push(ProcessStep::LanBroadcaster);
         }
@@ -2118,72 +1900,39 @@ mod denom_t106_tests {
         assert!(GraphwarBackend::new().lan_broadcaster.is_none());
     }
 
-    /// `start_lan_broadcaster`：**只在空槽时装**（0x40723c `b.ne`），装的时候顺序是
-    /// new(0x40724c) → start(0x407254) → 整块搬入(0x407258..)。第二次调用一步都不推。
     #[test]
-    fn start_lan_broadcaster_only_installs_into_an_empty_slot() {
+    fn lan_constructor_guard_and_stop_use_the_owned_socket() {
         let mut b = GraphwarBackend::new();
-        assert_eq!(
-            b.start_lan_broadcaster(35245),
-            vec![
-                StartLanBroadcasterStep::NewBroadcaster,
-                StartLanBroadcasterStep::StartBroadcaster,
-                StartLanBroadcasterStep::Install,
-            ],
-            "顺序 = bl 地址顺序 0x40724c → 0x407254 → 0x407258"
-        );
-        let slot = b.lan_broadcaster.expect("0x407284 之后槽里是活的广播者");
-        assert_eq!(slot.port, 35245, "0x407248 mov w0,w1：实参原样进 new");
-        assert_eq!(slot.fd, LAN_FD_CLOSED, "new 写 -1（0x3de0f0）；start 之后的真值本轮未知");
-
-        // 第二个次调用：槽非空 ⇒ 0x40723c b.ne 直接返回，连 new 都不调
-        assert!(b.start_lan_broadcaster(9999).is_empty(), "0x40723c b.ne 0x407288");
-        assert_eq!(b.lan_broadcaster.unwrap().port, 35245, "旧槽不被覆盖（与 start_server 相反）");
+        b.stop_lan_broadcaster();
+        let bound = b.start_lan_broadcaster(0).unwrap();
+        let lan = b.lan_broadcaster.as_ref().unwrap();
+        assert!(lan.is_live());
+        assert_eq!((lan.port, lan.group.port()), (0, 0));
+        assert_ne!(bound.port(), 0);
+        assert_eq!(b.start_lan_broadcaster(9999).unwrap(), bound);
+        assert_eq!(b.lan_broadcaster.as_ref().unwrap().port, 0);
+        b.stop_lan_broadcaster();
+        b.stop_lan_broadcaster();
+        assert!(b.lan_broadcaster.is_none());
+        assert!(std::net::UdpSocket::bind(bound).is_ok());
     }
 
-    /// `stop_lan_broadcaster` 的四条分支：①空槽 ②fd 打开 + 长度合法（四步全走）
-    /// ③fd 已关 + 长度 0（跳过 close 与 dealloc）④长度 = `0x8000…0000`（跳过 dealloc）。
-    /// 判据地址：0x407090（cmn）、0x4070a8（RawTable::drop）、0x4070b0/0x4070b4、0x4070b8。
     #[test]
-    fn stop_lan_broadcaster_walks_four_guards() {
-        use StopLanBroadcasterStep::*;
-
-        // ① 空槽：一步不推，且写回哨兵（= 我方 None，幂等）
+    fn lan_bind_failure_still_installs_and_requires_a_stop() {
         let mut b = GraphwarBackend::new();
-        assert!(b.stop_lan_broadcaster().is_empty(), "0x407088 b.eq");
-        assert!(b.lan_broadcaster.is_none(), "0x4070cc 写回空哨兵");
-
-        // ② fd=7、长度 64：close → fd=-1 → 丢表 → dealloc
-        let mut b = GraphwarBackend::new();
-        b.lan_broadcaster = Some(LanBroadcasterSlot { port: 35245, fd: 7, buffer_len: 64 });
-        assert_eq!(
-            b.stop_lan_broadcaster(),
-            vec![CloseSocket, ResetFd, DropTable, DeallocBuffer],
-            "地址顺序 0x407098 → 0x40709c → 0x4070a8 → 0x4070c8"
-        );
-        assert!(b.lan_broadcaster.is_none());
-
-        // ③ fd 已关（-1）+ 长度 0：两条跳过判据都命中 ⇒ 只剩 ResetFd + DropTable
-        let mut b = GraphwarBackend::new();
-        b.lan_broadcaster = Some(LanBroadcasterSlot { port: 1, fd: LAN_FD_CLOSED, buffer_len: 0 });
-        assert_eq!(b.stop_lan_broadcaster(), vec![ResetFd, DropTable], "0x407094 b.eq + 0x4070b8 cbz");
-
-        // ④ 长度 == 0x8000_0000_0000_0000：只跳过 dealloc（close 照做）
-        let mut b = GraphwarBackend::new();
-        b.lan_broadcaster =
-            Some(LanBroadcasterSlot { port: 2, fd: 9, buffer_len: 0x8000_0000_0000_0000 });
-        assert_eq!(b.stop_lan_broadcaster(), vec![CloseSocket, ResetFd, DropTable], "0x4070b4 b.eq");
-    }
-
-    /// 与 `start_lan_broadcaster` 配对的正对照：装进去（fd=−1、长度 0）再停，
-    /// 只应推 `ResetFd + DropTable`（close 与 dealloc 都被判据跳过）。
-    #[test]
-    fn start_then_stop_lan_broadcaster_skips_socket_and_buffer() {
-        use StopLanBroadcasterStep::*;
-        let mut b = GraphwarBackend::new();
-        b.start_lan_broadcaster(35245);
-        assert_eq!(b.stop_lan_broadcaster(), vec![ResetFd, DropTable]);
-        assert!(b.lan_broadcaster.is_none());
+        let occupied = std::net::UdpSocket::bind("[::]:0").unwrap();
+        let port = occupied.local_addr().unwrap().port();
+        assert_eq!(b.start_lan_broadcaster(port).unwrap_err().kind(),
+                   std::io::ErrorKind::AddrInUse);
+        drop(occupied);
+        assert_eq!(b.start_lan_broadcaster(port).unwrap_err().kind(),
+                   std::io::ErrorKind::AlreadyExists);
+        assert!(!b.is_live_lan_running());
+        assert_eq!(b.lan_rooms(), Some(Vec::new()));
+        b.stop_lan_broadcaster();
+        assert_eq!(b.start_lan_broadcaster(port).unwrap().port(), port);
+        b.stop_lan_broadcaster();
+        assert!(b.lan_rooms().is_none());
     }
 
     /// broker 槽的布局契约：handler 对象 0x38 字节、`HashMap` 在对象内 +0x8（绝对 +0x230）、

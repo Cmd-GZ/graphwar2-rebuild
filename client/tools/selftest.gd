@@ -3260,13 +3260,7 @@ func _driver_alive(drv: Object, id: int) -> bool:
 			return bool(d.get("alive", false))
 	return false
 
-## 本机原版存档目录（**只读**；仓库里不放任何回放文件）。
-func _real_replay_dir() -> String:
-	var home := OS.get_environment("HOME")
-	if home == "":
-		return ""
-	var p := home + "/.local/share/godot/app_userdata/Graphwar/replays"
-	return p if DirAccess.dir_exists_absolute(p) else ""
+const ReplaySamples = preload("res://tools/replay_samples.gd")
 
 func _test_replay_player() -> void:
 	# ---------------- 1. 回放文件解析（旧仿制 replay_file.gd 已退役，由原生 Rust 驱动接管） ----------------
@@ -3274,13 +3268,9 @@ func _test_replay_player() -> void:
 		"Slice 3A：仿制 replay_file.gd 已退役删除")
 
 	# ---------------- 2. 真实回放：格式（经 Rust GwReplayDriver 校验） ----------------
-	var dir := _real_replay_dir()
-	if dir == "":
-		_degrade("回放：本机没有原版存档目录，真实回放的三方对拍无从验证（docs/133 §5.3）")
-		return
-	var path := dir.path_join(REPLAY_SAMPLE)
-	if not FileAccess.file_exists(path):
-		_degrade("回放：约定的样本 %s 不在 %s" % [REPLAY_SAMPLE, dir])
+	var path := ReplaySamples.sample(REPLAY_SAMPLE)
+	if path.is_empty():
+		_degrade("回放：未找到样本 %s，可用 GW2_SNAPSHOT 指定回放目录" % REPLAY_SAMPLE)
 		return
 	var fx := _replay_fixture()
 	_expect(fx.size() >= 20, "84 号夹具 %s 可读（%d 个键）" % [REPLAY_FIXTURE, fx.size()])
@@ -3361,10 +3351,18 @@ func _test_replay_player() -> void:
 	var play_chat_btn := _find_button(_screen("PlayScreen"), "ChatButtonPlay")
 	_expect(play_chat_btn != null and play_chat_btn.disabled,
 		"进入 Replay 模式时 Rust enable_play_chat_button(false) 禁用 ChatButtonPlay")
+	# 隔离目录只放用例所需的时间戳文件。冻结快照和个人存档始终只读。
+	var dir := ProjectSettings.globalize_path("user://replay_samples")
+	DirAccess.make_dir_recursive_absolute(dir)
 	var expected := 0
-	var d := DirAccess.open(dir)
-	if d != null:
-		expected = d.get_files().size()
+	for sample in [REPLAY_SAMPLE, REPLAY_DIFFEQ_SAMPLE]:
+		var source := ReplaySamples.sample(sample)
+		if not source.is_empty():
+			var copied := DirAccess.copy_absolute(source, dir.path_join(sample))
+			if copied != OK:
+				_expect(false, "复制回放样本 %s 失败，错误码 %d" % [sample, copied])
+				return
+			expected += 1
 	native_root.call("replay_set_scan_dir", dir)
 	await _wait_until(func(): return int(native_root.call("replay_pending_count")) == 0, 120)
 	await _frames(2)
@@ -4226,8 +4224,8 @@ func _test_net_lan_discovery() -> void:
 			break
 	_expect(join_btn != null, "LAN：行里有 Join 按钮")
 	if join_btn != null:
-		_expect(String(join_btn.get_meta("room_address", "")) == "127.0.0.1:%d" % fake_port,
-			"LAN：Join 按钮带着这一行的 address")
+		_expect(String(join_btn.get_meta("room_address", "")) == "[::ffff:127.0.0.1]:%d" % fake_port,
+			"LAN：Join 保留双栈 socket 的 IPv4 映射地址，端口取自广播")
 		join_btn.emit_signal("pressed")
 		await _frames(3)
 		_expect(_screen("ConnectingPopUp").visible or _is_online(),
@@ -4421,7 +4419,8 @@ func _test_net_real_server() -> void:
 			var jb := (c as Node).find_child("JoinButton", true, false) as Button
 			if jb != null:
 				seen_addr = String(jb.get_meta("room_address", ""))
-	_expect(seen_addr == addr, "真服务端：Local 页那一行的 address 就是它（%s）" % seen_addr)
+	_expect(seen_addr == "[::ffff:127.0.0.1]:%d" % int(srv["port"]),
+		"真服务端：Local 页保留映射地址并使用游戏端口（%s）" % seen_addr)
 
 	var joined := false
 	for attempt in 6:
@@ -4968,13 +4967,9 @@ const DIFFEQ_FIRST_SHOT_END_X := -2.7599786229272687
 ## `String`，GDScript 传整数会被引擎先拒 —— 所以这里也只用字符串，
 ## 顺带把"非法取值一律 `bad_arguments`"钉住。
 func _test_replay_ode() -> void:
-	var dir := _real_replay_dir()
-	if dir == "":
-		_degrade("回放（Ode）：本机没有原版存档目录")
-		return
-	var path := dir.path_join(REPLAY_DIFFEQ_SAMPLE)
-	if not FileAccess.file_exists(path):
-		_degrade("回放（Ode）：样本 %s 不在 %s" % [REPLAY_DIFFEQ_SAMPLE, dir])
+	var path := ReplaySamples.sample(REPLAY_DIFFEQ_SAMPLE)
+	if path.is_empty():
+		_degrade("回放（Ode）：未找到样本 %s，可用 GW2_SNAPSHOT 指定回放目录" % REPLAY_DIFFEQ_SAMPLE)
 		return
 	# 内核必须真的暴露了带模式的那条路
 	var methods := _core_kernel_methods()

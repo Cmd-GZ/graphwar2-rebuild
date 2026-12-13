@@ -31,5 +31,7 @@ linux	end	android	module	owner	method	hard	probe
 0x4ee0e0	0x4ee393	0x447390	math_function	FunctionRandomizer	adjust_tokens	—	tools/ai_gen_parity.py
 0x4ee3a0	0x4ee712	0x4475fc	math_function	FunctionRandomizer	mutate_function	—	tools/ai_gen_parity.py
 0x4ef020	0x4ef390	0x448160	math_function	FunctionRandomizer	create_random_region	—	tools/ai_gen_parity.py
+0x514d20	0x514d73	0x407068	graphwar_backend	GraphwarBackend	stop_lan_broadcaster	—	tools/lan_lifetime_oracle.py
+0x514ea0	0x514f11	0x407220	graphwar_backend	GraphwarBackend	start_lan_broadcaster	—	tools/lan_lifetime_oracle.py
 0x5151b0	0x515319	0x4074f8	graphwar_backend	GraphwarBackend	stop_server_broker_handler	—	tools/broker_lifetime_oracle.py
 0x515500	0x515585	0x4077bc	graphwar_backend	GraphwarBackend	start_server_broker_handler	—	tools/broker_lifetime_oracle.py

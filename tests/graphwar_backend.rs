@@ -144,7 +144,7 @@ fn lan_and_broker_are_two_independent_channels() {
     use be::HostChannel::*;
     assert_eq!(LanBroadcast.field_offset(), 0x110);
     assert_eq!(Broker.field_offset(), 0x228);
-    // 传输层不同：UDP/组播/换行分帧 vs TCP/u16 大端
+    // 传输层不同：UDP/组播/数据报分帧 vs TCP/u16 大端
     assert!(LanBroadcast.transport().contains("UDP"));
     assert!(Broker.transport().contains("u16"));
     assert_ne!(LanBroadcast.transport(), Broker.transport());

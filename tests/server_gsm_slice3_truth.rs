@@ -551,7 +551,7 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
     //    也不运行 ReplayPlayer / GameClient / LanRoomInfo，仅运行 LanBroadcaster + Broker。
     backend.replay = Some(GraphwarReplayPlayer::default());
     backend.start_server(0, 0);
-    backend.start_lan_broadcaster(35245);
+    backend.start_lan_broadcaster(0).unwrap();
     backend.broker = Some(Default::default());
     let steps = backend.process(&mut host);
     assert_eq!(steps, vec![ProcessStep::LanBroadcaster, ProcessStep::Broker]);

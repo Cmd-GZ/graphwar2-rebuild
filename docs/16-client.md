@@ -163,7 +163,7 @@
 
 - **结论**：客户端**真的能连**：TCP 真连、`u16` 大端帧真收发、7 条状态同步真解析；`ConnectingPopUp` 的 `await create_timer(1.2)` 假链路已删除，成败由 socket 事件决定。
 - **结论**：开火**不再本地结算**：走 `session.submit_function(pid,text)` + `session.fire(pid)`，命中/换手/胜负全在服务端；弹道由客户端用内核复算（方向由 `end_x` 落在起点哪一侧定，画到 `end_x` 为止）。
-- **结论**：LAN 房间列表**能收**（UDP 42968，裸 9 字段 JSON + 换行）；我方仍**没有广播循环**（原版在 `graphwar_lan_broadcaster_v6.rs`）。
+- 〔观测〕LAN 可收发裸 `GameInfo`。一包一条，默认 UDP 42968。发侧不追加换行，详见 §93。
 - **证据**：验证对象是**我们自己的服务端** `examples/serve_match`（不是原版服务器）；协议见 `docs/09-network.md` + `src/_scaffold/protocol.rs`。
 - **档位**：观测（收发帧）/ 推断（原版服务器是否同样行为）。
 
@@ -1608,3 +1608,11 @@
 2. `0x4b6b26 → 0x4971e0` 清空哈希表。下一帧即使仍无客户端，也不会再次释放这批线。
 
 〔观测〕复原端把两个绘制器放回棋盘的 Rust 字段，测试入口在 `src/_scaffold/plane_probes.rs`，控件使用引擎分配的名字。实机通过弱引用取得当前后端，导出的 `game_client_present` 只供脱离后端的场景控制。〔未知〕原版声明顺序、泛型参数完整写法和内联的构造辅助函数。上表描述原版运行时布局，复原端还有诊断字段，尺寸未对齐。复核见[验证记录](06-verification.md#48-棋盘构造与节点释放)。
+
+## 93. Local 房间发现与重入
+
+〔观测〕挂载大厅控件时只连接视图。按 Battle 才启动局域网广播器。`GraphwarBackend` 内联这一份广播器，主线程、列表和 Join 共用房间表。复原用的累计收发量留在 `src/_scaffold/lan_runtime.rs`。默认端口和参数见[局域网广播](09-network.md#41-lan-局域网广播graphwar_lan_broadcaster_v6)。
+
+〔观测〕`client/tools/lan_broadcast_check.gd` 使用 IPv6 回环和真实按钮，先占用 UDP 端口使启动失败，解除占用后验证须先离开大厅再进入。随后同一个发送端连续发送两条记录，列表按帧更新，只有一行。脚本改写按钮元数据，点击 Join 后仍由更新后的游戏端口收到 `NewConnectionRequest`。`selftest.gd` 另在双栈 Linux 上验证 IPv4 映射地址。
+
+〔未知〕不同物理网卡间的组播可达性和 Windows 原生环境的防火墙提示未在回环测试中覆盖。无效或重复命令行选项的报错行为尚未对齐。

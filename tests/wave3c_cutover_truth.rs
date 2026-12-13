@@ -1,7 +1,7 @@
 //! Wave 3 Batch 3C cutover truth tests.
 //!
 //! Covers:
-//! - Live `GraphwarLanBroadcasterV6` IPv4-mapped IPv6 sender unmapping,
+//! - Live `GraphwarLanBroadcasterV6` IPv4-mapped IPv6 sender preservation,
 //!   ephemeral port synchronization, and `has_room_info` / `room_info` inspection
 //! - Live `GraphwarBackend` LAN / Broker inspection helpers on loopback sockets
 //! - End-to-end `RankIcon` chain: `GraphwarLocalPlayerManager::handle_player_info`
@@ -48,7 +48,7 @@ fn sample_broadcast(name: &str, address: &str, players: u32, locked: bool) -> Br
 }
 
 #[test]
-fn lan_broadcaster_unmaps_ipv4_mapped_v6_sender_and_preserves_native_v6() {
+fn lan_broadcaster_keeps_ipv4_mapped_keys_distinct_from_native_v4() {
     let mut lan = GraphwarLanBroadcasterV6::new(DEFAULT_BROADCAST_PORT);
     let now = Instant::now();
     let payload = sample_broadcast("Mapped Room", "0.0.0.0:17777", 2, false).to_json();
@@ -61,11 +61,10 @@ fn lan_broadcaster_unmaps_ipv4_mapped_v6_sender_and_preserves_native_v6() {
     assert!(lan.ingest(mapped_v6, payload.as_bytes(), now));
 
     let expected_v4 = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 54321);
-    let stored = lan
-        .get_game_info(&expected_v4)
-        .expect("sender key normalized to IPv4");
+    assert!(lan.get_game_info(&expected_v4).is_none());
+    let stored = lan.get_game_info(&mapped_v6).expect("original UDP sender key");
     assert_eq!(stored.room_name, "Mapped Room");
-    assert_eq!(stored.address.to_string(), "127.0.0.1:17777");
+    assert_eq!(stored.address.to_string(), "[::ffff:127.0.0.1]:17777");
 
     // Native IPv6 sender must remain IPv6.
     let native_v6 = SocketAddr::new(
@@ -81,31 +80,32 @@ fn lan_broadcaster_unmaps_ipv4_mapped_v6_sender_and_preserves_native_v6() {
 #[test]
 fn lan_broadcaster_ephemeral_port_sync_and_room_info_accessors() {
     let loopback_ephemeral = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
-    let mut lan = GraphwarLanBroadcasterV6::with_addrs(loopback_ephemeral, loopback_ephemeral);
+    let mut lan = GraphwarLanBroadcasterV6::new(0);
 
     assert!(!lan.has_room_info());
     assert!(lan.room_info().is_none());
 
     let info = sample_broadcast("Loopback LAN", "0.0.0.0:19001", 3, false);
-    lan.set_room_info(info, 19001);
+    lan.publish(info, 19001);
     assert!(lan.has_room_info());
     assert_eq!(
         lan.room_info().map(|b| b.room_name.as_str()),
         Some("Loopback LAN")
     );
 
-    lan.start_live().expect("bind ephemeral loopback UDP");
+    lan.start_on(loopback_ephemeral, loopback_ephemeral).expect("bind ephemeral loopback UDP");
     let bound = lan.local_addr().expect("bound local addr");
     assert_ne!(bound.port(), 0);
     assert_eq!(lan.group.port(), bound.port());
 
     let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline && lan.packets_received() == 0 {
-        let _ = lan.process_live();
+    let mut sent = false;
+    while Instant::now() < deadline && lan.rooms.is_empty() {
+        sent |= lan.process().broadcast_sent;
         thread::sleep(Duration::from_millis(10));
     }
-    assert!(lan.broadcasts_sent() >= 1);
-    assert!(lan.packets_received() >= 1);
+    assert!(sent);
+    assert_eq!(lan.rooms.len(), 1);
     let (_, room) = lan.get_all_games().next().expect("ingested self room");
     assert_eq!(room.room_name, "Loopback LAN");
     assert_eq!(room.address.to_string(), "127.0.0.1:19001");
@@ -113,7 +113,7 @@ fn lan_broadcaster_ephemeral_port_sync_and_room_info_accessors() {
     lan.clear_room_info();
     assert!(!lan.has_room_info());
     assert!(lan.room_info().is_none());
-    lan.stop();
+    drop(lan);
 }
 
 #[test]

@@ -2795,9 +2795,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x5148a0		0x170	0x161	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x514a10	graphwar_backend.rs::GraphwarBackend::button_pressed	0x130	0x12e	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x514b40	graphwar_backend.rs::GraphwarBackend::subscribe_to_event	0x1e0	0x1d7	src/graphwar_backend.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x514d20		0x60	0x53	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x514d20	graphwar_backend.rs::GraphwarBackend::stop_lan_broadcaster	0x60	0x53	src/graphwar_backend.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x514d20..0x514d73，Android 0x407068 GraphwarBackend::stop_lan_broadcaster，计于 0x514d20，执行见 tools/lan_lifetime_oracle.py
 0x514d80	graphwar_backend.rs::GraphwarBackend::resubscribe_to_events	0x120	0x112	src/graphwar_backend.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x514ea0		0x80	0x71	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x514ea0	graphwar_backend.rs::GraphwarBackend::start_lan_broadcaster	0x80	0x71	src/graphwar_backend.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x514ea0..0x514f11，Android 0x407220 GraphwarBackend::start_lan_broadcaster，计于 0x514ea0，执行见 tools/lan_lifetime_oracle.py
 0x514f20	graphwar_backend.rs::GraphwarBackend::start_client_to_replay	0x220	0x213	src/graphwar_backend.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x515140		0x70	0x70	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x5151b0	graphwar_backend.rs::GraphwarBackend::stop_server_broker_handler	0x170	0x169	src/graphwar_backend.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x5151b0..0x515319，Android 0x4074f8 GraphwarBackend::stop_server_broker_handler，计于 0x5151b0，执行见 tools/broker_lifetime_oracle.py

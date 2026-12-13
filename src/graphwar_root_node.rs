@@ -3640,18 +3640,14 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_start_lan_broadcaster(&mut self) {
-        if !self.backend.borrow().is_live_lan_running() {
-            let _ = self
-                .backend
-                .borrow_mut()
-                .start_lan_broadcaster_live(self.lan_listen_port);
-        }
+        // 槽位门控由后端处理，包括已装入但绑定失败的情形。
+        let _ = self.backend.borrow_mut().start_lan_broadcaster(self.lan_listen_port);
         self.sync_local_room_broadcast();
         self.actions.push(AppBridgeAction::StartLanAndBroker);
     }
 
     fn on_stop_lan_broadcaster(&mut self) {
-        let _ = self.backend.borrow_mut().stop_lan_broadcaster();
+        self.backend.borrow_mut().stop_lan_broadcaster();
         if let Some(lobby) = self.lobby_control {
             if !lobby.borrow().show_global() {
                 lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
@@ -4373,13 +4369,8 @@ impl GraphwarRootNode {
             connect_tx: self.lan_connect_tx.clone(),
         };
         ctrl.borrow().lan_vbox().bind_mut().bind_live_backend(binding);
+        // Linux 原版在主菜单没有绑定 LAN 端口。由 Multiplayer 等命令启动。
         self.lobby_control = Some(ctrl);
-        if !self.backend.borrow().is_live_lan_running() {
-            let _ = self
-                .backend
-                .borrow_mut()
-                .start_lan_broadcaster_live(self.lan_listen_port);
-        }
     }
 
     /// 真场景模式下挂载 `LiveReplayScreenControl`（主线程每帧加载 1 份回放条目）。
@@ -5433,7 +5424,7 @@ impl GraphwarRootNode {
             }
             if collector.stop_lan_and_broker {
                 let mut backend = self.backend.borrow_mut();
-                let _ = backend.stop_lan_broadcaster();
+                backend.stop_lan_broadcaster();
                 let _ = backend.stop_server_broker_handler();
             }
             for scr in collector.show_screens {
@@ -5764,6 +5755,21 @@ impl GraphwarRootNode {
     }
 }
 
+/// 只读 user_args 交给游戏的选项。原版长名见 CLI_ARG_TABLE。
+fn initial_broadcast_port(args: &[String]) -> u16 {
+    for (i, arg) in args.iter().enumerate().skip(1) {
+        let value = if arg == "--broadcast-port" {
+            args.get(i + 1).map(String::as_str)
+        } else {
+            arg.strip_prefix("--broadcast-port=")
+        };
+        if let Some(raw) = value {
+            return raw.parse().unwrap_or(DEFAULT_BROADCAST_PORT);
+        }
+    }
+    DEFAULT_BROADCAST_PORT
+}
+
 /// 正常桌面沿用原版目录。分析与回归脚本默认离线，可显式选择环回服务器。
 /// 只扫描 user_args 已截取的首个 `--` 之后部分，名称来自 CLI_ARG_TABLE。
 fn initial_broker_endpoint(
@@ -5808,8 +5814,9 @@ impl INode for GraphwarRootNode {
         let (button_tx, button_rx) = mpsc::channel();
         let (lan_connect_tx, lan_connect_rx) = mpsc::channel();
         let (function_tx, function_rx) = mpsc::channel();
+        let argv = crate::graphwar_root_node::user_args();
         let broker_endpoint = initial_broker_endpoint(
-            &crate::graphwar_root_node::user_args(),
+            &argv,
             std::env::var("GW2_BROKER_ADDR").ok().as_deref(),
             std::env::var("GW2_BROKER_URL").ok().as_deref(),
             DisplayServer::singleton().get_name().to_string() == "headless",
@@ -5834,7 +5841,7 @@ impl INode for GraphwarRootNode {
             replay_events_rx: None,
             replay_path_rx: None,
             last_selected_replay_path: String::new(),
-            lan_listen_port: DEFAULT_BROADCAST_PORT,
+            lan_listen_port: initial_broadcast_port(&argv),
             broker_endpoint,
             audio_tick: 0,
             audio_plays: Vec::new(),
@@ -6170,13 +6177,13 @@ impl GraphwarRootNode {
     #[func]
     fn lan_listen(&mut self, port: i64) -> i64 {
         let req_port = port.clamp(0, i64::from(u16::MAX)) as u16;
-        let _ = self.backend.borrow_mut().stop_lan_broadcaster();
+        self.backend.borrow_mut().stop_lan_broadcaster();
         if let Some(lobby) = &self.lobby_control {
             if !lobby.borrow().show_global() {
                 lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
             }
         }
-        match self.backend.borrow_mut().start_lan_broadcaster_live(req_port) {
+        match self.backend.borrow_mut().start_lan_broadcaster(req_port) {
             Ok(actual) => {
                 self.lan_listen_port = actual.port();
                 i64::from(actual.port())
@@ -6187,7 +6194,7 @@ impl GraphwarRootNode {
 
     #[func]
     fn lan_stop(&mut self) {
-        let _ = self.backend.borrow_mut().stop_lan_broadcaster();
+        self.backend.borrow_mut().stop_lan_broadcaster();
         if let Some(lobby) = &self.lobby_control {
             if !lobby.borrow().show_global() {
                 lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
@@ -8113,6 +8120,19 @@ impl GraphwarRootNode {
 mod tests {
     use super::*;
     use crate::graphwar_root_node::{screen_swap, ScreenSwap, SPECIAL_MAP_KEYS};
+
+    #[test]
+    fn broadcast_port_is_read_after_the_engine_separator() {
+        let port = |args: &[&str]| {
+            let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
+            initial_broadcast_port(&argv)
+        };
+        assert_eq!(port(&["game"]), 42968);
+        assert_eq!(port(&["game", "--broadcast-port", "65432"]), 42968);
+        assert_eq!(port(&["game", "--", "--broadcast-port", "0"]), 0);
+        assert_eq!(port(&["game", "--", "--broadcast-port=65535"]), 65535);
+        assert_eq!(port(&["game", "--", "--broker-address=[::1]:80", "--broadcast-port", "65432"]), 65432);
+    }
 
     #[test]
     fn broker_source_is_selected_before_entering_the_lobby() {

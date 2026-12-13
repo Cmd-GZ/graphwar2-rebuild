@@ -135,9 +135,13 @@
 
 ### 4.1 LAN 局域网广播（`graphwar_lan_broadcaster_v6`）
 
-x86 函数：`set_room_info`（`0x4572c0`）、`new`（`0x457480`）、`start`（`0x457600`）、`process`（`0x457790`）〔观测〕：
-- **广播周期**：**1 秒**（`elapsed > Duration::from_secs(1)` 才发送）；广播中的 `address` 填 `[::1]:<port>`，发侧不追加换行，但收侧实测对本地自注包接受带换行 JSON〔观测〕。
-- **去重、地址改写与过期**：接收表为 `HashMap<SocketAddr, (GameInfo, Instant)>`（桶步长 `0x78` = 120 B），按原 UDP `sender_addr` 建键，并将 `info.address` 改写为 `SocketAddr::new(sender_addr.ip(), advertised.port())`（Linux `0x457b0b..0x457be0` / arm64 `0x3de5a0..0x3de618` / Win `0x18019137b..0x180191454`）供 `LanVBox` 连接宿主机真实 IP 与游戏 TCP 端口；每帧扫描移除 `elapsed >= 10 s` 的过期房间〔逐位 + 观测〕。
+〔观测〕点击 Battle 后，Linux 原版和复原端才绑定 `[::]:42968`。指定 `-- --broadcast-port 43000` 或 `-- --broadcast-port=43000` 可改用同一个自选端口。端口放在引擎分隔符前时，两侧仍用 42968。多台设备需要使用相同的广播端口。
+
+〔逐位〕Linux `0x4572c0` 与 Android `0x3ddeb4` 写入的 `GameInfo` 带游戏地址 `[::1]:<TCP 端口>`。目标组播地址为 `[ff02::1]:<UDP 端口>`。从创建广播器或上次尝试发送算起，严格超过 1 秒且已有本机房间信息才发送。发送失败也更新时间。一个数据报中仅含九字段 JSON，发送端没有换行，接收端允许 JSON 尾随空白。
+
+〔观测〕Linux `0x457865` 与 Android `0x3de3b8` 每轮尝试一次 `recv_from`，缓冲为 1000 字节。成功解码后以原始 UDP 发送地址为键。用于连接的地址从这个键复制，**仅将端口换成广播里的游戏端口**。例如来自 `[fe80::1%7]:42968` 的广播写着 `[::1]:35245`，则 Join 连接 `[fe80::1%7]:35245`。IPv6 的 `flowinfo` 和 `scope_id` 都保留，IPv4 映射地址与原生 IPv4 地址可同时作为不同键存在。收到有效更新后才清理满 10 秒的记录。Windows `0x18019137b..0x180191454` 另有地址改写的指令观测。
+
+〔观测〕后端只向空槽安装。绑定失败也会安装无套接字的广播器，原版不自动切换到 IPv4。加组失败仍尝试设非阻塞。接收时 `WouldBlock` 继续清表与发送，其他错误关闭套接字且本轮直接返回。无套接字时不更新，退出大厅后再进入才能重试。见[局域网实测](06-verification.md#50-局域网广播器与大厅端口)。
 
 ### 4.2 Global Broker（`graphwar_server_broker_handler` & `server_broker_request_connection`）
 
