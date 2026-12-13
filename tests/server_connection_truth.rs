@@ -58,7 +58,6 @@ fn room(listener: Listener, single: bool, accepted: Rc<Cell<u32>>) -> GameServer
         Default::default(),
         Default::default(),
     );
-    server.default_name = "Graphwar Game".into();
     let rng = ChaCha12::from_seed(&std::array::from_fn(|i| i as u8));
     server.assemble(listener, single, Rc::new(RefCell::new(rng)), accepted);
     assert_eq!(

@@ -365,7 +365,7 @@ fn game_server_thread_assembles_20_managers_runs_60hz_and_handles_all_control_co
         seed: [7u8; 32],
         virtual_clock: true,
         max_ticks: Some(605),
-        max_sleep_ms: 1,
+        max_sleep_ms: 0,
     };
     let channels = ServerThreadChannels {
         inbound: cmd_rx,
@@ -421,7 +421,7 @@ fn game_server_thread_reset_modes_and_stop_command_restore_defaults() {
         seed: [3u8; 32],
         virtual_clock: true,
         max_ticks: Some(100),
-        max_sleep_ms: 1,
+        max_sleep_ms: 0,
     };
     let summary = game_server_thread(
         cfg,
@@ -465,13 +465,12 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
             seed: [9u8; 32],
             virtual_clock: false,
             max_ticks: None,
-            max_sleep_ms: 2,
+            max_sleep_ms: 0,
         },
     );
     assert_eq!(handle.server.thread_name, "room-auto");
     let port = handle.get_server_port().expect("embedded server port");
     assert_eq!(handle.get_server_port().expect("cached port"), port);
-    assert_eq!(handle.room_info_snapshot().room_name, "Slice3 Loopback");
 
     use gw2_rebuild::graphwar_event_queue::QueuedEvent;
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
@@ -519,6 +518,8 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(requests, 1);
+    // 0x451a99 上报端口时 Setup 尚在队列，第一次 0x451bdf 才更新房间信息。
+    assert_eq!(handle.room_info_snapshot().room_name, "Slice3 Loopback");
     assert_eq!(ids, [client_rc.borrow().connection_id]);
     assert_eq!(client_rc.borrow().connected, 1);
     assert!(client_rc.borrow().latched);

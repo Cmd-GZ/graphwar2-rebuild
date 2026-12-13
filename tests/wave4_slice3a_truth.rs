@@ -79,7 +79,7 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
         room_name: "Level 0".to_string(),
         seed: make_seed(0x0102_0304),
         virtual_clock: false,
-        max_sleep_ms: 1,
+        max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     };
     let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
@@ -166,7 +166,7 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
         room_name: "Level 6".to_string(),
         seed: make_seed(0x0607_0809),
         virtual_clock: false,
-        max_sleep_ms: 1,
+        max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     };
     let mut srv6 = GraphwarGameServer::spawn_embedded(None, cfg6);
@@ -237,7 +237,7 @@ fn live_bot_turns_use_the_queue_and_independent_receivers() {
         let cfg = ServerThreadConfig {
             bind_addr: "127.0.0.1:0".into(),
             seed: make_seed(0x4785f0),
-            max_sleep_ms: 1,
+            max_sleep_ms: 0,
             ..ServerThreadConfig::default()
         };
         let mut server = GraphwarGameServer::spawn_embedded(None, cfg);
@@ -309,7 +309,7 @@ fn connection_id_and_bot_worker_belong_to_the_target_peer() {
     let mut server = GraphwarGameServer::spawn_embedded(None, ServerThreadConfig {
         bind_addr: "127.0.0.1:0".into(),
         seed: make_seed(0x45aab0),
-        max_sleep_ms: 1,
+        max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     });
     let addr = server.local_connect_addr().unwrap();
@@ -356,7 +356,7 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
         room_name: "Graphwar Game".to_string(),
         seed: make_seed(0x0000_0008),
         virtual_clock: false,
-        max_sleep_ms: 1,
+        max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     };
     let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
@@ -827,7 +827,7 @@ fn live_server_entity_removed_auto_fires_sequential() {
         room_name: "EntityRemSeq".to_string(),
         seed: make_seed(0x0047_6a20),
         virtual_clock: false,
-        max_sleep_ms: 1,
+        max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     };
     let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
@@ -916,7 +916,7 @@ fn live_server_entity_removed_simultaneous_auto_fires_remaining_shot() {
         room_name: "EntityRemSim".to_string(),
         seed: make_seed(0x0047_6a21),
         virtual_clock: false,
-        max_sleep_ms: 1,
+        max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     };
     let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);

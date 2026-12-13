@@ -1338,7 +1338,6 @@ impl GameServerData {
             weak_modules.clone(),
             true,
         );
-        game_state_manager.borrow_mut().game_name = self.default_name.clone();
         modules.borrow_mut().add_module(game_state_manager);
         let function_manager =
             GraphwarFunctionManager::new(Rc::clone(event_queue), weak_modules.clone());
@@ -1591,16 +1590,16 @@ pub struct ServerThreadConfig {
     pub bind_addr: String,
     /// 若宿主禁用 IPv6 且默认地址绑定失败时，允许回落到 `"127.0.0.1:0"`。
     pub fallback_ipv4: bool,
-    /// 初始房间名（默认 `"Graphwar Game"`，`reset_modes` 时也会恢复到最后一次 `name_` 设定的默认名）。
+    /// 第 7 槽的初始房间名。`reset_modes` 恢复最近的 `name_` 值，未设置时为空。
     pub room_name: String,
     /// 关卡障碍生成使用的确定性种子。
     pub seed: [u8; 32],
-    /// 若为 `true`，使用虚拟时钟步进（每次循环按 1 tick 推进且不 sleep），用于确定性测试；
+    /// 若为 `true`，测试时钟交替给出到期与空闲两次读数，跳过实际休眠。
     /// 若为 `false`，按原版 60 Hz 实时单调时钟驱动。
     pub virtual_clock: bool,
     /// 可选 tick 上限：达到该 tick 计数后自动结束循环（`None` 表示一直运行直至收到 `"stop"`）。
     pub max_ticks: Option<u32>,
-    /// 实时模式下每轮轮询命令/新连接的最大休眠上限（毫秒），默认 2 ms 以兼顾 60 Hz 节拍与停机响应。
+    /// 仅用于限制探针的休眠时间。原版按第二次读钟的余量完整休眠，默认 0 表示不限制。
     pub max_sleep_ms: u64,
 }
 
@@ -1613,7 +1612,7 @@ impl Default for ServerThreadConfig {
             seed: [0u8; 32],
             virtual_clock: false,
             max_ticks: None,
-            max_sleep_ms: 2,
+            max_sleep_ms: 0,
         }
     }
 }
@@ -1663,20 +1662,9 @@ pub struct ServerThreadSummary {
 
 /// 原版 `graphwar_game_server::game_server_thread`（独立自由函数，三平台反汇编恢复）。
 ///
-/// 逐段语义（证据档：**观测/逐位**）：
-/// 1. 按原版 20-manager 装配序构造并向 `GraphwarModuleContainer` 注册全部 20 个管理器
-///    （`GraphwarTickHandler` 至 `GraphwarRankManager`，`GraphwarGameStateManager` 侧 `is_server = true`）；
-/// 2. 构造 `GameServerData` 并注册全部 9 条 `ROOM_INFO_UPDATE_EVENTS`；
-/// 3. 绑定非阻塞 TCP 监听套接字，向 `port_tx` 发送 `Ok(port)`（失败则发送 `Err` 并退出）；
-/// 4. 60 Hz 主循环（`while running`）：
-///    - 接受新 TCP 连接并通过 `ModuleContainerClientRemoteHost` 分派全部 25 种 C2S 请求，
-///      通过第 3 槽的 43 项订阅按连接写回或广播；
-///    - 检查 `GraphwarTickHandler::get_time_to_tick()`：到期时推进 `tick()`、驱动障碍/生命/特效/
-///      回合触发器与超时自动开火、泵送事件、每 300 tick（5 秒）执行周期检查；
-///    - 未到期时排空全部控制命令：`"stop"`（置 `running = false`）、`"level_..."`（分派
-///      `GraphwarLevelManager::setup_level` + 关卡布阵与开局）、`"name_..."`（更新默认房名并广播
-///      `GameNameInfo`）、`"reset_modes"`（复位模式/回合/时钟/状态/锁位）；
-/// 5. 退出循环后记录 `SERVER_STOP_LOG_MSG`，调用 `remove_all_players` 并最后泵一次事件队列完成收尾。
+/// 〔观测〕Linux 0x4500c0。端口上报后启动时钟循环，订阅者在 Tick 出队时读写网络。
+/// 未到期才读取控制命令并再次查时钟。停机时先通知宿主，再清理玩家和剩余事件。
+/// 逐次时钟读数、两条事件泵路径和参考运行见 docs/06 §38。
 pub fn game_server_thread(
     config: ServerThreadConfig,
     channels: ServerThreadChannels,
@@ -1689,7 +1677,7 @@ fn game_server_thread_inner(
     channels: ServerThreadChannels,
     bound_addr_slot: Option<Arc<Mutex<Option<std::net::SocketAddr>>>>,
 ) -> ServerThreadSummary {
-    use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND, NANOS_PER_TICK};
+    use crate::_scaffold::server_clock::ThreadClock;
     use std::time::Duration;
 
     // 1. 绑定非阻塞 TCP 监听套接字（原版在构造 ServerConnectionHandler 时执行）
@@ -1726,9 +1714,31 @@ fn game_server_thread_inner(
             };
         }
     };
+    let mut clock = ThreadClock {
+        virtual_clock: config.virtual_clock,
+        wait_for_commands: false,
+        sleep_limit: (config.max_sleep_ms != 0).then(|| Duration::from_millis(config.max_sleep_ms)),
+    };
+    game_server_thread_on(config, channels, bound_addr_slot, listener, &mut clock)
+}
+
+/// 端口与时钟可由测试替换。这里和 `handle_server_control_command` 在原版都属于
+/// 0x4500c0 的同一函数体。已绑定 TCP 监听器和脚本流共用下面的循环。
+#[doc(hidden)]
+#[inline(always)]
+pub fn game_server_thread_on<L: ServerListener>(
+    config: ServerThreadConfig,
+    channels: ServerThreadChannels,
+    bound_addr_slot: Option<Arc<Mutex<Option<std::net::SocketAddr>>>>,
+    listener: L,
+    clock: &mut impl crate::_scaffold::server_clock::ServerClock,
+) -> ServerThreadSummary {
+    use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND};
+    use std::time::Duration;
+
     let local_addr = listener
         .local_addr()
-        .expect("bound TcpListener must have local_addr");
+        .expect("bound listener must have local_addr");
     let local_port = local_addr.port();
     if let Some(slot) = &bound_addr_slot {
         if let Ok(mut guard) = slot.lock() {
@@ -1740,72 +1750,78 @@ fn game_server_thread_inner(
         channels.room_state.clone(),
         channels.room_info.clone(),
     );
-    data.default_name = config.room_name.clone();
     let accepted = Rc::new(std::cell::Cell::new(0));
     let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&config.seed)));
-    let update = data.assemble(listener, false, rng.clone(), accepted.clone());
+    data.assemble(listener, false, rng.clone(), accepted.clone());
     let assembled_managers = data.modules.borrow().len();
-    let tick_handler = data.module::<GraphwarTickHandler>();
-    let game_state_manager = data.module::<GraphwarGameStateManager>();
-    let player_manager = data.module::<GraphwarPlayerManager>();
-    data.event_handler.process_events();
+    // 初始名字在第 7 槽。GameServerData +0 在收到 name_ 之前仍是空串。
+    data.module::<GraphwarGameStateManager>()
+        .borrow_mut()
+        .game_name = config.room_name;
+    // 0x451a99。Setup 已排队，此时尚未派发。
     let _ = channels.port_tx.send(Ok(local_port));
 
     let mut ticks_executed = 0u32;
     let mut periodic_checks = 0u32;
     let mut commands_handled = Vec::new();
     let mut last_level = None;
-    let mut virtual_nanos: u64 = 0;
-    let sleep_cap = Duration::from_millis(config.max_sleep_ms.max(1));
-
     while data.running {
-        if config.virtual_clock {
-            virtual_nanos = virtual_nanos.saturating_add(u64::from(NANOS_PER_TICK) + 1);
-            tick_handler.borrow_mut().set_elapsed_time(Duration::from_nanos(virtual_nanos));
-        }
-        let tick_due = tick_handler.borrow().get_time_to_tick().1 == NANOS_PER_SECOND;
-        if tick_due {
-            let current = tick_handler.borrow_mut().tick();
+        clock.before_poll(&mut data);
+        let tick_handler = data.module::<GraphwarTickHandler>();
+        // 0x451ba3..0x451bd3。两次独占借用之间释放时钟，错过多拍时回到循环顶部。
+        let due = tick_handler.borrow_mut().should_tick();
+        if due {
+            tick_handler.borrow_mut().tick();
             ticks_executed = ticks_executed.wrapping_add(1);
-            // 0x45b020 是 Tick 订阅者。accept、读取、队列派发、写回都在这一轮内发生。
             data.event_handler.process_events();
+            // 0x451be5..0x451c4c 在事件派发后重新读时钟。0x45250c 先读玩家数。
+            let current = data.module::<GraphwarTickHandler>().borrow().current_tick();
             if current % SERVER_PERIODIC_TICK_MODULO == 0 {
                 periodic_checks = periodic_checks.wrapping_add(1);
-                update.call();
-            }
-        }
-        if !tick_due || config.virtual_clock {
-            for item in channels.inbound.try_iter() {
-                let RxTxData::Text(cmd) = item else { continue };
-                commands_handled.push(cmd.clone());
-                handle_server_control_command(
-                    &mut data, &cmd, &mut last_level, &mut rng.borrow_mut(), &channels.outbound,
-                );
-            }
-            data.event_handler.process_events();
-        }
-        if config.max_ticks.is_some_and(|limit| ticks_executed >= limit) {
-            data.running = false;
-        }
-        if !tick_due && !config.virtual_clock && data.running {
-            let (secs, nanos) = tick_handler.borrow().get_time_to_tick();
-            if nanos != NANOS_PER_SECOND {
-                let wait = Duration::new(secs, nanos).min(sleep_cap);
-                if !wait.is_zero() {
-                    std::thread::sleep(wait);
+                let players = data.module::<GraphwarPlayerManager>();
+                let count = u32::try_from(players.borrow().len()).unwrap();
+                if count != 0 {
+                    // 0x45258a、0x4525c6 只取得并检查借用，未触发房间信息回调。
+                    let connections = data.module::<GraphwarServerConnectionHandler<L>>();
+                    drop(connections.borrow());
+                    let state = data.module::<GraphwarGameStateManager>();
+                    drop(state.borrow());
                 }
             }
+        } else {
+            // 0x451c95..0x45246a。stop 仅清 running，仍读到通道暂空。
+            for item in channels.inbound.try_iter() {
+                let RxTxData::Text(cmd) = item else { continue };
+                handle_server_control_command::<L>(&mut data, &cmd, &mut last_level, &rng);
+                commands_handled.push(cmd);
+            }
+            // 0x4524da..0x4524f0。此处不处理队列。恰好到点仍调用 sleep(0)。
+            let mut tick = tick_handler.borrow_mut();
+            clock.before_wait(&mut tick);
+            let (secs, nanos) = tick.get_time_to_tick();
+            if nanos != NANOS_PER_SECOND {
+                clock.sleep(Duration::new(secs, nanos));
+            }
+        }
+        clock.after_poll(&data, &commands_handled, ticks_executed, periodic_checks);
+        if config
+            .max_ticks
+            .is_some_and(|limit| ticks_executed >= limit)
+        {
+            data.running = false;
         }
     }
 
-    let removed = game_state_manager
-        .borrow_mut()
-        .remove_all_players(&player_manager.borrow());
-    let removed_players_on_shutdown = removed.len();
-    data.event_handler.process_events();
+    // 0x45271a 先记录停止消息，0x45278e 移除玩家，0x45279b 最后泵一次。
     let _ = channels
         .outbound
         .send(RxTxData::Text(SERVER_STOP_LOG_MSG.to_string()));
+    let removed = data
+        .module::<GraphwarGameStateManager>()
+        .borrow_mut()
+        .remove_all_players(&data.module::<GraphwarPlayerManager>().borrow());
+    let removed_players_on_shutdown = removed.len();
+    data.event_handler.process_events();
     let final_room_info = channels
         .room_info
         .lock()
@@ -1828,73 +1844,57 @@ fn game_server_thread_inner(
     }
 }
 
-fn handle_server_control_command(
+#[inline(always)]
+fn handle_server_control_command<L: ServerListener>(
     data: &mut GameServerData,
     cmd: &str,
     last_level: &mut Option<String>,
-    rng: &mut ChaCha12,
-    outbound: &mpsc::Sender<RxTxData>,
+    rng: &RefCell<ChaCha12>,
 ) {
     use crate::graphwar_level_manager::GraphwarLevelManager;
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use crate::graphwar_tick_handler::GraphwarTickHandler;
     use crate::graphwar_turn_manager::TurnMode;
 
     if cmd == SERVER_STOP_CMD {
         data.running = false;
-        return;
-    }
-
-    let game_state_manager = data.module::<GraphwarGameStateManager>();
-    let mode_manager = data.module::<GraphwarModeManager>();
-    let turn_manager = data.module::<TurnManager>();
-    if cmd.starts_with(SERVER_LEVEL_PREFIX) {
-        // 0x452379..0x452419。第一项指连接表的首个占用桶，未按 id 排序。
-        let connections = data.module::<GraphwarServerConnectionHandler>();
-        let Some(&owner) = connections.borrow().connections.keys().next() else { return };
-        // 0x4523f8 选择首个流。0x499afe 还要求这个连接已经有玩家。
+    } else if cmd.starts_with(SERVER_LEVEL_PREFIX) {
+        // 0x452379..0x452419。首个占用桶的连接，0x499afe 还要求该连接已有玩家。
+        let connections = data.module::<GraphwarServerConnectionHandler<L>>();
+        let Some(&owner) = connections.borrow().connections.keys().next() else {
+            return;
+        };
         if GraphwarLevelManager::setup_level(
-            cmd, owner, &data.modules, &data.event_queue, &mut data.event_handler, rng,
+            cmd,
+            owner,
+            &data.modules,
+            &data.event_queue,
+            &mut data.event_handler,
+            &mut rng.borrow_mut(),
         ) {
             *last_level = Some(cmd.to_string());
-            let _ = outbound.send(RxTxData::Text(format!("level_ready:{cmd}")));
         }
-        return;
-    }
-
-    if let Some(new_name) = cmd.strip_prefix(SERVER_NAME_PREFIX) {
+    } else if let Some(new_name) = cmd.strip_prefix(SERVER_NAME_PREFIX) {
         data.default_name = new_name.to_owned();
-        let _ = game_state_manager.borrow_mut().set_name(new_name);
-        return;
-    }
-
-    if cmd == SERVER_RESET_MODES_CMD {
-        {
-            let mut mm = mode_manager.borrow_mut();
-            let _ = mm.set_time_mode(TimeMode::Timer1m);
-            let _ = mm.set_axis_mode(AxisMode::EveryUnit);
-            let _ = mm.set_function_mode(FunctionMode::NormalFunction);
-        }
-        {
-            let mut tm = turn_manager.borrow_mut();
-            tm.set_turn_mode(TurnMode::SequentialTurns);
-        }
-        {
-            let tick_handler = data.module::<crate::graphwar_tick_handler::GraphwarTickHandler>();
-            let mut th = tick_handler.borrow_mut();
-            th.current_tick = 0;
-            th.elapsed = std::time::Duration::ZERO;
-        }
-        let mut gsm = game_state_manager.borrow_mut();
-        gsm.reset_targets_on_partial_hit = false;
-        gsm.return_to_setup_tick = None;
-        gsm.pending_fire.clear();
-        gsm.pending_tick_triggers.clear();
-        gsm.shot_results.clear();
-        gsm.sync_waiting.clear();
-        gsm.set_turn_limit(None);
-        gsm.set_state(GameState::Setup);
-        gsm.set_name(&data.default_name);
-        gsm.set_lock(false);
+        data.module::<GraphwarGameStateManager>()
+            .borrow_mut()
+            .set_name(new_name);
+    } else if cmd == SERVER_RESET_MODES_CMD {
+        let modes = data.module::<GraphwarModeManager>();
+        let turns = data.module::<TurnManager>();
+        let tick = data.module::<GraphwarTickHandler>();
+        modes.borrow_mut().set_time_mode(TimeMode::Timer1m);
+        modes.borrow_mut().set_axis_mode(AxisMode::EveryUnit);
+        modes
+            .borrow_mut()
+            .set_function_mode(FunctionMode::NormalFunction);
+        turns.borrow_mut().set_turn_mode(TurnMode::SequentialTurns);
+        // 0x451f5b 只清 RcInner +0x58 的四字节计数，保留已累计的 Duration。
+        tick.borrow_mut().set_tick(0);
+        let state = data.module::<GraphwarGameStateManager>();
+        state.borrow_mut().set_state(GameState::Setup);
+        state.borrow_mut().set_name(&data.default_name);
+        state.borrow_mut().set_lock(false);
     }
 }
 

@@ -38,7 +38,7 @@
    - **1.2 Wave 1–4 全部批次均已完成落地**：`client/scenes/main.tscn`（及共 20 份 `.tscn` / 44 份 `views/*.gd`）均为原版字节，全部 15 个界面/弹窗、5 绘制器、输入框与四模式 60 Hz 运行时由活体 Rust 控制器驱动，`client/src/` **0 份仿制 GDScript**（C-15 已关闭）。
      - **实体编号**。在线取号统一走 `GraphwarIdMaker`。测试线程可用 `IdProbe::install` 指定原版计数起点。靶子创建、原版十处内联取号与预加载边界见 [06-verification.md](06-verification.md) §22。
 
-     - **实际服务端**。20 槽、79 项管理器订阅及 9 项房间更新由 `GameServerData::assemble` 安装，原版证据和复跑见 [06-verification.md](06-verification.md) §24。新连接会让老连接再收到公开玩家资料。原版客户端的本地编号向量允许重复，保留此行为。固定握手样例限离线使用。
+     - **实际服务端**。20 槽、79 项管理器订阅及 9 项房间更新由 `GameServerData::assemble` 安装，原版证据和复跑见 [06-verification.md](06-verification.md) §24。新连接会让老连接再收到公开玩家资料。原版客户端的本地编号向量允许重复，保留此行为。固定握手样例限离线使用。原版线程补拍、房间命令与停机见 [验证 §38](06-verification.md#38-服务端线程与时钟)。
      - **战役开局**。内嵌客户端先等待本连接的玩家，再提交 `level_n`。21 个 `setup_level_N` 分别设置房间和布阵。修改选色、回合洗牌或路径时复查同一条随机流，入口见 [06-verification.md](06-verification.md) §25。`level_4` 有第 61 次才通过的原版样本。
      - **实际客户端**。原版 22 槽和 69 条订阅已接回，机器码依据见 `fixtures/game_client_truth.jsonl`。原版第 4、5、7 槽和 18 条房间轨迹见 [06-verification.md](06-verification.md) §21、§23。不要恢复已删除的手工移除或 Tick 分发，否则会重复执行。
 

@@ -36,7 +36,6 @@ impl Room {
             Default::default(),
             Default::default(),
         );
-        data.default_name = "Graphwar Game".into();
         let listener = Listener::default();
         let seed = std::array::from_fn(|i| i as u8);
         let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&seed)));

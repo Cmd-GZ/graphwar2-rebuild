@@ -78,12 +78,23 @@ class Server(LinuxOracle):
             self.hook(self.rq(slot), action)
 
         # Two zeroed, externally held Arc<Mutex<_>> inputs, optional port and
-        # the single-connection flag. Stop just before the port channel write.
+        # the single-connection flag.
         sp = (emu.STACK + emu.STACK_SZ - 0x1000) & ~15
         self.wr(sp + 8, struct.pack('<QQQQB', self.rc(300), self.rc(300), 1, PORT, single))
+        self.single = single
+        self.start_thread()
+
+    def start_thread(self):
+        # Stop just before the port channel write for standalone socket traces.
         self.trace(0x451a72, self.take_server)
         self.hook(0x451a72, lambda _: 0)
         self.invoke(0x4500c0, 0, 0, 0, 0, 0, 0, max_steps=2_000_000)
+        self.check_server()
+        assert self.invoke(0x447470, AGAIN) & 255 == 13
+        self.invoke(0x3d3630, self.handler)
+        assert [self.wire(e) for e in self.delivered] == [{'GameStateInfo': {'game_state': 'Setup'}}]
+
+    def check_server(self):
         assert self.rq(self.queue) == 21 and self.rq(self.modules) == 10
         assert self.rq(self.modules + 16) == 0 and self.rq(self.server + 88) == self.modules
         assert len(self.registry) == 20 and len(self.subscriptions) == 88 and self.u32(LINUX) == 89
@@ -92,11 +103,8 @@ class Server(LinuxOracle):
         self.gsm = self.managers[7]
         assert self.rq(self.base) == self.base - ALLOCATION
         assert self.rq(self.base + 104) == self.queue and self.rq(self.base + 112) == self.modules
-        assert struct.unpack('<IHB', self.rd(self.base + 120, 7)) == (LISTENER, PORT, single)
+        assert struct.unpack('<IHB', self.rd(self.base + 120, 7)) == (LISTENER, PORT, self.single)
         assert self.rd(self.gsm + 284, 1) == b'\1'
-        assert self.invoke(0x447470, AGAIN) & 255 == 13
-        self.invoke(0x3d3630, self.handler)
-        assert [self.wire(e) for e in self.delivered] == [{'GameStateInfo': {'game_state': 'Setup'}}]
 
     wire = Sync.wire
 

@@ -939,3 +939,40 @@ python3 tools/live_replay_check.py
 .reference/venv/bin/python tools/campaign_cycle_oracle.py --check
 cargo test --offline --test function_request_truth --test room_cycle_truth --test gsm_c2s_e2e_truth --test campaign_cycle_truth
 ```
+
+## 38. 服务端线程与时钟
+
+### 38.1 从端口上报到停机
+
+〔观测〕`tools/server_loop_oracle.py` 从 Linux `0x4500c0` 构造 20 槽服务端，接管端口回报、命令通道、系统时间、休眠和流的系统调用。由原版自行选择执行哪条分支，直到最后一次事件处理返回 `0x4527a1`。脚本没有预先派发 `Setup`。原版控制流和对应观测点如下。
+
+| 位置 | 结果 |
+|---|---|
+| `0x451a99` | 上报端口，初始 `GameStateInfo(Setup)` 在队列里。此刻不能假定房间快照已填好。 |
+| `0x451b69 → 0x451ba3 → 0x519450` | 每轮重新取得第 1 槽并独占借用。只有 `now − base > elapsed + 16,666,666 ns` 才到期。 |
+| `0x451bd3 → 0x519840` | 到期时累计时间先加一步。`0x51987b` 自增，`0x51987d` 把 32 位计数写回时钟数据 `+0x40`。`0x5198af` 发布 0，计数是 60 的倍数时 `0x5198eb` 再发布 1，含回绕到 0。 |
+| `0x451bdf → [0x9baef8] → 0x3d3630` | 释放时钟借用后处理队列。`0x451c0b` 再取时钟读当前计数。每 300 拍在 `0x45250c` 查玩家数，有人时还走 `0x45258a` 和 `0x4525c6` 取得连接与状态管理器。空房从 599 走到 600 时，房间更新位保持为零。 |
+| `0x451c95 → 0x3faf60` | 未到期才读控制命令，直到通道暂空。`stop` 只将 `running` 清零，同批后续命令仍生效。`level_` 无连接时跳过。 |
+| `0x4524da → 0x519450` | 排空命令后再次独占借用时钟。已超时则回到循环判断，否则在 `0x4524f0` 按余量休眠，含零和已收到停止命令的情形。此处没有额外派发。 |
+| `0x45271a → 0x45278e → 0x45279b` | 写停止日志、移除所有玩家、处理队列。未发生过 tick 就停止时，初始 `Setup` 也在此时派发。 |
+
+〔观测〕从计数零连续补 600 拍。一次把单调时钟拨到 `600 × 16,666,666 + 1 ns` 并同时送入 `stop`，不再改变时钟。原版先调用 600 次 `tick`，每拍都派发，随后才读停止命令。累计量是 9,999,999,600 ns，最后请求休眠 16,666,665 ns。10 次 `TickRequest` 是本地入队记录，不能据此声称服务端向网络发送了 10 个请求。
+
+### 38.2 重置模式
+
+〔观测〕房名有两个存储位置。构造后 `GameServerData+0` 为空，第 7 槽的房名为 `Graphwar Game`。`name_` 把后缀写进两处，接受空串和 UTF-8。`reset_modes` 按下列顺序写入。
+
+1. `0x451e78 / 0x451ec6 / 0x451f14 / 0x451f43` 发布 `Timer1m`、`EveryUnit`、`NormalFunction` 和 `SequentialTurns`。
+2. `0x451f5b` 仅把时钟计数清零。在 `catchup` 中已累计的 33,333,332 ns 仍保留。下一拍把计数推进到 1，累计量推进到 49,999,998 ns。
+3. `0x451fbb / 0x452081 / 0x4520ea` 发布 `Setup`、从 `GameServerData+0` 取出的名字和解锁。`reset` 样本预置的待提交与待同步 ID、部分命中重置标志、返回准备室时刻和回合上限均保持原值。
+
+〔观测〕`fixtures/server_loop_truth.jsonl` 有 9 段运行、26 次循环，含停机共 78 条出队事件。逐轮核对命令、两次读钟分支、休眠参数、计数、累计量、队列长度、房间更新标记和事件载荷。`join` 对新连接独立订阅者的快照和停机时玩家移除后的递归通知按多重集比较。其余序列保留顺序。〔未知〕真实线程唤醒抖动，及并发写入命令恰好落在哪次读取。
+
+### 38.3 复跑
+
+```bash
+.reference/venv/bin/python tools/server_loop_oracle.py --check
+.reference/venv/bin/python tools/server_connection_oracle.py --check
+cargo test --offline --test server_loop_truth --test server_connection_truth
+cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
+```

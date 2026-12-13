@@ -4683,7 +4683,6 @@ impl GraphwarRootNode {
             room_name: format!("Level {level_idx}"),
             seed: self.build_campaign_seed(level_idx as usize),
             virtual_clock: false,
-            max_sleep_ms: 1,
             ..ServerThreadConfig::default()
         };
         let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
@@ -4806,7 +4805,6 @@ impl GraphwarRootNode {
             fallback_ipv4: true,
             room_name: "Graphwar Game".to_owned(),
             virtual_clock: false,
-            max_sleep_ms: 1,
             ..ServerThreadConfig::default()
         };
         let mut srv = GraphwarGameServer::spawn_embedded(None, cfg);
