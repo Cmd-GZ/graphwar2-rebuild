@@ -736,7 +736,7 @@ mod("graphwar_level_manager.rs", "graphwar", ("src/graphwar_level_manager.rs",),
 mod("graphwar_life_manager.rs", "graphwar", ("src/graphwar_life_manager.rs",), "逐位",
     "Linux 0x454790 的 72 B 管理器，三份弱订阅。0x454420 清除所有待死亡列表中的同一 ID，保留空桶。精确 Tick 与两张共享表见 tools/life_team_oracle.py、docs/15")
 mod("graphwar_lobby_control.rs", "graphwar", ("src/graphwar_lobby_control.rs",), "观测",
-    "Linux new 0x3ef990，两个独立方法 0x3ef5f0 / 0x3ef7c0。经 0x3d2b50 切换互斥按钮与列表来源，Godot 边界采用桩，见 tools/weak_caller_oracle.py")
+    "Linux 0x3ef990 / Android 0x423de4 构造 96 B 对象。取回按钮表中的两个回调运行至逐行移除，同源保留行。Godot 边界采用桩，见 tools/lobby_control_oracle.py")
 mod("graphwar_local_player_manager.rs", "graphwar", ("src/graphwar_local_player_manager.rs",), "观测",
     "4/4：**本机 player_id 的单一真相**（+0x18 已连上 / +0x1c connection_id / Vec<u32>）。首次入列五连发 = 59 NameRequest / 50 / 52 / 54 / 66 RankRequest；**66 的发起侧升为逐位**（全 .text 无第二处）（docs/10 §15）")
 mod("graphwar_logger.rs", "graphwar", ("src/graphwar_logger.rs",), "观测",

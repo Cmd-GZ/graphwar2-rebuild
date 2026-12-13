@@ -107,6 +107,29 @@ func rows() -> Array:
 	return result
 
 
+func local_global_lifetime() -> void:
+	var list := main.find_child("GraphwarLanVBox", true, false)
+	if not list or rows() != ["Local test"]:
+		check(false, "Global room available for lifetime probe")
+		return
+	var row: Node = null
+	for child in list.get_children():
+		if child is HBoxContainer and not child.is_queued_for_deletion():
+			row = child
+	check(row != null and main.call("lobby_show_global") and list.get("show_global"),
+		"Global selection shared with actual lobby")
+	await button("ShowGlobalButton")
+	check(is_instance_valid(row) and not row.is_queued_for_deletion() and rows() == ["Local test"],
+		"repeat selection keeps original row")
+	# The property is test-only. The controller must observe changes made outside its own callbacks.
+	list.set("show_global", false)
+	check(not main.call("lobby_show_global") and list.call("source_name") == "Lan"
+		and is_instance_valid(row) and row.is_queued_for_deletion(), "source change queues old row now")
+	await process_frame
+	await button("ShowGlobalButton")
+	check(await until(func(): return rows() == ["Local test"]), "Global row returns after source change")
+	check(not is_instance_valid(row) and main.call("lobby_show_global"), "old row retired")
+
 func exercise() -> void:
 	var address := "127.0.0.1:%d" % broker.get_local_port()
 	await button("LocalButton")
@@ -181,6 +204,7 @@ func exercise() -> void:
 	check(await until(func(): return main.call("global_rooms").size() == 1), "receive Setup")
 	await button("ShowGlobalButton")
 	check(await until(func(): return rows() == ["Local test"]), "visible Global room")
+	await local_global_lifetime()
 	await button("ShowLocalButton")
 	check(not rows().has("Local test"), "separate LAN rows")
 	await button("ShowGlobalButton")

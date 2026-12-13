@@ -5,6 +5,8 @@ linux	end	android	module	owner	method	hard	probe
 0x3c5c50	0x3c5f68	0x3b79a8	graphwar_shot_calculator	GraphwarShotCalculator	calculate_corrected_function	—	tools/sampler_oracle.py
 0x3c5f70	0x3c62a7	0x3b7c70	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function_offset_str	—	tools/sampler_oracle.py
 0x3e5a80	0x3e5dad	0x3ea0cc	server_broker_request_connection	ServerBrokerRequestConnectionClient	process	—	tools/broker_events_oracle.py
+0x3ef5f0	0x3ef7b8	0x4237e0	graphwar_lobby_control	GraphwarLobbyControl	show_local_button	—	tools/lobby_control_oracle.py
+0x3ef7c0	0x3ef988	0x423ae0	graphwar_lobby_control	GraphwarLobbyControl	show_global_button	—	tools/lobby_control_oracle.py
 0x3f10a0	0x3f11dc	0x49d9a0	function_history_recorder	FunctionHistoryRecorder	new	—	tools/manager_constructor_oracle.py
 0x44f1f0	0x44f2a4	0x48297c	graphwar_game_server	GraphwarGameServer	setup_level	—	tools/server_lifetime_oracle.py
 0x44f2b0	0x44f558	0x482a5c	graphwar_game_server	GraphwarGameServer	get_server_port	—	tools/server_lifetime_oracle.py

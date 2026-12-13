@@ -375,7 +375,7 @@ fn this_module_consumes_no_events_only_two_maps() {
 /// 判据 14：未知项与"与 client 的出入"都被登记，且没有被写成结论。
 #[test]
 fn unknowns_and_client_diffs_are_registered() {
-    assert_eq!(lv::UNKNOWNS.len(), 6);
+    assert_eq!(lv::UNKNOWNS.len(), 4);
     assert_eq!(lv::CLIENT_DIFF_COUNT, 6);
     // 每条未知都必须带档位词（未知 / 未定 / 推断），不许写成陈述句
     for u in lv::UNKNOWNS.iter() {

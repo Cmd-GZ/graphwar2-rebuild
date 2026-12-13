@@ -218,22 +218,23 @@
 //!
 //! 对攻略/复现的含义：**大厅里房间的先后顺序不是信息**，不要按顺序写任何结论。
 //!
-//! # 与 `client/lan_lobby.gd` 的出入（**只登记，不改 `client/`**）
+//! # 历史对照，以下六项仅描述已退役的 `client/lan_lobby.gd`
 //!
 //! | # | 原版（本文证据） | 我们的 `client/` | 影响 |
 //! |---|---|---|---|
 //! | 1 | 行按 `SocketAddr` 键缓存、**复用**同一节点，只改 4 个字段（`self+0x38` 的 `HashMap` + `rustc_entry`） | `_rebuild_list()` 整页重建（近期才加每帧 `_sync_list()` 只改文本） | 滚动位置/动画在人数变化时被重置 |
-//! | 2 | Join = 投递地址到内部通道，**下一帧**才连 | Join 直接调 `connect_to()` | 连点两下可能连两次；原版一帧内天然去重 |
+//! | 2 | Join 回调投递地址，由 process 取走 | Join 直接调 `connect_to()` | 时序不同，不能由通道推出去重 |
 //! | 3 | 没有地址就没有行（表键就是地址） | 有 4 条**自定**占位行（无地址、不可点） | 见 `docs/144` §2 |
 //! | 4 | `PlayerCount` 文本是 `"  {n}  "`（前后各两空格） | 直接写数字 | 列宽/对齐的像素差 |
 //! | 5 | `locked` → `JoinButton.disabled` | 占位行用 `mouse_filter = IGNORE` 代替"不可点" | 语义相近、实现不同 |
 //! | 6 | 无排序 | 无排序 | 一致 |
 //!
-//! # 本文件的边界
+//! # 当前接线
 //!
-//! Godot 运行时（`load` / `instantiate` / `add_child` / `set_text` / `set_button_icon` /
-//! `queue_free` / `is_visible_in_tree`）**只写意图**，不模拟引擎；可测的部分（行的增删判据、
-//! 人数格式、Join 队列、选源、顺序不变性）写成纯函数 + 模型。
+//! 实机通过 `LanVBoxCore` 读取房间目录、维护地址表和 Join 通道，Godot 宿主负责
+//! `game_room_entry.tscn` 及其 7 个子控件。两个大厅按钮写入来源，见
+//! `tools/lobby_control_oracle.py`。点击时先查 LAN，命中但地址为空则不投递，
+//! 见 `tools/room_lookup_oracle.py`。独立测试场景另有手动数据入口。
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -1073,10 +1074,15 @@ impl<R> LanVBoxCore<R> {
             return false;
         }
         self.show_global = show_global;
+        self.clear_rows(host);
+        true
+    }
+
+    /// 目录关闭时只释放行，保留当前来源。
+    fn clear_rows<H: LanVBoxHost<RowHandle = R>>(&mut self, host: &mut H) {
         for (_, row) in self.rows.drain() {
             host.queue_free_row(row);
         }
-        true
     }
 
     /// 原版 `JoinButton` 点击闭包（`update_game_list::{{closure}}::{{closure}}`，**逐位**）。
@@ -1183,19 +1189,12 @@ impl<R> LanVBoxCore<R> {
 // ---------------------------------------------------------------------------
 
 /// 未解清单。
-pub const UNKNOWNS: [&str; 6] = [
+pub const UNKNOWNS: [&str; 4] = [
     "`try_recv` 的收尾判据：`process` 用 `cmp w8,#2` + `b.eq` 收工（0x450c60、0x450da0）。\
 按 `Result<SocketAddr, TryRecvError>` 的 niche 编码（0=V4、1=V6、2=Empty、3=Disconnected）读，\
 `2` 就是 `Empty` ⇒ 排空即收工；那么 `Disconnected`（3）会被当成一条地址丢给 \
 `start_client_to_remote_server` —— 一个**永不触发的潜在 bug**（Sender 就在同一个结构体里）。\
 这套映射是推断，未做运行时验证。",
-    "闭包 `0x449124` 在投递前有一个 `记录+0x18` 的 `u16 == 2` 跳过判据（0x4491a4 `cmp w8,#2`）。\
-通道载荷是 `SocketAddr`（`init` 的 drop 符号逐字给出 `Channel<SocketAddr>`），而 `SocketAddr` 的\
-判别值只有 0/1 ⇒ 这个 `2` 指什么**未知**（候选：记录里 `+0x18` 不是地址的开头，而是某个三值枚举）。",
-    "`show_global`（`self+0x68`）**谁写**：`process` 只读它，本模块没有第二个写点，2.0.60 的\
-`.symtab` 里也没有对应的 `#[func]`。`docs/02` §15 记的 `0x3ef990`（取 \
-`ShowLocalButton`/`ShowGlobalButton`/`GraphwarLanVBox` 节点并设文本/图标）是**最像**的写者，\
-但没有逐指令对上这个字节 ⇒ **未知**。",
     "`get_join_address` 在 2024-07-30 版 `.symtab` 里有（`docs/02` §18），2.0.60 arm64 里\
 **没有**这个符号。删了还是内联了——未知。",
     "`load(\"res://game_room_entry.tscn\")` / `instantiate` / `add_child` 在 arm64 里各 2 次\
@@ -1207,7 +1206,7 @@ pub const UNKNOWNS: [&str; 6] = [
 （模块容器）⇒ 它更像一个**大对象**（`GraphwarRootNode`）而不是行里的 JoinButton。未定。",
 ];
 
-/// 与 `client/lan_lobby.gd` 的出入条数（详见模块头那张表）。**只登记，不改 `client/`**。
+/// 已退役的 GDScript 大厅比较表行数，仅作历史对照。
 pub const CLIENT_DIFF_COUNT: usize = 6;
 
 /// 大厅顺序**不是**信息：原版不排序，顺序 = `HashMap` 的迭代顺序。
@@ -1473,7 +1472,7 @@ mod tests {
 
     #[test]
     fn unknowns_are_registered_not_guessed() {
-        assert_eq!(UNKNOWNS.len(), 6);
+        assert_eq!(UNKNOWNS.len(), 4);
         assert_eq!(CLIENT_DIFF_COUNT, 6);
         for u in UNKNOWNS.iter() {
             assert!(!u.is_empty());
@@ -1534,18 +1533,12 @@ mod node_class {
 //! 而这正是"显示顺序 = `add_child` 顺序"的机制来源；纯 `Node` 没有这个行为。
 //! 所以验收脚本里"3 个子项 y 递增"这条断言，只在 `VBoxContainer` 基类下成立。
 //!
-//! # 与原版的差别（逐条，别当成"已复原"）
+//! # 实机和测试入口
 //!
-//! | 项 | 原版 | 本文件 | 档位 |
-//! |---|---|---|---|
-//! | 行的来源 | 每帧读 `GraphwarRootNode` 的模块容器（`+0x1668`）里 LAN 广播器 / broker 的 `HashMap<SocketAddr, GameInfo>` | **由 GDScript 传进来**（`update_game_list`）—— 容器与两个 handler 都还没接到节点层 | 观测（`docs/09-network.md` §5）/ 本文件是**我方选择** |
-//! | 行节点 | `load("res://game_room_entry.tscn")` + `instantiate` | **手工造** `Control` + `Label(RoomName)` + `Button(JoinButton)`；场景文件不在 `client/` 里 | 节点名是**观测**（`ROW_NODE_NAMES`）；造法是**我方选择** |
-//! | 7 个字段的投影 | 房名 / 人数（`"  N  "`）/ `locked` / 4 个模式图标 | 只投**房名**、**人数**、**`locked` → `JoinButton.disabled`**；4 个模式图标需要贴图表（本切片没有） | 观测（前 3 项）/ 未做（后 4 项） |
-//! | 选源 Local/Global | `self+0x68` 的 bool（**谁写它未知**） | `#[export] show_global` 属性（GDScript 写） | **推断**（`docs/09-network.md` §5 未知 ③） |
-//! | 可见性闸门 | `is_visible_in_tree()`，假就整帧不刷 | 同（树外按"可见"处理，见 [`GraphwarLanVBox::update_game_list`]） | 观测 / 树外这一条是我方约定 |
-//! | Join | 投 `Sender<SocketAddr>`，**下一帧** `process` 排空才 `start_client_to_remote_server` | 投同一个通道；排空后**只记账**（没有 `GraphwarBackend`） | 观测（通道 + 时序）/ 未接后端 |
-//! | 排序 | **没有**（源表 `HashMap` 迭代序 → `add_child` 序） | 没有（源表序 = 调用方给的序） | 观测（0 处 `sort*`） |
-//!
+//! 挂载后使用后端提供的目录和贴图加载器。`show_global` 是自建的调试属性，
+//! 转发到当前房间表的来源切换方法。独立脚本的 `update_game_list`
+//! 接受手动输入，使用简化行，不能证明实机的七个控件都已正确投影。
+
 //! # 怎么打开
 //!
 //! ```text
@@ -1561,7 +1554,7 @@ mod node_class {
 //!
 //! ```text
 //! GraphwarLanVBox : VBoxContainer
-//!   @export show_global : bool     # 原版 self+0x68（推断：属性可写）
+//!   show_global : bool     # 调试入口，读写同一列表
 //!
 //!   update_game_list(addrs, room_names, player_counts, locked) -> int
 //!       # addrs = ["127.0.0.1:35245", …]，顺序**就是**源表顺序（不排序）
@@ -1810,12 +1803,9 @@ fn parse_addr(text: &str) -> Option<SocketAddr> {
 pub struct GraphwarLanVBox {
     base: Base<VBoxContainer>,
 
-    /// 原版 `self+0x68`：`false` = Local（LAN 广播器的表），`true` = Global（broker 的表）。
-    ///
-    /// 档位：偏移/默认值 = **观测**（`init` `strb wzr,[x20,#0x68]`）；「它能被 GDScript 写」
-    /// 是**推断**（`docs/09-network.md` §5 未知 ③：谁写这个字节至今没有逐指令对上）。
-    #[export]
-    show_global: bool,
+    /// 测试脚本的读写入口。原版由大厅按钮写入列表 +0x68。
+    #[var(get = get_show_global, set = set_show_global)]
+    show_global: PhantomVar<bool>,
 
     /// 纯逻辑模型（Join 通道 / 行表 / 选源 / 可见性闸门）。算术本体在 `src/graphwar_lan_vbox.rs`。
     model: LanVBox,
@@ -1847,39 +1837,15 @@ impl GraphwarLanVBox {
         self.live_binding.is_some()
     }
 
-    /// Rust 侧切换房间源（供 `GraphwarLobbyControl` 直接调用）。
-    pub fn set_room_source_live(&mut self, show_global: bool) -> bool {
-        if let Some(binding) = self.live_binding.clone() {
-            self.show_global = show_global;
-            let _ = self.model.set_room_source(show_global);
-            let mut host = GodotLanVBoxHost {
-                owner: self.base().clone(),
-                binding,
-            };
-            return self.live_core.set_room_source(show_global, &mut host);
-        }
-        self.set_room_source(show_global)
-    }
-
-    /// 强制清空当前活体行缓存并释放对应场景子节点（例如 Broker 被外部显式关闭时）。
+    /// 外部关闭房间目录时释放旧场景，保留选中的来源。
     pub fn clear_live_rows(&mut self) {
         if let Some(binding) = self.live_binding.clone() {
-            let current = self.live_core.show_global();
             let mut host = GodotLanVBoxHost {
                 owner: self.base().clone(),
                 binding,
             };
-            // 切源并切回可复用 `set_room_source` 的精确 `queue_free` 释放路径，保持源标志不变。
-            if self.live_core.row_count() > 0 {
-                let _ = self.live_core.set_room_source(!current, &mut host);
-                let _ = self.live_core.set_room_source(current, &mut host);
-            }
+            self.live_core.clear_rows(&mut host);
         }
-    }
-
-    /// 把 `#[export] show_global` 灌进模型（属性是唯一真源，模型只读它）。
-    fn sync_model_from_property(&mut self) {
-        self.model.set_show_global(self.show_global);
     }
 
     /// 把引擎的可见性灌进模型的闸门字段。
@@ -1937,7 +1903,7 @@ impl IVBoxContainer for GraphwarLanVBox {
     fn init(base: Base<VBoxContainer>) -> Self {
         Self {
             base,
-            show_global: graphwar_lan_vbox::DEFAULT_SHOW_GLOBAL,
+            show_global: PhantomVar::default(),
             model: LanVBox::new(),
             rows: BTreeMap::new(),
             live_core: LanVBoxCore::new(),
@@ -2000,7 +1966,6 @@ impl GraphwarLanVBox {
         player_counts: PackedInt32Array,
         locked: PackedByteArray,
     ) -> i64 {
-        self.sync_model_from_property();
         self.sync_model_visibility_from_engine();
 
         let addrs = addrs.as_slice();
@@ -2120,45 +2085,43 @@ impl GraphwarLanVBox {
         true
     }
 
-    /// 切换房间列表源（原版 `GraphwarLanVBox::set_room_source(show_global: bool)`，**逐位**）。
-    ///
-    /// 仅当 `show_global` 相对当前值发生变化时才更新字段并 `queue_free` 清空全部已有行；
-    /// 重复切到同一源时直接返回 `false`、保留现有行不变。
+    /// 来源保存在当前列表内，调试属性与大厅按钮共用同一入口。
     #[func]
-    fn set_room_source(&mut self, show_global: bool) -> bool {
+    pub fn set_room_source(&mut self, show_global: bool) -> bool {
         if let Some(binding) = self.live_binding.clone() {
-            self.show_global = show_global;
-            let _ = self.model.set_room_source(show_global);
             let mut host = GodotLanVBoxHost {
                 owner: self.base().clone(),
                 binding,
             };
             return self.live_core.set_room_source(show_global, &mut host);
         }
-        if self.show_global == show_global && self.model.show_global() == show_global {
+        if self.model.show_global() == show_global {
             return false;
         }
-        self.show_global = show_global;
-        let _ = self.model.set_room_source(show_global);
-        let old_rows = std::mem::take(&mut self.rows);
-        for (_, mut row) in old_rows {
+        self.model.set_room_source(show_global);
+        for (_, mut row) in std::mem::take(&mut self.rows) {
             row.root.queue_free();
         }
         true
     }
 
-    /// 这一帧读哪张表：`"Lan"`（Local）或 `"Broker"`（Global）。
-    ///
-    /// 取 `&mut self` 是因为要先把 `#[export] show_global`（属性的唯一真源）灌进模型：
-    /// 属性是引擎侧写的，Rust 侧不会自动收到通知（没有 setter 钩子 —— 那要 `#[setter]`，
-    /// 原版没有证据表明它有）。
     #[func]
-    fn source_name(&mut self) -> GString {
-        self.sync_model_from_property();
-        GString::from(match self.model.source() {
-            graphwar_lan_vbox::Source::Lan => "Lan",
-            graphwar_lan_vbox::Source::Broker => "Broker",
-        })
+    pub fn get_show_global(&self) -> bool {
+        if self.is_live_bound() {
+            self.live_core.show_global()
+        } else {
+            self.model.show_global()
+        }
+    }
+
+    #[func]
+    fn set_show_global(&mut self, global: bool) {
+        self.set_room_source(global);
+    }
+
+    #[func]
+    fn source_name(&self) -> GString {
+        GString::from(if self.get_show_global() { "Broker" } else { "Lan" })
     }
 
     /// 点一下 Join：把地址投进本控件自己的通道（**不**直接连）。

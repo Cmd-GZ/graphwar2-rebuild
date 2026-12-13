@@ -4304,7 +4304,7 @@ impl GraphwarRootNode {
             return;
         }
         let self_node = self.to_gd().upcast::<Node>();
-        let Some(ctrl) = LiveLobbyControl::mount(&self_node) else {
+        let Some(ctrl) = LiveLobbyControl::new(self_node) else {
             return;
         };
         let binding = LiveLanVBoxBinding {

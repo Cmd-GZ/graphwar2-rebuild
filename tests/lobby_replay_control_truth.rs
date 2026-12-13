@@ -5,15 +5,18 @@
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
-use std::sync::mpsc::Sender;
+#[path = "support/lobby.rs"]
+mod lobby;
+use lobby::{RecordingLanHost, Scene};
+use serde_json::json;
 
 use gw2_rebuild::events::GameInfo;
 use gw2_rebuild::graphwar_game_recorder::{EventInfo, GraphwarEvent};
 use gw2_rebuild::graphwar_lan_vbox::{
-    format_player_count, LanVBox, LanVBoxCore, LanVBoxHost, RoomRowView, RoomSnapshot, RowId,
+    format_player_count, LanVBox, LanVBoxCore, RoomRowView, RoomSnapshot, RowId,
     Source,
 };
-use gw2_rebuild::graphwar_lobby_control::{GraphwarLobbyControl, LobbyButtons, LobbyControlHost};
+use gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_replay_control::{
     extract_replay_entry_info, format_replay_timestamp, GraphwarReplayScreenControl, LoadedGame,
@@ -59,86 +62,13 @@ fn snap(
     }
 }
 
-#[derive(Default)]
-struct RecordingLanHost {
-    visible: bool,
-    lan_table: Option<Vec<(SocketAddr, RoomSnapshot)>>,
-    broker_table: Option<Vec<(SocketAddr, RoomSnapshot)>>,
-    connected_addrs: Vec<SocketAddr>,
-    next_row: RowId,
-    created_rows: Vec<(RowId, SocketAddr)>,
-    join_senders: HashMap<RowId, (SocketAddr, Sender<SocketAddr>)>,
-    row_views: HashMap<RowId, RoomRowView>,
-    update_calls: Vec<(RowId, RoomRowView)>,
-    freed_rows: Vec<RowId>,
-}
-
 impl RecordingLanHost {
-    fn new_visible() -> Self {
+    pub fn new_visible() -> Self {
         Self {
             visible: true,
             next_row: 1,
             ..Default::default()
         }
-    }
-}
-
-impl LanVBoxHost for RecordingLanHost {
-    type RowHandle = RowId;
-
-    fn is_visible_in_tree(&self) -> bool {
-        self.visible
-    }
-
-    fn start_client_to_remote_server(&mut self, addr: SocketAddr) {
-        self.connected_addrs.push(addr);
-    }
-
-    fn lan_rooms(&self) -> Option<Vec<(SocketAddr, RoomSnapshot)>> {
-        self.lan_table.clone()
-    }
-
-    fn broker_rooms(&self) -> Option<Vec<(SocketAddr, RoomSnapshot)>> {
-        self.broker_table.clone()
-    }
-
-    fn get_lan_game_info(&self, addr: &SocketAddr) -> Option<RoomSnapshot> {
-        self.lan_table
-            .as_ref()?
-            .iter()
-            .find(|(k, _)| k == addr)
-            .map(|(_, v)| v.clone())
-    }
-
-    fn get_broker_game_info(&self, addr: &SocketAddr) -> Option<RoomSnapshot> {
-        self.broker_table
-            .as_ref()?
-            .iter()
-            .find(|(k, _)| k == addr)
-            .map(|(_, v)| v.clone())
-    }
-
-    fn instantiate_room_row(
-        &mut self,
-        addr: SocketAddr,
-        join_tx: Sender<SocketAddr>,
-    ) -> Self::RowHandle {
-        let id = self.next_row;
-        self.next_row += 1;
-        self.created_rows.push((id, addr));
-        self.join_senders.insert(id, (addr, join_tx));
-        id
-    }
-
-    fn update_room_row(&mut self, row: &mut Self::RowHandle, view: &RoomRowView) {
-        self.row_views.insert(*row, view.clone());
-        self.update_calls.push((*row, view.clone()));
-    }
-
-    fn queue_free_row(&mut self, row: Self::RowHandle) {
-        self.freed_rows.push(row);
-        self.row_views.remove(&row);
-        self.join_senders.remove(&row);
     }
 }
 
@@ -242,146 +172,41 @@ fn lan_vbox_set_room_source_clears_only_when_source_changes() {
     assert!(pure.set_room_source(true).is_empty());
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum LobbyCall {
-    RegLocal,
-    RegGlobal,
-    SetLocal(bool),
-    SetGlobal(bool),
-    SetRoomSource(bool),
-}
-
-struct CombinedLobbyHost<'a> {
-    log: Vec<LobbyCall>,
-    lan_core: &'a mut LanVBoxCore<RowId>,
-    lan_host: &'a mut RecordingLanHost,
-}
-
-impl LobbyControlHost for CombinedLobbyHost<'_> {
-    fn register_show_local_callback(&mut self) {
-        self.log.push(LobbyCall::RegLocal);
-    }
-
-    fn register_show_global_callback(&mut self) {
-        self.log.push(LobbyCall::RegGlobal);
-    }
-
-    fn set_show_local_pressed(&mut self, pressed: bool) {
-        self.log.push(LobbyCall::SetLocal(pressed));
-    }
-
-    fn set_show_global_pressed(&mut self, pressed: bool) {
-        self.log.push(LobbyCall::SetGlobal(pressed));
-    }
-
-    fn set_lan_vbox_room_source(&mut self, show_global: bool) {
-        self.log.push(LobbyCall::SetRoomSource(show_global));
-        self.lan_core.set_room_source(show_global, self.lan_host);
-    }
-}
-
-/// 证据（逐位）：Linux `0x3ef990`/`0x3ef5f0`/`0x3ef7c0`、Win `0x180101a90`/`0x1801016b0`/`0x1801018a0`、
-/// arm64 `0x423de4`/`0x4237e0`/`0x423ae0`：
-/// `new` 先挂两个按钮回调再立刻执行 `show_local_button`；每次按钮点击按精确顺序调用
-/// `ShowLocalButton.set_pressed` -> `ShowGlobalButton.set_pressed` -> `lan_vbox.set_room_source`。
 #[test]
 fn lobby_control_toggles_buttons_in_order_and_propagates_set_room_source() {
-    let mut lan_core = LanVBoxCore::new();
-    let mut lan_host = RecordingLanHost::new_visible();
-    let a = addr_v4(1, 35245);
-    lan_host.lan_table = Some(vec![(
-        a,
-        snap(
-            "Local 1",
-            1,
-            Some(a),
-            false,
-            AxisMode::EveryUnit,
-            FunctionMode::NormalFunction,
-            TurnMode::SequentialTurns,
-            TimeMode::Timer1m,
-        ),
-    )]);
+    let scene = Scene::default();
+    let lobby = GraphwarLobbyControl::new(scene.clone()).unwrap();
+    let local = [
+        json!(["ShowLocalButton", 1]),
+        json!(["ShowGlobalButton", 0]),
+        json!(["source", 0]),
+    ];
+    assert_eq!(scene.objects.borrow().registered, [0, 1]);
+    assert_eq!(scene.objects.borrow().calls, local);
+    assert!(!lobby.borrow().show_global());
+    scene.populate(&[10]);
+    scene.click(false);
+    assert_eq!(scene.objects.borrow().calls, local);
+    assert_eq!(scene.objects.borrow().pressed, [true, false]);
+    assert_eq!(scene.objects.borrow().list.row_count(), 1);
+    assert!(scene.objects.borrow().host.freed_rows.is_empty());
 
-    let mut lobby = {
-        let mut h = CombinedLobbyHost {
-            log: Vec::new(),
-            lan_core: &mut lan_core,
-            lan_host: &mut lan_host,
-        };
-        let lobby = GraphwarLobbyControl::new_with_host(&mut h);
-        assert_eq!(
-            h.log,
-            vec![
-                LobbyCall::RegLocal,
-                LobbyCall::RegGlobal,
-                LobbyCall::SetLocal(true),
-                LobbyCall::SetGlobal(false),
-                LobbyCall::SetRoomSource(false),
-            ]
-        );
-        lobby
-    };
+    scene.objects.borrow_mut().calls.clear();
+    scene.click(true);
+    let state = scene.objects.borrow();
     assert_eq!(
-        lobby.buttons,
-        LobbyButtons {
-            show_local_pressed: true,
-            show_global_pressed: false,
-        }
+        state.calls,
+        [
+            json!(["ShowLocalButton", 0]),
+            json!(["ShowGlobalButton", 1]),
+            json!(["source", 0]),
+            json!(["free", 10, 1]),
+        ]
     );
-    assert!(!lobby.show_global());
-
-    // 在 Local 下渲染出 1 行
-    lan_core.process(&mut lan_host);
-    assert_eq!(lan_core.row_count(), 1);
-
-    // 再次点击 Local：按钮状态照常设置，但 lan_vbox 源未变 ⇒ 0 行释放
-    {
-        let mut h = CombinedLobbyHost {
-            log: Vec::new(),
-            lan_core: &mut lan_core,
-            lan_host: &mut lan_host,
-        };
-        lobby.show_local_button_with_host(&mut h);
-        assert_eq!(
-            h.log,
-            vec![
-                LobbyCall::SetLocal(true),
-                LobbyCall::SetGlobal(false),
-                LobbyCall::SetRoomSource(false),
-            ]
-        );
-    }
-    assert_eq!(lan_core.row_count(), 1);
-    assert!(lan_host.freed_rows.is_empty());
-
-    // 点击 Global：ShowLocal=false -> ShowGlobal=true -> set_room_source(true) ⇒ 清空 Local 行
-    {
-        let mut h = CombinedLobbyHost {
-            log: Vec::new(),
-            lan_core: &mut lan_core,
-            lan_host: &mut lan_host,
-        };
-        lobby.show_global_button_with_host(&mut h);
-        assert_eq!(
-            h.log,
-            vec![
-                LobbyCall::SetLocal(false),
-                LobbyCall::SetGlobal(true),
-                LobbyCall::SetRoomSource(true),
-            ]
-        );
-    }
-    assert_eq!(
-        lobby.buttons,
-        LobbyButtons {
-            show_local_pressed: false,
-            show_global_pressed: true,
-        }
-    );
-    assert!(lobby.show_global());
-    assert_eq!(lan_core.row_count(), 0);
-    assert_eq!(lan_host.freed_rows.len(), 1);
+    assert_eq!(state.pressed, [false, true]);
+    assert!(lobby.borrow().show_global());
+    assert_eq!(state.list.row_count(), 0);
+    assert_eq!(state.host.freed_rows.len(), 1);
 }
 
 // ===========================================================================

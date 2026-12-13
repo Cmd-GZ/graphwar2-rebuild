@@ -551,8 +551,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3edf30		0x100	0xf8	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3ee030		0x160	0x156	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3ee190	obstacle_drawer.rs::ObstacleDrawer::update	0x1460	0x1452	src/obstacle_drawer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3ef5f0		0x1d0	0x1c8	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
-0x3ef7c0		0x1d0	0x1c8	—	—	na:gdext-glue	loc-gdext	L1-location	0	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
+0x3ef5f0	graphwar_lobby_control.rs::GraphwarLobbyControl::show_local_button	0x1d0	0x1c8	src/graphwar_lobby_control.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x3ef5f0..0x3ef7b8，Android 0x4237e0 GraphwarLobbyControl::show_local_button，计于 0x3ef5f0，执行见 tools/lobby_control_oracle.py
+0x3ef7c0	graphwar_lobby_control.rs::GraphwarLobbyControl::show_global_button	0x1d0	0x1c8	src/graphwar_lobby_control.rs	entry	implemented	entry:no-loc	L6-entry	0	0	观测 FDE 0x3ef7c0..0x3ef988，Android 0x423ae0 GraphwarLobbyControl::show_global_button，计于 0x3ef7c0，执行见 tools/lobby_control_oracle.py
 0x3ef990	graphwar_lobby_control.rs::GraphwarLobbyControl::new	0x6e0	0x6dd	src/graphwar_lobby_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f0070		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3f0090		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了

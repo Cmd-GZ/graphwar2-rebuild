@@ -37,6 +37,8 @@ use std::cell::RefCell;
 use std::panic::AssertUnwindSafe;
 use std::rc::{Rc, Weak};
 
+#[path = "support/lobby.rs"]
+mod lobby;
 use gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl;
 use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
 use gw2_rebuild::weak_caller::*;
@@ -276,35 +278,27 @@ fn lobby_callbacks_match_both_linux_destinations() {
         .map(|s| serde_json::from_str::<Value>(s).unwrap())
         .find(|row| row["rva"] == "0x3d2b50")
         .unwrap();
-    let (rc, caller) = live(GraphwarLobbyControl::new());
+    let scene = lobby::Scene::default();
+    let rc = GraphwarLobbyControl::new(scene.clone()).unwrap();
     let steps = row["lobby"].as_array().unwrap();
     assert_eq!(steps.len(), 4);
     for event in steps {
-        rc.borrow_mut().push_lan_row(7);
-        let mut cleared = Vec::new();
-        caller.clone().call_0(|control| {
-            let rows = match event["closure"].as_str().unwrap() {
-                "0x3f0090" => {
-                    assert_eq!(event["dest"], "0x3ef5f0");
-                    control.show_local_button()
-                }
-                "0x3f0070" => {
-                    assert_eq!(event["dest"], "0x3ef7c0");
-                    control.show_global_button()
-                }
-                _ => unreachable!(),
-            };
-            if !rows.is_empty() {
-                cleared.push(control.show_global() as u8);
-            }
-        });
-        let control = rc.borrow();
-        let buttons = &control.buttons;
+        scene.populate(&[7]);
+        let global = match event["closure"].as_str().unwrap() {
+            "0x3f0090" => false,
+            "0x3f0070" => true,
+            _ => unreachable!(),
+        };
+        assert_eq!(event["dest"], if global { "0x3ef7c0" } else { "0x3ef5f0" });
+        scene.click(global);
+        let state = scene.objects.borrow();
         assert_eq!(event["buttons"], json!([
-            [0x18, buttons.show_local_pressed as u8],
-            [0x30, buttons.show_global_pressed as u8],
+            [0x18, state.pressed[0] as u8],
+            [0x30, state.pressed[1] as u8],
         ]));
-        assert_eq!(event["global_flag"], control.show_global() as u8);
+        assert_eq!(event["global_flag"], rc.borrow().show_global() as u8);
+        let cleared = state.host.freed_rows.iter().map(|_| state.list.show_global() as u8)
+            .collect::<Vec<_>>();
         assert_eq!(event["clears"], json!(cleared));
     }
 }

@@ -1,93 +1,120 @@
-//! `graphwar_lobby_control` 的验收：**3 个函数 / 互斥按钮 / 清 LAN 列表**。
-//!
-//! 使用库中实现。Linux 闭包转发与两条方法的机器码执行见 `tools/weak_caller_oracle.py`。
-//!
-//! | 测试 | 钉住的东西 | 证据等级 |
-//! |---|---|---|
-//! | `three_functions_not_one` | `new` + `show_local_button` + `show_global_button` | **观测**（arm64 `.symtab`：`0x423de4` / `0x4237e0` / `0x423ae0`） |
-//! | `new_starts_on_local` | `new` 末尾 `bl show_local_button` | **观测**（`0x42413c`） |
-//! | `buttons_are_exclusive` | 两个 `set_pressed` 一真一假 | **观测**（`0x42381c` 与 `0x423838` 两个 `set_pressed`） |
-//! | `toggling_frees_every_lan_row` | 每次切换都把列表行 `queue_free` 并清空 | **观测**（`Node::queue_free` `0x7c9338` + hashmap erase） |
-//! | `node_names_and_offsets` | 三个节点名与 `+0x18/+0x30/+0x48` | **观测**（`get_node_by_name` 的三个字符串） |
-//! | `callbacks_are_button_side` | 两个回调注册在按钮对象里（不是 Godot `connect`） | **观测**（`Vec<Box<dyn FnMut(&str)>>`，元素 16 字节，偏移 `+0x48`） |
-#![allow(dead_code)]
+//! Stored button callbacks and room lifetimes from both 2.0.60 constructors.
+#[path = "support/lobby.rs"]
+mod lobby;
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gw2_rebuild::graphwar_lobby_control::*;
+use lobby::Scene;
+use serde_json::Value;
 
-/// 模块有 3 个函数：`new` 加上两个 `show_*`（`docs/02` §18.1 只数了 1 个）。
 #[test]
-fn three_functions_not_one() {
-    let mut me = GraphwarLobbyControl::new();
-    me.show_local_button();
-    me.show_global_button();
-    assert_eq!(GraphwarLobbyControl::CALLBACKS.len(), 2);
+fn constructor_and_clicks_match_both_originals() {
+    let mut scene = Scene::default();
+    let mut controller = None;
+    for line in include_str!("../fixtures/lobby_control_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let op = row["op"].as_str().unwrap();
+        let before = row["before"] == 1;
+        if op == "new" {
+            scene = Scene::default();
+            Scene::set_room_source(&mut scene, before);
+        }
+        assert_eq!(Scene::show_global(&scene), before);
+        let slots: Vec<u8> = serde_json::from_value(row["slots"].clone()).unwrap();
+        scene.populate(&slots);
+        match op {
+            "new" => controller = GraphwarLobbyControl::new(scene.clone()),
+            NODE_SHOW_LOCAL => scene.click(false),
+            NODE_SHOW_GLOBAL => scene.click(true),
+            _ => panic!("unknown {op}"),
+        }
+        let rc = controller.as_ref().unwrap();
+        assert_eq!(Rc::strong_count(rc), 1);
+        assert_eq!(Rc::weak_count(rc), 3);
+        let list = rc.borrow().lan_vbox();
+        assert!(Rc::ptr_eq(&scene.objects, &list.objects));
+        let state = list.objects.borrow();
+        let global = row["source"] == 1;
+        assert_eq!(rc.borrow().show_global(), global);
+        assert_eq!(state.pressed, [!global, global]);
+        assert_eq!(state.calls, *row["calls"].as_array().unwrap(), "{line}");
+        let remaining: Vec<u8> = serde_json::from_value(row["remaining"].clone()).unwrap();
+        assert_eq!(state.list.row_count(), remaining.len());
+        for n in remaining {
+            assert!(state.list.contains_row(&([127, 0, 0, n], 35245).into()));
+        }
+    }
 }
 
-/// `new` 装配完**立刻**按一次"本地"（原版 `0x42413c` 的 `bl show_local_button`）。
 #[test]
 fn new_starts_on_local() {
-    let me = GraphwarLobbyControl::new();
-    assert!(me.buttons.show_local_pressed);
-    assert!(!me.buttons.show_global_pressed);
-    assert!(me.lan_rows.is_empty());
+    let mut scene = Scene::default();
+    Scene::set_room_source(&mut scene, true);
+    scene.populate(&[1, 2]);
+    let rc = GraphwarLobbyControl::new(scene.clone()).unwrap();
+    assert!(!rc.borrow().show_global());
+    let state = scene.objects.borrow();
+    assert_eq!(state.pressed, [true, false]);
+    assert_eq!(state.host.freed_rows.len(), 2);
 }
 
-/// 两个按钮互斥：一个 `true` 另一个必 `false`（`BaseButton::set_pressed` 两次）。
 #[test]
-fn buttons_are_exclusive() {
-    let mut me = GraphwarLobbyControl::new();
-    me.show_global_button();
-    assert_eq!(
-        me.buttons,
-        LobbyButtons { show_local_pressed: false, show_global_pressed: true }
-    );
-    me.show_local_button();
-    assert_eq!(
-        me.buttons,
-        LobbyButtons { show_local_pressed: true, show_global_pressed: false }
-    );
-    // 无论按哪个，两个状态都不允许同时为真。
-    assert!(!(me.buttons.show_local_pressed && me.buttons.show_global_pressed));
+fn external_source_changes_are_visible_to_the_controller() {
+    let mut scene = Scene::default();
+    let rc = GraphwarLobbyControl::new(scene.clone()).unwrap();
+    Scene::set_room_source(&mut scene, true);
+    assert!(rc.borrow().show_global());
+    scene.populate(&[1]);
+    scene.click(true);
+    assert_eq!(scene.objects.borrow().list.row_count(), 1);
+    scene.click(false);
+    assert!(!rc.borrow().show_global());
+    assert_eq!(scene.objects.borrow().list.row_count(), 0);
 }
 
-/// 切换会释放 LAN 列表里的**每一行**（原版对每行 `Node::queue_free` 并从 map 里擦掉）。
-#[test]
-fn toggling_frees_every_lan_row() {
-    let mut me = GraphwarLobbyControl::new();
-    me.push_lan_row(1);
-    me.push_lan_row(2);
-    me.push_lan_row(3);
-    assert_eq!(me.show_global_button(), vec![1, 2, 3]);
-    assert!(me.lan_rows.is_empty());
-    // 列表空着的时候按也不出错。
-    assert!(me.show_local_button().is_empty());
-    // 清空是"释放"，不是"记住"。
-    me.push_lan_row(4);
-    assert_eq!(me.clear_lan_list(), vec![4]);
-}
-
-/// 三个节点名与三个偏移。
 #[test]
 fn node_names_and_offsets() {
-    assert_eq!(NODE_SHOW_LOCAL, "ShowLocalButton");
-    assert_eq!(NODE_SHOW_GLOBAL, "ShowGlobalButton");
-    assert_eq!(NODE_LAN_VBOX, "GraphwarLanVBox");
+    let scene = Scene::default();
+    let _rc = GraphwarLobbyControl::new(scene.clone()).unwrap();
+    assert_eq!(
+        scene.objects.borrow().lookups,
+        ["ShowLocalButton", "ShowGlobalButton", "GraphwarLanVBox"]
+    );
     assert_eq!(
         (SHOW_LOCAL_OFFSET, SHOW_GLOBAL_OFFSET, LAN_VBOX_OFFSET),
         (0x18, 0x30, 0x48)
     );
-    // 节点名的长度（`get_node_by_name` 的第三个参数是 15 / 16 / 15）。
-    assert_eq!(NODE_SHOW_LOCAL.len(), 15);
-    assert_eq!(NODE_SHOW_GLOBAL.len(), 16);
-    assert_eq!(NODE_LAN_VBOX.len(), 15);
-}
-
-/// 回调挂在**按钮对象**上（`Vec<Box<dyn FnMut(&str)>>`），不是 Godot 的 `connect`。
-#[test]
-fn callbacks_are_button_side() {
     assert_eq!(BUTTON_CALLBACKS_OFFSET, 0x48);
     assert_eq!(LAN_ROW_STRIDE, 0x30);
-    let (a, b) = (GraphwarLobbyControl::CALLBACKS[0], GraphwarLobbyControl::CALLBACKS[1]);
-    assert_eq!(a, (NODE_SHOW_LOCAL, "show_local_button"));
-    assert_eq!(b, (NODE_SHOW_GLOBAL, "show_global_button"));
+}
+
+#[test]
+fn callbacks_append_and_outlive_the_controller_without_retaining_it() {
+    let scene = Scene::default();
+    let calls = Rc::new(Cell::new(0));
+    for button in scene.buttons.iter() {
+        let count = calls.clone();
+        button
+            .borrow_mut()
+            .push(Box::new(move |_| count.set(count.get() + 1)));
+    }
+    let rc = GraphwarLobbyControl::new(scene.clone()).unwrap();
+    assert_eq!(scene.objects.borrow().registered, [0, 1]);
+    for button in scene.buttons.iter() {
+        assert_eq!(button.borrow().len(), 2);
+    }
+    assert_eq!(calls.get(), 0);
+    scene.click(true);
+    assert!(rc.borrow().show_global());
+    let weak = Rc::downgrade(&rc);
+    drop(rc);
+    assert!(weak.upgrade().is_none());
+    scene.objects.borrow_mut().calls.clear();
+    scene.click(false);
+    scene.click(true);
+    assert_eq!(calls.get(), 3);
+    assert!(scene.objects.borrow().calls.is_empty());
+    assert!(Scene::show_global(&scene));
 }

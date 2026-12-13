@@ -40,6 +40,20 @@ class GodotCalls:
 
         self.uc.hook_add(UC_HOOK_CODE, wrapper, begin=android, end=android)
 
+    def table(self, offset, width, slots):
+        # Give both images the same slot numbers. The SIMD group width is
+        # 16 on x86-64, 8 on arm64. No Rust hash seed affects the walk.
+        e = self.e
+        count = 32
+        ctrl = e.alloc(count * width + count + 16) + count * width
+        assert ctrl % 16 == 0
+        control = bytearray([255] * count)
+        for slot in slots:
+            control[slot] = 12
+        e.wr(ctrl, bytes(control + control[:16]))
+        e.wr(offset, struct.pack('<6Q', ctrl, count - 1, 28 - len(slots), len(slots), 111, 222))
+        return [ctrl - (slot + 1) * width for slot in slots]
+
 
 class Plane(GodotCalls):
     def __init__(self, emu):
@@ -92,20 +106,6 @@ class Plane(GodotCalls):
         assert self.arg(0) == self.last_line
         self.events.append('free:%d' % self.handles[self.arg(0)])
         self.last_line = None
-
-    def table(self, offset, width, slots):
-        # Give both images the same slot numbers. The SIMD group width is
-        # 16 on x86-64, 8 on arm64. No Rust hash seed affects the walk.
-        e = self.e
-        count = 32
-        ctrl = e.alloc(count * width + count + 16) + count * width
-        assert ctrl % 16 == 0
-        control = bytearray([255] * count)
-        for slot in slots:
-            control[slot] = 12
-        e.wr(ctrl, bytes(control + control[:16]))
-        e.wr(offset, struct.pack('<6Q', ctrl, count - 1, 28 - len(slots), len(slots), 111, 222))
-        return [ctrl - (slot + 1) * width for slot in slots]
 
     def prepare(self, slots, particles, rects):
         e = self.e

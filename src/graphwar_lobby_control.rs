@@ -1,11 +1,7 @@
-//! 大厅控制器：`GraphwarLobbyControl`（一对互斥按钮 + LAN 列表的"清空"）。
-//!
-//! 本模块回答两件事：**这 1 个函数到底是"控制器"还是别的东西**（→ 3 个函数：
-//! 一对互斥按钮 + 装配它们的 `new`，§1）、**它和 `lan_vbox` 怎么分工**（§3）。
-//!
-//! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
-//! 地址一律 **vaddr**（Ghidra = vaddr + `0x100000`）。
-//!
+//! 大厅控制器。`tools/lobby_control_oracle.py` 运行两个原版构造器、按钮表中实际注册的闭包及清表循环。
+//! 引擎节点查询、句柄检查、借用与 Godot 调用为记录桩。偏移相对于控制器值。
+//! 地址一律 ELF vaddr。
+
 //! ## 1. 函数清单（Linux 字节数取自 FDE，三个方法仅 `new` 有 panic 锚）
 //!
 //! | 函数 | x86 vaddr / 字节 | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
@@ -20,58 +16,21 @@
 //! `WeakCaller::call_0` 传入本地和全球方法地址。`tools/weak_caller_oracle.py`
 //! 从闭包执行到按钮写入、来源标志和清表调用，Godot 绑定和清表内部为桩（**观测**）。
 //!
-//! ## 2. `new` 做了什么（逐位）
+//! ## 2. 构造与按钮回调（观测）
 //!
-//! ```text
-//! get_node_by_name("ShowLocalButton")            -> self + 0x18   ; 第三个参数 = 15
-//! get_node_by_name("ShowGlobalButton")           -> self + 0x30   ; 第三个参数 = 16
-//! get_node_by_name::<GraphwarLanVBox>("GraphwarLanVBox") -> self + 0x48
-//! 按钮 A 的回调表 push(闭包 → show_local_button)   ; 闭包 0x42443c
-//! 按钮 B 的回调表 push(闭包 → show_global_button)  ; 闭包 0x424468
-//! show_local_button()                            ; 0x42413c，构造完立刻跑一次
-//! ```
+//! `0x523c20 / 0x418d78` 分配 120 B。控制器值从分配首址 +24 开始。
+//! 控制器 +0 为自身弱引用，+8 为传给三个节点查找的 16 B 句柄。
+//! +24、+48、+72 分别是 Local、Global、列表句柄。两枚按钮的订阅向量
+//! 从各自 +56 开始，+72 为长度。先后追加两个 16 B 的闭包对象，保留旧订阅。
+//! Linux `0x3efd4b` 和 Android `0x42413c` 在返回前调用一次 Local。
 //!
-//! 两个闭包都用 `adr x1, <方法>` + `b WeakCaller::call_0`（`0x3d6cdc`）——
-//! 与各 manager 的 `subscribe_to_event` 是**同一套弱引用派发**，但这里是
-//! **按钮的回调表**而不是事件表：
+//! Linux `0x3f0090 / 0x3f0070` 和 Android `0x42443c / 0x424468` 的回调
+//! 通过 `WeakCaller::call_0` 独占借用控制器。先更新两枚按钮，再借用列表。
+//! 列表 +104 的标志变化时先改值，然后遍历 +56 的表，逐行 `queue_free`
+//! 并从表中移除。重复点击同一来源仍更新按钮，已有行保持不动。
 //!
-//! ```text
-//! mov w0<len+1> ; str x10, [<button binding>+0x48]
-//! add x8, x8, x24, lsl #4        ; 元素 16 字节
-//! ```
-//!
-//! ⇒ 按钮对象里有一个 `Vec<Box<dyn FnMut(&str)>>`（`Box<dyn FnMut>` = 16 字节），
-//! 偏移 `+0x48` —— 这就是 `graphwar_button` 的 `GraphwarButton` 自己的回调表，
-//! **不是** Godot 的 `connect`（`new` 里没有任何 `connect`/信号名字符串）。
-//!
-//! ## 3. 两个 `show_*` 与 `lan_vbox` 的分工（逐位）
-//!
-//! `show_local_button`（`show_global_button` 完全镜像）：
-//!
-//! ```text
-//! self+0x18 -> set_pressed(true)      ; BaseButton::set_pressed (ShowLocalButton)
-//! self+0x30 -> set_pressed(false)     ; BaseButton::set_pressed (ShowGlobalButton)
-//! self+0x48 -> bind_mut().set_room_source(false)
-//!   if self.show_global != show_global {          ; +0x68 比较，同源时直接跳过不清空！
-//!       self.show_global = show_global;
-//!       self.rows.retain(|_, row| { row.queue_free(); false });  ; 步长 0x30
-//!   }
-//! ```
-//!
-//! ⇒ 分工：
-//!
-//! * `lobby_control` = **"我方"大厅的开关**：两个按钮互斥 + 调用 `GraphwarLanVBox::set_room_source(bool)`；
-//! * `lan_vbox` = **列表本体**：它持有 `show_global: bool`（`+0x68`）与 `HashMap<SocketAddr, Gd<Node>>`（桶步长 `0x30`），
-//!   `set_room_source` 在**源确实变化时**写 `+0x68` 并对每一行执行 `queue_free` 后清空，**重复点击同一源时保持现有行不动**（**逐位**：Windows 2.0.60 独立符号 `GraphwarLanVBox::set_room_source` 与 Linux/arm64 内联体逐指令一致）。
-//! * `setup_control` 不属于本模块：本模块只处理"本地/全球"这一个开关，不管开局流程。
-//!
-//! ## 4. 未确定
-//!
-//! * 两个按钮回调收到的 `&str` 是什么（`FnMut(&str)` 的形状是逐位的，实参由
-//!   `GraphwarButton` 的派发方决定，不在本模块）。
-//! * 两个按钮的**图标/文本**：`docs/112` §8 记过"设文本/图标（推断）"；
-//!   在 Linux / Windows / arm64 上**只看到** `set_pressed`，没有任何 `set_text`/`set_texture` 调用
-//!   ⇒ 该推断**降级为未观测**。
+//! 〔推断〕构造入参沿用节点查找器的 `Gd<Node>`。字段的原始拼写未知。
+//! 原版缺节点时走失败分支，复原端允许空测试场景跳过挂载。
 
 /// 节点名：本地大厅按钮。
 pub const NODE_SHOW_LOCAL: &str = "ShowLocalButton";
@@ -92,288 +51,146 @@ pub const BUTTON_CALLBACKS_OFFSET: usize = 0x48;
 /// LAN 列表行的步长（`mov w9, #0x30`）。
 pub const LAN_ROW_STRIDE: usize = 0x30;
 
-/// 一对互斥按钮的 `pressed` 状态（原版是 `BaseButton::set_pressed` 的两个布尔）。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct LobbyButtons {
-    /// `ShowLocalButton.pressed`（`self + 0x18`）。
-    pub show_local_pressed: bool,
-    /// `ShowGlobalButton.pressed`（`self + 0x30`）。
-    pub show_global_pressed: bool,
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::weak_caller::WeakCaller;
+
+/// 三种节点操作的边界。实机直接使用 Gd，测试可记录原版探针截取的 Godot 调用。
+pub trait LobbyControlHost: Clone + 'static {
+    type Button: Clone;
+    type List: Clone;
+
+    fn find_button(&self, name: &str) -> Option<Self::Button>;
+    fn find_list(&self, name: &str) -> Option<Self::List>;
+    fn register(button: &mut Self::Button, callback: Box<dyn FnMut(&str)>);
+    fn set_pressed(button: &mut Self::Button, pressed: bool);
+    fn set_room_source(list: &mut Self::List, global: bool);
+    fn show_global(list: &Self::List) -> bool;
 }
 
-/// Godot 宿主桥接 trait：供 Wave 2B/3 将 [`GraphwarLobbyControl`] 挂载到真实
-/// `lan_lobby.tscn` 节点树上（不依赖本 crate 其它模块，保持 `#[path]` 独立可编译）。
-pub trait LobbyControlHost {
-    /// 往 `ShowLocalButton` 的回调表注册 `show_local_button` 闭包。
-    fn register_show_local_callback(&mut self);
-    /// 往 `ShowGlobalButton` 的回调表注册 `show_global_button` 闭包。
-    fn register_show_global_callback(&mut self);
-    /// 调用 `ShowLocalButton` 的 `BaseButton::set_pressed(pressed)`。
-    fn set_show_local_pressed(&mut self, pressed: bool);
-    /// 调用 `ShowGlobalButton` 的 `BaseButton::set_pressed(pressed)`。
-    fn set_show_global_pressed(&mut self, pressed: bool);
-    /// 调用 `GraphwarLanVBox::set_room_source(show_global)`：
-    /// 仅当 `show_global` 发生变化时更新标志并对现有行 `queue_free` 后清空。
-    fn set_lan_vbox_room_source(&mut self, show_global: bool);
+/// Linux `0x523c20` 与 Android `0x418d78` 构造的 96 B 值。
+/// 偏移从 `Rc<RefCell<_>>` 的三个头部字之后起算。来源和房间行都只归列表所有。
+#[repr(C)]
+pub struct GraphwarLobbyControl<H: LobbyControlHost> {
+    self_weak: Weak<RefCell<Self>>,
+    scope: H,
+    show_local_btn: H::Button,
+    show_global_btn: H::Button,
+    lan_vbox: H::List,
 }
 
-/// `GraphwarLobbyControl` 的可判定状态。
-///
-/// 原版三个字段都是 `Gd<...>`（`+0x18` `ShowLocalButton`、`+0x30` `ShowGlobalButton`、
-/// `+0x48` `GraphwarLanVBox`）；这里同步追踪 `buttons`、`show_global` 与模拟行列表 `lan_rows`，
-/// 并通过 [`LobbyControlHost`] 驱动真实 Godot 控件或测试桩。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct GraphwarLobbyControl {
-    /// 两个按钮的 `pressed` 状态。
-    pub buttons: LobbyButtons,
-    /// `GraphwarLanVBox` 当前的 `show_global` 标志（`+0x68`；初值 `false` = Local）。
-    pub show_global: bool,
-    /// `GraphwarLanVBox` 里的行（`set_room_source` 切源变化时按 id 释放）。
-    pub lan_rows: Vec<u32>,
-}
+impl<H: LobbyControlHost> GraphwarLobbyControl<H> {
+    /// Linux `0x3ef990`、Android `0x423de4`。未挂完整场景时允许调用方跳过挂载。
+    pub fn new(scope: H) -> Option<Rc<RefCell<Self>>> {
+        let mut local = scope.find_button(NODE_SHOW_LOCAL)?;
+        let mut global = scope.find_button(NODE_SHOW_GLOBAL)?;
+        let lan_vbox = scope.find_list(NODE_LAN_VBOX)?;
+        let control = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                self_weak: weak.clone(),
+                scope: scope.clone(),
+                show_local_btn: local.clone(),
+                show_global_btn: global.clone(),
+                lan_vbox,
+            })
+        });
 
-impl GraphwarLobbyControl {
-    /// `new`：装配（取节点 + 注册回调）之后**立刻**执行一次 `show_local_button`。
-    ///
-    /// 原版构造末尾直接调用 `show_local_button`，即"默认停在 Local 源"。
-    pub fn new() -> Self {
-        let mut me = Self::default();
-        me.show_local_button();
-        me
+        let caller = WeakCaller::new(control.borrow().self_weak.clone());
+        H::register(
+            &mut local,
+            Box::new(move |_| {
+                caller.clone().call_0(Self::show_local_button);
+            }),
+        );
+        let caller = WeakCaller::new(control.borrow().self_weak.clone());
+        H::register(
+            &mut global,
+            Box::new(move |_| {
+                caller.clone().call_0(Self::show_global_button);
+            }),
+        );
+        control.borrow_mut().show_local_button();
+        Some(control)
     }
 
-    /// 宿主驱动版 `new`（**逐位**）：
-    /// 1. 向 `ShowLocalButton` 注册 `show_local_button` 回调；
-    /// 2. 向 `ShowGlobalButton` 注册 `show_global_button` 回调；
-    /// 3. 立即调用一次 [`Self::show_local_button_with_host`]。
-    pub fn new_with_host<H: LobbyControlHost>(host: &mut H) -> Self {
-        let mut me = Self::default();
-        host.register_show_local_callback();
-        host.register_show_global_callback();
-        me.show_local_button_with_host(host);
-        me
+    /// Linux `0x3ef5f0`、Android `0x4237e0`。同源也会写两枚按钮。
+    pub fn show_local_button(&mut self) {
+        H::set_pressed(&mut self.show_local_btn, true);
+        H::set_pressed(&mut self.show_global_btn, false);
+        H::set_room_source(&mut self.lan_vbox, false);
     }
 
-    /// `show_local_button`（Linux `0x3ef5f0`，**观测**）。
-    /// `ShowLocalButton.set_pressed(true)` → `ShowGlobalButton.set_pressed(false)` →
-    /// `lan_vbox.set_room_source(false)`（仅当先前为 Global 源时才 `queue_free` 清空行）。
-    pub fn show_local_button(&mut self) -> Vec<u32> {
-        self.buttons.show_local_pressed = true;
-        self.buttons.show_global_pressed = false;
-        self.set_lan_room_source(false)
+    /// Linux `0x3ef7c0`、Android `0x423ae0`。两个方向都先写 Local。
+    pub fn show_global_button(&mut self) {
+        H::set_pressed(&mut self.show_local_btn, false);
+        H::set_pressed(&mut self.show_global_btn, true);
+        H::set_room_source(&mut self.lan_vbox, true);
     }
 
-    /// 宿主驱动版 `show_local_button`（**逐位**）：严格按原版顺序调用宿主接口。
-    pub fn show_local_button_with_host<H: LobbyControlHost>(&mut self, host: &mut H) -> Vec<u32> {
-        self.buttons.show_local_pressed = true;
-        host.set_show_local_pressed(true);
-        self.buttons.show_global_pressed = false;
-        host.set_show_global_pressed(false);
-        host.set_lan_vbox_room_source(false);
-        self.set_lan_room_source(false)
-    }
-
-    /// `show_global_button`（Linux `0x3ef7c0`，**观测**）。
-    /// `ShowLocalButton.set_pressed(false)` → `ShowGlobalButton.set_pressed(true)` →
-    /// `lan_vbox.set_room_source(true)`（仅当先前为 Local 源时才 `queue_free` 清空行）。
-    pub fn show_global_button(&mut self) -> Vec<u32> {
-        self.buttons.show_local_pressed = false;
-        self.buttons.show_global_pressed = true;
-        self.set_lan_room_source(true)
-    }
-
-    /// 宿主驱动版 `show_global_button`（**逐位**）：严格按原版顺序调用宿主接口。
-    pub fn show_global_button_with_host<H: LobbyControlHost>(&mut self, host: &mut H) -> Vec<u32> {
-        self.buttons.show_local_pressed = false;
-        host.set_show_local_pressed(false);
-        self.buttons.show_global_pressed = true;
-        host.set_show_global_pressed(true);
-        host.set_lan_vbox_room_source(true);
-        self.set_lan_room_source(true)
-    }
-
-    /// 镜像 `GraphwarLanVBox::set_room_source(show_global: bool)`（**逐位**）：
-    /// 仅当 `show_global` 发生变化时更新标志并清空 `lan_rows`，同源重复点击不清空现有行。
-    pub fn set_lan_room_source(&mut self, show_global: bool) -> Vec<u32> {
-        if self.show_global == show_global {
-            return Vec::new();
-        }
-        self.show_global = show_global;
-        self.clear_lan_list()
-    }
-
-    /// 当前对应的 `GraphwarLanVBox` 源标志（`false` = Local，`true` = Global）。
     pub fn show_global(&self) -> bool {
-        self.show_global
+        H::show_global(&self.lan_vbox)
     }
 
-    /// 无条件清空并释放 `lan_rows`（供 `set_lan_room_source` 在切源时调用）。
-    pub fn clear_lan_list(&mut self) -> Vec<u32> {
-        std::mem::take(&mut self.lan_rows)
-    }
-
-    /// 往 LAN 列表里加一行（由 `lan_vbox` 负责调用；本模块只保证清空语义可断言）。
-    pub fn push_lan_row(&mut self, row_id: u32) {
-        self.lan_rows.push(row_id);
-    }
-
-    /// `new` 注册的那两个回调的方法名（`FnMut(&str)`，见模块文档 §2）。
-    pub const CALLBACKS: [(&'static str, &'static str); 2] = [
-        (NODE_SHOW_LOCAL, "show_local_button"),
-        (NODE_SHOW_GLOBAL, "show_global_button"),
-    ];
-}
-
-#[cfg(test)]
-mod inline_tests {
-    use super::*;
-
-    #[test]
-    fn new_starts_on_local_and_clears() {
-        let me = GraphwarLobbyControl::new();
-        assert_eq!(
-            me.buttons,
-            LobbyButtons { show_local_pressed: true, show_global_pressed: false }
-        );
-        assert!(me.lan_rows.is_empty());
-    }
-
-    #[test]
-    fn toggle_is_exclusive_and_frees_rows() {
-        let mut me = GraphwarLobbyControl::new();
-        me.push_lan_row(11);
-        me.push_lan_row(12);
-        let freed = me.show_global_button();
-        assert_eq!(freed, vec![11, 12]);
-        assert_eq!(
-            me.buttons,
-            LobbyButtons { show_local_pressed: false, show_global_pressed: true }
-        );
-        assert!(me.lan_rows.is_empty(), "清空后列表必须为空");
-        // 再按本地：没有行可释放。
-        assert!(me.show_local_button().is_empty());
+    pub fn lan_vbox(&self) -> H::List {
+        self.lan_vbox.clone()
     }
 }
 
 #[cfg(feature = "gdext-bindings")]
 pub mod godot_host {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
     use godot::classes::Node;
     use godot::prelude::*;
 
-    use super::{
-        GraphwarLobbyControl, LobbyControlHost, NODE_LAN_VBOX, NODE_SHOW_GLOBAL, NODE_SHOW_LOCAL,
-    };
+    use super::{GraphwarLobbyControl, LobbyControlHost};
     use crate::graphwar_button::GraphwarButton;
     use crate::graphwar_lan_vbox::GraphwarLanVBox;
     use crate::graphwar_nodes::GraphwarNodes;
-    use crate::weak_caller::WeakCaller;
 
-    struct GodotLobbyAdapter<'a> {
-        show_local_btn: &'a mut Gd<GraphwarButton>,
-        show_global_btn: &'a mut Gd<GraphwarButton>,
-        lan_vbox: &'a mut Gd<GraphwarLanVBox>,
-        local_registered: bool,
-        global_registered: bool,
-    }
+    pub type LiveLobbyControl = GraphwarLobbyControl<Gd<Node>>;
 
-    impl LobbyControlHost for GodotLobbyAdapter<'_> {
-        fn register_show_local_callback(&mut self) {
-            self.local_registered = true;
+    #[cfg(target_pointer_width = "64")]
+    const _: () = {
+        use std::mem::{offset_of, size_of};
+        let scope = size_of::<Gd<Node>>();
+        let button = size_of::<Gd<GraphwarButton>>();
+        assert!(offset_of!(LiveLobbyControl, self_weak) == 0);
+        assert!(offset_of!(LiveLobbyControl, scope) == 8);
+        assert!(offset_of!(LiveLobbyControl, show_local_btn) == 8 + scope);
+        assert!(offset_of!(LiveLobbyControl, show_global_btn) == 8 + scope + button);
+        assert!(offset_of!(LiveLobbyControl, lan_vbox) == 8 + scope + 2 * button);
+        if !cfg!(debug_assertions) {
+            assert!(scope == 16 && button == 24);
+            assert!(size_of::<LiveLobbyControl>() == 96);
+        }
+    };
+
+    impl LobbyControlHost for Gd<Node> {
+        type Button = Gd<GraphwarButton>;
+        type List = Gd<GraphwarLanVBox>;
+
+        fn find_button(&self, name: &str) -> Option<Self::Button> {
+            GraphwarNodes::get_node_by_name(self.clone(), name)
         }
 
-        fn register_show_global_callback(&mut self) {
-            self.global_registered = true;
+        fn find_list(&self, name: &str) -> Option<Self::List> {
+            GraphwarNodes::get_node_by_name(self.clone(), name)
         }
 
-        fn set_show_local_pressed(&mut self, pressed: bool) {
-            self.show_local_btn.set_pressed(pressed);
+        fn register(button: &mut Self::Button, callback: Box<dyn FnMut(&str)>) {
+            button.bind_mut().push_subscriber(callback);
         }
 
-        fn set_show_global_pressed(&mut self, pressed: bool) {
-            self.show_global_btn.set_pressed(pressed);
+        fn set_pressed(button: &mut Self::Button, pressed: bool) {
+            button.set_pressed(pressed);
         }
 
-        fn set_lan_vbox_room_source(&mut self, show_global: bool) {
-            let _ = self.lan_vbox.bind_mut().set_room_source_live(show_global);
-        }
-    }
-
-    /// 挂在真实 `lan_lobby.tscn` 节点树上的实时 `GraphwarLobbyControl` 控制器。
-    pub struct LiveLobbyControl {
-        core: GraphwarLobbyControl,
-        show_local_btn: Gd<GraphwarButton>,
-        show_global_btn: Gd<GraphwarButton>,
-        lan_vbox: Gd<GraphwarLanVBox>,
-    }
-
-    impl LiveLobbyControl {
-        /// 查找 `ShowLocalButton`、`ShowGlobalButton`、`GraphwarLanVBox`，
-        /// 往两枚按钮的原版回调表注册弱引用闭包，并按原版 `new` 约定立即调用一次 `show_local_button`。
-        pub fn mount(root_scope: &Gd<Node>) -> Option<Rc<RefCell<Self>>> {
-            let show_local_btn =
-                GraphwarNodes::get_node_by_name::<GraphwarButton>(root_scope.clone(), NODE_SHOW_LOCAL)?;
-            let show_global_btn =
-                GraphwarNodes::get_node_by_name::<GraphwarButton>(root_scope.clone(), NODE_SHOW_GLOBAL)?;
-            let lan_vbox =
-                GraphwarNodes::get_node_by_name::<GraphwarLanVBox>(root_scope.clone(), NODE_LAN_VBOX)?;
-
-            let ctrl = Rc::new(RefCell::new(Self {
-                core: GraphwarLobbyControl::default(),
-                show_local_btn: show_local_btn.clone(),
-                show_global_btn: show_global_btn.clone(),
-                lan_vbox,
-            }));
-
-            let local = WeakCaller::new(Rc::downgrade(&ctrl));
-            let global = local.clone();
-            let mut local_btn_handle = show_local_btn;
-            local_btn_handle.bind_mut().push_subscriber(Box::new(move |_| {
-                local.clone().call_0(Self::show_local_button);
-            }));
-            let mut global_btn_handle = show_global_btn;
-            global_btn_handle.bind_mut().push_subscriber(Box::new(move |_| {
-                global.clone().call_0(Self::show_global_button);
-            }));
-
-            ctrl.borrow_mut().show_local_button();
-            Some(ctrl)
+        fn set_room_source(list: &mut Self::List, global: bool) {
+            list.bind_mut().set_room_source(global);
         }
 
-        /// 对应原版 `show_local_button`：互斥选中 Local 并切 `GraphwarLanVBox` 至 LAN 源。
-        pub fn show_local_button(&mut self) {
-            let mut adapter = GodotLobbyAdapter {
-                show_local_btn: &mut self.show_local_btn,
-                show_global_btn: &mut self.show_global_btn,
-                lan_vbox: &mut self.lan_vbox,
-                local_registered: true,
-                global_registered: true,
-            };
-            let _ = self.core.show_local_button_with_host(&mut adapter);
-        }
-
-        /// 对应原版 `show_global_button`：互斥选中 Global 并切 `GraphwarLanVBox` 至 Broker 源。
-        pub fn show_global_button(&mut self) {
-            let mut adapter = GodotLobbyAdapter {
-                show_local_btn: &mut self.show_local_btn,
-                show_global_btn: &mut self.show_global_btn,
-                lan_vbox: &mut self.lan_vbox,
-                local_registered: true,
-                global_registered: true,
-            };
-            let _ = self.core.show_global_button_with_host(&mut adapter);
-        }
-
-        /// 返回当前源标志（`false` = Local，`true` = Global）。
-        pub fn show_global(&self) -> bool {
-            self.core.show_global()
-        }
-
-        /// 取得挂载的 `GraphwarLanVBox` 句柄（供后端绑定与清理使用）。
-        pub fn lan_vbox(&self) -> Gd<GraphwarLanVBox> {
-            self.lan_vbox.clone()
+        fn show_global(list: &Self::List) -> bool {
+            list.bind().get_show_global()
         }
     }
 }

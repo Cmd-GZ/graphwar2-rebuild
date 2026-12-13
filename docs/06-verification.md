@@ -1447,3 +1447,26 @@ cargo test --offline --test function_manager_truth --test evolutionator_truth --
 ```
 
 〔观测〕按 §42 与 `746409e` 逐行比较，仅 `0x4558c0` 与 `0x455a40` 从 `na:gdext-glue` 改为独立实现。正对照 `0x3c30c1 → [0x9bac98]` 通过。前者经槽 `0x9bacc0` 由 `0x3c2e1c` 等调用，后者经 `0x9bbd08` 由 `0x4b69fe` 调用。13,263 个起点中 `implemented` 为 472 个，含 426 条 F1、44 个无项目行号入口和 2 个切段入口。S3 差 49 行，S4 差 95 行，后者包括 46 个实现代表和 47 + 2 个重复分段。
+
+## 55. 大厅控制器与房间来源
+
+〔观测〕`tools/lobby_control_oracle.py` 从 Linux `0x3ef990` 和 Android `0x423de4` 构造大厅。仅在引擎边界替代节点查找、类型检查、借用、按钮写入和 `queue_free`。两枚按钮均预置一条订阅并填满容量。原版追加回调后取回新槽的闭包对象和 vtable，从表中的函数指针发起点击。
+
+| 位置 | 双端观测 |
+|---|---|
+| `0x523c20 / 0x418d78` | 分配 120 B。头部 24 B 后的值含自身弱指针、16 B 的节点查找入参以及按 Local、Global、房间表排列的三个 24 B 句柄。句柄偏移依次为 24、48、72 |
+| Linux `0x3f0090 / 0x3f0070`，Android `0x42443c / 0x424468` | 按钮订阅表从 +56 开始，+72 为长度。保留旧回调。构造结束强计数为 1，弱计数含隐含引用为 4。回调执行时为 2 和 5，独占借用字为 -1 |
+| Local `0x3ef5f0 / 0x4237e0`，Global `0x3ef7c0 / 0x423ae0` | 两端都先写本地按钮，再写全球按钮，最后借用列表。Local 在 `0x3ef67b / 0x423880` 写 0，Global 在 `0x3ef84b / 0x423bc0` 写 1 |
+
+〔逐位〕`fixtures/lobby_control_truth.jsonl` 从两种初值各执行构造和 7 次点击，共 16 步。两个平台用相同桶位，逐次比较按钮值、来源和行释放轨迹。来源变化后才移除旧行。保持来源时即使重复点击也没有释放调用。模拟强计数归零、仅余两条按钮弱引用时，再调两个闭包都没有引擎操作。〔观测〕复原端使用实际 `LanVBoxCore`，比较释放集合时按输入编号排序，避开随机散列种子。真实销毁控制器后测试按钮仍能执行原有订阅。
+
+〔观测〕开发版和 Linux、Windows x64 发布版（Wine）在本地目录与 Broker 上运行 `global_broker_check.gd`。重复点击 Global 保留行实例。通过探针直接改列表来源，控制器同步读取新值，旧行本帧进入释放队列，切回 Global 后新建行。〔推断〕复原端把查找入参表示为 `Gd<Node>`。`show_global` 可写属性是自建测试入口，未计作原版属性。缺节点时复原端允许测试场景跳过挂载。
+
+```bash
+.reference/venv/bin/python tools/lobby_control_oracle.py --check
+.reference/venv/bin/python tools/weak_caller_oracle.py --check
+cargo test --offline --test graphwar_lobby_control --test lobby_replay_control_truth --test weak_caller
+.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --script res://tools/global_broker_check.gd
+```
+
+〔观测〕按 §42 对照 `6da3df3`，只有两枚按钮的方法从 `na:gdext-glue` 改为独立实现。它们的行号锚属于绑定借用检查。13,263 个起点中 `implemented` 为 474 个，含 426 条 F1、46 个无项目行号入口和 2 个切段入口。S3 差 49 行，S4 差 97 行，后者包括 48 个实现代表和 47 + 2 个重复分段。
