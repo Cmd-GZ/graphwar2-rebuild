@@ -287,6 +287,16 @@ MANUAL = {
     "0x4d8d30": ("keep", "ok", "同 0x4c5c00（实例化 B：`change_team_request_event_b`；闭包 + L1/L2 冲突 1:1）", "—"),
     "0x4d9270": ("keep", "ok", "同 0x4c5c00（实例化 B：`add_soldier_request_event_b`；闭包 + L1/L2 冲突 1:1）", "—"),
     "0x4d9370": ("keep", "ok", "同 0x4c5c00（实例化 B：`remove_player_request_event_b`；闭包 + L1/L2 冲突 1:1）", "—"),
+    "0x4d1f10": ("keep", "ok",
+                 "0x4d047b / 0x4d068d 注册同一 0x95f428+32。原版两枚聊天按钮各只改变自身图标，"
+                 "同时更新共享状态与弹窗。GraphwarSetupControl 实机回调，见 docs/06 §36", "—"),
+    "0x4d2600": ("keep", "ok",
+                 "0x4d0cde 注册 0x95f3d0+32。原版 chat_message_event 通过后端追加消息，"
+                 "仅状态 0 更新未读图标。GraphwarSetupControl 实机回调，见 docs/06 §36", "—"),
+    "0x4d2f70": ("keep", "ok",
+                 "0x4d0a7b 注册 0x95f3a8+32。原版 game_state_info_event 仅 Setup 置 IP 刷新位。"
+                 "GraphwarSetupControl 实机回调，见 docs/06 §36", "—"),
+
     "0x4e2d50": ("keep", "ok",
                  "0x4e281b 注册 0x95fb50+32 所指 FnMut，受控原版后端触发 EffectDrawer 的 EffectInfo 回调。"
                  "只读 tag 44 的 effect_id 入队，实机接在同一类型，见 docs/06 §34", "—"),

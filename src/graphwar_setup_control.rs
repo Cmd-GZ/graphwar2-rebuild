@@ -15,7 +15,7 @@
 //!    （[`FN_TEAM_LIST_REBUILD`]），逐行调用下面 4 个"行构件"。
 //! 3. **行构件**：名字标签（[`FN_PLAYER_NAME`]）、段位图标（[`FN_RANK_ICON`]）、
 //!    士兵图标槽（[`FN_SOLDIER_ICONS`]）、四个按钮（[`FN_PLAYER_ROW`]）。
-//! 4. **模式面板同步**：命令总线与列表重建两条路都调 [`FN_MODE_PANEL_SYNC`]。
+//! 4. **房主判定**。命令总线与列表重建共用 [`FN_IS_LEADER_LOCAL`]。
 //!
 //! # 1. 函数分类：37 个 Location 锚函数 / 21 个"可归属"
 //!
@@ -45,21 +45,15 @@
 //! | | [`FN_SOLDIER_ICONS`] `0x4c2ef0` | `SoldierIconContainer` → `SkinIcon`/`FaceIcon`/`HatIcon`/`EmptyIcon` + `set_texture`（**观测**） |
 //! | | [`FN_PLAYER_NAME`] `0x4c1e40` | `PlayerNameLabel`（**观测**） |
 //! | | [`FN_RANK_ICON`] `0x4c2140` | `RankIcon` + `set_texture`（**观测**） |
-//! | | [`FN_MODE_PANEL_SYNC`] `0x4c2b90` | **唯一**同时被命令总线 `0x3b0830` 与列表重建 `0x4d3180` 调用的函数（**观测**）；函数体形状与 `set_button_icon` 一致（**推断**） |
-//! | **事件/属性回调（职责未知）** | [`FN_EVENT_CALLBACKS`] | 三处都引 `GraphwarRootNode` 类型名 + `a Display implementation returned an error unexpectedly`；调用者都是别的 `impl` 体 ⇒ **推断**是事件/属性回调，**具体哪个事件未知** |
-//! | **Godot `impl` 薄壳（语义未知）** | 0x4c5b50 / 0x4c5c00 / 0x4c5cb0 / 0x4c5d60 / 0x4d1ca0 / 0x4d1d50 / 0x4d1e00 / 0x4d1e60 / 0x4d2550 / 0x4d88b0 / 0x4d8a00 / 0x4d8d30 / 0x4d8ff0 / 0x4d9270 / 0x4d9370 / 0x4d9500 / 0x4d95f0 / 0x4d96e0 | 0x60–0x140 字节、体内无字符串、无 `call rel32`（或只调跳板）；`Location` 行号成对重复（263/277/284/270、669/678/687/696/705/728/772/793）⇒ 同一 `impl` 块里成对生成的 `I*` 常量与方法壳（**观测**形状，**语义未知**） |
+//! | | [`FN_IS_LEADER_LOCAL`] `0x4c2b90` | 查询本地是否为房主（**观测**） |
+//! | **事件回调** | [`FN_EVENT_CALLBACKS`] | `on_text_change`、`on_chat_submitted` 和 `force_title_update`（**观测**） |
+//! | **按钮回调** | 0x4d1e60 / 0x4d2550 / 0x4d1d50 / 0x4d1ca0 / 0x4d1e00 | 依次为坐标轴、函数、回合、限时与锁，捕获各 8 B。**观测**，原版 `ready` 写入 5 个 `GraphwarButton.callbacks` 的 vtable |
+//! | **聊天与房间状态** | 0x4d1f10 / 0x4d2600 / 0x4d2f70 | 两枚聊天按钮共用切换回调，另两处订阅 `ChatMessage` / `GameStateInfo`。**观测**，见 `tools/setup_control_oracle.py` 和 docs/06 §36 |
+//! | **其余闭包** | 0x4c5b50 / 0x4c5c00 / 0x4c5cb0 / 0x4c5d60 / 0x4d88b0 / 0x4d8a00 / 0x4d8d30 / 0x4d8ff0 / 0x4d9270 / 0x4d9370 / 0x4d9500 / 0x4d95f0 / 0x4d96e0 | 归属见 `fixtures/function_coverage.tsv`。本次 `ready` 实跑不含玩家行创建 |
 //! | **Godot 虚方法 / 属性胶水（语义未知）** | 0x4b88d0 / 0x4b8a50 / 0x4bcc60 / 0x4bce80 / 0x4bd030 / 0x4bd280 | 体内唯一的字面量是 `called `Result::unwrap()` on an `Err` value`；只调 gdext 胶水 `0x4da1e0`/`0x4da330`/`0x4da440`/`0x4db030`/`0x4ffaea`；**六个入口地址全都出现在 `.data.rel.ro` 的函数指针槽里**（`0x9bb670`/`0x9bb678` 两个相邻槽，`0x9ba278`/`0x9ba288`/`0x9ba280`/`0x9ba290` 四个）⇒ **观测**：是函数指针表（虚方法/回调）里的实现。**推断**：`Virtual` 方法（`_ready`/`_process`/`_draw`/`_notification`…）之一，**具体哪个未定**（缺 vtable 槽序与 gdext 版本的对齐） |
-//! | **`GraphwarSetupControl` 泛型体（contested）** | 0x4d1f10 / 0x4d2600 / 0x4d2f70 | 引 `graphwarrust::graphwar_setup_control::GraphwarSetupControl` 类型名字面量 ⇒ 本类的 `try_from`/`upcast` 内联体（**观测**）；矩阵把 0x4d1f10/0x4d2600 两个记到 `texture_loader`（`contested`） |
 //!
-//! ⇒ 本文件只实现**四格模式 / 时间档 / 玩家条目 / Start-Cancel** 四类，
-//! 每一类都指到地址；`impl` 薄壳与事件回调**不猜**。
+//! # 2. 待核实项
 //!
-//! # 2. 没解出来的（诚实清单）
-//!
-//! * **模式按钮点下去走哪条路**：[`FN_SETUP_WIRING`] 只连了 3 个信号，**没有**给 4 个模式
-//!   按钮连 `pressed`。**推断**它们走按钮的 `input_text` → `root_node` 命令总线
-//!   （`docs/16` §15.6）。缺证据：`.tscn` 里这 4 个按钮的 `input_text` + 命令总线那
-//!   131 KB 体里对应分支。
 //! * **`TimeMode` 判别值 == 图标 id**：图标表（[`TIME_MODE_ICONS`]）的 id 是**逐位**的；
 //!   "id 就是判别值"这一步是**推断**，两条同向证据：`AxisMode` 的 4 个 id 与
 //!   `AxisModeInfo` 名字序列 4/4 一致；`TimeMode` 6 个名字的数组序 = 6 个图标 id 序。
@@ -90,7 +84,7 @@ pub const MODULE_FUNCS: [u64; 37] = [
     0x4c_1e40, 0x4c_2140, 0x4c_27f0, 0x4c_2b90, 0x4c_2ef0, 0x4c_44b0, 0x4c_4850, 0x4c_4c20,
     // 263/270/277/284 —— 成对的 impl 薄壳
     0x4c_5b50, 0x4c_5c00, 0x4c_5cb0, 0x4c_5d60,
-    // 652…831 —— 接线、列表重建、泛型体
+    // 652…831 —— 接线、列表重建、回调
     0x4c_f670, 0x4d_1ca0, 0x4d_1d50, 0x4d_1e00, 0x4d_1e60, 0x4d_1f10, 0x4d_2550, 0x4d_2600,
     0x4d_2f70, 0x4d_3180, 0x4d_88b0, 0x4d_8a00, 0x4d_8d30, 0x4d_8ff0, 0x4d_9270, 0x4d_9370,
     0x4d_9500, 0x4d_95f0, 0x4d_96e0,
@@ -144,15 +138,10 @@ pub const FN_PLAYER_NAME: u64 = 0x4c_1e40;
 /// `0x4c2140`（0x6b0 字节）：段位图标 `RankIcon` + `set_texture`。档位：**观测**。
 pub const FN_RANK_ICON: u64 = 0x4c_2140;
 
-/// `0x4c2b90`（0x360 字节）：**模式面板同步**（点模式之后唯一会碰面板的函数）。
-///
-/// 档位：**观测**（唯一被命令总线 `0x3b0830` 与列表重建 `0x4d3180` 同时调用的函数；
-/// 体内两组各 3 次 `0x41ce80`/`0x3ec6f0`/`0x405d20` 序列，形状与 `set_button_icon` 一致）。
-/// **推断**：它按当前四格的值刷 4 个按钮的图标。**缺**"哪个枚举 → 哪个 id"的指令级证据。
-pub const FN_MODE_PANEL_SYNC: u64 = 0x4c_2b90;
+/// 早期名称，保留供外部地址表使用。真实职责见 [`FN_IS_LEADER_LOCAL`]。
+pub const FN_MODE_PANEL_SYNC: u64 = FN_IS_LEADER_LOCAL;
 
-/// 事件/属性回调候选（**职责未知**）：三处都引 `GraphwarRootNode` 类型名与
-/// `a Display implementation returned an error unexpectedly`。
+/// `on_text_change`、`on_chat_submitted` 与 `force_title_update` 的函数入口（**观测**）。
 pub const FN_EVENT_CALLBACKS: [u64; 3] = [0x4c_27f0, 0x4c_44b0, 0x4c_4850];
 
 /// 图标路径表所在函数 `0x4c9190`（0x6130 字节；矩阵记在 `graphwar_texture_loader.rs`）。
@@ -806,8 +795,7 @@ pub const FN_UPDATE_RANK: u64 = 0x4c_2140;
 
 /// `GraphwarSetupControl::is_leader_local` —— **x86 `0x4c2b90`**（FDE `0x4c2b90..0x4c2ee2`，`0x352` = **850 B**）。
 ///
-/// ⚠️ 既有常量 [`FN_MODE_PANEL_SYNC`] 也指 `0x4c2b90`，但它把这条叫「模式面板同步」并注明
-/// **推断**成"形状像 `set_button_icon`"。**本轮证伪**：真名 `is_leader_local`，
+/// [`FN_MODE_PANEL_SYNC`] 是真名确定前的旧称。
 /// 返回 **`bool`**（`0x4c2db9 mov bl,1` / `0x4c2e03 xor ebx,ebx` / `0x4c2e15 mov eax,ebx`）。
 /// 见 `docs/06-verification.md` (6-103.2) 与台账文件头。
 pub const FN_IS_LEADER_LOCAL: u64 = 0x4c_2b90;
@@ -866,13 +854,11 @@ pub fn change_team_request_event_a<Q: crate::graphwar_game_client::EventQueue>(
 /// * `0x4c68e0` `strb wzr,[sp,#0x10]` → `0x4c68f0` `BuildHasher::hash_one` —— 用**单字节 `false`** 作键
 ///   在 hashbrown 表里查图标（`self+0x210/0x218/0x228/0x230` 是调用者传进来的 map），
 ///   `0x4c699c` / `0x4c6adc` 两次 `Button::set_button_icon`（作用于 `self+0xc0` / `self+0xe0`）；
-/// * `0x4c6b34` `strb wzr,[x19,#0x1f6]` —— 把一个 bool 字段清 `false`；
-/// * `0x4c6b58` `CanvasItem::set_visible(false)` —— 作用于 `self+0x100`。
+/// * `0x4c6b34` `strb wzr,[x19,#0x1f6]` 将聊天图标状态设为 0。
+/// * `0x4c6b58` `CanvasItem::set_visible(false)` 作用于 `self+0x100`。
 ///
-/// **未落码**（`fixtures/gap_setup.tsv` 判 `real-missing`，但本轮只登记）：缺 `self+0xb8/0xd8/0xf8/0x110`
-/// 四个字段的**节点名**与那张 `bool → Texture2D` 表的类型。11 个 `get_node` 名字里
-/// `ChatButtonSetup` / `ChatButtonPlay` / `ChatBox` 是候选，但 arm64 `ready` 的 onready 赋值点没逐条对上
-/// ⇒ 按 T45 纪律**不编语义**。
+/// Linux `ready` 后直接调用 `0x4c1ae0`，观察到 ChatBox、两枚聊天按钮和 ChatPopUp
+/// 四个接收者，未改动消息向量。见 `tools/setup_control_oracle.py`。
 pub const FN_CLEAR_STATE_ARM64: u64 = 0x4c_6878;
 /// 见 [`FN_CLEAR_STATE_ARM64`]：`.symtab` 的 `st_size`。
 pub const FN_CLEAR_STATE_ARM64_SIZE: u32 = 804;
@@ -885,9 +871,8 @@ pub const CLEAR_STATE_CHAT_OFFSET: usize = 0x118;
 
 /// `clear_state` 复位图标键的两个按钮字段偏移：**`+0xc0` / `+0xe0`**（`Option<Gd<Button>>`）。
 ///
-/// 档位：**观测**（x86 `0x4c1c3f` / `0x4c1c98` 与 arm64 `0x4c699c` / `0x4c6adc` 两次
-/// `Button::set_button_icon` 的接收者偏移）。两个按钮的**节点名未解**（`fixtures/gap_setup.tsv`
-/// 判 `real-missing`）⇒ 这里只钉偏移，不编名字。
+/// **观测**。`ready` 存入 `ChatButtonSetup` 与 `ChatButtonPlay`，Linux
+/// `0x4c1c12` / `0x4c1d73` 在两个目标上依次调用 `Button::set_button_icon`。
 pub const CLEAR_STATE_ICON_BUTTON_OFFSETS: [usize; 2] = [0xc0, 0xe0];
 
 /// `clear_state` 查询默认图标时用的贴图表键：**`0_u8`**。
@@ -898,29 +883,11 @@ pub const CLEAR_STATE_ICON_BUTTON_OFFSETS: [usize; 2] = [0xc0, 0xe0];
 /// 表类型未从二进制完整解出）。
 pub const CLEAR_STATE_DEFAULT_ICON_KEY: u8 = 0;
 
-/// 聊天框节点的**候选**名字（11 个 `get_node` 串表里的 `ChatBox`）。
-///
-/// 档位：**推断**（名字是观测；它与 `+0x118` 的对应未逐条证 —— 同一缺口见
-/// [`FN_CLEAR_STATE_ARM64`] 的文档）。找不到该子节点时 [`clear_state_pure`] 仍然工作，
-/// 节点侧只跳过、不 panic。
+/// `ready` 在 `0x4d0850` 取得的聊天框，`0x4c1b18` 清空同一对象（**观测**）。
 pub const CLEAR_STATE_CHAT_NODE: &str = "ChatBox";
 
-/// `clear_state` 的**纯状态清理**（无 Godot 依赖）。
-///
-/// 这里只保留纯状态部分。原版入口与地址对应见引擎侧 `GraphwarSetupControl::clear_state`。
-///
-/// ```text
-/// +0x118  RichTextLabel::clear()                 ; 聊天框（x86 0x4c1b18）
-/// +0xc0   Button::set_button_icon(<key 0_u8>)    ; 第一个图标按钮（x86 0x4c1c3f）
-/// +0xe0   Button::set_button_icon(<key 0_u8>)    ; 第二个图标按钮（x86 0x4c1c98）
-/// ```
-///
-/// 本函数落其中**可无引擎执行**的部分：清空聊天日志、把两个图标键复位成 `0_u8`。
-/// 引擎侧的 `RichTextLabel::clear()` 与贴图查询留在 `mod node_class` 的
-/// [`GraphwarSetupControl::clear_state`]；`Button::set_button_icon` 需要的
-/// `bool → Texture2D` 表类型**未解**，故只复位键、不伪造贴图。
-///
-/// 返回：本函数复位的图标键个数（= [`CLEAR_STATE_ICON_BUTTON_OFFSETS`] 的长度）。
+/// 独立信号测试用的日志和图标键。这里的日志记录用户提交，不等同于服务器聊天记录。
+/// 实机场景使用 [`SetupControlCore::clear_state`]，保留 `chat_messages`。
 pub fn clear_state_pure(chat_log: &mut Vec<String>, icon_keys: &mut [u8; 2]) -> usize {
     // 1) +0x118：聊天记录先清空。
     chat_log.clear();
@@ -2349,7 +2316,8 @@ pub struct PlayerGraphicsNames {
     pub hat: Option<String>,
 }
 
-/// 聊天缓冲区单条消息（对应原版 `Vec<(u32, (Option<String>, String))>`，逐位）。
+/// Linux 0x4d272b..0x4d275b。每条 56 B，发送者在 +0，缓存名在 +8，正文在 +32。
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessageEntry {
     /// 发言者连接 id（`ChatMessage` 事件载荷）。
@@ -3144,67 +3112,15 @@ mod node_class {
 // `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;`
 // 抬平对外路径 ⇒ `crate::graphwar_setup_control::GraphwarSetupControl` 与原版一致。
 //
-// **只搬位置、一字未改语义**。搬的时候发现两条**前提过时**（只登记，不改行为；见 `docs/06-verification.md` (6-111)）：
-// 1. `build_stub_children` 的文件头写「`client/` 里没有 GameSetup 这一屏的场景」—— T43 已把
-//    原版 `game_setup.tscn` 装进 `client/scenes/screens/`（节点 `GraphwarSetupControl/RoomName/
-//    RoomNameLineEdit` 由场景提供）⇒ 替身子节点是否还该建 = **待定**（改它会动屏幕像素，不在本轮范围）；
-// 2. `join_text` 与 `src/graphwar_button.rs` 里那份**逐字符相同**（台账 `scaffold_triage.tsv` 的
-//    C 档）—— **T72 已办**：两份都删掉，唯一实现在 `_scaffold/api.rs::join_text`（见那里的文档；
-//    它是**我方自造**的验收钩子助手，原版没有这个函数）。
-
-//! **不是原版的东西**：把复原的 [`crate::graphwar_setup_control`] 挂成**真 Godot 节点类**的绑定外壳。
+//! # 场景与独立测试
 //!
-//! # 为什么会有这一份
+//! 真场景由 `game_setup.tscn`、`play_screen.tscn` 和 `chat_pop_up.tscn` 提供节点。
+//! 节点 `ready` 连接两个输入框和自身的信号。根节点装配 `LiveSetupControl` 时，
+//! 接入 7 个按钮的原生回调和 2 个后端事件。场景适配器和信号均通过当前节点操作同一份状态。
+//! 原版在一次 `ready` 中完成全部接线，见 `docs/06-verification.md` §36。
 //!
-//! 原版 `GraphwarSetupControl` 是 `Control` 的子类（`IControl`），负责 **GameSetup 这一屏**：
-//! 四格模式（轴 / 函数 / 回合 / 时限）、玩家列表、Start / Cancel、聊天。
-//! `src/graphwar_setup_control.rs` 已经复原了它的**取值层**（`SetupOptions` / `TimeMode` /
-//! `PlayerEntry` / `start_action`），但按约定**不碰引擎**。本文件是薄壳：
-//!
-//! ```text
-//! src/_scaffold/graphwar_setup_control_class.rs   搬运前：纯逻辑不在这里，只有节点壳
-//! src/graphwar_setup_control.rs                   搬运后（T63）：纯逻辑 + 本 `mod node_class`
-//! ```
-//!
-//! ⚠️ **T63 搬完之后这里不再分两份**：原版就是一个 `graphwar_setup_control.rs`（`#[derive(GodotClass)]`
-//! struct + 方法体 + 纯逻辑），下方的节点类是本文件的一部分。
-//!
-//! # 关于那 21 / 18 / 6 个数（先看清楚本文件**没有**做什么）
-//!
-//! 原版本模块有 **37** 个带 `Location` 锚的函数；矩阵压平跨模块后记 **21** 个"可归属"。
-//! 其中 **18 个是 gdext 薄壳**（`0x4c5b50`…`0x4d96e0`，`0x60–0x140` 字节、体内无字符串），
-//! 另有 **6 个**是"虚方法/属性胶水"（`0x4b88d0`…`0x4bd280`，只调 gdext 胶水）——
-//! 这 **24 个的语义都未知**（`src/graphwar_setup_control.rs` 模块头第 1 节的两张表）。
-//!
-//! ⇒ 本文件**不声称**还原了它们。它只做两件有证据的事：
-//!
-//! 1. [`graphwar_setup_control::FN_SETUP_WIRING`] 里**观测到**的 3 条 `connect`；
-//! 2. 四格 / 玩家条目 / Start 那几类**取值逻辑**（纯逻辑文件里已有）挂上节点。
-//!
-//! ⚠️ 原版**没有**给 4 个模式按钮连 `pressed`（模块头"没解出来的"第 1 条，**观测**）——
-//! 所以本文件也**不连**，只提供 `#[func] cycle_*_mode()` 让宿主（或命令总线）来调。
-//! 这是"照证据留白"，不是"忘了接"。
-//!
-//! # 本轮要验的三种机制（结论见 `docs/16-client.md` §35）
-//!
-//! | # | 机制 | 原版形态 | 本文件怎么用 |
-//! |---|---|---|---|
-//! | 1 | **自造 `#[signal]`** | 无 | `#[signal] options_changed(4×int)` / `start_requested()` / `exit_requested()` / `chat_message(text)`，用**类型安全生成器**发 |
-//! | 2 | **连引擎原生信号**（**别人的**） | `ready` 里 3 条 `connect`，信号来自 **`get_node` 找到的子节点**（[`graphwar_setup_control::FN_SETUP_WIRING`]） | `find_child(name)` → `node.connect(signal, callable(self, handler))` |
-//! | 3 | **外部注册闭包表** | **本模块没有**（纯逻辑文件里 0 处 `FnMut`/`Box<dyn>`） | **不伪造**（见 §39.4 的表） |
-//!
-//! # 与原版的差别（逐条）
-//!
-//! | 项 | 原版 | 本文件 | 档位 |
-//! |---|---|---|---|
-//! | 基类 / trait | `Control` + `IControl` | 同 | **观测** |
-//! | 11 个 `get_node` 的实参 | `RoomNameLineEdit`/`AxisModeButton`/…/`ChatLineEdit` | 只认 3 个 **有连接的**（另外 8 个的名字记在 `STUB_NODE_NAMES` 里但**不建**） | 名字**观测**；子集是**我方选择** |
-//! | 子节点从哪来 | `.tscn` 里现成的 | [`GraphwarSetupControl::build_stub_children`] 自己建（`client/` 没有这一屏的场景） | **替代** |
-//! | 3 条 `connect` | `text_changed`/`visibility_changed`/`text_submitted` → 三个 `#[func]` | 同（先按名递归找节点，找不到就跳过并记账） | **观测** |
-//! | 4 个模式按钮的点击 | **没连** `pressed`（走按钮 `input_text` → 命令总线的**推断**） | **也不连**；只给 `#[func] cycle_*_mode()` | 未解（`docs/16` §16 未知项） |
-//! | `force_title_update` | 方法名来自 `docs/16` §34.6 的类表（`#[func]`），**写哪个节点未知** | 只把标题字符串算出来存字段；不写任何节点 | 行为**未知** |
-//! | `FN_EVENT_CALLBACKS` 三个回调 | 职责**未知** | **不实现** | **未知** |
-//! | 玩家列表 5 个行构件 | `0x4d3180` 重建 + 4 个按钮 | 只做**数据层**（`PlayerEntry` 的增删改），不建行节点 | 数据**已复原**；视图**未做** |
+//! `build_stub_children` 与额外的四个信号只用于独立测试。实机玩家行由
+//! `SetupControlCore::process` 通过 `LiveSetupAdapter` 创建并更新。
 //!
 //! # 怎么打开 / 契约
 //!
@@ -3244,7 +3160,7 @@ mod node_class {
 //!
 //! # 三条要注意的
 //!
-//! 1. **信号来自子节点**（与前两个类不同）：先 `find_child` 再 `connect`，
+//! 1. 两个输入框和自身各接一条信号。输入框先 `find_child` 再 `connect`，
 //!    找不到就**不 panic**（原版 `get_node` 找不到会报错，但那是场景缺节点的错）。
 //! 2. **`set_text` 不会发 `text_changed`**（Godot 4 只在用户编辑时发）⇒ 验收脚本用
 //!    `emit_signal` 充当引擎那一侧；这不影响"信号真的连上了"这条结论。
@@ -3306,17 +3222,13 @@ pub struct GraphwarSetupControl {
     /// 房间名（`RoomNameLineEdit.text_changed` 来的）。
     room_name: GString,
 
-    /// 标题字符串（`force_title_update` 的产物；原版写哪个节点**未知**）。
+    /// 独立测试记录的标题。实机 `force_title_update` 另写房名输入框。
     title: GString,
 
     /// 聊天记录（[`ChatMessage`] 的落点）。
     chat_log: Vec<String>,
 
-    /// 两个图标按钮（`+0xc0` / `+0xe0`）当前使用的**贴图表键**。
-    ///
-    /// 原版这两个字段是 `Option<Gd<Button>>`，`clear_state` 会把键重置成
-    /// [`setup::CLEAR_STATE_DEFAULT_ICON_KEY`]（`0_u8`，**观测**）。本仓没有
-    /// `bool → Texture2D` 贴图表，故只保留键状态（**推断**的等价建模）。
+    /// 独立信号测试的图标键。真场景直接给两个缓存的 GraphwarButton 写贴图。
     icon_keys: [u8; 2],
 
     /// `_ready` 里真连上了几条信号（期望 = 3）。
@@ -3325,7 +3237,7 @@ pub struct GraphwarSetupControl {
     /// 没找到 / 连不上的节点名（记账，不 panic）。
     missing: Rc<RefCell<Vec<String>>>,
 
-    /// Wave 2 原版控制器核心状态机（无引擎依赖、供 Wave 3 场景挂载复用）。
+    /// 聊天、列表和待刷新标记。信号、后端回调与每帧处理共用这一份。
     core: setup::SetupControlCore,
 
     /// 挂载到真实场景树时的活体控制器弱引用（独立脚本检查模式下为 `None`）。
@@ -3367,41 +3279,34 @@ impl IControl for GraphwarSetupControl {
         }
     }
 
-    /// `_ready`（原版 `0x4cf670` 的接线部分）：**机制 2** —— 连**子节点**的原生信号。
-    ///
-    /// 原版三条（`docs/16` §16 的 `0x4cf670` 段）：
-    ///
-    /// ```text
-    /// RoomNameLineEdit.text_changed   → on_text_change
-    /// ChatPopUp.visibility_changed    → on_visibility_change
-    /// ChatLineEdit.text_submitted     → on_chat_submitted
-    /// ```
-    ///
-    /// 找节点用 `find_child`（递归）—— 对应原版 `GraphwarNodes::get_node_by_name_rec`。
-    /// 找不到就记进 `missing` 并跳过（原版 `get_node` 会报错，但那是**场景缺节点**的错，
-    /// 不是本类的逻辑）。
+    /// Linux 0x4cf670。两条输入信号和自身的可见性信号。
+    /// 聊天输入框在同一屏幕容器的弹窗内。根节点挂载时补齐按钮与后端。
     fn ready(&mut self) {
         self.ready_calls += 1;
-        let wiring: [(&str, &str, &str); 3] = [
-            ("RoomNameLineEdit", "text_changed", "on_text_change"),
-            ("ChatPopUp", "visibility_changed", "on_visibility_change"),
-            ("ChatLineEdit", "text_submitted", "on_chat_submitted"),
-        ];
-
+        use setup::SetupSignalSource::{Child, ParentDescendant, SelfNode};
         let myself = self.to_gd();
-        for (node_name, signal, handler) in wiring {
-            let Some(node) = self.base().find_child_ex(node_name).owned(false).done() else {
-                self.missing.borrow_mut().push(node_name.to_owned());
+        for (source, signal, handler) in setup::READY_SIGNAL_WIRINGS {
+            let (name, target) = match source {
+                SelfNode => ("self", Some(myself.clone().upcast::<Node>())),
+                Child(name) | ParentDescendant(name) => {
+                    let entry = crate::graphwar_nodes::GraphwarNodes::get_node_by_name::<LineEdit>(
+                        myself.clone().upcast::<Node>(), name,
+                    );
+                    (name, entry.map(|edit| edit.upcast::<Node>()))
+                }
+            };
+            let Some(mut node) = target else {
+                self.missing.borrow_mut().push(name.to_owned());
                 continue;
             };
             let callable = myself.callable(handler);
-            let err = node.clone().connect(signal, &callable);
+            let err = node.connect(signal, &callable);
             if err == godot::global::Error::OK {
                 self.wired += 1;
             } else {
                 self.missing
                     .borrow_mut()
-                    .push(format!("{node_name}.{signal}: {err:?}"));
+                    .push(format!("{name}.{signal}: {err:?}"));
             }
         }
     }
@@ -3425,7 +3330,7 @@ impl GraphwarSetupControl {
     #[signal]
     fn chat_message(text: GString);
 
-    /// 建 3 个**替身**子节点（`client/` 里没有 GameSetup 这一屏的场景）。
+    /// 为独立信号测试建 3 个替身子节点。
     ///
     /// 幂等：已经有了就跳过。返回当前"名字对得上"的替身个数。
     ///
@@ -3439,7 +3344,7 @@ impl GraphwarSetupControl {
             let node = edit.clone().upcast::<Node>();
             self.base_mut().add_child(&node);
         }
-        // `ChatPopUp`：一个容器 `Control`（`visibility_changed → on_visibility_change`），
+        // `ChatPopUp`：测试用的聊天容器 `Control`，
         // 底下挂 `ChatLineEdit`（原版树是 `…/ChatContainer2/ChatLineEdit`）。
         if self.base().find_child_ex("ChatPopUp").owned(false).done().is_none() {
             let mut popup = Control::new_alloc();
@@ -3487,13 +3392,13 @@ impl GraphwarSetupControl {
         self.room_name = new_text;
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
-                guard.on_text_change(&text_str);
+                self.core.on_text_change(&mut guard.adapter(), &text_str);
             }
         }
         self.force_title_update();
     }
 
-    /// `ChatPopUp.visibility_changed` 的落点（原版方法名 `on_visibility_change`）。
+    /// `GraphwarSetupControl.visibility_changed` 的落点（原版方法名 `on_visibility_change`）。
     ///
     /// 原版 **arm64 `0x4c91e4`（140 B）**：`self.base_mut()` → `Object::call_deferred("force_title_update")`
     /// （`0x4c9234`；方法名在 `.rodata 0x1a1617`，长度立即数 18 = `0x4c9228 mov w2,#0x12`）。
@@ -3510,8 +3415,7 @@ impl GraphwarSetupControl {
 
     /// `ChatLineEdit.text_submitted` 的落点（原版方法名 `on_chat_submitted`）。
     ///
-    /// 原版还会把消息交给 `chat_message_event`（`0x4c…` 的后端事件）；那条链没接，
-    /// 所以这里只发自造信号 + 记本地日志。
+    /// 提交发出请求。在线时等 `chat_message_event` 回来再更新聊天页。
     #[func]
     fn on_chat_submitted(&mut self, text: GString) {
         self.chat_submitted_calls += 1;
@@ -3522,7 +3426,8 @@ impl GraphwarSetupControl {
         self.chat_log.push(text_str.clone());
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
-                guard.on_chat_submitted(&text_str);
+                self.core.on_chat_submitted(&mut guard.adapter(), &text_str);
+                guard.flush_pending_chat_echo(&mut self.core);
             }
         }
 
@@ -3562,6 +3467,45 @@ impl GraphwarSetupControl {
             return;
         };
         button.set_disabled(setup::play_chat_button_disabled(enabled));
+    }
+
+    /// Linux 0x4d1f10。原版从按下的按钮捕获目标，立即写该图标与共享可见态。
+    pub(super) fn on_chat_button_pressed(&mut self, slot: setup::ChatButtonSlot) {
+        if let Some(host) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            self.core
+                .on_chat_button_pressed(&mut host.borrow_mut().adapter(), slot);
+        }
+    }
+
+    /// Linux 0x4d2600。原版在后端派发时复制消息，第一次未读才改两个图标。
+    pub(super) fn on_chat_message_event(
+        &mut self,
+        event: &crate::graphwar_event_queue::QueuedEvent,
+    ) {
+        let crate::graphwar_event_queue::QueuedEvent::ChatMessage { entity_id, message } = event
+        else {
+            panic!()
+        };
+        if let Some(host) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            self.core.on_chat_message_event(
+                &mut host.borrow_mut().adapter(),
+                crate::events::Event::ChatMessage,
+                *entity_id,
+                message.clone(),
+            );
+        }
+    }
+
+    /// Linux 0x4d2f70。检查变体，只有收到 Setup 才标记 IP 待刷新。
+    pub(super) fn on_game_state_info_event(
+        &mut self,
+        event: &crate::graphwar_event_queue::QueuedEvent,
+    ) {
+        let crate::graphwar_event_queue::QueuedEvent::GameStateInfo { game_state } = event else {
+            panic!()
+        };
+        self.core
+            .on_game_state_info_event(crate::events::Event::GameStateInfo, game_state.index());
     }
 
     /// 挂载真实场景树上的活体控制器（供 `GraphwarRootNode` 调用）。
@@ -3632,28 +3576,13 @@ impl GraphwarSetupControl {
         self.core.clear_state(host);
     }
 
-    /// `GraphwarSetupControl::clear_state` —— **x86 `0x4c1ae0` / arm64 `0x4c6878`**
-    /// （`st_size` = **804 B**）。
-    ///
-    /// 档位：**观测**（逐条见 [`setup::FN_CLEAR_STATE_ARM64`] 的文档）：
-    ///
-    /// 1. `+0x118`：聊天框 `RichTextLabel::clear()`（x86 `0x4c1b18`）；
-    /// 2. `+0xc0`：第一个图标按钮按键 `0_u8`（x86 `0x4c1b46`）查默认图标后
-    ///    `set_button_icon`（x86 `0x4c1c3f`）；
-    /// 3. `+0xe0`：第二个图标按钮同样按键 `0_u8`（`0x4c1c98`）查默认图标并
-    ///    `set_button_icon`（arm64 `0x4c6adc`）。
-    ///
-    /// # 本仓的落点与缺口（不假装一样）
-    ///
-    /// * 聊天日志与两个图标键走纯逻辑函数 [`setup::clear_state_pure`]（无 Godot 依赖、可单测）；
-    /// * 聊天框子节点按候选名 [`setup::CLEAR_STATE_CHAT_NODE`]（`ChatBox`，**推断**）递归找，
-    ///   找到 `RichTextLabel` 就 `clear()`；**找不到就跳过、不 panic**（原版字段为 `None`
-    ///   时同样不动作）；
-    /// * `Button::set_button_icon` 需要 `bool → Texture2D` 表（**类型未解**，
-    ///   `fixtures/gap_setup.tsv` 记 `real-missing`）⇒ 本实现只把两个键复位成
-    ///   [`setup::CLEAR_STATE_DEFAULT_ICON_KEY`]，不伪造贴图、不猜按钮节点名。
+    /// Linux 0x4c1ae0 / arm64 0x4c6878。先清聊天框，再写两枚图标并隐藏弹窗。
     pub fn clear_state(&mut self) {
-        // 1) +0x118：聊天框。节点名是推断；缺席时静默跳过。
+        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            self.core.clear_state(&mut live.borrow_mut().adapter());
+            return;
+        }
+        // 独立信号测试未挂载场景适配器。
         if let Some(node) = self
             .base()
             .find_child_ex(setup::CLEAR_STATE_CHAT_NODE)
@@ -3668,7 +3597,7 @@ impl GraphwarSetupControl {
                 )),
             }
         }
-        // 2)+3) +0xc0 / +0xe0：两个图标键复位成 0_u8（贴图查询见上面的缺口说明）。
+        // 剩余的测试状态只有日志与两个图标键。
         let reset = setup::clear_state_pure(&mut self.chat_log, &mut self.icon_keys);
         assert_eq!(reset, setup::CLEAR_STATE_ICON_BUTTON_OFFSETS.len());
     }
@@ -3681,7 +3610,7 @@ impl GraphwarSetupControl {
         self.title = GString::from(names.join(" ").as_str());
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
-                guard.force_title_update();
+                self.core.force_title_update(&mut guard.adapter());
             }
         }
     }
@@ -4113,6 +4042,7 @@ pub mod godot_host {
     };
     use crate::_scaffold::protocol::Broadcast;
     use crate::events::Event;
+    use crate::graphwar_backend::GraphwarBackend;
     use crate::graphwar_button::GraphwarButton;
     use crate::graphwar_campaign_control::LiveCampaignControl;
     use crate::graphwar_nodes::GraphwarNodes;
@@ -4170,7 +4100,6 @@ pub mod godot_host {
     enum SetupQueuedAction {
         CycleMode(SetupModeButton),
         ToggleLock,
-        ToggleChat(ChatButtonSlot),
         EntryButton {
             player_id: u32,
             kind: EntryButtonKind,
@@ -4417,7 +4346,8 @@ pub mod godot_host {
     }
 
     /// 供 `SetupControlCore` 在单帧中操作真实场景树与房间状态的适配器。
-    struct LiveSetupAdapter<'a> {
+    pub(super) struct LiveSetupAdapter<'a> {
+        backend: &'a Rc<RefCell<GraphwarBackend>>,
         state: &'a mut LiveSetupState,
         nodes: &'a mut GodotSetupSceneNodes,
         setup_node: &'a Gd<GraphwarSetupControl>,
@@ -4459,7 +4389,6 @@ pub mod godot_host {
         app_sync_dirty: bool,
         pending_chat_echo: Vec<(u32, String)>,
         outbound_c2s: Vec<SetupOutboundC2S>,
-        subscribed_events: Vec<&'static str>,
     }
 
     impl LiveSetupAdapter<'_> {
@@ -4549,21 +4478,40 @@ pub mod godot_host {
             let Some(mut gw_btn) = btn_opt.cloned() else {
                 return;
             };
-            let queue = Rc::clone(self.action_queue);
             let action = match target {
                 SetupButtonTarget::Mode(mode_btn) => SetupQueuedAction::CycleMode(mode_btn),
                 SetupButtonTarget::Lock => SetupQueuedAction::ToggleLock,
-                SetupButtonTarget::Chat(slot) => SetupQueuedAction::ToggleChat(slot),
+                SetupButtonTarget::Chat(slot) => {
+                    let mut node = self.setup_node.clone();
+                    gw_btn.bind_mut().push_subscriber(Box::new(move |_| {
+                        node.bind_mut().on_chat_button_pressed(slot);
+                    }));
+                    return;
+                }
             };
+            let queue = Rc::clone(self.action_queue);
             gw_btn.bind_mut().push_subscriber(Box::new(move |_text: &str| {
                 queue.borrow_mut().push(action);
             }));
         }
 
         fn subscribe_backend_event(&mut self, event_name: &'static str) {
-            if !self.state.subscribed_events.contains(&event_name) {
-                self.state.subscribed_events.push(event_name);
-            }
+            // 0x4d0a7b / 0x4d0cde。回调中只访问节点，不二次借用派发中的 Backend。
+            let mut node = self.setup_node.clone();
+            let mut backend = self.backend.borrow_mut();
+            match event_name {
+                super::GAME_STATE_INFO_EVENT_NAME => {
+                    backend.subscribe_to_event(event_name, move |event| {
+                        node.bind_mut().on_game_state_info_event(event);
+                    })
+                }
+                super::CHAT_MESSAGE_EVENT_NAME => {
+                    backend.subscribe_to_event(event_name, move |event| {
+                        node.bind_mut().on_chat_message_event(event);
+                    })
+                }
+                _ => unreachable!("unexpected setup event {event_name}"),
+            };
         }
 
         fn call_deferred(&mut self, method_name: &str) {
@@ -4977,7 +4925,7 @@ pub mod godot_host {
 
     /// 挂在真实 `game_setup.tscn` + `chat_pop_up.tscn` + `play_screen.tscn` 上的实时控制器。
     pub struct LiveSetupControl {
-        core: SetupControlCore,
+        backend: Rc<RefCell<GraphwarBackend>>,
         nodes: GodotSetupSceneNodes,
         setup_node: Gd<GraphwarSetupControl>,
         texture_loader: Rc<RefCell<GodotTextureLoader>>,
@@ -4993,6 +4941,7 @@ pub mod godot_host {
         /// 绑定 3 条信号与 7 枚原生按钮回调，并把弱引用注入 `GraphwarSetupControl`。
         pub fn mount(
             root_scope: &Gd<Node>,
+            backend: Rc<RefCell<GraphwarBackend>>,
             texture_loader: Rc<RefCell<GodotTextureLoader>>,
             player_config: Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> Option<Rc<RefCell<Self>>> {
@@ -5013,7 +4962,7 @@ pub mod godot_host {
             };
 
             let ctrl = Rc::new(RefCell::new(Self {
-                core: SetupControlCore::new(),
+                backend,
                 nodes,
                 setup_node: setup_node.clone(),
                 texture_loader,
@@ -5040,21 +4989,19 @@ pub mod godot_host {
                     app_sync_dirty: false,
                     pending_chat_echo: Vec::new(),
                     outbound_c2s: Vec::new(),
-                    subscribed_events: Vec::new(),
                 },
             }));
 
-            {
-                let mut guard = ctrl.borrow_mut();
-                guard.run_ready();
-            }
             let mut setup_handle = setup_node;
             setup_handle.bind_mut().attach_live_host(Rc::downgrade(&ctrl));
+            ctrl.borrow_mut().with_adapter(|core, adapter| core.ready(adapter));
             Some(ctrl)
         }
 
-        fn with_adapter<R>(&mut self, f: impl FnOnce(&mut SetupControlCore, &mut LiveSetupAdapter<'_>) -> R) -> R {
-            let mut adapter = LiveSetupAdapter {
+        /// 节点的 Godot 信号已持有自身的可变绑定，只需借场景句柄。
+        pub(super) fn adapter(&mut self) -> LiveSetupAdapter<'_> {
+            LiveSetupAdapter {
+                backend: &self.backend,
                 state: &mut self.state,
                 nodes: &mut self.nodes,
                 setup_node: &self.setup_node,
@@ -5062,14 +5009,16 @@ pub mod godot_host {
                 team1_rows: &mut self.team1_rows,
                 team2_rows: &mut self.team2_rows,
                 action_queue: &self.action_queue,
-            };
-            f(&mut self.core, &mut adapter)
+            }
         }
 
-        fn run_ready(&mut self) {
-            self.with_adapter(|core, adapter| {
-                core.ready(adapter);
-            });
+        fn with_adapter<R>(
+            &mut self,
+            f: impl FnOnce(&mut SetupControlCore, &mut LiveSetupAdapter<'_>) -> R,
+        ) -> R {
+            let mut node = self.setup_node.clone();
+            let mut control = node.bind_mut();
+            f(control.core_mut(), &mut self.adapter())
         }
 
         /// 创建本机房主对局并执行原版段位请求链：
@@ -5144,8 +5093,11 @@ pub mod godot_host {
             self.state.last_rank_value = applied_rank;
             self.state.app_sync_dirty = true;
 
-            self.core.prev_is_leader_local = None;
-            self.core.on_game_state_info_event(Event::GameStateInfo, super::GAME_STATE_SETUP_BYTE);
+            // 离线房间无后端可派发 Setup。
+            self.with_adapter(|core, _| {
+                core.prev_is_leader_local = None;
+                core.on_game_state_info_event(Event::GameStateInfo, super::GAME_STATE_SETUP_BYTE);
+            });
             self.force_title_update();
         }
 
@@ -5252,9 +5204,7 @@ pub mod godot_host {
 
             self.state.app_sync_dirty = true;
             if !was_active {
-                self.core.prev_is_leader_local = None;
-                self.core
-                    .on_game_state_info_event(Event::GameStateInfo, super::GAME_STATE_SETUP_BYTE);
+                self.setup_node.bind_mut().core_mut().prev_is_leader_local = None;
                 self.force_title_update();
             } else if self.state.room_name != prev_name {
                 let is_editing = self
@@ -5275,9 +5225,11 @@ pub mod godot_host {
             for (_, mut row) in self.team2_rows.drain() {
                 row.queue_free();
             }
-            self.core.team1_entries.clear();
-            self.core.team2_entries.clear();
-            self.core.prev_is_leader_local = None;
+            let mut node = self.setup_node.bind_mut();
+            let core = node.core_mut();
+            core.team1_entries.clear();
+            core.team2_entries.clear();
+            core.prev_is_leader_local = None;
         }
 
         /// 添加一名 AI 机器人（按原版 `GraphwarComputerPlayerManager` 强度分档与外观规则；
@@ -5315,13 +5267,6 @@ pub mod godot_host {
             true
         }
 
-        /// 对应 `RoomNameLineEdit.text_changed`。
-        pub fn on_text_change(&mut self, new_text: &str) {
-            self.with_adapter(|core, adapter| {
-                core.on_text_change(adapter, new_text);
-            });
-        }
-
         /// 对应 `GraphwarSetupControl::force_title_update`。
         pub fn force_title_update(&mut self) {
             self.with_adapter(|core, adapter| {
@@ -5329,25 +5274,16 @@ pub mod godot_host {
             });
         }
 
-        /// 对应 `ChatLineEdit.text_submitted`。
-        pub fn on_chat_submitted(&mut self, message: &str) {
-            self.with_adapter(|core, adapter| {
-                core.on_chat_submitted(adapter, message);
-            });
-            self.flush_pending_chat_echo();
-        }
-
-        /// 注入一条聊天消息事件（测试/远端聊天均可走原版 `on_chat_message_event`）。
+        /// 本地探针注入。线上消息由后端直接派发到节点。
         pub fn push_chat_message(&mut self, sender_connection_id: u32, message: String) {
             self.with_adapter(|core, adapter| {
                 core.on_chat_message_event(adapter, Event::ChatMessage, sender_connection_id, message);
             });
         }
 
-        fn flush_pending_chat_echo(&mut self) {
-            let echoes: Vec<(u32, String)> = self.state.pending_chat_echo.drain(..).collect();
-            for (conn_id, text) in echoes {
-                self.push_chat_message(conn_id, text);
+        pub(super) fn flush_pending_chat_echo(&mut self, core: &mut SetupControlCore) {
+            for (id, text) in std::mem::take(&mut self.state.pending_chat_echo) {
+                core.on_chat_message_event(&mut self.adapter(), Event::ChatMessage, id, text);
             }
         }
 
@@ -5504,13 +5440,11 @@ pub mod godot_host {
                 match action {
                     SetupQueuedAction::CycleMode(mode_btn) => self.cycle_mode(mode_btn),
                     SetupQueuedAction::ToggleLock => self.toggle_lock(),
-                    SetupQueuedAction::ToggleChat(slot) => self.toggle_chat(slot),
                     SetupQueuedAction::EntryButton { player_id, kind } => {
                         self.apply_entry_button(player_id, kind);
                     }
                 }
             }
-            self.flush_pending_chat_echo();
             self.with_adapter(|core, adapter| {
                 core.process(adapter);
             });
@@ -5539,6 +5473,8 @@ pub mod godot_host {
 
         /// 导出给过渡层 `/root/App.state` 及验收探针的房间状态字典。
         pub fn snapshot_dict(&self) -> VarDictionary {
+            let node = self.setup_node.bind();
+            let core = node.core();
             let mut d = VarDictionary::new();
             d.set("active_client", self.state.active_client);
             d.set("has_local_server", self.state.has_local_server);
@@ -5549,12 +5485,12 @@ pub mod godot_host {
             d.set("function_mode", i64::from(self.state.modes.function.as_u8()));
             d.set("turn_mode", i64::from(self.state.modes.turns.as_u8()));
             d.set("time_mode", i64::from(self.state.modes.time.as_u8()));
-            d.set("chat_icon_state", i64::from(self.core.chat_icon_state as u8));
+            d.set("chat_icon_state", i64::from(core.chat_icon_state as u8));
             d.set(
                 "chat_open",
-                self.core.chat_icon_state == ChatIconState::Open,
+                core.chat_icon_state == ChatIconState::Open,
             );
-            d.set("chat_message_count", self.core.chat_messages.len() as i64);
+            d.set("chat_message_count", core.chat_messages.len() as i64);
             d.set("team1_row_count", self.team1_rows.len() as i64);
             d.set("team2_row_count", self.team2_rows.len() as i64);
             d.set(

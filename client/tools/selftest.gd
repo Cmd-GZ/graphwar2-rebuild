@@ -477,7 +477,7 @@ const GROUP_EXPECT := {
 	"lan_lobby": 9,
 	"ui_text_and_measured_geometry": 10,
 	"tab_fix": 12,
-	"game_setup": 34,
+	"game_setup": 36,
 	"pixel_truth_geometry": 25,
 	"play_screen": 33,
 	"endgame": 13,
@@ -1352,6 +1352,7 @@ func _test_game_setup() -> void:
 		"ChatPopUp 关闭时收到消息 -> 聊天图标切未读态 2（实际 %d）" % int(snap_unread.get("chat_icon_state", -1)))
 	# 点击 ChatButtonSetup -> 打开 ChatPopUp 并切态 1 (view_chat)
 	chat_btn_setup.emit_signal("pressed")
+	_expect(chat_popup.visible, "聊天按钮原生回调在 pressed 返回前打开弹窗")
 	await _frames(2)
 	var snap_open: Dictionary = native_root.call("setup_state_snapshot")
 	_expect(chat_popup.visible and int(snap_open.get("chat_icon_state", -1)) == 1,
@@ -1363,7 +1364,14 @@ func _test_game_setup() -> void:
 	if chat_edit != null:
 		chat_edit.text = "second msg"
 		chat_edit.text_submitted.emit("second msg")
+		for _frame in range(60):
+			await _frames(1)
+			if chat_box != null and chat_box.get_parsed_text().contains("second msg"):
+				break
 		await _frames(2)
+		var snap_chat: Dictionary = native_root.call("setup_state_snapshot")
+		_expect(int(snap_chat["chat_message_count"]) == int(snap_open["chat_message_count"]) + 1,
+			"网络回送一条 ChatMessage 只入队一次")
 	var box_txt := chat_box.get_parsed_text() if chat_box != null else ""
 	_expect(chat_edit != null and chat_edit.text == ""
 		and box_txt.find("second msg") >= 0 and box_txt.find("unread hello") > box_txt.find("second msg"),

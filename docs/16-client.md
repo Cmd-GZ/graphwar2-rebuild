@@ -305,7 +305,8 @@
 
 #### 16.2.1 `0x4cf670` 的 11 个 `get_node` 实参（观测）
 
-- 含 `PlayerNameLabel`/`RankIcon`/`SoldierIconContainer` 一族；另连 `on_visibility_change ← visibility_changed`（`0x1c2d1f`/`0x1c39a7`），订阅 `game_state_info_event`（`0x1c2c05`）与 `chat_message_event`（`0x1c3a18`）。
+- 按 `0x4cf670` 的实际查找顺序，11 个目标依次是 `RoomNameLineEdit`、`AxisModeButton`、`FunctionModeButton`、`TurnModeButton`、`TurnTimeButton`、`LockButton`、`ChatButtonSetup`、`ChatButtonPlay`、`ChatPopUp`、`ChatBox`、`ChatLineEdit`。玩家名、段位和士兵图标由玩家行更新函数查找。
+- `0x4cf96f` 把 `visibility_changed` 接在准备页自身。两个输入框各接一条信号，按钮另写原生回调表。`0x4d0a7b` 和 `0x4d0cde` 分别向后端订阅 `game_state_info_event` 与 `chat_message_event`。事件与每帧更新共用节点里的 `SetupControlCore`。实机在根节点挂载时装配按钮和订阅，原版在 `ready` 内完成。接收者、图标写入顺序及缺节点分支见[验证 §36](06-verification.md)。
 
 ### 16.3 四格模式：两张逐位表
 

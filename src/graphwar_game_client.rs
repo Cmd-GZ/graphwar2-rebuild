@@ -2798,6 +2798,7 @@ pub mod live_runtime {
         plane_events: PlaneEvents,
         pub pending_effect_spawns: Vec<LiveEffectSpawn>,
         pub pending_audio_events: Vec<LiveAudioEvent>,
+        /// 独立网络探针观察副本。实机 GraphwarSetupControl 由 Backend 直接订阅。
         pub pending_chat_messages: Vec<(u32, String)>,
         pub dead_since_tick: HashMap<u32, u32>,
         pub current_obstacles: Vec<(f64, f64, f64)>,

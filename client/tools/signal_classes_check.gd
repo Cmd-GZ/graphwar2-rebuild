@@ -439,7 +439,7 @@ func _check_setup_control() -> void:
 	ok(ctl.connect("chat_message", func(t: String) -> void: _chat_message.append(t)) == 0,
 		"GDScript connect(\"chat_message\", cb) 返回 OK")
 
-	# 替身子节点（`client/` 里没有 GameSetup 这一屏的场景）
+	# 独立信号测试用替身子节点
 	ok(int(ctl.call("build_stub_children")) == 3, "build_stub_children() 建了 3 个替身节点")
 	var control: Control = ctl
 	ok(control.get_child_count() >= 2, "至少有 2 个直接子节点（实际 %d）" % control.get_child_count())
@@ -449,7 +449,7 @@ func _check_setup_control() -> void:
 	await process_frame
 	ok(int(ctl.call("ready_call_count")) >= 1, "_ready 被引擎调到（%d 次）" % int(ctl.call("ready_call_count")))
 	ok(int(ctl.call("wired_count")) == 3,
-		"ready 连上了 3 条子节点信号（实际 %d；缺失: \"%s\"）"
+		"ready 连上了 3 条信号（实际 %d；缺失: \"%s\"）"
 		% [int(ctl.call("wired_count")), ctl.call("missing_nodes")])
 
 	var room: Node = control.find_child("RoomNameLineEdit", true, false)
@@ -461,8 +461,9 @@ func _check_setup_control() -> void:
 	if room != null and popup != null and chat != null:
 		ok(room.is_connected("text_changed", Callable(ctl, "on_text_change")),
 			"RoomNameLineEdit.text_changed → ctl.on_text_change（is_connected 为真）")
-		ok(popup.is_connected("visibility_changed", Callable(ctl, "on_visibility_change")),
-			"ChatPopUp.visibility_changed → ctl.on_visibility_change（is_connected 为真）")
+		ok(control.is_connected("visibility_changed", Callable(ctl, "on_visibility_change"))
+			and not popup.is_connected("visibility_changed", Callable(ctl, "on_visibility_change")),
+			"准备页自身的 visibility_changed → on_visibility_change")
 		ok(chat.is_connected("text_submitted", Callable(ctl, "on_chat_submitted")),
 			"ChatLineEdit.text_submitted → ctl.on_chat_submitted（is_connected 为真）")
 
@@ -473,8 +474,11 @@ func _check_setup_control() -> void:
 		ok(String(ctl.call("title_text")) == "EveryUnit NormalFunction SequentialTurns Timer1m",
 			"标题 = 四格线上名字（实际 \"%s\"）" % ctl.call("title_text"))
 
+		var before_visibility := int(ctl.call("visibility_change_count"))
 		popup.emit_signal("visibility_changed")
-		ok(int(ctl.call("visibility_change_count")) == 1, "popup.emit_signal(\"visibility_changed\") ⇒ 收到 1 次")
+		ok(int(ctl.call("visibility_change_count")) == before_visibility, "弹窗切换不更新房名")
+		control.emit_signal("visibility_changed")
+		ok(int(ctl.call("visibility_change_count")) == before_visibility + 1, "准备页切换更新房名")
 
 		chat.emit_signal("text_submitted", "gg")
 		ok(int(ctl.call("chat_submitted_count")) == 1, "chat.emit_signal(\"text_submitted\") ⇒ 收到 1 次")

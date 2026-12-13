@@ -212,6 +212,53 @@ func check_effects(scene: Node) -> bool:
 	print("REPLAY_EFFECTS_READY")
 	return true
 
+func check_setup(scene: Node) -> bool:
+	var setup := scene.find_child("GraphwarSetupControl", true, false)
+	var popup := scene.find_child("ChatPopUp", true, false) as Control
+	var a := scene.find_child("ChatButtonSetup", true, false) as Button
+	var b := scene.find_child("ChatButtonPlay", true, false) as Button
+	if not setup or not popup or not a or not b:
+		return false
+	if not setup.is_connected("visibility_changed", Callable(setup, "on_visibility_change")):
+		return false
+	if popup.is_connected("visibility_changed", Callable(setup, "on_visibility_change")):
+		return false
+	var text := '{"tick":0,"event":{"ChatMessage":{"entity_id":9,"message":"first"}}}\n'
+	text += '{"tick":2,"event":{"ChatMessage":{"entity_id":9,"message":"second"}}}\n'
+	var before: int = scene.setup_state_snapshot()["chat_message_count"]
+	for i in range(2):
+		if not scene.live_start_replay_text(text):
+			return false
+		await process_frame
+		await process_frame
+		var snap: Dictionary = scene.setup_state_snapshot()
+		if snap["chat_message_count"] != before + 1 or snap["chat_icon_state"] != 2:
+			push_error("chat dispatch %d %d %s" % [i, before, snap])
+			return false
+		var unread := a.icon
+		if not unread or b.icon != unread:
+			return false
+		a.emit_signal("pressed")
+		if not popup.visible or a.icon == unread or b.icon != unread:
+			push_error("setup button must change only its own icon before returning")
+			return false
+		var opened := a.icon
+		if scene.live_replay_step_ticks(2) != 2:
+			return false
+		snap = scene.setup_state_snapshot()
+		if snap["chat_message_count"] != before + 2 or snap["chat_icon_state"] != 1:
+			push_error("chat while open %s" % snap)
+			return false
+		b.emit_signal("pressed")
+		if popup.visible or b.icon == unread or b.icon == opened or a.icon != opened:
+			push_error("play button must close popup without rewriting setup icon")
+			return false
+		before += 2
+	scene.live_disconnect()
+	await process_frame
+	print("REPLAY_SETUP_READY")
+	return true
+
 func run():
 	var home := OS.get_environment("GW2_TEMP_REPLAY_HOME")
 	var dir := ProjectSettings.globalize_path(REPLAYS)
@@ -228,6 +275,8 @@ func run():
 		ok = await check_rows(scene, home)
 	if ok:
 		ok = await check_effects(scene)
+	if ok:
+		ok = await check_setup(scene)
 	if not ok:
 		print("FAILED ", scene.live_game_state(), " ", names())
 	scene.audio_stop_all()

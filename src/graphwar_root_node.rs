@@ -4425,6 +4425,7 @@ impl GraphwarRootNode {
         let self_node = self.to_gd().upcast::<Node>();
         if let Some(ctrl) = LiveSetupControl::mount(
             &self_node,
+            Rc::clone(&self.backend),
             Rc::clone(&self.texture_loader),
             Rc::clone(&self.player_config),
         ) {
@@ -5653,11 +5654,10 @@ impl GraphwarRootNode {
             }
         }
 
-        // 2. 同步 LiveSetupControl 与聊天流，并排空待发 C2S 请求
-        let mut chat_incoming: Vec<(u32, String)> = Vec::new();
+        // 2. 同步房间快照并排空 C2S。聊天已由后端订阅直接送达。
         let mut sync_setup = false;
         if let Some(client) = self.live_client.as_mut() {
-            chat_incoming.extend(client.pending_chat_messages.drain(..));
+            client.pending_chat_messages.clear();
             if client.setup_state_dirty {
                 client.setup_state_dirty = false;
                 sync_setup = true;
@@ -5672,9 +5672,6 @@ impl GraphwarRootNode {
                         self.live_server_port,
                     );
                 }
-            }
-            for (cid, msg) in chat_incoming {
-                setup_ctrl.borrow_mut().push_chat_message(cid, msg);
             }
             let dirty = setup_ctrl.borrow_mut().process();
             if dirty {

@@ -1133,3 +1133,129 @@ fn clear_state_executes_exact_binary_order_and_preserves_chat_messages_vec() {
     // 原版 clear_state 不清空内部 chat_messages 向量（Linux / Windows 两构建逐位证实）
     assert_eq!(core.chat_messages.len(), 1);
 }
+
+/// Linux 0x4cf670 installs the closures we drive via native buttons and the
+/// backend in tools/setup_control_oracle.py. Keep engine operations ordered.
+#[test]
+fn linux_ready_and_chat_callbacks_follow_the_supplied_image() {
+    use gw2_rebuild::graphwar_setup_control::ChatMessageEntry;
+    use gw2_rebuild::turnstate::GameState;
+    use serde::Deserialize;
+    use serde_json::Value;
+
+    #[derive(Deserialize)]
+    struct Scenario {
+        missing: Vec<String>,
+        signals: Vec<(String, String, String)>,
+        buttons: Vec<String>,
+        events: Vec<String>,
+        steps: Vec<Step>,
+    }
+    #[derive(Deserialize)]
+    struct Step {
+        op: String,
+        value: Value,
+        draw: Vec<(String, usize)>,
+        messages: Vec<(u32, String)>,
+        chat: u8,
+        ip: u8,
+        icon: u8,
+    }
+
+    assert_eq!(std::mem::size_of::<ChatMessageEntry>(), 56);
+    assert_eq!(
+        std::mem::offset_of!(ChatMessageEntry, sender_connection_id),
+        0
+    );
+    assert_eq!(
+        std::mem::offset_of!(ChatMessageEntry, cached_sender_name),
+        8
+    );
+    assert_eq!(std::mem::offset_of!(ChatMessageEntry, text), 32);
+    let mut total = 0;
+    for row in include_str!("../fixtures/setup_control_truth.jsonl").lines() {
+        let scenario: Scenario = serde_json::from_str(row).unwrap();
+        let mut host = FakeSetupHost::default();
+        let has = |name| !scenario.missing.iter().any(|s| s == name);
+        host.bound_nodes.chat_button_setup = has("ChatButtonSetup");
+        host.bound_nodes.chat_button_play = has("ChatButtonPlay");
+        host.bound_nodes.chat_pop_up = has("ChatPopUp");
+        host.bound_nodes.chat_box = has("ChatBox");
+        let mut core = SetupControlCore::new();
+        // The oracle supplies a blank Control before ready. Constructor defaults
+        // are tested separately. Only incoming events set the flags here.
+        core.ip_dirty = false;
+        core.chat_dirty = false;
+        core.ready(&mut host);
+        let signals: Vec<_> = host
+            .signals
+            .iter()
+            .map(|(source, signal, handler)| {
+                let name = match source {
+                    SetupSignalSource::Child(s) | SetupSignalSource::ParentDescendant(s) => *s,
+                    SetupSignalSource::SelfNode => "self",
+                };
+                (name.to_owned(), signal.clone(), handler.clone())
+            })
+            .collect();
+        assert_eq!(signals, scenario.signals);
+        assert_eq!(
+            host.setup_button_targets
+                .iter()
+                .map(|b| b.node_name())
+                .collect::<Vec<_>>(),
+            scenario.buttons
+        );
+        assert_eq!(host.subscribed_events, scenario.events);
+
+        for step in scenario.steps {
+            total += 1;
+            host.action_order.clear();
+            match step.op.as_str() {
+                "open" | "stop" => {}
+                "state" => {
+                    core.ip_dirty = false;
+                    let state: GameState = serde_json::from_value(step.value).unwrap();
+                    core.on_game_state_info_event(Event::GameStateInfo, state.index());
+                }
+                "chat" => {
+                    core.chat_dirty = false;
+                    let (id, text) = serde_json::from_value(step.value).unwrap();
+                    core.on_chat_message_event(&mut host, Event::ChatMessage, id, text);
+                }
+                "click" => {
+                    let slot = match step.value.as_str().unwrap() {
+                        "ChatButtonSetup" => ChatButtonSlot::Setup,
+                        "ChatButtonPlay" => ChatButtonSlot::Play,
+                        _ => unreachable!(),
+                    };
+                    core.on_chat_button_pressed(&mut host, slot);
+                }
+                "clear" => core.clear_state(&mut host),
+                _ => panic!("unknown step {}", step.op),
+            }
+            let calls: Vec<_> = step
+                .draw
+                .into_iter()
+                .map(|(node, key)| match node.as_str() {
+                    "ChatBox" => "chat_box_clear".to_owned(),
+                    "ChatPopUp" => format!("popup_visible:{}", key != 0),
+                    "ChatButtonSetup" => format!("chat_icon:Setup:{}", CHAT_ICON_PATHS[key]),
+                    "ChatButtonPlay" => format!("chat_icon:Play:{}", CHAT_ICON_PATHS[key]),
+                    _ => panic!("unknown receiver {node}"),
+                })
+                .collect();
+            assert_eq!(host.action_order, calls, "step {total}");
+            assert_eq!(core.chat_icon_state.as_u8(), step.icon);
+            assert_eq!(core.ip_dirty as u8, step.ip);
+            assert_eq!(core.chat_dirty as u8, step.chat);
+            assert_eq!(core.chat_messages.len(), step.messages.len());
+            for (m, (id, text)) in core.chat_messages.iter().zip(step.messages) {
+                assert_eq!(m.sender_connection_id, id);
+                assert_eq!(m.cached_sender_name, None);
+                assert_eq!(m.text, text);
+            }
+        }
+    }
+    assert_eq!(total, 88);
+}

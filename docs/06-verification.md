@@ -879,3 +879,37 @@ cargo build --offline --features gdext-bindings
 cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
 .reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --script res://tools/draw_classes_check.gd
 ```
+
+## 36. 准备页的聊天与状态回调
+
+### 36.1 从注册到派发
+
+〔观测〕`tools/setup_control_oracle.py` 在原版 Linux 映像执行 `GraphwarSetupControl::ready`（`0x4cf670`）。替身提供节点查找、Gd 借用、信号连接与贴图句柄，记录引擎调用。用原版 `0x47ea80` 计算聊天贴图表的哈希。直接读取七个按钮 `+0x40` 的闭包表，再读取后端登记的事件名和 vtable。先注册，再创建客户端。用 `0x5041b0` 解码事件，经 `0x3d3530 → 0x3d3630` 投递，期间不替换后端代理或回调体。每次 `state` 或 `chat` 操作前将相应刷新位清零，用于区分本次写入和旧值。此试验不测构造器默认值。
+
+| 注册来源 | vtable 的 +32 槽所指入口 | 捕获大小 | 实际落点 |
+|---|---|---|---|
+| `0x4d047b / 0x4d068d`，`0x95f428` | `0x4d1f10` | 56 B | `GraphwarSetupControl::on_chat_button_pressed` |
+| `0x4d0a7b`，`0x95f3a8` | `0x4d2f70` | 24 B | `GraphwarSetupControl::on_game_state_info_event` |
+| `0x4d0cde`，`0x95f3d0` | `0x4d2600` | 96 B | `GraphwarSetupControl::on_chat_message_event` |
+
+〔观测〕坐标轴、函数、回合、时间、锁五个按钮分别指向 `0x4d1e60 / 0x4d2550 / 0x4d1d50 / 0x4d1ca0 / 0x4d1e00`，各捕获 8 B。这次只记录这五个入口的注册，未据此推断按下后的完整链路。原版 `0x4cf8e9 / 0x4cf96f / 0x4d09ba` 的信号源分别为房名框、准备页自身、聊天输入框。
+
+### 36.2 三态图标和两条订阅
+
+〔逐位〕`fixtures/setup_control_truth.jsonl` 的 6 种节点组合共 88 步。`tests/setup_control_truth.rs` 逐步比对原版写出的图标键、可见性、刷新位和消息内容。消息向量位于 `+0x140`，元素 56 B。`0x4d272b..0x4d275b` 写入发送者 `+0`、尚未缓存的名称 `+8` 和正文 `+32`。只比较有效字段，不比较分配地址、填充或未初始化的 `None` 载荷。
+
+- 事件 30 只有 `Setup` 会在 `0x4d3010` 置 `+0x1f4`。覆盖全部 8 种状态。两条订阅互换事件变体，均在原版触发 `explicit panic`。
+- 事件 71 追加消息后置 `+0x1f3`。仅当 `+0x1f6 == 0` 时，依次给存在的两枚按钮写键 2，再写状态 2。两个按钮都缺席仍写状态。重复未读或打开期间只追加消息。
+- `0x4d1f94` 按 `旧值 != 1` 计算是否打开，只写按下的按钮。`0x4d21d8` 写状态，`0x4d2266` 再设弹窗可见性。`0x4c1ae0` 清空 `ChatBox`、复位双图标和状态、隐藏弹窗，消息向量保持原值。
+
+〔观测〕实机保留一份节点状态。按键直接进入节点，当前客户端借后端代理通知两条订阅。根节点消耗网络观测副本时不再重复派发。`tools/live_replay_check.py` 以两次回放客户端安装检查每次收到两条消息，交替点击两枚真实按钮，并核对按键返回时的图标和弹窗。`client/tools/selftest.gd` 另检查实际网络回送。Godot 的视图句柄仍在适配器，捕获布局与原版尚未逐字节对齐。
+
+### 36.3 复跑
+
+```bash
+.reference/venv/bin/python tools/setup_control_oracle.py --check
+cargo test --offline --test setup_control_truth
+cargo build --offline --features gdext-bindings
+cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
+python3 tools/live_replay_check.py
+```
