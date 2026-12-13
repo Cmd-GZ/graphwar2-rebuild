@@ -33,10 +33,6 @@ func run() -> void:
 	for i in range(2, args.size(), 2):
 		var fraction := float(args[i])
 		var tick := int(fraction)
-		# Visit the interval between the two shots just as in continuous playback.
-		if i > 2 and float(args[i - 2]) < 1440 and tick > 1440:
-			main.call("live_replay_seek", 1440)
-			await RenderingServer.frame_post_draw
 		var got := int(main.call("live_replay_seek", tick))
 		if got != tick:
 			push_error("Expected replay tick %d but got %d" % [tick, got])

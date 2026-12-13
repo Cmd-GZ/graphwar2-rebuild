@@ -778,6 +778,70 @@ fn plane_draw_live_functions_comet_fade_axis_mode_and_disconnect_clear() {
 // 2. FunctionDrawer::draw (0x4993c0 / Win 0x15c030 / arm64 0x3911b4) 真值
 // ===========================================================================
 
+/// tools/function_drawer_oracle.py 用一个持续存在的原版表记录五个入口的引擎调用。
+#[test]
+fn function_drawer_matches_linux_engine_calls() {
+    use serde_json::{json, Value};
+
+    let mut host = RecordingFunctionHost::default();
+    let mut drawer = FunctionDrawerCore::new();
+    drawer.set_z_index(7, &mut host);
+    let points: Vec<_> = (0..32)
+        .map(|i| (f64::from(i + 1) / 7.0, -f64::from(i + 2) / 11.0))
+        .collect();
+    let corpus = include_str!("../fixtures/function_drawer_truth.jsonl");
+    for (n, raw) in corpus.lines().enumerate() {
+        let row: Value = serde_json::from_str(raw).unwrap();
+        let mut colors = Vec::new();
+        if let Some(prefix) = row["prefix"].as_u64() {
+            let added = drawer.update_function(
+                210, &points, prefix as usize, row["packed"].as_u64().unwrap() as u32, &mut host,
+            );
+            assert_eq!(added, row["added"].as_array().unwrap().len(), "step {n}");
+        } else {
+            drawer.remove_function(210, &mut host);
+        }
+        let created = host.created.pop();
+        assert!(host.created.is_empty());
+        assert_eq!(json!(created.map(|v| v.0)), row["create"]);
+        assert_eq!(json!(created.map(|v| v.2)), row["z"]);
+        if let Some((_, rgba, _)) = created {
+            colors.push(rgba.map(f32::to_bits));
+        }
+        assert_eq!(json!(host.freed.pop()), row["freed"]);
+        assert!(host.freed.is_empty());
+        let added: Vec<_> = host.points.drain(..).map(|(_, (x, y), index)| {
+            assert_eq!(index, -1);
+            [x.to_bits(), y.to_bits()]
+        }).collect();
+        assert_eq!(json!(added), row["added"]);
+        let count = drawer.written_points(210);
+        assert_eq!(json!(count), row["written"]);
+
+        drawer.update_transform(431.25, 289.75, 34.5, row["flip"].as_bool().unwrap(), &mut host);
+        let mut transform = Vec::new();
+        for (_, (x, y), w, (sx, sy), joint) in host.transforms.drain(..) {
+            transform.extend([x, y, w, sx, sy].map(f32::to_bits));
+            transform.push(joint as u32);
+        }
+        assert_eq!(json!(transform), row["transform"]);
+        drawer.update_function_fade(210, (n + 1) as f64 / 23.0, &mut host);
+        colors.extend(host.colors.drain(..).map(|(_, rgba)| rgba.map(f32::to_bits)));
+        assert_eq!(json!(colors), row["colors"]);
+
+        let indices: Vec<_> = function_drawer::comet_head_samples(count.unwrap_or(0))
+            .map(|(i, _)| i).collect();
+        assert_eq!(json!(indices), row["indices"]);
+        drawer.draw(&mut host);
+        let circles: Vec<_> = host.circles.drain(..).map(|((x, y), r, rgba, fill, w, aa)| {
+            assert!(fill && !aa);
+            let [red, green, blue, alpha] = rgba;
+            [x, y, r, w, red, green, blue, alpha].map(f32::to_bits)
+        }).collect();
+        assert_eq!(json!(circles), row["circles"]);
+    }
+}
+
 #[test]
 fn function_drawer_comet_head_indices_radii_short_curves_and_fade() {
     assert_eq!(DEFAULT_Z_INDEX, 1);

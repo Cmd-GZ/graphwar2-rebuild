@@ -3981,7 +3981,6 @@ pub struct GraphwarRootNode {
     function_rx: Receiver<FunctionRequest>,
 
     /// 活体对局渲染同步状态（避免重复建节点/覆盖未完成的编辑文本/重放旧特效）。
-    synced_functions: HashMap<u32, (u32, usize)>,
     last_synced_function_events: u64,
     last_disconnect_reason: String,
     campaign_seed_counter: u64,
@@ -4560,7 +4559,6 @@ impl GraphwarRootNode {
         if let Some(plane) = &mut self.play_plane {
             plane.bind_mut().clear_state();
         }
-        self.synced_functions.clear();
     }
 
     fn clear_live_play_visuals(&mut self) {
@@ -5260,7 +5258,6 @@ impl GraphwarRootNode {
 
         let (
             now_tick,
-            ftick,
             tick_override,
             is_replay,
             game_state,
@@ -5276,7 +5273,6 @@ impl GraphwarRootNode {
             display_soldier,
             func_input_turn,
             entities,
-            scheduled_fns,
             pending_fns,
             player_names,
             player_colors,
@@ -5298,7 +5294,6 @@ impl GraphwarRootNode {
                 .collect();
             (
                 client.current_tick(),
-                client.fractional_tick(),
                 client.ui_pause_override_nanos(),
                 client.is_replay(),
                 client.game_state(),
@@ -5315,7 +5310,6 @@ impl GraphwarRootNode {
                 client.active_display_soldier(),
                 client.function_input_turn_info(),
                 client.entities_snapshot(),
-                client.all_scheduled_functions(),
                 pending_entries,
                 client.player_names_map(),
                 client.player_colors_map(),
@@ -5331,12 +5325,11 @@ impl GraphwarRootNode {
             let mirror_x = crate::entity_drawer::team_mirror(overview);
             plane.set("mirror_x", &mirror_x.to_variant());
             {
-                let mut pb = plane.bind_mut();
-                pb.set_axis_mode(i64::from(axis_mode.as_u8()));
+                let mut board = plane.bind_mut();
+                board.begin_live_frame();
+                board.set_axis_mode(i64::from(axis_mode.as_u8()));
+                board.sync_obstacle_events(obstacle_data, &obstacle_ops);
             }
-            plane.call("set_fractional_tick", &[ftick.to_variant()]);
-
-            plane.bind_mut().sync_obstacle_events(obstacle_data, &obstacle_ops);
             let ent_drawer = plane.bind().entity_drawer();
             if let Some(mut ed) = ent_drawer
                 .and_then(|ed| ed.try_cast::<crate::entity_drawer::EntityDrawer>().ok())
@@ -5344,27 +5337,7 @@ impl GraphwarRootNode {
                 ed.bind_mut().sync_live_entities(&entities, overview, show_names, now_tick);
             }
 
-            // 活跃与待飞曲线同步至 GraphwarPlane -> FunctionDrawer
-            for (fid, atick, packed_color, pts) in &scheduled_fns {
-                let sig = (*atick, pts.len());
-                if self.synced_functions.get(fid) != Some(&sig) {
-                    let mut flat = PackedFloat64Array::new();
-                    for &(px, py) in pts {
-                        flat.push(px);
-                        flat.push(py);
-                    }
-                    plane.call(
-                        "set_function_points",
-                        &[
-                            i64::from(*fid).to_variant(),
-                            flat.to_variant(),
-                            i64::from(*atick).to_variant(),
-                            i64::from(*packed_color).to_variant(),
-                        ],
-                    );
-                    self.synced_functions.insert(*fid, sig);
-                }
-            }
+            // 0x4b6339，棋盘从当前客户端读取活跃函数及原始点列。
             plane.bind_mut().feed_and_sync_transform();
         }
 
@@ -5871,7 +5844,6 @@ impl INode for GraphwarRootNode {
             play_func_input: None,
             function_tx,
             function_rx,
-            synced_functions: HashMap::new(),
             last_synced_function_events: 0,
             last_disconnect_reason: String::new(),
             campaign_seed_counter: 0,
@@ -7875,7 +7847,7 @@ impl GraphwarRootNode {
         );
         d.set(
             "active_function_count",
-            client.active_functions_snapshot().len() as i64,
+            client.active_function_count() as i64,
         );
 
         let mut local_ids = PackedInt64Array::new();
@@ -8031,17 +8003,14 @@ impl GraphwarRootNode {
     #[func]
     fn live_replay_seek(&mut self, target_tick: i64) -> i64 {
         let target = target_tick.max(0) as u32;
-        let rewind = self
-            .live_client
-            .as_ref()
-            .is_some_and(|c| target < c.current_tick());
-        if rewind {
+        let previous = self.live_client.as_ref().map(LiveGameClient::current_tick);
+        if previous.is_some_and(|t| target < t) {
             self.clear_live_play_visuals();
         }
         if let Some(client) = self.live_client.as_mut() {
             client.replay_seek_tick(target);
         }
-        self.sync_live_client_to_scene();
+        self.sync_replay_jump(previous);
         self.live_client
             .as_ref()
             .map(|c| i64::from(c.current_tick()))
@@ -8050,14 +8019,27 @@ impl GraphwarRootNode {
 
     #[func]
     fn live_replay_step_ticks(&mut self, ticks: i64) -> i64 {
+        let previous = self.live_client.as_ref().map(LiveGameClient::current_tick);
         let count = ticks.clamp(0, 10_000) as u32;
         let ran = self
             .live_client
             .as_mut()
             .map(|c| c.replay_advance_ticks(count))
             .unwrap_or(0);
-        self.sync_live_client_to_scene();
+        self.sync_replay_jump(previous);
         i64::from(ran)
+    }
+
+    /// 两个分析接口可以在同一次场景同步内跨过多帧。原版回放按钮仍走播放器。
+    fn sync_replay_jump(&mut self, previous: Option<u32>) {
+        if let (Some(plane), Some(client), Some(old)) =
+            (&mut self.play_plane, self.live_client.as_ref(), previous)
+        {
+            if client.is_replay() && client.current_tick().saturating_sub(old) > 1 {
+                plane.bind_mut().reconcile_replay_seek(old);
+            }
+        }
+        self.sync_live_client_to_scene();
     }
 
     #[func]
@@ -8129,6 +8111,9 @@ impl GraphwarRootNode {
             }
             for sub in child.get_children().iter_shared() {
                 if let Ok(line) = sub.try_cast::<godot::classes::Line2D>() {
+                    if line.is_queued_for_deletion() {
+                        continue;
+                    }
                     let pts = line.get_points();
                     if !pts.is_empty() {
                         out = pts;

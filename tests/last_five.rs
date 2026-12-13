@@ -104,14 +104,16 @@ fn fd_five_methods_from_the_arm64_symtab() {
 }
 
 /// 只有 `update_function` 是**唯一锚**（`0x498c70`，Location `45:38`）；
-/// 另外 3 个 x86 地址是靠被调者多重集配的；`draw` 在 x86 侧没落地。
+/// 其余四个地址由被调者和调用现场配对，draw 有五组展开的调用。
 #[test]
 fn fd_only_update_function_is_location_anchored() {
-    assert_eq!(fd::anchored_in_x86(), 4);
+    assert_eq!(fd::anchored_in_x86(), 5);
     let u = fd::func("update_function").unwrap();
     assert_eq!(u.x86, Some(0x0049_8c70));
     assert_eq!(u.x86_len, 0x3e0); // 992
-    assert!(fd::func("draw").unwrap().x86.is_none());
+    let draw = fd::func("draw").unwrap();
+    assert_eq!(draw.x86, Some(0x0049_93c0));
+    assert_eq!(draw.x86_len, 0x380);
 
     assert_eq!(fd::LOCATIONS.len(), 1);
     assert_eq!(fd::LOCATIONS[0].0, 45);
@@ -120,12 +122,15 @@ fn fd_only_update_function_is_location_anchored() {
     assert_eq!(fd::LOCATIONS[0].3, 0x0049_8c70);
 }
 
-/// 四个配对全在同源闸里（`draw` 没落地址，不参与）。
+/// x86 展开的五次读点使 draw 超出常规长度比值范围。
 #[test]
-fn fd_size_ratios_are_inside_the_gate() {
+fn fd_size_ratios_capture_unrolled_draw() {
     for f in &fd::FUNCTIONS {
-        if let Some(r) = fd::size_ratio(f) {
-            assert!(inside_same_source_gate(r), "{} 比值 {r}", f.name);
+        let ratio = fd::size_ratio(f).unwrap();
+        if f.name == "draw" {
+            assert_eq!(ratio, 1.6);
+        } else {
+            assert!(inside_same_source_gate(ratio), "{} 比值 {ratio}", f.name);
         }
     }
     // 逐个钉死，防止悄悄漂
@@ -176,9 +181,9 @@ fn fd_curve_store_only_appends_the_new_tail() {
     assert_eq!(s.len(), 2);
 }
 
-/// `GraphwarPlane::init` 会建 **3 个** `FunctionDrawer` 子节点（§26.3）。
+/// 兼容早期独立绘制探针。原版三个控件的实际类型由 plane_drawers_slice2_truth 校验。
 #[test]
-fn fd_three_children_per_plane() {
+fn fd_legacy_probe_child_count() {
     assert_eq!(fd::CHILDREN_PER_PLANE, 3);
 }
 

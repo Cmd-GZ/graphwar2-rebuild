@@ -3254,11 +3254,7 @@ pub mod live_runtime {
                 if pts.is_empty() {
                     continue;
                 }
-                let packed = colors
-                    .color_of(id)
-                    .or_else(|| soldiers.owner_of(id).and_then(|owner| colors.color_of(owner)))
-                    .map(|c| c.to_u32())
-                    .unwrap_or(0x00ff_ffff);
+                let packed = crate::function_drawer::function_color(id, &soldiers, &colors);
                 out.push((id, atick, packed, pts));
             }
             out
@@ -3996,6 +3992,13 @@ pub mod live_runtime {
             out
         }
 
+        pub fn active_function_count(&self) -> usize {
+            self.module::<GraphwarFunctionManager>()
+                .borrow()
+                .get_active_functions_on_tick(self.current_tick())
+                .len()
+        }
+
         pub fn active_functions_snapshot(&self) -> Vec<(u32, u32, u32, Vec<(f64, f64)>)> {
             let tick = self.current_tick();
             let fm = self.module::<GraphwarFunctionManager>();
@@ -4015,11 +4018,7 @@ pub mod live_runtime {
                 ) else {
                     continue;
                 };
-                let packed = soldiers
-                    .owner_of(id)
-                    .and_then(|owner| colors.color_of(owner))
-                    .map(|c| c.to_u32())
-                    .unwrap_or(0x00ff_ffff);
+                let packed = crate::function_drawer::function_color(id, &soldiers, &colors);
                 out.push((id, atick, packed, pts));
             }
             out

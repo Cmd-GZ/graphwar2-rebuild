@@ -41,14 +41,14 @@
 //! | `CanvasItem::draw_set_transform` | `0x9bc018` | `0x4b607d` | 平移 / 旋转 0 / 缩放都取自控件尺寸（与 `AxisDrawer::draw` 同构） | **观测** |
 //! | `CanvasItem::draw_rect` | `0x9bc028` | `0x4b61ab` | `Rect2(-25,-15,50,30)`、`Color(0,0,0,1)`、`filled=false`、`width=0.2`、`aa=false` | **逐位** |
 //!
-//! ⇒ **弹道不在这里**：`draw` 里 `draw_line` 的调用点 = **0**。
+//! `draw` 内未直接调用 `draw_line`，曲线由下述绘制器维护。
 //!
 //! # 2.1 那弹道在哪？（有界穷举的结果，详见 `docs/16-client.md` §23）
 //!
 //! 全二进制只有 **7 个函数**调用过任何 `CanvasItem` 绘图原语（逐 GOT 槽穷举，含
 //! `mov slot,%reg` + `call *%reg` 的寄存器间接形态）：`EntityDrawer::draw`、
 //! `GraphwarLongPressAnimation::draw`、`AxisDrawer::draw`、`EffectDrawer::draw`、
-//! `PlayerShowcase::draw`、本类的 `draw`、以及 `0x4993c0`。
+//! `PlayerShowcase::draw`、本类的 `draw`、以及 `FunctionDrawer::draw`（`0x4993c0`）。
 //! 其中 `draw_line` 共 **10** 个调用点：`AxisDrawer::draw` **8** 个（网格线）、
 //! `EffectDrawer::draw` **2** 个（爆炸十字）——**没有一个是曲线**。
 //!
@@ -56,7 +56,7 @@
 //! 调用点（`0x498fab`），就在 **`function_drawer::FunctionDrawer::update_function`**
 //! （`0x498c70`）里；`Line2D::set_width` 2 个（`0x499050`）、`set_default_color` 2 个
 //! （`0x498c70` / `0x4992b0`）。这三个函数**都由 `GraphwarPlane::draw` 调用** ⇒
-//! 平面只负责"驱动"，图元在子节点里。
+//! 线由子节点显示，`0x4b6bd8` 再调用 `FunctionDrawer::draw` 绘制彗星头。
 //!
 //! # 3. 坐标与事件
 //!
@@ -465,11 +465,7 @@ pub const DRAW_LINE_CALLS_IN_PLANE: usize = 0;
 // `init` / `ready` / `process` 的意图结构
 // ---------------------------------------------------------------------------
 
-/// 兼容探针的曲线槽数，独立于原版 [`PLANE_CHILD_CLASSES`]。
-///
-/// arm64 `init`（`0x4bd73c`）：`Gd::default_instance` ×3、`ExAddChild::new` ×3、
-/// `Node::add_child_f…` ×3；x86 `0x4b7380`：`0x4db030` ×3 + 三组
-/// `0x406d20` / `0x407030` / `0x406520`。**观测**
+/// 独立探针的兼容槽数，实际三个原版控件见 [`PLANE_CHILD_CLASSES`]。
 pub const FUNCTION_DRAWER_CHILDREN: usize = 3;
 
 /// Linux `0x4b85f8` 与 `0x4b85fd` 选择两条互斥的循环。每条记录只调用一次。
@@ -490,26 +486,24 @@ pub const READY_EVENTS: [(&str, u64); 3] = [
     ("clear_obstacles_event", 0x1c2b5a),
 ];
 
-/// `draw` 里按**出现次序**调到的游戏内函数（能定名的那些）。
-///
-/// 这张表只回答「`draw` 碰了谁」，**不**回答「谁画什么」——后者多数未解（见 [`UNKNOWNS`]）。
-pub const DRAW_GAME_CALLS: [(&str, u64); 15] = [
+/// `draw` 中按调用顺序列出的部分游戏函数与单态化操作。
+pub const DRAW_GAME_CALLS: [(&str, u64); 16] = [
     ("graphwar_draw_util::get_team_overview", 0x4be6e0),
-    ("<未定名>：Line2D::set_width ×2 的配置函数", 0x499050),
-    ("<未定名>", 0x46bb90),
-    ("<未定名>", 0x46a770),
-    ("<未定名>", 0x46b5d0),
-    ("<未定名>", 0x46aa50),
+    ("function_drawer::FunctionDrawer::update_transform", 0x499050),
+    ("get_module::<GraphwarFunctionManager>", 0x46bb90),
+    ("get_module::<GraphwarSoldierManager>", 0x46a770),
+    ("get_module::<GraphwarColorManager>", 0x46b5d0),
+    ("get_module::<GraphwarTickHandler>", 0x46aa50),
     ("graphwar_tick_handler::get_fractional_tick", 0x519530),
     ("graphwar_function_manager::get_active_functions_on_tick", 0x456df0),
-    ("<未定名>", 0x3bf010),
-    ("<未定名>：FunctionDrawer 家族", 0x498b70),
+    ("collect::<Vec<i32>> (line keys)", 0x3bf010),
+    ("function_drawer::FunctionDrawer::remove_function", 0x498b70),
     ("function_drawer::FunctionDrawer::update_function", 0x498c70),
-    ("<未定名>：FunctionDrawer 家族，Line2D::set_default_color", 0x4992b0),
-    ("<未定名>：FunctionDrawer 家族", 0x4971e0),
-    // 引用的是提示文字（.rodata 0x1c21a7）："Write a function of x to hit the target"
-    ("<未定名>：draw_circle ×5", 0x4993c0),
-    ("<未定名>", 0x46abc0),
+    ("graphwar_function_manager::GraphwarFunctionData::get_function_fade_on_tick", 0x455a40),
+    ("function_drawer::FunctionDrawer::update_function_fade", 0x4992b0),
+    ("clear (line table)", 0x4971e0),
+    ("function_drawer::FunctionDrawer::draw", 0x4993c0),
+    ("get_module::<GraphwarModeManager>", 0x46abc0),
 ];
 
 /// 子节点的运行时句柄占位：真值是 Godot 对象 id（本仓库不链接 Godot，只留类型）。
@@ -544,7 +538,7 @@ impl PlaneIntent {
         Self::default()
     }
 
-    /// `init` 的意图：建 [`FUNCTION_DRAWER_CHILDREN`] 个 `FunctionDrawer` 并挂成子节点。
+    /// 旧单节点探针独立挂载的曲线槽。实机原版初始化见 [`GraphwarPlaneCore::init`]。
     ///
     /// `allocate` 对应原版的 `Gd::default_instance` + `Node::add_child`（真版本由 Godot 提供）。
     pub fn init_children(&mut self, mut allocate: impl FnMut(&'static str) -> NodeRef) {
@@ -1545,9 +1539,15 @@ mod node_class {
 use godot::classes::{Control, IControl, Node};
 use godot::prelude::*;
 
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 use crate::function_drawer::FunctionDrawer;
+use crate::graphwar_backend::GraphwarBackend;
+use crate::graphwar_function_manager::GraphwarFunctionManager;
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_soldier_manager::SoldierTable;
 use crate::obstacle_drawer::ObstacleDrawer;
-use crate::graphwar_color_manager::{GraphwarColor, TEAM1_COLORS, TEAM2_COLORS, TEAM_POOL_LEN};
+use crate::graphwar_color_manager::{GraphwarColor, GraphwarColorManager, TEAM1_COLORS, TEAM2_COLORS, TEAM_POOL_LEN};
 use crate::graphwar_plane::{self as gp, PixelRect};
 use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND, NANOS_PER_TICK};
 
@@ -1767,7 +1767,7 @@ pub fn ticks_for_frame(accum_nanos: u64, delta_seconds: f64, max_catchup: u32) -
     (n, acc)
 }
 
-/// 一条函数在本类里的存储（**替代未复原的 `GraphwarFunctionManager` 的 value**）。
+/// 仅供未挂接后端的单节点探针使用。
 ///
 /// 字段与偏移来自 `GraphwarPlane::draw` 的读者（hashbrown bucket 步长 `0x78`，键在 `+0x00`）：
 ///
@@ -1782,35 +1782,18 @@ pub fn ticks_for_frame(accum_nanos: u64, delta_seconds: f64, max_catchup: u32) -
 /// ⇒ 点数组是 **`Vec<(f64, f64)>`**：16 字节/点、`x` 在 `+0`、`y` 在 `+8`
 /// （与 `src/function_drawer.rs::POINT_STRIDE` 的逐位结论一致）。
 ///
-/// ⚠️ **这不是复原出来的结构体**：`graphwar_function_manager` 模块**还没有 `src/` 文件**
-/// （`docs/coverage-matrix.tsv` 第 36 行把它算进 `src/game.rs`），所以本类先在棋盘类里放一份
-/// 最小存储，好让"原版唯一的喂点路径"能真的跑起来。见 `docs/16-client.md` §41.4。
+/// 独立 Godot 探针的输入。挂载到主场景后，直接读取当前客户端的函数管理器。
 #[derive(Debug, Clone)]
 struct FunctionEntry {
     /// 采样点（原版 value 里的 `Vec<(f64,f64)>`：ptr 在 `+0x58`、len 在 `+0x60`）。
     points: Vec<(f64, f64)>,
     /// 起飞 tick（原版 value+0x74，u32）。
     active_tick: i64,
-    /// 曲线颜色 `0x00RRGGBB`，与本地队伍视角分开传递。
+    /// 曲线颜色 `0x00BBGGRR`，与本地队伍视角分开传递。
     color: u32,
     /// 这个 id 的 `active_tick` 被 [`GraphwarPlane::set_function_active_tick`] 改过几次
     /// （**我方计数**：验收要证"起飞 tick 真的来自 `FunctionActive` 事件"）。
     active_tick_writes: u32,
-    /// 这条函数的 `Line2D` 是不是已经被"不在场"那条路删掉了（`0x4b6418`）。
-    ///
-    /// **entry 本身不删**（见 `feed_functions` ① 的注释）：原版管理器那一格留着，
-    /// 所以 `set_function_active_tick` 迟到还能让它重新进窗口。
-    line_removed: bool,
-    /// **我方记账**：这个 id 已经通过 `FunctionDrawer::update_function` 喂进去几个点。
-    ///
-    /// 原版这个数字也存在——在 `FunctionDrawer` 的 value 里（`usize` 已写入数，
-    /// `docs/16-client.md` §40.3a 的 `bucket+0x28`）。本类不从那边读，因为
-    /// `FunctionDrawer::written()` 是 `#[func]`（GDScript 侧的方法），Rust 侧拿不到；
-    /// 记一份是为了让 [`GraphwarPlane::has_revealing_function`] 能判断
-    /// "**还有该喂但没喂的点**"（§43 的验收：曲线要能揭到最后一个点）。
-    /// 曲线不会变短（`append_window`），所以这个数**只增不减**；同一 id 被重新注入点数组时
-    /// 归 0（重新对齐，不会造成重复追加——`append_window` 仍是唯一判定）。
-    fed: usize,
 }
 
 /// `PixelRect`（**角点**：`min_x/min_y/max_x/max_y`）→ `PackedInt32Array`。
@@ -1907,23 +1890,15 @@ pub struct GraphwarPlane {
     /// 因为脏矩形而请求重画的次数。
     dirty_redraws: i64,
 
-    /// 每个 player id 一条函数（**替代未复原的 `GraphwarFunctionManager`**，见 [`FunctionEntry`]）。
-    ///
-    /// 用 `BTreeMap` 只为确定性：原版是 hashbrown `HashMap`，迭代顺序不参与任何判定
-    /// （与 `src/function_drawer.rs::CurveStore` 同一个理由）。
-    functions: std::collections::BTreeMap<i32, FunctionEntry>,
+    /// 挂载时只记根节点的弱引用，换局后从当前客户端取得模块。
+    backend: Option<Weak<RefCell<GraphwarBackend>>>,
+    /// 未挂载的 GDScript 单节点探针用，实机不复制点列到此表。
+    /// None 表示没有接入表，独立的 FunctionDrawer 可由调用者直接写入。
+    probe_functions: Option<std::collections::BTreeMap<i32, FunctionEntry>>,
 
-    /// tick 源：**本类自己持有**一个 [`GraphwarTickHandler`]。
-    ///
-    /// 原版 `draw` 每帧从它读两样东西：`0x4b6317` 的 `mov 0x58(%rbp),%ebx`（u32 tick，
-    /// 喂 `get_active_functions_on_tick`）与 `0x4b631a` 的 `call 0x519530`
-    /// （`get_fractional_tick`，f64，参与 `new_len`）。那个对象在游戏状态里
-    /// （`draw` 里 `mov r14,[r12+0x238]` 借出来的 `Ref<GraphwarTickHandler>`）；本类还没有
-    /// 那条接线 ⇒ 自己 `new` 一个（`base = 0`，`now` 用 [`GraphwarPlane::set_fractional_tick`] 摆）。
-    ///
-    /// 算式是**逐条复原**的 [`GraphwarTickHandler::get_fractional_tick`]（`0x519530`），
-    /// 不再由场景注入一个 f64（旧实现是 `fractional_tick: f64`，`docs/16-client.md` §48.1）。
+    /// 独立探针时钟。截取原版帧时允许临时指定亚帧，下一次场景同步即失效。
     tick_source: GraphwarTickHandler,
+    probe_time: bool,
 
     /// 本类调过几次 `update_transform`（原版 `0x4b6147`：每次 `_draw` 一次）。
     transform_total: i64,
@@ -1988,8 +1963,10 @@ impl IControl for GraphwarPlane {
             resized_calls: 0,
             flushed_total: 0,
             dirty_redraws: 0,
-            functions: std::collections::BTreeMap::new(),
+            backend: None,
+            probe_functions: None,
             tick_source: GraphwarTickHandler::default(),
+            probe_time: false,
             transform_total: 0,
             last_transform: (0.0, 0.0, 0.0, false),
             function_write_total: 0,
@@ -2144,7 +2121,7 @@ impl IControl for GraphwarPlane {
 
         // 原版 `draw` 在画完棋盘框之后（`0x4b61ab` 之后）紧接着就是那一段喂点循环
         // （`0x4b6339` → `0x4b69ec`）。本类放在这里，位置与原版一致；**同样在闸门内**
-        // （喂点循环整段落在 `je 0x4b6a6a` 跳过的那 0x4915 字节里）。
+        // （喂点循环整段落在 `je 0x4b6a6a` 跳过的那 0x915 字节里）。
         if draw_frame {
             self.feed_functions();
         }
@@ -2188,6 +2165,9 @@ impl GraphwarPlane {
         &mut self,
         backend: Option<&std::rc::Rc<std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>>>,
     ) -> bool {
+        if let Some(backend) = backend {
+            self.backend = Some(Rc::downgrade(backend));
+        }
         if self.live_mounted {
             self.sync_live_drawer_sizes();
             return true;
@@ -2356,7 +2336,7 @@ impl GraphwarPlane {
     /// 清空当前曲线登记表并同步移除对应玩家的线段节点。
     #[func]
     pub fn clear_curve(&mut self, player_id: i64) {
-        self.functions.clear();
+        self.probe_functions = None;
         if player_id >= 0 {
             for i in 0..self.plane.function_drawers.len() as i32 {
                 if let Some(mut fd) = self.function_drawer(i) {
@@ -2523,9 +2503,7 @@ impl GraphwarPlane {
 
     /// 把本类的**虚拟时钟**摆到 `get_fractional_tick() == tick` 的那一刻（**我方接线口**）。
     ///
-    /// 原版没有这个方法：它每帧直接从游戏状态里的 `GraphwarTickHandler` 读
-    /// （`0x4b6317` 的 u32 tick + `0x4b631a` 的 `get_fractional_tick`）。本类还没有那条
-    /// 接线 ⇒ 握住一个自己的 `GraphwarTickHandler`，用这个入口推进它：
+    /// 实机直接读取当前客户端的时钟。这里用于单节点探针和指定亚帧的回放截图。
     ///
     /// ```text
     /// n   = trunc(tick)                     ; ⇒ tick_source.current_tick（原版 M+0x40）
@@ -2540,13 +2518,9 @@ impl GraphwarPlane {
     ///
     /// 返回读回的 `get_fractional_tick()`。
     ///
-    /// **T88**：这是"把时钟**对齐**到某个 tick"的入口（= 原版客户端收到
-    /// `TickReply{current_tick}` 后把 `GraphwarTickHandler` 拨到服务端 tick 轴那件事，
-    /// 观测依据 `docs/06-verification.md` (6-60.2.1)：原版不回 `TickReply` 时 S8 里**没有弹道**——客户端
-    /// 刚连上时 tick ≈ 0，够不到 `FunctionActive.active_tick=615`）。
-    /// **每帧推进**走 [`GraphwarPlane::drive_frame`]，不要拿这个入口当帧驱动。
     #[func]
     fn set_fractional_tick(&mut self, tick: f64) -> f64 {
+        self.probe_time = true;
         let t = if tick.is_finite() { tick.max(0.0) } else { 0.0 };
         let n = t.trunc();
         let sub = t - n;
@@ -2567,7 +2541,25 @@ impl GraphwarPlane {
     /// 现在的 tick = **原版 `GraphwarTickHandler::get_fractional_tick`（`0x519530`）的读数**。
     #[func]
     fn fractional_tick(&self) -> f64 {
-        self.tick_source.get_fractional_tick()
+        self.frame_ticks().1
+    }
+
+    pub(crate) fn begin_live_frame(&mut self) {
+        self.probe_time = false;
+    }
+
+    // 0x4b6317、0x4b631a。实机整数和小数时间来自同一个 TickHandler。
+    fn read_ticks(&self, clock: &GraphwarTickHandler) -> (u32, f64) {
+        let time = if self.probe_time { &self.tick_source } else { clock };
+        (clock.current_tick(), time.get_fractional_tick())
+    }
+
+    fn frame_ticks(&self) -> (u32, f64) {
+        if let Some(modules) = self.live_modules() {
+            let clock = modules.borrow().get_module::<GraphwarTickHandler>().unwrap();
+            return self.read_ticks(&clock.borrow());
+        }
+        self.read_ticks(&self.tick_source)
     }
 
     /// **每帧推进时钟**（原版 `GraphwarGameClient::process` 每帧一次的那条驱动链）。
@@ -2760,7 +2752,7 @@ impl GraphwarPlane {
     ///   `x` 在 `+0`、`y` 在 `+8`）——用 f64 而不是 `PackedVector2Array` 是为了不在入口就掉精度；
     ///   奇数长度时**丢掉最后一个**。
     /// * `active_tick`：起飞 tick（原版 value+0x74 的 u32）。
-    /// * `color`：`0x00RRGGBB`，只在第一次建 `Line2D` 时用（同 `FunctionDrawer::update_function`）。
+    /// * `color`：`0x00BBGGRR`，只在第一次建 `Line2D` 时用（同 `FunctionDrawer::update_function`）。
     ///
     /// 返回存下来的点数；`player_id` 超出 i32 ⇒ `-1`。
     ///
@@ -2786,15 +2778,13 @@ impl GraphwarPlane {
             i += 2;
         }
         let len = pts.len() as i64;
-        self.functions.insert(
+        self.probe_functions.get_or_insert_with(Default::default).insert(
             id,
             FunctionEntry {
                 points: pts,
                 active_tick,
                 color: (color as u32) & 0x00ff_ffff,
                 active_tick_writes: 0,
-                line_removed: false,
-                fed: 0,
             },
         );
         len
@@ -2818,7 +2808,7 @@ impl GraphwarPlane {
             godot_warn!("GraphwarPlane::set_function_active_tick player_id {player_id} 超出 i32");
             return -1;
         };
-        match self.functions.get_mut(&id) {
+        match self.probe_functions.as_mut().and_then(|table| table.get_mut(&id)) {
             Some(entry) => {
                 entry.active_tick = active_tick.max(0);
                 entry.active_tick_writes += 1;
@@ -2833,165 +2823,143 @@ impl GraphwarPlane {
     /// 返回清掉几条。
     #[func]
     fn clear_function_points(&mut self) -> i64 {
-        let n = self.functions.len() as i64;
-        self.functions.clear();
+        let Some(table) = self.probe_functions.as_mut() else {
+            return 0;
+        };
+        let n = table.len() as i64;
+        table.clear();
         n
     }
 
-    /// 本 tick 还在场的函数 id（= `get_active_functions_on_tick`（`0x456df0`）的返回集）。
-    ///
-    /// 谓词见 [`is_active_function`]（三条，逐条翻自 `0x3be5e6`–`0x3be611`）。
-    #[func]
-    fn active_function_ids(&self) -> PackedInt32Array {
-        let mut out = PackedInt32Array::new();
-        let tick = self.integer_tick();
-        for (id, entry) in &self.functions {
-            if is_active_function(tick, entry.active_tick, entry.points.len()) {
-                out.push(*id);
-            }
-        }
-        out
+    /// 原版 0x4b61e5..0x4b62e2。查询当下的客户端，不能让跨局的节点延长旧容器寿命。
+    fn live_modules(&self) -> Option<Rc<RefCell<GraphwarModuleContainer>>> {
+        let backend = self.backend.as_ref()?.upgrade()?;
+        let backend = backend.borrow();
+        Some(Rc::clone(&backend.client.as_ref()?.modules))
     }
 
-    /// **原版 `GraphwarPlane::draw` 尾部那段喂点循环**（`0x4b6339`–`0x4b6a13`）。
-    ///
-    /// ```text
-    /// for id in function_manager.get_active_functions_on_tick(tick)   ; 0x4b6339
-    ///     entry = manager[id]                                         ; 0x4b65d9 起的 hashbrown 查表
-    ///     if entry.state != 1 || entry.opt == i64::MIN { continue }    ; 0x3be5e6 / 0x3be5f0
-    ///     new_len = min(points.len(), 30*(fractional_tick - entry.active_tick))
-    ///                                                                 ; 0x4b67a0–0x4b6812
-    ///     drawer.update_function(id, points, points.len, new_len, color)
-    ///                                                                 ; 0x4b69ec
-    ///     drawer.update_function_fade(id, get_function_fade_on_tick(id, tick))
-    ///                                                                 ; 0x4b69fe + 0x4b6a0e
-    /// for id in <不再在场的>                                            ; 0x4b6410
-    ///     drawer.remove_function(id)                                  ; 0x4b6418
-    /// ```
-    ///
-    /// 本层复用管理器的活跃谓词和淡出公式（`0x455a40`），按点前缀更新，
-    /// 不再在场的条目调用 `remove_function`。
-    ///
-    /// * 喂给**哪一条** `FunctionDrawer`：原版三次调用都用 `self+0x80` 那**一个**
-    ///   （`0x4b6132` 的 `lea 0x80(%rax),%rdi`）⇒ 本类固定喂第 0 个子节点（"`self+0x80` 是 3 个里的
-    ///   第一个"是**推断**：3 个 `Gd` 字段的排列没有直接证据）。
-    ///
-    /// 返回本帧追加了几个点（0 = 没有新增，-1 = 子节点还没建）。
-    #[func]
-    fn feed_functions(&mut self) -> i64 {
-        if self.functions.is_empty() {
-            return 0;
-        }
-        let Some(mut drawer) = self.function_drawer(0) else {
-            return -1;
-        };
-        let tick = self.integer_tick();
-        let ftick = self.fractional_tick();
+    fn function_manager(&self) -> Option<Rc<RefCell<GraphwarFunctionManager>>> {
+        self.live_modules()?.borrow().get_module::<GraphwarFunctionManager>()
+    }
 
-        // ① 已经不在场的：`remove_function`（`0x4b6418` → `0x498b70`）。
-        //
-        // ⚠️ **只删 `Line2D`，不删管理器的 entry**（T88 更正）。原版 `0x4b6418` 调的是
-        // `FunctionDrawer::remove_function`（`queue_free` + 删抽屉自己那张表），
-        // `GraphwarFunctionManager` 里那一格**原样留着** —— 所以 `set_function_active_tick`
-        // 迟到（联机上 `FunctionPoints` 先到、`FunctionActive` 后到是常态）仍然能生效：
-        // 起飞 tick 一改，这条函数就能重新进窗口、重新建线画出来。
-        // 以前这里顺手 `self.functions.remove(&id)`，等于把"迟到的起飞 tick"永远丢掉。
-        let stale: Vec<i32> = self
-            .functions
-            .iter()
-            .filter(|(_, e)| !is_active_function(tick, e.active_tick, e.points.len()))
-            .map(|(id, _)| *id)
-            .collect();
-        for id in stale {
-            if let Some(e) = self.functions.get_mut(&id) {
-                if e.line_removed {
-                    continue; // 线已经删过了，别每帧重复调
-                }
-                e.line_removed = true;
-                e.fed = 0; // 线重建后 `append_window` 的"已写入数"从 0 起
-            }
-            if drawer.bind_mut().remove_function(id as i64) {
+    fn visible_ids(&self, tick: u32) -> Vec<i32> {
+        if let Some(manager) = self.function_manager() {
+            return manager.borrow().get_active_functions_on_tick(tick)
+                .into_iter().map(|id| id as i32).collect();
+        }
+        self.probe_functions.iter().flatten().filter_map(|(&id, entry)| {
+            is_active_function(i64::from(tick), entry.active_tick, entry.points.len()).then_some(id)
+        }).collect()
+    }
+
+    #[func]
+    fn active_function_ids(&self) -> PackedInt32Array {
+        PackedInt32Array::from(self.visible_ids(self.frame_ticks().0).as_slice())
+    }
+
+    /// Linux 0x4b6354..0x4b64b8。遍历的是抽屉里仍有 Line2D 的键。
+    /// 即使管理器已经清空，仍需删除那些失去来源的线。
+    fn retain_lines(&mut self, drawer: &mut FunctionDrawer, active: &[i32]) {
+        for id in drawer.get_all_functions() {
+            if !active.contains(&id) && drawer.remove_function(i64::from(id)) {
                 self.removed_function_total += 1;
             }
         }
+    }
 
-        // ② 还在场的：喂点。
-        //
-        // ⚠️ 只喂**在场集合**里的（= `get_active_functions_on_tick(tick)` 的返回集，`0x4b6339`）。
-        // T88 更正：entry 现在不随"出窗口"删除了（见 ①），所以这里**不能**再遍历
-        // `self.functions.keys()`——那样会把已经出窗口的函数每帧重新画出来（探针实测：
-        // 出窗口后 `Line2D` 又长出 780 点，等于活跃窗口完全失效）。
-        let ids: Vec<i32> = self
-            .functions
-            .iter()
-            .filter(|(_, e)| is_active_function(tick, e.active_tick, e.points.len()))
-            .map(|(id, _)| *id)
-            .collect();
-        let mut appended = 0i64;
-        for id in ids {
-            let mut prefix = PackedVector2Array::new();
-            let color;
-            let new_len;
-            {
-                let entry = &self.functions[&id];
-                new_len = revealed_points(ftick, entry.active_tick, entry.points.len());
-                for point in entry.points.iter().take(new_len) {
-                    // 原版：`movsd` ×2 + `cvtsd2ss` ⇒ `add_point(Vector2, -1)`。
-                    prefix.push(Vector2::new(point.0 as f32, point.1 as f32));
-                }
-                color = entry.color as i64;
-            }
-            // `new_len` 在这里就是 `prefix.len()`：原版把全长与 `new_len` 分开传，
-            // 而 `FunctionDrawer` 只补 `points[written..new_len]` ⇒ 传前缀是**等价**的
-            // （§40.4b 已记过这条；`append_window` 仍是唯一判定）。
-            if let Some(entry) = self.functions.get_mut(&id) {
-                entry.line_removed = false;
-            }
-            appended += drawer.bind_mut().update_function(id as i64, prefix, color);
-            // 记账：本 id 现在"该喂到"哪一点（只增；曲线不会变短）。
-            if let Some(entry) = self.functions.get_mut(&id) {
-                entry.fed = entry.fed.max(new_len);
-            }
-            self.function_write_total += 1;
-            // **淡出**：原版紧接着就调 `get_function_fade_on_tick`（`0x4b69fe` → 槽 `0x9bbd08`
-            // → `0x455a40`），把返回值当 alpha 交给 `FunctionDrawer::update_function_fade`
-            // （`0x4b6a0e` → `0x4992b0`）。算式与指令见 `graphwar_function_manager` §六。
-            //
-            // `update_function_fade` 是 `function_drawer.rs` 里的**非 `pub`** `#[func]`
-            // ⇒ 只能走动态调用（与本文件 `update_transform` 同一条路；原版本身也是
-            // 走重定位槽的间接调用 —— `0x4b69fe call *0x9bbd08`）。
-            let alpha = crate::graphwar_function_manager::function_fade_on_tick(
-                tick as u32,
-                self.functions[&id].active_tick as u32,
-                self.functions[&id].points.len(),
-            );
-            let applied = drawer
-                .call(
-                    "update_function_fade",
-                    &[(id as i64).to_variant(), alpha.to_variant()],
-                )
-                .to::<f64>();
-            if applied >= 0.0 {
+    /// 分析用跳转可能从同一士兵前一发直接跨到后一发，跳过两者之间的空窗。
+    /// 按新表在跳转前的时刻检查旧线，只保留贯穿这次跳转的曲线。
+    pub(crate) fn reconcile_replay_seek(&mut self, previous_tick: u32) {
+        if let Some(mut drawer) = self.function_drawer(0) {
+            self.retain_lines(&mut drawer.bind_mut(), &self.visible_ids(previous_tick));
+        }
+    }
+
+    /// 0x4b6339..0x4b6a13。先清不在场的键，再逐条借用完整点列，追加和淡出共用同一把锁。
+    #[func]
+    fn feed_functions(&mut self) -> i64 {
+        let Some(mut drawer) = self.function_drawer(0) else {
+            return if self.function_count() == 0 { 0 } else { -1 };
+        };
+        let mut drawer = drawer.bind_mut();
+        let mut appended = 0;
+        if let Some(modules) = self.live_modules() {
+            let modules = modules.borrow();
+            let functions = modules.get_module::<GraphwarFunctionManager>().unwrap();
+            let soldiers = modules.get_module::<SoldierTable>().unwrap();
+            let colors = modules.get_module::<GraphwarColorManager>().unwrap();
+            let clock = modules.get_module::<GraphwarTickHandler>().unwrap();
+            drop(modules);
+            let (tick, ftick) = self.read_ticks(&clock.borrow());
+            let functions = functions.borrow();
+            let active: Vec<_> = functions.get_active_functions_on_tick(tick)
+                .into_iter().map(|id| id as i32).collect();
+            self.retain_lines(&mut drawer, &active);
+            let soldiers = soldiers.borrow();
+            let colors = colors.borrow();
+            for id in active {
+                // 0x4b6590 lock cmpxchg，0x4b66e9..0x4b66f9 直接取 ptr/len。
+                let data = functions.data.lock().expect("function data mutex poisoned");
+                let (Some(points), Some(start)) = (
+                    data.get_function_points(id as u32),
+                    data.get_function_active_tick(id as u32),
+                ) else {
+                    continue;
+                };
+                let count = revealed_points(ftick, i64::from(start), points.len());
+                let color = crate::function_drawer::function_color(id as u32, &soldiers, &colors);
+                appended += drawer.update_function(id, points, count, color);
+                self.function_write_total += 1;
+                let alpha = data.get_function_fade_on_tick(id as u32, tick);
+                self.last_fade_alpha = drawer.update_function_fade(i64::from(id), alpha);
                 self.function_fade_total += 1;
-                self.last_fade_alpha = applied;
+            }
+        } else if self.probe_functions.is_some() {
+            // 独立探针可在没有客户端的情况下模拟延迟收到 FunctionActive。
+            let (tick, ftick) = self.frame_ticks();
+            let active = self.visible_ids(tick);
+            self.retain_lines(&mut drawer, &active);
+            let table = self.probe_functions.as_ref().unwrap();
+            for id in active {
+                let entry = &table[&id];
+                let count = revealed_points(ftick, entry.active_tick, entry.points.len());
+                appended += drawer.update_function(id, &entry.points, count, entry.color);
+                self.function_write_total += 1;
+                let alpha = crate::graphwar_function_manager::function_fade_on_tick(
+                    tick, entry.active_tick as u32, entry.points.len(),
+                );
+                self.last_fade_alpha = drawer.update_function_fade(i64::from(id), alpha);
+                self.function_fade_total += 1;
             }
         }
-        self.function_point_total += appended;
-        appended
+        self.function_point_total += appended as i64;
+        appended as i64
     }
 
     /// 存着几条函数。
     #[func]
     fn function_count(&self) -> i64 {
-        self.functions.len() as i64
+        if let Some(manager) = self.function_manager() {
+            let functions = manager.borrow();
+            let data = functions.data.lock().expect("function data mutex poisoned");
+            return data.functions.values().filter(|e| e.points.is_some()).count() as i64;
+        }
+        self.probe_functions.as_ref().map_or(0, |table| table.len() as i64)
     }
 
     /// 某条函数现在存了几个点（没有这个 id ⇒ `-1`）。
     #[func]
     fn function_point_count(&self, player_id: i64) -> i64 {
+        if let Some(manager) = self.function_manager() {
+            let functions = manager.borrow();
+            let data = functions.data.lock().expect("function data mutex poisoned");
+            return u32::try_from(player_id).ok()
+                .and_then(|id| data.get_function_points(id))
+                .map_or(-1, |points| points.len() as i64);
+        }
         i32::try_from(player_id)
             .ok()
-            .and_then(|id| self.functions.get(&id))
+            .and_then(|id| self.probe_functions.as_ref()?.get(&id))
             .map(|e| e.points.len() as i64)
             .unwrap_or(-1)
     }
@@ -3020,7 +2988,7 @@ impl GraphwarPlane {
     fn function_active_tick_writes(&self, player_id: i64) -> i64 {
         i32::try_from(player_id)
             .ok()
-            .and_then(|id| self.functions.get(&id))
+            .and_then(|id| self.probe_functions.as_ref()?.get(&id))
             .map(|e| e.active_tick_writes as i64)
             .unwrap_or(-1)
     }
@@ -3028,9 +2996,14 @@ impl GraphwarPlane {
     /// 某条函数当前的起飞 tick（原版 `value+0x74`；没有这个 id ⇒ `-1`）。
     #[func]
     fn function_active_tick_of(&self, player_id: i64) -> i64 {
+        if let Some(manager) = self.function_manager() {
+            return u32::try_from(player_id).ok()
+                .and_then(|id| manager.borrow().get_function_active_tick(id))
+                .map_or(-1, i64::from);
+        }
         i32::try_from(player_id)
             .ok()
-            .and_then(|id| self.functions.get(&id))
+            .and_then(|id| self.probe_functions.as_ref()?.get(&id))
             .map(|e| e.active_tick)
             .unwrap_or(-1)
     }
@@ -3210,16 +3183,8 @@ impl GraphwarPlane {
                 drawer.bind_mut().clear_functions();
             }
         }
-        self.functions.clear();
+        self.probe_functions = None;
         gp::reset_partial_updates(&mut self.plane.partial_updates);
-    }
-
-    /// 整数 tick：原版是 `[tick_handler+0x58]` 的 **u32**（`0x4b6317` 的 `mov 0x58(%rbp),%ebx`
-    /// = `GraphwarTickHandler` 的 `M+0x40`，`tick()` 里 `inc` 的那个计数）——
-    /// 所以这里读 [`GraphwarTickHandler::current_tick`]，**不**从 f64 取整（`tick 177.9` 时
-    /// 两者都是 177，但 177.9 的 f64 取整依赖浮点，原版没有这一步）。
-    fn integer_tick(&self) -> i64 {
-        self.tick_source.current_tick as i64
     }
 
     /// 原版 `update_transform`（`0x4b6147`）的落地：把 `(x, y, s, flip)` 交给每个
@@ -3350,26 +3315,27 @@ impl GraphwarPlane {
         }
     }
 
-    /// 还有"该喂但没喂"的点 ⇒ `_process` 要请求重画。
-    ///
-    /// **判据是"已喂 vs 应喂"，不是"应喂 < 全长"**。早先写的是后者
-    /// （`revealed_points(...) < points.len()`），它有一个真实的死角：当
-    /// `revealed_points` 第一次**恰好等于全长**时（`30*t >= len`，而 `len` 往往不是 30 的
-    /// 整数倍），这一帧已经算"揭完"⇒ `_process` 不再请求重画 ⇒ 引擎不会为它再调一次
-    /// `_draw` ⇒ **最后不足 30 个点永远喂不进去**（`docs/16-client.md` §43 里 5314 点的
-    /// 真实弹道就是卡在 5310）。改成比 [`FunctionEntry::fed`]（本 id 已喂到第几点）：
-    /// `应喂 > 已喂` 就必须再来一帧。
-    ///
-    /// ⚠️ 与 [`GraphwarPlane::process`] 里那条一样，这是**我方选择**：原版 `process`
-    /// （`0x4b83f0`）里**没有** `queue_redraw` 的直接调用，"谁让平面每帧重画"仍未解
-    /// （§42.5 第 6 条）。
+    /// 仅作重绘计数。直接看抽屉的实际游标，最后不足 30 点也应算在内。
     fn has_revealing_function(&self) -> bool {
-        let tick = self.integer_tick();
-        self.functions.values().any(|e| {
-            !e.line_removed
-                && is_active_function(tick, e.active_tick, e.points.len())
-                && revealed_points(self.fractional_tick(), e.active_tick, e.points.len()) > e.fed
-        })
+        let Some(drawer) = self.function_drawer(0) else {
+            return false;
+        };
+        let drawer = drawer.bind();
+        let (tick, ftick) = self.frame_ticks();
+        let tick = i64::from(tick);
+        let pending = |id: i32, start, len| {
+            let written = drawer.written(i64::from(id)).max(0) as usize;
+            is_active_function(tick, start, len) && revealed_points(ftick, start, len) > written
+        };
+        if let Some(manager) = self.function_manager() {
+            let functions = manager.borrow();
+            let data = functions.data.lock().expect("function data mutex poisoned");
+            return data.functions.iter().any(|(&id, state)| {
+                matches!((state.active_tick, &state.points), (Some(start), Some(points))
+                    if pending(id as i32, i64::from(start), points.len()))
+            });
+        }
+        self.probe_functions.iter().flatten().any(|(&id, e)| pending(id, e.active_tick, e.points.len()))
     }
 }
 

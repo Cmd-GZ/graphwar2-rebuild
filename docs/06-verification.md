@@ -1182,3 +1182,21 @@ xvfb-run -a -s "$screen" python3 tools/curve_raster.py check "$work/rebuilt" --r
 ```
 
 普通屏幕采集的 `manifest.json` 记录实际设备行 `renderer` 和 `msaa_2d_unsupported` 告警。原版和复原端都默认沿用项目设置。`client/tools/shots.sh` 也跟随桌面默认设置，需要兼容性对照时设置 `GW2_SHOTS_METHOD=gl_compatibility`。
+
+## 46. 曲线的五个入口和跨发跳转
+
+〔逐位〕`tools/function_drawer_oracle.py` 在同一张表上执行 Linux 的 `update_function`、`update_transform`、`update_function_fade`、`draw`、`remove_function`。保留原版哈希查找、插入、切片、颜色运算和删除，仅替换 Godot 对象及引擎调用。记录的是传给引擎的 f32 位型、读点下标和句柄操作。`0x4993c0` 的 FDE 结束于 `0x499736`，表中长度包含至 `0x499740` 的对齐。
+
+```bash
+.reference/venv/bin/python tools/function_drawer_oracle.py --check
+cargo test --offline --test plane_drawers_slice2_truth function_drawer_matches_linux_engine_calls
+cargo test --offline --test last_five fd_
+```
+
+〔观测〕按客户端说明部署当前 GDExtension 后，运行下列检查。第一项是构造回放，覆盖同刻两名士兵、士兵和所属玩家颜色冲突、缺色、管理器提前替换记录、同一士兵连续发射、回退和跨多刻推进。后两项用独立节点检查切片与绘制器生命周期。合成事件只验证接线，原版帧对照按 §45 复跑。截帧路径从上一发直接跳至下一发，途中不需要手工插入空帧。
+
+```bash
+for check in curve_replay curve_on_screen function_drawer; do
+    "$GODOT" --headless --path client --script "res://tools/${check}_check.gd" || exit 1
+done
+```

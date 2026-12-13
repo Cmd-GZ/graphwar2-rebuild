@@ -2,10 +2,9 @@
 //!
 //! # 它是什么
 //!
-//! 一个控制器（`Gd<Control>` 派生，`GraphwarPlane::init` 会建 **3 个**实例并 `add_child`），
-//! 自己不画任何图元：它**持有 `Line2D` 子节点**，每个"玩家 id"一条线。
-//! 曲线是**节点**，不是 `draw_line` —— 这与 `docs/16-client.md` §23.4 的结论一致，
-//! 本节把那条结论里"缺的证据"（`add_point` 循环的上界与步长）补齐了，见 §「`update_function` 全解」。
+//! 原版棋盘在 `+0x80` 持有一个绘制器，按士兵 ID 维护 `Line2D`。
+//! `update_function` 逐段追加曲线，`draw` 从末端取最多五个位置画圆。
+//! 实机取样与两版函数定位见 `docs/16-client.md` §69、§90。
 //!
 //! # 名字与地址（arm64 2.0.60 未 strip；arm64 地址只用于定名，绝不当 x86 用）
 //!
@@ -24,13 +23,10 @@
 //! | `update_function` | `0x390b40` | 848 | **`0x498c70`** | 992 | `panic::Location` 唯一锚 + 6 个被调者逐个相同，比值 1.17 |
 //! | `update_transform` | `0x390e90` | 528 | **`0x499050`** | 608 | 被调者：`set_width`×2 / `set_scale`×2 / `set_joint_mode`×2，比值 1.15 |
 //! | `update_function_fade` | `0x3910a0` | 276 | **`0x4992b0`** | 272 | 被调者：`set_default_color`×1，比值 0.99 |
-//! | `draw` | `0x3911b4` | 560 | **未知** | — | x86 侧找不到对应的独立函数（候选都被否定，见下） |
+//! | `draw` | `0x3911b4` | 560 | **`0x4993c0`** | 896 | x86 展开五次读点和画圆，arm64 使用循环 |
 //!
-//! 比值闸：四个配对全部落在 `0.61–1.19` 里（本仓 `docs/02` §20 的口径）。
-//!
-//! > ⚠️ **x86 侧只有 `0x498c70` 一个函数带 `src/function_drawer.rs` 的 `panic::Location`**，
-//! > 所以按"可归属函数"口径本模块是 **1 个**；另外三个 x86 地址是本节用
-//! > **被调者多重集**配出来的（**观测**，不是唯一锚）。
+//! 字节数比值只作筛选。前四个方法均在 0.61–1.19 内，`draw` 为 1.60。
+//! 只有 `0x498c70` 有本模块的 `panic::Location`。其余地址来自调用关系和参数观测。
 //!
 //! # `update_function` 全解（`0x498c70`，**逐位**）
 //!
@@ -39,12 +35,12 @@
 //! ```text
 //! rdi = &self          esi = player_id: i32
 //! rdx = points ptr      rcx = points.len
-//! r8  = new_len        r9d = color（0x00RRGGBB，建节点时用一次）
+//! r8  = new_len        r9d = color（0x00BBGGRR，建节点时用一次）
 //! ```
 //!
 //! 流程：
 //!
-//! 1. `0x498caa` 在 `self+0x20` 的 `HashMap<i32, _>` 里按 `player_id` 查（hashbrown 的
+//! 1. `0x498caa` 用 `self+0x20` 的哈希种子在 `self+0` 的表中按士兵 ID 查找
 //!    SIMD 组扫描，Ghidra 的反编译里那段 `pcmpeqb/pmovmskb/tzcnt` 就是它）；
 //! 2. 命中且 `new_len <= 已写入数` ⇒ **直接 return，一个点都不加**（`0x498d5a` 的 `ja`）；
 //! 3. `0x498f44` 才是追加路径：
@@ -57,7 +53,7 @@
 //!    * `0x498fa6`：`esi = 0xffffffff`；`0x498fab`：`call [0x9bbf98]` = **`Line2D::add_point`**，
 //!      即 `add_point(Vector2{x,y}, -1)` —— **index = -1 = 追加到末尾**；
 //! 4. 循环上界 = `&points[written..new_len]`（左闭右开），**每次调用只补新增的那段**；
-//! 5. 循环结束后 `*(usize*)(value+8) = new_len`，把"已写入数"记成新的长度（`0x498fbc` 附近）。
+//! 5. `0x498fbb` 把新长度写到桶的 `+0x28` 处。
 //!
 //! ⇒ **是增量追加，不是整条重画**：一条曲线的第 n 帧只 `add_point` 出第 n 帧新增的
 //! `new_len - written` 个点；点数变少（`new_len <= written`）时**什么都不做**
@@ -69,15 +65,12 @@
 //! `add_child_full`（`0x390d38` 那一族），然后插进 `HashMap`。
 //! `color` 只在这里用一次：`r9d` 的 `&0xff` / `>>8` / `>>0x10` 三个字节 ÷ 255.0 → `Color(r,g,b,1)`。
 //!
-//! # `draw` 为什么在 x86 找不到（**有界否定**）
+//! # `draw` 的五个采样点
 //!
-//! arm64 `draw`（560 B）的被调者是 `Line2D::get_point_count` + `Line2D::get_point_position`
-//! + `CanvasItem::draw_circle_full`（各 1 处，在循环里）+ 两组 gdext cast。
-//! x86 侧 `draw_circle` 的 GOT 槽 `0x9bbfc0` 在整份 `.text` 只有 9 个调用点，
-//! 其中 5 个在 `0x4993c0`（那个函数还引用 `"Write a function of x to hit the target"`
-//! 这句话，更像函数输入框的绘制），4 个在 `EffectDrawer::draw`（`docs/16-client.md` §23.4）。
-//! **没有一个**是"每组 1 次 + 循环"的形态 ⇒ x86 侧这个 `draw` 要么被内联进
-//! `GraphwarPlane::draw`（`0x4b5df0`），要么就没了。**结论：未知，不强行落地。**
+//! Linux `GraphwarPlane::draw` 在 `0x4b6bd8` 调 `0x4993c0`。FDE 到 `0x499736`，
+//! 下一入口 `0x499740`。`0x499479` 读 `Line2D::get_point_count`，随后最多五对
+//! `get_point_position` 和 `draw_circle`，共同的 `0x1c21a7` 字符串切片是 `upcast_ref`。
+//! `tools/function_drawer_oracle.py` 运行原版五个方法并记录实际读点下标和图元。
 //!
 //! # 地址约定
 //!
@@ -141,9 +134,9 @@ pub const FUNCTIONS: [Func; 5] = [
         name: "draw",
         arm64: 0x0039_11b4,
         arm64_len: 560,
-        x86: None,
-        x86_len: 0,
-        how: "未知：x86 侧未定位（draw_circle 的 9 个调用点无一符合\"循环里 1 次\"的形态）",
+        x86: Some(0x0049_93c0),
+        x86_len: 896,
+        how: "0x4b6bd8 直接调用，0x499479 取点数，五次展开的读点与画圆，比值 1.60",
     },
 ];
 
@@ -157,9 +150,8 @@ pub const FUNCTIONS: [Func; 5] = [
 /// * `set_z_index`：`CanvasItem::set_z_index` 的调用**确实还在** ——
 ///   在 `update_function` 的"建节点"分支里（arm64 `0x390d04`），
 ///   所以最可能是**被内联进了 `update_function`**（**推断**）。
-/// * `clear_functions`：两个臂的 `FunctionDrawer` 里都没有 `queue_free` 的
-///   "批量"形态（`remove_function` 只 `queue_free` 1 个），所以它连内联落点都没观测到，
-///   档位 **未知**。
+/// * `clear_functions` 的批量清场行为见 Linux 棋盘 `0x4bdfe0..0x4be055`，
+///   独立方法在 2.0.60 源码中是否仍存在为未知。
 pub const LEGACY_2024_ONLY: [&str; 2] = ["clear_functions", "set_z_index"];
 
 /// `src/function_drawer.rs` 在目标 `.so` 里的**全部** `panic::Location`：**1 个**。
@@ -188,11 +180,7 @@ pub const ADD_POINT_SLOT: u32 = 0x009b_bf98;
 /// 唯一的 `add_point` 调用点。
 pub const ADD_POINT_CALL_SITE: u32 = 0x0049_8fab;
 
-/// `GraphwarPlane::init`（x86 `0x4b7380`）建 **3 个** `FunctionDrawer` 并 `add_child`。
-///
-/// 真值：`docs/16-client.md` §23.3（arm64 侧 `Gd::default_instance`×3、
-/// `ExAddChild::new`×3、`Node::add_child_full`×3；x86 侧 `0x4db030`×3）。
-/// **这 3 个各自负责什么，未知**（推测是 3 层/3 组，但没有任何证据能指到）。
+/// 早期 Godot 探针的子节点数。原版的三个控件对应 `PLANE_CHILD_CLASSES`。
 pub const CHILDREN_PER_PLANE: usize = 3;
 
 /// 追加窗口：给定"已写入数"和"本次应有长度"，返回**本次要补的点下标区间**。
@@ -272,7 +260,7 @@ pub fn func(name: &str) -> Option<&'static Func> {
     FUNCTIONS.iter().find(|f| f.name == name)
 }
 
-/// 有多少个方法在 x86 侧落到了地址（**1** —— 只有一个 `update_function` 带 Location）。
+/// 有 x86 地址的源级方法数。只有 `update_function` 带 Location，见 [`LOCATIONS`]。
 pub fn anchored_in_x86() -> usize {
     FUNCTIONS.iter().filter(|f| f.x86.is_some()).count()
 }
@@ -298,8 +286,21 @@ pub const DEFAULT_Z_INDEX: i32 = 1;
 /// `GraphwarPlane::draw` 揭示函数点时的速率（每 tick 30 点）。
 pub const REVEAL_POINTS_PER_TICK: f64 = 30.0;
 
-/// 查不到士兵归属或颜色时的兜底颜色：不透明红色 `(255, 0, 0)`。
+/// Linux 0x4b68d3 和 0x4b699c，两条缺失分支均返回红色（R 为低字节）。
 pub const MISSING_OWNER_COLOR_PACKED: u32 = 255;
+
+/// 0x4b6842..0x4b69d1。先按士兵查玩家，再按玩家查颜色。
+pub(crate) fn function_color(
+    id: u32,
+    soldiers: &crate::graphwar_soldier_manager::SoldierTable,
+    colors: &crate::graphwar_color_manager::GraphwarColorManager,
+) -> u32 {
+    soldiers
+        .owner_of(id)
+        .and_then(|owner| colors.color_of(owner))
+        .map(|color| color.to_u32())
+        .unwrap_or(MISSING_OWNER_COLOR_PACKED)
+}
 
 /// `FunctionDrawer::draw` 在每条曲线末端绘制的彗星头圆数量（5 个）。
 pub const COMET_CIRCLE_COUNT: usize = 5;
@@ -354,26 +355,19 @@ pub struct CometCircle {
     pub color: [f32; 4],
 }
 
-/// 从一条 `Line2D` 已写入的点列中提取最多 5 个彗星头圆。
-///
-/// 依次取下标 `count - 1 - 5 * i`（`i = 0..5`），一旦下标小于 0 即提前中止；
-/// 颜色直接复用该曲线当前保存的 RGBA（含 `update_function_fade` 写入的透明度）。
+/// Linux 0x499486..0x49971c。每一档先减去偏移，出现负下标即停止。
+pub fn comet_head_samples(count: usize) -> impl Iterator<Item = (usize, f32)> {
+    COMET_CIRCLE_RADII.into_iter().enumerate().map_while(move |(i, radius)| {
+        let index = count.checked_sub(1 + COMET_CIRCLE_STEP * i)?;
+        Some((index, radius))
+    })
+}
+
+/// 直接使用曲线当前的 RGBA，包含 `update_function_fade` 写入的透明度。
 pub fn comet_head_circles(points: &[(f32, f32)], color: [f32; 4]) -> Vec<CometCircle> {
-    let count = points.len();
-    let mut out = Vec::with_capacity(COMET_CIRCLE_COUNT);
-    for (i, &radius) in COMET_CIRCLE_RADII.iter().enumerate() {
-        let back = 1 + COMET_CIRCLE_STEP * i;
-        if count < back {
-            break;
-        }
-        let idx = count - back;
-        out.push(CometCircle {
-            pos: points[idx],
-            radius,
-            color,
-        });
-    }
-    out
+    comet_head_samples(points.len())
+        .map(|(index, radius)| CometCircle { pos: points[index], radius, color })
+        .collect()
 }
 
 /// `FunctionDrawerCore` 面向引擎（或测试记录器）的宿主接缝。
@@ -617,20 +611,17 @@ impl FunctionDrawerCore {
 
         let mut appended = 0;
         for id in active {
+            let data = func_mgr.data.lock().expect("function data mutex poisoned");
             let (Some(points), Some(active_tick)) = (
-                func_mgr.get_function_points(id),
-                func_mgr.get_function_active_tick(id),
+                data.get_function_points(id),
+                data.get_function_active_tick(id),
             ) else {
                 continue;
             };
             let new_len = revealed_point_count(fractional_tick, active_tick, points.len());
-            let packed_color = soldiers
-                .owner_of(id)
-                .and_then(|owner| colors.color_of(owner))
-                .map(|c| c.to_u32())
-                .unwrap_or(MISSING_OWNER_COLOR_PACKED);
-            appended += self.update_function(id, &points, new_len, packed_color, host);
-            let fade = func_mgr.get_function_fade_on_tick(id, tick);
+            let packed_color = function_color(id, soldiers, colors);
+            appended += self.update_function(id, points, new_len, packed_color, host);
+            let fade = data.get_function_fade_on_tick(id, tick);
             self.update_function_fade(id, fade, host);
         }
         appended
@@ -639,64 +630,18 @@ impl FunctionDrawerCore {
 
 
 // ===========================================================================
-// 原版方法体：原版 `FunctionDrawer` 的 gdext 节点类（`Control` 子类）（T57 从 `src/function_drawer.rs` 搬回）
+// Godot 绑定与单节点探针
 // ===========================================================================
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
-//! [T57 已搬回原版模块] 这里是**原版 原版 `FunctionDrawer` 的 gdext 节点类（`Control` 子类）** 的方法体。
+//! 原版将 `FunctionDrawer` 作为棋盘的 Rust 字段。此绑定暂借一个 `Control` 挂线、
+//! 画彗星头并暴露独立探针。原版节点与绑定层的区别见 `docs/16-client.md` §90。
 //!
-//! 2026-11-27 从 `src/function_drawer.rs` 搬进 `src/function_drawer.rs`：原版把 `#[derive(GodotClass)]`
-//! 的 struct 与方法体**写在同一个 `function_drawer.rs` 里**，证据：
-//! `panic::Location` 证据：`update_function 0x498c70` → `src/function_drawer.rs:45:38`（唯一锚；
-// `init` 内联在 `GraphwarPlane::init` 里，无独立符号）。
-//!
-//! **本仓唯一的结构差异**：原版整个 crate 都是 gdext 扩展（不需要 `cfg`）；本仓 `cargo test`
-//! （不带 `gdext-bindings`）必须能编，所以这一层挂在
-//! `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;` 把对外路径
-//! 抬平 ⇒ `crate::function_drawer::EntityDrawer` 这类路径与原版一致。
-//!
-//! ---
-//! 以下是搬运前的原始说明（保留：里面逐条写着与原版的差别与证据档）。
-//!
-//!
-//! # 为什么会有这一份
-//!
-//! 原版的 `FunctionDrawer` 是一个 `Control` 子类（`graphwarrust::function_drawer::FunctionDrawer`），
-//! 它**自己不画任何图元**：`GraphwarPlane::init`（x86 `0x4b7380`）建 **3 个**它并 `add_child`，
-//! 它给每个 player id 建一条 `Line2D` 子节点，`update_function` 只把**新增的那几个点**
-//! `add_point` 进去（`docs/16-client.md` §32.3：全二进制唯一的 `add_point` 调用点 `0x498fab`）。
-//!
-//! `src/function_drawer.rs` 已经把「补哪些点」的纯逻辑复原出来了（`append_window` /
-//! `CurveStore`），但它按约定**不碰引擎**。本文件是那层薄壳：
-//!
-//! ```text
-//! src/function_drawer.rs                纯逻辑：5 个方法的地址 / 追加窗口 / 点布局常量
-//! src/function_drawer.rs ← 本文件：真的建 Line2D、真的 add_point、真的 add_child
-//! ```
-//!
-//! 追加判定**只有一份**：本类不写 `if new_len > written`，而是调
-//! [`function_drawer::append_window`] —— 那个函数就是 `0x498d5a` 的 `ja` + `&points[written..new_len]`。
-//!
-//! # 与原版的差别（逐条，别当成"已复原"）
-//!
-//! | 项 | 原版 | 本文件 | 档位 |
-//! |---|---|---|---|
-//! | 曲线载体 | 每个 player id 一条 `Line2D` 子节点（`add_child_full`，`0x498e93`） | 同：`Line2D::new_alloc()` + `add_child` | **观测** |
-//! | 容器 | `HashMap<i32, (Gd<Line2D>, Color, usize)>`，原版桶宽 48 B | `HashMap<i32, Curve>`，清场时按桶遍历后保留容量 | **观测**（`0x498f13`–`0x498f36`、`0x4bdfe0`–`0x4be055`） |
-//! | 追加语义 | `new_len <= 已写入数` ⇒ 一个点都不加（`0x498d5a` 的 `ja`）；否则只补 `points[written..new_len]`，每点 `add_point(Vector2, -1)`（`0x498fab`，`esi = 0xffffffff`） | 同：走 [`function_drawer::append_window`] + [`function_drawer::ADD_POINT_INDEX`] | **逐位** |
-//! | `new_len` 从哪来 | **独立入参**（`r8`）；`new_len > points.len()` 走切片越界 panic（`function_drawer.rs:45:38`） | 取 `points.len()` ⇒ 那条 panic 分支**按构造不可达**（不变量交给类型，不是把证据删掉） | 原版**逐位**；化简是**我方选择** |
-//! | 点的精度 | 点 16 B = 两个 **f64**（`movsd` ×2 + `cvtsd2ss`），`POINT_STRIDE/POINT_X_OFFSET/POINT_Y_OFFSET` | `PackedVector2Array`（Godot 的 `Vector2` 是 **f32**）⇒ 窄化发生在**数组边界**，等价于原版那两条 `cvtsd2ss` | 原版**逐位**；边界窄化**推断**（同一份数只掉一次精度） |
-//! | `color` 从哪来 | `r9d`（`0x00RRGGBB`），**只在建节点时用一次**：低字节=R、次字节=G、第三字节=B，各 ÷255，alpha=1（`0x498d74`–`0x498da1`） | 同：`color_from_packed`，仍只在建节点时 `set_default_color` | **观测**（指令级） |
-//! | `z_index` | 建节点时 `set_z_index([self+0x40] 的 i32)`（`0x498dee` 取值 / `0x498e49` 传参 / `0x9bb028`）；那个字段就是 2024 符号表里被内联掉的 `set_z_index` 的宿主（§36.1 的**推断**在这一条上更站得住） | **不设**：字段的**初值未知**，本类不发明一个数字（`Line2D` 默认 0） | 原版**观测**；值是**未知** |
-//! | `update_transform` 的 4 个被调者 | 每条线：`set_position(Vector2(x,y))`（`0x9bb230`）、`set_width(0.125f32)`（`0x9bbfa0`）、`set_scale(±scale)`（`0x9bb238`）、`set_joint_mode(2)`（`0x9bbfa8`） | 同：顺序、常量、取负都照做 | 常量与取负**逐位**（见 [`LINE_WIDTH`]）；`flip` 标志**观测**；三个入参的**含义未知**（调用方给） |
-//! | `update_function_fade` | 按 id 查 entry，把 `alpha as f32` 写进 value 里 `Color` 的**第 4 个 f32**（`0x499377`），写回，再 `set_default_color(那个 Color)`（`0x4993a3`） | 同 | **观测**（指令级） |
-//! | `remove_function` | `Node::queue_free` + hashbrown `remove_entry`（`0x498b70`） | 同：`queue_free` + `HashMap::remove` | **观测** |
-//! | `draw` | arm64 有（560 B：`get_point_count` + `get_point_position` + `draw_circle` 各 1 处在循环里）；x86 **未定位** | **不实现 `_draw`**（画什么本来就不是本类的职责：曲线是节点） | **未知** |
-//! | 返回值 | 5 个方法都是 `()` | `update_function` 返回**本次追加了几个点**，其它回 `bool` / 计数 | **我方选择**（验收口；没有它 headless 里分不清"没加"和"加错了"） |
-//!
-//! ⇒ 这个类证明的是「**纯逻辑的追加窗口能不能真的落到 `Line2D::add_point` 上**」，
-//! **不是**"曲线已经画对了"：`GraphwarPlane::draw` 还没喂函数（没有 `GraphwarFunctionManager`），
-//! `z_index` 与 `draw` 仍是未知。
+//! `update_function` 接收整段 f64 切片和独立的 `new_len`。只把新增点窄化到
+//! `Vector2`。GDScript 探针的 `PackedVector2Array` 已经是 f32。
+//! 实机线色由士兵所属玩家决定，层级为棋盘 z+1，建线时一起写入。
+//! 曲线本体靠 `add_point` 追加，彗星头只读 [`function_drawer::comet_head_samples`]
+//! 给出的至多五个点。`0x498b70` 的 `queue_free` 和删表需在同一轮完成。
 //!
 //! # 怎么打开
 //!
@@ -777,8 +722,7 @@ pub const LINE_JOINT_MODE: LineJointMode = LineJointMode::ROUND;
 /// 0x498f2d  mov [bucket+0x28], 0x0      ; usize 已写入数
 /// ```
 ///
-/// ⇒ 原版的 value 是 `(Gd<Line2D>, Color, usize)`，**不是**纯逻辑 §`update_function` 里
-/// 写的二元组。多出来的 `Color` 就是 `update_function_fade` 要改的那一份
+/// `Color` 缓存与增量游标并存，改透明度时写回同一条线
 /// （`0x499391` 读回来、`0x499377` 改 alpha、`0x4993a3` 写回 `Line2D`）。
 struct Curve {
     /// 那条 `Line2D` 子节点（原版 value 的 +0x00/+0x08）。
@@ -800,8 +744,6 @@ pub struct FunctionDrawer {
     /// 偏移：`RawTable` 在 `self+0x00`（`[self]` = ctrl、`[self+8]` = bucket_mask、
     /// `[self+0x10]` / `[self+0x18]` = growth_left / items），`self+0x20` 是交给
     /// `0x47dec0`（SipHash）的 hash state，`[self+0x40]` 是 z_index。
-    /// ⚠️ `src/function_drawer.rs` 的文档写的是"`self+0x20` 的 `HashMap`"——
-    /// 本轮按指令读到的表在 `self+0`（见 `docs/16-client.md` §38.3）。
     ///
     /// Linux 0x4bdfaa 取条数，0x4bdfe0 按桶遍历，0x4971e0 重置控制字节并保留桶。
     lines: HashMap<i32, Curve>,
@@ -854,40 +796,21 @@ impl IControl for FunctionDrawer {
         if self.line_z_index == 0 || self.lines.is_empty() {
             return;
         }
-        let tail_span =
-            1 + function_drawer::COMET_CIRCLE_STEP * (function_drawer::COMET_CIRCLE_COUNT - 1);
-        let mut draw_batches: Vec<(Vector2, Vector2, Vec<function_drawer::CometCircle>)> =
-            Vec::new();
-        for curve in self.lines.values() {
-            let count = curve.line.get_point_count();
+        // 先复制句柄，让画布借用和 lines 的借用分开。每条线最多读取五个点。
+        let lines: Vec<_> = self.lines.values().map(|c| (c.line.clone(), c.color)).collect();
+        let mut base = self.base_mut();
+        for (line, color) in lines {
+            let count = line.get_point_count();
             if count <= 0 {
                 continue;
             }
-            let count_usize = count as usize;
-            let start = count_usize.saturating_sub(tail_span);
-            let mut tail = Vec::with_capacity(count_usize - start);
-            for i in start..count_usize {
-                let p = curve.line.get_point_position(i as i32);
-                tail.push((p.x, p.y));
-            }
-            let rgba = [curve.color.r, curve.color.g, curve.color.b, curve.color.a];
-            let circles = function_drawer::comet_head_circles(&tail, rgba);
-            if !circles.is_empty() {
-                draw_batches.push((curve.line.get_position(), curve.line.get_scale(), circles));
-            }
-        }
-        if draw_batches.is_empty() {
-            return;
-        }
-        let mut base = self.base_mut();
-        for (pos, scale, circles) in draw_batches {
-            base.draw_set_transform_ex(pos)
+            base.draw_set_transform_ex(line.get_position())
                 .rotation(0.0)
-                .scale(scale)
+                .scale(line.get_scale())
                 .done();
-            for c in circles {
-                let color = Color::from_rgba(c.color[0], c.color[1], c.color[2], c.color[3]);
-                base.draw_circle_ex(Vector2::new(c.pos.0, c.pos.1), c.radius, color)
+            for (index, radius) in function_drawer::comet_head_samples(count as usize) {
+                let pos = line.get_point_position(index as i32);
+                base.draw_circle_ex(pos, radius, color)
                     .filled(function_drawer::COMET_FILLED)
                     .width(function_drawer::COMET_WIDTH)
                     .antialiased(function_drawer::COMET_ANTIALIASED)
@@ -903,76 +826,56 @@ impl IControl for FunctionDrawer {
 
 #[godot_api]
 impl FunctionDrawer {
-    /// 喂一帧的函数点：**只补新增的那一段**。
-    ///
-    /// 对应 `update_function`（x86 `0x498c70`）：
-    ///
-    /// 1. 表里没有这个 `player_id` ⇒ 建 `Line2D`（`set_default_color(color)` + `add_child`）；
-    /// 2. [`function_drawer::append_window`]（= `0x498d5a` 的 `ja`）：`new_len <= 已写入数` ⇒ **返回，一个点都不加**；
-    /// 3. 否则 `points[written..new_len]` 逐点 `Line2D::add_point(p, -1)`（`0x498fab`）；
-    /// 4. 追加过才把"已写入数"改成 `new_len`（原版提前 return 那条**不写**）。
-    ///
-    /// **返回本次追加了几个点**（0 = 变短/相等所以没加，-1 = `player_id` 超出 i32 被拒）。
-    ///
-    /// `color` 只在**建节点**时用（原版 `r9d` 也只在那里用一次）；之后想改走
-    /// [`FunctionDrawer::update_function_fade`]。
-    ///
-    /// ⚠️ `pub` 是为了让 `GraphwarPlane`（`graphwar_plane.rs`）直接调——原版唯一的调用者
-    /// 就是它（`0x4b69ec`，`docs/16-client.md` §41）。GDScript 侧照样能 `call("update_function", …)`。
-    #[func]
-    pub fn update_function(&mut self, player_id: i64, points: PackedVector2Array, color: i64) -> i64 {
+    /// GDScript 单节点探针的入参已经窄化到 f32。实机场景从管理器借用 f64 切片。
+    #[func(rename = update_function)]
+    fn update_function_packed(&mut self, player_id: i64, points: PackedVector2Array, color: i64) -> i64 {
         let Ok(id) = i32::try_from(player_id) else {
-            // 原版的 key 是 i32（`0x498caa` 之后按 dword 比较）⇒ 越界不在契约里，拒绝而不是截断。
             self.rejected_call_total += 1;
-            godot_warn!("FunctionDrawer::update_function player_id {player_id} 超出 i32");
             return -1;
         };
-
-        // ① 首次见到这个 id 才建节点（原版 `0x498d68` 起的那条分支）。
-        if !self.lines.contains_key(&id) {
-            self.create_line(id, color);
-        }
-
-        // 原版的 `new_len` 是独立入参（`r8`）；本类取数组长度 ⇒ `new_len > points.len()` 不可达。
-        let pts = points.as_slice();
-        let new_len = pts.len();
-
-        let curve = self.lines.get_mut(&id).expect("刚刚 ensure 过");
-        let Some(window) = function_drawer::append_window(curve.written, new_len) else {
-            // `new_len <= written`：原版在这里直接 return（曲线**不会**变短）。
-            return 0;
-        };
-
-        let mut appended = 0i64;
-        for i in window {
-            let Some(p) = pts.get(i) else {
-                // 上界就是 `pts.len()`，这行按构造到不了；真到了就停下而不是 panic。
-                break;
-            };
-            // 原版：`movsd` ×2 + `cvtsd2ss` ⇒ `add_point(Vector2, -1)`（`esi = 0xffffffff`）。
-            curve
-                .line
-                .add_point_ex(*p)
-                .index(ADD_POINT_INDEX)
-                .done();
-            appended += 1;
-        }
-        curve.written = new_len;
-        self.add_point_total += appended;
-        if self.line_z_index != 0 && appended > 0 {
-            self.base_mut().queue_redraw();
-        }
-        appended
+        let pts: Vec<_> = points.as_slice().iter().map(|p| (f64::from(p.x), f64::from(p.y))).collect();
+        self.update_function(id, &pts, pts.len(), color as u32) as i64
     }
 
-    /// 建那条 `Line2D`（原版"首次见到 player_id"分支）：`set_default_color` → `add_child`。
-    ///
-    /// **没做** `set_z_index`：原版在 `0x498dee` 取 `[self+0x40]`、`0x498e49` 把它交给
-    /// `0x9bb028`（`set_z_index`），那个字段的**初值未知** ⇒ 本类不发明一个数字
-    /// （`Line2D` 默认 0）。
+    /// 0x4b6354..0x4b63a2 在删除前先收集绘制器里已有的键。
+    pub(crate) fn get_all_functions(&self) -> Vec<i32> {
+        self.lines.keys().copied().collect()
+    }
+
+    /// Linux 0x498c70。rdx/rcx 是完整切片，r8 独立传入本帧的显示长度。
+    /// 0x498d5a 的提前返回保留旧点与颜色。只在 add_point 前窄化新增点。
+    pub(crate) fn update_function(
+        &mut self,
+        id: i32,
+        points: &[(f64, f64)],
+        new_len: usize,
+        color: u32,
+    ) -> usize {
+        if !self.lines.contains_key(&id) {
+            self.create_line(id, i64::from(color));
+        }
+        let curve = self.lines.get_mut(&id).expect("line just created");
+        let Some(window) = function_drawer::append_window(curve.written, new_len) else {
+            return 0;
+        };
+        let slice = &points[window];
+        for &(x, y) in slice {
+            curve.line
+                .add_point_ex(Vector2::new(x as f32, y as f32))
+                .index(ADD_POINT_INDEX)
+                .done();
+        }
+        curve.written = new_len;
+        self.add_point_total += slice.len() as i64;
+        if self.line_z_index != 0 {
+            self.base_mut().queue_redraw();
+        }
+        slice.len()
+    }
+
+    /// 0x498d68..0x498e49。颜色和层级都在首次建线时设置。
     fn create_line(&mut self, id: i32, packed_color: i64) {
         let color = color_from_packed(packed_color);
-
         let mut line = Line2D::new_alloc();
         line.set_default_color(color);
         if self.line_z_index != 0 {
@@ -980,16 +883,8 @@ impl FunctionDrawer {
         }
         let node: Gd<Node> = line.clone().upcast();
         self.base_mut().add_child(&node);
-
         self.created_line_total += 1;
-        self.lines.insert(
-            id,
-            Curve {
-                line,
-                color,
-                written: 0,
-            },
-        );
+        self.lines.insert(id, Curve { line, color, written: 0 });
     }
 
     /// 删一条曲线：`Node::queue_free` + 从表里删（原版 `0x498b70`）。
@@ -1106,7 +1001,7 @@ impl FunctionDrawer {
     ///
     /// 返回生效的 alpha（-1.0 = 表里没这个 id）。
     #[func]
-    fn update_function_fade(&mut self, player_id: i64, alpha: f64) -> f64 {
+    pub(crate) fn update_function_fade(&mut self, player_id: i64, alpha: f64) -> f64 {
         let Ok(id) = i32::try_from(player_id) else {
             self.rejected_call_total += 1;
             return -1.0;
@@ -1147,7 +1042,7 @@ impl FunctionDrawer {
 
     /// value 里的"已写入数"。无此 id 返回 -1。
     #[func]
-    fn written(&self, player_id: i64) -> i64 {
+    pub(crate) fn written(&self, player_id: i64) -> i64 {
         let Ok(id) = i32::try_from(player_id) else {
             return -1;
         };
