@@ -293,23 +293,7 @@ impl GraphwarRemoteEventHandler {
                 host.function_set_active_tick(owner_id, Some(active_tick));
             }
             ServerRemoteEvent::FunctionPoints { owner_id, start_x, start_y, end_x } => {
-                let func = host.function_get(owner_id);
-                let team = host.team_get(owner_id);
-                if let (Some(team), Some(function)) = (team, func) {
-                    let mode = host.mode_get_function();
-                    let mut points = host.calculate_function(
-                        &function,
-                        team,
-                        mode,
-                        start_x,
-                        start_y,
-                        FUNCTION_POINTS_STEP,
-                    );
-                    clip_function_points(&mut points, team, start_x, end_x);
-                    host.function_set_points(owner_id, points);
-                } else {
-                    return false;
-                }
+                return Self::handle_function_points_event(owner_id, start_x, start_y, end_x, host);
             }
             ServerRemoteEvent::ClearObstacles => {
                 host.obstacle_clear();
@@ -398,6 +382,38 @@ impl GraphwarRemoteEventHandler {
         true
     }
 
+    /// 〔观测〕macOS 四版双架构的两个 retain 闭包同属此方法。
+    /// Linux 0x3e2d5a / 0x3e44aa 交换端点引用后调用同一个 0x3cae50。
+    /// bool 仅供分派适配层报告是否写入。两次查询在缺少函数时也都执行。
+    fn handle_function_points_event<H: ServerRemoteHost>(
+        owner_id: u32,
+        start_x: f64,
+        start_y: f64,
+        end_x: f64,
+        host: &mut H,
+    ) -> bool {
+        let function = host.function_get(owner_id);
+        let team = host.team_get(owner_id);
+        let (Some(function), Some(team)) = (function, team) else {
+            return false;
+        };
+        let mode = host.mode_get_function();
+        let mut points = host.calculate_function(
+            &function,
+            team,
+            mode,
+            start_x,
+            start_y,
+            FUNCTION_POINTS_STEP,
+        );
+        match team {
+            GraphwarTeam::Team1 => points.retain(|&(x, _)| start_x <= x && x <= end_x),
+            GraphwarTeam::Team2 => points.retain(|&(x, _)| end_x <= x && x <= start_x),
+        }
+        host.function_set_points(owner_id, points);
+        true
+    }
+
     /// 原版 `GraphwarRemoteEventHandler::handle_client_remote_event`（服务端接收客户端上行请求分派）：
     /// 覆盖全部 **25 条显式请求臂** 与 **49 条诊断默认臂**（总计 74 个 `GraphwarEvent` 判别值）。
     ///
@@ -436,7 +452,7 @@ impl GraphwarRemoteEventHandler {
     ///    查不到玩家时**静默返回（不打日志）**；查到但归属连接号不符时打 `incorrect player id` 日志；
     ///    归属相符时执行对应管理器操作，其中 3 条外观请求还会经 `GraphwarSoldierManager::get_soldiers_from_owner`
     ///    同步写入该玩家名下全部士兵；
-    /// 9. `FunctionsCalculated`(38)：仅当 `game_state == GameState::SynchronizingResults` 时对
+    /// 9. `FunctionsCalculated`(38)：交给 `GSM::set_function_calculated`，仅当 `game_state == GameState::SynchronizingResults` 时对
     ///    `sync_waiting` 执行 `Vec::retain(|&c| c != connection_id)`，若结果为空（含原本即空）则立即调
     ///    `GSM::execute_results()`；
     /// 10. `ChatMessageRequest`(70)：不查 `PlayerManager`，直接比对 `entity_id == 发送方连接号`，不符则打
@@ -605,11 +621,7 @@ impl GraphwarRemoteEventHandler {
                 }
             }
             ClientRemoteEvent::FunctionsCalculated => {
-                if host.gsm_get_state() == GameState::SynchronizingResults
-                    && host.gsm_sync_waiting_retain_and_is_empty(connection_id)
-                {
-                    host.gsm_execute_results();
-                }
+                host.gsm_set_function_calculated(connection_id);
             }
             ClientRemoteEvent::SkinGraphicsRequest {
                 entity_id,
@@ -790,23 +802,6 @@ pub const fn bot_difficulty_params(level: u32) -> (u32, u32, u32) {
         crate::graphwar_computer_player_manager::PER_SLOT_INDIVIDUALS,
         crate::graphwar_computer_player_manager::limit_for_level(level),
     )
-}
-
-/// `FunctionPoints`(37) 的按队方向点裁剪（原版 `Vec::retain`）：
-/// - `Team1`（从左向右）：保留 `start_x <= p.x && p.x <= end_x`；
-/// - `Team2`（从右向左）：保留 `end_x <= p.x && p.x <= start_x`；
-/// - `NaN` 坐标因比较为假而被剔除（与原版 `ucomisd` 一致）。
-pub fn clip_function_points(
-    points: &mut Vec<(f64, f64)>,
-    team: GraphwarTeam,
-    start_x: f64,
-    end_x: f64,
-) {
-    let (lo, hi) = match team {
-        GraphwarTeam::Team1 => (start_x, end_x),
-        GraphwarTeam::Team2 => (end_x, start_x),
-    };
-    points.retain(|&(x, _)| lo <= x && x <= hi);
 }
 
 /// `handle_server_remote_event` 直接推入本地 `GraphwarEventQueue` 的三条事件。
@@ -2555,8 +2550,7 @@ pub trait ClientRemoteHost {
     fn gsm_setup_and_start_game(&mut self);
     fn gsm_request_fire_function(&mut self, player_id: u32);
     fn gsm_request_update_function(&mut self, player_id: u32, function: &str);
-    fn gsm_sync_waiting_retain_and_is_empty(&mut self, connection_id: u32) -> bool;
-    fn gsm_execute_results(&mut self);
+    fn gsm_set_function_calculated(&mut self, connection_id: u32);
     fn gsm_set_lock(&mut self, lock: bool);
 
     fn graphics_set_skin(&mut self, entity_id: u32, graphics_str: String);
@@ -3017,16 +3011,9 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
             .request_update_function(player_id, function);
     }
 
-    fn gsm_sync_waiting_retain_and_is_empty(&mut self, connection_id: u32) -> bool {
-        let manager = self.game_state_manager();
-        let mut gsm = manager.borrow_mut();
-        gsm.sync_waiting.retain(|&c| c != connection_id);
-        gsm.sync_waiting.is_empty()
-    }
-
-    fn gsm_execute_results(&mut self) {
-        self.execute_results_triggers += 1;
-        let _ = self.execute_results_now();
+    fn gsm_set_function_calculated(&mut self, connection_id: u32) {
+        let plan = self.game_state_manager().borrow_mut().set_function_calculated(connection_id);
+        self.execute_results_triggers += usize::from(plan.is_some());
     }
 
     fn gsm_set_lock(&mut self, lock: bool) {

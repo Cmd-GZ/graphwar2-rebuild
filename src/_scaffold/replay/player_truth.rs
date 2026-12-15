@@ -5,6 +5,7 @@ use crate::graphwar_effect_manager::GraphwarEffectManager;
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_client::live_runtime::LiveGameClient;
 use crate::graphwar_game_recorder::EventInfo;
+use crate::graphwar_game_state_manager::GraphwarGameStateManager;
 use crate::graphwar_name_manager::GraphwarNameManager;
 use crate::graphwar_remote_event_handler::graphwar_event_to_event;
 use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
@@ -61,6 +62,7 @@ struct Step {
     tick: u32,
     clock: u32,
     state: u8,
+    pending_fire: Vec<u32>,
     queued: usize,
     staged: usize,
     names: usize,
@@ -194,6 +196,11 @@ fn run(session: Session, through_backend: bool) -> bool {
             *dispatched.entry(format!("{event:?}")).or_default() += 1;
         }
         assert_eq!(client.event_counts, dispatched, "{context}");
+        assert_eq!(
+            client.module::<GraphwarGameStateManager>().borrow().pending_fire,
+            s.pending_fire,
+            "{context} pending soldiers"
+        );
         ticks += (s.calls.matches('I').count() + s.calls.matches('T').count()) as u64;
         assert_eq!(client.ticks_processed, ticks, "{context}");
         let clock = client.module::<GraphwarTickHandler>();
@@ -239,6 +246,6 @@ fn backend_clock_queue_and_manager_state_follow_original() {
     let have_corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(".reference/replays/gw2-replays-snapshot/replays")
         .is_dir();
-    assert_eq!(count, if have_corpus { 22 } else { 16 });
+    assert_eq!(count, if have_corpus { 28 } else { 22 });
     eprintln!("{count} replay sessions checked");
 }

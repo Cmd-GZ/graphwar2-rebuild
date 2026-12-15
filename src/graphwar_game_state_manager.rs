@@ -615,6 +615,18 @@ impl GraphwarGameStateManager {
         )
     }
 
+    /// 上行 38 的确认单位是连接。下行 37 的 owner 则由 `handle_function_points` 处理。
+    /// 〔观测〕macOS 2.0.57/60 的 Vec<u32>::retain 闭包带本方法名。
+    /// Linux 0x3dfe70 检查状态，0x3e1675 写回长度，原本为空也走 0x3e1688。
+    /// 返回值仅给宿主报告本次是否触发结算。
+    pub fn set_function_calculated(&mut self, connection_id: u32) -> Option<ExecuteResultsPlan> {
+        if self.state != GameState::SynchronizingResults {
+            return None;
+        }
+        self.sync_waiting.retain(|&id| id != connection_id);
+        self.sync_waiting.is_empty().then(|| self.execute_results())
+    }
+
     pub fn execute_results(&mut self) -> ExecuteResultsPlan {
         self.execute_results_on_container(
             self.current_tick(),

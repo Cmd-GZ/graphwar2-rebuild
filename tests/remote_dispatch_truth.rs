@@ -322,6 +322,7 @@ struct RecorderHost {
     has_function: bool,
     team_return: Option<GraphwarTeam>,
     calc_points: Vec<(f64, f64)>,
+    saved_bits: Option<Vec<[u64; 2]>>,
 
     // Observed outputs mirroring OracleCase fields:
     calls: Vec<(String, Value)>,
@@ -379,6 +380,7 @@ impl RecorderHost {
             has_function: setup["has_function"].as_bool().unwrap_or(true),
             team_return,
             calc_points,
+            saved_bits: None,
             calls: Vec::new(),
             inline_writes: BTreeMap::new(),
             emitted_events: Vec::new(),
@@ -605,6 +607,7 @@ impl ServerRemoteHost for RecorderHost {
     }
 
     fn function_set_points(&mut self, owner_id: u32, points: Vec<(f64, f64)>) {
+        self.saved_bits = Some(points.iter().map(|(x, y)| [x.to_bits(), y.to_bits()]).collect());
         let pts: Vec<[f64; 2]> = points.into_iter().map(|(x, y)| [x, y]).collect();
         self.calls.push((
             "GraphwarFunctionManager::set_function_points".into(),
@@ -1038,4 +1041,39 @@ fn wire_enum_parsers_cover_all_binary_variants() {
         assert_eq!(parse_game_state(st.as_str()), Some(st));
     }
     assert_eq!(parse_game_state("Playing"), None);
+}
+
+#[test]
+fn function_points_preserve_original_clip_bits_in_both_directions() {
+    #[derive(Deserialize)]
+    struct Clip {
+        lo: u64,
+        hi: u64,
+        points: Vec<[u64; 2]>,
+        saved: Vec<[u64; 2]>,
+    }
+
+    let cases = include_str!("../fixtures/function_sync_truth.jsonl");
+    assert_eq!(cases.lines().count(), 10);
+    for (i, line) in cases.lines().enumerate() {
+        let case: Clip = serde_json::from_str(line).unwrap();
+        for (team, start, end) in [(0, case.lo, case.hi), (1, case.hi, case.lo)] {
+            let mut host = RecorderHost::from_setup(&json!({"get_team_return": team}));
+            host.calc_points = case
+                .points
+                .iter()
+                .map(|&[x, y]| (f64::from_bits(x), f64::from_bits(y)))
+                .collect();
+            GraphwarRemoteEventHandler::handle_server_remote_event(
+                ServerRemoteEvent::FunctionPoints {
+                    owner_id: 107,
+                    start_x: f64::from_bits(start),
+                    start_y: 0.0,
+                    end_x: f64::from_bits(end),
+                },
+                &mut host,
+            );
+            assert_eq!(host.saved_bits.as_ref(), Some(&case.saved), "case {i}, team {team}");
+        }
+    }
 }

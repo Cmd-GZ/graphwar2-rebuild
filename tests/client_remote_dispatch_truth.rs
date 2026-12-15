@@ -428,16 +428,21 @@ impl ClientRemoteHost for RecorderClientHost {
         ));
     }
 
-    fn gsm_sync_waiting_retain_and_is_empty(&mut self, connection_id: u32) -> bool {
-        self.sync_waiting.retain(|&c| c != connection_id);
-        self.sync_waiting.is_empty()
-    }
-
-    fn gsm_execute_results(&mut self) {
-        self.calls.push((
-            "GraphwarGameStateManager::execute_results".into(),
-            json!({}),
-        ));
+    fn gsm_set_function_calculated(&mut self, connection_id: u32) {
+        // Keep the tag-38 guard, compaction and empty-table trigger under test.
+        // The Linux recorder stops at the call to execute_results.
+        let (_container, host) = ModuleContainerClientRemoteHost::with_default_modules();
+        let manager = host.game_state_manager();
+        let mut gsm = manager.borrow_mut();
+        gsm.state = self.game_state;
+        gsm.sync_waiting = std::mem::take(&mut self.sync_waiting);
+        if gsm.set_function_calculated(connection_id).is_some() {
+            self.calls.push((
+                "GraphwarGameStateManager::execute_results".into(),
+                json!({}),
+            ));
+        }
+        self.sync_waiting = std::mem::take(&mut gsm.sync_waiting);
     }
 
     fn gsm_set_lock(&mut self, lock: bool) {

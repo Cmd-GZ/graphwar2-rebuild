@@ -685,14 +685,14 @@ cargo run --release --offline -q --example batch_conv -- --dir "$R" --policy str
 
 ### 31.2 一帧内的顺序
 
-〔观测〕`tools/replay_player_oracle.py` 从 Linux 原函数进入，给出单调时钟、线程局部存储和配置。后端有真实的客户端、22 个模块、69 条订阅，界面订阅表为空。没有挂接本地服务端、LAN、Broker 和场景。按钮入口在完成匹配后切入，在声画更新前退出。8 组受控输入加 `1782763999`、`1793897298`、`1783255495` 三份原文件，共 11 段、136 步。
+〔观测〕`tools/replay_player_oracle.py` 从 Linux 原函数进入，给出单调时钟、线程局部存储和配置。后端有真实的客户端、22 个模块、69 条订阅，界面订阅表为空。没有挂接本地服务端、LAN、Broker 和场景。按钮入口在完成匹配后切入，在声画更新前退出。11 组受控输入加 `1782763999`、`1793897298`、`1783255495` 三份原文件，共 14 段、153 步。
 
 1. `0x515dc0` 先在 `0x515df0` 调播放器 `0x3d7380`。只读一次时钟计数，按文件顺序经 `0x3e2830` 直接派发连续的 `tick <= 采样值` 事件。遇到首条未来事件就停。状态能立刻改变，同时产生的队列项可留到后续帧。即使已到 EOF 也会把采样值写回播放器。
 2. `0x515df8` 经槽 `0x9bc468` 调客户端 `0x518400`。`0x519450` 判定距离上一次进度严格超过 16,666,666 ns 才执行 `0x518240` 和 `0x3d3630`，随后重新判断。每步处理队列，帧内不重新运行播放器。`equal` 在恰好一个周期时没有推进，再过 1 ns 进一拍。
 3. `catchup` 在 tick 3 恢复，300 ms 后一帧补 18 拍到 21。该帧播放器仍是 3。墙钟不动再跑一帧，才派发 tick 4 和 7 的两条事件，队列积压 2 项。已去掉曾经每帧最多 12 步和超限重设时基的逻辑。
 4. `0x3d7270`、`0x3d6080`、`0x3d7630` 分别暂停、切换、查询。冻结时刻纳秒字段为 `1_000_000_000` 表示没有冻结时刻。暂停时已经到期的步骤仍能执行。
 
-〔观测〕轨迹共 57 帧、187 次到期判断、62 次区间注入、1,269 次直接派发、2,993 次注入内的时钟单步、2,244 次客户端单步和 6,438 次队列处理。测试分别走后端与独立客户端入口，对照每次派发的下标、种类和两个计数器，以及每步游标、时基、累计时长、冻结时刻、客户端步数、状态、两级队列长度、名称与效果数量。原函数各调用点的计数用于解释轨迹。未逐字段比对所有管理器内部状态或画面。
+〔观测〕轨迹共 68 帧、217 次到期判断、66 次区间注入、1,317 次直接派发、2,996 次注入内的时钟单步、2,272 次客户端单步和 6,484 次队列处理。测试分别走后端与独立客户端入口，对照每次派发的下标、种类和两个计数器，以及每步游标、时基、累计时长、冻结时刻、客户端步数、状态、[待发士兵名单](#77-轨迹裁剪与计算确认)、两级队列长度、名称与效果数量。原函数各调用点的计数用于解释轨迹。未逐字段比对所有管理器内部状态或画面。
 
 ### 31.3 跳转和逐帧播放的区别
 
@@ -2182,3 +2182,30 @@ xvfb-run -a -s "$screen" python3 tools/entity_raster.py check "$work/new" --refe
 ```
 
 采集器向独立用户目录只放入这一份回放。复原端走 `live_start_replay_path`，跳到实测暂停时刻，额外检查靶子皮肤节点的可见状态及另两层缺席。无头回归见 `client/tools/entity_replay_check.gd`。
+
+## 77. 轨迹裁剪与计算确认
+
+〔观测〕下行 `FunctionPoints`(37) 经过两条路径。直接分派在 `GraphwarRemoteEventHandler::handle_function_points_event` 查函数和队伍。有任一项缺失时，两个查询仍然发生，随后停止。齐全时按模式算点，按队伍方向裁剪，写回函数表。另有订阅者 `GraphwarGameStateManager::handle_function_points`（Linux `0x4758b0`）在处理队列时按**士兵号**摘除 `pending_fire`。它只接受状态 3 和 4，表空就发 `FunctionsCalculated`(38)。
+
+〔逐位〕Linux `0x3e2d5a / 0x3e44aa → 0x3cae50`，Android `0x3e7234 / 0x3e8754 → 0x3bc244`。Mac 四版双架构均有两处调用，两个 `Vec<Vector2D<f64>>::retain` 闭包同址。2.0.60 x86_64 为 `0x18cf1d / 0x18e9bb → 0xd9f50`，arm64 为 `0x92060 / 0x93720 → 0x99c4c`。[十组输入](../fixtures/function_sync_truth.jsonl)在上述十份原版代码上得到相同的向量长度、点序和坐标位型。Team1 取 `start_x ≤ x ≤ end_x`，Team2 交换端点。反向区间、NaN 端点不留点，x 为 NaN 的点也被剔除。±0 相等，y 的 NaN 载荷原样保留。Rust 测试在两队各跑一遍。输入直接给裁剪器，另有 [Linux 完整分派](../fixtures/remote_dispatch_truth.jsonl)中的六例以受控采样结果核对查询、方向和写回。
+
+〔观测〕上行 38 的发送方由连接提供。`GraphwarGameStateManager::set_function_calculated` 只在状态 4 按**连接号**从 `sync_waiting` 去掉全部匹配项。Linux `0x3dfe70` 查状态，`0x3e1675` 写回长度，表空（含原本就空）在 `0x3e1688` 调 `execute_results`。[上行夹具](../fixtures/client_remote_dispatch_truth.jsonl)中的 14 例覆盖其他七个状态及留项、重复和空表。2.0.57、60 两架构的上行分派均直达带有该闭包名的 `Vec<u32>::retain`。2.0.60 x86_64 `0x189e14 → 0xda180`、arm64 `0x8f9e0 → 0x99e58`。其中还有断线、移除实体等别名，断线有独立的服务端条件。〔推断〕根据分派侧的列表偏移及使用者分配父方法。原始参数形式与是否返回值未知。两个闭包父方法没有单独计为 Linux 实现入口。
+
+〔观测〕[回放夹具](../fixtures/replay_player_truth.jsonl)的三组 `sync_` 输入完全相同。17 条事件中 tick 4 收到 37，紧跟状态 4，tick 10 切换到状态 5。Linux 在 `0x4758b0` 入口记录状态和待发名单。表末列是处理至执行阶段后的名单，两种复原入口逐步核对。
+
+| 路径 | 订阅者读到的状态 | 入口待发 | 执行阶段待发 |
+|---|---|---|---|
+| `sync_seek` 跳到下一检查点，逐条处理队列 | 3 计算中 | 空 | 107 |
+| `sync_play` 先派发到 4，再推进到 10 | 4 同步中 | 107 | 空 |
+| `sync_skip` 一帧读入到 10，之后进一拍 | 5 执行中 | 107 | 107 |
+
+跳转时，状态 4 重填名单发生在处理 37 之后。分帧播放时，重填在前，随后处理 37。跳过同步阶段时，处理 37 已错过可摘除的状态。测试没有渲染画面。比较待机环时要同时记录播放入口和帧间隔。
+
+```bash
+PY=.reference/venv/bin/python
+for t in function_sync remote_dispatch client_remote_dispatch replay_player; do
+    "$PY" "tools/${t}_oracle.py" --check
+done
+cargo test --offline --test remote_dispatch_truth --test client_remote_dispatch_truth --test gsm_c2s_e2e_truth
+cargo test --offline --lib backend_clock_queue_and_manager_state_follow_original -- --nocapture
+```

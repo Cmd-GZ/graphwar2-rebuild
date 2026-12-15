@@ -56,6 +56,8 @@ class Backend(ClientRuntime):
         self.client = b + 0x1e0
         self.trace(0x514d80, self.ready)
         self.trace(0x3e2830, self.dispatch)
+        self.trace(0x4758b0, self.points)
+        self.points_at = []
         for _, end in BUTTONS.values():
             self.hook(end, lambda uc: 0)
         self.calls = []
@@ -80,6 +82,14 @@ class Backend(ClientRuntime):
         tag = self.rq(uc.reg_read(DI)) - HIGH
         self.events.append([self.rq(self.backend + 8), tag,
                             self.u32(self.tick + 64), self.u32(self.backend + 88)])
+
+    def pending_fire(self):
+        p, n = self.rq(self.gsm + 80), self.rq(self.gsm + 88)
+        return [self.u32(p + 4 * i) for i in range(n)]
+
+    def points(self, uc, pc):
+        assert uc.reg_read(DI) == self.gsm
+        self.points_at.append((self.rd(self.gsm + 288, 1)[0], self.pending_fire()))
 
     def observe(self, uc, pc):
         if pc == 0x3d3630:
@@ -133,6 +143,7 @@ class Backend(ClientRuntime):
                       cursor=self.rq(b + 8) if self.rq(b) else None,
                       tick=self.u32(b + 88), clock=self.u32(self.tick + 64),
                       state=self.rd(self.gsm + 288, 1)[0],
+                      pending_fire=self.pending_fire(),
                       queued=self.rq(self.queue + 48), staged=self.rq(self.queue + 72),
                       names=self.rq(self.registry[19][-1] + 72),
                       effects=self.rq(self.registry[13][-1] + 72),
@@ -181,6 +192,29 @@ def cases():
     yield 'reply', [(0, setup), (2, waiting), (3, execute),
                     (3, {'TickReply': dict(current_tick=20)}), (9, end)], [
         frame, frame, toggle, late, frame, prev, frame, step]
+    # Same events, three drain points for the tag-37 subscriber.
+    phase = [
+        (0, setup), (1, execute),
+        (2, {'TurnModeInfo': {'turn_mode': 'SequentialTurns'}}),
+        (2, {'PlayerInfo': dict(player_id=101, connection_id=15)}),
+        (2, {'TeamInfo': dict(entity_id=101, team='Team1')}),
+        (2, {'SoldierInfo': dict(soldier_id=107, player_id=101)}),
+        (2, {'TeamInfo': dict(entity_id=107, team='Team1')}),
+        (2, {'TurnInfo': dict(player_id=101, soldier_id=107)}),
+        (2, waiting),
+        (4, {'FunctionInfo': dict(owner_id=107, function='0', corrected_function=None)}),
+        (4, {'FunctionFire': dict(soldier_id=107)}),
+        (4, 'CalculatingResults'),
+        (4, {'FunctionPoints': dict(owner_id=107, start_x=0., start_y=0., end_x=.1)}),
+        (4, 'SynchronizingResults'),
+        (10, {'FunctionActive': dict(owner_id=107, active_tick=67)}),
+        (10, execute),
+        (120, end),
+    ]
+    yield 'sync_seek', phase, [frame, forward, frame]
+    yield 'sync_play', phase, [frame, toggle, ('frame', 50_000_000), frame,
+                               ('frame', 100_000_000), frame]
+    yield 'sync_skip', phase, [frame, toggle, ('frame', 150_000_000), frame, ('frame', 20_000_000)]
     for name in ('1782763999', '1793897298', '1783255495'):
         yield name, None, [frame, toggle, late, frame, forward, prev, frame, first,
                            frame, forward, forward, frame, step, frame]
@@ -203,6 +237,10 @@ def scripts():
                     for row in rows]
         steps = [elf.start(data)]
         steps.extend(elf.step(op, dt) for op, dt in ops)
+        if name.startswith('sync_'):
+            expected = {'sync_seek': (3, []), 'sync_play': (4, [107]), 'sync_skip': (5, [107])}
+            assert elf.points_at == [expected[name]], (name, elf.points_at)
+            print(name, '0x4758b0 entry', elf.points_at, 'final', steps[-1]['pending_fire'])
         yield dict(case=name, rows=rows, steps=steps)
 
 
