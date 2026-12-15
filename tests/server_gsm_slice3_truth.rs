@@ -513,8 +513,8 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
     assert_eq!(requests, 1);
     // 0x451a99 上报端口时 Setup 尚在队列，第一次 0x451bdf 才更新房间信息。
     assert_eq!(handle.room_info.lock().unwrap().room_name, "Slice3 Loopback");
-    assert_eq!(ids, [client_rc.borrow().connection_id]);
-    assert_eq!(client_rc.borrow().connected, 1);
+    assert_eq!(ids, [client_rc.borrow().connection_id.unwrap()]);
+    assert!(client_rc.borrow().connection_id.is_some());
     assert!(client_rc.borrow().latched);
     client.disconnect();
     assert_eq!(
@@ -687,9 +687,9 @@ fn client_connection_handler_failed_tick_sets_real_gsm_to_disconnected() {
     let addr: SocketAddr = "[::1]:44444".parse().unwrap();
     let handler_rc = GraphwarClientConnectionHandler::<TcpStream>::new(
         &mut ev_handler,
-        addr,
         Rc::clone(&ev_queue),
         Rc::downgrade(&modules),
+        addr,
     );
     *handler_rc.borrow().state.lock().unwrap() = ConnectionState::Failed;
     handler_rc.borrow_mut().tick();

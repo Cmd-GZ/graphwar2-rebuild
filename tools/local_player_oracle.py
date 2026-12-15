@@ -13,7 +13,7 @@ from linux_oracle import ROOT, LinuxOracle, fixture_mode, jsonl
 from macos_closures import direct_calls
 from macos_history import load, require, tsv
 from macos_machine import MachMachine, mac_imports
-from manager_callbacks import check_wrong_tag, seed_map
+from manager_callbacks import check_wrong_tag, handler_inputs, seed_map
 from manager_constructor_oracle import ArmClient, Constructors, X86Client
 
 OUT = ROOT / 'fixtures/local_player_truth.jsonl'
@@ -67,11 +67,8 @@ def constructor(vm, arch, image=None):
     hook = vm.uc.hook_add(UC_HOOK_CODE, fill, begin=pc, end=pc)
     try:
         if image:
-            q, h, container, cfg, ctrl = [vm.alloc(n) for n in (88, 56, 72, 160, 32)]
-            vm.wr(ctrl, b'\xff' * 32)
-            vm.wr(q, struct.pack('<11Q', 2, 1, 0, 16, vm.alloc(16*72), 15, 0, 0, 8, 0, 0))
-            vm.wr(h, struct.pack('<7Q', q, ctrl, 0, 0, 0, 13, 22))
-            vm.wr(container, struct.pack('<9Q', 1, 2, 0, ctrl, 0, 0, 0, 12, 22))
+            h, q, container = handler_inputs(vm)
+            cfg = vm.alloc(160)
             vm.wr(cfg, struct.pack('<3Q', 2, 1, 0))
             rc = vm.invoke(new, h, q, container, cfg)
             require(vm.rq(h + 32) == 3, 'Mac callbacks')

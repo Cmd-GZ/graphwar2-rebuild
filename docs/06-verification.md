@@ -2456,3 +2456,26 @@ cargo test --offline --test graphwar_local_player_manager --test game_client_tru
 〔观测〕`0x51a570` 先保存连接号，发 8 后清旧 ID。`0x519f40` 只接受本连接的玩家，先追加 ID，只有追加前为空才检查机器人和配置。首位是机器人也会占位，后到的真人不再发资料。`0x51a610` 会删除所有同 ID 项。列表清空后，再到的第一名玩家重新经过这些检查。此处机器人先到是合成输入，正式房间是否会自然出现此时序仍待实测。
 
 〔逐位〕依次核对 59、50、52、54 的字符串和 ID，原串预留 17 字节额外容量，事件另持仅含实际长度的副本。66 的三字为 `[1, level, player_id]`，无存档时为 `Some(0)`。〔观测〕监测两个 RefCell 的借用字，前四条逐条借用队列再借用配置，先释放配置再释放队列。`0x51a408` 读档时两处都已释放，电脑玩家模块的 Rc 还在，表的借用已结束。复原端实机三条回调只捕获 Weak，独立回环可替换读档函数，无 Godot 的默认构建按无存档处理。
+
+## 89. 循环引用构造和客户端握手
+
+```bash
+.reference/venv/bin/python tools/cyclic_sites.py --check
+.reference/venv/bin/python tools/connection_option.py --check
+.reference/venv/bin/python tools/client_connection_oracle.py --check
+.reference/venv/bin/python tools/global_triage.py --self-check
+.reference/venv/bin/python tools/test_global_triage.py
+cargo test --offline --test client_connection_truth --test graphwar_client_connection_handler --test game_client_truth
+```
+
+〔观测〕`fixtures/cyclic_sites.tsv` 逐行记录 `Rc::new_cyclic_in` 的调用。Linux 先确认 `0x3c30c1` 引用 `0x9bac98 → 0x3c2530`，再核对 16 个 FDE 的完整直接调用集合及相对重定位槽。Android 2.0.60 的 21 个未裁剪符号落在 16 个地址，两个 ELF 各有 22 处直接调用。Mac 列记作 `调用点>特化入口:字节数`。四版双架构共核实 145 条对应关系，缺项保留横线。另有时钟、特效管理器的 Mac 类型符号，未据此补造 ELF 起点。
+
+〔逐位〕分别从各入口执行至首次分配，两个 ELF 的 16 组大小相同，对齐均为 8。包含 24 B 的 Rc 与 RefCell 头。Mac 2.0.53、54 回放控制器分配 168 B，2.0.57、60 分配 184 B。这里仅比较分配参数，未对所有构造器执行完整初始化。〔观测〕`0x522890` 和 `0x4181e8` 各被段位、玩家、士兵、靶子、实体特效和电脑玩家六个构造器调用，分配 96 B。Android 同址的六个散列值未逐一分配给具体类型。函数管理器 `0x5236e0` 在服务端 `0x4510af` 和客户端 `0x517b9f` 各有一处调用，分配 56 B。
+
+〔观测〕Linux 三个有项目行号的特化 `0x522070`、`0x523410`、`0x5238c0` 仍在原 F3。其余 13 个归 `L6-cyclic / spec-rc`。这批包含原先由邻居传播推断为游戏缺失候选的 `0x522890`、`0x522b50` 和由字符串推断为 Godot 胶水的 `0x523c20`。实现入口数不变。
+
+〔观测〕另执行 Linux `0x4599f0 → 0x5224f0`、Android `0x48b048 → 0x4188dc` 及八份 Mac 的客户端连接构造器。实参依次为事件处理器、队列、模块容器、地址。地址用 32 个各不相同的字节标记，只核对复制，不发起连接。136 B 分配中本体 112 B，返回时强计数 1、含隐式弱引用的弱计数 28。遍历实际两级表核对 26 个订阅的序号、标签、Weak 和虚表。
+
+〔逐位〕在构造器下方的临时栈分别预填 `0xa5` 和 `0x5a`。返回时本体 +0 的四字节均为零，+4 的四字节在 Linux 和 Android 保留填充图案，八份 Mac 均为 1。〔推断〕按 `Option<u32>` 表示握手结果，缺省时不读载荷。Linux `0x459962/0x459968` 写入有效标志和连接号，错误标签到 `0x459980`。
+
+〔观测〕`fixtures/connection_option_truth.jsonl` 用无套接字的处理器，注入传输状态，分别调用真实握手、时钟、转发槽和 `disconnect`。14 步在十份映像、两种填充值下相同。传输状态变 2 后首个 tick 发 4，再次 tick 不重发。请求中的两个版本串按各自原包检查。主动断开后传输状态回到 0，握手 ID 和一次性闩锁都保持，连接号 0 仍是有效值。正常重连由 `connect` 重置闩锁，见 §27。Mac 锁调用限单线程无争用。复原端基础构造用 `WeakCaller::call_0` 调时钟，24 个转发回调直接传事件。带调试接收摘要的传输仍额外捕获观察器。

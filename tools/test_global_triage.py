@@ -107,6 +107,26 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gt.retain_entries(self.ctx, self.starts, self.cov, rows)
 
+    def test_cyclic_sites_and_shared_bodies(self):
+        entries = gt.read_tsv(gt.cyclic_sites.OUT, False)
+        actual = gt.cyclic_entries(self.ctx, self.starts, self.cov, entries)
+        self.assertEqual({a for a, r in self.rows.items() if r["layer"] == "L6-cyclic"}, set(actual))
+        self.assertEqual(len(actual), 13)
+        self.assertEqual({row["sub"] for row in actual.values()}, {"spec-rc"})
+        self.assertEqual(len([r for r in entries if r["linux"] == "0x522890"]), 6)
+        self.assertIn("GraphwarSoldierManager", actual[0x522890]["evid"])
+        self.assertIn("0x517b9f", actual[0x5236e0]["evid"])
+        self.assertIn("0x4510af", actual[0x5236e0]["evid"])
+        bad = [entries[1:], entries + entries[:1]]
+        for key, value in (("caller", "0x1"), ("owner", "GraphwarRankManager"),
+                           ("module", "graphwar_rank_manager"), ("closure", "1"),
+                           ("android_aliases", "6"), ("allocation", "68"),
+                           ("2.0.60_arm64", "0x1>0x2:68")):
+            bad.append([{**entries[0], key: value}, *entries[1:]])
+        for rows in bad:
+            with self.assertRaises(ValueError):
+                gt.cyclic_entries(self.ctx, self.starts, self.cov, rows)
+
     def test_turn_key_aliases_and_table(self):
         entries = gt.read_tsv(gt.turn_sites.OUT, False)
         actual = gt.turn_entries(self.ctx, self.starts, self.cov, entries)

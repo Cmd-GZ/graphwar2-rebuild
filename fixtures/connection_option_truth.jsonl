@@ -1,0 +1,14 @@
+{"op":"initial","value":0,"connection":null,"state":0,"latch":0,"out":[]}
+{"op":"disconnect","value":0,"connection":null,"state":0,"latch":0,"out":[]}
+{"op":"state","value":1,"connection":null,"state":1,"latch":0,"out":[]}
+{"op":"tick","value":17,"connection":null,"state":1,"latch":0,"out":[]}
+{"op":"state","value":2,"connection":null,"state":2,"latch":0,"out":[]}
+{"op":"tick","value":18,"connection":null,"state":2,"latch":1,"out":[4]}
+{"op":"tick","value":19,"connection":null,"state":2,"latch":1,"out":[]}
+{"op":"forward","value":1,"connection":null,"state":2,"latch":1,"out":[]}
+{"op":"ack","value":0,"connection":0,"state":2,"latch":1,"out":[]}
+{"op":"disconnect","value":0,"connection":0,"state":0,"latch":1,"out":[]}
+{"op":"tick","value":20,"connection":0,"state":0,"latch":1,"out":[]}
+{"op":"ack","value":4294967295,"connection":4294967295,"state":0,"latch":1,"out":[]}
+{"op":"ack","value":92,"connection":92,"state":0,"latch":1,"out":[]}
+{"op":"disconnect","value":0,"connection":92,"state":0,"latch":1,"out":[]}

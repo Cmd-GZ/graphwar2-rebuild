@@ -89,6 +89,7 @@ sys.path.insert(0, HERE)
 
 import addr_probe as ap  # noqa: E402
 import retain_sites  # noqa: E402
+import cyclic_sites  # noqa: E402
 import contact_sites  # noqa: E402
 import turn_sites  # noqa: E402
 import parser_sites  # noqa: E402
@@ -980,6 +981,10 @@ def observed_entries(ctx, starts, cov):
     if set(retained).intersection(out):
         raise ValueError("retain 特化与其它 L6 证据重叠")
     out.update(retained)
+    cyclic = cyclic_entries(ctx, starts, cov, read_tsv(cyclic_sites.OUT, False))
+    if set(cyclic).intersection(out):
+        raise ValueError("Rc 构造特化与其它 L6 证据重叠")
+    out.update(cyclic)
     contacts = contact_entries(ctx, starts, cov, read_tsv(contact_sites.OUT, False))
     if set(contacts).intersection(out):
         raise ValueError("命中排序和哈希特化与其它 L6 证据重叠")
@@ -1085,6 +1090,27 @@ def turn_entries(ctx, starts, cov, rows):
             layer="L6-turn", module="—", name=name, attributed="entry",
             evid=(f"观测 {roles}。Linux 直接调用或 GOT 调用共 {visits} 次，"
                   "Mac 具名实例与两份 ELF 的返回值检查见 tools/turn_initialization_oracle.py"))
+    return out
+
+
+def cyclic_entries(ctx, starts, cov, rows):
+    cyclic_sites.validate(ctx, rows)
+    out = {}
+    for addr, (arm, size, _) in cyclic_sites.LINKS.items():
+        if addr not in starts or ((addr in cov) != (addr in cyclic_sites.LOCATION)):
+            raise ValueError(f"{addr:#x} Rc 构造入口与 Location 表不符")
+        if addr in cov:
+            if cov[addr]["bucket"] != "F3":
+                raise ValueError(f"{addr:#x} Rc 构造入口与手写函数冲突")
+            continue
+        records = [r for r in rows if int(r["linux"], 16) == addr]
+        owners = list(dict.fromkeys(r["owner"].split("/")[0] for r in records))
+        evidence = "、".join(r["site"] for r in records)
+        out[addr] = dict(
+            cls=CLS_STD, sub="spec-rc", layer="L6-cyclic", module="—",
+            name="alloc::rc::Rc<T,A>::new_cyclic_in", attributed="entry",
+            evid=(f"观测 Linux 调用 {evidence}，首次分配 {size} B，与 Android {arm:#x} 一致。"
+                  f"Mac 具名闭包所属类型 {'、'.join(owners)}。见 fixtures/cyclic_sites.tsv"))
     return out
 
 
@@ -1693,6 +1719,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
         fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
+        fh.write("# L6-cyclic 为 Rc::new_cyclic_in 的 13 个表外特化，见 cyclic_sites.tsv。\n")
         fh.write("# L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。\n")
         fh.write("# L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。\n")
         fh.write("# L6-panic 为已安装的 panic 回调和按值调用入口，见 tools/panic_hook_oracle.py。\n")
@@ -3657,6 +3684,8 @@ def cmd_write_diff(old_path, path=None):
             add(n["sub"], a, n["evid"], "fixtures/manager_callbacks.tsv")
         elif n["layer"] == "L6-weak":
             add(n["sub"], a, n["evid"], "fixtures/weak_callbacks.tsv")
+        elif n["layer"] == "L6-cyclic":
+            add("std-mono", a, n["evid"], "fixtures/cyclic_sites.tsv")
         elif n["layer"] == "L6-retain":
             add("std-mono", a, n["evid"], "fixtures/retain_sites.tsv")
         elif n["layer"] == "L6-contact":

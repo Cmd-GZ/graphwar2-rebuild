@@ -586,10 +586,9 @@ pub struct ConnectThreadEnv<S> {
 /// 见上文 [`HandlerField`]；本结构体只是把那张偏移表变成真字段）。
 #[repr(C)]
 pub struct GraphwarClientConnectionHandler<S: Send> {
-    /// `+0x00`：`u32`，已握手标志（`handle_connected_to_server` 写 1；`disconnect` 判 `==1`）。
-    pub connected: u32,
-    /// `+0x04`：`u32`，服务端分的连接 id。
-    pub connection_id: u32,
+    /// 〔推断〕握手后为 Some(id)，状态字在 +0，载荷在 +4。
+    /// 构造时 +4 在两份 ELF 上随预填值变化，在 Mac 上为 1。见验证文档 §89。
+    pub connection_id: Option<u32>,
     /// `+0x08`：`SocketAddr`（32 字节）。
     pub addr: SocketAddr,
     /// `+0x28`：弱自句柄。原版构造返回时为隐含弱引用 + 自句柄 + 26 个闭包。
@@ -612,7 +611,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// 原版 `GraphwarClientConnectionHandler::new`（三平台唯一锚恢复）。
     ///
     /// 逐指令语义（证据档：**观测/逐位**）：
-    /// 1. 在 `Rc<RefCell<Self>>` 中初始化全部字段：`connected = 0`、`connection_id = 0`、
+    /// 1. 在 `Rc<RefCell<Self>>` 中初始化全部字段：`connection_id = None`、
     ///    `addr`、`stream = None`、`event_queue`、`modules`、`state = Disconnected`、
     ///    `join_handle = None`、`latched = false`；
     /// 2. 按精确二进制顺序向 `GraphwarEventHandler` 注册全部 26 条事件订阅：
@@ -620,25 +619,24 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     ///    最后循环注册 24 条 `FORWARDED_REQUEST_EVENTS`。
     pub fn new(
         event_handler: &mut GraphwarEventHandler,
-        addr: SocketAddr,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         modules: Weak<RefCell<GraphwarModuleContainer>>,
+        addr: SocketAddr,
     ) -> Rc<RefCell<Self>> {
-        Self::with_observer(event_handler, addr, event_queue, modules, |_| {})
+        Self::with_observer(event_handler, event_queue, modules, addr, None::<fn(&GraphwarEvent)>)
     }
 
     pub(crate) fn with_observer(
         event_handler: &mut GraphwarEventHandler,
-        addr: SocketAddr,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         modules: Weak<RefCell<GraphwarModuleContainer>>,
-        observe: impl Fn(&GraphwarEvent) + Clone + 'static,
+        addr: SocketAddr,
+        observe: Option<impl Fn(&GraphwarEvent) + Clone + 'static>,
     ) -> Rc<RefCell<Self>> {
         let handler = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
                 weak_self: weak.clone(),
-                connected: 0,
-                connection_id: 0,
+                connection_id: None,
                 addr,
                 stream: Arc::new(Mutex::new(None)),
                 event_queue,
@@ -657,7 +655,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     fn subscribe_to_events_event_handler(
         &mut self,
         handler: &mut GraphwarEventHandler,
-        observe: impl Fn(&GraphwarEvent) + Clone + 'static,
+        observe: Option<impl Fn(&GraphwarEvent) + Clone + 'static>,
     ) {
         // 0x4599d0 → 0x3d1670 → 0x459950
         let connected = self.weak_self.clone();
@@ -668,6 +666,19 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         );
         // 0x459990 → 0x3d3250 → 0x459f20
         let tick = self.weak_self.clone();
+        let Some(observe) = observe else {
+            assert!(handler.subscribe_to_payload(EVENT_TICK, move |_| {
+                WeakCaller::call_0(tick.clone(), Self::tick);
+            }));
+            for name in FORWARDED_REQUEST_EVENTS {
+                let caller = self.weak_self.clone();
+                assert!(handler.subscribe_to_payload(name, move |event| {
+                    WeakCaller::call(caller.clone(), Self::forward_event, event);
+                }));
+            }
+            return;
+        };
+        // 受控传输和 LiveGameClient 的接收摘要额外捕获观察器。
         let on_tick = observe.clone();
         assert!(handler.subscribe_to_payload(EVENT_TICK, move |_| {
             WeakCaller::call(tick.clone(), Self::tick_observed, &on_tick);
@@ -679,7 +690,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
             assert!(handler.subscribe_to_payload(name, move |event| {
                 WeakCaller::call(
                     caller.clone(),
-                    |connection, (event, observe)| connection.forward_event(event, observe),
+                    |connection, (event, observe)| connection.forward_observed(event, observe),
                     (event, &observe),
                 );
             }));
@@ -771,11 +782,11 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// 459415…45944c                            ; state 锁（Location 157:39）：写 0
     /// ```
     pub fn disconnect(&mut self) {
-        if self.connected == 1 {
+        if let Some(connection_id) = self.connection_id {
             // 0x4592f4..0x459308：合成 ConnectionRemoved{connection_id, reason: None}
             if let Some(buffer) = self.stream.lock().unwrap().as_mut() {
                 // 150:71。主动关闭时只尝试一次，忽略写错误。
-                let _ = buffer.write_event(&self.connection_removed());
+                let _ = buffer.write_event(&Self::connection_removed(connection_id));
             }
         }
         // 156:33 —— 0x4593de close(fd) / 0x4593ed `mov dword [r13+0x18],-1`：`*slot = None`
@@ -787,18 +798,24 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// `GraphwarClientConnectionHandler::forward_event` —— **x86 `0x459690`**
     /// （FDE `0x459690..0x459834`，`0x1a4` 字节；唯一 Location `255:67`）。
     ///
-    fn forward_event(&mut self, event: &QueuedEvent, observe: &impl Fn(&GraphwarEvent)) {
+    fn forward_event(&mut self, event: &QueuedEvent) {
+        self.forward_observed(event, &|_| {});
+    }
+
+    fn forward_observed(&mut self, event: &QueuedEvent, observe: &impl Fn(&GraphwarEvent)) {
         let mut guard = self.stream.lock().unwrap(); // 255:67
         let Some(buffer) = guard.as_mut() else { return };
         let event = queued_event_to_graphwar_event(event).expect("forwarded request");
-        if buffer.write_event(&event).is_err() && self.connected != 0 {
-            self.dispatch(self.connection_removed(), observe); // 0x459735
+        if buffer.write_event(&event).is_err() {
+            if let Some(connection_id) = self.connection_id {
+                self.dispatch(Self::connection_removed(connection_id), observe); // 0x459735
+            }
         }
     }
 
-    fn connection_removed(&self) -> GraphwarEvent {
+    fn connection_removed(connection_id: u32) -> GraphwarEvent {
         GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-            connection_id: self.connection_id,
+            connection_id,
             reason: None,
         })
     }
@@ -831,8 +848,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         let QueuedEvent::ConnectedToServer { connection_id } = *event else {
             panic!("explicit panic"); // 249:18
         };
-        self.connected = 1; // 0x459962
-        self.connection_id = connection_id; // 0x459968
+        self.connection_id = Some(connection_id); // 0x459962 / 0x459968
     }
 
     /// `GraphwarClientConnectionHandler::tick` —— **x86 `0x459f20`**
@@ -907,8 +923,8 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
                 Ok(Some(event)) => self.dispatch(event, observe), // 0x45a13f
                 Ok(None) | Err(ReadError::WouldBlock) => break,
                 Err(_) => {
-                    if self.connected != 0 {
-                        self.dispatch(self.connection_removed(), observe); // 0x45a19c
+                    if let Some(connection_id) = self.connection_id {
+                        self.dispatch(Self::connection_removed(connection_id), observe); // 0x45a19c
                     }
                     break;
                 }
@@ -1025,8 +1041,7 @@ mod function_bodies_tests {
         connected: u32,
     ) -> GraphwarClientConnectionHandler<FakeSock> {
         GraphwarClientConnectionHandler {
-            connected,
-            connection_id: 7,
+            connection_id: (connected == 1).then_some(7),
             addr: addr(),
             weak_self: Weak::new(),
             stream: Arc::new(Mutex::new(Some(sock_with_tx(tx, write_fails)))),
@@ -1048,14 +1063,14 @@ mod function_bodies_tests {
         h.handle_connected_to_server(&QueuedEvent::ConnectedToServer {
             connection_id: 0x1234,
         });
-        assert_eq!((h.connected, h.connection_id), (1, 0x1234));
+        assert_eq!(h.connection_id, Some(0x1234));
         // 证据：边界审计的 `Location` 行 249 是 `panic!`，所以非 7 一定 panic
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             h.handle_connected_to_server(&QueuedEvent::TickRequest);
         }))
         .is_err());
         // 失败那次不许改字段（panic 在写之前：0x45995d 跳走）
-        assert_eq!((h.connected, h.connection_id), (1, 0x1234));
+        assert_eq!(h.connection_id, Some(0x1234));
     }
 
     /// `0x4388ee mov byte [r15+0x15],3`（Err 臂）与 `0x438a0e mov byte [r15+0x15],2`（Ok 臂）。
@@ -1102,12 +1117,13 @@ mod function_bodies_tests {
     /// `0x4592eb cmp dword [rdi],1` 决定要不要发事件；`0x45944c` 无条件写 0；
     /// `0x4593ed mov dword [r13+0x18],-1` ⇒ 槽变 `None`。
     #[test]
-    fn disconnect_sends_tag6_only_when_connected_then_clears_everything() {
+    fn disconnect_sends_tag6_only_after_handshake_and_keeps_the_id() {
         // connected == 1：发一条，然后槽 None + state 0
         let tx = Arc::new(Mutex::new(Vec::new()));
         let mut h = handler(&tx, false, ConnectionState::Connected, 1);
         h.disconnect();
         assert_eq!(*h.state.lock().unwrap(), ConnectionState::Disconnected);
+        assert_eq!(h.connection_id, Some(7));
         assert!(h.stream.lock().unwrap().is_none());
         let bytes = tx.lock().unwrap().clone();
         // 帧层：2 字节大端长度 + 负载（`src/graphwar_stream_buffer.rs` §3 事实 1）
@@ -1139,7 +1155,7 @@ mod function_bodies_tests {
             let mut h = handler(&tx, fail, ConnectionState::Connected, connected);
             h.modules = Rc::downgrade(&container);
             let seen = std::cell::Cell::new(false);
-            h.forward_event(&QueuedEvent::TickRequest, &|event| {
+            h.forward_observed(&QueuedEvent::TickRequest, &|event| {
                 assert!(matches!(event, GraphwarEvent::ConnectionRemoved(e)
                     if e.connection_id == 7 && e.reason.is_none()));
                 assert!(!seen.replace(true));

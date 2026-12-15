@@ -81,8 +81,7 @@ fn server_and_capture_offsets() {
 fn enter_room(client: &mut GraphwarGameClient) -> bool {
     let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
     let players = client.get_module::<GraphwarPlayerManager>();
-    handler.borrow_mut().connected = 1;
-    handler.borrow_mut().connection_id = 17;
+    handler.borrow_mut().connection_id = Some(17);
     assert_eq!(players.borrow_mut().players.insert(21, 17), None);
     true
 }

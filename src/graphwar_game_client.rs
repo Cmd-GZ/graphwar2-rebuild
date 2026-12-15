@@ -1071,7 +1071,7 @@ impl GraphwarGameClient {
         addr: Option<std::net::SocketAddr>,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
     ) -> Self {
-        Self::with_transport::<std::net::TcpStream>(addr, config, None, |_| {})
+        Self::build::<std::net::TcpStream>(addr, config, None, None::<fn(&crate::graphwar_event::GraphwarEvent)>)
     }
 
     /// 同一构造路径。传输泛型用于重放原版套接字读写，观察器只接收临时借用。
@@ -1081,21 +1081,31 @@ impl GraphwarGameClient {
         level_override: Option<Box<dyn Fn() -> Option<u32>>>,
         observe: impl Fn(&crate::graphwar_event::GraphwarEvent) + Clone + 'static,
     ) -> Self {
+        Self::build::<S>(addr, config, level_override, Some(observe))
+    }
+
+    fn build<S: Transport + Send + 'static>(
+        addr: Option<std::net::SocketAddr>,
+        config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
+        level_override: Option<Box<dyn Fn() -> Option<u32>>>,
+        observe: Option<impl Fn(&crate::graphwar_event::GraphwarEvent) + Clone + 'static>,
+    ) -> Self {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         modules
             .borrow_mut()
             .add_module(GraphwarTickHandler::new(&mut handler, queue.clone())); // 0x517897
-        modules
-            .borrow_mut()
-            .add_module(GraphwarClientConnectionHandler::<S>::with_observer(
-                &mut handler,
-                addr.unwrap_or_else(|| (std::net::Ipv6Addr::LOCALHOST, 0).into()),
-                queue.clone(),
-                Rc::downgrade(&modules),
-                observe,
-            )); // 0x5178d6
+        let endpoint = addr.unwrap_or_else(|| (std::net::Ipv6Addr::LOCALHOST, 0).into());
+        let connection = match observe {
+            None => GraphwarClientConnectionHandler::<S>::new(
+                &mut handler, queue.clone(), Rc::downgrade(&modules), endpoint,
+            ),
+            Some(receive) => GraphwarClientConnectionHandler::<S>::with_observer(
+                &mut handler, queue.clone(), Rc::downgrade(&modules), endpoint, Some(receive),
+            ),
+        };
+        modules.borrow_mut().add_module(connection); // 0x5178d6
         let container = Rc::downgrade(&modules);
         let local = match level_override {
             None => GraphwarLocalPlayerManager::new(&mut handler, queue.clone(), container, config),
@@ -1475,12 +1485,10 @@ impl GraphwarGameClient {
     pub fn request_add_bot(&mut self, level: u32) -> bool {
         let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
         let handler = handler.borrow_mut();
-        if handler.connected as u8 == 0 {
-            return false;
-        }
+        let Some(connection_id) = handler.connection_id else { return false };
         self.event_queue.borrow_mut().add_event(
             crate::graphwar_event_queue::QueuedEvent::NewBotRequest {
-                connection_id: handler.connection_id,
+                connection_id,
                 level,
             },
         );
@@ -1563,12 +1571,10 @@ impl GraphwarGameClient {
     pub fn send_chat_message(&mut self, message: String) -> bool {
         let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
         let handler = handler.borrow_mut();
-        if handler.connected == 0 {
-            return false;
-        }
+        let Some(connection_id) = handler.connection_id else { return false };
         self.event_queue.borrow_mut().add_event(
             crate::graphwar_event_queue::QueuedEvent::ChatMessageRequest {
-                entity_id: handler.connection_id,
+                entity_id: connection_id,
                 message,
             },
         );
@@ -1647,11 +1653,11 @@ impl GraphwarGameClient {
             let connection = self.get_module::<GraphwarClientConnectionHandler<S>>();
             {
                 let handler = connection.borrow_mut();
-                if handler.connected as u8 != 0 {
+                if let Some(connection_id) = handler.connection_id {
                     let players = self.get_module::<GraphwarPlayerManager>();
                     if !players
                         .borrow_mut()
-                        .get_players_from_connection(handler.connection_id)
+                        .get_players_from_connection(connection_id)
                         .is_empty()
                     {
                         return true;
@@ -1740,8 +1746,8 @@ mod f3_landing_tests {
             if let Some(index) = row["index"].as_u64() {
                 assert_eq!(add_bot_value(&format!("add_bot_{index}")), Some(level));
             }
-            handler.borrow_mut().connected = row["connected"].as_bool().unwrap() as u32;
-            handler.borrow_mut().connection_id = row["connection_id"].as_u64().unwrap() as u32;
+            handler.borrow_mut().connection_id = row["connected"].as_bool().unwrap()
+                .then_some(row["connection_id"].as_u64().unwrap() as u32);
             local.borrow_mut().connection_id = row["local"].as_bool().unwrap()
                 .then_some(row["local_id"].as_u64().unwrap() as u32);
             client.event_queue.borrow_mut().add_event(QueuedEvent::GameStartRequest);
@@ -1809,8 +1815,7 @@ mod f3_landing_tests {
         let mut client = after_initial_state();
         let handler = client.modules.borrow()
             .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>().unwrap();
-        handler.borrow_mut().connected = 1;
-        handler.borrow_mut().connection_id = 232;
+        handler.borrow_mut().connection_id = Some(232);
         assert!(client.send_chat_message("hi".into()));
         let item = client.event_queue.borrow_mut().pop_entry().unwrap();
         assert_eq!(item.wire_tag(), 70);
@@ -1869,8 +1874,7 @@ mod f3_landing_tests {
         let second = GraphwarGameClient::new(None, None);
         let old = first.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
         let new = second.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
-        new.borrow_mut().connected = 1;
-        new.borrow_mut().connection_id = 7;
+        new.borrow_mut().connection_id = Some(7);
         first.get_module::<GraphwarPlayerManager>().borrow_mut().players.insert(1, 7);
         let mut slept = 0;
         assert!(first.wait_for_players::<TcpStream>(|core| {

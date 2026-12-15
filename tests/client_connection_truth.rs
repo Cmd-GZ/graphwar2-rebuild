@@ -27,8 +27,8 @@ use serde_json::{json, Value};
 fn linux_offsets_and_connect_capture() {
     type C = GraphwarClientConnectionHandler<TcpStream>;
     assert_eq!(size_of::<C>(), 112);
-    assert_eq!(offset_of!(C, connected), 0);
-    assert_eq!(offset_of!(C, connection_id), 4);
+    assert_eq!(offset_of!(C, connection_id), 0);
+    assert_eq!(size_of::<Option<u32>>(), 8);
     assert_eq!(offset_of!(C, addr), 8);
     assert_eq!(offset_of!(C, weak_self), 40);
     assert_eq!(offset_of!(C, stream), 48);
@@ -284,8 +284,12 @@ fn run(case: &Value) {
         }
         let c = c.borrow();
         let gsm = gsm.borrow();
-        assert_eq!(c.connected, row["connected"], "{label}");
-        assert_eq!(c.connection_id, row["id"], "{label}");
+        let id = match row["connected"].as_u64() {
+            Some(0) => None,
+            Some(1) => Some(row["id"].as_u64().unwrap() as u32),
+            _ => panic!("invalid handshake flag"),
+        };
+        assert_eq!(c.connection_id, id, "{label}");
         assert_eq!(c.latched, row["latch"], "{label}");
         assert_eq!(c.get_connection_state().as_u8(), row["state"], "{label}");
         assert_eq!(c.join_handle.is_some(), row["handle"], "{label}");
@@ -484,8 +488,7 @@ fn wait_uses_the_current_connection_and_checks_its_players_before_each_frame() {
         let apply = |state: &Value| {
             let (connected, id, entries): (u32, u32, Vec<(u32, u32)>) =
                 serde_json::from_value(state.clone()).unwrap();
-            handler.borrow_mut().connected = connected;
-            handler.borrow_mut().connection_id = id;
+            handler.borrow_mut().connection_id = (connected == 1).then_some(id);
             players.borrow_mut().players = entries.into_iter().collect();
         };
         apply(&states[0]);
@@ -576,8 +579,8 @@ fn linux_wait_runs_the_real_clock_stream_and_managers_until_level_setup() {
                 assert_eq!(
                     json!([
                         clock.borrow().current_tick(),
-                        h.connected,
-                        h.connection_id,
+                        u32::from(h.connection_id.is_some()),
+                        h.connection_id.unwrap_or_default(),
                         players.borrow().players.len()
                     ]),
                     expected[i as usize],
@@ -606,4 +609,52 @@ fn linux_wait_runs_the_real_clock_stream_and_managers_until_level_setup() {
         assert_eq!(io.writes, want.concat(), "{}", row["name"]);
     }
     assert_eq!(count, 5);
+}
+
+#[test]
+fn handshake_id_survives_transport_teardown_in_the_original_slots() {
+    use gw2_rebuild::graphwar_client_connection_handler::ConnectionState;
+    use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+    use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+    let q = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut h = GraphwarEventHandler::with_queue(q.clone());
+    let addr = "[::1]:44982".parse().unwrap();
+    let c = GraphwarClientConnectionHandler::<TcpStream>::new(
+        &mut h, q.clone(), Default::default(), addr,
+    );
+    assert_eq!(c.borrow().addr, addr);
+    assert_eq!(h.subscriber_count("connected_to_server_event"), 1);
+    assert_eq!(Rc::weak_count(&c), 27);
+    for line in include_str!("../fixtures/connection_option_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let value = row["value"].as_u64().unwrap() as u32;
+        let input = match row["op"].as_str().unwrap() {
+            "initial" => None,
+            "state" => {
+                *c.borrow().state.lock().unwrap() = ConnectionState::from_u8(value as u8).unwrap();
+                None
+            }
+            "disconnect" => {
+                c.borrow_mut().disconnect();
+                None
+            }
+            "tick" => Some(QueuedEvent::TickEvent { current_tick: value }),
+            "ack" => Some(QueuedEvent::ConnectedToServer { connection_id: value }),
+            "forward" => Some(QueuedEvent::TickRequest),
+            op => panic!("unexpected {op}"),
+        };
+        if let Some(event) = input {
+            q.borrow_mut().add_event(event);
+            assert!(h.process_next_event().unwrap().1);
+        }
+        let guard = c.borrow();
+        let events = q.borrow_mut().drain_entries();
+        let tags: Vec<_> = events.iter().map(QueuedEvent::wire_tag).collect();
+        assert_eq!(json!(tags), row["out"], "{row}");
+        assert_eq!(json!(guard.connection_id), row["connection"], "{row}");
+        assert_eq!(u8::from(guard.latched), row["latch"], "{row}");
+        assert_eq!(guard.get_connection_state().as_u8(), row["state"], "{row}");
+        assert!(guard.stream.try_lock().unwrap().is_none());
+        assert_eq!(Rc::weak_count(&c), 27);
+    }
 }

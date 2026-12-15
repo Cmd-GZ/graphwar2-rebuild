@@ -1255,8 +1255,7 @@ impl FakeSetupHost {
         modules.get_module::<GraphwarGameStateManager>().unwrap().borrow_mut().lock = lock;
         let link = modules.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>().unwrap();
         let mut link = link.borrow_mut();
-        link.connected = u32::from(connection.is_some());
-        link.connection_id = connection.unwrap_or_default();
+        link.connection_id = connection;
     }
 
     fn requests_on_wire(&self) -> serde_json::Value {

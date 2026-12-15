@@ -98,7 +98,7 @@ def mac_imports(e, *, random_bytes=None, mutexes=None):
                 mutexes[a] = False
             elif symbol == '_pthread_mutexattr_destroy':
                 attrs.remove(a)
-            elif symbol == '_pthread_mutex_lock':
+            elif symbol in ('_pthread_mutex_lock', '_pthread_mutex_trylock'):
                 assert not mutexes[a]
                 mutexes[a] = True
             elif symbol == '_pthread_mutex_unlock':

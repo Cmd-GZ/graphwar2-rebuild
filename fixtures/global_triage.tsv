@@ -5,6 +5,7 @@
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
 # L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。
+# L6-cyclic 为 Rc::new_cyclic_in 的 13 个表外特化，见 cyclic_sites.tsv。
 # L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。
 # L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。
 # L6-panic 为已安装的 panic 回调和按值调用入口，见 tools/panic_hook_oracle.py。
@@ -2944,21 +2945,21 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x521ee0		0x16	0x7e	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x521ef6		0x17a	—	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
 0x522070	—	0x480	0x477	src/graphwar_play_screen_control.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
-0x5224f0		0x220	0x21d	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x522710		0x180	0x17e	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x522890		0x140	0x13d	—	—	real-missing	prop:game	L4-prop	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x5229d0		0x180	0x176	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x522b50		0x300	0x2f8	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x522e50		0x1d0	0x1d0	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x523020		0x230	0x22e	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x523250		0x1c0	0x1bb	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
+0x5224f0	alloc::rc::Rc<T,A>::new_cyclic_in	0x220	0x21d	—	entry	na:std-mono	spec-rc	L6-cyclic	1	0	观测 Linux 调用 0x459a1a，首次分配 136 B，与 Android 0x4188dc 一致。Mac 具名闭包所属类型 GraphwarClientConnectionHandler。见 fixtures/cyclic_sites.tsv
+0x522710	alloc::rc::Rc<T,A>::new_cyclic_in	0x180	0x17e	—	entry	na:std-mono	spec-rc	L6-cyclic	1	0	观测 Linux 调用 0x4693a2，首次分配 192 B，与 Android 0x4186f8 一致。Mac 具名闭包所属类型 GraphwarGraphicsManager。见 fixtures/cyclic_sites.tsv
+0x522890	alloc::rc::Rc<T,A>::new_cyclic_in	0x140	0x13d	—	entry	na:std-mono	spec-rc	L6-cyclic	6	0	观测 Linux 调用 0x454f42、0x455422、0x455772、0x465922、0x4784a2、0x47a732，首次分配 96 B，与 Android 0x4181e8 一致。Mac 具名闭包所属类型 GraphwarRankManager、GraphwarPlayerManager、GraphwarSoldierManager、GraphwarTargetManager、GraphwarEntityEffectManager、GraphwarComputerPlayerManager。见 fixtures/cyclic_sites.tsv
+0x5229d0	alloc::rc::Rc<T,A>::new_cyclic_in	0x180	0x176	—	entry	na:std-mono	spec-rc	L6-cyclic	1	0	观测 Linux 调用 0x4507b0，首次分配 152 B，与 Android 0x419734 一致。Mac 具名闭包所属类型 GraphwarServerConnectionHandler。见 fixtures/cyclic_sites.tsv
+0x522b50	alloc::rc::Rc<T,A>::new_cyclic_in	0x300	0x2f8	—	entry	na:std-mono	spec-rc	L6-cyclic	1	0	观测 Linux 调用 0x477bf7，首次分配 320 B，与 Android 0x4194e0 一致。Mac 具名闭包所属类型 GraphwarGameStateManager。见 fixtures/cyclic_sites.tsv
+0x522e50	alloc::rc::Rc<T,A>::new_cyclic_in	0x1d0	0x1d0	—	entry	na:std-mono	spec-rc	L6-cyclic	1	0	观测 Linux 调用 0x3c1fd2，首次分配 56 B，与 Android 0x419e20 一致。Mac 具名闭包所属类型 GraphwarTeamManager。见 fixtures/cyclic_sites.tsv
+0x523020	alloc::rc::Rc<T,A>::new_cyclic_in	0x230	0x22e	—	entry	na:std-mono	spec-rc	L6-cyclic	1	0	观测 Linux 调用 0x3f2372，首次分配 104 B，与 Android 0x419a7c 一致。Mac 具名闭包所属类型 GraphwarObstacleManager。见 fixtures/cyclic_sites.tsv
+0x523250	alloc::rc::Rc<T,A>::new_cyclic_in	0x1c0	0x1bb	—	entry	na:std-mono	spec-rc	L6-cyclic	1	0	观测 Linux 调用 0x3c6d3f，首次分配 48 B，与 Android 0x4198e0 一致。Mac 具名闭包所属类型 GraphwarPlanePosManager。见 fixtures/cyclic_sites.tsv
 0x523410	—	0x2d0	0x2c1	src/graphwar_replay_control.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
-0x5236e0		0x1e0	0x1d6	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
+0x5236e0	alloc::rc::Rc<T,A>::new_cyclic_in	0x1e0	0x1d6	—	entry	na:std-mono	spec-rc	L6-cyclic	2	0	观测 Linux 调用 0x4510af、0x517b9f，首次分配 56 B，与 Android 0x419c80 一致。Mac 具名闭包所属类型 GraphwarFunctionManager。见 fixtures/cyclic_sites.tsv
 0x5238c0	—	0x360	0x358	src/graphwar_audio_control.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
-0x523c20		0x1c0	0x1b8	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
-0x523de0		0x360	0x359	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x524140		0x1b0	0x1a3	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x5242f0		0x230	0x228	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
+0x523c20	alloc::rc::Rc<T,A>::new_cyclic_in	0x1c0	0x1b8	—	entry	na:std-mono	spec-rc	L6-cyclic	1	0	观测 Linux 调用 0x3efb2d，首次分配 120 B，与 Android 0x418d78 一致。Mac 具名闭包所属类型 GraphwarLobbyControl。见 fixtures/cyclic_sites.tsv
+0x523de0	alloc::rc::Rc<T,A>::new_cyclic_in	0x360	0x359	—	entry	na:std-mono	spec-rc	L6-cyclic	1	0	观测 Linux 调用 0x45479f，首次分配 96 B，与 Android 0x418acc 一致。Mac 具名闭包所属类型 GraphwarLifeManager。见 fixtures/cyclic_sites.tsv
+0x524140	alloc::rc::Rc<T,A>::new_cyclic_in	0x1b0	0x1a3	—	entry	na:std-mono	spec-rc	L6-cyclic	1	0	观测 Linux 调用 0x465632，首次分配 144 B，与 Android 0x4190c4 一致。Mac 具名闭包所属类型 GraphwarColorManager。见 fixtures/cyclic_sites.tsv
+0x5242f0	alloc::rc::Rc<T,A>::new_cyclic_in	0x230	0x228	—	entry	na:std-mono	spec-rc	L6-cyclic	1	0	观测 Linux 调用 0x4637a2，首次分配 56 B，与 Android 0x418f08 一致。Mac 具名闭包所属类型 GraphwarTurnManager。见 fixtures/cyclic_sites.tsv
 0x524520		0x37	0x132	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x524557		0x12	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x524569		0x39	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了

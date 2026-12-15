@@ -115,13 +115,19 @@ def mac_rows(vm, image, rows):
         yield local, trace, name
 
 
-def create_pair(vm, new):
-    """Create a manager with two subscriptions in a fresh real handler."""
+def handler_inputs(vm):
+    """Private queue, handler and weak container for an original constructor."""
     queue, handler, container, ctrl = [vm.alloc(n) for n in (88, 56, 72, 32)]
     vm.wr(ctrl, b'\xff' * 32)
     vm.wr(queue, struct.pack('<11Q', 2, 1, 0, 16, vm.alloc(16 * 72), 15, 0, 0, 8, 0, 0))
     vm.wr(container, struct.pack('<9Q', 1, 2, 0, ctrl, 0, 0, 0, 12, 22))
     vm.wr(handler, struct.pack('<7Q', queue, ctrl, 0, 0, 0, 13, 22))
+    return handler, queue, container
+
+
+def create_pair(vm, new):
+    """Create a manager with two subscriptions in a fresh real handler."""
+    handler, queue, container = handler_inputs(vm)
     rc = vm.invoke(new, handler, queue, container)
     require(vm.rq(rc) == 1 and vm.rq(rc + 32) == queue and vm.rq(handler + 32) == 2, 'constructor')
     return rc + 24, queue

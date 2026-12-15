@@ -391,9 +391,9 @@ fn all_connection_subscriptions_write_the_original_framed_bytes() {
     let mut h = GraphwarEventHandler::with_queue(q.clone());
     let conn = GraphwarClientConnectionHandler::<Capture>::new(
         &mut h,
-        ([127, 0, 0, 1], 0).into(),
         q.clone(),
         Default::default(),
+        ([127, 0, 0, 1], 0).into(),
     );
     assert_eq!(Rc::weak_count(&conn), 27);
     let layout = rows().nth(1).unwrap();
@@ -419,7 +419,7 @@ fn all_connection_subscriptions_write_the_original_framed_bytes() {
                 connection_id: number,
             });
             h.process_events();
-            assert_eq!(conn.borrow().connection_id, number);
+            assert_eq!(conn.borrow().connection_id, Some(number));
             conn.borrow_mut().disconnect();
             conn.borrow_mut().disconnect();
         } else {

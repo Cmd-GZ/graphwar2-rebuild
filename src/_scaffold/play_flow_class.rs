@@ -666,7 +666,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
 
     // ② 连接槽保持离线。网络会话由独立的 GraphwarGameClient 持有。
     {
-        let count = |m: &ClientConnection| i64::from(m.connection_id);
+        let count = |m: &ClientConnection| i64::from(m.connection_id.unwrap_or_default());
         let before = read_of::<ClientConnection, _, _>(&container, count);
         container.borrow_mut().add_module(wiring.fresh_connection());
         let after = read_of::<ClientConnection, _, _>(&container, count);
@@ -1413,7 +1413,7 @@ mod tests {
         let old_function = wiring.function_manager().unwrap();
         let old_obstacles = wiring.obstacle_manager().unwrap();
 
-        old_conn.borrow_mut().connection_id = 71;
+        old_conn.borrow_mut().connection_id = Some(71);
         old_function.borrow_mut().set_function(91, "1", Some("1"));
         old_plane.borrow().set_position(91, [1.0, 2.0, 0.5]);
         old_obstacles.borrow().add_obstacle([0.0, 0.0], 1.0);
@@ -1476,9 +1476,9 @@ mod tests {
         );
         assert_eq!(
             wiring.client_connection().unwrap().borrow().connection_id,
-            98
+            Some(98)
         );
-        assert_eq!(old_conn.borrow().connection_id, 71);
+        assert_eq!(old_conn.borrow().connection_id, Some(71));
         assert!(old_obstacles.borrow().is_obstacle([0.0, 0.0]));
         assert!(old_obstacles.borrow().pending_destroy.contains_key(&1));
     }
@@ -1495,7 +1495,7 @@ mod tests {
         dispatch(&NewConnection { connection_id: 74 });
         assert_eq!(
             wiring.client_connection().unwrap().borrow().connection_id,
-            74
+            Some(74)
         );
         let points = FunctionPoints {
             owner_id: 75,

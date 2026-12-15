@@ -665,9 +665,9 @@ impl RootWiring {
         let DemoSession { handler, queue } = &mut *self.session.borrow_mut();
         ClientConnection::new(
             handler,
-            (std::net::Ipv6Addr::LOCALHOST, 0).into(),
             queue.clone(),
             Rc::downgrade(&self.container),
+            (std::net::Ipv6Addr::LOCALHOST, 0).into(),
         )
     }
 
@@ -1210,7 +1210,6 @@ impl RootWiring {
             let saved = {
                 let mut c = connection.borrow_mut();
                 let saved = (
-                    c.connected,
                     c.connection_id,
                     c.latched,
                     c.get_connection_state(),
@@ -1235,7 +1234,7 @@ impl RootWiring {
                 .add_event(QueuedEvent::ConnectedToServer { connection_id: 92 });
             let events = self.pump_session();
             let mut c = connection.borrow_mut();
-            out.push(("connection.id", c.connection_id.to_string()));
+            out.push(("connection.id", c.connection_id.unwrap().to_string()));
             out.push((
                 "connection.sync",
                 events
@@ -1248,8 +1247,8 @@ impl RootWiring {
                 "connection.state",
                 c.get_connection_state().as_u8().to_string(),
             ));
-            (c.connected, c.connection_id, c.latched) = (saved.0, saved.1, saved.2);
-            *c.state.lock().unwrap() = saved.3;
+            (c.connection_id, c.latched) = (saved.0, saved.1);
+            *c.state.lock().unwrap() = saved.2;
         }
 
         if let Some(turn) = self.turn_manager() {
@@ -2801,7 +2800,7 @@ mod tests {
         assert_eq!(first, expected);
         let c = wiring.client_connection().unwrap();
         let c = c.borrow();
-        assert_eq!((c.connected, c.connection_id, c.latched), (0, 0, false));
+        assert_eq!((c.connection_id, c.latched), (None, false));
     }
 
     /// 取回来的值不是常量：换一个输入，读回来的就变了（防"probe 直接 return 常量"）。
