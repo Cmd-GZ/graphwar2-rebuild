@@ -1484,99 +1484,68 @@ mod tests {
     }
 
     #[test]
-    fn demo_wire_dispatch_uses_the_client_sampling_and_obstacle_guards() {
+    fn decoded_events_use_the_live_sampling_and_obstacle_guards() {
         use crate::graphwar_event::{self as ge, GraphwarEvent};
-        use crate::graphwar_remote_event_handler::{dispatch, WireEvent::*};
+        use crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
+        use std::rc::Rc;
 
         let bus = fresh_bus();
         let wiring = bus.borrow().wiring().clone();
-        let queue = bus.borrow().queue();
-        let _ = queue.borrow_mut().drain_entries();
-        dispatch(&NewConnection { connection_id: 74 });
-        assert_eq!(
-            wiring.client_connection().unwrap().borrow().connection_id,
-            Some(74)
-        );
-        let points = FunctionPoints {
-            owner_id: 75,
-            start_x: -1.0,
-            start_y: 0.0,
-            end_x: 1.0,
+        let queue = wiring.session_queue();
+        let modules = Rc::downgrade(&wiring.container());
+        wiring.pump_session();
+        let dispatch = |raw: &[u8]| {
+            let event = GraphwarEvent::deserialize(raw).unwrap();
+            GraphwarRemoteEventHandler::handle_server_remote_event(event, &queue, &modules);
+            wiring.pump_session()
         };
-        assert!(dispatch(&points).is_empty());
-        dispatch(&FunctionFire { soldier_id: 75 });
-        dispatch(&FunctionInfo {
-            owner_id: 75,
-            function: "x",
-            corrected: "0",
-        });
-        assert!(dispatch(&points).is_empty());
-        dispatch(&TeamInfo {
-            entity_id: 75,
-            team: "Team1",
-        });
-        assert_eq!(dispatch(&points), ["function_manager::set_function_points"]);
-        dispatch(&FunctionActive {
-            owner_id: 75,
-            active_tick: 51,
-        });
+        dispatch(br#"{"NewConnection":{"connection_id":74}}"#);
+        assert_eq!(wiring.client_connection().unwrap().borrow().connection_id, Some(74));
+
+        let points = br#"{"FunctionPoints":{"owner_id":75,"start_x":-1.0,"start_y":0.0,"end_x":1.0}}"#;
         let functions = wiring.function_manager().unwrap();
+        assert!(dispatch(points).is_empty());
+        assert!(functions.borrow().get_function_points(75).is_none());
+        let fired = dispatch(br#"{"FunctionFire":{"soldier_id":75}}"#);
+        assert!(fired.iter().any(|e| matches!(
+            e, GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 75 })
+        )));
+        dispatch(br#"{"FunctionInfo":{"owner_id":75,"function":"x","corrected_function":"0"}}"#);
+        assert!(dispatch(points).is_empty());
+        assert!(functions.borrow().get_function_points(75).is_none());
+        dispatch(br#"{"TeamInfo":{"entity_id":75,"team":"Team1"}}"#);
+        let output = dispatch(points);
+        dispatch(br#"{"FunctionActive":{"owner_id":75,"active_tick":51}}"#);
         let f = functions.borrow();
         assert_eq!(f.get_function_text(75).as_deref(), Some("x"));
         assert_eq!(f.get_corrected_function_text(75).as_deref(), Some("0"));
         assert_eq!(f.get_function_active_tick(75), Some(51));
         let samples = f.get_function_points(75).unwrap();
         assert!(samples.len() > 2);
-        assert!(samples
-            .iter()
-            .all(|&(x, y)| (-1.0..=1.0).contains(&x) && y == 0.0));
-        let events = queue.borrow_mut().drain_entries();
-        assert!(events
-            .iter()
-            .any(|e| matches!(e, GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 75 }))));
-        assert!(events
-            .iter()
-            .any(|e| matches!(e, GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
-            owner_id: 75, start_x: -1.0, start_y: 0.0, end_x
-        }) if *end_x == samples.last().unwrap().0)));
+        assert!(samples.iter().all(|&(x, y)| (-1.0..=1.0).contains(&x) && y == 0.0));
+        assert!(output.iter().any(|e| matches!(
+            e, GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
+                owner_id: 75, start_x: -1.0, start_y: 0.0, end_x
+            }) if *end_x == samples.last().unwrap().0
+        )));
         drop(f);
 
-        dispatch(&AddObstacle {
-            x: 0.0,
-            y: 0.0,
-            radius: 2.0,
-        });
-        dispatch(&QueueDestroyObstacle {
-            x: 0.0,
-            y: 0.0,
-            radius: 0.5,
-            tick: 2,
-        });
-        let destroy = DestroyObstacle {
-            x: 0.0,
-            y: 0.0,
-            radius: 0.5,
-        };
-        assert!(dispatch(&destroy).is_empty());
         let obstacles = wiring.obstacle_manager().unwrap();
+        dispatch(br#"{"AddObstacle":{"pos_x":0.0,"pos_y":0.0,"radius":2.0}}"#);
+        dispatch(br#"{"QueueDestroyObstacle":{"pos_x":0.0,"pos_y":0.0,"radius":0.5,"tick":2}}"#);
+        let destroy = br#"{"DestroyObstacle":{"pos_x":0.0,"pos_y":0.0,"radius":0.5}}"#;
+        assert!(dispatch(destroy).is_empty());
+        assert!(obstacles.borrow().is_obstacle([0.0, 0.0]));
         for current_tick in [1, 2] {
-            wiring
-                .session_queue()
-                .borrow_mut()
-                .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
+            queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
             let events = wiring.pump_session();
             assert_eq!(
-                events
-                    .iter()
-                    .any(|e| matches!(e, GraphwarEvent::DestroyObstacle(_))),
+                events.iter().any(|e| matches!(e, GraphwarEvent::DestroyObstacle(_))),
                 current_tick == 2
             );
-            assert_eq!(
-                obstacles.borrow().is_obstacle([0.0, 0.0]),
-                current_tick == 1
-            );
+            assert_eq!(obstacles.borrow().is_obstacle([0.0, 0.0]), current_tick == 1);
         }
-        assert_eq!(dispatch(&destroy), ["obstacle_manager::destroy_obstacle"]);
+        assert!(matches!(dispatch(destroy).as_slice(), [GraphwarEvent::DestroyObstacle(_)]));
     }
 
     /// T117：**注册换掉的必须是一台空表**。

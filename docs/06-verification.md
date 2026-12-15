@@ -624,7 +624,7 @@ done
 
 〔观测〕两种架构均写入 72 字节返回区，前后各 8 字节保护区保持原值。嵌套字段展开后，两端 124 个位置与复原端按借用字段地址计算的偏移均吻合。`FunctionInfo` 的原式在 +8、修正式在 +32、所有者在 +56。`EffectInfo` 的坐标在 +8 和 +16，编号在 +24，开始时钟在 +28，效果种类在 +32。`RankInfo` 的可选排名在 +8，实体编号在 +16。
 
-〔观测〕73 种原版事件首字为最高位与编号的按位或，另一个 `GameInfo` 的样本首字为 17，与房名容量相同。失败首字为最高位与 74 的按位或。复原测试核对编号映射、房名容量、类型大小及字段偏移，未把编译器填充、堆地址或隐藏的判别编码作跨版本承诺。〔推断〕`SocketAddr` 等源码类型的选择符合上述接受域、重编码和布局，原作者的类型别名仍未知。
+〔观测〕73 种原版事件首字为最高位与编号的按位或，另一个 `GameInfo` 的样本首字为 17，与房名容量相同。Linux 和 Android 失败首字为最高位与 74 的按位或。其他平台与空值差异见[§111](#111-各端事件解码与空值)。复原测试核对编号映射、房名容量、类型大小及字段偏移，未把编译器填充、堆地址或隐藏的判别编码作跨版本承诺。〔推断〕`SocketAddr` 等源码类型的选择符合上述接受域、重编码和布局，原作者的类型别名仍未知。
 
 〔观测〕Android 固有方法 `0x4691a4`、`0x4693c0`、`0x46947c` 与 serde 实现 `0x4695ac`、`0x469c54` 按所在 `impl` 区分。字段数、架构数和用例数均不计入原版函数分子。三轴按本篇回放命令复跑，`fire/default` 与 `batch/default` 的死亡集合各为 366/385，`batch_conv/batch/strict` 为 347/385。三轴各自内容 647/1,080、种类 1,075/1,080、挖洞点 207/294。
 
@@ -3231,4 +3231,41 @@ done
 $P tools/remote_platforms.py --check --history
 cargo test --offline --test remote_dispatch_truth --test client_remote_dispatch_truth --test remote_output_truth --test remote_manager_wiring --test input_delivery_truth
 cargo test --offline --lib leader_tests
+```
+
+## 111. 各端事件解码与空值
+
+### 111.1 线上字节与内存位置
+
+〔逐位〕[四端检查](../tools/event_platforms.py)沿用[§29](#29-事件类型与内存布局)的输入与[原版输出](../fixtures/event_layout_truth.jsonl)。在 2.0.60 五份镜像和 macOS 2.0.53、54、57 各两份镜像中，每份都执行 `GraphwarEvent::deserialize`，成功时再执行 `serialize`。每份镜像对 74 个基准输入与 1,380 个变体合计接受 616 个，拒绝 838 个。接受与否、成功时的输出字节、基准事件的首字与 124 个字段位置一致。另三条无效输入含非 UTF-8。Windows 和 macOS 从 `_print` 截取参数，用各自的格式化函数重放。固定同一 UTC 时间后，失败日志逐字节吻合。没有调用桌面系统的控制台。
+
+| 2.0.60 样本 | 解码 → 编码 | 解码失败首字 | 两处可选字符串为 `null` 时的首字 |
+|---|---|---|---|
+| Linux x86-64 | `0x5041b0 → 0x504500` | `0x800000000000004a` | `0x8000000000000000` |
+| Android arm64 | `0x4691a4 → 0x46947c` | 同 Linux | 同 Linux |
+| Windows x64，RVA | `0x1a78c0 → 0x1a7c10` | 同 Linux | 同 Linux |
+| macOS x86-64 | `0xd6b80 → 0xd6e90` | `0xffffffffffffffff` | `0xffffffffffffffff` |
+| macOS arm64 | `0x10c7b0 → 0x10ca60` | 同上 | 同上 |
+
+〔观测〕可选字符串分别位于 `ConnectionRemoved.reason` 的 `+8` 和 `FunctionInfo.corrected_function` 的 `+32`。三个历史版本的两个架构均沿用表内 macOS 的编码。三处可选整数缺值时只检查四字节判别值 0。字段位置和线上 JSON 可以对照，内存里的空值编码须分平台核对。〔未知〕这些差异本身不能确定原作者给解码失败选用的 Rust 类型，也不能约束下一次编译的布局。
+
+〔观测〕Windows 复跑 `FunctionModeInfo` 时，`+8` 与 `+52` 都碰巧随两个枚举值变化。将其中一处换成另一个样本的值，只有 `+8` 能令原版输出改变。[布局探针](../tools/event_layout_oracle.py)现在对枚举和布尔字段先用整个值域筛选，再将前两个值的候选字节双向互换，检查原版序列化结果。未比较填充字节和指针。
+
+### 111.2 分派回归与取证工具
+
+〔逐位〕七种枚举另有 28 个合法拼写对照。分别只改为 `Every5Units`、`ODE`、`Simultaneous`、`Infinite`、`Team3`、`SmokeEffect`、`Playing` 后，11 份原版均拒收，错误行号为 `graphwar_event.rs:1149`。每份镜像合计运行 1,492 个输入，成功 644 次、失败 848 次。补充样本可能与前组重合。
+
+〔观测〕已删除接收手填字段、返回方法名列表的演示分派和七个手写枚举解析器。下行回归从事件字节进入同一个 `GraphwarRemoteEventHandler::handle_server_remote_event`，检查缺队伍时无点列、补齐后采用修正式、障碍到期前后的地图与队列。`handle_function_points_event` 的闭包归属与实际取样见[§77](#77-轨迹裁剪与计算确认)。`src/_scaffold/protocol.rs` 中同名的 `WireEvent` 只描述字段表。回归断言本身不增加原版证据。
+
+〔观测〕2.0.53 和 54 的 x86-64 Mach-O 中，`__DATA` 自 `0x7e2000` 起还有 `0x1000` 字节零填充，`__LINKEDIT` 的虚址比文件偏移大 `0x2000`。旧探针把文件从零连续写入，使 53 的 `std_detect` 缓存 `0x7e2088` 带入文件数据。失败路径的 `memrchr` 因此选择了模拟器不支持的 AVX2。现按 `LC_SEGMENT_64` 映射，缓存初值为零，原版自行选择 SSE2。其余六份镜像没有这一错位。历史结果只作为各自版本的观察。
+
+```bash
+P=.reference/venv/bin/python
+$P tools/event_layout_oracle.py --check
+$P tools/event_platforms.py --check --history
+$P tools/function_sync_oracle.py --check
+$P tools/remote_dispatch_oracle.py --check
+$P tools/client_function_oracle.py --check
+cargo test --offline --test event_layout_truth --test remote_dispatch_truth
+cargo test --offline --features gdext-bindings --lib decoded_events_use_the_live_sampling
 ```

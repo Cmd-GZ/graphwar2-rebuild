@@ -9,6 +9,24 @@ from unicorn import arm64_const as arm, x86_const as x86
 HEAP, STACK, END = 0x1000000, 0x13f0000, 0x13ff000
 
 
+def load_segments(uc, data):
+    """Map the preferred VA ranges. The tail of each mapping is zero-filled."""
+    assert struct.unpack_from('<I', data)[0] == 0xfeedfacf
+    count, total = struct.unpack_from('<II', data, 16)
+    pos, end = 32, 0
+    for _ in range(count):
+        cmd, width = struct.unpack_from('<II', data, pos)
+        if cmd == 0x19:  # LC_SEGMENT_64
+            va, size, offset, length = struct.unpack_from('<4Q', data, pos + 24)
+            assert va % 4096 == 0 and size % 4096 == 0 and size >= length
+            assert end <= va and va + size <= HEAP and offset + length <= len(data)
+            uc.mem_map(va, size)
+            uc.mem_write(va, data[offset:offset + length])
+            end = va + size
+        pos += width
+    assert pos == 32 + total and end
+
+
 class MachMachine:
     def __init__(self, image, *, lse=False):
         self.arm = image.arch == "arm64"
@@ -18,8 +36,7 @@ class MachMachine:
         uc = self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM) if self.arm else Uc(UC_ARCH_X86, UC_MODE_64)
         if self.arm and lse:
             uc.ctl_set_cpu_model(arm.UC_CPU_ARM64_MAX)
-        uc.mem_map(0, (len(image.data) + 4095) & ~4095)
-        uc.mem_write(0, image.data)
+        load_segments(uc, image.data)
         uc.mem_map(HEAP, END + 4096 - HEAP)
         if self.arm:
             self.pc, self.sp = arm.UC_ARM64_REG_PC, arm.UC_ARM64_REG_SP

@@ -18,8 +18,7 @@ use gw2_rebuild::graphwar_color_manager::GraphwarColor;
 use gw2_rebuild::graphwar_effect_manager::EffectType;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_remote_event_handler::{
-    parse_axis_mode, parse_effect_type, parse_function_mode, parse_game_state, parse_team,
-    parse_time_mode, parse_turn_mode, GraphwarRemoteEventHandler,
+    GraphwarRemoteEventHandler,
     ServerRemoteHost, EXPLICIT_SERVER_TAGS, FUNCTION_POINTS_STEP,
 };
 use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
@@ -1001,43 +1000,60 @@ fn function_points_uses_real_shot_calculator_and_directional_clip() {
 }
 
 #[test]
-fn wire_enum_parsers_cover_all_binary_variants() {
-    assert_eq!(parse_axis_mode("NoAxis"), Some(AxisMode::NoAxis));
-    assert_eq!(parse_axis_mode("OnlyMain"), Some(AxisMode::OnlyMain));
-    assert_eq!(parse_axis_mode("EveryFive"), Some(AxisMode::EveryFive));
-    assert_eq!(parse_axis_mode("EveryUnit"), Some(AxisMode::EveryUnit));
-    assert_eq!(parse_axis_mode("Every5Units"), None);
-
-    assert_eq!(parse_function_mode("NormalFunction"), Some(FunctionMode::NormalFunction));
-    assert_eq!(parse_function_mode("DiffEqFunction"), Some(FunctionMode::DiffEqFunction));
-    assert_eq!(parse_function_mode("ODE"), None);
-
-    assert_eq!(parse_turn_mode("SequentialTurns"), Some(TurnMode::SequentialTurns));
-    assert_eq!(parse_turn_mode("SimultaneousTurns"), Some(TurnMode::SimultaneousTurns));
-    assert_eq!(parse_turn_mode("Simultaneous"), None);
-
-    assert_eq!(parse_time_mode("Timer30s"), Some(TimeMode::Timer30s));
-    assert_eq!(parse_time_mode("Timer1m"), Some(TimeMode::Timer1m));
-    assert_eq!(parse_time_mode("Timer2m"), Some(TimeMode::Timer2m));
-    assert_eq!(parse_time_mode("Timer3m"), Some(TimeMode::Timer3m));
-    assert_eq!(parse_time_mode("Timer5m"), Some(TimeMode::Timer5m));
-    assert_eq!(parse_time_mode("TimerInf"), Some(TimeMode::TimerInf));
-    assert_eq!(parse_time_mode("Infinite"), None);
-
-    assert_eq!(parse_team("Team1"), Some(GraphwarTeam::Team1));
-    assert_eq!(parse_team("Team2"), Some(GraphwarTeam::Team2));
-    assert_eq!(parse_team("Team3"), None);
-
-    assert_eq!(parse_effect_type("ExplosionEffect"), Some(EffectType::Explosion));
-    assert_eq!(parse_effect_type("DeathEffect"), Some(EffectType::Death));
-    assert_eq!(parse_effect_type("SparkEffect"), Some(EffectType::Spark));
-    assert_eq!(parse_effect_type("AshEffect"), Some(EffectType::Ash));
-    assert_eq!(parse_effect_type("SmokeEffect"), None);
-
-    for st in GameState::VARIANTS {
-        assert_eq!(parse_game_state(st.as_str()), Some(st));
+fn original_enumerations_decode_in_real_event_bodies() {
+    // Exercise the same top-level decoder as the connection handler. For each
+    // accepted spelling check the actual enum value, then vary only that field.
+    macro_rules! check {
+        ($variant:ident, $field:ident, $bad:expr, $( $key:expr => $value:expr ),+ $(,)?) => {{
+            let decode = |name: &str| {
+                let mut data = json!({stringify!($field): name});
+                if matches!(stringify!($variant), "EntityEffectInfo" | "TeamInfo") {
+                    data["entity_id"] = json!(42);
+                }
+                let wire = json!({stringify!($variant): data}).to_string();
+                GraphwarEvent::deserialize(wire.as_bytes())
+            };
+            $(
+                let GraphwarEvent::$variant(value) = decode($key).unwrap() else {
+                    panic!("wrong variant for {}", $key);
+                };
+                assert_eq!(value.$field, $value);
+            )+
+            assert!(decode($bad).is_err(), "accepted {}", $bad);
+        }};
     }
-    assert_eq!(parse_game_state("Playing"), None);
+    check!(AxisModeInfo, axis_mode, "Every5Units",
+        "NoAxis" => AxisMode::NoAxis, "OnlyMain" => AxisMode::OnlyMain,
+        "EveryFive" => AxisMode::EveryFive, "EveryUnit" => AxisMode::EveryUnit,
+    );
+    check!(FunctionModeInfo, function_mode, "ODE",
+        "NormalFunction" => FunctionMode::NormalFunction,
+        "DiffEqFunction" => FunctionMode::DiffEqFunction,
+    );
+    check!(TurnModeInfo, turn_mode, "Simultaneous",
+        "SequentialTurns" => TurnMode::SequentialTurns,
+        "SimultaneousTurns" => TurnMode::SimultaneousTurns,
+    );
+    check!(TimeModeInfo, time_mode, "Infinite",
+        "Timer30s" => TimeMode::Timer30s, "Timer1m" => TimeMode::Timer1m,
+        "Timer2m" => TimeMode::Timer2m, "Timer3m" => TimeMode::Timer3m,
+        "Timer5m" => TimeMode::Timer5m, "TimerInf" => TimeMode::TimerInf,
+    );
+    check!(TeamInfo, team, "Team3", "Team1" => GraphwarTeam::Team1, "Team2" => GraphwarTeam::Team2);
+    check!(EntityEffectInfo, effect_type, "SmokeEffect",
+        "ExplosionEffect" => EffectType::Explosion, "DeathEffect" => EffectType::Death,
+        "SparkEffect" => EffectType::Spark, "AshEffect" => EffectType::Ash,
+    );
+    check!(GameStateInfo, game_state, "Playing",
+        "Connecting" => GameState::Connecting,
+        "Setup" => GameState::Setup,
+        "WaitingForFunctions" => GameState::WaitingForFunctions,
+        "CalculatingResults" => GameState::CalculatingResults,
+        "SynchronizingResults" => GameState::SynchronizingResults,
+        "ExecutingResults" => GameState::ExecutingResults,
+        "EndingGame" => GameState::EndingGame,
+        "Disconnected" => GameState::Disconnected,
+    );
 }
 
 #[test]

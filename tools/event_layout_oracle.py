@@ -115,6 +115,9 @@ def variations(key, value):
 
 
 class Layout:
+    invalid_head = INVALID
+    absent_string = HIGH
+
     def __init__(self):
         super().__init__()
         self.buf = self.alloc(4096)
@@ -132,7 +135,7 @@ class Layout:
         self.decode(ptr, len(data))
         assert self.rd(ptr - 8, 8) == self.rd(ptr + 72, 8) == b'\xa5' * 8
         head = self.rq(ptr)
-        if head == INVALID:
+        if head == self.invalid_head:
             try:
                 data.decode()
                 line, payload = 1149, data
@@ -157,6 +160,20 @@ class Layout:
             domain = ENUM[key].split() if key in ENUM else [False, True]
             obs = [(i, changes[encode(v)]) for i, v in enumerate(domain)]
             hits = [p for p in range(72) if all(row[p] == i for i, row in obs)]
+            # Uninitialized union tails can follow a two-valued field by
+            # coincidence (Windows FunctionModeInfo). Substitute just the
+            # candidate byte, then require the serializer to follow it.
+            def wire(blob):
+                self.wr(self.output + 8, blob)
+                self.encode(self.output + 8)
+                return self.rd(self.rq(self.result + 8), self.rq(self.result + 16))
+
+            off, on = obs[0][1], obs[1][1]
+            left, right = wire(off), wire(on)
+            assert left != right
+            hits = [p for p in hits
+                    if wire(off[:p] + b'\x01' + off[p + 1:]) == right
+                    and wire(on[:p] + b'\x00' + on[p + 1:]) == left]
         elif key in ('game_address', 'address'):
             pattern = ipaddress.IPv6Address(ADDR[1:ADDR.index('%')]).packed
             hits = [raw.index(pattern) - 4]
@@ -187,7 +204,7 @@ class Layout:
         if key in OPTION:
             n = '<Q' if isinstance(value, str) else '<I'
             sentinel = struct.unpack_from(n, changes['null'], hits[0])[0]
-            assert sentinel == (HIGH if isinstance(value, str) else 0)
+            assert sentinel == (self.absent_string if isinstance(value, str) else 0), (key, sentinel)
         return hits[0]
 
     def inspect(self, tag, name, data):
