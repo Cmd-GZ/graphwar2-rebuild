@@ -9,18 +9,15 @@ Independently exercise Mac sort_by specializations and the Windows short
 sorter. No game solver, Godot session or system services are invoked.
 """
 from collections import Counter
-import re
 import struct
-import subprocess
 
 from unicorn import Uc, UC_HOOK_CODE, UC_ARCH_X86, UC_MODE_64
 from unicorn import x86_const as x86
-from unicorn.arm64_const import UC_ARM64_REG_LR
 
 import contact_sites
 from linux_oracle import LinuxOracle, ROOT, emu, fixture_mode, jsonl
 from macos_closures import direct_calls, load
-from macos_machine import MachMachine, STACK, arm
+from macos_machine import MachMachine, STACK, arm, mac_imports
 from module_container_oracle import AndroidOracle, MAGIC, a64c
 from windows_pe_check import DEFAULT_DLL, load_dll
 
@@ -135,39 +132,6 @@ class AndroidContacts(AndroidOracle):
         cap, ptr, used = struct.unpack('<QQQ', self.rd(self.frame - 0xd0, 24))
         assert (cap, ptr) == (n, self.ptr)
         return self.ordered, read(self, ptr, n, used)
-
-
-def mac_imports(e):
-    stubs = subprocess.check_output(['llvm-objdump', '--macho', '--indirect-symbols', '-'],
-                                    input=e.image.data).decode()
-    stubs = stubs.split('(__TEXT,__stubs)')[1].split('Indirect symbols')[0]
-    allocated = {}
-
-    def library(uc, addr, size, symbol):
-        if symbol == '_malloc':
-            n = uc.reg_read(e.args[0])
-            assert 0 < n <= 32768
-            ptr = e.alloc(n)
-            allocated[ptr] = n
-            uc.reg_write(e.result, ptr)
-        elif symbol == '_free':
-            allocated.pop(uc.reg_read(e.args[0]))
-        else:
-            dest, src, size = [uc.reg_read(r) for r in e.args[:3]]
-            e.wr(dest, bytes([src & 255]) * size if symbol == '_memset' else e.rd(src, size))
-            uc.reg_write(e.result, dest)
-        if e.arm:
-            ret = uc.reg_read(UC_ARM64_REG_LR)
-        else:
-            sp = uc.reg_read(e.sp)
-            ret = e.rq(sp)
-            uc.reg_write(e.sp, sp + 8)
-        uc.reg_write(e.pc, ret)
-
-    for address, sym in re.findall(r'(0x\w+)\s+\d+\s+(_memcpy|_memmove|_memset|_malloc|_free)$', stubs, re.M):
-        pc = int(address, 16)
-        e.uc.hook_add(UC_HOOK_CODE, library, sym, begin=pc, end=pc)
-    return allocated
 
 
 INLINE = {

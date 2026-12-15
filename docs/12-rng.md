@@ -45,7 +45,7 @@
 
 ## 4. 对复原实现与对拍口径的影响
 
-- **实机路径**。`GraphwarGameStateManager::prepare_turns` 接收玩家哈希表、队伍和士兵表的投影。嵌入式服务端沿用生成地形后的随机流，关卡模式使用对应关卡的流。`src/_scaffold/turn_probe.rs` 保留离线 Match 的显式玩家选择。两条路径的输入约定不同。
+- **实机路径**。`GraphwarGameStateManager::start_game` 在生成地形后把随机流交给 `GraphwarTurnManager::initialize_players_turns`，用于洗牌和左旋。`initialize_soldiers_turns` 重新读取玩家表和士兵表，不消耗这段随机流。关卡模式使用对应关卡的流。`src/_scaffold/turn_probe.rs` 保留离线 Match 的显式玩家选择。
 - **对拍退化口径**：由于复现 `HashMap` 顺序不仅需要每线程 16 字节熵，还依赖每个 map 的动态创建序号与跨局漂移的实体 ID，离线回放对拍按回放文件既定顺序消费，或按消息内容多重集比对，不要求无种子推导批内顺序。
 
 ## 5. 仍未确定的细节

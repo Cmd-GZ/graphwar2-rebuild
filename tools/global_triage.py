@@ -90,6 +90,7 @@ sys.path.insert(0, HERE)
 import addr_probe as ap  # noqa: E402
 import retain_sites  # noqa: E402
 import contact_sites  # noqa: E402
+import turn_sites  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 from capstone.x86 import (  # noqa: E402
     X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP,
@@ -969,6 +970,10 @@ def observed_entries(ctx, starts, cov):
     if set(contacts).intersection(out):
         raise ValueError("命中排序和哈希特化与其它 L6 证据重叠")
     out.update(contacts)
+    turn = turn_entries(ctx, starts, cov, read_tsv(turn_sites.OUT, False))
+    if set(turn).intersection(out):
+        raise ValueError("轮次初始化特化与其它 L6 证据重叠")
+    out.update(turn)
     # 0x500810 registers four methods. The other two addresses (registrar
     # and metadata builder) stay inside the historical 527, marked C-23.
     fc.room_registration_conflicts()
@@ -980,6 +985,27 @@ def observed_entries(ctx, starts, cov):
     out[reg] = dict(cls=CLS_GDX, sub="register:methods", layer="L6-register",
                     module="src/graphwar_function_input.rs", name="GraphwarFunctionInput 注册器",
                     attributed="entry", evid="观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py")
+    return out
+
+
+def turn_entries(ctx, starts, cov, rows):
+    turn_sites.validate(ctx, rows)
+    out = {}
+    for addr, name in turn_sites.NAMES.items():
+        if addr not in starts or addr in cov:
+            raise ValueError(f"{addr:#x} 轮次初始化特化入口冲突")
+        records = [r for r in rows if int(r["linux"], 16) == addr]
+        for record in records:
+            caller = int(record["caller"], 16)
+            if caller != turn_sites.INSERT and cov[caller]["bucket"] != "F1":
+                raise ValueError(f"{addr:#x} 轮次初始化调用方")
+        visits = sum(int(r["linux_visits"]) for r in records)
+        roles = " / ".join(r["role"] for r in records)
+        out[addr] = dict(
+            cls=CLS_STD, sub="spec-from-iter" if addr == turn_sites.COLLECT else "spec-hash",
+            layer="L6-turn", module="—", name=name, attributed="entry",
+            evid=(f"观测 {roles}。Linux 直接调用或 GOT 调用共 {visits} 次，"
+                  "Mac 具名实例与两份 ELF 的返回值检查见 tools/turn_initialization_oracle.py"))
     return out
 
 
@@ -1485,6 +1511,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
         fh.write("# L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。\n")
         fh.write("# L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。\n")
+        fh.write("# L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。\n")
         fh.write("# L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。\n")
         fh.write("# L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。\n")
         fh.write("# L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。\n")
@@ -3442,6 +3469,8 @@ def cmd_write_diff(old_path, path=None):
             add("std-mono", a, n["evid"], "fixtures/retain_sites.tsv")
         elif n["layer"] == "L6-contact":
             add("std-mono", a, n["evid"], "fixtures/contact_sites.tsv")
+        elif n["layer"] == "L6-turn":
+            add("std-mono", a, n["evid"], "fixtures/turn_sites.tsv")
         elif n["layer"] == "L6-collect":
             add("std-mono", a, n["evid"], "fixtures/owner_queries.tsv")
         elif n["layer"] == "L6-replay":

@@ -107,6 +107,21 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gt.retain_entries(self.ctx, self.starts, self.cov, rows)
 
+    def test_turn_key_aliases_and_table(self):
+        entries = gt.read_tsv(gt.turn_sites.OUT, False)
+        actual = gt.turn_entries(self.ctx, self.starts, self.cov, entries)
+        self.assertEqual({a for a, r in self.rows.items() if r["layer"] == "L6-turn"}, set(actual))
+        self.assertEqual(set(actual), {0x3bea40, 0x4433a0, 0x490970})
+        for field, value in (("caller", "0x4737a0"), ("role", entries[1]["role"]),
+                             ("android_bl", entries[1]["android_bl"]), ("linux_visits", "0"),
+                             ("mac_direct", "4")):
+            wrong = [{**entries[0], field: value}, *entries[1:]]
+            with self.assertRaises(ValueError):
+                gt.turn_entries(self.ctx, self.starts, self.cov, wrong)
+        with mock.patch.dict(self.ctx.rel, {0x9bba60: 0x3bea40}):
+            with self.assertRaises(ValueError):
+                gt.turn_entries(self.ctx, self.starts, self.cov, entries)
+
     def test_contact_sort_and_hash(self):
         entries = gt.read_tsv(gt.contact_sites.OUT, False)
         actual = gt.contact_entries(self.ctx, self.starts, self.cov, entries)

@@ -46,7 +46,7 @@ use std::sync::{Arc, Mutex};
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamEvent, TeamTable};
-use crate::graphwar_turn_manager::{GraphwarTurnData, TurnManager, TurnMode, TurnHolder};
+use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 use crate::turnstate::GameState;
 use std::collections::HashMap;
 
@@ -586,18 +586,61 @@ impl GraphwarGameStateManager {
         Some(self.start_game(rng))
     }
 
+    /// Linux 0x46f690。开局在同一次回合管理器可变借用里依次重排玩家、
+    /// 重建士兵列表并推进首回合，释放后才由 set_state 查询待提交名单。
     pub fn start_game(&mut self, rng: &mut crate::_scaffold::rng::ChaCha12) -> StartGamePlan {
-        self.start_game_with_managers(
-            &self.get_module::<GraphwarPlayerManager>().borrow(),
+        let sync_connection_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
+        self.emit(QueuedEvent::NewConnection {
+            connection_id: sync_connection_id,
+        });
+        self.emit(QueuedEvent::ConnectionRemoved {
+            connection_id: sync_connection_id,
+            reason: None,
+        });
+
+        self.skip_votes.clear();
+        self.winner = 3;
+        let alive_entities = self.set_all_alive(
             &self.get_module::<SoldierTable>().borrow(),
             &self.get_module::<GraphwarTargetManager>().borrow(),
-            &self.get_module::<TeamTable>().borrow(),
-            &self.get_module::<LifeState>(),
-            &mut self.get_module::<GraphwarFunctionManager>().borrow_mut(),
-            &self.get_module::<GraphwarModeManager>().borrow(),
-            &self.get_module::<TurnManager>().borrow(),
-            &mut || rng.next_u32(),
-        )
+            &mut self.get_module::<LifeState>().borrow_mut(),
+        );
+
+        let soldier_ids = {
+            let functions = self.get_module::<GraphwarFunctionManager>();
+            let soldiers = self.get_module::<SoldierTable>();
+            let ids: Vec<_> = soldiers.borrow().soldier_ids().collect();
+            for &sid in &ids {
+                functions.borrow_mut().set_function(sid, "", None);
+            }
+            ids
+        };
+
+        let _ = self.set_turn_count(0);
+        let game_name = self.game_name.clone();
+        self.emit(QueuedEvent::GameNameInfo {
+            game_name: game_name.clone(),
+        });
+
+        let turns = self.get_module::<TurnManager>();
+        {
+            let mut turns = turns.borrow_mut();
+            turns.initialize_players_turns(&mut || rng.next_u32());
+            turns.initialize_soldiers_turns();
+            turns.next_turn();
+        }
+        let _ = self.set_state(GameState::WaitingForFunctions);
+
+        let end_of_turn_tick = turns.borrow().get_end_of_turn_tick();
+        StartGamePlan {
+            sync_connection_id,
+            alive_entities,
+            cleared_soldier_functions: soldier_ids,
+            game_name,
+            end_of_turn_tick,
+            time_mode: self.get_module::<GraphwarModeManager>().borrow().time_mode,
+            pending_fire: self.pending_fire.clone(),
+        }
     }
 
     pub fn fire_functions(&mut self) -> FireFunctionsPlan {
@@ -733,7 +776,7 @@ impl GraphwarGameStateManager {
         self.set_state_with_turns(state, None)
     }
 
-    /// 开局和计算结果的调用者已经持有当轮名单，可直接交给同一路径。
+    /// 计算结果的调用者已持有当轮名单。开局在释放可变借用后重新读取。
     fn set_state_with_turns(&mut self, state: GameState, turns: Option<&[u32]>) -> Vec<Event> {
         self.state = state;
         self.emit(QueuedEvent::GameStateInfo {
@@ -2095,117 +2138,6 @@ impl GraphwarGameStateManager {
             life.set_alive(id, true, None);
         }
         ids
-    }
-
-    /// 从 0x46f690 的开局段抽出，参数按原版两张哈希表的迭代顺序提供。
-    /// 分离这段可用固定的桶序和 ThreadRng 输出重放真实开局。
-    pub fn prepare_turns(
-        data: &mut GraphwarTurnData,
-        mut players: Vec<u32>,
-        team: impl Fn(u32) -> Option<GraphwarTeam>,
-        owned: impl Fn(u32) -> Vec<u32>,
-        next_u32: &mut impl FnMut() -> u32,
-    ) {
-        // 0x46fa7e → 0x483290。高半乘积取下标，低半超过 zone 时消耗新词。
-        for n in (2..=players.len()).rev() {
-            let bound = n as u32;
-            let zone = (bound << bound.leading_zeros()).wrapping_sub(1);
-            loop {
-                let product = u64::from(next_u32()) * u64::from(bound);
-                if product as u32 <= zone {
-                    players.swap(n - 1, (product >> 32) as usize);
-                    break;
-                }
-            }
-        }
-
-        // 0x46faf0 清空向量长度，保留原玩家游标。两次位置查找均取首个命中的玩家。
-        data.order.clear();
-        while !players.is_empty() {
-            let prev = players.len();
-            for side in [GraphwarTeam::Team1, GraphwarTeam::Team2] {
-                if let Some(i) = players.iter().position(|&pid| team(pid) == Some(side)) {
-                    data.order.push(players.remove(i));
-                }
-            }
-            // 仅保护异常输入。真机样本中每名玩家都有队伍。
-            if players.len() == prev {
-                break;
-            }
-        }
-
-        // 0x46fda3 → 0x47f700。即使只剩一人也取两个词，拼成一个标准 f64。
-        let random_bits = u64::from(next_u32()) | (u64::from(next_u32()) << 32);
-        let angle = (random_bits >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
-        let shift = (angle * data.order.len() as f64) as usize;
-        data.order.rotate_left(shift);
-
-        // 0x47009b、0x470139、0x470157。每次重建单位列表，单位游标回到 0。
-        for &pid in &data.order {
-            data.players.insert(pid, TurnHolder { soldiers: owned(pid), current: 0 });
-        }
-    }
-
-    /// Linux 0x46f690。开局写入和事件顺序由受控的原版管理器调用核验。
-    /// 0x470266 推进第一回合，0x475db5 在结算后复用同一入口。
-    #[allow(clippy::too_many_arguments)]
-    pub fn start_game_with_managers(
-        &mut self,
-        players: &GraphwarPlayerManager,
-        soldiers: &SoldierTable,
-        targets: &GraphwarTargetManager,
-        teams: &TeamTable,
-        life: &std::cell::RefCell<LifeState>,
-        functions: &mut GraphwarFunctionManager,
-        modes: &GraphwarModeManager,
-        turns: &TurnManager,
-        next_u32: &mut impl FnMut() -> u32,
-    ) -> StartGamePlan {
-        use crate::graphwar_event_queue::QueuedEvent;
-        let sync_connection_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-        self.emit(QueuedEvent::NewConnection {
-            connection_id: sync_connection_id,
-        });
-        self.emit(QueuedEvent::ConnectionRemoved {
-            connection_id: sync_connection_id,
-            reason: None,
-        });
-
-        self.skip_votes.clear();
-        self.winner = 3;
-        let alive_entities = self.set_all_alive(soldiers, targets, &mut life.borrow_mut());
-
-        let soldier_ids: Vec<_> = soldiers.soldier_ids().collect();
-        for &sid in &soldier_ids {
-            functions.set_function(sid, "", None);
-        }
-
-        let _ = self.set_turn_count(0);
-        let game_name = self.game_name.clone();
-        self.emit(QueuedEvent::GameNameInfo {
-            game_name: game_name.clone(),
-        });
-
-        Self::prepare_turns(
-            &mut turns.data.lock().unwrap(),
-            players.players.keys().copied().collect(),
-            |pid| teams.get_team(pid),
-            |pid| soldiers.get_soldiers_from_owner(pid),
-            next_u32,
-        );
-        turns.next_turn();
-        let turn_soldiers = turns.get_current_turn_soldiers();
-        let _ = self.set_state_with_turns(GameState::WaitingForFunctions, Some(&turn_soldiers));
-
-        StartGamePlan {
-            sync_connection_id,
-            alive_entities,
-            cleared_soldier_functions: soldier_ids,
-            game_name,
-            end_of_turn_tick: turns.get_end_of_turn_tick(),
-            time_mode: modes.time_mode,
-            pending_fire: turn_soldiers,
-        }
     }
 
     /// 原版 `GraphwarGameStateManager::execute_results` 容器驱动复原（Linux / Android arm64 /

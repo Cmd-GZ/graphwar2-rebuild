@@ -17,6 +17,9 @@ use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_life_manager::{is_alive_byte, LifeState};
 use crate::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_player_manager::GraphwarPlayerManager;
+use crate::graphwar_soldier_manager::SoldierTable;
+use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 
@@ -388,6 +391,69 @@ impl GraphwarTurnManager {
             data.end_of_turn_tick
         };
         (tick, if data.timer_on & 1 == 0 { 5 } else { 1 })
+    }
+
+    /// 0x46f9c9..0x46ff0d。先收集玩家表的键并洗牌，再锁定回合数据。
+    /// 两次取键共用 0x3bea40，Mac 的 Map<Keys<u32, u32>, _> 给出两个闭包的父方法。
+    pub fn initialize_players_turns(&mut self, next_u32: &mut impl FnMut() -> u32) {
+        let manager =
+            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container).unwrap();
+        let mut players: Vec<_> = manager.borrow().players.keys().copied().collect();
+
+        // 0x46fa7e → 0x483290。高半乘积取下标，低半超过 zone 时消耗新词。
+        for n in (2..=players.len()).rev() {
+            let bound = n as u32;
+            let zone = (bound << bound.leading_zeros()).wrapping_sub(1);
+            loop {
+                let product = u64::from(next_u32()) * u64::from(bound);
+                if product as u32 <= zone {
+                    players.swap(n - 1, (product >> 32) as usize);
+                    break;
+                }
+            }
+        }
+
+        // 0x46faf0 清空向量长度，保留原玩家游标。两次位置查找均取首个命中的玩家。
+        let mut data = self.data.lock().unwrap();
+        data.order.clear();
+        while !players.is_empty() {
+            let prev = players.len();
+            for side in [GraphwarTeam::Team1, GraphwarTeam::Team2] {
+                if let Some(i) = players.iter().position(|&pid| {
+                    let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container)
+                        .unwrap();
+                    let team = teams.borrow().get_team(pid);
+                    team == Some(side)
+                }) {
+                    data.order.push(players.remove(i));
+                }
+            }
+            // 仅保护异常输入。真机样本中每名玩家都有队伍。
+            if players.len() == prev {
+                break;
+            }
+        }
+
+        // 0x46fda3 → 0x47f700。即使只剩一人也取两个词，拼成一个标准 f64。
+        let random_bits = u64::from(next_u32()) | (u64::from(next_u32()) << 32);
+        let angle = (random_bits >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
+        let shift = (angle * data.order.len() as f64) as usize;
+        data.order.rotate_left(shift);
+    }
+
+    /// 0x46ff12..0x47025d。再读一次玩家表，逐人查询士兵。只替换本次读到的键，
+    /// 未读到的旧 TurnHolder 由实体移除事件处理。查询时不占用回合数据锁。
+    pub fn initialize_soldiers_turns(&mut self) {
+        let manager =
+            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container).unwrap();
+        let players: Vec<_> = manager.borrow().players.keys().copied().collect();
+        for pid in players {
+            let owners =
+                GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
+            let soldiers = owners.borrow().get_soldiers_from_owner(pid);
+            let mut data = self.data.lock().unwrap();
+            data.players.insert(pid, TurnHolder { soldiers, current: 0 });
+        }
     }
 
     /// 0x463da0。0x463dbb 查生命表，在锁内选人并广播，释放后才从模块容器取时钟和模式。

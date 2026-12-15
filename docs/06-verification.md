@@ -2272,3 +2272,13 @@ cargo test --offline --features gdext-bindings --test graphwar_audio_control
 〔观测〕[十个通用函数](../fixtures/contact_sites.tsv)在 Linux 和每个 Mac 切片上逐例核对访问数，各计 3638 次。七个排序函数含短表插入排序和长表 `driftsort_main` 及其下游。其余三个位置为整数哈希、插入和扩容。Linux `0x43e390` 的另外两处调用用接收事件及添加靶子的原版入口单独验证。`0x47dec0` 的 228 个直接调用点仅列这条路径上的 5 个，未逐个认定其它调用方的键类型。另测三对种子各七个整数，Linux、Android 和八个 Mac 切片返回相同的 64 位值。
 
 `tools/global_triage.py` 的 `L6-contact` 在原有传播之后标记这十条。原有 6 条未知、2 条标准库和 2 条推断的游戏逻辑归入标准库及容器特化。没有为内联的 `remove_duplicate_hits` 增列独立入口。完整扫描与评分的前后关系另用 `.reference/venv/bin/python tools/evolutionator_oracle.py --check` 校验，控制变量和攻略含义见[目标扫描](05-shot-pipeline.md#7-结算结果与目标扫描)。
+
+## 81. 开局两次取键
+
+〔观测〕Linux `GraphwarGameStateManager::start_game` 在 `0x46fa55`、`0x46ff8f` 两次调 `0x3bea40`，另一个调用方是 `remove_all_players` 的 `0x473832`。八个 Mac 切片的同址符号都携带 `Keys<u32, u32>` 和这三个闭包所属的方法名。2.0.60 x86_64 的三处调用为 `0x1803a6`、`0x18090e`、`0x1840c2`，均指向 `0xe4200`。两份初始化放回 `GraphwarTurnManager`。Rust 使用 `keys().copied()` 取同一类键，原版符号为 `Map<Keys<…>, …>`。签名和迭代器写法属〔推断〕。
+
+〔观测〕`.reference/venv/bin/python tools/turn_initialization_oracle.py --check` 记录了 [5 对连续开局](../fixtures/turn_initialization_truth.jsonl)。玩家表两次只在收集时共享借用。洗牌时未锁回合数据，42 次队伍查询和左旋取随机数时持锁。36 次士兵表扫描时未锁，36 次写入时重新持锁。`0x470266` 调用 `next_turn` 时回合管理器仍被可变借用，`0x47027c` 调用 `set_state` 时已释放。
+
+两个控制样本只在第二次开局的 `0x46ff12` 换入预置的完整玩家表。先读 `[7,4]`，再读 `[99,4]`，出场序仍为 `[7,4]`，写入顺序为 `[99,4]`。旧玩家 7 的条目仍在。这个操作用于鉴别循环来源，实际网络能否在两次读取之间改变表为〔未知〕。常规样本保持两次输入相同。Rust 测试按原始桶序与新表桶序一一映射编号，输入原随机字，再比较游标、名单和首回合事件。原有的 `tools/turn_manager_oracle.py --check` 继续独立校验。
+
+〔逐位〕[六处调用](../fixtures/turn_sites.tsv)核对两份 ELF 的调用点并在 Linux 实际触发。另在 Linux、Android 和八个 Mac 切片上各执行 5 种键布局、20 次新插入和 5 次替换。各端按桶序返回相同的键，替换返回各自原来的 32 字节 `TurnHolder`。首次插入时返回槽首字在两个 ELF 上为 `0x8000000000000000`，在 Mac 为 `0xffffffffffffffff`。2.0.60 Mac 在 `0x180acd`、`0x873dc` 调用后分别用 `cmp`、`cmn` 检查全 1。历史 `set_turn` 的独立具名入口仅在 2.0.53 和 2.0.54 双架构核对。三个 Linux 起点归为通用容器特化，均不计入新手写方法。

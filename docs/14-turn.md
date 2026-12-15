@@ -53,7 +53,7 @@ Setup
 〔观测〕Linux `GraphwarGameStateManager::start_game`（`0x46f690`）先发一次临时连接和移除（5、6），将士兵和靶子置活（27），清空士兵函数（35），重置回合数（58），重发房名（29）。`0x470266` 进入 `next_turn`，发布 43 和 49 后写入等待输入状态并发布 30。新连接回调产生的整表重播追加到队尾。实际订阅者的顺序受哈希键影响。
 
 1. 按玩家表桶序取键并洗牌。按 Team1、Team2 顺序各找首名尚未取出的队员，反复执行直到取完。人少的一方取完后，余下成员仍依次加入。最后对整张表做一次随机左旋，见 [12-rng.md](12-rng.md) §3.1。
-2. `0x46faf0` 清空出场表长度，保留当前玩家游标。`0x47009b` 通过 `0x3bf230` 按所有权表桶序收集每人的士兵。`0x470139` 将各自的士兵游标清零，`0x470157` 将该项写进玩家表。
+2. `GraphwarTurnManager::initialize_players_turns` 在 `0x46faf0` 清空出场表长度，保留当前玩家游标。`initialize_soldiers_turns` 在 `0x46ff8f` 再按玩家表桶序取键，对每个键调用 `0x47009b → 0x3bf230` 按所有权表桶序收集士兵。每人收集完再锁定回合数据，将该人的士兵游标清零并写表，见[开局两次取键](06-verification.md#81-开局两次取键)。
 3. 新建管理器的玩家游标为 0，第一次顺序换人从下一格开始找人。复用管理器连续开局的样本则保留上局的玩家游标。玩家退出走 14 号事件，删除玩家表记录，出场表的槽仍在。
 
 ### 2.2 轮转、删除与计时
@@ -172,7 +172,7 @@ Setup
 | 2 | `deserialize` | `0x46f0c0` | 592 / 796 | JSON 反序列化（跳表 `0x1c17e0`） | `turnstate::GameState::from_str` |
 | 3 | `visit_str` | `0x47a930` | 432 / 652 | 按长度跳表（`0x1c1814`）匹配变体名 | `turnstate::GameState::from_str` |
 | 4 | `add_target` | `0x46f310` | 896 / 1076 | 注册靶子：队伍 + `"target"` 外观 + 模块存取 | `GraphwarGameStateManager::add_target`，见 [取号及事件](06-verification.md) §22。离线快照用 `load_live_target` |
-| 5 | `start_game` | `0x46f690` | 4528 / 3996 | 初始化对局、函数槽与首回合 | `start_game` 与 `prepare_turns`，见 §2.1 |
+| 5 | `start_game` | `0x46f690` | 4528 / 3996 | 初始化对局、函数槽与首回合 | `start_game` 和回合管理器的两次初始化，见 §2.1 |
 | 6 | `handle_tick` | `0x470840` | 816 / 784 | tick 转发 + 超时自动开火 + 回 `Setup` 计时 | `handle_tick` |
 | 7 | `set_all_alive` | `0x470b70` | 832 / 892 | 两类实体各刷一趟 `LifeManager::set_alive` | `set_all_alive` |
 | 8 | `fire_functions` | `0x470eb0` | 5456 / 4864 | 计算当前回合弹道 → 调 `execute_results` | `fire_functions_on_container` |

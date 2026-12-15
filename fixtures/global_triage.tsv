@@ -7,6 +7,7 @@
 # L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。
 # L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。
 # L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。
+# L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。
 # L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。
 # L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。
 # L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。
@@ -303,7 +304,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3be330		0x210	0x208	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3be540		0x290	0x288	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3be7d0		0x270	0x26e	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3bea40		0x210	0x208	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3bea40	Vec<u32>::from_iter(Map<Keys<u32, u32>, _>)	0x210	0x208	—	entry	na:std-mono	spec-from-iter	L6-turn	3	0	观测 initialize_players_turns / initialize_soldiers_turns / remove_all_players。Linux 直接调用或 GOT 调用共 24 次，Mac 具名实例与两份 ELF 的返回值检查见 tools/turn_initialization_oracle.py
 0x3bec50		0x210	0x208	—	—	real-missing	prop:game	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3bee60		0x1b0	0x1ac	—	—	na:std-mono	prop:std	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
 0x3bf010		0x220	0x212	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -1179,7 +1180,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x442e10		0x180	0x17d	—	—	na:gdext-glue	region:gdext	L5-region	4	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x442f90		0x260	0x254	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x4431f0		0x1b0	0x1af	—	—	na:gdext-glue	region:gdext	L5-region	3	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x4433a0		0x210	0x20a	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x4433a0	HashMap<u32, TurnHolder>::insert	0x210	0x20a	—	entry	na:std-mono	spec-hash	L6-turn	1	0	观测 initialize_soldiers_turns。Linux 直接调用或 GOT 调用共 36 次，Mac 具名实例与两份 ELF 的返回值检查见 tools/turn_initialization_oracle.py
 0x4435b0		0x1d0	0x1d0	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x443780		0x220	0x217	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x4439a0		0x220	0x21d	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
@@ -1837,7 +1838,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x48f5c0		0x5e0	0x5dd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x48fba0		0x760	0x754	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x490300		0x670	0x66d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x490970		0x640	0x636	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x490970	RawTable<(u32, TurnHolder)>::reserve_rehash	0x640	0x636	—	entry	na:std-mono	spec-hash	L6-turn	0	1	观测 insert / set_turn。Linux 直接调用或 GOT 调用共 12 次，Mac 具名实例与两份 ELF 的返回值检查见 tools/turn_initialization_oracle.py
 0x490fb0		0x680	0x67e	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x491630		0x720	0x720	—	—	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x720 ≤ 上限 0x721；调用点 0、表槽 1）
 0x491d50		0x600	0x5fb	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了

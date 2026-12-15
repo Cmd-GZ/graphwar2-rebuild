@@ -1,6 +1,5 @@
 //! Observations from the native Linux managers. Regenerate via tools/turn_manager_oracle.py.
 
-use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use gw2_rebuild::graphwar_life_manager::LifeState;
@@ -62,6 +61,8 @@ struct Step {
     timer: [u32; 2],
     #[serde(default)]
     words: Vec<u32>,
+    #[serde(default)]
+    reads: Option<[Vec<u32>; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -123,7 +124,7 @@ fn payload(e: &QueuedEvent) -> Vec<u32> {
 }
 
 struct Rig {
-    _container: Shared<GraphwarModuleContainer>,
+    container: Shared<GraphwarModuleContainer>,
     handler: GraphwarEventHandler,
     queue: Shared<GraphwarEventQueue>,
     turns: Shared<GraphwarTurnManager>,
@@ -148,7 +149,7 @@ impl Rig {
         container.borrow_mut().add_module(life.clone());
         container.borrow_mut().add_module(tick.clone());
         Self {
-            _container: container,
+            container,
             handler,
             queue,
             turns,
@@ -341,43 +342,128 @@ fn linux_turn_events_and_timer_words() {
     }
 }
 
+// A fresh Rust RandomState changes both managers' bucket orders. Relabel the
+// fixture's IDs by rank in those two orders before the first call. Do not
+// reorder the expected turns, move the soldier cursors or rewrite RNG draws.
+fn relabel(step: &mut Step, players: &BTreeMap<u32, u32>, soldiers: &BTreeMap<u32, u32>) {
+    for state in [&mut step.before, &mut step.after] {
+        for pid in &mut state.order {
+            *pid = players[pid];
+        }
+        for (pid, sids, _) in &mut state.entries {
+            *pid = players[pid];
+            for sid in sids {
+                *sid = soldiers[sid];
+            }
+        }
+    }
+    for pid in &mut step.current[0] {
+        *pid = players[pid];
+    }
+    for sid in step.current[1].iter_mut().chain(&mut step.checks) {
+        *sid = soldiers[sid];
+    }
+    for e in &mut step.events {
+        if e[0] == 43 {
+            e[1] = players[&e[1]];
+            if e[2] != 0 {
+                e[2] = soldiers[&e[2]];
+            }
+        }
+    }
+}
+
 #[test]
 fn linux_opening_rounds_with_original_bucket_order_and_random_words() {
-    for line in include_str!("../fixtures/turn_start_truth.jsonl").lines() {
+    use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
+    use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
+    use gw2_rebuild::graphwar_team_manager::GraphwarTeamManager;
+
+    let openings = include_str!("../fixtures/turn_start_truth.jsonl")
+        .lines()
+        .chain(include_str!("../fixtures/turn_initialization_truth.jsonl").lines());
+    let mut swaps = 0;
+    for line in openings {
         let case: Opening = serde_json::from_str(line).unwrap();
         let rig = Rig::new();
+        let mut pm = GraphwarPlayerManager::default();
+        pm.players
+            .extend(case.players.iter().map(|&id| (id, id + 20)));
+        let mut players: BTreeMap<_, _> = case
+            .players
+            .iter()
+            .copied()
+            .zip(pm.players.keys().copied())
+            .collect();
+        let pm = Rc::new(RefCell::new(pm));
+        let mut teams = GraphwarTeamManager::default();
+        for &(pid, team) in &case.teams {
+            teams.add_to_team(
+                players[&pid],
+                match team {
+                    0 => GraphwarTeam::Team1,
+                    1 => GraphwarTeam::Team2,
+                    _ => unreachable!(),
+                },
+            );
+        }
+        let mut owners = SoldierTable::default();
+        for &sid in &case.soldier_ids {
+            owners.set_silent(sid, 0);
+            rig.life.borrow_mut().set_alive(sid, true, None);
+        }
+        let soldiers: BTreeMap<_, _> = case
+            .soldier_ids
+            .iter()
+            .copied()
+            .zip(owners.get_soldiers_from_owner(0))
+            .collect();
+        for &(sid, pid) in &case.soldiers {
+            // The controlled replacement can introduce a previously absent owner.
+            let owner = *players.entry(pid).or_insert(pid);
+            owners.set_silent(soldiers[&sid], owner);
+        }
+        {
+            let mut modules = rig.container.borrow_mut();
+            modules.add_module(pm.clone());
+            modules.add_module(Rc::new(RefCell::new(teams)));
+            modules.add_module(Rc::new(RefCell::new(owners)));
+        }
         rig.turns
             .borrow_mut()
             .set_turn_mode(TurnMode::from_byte(case.mode));
         assert_eq!(rig.drain(), [vec![47, case.mode as u32]]);
-        for &sid in &case.soldier_ids {
-            rig.life.borrow_mut().set_alive(sid, true, None);
-        }
-        for step in case.steps {
+        for mut step in case.steps {
+            relabel(&mut step, &players, &soldiers);
             let mut source = step.words.iter().copied();
-            GraphwarGameStateManager::prepare_turns(
-                &mut rig.turns.borrow().data.lock().unwrap(),
-                case.players.clone(),
-                |id| {
-                    case.teams.iter().find(|t| t.0 == id).map(|t| match t.1 {
-                        0 => GraphwarTeam::Team1,
-                        1 => GraphwarTeam::Team2,
-                        _ => unreachable!(),
-                    })
-                },
-                |id| {
-                    case.soldier_ids
-                        .iter()
-                        .copied()
-                        .filter(|&sid| case.soldiers.contains(&(sid, id)))
-                        .collect()
-                },
-                &mut || source.next().expect("RNG overrun"),
-            );
+            let mut turns = rig.turns.borrow_mut();
+            let data = turns.data.clone();
+            let mut consumed = 0;
+            turns.initialize_players_turns(&mut || {
+                assert!(pm.try_borrow_mut().is_ok());
+                // Only the last two words, which encode the rotation, are drawn under lock.
+                assert_eq!(data.try_lock().is_ok(), consumed + 2 < step.words.len());
+                consumed += 1;
+                source.next().expect("RNG overrun")
+            });
             assert_eq!(source.next(), None, "RNG underrun");
+            if let Some([first, second]) = &step.reads {
+                assert_eq!(*first, case.players);
+                if first != second {
+                    swaps += 1;
+                    let mut pm = pm.borrow_mut();
+                    pm.players.clear();
+                    for pid in second {
+                        pm.players.insert(players[pid], players[pid] + 20);
+                    }
+                }
+            }
+            turns.initialize_soldiers_turns();
+            drop(turns);
             rig.advance(&step);
         }
     }
+    assert_eq!(swaps, 2);
 }
 
 #[test]
