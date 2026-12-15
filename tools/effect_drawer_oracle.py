@@ -56,6 +56,54 @@ class Drawer(Subscriptions):
         for addr in (0x4e2a30, 0x4e2d50, 0x4ea690, 0x4eb450, 0x3cb080, 0x444200):
             self.trace(addr, lambda uc, pc: self.visits.append(pc))
 
+        self.frame_ops = None
+        self.connected = False
+        for pc in (0x46bd00, 0x46aa50, 0x46a600, 0x3cb080, 0x444200):
+            self.trace(pc, self.inspect_process)
+
+    def inspect_process(self, uc, pc):
+        if self.frame_ops is None:
+            return
+        self.frame_ops.append(pc)
+        if len(self.frame_ops) < 3:
+            return
+        obstacles, tick, effects = [self.registry[i][-1] for i in (-11, -22, -9)]
+        assert self.rq(self.scene + 96) == obstacles and self.rq(self.scene + 104) == tick
+        # (obstacles, clock, effect table) strong counts and RefCell reads.
+        refs = [self.rq(p) for p in (obstacles, tick, effects)]
+        reads = [self.rq(p + 16) for p in (obstacles, tick, effects)]
+        if pc == 0x3cb080:
+            env = uc.reg_read(DI)
+            assert self.rq(self.rq(env)) == effects + 24
+            assert self.u32(self.rq(env + 8)) == self.u32(tick + 88)
+            assert self.rq(self.rq(env + 16)) == obstacles + 24
+            assert self.rq(env + 24) == self.scene + 48
+            self.frame_ids.append(uc.reg_read(SI) & 0xffffffff)
+            assert refs == [3, 3, 2] and reads == [1, 1, 1]
+        elif pc == 0x444200:
+            assert uc.reg_read(DI) == self.scene + 48
+            assert self.u32(uc.reg_read(SI)) == self.u32(tick + 88)
+            assert refs == [2, 3, 1] and reads == [0, 1, 0]
+        elif pc == 0x46aa50 and len(self.frame_ops) > 5:
+            # The clock for expiry is obtained after all create-side drops.
+            assert refs == [2, 2, 1] and reads == [0, 0, 0]
+
+    def process(self):
+        p = self.scene
+        n = self.rq(p + 16)
+        pending = [self.u32(self.rq(p + 8) + i * 4) for i in range(n)]
+        self.frame_ops, self.frame_ids = [], []
+        self.invoke_sparse(0x4e2f80, p)
+        expected = []
+        if self.connected:
+            expected = [0x46bd00, 0x46aa50, 0x46a600, 0x46bd00, 0x46aa50]
+            expected += [0x3cb080] * n + [0x46aa50]
+            if self.u32(self.tick + 40) == 10**9:
+                expected.append(0x444200)
+            assert self.frame_ids == pending
+        assert self.frame_ops == expected, (self.frame_ops, expected)
+        self.frame_ops = None
+
     def next_word(self, _):
         self.seed = (self.seed * 6364136223846793005 + 1442695040888963407) & MASK
         self.draws += 1
@@ -81,12 +129,14 @@ class Drawer(Subscriptions):
                               ('effect_info_event', 0x4e2d50, 24), ('tick_event', 0x4e2a30, 24)]
         elif op == 'open':
             self.start([])
+            self.connected = True
             assert self.registry[-11][1] == 0x46a3f0
             self.pairs.append((self.registry[-11][-1], self.tick - 24))
         elif op == 'stop':
             self.invoke_sparse(0x5147f0, self.backend)
+            self.connected = False
         elif op == 'frame':
-            self.invoke_sparse(0x4e2f80, p)
+            self.process()
         elif op == 'effect':
             self.receive(arg, start, kind)
         elif op == 'missing':
@@ -128,7 +178,7 @@ class Drawer(Subscriptions):
                     stepped=self.visits.count(0x4eb450)), state
 
 
-def rows(data):
+def rows(data, factory=Drawer):
     # ready before/after opening a client, duplicate IDs and replacement,
     # frame-independent ticks, holes in the manager, paused and live deadlines.
     for session, scenario in enumerate([
@@ -149,7 +199,7 @@ def rows(data):
              ('clock', 0xfffffff0), ('effect', 44, 0xfffffff0), ('frame',),
              ('clock', 20), ('effect', 0xffffffff, 10, 1), ('frame',), ('tick', 1),
              ('stop',), ('frame',)]]):
-        x = Drawer()
+        x = factory()
         for step in scenario:
             row, state = x.run(*step)
             data.extend(state)

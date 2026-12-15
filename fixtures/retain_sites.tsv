@@ -1,0 +1,10 @@
+linux	end	caller	site	parent	container	wrapper	linux_visits	mac_slices
+0x3cae50	0x3caef0	0x3e2830	0x3e2d5a	GraphwarRemoteEventHandler::handle_function_points_event	Vec<Vector2D<f64>>	retain	2	8
+0x3cae50	0x3caef0	0x3e2830	0x3e44aa	GraphwarRemoteEventHandler::handle_function_points_event	Vec<Vector2D<f64>>	retain	2	8
+0x3cb080	0x3cb24d	0x4e2f80	0x4e3397	EffectDrawer::add_new_effects	Vec<u32>	predicate	19	8
+0x3cb080	0x3cb24d	0x4e2f80	0x4e371b	EffectDrawer::add_new_effects	Vec<u32>	predicate	6	8
+0x444200	0x44437c	0x4e2f80	0x4e3494	EffectDrawer::remove_expired_effects	HashMap<u32,EffectData>	retain	8	4
+0x444380	0x444568	0x4b4b60	0x4b54b6	EntityDrawer::remove_labels_from_hashmap	HashMap<u32,Gd<RichTextLabel>>	retain	15	8
+0x444570	0x444758	0x4b4b60	0x4b548c	EntityDrawer::remove_sprites_from_hashmap	HashMap<u32,Gd<Sprite2D>>	retain	15	8
+0x444570	0x444758	0x4b4b60	0x4b5498	EntityDrawer::remove_sprites_from_hashmap	HashMap<u32,Gd<Sprite2D>>	retain	15	8
+0x444570	0x444758	0x4b4b60	0x4b54a7	EntityDrawer::remove_sprites_from_hashmap	HashMap<u32,Gd<Sprite2D>>	retain	15	8

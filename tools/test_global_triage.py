@@ -91,6 +91,22 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gt.ownership_collector(self.ctx, altered)
 
+    def test_retain_specializations(self):
+        entries = gt.read_tsv(gt.retain_sites.OUT, False)
+        actual = gt.retain_entries(self.ctx, self.starts, self.cov, entries)
+        self.assertEqual({a for a, r in self.rows.items() if r["layer"] == "L6-retain"}, set(actual))
+        for address, r in actual.items():
+            self.assertEqual(r["cls"], gt.CLS_STD)
+            self.assertEqual(r["sub"] == "spec-retain-predicate", address == 0x3cb080)
+        changed = [entries[1:], entries + entries[:1]]
+        for key, value in (("linux_visits", "0"), ("wrapper", "predicate"),
+                           ("container", "Vec<u32>"), ("parent", entries[-1]["parent"]),
+                           ("end", entries[-1]["end"]), ("mac_slices", "4")):
+            changed.append([{**entries[0], key: value}, *entries[1:]])
+        for rows in changed:
+            with self.assertRaises(ValueError):
+                gt.retain_entries(self.ctx, self.starts, self.cov, rows)
+
     def test_replay_click(self):
         rows = {pc: r for pc, r in self.rows.items() if r["layer"] == "L6-replay"}
         self.assertEqual({pc: row["sub"] for pc, row in rows.items()},

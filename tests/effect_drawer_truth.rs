@@ -8,7 +8,7 @@ use std::rc::{Rc, Weak};
 use gw2_rebuild::_scaffold::replaydiff::gz::crc32;
 use gw2_rebuild::effect_drawer::runtime::EffectRuntime;
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
-use gw2_rebuild::graphwar_effect_manager::EffectType;
+use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use gw2_rebuild::graphwar_event::{EffectInfoEvent, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
@@ -96,13 +96,39 @@ fn linux_backend_callbacks_cache_expiry_and_all_particles() {
                 let Drawer {
                     pending, runtime, ..
                 } = &mut *d;
+                // Linux 0x3cb080 reads the three manager borrows acquired for
+                // add_new_effects. The cached clock and obstacle Rc stay present.
+                let manager = backend.client.as_ref().map(|c| {
+                    Rc::downgrade(&c.get_module::<GraphwarEffectManager>())
+                });
+                let mut inspected = false;
                 built = runtime.process(pending, backend.client.as_ref(), || {
+                    if !inspected {
+                        inspected = true;
+                        let obstacles = obstacles.last().unwrap();
+                        let clock = clocks.last().unwrap();
+                        let manager = manager.as_ref().unwrap();
+                        assert_eq!(
+                            (obstacles.strong_count(), clock.strong_count(), manager.strong_count()),
+                            (3, 3, 2),
+                            "{ctx} constructor"
+                        );
+                        assert!(manager.upgrade().unwrap().try_borrow_mut().is_err());
+                        assert!(obstacles.upgrade().unwrap().try_borrow_mut().is_err());
+                        assert!(clock.upgrade().unwrap().try_borrow_mut().is_err());
+                    }
                     words += 1;
                     seed = seed
                         .wrapping_mul(6364136223846793005)
                         .wrapping_add(1442695040888963407);
                     (seed >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
                 });
+                assert_eq!(inspected, built > 0, "{ctx} inspected");
+                if let Some(manager) = manager {
+                    assert_eq!(manager.strong_count(), 1, "{ctx} released");
+                    assert_eq!(obstacles.last().unwrap().strong_count(), 2, "{ctx} cached");
+                    assert_eq!(clocks.last().unwrap().strong_count(), 2, "{ctx} cached");
+                }
                 frames += 1;
             }
             "stop" => {

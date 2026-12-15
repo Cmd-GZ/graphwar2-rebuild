@@ -173,7 +173,7 @@
 | `axis_drawer.rs` | 6 | 3 | `src/axis_drawer.rs` | 38 | 观测 |
 | `backtracer.rs` | 0 | 0 | `src/backtracer.rs` | 13 | 观测 |
 | `button_manager.rs` | 2 | 3 | `src/button_manager.rs` | 17 | 观测 |
-| `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 115 | 观测 |
+| `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 116 | 观测 |
 | `entity_drawer.rs` | 14 | 36 | `src/entity_drawer.rs` | 176 | 观测 |
 | `function_button_manager.rs` | 2 | 3 | `src/function_button_manager.rs` | 8 | 观测 |
 | `function_drawer.rs` | 1 | 1 | `src/function_drawer.rs` | 54 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（143 个文件、6472 条 `fn`） | `83ed4b976bdddc552ba28c7353e2111737f34bf61c0966b15797799d98488a81` |
+| `src/` 树（143 个文件、6473 条 `fn`） | `723c891fbe5050a03ca6268a9450a7553411c3bceeb5247dd3201bfe5dc44bee` |
 

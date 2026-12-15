@@ -55,6 +55,10 @@ def sites(version, image):
         typ, sep, fn = symbol.partition('>::retain::<')
         if sep and (match := CAPTURE.match(fn)):
             module, owner, method, ordinal = match.groups()
+            if method in TYPES:
+                # add_new_effects has a wrapper invoked once per element.
+                suffix = '>::{closure#0}' if method == 'add_new_effects' else '>'
+                require(fn[match.end():] == suffix, f'{method}: unexpected suffix in {symbol}')
             for a in addresses:
                 targets[a].add((module, owner, method, int(ordinal), typ + '>'))
     for (module, owner, trait), expected in expect(image.arch).items():

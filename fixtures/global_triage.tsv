@@ -5,6 +5,7 @@
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
 # L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。
+# L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。
 # L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。
 # L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。
 # L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。
@@ -369,9 +370,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3ca7d0		0x1e0	0x1db	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3ca9b0		0x70	0x6a	—	—	real-missing	prop:game	L4-prop	9	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3caa20	graphwar_game_state_manager::GraphwarGameStateManager::request_update_function	0x430	0x426	src/graphwar_game_state_manager.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
-0x3cae50		0xa0	0xa0	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x3cae50	Vec<Vector2D<f64>>::retain::<GraphwarRemoteEventHandler::handle_function_points_event>	0xa0	0xa0	—	entry	na:std-mono	spec-retain	L6-retain	2	0	观测 Linux 0x3e2d5a / 0x3e44aa 共 4 次，Mac 8 个切片具名闭包所属方法 GraphwarRemoteEventHandler::handle_function_points_event。见 fixtures/retain_sites.tsv
 0x3caef0		0x190	0x184	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refvariant identifiera Display implementation ret）⇒ gdext 侧产物
-0x3cb080		0x1d0	0x1cd	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3cb080	Vec<u32>::retain::<EffectDrawer::add_new_effects>::{closure#0}	0x1d0	0x1cd	—	entry	na:std-mono	spec-retain-predicate	L6-retain	2	0	观测 Linux 0x4e3397 / 0x4e371b 共 25 次，Mac 8 个切片具名闭包所属方法 EffectDrawer::add_new_effects。见 fixtures/retain_sites.tsv
 0x3cb250		0xe0	0xd7	—	—	real-missing	prop:game	L4-prop	20	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3cb330		0x110	0x10f	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3cb440		0x120	0x120	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -1183,9 +1184,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x443bc0		0x220	0x21a	—	—	na:gdext-glue	region:gdext	L5-region	25	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x443de0		0x250	0x247	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x444030		0x1d0	0x1c4	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
-0x444200		0x180	0x17c	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x444380		0x1f0	0x1e8	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
-0x444570		0x1f0	0x1e8	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
+0x444200	HashMap<u32,EffectData>::retain::<EffectDrawer::remove_expired_effects>	0x180	0x17c	—	entry	na:std-mono	spec-retain	L6-retain	1	0	观测 Linux 0x4e3494 共 8 次，Mac 4 个切片具名闭包所属方法 EffectDrawer::remove_expired_effects。见 fixtures/retain_sites.tsv
+0x444380	HashMap<u32,Gd<RichTextLabel>>::retain::<EntityDrawer::remove_labels_from_hashmap>	0x1f0	0x1e8	—	entry	na:std-mono	spec-retain	L6-retain	1	0	观测 Linux 0x4b54b6 共 15 次，Mac 8 个切片具名闭包所属方法 EntityDrawer::remove_labels_from_hashmap。见 fixtures/retain_sites.tsv
+0x444570	HashMap<u32,Gd<Sprite2D>>::retain::<EntityDrawer::remove_sprites_from_hashmap>	0x1f0	0x1e8	—	entry	na:std-mono	spec-retain	L6-retain	3	0	观测 Linux 0x4b548c / 0x4b5498 / 0x4b54a7 共 45 次，Mac 8 个切片具名闭包所属方法 EntityDrawer::remove_sprites_from_hashmap。见 fixtures/retain_sites.tsv
 0x444760		0x250	0x247	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x4449b0		0x240	0x23f	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x444bf0		0x1f0	0x1e5	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物

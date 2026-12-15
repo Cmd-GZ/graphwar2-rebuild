@@ -88,6 +88,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import addr_probe as ap  # noqa: E402
+import retain_sites  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 from capstone.x86 import (  # noqa: E402
     X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP,
@@ -954,6 +955,10 @@ def observed_entries(ctx, starts, cov):
     if 0x3bf230 in out or 0x3bf230 not in starts or 0x3bf230 in cov or 0x455660 not in out:
         raise ValueError("归属表查询与现有入口冲突")
     out[0x3bf230] = query
+    retained = retain_entries(ctx, starts, cov, read_tsv(retain_sites.OUT, False))
+    if set(retained).intersection(out):
+        raise ValueError("retain 特化与其它 L6 证据重叠")
+    out.update(retained)
     # 0x500810 registers four methods. The other two addresses (registrar
     # and metadata builder) stay inside the historical 527, marked C-23.
     fc.room_registration_conflicts()
@@ -965,6 +970,26 @@ def observed_entries(ctx, starts, cov):
     out[reg] = dict(cls=CLS_GDX, sub="register:methods", layer="L6-register",
                     module="src/graphwar_function_input.rs", name="GraphwarFunctionInput 注册器",
                     attributed="entry", evid="观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py")
+    return out
+
+
+def retain_entries(ctx, starts, cov, rows):
+    retain_sites.validate(ctx, rows)
+    out = {}
+    for address, (caller, parent, container) in retain_sites.SPECS.items():
+        records = [r for r in rows if int(r["linux"], 16) == address]
+        if (address not in starts or address in cov or cov[caller]["bucket"] != "F1"
+                or parent.split("::")[0] not in cov[caller]["name"].split("::")):
+            raise ValueError(f"{address:#x} retain 特化的调用方或入口不符")
+        predicate = records[0]["wrapper"] == "predicate"
+        sub = "spec-retain-predicate" if predicate else "spec-retain"
+        name = f"{container}::retain::<{parent}>" + ("::{closure#0}" if predicate else "")
+        sites = " / ".join(r["site"] for r in records)
+        count = sum(int(r["linux_visits"]) for r in records)
+        out[address] = dict(
+            cls=CLS_STD, sub=sub, layer="L6-retain", module="—", name=name, attributed="entry",
+            evid=(f"观测 Linux {sites} 共 {count} 次，Mac {records[0]['mac_slices']} 个切片"
+                  f"具名闭包所属方法 {parent}。见 fixtures/retain_sites.tsv"))
     return out
 
 
@@ -1395,6 +1420,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
         fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
+        fh.write("# L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。\n")
         fh.write("# L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。\n")
         fh.write("# L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。\n")
         fh.write("# L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。\n")
@@ -3345,6 +3371,8 @@ def cmd_write_diff(old_path, path=None):
             continue
         if n["layer"] == "L6-once":
             add("vtable-shim", a, n["evid"], "fixtures/button_callbacks.tsv")
+        elif n["layer"] == "L6-retain":
+            add("std-mono", a, n["evid"], "fixtures/retain_sites.tsv")
         elif n["layer"] == "L6-collect":
             add("std-mono", a, n["evid"], "fixtures/owner_queries.tsv")
         elif n["layer"] == "L6-replay":

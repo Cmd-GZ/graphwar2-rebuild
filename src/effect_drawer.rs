@@ -479,7 +479,7 @@ impl EffectDrawerCore {
     /// 执行一次原版 `EffectDrawer::process`：
     /// 1. 断线（`!client_connected`）时清空 `effects` 并 `queue_redraw`；
     /// 2. 在线时消费就绪的 `pending_effects`（创建 `EffectGroup` 并快进 `(now - start) / 60.0`）；
-    /// 3. 仅在 `!tick_handler.is_paused()` 时按严格大于 `is_retained_at(now)` 回收过期组；
+    /// 3. 未暂停时仅保留截止时刻严格大于当前 tick 的组；
     /// 4. 无条件调用 `queue_redraw`。
     pub fn process<R>(
         &mut self,
@@ -504,10 +504,15 @@ impl EffectDrawerCore {
             return;
         };
 
-        runtime::process_groups(
-            &mut self.pending_effects, &mut self.effects, effect_mgr, obstacle_table,
-            tick_handler, uniform,
+        EffectDrawer::add_new_effects(
+            &mut self.pending_effects,
+            &mut self.effects,
+            effect_mgr,
+            obstacle_table,
+            tick_handler.current_tick(),
+            uniform,
         );
+        EffectDrawer::remove_expired_effects(&mut self.effects, tick_handler);
         host.queue_redraw();
     }
 
@@ -2054,7 +2059,7 @@ pub mod runtime {
     use std::collections::HashMap;
     use std::rc::Rc;
 
-    use super::{EffectData, Vec2D, SUBSCRIBED_EVENTS, TICKS_PER_SECOND, TICK_DELTA_SECONDS};
+    use super::{EffectData, EffectDrawer, Vec2D, SUBSCRIBED_EVENTS, TICKS_PER_SECOND, TICK_DELTA_SECONDS};
     use crate::graphwar_backend::GraphwarBackend;
     use crate::graphwar_effect_manager::GraphwarEffectManager;
     use crate::graphwar_event_queue::QueuedEvent;
@@ -2073,9 +2078,8 @@ pub mod runtime {
     impl EffectRuntime {
         // 0x4e25b0 / 0x4e2f80 取同一对 Rc。无客户端时不改缓存。
         fn refresh(&mut self, client: &GraphwarGameClient) {
-            let modules = client.modules.borrow();
-            self.obstacles = Some(modules.get_module().unwrap());
-            self.clock = Some(modules.get_module().unwrap());
+            self.obstacles = Some(client.get_module());
+            self.clock = Some(client.get_module());
         }
 
         /// 0x4e26f8 / 0x4e274f 先取模块，0x4e281b / 0x4e28ac 注册两条原生事件。
@@ -2125,11 +2129,7 @@ pub mod runtime {
             let team = crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(client));
             let transform = super::board_draw_transform(size.0, size.1, team.packed());
             let mut out = vec![super::Primitive::SetTransform(transform)];
-            let clock = client
-                .modules
-                .borrow()
-                .get_module::<GraphwarTickHandler>()
-                .unwrap();
+            let clock = client.get_module::<GraphwarTickHandler>();
             let now = clock.borrow().current_tick();
             self.append_groups(now, &mut out);
             Some((now, out))
@@ -2158,60 +2158,76 @@ pub mod runtime {
                 return 0;
             };
             self.refresh(client);
-            let manager = client
-                .modules
-                .borrow()
-                .get_module::<GraphwarEffectManager>()
-                .unwrap();
-            let effects = manager.borrow();
-            let clock = self.clock.as_ref().unwrap().borrow();
-            let obstacles = self.obstacles.as_ref().unwrap().borrow();
-            process_groups(
-                pending,
-                &mut self.groups,
-                &effects,
-                &obstacles,
-                &clock,
-                uniform,
-            )
+            // 创建时重新从客户端取三项（0x4e320c、0x4e326e、0x4e32ca）。
+            // tick 回调仍用 refresh 写入的缓存。回收前已释放三项共享借用。
+            let built = {
+                let manager = client.get_module::<GraphwarEffectManager>();
+                let effects = manager.borrow();
+                let obstacles = client.get_module::<GraphwarObstacleManager>();
+                let table = obstacles.borrow();
+                let clock = client.get_module::<GraphwarTickHandler>();
+                let time = clock.borrow();
+                EffectDrawer::add_new_effects(
+                    pending,
+                    &mut self.groups,
+                    &effects,
+                    &table,
+                    time.current_tick(),
+                    uniform,
+                )
+            };
+            let clock = client.get_module::<GraphwarTickHandler>();
+            EffectDrawer::remove_expired_effects(&mut self.groups, &clock.borrow());
+            built
         }
     }
 
-    pub(super) fn process_groups(
-        pending: &mut Vec<u32>,
-        groups: &mut HashMap<u32, EffectData>,
-        manager: &GraphwarEffectManager,
-        obstacles: &GraphwarObstacleManager,
-        clock: &GraphwarTickHandler,
-        mut uniform: impl FnMut() -> f64,
-    ) -> usize {
-        let now = clock.current_tick();
-        let queued = pending.len();
-        // 0x3cb080 保留找不到记录或尚未到期的 ID。同 ID 再次查询最新记录，
-        // 包括同一帧内的重复 ID，构造与快进均发生在插入和覆盖旧组之前。
-        pending.retain(|&id| {
-            let Some(info) = manager.get(id) else {
-                return true;
-            };
-            if now < info.start_tick {
-                return true;
-            }
-            let mut group = EffectData::new(
-                Vec2D::new(info.pos_x, info.pos_y),
-                info.effect_type,
-                info.start_tick,
-                &mut uniform,
-            );
-            let elapsed = f64::from(now - info.start_tick) / TICKS_PER_SECOND;
-            super::EffectDrawer::step_effect(&mut group, obstacles, now, elapsed);
-            groups.insert(id, group);
-            false
-        });
-        // 0x4e346f → 0x444200。暂停只抑制这一次组级回收。
-        if !clock.is_paused() {
-            groups.retain(|_, group| group.is_retained_at(now));
+    impl EffectDrawer {
+        /// 〔观测〕四版 Mac 的 Vec<u32>::retain 谓词内含本方法的闭包。
+        /// Linux 0x4e3397 / 0x4e371b 分别遍历首个移除项之前和之后的 ID。
+        pub(super) fn add_new_effects(
+            pending: &mut Vec<u32>,
+            groups: &mut HashMap<u32, EffectData>,
+            manager: &GraphwarEffectManager,
+            obstacles: &GraphwarObstacleManager,
+            now: u32,
+            mut uniform: impl FnMut() -> f64,
+        ) -> usize {
+            let queued = pending.len();
+            // 0x3cb080 保留找不到记录或尚未到期的 ID。同 ID 再次查询最新记录，
+            // 包括同一帧内的重复 ID，构造与快进均发生在插入和覆盖旧组之前。
+            pending.retain(|&id| {
+                let Some(info) = manager.get(id) else {
+                    return true;
+                };
+                if now < info.start_tick {
+                    return true;
+                }
+                let mut group = EffectData::new(
+                    Vec2D::new(info.pos_x, info.pos_y),
+                    info.effect_type,
+                    info.start_tick,
+                    &mut uniform,
+                );
+                let elapsed = f64::from(now - info.start_tick) / TICKS_PER_SECOND;
+                Self::step_effect(&mut group, obstacles, now, elapsed);
+                groups.insert(id, group);
+                false
+            });
+            queued - pending.len()
         }
-        queued - pending.len()
+
+        /// 〔观测〕Mac x86_64 的 HashMap<u32, EffectData>::retain 闭包。
+        /// Linux 0x4e343e 重新取钟，0x4e346f 检查暂停，0x4e3494 调 0x444200。
+        pub(super) fn remove_expired_effects(
+            groups: &mut HashMap<u32, EffectData>,
+            clock: &GraphwarTickHandler,
+        ) {
+            if !clock.is_paused() {
+                let now = clock.current_tick();
+                groups.retain(|_, group| group.is_retained_at(now));
+            }
+        }
     }
 }
 

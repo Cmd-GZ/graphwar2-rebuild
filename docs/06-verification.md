@@ -2209,3 +2209,27 @@ done
 cargo test --offline --test remote_dispatch_truth --test client_remote_dispatch_truth --test gsm_c2s_e2e_truth
 cargo test --offline --lib backend_clock_queue_and_manager_state_follow_original -- --nocapture
 ```
+
+## 78. 特效创建与回收的借用顺序
+
+〔观测〕扩充[第 34 节](#34-特效调度和粒子字段)的 Linux `0x4e2f80` 探针。三段输入共 28 帧，创建和回收在同一帧内使用不同的模块借用。
+
+| 操作 | Linux 调用点 | 读写 |
+|---|---|---|
+| 刷新缓存 | `0x4e3152 / 0x4e31af` | 保存障碍、时钟的 Rc，供 Tick 回调使用 |
+| `EffectDrawer::add_new_effects` | `0x4e320c / 0x4e326e / 0x4e32ca` | 另取特效、障碍、时钟三个 Rc，共享借用，取当前 tick |
+| 待处理 ID | `0x4e3397 / 0x4e371b → 0x3cb080` | 先找首个应移除项，再压紧余项。两处各执行 19、6 次 |
+| `EffectDrawer::remove_expired_effects` | `0x4e343e / 0x4e346f / 0x4e3494` | 三个临时借用均已释放，重新获取时钟。未暂停时进入 `0x444200`，共 8 次 |
+
+〔逐位〕`0x3cb080` 的四个捕获指向特效表借用、当前 tick、障碍表借用和节点 `+48` 的组表。逐项对照输入 ID。按障碍、时钟、特效表顺序，这批输入的强引用计数在构造时为 `3/3/2`，重新取钟前为 `2/2/1`，回收时为 `2/3/1`。对应的共享借用计数为 `1/1/1`、`0/0/0`、`0/1/0`。Rust 测试检查构造期间的三项借用和引用数，以及帧末释放情况。复跑原版 75 步，15 次构造、62 次组步进的 273,152 字节已定义字段在默认构建和优化的 GDExtension 构建均一致。
+
+〔观测〕[retain 调用表](../fixtures/retain_sites.tsv)按返回地址反查 Linux 全部直接调用点，核对所属函数区间。轨迹裁剪、特效和实体共五个起点、九处调用，97 次实过。Mac 四版双架构下，特效创建的具名外层路径为 `Vec<u32>::retain::<…>::{closure#0}`，每次只处理一个 ID。其余四个入口是容器的 `retain` 实例。特效回收只在 Mac x86_64 有对应独立入口。〔推断〕按 Linux 实际入参、调用者及 Mac 类型归入标准库特化。`0x3cb080` 原先由邻居推断为游戏逻辑，其余三条原归于引擎，一条未知。这五个入口均未加入实现分子。
+
+```bash
+PY=.reference/venv/bin/python
+"$PY" tools/retain_sites.py --check
+"$PY" tools/macos_retain.py --check
+"$PY" tools/test_global_triage.py
+```
+
+完整粒子字段流对照命令见 §34.3。
