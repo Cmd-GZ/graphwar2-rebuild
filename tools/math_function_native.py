@@ -18,14 +18,38 @@ import parse_matrix as matrix
 from linux_oracle import ROOT, SHA256
 
 
+STEAM_LIBM_SHA = '5461e535328078fb72f25f7ca2bf36bc71c415bbf573ccdfa289a7b796ddfdd3'
+
+
+def isolated_image(path, libm):
+    """Bind the original ELF to the pinned Steam Runtime libm in a private namespace."""
+    libm = Path(libm).resolve(strict=True)
+    if hashlib.sha256(libm.read_bytes()).hexdigest() != STEAM_LIBM_SHA:
+        raise ValueError("expected the x86-64 Steam Runtime sniper libm-2.31.so")
+    glibc = ct.CDLL(None)
+    glibc.dlmopen.restype = ct.c_void_p
+    glibc.dlmopen.argtypes = [ct.c_long, ct.c_char_p, ct.c_int]
+    glibc.dlinfo.argtypes = [ct.c_void_p, ct.c_int, ct.c_void_p]
+    glibc.dlerror.restype = ct.c_char_p
+    # LM_ID_NEWLM = -1. Do not change Python's libm or the default receiver.
+    handle = glibc.dlmopen(-1, bytes(libm), 2)  # RTLD_NOW
+    namespace = ct.c_long()
+    if not handle or glibc.dlinfo(handle, 1, ct.byref(namespace)) or not namespace.value:
+        raise RuntimeError(glibc.dlerror() or "RTLD_DI_LMID failed")
+    elf = glibc.dlmopen(namespace.value, bytes(path), 2)
+    if not elf:
+        raise RuntimeError(glibc.dlerror())
+    return ct.CDLL(None, handle=elf)
+
+
 class Math:
-    def __init__(self):
+    def __init__(self, *, libm231=None):
         if platform.system() != 'Linux' or platform.machine() != 'x86_64':
             raise SystemExit('requires Linux x86-64')
         path = ROOT / '.reference/upstream/libgraphwarrust.so'
         if hashlib.sha256(path.read_bytes()).hexdigest() != SHA256:
             raise SystemExit('unsupported libgraphwarrust.so')
-        self.lib = ct.CDLL(str(path))
+        self.lib = ct.CDLL(str(path)) if libm231 is None else isolated_image(path, libm231)
         p, u, d = ct.c_void_p, ct.c_size_t, ct.c_double
         base = ct.cast(self.lib.gdext_rust_init, p).value - 0x4dc6e0
         self.base = base

@@ -1058,6 +1058,7 @@ impl std::fmt::Display for FieldDiff {
 /// 同时回合制一次结算会发 **N 个 `FunctionInfo` + N 个 `FunctionPoints`**，
 /// 全部在同一个 `CalcalatingResults`…`ExecutingResults` 窗口里，
 /// 且**按消息类型分组**（不是按射手分组）。
+#[derive(Clone)]
 pub struct Batch {
     /// 窗口首条（含）在 `Replay::msgs` 里的下标
     pub start: usize,
@@ -1440,11 +1441,7 @@ pub struct Predictor {
 pub struct BatchPrediction {
     /// 我方产出的全部报文（已按 `FunctionPoints` 顺序拼接）
     pub msgs: Vec<Msg>,
-    /// 我方 emitter 产出的**不是合法 JSON** 的报文原文。
-    ///
-    /// 这不是"比对器坏了"，而是被测实现的问题：`protocol::emit_function_info`
-    /// 把函数原文直接塞进字符串字面量、不转义（`protocol::json_str` 存在却没被调用）。
-    /// 回放里真有玩家输入 `sqrt(\y)`（反斜杠），于是它发出的是非法 JSON。
+    /// 保留未能解析的输出报文，避免漏比较序列化错误。
     pub invalid: Vec<String>,
     /// 我方判定的死者（`LifeQueuedDeath.entity_id`）
     pub killed: Vec<i64>,
@@ -1453,10 +1450,18 @@ pub struct BatchPrediction {
 }
 
 impl Predictor {
+    /// Current sampler mode after the latest call to `predict`.
+    pub fn function_mode(&self) -> crate::graphwar_mode_manager::FunctionMode {
+        crate::game::function_mode_of(&self.model.room.function_mode)
+    }
+
     /// 用回放**第一批之前**的输入态建模型。
     pub fn new(r: &Replay, first_batch_start: usize, policy: Policy) -> Result<Self, String> {
-        let inputs = Inputs::scan(r, first_batch_start);
-        let base_tick = r.msgs.get(first_batch_start).map_or(1, |m| m.tick);
+        Self::from_inputs(r, Inputs::scan(r, first_batch_start), policy)
+    }
+
+    pub(super) fn from_inputs(r: &Replay, inputs: Inputs, policy: Policy) -> Result<Self, String> {
+        let base_tick = r.msgs.get(inputs.cursor).map_or(1, |m| m.tick);
         let model = inputs.offline_match(base_tick);
         if model.soldiers.is_empty() {
             return Err("回放里没有可用的 PosInfo，建不出局面".into());
@@ -1808,7 +1813,9 @@ pub fn compare_batch(ours: &[Msg], observed: &[Msg], policy: &Policy, max_diffs:
     // ---- 块内比对 ----
     for (a, b) in bo.iter().zip(bx.iter()) {
         collect_block_diffs(a, b, policy, max_diffs, &mut v);
-        if v.diffs.len() >= max_diffs {
+        // The reporting budget must not decide the verdict. With a zero
+        // budget (or only order differences so far) later blocks still matter.
+        if !v.content_ok && v.diffs.len() >= max_diffs {
             break;
         }
     }

@@ -7,14 +7,17 @@
 //!
 //! ```text
 //! cargo run --release --example replay_attrib -- \
-//!     --dir <语料> --drive fire|conv --policy default|strict --json out.jsonl
+//!     --dir <语料> --drive fire|batch|conv --policy default|strict --json out.jsonl [--recording]
 //!
 //!   --drive fire   `replaydiff::Predictor`（**批内 ≥2 发**一次 `Match::fire_batch`，单发批仍
 //!                  走 `Match::fire`）—— 与 `replay_diff` 逐位同口径。2026-11-08 起口径变了，
 //!                  见 `docs/06-verification.md` (6-39)
-//!   --drive conv   `diffconv::ConvPredictor`（模式感知 + 修正文本 + 爆炸点回代 + 皮肤特效）
-//!   --policy default  `Policy::default()`（Ash/Spark 单侧排除）
+//!   --drive batch  `Match::fire_batch`，固定开局模式
+//!   --drive conv   `diffconv::ConvPredictor` 逐发诊断。批量收敛层护栏另用 batch_conv。
+//!   --policy default  `Policy::default()`（含四类特效）
 //!   --policy strict   `diffconv::strict_policy()`（四类特效两侧对称比）
+//!   --recording   另比收包及录制后的几何字段，fire 轴另列唯一坐标候选推断
+//!                 原护栏字段保持不变。整局多候选相容性另见 placement_envelope。
 //!   --max-diffs <N>   每批最多记几条字段差异（默认 16，够看出"多个原因同时存在"）
 //! ```
 //!
@@ -25,11 +28,13 @@
 //! * 额外只多导三样**比较器内部已经算过、但没写进 JSON 的东西**：投影后的种类序列、
 //!   逐条 diff 的数值幅度、延迟段的两组集合。
 use gw2_rebuild::_scaffold::diffconv::{strict_policy, ConvPredictor};
+use gw2_rebuild::_scaffold::recording::{recording_views, PlacementPredictor};
 use gw2_rebuild::_scaffold::replaydiff::{
     captured_execution_tick, class_name, compare_batch, queued_deaths, split_batches, DiffClass, Inputs, Msg,
     Policy, Predictor, Replay,
 };
 use gw2_rebuild::game::Submission;
+use gw2_rebuild::graphwar_mode_manager::FunctionMode;
 use std::io::Write;
 
 fn kind_of(m: &Msg) -> String {
@@ -151,6 +156,7 @@ fn main() {
     let mut drive = "fire".to_string();
     let mut policy_kind = "default".to_string();
     let mut json_out: Option<std::path::PathBuf> = None;
+    let mut recording = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -167,6 +173,7 @@ fn main() {
                 assert!(policy_kind == "default" || policy_kind == "strict", "--policy 只认 default|strict");
             }
             "--json" => json_out = Some(args.next().expect("--json 需要值").into()),
+            "--recording" => recording = true,
             other => {
                 eprintln!("未知参数 {other}");
                 std::process::exit(2);
@@ -194,7 +201,7 @@ fn main() {
     };
 
     let mut files_ok = 0usize;
-    let mut files_err = 0usize;
+    let mut files_excluded = 0usize;
     let mut batches_total = 0usize;
     let mut content_ok = 0usize;
 
@@ -203,14 +210,14 @@ fn main() {
         let replay = match Replay::load(path) {
             Ok(r) => r,
             Err(e) => {
-                files_err += 1;
+                files_excluded += 1;
                 writeln!(sink, "{{\"file\":{},\"error\":{}}}", jstr(&name), jstr(&e)).unwrap();
                 continue;
             }
         };
         let batches = split_batches(&replay);
         if batches.is_empty() {
-            files_err += 1;
+            files_excluded += 1;
             writeln!(sink, "{{\"file\":{},\"error\":\"没有结算批\"}}", jstr(&name)).unwrap();
             continue;
         }
@@ -239,6 +246,10 @@ fn main() {
         // 2026-11-08 之后它与 `fire` 轴**都**按批结算，剩下的唯一差别是**模式时刻表**：
         // 本驱动用建局时读到的模式（不动），`Predictor` 按 `FunctionModeInfo` 逐批更新。
         // ⇒ 两条轴的差 = "局中改模式"这一项（`docs/06-verification.md` (6-39)）。
+        let mut placement = (recording && drive == "fire").then(|| {
+            PlacementPredictor::new(&replay, batches[0].start, policy.clone())
+                .unwrap_or_else(|error| panic!("{name}: {error}"))
+        });
         let mut model_batch = (drive == "batch")
             .then(|| inputs.offline_match(replay.msgs[batches[0].start].tick));
         let mut pred_conv = (drive == "conv").then(|| ConvPredictor::from_inputs(&inputs));
@@ -344,7 +355,49 @@ fn main() {
                 Vec::new()
             };
 
+            let mode = if let Some(predictor) = &pred_fire {
+                predictor.function_mode()
+            } else if let Some(model) = &model_batch {
+                gw2_rebuild::game::function_mode_of(&model.room.function_mode)
+            } else if pred_conv.as_ref().is_some_and(|p| matches!(p.mode, gw2_rebuild::graphwar_path_calculator::Mode::Ode)) {
+                FunctionMode::DiffEqFunction
+            } else {
+                FunctionMode::NormalFunction
+            };
+            let views = recording.then(|| {
+                assert_eq!(invalid, 0, "{name} #{idx}: invalid predicted wire data");
+                recording_views(&b.shots, mode, &ours)
+                    .unwrap_or_else(|error| panic!("{name} #{idx}: {error}"))
+            });
+            let inferred = placement.as_mut().map(|pred| {
+                pred.predict(b, tick).unwrap_or_else(|error| panic!("{name} #{idx}: {error}"))
+            });
             let observed: Vec<Msg> = replay.msgs[b.start..=b.end].to_vec();
+            let projection = if let Some(views) = views {
+                let score = |messages: &[Msg]| {
+                    let other = compare_batch(messages, &observed, &policy, max_diffs);
+                    serde_json::json!({
+                        "content_ok": other.content_ok,
+                        "order_ok": other.order_ok,
+                        "kind_seq_ok": other.kind_seq_ok,
+                        "counter_ok": other.counter_ok,
+                        "diffs": other.diffs.iter().map(|d| serde_json::json!({
+                            "path": d.path, "ours": d.ours, "observed": d.observed,
+                        })).collect::<Vec<_>>(),
+                    })
+                };
+                let mut extra = serde_json::json!({
+                    "decoded": score(&views.decoded),
+                    "recorded": score(&views.recorded),
+                });
+                if let Some((messages, counts)) = inferred {
+                    extra["placement"] = score(&messages);
+                    extra["candidates"] = serde_json::json!(counts);
+                }
+                format!(r#""recording":{extra},"#)
+            } else {
+                String::new()
+            };
             let v = compare_batch(&ours, &observed, &policy, max_diffs);
             batches_total += 1;
             if v.content_ok {
@@ -429,7 +482,7 @@ fn main() {
                     "\"diffs\":[{}],\"missing\":{},\"extra\":{},\"collapsed\":{},\"invalid\":{},",
                     "\"killed\":[{}],\"obs_deaths\":[{}],\"queued_deaths\":{},",
                     "\"blocked\":{},\"obs_destroy\":[{}],",
-                    "\"our_destroy_in_window\":{},\"obs_destroy_in_window\":{}}}"
+                    "{}\"our_destroy_in_window\":{},\"obs_destroy_in_window\":{}}}"
                 ),
                 jstr(&name),
                 idx,
@@ -466,15 +519,17 @@ fn main() {
                     .map(|(x, y)| format!("[{},{}]", jnum(*x), jnum(*y)))
                     .collect::<Vec<_>>()
                     .join(","),
+                projection,
                 our_destroy_in_window,
                 obs_destroy_in_window
             )
             .unwrap();
         }
     }
+    sink.flush().expect("写出对拍结果失败");
     eprintln!(
-        "驱动={drive} 口径={policy_kind}：文件 {}（读失败 {}）；结算批 {}；内容命中 {}",
-        files_ok, files_err, batches_total, content_ok
+        "驱动={drive} 口径={policy_kind}　有结算窗口的文件 {}，未纳入 {}，有发射的结算批 {}，内容命中 {}",
+        files_ok, files_excluded, batches_total, content_ok
     );
 }
 

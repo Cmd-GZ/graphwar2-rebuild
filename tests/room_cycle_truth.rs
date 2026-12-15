@@ -5,18 +5,19 @@ use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_event_handler::DISPATCH_NAME_TAGS;
 use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+use gw2_rebuild::graphwar_game_recorder::{compress_replay, GraphwarGameRecorder};
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_remote_event_handler::{
-    ModuleContainerClientRemoteHost, queued_event_to_graphwar_event,
+    queued_event_to_graphwar_event, ModuleContainerClientRemoteHost, ModuleContainerRemoteHost,
 };
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
 use gw2_rebuild::turnstate::GameState;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -28,8 +29,14 @@ fn wire(v: &Value) -> GraphwarEvent {
     GraphwarEvent::deserialize(v.to_string().as_bytes()).unwrap()
 }
 
-fn run(case: &Value, variants: &[Value]) {
-    let name = &case["name"];
+struct Room {
+    client: GraphwarGameClient,
+    host: ModuleContainerClientRemoteHost,
+    ids: IdProbe,
+    seen: Rc<RefCell<Vec<Vec<u8>>>>,
+}
+
+fn prepare(case: &Value) -> Room {
     let mut client = GraphwarGameClient::new(None, None, || None);
     client.event_handler.process_events();
     let mut host = ModuleContainerClientRemoteHost::new(
@@ -51,8 +58,7 @@ fn run(case: &Value, variants: &[Value]) {
         let seen = seen.clone();
         assert!(client.event_handler.subscribe_to_payload(name, move |ev| {
             let event = queued_event_to_graphwar_event(ev).unwrap();
-            let value: Value = serde_json::from_slice(&event.serialize().unwrap()).unwrap();
-            seen.borrow_mut().push(value);
+            seen.borrow_mut().push(event.serialize().unwrap());
         }));
     }
 
@@ -106,6 +112,28 @@ fn run(case: &Value, variants: &[Value]) {
     gsm.borrow_mut().set_state(GameState::WaitingForFunctions);
     client.event_handler.process_events();
     seen.take();
+    Room {
+        client,
+        host,
+        ids,
+        seen,
+    }
+}
+
+fn run(case: &Value, variants: &[Value]) {
+    let name = &case["name"];
+    let Room {
+        mut client,
+        mut host,
+        ids,
+        seen,
+    } = prepare(case);
+    let modules = client.modules.borrow();
+    let gsm = modules.get_module::<GraphwarGameStateManager>().unwrap();
+    let clock = modules.get_module::<GraphwarTickHandler>().unwrap();
+    let grid = modules.get_module::<GraphwarObstacleManager>().unwrap();
+    let turns = modules.get_module::<TurnManager>().unwrap();
+    drop(modules);
     // RandomState can choose either turn order. Select the matching Linux
     // observation before firing, and require that order throughout settlement.
     let order = json!(turns.borrow().get_current_turn_soldiers());
@@ -136,7 +164,11 @@ fn run(case: &Value, variants: &[Value]) {
             panic!("unexpected local event {context}");
         }
         client.event_handler.process_events();
-        let mut actual = seen.take();
+        let mut actual: Vec<Value> = seen
+            .take()
+            .iter()
+            .map(|bytes| serde_json::from_slice(bytes).unwrap())
+            .collect();
         let mut expected = step["stream"].as_array().unwrap().clone();
         // The life table has its own hash seed unrelated to the turn table.
         if expected.len() == 3
@@ -173,5 +205,186 @@ fn same_turn_with_early_submission_timeout_and_delayed_ack() {
     assert_eq!(cases.len(), 3);
     for case in &cases {
         run(case, &cases);
+    }
+}
+
+/// Relay the rebuilt room's own three payloads. Only identity/team/mode setup
+/// and the player's requests are supplied by the fixture.
+#[test]
+fn calculated_points_through_receive_and_recording() {
+    use gw2_rebuild::_scaffold::recording::{placement_candidates, recording_views};
+    use gw2_rebuild::_scaffold::replay_store::GameFiles;
+    use gw2_rebuild::_scaffold::replaydiff::{Msg, ShotInput};
+    use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
+    use gw2_rebuild::graphwar_level_generator::{place_entity_x_abs, place_entity_y};
+
+    let lines = include_str!("../fixtures/recording_endpoints.jsonl");
+    assert_eq!(lines.lines().count(), 16);
+    let mut gzip = Vec::new();
+    for line in lines.lines() {
+        let case: Value = serde_json::from_str(line).unwrap();
+        let name = &case["name"];
+        let Room {
+            mut client,
+            mut host,
+            ids: _ids,
+            seen,
+        } = prepare(&case);
+        let xy = &case["position"];
+        let owner = xy[0].as_u64().unwrap() as u32;
+        let x0 = xy[1].as_f64().unwrap();
+        let y0 = xy[2].as_f64().unwrap();
+        if let Some(draws) = case["draws"].as_array() {
+            assert_eq!(
+                -place_entity_x_abs(&mut || draws[0].as_u64().unwrap() << 11),
+                x0
+            );
+            assert_eq!(place_entity_y(&mut || draws[1].as_u64().unwrap() << 11), y0);
+            let received = &case["decoded"][5]["FunctionPoints"];
+            let xs = placement_candidates(received["start_x"].as_f64().unwrap(), false);
+            let ys = placement_candidates(received["start_y"].as_f64().unwrap(), true);
+            assert_eq!(ys, [y0]);
+            assert!(xs.contains(&x0));
+            if name.as_str().unwrap().starts_with("ambiguous-") {
+                assert_eq!(xs, [-23.72311439353351, -23.723114393533514]);
+            } else {
+                assert_eq!(xs, [x0]);
+            }
+        }
+        let positions = client
+            .modules
+            .borrow()
+            .get_module::<GraphwarPlanePosManager>()
+            .unwrap();
+        positions.borrow().set_position(
+            owner,
+            [xy[1].as_f64().unwrap(), xy[2].as_f64().unwrap(), 0.5],
+        );
+        client.event_handler.process_events();
+        for request in case["requests"].as_array().unwrap() {
+            host.dispatch_graphwar_event(request[0].as_u64().unwrap() as u32, wire(&request[1]));
+            client.event_handler.process_events();
+        }
+        let functions = client
+            .modules
+            .borrow()
+            .get_module::<GraphwarFunctionManager>()
+            .unwrap();
+        let points = functions.borrow().get_function_points(owner).unwrap();
+        let digest = room_snapshot::digest(
+            points
+                .iter()
+                .flat_map(|(x, y)| x.to_le_bytes().into_iter().chain(y.to_le_bytes())),
+        );
+        assert_eq!(
+            json!([points.len(), digest]),
+            case["path"],
+            "{name}: server points"
+        );
+
+        let expected = case["packets"].as_array().unwrap();
+        let mut packets: Vec<Vec<u8>> = expected[..4]
+            .iter()
+            .map(|p| p.as_str().unwrap().as_bytes().to_vec())
+            .collect();
+        for packet in seen.take() {
+            let body: Value = serde_json::from_slice(&packet).unwrap();
+            if body["FunctionInfo"]["corrected_function"].is_string()
+                || body.get("FunctionPoints").is_some()
+                || body["EffectInfo"]["effect_type"] == "ExplosionEffect"
+            {
+                packets.push(packet);
+            }
+        }
+        assert_eq!(packets.len(), expected.len(), "{name}: packet count");
+        let mut receiver = GraphwarGameClient::new(None, None, || None);
+        receiver.add_game_recorder(GameFiles);
+        let mut remote = ModuleContainerRemoteHost::new(
+            receiver.event_queue.clone(),
+            Rc::downgrade(&receiver.modules),
+        );
+        for _ in 0..3 {
+            receiver.tick();
+            receiver.event_handler.process_events();
+        }
+        for (i, packet) in packets.iter().enumerate() {
+            assert_eq!(
+                std::str::from_utf8(packet).unwrap(),
+                expected[i],
+                "{name}: wire {i}"
+            );
+            let event = GraphwarEvent::deserialize(packet).unwrap();
+            let decoded: Value = serde_json::from_slice(&event.serialize().unwrap()).unwrap();
+            assert_eq!(decoded, case["decoded"][i], "{name}: decoded {i}");
+            remote.dispatch_graphwar_event(event);
+        }
+        receiver.event_handler.process_events();
+        let rec = receiver
+            .modules
+            .borrow()
+            .get_module::<GraphwarGameRecorder>()
+            .unwrap();
+        let plain = rec.borrow().save_game_text();
+        assert_eq!(plain, case["plain"], "{name}: JSONL");
+        let bytes = compress_replay(plain.as_bytes());
+        assert_eq!(
+            room_snapshot::digest(bytes.iter().copied()),
+            case["compressed"],
+            "{name}: gzip"
+        );
+        gzip.extend(bytes);
+
+        // Compare the isolated projection used by --recording to the actual
+        // registered receiver above, including the two ambiguous positions.
+        let shot = ShotInput {
+            owner: i64::from(owner),
+            x0,
+            y0,
+            flip: case["right"] == true,
+            text: case["requests"][0][1]["FunctionUpdateRequest"]["function"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        };
+        let mode = if case["ode"] == true {
+            FunctionMode::DiffEqFunction
+        } else {
+            FunctionMode::NormalFunction
+        };
+        let msgs: Vec<_> = packets[4..]
+            .iter()
+            .map(|bytes| Msg::parse_wire(std::str::from_utf8(bytes).unwrap()).unwrap())
+            .collect();
+        let views = recording_views(&[shot], mode, &msgs).unwrap();
+        let recorded: Vec<_> = plain
+            .lines()
+            .skip(5)
+            .map(|s| Msg::parse_line(s).unwrap())
+            .collect();
+        assert_eq!(views.recorded.len(), recorded.len(), "{name}");
+        for (actual, expected) in views.recorded.iter().zip(recorded) {
+            assert_eq!(
+                (&actual.kind, &actual.body_raw),
+                (&expected.kind, &expected.body_raw),
+                "{name}"
+            );
+        }
+    }
+    if let Some(python) = std::env::var_os("GW2_ORACLE_PYTHON") {
+        let output = std::process::Command::new(python)
+            .args(["tools/recording_endpoint_oracle.py", "--gzip"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout.len(), gzip.len());
+        assert_eq!(
+            output.stdout.iter().zip(&gzip).position(|(a, b)| a != b),
+            None
+        );
+        eprintln!("{} gzip bytes matched", gzip.len());
     }
 }

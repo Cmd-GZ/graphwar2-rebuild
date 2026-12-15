@@ -26,11 +26,11 @@ def word(addr):
 
 
 class Client:
-    def __init__(self):
+    def __init__(self, *, libm231=None):
         # Check platform and the pinned ELF digest before using any RVAs.
         if not __debug__:
             raise RuntimeError('oracle requires Python assertions')
-        self.image = Math()
+        self.image = Math(libm231=libm231)
         base = self.image.base
         assert word(base + 0x9bafb0) == base + 0x5041b0
         assert word(base + 0x9bac98) == base + 0x3c2530

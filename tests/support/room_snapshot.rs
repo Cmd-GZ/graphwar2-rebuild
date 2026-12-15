@@ -4,7 +4,7 @@ use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameStateManager, ShotRes
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use serde_json::{Value, json};
 
-fn digest(bytes: impl IntoIterator<Item = u8>) -> String {
+pub fn digest(bytes: impl IntoIterator<Item = u8>) -> String {
     let h = bytes.into_iter().fold(0xcbf29ce484222325u64, |h, byte| {
         (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     });

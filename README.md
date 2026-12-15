@@ -43,6 +43,7 @@ python3 tools/coverage_matrix.py --check
 | **符号命名** | 在 527 个起点中，312 条采用 v2 锚定，52 条采用 Android 位置键补名。 | 按 `fixtures/function_coverage.tsv` 的名称来源统计。符号来源与实现指认独立，见[模块地图](docs/02-module-map.md)。 |
 | **网络协议** | `74 / 74` 事件字段、74 条判别值、7 个线上枚举全集已闭合 | 详见 [docs/07-protocol.md](docs/07-protocol.md)。 |
 | **回放三轴对拍** | 内容命中 `fire` 652 / `batch` 652 / `batch_conv` 652（各 1080 批），事件种类序列均为 1080/1080。延迟死亡 `fire` 和 `batch` 各 368/380，`batch_conv` 348/380。挖洞点各 207/294。 | 401 份冻结回放中有 282 份含发射。三轴独立核对 874 条死亡排期，范围与差异见[验证 §64](docs/06-verification.md#64-实体移除与死亡排期)。 |
+| **回放录制端对照** | `fire/default --recording` 逐批对照收包解码 784/1080、录制重算 923/1080、再加开局单一候选坐标推断 1010/1080。 | 保留原始三轴。使用观测炸点的接收端复核、穷举出生点的相容性分析与前向分数分别登记，见[验证 §65](docs/06-verification.md#65-房间终点与录像终点)。 |
 | **客户端像素对拍（Wave 4 历史样本）** | 9/9 静态与核心屏（`menu` / `campaign` / `level_popup` / `player_skins` / `player_faces` / `player_hats` / `lan_lobby_local` / `replay_lobby` / `endgame_popup`）为 `0 px`；`replay_play` / `replay_end` 为 `856 px (0.0384%)` / `1,126 px (0.0506%)`；活体 60 Hz 实局 `match_play` 为 `1,611 px (0.0723%)` | 限定于[当时截取的画面](docs/16-client.md)。桌面渲染器和曲线抗锯齿另见[实测](docs/06-verification.md#45-函数曲线的实际渲染结果)。 |
 
 ## 目标二进制规格

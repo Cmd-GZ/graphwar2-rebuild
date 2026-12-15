@@ -187,13 +187,11 @@ Y0D  `sin(x+1)+(x+1)/4+3`    | 3341 | [-1.0000, +24.9994] | [+3.0000, +10.2620] 
   ⇒ `0x4a` = **tag 74**，落在判别空间内（0..74），**推翻** `docs/07` §3.3 行 74 "74 超出 0..=73、是否真是判别值未证"的前提。
   仍未知：**74 对应哪一个事件名**（没有找到名字侧的配对）。
 
-## C.3 `user://graphwar_media/level_replay` 是**固定**字面量（没有时间戳）
-读数：`.rodata 0x1bda84` = `user://graphwar_media/level_replay`（单条串，紧跟其后的 200 字节是同一字符串池里的
-  UI 节点名 `unlock_skins` / `purchase_graphwar_support` / `ReplayLobby` / `JoinIpPopUp` …）；
-  `0x3b0489 lea rsi,[0x1bda84]` + `0x3b0495 mov edx,0x16`（= 22 = `"user://graphwar_media/"` 的长度，切在 `/` 上）
-  —— 这条链我方早已复原并登记在 `src/graphwar_root_node.rs:1157`。
-  ⇒ 能说的：**文件名固定、无时间戳**（对比 `user://replays/<unix 秒>`，见 `.rodata 0x1bf7d7` 的 `user://replays/`），
-    也就是"同一份文件被覆盖写"。**写的是什么格式仍 [未知]**（写侧函数的落点没定位）。
+## C.3 2026-12-15 更正媒体目录的切片范围
+原记录从 `.rodata 0x1bda84` 连续读到 `user://graphwar_media/level_replay` 后推断固定文件名。
+撤回该推断。`0x3b0489` 取地址，`0x3b0495` 传长度 22，实参止于 `user://graphwar_media/`。
+另见 `0x3b0a03..0x3b0a20` 匹配 `level_` 以及 `0x3b0aa8..0x3b0ae4` 以 6 字节比较 `0x1bdaa0` 处的 `replay`。
+原版实参复跑见 `tools/media_capture_oracle.py --check`，客户端文档 §10、§96。
 
 # ═════════════════════════════════════════════════════════════════════════════
 # §D  复现说明（两句就能重跑的东西写在注释里，脚本不新增 tools/ 文件）

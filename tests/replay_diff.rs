@@ -220,6 +220,25 @@ fn order_inside_batch_is_multiset_by_declared_policy() {
         .any(|d| matches!(d.class, gw2_rebuild::_scaffold::replaydiff::DiffClass::MessageOrder)));
 }
 
+/// 明细数只限制报告长度。前一块仅有次序差，后一块才有实际内容差。
+#[test]
+fn diff_budget_never_hides_later_blocks() {
+    let policy = Policy::default();
+    let a = Msg::parse_wire(r#"{"FunctionInfo":{"owner_id":1}}"#).unwrap();
+    let b = Msg::parse_wire(r#"{"FunctionInfo":{"owner_id":2}}"#).unwrap();
+    let end = Msg::parse_wire(r#"{"FunctionPoints":{"end_x":-1.0}}"#).unwrap();
+    let changed = Msg::parse_wire(r#"{"FunctionPoints":{"end_x":-1.5}}"#).unwrap();
+    let observed = [a.clone(), b.clone(), end];
+    let swapped = [b, a, changed];
+    for limit in [0, 1, 16] {
+        let v = compare_batch(&swapped, &observed, &policy, limit);
+        assert!(!v.content_ok && !v.order_ok && v.kind_seq_ok);
+        assert_eq!(v.diffs.len(), limit.min(2));
+        let ok = compare_batch(&observed, &observed, &policy, limit);
+        assert!(ok.content_ok && ok.order_ok && ok.diffs.is_empty());
+    }
+}
+
 /// 跨批的顺序改动（把两批的内容互换）必须算**内容**失败，不能被多重集口径放过。
 #[test]
 fn order_across_batches_is_a_real_failure() {
@@ -400,4 +419,58 @@ fn real_corpus_smoke_if_present() {
         assert!(rep.error.is_none(), "{} 跑出错: {:?}", p.display(), rep.error);
         assert_eq!(rep.msgs, r.msgs.len());
     }
+}
+
+/// Native samples ambiguous-a/b have identical received positions but
+/// distinct corrections. Neither subsequent outputs nor another batch may
+/// change the assignment made from setup.
+#[test]
+fn replay_placement_uses_one_setup_across_batches() {
+    use gw2_rebuild::_scaffold::recording::PlacementPredictor;
+    use gw2_rebuild::_scaffold::replaydiff::{Batch, ShotInput};
+    let text = "sin(x+23.72311439353351)/(x+23.72311439353351)";
+    let pos = r#"{"PosInfo":{"entity_id":101,"pos_x":-23.72311439353351,"pos_y":0.0324569185983119,"radius":0.5}}"#;
+    let setup = Msg::parse_wire(pos).unwrap();
+    let mut replay = Replay {
+        msgs: vec![setup],
+        ..Default::default()
+    };
+    // Even obviously inconsistent result data must not resolve the tie.
+    for value in ["invented correction", "different correction"] {
+        replay.msgs.push(Msg::parse_wire(&format!(
+            r#"{{"FunctionInfo":{{"owner_id":101,"function":"{text}","corrected_function":"{value}"}}}}"#
+        )).unwrap());
+    }
+    assert_eq!(PlacementPredictor::combinations(&replay, 1).unwrap(), 2);
+    let make = |index| PlacementPredictor::with_variant(&replay, 1, Policy::default(), index);
+    assert!(make(Some(2)).is_err());
+    for (index, expected) in [(None, "NaN"), (Some(0), "NaN"), (Some(1), "0.968")] {
+        let mut predictor = make(index).unwrap();
+        for start in [1, 2] {
+            let batch = Batch {
+                start,
+                end: start,
+                tail_end: start + 1,
+                shots: vec![ShotInput {
+                    owner: 101,
+                    x0: -23.72311439353351,
+                    y0: 0.0324569185983119,
+                    flip: false,
+                    text: text.to_owned(),
+                }],
+            };
+            let (messages, counts) = predictor.predict(&batch, start as i64 * 1000).unwrap();
+            assert_eq!(counts, [[2, 1]]);
+            let info = messages.iter().find(|m| m.kind == "FunctionInfo").unwrap();
+            let correction = info.get_str("corrected_function").unwrap();
+            assert!(correction.ends_with(expected), "{index:?} {correction}");
+        }
+    }
+
+    // Out-of-range and non-finite inputs must not be silently coerced
+    // to one of the generator's extrema.
+    use gw2_rebuild::_scaffold::recording::placement_candidates;
+    assert!(placement_candidates(0., false).is_empty());
+    assert!(placement_candidates(15., true).is_empty());
+    assert!(placement_candidates(f64::NAN, true).is_empty());
 }

@@ -165,6 +165,7 @@ pub mod replay_driver;
 // `gdext-bindings` 下编译。
 #[cfg(feature = "gdext-bindings")]
 pub mod replay_driver_class;
+pub mod recording;
 pub mod replay;
 pub mod replay_inflate;
 pub mod replay_store;

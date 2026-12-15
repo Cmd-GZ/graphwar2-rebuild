@@ -35,7 +35,7 @@ idx	loc	tier_before	tier_after	verdict	key_reading	source
 168	07-联机协议.md:281	未知	观测	SPLIT	0x800000000000004a 属"高位 0x80 标记的 tag 空间"（46 个值 / 3197 处 movabs，覆盖 0..74）；0x0e 正好是 EntityRemoved 的 wire tag 14 ⇒ 它是 tag 74 不是孤立 HashMap 键；74 对应哪个事件仍未知	guide_probes2.txt §C.2
 162	07-联机协议.md:277	未知	未知	STAY	1 717 帧官服真帧里 EventInfo **0 次** ⇒ 仍未观测到（负命题不升级）	guide_probes2.txt §E/§live
 159	07-联机协议.md:275	未知	未知	STAY	1 717 帧里 Subscribe **0 次**（复算 T131 的结论）	guide_probes2.txt §E/§live
-171	08-回放格式.md:39	未知	未知	STAY	.rodata 0x1bda84 = 固定字面量 user://graphwar_media/level_replay（无时间戳 ⇒ 覆盖写）；写侧格式仍未知	guide_probes2.txt §C.3
+171	08-回放格式.md:39	未知	未知	STAY	2026-12-15 更正 2026-11-29 的路径推断。0x3b0495 实参长度 22，止于媒体目录。历史分档保留	guide_probes2.txt §C.3
 180	08-回放格式.md:266	未知	未知	STAY	同上	guide_probes2.txt §C.3
 109	05-武器与技巧.md:91	推断	逐位	UP	真采样器↔本实现 8/8 整文件逐字节相同；相邻极值落差：对称正弦 6.0000（=2A）、整流尖刺 2.9903（≈A，**不是 2A**）⇒ 原式只对对称摆动成立	guide_probes2.txt §B；fixtures/guide_probes2_sampler.txt
 131	05-武器与技巧.md:242	推断	逐位	UP	Y0A/Y0B 点数 3216=3216、x 序列逐点完全相同、y 差恒为 6.0 ⇒ "形状与 y0 无关、只是整体平移"点对点成立	guide_probes2.txt §B；fixtures/guide_probes2_sampler.txt

@@ -1,0 +1,68 @@
+{
+  "compatibility": {
+    "assignments": 2745,
+    "batches": 1080,
+    "compatible_batches": 1078,
+    "compatible_files": 280,
+    "compatible_order_batches": 1078,
+    "compatible_order_files": 280,
+    "files": 282,
+    "simulated_shots": 37421,
+    "single_shooter_batches": 889,
+    "universal_batches": 959,
+    "universal_files": 226
+  },
+  "forward": {
+    "decoded": {
+      "content": 784,
+      "counter": 1080,
+      "kind": 1080,
+      "order": 784
+    },
+    "placement": {
+      "content": 1010,
+      "counter": 1080,
+      "kind": 1080,
+      "order": 1010
+    },
+    "recorded": {
+      "content": 923,
+      "counter": 1080,
+      "kind": 1080,
+      "order": 923
+    },
+    "server": {
+      "content": 652,
+      "counter": 1080,
+      "kind": 1080,
+      "order": 652
+    }
+  },
+  "incompatible_files": [
+    "1783428287",
+    "1783428358"
+  ],
+  "native_linux": {
+    "clipped_shots": 1290,
+    "different_batches": 226,
+    "different_shots": 240,
+    "different_single_batches": 162,
+    "larger_than_1e-9_batches": 131,
+    "points": 8065413,
+    "position_events": 3957,
+    "unsettled_shots": 1
+  },
+  "shooter_preimages": {
+    "1x1": 1088,
+    "1x2": 13,
+    "2x1": 179,
+    "2x2": 10
+  },
+  "single_shooter_misses": [
+    [
+      "1783428287",
+      2
+    ]
+  ],
+  "verdict_sha256": "afd4642ba1050ac36daa586e4da3e9c268359aa6fa80d929027568e90aaad08a"
+}

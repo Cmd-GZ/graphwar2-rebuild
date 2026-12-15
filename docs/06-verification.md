@@ -1812,3 +1812,52 @@ cargo test --offline --test replay_removal_truth --test graphwar_game_state_mana
 cargo run --release --offline -q --example diffconv_parity -- --dir "$R"
 cargo run --release --offline -q --example replay_diff -- --dir "$R" --quiet
 ```
+
+## 65. 房间终点与录像终点
+
+### 65.1. 原版的发送、接收和录制
+
+〔观测〕Linux 2.0.60 房间在 `0x470eb0 → 0x3c2bc0 → 0x456810` 发布轨迹，`0x472470` 结算爆炸。`tools/recording_endpoint_oracle.py` 用两个独立原版实例，保留发送端 `0x504500` 产出的修正函数、端点和爆炸三个包，在已配置队伍与模式的接收端走脚本化套接字。接收端 `0x5041b0` 解码，`0x3e2830 → 0x3c2530` 重算曲线，按方向保留起止横坐标之间的点，再由 `0x456810` 以保留的末点发事件。录像订阅 `0x3d4fa0` 看到后者。爆炸坐标只经历解码。
+
+〔逐位〕从 (−0.75, 0) 输入 `0`，发送的 `end_x` 与爆炸 `pos_x` 同为 `24.993749999997554`，接收后都为 `24.99374999999755`。这个微小差异足以裁掉最末一点。录像 `end_x` 为 `24.984374999997556`，爆炸仍在解码后的坐标。16 个样本覆盖双向、障碍、微分方程、空输入与奇点。Rust 从请求建房，对照三包字节、接收与录制事件，及原版 `0x3d5740` 写出的 4,876 字节 gzip。见 `fixtures/recording_endpoints.jsonl`。
+
+〔观测〕冻结语料有 1,291 条 `FunctionPoints`，其中 `1782762445` 截至同步阶段，未进入执行。其余 1,290 发按批内顺序配对爆炸，240 发的横坐标与记录末点不同，涉及 226 批，含 162 个单发批。95 批的差异不超过 `1e-9`，131 批更大。〔逐位〕用**已知**爆炸横坐标、起点和修正文本作为接收端输入，保留录制时的 f64 位型，原版重算 8,065,413 点，1,290 个末点横坐标全部与记录一致。该项是事后接收端对照。§28 研究的是再读一遍录像时的舍入。
+
+### 65.2. 前向对拍与出生坐标的多解
+
+〔观测〕`replay_attrib --drive fire --policy default --recording` 仍用 §64 的回放输入、执行时基、投影与逐字段比较器。新增分数只处理预测得到的 `FunctionInfo / FunctionPoints / EffectInfo`，其他报文原样通过。用完整窗口的射手顺序、提交文本、模式和激活时间，不把观测到的修正值、末点、爆炸坐标或后续伤亡回填。`--max-diffs` 只限制报告明细，设为 0 也检查后续消息块。
+
+| 输出层次 | 内容命中 / 1080 | 输入与处理 |
+|---|---:|---|
+| 原始 `fire/default` | 652 | 房间输出，三轴护栏不变 |
+| `decoded` | 784 | 加一次真实网络解码 |
+| `recorded` | 923 | 再经复原客户端和录像订阅，逐批隔离 |
+| `placement` | 1010 | 在上一行基础上，仅替换能从开局唯一反推的坐标分量 |
+
+〔推断〕Linux `0x465b4b` 的生成式取 `t=k/2^53`，`abs(x)=23t+1`、`y=(t+t)×14−14`。从开局 `PosInfo` 逆算中心，在 ±32 个整数内正算并按收包位型过滤。原版编解码器独立扩大到 ±128，按不同 f64 计数。1,088 发两轴各有一个候选，179 发仅横轴有两个，13 发仅纵轴有两个，10 发两轴都有两个。平局或无解的分量保留观测值。仅计射手的两轴都唯一的批次，命中 888/889。候选范围不证明隐藏随机种子，也不适用于任意自定义摆位。
+
+〔观测〕`placement_envelope` 将全部实体的候选笛卡尔积逐一用于整局，保留批间状态，超过 4,096 套会报错。282 局共 2,745 套、37,421 次发射模拟。226 局所有候选都吻合，280 局至少一套能解释整局。按批分别为 959 和 1,078。这里用实测结果筛选，**不能计为前向预测命中**。详见 `fixtures/recording_corpus.json`。原版同一接收坐标对应两个服务端起点的反例见[函数攻略 §7](guide/02-函数与弹道.md)。
+
+### 65.3. 数学库对照与复跑
+
+〔逐位〕本机 glibc 2.44 下仅 `1783428287 / 2` 与 `1783428358 / 0` 无相容候选。对这两发微分方程，`tools/recording_math.py` 把相同原版 ELF 分别绑定到 Steam Runtime sniper 的 libm 2.31 和本机数学库。前者从开局候选与已提交文本采样至边界，后者按解码后的终点重算。两发的爆炸坐标和录像末点均逐位吻合。首发样例前者产出 4,078 点，后者保留 4,079 点。统一换为 2.31 会改变另外三批，前向 `placement` 为 1,008/1,080，相容 1,076/1,080。五例均为独立采样对照，无障碍和房间时序。〔未知〕各局实际数学库、出生随机数与录制平台无法从这些对照唯一确定，不按结果切换实现。
+
+`P` 为仓库虚拟环境，`D` 选本地输出目录。可选的旧数学库只用于两个离线进程和独立的原版实例。本次本机 `libm.so.6` SHA-256 为 `3f8e6b51b408826f4c48e537e5fd5fe955bfc3a78905516994de0d8ff14f9ff9`，跨主机需复核。沿用 [AGENTS.md §3](../AGENTS.md) 的 Cargo 环境。
+
+```bash
+P=$PWD/.reference/venv/bin/python
+R=.reference/replays/gw2-replays-snapshot/replays
+D=$(mktemp -d)
+"$P" tools/recording_endpoint_oracle.py --check
+GW2_ORACLE_PYTHON="$P" cargo test --offline --test room_cycle_truth calculated_points_through_receive_and_recording -- --nocapture
+cargo build --release --offline --example replay_attrib --example placement_envelope
+B=$CARGO_TARGET_DIR/release/examples
+"$B/replay_attrib" --dir "$R" --drive fire --policy default --recording --json "$D/p"
+"$B/placement_envelope" --dir "$R" --json "$D/e" --jobs 8
+"$P" tools/recording_corpus.py --json "$D/p" --envelope "$D/e" --check
+M=$PWD/.reference/steam/sniper-3.0.20261110.268881/x86_64-linux-gnu/libm-2.31.so
+echo "5461e535328078fb72f25f7ca2bf36bc71c415bbf573ccdfa289a7b796ddfdd3  $M" | sha256sum -c || exit 1
+LD_PRELOAD="$M" "$B/replay_attrib" --dir "$R" --drive fire --policy default --recording --json "$D/p231"
+LD_PRELOAD="$M" "$B/placement_envelope" --dir "$R" --json "$D/e231" --jobs 8
+"$P" tools/recording_math.py --libm231 "$M" --json "$D/p231" --envelope "$D/e231" --check
+```

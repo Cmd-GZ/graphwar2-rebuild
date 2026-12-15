@@ -1,0 +1,449 @@
+{
+  "original_probes": [
+    {
+      "batch": 0,
+      "file": "1783255136",
+      "trials": [
+        {
+          "count": 4816,
+          "delivered": [
+            "-0x1.8fea604f738aep+4",
+            "0x1.518794f241c42p+3"
+          ],
+          "endpoint": [
+            "-0x1.8fea604f738aep+4",
+            "0x1.518794f241c43p+3"
+          ],
+          "impact_match": true,
+          "receivers": {
+            "host": {
+              "count": 4814,
+              "end_match": true,
+              "last": "-0x1.8fd16d1c40578p+4"
+            },
+            "steam": {
+              "count": 4814,
+              "end_match": true,
+              "last": "-0x1.8fd16d1c40578p+4"
+            }
+          },
+          "sampler": "host",
+          "start": [
+            "0x1.db09ec2de5934p+3",
+            "0x1.0115ee43e03e4p+2"
+          ]
+        },
+        {
+          "count": 4816,
+          "delivered": [
+            "-0x1.8fea604f738aep+4",
+            "0x1.518794f23cd00p+3"
+          ],
+          "endpoint": [
+            "-0x1.8fea604f738aep+4",
+            "0x1.518794f23cd00p+3"
+          ],
+          "impact_match": false,
+          "receivers": {
+            "host": {
+              "count": 4814,
+              "end_match": true,
+              "last": "-0x1.8fd16d1c40578p+4"
+            },
+            "steam": {
+              "count": 4814,
+              "end_match": true,
+              "last": "-0x1.8fd16d1c40578p+4"
+            }
+          },
+          "sampler": "steam",
+          "start": [
+            "0x1.db09ec2de5934p+3",
+            "0x1.0115ee43e03e4p+2"
+          ]
+        }
+      ]
+    },
+    {
+      "batch": 4,
+      "file": "1783264425",
+      "trials": [
+        {
+          "count": 3794,
+          "delivered": [
+            "0x1.8f18105f3eef5p+4",
+            "0x1.dfdcbc1db8ca1p+3"
+          ],
+          "endpoint": [
+            "0x1.8f18105f3eef6p+4",
+            "0x1.dfdcbc1db8ca1p+3"
+          ],
+          "impact_match": true,
+          "receivers": {
+            "host": {
+              "count": 3793,
+              "end_match": true,
+              "last": "0x1.8ef43955017ecp+4"
+            },
+            "steam": {
+              "count": 3793,
+              "end_match": true,
+              "last": "0x1.8ef43955017ecp+4"
+            }
+          },
+          "sampler": "host",
+          "start": [
+            "-0x1.f9b7be8303de0p+2",
+            "0x1.5b2883b7a3e70p+3"
+          ]
+        },
+        {
+          "count": 3794,
+          "delivered": [
+            "0x1.8f18105f3eef5p+4",
+            "0x1.dfdcbc1db8c82p+3"
+          ],
+          "endpoint": [
+            "0x1.8f18105f3eef6p+4",
+            "0x1.dfdcbc1db8c82p+3"
+          ],
+          "impact_match": false,
+          "receivers": {
+            "host": {
+              "count": 3793,
+              "end_match": true,
+              "last": "0x1.8ef43955017ecp+4"
+            },
+            "steam": {
+              "count": 3793,
+              "end_match": true,
+              "last": "0x1.8ef43955017ecp+4"
+            }
+          },
+          "sampler": "steam",
+          "start": [
+            "-0x1.f9b7be8303de0p+2",
+            "0x1.5b2883b7a3e70p+3"
+          ]
+        }
+      ]
+    },
+    {
+      "batch": 0,
+      "file": "1783266262",
+      "trials": [
+        {
+          "count": 16063,
+          "delivered": [
+            "0x1.8fdc8438120bcp+4",
+            "0x1.bfee4c9ab6318p+0"
+          ],
+          "endpoint": [
+            "0x1.8fdc8438120bcp+4",
+            "0x1.bfee4c9ab6318p+0"
+          ],
+          "impact_match": true,
+          "receivers": {
+            "host": {
+              "count": 16063,
+              "end_match": true,
+              "last": "0x1.8fdc8438120bcp+4"
+            },
+            "steam": {
+              "count": 16063,
+              "end_match": true,
+              "last": "0x1.8fdc8438120bcp+4"
+            }
+          },
+          "sampler": "host",
+          "start": [
+            "-0x1.4511b98a7d440p+4",
+            "0x1.29c9a471d4750p+1"
+          ]
+        },
+        {
+          "count": 16063,
+          "delivered": [
+            "0x1.8fdc8438120bcp+4",
+            "0x1.bfee4c9ab631cp+0"
+          ],
+          "endpoint": [
+            "0x1.8fdc8438120bcp+4",
+            "0x1.bfee4c9ab631cp+0"
+          ],
+          "impact_match": false,
+          "receivers": {
+            "host": {
+              "count": 16063,
+              "end_match": true,
+              "last": "0x1.8fdc8438120bcp+4"
+            },
+            "steam": {
+              "count": 16063,
+              "end_match": true,
+              "last": "0x1.8fdc8438120bcp+4"
+            }
+          },
+          "sampler": "steam",
+          "start": [
+            "-0x1.4511b98a7d440p+4",
+            "0x1.29c9a471d4750p+1"
+          ]
+        }
+      ]
+    },
+    {
+      "batch": 2,
+      "file": "1783428287",
+      "trials": [
+        {
+          "count": 4080,
+          "delivered": [
+            "-0x1.8ffd7695b652ap+4",
+            "0x1.a38e16bee5ce0p+3"
+          ],
+          "endpoint": [
+            "-0x1.8ffd7695b652ap+4",
+            "0x1.a38e16bee5ce0p+3"
+          ],
+          "impact_match": false,
+          "receivers": {
+            "host": {
+              "count": 4080,
+              "end_match": false,
+              "last": "-0x1.8ffd7695b652ap+4"
+            },
+            "steam": {
+              "count": 4078,
+              "end_match": false,
+              "last": "-0x1.8fe8fbb46ea46p+4"
+            }
+          },
+          "sampler": "host",
+          "start": [
+            "0x1.93b31b6bb617cp+2",
+            "-0x1.b73ec5144f108p+3"
+          ]
+        },
+        {
+          "count": 4078,
+          "delivered": [
+            "-0x1.8fe8fbb46ea47p+4",
+            "0x1.a31023ec9a128p+3"
+          ],
+          "endpoint": [
+            "-0x1.8fe8fbb46ea46p+4",
+            "0x1.a31023ec9a129p+3"
+          ],
+          "impact_match": true,
+          "receivers": {
+            "host": {
+              "count": 4079,
+              "end_match": true,
+              "last": "-0x1.8fdebe43cacd8p+4"
+            },
+            "steam": {
+              "count": 4078,
+              "end_match": false,
+              "last": "-0x1.8fe8fbb46ea46p+4"
+            }
+          },
+          "sampler": "steam",
+          "start": [
+            "0x1.93b31b6bb617cp+2",
+            "-0x1.b73ec5144f108p+3"
+          ]
+        }
+      ]
+    },
+    {
+      "batch": 0,
+      "file": "1783428358",
+      "trials": [
+        {
+          "count": 3884,
+          "delivered": [
+            "-0x1.8fe35fe3070b5p+4",
+            "0x1.886aff5572763p+3"
+          ],
+          "endpoint": [
+            "-0x1.8fe35fe3070b6p+4",
+            "0x1.886aff5572763p+3"
+          ],
+          "impact_match": false,
+          "receivers": {
+            "host": {
+              "count": 3883,
+              "end_match": true,
+              "last": "-0x1.8fbf88d8c99acp+4"
+            },
+            "steam": {
+              "count": 3883,
+              "end_match": true,
+              "last": "-0x1.8fbf88d8c99acp+4"
+            }
+          },
+          "sampler": "host",
+          "start": [
+            "0x1.283821819fd52p+3",
+            "0x1.48555a9abc82cp+3"
+          ]
+        },
+        {
+          "count": 3884,
+          "delivered": [
+            "-0x1.8fe35fe3070b5p+4",
+            "0x1.886aff5572d4fp+3"
+          ],
+          "endpoint": [
+            "-0x1.8fe35fe3070b6p+4",
+            "0x1.886aff5572d4fp+3"
+          ],
+          "impact_match": true,
+          "receivers": {
+            "host": {
+              "count": 3883,
+              "end_match": true,
+              "last": "-0x1.8fbf88d8c99acp+4"
+            },
+            "steam": {
+              "count": 3883,
+              "end_match": true,
+              "last": "-0x1.8fbf88d8c99acp+4"
+            }
+          },
+          "sampler": "steam",
+          "start": [
+            "0x1.283821819fd52p+3",
+            "0x1.48555a9abc82cp+3"
+          ]
+        },
+        {
+          "count": 3884,
+          "delivered": [
+            "-0x1.8fe35fe3070b5p+4",
+            "0x1.886aff5572763p+3"
+          ],
+          "endpoint": [
+            "-0x1.8fe35fe3070b6p+4",
+            "0x1.886aff5572763p+3"
+          ],
+          "impact_match": false,
+          "receivers": {
+            "host": {
+              "count": 3883,
+              "end_match": true,
+              "last": "-0x1.8fbf88d8c99acp+4"
+            },
+            "steam": {
+              "count": 3883,
+              "end_match": true,
+              "last": "-0x1.8fbf88d8c99acp+4"
+            }
+          },
+          "sampler": "host",
+          "start": [
+            "0x1.283821819fd53p+3",
+            "0x1.48555a9abc82cp+3"
+          ]
+        },
+        {
+          "count": 3884,
+          "delivered": [
+            "-0x1.8fe35fe3070b5p+4",
+            "0x1.886aff5572d4fp+3"
+          ],
+          "endpoint": [
+            "-0x1.8fe35fe3070b6p+4",
+            "0x1.886aff5572d4fp+3"
+          ],
+          "impact_match": true,
+          "receivers": {
+            "host": {
+              "count": 3883,
+              "end_match": true,
+              "last": "-0x1.8fbf88d8c99acp+4"
+            },
+            "steam": {
+              "count": 3883,
+              "end_match": true,
+              "last": "-0x1.8fbf88d8c99acp+4"
+            }
+          },
+          "sampler": "steam",
+          "start": [
+            "0x1.283821819fd53p+3",
+            "0x1.48555a9abc82cp+3"
+          ]
+        }
+      ]
+    }
+  ],
+  "steam_libm_sha256": "5461e535328078fb72f25f7ca2bf36bc71c415bbf573ccdfa289a7b796ddfdd3",
+  "uniform_steam": {
+    "compatibility": {
+      "assignments": 2745,
+      "batches": 1080,
+      "compatible_batches": 1076,
+      "compatible_files": 278,
+      "compatible_order_batches": 1076,
+      "compatible_order_files": 278,
+      "files": 282,
+      "simulated_shots": 37421,
+      "single_shooter_batches": 889,
+      "universal_batches": 957,
+      "universal_files": 224
+    },
+    "forward": {
+      "decoded": {
+        "content": 783,
+        "counter": 1080,
+        "kind": 1080,
+        "order": 783
+      },
+      "placement": {
+        "content": 1008,
+        "counter": 1080,
+        "kind": 1080,
+        "order": 1008
+      },
+      "recorded": {
+        "content": 923,
+        "counter": 1080,
+        "kind": 1080,
+        "order": 923
+      },
+      "server": {
+        "content": 651,
+        "counter": 1080,
+        "kind": 1080,
+        "order": 651
+      }
+    },
+    "incompatible_files": [
+      "1783255136",
+      "1783264425",
+      "1783266262",
+      "1783428287"
+    ],
+    "single_shooter_misses": [
+      [
+        "1783255136",
+        0
+      ],
+      [
+        "1783264425",
+        4
+      ],
+      [
+        "1783266262",
+        0
+      ],
+      [
+        "1783428287",
+        2
+      ]
+    ],
+    "verdict_sha256": "61efa7b7d6d35661d12fa7c658142a8d9e1837ab228a372528aa990097e839b2"
+  }
+}

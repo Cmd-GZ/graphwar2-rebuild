@@ -151,10 +151,10 @@
 
 ## 10. 回放：文件格式与播放器
 
-- **结论**：回放文件 = **gzip + JSONL**，每行 `{"event":{"<事件名>":{…}},"tick":N}`；事件名/字段名与网络协议**同一套**（解析直接复用 `src/_scaffold/protocol.rs` 的 `parse_message`）。
-- **结论**：二进制里写死两条路径：`user://replays/`（对局录像）与 `user://graphwar_media/level_replay`（关卡录像，另一个东西）。
-- **结论**：播放**按 tick 推进**（不是墙钟、不是按事件），60 tick/秒；回放里**没有点序列**，只有 `FunctionPoints{start_x,start_y,end_x}` ⇒ 弹道必须由内核按"函数原文 + 起点 + 方向"复算（`Mode::Ode` 局走 RK4，钩子 `GW2Rebuild.path_calculate_mode…`）。
-- **结论**：回放**界面**版式无原版证据（只有场景名 `replay_lobby.tscn` / `replay_entry.tscn`）⇒ 播放控件属自定（§62/§63 定的是我方实现）。
+- 〔观测〕文件采用 gzip 压缩的 UTF-8 JSONL，每行 `{"event":{"<事件名>":{…}},"tick":N}`。录制与读取经 `GraphwarGameRecorder` 和 `GraphwarReplayPlayer`，事件类型与网络层共用。
+- 〔逐位〕回放目录为 `user://replays/`。旧版把相邻字符串读成了关卡录像路径。Linux `0x3b0489/0x3b0495` 从 `0x1bda84` 只取 22 字节 `user://graphwar_media/`，见 §96 的 iOS 媒体目录实参。其后 6 字节 `level_` 和 6 字节 `replay` 属按钮匹配，见 `0x3b0a03..0x3b0a20` 和 `0x3b0aa8..0x3b0ae4`。撤回关于固定文件的推论。
+- 〔观测〕播放按 tick 推进，60 tick/秒。`FunctionPoints` 只传起点和末点横坐标。接收端按队伍和函数模式重算，裁剪后再次发布端点。见[验证 §65](06-verification.md#65-房间终点与录像终点)。
+- 〔观测〕列表行、控件、实际播放和导出分别见 §63、§65、§89、§97。早期自建播放控件的记述仅适用于当时的客户端。
 - **证据**：冻结语料 `.reference/replays/gw2-replays-snapshot/replays` = **401 份回放**（目录 403 条目 = 401 + `MANIFEST.tsv` + `SHA256SUMS`）；复算 **103 183** 条事件（单局 2…1471 条，空回放 2 份）；`DiffEqFunction` 末态 **172/401** 份（173 份出现过）；`fixtures/guardrails.json` 的 `corpus` 是逐份 sha256 指纹。
 - **档位**：观测（格式、事件数、tick 推进）。
 - **否证**：旧读数 400 份 / 103 104 条 / "320 份 DiffEq 局"作废 —— `320` 是 `FunctionModeInfo` 事件数，不是局数。
@@ -656,7 +656,7 @@
 
 ### 30.9 仍然未知
 
-- 6 个 0 锚模块里仍有 2 个的 x86 落点只有**推断**级证据；`video_writer` 之外的另一处媒体路径（`level_replay`）的写者未逐位确认。
+- 本节早期的 6 个无锚模块有 2 个 x86 落点当时只有推断依据。媒体目录及相邻字符串的更正见 §10，视频写入见 §97。
 - **档位**：未知（缺什么见上）。
 
 ## 31. 技术验证（spike）：`AxisDrawer` 真的注册成了 Godot 节点类
