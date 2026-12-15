@@ -3471,12 +3471,12 @@ func _check_replay_history(native_root: Node, play: Node) -> void:
 	var was_enabled := bool(native_root.call("play_screen_view_functions"))
 	if not was_enabled:
 		_command("toggle_view_functions")
-	var first := "cmdgz: f(x) = x+2sin(20x) - 3.694"
-	var second := "cmdgz: f(x) = x+2sin(10x) - 2.808"
+	var first := "cmdgz: f(x) = x\u200b+\u200b2sin\u200b(\u200b20x\u200b)\u200b \u200b-\u200b 3.694"
+	var second := "cmdgz: f(x) = x\u200b+\u200b2sin\u200b(\u200b10x\u200b)\u200b \u200b-\u200b 2.808"
 	for tick in [700, 1490, 700, 1490]:
 		native_root.call("live_replay_seek", tick)
 		await _frames(2)
-		var actual := label.get_parsed_text().replace("\u200b", "").strip_edges()
+		var actual := label.get_parsed_text().strip_edges()
 		var expected := first if tick == 700 else second + "\n" + first
 		_expect(actual == expected, "tick %d 的历史按新到旧列出修正函数（实际 %s）" % [tick, actual])
 	_command("toggle_view_functions")

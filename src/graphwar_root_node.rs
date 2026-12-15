@@ -1106,6 +1106,8 @@ pub struct RootControlState {
     pub capture_active: bool,
     /// `[+0x15cc]`：捕获前等待帧数倒计数。
     pub capture_countdown: u32,
+    /// 0x15d0，nanos == 1_000_000_000 时尚无到期提示。
+    pub clear_media_message_at: Option<std::time::Instant>,
 }
 
 impl RootControlState {
@@ -1119,6 +1121,7 @@ impl RootControlState {
             waiting_for_permissions: false,
             capture_active: false,
             capture_countdown: 0,
+            clear_media_message_at: None,
         }
     }
 }
@@ -1847,179 +1850,136 @@ pub struct PermissionsResult {
 }
 
 // ---------------------------------------------------------------------------
-// 9. `get_media_storage_path`（Linux `0x3b00d0`，FDE `0x754` / **Android `0x3a670c`，
-//    1596 字节**）—— 2026-11-28（T97）按指令落码
-// ---------------------------------------------------------------------------
-//
-// 这是 `docs/06-verification.md` (6-123.8) 第 2 条挂了两轮的那条「引擎耦合最重」的真缺口：527 台账的
-// F3 `named-miss`（**全模块唯一 `real-missing`**，`fixtures/gap_rootnode.tsv` 的第 21 行）。
-//
-// ## 身份（观测）
-// * 真名 = `graphwar_root_node::GraphwarRootNode::get_media_storage_path`
-//   —— Android 2.0.60 `.symtab`（未剥离）的 demangle 名逐字如此，`st_size = 1596`；
-//   Linux 侧对应 **`0x3b00d0`**：`panic::Location` 只有一条 `src/graphwar_root_node.rs:904:9`
-//   （`tools/addr_probe.py locs 0x3b00d0`），与 Android 侧同名函数体的唯一 `.rs` 键相同 ⇒ 配对。
-// * 调用者 **3 处、全在 `process`（`0x3a5760`）**：`0x3a59d8` / `0x3a6ec3` / `0x3a7c2a`
-//   （`tools/addr_probe.py callers 0x3b00d0`）。三处的实参准备**逐条相同**：
-//   `mov rax,[rbx+0x16b0]; inc qword ptr [rax]`（`Rc` 克隆+溢出闸）→ `mov rsi,[rbx+0x16b0]`
-//   → `lea rdi,[rsp+0xb0]`（sret）⇒ **第 1 实参 = `self+0x16b0` 那个 `Rc<RefCell<Vec<String>>>`**。
-// * 返回值**立刻被 `DirAccess::make_dir_recursive_absolute` 用掉**：`0x3a6ed8 call 0x3ea170`
-//   （该函数 `.rodata` 串 `'make_dir_'`，`fixtures/callgraph_roles.tsv:411` 标 `io-file`）
-//   ⇒ 本函数返回的是**目录路径**，不是文件名。
-//
-// ## 已钉死的指令（每条都是一个常数或一次引擎调用；地址 = ELF vaddr）
-//
-// | # | 指令 | 读数 |
-// |---|---|---|
-// | 1 | `0x3b00ee call *0x9ba748` → `0x8ba080` | `Os::singleton()`（`0x8ba080` = `lea rdi,[0x9c1750]; jmp 0x8a2a80`，16 字节纯壳） |
-// | 2 | `0x3b00fe lea rsi,[0x1bd8f2]` + `edx=0xa` + `call 0x4072a0` | `RawGd::check_rtti("upcast_ref")`（**长度 10** = `edx`；串 `'upcast_ref'`） |
-// | 3 | `0x3b0119 mov esi,6` / `0x3b011e xor edx,edx` / `0x3b0120 call *0x9baa38` → `0x8b5bc0` | `Os::get_system_dir_full(dir=**6**, shared_storage=**false**)`（`0x8b5bc0` 800 B，串 `'get_system_dir'`） |
-// | 4 | `0x3b0133 call *0x9ba768` → `0x74b510` | `chrono::Utc::now()`（Android 侧同名 `bl` 目标逐个对上） |
-// | 5 | `0x3b0197 call *0x9ba718` → `0x91ded0` | `core::fmt::format`（`Arguments{pieces,args}` → String） |
-// | 6 | `0x3b02a3 call *0x9ba8e0` → `0x8b6140` | `Os::get_name()` → String（688 B，串 `'get_name'`） |
-// | 7 | `0x3b0305..0x3b031f` | `len==3` ∧ `word[0]^0x4f69==0` ∧ `byte[2]^0x53==0` ⇒ 与 **`"iOS"`** 比较（`0x4f69`=LE`"iO"`、`0x53`=`'S'`） |
-// | 8 | `0x3b0463 call *0x9baa40` → `0x8901d0` | `ProjectSettings::singleton()`（= `lea rdi,[0x9c1590]; jmp 0x8a2d80`） |
-// | 9 | `0x3b0489 lea rsi,[0x1bda84]` + `0x3b0495 mov edx,0x16` + `0x3b049a call 0x39f290` | `ProjectSettings::globalize_path("user://graphwar_media/")`（**长度 0x16 = 22**，`.rodata` 那一串是 `"user://graphwar_media/level_replay"`，切在 `/` 上 ⇒ **带尾斜杠**；后接的 `"level_replay"` 不在本函数里用） |
-// | 10 | `0x3b03cc movabs rax,0x617768706172472f` + `0x3b03da mov byte [r15+rsi+8],0x72` + `0x3b03e0 add rsi,9` | 追加字面量 **`"/Graphwar"`**（9 字节：`/`,`G`,`r`,`a`,`p`,`h`,`w`,`a` + `'r'`），且**先写进备用容量**、`rsi += 9` ⇒ 内联的 `String::push_str`。⚠️ 这一处只在**非 iOS** 分支（`0x3b03cc` 在 `0x3b0335`→`0x3b04c3` 那条路上）|
-// | 11 | `0x3b0644 mov edx,9` + `0x3b0654 call 0x461100` | 容量不够时的 `RawVecInner::reserve(additional=**9**)`（与 #10 的 9 字节一致） |
-// | 12 | `0x3b0203..0x3b0255` | 往那个 `Rc<RefCell<Vec<String>>>` 里 **push 一个 `String`**：`0x3b0235 lea rcx,[rbp*2]; add rcx,rbp` = `len*3` ⇒ 元素**步长 24 字节**；`[单元+0x10]` 借用标记（`0x3b01b5` 读、`0x3b01c8` 写 `-1`、`0x3b0255 inc` 复原） |
-// | 13 | `0x3b02f5` / `0x3b0398` / `0x3b0503` `test al,al` + `jne <panic>` | 三处 `write!` 类调用失败即 panic；panic 串 = `.rodata 0x1bdbd2` 前 **0x37=55** 字节 `"a Display implementation returned an error unexpectedly"` |
-// | 14 | `0x3b0543..0x3b0552` | 结尾 `dec qword [rsi]; jne; call 0x525200` = 放掉第 1 实参那个 `Rc` |
-//
-// ## 结论（观测）与**推断**（逐条写明缺什么）
-// * **观测**：目录来源是「iOS ⇒ `ProjectSettings::globalize_path("user://graphwar_media/")`（尾斜杠自带，**不**再追加前缀）；
-//   其它平台 ⇒ `Os::get_system_dir_full(6, _)` + `"/Graphwar"`」这条二分支；
-//   时间戳来自 `Utc::now()`；结果被 push 进 `[+0x16b0]` 的 `Vec<String>` 并返回给
-//   `make_dir_recursive_absolute`。
-// * **推断 1**：`"/Graphwar"` 与**时间戳串**的先后顺序。两处追加点（`0x3b03cc` 写字面量、
-//   `0x3b03e7` 的 `push_str`）只能证明「字面量在某个已有内容的 String 尾部」；
-//   时间戳串是通过 `core::fmt::format`（#5）产生、并被 push 进 Vec 的那个 24 字节元素
-//   （`0x3b00830` 一带的 `stp/st` 三字写入）—— **本模型取 `base + "/Graphwar" + stamp`**。
-//   缺的证据：Android 侧 `0x3a67bc..0x3a6834` 那段寄存器别名（`x20/x21/x24/x26/x27` 谁是谁）
-//   要逐条做活跃性分析，或者运行时 hook `make_dir_recursive_absolute` 读实参（一次真机即可定案）。
-// * **推断 2**：`Vec<String>` 是「已建过的目录缓存」还是「日志行缓冲」。
-//   支持缓存说：调用者拿返回值去建目录（#把 0x3ea170）；`permissions_result` 明确把
-//   `[+0x16b0]` 当**日志缓冲**（`docs/06-verification.md` (6-120)）。两者都在用同一字段 ⇒ 本文件按「缓存」建模，
-//   **不**声称它同时是日志。缺的证据：`[+0x16b0]` 的其它使用者（`callers` 全扫）。
-// * **推断 3**：#13 的三处 `write!` 中至少一处是把上面拼好的字符串**格式化进**结果，
-//   但具体 `pieces` 内容读不出（`.rodata 0x1a602c` 是**日志记录表**而不是纯 `&str`：它写着
-//   `src/graphwar_root_node.rs:904`，正是本函数的 Location ⇒ 那两条 `format` 是**日志**）。
-//
-// 档位：**观测**（身份/分支/常数/调用链）＋ 三条明写的**推断**（顺序/字段用途/格式化细节）。
+// 9. 截图与媒体目录。tools/media_capture_oracle.py 固定时钟，执行原版 Linux
+// process 0x3a5760..0x3a619c、get_media_storage_path 0x3b00d0 和权限回调。
+// 时间戳在日志前缀。+0x16b0 收到的是日志，路径由独立的 sret 写出。
 
-/// `get_media_storage_path` 用到的字段偏移与字面量。档位：**观测**（每条都指到一条指令）。
 pub mod media_path {
-    /// `self+0x16b0` = 那个 `Rc<RefCell<Vec<String>>>`（调用点 `0x3a59b6`/`0x3a59c6`、
-    /// `0x3a6ea4`/`0x3a6eb4` 各克隆一次）。与 [`super::permissions_result::LOG_BUFFER`] **同一偏移**。
-    pub const PATH_CACHE: usize = 0x16b0;
-    /// `0x3b0119 mov esi,6`：`Os::get_system_dir_full` 的 `SystemDir` 实参。
-    /// **6 = `PICTURES`**（Godot `SystemDir` 枚举序：DESKTOP 0 / DCIM 1 / DOCUMENTS 2 /
-    /// DOWNLOADS 3 / MOVIES 4 / MUSIC 5 / **PICTURES 6**）。⚠️ 枚举映射是**推断**，
-    /// 两份构建里都只有立即数 6，没有枚举名串。
+    pub const LOG_BUFFER: usize = super::permissions_result::LOG_BUFFER;
+    /// 0x3b0119，Godot SystemDir::PICTURES。
     pub const SYSTEM_DIR: i32 = 6;
-    /// `0x3b011e xor edx,edx`：`shared_storage = false`。
     pub const SHARED_STORAGE: bool = false;
-    /// `0x3b030d..0x3b031f` 内联比较的目标串：`len==3`、`0x4f69`(LE `"iO"`)、`0x53`(`'S'`)。
-    /// 档位：**逐位**（三个立即数直接拼出 `"iOS"`）。
+    /// 0x3b0305..0x3b031f 比较三字节。
     pub const IOS: &str = "iOS";
-    /// `0x3b0489` + `0x3b0495 mov edx,0x16`：传给 `ProjectSettings::globalize_path` 的字面量，
-    /// 长度 **22**（`.rodata 0x1bda84` 起 22 字节）。⚠️ 末尾**带斜杠**：
-    /// `.rodata` 该处是 `"user://graphwar_media/level_replay"`，前 22 字节正好切到 `/` 上
-    /// （21 字节的 `"user://graphwar_media"` 会少一个字节 ⇒ 与 `edx=0x16` 矛盾）。
-    /// 这一条同时解释了为什么 `"/Graphwar"` 只在**非 iOS** 分支追加（iOS 的基址已带尾斜杠）。
-    /// 档位：**逐位**。
+    /// 0x3b0489 指向 0x1bda84，长度 22，含末尾斜杠。
     pub const MEDIA_DIR: &str = "user://graphwar_media/";
-    /// `0x3b03cc`+`0x3b03da`+`0x3b03e0` 追加的 9 字节字面量。
-    /// ⚠️ 该追加点只在**非 iOS** 分支（`0x3b03cc` 落在 `0x3b0335`→`0x3b04c3` 那条路上；
-    /// iOS 分支 `0x3b0430`→`0x3b04c3` **没有**第二处追加）。档位：**逐位**。
+    /// 0x3b03cc..0x3b03e0，在非 iOS 分支追加 9 个字节。
     pub const DIR_PREFIX: &str = "/Graphwar";
-    /// `0x3b0644 mov edx,9`：追加 [`DIR_PREFIX`] 前 `reserve` 的附加容量（= 9，与字面量长度一致）。
     pub const DIR_PREFIX_RESERVE: usize = 9;
-    /// `0x3b05c5` / `0x3b05fa` / `0x3b062f` 的 `mov esi,0x37` = 55，
-    /// 与 `.rodata 0x1bdbd2` 起的 55 字节 panic 串一致。档位：**逐位**。
     pub const DISPLAY_ERROR: &str =
         "a Display implementation returned an error unexpectedly";
-    /// `.rodata 0x1a602c` 的记录里写着 `src/graphwar_root_node.rs:904`（= 本函数的 Location 行号）
-    /// ⇒ 本函数体内有一条**用自己行号**做前缀的日志记录。
     pub const LOG_SELF_LINE: u32 = 904;
-    /// `.rodata 0x1a559e` 的记录里写着 `save_path = `（12 字节）与
-    /// `src/graphwar_remote_event_handler.rs:417` ⇒ 另一条日志记录走的是那个模块的日志器。
     pub const LOG_SAVE_PATH_KEY: &str = "save_path = ";
-    /// 第二条日志记录的 `file:line` 归属模块（`.rodata 0x1a559e` 内逐字节读回）。
-    pub const LOG_SAVE_PATH_FILE: &str = "src/graphwar_remote_event_handler.rs";
-    /// 同上，行号。
-    pub const LOG_SAVE_PATH_LINE: u32 = 417;
-    /// `0x3b0235 lea rcx,[rbp*2]; add rcx,rbp` ⇒ `Vec<String>` 元素步长 = 3 个 qword。
-    pub const CACHE_ELEM_STRIDE: usize = 24;
+    pub const LOG_ELEM_STRIDE: usize = 24;
 }
 
-/// 算一次「媒体存储目录」需要宿主做的那四件引擎侧的事。**意图结构，不调 Godot。**
-///
-/// 四个方法逐一对应 `get_media_storage_path` 里的一次引擎调用（地址见模块注的表）：
-/// [`MediaPathHost::system_dir`] = #3（`Os::get_system_dir_full(6,false)`）、
-/// [`MediaPathHost::utc_now_text`] = #4+#5（`Utc::now()` + `format!`）、
-/// [`MediaPathHost::os_name`] = #6（`Os::get_name()`）、
-/// [`MediaPathHost::globalize_media_dir`] = #8+#9（`ProjectSettings::globalize_path`）。
 pub trait MediaPathHost {
-    /// `Os::get_system_dir_full(dir, shared_storage)`（`0x3b0119`/`0x3b0120`）。
     fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String;
-    /// `Utc::now()` 之后立刻被 `format!` 过的那段文本（`0x3b0133` + `0x3b0197`）。
     fn utc_now_text(&mut self) -> String;
-    /// `Os::get_name()`（`0x3b02a3`）。
     fn os_name(&mut self) -> String;
-    /// `ProjectSettings::globalize_path(path)`（`0x3b049a`）。
     fn globalize_media_dir(&mut self, path: &str) -> String;
 }
 
-/// `get_media_storage_path` 的**纯逻辑体**（函数本体见 `node_class` 里
-/// [`GraphwarRootNode::get_media_storage_path`] 的关联函数 —— 原版是
-/// `GraphwarRootNode::get_media_storage_path`，判档工具按「同名函数在同一个 impl 类型下」认 F1）。
-///
-/// 返回**目录路径**（调用方 `process` 立刻把它交给
-/// `DirAccess::make_dir_recursive_absolute`，`0x3ea170`）。同时把结果 push 进
-/// `cache`（原版是 `Rc<RefCell<Vec<String>>>` = `self+0x16b0`）。
-///
-/// 落码口径同本文件 §8：**不调 Godot**，四件引擎侧的事由 [`MediaPathHost`] 喂进来；
-/// 字段偏移与常数保留在 [`media_path`]（偏移本身就是证据）。
-///
-/// ⚠️ 模块注里列的**推断 1/2/3** 在这里照样成立：拼接顺序（`base + "/Graphwar" + stamp`）
-/// 是推断，`cache` 的用途是推断，`write!` 的 pieces 内容没有证据。
-pub fn compose_media_storage_path<H: MediaPathHost + ?Sized>(
-    host: &mut H,
-    cache: &mut Vec<String>,
-) -> String {
-    // #4/#5：时间戳先算（`0x3b0133` 在 `0x3b0119` 之后、但它的结果只在后面用）。
-    let stamp = host.utc_now_text();
-    // #3：系统媒体目录（`dir=6` = PICTURES，`shared_storage=false`）。
-    let system_dir = host.system_dir(media_path::SYSTEM_DIR, media_path::SHARED_STORAGE);
-    // #6/#7：平台名；只有与 "iOS" 逐字节相等才走 globalize_path 那条。
-    let os_name = host.os_name();
-    let mut path = if os_name == media_path::IOS {
-        // #8/#9：`user://graphwar_media/`（22 字节，**自带尾斜杠**）→ 绝对路径。
-        // 这一支**不**追加 `"/Graphwar"`：`0x3b0430`→`0x3b04c3` 之间没有第二处追加点。
-        host.globalize_media_dir(media_path::MEDIA_DIR)
-    } else {
-        // #10/#11：`reserve(9)` 后追加 `"/Graphwar"`（只在非 iOS 分支）。
-        let mut p = system_dir;
-        p.reserve(media_path::DIR_PREFIX_RESERVE);
-        p.push_str(media_path::DIR_PREFIX);
-        p
-    };
-    // 推断 1：时间戳接在目录名之后（两条分支都在 `0x3b04c3` 之后才拼它）。
-    path.push_str(&stamp);
-    // #12：push 进 `self+0x16b0` 的 `Vec<String>`（元素步长 24 字节 = `String`）。
-    cache.push(path.clone());
-    path
+/// The Godot class and the engine-free build share the same associated methods.
+#[cfg(not(feature = "gdext-bindings"))]
+pub struct GraphwarRootNode;
+
+impl GraphwarRootNode {
+    /// Linux 0x3b00d0，Android 0x3a670c。三个调用点在 0x3a59d8、0x3a6ec3、0x3a7c2a。
+    /// 0x3b0197 完成第一条日志，0x3b0516..0x3b051f 才写返回的目录。
+    pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(
+        host: &mut H,
+        log: &mut crate::graphwar_logger::GraphwarLogger,
+    ) -> String {
+        let mut dir = host.system_dir(media_path::SYSTEM_DIR, media_path::SHARED_STORAGE);
+        log.log(format!(
+            "[{}] src/graphwar_root_node.rs:904 - save_path = {dir}.",
+            host.utc_now_text()
+        ));
+        if host.os_name() == media_path::IOS {
+            host.globalize_media_dir(media_path::MEDIA_DIR)
+        } else {
+            dir.push_str(media_path::DIR_PREFIX);
+            dir
+        }
+    }
 }
 
-// ---------------------------------------------------------------------------
-// `get_media_storage_path` 的单测
-// 期望值**全部来自反汇编读出的立即数/`.rodata` 字节**，不是本实现的输出（`AGENTS.md` §0 第 5 条）。
-// 复算：`.reference/venv/bin/python tools/addr_probe.py dis 0x3b00d0`。
-// ---------------------------------------------------------------------------
+pub trait MediaCaptureHost: MediaPathHost {
+    type Image;
+    fn viewport_image(&mut self) -> Option<Self::Image>;
+    fn make_directory(&mut self, dir: &str);
+    fn unix_seconds(&mut self) -> u64;
+    fn save_png(&mut self, image: &Self::Image, path: &str) -> &'static str;
+    fn show_save_result(&mut self, message: String);
+    fn enable_replay_buttons(&mut self);
+    fn clear_message(&mut self);
+    fn now(&self) -> std::time::Instant;
+}
+
+impl RootControlState {
+    /// 0x3b4ec0。授权和拒绝都在 0x3b50d4 清零等待标志。
+    pub fn finish_permissions_request(
+        &mut self,
+        log: &mut crate::graphwar_logger::GraphwarLogger,
+        stamp: &str,
+        result: &PermissionsResult,
+    ) {
+        log.log(format!(
+            "[{stamp}] src/graphwar_root_node.rs:861 - {}{} = {}.",
+            permissions_result::MESSAGE_PREFIX, result.permission, result.granted
+        ));
+        self.waiting_for_permissions = false;
+    }
+
+    /// 帧开始时处理截图，先等待一次绘制，再等待权限回调。
+    /// 视频摘要也用捕获标志，但 0x3a5774 将它分派到另一个循环。
+    pub fn process_capture(
+        &mut self,
+        host: &mut impl MediaCaptureHost,
+        log: &mut crate::graphwar_logger::GraphwarLogger,
+    ) {
+        if !self.is_saving_summary && self.capture_active {
+            if self.capture_countdown != 0 {
+                self.capture_countdown -= 1;
+            } else if !self.waiting_for_permissions {
+                if let Some(image) = host.viewport_image() {
+                    let dir = GraphwarRootNode::get_media_storage_path(host, log);
+                    host.make_directory(&dir);
+                    let path = format!("{dir}/graphwar_{}.png", host.unix_seconds());
+                    let result = host.save_png(&image, &path);
+                    log.log(format!(
+                        "[{}] src/graphwar_root_node.rs:939 - saving {path} = {result}.",
+                        host.utc_now_text()
+                    ));
+                    host.show_save_result(if result == "OK" {
+                        path
+                    } else {
+                        format!("Error saving image {result}")
+                    });
+                }
+                self.finish_capture(host);
+            }
+        }
+
+        // 0x3a6117..0x3a612f 是严格大于。等于截止时刻的这一帧仍显示提示。
+        if self.clear_media_message_at.is_some_and(|end| host.now() > end) {
+            host.clear_message();
+            self.clear_media_message_at = None;
+        }
+    }
+
+    fn finish_capture(&mut self, host: &mut impl MediaCaptureHost) {
+        self.clear_media_message_at = Some(host.now() + std::time::Duration::from_secs(3));
+        host.enable_replay_buttons();
+        self.capture_active = false;
+    }
+}
+
 #[cfg(test)]
 mod media_path_tests {
     use super::*;
+    use crate::graphwar_logger::GraphwarLogger;
 
     /// 一个只会照抄给定输入、并记录调用序的宿主。
     struct FakeHost {
@@ -2063,8 +2023,8 @@ mod media_path_tests {
         assert_eq!(media_path::SYSTEM_DIR, 6);
         assert!(!media_path::SHARED_STORAGE);
         let mut h = host("Android");
-        let mut cache = Vec::new();
-        let _ = compose_media_storage_path(&mut h, &mut cache);
+        let mut log = GraphwarLogger::default();
+        let _ = GraphwarRootNode::get_media_storage_path(&mut h, &mut log);
         assert_eq!(h.dirs, vec![(6, false)], "0x3b0119/0x3b011e 的实参");
     }
 
@@ -2111,44 +2071,43 @@ mod media_path_tests {
                    "a Display implementation returned an error unexpectedly");
     }
 
-    /// 日志记录表里的两个 `file:line`（`.rodata 0x1a602c` / `0x1a559e` 逐字节读回）。
+    /// 0x1a602c 和 0x1a559e 分别给出日志前缀和内容。
     #[test]
-    fn log_records_are_the_two_rodata_sites() {
+    fn directory_log_is_from_root_line_904() {
         assert_eq!(media_path::LOG_SELF_LINE, 904);
-        assert_eq!(media_path::LOG_SAVE_PATH_FILE, "src/graphwar_remote_event_handler.rs");
-        assert_eq!(media_path::LOG_SAVE_PATH_LINE, 417);
+        assert_eq!(media_path::LOG_BUFFER, permissions_result::LOG_BUFFER);
         assert_eq!(media_path::LOG_SAVE_PATH_KEY, "save_path = ");
         assert_eq!(media_path::LOG_SAVE_PATH_KEY.len(), 12);
     }
 
     /// `0x3b0235 lea rcx,[rbp*2]; add rcx,rbp` ⇒ 元素 3 个 qword = 24 字节 = `String`。
     #[test]
-    fn cache_element_stride_is_three_qwords() {
-        assert_eq!(media_path::CACHE_ELEM_STRIDE, 24);
-        assert_eq!(media_path::CACHE_ELEM_STRIDE, core::mem::size_of::<String>());
+    fn log_element_stride_is_three_qwords() {
+        assert_eq!(media_path::LOG_ELEM_STRIDE, 24);
+        assert_eq!(media_path::LOG_ELEM_STRIDE, core::mem::size_of::<String>());
     }
 
     /// 非 iOS：目录 = `Os::get_system_dir_full(6,false)` 的结果（`0x3b0325` 那条 fallthrough）。
     #[test]
     fn non_ios_uses_the_system_dir_and_never_globalizes() {
         let mut h = host("Android");
-        let mut cache = Vec::new();
-        let p = compose_media_storage_path(&mut h, &mut cache);
-        assert_eq!(p, "DIR/GraphwarS");
+        let mut log = GraphwarLogger::default();
+        let p = GraphwarRootNode::get_media_storage_path(&mut h, &mut log);
+        assert_eq!(p, "DIR/Graphwar");
         assert!(h.globalized.is_empty(), "非 iOS 不该走 0x3b0463/0x3b049a");
-        assert_eq!(cache, vec!["DIR/GraphwarS".to_string()]);
+        assert_eq!(log.process(), ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
     }
 
     /// iOS：目录 = `ProjectSettings::globalize_path("user://graphwar_media")`（`0x3b049a`）。
     #[test]
     fn ios_uses_globalize_path_of_the_media_dir() {
         let mut h = host("iOS");
-        let mut cache = Vec::new();
-        let p = compose_media_storage_path(&mut h, &mut cache);
+        let mut log = GraphwarLogger::default();
+        let p = GraphwarRootNode::get_media_storage_path(&mut h, &mut log);
         assert_eq!(h.globalized, vec!["user://graphwar_media/".to_string()],
             "0x3b0495 edx=0x16 ⇒ 只传前缀 22 字节");
-        assert_eq!(p, "/abs/user://graphwar_media/S", "iOS 分支不追加 /Graphwar");
-        assert_eq!(cache, vec![p.clone()]);
+        assert_eq!(p, "/abs/user://graphwar_media/", "iOS 分支不追加 /Graphwar");
+        assert_eq!(log.process(), ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
     }
 
     /// 平台名不是逐字节 `"iOS"`（大小写/长度不同）都走非 iOS 分支。
@@ -2156,21 +2115,20 @@ mod media_path_tests {
     fn ios_branch_needs_the_exact_three_bytes() {
         for os in ["ios", "IOS", "iOs", "iOSX", "iO"] {
             let mut h = host(os);
-            let mut cache = Vec::new();
-            let _ = compose_media_storage_path(&mut h, &mut cache);
+            let mut log = GraphwarLogger::default();
+            let _ = GraphwarRootNode::get_media_storage_path(&mut h, &mut log);
             assert!(h.globalized.is_empty(), "{os} 不该命中 0x3b0305..0x3b031f 的比较");
         }
     }
 
-    /// 返回值和 push 进缓存的必须是**同一个串**（`0x3b02xx` 的 push 与 sret 写出共用同一段）。
     #[test]
-    fn returned_path_is_the_cached_one() {
+    fn directory_lookup_appends_a_log_line_without_replacing_previous_entries() {
         let mut h = host("Android");
-        let mut cache = Vec::new();
-        cache.push("stale".to_string());
-        let p = compose_media_storage_path(&mut h, &mut cache);
-        assert_eq!(cache.len(), 2, "0x3b0255 inc qword [r13+0x10] 只是 push 一条");
-        assert_eq!(cache[1], p);
+        let mut log = GraphwarLogger::default();
+        log.log("previous");
+        let path = GraphwarRootNode::get_media_storage_path(&mut h, &mut log);
+        assert_eq!(path, "DIR/Graphwar");
+        assert_eq!(log.process(), ["previous", "[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
     }
 }
 
@@ -2800,24 +2758,17 @@ mod t71_tests {
         let _ = GraphwarRootNode::check_save_level(&i);
     }
 
-    /// 三步效果：push 一条进日志缓冲、GATE_B 清零、返回被 push 的那条。
     #[test]
     fn permissions_result_logs_and_clears_gate_b() {
-        let mut log: Vec<String> = Vec::new();
-        let mut gate_b = true; // 别的写入点（0x3b2130 / 0x3b3ad4）会把它置 1
-        let msg = GraphwarRootNode::request_permissions_result(
-            &mut log,
-            &mut gate_b,
-            &PermissionsResult {
-                permission: "android.permission.WRITE_EXTERNAL_STORAGE".to_string(),
-                granted: true,
-            },
-        );
-        assert_eq!(log.len(), 1);
-        assert_eq!(log[0], msg);
-        assert!(!gate_b, "0x3b50d4 把 GATE_B 写 0");
-        assert!(msg.starts_with("Request permissions returned. "));
-        assert!(msg.contains("WRITE_EXTERNAL_STORAGE"));
+        let mut log = crate::graphwar_logger::GraphwarLogger::default();
+        let mut state = RootControlState::new();
+        state.waiting_for_permissions = true;
+        state.finish_permissions_request(&mut log, "S", &PermissionsResult {
+            permission: "WRITE".to_string(),
+            granted: true,
+        });
+        assert!(!state.waiting_for_permissions);
+        assert_eq!(log.process(), ["[S] src/graphwar_root_node.rs:861 - Request permissions returned. WRITE = true."]);
     }
 }
 
@@ -2973,7 +2924,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use godot::classes::{
-    AudioServer, Button, Control, DisplayServer, INode,
+    AudioServer, Button, Control, DirAccess, DisplayServer, Image, INode, Os,
     Label, LineEdit, Node, ProjectSettings, TextEdit, VBoxContainer,
 };
 use godot::prelude::*;
@@ -3042,7 +2993,7 @@ use crate::_scaffold::root_wiring::{self, RootWiring, DEMO_SOLDIERS, Wired};
 // T71：`check_save_level` / `request_permissions_result` 的纯逻辑写在本文件的第 8 节
 // （`mod node_class` 之外，这样不带 `gdext-bindings` 也能编），这里把它们抬进来。
 use crate::graphwar_root_node::{
-    compose_media_storage_path, permissions_result, save_level, MediaPathHost,
+    save_level, MediaCaptureHost, MediaPathHost,
     PermissionsResult, SaveLevelDecision, SaveLevelInputs, SaveLevelSkip,
 };
 
@@ -3504,7 +3455,96 @@ impl LiveCommandBusHost<'_> {
     }
 }
 
+struct GodotMediaHost<'a> {
+    screen: Option<&'a Gd<Control>>,
+    panel: Option<&'a Rc<RefCell<GodotPlayScreenHost>>>,
+}
+
+impl MediaPathHost for GodotMediaHost<'_> {
+    fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String {
+        let pictures = godot::classes::os::SystemDir::PICTURES;
+        debug_assert_eq!(pictures.ord(), dir);
+        Os::singleton().get_system_dir_ex(pictures)
+            .shared_storage(shared_storage)
+            .done()
+            .to_string()
+    }
+
+    fn utc_now_text(&mut self) -> String {
+        chrono::Utc::now().to_string()
+    }
+
+    fn os_name(&mut self) -> String {
+        Os::singleton().get_name().to_string()
+    }
+
+    fn globalize_media_dir(&mut self, path: &str) -> String {
+        ProjectSettings::singleton().globalize_path(path).to_string()
+    }
+}
+
+impl MediaCaptureHost for GodotMediaHost<'_> {
+    type Image = Gd<Image>;
+
+    fn viewport_image(&mut self) -> Option<Self::Image> {
+        // 无渲染设备的检查进程没有可读纹理，沿用缺少 PlayScreen 的收尾路径。
+        if DisplayServer::singleton().get_name() == "headless" {
+            return None;
+        }
+        self.screen?.get_viewport()?.get_texture()?.get_image()
+    }
+
+    fn make_directory(&mut self, dir: &str) {
+        let _ = DirAccess::make_dir_recursive_absolute(dir);
+    }
+
+    fn unix_seconds(&mut self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    }
+
+    fn save_png(&mut self, image: &Self::Image, path: &str) -> &'static str {
+        image.save_png(path).as_str()
+    }
+
+    fn show_save_result(&mut self, message: String) {
+        if let Some(panel) = self.panel {
+            let mut panel = panel.borrow_mut();
+            panel.clear_view_functions_label();
+            panel.append_debug_text(message);
+        }
+    }
+
+    fn enable_replay_buttons(&mut self) {
+        if let Some(panel) = self.panel {
+            panel.borrow_mut().set_replay_buttons(true);
+        }
+    }
+
+    fn clear_message(&mut self) {
+        if let Some(panel) = self.panel {
+            panel.borrow_mut().clear_view_functions_label();
+        }
+    }
+
+    fn now(&self) -> std::time::Instant {
+        std::time::Instant::now()
+    }
+}
+
 impl CommandBusHost for LiveCommandBusHost<'_> {
+    fn on_request_permissions(&mut self) -> bool {
+        Os::singleton().request_permissions()
+    }
+
+    fn on_play_screen_queue_redraw(&mut self) {
+        if let Some(screen) = self.screens.get_mut(Screen::PlayScreen.name()) {
+            screen.queue_redraw();
+        }
+    }
+
     fn on_show_screen(&mut self, screen: Screen) {
         let entries: Vec<&str> = self.screen_order.iter().map(String::as_str).collect();
         let mut writes = 0i64;
@@ -5543,86 +5583,7 @@ impl GraphwarRootNode {
         SaveLevelDecision::SaveCurrentLevel
     }
 
-    /// `GraphwarRootNode::request_permissions_result` —— **x86 `0x3b4ec0`**
-    /// （FDE `0x3b4ec0..0x3b5288`，`0x3c8` = 968 字节）。
-    ///
-    /// 可观测的**三步效果**（顺序即指令顺序）：
-    /// ```text
-    /// 3b4ed4 mov [rsp+0x50], rsi             ; 第 2 实参（权限名）
-    /// 3b4ed9 mov [rsp+6], dl                 ; 第 3 实参（bool）
-    /// 3b4ee5 call *0x9ba768 → 0x74b510       ; String::new
-    /// 3b4f10 call *0x9ba718 → 0x91ded0       ; ① format（字面量 0x1a0d63 那片）
-    /// 3b4fad lea rsi,[0x1a95d0]              ; "Request permissions returned. "（len 0x1e）
-    /// 3b4fc3 call *0x9ba718 → 0x91ded0       ; ② format
-    /// 3b4ff2 mov r12,[r15+0x16b0]            ; 日志缓冲 Rc<RefCell<Vec<String>>>
-    /// 3b5014 mov qword [r12+0x10],-1         ; borrow_mut（已借用 ⇒ panic @0x3b5138）
-    /// 3b5079 cmp r15,[r12+0x18] / 0x3b5085   ; Vec 满了 ⇒ grow（0x8f9480 / 0x461100）
-    /// 3b5093 lea rcx,[r15+r15*2]             ; 元素 24 字节
-    /// 3b5097 mov [rax+rcx*8], rbx            ; 把 String 三个字段写进 Vec 尾
-    /// 3b50a5 inc r15 / 3b50a8 mov [r12+0x28],r15   ; len += 1
-    /// 3b50d4 mov byte [rax+0x1703], 0        ; ③ GATE_B = 0
-    /// 3b50db mov rax,[0x9c18f0]              ; ④ 全局单例
-    /// 3b50e2 movzx ecx,byte [rax+0x14f0]     ; 该单例的开关
-    /// 3b50f1 call [rax+0x11e0]               ; 开则虚调一次（**未定名**，本模型不模拟）
-    /// ```
-    /// 档位：**观测**（②③④ 的效果 + 前缀字面量都指到指令）；
-    /// ⚠️ **推断**：消息里前缀之后的**两个占位符**是什么（缺证据：`0x3b4f10` / `0x3b4fc3`
-    /// 两次 `Arguments` 的占位符数组没展开 —— 那 2 个 `&str` 表在 `.data.rel.ro`）。
-    /// 本实现按「权限名 + 是否授予」拼，**这一句是推断**，不写成结论。
-    pub fn request_permissions_result(
-        log: &mut Vec<String>,
-        gate_b: &mut bool,
-        result: &PermissionsResult,
-    ) -> String {
-        // ①②：0x3b4fc3 的格式串（前缀逐位）+ 推断的占位符
-        let message = format!(
-            "{}{} {}",
-            permissions_result::MESSAGE_PREFIX, result.permission, result.granted
-        );
-        // ③：0x3b5097..0x3b50a8 —— push 进日志缓冲
-        log.push(message.clone());
-        // ④：0x3b50d4 —— GATE_B 清零
-        *gate_b = false;
-        // （原版 0x3b50db..0x3b50f6 的全局单例虚调不模拟：未定名 + 属引擎层）
-        message
-    }
 
-    // =======================================================================
-    // T97 落码的原版方法：`get_media_storage_path`（关联函数形态，理由同 T71）
-    // =======================================================================
-
-    /// `GraphwarRootNode::get_media_storage_path` —— **x86 `0x3b00d0`**
-    /// （FDE `0x3b00d0..0x3b0824`，`0x754` = 1876 字节；Android 同名函数 `0x3a670c`，1596 字节）。
-    ///
-    /// 这是 527 台账里 `graphwar_root_node.rs` **唯一一条 `real-missing`**
-    /// （`fixtures/gap_rootnode.tsv` 第 21 行；`docs/06-verification.md` (6-123.8) 第 2 条挂了两轮）。
-    ///
-    /// # 实参（观测）
-    /// 调用者 3 处、全在 `process`（`0x3a5760`）：`0x3a59d8` / `0x3a6ec3` / `0x3a7c2a`。
-    /// 三处的准备逐条相同：`mov rax,[rbx+0x16b0]; inc qword ptr [rax]`（`Rc` 克隆 + 溢出闸）
-    /// → `mov rsi,[rbx+0x16b0]` → `lea rdi,[rsp+0xb0]`（sret）。
-    /// ⇒ 第 1 实参 = `self+0x16b0` 的 `Rc<RefCell<Vec<String>>>`（见 [`media_path::PATH_CACHE`]）。
-    ///
-    /// # 返回值用途（观测）
-    /// 三处调用之后都紧跟 `call 0x3ea170` = **`DirAccess::make_dir_recursive_absolute`**
-    /// （该函数 `.rodata` 串 `'make_dir_'`；`fixtures/callgraph_roles.tsv` 第 411 行标 `io-file`）
-    /// ⇒ 返回的是**目录路径**，调用方负责把它建出来。
-    ///
-    /// # 指令表
-    /// 见本文件 §9 的模块注（14 条：`Os::singleton` / `get_system_dir_full(dir=6,false)` /
-    /// `Utc::now` + `format` / `Os::get_name` 与 `"iOS"` 的三个立即数比较 /
-    /// `ProjectSettings::globalize_path("user://graphwar_media/")`（`edx=0x16`）/
-    /// `/Graphwar` 的 9 字节 `movabs` + `reserve(9)` / `Vec<String>` push（步长 24）/
-    /// 三处 `write!` 失败即 panic（`esi=0x37`）/ 结尾放掉 `Rc`）。
-    ///
-    /// 档位：**观测**（身份、二分支、常数、调用链）；三条**推断**写在 §9（拼接顺序 /
-    /// 那个 `Vec<String>` 的用途 / `write!` 的 pieces 内容）。
-    pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(
-        host: &mut H,
-        cache: &mut Vec<String>,
-    ) -> String {
-        compose_media_storage_path(host, cache)
-    }
 }
 
 /// 只读 user_args 交给游戏的选项。原版长名见 CLI_ARG_TABLE。
@@ -5774,6 +5735,13 @@ impl INode for GraphwarRootNode {
     /// `GodotPlayScreenHost`、`GodotAudioControl`、`LivePlayerScreenControl`、`LiveLobbyControl`、
     /// `LiveReplayScreenControl` 与 `LiveSetupControl`，最后设置 `VersionLabel`。
     fn ready(&mut self) {
+        {
+            let mut tree = self.base().get_tree();
+            let callback = self.to_gd().callable("request_permissions_result");
+            if !tree.is_connected("on_request_permissions_result", &callback) {
+                tree.connect("on_request_permissions_result", &callback);
+            }
+        }
         self.ready_calls += 1;
         self.ensure_scene_graph();
         self.mount_button_manager_if_present();
@@ -5793,6 +5761,13 @@ impl INode for GraphwarRootNode {
     /// 执行对局状态迁移与 `LiveSetupControl` / `PlayScreen` 五大绘制层 / `GodotAudioControl` 同步。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
+        if self.control_state.capture_active || self.control_state.clear_media_message_at.is_some() {
+            let mut host = GodotMediaHost {
+                screen: self.screens.get(Screen::PlayScreen.name()),
+                panel: self.play_screen_control.as_ref(),
+            };
+            self.control_state.process_capture(&mut host, &mut self.logger);
+        }
 
         // 按钮/回车的直接回调先取快照。0x3a6d7d 再消费普通命令，并由
         // 0x3b2266 转发给同一个后端。长按 fire 会经过这两条独立路径。
@@ -5841,6 +5816,16 @@ impl INode for GraphwarRootNode {
 #[godot_api]
 impl GraphwarRootNode {
     /// 建出节点骨架（幂等），返回**直接子节点数**。
+    /// Linux 0x3b4ec0。MainLoop.on_request_permissions_result 的订阅目标。
+    #[func]
+    pub fn request_permissions_result(&mut self, permission: GString, granted: bool) {
+        self.control_state.finish_permissions_request(
+            &mut self.logger,
+            &chrono::Utc::now().to_string(),
+            &PermissionsResult { permission: permission.to_string(), granted },
+        );
+    }
+
     #[func]
     fn build_scene_graph(&mut self) -> i64 {
         self.ensure_scene_graph()

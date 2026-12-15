@@ -612,7 +612,7 @@
 
 ### 29.5 `video_writer` 到底是什么
 
-- 就是录像写入模块本体（openh264 + minimp4），**不是**"我们猜错的名字"；写什么 = 编码后的 MP4 帧、何时写 = 帧循环内、写到哪 = `user://graphwar_media/…`。
+〔观测〕原版通过 openh264 和 minimp4 封装 MP4。两处视频保存和截图调用同一目录方法，只有 iOS 分支使用 `user://graphwar_media/`，桌面分支用系统图片目录下的 `Graphwar`。见 §96。
 
 ## 30. 最后一批杂项小模块：11 个"至今没定性的东西"逐条结案
 
@@ -1641,3 +1641,9 @@
 | `EntityRemoved` | 玩家移除时释放行。再次出现的同一编号不能继承已释放行的名字和贴图 |
 
 〔观测〕复原端 `LiveGameClient::players_snapshot` 保留队伍、名字、外观和颜色的缺省状态。`LiveSetupControl` 直接使用该记录。准备页在已有贴图表里按键查找。开发版、Linux 发布版和 Wine 中的 Windows x64 发布版都通过了[逐帧测试](06-verification.md#52-准备页消息分帧)。
+
+## 96. 回放截图与函数显示
+
+〔观测〕`save_screenshot` 让回放控件退出画面并请求重绘，经过一帧等待后读取 `PlayScreen` 的整个视口。等待权限时延后取图。`SceneTree.on_request_permissions_result` 连接到 `GraphwarRootNode::request_permissions_result`，两种结果都会结束等待。成功与错误信息都使用 `ViewFunctionsLabel`。截图目录、到期比较和原版调用见[验证 §58](06-verification.md#58-函数面板和回放截图)。
+
+〔逐位〕当前回合与历史列表均通过 `GraphwarPlayScreenControl::append_function_entry` 写入。`+ - * / ^ ( )` 各自前后都有 U+200B。这个差异会改变可换行的位置。未改函数解析、发送内容或回放存档。

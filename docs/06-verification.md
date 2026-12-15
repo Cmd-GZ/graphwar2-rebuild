@@ -1488,7 +1488,7 @@ cargo test --offline --test graphwar_lobby_control --test lobby_replay_control_t
 | Android 入口 | 源码组 | 待查边界 |
 |---|---|---|
 | `0x3ab19c`、`0x3ab2bc` | `GraphwarRootNode` 的 `print_help_and_exit_if_requested`、`user_args` | 启动参数与退出路径 |
-| `0x3deec8`、`0x3df07c` | `GraphwarPlayScreenControl` 的 `append_debug_text`、`append_function_entry` | 面板写入与辅助函数 |
+| `0x3deec8`、`0x3df07c` | `GraphwarPlayScreenControl` 的 `append_debug_text`、`append_function_entry` | 面板写入与辅助函数，后续见 §58 |
 | `0x43b400` | `AxisDrawer` 的 `IControl::draw` | `AxisDrawerCore` 与 `_scaffold/gdext_mod.rs` 里的节点回调，后续见 §57 |
 | `0x450020` | `GraphwarPlayerScreenControl::update_buttons_background_in_vbox` | 自由函数与 `LivePlayerScreenControl` 的节点操作 |
 | `0x4afef0` | `GraphwarComputerPlayerManager::computer_function_thread` | 线程入口与计算循环 |
@@ -1528,4 +1528,37 @@ bash client/run.sh selftest
 .reference/venv/bin/python tools/axis_drawer_oracle.py --check
 cargo test --offline --test axis_drawer
 .reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --script res://tools/plane_on_screen_check.gd
+```
+
+## 58. 函数面板和回放截图
+
+### 58.1. 富文本
+
+〔观测〕对照 [macOS 双架构符号](19-android.md#6-itchio-发行包与-macos-符号)和 Android 具名入口，Linux 直接调用者分别落在根节点的帧循环和对局控制器的帧循环。
+
+| `GraphwarPlayScreenControl` 方法 | Linux ELF | Android ELF | macOS Intel / Apple Silicon |
+|---|---|---|---|
+| `clear_state` | `0x3d8fd0` | `0x3deb08` | `0x95b00` / `0xbdfe0` |
+| `append_debug_text` | `0x3d93c0` | `0x3deec8` | `0x95ef0` / `0xbe3a0` |
+| `append_function_entry` | `0x3d9590` | `0x3df07c` | `0x960c0` / `0xbe554` |
+
+〔逐位〕对两个追加入口分别执行 Linux 和 Android 机器码，保留原版 Rust 字符串构造、分配和替换。7 组样本在 Godot 边界的调用序列、颜色位串、字号及 UTF-8 文本一致。调试文字从控制器 `+0x38` 取标签，压入四项后弹出三项。函数记录的两个调用点 `0x3dd7b3` 和 `0x3ddaef` 直接传标签，压入和弹出各四项。原版的清空方法在 Linux 截图路径 `0x3a5f4e` 执行，末尾跳到槽 `0x9ba908`。
+
+〔逐位〕[T113 预注册](../fixtures/denom_rest2_plan.txt) 第 2.4 项只在运算符前插入零宽空格的判据被证伪。每组 8 字节由 1 字节匹配项和 7 字节替换项组成。Linux `0x3e7195` 和 Android `0x3ed430` 都按 7 字节推进。`+` 的替换项为 `e2 80 8b 2b e2 80 8b`。七种符号两侧各有一个 U+200B，相邻符号间有两个。此操作只改变显示文本。回放 `1793897298` 在 tick 700、1490 间往返时，自测直接比对实际富文本，保留零宽空格。
+
+### 58.2. 截图和日志
+
+〔观测〕`tools/media_capture_oracle.py` 在 Linux 固定时钟，接管 Godot 和文件系统调用。执行 `GraphwarRootNode::process` 从 `0x3a5760` 到 `0x3a619c` 之前的截图和提示清除分支，保留原始 `PlayScreen` 表查找、目录选择、格式化、日志入队、清空与追加。独立执行权限回调 `0x3b4ec0` 和目录方法 `0x3b00d0`。平台名称和保存结果是注入参数。
+
+〔逐位〕[9 组样本](../fixtures/media_capture_truth.jsonl) 记录权限允许和拒绝、目录分支、截图成功、两种写入错误及缺少屏幕时的操作、文字和期限。原先推断为路径缓存的 `+0x16b0` 收到带时间戳的日志。`0x1a602c` 与 `0x1a559e` 分别提供日志前缀和消息，后者紧邻的 `graphwar_remote_event_handler.rs:417` 属于下一段格式串。返回目录没有时间戳。桌面截图路径为 `<系统图片目录>/Graphwar/graphwar_<Unix 秒>.png`。成功显示完整路径，写入错误显示 `Error saving image ` 和 Godot 错误名。满 3 秒时不清空，多 1 纳秒才清空。
+
+〔观测〕在隔离的 XDG 目录用 Xvfb 和 Godot 4.7.2 驱动真实回放按钮。捕获时隐藏回放控件，生成可重新加载的 PNG，尺寸与视口一致，随后恢复控件。无头模式未取得图像时只检查收尾。〔未知〕移动端媒体库发布、本机权限弹窗和不同系统的实际目录映射仍需真机复测。
+
+〔观测〕相对 `0981494`，三个 Linux 面板入口均从 `na:gdext-glue` 改为 `entry:no-loc`。全局 480 个实现入口包括 426 条 F1、52 个无位置入口和 2 个拆段入口。Android 新确认两组固有方法，同类型方法共 125 组，待核查 5 组。其余 1 组自由函数、1 组分层锚点。两个追加方法的运行证据见 [play_text_truth.jsonl](../fixtures/play_text_truth.jsonl)。
+
+```bash
+.reference/venv/bin/python tools/play_text_oracle.py --check
+.reference/venv/bin/python tools/media_capture_oracle.py --check
+cargo test --offline --test play_text_truth --test media_capture_truth
+bash client/tools/media_capture_check.sh
 ```

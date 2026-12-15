@@ -2207,14 +2207,9 @@ impl GraphwarPlayScreenControl {
 // | debug 的 pop 数 | **3** | **3** |
 // | function_entry 的 pop 数 | **4** | **4**（pop 指针被提到 `r15` 后 `call r15`×4，只 `mov` 一次槽 ⇒ 数"槽出现次数"会误读成 1） |
 //
-// ⇒ 两侧逐指令同构、常量槽同值。**档位仍是观测**：没有运行时对拍（`AGENTS.md` §0.3 的"逐位"要求
-// 与真二进制逐字节对拍，本层做不到 —— 这两条是 gdext 引擎调用，没有可隔离执行的输入/输出）。
-//
-// # 一个原版就有的不对称（照抄，不"修正"）
-//
-// `append_debug_text` 推 4 个 tag 只弹 3 次（`0x3deff0` / `0x3df00c` / `0x3df028`），
-// `append_function_entry` 推 4 弹 4（`0x3df4c0` / `0x3df4d8` / `0x3df4f0` / `0x3df508`）。
-// 两构建数出来都是这个数 ⇒ **原版如此**。本层照原样建模（不替它补第 4 次 pop）。
+// 〔逐位〕tools/play_text_oracle.py 在 Linux 与 Android 上执行两个入口，
+// 记录七组字符串、颜色位串、字号和样式栈操作。调试文字只弹三次，函数记录弹四次。
+// 〔观测〕macOS x86_64 的具名入口为 0x95ef0 / 0x960c0，arm64 为 0xbe3a0 / 0xbe554。
 
 /// `append_debug_text` 的 `push_color` 实参：`.rodata` 常量槽里的 **4×f32 = (1,1,1,1)**（白）。
 ///
@@ -2300,12 +2295,12 @@ pub const PREFIX_SELECTION_SITES: [u64; 3] = [0x3d_f208, 0x3d_f220, 0x3d_f228];
 ///
 /// 档位：**观测**（7 次 `bl alloc::str::_<impl str>::replace`，实参对槽：
 /// arm64 **`0x19bf7f/0x19bf80`**、`…87/…88`、`…8f/…90`、`…97/…98`、`…9f/…a0`、`…a7/…a8`、`…af/…b0`；
-/// x86 `0x1bf96f/0x1bf970` … `0x1bf99f/0x1bf9a0`（每对相距 8 字节：1 字节 `from` + 4 字节 `to` + 3 字节对齐））。
+/// x86 `0x1bf96f/0x1bf970` … `0x1bf99f/0x1bf9a0`（每对相距 8 字节：1 字节 `from` + 7 字节 `to`））。
 pub const ZERO_WIDTH_OPERATORS: [char; 7] = ['+', '-', '*', '/', '^', '(', ')'];
 
 /// 插入的零宽空格：`U+200B`，UTF-8 **3 字节 `e2 80 8b`**。
 ///
-/// 档位：**观测**（上一条那 7 个 `to` 槽的内容；`+` 那对 = 槽 `0x19bf80` 起 `e2 80 8b 2b`）。
+/// 档位：**观测**（上一条那 7 个 `to` 槽的内容；`+` 那对 = 槽 `0x19bf80` 起 `e2 80 8b 2b e2 80 8b`）。
 pub const ZERO_WIDTH_SPACE: char = '\u{200b}';
 
 /// `append_debug_text` / `append_function_entry` 需要的宿主能力。
@@ -2316,7 +2311,7 @@ pub trait RichTextDebugSink {
     /// 标签句柄（原版是 `Gd<RichTextLabel>`）。
     type Label: Copy;
 
-    /// `self+0x38` 的 `RichTextLabel`（`0x3deee8`/`0x3df0a8` 附近都做 `add x0,x20,#0x38`）。
+    /// 调试文字在 `0x3deee8` 取 `self+0x38`。函数记录在 `0x3df0a8` 直接保留标签参数。
     fn debug_text_label(&mut self) -> Self::Label;
 
     /// `RichTextLabel::push_color(color)` —— Color 在 arm64 是按**指针**传（`ldr q0,[x19]`）。
@@ -2346,144 +2341,146 @@ pub fn font_size_for_width(width: f32) -> i32 {
     (width / FONT_SIZE_DIVISOR) as i32
 }
 
-/// 把 [`ZERO_WIDTH_OPERATORS`] 里的每个字符前插一个 [`ZERO_WIDTH_SPACE`]（原版 7 次 `str::replace`）。
+/// 把 [`ZERO_WIDTH_OPERATORS`] 里的每个字符两侧各插一个 [`ZERO_WIDTH_SPACE`]（原版 7 次 `str::replace`）。
 ///
-/// 顺序敏感：原版先换 `+`、再 `-`…`)`。因为替换结果只会**新增**零宽空格、不会新增运算符，
-/// 所以 7 次替换的先后不影响结果 —— 但本层照原版顺序做，便于逐条对反汇编。
+/// Linux `0x3e7195` / Android `0x3ed430` 每次匹配追加 7 字节。
+/// 相邻符号之间保留两个 U+200B。仅用于显示，不写回历史或输入框。
 pub fn wrap_operators_with_zero_width_space(text: &str) -> String {
     let mut out = text.to_string();
-    for op in ZERO_WIDTH_OPERATORS {
-        let mut replacement = String::with_capacity(4);
-        replacement.push(ZERO_WIDTH_SPACE);
-        replacement.push(op);
-        out = out.replace(op, &replacement);
+    const REPLACEMENTS: [&str; 7] = [
+        "\u{200b}+\u{200b}", "\u{200b}-\u{200b}", "\u{200b}*\u{200b}", "\u{200b}/\u{200b}",
+        "\u{200b}^\u{200b}", "\u{200b}(\u{200b}", "\u{200b})\u{200b}",
+    ];
+    for (op, replacement) in ZERO_WIDTH_OPERATORS.into_iter().zip(REPLACEMENTS) {
+        out = out.replace(op, replacement);
     }
     out
 }
 
-/// `GraphwarPlayScreenControl::append_debug_text`（arm64 **`0x3deec8`** / **436** B；
-/// Linux x86 候选 **0x3d93c0** / `0x1c7` B）：
-/// 往调试文本标签里追加一段灰/白色小字。
-///
-/// 逐条指令：
-///
-/// ```text
-/// 0x3deed8  mov  x19, x1                        ; arg1 = 要追加的文本
-/// 0x3deee8  add  x0, x0, #0x38                  ; self+0x38 = RichTextLabel
-/// 0x3deef0  bl   RawGd::check_rtti("upcast_ref") ; 之后每次取标签前都重复这一次
-/// 0x3deef8  x1 = .rodata 0x198ed0               ; Color(1,1,1,1)
-/// 0x3def00  bl   RichTextLabel::push_color
-/// 0x3def1c  bl   Control::get_size              ; 返回 Vector2
-/// 0x3def30  fmov s8, s0                         ; 只留 .x
-/// 0x3def38  fmov s0, #25.0 ; 0x3def3c fdiv ; 0x3def40 fcvtzs w1,s0
-/// 0x3def48  bl   RichTextLabel::push_font_size  ; = (x/25) as i32
-/// 0x3def64  mov  w1, #4
-/// 0x3def68  bl   RichTextLabel::push_outline_size
-/// 0x3def84  x1 = .rodata 0x197110               ; Color(0,0,0,1)
-/// 0x3def8c  bl   RichTextLabel::push_outline_color
-/// 0x3defac  bl   RichTextLabel::append_text(arg1)
-/// 0x3defd4  bl   RichTextLabel::append_text("\n")
-/// 0x3deff0 / 0x3df00c / 0x3df028  bl RichTextLabel::pop   ; **3 次**
-/// ```
-///
-/// 档位：**观测**（arm64 逐条 + x86 同构同值，对照表见本节开头）。
-pub fn append_debug_text<S>(sink: &mut S, text: &str)
-where
-    S: RichTextDebugSink + ?Sized,
-{
-    // 0x3deee8：self+0x38
-    let label = sink.debug_text_label();
-    // 0x3deef8 → 0x3def00
-    sink.push_color(label, DEBUG_TEXT_COLOR);
-    // 0x3def1c → 0x3def48
-    let (width, _height) = sink.get_size(label);
-    sink.push_font_size(label, font_size_for_width(width));
-    // 0x3def64 → 0x3def68
-    sink.push_outline_size(label, OUTLINE_SIZE);
-    // 0x3def84 → 0x3def8c
-    sink.push_outline_color(label, DEBUG_OUTLINE_COLOR);
-    // 0x3defac / 0x3defd4
-    sink.append_text(label, text);
-    sink.append_text(label, NEWLINE);
-    // 0x3deff0 / 0x3df00c / 0x3df028（**3** 次，不是 4）
-    for _ in 0..DEBUG_TEXT_POPS {
-        sink.pop(label);
+impl GraphwarPlayScreenControl {
+    /// `GraphwarPlayScreenControl::append_debug_text`（arm64 **`0x3deec8`** / **436** B；
+    /// Linux x86 **0x3d93c0** / `0x1c7` B）：
+    /// 往调试文本标签里追加一段灰/白色小字。
+    ///
+    /// 逐条指令：
+    ///
+    /// ```text
+    /// 0x3deed8  mov  x19, x1                        ; arg1 = 要追加的文本
+    /// 0x3deee8  add  x0, x0, #0x38                  ; self+0x38 = RichTextLabel
+    /// 0x3deef0  bl   RawGd::check_rtti("upcast_ref") ; 之后每次取标签前都重复这一次
+    /// 0x3deef8  x1 = .rodata 0x198ed0               ; Color(1,1,1,1)
+    /// 0x3def00  bl   RichTextLabel::push_color
+    /// 0x3def1c  bl   Control::get_size              ; 返回 Vector2
+    /// 0x3def30  fmov s8, s0                         ; 只留 .x
+    /// 0x3def38  fmov s0, #25.0 ; 0x3def3c fdiv ; 0x3def40 fcvtzs w1,s0
+    /// 0x3def48  bl   RichTextLabel::push_font_size  ; = (x/25) as i32
+    /// 0x3def64  mov  w1, #4
+    /// 0x3def68  bl   RichTextLabel::push_outline_size
+    /// 0x3def84  x1 = .rodata 0x197110               ; Color(0,0,0,1)
+    /// 0x3def8c  bl   RichTextLabel::push_outline_color
+    /// 0x3defac  bl   RichTextLabel::append_text(arg1)
+    /// 0x3defd4  bl   RichTextLabel::append_text("\n")
+    /// 0x3deff0 / 0x3df00c / 0x3df028  bl RichTextLabel::pop   ; **3 次**
+    /// ```
+    ///
+    /// 档位：**观测**（arm64 逐条 + x86 同构同值，对照表见本节开头）。
+    pub fn append_debug_text<S>(&self, sink: &mut S, text: String)
+    where
+        S: RichTextDebugSink + ?Sized,
+    {
+        // 0x3deee8：self+0x38
+        let label = sink.debug_text_label();
+        // 0x3deef8 → 0x3def00
+        sink.push_color(label, DEBUG_TEXT_COLOR);
+        // 0x3def1c → 0x3def48
+        let (width, _height) = sink.get_size(label);
+        sink.push_font_size(label, font_size_for_width(width));
+        // 0x3def64 → 0x3def68
+        sink.push_outline_size(label, OUTLINE_SIZE);
+        // 0x3def84 → 0x3def8c
+        sink.push_outline_color(label, DEBUG_OUTLINE_COLOR);
+        // 0x3defac / 0x3defd4
+        sink.append_text(label, &text);
+        sink.append_text(label, NEWLINE);
+        // 0x3deff0 / 0x3df00c / 0x3df028（**3** 次，不是 4）
+        for _ in 0..DEBUG_TEXT_POPS {
+            sink.pop(label);
+        }
     }
-}
 
-/// `GraphwarPlayScreenControl::append_function_entry`（arm64 **`0x3df07c`** / **1424** B；
-/// Linux x86 候选 **0x3d9590** / `0x5bc` B）：往调试文本标签里追加一条"函数记录"。
-///
-/// 实参：`arg1` = 前缀标签（后接 `": "`）、`arg2` = 函数文本（做零宽空格处理）、
-/// `arg3`(w3) = 是否导函数（只用于二选一前缀）、`arg4`(x4) = **颜色常量指针**（由调用方算）。
-///
-/// 逐条指令（只列与语义有关的）：
-///
-/// ```text
-/// 0x3df098  mov  x23, x4                        ; arg4 = &Color
-/// 0x3df09c  mov  w22, w3                        ; arg3 = bool（导函数？）
-/// 0x3df0a0  mov  x21, x2                        ; arg2
-/// 0x3df0a4  mov  x20, x1                        ; arg1
-/// 0x3df0c8  bl   RichTextLabel::push_color      ; 实参 = x23（**不是常量**）
-/// 0x3df0f0  bl   Control::get_size ; 0x3df114 fdiv 25.0 ; 0x3df118 fcvtzs
-/// 0x3df120  bl   RichTextLabel::push_font_size  ; = (x/25) as i32
-/// 0x3df144  mov  w1,#4 ; 0x3df14c bl push_outline_size
-/// 0x3df16c  x1 = .rodata 0x197110 ; 0x3df178 bl push_outline_color   ; 黑
-/// 0x3df194  ldr  q0,[x20] / 0x3df198 ldr x1,[x20,#0x10]  ; arg1 的 String 头
-/// 0x3df1c0  mov  w9,#0x203a ; 0x3df1c4 strh   ; 尾部写 ": "（长度 +2）
-/// 0x3df1d8  bl   RichTextLabel::append_text(arg1 + ": ")
-/// 0x3df208  cmp  w22,#0 ; 0x3df220 csel ; 0x3df228 cinc   ; "f(x) = "(7) / "dy/dx = "(8)
-/// 0x3df230  bl   RichTextLabel::append_text(前缀)
-/// 0x3df24c  ldr  q0,[x21] → 0x3df264 bl String::clone          ; 克隆 arg2
-/// 0x3df284  bl   str::replace("+" → "\u{200b}+")               ; 7 次
-/// 0x3df468  bl   RichTextLabel::append_text(替换后的 arg2)
-/// 0x3df4a8  bl   RichTextLabel::append_text("\n")
-/// 0x3df4c0 / 0x3df4d8 / 0x3df4f0 / 0x3df508  bl RichTextLabel::pop  ; **4 次**
-/// ```
-///
-/// ⚠️ `arg4`（颜色）**不是常数**：调用点 `0x3e27dc` / `0x3e2a70` 用它把"字节色 / 255"算出来
-/// （`0x3e27b0 fdiv v0.4s, v3.4s, q0.4s`，v3 的前三分量是 `ucvtf` 过的字节）。
-/// 本层如实把颜色作为**入参**，不编一个常数。
-///
-/// 档位：**观测**（arm64 逐条 + x86 同构同值）。
-pub fn append_function_entry<S>(
-    sink: &mut S,
-    entry_label: &str,
-    function_text: &str,
-    is_derivative: bool,
-    color: [f32; 4],
-) where
-    S: RichTextDebugSink + ?Sized,
-{
-    let label = sink.debug_text_label();
-    // 前 5 步与 append_debug_text 完全相同，只有 push_color 的实参来自调用方
-    sink.push_color(label, color);
-    let (width, _height) = sink.get_size(label);
-    sink.push_font_size(label, font_size_for_width(width));
-    sink.push_outline_size(label, OUTLINE_SIZE);
-    sink.push_outline_color(label, DEBUG_OUTLINE_COLOR);
-    // 0x3df194 → 0x3df1d8：arg1 + ": "
-    let mut head = String::with_capacity(entry_label.len() + ENTRY_LABEL_SUFFIX.len());
-    head.push_str(entry_label);
-    head.push_str(ENTRY_LABEL_SUFFIX);
-    sink.append_text(label, &head);
-    // 0x3df208 → 0x3df230：二选一前缀
-    sink.append_text(
-        label,
-        if is_derivative {
-            DERIVATIVE_PREFIX
-        } else {
-            FUNCTION_PREFIX
-        },
-    );
-    // 0x3df24c → 0x3df468：arg2 克隆后 7 次 replace
-    let wrapped = wrap_operators_with_zero_width_space(function_text);
-    sink.append_text(label, &wrapped);
-    // 0x3df4a8
-    sink.append_text(label, NEWLINE);
-    // 0x3df4c0 / 0x3df4d8 / 0x3df4f0 / 0x3df508
-    for _ in 0..FUNCTION_ENTRY_POPS {
-        sink.pop(label);
+    /// `GraphwarPlayScreenControl::append_function_entry`（arm64 **`0x3df07c`** / **1424** B；
+    /// Linux x86 **0x3d9590** / `0x5bc` B）：往调试文本标签里追加一条"函数记录"。
+    ///
+    /// Linux `0x3dd7b3` / `0x3ddaef` 传入标签、两个 String、模式位及颜色地址。
+    /// 实参：`arg1` = 前缀标签（后接 `": "`）、`arg2` = 函数文本（做零宽空格处理）、
+    /// `arg3`(w3) = 是否导函数（只用于二选一前缀）、`arg4`(x4) = **颜色指针**（由调用方算）。
+    ///
+    /// 逐条指令（只列与语义有关的）：
+    ///
+    /// ```text
+    /// 0x3df098  mov  x23, x4                        ; arg4 = &Color
+    /// 0x3df09c  mov  w22, w3                        ; arg3 = bool（导函数？）
+    /// 0x3df0a0  mov  x21, x2                        ; arg2
+    /// 0x3df0a4  mov  x20, x1                        ; arg1
+    /// 0x3df0c8  bl   RichTextLabel::push_color      ; 实参 = x23（**不是常量**）
+    /// 0x3df0f0  bl   Control::get_size ; 0x3df114 fdiv 25.0 ; 0x3df118 fcvtzs
+    /// 0x3df120  bl   RichTextLabel::push_font_size  ; = (x/25) as i32
+    /// 0x3df144  mov  w1,#4 ; 0x3df14c bl push_outline_size
+    /// 0x3df16c  x1 = .rodata 0x197110 ; 0x3df178 bl push_outline_color   ; 黑
+    /// 0x3df194  ldr  q0,[x20] / 0x3df198 ldr x1,[x20,#0x10]  ; arg1 的 String 头
+    /// 0x3df1c0  mov  w9,#0x203a ; 0x3df1c4 strh   ; 尾部写 ": "（长度 +2）
+    /// 0x3df1d8  bl   RichTextLabel::append_text(arg1 + ": ")
+    /// 0x3df208  cmp  w22,#0 ; 0x3df220 csel ; 0x3df228 cinc   ; "f(x) = "(7) / "dy/dx = "(8)
+    /// 0x3df230  bl   RichTextLabel::append_text(前缀)
+    /// 0x3df24c  ldr  q0,[x21] → 0x3df264 bl String::clone          ; 克隆 arg2
+    /// 0x3df284  bl   str::replace("+" → "\u{200b}+\u{200b}")               ; 7 次
+    /// 0x3df468  bl   RichTextLabel::append_text(替换后的 arg2)
+    /// 0x3df4a8  bl   RichTextLabel::append_text("\n")
+    /// 0x3df4c0 / 0x3df4d8 / 0x3df4f0 / 0x3df508  bl RichTextLabel::pop  ; **4 次**
+    /// ```
+    ///
+    /// ⚠️ `arg4`（颜色）**不是常数**：调用点 `0x3e27dc` / `0x3e2a70` 用它把"字节色 / 255"算出来
+    /// （`0x3e27b0 fdiv v0.4s, v3.4s, q0.4s`，v3 的前三分量是 `ucvtf` 过的字节）。
+    /// 本层如实把颜色作为**入参**，不编一个常数。
+    ///
+    /// 档位：**观测**（arm64 逐条 + x86 同构同值）。
+    pub fn append_function_entry<S>(
+        sink: &mut S,
+        mut entry_label: String,
+        function_text: String,
+        is_derivative: bool,
+        color: [f32; 4],
+    ) where
+        S: RichTextDebugSink + ?Sized,
+    {
+        let label = sink.debug_text_label();
+        // 前 5 步与 append_debug_text 完全相同，只有 push_color 的实参来自调用方
+        sink.push_color(label, color);
+        let (width, _height) = sink.get_size(label);
+        sink.push_font_size(label, font_size_for_width(width));
+        sink.push_outline_size(label, OUTLINE_SIZE);
+        sink.push_outline_color(label, DEBUG_OUTLINE_COLOR);
+        // 0x3df194 → 0x3df1d8：arg1 + ": "
+        entry_label.push_str(ENTRY_LABEL_SUFFIX);
+        sink.append_text(label, &entry_label);
+        // 0x3df208 → 0x3df230：二选一前缀
+        sink.append_text(
+            label,
+            if is_derivative {
+                DERIVATIVE_PREFIX
+            } else {
+                FUNCTION_PREFIX
+            },
+        );
+        // 0x3df24c → 0x3df468：arg2 克隆后 7 次 replace
+        let wrapped = wrap_operators_with_zero_width_space(&function_text);
+        sink.append_text(label, &wrapped);
+        // 0x3df4a8
+        sink.append_text(label, NEWLINE);
+        // 0x3df4c0 / 0x3df4d8 / 0x3df4f0 / 0x3df508
+        for _ in 0..FUNCTION_ENTRY_POPS {
+            sink.pop(label);
+        }
     }
 }
 
@@ -2551,7 +2548,7 @@ mod append_text_tests {
             size: (100.0, 40.0),
             ..Default::default()
         };
-        append_debug_text(&mut s, "hello");
+        GraphwarPlayScreenControl::new().append_debug_text(&mut s, "hello".into());
         assert_eq!(
             s.ops,
             vec![
@@ -2590,7 +2587,7 @@ mod append_text_tests {
             size: (50.0, 10.0),
             ..Default::default()
         };
-        append_debug_text(&mut s, "x");
+        GraphwarPlayScreenControl::new().append_debug_text(&mut s, "x".into());
         assert_eq!(s.ops.iter().filter(|o| *o == "pop").count(), DEBUG_TEXT_POPS);
         assert_eq!(DEBUG_TEXT_POPS, 3);
 
@@ -2598,7 +2595,9 @@ mod append_text_tests {
             size: (50.0, 10.0),
             ..Default::default()
         };
-        append_function_entry(&mut s, "A", "x+1", false, [0.0, 0.0, 0.0, 0.0]);
+        GraphwarPlayScreenControl::append_function_entry(
+            &mut s, "A".into(), "x+1".into(), false, [0.0, 0.0, 0.0, 0.0],
+        );
         assert_eq!(s.ops.iter().filter(|o| *o == "pop").count(), FUNCTION_ENTRY_POPS);
         assert_eq!(FUNCTION_ENTRY_POPS, 4);
     }
@@ -2610,7 +2609,9 @@ mod append_text_tests {
             size: (75.0, 10.0),
             ..Default::default()
         };
-        append_function_entry(&mut s, "3", "x+1", false, [1.0, 0.5, 0.25, 1.0]);
+        GraphwarPlayScreenControl::append_function_entry(
+            &mut s, "3".into(), "x+1".into(), false, [1.0, 0.5, 0.25, 1.0],
+        );
         assert_eq!(s.ops[1], "push_color([1.0, 0.5, 0.25, 1.0])"); // 颜色来自入参
         assert_eq!(s.ops[2], "get_size");
         assert_eq!(s.ops[3], "push_font_size(3)"); // 75/25
@@ -2618,15 +2619,17 @@ mod append_text_tests {
         assert_eq!(s.ops[5], "push_outline_color([0.0, 0.0, 0.0, 1.0])");
         assert_eq!(s.ops[6], format!("append_text({:?})", "3: ")); // arg1 + ": "
         assert_eq!(s.ops[7], format!("append_text({:?})", "f(x) = "));
-        // arg2 "x+1" 只被插一次零宽空格（每个运算符前一个）
-        assert_eq!(s.ops[8], format!("append_text({:?})", "x\u{200b}+1"));
+        // 每个运算符前后各有一个零宽空格
+        assert_eq!(s.ops[8], format!("append_text({:?})", "x\u{200b}+\u{200b}1"));
         assert_eq!(s.ops[9], format!("append_text({:?})", "\n"));
 
         let mut s = Recorder {
             size: (75.0, 10.0),
             ..Default::default()
         };
-        append_function_entry(&mut s, "3", "2x", true, [0.0, 0.0, 0.0, 1.0]);
+        GraphwarPlayScreenControl::append_function_entry(
+            &mut s, "3".into(), "2x".into(), true, [0.0, 0.0, 0.0, 1.0],
+        );
         assert_eq!(s.ops[7], format!("append_text({:?})", "dy/dx = "));
     }
 
@@ -2644,14 +2647,14 @@ mod append_text_tests {
     fn operator_wrapping_covers_all_seven_and_is_not_idempotent() {
         let wrapped = wrap_operators_with_zero_width_space("f(x)=x^2*3/4-1+2");
         for op in ZERO_WIDTH_OPERATORS {
-            let pat = format!("\u{200b}{}", op);
+            let pat = format!("\u{200b}{op}\u{200b}");
             assert!(wrapped.contains(&pat), "缺 {:?} 的零宽空格: {:?}", op, wrapped);
         }
-        // 7 个运算符 ⇒ 7 个零宽空格；再跑一遍就变 14 个（每层替换都在原有 ZWSP 上再加一个）
+        // 7 个运算符产生 14 个零宽空格，重复处理会叠加。
         let zwsp = |s: &str| s.matches(ZERO_WIDTH_SPACE).count();
-        assert_eq!(zwsp(&wrapped), 7);
+        assert_eq!(zwsp(&wrapped), 14);
         let twice = wrap_operators_with_zero_width_space(&wrapped);
-        assert_eq!(zwsp(&twice), 14);
+        assert_eq!(zwsp(&twice), 28);
     }
 
     /// 前缀串的字节数必须与 `csel/cinc` 的 7/8 对上。
@@ -3332,7 +3335,7 @@ impl GraphwarPlayScreenControl {
                         };
                         let color = rgb_to_entry_color(host.player_color(owner));
                         let mut rt = ProcessRichTextAdapter(host);
-                        append_function_entry(&mut rt, &name, &fn_text, is_derivative, color);
+                        Self::append_function_entry(&mut rt, name, fn_text, is_derivative, color);
                         report.pending_entries_appended += 1;
                     }
                 }
@@ -3340,13 +3343,13 @@ impl GraphwarPlayScreenControl {
                 // 在所有状态下逆序遍历 FunctionHistoryRecorder。
                 let history_snapshot: Vec<crate::function_history_recorder::FunctionData> =
                     host.function_history().to_vec();
-                for entry in history_snapshot.iter().rev() {
+                for entry in history_snapshot.into_iter().rev() {
                     let Some(name) = host.player_name(entry.player_id) else {
                         continue;
                     };
                     let color = rgb_to_entry_color(host.player_color(entry.player_id));
                     let mut rt = ProcessRichTextAdapter(host);
-                    append_function_entry(&mut rt, &name, &entry.text, is_derivative, color);
+                    Self::append_function_entry(&mut rt, name, entry.text, is_derivative, color);
                     report.history_entries_appended += 1;
                 }
             }
@@ -3600,6 +3603,14 @@ pub mod godot_host {
                 label: self.view_functions_label.clone(),
             };
             GraphwarPlayScreenControl::clear_state(&mut sink);
+        }
+
+        /// 根节点输出保存结果时，与函数记录共用同一个 RichTextLabel。
+        pub fn append_debug_text(&mut self, text: String) {
+            let mut sink = LiveRichTextSink {
+                label: self.view_functions_label.clone(),
+            };
+            self.core.append_debug_text(&mut sink, text);
         }
 
         /// 切换名字显示并同步 `ShowNames` 图标。

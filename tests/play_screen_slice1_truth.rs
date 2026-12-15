@@ -636,8 +636,8 @@ fn process_respects_client_gate_and_runs_all_four_sections() {
     assert_eq!(
         appended_texts,
         vec![
-            "Alice: ", "dy/dx = ", "x\u{200b}+y", "\n",
-            "Bob: ", "dy/dx = ", "sin\u{200b}(x\u{200b})", "\n",
+            "Alice: ", "dy/dx = ", "x\u{200b}+\u{200b}y", "\n",
+            "Bob: ", "dy/dx = ", "sin\u{200b}(\u{200b}x\u{200b})\u{200b}", "\n",
             "Alice: ", "dy/dx = ", "x", "\n",
         ],
         "顺序必须为：当前回合待开火(Alice) → 历史逆序(Bob → Alice)，且 DiffEq 使用 dy/dx = 前缀"

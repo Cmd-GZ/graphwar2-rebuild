@@ -550,8 +550,8 @@ fn play_screen_control_widgets_process_and_two_state_toggles() {
     assert!(!host.y_disabled);
 
     // Verify reverse history ordering (Second before First), dy/dx prefix, and ZWSP wrapping.
-    let expected_pending = format!("Alice: dy/dx = y{ZERO_WIDTH_SPACE}+1\n");
-    let expected_second = format!("Second: dy/dx = x{ZERO_WIDTH_SPACE}*2\n");
+    let expected_pending = format!("Alice: dy/dx = y{ZERO_WIDTH_SPACE}+{ZERO_WIDTH_SPACE}1\n");
+    let expected_second = format!("Second: dy/dx = x{ZERO_WIDTH_SPACE}*{ZERO_WIDTH_SPACE}2\n");
     let expected_first = "First: dy/dx = x\n";
     assert_eq!(
         host.rich_text,

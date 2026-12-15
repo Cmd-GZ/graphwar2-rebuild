@@ -471,10 +471,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3d7950		0xd50	0xd4d	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refMessage too largeFailed to write to tcp_stream）⇒ gdext 侧产物
 0x3d86a0		0x340	0x33c	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（Message too largeFailed to write to tcp_stream.Failed to）⇒ gdext 侧产物
 0x3d89e0		0x5f0	0x5e9	—	—	na:std-mono	std:	L1-location	6	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x3d8fd0		0x30	0x26	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（upcast_refMessage too largeFailed to write to tcp_stream）⇒ gdext 侧产物
+0x3d8fd0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::clear_state	0x30	0x26	src/graphwar_play_screen_control.rs	entry	implemented	entry:no-loc	L6-entry	3	0	观测 FDE 0x3d8fd0..0x3d8ff6，Android 0x3deb08 GraphwarPlayScreenControl::clear_state，计于 0x3d8fd0，执行见 tools/media_capture_oracle.py
 0x3d9000	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::add_tie_icon	0x3c0	0x3bc	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3d93c0		0x1d0	0x1c7	—	—	na:gdext-glue	str-godot	L3-str	6	0	引用 Godot 引擎/gdext 字符串（upcast_refMessage too largeFailed to write to tcp_stream）⇒ gdext 侧产物
-0x3d9590		0x5c0	0x5bc	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refMessage too largeFailed to write to tcp_stream）⇒ gdext 侧产物
+0x3d93c0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::append_debug_text	0x1d0	0x1c7	src/graphwar_play_screen_control.rs	entry	implemented	entry:no-loc	L6-entry	6	0	观测 FDE 0x3d93c0..0x3d9587，Android 0x3deec8 GraphwarPlayScreenControl::append_debug_text，计于 0x3d93c0，执行见 tools/play_text_oracle.py
+0x3d9590	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::append_function_entry	0x5c0	0x5bc	src/graphwar_play_screen_control.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x3d9590..0x3d9b4c，Android 0x3df07c GraphwarPlayScreenControl::append_function_entry，计于 0x3d9590，执行见 tools/play_text_oracle.py
 0x3d9b50	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::enable_replay_buttons	0x2f0	0x2ed	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	7	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d9e40	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::disable_replay_buttons	0x2f0	0x2ea	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3da130	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::update_end_game_pop_up	0x12b0	0x12ae	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
