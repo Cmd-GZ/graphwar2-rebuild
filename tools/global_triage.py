@@ -859,7 +859,7 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 72 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 74 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     drawers = fc.drawer_callbacks()
     out, files = {}, {}
@@ -911,7 +911,11 @@ def observed_entries(ctx, starts, cov):
             paths = [src.with_suffix(".rs"), *sorted(src.glob("*.rs"))]
             files[mod] = [f for p in paths for f in fc.scan_file(str(p.relative_to(ROOT)))[0]
                           if f.has_body and not f.is_test]
-        bodies = [f for f in files[mod] if (f.impl_type, f.name) == (owner, method)]
+        # Android 的自由函数以 "_" 代表空 owner。这里要求源码扫描器也认作自由函数。
+        if owner == "_" and sibling["subclass"] != "no-loc:free":
+            raise ValueError(f"{s:#x} 自由函数与 Android 台账不一致")
+        impl = "" if owner == "_" else owner
+        bodies = [f for f in files[mod] if (f.impl_type, f.name) == (impl, method)]
         if len(bodies) != 1 or (not hard and not via_child and sibling["ours_src"] !=
                                 "%s:%d" % (bodies[0].file, bodies[0].line)):
             raise ValueError("%#x 复原函数体或位置不符 %s" % (s, key))
@@ -979,6 +983,10 @@ def observed_entries(ctx, starts, cov):
     if set(parser).intersection(out):
         raise ValueError("正则分词与其它 L6 证据重叠")
     out.update(parser)
+    hook = panic_entries(ctx, starts, cov, android)
+    if set(hook).intersection(out) or {0x4b8bd0, 0x44e6f0} - out.keys():
+        raise ValueError("panic 回调与安装及版本入口不符")
+    out.update(hook)
     # 0x500810 registers four methods. The other two addresses (registrar
     # and metadata builder) stay inside the historical 527, marked C-23.
     fc.room_registration_conflicts()
@@ -991,6 +999,37 @@ def observed_entries(ctx, starts, cov):
                     module="src/graphwar_function_input.rs", name="GraphwarFunctionInput 注册器",
                     attributed="entry", evid="观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py")
     return out
+
+
+def panic_entries(ctx, starts, cov, android):
+    calls, rips, _ = ctx.index()
+    vt, body, once = 0x95e660, 0x4b8fe0, 0x4d8960
+    parent = "backtracer::Backtracer::install_panic_log_hook"
+    closure = android["0x4bf058"]
+    if (len(closure) != 1 or closure[0]["form"] != "closure"
+            or closure[0]["src_fn_group"] != parent
+            or set(calls[0x4b8bd0]) != {0x3a2e4f} or 0x4b8e00 not in rips[vt]
+            or [ctx.rel.get(vt + n) for n in (0, 24, 32, 40)] != [0x4da060, once, body, body]
+            or ctx.elf.read(vt + 8, 16) != struct.pack("<QQ", 16, 8)
+            or ctx.rel.get(0x9bb910) != 0x44e6f0 or 0x4b91d2 not in rips[0x9bb910]
+            or set(calls[body]) != {0x4d897c}):
+        raise ValueError("panic 钩子、闭包或版本调用有变")
+    targets = set(calls) | set(ctx.rel.values())
+    result = {}
+    for pc, role, fragments in ((body, "closure-in-fn", [body]), (once, "vtable-shim", [once, 0x4d899c])):
+        lo, hi = ctx.fde_extent(pc)
+        if lo != pc or [a for a in starts if lo <= a < hi] != fragments:
+            raise ValueError(f"{pc:#x} panic 钩子 FDE 切段变化")
+        for addr in fragments:
+            if addr in cov or (addr != pc and addr in targets):
+                raise ValueError(f"{addr:#x} panic 钩子与其它入口冲突")
+            name = parent + "::{closure#0}" + ("::call_once::{shim:vtable#0}" if pc == once else "")
+            result[addr] = dict(
+                cls=CLS_OTHER, sub=role if addr == pc else "dup:ghidra-split",
+                layer="L6-panic", name=name, module="src/backtracer.rs", attributed="callback",
+                evid=(f"观测 0x95e660 捕获旧钩子，{role} 位于 [{lo:#x},{hi:#x})，"
+                      "Android 表 0x85ad38。见 tools/panic_hook_oracle.py"))
+    return result
 
 
 def parser_entries(ctx, starts, cov):
@@ -1542,6 +1581,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
         fh.write("# L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。\n")
         fh.write("# L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。\n")
+        fh.write("# L6-panic 为已安装的 panic 回调和按值调用入口，见 tools/panic_hook_oracle.py。\n")
         fh.write("# L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。\n")
         fh.write("# L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。\n")
         fh.write("# L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。\n")
@@ -2398,7 +2438,7 @@ def _denom_resolve_owners(rows, own_idx):
         hits = candidates.get((module, key), [])
         tags = {r["subclass"] for r in members}
         if tags == {"no-loc:layered"}:
-            # T110 的分层锚点指向安装代码标记，不是同名函数。
+            # 保留旧表中仅有注释锚点的类别。当前 Backtracer 已改用固有方法。
             counts["layered"] += 1
             continue
         if "no-loc:typed-anchor" in tags:
@@ -2561,7 +2601,7 @@ T107_MANUAL_NA = {
     0x4a53e8: ("serde-derive", "graphwar_game_state_manager::GraphwarGameState D2=__FieldVisitor"),
 }
 
-# T110（任务 `task-106`；判据 = 预注册 §1 的 C-IMPL-2 / C-IMPL-3）：2 条**已落码但工具检测不到**的。
+# T110（任务 `task-106`）原有两个例外，现均改为固有方法正对照。
 #   格式：addr -> (subclass, 锚点解析规格, 依据)
 #   ⚠️ T137 起锚点**不再是 "path:line" 字符串**（写死行号会随每次改文件失效，见本轮那条锚点失败）：
 #     ("<path>", "fn", "<fn 名>")                 ⇒ 非注释行里 `fn <名>` 必须**恰好 1 处**（C-ANCHOR）
@@ -2570,12 +2610,10 @@ T110_MANUAL_IMPL = {
     0x4693c0: ("no-loc:typed-anchor",
                ("src/graphwar_event.rs", "fn", "make_new_connection_request_event"),
                "0x4693c0 的握手构造与 0x196c60 常量。矩阵映射两个源文件后按固有方法自动命中。"),
-    0x4becec: ("no-loc:layered",
-               ("src/backtracer.rs", "marker", "0x4becec", "落码"),
-               "T106 分层落码（C-IMPL-3）：模块注释「T106 落码：Backtracer::install_panic_log_hook"
-               "（arm64 0x4becec / 876 B）」+ 紧随其后 4 个带单测的函数体 "
-               "`install_panic_log_hook_steps` / `panic_log_line` / `version_line` / `merged_panic_log`"
-               "（副作用「装全局 panic hook」按预注册 P1/P2 故意不落）"),
+    0x4becec: ("no-loc:typed-anchor",
+               ("src/backtracer.rs", "fn", "install_panic_log_hook"),
+               "原 T106 分层锚点已接入主场景。Linux 0x4b8bd0 的钩子表与 0x4becec "
+               "安装的表均经原版执行核对，见 tools/panic_hook_oracle.py。"),
 }
 
 # T137 的两个固有方法现为正对照。自动落点、impl 类型和唯一 fn 锚点必须一致。
@@ -2758,8 +2796,10 @@ def _denom_manual_check(rows, by_verdict, dems_all):
                 continue
             anchors[a] = anchor
             if sub == "no-loc:typed-anchor":
+                owner = (("backtracer", "Backtracer") if a == 0x4becec else
+                         ("graphwar_event", "GraphwarEvent"))
                 if (r.get("ours_how") != "own-module" or r.get("ours_hint") != anchor
-                        or r["ident"][:2] != ("graphwar_event", "GraphwarEvent")):
+                        or r["ident"][:2] != owner):
                     errs.append("%#x（%s 表）固有方法的自动落点 %r 与锚点 %s 不一致"
                                 % (a, tag, r.get("ours_hint"), anchor))
                 if spec[1] != "fn" or spec[2] != r["ident"][2]:
@@ -2955,7 +2995,7 @@ def cmd_denom_outside(argv=None):
                    len(g_impl), sum(len(v) for v in g_impl.values()),
                    len(g_alt), sum(len(v) for v in g_alt.values()),
                    len(g_scaf), sum(len(v) for v in g_scaf.values())))
-    head.append("verdict 保留 T105 同名检索与 MANUAL 裁决，含分层锚点。implemented-alt 仅跨模块同名，均不证明行为。")
+    head.append("verdict 保留 T105 同名检索与 MANUAL 裁决。implemented-alt 仅跨模块同名，均不证明行为。")
     head.append(owner_summary)
     head.append("X 的 subclass 区分固有方法、trait 方法、自由函数、人工类型锚点、分层实现与待核查。")
     head.append("ours_src 只列本模块唯一词法匹配或人工分层锚点。review 留空，不据此认定缺实现。")
@@ -3026,7 +3066,7 @@ def cmd_denom_outside(argv=None):
                 fh.write("# L%d\t0x%06x\t%s\t%s（subclass=%s）\tP1 trait impl（`<impl serde::… for M::T>`）+ "
                          "P2 同类型 serde_derive 私有名兄弟（%s）+ T110 独立扫 .symtab 复算：105 条 serde trait impl "
                          "全部 D1∧D2 成立，缺的恰好这 13 条%s\n" % (lineno[a], a, pre, post, sub, why, drift))
-            fh.write("# ---- B 组：T110_MANUAL_IMPL（2 行 / 2 组）= 固有方法正对照 + 分层实现 ----\n")
+            fh.write("# ---- B 组：T110_MANUAL_IMPL（2 行 / 2 组）= 事件构造和 panic 钩子固有方法正对照 ----\n")
             for a in sorted(T110_MANUAL_IMPL):
                 if a not in bychange:
                     continue
@@ -3076,7 +3116,7 @@ def cmd_denom_outside(argv=None):
             fh.write("# D_A 分母 = 527 + X = %d（X 改前改后都是 %d ⇒ **D_A 分母没变**）。\n"
                      % (527 + x_total, x_total))
             fh.write("# docs/06 §29。事件模块同时映射主枚举与编号表。固有方法按所属类型命中，\n")
-            fh.write("#   T110/T137 的 3 个事件锚点核对自动落点。两个同名 serde 展开体仍须通过 D1 与 D2。\n")
+            fh.write("#   T110/T137 的 3 个事件锚点及 1 个 panic 钩子均核对自动落点。两个同名 serde 展开体仍须通过 D1 与 D2。\n")
     if hasattr(out_target, "write"):
         print("\n（--check-ledger：渲染到内存 %d 行，**不写文件**）" % len(rows))
     else:
@@ -3501,6 +3541,8 @@ def cmd_write_diff(old_path, path=None):
             add("std-mono", a, n["evid"], "fixtures/retain_sites.tsv")
         elif n["layer"] == "L6-contact":
             add("std-mono", a, n["evid"], "fixtures/contact_sites.tsv")
+        elif n["layer"] == "L6-panic":
+            add(n["sub"], a, n["evid"], "tools/panic_hook_oracle.py")
         elif n["layer"] == "L6-parser":
             add("std-mono" if n["cls"] == CLS_STD else "drop-glue",
                 a, n["evid"], "tools/macos_parser.py")

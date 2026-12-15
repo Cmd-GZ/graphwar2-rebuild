@@ -87,10 +87,17 @@ func run() -> void:
 			port = args[i].get_slice("=", 1).to_int()
 		elif key == "--server-port" and i + 1 < args.size():
 			port = args[i + 1].to_int()
+	# Linux 0x3a4723..0x3a47f9 constructs the version immediately before set_text.
+	var version_key := "application/config/version"
+	var configured: Variant = ProjectSettings.get_setting(version_key)
+	ProjectSettings.set_setting(version_key, "test-override")
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame
 	await process_frame
+	ProjectSettings.set_setting(version_key, configured)
+	var label := main.find_child("VersionLabel", true, false) as Label
+	check(label != null and label.text == "2.0.60", "compiled version despite project override")
 	await exercise(port)
 	main.call("live_disconnect")
 	main.call("lan_stop")

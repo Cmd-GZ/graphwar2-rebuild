@@ -7,6 +7,7 @@
 # L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。
 # L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。
 # L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。
+# L6-panic 为已安装的 panic 回调和按值调用入口，见 tools/panic_hook_oracle.py。
 # L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。
 # L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。
 # L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。
@@ -1273,7 +1274,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x44dcf0		0x70	0x64	—	—	na:gdext-glue	region:gdext	L5-region	3	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x44dd60	graphwar_logger.rs::GraphwarLogger::new	0x630	0x62d	src/graphwar_logger.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x44e390		0x360	0x359	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x44e6f0		0x130	0x121	—	—	na:gdext-glue	region:gdext	L5-region	0	1	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x44e6f0	graphwar_version.rs::_::graphwar_version_get_full_version	0x130	0x121	src/graphwar_version.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x44e6f0..0x44e811，Android 0x3913e4 _::graphwar_version_get_full_version，计于 0x44e6f0，执行见 tools/panic_hook_oracle.py
 0x44e820		0xd0	0xc8	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x44e8f0	graphwar_game_server.rs::GameServerData::subscribe_to_room_info_updates::{{closure}}	0x900	0x8f9	src/graphwar_game_server.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x44f1f0	graphwar_game_server.rs::GraphwarGameServer::setup_level	0xc0	0xb4	src/graphwar_game_server.rs	entry	implemented	entry:no-loc	L6-entry	0	0	观测 FDE 0x44f1f0..0x44f2a4，Android 0x48297c GraphwarGameServer::setup_level，计于 0x44f1f0，执行见 tools/server_lifetime_oracle.py
@@ -2021,8 +2022,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4b88a0		0x30	0x2b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4b88d0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_setup_control.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4b8a50	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_setup_control.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
-0x4b8bd0		0x410	0x401	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x4b8fe0		0x4b0	0x4ab	—	—	real-missing	str-game	L3-str	1	2	引用**强**游戏侧串（res:// / 类名 / 场景文件）：<unnamed>unknowndraw_polygonres://name_label.tscnexplicit panicM
+0x4b8bd0	backtracer.rs::Backtracer::install_panic_log_hook	0x410	0x401	src/backtracer.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4b8bd0..0x4b8fd1，Android 0x4becec Backtracer::install_panic_log_hook，计于 0x4b8bd0，执行见 tools/panic_hook_oracle.py
+0x4b8fe0	backtracer::Backtracer::install_panic_log_hook::{closure#0}	0x4b0	0x4ab	src/backtracer.rs	callback	na:other	closure-in-fn	L6-panic	1	2	观测 0x95e660 捕获旧钩子，closure-in-fn 位于 [0x4b8fe0,0x4b948b)，Android 表 0x85ad38。见 tools/panic_hook_oracle.py
 0x4b9490		0xa0	0x9b	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4b9530	entity_drawer.rs::EntityDrawer::update_sprite	0x2e0	0x2df	src/entity_drawer.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b9810	entity_drawer.rs::EntityDrawer::update_name_label	0x260	0x25f	src/entity_drawer.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4b9810..0x4b9a6f，Android 0x4bf690 EntityDrawer::update_name_label，计于 0x4b9810，执行见 tools/entity_layout_oracle.py
@@ -2128,8 +2129,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d8770		0x70	0x34	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d87e0		0xd0	0xc1	—	—	unknown	str-weak-game	L3-str	0	1	只命中**弱**游戏词（UnfinishedSamplechat_message_reqphics_info_event）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
 0x4d88b0	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xb0	0xa7	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4d8960		0x3c	0x91	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4d899c		0x64	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4d8960	backtracer::Backtracer::install_panic_log_hook::{closure#0}::call_once::{shim:vtable#0}	0x3c	0x91	src/backtracer.rs	callback	na:other	vtable-shim	L6-panic	0	1	观测 0x95e660 捕获旧钩子，vtable-shim 位于 [0x4d8960,0x4d89f1)，Android 表 0x85ad38。见 tools/panic_hook_oracle.py
+0x4d899c	backtracer::Backtracer::install_panic_log_hook::{closure#0}::call_once::{shim:vtable#0}	0x64	—	src/backtracer.rs	callback	na:other	dup:ghidra-split	L6-panic	0	0	观测 0x95e660 捕获旧钩子，vtable-shim 位于 [0x4d8960,0x4d89f1)，Android 表 0x85ad38。见 tools/panic_hook_oracle.py
 0x4d8a00	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0x100	0xf4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d8b00	entity_drawer::EntityDrawer::ready::{{closure}}::call_once::{shim:vtable#0}	0x1c0	0x1b3	src/entity_drawer.rs	callback	na:other	vtable-shim	L6-drawer	0	6	观测 见 fixtures/drawer_callbacks.tsv，0x4b4130 pos_info_event 引用 0x95e318，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 life_info_event 引用 0x95e340，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 entity_removed_event 引用 0x95e368，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 skin_graphics_info_event 引用 0x95e390，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 face_graphics_info_event 引用 0x95e3b8，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 hat_graphics_info_event 引用 0x95e3e0，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990
 0x4d8cc0	graphwar_audio_control::GraphwarAudioControl::subscribe_to_events::{closure#3}::call_once::{shim:vtable#0}	0x1f	0x6c	src/graphwar_audio_control.rs	callback	na:other	vtable-shim	L6-weak	0	1	观测 game_state_info_event，表 0x95ea98，vtable-shim 位于 [0x4d8cc0,0x4d8d2c)，转到 0x3d1df0。见 fixtures/weak_callbacks.tsv

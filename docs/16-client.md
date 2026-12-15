@@ -636,7 +636,9 @@
 
 ### 30.4 `backtracer` —— panic 钩子 → 崩溃日志落盘
 
-- 装的是 Rust `panic` 钩子，落盘格式与 `graphwar_crash_reporter` 的读端对应（问题 e 前半的答案）。
+〔观测〕每次主场景 `ready` 都取出旧钩子，再安装一个持有它的新钩子。复原端在主线程解析 `user://crash_log.txt` 和系统名，首次结果保存在两个 `OnceLock` 里。线程 panic 时，钩子只读写该本地文件。文件为空或读取失败才写版本和系统名。正文记录 UTC 时间、线程名和 `PanicHookInfo`。上限按 10,240 字节计算，截断保留完整 UTF-8 字符。写失败也调用旧钩子。
+
+复原端未接入自动上传或清空本地日志。主菜单的 `VersionLabel` 显示编译期版本，不受运行时项目设置覆盖。原版执行、旧断言更正及复跑见[日志核验](06-verification.md#83-崩溃日志与编译期版本)。
 
 ### 30.5 `graphwar_event_queue` 的主队列与暂存区
 

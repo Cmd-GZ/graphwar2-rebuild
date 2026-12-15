@@ -16,3 +16,4 @@
 12. 目标扫描的 7 个稳定排序相关特化和 3 个哈希函数分别核对 Linux 直接调用、GOT 槽及父 FDE。共享 hash_one 的全局调用点只计总数，另列扫描、插入和扩容内的五处。tools/contact_order_oracle.py 对每个合成向量检查 Linux 与八个 Mac 切片的十项调用次数、排序与保留结果。独立的哈希样本和事件分发、靶子注册样本不并入次数。
 13. 三处玩家表取键共享同一个收集器。TurnHolder 表的插入与扩容分别核对直接调用与 GOT。六处 Linux 调用点都须实际命中并有 Android 对应 BL。Mac 同址的闭包名用于确认类型，initialize_players_turns 和 initialize_soldiers_turns 均留在 start_game 内。set_turn 的独立符号只用于有该路径的两个旧版本。
 14. MathFunction::new 的分词阶段按实际调用核对四项特化。Linux 两个 next 调用、四个迭代器释放点、两个 Regex 释放点分别计数，空输入单独检查。Mac 具名的 Map 和 Vec 约束闭包、迭代器及收集类型。两个 ELF 和四版 Mac 双架构必须在相同输入上通过调用顺序及各阶段结果对拍。
+15. 启动日志与版本函数分别核对原版安装、原版返回的 String 和主场景内联版本串。安装钩子的 Android 组从 T106 分层标记移至唯一同类型方法。版本函数的 owner 为 _，须对应同模块自由函数，不能接受同名方法。Linux 用 0x95e660 表和三种调用槽识别闭包及 shim，父方法与闭包分别计独立入口和非独立项，0x4d899c 仅归并到其所在 FDE。

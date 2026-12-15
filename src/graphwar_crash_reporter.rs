@@ -45,10 +45,10 @@
 //!
 //! ```text
 //! 进程 panic
-//!   └─ backtracer 装的 hook：往 user://crash_log.txt 追加一行
-//!       （`%Y-%m-%d %H:%M:%S` + OS 名 + 位置 + 消息；见 crate::backtracer）
+//!   └─ backtracer 仅在文件为空或读取失败时写入版本和 OS 行。
+//!       随后追加 UTC 时间、线程名和 PanicHookInfo，见 crate::backtracer。
 //! 下次进主场景
-//!   └─ ready → send_pending_report
+//!   └─ 原版 ready → send_pending_report（复原端仅在显式提供宿主时运行）
 //!        ├─ 日志为空 / 不存在 → 直接返回
 //!        └─ spawn 线程
 //!             ├─ 无显式地址时查目录，失败保留日志

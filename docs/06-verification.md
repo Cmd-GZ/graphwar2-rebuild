@@ -2306,3 +2306,31 @@ cargo test --offline --features gdext-bindings --test graphwar_audio_control
 〔逐位〕十个原版构建逐条比较匹配片段、词元标签、常量的 64 位载荷、转换前的中缀序列及返回的前缀序列。Mac 使用原版正则代码，宿主提供单线程存储、固定随机字节及内存操作。另在 Linux 原生 CPU 对比复原端的 7,106 条构造公式与 16,821 条回放公式，各取七组求值参数，结果见[求值对照](03-function-language.md#72-本机-cpu原版导入的数学库与模拟器)。跨平台分词对照不涵盖超越函数实现。
 
 〔推断〕由正则对象释放点推定相邻改写仍在该父方法内。方法名有符号支持，参数所有权及内联前的返回类型仍为〔未知〕。
+
+## 83. 崩溃日志与编译期版本
+
+```bash
+.reference/venv/bin/python tools/panic_hook_oracle.py --check
+.reference/venv/bin/python tools/crash_report_oracle.py --check
+.reference/venv/bin/python tools/macos_closures.py --check --source
+cargo test --offline --test panic_hook_truth --test crash_report_truth
+```
+
+〔观测〕Linux `GraphwarRootNode::ready` 在 `0x3a2e4f` 调 `Backtracer::install_panic_log_hook`，`0x3a2e7e` 才调报告发送入口。下表的六个构建各运行 16 例。只替代宿主交互，包括 Godot 单例、文件、线程、时钟及旧钩子的交接。原版代码负责缓存、安装闭包、拼接、截断、调用旧钩子。为 `PanicHookInfo` 提供固定位置和三种测试载荷，使用各自的 `Display`。未接触个人日志或联网。
+
+| 构建 | 安装 | 捕获 16 字节的表 | `call_once` | `call_mut` 与 `call` | 版本函数 |
+|---|---|---|---|---|---|
+| Linux | `0x4b8bd0` | `0x95e660` | `0x4d8960` | `0x4b8fe0` | `0x44e6f0` |
+| Android | `0x4becec` | `0x85ad38` | `0x4d58ac` | `0x4bf058` | `0x3913e4` |
+| Mac 2.0.60 x86-64 | `0x4ba80` | `0x764f80` | `0x4b480` | `0x4ad50` | `0x583cf0` |
+| Mac 2.0.60 arm64 | `0xed6bc` | `0x70c4a0` | `0xecf44` | `0xec914` | `0x4c95f0` |
+| Mac 2.0.57 x86-64 | `0x17c650` | `0x76c398` | `0x17bf70` | `0x17b7e0` | `0x58daa0` |
+| Mac 2.0.57 arm64 | `0x10af40` | `0x706c48` | `0x10a7c8` | `0x10a198` | `0x4b4aec` |
+
+〔逐位〕[文件夹具](../fixtures/panic_hook_truth.jsonl)用 `padding` 表示连续的 ASCII `X` 字节。比较调用顺序和每次送给写入函数的最终文本，2.0.57 唯一替换为自身版本号。Linux `0x4b911e` 和 Android `0x4bf160` 检查旧文本长度。旧测试漏掉了非空分支。只有读取失败或长度为零才追加版本行，空白也算非空。10,239 字节旧文件能再写一个 ASCII 字节，已有 10,240 字节时跳过写入。四字节字符能容纳 0、1、2、3 个字节时全部舍弃，能容纳 4 个时整个保留。无论写入失败还是超限都转交旧钩子。
+
+〔观测〕重复安装仍查询路径和 OS，保留首次结果。第二个钩子调用第一个，两个写入完成才到原来的钩子。Rust 回归在子进程里实装，触发命名线程、匿名线程和不可写路径。复原端把 Godot 路径及 OS 查询放在调用点，工作线程不访问 Godot。仅启用本地落盘。发送器仍由显式测试宿主驱动，见[报告发送](#60-启动参数与崩溃报告)。
+
+〔逐位〕另对四版 Mac 双架构和两份 ELF 直接执行 `graphwar_version_get_full_version`。各自得到对应包版本，长度 6、容量 8。2.0.53、54 只参与版本核验。Linux 在 `0x3a4723..0x3a47f9` 用相同的三段字面量构造 `VersionLabel` 文本，截获 `set_text` 输入为 `2.0.60`。复原端 `client/tools/server_lifetime_check.gd` 在进树前临时覆盖项目版本，确认标签不变。〔推断〕内联段出自同一自由函数，原始字符串拼接语法未知。
+
+〔观测〕相对 `b40cec8`，Linux 新增安装和版本两个独立入口。`L6-panic` 的闭包、按值调用入口与它的内部分段均单列。因而字符串线索减少一条。Android 最后一组分层锚点改为同类型方法。四版 Mac 的 123 个闭包父方法键均能在本模块同类型下查到，检索结果仅用于定位。

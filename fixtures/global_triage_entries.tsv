@@ -14,6 +14,7 @@ linux	end	android	module	owner	method	hard	probe
 0x3ef5f0	0x3ef7b8	0x4237e0	graphwar_lobby_control	GraphwarLobbyControl	show_local_button	—	tools/lobby_control_oracle.py
 0x3ef7c0	0x3ef988	0x423ae0	graphwar_lobby_control	GraphwarLobbyControl	show_global_button	—	tools/lobby_control_oracle.py
 0x3f10a0	0x3f11dc	0x49d9a0	function_history_recorder	FunctionHistoryRecorder	new	—	tools/manager_constructor_oracle.py
+0x44e6f0	0x44e811	0x3913e4	graphwar_version	_	graphwar_version_get_full_version	—	tools/panic_hook_oracle.py
 0x44f1f0	0x44f2a4	0x48297c	graphwar_game_server	GraphwarGameServer	setup_level	—	tools/server_lifetime_oracle.py
 0x44f2b0	0x44f558	0x482a5c	graphwar_game_server	GraphwarGameServer	get_server_port	—	tools/server_lifetime_oracle.py
 0x44f560	0x44f750	0x482cc4	graphwar_game_server	GraphwarGameServer	new	—	tools/server_lifetime_oracle.py
@@ -33,6 +34,7 @@ linux	end	android	module	owner	method	hard	probe
 0x4993c0	0x499736	0x3911b4	function_drawer	FunctionDrawer	draw	—	tools/function_drawer_oracle.py
 0x4a51c0	0x4a5384	0x3fc6d4	graphwar_level_manager	GraphwarLevelManager	get_level_data	—	tools/level_manager_oracle.py
 0x4ad380	0x4af54a	0x404760	graphwar_level_manager	GraphwarLevelManager	new	—	tools/level_manager_oracle.py
+0x4b8bd0	0x4b8fd1	0x4becec	backtracer	Backtracer	install_panic_log_hook	—	tools/panic_hook_oracle.py
 0x4b9810	0x4b9a6f	0x4bf690	entity_drawer	EntityDrawer	update_name_label	—	tools/entity_layout_oracle.py
 0x4b9a70	0x4b9e63	0x4bf880	entity_drawer	EntityDrawer	draw_offset_triangle	—	tools/entity_ring_oracle.py
 0x4bded0	0x4be270	0x4c3408	graphwar_plane	GraphwarPlane	clear_state	—	tools/plane_state_oracle.py

@@ -18,8 +18,7 @@ pub use gw2_rebuild::graphwar_mode_manager;
 pub use gw2_rebuild::graphwar_event_queue;
 #[path = "../src/graphwar_crash_reporter.rs"]
 pub mod graphwar_crash_reporter;
-#[path = "../src/backtracer.rs"]
-pub mod backtracer;
+pub use gw2_rebuild::backtracer;
 #[path = "../src/graphwar_logger.rs"]
 pub mod graphwar_logger;
 pub use gw2_rebuild::graphwar_draw_util;
@@ -519,7 +518,7 @@ mod event_queue_tests {
 // §33.2 crash_reporter + backtracer
 // ===========================================================================
 mod crash_tests {
-    use super::backtracer::PanicLogHook;
+    use super::backtracer::{panic_log_line, version_line};
     use super::graphwar_crash_reporter as cr;
 
     // ===================================================================
@@ -614,13 +613,12 @@ mod crash_tests {
     }
 
     #[test]
-    fn hook_renders_all_four_segments() {
-        let hook = PanicLogHook::default();
-        let line = hook.render("linux", "src/x.rs:1:1", "boom", "2026-11-07 03:00:00");
-        assert!(line.contains("2026-11-07 03:00:00"));
-        assert!(line.contains("linux"));
-        assert!(line.contains("src/x.rs:1:1"));
-        assert!(line.contains("boom"));
+    fn hook_renders_header_and_message_separately() {
+        assert_eq!(version_line("2.0.60", None), "Graphwar version: 2.0.60 (unknown)\n");
+        assert_eq!(
+            panic_log_line("TS", None, "panicked at src/x.rs:1:1:\nboom"),
+            "[TS] PANIC in thread '<unnamed>': panicked at src/x.rs:1:1:\nboom\n"
+        );
     }
 }
 

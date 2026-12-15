@@ -4494,13 +4494,9 @@ impl GraphwarRootNode {
         else {
             return;
         };
-        let setting = ProjectSettings::singleton()
-            .get_setting_ex("application/config/version")
-            .default_value(&"2.0.60".to_variant())
-            .done();
-        let text = setting.to_string();
-        let version = if text.is_empty() { "2.0.60" } else { &text };
-        label.set_text(&GString::from(version));
+        // Linux 0x3a4742..0x3a47f9。这里构造编译期版本，独立于项目设置。
+        let version = crate::graphwar_version::graphwar_version_get_full_version();
+        label.set_text(&GString::from(&version));
     }
 
     /// 真场景模式下挂载大厅的两个按钮。房间列表每帧从根节点借用当前后端。
@@ -5807,6 +5803,11 @@ impl INode for GraphwarRootNode {
     /// `GodotPlayScreenHost`、`GodotAudioControl`、`GraphwarPlayerScreenControl`、`LiveLobbyControl`、
     /// `LiveReplayScreenControl`，最后设置 `VersionLabel`。准备页在子节点 ready 时已经接线。
     fn ready(&mut self) {
+        // Linux 0x3a2e4f。两个 Godot 单例只在主线程访问。报告传送另由宿主接入。
+        crate::backtracer::Backtracer::install_panic_log_hook(
+            ProjectSettings::singleton().globalize_path(crate::backtracer::USER_LOG_PATH).to_string(),
+            Os::singleton().get_name().to_string(),
+        );
         {
             let mut tree = self.base().get_tree();
             let callback = self.to_gd().callable("request_permissions_result");

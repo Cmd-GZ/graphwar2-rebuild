@@ -122,6 +122,21 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gt.turn_entries(self.ctx, self.starts, self.cov, entries)
 
+    def test_panic_hook(self):
+        android = {r["android_addr"]: [r] for r in gt.read_tsv(gt.DENOM_TSV)}
+        actual = gt.panic_entries(self.ctx, self.starts, self.cov, android)
+        self.assertEqual({pc for pc, r in self.rows.items() if r["layer"] == "L6-panic"}, set(actual))
+        self.assertEqual({pc: r["sub"] for pc, r in actual.items()}, {
+            0x4b8fe0: "closure-in-fn", 0x4d8960: "vtable-shim", 0x4d899c: "dup:ghidra-split"})
+        for pc in (0x44e6f0, 0x4b8bd0):
+            self.assertEqual(self.rows[pc]["sub"], "entry:no-loc")
+        for slot in (0x95e678, 0x95e680, 0x95e688, 0x9bb910):
+            with mock.patch.dict(self.ctx.rel, {slot: 0x4b8bd0}), self.assertRaises(ValueError):
+                gt.panic_entries(self.ctx, self.starts, self.cov, android)
+        android["0x4bf058"][0]["src_fn_group"] = "backtracer::wrong"
+        with self.assertRaises(ValueError):
+            gt.panic_entries(self.ctx, self.starts, self.cov, android)
+
     def test_parser(self):
         actual = gt.parser_entries(self.ctx, self.starts, self.cov)
         self.assertEqual({a for a, r in self.rows.items() if r["layer"] == "L6-parser"}, set(actual))
