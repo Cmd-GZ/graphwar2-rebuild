@@ -112,7 +112,7 @@
 //! 表全库只有 **6 个写入点**，靠"谁调 `HashMap::insert`"定死：
 //! `HashMap<u32, EffectType>::insert` 的 monomorphization 是
 //! `hashbrown::map::HashMap::insert::hd46922447724ee7`（arm64 **`0x466f14`**，
-//! 值类型 `u8` ⇒ 桶距 8、和 `target_manager` 那个值类型是 `()` 的
+//! 值类型 `EffectType` 占 1 B，桶距 8。与 `target_manager` 值类型为 `()` 的
 //! `he15425207191a51e` 不同），扫 `.text` 的全部 `bl 0x466f14` 得 6 个调用点：
 //!
 //! | # | 所在函数 | 调用点 | 登记的 `effect_type` | 触发时机 |

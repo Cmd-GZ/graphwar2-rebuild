@@ -101,7 +101,7 @@ fn prepare(case: &Value) -> Room {
             (4., case["height"].as_f64().unwrap())
         };
         if case["omit_pos"] != true || sid == 74 {
-            pos.borrow().set_position(sid, [x, y, 0.4]);
+            pos.borrow().set_position(sid, [x, y, 0.4].into());
         }
         life.borrow_mut().set_alive(sid, true, None);
         turns.borrow_mut().set_turn(sid - 1, sid);
@@ -271,7 +271,7 @@ fn calculated_points_through_receive_and_recording() {
             .unwrap();
         positions.borrow().set_position(
             owner,
-            [xy[1].as_f64().unwrap(), xy[2].as_f64().unwrap(), 0.5],
+            [xy[1].as_f64().unwrap(), xy[2].as_f64().unwrap(), 0.5].into(),
         );
         client.event_handler.process_events();
         for request in case["requests"].as_array().unwrap() {

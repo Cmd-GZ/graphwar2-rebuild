@@ -974,7 +974,6 @@ mod tests {
 
     #[test]
     fn turn_captures_handles_and_worker_copies_current_state() {
-        use crate::graphwar_life_manager::Status;
         use crate::graphwar_remote_event_handler::assemble_remote_modules;
 
         let queue = Rc::default();
@@ -1009,7 +1008,7 @@ mod tests {
         life.borrow_mut().set_alive(11, true, None);
         teams.borrow_mut().remove_from_team(11);
         let snapshot = ai.config.life.lock().unwrap();
-        assert_eq!(snapshot.status(11), Some(Status::Dead));
+        assert_eq!(snapshot.get_alive(11), Some(false));
         assert_eq!(snapshot.actual_death_tick.get(&11), Some(&23));
         assert_eq!(ai.teams.lock().unwrap().get_team(11), Some(GraphwarTeam::Team2));
     }

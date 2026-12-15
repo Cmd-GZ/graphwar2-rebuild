@@ -2522,3 +2522,32 @@ cargo test --offline --test state_callbacks_truth --test gsm_c2s_e2e_truth
 〔逐位〕构造时数据 +287 的胜方未决值在两份 ELF 为 3，八份 Mach-O 为 `0xff`。Mac 2.0.60 开局时 x86_64 `0x1800c7` 和 arm64 `0x86bf8..0x86bfc` 重新写入 `0xff`。+168 和断开事件 +8 的空字符串选项首字在 ELF 为 `1 << 63`，在 Mac 为全 1。上述均为进程内表示。复原端胜方字段沿用 ELF 的值。
 
 〔观测〕[模式发布](../fixtures/mode_publish.jsonl)覆盖坐标轴、函数、回合、时间的 4 × 2 × 2 × 6 种组合，每份映像 384 条新连接通知。Linux `0x5185a0` 的 45、46、48 分别借还一次队列，`0x462fe0` 在持有回合锁时发 47。两条独立订阅之间不规定顺序。回合设置方法在十份映像上均直接执行。坐标轴和函数设置方法直接执行于 Android 和 Mac 2.0.53、2.0.54，时间设置还覆盖 Linux 和 Mac 2.0.57、2.0.60 的 arm64。其余无独立符号的设置步骤直接写状态字节，随后仍走原版回调。Mac 外部互斥锁按无竞争情况模拟。
+
+## 92. 位置生命与效果表的类型和遍历
+
+```bash
+P=.reference/venv/bin/python
+$P tools/value_tables_oracle.py --check
+$P tools/owner_sync.py --check
+$P tools/life_team_oracle.py --check
+$P tools/state_slot_oracle.py --check
+cargo test --offline --test value_tables_truth --test graphwar_effect_manager --test life_team_truth --test owner_sync_truth
+```
+
+〔观测〕[五种表值](../fixtures/value_tables.jsonl)在 Linux、Android、四版 Mac 双架构中从空表起分别插入 33 个键，再覆盖其中 17 个。每次比较旧值和全表的有效字段。在 Mac 上按类型名查特化，逐处检查上层调用和扩容分支。Linux 和 Android 的交叉索引见 [value_sites.py](../tools/value_sites.py)。
+
+| 值类型 | Linux 插入 | Android 插入 | Linux 扩容 | 键以外的有效字段 |
+|---|---|---|---|---|
+| `GraphwarTeam` | `0x43f9b0` | `0x465250` | `0x48c410` | 桶 +4 的一字节 |
+| `bool` | `0x440d40` | `0x467338` | `0x48c410` | 桶 +4 的一字节 |
+| `EffectType` | `0x441e30` | `0x466f14` | `0x48c410` | 桶 +4 的一字节 |
+| `EffectState` | `0x441fd0` | `0x461da8` | `0x48f5c0` | 桶 +8 与 +16 的坐标、+24 的起始 tick、+28 的类型 |
+| `PosDef` | `0x4435b0` | `0x4641d0` | `0x493b90` | 桶 +8、+16、+24 的坐标和半径 |
+
+〔逐位〕两种 24 B 值都保留负零和 NaN 载荷。位置的旧值用首字 0/1 区分有无。生命与队伍的缺键值为 2。`EffectType` 和 `EffectState` 的空选项使用类型字节，ELF 取 4，Mac 取 255。只比较已定义字段，跳过填充。〔推断〕结构字段拼法据报文和使用处选取，Mac 符号能证明类型名。绘制层另有 `effect_drawer::EffectData`。
+
+〔观测〕Windows 2.0.60 的 `GraphwarLifeData::new`（VA `0x18011ab60`）依次取两份散列种子。在独立设定两张表成员的条件下，`0x18011ac30`、`0x18011aa40`、`GraphwarPlanePosData::get_position`（`0x1800d9ac0`）各检查 111 次读数。`0x18011ab20` 和 `0x1800d9bb0` 返回的 40 B 迭代器已核对游标、首组占用位和剩余长度。八份 Mac 符号将两者区分为 `Keys<u32, bool>` 和 `Iter<u32, PosDef>`。管理器在锁内取键并收集为向量，顺序与各自的桶一致。Linux `0x453cf1` 和 Android `0x496da0` 直接调用生命表收集器 `0x3be330`、`0x3b381c`。Android `0x496d0c` 的该构建按 `x0=输出、x1=ArcInner` 调用。
+
+〔观测〕对原版模块表登记 `GraphwarTickHandler`，通过 `GraphwarEffectManager::new` 实际注册的虚表 +32 调 12 次。事件标签轮换为 0、5、71，载荷取 `u32::MAX - now`。这是对回调体的直接试验，事件泵只派发订阅的 0。非空表各读一次时钟对象 +64，最后的空表未读该字。队列始终为空。Linux `0x519e6c..0x519e75` 将开始时间按 u32 回绕加 3600，严格大于当前时钟的记录才保留。删除直接更新桶和计数。〔推断〕复原采用 `retain` 表达这个单趟过程，源码调用拼法未知。
+
+〔观测〕每份 ELF 的扩容由真实插入触发。Linux 三个扩容入口实测调用 15、5、5 次。八份 Mac 中前三种类型也都共享同一个扩容入口。Linux 台账以 `L6-value` 标记 5 个插入、3 个扩容和 1 个收集入口，原先有 2 个邻居传播候选、4 个区域推断的绑定入口和 3 个未知入口。九项均为容器特化，项目实现入口总数不变。

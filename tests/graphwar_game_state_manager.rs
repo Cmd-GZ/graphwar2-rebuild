@@ -276,14 +276,14 @@ fn execute_results_lands_the_deaths() {
     let msgs = m.fire(10, "0.00", 5.0, 0.0, true, 1000);
     assert!(kinds(&msgs).iter().any(|k| k == "LifeQueuedDeath"));
     assert_eq!(m.soldiers.len(), 2, "queueing future death must not kill immediately");
-    assert_eq!(m.life().get_alive(11), 1);
+    assert_eq!(m.life().get_alive(11), Some(true));
     let end = m.execution_deadline().unwrap();
     for tick in 66..=end {
         m.handle_tick(i64::from(tick));
     }
     assert_eq!(m.soldiers.len(), 1, "死掉的士兵应被摘掉");
     assert_eq!(m.soldiers[0].id, 10);
-    assert!(matches!(m.life().status(11), Some(gw2_rebuild::graphwar_life_manager::Status::Dead)));
+    assert!(matches!(m.life().get_alive(11), Some(false)));
 }
 
 // ---------------------------------------------------------------------------

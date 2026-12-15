@@ -1208,9 +1208,9 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
         graphics.set_face_graphics(sid, "regular_eyes".to_owned());
         graphics.set_hat_graphics(sid, "soldier_helmet".to_owned());
     }
-    pos_mgr.borrow().set_position(101, [-5.0, 2.0, 0.8]);
-    pos_mgr.borrow().set_position(201, [5.0, 3.0, 0.8]);
-    pos_mgr.borrow().set_position(301, [0.0, -4.0, 0.8]);
+    pos_mgr.borrow().set_position(101, [-5.0, 2.0, 0.8].into());
+    pos_mgr.borrow().set_position(201, [5.0, 3.0, 0.8].into());
+    pos_mgr.borrow().set_position(301, [0.0, -4.0, 0.8].into());
     life.set_alive(101, true, None);
     life.set_alive(201, true, None);
     life.set_alive(301, true, None);
@@ -1407,7 +1407,7 @@ fn function_input_offset_label_scientific_threshold_and_trailing_space() {
     assert_eq!(
         format_offset_label(
             "x",
-            Some([1.0, 2.0, 0.8]),
+            Some([1.0, 2.0, 0.8].into()),
             Some(GraphwarTeam::Team1),
             FunctionMode::DiffEqFunction
         ),
@@ -1418,7 +1418,7 @@ fn function_input_offset_label_scientific_threshold_and_trailing_space() {
         " "
     );
     assert_eq!(
-        format_offset_label("x", Some([1.0, 2.0, 0.8]), None, FunctionMode::NormalFunction),
+        format_offset_label("x", Some([1.0, 2.0, 0.8].into()), None, FunctionMode::NormalFunction),
         " "
     );
 
@@ -1426,7 +1426,7 @@ fn function_input_offset_label_scientific_threshold_and_trailing_space() {
     assert_eq!(
         format_offset_label(
             "x",
-            Some([1.0, 2.5, 0.8]),
+            Some([1.0, 2.5, 0.8].into()),
             Some(GraphwarTeam::Team1),
             FunctionMode::NormalFunction
         ),
@@ -1436,7 +1436,7 @@ fn function_input_offset_label_scientific_threshold_and_trailing_space() {
     assert_eq!(
         format_offset_label(
             "x",
-            Some([1.0, 2.5, 0.8]),
+            Some([1.0, 2.5, 0.8].into()),
             Some(GraphwarTeam::Team2),
             FunctionMode::NormalFunction
         ),
@@ -1447,7 +1447,7 @@ fn function_input_offset_label_scientific_threshold_and_trailing_space() {
     assert_eq!(
         format_offset_label(
             "-100000",
-            Some([0.0, 0.0, 0.8]),
+            Some([0.0, 0.0, 0.8].into()),
             Some(GraphwarTeam::Team1),
             FunctionMode::NormalFunction
         ),
@@ -1456,7 +1456,7 @@ fn function_input_offset_label_scientific_threshold_and_trailing_space() {
     assert_eq!(
         format_offset_label(
             "-100001",
-            Some([0.0, 0.0, 0.8]),
+            Some([0.0, 0.0, 0.8].into()),
             Some(GraphwarTeam::Team1),
             FunctionMode::NormalFunction
         ),
@@ -1465,7 +1465,7 @@ fn function_input_offset_label_scientific_threshold_and_trailing_space() {
     assert_eq!(
         format_offset_label(
             "250000",
-            Some([0.0, 0.0, 0.8]),
+            Some([0.0, 0.0, 0.8].into()),
             Some(GraphwarTeam::Team1),
             FunctionMode::NormalFunction
         ),
@@ -1499,7 +1499,7 @@ fn function_input_ready_submit_process_editable_gating_and_fx_button_sync() {
     // 搭建活体管理器测 process 与 force_update_cb
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let pos_mgr = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
-    pos_mgr.borrow().set_position(10, [1.0, 2.5, 0.8]);
+    pos_mgr.borrow().set_position(10, [1.0, 2.5, 0.8].into());
     let mut soldiers = SoldierTable::default();
     soldiers.add_soldier(10, 1);
     soldiers.add_soldier(20, 2);

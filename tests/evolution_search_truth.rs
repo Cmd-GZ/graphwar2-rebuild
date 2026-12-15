@@ -11,7 +11,7 @@ use gw2_rebuild::graphwar_function_evolutionator::{
     Evaluation, GraphwarFunctionEvolutionator as AI, Individual, Phase, ScoringContext, VarMode,
 };
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
-use gw2_rebuild::graphwar_life_manager::{GraphwarLifeManager, Status};
+use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
@@ -316,11 +316,11 @@ impl Case {
         // The mask is captured at spawn. Managers are copied later, at worker entry.
         data.lock().unwrap().cells = vec![0; 600000];
         positions.lock().unwrap().positions.extend([
-            (101, [self.origin.0, self.origin.1, 0.45]),
-            (102, [self.target.0, self.target.1, self.target.2]),
+            (101, [self.origin.0, self.origin.1, 0.45].into()),
+            (102, [self.target.0, self.target.1, self.target.2].into()),
         ]);
         for soldier in [101, 102] {
-            life.lock().unwrap().set(soldier, Status::Alive, None);
+            life.lock().unwrap().set(soldier, true, None);
         }
         {
             let mut t = turns.lock().unwrap();

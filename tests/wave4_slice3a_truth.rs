@@ -520,7 +520,7 @@ fn replay_life_events_respect_pending_deaths_and_id_reuse() {
     assert_eq!(client.replay_advance_ticks(1), 1);
     assert!(client.dead_since_tick.is_empty());
     assert_eq!(client.replay_advance_ticks(2), 2);
-    assert_eq!(life.borrow().get_alive(17), 1);
+    assert_eq!(life.borrow().get_alive(17), Some(true));
     assert_eq!(life.borrow().get_death_tick(33), Some(due));
     assert_eq!(client.dead_since_tick.get(&33), Some(&due));
     assert_eq!(client.dead_since_tick.len(), 1);

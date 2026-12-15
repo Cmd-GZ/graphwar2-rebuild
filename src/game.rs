@@ -66,7 +66,7 @@
 
 use crate::graphwar_computer_player_manager::SoldierBotData;
 use crate::graphwar_function_evolutionator::{self, SoldierEvolver, SoldierFunctions, SoldierTurn, VarMode};
-use crate::graphwar_life_manager::{LifeState, Status};
+use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_mode_manager::FunctionMode;
 use crate::graphwar_path_calculator::Mode;
 use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
@@ -887,7 +887,7 @@ impl OfflineMatch {
         for s in &soldiers {
             if let Ok(id) = u32::try_from(s.id) {
                 entity_effects.register_soldier(id, None);
-                life.set(id, Status::Alive, None);
+                life.set(id, true, None);
             }
         }
         // 函数模式从房间设置取（`RoomState::function_mode` 就是 `FunctionModeInfo` 的字符串），
@@ -1036,7 +1036,7 @@ impl OfflineMatch {
             self.set_team(*id, team.id());
             self.functions.register(*id);
             if let Ok(v) = u32::try_from(*id) {
-                self.life.set(v, Status::Alive, None);
+                self.life.set(v, true, None);
             }
         }
         self.turns.add_player(player_id, team, soldiers.to_vec());
@@ -1315,7 +1315,7 @@ impl OfflineMatch {
         // 出生登记：靶子恒 `SparkEffect`。
         if let Ok(eid) = u32::try_from(id) {
             self.entity_effects.register_target(eid);
-            self.life.set(eid, Status::Alive, None);
+            self.life.set(eid, true, None);
         }
     }
 
@@ -1341,7 +1341,7 @@ impl OfflineMatch {
             Some(alive) if *alive => {
                 *alive = false;
                 if let Ok(eid) = u32::try_from(id) {
-                    self.life.set(eid, Status::Dead, None);
+                    self.life.set(eid, false, None);
                 }
                 true
             }
@@ -1358,7 +1358,7 @@ impl OfflineMatch {
             Some(alive) if !*alive => {
                 *alive = true;
                 if let Ok(eid) = u32::try_from(id) {
-                    self.life.set(eid, Status::Alive, None);
+                    self.life.set(eid, true, None);
                 }
                 true
             }
@@ -1375,7 +1375,7 @@ impl OfflineMatch {
     /// 本实现的两趟：
     ///
     /// * 靶子：把 [`Match::targets`] 全部翻回 `true`；
-    /// * 生命表：把 `Match::life` 里每一个**记得的** id 设回 `Status::Alive`。
+    /// * 生命表：把 `Match::life` 里每一个**记得的** id 设回 `true`。
     ///
     /// **已知差异**（不是行为改动，是模型边界）：我们被打死的**士兵**会被
     /// [`Match::execute_results`] 从 `self.soldiers` 摘掉（站位丢了），所以这里能复活
@@ -1388,7 +1388,7 @@ impl OfflineMatch {
         // `LifeState.alive` 是公开表（`docs/112` §2.1 的形状），这里只读键、再翻状态位。
         let ids = self.life.get_all_entities();
         for id in ids {
-            self.life.set(id, Status::Alive, None);
+            self.life.set(id, true, None);
         }
     }
 

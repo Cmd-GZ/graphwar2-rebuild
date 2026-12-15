@@ -2181,7 +2181,7 @@ impl GraphwarFunctionInput {
             FunctionMode::NormalFunction
         };
         let pos = if has_shooter {
-            Some([pos_x, pos_y, 0.0])
+            Some([pos_x, pos_y, 0.0].into())
         } else {
             None
         };
@@ -2671,7 +2671,7 @@ fn read_key(
 /// - 最终总是追加一个尾随空格 `' '`。
 pub fn format_offset_label(
     text: &str,
-    pos: Option<crate::graphwar_plane_pos_manager::PlanePos>,
+    pos: Option<crate::graphwar_plane_pos_manager::PosDef>,
     team: Option<crate::graphwar_team_manager::GraphwarTeam>,
     function_mode: crate::graphwar_mode_manager::FunctionMode,
 ) -> String {
@@ -2683,7 +2683,7 @@ pub fn format_offset_label(
     };
     let flip = matches!(team, crate::graphwar_team_manager::GraphwarTeam::Team2);
     let mut offset = crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function_offset_str(
-        text, &[pos[0], pos[1]], flip,
+        text, &[pos.pos_x, pos.pos_y], flip,
     );
     let cleaned = strip_spaces(&offset);
     if let Ok(v) = cleaned.parse::<f64>() {

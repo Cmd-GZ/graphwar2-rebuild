@@ -115,7 +115,7 @@ fn typed_manager_subscriptions_match_linux_per_operation() {
                     .get_team(id)
                     .map_or(MISSING_TEAM_BYTE, GraphwarTeam::as_byte);
                 assert_eq!(
-                    (team_byte, life.get_alive(id), life.get_death_tick(id)),
+                    (team_byte, life.get_alive(id).map_or(2, u8::from), life.get_death_tick(id)),
                     (team, alive, tick),
                     "{id} {step:?}"
                 );

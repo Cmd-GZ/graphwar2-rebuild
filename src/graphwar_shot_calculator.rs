@@ -865,8 +865,8 @@ mod denom_truth_tests {
 // 旧分段图见 fixtures/f3_heavy2_segments.tsv。指针字段由构造器 0x51eb90
 // 的复制顺序和评分器 0x51a750 的调用实参共同确定。
 use crate::graphwar_function_manager::GraphwarFunctionData;
-use crate::graphwar_life_manager::{GraphwarLifeData, Status};
-use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, PlanePos};
+use crate::graphwar_life_manager::GraphwarLifeData;
+use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, PosDef};
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::GraphwarTurnData;
 use std::collections::HashSet;
@@ -980,7 +980,7 @@ pub fn mask_allows(mask: &[u8], x: f64, y: f64) -> bool {
 impl ShotPath {
     /// 0x3c4030..0x3c43e6。二分保留靠近射手的端点，随后只扫到远端边界。
     /// 未命中时这里的最小距离可能大于整条轨迹的最近距离。
-    fn probe(&self, target: u32, [x, y, radius]: PlanePos) -> GraphwarShotResult {
+    fn probe(&self, target: u32, PosDef { pos_x: x, pos_y: y, radius }: PosDef) -> GraphwarShotResult {
         let (near, far) = if self.flip { (x + radius, x - radius) } else { (x - radius, x + radius) };
         let before = |a, b| if self.flip { a > b } else { a < b };
         let mut lo = 0;
@@ -1045,7 +1045,7 @@ impl GraphwarShotCalculator {
         let mut paths = Vec::new();
         for owner in active {
             let Some(function) = cfg.functions.lock().unwrap().get_function(owner) else { continue };
-            let Some([x, y, _]) = cfg.positions.lock().unwrap().positions.get(&owner).copied() else { continue };
+            let Some(PosDef { pos_x: x, pos_y: y, .. }) = cfg.positions.lock().unwrap().get_position(owner) else { continue };
             let Some(team) = cfg.teams.lock().unwrap().get_team(owner) else { continue };
             let flip = team == GraphwarTeam::Team2;
             let points = Self::calculate_function(&function, flip, mode, x, y, cfg.step);
@@ -1077,8 +1077,8 @@ impl GraphwarShotCalculator {
         for path in &paths {
             let positions = cfg.positions.lock().unwrap();
             let life = cfg.life.lock().unwrap();
-            for (&target, &pos) in &positions.positions {
-                if target != path.owner && life.status(target) == Some(Status::Alive) {
+            for (&target, &pos) in positions.get_all_positions() {
+                if target != path.owner && life.get_alive(target) == Some(true) {
                     contacts.push(path.probe(target, pos));
                 }
             }

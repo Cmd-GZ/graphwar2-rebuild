@@ -17,7 +17,7 @@ use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_state_manager::ShotResult;
-use gw2_rebuild::graphwar_life_manager::{LifeState, Status};
+use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
@@ -139,18 +139,18 @@ fn real_captured_inputs_reproduce_future_ticks_and_exact_bucket_commit() {
         if let Some(target) = case["target_id"].as_i64() {
             let expected_death = case["observed_wire"]["death_tick"].as_u64().unwrap() as u32;
             assert_eq!(messages(&wire, "LifeQueuedDeath")[0]["tick"], expected_death);
-            assert_eq!(game.life().get_alive(target as u32), 1);
+            assert_eq!(game.life().get_alive(target as u32), Some(true));
             assert_eq!(game.life().get_death_tick(target as u32), None);
             for current in tick + 1..expected_death {
                 assert!(messages(&game.handle_tick(i64::from(current)), "LifeInfo").is_empty());
             }
-            assert_eq!(game.life().get_alive(target as u32), 1);
+            assert_eq!(game.life().get_alive(target as u32), Some(true));
             let due = game.handle_tick(i64::from(expected_death));
             assert_eq!(
                 messages(&due, "LifeInfo"),
                 vec![serde_json::json!({"entity_id": target, "alive": false})]
             );
-            assert_eq!(game.life().get_alive(target as u32), 0);
+            assert_eq!(game.life().get_alive(target as u32), Some(false));
             assert_eq!(game.life().get_death_tick(target as u32), Some(expected_death));
             assert!(messages(&game.handle_tick(i64::from(expected_death)), "LifeInfo").is_empty());
         } else {
@@ -407,14 +407,14 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     let positions = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
     // Shot 10 goes +x from (-10, 0), hits victim 30 at (-5, 0) (I~500), then obstacle at (0, 0) (I~900).
     // Shot 20 goes -x from (10, 4), hits obstacle at (5, 4) (I~400) earlier than shot 10's hole!
-    positions.borrow().set_position(10, [-10.0, 0.0, 0.5]);
-    positions.borrow().set_position(20, [10.0, 4.0, 0.5]);
-    positions.borrow().set_position(30, [-5.0, 0.0, 0.5]);
+    positions.borrow().set_position(10, [-10.0, 0.0, 0.5].into());
+    positions.borrow().set_position(20, [10.0, 4.0, 0.5].into());
+    positions.borrow().set_position(30, [-5.0, 0.0, 0.5].into());
 
     let mut life = LifeState::default();
-    life.set(10, Status::Alive, None);
-    life.set(20, Status::Alive, None);
-    life.set(30, Status::Alive, None);
+    life.set(10, true, None);
+    life.set(20, true, None);
+    life.set(30, true, None);
 
     container.borrow_mut().add_module(Rc::new(RefCell::new(GraphwarTickHandler::default())));
     let functions = GraphwarFunctionManager::new(Rc::clone(&queue), Rc::downgrade(&container));

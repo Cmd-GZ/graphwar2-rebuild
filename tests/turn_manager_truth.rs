@@ -212,7 +212,7 @@ impl Rig {
             probe.rotate(
                 |sid| {
                     checks.push(sid);
-                    self.life.borrow().get_alive(sid) == 1
+                    self.life.borrow().get_alive(sid) == Some(true)
                 },
                 |_, _| {},
             );

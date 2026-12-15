@@ -2,7 +2,7 @@
 //! Real client and server containers register GraphwarTurnManager directly.
 
 use crate::events::Event;
-use crate::graphwar_life_manager::{is_alive_byte, LifeState, Status, MISSING_STATE};
+use crate::graphwar_life_manager::{is_alive_byte, LifeState, MISSING_STATE};
 use crate::graphwar_turn_manager::{TurnMode, SUBSCRIBED_EVENTS};
 use std::collections::BTreeMap;
 
@@ -539,13 +539,8 @@ impl TurnProbe {
 /// 表里没有记录时返回 [`MISSING_STATE`]（= 2，`0x454950` 查不到时的返回值），
 /// 于是它和"死"一样不可开火（`docs/98` §1.3）。
 pub fn life_state_of(life: &LifeState) -> impl Fn(i64) -> u8 + '_ {
-    move |soldier_id: i64| match u32::try_from(soldier_id)
-        .ok()
-        .and_then(|id| life.status(id))
-    {
-        Some(Status::Alive) => 1,
-        Some(Status::Dead) => 0,
-        None => MISSING_STATE,
+    move |soldier_id| {
+        u32::try_from(soldier_id).ok().and_then(|id| life.get_alive(id)).map_or(MISSING_STATE, u8::from)
     }
 }
 
@@ -1692,8 +1687,8 @@ mod tests {
     #[test]
     fn life_state_adapter_maps_missing_to_two() {
         let mut life = LifeState::default();
-        life.set(5, Status::Alive, None);
-        life.set(6, Status::Dead, None);
+        life.set(5, true, None);
+        life.set(6, false, None);
         let f = life_state_of(&life);
         assert_eq!(f(5), 1);
         assert_eq!(f(6), 0);

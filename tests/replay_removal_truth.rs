@@ -6,7 +6,6 @@ use gw2_rebuild::_scaffold::replaydiff::{
     Batch, Inputs, Msg, Policy, Predictor, Replay, ReplayInput, ShotInput,
 };
 use gw2_rebuild::graphwar_effect_manager::EffectType;
-use gw2_rebuild::graphwar_life_manager::Status;
 use serde_json::{json, Value};
 
 fn replay(events: &[Value]) -> Replay {
@@ -150,7 +149,7 @@ fn original_room_removal_before_and_after_publication() {
             );
             assert_eq!(life_events(|t| conv.tick(t)), row["deaths"], "conv row {i}");
             if row["removed"].as_array().unwrap().contains(&json!(75)) {
-                assert_eq!(model.life().status(75), None);
+                assert_eq!(model.life().get_alive(75), None);
                 assert_eq!(model.entity_effects.get(75), None);
                 assert!(!conv.skin.contains_key(&75));
             }
@@ -193,7 +192,7 @@ fn same_tick_external_inputs_do_not_import_observed_results() {
     }
     assert_eq!(fixed.room.function_mode, "NormalFunction");
     assert_eq!(follow.room.function_mode, "DiffEqFunction");
-    assert_eq!(fixed.life().status(75), Some(Status::Alive));
+    assert_eq!(fixed.life().get_alive(75), Some(true));
     assert_eq!(fixed.entity_effects.get(75), Some(EffectType::Ash));
     assert_eq!(
         updates.before(11).collect::<Vec<_>>(),
@@ -244,14 +243,14 @@ fn setup_clears_old_identity_and_inherits_only_current_owner_skin() {
     let mut conv = ConvPredictor::from_inputs(&setup);
     let soldier = model.soldiers.iter().find(|s| s.id == 75).unwrap();
     assert_eq!((soldier.x, soldier.y, soldier.radius), (1., 2., 0.25));
-    assert_eq!(model.life().status(75), Some(Status::Alive));
+    assert_eq!(model.life().get_alive(75), Some(true));
     assert_eq!(model.entity_effects.get(75), Some(EffectType::Death));
     assert_eq!(model.entity_effects.get(76), Some(EffectType::Spark));
     assert_eq!(conv.skin[&76], "target");
     model.handle_entity_removed(76);
     conv.apply_input(&ReplayInput::Removed(76));
     assert!(!model.teams.contains_key(&76) && !model.is_target(76));
-    assert_eq!(model.life().status(76), None);
+    assert_eq!(model.life().get_alive(76), None);
     assert!(!conv.skin.contains_key(&76));
     assert_eq!(model.soldiers.len(), 1);
     assert_eq!(conv.soldiers.len(), 1);

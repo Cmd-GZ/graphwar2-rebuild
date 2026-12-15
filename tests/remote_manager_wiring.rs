@@ -17,7 +17,7 @@ use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_graphics_manager::{GraphwarGraphicsManager, GraphicsKind};
-use gw2_rebuild::graphwar_life_manager::{LifeState, MISSING_STATE};
+use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{
     AxisMode, FunctionMode, GraphwarModeManager, TimeMode,
 };
@@ -186,7 +186,7 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     );
     {
         let pos = container.borrow().get_module::<GraphwarPlanePosManager>().unwrap();
-        assert_eq!(pos.borrow().get_position(230), Some([-5.25, -2.5, 0.5]));
+        assert_eq!(pos.borrow().get_position(230), Some([-5.25, -2.5, 0.5].into()));
     }
     let pos_events = host.event_queue().borrow_mut().drain_payload_events();
     assert_eq!(
@@ -227,10 +227,10 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     {
         let life = container.borrow().get_module::<LifeState>().unwrap();
         let life = life.borrow();
-        assert_eq!(life.get_alive(230), 1);
+        assert_eq!(life.get_alive(230), Some(true));
         assert_eq!(life.get_death_tick(230), None);
         assert!(life.is_death_queued(230));
-        assert_eq!(life.get_alive(231), 0);
+        assert_eq!(life.get_alive(231), Some(false));
         assert_eq!(life.get_death_tick(231), Some(1200));
     }
     let _ = host.event_queue().borrow_mut().drain_entries();
@@ -564,7 +564,7 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
     );
     {
         let life = container.borrow().get_module::<LifeState>().unwrap();
-        assert_eq!(life.borrow().get_alive(50), MISSING_STATE);
+        assert_eq!(life.borrow().get_alive(50), None);
         assert_eq!(life.borrow().get_death_tick(50), None);
     }
     assert!(host.event_queue().borrow().is_empty(), "guarded LifeInfo must emit nothing");

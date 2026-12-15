@@ -34,10 +34,11 @@
 //!
 //! ```text
 //! Rc<RefCell<GraphwarEffectManager>>              ; 分配 0x60 = 0x18 头 + 0x48 值
+//!   值 +0x00 : Weak<RefCell<GraphwarEffectManager>>
 //!   值 +0x08 : Rc<RefCell<GraphwarEventQueue>>     ; 广播出口（add_event 的 x0 = +0x18）
 //!   值 +0x10 : Weak<RefCell<GraphwarModuleContainer>>   ; tick 里取值用
-//!   值 +0x18 : HashMap<u32 /*effect_id*/, EffectData>   ; RawTable 0x20 + RandomState 0x10
-//! EffectData = { pos_x: f64, pos_y: f64, start_tick: u32, effect_type: u8 }  ; 0x18 字节
+//!   值 +0x18 : HashMap<u32 /*effect_id*/, EffectState>   ; RawTable 0x20 + RandomState 0x10
+//! EffectState = { pos_x: f64, pos_y: f64, start_tick: u32, effect_type: u8 }  ; 0x18 字节
 //! ```
 //!
 //! 表项步长 **0x20**：键 `u32` 在 +0、值在 +8（`HashMap::insert` 的
@@ -48,7 +49,7 @@
 //! 形参顺序（ARM64 寄存器实测）：`add_effect(&self, effect_id: u32 /*w1*/,
 //! pos: &(f64, f64) /*x2*/, effect_type: u8 /*w3*/, start_tick: u32 /*w4*/)`。
 //!
-//! 1. `HashMap::insert(&mut self.effects, effect_id, EffectData{…})`（`0x40bb64`）；
+//! 1. `HashMap::insert(&mut self.effects, effect_id, EffectState{…})`（`0x40bb64`）；
 //! 2. 组装 `GraphwarEvent`（72 字节，`0x40bb80`–`0x40bb90`）：
 //!    `+0x00` = `0x800000000000002C` = **判别值 44 = `EffectInfo`**，
 //!    `+0x08/+0x10` = `pos_x/pos_y`（f64），`+0x18` = `effect_id`，
@@ -63,39 +64,28 @@
 //! ```text
 //! now = get_module_wk(self + 0x10)?.borrow()[+0x58] as u32     ; 当前 tick
 //! for (effect_id, data) in effects:
-//!     if data.start_tick + 3600 <= now {  删除该项（ctrl 置 EMPTY，items -= 1） }
+//!     if data.start_tick.wrapping_add(3600) <= now { 删除该项，更新控制字节与计数 }
 //! ```
 //!
 //! * `+3600` 是立即数 `add w0, w0, #0xe10`（`0x40bea4`）；
-//! * 被比较的字段是**值里的 `start_tick`**（`ldur w0, [base+0x18]`，键在 `base+0`）——
-//!   容易看错成键，`0x40bea0` 那条 `ldur` 的位移是 `值基址 + 0x18`，见 §2 的表项布局；
+//! * 桶首是键，桶 +8 是值，桶 +24 是 `start_tick`（值 +16）。Linux `0x519e6c`
+//!   读取桶尾前八字节处的 u32，Android `0x40bea0` 读取相同字段。
+//! * `0x519e73..0x519e75` 按无符号数比较。加法在 u32 内回绕。
 //! * 删除只动表和 `items` 计数，**不发任何事件**（`tick` 里没有 `add_event`）。
 //!
-//! 3600 tick ÷ 60 Hz = **60 秒**。这是**登记记录**的寿命（迟到的客户端仍能查表），
-//! **不是**绘制时长：绘制固定 60 tick（`effect_drawer.rs`，`docs/16` §18）。
+//! 按 60 Hz，登记记录的寿命为 60 秒。绘制的过期判据另见 `effect_drawer.rs`。
+//! 此管理器只订阅时钟，连接时没有补发这些登记记录的回调。
 //!
 //! ## 5. 死亡时发哪个特效：**不在这里**（观测）
 //!
-//! `add_effect` 的 `effect_type` 是**入参**，本模块不做任何判定。`EffectInfo` 的
-//! 生产点全库只有三处（`movk #0x8000,lsl #48` 的 44 立即数扫描）：
+//! `add_effect` 接受调用方选定的类型。Linux `0x441fd0` 的四个调用点见
+//! `tools/value_sites.py`，Android 独立入口见 `0x40bb20`。
 //!
-//! | 生产点 | 内容 | 等级 |
-//! |---|---|---|
-//! | `add_effect` 自己（`0x40bb84`） | 由调用方给类型 | 逐位 |
-//! | `GraphwarGameStateManager::execute_results`（**内联** `add_effect`）× 2 | 见下 | 逐位 |
-//! | `effect_drawer` / `audio_control` | 只**消费**，不生产 | 观测 |
-//!
-//! `execute_results` 的两处（arm64 `0x4a89ec`、`0x4a8cb0`）分别给：
-//!
-//! * **`effect_type = 0`（`ExplosionEffect`），`effect_id` = 一个自增计数器**
-//!   （`ldxr/stxr` 原子加一）⇒ 弹道停止/命中的爆炸；
-//! * **`effect_type = entity_effect_map[entity_id]`，`effect_id = entity_id`**
-//!   ⇒ 死亡特效**照抄这个实体登记过的实体特效**（`GraphwarEntityEffectManager` 的
-//!   `HashMap<u32, EffectType>`，键步长 8 的查表在 `0x4a8b8c`–`0x4a8c50`）。
-//!   **查不到就一条都不发**（`0x4a8c38` 分支直接跳过 `add_event`）。
-//!
-//! ⇒ **`AshEffect` 与 `DeathEffect` 的分界不在死亡那一刻**，而在实体出生时登记的
-//! `EntityEffectInfo` 上。详见 `graphwar_entity_effect_manager.rs` §5。
+//! * `execute_results` 先为爆炸分配 ID（`0x472930 → 0x472977`）。死亡效果按实体号
+//!   查类型（Android `0x4a8b8c..0x4a8c50`），查不到则略过。命中后另取新 ID
+//!   （Linux `0x472d9f → 0x472de7`，事件载荷 `0x472e1a`）。
+//! * `handle_entity_removed_event` 的存活士兵处理使用 `Death`（`0x476cd1`）。
+//! * 客户端远程事件入口 `0x3e3bba` 保存收到的记录。
 //!
 //! ## 6. `EffectType` 的四个判别值（逐位）
 //!
@@ -115,13 +105,12 @@
 //! `graphwar_audio_control` 用 `0/1/2` 分别选 `explosion/squash/spark.mp3`，
 //! 两条独立证据互补 ⇒ 0..3 就是枚举声明顺序。
 //!
-//! ## 7. 未知
+//! ## 7. 跨平台依据
 //!
-//! * `new` 的两个不透明字段（值 `+0x00` 那 8 字节）没解出来；
-//! * `tick` 取的模块（`get_module_wk::h4ae2b3f89e2f8a81`）只知**读 `+0x58` 当 tick**，
-//!   具体是哪个模块**推断**为 `GraphwarTickHandler`（同一 monomorphization 被
-//!   `game_recorder` / `turn_manager` / `function_manager` / `gsm` 共用，全是需要
-//!   「当前 tick」的地方），`module_container` 按 `TypeId` 取，常量不在符号里。
+//! 〔观测〕`tools/value_tables_oracle.py` 在模块表中登记 GraphwarTickHandler，再走
+//! 原版订阅回调。只给非空表读取时钟值，事件载荷与时钟相反时仍按时钟判定。
+//! 〔观测〕Mac 的类型名 `EffectState` 与绘制层的 `effect_drawer::EffectData` 各有
+//! 自己的插入特化。〔推断〕下方字段名按 EffectInfo 命名，原声明拼法未知。
 
 use std::collections::HashMap;
 
@@ -145,7 +134,7 @@ pub enum EffectType {
     /// 弹道停止 / 命中处的爆炸。`execute_results` 里用自增 id 的那条。
     #[serde(rename = "ExplosionEffect")]
     Explosion = 0,
-    /// 士兵死亡。**只有在实体登记过 `DeathEffect` 时才会出现**（见 §5）。
+    /// 士兵死亡。正常结算时按登记类型选择，移除所有者时可直接生成（见 §5）。
     #[serde(rename = "DeathEffect")]
     Death = 1,
     /// 火花（靶子等实体的默认效果）。
@@ -184,7 +173,8 @@ pub const EFFECT_LIFETIME_TICKS: u32 = 3600;
 
 /// 一条特效的登记内容（`HashMap` 的值，`0x18` 字节；键是 `effect_id`）。
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct EffectData {
+#[repr(C)]
+pub struct EffectState {
     pub pos_x: f64,
     pub pos_y: f64,
     /// `EffectInfo.start_tick`。`tick` 用它判超期。
@@ -222,10 +212,14 @@ pub struct GraphwarEffectManager {
     self_weak: Weak<RefCell<Self>>,
     event_queue: Rc<RefCell<GraphwarEventQueue>>,
     container: Weak<RefCell<GraphwarModuleContainer>>,
-    effects: HashMap<u32, EffectData>,
+    effects: HashMap<u32, EffectState>,
 }
 
 const _: () = {
+    assert!(std::mem::size_of::<EffectState>() == 24);
+    assert!(std::mem::offset_of!(EffectState, pos_y) == 8);
+    assert!(std::mem::offset_of!(EffectState, start_tick) == 16);
+    assert!(std::mem::offset_of!(EffectState, effect_type) == 20);
     assert!(std::mem::size_of::<GraphwarEffectManager>() == 72);
     assert!(std::mem::offset_of!(GraphwarEffectManager, effects) == 0x18);
 };
@@ -263,8 +257,11 @@ impl GraphwarEffectManager {
             crate::graphwar_tick_handler::GraphwarTickHandler,
         >(&self.container)
         .unwrap();
-        let now = clock.borrow().current_tick();
-        self.tick_at(now);
+        let clock = clock.borrow();
+        // 0x519dc3 空表跳过，0x519e6c..0x519e75 是 u32 回绕加和无符号比较。
+        self.effects.retain(|_, state| {
+            state.start_tick.wrapping_add(EFFECT_LIFETIME_TICKS) > clock.current_tick()
+        });
     }
 
     /// 登记一条特效并广播 `EffectInfo`（arm64 `0x40bb20`，模块文档 §3）。
@@ -279,7 +276,7 @@ impl GraphwarEffectManager {
     ) {
         self.effects.insert(
             effect_id,
-            EffectData {
+            EffectState {
                 pos_x: pos.0,
                 pos_y: pos.1,
                 start_tick,
@@ -310,7 +307,7 @@ impl GraphwarEffectManager {
     }
 
     /// 查表（`tick` 与测试用）。
-    pub fn get(&self, effect_id: u32) -> Option<&EffectData> {
+    pub fn get(&self, effect_id: u32) -> Option<&EffectState> {
         self.effects.get(&effect_id)
     }
 
@@ -321,36 +318,6 @@ impl GraphwarEffectManager {
 
     pub fn is_empty(&self) -> bool {
         self.effects.is_empty()
-    }
-
-    /// 扫表、删掉 `start_tick + 3600 <= now` 的记录（arm64 `0x40bdd4`，§4）。
-    ///
-    /// **不发事件**，只回收。返回被删掉的 `effect_id`（按 `HashMap` 迭代序，
-    /// 原版同样是 `HashMap` 迭代序 ⇒ 不可复现，别写成排序）。
-    pub fn tick_at(&mut self, now: u32) -> Vec<u32> {
-        let mut dead: Vec<u32> = Vec::new();
-        for (&id, d) in self.effects.iter() {
-            // 原版是 u32 加法（`add w0, w0, #0xe10`）⇒ 用 wrapping，避免调试构建 panic。
-            if d.start_tick.wrapping_add(EFFECT_LIFETIME_TICKS) <= now {
-                dead.push(id);
-            }
-        }
-        for id in &dead {
-            self.effects.remove(id);
-        }
-        dead
-    }
-
-    /// `tick_event` 的处理（**唯一**订阅的处理器）：判别值必须是 0（`tick_event`），
-    /// 否则原版走 `explicit panic` 那一支——本层返回 `Err(())`。
-    ///
-    /// 语义 = 扫表回收（[`Self::tick`]，arm64 `0x40bdd4`）+ **不发事件**
-    /// （模块文档 §4：`tick` 体内没有 `add_event`）。`now` 取事件的 `+0x08`。
-    pub fn handle_tick_event(&mut self, tag: u16, now: u32) -> Result<Vec<u32>, ()> {
-        if tag != Event::TickEvent.wire_tag() {
-            return Err(());
-        }
-        Ok(self.tick_at(now))
     }
 
     /// 仅供独立测试取走私有队列。
@@ -382,26 +349,29 @@ mod event_flow_tests {
         assert_eq!(m.outbox_len(), 0);
     }
 
-    /// 发方向：`add_effect` 发 `EffectInfo`(44)；`tick` / `handle_tick_event` **不发**。
+    /// `add_effect` 发 `EffectInfo`(44)，订阅回调依赖时钟，不另发事件。
     #[test]
     fn add_effect_emits_but_tick_does_not() {
-        let mut m = GraphwarEffectManager::default();
+        let queue = Rc::default();
+        let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
+        let c = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        let clock = Rc::new(RefCell::new(crate::graphwar_tick_handler::GraphwarTickHandler::default()));
+        c.borrow_mut().add_module(clock.clone());
+        let manager = GraphwarEffectManager::new(&mut handler, queue.clone(), Rc::downgrade(&c));
+        let mut m = manager.borrow_mut();
         m.add_effect(9006, (1.5, -2.5), EffectType::Death, 100);
-        assert_eq!(m.take_outbox(), vec![Event::EffectInfo]);
+        assert_eq!(queue.borrow_mut().drain_tags(), vec![Event::EffectInfo]);
         assert_eq!(Event::EffectInfo.wire_tag(), 44);
         // 读回写进去的值
         let info = m.last_effect_info(9006).expect("刚写进去的特效");
         assert_eq!((info.effect_id, info.pos_x, info.pos_y, info.start_tick), (9006, 1.5, -2.5, 100));
-        // 没到期：一条也不回收，也不发
-        let _ = m.take_outbox();
-        assert_eq!(m.handle_tick_event(Event::TickEvent.wire_tag(), 3699), Ok(vec![]));
-        assert_eq!(m.outbox_len(), 0, "tick 不发事件（模块文档 §4）");
-        assert!(m.get(9006).is_some());
-        // 到期：回收（start_tick + 3600 <= now）
-        assert_eq!(m.handle_tick_event(Event::TickEvent.wire_tag(), 3700), Ok(vec![9006]));
-        assert!(m.get(9006).is_none());
-        assert_eq!(m.outbox_len(), 0, "回收也不发事件");
-        // 判别值不对 ⇒ Err（原版 explicit panic 那支）
-        assert_eq!(m.handle_tick_event(1, 9999), Err(()));
+        drop(m);
+        for (now, payload, remains) in [(3699, u32::MAX, true), (3700, 0, false)] {
+            clock.borrow_mut().current_tick = now;
+            queue.borrow_mut().add_event(QueuedEvent::TickEvent { current_tick: payload });
+            assert_eq!(handler.process_events(), vec![Event::TickEvent]);
+            assert_eq!(manager.borrow().get(9006).is_some(), remains);
+            assert!(queue.borrow().is_empty());
+        }
     }
 }

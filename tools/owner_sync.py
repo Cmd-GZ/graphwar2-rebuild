@@ -159,7 +159,7 @@ def sample(linux, vm, arch, image=None):
     return rows
 
 
-class WindowsTeam:
+class WindowsData:
     """Run named data methods at preferred image base, stubbing only TLS access."""
     def __init__(self):
         from unicorn import Uc, UC_ARCH_X86, UC_MODE_64, x86_const as x86
@@ -169,7 +169,14 @@ class WindowsTeam:
         names = win_names.named_functions(win_names.PE(DEFAULT_DLL), False)
         require(any('16GraphwarTeamData3new' in n for n in names[0x1800cd770]) and
                 any('20GraphwarPlanePosData3new' in n for n in names[0x1800cd770]) and
-                any('16GraphwarTeamData8get_team' in n for n in names[0x1800cd7d0]), 'COFF')
+                any('16GraphwarTeamData8get_team' in n for n in names[0x1800cd7d0]) and
+                any('20GraphwarPlanePosData12get_position' in n for n in names[0x1800d9ac0]), 'COFF')
+        for pc, name in [(0x1800d9bb0, '20GraphwarPlanePosData17get_all_positions'),
+                         (0x18011aa40, '16GraphwarLifeData14get_death_tick'),
+                         (0x18011ab20, '16GraphwarLifeData16get_all_entities'),
+                         (0x18011ab60, '16GraphwarLifeData3new'),
+                         (0x18011ac30, '16GraphwarLifeData9get_alive')]:
+            require(any(name in n for n in names[pc]), f'COFF {name}')
         self.x86 = x86
         self.uc = uc = Uc(UC_ARCH_X86, UC_MODE_64)
         uc.mem_map(pe.image_base, (pe.size_of_image + 4095) & ~4095)
@@ -183,7 +190,7 @@ class WindowsTeam:
 
         def tls(uc, *_):
             sp = uc.reg_read(x86.UC_X86_REG_RSP)
-            require(self.rq(sp) == 0x1800cd786, 'unexpected TLS caller')
+            require(self.rq(sp) in (0x1800cd786, 0x18011ab80, 0x18011abb6), 'unexpected TLS caller')
             uc.reg_write(x86.UC_X86_REG_RAX, keys)
             uc.reg_write(x86.UC_X86_REG_RSP, sp + 8)
             uc.reg_write(x86.UC_X86_REG_RIP, self.rq(sp))
@@ -208,12 +215,17 @@ class WindowsTeam:
         require(self.free < self.end+0x20000, 'Windows scratch space')
         return p
 
-    def call(self, fn, key):
+    def call(self, fn, key, *, out=None):
         uc, x86 = self.uc, self.x86
         self.wq(self.sp, self.end)
         uc.reg_write(x86.UC_X86_REG_RSP, self.sp)
-        uc.reg_write(x86.UC_X86_REG_RCX, self.data)
-        uc.reg_write(x86.UC_X86_REG_RDX, key)
+        if out is None:
+            uc.reg_write(x86.UC_X86_REG_RCX, self.data)
+            uc.reg_write(x86.UC_X86_REG_RDX, key)
+        else:
+            uc.reg_write(x86.UC_X86_REG_RCX, out)
+            uc.reg_write(x86.UC_X86_REG_RDX, self.data)
+            uc.reg_write(x86.UC_X86_REG_R8, key)
         uc.emu_start(fn, self.end, count=10000)
         require(uc.reg_read(x86.UC_X86_REG_RIP) == self.end and
                 uc.reg_read(x86.UC_X86_REG_RSP) == self.sp+8, 'return')
@@ -224,7 +236,7 @@ class WindowsTeam:
 
 
 def compare_windows(linux, reference):
-    win = WindowsTeam()
+    win = WindowsData()
     for group in ('cascade', 'write'):
         for step in reference['Team', group]['steps']:
             seed_map(linux, win, win.data, 8,

@@ -55,11 +55,11 @@ impl GraphwarPathCalculator {
             let mut occupants = HashMap::new();
             for other in positions.get_all_positions() {
                 if let Some(p) = positions.get_position(other) {
-                    occupants.insert(((p[0] + p[0]) as i32, (p[1] + p[1]) as i32), other);
+                    occupants.insert(((p.pos_x + p.pos_x) as i32, (p.pos_y + p.pos_y) as i32), other);
                 }
             }
             let p = positions.get_position(id).expect("calculate_paths: missing position");
-            let origin = ((p[0] + p[0]) as i32, (p[1] + p[1]) as i32);
+            let origin = ((p.pos_x + p.pos_x) as i32, (p.pos_y + p.pos_y) as i32);
             let mut seen = HashSet::from([origin]);
             let mut stack = vec![origin];
             let mut reachable = Vec::new();
@@ -100,7 +100,7 @@ mod path_grid_tests {
     fn positions(points: &[(u32, f64, f64)]) -> Rc<RefCell<GraphwarPlanePosManager>> {
         let positions = GraphwarPlanePosManager::with_queue(Rc::new(RefCell::new(GraphwarEventQueue::new())));
         for &(id, x, y) in points {
-            positions.borrow().set_position(id, [x, y, 0.5]);
+            positions.borrow().set_position(id, [x, y, 0.5].into());
         }
         positions
     }

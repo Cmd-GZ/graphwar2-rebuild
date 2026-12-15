@@ -376,7 +376,7 @@ class RemoteDispatchOracle(emu.Emu):
             return ret
         self.hook(0x3c2120, hook_get_team)
 
-        # 0x3c64c0 GraphwarPlanePosManager::set_position(self, id: u32, pos: &[f64; 3])
+        # 0x3c64c0 GraphwarPlanePosManager::set_position (x86_64: PosDef via pointer)
         def hook_set_position(uc):
             eid = uc.reg_read(UC_X86_REG_RSI) & 0xffffffff
             p = uc.reg_read(UC_X86_REG_RDX)
@@ -573,7 +573,7 @@ class RemoteDispatchOracle(emu.Emu):
             return 0
         self.hook(0x441e30, hook_hm_u32_u8)
 
-        # 0x441fd0 HashMap<u32, EffectData>::insert (EffectInfo)
+        # 0x441fd0 HashMap<u32, EffectState>::insert (EffectInfo)
         def hook_hm_effect(uc):
             assert uc.reg_read(UC_X86_REG_RSI) == self.mgr_rc['GraphwarEffectManager'] + 0x30
             eid = uc.reg_read(UC_X86_REG_RDX) & 0xffffffff

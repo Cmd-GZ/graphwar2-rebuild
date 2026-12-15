@@ -11,7 +11,7 @@
 //!
 //! # 〇、先纠正任务书的一条前提（`AGENTS.md` §0.6 就地更正）
 //!
-//! 任务书 §1 写「它的**用途**其实从别处已知：`PlanePos` 的坐标换算（世界坐标 ↔ 像素）
+//! 任务书 §1 写「它的**用途**其实从别处已知：`PosDef` 的坐标换算（世界坐标 ↔ 像素）
 //! —— `GraphwarPlane` 的 `update_transform` 三实参就是它在管」。**这条是错的**，本轮证否：
 //!
 //! | 说法 | 实测 | 证据 |
@@ -148,12 +148,11 @@
 //! （`set_position` 0x3b81dc–0x3b81ec 只是解锁；`handle_entity_removed_event` 0x3b8828
 //! 之后直接解锁）⇒ 值是 **POD**（没有 `Vec` / `String` 那种 24 B 类型）。
 //!
-//! **值的语义（`推断`，两条依据）**：24 B POD 最可能是 `[f64; 3]`。① `set_position` 从
-//! `x2`/`rdx` 搬三份：arm64 `0x3b8184` `ldp d8,d9,[x2]` + `0x3b8188` `ldr d10,[x2,#0x10]`
-//! （`d` 寄存器 = 三个 f64）；② 事件载荷与**线格式** `PosInfo` 的字段逐一对应
-//! （`src/_scaffold/protocol.rs`：`{"PosInfo":{"entity_id":..,"pos_x":..,"pos_y":..,"radius":..}}`，
-//! 三个 f64 + 一个 id）⇒ 值 = `(pos_x, pos_y, radius)`。**缺的证据**：没有一处把这三份当
-//! f64 参与算术（全程只搬不算），所以"是不是 `[f64;3]` 而不是任意 24 B POD"**没有指令级铁证**。
+//! 〔观测〕八份 Mac 映像均有 `HashMap<u32, graphwar_plane_pos_manager::PosDef>` 的
+//! 插入和遍历实例。数据层返回 `Iter<u32, PosDef>`，管理器再将键收集成 Vec。
+//! 〔逐位〕`tools/value_tables_oracle.py` 核对三个 64 位字段，包括负零和 NaN 载荷。
+//! Android `0x3b8184/0x3b8188` 分别搬前两个和第三个双精度字。
+//! 〔推断〕按 PosInfo 与消费端将三个字段命名为 pos_x、pos_y、radius。原字段拼法未知。
 //!
 //! `GraphwarPlanePosData::new` 只在 DLL 里有独立副本（`0x1800cd770`），而且**被 LLVM 与
 //! `GraphwarTeamData::new` 合并成同一份**（两个型都是"空 HashMap"，代码逐字节相同）——这本身
@@ -166,7 +165,7 @@
 //! | 项 | 原版 | 本文件 | 档位 |
 //! |---|---|---|---|
 //! | 24 B / 3 字段布局 | 上表 | [`GraphwarPlanePosManager`]，`const` 硬闸 + 逐字段单测 | **观测**（三构建一致） |
-//! | 内层 48 B | 一张 `HashMap<u32, [f64;3]>` | [`GraphwarPlanePosData`]（单字段包一层，尺寸不变） | **观测** |
+//! | 内层 48 B | 一张 `HashMap<u32, PosDef>` | [`GraphwarPlanePosData`]（单字段包一层，尺寸不变） | **观测** |
 //! | `get_position` / `get_all_positions` / `set_position` / `handle_entity_removed_event` | 见 §一 | 数据读写时持锁，只有 `set_position` 解锁后发 26，删除不发事件 | **观测** |
 //! | `send_all_info_events` | 遍历所有键，逐个 `get_position` 后发 `PosInfo` | 同（顺序 = `HashMap` 迭代序，**不可依赖**） | **观测** |
 //! | **读表接口**（任务 41） | 原版没有；消费方直接用 `get_all_positions` 的散列序 | [`GraphwarPlanePosManager::get_all_positions_sorted`] / [`GraphwarPlanePosManager::positions_sorted`]（先调原版同名方法再按 id 排序，§八） | 我方补充（顺序口径差异） |
@@ -179,9 +178,9 @@
 //!
 //! | 项 | 档位 | 缺什么证据 |
 //! |---|---|---|
-//! | 值类型精确写法（`[f64;3]` vs `(f64,f64,f64)` vs `struct PlanePos{f64×3}`） | **推断**（24 B POD 是**观测**） | 没有任何一处读到字段名/算术；只能由线格式 `PosInfo` 反推 |
-//! | 三个 f64 的**语义**（`pos_x` / `pos_y` / `radius`？） | **推断** | 同上；`protocol.rs` 的字段名来自真实报文，但"表里存的就是这三个"没做点对点验证 |
-//! | `get_all_positions` 的**顺序** | **未知** | 就是 `RawTable` 的迭代序（散列序），原版没有排序调用；跨进程不确定。实机按表顺序绘制，诊断接口见 §8.2 |
+//! | 位置表的值 | **观测** | Mac 符号保留 `PosDef` 和 `RandomState`，插入与查询见 §四 |
+//! | 三个 f64 的含义 | **观测** | `tools/owner_sync.py` 逐位核对表与 PosInfo。源码字段名为推断 |
+//! | `get_all_positions` 的顺序 | **观测** | 依照本次散列表枚举。跨进程的排列未知，诊断接口见 §8.2 |
 //! | `PosInfo` 的**字段排布**（`{pos, id}` 还是 `{id, pos}`） | **观测**（`{pos@+8, id@+0x20}`，两架构一致） | — |
 //! | 谁调 `set_position` | **观测**：`graphwar_remote_event_handler`（x86 `0x3e2830` 内 `0x3e3347`）与 `0x465a70`（`locs` 投 `graphwar_level_generator.rs`）；全部 35 个 `get_position` 调用点在 §〇 已列 | — |
 //! | `+0x00` 弱自句柄**谁在用** | **观测**（`new` 里为两条订阅闭包各 `Weak::clone` 一次） | 管理器内部**没有**一处读它；"谁替它订阅"= 它自己（在 `new` 里） |
@@ -227,7 +226,7 @@
 //! **`0x4b2e32`（取表）与 `0x4b3130`（循环头）之间没有任何排序调用**：这一段共 5 条 `call`
 //! = `get_all_positions` 自己 + 1 条 `BuildHasher::hash_one`（`0x47dec0`，查 `map[i]` 用）
 //! + 3 条箭头绘制（`0x4b9a70`）；没有 `slice::sort*` / `sort_unstable*` 的调用点，
-//! 循环直接从 `Vec` 的第 0 个元素开始。⇒ **原版用散列序直接画**（与 §六"顺序未知"一致）。
+//! 循环直接从 `Vec` 的第 0 个元素开始。⇒ **原版用散列序直接画**（§六）。
 //!
 //! ## 8.2 我方接口（**原版没有这两个方法**）
 //!
@@ -237,7 +236,7 @@
 //! | 方法 | 返回 | 用途 |
 //! |---|---|---|
 //! | [`GraphwarPlanePosManager::get_all_positions_sorted`] | `Vec<u32>`（id 升序） | **键**的稳定顺序（原版 `get_all_positions` 的排序版） |
-//! | [`GraphwarPlanePosManager::positions_sorted`] | `Vec<(u32, PlanePos)>` | 按 id 返回位置和半径 |
+//! | [`GraphwarPlanePosManager::positions_sorted`] | `Vec<(u32, [f64; 3])>` | 按 id 返回位置和半径 |
 //!
 //! 两者都**先调原版同名方法再排序**（`get_all_positions()` / `get_position(id)`），
 //! 不是另开一条读 `HashMap` 的路——顺序是唯一被我方改动的量（`推断`不到，直接是口径差异）。
@@ -275,21 +274,38 @@ pub const ENTITY_REMOVED_EVENT_TAG: u16 = Event::EntityRemoved.wire_tag();
 ///
 pub const SUBSCRIBED: [&str; 2] = ["new_connection_event", "entity_removed_event"];
 
-/// 值类型：24 字节 POD（`观测`），语义按线格式读作 `(pos_x, pos_y, radius)`（**推断**，见 §四）。
-pub type PlanePos = [f64; 3];
+/// 位置表与迭代器共同使用的值类型。偏移见模块文档 §四。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[repr(C)]
+pub struct PosDef {
+    pub pos_x: f64,
+    pub pos_y: f64,
+    pub radius: f64,
+}
 
-// ---------------------------------------------------------------------------
-// 内层数据：48 字节 = 一张 HashMap（`观测`）
-// ---------------------------------------------------------------------------
+const _: () = {
+    assert!(std::mem::size_of::<PosDef>() == 24);
+    assert!(std::mem::offset_of!(PosDef, pos_y) == 8);
+    assert!(std::mem::offset_of!(PosDef, radius) == 16);
+};
 
-/// 原版 `GraphwarPlanePosData` —— **48 字节**，就是一张 `HashMap<u32, PlanePos>`。
-///
-/// 原版是 `type` 别名还是单字段 newtype **未知**（尺寸上二者相同：48 B），本文件用单字段
-/// 结构体，好处是可以在类型上挂方法名（`new` / `get_position` / `get_all_positions`）。
+impl From<[f64; 3]> for PosDef {
+    fn from([pos_x, pos_y, radius]: [f64; 3]) -> Self {
+        Self { pos_x, pos_y, radius }
+    }
+}
+
+impl From<PosDef> for [f64; 3] {
+    fn from(p: PosDef) -> Self {
+        [p.pos_x, p.pos_y, p.radius]
+    }
+}
+
+/// 48 字节。具名类型见 Mac 的 Mutex 实例与 Windows 独立方法。
 #[derive(Debug, Default, Clone)]
 pub struct GraphwarPlanePosData {
     /// `实体 id → (pos_x, pos_y, radius)`。
-    pub positions: HashMap<u32, PlanePos>,
+    pub positions: HashMap<u32, PosDef>,
 }
 
 impl GraphwarPlanePosData {
@@ -300,15 +316,13 @@ impl GraphwarPlanePosData {
     }
 
     /// `GraphwarPlanePosData::get_position`（DLL `0x1800d9ac0`；arm64 内联进 `manager` 同名方法）。
-    pub fn get_position(&self, id: u32) -> Option<PlanePos> {
+    pub fn get_position(&self, id: u32) -> Option<PosDef> {
         self.positions.get(&id).copied()
     }
 
-    /// `GraphwarPlanePosData::get_all_positions`（DLL `0x1800d9bb0`）：**键的集合**。
-    ///
-    /// 顺序 = `HashMap` 迭代序（散列序）；原版没有排序调用（§六）。
-    pub fn get_all_positions(&self) -> Vec<u32> {
-        self.positions.keys().copied().collect()
+    /// Windows 0x1800d9bb0 返回 40 B 迭代器。Mac 特化中保留键值对类型。
+    pub fn get_all_positions(&self) -> std::collections::hash_map::Iter<'_, u32, PosDef> {
+        self.positions.iter()
     }
 }
 
@@ -338,8 +352,8 @@ pub struct GraphwarPlanePosManager {
 const _: () = assert!(std::mem::size_of::<GraphwarPlanePosManager>() == MANAGER_SIZE);
 /// 原版 `GraphwarPlanePosData` 是 **48 字节**（= 一张 `HashMap`）。
 const _: () = assert!(std::mem::size_of::<GraphwarPlanePosData>() == DATA_SIZE);
-/// 48 = `HashMap<u32, [f64;3]>` 的固定尺寸（`RawTable` 32 + `RandomState` 16）。
-const _: () = assert!(std::mem::size_of::<HashMap<u32, PlanePos>>() == DATA_SIZE);
+/// 48 = `HashMap<u32, PosDef>` 的固定尺寸（`RawTable` 32 + `RandomState` 16）。
+const _: () = assert!(std::mem::size_of::<HashMap<u32, PosDef>>() == DATA_SIZE);
 /// 三个字段的偏移（`+0x00` / `+0x08` / `+0x10`）。
 const _: () = assert!(std::mem::offset_of!(GraphwarPlanePosManager, self_weak) == 0x00);
 const _: () = assert!(std::mem::offset_of!(GraphwarPlanePosManager, event_queue) == 0x08);
@@ -404,7 +418,7 @@ impl GraphwarPlanePosManager {
     }
 
     /// `get_position`（arm64 `0x3b7f58` / x86 `0x3c62b0`）：`data.lock().positions[id]`。
-    pub fn get_position(&self, id: u32) -> Option<PlanePos> {
+    pub fn get_position(&self, id: u32) -> Option<PosDef> {
         self.lock().get_position(id)
     }
 
@@ -413,7 +427,7 @@ impl GraphwarPlanePosManager {
     /// 逐指令对照（arm64）：`0x3b8180` 取 `M+0x10` → 加锁 → `0x3b81d8` `HashMap::insert` →
     /// 解锁（`0x3b81ec`）→ `0x3b8200` 取 `M+0x08`（队列）→ 写借用位 `0x3b820c` →
     /// 组载荷（pos, id）→ `0x3b8234` `add_event`。**先解锁再发**，本函数同序。
-    pub fn set_position(&self, id: u32, pos: PlanePos) {
+    pub fn set_position(&self, id: u32, pos: PosDef) {
         {
             let mut data = self.lock();
             data.positions.insert(id, pos);
@@ -427,7 +441,7 @@ impl GraphwarPlanePosManager {
     /// 就是**照这个原序**画的（§8.1：`0x4b2e32` 之后直接 `0x4b3135 mov r15d,[rcx]`）。
     /// 需要可复现的绘制顺序时用 [`Self::get_all_positions_sorted`]。
     pub fn get_all_positions(&self) -> Vec<u32> {
-        self.lock().get_all_positions()
+        self.lock().get_all_positions().map(|(&id, _)| id).collect()
     }
 
     /// **我方补充**（原版没有这个方法）：`get_all_positions` 的**稳定顺序**版本 —— id 升序。
@@ -439,14 +453,14 @@ impl GraphwarPlanePosManager {
         ids
     }
 
-    /// **我方补充**：按 id 升序的 `(id, (pos_x, pos_y, radius))` 快照 —— 绘制侧唯一的读表入口。
+    /// **我方补充**：按 id 升序的 `(id, (pos_x, pos_y, radius))` 快照，供探针和宿主取快照。
     ///
     /// 形状照原版 `draw` 的循环（`get_all_positions` → 逐 id `get_position`，§8.1），
     /// 只是**先排序**：`0x4b314b` 那个 `None 就跳过` 的分支在这里是 `filter_map`。
-    pub fn positions_sorted(&self) -> Vec<(u32, PlanePos)> {
+    pub fn positions_sorted(&self) -> Vec<(u32, [f64; 3])> {
         self.get_all_positions_sorted()
             .into_iter()
-            .filter_map(|id| self.get_position(id).map(|pos| (id, pos)))
+            .filter_map(|id| self.get_position(id).map(|pos| (id, pos.into())))
             .collect()
     }
 
@@ -469,7 +483,7 @@ impl GraphwarPlanePosManager {
     }
 
     /// 0x3c65ad。每个事件保存写入当时的坐标，稍后同一实体被覆盖也不影响先前事件。
-    fn emit_pos_info(&self, entity_id: u32, [pos_x, pos_y, radius]: PlanePos) {
+    fn emit_pos_info(&self, entity_id: u32, PosDef { pos_x, pos_y, radius }: PosDef) {
         self.event_queue.borrow_mut().add_event(QueuedEvent::PosInfo {
             entity_id,
             pos_x,
@@ -503,15 +517,15 @@ mod tests {
         );
     }
 
-    /// 内层 48 字节 = 一张 `HashMap<u32, [f64;3]>`（`观测`，`ArcInner` 分配常量 `0x48`）。
+    /// 内层 48 字节 = 一张 `HashMap<u32, PosDef>`（`观测`，`ArcInner` 分配常量 `0x48`）。
     #[test]
     fn inner_data_is_one_hashmap_of_48_bytes() {
         assert_eq!(size_of::<GraphwarPlanePosData>(), 48);
         assert_eq!(offset_of!(GraphwarPlanePosData, positions), 0);
-        assert_eq!(size_of::<HashMap<u32, PlanePos>>(), 48);
+        assert_eq!(size_of::<HashMap<u32, PosDef>>(), 48);
         // 桶步长 32 = key(4 → 补到 8) + value(24)，与 arm64 `lsl #5` / x86 `shl r10,5` 一致。
-        assert_eq!(size_of::<(u32, PlanePos)>(), 32);
-        assert_eq!(size_of::<PlanePos>(), 24, "值 24 字节（三个 f64，`推断`）");
+        assert_eq!(size_of::<(u32, PosDef)>(), 32);
+        assert_eq!(size_of::<PosDef>(), 24, "值 24 字节（三个 f64，`推断`）");
     }
 
     /// 事件 tag 的两条硬数字：发 26、收 14（`观测`，见文件头 §三）。
@@ -545,15 +559,15 @@ mod tests {
         assert_eq!(m.get_position(7), None);
         assert!(m.get_all_positions().is_empty());
 
-        m.set_position(7, [1.5, -2.5, 0.5]);
-        assert_eq!(m.get_position(7), Some([1.5, -2.5, 0.5]));
+        m.set_position(7, [1.5, -2.5, 0.5].into());
+        assert_eq!(m.get_position(7), Some([1.5, -2.5, 0.5].into()));
         assert_eq!(m.get_all_positions(), vec![7]);
         // set_position 发一条 PosInfo
         assert_eq!(queue.borrow().len(), 1);
 
         // 覆盖同一格：不新增条目，仍发一条
-        m.set_position(7, [0.0, 1.0, 2.0]);
-        assert_eq!(m.get_position(7), Some([0.0, 1.0, 2.0]));
+        m.set_position(7, [0.0, 1.0, 2.0].into());
+        assert_eq!(m.get_position(7), Some([0.0, 1.0, 2.0].into()));
         assert_eq!(m.get_all_positions().len(), 1);
         assert_eq!(queue.borrow().len(), 2);
 
@@ -583,7 +597,7 @@ mod tests {
     /// 这条测试钉住"**排序后的读法与插入序无关**"，并且排序后 id 与自己的三份 f64 不错位。
     #[test]
     fn sorted_read_is_independent_of_insertion_order() {
-        let pairs: [(u32, PlanePos); 6] = [
+        let pairs: [(u32, [f64; 3]); 6] = [
             (9, [9.0, 0.5, 1.0]),
             (2, [2.0, 0.5, 1.0]),
             (7, [7.0, 0.5, 1.0]),
@@ -598,10 +612,10 @@ mod tests {
         let backward = new_manager();
         // 正序插入 vs 逆序插入（同一批 6 对，一个字符都没差）
         for &(id, pos) in &pairs {
-            forward.borrow().set_position(id, pos);
+            forward.borrow().set_position(id, pos.into());
         }
         for &(id, pos) in pairs.iter().rev() {
-            backward.borrow().set_position(id, pos);
+            backward.borrow().set_position(id, pos.into());
         }
 
         // ① 两个顺序插入 ⇒ 稳定读法完全一致（id 升序 = 1..9 里那 6 个）

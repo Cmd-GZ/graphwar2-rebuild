@@ -5,7 +5,7 @@ use gw2_rebuild::graphwar_function_evolutionator::{
     Evaluation, GraphwarFunctionEvolutionator, Individual, VarMode,
 };
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionData;
-use gw2_rebuild::graphwar_life_manager::{GraphwarLifeData, Status};
+use gw2_rebuild::graphwar_life_manager::GraphwarLifeData;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosData;
 use gw2_rebuild::graphwar_shot_calculator::{GraphwarShotCalculator, GraphwarShotResult};
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
@@ -86,14 +86,14 @@ impl Case {
             .map(|&(tag, value)| Token::from_parts(Function::ALL[tag as usize], value))
             .collect();
         for &(id, x, y, r, team) in &self.units {
-            pos.positions.insert(id, [x, y, r]);
+            pos.positions.insert(id, [x, y, r].into());
             if let Some(t) = team {
                 teams.insert(id, GraphwarTeam::from_byte(t).unwrap());
             }
             if self.dead.contains(&id) {
-                life.set(id, Status::Dead, Some(42));
+                life.set(id, false, Some(42));
             } else if !self.missing.contains(&id) {
-                life.set(id, Status::Alive, None);
+                life.set(id, true, None);
             }
         }
         if self.simultaneous {

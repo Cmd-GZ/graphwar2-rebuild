@@ -89,7 +89,7 @@ fn owner_snapshots_and_notifications() {
             ),
             "PlanePos" => positions
                 .borrow()
-                .set_position(id, <[u64; 3]>::try_from(args).unwrap().map(f64::from_bits)),
+                .set_position(id, <[u64; 3]>::try_from(args).unwrap().map(f64::from_bits).into()),
             _ => unreachable!(),
         };
         for row in &case.initial {
@@ -150,10 +150,7 @@ fn owner_snapshots_and_notifications() {
                     "Player" => vec![u64::from(players.borrow().connection_of(id).unwrap())],
                     "Soldier" => vec![u64::from(soldiers.borrow().owner_of(id).unwrap())],
                     "Team" => vec![u64::from(teams.borrow().get_team(id).unwrap().as_byte())],
-                    "PlanePos" => positions
-                        .borrow()
-                        .get_position(id)
-                        .unwrap()
+                    "PlanePos" => <[f64; 3]>::from(positions.borrow().get_position(id).unwrap())
                         .map(f64::to_bits)
                         .to_vec(),
                     _ => unreachable!(),
@@ -187,8 +184,8 @@ fn team_lock_covers_publication_but_position_lock_ends_before_it() {
         Some(GraphwarTeam::Team2)
     );
     let pos = [7., 3., 2.];
-    assert!(catch_unwind(AssertUnwindSafe(|| positions.borrow().set_position(9, pos))).is_err());
-    assert_eq!(positions.borrow().get_position(9), Some(pos));
+    assert!(catch_unwind(AssertUnwindSafe(|| positions.borrow().set_position(9, pos.into()))).is_err());
+    assert_eq!(positions.borrow().get_position(9), Some(pos.into()));
     assert!(read.is_empty());
 }
 

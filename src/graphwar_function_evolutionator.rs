@@ -11,7 +11,7 @@
 
 use crate::graphwar_computer_player_manager::TurnInfo;
 use crate::graphwar_function_manager::GraphwarFunctionData;
-use crate::graphwar_life_manager::{GraphwarLifeData, Status};
+use crate::graphwar_life_manager::GraphwarLifeData;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosData;
 use crate::graphwar_shot_calculator::{GraphwarShotCalculator, GraphwarShotResult, ShotConfig};
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
@@ -1053,9 +1053,9 @@ impl GraphwarFunctionEvolutionator {
     pub fn from_context(ctx: &ScoringContext, mode: VarMode, through: bool) -> Self {
         let owner = ctx.shooter_id as u32;
         let mut pos = GraphwarPlanePosData::default();
-        pos.positions.insert(owner, [ctx.x0, ctx.y0, 0.0]);
+        pos.positions.insert(owner, [ctx.x0, ctx.y0, 0.0].into());
         let mut life = GraphwarLifeData::default();
-        life.set(owner, Status::Alive, None);
+        life.set(owner, true, None);
         let mut teams = HashMap::new();
         let source_team = team_of(ctx.teams, ctx.shooter_id);
         let swap = source_team != TEAM_UNKNOWN && (source_team == 1) != ctx.flip;
@@ -1067,8 +1067,8 @@ impl GraphwarFunctionEvolutionator {
         for t in ctx.targets {
             let id = t.id as u32;
             if id == owner { continue; }
-            pos.positions.insert(id, [t.x, t.y, t.radius]);
-            life.set(id, Status::Alive, None);
+            pos.positions.insert(id, [t.x, t.y, t.radius].into());
+            life.set(id, true, None);
         }
         let mut turn = GraphwarTurnData::default();
         turn.order.push(owner);
@@ -1134,9 +1134,9 @@ impl GraphwarFunctionEvolutionator {
     }
 
     pub(crate) fn shooter_origin(&self, owner: u32) -> ((f64, f64), bool) {
-        let pos = self.positions.lock().unwrap().positions.get(&owner).copied().unwrap_or_default();
+        let pos = self.positions.lock().unwrap().get_position(owner).unwrap_or_default();
         let flip = self.teams.lock().unwrap().get_team(owner) == Some(GraphwarTeam::Team2);
-        ((pos[0], pos[1]), flip)
+        ((pos.pos_x, pos.pos_y), flip)
     }
 
     /// 单个候选的评分入口。每次搜索复用同一张掩膜。

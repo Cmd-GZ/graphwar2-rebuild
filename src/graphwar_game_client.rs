@@ -1962,7 +1962,7 @@ pub mod live_runtime {
     use crate::graphwar_event_queue::QueuedEvent;
     use crate::graphwar_function_manager::GraphwarFunctionManager;
     use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
-    use crate::graphwar_life_manager::{is_alive_byte, LifeState};
+    use crate::graphwar_life_manager::LifeState;
     use crate::graphwar_local_player_manager::{
         GraphwarLocalPlayerManager, LocalPlayerProfile,
     };
@@ -2575,7 +2575,7 @@ pub mod live_runtime {
             let mut t1 = false;
             let mut t2 = false;
             for eid in l.get_all_entities() {
-                if is_alive_byte(l.get_alive(eid)) {
+                if l.get_alive(eid) == Some(true) {
                     match t.get_team(eid) {
                         Some(GraphwarTeam::Team1) => t1 = true,
                         Some(GraphwarTeam::Team2) => t2 = true,
@@ -2622,7 +2622,7 @@ pub mod live_runtime {
             let bm = bots.borrow();
             let lm = life.borrow();
             for sid in cur_soldiers {
-                if !is_alive_byte(lm.get_alive(sid)) {
+                if lm.get_alive(sid) != Some(true) {
                     continue;
                 }
                 let Some(owner) = sm.owner_of(sid) else {
@@ -3082,7 +3082,7 @@ pub mod live_runtime {
                     Some(GraphwarTeam::Team2) => 1u8,
                     _ => 0u8,
                 };
-                let alive = crate::graphwar_life_manager::is_drawable_alive_byte(lm.get_alive(eid));
+                let alive = lm.get_alive(eid) != Some(false);
                 let look_owner = owner.unwrap_or(eid);
                 let name = if is_target {
                     String::new()

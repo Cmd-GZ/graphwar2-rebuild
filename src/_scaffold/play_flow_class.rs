@@ -813,9 +813,9 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // ---- ⑭ GraphwarEffectManager（`new` 0x519ba0：1 条 subscribe tick_event）------------
     {
         let before = read_of::<GraphwarEffectManager, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, GraphwarEffectManager::default());
+        container.borrow_mut().add_module(wiring.fresh_effects());
         let after = read_of::<GraphwarEffectManager, _, _>(&container, |m| m.len() as i64);
-        out.resets.push(ModuleReset { name: "GraphwarEffectManager", before, after, ok });
+        out.resets.push(ModuleReset { name: "GraphwarEffectManager", before, after, ok: after == Some(0) });
     }
 
     // ---- ⑮ GraphwarModeManager（`new` 0x5186c0：1 条 subscribe new_connection_event）----
@@ -1415,7 +1415,7 @@ mod tests {
 
         old_conn.borrow_mut().connection_id = Some(71);
         old_function.borrow_mut().set_function(91, "1", Some("1"));
-        old_plane.borrow().set_position(91, [1.0, 2.0, 0.5]);
+        old_plane.borrow().set_position(91, [1.0, 2.0, 0.5].into());
         old_obstacles.borrow().add_obstacle([0.0, 0.0], 1.0);
         old_obstacles
             .borrow_mut()

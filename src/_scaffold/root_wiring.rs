@@ -694,6 +694,11 @@ impl RootWiring {
         GraphwarFunctionManager::new(self.session_queue(), Rc::downgrade(&self.container))
     }
 
+    pub(crate) fn fresh_effects(&self) -> Rc<RefCell<GraphwarEffectManager>> {
+        let DemoSession { handler, queue } = &mut *self.session.borrow_mut();
+        GraphwarEffectManager::new(handler, queue.clone(), Rc::downgrade(&self.container))
+    }
+
     pub(crate) fn fresh_obstacles(&self) -> Rc<RefCell<GraphwarObstacleManager>> {
         let DemoSession { handler, queue } = &mut *self.session.borrow_mut();
         GraphwarObstacleManager::new(handler, queue.clone(), Rc::downgrade(&self.container))
@@ -784,7 +789,7 @@ impl RootWiring {
         add(&mut c, turns);
 
         // ⑭ GraphwarEffectManager —— 效果表（空表）。
-        add(&mut c, GraphwarEffectManager::default());
+        c.add_module(wiring.fresh_effects());
 
         // ⑮ GraphwarModeManager —— 三个 mode。初值照 `demo_room()` 的抓包字符串
         //    手对（`EveryUnit` / `NormalFunction` / `Timer1m`）；映射本身是 `docs/07` §5.2
@@ -1068,7 +1073,7 @@ impl RootWiring {
         if let Some(life) = self.life_manager() {
             let mut life = life.borrow_mut();
             life.set_alive(9001, true, None);
-            out.push(("life.alive", life.get_alive(9001).to_string()));
+            out.push(("life.alive", life.get_alive(9001).map_or(2, u8::from).to_string()));
             life.set_queued_death(9001, 42);
             let due = life.handle_tick(42).len();
             out.push((
@@ -1391,30 +1396,28 @@ impl RootWiring {
         }
 
         // ⑪ EffectManager：`add_effect` → `EffectInfo`(44)；`tick_event` 到期回收（不发声）
-        if let Some(effect) = self.effect_manager() {
-            let mut f = effect.borrow_mut();
-            let _ = f.take_outbox();
-            f.add_effect(9028, (3.0, -4.0), EffectType::Explosion, 1000);
-            out.push((
-                "effect.kind",
-                match f.get(9028) {
-                    Some(d) => d.effect_type.code().to_string(),
-                    None => "none".to_string(),
-                },
-            ));
-            out.push(("effect.emitted", f.outbox_len().to_string()));
+        if let (Some(effect), Some(tick)) = (self.effect_manager(), self.tick_handler()) {
+            self.pump_session();
+            effect.borrow_mut().add_effect(9028, (3.0, -4.0), EffectType::Explosion, 1000);
+            let kind = effect.borrow().get(9028).map(|d| d.effect_type.code());
+            out.push(("effect.kind", kind.map_or_else(|| "none".into(), |k| k.to_string())));
+            out.push(("effect.emitted", self.session_queue().borrow().len().to_string()));
             let mut handler = GraphwarEventHandler::new();
             let _effect = GraphwarEffectManager::new(
                 &mut handler, Default::default(), Default::default(),
             );
             out.push(("effect.subs", handler.subscribers().len().to_string()));
-            let early = f.handle_tick_event(Event::TickEvent.wire_tag(), 4599).map(|v| v.len()).unwrap_or(0);
-            out.push(("effect.due_early", early.to_string()));
-            let due = f.handle_tick_event(Event::TickEvent.wire_tag(), 4600).map(|v| v.len()).unwrap_or(0);
-            out.push(("effect.due_at", due.to_string()));
-            out.push(("effect.gone", f.get(9028).is_none().to_string()));
-            out.push(("effect.outbox", f.outbox_len().to_string()));
-            let _ = f.take_outbox();
+            let saved = tick.borrow().current_tick;
+            for (label, now) in [("effect.due_early", 4599), ("effect.due_at", 4600)] {
+                let before = effect.borrow().len();
+                tick.borrow_mut().current_tick = now;
+                effect.borrow_mut().tick();
+                out.push((label, (before - effect.borrow().len()).to_string()));
+            }
+            tick.borrow_mut().current_tick = saved;
+            out.push(("effect.gone", effect.borrow().get(9028).is_none().to_string()));
+            out.push(("effect.outbox", self.session_queue().borrow().len().to_string()));
+            self.pump_session();
         }
 
         // ⑫ PlanePosManager（任务 36）：`set_position`(0x3c64c0) → `get_position`(0x3c62b0)
@@ -1430,11 +1433,11 @@ impl RootWiring {
             // 干净起点（上一次调用末尾也清过 ⇒ 连调两次返回同一串）
             let _ = queue.borrow_mut().drain_tags();
             out.push(("plane_pos.empty", manager.get_all_positions().is_empty().to_string()));
-            manager.set_position(9029, [1.5, -2.5, 0.5]);
+            manager.set_position(9029, [1.5, -2.5, 0.5].into());
             out.push((
                 "plane_pos.position",
                 match manager.get_position(9029) {
-                    Some(p) => format!("{},{},{}", p[0], p[1], p[2]),
+                    Some(p) => format!("{},{},{}", p.pos_x, p.pos_y, p.radius),
                     None => "none".to_string(),
                 },
             ));
@@ -2008,7 +2011,7 @@ impl KernelBus {
         let Some(slot) = self.wiring.plane_pos_manager() else {
             return false;
         };
-        slot.borrow().set_position(id, pos);
+        slot.borrow().set_position(id, pos.into());
         true
     }
 
@@ -2044,7 +2047,7 @@ impl KernelBus {
         let m = slot.borrow();
         m.get_all_positions()
             .into_iter()
-            .filter_map(|id| m.get_position(id).map(|p| (id, p)))
+            .filter_map(|id| m.get_position(id).map(|p| (id, p.into())))
             .collect()
     }
 
@@ -2773,10 +2776,10 @@ mod tests {
         // 这里再从"容器里那一份"断一次尺寸）
         assert_eq!(std::mem::size_of_val(&*m), 24, "原版 24 字节");
         // 写 → 读回（换 id / 换值）
-        m.set_position(9101, [0.25, -0.5, 0.75]);
-        m.set_position(9102, [7.0, 8.0, 9.0]);
-        assert_eq!(m.get_position(9101), Some([0.25, -0.5, 0.75]));
-        assert_eq!(m.get_position(9102), Some([7.0, 8.0, 9.0]));
+        m.set_position(9101, [0.25, -0.5, 0.75].into());
+        m.set_position(9102, [7.0, 8.0, 9.0].into());
+        assert_eq!(m.get_position(9101), Some([0.25, -0.5, 0.75].into()));
+        assert_eq!(m.get_position(9102), Some([7.0, 8.0, 9.0].into()));
         let mut ids = m.get_all_positions();
         ids.sort_unstable();
         assert_eq!(ids, vec![9101, 9102]);
@@ -2787,7 +2790,7 @@ mod tests {
         // 删除：只认 tag 14
         m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9101 });
         assert_eq!(m.get_position(9101), None);
-        assert_eq!(m.get_position(9102), Some([7.0, 8.0, 9.0]));
+        assert_eq!(m.get_position(9102), Some([7.0, 8.0, 9.0].into()));
         let _ = m.event_queue.borrow_mut().drain_tags();
         m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9102 });
         assert!(m.get_all_positions().is_empty());
@@ -2821,9 +2824,9 @@ mod tests {
         {
             let mut l = life.borrow_mut();
             l.set_alive(9011, false, None);
-            assert_eq!(l.get_alive(9011), 0, "写 false 就该读回 0");
+            assert_eq!(l.get_alive(9011), Some(false), "写 false 就该读回 0");
             l.set_alive(9011, true, None);
-            assert_eq!(l.get_alive(9011), 1, "写 true 就该读回 1");
+            assert_eq!(l.get_alive(9011), Some(true), "写 true 就该读回 1");
             // 期望值改自「`set_queued_death` 之后 `get_death_tick` **立刻** == Some(7)」→
             // 「排队只进 pending 表 ⇒ 已发生记录仍是 None；到点提交后才是 Some(7)」。
             // 依据：原版 `set_queued_death`（0x18011b2e0）**全函数不调** `set_alive`，
@@ -2989,12 +2992,13 @@ mod tests {
             let ef = wiring.effect_manager().unwrap();
             let mut f = ef.borrow_mut();
             assert_eq!(GraphwarEffectManager::SUBSCRIPTION, "tick_event");
-            let _ = f.take_outbox();
+            wiring.pump_session();
             f.add_effect(9108, (0.0, 0.0), EffectType::Spark, 0);
-            assert_eq!(f.take_outbox(), vec![Event::EffectInfo], "EffectInfo(44)");
-            // tick 只回收、不发事件
-            let _ = f.take_outbox();
-            assert_eq!(f.handle_tick_event(Event::TickEvent.wire_tag(), 3600), Ok(vec![9108]));
+            let entries = wiring.pump_session();
+            assert!(matches!(entries.as_slice(), [QueuedEvent::EffectInfo { effect_id: 9108, .. }]));
+            wiring.tick_handler().unwrap().borrow_mut().current_tick = 3600;
+            f.tick();
+            assert!(f.get(9108).is_none());
             assert_eq!(f.outbox_len(), 0, "tick 不发事件");
         }
     }
@@ -3029,8 +3033,12 @@ mod tests {
             let ef = wiring.effect_manager().unwrap();
             let mut f = ef.borrow_mut();
             f.add_effect(9112, (1.0, 1.0), EffectType::Death, 40);
-            assert_eq!(f.handle_tick_event(Event::TickEvent.wire_tag(), 3639), Ok(vec![]));
-            assert_eq!(f.handle_tick_event(Event::TickEvent.wire_tag(), 3640), Ok(vec![9112]));
+            let clock = wiring.tick_handler().unwrap();
+            for (now, live) in [(3639, true), (3640, false)] {
+                clock.borrow_mut().current_tick = now;
+                f.tick();
+                assert_eq!(f.get(9112).is_some(), live);
+            }
         }
     }
 

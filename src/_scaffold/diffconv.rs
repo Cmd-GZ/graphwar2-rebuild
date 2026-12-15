@@ -223,7 +223,7 @@ impl ConvPredictor {
         let mut life = crate::graphwar_life_manager::LifeState::default();
         for s in &soldiers {
             if let Ok(id) = u32::try_from(s.id) {
-                life.set(id, crate::graphwar_life_manager::Status::Alive, None);
+                life.set(id, true, None);
             }
         }
         ConvPredictor {

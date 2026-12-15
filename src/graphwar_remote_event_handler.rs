@@ -2013,7 +2013,7 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
 
     fn plane_pos_set(&mut self, entity_id: u32, pos: [f64; 3]) {
         let pm = self.get_module::<crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>();
-        pm.borrow().set_position(entity_id, pos);
+        pm.borrow().set_position(entity_id, pos.into());
     }
 
     fn life_has_pending_death(&mut self, entity_id: u32) -> bool {

@@ -13,7 +13,7 @@ use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_level_manager::{SETUPS, LEVELS};
-use gw2_rebuild::graphwar_life_manager::{LifeState, Status};
+use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
@@ -73,7 +73,7 @@ fn check_room(room: &Room, row: &Value, index: usize) -> HashMap<u32, u32> {
         assert_eq!(ids.len(), expected.len());
         for (sid, expected) in ids.into_iter().zip(expected) {
             assert_eq!(teams.get_team(sid), Some(side));
-            assert_eq!(life.status(sid), Some(Status::Alive));
+            assert_eq!(life.get_alive(sid), Some(true));
             assert_eq!(effects.get_entity_effect(sid), Some(EffectType::Death));
             map.insert(sid, expected);
         }
@@ -85,7 +85,7 @@ fn check_room(room: &Room, row: &Value, index: usize) -> HashMap<u32, u32> {
     assert_eq!(expected.len(), targets.len());
     for (tid, want) in targets.targets().zip(expected) {
         assert_eq!(teams.get_team(tid), Some(GraphwarTeam::Team2));
-        assert_eq!(life.status(tid), Some(Status::Alive));
+        assert_eq!(life.get_alive(tid), Some(true));
         assert_eq!(effects.get_entity_effect(tid), Some(EffectType::Spark));
         map.insert(tid, number(want));
     }

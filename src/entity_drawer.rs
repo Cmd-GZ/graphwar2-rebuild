@@ -918,7 +918,7 @@ impl EntityDrawContext<'_> {
             } else {
                 closing_ticks.entry(id).or_insert(v); // 0x4b32dd
             }
-            if !crate::graphwar_life_manager::is_drawable_alive_byte(alive) || !on_turn {
+            if alive == Some(false) || !on_turn {
                 continue;
             }
             let owner = self.soldiers.owner_of(id);
@@ -929,8 +929,8 @@ impl EntityDrawContext<'_> {
             let local =
                 owner.is_some_and(|p| self.local_players.contains(&p) && !self.ai_players.contains(&p));
             let input = EntityRingInput {
-                center: Vec2::new(pos[0], pos[1]),
-                pos_radius: pos[2],
+                center: Vec2::new(pos.pos_x, pos.pos_y),
+                pos_radius: pos.radius,
                 v,
                 base: closing_ticks.get(&id).copied(),
                 color,
@@ -1033,7 +1033,7 @@ impl EntityDrawerCore {
 
         for id in ctx.pos_mgr.get_all_positions() {
             let Some(pos) = ctx.pos_mgr.get_position(id) else { continue };
-            let alive = crate::graphwar_life_manager::is_drawable_alive_byte(ctx.life.get_alive(id));
+            let alive = ctx.life.get_alive(id) != Some(false);
 
             if self.dirty {
                 for (layer_idx, (child_kind, gfx_kind)) in [
@@ -1069,7 +1069,7 @@ impl EntityDrawerCore {
                     let (handle, tex_width) = (slot.handle, slot.tex_width);
                     if alive {
                         let transform =
-                            sprite_transform(ctx.size, ctx.team_overview, tex_width, pos[0], pos[1]);
+                            sprite_transform(ctx.size, ctx.team_overview, tex_width, pos.pos_x, pos.pos_y);
                         host.update_sprite(handle, transform, true);
                     } else {
                         host.set_sprite_visible(handle, false);
@@ -1091,7 +1091,7 @@ impl EntityDrawerCore {
             };
             if let Some(alpha) = alpha.filter(|a| *a > 0.0) {
                 let layout =
-                    name_label_layout(ctx.size, min_size, ctx.team_overview, pos[0], pos[1], alpha);
+                    name_label_layout(ctx.size, min_size, ctx.team_overview, pos.pos_x, pos.pos_y, alpha);
                 host.update_name_label(handle, layout, true);
             } else if alive || host.name_label_visible(handle) {
                 host.set_name_label_visible(handle, false);
@@ -1314,10 +1314,10 @@ use godot::prelude::*;
 use crate::entity_drawer::{self, EntityChildNode, Vec2 as BoardVec2};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_life_manager::{
-    is_drawable_alive_byte, LifeState, MISSING_STATE,
+    LifeState, MISSING_STATE,
 };
 use crate::graphwar_plane_pos_manager::{
-    GraphwarPlanePosManager, PlanePos,
+    GraphwarPlanePosManager, PosDef,
 };
 use crate::graphwar_texture_loader::{GodotTextureLoader, GraphwarTextureLoader, TextureKind};
 use crate::graphwar_game_client::GraphwarGameClient;
@@ -1695,7 +1695,7 @@ impl GateManagers {
         let Ok(id) = u32::try_from(entity_id) else {
             return false;
         };
-        if !is_drawable_alive_byte(self.life.borrow().get_alive(id)) {
+        if self.life.borrow().get_alive(id) == Some(false) {
             return false;
         }
         self.turn.borrow().is_on_turn(entity_id)
@@ -2122,14 +2122,14 @@ impl EntityDrawer {
         let life = life.borrow();
         for id in positions.get_all_positions() {
             let Some(pos) = positions.get_position(id) else { continue };
-            let dead_ticks = (!is_drawable_alive_byte(life.get_alive(id))).then(|| {
+            let dead_ticks = (life.get_alive(id) == Some(false)).then(|| {
                 life.get_death_tick(id)
                     .map(|start| tick.saturating_sub(start))
                     .unwrap_or(entity_drawer::DEATH_FADE_TICKS)
             });
             self.layout_entity(
                 i64::from(id),
-                BoardVec2::new(pos[0], pos[1]),
+                BoardVec2::new(pos.pos_x, pos.pos_y),
                 dead_ticks,
                 self.kernel_dirty,
                 Some((client, loader)),
@@ -2604,7 +2604,7 @@ impl EntityDrawer {
     /// 往位置表写一格：`set_position(id, (x, y, radius))`（原版 x86 `0x3c64c0`）。
     ///
     /// 三份 f64 的语义与线格式 `PosInfo` 的 `pos_x` / `pos_y` / `radius` 对齐
-    /// （`PlanePos` 的精确写法仍是**推断**，见 `graphwar_plane_pos_manager` 文件头 §四）。
+    /// （`PosDef` 见 `graphwar_plane_pos_manager` 模块 §四）。
     /// 副作用与原版一致：**同时发一条 `PosInfo`(tag 26)** 到本表的事件队列
     /// （[`Self::pos_event_count`] 数得到）。
     ///
@@ -2614,7 +2614,7 @@ impl EntityDrawer {
         let Ok(id) = u32::try_from(id) else {
             return false;
         };
-        let pos: PlanePos = [x, y, radius];
+        let pos = PosDef { pos_x: x, pos_y: y, radius };
         self.pos_manager.borrow().set_position(id, pos);
         self.base_mut().queue_redraw();
         true
@@ -2673,7 +2673,7 @@ impl EntityDrawer {
             return out;
         };
         if let Some(pos) = self.pos_manager.borrow().get_position(id) {
-            for v in pos {
+            for v in [pos.pos_x, pos.pos_y, pos.radius] {
                 out.push(v);
             }
         }
@@ -2794,7 +2794,7 @@ impl EntityDrawer {
         let Ok(id) = u32::try_from(id) else {
             return -1;
         };
-        i64::from(gate.life.borrow().get_alive(id))
+        i64::from(gate.life.borrow().get_alive(id).map_or(MISSING_STATE, u8::from))
     }
 
     /// `TurnManager::is_on_turn`（x86 `0x462b50`）= `id ∈ 当前士兵 ∪ 本回合玩家`。
@@ -2980,7 +2980,7 @@ impl EntityDrawer {
         // 与 `0x463fbb` 的 `test $0x1` 同一个谓词）；越界 id 按"查不到"（2）处理。
         let next = gate.turn.borrow_mut().next_shooter(player_id, |soldier_id| {
             match u32::try_from(soldier_id) {
-                Ok(id) => life.borrow().get_alive(id),
+                Ok(id) => life.borrow().get_alive(id).map_or(MISSING_STATE, u8::from),
                 Err(_) => MISSING_STATE,
             }
         });
@@ -3067,7 +3067,7 @@ impl EntityDrawer {
             let life = modules.get_module::<LifeState>().unwrap();
             let ids = pos.borrow().get_all_positions();
             return ids.into_iter().filter(|&id| {
-                is_drawable_alive_byte(life.borrow().get_alive(id)) && turns.borrow().is_on_turn(id)
+                life.borrow().get_alive(id) != Some(false) && turns.borrow().is_on_turn(id)
             }).count() as i64;
         }
         self.prep.len() as i64

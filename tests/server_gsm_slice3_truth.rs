@@ -37,7 +37,7 @@ use gw2_rebuild::graphwar_level_manager::{
     GraphwarLevelManager, C04_TARGET_RESET_FLAGS, C04_TARGET_RESET_LEVELS, LEVELS, LEVEL_COUNT,
     SETUPS,
 };
-use gw2_rebuild::graphwar_life_manager::{LifeState, Status};
+use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
@@ -208,10 +208,10 @@ fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and
         life.borrow_mut().set_alive(id, alive, None);
     }
     let positions = client.get_module::<GraphwarPlanePosManager>();
-    positions.borrow().set_position(101, [-5.5, 2.25, 0.5]);
-    positions.borrow().set_position(102, [1.0, 1.0, 0.5]);
-    positions.borrow().set_position(103, [2.0, 2.0, 0.5]);
-    positions.borrow().set_position(201, [9.0, -3.0, 0.5]);
+    positions.borrow().set_position(101, [-5.5, 2.25, 0.5].into());
+    positions.borrow().set_position(102, [1.0, 1.0, 0.5].into());
+    positions.borrow().set_position(103, [2.0, 2.0, 0.5].into());
+    positions.borrow().set_position(201, [9.0, -3.0, 0.5].into());
     client.get_module::<GraphwarTickHandler>().borrow_mut().set_tick(777);
     let effects = client.get_module::<GraphwarEffectManager>();
     client.event_queue.borrow_mut().drain_entries();
@@ -270,8 +270,8 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
     assert!(gsm.pending_tick_triggers.is_empty());
     assert_eq!(gsm.turn_count, 1);
     assert_eq!(gsm.state, GameState::WaitingForFunctions);
-    assert_eq!(life.borrow().status(301), Some(Status::Alive));
-    assert_eq!(life.borrow().status(302), Some(Status::Alive));
+    assert_eq!(life.borrow().get_alive(301), Some(true));
+    assert_eq!(life.borrow().get_alive(302), Some(true));
     assert_eq!(gsm.pending_fire, vec![101]);
     assert_eq!(
         drain(),
@@ -308,7 +308,7 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
         gsm.return_to_setup_tick,
         Some(1200 + ENDING_TO_SETUP_DELAY_TICKS)
     );
-    assert_eq!(life.borrow().status(301), Some(Status::Dead));
+    assert_eq!(life.borrow().get_alive(301), Some(false));
     assert_eq!(drain(), [Event::TurnCountInfo, Event::GameStateInfo]);
 
     gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1500 });

@@ -28,7 +28,7 @@ use gw2_rebuild::graphwar_game_state_manager::{
     MAX_SOLDIERS_PER_PLAYER, OBSTACLE_HOLE_RADIUS,
 };
 use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
-use gw2_rebuild::graphwar_life_manager::{LifeState, Status};
+use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
@@ -293,7 +293,7 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
         assert_eq!(graphics.graphics_of(expected_sid)[1].as_deref(), Some("face_smile"));
         assert_eq!(graphics.graphics_of(expected_sid)[2].as_deref(), Some("hat_crown"));
         assert_eq!(entity_effects.get_entity_effect(expected_sid), Some(EffectType::Death));
-        assert_eq!(life.status(expected_sid), None, "add_soldier_to_player must not touch LifeState");
+        assert_eq!(life.get_alive(expected_sid), None, "add_soldier_to_player must not touch LifeState");
     }
 
     // 第 6 名士兵被 5 人上限拦截，零 id 分配、零事件
@@ -454,8 +454,8 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     // 预置两个函数槽与三个实体（其中 302 故意不登记 EntityEffect 以验证无默认回退）
     func_mgr.borrow_mut().set_function(201, "x", Some("x + 0.000"));
     func_mgr.borrow_mut().set_function(202, "", Some(""));
-    positions.borrow().set_position(301, [5.0, 2.0, 0.5]);
-    positions.borrow().set_position(302, [8.0, -1.0, 0.5]);
+    positions.borrow().set_position(301, [5.0, 2.0, 0.5].into());
+    positions.borrow().set_position(302, [8.0, -1.0, 0.5].into());
     life.set_alive(301, true, None);
     life.set_alive(302, true, None);
     entity_effects.set_entity_effect(301, EffectType::Ash);
@@ -961,12 +961,12 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     // Verify all soldiers are alive on both server and clients
     for sid in [2u32, 3, 5, 6, 7, 9, 10].into_iter().filter(|&sid| sid != removed_sid) {
         assert_eq!(
-            get_mod::<LifeState>(server.modules()).borrow().status(sid),
-            Some(Status::Alive)
+            get_mod::<LifeState>(server.modules()).borrow().get_alive(sid),
+            Some(true)
         );
         assert_eq!(
-            get_mod::<LifeState>(client1.modules()).borrow().status(sid),
-            Some(Status::Alive)
+            get_mod::<LifeState>(client1.modules()).borrow().get_alive(sid),
+            Some(true)
         );
     }
 

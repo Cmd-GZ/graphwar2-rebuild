@@ -680,8 +680,8 @@ impl<'a> TargetAttempt<'a> {
     }
 
     fn position(&self, id: u32) -> [f64; 2] {
-        let [x, y, _] = self.positions.borrow().get_position(id).expect("placed entity");
-        [x, y]
+        let p = self.positions.borrow().get_position(id).expect("placed entity");
+        [p.pos_x, p.pos_y]
     }
 
     fn slope(&self) -> bool {
@@ -2342,13 +2342,14 @@ mod tests {
                 for candidate in round {
                     attempts += 1;
                     for (id, x, y, r) in candidate.positions {
-                        positions.borrow().set_position(id, [x, y, r]);
+                        positions.borrow().set_position(id, [x, y, r].into());
                     }
                     let mut called = false;
                     let accept = layout.accepts(
                         level,
                         |id| {
-                            let [x, y, _] = positions.borrow().get_position(id).unwrap();
+                            let p = positions.borrow().get_position(id).unwrap();
+                        let (x, y) = (p.pos_x, p.pos_y);
                             [x, y]
                         },
                         |xy| obstacles.borrow().is_obstacle(xy),

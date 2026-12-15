@@ -1,7 +1,6 @@
 //! `graphwar_effect_manager` 的验收：**特效登记、寿命 3600 tick、四类型判别值**。
 //!
-//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。T66 把本文件原来的 `#[path]` 包含换成真
-//! crate 引用（`src/lib.rs` 的 `pub mod` 早已落地；**断言行一条没动**，只改取源方式）。
+//! 回收用例走实际容器的时钟。跨端插入与到期样本见 tests/value_tables_truth.rs。
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
@@ -15,7 +14,8 @@
 
 use gw2_rebuild::events;
 
-use gw2_rebuild::graphwar_event_handler;
+use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_effect_manager;
 
 use events::Event;
@@ -76,44 +76,56 @@ fn add_effect_registers_and_broadcasts() {
 fn lifetime_is_3600_ticks() {
     assert_eq!(EFFECT_LIFETIME_TICKS, 3600);
 
-    let mut m = GraphwarEffectManager::default();
+    let client = GraphwarGameClient::new(None, None);
+    let clock = client.get_module::<GraphwarTickHandler>();
+    let manager = client.get_module::<GraphwarEffectManager>();
+    let mut m = manager.borrow_mut();
     m.add_effect(1, (0.0, 0.0), EffectType::Spark, 1000);
 
     // 差一 tick 还在
-    assert!(m.tick_at(1000 + 3599).is_empty());
+    clock.borrow_mut().current_tick = 1000 + 3599;
+    m.tick();
     assert_eq!(m.len(), 1);
 
     // 正好 3600 就回收（判据是 `start + 3600 <= now`，`b.hi` 跳过）
-    assert_eq!(m.tick_at(1000 + 3600), vec![1]);
+    clock.borrow_mut().current_tick = 1000 + 3600;
+    m.tick();
     assert!(m.is_empty());
 }
 
 #[test]
 fn tick_emits_nothing() {
-    let mut m = GraphwarEffectManager::default();
+    let client = GraphwarGameClient::new(None, None);
+    let clock = client.get_module::<GraphwarTickHandler>();
+    let manager = client.get_module::<GraphwarEffectManager>();
+    let mut m = manager.borrow_mut();
+    let initial = m.outbox_len();
     m.add_effect(1, (0.0, 0.0), EffectType::Explosion, 0);
     let before = m.outbox_len();
-    let _ = m.tick_at(99999);
+    assert_eq!(before, initial + 1);
+    clock.borrow_mut().current_tick = 99999;
+    m.tick();
     assert_eq!(m.outbox_len(), before, "回收不该广播事件");
-    assert_eq!(before, 1);
+    assert!(m.get(1).is_none());
 }
 
 #[test]
 fn tick_removes_every_expired_entry() {
-    let mut m = GraphwarEffectManager::default();
+    let client = GraphwarGameClient::new(None, None);
+    let clock = client.get_module::<GraphwarTickHandler>();
+    let manager = client.get_module::<GraphwarEffectManager>();
+    let mut m = manager.borrow_mut();
     m.add_effect(1, (0.0, 0.0), EffectType::Explosion, 0);
     m.add_effect(2, (1.0, 1.0), EffectType::Death, 5000);
     m.add_effect(3, (2.0, 2.0), EffectType::Ash, 5001);
 
-    let mut dead = m.tick_at(5000);
-    dead.sort_unstable();
-    // now=5000：1 号（0+3600）到期；2 号（5000+3600）未到；3 号未到
-    assert_eq!(dead, vec![1]);
+    clock.borrow_mut().current_tick = 5000;
+    m.tick();
+    assert!(m.get(1).is_none() && m.get(2).is_some() && m.get(3).is_some());
     assert_eq!(m.len(), 2);
 
-    let mut dead = m.tick_at(5001 + 3600);
-    dead.sort_unstable();
-    assert_eq!(dead, vec![2, 3]);
+    clock.borrow_mut().current_tick = 5001 + 3600;
+    m.tick();
     assert!(m.is_empty());
 }
 

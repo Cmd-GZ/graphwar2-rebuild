@@ -3,7 +3,7 @@
 use gw2_rebuild::events::{
     Event, GameInfo, DISPATCH_NAME_TAGS, GAME_INFO_FIELD_COUNT, NAMED_VARIANT_COUNT,
 };
-use gw2_rebuild::graphwar_life_manager::{LifeState, Status};
+use gw2_rebuild::graphwar_life_manager::LifeState;
 
 /// 名字 → 判别值全表（`docs/114` §3，逐条来自 `0x3d38f0`）。
 /// 每行左边是 `.rodata`/立即数里重建出的名字，右边是该分支 `mov $N,%ebx`
@@ -147,13 +147,13 @@ fn life_state_two_tables() {
     assert_eq!(s.lens(), (0, 0));
 
     // mode != 1：只写第一张表
-    s.set(7, Status::Alive, None);
-    assert_eq!(s.status(7), Some(Status::Alive));
+    s.set(7, true, None);
+    assert_eq!(s.get_alive(7), Some(true));
     assert_eq!(s.lens(), (1, 0));
 
     // mode == 1：同时写第二张表
-    s.set(7, Status::Dead, Some(120));
-    assert_eq!(s.status(7), Some(Status::Dead));
+    s.set(7, false, Some(120));
+    assert_eq!(s.get_alive(7), Some(false));
     assert_eq!(s.lens(), (1, 1));
     assert_eq!(s.take_queued_death(7), Some(120));
     assert_eq!(s.lens(), (1, 0));
@@ -162,5 +162,5 @@ fn life_state_two_tables() {
 #[test]
 fn unknown_soldier_is_not_assumed() {
     let s = LifeState::default();
-    assert_eq!(s.status(42), None); // 不默认存活，也不默认死亡
+    assert_eq!(s.get_alive(42), None); // 不默认存活，也不默认死亡
 }

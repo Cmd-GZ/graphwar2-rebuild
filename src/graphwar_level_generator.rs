@@ -370,7 +370,7 @@ impl GraphwarLevelGenerator {
             }
 
             // ---- 落点：0x465f85 call set_position(id, [x, y, 0.5])
-            positions.borrow().set_position(id, [x, y, PLACE_ENTITY_RADIUS]);
+            positions.borrow().set_position(id, [x, y, PLACE_ENTITY_RADIUS].into());
             return false; // 0x465fb1 xor ebx,ebx
         }
     }
@@ -430,8 +430,8 @@ pub const PLACE_ENTITY_ANGLE_LIMIT: i32 = 32;
 fn position_too_close(positions: &GraphwarPlanePosManager, x: f64, y: f64) -> bool {
     for other in positions.get_all_positions() {
         let Some(p) = positions.get_position(other) else { continue };
-        let d = entity_distance(p[0] - x, p[1] - y);
-        if d < p[2] + PLACE_ENTITY_GAP_HALF + PLACE_ENTITY_GAP_BIG {
+        let d = entity_distance(p.pos_x - x, p.pos_y - y);
+        if d < p.radius + PLACE_ENTITY_GAP_HALF + PLACE_ENTITY_GAP_BIG {
             return true;
         }
     }
@@ -803,7 +803,7 @@ mod generation_flow_tests {
     #[test]
     fn custom_success_places_soldiers_then_targets_and_flushes_once() {
         let p = positions();
-        p.borrow().set_position(99, [0.0, 0.0, 0.5]);
+        p.borrow().set_position(99, [0.0, 0.0, 0.5].into());
         let mut teams = TeamTable::default();
         teams.add_to_team(1, GraphwarTeam::Team1);
         teams.add_to_team(2, GraphwarTeam::Team2);
@@ -816,8 +816,8 @@ mod generation_flow_tests {
             Box::new(|| {
                 let p = p.borrow();
                 assert!(p.get_position(99).is_none());
-                assert!(p.get_position(1).unwrap()[0] < 0.0);
-                assert!(p.get_position(2).unwrap()[0] > 0.0);
+                assert!(p.get_position(1).unwrap().pos_x < 0.0);
+                assert!(p.get_position(2).unwrap().pos_x > 0.0);
                 let queue = p.event_queue.borrow();
                 assert!(queue.is_buffering());
                 assert_eq!(queue.len(), 1);
@@ -835,7 +835,7 @@ mod generation_flow_tests {
         }));
         assert_eq!(queue.pop_entry(), Some(QueuedEvent::ClearObstacles));
         for entity_id in [1, 2] {
-            let [pos_x, pos_y, radius] = manager.get_position(entity_id).unwrap();
+            let [pos_x, pos_y, radius] = <[_; 3]>::from(manager.get_position(entity_id).unwrap());
             assert_eq!(queue.pop_entry(), Some(QueuedEvent::PosInfo {
                 entity_id, pos_x, pos_y, radius,
             }));
@@ -859,7 +859,7 @@ mod generation_flow_tests {
             Box::new(|| {
                 let p = p.borrow();
                 assert_eq!(p.get_all_positions().len(), 1);
-                candidates.push(p.get_position(1).unwrap());
+                candidates.push(<[f64; 3]>::from(p.get_position(1).unwrap()));
                 candidates.len() == 3
             }),
         );
@@ -1711,9 +1711,9 @@ mod place_entity_tests {
             assert!(!gave_up, "{team:?}：空表 + 空障碍 ⇒ 第一次就该落点成功（返回 false）");
             assert_eq!(d.calls, 2, "{team:?}：一次成功只取 2 个随机数（先 x 后 y）");
             let p = pos.borrow().get_position(7).expect("必须写进位置表");
-            assert_eq!(p[0], want_x, "{team:?}：x 的符号由队伍决定");
-            assert_eq!(p[1], Y_HALF, "{team:?}：y 与队伍无关");
-            assert_eq!(p[2], PLACE_ENTITY_RADIUS, "第三位 = 0x465f6d 的 movabs 0.5");
+            assert_eq!(p.pos_x, want_x, "{team:?}：x 的符号由队伍决定");
+            assert_eq!(p.pos_y, Y_HALF, "{team:?}：y 与队伍无关");
+            assert_eq!(p.radius, PLACE_ENTITY_RADIUS, "第三位 = 0x465f6d 的 movabs 0.5");
         }
     }
 
@@ -1724,7 +1724,7 @@ mod place_entity_tests {
         teams.add_to_team(7, GraphwarTeam::Team1);
         let pos = pos_mgr();
         // 先在落点 (-12.5, 0.0) 附近放一个 radius=0.5 的实体：距离 1.0 < 0.5+0.5+2.0=3.0 ⇒ 太近
-        pos.borrow().set_position(1, [-13.5, Y_HALF, 0.5]);
+        pos.borrow().set_position(1, [-13.5, Y_HALF, 0.5].into());
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
         let obs = &probe.manager;
         let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]); // 序列用完会一直重复 ⇒ 每轮都是同一个落点
@@ -1740,14 +1740,14 @@ mod place_entity_tests {
         let mut teams = TeamTable::default();
         teams.add_to_team(7, GraphwarTeam::Team1);
         let pos = pos_mgr();
-        pos.borrow().set_position(1, [-8.0, Y_HALF, 0.5]); // dx = 4.5, dy = 0
+        pos.borrow().set_position(1, [-8.0, Y_HALF, 0.5].into()); // dx = 4.5, dy = 0
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
         let obs = &probe.manager;
         let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]);
         let gave_up = place(&teams, &pos, obs, 7, &mut || pull(&mut d));
         assert!(!gave_up);
         let p = pos.borrow().get_position(7).expect("必须落点");
-        assert_eq!((p[0], p[1]), (-X_ABS_HALF, Y_HALF));
+        assert_eq!((p.pos_x, p.pos_y), (-X_ABS_HALF, Y_HALF));
     }
 
     #[test]
@@ -1807,7 +1807,7 @@ mod place_entity_tests {
             let queue = pos.borrow().event_queue.clone();
             let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(queue.clone());
             if let Some(p) = row.before {
-                pos.borrow().set_position(19, p);
+                pos.borrow().set_position(19, p.into());
             }
             if let Some([x, y, r]) = row.obstacle {
                 probe.manager.borrow().add_obstacle([x, y], r);
@@ -1844,7 +1844,7 @@ mod place_entity_tests {
                 events.push(vec![26, u64::from(entity_id), pos_x.to_bits(), pos_y.to_bits(), radius.to_bits()]);
             }
             assert_eq!(events, row.events, "PosInfo in {name}");
-            let actual = pos.borrow().get_position(7).map(|p| p.map(f64::to_bits));
+            let actual = pos.borrow().get_position(7).map(|p| <[f64; 3]>::from(p).map(f64::to_bits));
             assert_eq!(actual, row.events.first().map(|e| [e[2], e[3], e[4]]), "{name}");
         }
     }
@@ -1856,7 +1856,7 @@ mod place_entity_tests {
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
         let pos = pos_mgr();
         assert!(!place(&teams, &pos, &probe.manager, 7, &mut || 0));
-        assert_eq!(pos.borrow().get_position(7), Some([1.0, -14.0, 0.5]));
+        assert_eq!(pos.borrow().get_position(7), Some([1.0, -14.0, 0.5].into()));
         let pos = pos_mgr();
         let mut top = [0, u64::MAX].into_iter().cycle();
         assert!(place(&teams, &pos, &probe.manager, 7, &mut || top.next().unwrap()));

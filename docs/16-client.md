@@ -921,53 +921,37 @@
 
 - `client/assets/` 里仍缺的图标名；我方"每实例一份 loader"与"共享一份"在**多实例**下的行为差异（无原版证据）；hat/face 的 `texture_filter`/`flip_v` 之外的重叠顺序（按 `add_child` 序，观测）。
 
-## 45. 最后一个 `stub` 解开了：`GraphwarPlanePosManager`（24 B / 3 字段）——它是位置表
+## 45. 位置管理器和共享表
 
-- **结论**：`GraphwarPlanePosManager` **不是坐标换算**，是**位置表**：本体 **24 字节 / 3 个 8 字节字段** —— `+0x00` `Weak<RefCell<Self>>`、`+0x08` `Rc<RefCell<GraphwarEventQueue>>`、`+0x10` `Arc<Mutex<GraphwarPlanePosData>>`（4 个数据方法的第一句都是读它：arm64 `0x3b7f70` get_position / `0x3b8180` set_position / `0x3b83xx` get_all_positions）。
-- **结论**：内层 `GraphwarPlanePosData` = **48 B** = 一张 `HashMap<u32, 24 B POD>`；事件流 **订 2 / 发 1 / 处理 1**：订 `new_connection_event`(len 5) 与 `entity_removed_event`(14)；发 `pos_info_event` **判别值 26**（arm64 `0x3b8214 mov x8,#0x1a` + `movk x8,#0x8000,lsl #48`）。
-- **证据**：构造点把 `RcBox` 指针本身写进 `+0x00`（arm64 `0x4199a0 stp xzr,x20,[x20,#0x10]`）；`set_position` 读 `+0x10` 的 `RefCell` 借用位写 `-1`、`+0x18` 当 `&mut GraphwarEventQueue` 传给 `add_event`；三向交叉验证（偏移序列逐条相同）。
-- **档位**：观测（布局、事件判别值）/ 推断（字段真名）。
-- **否证**：任务书两条前提被证伪 —— "它是坐标换算"错；"三个字段里有一个是屏尺寸"也没有（屏尺寸在 `GraphwarPlane` 自己那儿）。
+〔观测〕`GraphwarPlanePosManager` 的 24 B 依次是自身弱引用、事件队列和 `Arc<Mutex<GraphwarPlanePosData>>`。Android `0x4199a0` 写首字段，`0x3b8180` 取第三个字段。内层 48 B 是 `HashMap<u32, PosDef>`，Mac 的插入实例保留 `RandomState`。位置三项按 `PosInfo` 命名为 `pos_x`、`pos_y`、`radius`。〔推断〕原始字段名及可见性仍未知。
 
-### 45.8 仍是推断 / 未知
+〔观测〕`new_connection_event`（5）先列出键，再逐个查表发送 `PosInfo`（26）。两步之间删除的项目会跳过。`entity_removed_event`（14）只删指定键。设位置时先释放锁再入队。参见[位置与队伍的锁](06-verification.md#87-队伍数据与四类管理器的重发和移除)及[值类型与遍历](06-verification.md#92-位置生命与效果表的类型和遍历)。
 
-- 3 个字段的 **Rust 真名**；`HashMap` 的哈希器（默认 SipHash 还是别的）；24 B POD 里三个 f64 之外是否还有语义位。
+## 46. 实体绘制使用的位置顺序
 
-## 46. 位置表接进 `EntityDrawer`：`get_all_positions` → 排序 → 画
+〔观测〕Linux `EntityDrawer::draw` 在 `0x4b2e32` 取 ID 列表，`0x4b314b` 逐个取位置。Windows 的数据方法 `0x1800d9bb0` 返回迭代器。Mac 的管理器收集器接收键值对迭代器并取 ID。原版在当前散列表的枚举顺序下绘制，未见按 ID 排序。〔未知〕跨进程的散列顺序。
 
-- **结论**：原版画谁不画谁、画在哪，全在 `EntityDrawer::draw`（FDE **`0x4b2890..0x4b3feb`**，5983 B）里：`0x4b2e32` 调 `GraphwarPlanePosManager::get_all_positions`，循环里 `0x4b314b` 逐 id 取三份 f64；表取回路径 = `[root+0x1668] → [+0x238] 容器 → get_module::<GraphwarPlanePosManager>`（`0x4b2b08`/`0x4b2b24`/`0x4b2b28 call 0x46ad30`）。
-- **结论**：**必须自己排序** —— 两顺序插入 → 结果一致（排序是稳定重放的前提）。
-- **证据**：x86 逐指令（上面四个地址）；`client/tools/entity_drawer_check.gd`。
-- **档位**：观测（原版链路）/ **推断**（我方"自己持一份 manager"与"门 = `prep` 成员"这两处等价性）。
-- **否证**：任务书"可以直接接容器里的那份表"**不成立**（本任务禁区不许改 `root_wiring.rs`/`graphwar_root_node_class.rs`）⇒ 我方自持一份，语义同、实例不同。
+复原端的实体和准备圈从同一容器取位置。早期独立绘制探针的 `get_all_positions_sorted` 与 `positions_sorted` 保留给按 ID 比较的快照。两种插入顺序产生相同的排序结果只验证探针。运行时检查见[实体贴图和位置的生命周期](#109-实体贴图和位置的生命周期)。
 
-### 46.0 先说"没做到"的，以及一条被证伪的任务书前提
+### 46.3 按实体号查皮肤、脸和帽子
 
-- 见上条否证；门的等价性（`prep` 成员 ≈ `get_alive ∧ is_on_turn`）与时钟 `V`（原版 `get_fractional_tick 0x519530`）都还是**推断**。
+〔观测〕Linux `get_entity_skin_sprite`（`0x4bb6b0`）、`get_entity_face_sprite`（`0x4bb0a0`）和 `get_entity_hat_sprite`（`0x4b9e70`）在缓存未命中时经 `0x46a8e0` 取 `GraphwarGraphicsManager`，以实体 ID 查名字，再按名字向加载器取纹理。三张 `HashMap<u32, String>` 的起点相对管理器数据为 +24、+72、+120。三处访问的字段有相同的 48 B 间距。独立的标签缓存和精灵缓存属于绘制层。它们与名字表的清理时机见[实体绘制验证](06-verification.md#76-从位置记录到实体节点)。
 
-### 46.3 排序：为什么必须自己排
+## 47. 位置与外观的输入路径
 
-- 原版按 id 顺序遍历 + 稳定排序；两顺序插入结果一致 ⇒ 只要排序键相同，图元叠放顺序一致（可照写）。
-
-## 47. 两个"输入端"从代偿换成真链路：`pos_info_event`(26) 与 graphics 51/53/55
-
-- **结论**：`pos_info_event`(26) 的完整链：收报 → **`graphwar_remote_event_handler` x86 `0x3e2830`**（载荷 `{tag@+0, pos[0..1]@+8, pos[2]@+0x18, id@+0x20}`，`0x3e32d4..0x3e32ee`）→ `get_module::<PlanePosManager>`（`0x46c9e0`，`0x3e32f4`）→ `set_position`（x86 `0x3c64c0`，`0x3e3347`）→ 写表 + 发事件（`0x3c65ad → GOT 0x9bac80 → 0x3d3530`；arm64 `0x3b8234 → 0x3d7a40`）。
-- **结论**：脏标志 `+0x108` 已按原版同序接上：投递置位、`pump` 末尾清 0（原版 `0x4b4a13` / `0x4b5409`）。
-- **证据**：`kernel_subscribe() == 6`（6 条订阅名都进了 `0x3d38f0` 的表，名字↔判别值同源）。
-- **档位**：观测（逐环节地址）/ 未知（`entity_removed` 那一支的消费端何时生效）。
-- **否证**：三条旧说作废 —— ① "填 `prep` 表的是 `ready` 订的 `pos_info_event`"（六次 `subscribe_to_event` 传**同一个闭包**，函数体只有一句字段写）② "`EntityDrawer` 自己有 `HashMap<i32,String>`（`+0x30`）存外观名"（能指到的取图路径上**没有**这张表）③ §45.x 的"消费方"一行。
+〔观测〕位置报文从 Linux `0x3e2830` 的 `0x3e32d4..0x3e32ee` 取三个坐标字和实体号，经 `0x3e3347` 设置位置。图形事件 51、53、55 的键也是实体号。`EntityDrawer` 在 `ready` 时订阅六种事件，回调置脏，实际内容由管理器提供。参见 §109。
 
 ### 47.1 两条链路各自通到哪一环
 
 - 位置链：远端事件处理器 → 位置表 → `draw`；外观链：graphics 事件 51/53/55 → `GraphwarGraphicsManager` 的三张 `HashMap<u32,String>` → loader 的三张表 → `get_entity_*_sprite`（§44）。两链在 `EntityDrawer` 汇合。
 
-### 47.2 `pos_info_event`(26)：逐环节地址
+### 47.2 `pos_info_event`(26) 的载荷
 
-- 见上条四个 x86 地址 + 一个 GOT 槽；判别值 26 = `0x1a`（`movk 0x8000`）。
+〔逐位〕事件标签为 26，+8、+16、+24 分别对应横坐标、纵坐标和半径，+32 是实体号。写入和重发的对拍见 §45。
 
-### 47.6 仍是推断 / 未知
+### 47.6 乱序与移除
 
-- `pump` 的逐帧驱动者已定位（`GraphwarGameClient::process 0x518400`，§48），但本层**未接**；`entity_removed` 支的消费端语义；外观链里"名字冲突时谁赢"（多个 graphics 事件乱序到达的情形）。
+〔观测〕原版实机收到移除事件后，位置表删键与绘制层回收节点是两个步骤。多次写同一外观键会覆盖名字表，已经创建的精灵能否换图取决于缓存是否重建。〔未知〕不同进程之间的订阅枚举次序。见 §109 和[外观重发](06-verification.md#86-外观段位和队伍配色)。
 
 ## 48. 谁每帧驱动事件泵：`GraphwarGameClient::process` = **x86 `0x518400`**，泵挂在 60 Hz 定步循环里
 

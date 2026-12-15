@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
-use crate::graphwar_life_manager::{is_alive_byte, LifeState};
+use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
@@ -460,7 +460,7 @@ impl GraphwarTurnManager {
     pub fn next_turn(&self) {
         let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container).unwrap();
         self.data.lock().unwrap().rotate(
-            |sid| is_alive_byte(life.borrow().get_alive(sid)),
+            |sid| life.borrow().get_alive(sid) == Some(true),
             |player_id, soldier_id| {
                 self.event_queue
                     .borrow_mut()

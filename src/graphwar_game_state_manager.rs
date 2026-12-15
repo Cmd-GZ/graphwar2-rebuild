@@ -36,7 +36,7 @@ use crate::graphwar_entity_effect_manager::{
 };
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
-use crate::graphwar_life_manager::{is_alive_byte, LifeState};
+use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
@@ -480,7 +480,7 @@ impl GraphwarGameStateManager {
         let mut alive = [false; 2];
         for id in ids {
             let life = life.borrow();
-            if is_alive_byte(life.get_alive(id)) {
+            if life.get_alive(id) == Some(true) {
                 // 0x47364a 查队期间保留当前的生命借用。两队均存活也继续遍历。
                 if let Some(team) = teams.borrow().get_team(id) {
                     alive[team.as_byte() as usize] = true;
@@ -871,7 +871,7 @@ impl GraphwarGameStateManager {
             let soldiers = soldiers.borrow();
             for sid in soldiers.get_soldiers_from_owner(entity_id) {
                 let life = life.borrow();
-                if !is_alive_byte(life.get_alive(sid)) {
+                if life.get_alive(sid) != Some(true) {
                     continue;
                 }
                 let positions = positions.borrow();
@@ -879,7 +879,7 @@ impl GraphwarGameStateManager {
                     let tick = clock.borrow().current_tick;
                     let mut effects = effects.borrow_mut();
                     let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-                    effects.add_effect(id, (pos[0], pos[1]), EffectType::Death, tick);
+                    effects.add_effect(id, (pos.pos_x, pos.pos_y), EffectType::Death, tick);
                 }
             }
         }
@@ -913,7 +913,7 @@ impl GraphwarGameStateManager {
                     let any_alive = targets
                         .borrow()
                         .targets()
-                        .any(|id| is_alive_byte(life.borrow().get_alive(id)));
+                        .any(|id| life.borrow().get_alive(id) == Some(true));
                     if any_alive {
                         // 0x475ca1 从头重扫。0x475d17..0x475d35 每个写入各自借用，
                         // 连原本活着的靶子也要重新发布 LifeInfo，清除实际死亡 tick。
@@ -2121,13 +2121,13 @@ impl GraphwarGameStateManager {
                                 crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
                             effects.add_effect(
                                 effect_id,
-                                (pos[0], pos[1]),
+                                (pos.pos_x, pos.pos_y),
                                 effect_type,
                                 death_tick,
                             );
                             emitted_effects.push(EffectInfo {
-                                pos_x: pos[0],
-                                pos_y: pos[1],
+                                pos_x: pos.pos_x,
+                                pos_y: pos.pos_y,
                                 effect_id,
                                 start_tick: death_tick,
                                 effect_type,
@@ -2203,7 +2203,7 @@ impl GraphwarGameStateManager {
                     if let (Some(team), Some(pos)) = (team, pos) {
                         let corrected = GraphwarShotCalculator::calculate_corrected_function(
                             &raw_text,
-                            &[pos[0], pos[1]],
+                            &[pos.pos_x, pos.pos_y],
                             team == GraphwarTeam::Team2,
                         );
                         functions.set_function(sid, &raw_text, Some(&corrected));

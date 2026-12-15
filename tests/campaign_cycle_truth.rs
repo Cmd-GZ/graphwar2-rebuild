@@ -73,7 +73,7 @@ fn check_state(room: &Room, ids: &Ids, expected: &Value, label: &str) {
     let life = life.borrow();
     let mut states = ids
         .iter()
-        .map(|(&id, &original)| (original, life.get_alive(id), life.get_death_tick(id)))
+        .map(|(&id, &original)| (original, life.get_alive(id).map_or(2, u8::from), life.get_death_tick(id)))
         .collect::<Vec<_>>();
     states.sort_unstable();
     actual["life"] = json!(states);

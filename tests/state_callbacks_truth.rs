@@ -494,7 +494,7 @@ fn installed_slots_match_the_ten_image_trace() {
             if id != 222 {
                 c.get_module::<GraphwarPlanePosManager>()
                     .borrow()
-                    .set_position(id, [f64::from(id) + 0.25, -1.5, 10.]);
+                    .set_position(id, [f64::from(id) + 0.25, -1.5, 10.].into());
             }
         }
         c.get_module::<GraphwarTickHandler>()
