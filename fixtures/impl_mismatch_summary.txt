@@ -5,7 +5,7 @@ S-A = F1 且 pin=addr：58 行；不是全部 F1 的审计。
 pin_ok=wrong：0 行；类型不一致：impl 内 0 / 自由函数 0。
 闭包与泛型实例仍可能挂在父类型或自由函数下；上述机械类型差异不等于行为错误。
 全 527 行：F1 426 / F2 0 / F3 101 / F4 0
-M1_strict（同名同 impl 类型）：424/527；旧简化解析器对照 360/527。
+M1_strict（同名同 impl 类型）：424/527；旧简化解析器对照 357/527。
 类型名吻合不证明完整函数边界；合并/片段实现见 function_coverage.tsv 的 F2 判词。
 已撤销的假抬保留在 tools/function_coverage.py ADDR_MANUAL，不再列为当前 F1 假抬。
 剩余 move：

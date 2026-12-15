@@ -16,10 +16,13 @@ OUT = Path(__file__).resolve().parents[1] / 'fixtures/retain_sites.tsv'
 SPECS = {
     0x3cae50: (0x3e2830, 'GraphwarRemoteEventHandler::handle_function_points_event',
                'Vec<Vector2D<f64>>'),
+    0x3caef0: (0x4bfe10, 'GraphwarAudioControl::process_effect_audio', 'Vec<EffectAudioData>'),
     0x3cb080: (0x4e2f80, 'EffectDrawer::add_new_effects', 'Vec<u32>'),
     0x444200: (0x4e2f80, 'EffectDrawer::remove_expired_effects', 'HashMap<u32,EffectData>'),
     0x444380: (0x4b4b60, 'EntityDrawer::remove_labels_from_hashmap', 'HashMap<u32,Gd<RichTextLabel>>'),
     0x444570: (0x4b4b60, 'EntityDrawer::remove_sprites_from_hashmap', 'HashMap<u32,Gd<Sprite2D>>'),
+    0x4449b0: (0x4bfe10, 'GraphwarAudioControl::create_new_function_audios',
+               'HashMap<u32,FunctionAudioData>'),
 }
 HEADER = 'linux end caller site parent container wrapper linux_visits mac_slices'.split()
 
@@ -49,6 +52,7 @@ def validate(ctx, entries):
 
 
 def trace():
+    import audio_control_oracle as audio
     import effect_drawer_oracle as fx
     import entity_sprite_oracle as entity
     import remote_dispatch_oracle as remote
@@ -65,6 +69,7 @@ def trace():
 
     remote.build_cases(observe(remote.RemoteDispatchOracle(), 0x3cae50))
     list(fx.rows(bytearray(), lambda: observe(fx.Drawer(), 0x3cb080, 0x444200)))
+    list(audio.rows(lambda: observe(audio.Audio(), 0x4449b0, 0x3caef0)))
     drawer = observe(entity.Sprites(), 0x444380, 0x444570)
     for args in entity.frames():
         drawer.step(*args)

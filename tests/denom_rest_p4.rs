@@ -146,22 +146,22 @@ fn clear_defers_the_literal_method_name() {
 #[test]
 fn audio_real_names_match_the_aliases() {
     // 真名入口（0x4c46f4 / 0x4c488c）与旧名别名必须同语义
-    let mut a = GraphwarAudioControl::new();
+    let mut a = GraphwarAudioControl::default();
     let pop = a.soldier_info_event();
     assert_eq!(pop.slot, SoundSlot::Pop);
     assert_eq!(pop.value, 0);
     assert_eq!(SoundSlot::Pop.volume_db(), 0.0);
     assert_eq!(a.pending(), 1);
 
-    let mut b = GraphwarAudioControl::new();
+    let mut b = GraphwarAudioControl::default();
     let pop2 = b.on_soldier_info();
     assert_eq!(pop2.slot, pop.slot, "别名与真名同槽");
 
-    let mut c = GraphwarAudioControl::new();
+    let mut c = GraphwarAudioControl::default();
     let unpop = c.entity_removed_event();
     assert_eq!(unpop.slot, SoundSlot::Unpop);
     assert_eq!(unpop.value, 0);
     assert_eq!(SoundSlot::Unpop.volume_db(), -5.0);
-    let mut d = GraphwarAudioControl::new();
+    let mut d = GraphwarAudioControl::default();
     assert_eq!(d.on_entity_removed().slot, unpop.slot);
 }

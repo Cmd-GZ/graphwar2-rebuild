@@ -890,7 +890,7 @@ impl AudioControlHost for MockAudioHost {
 
 #[test]
 fn audio_mute_distinguishes_user_mute_from_hidden_mute() {
-    let mut audio = GraphwarAudioControl::new();
+    let mut audio = GraphwarAudioControl::default();
     let mut host = MockAudioHost::default();
 
     // set_muted：同时改 MuteButton 图标与 Master 总线
@@ -916,7 +916,7 @@ fn audio_mute_distinguishes_user_mute_from_hidden_mute() {
 
 #[test]
 fn audio_process_pumps_humm_and_drains_effect_queue_by_start_tick() {
-    let mut audio = GraphwarAudioControl::new();
+    let mut audio = GraphwarAudioControl::default();
     let pts: Vec<(f64, f64)> = (0..120).map(|i| (i as f64 * 0.1, (i as f64) * 0.05)).collect();
     let mut host = MockAudioHost {
         has_client: true,

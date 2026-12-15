@@ -72,6 +72,20 @@ class Audio(Functions):
                    0x4bf090, 0x4bf340, 0x4bf480, 0x4bef20, 0x456f80, 0x4c0427, 0x4c0457, 0x3caef0):
             self.trace(pc, lambda _, pc: self.visits.append(pc))
         self.scene = self.constructor()
+        self.processing = None
+        for pc in (0x46bb90, 0x46aa50, 0x4449b0, 0x4c0427, 0x4c0457, 0x3caef0):
+            self.trace(pc, self.phase)
+
+    def phase(self, uc, pc):
+        if self.processing is None:
+            return
+        self.processing.append((pc, self.rq(self.fm - 24), self.rq(self.fm - 8),
+                                self.rq(self.tick - 24), self.rq(self.tick - 8)))
+        if pc == 0x4449b0:
+            assert uc.reg_read(DI) == self.scene + 0x28
+        elif pc == 0x3caef0:
+            assert uc.reg_read(DI) == self.scene
+            assert self.u32(uc.reg_read(SI)) == self.u32(self.tick + 64)
 
     def constructor(self):
         # FileAccess.get_file_as_bytes, then original WAV reader and collect::<Vec<i16>>.
@@ -220,11 +234,18 @@ class Audio(Functions):
         self.playing.difference_update(stop)
         self.wr(self.tick + 64, struct.pack('<I', tick))
         self.wr(self.tick + 40, struct.pack('<I', frozen))
+        self.processing = []
         self.wq(self.client, self.queue if connected else 0)
         self.invoke(0x4bfe10, self.scene, self.owner)
         self.wq(self.client, self.queue)
         branch = 0x4c0427 if frozen == RUN else 0x4c0457
         assert self.visits == ([0x456f80, branch, 0x3caef0] if connected else [])
+        # (pc, function Rc, function borrows, clock Rc, clock borrows)
+        lookups = [(0x46bb90, 1, 0, 1, 0), (0x46aa50, 2, 1, 1, 0)]
+        expected = [*lookups, (0x4449b0, 2, 1, 2, 1), *lookups, (branch, 2, 1, 2, 0),
+                    (0x46aa50, 1, 0, 1, 0), (0x3caef0, 1, 0, 2, 1)]
+        assert self.processing == (expected if connected else []), self.processing
+        self.processing = None
         return dict(frozen=frozen, avail=avail, stop=list(stop), failed=failed,
                     connected=connected, **self.sample(tick), **self.snapshot())
 
@@ -273,8 +294,8 @@ def check_tick_source():
     print('4 tick-entry / live-play clock pairs verified')
 
 
-def rows():
-    a = Audio()
+def rows(factory=Audio):
+    a = factory()
     yield dict(case='new', files=a.files, pcm=PCM, callbacks=a.callbacks, layout=a.layout, **a.snapshot())
     yield dict(case='master', steps=[a.volume(hidden, value) for hidden, value in
                                     [(True, True), (False, True), (True, False), (False, False),
@@ -289,7 +310,7 @@ def rows():
         a.send([remove, soldier(SID)]),
         a.run_frame(5), a.run_frame(6, stop=[1000, 1014]),
     ])
-    a = Audio()
+    a = factory()
     yield dict(case='one-shot', steps=[
         a.send([setup, effect(1, 150), soldier(SID), effect(0, 100),
                 effect(2, 135), effect(3, 150)]),
@@ -297,14 +318,14 @@ def rows():
         a.run_frame(135, frozen=0), a.run_frame(150), a.run_frame(151, stop=[1003]),
         a.send([wait]), a.send([setup]),
     ])
-    a = Audio()
+    a = factory()
     yield dict(case='failed-start', steps=[
         a.send([setup, soldier(SID), soldier(SID+1), effect(2, 60)]),
         a.run_frame(50, failed=True), a.run_frame(51), a.run_frame(60),
         # The player is silent, but its entry is still in the future after a rewind.
         a.run_frame(20, stop=[1002]), a.run_frame(60),
     ])
-    a = Audio()
+    a = factory()
     yield dict(case='horizontal', steps=[
         a.send([setup] + path(SID, 100) + [effect(0, 101), effect(3, 101)]),
         a.run_frame(100), a.run_frame(101, stop=[1000]), a.run_frame(102, frozen=0),
@@ -312,13 +333,13 @@ def rows():
         a.run_frame(107, avail=14, stop=[1001]), a.run_frame(108), a.run_frame(167),
         a.run_frame(168), a.run_frame(101, frozen=7), a.run_frame(108, frozen=7),
     ])
-    a = Audio()
+    a = factory()
     yield dict(case='slope', steps=[
         a.send([setup] + path(SID, 6_010_015, 'sin(x)+x/2', 7.)),
         a.run_frame(6_010_016, avail=11), a.run_frame(6_010_017, avail=133),
         a.run_frame(6_010_018, avail=81, stop=[1000]), a.run_frame(6_010_190),
     ])
-    a = Audio()
+    a = factory()
     yield dict(case='overlap', steps=[
         a.send([setup] + path(SID, 100, 'x/3') + path(SID+1, 102, '-x/2', 4.)),
         a.run_frame(101), a.run_frame(103, stop=[1000]), a.run_frame(106),

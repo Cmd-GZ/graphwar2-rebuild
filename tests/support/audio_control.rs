@@ -7,7 +7,6 @@ use std::rc::Rc;
 use gw2_rebuild::graphwar_audio_control::*;
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_event::GraphwarEvent;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerRemoteHost;
@@ -17,10 +16,9 @@ struct Host {
     functions: Rc<RefCell<GraphwarFunctionManager>>,
     pcm: Vec<i16>,
     generators: BTreeMap<u32, (u32, HummStreamState)>,
-    players: Vec<u32>,
     next: u32,
     playing: BTreeSet<u32>,
-    calls: RefCell<Vec<Value>>,
+    calls: Rc<RefCell<Vec<Value>>>,
     tick: u32,
     nanos: u32,
     available: usize,
@@ -28,49 +26,57 @@ struct Host {
     connected: bool,
 }
 
+type Control = GraphwarAudioControl<Player, Output>;
+
+struct Player {
+    id: u32,
+    calls: Rc<RefCell<Vec<Value>>>,
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.calls.borrow_mut().push(json!(["free", self.id]));
+    }
+}
+
+struct Output(Rc<RefCell<Host>>);
+
+impl AudioOutput<Player> for Output {
+    fn create_effect(&mut self, slot: SoundSlot, value: u32) -> EffectAudioData<Player> {
+        let mut host = self.0.borrow_mut();
+        let id = host.new_player();
+        let calls = host.calls.clone();
+        calls
+            .borrow_mut()
+            .push(json!(["stream", id, slot.offset()]));
+        calls
+            .borrow_mut()
+            .push(json!(["volume", id, slot.volume_db().to_bits()]));
+        EffectAudioData {
+            slot: Player { id, calls },
+            value,
+            started: false,
+        }
+    }
+
+    fn master_mute(&mut self, muted: bool) {
+        self.0.borrow_mut().set_master_bus_mute(muted);
+    }
+}
+
 impl Host {
     fn new_player(&mut self) -> u32 {
         let id = self.next;
         self.next += 1;
-        self.calls.get_mut().push(json!(["new", id]));
+        self.calls.borrow_mut().push(json!(["new", id]));
         id
     }
 
-    fn event(&mut self, audio: &mut GraphwarAudioControl, event: &QueuedEvent) {
-        let data = match event {
-            QueuedEvent::EffectInfo {
-                effect_type,
-                start_tick,
-                ..
-            } => audio.effect_info_event(effect_type.code(), *start_tick),
-            QueuedEvent::SoldierInfo { .. } => audio.soldier_info_event(),
-            QueuedEvent::EntityRemoved { .. } => audio.entity_removed_event(),
-            QueuedEvent::GameStateInfo { game_state } => {
-                for _ in 0..audio.game_state_event(game_state.index()) {
-                    let id = self.players.remove(0);
-                    self.calls.get_mut().push(json!(["free", id]));
-                }
-                return;
-            }
-            _ => unreachable!(),
-        };
-        let id = self.new_player();
-        self.players.push(id);
-        self.calls
-            .get_mut()
-            .push(json!(["stream", id, data.slot.offset()]));
-        self.calls
-            .get_mut()
-            .push(json!(["volume", id, data.volume_db().to_bits()]));
-    }
-
-    fn snapshot(&self, audio: &GraphwarAudioControl, step: &Value, label: &str) {
-        assert_eq!(self.players.len(), audio.queue.len());
+    fn snapshot(&self, audio: &Control, step: &Value, label: &str) {
         let queue: Vec<_> = audio
             .queue
             .iter()
-            .zip(&self.players)
-            .map(|(item, id)| [*id, item.value, u32::from(item.started)])
+            .map(|item| [item.slot.id, item.value, u32::from(item.started)])
             .collect();
         assert_eq!(json!(queue), step["queue"], "{label} queue");
         assert_eq!(
@@ -109,7 +115,7 @@ impl Host {
         }
     }
 
-    fn process(&mut self, audio: &mut GraphwarAudioControl, step: &Value, label: &str) {
+    fn process(&mut self, audio: &mut Control, step: &Value, label: &str) {
         self.tick = step["tick"].as_u64().unwrap() as u32;
         self.nanos = step["frozen"].as_u64().unwrap() as u32;
         self.available = step["avail"].as_u64().unwrap() as usize;
@@ -127,7 +133,7 @@ impl Host {
         let mut revealing = self.active_functions_no_fade(self.tick);
         revealing.sort_unstable();
         assert_eq!(json!(revealing), step["revealing"], "{label} audio");
-        let report = audio.process(self);
+        let report = audio.process_with_host(self);
         assert_eq!(report.ran, self.connected);
         let calls = self.calls.borrow();
         let plays = calls.iter().filter(|c| c[0] == "play").count();
@@ -136,7 +142,7 @@ impl Host {
     }
 }
 
-impl AudioControlHost for Host {
+impl AudioControlHost<Player> for Host {
     fn has_game_client(&self) -> bool {
         self.connected
     }
@@ -161,24 +167,24 @@ impl AudioControlHost for Host {
     fn spawn_humm_player(&mut self, id: u32, base_tick: f32) {
         let p = self.new_player();
         self.calls
-            .get_mut()
+            .borrow_mut()
             .push(json!(["rate", HUM_MIX_RATE.to_bits()]));
         self.calls
-            .get_mut()
+            .borrow_mut()
             .push(json!(["seconds", HUM_BUFFER_LENGTH.to_bits()]));
-        self.calls.get_mut().push(json!(["play", p]));
+        self.calls.borrow_mut().push(json!(["play", p]));
         self.generators
             .insert(id, (p, HummStreamState::new(base_tick)));
     }
 
     fn free_humm_player(&mut self, id: u32) {
         let (p, _) = self.generators.remove(&id).unwrap();
-        self.calls.get_mut().push(json!(["free", p]));
+        self.calls.borrow_mut().push(json!(["free", p]));
     }
 
     fn pump_humm_frames(&mut self, id: u32) -> usize {
         let (p, state) = self.generators.get_mut(&id).unwrap();
-        self.calls.get_mut().push(json!(["pump", *p]));
+        self.calls.borrow_mut().push(json!(["pump", *p]));
         let table = self.functions.borrow();
         let tick = table.get_function_active_tick(id).unwrap();
         let points = table.get_function_points(id).unwrap();
@@ -187,31 +193,28 @@ impl AudioControlHost for Host {
             .into_iter()
             .map(|(a, b)| [a.to_bits(), b.to_bits()])
             .collect();
-        self.calls.get_mut().push(json!(["buffer", frames]));
+        self.calls.borrow_mut().push(json!(["buffer", frames]));
         frames.len()
     }
 
-    fn is_effect_playing(&self, index: usize, _: &SoundSlot) -> bool {
-        let p = self.players[index];
+    fn is_effect_playing(&self, _: usize, player: &Player) -> bool {
+        let p = player.id;
         self.calls.borrow_mut().push(json!(["playing", p]));
         self.playing.contains(&p)
     }
 
-    fn play_effect(&mut self, index: usize, _: &mut EffectAudioData) {
-        let p = self.players[index];
-        self.calls.get_mut().push(json!(["play", p]));
+    fn play_effect(&mut self, _: usize, data: &mut EffectAudioData<Player>) {
+        let p = data.slot.id;
+        self.calls.borrow_mut().push(json!(["play", p]));
         if !self.failed {
             self.playing.insert(p);
         }
     }
 
-    fn free_effect(&mut self, index: usize, _: &mut SoundSlot) {
-        let p = self.players.remove(index);
-        self.calls.get_mut().push(json!(["free", p]));
-    }
+    fn free_effect(&mut self, _: usize, _: &mut Player) {}
 
     fn set_master_bus_mute(&mut self, muted: bool) {
-        self.calls.get_mut().push(json!(["mute", muted as u8]));
+        self.calls.borrow_mut().push(json!(["mute", muted as u8]));
     }
     fn set_mute_button_icon(&mut self, _: bool) {}
 }
@@ -240,7 +243,6 @@ fn linux_callbacks_start_only_one_effect_and_stop_humm_before_visual_fade() {
     for case in cases {
         let mut backend = GraphwarBackend::new();
         backend.client = Some(GraphwarGameClient::new(None, None, || None));
-        let audio = Rc::new(RefCell::new(GraphwarAudioControl::new()));
         let client = backend.client.as_ref().unwrap();
         let mut remote = ModuleContainerRemoteHost::new(
             client.event_queue.clone(),
@@ -250,22 +252,19 @@ fn linux_callbacks_start_only_one_effect_and_stop_humm_before_visual_fade() {
             functions: client.modules.borrow().get_module().unwrap(),
             pcm: serde_json::from_value(init["pcm"].clone()).unwrap(),
             next: 1000,
-            players: vec![],
             generators: BTreeMap::new(),
             playing: BTreeSet::new(),
-            calls: RefCell::default(),
+            calls: Rc::default(),
             tick: 0,
             nanos: 0,
             available: 0,
             failed: false,
             connected: true,
         }));
-        for sub in SUBSCRIPTIONS {
-            let (host, audio) = (host.clone(), audio.clone());
-            assert!(backend.subscribe_to_event(sub.name, move |ev| {
-                host.borrow_mut().event(&mut audio.borrow_mut(), ev);
-            }));
-        }
+        let audio = Rc::new(RefCell::new(Control::with_resources(Output(host.clone()))));
+        Control::subscribe_to_events(Rc::downgrade(&audio), &mut backend);
+        assert_eq!(Rc::strong_count(&audio), 1);
+        assert_eq!(Rc::weak_count(&audio), SUBSCRIPTIONS.len());
         for (n, step) in case["steps"].as_array().unwrap().iter().enumerate() {
             let label = format!("{} step {n}", case["case"]);
             if let Some(frames) = step["frames"].as_array() {
@@ -281,13 +280,9 @@ fn linux_callbacks_start_only_one_effect_and_stop_humm_before_visual_fade() {
                     .process_events();
             } else if let Some(value) = step["value"].as_bool() {
                 if step["hidden"].as_bool().unwrap() {
-                    audio
-                        .borrow_mut()
-                        .set_hidden_muted_with_host(value, &mut *host.borrow_mut());
+                    audio.borrow_mut().set_hidden_muted(value);
                 } else {
-                    audio
-                        .borrow_mut()
-                        .set_muted_with_host(value, &mut *host.borrow_mut());
+                    audio.borrow_mut().set_muted(value);
                 }
             } else {
                 host.borrow_mut()

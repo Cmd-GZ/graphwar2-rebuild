@@ -709,7 +709,7 @@ fn audio_control_slots_dual_mute_clear_and_process_match_original() {
     assert_eq!(HUM_BUFFER_LENGTH, 0.1);
     assert_eq!(HUM_FRAMES_PER_BUFFER, 1600);
 
-    let mut ctrl = GraphwarAudioControl::new();
+    let mut ctrl = GraphwarAudioControl::default();
     let mut host = MockAudioHost {
         has_client: true,
         now_tick: 10,

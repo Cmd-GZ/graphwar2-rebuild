@@ -127,7 +127,7 @@ fn effect_kind_falls_into_three_slots() {
 /// 事件处理之后队列里那一条记录的形状。
 #[test]
 fn handlers_enqueue_one_record_each() {
-    let mut a = GraphwarAudioControl::new();
+    let mut a = GraphwarAudioControl::default();
     assert_eq!(a.pending(), 0);
 
     let e = a.on_effect_info(1, 0x1234_5678);
@@ -165,7 +165,7 @@ fn queue_element_is_24_bytes() {
 /// `game_state_info_event` 只有 `payload+0x8 == 1` 才清空队列。
 #[test]
 fn game_state_one_clears_the_queue() {
-    let mut a = GraphwarAudioControl::new();
+    let mut a = GraphwarAudioControl::default();
     for k in 0..4u8 {
         a.on_effect_info(k, k as u32);
     }
@@ -187,7 +187,7 @@ fn game_state_one_clears_the_queue() {
 /// 有效静音 = 两个标志相或；两个 setter 各写自己的字节。
 #[test]
 fn mute_is_the_or_of_two_flags() {
-    let mut a = GraphwarAudioControl::new();
+    let mut a = GraphwarAudioControl::default();
     assert!(!a.effective_mute());
 
     assert!(a.set_muted(true)); // 用户静音 ⇒ 总线静音（返回值就是总线该设的值）

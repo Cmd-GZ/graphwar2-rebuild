@@ -6,6 +6,7 @@
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
 # L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。
 # L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。
+# L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。
 # L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。
 # L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。
 # L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。
@@ -371,7 +372,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3ca9b0		0x70	0x6a	—	—	real-missing	prop:game	L4-prop	9	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3caa20	graphwar_game_state_manager::GraphwarGameStateManager::request_update_function	0x430	0x426	src/graphwar_game_state_manager.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x3cae50	Vec<Vector2D<f64>>::retain::<GraphwarRemoteEventHandler::handle_function_points_event>	0xa0	0xa0	—	entry	na:std-mono	spec-retain	L6-retain	2	0	观测 Linux 0x3e2d5a / 0x3e44aa 共 4 次，Mac 8 个切片具名闭包所属方法 GraphwarRemoteEventHandler::handle_function_points_event。见 fixtures/retain_sites.tsv
-0x3caef0		0x190	0x184	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refvariant identifiera Display implementation ret）⇒ gdext 侧产物
+0x3caef0	Vec<EffectAudioData>::retain::<GraphwarAudioControl::process_effect_audio>	0x190	0x184	—	entry	na:std-mono	spec-retain	L6-retain	1	0	观测 Linux 0x4c0cd5 共 35 次，Mac 8 个切片具名闭包所属方法 GraphwarAudioControl::process_effect_audio。见 fixtures/retain_sites.tsv
 0x3cb080	Vec<u32>::retain::<EffectDrawer::add_new_effects>::{closure#0}	0x1d0	0x1cd	—	entry	na:std-mono	spec-retain-predicate	L6-retain	2	0	观测 Linux 0x4e3397 / 0x4e371b 共 25 次，Mac 8 个切片具名闭包所属方法 EffectDrawer::add_new_effects。见 fixtures/retain_sites.tsv
 0x3cb250		0xe0	0xd7	—	—	real-missing	prop:game	L4-prop	20	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3cb330		0x110	0x10f	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -1188,7 +1189,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x444380	HashMap<u32,Gd<RichTextLabel>>::retain::<EntityDrawer::remove_labels_from_hashmap>	0x1f0	0x1e8	—	entry	na:std-mono	spec-retain	L6-retain	1	0	观测 Linux 0x4b54b6 共 15 次，Mac 8 个切片具名闭包所属方法 EntityDrawer::remove_labels_from_hashmap。见 fixtures/retain_sites.tsv
 0x444570	HashMap<u32,Gd<Sprite2D>>::retain::<EntityDrawer::remove_sprites_from_hashmap>	0x1f0	0x1e8	—	entry	na:std-mono	spec-retain	L6-retain	3	0	观测 Linux 0x4b548c / 0x4b5498 / 0x4b54a7 共 45 次，Mac 8 个切片具名闭包所属方法 EntityDrawer::remove_sprites_from_hashmap。见 fixtures/retain_sites.tsv
 0x444760		0x250	0x247	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x4449b0		0x240	0x23f	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x4449b0	HashMap<u32,FunctionAudioData>::retain::<GraphwarAudioControl::create_new_function_audios>	0x240	0x23f	—	entry	na:std-mono	spec-retain	L6-retain	1	0	观测 Linux 0x4c030e 共 35 次，Mac 8 个切片具名闭包所属方法 GraphwarAudioControl::create_new_function_audios。见 fixtures/retain_sites.tsv
 0x444bf0		0x1f0	0x1e5	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
 0x444de0		0x1f0	0x1e5	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（cloneinit_ref() failed）⇒ gdext 侧产物
 0x444fd0	—	0x1f0	0x1ef	src/graphwar_soldier_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2057,10 +2058,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4bf000	graphwar_audio_control.rs::GraphwarAudioControl::set_hidden_muted	0x90	0x86	src/graphwar_audio_control.rs	entry	implemented	entry:no-loc	L6-entry	5	0	观测 FDE 0x4bf000..0x4bf086，Android 0x4c439c GraphwarAudioControl::set_hidden_muted，计于 0x4bf000，执行见 tools/audio_control_oracle.py
 0x4bf090	graphwar_audio_control.rs::GraphwarAudioControl::effect_info_event	0x2b0	0x2a9	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bf340	graphwar_audio_control.rs::GraphwarAudioControl::soldier_info_event	0xc0	0xbc	src/graphwar_audio_control.rs	entry	implemented	entry:no-loc	L6-entry	0	0	观测 FDE 0x4bf340..0x4bf3fc，Android 0x4c46f4 GraphwarAudioControl::soldier_info_event，计于 0x4bf340，执行见 tools/audio_control_oracle.py
-0x4bf400		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4bf420		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4bf440		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4bf460		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4bf400	graphwar_audio_control::GraphwarAudioControl::subscribe_to_events::{closure#0}	0x20	0x20	src/graphwar_audio_control.rs	callback	na:other	closure-in-fn	L6-weak	0	1	观测 effect_info_event，表 0x95ea20，closure-in-fn 位于 [0x4bf400,0x4bf420)，转到 0x3d1df0。见 fixtures/weak_callbacks.tsv
+0x4bf420	graphwar_audio_control::GraphwarAudioControl::subscribe_to_events::{closure#1}	0x20	0x20	src/graphwar_audio_control.rs	callback	na:other	closure-in-fn	L6-weak	0	1	观测 soldier_info_event，表 0x95ea48，closure-in-fn 位于 [0x4bf420,0x4bf440)，转到 0x3d1df0。见 fixtures/weak_callbacks.tsv
+0x4bf440	graphwar_audio_control::GraphwarAudioControl::subscribe_to_events::{closure#3}	0x20	0x20	src/graphwar_audio_control.rs	callback	na:other	closure-in-fn	L6-weak	0	1	观测 game_state_info_event，表 0x95ea98，closure-in-fn 位于 [0x4bf440,0x4bf460)，转到 0x3d1df0。见 fixtures/weak_callbacks.tsv
+0x4bf460	graphwar_audio_control::GraphwarAudioControl::subscribe_to_events::{closure#2}	0x20	0x20	src/graphwar_audio_control.rs	callback	na:other	closure-in-fn	L6-weak	0	1	观测 entity_removed_event，表 0x95ea70，closure-in-fn 位于 [0x4bf460,0x4bf480)，转到 0x3d1df0。见 fixtures/weak_callbacks.tsv
 0x4bf480	graphwar_audio_control.rs::GraphwarAudioControl::entity_removed_event	0xd0	0xc1	src/graphwar_audio_control.rs	entry	implemented	entry:no-loc	L6-entry	0	0	观测 FDE 0x4bf480..0x4bf541，Android 0x4c488c GraphwarAudioControl::entity_removed_event，计于 0x4bf480，执行见 tools/audio_control_oracle.py
 0x4bf550	graphwar_audio_control.rs::GraphwarAudioControl::new	0x8c0	0x8b6	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bfe10	graphwar_audio_control.rs::GraphwarAudioControl::process	0x13c0	0x13bc	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2128,17 +2129,17 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d899c		0x64	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d8a00	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0x100	0xf4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d8b00	entity_drawer::EntityDrawer::ready::{{closure}}::call_once::{shim:vtable#0}	0x1c0	0x1b3	src/entity_drawer.rs	callback	na:other	vtable-shim	L6-drawer	0	6	观测 见 fixtures/drawer_callbacks.tsv，0x4b4130 pos_info_event 引用 0x95e318，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 life_info_event 引用 0x95e340，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 entity_removed_event 引用 0x95e368，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 skin_graphics_info_event 引用 0x95e390，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 face_graphics_info_event 引用 0x95e3b8，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 hat_graphics_info_event 引用 0x95e3e0，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990
-0x4d8cc0		0x1f	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4d8cdf		0x51	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x4d8cc0	graphwar_audio_control::GraphwarAudioControl::subscribe_to_events::{closure#3}::call_once::{shim:vtable#0}	0x1f	0x6c	src/graphwar_audio_control.rs	callback	na:other	vtable-shim	L6-weak	0	1	观测 game_state_info_event，表 0x95ea98，vtable-shim 位于 [0x4d8cc0,0x4d8d2c)，转到 0x3d1df0。见 fixtures/weak_callbacks.tsv
+0x4d8cdf	graphwar_audio_control::GraphwarAudioControl::subscribe_to_events::{closure#3}::call_once::{shim:vtable#0}	0x51	—	src/graphwar_audio_control.rs	callback	na:other	dup:ghidra-split	L6-weak	0	0	观测 game_state_info_event，表 0x95ea98，vtable-shim 位于 [0x4d8cc0,0x4d8d2c)，转到 0x3d1df0。见 fixtures/weak_callbacks.tsv
 0x4d8d30	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0x100	0xf4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d8e30	graphwar_plane::GraphwarPlane::ready::{{closure}}::call_once::{shim:vtable#0}	0x1c0	0x1bf	src/graphwar_plane.rs	callback	na:other	vtable-shim	L6-drawer	0	2	观测 见 fixtures/drawer_callbacks.tsv，0x4b7a70 add_obstacle_event 引用 0x95e558，+24 消费入口 0x4d8e30，+32 闭包体 0x4b8210；0x4b7a70 destroy_obstacle_event 引用 0x95e580，+24 消费入口 0x4d8e30，+32 闭包体 0x4b8210
 0x4d8ff0	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xef	0xf0	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d90df		0x61	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d9140	graphwar_replay_control::GraphwarReplayScreenControl::update_replay_list::{{closure}}::call_once::{shim:vtable#0}	0x50	0x4c	src/graphwar_replay_control.rs	callback	na:other	vtable-shim	L6-replay	0	1	观测 0x4c7cce 安装 0x95f150，+24 消费入口 0x4d9140，+32 点击体 0x4c69a0。见 fixtures/replay_callback.tsv
-0x4d9190		0x22	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4d91b2		0x4e	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4d9200		0x6	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4d9206		0x6a	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x4d9190	graphwar_audio_control::GraphwarAudioControl::subscribe_to_events::{closure#1}::call_once::{shim:vtable#0}	0x22	0x6c	src/graphwar_audio_control.rs	callback	na:other	vtable-shim	L6-weak	0	1	观测 soldier_info_event，表 0x95ea48，vtable-shim 位于 [0x4d9190,0x4d91fc)，转到 0x3d1df0。见 fixtures/weak_callbacks.tsv
+0x4d91b2	graphwar_audio_control::GraphwarAudioControl::subscribe_to_events::{closure#1}::call_once::{shim:vtable#0}	0x4e	—	src/graphwar_audio_control.rs	callback	na:other	dup:ghidra-split	L6-weak	0	0	观测 soldier_info_event，表 0x95ea48，vtable-shim 位于 [0x4d9190,0x4d91fc)，转到 0x3d1df0。见 fixtures/weak_callbacks.tsv
+0x4d9200	graphwar_audio_control::GraphwarAudioControl::subscribe_to_events::{closure#2}::call_once::{shim:vtable#0}	0x6	0x6c	src/graphwar_audio_control.rs	callback	na:other	vtable-shim	L6-weak	0	1	观测 entity_removed_event，表 0x95ea70，vtable-shim 位于 [0x4d9200,0x4d926c)，转到 0x3d1df0。见 fixtures/weak_callbacks.tsv
+0x4d9206	graphwar_audio_control::GraphwarAudioControl::subscribe_to_events::{closure#2}::call_once::{shim:vtable#0}	0x6a	—	src/graphwar_audio_control.rs	callback	na:other	dup:ghidra-split	L6-weak	0	0	观测 entity_removed_event，表 0x95ea70，vtable-shim 位于 [0x4d9200,0x4d926c)，转到 0x3d1df0。见 fixtures/weak_callbacks.tsv
 0x4d9270	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0x100	0xf4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d9370	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0x100	0xf4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d9470	graphwar_setup_control::GraphwarSetupControl::ready::{closure#6}::call_once::{shim:vtable#0}	0x80	0x5	src/graphwar_setup_control.rs	callback	na:other	vtable-shim	L6-once	0	1	观测 0x4cf670 引用 0x95f3a8，+24 消费入口，+32 闭包体 0x4d2f70，game_state_info_event，跨构建槽见 fixtures/button_callbacks.tsv

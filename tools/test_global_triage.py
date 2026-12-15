@@ -107,6 +107,20 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gt.retain_entries(self.ctx, self.starts, self.cov, rows)
 
+    def test_weak_callbacks(self):
+        entries = gt.read_tsv(gt.WEAK_CALLBACKS, False)
+        android = {r["android_addr"]: [r] for r in gt.read_tsv(gt.DENOM_TSV)}
+        actual = gt.weak_entries(self.ctx, self.starts, self.cov, android, entries)
+        self.assertEqual({a for a, r in self.rows.items() if r["layer"] == "L6-weak"}, set(actual))
+        self.assertEqual({a for a, r in actual.items() if r["sub"] == "dup:ghidra-split"},
+                         {0x4d91b2, 0x4d9206, 0x4d8cdf})
+        self.assertNotIn(0x4d9480, actual)
+        self.assertEqual(len(actual), 10)
+        for key in ("linux_vt", "linux_body", "linux_once", "consumer", "ordinal"):
+            mutated = [{**entries[0], key: entries[1][key]}, *entries[1:]]
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                gt.weak_entries(self.ctx, self.starts, self.cov, android, mutated)
+
     def test_replay_click(self):
         rows = {pc: r for pc, r in self.rows.items() if r["layer"] == "L6-replay"}
         self.assertEqual({pc: row["sub"] for pc, row in rows.items()},

@@ -4448,8 +4448,13 @@ impl GraphwarRootNode {
         }
         let self_node = self.to_gd().upcast::<Node>();
         let button = GraphwarNodes::get_node_by_name_rec::<Button>(self_node.clone(), MUTE_BUTTON_NODE);
-        let audio = GodotAudioControl::new(self_node, self.texture_loader.clone(), button, None);
-        audio.borrow().subscribe_to_events(&mut self.backend.borrow_mut());
+        let audio = GodotAudioControl::new(
+            Some(&mut self.backend.borrow_mut()),
+            self_node,
+            self.texture_loader.clone(),
+            button,
+            None,
+        );
         audio.borrow_mut().set_muted(self.player_config.borrow().muted);
         self.audio_control = Some(audio);
     }
@@ -5483,7 +5488,7 @@ impl GraphwarRootNode {
             let has_funcs = !self.manual_audio_functions.is_empty();
             let needs_pump = {
                 let a = audio.borrow();
-                a.core.pending() > 0 || has_funcs || a.has_active_humm_players()
+                a.pending() > 0 || has_funcs || a.has_active_humm_players()
             };
             if needs_pump {
                 if has_funcs {
@@ -7234,7 +7239,7 @@ impl GraphwarRootNode {
     fn audio_is_muted(&self) -> bool {
         self.audio_control
             .as_ref()
-            .map(|a| a.borrow().core.muted)
+            .map(|a| a.borrow().muted)
             .unwrap_or_else(|| self.player_config.borrow().muted)
     }
 
@@ -7243,7 +7248,7 @@ impl GraphwarRootNode {
     fn audio_is_hidden_muted(&self) -> bool {
         self.audio_control
             .as_ref()
-            .map(|a| a.borrow().core.hidden_muted)
+            .map(|a| a.borrow().hidden_muted)
             .unwrap_or(false)
     }
 
@@ -7252,7 +7257,7 @@ impl GraphwarRootNode {
     fn audio_effective_muted(&self) -> bool {
         self.audio_control
             .as_ref()
-            .map(|a| a.borrow().core.effective_mute())
+            .map(|a| a.borrow().effective_mute())
             .unwrap_or_else(|| self.player_config.borrow().muted)
     }
 
@@ -7346,6 +7351,7 @@ impl GraphwarRootNode {
     fn audio_probe_missing_assets(&self, bogus_assets_root: GString) -> PackedStringArray {
         let dummy = Node::new_alloc();
         let probe = GodotAudioControl::new(
+            None,
             dummy.clone(), self.texture_loader.clone(), None, Some(&bogus_assets_root.to_string()),
         );
         let mut out = PackedStringArray::new();

@@ -1135,7 +1135,7 @@ godot --headless --path client --script res://tools/entity_replay_check.gd
 
 〔观测〕Linux `0x4bf550` 读五个音效流和一个 WAV，调用 `0x5238c0`。`0x5238da` 申请的 `0xf0` 字节包含 Rc 的强弱计数和 RefCell 的借用标志。构造完成时三个字分别是 `1, 6, 0`，值从分配首址 `+0x18` 开始，长度 `0xd8`。`0x523a95..0x523b13` 写入一次性队列、自身弱引用、共享纹理加载器、函数音源表、PCM、父节点、按钮、五个音效流及两个静音标志。`struct_audit2.tsv` 的 E7/E8 历史窗口命中这个父对象，保留该算法的 `unknown`。元素本身由 `0x4bed70` 构造，在 `0x4c0c70` 附近以 24 字节步长读取。发布版 64 位绑定另检查字段偏移，调试绑定可能加宽句柄。
 
-〔观测〕`0x4bfa63..0x4bfb65` 调 `0x514b40` 注册四个弱调用者。后端表中 vtable 的 `+0x20` 是 `FnMut`，`+0x18` 是 `FnOnce`。Linux `0x4bf400/420/460/440` 经 `0x3d1df0` 依次派到 `0x4bf090/340/480` 和 `0x4bef20`。Android 四个 `FnMut` 分别是 `0x4c47cc/482c/47fc/485c`，这里只对照符号、表和跳转。
+〔观测〕`0x4bfa63..0x4bfb65` 调 `0x514b40` 注册四个弱调用者。后端表中 vtable 的 `+0x20` 是 `FnMut`，`+0x18` 是 `FnOnce`。Linux `0x4bf400/420/460/440` 经 `0x3d1df0` 依次派到 `0x4bf090/340/480` 和 `0x4bef20`。Android 四个 `FnMut` 分别是 `0x4c47cc/482c/47fc/485c`，两槽实际调用与弱引用计数见[音频订阅](#79-音频订阅和三次时钟查询)。
 
 〔逐位〕`tools/audio_control_oracle.py` 执行 Linux 构造器、四个闭包、事件接收、静音和 `process`。`audio_control_truth.jsonl` 用 8 组样本、53 步对照入队内容、启动次序、清理、函数通道状态、双声道浮点位串和总线操作。用合成的 7 个 i16 输入跑原版 WAV 解码器，替代引擎对象与音频设备，在宿主执行 `expf`。无按钮图标的静音样本不覆盖真实贴图。播放器调用和 PCM 位串不证明物理声卡输出、设备延迟或削波。
 
@@ -2233,3 +2233,32 @@ PY=.reference/venv/bin/python
 ```
 
 完整粒子字段流对照命令见 §34.3。
+
+## 79. 音频订阅和三次时钟查询
+
+〔观测〕`GraphwarAudioControl::new` 内联 `subscribe_to_events`。[订阅表](../fixtures/weak_callbacks.tsv)从 Linux 实际注册的四个捕获取出消费和重复调用槽。Android 在 `0x4c4964` 中核对表引用及闭包符号。Mac 四版双架构从同名构造器取表，同时核对两槽的具名路径、序号与传给 `WeakCaller::call` 的目标。事件注册顺序依次为特效、士兵、移除、状态，Linux 与 Android 均不能按函数地址排序代替。
+
+〔逐位〕十个切片分别执行四对入口，共 80 次。令强计数为 0，观察弱计数从 3 增至 4，传给 `WeakCaller` 的目标、方法和事件指针逐项相符。返回时可重复调用槽为 3，消费槽为 2。Linux 的 `0x4d9480` 有独立 FDE，未进入 Ghidra 13,263 个起点。其余三处消费入口还各有一个内部切段。全局表的 `L6-weak` 记录四个闭包体、三个消费入口和三个切段，其中 `0x4d9206`、`0x4d8cdf` 原由邻居推断为游戏逻辑。独立方法数保持不变。
+
+〔观测〕Linux `process` 在[第 44 节](#44-音频控制器与客户端订阅)的 35 个有客户端的处理帧里都使用下列顺序。无客户端的一帧跳过整段。按函数管理器、时钟顺序给出两份 RefCell 的共享借用计数。
+
+| 阶段 | 获取模块 | 观察点 | 共享借用 |
+|---|---|---|---|
+| 创建函数音源并清理非活跃项 | `0x4bfe61 / 0x4bfeb0` | `0x4c030e → 0x4449b0` | 1、1 |
+| 根据暂停位决定是否推送样本 | `0x4c03b1 / 0x4c03fc` | `0x4c0427 / 0x4c0457` | 1、0 |
+| 播放一次性音效并清理 | `0x4c0bfd` | `0x4c0cd5 → 0x3caef0` | 0、1 |
+
+Mac 的 `HashMap<u32, FunctionAudioData>::retain` 和 `Vec<EffectAudioData>::retain` 分别带 `create_new_function_audios`、`process_effect_audio` 的闭包路径。Linux 两处各执行 35 次，与[第 78 节](#78-特效创建与回收的借用顺序)合计七个容器特化或适配入口、十一处直接调用、167 次实过。
+
+〔逐位〕复原端的 [Rust 记录器](../tests/support/audio_control.rs)使用控制器注册的四个弱订阅，记录资源创建、播放和析构，不另维护播放器队列。原版八组 53 步包括 35 次创建、35 次释放、16 次播放及 11 个缓冲区的 275 帧立体声浮点位串。原版载荷和测量边界同 §44。真实场景的音源生命周期另见[客户端记录](16-client.md#111-音频控制器和播放器的所有权)。
+
+```bash
+PY=.reference/venv/bin/python
+"$PY" tools/weak_callbacks.py --history --check
+"$PY" tools/weak_specializations.py --history --check
+"$PY" tools/audio_control_oracle.py --check
+"$PY" tools/retain_sites.py --check
+"$PY" tools/test_global_triage.py
+cargo test --offline --test graphwar_audio_control
+cargo test --offline --features gdext-bindings --test graphwar_audio_control
+```

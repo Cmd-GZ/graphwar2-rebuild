@@ -385,18 +385,36 @@ pub struct GraphwarAudioControl<P = SoundSlot, R = ()> {
     pub hidden_muted: bool,
 }
 
-impl<P, R: Default> Default for GraphwarAudioControl<P, R> {
+/// Resources used by the event callbacks. The queue owns each returned player.
+/// A host without a scene stores the sound identifier in its place.
+pub trait AudioOutput<P> {
+    fn create_effect(&mut self, slot: SoundSlot, value: u32) -> EffectAudioData<P>;
+    fn mute_icon(&mut self, _: bool) {}
+    fn master_mute(&mut self, _: bool) {}
+}
+
+impl AudioOutput<SoundSlot> for () {
+    fn create_effect(&mut self, slot: SoundSlot, value: u32) -> EffectAudioData {
+        EffectAudioData::from_slot(slot, value)
+    }
+}
+
+impl Default for GraphwarAudioControl {
     fn default() -> Self {
-        Self {
-            queue: Vec::new(),
-            resources: R::default(),
-            muted: false,
-            hidden_muted: false,
-        }
+        Self::with_resources(())
     }
 }
 
 impl<P, R> GraphwarAudioControl<P, R> {
+    pub fn with_resources(resources: R) -> Self {
+        Self {
+            queue: Vec::new(),
+            resources,
+            muted: false,
+            hidden_muted: false,
+        }
+    }
+
     pub fn pending(&self) -> usize {
         self.queue.len()
     }
@@ -405,17 +423,24 @@ impl<P, R> GraphwarAudioControl<P, R> {
     pub fn effective_mute(&self) -> bool {
         self.muted | self.hidden_muted
     }
+}
 
+impl<P, R: AudioOutput<P>> GraphwarAudioControl<P, R> {
     /// `set_muted(mute)`：写 `+0xd0`，再用 `mute | hidden` 设总线。
     pub fn set_muted(&mut self, mute: bool) -> bool {
         self.muted = mute;
-        self.effective_mute()
+        self.resources.mute_icon(mute);
+        let effective = self.effective_mute();
+        self.resources.master_mute(effective);
+        effective
     }
 
     /// `set_hidden_muted(hidden)`（Linux 0x4bf000，arm64 0x4c439c）：写 `+0xd1`，再用 `hidden | muted` 设总线。
     pub fn set_hidden_muted(&mut self, hidden: bool) -> bool {
         self.hidden_muted = hidden;
-        self.effective_mute()
+        let effective = self.effective_mute();
+        self.resources.master_mute(effective);
+        effective
     }
 }
 
@@ -423,10 +448,12 @@ impl GraphwarAudioControl {
     /// 0x5238da 分配的是整个 Rc，0x523a95..0x523b13 写入头和控制器。
     pub const RC_SIZE: usize = 0xf0;
     pub const SIZE: usize = Self::RC_SIZE - 0x18;
+}
 
-    /// 空状态；`new` 还会载 6 个资源并订阅 4 条事件（见 [`SUBSCRIPTIONS`]）。
-    pub fn new() -> Self {
-        Self::default()
+impl<P, R: AudioOutput<P>> GraphwarAudioControl<P, R> {
+    fn enqueue(&mut self, slot: SoundSlot, value: u32) -> EffectAudioData {
+        self.queue.push(self.resources.create_effect(slot, value));
+        EffectAudioData::from_slot(slot, value)
     }
 
     /// `effect_info_event`（x86 **`0x4bf090`** / FDE `0x2a9`；arm64 `0x4c442c` / `0x2c8`）。
@@ -466,9 +493,7 @@ impl GraphwarAudioControl {
     pub fn effect_info_event(&mut self, kind: u8, value: u32) -> EffectAudioData {
         let slot = slot_for_effect_kind(kind);
         // 0x4bf192 mov r9d,[r14+0x1c]：值字段原样带入。
-        let data = EffectAudioData::from_slot(slot, value);
-        self.queue.push(data);
-        data
+        self.enqueue(slot, value)
     }
 
     /// `on_effect_info` 是我方旧名，语义完全等于 [`Self::effect_info_event`]（保留以稳住既有测试）。
@@ -485,9 +510,7 @@ impl GraphwarAudioControl {
     /// `fixtures/denom_outside.tsv` 按"我方模块里有 `fn soldier_info_event`"的名字判据
     /// 把这条判成 `real-missing`（**命名缺口**，不是行为缺口）。
     pub fn soldier_info_event(&mut self) -> EffectAudioData {
-        let data = EffectAudioData::from_slot(SoundSlot::Pop, 0);
-        self.queue.push(data);
-        data
+        self.enqueue(SoundSlot::Pop, 0)
     }
 
     /// 旧名（本仓库早期命名）→ 真名 [`Self::soldier_info_event`] 的零成本别名。
@@ -500,9 +523,7 @@ impl GraphwarAudioControl {
     ///
     /// 档位：**逐位**（`unpop` = 槽 `+0xc0` / −5 dB，T58 定标）。真名入口，理由同上。
     pub fn entity_removed_event(&mut self) -> EffectAudioData {
-        let data = EffectAudioData::from_slot(SoundSlot::Unpop, 0);
-        self.queue.push(data);
-        data
+        self.enqueue(SoundSlot::Unpop, 0)
     }
 
     /// 旧名 → 真名 [`Self::entity_removed_event`] 的零成本别名。
@@ -551,6 +572,63 @@ impl<P, R> GraphwarAudioControl<P, R> {
     }
 }
 
+impl<P: 'static, R: AudioOutput<P> + 'static> GraphwarAudioControl<P, R> {
+    /// 0x4bfa63..0x4bfb65。后端持有四个弱调用者，换局只重建转发器。
+    pub fn subscribe_to_events(
+        weak: std::rc::Weak<std::cell::RefCell<Self>>,
+        backend: &mut crate::graphwar_backend::GraphwarBackend,
+    ) {
+        use crate::weak_caller::WeakCaller;
+        let caller = weak.clone();
+        backend.subscribe_to_event(SUBSCRIPTIONS[0].name, move |ev| {
+            WeakCaller::call(caller.clone(), Self::dispatch_effect_info, ev);
+        });
+        let caller = weak.clone();
+        backend.subscribe_to_event(SUBSCRIPTIONS[1].name, move |ev| {
+            WeakCaller::call(
+                caller.clone(),
+                |audio, _| {
+                    audio.soldier_info_event();
+                },
+                ev,
+            );
+        });
+        let caller = weak.clone();
+        backend.subscribe_to_event(SUBSCRIPTIONS[2].name, move |ev| {
+            WeakCaller::call(
+                caller.clone(),
+                |audio, _| {
+                    audio.entity_removed_event();
+                },
+                ev,
+            );
+        });
+        let caller = weak;
+        backend.subscribe_to_event(SUBSCRIPTIONS[3].name, move |ev| {
+            WeakCaller::call(caller.clone(), Self::on_game_state, ev);
+        });
+    }
+
+    fn dispatch_effect_info(&mut self, event: &crate::graphwar_event_queue::QueuedEvent) {
+        let crate::graphwar_event_queue::QueuedEvent::EffectInfo {
+            effect_type,
+            start_tick,
+            ..
+        } = event
+        else {
+            panic!()
+        };
+        self.effect_info_event(effect_type.code(), *start_tick);
+    }
+
+    fn on_game_state(&mut self, event: &crate::graphwar_event_queue::QueuedEvent) {
+        let crate::graphwar_event_queue::QueuedEvent::GameStateInfo { game_state } = event else {
+            panic!()
+        };
+        self.game_state_event(game_state.index());
+    }
+}
+
 impl GraphwarAudioControl {
     /// `humm` 生成器一帧要推的样本数（`mix_rate * buffer_length`）。
     pub const fn hum_frames_per_buffer() -> usize {
@@ -584,74 +662,94 @@ impl GraphwarAudioControl {
         host.set_master_bus_mute(effective);
         effective
     }
+}
 
+impl<P, R> GraphwarAudioControl<P, R> {
     /// `GraphwarAudioControl::process`（Linux `0x4bfe10` / arm64 `0x4c5040`）。
     ///
     /// 活跃集合先同步，即使暂停也会清理已经结束的轨迹。
-    pub fn process<H: AudioControlHost + ?Sized>(&mut self, host: &mut H) -> AudioProcessReport {
-        process_audio(&mut self.queue, host)
-    }
-}
-
-/// 与实机共用同一段调度。Godot 宿主把队列与其余资源分开借用，
-/// 保证 retain 时直接对当前记录操作，不维护另一条平行的播放器队列。
-fn process_audio<P, H: AudioControlHost<P> + ?Sized>(
-    queue: &mut Vec<EffectAudioData<P>>,
-    host: &mut H,
-) -> AudioProcessReport {
-    let mut report = AudioProcessReport::default();
-    if !host.has_game_client() {
-        return report;
-    }
-    report.ran = true;
-    let now = host.now_tick();
-
-    // 0x4bff08 → 0x456f80。0x4bff62..69 转换的是整数刻。
-    let active = host.active_functions_no_fade(now);
-    for &id in &active {
-        if !host.has_humm_player(id) {
-            host.spawn_humm_player(id, now as f32);
-            report.humm_spawned.push(id);
+    pub fn process_with_host<H: AudioControlHost<P> + ?Sized>(
+        &mut self,
+        host: &mut H,
+    ) -> AudioProcessReport {
+        let mut report = AudioProcessReport::default();
+        if !host.has_game_client() {
+            return report;
         }
-    }
-    for id in host.humm_player_ids() {
-        if !active.contains(&id) {
-            host.free_humm_player(id);
-            report.humm_freed.push(id);
-        }
-    }
-    if host.tick_override_nanos() == HUMM_RUNNING_NANOS {
-        for id in host.humm_player_ids() {
-            report.humm_frames_pushed += host.pump_humm_frames(id);
-        }
+        report.ran = true;
+        Self::create_new_function_audios(host, &mut report);
+        Self::pump_functions(host, &mut report);
+        Self::process_effect_audio(&mut self.queue, host, &mut report);
+        report
     }
 
-    // 0x4c0c7a..0x4c0cc5。play 后写 started，直接落入 retain，连失败的 play
-    // 也用完本轮机会。未来项、正在播放或已启动的项才跳回循环。
-    for (index, item) in queue.iter_mut().enumerate() {
-        if now < item.value || host.is_effect_playing(index, &item.slot) || item.started {
-            continue;
+    /// 0x4bff08 → 0x456f80。整数刻建立相位基点。即使暂停也执行 0x4c030e 的 retain。
+    fn create_new_function_audios<H: AudioControlHost<P> + ?Sized>(
+        host: &mut H,
+        report: &mut AudioProcessReport,
+    ) {
+        let now = host.now_tick();
+        let active = host.active_functions_no_fade(now);
+        for &id in &active {
+            if !host.has_humm_player(id) {
+                host.spawn_humm_player(id, now as f32);
+                report.humm_spawned.push(id);
+            }
         }
-        host.play_effect(index, item);
-        item.started = true;
-        report.effects_started += 1;
-        break;
+        host.retain_humm_players(&mut |id| {
+            if active.contains(&id) {
+                true
+            } else {
+                report.humm_freed.push(id);
+                false
+            }
+        });
     }
 
-    // 0x3caef0。先检查到期，再查询实时播放状态。按原序就地压紧并释放，
-    // 同轮未轮到的到期项不会推迟到下一帧。
-    let mut kept = 0;
-    queue.retain_mut(|item| {
-        if now < item.value || host.is_effect_playing(kept, &item.slot) {
-            kept += 1;
-            true
-        } else {
-            host.free_effect(kept, &mut item.slot);
-            report.effects_freed += 1;
-            false
+    fn pump_functions<H: AudioControlHost<P> + ?Sized>(
+        host: &mut H,
+        report: &mut AudioProcessReport,
+    ) {
+        if host.tick_override_nanos() == HUMM_RUNNING_NANOS {
+            for id in host.humm_player_ids() {
+                report.humm_frames_pushed += host.pump_humm_frames(id);
+            }
         }
-    });
-    report
+    }
+
+    /// 0x4c0bfd 重新查询时钟。所有一次性音效共用一个队列。
+    fn process_effect_audio<H: AudioControlHost<P> + ?Sized>(
+        queue: &mut Vec<EffectAudioData<P>>,
+        host: &mut H,
+        report: &mut AudioProcessReport,
+    ) {
+        let now = host.now_tick();
+        // 0x4c0c7a..0x4c0cc5。play 后写 started，直接落入 retain，连失败的 play
+        // 也用完本轮机会。未来项、正在播放或已启动的项才跳回循环。
+        for (index, item) in queue.iter_mut().enumerate() {
+            if now < item.value || host.is_effect_playing(index, &item.slot) || item.started {
+                continue;
+            }
+            host.play_effect(index, item);
+            item.started = true;
+            report.effects_started += 1;
+            break;
+        }
+
+        // 0x3caef0。先检查到期，再查询实时播放状态。按原序就地压紧并释放，
+        // 同轮未轮到的到期项不会推迟到下一帧。
+        let mut kept = 0;
+        queue.retain_mut(|item| {
+            if now < item.value || host.is_effect_playing(kept, &item.slot) {
+                kept += 1;
+                true
+            } else {
+                host.free_effect(kept, &mut item.slot);
+                report.effects_freed += 1;
+                false
+            }
+        });
+    }
 }
 
 /// 单个活跃弹道 `humm` 生成器的相位状态（供 `process` 第 2 段连续推进）。
@@ -796,6 +894,14 @@ pub trait AudioControlHost<P = SoundSlot> {
     fn spawn_humm_player(&mut self, id: u32, base_tick: f32);
     /// 销毁并释放（`queue_free()`）结束的 `humm` 播放器。
     fn free_humm_player(&mut self, id: u32);
+    /// 实机直接在播放器表上 retain。无引擎的记录器可使用独立键表。
+    fn retain_humm_players(&mut self, keep: &mut dyn FnMut(u32) -> bool) {
+        for id in self.humm_player_ids() {
+            if !keep(id) {
+                self.free_humm_player(id);
+            }
+        }
+    }
     /// 取一次播放句柄，按可用帧数写回一批立体声采样。
     fn pump_humm_frames(&mut self, id: u32) -> usize;
 
@@ -853,17 +959,14 @@ pub mod godot_host {
     use godot::prelude::*;
 
     use super::{
-        audio_asset_candidates, process_audio, slot_for_effect_kind, synthesize_humm_frames_i16,
-        AudioControlHost, AudioProcessReport, EffectAudioData, GraphwarAudioControl,
-        HummStreamState, SoundSlot, HUMM_RUNNING_NANOS, HUM_BUFFER_LENGTH, HUM_MIX_RATE,
-        MASTER_BUS, SFX_HUMM, SUBSCRIPTIONS,
+        audio_asset_candidates, synthesize_humm_frames_i16, AudioControlHost, AudioOutput,
+        AudioProcessReport, EffectAudioData, GraphwarAudioControl, HummStreamState, SoundSlot,
+        HUMM_RUNNING_NANOS, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, SFX_HUMM,
     };
     use crate::graphwar_backend::GraphwarBackend;
-    use crate::graphwar_event_queue::QueuedEvent;
     use crate::graphwar_function_manager::GraphwarFunctionManager;
     use crate::graphwar_texture_loader::GodotTextureLoader;
     use crate::graphwar_tick_handler::GraphwarTickHandler;
-    use crate::weak_caller::WeakCaller;
 
     const DEFAULT_ASSETS_ROOT: &str = "res://assets";
     // 资源与按钮可以缺失。存储 Godot 的可空句柄格式，避免 Option<Gd<T>>
@@ -882,7 +985,7 @@ pub mod godot_host {
         }
     }
 
-    type LiveControl = GraphwarAudioControl<Player, AudioResources>;
+    pub type GodotAudioControl = GraphwarAudioControl<Player, AudioResources>;
 
     /// Linux 0x4c01de..0x4c0204。连同表键和对齐，每个桶占 48 字节。
     #[repr(C)]
@@ -974,13 +1077,13 @@ pub mod godot_host {
     /// Linux 0x523aa9..0x523b13，偏移相对控制器本体。
     #[repr(C)]
     pub struct AudioResources {
-        weak_self: std::rc::Weak<RefCell<GodotAudioControl>>,      // +0x18
-        loader: Rc<RefCell<GodotTextureLoader>>,       // +0x20
-        humm_players: HashMap<u32, FunctionAudioData>, // +0x28
-        humm_pcm: Rc<Vec<i16>>,                        // +0x58
-        parent: Gd<Node>,                              // +0x60
-        mute_button: MuteButton,                       // +0x70
-        slot_streams: [Stream; 5],                     // +0x80
+        weak_self: std::rc::Weak<RefCell<GodotAudioControl>>, // +0x18
+        loader: Rc<RefCell<GodotTextureLoader>>,              // +0x20
+        humm_players: HashMap<u32, FunctionAudioData>,        // +0x28
+        humm_pcm: Rc<Vec<i16>>,                               // +0x58
+        parent: Gd<Node>,                                     // +0x60
+        mute_button: MuteButton,                              // +0x70
+        slot_streams: [Stream; 5],                            // +0x80
     }
 
     impl AudioResources {
@@ -991,6 +1094,23 @@ pub mod godot_host {
                 .iter()
                 .position(|s| GodotAudioControl::stream_handle(s).as_ref() == Some(&stream))?;
             Some(SoundSlot::ALL[i])
+        }
+    }
+
+    impl AudioOutput<Player> for AudioResources {
+        fn create_effect(&mut self, slot: SoundSlot, value: u32) -> EffectAudioData<Player> {
+            let index = GodotAudioControl::slot_index(slot);
+            let stream = GodotAudioControl::stream_handle(&self.slot_streams[index]);
+            EffectAudioData::<Player>::new(
+                &mut self.parent,
+                stream.as_ref(),
+                slot.volume_db(),
+                value,
+            )
+        }
+
+        fn master_mute(&mut self, muted: bool) {
+            GodotAudioControl::apply_master_bus_mute(muted);
         }
 
         fn mute_icon(&mut self, muted: bool) {
@@ -1006,17 +1126,12 @@ pub mod godot_host {
         }
     }
 
-    #[repr(transparent)]
-    pub struct GodotAudioControl {
-        pub core: LiveControl,
-    }
-
     // Godot 调试绑定可能给句柄追加检查字段。发布布局以 16 字节句柄为准。
     #[cfg(target_pointer_width = "64")]
     const _: () = {
         use std::mem::{offset_of, size_of};
         let handle = size_of::<Gd<AudioStreamPlayer>>();
-        let start = offset_of!(LiveControl, resources);
+        let start = offset_of!(GodotAudioControl, resources);
         assert!(start == 0x18);
         assert!(start + offset_of!(AudioResources, loader) == 0x20);
         assert!(start + offset_of!(AudioResources, humm_players) == 0x28);
@@ -1031,16 +1146,18 @@ pub mod godot_host {
         assert!(size_of::<FunctionAudioData>() == 24 + handle);
         assert!(start + offset_of!(AudioResources, mute_button) == 0x60 + handle);
         assert!(start + offset_of!(AudioResources, slot_streams) == 0x60 + 2 * handle);
-        assert!(offset_of!(LiveControl, muted) == 0x60 + 7 * handle);
-        assert!(offset_of!(LiveControl, hidden_muted) == 0x61 + 7 * handle);
+        assert!(offset_of!(GodotAudioControl, muted) == 0x60 + 7 * handle);
+        assert!(offset_of!(GodotAudioControl, hidden_muted) == 0x61 + 7 * handle);
         if !cfg!(debug_assertions) || handle == 16 {
             assert!(handle == 16);
             assert!(size_of::<GodotAudioControl>() == GraphwarAudioControl::SIZE);
         }
     };
 
-    impl GodotAudioControl {
+    impl GraphwarAudioControl<Player, AudioResources> {
+        /// Linux 0x4bf550. Only the missing-assets probe omits the backend.
         pub fn new(
+            backend: Option<&mut GraphwarBackend>,
             parent: Gd<Node>,
             loader: Rc<RefCell<GodotTextureLoader>>,
             mute_button: Option<Gd<Button>>,
@@ -1068,7 +1185,7 @@ pub mod godot_host {
                     }
                 }
             }
-            Rc::new_cyclic(|this| {
+            let control = Rc::new_cyclic(|this| {
                 let resources = AudioResources {
                     weak_self: this.clone(),
                     loader,
@@ -1078,66 +1195,12 @@ pub mod godot_host {
                     mute_button: mute_button.into_ffi(),
                     slot_streams: slot_streams.map(GodotType::into_ffi),
                 };
-                RefCell::new(Self {
-                    core: GraphwarAudioControl {
-                        queue: Vec::new(),
-                        resources,
-                        muted: false,
-                        hidden_muted: false,
-                    },
-                })
-            })
-        }
-
-        /// 0x4bfa63..0x4bfb65。后端持有四个弱调用者，换局只重建转发器。
-        pub fn subscribe_to_events(&self, backend: &mut GraphwarBackend) {
-            let caller = self.core.resources.weak_self.clone();
-            backend.subscribe_to_event(SUBSCRIPTIONS[0].name, move |ev| {
-                WeakCaller::call(caller.clone(), Self::on_effect_info, ev);
+                RefCell::new(Self::with_resources(resources))
             });
-            let caller = self.core.resources.weak_self.clone();
-            backend.subscribe_to_event(SUBSCRIPTIONS[1].name, move |ev| {
-                WeakCaller::call(
-                    caller.clone(),
-                    |audio, _| {
-                        audio.soldier_info_event();
-                    },
-                    ev,
-                );
-            });
-            let caller = self.core.resources.weak_self.clone();
-            backend.subscribe_to_event(SUBSCRIPTIONS[2].name, move |ev| {
-                WeakCaller::call(
-                    caller.clone(),
-                    |audio, _| {
-                        audio.entity_removed_event();
-                    },
-                    ev,
-                );
-            });
-            let caller = self.core.resources.weak_self.clone();
-            backend.subscribe_to_event(SUBSCRIPTIONS[3].name, move |ev| {
-                WeakCaller::call(caller.clone(), Self::on_game_state, ev);
-            });
-        }
-
-        fn on_effect_info(&mut self, event: &QueuedEvent) {
-            let QueuedEvent::EffectInfo {
-                effect_type,
-                start_tick,
-                ..
-            } = event
-            else {
-                panic!()
-            };
-            self.effect_info_event(effect_type.code(), *start_tick);
-        }
-
-        fn on_game_state(&mut self, event: &QueuedEvent) {
-            let QueuedEvent::GameStateInfo { game_state } = event else {
-                panic!()
-            };
-            self.game_state_event(game_state.index());
+            if let Some(backend) = backend {
+                Self::subscribe_to_events(control.borrow().resources.weak_self.clone(), backend);
+            }
+            control
         }
 
         pub fn missing_assets(&self) -> Vec<String> {
@@ -1153,7 +1216,7 @@ pub mod godot_host {
         }
 
         fn stream(&self, slot: SoundSlot) -> Option<Gd<AudioStream>> {
-            Self::stream_handle(&self.core.resources.slot_streams[Self::slot_index(slot)])
+            Self::stream_handle(&self.resources.slot_streams[Self::slot_index(slot)])
         }
 
         fn stream_handle(stream: &Stream) -> Option<Gd<AudioStream>> {
@@ -1165,11 +1228,11 @@ pub mod godot_host {
         }
 
         pub fn humm_loaded(&self) -> bool {
-            !self.core.resources.humm_pcm.is_empty()
+            !self.resources.humm_pcm.is_empty()
         }
 
         pub fn humm_sample_count(&self) -> usize {
-            self.core.resources.humm_pcm.len()
+            self.resources.humm_pcm.len()
         }
 
         pub fn loaded_asset_count(&self) -> usize {
@@ -1181,67 +1244,38 @@ pub mod godot_host {
         }
 
         pub fn has_active_humm_players(&self) -> bool {
-            !self.core.resources.humm_players.is_empty()
+            !self.resources.humm_players.is_empty()
         }
 
         pub fn active_effect_player_volumes(&self) -> Vec<(SoundSlot, f32)> {
-            self.core
-                .queue
+            self.queue
                 .iter()
                 .filter_map(|data| {
                     let p = &data.slot.0;
                     if !p.is_instance_valid() {
                         return None;
                     }
-                    Some((self.core.resources.slot_of(p)?, p.get_volume_db()))
+                    Some((self.resources.slot_of(p)?, p.get_volume_db()))
                 })
                 .collect()
         }
 
         pub fn stop_all(&mut self) {
-            for mut item in self.core.queue.drain(..) {
+            for mut item in self.queue.drain(..) {
                 if item.slot.0.is_instance_valid() {
                     item.slot.0.stop();
                 }
             }
-            for entry in self.core.resources.humm_players.values_mut() {
+            for entry in self.resources.humm_players.values_mut() {
                 if entry.player.is_instance_valid() {
                     entry.player.stop();
                 }
             }
-            self.core.resources.humm_players.clear();
+            self.resources.humm_players.clear();
         }
 
         fn slot_index(slot: SoundSlot) -> usize {
             (slot.offset() - 0x80) / 0x10
-        }
-
-        fn enqueue(&mut self, slot: SoundSlot, value: u32) -> EffectAudioData {
-            let stream = self.stream(slot);
-            let data = EffectAudioData::<Player>::new(
-                &mut self.core.resources.parent,
-                stream.as_ref(),
-                slot.volume_db(),
-                value,
-            );
-            self.core.queue.push(data);
-            EffectAudioData::from_slot(slot, value)
-        }
-
-        pub fn effect_info_event(&mut self, kind: u8, start_tick: u32) -> EffectAudioData {
-            self.enqueue(slot_for_effect_kind(kind), start_tick)
-        }
-
-        pub fn soldier_info_event(&mut self) -> EffectAudioData {
-            self.enqueue(SoundSlot::Pop, 0)
-        }
-
-        pub fn entity_removed_event(&mut self) -> EffectAudioData {
-            self.enqueue(SoundSlot::Unpop, 0)
-        }
-
-        pub fn game_state_event(&mut self, state: u8) -> usize {
-            self.core.game_state_event(state)
         }
 
         fn apply_master_bus_mute(muted: bool) {
@@ -1252,22 +1286,7 @@ pub mod godot_host {
             }
         }
 
-        /// `set_muted`：写 `+0xd0`，刷新 `MuteButton` 图标并更新 `Master` 总线静音。
-        pub fn set_muted(&mut self, mute: bool) -> bool {
-            let effective = self.core.set_muted(mute);
-            self.core.resources.mute_icon(mute);
-            Self::apply_master_bus_mute(effective);
-            effective
-        }
-
-        /// `set_hidden_muted`：写 `+0xd1`，仅更新 `Master` 总线静音、不改 `MuteButton`。
-        pub fn set_hidden_muted(&mut self, hidden: bool) -> bool {
-            let effective = self.core.set_hidden_muted(hidden);
-            Self::apply_master_bus_mute(effective);
-            effective
-        }
-
-        /// 0x4bff08 查不含淡出的活跃集。独立检查可在没有客户端时手动注入轨迹。
+        /// Linux 0x4bfe10，调用顺序与分阶段借用见 tools/audio_control_oracle.py。
         pub fn process(
             &mut self,
             backend: &GraphwarBackend,
@@ -1275,47 +1294,77 @@ pub mod godot_host {
             manual: &[ActiveFunctionSnapshot],
             played: &mut Vec<AudioPlayedRecord>,
         ) -> AudioProcessReport {
-            let mut now = manual_tick.unwrap_or_default();
-            let mut nanos = HUMM_RUNNING_NANOS;
-            let mut functions = None;
-            if let Some(client) = &backend.client {
-                let modules = client.modules.borrow();
-                functions = modules.get_module::<GraphwarFunctionManager>();
-                let th = modules.get_module::<GraphwarTickHandler>().unwrap();
-                let clock = th.borrow();
-                if manual_tick.is_none() {
-                    now = clock.current_tick;
-                    if let Some(frozen) = clock.frozen_now {
-                        nanos = frozen.saturating_duration_since(clock.base).subsec_nanos();
-                    }
-                }
+            let mut report = AudioProcessReport::default();
+            let client = backend.client.as_ref();
+            if client.is_none() && manual_tick.is_none() {
+                return report;
             }
+            report.ran = true;
+            let functions = || client.map(|c| c.get_module::<GraphwarFunctionManager>());
+            let clock = || client.map(|c| c.get_module::<GraphwarTickHandler>());
+
+            // Linux 0x4bfe61 / 0x4bfeb0。保留两项共享借用直至 retain 结束。
+            {
+                let fm = functions();
+                let fm = fm.as_ref().map(|m| m.borrow());
+                let th = clock();
+                let time = th.as_ref().map(|t| t.borrow());
+                let mut host = LiveAudioHostAdapter {
+                    resources: &mut self.resources,
+                    functions: fm.as_deref(),
+                    now: manual_tick.unwrap_or_else(|| time.as_ref().unwrap().current_tick()),
+                    nanos: HUMM_RUNNING_NANOS,
+                    manual,
+                    played,
+                };
+                Self::create_new_function_audios(&mut host, &mut report);
+            }
+
+            // 0x4c03b1 / 0x4c03fc。读完暂停位即释放时钟借用，仍持有时钟 Rc。
+            {
+                let fm = functions();
+                let fm = fm.as_ref().map(|m| m.borrow());
+                let th = clock();
+                let paused = manual_tick.is_none() && th.as_ref().unwrap().borrow().is_paused();
+                let mut host = LiveAudioHostAdapter {
+                    resources: &mut self.resources,
+                    functions: fm.as_deref(),
+                    now: 0,
+                    nanos: if paused { 0 } else { HUMM_RUNNING_NANOS },
+                    manual,
+                    played,
+                };
+                Self::pump_functions(&mut host, &mut report);
+            }
+
+            // 0x4c0bfd。此时没有持有函数管理器。
+            let th = clock();
+            let time = th.as_ref().map(|t| t.borrow());
             let mut host = LiveAudioHostAdapter {
-                resources: &mut self.core.resources,
-                present: backend.client.is_some() || manual_tick.is_some(),
-                now,
-                nanos,
-                functions,
+                resources: &mut self.resources,
+                functions: None,
+                now: manual_tick.unwrap_or_else(|| time.as_ref().unwrap().current_tick()),
+                nanos: HUMM_RUNNING_NANOS,
                 manual,
                 played,
             };
-            process_audio(&mut self.core.queue, &mut host)
+            Self::process_effect_audio(&mut self.queue, &mut host, &mut report);
+            report
         }
     }
 
     struct LiveAudioHostAdapter<'a> {
         resources: &'a mut AudioResources,
-        present: bool,
         now: u32,
         nanos: u32,
-        functions: Option<Rc<RefCell<GraphwarFunctionManager>>>,
+        functions: Option<&'a GraphwarFunctionManager>,
         manual: &'a [ActiveFunctionSnapshot],
         played: &'a mut Vec<AudioPlayedRecord>,
     }
 
     impl AudioControlHost<Player> for LiveAudioHostAdapter<'_> {
         fn has_game_client(&self) -> bool {
-            self.present
+            true
         }
 
         fn now_tick(&self) -> u32 {
@@ -1330,7 +1379,7 @@ pub mod godot_host {
             let mut ids = self
                 .functions
                 .as_ref()
-                .map(|f| f.borrow().get_active_functions_on_tick_no_fade(now_tick))
+                .map(|f| f.get_active_functions_on_tick_no_fade(now_tick))
                 .unwrap_or_default();
             for f in self.manual {
                 if !ids.contains(&f.id) {
@@ -1372,6 +1421,10 @@ pub mod godot_host {
             self.resources.humm_players.remove(&id);
         }
 
+        fn retain_humm_players(&mut self, keep: &mut dyn FnMut(u32) -> bool) {
+            self.resources.humm_players.retain(|&id, _| keep(id));
+        }
+
         fn pump_humm_frames(&mut self, id: u32) -> usize {
             let Some(entry) = self.resources.humm_players.get_mut(&id) else {
                 return 0;
@@ -1380,7 +1433,6 @@ pub mod godot_host {
                 return entry.push(f.active_tick, &f.points);
             }
             let Some(fm) = &self.functions else { return 0 };
-            let fm = fm.borrow();
             let data = fm.data.lock().unwrap();
             let Some(tick) = data.get_function_active_tick(id) else {
                 return 0;
@@ -1428,6 +1480,18 @@ pub mod godot_host {
         fn set_mute_button_icon(&mut self, muted: bool) {
             self.resources.mute_icon(muted);
         }
+    }
+}
+
+impl GraphwarAudioControl {
+    /// Headless convenience constructor.
+    #[cfg(not(feature = "gdext-bindings"))]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn process<H: AudioControlHost + ?Sized>(&mut self, host: &mut H) -> AudioProcessReport {
+        self.process_with_host(host)
     }
 }
 

@@ -105,6 +105,7 @@ FULL_NA = os.path.join(ROOT, "fixtures", "na_ledger_full.tsv")
 ENTRIES = os.path.join(ROOT, "fixtures", "global_triage_entries.tsv")
 QUERIES = os.path.join(ROOT, "fixtures", "owner_queries.tsv")
 REPLAY_CALLBACK = os.path.join(ROOT, "fixtures", "replay_callback.tsv")
+WEAK_CALLBACKS = os.path.join(ROOT, "fixtures", "weak_callbacks.tsv")
 
 # ---------------------------------------------------------------------------
 # 预注册常量（写死；改这里必须同时改 fixtures/global_triage_plan.txt）
@@ -947,6 +948,10 @@ def observed_entries(ctx, starts, cov):
     if set(events).intersection(out):
         raise ValueError("绘制回调与其它 L6 证据重叠")
     out.update(events)
+    weak = weak_entries(ctx, starts, cov, android, read_tsv(WEAK_CALLBACKS, False))
+    if set(weak).intersection(out):
+        raise ValueError("弱引用回调与其它 L6 证据重叠")
+    out.update(weak)
     replay = replay_entries(ctx, starts, cov, android, read_tsv(REPLAY_CALLBACK, False))
     if set(replay).intersection(out):
         raise ValueError("回放按钮与其它 L6 证据重叠")
@@ -1074,6 +1079,39 @@ def drawer_entries(ctx, starts, cov, android, entries):
                            evid="观测 见 fixtures/drawer_callbacks.tsv，" + info)
     if set(out) != {0x4b8210, 0x4b8010, 0x4d8e30, 0x4d94f0, 0x500470, 0x4fffb0, 0x4b4990, 0x4d8b00}:
         raise ValueError("绘制回调表外入口集合不符")
+    return out
+
+
+def weak_entries(ctx, starts, cov, android, entries):
+    """A consumed closure may have multiple Ghidra fragments, or no start."""
+    calls, rips, _ = ctx.index()
+    targets = set(calls) | set(ctx.rel.values())
+    with open(os.path.join(ROOT, "fixtures", "audio_control_truth.jsonl"), encoding="utf-8") as f:
+        installed = json.loads(next(f))["callbacks"]
+    if len(entries) != len(installed) or len(entries) != 4:
+        raise ValueError("音频回调未覆盖四个槽")
+    out = {}
+    for n, (item, expected) in enumerate(zip(entries, installed)):
+        parent, caller, vt, once, body, sites, _ = callback_slots(ctx, rips, android, item)
+        if (parent != "graphwar_audio_control::GraphwarAudioControl::subscribe_to_events"
+                or caller != 0x4bf550 or item["android_caller"] != "0x4c4964"
+                or item["capture_bytes"] != "8" or item["ordinal"] != str(n)
+                or [item["consumer"], hex(vt), hex(body)] != expected or len(sites) != 1):
+            raise ValueError(f"{vt:#x} 音频回调与构造记录不符")
+        for pc, role in ((body, "closure-in-fn"), (once, "vtable-shim")):
+            lo, hi = ctx.fde_extent(pc)
+            if (pc in starts) != (pc != 0x4d9480):
+                raise ValueError(f"{pc:#x} 回调的 Ghidra 边界有变化")
+            for addr in (s for s in starts if lo <= s < hi):
+                if addr in cov or addr in out or (addr != pc and addr in targets):
+                    raise ValueError(f"{addr:#x} 回调切段与已有入口冲突")
+                sub = role if addr == pc else "dup:ghidra-split"
+                name = parent + f"::{{closure#{n}}}" + ("::call_once::{shim:vtable#0}" if pc == once else "")
+                out[addr] = dict(
+                    cls=CLS_OTHER, sub=sub, layer="L6-weak", name=name,
+                    module="src/" + item["module"] + ".rs", attributed="callback",
+                    evid=(f"观测 {item['consumer']}，表 {vt:#x}，{role} 位于 [{lo:#x},{hi:#x})，"
+                          "转到 0x3d1df0。见 fixtures/weak_callbacks.tsv"))
     return out
 
 
@@ -1421,6 +1459,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
         fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
         fh.write("# L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。\n")
+        fh.write("# L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。\n")
         fh.write("# L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。\n")
         fh.write("# L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。\n")
         fh.write("# L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。\n")
@@ -3371,6 +3410,8 @@ def cmd_write_diff(old_path, path=None):
             continue
         if n["layer"] == "L6-once":
             add("vtable-shim", a, n["evid"], "fixtures/button_callbacks.tsv")
+        elif n["layer"] == "L6-weak":
+            add(n["sub"], a, n["evid"], "fixtures/weak_callbacks.tsv")
         elif n["layer"] == "L6-retain":
             add("std-mono", a, n["evid"], "fixtures/retain_sites.tsv")
         elif n["layer"] == "L6-collect":

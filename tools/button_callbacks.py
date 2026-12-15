@@ -145,6 +145,8 @@ def mac_tables(m, rows, *, events=False):
         if key == REPLAY:
             # update_replay_list is inlined into process in the supplied images.
             outer = method_name((*key[:2], 'process'))
+        if key[2] == 'subscribe_to_events' and outer not in m.names:
+            outer = method_name((*key[:2], 'new'))
         if key == GENERAL and outer not in m.names:
             outer = method_name(NODE)
         pc = m.one(outer)
