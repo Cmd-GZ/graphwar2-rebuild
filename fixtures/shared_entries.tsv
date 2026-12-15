@@ -6,8 +6,8 @@ src/effect_drawer.rs:831	0x4e2a30	effect_drawer.rs	EffectDrawer::ready	fn-mut	ti
 src/effect_drawer.rs:831	0x4e2d50	effect_drawer.rs	EffectDrawer::ready	fn-mut	effect_info_event @ 0x95fb50	fixtures/drawer_callbacks.tsv	—
 src/function_button_manager.rs:134	0x3f0270	function_button_manager.rs	FunctionButtonManager::new	method	0x954f98	fixtures/button_callbacks.tsv	—
 src/function_button_manager.rs:134	0x3f06b0	function_button_manager.rs	FunctionButtonManager::new	fn-mut	play_buttons @ 0x954f98	fixtures/button_callbacks.tsv	—
-src/graphwar_backend.rs:1062	0x5153f0	graphwar_backend.rs	GraphwarBackend::subscribe_to_event_with_id	fn-mut	event_proxy @ 0x961fa8	fixtures/drawer_callbacks.tsv	—
-src/graphwar_backend.rs:1062	0x520100	graphwar_backend.rs	GraphwarBackend::subscribe_to_event_with_id	fn-once	event_proxy @ 0x961fa8	fixtures/drawer_callbacks.tsv	—
+src/graphwar_backend.rs:1057	0x5153f0	graphwar_backend.rs	GraphwarBackend::subscribe_to_event_with_id	fn-mut	event_proxy @ 0x961fa8	fixtures/drawer_callbacks.tsv	—
+src/graphwar_backend.rs:1057	0x520100	graphwar_backend.rs	GraphwarBackend::subscribe_to_event_with_id	fn-once	event_proxy @ 0x961fa8	fixtures/drawer_callbacks.tsv	—
 src/graphwar_game_client.rs:1464	0x516450	graphwar_game_client.rs	GraphwarGameClient::get_module	generic	GraphwarTickHandler -> 0x46aa50	tools/module_container_oracle.py	—
 src/graphwar_game_client.rs:1464	0x5164b0	graphwar_game_client.rs	GraphwarGameClient::get_module	generic	GraphwarGameRecorder -> 0x46aea0	tools/module_container_oracle.py	—
 src/graphwar_lan_vbox.rs:1560	0x4dec00	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	registration	GraphwarFunctionInput 的参数元数据构造	fixtures/room_entries.jsonl	C-23
@@ -73,14 +73,14 @@ src/graphwar_nodes.rs:781	0x3aafa0	graphwar_nodes.rs	GraphwarNodes::get_node_by_
 src/graphwar_nodes.rs:781	0x3ab0a0	graphwar_nodes.rs	GraphwarNodes::get_node_by_name	generic	GraphwarSetupControl	fixtures/graphwar_nodes_truth.jsonl	—
 src/graphwar_nodes.rs:781	0x3ab190	graphwar_nodes.rs	GraphwarNodes::get_node_by_name	generic	Control	fixtures/graphwar_nodes_truth.jsonl	—
 src/graphwar_nodes.rs:781	0x3ab590	graphwar_nodes.rs	GraphwarNodes::get_node_by_name	generic	GraphwarRootNode	fixtures/graphwar_nodes_truth.jsonl	—
-src/graphwar_root_node.rs:5716	0x3a2e10	graphwar_root_node.rs	GraphwarRootNode::ready	method	0x9512f8	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:5716	0x3a54e0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	input_update @ 0x9512f8	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:5716	0x3a55e0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	input_submit @ 0x951320	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:5716	0x3a5620	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	keypad_fire @ 0x9513b8	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:5716	0x3a5660	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	command_sender @ 0x951360	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:5716	0x3b6e00	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	keypad_fire @ 0x9513b8	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:5716	0x3b6ed0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	input_update @ 0x9512f8	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:5716	0x3b7020	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	input_submit @ 0x951320	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:5630	0x3a2e10	graphwar_root_node.rs	GraphwarRootNode::ready	method	0x9512f8	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:5630	0x3a54e0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	input_update @ 0x9512f8	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:5630	0x3a55e0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	input_submit @ 0x951320	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:5630	0x3a5620	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	keypad_fire @ 0x9513b8	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:5630	0x3a5660	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	command_sender @ 0x951360	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:5630	0x3b6e00	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	keypad_fire @ 0x9513b8	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:5630	0x3b6ed0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	input_update @ 0x9512f8	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:5630	0x3b7020	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	input_submit @ 0x951320	fixtures/button_callbacks.tsv	—
 src/graphwar_setup_control.rs:3020	0x4cf670	graphwar_setup_control.rs	GraphwarSetupControl::ready	method	0x95f298	fixtures/button_callbacks.tsv	—
 src/graphwar_setup_control.rs:3020	0x4d1ca0	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-mut	TurnTimeButton @ 0x95f310	fixtures/button_callbacks.tsv	—
 src/graphwar_setup_control.rs:3020	0x4d1d50	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-mut	TurnModeButton @ 0x95f2e8	fixtures/button_callbacks.tsv	—

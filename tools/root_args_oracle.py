@@ -128,12 +128,12 @@ class Arguments(LinuxOracle):
         self.row["exit"] = uc.reg_read(DI)
         raise EarlyExit
 
-    def string(self, p):
+    def arg_string(self, p):
         return self.rd(self.rq(p + 8), self.rq(p + 16)).decode()
 
     def arguments(self, uc, _):
         p = uc.reg_read(SP) + 8
-        self.row["user_args"] = [self.string(self.rq(p + 8) + i * 24) for i in range(self.rq(p + 16))]
+        self.row["user_args"] = [self.arg_string(self.rq(p + 8) + i * 24) for i in range(self.rq(p + 16))]
 
     def parsed(self, uc, _):
         p = uc.reg_read(SP) + 0x20
@@ -142,7 +142,7 @@ class Arguments(LinuxOracle):
     def log(self, uc):
         assert uc.reg_read(DI) in (0x1b327d, 0x1a6afd, 0x1aa186)
         # Second formatting argument after the UTC clock, already formatted by the guest.
-        self.row["logs"].append(self.string(self.rq(uc.reg_read(SI) + 16)))
+        self.row["logs"].append(self.arg_string(self.rq(uc.reg_read(SI) + 16)))
 
     def socket(self, tag, p):
         if tag == 2:
@@ -160,6 +160,11 @@ class Arguments(LinuxOracle):
         return struct.unpack("<H", self.rd(p, 2))[0]
 
     def before_logger(self, uc, _):
+        self.capture_config(uc)
+        uc.reg_write(IP, 0xdeadbeef)
+        uc.emu_stop()
+
+    def capture_config(self, uc):
         sp = uc.reg_read(SP)
         assert self.u16(sp + 0xd0) in (0, 1)
         self.row["config"] = {
@@ -169,8 +174,6 @@ class Arguments(LinuxOracle):
             "server_port": self.u16(sp + 0xd2) if self.u16(sp + 0xd0) else None,
             "crash_report_address": self.socket(self.u16(sp + 10), sp + 0xe0),
         }
-        uc.reg_write(IP, 0xdeadbeef)
-        uc.emu_stop()
 
     def run(self):
         try:

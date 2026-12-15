@@ -45,6 +45,8 @@
 | 读 / 写函数 | 读 `0x4166b0`（按 `:` 切分，分隔符长度 1）；写 `0x417560`（逐行写 `key: value\n`，字段名由立即数拼写进缓冲） | 观测 |
 | 字段集 | 固定次序 `name`、`skin`、`face`、`hat`、`muted`，末尾有换行；外观取保存用三项（无 `[section]` 头，非 Godot `ConfigFile`） | 逐位（`fixtures/player_config_truth.jsonl`） |
 
+〔观测〕Android 与桌面版的读盘初值不同。Android 成功读入外观后，当前外观来自文件，保存用外观仍为初始三项。此处只描述初始化，不能据此判断后续平台回调。见[跨平台档案对照](06-verification.md#102-根节点与玩家档案初始化)。
+
 状态切换、读盘/OS 名字回退（`USERNAME -> USER -> "player"`）、保存条件及 110 场景原版机器码复跑命令见 [16-client.md](16-client.md) §26.4。
 
 ### 2.3 `user://local_ip.config`

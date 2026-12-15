@@ -29,7 +29,7 @@ struct Step {
 #[test]
 fn linux_backend_registration_delivery_and_replacement() {
     let mut ids = IdProbe::install(1);
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     let seen = Rc::new(RefCell::new(Vec::new()));
     let mut tokens = BTreeMap::new();
     let mut manager_ids = BTreeSet::new();
@@ -153,7 +153,7 @@ struct Route {
 #[test]
 fn linux_ctor_guards_replacement_and_network_routes() {
     let ids = IdProbe::install(1);
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     backend.subscribe_to_event("tick_event", |_| {});
     for line in include_str!("../fixtures/backend_route_truth.jsonl").lines() {
         let row: Route = serde_json::from_str(line).unwrap();

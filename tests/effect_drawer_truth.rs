@@ -48,7 +48,7 @@ fn linux_backend_callbacks_cache_expiry_and_all_particles() {
     let expected = std::env::var_os("GW2_PARTICLE_BYTES").map(|p| std::fs::read(p).unwrap());
     let mut offset = 0;
     let mut session = None;
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     let mut drawer = Rc::new(RefCell::new(Drawer::default()));
     let mut clocks: Vec<Weak<RefCell<GraphwarTickHandler>>> = vec![];
     let mut obstacles: Vec<Weak<RefCell<GraphwarObstacleManager>>> = vec![];
@@ -61,7 +61,7 @@ fn linux_backend_callbacks_cache_expiry_and_all_particles() {
         let ctx = format!("row {n} {}", s.op);
         if session != Some(s.session) {
             session = Some(s.session);
-            backend = GraphwarBackend::new();
+            backend = GraphwarBackend::default();
             drawer = Rc::new(RefCell::new(Drawer::default()));
             clocks.clear();
             obstacles.clear();

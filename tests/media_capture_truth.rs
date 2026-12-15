@@ -205,7 +205,7 @@ impl CommandBusHost for Host<'_> {
         self.drop_writer();
     }
     fn on_video_end_tick(&self, summary: bool) -> Option<u32> {
-        let mut backend = GraphwarBackend::new();
+        let mut backend = GraphwarBackend::default();
         let mut player = GraphwarReplayPlayer::new(Vec::new());
         player.clip_checkpoints = serde_json::from_value(self.row["clips"].clone()).unwrap();
         backend.replay = Some(player);

@@ -400,7 +400,7 @@ fn play_screen_receives_function_events_across_replacement() {
     use std::rc::Rc;
 
     let _ids = IdProbe::install(1);
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     let mut sink = MockButtonSink::default();
     let mut screen = Some(GraphwarPlayScreenControl::new(&mut backend, &mut sink));
     assert_eq!(sink.set_calls, [(ButtonSlot::ViewFunction, 0), (ButtonSlot::Names, 1)]);

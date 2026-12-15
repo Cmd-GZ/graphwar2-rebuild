@@ -108,7 +108,7 @@ fn exercise(backend: &mut GraphwarBackend, steps: &Value) {
 #[test]
 fn input_cache_survives_client_changes_and_only_eligible_turns_enqueue() {
     for row in cases().filter(|r| r["case"] != "sim") {
-        let mut backend = GraphwarBackend::new();
+        let mut backend = GraphwarBackend::default();
         exercise(&mut backend, &row["start"]);
         let state = &row["state"];
         let mut order = prepare(&mut backend, state);
@@ -161,7 +161,7 @@ fn simultaneous_clients_follow_their_actual_bucket_order_skipping_remote_and_bot
     }
     // A Rust HashMap chooses its own seed. Match by order, without sorting IDs,
     // pinning a platform-specific hash or requiring a lucky random permutation.
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     let order = prepare(&mut backend, &rows[0]["state"]);
     let row = rows
         .iter()

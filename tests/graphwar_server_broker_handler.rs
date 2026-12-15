@@ -40,7 +40,7 @@ fn six_functions_with_independent_x86_evidence() {
 
 #[test]
 fn start_stop_and_first_frame() {
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     assert!(!backend.stop_server_broker_handler());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();

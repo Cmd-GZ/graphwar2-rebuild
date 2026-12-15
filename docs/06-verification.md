@@ -2858,3 +2858,51 @@ done
 xvfb-run -a python3 tools/windows_classdb.py --check --engine "$GODOT_WIN" --dll "$PLAYER_DLL"
 python3 tools/test_client_build.py
 ```
+
+## 102. 根节点与玩家档案初始化
+
+### 102.1 根节点入口
+
+〔观测〕Linux `0x3a22f0` 从入口运行到 `0x3a2bab` 返回，`rdi` 指向新对象的输出区。`rsi` 指向的 24 字节基类句柄写进 `+0x1620`。Android `0x399dd0`、macOS x86_64 `0x12a300`、arm64 `0x16c244` 的符号均为 `<GraphwarRootNode as INode>::init`。原表把它列作邻居推断，曾有猜测认为该函数克隆已有对象。
+
+[探针](../tools/root_init_oracle.py)在同一份映像里执行嵌套构造，模拟文件、环境变量、时钟、进程参数、线程本地存储、网络监听和 Godot 接口。五组参数和档案各用 `0xa5` 与 `0x5a` 两种填充值初始化输出区，只比较有写入证据的字段。参数缺省、显式地址、端口 0、错误地址与超范围端口都覆盖到。结果见[原版记录](../fixtures/root_init_truth.jsonl)。
+
+| 调用点或顺序 | 运行结果 |
+|---|---|
+| `0x3a2311 → 0x416350 → 0x4166b0` | 新档案读一次 `user://player.config`，不写文件。根节点 `+0x16a8` 保留强引用。 |
+| `0x3a239e → 0x3b5390`、`0x3a23b3 → 0x3aab20` | 解析参数。`+0x15e0/+0x1600` 分别保存目录与报告地址，`+0x16f8/+0x1700` 是申请的服务端口和广播端口。 |
+| `0x3a27d0 → 0x44dd60`、`0x3a2868 → 0x3b6c70` | 根节点 `+0x16b0` 与线程本地槽持有同一日志器。模拟首选端口失败时可观察到第二次监听。 |
+| `0x3a2891`、`0x3a28ed → 0x515b30` | 建立空屏表与后端订阅表。`+0x1668` 指向后端的 Rc 分配，后端载荷 `+0x1d0` 与根节点指向同一玩家档案。档案及日志器此时各有两个强引用。 |
+| `0x3a2977 → 0x4ad380`、`0x3a2984 → 0x4c9190` | 构造 `+0x1670` 关卡表与 `+0x16a0` 贴图加载器。复核 21 个关卡条目及 119 个贴图持有位置。 |
+
+〔逐位〕为各表提供同一初始哈希种子时，按屏表、后端订阅表、关卡表及 12 个贴图表的次序，第一项依次加一，第二项不变。返回时 `+0x1702..+0x1705` 为 `00 00 01 08`。`0x3a2b4d` 给 `+0x15d8` 写入 `1_000_000_000`，另见 `tools/media_capture_oracle.py` 中的提示到期对照。〔推断〕按秒和纳秒配对将到期字段表示为 `Option<Instant>`，原源码字段名未知。
+
+复原端相应调整实际构造顺序。Rust 调用改用 `GraphwarBackend::new(Rc::clone(&player_config))`，需要独立默认档案的测试用 `GraphwarBackend::default()`。原 `FN_BUSY_CHECK` 更名为 `FN_CHECK_SAVE_LEVEL`。根节点保留解析后的报告地址，自动上报仍未启用。
+
+### 102.2 玩家档案的初值和文件写回
+
+〔观测〕对 Linux、Windows、Android、macOS 两个架构的 2.0.60 原始构造器，在第一次进入 `load` 时取样。两套外观均为 `yellow / regular_eyes / soldier_helmet`，名字为空、计数 0、静音关闭。Linux、Windows 和两个 macOS 构建的 `+0xac` 为 1，Android 在 `0x391678` 一并清零 `+0xac/+0xad`。复原端按目标平台设置该初值。〔未知〕缺少 iOS 样本，暂用桌面初值。
+
+〔逐位〕Android 运行 `new → load` 实际读盘分支，Godot 的文件与环境调用由内存桩替代。沿用 Linux 语料中以构造开始的 28 组，名字、当前外观、计数、静音与环境查询序列相同。有 10 组的保存用外观不同。Android `0x391cd8` 检查 `+0xac`，为 0 时保留初值。这里仅覆盖读档，不能推断后续平台回调或交易状态。
+
+〔观测〕从相同的已知状态开始，五个构建各执行 49 次变更，捕获 19 次 `save` 调用。Windows 另有具名 `set_name` 及 `set_muted`，加入后是 69 次变更、39 次保存调用。每次调用保存时的字段和方法返回后的状态均与 Linux 夹具一致。这项检查在保存入口截取，Linux 完整保存字节另由 `player_config_oracle.py` 检查。
+
+〔观测〕Godot 4.7.2 两个 Linux 场景在各自临时数据目录中各跑六组。缺文件、环境变量回退、空用户名、中文、重复键、回车换行和无效布尔值均有样本。逐项比较启动、打开玩家页、静音、改名、再次切换静音和释放场景时可见的名字或文件内容。现有文件在启动和打开玩家页时原样保留，缺失时不自动建立。首次静音操作才写出五行，名字变化时立即写回。
+
+相对 `c6c81f4`，Linux 增列 10 个无项目行号入口，包括根节点构造、后端构造和档案八个方法。原先 6 项为未知、2 项为候选、1 项据库内行号归入标准库、1 项据字面量归入引擎绑定。当前 514 个实现入口含 426 条 F1、86 条无项目行号和 2 条拆段，329 条候选含区域 159、邻居传播 169、字符串 1。未增加 Android 源码组。
+
+### 102.3 复跑
+
+最后四项在仅有回环的独立网络中运行。
+
+```bash
+for tool in player_config_oracle profile_platforms root_init_oracle root_args_oracle logger_oracle resource_oracle level_manager_oracle media_capture_oracle
+do
+  .reference/venv/bin/python tools/$tool.py --check
+done
+cargo test --offline --test player_config_truth --test root_args_truth
+python3 tools/profile_scene.py --check
+python3 tools/resource_scene.py --check
+python3 tools/classdb_scene.py --check
+python3 tools/logger_scene.py --check
+```

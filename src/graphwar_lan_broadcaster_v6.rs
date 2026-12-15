@@ -495,7 +495,7 @@ mod tests {
             }
         }
 
-        let mut backend = GraphwarBackend::new();
+        let mut backend = GraphwarBackend::default();
         let local = "127.0.0.1:0".parse::<SocketAddr>().unwrap();
         let occupied = UdpSocket::bind(local).unwrap();
         let mut packets = VecDeque::new();

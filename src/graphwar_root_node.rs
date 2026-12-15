@@ -2,10 +2,8 @@
 //!
 //! # 这个模块是什么
 //!
-//! 原版的 `GraphwarRootNode` 是主场景节点：它持有**屏表**
-//! （`HashMap<&'static str, Gd<Node>>`）、两个控制器句柄、若干闸门位，并把
-//! 「按钮命令 → 切屏 / 显隐 / 广告」串起来。界面控制器写在 Rust 里
-//! （`AGENTS.md` §0 第 4 条），所以这些行为都是源码，不是 `.gd` 脚本。
+//! 主场景根节点在 `INode::init` 内初始化玩家档案、后端、关卡表与贴图加载器。
+//! `ready` 收集屏幕并挂载控制器。逐帧驱动、命令处理和广告显隐都在 Rust 端。
 //!
 //! # 地址约定
 //!
@@ -27,23 +25,19 @@
 //!
 //! | vaddr | 本文件记号 | 已解出的角色 | 档位 |
 //! |---|---|---|---|
-//! | `0x3a22f0` | [`FN_CONSTRUCT`] | 装配/初始化：`[+0x1702]` 等字段的初值在这里写 | 观测（写入点） |
-//! | `0x3a2e10` | [`FN_READY`] | `_ready()`：取 3 个 holder 节点 | 内容=观测／命名=推断 |
+//! | `0x3a22f0` | [`FN_CONSTRUCT`] | `INode::init` 构造及共享句柄 | 观测 |
+//! | `0x3a2e10` | [`FN_READY`] | `INode::ready` 取 3 个 holder 节点 | 观测 |
 //! | `0x3a5760` | [`FN_STATE_MACHINE`] | 逐帧/事件状态机（Ghidra 把大量内联合成一个函数） | 部分观测 |
 //! | `0x3af700` | [`FN_SCREEN_GET`] | 按名字在屏表里查节点（hashbrown 查找内联体） | 观测 |
 //! | `0x3af850` | [`FN_SHOW_SCREEN`] | **按名字切屏**：屏表逐项 `set_visible(name == 目标)` + 广告 create/destroy | 观测 |
-//! | `0x3afcf0` | [`FN_BUSY_CHECK`] | 进屏前的「当前是否对局中」判定 | 推断 |
+//! | `0x3afcf0` | [`FN_CHECK_SAVE_LEVEL`] | `check_save_level` 战役进度保存条件 | 观测 |
 //! | `0x3b0830` | [`FN_COMMAND_BUS`] | 命令总线：小写命令键 → 动作；写 `[+0x1704]` | 观测 |
 //!
 //! 逐函数规格在 `docs/16-client.md` §15（屏表 §15.2、字段表 §15.3、`_ready` §15.4、
-//! 广告闸门 §15.5、命令总线 §15.6、状态机 §15.7、地址更正 §15.8、
+//! 广告闸门 §15.5、命令总线 §15.6、状态机 §15.7、
 //! **实现侧补充与四条更正 §15.10**）。
 //!
-//! # 本文件**不**做的事
-//!
-//! 不调用 Godot。`get_node` / `call_deferred` / `set_visible` / 信号连接只以
-//! **意图结构**（[`ScreenHost`] trait + 常量表）出现 —— 本 crate 的内核与客户端是解耦的，
-//! 在 Rust 里直接调 Godot 会把两层焊死。真正落到 `Gd<Node>` 的那一步在 GDExtension 外壳里。
+//! `gdext-bindings` 配置包括实际 Godot 节点类。自测入口位于 `_scaffold`，玩家构建不注册。
 
 // ---------------------------------------------------------------------------
 // 1. 地址锚点
@@ -86,15 +80,13 @@ pub const MODULE_FUNCS: [u64; 23] = [
 /// 档位：**观测**（入口字节 + `ret` @`0x3a2bab` + 冷路径 `ud2` @`0x3a2c08`，
 /// 冷路径一直铺到下一个函数入口 `0x3a2e10`）。
 ///
-/// ⚠️ **推断**：它是「构造」还是 `Clone::clone` 一类，**未证**。热路径形如
-/// `fn(self, src)`：`mov %rsi,0x78(%rsp)` @`0x3a2301`，随后把 `src` 的 0x18 字节
-/// 拷进 `self+0x1620`（`0x3a2a45`–`0x3a2a54`），最后 `mov %r15,%rax` @`0x3a2b97`
-/// 返回 `self`。缺的证据：该函数的归属锚（它没有 `panic::Location`）与调用点
-/// （是 gdext 的 `new()` 还是 `clone`）。
+/// `tools/root_init_oracle.py` 从入口执行至返回。rdi 为结果缓冲，rsi 指向
+/// 24 字节基类句柄（`0x3a2a45..0x3a2a54` 复制到 `+0x1620`）。Android `0x399dd0`
+/// 和两份 Mac 同名符号均为 `<GraphwarRootNode as INode>::init`。
 pub const FN_CONSTRUCT: u64 = 0x3a_22f0;
 
-/// `_ready()`。档位：**观测**（函数体）；函数名是**推断**（本轮没有逐槽对 GDExtension
-/// 虚表；`_ready` 与 `_process` 都在本模块，靠「取 3 个 holder + 连信号」判为 `_ready`）。
+/// `INode::ready`。Linux 行号锚 `src/graphwar_root_node.rs:1302`，
+/// Android 符号表和 macOS `0x12b240 / 0x16cde4` 均保留 trait 与方法名。
 pub const FN_READY: u64 = 0x3a_2e10;
 
 /// 逐帧 / 事件状态机总入口。档位：**部分观测**（`20288` 字节、`339` 条比较、
@@ -123,9 +115,8 @@ pub const FN_SHOW_POP_UP: u64 = FN_SCREEN_GET;
 /// 调用 `Object::call_deferred`。两种映像的地址分别见 `tools/screen_map_oracle.py`。
 pub const FN_SHOW_SCREEN: u64 = 0x3a_f850;
 
-/// 进屏前的「当前是否对局中」判定。档位：**推断**（`docs/16` §15.6 记它的调用者是
-/// `0x3b385f`、§15.5 又把它列为 [`FN_SHOW_SCREEN`] 的调用者之一；本轮没有逐字节解它的函数体）。
-pub const FN_BUSY_CHECK: u64 = 0x3a_fcf0;
+/// `check_save_level` 检查战役存档条件，见 `0x3afd0a..0x3afdde`。
+pub const FN_CHECK_SAVE_LEVEL: u64 = 0x3a_fcf0;
 
 /// 命令总线：`fn(self, name: &str)`，`rdx` 是**长度**。档位：**观测**（键表见 [`Command`]；
 /// 唯一入口 `0x3a6d7d`，在状态机 [`FN_STATE_MACHINE`] 的一个循环里）。
@@ -435,7 +426,7 @@ pub const READY_NODES: [ReadyNode; 3] = [
 
 /// 屏表在 `self` 里的起始偏移。档位：**观测**（三个独立点互证）。
 ///
-/// 形状 = `HashMap<&'static str, Gd<Node>>`：`hashbrown` 桶步长 **0x28 = 40 字节**，
+/// `tools/screen_map_oracle.py` 核对每桶的 24 字节 String 和 16 字节节点句柄，桶步长 **0x28 = 40 字节**，
 /// 控制字节按 **16 个一组**遍历。相对 `+0x1638` 的字段：
 ///
 /// | 相对 | 绝对 | 语义 | 判据（vaddr） |
@@ -476,13 +467,8 @@ pub const READY_POOL_LITERALS: [(&str, u64, u32); 8] = [
 
 /// 命令总线认识的一条键。档位：**观测**（逐条见 [`Command::evidence`]）。
 ///
-/// 键是**小写**命令名，来自按钮的 `input_text`；屏名（[`Screen`]）是另一套
-/// **大小写混合**的名字，两者在 `0x3b0830` 里混着用 —— 所以切屏只能靠
-/// 「命令 → 写 `[+0x1704]` / 调 [`FN_SHOW_SCREEN`]」这条路，
-/// 不存在 `show_screen(name)` 那种以屏名为入参的单一入口（§15.8 第 3 条）。
-///
-/// ⚠️ **推断**：12 条**不是**全集。函数体里还有 8 / 0x14 / 0xf / 6 / 3… 等长度分支。
-/// 缺的证据：把那份 131 KB 反编译逐分支过一遍（本轮只做长度分支 + 立即数还原）。
+/// 早期用于逐条定位字面量的子集。完整命令分类在 [`classify_button_command`]。
+/// 按钮命令与传给 `show_screen` 的屏名属于两套键，见 `docs/16-client.md` §15.6。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Command {
     /// `"player_settings"`，15 字节。
@@ -645,9 +631,8 @@ pub mod field {
 
     /// 构造期写入 `0x3b9aca00` = `1_000_000_000`（指令 @`0x3a2b4d`）。
     ///
-    /// ⚠️ `docs/16` §15.3 把 `+0x15d8` 记作「一个 `String` + 长度的返回值落点」，
-    /// 而构造期在这里写了一个 32 位立即数 `1e9`（恰好是「1 秒」的纳秒数）。两说未合，
-    /// 见 §15.10 未知 ⑤。档位：**观测**（写入点）；语义**未知**。
+    /// `0x3a60ad..0x3a60b4` 存入提示到期的秒与纳秒，`0x3a60f3` 读纳秒，
+    /// `0x3a618f` 清回该哨兵。时间对照见 `tools/media_capture_oracle.py`。
     pub const NANOS_OR_LEN: usize = 0x15d8;
 
     /// 屏表起点，见 [`super::SCREENS_MAP_OFFSET`]。
@@ -1702,11 +1687,8 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
 // 7. 未知清单（照实写；`AGENTS.md` §0 第 3 条）
 // ---------------------------------------------------------------------------
 //
-// 1. `[+0x1705]`（GAME_STATE）的枚举定义：候选值至少 {1,6,7,8}、比较点 {6,8}，
-//    但没有一个值能对上 `docs/14` §2 的 6 态服务端状态机。缺：`0x3a8a09` 处 `r15b`
-//    的完整定值分析（本轮只取了紧邻的 `mov $N,%r15b`）。
-// 2. `0x3b0830` 的**全部**命令键：已解 12 条（[`Command`]）；函数体还有
-//    8 / 0x14 / 0xf / 6 / 3… 等长度分支没过完。缺：131 KB 反编译的逐分支审计。
+// 1. `+0x1705` 为 Option<GraphwarGameState>，8 表示 None，见 C-09。
+// 2. 命令键见 classify_button_command（39 条精确命令及 2 条模式）。
 // 3. `background` 这个键从哪来：全库无独立字面量、无重定位引用（见 [`SPECIAL_MAP_KEYS`]）。
 //    ⇒ 该分支可能是死分支/防御性代码，也可能屏表的键不是取自 `.rodata` 的 `&'static str`。
 // 4a. 【T97 结案】**`+0xb0` 的写入点**（T71 §123.8 第 4 条要的 `mov …,0xb0(%reg)` 全 `.text` 扫描）：
@@ -1723,25 +1705,16 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
 //    前五条全部落在 [`FN_COMMAND_BUS`]（`0x3b0830` = `process_button_pressed`）里 ⇒
 //    **关卡标识只由「命令总线」写**（`check_save_level` 只读不写：全 `.text` 只有 `0x3afd0a cmp`）。
 //    ⚠️ 仍未证：那 5 处写的是**哪个**键（要靠运行时观测 `[+0xb0]` 的字节内容）。
-// 4b. 【T97】**`+0x1f8` 的写入点在**本模块归属内是 **0 条**：全 `.text` 写 `[reg+0x1f8]` 共 19 条
-//    （排除栈槽），其中唯一落在 527 归属里的是 `graphwar_setup_control.rs` 的 `0x4d4b99`
-//    （另一个类）⇒ `check_save_level` 读的那个 qword 是**别人写进去的**（Rc 载荷里的对象指针）。
-//    ⇒ 该闸门**语义仍未解**（缺：`[+0x1f8]` 的 Rc 是谁的、谁在构造它）。
+// 4b. `0x3afd43` 读取 backend RcInner +0x1f8，即 GraphwarBackend +0x1e0。
+//     `tools/root_init_oracle.py` 核对这一槽在构造时为空，参见 BackendField::CLIENT。
 // 4c. 【T97】**`GATE_B`（`+0x1703`）写点已闭合**：全 `.text` 写 3 条 ——
 //    `0x3b2130` / `0x3b3ad4`（都 `=1`，都在 [`FN_COMMAND_BUS`] 里）；
 //    `0x3b50d4`（`=0`，在 `request_permissions_result`，T71 已落码）。
 //    读 2 条：`0x3a57ad` / `0x3a61ec`（都在 `process`）。⇒ 置位 = 命令总线，清零 = 权限回调。
-// 4. `0x9ba978` / `0x9baa20` / `0x9baa10` / `0x9ba720` / `0x39fe10` 的引擎侧符号：
-//    只能确认「收 bool」「返回 bool」「收 (out, gd, name, len, 8, 0)」「收一个临时值」。
-// 5. `[+0x15d8]` 构造期写 `1e9` 与 §15.3 的「String + 长度落点」两说未合。
-// 6. 屏表 V 的确切类型、`upcast_ref` 的目标类名、`HashMap` 的**迭代序**。
-// 7. `0x3a22f0` 到底是构造器还是 `Clone::clone`（见 [`FN_CONSTRUCT`] 的注）。
-// 8. `0x3a5760` 的 Rust 形状：20288 字节 / 64 个直接调用目标，极可能是 `_process` 级入口
-//    + 大量内联；本文件只给它的一小段（进 `PlayScreen` 那条路）落了码。
-// 9. `ConfirmPlay`(11) / `ExitPopUp`(9) 这两个键在代码里**没有**以 11/9 长度出现的证据：
-//    唯一一处 `lea 0x1bdb0d` 配的是长度 20，而那 20 字节正好是
-//    `"ConfirmPlayExitPopUp"`（`0x3b3783` → 尾调用 `0x3af700`）。它到底是
-//    「原版写错了键名（于是查不到、无动作）」还是「屏表里真有一个 20 字节的键」，**未解**。
+// 5. 屏表按实占桶遍历，广告与显隐顺序见 tools/screen_map_oracle.py。
+//    原版源文件中 Gd 的具体静态类型仍待核实。
+// 6. 0x3a5760 的完整内联边界仍待核实，见 docs/16-client.md §15.7。
+// 7. 0x3b3783 的 20 字节键与 recovered-src/main.tscn 中 ConfirmPlayExitPopUp 等长同名。
 
 // ---------------------------------------------------------------------------
 // 8. `check_save_level`（`0x3afcf0`）与 `request_permissions_result`（`0x3b4ec0`）
@@ -1765,12 +1738,12 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
 /// `check_save_level` 用到的 `GraphwarRootNode` 字段偏移与判据常数。
 /// 档位：**观测**（每条都给了指令地址；地址口径 ELF vaddr）。
 pub mod save_level {
-    /// `self+0x1668` = 对局控制器（`Rc<RefCell<_>>`：`+0` 强引用计数、
+    /// `self+0x1668` = GraphwarBackend（`Rc<RefCell<_>>`：`+0` 强引用计数、
     /// `+0x10` 借用标记、`+0x18` 载荷）。同 [`super::field::PLAY_CONTROL`]。
     pub const PLAY_CONTROL: usize = 0x1668;
     /// 载荷 `+0x1e0`（= 单元 `+0x1f8`）那个 qword：**为 0 就直接返回**。
     /// 判据：`0x3afd43` `cmp qword [r14+0x1f8], 0` / `0x3afd4b je`。
-    /// 语义**未知**（候选：控制器是否已挂上某个子对象）——缺的证据：该字段的写入点。
+    /// `GraphwarBackend::client` 的空槽，见 `tools/root_init_oracle.py` 和 BackendField::CLIENT。
     pub const PLAY_CONTROL_GATE: usize = 0x1f8;
     /// 载荷 `+0x220`（= 单元 `+0x238`）= 模块容器 `Rc<RefCell<>>`（`docs/16` §41）。
     /// 判据：`0x3afd51` `mov r12,[r14+0x238]`。
@@ -1788,7 +1761,7 @@ pub mod save_level {
     pub const LEVEL_KEY: usize = 0xb0;
     /// `[+0x1705]`（[`super::field::GAME_STATE`]）必须等于这个值才继续。
     /// 判据：`0x3afd1a` `cmp byte [rdi+0x1705], 6` / `0x3afd21 jne`。
-    /// ⚠️ 该枚举的**定义没解出来**（见未知清单第 1 条）⇒ 这里只给原始判别值，**不命名**。
+    /// `Some(GraphwarGameState::GameFinished)`，见 C-09。
     pub const REQUIRED_GAME_STATE: u8 = 6;
     /// `[self+0xb0]` 与之相等就直接返回。判据：`0x3afcfc` `movabs r15,0x7fff…ff`、
     /// `0x3afd06` `lea rax,[r15+1]`、`0x3afd0a` `cmp [rdi+0xb0],rax` ⇒ `i64::MAX as u64 + 1`。
@@ -2753,7 +2726,7 @@ mod tests {
         v.dedup();
         assert_eq!(v.len(), 23, "23 条必须互不相同");
         assert!(!MODULE_FUNCS.contains(&FN_CONSTRUCT), "构造器不在那 23 条里");
-        for f in [FN_READY, FN_STATE_MACHINE, FN_COMMAND_BUS, FN_BUSY_CHECK] {
+        for f in [FN_READY, FN_STATE_MACHINE, FN_COMMAND_BUS, FN_CHECK_SAVE_LEVEL] {
             assert!(MODULE_FUNCS.contains(&f), "{f:#x} 应当是可归属函数");
         }
         // 全部落在 .text（0x37b940 .. 0x94eb84）
@@ -2888,83 +2861,13 @@ mod t71_tests {
 // ===========================================================================
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
-//! [T57 已搬回原版模块] 这里是**原版 原版 `GraphwarRootNode` 的 gdext 节点类（`Node` 子类）** 的方法体。
+//! 主场景实例从回收场景中读取 ScreensControl、IAP_holder 和 Ad_holder。
+//! `tools/root_init_oracle.py` 核对初始化顺序和 Rc 共享关系。Linux 行号锚包括
+//! `process 0x3a5760` → `src/graphwar_root_node.rs:635:22`，`ready 0x3a2e10` →
+//! `:1302:9`，`purchase_confirmed 0x3afe90` → `:868:35`，`purchase_denied 0x3afb00` → `:892:35`。
 //!
-//! 2026-11-27 从 `src/graphwar_root_node.rs` 搬进 `src/graphwar_root_node.rs`：原版把 `#[derive(GodotClass)]`
-//! 的 struct 与方法体**写在同一个 `graphwar_root_node.rs` 里**，证据：
-//! `panic::Location` 证据：`process 0x3a5760` → `src/graphwar_root_node.rs:635:22`（56 个锚）、`ready 0x3a2e10` → `:1302:9`、`purchase_confirmed 0x3afe90` → `:868:35`、`purchase_denied 0x3afb00` → `:892:35`。
-//!
-//! **本仓唯一的结构差异**：原版整个 crate 都是 gdext 扩展（不需要 `cfg`）；本仓 `cargo test`
-//! （不带 `gdext-bindings`）必须能编，所以这一层挂在
-//! `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;` 把对外路径
-//! 抬平 ⇒ `crate::graphwar_root_node::<类名>` 这类路径与原版一致。
-//!
-//! ---
-//! 以下是搬运前的原始说明（保留：里面逐条写着与原版的差别与证据档）。
-//!
-//!
-//! # 这一份：**骨架 + 3 个 manager 的真装配**（`docs/16-client.md` §38）
-//!
-//! 原版 `GraphwarRootNode` 是主场景节点（`docs/16-client.md` §15），它干三件事：
-//!
-//! 1. **装配**：把屏表（15 个 `Control`）、两个控制器句柄（`+0x1668` / `+0x16c8` 的
-//!    `Rc<RefCell<T>>`）、贴图加载器（`+0x16a0`）、以及模块容器里的一批 manager 接起来；
-//! 2. **切屏**：`0x3af850` —— 按名字让一个屏可见、其余不可见，进出口时
-//!    `call_deferred("create_ad_view"|"destroy_ad_view")`；
-//! 3. **状态机**：`0x3a5760`（20288 字节、339 条比较、64 个直接调用目标）+ 命令总线 `0x3b0830`。
-//!
-//! **本文件做三件事**（第 1 条只做了"22 个 manager 的装配"那一小块，见下）：
-//!
-//! * 建出 `_ready` 里真的 `get_node` 过的那 3 个 holder（[`READY_NODES`]，**观测**）：
-//!   `ScreensControl` / `IAP_holder` / `Ad_holder`，其中 `ScreensControl` 下挂 15 个屏节点、
-//!   `Ad_holder` 是平台脚本的宿主，其子节点为 `GraphwarAdSwitch`。
-//! * [`GraphwarRootNode::show_screen`] 真正跑一遍 `graphwar_root_node::apply_show_screen`
-//!   （`0x3af850` 决策表的纯逻辑版），把 `set_visible` **转发到真子节点**上；
-//! * [`GraphwarRootNode::purchase_confirmed`] / [`GraphwarRootNode::purchase_denied`]
-//!   写入 `GraphwarAdSwitch` 的 `+0x18` 字段。确认回调还单独通知 `Ad_holder`。
-//!
-//! # 真装配：**22 个 manager 按原版注册序进容器**（`docs/16-client.md` §41）
-//!
-//! 原版容器里 **22 条 `add_module`**（`GraphwarGameClient::new`，`docs/02` §22.4）；
-//! 本类现在把这 **22 个全装上**，装配器在 [`super::root_wiring`]：
-//!
-//! ```text
-//! GraphwarRootNode（本类）
-//! ├── ScreensControl
-//! │   ├── GameSetup        ← **真节点类** GraphwarSetupControl（Setup 屏）
-//! │   ├── PlayScreen       ← **Game 屏**（Control 容器）
-//! │   │   └── GraphwarPlane            ← 已有节点类（画棋盘框）
-//! │   │       └── @EntityDrawer@N      ← 已有节点类（3 假实体 × 4 子节点）
-//! │   └── …其余 13 个屏（Control 占位）
-//! ├── IAP_holder / Ad_holder
-//! └── GraphwarModuleContainer（25 个 **占位** Node；真装配在 Rust 侧的 TypeId 表里）
-//! ```
-//!
-//! * 容器 = `Rc<RefCell<GraphwarModuleContainer>>`，键是 **`TypeId`**（`docs/02` §22.1），
-//!   取回走 `get_module::<M>()`；**没有任何 `+0xNN` 偏移**；
-//! * 按类型逐个可查：`container_has_module("GraphwarTurnManager")` 之类，
-//!   还能再走一档 `container_module_live(...)`（真 downcast 回来）；
-//!   演示检查中 22 型都能读写。回合与历史两槽使用独立探针，详见
-//!   [`crate::_scaffold::root_wiring`] 的装配表。
-//!   演示装配省去这 3 型。联网和战役在连接前另注册录制器。
-//!   （`GraphwarBanList` / `GraphwarServerConnectionHandler` / `GraphwarGameRecorder`）
-//!   如实回 `placeholder`（[`GraphwarRootNode::module_slot_status`]）；
-//! * 屏里的 3 个假实体与容器里 `GameStateManager` 的 3 个 `Target` **是同一份数据**
-//!   （[`super::root_wiring::DEMO_SOLDIERS`]）。
-//!
-//! **仍然刻意不做**（`AGENTS.md` §0 第 3 条：没证据就不猜）：
-//!
-//! | 没做的东西 | 为什么 |
-//! |---|---|
-//! | `0x3a5760`（20288 B 状态机）的主体 | 原版形状本身没解出来（可能是 `_process` + 大量内联），不猜 |
-//! | `0x3b0830`（命令总线）的**全部**键 | 只解到 12 条（[`crate::graphwar_root_node::Command`]），131 KB 反编译没过完 |
-//! | 管理器证据 | 演示读数独立于实时客户端，源码缺口见 `docs/161-manager-gaps.md` |
-//! | 两个 `Rc<RefCell<T>>`（`+0x1668` / `+0x16c8`） | 那两个控制器的类型与生命周期未解（`docs/16` §15.3 只给了偏移） |
-//! | `GraphwarTextureLoader`（`+0x16a0`） | 模块存在（`docs/16` §28），但节点层还没有 |
-//!
-//! ⚠️ `GraphwarModuleContainer` 节点下的 25 个空 `Node` 名字**就是**原版类名
-//! （`GraphwarTurnManager` 之类），但它们仍然只是空节点——**真装配在 Rust 的容器里**，
-//! 不在节点树里。两处别混：`module_slot_status()` 说的是**容器**里装没装。
+//! 单独实例化节点的开发检查还使用 `RootWiring::assemble_demo`。真实场景在找到
+//! ScreensControl 后直接收集子屏。联网和战役各自通过客户端构造并持有模块表。
 //!
 //! # 基类：`Node`（**观测**）
 //!
@@ -4090,6 +3993,10 @@ pub struct GraphwarRootNode {
 
     /// 当前局域网 UDP 监听端口（默认 42968；支持运行时改绑临时端口用于隔离测试）。
     lan_listen_port: u16,
+
+    /// Linux +0x1600。保留独立的报告地址，复原端没有接通自动上报。
+    #[allow(dead_code)]
+    crash_report_address: Option<std::net::SocketAddr>,
 
     /// 目录或显式 TCP 地址。None 保持离线。
     broker_endpoint: Option<BrokerEndpoint>,
@@ -5627,11 +5534,17 @@ impl INode for GraphwarRootNode {
             &mut cfg_file,
             &mut cfg_env,
         )));
-        let (button_tx, button_rx) = mpsc::channel();
         let (options, diagnostic) = initial_options(Self::user_args());
         // Linux 0x3a27d0..0x3a2868。线程本地槽与节点持有同一个日志器。
         let logger = Rc::new(RefCell::new(GraphwarLogger::new(options.logger_port)));
         graphwar_logger::set_global_logger(Rc::clone(&logger));
+        // 0x3a2891..0x3a2984。屏表、后端订阅表、关卡表、贴图表依次取得哈希种子。
+        let screens = ScreenMap::new();
+        let backend = Rc::new(RefCell::new(GraphwarBackend::new(Rc::clone(&player_config))));
+        let level_manager = GraphwarLevelManager::new();
+        let texture_loader = Rc::new(RefCell::new(GodotTextureLoader::new()));
+
+        let (button_tx, button_rx) = mpsc::channel();
         let broker_endpoint = initial_broker_endpoint(
             options.broker_address,
             std::env::var("GW2_BROKER_ADDR").ok().as_deref(),
@@ -5640,17 +5553,17 @@ impl INode for GraphwarRootNode {
         );
         Self {
             base,
-            screens: ScreenMap::new(),
+            screens,
             #[cfg(not(feature = "player-build"))]
             screen_order: Vec::new(),
-            texture_loader: Rc::new(RefCell::new(GodotTextureLoader::new())),
-            player_config: player_config.clone(),
+            texture_loader,
+            player_config,
             player_screen_control: None,
-            level_manager: GraphwarLevelManager::new(),
+            level_manager,
             campaign_control: None,
             play_screen_control: None,
             audio_control: None,
-            backend: Rc::new(RefCell::new(GraphwarBackend::with_config(player_config))),
+            backend,
             lobby_control: None,
             replay_screen_control: None,
             setup_control: None,
@@ -5658,6 +5571,7 @@ impl INode for GraphwarRootNode {
             replay_path_rx: None,
             last_selected_replay_path: String::new(),
             lan_listen_port: options.broadcast_port,
+            crash_report_address: options.crash_report_address,
             broker_endpoint,
             audio_tick: 0,
             audio_plays: Vec::new(),

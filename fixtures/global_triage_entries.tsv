@@ -1,6 +1,7 @@
 # 已有直接执行证据的函数入口。规则见 global_triage_entry_plan.txt。Linux 地址按 ELF vaddr，end 为开区间上界。
 # hard 为此 FDE 内应有的 527 地址，— 表示没有。原版名与 Android 地址在 denom_outside.tsv 交叉核对。
 linux	end	android	module	owner	method	hard	probe
+0x3a22f0	0x3a2e0e	0x399dd0	graphwar_root_node	GraphwarRootNode	init	—	tools/root_init_oracle.py
 0x3af700	0x3af84f	0x3a5d60	graphwar_root_node	GraphwarRootNode	show_pop_up	—	tools/screen_map_oracle.py
 0x3af850	0x3afaff	0x3a5ea8	graphwar_root_node	GraphwarRootNode	show_screen	—	tools/screen_map_oracle.py
 0x3b5290	0x3b538f	0x3ab19c	graphwar_root_node	GraphwarRootNode	print_help_and_exit_if_requested	—	tools/root_args_oracle.py
@@ -16,6 +17,14 @@ linux	end	android	module	owner	method	hard	probe
 0x3ef5f0	0x3ef7b8	0x4237e0	graphwar_lobby_control	GraphwarLobbyControl	show_local_button	—	tools/lobby_control_oracle.py
 0x3ef7c0	0x3ef988	0x423ae0	graphwar_lobby_control	GraphwarLobbyControl	show_global_button	—	tools/lobby_control_oracle.py
 0x3f10a0	0x3f11dc	0x49d9a0	function_history_recorder	FunctionHistoryRecorder	new	—	tools/manager_constructor_oracle.py
+0x416350	0x4166a1	0x3914f4	graphwar_player_config	GraphwarPlayerConfig	new	—	tools/player_config_oracle.py
+0x4166b0	0x4173e8	0x3917d4	graphwar_player_config	GraphwarPlayerConfig	load	—	tools/player_config_oracle.py
+0x4173f0	0x41755e	0x392248	graphwar_player_config	GraphwarPlayerConfig	lock	—	tools/player_config_oracle.py
+0x417560	0x417b94	0x392388	graphwar_player_config	GraphwarPlayerConfig	save	—	tools/player_config_oracle.py
+0x417ba0	0x417c70	0x392964	graphwar_player_config	GraphwarPlayerConfig	unlock	—	tools/player_config_oracle.py
+0x417c70	0x417d42	0x392a38	graphwar_player_config	GraphwarPlayerConfig	set_hat	—	tools/player_config_oracle.py
+0x417d50	0x417e1c	0x392b10	graphwar_player_config	GraphwarPlayerConfig	set_face	—	tools/player_config_oracle.py
+0x417e20	0x417ee9	0x392be8	graphwar_player_config	GraphwarPlayerConfig	set_skin	—	tools/player_config_oracle.py
 0x44dcf0	0x44dd54	0x45bc5c	graphwar_logger	GraphwarLogger	log	—	tools/logger_oracle.py
 0x44e390	0x44e6e9	0x45c208	graphwar_logger	GraphwarLogger	process	—	tools/logger_oracle.py
 0x44e6f0	0x44e811	0x3913e4	graphwar_version	_	graphwar_version_get_full_version	—	tools/panic_hook_oracle.py
@@ -78,6 +87,7 @@ linux	end	android	module	owner	method	hard	probe
 0x5151b0	0x515319	0x4074f8	graphwar_backend	GraphwarBackend	stop_server_broker_handler	—	tools/broker_lifetime_oracle.py
 0x515320	0x5153e9	0x407580	graphwar_backend	GraphwarBackend	subscribe_to_event_with_id	—	tools/drawer_callbacks.py
 0x515500	0x515585	0x4077bc	graphwar_backend	GraphwarBackend	start_server_broker_handler	—	tools/broker_lifetime_oracle.py
+0x515b30	0x515dbb	0x407d08	graphwar_backend	GraphwarBackend	new	—	tools/root_init_oracle.py
 0x5186c0	0x5187ee	0x498090	graphwar_mode_manager	GraphwarModeManager	new	—	tools/manager_constructor_oracle.py
 0x519100	0x519342	0x40af68	graphwar_name_manager	GraphwarNameManager	new	—	tools/manager_constructor_oracle.py
 0x519690	0x519811	0x40b528	graphwar_tick_handler	GraphwarTickHandler	new	—	tools/manager_constructor_oracle.py

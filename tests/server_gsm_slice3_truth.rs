@@ -526,7 +526,7 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
 
 #[test]
 fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_tailcall() {
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     let mut host = RecordingBackendHost::default();
     let set_state = |b: &GraphwarBackend, state| {
         b.client.as_ref().unwrap().modules.borrow()
@@ -613,7 +613,7 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
 
 #[test]
 fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     backend.subscribe_to_event("game_state_info_event", |_| {});
 
     // 无 server 或无 port 时 connect_local_server 必须空返回

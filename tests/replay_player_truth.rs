@@ -26,7 +26,7 @@ fn original_checkpoint_tables_on_every_frozen_replay() {
     let mut ordinary = 0;
     let mut clips = 0;
     let mut lookups = 0;
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     assert_eq!(backend.get_next_clip_checkpoint(0), None);
     for line in include_str!("../fixtures/replay_player_truth.jsonl")
         .lines()

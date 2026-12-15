@@ -7,7 +7,8 @@
 //!
 //! 构造、读盘、OS 名字回退、状态转换与保存字节真值来自 `tools/player_config_oracle.py`，
 //! 原版机器码运行时只替换分配器和 Godot FileAccess / OS 接缝，见 `fixtures/player_config_truth.jsonl`。
-//! 尚未替换 GDScript：共享档案的真实 Godot 宿主与场景接线仍待复原。
+//! `GraphwarRootNode::init` 读盘后把同一份档案交给后端。读盘前的分平台默认值见
+//! `tools/profile_platforms.py`，根节点及后端的引用关系见 `tools/root_init_oracle.py`。
 
 pub const CHANGE_COUNTER_OFFSET: usize = 0xa8;
 pub const NAME_OFFSET: usize = 0x00;
@@ -37,8 +38,15 @@ pub struct GraphwarPlayerConfig {
 }
 
 impl Default for GraphwarPlayerConfig {
-    /// 原版 new 的读盘前初值（Linux/Windows 桌面构造器；Android arm64 初值 selection_unlocked 为 false）。
     fn default() -> Self {
+        Self::before_load(cfg!(target_os = "android"))
+    }
+}
+
+impl GraphwarPlayerConfig {
+    /// Android 0x391678 写零。Linux、Windows 与 macOS 两种架构在调用 load 之前
+    /// 写入的两个标志为 1、0。iOS 尚无样本，暂沿用桌面初值。
+    fn before_load(android: bool) -> Self {
         Self {
             name: String::new(),
             saved_skin: "yellow".into(),
@@ -48,14 +56,12 @@ impl Default for GraphwarPlayerConfig {
             face: "regular_eyes".into(),
             hat: "soldier_helmet".into(),
             change_counter: 0,
-            selection_unlocked: true,
+            selection_unlocked: !android,
             muted: false,
         }
     }
-}
 
-impl GraphwarPlayerConfig {
-    /// 原版 `GraphwarPlayerConfig::new`（桌面版默认值 + 立即调用 `load`）。
+    /// 原版 `GraphwarPlayerConfig::new`（按平台初始化后立即调用 `load`）。
     ///
     /// 状态与 FileAccess / OS 接缝调用序经 `tools/player_config_oracle.py` 逐位验收，
     /// 见 `fixtures/player_config_truth.jsonl`。
@@ -70,7 +76,7 @@ impl GraphwarPlayerConfig {
 
     /// 原版 `GraphwarPlayerConfig::load`：以 READ 打开 `user://player.config`，按行以 `:` 拆分
     /// 并取前两段 Unicode `trim()` 更新 `name`/当前外观/`muted`；成功打开且 `selection_unlocked`
-    /// 为真时把当前三项外观复制到 `saved_*` 并关闭文件；若结束后 `name` 仍为空，按
+    /// 为真时把当前三项外观复制到 `saved_*`。成功打开的文件都会关闭。若 `name` 仍为空，按
     /// `USERNAME` → `USER` → `"player"` 顺序经 OS 环境变量回退（环境变量值不做 trim，也不二次判空）。
     /// 不调用 `save()`，也不递增 `change_counter`。
     ///
@@ -211,5 +217,26 @@ impl GraphwarPlayerConfig {
         );
         file.store_string(&text);
         file.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GraphwarPlayerConfig;
+
+    #[test]
+    fn profile_defaults_before_load_follow_the_target() {
+        // tools/profile_platforms.py 执行五个发行库的 new，在第一次 load 取样。
+        let desktop = GraphwarPlayerConfig::before_load(false);
+        let android = GraphwarPlayerConfig::before_load(true);
+        assert!(desktop.selection_unlocked);
+        assert!(!android.selection_unlocked);
+        assert!(!android.muted);
+        assert_eq!(
+            GraphwarPlayerConfig { selection_unlocked: true, ..android.clone() },
+            desktop,
+        );
+        let expected = if cfg!(target_os = "android") { android } else { desktop };
+        assert_eq!(GraphwarPlayerConfig::default(), expected);
     }
 }

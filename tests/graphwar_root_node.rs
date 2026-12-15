@@ -235,6 +235,6 @@ fn address_anchors_are_consistent_with_the_module_list() {
     assert_eq!(FN_STATE_MACHINE, 0x3a5760);
     assert_eq!(FN_SCREEN_GET, 0x3af700);
     assert_eq!(FN_SHOW_SCREEN, 0x3af850);
-    assert_eq!(FN_BUSY_CHECK, 0x3afcf0);
+    assert_eq!(FN_CHECK_SAVE_LEVEL, 0x3afcf0);
     assert_eq!(FN_COMMAND_BUS, 0x3b0830);
 }

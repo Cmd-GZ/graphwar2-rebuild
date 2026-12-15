@@ -540,7 +540,7 @@ fn lan_live_bind_error_handled_gracefully_without_panic() {
     assert_eq!(lan.local_addr(), None);
 
     // GraphwarBackend 侧同样不得留下半开槽位
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     let backend_err = backend
         .start_lan_broadcaster_live_with_addrs(occupied, occupied)
         .expect_err("backend live LAN start must propagate bind error");
@@ -588,7 +588,7 @@ fn broker_live_tcp_mock_gameinfo_heartbeat_removed_and_lan_vbox_integration() {
         }
     });
 
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     assert!(backend.start_server_broker_handler_live(Some(broker_addr)));
     assert!(!backend.start_server_broker_handler_live(Some(broker_addr)), "幂等守卫：不可重复启动");
 
@@ -765,7 +765,7 @@ fn broker_live_disconnect_clears_rooms_and_reconnects() {
         let _ = s2.read(&mut drain);
     });
 
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     assert!(backend.start_server_broker_handler_live(Some(broker_addr)));
 
     // 收到第 1 条房间信息
@@ -810,7 +810,7 @@ fn broker_live_disconnect_clears_rooms_and_reconnects() {
 
 #[test]
 fn broker_live_offline_default_without_addr_is_safe_and_nonblocking() {
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     assert!(!backend.start_server_broker_handler_live(None));
     assert!(!backend.is_live_broker_connected());
     assert!(!backend.live_broker_running());
@@ -846,7 +846,7 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
 
     // 2. 客户端 GraphwarBackend：同时启动活体 LAN 监听 + 活体 Global Broker
     let loop_any: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let mut client_backend = GraphwarBackend::new();
+    let mut client_backend = GraphwarBackend::default();
     assert!(client_backend.lan_rooms().is_none());
     assert!(client_backend.broker_rooms().is_none());
 
@@ -862,7 +862,7 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
     );
 
     // 3. 房主 GraphwarBackend：走 GraphwarBackend::process_at 刷新 LanRoomInfo 并广播到 client_lan_addr
-    let mut host_backend = GraphwarBackend::new();
+    let mut host_backend = GraphwarBackend::default();
     let mut server = gw2_rebuild::graphwar_game_server::GraphwarGameServer::new(None, false);
     server.cached_port = Some(35245);
     host_backend.server = Some(server);
@@ -967,7 +967,7 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
 fn lan_default_start_live_on_ephemeral_port_and_broker_refused_port_are_graceful() {
     // 1. 默认 `GraphwarBackend::start_lan_broadcaster(0)` 走 [::]:0 + join_multicast_v6(ff02::1)
     //    绑定后由后端释放套接字。
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     let bound = backend
         .start_lan_broadcaster(0)
         .expect("ephemeral LAN bind must succeed in sandbox");
@@ -984,7 +984,7 @@ fn lan_default_start_live_on_ephemeral_port_and_broker_refused_port_are_graceful
     let closed_addr = unused_listener.local_addr().unwrap();
     drop(unused_listener);
 
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     assert!(backend.start_server_broker_handler_live_with_timeout(closed_addr, Duration::from_millis(500)));
     assert!(
         poll_until(Duration::from_secs(2), || backend.live_broker_error().is_some()),

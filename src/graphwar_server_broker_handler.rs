@@ -506,7 +506,7 @@ mod tests {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         for pending in [true, false] {
-            let mut b = GraphwarBackend::new();
+            let mut b = GraphwarBackend::default();
             let mut handler = GraphwarServerBrokerHandler::new();
             let worker = Arc::clone(&handler.connection);
             let observer = Arc::downgrade(&worker);

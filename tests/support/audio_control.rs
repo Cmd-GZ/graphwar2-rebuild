@@ -241,7 +241,7 @@ fn linux_callbacks_start_only_one_effect_and_stop_humm_before_visual_fade() {
         assert_eq!(init["callbacks"][i][0], sub.name);
     }
     for case in cases {
-        let mut backend = GraphwarBackend::new();
+        let mut backend = GraphwarBackend::default();
         backend.client = Some(GraphwarGameClient::new(None, None));
         let client = backend.client.as_ref().unwrap();
         let mut remote = ModuleContainerRemoteHost::new(

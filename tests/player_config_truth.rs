@@ -242,3 +242,58 @@ fn field_offsets_match_observed_linux_object() {
     assert_eq!(offset_of!(GraphwarPlayerConfig, selection_unlocked), 0xac);
     assert_eq!(offset_of!(GraphwarPlayerConfig, muted), 0xad);
 }
+
+/// Linux 0x3a22f0..0x3a2bab。原版嵌套构造器共享配置，文件与 OS 输入均由探针提供。
+#[test]
+fn root_init_and_backend_keep_the_same_profile() {
+    use gw2_rebuild::graphwar_backend::GraphwarBackend;
+    use gw2_rebuild::graphwar_campaign_control::LEVEL_INFO;
+    use gw2_rebuild::graphwar_level_manager::GraphwarLevelManager;
+    use gw2_rebuild::graphwar_root_node::{user_args_from, Args, RootControlState};
+    use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
+    use serde_json::{json, Value};
+    use std::{cell::RefCell, rc::Rc};
+
+    for line in include_str!("../fixtures/root_init_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let mut file = File {
+            file_text: serde_json::from_value(row["file"].clone()).unwrap(),
+            ..File::default()
+        };
+        let mut env = Env {
+            vars: serde_json::from_value(row["env"].clone()).unwrap(),
+            calls: Vec::new(),
+        };
+        let cfg = Rc::new(RefCell::new(GraphwarPlayerConfig::new(&mut file, &mut env)));
+        let argv: Vec<String> = serde_json::from_value(row["argv"].clone()).unwrap();
+        let opts = Args::startup_from(user_args_from(argv), |_, _| {});
+        assert_eq!(json!({
+            "server_port": opts.server_port,
+            "broadcast_port": opts.broadcast_port,
+            "logger_port": opts.logger_port,
+            "broker_address": opts.broker_address,
+            "crash_report_address": opts.crash_report_address,
+        }), row["config"]);
+        let backend = GraphwarBackend::new(Rc::clone(&cfg));
+        assert!(Rc::ptr_eq(&backend.player_config, &cfg));
+        assert_eq!(Rc::strong_count(&cfg), row["profile_refs"].as_u64().unwrap() as usize);
+        let expected: State = serde_json::from_value(row["profile"].clone()).unwrap();
+        assert_eq!(*backend.player_config.borrow(), expected.config());
+        assert_eq!((file.read_opens, file.write_opens), (1, 0));
+        assert!(backend.client.is_none() && backend.server.is_none() && backend.replay.is_none());
+        assert!(backend.broker.is_none() && backend.lan_broadcaster.is_none());
+        assert!(backend.subscription_names().is_empty());
+        assert_eq!(backend.room_name, row["room"]);
+        assert_eq!(backend.function_text, row["text"]);
+        let levels = GraphwarLevelManager::new();
+        let found = LEVEL_INFO.iter().filter(|l| levels.get_level_data(l.key).is_some()).count();
+        assert_eq!(json!(found), row["levels"]);
+        assert_eq!(json!(GraphwarTextureLoader::new().loaded_count()), row["textures"]);
+        let root = RootControlState::new();
+        assert!(root.clear_media_message_at.is_none());
+        assert_eq!(json!([
+            u8::from(root.is_saving_summary), u8::from(root.waiting_for_permissions),
+            root.app_mode as u8, root.previous_game_state.map_or(8, |s| s as u8)
+        ]), row["flags"]);
+    }
+}

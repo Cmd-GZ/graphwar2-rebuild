@@ -2127,7 +2127,7 @@ pub mod live_runtime {
         fn standalone_backend(
             config: Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> (Rc<RefCell<GraphwarBackend>>, PlaneEvents) {
-            let mut backend = GraphwarBackend::with_config(config);
+            let mut backend = GraphwarBackend::new(config);
             let events = PlaneEvents::subscribe(&mut backend);
             (Rc::new(RefCell::new(backend)), events)
         }

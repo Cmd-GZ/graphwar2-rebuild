@@ -588,13 +588,13 @@ impl std::fmt::Debug for GraphwarBackend {
 
 impl Default for GraphwarBackend {
     fn default() -> Self {
-        Self::with_config(Rc::default())
+        Self::new(Rc::default())
     }
 }
 
 impl GraphwarBackend {
     /// Linux 0x515b30，Android 0x407d08。原版收下已有的配置强引用。
-    pub fn with_config(player_config: Rc<RefCell<GraphwarPlayerConfig>>) -> Self {
+    pub fn new(player_config: Rc<RefCell<GraphwarPlayerConfig>>) -> Self {
         Self {
             replay: None,
             function_text: String::new(),
@@ -621,11 +621,6 @@ impl GraphwarBackend {
             .collect::<Vec<_>>();
         names.sort_unstable_by_key(|v| v.0);
         names
-    }
-
-    /// 空后端。
-    pub fn new() -> Self {
-        Self::default()
     }
 
     /// `subscribe_to_event` —— **原版 arm64 `0x406e80` / 488 字节**（x86 **`0x514b40`** / FDE `0x1d7`）。
@@ -1483,7 +1478,7 @@ mod lifecycle_tests {
     #[test]
     fn stop_client_disconnects_then_clears_both_slots() {
         // ① 两个槽都满：disconnect → drop client → drop player → 判别字=2
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         b.client = Some(GraphwarGameClient::new(None, None));
         b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::default());
         assert_eq!(
@@ -1499,7 +1494,7 @@ mod lifecycle_tests {
         assert!(b.replay.is_none(), "0x406be8");
 
         // ② 客户端为空：跳过前两步；播放器槽已经是 2 ⇒ 连 drop 也不做
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         assert!(b.stop_client().is_empty(), "0x406bb8 cbz + 0x406bd8 b.eq 两条都命中");
         assert!(b.replay.is_none());
     }
@@ -1530,7 +1525,7 @@ mod lifecycle_tests {
             offset_of!(GraphwarBackend, client),
             offset_of!(GraphwarBackend, player_config) + 16
         );
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         assert!(!b.subscribe_to_event("tick_event", |_| {}));
         assert_eq!(Rc::strong_count(&b.subscriptions), 1);
         b.client = Some(GraphwarGameClient::new(
@@ -1555,7 +1550,7 @@ mod lifecycle_tests {
 
     #[test]
     fn proxy_holds_mutable_borrow_through_user_callback() {
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         let weak = Rc::downgrade(&b.subscriptions);
         let hits = Rc::new(std::cell::Cell::new(0));
         let results = hits.clone();
@@ -1574,7 +1569,7 @@ mod lifecycle_tests {
     #[test]
     #[should_panic(expected = "explicit panic")]
     fn unknown_name_panics_only_when_attaching_a_client() {
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         assert!(!b.subscribe_to_event("unknown_event", |_| {}));
         b.start_client_to_replay(vec![], |_| crate::graphwar_replay_player::NoInjectTarget);
     }
@@ -1586,7 +1581,7 @@ mod replay_session_tests {
 
     #[test]
     fn start_client_to_replay_installs_in_binary_order() {
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         let steps = b.start_client_to_replay(Vec::new(), |_| {
             crate::graphwar_replay_player::NoInjectTarget
         });
@@ -1616,7 +1611,7 @@ mod replay_session_tests {
 
     #[test]
     fn start_client_to_replay_drops_old_live_player() {
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::default());
         let steps = b.start_client_to_replay(Vec::new(), |_| {
             crate::graphwar_replay_player::NoInjectTarget
@@ -1648,7 +1643,7 @@ mod denom_t106_tests {
     /// 0x407464（槽空 None）、0x40746c（空表 None）六条分支。
     #[test]
     fn get_next_clip_checkpoint_is_a_strict_upper_bound() {
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         b.replay = Some(Default::default()); // != 2 ⇒ 槽里有活的播放器（0x407460 判据）
         let p = b.replay.as_mut().unwrap();
         p.tick = 999;
@@ -1671,7 +1666,7 @@ mod denom_t106_tests {
     /// 原版靠"相等 ⇒ lo+1"这一条实现，没有去重逻辑（0x4074c4 之后没有回退循环）。
     #[test]
     fn get_next_clip_checkpoint_skips_duplicates() {
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         b.replay = Some(Default::default());
         b.replay.as_mut().unwrap().clip_checkpoints = vec![100, 100, 200];
         assert_eq!(b.get_next_clip_checkpoint(100), Some(200));
@@ -1685,7 +1680,7 @@ mod denom_t106_tests {
     #[test]
     fn get_next_clip_checkpoint_early_returns() {
         // ① 播放器槽空（判别字 2）
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         assert_eq!(b.get_next_clip_checkpoint(5), None, "0x407464 b.eq");
 
         // ② 槽活着但表空
@@ -1704,12 +1699,12 @@ mod denom_t106_tests {
         assert_eq!(BackendField::LAN_FD, 0x110 + 0xb8, "对象内 +0xb8 ⇒ 绝对 +0x1c8");
         assert_eq!(BackendField::LAN_TABLE, 0x110 + 0x78, "对象内 +0x78 ⇒ 绝对 +0x188");
         // 新后端里 LAN 槽必须是空的（new 写的就是那个哨兵）
-        assert!(GraphwarBackend::new().lan_broadcaster.is_none());
+        assert!(GraphwarBackend::default().lan_broadcaster.is_none());
     }
 
     #[test]
     fn lan_constructor_guard_and_stop_use_the_owned_socket() {
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         b.stop_lan_broadcaster();
         let bound = b.start_lan_broadcaster(0).unwrap();
         let lan = b.lan_broadcaster.as_ref().unwrap();
@@ -1726,7 +1721,7 @@ mod denom_t106_tests {
 
     #[test]
     fn lan_bind_failure_still_installs_and_requires_a_stop() {
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         let occupied = std::net::UdpSocket::bind("[::]:0").unwrap();
         let port = occupied.local_addr().unwrap().port();
         assert_eq!(b.start_lan_broadcaster(port).unwrap_err().kind(),
@@ -1749,12 +1744,12 @@ mod denom_t106_tests {
         assert_eq!(BackendField::BROKER_SLOT_SIZE, 0x38, "0x407800..0x40781c 拷 0x38 字节");
         assert_eq!(BackendField::BROKER_MAP, BackendField::BROKER + 8, "对象内 +0x8");
         assert_eq!(BackendField::BROKER + 0x38, 0x260, "槽结束位置（new 的 0x407e28 写 +0x258）");
-        assert!(GraphwarBackend::new().broker.is_none(), "new 把这段写成 0（0x407e14/0x407e24）");
+        assert!(GraphwarBackend::default().broker.is_none(), "new 把这段写成 0（0x407e14/0x407e24）");
     }
 
     #[test]
     fn broker_start_and_stop_act_on_the_same_slot() {
-        let mut b = GraphwarBackend::new();
+        let mut b = GraphwarBackend::default();
         assert!(!b.stop_server_broker_handler());
         let mut handler = GraphwarServerBrokerHandler::new();
         let info = crate::graphwar_game_info::GameInfo::default();
@@ -1790,7 +1785,7 @@ mod denom_t106_tests {
             let n = (next() % 12) as usize;
             let mut table: Vec<u32> = (0..n).map(|_| (next() % 64) as u32).collect();
             table.sort_unstable(); // 原版假设升序
-            let mut b = GraphwarBackend::new();
+            let mut b = GraphwarBackend::default();
             b.replay = Some(Default::default());
             b.replay.as_mut().unwrap().clip_checkpoints = table.clone();
             for key in 0..=66u32 {

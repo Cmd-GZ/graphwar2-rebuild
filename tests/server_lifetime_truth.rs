@@ -89,7 +89,7 @@ fn enter_room(client: &mut GraphwarGameClient) -> bool {
 #[test]
 fn backend_guards_and_unstarted_server() {
     let row = rows("constructor").next().unwrap();
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     backend.client = Some(GraphwarGameClient::new(None, None));
     assert!(!backend.setup_level("no server", |_| unreachable!()));
     backend.stop_server();
@@ -109,7 +109,7 @@ fn backend_guards_and_unstarted_server() {
 #[test]
 fn actual_threads_match_port_cache_commands_and_stop() {
     for row in rows("run") {
-        let mut backend = GraphwarBackend::new();
+        let mut backend = GraphwarBackend::default();
         let mut server = Server::new(
             serde_json::from_value(row["before"]["requested"].clone()).unwrap(),
             false,
@@ -260,7 +260,7 @@ fn linux_worker_binding_log_and_final_room_snapshot() {
 #[test]
 fn replaced_server_and_missing_sender_detach_without_stop() {
     let row = rows("replace_then_detach").next().unwrap();
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     let mut old = Server::new(None, false);
     let (tx, rx) = mpsc::channel();
     old.start_on(move |channels| {
@@ -304,7 +304,7 @@ fn replaced_server_and_missing_sender_detach_without_stop() {
 fn occupied_ipv6_port_then_retry_through_backend() {
     let block = TcpListener::bind("[::]:0").unwrap();
     let port = block.local_addr().unwrap().port();
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     backend.start_server(Some(port), Default::default());
     assert!(backend.connect_local_server().is_empty());
     assert!(backend.connect_local_server().is_empty());

@@ -64,7 +64,7 @@ impl BackendProcessHost for Frame {
 
 #[test]
 fn backend_publishes_post_process_modules_before_lan_send() {
-    let mut backend = GraphwarBackend::new();
+    let mut backend = GraphwarBackend::default();
     let receiver = UdpSocket::bind("[::1]:0").unwrap();
     receiver
         .set_read_timeout(Some(Duration::from_secs(1)))

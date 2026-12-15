@@ -220,20 +220,20 @@
 
 ## 15. `graphwar_root_node.rs` 规格（屏表 / 命令总线 / 状态分派）
 
-12 个 GDExtension 类中最大的一个；`fixtures/module_funcs.tsv` 记 23 个可归属函数（`docs/149-coverage-matrix.md`），7 个主干已解：构造 `0x3a22f0`（`0xb20`，无 panic 锚）/ `_ready` `0x3a2e10`（`0x26d0`）/ 状态机 `0x3a5760`（`0x4f40`，20 288 B / 339 比较 / 64 直接调用，疑为 `_process`/`notification` 级入口+内联）/ 独占切屏与广告闸门 `show_screen 0x3af850`（`0x2b0`）/ 对局中判定 `0x3afcf0`（`0x1a0`）/ 命令总线 `process_button_pressed 0x3b0830`（`0x4690`，39+2 条命令全解，已升至 F1）/ 叠加弹窗 **`show_pop_up 0x3af700`**（仅将目标弹窗设可见，不隐藏底层屏）。Linux 中 `0x3a5ea8`/`0x3a6038`/`0x3a60dc` 均非函数入口。Android 中 `0x3a5ea8` 是 `show_screen`，后两处是其中的延后调用点。Linux 广告控制链为命令总线/状态机 → `0x3af850` → `call_deferred("create_ad_view"|"destroy_ad_view")`。（观测；`0x3a5760` 完整源码形状仍为部分观测）
+12 个 GDExtension 类中最大的一个；`fixtures/module_funcs.tsv` 记 23 个可归属函数（`docs/149-coverage-matrix.md`），7 个主干已解：构造 `0x3a22f0`（`0xb20`，无 panic 锚）/ `_ready` `0x3a2e10`（`0x26d0`）/ 状态机 `0x3a5760`（`0x4f40`，20 288 B / 339 比较 / 64 直接调用，`INode::process`，含内联分支）/ 独占切屏与广告闸门 `show_screen 0x3af850`（`0x2b0`）/ 战役进度保存条件 `check_save_level 0x3afcf0`（`0x1a0`）/ 命令总线 `process_button_pressed 0x3b0830`（`0x4690`，39+2 条命令全解，已升至 F1）/ 叠加弹窗 **`show_pop_up 0x3af700`**（仅将目标弹窗设可见，不隐藏底层屏）。Linux 中 `0x3a5ea8`/`0x3a6038`/`0x3a60dc` 均非函数入口。Android 中 `0x3a5ea8` 是 `show_screen`，后两处是其中的延后调用点。Linux 广告控制链为命令总线/状态机 → `0x3af850` → `call_deferred("create_ad_view"|"destroy_ad_view")`。（观测；`0x3a5760` 完整源码形状仍为部分观测）
 
 ### 15.1 模块函数清单（`fixtures/module_funcs.tsv`，23 条 vaddr）
 
 `0x3a2e10 0x3a54e0 0x3a55e0 0x3a5620 0x3a5660 0x3a5760 0x3aa6a0 0x3aa820 0x3afb00 0x3afcf0 0x3afe90 0x3b00d0 0x3b0830 0x3b4ec0 0x3b56c0 0x3b5910 0x3b5ac0 0x3b5ce0 0x3b6e00 0x3b6ed0 0x3b7020 0x426430 0x433c00 0x4f90b0`（观测，`python3 tools/module_map.py` 可复算）。
 
-### 15.2 屏名表：15 个 `&'static str`，地址全部量到
+### 15.2 屏名字面量与屏表中的键
 
 按 `lea rsi,[rip±X]` + `mov edx,len` 读取（观测，已纠正早期将 `ConfirmPlayExitPopUp` 误拆成 `ConfirmPlay` + `ExitPopUp` 且漏计 `ChatPopUp` 的记录）：`MainMenu 0x19fc70/8` · `Campaign 0x19fcc0/8` · `LanLobby 0x19f380/8` · `GameSetup 0x1bda32/9` · `PlayScreen 0x1bd92b/10` · `ReplayLobby 0x1bdaec/11` · `PlayerScreen 0x1bdb2f/12` · `ChatPopUp 0x1c39ee/9` · `JoinIpPopUp 0x1bdaf7/11` · `AddBotPopUp 0x1bdb02/11` · `ConfirmPlayExitPopUp 0x1bdb0d/20`（紧邻 `JoinLevelPopUp 0x1bdb21/14`） · `JoinLevelPopUp 0x1bdb21/14` · `ConnectingPopUp 0x1bda23/15` · `EndGamePopUp 0x1bda3b/12` · `DisconnectedPopUp 0x1bda73/17`。
 
 ### 15.3 `[self+0xNN]` 字段表（写入点全列）
 
 - `+0x1704` u8 = `AppMode`（观测值 `0..=4`，构造初值 `1 = Campaign`），在 `0x3b0830` 写入（`0x3b0931`(0)/`0x3b0996`(1)/`0x3b3168`(2)/`0x3b08ac`(3)/`0x3b237f`(4)），`0x3a5760` 在 `0x3a6fdc` 按 `{1,2,4}` 分支。构造初值 `0x3a2b30 mov dword [r15+0x1702], 0x8010000`（`+0x1702=0, +0x1703=0, +0x1704=1, +0x1705=8`）。
-- **`+0x1705` 已闭环（`逐位`/`观测`，C-09 已关闭）**：为 `Option<GraphwarGameState>`（`0..=7` 对应 8 态，niche 值 `8 = None`），状态机对 `6` 与 `8` 的比较分别对应状态 `6`（`GameFinished`）与 `None`。其余：`+0x15c8` 主开关、`+0x15cc` 倒计数、`+0x1638`/`+0x1650` 屏表、`+0x1668`/`+0x16c8` 控制器、`+0x16a0` `Rc<RefCell<GraphwarTextureLoader>>`、`+0x18` holder。
+- **`+0x1705` 已闭环（`逐位`/`观测`，C-09 已关闭）**：为 `Option<GraphwarGameState>`（`0..=7` 对应 8 态，niche 值 `8 = None`），状态机对 `6` 与 `8` 的比较分别对应状态 `6`（`GameFinished`）与 `None`。`+0x15c8` 是捕获开关，`+0x15cc` 保存倒计数。`+0x15d0` 和 `+0x15d8` 保存提示的到期秒与纳秒，后者为 10⁹ 时表示尚未设置。`+0x1638` 是屏表起点，`+0x1650` 是长度，`+0x1668` 持有后端。其余构造期字段见[初始化记录](06-verification.md#102-根节点与玩家档案初始化)。
 
 ### 15.4 `0x3a2e10` `_ready()`（观测）
 
@@ -253,11 +253,11 @@
 
 ### 15.9 本节没解出来的
 
-〔观测〕Linux `readelf -Wr` 在 `0x9baa10` 给出 `bcmp@GLIBC_2.2.5`。主场景 `VBoxContainer/ScreensControl` 下有 15 个直接子屏。回收场景中 12 份引用 `AdContainer.gd`。〔未知〕`0x3a5760` 完整源码边界和 `+0x15d8` 语义。
+〔观测〕Linux `readelf -Wr` 在 `0x9baa10` 给出 `bcmp@GLIBC_2.2.5`。主场景 `VBoxContainer/ScreensControl` 下有 15 个直接子屏。回收场景中 12 份引用 `AdContainer.gd`。〔未知〕`0x3a5760` 内联前的完整源码边界。
 
 ### 15.10 实现侧（落码清单）
 
-`src/graphwar_root_node.rs` 已落入 `FN_CONSTRUCT`、`FN_READY`、`FN_SHOW_SCREEN`、`show_pop_up`（`0x3af700`）、`GraphwarRootNode::process_button_pressed`（`0x3b0830` 39+2 命令总线，F1）、`AppMode`/`Option<GraphwarGameState>`（C-09）、`FN_BUSY_CHECK`、`FN_STATE_MACHINE`，以及节点类 `node_class::GraphwarRootNode` 的动态 `ScreensControl` 表与 `Rc<RefCell<GodotTextureLoader>>`（118/118 纹理）。
+`src/graphwar_root_node.rs` 已落入 `FN_CONSTRUCT`、`FN_READY`、`FN_SHOW_SCREEN`、`show_pop_up`（`0x3af700`）、`GraphwarRootNode::process_button_pressed`（`0x3b0830` 39+2 命令总线，F1）、`AppMode`/`Option<GraphwarGameState>`（C-09）、`FN_CHECK_SAVE_LEVEL`、`FN_STATE_MACHINE`，以及节点类 `node_class::GraphwarRootNode` 的动态 `ScreensControl` 表与 `Rc<RefCell<GodotTextureLoader>>`（118/118 纹理）。
 
 - **〔Wave 3 Batch 3A 已完成：MainMenu / Campaign / JoinLevelPopUp / 小弹窗整屏切换〕**：`GraphwarRootNode::ready` 按原版序挂载活体 `GraphwarCampaignControl`（`GodotCampaignFileAccess` 读写 `user://campaign.save` 无尾换行且开机不自动建文件；`GodotCampaignLevelNodes` 仅调用 `CanvasItem::set_visible`）与 `ButtonManager`（DFS 前序 `find_buttons` + `+0x40` 原生闭包推入 `mpsc` 通道，由 `GraphwarRootNode::process` 排空并分派 39+2 命令总线；`0x3aae60`/`0x3b70b0` 升至 F1），直接填充 `VersionLabel`（`"2.0.60"`）与 `JoinLevelPopUp`（含 `level_10` 弹窗 `Some(4)` 清图标特异点），经可重入安全的 `AppBridgeAction` 桥接尚未迁移的屏。已删除 10 个仿制 GDScript 文件共 **599 行**（`campaign.gd`、`join_level_pop_up.gd`、`app/campaign.gd`、`main_menu.gd`、`add_bot_pop_up.gd`、`confirm_exit_pop_up.gd`、`connect_popups.gd`、`connecting_pop_up.gd`、`disconnected_pop_up.gd`、`join_ip_pop_up.gd`），并从 `store.gd` 退役 `[campaign]`/`campaign.save` 与从 `app.gd` 退役命令分发。Xvfb 1920×1160 实测 `MainMenu` / `Campaign`（空档与 `level_9` 预置）/ `JoinLevelPopUp`（`level_0` 与 `level_10`）全屏 `tol>32: 0 px`，`JoinIpPopUp`/`ConnectingPopUp`/`DisconnectedPopUp`/`AddBotPopUp` 弹窗面板内 `tol>32: 0 px`，`user://campaign.save` 与原版 2.0.60 逐字节一致（验收见 `tests/campaign_cutover_truth.rs`）。
 - **〔Wave 3 Batch 3C 已完成：LanLobby / ReplayLobby / GameSetup / ChatPopUp + LAN UDP / Broker TCP 整屏切换〕**：已迁入纯文本 `recovered-src/{game_room_entry,team1_entry,team2_entry}.tscn` 与 `SoldierIconMarginContainer.gd`（及 `.remap`/`.svg.import`），删除 **13 个文件共 1,852 行**（`lan_lobby.gd 358`、`replay_lobby.gd 205`、`game_setup.gd 392`、`chat_pop_up.gd 75`、`net/discovery.gd 165`、`net/broker.gd 165`、`app/replay_index.gd 50`、`src/_scaffold/lan_v6_class.rs 437` 及 5 份 `.uid`；`src/_scaffold/replay_meta_class.rs` 因 Wave 4 `replay_file.gd:194` 暂留）；在 `GraphwarRootNode` 上挂载活体 `LiveLobbyControl` + `GraphwarLanVBox`（`res://game_room_entry.tscn`、`"  {n}  "` 计数、原生 `JoinButton` `+0x40` 闭包、`GraphwarBackend` 活体 UDP `42968` + Broker TCP `Setup` 过滤）、`LiveReplayScreenControl`（主线程每帧 1 条 `res://replay_entry.tscn` 加载器）与 `LiveSetupControl`（`team1_entry`/`team2_entry`、4 条目按钮闭包、3 信号、7 设置按钮、3 态聊天图标 + 逆序 `ChatBox`、`user://local_ip.config` 金丝雀、`RankRequest(66)->RankInfo(67)->res://ranks/rank_<n>.svg` / `res://hats//no_hat.svg`），并将 `GwThemeFactory.build()` 从 `Main` 移回 toast/debug 标签对齐 `recovered-src/main.tscn`（验收见 `tests/wave3c_cutover_truth.rs`）。Xvfb 1920×1160 对原版 Linux 2.0.60（`--rendering-driver opengl3`）实测：
@@ -570,9 +570,10 @@
 - `load_items` 调三个 loader（已内联），依次填充 `SkinsVbox`（15）、`FacesVbox`（15）、`HatsVbox`（27），末尾按 `saved_skin`（`+0x18`，非当前显示皮肤）刷一次底图；三张静态条目表为三平台 2.0.60 `逐位`（`SKIN_ITEMS` 15 / `FACE_ITEMS` 15 / `HAT_ITEMS` 27，由 `tests/graphwar_player_screen_control.rs` 钉住）。
 - `update_buttons_background` **不调用 `set_self_modulate`**（旧记录更正）：它把所选皮肤贴图写入 `FacesVbox` 与 `HatsVbox` 下 `vbox -> row -> entry` 三层中所有名为 `SkinBackgroundButton`（`.rodata 0x1c45d2`，20 字节）的按钮图标（arm64 `0x4501e0` 经 `GraphwarNodes::get_node_by_name_rec` 递归查找）。`lock`/`unlock`/`pending` 只调 `call *0x9ba978`（`CanvasItem::set_visible`）。档位：观测。
 
-### 26.4 外观页迁移前置：原版档案状态与读写协议
+### 26.4 玩家档案状态与读写协议
 
-- **〔观测〕布局与构造**：Linux 构造器 `new 0x416350`（Win `0x180173a90`、arm64 `0x3914f4`；唯一调用方 `<GraphwarRootNode as INode>::init` `0x3a2311` 经 GOT `0x9ba760`）形成 `0xb0` 字节对象：七个 String 为名字 `+0x00`、保存用皮肤/脸/帽 `+0x18/+0x30/+0x48`、当前显示皮肤/脸/帽 `+0x60/+0x78/+0x90`；计数 `u32 +0xa8`，开关 `bool +0xac`，静音 `bool +0xad`。两组外观初值均为 `yellow / regular_eyes / soldier_helmet`，计数 0，开关桌面端（Linux/Win）为 `true`（Android arm64 `0x391678` 为 `false`），静音 `false`；随后调用 `load`（GOT `0x9bb6c8 -> 0x4166b0`）。字段名 `saved_*` / `selection_unlocked` 是按行为起的〔推断〕名称，不是恢复出的原名；`+0x18..+0x5f` 不是旧 Rust 模型的解锁集合。
+- 〔观测〕见[五个构建的初值和 Android 读盘](06-verification.md#102-根节点与玩家档案初始化)。Android 成功读入的三项当前外观可以和保存用三项不同。
+- **〔观测〕布局与构造**：Linux 构造器 `new 0x416350`（Win `0x180173a90`、arm64 `0x3914f4`；唯一调用方 `<GraphwarRootNode as INode>::init` `0x3a2311` 经 GOT `0x9ba760`）形成 `0xb0` 字节对象：七个 String 为名字 `+0x00`、保存用皮肤/脸/帽 `+0x18/+0x30/+0x48`、当前显示皮肤/脸/帽 `+0x60/+0x78/+0x90`；计数 `u32 +0xa8`，开关 `bool +0xac`，静音 `bool +0xad`。两组外观初值均为 `yellow / regular_eyes / soldier_helmet`，计数 0，开关桌面端（Linux、Windows 和 macOS 两个架构）为 `true`（Android arm64 `0x391678` 为 `false`），静音 `false`；随后调用 `load`（GOT `0x9bb6c8 -> 0x4166b0`）。字段名 `saved_*` / `selection_unlocked` 是按行为起的〔推断〕名称，不是恢复出的原名；`+0x18..+0x5f` 不是旧 Rust 模型的解锁集合。
 - **〔逐位：读盘 `load 0x4166b0` 与 OS 名字回退〕**：`load`（Win `0x180173de0`、arm64 `0x3917d4`）以 `READ=1` 打开 `user://player.config`。打开成功时读取 `get_as_text()`，按 `str::lines()` 逐行遍历，对每行执行无界 `line.split(':').collect::<Vec<&str>>()`（多冒号行丢弃 `parts[2..]`）；当 `parts.len() >= 2` 时对 `parts[0]`/`parts[1]` 做 Unicode `str::trim()`，精确匹配小写键 `name` / `skin` / `face` / `hat` / `muted`（`muted` 按 `value.parse::<bool>().unwrap_or(false)` 覆写，任意非 `"true"` 均置 `false`）。循环结束后（仍在 `if Some(file)` 内）：若 `selection_unlocked`（`+0xac`）为真则将当前 `skin/face/hat` 克隆回 `saved_*`（即使文件为空也执行），随后调用 `file.close()`；打开失败则同时跳过克隆与 `close()`。文件处理后若 `name.is_empty()`，按序查询 `Os::singleton()`：`has_environment("USERNAME") -> get_environment("USERNAME")`，否则 `has_environment("USER") -> get_environment("USER")`，否则 `"player"`（不对环境变量值做 `trim` 或二次判空，`USERNAME=""` 即止步）。`load` 从不调用 `save()`，不修改 `change_counter` 或 `selection_unlocked`。
 - **〔逐位：写盘 `save 0x417560`、5 处调用方与状态变更〕**：穷举直接调用与 GOT 槽（阳性对照 `0x9bac98` = 2 命中）确认 `save`（`0x417560`）全库恰有 5 处调用方：`set_hat 0x417c70` / `set_face 0x417d50` / `set_skin 0x417e20`、`PlayerShowcase::on_text_change 0x4efd70`（内联 `set_name`，Win `0x180175550`）与 `GraphwarRootNode::process_button_pressed` 的 `"toggle_mute"` 分支 `0x3b17c9`（内联 `set_muted`，Win `0x180175670`）。`set_hat/face/skin` 在 `+0xac` 为真时先更新对应 `saved_*` 并调用 `save`，再更新当前字段与计数 wrapping 加一（打开失败仍更新当前值与计数；`+0xac` 为假只改当前值与计数）。`set_name`（`on_text_change`）与 `set_muted`（`toggle_mute`）均不受 `+0xac` 影响，先写字段并调用 `save()` 再将 `+0xa8` wrapping 加一，且 `on_text_change` 不调用 `queue_redraw()`（`src/player_showcase.rs` 已删除多余的 `queue_redraw()`）。档案 `lock 0x4173f0` 置 `+0xac=false` 并把 `saved_*` 重置默认、当前三项不变；`unlock 0x417ba0` 置 `+0xac=true` 并将当前三项复制到 `saved_*`；两者均递增计数且不写文件，与 §26.3 的控制器可见性方法不同。`save` 以 `WRITE=2` 打开 `user://player.config`，失败即返回；成功写出 `name: {名字}\nskin: {保存用皮肤}\nface: {保存用脸}\nhat: {保存用帽}\nmuted: {true或false}\n` 后 `close`。
 - **证据及复跑**：固定 Linux `.so` SHA256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`；运行 `.reference/venv/bin/python tools/player_config_oracle.py --check` 重新执行全部 10 个入口（`new`/`load`/`on_text_change`/`toggle_mute`/`set_hat`/`set_face`/`set_skin`/`lock`/`unlock`/`save`）的 **110 条**原版机器码场景并校验 `fixtures/player_config_truth.jsonl`（含状态、写出字节、`read_opens`/`write_opens`/`closes`/`env_calls` 调用序列、Rc/RefCell 平衡与零 GString 泄漏），再用 `cargo test --offline --test player_config_truth` 验收 Rust 实现。分配器及 FileAccess/Os/RTTI/refcount 接缝在机器码对拍中被替换，不包含异常展开或真实 Godot 文件系统等价性。
@@ -811,7 +812,7 @@
 
 ## 38. `GraphwarRootNode` 真装配：3 个 manager 进容器、Setup 屏 → Game 屏、3 个假士兵
 
-- **结论**：原版容器链 = `root+0x1668`（manager 的 `Rc<RefCell<_>>`）→ 该 manager `+0x238`（容器）→ `.borrow().get_module::<X>()`；我方把容器直接挂在根节点字段上 —— **容器语义相同、链接方式不同**（原版观测 / 我方实现）。
+- 〔观测〕原版 `root+0x1668` 持有后端，`RcInner+0x238` 即后端载荷 `+0x220`，为客户端的模块表。早期演示曾把容器直接挂在根节点。当前正式客户端由后端持有，见[验证 §68](06-verification.md#68-按类型读取模块和请求添加电脑玩家)及[§102](06-verification.md#102-根节点与玩家档案初始化)。
 - **结论**：屏切换仍走 `0x3af850` 的纯逻辑决策表（§15.5），Setup→Game 只是把两屏内容换成真节点；Game 屏里棋盘 + 3 个假实体（`sprite/texture` 走 §21.3 的三层贴图），`GraphwarPlane::_draw` 每帧真的被调到。
 - **证据**：`client/tools/assemble_check.gd`；`root+0x1668`/`+0x16c8`/`+0x16a0` 三个字段的写入点。
 - **档位**：观测（容器语义、屏切换）/ 自定（我方链接方式）。

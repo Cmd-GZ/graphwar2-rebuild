@@ -123,7 +123,7 @@ fn run(session: Session, through_backend: bool) -> bool {
     };
     let _guard = ClockGuard;
     NOW.set(Some(now));
-    let backend = Rc::new(RefCell::new(GraphwarBackend::new()));
+    let backend = Rc::new(RefCell::new(GraphwarBackend::default()));
     let events = crate::_scaffold::plane_events::PlaneEvents::subscribe(&mut backend.borrow_mut());
     let mut client = LiveGameClient::from_replay_on(backend.clone(), Some(events), row_data, None);
     let modules = client.remote_host.modules().upgrade().unwrap();

@@ -19,8 +19,8 @@ OUT = ROOT / 'fixtures/logger_truth.jsonl'
 
 
 class Logger:
-    def __init__(self, android):
-        self.vm = v = AndroidOracle() if android else LinuxOracle()
+    def __init__(self, android, vm=None):
+        self.vm = v = vm if vm is not None else (AndroidOracle() if android else LinuxOracle())
         self.android = android
         self.out = arm.UC_ARM64_REG_X8 if android else DI
         self.arg = arm.UC_ARM64_REG_X0 if android else SI
