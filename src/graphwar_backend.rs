@@ -567,7 +567,7 @@ impl GraphwarBackend {
     ///
     /// ⚠️ 二进制是**先比长度再比字节**，本函数用 `&str` 比较得到同一张真值表；
     /// 测试同时钉住长度与字节两个层面。
-    pub fn button_pressed(name: &str) -> CommandAction {
+    pub(crate) fn classify_button(name: &str) -> CommandAction {
         use crate::events::Event;
         use crate::graphwar_game_client::{CMD_FIRE, CMD_START_GAME};
         match name.len() {
@@ -1320,34 +1320,33 @@ impl GraphwarBackend {
         steps
     }
 
-    /// 0x3a54e0。即使没有客户端也先覆盖 String。有客户端时还调用
-    /// 0x516ad0，交给宿主在可借用客户端时派发这份快照。
-    pub fn update_function_text(&mut self, text: &str) -> Option<String> {
+    /// 0x3a54e0。即使没有客户端也保存原文。返回是否调用了客户端方法，
+    /// 请求能否入队另由该客户端在调用时判断。
+    pub fn update_function_text(&mut self, text: &str) -> bool {
         self.function_text = text.to_owned();
-        self.client.as_ref().map(|_| self.function_text.clone())
+        let Some(client) = self.client.as_mut() else { return false };
+        client.update_function(text);
+        true
     }
 
-    /// 0x514a10 的两个入口分别在按钮回调和根节点命令消费时读取缓存。
-    pub fn current_button_action(&self, command: &str) -> BackendButtonAction {
-        self.dispatch_button_pressed(command, &self.function_text)
-    }
-
-    /// 宿主侧有状态入口：对应原版 `button_pressed`（观测）。
-    ///
-    /// 仅识别两枚按钮名且要求客户端槽非空：
-    /// - `"start_game"`（10 字节）⇒ 请求发送 `GameStartRequest`（判别值 31）；
-    /// - `"fire"`（4 字节）⇒ 转发函数文本给 `GraphwarGameClient::fire_function`。
-    pub fn dispatch_button_pressed(
-        &self,
-        button_name: &str,
-        function_text: &str,
-    ) -> BackendButtonAction {
-        if self.client.is_none() {
+    /// Linux 0x514a10。回车、键盘按钮和普通按钮命令均在本次调用内处理。
+    /// 返回值记录转发到哪个分支，不表示服务器已接受。
+    pub fn button_pressed(&mut self, command: &str) -> BackendButtonAction {
+        let Some(client) = self.client.as_mut() else {
             return BackendButtonAction::Ignored;
-        }
-        match Self::button_pressed(button_name) {
-            CommandAction::Queue(_) => BackendButtonAction::GameStartRequest,
-            CommandAction::FireRequest => BackendButtonAction::FireFunction(function_text.to_owned()),
+        };
+        match Self::classify_button(command) {
+            CommandAction::Queue(_) => {
+                client.event_queue.borrow_mut().add_event(
+                    crate::graphwar_event_queue::QueuedEvent::GameStartRequest,
+                );
+                BackendButtonAction::GameStartRequest
+            }
+            CommandAction::FireRequest => {
+                let text = self.function_text.clone();
+                client.fire_function(&text);
+                BackendButtonAction::FireFunction(text)
+            }
             CommandAction::Ignored => BackendButtonAction::Ignored,
         }
     }

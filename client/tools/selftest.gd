@@ -479,7 +479,7 @@ const GROUP_EXPECT := {
 	"tab_fix": 13,
 	"game_setup": 42,
 	"pixel_truth_geometry": 28,
-	"play_screen": 33,
+	"play_screen": 34,
 	"endgame": 13,
 	"fonts_and_icons": 3,
 	"assets_and_original_settings": 6,
@@ -487,7 +487,7 @@ const GROUP_EXPECT := {
 	"core_path_mode": 18,
 	"audio": 37,
 	"level_rules": 55,
-	"fire_fx": 65,
+	"fire_fx": 67,
 	"play_flow": 38,
 	"replay_player": 49,
 	"replay_ode": 17,
@@ -1912,14 +1912,22 @@ func _test_play_screen() -> void:
 	_expect(offset_label != null and offset_label.text.strip_edges() != "",
 		"修正常数已显示（实际 '%s'）" % (offset_label.text if offset_label != null else "<null>"))
 
-	# 开火（走原版命令总线 fire -> LiveGameClient::send_function_fire -> 嵌入式 Rust 服务端）
+	# 长按由两个管理器同时订阅。只停根节点一帧，子按钮仍在运行。
 	var fire_button := _find_button(play, "FireButton")
 	_expect(fire_button != null, "有 FireButton")
 	_expect(fire_button != null and _button_long_press_text(fire_button) == "fire",
 		"FireButton 的 long_press_input_text = fire（原版契约）")
 	var plane := play.find_child("GraphwarPlane", true, false) as Control
 	_expect(plane != null, "有 GraphwarPlane")
-	_command("fire")
+	var pending := func() -> int: return int(native_root.call("setup_state_snapshot").get("pending_events", -1))
+	var previous := int(pending.call())
+	native_root.set_process(false)
+	fire_button.emit_signal("button_down")
+	await _frames(1)
+	fire_button.emit_signal("button_up")
+	var sent := int(pending.call()) - previous
+	native_root.set_process(true)
+	_expect(sent == 2, "长按 fire 在普通命令出队前已排入更新和提交（实际 %d）" % sent)
 	var got_curve := await _wait_until_ms(
 		func(): return (native_root.call("live_plane_points") as PackedVector2Array).size() > 1, 30000)
 	var pool_pts: PackedVector2Array = native_root.call("live_plane_points")
@@ -3238,7 +3246,13 @@ func _test_fire_fx() -> void:
 		_press(ch.to_upper().unicode_at(0), ch.unicode_at(0))
 	await _frames(2)
 	var turns0 := int((native_root.call("live_state_snapshot") as Dictionary).get("turn_count", 0))
+	var pending := func() -> int: return int(native_root.call("setup_state_snapshot").get("pending_events", -1))
+	var previous := int(pending.call())
+	input.call("force_update_cb")
+	_expect(int(pending.call()) == previous + 1, "编辑回调返回前排入一条更新")
+	previous = int(pending.call())
 	_press(KEY_ENTER)
+	_expect(int(pending.call()) == previous + 2, "回车返回前排入一条更新和一条提交")
 	var enter_fired := await _wait_until_ms(
 		func():
 			var s: Dictionary = native_root.call("live_state_snapshot")
@@ -4931,7 +4945,7 @@ func _test_play_online_real_server() -> void:
 			"⑤ 非我方回合开火被活体客户端拒绝")
 		await _frames(3)
 		_expect(_live_ev_count(native_root, "FunctionPoints") == fp2,
-			"⑤ 被拒绝的那一发未发往服务端")
+			"⑤ 未收到额外的 FunctionPoints")
 
 	_command("exit_play")
 	await _frames(3)
@@ -5153,9 +5167,13 @@ func _test_play_flow() -> void:
 	_expect(entered_exec, "① 开火后进入 ExecutingResults 飞行态（state=%s）" % String(flying.get("game_state", "")))
 	_expect(int(flying.get("turn_count", -1)) == 0,
 		"① 飞行期间尚未结算 ⇒ turn_count 仍是 0（实际 %d）" % int(flying.get("turn_count", -1)))
-	_expect(not bool(flying.get("can_fire", true)), "④ 飞行期间不允许二次开火（can_fire = false）")
-	_expect(not bool(native_root_pf.call("live_fire_expression", "3*sin(x)+x")),
-		"④ 飞行期间第二发被活体客户端直接拒绝")
+	_expect(not bool(flying.get("can_fire", true)), "④ 飞行期不处于正常输入回合（can_fire = false）")
+	# 绕过界面直接调客户端。输入回调更新一次，提交内部再更新一次并排入 fire。
+	var before_forced := int(native_root_pf.call("setup_state_snapshot").get("pending_events", -1))
+	var forced := bool(native_root_pf.call("live_fire_expression", "3*sin(x)+x"))
+	var forced_delta := int(native_root_pf.call("setup_state_snapshot").get("pending_events", -1)) - before_forced
+	_expect(forced and forced_delta == 3,
+		"④ 飞行期间强制提交仍经过客户端队列（新增 %d）" % forced_delta)
 
 	var settled1 := await _wait_live_turn_complete(native_root_pf, 0, 10000)
 	await _frames(2)
@@ -5163,7 +5181,7 @@ func _test_play_flow() -> void:
 	_expect(settled1 and String(landed.get("game_state", "")) == "WaitingForFunctions",
 		"① 弹道飞完回到 WaitingForFunctions（实际 %s）" % String(landed.get("game_state", "")))
 	_expect(int(landed.get("turn_count", -1)) == 1,
-		"① 飞完才结算且被拒第二发不耗回合：turn_count = 1（实际 %d）" % int(landed.get("turn_count", -1)))
+		"① 飞完才结算且强制提交未额外消耗回合：turn_count = 1（实际 %d）" % int(landed.get("turn_count", -1)))
 	var spawned: Dictionary = landed.get("effect_counts", {})
 	_expect(int(spawned.get("ExplosionEffect", 0)) >= 1,
 		"① 弹道飞完 ⇒ 收到 ExplosionEffect（实际 %d）" % int(spawned.get("ExplosionEffect", 0)))

@@ -350,7 +350,7 @@ pub enum CommandAction {
 
 /// 命令入口的兼容封装。
 pub fn on_command(name: &str) -> CommandAction {
-    GraphwarBackend::button_pressed(name)
+    GraphwarBackend::classify_button(name)
 }
 
 // ---------------------------------------------------------------------------
@@ -1492,40 +1492,10 @@ pub const FN_GET_GAME_RECORDER: u32 = 0x46_ae_a0;
 // 12.6 `update_function`（`0x516ad0`）/ `fire_function`（`0x516510`）
 // ---------------------------------------------------------------------------
 //
-// 这两条是**同一个模板的两份**，都按「当前回合的玩家列表」逐人发一条请求，
-// 且都**跳过电脑玩家**（电脑玩家自己会开火 / 自己更新函数）：
-//
-// ```text
-// 516b15 / 516553  call 0x46b740           ; get_module::<GraphwarTurnManager>()
-// 516b5f / 51659d  call 0x46c430           ; get_module::<GraphwarLocalPlayerManager>()
-// 516b91 / 5165cf  call 0x46b460           ; get_module::<GraphwarComputerPlayerManager>()
-// 516bc2 / 5165f6  call 0x463340           ; turn_manager.get_current_turn_players()
-// 516c84 / 5166b1  cmp  [%r15+0x48],0      ; 电脑玩家表空 ⇒ 直接发
-// 516c99 / 5166c6  call 0x47dec0           ; hashbrown 探针（元素 0x78 字节）
-// 516cf0 / 51671d  je   →  命中 ⇒ **跳过这个玩家**
-// ```
-
-/// `0x516ad0` / `0x516510` 需要的四件事。
-pub trait TurnPlayerEnv {
-    /// `GraphwarTurnManager::get_current_turn_players`（**`0x463340`**）的返回值
-    /// （`docs/02` §22 表：`get_current_turn_players` → `graphwar_turn_manager.rs`）。
-    fn current_turn_players(&mut self) -> Vec<i32>;
-    /// 这个 player id 在 **`GraphwarComputerPlayerManager`** 的那张表里有没有
-    /// （`0x516b91` 取句柄、`0x516c99` 探针、`0x516cf0 je` 命中 ⇒ 跳过）。
-    fn is_computer_player(&mut self, player_id: i32) -> bool;
-    fn push_event(&mut self, ev: QueuedEvent);
-}
-
-
-/// `fire_function` 的两段结果（**我方观测值**；原版没有返回值）。
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct FireOutcome {
-    /// 先转发给 `update_function` 的那一条链 push 了几条（`0x51652e call *0x9ba888`）。
-    pub updated: usize,
-    /// 本函数自己 push 的 `FunctionFireRequest` 有几条（`0x5167b8` 的 `Vec::push`）。
-    pub fired: usize,
-}
-
+// 两次各自取当前玩家列表，扫描到第一个属于本地且不在电脑表中的玩家即结束。
+// 是否有活动士兵、生命值、当前 GameState 和服务端是否允许执行，均不是这里的判据。
+// 0x516bc2 / 0x5165f6 读取玩家，0x516c42 / 0x516669 附近扫描本地 ID，
+// 0x516cf0 / 0x51671d 命中电脑表时跳过。实跑见 tools/input_delivery_oracle.py。
 
 // ---------------------------------------------------------------------------
 // 12.7 `wait_for_players`（`0x516fd0`）
@@ -1756,69 +1726,58 @@ impl GraphwarGameClient {
         true
     }
 
-    /// `0x516ad0` —— `GraphwarGameClient::update_function`（FDE `0x516ad0..0x516fd0`，0x500）。
-    ///
-    /// 对**当前回合里的每个非电脑玩家** push 一条 `FunctionUpdateRequest`
-    /// （`0x516df6 add r13,0x23` ⇒ tag `0x8000000000000022` = **34**），载荷 = `String` + `player_id`。
-    /// 返回 push 了几条（**我方观测值**；原版没有返回值）。
-    ///
-    /// 档位：**观测**（tag 34、载荷落位、跳过分支）。线格式
-    /// `{"FunctionUpdateRequest":{"player_id":i64,"function":"…"}}`（`WIRE_SPEC`，tag 34）。
-    pub fn update_function<E>(env: &mut E, function: &str) -> usize
-    where
-        E: TurnPlayerEnv + ?Sized,
-    {
-        // 0x516ad0 本函数起点；FDE 0x516ad0..0x516fd0
-        let mut pushed = 0;
-        for player in env.current_turn_players() {
-            // 0x516bc2 call 0x463340 得列表；0x516c84..0x516d13 逐人查电脑玩家表
-            if env.is_computer_player(player) {
-                continue; // 0x516cf0 je 0x516d30 ⇒ 命中即跳过
+    /// Linux 0x516ad0。0x516e09 入队后直接清理当前玩家向量，不回到循环头。
+    /// 返回值只供宿主判断是否入队。标签和文本字节见 fixtures/input_delivery.jsonl。
+    pub fn update_function(&mut self, function: &str) -> bool {
+        use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
+        use crate::graphwar_event_queue::QueuedEvent;
+        use crate::graphwar_turn_manager::GraphwarTurnManager;
+        let (turns, local, bots) = {
+            let modules = self.modules.borrow();
+            (
+                modules.get_module::<GraphwarTurnManager>().unwrap(),
+                modules.get_module::<GraphwarLocalPlayerManager>().unwrap(),
+                modules.get_module::<GraphwarComputerPlayerManager>().unwrap(),
+            )
+        };
+        let players = turns.borrow().get_current_turn_players();
+        for player_id in players {
+            if !local.borrow().player_ids.contains(&player_id) || bots.borrow().is_computer_player(player_id) {
+                continue;
             }
-            env.push_event(QueuedEvent {
-                // 0x516df6 add r13,0x23 ⇒ tag 34 = FunctionUpdateRequest
-                event: Event::FunctionUpdateRequest,
-                payload: EventPayload::TextAndId {
-                    text: function.to_string(),
-                    id: player as i64,
-                },
+            self.event_queue.borrow_mut().add_event(QueuedEvent::FunctionUpdateRequest {
+                player_id,
+                function: function.to_owned(),
             });
-            pushed += 1;
+            return true;
         }
-        pushed
+        false
     }
 
-    /// `0x516510` —— `GraphwarGameClient::fire_function`（FDE `0x516510..0x51696e`，0x45e）。
-    ///
-    /// **先**把函数文本转给 `0x516ad0`（`0x51652e call *0x9ba888`，槽里是 `0x516ad0`），
-    /// **再**对当前回合里的每个非电脑玩家 push 一条 `FunctionFireRequest`
-    /// （`0x5167a5 add r12,0x21` ⇒ tag `0x8000000000000020` = **32**，载荷只有一个 player id）。
-    ///
-    /// 档位：**观测**（两次取玩家列表 + 同一个跳过分支 + tag 32/34）。
-    /// 线格式 `{"FunctionFireRequest":{"player_id":i64}}`（`WIRE_SPEC`，tag 32）。
-    ///
-    /// 调用者：`0x514acd`（命令入口 `0x514a10` 的 `fire` 臂）。
-    pub fn fire_function<E>(env: &mut E, function: &str) -> FireOutcome
-    where
-        E: TurnPlayerEnv + ?Sized,
-    {
-        // 0x516510 本函数起点；FDE 0x516510..0x51696e
-        // 0x51652e call *0x9ba888 ⇒ 0x516ad0（先把函数文本更新一条出去）
-        let updated = Self::update_function(env, function);
-        let mut fired = 0;
-        for player in env.current_turn_players() {
-            // 0x5165f6 call 0x463340（本条函数自己的第二次取列表）
-            if env.is_computer_player(player) {
-                continue; // 0x51671d je 0x516760 ⇒ 命中即跳过
+    /// Linux 0x516510。0x51652e 先调用 update_function，再独立取得三个模块和玩家向量。
+    /// 0x5167b8 只排入第一个符合条件的 FunctionFireRequest，返回值供宿主计数。
+    pub fn fire_function(&mut self, function: &str) -> bool {
+        use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
+        use crate::graphwar_event_queue::QueuedEvent;
+        use crate::graphwar_turn_manager::GraphwarTurnManager;
+        self.update_function(function);
+        let (turns, local, bots) = {
+            let modules = self.modules.borrow();
+            (
+                modules.get_module::<GraphwarTurnManager>().unwrap(),
+                modules.get_module::<GraphwarLocalPlayerManager>().unwrap(),
+                modules.get_module::<GraphwarComputerPlayerManager>().unwrap(),
+            )
+        };
+        let players = turns.borrow().get_current_turn_players();
+        for player_id in players {
+            if !local.borrow().player_ids.contains(&player_id) || bots.borrow().is_computer_player(player_id) {
+                continue;
             }
-            env.push_event(QueuedEvent {
-                // 0x5167a5 add r12,0x21 ⇒ tag 32 = FunctionFireRequest
-                event: Event::FunctionFireRequest,
-                payload: EventPayload::Id(player),
-            });
-            fired += 1;
+            self.event_queue.borrow_mut().add_event(QueuedEvent::FunctionFireRequest { player_id });
+            return true;
         }
-        FireOutcome { updated, fired }
+        false
     }
 
     /// `0x516fd0` —— `GraphwarGameClient::wait_for_players`（FDE `0x516fd0..0x5172c5`，0x2f5）。
@@ -2061,65 +2020,14 @@ mod f3_landing_tests {
 
     // -- 12.6 update_function / fire_function -------------------------------
 
-    struct FakeTurnEnv {
-        players: Vec<i32>,
-        computers: Vec<i32>,
-        events: Vec<QueuedEvent>,
-    }
-
-    impl TurnPlayerEnv for FakeTurnEnv {
-        fn current_turn_players(&mut self) -> Vec<i32> {
-            self.players.clone()
-        }
-        fn is_computer_player(&mut self, player_id: i32) -> bool {
-            self.computers.contains(&player_id)
-        }
-        fn push_event(&mut self, ev: QueuedEvent) {
-            self.events.push(ev);
-        }
-    }
-
-    /// 电脑玩家被**跳过**（`0x516cf0 je`），tag 34，载荷 = 串 + player_id。
     #[test]
-    fn update_function_skips_computer_players_and_uses_tag_34() {
-        let mut env = FakeTurnEnv {
-            players: vec![3, 5, 7],
-            computers: vec![5],
-            events: Vec::new(),
-        };
-        assert_eq!(GraphwarGameClient::update_function(&mut env, "sin(x)"), 2);
-        let ids: Vec<i64> = env
-            .events
-            .iter()
-            .map(|e| match &e.payload {
-                EventPayload::TextAndId { id, .. } => *id,
-                other => panic!("载荷形状不对：{other:?}"),
-            })
-            .collect();
-        assert_eq!(ids, vec![3, 7], "5 是电脑玩家 ⇒ 跳过");
-        for e in &env.events {
-            assert_eq!(e.event, Event::FunctionUpdateRequest);
-            assert_eq!(e.tag_word(), 0x8000_0000_0000_0022);
-        }
-    }
-
-    /// `fire_function` = **先** update（tag 34）**再** fire（tag 32），两条链各自跳过电脑玩家。
-    #[test]
-    fn fire_function_updates_first_then_fires_tag_32() {
-        let mut env = FakeTurnEnv {
-            players: vec![3, 5],
-            computers: vec![5],
-            events: Vec::new(),
-        };
-        let out = GraphwarGameClient::fire_function(&mut env, "x");
-        assert_eq!(out, FireOutcome { updated: 1, fired: 1 });
-        let tags: Vec<u64> = env.events.iter().map(|e| e.tag_word()).collect();
-        assert_eq!(
-            tags,
-            vec![0x8000_0000_0000_0022, 0x8000_0000_0000_0020],
-            "先 FunctionUpdateRequest(34) 再 FunctionFireRequest(32)"
-        );
-        assert_eq!(env.events[1].payload, EventPayload::Id(3));
+    fn input_with_no_turn_does_not_queue_even_if_player_list_is_nonempty() {
+        let mut client = after_initial_state();
+        let local = client.modules.borrow().get_module::<GraphwarLocalPlayerManager>().unwrap();
+        local.borrow_mut().player_ids.push(3);
+        assert!(!client.update_function("x"));
+        assert!(!client.fire_function("x"));
+        assert!(client.event_queue.borrow().is_empty());
     }
 
     // -- 12.7 wait_for_players ---------------------------------------------
@@ -2193,7 +2101,7 @@ mod f3_landing_tests {
     }
 
     #[test]
-    fn backend_button_pressed_matches_legacy_command_entry() {
+    fn backend_keys_match_legacy_command_entry() {
         for (name, expected) in [
             ("start_game", CommandAction::Queue(Event::GameStartRequest)),
             ("fire", CommandAction::FireRequest),
@@ -2203,7 +2111,7 @@ mod f3_landing_tests {
             ("Start_game", CommandAction::Ignored),
             ("start_game_", CommandAction::Ignored),
         ] {
-            assert_eq!(GraphwarBackend::button_pressed(name), expected);
+            assert_eq!(GraphwarBackend::classify_button(name), expected);
             assert_eq!(on_command(name), expected);
         }
     }
@@ -3035,14 +2943,17 @@ pub mod live_runtime {
         }
 
         pub fn send_function_update(&mut self, expr: &str) -> bool {
-            let Some((player_id, _)) = self.active_local_human_turn() else { return false };
-            self.request(QueuedEvent::FunctionUpdateRequest { player_id, function: expr.into() })
+            if self.is_replay() || self.conn_handler.is_none() {
+                return false;
+            }
+            self.backend.borrow_mut().client.as_mut().is_some_and(|c| c.update_function(expr))
         }
 
         pub fn send_function_fire(&mut self, expr: &str) -> bool {
-            let Some((player_id, _)) = self.active_local_human_turn() else { return false };
-            self.request(QueuedEvent::FunctionUpdateRequest { player_id, function: expr.into() })
-                && self.request(QueuedEvent::FunctionFireRequest { player_id })
+            if self.is_replay() || self.conn_handler.is_none() {
+                return false;
+            }
+            self.backend.borrow_mut().client.as_mut().is_some_and(|c| c.fire_function(expr))
         }
 
         pub fn send_start_game(&mut self) -> bool {

@@ -3211,12 +3211,6 @@ impl CampaignLevelNodes for NoopCampaignNodes {
     }
 }
 
-/// FFI 接缝。输入信号可能发生在根节点持有客户端可变借用时，按触发顺序暂存文本。
-enum FunctionRequest {
-    Update(String),
-    Fire(String),
-}
-
 /// 供命令总线执行完毕后在 `GraphwarRootNode` 主体上直接落地的实时运行期操作。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RootRuntimeOp {
@@ -4181,10 +4175,6 @@ pub struct GraphwarRootNode {
     plane_events: crate::_scaffold::plane_events::PlaneEvents,
     play_func_input: Option<Gd<GraphwarFunctionInput>>,
 
-    /// 原版更新和提交回调在引擎线程上依次触发。
-    function_tx: Sender<FunctionRequest>,
-    function_rx: Receiver<FunctionRequest>,
-
     /// 活体对局渲染同步状态（避免重复建节点/覆盖未完成的编辑文本/重放旧特效）。
     last_synced_function_events: u64,
     last_disconnect_reason: String,
@@ -4418,7 +4408,7 @@ impl GraphwarRootNode {
         self.audio_control.clone()
     }
 
-    /// 真场景模式下挂载 `GodotPlayScreenHost`、活体 `GraphwarPlane`（及其 5 个绘制器）与 `GraphwarFunctionInput`。
+    /// 真场景模式下挂载 `GodotPlayScreenHost`、活体 `GraphwarPlane`（及其 5 个绘制器）。
     fn mount_play_screen_control_if_present(&mut self) {
         if self.play_screen_control.is_some() || self.wiring.is_some() {
             return;
@@ -4437,51 +4427,6 @@ impl GraphwarRootNode {
                 );
             }
             self.play_plane = Some(plane);
-        }
-        if let Some(mut func_input) =
-            GraphwarNodes::get_node_by_name_rec::<crate::graphwar_function_input::GraphwarFunctionInput>(
-                play_screen.clone().upcast::<Node>(),
-                "GraphwarFunctionInput",
-            )
-        {
-            let loader = self.texture_loader.borrow();
-            let normal_tex = loader.get_function_mode_texture(0);
-            let diffeq_tex = loader.get_function_mode_texture(1);
-            drop(loader);
-            // 0x3a54e0 先保存更新回调收到的原文。0x3a55e0 / 0x3a5620 各经
-            // 独立闭包转发 fire。发送端只保存命令触发时的文本，避免重借用根节点。
-            let make_fire = || {
-                let backend = Rc::clone(&self.backend);
-                let tx = self.function_tx.clone();
-                move |command: &str| {
-                    if let BackendButtonAction::FireFunction(expr) =
-                        backend.borrow().current_button_action(command)
-                    {
-                        let _ = tx.send(FunctionRequest::Fire(expr));
-                    }
-                }
-            };
-            {
-                let mut input_bind = func_input.bind_mut();
-                input_bind.set_fx_textures(normal_tex, diffeq_tex);
-                let backend = Rc::clone(&self.backend);
-                let tx = self.function_tx.clone();
-                input_bind.set_update_callback(Box::new(move |text| {
-                    if let Some(expr) = backend.borrow_mut().update_function_text(text) {
-                        let _ = tx.send(FunctionRequest::Update(expr));
-                    }
-                }));
-                input_bind.set_fire_callback(Box::new(make_fire()));
-                input_bind.on_size_changed();
-            }
-            if self.function_button_manager.is_none() {
-                self.function_button_manager = Some(FunctionButtonManager::new(
-                    play_screen.clone().upcast::<Node>(),
-                    func_input.clone(),
-                    Box::new(make_fire()),
-                ));
-            }
-            self.play_func_input = Some(func_input);
         }
         let end_game_pop_up = self.screens.get(Screen::EndGamePopUp.name()).cloned();
         let textures = PlayScreenButtonTextures::from_texture_loader(&self.texture_loader.borrow());
@@ -4519,22 +4464,6 @@ impl GraphwarRootNode {
                 &mut self.audio_plays,
             );
         }
-    }
-
-    /// 真场景模式下挂载 `ButtonManager`：递归收集所有子孙 `GraphwarButton` 并压入原生回调闭包。
-    /// 按原版启动顺序在 `PlayerScreenControl::load_items` 之前执行。
-    fn mount_button_manager_if_present(&mut self) {
-        if self.button_manager.is_some() || self.wiring.is_some() {
-            return;
-        }
-        let self_node = self.to_gd().upcast::<Node>();
-        let tx = self.button_tx.clone();
-        self.button_manager = Some(ButtonManager::new(
-            self_node,
-            Box::new(move |command| {
-                let _ = tx.send(command.to_owned());
-            }),
-        ));
     }
 
     /// 真场景模式下挂载 `LiveCampaignControl` 并立即执行 `load_current_level`（刷新 `level_0..=20` 可见性）。
@@ -4781,8 +4710,6 @@ impl GraphwarRootNode {
                 .bind_mut()
                 .sync_offset_label_for_expr(GString::new(), 0.0, 0.0, 0, 0, false);
         }
-        // 清场时的空文本刷新和上一客户端遗留的提交都不能跨局。
-        while self.function_rx.try_recv().is_ok() {}
     }
 
     fn media_parts(&mut self) -> (&mut RootControlState, &mut GraphwarLogger, GodotMediaHost<'_>) {
@@ -5244,10 +5171,10 @@ impl GraphwarRootNode {
                             let has_t2 = players.iter().any(|p| p.team == Some(GraphwarTeam::Team2));
                             has_t1 && has_t2
                         });
-                    let sent = self
-                        .live_client
-                        .as_mut()
-                        .is_some_and(|c| c.send_start_game());
+                    let sent = matches!(
+                        self.backend.borrow_mut().button_pressed("start_game"),
+                        BackendButtonAction::GameStartRequest
+                    );
                     if sent && can_start_local {
                         self.settle_local_loopback(|c| {
                             c.game_state() == GameState::WaitingForFunctions
@@ -5256,12 +5183,7 @@ impl GraphwarRootNode {
                     }
                 }
                 RootRuntimeOp::FireFunction => {
-                    let action = self.backend.borrow().current_button_action("fire");
-                    if let (BackendButtonAction::FireFunction(expr), Some(client)) =
-                        (action, self.live_client.as_mut())
-                    {
-                        let _ = client.send_function_fire(&expr);
-                    }
+                    self.backend.borrow_mut().button_pressed("fire");
                 }
             }
         }
@@ -5853,7 +5775,6 @@ impl INode for GraphwarRootNode {
         )));
         let (button_tx, button_rx) = mpsc::channel();
         let (lan_connect_tx, lan_connect_rx) = mpsc::channel();
-        let (function_tx, function_rx) = mpsc::channel();
         let (options, diagnostic) = initial_options(Self::user_args());
         let broker_endpoint = initial_broker_endpoint(
             options.broker_address,
@@ -5892,8 +5813,6 @@ impl INode for GraphwarRootNode {
             play_plane: None,
             plane_events: Default::default(),
             play_func_input: None,
-            function_tx,
-            function_rx,
             last_synced_function_events: 0,
             last_disconnect_reason: String::new(),
             campaign_seed_counter: 0,
@@ -5938,7 +5857,7 @@ impl INode for GraphwarRootNode {
         }
     }
 
-    /// `_ready`：扫描 `ScreensControl`、先挂载 `ButtonManager`、再挂载 `GraphwarCampaignControl`、
+    /// `_ready`：扫描 `ScreensControl`、挂载输入框和两个按钮管理器、`GraphwarCampaignControl`、
     /// `GodotPlayScreenHost`、`GodotAudioControl`、`GraphwarPlayerScreenControl`、`LiveLobbyControl`、
     /// `LiveReplayScreenControl`，最后设置 `VersionLabel`。准备页在子节点 ready 时已经接线。
     fn ready(&mut self) {
@@ -5951,7 +5870,53 @@ impl INode for GraphwarRootNode {
         }
         self.ready_calls += 1;
         self.ensure_scene_graph();
-        self.mount_button_manager_if_present();
+        if self.wiring.is_none() && self.button_manager.is_none() {
+            // 0x3a2e10 挂入四个独立回调。编辑、回车和键盘各持一个后端 Rc，
+            // 只有普通按钮回调持 Sender<String>。这里不重借用根节点。
+            let play_screen = self.screens.get(Screen::PlayScreen.name()).cloned();
+            if let Some(screen) = &play_screen {
+                if let Some(mut input) = GraphwarNodes::get_node_by_name_rec::<GraphwarFunctionInput>(
+                    screen.clone().upcast::<Node>(),
+                    "GraphwarFunctionInput",
+                ) {
+                    let loader = self.texture_loader.borrow();
+                    let mut node = input.bind_mut();
+                    node.set_fx_textures(
+                        loader.get_function_mode_texture(0),
+                        loader.get_function_mode_texture(1),
+                    );
+                    drop(loader);
+                    let backend = self.backend.clone();
+                    node.set_update_callback(Box::new(move |text| {
+                        backend.borrow_mut().update_function_text(text);
+                    }));
+                    let backend = self.backend.clone();
+                    node.set_fire_callback(Box::new(move |command| {
+                        backend.borrow_mut().button_pressed(command);
+                    }));
+                    node.on_size_changed();
+                    drop(node);
+                    self.play_func_input = Some(input);
+                }
+            }
+            let tx = self.button_tx.clone();
+            self.button_manager = Some(ButtonManager::new(
+                self.to_gd().upcast::<Node>(),
+                Box::new(move |command| {
+                    let _ = tx.send(command.to_owned());
+                }),
+            ));
+            if let (Some(screen), Some(input)) = (play_screen, self.play_func_input.clone()) {
+                let backend = self.backend.clone();
+                self.function_button_manager = Some(FunctionButtonManager::new(
+                    screen.upcast::<Node>(),
+                    input,
+                    Box::new(move |command| {
+                        backend.borrow_mut().button_pressed(command);
+                    }),
+                ));
+            }
+        }
         self.mount_campaign_control_if_present();
         self.mount_play_screen_control_if_present();
         self.mount_audio_control_if_present();
@@ -5961,7 +5926,7 @@ impl INode for GraphwarRootNode {
         self.apply_version_label_if_present();
     }
 
-    /// `_process`：排空 `ButtonManager` 命令与 `GraphwarFunctionInput` 提交通道、
+    /// `_process`：排空 `ButtonManager` 命令通道、
     /// 消费 `GraphwarLanVBox` Join 与 `LiveReplayScreenControl` 回放通道、
     /// 驱动原版 60 Hz `GraphwarBackend::process`（含回放/对局客户端/LAN/Broker）、
     /// 执行对局状态迁移与 `LiveSetupControl` / `PlayScreen` 五大绘制层 / `GodotAudioControl` 同步。
@@ -5977,16 +5942,8 @@ impl INode for GraphwarRootNode {
             state.process_video_capture(&mut host, log);
         }
 
-        // 按钮/回车的直接回调先取快照。0x3a6d7d 再消费普通命令，并由
-        // 0x3b2266 转发给同一个后端。长按 fire 会经过这两条独立路径。
-        while let Ok(request) = self.function_rx.try_recv() {
-            if let Some(client) = self.live_client.as_mut() {
-                match request {
-                    FunctionRequest::Update(expr) => client.send_function_update(&expr),
-                    FunctionRequest::Fire(expr) => client.send_function_fire(&expr),
-                };
-            }
-        }
+        // 0x3a6d7d 取普通命令，0x3b2266 再转发给后端。长按 fire 的直接回调已在
+        // 按键当帧执行，两次调用各自使用当时的缓存与回合。
         while let Ok(cmd) = self.button_rx.try_recv() {
             let _ = self.dispatch_command_collecting_actions(&cmd, true);
         }

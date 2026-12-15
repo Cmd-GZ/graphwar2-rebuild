@@ -128,14 +128,14 @@ impl FunctionButtonInput for Input {
 }
 
 fn update(backend: &mut GraphwarBackend, calls: &Log, text: &str) {
-    if let Some(expr) = backend.update_function_text(text) {
-        calls.borrow_mut().push(json!(["update", expr]));
+    if backend.update_function_text(text) {
+        calls.borrow_mut().push(json!(["update", backend.function_text]));
     }
 }
 
-fn fire(backend: &GraphwarBackend, calls: &Log, command: &str) {
+fn fire(backend: &mut GraphwarBackend, calls: &Log, command: &str) {
     calls.borrow_mut().push(json!(["backend", command]));
-    if let BackendButtonAction::FireFunction(text) = backend.current_button_action(command) {
+    if let BackendButtonAction::FireFunction(text) = backend.button_pressed(command) {
         calls.borrow_mut().push(json!(["fire", text]));
     }
 }
@@ -174,7 +174,7 @@ fn original_ready_and_installed_button_subscribers() {
             let function = FunctionButtonManager::new(
                 Node(2, scene.clone()),
                 Input(recorder.clone()),
-                Box::new(move |s| fire(&target.borrow(), &log, s)),
+                Box::new(move |s| fire(&mut target.borrow_mut(), &log, s)),
             );
             assert_eq!(row["paths"][1], json!(scene.path.take()));
             assert_eq!(row["buttons"][1], json!(scene.attached.take()));
@@ -222,10 +222,10 @@ fn original_ready_and_installed_button_subscribers() {
             calls.borrow_mut().push(json!(["drain"]));
             update(&mut backend.borrow_mut(), &calls, "sin(x)");
             let queued = calls.borrow()[1][1].as_str().unwrap().to_owned();
-            fire(&backend.borrow(), &calls, &queued);
+            fire(&mut backend.borrow_mut(), &calls, &queued);
             assert_eq!(trace, &json!(calls.take()));
             update(&mut backend.borrow_mut(), &calls, " x + π ");
-            fire(&backend.borrow(), &calls, input::submit_intent("other").0);
+            fire(&mut backend.borrow_mut(), &calls, input::submit_intent("other").0);
             // The live probe checks the final Control.grab_focus call in Godot.
             let submit = row["submit"].as_array().unwrap();
             assert_eq!(&submit[..submit.len() - 1], calls.take());

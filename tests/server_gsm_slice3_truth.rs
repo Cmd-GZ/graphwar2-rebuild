@@ -629,13 +629,14 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
     backend.server = Some(GraphwarGameServer::new(None, false));
     assert!(backend.connect_local_server().is_empty());
 
-    // 无 client 时 dispatch_button_pressed 全部忽略
+    // 无 client 时 button_pressed 全部忽略
     assert_eq!(
-        backend.dispatch_button_pressed("start_game", ""),
+        backend.button_pressed("start_game"),
         BackendButtonAction::Ignored
     );
+    backend.update_function_text("sin(x)");
     assert_eq!(
-        backend.dispatch_button_pressed("fire", "sin(x)"),
+        backend.button_pressed("fire"),
         BackendButtonAction::Ignored
     );
 
@@ -661,15 +662,16 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
     );
 
     assert_eq!(
-        backend.dispatch_button_pressed("start_game", ""),
+        backend.button_pressed("start_game"),
         BackendButtonAction::GameStartRequest
     );
+    backend.update_function_text("x^2");
     assert_eq!(
-        backend.dispatch_button_pressed("fire", "x^2"),
+        backend.button_pressed("fire"),
         BackendButtonAction::FireFunction("x^2".into())
     );
     assert_eq!(
-        backend.dispatch_button_pressed("unknown", ""),
+        backend.button_pressed("unknown"),
         BackendButtonAction::Ignored
     );
 }

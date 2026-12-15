@@ -1897,3 +1897,21 @@ done
 $PY tools/test_global_triage.py
 cargo test --offline --test setup_control_truth --test entry_change_team --test graphwar_game_client
 ```
+
+## 67. 从输入闭包到客户端请求
+
+〔观测〕沿用 §66 已定位的注册槽。`tools/input_delivery_oracle.py` 从原版 Linux `ready` 取编辑、回车、函数键盘的三个虚表，分别调用 +24 和 +32 的入口。每个环境只放一份后端引用。探针以原版构造器另建带 22 个模块的客户端，重绑这个引用，再走真实远端事件分派写入连接 18、回合模式、玩家及回合。电脑表只填查询用的键，不启动线程。未注入士兵、生命或伤害事件。这里借回放入口取得客户端，未启动套接字。
+
+〔观测〕162 次调用中 14 次编辑时无客户端，后端仍缓存原文。另 53 次编辑进入 `0x516ad0 → 0x463340`。60 次提交进入 `0x514a10 → 0x516510 → 0x516ad0`，然后两次到达 `0x463340`。其余 35 次只经过按钮入口。更新和提交均检查本地编号表（`0x516c42 / 0x516669`）和电脑表，追加一条即离开循环（`0x516e09 / 0x5167b8`）。因此同一个客户端的两个本地玩家同时行动时，顺序会影响选人。未检查生命表。固定同一名本地回合玩家并注入全部八种 `GameStateInfo`，再强制调用编辑和提交，各态均追加 34、34、32。此项不证明这些组合都能在正常游玩中出现，也不判断原版接收端能否接受重复提交。
+
+〔逐位〕`fixtures/input_delivery.jsonl` 记录原版每次调用后的缓存及新增请求，共 73 条更新（34）、38 条提交（32）、7 条开始（31）。包含空串、空格、换行、π、内嵌零字节和最大 u32 编号。顺序回合、无本地玩家、清空士兵等固定样本按每一步对照缓存、请求顺序、标签和序列化字节。同时回合让原版跑出三人表的全部六种遍历序，各试四种电脑组合。Rust 测试按本次实际遍历序选相应原版行对拍，独立检查六行的选人，未强制两端采用同一哈希种子。场景接线见[编辑与提交的生效时机](16-client.md#101-编辑与提交的生效时机)。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/button_callbacks.py --history --check
+$PY tools/function_button_oracle.py --check
+$PY tools/input_delivery_oracle.py --check
+cargo test --offline --test input_delivery_truth --test function_button_truth
+python3 tools/function_button_live.py
+bash client/run.sh selftest
+```
